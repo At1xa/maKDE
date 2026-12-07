@@ -1,5 +1,5 @@
 /*
- * KWin's blur (plugins/blur, 6.8.2) for every blurred backdrop, inside
+ * KWin's blur (plugins/blur, 6.8.2) for mak4's panel backdrop, inside
  * QuartzCore's own renderer (WindowServer / runtime.cpp).
  * C + pthread TLS + objc_msgSend only: zero Objective-C metadata or TLS
  * sections so dyld can unload a retired runtime.
@@ -89,8 +89,7 @@ static uintptr_t arrayflush, stopencoders, floatkey, createsurface;
 static uintptr_t releasesurface, shapebounds, metalcontextvtable,
 	gaussianvtable;
 static uintptr_t backdropreturn, applyreturn, groupreturn, renderreturn,
-	damagereturn, capturescale;
-static uint32_t capturescaleword, devicescaleword;
+	damagereturn;
 static int resolved;
 
 enum {
@@ -144,7 +143,7 @@ static ShapeBounds boundsof;
 
 struct Caller {
 	uint64_t site;
-	unsigned calls, blurs, colourfirst;
+	unsigned calls, blurs;
 	int surface[2], bounds[4], dest[4];
 	double scale;
 	float s0, s1;
@@ -197,8 +196,8 @@ struct Grow {
 };
 struct Local {
 	struct Local *next;
-	const char *refused, *leading;
-	int composed[4], backdropblur, colourled;
+	const char *refused;
+	int composed[4], backdropblur;
 	uint64_t backdrophead, backdroplayer;
 	struct Mak4FilterChain filterchain;
 	struct Mark pending;
@@ -245,7 +244,6 @@ local(void)
 		return l;
 	if (!(l = calloc(1, sizeof(*l))))
 		abort();
-	l->leading = "none";
 	if (pthread_setspecific(localkey, l))
 		abort();
 	pthread_mutex_lock(&locallock);
@@ -413,8 +411,7 @@ enum {
 	Q_APPLY,
 	Q_GROUP,
 	Q_DAMAGE,
-	Q_APPLY_DOD,
-	Q_CAPTURE
+	Q_APPLY_DOD
 };
 
 static uint32_t *
@@ -454,25 +451,6 @@ rendercall(const struct QuartzSymbol *s)
 				return 0;
 			result = p + 4;
 		}
-	return result;
-}
-
-static uintptr_t
-scaleload(const struct QuartzSymbol *s)
-{
-	const uint32_t *p;
-	uintptr_t result = 0;
-	for (p = at(s->start); p + 2 < at(s->end); p++) {
-		if ((p[0] & 0xffc00000) != 0xbd400000 ||
-		    (p[1] & 0xffffffe0) != 0x1e2e1000)
-			continue;
-		if (p[2] == (0x1e207800 | ((p[1] & 31) << 16) |
-		             ((p[0] & 31) << 5) | (p[0] & 31))) {
-			if (result)
-				return 0;
-			result = (uintptr_t)p;
-		}
-	}
 	return result;
 }
 
@@ -548,9 +526,7 @@ resolvequartz(void *unused)
 		                       "ZN2CA6Render7Updater8FilterOp12apply_"
 		                       "filterERNS_4RectEb" },
 		[Q_APPLY_DOD] = { .name = "__ZNK2CA6Render6Filter9apply_"
-		                          "dodEPKNS0_5LayerERNS_4RectE" },
-		[Q_CAPTURE] = { .name = "__ZN2CA3OGL16capture_backdropERNS0_"
-		                        "8RendererEPKNS0_5LayerE" }
+		                          "dodEPKNS0_5LayerERNS_4RectE" }
 	};
 	struct Routine *hooks[] = { &render, &blursurface, &emitfilter, &dod };
 	const struct mach_header_64 *h;
@@ -675,8 +651,7 @@ resolvequartz(void *unused)
 		if (!(*rchecks[k].dst = callreturn(&q[rchecks[k].from],
 		                                   q[rchecks[k].to].start)))
 			return;
-	if (!(renderreturn = rendercall(&q[Q_EMIT])) ||
-	    !(capturescale = scaleload(&q[Q_CAPTURE])))
+	if (!(renderreturn = rendercall(&q[Q_EMIT])))
 		return;
 	for (k = 0; k < LEN(hooks); k++)
 		hooks[k]->address = q[k].start;
@@ -688,8 +663,6 @@ resolvequartz(void *unused)
 	shapebounds = q[Q_BOUNDS].start;
 	metalcontextvtable = q[Q_METAL].start + 0x10;
 	gaussianvtable = q[Q_GAUSSIAN].start + 0x10;
-	capturescaleword = *at(capturescale);
-	devicescaleword = 0x1e2e1000 | (capturescaleword & 31);
 	resolved = 1;
 }
 
@@ -1440,6 +1413,22 @@ gaussian(uint64_t node)
 	                               ptrauth_key_asda) == gaussianvtable;
 }
 
+static int
+panel_filter(uint64_t node)
+{
+	static const char name[] = "mak4.panel.kawase";
+	uint64_t filter = node ? field((void *)node, 0x10) : 0;
+	uint64_t str = filter ? field((void *)filter, 0x30) : 0;
+	const unsigned char *s = (const unsigned char *)(uintptr_t)str;
+	uint32_t len;
+
+	if (!s || s[0x0c] != 0x37)
+		return 0;
+	memcpy(&len, s + 0x18, sizeof(len));
+	return len == sizeof(name) - 1 &&
+	       !memcmp(s + 0x1c, name, sizeof(name) - 1);
+}
+
 static double
 gstatescale(void *context)
 {
@@ -1448,25 +1437,6 @@ gstatescale(void *context)
 	return !t || ((*(uint8_t *)(t + 0x90) >> 4) & 1) ?
 	               0 :
 	               *(double *)(t + 0x80);
-}
-
-static int
-fits(void *context, void *surface)
-{
-	id source;
-	void *dest;
-	double ratio;
-	int clip[4], logical[2];
-	if (!surface || !ismetal(context))
-		return 0;
-	source = fobj(surface, SURFACE_TEXTURE);
-	dest = fptr(context, CONTEXT_DESTINATION);
-	ratio = gstatescale(context);
-	return source && dest && ratio > 0 && isfinite(ratio) &&
-	       strength(setting(&settingstrength), NULL) &&
-	       !region((const int *)((char *)surface + SURFACE_BOUNDS),
-	               (const int *)((char *)dest + SURFACE_BOUNDS), source,
-	               ratio, clip, logical);
 }
 
 static const float *
@@ -1581,7 +1551,7 @@ mak4_kawase_blur(uint64_t *regs)
 	}
 	l->refused = radius[0] != radius[1] ? "anisotropic radius" :
 	             !(device > 0)          ? "no uniform scale" :
-	             fabs(ratio - device) > 1e-3 * device ?
+	             !(fabs(ratio - device) <= 1e-3 * device) ?
 	                             "capture below device scale" :
 	                             NULL;
 	memcpy(l->params, (const void *)regs[2], PARAMS_SIZE);
@@ -1596,7 +1566,6 @@ mak4_kawase_blur(uint64_t *regs)
 		           flags, mark.layer);
 		objc_autoreleasePoolPop(pool);
 	}
-	call.leading = l->leading;
 	call.flags = flags;
 	memcpy(call.offset, l->params + 8, 8);
 	memcpy(&call.s0, &regs[10], 4);
@@ -1681,7 +1650,7 @@ mak4_kawase_dod_done(uint64_t *regs)
 }
 
 static void
-count(uint64_t *regs, uint64_t site, uint64_t head, void *surface, float s1)
+count(uint64_t *regs, uint64_t site, void *surface, float s1)
 {
 	struct Caller *c = NULL;
 	void *context = regs[0] ? fptr((void *)regs[0], 0) : NULL;
@@ -1708,11 +1677,8 @@ count(uint64_t *regs, uint64_t site, uint64_t head, void *surface, float s1)
 		c->site = site;
 	}
 	c->calls++;
-	if (gaussian(regs[1])) {
+	if (gaussian(regs[1]))
 		c->blurs++;
-		if (!gaussian(head))
-			c->colourfirst++;
-	}
 	if (surface && (t = fobj(surface, SURFACE_TEXTURE))) {
 		texdims(t, c->surface);
 		memcpy(c->bounds, (char *)surface + SURFACE_BOUNDS, 16);
@@ -1729,10 +1695,10 @@ static int
 emit(uint64_t *regs)
 {
 	struct Local *l = local();
-	uint64_t site, head, node, next, filter;
-	void *surface, *context;
+	uint64_t site, head, filter;
+	void *surface;
 	float s1;
-	int found = 0, action, n, m;
+	int action, m;
 
 	l->backdropblur = 0;
 	m = __atomic_load_n(&mode, __ATOMIC_RELAXED);
@@ -1745,30 +1711,17 @@ emit(uint64_t *regs)
 	head = site == backdropreturn ? regs[11] :
 	       site == groupreturn    ? field((void *)regs[10], 0x18) :
 	                                regs[1];
-	for (node = head, n = 0; node && n < 16 && !found;
-	     node = field((void *)node, 0), n++)
-		found = gaussian(node);
-	if (!found)
+	if (!gaussian(head) || !panel_filter(head))
 		return 0;
 	s1 = regs[4] ? *(const float *)regs[4] : 0;
 	surface = regs[3] ? (void *)field((void *)regs[3], 0) : NULL;
 	if (m == MAK4_KAWASE_PASSIVE) {
-		count(regs, site, head, surface, s1);
+		count(regs, site, surface, s1);
 		l->backdropblur = gaussian(regs[1]);
 		l->backdrophead = head;
 		return 0;
 	}
-	if (regs[1] == head) {
-		context = regs[0] ? (void *)field((void *)regs[0], 0) : NULL;
-		next = head ? field((void *)head, 0) : 0;
-		l->colourled = !gaussian(head) && gaussian(next) &&
-		               fits(context, surface);
-		l->leading = gaussian(head) ? "none" :
-		             l->colourled   ? "dropped" :
-		                              "kept";
-	}
-	action = mak4_filter_chain_emit(&l->filterchain, head, regs[1],
-	                                gaussian(head), l->colourled,
+	action = mak4_filter_chain_emit(&l->filterchain, head, regs[1], 1, 0,
 	                                gaussian(regs[1]), s1);
 	if (action == MAK4_FILTER_MARK) {
 		l->backdrophead = head;
@@ -1907,11 +1860,6 @@ continuation(const struct Site *s)
 	return NULL;
 }
 
-static int
-captured(void)
-{
-	return *at(capturescale) == devicescaleword;
-}
 static const char *
 modename(void)
 {
@@ -1924,12 +1872,14 @@ modename(void)
 int
 mak4_kawase_hooked(void)
 {
+	size_t i;
+
 	if (!quartzready())
 		return 0;
-	for (size_t i = 0; i < LEN(sites); i++)
+	for (i = 0; i < LEN(sites); i++)
 		if (hooked(&sites[i]))
 			return 1;
-	return captured();
+	return 0;
 }
 
 static int
@@ -1953,7 +1903,6 @@ mak4_kawase_report(FILE *out)
 	}
 	for (i = 0; i < LEN(sites); i++)
 		original &= siteorig(&sites[i]);
-	original &= *at(capturescale) == capturescaleword;
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) == MAK4_KAWASE_OFF &&
 	    !original) {
 		fputs("ERROR: Kawase blur off, but QuartzCore's blur entry "
@@ -1987,15 +1936,12 @@ mak4_kawase_report(FILE *out)
 	}
 	pthread_mutex_unlock(&recentlock);
 	fprintf(out,
-	        "; %u Apple backdrop filter(s) dropped, %s; settings: "
+	        "; %u panel backdrop filter(s) dropped; settings: "
 	        "BlurStrength %d, Saturation %d, NoiseStrength %d, "
 	        "Contrast %d, Intensity %d.\n",
-	        load(&dropped),
-	        captured() ? "captures at device scale" :
-	                     "captures at Apple's scales",
-	        setting(&settingstrength), setting(&settingsaturation),
-	        setting(&settingnoise), setting(&settingcontrast),
-	        setting(&settingintensity));
+	        load(&dropped), setting(&settingstrength),
+	        setting(&settingsaturation), setting(&settingnoise),
+	        setting(&settingcontrast), setting(&settingintensity));
 	fprintf(out,
 	        "Capture copy: %llu of %llu logical texels, %u partial "
 	        "copies.\n",
@@ -2019,14 +1965,13 @@ mak4_kawase_report(FILE *out)
 		struct Caller *c = &callers[i];
 		fprintf(out,
 		        "  emit_filter from 0x%llx: %u call(s) in blur "
-		        "chains, %u blur(s), %u after a colour node; surface "
-		        "%dx%d bounds %d,%d %dx%d, dest %d,%d %dx%d, scale "
-		        "%g, s0 %g s1 %g\n",
+		        "chains, %u blur(s); surface %dx%d bounds %d,%d "
+		        "%dx%d, dest %d,%d %dx%d, scale %g, s0 %g s1 %g\n",
 		        (unsigned long long)c->site, c->calls, c->blurs,
-		        c->colourfirst, c->surface[0], c->surface[1],
-		        c->bounds[0], c->bounds[1], c->bounds[2], c->bounds[3],
-		        c->dest[0], c->dest[1], c->dest[2], c->dest[3],
-		        c->scale, c->s0, c->s1);
+		        c->surface[0], c->surface[1], c->bounds[0],
+		        c->bounds[1], c->bounds[2], c->bounds[3], c->dest[0],
+		        c->dest[1], c->dest[2], c->dest[3], c->scale, c->s0,
+		        c->s1);
 	}
 	pthread_mutex_unlock(&callerslock);
 }
@@ -2092,8 +2037,6 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 		if (!hooked(&sites[i]) && !siteorig(&sites[i]))
 			return "QuartzCore hook instructions changed after "
 			       "resolution";
-	if (*at(capturescale) != capturescaleword && !captured())
-		return "QuartzCore capture scale changed after resolution";
 	flush = (Flush)quartzfunction(arrayflush);
 	stop = (Flush)quartzfunction(stopencoders);
 	floatvalue = (FloatKey)quartzfunction(floatkey);
@@ -2104,6 +2047,8 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 		renders = surfaces = marked = blurred = fallbacks = 0;
 		levelsets = grown = dropped = partialcopies = 0;
 		copiedtexels = fulltexels = 0;
+		backdropnext = 0;
+		memset(backdropfilters, 0, sizeof(backdropfilters));
 		memset(&last, 0, sizeof(last));
 		pthread_mutex_lock(&callerslock);
 		ncallers = 0;
@@ -2124,10 +2069,6 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 			stub(&sites[i], words);
 			patch(at(sites[i].routine->address), words, 4);
 		}
-	if (m == MAK4_KAWASE_ACTIVE && !captured())
-		patch(at(capturescale), &devicescaleword, 1);
-	if (m != MAK4_KAWASE_ACTIVE && captured())
-		patch(at(capturescale), &capturescaleword, 1);
 	mak4_kawase_report(out);
 	return NULL;
 }
@@ -2135,10 +2076,10 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 const char *
 mak4_kawase_remove(Mak4KawasePatch patch, FILE *out)
 {
+	size_t i;
+
 	if (quartzready()) {
-		if (captured())
-			patch(at(capturescale), &capturescaleword, 1);
-		for (size_t i = 0; i < LEN(sites); i++)
+		for (i = 0; i < LEN(sites); i++)
 			if (hooked(&sites[i]))
 				patch(at(sites[i].routine->address),
 				      sites[i].routine->words, 4);

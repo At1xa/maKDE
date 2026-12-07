@@ -16,29 +16,17 @@ BlurStrength ranges from 1 to 15 (default 15), Saturation from 100 to 500
 uses `blurStrength`, `saturation` and `noiseStrength`; panel startup passes
 these settings to the runtime.
 
-The hook replaces admitted Gaussian backdrop chains, including system materials
-that reach those callers. Later colour filters are skipped only after KWin's
-replacement succeeds, since its final pass supplies saturation and noise.
-A single colour filter directly before the Gaussian is skipped when KWin's
-passes will fit the region, judged with the replacement's own size checks.
-Refused replacements and other chains with colour filters before the Gaussian
-keep the native chain. Ordinary content blurs retain QuartzCore's
-pipeline.
+The hook replaces only admitted Gaussian backdrop chains headed by the panel's
+named `mak4.panel.kawase` filter at capture scale 1. Trailing colour filters on
+that chain are skipped only after KWin's replacement succeeds, since its final
+pass supplies contrast, saturation, intensity and noise. Refused replacements
+retain the native chain. Unmarked system backdrops (Control Center, Mission
+Control, Spotlight, Liquid Glass, and other applications), chains with colour
+filters before the Gaussian, and ordinary content blurs retain QuartzCore's
+native pipeline and capture scales.
 
-Mission Control's blurs are the Dock's small backdrop materials: label
-cartouches, round buttons and thin pieces. Each chain has a colour filter
-before the Gaussian and a capture scale of 1/8 or 1/4. The chains reach the
-grouped-backdrop caller of `emit_filter`, as the panel's does. KWin's blur
-replaces these chains, and the capture-scale instruction captures the chains at
-device resolution. Passive mode counts these chains per caller, as blurs after a
-colour node.
-
-KDE's Overview (`kwin/src/plugins/overview/Main.qml:296-322`) renders
-`KWinComponents.DesktopBackground` through Qt's `FastBlur` with radius 64.
-A full-screen theme background underlay has opacity 0.7.
-Mission Control requires replacement of its native appearance producer to
-reproduce that background. Adding filters or tint to wallpaper hosts retains
-the superseded producer.
+Mission Control's KDE Overview desktop blur remains tracked under the future
+standalone `overview` module ([Overview tasks](../../todo/overview.md)).
 
 KWin blurs in the output's blending encoding. The passes operate directly on
 QuartzCore's display-space capture and preserve its pixel format. The source
@@ -69,11 +57,12 @@ an explicit display refresh; the replacement matches the native reference.
 No filter scanning,
 hidden native tint layers or retry timer remains in this path.
 
-The backdrop uses the admitted behind-window capture group and a Gaussian
-filter with normalised edges. The WindowServer hook replaces this filter with
-KWin's passes when active. The panel owns a mask layer with compact centre
-stretching and applies saturation through its configured filter list.
-The theme's translucent artwork and solid opacity twin compose over the backdrop.
+The backdrop uses the admitted behind-window capture group, `scale` 1, and a
+Gaussian filter named `mak4.panel.kawase` with normalised edges. The WindowServer
+hook replaces this filter with KWin's passes when active. The panel owns a mask
+layer with compact centre stretching and applies contrast and saturation through
+its configured filter list. The theme's translucent artwork and solid opacity twin
+compose over the backdrop.
 
 `make test-panel-material AUTO_INSTALL=0` checks provider, backdrop and mask
 disposal and repeated geometry, appearance and state changes without native
@@ -86,13 +75,11 @@ The admitted QuartzCore UUID is `5b8ceda1-6957-3595-9775-333dde684699`.
 Installation validates the exact instructions and private call sites used by
 `src/menubar/kawase.c`:
 
-- `CA::OGL::emit_filter`: Identifies Gaussian nodes in backdrop chains from the admitted backdrop
-  visitor and `filter_backdrop` callers.
+- `CA::OGL::emit_filter`: Identifies Gaussian nodes named `mak4.panel.kawase` in
+  backdrop chains from the admitted backdrop visitor and `filter_backdrop` callers.
 
 - `GaussianBlurFilter::render`: Associates the pending surface and input radius with
   `CA::OGL::Context::blur_surface`.
-
-- Capture-scale instruction: Makes backdrop captures use device resolution.
 
 - `Context::array_flush` and `MetalContext::stop_encoders` — Finish QuartzCore's current batch before the Kawase passes use QuartzCore's
   command buffer.
@@ -119,9 +106,8 @@ still covers the whole region, as in KWin.
 
 ### Popup materials
 
-Applet popups take the panel's body over the same blur. A popup's outermost material is a backdrop, one solid
-fill and a chameleon layer. The status runtime gives that fill the theme
-background at 70% and hides the chameleon layer. Nested materials keep their own tint.
+Control Center, status item, and menu popups preserve native Apple Liquid Glass;
+`src/menubar/status.c` does not install a custom popup material over them.
 
 ### Texture ownership
 
@@ -153,8 +139,11 @@ Panel blur has passed live visual acceptance, including the panel edges.
 Retain the algorithm and restoration regression checks when changing the
 renderer:
 
-- `make probe-kawase-hook`: Own-process CARenderer: inactive and restored equivalence, backdrop
-  rendering, saturation and noise, partial redraw, capture scale and P3 output.
+- `make probe-kawase-hook`: Own-process CARenderer: inactive, passive, and
+  restored equivalence, marked panel backdrop rendering, saturation and noise,
+  partial redraw, P3 output, and negative checks verifying that unmarked plain
+  Gaussian, Liquid Glass (leading/trailing colour filters), and sub-1
+  capture-scale backdrops stay pixel-identical to stock QuartzCore.
   A dirty-copy fixture supplies a known changed rectangle and compares the
   retained capture with a full redraw at strengths 1 and 15. Production uses
   the native gstate clip.

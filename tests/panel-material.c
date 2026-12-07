@@ -157,8 +157,13 @@ main(void)
 	backdrop = only_backdrop(view);
 	watch_resource(backdrop);
 	list = MSG(id, backdrop, "filters");
-	CHECK(MSG(unsigned long, list, "count") == 2 &&
-	      mak4_panel_material_configure(view, 5, sat150, NULL,
+	CHECK(MSG(unsigned long, list, "count") == 2);
+	flt = MSG1(id, list, "objectAtIndex:", unsigned long, 0);
+	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
+	              "gaussianBlur") &&
+	      !strcmp(MSG(const char *, MSG(id, flt, "name"), "UTF8String"),
+	              "mak4.panel.kawase"));
+	CHECK(mak4_panel_material_configure(view, 5, sat150, NULL,
 	                                    CGSizeMake(120, 48), 1) &&
 	      MSG(id, backdrop, "filters") == list);
 	colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -210,7 +215,9 @@ main(void)
 	CHECK(MSG(unsigned long, list, "count") == 1);
 	flt = MSG1(id, list, "objectAtIndex:", unsigned long, 0);
 	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
-	              "gaussianBlur"));
+	              "gaussianBlur") &&
+	      !strcmp(MSG(const char *, MSG(id, flt, "name"), "UTF8String"),
+	              "mak4.panel.kawase"));
 	CHECK(!native_materials &&
 	      mak4_panel_material_configure(view, 0, off, NULL,
 	                                    CGSizeMake(120, 48), 1) &&

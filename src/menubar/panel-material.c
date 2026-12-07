@@ -66,6 +66,7 @@ filters(double sigma, struct mak4_contrast contrast)
 		if (!(filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id,
 		                    STR("gaussianBlur"))))
 			goto failed;
+		MSG1(void, filter, "setName:", id, STR("mak4.panel.kawase"));
 		MSG2(void, filter, "setValue:forKey:", id,
 		     MSG1(id, CLS("NSNumber"), "numberWithDouble:", double,
 		          sigma),

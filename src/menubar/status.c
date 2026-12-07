@@ -34,7 +34,6 @@
 #include "panel-image.h"
 #include "popup-anchor.h"
 #include "popup-content.h"
-#include "popup-material.h"
 #include "popup-place.h"
 #include "remote.h"
 #include "spaces.h"
@@ -1747,7 +1746,6 @@ static void unhookall(int final) {
 	mak4_status_registration_unhook();
 	mak4_status_model_unhook();
 	mak4_hook_remove(&backgroundhook);
-	mak4_popup_material_remove();
 	modulestate = "off";
 }
 
@@ -2423,7 +2421,7 @@ set(const char *path)
 	struct mak4_panel_config panel;
 	const char *error;
 	void (^live)(void);
-	id file, parsed, first, background, value, ns_center, ws_center;
+	id file, parsed, first, value, ns_center, ws_center;
 
 	file = MSG1(id, STR(path ? path : ""), "stringByAppendingPathComponent:", id, STR("bar.json"));
 	parsed = mak4_surface_read(file, 0);
@@ -2455,12 +2453,10 @@ set(const char *path)
 	    "v24@0:8@16", 0, 0, (IMP)popupstatusitemmenu);
 	mak4_status_views_hook(&rastercalls);
 	mak4_status_registration_hook();
-	mb_hook_admit(&backgroundhook, "NSStatusItem", "drawStatusBarBackgroundInRect:withHighlight:",
-	    "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48", 0, 0, (IMP)itembackground);
-	background = mak4_get(parsed, "background");
-	if (mak4_kind(background, "NSArray") && mak4_count(background) == 3)
-		mak4_popup_material_install(mak4_double(mak4_at(background, 0)),
-		    mak4_double(mak4_at(background, 1)), mak4_double(mak4_at(background, 2)), 0.7);
+	mb_hook_admit(&backgroundhook, "NSStatusItem",
+	              "drawStatusBarBackgroundInRect:withHighlight:",
+	              "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48", 0, 0,
+	              (IMP)itembackground);
 	if (hostcustom && hookmodules()) {
 		mb_addhook_install(&modulekeyhook, objc_getClass(moduleclassname),
 		    "canBecomeKeyWindow", "B16@0:8", (IMP)modulecanbecomekey);

@@ -848,7 +848,7 @@ STATUS_OBJECTS := build/status-navigation.o build/command-reply.o build/menu-pan
     build/status-entry.o build/status-views.o build/status-slot.o build/status-scene.o \
     build/status-banner.o \
     build/weak-ivar.o build/status-registration.o \
-    $(STATUS_MODELS) build/popup-place.o build/popup-material.o \
+    $(STATUS_MODELS) build/popup-place.o \
     build/menu-control.o build/calls.o build/window-spaces.o build/window-query.o
 STATUS_SOURCES := src/menubar/mb-objc.h src/menubar/status-canvas.h src/menubar/status-navigation.h src/menubar/status.c src/menubar/status-input.h src/objc.h src/inject/calls.h \
     src/menubar/work-area.h \
@@ -964,7 +964,7 @@ build/status-created-test: tests/status-created.m build/status-pixels.o
 test-status-created: build/status-created-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=lifecycle-created ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib"
 	MAK4_PANEL_CHANNEL=lifecycle-subclass ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib" subclass
-build/menubar-status.dylib build/menubar-status-test.dylib: $(STATUS_MODELS) build/popup-material.o src/menubar/popup-material.h
+build/menubar-status.dylib build/menubar-status-test.dylib: $(STATUS_MODELS)
 build/status-registration.o: src/menubar/status-registration.c src/objc.h src/menubar/status-registration.h
 build/status-registration-test: tests/status-registration.c build/status-registration.o
 	$(C99S) tests/status-registration.c build/status-registration.o -framework AppKit -lobjc -o $@

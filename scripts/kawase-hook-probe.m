@@ -70,8 +70,78 @@ static uint8_t *pattern(void) {
 
 static id filter(NSString *type) { return msg_id1((id)NSClassFromString(@"CAFilter"), "filterWithType:", type); }
 
+static id matrix_filter(void) {
+	id matrix = filter(@"colorMatrix");
+	struct kawase_color_matrix m = {{0}};
+	int k;
+	for (k = 0; k < 3; k++) { m.m[k * 5 + k] = 0.6f; m.m[k * 5 + 4] = 0.3f; }
+	m.m[18] = 1;
+	[matrix setValue:((NSValue *(*)(Class, SEL, struct kawase_color_matrix))objc_msgSend)(
+	    NSValue.class, sel_registerName("valueWithCAColorMatrix:"), m) forKey:@"inputColorMatrix"];
+	return matrix;
+}
+
+struct ReportCounts {
+	unsigned marked, blurred, dropped, grown;
+};
+
+static void read_counts(struct ReportCounts *c) {
+	char buf[4096];
+	size_t n = 0;
+	const char *p;
+	int found_main = 0, found_drop = 0;
+	memset(c, 0, sizeof(*c));
+#ifdef MAK4_KAWASE_DYNAMIC
+	FILE *f;
+	if (request("kawase-status", ".", reportPath)) {
+		fputs("kawase-status failed\n", stderr);
+		exit(1);
+	}
+	f = fopen(reportPath, "r");
+#else
+	FILE *f = tmpfile();
+	if (f) {
+		mak4_kawase_report(f);
+		rewind(f);
+	}
+#endif
+	if (f) {
+		n = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+	}
+	buf[n] = '\0';
+	p = buf;
+	while ((p = strstr(p, "; "))) {
+		unsigned m, b, g, d;
+		if (sscanf(p, "; %*u gaussianBlur render(s), %*u blur_surface call(s), %u marked, %u with KWin's passes, %*u left to QuartzCore, %*u blur pyramid(s) allocated, %u damage rect(s) grown", &m, &b, &g) == 3) {
+			c->marked = m; c->blurred = b; c->grown = g;
+			found_main = 1;
+		} else if (sscanf(p, "; %u panel backdrop filter(s) dropped", &d) == 1) {
+			c->dropped = d;
+			found_drop = 1;
+		}
+		p += 2;
+	}
+	if (!found_main || !found_drop) {
+		fprintf(stderr, "unexpected report format:\n%s\n", buf);
+		exit(1);
+	}
+}
+
+static int check_unchanged(const char *tag, const struct ReportCounts *before, const struct ReportCounts *after) {
+	int ok = before->marked == after->marked && before->blurred == after->blurred &&
+	    before->dropped == after->dropped && before->grown == after->grown;
+	printf("%-4s %-46s marked %+d kwin %+d drop %+d dod %+d\n",
+	    ok ? "ok" : "FAIL", tag,
+	    (int)after->marked - (int)before->marked,
+	    (int)after->blurred - (int)before->blurred,
+	    (int)after->dropped - (int)before->dropped,
+	    (int)after->grown - (int)before->grown);
+	return ok;
+}
+
 struct Scene {
-	int scale, backdrop, appleMatrix, contentBlur, leadingMatrix;
+	int scale, backdrop, appleMatrix, contentBlur, leadingMatrix, extraMatrix, extraVibrant, unmarked;
 	double captureScale, radius, stretch;
 	CGColorSpaceRef target;
 	int frames, partial, mover, bar, damaged, height;
@@ -123,19 +193,13 @@ static uint8_t *render(const uint8_t *img, const struct Scene *s) {
 		id blur = filter(@"gaussianBlur");
 		NSMutableArray *filters;
 		b.frame = CGRectMake((double)BX / s->scale, (double)BY / s->scale, (double)BW / s->scale, (double)s->height / s->scale);
+		if (!s->unmarked) msg_void1(blur, "setName:", @"mak4.panel.kawase");
 		[blur setValue:@(s->radius) forKey:@"inputRadius"];
 		filters = [NSMutableArray arrayWithObject:blur];
-		if (s->appleMatrix) {
-			id matrix = filter(@"colorMatrix");
-			struct kawase_color_matrix m = {{0}};
-			int k;
-			for (k = 0; k < 3; k++) { m.m[k * 5 + k] = 0.6f; m.m[k * 5 + 4] = 0.3f; }
-			m.m[18] = 1;
-			[matrix setValue:((NSValue *(*)(Class, SEL, struct kawase_color_matrix))objc_msgSend)(
-			    NSValue.class, sel_registerName("valueWithCAColorMatrix:"), m) forKey:@"inputColorMatrix"];
-			if (s->leadingMatrix) [filters insertObject:matrix atIndex:0];
-			else [filters addObject:matrix];
-		}
+		if (s->leadingMatrix) [filters insertObject:matrix_filter() atIndex:0];
+		if (s->appleMatrix) [filters addObject:matrix_filter()];
+		if (s->extraMatrix) [filters addObject:matrix_filter()];
+		if (s->extraVibrant) [filters addObject:filter(@"vibrantDark")];
 		b.filters = filters;
 		[b setValue:@(s->captureScale) forKey:@"scale"];
 		[box addSublayer:b];
@@ -250,7 +314,9 @@ static void install(int mode, int strength, int saturation, int noise, FILE *out
 	    mode == MAK4_KAWASE_ACTIVE ? "kawase-on" : "kawase-passive", strength, saturation, noise);
 	runtimeCommand(command);
 #else
-	struct Mak4KawaseSettings settings = {strength, saturation, noise};
+	struct Mak4KawaseSettings settings = {
+		strength, saturation * 10, noise, 1000, 1000
+	};
 	const char *err = mak4_kawase_install(patchCodePage, mode, &settings, out);
 	if (err) { fprintf(stderr, "%s\n", err); exit(1); }
 #endif
@@ -259,12 +325,13 @@ static void install(int mode, int strength, int saturation, int noise, FILE *out
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		static const int scales[] = {1, 2}, strengths[] = {1, 5, 10, 15};
-		uint8_t *img, *stock, *stockContent, *stockRefused, *stockRefusedLeading, *under2, *under1, *want;
+		uint8_t *img, *stock, *stockContent, *stockRefused, *stockRefusedLeading, *stockUnmarked, *stockGlass, *stockLow, *stockUnmarkedLow, *stockLeading, *under2, *under1, *want;
 		int ok = 1;
 		FILE *out = stdout;
 		struct Scene plain2 = default_scene(), plain1 = default_scene();
 		struct Scene scene2 = default_scene(), scene1 = default_scene(), content = default_scene();
-		struct Scene refused, refusedLeading, apple, leading, partial, full, barPartial, barFull, low, thin;
+		struct Scene refused, refusedLeading, unmarked, glass, unmarkedLow, apple, appleDouble, leading, partial, full, barPartial, barFull, low, thin;
+		struct ReportCounts before, after;
 		size_t isc, ist;
 
 #ifdef MAK4_KAWASE_DYNAMIC
@@ -284,15 +351,43 @@ int main(int argc, char **argv) {
 		stock = render(img, &scene2); stockContent = render(img, &content);
 		refused = scene2; refused.stretch = 1.125; refused.appleMatrix = 1;
 		stockRefused = render(img, &refused);
-		refusedLeading = refused; refusedLeading.leadingMatrix = 1;
+		refusedLeading = refused; refusedLeading.appleMatrix = 0; refusedLeading.leadingMatrix = 1;
 		stockRefusedLeading = render(img, &refusedLeading);
+		unmarked = scene2; unmarked.unmarked = 1;
+		stockUnmarked = render(img, &unmarked);
+		glass = unmarked; glass.leadingMatrix = 1; glass.appleMatrix = 1; glass.extraVibrant = 1;
+		stockGlass = render(img, &glass);
+		unmarkedLow = unmarked; unmarkedLow.captureScale = 0.25;
+		stockUnmarkedLow = render(img, &unmarkedLow);
+		low = scene2; low.captureScale = 0.25;
+		stockLow = render(img, &low);
+		leading = scene2; leading.leadingMatrix = 1;
+		stockLeading = render(img, &leading);
 		under2 = render(img, &plain2); under1 = render(img, &plain1);
 
 		install(MAK4_KAWASE_PASSIVE, 15, 150, 0, out);
+		read_counts(&before);
+		ok &= compare_render("passive: unmarked backdrop vs stock", img, &unmarked, stockUnmarked, 0);
+		read_counts(&after);
+		ok &= check_unchanged("passive: unmarked ignored", &before, &after);
 		ok &= compare_render("passive backdrop vs stock", img, &scene2, stock, 0);
+		read_counts(&after);
+		{
+			int counted = after.marked > before.marked && after.blurred == before.blurred && after.dropped == before.dropped;
+			printf("%-4s %-46s marked +%u\n", counted ? "ok" : "FAIL", "passive: marked backdrop counted", after.marked - before.marked);
+			ok &= counted;
+		}
 
 		install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
+		read_counts(&before);
 		ok &= compare_render("active: content blur vs stock", img, &content, stockContent, 0);
+		ok &= compare_render("active: unmarked gaussian vs stock", img, &unmarked, stockUnmarked, 0);
+		ok &= compare_render("active: unmarked Liquid Glass vs stock", img, &glass, stockGlass, 0);
+		ok &= compare_render("active: unmarked 0.25 scale vs stock", img, &unmarkedLow, stockUnmarkedLow, 0);
+		ok &= compare_render("active: marked 0.25 scale vs stock", img, &low, stockLow, 0);
+		ok &= compare_render("active: leading matrix chain vs stock", img, &leading, stockLeading, 0);
+		read_counts(&after);
+		ok &= check_unchanged("active: unmarked/native chains untouched", &before, &after);
 		ok &= compare_render("refused blur retains Apple colour chain", img, &refused, stockRefused, 0);
 		ok &= compare_render("refused blur retains a leading colour node", img, &refusedLeading, stockRefusedLeading, 0);
 
@@ -308,11 +403,25 @@ int main(int argc, char **argv) {
 			}
 
 		install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
-		apple = scene2; apple.appleMatrix = 1; leading = apple; leading.leadingMatrix = 1;
+		apple = scene2; apple.appleMatrix = 1;
+		appleDouble = apple; appleDouble.extraMatrix = 1;
 		want = model(under2, 2, 15, 1.5);
 		ok &= compare_render("2x Apple matrix dropped, Saturation 150", img, &apple, want, 1);
-		ok &= compare_render("2x leading Apple matrix dropped, Saturation 150", img, &leading, want, 1);
+		read_counts(&before);
+		ok &= compare_render("2x chained matrix dropped, Sat 150", img, &appleDouble, want, 1);
+		read_counts(&after);
+		{
+			int kwin_ok = after.blurred > before.blurred;
+			printf("%-4s %-46s kwin +%u drop +%u\n", kwin_ok ? "ok" : "FAIL",
+			    "active: marked chained matrix KWin pass", after.blurred - before.blurred, after.dropped - before.dropped);
+			ok &= kwin_ok;
+		}
 		free(want);
+		read_counts(&before);
+		ok &= compare_render("active after drop: unmarked plain vs stock", img, &unmarked, stockUnmarked, 0);
+		ok &= compare_render("active after drop: unmarked Glass vs stock", img, &glass, stockGlass, 0);
+		read_counts(&after);
+		ok &= check_unchanged("active after drop: unmarked untouched", &before, &after);
 
 		partial = scene2; partial.partial = 1; partial.radius = 2;
 		full = scene2; full.radius = 2; full.mover = 1;
@@ -348,9 +457,6 @@ int main(int argc, char **argv) {
 			mak4_kawase_probe_dirty(NULL); free(want);
 		}
 #endif
-		low = scene2; low.captureScale = 0.25;
-		want = model(under2, 2, 15, 1.5); ok &= compare_render("2x capture scale 0.25 -> device scale", img, &low, want, 1); free(want);
-
 		{
 			double worst = 0; int x, y, c, fine; uint8_t *blurred8;
 			thin = scene2; thin.height = 8; blurred8 = render(img, &thin);
@@ -458,7 +564,8 @@ int main(int argc, char **argv) {
 		}
 #endif
 		ok &= compare_render("removed backdrop vs stock", img, &scene2, stock, 0);
-		free(under1); free(under2); free(stockRefusedLeading); free(stockRefused);
+		free(under1); free(under2); free(stockLeading); free(stockLow); free(stockUnmarkedLow);
+		free(stockGlass); free(stockUnmarked); free(stockRefusedLeading); free(stockRefused);
 		free(stockContent); free(stock); free(img); free(targetValues);
 		return ok ? 0 : 1;
 	}
