@@ -33,6 +33,25 @@ See [Mak4](../Commands/Mak4.md) for supported macOS builds, commands and options
   recompiling, and updates `~/Library/Application Support/mak4/panel.json`.
   See [Themes](Themes.md) and [Mak4](../Commands/Mak4.md).
 
+- **Offline core and exporters**: Pure-C layout, hashing and icon models build
+  and test on stock macOS with SIP enabled.
+  Asset exporters run directly without loading any injected runtime.
+  See [Tests](../Tools/Tests.md).
+
+## Use Cases
+
+- **Full KDE desktop**: Run **mak4 1** to enable the Plasma panel, native menu
+  bar and Dock strip retirement, KDE window buttons and Finder folder previews.
+  Run **mak4 0** to restore native macOS surfaces.
+
+- **Single-surface toggles**: Enable individual modules with `-p`, `-m`, `-d`,
+  `-b`, `-f` or `-t --icons`.
+  Each surface runs independently without forcing every system hook on.
+
+- **Offline asset export and testing**: Run `make test AUTO_INSTALL=0` or invoke
+  exporters such as **panel-export**, **tasks-export**, **buttons-export** and
+  **icon-export** without changing live state.
+
 ## Build and Test Safely
 
 Run the own-process test suite to verify builds and contracts without touching

@@ -5,7 +5,8 @@ contribute to `mak4`. Most unit tests, theme changes, config improvements and
 documentation updates run completely offline on a stock macOS machine.
 
 Before submitting a patch, read [AI_POLICY.md](AI_POLICY.md) and
-[AGENTS.md](AGENTS.md).
+[AGENTS.md](AGENTS.md). See [ARCHITECTURE.md](ARCHITECTURE.md) for the
+process-boundary map, invariants and offline-safe entry points.
 
 ## 2-minute offline build and test
 
@@ -28,7 +29,7 @@ installed.
 |---|---|
 | `src/` | Native C99 modules (`panel/`, `menubar/`, `dock/`, `finder/`, `buttons/`, `inject/`, `overview/`), thin Objective-C where Cocoa requires it, and LuaJIT runtime scripts |
 | `config/` | Default runtime configs (`panel.json`, `menubar.json`) |
-| `themes/` | Theme definitions (`oxygen.tsv`) |
+| `themes/` | macOS-to-KDE icon mapping table (`icons.tsv`) |
 | `tests/` | Offline C unit tests and live verification probes |
 | `scripts/` | Exact-build REA helpers (`scripts/rea`), probes and packaging scripts |
 | `docs/` | Project manuals (`docs/Home.md`, `docs/Overviews/Research-Index.md`) |

@@ -14,6 +14,7 @@ KWin userspace for macOS.
   <a href="#install"><b>Install</b></a> ·
   <a href="#usage"><b>Usage</b></a> ·
   <a href="#documentation"><b>Documentation</b></a> ·
+  <a href="ARCHITECTURE.md"><b>Architecture</b></a> ·
   <a href="#project-status"><b>Project status</b></a> ·
   <a href="#contributing"><b>Contributing</b></a> ·
   <a href="#uninstall"><b>Uninstall</b></a>
@@ -96,6 +97,24 @@ Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-t --icons`) takes `1`, `0` and `-s
 `mak4 -t NAME` switches to an installed theme, or searches KDE sources and
 installs an exact or unique match (listing close matches when ambiguous).
 
+### Common use cases
+
+- **Full KDE desktop:** `mak4 1` starts the Plasma panel, retires the native
+  menu bar and Dock strip, enables KDE window buttons and applies Finder folder
+  previews; `mak4 0` restores native macOS.
+- **Individual surfaces only:** toggle a single module without starting the
+  rest, for example `mak4 -b 1` (KDE window buttons only), `mak4 -f 1`
+  (Dolphin-style Finder previews only), or `mak4 -t --icons 1` (themed app and
+  folder icons only).
+- **Offline exporters and tests (SIP enabled):** build and run the pure-C unit
+  suite (`make test AUTO_INSTALL=0`), render Plasma/Aurorae/icon artwork with
+  standalone exporters (`panel-export`, `tasks-export`, `buttons-export`,
+  `icon-export`), or inspect live surfaces read-only (`mak4 -s`) with no
+  system-process injection.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the layered module map, IPC
+boundaries, and standalone tool breakdown.
+
 ## Files and layout
 
 | Area | Paths | Purpose |
@@ -103,7 +122,7 @@ installs an exact or unique match (listing close matches when ambiguous).
 | Installed binaries | `$PREFIX/bin/mak4`, `$PREFIX/libexec/mak4` | CLI entry point, helper binaries and injected dylibs |
 | Installed data | `$PREFIX/share/mak4` | Installed themes, icons and runtime assets |
 | Configuration | `config/panel.json`, `config/menubar.json` | Panel layout, widgets and menu bar rules |
-| Themes | `themes/`, `vendor/` | Theme tables (`oxygen.tsv`) and upstream KDE sources |
+| Themes | `themes/`, `vendor/` | Icon mapping table (`icons.tsv`) and upstream KDE sources |
 | Build and research | `build/`, `build/rea/`, `~/ghidra_scripts/` | Local build outputs, exact-build REA artifacts and Ghidra scripts |
 
 Source layout:
@@ -129,6 +148,7 @@ hooks refuse to load instead of writing into unknown addresses.
 ## Documentation
 
 - [Getting Started](docs/Overviews/Getting-Started.md): first-time setup, architecture overview and daily workflow
+- [Architecture](ARCHITECTURE.md): process boundaries, IPC dataflows, invariants and source map
 - [Themes and Config](docs/Overviews/Themes.md): Plasma themes, icon theming, folder artwork and `panel.json`
 - [docs/Home.md](docs/Home.md): full documentation index
 - [docs/Commands/Mak4.md](docs/Commands/Mak4.md): every command (`man mak4`)
