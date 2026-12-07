@@ -1,5 +1,6 @@
 build/
 backups/
+evidence/
 .DS_Store
 
 # Nothing KDE ships is kept in this repo (see "KDE sources" in the Makefile).
