@@ -430,23 +430,6 @@ copy_out(const char *src, char *out, size_t size)
 }
 
 int
-mak4_bundle_id(char *out, size_t size)
-{
-	struct bundle_hdr hdr;
-	const unsigned char *comp = NULL;
-	unsigned long comp_sz = 0;
-	int rc;
-
-	if (!out || size < CC_SHA256_DIGEST_LENGTH * 2 + 1)
-		return -1;
-	rc = read_bundle_section(&hdr, &comp, &comp_sz);
-	if (rc <= 0)
-		return rc;
-	memcpy(out, hdr.hex, CC_SHA256_DIGEST_LENGTH * 2 + 1);
-	return 1;
-}
-
-int
 mak4_bundle_extract(char *out, size_t size)
 {
 	struct bundle_hdr hdr;

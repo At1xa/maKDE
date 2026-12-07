@@ -176,12 +176,6 @@ surface_from_cfg(struct mak4_panel_config cfg, CGRect screen,
 	};
 }
 
-BOOL
-mak4_panel_bg_docked(void)
-{
-	return bg_docked;
-}
-
 void
 mak4_panel_bg_set_docked(BOOL docked)
 {

@@ -260,12 +260,6 @@ mak4_app_menu_perform_with_display(mach_port_t port, uint32_t cmd,
 	                 0, 0, 200, 0);
 }
 
-int
-mak4_app_menu_perform(mach_port_t port, uint32_t cmd, uint64_t tag)
-{
-	return mak4_app_menu_perform_with_display(port, cmd, tag, 0, 0);
-}
-
 static void
 drop(size_t i)
 {

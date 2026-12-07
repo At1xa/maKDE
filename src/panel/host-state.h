@@ -44,7 +44,6 @@ void mak4_host_status_mark_sent(struct mak4_host_state *state, pid_t pid,
     const char *message);
 
 int mak4_host_disposable_owner(pid_t pid);
-void mak4_host_status_state_dir(char *out, size_t cap);
 void mak4_host_status_state_dir_for(const char *name, char *out, size_t cap);
 void mak4_host_poses(const struct mak4_docking *docking,
     const struct mak4_space_target *targets, size_t count,

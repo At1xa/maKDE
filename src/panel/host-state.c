@@ -124,8 +124,6 @@ void mak4_host_status_state_dir_for(const char *name, char *out, size_t cap) {
 	snprintf(out, cap, "%.*s/mak4/%s", (int)len, base, (name && *name) ? name : "panel");
 }
 
-void mak4_host_status_state_dir(char *out, size_t cap) { mak4_host_status_state_dir_for("panel", out, cap); }
-
 void mak4_host_poses(const struct mak4_docking *docking, const struct mak4_space_target *targets,
     size_t count, struct mak4_panel_motion motion, double now, double *out) {
 	double val = mak4_panel_motion_value(motion, now);

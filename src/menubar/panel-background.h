@@ -16,7 +16,6 @@ enum {
 	MAK4_PANEL_BG_STATUS_LEVEL = kCGStatusWindowLevel + 3
 };
 
-BOOL mak4_panel_bg_docked(void);
 void mak4_panel_bg_set_docked(BOOL docked);
 double mak4_panel_bg_floatingness(void);
 void mak4_panel_bg_set_floatingness(double floatingness);

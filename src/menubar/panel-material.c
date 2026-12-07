@@ -19,14 +19,14 @@ struct parameters {
 	unsigned char flags[8];
 };
 struct material {
-	id backdrop, fill;
+	id backdrop;
 	int strength;
 	struct mak4_contrast contrast;
 };
 
 static Class provider_class;
 static Ivar implementation, storage;
-static char backdrop_key, fill_key;
+static char backdrop_key;
 
 static struct material *
 state(id p)
@@ -120,7 +120,6 @@ update(id self, SEL cmd, id layer, struct parameters parameters)
 	place_frame(m->backdrop, layer, bounds);
 	if ((mask = MSG(id, m->backdrop, "mask")))
 		MSG1(void, mask, "setFrame:", CGRect, bounds);
-	place_frame(m->fill, layer, bounds);
 }
 
 static void
@@ -330,7 +329,6 @@ mak4_panel_material_resize(id view, CGSize size)
 	place_frame(m->backdrop, layer, bounds);
 	if ((mask = MSG(id, m->backdrop, "mask")))
 		MSG1(void, mask, "setFrame:", CGRect, bounds);
-	place_frame(m->fill, layer, bounds);
 	return 1;
 }
 
@@ -354,48 +352,4 @@ mak4_panel_material_refresh(id root)
 	children = MSG(id, root, "subviews");
 	for (i = 0, count = mak4_count(children); i < count; i++)
 		mak4_panel_material_refresh(mak4_at(children, i));
-}
-
-int
-mak4_panel_material_fill(id view, CGColorRef color)
-{
-	id own = provider(view), layer;
-	struct material *m;
-	struct parameters p = { 0 };
-	if (!own)
-		return 0;
-	m = state(own);
-	if (!color) {
-		MSG(void, m->fill, "removeFromSuperlayer");
-		m->fill = nil;
-		objc_setAssociatedObject(own, &fill_key, nil,
-		                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		return 1;
-	}
-	if (!m->fill) {
-		if (!(layer = MSG(id, CLS("CALayer"), "layer")))
-			return 0;
-		MSG1(void, layer, "setName:", id, STR("mak4.material.fill"));
-		objc_setAssociatedObject(own, &fill_key, layer,
-		                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		m->fill = layer;
-	}
-	MSG1(void, m->fill, "setBackgroundColor:", CGColorRef, color);
-	if ((layer = MSG(id, view, "layer")))
-		update(own, NULL, layer, p);
-	return 1;
-}
-
-int
-mak4_panel_material_remove(id view)
-{
-	id own = provider(view);
-	struct material *m;
-	if (!own)
-		return 0;
-	m = state(own);
-	MSG(void, m->backdrop, "removeFromSuperlayer");
-	MSG(void, m->fill, "removeFromSuperlayer");
-	object_setIvar(view, implementation, nil);
-	return 1;
 }

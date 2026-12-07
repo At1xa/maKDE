@@ -65,19 +65,6 @@ void mak4_remote_announce(id object) {
 	post("org.mak4.panel.menu", object);
 }
 
-uint32_t mak4_remote_context(id window) {
-	SEL visible = sel_registerName("_setOcclusionStateIsVisible:");
-	id view = MSG(id, window, "contentView"), context;
-	MSG1(void, view, "setWantsLayer:", BOOL, YES);
-	if (!MSG(BOOL, window, "isVisible")) MSG(void, window, "orderFrontRegardless");
-	if (!MSG1(BOOL, window, "respondsToSelector:", SEL, visible)) return 0;
-	((void (*)(id, SEL, BOOL))objc_msgSend)(window, visible, YES);
-	MSG(void, view, "displayIfNeeded");
-	MSG(void, CLS("CATransaction"), "flush");
-	context = MSG1(id, MSG(id, view, "layer"), "valueForKey:", id, STR("context"));
-	return MSG(unsigned int, MSG1(id, context, "valueForKey:", id, STR("contextId")), "unsignedIntValue");
-}
-
 id mak4_remote_own_port(void) {
 	Dl_info image;
 	CFStringRef port;

@@ -62,17 +62,6 @@ task_ent(SecTaskRef t, const char *k)
 	return ok;
 }
 
-int
-mak4_dock_ownership_self_entitled(const char *k)
-{
-	SecTaskRef t = SecTaskCreateFromSelf(NULL);
-	int ok = task_ent(t, k);
-
-	if (t)
-		CFRelease(t);
-	return ok;
-}
-
 uint32_t
 mak4_dock_ownership_entitlements(void)
 {

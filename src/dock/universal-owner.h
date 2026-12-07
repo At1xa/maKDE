@@ -30,7 +30,6 @@ struct mak4_dock_ownership_contract {
 	int amfi_entitled_exit;
 };
 
-int mak4_dock_ownership_self_entitled(const char *key);
 uint32_t mak4_dock_ownership_entitlements(void);
 int mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out);
 int mak4_dock_ownership_amfi_probe(const char *helper, int *plain_exit,
