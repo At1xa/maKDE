@@ -8,24 +8,30 @@ KWin userspace for macOS.
 mak4 replaces Apple's menu bar and Dock with a KDE Plasma panel and themes
 Finder, window buttons and icons. Native menu bar and Dock stop producing frames.
 
+![mak4 desktop with Plasma panel, KDE window buttons and Dolphin-style Finder](assets/screenshot.png)
+
 ## Features
 
 - **Plasma panel:** Global Menu, System Tray, task manager and clock.
-- **KDE window buttons:** traffic light buttons can be replaced with KDE buttons.
+- **KDE window buttons:** replaces traffic light buttons with KDE buttons.
 - **Dolphin-style Finder:** live picture previews on folder icons and KDE
-  defaults for Finder preferences.
-- **Any Plasma theme:** Oxygen is picked as the default as it aligns with liquid glass.
-- **Pick what you want:** each module is togglable.
-- **Blazingly Fast:** written in suckless style C and LuaJIT for non-runtime config.
+  Finder defaults.
+- **Any Plasma theme:** Oxygen is the default theme.
+- **Modular:** toggle each module independently.
+- **Fast:** written in C and LuaJIT.
 
 ## Install
 
 mak4 is tested on macOS 27.2.1 (build `26B131`) Apple silicon.
 
+Worst-case failure is a WindowServer crash, which logs you out. mak4 injects
+into macOS system processes and matches functions across small binary shifts;
+on untested macOS versions it usually refuses to load.
+
 ```sh
 xcode-select --install
 brew install luajit librsvg cairo pkg-config ffmpeg
-git clone <repository-url> mak4
+git clone https://github.com/At1xa/mak4.git mak4
 cd mak4
 make install
 ```
@@ -70,9 +76,8 @@ mak4 -t --folder set IMAGE
 ```
 
 Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-t --icons`) takes `1`, `0` and `-s`.
-`mak4 -t NAME` switches to an installed theme, or searches KDE sources when not
-installed locally, automatically installing an exact or unique match or listing
-similar matches if ambiguous.
+`mak4 -t NAME` switches to an installed theme, or searches KDE sources and
+installs an exact or unique match (listing close matches when ambiguous).
 
 ## Documentation
 
