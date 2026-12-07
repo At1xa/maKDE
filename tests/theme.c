@@ -206,6 +206,78 @@ int main(int argc, char **argv) {
 	CHECK(!file_exists(path = pathf("%s/backups/test-theme/folder/applied", tmp)));
 	free(path);
 
+	/* mak4_resolve_icon_table: $THEME, root, search_dirs, and default
+	 * icons.tsv. */
+	{
+		char *res, *sdir = pathf("%s/search", tmp);
+		const char *sdirs[1];
+
+		sdirs[0] = sdir;
+		CHECK(setenv("THEME", "/custom/theme.tsv", 1) == 0);
+		res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+		CHECK(res && !strcmp(res, "/custom/theme.tsv"));
+		free(res);
+		unsetenv("THEME");
+
+		res = mak4_resolve_icon_table(tmp, "missing", sdirs, 1);
+		path = pathf("%s/themes/icons.tsv", tmp);
+		CHECK(res && !strcmp(res, path));
+		free(res);
+		free(path);
+
+		test_write_textf(sdir, "themes/breeze.tsv",
+		                 "place\tfolder\tred\n");
+		res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+		path = pathf("%s/themes/breeze.tsv", sdir);
+		CHECK(res && !strcmp(res, path));
+		free(res);
+		free(path);
+
+		test_write_textf(tmp, "themes/breeze.tsv",
+		                 "place\tfolder\tred\n");
+		res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+		path = pathf("%s/themes/breeze.tsv", tmp);
+		CHECK(res && !strcmp(res, path));
+		free(res);
+		free(path);
+		free(sdir);
+	}
+
+	/* Dynamic place host auto resolution and optional user overlay
+	 * icons.tsv. */
+	{
+		char *cfg = pathf("%s/cfg", tmp),
+		     *host_tbl = pathf("%s/host.tsv", tmp);
+		char *lap =
+			pathf("%s/assets/icons/devices/computer-laptop", tmp);
+		char *desk = pathf("%s/assets/icons/devices/computer", tmp);
+		char *tr;
+
+		mkdir_p(lap);
+		mkdir_p(desk);
+		test_write_text(host_tbl, "place\thost\tauto\tthis-Mac\n");
+		test_write_textf(cfg, "icons.tsv",
+		                 "place\t/\tplaces/red\troot-overlay\n");
+		CHECK(setenv("THEME", host_tbl, 1) == 0);
+		CHECK(setenv("STATE", state, 1) == 0);
+		CHECK(setenv("MAK4_CONFIG_DIR", cfg, 1) == 0);
+		remove_tree(state);
+		test_write_text(trace, "");
+		CHECK(theme_run(root, "apply", 0, NULL) == 0);
+		tr = read_text(trace);
+		CHECK(tr && strstr(tr, "foldericon-core\tprepare\t") &&
+		      strstr(tr, "\ttype:com.apple.") &&
+		      (strstr(tr, "devices/computer-laptop") ||
+		       strstr(tr, "devices/computer")) &&
+		      strstr(tr, "\t/\n"));
+		free(tr);
+		unsetenv("MAK4_CONFIG_DIR");
+		free(cfg);
+		free(host_tbl);
+		free(lap);
+		free(desk);
+	}
+
 	unsetenv("MAK4_THEME_TRACE");
 	remove_tree(tmp);
 	free(data_dir); free(table); free(state); free(trace); free(app);

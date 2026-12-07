@@ -24,6 +24,7 @@
 #include "panel/process.h"
 #include "theme-switch.h"
 #include "util.h"
+#include "theme.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 #define CACHE_TAG "v6.8.4-16b"
@@ -634,6 +635,52 @@ after_wait:
 		free(out);
 	}
 	return rc;
+}
+
+static int
+spawn_cmd_async(char *const argv[], char *const envp[], const char *log_path,
+                int verbose, pid_t *pid_out)
+{
+	posix_spawn_file_actions_t act;
+	posix_spawnattr_t attr;
+	int act_ok = 0, attr_ok = 0, err, quiet = !verbose && log_path;
+
+	if ((err = posix_spawn_file_actions_init(&act)))
+		goto fail;
+	act_ok = 1;
+	if ((err = posix_spawn_file_actions_addopen(&act, STDIN_FILENO,
+	                                            "/dev/null", O_RDONLY, 0)))
+		goto fail;
+	if (quiet)
+		err = posix_spawn_file_actions_addopen(
+			      &act, STDOUT_FILENO, log_path,
+			      O_WRONLY | O_CREAT | O_TRUNC, 0644) ||
+		      posix_spawn_file_actions_adddup2(&act, STDOUT_FILENO,
+		                                       STDERR_FILENO);
+	else
+		err = posix_spawn_file_actions_addinherit_np(&act,
+		                                             STDOUT_FILENO) ||
+		      posix_spawn_file_actions_addinherit_np(&act,
+		                                             STDERR_FILENO);
+	if (err || (err = posix_spawnattr_init(&attr)))
+		goto fail;
+	attr_ok = 1;
+	if ((err = posix_spawnattr_setflags(&attr,
+	                                    POSIX_SPAWN_CLOEXEC_DEFAULT)))
+		goto fail;
+	err = posix_spawnp(pid_out, argv[0], &act, &attr, argv,
+	                   envp ? envp : environ);
+fail:
+	if (act_ok)
+		posix_spawn_file_actions_destroy(&act);
+	if (attr_ok)
+		posix_spawnattr_destroy(&attr);
+	if (err) {
+		if (quiet)
+			fprintf(stderr, "%s: %s\n", argv[0], strerror(err));
+		return 127;
+	}
+	return 0;
 }
 
 static int
@@ -2306,26 +2353,15 @@ fail:
 static char *
 resolve_icon_table(const struct theme_ctx *ctx, const struct theme_spec *spec)
 {
-	const char *iname =
-		spec->icon_theme ? path_base(spec->icon_theme) : NULL;
-	char cand[PATH_MAX];
-	size_t i;
+	char *cand = mak4_resolve_icon_table(
+		ctx->root, spec->icon_theme,
+		(const char *const *)ctx->search_dirs.v, ctx->search_dirs.n);
 
-	if (iname) {
-		if (pfmt(cand, sizeof(cand), "%s/themes/%s.tsv", ctx->root,
-		         iname) &&
-		    is_file(cand))
-			return copy_string(cand);
-		for (i = 0; i < ctx->search_dirs.n; i++)
-			if (pfmt(cand, sizeof(cand), "%s/themes/%s.tsv",
-			         ctx->search_dirs.v[i], iname) &&
-			    is_file(cand))
-				return copy_string(cand);
+	if (cand && !is_file(cand)) {
+		free(cand);
+		return NULL;
 	}
-	if (pfmt(cand, sizeof(cand), "%s/themes/oxygen.tsv", ctx->root) &&
-	    is_file(cand))
-		return copy_string(cand);
-	return NULL;
+	return cand;
 }
 
 static int
@@ -2432,11 +2468,20 @@ swap_assets_dir(const struct theme_ctx *ctx, const char *src_dir)
 	return rc;
 }
 
+struct exp_job {
+	pid_t pid;
+	char log_path[PATH_MAX];
+	const char *label, *target;
+	int rc;
+};
+
 struct exp_env {
 	const struct theme_ctx *ctx;
 	const struct theme_spec *spec;
-	const char *plasma_in, *pcol, *scol, *log_path;
+	const char *plasma_in, *pcol, *scol, *stage;
 	char *const *envp;
+	struct exp_job jobs[6];
+	size_t njobs;
 };
 
 static void
@@ -2454,32 +2499,85 @@ push_pair_fallbacks(struct vec *a, const char *flag, const char *primary,
 }
 
 static int
-run_exporter(const struct exp_env *ex, struct vec *a, const char *label,
-             const char *target)
+start_exporter(struct exp_env *ex, struct vec *a, const char *log_name,
+               const char *label, const char *target)
 {
-	int rc = run_cmd_logged(vargv(a), ex->envp, ex->log_path,
-	                        ex->ctx->verbose);
-	char *out;
+	struct exp_job *job = &ex->jobs[ex->njobs];
+	int err;
 
-	vfree(a);
-	if (rc == 0)
-		return 0;
-	if ((out = read_text(ex->log_path))) {
-		if (strstr(out, "Library not loaded") ||
-		    strstr(out, "librsvg") || strstr(out, "libcairo") ||
-		    strstr(out, "image not found"))
-			fputs("Install librsvg via Homebrew (`brew install "
-			      "librsvg`) to export custom or non-default KDE "
-			      "SVG themes.\n",
-			      stderr);
-		free(out);
+	memset(job, 0, sizeof(*job));
+	job->label = label;
+	job->target = target;
+	if (!pfmt(job->log_path, sizeof(job->log_path), "%s/%s", ex->stage,
+	          log_name)) {
+		vfree(a);
+		return -1;
 	}
-	return -errf("%s failed for %s", label, target);
+	err = spawn_cmd_async(vargv(a), ex->envp, job->log_path,
+	                      ex->ctx->verbose, &job->pid);
+	vfree(a);
+	if (err) {
+		job->pid = 0;
+		job->rc = err;
+		return -errf("%s failed for %s", label, target);
+	}
+	ex->njobs++;
+	return 0;
 }
 
 static int
-run_frame_export(const struct exp_env *ex, const char *bin, int solid,
-                 const char *out_path, const char *label)
+wait_exporters(struct exp_env *ex)
+{
+	size_t i;
+	int failed = 0;
+
+	for (i = 0; i < ex->njobs; i++) {
+		struct exp_job *job = &ex->jobs[i];
+		int status = 0;
+		char *out;
+
+		if (job->pid <= 0)
+			continue;
+		while (waitpid(job->pid, &status, 0) < 0)
+			if (errno != EINTR) {
+				job->rc = 1;
+				break;
+			}
+		job->pid = 0;
+		if (!job->rc)
+			job->rc = WIFEXITED(status) ? WEXITSTATUS(status) :
+			                              128 + WTERMSIG(status);
+		if (job->rc != 0) {
+			if (!ex->ctx->verbose &&
+			    (out = read_text(job->log_path))) {
+				if (nonempty(out))
+					fprintf(stderr, "%s%s", out,
+					        out[strlen(out) - 1] == '\n' ?
+					                "" :
+					                "\n");
+				if (strstr(out, "Library not loaded") ||
+				    strstr(out, "librsvg") ||
+				    strstr(out, "libcairo") ||
+				    strstr(out, "image not found"))
+					fputs("Install librsvg via Homebrew "
+					      "(`brew install librsvg`) to "
+					      "export custom or non-default "
+					      "KDE SVG themes.\n",
+					      stderr);
+				free(out);
+			}
+			errf("%s failed for %s", job->label, job->target);
+			failed = 1;
+		}
+		unlink(job->log_path);
+	}
+	return failed ? -1 : 0;
+}
+
+static int
+start_frame_export(struct exp_env *ex, const char *bin, int solid,
+                   const char *out_path, const char *log_name,
+                   const char *label)
 {
 	struct vec a = { 0 };
 
@@ -2491,12 +2589,12 @@ run_frame_export(const struct exp_env *ex, const char *bin, int solid,
 	push_color_flags(&a, ex->ctx, ex->pcol, ex->scol);
 	vpush(&a, ex->plasma_in);
 	vpush(&a, out_path);
-	return run_exporter(ex, &a, label, ex->spec->name);
+	return start_exporter(ex, &a, log_name, label, ex->spec->name);
 }
 
 static int
-export_icons(const struct exp_env *ex, const char *bin, const char *out_tray,
-             const char *out_icons)
+start_export_icons(struct exp_env *ex, const char *bin, const char *out_tray,
+                   const char *out_icons)
 {
 	char *table = resolve_icon_table(ex->ctx, ex->spec), *fb[4];
 	int m, p, i, rc = 0;
@@ -2532,9 +2630,10 @@ export_icons(const struct exp_env *ex, const char *bin, const char *out_tray,
 		}
 		vpush(&a, "--out");
 		vpush(&a, m ? out_icons : out_tray);
-		rc = run_exporter(ex, &a,
-		                  m ? "icon-export icons" : "icon-export tray",
-		                  ex->spec->name);
+		rc = start_exporter(ex, &a, m ? ".icons.log" : ".tray.log",
+		                    m ? "icon-export icons" :
+		                        "icon-export tray",
+		                    ex->spec->name);
 	}
 	free(table);
 	for (i = 0; i < 4; i++)
@@ -2582,6 +2681,7 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 			             "%s/build",
 			             ctx->root);
 	}
+	memset(&ex, 0, sizeof(ex));
 	ex.ctx = ctx;
 	ex.spec = spec;
 	ex.plasma_in =
@@ -2600,24 +2700,21 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 	for (i = 0; i < LEN(out_subs); i++)
 		if (!pfmt(out[i], sizeof(out[i]), "%s/%s", stage, out_subs[i]))
 			return -1;
-	ex.log_path = out[7];
+	ex.stage = stage;
 	ex.envp = build_clean_env(ctx, &env);
 	mkdir_p(ctx->data_dir);
 	mak4_remove_tree(stage, 0);
 	mkdir_p(stage);
 
 	step_msg("[1/5] Exporting panel frames...");
-	if (run_frame_export(&ex, bins[0], 0, out[0], "panel-export") < 0 ||
-	    run_frame_export(&ex, bins[0], 1, out[1], "panel-export solid") <
-	            0)
+	if (start_frame_export(&ex, bins[0], 0, out[0], ".panel.log",
+	                       "panel-export") < 0 ||
+	    start_frame_export(&ex, bins[0], 1, out[1], ".panel-solid.log",
+	                       "panel-export solid") < 0)
 		goto fail;
-	if (copy_plasmarc(ctx, spec, out[0]) < 0 ||
-	    copy_tree_overwrite(out[0], out[2]) < 0) {
-		errf("failed staging dock panel assets");
-		goto fail;
-	}
 	step_msg("[2/5] Exporting task frames...");
-	if (run_frame_export(&ex, bins[1], 0, out[3], "tasks-export") < 0)
+	if (start_frame_export(&ex, bins[1], 0, out[3], ".tasks.log",
+	                       "tasks-export") < 0)
 		goto fail;
 	step_msg("[3/5] Exporting window buttons...");
 	vpush(&a, bins[2]);
@@ -2631,16 +2728,23 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 		if (nonempty(spec->dark_color_file))
 			vpush(&a, spec->dark_color_file);
 	}
-	if (run_exporter(&ex, &a,
-	                 spec->decoration ? "aurorae-export" :
-	                                    "buttons-export",
-	                 spec->decoration ? spec->decoration : spec->name) < 0)
+	if (start_exporter(
+		    &ex, &a, ".buttons.log",
+		    spec->decoration ? "aurorae-export" : "buttons-export",
+		    spec->decoration ? spec->decoration : spec->name) < 0)
 		goto fail;
 	step_msg("[4/5] Exporting tray and app icons...");
-	if (spec->icon_dir && export_icons(&ex, bins[3], out[5], out[6]) < 0)
+	if (spec->icon_dir &&
+	    start_export_icons(&ex, bins[3], out[5], out[6]) < 0)
 		goto fail;
+	if (wait_exporters(&ex) < 0)
+		goto fail;
+	if (copy_plasmarc(ctx, spec, out[0]) < 0 ||
+	    copy_tree_overwrite(out[0], out[2]) < 0) {
+		errf("failed staging dock panel assets");
+		goto fail;
+	}
 
-	unlink(out[7]);
 	body = pathf("name=%s\naccent=%s\ndecoration=%s\nversion=%s\n",
 	             spec->name, ctx->has_accent ? ctx->accent_hex : "",
 	             spec->decoration ? spec->decoration : "", CACHE_TAG);
@@ -2660,6 +2764,8 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 		errf("cannot install %s assets",
 		     final_dir == stage ? "staged" : "cached");
 fail:
+	if (rc < 0)
+		wait_exporters(&ex);
 	mak4_remove_tree(stage, 0);
 	vfree(&env);
 	return rc;

@@ -119,7 +119,7 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 	static const char *const files[] = {
 		"config/panel.json",
 		"config/menubar.json",
-		"themes/oxygen.tsv",
+		"themes/icons.tsv",
 		"profiles/macos14-settings.tsv",
 		"assets/panel/pieces.tsv",
 		"assets/panel/solid/pieces.tsv",

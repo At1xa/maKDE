@@ -60,15 +60,19 @@ mak4 -t --folder -s backup-dir
 mak4 -t --folder restore backup-dir
 .Ed
 .Pp
-.Pa themes/oxygen.tsv
-maps macOS targets to KDE icon names using four
+.Pa themes/icons.tsv
+maps macOS targets to KDE/freedesktop icon names using four
 tab-separated columns (\f(CRKIND\fR, \f(CRTARGET\fR, \f(CRICON\fR, \f(CRNOTE\fR).
-Lines starting with \f(CR#\fR are comments, and \f(CR#?\fR marks optional entries left
-disabled.
+Lines starting with \f(CR#\fR are comments.
 .Bl -tag -width 7n -compact
 .It Li place
-Targets \f(CRfolder\fR, \f(CRtype:UTI\fR or a directory path such as
+Targets \f(CRfolder\fR, \f(CRhost\fR, \f(CRtype:UTI\fR or a directory path such as
 .Pa / .
+\f(CRplace host auto\fR resolves the current Mac's hardware model UTI at runtime and selects
+.Pa devices/computer-laptop
+on laptops or
+.Pa devices/computer
+on desktops.
 .It Li app
 Targets an application bundle path such as
 .Pa /Applications/Safari.app .
@@ -78,8 +82,12 @@ Names
 inside the active icon theme, such as
 .Pa places/folder
 or
-.Pa apps/konqueror .
+.Pa apps/konqueror ,
+or \f(CRauto\fR for \f(CRplace host\fR.
 .El
+.Pp
+To map extra apps or places without editing the shipped table, add rows to
+the optional user overlay at \f(CR\(ti/Library/Application Support/mak4/icons.tsv\fR.
 .Sh PANEL AND MENU BAR CONFIGURATION
 Default JSON templates live in
 .Pa config/panel.json
@@ -137,8 +145,10 @@ for the complete environment variable list.
 Default full-panel configuration template.
 .It Pa config/menubar.json
 Default standalone 24 pt menu-bar configuration.
-.It Pa themes/oxygen.tsv
-Tab-separated Oxygen icon mapping table for places and apps.
+.It Pa themes/icons.tsv
+Tab-separated macOS-to-KDE/freedesktop icon mapping table for places and apps.
+.It Li \(ti/Library/Application Support/mak4/icons.tsv
+Optional user icon mapping overlay loaded after the base table.
 .It Li \(ti/Library/Application Support/mak4/panel.json
 Active user panel settings.
 .It Pa \(ti/.local/share/mak4/

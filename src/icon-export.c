@@ -759,6 +759,17 @@ copy_icon_license(const char *icons_dir, const char *out_dir,
 }
 
 static void
+add_unique_item(struct vec *items, const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < items->n; i++)
+		if (!strcmp(items->v[i], name))
+			return;
+	vpush(items, name);
+}
+
+static void
 parse_table_items(const char *tsv_path, struct vec *items)
 {
 	char *text, *p, *nl;
@@ -767,8 +778,6 @@ parse_table_items(const char *tsv_path, struct vec *items)
 		die("cannot read table: %s", tsv_path);
 	for (p = text; *p; p = *nl ? nl + 1 : nl) {
 		char *t1, *t2, *t3, *end;
-		size_t i;
-		int dup = 0;
 
 		nl = p + strcspn(p, "\r\n");
 		if (p == nl || *p == '#')
@@ -784,12 +793,13 @@ parse_table_items(const char *tsv_path, struct vec *items)
 		if (end <= t2)
 			continue;
 		t3 = pathf("%.*s", (int)(end - t2), t2);
-		for (i = 0; i < items->n && !dup; i++)
-			dup = !strcmp(items->v[i], t3);
-		if (dup)
-			free(t3);
-		else
-			vpush_owned(items, t3);
+		if (!strcmp(t3, "auto")) {
+			add_unique_item(items, "devices/computer-laptop");
+			add_unique_item(items, "devices/computer");
+		} else {
+			add_unique_item(items, t3);
+		}
+		free(t3);
 	}
 	free(text);
 	if (items->n > 1)

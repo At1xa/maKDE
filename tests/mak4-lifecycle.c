@@ -362,7 +362,8 @@ int main(int argc, char **argv) {
 		4);
 	free(path);
 
-	test_write_textf(tmp, "themes/oxygen.tsv", "place\tfolder\tplaces/folder\n");
+	test_write_textf(tmp, "themes/icons.tsv",
+	                 "place\tfolder\tplaces/folder\n");
 	path = pathf("%s/assets/icons/places/folder", tmp); mkdir_p(path); free(path);
 	unlink(backup); self = binary;
 	CHECK(setenv("MAK4_FIXTURE_AGGREGATE", "1", 1) == 0);

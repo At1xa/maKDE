@@ -1,7 +1,7 @@
-# Oxygen theme for mak4 icon-theme. Tab-separated: KIND	TARGET	ICON	NOTE
-# KIND place: TARGET is a foldericon target (folder, type:UTI, or a path such as /).
-# KIND app:   TARGET is an application path. ICON is CATEGORY/NAME in the icon theme.
-# Lines starting with # are ignored; "#?" lines are optional suggestions left disabled.
+# macOS-to-KDE/freedesktop icon mapping table. Tab-separated: KIND	TARGET	ICON	NOTE
+# KIND place: TARGET is a foldericon target (folder, host, type:UTI, or a path such as /).
+# KIND app:   TARGET is an application path. ICON is CATEGORY/NAME in the icon theme, or auto for host.
+# Lines starting with # are ignored.
 place	folder	places/folder	every-plain-folder
 place	/	devices/drive-harddisk	Macintosh-HD
 place	type:com.apple.storage-internal	devices/drive-harddisk	other-internal-volumes
@@ -10,9 +10,7 @@ place	type:com.apple.storage-removable	devices/drive-removable-media	removable-m
 place	type:public.optical-storage-media	devices/media-optical	CDs
 place	type:public.dvd-media	devices/media-optical-dvd	DVDs
 place	type:public.cdda-audio	devices/media-optical	audio-CDs(Apple-draws-them-like-CDs;-they-share-bitmaps)
-place	type:com.apple.macbookpro-13-2022-space-gray	devices/computer-laptop	this-Mac
-place	type:com.apple.macbookpro-13-2022-silver	devices/computer-laptop	this-Mac-model-variant
-place	type:com.apple.macbookpro-13-2022	devices/computer-laptop	this-Mac-model
+place	host	auto	this-Mac
 place	type:com.apple.home-folder	places/user-home	home-folder
 place	type:com.apple.desktop-folder	places/user-desktop	Desktop
 place	type:com.apple.documents-folder	places/folder-documents	Documents
@@ -94,23 +92,4 @@ app	/System/Library/CoreServices/Applications/DVD Player.app	devices/media-optic
 app	/System/Library/CoreServices/Help Viewer.app	apps/help-browser	KHelpCenter
 app	/System/Library/CoreServices/Installer.app	apps/system-software-install	installer
 app	/System/Library/CoreServices/Software Update.app	apps/system-software-update	updates
-app	/Applications/KDE Connect.app	apps/kdeconnect	Oxygen-icon-of-the-same-app
-app	/Applications/Inkscape.app	apps/inkscape	Oxygen-icon-of-the-same-app
-app	/Applications/Firefox.app	apps/internet-web-browser	generic-web-browser
-app	/Applications/qBittorrent.app	apps/ktorrent	KTorrent
-app	/Applications/GrandPerspective.app	apps/filelight	Filelight(disk-usage)
-app	/Applications/Element.app	apps/org.kde.neochat	NeoChat(KDE-Matrix-client)
-app	/Applications/IINA.app	apps/kmplayer	KMPlayer
-app	/Applications/Whisky.app	apps/wine	Wine
-app	/Applications/Steam.app	apps/preferences-desktop-gaming	games
-app	/Applications/IntelliJ IDEA CE.app	apps/kdevelop	KDevelop(IDE)
-app	/Applications/LibreOffice.app	categories/applications-office	office-suite
-app	/Applications/OBS.app	devices/camera-video	recording
-app	/Applications/YubiKey Manager.app	devices/secure-card	security-key
-app	/Applications/Vesktop.app	apps/konversation	chat(creative)
-#?app	/Applications/Ghostty.app	apps/yakuake	drop-down-terminal
-#?app	/Applications/zoom.us.app	apps/kamoso	video-calls
-#?app	/Applications/Microsoft Teams.app	apps/kamoso	video-calls
-#?app	/Applications/calibre.app	apps/okular	ebooks
-app	/Applications/Krita.app	apps/krita	Oxygen-icon-of-the-same-app(largest-is-128-px)
 app	/System/Library/CoreServices/Tips.app	apps/ktip	KTip

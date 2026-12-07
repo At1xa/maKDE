@@ -1,6 +1,9 @@
 #define _DARWIN_C_SOURCE
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreServices/CoreServices.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -48,9 +51,9 @@ struct theme {
 	const char *root, *verb;
 	char *table, *state, *core, *appcore;
 	struct theme_entry *entries;
-	size_t nentries;
+	size_t nentries, entry_cap;
 	struct theme_backup *backups;
-	size_t nbackups;
+	size_t nbackups, backup_cap;
 };
 
 struct theme_tile {
@@ -89,11 +92,8 @@ theme_image_label(const char *image, const char *root)
 static char *
 theme_resolve_table(const char *root)
 {
-	const char *env = getenv("THEME"), *base, *name;
-	char theme_name[256], data_dir[1024], path[PATH_MAX];
+	char theme_name[256] = "";
 
-	if (env && *env)
-		return copy_string(env);
 	if (!mak4_kde_resolve_setting("MAK4_ICON_THEME", "kdeglobals][Icons",
 	                              "Theme", "", theme_name,
 	                              sizeof(theme_name)) ||
@@ -101,27 +101,43 @@ theme_resolve_table(const char *root)
 		mak4_kde_resolve_setting("MAK4_THEME", "plasmarc][Theme",
 		                         "name", "oxygen", theme_name,
 		                         sizeof(theme_name));
-	if (*theme_name) {
-		size_t idx;
-		int rc;
+	return mak4_resolve_icon_table(root, theme_name, NULL, 0);
+}
 
-		base = strrchr(theme_name, '/');
-		name = (base && base[1]) ? base + 1 : theme_name;
-		snprintf(path, sizeof(path), "%s/themes/%s.tsv", root, name);
-		if (file_exists(path))
-			return copy_string(path);
-		for (idx = 0; (rc = mak4_kde_search_dir(
-				       idx, data_dir, sizeof(data_dir))) >= 0;
-		     idx++) {
-			if (!rc)
-				continue;
-			if (snprintf(path, sizeof(path), "%s/themes/%s.tsv",
-			             data_dir, name) > 0 &&
-			    file_exists(path))
-				return copy_string(path);
-		}
+static int
+theme_resolve_host(char *target, size_t tsz, char *image, size_t isz)
+{
+	char model[128], uti[256];
+	size_t len = sizeof(model);
+	CFStringRef cf_model, cf_uti;
+	int laptop, ok = 0;
+
+	if (sysctlbyname("hw.model", model, &len, NULL, 0) < 0 || !model[0])
+		return 0;
+	model[sizeof(model) - 1] = '\0';
+	cf_model =
+		CFStringCreateWithCString(NULL, model, kCFStringEncodingUTF8);
+	if (!cf_model)
+		return 0;
+	cf_uti = UTTypeCreatePreferredIdentifierForTag(
+		CFSTR("com.apple.device-model-code"), cf_model, NULL);
+	if (cf_uti &&
+	    CFStringGetCString(cf_uti, uti, sizeof(uti),
+	                       kCFStringEncodingUTF8) &&
+	    uti[0]) {
+		laptop = UTTypeConformsTo(cf_uti,
+		                          CFSTR("com.apple.mac.laptop")) ||
+		         strstr(model, "Book") != NULL;
+		snprintf(target, tsz, "type:%s", uti);
+		snprintf(image, isz, "%s",
+		         laptop ? "devices/computer-laptop" :
+		                  "devices/computer");
+		ok = 1;
 	}
-	return pathf("%s/themes/oxygen.tsv", root);
+	if (cf_uti)
+		CFRelease(cf_uti);
+	CFRelease(cf_model);
+	return ok;
 }
 
 static char *
@@ -154,39 +170,53 @@ theme_slug(const char *target)
 }
 
 static void
-theme_entries(struct theme *theme, int argc, char **argv)
+theme_load_table(struct theme *theme, const char *table_path, int argc,
+                 char **argv)
 {
 	struct theme_entry *entry;
 	FILE *file;
 	char *line = NULL, *kind, *target, *image, *end, *slug;
-	char rel[PATH_MAX], buf[PATH_MAX];
+	char rel[PATH_MAX], buf[PATH_MAX], host_target[300], host_image[64];
 	size_t capacity = 0;
 	int i;
 
-	if (!(file = fopen(theme->table, "r")))
-		die("open %s:", theme->table);
+	if (!(file = fopen(table_path, "r")))
+		die("open %s:", table_path);
 	while (getline(&line, &capacity, file) >= 0) {
 		kind = line;
 		if (*kind == '#' || *kind == '\n' || !*kind)
 			continue;
 		if (!(target = strchr(kind, '\t')) ||
 		    !(image = strchr(target + 1, '\t')))
-			die("malformed theme entry in %s", theme->table);
+			die("malformed theme entry in %s", table_path);
 		*target++ = *image++ = '\0';
 		if ((end = strpbrk(image, "\t\r\n")))
 			*end = '\0';
 		if (strcmp(kind, "app") && strcmp(kind, "place"))
 			die("unknown theme entry kind: %s", kind);
 		if (!*target || !*image)
-			die("empty theme target or image in %s", theme->table);
+			die("empty theme target or image in %s", table_path);
+		if (!strcmp(kind, "place") && !strcmp(target, "host")) {
+			if (!theme_resolve_host(
+				    host_target, sizeof(host_target),
+				    host_image, sizeof(host_image)))
+				continue;
+			target = host_target;
+			if (!strcmp(image, "auto"))
+				image = host_image;
+		}
 		for (i = 0;
 		     i < argc && (!*argv[i] || !strstr(target, argv[i])); i++)
 			;
 		if (argc && i == argc)
 			continue;
-		theme->entries =
-			erealloc(theme->entries,
-			         (theme->nentries + 1) * sizeof(*entry));
+		if (theme->nentries == theme->entry_cap) {
+			theme->entry_cap =
+				theme->entry_cap ? theme->entry_cap * 2 : 16;
+			theme->entries =
+				erealloc(theme->entries,
+				         theme->entry_cap * sizeof(*entry));
+		}
 		entry = &theme->entries[theme->nentries++];
 		memset(entry, 0, sizeof(*entry));
 		entry->app = !strcmp(kind, "app");
@@ -202,9 +232,27 @@ theme_entries(struct theme *theme, int argc, char **argv)
 		free(slug);
 	}
 	if (ferror(file))
-		die("read %s:", theme->table);
+		die("read %s:", table_path);
 	free(line);
 	fclose(file);
+}
+
+static void
+theme_entries(struct theme *theme, int argc, char **argv)
+{
+	const char *cfg, *home;
+	char overlay[PATH_MAX] = "";
+
+	theme_load_table(theme, theme->table, argc, argv);
+	if ((cfg = getenv("MAK4_CONFIG_DIR")) && *cfg)
+		snprintf(overlay, sizeof(overlay), "%s/icons.tsv", cfg);
+	else if ((home = getenv("HOME")) && *home)
+		snprintf(overlay, sizeof(overlay),
+		         "%s/Library/Application Support/mak4/icons.tsv",
+		         home);
+	if (overlay[0] && strcmp(overlay, theme->table) &&
+	    file_exists(overlay))
+		theme_load_table(theme, overlay, argc, argv);
 }
 
 static void
@@ -219,8 +267,12 @@ theme_backup_add(struct theme *theme, const char *dir)
 			return;
 	if (!manifest_exists(dir))
 		return;
-	theme->backups = erealloc(theme->backups,
-	                          (theme->nbackups + 1) * sizeof(*backup));
+	if (theme->nbackups == theme->backup_cap) {
+		theme->backup_cap =
+			theme->backup_cap ? theme->backup_cap * 2 : 16;
+		theme->backups = erealloc(theme->backups,
+		                          theme->backup_cap * sizeof(*backup));
+	}
 	backup = &theme->backups[theme->nbackups++];
 	memset(backup, 0, sizeof(*backup));
 	backup->dir = copy_string(dir);
@@ -579,17 +631,28 @@ cpu_workers(size_t limit)
 	return limit && n > limit ? limit : n;
 }
 
-static void
-theme_wait_entries(struct theme *theme, size_t count)
+static int
+theme_wait_one(struct theme *theme)
 {
-	size_t j;
+	int status;
+	pid_t pid;
+	size_t i;
 
-	for (j = 0; j < count; j++)
-		if (theme->entries[j].pid) {
-			theme->entries[j].result =
-				wait_status(theme->entries[j].pid);
-			theme->entries[j].pid = 0;
+	do {
+		pid = waitpid(-1, &status, 0);
+	} while (pid < 0 && errno == EINTR);
+	if (pid <= 0)
+		return 0;
+	for (i = 0; i < theme->nentries; i++) {
+		if (theme->entries[i].pid == pid) {
+			theme->entries[i].result =
+				WIFEXITED(status) ? WEXITSTATUS(status) :
+						    128 + WTERMSIG(status);
+			theme->entries[i].pid = 0;
+			return 1;
 		}
+	}
+	return 1;
 }
 
 static void
@@ -763,14 +826,15 @@ theme_apply(struct theme *theme)
 	/* Every backup's state, once: resolve reuses them. */
 	theme_load_backups(theme, 1);
 	theme_step("states");
-	for (i = 0; i < theme->nentries; i++)
+	for (i = 0; i < theme->nentries; i++) {
+		if (active >= cpus && theme_wait_one(theme))
+			active--;
 		if (theme_start_entry(theme, &theme->entries[i], &skipped,
-		                      &failed) &&
-		    ++active == cpus) {
-			theme_wait_entries(theme, i + 1);
-			active = 0;
-		}
-	theme_wait_entries(theme, theme->nentries);
+		                      &failed))
+			active++;
+	}
+	while (active > 0 && theme_wait_one(theme))
+		active--;
 	for (i = 0; i < theme->nentries; i++) {
 		entry = &theme->entries[i];
 		if (entry->result < 0)
@@ -851,16 +915,16 @@ theme_verify(struct theme *theme)
 		if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
 		               0600)) < 0)
 			die("open %s:", path);
+		if (active >= cpus && theme_wait_one(theme))
+			active--;
 		entry->pid = spawn_exec((char *[]){ theme->core, "verify-size",
 		                                    entry->dir, NULL },
 		                        fd, fd);
 		close(fd);
-		if (++active == cpus) {
-			theme_wait_entries(theme, i + 1);
-			active = 0;
-		}
+		active++;
 	}
-	theme_wait_entries(theme, theme->nentries);
+	while (active > 0 && theme_wait_one(theme))
+		active--;
 	for (i = 0; i < theme->nentries; i++) {
 		entry = &theme->entries[i];
 		if (entry->result < 0)

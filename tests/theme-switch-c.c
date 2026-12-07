@@ -337,7 +337,7 @@ env_init(struct test_env *e, const char *tmp, const char *tag,
 		write_mock_exporters(bdir, e->calls_log);
 		free(bdir);
 		test_write_textf(e->root, "config/panel.json", "{}\n");
-		test_write_textf(e->root, "themes/oxygen.tsv",
+		test_write_textf(e->root, "themes/icons.tsv",
 		                 "place\tfolder\tplaces/folder\tnote\n");
 	}
 }

@@ -50,17 +50,22 @@ mak4 -t --folder -s backup-dir
 mak4 -t --folder restore backup-dir
 ```
 
-`themes/oxygen.tsv` maps macOS targets to KDE icon names using four
+`themes/icons.tsv` maps macOS targets to KDE/freedesktop icon names using four
 tab-separated columns (`KIND`, `TARGET`, `ICON`, `NOTE`).
-Lines starting with `#` are comments, and `#?` marks optional entries left
-disabled.
+Lines starting with `#` are comments.
 
-- `place`: Targets `folder`, `type:UTI` or a directory path such as `/`.
+- `place`: Targets `folder`, `host`, `type:UTI` or a directory path such as `/`.
+  `place host auto` resolves the current Mac's hardware model UTI at runtime
+  and selects `devices/computer-laptop` on laptops or `devices/computer` on
+  desktops.
 
 - `app`: Targets an application bundle path such as `/Applications/Safari.app`.
 
 - `ICON`: Names `CATEGORY/NAME` inside the active icon theme, such as `places/folder`
-  or `apps/konqueror`.
+  or `apps/konqueror`, or `auto` for `place host`.
+
+To map extra apps or places without editing the shipped table, add rows to
+the optional user overlay at `~/Library/Application Support/mak4/icons.tsv`.
 
 ## Panel and Menu Bar Configuration
 
@@ -113,7 +118,9 @@ See [Mak4](../Commands/Mak4.md) for the complete environment variable list.
 
 - `config/menubar.json`: Default standalone 24 pt menu-bar configuration.
 
-- `themes/oxygen.tsv`: Tab-separated Oxygen icon mapping table for places and apps.
+- `themes/icons.tsv`: Tab-separated macOS-to-KDE/freedesktop icon mapping table for places and apps.
+
+- `~/Library/Application Support/mak4/icons.tsv`: Optional user icon mapping overlay loaded after the base table.
 
 - `~/Library/Application Support/mak4/panel.json`: Active user panel settings.
 

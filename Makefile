@@ -294,7 +294,7 @@ MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/icons.c
 MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
 build/bundle.o: src/bundle.c src/bundle.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
-build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/asset-path.h src/panel/process.h src/util.h | build
+build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/panel/process.h src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 build/mak4-runtime: src/runtime-ctl.c src/digest.h src/util.c src/util.h | build
 	$(C99S) src/runtime-ctl.c src/util.c -o $@
@@ -330,7 +330,7 @@ test-standalone-binary: build/standalone-binary-test build/mak4
 	./build/standalone-binary-test "$(CURDIR)/build/mak4"
 build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/asset-path.c src/util.c -o $@
-build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/asset-path.h src/panel/process.c src/panel/process.h src/panel/exit-wait.c src/panel/exit-wait.h src/util.c src/util.h | build
+build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/panel/process.c src/panel/process.h src/panel/exit-wait.c src/panel/exit-wait.h src/util.c src/util.h | build
 	$(C99S) tests/theme-switch-c.c src/util.c src/panel/process.c src/panel/exit-wait.c -o $@
 .PHONY: test-theme-switch-c
 test-theme-switch-c: build/theme-switch-c-test
