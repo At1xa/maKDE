@@ -1,5 +1,10 @@
 WindowServer drag exclusion under the replacement panel.
 
+This patch stops users from dragging app windows underneath the docked Plasma
+panel.
+WindowServer's top drag exclusion expands to the panel height while the cached
+native menu-bar height stays unchanged.
+
 The panel reserves its docked top strip in WindowServer's native drag exclusion
 region. Native menu height stays unchanged. AppKit caches the published height;
 changing that height leaves native menus misplaced after panel shutdown.

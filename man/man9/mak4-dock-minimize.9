@@ -1,10 +1,15 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-DOCK-MINIMIZE 9
 .Os mak4
 .Sh NAME
 .Nm mak4-dock-minimize
 .Nd Animate windows toward replacement panel icons
 .Sh DESCRIPTION
+When a user minimizes a window while Dock is retired, this patch redirects the
+animation to the matching panel task icon.
+If no panel icon exists, the animation disables instead of flying to the old
+Dock edge.
+.Pp
 The panel publishes painted task-icon rectangles keyed by Process Serial
 Number.
 Coordinates use WindowServer's top-left origin.

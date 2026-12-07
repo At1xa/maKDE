@@ -11,7 +11,16 @@
 .Pp
 \f(CRscripts/windowserver kawase-off|kawase-status|kawase-trace\fR
 .Sh DESCRIPTION
-The WindowServer runtime implements KWin 6.8's dual Kawase backdrop blur.
+The panel uses KWin 6.8's dual Kawase backdrop blur behind translucent panel
+artwork.
+Adjust blur, noise and contrast with
+.Sy mak4 Fl p Sy blur ,
+.Sy mak4 Fl p Sy noise
+and
+.Sy mak4 Fl p Sy contrast ,
+or disable blur with
+.Sy mak4 Fl p Sy blur off .
+.Pp
 BlurStrength ranges from 1 to 15 (default 15), Saturation from 100 to 500
 (default 150), and NoiseStrength from 0 to 14 (default 5).
 Panel configuration
@@ -207,7 +216,9 @@ equivalent and the number of partial copies.
 .Pa scripts/kawase.h
 - KWin reference model.
 .Sh SEE ALSO
+.Xr mak4 1 ,
 .Xr mak4-implementation 7 ,
+.Xr mak4-panel 7 ,
 .Xr mak4-research 7 ,
 .Xr mak4-server-retirement 7
 .Pp

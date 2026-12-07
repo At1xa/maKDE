@@ -1,5 +1,10 @@
 The WindowServer answer for the visibility of a menu bar.
 
+Control Center only opens tray popups when WindowServer reports the menu bar as
+visible.
+This patch answers visibility queries for Spaces whose native menu output is
+retired.
+
 AppKit asks WindowServer whether the menu bar of the active Space is visible.
 WindowServer answers "not visible" for a Space without an output.
 `src/menubar/menu-visibility.c` supplies the answer while the outputs are retired.

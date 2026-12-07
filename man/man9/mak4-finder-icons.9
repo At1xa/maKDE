@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-FINDER-ICONS 9
 .Os mak4
 .Sh NAME
@@ -12,6 +12,11 @@
 .Pp
 .Cm make build/finder-factory-probe.dylib
 .Sh DESCRIPTION
+When KDE icon theming or Dolphin-style folder previews are active, this patch
+replaces Finder's generic folder icons without applying macOS 27's rounded app
+enclosure.
+Other file types and custom icons keep native Finder rendering.
+.Pp
 .Pa src/finder/factory.c
 replaces generic folder icons returned by the URL
 initializers of \f(CRISIconFactory\fR.
@@ -125,4 +130,5 @@ The contract probe and tests return zero on success and nonzero on failure.
 .Sh SEE ALSO
 .Xr mak4-implementation 7 ,
 .Xr mak4-research 7 ,
+.Xr mak4-themes 7 ,
 .Xr mak4-tests 8

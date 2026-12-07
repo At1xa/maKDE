@@ -69,5 +69,7 @@ mak4 therefore keeps the runtime and does not patch catalogs.
 
 ## See Also
 
+- [Getting Started](Getting-Started)
 - [Implementation](Implementation)
+- [Mak4](Mak4)
 - [Research Index](Research-Index)

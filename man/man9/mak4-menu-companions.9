@@ -5,6 +5,10 @@
 .Nm mak4-menu-companions
 .Nd Fullscreen title-bar placement while menu outputs are retired
 .Sh DESCRIPTION
+When a user reveals the panel in a fullscreen app, this patch slides the
+app's title bar down under the panel.
+Without this patch, the title bar stays pinned to the top edge.
+.Pp
 WindowServer places the companions in
 .Fn reposition_one_menu_bar ,
 at \f(CR0x185cf94cc\fR.

@@ -18,6 +18,11 @@ Compact blur masks, GPU nine-slice composition and raster bounds.
 
 ## Description
 
+The panel draws backgrounds on the GPU from small nine-slice textures and
+compacts repetitive blur masks so resizing and floating stay fast.
+Run **make test-raster-stretch AUTO_INSTALL=0** to verify mask compaction
+offline.
+
 Host panel backgrounds (`panel-background.c`) compose panels directly on the
 GPU from retained exported piece textures (`mak4_panel_assets_retain`).
 Nine-slice `CALayer` groups (`frameLayer` and `opaqueLayer`) lay out pieces
@@ -59,6 +64,9 @@ supplies those compact `CGImageRef` masks to `backdrop.mask` with matching
 
 ## See Also
 
+- [Blur](Blur)
+- [Panel](Panel)
+- [Performance](Performance)
 - [Status Items](Status-Items)
-- [architecture](Implementation)
+- [Implementation](Implementation)
 - [remaining work](../../todo/README.md)

@@ -1,14 +1,16 @@
-Remaining status-item retirement work.
+Remaining status-item retirement stages and verification gates.
 
-Complete panel ownership of composition, rendering, layout, animation, input
-routing and accessibility while preserving existing features, app actions,
-settings and native restoration. Retire native production and lifecycle;
-transparency, off-screen placement, empty windows and covering output do not
-establish retirement. Keep WindowServer and general system services running.
+**mak4** hosts system tray icons in the Plasma panel while retiring Apple's
+native status windows one owner class at a time.
+Each stage moves more items onto direct capability transport while keeping app
+menus, popovers and native restoration working.
 
-Required app-specific actions and protected system-state boundaries remain until
-an equivalent implementation preserves behavior and access rights. Do not move
-arbitrary app code into the panel or add features during this migration.
+Retire native production and lifecycle while keeping WindowServer and system
+services running.
+Transparency, off-screen placement, empty windows and covering output do not
+establish retirement.
+Keep required app actions and protected system-state boundaries until an
+equivalent replacement preserves behavior and access rights.
 
 ### Stages
 
@@ -203,6 +205,7 @@ scheduling state and give every resource one cleanup owner. See
 
 ## See Also
 
+- [Getting Started](Getting-Started)
 - [Panel checklist](../../todo/README.md)
 - [architecture](Implementation)
 - [native ownership](Menu-Ownership)

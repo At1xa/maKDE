@@ -1,5 +1,10 @@
 Animate windows toward replacement panel icons.
 
+When a user minimizes a window while Dock is retired, this patch redirects the
+animation to the matching panel task icon.
+If no panel icon exists, the animation disables instead of flying to the old
+Dock edge.
+
 The panel publishes painted task-icon rectangles keyed by Process Serial
 Number. Coordinates use WindowServer's top-left origin.
 The transition selects the display with greatest source-window overlap.

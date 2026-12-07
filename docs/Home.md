@@ -49,19 +49,21 @@
 | [Window Events](Window-Events) | Observe coverage windows without native menu outputs |
 | [Blur](Blur) | KWin backdrop rendering and validation |
 | [Dock](Dock) | Dock production and service compatibility |
+| [Getting Started](Getting-Started) | Build, test and navigate mak4 |
 | [Implementation](Implementation) | Implementation map and ownership |
-| [Menu Ownership](Menu-Ownership) | What mak4 still takes from Apple's menu bar |
+| [Menu Ownership](Menu-Ownership) | What mak4 retires from Apple's menu bar and what remains native |
 | [Panel](Panel) | The panel host |
 | [Panel Rasters](Panel-Rasters) | Compact blur masks, GPU nine-slice composition and raster bounds |
-| [Performance](Performance) | Performance constraints |
+| [Performance](Performance) | Performance constraints and measurement commands |
 | [Research](Research) | Exact-build native analysis and project-owned REA wrappers |
 | [Research Index](Research-Index) | Current architecture, native contracts and analysis tools |
 | [Runtime Failures](Runtime-Failures) | Panel and menu-bar failure recovery contracts |
-| [Server Retirement](Server-Retirement) | Lifetime of rebuilt WindowServer runtimes |
+| [Server Retirement](Server-Retirement) | Draining and unloading rebuilt WindowServer runtimes |
 | [Spaces](Spaces) | Native menu-Space ownership, publication, reveal and fade contracts |
-| [Status Discovery](Status-Discovery) | Status-item identity and server-window ownership |
-| [Status Items](Status-Items) | Remaining status-item retirement work |
+| [Status Discovery](Status-Discovery) | Logical status-item identity and server-window ownership |
+| [Status Items](Status-Items) | Remaining status-item retirement stages and verification gates |
 | [Terms](Terms) | Words the mak4 manuals use |
+| [Themes](Themes) | Plasma themes, icon themes, folder artwork and panel configuration |
 | [Tray](Tray) | Tray rendering and interaction |
 | [Window Buttons](Window-Buttons) | Oxygen close, minimize and zoom buttons in AppKit windows |
 | [Display Mode Probe](Display-Mode-Probe) | Run a command under a temporary display mode |

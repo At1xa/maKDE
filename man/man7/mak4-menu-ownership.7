@@ -3,8 +3,19 @@
 .Os mak4
 .Sh NAME
 .Nm mak4-menu-ownership
-.Nd What mak4 still takes from Apple's menu bar
+.Nd What mak4 retires from Apple's menu bar and what remains native
 .Sh DESCRIPTION
+When the panel runs,
+.Sy mak4
+stops Apple from producing native menu-bar outputs
+and title windows while keeping WindowServer and Cocoa services running.
+Run
+.Sy mak4 Fl v Fl p Fl s
+or
+.Sy make test-panel-retirement
+to inspect live
+retirement state.
+.Pp
 The panel has one composed window for each menu Space.
 WindowServer composites those client windows through the general window and Space services.
 That connection gives mak4 no control of the native menu-bar producer.
@@ -185,6 +196,7 @@ Never use session teardown to retire the bar.
 .El
 .Sh SEE ALSO
 .Xr mak4-window-events 3 ,
+.Xr mak4-getting-started 7 ,
 .Xr mak4-implementation 7 ,
 .Xr mak4-research 7 ,
 .Xr mak4-spaces 7 ,

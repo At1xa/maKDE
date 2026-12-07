@@ -10,7 +10,11 @@ KWin backdrop rendering and validation.
 
 ## Description
 
-The WindowServer runtime implements KWin 6.8's dual Kawase backdrop blur.
+The panel uses KWin 6.8's dual Kawase backdrop blur behind translucent panel
+artwork.
+Adjust blur, noise and contrast with **mak4 -p blur**, **mak4 -p noise** and
+**mak4 -p contrast**, or disable blur with **mak4 -p blur off**.
+
 BlurStrength ranges from 1 to 15 (default 15), Saturation from 100 to 500
 (default 150), and NoiseStrength from 0 to 14 (default 5). Panel configuration
 uses `blurStrength`, `saturation` and `noiseStrength`; panel startup passes
@@ -182,6 +186,8 @@ equivalent and the number of partial copies. `kawase-trace` reports bounded rece
 
 ## See Also
 
+- [Mak4](Mak4)
 - [Overview tasks](../../todo/overview.md)
+- [Panel](Panel)
 - [implementation map](Implementation)
 - [native analysis](Research)

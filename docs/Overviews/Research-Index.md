@@ -1,6 +1,25 @@
 Current architecture, native contracts and analysis tools.
 
-The pages live in five section folders mapped to manual sections in `.quire/config.lua`.
+New to mak4? Start with [Getting Started](Getting-Started) for core concepts,
+safe local builds and a quick tour of the manuals.
+
+## Reading Guide
+
+- **Use mak4 or switch themes**: [Mak4](Mak4) and [Themes](Themes).
+
+- **Build and run tests safely**: [Tests](Tests).
+
+- **Find which source file owns a feature**: [Implementation](Implementation).
+
+- **Understand the panel, tray, Dock, blur and Spaces**: [Panel](Panel), [Tray](Tray), [Dock](Dock), [Blur](Blur) and [Spaces](Spaces).
+
+- **Check failure and recovery rules**: [Runtime Failures](Runtime-Failures).
+
+- **Track remaining work**: [The work lists](../../todo/README.md) and [Status Items](Status-Items).
+
+- **Look up manual terms**: [Terms](Terms).
+
+The pages live in five section folders mapped to manual sections in `.quire/config.lua`:
 
 - Commands: Commands a user runs.
 
@@ -11,16 +30,6 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 - Tools: Work on mak4 itself: tests and tools.
 
 - Internals: The Apple side: native routines with addresses, and the mak4 patches to those routines.
-
-[Terms](Terms) defines the words of the manuals.
-
-Read in this order for current work:
-
-1. [The work lists](../../todo/README.md) - remaining work, one quire todo page per area.
-2. [Status Items](Status-Items) - current retirement stages and priorities.
-3. The manual for the task, from the list below.
-4. [Implementation](Implementation) - implementation map and ownership.
-5. [Runtime Failures](Runtime-Failures) - failure and recovery contracts.
 
 ### Commands
 
@@ -85,6 +94,10 @@ Read in this order for current work:
 - [Window Coverage](Window-Coverage) — Tell whether a window covers a region of the screen.
 
 ### Overviews
+
+- [Getting Started](Getting-Started) — Build, test and navigate mak4.
+
+- [Themes](Themes) — Plasma themes, icon themes, folder artwork and panel configuration.
 
 - [Panel](Panel) — The panel host.
 

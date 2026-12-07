@@ -5,6 +5,11 @@
 .Nm mak4-window-drag
 .Nd WindowServer drag exclusion under the replacement panel
 .Sh DESCRIPTION
+This patch stops users from dragging app windows underneath the docked Plasma
+panel.
+WindowServer's top drag exclusion expands to the panel height while the cached
+native menu-bar height stays unchanged.
+.Pp
 The panel reserves its docked top strip in WindowServer's native drag exclusion
 region.
 Native menu height stays unchanged.

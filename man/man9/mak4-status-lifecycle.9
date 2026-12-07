@@ -5,6 +5,11 @@
 .Nm mak4-status-lifecycle
 .Nd Native status-item registration, windows and wake
 .Sh DESCRIPTION
+When the Plasma panel hosts tray items, this patch retires native
+\f(CRNSStatusItem\fR windows and replicants.
+Apps stop duplicating icons in Apple's status bar while keeping menus and
+popovers working.
+.Pp
 Drawn and hidden items leave native registration, placement and
 cloning without changing visibility.
 Discovery rejects stale models.

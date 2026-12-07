@@ -1,12 +1,45 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-RESEARCH-INDEX 7
 .Os mak4
 .Sh NAME
 .Nm mak4-research-index
 .Nd Current architecture, native contracts and analysis tools
 .Sh DESCRIPTION
+New to mak4?
+Start with
+.Xr mak4-getting-started 7
+for core concepts,
+safe local builds and a quick tour of the manuals.
+.Sh READING GUIDE
+.Bl -tag -width Ds
+.It Sy Use mak4 or switch themes
+.Xr mak4 1
+and
+.Xr mak4-themes 7 .
+.It Sy Build and run tests safely
+.Xr mak4-tests 8 .
+.It Sy Find which source file owns a feature
+.Xr mak4-implementation 7 .
+.It Sy Understand the panel, tray, Dock, blur and Spaces
+.Xr mak4-panel 7 ,
+.Xr mak4-tray 7 ,
+.Xr mak4-dock 7 ,
+.Xr mak4-blur 7
+and
+.Xr mak4-spaces 7 .
+.It Sy Check failure and recovery rules
+.Xr mak4-runtime-failures 7 .
+.It Sy Track remaining work
+The work lists
+.Pq Pa ../../todo/README.md
+and
+.Xr mak4-status-items 7 .
+.It Sy Look up manual terms
+.Xr mak4-terms 7 .
+.El
+.Pp
 The pages live in five section folders mapped to manual sections in
-.Pa .quire/config.lua .
+.Pa .quire/config.lua :
 .Bl -tag -width 11n -compact
 .It Commands
 Commands a user runs.
@@ -18,29 +51,6 @@ How mak4 is built: architecture and rules.
 Work on mak4 itself: tests and tools.
 .It Internals
 The Apple side: native routines with addresses, and the mak4 patches to those routines.
-.El
-.Pp
-.Xr mak4-terms 7
-defines the words of the manuals.
-.Pp
-Read in this order for current work:
-.Pp
-.Bl -enum -compact
-.It
-The work lists
-.Pq Pa ../../todo/README.md
-- remaining work, one quire todo page per area.
-.It
-.Xr mak4-status-items 7
-- current retirement stages and priorities.
-.It
-The manual for the task, from the list below.
-.It
-.Xr mak4-implementation 7
-- implementation map and ownership.
-.It
-.Xr mak4-runtime-failures 7
-- failure and recovery contracts.
 .El
 .Ss Commands
 .Bl -tag -width 15n -compact
@@ -108,6 +118,10 @@ Tell whether a window covers a region of the screen.
 .El
 .Ss Overviews
 .Bl -tag -width Ds
+.It Xr mak4-getting-started 7
+Build, test and navigate mak4.
+.It Xr mak4-themes 7
+Plasma themes, icon themes, folder artwork and panel configuration.
 .It Xr mak4-panel 7
 The panel host.
 .It Xr mak4-terms 7
@@ -210,6 +224,7 @@ their output goes to
 .Xr mak4-window-events 3 ,
 .Xr mak4-blur 7 ,
 .Xr mak4-dock 7 ,
+.Xr mak4-getting-started 7 ,
 .Xr mak4-implementation 7 ,
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-panel 7 ,
@@ -222,6 +237,7 @@ their output goes to
 .Xr mak4-status-discovery 7 ,
 .Xr mak4-status-items 7 ,
 .Xr mak4-terms 7 ,
+.Xr mak4-themes 7 ,
 .Xr mak4-tray 7 ,
 .Xr mak4-window-buttons 7 ,
 .Xr mak4-inject-reclaim-probe 8 ,

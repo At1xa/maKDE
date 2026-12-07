@@ -10,6 +10,11 @@ Finder folder icon factories and bitmap records.
 
 ## Description
 
+When KDE icon theming or Dolphin-style folder previews are active, this patch
+replaces Finder's generic folder icons without applying macOS 27's rounded app
+enclosure.
+Other file types and custom icons keep native Finder rendering.
+
 `src/finder/factory.c` replaces generic folder icons returned by the URL
 initializers of `ISIconFactory`. The module resolves `initWithURL:`,
 `initWithURL:options:` and `initWithURL:iconConfiguration:` by selector and checks
@@ -107,6 +112,7 @@ The contract probe and tests return zero on success and nonzero on failure.
 
 ## See Also
 
+- [Themes](Themes)
 - [Native analysis](Research)
 - [Implementation](Implementation)
 - [Tests](Tests)

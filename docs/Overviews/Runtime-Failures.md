@@ -1,8 +1,9 @@
 Panel and menu-bar failure recovery contracts.
 
-These contracts apply to the current migration paths, including windowless
-items and the remaining hosted sources. These contracts do not establish native menu-bar
-retirement; the remaining stages are in [Status Items](Status-Items#stages).
+When startup, transport, rendering or hook replacement fails, **mak4** preserves
+working state and rolls back partial changes cleanly.
+Run **make test AUTO_INSTALL=0** to check these contracts offline.
+Remaining retirement stages live in [Status Items](Status-Items#stages).
 
 ## Panel and startup
 
@@ -116,16 +117,12 @@ C owns process records and filter chains; Objective-C owns AppKit rendering and 
 
 ### Verification
 
-`make test AUTO_INSTALL=0` includes the filter-chain state test, status-record
-test, registration-wrapper fixture, windowless render recovery and panel
-receiver cancellation checks. Tests use their own items and isolated transport
-channels. `make probe-kawase-hook AUTO_INSTALL=0` compares the actual admitted
-QuartzCore hook with stock rendering for a refused nonuniform transform and
-with the KWin model for accepted captures.
-
-The height ledger, replacement-image jump target and independent screen
-strength selection also require source inspection. Own-process graphics tests
-do not reproduce a physical display disconnect or a WindowServer image reload.
+`make test AUTO_INSTALL=0` runs the filter-chain, status-record, wrapper,
+windowless-render and receiver-cancellation checks in isolated channels.
+`make probe-kawase-hook AUTO_INSTALL=0` compares the QuartzCore hook against
+stock rendering and the KWin model.
+The height ledger, replacement jump target and per-screen strength selection
+also require source inspection.
 
 ## Files
 
@@ -138,5 +135,7 @@ do not reproduce a physical display disconnect or a WindowServer image reload.
 ## See Also
 
 - [Blur](Blur)
-- [architecture](Implementation)
+- [Getting Started](Getting-Started)
+- [Implementation](Implementation)
+- [Status Items](Status-Items)
 - [remaining work](../../todo/README.md)

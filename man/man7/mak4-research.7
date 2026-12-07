@@ -15,6 +15,12 @@
 .Pp
 \f(CRscripts/reverse analyze|decompile|symbols|label TARGET [ARGUMENT ...]\fR
 .Sh DESCRIPTION
+Before patching any private macOS routine,
+.Sy mak4
+verifies the running binary
+UUID, method encodings and instruction bytes with local REA and Ghidra wrappers.
+Normal builds and offline tests do not require these tools.
+.Pp
 Recover native behavior from the exact running binary.
 Do not infer producer
 shutdown from rendering changes or substitute client-side visuals for ownership.
@@ -104,5 +110,6 @@ child failures, malformed responses and analysis errors produce a nonzero status
 \f(CRscripts/reverse decompile SkyLight 0x185e08bdc\fR
 .Sh SEE ALSO
 .Xr mak4-dock 7 ,
+.Xr mak4-getting-started 7 ,
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-spaces 7

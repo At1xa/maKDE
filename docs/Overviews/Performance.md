@@ -1,4 +1,10 @@
-Performance constraints.
+Performance constraints and measurement commands.
+
+**mak4** keeps **mak4 1** and **mak4 0** within a 500 ms budget.
+Drawing and reveal frames avoid file reads, window enumeration and surface
+rebuilds.
+Run **make test AUTO_INSTALL=0** for offline safeguards, or
+**make test-panel-startup** to time live panel cycles.
 
 Drawing uses cached artwork and text; no file reads, application queries or global
 window enumeration belong in drawing or per-frame reveal updates.
@@ -155,3 +161,10 @@ password-entry time separately when a prompt occurs.
 **make test-panel-startup** measures three installed **mak4 -p 0** and
 **mak4 -p 1** cycles with the same whole-command clock and budget.
 Other modules keep their current state. This check covers panel startup only.
+
+## See Also
+
+- [Getting Started](Getting-Started)
+- [Panel](Panel)
+- [Panel Rasters](Panel-Rasters)
+- [Tests](Tests)

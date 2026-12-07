@@ -200,34 +200,53 @@ Most module commands accept **1**, **0** or **-s**, defaulting to
 
 ## Examples
 
+Start the desktop modules, inspect status and restore macOS:
+
 ```sh
 mak4 1
 mak4 -s
+mak4 0
+```
+
+Switch themes and inspect theme state:
+
+```sh
 mak4 -t breeze
 mak4 -t -s
-mak4 -d trash-icon 0
-mak4 -m 1
-mak4 -m 0
-mak4 -v -p -s
-mak4 -f preferences -s
-mak4 -b 1 Finder
-mak4 -t --icons 1 Finder
+```
+
+Adjust panel geometry, opacity, blur and contrast:
+
+```sh
 mak4 -p size 64
 mak4 -p opacity translucent
 mak4 -p blur off
 mak4 -p contrast 0.3 0.5 1.9
-mak4 0
+mak4 -v -p -s
+```
+
+Control individual modules:
+
+```sh
+mak4 -m 1
+mak4 -m 0
+mak4 -d trash-icon 0
+mak4 -f preferences -s
+mak4 -b 1 Finder
+mak4 -t --icons 1 Finder
 ```
 
 ## See Also
 
 - [Blur](Blur)
 - [Dock](Dock)
+- [Getting Started](Getting-Started)
 - [Menu Ownership](Menu-Ownership)
 - [Panel](Panel)
 - [Research Index](Research-Index)
 - [Runtime Failures](Runtime-Failures)
 - [Terms](Terms)
+- [Themes](Themes)
 - [Window Buttons](Window-Buttons)
 
 ## Caveats

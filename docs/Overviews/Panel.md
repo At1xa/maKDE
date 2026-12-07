@@ -1,8 +1,10 @@
 The panel host.
 
-The panel host draws one panel window in each Space.
+The panel host replaces Apple's menu bar and Dock task strip with one KDE
+Plasma panel window in each Space.
+Control the panel with **mak4 -p 1**, **mak4 -p 0** and **mak4 -p -s**, and
+configure appearance in `config/panel.json` or with **mak4 -p** options.
 Only the panel host changes the geometry and the animation of the panel.
-`config/panel.json` configures the panel host.
 
 ### Startup
 
@@ -164,12 +166,24 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 - `remote-view.c`: The slot geometry of one source.
 
+## Examples
+
+Start, inspect and stop the panel:
+
+```sh
+mak4 -p 1
+mak4 -v -p -s
+mak4 -p 0
+```
+
 ## See Also
 
 - [Composition Cache](Composition-Cache)
 - [Fade Sources](Fade-Sources)
+- [Getting Started](Getting-Started)
+- [Implementation](Implementation)
+- [Mak4](Mak4)
 - [Owner Watch](Owner-Watch)
 - [Retired Keys](Retired-Keys)
 - [Source Layout](Source-Layout)
-- [Implementation](Implementation)
 - [Terms](Terms)

@@ -1,8 +1,9 @@
 Dock production and service compatibility.
 
-The panel task applet supplies the task strip.
-Apple's Dock owns system services, Spaces and Mission Control.
-`src/dock/compat-daemon.c` implements a partial service without owning production bootstrap registrations.
+**mak4 -p 1** retires Apple's Dock strip; the panel supplies the task strip.
+Apple's Dock still serves Spaces, Mission Control, Launchpad and wallpaper.
+**mak4 -p 0** restores the strip.
+`src/dock/compat-daemon.c` implements a partial service without bootstrap registrations.
 
 ## Service contract
 
@@ -224,3 +225,9 @@ Fullscreen parent, wall and content Spaces differ; see [Space contracts](Spaces)
 
 Stopping the Dock requires bootstrap and WindowServer ownership transfer with
 AMFI enabled, including registration, reservations and crash recovery.
+
+## See Also
+
+- [Getting Started](Getting-Started)
+- [Mak4](Mak4)
+- [Panel](Panel)

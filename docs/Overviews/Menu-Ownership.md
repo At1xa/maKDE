@@ -1,4 +1,9 @@
-What mak4 still takes from Apple's menu bar.
+What mak4 retires from Apple's menu bar and what remains native.
+
+When the panel runs, **mak4** stops Apple from producing native menu-bar outputs
+and title windows while keeping WindowServer and Cocoa services running.
+Run **mak4 -v -p -s** or **make test-panel-retirement** to inspect live
+retirement state.
 
 The panel has one composed window for each menu Space.
 WindowServer composites those client windows through the general window and Space services.
@@ -144,6 +149,7 @@ Save raw probe output under `build/probe`.
 
 ## See Also
 
+- [Getting Started](Getting-Started)
 - [Implementation](Implementation)
 - [Research](Research)
 - [Terms](Terms)

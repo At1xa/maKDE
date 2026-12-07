@@ -1,5 +1,10 @@
 Native status-item registration, windows and wake.
 
+When the Plasma panel hosts tray items, this patch retires native
+`NSStatusItem` windows and replicants.
+Apps stop duplicating icons in Apple's status bar while keeping menus and
+popovers working.
+
 Drawn and hidden items leave native registration, placement and
 cloning without changing visibility. Discovery rejects stale models.
 
@@ -206,6 +211,7 @@ The public accessibility action selector is documented in
 
 ## See Also
 
+- [Status Items](Status-Items)
 - [Menu Ownership](Menu-Ownership)
 - [Tray](Tray)
 - [Menu Outputs](Menu-Outputs)

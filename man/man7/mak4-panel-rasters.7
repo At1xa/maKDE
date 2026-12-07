@@ -19,6 +19,13 @@
 .Pp
 \f(CRmake test-raster-stretch AUTO_INSTALL=0\fR
 .Sh DESCRIPTION
+The panel draws backgrounds on the GPU from small nine-slice textures and
+compacts repetitive blur masks so resizing and floating stay fast.
+Run
+.Sy make test-raster-stretch AUTO_INSTALL=0
+to verify mask compaction
+offline.
+.Pp
 Host panel backgrounds
 .Pa ( panel-background.c )
 compose panels directly on the
@@ -72,7 +79,10 @@ supplies those compact \f(CRCGImageRef\fR masks to \f(CRbackdrop.mask\fR with ma
 .Pa scripts/panel-raster-render.c
 - C raster probe and renderer wrapper.
 .Sh SEE ALSO
+.Xr mak4-blur 7 ,
 .Xr mak4-implementation 7 ,
+.Xr mak4-panel 7 ,
+.Xr mak4-performance 7 ,
 .Xr mak4-status-items 7
 .Pp
 remaining work

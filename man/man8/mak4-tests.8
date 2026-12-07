@@ -12,10 +12,13 @@
 .Ar target
 .Op Cm AUTO_INSTALL=0
 .Sh DESCRIPTION
-.Cm make test
-checks shipped product contracts without a live session.
+Run
+.Cm make test AUTO_INSTALL=0
+to check shipped product contracts in isolated
+processes without installing or touching the live desktop.
 .Cm make test
 stops at the first failure.
+Live desktop checks stay in explicit targets below.
 .Pp
 Production artifacts and lifetime fixtures build first.
 The lifetime and panel
@@ -27,9 +30,9 @@ After a failure, make waits for fixtures already running and returns
 nonzero.
 .Pp
 A test is one program in
-.Pa tests/ .
-A test calls the functions of one module.
-No test writes an image or a report for a later inspection.
+.Pa tests/
+calling one module's functions.
+No test writes an image or report for later inspection.
 .Pp
 A build installs mak4 when
 .Pa build/.install-prefix
@@ -327,6 +330,8 @@ Run one suite:
 make test-panel-host AUTO_INSTALL=0
 .Ed
 .Sh SEE ALSO
+.Xr mak4-getting-started 7 ,
+.Xr mak4-implementation 7 ,
 .Xr mak4-runtime-failures 7 ,
 .Xr mak4-terms 7
 .Sh CAVEATS

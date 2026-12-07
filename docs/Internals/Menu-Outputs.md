@@ -12,6 +12,10 @@ WindowServer menu-bar output production and its gate.
 
 ## Description
 
+While the Plasma panel runs, this patch stops WindowServer from creating native
+menu-bar output windows on every Space.
+Stopping the panel restores normal output creation.
+
 WindowServer creates one output for each menu Space.
 `server-outputs.c` stops that creation while the panel runs.
 

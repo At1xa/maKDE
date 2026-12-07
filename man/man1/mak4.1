@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4 1
 .Os mak4
 .Sh NAME
@@ -262,32 +262,47 @@ Standalone menu-bar host records, status-owner state and logs.
 Sockets for \f(CRmak4-root\fR, brokering privileged calls and task ports until restart.
 .El
 .Sh EXAMPLES
+Start the desktop modules, inspect status and restore macOS:
 .Bd -literal -offset indent
 mak4 1
 mak4 -s
+mak4 0
+.Ed
+.Pp
+Switch themes and inspect theme state:
+.Bd -literal -offset indent
 mak4 -t breeze
 mak4 -t -s
-mak4 -d trash-icon 0
-mak4 -m 1
-mak4 -m 0
-mak4 -v -p -s
-mak4 -f preferences -s
-mak4 -b 1 Finder
-mak4 -t --icons 1 Finder
+.Ed
+.Pp
+Adjust panel geometry, opacity, blur and contrast:
+.Bd -literal -offset indent
 mak4 -p size 64
 mak4 -p opacity translucent
 mak4 -p blur off
 mak4 -p contrast 0.3 0.5 1.9
-mak4 0
+mak4 -v -p -s
+.Ed
+.Pp
+Control individual modules:
+.Bd -literal -offset indent
+mak4 -m 1
+mak4 -m 0
+mak4 -d trash-icon 0
+mak4 -f preferences -s
+mak4 -b 1 Finder
+mak4 -t --icons 1 Finder
 .Ed
 .Sh SEE ALSO
 .Xr mak4-blur 7 ,
 .Xr mak4-dock 7 ,
+.Xr mak4-getting-started 7 ,
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-panel 7 ,
 .Xr mak4-research-index 7 ,
 .Xr mak4-runtime-failures 7 ,
 .Xr mak4-terms 7 ,
+.Xr mak4-themes 7 ,
 .Xr mak4-window-buttons 7
 .Sh CAVEATS
 The panel is experimental.

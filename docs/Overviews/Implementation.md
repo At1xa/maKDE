@@ -1,5 +1,7 @@
 Implementation map and ownership.
 
+mak4 has three layers: the **mak4** CLI controller, the panel host process, and
+small runtimes loaded into WindowServer, Dock, Finder and regular applications.
 mak4 targets macOS 27.2.1 build 26B131 on Apple silicon.
 Private runtime hooks admit the running image UUID, instruction signatures
 and selector encodings before interception.
@@ -154,5 +156,8 @@ QuartzCore supplies and recycles result surfaces.
 
 ## See Also
 
+- [Getting Started](Getting-Started)
+- [Panel](Panel)
+- [Runtime Failures](Runtime-Failures)
 - [Terms](Terms)
 - [Tests](Tests)

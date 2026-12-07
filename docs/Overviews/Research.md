@@ -14,6 +14,10 @@ Exact-build native analysis and project-owned REA wrappers.
 
 ## Description
 
+Before patching any private macOS routine, **mak4** verifies the running binary
+UUID, method encodings and instruction bytes with local REA and Ghidra wrappers.
+Normal builds and offline tests do not require these tools.
+
 Recover native behavior from the exact running binary. Do not infer producer
 shutdown from rendering changes or substitute client-side visuals for ownership.
 Use verified instruction bytes and own-process differential fixtures wherever
@@ -90,6 +94,7 @@ child failures, malformed responses and analysis errors produce a nonzero status
 
 ## See Also
 
+- [Getting Started](Getting-Started)
 - [Menu-bar ownership](Menu-Ownership)
 - [Space contracts](Spaces)
 - [Dock compatibility](Dock)

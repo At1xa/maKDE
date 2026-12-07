@@ -55,6 +55,7 @@
 
 - [Blur](Blur)
 - [Dock](Dock)
+- [Getting Started](Getting-Started)
 - [Implementation](Implementation)
 - [Menu Ownership](Menu-Ownership)
 - [Panel](Panel)
@@ -68,6 +69,7 @@
 - [Status Discovery](Status-Discovery)
 - [Status Items](Status-Items)
 - [Terms](Terms)
+- [Themes](Themes)
 - [Tray](Tray)
 - [Window Buttons](Window-Buttons)
 

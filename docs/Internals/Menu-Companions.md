@@ -1,5 +1,9 @@
 Fullscreen title-bar placement while menu outputs are retired.
 
+When a user reveals the panel in a fullscreen app, this patch slides the
+app's title bar down under the panel.
+Without this patch, the title bar stays pinned to the top edge.
+
 WindowServer places the companions in `reposition_one_menu_bar()`, at `0x185cf94cc`.
 Every menu-bar rebuild calls that function.
 `managed_tiled_space_move_menu_bar`, at `0x185e084f4`, also calls that function after a coordinated fullscreen reveal step.

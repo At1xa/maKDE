@@ -10,7 +10,9 @@ Native menu-Space ownership, publication, reveal and fade contracts.
 
 ## Description
 
-These contracts target SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e` and
+The panel host places one panel window on each desktop Space and WallSpace,
+tracks fullscreen reveal and fades with Mission Control.
+The native contracts below target SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e` and
 AppKit UUID `61f710be91323cc2883d066365fba1ad`. Private calls require exact
 image, selector and instruction admission.
 

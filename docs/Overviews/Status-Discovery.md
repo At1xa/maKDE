@@ -1,4 +1,9 @@
-Status-item identity and server-window ownership.
+Logical status-item identity and server-window ownership.
+
+macOS status items can live in a real WindowServer window or a synthetic AppKit
+scene window, so **mak4** tracks logical items separately from window IDs.
+Run **make probe-status-owner-census AUTO_INSTALL=0** to inspect both paths in
+an isolated process.
 
 Status discovery must distinguish logical items from server windows.
 On build `26B131`, local and scene items have different ownership paths.

@@ -1,4 +1,10 @@
-Lifetime of rebuilt WindowServer runtimes.
+Draining and unloading rebuilt WindowServer runtimes.
+
+When a developer rebuilds the WindowServer dylib, **mak4** drains active
+requests, releases GPU resources and unloads the old image without restarting
+WindowServer.
+Run **make test-server-unload AUTO_INSTALL=0** to verify the unload cycle in an
+isolated process.
 
 A replacement WindowServer runtime retires the previous image before loading
 its replacement. Retirement restores menu output production and drag geometry,

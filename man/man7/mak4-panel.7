@@ -5,10 +5,20 @@
 .Nm mak4-panel
 .Nd The panel host
 .Sh DESCRIPTION
-The panel host draws one panel window in each Space.
-Only the panel host changes the geometry and the animation of the panel.
+The panel host replaces Apple's menu bar and Dock task strip with one KDE
+Plasma panel window in each Space.
+Control the panel with
+.Sy mak4 Fl p Sy 1 ,
+.Sy mak4 Fl p Sy 0
+and
+.Sy mak4 Fl p Fl s ,
+and
+configure appearance in
 .Pa config/panel.json
-configures the panel host.
+or with
+.Sy mak4 Fl p
+options.
+Only the panel host changes the geometry and the animation of the panel.
 .Ss Startup
 The host acknowledges transport registration after creating both status
 receivers.
@@ -193,7 +203,15 @@ The messages of an owner.
 .It Pa remote-view.c
 The slot geometry of one source.
 .El
+.Sh EXAMPLES
+Start, inspect and stop the panel:
+.Bd -literal -offset indent
+mak4 -p 1
+mak4 -v -p -s
+mak4 -p 0
+.Ed
 .Sh SEE ALSO
+.Xr mak4 1 ,
 .Xr mak4-composition-cache 3 ,
 .Xr mak4-fade-sources 3 ,
 .Xr mak4-menu-actions 3 ,
@@ -202,5 +220,6 @@ The slot geometry of one source.
 .Xr mak4-source-layout 3 ,
 .Xr mak4-update-schedule 3 ,
 .Xr mak4-window-coverage 3 ,
+.Xr mak4-getting-started 7 ,
 .Xr mak4-implementation 7 ,
 .Xr mak4-terms 7

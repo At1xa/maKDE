@@ -1,5 +1,10 @@
 Tray rendering and interaction.
 
+The panel system tray draws macOS status items and Control Center icons in a
+KDE grid next to the clock, keeping clicks and popups working.
+Run **mak4 -v -p -s** to inspect retired status windows and **make
+test-tray-grid AUTO_INSTALL=0** to check tray layout.
+
 ## Component ownership
 
 `src/menubar/status.c` installs owned status views and retired native status items
@@ -207,3 +212,11 @@ and on-screen state. NSWindow.frame can be stale during Space transitions.
 `scripts/click.c` supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`;
 the command rejects hidden or foreign targets. Synthetic events and model transitions alone
 do not prove reliable native popup behavior.
+
+## See Also
+
+- [Getting Started](Getting-Started)
+- [Panel](Panel)
+- [Status Items](Status-Items)
+- [Status Lifecycle](Status-Lifecycle)
+- [Status Notice](Status-Notice)

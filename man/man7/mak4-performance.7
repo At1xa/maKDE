@@ -1,10 +1,24 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-PERFORMANCE 7
 .Os mak4
 .Sh NAME
 .Nm mak4-performance
-.Nd Performance constraints
+.Nd Performance constraints and measurement commands
 .Sh DESCRIPTION
+.Sy mak4
+keeps
+.Sy mak4 1
+and
+.Sy mak4 0
+within a 500 ms budget.
+Drawing and reveal frames avoid file reads, window enumeration and surface
+rebuilds.
+Run
+.Sy make test AUTO_INSTALL=0
+for offline safeguards, or
+.Sy make test-panel-startup
+to time live panel cycles.
+.Pp
 Drawing uses cached artwork and text; no file reads, application queries or global
 window enumeration belong in drawing or per-frame reveal updates.
 .Pp
@@ -206,4 +220,8 @@ This check covers panel startup only.
 .Sh SEE ALSO
 .Xr mak4-frame-piece 3 ,
 .Xr mak4-source-layout 3 ,
-.Xr mak4-space-fronts 3
+.Xr mak4-space-fronts 3 ,
+.Xr mak4-getting-started 7 ,
+.Xr mak4-panel 7 ,
+.Xr mak4-panel-rasters 7 ,
+.Xr mak4-tests 8

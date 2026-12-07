@@ -6,6 +6,11 @@ Refuse native strip objects before allocation.
 
 ## Description
 
+While the Plasma panel runs, this patch stops Dock from allocating new strip
+tiles or window copies.
+No native strip icons appear, while Dock services, Mission Control and Spaces
+keep running.
+
 `src/dock/lifecycle.c` replaces `allocWithZone:` on the metaclasses of
 `DOCKProcessTile`, `DOCKFileTile` and `DockWindowCopy`. Each scoped allocator
 returns `nil` without allocating an object. The native initializer and

@@ -1,10 +1,20 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-SERVER-RETIREMENT 7
 .Os mak4
 .Sh NAME
 .Nm mak4-server-retirement
-.Nd Lifetime of rebuilt WindowServer runtimes
+.Nd Draining and unloading rebuilt WindowServer runtimes
 .Sh DESCRIPTION
+When a developer rebuilds the WindowServer dylib,
+.Sy mak4
+drains active
+requests, releases GPU resources and unloads the old image without restarting
+WindowServer.
+Run
+.Sy make test-server-unload AUTO_INSTALL=0
+to verify the unload cycle in an
+isolated process.
+.Pp
 A replacement WindowServer runtime retires the previous image before loading
 its replacement.
 Retirement restores menu output production and drag geometry,

@@ -18,6 +18,10 @@
 .Cm scripts/windowserver
 .Cm outputs-trace
 .Sh DESCRIPTION
+While the Plasma panel runs, this patch stops WindowServer from creating native
+menu-bar output windows on every Space.
+Stopping the panel restores normal output creation.
+.Pp
 WindowServer creates one output for each menu Space.
 .Pa server-outputs.c
 stops that creation while the panel runs.

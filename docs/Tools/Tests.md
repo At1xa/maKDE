@@ -8,8 +8,10 @@ Run and write the tests.
 
 ## Description
 
-**make test** checks shipped product contracts without a live session.
+Run **make test AUTO_INSTALL=0** to check shipped product contracts in isolated
+processes without installing or touching the live desktop.
 **make test** stops at the first failure.
+Live desktop checks stay in explicit targets below.
 
 Production artifacts and lifetime fixtures build first. The lifetime and panel
 preview group runs under a ten-second execution budget, then the remaining
@@ -17,9 +19,8 @@ contracts share five jobs. Cases using the same runtime control service stay
 serial. After a failure, make waits for fixtures already running and returns
 nonzero.
 
-A test is one program in `tests/`.
-A test calls the functions of one module.
-No test writes an image or a report for a later inspection.
+A test is one program in `tests/` calling one module's functions.
+No test writes an image or report for later inspection.
 
 A build installs mak4 when `build/.install-prefix` exists.
 **AUTO_INSTALL=0** prevents that installation.
@@ -257,6 +258,8 @@ make test-panel-host AUTO_INSTALL=0
 
 ## See Also
 
+- [Getting Started](Getting-Started)
+- [Implementation](Implementation)
 - [Runtime Failures](Runtime-Failures)
 
 ## Caveats
