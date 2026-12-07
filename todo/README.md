@@ -5,3 +5,4 @@ live in the manuals; start at [Research Index](../docs/Overviews/Research-Index.
 
 - [dock.md](dock.md): Dock retirement.
 - [overview.md](overview.md): KWin blur validation and planned overview blur replacement.
+- [starter.md](starter.md): Self-contained starter and mid-level tasks for new contributors.

@@ -2,13 +2,25 @@
 
 KWin userspace for macOS.
 
-[Install](#install) · [Usage](#usage) · [Documentation](#documentation) ·
-[Uninstall](#uninstall)
+<p align="center"><img src="assets/screenshot.png" alt="mak4 desktop with Plasma panel, KDE window buttons and Dolphin-style Finder"></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/C99%20%2B%20LuaJIT-00599C" alt="C99 + LuaJIT">
+  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-2A6CB0" alt="macOS Apple Silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-3B2F7E" alt="AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#usage"><b>Usage</b></a> ·
+  <a href="#documentation"><b>Documentation</b></a> ·
+  <a href="#project-status"><b>Project status</b></a> ·
+  <a href="#contributing"><b>Contributing</b></a> ·
+  <a href="#uninstall"><b>Uninstall</b></a>
+</p>
 
 mak4 replaces Apple's menu bar and Dock with a KDE Plasma panel and themes
 Finder, window buttons and icons. Native menu bar and Dock stop producing frames.
-
-![mak4 desktop with Plasma panel, KDE window buttons and Dolphin-style Finder](assets/screenshot.png)
 
 ## Features
 
@@ -18,15 +30,17 @@ Finder, window buttons and icons. Native menu bar and Dock stop producing frames
   Finder defaults.
 - **Any Plasma theme:** Oxygen is the default theme.
 - **Modular:** toggle each module independently.
-- **Fast:** written in C and LuaJIT.
+- **Fast:** written in C99 (with thin Objective-C only where Cocoa requires it)
+  and LuaJIT.
 
 ## Install
 
-mak4 is tested on macOS 27.2.1 (build `26B131`) Apple silicon.
+mak4 is tested on macOS 27.2.1 (build `26B131`) Apple Silicon.
 
 Worst-case failure is a WindowServer crash, which logs you out. mak4 injects
 into macOS system processes and matches functions across small binary shifts;
-on untested macOS versions it usually refuses to load.
+on untested macOS versions it refuses to load rather than patching unknown
+offsets.
 
 ```sh
 xcode-select --install
@@ -79,11 +93,51 @@ Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-t --icons`) takes `1`, `0` and `-s
 `mak4 -t NAME` switches to an installed theme, or searches KDE sources and
 installs an exact or unique match (listing close matches when ambiguous).
 
+## Files and layout
+
+| Area | Paths | Purpose |
+|---|---|---|
+| Installed binaries | `$PREFIX/bin/mak4`, `$PREFIX/libexec/mak4` | CLI entry point, helper binaries and injected dylibs |
+| Installed data | `$PREFIX/share/mak4` | Installed themes, icons and runtime assets |
+| Configuration | `config/panel.json`, `config/menubar.json` | Panel layout, widgets and menu bar rules |
+| Themes | `themes/`, `vendor/` | Theme tables (`oxygen.tsv`) and upstream KDE sources |
+| Build and research | `build/`, `build/rea/`, `~/ghidra_scripts/` | Local build outputs, exact-build REA artifacts and Ghidra scripts |
+
+Source layout:
+
+- `src/panel/` — Plasma panel runtime, SVG rendering, task manager, tray and clock
+- `src/menubar/` — native menu bar retirement and global menu bridge
+- `src/dock/` — Dock retirement hooks and lifecycle control
+- `src/finder/` — Dolphin-style folder previews and Finder defaults
+- `src/buttons/` — KDE window button provider and decoration rendering
+- `src/inject/` — process injection, `Image UUID` admission and offset resolution
+- `tests/` — offline C unit tests and live verification probes
+
+## Project status
+
+Active development. The Plasma panel, native menu bar retirement, KDE window
+buttons, theme switching and Dolphin-style Finder previews are ready for daily
+use on tested builds. Remaining work is tracked in [todo/dock.md](todo/dock.md)
+(Dock retirement) and [todo/overview.md](todo/overview.md) (KWin overview blur).
+
+Injection is fail-closed: on an untested macOS build or mismatched `Image UUID`,
+hooks refuse to load instead of writing into unknown addresses.
+
 ## Documentation
 
-- [docs/Home.md](docs/Home.md): full documentation
+- [Getting Started](docs/Overviews/Getting-Started.md): first-time setup, architecture overview and daily workflow
+- [Themes and Config](docs/Overviews/Themes.md): Plasma themes, icon theming, folder artwork and `panel.json`
+- [docs/Home.md](docs/Home.md): full documentation index
 - [docs/Commands/Mak4.md](docs/Commands/Mak4.md): every command (`man mak4`)
 - [docs/Overviews/Research-Index.md](docs/Overviews/Research-Index.md): how mak4 works
+
+## Contributing
+
+Issues and pull requests are welcome for C modules, offline tests, Plasma
+themes, documentation and macOS build ports. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md), read [AI_POLICY.md](AI_POLICY.md) before
+submitting, and check [todo/starter.md](todo/starter.md) for self-contained
+entry points.
 
 ## Uninstall
 
