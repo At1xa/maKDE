@@ -50,8 +50,8 @@ workspace RPC is compared with the independent native HIServices count.
 
 ## See Also
 
-- [Dock Geometry](Dock-Geometry)
-- [Dock](Dock)
+- [Dock Geometry](Dock-Geometry.md)
+- [Dock](../Overviews/Dock.md)
 
 ## Caveats
 

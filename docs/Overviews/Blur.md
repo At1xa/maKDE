@@ -89,7 +89,7 @@ Cache overflow or nonuniform capture scales fall back to QuartzCore's pipeline.
 Disabling the hook restores original instructions while loaded continuations
 stay mapped for active threads.
 Final retirement releases capture references after GPU callbacks drain; see
-[Server Retirement](Server-Retirement).
+[Server Retirement](Server-Retirement.md).
 
 ### Validation and debugging
 
@@ -121,8 +121,8 @@ Regression probes:
 
 ## See Also
 
-- [Mak4](Mak4)
+- [Mak4](../Commands/Mak4.md)
 - [Overview tasks](../../todo/overview.md)
-- [Panel](Panel)
-- [implementation map](Implementation)
-- [native analysis](Research)
+- [Panel](Panel.md)
+- [implementation map](Implementation.md)
+- [native analysis](Research.md)

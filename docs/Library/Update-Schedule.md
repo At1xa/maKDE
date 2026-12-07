@@ -69,5 +69,5 @@ Ticket 0 always starts the work and voids the queued ticket.
 
 ## See Also
 
-- [Window Coverage](Window-Coverage)
-- [Panel](Panel)
+- [Window Coverage](Window-Coverage.md)
+- [Panel](../Overviews/Panel.md)

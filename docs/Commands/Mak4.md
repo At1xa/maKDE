@@ -159,16 +159,16 @@ mak4 -t --icons 1 Finder
 
 ## See Also
 
-- [Blur](Blur)
-- [Dock](Dock)
-- [Getting Started](Getting-Started)
-- [Menu Ownership](Menu-Ownership)
-- [Panel](Panel)
-- [Research Index](Research-Index)
-- [Runtime Failures](Runtime-Failures)
-- [Terms](Terms)
-- [Themes](Themes)
-- [Window Buttons](Window-Buttons)
+- [Blur](../Overviews/Blur.md)
+- [Dock](../Overviews/Dock.md)
+- [Getting Started](../Overviews/Getting-Started.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)
+- [Panel](../Overviews/Panel.md)
+- [Research Index](../Overviews/Research-Index.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
+- [Terms](../Overviews/Terms.md)
+- [Themes](../Overviews/Themes.md)
+- [Window Buttons](../Overviews/Window-Buttons.md)
 
 ## Caveats
 

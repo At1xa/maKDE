@@ -87,5 +87,5 @@ disposal, including repeated calls without registered classes.
 
 ## See Also
 
-- [Menu Accessibility](Menu-Accessibility)
-- [Menu Ownership](Menu-Ownership)
+- [Menu Accessibility](Menu-Accessibility.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)

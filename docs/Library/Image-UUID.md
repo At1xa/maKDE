@@ -32,6 +32,6 @@ SkyLight image before applying and restoring their own-process patches.
 
 ## See Also
 
-- [Menu Outputs](Menu-Outputs)
-- [Menu Companions](Menu-Companions)
-- [Code Page](Code-Page)
+- [Menu Outputs](../Internals/Menu-Outputs.md)
+- [Menu Companions](../Internals/Menu-Companions.md)
+- [Code Page](Code-Page.md)

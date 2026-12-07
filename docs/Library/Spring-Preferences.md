@@ -51,4 +51,4 @@ teardown without changing user preferences.
 
 ## See Also
 
-- [Dock](Dock)
+- [Dock](../Overviews/Dock.md)

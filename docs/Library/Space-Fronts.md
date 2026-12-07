@@ -36,6 +36,6 @@ The host separately records the current frontmost application for active Spaces.
 
 ## See Also
 
-- [Space State](Space-State)
-- [Spaces](Spaces)
-- [Performance](Performance)
+- [Space State](Space-State.md)
+- [Spaces](../Overviews/Spaces.md)
+- [Performance](../Overviews/Performance.md)

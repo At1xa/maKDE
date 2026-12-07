@@ -63,5 +63,5 @@ restart, stale callbacks, duplicate suppression and rearming before refresh.
 
 ## See Also
 
-- [WiFi Level](WiFi-Level)
-- [Tray](Tray)
+- [WiFi Level](WiFi-Level.md)
+- [Tray](../Overviews/Tray.md)

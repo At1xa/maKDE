@@ -84,5 +84,5 @@ The same applies to an *amount* outside 0 to 1 and to a *height* of 0 or less.
 
 ## See Also
 
-- [Retired Keys](Retired-Keys)
-- [Panel](Panel)
+- [Retired Keys](Retired-Keys.md)
+- [Panel](../Overviews/Panel.md)

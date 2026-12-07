@@ -75,7 +75,7 @@ retains the live child and its ownership record.
 
 ## See Also
 
-- [Owner Watch](Owner-Watch)
-- [Panel](Panel)
-- [Runtime Failures](Runtime-Failures)
-- [Tests](Tests)
+- [Owner Watch](Owner-Watch.md)
+- [Panel](../Overviews/Panel.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
+- [Tests](../Tools/Tests.md)

@@ -49,6 +49,6 @@ one after disposal, including repeated calls without a class.
 
 ## See Also
 
-- [Runtime Failures](Runtime-Failures)
-- [hosted panels](Hosted-Panel)
-- [Tray](Tray)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
+- [hosted panels](Hosted-Panel.md)
+- [Tray](../Overviews/Tray.md)

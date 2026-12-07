@@ -49,7 +49,7 @@ The test uses its own compatibility service and preserves user settings.
 
 ## See Also
 
-- [Dock](Dock)
+- [Dock](../Overviews/Dock.md)
 
 ## Caveats
 

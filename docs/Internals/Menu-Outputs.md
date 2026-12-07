@@ -82,9 +82,9 @@ returns across Space or Mission Control transitions, and Control Center modules
 keep opening.
 
 - **`reposition_one_menu_bar()` (`0x185cf94cc`)**: Returns early on null
-  output; replaced by [Menu Companions](Menu-Companions).
+  output; replaced by [Menu Companions](Menu-Companions.md).
 - **`_XIsMenuBarVisibleOnSpace()` (`0x185fdc740`)**: Answers false without an
-  output; replaced by [Menu Visibility](Menu-Visibility).
+  output; replaced by [Menu Visibility](Menu-Visibility.md).
 - **`update_menu_bar_alpha_on_space()` (`0x185cfa954`)**: Returns early when
   `+0x60` is null.
 - **System-status placement**: Clips original status windows to 0x0 at the
@@ -127,9 +127,9 @@ make probe-menu-gate AUTO_INSTALL=0
 
 ## See Also
 
-- [Menu Ownership](Menu-Ownership)
-- [Spaces](Spaces)
-- [Status Lifecycle](Status-Lifecycle)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)
+- [Spaces](../Overviews/Spaces.md)
+- [Status Lifecycle](Status-Lifecycle.md)
 
 ## Caveats
 

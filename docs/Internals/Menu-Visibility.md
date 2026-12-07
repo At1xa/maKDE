@@ -76,10 +76,10 @@ including NaN in either operand and signed zero.
 The two known calls are in `rebuild_one_menu_bar()`, after the `+0xb3` return.
 A rebuild that stops at that return also omits the two calls.
 The panel host uses the server reveal notification described in
-[Space lifecycle](Spaces), without subscribing to these notifications
+[Space lifecycle](../Overviews/Spaces.md), without subscribing to these notifications
 or querying front-bar visibility.
 
 ## See Also
 
-- [Menu Ownership](Menu-Ownership)
-- [Menu Outputs](Menu-Outputs)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)
+- [Menu Outputs](Menu-Outputs.md)

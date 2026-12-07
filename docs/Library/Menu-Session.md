@@ -65,6 +65,6 @@ closed title's gesture.
 
 ## See Also
 
-- [Menu View](Menu-View)
-- [Popup Hold](Popup-Hold)
-- [popup menus](Popup-Menu)
+- [Menu View](Menu-View.md)
+- [Popup Hold](Popup-Hold.md)
+- [popup menus](Popup-Menu.md)

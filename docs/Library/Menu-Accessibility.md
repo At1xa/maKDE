@@ -81,5 +81,5 @@ including repeated calls without a class.
 
 ## See Also
 
-- [Hosted panels](Hosted-Panel)
-- [Menu Ownership](Menu-Ownership)
+- [Hosted panels](Hosted-Panel.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)

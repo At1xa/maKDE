@@ -51,11 +51,11 @@ menu Space. `reposition_one_menu_bar` reads the output at Space `+0x60`,
 companion height, maximum offset and native stationary policy. Fullscreen
 managed Spaces resolve through their `+0x140` server menu-space object.
 The admitted addresses and output decision are in the
-[output production contract](Menu-Outputs#production).
+[output production contract](../Internals/Menu-Outputs.md#production).
 
 `src/menubar/reveal-state.c` implements the native reveal arithmetic, checked
 bit-for-bit by `make test-native-reveal`; the admitted range and travel contract
-are in [companion placement](Menu-Companions#inputs).
+are in [companion placement](../Internals/Menu-Companions.md#inputs-and-placement).
 
 Fullscreen companions belong to tile Spaces (type 5) whose parent is a managed
 fullscreen menu Space. Their transaction is
@@ -64,7 +64,7 @@ fullscreen menu Space. Their transaction is
 ### Status assignment and cloning
 
 Native status placement and cloning remain active; the assignment routine is in
-[Status Lifecycle](Status-Lifecycle).
+[Status Lifecycle](../Internals/Status-Lifecycle.md).
 
 `CreateCloneOfWindow` (`0x185e9d284`) creates a level-25
 SystemStatusItemClone and installs a capture surface. The callback
@@ -103,7 +103,7 @@ Menu owners register no reveal observers and send no reveal wake-ups.
 limit, without reading an output window. The client performs a server request;
 its native failure value is zero, indistinguishable from a hidden bar.
 
-[Space State](Space-State) caches each target's amount between
+[Space State](../Library/Space-State.md) caches each target's amount between
 server wake-ups. App activation, hide, unhide and overview transitions invalidate
 the cache; Space visits and panel rebuilds reset the amount to hidden.
 Overview wake-ups refresh the cache without moving panel geometry.
@@ -174,7 +174,7 @@ page's protection, neighbouring bytes and restoration in-process.
 ## See Also
 
 - [Panel tasks](../../todo/README.md)
-- [ownership](Menu-Ownership)
-- [Tray](Tray)
-- [Status Items](Status-Items)
-- [analysis](Research)
+- [ownership](Menu-Ownership.md)
+- [Tray](Tray.md)
+- [Status Items](Status-Items.md)
+- [analysis](Research.md)

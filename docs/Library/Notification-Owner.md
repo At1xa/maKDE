@@ -37,6 +37,6 @@ the panel restores native notification placement.
 
 ## See Also
 
-- [Status Items](Status-Items)
-- [Panel](Panel)
-- [native analysis](Research)
+- [Status Items](../Overviews/Status-Items.md)
+- [Panel](../Overviews/Panel.md)
+- [native analysis](../Overviews/Research.md)

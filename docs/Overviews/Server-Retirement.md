@@ -64,6 +64,6 @@ require migration before unloading.
 
 ## See Also
 
-- [Reclaim](Reclaim)
-- [Runtime Failures](Runtime-Failures)
-- [Blur](Blur)
+- [Reclaim](../Tools/Reclaim.md)
+- [Runtime Failures](Runtime-Failures.md)
+- [Blur](Blur.md)

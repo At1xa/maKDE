@@ -53,5 +53,5 @@ The last line of an entry names the place of the word in the code.
 
 ## See Also
 
-- [Menu Ownership](Menu-Ownership)
-- [Research Index](Research-Index)
+- [Menu Ownership](Menu-Ownership.md)
+- [Research Index](Research-Index.md)

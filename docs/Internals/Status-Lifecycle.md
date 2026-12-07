@@ -4,7 +4,7 @@ When the Plasma panel hosts tray items, this patch retires native
 `NSStatusItem` windows and replicants while keeping menus and popovers working.
 Drawn and hidden items leave native registration, placement and cloning without
 changing visibility; discovery rejects stale models.
-See [Status Items](Status-Items) for retirement stages.
+See [Status Items](../Overviews/Status-Items.md) for retirement stages.
 
 The admitted native inventory supplies logical models without server windows,
 retaining their item and registration until retirement clears both native
@@ -55,7 +55,7 @@ reentrant disposal.
 
 The controller injects capability offers using the original borrowed task.
 Cleanup owns one offered reference through worker exit, including rejection.
-See [Reclaim](Reclaim).
+See [Reclaim](../Tools/Reclaim.md).
 
 - **AppKit UUID**: `61f710be91323cc2883d066365fba1ad`.
 - **SkyLight UUID**: `995bcbdd56563d16bfa10ab357c2a13e`.
@@ -92,7 +92,7 @@ See [Reclaim](Reclaim).
   `src/menubar/status-model-layout.c` admits the hash and encoding before
   installing the scoped gate.
 
-See [Status Accessibility](Status-Accessibility) for the public accessibility
+See [Status Accessibility](../Library/Status-Accessibility.md) for the public accessibility
 action selector.
 
 ## Probes
@@ -122,10 +122,10 @@ action selector.
 
 ## See Also
 
-- [Status Items](Status-Items)
-- [Menu Ownership](Menu-Ownership)
-- [Tray](Tray)
-- [Menu Outputs](Menu-Outputs)
+- [Status Items](../Overviews/Status-Items.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)
+- [Tray](../Overviews/Tray.md)
+- [Menu Outputs](Menu-Outputs.md)
 
 ## Caveats
 

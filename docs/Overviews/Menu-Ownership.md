@@ -23,13 +23,13 @@ State on the admitted builds:
 
 - Application title windows: Retired.
 
-- WindowServer menu outputs: Retired while the panel runs. See [Menu Outputs](Menu-Outputs).
+- WindowServer menu outputs: Retired while the panel runs. See [Menu Outputs](../Internals/Menu-Outputs.md).
 
 - Status registration and status windows — Retired for the items the panel draws, which leave the status bar of WindowServer.
   Windowless items close their native windows.
   The native clock of Control Centre leaves the status bar with its replicas; its own window stays off screen.
   **make test-panel-retirement** checks the live state.
-  See [Status Lifecycle](Status-Lifecycle).
+  See [Status Lifecycle](../Internals/Status-Lifecycle.md).
 
 - Relaunched status owner: Control Centre or the input agent receives the status runtime directly (`src/panel/status-launch.c`).
 
@@ -54,7 +54,7 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   Retired source-ID requests start with four zero IDs before forwarding to AppKit.
   Native policy generation continues without publishing title-window resources.
   **status** counts intercepted source requests as `retiredTitlePublications`.
-  See [Space publication](Spaces).
+  See [Space publication](Spaces.md).
 
 - `bar.c` native title retirement — Requires the admitted retirement of the title producer.
   An unsupported integrated setup returns an error before a change of the active runtime.
@@ -72,11 +72,11 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   Uses AppKit fullscreen Space identities and the active Space query.
 
 - `src/panel/space-reveal.c`: Reads the Space reveal through an admitted client request independent of
-  native output windows. See [Space lifecycle](Spaces).
+  native output windows. See [Space lifecycle](Spaces.md).
 
 - `src/panel/window-events.c`: Watches the coverage windows selected by the host. The host reads reveal
   progress from WindowServer notifications, independently of native output
-  windows. See [Window Events](Window-Events).
+  windows. See [Window Events](../Library/Window-Events.md).
 
 - `native-overview.c`: Observes the native AX overview notifications of the Dock.
 
@@ -97,13 +97,13 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   every app, where a changed one outlived its restore.
 
 - `server-outputs.c`: Gates native output creation and rebuilds every menu Space.
-  See [Menu Outputs](Menu-Outputs).
+  See [Menu Outputs](../Internals/Menu-Outputs.md).
 
 - `server-companions.c`: Places the fullscreen companions while the outputs are retired.
-  See [Menu Companions](Menu-Companions).
+  See [Menu Companions](../Internals/Menu-Companions.md).
 
 - `server-visibility.c`: Answers the visibility query for a Space without an output.
-  See [Menu Visibility](Menu-Visibility).
+  See [Menu Visibility](../Internals/Menu-Visibility.md).
 
 - `work-area.c`: Hooks `NSScreen.visibleFrame` in injected apps to reserve the panel thickness.
 
@@ -149,11 +149,11 @@ Save raw probe output under `build/probe`.
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Implementation](Implementation)
-- [Research](Research)
-- [Terms](Terms)
-- [Tray](Tray)
+- [Getting Started](Getting-Started.md)
+- [Implementation](Implementation.md)
+- [Research](Research.md)
+- [Terms](Terms.md)
+- [Tray](Tray.md)
 
 ## Caveats
 

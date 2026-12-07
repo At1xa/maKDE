@@ -2,7 +2,7 @@ Oxygen close, minimize and zoom buttons in AppKit windows.
 
 **mak4 -b 1** draws the KDE 4 Oxygen window buttons in running apps.
 **mak4 -b 0** restores the macOS buttons.
-See [Mak4](Mak4).
+See [Mak4](../Commands/Mak4.md).
 
 ### Artwork
 
@@ -69,7 +69,7 @@ mak4 therefore keeps the runtime and does not patch catalogs.
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Implementation](Implementation)
-- [Mak4](Mak4)
-- [Research Index](Research-Index)
+- [Getting Started](Getting-Started.md)
+- [Implementation](Implementation.md)
+- [Mak4](../Commands/Mak4.md)
+- [Research Index](Research-Index.md)

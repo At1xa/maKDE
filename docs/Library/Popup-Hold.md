@@ -77,6 +77,6 @@ repeated calls without hooks, and zero while another wrapper still chains throug
 
 ## See Also
 
-- [Popup menus](Popup-Menu)
-- [Menu View](Menu-View)
-- [Runtime Failures](Runtime-Failures)
+- [Popup menus](Popup-Menu.md)
+- [Menu View](Menu-View.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)

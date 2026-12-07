@@ -54,6 +54,6 @@ Space rebuilds updated. This observation does not prove all hosted-source transi
 
 ## See Also
 
-- [Menu Outputs](Menu-Outputs)
-- [Status Lifecycle](Status-Lifecycle)
-- [Spaces](Spaces)
+- [Menu Outputs](../Internals/Menu-Outputs.md)
+- [Status Lifecycle](../Internals/Status-Lifecycle.md)
+- [Spaces](../Overviews/Spaces.md)

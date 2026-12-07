@@ -147,7 +147,7 @@ Panel row: 1 passed, 1 failed
   **mak4 1** cycles against 500 ms per command and logs to `build/probe/`.
   **make test-panel-startup** limits cycles to **mak4 -p 0** and **mak4 -p 1**.
 
-- **make probe-***name*: Runs a single native-routine probe; see [Terms](Terms).
+- **make probe-***name*: Runs a single native-routine probe; see [Terms](../Overviews/Terms.md).
 
 ### Running live suites
 
@@ -195,9 +195,9 @@ make test-performance AUTO_INSTALL=0
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Implementation](Implementation)
-- [Runtime Failures](Runtime-Failures)
+- [Getting Started](../Overviews/Getting-Started.md)
+- [Implementation](../Overviews/Implementation.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
 
 ## Caveats
 

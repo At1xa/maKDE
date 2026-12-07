@@ -16,7 +16,7 @@ own reference until completion.
 
 Host enrollment and metadata callbacks run on the main queue. Queue pressure
 retains uncommitted layout and frame state for retry, as described in
-[Runtime Failures](Runtime-Failures).
+[Runtime Failures](../Overviews/Runtime-Failures.md).
 
 ## Tests
 
@@ -32,5 +32,5 @@ delivery latency. The fixture uses no native popup and changes no live app.
 
 ## See Also
 
-- [Tray](Tray)
-- [Status Items](Status-Items)
+- [Tray](../Overviews/Tray.md)
+- [Status Items](../Overviews/Status-Items.md)

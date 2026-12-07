@@ -75,5 +75,5 @@ disposal, including repeated calls without a registered class.
 
 ## See Also
 
-- [Menu Accessibility](Menu-Accessibility)
-- [popup menus](Popup-Menu)
+- [Menu Accessibility](Menu-Accessibility.md)
+- [popup menus](Popup-Menu.md)

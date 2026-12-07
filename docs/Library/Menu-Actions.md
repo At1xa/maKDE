@@ -35,5 +35,5 @@ remains authoritative; the fallback view adds no duplicate AX elements.
 
 ## See Also
 
-- [Panel](Panel)
-- [Menu Ownership](Menu-Ownership)
+- [Panel](../Overviews/Panel.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)

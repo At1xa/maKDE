@@ -75,6 +75,6 @@ one after disposal, including repeated calls without a class.
 
 ## See Also
 
-- [Tray slots](Status-Slot)
-- [Tray](Tray)
-- [Status Lifecycle](Status-Lifecycle)
+- [Tray slots](Status-Slot.md)
+- [Tray](../Overviews/Tray.md)
+- [Status Lifecycle](../Internals/Status-Lifecycle.md)

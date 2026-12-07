@@ -42,6 +42,6 @@ has retired or that accessibility can replace publication lifecycle.
 
 ## See Also
 
-- [Owner Set](Owner-Set)
-- [Menu Control](Menu-Control)
-- [Menu Ownership](Menu-Ownership)
+- [Owner Set](Owner-Set.md)
+- [Menu Control](Menu-Control.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)

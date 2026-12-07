@@ -105,7 +105,7 @@ Key fields in `config/panel.json`:
 
 Override paths with `MAK4_THEME`, `MAK4_ICON_THEME`, `MAK4_COLOR_SCHEME`,
 `MAK4_CONFIG_DIR` or `MAK4_MENU_CONFIG`.
-See [Mak4](Mak4) for the complete environment variable list.
+See [Mak4](../Commands/Mak4.md) for the complete environment variable list.
 
 ## Files
 
@@ -121,8 +121,8 @@ See [Mak4](Mak4) for the complete environment variable list.
 
 ## See Also
 
-- [Mak4](Mak4)
-- [Getting Started](Getting-Started)
-- [Panel](Panel)
-- [Window Buttons](Window-Buttons)
-- [Blur](Blur)
+- [Mak4](../Commands/Mak4.md)
+- [Getting Started](Getting-Started.md)
+- [Panel](Panel.md)
+- [Window Buttons](Window-Buttons.md)
+- [Blur](Blur.md)

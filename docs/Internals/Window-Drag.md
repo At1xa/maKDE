@@ -54,6 +54,6 @@ The entry calls no client display APIs. Display `+0xd8` stays unchanged.
 
 ## See Also
 
-- [Menu Outputs](Menu-Outputs)
-- [Menu Companions](Menu-Companions)
-- [Menu Ownership](Menu-Ownership)
+- [Menu Outputs](Menu-Outputs.md)
+- [Menu Companions](Menu-Companions.md)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)

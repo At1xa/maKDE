@@ -102,10 +102,10 @@ scripts/windowserver outputs-trace
 
 ## See Also
 
-- [Menu Ownership](Menu-Ownership)
-- [Spaces](Spaces)
-- [Menu Outputs](Menu-Outputs)
-- [Reveal Recipient](Reveal-Recipient)
+- [Menu Ownership](../Overviews/Menu-Ownership.md)
+- [Spaces](../Overviews/Spaces.md)
+- [Menu Outputs](Menu-Outputs.md)
+- [Reveal Recipient](../Tools/Reveal-Recipient.md)
 
 ## Caveats
 

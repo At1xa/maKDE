@@ -32,6 +32,6 @@ pages in the probe process and restore their original bytes.
 
 ## See Also
 
-- [Menu Outputs](Menu-Outputs)
-- [Menu Companions](Menu-Companions)
-- [Server Retirement](Server-Retirement)
+- [Menu Outputs](../Internals/Menu-Outputs.md)
+- [Menu Companions](../Internals/Menu-Companions.md)
+- [Server Retirement](../Overviews/Server-Retirement.md)

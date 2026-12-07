@@ -44,6 +44,6 @@ Other display and tiled-Space transitions remain separate requirements.
 
 ## See Also
 
-- [Menu Companions](Menu-Companions)
-- [Menu Outputs](Menu-Outputs)
-- [Spaces](Spaces)
+- [Menu Companions](../Internals/Menu-Companions.md)
+- [Menu Outputs](../Internals/Menu-Outputs.md)
+- [Spaces](../Overviews/Spaces.md)

@@ -69,5 +69,5 @@ Copy live captures to `build/probe/` for analysis.
 
 ## See Also
 
-- [Blur rendering](Blur)
-- [native analysis](Research)
+- [Blur rendering](../Overviews/Blur.md)
+- [native analysis](../Overviews/Research.md)

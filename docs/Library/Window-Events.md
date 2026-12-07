@@ -76,6 +76,6 @@ The contracts target SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 
 ## See Also
 
-- [Window Coverage](Window-Coverage)
-- [Panel](Panel)
-- [Menu Outputs](Menu-Outputs)
+- [Window Coverage](Window-Coverage.md)
+- [Panel](../Overviews/Panel.md)
+- [Menu Outputs](../Internals/Menu-Outputs.md)

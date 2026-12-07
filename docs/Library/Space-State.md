@@ -83,6 +83,6 @@ and symbol lookup reuse.
 
 ## See Also
 
-- [Spaces](Spaces)
-- [Update Schedule](Update-Schedule)
-- [Tests](Tests)
+- [Spaces](../Overviews/Spaces.md)
+- [Update Schedule](Update-Schedule.md)
+- [Tests](../Tools/Tests.md)

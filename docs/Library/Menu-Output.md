@@ -28,5 +28,5 @@ restoration in the probe process.
 
 ## See Also
 
-- [Menu Outputs](Menu-Outputs)
-- [Code Page](Code-Page)
+- [Menu Outputs](../Internals/Menu-Outputs.md)
+- [Code Page](Code-Page.md)

@@ -88,5 +88,5 @@ The caller releases the dictionary.
 
 ## See Also
 
-- [Retired Keys](Retired-Keys)
-- [Panel](Panel)
+- [Retired Keys](Retired-Keys.md)
+- [Panel](../Overviews/Panel.md)

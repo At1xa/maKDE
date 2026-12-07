@@ -147,7 +147,7 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Mak4](Mak4)
-- [Panel](Panel)
-- [Spaces](Spaces)
+- [Getting Started](Getting-Started.md)
+- [Mak4](../Commands/Mak4.md)
+- [Panel](Panel.md)
+- [Spaces](Spaces.md)

@@ -61,6 +61,6 @@ this output does not prove a logical-item-to-owner mapping by itself.
 
 ## See Also
 
-- [Status Lifecycle](Status-Lifecycle)
-- [Status Items](Status-Items)
-- [Research](Research)
+- [Status Lifecycle](../Internals/Status-Lifecycle.md)
+- [Status Items](Status-Items.md)
+- [Research](Research.md)

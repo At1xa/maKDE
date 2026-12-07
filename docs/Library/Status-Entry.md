@@ -89,6 +89,6 @@ disposal, including repeated calls without a registered class.
 
 ## See Also
 
-- [Hosted panels](Hosted-Panel)
-- [Status Lifecycle](Status-Lifecycle)
-- [Runtime Failures](Runtime-Failures)
+- [Hosted panels](Hosted-Panel.md)
+- [Status Lifecycle](../Internals/Status-Lifecycle.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)

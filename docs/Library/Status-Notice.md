@@ -67,6 +67,6 @@ The fixture has no autosave name and does not activate.
 
 ## See Also
 
-- [Panel](Panel)
-- [Runtime Failures](Runtime-Failures)
-- [Tray](Tray)
+- [Panel](../Overviews/Panel.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
+- [Tray](../Overviews/Tray.md)

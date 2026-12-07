@@ -112,7 +112,7 @@ The contract probe and tests return zero on success and nonzero on failure.
 
 ## See Also
 
-- [Themes](Themes)
-- [Native analysis](Research)
-- [Implementation](Implementation)
-- [Tests](Tests)
+- [Themes](../Overviews/Themes.md)
+- [Native analysis](../Overviews/Research.md)
+- [Implementation](../Overviews/Implementation.md)
+- [Tests](../Tools/Tests.md)

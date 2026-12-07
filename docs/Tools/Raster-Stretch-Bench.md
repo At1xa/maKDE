@@ -24,5 +24,5 @@ This measures mask compaction, not complete panel startup or interaction.
 
 ## See Also
 
-- [Panel Rasters](Panel-Rasters)
-- [Performance](Performance)
+- [Panel Rasters](../Overviews/Panel-Rasters.md)
+- [Performance](../Overviews/Performance.md)

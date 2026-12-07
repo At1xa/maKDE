@@ -38,8 +38,8 @@ Each function returns NULL in two cases:
 
 ## See Also
 
-- [Composition Cache](Composition-Cache)
-- [Source Layout](Source-Layout)
+- [Composition Cache](Composition-Cache.md)
+- [Source Layout](Source-Layout.md)
 
 ## Caveats
 

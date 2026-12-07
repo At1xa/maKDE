@@ -64,9 +64,9 @@ supplies those compact `CGImageRef` masks to `backdrop.mask` with matching
 
 ## See Also
 
-- [Blur](Blur)
-- [Panel](Panel)
-- [Performance](Performance)
-- [Status Items](Status-Items)
-- [Implementation](Implementation)
+- [Blur](Blur.md)
+- [Panel](Panel.md)
+- [Performance](Performance.md)
+- [Status Items](Status-Items.md)
+- [Implementation](Implementation.md)
 - [remaining work](../../todo/README.md)

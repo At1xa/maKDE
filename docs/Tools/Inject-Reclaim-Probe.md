@@ -60,8 +60,8 @@ An allocation, identity, task, thread or mapping check failure exits nonzero.
 
 ## See Also
 
-- [Runtime Failures](Runtime-Failures)
-- [Tests](Tests)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
+- [Tests](Tests.md)
 
 ## Caveats
 

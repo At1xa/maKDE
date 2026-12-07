@@ -10,7 +10,7 @@ Route popup events to replacement menu titles.
 
 The module supplies native menu-event callbacks for a menu session.
 Configure the layout reader before installing the callback table through
-[the native event module](Native-Events).
+[the native event module](Native-Events.md).
 The reader fills a borrowed snapshot of panels, source views, immutable model,
 source slots, integration mode and panel height.
 All calls run on the main thread.
@@ -70,5 +70,5 @@ Handled cancellation uses the session's cancellation and wake-event lifecycle.
 
 ## See Also
 
-- [Menu Session](Menu-Session)
-- [Menu View](Menu-View)
+- [Menu Session](Menu-Session.md)
+- [Menu View](Menu-View.md)

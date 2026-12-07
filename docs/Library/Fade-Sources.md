@@ -46,5 +46,5 @@ The host sets the property to NO after publication of the list.
 
 ## See Also
 
-- [Panel](Panel)
-- [Terms](Terms)
+- [Panel](../Overviews/Panel.md)
+- [Terms](../Overviews/Terms.md)

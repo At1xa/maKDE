@@ -26,5 +26,5 @@ validation belongs to `src/menubar/owner-record.c`.
 
 ## See Also
 
-- [Menu Control](Menu-Control)
-- [Implementation](Implementation)
+- [Menu Control](Menu-Control.md)
+- [Implementation](../Overviews/Implementation.md)

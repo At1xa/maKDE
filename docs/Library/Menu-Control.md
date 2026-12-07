@@ -47,6 +47,6 @@ a delivery error because the command may already have changed the runtime.
 
 ## See Also
 
-- [Mak4](Mak4)
-- [Research Index](Research-Index)
-- [Runtime Failures](Runtime-Failures)
+- [Mak4](../Commands/Mak4.md)
+- [Research Index](../Overviews/Research-Index.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)

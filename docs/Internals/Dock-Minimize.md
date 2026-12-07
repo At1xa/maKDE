@@ -94,6 +94,6 @@ Exact-build assembly and pseudocode are in
 
 ## See Also
 
-- [Dock](Dock)
-- [Window Buttons](Window-Buttons)
-- [Research](Research)
+- [Dock](../Overviews/Dock.md)
+- [Window Buttons](../Overviews/Window-Buttons.md)
+- [Research](../Overviews/Research.md)

@@ -3,7 +3,7 @@ Panel and menu-bar failure recovery contracts.
 When startup, transport, rendering or hook replacement fails, **mak4** keeps
 working state intact and rolls back partial changes.
 Run **make test AUTO_INSTALL=0** to check these contracts offline.
-Remaining retirement stages live in [Status Items](Status-Items#stages).
+Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 
 ## Panel and startup
 
@@ -157,8 +157,8 @@ against stock rendering and the KWin model.
 
 ## See Also
 
-- [Blur](Blur)
-- [Getting Started](Getting-Started)
-- [Implementation](Implementation)
-- [Status Items](Status-Items)
+- [Blur](Blur.md)
+- [Getting Started](Getting-Started.md)
+- [Implementation](Implementation.md)
+- [Status Items](Status-Items.md)
 - [remaining work](../../todo/README.md)

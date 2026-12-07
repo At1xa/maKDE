@@ -66,8 +66,8 @@ which native gesture service consumes the background-event region.
 
 ## See Also
 
-- [Dock services](Dock)
-- [Native analysis](Research)
+- [Dock services](../Overviews/Dock.md)
+- [Native analysis](../Overviews/Research.md)
 
 ## Caveats
 

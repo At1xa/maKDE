@@ -107,7 +107,7 @@ The fixture checks zero layer-25 source windows throughout retirement.
 
 ## See Also
 
-- [Status Lifecycle](Status-Lifecycle)
+- [Status Lifecycle](../Internals/Status-Lifecycle.md)
 
 ## Caveats
 

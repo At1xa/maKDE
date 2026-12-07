@@ -38,14 +38,14 @@ Capability endpoints remain validated before unchanged-frame suppression.
 Only successful sends replace the retained current frame; queue pressure keeps
 the current frame and endpoint for retry.
 
-[Space front discovery](Space-Fronts) caches owner policy within
+[Space front discovery](../Library/Space-Fronts.md) caches owner policy within
 one startup scan and stops once every target has a front. Known fronts
 require no window snapshot.
 
 Mask compaction intersects constant spans with contiguous row reads. Exact
 pixel reconstruction, padded rows and row-dependent cap widths are checked by
 **make test-raster-stretch**. Uniform frame centers use the
-[frame-piece classifier](Frame-Piece).
+[frame-piece classifier](../Library/Frame-Piece.md).
 
 The WindowServer runtime retires native outputs and leaves panel artwork to
 the panel host. Runtime replacement replays the recorded retirement settings.
@@ -103,7 +103,7 @@ build/probe/object-lookup-probe
 `scripts/layout-snapshot-probe.c` measures 100,000 creation and release cycles
 and 100,000 equal comparisons of 16 placements. The comparison uses a
 separately allocated equal layout. Measure both operations when changing the
-[source-layout snapshot](Source-Layout); unchanged layouts compare
+[source-layout snapshot](../Library/Source-Layout.md); unchanged layouts compare
 without creating a snapshot.
 
 ```
@@ -164,7 +164,7 @@ Other modules keep their current state. This check covers panel startup only.
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Panel](Panel)
-- [Panel Rasters](Panel-Rasters)
-- [Tests](Tests)
+- [Getting Started](Getting-Started.md)
+- [Panel](Panel.md)
+- [Panel Rasters](Panel-Rasters.md)
+- [Tests](../Tools/Tests.md)

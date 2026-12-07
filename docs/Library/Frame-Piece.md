@@ -24,5 +24,5 @@ The output colour is unspecified unless the return value is `1`.
 
 ## See Also
 
-- [Panel Rasters](Panel-Rasters)
-- [Performance](Performance)
+- [Panel Rasters](../Overviews/Panel-Rasters.md)
+- [Performance](../Overviews/Performance.md)

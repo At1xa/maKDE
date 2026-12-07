@@ -89,8 +89,8 @@ The loader reports helper-launch failure and retains unconfirmed mappings.
 
 ## See Also
 
-- [Inject Reclaim Probe](Inject-Reclaim-Probe)
-- [Runtime Failures](Runtime-Failures)
+- [Inject Reclaim Probe](Inject-Reclaim-Probe.md)
+- [Runtime Failures](../Overviews/Runtime-Failures.md)
 
 ## Caveats
 

@@ -53,7 +53,7 @@ A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
 
 For an owner without a runtime, `ax-menu-view.c` displays authoritative AX
-titles. [Menu Actions](Menu-Actions) owns queued presses and
+titles. [Menu Actions](../Library/Menu-Actions.md) owns queued presses and
 cancellations without blocking the host.
 
 ### Messages
@@ -102,7 +102,7 @@ Each desktop keeps a docked state and a window pose.
 
 ### Coverage
 
-Adaptive opacity and floating docking follow [Window Coverage](Window-Coverage).
+Adaptive opacity and floating docking follow [Window Coverage](../Library/Window-Coverage.md).
 The host counts only regular, non-hidden windows on each evaluated Space
 (`mak4_space_coverage_windows` and `mak4_coverage_owner_eligible`).
 
@@ -122,9 +122,9 @@ The host counts only regular, non-hidden windows on each evaluated Space
 
 One query serves every panel window of an update.
 
-- Rule: [Window Coverage](Window-Coverage)
+- Rule: [Window Coverage](../Library/Window-Coverage.md)
 
-- Queue: [Update Schedule](Update-Schedule)
+- Queue: [Update Schedule](../Library/Update-Schedule.md)
 
 ### Animation
 
@@ -178,12 +178,12 @@ mak4 -p 0
 
 ## See Also
 
-- [Composition Cache](Composition-Cache)
-- [Fade Sources](Fade-Sources)
-- [Getting Started](Getting-Started)
-- [Implementation](Implementation)
-- [Mak4](Mak4)
-- [Owner Watch](Owner-Watch)
-- [Retired Keys](Retired-Keys)
-- [Source Layout](Source-Layout)
-- [Terms](Terms)
+- [Composition Cache](../Library/Composition-Cache.md)
+- [Fade Sources](../Library/Fade-Sources.md)
+- [Getting Started](Getting-Started.md)
+- [Implementation](Implementation.md)
+- [Mak4](../Commands/Mak4.md)
+- [Owner Watch](../Library/Owner-Watch.md)
+- [Retired Keys](../Library/Retired-Keys.md)
+- [Source Layout](../Library/Source-Layout.md)
+- [Terms](Terms.md)

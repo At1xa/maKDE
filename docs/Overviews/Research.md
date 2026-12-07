@@ -94,7 +94,7 @@ child failures, malformed responses and analysis errors produce a nonzero status
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Menu-bar ownership](Menu-Ownership)
-- [Space contracts](Spaces)
-- [Dock compatibility](Dock)
+- [Getting Started](Getting-Started.md)
+- [Menu-bar ownership](Menu-Ownership.md)
+- [Space contracts](Spaces.md)
+- [Dock compatibility](Dock.md)

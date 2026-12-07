@@ -98,8 +98,8 @@ The function uses *primary_height* to flip the bounds of the window.
 
 ## See Also
 
-- [Update Schedule](Update-Schedule)
-- [Panel](Panel)
+- [Update Schedule](Update-Schedule.md)
+- [Panel](../Overviews/Panel.md)
 
 ## Caveats
 

@@ -55,4 +55,4 @@ lifetime through the isolated compatibility service.
 
 ## See Also
 
-- [Dock](Dock)
+- [Dock](../Overviews/Dock.md)

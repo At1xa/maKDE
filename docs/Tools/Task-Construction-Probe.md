@@ -24,5 +24,5 @@ readiness and complete command latency.
 
 ## See Also
 
-- [Panel](Panel)
-- [Performance](Performance)
+- [Panel](../Overviews/Panel.md)
+- [Performance](../Overviews/Performance.md)

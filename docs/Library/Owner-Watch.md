@@ -52,5 +52,5 @@ The function stops *old* and returns NULL in three cases:
 
 ## See Also
 
-- [Panel](Panel)
-- [Terms](Terms)
+- [Panel](../Overviews/Panel.md)
+- [Terms](../Overviews/Terms.md)

@@ -29,7 +29,7 @@ Unported custom status views retain their native view tree on the hosting path.
 
 WindowServer posts connection notification `0x335` when the native status list
 changes.
-[Status Notice](Status-Notice) registers and coalesces bursts before main-queue
+[Status Notice](../Library/Status-Notice.md) registers and coalesces bursts before main-queue
 delivery; the host compares layer-25 owners against `status.pids`.
 
 Each unhosted owner receives **menubar-status on --pid** (logging to
@@ -100,7 +100,7 @@ ignoring smaller keyboard helper views.
 
 Hosted owners draw at panel slots pushed by the host; `convertRectToScreen:`
 returns the slot frame so Control Center anchors modules to the visible icon.
-These sources are interim; [Status Items](Status-Items) covers windowless
+These sources are interim; [Status Items](Status-Items.md) covers windowless
 replacement.
 While an item's menu tracks, a panel press closes the menu without AppKit's
 outside-press fade.
@@ -161,8 +161,8 @@ and rejects hidden or foreign targets.
 
 ## See Also
 
-- [Getting Started](Getting-Started)
-- [Panel](Panel)
-- [Status Items](Status-Items)
-- [Status Lifecycle](Status-Lifecycle)
-- [Status Notice](Status-Notice)
+- [Getting Started](Getting-Started.md)
+- [Panel](Panel.md)
+- [Status Items](Status-Items.md)
+- [Status Lifecycle](../Internals/Status-Lifecycle.md)
+- [Status Notice](../Library/Status-Notice.md)

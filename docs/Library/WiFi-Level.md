@@ -14,7 +14,7 @@ The transitions occur at RSSI values `-93`, `-81`, `-68` and `-56`.
 Classification uses comparisons, so every value representable by `long` is
 accepted without arithmetic overflow.
 
-The [event channel](WiFi-Channel) separately coalesces reports and
+The [event channel](WiFi-Channel.md) separately coalesces reports and
 rejects stale sessions.
 
 ## Files
@@ -25,5 +25,5 @@ rejects stale sessions.
 
 ## See Also
 
-- [Tray](Tray)
-- [Tests](Tests)
+- [Tray](../Overviews/Tray.md)
+- [Tests](../Tools/Tests.md)

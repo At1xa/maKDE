@@ -90,7 +90,7 @@ accessibility opens one popup.
 4. [ ] **Tray containment geometry.** Port Plasma 6.8.2 panel containment
    `getMargins`, margin-area selection and `CanFillArea` before changing tray
    thickness.
-   See [tray geometry](Tray#kde-geometry).
+   See [tray geometry](Tray.md#kde-geometry).
 5. [ ] **Owner messages and system-state work.** Separate content, cell size,
    popup anchors and visibility so panel movement skips unnecessary owner
    layout.
@@ -127,13 +127,13 @@ Before live changes, run `pgrep -fl 'panel-items panel'` and clear inherited
 For each runtime change run focused regressions, `make test AUTO_INSTALL=0`,
 `make install`, installed `mak4 -p 0` and `mak4 -p 1`, and
 `/opt/homebrew/libexec/mak4/build/panel-items status`.
-See [runtime failure contracts](Runtime-Failures).
+See [runtime failure contracts](Runtime-Failures.md).
 
 ## See Also
 
-- [Getting Started](Getting-Started)
+- [Getting Started](Getting-Started.md)
 - [Panel checklist](../../todo/README.md)
-- [architecture](Implementation)
-- [native ownership](Menu-Ownership)
-- [Space lifecycle](Spaces)
-- [native analysis](Research)
+- [architecture](Implementation.md)
+- [native ownership](Menu-Ownership.md)
+- [Space lifecycle](Spaces.md)
+- [native analysis](Research.md)
