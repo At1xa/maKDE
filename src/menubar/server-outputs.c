@@ -313,11 +313,11 @@ rebuild_all(void)
 		return "SkyLight menu-bar rebuild entry not uniquely matched";
 	set_needs = mak4_skylight_sign_fn(set_match);
 	rebuild = mak4_skylight_sign_fn(reb_match);
-	/* Bit 11: output gate, bit 1: force prep, bit 0: schedule. */
-	walk(^(void *space) {
-	  if (space)
-		  set_needs(space, 0x803u);
-	});
+	/* Bit 11: output gate, bit 10 (batched inside prepare): defer
+	 * MenuBarAgent metrics rebuild until the last Space,
+	 * bit 1: force prep, bit 0: schedule. */
+	if (mak4_menu_output_prepare(walk, set_needs, 0x803u))
+		return "Out of memory collecting menu Spaces";
 	rebuild();
 	return NULL;
 }
@@ -522,7 +522,8 @@ mak4_server_outputs_trace(FILE *out)
 	  memcpy(&context, bytes + 0xc8, sizeof(context));
 	  memcpy(&output, bytes + 0x58, sizeof(output));
 	  memcpy(&type, bytes + 8, sizeof(type));
-	  memcpy(&appearance, bytes + 0xa4, sizeof(appearance));
+	  appearance =
+		  context ? (((const unsigned char *)context)[0x18] & 1u) : 0u;
 	  fprintf(out,
 		  "space %p type %u appearance %u "
 		  "context %s output %s\n",

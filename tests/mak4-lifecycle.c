@@ -292,8 +292,12 @@ int main(int argc, char **argv) {
 	CHECK(panel_alive("host") == 0 && panel_alive("menus") == 0 && write_text(trace, "") == 0 && panel_cmd(1, off) == 0);
 	path = pathf("menubar-bar\t%s\toff\n", root);
 	TEST_REJECT_TRACE(trace, "height");
-	check_trace_order(trace, (const char *[]){"\trestore\t", "mak4-windowserver\tkawase-off\t",
-	    "mak4-windowserver\toutputs-restore\t", path}, 4);
+	check_trace_order(
+		trace,
+		(const char *[]){ "mak4-windowserver\tkawase-off\t", path,
+		                  "mak4-windowserver\toutputs-restore\t",
+		                  "\trestore\t" },
+		4);
 	free(path);
 	CHECK(panel_alive("host") != 0 && panel_alive("menus") != 0 && !is_on("panel") && panel_cmd(1, off) == 0);
 	features = finder_features_on(); CHECK(has_word(features, "folderpreview")); free(features);
@@ -350,8 +354,12 @@ int main(int argc, char **argv) {
 	CHECK(write_text(trace, "") == 0 && menu_bar_cmd("off") == 0 && !is_on("menu-bar") &&
 	    state_alive_in(menu_bar_state, "host") != 0 && state_alive_in(menu_bar_state, "menus") != 0);
 	path = pathf("menubar-bar\t%s\toff\n", root);
-	check_trace_order(trace, (const char *[]){"\trestore\t", "mak4-windowserver\tkawase-off\t",
-	    "mak4-windowserver\toutputs-restore\t", path}, 4);
+	check_trace_order(
+		trace,
+		(const char *[]){ "mak4-windowserver\tkawase-off\t", path,
+		                  "mak4-windowserver\toutputs-restore\t",
+		                  "\trestore\t" },
+		4);
 	free(path);
 
 	test_write_textf(tmp, "themes/oxygen.tsv", "place\tfolder\tplaces/folder\n");

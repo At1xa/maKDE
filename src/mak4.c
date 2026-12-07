@@ -1302,11 +1302,10 @@ bar_off_in(const char *dir, const char *label_name, const char *cfg,
 		return 1;
 	fflush(stdout);
 	if ((pid = fork_checked()) == 0) {
-		int failed = bar_status_run(dir, "restore", cfg) != 0;
+		int failed = 0;
 
 		silence_stdout();
 		failed |= windowserver("kawase-off") != 0;
-		failed |= windowserver("outputs-restore") != 0;
 		if (with_dock)
 			failed |= windowserver("overview-unload") != 0;
 		if (bar_menus_run(cfg, "off", NULL, NULL)) {
@@ -1314,6 +1313,8 @@ bar_off_in(const char *dir, const char *label_name, const char *cfg,
 			      stderr);
 			failed = 1;
 		}
+		failed |= windowserver("outputs-restore") != 0;
+		failed |= bar_status_run(dir, "restore", cfg) != 0;
 		_exit(failed);
 	}
 	jpush(&jobs, pid);
