@@ -178,12 +178,15 @@ static void sha256_hex(const unsigned char digest[CC_SHA256_DIGEST_LENGTH], char
 static int load_pieces(const char *from, const char *prefix, struct piece_list *list,
     CC_SHA256_CTX *fp, char *err, size_t err_cap) {
 	struct dirent **namelist = NULL;
+	size_t plen = strlen(prefix);
 	int n = scandir(from, &namelist, piece_filter, alphasort), i, rc = -1;
-	if (n < 0) return fail_err(err, err_cap, "cannot read panel piece directory: %s", from);
+	if (n < 0)
+		return fail_err(err, err_cap,
+		                "cannot read panel piece directory: %s", from);
 	for (i = 0; i < n; i++) {
 		const char *name = namelist[i]->d_name;
 		char path[PATH_MAX], *key;
-		size_t plen = strlen(prefix), klen = plen + strlen(name), dlen = 0;
+		size_t klen = plen + strlen(name), dlen = 0;
 		unsigned char *data = NULL;
 		if (snprintf(path, sizeof(path), "%s/%s", from, name) >= (int)sizeof(path)) {
 			rc = fail_err(err, err_cap, "panel piece path too long"); goto out;

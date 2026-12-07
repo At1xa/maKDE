@@ -385,13 +385,14 @@ static int
 current(void)
 {
 	id items, item;
-	unsigned long i, n = 0;
+	unsigned long i, count, n = 0;
 	int first;
 	const struct Mak4MenuEntry *entry;
 	if (!model)
 		return 0;
 	items = represented();
-	for (i = 0; i < mak4_count(items); i++) {
+	count = mak4_count(items);
+	for (i = 0; i < count; i++) {
 		item = mak4_at(items, i);
 		if (MSG(BOOL, item, "isHidden"))
 			continue;
@@ -410,14 +411,15 @@ build(void)
 	id prepared = mak4_menu_model_create(
 		represented(), titlesource, font, foreground,
 		mak4_applet_hover_foreground(foreground), start, height);
-	unsigned long i;
+	unsigned long i, n;
 	if (!prepared)
 		fail("Cannot build menu model");
-	for (i = 0; i < mak4_menu_model_count(prepared); i++)
+	n = mak4_menu_model_count(prepared);
+	for (i = 0; i < n; i++)
 		if (mak4_kind(mak4_menu_model_entry(prepared, i)->source,
 		              "NSAttributedString"))
 			attributed++;
-	lines += mak4_menu_model_count(prepared);
+	lines += n;
 	rebuilds++;
 	mak4_assign(&model, prepared);
 }
@@ -440,8 +442,8 @@ titles(void)
 {
 	id result = mb_arr(), title;
 	const struct Mak4MenuEntry *entry;
-	unsigned long i;
-	for (i = 0; i < mak4_menu_model_count(model); i++) {
+	unsigned long i, n = mak4_menu_model_count(model);
+	for (i = 0; i < n; i++) {
 		entry = mak4_menu_model_entry(model, i);
 		title = mb_dict();
 		mak4_put(title, "title",
@@ -461,12 +463,13 @@ publish(int retiring)
 	const struct mak4_menu_source *source;
 	id list = mb_arr(), surface, view, body, shown, message;
 	CGRect slot;
-	unsigned long i;
+	unsigned long i, n;
 	double width = ceil(menuend());
 
 	shown = retiring || !model ? MSG(id, CLS("NSArray"), "array") :
 	                             titles();
-	for (i = 0; !retiring && i < mak4_count(views); i++) {
+	n = retiring ? 0 : mak4_count(views);
+	for (i = 0; i < n; i++) {
 		view = mak4_at(views, i);
 		if (!(source = mak4_menu_sources_find(&sources,
 		                                      data(view)->source)))
@@ -505,13 +508,14 @@ static void
 flush(void)
 {
 	int rebuilt;
-	unsigned long i;
+	unsigned long i, n;
 	flushpending = 0;
 	if (!installed)
 		return;
 	if ((rebuilt = !current()))
 		build();
-	for (i = 0; i < mak4_count(views); i++)
+	n = mak4_count(views);
+	for (i = 0; i < n; i++)
 		MSG1(void, mak4_at(views, i), "adopt:", id, model);
 	if (rebuilt && active())
 		announce(0);
@@ -545,16 +549,20 @@ schedule(void)
 static size_t
 targets(struct mak4_space_target *found, char *signature)
 {
-	char key[KEY];
-	size_t i, n = mak4_space_targets(0, found, TARGETS);
+	char key[KEY], *p = signature, *end = signature + sizeof(spacekey) - 1;
+	size_t i, klen, n = mak4_space_targets(0, found, TARGETS);
 	if (n > TARGETS)
 		n = TARGETS;
-	*signature = 0;
 	for (i = 0; i < n; i++) {
 		mak4_space_key(&found[i], key);
-		strcat(signature, key);
-		strcat(signature, ";");
+		klen = strlen(key);
+		if ((size_t)(end - p) < klen + 1)
+			break;
+		memcpy(p, key, klen);
+		p += klen;
+		*p++ = ';';
 	}
+	*p = 0;
 	return n;
 }
 
@@ -576,8 +584,8 @@ visibility(int on)
 static id
 findview(id list, uint32_t source)
 {
-	unsigned long i;
-	for (i = 0; i < mak4_count(list); i++)
+	unsigned long i, n = mak4_count(list);
+	for (i = 0; i < n; i++)
 		if (data(mak4_at(list, i))->source == source)
 			return mak4_at(list, i);
 	return 0;

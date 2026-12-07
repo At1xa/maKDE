@@ -305,13 +305,25 @@ static bool handle_message(mach_msg_header_t *header, size_t capacity, bool dock
 	}
 }
 
-static void drain_queue(mach_port_t port) {
-	static union { uint64_t align; unsigned char bytes[INLINE_LIMIT + MAX_TRAILER_SIZE]; } buf;
-	mach_msg_header_t *header = (mach_msg_header_t *)buf.bytes;
-	mach_msg_option_t options = MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
-	for (unsigned count = 0; count < DRAIN_BATCH && !stopping; ++count) {
-		mach_msg_return_t rc; memset(buf.bytes, 0, sizeof buf.bytes);
-		rc = mach_msg(header, options, 0, sizeof buf.bytes, port, 0, MACH_PORT_NULL);
+static void
+drain_queue(mach_port_t port)
+{
+	static union {
+		uint64_t align;
+		mach_msg_header_t header;
+		unsigned char bytes[INLINE_LIMIT + MAX_TRAILER_SIZE];
+	} buf;
+	mach_msg_header_t *header = &buf.header;
+	mach_msg_option_t options =
+		MACH_RCV_MSG | MACH_RCV_TIMEOUT |
+		MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+		MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
+	unsigned count;
+	for (count = 0; count < DRAIN_BATCH && !stopping; ++count) {
+		mach_msg_return_t rc;
+		memset(&buf.header, 0, sizeof buf.header);
+		rc = mach_msg(header, options, 0, sizeof buf.bytes, port, 0,
+		              MACH_PORT_NULL);
 		if (rc == MACH_RCV_TIMED_OUT) return;
 		if (rc == MACH_RCV_TOO_LARGE) { fputs("mak4-dockd: oversized message discarded\n", stderr); continue; }
 		if (rc != MACH_MSG_SUCCESS) { fprintf(stderr, "mak4-dockd: receive failed: 0x%x\n", rc); return; }
@@ -319,10 +331,20 @@ static void drain_queue(mach_port_t port) {
 	}
 }
 
-static void relay_reply(mach_port_t rp, mach_port_t client, mach_msg_bits_t disposition, mach_msg_id_t id) {
-	unsigned char *bytes = calloc(1, INLINE_LIMIT + MAX_TRAILER_SIZE);
-	mach_msg_header_t *reply = (mach_msg_header_t *)bytes; mach_msg_return_t got = MACH_RCV_INVALID_NAME; mig_reply_error_t error;
-	if (bytes && MACH_PORT_VALID(rp)) got = mach_msg(reply, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, INLINE_LIMIT + MAX_TRAILER_SIZE, rp, 5000, MACH_PORT_NULL);
+static void
+relay_reply(mach_port_t rp, mach_port_t client, mach_msg_bits_t disposition,
+            mach_msg_id_t id)
+{
+	unsigned char *bytes = malloc(INLINE_LIMIT + MAX_TRAILER_SIZE);
+	mach_msg_header_t *reply = (mach_msg_header_t *)bytes;
+	mach_msg_return_t got = MACH_RCV_INVALID_NAME;
+	mig_reply_error_t error;
+	if (bytes && MACH_PORT_VALID(rp)) {
+		memset(reply, 0, sizeof *reply);
+		got = mach_msg(reply, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+		               INLINE_LIMIT + MAX_TRAILER_SIZE, rp, 5000,
+		               MACH_PORT_NULL);
+	}
 	if (got == MACH_MSG_SUCCESS) {
 		reply->msgh_remote_port = client; reply->msgh_local_port = MACH_PORT_NULL; reply->msgh_voucher_port = MACH_PORT_NULL;
 		reply->msgh_bits = MACH_MSGH_BITS(disposition, 0) | (reply->msgh_bits & MACH_MSGH_BITS_COMPLEX);

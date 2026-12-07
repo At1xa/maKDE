@@ -773,17 +773,32 @@ append_fmt(id mstr, const char *text)
 static id
 format_presentation_key(const double *poses, size_t count)
 {
-	id key = MID(CLS("NSMutableString"), "string");
-	char seg[48];
-	size_t i;
+	char buf[1024];
+	char *out = buf;
+	size_t cap = sizeof(buf);
+	size_t i, len = 0;
+	int n;
+	id key;
 
-	if (!poses)
-		return key;
-	for (i = 0; i < count; i++) {
-		snprintf(seg, sizeof(seg), "%.6f:%d,", poses[i],
-		         poses[i] > 1e-6 ? 1 : 0);
-		append_fmt(key, seg);
+	if (!poses || !count)
+		return STR("");
+	if (count > (sizeof(buf) - 1) / 48) {
+		cap = count * 48 + 1;
+		out = malloc(cap);
+		if (!out)
+			return STR("");
 	}
+	out[0] = '\0';
+	for (i = 0; i < count; i++) {
+		n = snprintf(out + len, cap - len, "%.6f:%d,", poses[i],
+		             poses[i] > 1e-6 ? 1 : 0);
+		if (n < 0 || (size_t)n >= cap - len)
+			break;
+		len += (size_t)n;
+	}
+	key = STR(out);
+	if (out != buf)
+		free(out);
 	return key;
 }
 

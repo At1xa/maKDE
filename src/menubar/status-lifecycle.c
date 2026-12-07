@@ -676,28 +676,49 @@ static id entryitem(const struct Mak4StatusEntry *data) {
 	return item ? MSG(id, item, "autorelease") : 0;
 }
 
-void mak4_status_lifecycle_sync(id entries, const struct Mak4StatusLifecycleCalls *calls) {
-	id snapshot = mak4_status_lifecycle_items(), copy = mb_copy(entries), record, root, button;
+void
+mak4_status_lifecycle_sync(id entries,
+                           const struct Mak4StatusLifecycleCalls *calls)
+{
+	id snapshot = mak4_status_lifecycle_items(), copy = mb_copy(entries),
+	   record, root, button;
 	id candidate, entry, owner, item, cell;
 	struct Mak4StatusEntry *data;
+	unsigned long i, k, ncopy, nsnap, nentries;
 	int found, modified = 0;
 
-	for (unsigned long i = 0; i < mak4_count(copy); i++) {
-		candidate = mak4_at(copy, i); data = calls->data(candidate);
-		if (!data->lifecycle) continue;
-		owner = entryitem(data); record = owner ? state(owner) : 0;
-		if (!owner || !contains(snapshot, owner) || mak4_get(record, "root") != data->root) {
-			calls->remove(candidate); modified = 1;
+	ncopy = mak4_count(copy);
+	for (i = 0; i < ncopy; i++) {
+		candidate = mak4_at(copy, i);
+		data = calls->data(candidate);
+		if (!data->lifecycle)
+			continue;
+		owner = entryitem(data);
+		record = owner ? state(owner) : 0;
+		if (!owner || !contains(snapshot, owner) ||
+		    mak4_get(record, "root") != data->root) {
+			calls->remove(candidate);
+			modified = 1;
 		}
 	}
 	CFRelease(copy);
-	for (unsigned long i = 0; i < mak4_count(snapshot); i++) {
+	nsnap = mak4_count(snapshot);
+	for (i = 0; i < nsnap; i++) {
 		item = mak4_at(snapshot, i);
-		if (!(record = mak4_status_lifecycle_state(item)) || !(root = mak4_get(record, "root"))) continue;
+		if (!(record = mak4_status_lifecycle_state(item)) ||
+		    !(root = mak4_get(record, "root")))
+			continue;
 		found = 0;
-		for (unsigned long k = 0; k < mak4_count(entries); k++)
-			if (entryitem(calls->data(mak4_at(entries, k))) == item) found = 1;
-		if (found) continue;
+		nentries = mak4_count(entries);
+		for (k = 0; k < nentries; k++) {
+			if (entryitem(calls->data(mak4_at(entries, k))) ==
+			    item) {
+				found = 1;
+				break;
+			}
+		}
+		if (found)
+			continue;
 		if (!(entry = calls->create())) mak4_raise(STR("NSMallocException"), "Cannot create status entry");
 		data = calls->data(entry);
 		button = mak4_kind(mak4_get(record, "view"), "NSButton") ? mak4_get(record, "view") : 0;

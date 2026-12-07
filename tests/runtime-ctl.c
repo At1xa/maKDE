@@ -106,25 +106,16 @@ test_mapping_and_digest(const char *tmp)
 static void
 test_proc_helpers(void)
 {
-	pid_t *pids = NULL, child = -1;
-	size_t n = 0, i;
-	int found = 0;
+	pid_t child = -1;
 	struct proc_bsdinfo info = { 0 };
 	char pbuf[PATH_MAX];
 	char *sleep_argv[3] = { "/bin/sleep", "0.2", NULL };
 	struct rt_io quiet = { "/dev/null", "/dev/null", "/dev/null", 0, 0 };
 
-	CHECK(proc_list_pids(&pids, &n) == 0 && n > 0);
-	for (i = 0; i < n; i++) {
-		if (i > 0)
-			CHECK(pids[i] > pids[i - 1]);
-		if (pids[i] == getpid())
-			found = 1;
-	}
-	free(pids);
-	CHECK(found);
 	CHECK(proc_info(getpid(), &info));
 	CHECK(info.pbi_uid == getuid());
+	CHECK(proc_find(info.pbi_name[0] ? info.pbi_name : info.pbi_comm) > 0);
+	CHECK(proc_find("__mak4_nonexistent_proc__") == 0);
 	CHECK(proc_path_of(getpid(), pbuf, sizeof(pbuf)));
 	CHECK(strstr(pbuf, "runtime-ctl") != NULL);
 

@@ -466,11 +466,13 @@ static void
 rv_set_raster(id self, SEL cmd, BOOL raster)
 {
 	struct rv_data *s = rv_state(self);
+	int had_input = rv_takes_input(s);
 
 	(void)cmd;
 	if (s->raster != (raster != 0)) {
 		s->raster = raster != 0;
-		rv_update_input(self);
+		if (had_input != rv_takes_input(s))
+			rv_update_input(self);
 	}
 }
 
@@ -485,11 +487,13 @@ static void
 rv_set_interactive(id self, SEL cmd, BOOL interactive)
 {
 	struct rv_data *s = rv_state(self);
+	int had_input = rv_takes_input(s);
 
 	(void)cmd;
 	if (s->interactive != (interactive != 0)) {
 		s->interactive = interactive != 0;
-		rv_update_input(self);
+		if (had_input != rv_takes_input(s))
+			rv_update_input(self);
 	}
 }
 

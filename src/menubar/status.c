@@ -227,9 +227,14 @@ static const void *closedkey(void) { return sel_registerName("mak4MenubarStatusC
 static const void *retirekey(void) { return sel_registerName("mak4MenubarStatusRetire"); }
 static void (^const retireblock)(void) = ^{ retire(); };
 
-static id hosted(id button) {
-	if (!button) return 0;
-	for (unsigned long i = 0; i < mak4_count(entries); i++) {
+static id
+hosted(id button)
+{
+	unsigned long i, n;
+	if (!button)
+		return 0;
+	n = mak4_count(entries);
+	for (i = 0; i < n; i++) {
 		id entry = mak4_at(entries, i);
 		if (data(entry)->button == button && data(entry)->raster)
 			return entry;
@@ -258,13 +263,22 @@ static CGRect drawnslot(id entry) {
 	return slot;
 }
 
-static id rasterowner(id view) {
-	if (!installed) return 0;
+static id
+rasterowner(id view)
+{
+	unsigned long i, n;
+	if (!installed)
+		return 0;
 	for (; view; view = MSG(id, view, "superview"))
-		if (mb_assoc(view, sel_registerName("mak4WindowlessTray")))
-			for (unsigned long i = 0; i < mak4_count(entries); i++)
-				if (data(mak4_at(entries, i))->raster && data(mak4_at(entries, i))->root == view)
-					return mak4_at(entries, i);
+		if (mb_assoc(view, sel_registerName("mak4WindowlessTray"))) {
+			n = mak4_count(entries);
+			for (i = 0; i < n; i++) {
+				id entry = mak4_at(entries, i);
+				Entry *d = data(entry);
+				if (d->raster && d->root == view)
+					return entry;
+			}
+		}
 	return 0;
 }
 
@@ -497,14 +511,24 @@ static Class cellproxyfor(Class type) {
 	return finishproxy(proxy, type, fresh);
 }
 
-static void itembackground(id self, SEL selector, CGRect rect, BOOL highlight) {
-	for (unsigned long i = 0; installed && i < mak4_count(entries); i++) {
-		id entry = mak4_at(entries, i);
-		if (itemof(entry) != self) continue;
-		highlight = data(entry)->open != highlight ? setopen(entry, highlight) : NO;
-		break;
+static void
+itembackground(id self, SEL selector, CGRect rect, BOOL highlight)
+{
+	unsigned long i, n;
+	if (installed) {
+		n = mak4_count(entries);
+		for (i = 0; i < n; i++) {
+			id entry = mak4_at(entries, i);
+			if (itemof(entry) != self)
+				continue;
+			highlight = data(entry)->open != highlight ?
+			                    setopen(entry, highlight) :
+			                    NO;
+			break;
+		}
 	}
-	((void (*)(id, SEL, CGRect, BOOL))backgroundhook.original)(self, selector, rect, highlight);
+	((void (*)(id, SEL, CGRect, BOOL))backgroundhook.original)(
+		self, selector, rect, highlight);
 }
 
 static id nativeitem(id window, id *button, int repair) {
@@ -648,15 +672,19 @@ static void modulesettopleft(id self, SEL selector, CGPoint point) {
 	((void (*)(id, SEL, CGPoint))next)(self, selector, point);
 }
 
-static int ownsglobalpress(id event) {
-	unsigned long type = MSG(unsigned long, event, "type"), i;
+static int
+ownsglobalpress(id event)
+{
+	unsigned long type = MSG(unsigned long, event, "type"), i, n;
 	CGPoint point;
-	if (!installed || (type != LEFTDOWN && type != RIGHTDOWN && type != OTHERDOWN))
+	if (!installed ||
+	    (type != LEFTDOWN && type != RIGHTDOWN && type != OTHERDOWN))
 		return 0;
 	point = eventpoint(event);
 	if (!inpanelband(point))
 		return 0;
-	for (i = 0; i < mak4_count(entries); i++) {
+	n = mak4_count(entries);
+	for (i = 0; i < n; i++) {
 		Entry *d = data(mak4_at(entries, i));
 		if (CGRectContainsPoint(d->panelSlot, point) && d->slotVisible)
 			return 1;
@@ -674,13 +702,19 @@ static id addglobalmonitor(id self, SEL selector, unsigned long long mask, id ha
 	return ((id (*)(id, SEL, unsigned long long, id))monitorhook.original)(self, selector, mask, (id)wrapped);
 }
 
-static void popupstatusitemmenu(id self, SEL selector, id menu) {
-	if (installed && menu)
-		for (unsigned long i = 0; i < mak4_count(entries); i++) {
+static void
+popupstatusitemmenu(id self, SEL selector, id menu)
+{
+	unsigned long i, n;
+	if (installed && menu) {
+		n = mak4_count(entries);
+		for (i = 0; i < n; i++) {
 			id entry = mak4_at(entries, i);
-			if (itemof(entry) == self && slotshown(entry) && present(entry, menu))
+			if (itemof(entry) == self && slotshown(entry) &&
+			    present(entry, menu))
 				return;
 		}
+	}
 	((void (*)(id, SEL, id))popuphook.original)(self, selector, menu);
 }
 
@@ -723,12 +757,13 @@ bannerlocal(void *window, struct mak4_banner_slot *out)
 {
 	id controller, item, sceneid, entry;
 	Entry *d;
-	unsigned long i;
+	unsigned long i, n;
 
 	controller = ivarobj((id)window, "controller");
 	item = ivarobj(controller, "statusItem");
 	sceneid = ivarobj(item, "_sceneIdentifier");
-	for (i = 0; i < mak4_count(entries); i++) {
+	n = mak4_count(entries);
+	for (i = 0; i < n; i++) {
 		entry = mak4_at(entries, i);
 		d = data(entry);
 		if ((item && itemof(entry) == item) ||
@@ -742,13 +777,14 @@ bannerlocal(void *window, struct mak4_banner_slot *out)
 static void
 bannerwalkslots(mak4_banner_emit_fn emit, void *ctx)
 {
-	unsigned long i;
+	unsigned long i, n;
 	id entry, item, autosave, scene, applet;
 	Entry *d;
 	struct mak4_banner_slot slot;
 	const char *ap, *sc, *au;
 
-	for (i = 0; i < mak4_count(entries); i++) {
+	n = mak4_count(entries);
+	for (i = 0; i < n; i++) {
 		entry = mak4_at(entries, i);
 		if (!bannerentryslot(entry, &slot))
 			continue;

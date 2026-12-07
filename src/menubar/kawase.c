@@ -538,7 +538,7 @@ resolvequartz(void *unused)
 	const char *name, *strings, *end;
 	uintptr_t base, slide = 0, p;
 	uint32_t i, j, off;
-	size_t k;
+	size_t k, qlen[LEN(q)];
 	Dl_info info;
 	void *anchor;
 
@@ -590,6 +590,8 @@ resolvequartz(void *unused)
 	base = slide + link->vmaddr - link->fileoff;
 	n = (const void *)(base + sym->symoff);
 	strings = (const void *)(base + sym->stroff);
+	for (k = 0; k < LEN(q); k++)
+		qlen[k] = strlen(q[k].name);
 	for (i = 0; i < sym->nsyms; i++) {
 		if ((n[i].n_type & (N_STAB | N_TYPE)) != N_SECT)
 			continue;
@@ -597,8 +599,11 @@ resolvequartz(void *unused)
 		if (off >= sym->strsize)
 			continue;
 		name = strings + off;
+		if (sym->strsize - off < 3 || name[0] != '_' ||
+		    name[1] != '_' || name[2] != 'Z')
+			continue;
 		for (k = 0; k < LEN(q); k++) {
-			if (strlen(q[k].name) >= sym->strsize - off ||
+			if (qlen[k] >= sym->strsize - off ||
 			    strcmp(name, q[k].name))
 				continue;
 			sec = k == Q_METAL || k == Q_GAUSSIAN ? auth : text;
@@ -608,6 +613,7 @@ resolvequartz(void *unused)
 				return;
 			q[k].start = p + slide;
 			q[k].end = sec->addr + sec->size + slide;
+			break;
 		}
 	}
 	for (k = 0; k < LEN(q); k++)

@@ -341,34 +341,20 @@ json_scan(const char *p, int active, int collect, struct vec *out)
 }
 
 static void
-add_ini_fallbacks(const char *dir, const char *file, const char *grp,
-                  const char *k1, const char *k2, struct vec *out)
+add_ini_fallbacks_buf(const char *text, const char *grp, const char *k1,
+                      const char *k2, struct vec *out)
 {
-	char val[1024], *path = pathf("%s/%s", dir, file), *text;
+	char val[1024];
 
-	if ((text = read_text(path))) {
-		if (ini_get_buf(text, grp, k1, val, sizeof(val)))
-			add_comma_names(out, val);
-		if (k2 && ini_get_buf(text, grp, k2, val, sizeof(val)))
-			add_comma_names(out, val);
-		free(text);
-	}
-	free(path);
+	if (ini_get_buf(text, grp, k1, val, sizeof(val)))
+		add_comma_names(out, val);
+	if (k2 && ini_get_buf(text, grp, k2, val, sizeof(val)))
+		add_comma_names(out, val);
 }
 
 static void
 read_fallback_names(const char *dir, struct vec *out)
 {
-	static const struct {
-		const char *f, *g, *k1, *k2;
-	} ini_fbs[3] = {
-		{ "plasmarc", "Settings", "FallbackTheme",
-		  "FallbackImageSet" },
-		{ "metadata.desktop", "Settings", "FallbackTheme",
-		  "FallbackImageSet" },
-		{ "metadata.desktop", "Desktop Entry",
-		  "X-Plasma-FallbackTheme", "Inherits" },
-	};
 	static const char *const metas[2] = { "metadata.json",
 	                                      "metadata.json.cmake" };
 	char *path, *text;
@@ -382,9 +368,23 @@ read_fallback_names(const char *dir, struct vec *out)
 		}
 		free(path);
 	}
-	for (i = 0; i < 3; i++)
-		add_ini_fallbacks(dir, ini_fbs[i].f, ini_fbs[i].g,
-		                  ini_fbs[i].k1, ini_fbs[i].k2, out);
+	path = pathf("%s/plasmarc", dir);
+	if ((text = read_text(path))) {
+		add_ini_fallbacks_buf(text, "Settings", "FallbackTheme",
+		                      "FallbackImageSet", out);
+		free(text);
+	}
+	free(path);
+	path = pathf("%s/metadata.desktop", dir);
+	if ((text = read_text(path))) {
+		add_ini_fallbacks_buf(text, "Settings", "FallbackTheme",
+		                      "FallbackImageSet", out);
+		add_ini_fallbacks_buf(text, "Desktop Entry",
+		                      "X-Plasma-FallbackTheme", "Inherits",
+		                      out);
+		free(text);
+	}
+	free(path);
 }
 
 static void
@@ -665,26 +665,68 @@ overlay_colors_ini(struct kde_scheme *sc, const char *ini,
 {
 	static const int prop_roles[3] = { ROLE_DEC_FOCUS, ROLE_DEC_HOVER,
 	                                   ROLE_FG_ACTIVE };
-	int present[N_SETS][N_ROLES];
-	int s, r, k, header_any = 0, window_any = 0;
+	int present[N_SETS][N_ROLES], seen[N_SETS][N_ROLES];
+	const char *p, *nl, *s_ptr, *e, *eq, *ke, *vs, *rb;
+	int cur_set = -1, s, r, k, header_any = 0, window_any = 0;
 
 	memset(present, 0, sizeof(present));
-	for (s = 0; s < N_SETS; s++) {
-		char grp[64];
+	memset(seen, 0, sizeof(seen));
+	for (p = ini; *p; p = *nl ? nl + 1 : nl) {
+		nl = p + strcspn(p, "\r\n");
+		for (s_ptr = p; s_ptr < nl && isspace((unsigned char)*s_ptr);
+		     s_ptr++)
+			;
+		for (e = nl; e > s_ptr && isspace((unsigned char)e[-1]); e--)
+			;
+		if (s_ptr == e || *s_ptr == '#' || *s_ptr == ';')
+			continue;
+		if (*s_ptr == '[') {
+			if ((rb = memchr(s_ptr, ']', (size_t)(e - s_ptr)))) {
+				size_t gl = (size_t)(rb - (s_ptr + 1));
 
-		snprintf(grp, sizeof(grp), "Colors:%s", set_names[s]);
+				cur_set = -1;
+				if (gl > 7 && !memcmp(s_ptr + 1, "Colors:", 7))
+					for (s = 0; s < N_SETS; s++)
+						if (strlen(set_names[s]) ==
+						            gl - 7 &&
+						    !memcmp(s_ptr + 8,
+						            set_names[s],
+						            gl - 7)) {
+							cur_set = s;
+							break;
+						}
+			}
+			continue;
+		}
+		if (cur_set < 0 ||
+		    !(eq = memchr(s_ptr, '=', (size_t)(e - s_ptr))))
+			continue;
+		for (ke = eq; ke > s_ptr && isspace((unsigned char)ke[-1]);
+		     ke--)
+			;
 		for (r = 0; r < N_ROLES; r++) {
+			size_t klen = strlen(role_keys[r]);
+
+			if ((size_t)(ke - s_ptr) == klen &&
+			    !memcmp(s_ptr, role_keys[r], klen))
+				break;
+		}
+		if (r == N_ROLES || seen[cur_set][r])
+			continue;
+		seen[cur_set][r] = 1;
+		for (vs = eq + 1; vs < e && isspace((unsigned char)*vs); vs++)
+			;
+		{
 			char val[128];
 			struct kde_rgb rgb;
 
-			if (ini_get_buf(ini, grp, role_keys[r], val,
-			                sizeof(val)) &&
-			    kde_svg_parse_color(val, &rgb)) {
-				sc->sets[s].roles[r] = rgb;
-				present[s][r] = 1;
-				if (s == SET_HEADER)
+			snprintf(val, sizeof(val), "%.*s", (int)(e - vs), vs);
+			if (kde_svg_parse_color(val, &rgb)) {
+				sc->sets[cur_set].roles[r] = rgb;
+				present[cur_set][r] = 1;
+				if (cur_set == SET_HEADER)
 					header_any = 1;
-				if (s == SET_WINDOW)
+				if (cur_set == SET_WINDOW)
 					window_any = 1;
 			}
 		}

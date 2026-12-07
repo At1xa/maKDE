@@ -413,20 +413,28 @@ window_menu_icon(void)
 static id
 minimized_diamond_image(void)
 {
-	return MSG2(id, CLS("NSImage"),
-	            "imageWithSystemSymbolName:accessibilityDescription:", id,
-	            STR("diamond.fill"), id, STR("Minimized"));
+	static id icon;
+	id img;
+
+	if (!icon &&
+	    (img = MSG2(id, CLS("NSImage"),
+	                "imageWithSystemSymbolName:accessibilityDescription:",
+	                id, STR("diamond.fill"), id, STR("Minimized"))))
+		mak4_assign(&icon, img);
+	return icon;
 }
 
 static id
 edited_bullet_image(void)
 {
-	id dot =
-		MSG2(id, CLS("NSImage"),
-		     "imageWithSystemSymbolName:accessibilityDescription:", id,
-		     STR("circle.fill"), id, STR("Edited"));
-	id cfg, styled;
+	static id icon;
+	id dot, cfg, styled;
 
+	if (icon)
+		return icon;
+	dot = MSG2(id, CLS("NSImage"),
+	           "imageWithSystemSymbolName:accessibilityDescription:", id,
+	           STR("circle.fill"), id, STR("Edited"));
 	if (!dot)
 		return nil;
 	if (CLS("NSImageSymbolConfiguration") != Nil) {
@@ -436,9 +444,11 @@ edited_bullet_image(void)
 		styled = cfg ? MSG1(id, dot,
 		                    "imageWithSymbolConfiguration:", id, cfg) :
 		               nil;
-		return styled ? styled : dot;
+		if (styled)
+			dot = styled;
 	}
-	return dot;
+	mak4_assign(&icon, dot);
+	return icon;
 }
 
 static id
@@ -503,7 +513,8 @@ merge_insert(id items, id by_url, id url, const char *role, id label,
 		mak4_put(item, "id", url ? url : fallback);
 		mak4_put(item, "role", STR(role));
 		mak4_put(item, "label", label ? label : STR(""));
-		mak4_put(item, "pids", MSG(id, CLS("NSArray"), "array"));
+		mak4_put(item, "pids",
+		         MSG(id, CLS("NSMutableArray"), "array"));
 		mak4_put(item, "running", mak4_boolean(0));
 		mak4_put(item, "active", mak4_boolean(0));
 		mak4_put(item, "hidden", mak4_boolean(0));
@@ -644,11 +655,9 @@ mak4_dock_merge(id preferences, id applications)
 			                    str_val(mak4_get(app, "label")),
 			                    bundle, 0, 0,
 			                    fmt_bundle_id(bundle));
-		pids = MSG(id, mak4_get(item, "pids"), "mutableCopy");
+		pids = mak4_get(item, "pids");
 		if (!MSG1(BOOL, pids, "containsObject:", id, pid))
 			MSG1(void, pids, "addObject:", id, pid);
-		mak4_put(item, "pids", pids);
-		CFRelease(pids);
 		was_running = mak4_flag(mak4_get(item, "running"));
 		mak4_put(item, "running", mak4_boolean(1));
 		mak4_put(item, "active",

@@ -165,6 +165,7 @@ pick_source(const struct sources *all, double want_w, double want_h,
             int use_body)
 {
 	const struct source *best = NULL, *largest = NULL;
+	double best_k = 0, largest_k = 0;
 	size_t i;
 
 	for (i = 0; i < all->count; i++) {
@@ -172,13 +173,14 @@ pick_source(const struct sources *all, double want_w, double want_h,
 		double k =
 			fit_scale(source_region(s, use_body), want_w, want_h);
 
-		if (!largest || k < fit_scale(source_region(largest, use_body),
-		                              want_w, want_h))
+		if (!largest || k < largest_k) {
 			largest = s;
-		if (k <= 1.0 &&
-		    (!best || k > fit_scale(source_region(best, use_body),
-		                            want_w, want_h)))
+			largest_k = k;
+		}
+		if (k <= 1.0 && (!best || k > best_k)) {
 			best = s;
+			best_k = k;
+		}
 	}
 	return best ? best : largest;
 }
@@ -772,7 +774,9 @@ get_cached_source(struct cached_source **cache, size_t *count, size_t *cap,
 {
 	size_t i, w, h;
 	char spath[PATH_MAX];
-	struct source s;
+	struct source s = { 0 };
+	CGImageRef cg;
+	CGRect r;
 	unsigned char *px;
 
 	for (i = 0; i < *count; i++)
@@ -782,9 +786,16 @@ get_cached_source(struct cached_source **cache, size_t *count, size_t *cap,
 		mak4_icon_join(spath, sizeof(spath), image_root, src_name);
 	else
 		snprintf(spath, sizeof(spath), "%s", image_root);
-	s = decode_source(spath);
-	if (!(px = mak4_image_pixels_limit(s.image, &w, &h, 8192)))
+	if (!(cg = mak4_image_load(spath)))
+		die("Cannot decode image: %s", spath);
+	if (!(px = mak4_image_pixels_limit(cg, &w, &h, 8192)))
 		die("Cannot measure source artwork");
+	r = mak4_image_alpha_bounds(px, (int)w, (int)h, MAK4_BODY_ALPHA);
+	if (CGRectIsEmpty(r))
+		die("Image has no visible artwork: %s", spath);
+	snprintf(s.path, sizeof(s.path), "%s", spath);
+	s.image = cg;
+	s.body = r;
 	if (*count == *cap)
 		*cache = erealloc(*cache, (*cap = *cap ? *cap * 2 : 8) *
 		                                  sizeof(**cache));

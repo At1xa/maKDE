@@ -123,9 +123,14 @@ static int pick_copy(struct pick *dst, const struct pick *src) {
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-static CFStringRef uti_for_ext(const char *ext) {
-	CFStringRef result = NULL; int slot = 0;
-	if (!ext || strlen(ext) < 2 || strlen(ext) >= sizeof(uti_cache[0].ext)) return NULL;
+static CFStringRef
+uti_for_ext(const char *ext)
+{
+	CFStringRef result = NULL;
+	int slot = 0;
+	size_t len = ext ? strlen(ext) : 0;
+	if (len < 2 || len >= sizeof(uti_cache[0].ext))
+		return NULL;
 	pthread_mutex_lock(&uti_lock);
 	for (int i = 0; i < UTI_CAP; i++)
 		if (uti_cache[i].occupied && !strcmp(uti_cache[i].ext, ext)) {
@@ -166,11 +171,11 @@ static int is_previewable(const char *file) {
 	CFRelease(uti); return ok || ext_in_video_list(ext);
 }
 
-static int conforms_to(const char *file, CFStringRef type) {
-	CFStringRef uti = uti_for_ext(file_ext(file)); int ok = uti && UTTypeConformsTo(uti, type);
-	if (uti) CFRelease(uti); return ok;
+static int
+uti_conforms(CFStringRef uti, CFStringRef type)
+{
+	return uti && UTTypeConformsTo(uti, type);
 }
-static int is_video(const char *file) { return conforms_to(file, CFSTR("public.movie")) || ext_in_video_list(file_ext(file)); }
 
 static CGImageRef quick_look(const char *file, int max_pixels) {
 	CFURLRef u = path_url(file); const void *k = kQLThumbnailOptionIconModeKey, *v = kCFBooleanFalse;
@@ -291,31 +296,74 @@ static void store_thumb(const char *cached, CGImageRef image, const struct stat 
 	if (rename(tmp, cached) != 0) unlink(tmp);
 }
 
-static CGImageRef thumbnail(const char *file, int size) {
-	struct stat src, hit; char cached[PATH_MAX]; CGImageRef image = NULL;
-	if (stat(file, &src)) return NULL;
+static CGImageRef
+image_thumbnail(const char *file, int size)
+{
+	CFURLRef u = path_url(file);
+	CGImageSourceRef source =
+		u ? CGImageSourceCreateWithURL(u, NULL) : NULL;
+	CGImageRef image = NULL;
+	CFNumberRef limit;
+	CFDictionaryRef opts;
+	const void *keys[3];
+	const void *vals[3];
+	if (u)
+		CFRelease(u);
+	if (!source)
+		return NULL;
+	limit = CFNumberCreate(NULL, kCFNumberIntType, &size);
+	keys[0] = kCGImageSourceCreateThumbnailFromImageAlways;
+	keys[1] = kCGImageSourceThumbnailMaxPixelSize;
+	keys[2] = kCGImageSourceCreateThumbnailWithTransform;
+	vals[0] = kCFBooleanTrue;
+	vals[1] = limit;
+	vals[2] = kCFBooleanTrue;
+	opts = limit ? make_dict(keys, vals, 3) : NULL;
+	if (opts) {
+		image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts);
+		CFRelease(opts);
+	}
+	if (limit)
+		CFRelease(limit);
+	CFRelease(source);
+	return image;
+}
+
+static CGImageRef
+thumbnail(const char *file, int size)
+{
+	struct stat src, hit;
+	char cached[PATH_MAX];
+	CGImageRef image = NULL;
+	const char *ext;
+	CFStringRef uti;
+	if (stat(file, &src))
+		return NULL;
 	cache_file_path(file, size, cached, sizeof(cached));
-	if (!stat(cached, &hit) && hit.st_mtimespec.tv_sec == src.st_mtimespec.tv_sec && hit.st_mtimespec.tv_nsec == src.st_mtimespec.tv_nsec) {
-		if (!hit.st_size) return NULL;
-		if ((image = mak4_image_load(cached))) return image;
+	if (!stat(cached, &hit) &&
+	    hit.st_mtimespec.tv_sec == src.st_mtimespec.tv_sec &&
+	    hit.st_mtimespec.tv_nsec == src.st_mtimespec.tv_nsec) {
+		if (!hit.st_size)
+			return NULL;
+		if ((image = mak4_image_load(cached)))
+			return image;
 	}
-	if (conforms_to(file, CFSTR("public.audio")) && !conforms_to(file, CFSTR("public.movie"))) image = media_thumbnail(file, size, 1);
+	ext = file_ext(file);
+	uti = uti_for_ext(ext);
+	if (uti_conforms(uti, CFSTR("public.audio")) &&
+	    !uti_conforms(uti, CFSTR("public.movie")))
+		image = media_thumbnail(file, size, 1);
 	else {
-		if (conforms_to(file, CFSTR("public.image"))) {
-			CFURLRef u = path_url(file); CGImageSourceRef source = u ? CGImageSourceCreateWithURL(u, NULL) : NULL;
-			if (u) CFRelease(u);
-			if (source) {
-				CFNumberRef limit = CFNumberCreate(NULL, kCFNumberIntType, &size);
-				const void *keys[] = { kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceThumbnailMaxPixelSize, kCGImageSourceCreateThumbnailWithTransform };
-				const void *vals[] = { kCFBooleanTrue, limit, kCFBooleanTrue };
-				CFDictionaryRef opts = limit ? make_dict(keys, vals, 3) : NULL;
-				if (opts) { image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts); CFRelease(opts); }
-				if (limit) CFRelease(limit); CFRelease(source);
-			}
-		}
-		if (!image) image = quick_look(file, size);
-		if (!image && is_video(file)) image = media_thumbnail(file, size, 0);
+		if (uti_conforms(uti, CFSTR("public.image")))
+			image = image_thumbnail(file, size);
+		if (!image)
+			image = quick_look(file, size);
+		if (!image && (uti_conforms(uti, CFSTR("public.movie")) ||
+		               ext_in_video_list(ext)))
+			image = media_thumbnail(file, size, 0);
 	}
+	if (uti)
+		CFRelease(uti);
 	store_thumb(cached, image, &src);
 	return image;
 }
@@ -344,61 +392,144 @@ static void draw_picture_frame(CGContextRef ctx, CGPoint centre, CGImageRef imag
 		CGContextSetFillColorWithColor(ctx, white); CGColorRelease(white);
 		CGContextAddPath(ctx, path); CGContextFillPath(ctx); CGPathRelease(path);
 	}
-	CGContextSaveGState(ctx); CGContextTranslateCTM(ctx, frame, frame + h); CGContextScaleCTM(ctx, 1, -1);
+	CGContextSaveGState(ctx);
+	CGContextTranslateCTM(ctx, frame, frame + h);
+	CGContextScaleCTM(ctx, 1, -1);
 	CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
-	CGContextRestoreGState(ctx); CGContextEndTransparencyLayer(ctx); CGContextRestoreGState(ctx);
+	CGContextRestoreGState(ctx);
+	CGContextEndTransparencyLayer(ctx);
+	CGContextRestoreGState(ctx);
 }
 
-static struct pick choose_files(const char *dir, int depth) {
-	struct pick p = { 0 }; char *others[4] = { 0 }, *subdirs[64] = { 0 };
-	size_t nothers = 0, nsubdirs = 0; DIR *d = opendir(dir); struct dirent *e; int iterations = 0;
-	if (!d) return p;
+static CGImageRef
+thumbs_get(struct thumbs *t, const char *key, int size)
+{
+	size_t i;
+	for (i = 0; i < t->count; i++)
+		if (t->items[i].size == size && !strcmp(t->items[i].key, key))
+			return t->items[i].image;
+	return NULL;
+}
+
+static void
+thumbs_put(struct thumbs *t, const char *key, int size, CGImageRef img)
+{
+	if (t->count == t->cap) {
+		size_t next = t->cap ? t->cap * 2 : 8;
+		struct thumb_item *grown =
+			realloc(t->items, next * sizeof(*grown));
+		if (!grown) {
+			if (img)
+				CFRelease(img);
+			return;
+		}
+		t->items = grown;
+		t->cap = next;
+	}
+	if (!(t->items[t->count].key = strdup(key))) {
+		if (img)
+			CFRelease(img);
+		return;
+	}
+	t->items[t->count].size = size;
+	t->items[t->count++].image = img;
+}
+
+static struct pick
+choose_files(const char *dir, int depth, struct thumbs *thumbs,
+             uint64_t *out_names)
+{
+	struct pick p = { 0 };
+	char *others[4] = { 0 }, *subdirs[64] = { 0 };
+	size_t nothers = 0, nsubdirs = 0, i, j;
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	int iterations = 0, sig_n = 0;
+	uint64_t names = 0;
+	if (!d) {
+		if (out_names)
+			*out_names = 0;
+		return p;
+	}
 	while ((e = readdir(d))) {
-		char full[PATH_MAX]; struct stat st;
-		if (!e->d_name[0] || e->d_name[0] == '.' || !strcmp(e->d_name, "Icon\r")) continue;
-		if (snprintf(full, sizeof(full), "%s/%s", dir, e->d_name) >= (int)sizeof(full)) continue;
-		if (e->d_type == DT_DIR) { if (nsubdirs < 64 && !strcmp(e->d_name, "VIDEO_TS")) subdirs[nsubdirs++] = strdup(full); continue; }
-		if (e->d_type == DT_LNK || stat(full, &st) || !S_ISREG(st.st_mode)) continue;
-		if (++iterations > 500) break;
-		if (!st.st_size) continue;
-		CGImageRef t = is_previewable(full) ? thumbnail(full, 128) : NULL;
-		if (!t) { if (nothers < 4) others[nothers++] = strdup(full); continue; }
-		CGImageRelease(t);
-		if ((p.files[p.count] = strdup(full))) p.count++;
-		if (p.count == 4) break;
+		char full[PATH_MAX];
+		struct stat st;
+		CGImageRef t;
+		if (out_names && sig_n < 500) {
+			if (e->d_name[0] != '.')
+				names ^= fnv1a(e->d_name);
+			sig_n++;
+		}
+		if (p.count == 4) {
+			if (out_names && sig_n < 500)
+				continue;
+			break;
+		}
+		if (!e->d_name[0] || e->d_name[0] == '.' ||
+		    !strcmp(e->d_name, "Icon\r"))
+			continue;
+		if (snprintf(full, sizeof(full), "%s/%s", dir, e->d_name) >=
+		    (int)sizeof(full))
+			continue;
+		if (e->d_type == DT_DIR) {
+			if (nsubdirs < 64 && !strcmp(e->d_name, "VIDEO_TS"))
+				subdirs[nsubdirs++] = strdup(full);
+			continue;
+		}
+		if (e->d_type == DT_LNK || stat(full, &st) ||
+		    !S_ISREG(st.st_mode))
+			continue;
+		if (++iterations > 500)
+			break;
+		if (!st.st_size)
+			continue;
+		t = is_previewable(full) ? thumbnail(full, 128) : NULL;
+		if (!t) {
+			if (nothers < 4)
+				others[nothers++] = strdup(full);
+			continue;
+		}
+		if ((p.files[p.count] = strdup(full))) {
+			p.count++;
+			if (thumbs)
+				thumbs_put(thumbs, full, 128, t);
+			else
+				CGImageRelease(t);
+		} else {
+			CGImageRelease(t);
+		}
+		if (p.count == 4) {
+			if (out_names && sig_n < 500)
+				continue;
+			break;
+		}
 	}
 	closedir(d);
+	if (out_names)
+		*out_names = names;
 	if (!p.count && depth < 2)
-		for (size_t i = 0; i < nsubdirs; i++) {
-			struct pick inner = choose_files(subdirs[i], depth + 1);
+		for (i = 0; i < nsubdirs; i++) {
+			struct pick inner = choose_files(subdirs[i], depth + 1,
+			                                 thumbs, NULL);
 			if (inner.real) {
-				for (size_t j = 0; j < nothers; j++) free(others[j]);
-				for (size_t j = 0; j < nsubdirs; j++) free(subdirs[j]);
+				for (j = 0; j < nothers; j++)
+					free(others[j]);
+				for (j = 0; j < nsubdirs; j++)
+					free(subdirs[j]);
 				return inner;
 			}
 			pick_free(&inner);
 		}
-	for (size_t i = 0; i < nsubdirs; i++) free(subdirs[i]);
+	for (i = 0; i < nsubdirs; i++)
+		free(subdirs[i]);
 	p.real = p.count;
-	for (size_t i = 0; i < nothers && p.count < 4; i++) { p.files[p.count++] = others[i]; others[i] = NULL; }
-	for (size_t i = 0; i < nothers; i++) free(others[i]);
-	return p;
-}
-
-static CGImageRef thumbs_get(struct thumbs *t, const char *key, int size) {
-	for (size_t i = 0; i < t->count; i++) if (t->items[i].size == size && !strcmp(t->items[i].key, key)) return t->items[i].image;
-	return NULL;
-}
-
-static void thumbs_put(struct thumbs *t, const char *key, int size, CGImageRef img) {
-	if (t->count == t->cap) {
-		size_t next = t->cap ? t->cap * 2 : 8;
-		struct thumb_item *grown = realloc(t->items, next * sizeof(*grown));
-		if (!grown) { if (img) CFRelease(img); return; }
-		t->items = grown; t->cap = next;
+	for (i = 0; i < nothers && p.count < 4; i++) {
+		p.files[p.count++] = others[i];
+		others[i] = NULL;
 	}
-	if (!(t->items[t->count].key = strdup(key))) { if (img) CFRelease(img); return; }
-	t->items[t->count].size = size; t->items[t->count++].image = img;
+	for (i = 0; i < nothers; i++)
+		free(others[i]);
+	return p;
 }
 
 static CGImageRef render_preview(const struct pick *pick, CGImageRef folder, int size, struct thumbs *thumbs) {
@@ -499,17 +630,70 @@ static struct entry *oldest_entry(const char *keep, int with_bytes) {
 	return oldest;
 }
 
-static void evict_cache(const char *keep) { while (cache_bytes > CACHE_LIMIT) { struct entry *o = oldest_entry(keep, 1); if (!o) return; forget_entry(o); o->picked = 0; } }
-static void drop_jobs_for(const char *path) { size_t w = 0; for (size_t i = 0; i < njobs; i++) if (!strcmp(jobs[i].path, path)) free(jobs[i].path); else jobs[w++] = jobs[i]; njobs = w; }
-static void trim_entries(const char *keep) { while (entry_count > ENTRY_LIMIT) { struct entry *o = oldest_entry(keep, 0); if (!o) return; entry_unlink(o); drop_jobs_for(o->path); free_entry(o); } }
+static void
+evict_cache(const char *keep)
+{
+	while (cache_bytes > CACHE_LIMIT) {
+		struct entry *o = oldest_entry(keep, 1);
+		if (!o)
+			return;
+		forget_entry(o);
+		o->picked = 0;
+	}
+}
+static void
+drop_jobs_for(const char *path)
+{
+	size_t i, w = 0;
+	for (i = 0; i < njobs; i++)
+		if (!strcmp(jobs[i].path, path))
+			free(jobs[i].path);
+		else
+			jobs[w++] = jobs[i];
+	njobs = w;
+}
+static void
+trim_entries(const char *keep)
+{
+	while (entry_count > ENTRY_LIMIT) {
+		struct entry *o = oldest_entry(keep, 0);
+		if (!o)
+			return;
+		entry_unlink(o);
+		drop_jobs_for(o->path);
+		free_entry(o);
+	}
+}
 
-static char *build_signature(const char *dir, const struct pick *pick) {
-	uint64_t names = 0; DIR *d = opendir(dir); char buf[512]; size_t pos;
-	if (d) { struct dirent *e; for (int n = 0; (e = readdir(d)) && n < 500; n++) if (e->d_name[0] != '.') names ^= fnv1a(e->d_name); closedir(d); }
-	pos = (size_t)snprintf(buf, sizeof(buf), "%llx", (unsigned long long)names);
-	for (size_t i = 0; i < pick->count && pos + 1 < sizeof(buf); i++) {
-		struct stat st = { 0 }; stat(pick->files[i], &st);
-		pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, " %lld.%ld.%ld", (long long)st.st_size, (long)st.st_mtimespec.tv_sec, (long)st.st_mtimespec.tv_nsec);
+static uint64_t
+dir_names_hash(const char *dir)
+{
+	uint64_t names = 0;
+	DIR *d = opendir(dir);
+	if (d) {
+		struct dirent *e;
+		int n;
+		for (n = 0; (e = readdir(d)) && n < 500; n++)
+			if (e->d_name[0] != '.')
+				names ^= fnv1a(e->d_name);
+		closedir(d);
+	}
+	return names;
+}
+
+static char *
+build_signature(uint64_t names, const struct pick *pick)
+{
+	char buf[512];
+	size_t i, pos = (size_t)snprintf(buf, sizeof(buf), "%llx",
+	                                 (unsigned long long)names);
+	for (i = 0; i < pick->count && pos + 1 < sizeof(buf); i++) {
+		struct stat st = { 0 };
+		stat(pick->files[i], &st);
+		pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos,
+		                        " %lld.%ld.%ld", (long long)st.st_size,
+		                        (long)st.st_mtimespec.tv_sec,
+		                        (long)st.st_mtimespec.tv_nsec);
 	}
 	return strdup(buf);
 }
@@ -543,30 +727,58 @@ static void schedule_reload(void) {
 	}
 }
 
-static CGImageRef base_image(id base, int size) {
+static CGImageRef
+base_image(id base, int size)
+{
 	CGImageRef img = mak4_folder_artwork_image((unsigned)size);
 	return img ? img : render_isicon_cg(base, size / 2.0, 2.0);
 }
 
-static void render_job_work(void *raw) {
-	struct job *j = raw; int bidx = j->bucket_idx, size = buckets[bidx], picked = 0, changed = 0;
-	unsigned bbit = 1u << bidx; id base = nil; struct pick pick = { 0 }; uint64_t gen = j->gen;
-	char *sig = NULL; CGImageRef image = NULL;
+static void
+render_job_work(void *raw)
+{
+	struct job *j = raw;
+	int bidx = j->bucket_idx, size = buckets[bidx], picked = 0,
+	    changed = 0;
+	unsigned bbit = 1u << bidx;
+	id base = nil;
+	struct pick pick = { 0 };
+	struct thumbs thumbs = { 0 };
+	uint64_t gen = j->gen, names = 0;
+	char *sig = NULL;
+	CGImageRef image = NULL;
 
 	pthread_mutex_lock(&lock);
 	{
 		struct entry *e = entry_find(j->path);
-		if (!e || e->gen != gen || (e->done_mask & bbit)) { if (e && e->gen == gen) e->queued_mask &= ~bbit; pthread_mutex_unlock(&lock); return; }
+		if (!e || e->gen != gen || (e->done_mask & bbit)) {
+			if (e && e->gen == gen)
+				e->queued_mask &= ~bbit;
+			pthread_mutex_unlock(&lock);
+			return;
+		}
 		base = MSG(id, e->base, "retain");
-		if ((picked = e->picked) && !pick_copy(&pick, &e->pick)) { e->queued_mask &= ~bbit; pthread_mutex_unlock(&lock); MSG(void, base, "release"); return; }
+		if ((picked = e->picked) && !pick_copy(&pick, &e->pick)) {
+			e->queued_mask &= ~bbit;
+			pthread_mutex_unlock(&lock);
+			MSG(void, base, "release");
+			return;
+		}
 	}
 	pthread_mutex_unlock(&lock);
 
-	if (!picked) { pick = choose_files(j->path, 0); sig = build_signature(j->path, &pick); }
+	if (!picked) {
+		pick = choose_files(j->path, 0, &thumbs, &names);
+		sig = build_signature(names, &pick);
+	}
 	if (pick.count > 0) {
 		CGImageRef folder = base_image(base, size);
-		if (folder) { struct thumbs thumbs = { 0 }; image = render_preview(&pick, folder, size, &thumbs); thumbs_free(&thumbs); CGImageRelease(folder); }
+		if (folder) {
+			image = render_preview(&pick, folder, size, &thumbs);
+			CGImageRelease(folder);
+		}
 	}
+	thumbs_free(&thumbs);
 	MSG(void, base, "release");
 
 	pthread_mutex_lock(&lock);
@@ -734,7 +946,8 @@ static void recheck_folder(const char *path) {
 	struct entry *e = entry_find(path);
 	if (!e || !e->picked || !pick_copy(&pick, &e->pick)) { pthread_mutex_unlock(&lock); return; }
 	gen = e->gen; pthread_mutex_unlock(&lock);
-	sig = build_signature(path, &pick); pick_free(&pick);
+	sig = build_signature(dir_names_hash(path), &pick);
+	pick_free(&pick);
 	pthread_mutex_lock(&lock);
 	e = entry_find(path);
 	if (!e || !e->picked || e->gen != gen || (e->sig && sig && !strcmp(e->sig, sig))) { pthread_mutex_unlock(&lock); free(sig); return; }

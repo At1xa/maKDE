@@ -561,21 +561,13 @@ build_clean_env(const struct theme_ctx *ctx, struct vec *env)
 }
 
 static int
-spawn_cmd(char *const argv[], char *const envp[], const char *log_path,
-          int verbose, char **capture_out)
+spawn_proc(char *const argv[], char *const envp[], const char *log_path,
+           int quiet, int out_fd, pid_t *pid_out)
 {
 	posix_spawn_file_actions_t act;
 	posix_spawnattr_t attr;
-	int pfd[2] = { -1, -1 };
-	int act_ok = 0, attr_ok = 0, err, status, rc = 127;
-	int quiet = !capture_out && !verbose && log_path;
-	pid_t pid = -1;
+	int act_ok = 0, attr_ok = 0, err;
 
-	if (capture_out) {
-		*capture_out = NULL;
-		if (pipe(pfd) < 0)
-			return 127;
-	}
 	if ((err = posix_spawn_file_actions_init(&act)))
 		goto fail;
 	act_ok = 1;
@@ -589,8 +581,8 @@ spawn_cmd(char *const argv[], char *const envp[], const char *log_path,
 		      posix_spawn_file_actions_adddup2(&act, STDOUT_FILENO,
 		                                       STDERR_FILENO);
 	else
-		err = (capture_out ? posix_spawn_file_actions_adddup2(
-					     &act, pfd[1], STDOUT_FILENO) :
+		err = (out_fd >= 0 ? posix_spawn_file_actions_adddup2(
+					     &act, out_fd, STDOUT_FILENO) :
 		                     posix_spawn_file_actions_addinherit_np(
 					     &act, STDOUT_FILENO)) ||
 		      posix_spawn_file_actions_addinherit_np(&act,
@@ -601,20 +593,38 @@ spawn_cmd(char *const argv[], char *const envp[], const char *log_path,
 	if ((err = posix_spawnattr_setflags(&attr,
 	                                    POSIX_SPAWN_CLOEXEC_DEFAULT)))
 		goto fail;
-	err = posix_spawnp(&pid, argv[0], &act, &attr, argv,
+	err = posix_spawnp(pid_out, argv[0], &act, &attr, argv,
 	                   envp ? envp : environ);
 fail:
 	if (act_ok)
 		posix_spawn_file_actions_destroy(&act);
 	if (attr_ok)
 		posix_spawnattr_destroy(&attr);
+	if (err && quiet)
+		fprintf(stderr, "%s: %s\n", argv[0], strerror(err));
+	return err;
+}
+
+static int
+spawn_cmd(char *const argv[], char *const envp[], const char *log_path,
+          int verbose, char **capture_out)
+{
+	int pfd[2] = { -1, -1 };
+	int err, status, rc = 127;
+	int quiet = !capture_out && !verbose && log_path;
+	pid_t pid = -1;
+
+	if (capture_out) {
+		*capture_out = NULL;
+		if (pipe(pfd) < 0)
+			return 127;
+	}
+	err = spawn_proc(argv, envp, log_path, quiet, pfd[1], &pid);
 	if (pfd[1] >= 0)
 		close(pfd[1]);
 	if (err) {
 		if (pfd[0] >= 0)
 			close(pfd[0]);
-		if (quiet)
-			fprintf(stderr, "%s: %s\n", argv[0], strerror(err));
 		return 127;
 	}
 	if (capture_out) {
@@ -641,46 +651,10 @@ static int
 spawn_cmd_async(char *const argv[], char *const envp[], const char *log_path,
                 int verbose, pid_t *pid_out)
 {
-	posix_spawn_file_actions_t act;
-	posix_spawnattr_t attr;
-	int act_ok = 0, attr_ok = 0, err, quiet = !verbose && log_path;
-
-	if ((err = posix_spawn_file_actions_init(&act)))
-		goto fail;
-	act_ok = 1;
-	if ((err = posix_spawn_file_actions_addopen(&act, STDIN_FILENO,
-	                                            "/dev/null", O_RDONLY, 0)))
-		goto fail;
-	if (quiet)
-		err = posix_spawn_file_actions_addopen(
-			      &act, STDOUT_FILENO, log_path,
-			      O_WRONLY | O_CREAT | O_TRUNC, 0644) ||
-		      posix_spawn_file_actions_adddup2(&act, STDOUT_FILENO,
-		                                       STDERR_FILENO);
-	else
-		err = posix_spawn_file_actions_addinherit_np(&act,
-		                                             STDOUT_FILENO) ||
-		      posix_spawn_file_actions_addinherit_np(&act,
-		                                             STDERR_FILENO);
-	if (err || (err = posix_spawnattr_init(&attr)))
-		goto fail;
-	attr_ok = 1;
-	if ((err = posix_spawnattr_setflags(&attr,
-	                                    POSIX_SPAWN_CLOEXEC_DEFAULT)))
-		goto fail;
-	err = posix_spawnp(pid_out, argv[0], &act, &attr, argv,
-	                   envp ? envp : environ);
-fail:
-	if (act_ok)
-		posix_spawn_file_actions_destroy(&act);
-	if (attr_ok)
-		posix_spawnattr_destroy(&attr);
-	if (err) {
-		if (quiet)
-			fprintf(stderr, "%s: %s\n", argv[0], strerror(err));
-		return 127;
-	}
-	return 0;
+	return spawn_proc(argv, envp, log_path, !verbose && log_path, -1,
+	                  pid_out) ?
+	               127 :
+	               0;
 }
 
 static int
@@ -724,6 +698,7 @@ ini_read(const char *path)
 	char *text = read_text(path), *p, *nl, *s, *eq;
 	char cur[256] = "";
 	struct ini_doc *doc;
+	size_t cap = 0;
 
 	if (!text)
 		return NULL;
@@ -746,8 +721,10 @@ ini_read(const char *path)
 		if (!(eq = strchr(s, '=')))
 			continue;
 		*eq = '\0';
-		doc->kvs =
-			erealloc(doc->kvs, (doc->n + 1) * sizeof(*doc->kvs));
+		if (doc->n == cap) {
+			cap = cap ? cap * 2 : 32;
+			doc->kvs = erealloc(doc->kvs, cap * sizeof(*doc->kvs));
+		}
 		doc->kvs[doc->n].group = copy_string(cur);
 		doc->kvs[doc->n].key = copy_string(trim_span(s));
 		doc->kvs[doc->n].val = copy_string(trim_span(eq + 1));

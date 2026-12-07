@@ -110,15 +110,6 @@ has_suffix(const char *s, const char *suffix)
 }
 
 static int
-pid_cmp(const void *a, const void *b)
-{
-	pid_t x = *(const pid_t *)a;
-	pid_t y = *(const pid_t *)b;
-
-	return (x > y) - (x < y);
-}
-
-static int
 proc_info(pid_t pid, struct proc_bsdinfo *out)
 {
 	return pid > 0 && proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, out,
@@ -146,36 +137,6 @@ proc_alive(pid_t pid)
 }
 
 static int
-proc_list_pids(pid_t **out, size_t *count)
-{
-	int est, n, bytes, i;
-	int *buf;
-	pid_t *pids;
-	size_t keep = 0;
-
-	*out = NULL;
-	*count = 0;
-	if ((est = proc_listallpids(NULL, 0)) <= 0)
-		return -1;
-	bytes = (est + 64) * (int)sizeof(*buf);
-	buf = emalloc((size_t)bytes);
-	if ((n = proc_listallpids(buf, bytes)) <= 0) {
-		free(buf);
-		return -1;
-	}
-	pids = ecalloc((size_t)n, sizeof(*pids));
-	for (i = 0; i < n; i++)
-		if (buf[i] > 0)
-			pids[keep++] = (pid_t)buf[i];
-	free(buf);
-	if (keep > 1)
-		qsort(pids, keep, sizeof(*pids), pid_cmp);
-	*out = pids;
-	*count = keep;
-	return 0;
-}
-
-static int
 proc_list_children(pid_t pid, pid_t **out, size_t *count)
 {
 	int buf[256];
@@ -200,29 +161,7 @@ proc_list_children(pid_t pid, pid_t **out, size_t *count)
 static pid_t
 proc_find(const char *name)
 {
-	pid_t *pids = NULL;
-	size_t i, n = 0;
-	uid_t uid = getuid();
-	pid_t found = 0;
-
-	if (proc_list_pids(&pids, &n) < 0)
-		return 0;
-	for (i = 0; i < n; i++) {
-		struct proc_bsdinfo info;
-		const char *full;
-
-		if (!proc_info(pids[i], &info))
-			continue;
-		if (info.pbi_uid != uid || info.pbi_status == SZOMB)
-			continue;
-		full = info.pbi_name[0] ? info.pbi_name : info.pbi_comm;
-		if (!strcmp(full, name)) {
-			found = pids[i];
-			break;
-		}
-	}
-	free(pids);
-	return found;
+	return (pid_t)mak4_user_process_named(name);
 }
 
 static void
@@ -673,13 +612,11 @@ lldb_spawn(const struct vec *lines, const char *log, char **cmd_path_out,
            pid_t *pid_out)
 {
 	char *cmd_path = make_temp_file("lldb");
-	struct vec buf = { 0 };
 	size_t i, total = 0, off = 0;
 	char *text;
 	struct rt_io io;
 	int rc;
 
-	(void)buf;
 	if (!cmd_path)
 		return -1;
 	for (i = 0; i < lines->n; i++)

@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 
 #include <CommonCrypto/CommonDigest.h>
+#include <copyfile.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -179,8 +180,7 @@ fingerprint(const char *path, char out[17])
 static void
 copy_file(const char *src, const char *dst, mode_t mode)
 {
-	char buf[65536], tmp[PATH_MAX];
-	ssize_t n;
+	char tmp[PATH_MAX];
 	int in, out;
 
 	snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
@@ -189,12 +189,8 @@ copy_file(const char *src, const char *dst, mode_t mode)
 	unlink(tmp);
 	if ((out = open(tmp, O_WRONLY | O_CREAT | O_EXCL, mode)) < 0)
 		die("create %s:", tmp);
-	while ((n = read(in, buf, sizeof(buf))) != 0) {
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n < 0 || write(out, buf, n) != n)
-			die("copy %s:", src);
-	}
+	if (fcopyfile(in, out, NULL, COPYFILE_DATA) < 0)
+		die("copy %s:", src);
 	if (fchown(out, 0, 0) < 0 || fchmod(out, mode) < 0 || close(out) < 0)
 		die("install %s:", dst);
 	close(in);
@@ -656,13 +652,10 @@ replace(const char *cmd, const char *assets, const char *current,
 }
 
 static char *
-overview_loaded_path(pid_t *out_pid)
+overview_loaded_for_pid(pid_t target)
 {
-	pid_t target = mak4_process_named("WindowManager");
 	char *loaded;
 
-	if (out_pid)
-		*out_pid = target;
 	if (!target)
 		return NULL;
 	loaded = record_for_pid(WALLPAPER_DEST "/loaded", target);
@@ -671,6 +664,16 @@ overview_loaded_path(pid_t *out_pid)
 		loaded = NULL;
 	}
 	return loaded;
+}
+
+static char *
+overview_loaded_path(pid_t *out_pid)
+{
+	pid_t target = mak4_process_named("WindowManager");
+
+	if (out_pid)
+		*out_pid = target;
+	return overview_loaded_for_pid(target);
 }
 
 static int
@@ -779,7 +782,7 @@ load_wallpaper_into(const char *source, char *reply_out, size_t reply_cap)
 	         hash);
 	if (access(current, F_OK))
 		copy_file(source, current, 0755);
-	if ((loaded = overview_loaded_path(NULL))) {
+	if ((loaded = overview_loaded_for_pid(target))) {
 		same = !strcmp(loaded, current);
 		rc = same ? overview_ensure_active(target, loaded, reply,
 		                                   sizeof(reply), &unavailable,

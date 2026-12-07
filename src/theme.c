@@ -517,7 +517,8 @@ theme_resolve(struct theme *theme, struct vec *pending)
 	struct theme_conflict *conflicts = NULL, *conflict;
 	FILE *file;
 	char path[PATH_MAX], *line = NULL, *name, *after;
-	size_t ntiles = 0, nconflicts = 0, capacity = 0, i, j;
+	size_t ntiles = 0, tile_cap = 0, nconflicts = 0, conflict_cap = 0;
+	size_t capacity = 0, i, j;
 
 	/*
 	 * States come from theme_apply's load; the store has not changed
@@ -542,7 +543,11 @@ theme_resolve(struct theme *theme, struct vec *pending)
 			    !(after = strtok(NULL, sep)))
 				die("malformed icon manifest in %s",
 				    dirs.v[i]);
-			tiles = erealloc(tiles, (ntiles + 1) * sizeof(*tile));
+			if (ntiles == tile_cap) {
+				tile_cap = tile_cap ? tile_cap * 2 : 64;
+				tiles = erealloc(tiles,
+				                 tile_cap * sizeof(*tile));
+			}
 			tile = &tiles[ntiles++];
 			tile->name = copy_string(name);
 			tile->after = copy_string(after);
@@ -570,10 +575,16 @@ theme_resolve(struct theme *theme, struct vec *pending)
 		     j++)
 			;
 		if (j == nconflicts) {
-			conflicts = erealloc(
-				conflicts, (++nconflicts) * sizeof(*conflict));
+			if (nconflicts == conflict_cap) {
+				conflict_cap =
+					conflict_cap ? conflict_cap * 2 : 8;
+				conflicts = erealloc(
+					conflicts,
+					conflict_cap * sizeof(*conflict));
+			}
 			memset(&conflicts[j], 0, sizeof(*conflict));
 			conflicts[j].dir = tile->dir;
+			nconflicts++;
 		}
 		conflict = &conflicts[j];
 		if (!vec_has(&conflict->names, tile->name))

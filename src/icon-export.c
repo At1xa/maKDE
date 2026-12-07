@@ -374,11 +374,11 @@ store_free(struct icon_store *st)
 
 static int
 find_in_theme(const struct icon_theme *theme, const char *name, int size,
-              int scale, int exact, char *out, size_t cap)
+              int scale, char *out, size_t cap)
 {
 	static const char *const exts[3] = { "png", "svg", "svgz" };
 	char path[PATH_MAX];
-	int i, e, best = INT_MAX, d, lo, hi, want = size * scale;
+	int i, e, best = INT_MAX, d, lo, hi, is_exact, want = size * scale;
 
 	for (i = 0; i < theme->ndirs; i++) {
 		const struct icon_dir *dir = &theme->dirs[i];
@@ -389,22 +389,18 @@ find_in_theme(const struct icon_theme *theme, const char *name, int size,
 		hi = dir->type == DIR_FIXED    ? dir->size :
 		     dir->type == DIR_SCALABLE ? dir->max :
 		                                 dir->size + dir->threshold;
-		if (exact && (dir->scale != scale || size < lo || size > hi))
-			continue;
+		is_exact = (dir->scale == scale && size >= lo && size <= hi);
 		lo *= dir->scale;
 		hi *= dir->scale;
-		d = exact     ? 0 :
-		    want < lo ? lo - want :
-		    want > hi ? want - hi :
-		                0;
-		if (d >= best)
+		d = want < lo ? lo - want : want > hi ? want - hi : 0;
+		if (!is_exact && d >= best)
 			continue;
 		for (e = 0; e < 3; e++) {
 			snprintf(path, sizeof(path), "%s/%s/%s.%s",
 			         theme->root, dir->path, name, exts[e]);
 			if (!access(path, R_OK)) {
 				snprintf(out, cap, "%s", path);
-				if (exact)
+				if (is_exact)
 					return 1;
 				best = d;
 				break;
@@ -421,10 +417,7 @@ lookup_exact_or_best(const struct icon_store *st, const char *name, int size,
 	int i;
 
 	for (i = 0; i < st->nthemes; i++)
-		if (find_in_theme(&st->themes[i], name, size, scale, 1, out,
-		                  cap) ||
-		    find_in_theme(&st->themes[i], name, size, scale, 0, out,
-		                  cap))
+		if (find_in_theme(&st->themes[i], name, size, scale, out, cap))
 			return 1;
 	return 0;
 }

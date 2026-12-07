@@ -175,15 +175,23 @@ int main(void) {
 	CGImageRef folder = mak4_image_load("assets/icons/places/folder/256.png");
 	CHECK(folder != NULL);
 
-	check_section("Picking (pic.png, big.png > 5 MiB, link.png -> outside, note.txt)");
-	struct pick pick = choose_files(tree, 0);
-	check_that(has_pick(&pick, "pic.png") && has_pick(&pick, "big.png"), "both pictures are picked; there is no size cap");
+	check_section("Picking (pic.png, big.png > 5 MiB, link.png -> "
+	              "outside, note.txt)");
+	struct thumbs thumbs = { 0 };
+	uint64_t names = 0;
+	struct pick pick = choose_files(tree, 0, &thumbs, &names);
+	check_that(has_pick(&pick, "pic.png") && has_pick(&pick, "big.png"),
+	           "both pictures are picked; there is no size cap");
 	check_that(!has_pick(&pick, "link.png"), "symlinks are skipped");
-	check_that(pick.real == 2 && has_pick(&pick, "note.txt") && pick.count == 3,
-	    "two thumbnails; note.txt fills a tile with its icon");
+	check_that(pick.real == 2 && has_pick(&pick, "note.txt") &&
+	                   pick.count == 3,
+	           "two thumbnails; note.txt fills a tile with its icon");
+	check_that(names == dir_names_hash(tree),
+	           "single-pass directory name hash matches dir_names_hash");
+	check_that(thumbs.count == 2,
+	           "choose_files caches decoded 128px thumbnails for reuse");
 
 	check_section("Rendering");
-	struct thumbs thumbs = {0};
 	CGImageRef image = render_preview(&pick, folder, 256, &thumbs);
 	check_that(image && CGImageGetWidth(image) == 256 && CGImageGetHeight(image) == 256, "a 256 px preview is 256 x 256");
 	check_that(thumbs.count > 0, "thumbnails are kept for reuse across tiles");
@@ -227,7 +235,9 @@ int main(void) {
 	check_that(reused && has_png, "frequently used file types stay cached under extension pressure");
 	check_that(occupied == UTI_CAP && !has_cold, "distinct extensions cannot grow the type cache beyond its bound");
 	check_that(is_previewable(pic) && !is_previewable(note), "pictures yes, text no");
-	check_that(is_previewable("clip.mkv") && is_video("clip.mkv"), "videos without a registered type are previewable");
+	check_that(is_previewable("clip.mkv") &&
+	                   ext_in_video_list(file_ext("clip.mkv")),
+	           "videos without a registered type are previewable");
 
 	if (access("/opt/homebrew/bin/ffmpeg", X_OK) == 0) check_ffmpeg_fixtures(tmp);
 	CGImageRelease(folder);
