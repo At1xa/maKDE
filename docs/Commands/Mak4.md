@@ -20,7 +20,8 @@ restores modified native surfaces.
 
 ## Options
 
-- **-h** [*opt*]: Print the top-level command summary or usage for *opt*, then exit.
+- **-h** [*opt*]: Print the top-level command summary or detailed usage for *opt*, then exit.
+  *opt* **-h** also prints usage for *opt*.
 
 - **-v**: Print elapsed milliseconds for setup steps, or full theme logs and metrics.
   Works before or after *command*.
@@ -29,19 +30,16 @@ restores modified native surfaces.
 
 ### Desktop lifecycle
 
-- **mak4 1**: Start `panel`, `finder` and `window-buttons`, and stop any active
+- **1**: Start `panel`, `finder` and `window-buttons`, and stop any active
   standalone `menu-bar` or `dock` overrides. Active `finder` preferences stay
   untouched, and `icon-theme` stays separate.
 
-- **mak4 0**: Stop active `mak4` modules and restore modified native macOS state. Modules
+- **0**: Stop active `mak4` modules and restore modified native macOS state. Modules
   already off are untouched, and `icon-theme` is restored separately.
 
-- **mak4 -s**: Check active modules and native surfaces without modifying state. Halted
+- **-s**: Check active modules and native surfaces without modifying state. Halted
   services show as `HALT`, untouched native surfaces as `NATV`, and missing
   native menu-bar outputs as `FAIL`.
-
-- **mak4 -h** [*opt*]: Print the top-level summary or detailed usage for *opt*.
-  **mak4** *opt* **-h** also prints usage for *opt*.
 
 Lifecycle tables show `OK`, `NATV`, `HALT` and `FAIL` states, timing, peak RSS,
 retained RSS and PIDs. `Admin helper` names `mak4-root`, serving privileged calls
@@ -53,7 +51,7 @@ with `NO_COLOR`.
 Most module commands accept **1**, **0** or **-s**, defaulting to
 **-s**.
 
-- **mak4 -p** [**1|0|-s**]: Replace Apple's menu bar and Dock with the composed KDE panel.
+- **-p** [**1|0|-s**]: Replace Apple's menu bar and Dock with the composed KDE panel.
   Turning `panel` on stops any active `menu-bar`, retires native outputs and Dock
   frames, and prints the full module table. Turning `panel` off restores native
   outputs and Dock frames. **-s** checks the live host, outputs, blur and Global
@@ -61,54 +59,54 @@ Most module commands accept **1**, **0** or **-s**, defaulting to
   retirement metrics (`menubarOutputs`, `menuBarAgentWindows`,
   `shownStatusWindows`, `controlCentreStatusWindows`, `retiredClocks`).
 
-- **mak4 -p size** [*POINTS*]: Read or save panel thickness from 20 to 256 points (default 48).
+- **-p size** [*POINTS*]: Read or save panel thickness from 20 to 256 points (default 48).
   Reloads an active panel when updated.
 
-- **mak4 -p opacity** [**adaptive|translucent|opaque**]: Read or save panel opacity mode (default `adaptive`).
+- **-p opacity** [**adaptive|translucent|opaque**]: Read or save panel opacity mode (default `adaptive`).
   Reloads an active panel when updated.
 
-- **mak4 -p blur** [*STRENGTH* | **off**]: Read or save KWin blur strength from 0 to 15 (default 15).
+- **-p blur** [*STRENGTH* | **off**]: Read or save KWin blur strength from 0 to 15 (default 15).
   Reloads an active panel when updated.
 
-- **mak4 -p noise** [*STRENGTH*]: Read or save KWin blur noise strength from 0 to 14 (default 5).
+- **-p noise** [*STRENGTH*]: Read or save KWin blur noise strength from 0 to 14 (default 5).
   Reloads an active panel when updated.
 
-- **mak4 -p contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]: Read, toggle, reset or override Background Contrast values from 0 to 10.
+- **-p contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]: Read, toggle, reset or override Background Contrast values from 0 to 10.
   Reloads an active panel when updated.
 
-- **mak4 -m** [**1|0|-s**]: Control the standalone 24 pt KDE top bar configured by `config/menubar.json`.
+- **-m** [**1|0|-s**]: Control the standalone 24 pt KDE top bar configured by `config/menubar.json`.
   Retires `MenuBarAgent` and native menu-bar outputs while keeping Apple's Dock,
   printing the full module table. Refuses **1** while `panel` runs.
 
-- **mak4 -d** [**1|0|-s**]: Apply KDE styling to Apple's Dock when `panel` is off, toggling all parts.
+- **-d** [**1|0|-s**]: Apply KDE styling to Apple's Dock when `panel` is off, toggling all parts.
 
-- **mak4 -d background** **1|0|-s** [*DIR*]: Style the Dock background from *DIR* (default `assets/panel`).
+- **-d background** **1|0|-s** [*DIR*]: Style the Dock background from *DIR* (default `assets/panel`).
 
-- **mak4 -d finder-icon** **1|0|-s** [*IMAGE*]: Set the KDE logo on Finder's Dock tile.
+- **-d finder-icon** **1|0|-s** [*IMAGE*]: Set the KDE logo on Finder's Dock tile.
 
-- **mak4 -d trash-icon** **1|0|-s** [*DIR*]: Set empty and full Trash Dock icons.
+- **-d trash-icon** **1|0|-s** [*DIR*]: Set empty and full Trash Dock icons.
 
 ### Finder and window buttons
 
-- **mak4 -f** [**1|0|-s**]: Toggle all Finder customizations.
+- **-f** [**1|0|-s**]: Toggle all Finder customizations.
 
-- **mak4 -f preferences** **1|0|-s**: Disable Finder animations, set search scope to the current folder, and skip
+- **-f preferences** **1|0|-s**: Disable Finder animations, set search scope to the current folder, and skip
   `.DS_Store` on network and USB volumes. Restores saved settings on **0**;
   both **1** and **0** relaunch Finder.
 
-- **mak4 -f folder-previews** **1|0|-s**: Draw live picture previews on plain folder icons in Finder without modifying
+- **-f folder-previews** **1|0|-s**: Draw live picture previews on plain folder icons in Finder without modifying
   files on disk.
 
-- **mak4 -b** [**1|0|-s**]: Theme close, minimize and maximize buttons across eligible Cocoa applications
+- **-b** [**1|0|-s**]: Theme close, minimize and maximize buttons across eligible Cocoa applications
   and start a session watcher for future launches (not persistent across reboots).
 
-- **mak4 -b** **1|0|-s** *APP ...*: Theme or restore only the named running applications.
+- **-b** **1|0|-s** *APP ...*: Theme or restore only the named running applications.
 
-- **mak4 -b** **1|0|-s --pid** *PID*: Theme or restore only process *PID*.
+- **-b** **1|0|-s --pid** *PID*: Theme or restore only process *PID*.
 
 ### Themes and icons
 
-- **mak4 -t** [**-v**] [**-s** | **--list** | *NAME*] [**--accent** *COLOR*] [**--decoration** *DECO*] [**--no-reload**] [**--rebuild**]: Inspect, list or switch themes (default **-s**).
+- **-t** [**-v**] [**-s** | **--list** | *NAME*] [**--accent** *COLOR*] [**--decoration** *DECO*] [**--no-reload**] [**--rebuild**]: Inspect, list or switch themes (default **-s**).
   Oxygen is the bundled default. Passing *NAME* switches to an installed theme,
   or searches KDE sources (`invent.kde.org` and the KDE Store) when not
   installed locally. An exact or unique match is installed automatically, and
@@ -121,21 +119,21 @@ Most module commands accept **1**, **0** or **-s**, defaulting to
   to force re-exporting assets, and **-v** for per-role paths, `panel.json`
   colours and full logs.
 
-- **mak4 -t --icons** [**1|0|-s**] [*NAME ...*]: Theme application and folder icons across restarts.
+- **-t --icons** [**1|0|-s**] [*NAME ...*]: Theme application and folder icons across restarts.
   Applies or restores IconServices entries using saved backups, restarting Dock
   and Finder on **1** and **0**. **-s** checks live cache bytes against backups
   without administrator rights. When *NAME ...* is given, act only on targets
   whose path contains *NAME* (for example `Finder`).
 
-- **mak4 -t --folder set** [**--fit match|canvas**] [**--for** *TARGET*] [*IMAGE_OR_DIR* [*BACKUP_DIR*]]: Replace folder, drive or type icons.
+- **-t --folder set** [**--fit match|canvas**] [**--for** *TARGET*] [*IMAGE_OR_DIR* [*BACKUP_DIR*]]: Replace folder, drive or type icons.
   The default image is `assets/icons/places/folder`; *TARGET* is `folder`,
   `type:UTI`, or a directory path. Saves a backup in *BACKUP_DIR* and reloads
   Dock and Finder automatically.
 
-- **mak4 -t --folder restore** *BACKUP_DIR*: Restore saved folder icons from *BACKUP_DIR*.
+- **-t --folder restore** *BACKUP_DIR*: Restore saved folder icons from *BACKUP_DIR*.
   Reloads Dock and Finder automatically.
 
-- **mak4 -t --folder** [**-s**] [*BACKUP_DIR* | *TARGET*]: Verify cached bytes or inspect entries.
+- **-t --folder** [**-s**] [*BACKUP_DIR* | *TARGET*]: Verify cached bytes or inspect entries.
   When given *BACKUP_DIR*, compares live cache bytes against saved backups.
   Otherwise shows cached IconServices entries for *TARGET* (default `folder`).
 
