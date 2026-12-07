@@ -1193,7 +1193,8 @@ bg_update_with_config(id self, SEL cmd, id config,
                       id hosts, BOOL update_appearance, id *error)
 {
 	struct bg_data *s = bg_state(self);
-	id coverage_snap, shadow_val, err_msg = nil, windows_copy;
+	id coverage_snap, shadow_val, err_msg = nil, windows_copy = nil;
+	id new_regions = nil;
 	CGColorRef fallback_color;
 	struct mak4_blur blur;
 	struct mak4_panel_config base_cfg;
@@ -1201,7 +1202,9 @@ bg_update_with_config(id self, SEL cmd, id config,
 	char opaque_dir[PATH_MAX], errbuf[256] = "";
 	struct mak4_panel_shadow_assets tiles = { 0 };
 	struct mak4_panel_insets fixed_margins;
-	struct panel_bg_slot *new_slots;
+	struct panel_bg_slot *new_slots = NULL;
+	struct mak4_space_target *new_targets = NULL;
+	CGRect *new_base_frames = NULL;
 	double shared = bg_floatingness;
 	int shadows, have_shadow, have_opaque, strength, integrated;
 	size_t i, j;
@@ -1244,35 +1247,30 @@ bg_update_with_config(id self, SEL cmd, id config,
 			             "targets");
 		return NO;
 	}
-	new_slots = count ? calloc(count, sizeof(*new_slots)) : NULL;
-	if (count && !new_slots) {
-		CGColorRelease(fallback_color);
-		mak4_panel_shadow_release(&tiles);
-		if (error)
-			*error = STR("Out of memory");
-		return NO;
+	if (count) {
+		new_slots = calloc(count, sizeof(*new_slots));
+		new_targets = malloc(count * sizeof(*new_targets));
+		new_base_frames = calloc(count, sizeof(*new_base_frames));
+		if (!new_slots || !new_targets || !new_base_frames) {
+			err_msg = STR("Out of memory");
+			goto fail;
+		}
+		memcpy(new_targets, targets, count * sizeof(*new_targets));
+		for (i = 0; i < count; i++)
+			new_slots[i].endpoint_kind = -1;
 	}
-	for (i = 0; i < count; i++)
-		new_slots[i].endpoint_kind = -1;
 
 	windows_copy = hosts ? MID(hosts, "mutableCopy") :
 	                       MID(CLS("NSMutableArray"), "new");
-	if (s->windows)
-		CFRelease(s->windows);
-	s->windows = windows_copy;
-	free(s->targets);
-	s->targets = count ? malloc(count * sizeof(*s->targets)) : NULL;
-	s->target_cap = count;
-	s->target_count = (s->targets && count) ? count : 0;
-	if (s->targets && count)
-		memcpy(s->targets, targets, count * sizeof(*s->targets));
-	free(s->base_frames);
-	s->base_frames = count ? calloc(count, sizeof(*s->base_frames)) : NULL;
-	s->base_frame_count = (s->base_frames && count) ? count : 0;
-	MV(s->regions, "removeAllObjects");
+	new_regions = MID(CLS("NSMutableArray"), "new");
+	if (!windows_copy || !new_regions) {
+		err_msg = STR("Out of memory");
+		goto fail;
+	}
 
 	for (i = 0; i < count; i++) {
-		id screen = targets[i].screen, panel = mak4_at(s->windows, i);
+		id screen = targets[i].screen,
+		   panel = mak4_at(windows_copy, i);
 		id artwork, rv;
 		struct mak4_panel_config slot_cfg = base_cfg;
 		struct mak4_surface surf, docked_surf, float_surf;
@@ -1318,8 +1316,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 					             NULL));
 			}
 		}
-		if (s->base_frames)
-			s->base_frames[i] = frame;
+		new_base_frames[i] = frame;
 		if (!(artwork = content_in_panel(panel)) &&
 		    !(artwork = ensure_artwork(panel, frame))) {
 			err_msg = STR("Unsupported panel material contract");
@@ -1338,7 +1335,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 		rv = MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
 		          mak4_panel_bg_coverage_region(
 				  config, screen, targets[i].fullscreen != 0));
-		MV1(s->regions, "addObject:", id, rv);
+		MV1(new_regions, "addObject:", id, rv);
 
 		if (is_animated) {
 			struct mak4_panel_config ep = base_cfg;
@@ -1412,27 +1409,34 @@ bg_update_with_config(id self, SEL cmd, id config,
 				}
 			}
 		}
+	}
 
+	if (count) {
 		tx_begin();
-		apply_slot_pose(slot, panel, pose, &tiles, have_shadow,
-		                fallback_color, 1);
+		for (i = 0; i < count; i++)
+			apply_slot_pose(&new_slots[i],
+			                mak4_at(windows_copy, i),
+			                new_slots[i].pose, &tiles, have_shadow,
+			                fallback_color, 1);
 		tx_commit();
-		continue;
-fail:
-		for (j = 0; j < count; j++)
-			release_slot(&new_slots[j]);
-		free(new_slots);
-		CGColorRelease(fallback_color);
-		bg_floatingness = shared;
-		mak4_panel_shadow_release(&tiles);
-		if (error)
-			*error = err_msg;
-		return NO;
 	}
 
 	release_slots(s);
 	s->slots = new_slots;
 	s->slot_count = count;
+	if (s->windows)
+		CFRelease(s->windows);
+	s->windows = windows_copy;
+	if (s->regions)
+		CFRelease(s->regions);
+	s->regions = new_regions;
+	free(s->targets);
+	s->targets = new_targets;
+	s->target_cap = count;
+	s->target_count = count;
+	free(s->base_frames);
+	s->base_frames = new_base_frames;
+	s->base_frame_count = count;
 	mak4_panel_shadow_release(&s->shadow_tiles);
 	s->shadow_tiles = tiles;
 	s->have_shadow = have_shadow;
@@ -1444,6 +1448,25 @@ fail:
 		bg_apply_appearance_full(self, NULL, config, coverage_snap,
 		                         nil, NULL, YES);
 	return YES;
+
+fail:
+	if (new_slots) {
+		for (j = 0; j < count; j++)
+			release_slot(&new_slots[j]);
+		free(new_slots);
+	}
+	free(new_targets);
+	free(new_base_frames);
+	if (windows_copy)
+		CFRelease(windows_copy);
+	if (new_regions)
+		CFRelease(new_regions);
+	CGColorRelease(fallback_color);
+	bg_floatingness = shared;
+	mak4_panel_shadow_release(&tiles);
+	if (error)
+		*error = err_msg;
+	return NO;
 }
 
 static BOOL

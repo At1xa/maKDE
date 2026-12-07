@@ -12,7 +12,8 @@ static pid_t
 dock_pid(void)
 {
 	id apps = MSG1(id, CLS("NSRunningApplication"),
-	    "runningApplicationsWithBundleIdentifier:", id, (id)CFSTR("com.apple.dock"));
+	               "runningApplicationsWithBundleIdentifier:", id,
+	               (id)CFSTR("com.apple.dock"));
 	id first = apps ? MSG(id, apps, "firstObject") : 0;
 
 	return first ? MSG(pid_t, first, "processIdentifier") : 0;
@@ -24,17 +25,22 @@ update(struct mak4_overview *overview, int active)
 	active = active ? 1 : 0;
 	if (active == overview->showing)
 		return;
+	overview->generation++;
 	overview->showing = active;
 	if (overview->changed)
 		overview->changed(active);
 }
 
 static void
-receive(AXObserverRef observer, AXUIElementRef element, CFStringRef name, void *context)
+receive(AXObserverRef observer, AXUIElementRef element, CFStringRef name,
+        void *context)
 {
+	struct mak4_overview *overview = context;
+
 	(void)observer;
 	(void)element;
-	update(context, !CFEqual(name, CFSTR("AXExposeExit")));
+	overview->generation++;
+	update(overview, !CFEqual(name, CFSTR("AXExposeExit")));
 }
 
 static int
@@ -44,7 +50,8 @@ probe_children(AXUIElementRef application)
 	CFIndex i, count;
 	int active = 0;
 
-	if (AXUIElementCopyAttributeValue(application, kAXChildrenAttribute, &children) != kAXErrorSuccess ||
+	if (AXUIElementCopyAttributeValue(application, kAXChildrenAttribute,
+	                                  &children) != kAXErrorSuccess ||
 	    !children)
 		return 0;
 	if (CFGetTypeID(children) == CFArrayGetTypeID()) {
@@ -52,11 +59,14 @@ probe_children(AXUIElementRef application)
 		for (i = 0; i < count && !active; i++) {
 			subrole = NULL;
 			AXUIElementCopyAttributeValue(
-			    (AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)children, i),
-			    kAXSubroleAttribute, &subrole);
+				(AXUIElementRef)CFArrayGetValueAtIndex(
+					(CFArrayRef)children, i),
+				kAXSubroleAttribute, &subrole);
 			if (subrole) {
-				active = CFEqual(subrole, CFSTR("AXMissionControlGroup")) ||
-				    CFEqual(subrole, CFSTR("AXExposeWindowGroup"));
+				active = CFEqual(subrole, CFSTR("AXMissionCont"
+				                                "rolGroup")) ||
+				         CFEqual(subrole,
+				                 CFSTR("AXExposeWindowGroup"));
 				CFRelease(subrole);
 			}
 		}
@@ -70,8 +80,10 @@ stop_source(struct mak4_overview *overview)
 {
 	overview->generation++;
 	if (overview->observer) {
-		CFRunLoopRemoveSource(CFRunLoopGetMain(),
-		    AXObserverGetRunLoopSource(overview->observer), kCFRunLoopCommonModes);
+		CFRunLoopRemoveSource(
+			CFRunLoopGetMain(),
+			AXObserverGetRunLoopSource(overview->observer),
+			kCFRunLoopCommonModes);
 		CFRelease(overview->observer);
 		overview->observer = NULL;
 	}
@@ -82,14 +94,20 @@ stop_source(struct mak4_overview *overview)
 	overview->pid = 0;
 }
 
-int mak4_overview_active(const struct mak4_overview *overview) { return overview ? overview->showing : 0; }
+int
+mak4_overview_active(const struct mak4_overview *overview)
+{
+	return overview ? overview->showing : 0;
+}
 
 void
 mak4_overview_refresh(struct mak4_overview *overview, int sync_seed)
 {
 	static CFStringRef const names[] = {
-		CFSTR("AXExposeShowAllWindows"), CFSTR("AXExposeShowFrontWindows"),
-		CFSTR("AXExposeShowDesktop"), CFSTR("AXExposeExit"),
+		CFSTR("AXExposeShowAllWindows"),
+		CFSTR("AXExposeShowFrontWindows"),
+		CFSTR("AXExposeShowDesktop"),
+		CFSTR("AXExposeExit"),
 	};
 	pid_t current;
 	AXUIElementRef application;
@@ -105,16 +123,31 @@ mak4_overview_refresh(struct mak4_overview *overview, int sync_seed)
 	update(overview, 0);
 	if (!(overview->pid = current))
 		return;
-	if (AXObserverCreate(current, receive, &overview->observer) != kAXErrorSuccess) {
+	if (AXObserverCreate(current, receive, &overview->observer) !=
+	            kAXErrorSuccess ||
+	    !overview->observer) {
 		overview->observer = NULL;
 		return;
 	}
-	overview->application = AXUIElementCreateApplication(current);
+	if (!(overview->application = AXUIElementCreateApplication(current))) {
+		stop_source(overview);
+		return;
+	}
 	AXUIElementSetMessagingTimeout(overview->application, 0.2f);
-	for (i = 0; i < sizeof(names) / sizeof(*names); i++)
-		AXObserverAddNotification(overview->observer, overview->application, names[i], overview);
-	CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(overview->observer),
-	    kCFRunLoopCommonModes);
+	for (i = 0; i < sizeof(names) / sizeof(*names); i++) {
+		AXError err = AXObserverAddNotification(overview->observer,
+		                                        overview->application,
+		                                        names[i], overview);
+
+		if (err != kAXErrorSuccess &&
+		    err != kAXErrorNotificationAlreadyRegistered) {
+			stop_source(overview);
+			return;
+		}
+	}
+	CFRunLoopAddSource(CFRunLoopGetMain(),
+	                   AXObserverGetRunLoopSource(overview->observer),
+	                   kCFRunLoopCommonModes);
 	/* Seed when enabled while Mission Control is already open. */
 	if (sync_seed) {
 		if (probe_children(overview->application))
@@ -123,20 +156,22 @@ mak4_overview_refresh(struct mak4_overview *overview, int sync_seed)
 	}
 	application = (AXUIElementRef)CFRetain(overview->application);
 	generation = overview->generation;
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		int active = probe_children(application);
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+	               ^{
+			 int active = probe_children(application);
 
-		CFRelease(application);
-		if (active)
-			dispatch_async(dispatch_get_main_queue(), ^{
-				if (overview->generation == generation)
-					update(overview, 1);
-			});
-	});
+			 CFRelease(application);
+			 if (active)
+				 dispatch_async(dispatch_get_main_queue(), ^{
+				   if (overview->generation == generation)
+					   update(overview, 1);
+				 });
+		       });
 }
 
 void
-mak4_overview_start(struct mak4_overview *overview, int sync_seed, void (^callback)(int))
+mak4_overview_start(struct mak4_overview *overview, int sync_seed,
+                    void (^callback)(int))
 {
 	if (!overview)
 		return;

@@ -143,6 +143,9 @@ extern id NSWorkspaceDidUnhideApplicationNotification;
 extern id NSWorkspaceActiveSpaceDidChangeNotification;
 extern id NSWorkspaceDidLaunchApplicationNotification;
 extern id NSWorkspaceDidTerminateApplicationNotification;
+extern id NSWorkspaceDidWakeNotification;
+extern id NSWorkspaceScreensDidWakeNotification;
+extern id NSWorkspaceSessionDidBecomeActiveNotification;
 extern id NSWorkspaceApplicationKey;
 extern id NSApplicationDidChangeScreenParametersNotification;
 
@@ -344,16 +347,17 @@ static int32_t iv_unoccluded_windows = HOST_OFF(unoccluded_windows);
 static int32_t iv_tray_pixel_port = HOST_OFF(tray_pixel_port);
 static int32_t iv_fade_sources = HOST_OFF(fade_sources);
 static int32_t iv_source_layouts = HOST_OFF(source_layouts);
+static int32_t iv_floating_display_link = HOST_OFF(floating_display_link);
 
 struct host_ivar_list {
 	uint32_t entsize;
 	uint32_t count;
-	struct c_ivar ivars[53];
+	struct c_ivar ivars[54];
 };
 
 static const struct host_ivar_list panel_host_ivars = {
 	(uint32_t)sizeof(struct c_ivar),
-	53,
+	54,
 	{
 		{ &iv_root, "_root", "@", 3, 8 },
 		{ &iv_presentation_key, "_presentationKey", "@", 3, 8 },
@@ -415,6 +419,8 @@ static const struct host_ivar_list panel_host_ivars = {
 		{ &iv_tray_pixel_port, "_trayPixelPort", "I", 2, 4 },
 		{ &iv_fade_sources, "_fadeSources", "@", 3, 8 },
 		{ &iv_source_layouts, "_sourceLayouts", "@", 3, 8 },
+		{ &iv_floating_display_link, "_floatingDisplayLink", "@", 3,
+		  8 },
 	}
 };
 
@@ -686,6 +692,29 @@ space_target(id window)
 	return t;
 }
 
+static void
+clear_floating_display_link(struct host_state *s)
+{
+	if (s->floating_display_link) {
+		MV(s->floating_display_link, "invalidate");
+		mak4_assign(&s->floating_display_link, nil);
+	}
+}
+
+static int
+space_targets_match_frames(const struct mak4_space_target *a, size_t na,
+                           const struct mak4_space_target *b, size_t nb)
+{
+	size_t i;
+
+	if (!mak4_space_targets_equal(a, na, b, nb))
+		return 0;
+	for (i = 0; i < na; i++)
+		if (!CGRectEqualToRect(a[i].frame, b[i].frame))
+			return 0;
+	return 1;
+}
+
 static struct mak4_space_target *
 copy_space_targets(id topology, size_t *count_out)
 {
@@ -739,6 +768,23 @@ append_fmt(id mstr, const char *text)
 {
 	if (text)
 		MV1(mstr, "appendString:", id, STR(text));
+}
+
+static id
+format_presentation_key(const double *poses, size_t count)
+{
+	id key = MID(CLS("NSMutableString"), "string");
+	char seg[48];
+	size_t i;
+
+	if (!poses)
+		return key;
+	for (i = 0; i < count; i++) {
+		snprintf(seg, sizeof(seg), "%.6f:%d,", poses[i],
+		         poses[i] > 1e-6 ? 1 : 0);
+		append_fmt(key, seg);
+	}
+	return key;
 }
 
 /* Forward declarations for methods referenced before definition. */
@@ -831,10 +877,7 @@ host_dealloc(id self, SEL cmd)
 		                 weak_release_async);
 		s->weak_self = NULL;
 	}
-	if (s->floating_display_link) {
-		MV(s->floating_display_link, "invalidate");
-		mak4_assign(&s->floating_display_link, nil);
-	}
+	clear_floating_display_link(s);
 	host_cancel_status_startup_watch(self, NULL);
 	n = mak4_count(s->observers);
 	for (i = 0; i < n; i++) {
@@ -1465,18 +1508,13 @@ host_build_windows(id self, SEL cmd)
 	mak4_assign(&s->space_topology, mak4_native_managed_displays());
 	mak4_space_reveals_reset(&s->space_state);
 	if (!(targets = copy_space_targets(s->space_topology, &ntargets))) {
-		if (!mak4_count(s->windows)) {
-			fprintf(stderr, "Panel: native menu-Space topology "
-			                "unavailable; retrying\n");
-			host_schedule_topology_retry(self, NULL);
-		}
+		fprintf(stderr, "Panel: native menu-Space topology "
+		                "unavailable; retrying\n");
+		host_schedule_topology_retry(self, NULL);
 		return;
 	}
 	s->topology_retry_pending = NO;
-	if (s->floating_display_link) {
-		MV(s->floating_display_link, "invalidate");
-		mak4_assign(&s->floating_display_link, nil);
-	}
+	clear_floating_display_link(s);
 	previous = s->windows ? MID(s->windows, "mutableCopy") :
 	                        MID(CLS("NSMutableArray"), "new");
 	assign_owned(&s->windows, MID(CLS("NSMutableArray"), "new"));
@@ -1859,12 +1897,10 @@ host_layout_animating_panels(id self, SEL cmd, double now)
 	struct host_state *s = host_state(self);
 	double *poses = host_copy_poses_at(self, NULL, now);
 	double current = mak4_panel_bg_floatingness();
-	id key = MID(CLS("NSMutableString"), "string");
+	id key;
 	id ca = CLS("CATransaction");
-	size_t i;
 	unsigned long wi, nwin = mak4_count(s->windows);
 	unsigned long nscr = mak4_count(s->screens);
-	char seg[32];
 
 	(void)cmd;
 	if (!poses || !nwin) {
@@ -1872,10 +1908,7 @@ host_layout_animating_panels(id self, SEL cmd, double now)
 		s->source_layouts_deferred = YES;
 		return;
 	}
-	for (i = 0; i < s->space_target_count; i++) {
-		snprintf(seg, sizeof(seg), "%.4f,", poses[i]);
-		append_fmt(key, seg);
-	}
+	key = format_presentation_key(poses, s->space_target_count);
 	MV(ca, "begin");
 	MV1(ca, "setDisableActions:", BOOL, YES);
 	if (!MSG2(BOOL, s->background, "updatePoses:count:", const double *,
@@ -1966,30 +1999,22 @@ host_layout_panels(id self, SEL cmd)
 	double current = mak4_panel_bg_floatingness();
 	BOOL animating =
 		mak4_panel_motion_active(s->floating_animation, started) != 0;
-	id key = MID(CLS("NSMutableString"), "string");
+	id key;
 	id order_in = MID(CLS("NSMutableArray"), "array");
 	id order_out = MID(CLS("NSMutableArray"), "array");
 	id ca = CLS("CATransaction");
 	double bg_end, commit_start;
-	size_t si;
 	unsigned long i, nwin = mak4_count(s->windows);
 	unsigned long nscr = mak4_count(s->screens);
-	char seg[32];
 
 	(void)cmd;
 	MV(ca, "begin");
 	MV1(ca, "setDisableActions:", BOOL, YES);
-	if (poses) {
-		for (si = 0; si < s->space_target_count; si++) {
-			snprintf(seg, sizeof(seg), "%.4f,", poses[si]);
-			append_fmt(key, seg);
-		}
-	}
+	key = format_presentation_key(poses, s->space_target_count);
 	if (!s->presentation_key ||
 	    !MSG1(BOOL, s->presentation_key, "isEqual:", id, key)) {
 		id bg_err = nil;
 
-		mak4_assign(&s->presentation_key, key);
 		if (!MSG2(BOOL, s->background,
 		          "updatePoses:count:", const double *, poses, size_t,
 		          s->space_target_count)) {
@@ -2015,6 +2040,7 @@ host_layout_panels(id self, SEL cmd)
 				return;
 			}
 		}
+		mak4_assign(&s->presentation_key, key);
 	}
 	bg_end = CACurrentMediaTime();
 
@@ -2335,8 +2361,8 @@ host_measure(id self, SEL cmd)
 		return;
 	wanted = copy_space_targets(s->space_topology, &nwanted);
 	if (nwanted &&
-	    !mak4_space_targets_equal(wanted, nwanted, s->space_targets,
-	                              s->space_target_count))
+	    !space_targets_match_frames(wanted, nwanted, s->space_targets,
+	                                s->space_target_count))
 		MV(self, "buildWindows");
 	free(wanted);
 	MV1(self, "adoptDesktop:", id, host_current_desktop(self, NULL));
@@ -4153,6 +4179,7 @@ try_dock_exit(void *ctx)
 	os->dock_session = NULL;
 	os->dock_pid = 0;
 	os->dock_ready = NO;
+	mak4_overview_refresh(&os->overview, 0);
 	MV1(owner, "repairDock:", id, nil);
 }
 
@@ -4597,12 +4624,69 @@ host_observe(id self, SEL cmd, id center, id name, void (^block)(id, id))
 	           nil, id, MID(CLS("NSOperationQueue"), "mainQueue"),
 	           void (^)(id), cb);
 	if (tok) {
+		if (!s->observers)
+			assign_owned(&s->observers,
+			             MID(CLS("NSMutableArray"), "new"));
 		pair_objs[0] = center;
 		pair_objs[1] = tok;
 		pair = MSG2(id, CLS("NSArray"),
 		            "arrayWithObjects:count:", id *, pair_objs,
 		            unsigned long, 2);
 		MV1(s->observers, "addObject:", id, pair);
+	}
+}
+
+static void
+host_watch_running_apps(struct host_state *s)
+{
+	id apps;
+	unsigned long i, n;
+
+	if (!s->moves)
+		return;
+	apps = MID(workspace_shared(), "runningApplications");
+	n = mak4_count(apps);
+	for (i = 0; i < n; i++) {
+		id app = mak4_at(apps, i);
+		pid_t pid = app ? MSG(pid_t, app, "processIdentifier") : 0;
+
+		if (mak4_coverage_owner_eligible(pid))
+			mak4_window_moves_watch(s->moves, pid);
+	}
+}
+
+static void
+host_handle_wake(id self, SEL cmd)
+{
+	struct host_state *s = host_state(self);
+
+	(void)cmd;
+	if (!s->running)
+		return;
+	clear_floating_display_link(s);
+	mak4_overview_refresh(&s->overview, 0);
+	host_watch_running_apps(s);
+	s->front_dirty = YES;
+	host_schedule_frame_refresh(self, NULL);
+}
+
+static void
+host_observe_wake(id self, SEL cmd)
+{
+	id workspace = MID(workspace_shared(), "notificationCenter");
+	id wake_names[3];
+	size_t wi;
+
+	(void)cmd;
+	wake_names[0] = NSWorkspaceDidWakeNotification;
+	wake_names[1] = NSWorkspaceScreensDidWakeNotification;
+	wake_names[2] = NSWorkspaceSessionDidBecomeActiveNotification;
+	for (wi = 0; wi < 3; wi++) {
+		host_observe(self, NULL, workspace, wake_names[wi],
+		             ^(id o, id n) {
+			       (void)n;
+			       host_handle_wake(o, NULL);
+			     });
 	}
 }
 
@@ -4839,6 +4923,8 @@ host_start(id self, SEL cmd)
 	  host_try("windowMoves", try_window_moves, owner);
 	  CFRelease(owner);
 	});
+	host_watch_running_apps(s);
+	host_observe_wake(self, NULL);
 	milestone("moves");
 	host_seed_fronts(self, NULL);
 	milestone("fronts");
@@ -4880,10 +4966,7 @@ host_stop(id self, SEL cmd)
 	id pair;
 
 	(void)cmd;
-	if (s->floating_display_link) {
-		MV(s->floating_display_link, "invalidate");
-		mak4_assign(&s->floating_display_link, nil);
-	}
+	clear_floating_display_link(s);
 	if (s->owns_session_endpoint && !s->menubar_only &&
 	    !s->watching_applets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; "
@@ -5085,6 +5168,8 @@ register_panel_host_methods(void)
 		  "v@:@" },
 		{ "handleApplicationTerminated:",
 		  (IMP)host_handle_app_terminated, "v@:i" },
+		{ "handleWake", (IMP)host_handle_wake, "v@:" },
+		{ "observeWake", (IMP)host_observe_wake, "v@:" },
 		{ "observe:name:block:", (IMP)host_observe, "v@:@@@?" },
 		{ "start", (IMP)host_start, "v@:" },
 		{ "stop", (IMP)host_stop, "v@:" },

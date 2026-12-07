@@ -48,6 +48,9 @@ enum {
 
 extern double CACurrentMediaTime(void);
 extern id NSGenericException;
+extern id NSWorkspaceDidWakeNotification;
+extern id NSWorkspaceScreensDidWakeNotification;
+extern id NSWorkspaceSessionDidBecomeActiveNotification;
 extern id objc_initWeak(id *location, id val);
 extern void objc_destroyWeak(id *location);
 
@@ -428,6 +431,102 @@ ensure_ss_fixture(void)
 	objc_registerClassPair(type);
 	ss_off = ivar_getOffset(class_getInstanceVariable(type, "data"));
 	ss_cls = type;
+	return type;
+}
+
+static id
+empty_screens(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return MID(CLS("NSArray"), "array");
+}
+
+/* --- MeasureBuildFixture --- */
+struct mb_data {
+	unsigned builds;
+};
+
+static Class mb_cls;
+static ptrdiff_t mb_off;
+
+static struct mb_data *
+mb_state(id self)
+{
+	return (struct mb_data *)((char *)self + mb_off);
+}
+
+static void
+mb_build_windows(id self, SEL cmd)
+{
+	(void)cmd;
+	mb_state(self)->builds++;
+}
+
+static Class
+ensure_mb_fixture(void)
+{
+	Class type;
+
+	if (mb_cls)
+		return mb_cls;
+	type = mak4_class_allocate(mak4_panel_host_class(),
+	                           "MeasureBuildFixture_", &mb_cls);
+	if (!type ||
+	    !mak4_class_ivar(type, "data", sizeof(struct mb_data),
+	                     "{MeasureBuildFix=}") ||
+	    !mak4_class_method(type, "buildWindows", (IMP)mb_build_windows,
+	                       "v@:") ||
+	    !mak4_class_method(type, "layoutPanels", (IMP)noop_void, "v@:") ||
+	    !mak4_class_method(type, "postStatusLayout", (IMP)noop_void,
+	                       "v@:") ||
+	    !mak4_class_method(type, "updateFallback:", (IMP)noop_pid, "v@:i"))
+		return Nil;
+	objc_registerClassPair(type);
+	mb_off = ivar_getOffset(class_getInstanceVariable(type, "data"));
+	mb_cls = type;
+	return type;
+}
+
+/* --- FakeDisplayLink --- */
+struct fake_dl_data {
+	int invalidated;
+};
+
+static Class fake_dl_cls;
+static ptrdiff_t fake_dl_off;
+
+static struct fake_dl_data *
+fake_dl_state(id self)
+{
+	return (struct fake_dl_data *)((char *)self + fake_dl_off);
+}
+
+static void
+fake_dl_invalidate(id self, SEL cmd)
+{
+	(void)cmd;
+	fake_dl_state(self)->invalidated++;
+}
+
+static Class
+ensure_fake_dl(void)
+{
+	Class type;
+
+	if (fake_dl_cls)
+		return fake_dl_cls;
+	type = mak4_class_allocate(objc_getClass("NSObject"),
+	                           "FakeDisplayLink_", &fake_dl_cls);
+	if (!type ||
+	    !mak4_class_ivar(type, "data", sizeof(struct fake_dl_data),
+	                     "{FakeDL=}") ||
+	    !mak4_class_method(type, "invalidate", (IMP)fake_dl_invalidate,
+	                       "v@:"))
+		return Nil;
+	objc_registerClassPair(type);
+	fake_dl_off = ivar_getOffset(class_getInstanceVariable(type, "data"));
+	fake_dl_cls = type;
 	return type;
 }
 
@@ -963,6 +1062,146 @@ panel_fixes_checks(id root)
 		MV1(host, "setTouching:", BOOL, NO);
 		kvc_set(host, "_presentationKey", nil);
 		MV(host, "layoutPanels");
+		{
+			id pk_host = MSG3(
+				id, MID((id)hc, "alloc"),
+				"initWithRoot:configuration:menubarOnly:", id,
+				root, id, cfg, BOOL, YES);
+			id pk_win = MSG4(
+				id, MID(CLS("NSPanel"), "alloc"),
+				"initWithContentRect:styleMask:backing:defer:",
+				CGRect,
+				CGRectMake(0, 0, CGRectGetWidth(sf), 64),
+				unsigned long, STYLE_BORDERLESS, unsigned long,
+				BACKING_BUFFERED, BOOL, YES);
+			id pk_comp =
+				MSG1(id, MID(CLS("NSView"), "alloc"),
+				     "initWithFrame:", CGRect,
+				     CGRectMake(0, 0, CGRectGetWidth(sf), 48));
+			id pk_pv = MSG2(
+				id,
+				MID((id)mak4_panel_preview_class(), "alloc"),
+				"initWithRoot:model:", id, root, id, nil);
+			struct mak4_space_target *pk_t =
+				calloc(1, sizeof(*pk_t));
+			double *pk_rev = calloc(1, sizeof(*pk_rev));
+			double now = CACurrentMediaTime();
+			id bg = kvc_get(pk_host, "_background");
+			id k_float, k_dock;
+			CGRect pf_float, pf_dock;
+			struct mak4_panel_motion pk_mot = { 0 };
+
+			MV1(pk_win, "setReleasedWhenClosed:", BOOL, NO);
+			MV1(pk_comp, "setIdentifier:", id,
+			    STR("mak4.panel-body"));
+			MV1(pk_pv, "setFrame:", CGRect,
+			    MSG(CGRect, pk_comp, "bounds"));
+			MV1(pk_pv, "setDrawsChrome:", BOOL, YES);
+			MV1(pk_pv, "setDrawsBackground:", BOOL, NO);
+			MV1(pk_comp, "addSubview:", id, pk_pv);
+			MV1(MID(pk_win, "contentView"), "addSubview:", id,
+			    pk_comp);
+			pk_t[0] = (struct mak4_space_target){ screen, sf, disp,
+			                                      4,      4,  0 };
+			pk_rev[0] = 1.0;
+			memcpy((char *)pk_host + ivar_getOffset(st_iv), &pk_t,
+			       sizeof(pk_t));
+			memcpy((char *)pk_host + ivar_getOffset(cnt_iv), &one,
+			       sizeof(one));
+			memcpy((char *)pk_host + ivar_getOffset(rev_iv),
+			       &pk_rev, sizeof(pk_rev));
+			memcpy((char *)pk_host + ivar_getOffset(rev_cnt_iv),
+			       &one, sizeof(one));
+			kvc_set(pk_host, "_screens", arr_of(&screen, 1));
+			kvc_set(pk_host, "_windows", marr_of(&pk_win, 1));
+			MV1(pk_host, "setCoordinatesStatus:", BOOL, NO);
+			kvc_set(pk_host, "_running", mak4_boolean(1));
+			MV1(pk_host, "adoptDesktop:", id, STR(desk_key));
+			MV1(pk_host, "setTouching:", BOOL, NO);
+			MV(pk_host, "layoutPanels");
+
+			pk_mot = (struct mak4_panel_motion){ 2e-5, 0.0, now };
+			memcpy((char *)pk_host + ivar_getOffset(mot_iv),
+			       &pk_mot, sizeof(pk_mot));
+			kvc_set(pk_host, "_presentationKey", nil);
+			MV1(pk_host, "layoutAnimatingPanelsAt:", double, now);
+			k_float = kvc_get(pk_host, "_presentationKey");
+			if (k_float)
+				CFRetain(k_float);
+			pf_float = MSG1(CGRect, bg,
+			                "panelFrameAtIndex:", size_t, 0);
+
+			pk_mot = (struct mak4_panel_motion){ 0.0, 0.0, 0.0 };
+			memcpy((char *)pk_host + ivar_getOffset(mot_iv),
+			       &pk_mot, sizeof(pk_mot));
+			MV(pk_host, "layoutPanels");
+			k_dock = kvc_get(pk_host, "_presentationKey");
+			pf_dock = MSG1(CGRect, bg,
+			               "panelFrameAtIndex:", size_t, 0);
+			check_that(
+				k_float && k_dock &&
+					!MSG1(BOOL, k_float, "isEqual:", id,
+					      k_dock) &&
+					MSG1(BOOL, k_float, "isEqual:", id,
+					     STR("0.000020:1,")) &&
+					MSG1(BOOL, k_dock, "isEqual:", id,
+					     STR("0.000000:0,")) &&
+					CGRectGetWidth(pf_float) <
+						CGRectGetWidth(pf_dock) &&
+					fabs(CGRectGetWidth(pf_dock) -
+					     sf.size.width) < 1e-6,
+				"presentation_key distinguishes 2e-5 "
+				"floating endpoint from 0.0 docked endpoint");
+			if (k_float)
+				CFRelease(k_float);
+			MV2(pk_host, "closeWindows:finishMenu:", id,
+			    arr_of(&pk_win, 1), BOOL, NO);
+			kvc_set(pk_host, "_windows",
+			        MID(CLS("NSMutableArray"), "array"));
+			MV(pk_host, "stop");
+			CFRelease(pk_pv);
+			CFRelease(pk_comp);
+			CFRelease(pk_win);
+			CFRelease(pk_host);
+		}
+		{
+			id bad_host = MSG3(
+				id, MID((id)hc, "alloc"),
+				"initWithRoot:configuration:menubarOnly:", id,
+				root, id, cfg, BOOL, YES);
+			id bad_win = MSG4(
+				id, MID(CLS("NSPanel"), "alloc"),
+				"initWithContentRect:styleMask:backing:defer:",
+				CGRect, CGRectMake(-20000, -20000, 40, 20),
+				unsigned long, STYLE_BORDERLESS, unsigned long,
+				BACKING_BUFFERED, BOOL, NO);
+			struct mak4_space_target *bad_t =
+				calloc(1, sizeof(*bad_t));
+
+			MV1(bad_win, "setReleasedWhenClosed:", BOOL, NO);
+			bad_t[0] = (struct mak4_space_target){ nil, sf, disp,
+			                                       4,   4,  0 };
+			memcpy((char *)bad_host + ivar_getOffset(st_iv),
+			       &bad_t, sizeof(bad_t));
+			memcpy((char *)bad_host + ivar_getOffset(cnt_iv), &one,
+			       sizeof(one));
+			kvc_set(bad_host, "_windows", marr_of(&bad_win, 1));
+			kvc_set(bad_host, "_screens", arr_of(&screen, 1));
+			MV1(bad_host, "setCoordinatesStatus:", BOOL, NO);
+			kvc_set(bad_host, "_running", mak4_boolean(1));
+			MV(bad_host, "layoutPanels");
+			check_that(kvc_get(bad_host, "_presentationKey") ==
+			                   nil,
+			           "Failed layout background update leaves "
+			           "presentation_key unset");
+			MV2(bad_host, "closeWindows:finishMenu:", id,
+			    arr_of(&bad_win, 1), BOOL, NO);
+			kvc_set(bad_host, "_windows",
+			        MID(CLS("NSMutableArray"), "array"));
+			MV(bad_host, "stop");
+			CFRelease(bad_win);
+			CFRelease(bad_host);
+		}
 		kvc_set(host, "_animationFrames", num_ul(0));
 		kvc_set(host, "_animationMax", mak4_number(0.0));
 		MV1(host, "setTouching:", BOOL, YES);
@@ -990,9 +1229,74 @@ panel_fixes_checks(id root)
 
 		MV2(host, "closeWindows:finishMenu:", id, arr_of(&win, 1),
 		    BOOL, NO);
-		kvc_set(host, "_spaceTopology", MID(CLS("NSArray"), "array"));
-		kvc_set(host, "_windows", MID(CLS("NSMutableArray"), "array"));
-		MV(host, "buildWindows");
+		{
+			Method scr_m = class_getClassMethod(
+				objc_getClass("NSScreen"),
+				sel_registerName("screens"));
+			IMP orig_screens =
+				scr_m ? method_getImplementation(scr_m) : NULL;
+			id retry_win = MSG4(
+				id, MID(CLS("NSPanel"), "alloc"),
+				"initWithContentRect:styleMask:backing:defer:",
+				CGRect, CGRectMake(-20000, -20000, 40, 20),
+				unsigned long, STYLE_BORDERLESS, unsigned long,
+				BACKING_BUFFERED, BOOL, NO);
+
+			MV1(retry_win, "setReleasedWhenClosed:", BOOL, NO);
+			kvc_set(host, "_windows", marr_of(&retry_win, 1));
+			if (scr_m)
+				method_setImplementation(scr_m,
+				                         (IMP)empty_screens);
+			MV(host, "buildWindows");
+			if (scr_m)
+				method_setImplementation(scr_m, orig_screens);
+			check_that(mak4_flag(kvc_get(host,
+			                             "_topologyRetryPending")),
+			           "buildWindows schedules topology retry "
+			           "even when _windows is non-empty");
+			MV2(host, "closeWindows:finishMenu:", id,
+			    arr_of(&retry_win, 1), BOOL, NO);
+			kvc_set(host, "_windows",
+			        MID(CLS("NSMutableArray"), "array"));
+			CFRelease(retry_win);
+		}
+		{
+			id mhost = MSG3(
+				id, MID((id)ensure_mb_fixture(), "alloc"),
+				"initWithRoot:configuration:menubarOnly:", id,
+				root, id, cfg, BOOL, YES);
+			id s10 = dict_new_mut(), disp_d = dict_new_mut(),
+			   mtopo;
+			size_t cur_n;
+			struct mak4_space_target *mt;
+
+			mak4_put(s10, "id64", mak4_integer(10));
+			mak4_put(s10, "type", mak4_integer(0));
+			mak4_put(disp_d, "Display Identifier", STR("Main"));
+			mak4_put(disp_d, "Current Space", s10);
+			mak4_put(disp_d, "Spaces", arr_of(&s10, 1));
+			mtopo = arr_of(&disp_d, 1);
+			cur_n = mak4_space_targets(mtopo, NULL, 0);
+			mt = cur_n ? calloc(cur_n, sizeof(*mt)) : NULL;
+			if (mt) {
+				mak4_space_targets(mtopo, mt, cur_n);
+				memcpy((char *)mhost + ivar_getOffset(st_iv),
+				       &mt, sizeof(mt));
+				memcpy((char *)mhost + ivar_getOffset(cnt_iv),
+				       &cur_n, sizeof(cur_n));
+				kvc_set(mhost, "_spaceTopology", mtopo);
+				MV1(mhost, "setCoordinatesStatus:", BOOL, NO);
+				kvc_set(mhost, "_running", mak4_boolean(1));
+				MV(mhost, "measure");
+				mt[0].frame.size.width += 100.0;
+				MV(mhost, "measure");
+				check_that(mb_state(mhost)->builds == 1,
+				           "measure rebuilds windows when "
+				           "a target frame changes");
+			}
+			MV(mhost, "stop");
+			CFRelease(mhost);
+		}
 		kvc_set(host, "_observers",
 		        MID(CLS("NSMutableArray"), "array"));
 		MSG3(void, host, "observe:name:block:", id,
@@ -1290,6 +1594,58 @@ update_schedule(id root)
 		           "layouts immediately");
 		MV(anim, "stop");
 		CFRelease(anim);
+	}
+	{
+		id wake_host =
+			MSG3(id, MID((id)ensure_sched_fixture(), "alloc"),
+			     "initWithRoot:configuration:menubarOnly:", id,
+			     root, id, make_cfg_int_float(0), BOOL, YES);
+		id wnc = MID(MID(CLS("NSWorkspace"), "sharedWorkspace"),
+		             "notificationCenter");
+		id names[3];
+		size_t ni;
+		id dl_after;
+
+		names[0] = NSWorkspaceDidWakeNotification;
+		names[1] = NSWorkspaceScreensDidWakeNotification;
+		names[2] = NSWorkspaceSessionDidBecomeActiveNotification;
+		MV1(wake_host, "setCoordinatesStatus:", BOOL, NO);
+		kvc_set(wake_host, "running", mak4_boolean(1));
+		MV(wake_host, "observeWake");
+		for (ni = 0; ni < 3; ni++) {
+			id dl = MID(MID((id)ensure_fake_dl(), "alloc"),
+			            "init");
+
+			kvc_set(wake_host, "_floatingDisplayLink", dl);
+			MV2(wnc, "postNotificationName:object:", id, names[ni],
+			    id, nil);
+			test_pump_app_for(.04);
+			check_that(fake_dl_state(dl)->invalidated == 1 &&
+			                   kvc_get(wake_host,
+			                           "_floatingDisplayLink") ==
+			                           nil &&
+			                   MSG(unsigned long,
+			                       kvc_get(wake_host, "snapshots"),
+			                       "unsignedLongValue") == ni + 1,
+			           "Wake and session notifications invalidate "
+			           "floating_display_link and refresh");
+			CFRelease(dl);
+		}
+		MV(wake_host, "stop");
+		dl_after = MID(MID((id)ensure_fake_dl(), "alloc"), "init");
+		kvc_set(wake_host, "_floatingDisplayLink", dl_after);
+		kvc_set(wake_host, "running", mak4_boolean(1));
+		MV2(wnc, "postNotificationName:object:", id, names[0], id,
+		    nil);
+		test_pump_app_for(.04);
+		check_that(fake_dl_state(dl_after)->invalidated == 0 &&
+		                   kvc_get(wake_host,
+		                           "_floatingDisplayLink") == dl_after,
+		           "stop removes wake workspace observers cleanly");
+		kvc_set(wake_host, "_floatingDisplayLink", nil);
+		kvc_set(wake_host, "running", mak4_boolean(0));
+		CFRelease(dl_after);
+		CFRelease(wake_host);
 	}
 	panel_fixes_checks(root);
 	return check_finish("Panel update scheduling");
