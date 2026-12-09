@@ -151,6 +151,12 @@ main(void)
 	CHECK(!mak4_panel_alive(path));
 	puts("PASS: early exit, invalid acknowledgement, timeout and exec "
 	    "failures leave no child or PID record");
+	CHECK(mak4_mach_service_alive("org.mak4.nonexistent.test.service") ==
+	      0);
+	CHECK(mak4_panel_stop_matching("mak4-nonexistent-exe-test", NULL, 0) ==
+	      0);
+	puts("PASS: mach service probe and matching stop ignore nonexistent "
+	     "targets");
 	cleanup();
 	return 0;
 }

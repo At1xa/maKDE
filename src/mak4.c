@@ -817,6 +817,34 @@ panel_alive(const char *name)
 	return state_alive_in(panel_state, name);
 }
 
+static int
+live_session_mode(void)
+{
+	return dock_state && strncmp(dock_state, "/tmp/", 5) != 0 &&
+	       strncmp(dock_state, "/private/tmp/", 13) != 0 &&
+	       !strstr(dock_state, "/mak4-cli-") &&
+	       !strstr(dock_state, "/mak4-lifecycle-");
+}
+
+static int
+panel_endpoint_alive(void)
+{
+	return live_session_mode() &&
+	       mak4_mach_service_alive("org.mak4.panel.host");
+}
+
+static int
+buttons_endpoint_alive(void)
+{
+	char name[64];
+
+	if (!live_session_mode())
+		return 0;
+	snprintf(name, sizeof(name), "org.mak4.windowbuttons.%u",
+	         (unsigned)getuid());
+	return mak4_mach_service_alive(name);
+}
+
 static pid_t
 state_stop_start_in(const char *dir, const char *name)
 {
@@ -825,9 +853,24 @@ state_stop_start_in(const char *dir, const char *name)
 
 	/* Only the host drains: it hands the bar and Dock back first. */
 	if (pid == 0) {
+		int rc;
+
 		snprintf(path, sizeof(path), "%s/%s.pid", dir, name);
-		_exit(mak4_panel_stop(path,
-		                      !strcmp(name, "host") ? 30000 : 0) != 0);
+		rc = mak4_panel_stop(path, !strcmp(name, "host") ? 30000 : 0);
+		if (rc == 0 && live_session_mode()) {
+			if (!strcmp(name, "host") &&
+			    mak4_mach_service_alive("org.mak4.panel.host"))
+				rc = mak4_panel_stop_matching("panel-items",
+				                              NULL, 30000);
+			else if (!strcmp(name, "menus"))
+				rc = mak4_panel_stop_matching("menubar-bar",
+				                              "watch", 0);
+			else if (!strcmp(name, "window-buttons") &&
+			         buttons_endpoint_alive())
+				rc = mak4_panel_stop_matching("window-buttons",
+				                              "watch", 0);
+		}
+		_exit(rc != 0);
 	}
 	return pid;
 }
@@ -1844,7 +1887,8 @@ buttons_service(const char *verb)
 			rc = 1;
 		cleanup_legacy_buttons_agent();
 	} else if (!strcmp(verb, "status")) {
-		if (state_alive_in(dock_state, "window-buttons") == 0) {
+		if (state_alive_in(dock_state, "window-buttons") == 0 ||
+		    buttons_endpoint_alive()) {
 			fputs("Launch watcher: running.\n", stdout);
 		} else {
 			fputs("ERROR: launch watcher stopped (new apps get no "
@@ -1944,7 +1988,10 @@ is_on(const char *name)
 
 	if (!strcmp(name, "panel"))
 		return path_exists("%s/restore.pending", panel_state) ||
-		       panel_alive("host") == 0 || panel_alive("menus") == 0;
+		       panel_alive("host") == 0 || panel_alive("menus") == 0 ||
+		       panel_endpoint_alive();
+	if (!strcmp(name, "window-buttons") && buttons_endpoint_alive())
+		return 1;
 	if (!strcmp(name, "menu-bar")) {
 		const char *ms = ensure_menu_bar_state();
 
@@ -2198,7 +2245,8 @@ module_run(const char *name, const char *verb, int argc, char **argv)
 			((!strcmp(name, "menu-bar") && !is_on("panel") &&
 			  !mak4_native_menubar_present(0)) ||
 			 (!strcmp(name, "window-buttons") &&
-			  state_alive_in(dock_state, "window-buttons") == 0));
+			  (state_alive_in(dock_state, "window-buttons") == 0 ||
+			   buttons_endpoint_alive())));
 
 		if (argc == 0 && !strcmp(name, "window-buttons"))
 			cleanup_legacy_buttons_agent();

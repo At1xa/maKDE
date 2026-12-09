@@ -1,10 +1,13 @@
 #include <sys/proc.h>
+#include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
+#include <mach/mach.h>
 #include <poll.h>
+#include <servers/bootstrap.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -97,6 +100,182 @@ int mak4_panel_stop(const char *path, int drain_ms) {
 		return -1;
 	}
 	return 0;
+}
+
+int
+mak4_mach_service_alive(const char *name)
+{
+	mach_port_t port = MACH_PORT_NULL;
+
+	if (!name || !*name)
+		return 0;
+	if (bootstrap_look_up(bootstrap_port, name, &port) != KERN_SUCCESS)
+		return 0;
+	if (port != MACH_PORT_NULL)
+		mach_port_deallocate(mach_task_self(), port);
+	return 1;
+}
+
+static const char *
+path_base(const char *p)
+{
+	const char *slash = strrchr(p, '/');
+	return slash ? slash + 1 : p;
+}
+
+static int
+proc_has_arg(pid_t pid, const char *want)
+{
+	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid };
+	size_t len = 0, pos, end;
+	int32_t argc, a;
+	char *buf;
+
+	if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len <= sizeof(argc))
+		return 0;
+	if (!(buf = malloc(len)))
+		return 0;
+	if (sysctl(mib, 3, buf, &len, NULL, 0) != 0 || len <= sizeof(argc)) {
+		free(buf);
+		return 0;
+	}
+	memcpy(&argc, buf, sizeof(argc));
+	if (argc <= 0) {
+		free(buf);
+		return 0;
+	}
+	pos = sizeof(argc);
+	while (pos < len && buf[pos] != '\0')
+		pos++;
+	while (pos < len && buf[pos] == '\0')
+		pos++;
+	for (a = 0; a < argc && pos < len; a++) {
+		end = pos;
+		while (end < len && buf[end] != '\0')
+			end++;
+		if (end >= len)
+			break;
+		if (strcmp(buf + pos, want) == 0) {
+			free(buf);
+			return 1;
+		}
+		pos = end + 1;
+	}
+	free(buf);
+	return 0;
+}
+
+static int
+stop_pid(pid_t pid, int drain_ms)
+{
+	static const int sigs[] = { SIGTERM, SIGKILL };
+	char start[64];
+	int i, r;
+
+	if ((r = identity(pid, start, sizeof(start))) <= 0)
+		return r;
+	for (i = 0; r && i < (drain_ms > 0 ? 1 : 2); i++) {
+		if ((r = running(pid, start)) <= 0)
+			break;
+		if (kill(-pid, sigs[i]) < 0 && kill(pid, sigs[i]) < 0 &&
+		    errno != ESRCH) {
+			fprintf(stderr,
+			        "panel-process: cannot signal %d: %s\n",
+			        (int)pid, strerror(errno));
+			return -1;
+		}
+		if (mak4_exit_wait(pid, drain_ms > 0 ? drain_ms : 1000) < 0)
+			return -1;
+		r = running(pid, start);
+	}
+	if (r) {
+		fprintf(stderr, "panel-process: %d did not stop\n", (int)pid);
+		return -1;
+	}
+	return 0;
+}
+
+int
+mak4_panel_stop_matching(const char *exe_name, const char *arg_match,
+                         int drain_ms)
+{
+	uid_t uid = getuid();
+	pid_t self = getpid(), *pids = NULL, *targets = NULL;
+	size_t cap;
+	int n, count, i, j, ntargets = 0, rc = 0;
+
+	if (!exe_name || !*exe_name)
+		return 0;
+	if ((n = proc_listallpids(NULL, 0)) <= 0)
+		return 0;
+	cap = (size_t)n + 64;
+	if (!(pids = calloc(cap, sizeof(*pids))))
+		return -1;
+	count = proc_listallpids(pids, (int)(cap * sizeof(*pids)));
+	if (count <= 0) {
+		free(pids);
+		return 0;
+	}
+	if ((size_t)count > cap)
+		count = (int)cap;
+	if (!(targets = calloc((size_t)count, sizeof(*targets)))) {
+		free(pids);
+		return -1;
+	}
+	for (i = 0; i < count; i++) {
+		struct proc_bsdinfo info;
+		char path[PROC_PIDPATHINFO_MAXSIZE];
+		pid_t pid = pids[i], target;
+		int seen = 0;
+
+		if (pid <= 1 || pid == self)
+			continue;
+		if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info,
+		                 sizeof(info)) != sizeof(info))
+			continue;
+		if (info.pbi_status == SZOMB || info.pbi_uid != uid)
+			continue;
+		if (proc_pidpath(pid, path, sizeof(path)) <= 0)
+			continue;
+		if (strcmp(path_base(path), exe_name) != 0)
+			continue;
+		if (strncmp(path, "/tmp/", 5) == 0 ||
+		    strncmp(path, "/private/tmp/", 13) == 0 ||
+		    strstr(path, "/T/mak4-") != NULL)
+			continue;
+		if (arg_match && !proc_has_arg(pid, arg_match))
+			continue;
+		target = pid;
+		if (info.pbi_ppid > 1) {
+			struct proc_bsdinfo pinfo;
+			char ppath[PROC_PIDPATHINFO_MAXSIZE];
+
+			if (proc_pidinfo((pid_t)info.pbi_ppid,
+			                 PROC_PIDTBSDINFO, 0, &pinfo,
+			                 sizeof(pinfo)) == sizeof(pinfo) &&
+			    pinfo.pbi_status != SZOMB &&
+			    pinfo.pbi_uid == uid &&
+			    proc_pidpath((pid_t)info.pbi_ppid, ppath,
+			                 sizeof(ppath)) > 0 &&
+			    strcmp(path_base(ppath), "panel-session") == 0)
+				target = (pid_t)info.pbi_ppid;
+		}
+		for (j = 0; j < ntargets; j++) {
+			if (targets[j] == target) {
+				seen = 1;
+				break;
+			}
+		}
+		if (!seen)
+			targets[ntargets++] = target;
+	}
+	for (i = 0; i < ntargets; i++) {
+		if (stop_pid(targets[i], drain_ms) < 0)
+			rc = -1;
+	}
+	free(targets);
+	free(pids);
+	return rc;
 }
 
 static long long now_ms(void) {
