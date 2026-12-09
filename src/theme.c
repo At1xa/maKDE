@@ -1,920 +1,968 @@
 #define _DARWIN_C_SOURCE
-
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-
+#include <CoreServices/CoreServices.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
-
+#include "asset-path.h"
+#include "icon-cache.h"
+#include "kde-core.h"
 #include "util.h"
-#include "command.h"
+#include "config.h"
 #include "theme.h"
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
-#define LEN(a) (sizeof(a) / sizeof(*(a)))
-
-enum { THEME_INVALID, THEME_APPLIED, THEME_PARTIAL, THEME_NONE };
-
-enum { THEME_WRITE, THEME_PREPARE, THEME_UPDATE };
-
-struct theme_entry {
-	char *kind, *target, *image, *dir, *log;
-	int step, result;
-	pid_t pid;
+struct ent {
+	char *tg, *im, *dr;
+	int app, st, rs;
 };
 
-struct theme_backup {
-	char *dir, *target;
-	int state;
+struct tile {
+	char *nm, *af;
+	const char *dr, *ow;
+	size_t ord;
 };
 
-struct theme {
-	const char *root, *verb;
-	char *table, *state, *core, *appcore;
-	struct theme_entry *entries;
-	size_t nentries;
-	struct theme_backup *backups;
-	size_t nbackups;
-};
-
-struct theme_tile {
-	char *name, *after;
-	const char *dir;
-	size_t order;
-};
-
-struct theme_conflict {
-	const char *dir;
-	struct vec names, owners;
-};
-
-static char *
-theme_line(const char *path, int number)
-{
-	FILE *file;
-	char *line = NULL;
-	size_t size = 0, length;
-	int i;
-
-	if (!(file = fopen(path, "r")))
-		return copy_string("");
-	for (i = 0; i < number; i++)
-		if (getline(&line, &size, file) < 0) {
-			free(line);
-			line = copy_string("");
-			break;
-		}
-	fclose(file);
-	length = strlen(line);
-	if (length && line[length - 1] == '\n')
-		line[length - 1] = '\0';
-	return line;
-}
-
-static char *
-theme_slug(const char *target)
-{
-	char *copy, *p, *q;
-	size_t length;
-
-	copy = copy_string(!strcmp(target, "/") ? "root" : target);
-	if ((p = strstr(copy, "/Applications/")))
-		memmove(p, p + 14, strlen(p + 14) + 1);
-	length = strlen(copy);
-	if (length >= 4 && !strcmp(copy + length - 4, ".app"))
-		copy[length - 4] = '\0';
-	for (p = copy; *p; p++)
-		if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
-		      (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' ||
-		      *p == '-'))
-			*p = '-';
-	for (q = copy; *q == '-'; q++)
-		;
-	memmove(copy, q, strlen(q) + 1);
-	return copy;
-}
+static const char *rt;
+static char *tb, *co, *ac;
+static struct ent *es;
+static size_t ne, ec;
+static uint64_t t0;
 
 static void
-theme_entries(struct theme *theme, int argc, char **argv)
+timing_log(const char *step)
 {
-	struct theme_entry *entry;
-	FILE *file;
-	char *line = NULL, *kind, *target, *image, *end, *slug;
-	size_t capacity = 0;
-	int i;
-
-	if (!(file = fopen(theme->table, "r")))
-		die("open %s:", theme->table);
-	while (getline(&line, &capacity, file) >= 0) {
-		kind = line;
-		if (*kind == '#' || *kind == '\n' || !*kind)
-			continue;
-		if (!(target = strchr(kind, '\t')) ||
-		    !(image = strchr(target + 1, '\t')))
-			die("malformed theme entry in %s", theme->table);
-		*target++ = '\0';
-		*image++ = '\0';
-		if ((end = strpbrk(image, "\t\r\n")))
-			*end = '\0';
-		if (strcmp(kind, "app") && strcmp(kind, "place"))
-			die("unknown theme entry kind: %s", kind);
-		if (!*target || !*image)
-			die("empty theme target or image in %s", theme->table);
-		for (i = 0; i < argc; i++)
-			if (*argv[i] && strstr(target, argv[i]))
-				break;
-		if (argc && i == argc)
-			continue;
-		theme->entries = erealloc(
-		    theme->entries, (theme->nentries + 1) * sizeof(*entry));
-		entry = &theme->entries[theme->nentries++];
-		memset(entry, 0, sizeof(*entry));
-		entry->kind = copy_string(kind);
-		entry->target = copy_string(target);
-		entry->image =
-		    pathf("%s/assets/icons/%s", theme->root, image);
-		slug = theme_slug(target);
-		entry->dir = pathf("%s/%s", theme->state, slug);
-		free(slug);
-	}
-	if (ferror(file))
-		die("read %s:", theme->table);
-	free(line);
-	fclose(file);
-}
-
-static void
-theme_backup_add(struct theme *theme, const char *dir)
-{
-	struct theme_backup *backup;
-	char *path, *target;
-	size_t i;
-
-	for (i = 0; i < theme->nbackups; i++)
-		if (!strcmp(theme->backups[i].dir, dir))
-			return;
-	path = pathf("%s/manifest.tsv", dir);
-	if (!file_exists(path)) {
-		free(path);
-		return;
-	}
-	free(path);
-	theme->backups =
-	    erealloc(theme->backups, (theme->nbackups + 1) * sizeof(*backup));
-	backup = &theme->backups[theme->nbackups++];
-	memset(backup, 0, sizeof(*backup));
-	backup->dir = copy_string(dir);
-	path = pathf("%s/fit.txt", dir);
-	if (file_exists(path)) {
-		backup->target = theme_line(path, 3);
-		if (!*backup->target) {
-			free(backup->target);
-			backup->target = copy_string("folder");
-		}
-	} else {
-		free(path);
-		path = pathf("%s/app.txt", dir);
-		if (file_exists(path)) {
-			target = theme_line(path, 1);
-			backup->target = pathf("app:%s", target);
-			free(target);
-		}
-	}
-	free(path);
-}
-
-static int
-theme_name_compare(const void *a, const void *b)
-{
-	return strcmp(*(char *const *)a, *(char *const *)b);
-}
-
-static void
-theme_collect_backups(struct theme *theme, const char *directory)
-{
-	DIR *dir;
-	struct dirent *entry;
-	struct vec names = {0};
-	char *path;
-	size_t i;
-
-	if (!(dir = opendir(directory))) {
-		if (errno == ENOENT)
-			return;
-		die("open directory %s:", directory);
-	}
-	while ((entry = readdir(dir)))
-		if (entry->d_name[0] != '.')
-			vpush(&names, entry->d_name);
-	closedir(dir);
-	if (names.n)
-		qsort(names.v, names.n, sizeof(*names.v), theme_name_compare);
-	for (i = 0; i < names.n; i++) {
-		path = pathf("%s/%s", directory, names.v[i]);
-		theme_backup_add(theme, path);
-		free(path);
-	}
-	vfree(&names);
-}
-
-static int
-theme_state(struct theme *theme, const char *dir)
-{
-	size_t i;
-
-	for (i = 0; i < theme->nbackups; i++)
-		if (!strcmp(theme->backups[i].dir, dir))
-			return theme->backups[i].state;
-	return THEME_INVALID;
-}
-
-static void
-theme_load_backups(struct theme *theme, int all)
-{
-	struct vec args = {0};
-	char *pattern, *output, *line, *save, *tab;
-	size_t i;
-	int state;
-
-	pattern = pathf("%s/backups", theme->root);
-	theme_collect_backups(theme, pattern);
-	free(pattern);
-	if (all) {
-		pattern = copy_string(theme->state);
-		theme_collect_backups(theme, pattern);
-		free(pattern);
-	} else {
-		for (i = 0; i < theme->nentries; i++)
-			theme_backup_add(theme, theme->entries[i].dir);
-	}
-	if (!theme->nbackups)
-		return;
-	vpush(&args, theme->core);
-	vpush(&args, "status");
-	for (i = 0; i < theme->nbackups; i++) {
-		theme->backups[i].state = THEME_INVALID;
-		vpush(&args, theme->backups[i].dir);
-	}
-	if (capture3(vargv(&args), 0, 0, &output))
-		die("could not inspect theme backups");
-	vfree(&args);
-	save = NULL;
-	for (line = strtok_r(output, "\n", &save); line;
-	     line = strtok_r(NULL, "\n", &save)) {
-		if (!(tab = strchr(line, '\t')))
-			die("malformed theme backup status");
-		*tab++ = '\0';
-		state = !strcmp(line, "applied")   ? THEME_APPLIED
-		        : !strcmp(line, "partial") ? THEME_PARTIAL
-		        : !strcmp(line, "none")    ? THEME_NONE
-		                                   : THEME_INVALID;
-		for (i = 0; i < theme->nbackups; i++)
-			if (!strcmp(theme->backups[i].dir, tab)) {
-				theme->backups[i].state = state;
-				break;
-			}
-	}
-	free(output);
+	if (!t0)
+		t0 = mkd_now_ms();
+	if (mkd_env_on("MKD_TIMING"))
+		fprintf(stderr, "icon theme %6.1f ms %s\n",
+		        (double)(mkd_now_ms() - t0), step);
 }
 
 static const char *
-theme_foreign(struct theme *theme, const char *target)
+icon_label(const char *path)
 {
-	size_t i, length = strlen(theme->state);
-	struct theme_backup *backup;
+	const char *sf = strstr(path, "/assets/icons/");
+	size_t rlen;
 
-	for (i = 0; i < theme->nbackups; i++) {
-		backup = &theme->backups[i];
-		if (!strncmp(backup->dir, theme->state, length) &&
-		    backup->dir[length] == '/')
-			continue;
-		if (backup->state == THEME_APPLIED && backup->target &&
-		    !strcmp(backup->target, target))
-			return backup->dir;
-	}
-	return NULL;
+	if (sf)
+		return sf + 14;
+	rlen = strlen(rt);
+	if (mkd_starts(path, rt) && path[rlen] == '/')
+		return path + rlen + 1;
+	return path;
 }
 
-/* MAK4_TIMING=1: milliseconds since the theme command began, per step. */
-static void
-theme_step(const char *name)
+int
+theme_active_in(const char *root)
 {
-	static struct timespec start;
-	struct timespec now;
-
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	if (!start.tv_sec)
-		start = now;
-	if (getenv("MAK4_TIMING") && *getenv("MAK4_TIMING"))
-		fprintf(stderr, "icon theme %6.1f ms %s\n",
-		    (now.tv_sec - start.tv_sec) * 1e3 +
-		    (now.tv_nsec - start.tv_nsec) / 1e6, name);
-}
-
-static int
-theme_newer(const char *path, const struct timespec *time)
-{
+	const char *dir = mkd_icon_store();
+	DIR *dp;
+	struct dirent *de;
 	struct stat st;
-	DIR *dir;
-	struct dirent *item;
-	char *child;
-	int newer = 0;
+	char p[PATH_MAX];
+	int dfd, found = 0;
 
-	if (lstat(path, &st) < 0)
-		die("stat %s:", path);
-	if (!S_ISDIR(st.st_mode))
-		return S_ISREG(st.st_mode) &&
-		       (st.st_mtimespec.tv_sec > time->tv_sec ||
-		        (st.st_mtimespec.tv_sec == time->tv_sec &&
-		         st.st_mtimespec.tv_nsec > time->tv_nsec));
-	if (!(dir = opendir(path)))
-		die("open directory %s:", path);
-	while (!newer && (item = readdir(dir))) {
-		if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, ".."))
-			continue;
-		child = pathf("%s/%s", path, item->d_name);
-		newer = theme_newer(child, time);
-		free(child);
-	}
-	closedir(dir);
-	return newer;
-}
-
-static size_t
-theme_bitmap_count(const char *dir)
-{
-	FILE *file;
-	char *path;
-	size_t count = 0;
-	int c;
-
-	path = pathf("%s/manifest.tsv", dir);
-	if (!(file = fopen(path, "r")))
-		die("open %s:", path);
-	free(path);
-	while ((c = fgetc(file)) != EOF)
-		count += c == '\n';
-	if (ferror(file))
-		die("read theme manifest:");
-	fclose(file);
-	return count;
-}
-
-static int
-theme_tile_compare(const void *a, const void *b)
-{
-	const struct theme_tile *left = a, *right = b;
-	int difference = strcmp(left->name, right->name);
-
-	if (difference)
-		return difference;
-	return left->order > right->order   ? 1
-	       : left->order < right->order ? -1
-	                                    : 0;
-}
-
-static void
-theme_resolve(struct theme *theme, struct vec *pending)
-{
-	struct vec dirs = {0}, args = {0};
-	struct theme_tile *tiles = NULL, *tile, *owner;
-	struct theme_conflict *conflicts = NULL, *conflict;
-	FILE *file;
-	char *path, *line = NULL, *name, *before, *after;
-	size_t ntiles = 0, nconflicts = 0, capacity = 0, i, j, k;
-
-	/*
-	 * States come from theme_apply's load; the store has not changed since.
-	 * Backups prepared since have no state and arrive in PENDING.
-	 */
-	theme_collect_backups(theme, theme->state);
-	for (i = 0; i < theme->nbackups; i++)
-		if (theme->backups[i].state == THEME_APPLIED)
-			vpush(&dirs, theme->backups[i].dir);
-	for (i = 0; i < pending->n; i++)
-		vpush(&dirs, pending->v[i]);
-	for (i = 0; i < dirs.n; i++) {
-		path = pathf("%s/manifest.tsv", dirs.v[i]);
-		if (!(file = fopen(path, "r")))
-			die("open %s:", path);
-		free(path);
-		while (getline(&line, &capacity, file) >= 0) {
-			name = strtok(line, " \t\r\n");
-			before = strtok(NULL, " \t\r\n");
-			after = strtok(NULL, " \t\r\n");
-			if (!name || !before || !after)
-				die("malformed icon manifest in %s",
-				    dirs.v[i]);
-			tiles = erealloc(tiles, (ntiles + 1) * sizeof(*tile));
-			tile = &tiles[ntiles++];
-			tile->name = copy_string(name);
-			tile->after = copy_string(after);
-			tile->dir = dirs.v[i];
-			tile->order = i;
+	if (!(dp = opendir(dir))) {
+		/* /Library/Caches/com.apple.iconservices.store is 0711 for
+		 * non-root users: fall back to foldericon-core any-themed,
+		 * which inspects known filenames from ISIconCache via xattr.
+		 */
+		if (errno == EACCES && root && *root &&
+		    (unsigned)snprintf(p, sizeof(p),
+		                       "%s/build/foldericon-core",
+		                       root) < PATH_MAX &&
+		    !access(p, X_OK)) {
+			char *av[3] = { p, "any-themed", NULL };
+			return mkd_run(av, MKD_FD_NULL, MKD_FD_NULL) == 0;
 		}
-		if (ferror(file))
-			die("read icon manifest:");
-		fclose(file);
-	}
-	free(line);
-	if (ntiles)
-		qsort(tiles, ntiles, sizeof(*tiles), theme_tile_compare);
-	owner = NULL;
-	for (i = 0; i < ntiles; i++) {
-		tile = &tiles[i];
-		if (!owner || strcmp(owner->name, tile->name)) {
-			owner = tile;
-			continue;
-		}
-		if (!strcmp(owner->dir, tile->dir) ||
-		    !strcmp(owner->after, tile->after))
-			continue;
-		for (j = 0; j < nconflicts; j++)
-			if (!strcmp(conflicts[j].dir, tile->dir))
-				break;
-		if (j == nconflicts) {
-			conflicts = erealloc(conflicts, (++nconflicts) *
-			                                    sizeof(*conflict));
-			memset(&conflicts[j], 0, sizeof(*conflict));
-			conflicts[j].dir = tile->dir;
-		}
-		conflict = &conflicts[j];
-		for (k = 0; k < conflict->names.n; k++)
-			if (!strcmp(conflict->names.v[k], tile->name))
-				break;
-		if (k == conflict->names.n)
-			vpush(&conflict->names, tile->name);
-		vpush(&conflict->owners, strrchr(owner->dir, '/') + 1);
-	}
-	for (i = 0; i < nconflicts; i++) {
-		conflict = &conflicts[i];
-		vpush(&args, theme->core);
-		vpush(&args, "forget");
-		vpush(&args, conflict->dir);
-		for (j = 0; j < conflict->names.n; j++)
-			vpush(&args, conflict->names.v[j]);
-		if (run_inherit(vargv(&args)))
-			die("could not resolve shared theme bitmaps");
-		vfree(&args);
-		printf("shared: %s gives %zu bitmap(s) to ",
-		       strrchr(conflict->dir, '/') + 1, conflict->names.n);
-		qsort(conflict->owners.v, conflict->owners.n,
-		      sizeof(*conflict->owners.v), theme_name_compare);
-		for (j = 0; j < conflict->owners.n; j++)
-			if (!j || strcmp(conflict->owners.v[j],
-			                 conflict->owners.v[j - 1]))
-				printf("%s ", conflict->owners.v[j]);
-		putchar('\n');
-		vfree(&conflict->names);
-		vfree(&conflict->owners);
-	}
-	for (i = 0; i < ntiles; i++) {
-		free(tiles[i].name);
-		free(tiles[i].after);
-	}
-	free(tiles);
-	free(conflicts);
-	vfree(&dirs);
-}
-
-static pid_t
-theme_prepare(struct theme *theme, struct theme_entry *entry)
-{
-	if (entry->step == THEME_UPDATE)
-		return spawn_exec(
-		    (char *[]){theme->core, "update", entry->dir, NULL}, -2,
-		    -1);
-	if (!strcmp(entry->kind, "app"))
-		return spawn_exec((char *[]){theme->appcore, "prepare",
-		                             entry->target, entry->image,
-		                             entry->dir, "match", NULL},
-		                  -2, -1);
-	return spawn_exec((char *[]){theme->core, "prepare", entry->image,
-	                             entry->dir, "match", entry->target, NULL},
-	                  -2, -1);
-}
-
-static void
-theme_update_cached(struct theme *theme, struct vec *dirs)
-{
-	struct vec args = {0};
-	pid_t *children;
-	long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-	size_t i, j, workers;
-	int failed = 0;
-
-	workers = cpus > 0 ? (size_t)cpus : 1;
-	if (workers > dirs->n)
-		workers = dirs->n;
-	children = ecalloc(workers ? workers : 1, sizeof(*children));
-	for (i = 0; i < workers; i++) {
-		vpush(&args, theme->core);
-		vpush(&args, "update-cached");
-		for (j = i; j < dirs->n; j += workers)
-			vpush(&args, dirs->v[j]);
-		children[i] = spawn_exec(vargv(&args), -2, -1);
-		vfree(&args);
-	}
-	for (i = 0; i < workers; i++)
-		if (wait_status(children[i]))
-			failed = 1;
-	free(children);
-	if (failed)
-		die("covering cached icon variants failed");
-}
-
-static int
-theme_apply_once(char *const argv[])
-{
-	pid_t pid;
-	int fd;
-
-	fflush(NULL);
-	if ((pid = fork()) < 0)
-		die("fork:");
-	if (!pid) {
-		fd = open("/dev/null", O_WRONLY);
-		if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0 ||
-		    dup2(fd, STDERR_FILENO) < 0)
-			_exit(127);
-		close(fd);
-		_exit(elevate_run(argv, 1));
-	}
-	return wait_status(pid);
-}
-
-static int
-theme_write(struct theme *theme, struct vec *dirs)
-{
-	struct vec args = {0};
-	size_t i;
-	int rc, bad = 0;
-
-	if (!dirs->n) {
-		puts("Nothing to apply.");
 		return 0;
 	}
-	if (getenv("DRY_RUN") && *getenv("DRY_RUN")) {
-		for (i = 0; i < dirs->n; i++)
-			if (run_null((char *[]){theme->core, "check-size",
-			                        dirs->v[i], NULL})) {
-				fprintf(stderr, "FAIL size audit: %s\n",
-				        dirs->v[i]);
-				bad++;
-			}
-		printf("Dry run: %zu of %zu prepared targets pass the size "
-		       "audit.\n",
-		       dirs->n - bad, dirs->n);
-		return bad ? 1 : 0;
+	dfd = dirfd(dp);
+	while (!found && (de = readdir(dp))) {
+		if (!mkd_icon_valid_name(de->d_name))
+			continue;
+		if (fstatat(dfd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+		    !S_ISREG(st.st_mode))
+			continue;
+		if ((unsigned)snprintf(p, sizeof(p), "%s/%s", dir,
+		                       de->d_name) >= PATH_MAX)
+			continue;
+		if (mkd_icon_has_xattr(p, 0))
+			found = 1;
 	}
-	if (elevate_once())
-		return 1;
-	/* As the user: replacements become tagged plain files apply clones. */
-	vpush(&args, theme->core);
-	vpush(&args, "expand");
-	for (i = 0; i < dirs->n; i++)
-		vpush(&args, dirs->v[i]);
-	rc = run_null(vargv(&args));
-	vfree(&args);
-	if (rc)
-		return rc;
-	vpush(&args, theme->core);
-	vpush(&args, "apply");
-	for (i = 0; i < dirs->n; i++)
-		vpush(&args, dirs->v[i]);
-	rc = theme_apply_once(vargv(&args));
-	if (rc) {
-		theme_update_cached(theme, dirs);
-		rc = elevate_run(vargv(&args), 1);
-	}
-	vfree(&args);
-	/*
-	 * No verify pass: apply checks every bitmap against the manifest and
-	 * the live cache before writing it whole (iconcache.hpp change).
-	 * mak4 icon-theme status still verifies byte for byte.
-	 */
-	if (!rc)
-		printf("Applied %zu targets.\n", dirs->n);
-	return rc;
+	closedir(dp);
+	return found;
 }
 
-static int
-theme_apply(struct theme *theme)
+int
+theme_active(void)
 {
-	struct theme_entry *entry;
-	struct vec pending = {0};
-	struct stat fit;
-	char *path, *stored, *resolved, *target, *real;
-	const char *foreign;
-	long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-	size_t i, j, active = 0, prepared = 0, skipped = 0;
-	int failed = 0, rc;
+	return theme_active_in(rt);
+}
 
-	if (geteuid() == 0)
-		die("run icon-theme as your login user; only cache writes are "
-		    "elevated");
-	theme_step("start");
-	mkdir_p(theme->state);
-	/* Every backup's state, once: resolve reuses them. */
-	theme_load_backups(theme, 1);
-	theme_step("states");
-	if (cpus < 1)
-		cpus = 1;
-	for (i = 0; i < theme->nentries; i++) {
-		entry = &theme->entries[i];
-		entry->result = -1;
-		if (!dir_exists(entry->image)) {
-			fprintf(stderr,
-			        "skip %s: missing %s (run "
-			        "assets/build-icons.sh)\n",
-			        entry->target, entry->image);
-			failed++;
+static const char *
+tgt_spec(const struct ent *e, char *buf, size_t cap)
+{
+	if (!e->app)
+		return e->tg;
+	if ((unsigned)snprintf(buf, cap, "app:%s", e->tg) >= cap)
+		die("path too long");
+	return buf;
+}
+
+static void
+add_icon_entry(int is_app, const char *tg, const char *im, int argc,
+               char **argv)
+{
+	char rel[PATH_MAX], buf[PATH_MAX], ht[300], hi[64], m[128], u[256];
+	char *ip;
+	CFStringRef cm, cu;
+	struct ent *en;
+	size_t j, ml;
+	int i, ok, lp;
+
+	if (!is_app && !strcmp(tg, "host")) {
+		ml = sizeof(m);
+		ok = 0;
+		if (sysctlbyname("hw.model", m, &ml, 0, 0) || !*m)
+			return;
+		m[127] = 0;
+		if (!(cm = CFStringCreateWithCString(0, m,
+		                                     kCFStringEncodingUTF8)))
+			return;
+		cu = UTTypeCreatePreferredIdentifierForTag(
+			CFSTR("com.apple.device-model-code"), cm, 0);
+		ok = cu &&
+		     CFStringGetCString(cu, u, sizeof(u),
+		                        kCFStringEncodingUTF8) &&
+		     *u;
+		if (ok) {
+			lp = UTTypeConformsTo(cu,
+			                      CFSTR("com.apple.mac.laptop")) ||
+			     strstr(m, "Book");
+			snprintf(ht, sizeof(ht), "type:%s", u);
+			snprintf(hi, sizeof(hi), "devices/computer%s",
+			         lp ? "-laptop" : "");
+		}
+		if (cu)
+			CFRelease(cu);
+		CFRelease(cm);
+		if (!ok)
+			return;
+		tg = ht;
+		if (!strcmp(im, "auto"))
+			im = hi;
+	}
+	for (i = 0; i < argc && (!*argv[i] || !strstr(tg, argv[i])); i++)
+		;
+	if (argc && i == argc)
+		return;
+	snprintf(rel, sizeof(rel), "icons/%s", im);
+	ip = mkd_asset_dir(rt, rel, buf, sizeof(buf)) ?
+	             copy_string(buf) :
+	             pathf("%s/build/assets/icons/%s", rt, im);
+	for (j = 0; j < ne; j++) {
+		if (es[j].app == is_app && !strcmp(es[j].tg, tg)) {
+			free(es[j].im);
+			es[j].im = ip;
+			return;
+		}
+	}
+	if (ne >= ec) {
+		ec = ec ? ec * 2 : 16;
+		es = erealloc(es, ec * sizeof(*es));
+	}
+	en = &es[ne++];
+	*en = (struct ent){ copy_string(tg), ip, NULL, is_app, 0, 0 };
+}
+
+static void
+load_tbl(const char *pa, int argc, char **argv)
+{
+	char *tx = read_text(pa), *ln, *nl, *tg, *im, *e;
+
+	if (!tx)
+		die("open %s:", pa);
+	for (ln = tx; *ln; ln = nl) {
+		nl = ln + strcspn(ln, "\n");
+		if (*nl)
+			*nl++ = 0;
+		if (!*ln || *ln == '#')
 			continue;
-		}
-		if (!strcmp(entry->kind, "app") &&
-		    !dir_exists(entry->target)) {
-			printf("skip %s: not installed\n", entry->target);
-			skipped++;
+		tg = strchr(ln, '\t');
+		im = tg ? strchr(tg + 1, '\t') : NULL;
+		if (!im)
+			die("malformed theme entry in %s", pa);
+		*tg++ = 0;
+		*im++ = 0;
+		if ((e = strpbrk(im, "\t\r")))
+			*e = 0;
+		if ((strcmp(ln, "app") != 0 && strcmp(ln, "place") != 0) ||
+		    !*tg || !*im)
+			die("bad entry in %s", pa);
+		add_icon_entry(*ln == 'a', tg, im, argc, argv);
+	}
+	free(tx);
+}
+
+static void
+load_config_overlay(const char *cfg_dir, int argc, char **argv)
+{
+	static const char *const secs[2] = { "places", "apps" };
+	CFMutableDictionaryRef cfg = NULL;
+	CFTypeRef icons, sec;
+	CFStringRef *ks;
+	CFTypeRef *vs;
+	char kb[PATH_MAX], vb[PATH_MAX];
+	CFIndex n, i;
+	int s;
+
+	if (mkd_config_load(cfg_dir, &cfg, NULL, 0) <= 0 || !cfg) {
+		if (cfg)
+			CFRelease(cfg);
+		return;
+	}
+	icons = mkd_json_get(cfg, "icons");
+	for (s = 0; s < 2; s++) {
+		sec = mkd_json_get(icons, secs[s]);
+		if (!sec || CFGetTypeID(sec) != CFDictionaryGetTypeID())
 			continue;
-		}
-		real = !strcmp(entry->kind, "app")
-		           ? realpath(entry->target, NULL)
-		           : NULL;
-		if (!strcmp(entry->kind, "app") && !real)
-			die("resolve %s:", entry->target);
-		target =
-		    real ? pathf("app:%s", real) : copy_string(entry->target);
-		free(real);
-		foreign = theme_foreign(theme, target);
-		free(target);
-		if (foreign) {
-			printf("keep %s: already themed by %s\n",
-			       entry->target, foreign);
-			skipped++;
+		n = CFDictionaryGetCount((CFDictionaryRef)sec);
+		if (n <= 0)
 			continue;
-		}
-		if (dir_exists(entry->dir)) {
-			path = pathf("%s/fit.txt", entry->dir);
-			stored = theme_line(path, 2);
-			resolved = *stored == '/'
-			               ? copy_string(stored)
-			               : pathf("%s/%s", theme->root, stored);
-			if (stat(path, &fit) < 0)
-				memset(&fit, 0, sizeof(fit));
-			free(path);
-			free(stored);
-			if (strcmp(resolved, entry->image) ||
-			    theme_newer(entry->image, &fit.st_mtimespec)) {
-				if (theme_state(theme, entry->dir) ==
-				    THEME_NONE) {
-					remove_tree(entry->dir);
-				} else {
-					fprintf(stderr,
-					        "skip %s: icon or artwork "
-					        "changed; mak4 icon-theme off "
-					        "'%s' first\n",
-					        entry->target, entry->target);
-					free(resolved);
-					failed++;
-					continue;
-				}
-			}
-			free(resolved);
-		}
-		if (dir_exists(entry->dir) && !strcmp(theme->verb, "apply")) {
-			if (theme_state(theme, entry->dir) == THEME_APPLIED)
+		ks = emalloc((size_t)n * sizeof(*ks));
+		vs = emalloc((size_t)n * sizeof(*vs));
+		CFDictionaryGetKeysAndValues((CFDictionaryRef)sec,
+		                             (const void **)ks,
+		                             (const void **)vs);
+		for (i = 0; i < n; i++) {
+			if (CFGetTypeID(ks[i]) != CFStringGetTypeID() ||
+			    CFGetTypeID(vs[i]) != CFStringGetTypeID())
 				continue;
-			entry->step = THEME_WRITE;
-			entry->result = 0;
-		} else if (dir_exists(entry->dir)) {
-			entry->step = THEME_UPDATE;
-		} else if (!strcmp(theme->verb, "apply")) {
-			entry->step = THEME_PREPARE;
-		} else {
-			continue;
+			if (CFStringGetCString(ks[i], kb, sizeof(kb),
+			                       kCFStringEncodingUTF8) &&
+			    CFStringGetCString((CFStringRef)vs[i], vb,
+			                       sizeof(vb),
+			                       kCFStringEncodingUTF8) &&
+			    *kb && *vb)
+				add_icon_entry(s, kb, vb, argc, argv);
 		}
-		if (entry->step == THEME_WRITE)
-			continue;
-		entry->pid = theme_prepare(theme, entry);
-		if (++active == (size_t)cpus) {
-			for (j = 0; j <= i; j++)
-				if (theme->entries[j].pid) {
-					theme->entries[j].result =
-					    wait_status(theme->entries[j].pid);
-					theme->entries[j].pid = 0;
-				}
-			active = 0;
-		}
+		free(ks);
+		free(vs);
 	}
-	for (i = 0; i < theme->nentries; i++) {
-		entry = &theme->entries[i];
-		if (entry->pid)
-			entry->result = wait_status(entry->pid);
-		if (entry->result < 0)
-			continue;
-		if (entry->step == THEME_UPDATE && entry->result == 3 &&
-		    theme_state(theme, entry->dir) == THEME_APPLIED)
-			continue;
-		if (entry->result &&
-		    !(entry->step == THEME_UPDATE && entry->result == 3)) {
-			fprintf(stderr, "skip %s: %s failed\n", entry->target,
-			        entry->step == THEME_UPDATE ? "update"
-			                                    : "prepare");
-			failed++;
-			continue;
+	CFRelease(cfg);
+}
+
+static void
+assign_stage_dirs(const char *stage)
+{
+	char *s, *p, *dr;
+	const char *sl;
+	size_t i, j, n;
+
+	for (i = 0; i < ne; i++) {
+		s = copy_string(!strcmp(es[i].tg, "/") ? "root" : es[i].tg);
+		if ((p = strstr(s, "/Applications/")))
+			memmove(p, p + 14, strlen(p + 14) + 1);
+		n = strlen(s);
+		if (n >= 4 && !strcmp(s + n - 4, ".app"))
+			s[n - 4] = 0;
+		for (p = s; *p; p++)
+			if (!isalnum((unsigned char)*p) && !strchr("._-", *p))
+				*p = '-';
+		sl = s + strspn(s, "-");
+		if (!*sl)
+			sl = "target";
+		dr = pathf("%s/%s", stage, sl);
+		for (j = 0; j < i && strcmp(es[j].dr, dr) != 0; j++)
+			;
+		if (j < i) {
+			free(dr);
+			dr = pathf("%s/%s-%zu", stage, sl, i);
 		}
-		if (entry->step != THEME_WRITE)
-			printf("ready %s -> %s (%zu bitmaps)\n", entry->target,
-			       entry->image + strlen(theme->root) + 15,
-			       theme_bitmap_count(entry->dir));
-		vpush(&pending, entry->dir);
-		prepared++;
+		es[i].dr = dr;
+		free(s);
 	}
-	theme_step("prepared");
-	if (pending.n)
-		theme_resolve(theme, &pending);
-	theme_step("resolved");
-	rc = theme_write(theme, &pending);
-	theme_step("written");
-	printf("Themed %zu targets; %zu kept or not installed; %d failed.\n",
-	       prepared, skipped, failed);
-	vfree(&pending);
-	return rc || failed ? 1 : 0;
 }
 
 static int
-theme_restore(struct theme *theme)
+tcmp(const void *a, const void *b)
 {
-	struct vec args = {0};
-	char *path;
-	size_t i, count = 0;
+	const struct tile *l = a, *r = b;
+	int d = strcmp(l->nm, r->nm);
+
+	return d ? d : (l->ord > r->ord) - (l->ord < r->ord);
+}
+
+static int
+rcore(const char *v, const char *f, struct vec *r, int md)
+{
+	struct vec a = { 0 };
+	char **av;
 	int rc;
 
-	vpush(&args, theme->core);
-	vpush(&args, "restore");
-	for (i = 0; i < theme->nentries; i++) {
-		path = pathf("%s/manifest.tsv", theme->entries[i].dir);
-		if (file_exists(path)) {
-			vpush(&args, theme->entries[i].dir);
-			count++;
+	mkd_vpushm(&a, co, v, (char *)0);
+	if (f)
+		vpush(&a, f);
+	if (r)
+		vpushv(&a, (int)r->n, r->v);
+	av = vargv(&a);
+	if (md == 0)
+		rc = mkd_run(av, MKD_FD_INHERIT, MKD_FD_INHERIT);
+	else
+		rc = elevate_run(av, md == 2);
+	vfree(&a);
+	return rc;
+}
+
+static void
+query_status(void)
+{
+	struct vec a = { 0 };
+	char tg[PATH_MAX], *o = NULL, *ln, *sv = NULL, *tp;
+	size_t i;
+	int s;
+
+	mkd_vpushm(&a, co, "status", (char *)0);
+	for (i = 0; i < ne; i++) {
+		es[i].st = 0;
+		if (es[i].app && !mkd_dir_exists(es[i].tg))
+			continue;
+		mkd_vec_add_unique(&a, tgt_spec(&es[i], tg, sizeof(tg)));
+	}
+	if (a.n == 2) {
+		vfree(&a);
+		return;
+	}
+	if (mkd_capture(vargv(&a), 0, 0, &o))
+		die("inspect failed");
+	vfree(&a);
+	for (ln = strtok_r(o, "\n", &sv); ln; ln = strtok_r(NULL, "\n", &sv)) {
+		if (!(tp = strchr(ln, '\t')))
+			die("bad status");
+		*tp++ = 0;
+		s = !strcmp(ln, "applied") ? 1 :
+		    !strcmp(ln, "partial") ? 2 :
+		                             0;
+		for (i = 0; i < ne; i++)
+			if (!strcmp(tgt_spec(&es[i], tg, sizeof(tg)), tp))
+				es[i].st = s;
+	}
+	free(o);
+}
+
+struct shard {
+	int is_app;
+	size_t *items;
+	size_t nitems;
+	pid_t pid;
+	int fd;
+	char *buf;
+	size_t len, cap;
+};
+
+static void
+shard_parse_lines(struct shard *sh)
+{
+	char *p = sh->buf, *nl;
+	size_t consumed;
+
+	while ((nl = memchr(p, '\n', sh->len - (size_t)(p - sh->buf)))) {
+		*nl = '\0';
+		if (mkd_starts(p, "OK\t") || mkd_starts(p, "FAIL\t")) {
+			int ok = p[0] == 'O';
+			char *end = NULL;
+			unsigned long idx =
+				strtoul(p + (ok ? 3 : 5), &end, 10);
+			if (end && *end == '\0' && idx < sh->nitems)
+				es[sh->items[idx]].rs = ok ? 0 : 1;
 		}
-		free(path);
+		p = nl + 1;
 	}
-	if (!count) {
-		vfree(&args);
-		puts("No theme backups to restore.");
-		return 0;
+	consumed = (size_t)(p - sh->buf);
+	if (consumed > 0) {
+		sh->len -= consumed;
+		if (sh->len > 0)
+			memmove(sh->buf, p, sh->len);
 	}
-	rc = elevate_run(vargv(&args), 1);
-	vfree(&args);
-	if (!rc)
-		printf("Restored %zu targets.\n", count);
+}
+
+static void
+shard_spawn(struct shard *sh)
+{
+	struct ent *e;
+	size_t k;
+	int pfd[2];
+	char **av;
+
+	if (sh->nitems == 1) {
+		char *app_av[7];
+		char *fld_av[7];
+		e = &es[sh->items[0]];
+		e->rs = 1;
+		sh->fd = -1;
+		app_av[0] = ac;
+		app_av[1] = "prepare";
+		app_av[2] = e->tg;
+		app_av[3] = e->im;
+		app_av[4] = e->dr;
+		app_av[5] = "match";
+		app_av[6] = NULL;
+		fld_av[0] = co;
+		fld_av[1] = "prepare";
+		fld_av[2] = e->im;
+		fld_av[3] = e->dr;
+		fld_av[4] = "match";
+		fld_av[5] = e->tg;
+		fld_av[6] = NULL;
+		sh->pid = mkd_spawn(sh->is_app ? app_av : fld_av, MKD_FD_NULL,
+		                    MKD_FD_INHERIT, NULL);
+		return;
+	}
+
+	if (pipe(pfd) != 0)
+		die("pipe:");
+	fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+	fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+	av = ecalloc(sh->nitems * 4 + 3, sizeof(*av));
+	av[0] = sh->is_app ? ac : co;
+	av[1] = "prepare-batch";
+	for (k = 0; k < sh->nitems; k++) {
+		e = &es[sh->items[k]];
+		e->rs = 1;
+		av[2 + k * 4] = e->tg;
+		av[2 + k * 4 + 1] = e->im;
+		av[2 + k * 4 + 2] = e->dr;
+		av[2 + k * 4 + 3] = "match";
+	}
+	sh->pid = mkd_spawn(av, pfd[1], MKD_FD_INHERIT, NULL);
+	close(pfd[1]);
+	free(av);
+	if (sh->pid > 0) {
+		sh->fd = pfd[0];
+	} else {
+		close(pfd[0]);
+		sh->fd = -1;
+	}
+}
+
+static void
+run_shards(struct shard *shards, size_t nshards)
+{
+	struct pollfd *pfds;
+	size_t i, open_pipes = 0;
+
+	for (i = 0; i < nshards; i++) {
+		shard_spawn(&shards[i]);
+		if (shards[i].fd >= 0)
+			open_pipes++;
+	}
+
+	if (open_pipes > 0) {
+		pfds = ecalloc(nshards, sizeof(*pfds));
+		while (open_pipes > 0) {
+			size_t nf = 0;
+			size_t map[nshards];
+			for (i = 0; i < nshards; i++) {
+				if (shards[i].fd < 0)
+					continue;
+				pfds[nf].fd = shards[i].fd;
+				pfds[nf].events = POLLIN;
+				pfds[nf].revents = 0;
+				map[nf++] = i;
+			}
+			if (poll(pfds, (nfds_t)nf, -1) < 0) {
+				if (errno == EINTR)
+					continue;
+				break;
+			}
+			for (i = 0; i < nf; i++) {
+				struct shard *sh = &shards[map[i]];
+				char tmp[4096];
+				ssize_t n;
+				if (!pfds[i].revents)
+					continue;
+				n = read(sh->fd, tmp, sizeof(tmp));
+				if (n > 0) {
+					if (sh->len + (size_t)n > sh->cap) {
+						size_t ncap =
+							sh->cap ? sh->cap * 2 :
+								  4096;
+						while (ncap <
+						       sh->len + (size_t)n)
+							ncap *= 2;
+						sh->buf = erealloc(sh->buf,
+						                   ncap);
+						sh->cap = ncap;
+					}
+					memcpy(sh->buf + sh->len, tmp,
+					       (size_t)n);
+					sh->len += (size_t)n;
+					shard_parse_lines(sh);
+				} else if (n == 0 ||
+				           (n < 0 && errno != EINTR)) {
+					close(sh->fd);
+					sh->fd = -1;
+					open_pipes--;
+				}
+			}
+		}
+		for (i = 0; i < nshards; i++) {
+			if (shards[i].fd >= 0) {
+				close(shards[i].fd);
+				shards[i].fd = -1;
+			}
+		}
+		free(pfds);
+	}
+
+	for (i = 0; i < nshards; i++) {
+		int st = 0;
+		pid_t pid;
+		if (shards[i].pid <= 0)
+			continue;
+		while ((pid = waitpid(shards[i].pid, &st, 0)) < 0 &&
+		       errno == EINTR)
+			;
+		if (shards[i].nitems == 1) {
+			es[shards[i].items[0]].rs =
+				pid < 0       ? 1 :
+				WIFEXITED(st) ? WEXITSTATUS(st) :
+						128 + WTERMSIG(st);
+		}
+		shards[i].pid = 0;
+	}
+}
+
+static void
+rpool(size_t *cnt)
+{
+	long nc = sysconf(_SC_NPROCESSORS_ONLN);
+	size_t lim = nc > 0 ? (size_t)nc : 1;
+	size_t *f_idx = NULL, *a_idx = NULL, nf = 0, na = 0;
+	size_t wf = 0, wa = 0, nshards, i;
+	struct shard *shards;
+
+	if (!ne)
+		return;
+	f_idx = ecalloc(ne, sizeof(*f_idx));
+	a_idx = ecalloc(ne, sizeof(*a_idx));
+	for (i = 0; i < ne; i++) {
+		es[i].rs = -1;
+		if (!mkd_dir_exists(es[i].im)) {
+			fprintf(stderr, "skip %s: missing %s\n", es[i].tg,
+			        es[i].im);
+			cnt[1]++;
+			continue;
+		}
+		if (es[i].app && !mkd_dir_exists(es[i].tg)) {
+			printf("skip %s: not installed\n", es[i].tg);
+			cnt[0]++;
+			continue;
+		}
+		if (es[i].app)
+			a_idx[na++] = i;
+		else
+			f_idx[nf++] = i;
+	}
+
+	if (nf == 0 && na == 0) {
+		free(f_idx);
+		free(a_idx);
+		return;
+	}
+	if (nf > 0 && na > 0) {
+		if (lim == 1) {
+			wf = 1;
+			wa = 1;
+		} else {
+			wf = (nf * lim + (nf + na) / 2) / (nf + na);
+			if (wf < 1)
+				wf = 1;
+			if (wf > nf)
+				wf = nf;
+			if (wf > lim - 1)
+				wf = lim - 1;
+			wa = lim - wf;
+			if (wa > na)
+				wa = na;
+		}
+	} else if (nf > 0) {
+		wf = nf < lim ? nf : lim;
+	} else {
+		wa = na < lim ? na : lim;
+	}
+
+	nshards = wf + wa;
+	shards = ecalloc(nshards, sizeof(*shards));
+	for (i = 0; i < wf; i++) {
+		shards[i].is_app = 0;
+		shards[i].fd = -1;
+		shards[i].items = ecalloc((nf + wf - 1) / wf, sizeof(size_t));
+	}
+	for (i = 0; i < nf; i++) {
+		struct shard *sh = &shards[i % wf];
+		sh->items[sh->nitems++] = f_idx[i];
+	}
+	for (i = 0; i < wa; i++) {
+		shards[wf + i].is_app = 1;
+		shards[wf + i].fd = -1;
+		shards[wf + i].items =
+			ecalloc((na + wa - 1) / wa, sizeof(size_t));
+	}
+	for (i = 0; i < na; i++) {
+		struct shard *sh = &shards[wf + (i % wa)];
+		sh->items[sh->nitems++] = a_idx[i];
+	}
+
+	if (lim == 1 && nshards == 2) {
+		run_shards(&shards[0], 1);
+		run_shards(&shards[1], 1);
+	} else {
+		run_shards(shards, nshards);
+	}
+
+	for (i = 0; i < nshards; i++) {
+		free(shards[i].items);
+		free(shards[i].buf);
+	}
+	free(shards);
+	free(f_idx);
+	free(a_idx);
+}
+
+static int
+res_sh(struct vec *pd)
+{
+	struct vec ns = { 0 }, ows = { 0 };
+	struct tile *tl = NULL, *ow = NULL;
+	char p[PATH_MAX], *tx, *ln, *nl, *nm, *af;
+	size_t i, j, nt = 0, tc = 0;
+	int rc = 0;
+
+	for (i = 0; i < pd->n && !rc; i++) {
+		snprintf(p, sizeof(p), "%s/manifest.tsv", pd->v[i]);
+		if (!(tx = read_text(p))) {
+			fprintf(stderr, "open %s: %s\n", p, strerror(errno));
+			rc = -1;
+			break;
+		}
+		for (ln = tx; *ln; ln = nl) {
+			nl = ln + strcspn(ln, "\n");
+			if (*nl)
+				*nl++ = 0;
+			nm = strtok(ln, " \t\r");
+			af = nm && strtok(NULL, " \t\r") ?
+			             strtok(NULL, " \t\r") :
+			             NULL;
+			if (!af) {
+				fprintf(stderr, "bad manifest in %s\n",
+				        pd->v[i]);
+				rc = -1;
+				break;
+			}
+			if (nt >= tc) {
+				tc = tc ? tc * 2 : 16;
+				tl = erealloc(tl, tc * sizeof(*tl));
+			}
+			tl[nt++] = (struct tile){ copy_string(nm),
+			                          copy_string(af), pd->v[i],
+			                          NULL, i };
+		}
+		free(tx);
+	}
+	if (!rc) {
+		if (nt > 1)
+			qsort(tl, nt, sizeof(*tl), tcmp);
+		for (i = 0; i < nt; i++) {
+			if (!ow || strcmp(ow->nm, tl[i].nm) != 0)
+				ow = &tl[i];
+			else if (strcmp(ow->dr, tl[i].dr) != 0 &&
+			         strcmp(ow->af, tl[i].af) != 0)
+				tl[i].ow = ow->dr;
+		}
+		for (j = 0; j < pd->n && !rc; j++) {
+			for (i = 0; i < nt; i++) {
+				if (tl[i].ow && !strcmp(tl[i].dr, pd->v[j])) {
+					mkd_vec_add_unique(&ns, tl[i].nm);
+					mkd_vec_add_unique(
+						&ows,
+						strrchr(tl[i].ow, '/') + 1);
+				}
+			}
+			if (!ns.n)
+				continue;
+			if (rcore("forget", pd->v[j], &ns, 0)) {
+				fprintf(stderr, "forget failed\n");
+				rc = -1;
+			} else {
+				printf("shared: %s gives %zu bitmap(s) to ",
+				       strrchr(pd->v[j], '/') + 1, ns.n);
+				if (ows.n > 1)
+					qsort(ows.v, ows.n, sizeof(*ows.v),
+					      mkd_name_cmp);
+				for (i = 0; i < ows.n; i++)
+					printf("%s ", ows.v[i]);
+				putchar('\n');
+			}
+			vfree(&ns);
+			vfree(&ows);
+		}
+	}
+	for (i = 0; i < nt; i++) {
+		free(tl[i].nm);
+		free(tl[i].af);
+	}
+	free(tl);
 	return rc;
 }
 
 static int
-theme_verify(struct theme *theme)
+lnf_ini_lookup(const char *lnf, const char *section, const char *key,
+               char *out, size_t size)
 {
-	struct theme_entry *entry;
-	const char *tmp = getenv("TMPDIR");
-	char *path, *output, *directory;
-	long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-	size_t i, j, active = 0, good = 0, bad = 0;
-	int fd;
+	char dir[1024], path[1024];
+	const char *root;
+	size_t idx;
+	int rc;
+	char *raw;
 
-	if (cpus < 1)
-		cpus = 1;
-	directory = pathf("%s/mak4-verify.XXXXXX", tmp && *tmp ? tmp : "/tmp");
-	if (!mkdtemp(directory))
-		die("mkdtemp:");
-	for (i = 0; i < theme->nentries; i++) {
-		entry = &theme->entries[i];
-		if (!strcmp(entry->kind, "app") && !dir_exists(entry->target))
+	if (!lnf || !*lnf || !section || !key)
+		return 0;
+	for (idx = 0; (rc = mkd_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	     idx++) {
+		if (!rc ||
+		    snprintf(path, sizeof(path),
+		             "%s/plasma/look-and-feel/%s/contents/defaults",
+		             dir, lnf) >= (int)sizeof(path) ||
+		    !(raw = read_text(path)))
 			continue;
-		path = pathf("%s/manifest.tsv", entry->dir);
-		if (!file_exists(path)) {
-			free(path);
-			continue;
-		}
-		free(path);
-		entry->log = pathf("%s/%zu", directory, i);
-		fd = open(entry->log, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-		          0600);
-		if (fd < 0)
-			die("open %s:", entry->log);
-		entry->pid = spawn_exec(
-		    (char *[]){theme->core, "verify-size", entry->dir, NULL},
-		    fd, fd);
-		close(fd);
-		if (++active == (size_t)cpus) {
-			for (j = 0; j <= i; j++)
-				if (theme->entries[j].pid) {
-					theme->entries[j].result =
-					    wait_status(theme->entries[j].pid);
-					theme->entries[j].pid = 0;
+		rc = kde_ini_get_buf(raw, section, key, out, size);
+		free(raw);
+		if (rc)
+			return 1;
+	}
+	if ((root = getenv("MKD_ROOT")) && *root &&
+	    snprintf(path, sizeof(path),
+	             "%s/vendor/oxygen/lookandfeel/%s/contents/defaults", root,
+	             lnf) < (int)sizeof(path) &&
+	    (raw = read_text(path))) {
+		rc = kde_ini_get_buf(raw, section, key, out, size);
+		free(raw);
+		if (rc)
+			return 1;
+	}
+	return 0;
+}
+
+int
+mkd_kde_resolve_setting(const char *env_name, const char *lnf_section,
+                        const char *lnf_key, const char *default_value,
+                        char *out, size_t size)
+{
+	static const struct {
+		const char *sec, *key, *jkey;
+	} map[3] = {
+		{ "plasmarc][Theme", "name", "plasmaTheme" },
+		{ "kdeglobals][Icons", "Theme", "iconTheme" },
+		{ "kdeglobals][General", "ColorScheme", "colorScheme" },
+	};
+	const char *v;
+	char cfg_dir[1024], theme_name[256], theme_file[1024], lnf[256];
+	CFMutableDictionaryRef tdoc = NULL;
+	size_t i;
+	int n;
+
+	if (!out || !size)
+		return 0;
+	if (env_name && (v = getenv(env_name)) && *v) {
+		n = snprintf(out, size, "%s", v);
+		return n > 0 && (size_t)n < size;
+	}
+	if ((v = getenv("MKD_LOOK_AND_FEEL")) && *v &&
+	    lnf_ini_lookup(v, lnf_section, lnf_key, out, size))
+		return 1;
+	if (mkd_config_dir(cfg_dir, sizeof(cfg_dir))) {
+		mkd_config_active_theme(cfg_dir, theme_name,
+		                        sizeof(theme_name), NULL);
+		if (mkd_theme_file(cfg_dir, theme_name, theme_file,
+		                   sizeof(theme_file)) &&
+		    mkd_json_load_dict(theme_file, &tdoc, NULL, 0) > 0 &&
+		    tdoc) {
+			for (i = 0; lnf_section && lnf_key && i < 3; i++)
+				if (!strcmp(lnf_section, map[i].sec) &&
+				    !strcmp(lnf_key, map[i].key) &&
+				    mkd_json_str(tdoc, map[i].jkey, out,
+				                 size)) {
+					CFRelease(tdoc);
+					return 1;
 				}
-			active = 0;
+			if (mkd_json_str(tdoc, "lookAndFeel", lnf,
+			                 sizeof(lnf)) &&
+			    lnf_ini_lookup(lnf, lnf_section, lnf_key, out,
+			                   size)) {
+				CFRelease(tdoc);
+				return 1;
+			}
+			CFRelease(tdoc);
+		} else if (tdoc) {
+			CFRelease(tdoc);
 		}
 	}
-	for (i = 0; i < theme->nentries; i++) {
-		entry = &theme->entries[i];
-		if (!entry->log)
-			continue;
-		if (entry->pid)
-			entry->result = wait_status(entry->pid);
-		if (entry->result) {
-			output = read_text(entry->log);
-			printf("FAIL %s\n%s", entry->target,
-			       output ? output : "");
-			free(output);
-			bad++;
-		} else {
-			good++;
-		}
-	}
-	remove_tree(directory);
-	free(directory);
-	printf("verify: %zu targets pass the byte-for-byte and measured-size "
-	       "audit; %zu fail.\n",
-	       good, bad);
-	return bad ? 1 : 0;
+	n = snprintf(out, size, "%s", default_value);
+	return n > 0 && (size_t)n < size;
 }
 
 int
 theme_run(const char *root, const char *verb, int argc, char **argv)
 {
-	struct theme theme = {0};
-	const char *env;
-	char *name, *slash, *suffix, *path;
-	size_t i;
+	char tn[256] = "", cd[PATH_MAX], p[PATH_MAX], tg[PATH_MAX];
+	char *stage = NULL, *o, *q, *ln, *sv;
+	struct vec ds = { 0 }, a = { 0 };
+	struct ent *e;
+	size_t cnt[2] = { 0, 0 }, i, pr = 0, n;
 	int rc = 0;
 
-	theme.root = root;
-	theme.verb = verb;
-	env = getenv("THEME");
-	theme.table = env && *env ? copy_string(env)
-	                          : pathf("%s/themes/oxygen.tsv", root);
-	env = getenv("STATE");
-	if (env && *env) {
-		theme.state = copy_string(env);
-	} else {
-		name = copy_string(theme.table);
-		slash = strrchr(name, '/');
-		slash = slash ? slash + 1 : name;
-		suffix = strrchr(slash, '.');
-		if (suffix && suffix != slash && !strcmp(suffix, ".tsv"))
-			*suffix = '\0';
-		theme.state = pathf("%s/backups/%s-theme", root, slash);
-		free(name);
-	}
-	theme.core = pathf("%s/build/foldericon-core", root);
-	theme.appcore = pathf("%s/build/appicon-core", root);
-	theme_entries(&theme, argc, argv);
-	if (!strcmp(verb, "apply") || !strcmp(verb, "update")) {
-		rc = theme_apply(&theme);
-	} else if (!strcmp(verb, "restore")) {
-		rc = theme_restore(&theme);
-	} else if (!strcmp(verb, "verify")) {
-		rc = theme_verify(&theme);
-	} else if (!strcmp(verb, "list")) {
-		theme_load_backups(&theme, 0);
-		for (i = 0; i < theme.nentries; i++) {
-			path = pathf("%s/manifest.tsv", theme.entries[i].dir);
-			printf("%-8s %-60s %s\n",
-			       !file_exists(path) ? "-"
-			       : theme_state(&theme, theme.entries[i].dir) ==
-			               THEME_APPLIED
-			           ? "applied"
-				   : "backup",
-			       theme.entries[i].target,
-			       theme.entries[i].image + strlen(root) + 15);
-			free(path);
+	rt = root;
+	es = NULL;
+	ne = ec = 0;
+	mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons", "Theme",
+	                        "", tn, sizeof(tn));
+	if (!*tn)
+		mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
+		                        "oxygen", tn, sizeof(tn));
+	tb = mkd_resolve_icon_table(rt, tn, 0, 0);
+	if (!tb)
+		die("cannot resolve icon table");
+	co = pathf("%s/build/foldericon-core", rt);
+	ac = pathf("%s/build/appicon-core", rt);
+	load_tbl(tb, argc, argv);
+	if (mkd_config_dir(cd, sizeof(cd)))
+		load_config_overlay(cd, argc, argv);
+	if (!strcmp(verb, "apply")) {
+		if (!geteuid())
+			die("run as login user, not root");
+		t0 = 0;
+		timing_log("start");
+		if (!(stage = mkd_mktemp(NULL, "mkd-icon-stage", 1)))
+			die("mkdtemp:");
+		assign_stage_dirs(stage);
+		rpool(cnt);
+		for (i = 0; i < ne; i++) {
+			e = &es[i];
+			n = 0;
+			if (e->rs < 0)
+				continue;
+			if (e->rs) {
+				fprintf(stderr, "skip %s: prepare failed\n",
+				        e->tg);
+				cnt[1]++;
+				continue;
+			}
+			snprintf(p, sizeof(p), "%s/manifest.tsv", e->dr);
+			if (!(o = read_text(p))) {
+				fprintf(stderr, "skip %s: open %s: %s\n",
+				        e->tg, p, strerror(errno));
+				cnt[1]++;
+				continue;
+			}
+			for (q = o; *q; q++)
+				n += *q == '\n';
+			free(o);
+			vpush(&ds, e->dr);
+			pr++;
+			printf("ready %s -> %s (%zu bitmaps)\n", e->tg,
+			       icon_label(e->im), n);
 		}
+		timing_log("prepared");
+		if (ds.n && res_sh(&ds) < 0) {
+			rc = 1;
+		} else {
+			timing_log("resolved");
+			if (!ds.n) {
+				puts("Nothing to apply.");
+			} else if (!(rc = rcore("apply", NULL, &ds, 2))) {
+				printf("Applied %zu targets.\n", ds.n);
+			}
+		}
+		timing_log("written");
+		printf("Themed %zu; %zu kept; %zu failed.\n", pr, cnt[0],
+		       cnt[1]);
+		mkd_remove_tree(stage, 0);
+		free(stage);
+		vfree(&ds);
+		rc = !!(rc || cnt[1]);
+	} else if (!strcmp(verb, "restore")) {
+		if (!argc) {
+			rc = rcore("reset-themed", NULL, NULL, 3);
+		} else {
+			mkd_vpushm(&a, co, "reset-list", (char *)0);
+			for (i = 0; i < ne; i++) {
+				if (es[i].app && !mkd_dir_exists(es[i].tg))
+					continue;
+				mkd_vec_add_unique(
+					&a, tgt_spec(&es[i], tg, sizeof(tg)));
+			}
+			if (a.n == 2) {
+				puts("No matching targets to restore.");
+			} else if (mkd_capture(vargv(&a), 0, 0, &o)) {
+				fprintf(stderr, "reset-list failed\n");
+				free(o);
+				rc = 1;
+			} else {
+				sv = NULL;
+				for (ln = strtok_r(o, "\n", &sv); ln;
+				     ln = strtok_r(NULL, "\n", &sv)) {
+					mkd_chomp(ln);
+					if (*ln)
+						mkd_vec_add_unique(&ds, ln);
+				}
+				free(o);
+				if (!ds.n)
+					puts("No cached icons to restore.");
+				else
+					rc = rcore("reset-delete", NULL, &ds,
+					           3);
+			}
+			vfree(&a);
+			vfree(&ds);
+		}
+	} else if (!strcmp(verb, "status")) {
+		query_status();
+		for (i = 0; i < ne; i++) {
+			e = &es[i];
+			if ((!e->app || mkd_dir_exists(e->tg)) && e->st != 1) {
+				printf("Cache mismatch: %s\n", e->tg);
+				rc = 1;
+			}
+		}
+		puts(rc ? "Icon cache differs from the theme." :
+		          "Icon cache matches the theme.");
 	} else {
 		die("unknown theme command: %s", verb);
 	}
-	for (i = 0; i < theme.nentries; i++) {
-		free(theme.entries[i].kind);
-		free(theme.entries[i].target);
-		free(theme.entries[i].image);
-		free(theme.entries[i].dir);
-		free(theme.entries[i].log);
+	for (i = 0; i < ne; i++) {
+		free(es[i].tg);
+		free(es[i].im);
+		free(es[i].dr);
 	}
-	for (i = 0; i < theme.nbackups; i++) {
-		free(theme.backups[i].dir);
-		free(theme.backups[i].target);
-	}
-	free(theme.entries);
-	free(theme.backups);
-	free(theme.table);
-	free(theme.state);
-	free(theme.core);
-	free(theme.appcore);
+	free(es);
+	free(tb);
+	free(co);
+	free(ac);
+	es = NULL;
+	ne = ec = 0;
+	tb = co = ac = NULL;
 	return rc;
 }
