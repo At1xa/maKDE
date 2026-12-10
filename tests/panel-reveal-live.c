@@ -1,10 +1,17 @@
 #define TEST_APPKIT
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "helpers.h"
 #include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
 #include <limits.h>
 #include <math.h>
 #include <spawn.h>
+
+#include "../src/objc.h"
 
 #include "../src/panel/space-reveal.h"
 

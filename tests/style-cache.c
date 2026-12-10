@@ -1,8 +1,14 @@
 #define TEST_APPKIT
-#include "helpers.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <spawn.h>
+#include "helpers.h"
 
 #include "../src/menubar/title-controller.h"
+#include "../src/objc.h"
 
 extern char **environ;
 

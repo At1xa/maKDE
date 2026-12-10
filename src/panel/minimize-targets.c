@@ -11,9 +11,6 @@
 #include "../objc.h"
 #include "minimize-targets.h"
 
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-
 static int (*psnforpid)(int, void *);
 
 static int

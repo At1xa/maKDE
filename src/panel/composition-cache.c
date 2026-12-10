@@ -5,8 +5,9 @@
 #include <objc/runtime.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "composition-cache.h"
 #include "retired-keys.h"

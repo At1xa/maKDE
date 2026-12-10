@@ -1,14 +1,19 @@
 #define TEST_APPKIT
-#include "helpers.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "helpers.h"
 
 #include "../src/menubar/panel-geometry.h"
 #include "../src/menubar/surface.h"
-#include "../src/objc-class.h"
+#include "../src/objc-hook.h"
+#include "../src/objc.h"
 #include "../src/panel/dock-items.h"
 #include "../src/panel/preview.h"
-#include "check.h"
 
 enum {
 	STYLE_BORDERLESS = 0,

@@ -1,7 +1,8 @@
 #define TEST_APPKIT
-#include "helpers.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -10,24 +11,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "helpers.h"
 
 #include "../src/dock/frame.h"
 #include "../src/menubar/status-pixels.h"
-#include "../src/objc-class.h"
+#include "../src/objc-hook.h"
+#include "../src/objc.h"
 #include "../src/panel/ax-menu-view.h"
 #include "../src/panel/dock-items.h"
 #include "../src/panel/preview.h"
 #include "../src/panel/remote-view.h"
 #include "../src/panel/task-applet.h"
-#include "check.h"
-
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
-#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
-#define MSG5(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5) \
-        ((R (*)(id, SEL, T1, T2, T3, T4, T5))objc_msgSend)(   \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5))
 
 enum {
 	STYLE_BORDERLESS = 0,

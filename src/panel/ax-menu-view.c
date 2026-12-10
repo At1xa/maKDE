@@ -10,9 +10,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../menubar/remote.h"
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "ax-menu-view.h"
 #include "menu-actions.h"

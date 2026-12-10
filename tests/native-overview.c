@@ -8,9 +8,7 @@
 #include <string.h>
 
 #include "../src/menubar/native-overview.h"
-#include "../src/objc-class.h"
-#include "../src/objc.h"
-#include "check.h"
+#include "../src/objc-hook.h"
 #include "helpers.h"
 
 static AXError test_observer_create(pid_t, AXObserverCallback,
@@ -23,7 +21,7 @@ static AXError test_add_notification(AXObserverRef, AXUIElementRef,
 static AXError test_copy_attr(AXUIElementRef, CFStringRef, CFTypeRef *);
 static CFTypeRef test_cf_retain(CFTypeRef);
 static void test_cf_release(CFTypeRef);
-static id test_cls(const char *);
+static Class test_get_class(const char *);
 
 static Class fake_app_cls;
 static pid_t fake_dock_pid;
@@ -34,23 +32,6 @@ static unsigned add_calls, fail_add_at, already_at;
 static int probe_blocks, probe_result;
 static dispatch_semaphore_t probe_entered, probe_proceed, probe_done;
 
-static id
-fake_running_apps(id self, SEL cmd, id bundle)
-{
-	id app;
-
-	(void)self;
-	(void)cmd;
-	if (!bundle ||
-	    !CFEqual((CFStringRef)bundle, CFSTR("com.apple.dock")) ||
-	    fake_dock_pid <= 0)
-		return MSG(id, (id)objc_getClass("NSArray"), "array");
-	app = MSG(id, MSG(id, (id)fake_app_cls, "alloc"), "init");
-	app = MSG(id, app, "autorelease");
-	return MSG2(id, (id)objc_getClass("NSArray"),
-	            "arrayWithObjects:count:", id *, &app, unsigned long, 1UL);
-}
-
 static pid_t
 fake_process_id(id self, SEL cmd)
 {
@@ -59,12 +40,12 @@ fake_process_id(id self, SEL cmd)
 	return fake_dock_pid;
 }
 
-static id
-test_cls(const char *name)
+static Class
+test_get_class(const char *name)
 {
 	if (name && !strcmp(name, "NSRunningApplication"))
-		return (id)fake_app_cls;
-	return (id)objc_getClass(name);
+		return fake_app_cls;
+	return objc_getClass(name);
 }
 
 static CFTypeRef
@@ -167,8 +148,7 @@ test_copy_attr(AXUIElementRef el, CFStringRef attr, CFTypeRef *out)
 	return kAXErrorAttributeUnsupported;
 }
 
-#undef CLS
-#define CLS(name) test_cls(name)
+#define objc_getClass test_get_class
 #define AXObserverCreate test_observer_create
 #define AXUIElementCreateApplication test_app_create
 #define AXUIElementSetMessagingTimeout test_set_timeout
@@ -186,7 +166,24 @@ test_copy_attr(AXUIElementRef el, CFStringRef attr, CFTypeRef *out)
 #undef AXUIElementSetMessagingTimeout
 #undef AXUIElementCreateApplication
 #undef AXObserverCreate
-#undef CLS
+#undef objc_getClass
+
+static id
+fake_running_apps(id self, SEL cmd, id bundle)
+{
+	id app;
+
+	(void)self;
+	(void)cmd;
+	if (!bundle ||
+	    !CFEqual((CFStringRef)bundle, CFSTR("com.apple.dock")) ||
+	    fake_dock_pid <= 0)
+		return MSG(id, (id)objc_getClass("NSArray"), "array");
+	app = MSG(id, MSG(id, (id)fake_app_cls, "alloc"), "init");
+	app = MSG(id, app, "autorelease");
+	return MSG2(id, (id)objc_getClass("NSArray"),
+	            "arrayWithObjects:count:", id *, &app, unsigned long, 1UL);
+}
 
 static void
 drain_main_queue(void)

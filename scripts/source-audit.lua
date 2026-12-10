@@ -1,9 +1,9 @@
+local proc = dofile((debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.') .. '/proc.lua')
 local files, text, lines = {}, {}, {}
-local extensions = {c=true, h=true, cpp=true, hpp=true, cc=true,
- m=true, mm=true, lua=true, sh=true}
+local extensions = {c=true, h=true, m=true, lua=true, S=true}
 local total, codefiles = 0, 0
-local input = assert(io.popen('git ls-files src'))
-for path in input:lines() do
+local list = proc.capture({'git', 'ls-files', 'src'})
+for path in list:gmatch('[^\n]+') do
  local f = assert(io.open(path, 'rb'))
  local data = f:read('*a'); f:close()
  files[#files + 1], text[path] = path, data
@@ -14,7 +14,6 @@ for path in input:lines() do
   total, codefiles = total + lines[path], codefiles + 1
  end
 end
-input:close()
 print('Production code lines:', total, 'files:', codefiles)
 local groups = {}
 for _, path in ipairs(files) do

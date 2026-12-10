@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "mb-objc.h"
 #include "status-contract.h"

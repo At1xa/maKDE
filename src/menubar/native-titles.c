@@ -2,10 +2,12 @@
 #include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "../objc.h"
-#include "appkit-method.h"
+#include "image-uuid.h"
 #include "native-titles.h"
 
 extern id NSApp;

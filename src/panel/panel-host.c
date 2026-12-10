@@ -25,10 +25,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "../asset-path.h"
 #include "../dock/app-menu.h"
@@ -85,17 +86,6 @@
 #include "window-spaces.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
-#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
-#define MSG5(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5) \
-        ((R (*)(id, SEL, T1, T2, T3, T4, T5))objc_msgSend)(   \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5))
-#define MSG6(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5, T6, a6)       \
-        ((R (*)(id, SEL, T1, T2, T3, T4, T5, T6))objc_msgSend)(             \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5), \
-                (a6))
 
 enum {
 	STYLE_BORDERLESS = 0,

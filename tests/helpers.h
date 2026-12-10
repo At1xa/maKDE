@@ -17,33 +17,36 @@
 #import <AppKit/AppKit.h>
 #elif defined(__OBJC__) && defined(TEST_FOUNDATION)
 #import <Foundation/Foundation.h>
-#elif defined(TEST_APPKIT) || defined(TEST_FOUNDATION)
-#include <CoreFoundation/CoreFoundation.h>
-#include <dispatch/dispatch.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
-#ifdef TEST_APPKIT
-#include <CoreGraphics/CoreGraphics.h>
-#endif
-#include "../src/objc.h"
 #endif
 
-static inline void test_failf(const char *file, int line, const char *fmt, ...) {
+static inline void
+test_failf(const char *file, int line, const char *fmt, ...)
+{
 	va_list ap;
+
 	fprintf(stderr, "%s:%d: ", file, line);
-	va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
 	fputc('\n', stderr);
 	exit(1);
 }
-static inline void test_check_line(int ok, const char *file, int line, const char *expr) {
-	if (!ok) test_failf(file, line, "failed %s", expr);
+static inline void
+test_check_line(int ok, const char *file, int line, const char *expr)
+{
+	if (!ok)
+		test_failf(file, line, "failed %s", expr);
 }
 #define TEST_H_ASSERT_(e) test_check_line(!!(e), __FILE__, __LINE__, #e)
 #ifndef CHECK
 #define CHECK(e) TEST_H_ASSERT_(e)
 #endif
 #ifndef CHECKF
-#define CHECKF(e, ...) do { if (!(e)) test_failf(__FILE__, __LINE__, __VA_ARGS__); } while (0)
+#define CHECKF(e, ...)                                               \
+        do {                                                         \
+                if (!(e))                                            \
+                        test_failf(__FILE__, __LINE__, __VA_ARGS__); \
+        } while (0)
 #endif
 #ifndef REQUIRE
 #define REQUIRE(e, msg) CHECKF((e), "%s", (msg))
@@ -51,6 +54,49 @@ static inline void test_check_line(int ok, const char *file, int line, const cha
 #ifndef TEST_LEN
 #define TEST_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #endif
+
+static inline int *
+check_counts_(void)
+{
+	static int counts[2];
+
+	return counts;
+}
+
+static inline void
+check_section(const char *name)
+{
+	printf("\n== %s\n", name);
+}
+
+static inline void
+check_that(int ok, const char *description)
+{
+	int *c = check_counts_();
+
+	printf("  %s  %s\n", ok ? "PASS" : "FAIL", description);
+	c[ok ? 0 : 1]++;
+}
+
+static inline void
+check_equal_ull(unsigned long long actual, unsigned long long expected,
+                const char *description)
+{
+	int ok = actual == expected;
+
+	check_that(ok, description);
+	if (!ok)
+		printf("        got %llu, expected %llu\n", actual, expected);
+}
+
+static inline int
+check_finish(const char *suite)
+{
+	int *c = check_counts_();
+
+	printf("\n%s: %d passed, %d failed\n", suite, c[0], c[1]);
+	return c[1] ? 1 : 0;
+}
 
 static inline char *test_vaprintf(const char *fmt, va_list ap) {
 	va_list copy;
@@ -156,9 +202,18 @@ static inline void test_read_buf(const char *path, char *buf, size_t cap) {
 	TEST_H_ASSERT_(!ferror(f) && fclose(f) == 0);
 	buf[n] = '\0';
 }
-static inline int test_is_file(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISREG(st.st_mode); }
-static inline int test_is_dir(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
-static inline int test_exists(const char *path) { struct stat st; return lstat(path, &st) == 0; }
+static inline int
+test_is_file(const char *path)
+{
+	struct stat st;
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+static inline int
+test_exists(const char *path)
+{
+	struct stat st;
+	return lstat(path, &st) == 0;
+}
 static inline int test_is_filef(const char *dir, const char *rel) {
 	char *p = test_aprintf("%s/%s", dir, rel); int ok = test_is_file(p); free(p); return ok;
 }
@@ -168,11 +223,18 @@ static inline int test_absentf(const char *dir, const char *rel) {
 static inline void test_symlink_tool(const char *binary, const char *path) {
 	test_mkdir_parents(path); TEST_H_ASSERT_(symlink(binary, path) == 0);
 }
-static inline void test_symlink_tools(const char *binary, const char *root, const char *const *rels, size_t n) {
-	for (size_t i = 0; i < n; i++) { char *p = test_aprintf("%s/%s", root, rels[i]); test_symlink_tool(binary, p); free(p); }
-}
-static inline void test_readlink_str(const char *path, char *buf, size_t cap) {
-	ssize_t n = readlink(path, buf, cap - 1); TEST_H_ASSERT_(n > 0 && (size_t)n < cap); buf[n] = '\0';
+static inline void
+test_symlink_tools(const char *binary, const char *root,
+                   const char *const *rels, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		char *p = test_aprintf("%s/%s", root, rels[i]);
+
+		test_symlink_tool(binary, p);
+		free(p);
+	}
 }
 static inline void test_silence_fd(int fd) {
 	int devnull = open("/dev/null", O_WRONLY);
@@ -288,31 +350,53 @@ static inline NSString *test_mkdtemp_ns(void) {
 	    withIntermediateDirectories:YES attributes:nil error:nil]);
 	return dir;
 }
-static inline int test_pump_runloop_until(BOOL (^done)(void), double timeout_s) {
-	if (!done) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false); return 1; }
-	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout_s];
+static inline int
+test_pump_runloop_until(BOOL (^done)(void), double timeout_s)
+{
+	NSDate *deadline;
+
+	if (!done) {
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false);
+		return 1;
+	}
+	deadline = [NSDate dateWithTimeIntervalSinceNow:timeout_s];
 	while (deadline.timeIntervalSinceNow > 0) {
-		if (done()) return 1;
+		if (done())
+			return 1;
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
 	}
 	return done();
 }
 
 #ifdef TEST_APPKIT
-static inline void test_app_init(int finish_launch) {
+static inline void
+test_app_init(int finish_launch)
+{
 	[NSApplication sharedApplication];
 	[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-	if (finish_launch) [NSApp finishLaunching];
+	if (finish_launch)
+		[NSApp finishLaunching];
 }
-static inline int test_pump_app_until(BOOL (^done)(void), double timeout_s) {
+static inline int
+test_pump_app_until(BOOL (^done)(void), double timeout_s)
+{
 	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout_s];
+
 	while (deadline.timeIntervalSinceNow > 0) {
-		if (done && done()) return 1;
-		NSDate *step = [NSDate dateWithTimeIntervalSinceNow:0.02];
-		if ([step compare:deadline] == NSOrderedDescending) step = deadline;
-		NSEvent *ev = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:step
-		    inMode:NSDefaultRunLoopMode dequeue:YES];
-		if (ev) [NSApp sendEvent:ev];
+		NSDate *step;
+		NSEvent *ev;
+
+		if (done && done())
+			return 1;
+		step = [NSDate dateWithTimeIntervalSinceNow:0.02];
+		if ([step compare:deadline] == NSOrderedDescending)
+			step = deadline;
+		ev = [NSApp nextEventMatchingMask:NSEventMaskAny
+					untilDate:step
+					   inMode:NSDefaultRunLoopMode
+					  dequeue:YES];
+		if (ev)
+			[NSApp sendEvent:ev];
 	}
 	return done ? done() : 1;
 }
@@ -336,36 +420,68 @@ static inline int test_pump_runloop_until(int (*done)(void *), void *ctx, double
 	if (!done) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false); return 1; }
 	deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
 	while (CFAbsoluteTimeGetCurrent() < deadline) {
-		if (done(ctx)) return 1;
+		if (done(ctx))
+			return 1;
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
 	}
 	return done(ctx);
 }
 
 #ifdef TEST_APPKIT
-static inline void test_app_init(int finish_launch) {
-	id app = MSG(id, CLS("NSApplication"), "sharedApplication");
-	MSG1(BOOL, app, "setActivationPolicy:", long, 2);
-	if (finish_launch) MSG(void, app, "finishLaunching");
+static inline void
+test_app_init(int finish_launch)
+{
+	id app = ((id (*)(id, SEL))objc_msgSend)(
+		(id)objc_getClass("NSApplication"),
+		sel_registerName("sharedApplication"));
+
+	((BOOL (*)(id, SEL, long))objc_msgSend)(
+		app, sel_registerName("setActivationPolicy:"), 2);
+	if (finish_launch)
+		((void (*)(id, SEL))objc_msgSend)(
+			app, sel_registerName("finishLaunching"));
 }
-static inline int test_pump_app_until(int (*done)(void *), void *ctx, double timeout_s) {
-	id app = MSG(id, CLS("NSApplication"), "sharedApplication");
+static inline int
+test_pump_app_until(int (*done)(void *), void *ctx, double timeout_s)
+{
+	id app = ((id (*)(id, SEL))objc_msgSend)(
+		(id)objc_getClass("NSApplication"),
+		sel_registerName("sharedApplication"));
 	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+
 	while (CFAbsoluteTimeGetCurrent() < deadline) {
 		double rem;
 		id step, ev;
-		if (done && done(ctx)) return 1;
+
+		if (done && done(ctx))
+			return 1;
 		rem = deadline - CFAbsoluteTimeGetCurrent();
-		if (rem > 0.02) rem = 0.02;
-		if (rem < 0) rem = 0;
-		step = MSG1(id, CLS("NSDate"), "dateWithTimeIntervalSinceNow:", double, rem);
-		ev = MSG4(id, app, "nextEventMatchingMask:untilDate:inMode:dequeue:",
-		    unsigned long, ~0UL, id, step, id, (id)kCFRunLoopDefaultMode, BOOL, YES);
-		if (ev) MSG1(void, app, "sendEvent:", id, ev);
+		if (rem > 0.02)
+			rem = 0.02;
+		if (rem < 0)
+			rem = 0;
+		step = ((id (*)(id, SEL, double))objc_msgSend)(
+			(id)objc_getClass("NSDate"),
+			sel_registerName("dateWithTimeIntervalSinceNow:"),
+			rem);
+		ev = ((id (*)(id, SEL, unsigned long, id, id,
+		              BOOL))objc_msgSend)(
+			app,
+			sel_registerName(
+				"nextEventMatchingMask:untilDate:inMode:"
+				"dequeue:"),
+			~0UL, step, (id)kCFRunLoopDefaultMode, YES);
+		if (ev)
+			((void (*)(id, SEL, id))objc_msgSend)(
+				app, sel_registerName("sendEvent:"), ev);
 	}
 	return done ? done(ctx) : 1;
 }
-static inline void test_pump_app_for(double seconds) { test_pump_app_until(NULL, NULL, seconds); }
+static inline void
+test_pump_app_for(double seconds)
+{
+	test_pump_app_until(NULL, NULL, seconds);
+}
 #endif
 #endif
 #endif

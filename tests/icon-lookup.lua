@@ -1,13 +1,11 @@
 -- Freedesktop icon lookup over disposable fixture themes.
+local proc = dofile((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".") .. "/../scripts/proc.lua")
 local tool = arg[1] or "build/icon-lookup"
-local root = os.tmpname()
-os.remove(root)
+local root = proc.mkdtemp("/tmp/mak4-iconlookup")
 
 local function write(path, text)
-	assert(os.execute("mkdir -p '" .. (root .. "/" .. path):match("(.*)/") .. "'"))
-	local f = assert(io.open(root .. "/" .. path, "w"))
-	f:write(text or "")
-	f:close()
+	proc.mkdir_p((root .. "/" .. path):match("(.*)/"))
+	proc.write_file(root .. "/" .. path, text or "")
 end
 
 local function readall(path)
@@ -25,9 +23,10 @@ local function check(ok, what)
 end
 
 local function expect(args, want, what)
-	local p = assert(io.popen(tool .. " -d '" .. root .. "' " .. args .. " 2>/dev/null"))
-	local got = p:read("*l")
-	p:close()
+	local argv = {tool, "-d", root}
+	for word in args:gmatch("%S+") do argv[#argv + 1] = word end
+	local r = proc.run(argv, {err_path = "/dev/null"})
+	local got = r.ok and r.out:match("^([^\n]+)") or nil
 	got = got and got:sub(#root + 2) or nil
 	check(got == want, what .. (got == want and "" or (": got " .. tostring(got))))
 end
@@ -77,7 +76,7 @@ for _, c in ipairs({
 write("breeze-dark/index.theme", "[Icon Theme]\nName=Breeze Dark\nInherits = parent , hicolor\nDirectories=22x22/status\n[22x22/status]\nSize=22\nType=Fixed\n")
 write("oxygen/index.theme", "[Icon Theme]\nName=Oxygen\nDirectories=22x22/status\n[22x22/status]\nSize=22\nType=Fixed\n")
 write("oxygen/22x22/status/fallback-icon.svg")
-assert(os.execute("printf '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' | gzip -c > '" .. root .. "/oxygen/22x22/status/compressed-icon.svgz'"))
+assert(proc.run({"gzip", "-c"}, {stdin = '<svg xmlns="http://www.w3.org/2000/svg"/>', out_path = root .. "/oxygen/22x22/status/compressed-icon.svgz"}).ok)
 
 for _, c in ipairs({
 	{"breeze-dark battery-low-symbolic 22", "parent/22x22/status/battery-low-symbolic.svg", "Inherits with spaces resolves parent theme"},
@@ -86,25 +85,25 @@ for _, c in ipairs({
 	{root .. "/breeze-dark/ fallback-icon 22", "oxygen/22x22/status/fallback-icon.svg", "trailing slash on theme dir resolves sibling oxygen fallback"},
 }) do expect(c[1], c[2], c[3]) end
 
-if os.execute("test -x build/svg-filter") == 0 then
-	assert(os.execute("printf '\\037\\213\\010\\000\\000\\000\\000\\000\\000\\003\\163\\001\\000' > '" .. root .. "/corrupt.svgz'"))
-	check(os.execute("build/svg-filter qt4 '" .. root .. "/corrupt.svgz' >/dev/null 2>&1") ~= 0,
+if proc.is_exec("build/svg-filter") then
+	proc.write_file(root .. "/corrupt.svgz", string.char(0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0x73, 1, 0))
+	check(not proc.run({"build/svg-filter", "qt4", root .. "/corrupt.svgz"}, {quiet = true}).ok,
 		"svg-filter fails non-zero on truncated/corrupt svgz")
 end
 
 local function find_vendor()
 	local env = os.getenv("MAK4_VENDOR_DIR")
 	if env ~= nil then
-		if env ~= "" and env ~= "none" and os.execute("test -d '" .. env .. "/oxygen-icons'") == 0 then
+		if env ~= "" and env ~= "none" and proc.is_dir(env .. "/oxygen-icons") then
 			return env
 		end
 		return nil
 	end
-	if os.execute("test -d vendor/oxygen-icons") == 0 then return "vendor" end
-	local p = io.popen("c=$(git rev-parse --git-common-dir 2>/dev/null) && [ -n \"$c\" ] && [ -d \"$c/../vendor/oxygen-icons\" ] && printf '%s/vendor\\n' \"$(cd \"$c/..\" && pwd)\"")
-	if p then
-		local l, ok = p:read("*l"), p:close()
-		if (ok == true or ok == 0) and l and l ~= "" then return l end
+	if proc.is_dir("vendor/oxygen-icons") then return "vendor" end
+	local r = proc.run({"git", "rev-parse", "--git-common-dir"}, {err_path = "/dev/null"})
+	local c = r.ok and r.out:match("^%s*(.-)%s*$") or ""
+	if c ~= "" and proc.is_dir(c .. "/../vendor/oxygen-icons") then
+		return proc.realpath(c .. "/..") .. "/vendor"
 	end
 	return nil
 end
@@ -200,46 +199,55 @@ end
 local vendor = find_vendor()
 local data = root .. "/xdg-data"
 write("xdg-data/plasma/desktoptheme/empty-marker", "")
-if os.execute("test -x build/icon-export") == 0 then
-	local oxy_colors, oxy_plasma, oxy_icons, vendor_env
+if proc.is_exec("build/icon-export") then
+	local oxy_colors, oxy_plasma, oxy_icons, vendor_val
 	write("xdg-data/icons/partial/index.theme",
 		"[Icon Theme]\nName=Partial\nInherits=oxygen\nDirectories=scalable/places\n[scalable/places]\nSize=48\nType=Scalable\nMinSize=16\nMaxSize=256\n")
 	write("xdg-data/icons/partial/scalable/places/custom-place.svg",
 		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#123456"/></svg>')
 	if vendor then
 		oxy_icons = vendor .. "/oxygen-icons"
-		assert(os.execute("ln -s '" .. oxy_icons .. "' '" .. data .. "/icons/oxygen'"))
+		proc.symlink(oxy_icons, data .. "/icons/oxygen")
 		oxy_colors = vendor .. "/oxygen/color-schemes/Oxygen.colors"
 		oxy_plasma = vendor .. "/oxygen/desktoptheme/oxygen"
-		vendor_env = "MAK4_VENDOR_DIR='" .. vendor .. "'"
+		vendor_val = vendor
 	else
 		seed_synthetic_kde("xdg-data", "synth-oxy")
 		oxy_icons = data .. "/icons/oxygen"
 		oxy_colors = root .. "/synth-oxy/oxygen.colors"
 		oxy_plasma = root .. "/synth-oxy/oxygen"
-		vendor_env = "MAK4_VENDOR_DIR=''"
+		vendor_val = ""
 	end
-	local rc = os.execute("MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " ./build/icon-export icons --icons '" .. data .. "/icons/partial' --out '" .. root .. "/out-partial' places/custom-place places/folder >/dev/null")
-	check(rc == 0 and io.open(root .. "/out-partial/places/folder/256.png", "rb") ~= nil,
+	local r = proc.run({
+		"./build/icon-export", "icons", "--icons", data .. "/icons/partial",
+		"--out", root .. "/out-partial", "places/custom-place", "places/folder",
+	}, {env = {MAK4_DATA_DIR = data, MAK4_VENDOR_DIR = vendor_val}, out_path = "/dev/null"})
+	check(r.ok and io.open(root .. "/out-partial/places/folder/256.png", "rb") ~= nil,
 		"icon-export partial scalable/ falls back to oxygen")
 
 	write("xdg-data/color-schemes/CustomRed.colors",
 		"[Colors:Window]\nForegroundNormal=221,34,51\nBackgroundNormal=10,20,30\n[Colors:Selection]\nBackgroundNormal=40,50,60\n")
 	for _, c in ipairs({
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--icons '" .. oxy_icons .. "' --scheme-colors '" .. data .. "/color-schemes/CustomRed.colors'", "out-cs", "text=221,34,51", nil, "icon-export --scheme-colors sets theme text color"},
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--icons '" .. oxy_icons .. "' --plasma '" .. oxy_plasma .. "' --colors '" .. data .. "/color-schemes/CustomRed.colors'", "out-cf", "text=221,34,51", nil, "icon-export --colors overrides plasma colors"},
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--icons '" .. oxy_icons .. "' --plasma '" .. oxy_plasma .. "'", "out-env-pl", "text=230,231,232", "background=0,0,0", "icon-export --plasma reads plasma/colors"},
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " MAK4_COLOR_SCHEME=CustomRed", "--icons '" .. oxy_icons .. "'", "out-mak4cs", "text=221,34,51", nil, "MAK4_COLOR_SCHEME applies when plasma theme has no colors"},
+		{nil, {"--icons", oxy_icons, "--scheme-colors", data .. "/color-schemes/CustomRed.colors"}, "out-cs", "text=221,34,51", nil, "icon-export --scheme-colors sets theme text color"},
+		{nil, {"--icons", oxy_icons, "--plasma", oxy_plasma, "--colors", data .. "/color-schemes/CustomRed.colors"}, "out-cf", "text=221,34,51", nil, "icon-export --colors overrides plasma colors"},
+		{nil, {"--icons", oxy_icons, "--plasma", oxy_plasma}, "out-env-pl", "text=230,231,232", "background=0,0,0", "icon-export --plasma reads plasma/colors"},
+		{"CustomRed", {"--icons", oxy_icons}, "out-mak4cs", "text=221,34,51", nil, "MAK4_COLOR_SCHEME applies when plasma theme has no colors"},
 	}) do
-		assert(os.execute(c[1] .. " ./build/icon-export tray " .. c[2] .. " --out '" .. root .. "/" .. c[3] .. "' >/dev/null"))
+		local argv = {"./build/icon-export", "tray"}
+		for _, a in ipairs(c[2]) do argv[#argv + 1] = a end
+		argv[#argv + 1] = "--out"
+		argv[#argv + 1] = root .. "/" .. c[3]
+		local env = {MAK4_DATA_DIR = data, MAK4_VENDOR_DIR = vendor_val}
+		if c[1] then env.MAK4_COLOR_SCHEME = c[1] end
+		assert(proc.run(argv, {env = env, out_path = "/dev/null"}).ok)
 		local txt = readall(root .. "/" .. c[3] .. "/colors")
 		check(txt:match(c[4]) ~= nil and (not c[5] or txt:match(c[5]) ~= nil), c[6])
 	end
 end
 
-if os.execute("test -x build/panel-export && test -x build/tasks-export") == 0 then
+if proc.is_exec("build/panel-export") and proc.is_exec("build/tasks-export") then
 	local empty = root .. "/empty-data"
-	assert(os.execute("mkdir -p '" .. empty .. "'"))
+	proc.mkdir_p(empty)
 	if not vendor and not io.open(data .. "/plasma/desktoptheme/breeze/widgets/panel-background.svg", "r") then
 		seed_synthetic_kde("xdg-data", "synth-oxy")
 	end
@@ -248,21 +256,21 @@ if os.execute("test -x build/panel-export && test -x build/tasks-export") == 0 t
 	write("xdg-data/color-schemes/BrightRed.colors", "[Colors:Window]\nForegroundNormal=255,0,0\nBackgroundNormal=254,1,2\n[Colors:Selection]\nBackgroundNormal=0,255,0\n")
 	write("bad-style.svg", '<svg xmlns="http://www.w3.org/2000/svg"><style id="current-color-scheme">.ColorScheme-Text{color:#000;}<rect id="north-center" width="10" height="10"/></svg>')
 
-	local vendor_env = vendor and ("MAK4_VENDOR_DIR='" .. vendor .. "' MAK4_DATA_DIR='" .. empty .. "'") or ("MAK4_VENDOR_DIR='' MAK4_DATA_DIR='" .. data .. "'")
-	local comma_env = vendor and ("MAK4_VENDOR_DIR='" .. vendor .. "' MAK4_DATA_DIR='" .. data .. "'") or ("MAK4_VENDOR_DIR='' MAK4_DATA_DIR='" .. data .. "'")
+	local vendor_env = vendor and {MAK4_VENDOR_DIR = vendor, MAK4_DATA_DIR = empty} or {MAK4_VENDOR_DIR = "", MAK4_DATA_DIR = data}
+	local comma_env = {MAK4_VENDOR_DIR = vendor or "", MAK4_DATA_DIR = data, MAK4_COLOR_SCHEME = "BrightRed"}
 	for _, tool in ipairs({"panel-export", "tasks-export"}) do
-		check(os.execute(vendor_env .. " ./build/" .. tool .. " oxygen '" .. root .. "/out-ox-" .. tool .. "' >/dev/null 2>&1") == 0,
+		check(proc.run({"./build/" .. tool, "oxygen", root .. "/out-ox-" .. tool}, {env = vendor_env, quiet = true}).ok,
 			tool .. " oxygen succeeds without being shadowed by empty data dir")
-		check(os.execute(comma_env .. " MAK4_COLOR_SCHEME=BrightRed ./build/" .. tool .. " comma-child '" .. root .. "/out-comma-" .. tool .. "' >/dev/null 2>&1") == 0,
+		check(proc.run({"./build/" .. tool, "comma-child", root .. "/out-comma-" .. tool}, {env = comma_env, quiet = true}).ok,
 			tool .. " resolves comma-separated X-Plasma-FallbackTheme")
-		if tool == "panel-export" and os.execute("test -x build/theme-frames-test") == 0 then
-			check(os.execute("./build/theme-frames-test '" .. root .. "/out-comma-panel-export=254,1,2' >/dev/null 2>&1") == 0,
+		if tool == "panel-export" and proc.is_exec("build/theme-frames-test") then
+			check(proc.run({"./build/theme-frames-test", root .. "/out-comma-panel-export=254,1,2"}, {quiet = true}).ok,
 				"MAK4_COLOR_SCHEME overrides fallback colors when child theme has no colors")
 		end
-		check(os.execute("./build/" .. tool .. " '" .. root .. "/bad-style.svg' '" .. root .. "/out-bad-" .. tool .. "' '" .. data .. "/color-schemes/BrightRed.colors' >/dev/null 2>&1") ~= 0,
+		check(not proc.run({"./build/" .. tool, root .. "/bad-style.svg", root .. "/out-bad-" .. tool, data .. "/color-schemes/BrightRed.colors"}, {quiet = true}).ok,
 			tool .. " rejects unclosed current-color-scheme style without hanging")
 	end
 end
 
-os.execute("rm -r '" .. root .. "'")
+proc.rm_rf(root)
 os.exit(failed)

@@ -3,7 +3,8 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
 #include <string.h>
-#include "../src/panel/status-discovery.h"
+
+#include "panel/status-discovery.h"
 
 static int
 intvalue(CFDictionaryRef dict, CFStringRef key, int fallback)

@@ -17,7 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "dock-badges.h"
 

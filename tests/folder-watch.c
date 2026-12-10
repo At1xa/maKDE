@@ -4,7 +4,6 @@
 #include <unistd.h>
 
 #include "../src/finder/watch.h"
-#include "check.h"
 #include "helpers.h"
 
 static unsigned events = 0;

@@ -8,9 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
+#include "../objc-hook.h"
 #include "../objc.h"
-#include "../objc-class.h"
 #include "mb-objc.h"
 #include "menu-accessibility.h"
 #include "menu-model.h"

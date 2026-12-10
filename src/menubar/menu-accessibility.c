@@ -6,10 +6,11 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../inject/calls.h"
+#include "../objc-hook.h"
 #include "../objc.h"
-#include "../objc-class.h"
 #include "mb-objc.h"
 #include "menu-accessibility.h"
 #include "weak-ivar.h"

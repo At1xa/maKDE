@@ -6,9 +6,10 @@
 #include <objc/runtime.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include "../objc-hook.h"
 #include "../objc.h"
-#include "../objc-class.h"
 #include "status-canvas.h"
 #include "status-entry.h"
 #include "status-order-key.h"

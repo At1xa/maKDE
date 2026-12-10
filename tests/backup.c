@@ -9,12 +9,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "../src/icon-bitmap.h"
 #include "../src/util.h"
 #include "../src/icon-cache.h"
-#include "check.h"
 #include "helpers.h"
 
 char *argv0 = "backup-test";

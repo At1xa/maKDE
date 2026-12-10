@@ -33,7 +33,7 @@
 #define FL_SWIFT (ivar_getTypeEncoding(floor_layer)[0] == '\0')
 #define TILE_OK(t) \
         ((t) &&    \
-         (!dock_responds((t), "valid") || MSG(unsigned char, (t), "valid")))
+         (!mak4_responds((t), "valid") || MSG(unsigned char, (t), "valid")))
 #define ORIG(i, fn) ((fn)imp_s[i].original)
 #define IVP(iv) ((char *)dock + ivar_getOffset(iv))
 #define CACHE(r)                                        \
@@ -612,7 +612,7 @@ sw_alloc_init(Class c, const char *sel, id arg)
 	if (!arg || !c)
 		return nil;
 	o = MID((id)c, "alloc");
-	if (dock_responds(o, sel))
+	if (mak4_responds(o, sel))
 		return MSG1(id, o, sel, id, arg);
 	MV(o, "release");
 	return nil;
@@ -639,16 +639,16 @@ sw_tile_image(id self, SEL c UN, unsigned char *uses_glass, id *filter)
 	                           "initWithBundleIdentifier:", d->bundle_id)))
 		return nil;
 	desc = MID((id)dc, "alloc");
-	if (dock_responds(desc, "initWithSize:scale:"))
+	if (mak4_responds(desc, "initWithSize:scale:"))
 		desc = MSG2(id, desc, "initWithSize:scale:", CGSize, sz,
 		            double, 2.0);
 	else {
 		MV(desc, "release");
 		desc = nil;
 	}
-	if (desc && dock_responds(icon, "prepareImageForDescriptor:"))
+	if (desc && mak4_responds(icon, "prepareImageForDescriptor:"))
 		img = MSG1(id, icon, "prepareImageForDescriptor:", id, desc);
-	if (img && dock_responds(img, "CGImage"))
+	if (img && mak4_responds(img, "CGImage"))
 		cg = MSG(CGImageRef, img, "CGImage");
 	if (cg)
 		cg = (CGImageRef)CFAutorelease(CGImageRetain(cg));
@@ -1053,7 +1053,7 @@ hastile(id contents, CFTypeRef app)
 	for (i = 0; i < n; i++) {
 		id t = mak4_at(contents, i);
 
-		if (dock_responds(t, "psn") && (cand = MSG(Psn *, t, "psn")) &&
+		if (mak4_responds(t, "psn") && (cand = MSG(Psn *, t, "psn")) &&
 		    cand->high == psn.high && cand->low == psn.low)
 			return 1;
 	}
@@ -1104,9 +1104,9 @@ dispose_tiles(void)
 		id t = mak4_at(snap, i);
 
 		if (!array_contains_identical(mini, t) &&
-		    dock_responds(t, "willBeRemovedFromDock"))
+		    mak4_responds(t, "willBeRemovedFromDock"))
 			MV(t, "willBeRemovedFromDock");
-		if (dock_responds(t, "removeLayer"))
+		if (mak4_responds(t, "removeLayer"))
 			MV(t, "removeLayer");
 	}
 	if (n && ic &&
@@ -1128,7 +1128,7 @@ dispose_tiles(void)
 	if (guids && CFGetTypeID(guids) == CFSetGetTypeID())
 		CFSetRemoveAllValues((CFMutableSetRef)guids);
 	lbl = MID(dock, "labelLayer");
-	if (dock_responds(lbl, "detach"))
+	if (mak4_responds(lbl, "detach"))
 		MV(lbl, "detach");
 	for (i = 0; i < NSETTERS; i++)
 		MV1(dock, tile_setters[i], id, nil);
@@ -1233,7 +1233,7 @@ restore_pref_tiles(CFStringRef key, int mode, id reason)
 			MV(dock, "addFloorRecentSeparator");
 			sep_added = 1;
 		}
-		if (mode == 1 && dock_responds(t, "setIsRecent:"))
+		if (mode == 1 && mak4_responds(t, "setIsRecent:"))
 			MV1(t, "setIsRecent:", unsigned char, 1);
 		MV2(dock, "addTile:forReason:", id, t, id, reason);
 	}
@@ -1281,7 +1281,7 @@ recreate_window(uint32_t cid)
 		return nil;
 	set_bar_ivar(bar_window, w);
 	layer = MID(w, "layer");
-	if (dock_responds(layer, "setAllowsGroupBlending:"))
+	if (mak4_responds(layer, "setAllowsGroupBlending:"))
 		MV1(layer, "setAllowsGroupBlending:", unsigned char, 0);
 	wid = MSG(uint32_t, w, "wid");
 	if (wid && trustedforobscuring)

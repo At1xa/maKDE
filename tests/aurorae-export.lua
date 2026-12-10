@@ -1,15 +1,13 @@
 -- aurorae-export on a disposable Aurorae theme: every runtime file, the
 -- state fallbacks and the button size fitted into the 22 pt square.
+local proc = dofile((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".") .. "/../scripts/proc.lua")
 local tool = arg[1] or "build/aurorae-export"
-local root = os.tmpname()
-os.remove(root)
+local root = proc.mkdtemp("/tmp/mak4-aurorae")
 local theme, out = root .. "/fixture", root .. "/out"
-assert(os.execute("mkdir -p " .. theme))
+proc.mkdir_p(theme)
 
 local function write(path, text)
-	local f = assert(io.open(path, "w"))
-	f:write(text)
-	f:close()
+	proc.write_file(path, text)
 end
 
 -- A 30 x 20 button: each state a full rectangle of its own colour.
@@ -38,7 +36,7 @@ local function read(name)
 	f:close()
 	return s
 end
-check(os.execute(tool .. " " .. theme .. " " .. out .. " >/dev/null") == 0, "the exporter succeeds")
+check(proc.run({tool, theme, out}, {quiet = true}).ok, "the exporter succeeds")
 local count = 0
 for _, kind in ipairs{"close", "minimize", "maximize", "restore"} do
 	for _, state in ipairs{"active", "inactive", "hover", "pressed", "disabled"} do
@@ -57,21 +55,20 @@ check(read("close_disabled@2x.png") ~= read("close_inactive@2x.png"), "deactivat
 check(read("restore_pressed@2x.png") == read("maximize_pressed@2x.png"), "restore falls back to maximize")
 check(read("close_active_dark@1x.png") == read("close_active@1x.png"), "dark files repeat the artwork")
 -- 30 x 20 fitted into 44 x 44 at 2x: 44 x 29.33, centred, so the top rows stay clear.
-local p = assert(io.popen("sips -g pixelWidth -g pixelHeight " .. out .. "/close_active@2x.png"))
-local info = p:read("*a")
-p:close()
+local sres = proc.run({"sips", "-g", "pixelWidth", "-g", "pixelHeight", out .. "/close_active@2x.png"})
+local info = sres.out
 check(info:match("pixelWidth: 44") and info:match("pixelHeight: 44"), "the 2x canvas is 44 x 44 pixels")
 local uncompressed_close = read("close_active@2x.png")
-assert(os.execute("gzip -c '" .. theme .. "/close.svg' > '" .. theme .. "/close.svgz'"))
+assert(proc.run({"gzip", "-c", theme .. "/close.svg"}, {out_path = theme .. "/close.svgz"}).ok)
 os.remove(theme .. "/close.svg")
-check(os.execute(tool .. " " .. theme .. " " .. out .. " >/dev/null") == 0, "svgz Aurorae button export succeeds")
+check(proc.run({tool, theme, out}, {quiet = true}).ok, "svgz Aurorae button export succeeds")
 check(read("close_active@2x.png") == uncompressed_close, "svgz button renders identically to svg")
 os.remove(theme .. "/close.svgz")
 -- Unclosed <style id="current-color-scheme"> with [COLORS] must fail cleanly without hanging
 write(theme .. "/close.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><style id="current-color-scheme">.ColorScheme-Text{color:#000;}<rect id="active-center" width="30" height="20"/></svg>')
 write(root .. "/test.colors", "[Colors:Window]\nForegroundNormal=255,0,0\n")
-check(os.execute(tool .. " " .. theme .. " " .. out .. " " .. root .. "/test.colors >/dev/null 2>&1") ~= 0, "unclosed current-color-scheme style fails cleanly without hanging")
+check(not proc.run({tool, theme, out, root .. "/test.colors"}, {quiet = true}).ok, "unclosed current-color-scheme style fails cleanly without hanging")
 os.remove(theme .. "/close.svg")
-check(os.execute(tool .. " " .. theme .. " " .. out .. " >/dev/null 2>&1") ~= 0, "a theme without a close button fails")
-os.execute("rm -r " .. root)
+check(not proc.run({tool, theme, out}, {quiet = true}).ok, "a theme without a close button fails")
+proc.rm_rf(root)
 os.exit(failed)

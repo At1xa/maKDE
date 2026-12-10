@@ -4,10 +4,13 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "../src/util.h"
@@ -129,8 +132,10 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 		"assets/icons/places/folder/256.png",
 	};
 	static const char *const excluded[] = {
-		"build/mak4",     "build/mak4-sync",  "build/mak4-hash",
-		"assets/sources", "assets/.DS_Store", "assets/tasks/frames",
+		"build/mak4",
+		"assets/sources",
+		"assets/.DS_Store",
+		"assets/tasks/frames",
 	};
 	static const char *const signed_bins[] = {
 		"build/mak4-root",

@@ -7,9 +7,10 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "../objc-hook.h"
 #include "../objc.h"
-#include "../objc-class.h"
 #include "menu-model.h"
 
 static Class modelclass;

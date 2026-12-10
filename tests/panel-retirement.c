@@ -33,19 +33,72 @@ named(CFDictionaryRef window, CFStringRef key, const char *name)
 	       !strcmp(text, name);
 }
 
+static char *
+capture_argv(char *const argv[])
+{
+	int p[2];
+	pid_t ch;
+	char *text = NULL;
+	size_t size = 0, used = 0;
+	ssize_t n;
+
+	if (pipe(p) < 0)
+		return NULL;
+	fflush(NULL);
+	ch = fork();
+	if (ch < 0) {
+		close(p[0]);
+		close(p[1]);
+		return NULL;
+	}
+	if (!ch) {
+		close(p[0]);
+		if (dup2(p[1], STDOUT_FILENO) < 0 ||
+		    dup2(p[1], STDERR_FILENO) < 0)
+			_exit(127);
+		close(p[1]);
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	close(p[1]);
+	for (;;) {
+		char *next;
+
+		if (used + 4096 + 1 > size) {
+			size = size ? size * 2 : 8192;
+			if (!(next = realloc(text, size))) {
+				free(text);
+				close(p[0]);
+				test_wait_pid(ch);
+				return NULL;
+			}
+			text = next;
+		}
+		n = read(p[0], text + used, size - used - 1);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		used += (size_t)n;
+	}
+	close(p[0]);
+	test_wait_pid(ch);
+	if (!text)
+		return NULL;
+	text[used] = '\0';
+	return text;
+}
+
 static int
 pid(const char *name)
 {
-	char command[128];
-	FILE *output;
+	char *argv[4] = { "pgrep", "-x", (char *)name, NULL };
+	char *output = capture_argv(argv);
 	int value = 0;
 
-	snprintf(command, sizeof(command), "pgrep -x %s", name);
-	if (!(output = popen(command, "r")))
-		return 0;
-	if (fscanf(output, "%d", &value) != 1)
+	if (output && sscanf(output, "%d", &value) != 1)
 		value = 0;
-	pclose(output);
+	free(output);
 	return value;
 }
 
@@ -53,20 +106,20 @@ pid(const char *name)
 static int
 retiredclocks(const char *libexec, int owner)
 {
-	char command[1024], line[8192];
+	char binary[1024], owner_s[32];
+	char *argv[6] = { binary,  (char *)libexec, "status",
+	                  "--pid", owner_s,         NULL };
 	const char *field;
-	FILE *output;
+	char *output;
 	int value = -1;
 
-	snprintf(command, sizeof(command),
-	         "'%s/build/menubar-status' '%s' status --pid %d 2>&1",
-	         libexec, libexec, owner);
-	if (!(output = popen(command, "r")))
+	snprintf(binary, sizeof(binary), "%s/build/menubar-status", libexec);
+	snprintf(owner_s, sizeof(owner_s), "%d", owner);
+	if (!(output = capture_argv(argv)))
 		return -1;
-	while (fgets(line, sizeof(line), output))
-		if ((field = strstr(line, "retiredClocks=")))
-			value = atoi(field + strlen("retiredClocks="));
-	pclose(output);
+	if ((field = strstr(output, "retiredClocks=")))
+		value = atoi(field + strlen("retiredClocks="));
+	free(output);
 	return value;
 }
 
@@ -77,29 +130,16 @@ retiredclocks(const char *libexec, int owner)
 static int
 statuswindow(const char *libexec, int owner, int number)
 {
-	char command[1024], needle[32], *text = NULL, *at, next;
-	size_t size = 0, used = 0, n;
-	FILE *output;
+	char binary[1024], owner_s[32], needle[32];
+	char *argv[6] = { binary,  (char *)libexec, "inspect",
+	                  "--pid", owner_s,         NULL };
+	char *text, *at, next;
 	int listed;
 
-	snprintf(command, sizeof(command),
-	         "'%s/build/menubar-status' '%s' inspect --pid %d 2>&1",
-	         libexec, libexec, owner);
-	if (!(output = popen(command, "r")))
+	snprintf(binary, sizeof(binary), "%s/build/menubar-status", libexec);
+	snprintf(owner_s, sizeof(owner_s), "%d", owner);
+	if (!(text = capture_argv(argv)))
 		return 1;
-	do {
-		if (used + 4096 + 1 > size &&
-		    !(text = realloc(text, size = size * 2 + 8192))) {
-			pclose(output);
-			return 1;
-		}
-		n = fread(text + used, 1, size - used - 1, output);
-		used += n;
-	} while (n);
-	pclose(output);
-	if (!text)
-		return 1;
-	text[used] = 0;
 	/* JSON key order is not fixed: the number ends at ',' or '}'. */
 	snprintf(needle, sizeof(needle), "\"window\":%d", number);
 	listed = !strstr(text, "\"omittedLogicalItems\":0");

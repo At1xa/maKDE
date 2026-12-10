@@ -7,11 +7,6 @@
 #include "../objc.h"
 #include "background-layers.h"
 
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
-#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
-
 static struct saved {
 	id l, p;
 	unsigned idx, ord;

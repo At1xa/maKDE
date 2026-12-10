@@ -2,13 +2,17 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
 #include <limits.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include "icon-bitmap.h"
 #include "util.h"

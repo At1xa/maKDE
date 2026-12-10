@@ -1,4 +1,8 @@
 #define TEST_FOUNDATION
+#include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "helpers.h"
 #include "../src/panel/status-launch.h"
 

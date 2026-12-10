@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 #include "../dock/frame.h"
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "panel-appearance.h"
 #include "panel-blur.h"
@@ -28,10 +28,6 @@
 #include "panel-background.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
-#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
 
 extern id const kCAGravityResize;
 extern id const kCAAnimationDiscrete;

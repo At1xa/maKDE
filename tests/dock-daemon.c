@@ -1,6 +1,11 @@
 #define TEST_FOUNDATION
 #define TEST_MACH
+#include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "helpers.h"
+#include "../src/objc.h"
 #include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
 #include <mach/mig_errors.h>

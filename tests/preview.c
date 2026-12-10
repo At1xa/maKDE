@@ -18,7 +18,6 @@ static Class fixture_class(const char *name) {
 #include "../src/finder/preview.c"
 #undef objc_getClass
 
-#include "check.h"
 #include "helpers.h"
 
 static void copy_artwork(const char *to) {

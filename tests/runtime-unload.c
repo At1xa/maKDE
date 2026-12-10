@@ -4,12 +4,19 @@
  * usage: runtime-unload DYLIB ENTRY|port RESTORE [ARGUMENT]
  */
 #define TEST_APPKIT
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "helpers.h"
 #include <copyfile.h>
 #include <dlfcn.h>
 #include <libgen.h>
 #include <mach-o/dyld.h>
 #include <stdint.h>
+
+#include "../src/objc.h"
 
 extern id NSTemporaryDirectory(void);
 

@@ -1,4 +1,4 @@
-package.path = 'src/?.lua;' .. package.path
+package.path = 'tests/?.lua;' .. package.path
 local ffi, proc = require('ffi'), require('proc')
 ffi.cdef[[char *mkdtemp(char *); char *getcwd(char *, size_t); int setenv(const char *, const char *, int);]]
 local path = ffi.new('char[64]', '/private/tmp/mak4-inject-test.XXXXXX')

@@ -1,3 +1,5 @@
+#include <stdint.h>
+
 #include "helpers.h"
 
 #include "../src/asset-path.h"

@@ -1,16 +1,20 @@
 /* Custom window buttons: replace AppKit visual providers and legacy cell. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#include "../inject/unload.h"
 #include "../dock/port.h"
 #include "../image.h"
 #include "../objc.h"

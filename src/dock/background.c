@@ -1,6 +1,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -8,8 +9,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../inject/calls.h"
+#include "../inject/unload.h"
 #include "../objc-hook.h"
 #include "../objc.h"
 #include "background-layers.h"

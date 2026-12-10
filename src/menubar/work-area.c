@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #include "../objc.h"
-#include "appkit-method.h"
+#include "image-uuid.h"
 #include "notification-padding.h"
 #include "work-area.h"
 

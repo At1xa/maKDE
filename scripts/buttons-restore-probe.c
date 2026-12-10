@@ -1,5 +1,7 @@
 #define TEST_APPKIT
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 
 #include "../tests/helpers.h"
 #include "probe-helpers.h"

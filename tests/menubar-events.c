@@ -1,7 +1,13 @@
 #define TEST_APPKIT
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "helpers.h"
 
 #include "../src/menubar/native-events.h"
+#include "../src/objc.h"
 
 static unsigned mice, keys, originals;
 static long begunMode;

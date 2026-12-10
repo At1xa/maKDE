@@ -1,6 +1,13 @@
 #define TEST_APPKIT
-#include "helpers.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <stdint.h>
+#include "helpers.h"
+
+#include "../src/objc.h"
 
 enum {
 	STEP_MINIMIZE = 1,

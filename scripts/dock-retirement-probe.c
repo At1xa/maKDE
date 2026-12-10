@@ -2,8 +2,15 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
+#include "../src/objc.h"
 #include "probe-helpers.h"
 
 static intptr_t slide;
@@ -46,8 +53,8 @@ tilecount(id bar, int pid)
 
 	if (!getpsn || getpsn(pid, &psn))
 		return -1;
-	contents = bar ? msg_id(bar, "tiles") : nil;
-	n = contents ? msg_ulong(contents, "count") : 0;
+	contents = bar ? MSG(id, bar, "tiles") : nil;
+	n = contents ? mak4_count(contents) : 0;
 	for (i = 0; i < n; i++) {
 		id tile = ((id (*)(id, SEL, unsigned long))objc_msgSend)(
 			contents, sel_registerName("objectAtIndex:"), i);
@@ -129,21 +136,21 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *info)
 		return NULL;
 	unfair_lock(lock);
 	bar = *(id *)(0x100329ba8ULL + slide);
-	window = bar ? msg_id(bar, "window") : nil;
-	copy = bar ? msg_id(bar, "windowCopy") : nil;
+	window = bar ? MSG(id, bar, "window") : nil;
+	copy = bar ? MSG(id, bar, "windowCopy") : nil;
 	floor = read_floor(bar);
-	tiles = bar ? msg_id(bar, "tiles") : nil;
-	tcount = tiles ? msg_ulong(tiles, "count") : 0;
+	tiles = bar ? MSG(id, bar, "tiles") : nil;
+	tcount = tiles ? mak4_count(tiles) : 0;
 	if (window)
 		current = ((uint32_t (*)(id, SEL))objc_msgSend)(
 			window, sel_registerName("wid"));
 	if (!strcmp(cmd, "remember"))
 		previous = current;
 	else if (!strcmp(cmd, "copy") && !copy) {
-		id c = msg_cls("DockWindowCopy", "new");
+		id c = MSG(id, CLS("DockWindowCopy"), "new");
 
 		found = c != nil;
-		msg_void(c, "release");
+		MSG(void, c, "release");
 	} else if (sscanf(cmd, "tile:%d", &pid) == 1 && pid > 0)
 		found = tilecount(bar, pid);
 	else if (strcmp(cmd, "status")) {

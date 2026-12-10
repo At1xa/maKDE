@@ -1,7 +1,10 @@
 #define TEST_APPKIT
-#include "helpers.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include "helpers.h"
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -10,12 +13,12 @@
 #include <unistd.h>
 
 #include "../src/dock/app-menu.h"
-#include "../src/objc-class.h"
+#include "../src/objc-hook.h"
+#include "../src/objc.h"
 #include "../src/panel/app-windows.h"
 #include "../src/panel/dock-items.h"
 #include "../src/panel/dock-options.h"
 #include "../src/panel/dock-spaces.h"
-#include "check.h"
 
 enum {
 	MOD_SHIFT = 1UL << 17,

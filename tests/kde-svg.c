@@ -9,12 +9,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <zlib.h>
 
 #include "../src/kde-svg.h"
 #include "../src/util.h"
-#include "check.h"
+#include "helpers.h"
 
 char *argv0 = "kde-svg-test";
 

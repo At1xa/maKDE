@@ -12,11 +12,6 @@
 #define ERECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
 #define EPSN "{CPSProcessSerNum=II}"
 
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
-#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
-
 #define ENT dispatch_group_enter(mak4_calls())
 #define LV dispatch_group_leave(mak4_calls())
 #define LK(l) pthread_mutex_lock(&(l))
@@ -41,13 +36,6 @@ dock_fail(const char **err, const char *msg)
 	if (err)
 		*err = msg;
 	return -1;
-}
-
-static inline int
-dock_responds(id o, const char *sel)
-{
-	return o && class_respondsToSelector(object_getClass(o),
-	                                     sel_registerName(sel));
 }
 
 static inline Class

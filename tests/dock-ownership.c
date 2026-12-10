@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/dock/universal-owner.h"
+#include "universal-owner.h"
 
 static void
 req(int ok, const char *expr, int line)

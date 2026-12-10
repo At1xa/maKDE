@@ -1,9 +1,17 @@
-#define TEST_APPKIT
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
 #include <math.h>
 
-#include "../src/dock/frame.h"
+static CFArrayRef observe_coverage(CFDictionaryRef config);
+
+#define mak4_background_coverage observe_coverage
+#include "../src/menubar/panel-background.c"
+#undef mak4_background_coverage
+
+CFArrayRef mak4_background_coverage(CFDictionaryRef config);
+
 #include "../src/image.h"
-#include "../src/menubar/window-coverage.h"
 #include "helpers.h"
 
 static id query_window;
@@ -21,11 +29,6 @@ observe_coverage(CFDictionaryRef config)
 	}
 	return mak4_background_coverage(config);
 }
-
-#define mak4_background_coverage observe_coverage
-#include "../src/menubar/panel-background.c"
-#undef mak4_background_coverage
-#include "check.h"
 
 static CGRect
 get_frame(id o)
@@ -1369,7 +1372,8 @@ main(void)
 	mak4_put(docked, "thickness", mak4_integer(48));
 	mak4_put(docked, "blurStrength", mak4_integer(5));
 
-	test_app_init(0);
+	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
+	     "setActivationPolicy:", long, 2);
 	screens = MID(CLS("NSScreen"), "screens");
 	first_screen = mak4_count(screens) ? mak4_at(screens, 0) : nil;
 	check_that(mak4_coverage_primary_height() ==

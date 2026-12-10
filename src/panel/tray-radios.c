@@ -5,9 +5,10 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../menubar/wifi-level.h"
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "tray-radios.h"
 

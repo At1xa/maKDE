@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 #include "../src/menubar/native-titles.h"
-#include "../src/menubar/appkit-method.h"
+#include "../src/menubar/image-uuid.h"
 
 static unsigned actions;
 

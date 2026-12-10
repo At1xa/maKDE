@@ -1,4 +1,4 @@
-package.path = 'src/?.lua;' .. package.path
+package.path = 'tests/?.lua;' .. package.path
 local ffi, proc = require('ffi'), require('proc')
 ffi.cdef[[
 uint64_t mach_absolute_time(void);

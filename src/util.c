@@ -5,20 +5,35 @@
  * die("open %s:", path) prints "prog: open x: <system reason>"; a message
  * ending in ':' gets strerror(errno) appended.
  */
+#include <CommonCrypto/CommonDigest.h>
 #include <copyfile.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
+#include <limits.h>
+#include <spawn.h>
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/clonefile.h>
+#include <sys/event.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "util.h"
+
+extern char **environ;
 
 void
 die(const char *fmt, ...)
@@ -65,6 +80,28 @@ erealloc(void *p, size_t size)
 }
 
 int
+mak4_stat_is(const char *path, mode_t mask)
+{
+	struct stat st;
+
+	if (!path || !*path || stat(path, &st) < 0)
+		return 0;
+	return !mask || (st.st_mode & S_IFMT) == mask;
+}
+
+int
+mak4_file_exists(const char *path)
+{
+	return path && *path && access(path, F_OK) == 0;
+}
+
+int
+mak4_dir_exists(const char *path)
+{
+	return mak4_stat_is(path, S_IFDIR);
+}
+
+int
 mak4_copy_file(const char *src, const char *dst, unsigned mode)
 {
 	struct stat st;
@@ -74,7 +111,7 @@ mak4_copy_file(const char *src, const char *dst, unsigned mode)
 		return -1;
 	if (fstat(in, &st) == 0 &&
 	    (out = open(dst, O_WRONLY | O_CREAT | O_TRUNC,
-		mode ? mode : (unsigned)st.st_mode & 07777)) >= 0) {
+	                mode ? mode : (unsigned)st.st_mode & 07777)) >= 0) {
 		result = fcopyfile(in, out, NULL, COPYFILE_DATA);
 		if (!result && mode)
 			result = fchmod(out, mode);
@@ -91,6 +128,122 @@ mak4_copy_file(const char *src, const char *dst, unsigned mode)
 	return result;
 }
 
+int
+mak4_copy_tree(const char *src, const char *dst, int overwrite)
+{
+	struct stat st;
+	struct dirent *e;
+	DIR *dir;
+	char link[PATH_MAX], *s, *d, *tmp;
+	ssize_t n;
+	mode_t mode;
+	int rc;
+
+	if (lstat(src, &st) < 0)
+		return -1;
+	if (S_ISLNK(st.st_mode)) {
+		if ((n = readlink(src, link, sizeof(link) - 1)) < 0)
+			return -1;
+		link[n] = '\0';
+		if (overwrite)
+			unlink(dst);
+		return symlink(link, dst);
+	}
+	mode = (st.st_mode & 0777) ? (st.st_mode & 0777) : 0644;
+	if (S_ISREG(st.st_mode)) {
+		if (!overwrite)
+			return mak4_copy_file(src, dst, mode);
+		tmp = pathf("%s.tmp.%d", dst, (int)getpid());
+		unlink(tmp);
+		rc = (clonefile(src, tmp, 0) == 0 ||
+		      mak4_copy_file(src, tmp, mode) == 0) &&
+		                     rename(tmp, dst) == 0 ?
+		             0 :
+		             -1;
+		if (rc < 0)
+			unlink(tmp);
+		free(tmp);
+		return rc;
+	}
+	if (!S_ISDIR(st.st_mode))
+		return 0;
+	if (mkdir(dst, (st.st_mode & 0777) ? (st.st_mode & 0777) : 0755) < 0 &&
+	    (errno != EEXIST || !mak4_dir_exists(dst)))
+		return -1;
+	if (!(dir = opendir(src)))
+		return -1;
+	rc = 0;
+	while ((e = readdir(dir))) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		s = pathf("%s/%s", src, e->d_name);
+		d = pathf("%s/%s", dst, e->d_name);
+		rc = mak4_copy_tree(s, d, overwrite);
+		free(s);
+		free(d);
+		if (rc < 0)
+			break;
+	}
+	closedir(dir);
+	return rc;
+}
+
+int
+mak4_list_entries(const char *dir, struct vec *out, int dirs_only)
+{
+	DIR *d;
+	struct dirent *ent;
+	char *child;
+	int ok;
+
+	memset(out, 0, sizeof(*out));
+	if (!(d = opendir(dir)))
+		return -1;
+	while ((ent = readdir(d))) {
+		if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+			continue;
+		if (dirs_only) {
+			child = pathf("%s/%s", dir, ent->d_name);
+			ok = mak4_dir_exists(child);
+			free(child);
+			if (!ok)
+				continue;
+		}
+		vpush(out, ent->d_name);
+	}
+	closedir(d);
+	if (out->n > 1)
+		qsort(out->v, out->n, sizeof(*out->v), mak4_name_cmp);
+	return 0;
+}
+
+char *
+mak4_mktemp(const char *dir, const char *prefix, int is_dir)
+{
+	const char *base = dir && *dir ? dir : getenv("TMPDIR");
+	char *dcopy, *tmpl;
+	int fd;
+
+	dcopy = copy_string(base && *base ? base : "/tmp");
+	mak4_strip_slashes(dcopy);
+	tmpl = pathf("%s/%s.XXXXXX", strcmp(dcopy, "/") ? dcopy : "",
+	             prefix && *prefix ? prefix : "mak4");
+	free(dcopy);
+	if (is_dir) {
+		if (!mkdtemp(tmpl)) {
+			free(tmpl);
+			return NULL;
+		}
+		return tmpl;
+	}
+	if ((fd = mkstemp(tmpl)) < 0) {
+		free(tmpl);
+		return NULL;
+	}
+	close(fd);
+	return tmpl;
+}
+
 char *
 copy_string(const char *text)
 {
@@ -98,11 +251,49 @@ copy_string(const char *text)
 }
 
 void
+mak4_chomp(char *s)
+{
+	size_t n;
+
+	if (!s)
+		return;
+	n = strlen(s);
+	while (n && strchr("\r\n \t", s[n - 1]))
+		s[--n] = '\0';
+}
+
+size_t
+mak4_trim_span(const char *s, size_t len, const char **out)
+{
+	while (len && isspace((unsigned char)*s)) {
+		s++;
+		len--;
+	}
+	while (len && isspace((unsigned char)s[len - 1]))
+		len--;
+	if (out)
+		*out = s;
+	return len;
+}
+
+void
+mak4_strip_slashes(char *s)
+{
+	size_t n;
+
+	if (!s)
+		return;
+	n = strlen(s);
+	while (n > 1 && s[n - 1] == '/')
+		s[--n] = '\0';
+}
+
+void
 vpush(struct vec *v, const char *s)
 {
 	if (v->n + 2 > v->cap)
-		v->v = erealloc(v->v,
-		    (v->cap = v->cap ? v->cap * 2 : 16) * sizeof(*v->v));
+		v->v = erealloc(v->v, (v->cap = v->cap ? v->cap * 2 : 16) *
+		                              sizeof(*v->v));
 	v->v[v->n] = s ? copy_string(s) : NULL;
 	if (s)
 		v->n++;
@@ -137,6 +328,38 @@ vpushf(struct vec *v, const char *fmt, ...)
 	vpush_owned(v, s);
 }
 
+void
+mak4_vpushm(struct vec *v, ...)
+{
+	va_list ap;
+	const char *s;
+
+	va_start(ap, v);
+	while ((s = va_arg(ap, const char *)))
+		vpush(v, s);
+	va_end(ap);
+}
+
+int
+mak4_vec_has(const struct vec *v, const char *s)
+{
+	size_t i;
+
+	if (!v || !s)
+		return 0;
+	for (i = 0; i < v->n; i++)
+		if (!strcmp(v->v[i], s))
+			return 1;
+	return 0;
+}
+
+void
+mak4_vec_add_unique(struct vec *v, const char *s)
+{
+	if (s && *s && !mak4_vec_has(v, s))
+		vpush(v, s);
+}
+
 char **
 vargv(struct vec *v)
 {
@@ -153,6 +376,58 @@ vfree(struct vec *v)
 	free(v->v);
 	v->v = NULL;
 	v->n = v->cap = 0;
+}
+
+void
+mak4_sb_add(struct mak4_sb *b, const void *buf, size_t n)
+{
+	size_t cap;
+
+	if (b->len + n + 1 > b->cap) {
+		cap = b->cap ? b->cap : 256;
+		while (cap < b->len + n + 1)
+			cap *= 2;
+		b->data = erealloc(b->data, cap);
+		b->cap = cap;
+	}
+	if (n > 0)
+		memcpy(b->data + b->len, buf, n);
+	b->data[b->len += n] = '\0';
+}
+
+void
+mak4_sb_adds(struct mak4_sb *b, const char *s)
+{
+	mak4_sb_add(b, s, strlen(s));
+}
+
+void
+mak4_sb_addc(struct mak4_sb *b, char c)
+{
+	mak4_sb_add(b, &c, 1);
+}
+
+void
+mak4_sb_addf(struct mak4_sb *b, const char *fmt, ...)
+{
+	va_list ap;
+	char *s;
+	int n;
+
+	va_start(ap, fmt);
+	if ((n = vasprintf(&s, fmt, ap)) < 0)
+		die("vasprintf:");
+	va_end(ap);
+	mak4_sb_add(b, s, (size_t)n);
+	free(s);
+}
+
+void
+mak4_sb_free(struct mak4_sb *b)
+{
+	free(b->data);
+	b->data = NULL;
+	b->len = b->cap = 0;
 }
 
 char *
@@ -234,27 +509,71 @@ mak4_read_line(const char *path, int number)
 }
 
 int
-mak4_write_text(const char *path, const char *text)
+mak4_write_all(int fd, const void *buf, size_t len)
 {
-	size_t len = strlen(text), off = 0;
+	const char *p = buf;
+	size_t off = 0;
 	ssize_t w;
-	int fd, saved;
 
-	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)) <
-	    0)
-		return -1;
 	while (off < len) {
-		if ((w = write(fd, text + off, len - off)) < 0) {
+		if ((w = write(fd, p + off, len - off)) < 0) {
 			if (errno == EINTR)
 				continue;
-			saved = errno;
-			close(fd);
-			errno = saved;
 			return -1;
 		}
 		off += (size_t)w;
 	}
-	return close(fd);
+	return 0;
+}
+
+int
+mak4_write_text(const char *path, const char *text)
+{
+	int fd, rc, saved;
+
+	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)) <
+	    0)
+		return -1;
+	rc = mak4_write_all(fd, text, strlen(text));
+	saved = errno;
+	if (close(fd) < 0 && !rc) {
+		rc = -1;
+		saved = errno;
+	}
+	errno = saved;
+	return rc;
+}
+
+int
+mak4_write_atomic(const char *path, const void *buf, size_t len, unsigned mode)
+{
+	char *tmp;
+	int fd, rc, saved;
+
+	tmp = pathf("%s.tmp.XXXXXX", path);
+	if ((fd = mkstemp(tmp)) < 0) {
+		saved = errno;
+		free(tmp);
+		errno = saved;
+		return -1;
+	}
+	rc = mak4_write_all(fd, buf, len);
+	if (!rc)
+		rc = fchmod(fd, mode ? mode : 0644);
+	saved = errno;
+	if (close(fd) < 0 && !rc) {
+		rc = -1;
+		saved = errno;
+	}
+	if (!rc && rename(tmp, path) < 0) {
+		rc = -1;
+		saved = errno;
+	}
+	if (rc < 0)
+		unlink(tmp);
+	free(tmp);
+	errno = saved;
+	return rc;
 }
 
 int
@@ -281,7 +600,7 @@ mak4_name_cmp(const void *a, const void *b)
 struct kinfo_proc *
 mak4_processes(size_t *n)
 {
-	int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+	int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
 	struct kinfo_proc *list = NULL;
 	size_t len = 0;
 
@@ -321,12 +640,13 @@ process_named(const char *name, int user)
 		if (pid <= 0 || (best && pid >= best))
 			continue;
 		if (user && (list[i].kp_eproc.e_ucred.cr_uid != uid ||
-		    list[i].kp_proc.p_stat == SZOMB))
+		             list[i].kp_proc.p_stat == SZOMB))
 			continue;
-		match = length <= MAXCOMLEN ? !strcmp(comm, name)
-		    : (!strncmp(comm, name, MAXCOMLEN) &&
-		       proc_name(pid, full, sizeof(full)) > 0 &&
-		       !strcmp(full, name));
+		match = length <= MAXCOMLEN ?
+		                !strcmp(comm, name) :
+		                (!strncmp(comm, name, MAXCOMLEN) &&
+		                 proc_name(pid, full, sizeof(full)) > 0 &&
+		                 !strcmp(full, name));
 		if (match)
 			best = pid;
 	}
@@ -344,6 +664,213 @@ int
 mak4_user_process_named(const char *name)
 {
 	return process_named(name, 1);
+}
+
+int
+mak4_proc_path(pid_t pid, char *buf, size_t cap)
+{
+	char tmp[PROC_PIDPATHINFO_MAXSIZE];
+	int len;
+
+	if (pid <= 0 || !buf || cap == 0)
+		return 0;
+	if (cap >= sizeof(tmp)) {
+		len = proc_pidpath(pid, buf, (uint32_t)cap);
+		if (len <= 0 || (size_t)len >= cap)
+			return 0;
+		buf[len] = '\0';
+		return 1;
+	}
+	len = proc_pidpath(pid, tmp, sizeof(tmp));
+	if (len <= 0 || (size_t)len >= cap)
+		return 0;
+	memcpy(buf, tmp, (size_t)len);
+	buf[len] = '\0';
+	return 1;
+}
+
+int
+mak4_root_socket(char *buf, size_t cap)
+{
+	unsigned char md[CC_SHA256_DIGEST_LENGTH];
+	char hash[33];
+	const char *env;
+	int i, n;
+
+	if (!buf || !cap)
+		return -1;
+	if ((env = getenv("MAK4_ROOT_SOCKET")) && *env) {
+		n = snprintf(buf, cap, "%s", env);
+		return n > 0 && (size_t)n < cap ? 0 : -1;
+	}
+	if (!(env = getenv("MAK4_ROOT")) || !*env)
+		return -1;
+	CC_SHA256(env, (CC_LONG)strlen(env), md);
+	for (i = 0; i < 16; i++)
+		snprintf(hash + 2 * i, 3, "%02x", md[i]);
+	n = snprintf(buf, cap, "/var/run/mak4/%d-%s.sock", (int)getuid(),
+	             hash);
+	return n > 0 && (size_t)n < cap ? 0 : -1;
+}
+
+uint64_t
+mak4_now_ms(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
+		return 0;
+	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+static int
+spawn_fd_action(posix_spawn_file_actions_t *act, int target, int spec)
+{
+	if (spec == MAK4_FD_INHERIT || spec == target)
+		return posix_spawn_file_actions_addinherit_np(act, target);
+	if (spec == MAK4_FD_NULL)
+		return posix_spawn_file_actions_addopen(
+			act, target, "/dev/null", O_WRONLY, 0);
+	return posix_spawn_file_actions_adddup2(act, spec, target);
+}
+
+pid_t
+mak4_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
+{
+	posix_spawn_file_actions_t act;
+	posix_spawnattr_t attr;
+	pid_t pid = -1;
+	int act_ok = 0, attr_ok = 0, err;
+
+	if ((err = posix_spawn_file_actions_init(&act)))
+		goto fail;
+	act_ok = 1;
+	if ((err = posix_spawn_file_actions_addinherit_np(&act, STDIN_FILENO)))
+		goto fail;
+	if ((err = spawn_fd_action(&act, STDOUT_FILENO, out_fd)))
+		goto fail;
+	if ((err = spawn_fd_action(&act, STDERR_FILENO, err_fd)))
+		goto fail;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	if (chdir_to && *chdir_to &&
+	    (err = posix_spawn_file_actions_addchdir_np(&act, chdir_to)))
+		goto fail;
+#pragma clang diagnostic pop
+	if ((err = posix_spawnattr_init(&attr)))
+		goto fail;
+	attr_ok = 1;
+	if ((err = posix_spawnattr_setflags(&attr,
+	                                    POSIX_SPAWN_CLOEXEC_DEFAULT)))
+		goto fail;
+	err = posix_spawnp(&pid, argv[0], &act, &attr, argv, environ);
+fail:
+	if (act_ok)
+		posix_spawn_file_actions_destroy(&act);
+	if (attr_ok)
+		posix_spawnattr_destroy(&attr);
+	if (err) {
+		errno = err;
+		return -1;
+	}
+	return pid;
+}
+
+int
+mak4_wait(pid_t pid, long *maxrss)
+{
+	struct rusage ru;
+	int status;
+
+	if (pid < 0)
+		return -1;
+	while (wait4(pid, &status, 0, maxrss ? &ru : NULL) < 0)
+		if (errno != EINTR)
+			return -1;
+	if (maxrss)
+		*maxrss = ru.ru_maxrss;
+	return WIFEXITED(status) ? WEXITSTATUS(status) :
+	                           128 + WTERMSIG(status);
+}
+
+int
+mak4_run(char *const argv[], int out_fd, int err_fd)
+{
+	pid_t pid = mak4_spawn(argv, out_fd, err_fd, NULL);
+
+	return pid < 0 ? 127 : mak4_wait(pid, NULL);
+}
+
+int
+mak4_capture(char *const argv[], int merge_err, int null_err, char **out)
+{
+	int fd[2], rc;
+	pid_t pid;
+
+	*out = NULL;
+	if (pipe(fd) < 0)
+		return 1;
+	if (fcntl(fd[0], F_SETFD, FD_CLOEXEC) < 0 ||
+	    fcntl(fd[1], F_SETFD, FD_CLOEXEC) < 0) {
+		close(fd[0]);
+		close(fd[1]);
+		return 1;
+	}
+	pid = mak4_spawn(argv, fd[1],
+	                 merge_err ? fd[1] :
+	                 null_err  ? MAK4_FD_NULL :
+	                             MAK4_FD_INHERIT,
+	                 NULL);
+	close(fd[1]);
+	if (pid < 0) {
+		close(fd[0]);
+		return 127;
+	}
+	*out = read_descriptor(fd[0], 1);
+	close(fd[0]);
+	rc = mak4_wait(pid, NULL);
+	return rc < 0 ? 1 : rc;
+}
+
+int
+mak4_exit_wait(pid_t pid, int timeout_ms)
+{
+	struct kevent change, event;
+	struct timespec limit, *tp = NULL;
+	uint64_t deadline = 0, now, left;
+	int q, n;
+
+	if (pid <= 0)
+		return 1;
+	if ((q = kqueue()) < 0)
+		return -1;
+	EV_SET(&change, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ONESHOT,
+	       NOTE_EXIT, 0, NULL);
+	if (kevent(q, &change, 1, NULL, 0, NULL) < 0) {
+		n = errno == ESRCH ? 1 : -1;
+		close(q);
+		return n;
+	}
+	if (timeout_ms >= 0)
+		deadline = mak4_now_ms() + (uint64_t)timeout_ms;
+	for (;;) {
+		if (timeout_ms >= 0) {
+			now = mak4_now_ms();
+			left = deadline > now ? deadline - now : 0;
+			limit.tv_sec = (time_t)(left / 1000);
+			limit.tv_nsec = (long)((left % 1000) * 1000000L);
+			tp = &limit;
+		}
+		n = kevent(q, NULL, 0, &event, 1, tp);
+		if (n >= 0)
+			break;
+		if (errno != EINTR) {
+			close(q);
+			return -1;
+		}
+	}
+	close(q);
+	return n > 0;
 }
 
 void

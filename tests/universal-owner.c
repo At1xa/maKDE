@@ -15,7 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "../menubar/skylight-build.h"
+#include "../src/menubar/skylight-build.h"
 #include "universal-owner.h"
 
 #define ENT(s, b) { "com.apple." s, MAK4_OWNERSHIP_ENTITLED_##b }

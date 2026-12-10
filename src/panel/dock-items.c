@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 #include "../dock/app-menu.h"
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "app-activate.h"
 #include "app-windows.h"
@@ -26,14 +26,6 @@
 #include "launch-environment.h"
 #include "task-model.h"
 #include "dock-items.h"
-
-#define MSG5(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5) \
-        ((R (*)(id, SEL, T1, T2, T3, T4, T5))objc_msgSend)(   \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5))
-#define MSG6(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5, T6, a6)       \
-        ((R (*)(id, SEL, T1, T2, T3, T4, T5, T6))objc_msgSend)(             \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5), \
-                (a6))
 
 enum {
 	MOD_SHIFT = 1UL << 17,

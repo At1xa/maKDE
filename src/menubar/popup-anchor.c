@@ -5,36 +5,10 @@
 
 #include "../objc.h"
 #include "popup-anchor.h"
-#include "popup-material.h"
 #include "popup-place.h"
 
 /* NSMaxYEdge. */
 #define MAXYEDGE 3
-
-__attribute__((weak)) void
-mak4_popup_material_install(double r, double g, double b, double opacity)
-{
-	(void)r;
-	(void)g;
-	(void)b;
-	(void)opacity;
-}
-
-__attribute__((weak)) void
-mak4_popup_material_ensure(void)
-{
-}
-
-__attribute__((weak)) void
-mak4_popup_material_remove(void)
-{
-}
-
-__attribute__((weak)) int
-mak4_popup_material_clear(void)
-{
-	return 1;
-}
 
 CGFloat
 mak4_popup_menu_top_padding(id menu)
@@ -121,7 +95,6 @@ mak4_popup_menu_present(id menu, CGFloat x, CGFloat edge, int toppanel)
 	if (!menu)
 		return 0;
 	mak4_popup_menu_prepare(menu);
-	mak4_popup_material_ensure();
 	anchor = mak4_popup_menu_location(menu, x, edge, toppanel);
 	return MSG3(BOOL, menu,
 	            "popUpMenuPositioningItem:atLocation:inView:", id, 0,

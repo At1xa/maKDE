@@ -1,12 +1,16 @@
 /* Passive native service queue census; not a replacement protocol receiver. */
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "../inject/unload.h"
 #include "port.h"
 
 struct service_sample { char name[BOOTSTRAP_MAX_NAME_LEN]; mach_port_seqno_t sequence; mach_port_msgcount_t queued; };

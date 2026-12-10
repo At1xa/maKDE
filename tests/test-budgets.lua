@@ -1,4 +1,4 @@
-package.path = 'src/?.lua;' .. package.path
+package.path = 'tests/?.lua;' .. package.path
 local proc = require('proc')
 local groups = arg[1] == 'live' and {
  {2, 'test-panel-reveal'},

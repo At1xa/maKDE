@@ -1,8 +1,6 @@
-#ifndef MAK4_OBJC_H
-#define MAK4_OBJC_H
-
 /*
- * Requires CoreFoundation, objc/message.h and objc/runtime.h.
+ * Requires CoreFoundation/CoreFoundation.h, objc/message.h, objc/runtime.h;
+ * CoreGraphics/CGGeometry.h for rect helpers.
  *
  * Objective-C from C. A runtime image that uses Objective-C syntax carries
  * __objc_imageinfo and selector references, and dyld never unloads it; the
@@ -16,19 +14,41 @@
  * autoreleased or borrowed.
  */
 #define MSG(R, o, s) \
-    ((R (*)(id, SEL))objc_msgSend)((id)(o), sel_registerName(s))
+        ((R (*)(id, SEL))objc_msgSend)((id)(o), sel_registerName(s))
 #define MSG1(R, o, s, T1, a1) \
-    ((R (*)(id, SEL, T1))objc_msgSend)((id)(o), sel_registerName(s), (a1))
-#define MSG2(R, o, s, T1, a1, T2, a2) \
-    ((R (*)(id, SEL, T1, T2))objc_msgSend)((id)(o), sel_registerName(s), \
-        (a1), (a2))
-#define MSG3(R, o, s, T1, a1, T2, a2, T3, a3) \
-    ((R (*)(id, SEL, T1, T2, T3))objc_msgSend)((id)(o), \
-        sel_registerName(s), (a1), (a2), (a3))
-#define MSG4(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4) \
-    ((R (*)(id, SEL, T1, T2, T3, T4))objc_msgSend)((id)(o), \
-        sel_registerName(s), (a1), (a2), (a3), (a4))
+        ((R (*)(id, SEL, T1))objc_msgSend)((id)(o), sel_registerName(s), (a1))
+#define MSG2(R, o, s, T1, a1, T2, a2)                                        \
+        ((R (*)(id, SEL, T1, T2))objc_msgSend)((id)(o), sel_registerName(s), \
+                                               (a1), (a2))
+#define MSG3(R, o, s, T1, a1, T2, a2, T3, a3)       \
+        ((R (*)(id, SEL, T1, T2, T3))objc_msgSend)( \
+                (id)(o), sel_registerName(s), (a1), (a2), (a3))
+#define MSG4(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4)   \
+        ((R (*)(id, SEL, T1, T2, T3, T4))objc_msgSend)( \
+                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4))
+#define MSG5(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5) \
+        ((R (*)(id, SEL, T1, T2, T3, T4, T5))objc_msgSend)(   \
+                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5))
+#define MSG6(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5, T6, a6)       \
+        ((R (*)(id, SEL, T1, T2, T3, T4, T5, T6))objc_msgSend)(             \
+                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5), \
+                (a6))
 #define CLS(name) ((id)objc_getClass(name))
+#define MID(o, s) MSG(id, (o), (s))
+#define MV(o, s) MSG(void, (o), (s))
+#define MV1(o, s, T1, a1) MSG1(void, (o), (s), T1, (a1))
+#define MV2(o, s, T1, a1, T2, a2) MSG2(void, (o), (s), T1, (a1), T2, (a2))
+#define MC(c, s) MSG(id, CLS(c), (s))
+#define MB(o, s) MSG(BOOL, (o), (s))
+#define ML(o, s) MSG(long, (o), (s))
+#define MD(o, s) MSG(double, (o), (s))
+#define MRECT(o, s) MSG(CGRect, (o), (s))
+#define MSUPER(R, o, sup, s)                                  \
+        ((R (*)(struct objc_super *, SEL))objc_msgSendSuper)( \
+                &(struct objc_super){ (id)(o), (Class)(sup) }, (s))
+#define MSUPER1(R, o, sup, s, T1, a1)                             \
+        ((R (*)(struct objc_super *, SEL, T1))objc_msgSendSuper)( \
+                &(struct objc_super){ (id)(o), (Class)(sup) }, (s), (a1))
 
 /*
  * An object field or parameter shared with Objective-C callers: typed and
@@ -41,7 +61,37 @@
 #else
 #define OBJ(T) id
 #endif
+#ifdef __OBJC__
+#define ARG(T) T *
+#else
+#define ARG(T) id
+#endif
+#if defined(__OBJC__) && __has_feature(objc_arc)
+#define PTR(o) ((__bridge void *)(o))
+#else
+#define PTR(o) ((void *)(o))
+#endif
+
+/* Exported by libobjc; unlike objc_loadWeak it leaves no autoreleased
+ * reference behind, as an ARC __weak read does not. */
+id objc_loadWeakRetained(id *location);
+void *objc_autoreleasePoolPush(void);
+void objc_autoreleasePoolPop(void *pool);
+
+/* Runs work(context); nonzero when it threw (objc-try.S, linked into
+ * each module that calls it). */
+__attribute__((visibility("hidden"))) int mak4_try(void (*work)(void *),
+                                                   void *context);
+__attribute__((visibility("hidden"))) int
+mak4_try_catch(void (*fn)(void *), void *ctx,
+               void (*on_catch)(id exc, void *ctx));
+
 #if !__has_feature(objc_arc)
+id objc_initWeak(id *location, id val);
+void objc_destroyWeak(id *location);
+void *_Block_copy(const void *block);
+void _Block_release(const void *block);
+
 /*
  * A string Cocoa may keep: constant CFSTR literals live in this image and
  * would dangle in caches once it unloads. Autoreleased.
@@ -49,17 +99,31 @@
 static inline id
 mak4_string(const char *s)
 {
-	return ((id (*)(id, SEL))objc_msgSend)((id)CFStringCreateWithCString(
-	    NULL, s, kCFStringEncodingUTF8), sel_registerName("autorelease"));
+	return ((id (*)(id, SEL))objc_msgSend)(
+		(id)CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8),
+		sel_registerName("autorelease"));
 }
 #define STR(s) mak4_string(s)
 
 static inline void
 mak4_raise(id name, const char *reason)
 {
-	MSG(void, MSG3(id, CLS("NSException"),
-	    "exceptionWithName:reason:userInfo:", id, name, id,
-	    STR(reason), id, 0), "raise");
+	MV(MSG3(id, CLS("NSException"), "exceptionWithName:reason:userInfo:",
+	        id, name, id, STR(reason), id, 0),
+	   "raise");
+}
+
+static inline void
+mak4_rel(id o)
+{
+	if (o)
+		CFRelease(o);
+}
+
+static inline void
+mak4_releasing(id *object)
+{
+	mak4_rel(*object);
 }
 
 static inline void
@@ -74,127 +138,470 @@ mak4_assign(void *field, id value)
 	*slot = value;
 }
 
-static inline id
-mak4_get_key(id dictionary, CFStringRef key)
+static inline void
+mak4_assign_copy(void *field, id value)
 {
-	return dictionary ? MSG1(id, dictionary, "objectForKey:", id,
-	    (id)key) : 0;
-}
+	id copy = value ? MID(value, "copy") : 0;
 
-/* A lookup does not keep its key beyond the call. */
-#define mak4_get(dictionary, key) mak4_get_key((dictionary), CFSTR(key))
-
-static inline id
-mak4_get_string(id dictionary, const char *key)
-{
-	return dictionary ?
-	    mak4_get_key(dictionary, (CFStringRef)STR(key)) : 0;
+	mak4_assign(field, copy);
+	mak4_rel(copy);
 }
 
 static inline void
-mak4_put(id dictionary, const char *key, id value)
+mak4_assign_block(void *field, const void *block)
 {
-	MSG2(void, dictionary, "setObject:forKey:", id, value, id, STR(key));
-}
+	void **slot = (void **)field;
+	void *copy = block ? _Block_copy(block) : NULL;
 
-static inline unsigned long
-mak4_count(id collection)
-{
-	return collection ? MSG(unsigned long, collection, "count") : 0;
+	if (*slot)
+		_Block_release(*slot);
+	*slot = copy;
 }
 
 static inline id
-mak4_at(id array, unsigned long i)
+mak4_dict(void)
 {
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
+	return MC("NSMutableDictionary", "dictionary");
 }
-
+static inline id
+mak4_arr(void)
+{
+	return MC("NSMutableArray", "array");
+}
+static inline id
+mak4_get_key(id d, CFStringRef k)
+{
+	return d ? MSG1(id, d, "objectForKey:", id, (id)k) : 0;
+}
+/* A lookup does not keep its key beyond the call. */
+#define mak4_get(dictionary, key) mak4_get_key((dictionary), CFSTR(key))
+static inline id
+mak4_get_string(id d, const char *k)
+{
+	return d ? mak4_get_key(d, (CFStringRef)STR(k)) : 0;
+}
+static inline void
+mak4_put(id d, const char *k, id v)
+{
+	MV2(d, "setObject:forKey:", id, v, id, STR(k));
+}
+static inline void
+mak4_set(id m, id k, id v)
+{
+	MV2(m, "setObject:forKey:", id, v, id, k);
+}
+static inline void
+mak4_del(id m, id k)
+{
+	MV1(m, "removeObjectForKey:", id, k);
+}
+static inline void
+mak4_add(id a, id o)
+{
+	MV1(a, "addObject:", id, o);
+}
 static inline int
-mak4_kind(id object, const char *name)
+mak4_has(id c, id o)
 {
-	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
+	return c && MSG1(BOOL, c, "containsObject:", id, o);
 }
-
-static inline id
-mak4_number(double value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, value);
-}
-
-static inline id
-mak4_integer(long value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, value);
-}
-
-static inline id
-mak4_boolean(int value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, value != 0);
-}
-
 static inline unsigned long
-mak4_length(id string)
+mak4_count(id c)
 {
-	return string ? MSG(unsigned long, string, "length") : 0;
+	return c ? MSG(unsigned long, c, "count") : 0;
 }
-
+static inline id
+mak4_at(id a, unsigned long i)
+{
+	return MSG1(id, a, "objectAtIndex:", unsigned long, i);
+}
+static inline int
+mak4_kind(id o, const char *n)
+{
+	return o && MSG1(BOOL, o, "isKindOfClass:", id, CLS(n));
+}
+static inline int
+mak4_eq(id a, id b)
+{
+	return a && MSG1(BOOL, a, "isEqual:", id, b);
+}
+static inline int
+mak4_eqs(id a, const char *s)
+{
+	return mak4_eq(a, STR(s));
+}
+static inline id
+mak4_copy(id o)
+{
+	return o ? MID(o, "copy") : 0;
+}
+static inline id
+mak4_ar(id o)
+{
+	return o ? MID(o, "autorelease") : 0;
+}
+static inline const char *
+mak4_utf8(id s)
+{
+	return s ? MSG(const char *, s, "UTF8String") : "";
+}
+static inline const char *
+mak4_cstr(id s)
+{
+	return s ? MSG(const char *, s, "UTF8String") : NULL;
+}
+static inline unsigned long
+mak4_length(id s)
+{
+	return s ? MSG(unsigned long, s, "length") : 0;
+}
+static inline int
+mak4_flag(id v)
+{
+	return v && MB(v, "boolValue");
+}
+static inline double
+mak4_double(id v)
+{
+	return v ? MD(v, "doubleValue") : 0;
+}
+static inline long
+mak4_int(id v)
+{
+	return v ? ML(v, "integerValue") : 0;
+}
+static inline unsigned long
+mak4_uint(id v)
+{
+	return v ? MSG(unsigned long, v, "unsignedIntegerValue") : 0;
+}
+static inline unsigned long long
+mak4_u64v(id v)
+{
+	return v ? MSG(unsigned long long, v, "unsignedLongLongValue") : 0;
+}
+static inline id
+mak4_number(double v)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, v);
+}
+static inline id
+mak4_integer(long v)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, v);
+}
+static inline id
+mak4_num_i(long v)
+{
+	return mak4_integer(v);
+}
+static inline id
+mak4_num_u(unsigned long v)
+{
+	return MSG1(id, CLS("NSNumber"),
+	            "numberWithUnsignedLong:", unsigned long, v);
+}
+static inline id
+mak4_u64(unsigned long long n)
+{
+	return MSG1(id, CLS("NSNumber"),
+	            "numberWithUnsignedLongLong:", unsigned long long, n);
+}
+static inline id
+mak4_boolean(int v)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, v != 0);
+}
 static inline double
 mak4_uptime(void)
 {
-	return MSG(double, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-	    "systemUptime");
+	return MD(MC("NSProcessInfo", "processInfo"), "systemUptime");
 }
-
 static inline int
 mak4_mainthread(void)
 {
-	return MSG(BOOL, CLS("NSThread"), "isMainThread");
+	return MB(CLS("NSThread"), "isMainThread");
+}
+static inline int
+mak4_responds(id o, const char *s)
+{
+	return o &&
+	       MSG1(BOOL, o, "respondsToSelector:", SEL, sel_registerName(s));
+}
+static inline int
+mak4_visible(id w)
+{
+	return w && MB(w, "isVisible");
+}
+static inline long
+mak4_winnum(id w)
+{
+	return w ? ML(w, "windowNumber") : 0;
+}
+static inline id
+mak4_nc(void)
+{
+	return MC("NSNotificationCenter", "defaultCenter");
+}
+static inline id
+mak4_dnc(void)
+{
+	return MC("NSDistributedNotificationCenter", "defaultCenter");
+}
+static inline id
+mak4_ws(void)
+{
+	return MC("NSWorkspace", "sharedWorkspace");
+}
+static inline id
+mak4_ws_nc(void)
+{
+	return MID(mak4_ws(), "notificationCenter");
+}
+static inline id
+mak4_screens(void)
+{
+	return MC("NSScreen", "screens");
+}
+static inline id
+mak4_weakmap(void)
+{
+	return MC("NSMapTable", "weakToStrongObjectsMapTable");
+}
+static inline id
+mak4_weakset(void)
+{
+	return MC("NSHashTable", "weakObjectsHashTable");
+}
+static inline id
+mak4_assoc(id o, const void *k)
+{
+	return objc_getAssociatedObject(o, k);
+}
+static inline void
+mak4_setassoc(id o, const void *k, id v)
+{
+	objc_setAssociatedObject(o, k, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static inline void
+mak4_dnc_post(id n, id o, id info)
+{
+	MSG4(void, mak4_dnc(),
+	     "postNotificationName:object:userInfo:deliverImmediately:", id, n,
+	     id, o, id, info, BOOL, YES);
+}
+static inline void
+mak4_tx_begin(void)
+{
+	id tx = CLS("CATransaction");
+	MV(tx, "begin");
+	MV1(tx, "setDisableActions:", BOOL, YES);
+}
+static inline void
+mak4_tx_commit(void)
+{
+	MV(CLS("CATransaction"), "commit");
 }
 
-static inline int
-mak4_flag(id value)
+static inline id
+mak4_ivar_obj(id o, const char *name)
 {
-	return value && MSG(BOOL, value, "boolValue");
+	Ivar iv =
+		o ? class_getInstanceVariable(object_getClass(o), name) : NULL;
+
+	return iv ? object_getIvar(o, iv) : 0;
+}
+
+static inline id
+mak4_no_layer_actions(void)
+{
+	static const char *const keys[] = {
+		"contents",       "contentsScale", "contentsRect",
+		"contentsCenter", "frame",         "bounds",
+		"position",       "hidden",        "backgroundColor",
+		"opacity",        "sublayers",     "mask",
+		"masksToBounds",  "instanceCount", "instanceTransform"
+	};
+	static id actions;
+	id null_act, dict;
+	size_t i;
+
+	if (!actions) {
+		null_act = MC("NSNull", "null");
+		dict = MC("NSMutableDictionary", "new");
+		for (i = 0; i < sizeof(keys) / sizeof(*keys); i++)
+			mak4_put(dict, keys[i], null_act);
+		actions = MID(dict, "copy");
+		CFRelease(dict);
+	}
+	return actions;
 }
 
 static inline double
-mak4_double(id value)
+mak4_backing_scale(id view, double override)
 {
-	return value ? MSG(double, value, "doubleValue") : 0;
+	id win, scr;
+	double scale;
+
+	if (override > 0)
+		return override;
+	win = view ? MID(view, "window") : 0;
+	scale = win ? MD(win, "backingScaleFactor") : 0;
+	if (scale <= 0) {
+		scr = MC("NSScreen", "mainScreen");
+		scale = scr ? MD(scr, "backingScaleFactor") : 0;
+	}
+	return scale > 0 ? scale : 2.0;
+}
+
+struct mak4_weak {
+	id target;
+	unsigned refs;
+};
+
+static inline struct mak4_weak *
+mak4_weak_new(id obj)
+{
+	struct mak4_weak *w =
+		(struct mak4_weak *)CFAllocatorAllocate(NULL, sizeof(*w), 0);
+
+	if (!w)
+		return NULL;
+	w->target = 0;
+	w->refs = 1;
+	objc_initWeak(&w->target, obj);
+	return w;
+}
+
+static inline struct mak4_weak *
+mak4_weak_retain(struct mak4_weak *w)
+{
+	if (w)
+		__atomic_add_fetch(&w->refs, 1, __ATOMIC_RELAXED);
+	return w;
 }
 
 static inline void
-mak4_releasing(id *object)
+mak4_weak_release(struct mak4_weak *w)
 {
-	if (*object)
-		CFRelease(*object);
+	if (w && __atomic_sub_fetch(&w->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+		objc_destroyWeak(&w->target);
+		CFAllocatorDeallocate(NULL, w);
+	}
+}
+
+static inline id
+mak4_weak_load(struct mak4_weak *w)
+{
+	return w ? objc_loadWeakRetained(&w->target) : 0;
+}
+
+#if defined(CGGEOMETRY_H_) || defined(CF_DEFINES_CG_TYPES)
+static inline id
+mak4_rectval(CGRect r)
+{
+	return MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect, r);
+}
+static inline CGRect
+mak4_frame(id v)
+{
+	return MRECT(v, "frame");
+}
+static inline CGRect
+mak4_bounds(id v)
+{
+	return MRECT(v, "bounds");
+}
+static inline void
+mak4_setframe(id v, CGRect r)
+{
+	MV1(v, "setFrame:", CGRect, r);
+}
+static inline int
+mak4_empty_rect(CGRect r)
+{
+	return !(r.size.width > 0 && r.size.height > 0);
+}
+
+static inline id
+mak4_screen_for_rect(CGRect r)
+{
+	id screens = mak4_screens(), scr, best = 0;
+	unsigned long i, n = mak4_count(screens);
+	double area, largest = 0, x0, y0, x1, y1;
+	CGRect f;
+
+	for (i = 0; i < n; i++) {
+		scr = mak4_at(screens, i);
+		f = mak4_frame(scr);
+		x0 = r.origin.x > f.origin.x ? r.origin.x : f.origin.x;
+		y0 = r.origin.y > f.origin.y ? r.origin.y : f.origin.y;
+		x1 = r.origin.x + r.size.width < f.origin.x + f.size.width ?
+		             r.origin.x + r.size.width :
+		             f.origin.x + f.size.width;
+		y1 = r.origin.y + r.size.height < f.origin.y + f.size.height ?
+		             r.origin.y + r.size.height :
+		             f.origin.y + f.size.height;
+		if (x1 > x0 && y1 > y0 &&
+		    (area = (x1 - x0) * (y1 - y0)) > largest) {
+			largest = area;
+			best = scr;
+		}
+	}
+	return best;
 }
 #endif
 
-/* Exported by libobjc; unlike objc_loadWeak it leaves no autoreleased
- * reference behind, as an ARC __weak read does not. */
-id objc_loadWeakRetained(id *location);
-void *objc_autoreleasePoolPush(void);
-void objc_autoreleasePoolPop(void *pool);
+#ifdef __BLOCKS__
+static inline id
+mak4_addobs(id c, id n, id o, id q, void (^b)(id))
+{
+	return MSG4(id, c, "addObserverForName:object:queue:usingBlock:", id,
+	            n, id, o, id, q, void (^)(id), b);
+}
 
-/* A parameter type, where function pointer types must match. */
-#ifdef __OBJC__
-#define ARG(T) T *
-#else
-#define ARG(T) id
+struct mak4_try_blk {
+	void (^fn)(void);
+	id caught;
+};
+
+static inline void
+mak4_try_blk_run_(void *ctx)
+{
+	((struct mak4_try_blk *)ctx)->fn();
+}
+
+static inline void
+mak4_try_blk_save_(id exc, void *ctx)
+{
+	struct mak4_try_blk *c = (struct mak4_try_blk *)ctx;
+
+	c->caught = exc ? (id)CFRetain(exc) : 0;
+}
+
+static inline int
+mak4_try_block(void (^fn)(void), void (^on_catch)(id))
+{
+	struct mak4_try_blk c = { fn, 0 };
+	int threw = mak4_try_catch(mak4_try_blk_run_, &c,
+	                           on_catch ? mak4_try_blk_save_ : NULL);
+
+	if (threw && on_catch)
+		on_catch(c.caught);
+	mak4_rel(c.caught);
+	return threw;
+}
+
+static inline void
+mak4_try_rethrow(void (^fn)(void), void (^cleanup)(void))
+{
+	struct mak4_try_blk c = { fn, 0 };
+	int threw = mak4_try_catch(mak4_try_blk_run_, &c, mak4_try_blk_save_);
+
+	if (cleanup)
+		cleanup();
+	if (threw && c.caught)
+		MV(mak4_ar(c.caught), "raise");
+}
 #endif
-#if defined(__OBJC__) && __has_feature(objc_arc)
-#define PTR(o) ((__bridge void *)(o))
-#else
-#define PTR(o) ((void *)(o))
-#endif
-
-/* Runs work(context); nonzero when it threw (objc-try.S, linked into
- * each module that calls it). */
-__attribute__((visibility("hidden"))) int mak4_try(void (*work)(void *),
-    void *context);
-__attribute__((visibility("hidden"))) int mak4_try_catch(void (*fn)(void *),
-    void *ctx, void (*on_catch)(id exc, void *ctx));
-
 #endif

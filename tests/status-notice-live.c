@@ -1,6 +1,12 @@
 #define TEST_APPKIT
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "helpers.h"
 
+#include "../src/objc.h"
 #include "../src/panel/status-notice.h"
 
 static void

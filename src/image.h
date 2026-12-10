@@ -1,20 +1,14 @@
-/* Shared C image decoding, RGBA measurement and icon fitting. */
-#ifndef MAK4_IMAGE_H
-#define MAK4_IMAGE_H
-
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <ImageIO/ImageIO.h>
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
+/* Shared C image decoding, RGBA measurement, PNG writing and icon fitting.
+ * Requires CoreFoundation/CoreFoundation.h, CoreGraphics/CoreGraphics.h,
+ * ImageIO/ImageIO.h, math.h, stdlib.h and string.h. */
 
 static inline CGContextRef
 mak4_image_rgba_ctx(void *pixels, size_t w, size_t h)
 {
 	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	CGContextRef ctx = CGBitmapContextCreate(pixels, w, h, 8, w * 4, cs,
-	    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+	CGContextRef ctx = CGBitmapContextCreate(
+		pixels, w, h, 8, w * 4, cs,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
 
 	CGColorSpaceRelease(cs);
 	return ctx;
@@ -27,14 +21,15 @@ mak4_image_draw_pixels(CGImageRef image, void *pixels, size_t w, size_t h)
 
 	if (!ctx)
 		return 0;
-	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
+	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h),
+	                   image);
 	CGContextRelease(ctx);
 	return 1;
 }
 
 static inline unsigned char *
 mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
-    size_t maximum)
+                        size_t maximum)
 {
 	size_t w, h;
 	unsigned char *buf;
@@ -44,7 +39,7 @@ mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
 	w = CGImageGetWidth(image);
 	h = CGImageGetHeight(image);
 	if (!w || !h || w > maximum || h > maximum ||
-	    !(buf = (unsigned char *)calloc(w * h * 4, 1)))
+	    !(buf = calloc(w * h, 4)))
 		return NULL;
 	if (!mak4_image_draw_pixels(image, buf, w, h)) {
 		free(buf);
@@ -68,17 +63,24 @@ mak4_image_alpha_bounds(const unsigned char *rgba, int w, int h, int threshold)
 {
 	int minx = w, miny = h, maxx = -1, maxy = -1, x, y;
 
-	for (y = 0; y < h; ++y)
-		for (x = 0; x < w; ++x)
-			if (rgba[((size_t)y * (size_t)w + (size_t)x) * 4 + 3] >=
-			    threshold) {
-				if (x < minx) minx = x;
-				if (y < miny) miny = y;
-				if (x > maxx) maxx = x;
-				if (y > maxy) maxy = y;
-			}
-	return maxx < minx ? CGRectNull
-	    : CGRectMake(minx, miny, maxx - minx + 1, maxy - miny + 1);
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < w; x++) {
+			if (rgba[((size_t)y * (size_t)w + (size_t)x) * 4 + 3] <
+			    threshold)
+				continue;
+			if (x < minx)
+				minx = x;
+			if (y < miny)
+				miny = y;
+			if (x > maxx)
+				maxx = x;
+			if (y > maxy)
+				maxy = y;
+		}
+	}
+	return maxx < minx ? CGRectNull :
+	                     CGRectMake(minx, miny, maxx - minx + 1,
+	                                maxy - miny + 1);
 }
 
 static inline int
@@ -94,7 +96,7 @@ mak4_image_equal(CGImageRef a, CGImageRef b)
 	pa = mak4_image_pixels(a, &wa, &ha);
 	pb = mak4_image_pixels(b, &wb, &hb);
 	same = pa && pb && wa == wb && ha == hb &&
-	    memcmp(pa, pb, wa * ha * 4) == 0;
+	       !memcmp(pa, pb, wa * ha * 4);
 	free(pa);
 	free(pb);
 	return same;
@@ -108,8 +110,8 @@ mak4_image_load(const char *path)
 	CGImageRef img;
 
 	if (!path || !*path ||
-	    !(url = CFURLCreateFromFileSystemRepresentation(NULL,
-	    (const UInt8 *)path, (CFIndex)strlen(path), false)))
+	    !(url = CFURLCreateFromFileSystemRepresentation(
+		      NULL, (const UInt8 *)path, (CFIndex)strlen(path), 0)))
 		return NULL;
 	src = CGImageSourceCreateWithURL(url, NULL);
 	CFRelease(url);
@@ -118,6 +120,28 @@ mak4_image_load(const char *path)
 	img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
 	CFRelease(src);
 	return img;
+}
+
+static inline int
+mak4_image_write_png(CGImageRef image, const char *path)
+{
+	CFURLRef url;
+	CGImageDestinationRef dst;
+	int rc;
+
+	if (!image || !path || !*path ||
+	    !(url = CFURLCreateFromFileSystemRepresentation(
+		      NULL, (const UInt8 *)path, (CFIndex)strlen(path), 0)))
+		return -1;
+	dst = CGImageDestinationCreateWithURL(url, CFSTR("public.png"), 1,
+	                                      NULL);
+	CFRelease(url);
+	if (!dst)
+		return -1;
+	CGImageDestinationAddImage(dst, image, NULL);
+	rc = CGImageDestinationFinalize(dst) ? 0 : -1;
+	CFRelease(dst);
+	return rc;
 }
 
 static inline CGImageRef
@@ -134,7 +158,8 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 	if (!src || !ref) {
 		free(src);
 		free(ref);
-		if (err) *err = "Unsupported image dimensions";
+		if (err)
+			*err = "Unsupported image dimensions";
 		return NULL;
 	}
 	sb = mak4_image_alpha_bounds(src, (int)sw, (int)sh, 128);
@@ -142,28 +167,32 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 	free(src);
 	free(ref);
 	if (CGRectIsNull(sb) || CGRectIsNull(rb)) {
-		if (err) *err = "Image must have a visible body (alpha >= 128)";
+		if (err)
+			*err = "Image must have a visible body (alpha >= 128)";
 		return NULL;
 	}
 	sx = rb.size.width / sb.size.width;
 	sy = rb.size.height / sb.size.height;
 	scale = sx < sy ? sx : sy;
-	x = round(rb.origin.x + (rb.size.width - sb.size.width * scale) / 2.0) -
+	x = round(rb.origin.x +
+	          (rb.size.width - sb.size.width * scale) / 2.0) -
 	    sb.origin.x * scale;
-	top = round(rb.origin.y + (rb.size.height - sb.size.height * scale) / 2.0) -
-	    sb.origin.y * scale;
+	top = round(rb.origin.y +
+	            (rb.size.height - sb.size.height * scale) / 2.0) -
+	      sb.origin.y * scale;
 	if (!(ctx = mak4_image_rgba_ctx(NULL, w, h))) {
-		if (err) *err = "Cannot fit image";
+		if (err)
+			*err = "Cannot fit image";
 		return NULL;
 	}
 	CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-	CGContextDrawImage(ctx, CGRectMake(x, (double)h - top - (double)sh * scale,
-	    (double)sw * scale, (double)sh * scale), input);
+	CGContextDrawImage(ctx,
+	                   CGRectMake(x, (double)h - top - (double)sh * scale,
+	                              (double)sw * scale, (double)sh * scale),
+	                   input);
 	out = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	if (!out && err)
 		*err = "Cannot fit image";
 	return out;
 }
-
-#endif

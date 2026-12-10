@@ -8,11 +8,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 
 #include "../menubar/popup-anchor.h"
 #include "../menubar/remote.h"
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "remote-view.h"
 #include "tray-accessibility.h"

@@ -8,6 +8,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 

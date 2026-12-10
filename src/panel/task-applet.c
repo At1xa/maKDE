@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#include <ImageIO/ImageIO.h>
 #include <limits.h>
 #include <math.h>
 #include <objc/message.h>
@@ -15,7 +16,7 @@
 
 #include "../image.h"
 #include "../menubar/popup-anchor.h"
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "badge-text.h"
 #include "icon-highlight.h"

@@ -20,6 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "../inject/calls.h"
 #include "../inject/unload.h"

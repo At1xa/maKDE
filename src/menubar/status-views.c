@@ -6,9 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../objc.h"
-#include "../objc-class.h"
 #include "../objc-hook.h"
+#include "../objc.h"
 #include "mb-objc.h"
 #include "status-views.h"
 #include "status-model.h"

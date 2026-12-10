@@ -1,9 +1,12 @@
 /* Extracts a Plasma theme's FrameSvg pieces using librsvg and cairo. */
 #include <cairo.h>
 #include <math.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include "../kde-svg.h"
 #include "../util.h"

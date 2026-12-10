@@ -9,8 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
-#include "../objc-class.h"
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "tray-accessibility.h"
 
