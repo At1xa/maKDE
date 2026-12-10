@@ -59,7 +59,8 @@
                              "integrated replacement cannot start.") :        \
                         (void)0)
 typedef struct mak4_menu_source MSrc;
-extern id NSApp, NSInternalInconsistencyException;
+extern id NSApp, NSInternalInconsistencyException,
+	NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification;
 CGRect NSRectFromString(id s);
 static struct mak4_menu_sources sr;
 static id vs, cfg, fnt, mdl, pub;
@@ -94,15 +95,63 @@ fsrc(uint32_t id)
 	return i < sr.n ? &sr.v[i] : 0;
 }
 struct Trk {
-	int en, on;
-	id held;
+	int en, on, hset;
+	id held, hprev, horig, hmn;
 };
 static void
 tend(struct Trk *t)
 {
+	if (t->hprev && t->hmn) {
+		MV2(mak4_nc(), "postNotificationName:object:", id,
+		    NSMenuDidEndTrackingNotification, id, t->hmn);
+		if (mak4_responds(t->hprev, "_setNextMenu:"))
+			MV1(t->hprev, "_setNextMenu:", id, t->horig);
+	}
+	if (t->hset)
+		MV1(NSApp, "setHelpMenu:", id, t->horig);
+	mak4_rel(t->hprev), mak4_rel(t->horig), mak4_rel(t->hmn);
+	t->hprev = t->horig = t->hmn = 0, t->hset = 0;
 	mak4_rel(t->held);
 	t->on ? (NE(remove)(), MS(present)(0, 0, 0)) : (void)0;
 	t->en ? DGL() : (void)0;
+}
+static int
+is_help_menu(id sc)
+{
+	id hm = MID(NSApp, "helpMenu");
+	return hm ? sc == hm : mak4_eqs(MID(sc, "title"), "Help");
+}
+static void
+help_init(void)
+{
+	static int done;
+	void *h;
+	void (*fn)(void);
+	if (done)
+		return;
+	done = 1;
+	h = dlopen("/System/Library/PrivateFrameworks/Shortcut.framework/"
+	           "Shortcut",
+	           RTLD_LAZY);
+	if (h && (fn = (void (*)(void))dlsym(h, "SCTInitShortcut")))
+		fn();
+}
+static id
+help_prepare(id mn, struct Trk *tk)
+{
+	id orig, prev;
+	help_init();
+	orig = MID(NSApp, "helpMenu");
+	tk->horig = orig ? (id)CFRetain(orig) : 0;
+	MV1(NSApp, "setHelpMenu:", id, mn);
+	tk->hset = 1, tk->hmn = (id)CFRetain(mn);
+	MV2(mak4_nc(), "postNotificationName:object:", id,
+	    NSMenuDidBeginTrackingNotification, id, mn);
+	prev = mak4_responds(mn, "_previousMenu") ? MID(mn, "_previousMenu") :
+	                                            0;
+	if (prev && prev != mn)
+		return tk->hprev = (id)CFRetain(prev), prev;
+	return mn;
 }
 static void
 readin(struct Mak4MenuInput *s)
@@ -112,8 +161,8 @@ readin(struct Mak4MenuInput *s)
 static void
 track(id v, long idx)
 {
-	struct Trk tk __attribute__((cleanup(tend))) = { 0, 0, 0 };
-	id it, sc, m, sn, sh, mn, ms;
+	struct Trk tk __attribute__((cleanup(tend))) = { 0 };
+	id it, sc, m, sn, sh, mn, disp, ms;
 	const struct Mak4MenuEntry *e;
 	MSrc *rs;
 	CGRect scr, bs;
@@ -134,7 +183,9 @@ track(id v, long idx)
 	MV(sc, "update"), sn = mak4_copy(sc), sh = PM(create)(sc, sn);
 	if (CFRelease(sn), !sh)
 		FAIL("Cannot create popup menu");
-	mn = PM(display)(sh), MS(present)(sh, sc, mn);
+	mn = PM(display)(sh);
+	disp = is_help_menu(sc) ? help_prepare(mn, &tk) : mn;
+	MS(present)(sh, sc, disp);
 	ms = MC("NSScreen", "mainScreen"), scr = VD(v)->screenFrame;
 	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr,
 	rs = fsrc(VD(v)->source);
@@ -157,7 +208,9 @@ track(id v, long idx)
 		now = mak4_uptime(), tm.dms = (tm.dl - tm.pr) * 1e3,
 		tm.pms = (now - tm.dl) * 1e3, tm.tms = (now - tm.pr) * 1e3,
 		tm.mms = fmax(tm.tms, tm.mms), tm.op++, tm.pr = -1;
-	PM(present)(mn, RX(e->rect) + bs.origin.x, eg, (int)top);
+	if (disp != mn)
+		PM(prepare)(mn);
+	PM(present)(disp, RX(e->rect) + bs.origin.x, eg, (int)top);
 }
 static CGRect
 hframe(id v)

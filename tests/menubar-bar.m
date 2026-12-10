@@ -395,6 +395,51 @@ main(int argc, char **argv)
 				    fabs(fileMaxY - edge) < 0.5 &&
 				    fabs(appMaxY - fileMaxY) < 0.5 &&
 				    hiddenDelegate.updates >= 1);
+				{
+					NSMenu *helpSub = [[NSMenu alloc] initWithTitle:@"Help"];
+					NSMenuItem *helpItem;
+					CGFloat helpMaxY = NAN, emptyMaxY = NAN;
+					__block NSMenu *openedDisplay = nil;
+					__block BOOL seenSearchView = NO;
+					id helpBeginObs;
+
+					[helpSub addItemWithTitle:@"Guide" action:nil keyEquivalent:@""];
+					helpItem = [menu addItemWithTitle:@"Help" action:nil keyEquivalent:@""];
+					helpItem.submenu = helpSub;
+					NSApp.helpMenu = helpSub;
+					CHECK(test_pump_runloop_until(^BOOL {
+						NSArray *t = [publication[@"surfaces"] firstObject][@"titles"];
+						return t.count == 5 && [t[4][@"title"] isEqual:@"Help"];
+					}, 2));
+					drain();
+					helpBeginObs = [NSNotificationCenter.defaultCenter
+					    addObserverForName:NSMenuDidBeginTrackingNotification object:nil
+					    queue:nil usingBlock:^(NSNotification *n) {
+						NSMenu *m = n.object;
+						openedDisplay = m;
+						if (m.numberOfItems > 0 && [m itemAtIndex:0].view != nil)
+							seenSearchView = YES;
+					}];
+					@try {
+						CHECK(open_and_measure_popup(third, identity, 4, &helpMaxY, NULL));
+						CHECK(fabs(helpMaxY - edge) < 0.5);
+						CHECK(NSApp.helpMenu == helpSub);
+						if ([openedDisplay respondsToSelector:@selector(_nextMenu)]) {
+							id nx = ((id (*)(id, SEL))objc_msgSend)(openedDisplay, sel_registerName("_nextMenu"));
+							CHECK(!nx || nx == helpSub);
+						}
+						CHECK(seenSearchView || helpSub.numberOfItems == 1);
+						[helpSub removeAllItems];
+						openedDisplay = nil;
+						CHECK(open_and_measure_popup(third, identity, 4, &emptyMaxY, NULL));
+						CHECK(fabs(emptyMaxY - edge) < 0.5);
+						CHECK(NSApp.helpMenu == helpSub);
+					} @finally {
+						[NSNotificationCenter.defaultCenter removeObserver:helpBeginObs];
+						[menu removeItem:helpItem];
+						NSApp.helpMenu = nil;
+					}
+				}
 			}
 			{
 				NSMenu *savedMenu = NSApp.mainMenu;

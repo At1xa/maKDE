@@ -451,8 +451,15 @@ in_beg(id tr)
 static int
 in_can(id m)
 {
-	return m != S_.menu && !mak4_popup_menu_owns(S_.popup, m) ? 0 :
-	                                                            (SC(0), 1);
+	id nxm = (S_.menu && mak4_responds(S_.menu, "_nextMenu")) ?
+	                 MID(S_.menu, "_nextMenu") :
+	                 0;
+	return m != S_.menu &&
+	                       !(S_.menu &&
+	                         (m == nxm || m == MID(NSApp, "mainMenu"))) &&
+	                       !mak4_popup_menu_owns(S_.popup, m) ?
+	               0 :
+	               (SC(0), 1);
 }
 static int
 pe(id tr, id ev, int dn)
@@ -517,14 +524,23 @@ static int
 in_key(id tr, id ev)
 {
 	unsigned short cd = MSG(unsigned short, ev, "keyCode");
-	id sel, m;
+	id sel, m, kw, fr, nxm;
 	long tot, stp, nx, k;
 	int rt = cd == 124;
 	if (!owns(tr) || (cd != 123 && cd != 124))
 		return 0;
+	kw = MID(NSApp, "keyWindow"), fr = kw ? MID(kw, "firstResponder") : 0;
+	if (fr && mak4_kind(fr, "NSText"))
+		return 0;
 	sel = MID(S_.menu, "highlightedItem");
+	nxm = (S_.menu && mak4_responds(S_.menu, "_nextMenu")) ?
+	              MID(S_.menu, "_nextMenu") :
+	              0;
+	if (!sel && nxm)
+		sel = MID(nxm, "highlightedItem");
 	if ((sel && MID(sel, "view")) || (rt && sel && MID(sel, "submenu")) ||
-	    (!rt && MID(S_.menu, "attachedMenu")) ||
+	    (!rt && (MID(S_.menu, "attachedMenu") ||
+	             (nxm && MID(nxm, "attachedMenu")))) ||
 	    !(tot = (long)MMC((m = VD(S_.view)->entries))))
 		return 0;
 	stp = (ML(NSApp, "userInterfaceLayoutDirection") == 1) ^ rt ? 1 : -1;
