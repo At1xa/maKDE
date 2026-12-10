@@ -13,9 +13,9 @@ OBJCS := $(C99S) -fobjc-arc
 build:
 	@mkdir -p $@
 
-CORE_HELPERS := build/mak4-root build/mak4-runtime build/mak4-status-owners build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons build/mak4-thumbnail
+CORE_HELPERS := build/mak4-root build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons build/mak4-thumbnail
 CORES := build/mak4 $(CORE_HELPERS)
-build/mak4-runtime build/runtime-ctl-test \
+build/runtime-ctl.o build/runtime-ctl-test \
     build/mak4-windowserver build/windowserver-replace-test: src/digest.h
 
 # Media thumbnails for files Quick Look cannot open, from FFmpeg's libraries
@@ -222,29 +222,35 @@ build/status-order.o: src/menubar/status-order.c src/menubar/status-order.h
 build/status-contract.o: src/menubar/status-contract.c src/menubar/status-contract.h
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/icons.c src/icons.h src/theme.c src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/report.h build/report.o src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/status-owners.h build/status-owners.o src/icons.c src/icons.h src/theme.c src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h src/util.c src/util.h src/arg.h src/panel/process.c src/panel/process.h
 MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -framework Foundation -lobjc -lz
-build/bundle.o: src/bundle.c src/bundle.h | build
+build/bundle.o: src/bundle.c src/bundle.h src/digest.h src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/bundle.c -o $@
+build/report.o: src/report.c src/report.h src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/report.c -o $@
+build/runtime-ctl.o: src/runtime-ctl.c src/runtime-ctl.h src/dock/call.h src/digest.h src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/runtime-ctl.c -o $@
+build/dock-call-host.o: src/dock/call.c src/dock/call.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/dock/call.c -o $@
+build/status-owners.o: src/status-owners.c src/status-owners.h src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/status-owners.c -o $@
 build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h src/objc.h src/panel/process.h src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/theme-switch.c -o $@
-build/mak4-runtime: src/runtime-ctl.c src/digest.h src/util.c src/util.h | build
-	$(C99S) src/runtime-ctl.c src/util.c -o $@
-build/mak4-status-owners: src/status-owners.c src/util.c src/util.h | build
-	$(C99S) src/status-owners.c src/util.c -o $@
+build/mak4-runtime: tests/runtime-ctl-main.c src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/util.c src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/runtime-ctl-main.c build/runtime-ctl.o build/dock-call-host.o src/util.c -framework CoreFoundation -o $@
 build/mak4: $(MAK4_DEPS) build/mak4.bundle | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c -Wl,-sectcreate,__DATA,__mak4bundle,build/mak4.bundle $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c build/bundle.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c -Wl,-sectcreate,__DATA,__mak4bundle,build/mak4.bundle $(MAK4_LIBS) -o $@
 	codesign --force --sign - $@
 build/mak4-cli-test: tests/mak4-cli.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c build/bundle.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-lifecycle-test: tests/mak4-lifecycle.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c build/bundle.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-elevation-test: tests/mak4-elevation.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c build/bundle.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/theme-test: tests/theme.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c build/bundle.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 .PHONY: test-cli test-install test-standalone-binary
-test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
+test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test
 	./build/mak4-cli-test
 	./build/mak4-lifecycle-test
 	./build/theme-test
@@ -281,14 +287,11 @@ build/mak4-install: src/install.c src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/install.c src/util.c -o $@
 build/mak4-windowserver: src/windowserver.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/windowserver.c src/util.c -o $@
-build/mak4-report: src/report.c src/util.c src/util.h src/arg.h | build
-	$(CC) -std=c99 -O2 -Wall -Wextra src/report.c src/util.c -o $@
-build/report-test: tests/report.c src/report.c src/util.c src/util.h | build
+build/report-test: tests/report.c src/report.c src/report.h tests/helpers.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/report.c src/util.c -o $@
 .PHONY: test-report
-test-report: build/report-test build/mak4-report
+test-report: build/report-test
 	./build/report-test
-	/bin/bash tests/report.sh
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call.o: src/dock/call.c src/dock/call.h
@@ -340,7 +343,7 @@ ASSETS := assets/panel/pieces.tsv assets/panel/solid/pieces.tsv \
           assets/tray/colors assets/icons/places/folder/256.png assets/tasks/pieces.tsv
 assets: $(ASSETS)
 BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
-build/mak4-pack: src/pack.c src/util.c src/util.h | build
+build/mak4-pack: src/pack.c src/bundle.h src/digest.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/pack.c src/util.c -lz -o $@
 build/mak4.bundle: build/mak4-pack $(BUNDLE_ARTIFACTS) $(ASSETS) \
     $(wildcard config/* themes/* profiles/*) | build
@@ -797,15 +800,15 @@ test-panel-process: build/panel-process-test build/panel-session build/panel-pro
 	./build/panel-process-test
 	luajit tests/panel-guard.lua
 
-build/status-owners-c-test: tests/status-owners-c.c src/status-owners.c tests/helpers.h src/util.c src/util.h | build
+build/status-owners-c-test: tests/status-owners-c.c src/status-owners.c src/status-owners.h tests/helpers.h src/util.c src/util.h | build
 	$(C99S) tests/status-owners-c.c src/util.c -o $@
 .PHONY: test-status-owners-c
 test-status-owners-c: build/status-owners-c-test
 	./build/status-owners-c-test
 test-suite: test-status-owners-c
 
-build/runtime-ctl-test: tests/runtime-ctl.c src/runtime-ctl.c src/digest.h tests/helpers.h src/util.c src/util.h | build
-	$(C99S) tests/runtime-ctl.c src/util.c -o $@
+build/runtime-ctl-test: tests/runtime-ctl.c src/runtime-ctl.c src/runtime-ctl.h src/dock/call.h src/digest.h tests/helpers.h src/util.c src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/runtime-ctl.c src/util.c -framework CoreFoundation -o $@
 .PHONY: test-runtime-ctl
 test-runtime-ctl: build/runtime-ctl-test
 	./build/runtime-ctl-test

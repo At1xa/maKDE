@@ -1,254 +1,100 @@
 /* Install standalone mak4 binary and manuals; remove legacy libexec tree. */
 #define _DARWIN_C_SOURCE
-
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/types.h>
 #include <unistd.h>
-
 #include "asset-path.h"
 #include "util.h"
-
+#define PM PATH_MAX
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
-
+#define S(a, b) (!strcmp((a), (b)))
+#define F(b, ...) (snprintf((b), sizeof(b), __VA_ARGS__) >= (int)sizeof(b))
+#define W(c, x) ((c) ? (void)(x) : (void)0)
+#define D(c, ...) W(c, die(__VA_ARGS__))
+#define I(c, ...)            \
+        if (c) {             \
+                __VA_ARGS__; \
+        }
+#define REG(p) mak4_stat_is((p), S_IFREG)
+#define CS copy_string
+#define CF mak4_copy_file
+#define RP realpath
 char *argv0 = "install";
-
-static int
-is_file(const char *path)
+static void
+sd(const char *sr, const char *ds, int mv)
 {
 	struct stat st;
-
-	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static void
-write_line_file(const char *dir, const char *name, const char *val)
-{
-	char path[PATH_MAX], text[PATH_MAX];
-
-	if (snprintf(path, sizeof(path), "%s/%s", dir, name) >=
-	            (int)sizeof(path) ||
-	    snprintf(text, sizeof(text), "%s\n", val) >= (int)sizeof(text))
-		die("path too long: %s/%s", dir, name);
-	if (mak4_write_text(path, text) < 0)
-		die("%s:", path);
-}
-
-static void
-install_manuals(const char *root, const char *base)
-{
-	static const int sections[] = { 1, 7 };
-	struct dirent *entry;
-	struct stat st;
-	char dir[PATH_MAX], source[PATH_MAX], target[PATH_MAX], dst[PATH_MAX];
-	DIR *d;
+	struct vec v;
+	char s[PM], d[PM];
 	size_t i;
-
-	for (i = 0; i < LEN(sections); i++) {
-		snprintf(dir, sizeof(dir), "%s/man/man%d", root, sections[i]);
-		if (!(d = opendir(dir)))
-			continue;
-		snprintf(target, sizeof(target), "%s/share/man/man%d", base,
-		         sections[i]);
-		mkdir_p(target);
-		while ((entry = readdir(d))) {
-			if (entry->d_name[0] == '.')
-				continue;
-			if (snprintf(source, sizeof(source), "%s/%s", dir,
-			             entry->d_name) >= (int)sizeof(source) ||
-			    snprintf(dst, sizeof(dst), "%s/%s", target,
-			             entry->d_name) >= (int)sizeof(dst))
-				die("manual path too long: %s", entry->d_name);
-			if (stat(source, &st) == 0 && S_ISREG(st.st_mode) &&
-			    mak4_copy_file(source, dst, 0644) < 0)
-				die("copy %s to %s:", source, dst);
-		}
-		closedir(d);
+	I(mak4_list_entries(sr, &v, 0) < 0, D(mv, "opendir %s:", sr); return);
+	for (mkdir_p(ds), i = 0; i < v.n; i++) {
+		I(!mv && v.v[i][0] == '.', continue);
+		D(F(s, "%s/%s", sr, v.v[i]) || F(d, "%s/%s", ds, v.v[i]),
+		  "path too long: %s", v.v[i]);
+		I(!mv, D(REG(s) && CF(s, d, 0644) < 0, "copy %s to %s:", s, d);
+		  continue);
+		I(!lstat(d, &st) || !rename(s, d), continue);
+		D(errno != EXDEV || mak4_copy_tree(s, d, 0) < 0,
+		  "move %s to %s:", s, d);
 	}
+	vfree(&v);
 }
-
-static void
-strip_component(char *path)
-{
-	char *slash = strrchr(path, '/');
-
-	if (slash)
-		slash[slash == path ? 1 : 0] = '\0';
-}
-
-static char *
-root_from_argv0(const char *arg)
-{
-	char cwd[PATH_MAX], full[PATH_MAX], probe[PATH_MAX],
-		resolved[PATH_MAX];
-	const char *env;
-
-	if (!getcwd(cwd, sizeof(cwd)))
-		die("getcwd:");
-	if (strchr(arg, '/')) {
-		snprintf(full, sizeof(full), "%s%s%s",
-		         arg[0] == '/' ? "" : cwd, arg[0] == '/' ? "" : "/",
-		         arg);
-		strip_component(full);
-		strip_component(full);
-		if (realpath(full, resolved) &&
-		    snprintf(probe, sizeof(probe), "%s/Makefile", resolved) >
-		            0 &&
-		    is_file(probe))
-			return copy_string(resolved);
-	}
-	if ((env = getenv("MAK4_ROOT")) && *env && realpath(env, resolved))
-		return copy_string(resolved);
-	if (is_file("build/mak4") && realpath(cwd, resolved))
-		return copy_string(resolved);
-	return copy_string(cwd);
-}
-
-static void
-copy_tree(const char *src, const char *dst)
-{
-	struct stat st;
-	struct dirent *e;
-	char s[PATH_MAX], d[PATH_MAX], link[PATH_MAX];
-	ssize_t n;
-	DIR *dir;
-
-	if (lstat(src, &st) < 0)
-		die("%s:", src);
-	if (S_ISLNK(st.st_mode)) {
-		if ((n = readlink(src, link, sizeof(link) - 1)) < 0)
-			die("readlink %s:", src);
-		link[n] = '\0';
-		if (symlink(link, dst) < 0)
-			die("symlink %s:", dst);
-		return;
-	}
-	if (S_ISREG(st.st_mode)) {
-		if (mak4_copy_file(src, dst, st.st_mode & 0777) < 0)
-			die("copy %s to %s:", src, dst);
-		return;
-	}
-	if (!S_ISDIR(st.st_mode))
-		return;
-	if (mkdir(dst, st.st_mode & 0777 ? st.st_mode & 0777 : 0755) < 0 &&
-	    errno != EEXIST)
-		die("mkdir %s:", dst);
-	if (!(dir = opendir(src)))
-		die("opendir %s:", src);
-	while ((e = readdir(dir))) {
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
-			continue;
-		if (snprintf(s, sizeof(s), "%s/%s", src, e->d_name) >=
-		            (int)sizeof(s) ||
-		    snprintf(d, sizeof(d), "%s/%s", dst, e->d_name) >=
-		            (int)sizeof(d))
-			die("path too long: %s/%s", src, e->d_name);
-		copy_tree(s, d);
-	}
-	closedir(dir);
-}
-
-static void
-migrate_legacy_backups(const char *legacy)
-{
-	struct stat st;
-	struct dirent *e;
-	char src_dir[PATH_MAX], dst_dir[PATH_MAX], s[PATH_MAX], d[PATH_MAX];
-	DIR *dir;
-
-	if (snprintf(src_dir, sizeof(src_dir), "%s/backups", legacy) >=
-	    (int)sizeof(src_dir))
-		die("backup path too long");
-	if (lstat(src_dir, &st) < 0 || !S_ISDIR(st.st_mode))
-		return;
-	if (!mak4_backups_dir(NULL, dst_dir, sizeof(dst_dir)))
-		return;
-	if (!(dir = opendir(src_dir)))
-		die("opendir %s:", src_dir);
-	mkdir_p(dst_dir);
-	while ((e = readdir(dir))) {
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
-			continue;
-		if (snprintf(s, sizeof(s), "%s/%s", src_dir, e->d_name) >=
-		            (int)sizeof(s) ||
-		    snprintf(d, sizeof(d), "%s/%s", dst_dir, e->d_name) >=
-		            (int)sizeof(d))
-			die("backup path too long: %s", e->d_name);
-		if (lstat(d, &st) == 0)
-			continue;
-		if (rename(s, d) == 0)
-			continue;
-		if (errno != EXDEV)
-			die("move %s to %s:", s, d);
-		copy_tree(s, d);
-	}
-	closedir(dir);
-}
-
 static int
-install_main(int argc, char **argv)
+install_main(int ac, char **av)
 {
-	const char *destdir = argc > 2 ? argv[2] : "";
-	const char *prefix = argc > 1 ? argv[1] : "/usr/local";
-	char base[PATH_MAX], legacy[PATH_MAX], resolved[PATH_MAX];
-	char bindir[PATH_MAX], source[PATH_MAX], tmp[PATH_MAX],
-		target[PATH_MAX];
-	char *root;
-
-	if (prefix[0] != '/' || !strcmp(prefix, "/") || strchr(prefix, '\n'))
-		die("PREFIX must be an absolute directory");
-	if (snprintf(base, sizeof(base), "%s%s", destdir, prefix) >=
-	    (int)sizeof(base))
-		die("PREFIX too long");
-	if (snprintf(legacy, sizeof(legacy), "%s/libexec/mak4", base) >=
-	    (int)sizeof(legacy))
-		die("PREFIX too long");
-	root = root_from_argv0(argv[0]);
-	if (!strcmp(legacy, root) ||
-	    (realpath(legacy, resolved) && !strcmp(resolved, root)))
-		die("destination is the source tree");
-	if (snprintf(source, sizeof(source), "%s/build/mak4", root) >=
-	    (int)sizeof(source))
-		die("source path too long");
-	if (!is_file(source))
-		die("%s is missing; run make first", source);
-	snprintf(bindir, sizeof(bindir), "%s/bin", base);
-	mkdir_p(bindir);
-	if (snprintf(tmp, sizeof(tmp), "%s/.mak4.new.%d", bindir,
-	             (int)getpid()) >= (int)sizeof(tmp) ||
-	    snprintf(target, sizeof(target), "%s/mak4", bindir) >=
-	            (int)sizeof(target))
-		die("target path too long");
-	unlink(tmp);
-	if (mak4_copy_file(source, tmp, 0755) < 0)
-		die("copy %s to %s:", source, tmp);
-	if (rename(tmp, target) < 0) {
-		int saved = errno;
-
-		unlink(tmp);
-		errno = saved;
-		die("rename %s:", target);
+	static const int sc[2] = { 1, 7 };
+	const char *ds = ac > 2 ? av[2] : "",
+		   *pf = ac > 1 ? av[1] : "/usr/local", *e;
+	char wd[PM], bs[PM], lg[PM], rs[PM], bn[PM], sr[PM], tm[PM], dt[PM],
+		a[PM], b[PM], *rt = 0, *sl;
+	struct stat st;
+	size_t i;
+	D(*pf != '/' || S(pf, "/") || strchr(pf, '\n') ||
+	          F(bs, "%s%s", ds, pf) || F(lg, "%s/libexec/mak4", bs),
+	  "invalid PREFIX");
+	D(!getcwd(wd, PM), "getcwd:");
+	if (strchr(av[0], '/')) {
+		snprintf(a, PM, "%s%s%s", *av[0] == '/' ? "" : wd,
+		         *av[0] == '/' ? "" : "/", av[0]);
+		for (i = 0; i < 2; i++)
+			W((sl = strrchr(a, '/')), sl[sl == a ? 1 : 0] = 0);
+		W(RP(a, rs) && !F(b, "%s/Makefile", rs) && REG(b),
+		  rt = CS(rs));
 	}
-	install_manuals(root, base);
-	if (!*destdir)
-		migrate_legacy_backups(legacy);
-	mak4_remove_tree(legacy, 1);
-	if (!*destdir)
-		write_line_file(root, "build/.install-prefix", prefix);
-	free(root);
-	fprintf(stderr, "Installed mak4 in %s%s\n", destdir, prefix);
-	return 0;
+	W(!rt && (e = getenv("MAK4_ROOT")) && *e && RP(e, rs), rt = CS(rs));
+	W(!rt, rt = CS(REG("build/mak4") && RP(wd, rs) ? rs : wd));
+	D(S(lg, rt) || (RP(lg, rs) && S(rs, rt)),
+	  "destination is the source tree");
+	D(F(sr, "%s/build/mak4", rt) || !REG(sr),
+	  "%s is missing; run make first", sr);
+	D(F(bn, "%s/bin", bs) || F(tm, "%s/.mak4.new.%d", bn, (int)getpid()) ||
+	          F(dt, "%s/mak4", bn),
+	  "target path too long");
+	mkdir_p(bn), unlink(tm),
+		D(CF(sr, tm, 0755) < 0, "copy %s to %s:", sr, tm);
+	W(rename(tm, dt) < 0, (i = (size_t)errno, unlink(tm), errno = (int)i,
+	                       die("rename %s:", dt)));
+	for (i = 0; i < 2; i++)
+		W(!F(a, "%s/man/man%d", rt, sc[i]) &&
+		          !F(b, "%s/share/man/man%d", bs, sc[i]),
+		  sd(a, b, 0));
+	W(!*ds && !F(a, "%s/backups", lg) && !lstat(a, &st) &&
+	          S_ISDIR(st.st_mode) && mak4_backups_dir(0, b, PM),
+	  sd(a, b, 1));
+	mak4_remove_tree(lg, 1);
+	D(!*ds && (F(a, "%s/build/.install-prefix", rt) || F(b, "%s\n", pf) ||
+	           mak4_write_text(a, b) < 0),
+	  "%s:", a);
+	return fprintf(stderr, "Installed mak4 in %s%s\n", ds, pf), free(rt),
+	       0;
 }
-
 int
-main(int argc, char **argv)
+main(int ac, char **av)
 {
-	return install_main(argc, argv);
+	return install_main(ac, av);
 }

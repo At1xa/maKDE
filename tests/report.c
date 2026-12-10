@@ -1,27 +1,247 @@
+#define _DARWIN_C_SOURCE
+
+#include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+int mak4_capture(char *const argv[], int merge_err, int null_err, char **out);
+
+char *argv0 = "report-test";
 static unsigned launches;
 
-static pid_t
-countedfork(void)
+static int
+counted_capture(char *const argv[], int merge_err, int null_err, char **out)
 {
 	launches++;
-	return fork();
+	return mak4_capture(argv, merge_err, null_err, out);
 }
 
-#define fork countedfork
-#define main report_main
+#define mak4_capture counted_capture
 #include "../src/report.c"
-#undef main
-#undef fork
+#undef mak4_capture
 
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
+#include "helpers.h"
+
+static int
+capture_row(const char *dir, int argc, char *const argv[], char **out)
+{
+	int p[2];
+	pid_t pid;
+
+	CHECK(pipe(p) == 0);
+	fflush(NULL);
+	pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		struct mak4_report rep;
+		int rc;
+
+		close(p[0]);
+		CHECK(dup2(p[1], STDOUT_FILENO) >= 0);
+		close(p[1]);
+		mak4_report_init(&rep);
+		rep.colour = 0;
+		rc = mak4_report_row(&rep, dir, argc, argv);
+		fflush(NULL);
+		_exit(rc);
+	}
+	close(p[1]);
+	*out = read_descriptor(p[0], 1);
+	close(p[0]);
+	return test_wait_pid(pid);
+}
+
+static int
+run_single(const char *tmp, const char *body, int rc_val, char **out)
+{
+	char *dir = pathf("%s/rows", tmp), *rc_s = pathf("%d\n", rc_val);
+	int rc;
+
+	mak4_remove_tree(dir, 0);
+	mkdir_p(dir);
+	test_write_textf(dir, "job", body);
+	test_write_textf(dir, "job.rc", rc_s);
+	rc = capture_row(dir, 2, (char *[]){ "job", "job" }, out);
+	free(rc_s);
+	free(dir);
+	return rc;
+}
+
+static int
+run_dock(const char *tmp, const char *b1, int r1, const char *b2, int r2,
+         const char *b3, int r3, char **out)
+{
+	char *dir = pathf("%s/rows", tmp);
+	char s1[16], s2[16], s3[16];
+	int rc;
+
+	mak4_remove_tree(dir, 0);
+	mkdir_p(dir);
+	snprintf(s1, sizeof(s1), "%d\n", r1);
+	snprintf(s2, sizeof(s2), "%d\n", r2);
+	snprintf(s3, sizeof(s3), "%d\n", r3);
+	test_write_textf(dir, "dock-background", b1);
+	test_write_textf(dir, "dock-background.rc", s1);
+	test_write_textf(dir, "dock-finder-icon", b2);
+	test_write_textf(dir, "dock-finder-icon.rc", s2);
+	test_write_textf(dir, "dock-trash-icon", b3);
+	test_write_textf(dir, "dock-trash-icon.rc", s3);
+	rc = capture_row(dir, 11,
+	                 (char *[]){ "Dock", "-", "--", "Background",
+	                             "dock-background", "--", "Finder icon",
+	                             "dock-finder-icon", "--", "Trash icon",
+	                             "dock-trash-icon" },
+	                 out);
+	free(dir);
+	return rc;
+}
+
+static void
+test_classification(void)
+{
+	char tmp[PATH_MAX], *dir, *out, *missing;
+
+	test_mkdtemp(tmp, sizeof(tmp), "mak4-report");
+	CHECK(run_single(tmp, "PASS: ready\n", 0, &out) == 0 &&
+	      strstr(out, "\n[  OK  ] job "));
+	free(out);
+	CHECK(run_single(tmp, "HALT: stopped\n", 0, &out) == 0 &&
+	      strstr(out, "\n[ HALT ] job "));
+	free(out);
+	CHECK(run_single(tmp, "OFF: legacy stopped\n", 0, &out) == 0 &&
+	      strstr(out, "\n[ HALT ] job "));
+	free(out);
+	CHECK(run_single(tmp, "NATV: untouched native\n", 0, &out) == 0 &&
+	      strstr(out, "\n[ NATV ] job "));
+	free(out);
+	CHECK(run_single(tmp, "PASS: subtool ready\nNATV: untouched native\n",
+	                 0, &out) == 0 &&
+	      strstr(out, "\n[ NATV ] job "));
+	free(out);
+	CHECK(run_single(tmp,
+	                 "PASS: subtool ready\nHALT: halted after subtool\n",
+	                 0, &out) == 0 &&
+	      strstr(out, "\n[ HALT ] job "));
+	free(out);
+	CHECK(run_single(tmp, "PASS: subtool ready\nOFF: legacy halted\n", 0,
+	                 &out) == 0 &&
+	      strstr(out, "\n[ HALT ] job "));
+	free(out);
+	CHECK(run_single(tmp, "PASS: partial\nERROR: it broke\n", 0, &out) ==
+	              1 &&
+	      strstr(out, "\n         it broke\n"));
+	free(out);
+	CHECK(run_single(tmp, "", 0, &out) == 1);
+	free(out);
+	CHECK(run_single(tmp, "PASS: ready\n", 1, &out) == 1);
+	free(out);
+	CHECK(run_single(tmp, "NATV: native\n", 1, &out) == 1);
+	free(out);
+	CHECK(run_single(tmp, "HALT: halted\n", 1, &out) == 1);
+	free(out);
+	CHECK(run_single(tmp, "NATV: native\nERROR: broke\n", 0, &out) == 1);
+	free(out);
+
+	dir = pathf("%s/rows", tmp);
+	mak4_remove_tree(dir, 0);
+	mkdir_p(dir);
+	test_write_textf(dir, "menu-bar", "PASS: native menu bar retired\n");
+	test_write_textf(dir, "menu-bar.rc", "0\n");
+	CHECK(capture_row(dir, 2, (char *[]){ "Menu bar", "menu-bar" },
+	                  &out) == 0 &&
+	      strstr(out, "\n[  OK  ] Menu bar "));
+	free(out);
+	test_write_textf(dir, "menu-bar", "HALT: menu bar halted\n");
+	CHECK(capture_row(dir, 2, (char *[]){ "Menu bar", "menu-bar" },
+	                  &out) == 0 &&
+	      strstr(out, "\n[ HALT ] Menu bar "));
+	free(out);
+	test_write_textf(dir, "menu-bar", "NATV: menu bar native\n");
+	CHECK(capture_row(dir, 2, (char *[]){ "Menu bar", "menu-bar" },
+	                  &out) == 0 &&
+	      strstr(out, "\n[ NATV ] Menu bar "));
+	free(out);
+	test_write_textf(dir, "menu-bar", "ERROR: menu bar failed\n");
+	test_write_textf(dir, "menu-bar.rc", "1\n");
+	CHECK(capture_row(dir, 2, (char *[]){ "Menu bar", "menu-bar" },
+	                  &out) == 1 &&
+	      strstr(out, "\n[ FAIL ] Menu bar "));
+	free(out);
+
+	missing = pathf("%s/no-such-mak4-root", tmp);
+	CHECK(capture_row(dir, 5,
+	                  (char *[]){ "Admin helper", "-", "exe", missing,
+	                              "mak4-root" },
+	                  &out) == 0 &&
+	      strstr(out, "\n[ HALT ] Admin helper "));
+	free(out);
+	free(missing);
+	CHECK(capture_row(dir, 2, (char *[]){ "Admin helper", "-" }, &out) ==
+	              0 &&
+	      strstr(out, "\n[ HALT ] Admin helper "));
+	free(out);
+
+	CHECK(run_dock(tmp, "NATV: native\n", 0, "NATV: native\n", 0,
+	               "NATV: native\n", 0, &out) == 0 &&
+	      strstr(out, "\n[ NATV ] Dock ") &&
+	      strstr(out, "\n[ NATV ] ├ Background ") &&
+	      strstr(out, "\n[ NATV ] └ Trash icon "));
+	free(out);
+	CHECK(run_dock(tmp, "NATV: native\n", 0, "HALT: halted\n", 0,
+	               "NATV: native\n", 0, &out) == 0 &&
+	      strstr(out, "\n[ HALT ] Dock "));
+	free(out);
+	CHECK(run_dock(tmp, "HALT: halted\n", 0, "HALT: halted\n", 0,
+	               "HALT: halted\n", 0, &out) == 0 &&
+	      strstr(out, "\n[ HALT ] Dock "));
+	free(out);
+	CHECK(run_dock(tmp, "NATV: native\n", 0, "HALT: halted\n", 0,
+	               "PASS: active\n", 0, &out) == 0 &&
+	      strstr(out, "\n[  OK  ] Dock "));
+	free(out);
+	CHECK(run_dock(tmp, "PASS: active\n", 0, "HALT: halted\n", 0,
+	               "NATV: native\n", 0, &out) == 0 &&
+	      strstr(out, "\n[  OK  ] Dock "));
+	free(out);
+	CHECK(run_dock(tmp, "NATV: native\n", 0, "ERROR: dock broke\n", 0,
+	               "PASS: active\n", 0, &out) == 1 &&
+	      strstr(out, "\n[ FAIL ] Dock "));
+	free(out);
+	CHECK(run_dock(tmp, "PASS: active\n", 0, "HALT: halted\n", 0,
+	               "NATV: native\n", 1, &out) == 1 &&
+	      strstr(out, "\n[ FAIL ] Dock "));
+	free(out);
+
+	mak4_remove_tree(dir, 0);
+	mkdir_p(dir);
+	test_write_textf(dir, "panel", "NATV: panel native\n");
+	test_write_textf(dir, "panel.rc", "0\n");
+	test_write_textf(dir, "panel-global-menu", "PASS: menu active\n");
+	test_write_textf(dir, "panel-global-menu.rc", "0\n");
+	test_write_textf(dir, "panel-system-tray", "HALT: tray halted\n");
+	test_write_textf(dir, "panel-system-tray.rc", "0\n");
+	CHECK(capture_row(dir, 8,
+	                  (char *[]){ "Panel", "panel", "--", "Global Menu",
+	                              "panel-global-menu", "--", "System Tray",
+	                              "panel-system-tray" },
+	                  &out) == 0 &&
+	      strstr(out, "\n[ NATV ] Panel "));
+	free(out);
+	test_write_textf(dir, "panel", "PASS: panel active\n");
+	test_write_textf(dir, "panel-global-menu", "ERROR: menu failed\n");
+	test_write_textf(dir, "panel-global-menu.rc", "1\n");
+	CHECK(capture_row(dir, 8,
+	                  (char *[]){ "Panel", "panel", "--", "Global Menu",
+	                              "panel-global-menu", "--", "System Tray",
+	                              "panel-system-tray" },
+	                  &out) == 1 &&
+	      strstr(out, "\n[ FAIL ] Panel "));
+	free(out);
+	free(dir);
+	mak4_remove_tree(tmp, 1);
+}
 
 int
 main(void)
@@ -50,8 +270,8 @@ main(void)
 
 	CHECK(rss(getpid()) > 0);
 	CHECK(launches == 0);
-	readable = proc_pidinfo(1, PROC_PIDTASKINFO, 0, &info,
-	    sizeof(info)) == sizeof(info);
+	readable = proc_pidinfo(1, PROC_PIDTASKINFO, 0, &info, sizeof(info)) ==
+	           sizeof(info);
 	CHECK(rss(1) > 0);
 	CHECK(launches == (readable ? 0U : 1U));
 	launches = 0;
@@ -77,7 +297,9 @@ main(void)
 	launches = 0;
 	CHECK(rss(child) == 0);
 	CHECK(launches == 0);
-	puts("PASS: RSS subprocess counts, permission-only fallback, KiB "
-	    "conversion, unavailable values and child cleanup");
+
+	test_classification();
+	puts("PASS: RSS fallback, KiB conversion, HALT/NATV/PASS/FAIL "
+	     "classification and multi-part rollups");
 	return 0;
 }

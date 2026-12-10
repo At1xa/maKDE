@@ -111,7 +111,7 @@ main(int argc, char **argv)
 	};
 	char tmp[PATH_MAX], *text, *out, *err;
 	struct vec a = { 0 };
-	struct rusage ru;
+	long maxrss = 0;
 	size_t i;
 	int j;
 	struct {
@@ -366,8 +366,8 @@ main(int argc, char **argv)
 		                                   NULL },
 		                       -1, -1);
 
-		CHECK(wait_usage(pid, &ru) == 23 &&
-		      ru.ru_maxrss >= 48 * 1024 * 1024);
+		CHECK(mak4_wait(pid, &maxrss) == 23 &&
+		      maxrss >= 48 * 1024 * 1024);
 	}
 	root = dock_state = panel_state = menu_bar_state = panel_config =
 		settings = tmp;
@@ -473,14 +473,14 @@ main(int argc, char **argv)
 		snprintf(bdir, sizeof(bdir), "%s/build", tmp);
 		mkdir_p(bdir);
 		snprintf(stub, sizeof(stub), "%s/panel-items", bdir);
-		CHECK(write_text(stub,
-		                 "#!/bin/sh\n"
-		                 "cmd=$1; shift; shift\n"
-		                 "if [ \"$cmd\" = set ]; then shift; fi\n"
-		                 "printf 'ARG:%s' \"$cmd\"\n"
-		                 "for a in \"$@\"; do printf '|%s' \"$a\"; "
-		                 "done\n"
-		                 "printf '\\n'\n") == 0);
+		CHECK(mak4_write_text(
+			      stub, "#!/bin/sh\n"
+				    "cmd=$1; shift; shift\n"
+				    "if [ \"$cmd\" = set ]; then shift; fi\n"
+				    "printf 'ARG:%s' \"$cmd\"\n"
+				    "for a in \"$@\"; do printf '|%s' \"$a\"; "
+				    "done\n"
+				    "printf '\\n'\n") == 0);
 		CHECK(chmod(stub, 0755) == 0);
 		for (i = 0; i < LEN(psets); i++)
 			check_cli(tmp, 0, psets[i].argc, psets[i].argv,

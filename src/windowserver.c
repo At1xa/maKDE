@@ -1,19 +1,5 @@
-/*
- * mak4-windowserver: run one command in mak4's WindowServer runtime.
- *
- *   mak4-windowserver COMMAND RUNTIME.dylib ASSET_DIR REPORT
- *
- * Runs as root (through mak4-root). The runtime and its panel pieces are
- * staged where WindowServer's sandbox may map and read them, loaded by
- * mak4-inject without pausing WindowServer, and driven through the runtime's
- * request file (src/menubar/runtime.c). REPORT receives PASS/ERROR lines.
- */
-#include <sys/event.h>
+/* mak4-windowserver: stage and run commands in WindowServer/WindowManager. */
 #include <sys/stat.h>
-#include <sys/sysctl.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-
 #include <CommonCrypto/CommonDigest.h>
 #include <copyfile.h>
 #include <ctype.h>
@@ -21,951 +7,438 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <spawn.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
-
 #include "util.h"
 #include "digest.h"
-
+#define PM PATH_MAX
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
-/* com.apple.WindowServer.sb allows file-map-executable under GPUBundles. */
+#define S(a, b) (!strcmp((a), (b)))
+#define P mak4_starts
+#define SS strstr
+#define AV(...) ((char *[]){ __VA_ARGS__, NULL })
+#define W(c, x) ((c) ? (void)(x) : (void)0)
+#define D(c, ...) W(c, die(__VA_ARGS__))
+#define I(c, ...)            \
+        if (c) {             \
+                __VA_ARGS__; \
+        }
 #define DEST "/Library/GPUBundles/poc-menubar"
-#define WALLPAPER_DEST "/Library/Apple/usr/lib/mak4"
-#define LLDB "/Library/Developer/CommandLineTools/usr/bin/lldb"
-
-extern char **environ;
-
+#define WD "/Library/Apple/usr/lib/mak4"
+#define DP DEST "/panel"
+#define SP(b, ...) snprintf((b), PM, __VA_ARGS__)
+#define PF(b, ...) (SP((b), __VA_ARGS__), (b))
+#define SIB(b, n, o) SP(o, "%.*s/%s", (int)(strrchr(b, '/') - (b)), b, n)
+#define RES(c) (S(c, "restore") || S(c, OU "-restore") || S(c, KW "-off"))
+#define MKR(p)                                                             \
+        D((mkdir(p, 0755) < 0 && errno != EEXIST) || chown(p, 0, 0) < 0 || \
+                  chmod(p, 0755) < 0,                                      \
+          "install %s:", p)
+#define IC(f, a) \
+        AV(injector, "--call", "--existing", pid, (char *)dy, f, (char *)(a))
+#define SU CC_SHA256_Update
+#define WT write_text
+#define AX(p) access((p), F_OK)
+#define RL(p) mak4_read_line((p), 1)
+#define PN mak4_process_named
+#define SN snprintf
+#define UL unlink
+#define F1 fail1
+#define RP report
+#define WS "WindowServer"
+#define KW "kawase"
+#define OU "outputs"
+#define FD mak4_file_digest
+#define RM mak4_remove_tree
+#define LDF(i, t)                                               \
+        (ld = record_for_pid(PF(pc, "%s/loaded", sd[i][0]), t), \
+         ld && *ld && !AX(ld) ? ld : (free(ld), (char *)0))
+static const char lls[] =
+	"settings set symbols.enable-lldb-index-cache true\nsettings set "
+	"symbols.enable-external-lookup false\nsettings set target.preload-"
+	"symbols false\nsettings set target.memory-module-load-level minimal\n"
+	"process attach --pid %d\nthread select 1\nscript o=lldb."
+	"SBExpressionOptions(); o.SetTrapExceptions(False); o."
+	"SetTryAllThreads(False); o.SetTimeoutInMicroSeconds(10000000); print("
+	"lldb.frame.EvaluateExpression('((int(*)(const char*,const char*,"
+	"const char*))(void*)dlsym((void*)dlopen(\"%s\",2),\"menubar_run\"))"
+	"(\"%s\",\"%s\",\"%s\")', o))\nprocess detach\nquit\n";
+static const char *sd[2][2] = { { DEST, "runtime" }, { WD, "overview" } };
 char *argv0 = "mak4-windowserver";
-
-static const char *verbs[] = {
-	"overview-load",  "overview-unload", "overview-status",
-	"retire",         "outputs-restore", "outputs-status",
-	"outputs-trace",  "track-status",    "kawase-on",
-	"kawase-passive", "kawase-off",      "kawase-status",
-	"kawase-trace",
-};
-
 static pid_t ws;
 static const char *report;
-static char injector[PATH_MAX];
-
-static int
-scan_uints(const char *s, int n, const int *min_d, const int *max_d)
-{
-	int i, d;
-
-	for (i = 0; i < n; i++) {
-		if (i && *s++ != ' ')
-			return 0;
-		for (d = 0; *s >= '0' && *s <= '9'; d++)
-			s++;
-		if (d < min_d[i] || d > max_d[i])
-			return 0;
-	}
-	return *s == '\0';
-}
-
-static int
-valid_command(const char *cmd)
-{
-	static const struct {
-		const char *pfx;
-		int n, min[5], max[5];
-	} specs[] = {
-		{ "kawase-on ", 5, { 1, 1, 1, 1, 1 }, { 2, 5, 2, 5, 5 } },
-		{ "kawase-on ", 3, { 1, 3, 1 }, { 2, 3, 2 } },
-		{ "kawase-passive ", 5, { 1, 1, 1, 1, 1 }, { 2, 5, 2, 5, 5 } },
-		{ "kawase-passive ", 3, { 1, 3, 1 }, { 2, 3, 2 } },
-		{ "outputs-retire ", 4, { 1, 1, 1, 1 }, { 3, 3, 3, 3 } },
-	};
-	size_t i;
-
-	for (i = 0; i < LEN(verbs); i++)
-		if (!strcmp(cmd, verbs[i]))
-			return 1;
-	for (i = 0; i < LEN(specs); i++)
-		if (mak4_starts(cmd, specs[i].pfx) &&
-		    scan_uints(cmd + strlen(specs[i].pfx), specs[i].n,
-		               specs[i].min, specs[i].max))
-			return 1;
-	return 0;
-}
-
-static int
-safe_path(const char *p)
-{
-	const char *c;
-
-	if (p[0] != '/' || !p[1] || strstr(p, ".."))
-		return 0;
-	for (c = p; *c; c++)
-		if (!isalnum((unsigned char)*c) && !strchr("._/ -", *c))
-			return 0;
-	return 1;
-}
-
+static char injector[PM];
 static void
-sibling_path(const char *base, const char *name, char *out, size_t size)
+write_text(const char *p, const char *t)
 {
-	snprintf(out, size, "%.*s/%s", (int)(strrchr(base, '/') - base), base,
-	         name);
+	D(mak4_write_text(p, t) < 0, "write %s:", p);
 }
-
-static void
-write_text(const char *path, const char *text)
-{
-	if (mak4_write_text(path, text) < 0)
-		die("write %s:", path);
-}
-
 static int
-fail1(const char *msg)
+fail1(const char *m)
 {
-	FILE *fp = fopen(report, "w");
-
-	if (fp) {
-		fprintf(fp, "ERROR: %s\n", msg);
-		fclose(fp);
-	}
-	return 1;
+	FILE *f = fopen(RP, "w");
+	return W(f, (fprintf(f, "ERROR: %s\n", m), fclose(f))), 1;
 }
-
-static size_t
-read_head(const char *path, char *buf, size_t cap)
-{
-	FILE *fp = fopen(path, "r");
-	size_t n = 0;
-
-	if (fp) {
-		n = fread(buf, 1, cap - 1, fp);
-		fclose(fp);
-	}
-	buf[n] = '\0';
-	return n;
-}
-
 static int
-has_error(const char *path)
+rhead(const char *p, char *b, size_t n)
 {
-	char *line = NULL;
-	size_t cap = 0;
-	int found = 0;
-	FILE *fp = fopen(path, "r");
-
-	if (!fp)
-		return 1;
-	while (!found && getline(&line, &cap, fp) > 0)
-		found = mak4_starts(line, "ERROR:");
-	free(line);
-	fclose(fp);
-	return found;
+	FILE *f = fopen(p, "r");
+	size_t r;
+	I(!f, return b[0] = 0, -1);
+	return r = fread(b, 1, n - 1, f), fclose(f), b[r] = 0, (int)r;
 }
-
-/* The first 16 hex digits of PATH's SHA-256 name each runtime build. */
-static void
-fingerprint(const char *path, char out[17])
-{
-	char hex[65];
-
-	if (mak4_file_digest(path, MAK4_SHA256, hex) < 0)
-		die("hash %s:", path);
-	memcpy(out, hex, 16);
-	out[16] = '\0';
-}
-
-/* Written to a temporary beside DST, then renamed: owned by root:wheel. */
-static void
-copy_file(const char *src, const char *dst, mode_t mode)
-{
-	char tmp[PATH_MAX];
-	int in, out;
-
-	snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
-	if ((in = open(src, O_RDONLY)) < 0)
-		die("open %s:", src);
-	unlink(tmp);
-	if ((out = open(tmp, O_WRONLY | O_CREAT | O_EXCL, mode)) < 0)
-		die("create %s:", tmp);
-	if (fcopyfile(in, out, NULL, COPYFILE_DATA) < 0)
-		die("copy %s:", src);
-	if (fchown(out, 0, 0) < 0 || fchmod(out, mode) < 0 || close(out) < 0)
-		die("install %s:", dst);
-	close(in);
-	if (rename(tmp, dst) < 0)
-		die("rename %s:", dst);
-}
-
-static void
-make_dir(const char *path)
-{
-	if (mkdir(path, 0755) < 0 && errno != EEXIST)
-		die("mkdir %s:", path);
-	if (chown(path, 0, 0) < 0 || chmod(path, 0755) < 0)
-		die("install %s:", path);
-}
-
 static int
-same_file(const char *a, const char *b)
+herr(const char *p)
 {
-	char x[65536], y[65536];
-	ssize_t n, m;
-	int fa = open(a, O_RDONLY), fb = fa < 0 ? -1 : open(b, O_RDONLY),
-	    same = 0;
-
-	while (fa >= 0 && fb >= 0) {
-		n = read(fa, x, sizeof(x));
-		m = read(fb, y, sizeof(y));
-		if (n < 0 || n != m || memcmp(x, y, n))
-			break;
-		if (n == 0) {
-			same = 1;
-			break;
-		}
-	}
-	if (fa >= 0)
-		close(fa);
-	if (fb >= 0)
-		close(fb);
-	return same;
+	char *t = read_text(p);
+	int bad = !t || P(t, "ERROR:") || SS(t, "\nERROR:");
+	return free(t), bad;
 }
-
-static int
-entries(const char *dir)
-{
-	struct dirent *e;
-	DIR *d = opendir(dir);
-	int n = 0;
-
-	if (!d)
-		return -1;
-	while ((e = readdir(d)))
-		if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
-			n++;
-	closedir(d);
-	return n;
-}
-
-static int
-same_tree(const char *a, const char *b)
-{
-	char pa[PATH_MAX], pb[PATH_MAX];
-	struct stat sa, sb;
-	struct dirent *e;
-	DIR *d = opendir(a);
-	int n = 0, same = 1;
-
-	if (!d)
-		return 0;
-	while (same && (e = readdir(d))) {
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
-			continue;
-		n++;
-		snprintf(pa, sizeof(pa), "%s/%s", a, e->d_name);
-		snprintf(pb, sizeof(pb), "%s/%s", b, e->d_name);
-		if (stat(pa, &sa) < 0 || lstat(pb, &sb) < 0)
-			same = 0;
-		else if (S_ISDIR(sa.st_mode))
-			same = S_ISDIR(sb.st_mode) && same_tree(pa, pb);
-		else
-			same = S_ISREG(sb.st_mode) &&
-			       sa.st_size == sb.st_size && same_file(pa, pb);
-	}
-	closedir(d);
-	return same && entries(b) == n;
-}
-
 static void
-copy_tree(const char *src, const char *dst)
+cpr(const char *s, const char *d, mode_t m)
 {
-	char ps[PATH_MAX], pd[PATH_MAX];
+	char t[PM];
+	int i = open(s, O_RDONLY), o;
+	D(i < 0, "open %s:", s), UL(PF(t, "%s.tmp", d));
+	o = open(t, O_WRONLY | O_CREAT | O_EXCL, m);
+	D(o < 0 || fcopyfile(i, o, 0, COPYFILE_DATA) < 0 ||
+	          fchown(o, 0, 0) < 0 || fchmod(o, m) < 0 || close(o) < 0,
+	  "install %s:", d);
+	close(i), D(rename(t, d) < 0, "rename %s:", d);
+}
+static void
+stg(int oi, const char *s, char o[PM])
+{
+	char h[65];
+	MKR(sd[oi][0]), D(FD(s, MAK4_SHA256, h) < 0, "hash %s:", s);
+	W(AX(PF(o, "%s/%s-%.16s.dylib", sd[oi][0], sd[oi][1], h)) < 0,
+	  cpr(s, o, 0755));
+}
+static void
+walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)
+{
+	char ps[PM], pd[PM], fh[65], *nm;
 	struct stat st;
+	struct vec v = { 0 };
 	struct dirent *e;
-	DIR *d;
-
-	make_dir(dst);
-	if (!(d = opendir(src)))
-		die("open %s:", src);
-	while ((e = readdir(d))) {
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
-			continue;
-		snprintf(ps, sizeof(ps), "%s/%s", src, e->d_name);
-		snprintf(pd, sizeof(pd), "%s/%s", dst, e->d_name);
-		if (stat(ps, &st) < 0)
-			die("stat %s:", ps);
-		if (S_ISDIR(st.st_mode))
-			copy_tree(ps, pd);
-		else
-			copy_file(ps, pd, 0644);
+	DIR *dr;
+	size_t i;
+	int id;
+	W(!c, MKR(d)), D(!(dr = opendir(s)), "open %s:", s);
+	while ((e = readdir(dr)))
+		nm = e->d_name,
+		W(*nm != '.' || (!c && !S(nm, ".") && !S(nm, "..")),
+		  vpush(&v, nm));
+	closedir(dr);
+	W(c && v.n > 1, qsort(v.v, v.n, sizeof(*v.v), mak4_name_cmp));
+	for (i = 0; i < v.n; i++) {
+		D(stat(PF(ps, "%s/%s", s, v.v[i]), &st) < 0, "stat %s:", ps);
+		id = S_ISDIR(st.st_mode);
+		I(!c, SP(pd, "%s/%s", d, v.v[i]);
+		  id ? walk(ps, pd, "", 0) : cpr(ps, pd, 0644); continue);
+		SP(pd, "%s%s%s", rel, *rel ? "/" : "", v.v[i]);
+		SU(c, pd, (CC_LONG)strlen(pd) + 1), SU(c, id ? "D" : "F", 1);
+		I(id, walk(ps, 0, pd, c); continue);
+		D(FD(ps, MAK4_SHA256, fh) < 0, "read %s:", ps), SU(c, fh, 64);
 	}
-	closedir(d);
+	vfree(&v);
 }
-
-static void
-sync_assets(const char *assets)
-{
-	/* Earlier installs named the copy after its theme. */
-	mak4_remove_tree(DEST "/oxygen", 1);
-	if (same_tree(assets, DEST "/panel"))
-		return;
-	mak4_remove_tree(DEST "/panel", 1);
-	copy_tree(assets, DEST "/panel");
-}
-
-/* Runs ARGV with stdout in OUT (or inherited when NULL), and stderr in
- * ERR (or OUT when NULL). */
 static int
-spawn_io(char *const argv[], const char *out, const char *err)
+spio(char *const av[], const char *o, const char *e)
 {
-	posix_spawn_file_actions_t fa;
-	pid_t pid;
-	int status, rc;
-
-	posix_spawn_file_actions_init(&fa);
-	if (out) {
-		posix_spawn_file_actions_addopen(
-			&fa, 1, out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-		if (err)
-			posix_spawn_file_actions_addopen(
-				&fa, 2, err, O_WRONLY | O_CREAT | O_TRUNC,
-				0644);
-		else
-			posix_spawn_file_actions_adddup2(&fa, 1, 2);
-	}
-	rc = posix_spawn(&pid, argv[0], &fa, NULL, argv, environ);
-	posix_spawn_file_actions_destroy(&fa);
-	if (rc)
-		return 127;
-	while (waitpid(pid, &status, 0) < 0)
-		if (errno != EINTR)
-			return 127;
-	return WIFEXITED(status) ? WEXITSTATUS(status) :
-	                           128 + WTERMSIG(status);
+	int f = O_WRONLY | O_CREAT | O_TRUNC, of = MAK4_FD_INHERIT, ef = of, r,
+	    p;
+	I(o && (of = open(o, f, 0644)) < 0, return 127);
+	I(o && (ef = e ? open(e, f, 0644) : of) < 0, return close(of), 127);
+	p = mak4_spawn(av, of, ef, 0);
+	W(of >= 0, close(of)), W(ef >= 0 && ef != of, close(ef));
+	return p < 0 || (r = mak4_wait(p, 0)) < 0 ? 127 : r;
 }
-
-static void
-lldb_path(char *out, size_t size)
-{
-	char tmp[] = "/tmp/poc-menubar-xcrun.XXXXXX";
-	char *line;
-	int fd;
-
-	snprintf(out, size, "%s", LLDB);
-	if (access(LLDB, X_OK) == 0)
-		return;
-	if ((fd = mkstemp(tmp)) < 0)
-		die("mkstemp:");
-	close(fd);
-	if (spawn_io((char *[]){ "/usr/bin/xcrun", "-f", "lldb", NULL }, tmp,
-	             NULL) == 0 &&
-	    (line = mak4_read_line(tmp, 1))) {
-		snprintf(out, size, "%s", line);
-		free(line);
-	}
-	unlink(tmp);
-}
-
-static long
-elapsed_ms(const struct timespec *t0)
-{
-	struct timespec t;
-
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (t.tv_sec - t0->tv_sec) * 1000 +
-	       (t.tv_nsec - t0->tv_nsec) / 1000000;
-}
-
-/* Through the loaded runtime's request file; no ack within 1 s means an
- * image without the channel. */
 static int
-send(const char *dylib, const char *cmd)
+sreq(const char *dy, const char *cmd)
 {
-	struct timespec t0, ts;
-	struct kevent ev;
-	char request[PATH_MAX], tmp[PATH_MAX], ack[PATH_MAX], dir[PATH_MAX];
-	char text[PATH_MAX + 256], *p;
-	size_t n = strlen(dylib) - strlen(".dylib");
-	long left, passed;
-	int ok, kq, dfd;
-
-	snprintf(request, sizeof(request), "%.*s.request", (int)n, dylib);
-	snprintf(tmp, sizeof(tmp), "%s.tmp", request);
-	snprintf(ack, sizeof(ack), "%s.ack", report);
-	unlink(report);
-	unlink(ack);
-	snprintf(dir, sizeof(dir), "%s", report);
-	if (!(p = strrchr(dir, '/')))
-		strcpy(dir, ".");
-	else
-		p[p == dir ? 1 : 0] = '\0';
-	if ((kq = kqueue()) < 0)
-		die("kqueue:");
-	if ((dfd = open(dir, O_EVTONLY)) >= 0) {
-		EV_SET(&ev, dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE,
-		       0, NULL);
-		if (kevent(kq, &ev, 1, NULL, 0, NULL) < 0)
-			die("kevent %s:", dir);
-	}
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-	snprintf(text, sizeof(text), "%d.%ld.%ld\n%s\n%s\n", (int)getpid(),
-	         (long)t0.tv_sec, t0.tv_nsec, cmd, report);
-	write_text(tmp, text);
-	if (rename(tmp, request) < 0)
-		die("rename %s:", request);
-	/* Report and ack land in DIR; its writes wake the wait. An
-	 * unwatchable DIR falls back to 2 ms ticks. */
-	while (!(ok = access(report, F_OK) == 0) &&
-	       (left = 60000 - (passed = elapsed_ms(&t0))) > 0) {
-		if (passed >= 1000 && access(ack, F_OK) < 0)
-			break;
-		if (passed < 1000 && 1000 - passed < left)
-			left = 1000 - passed;
-		if (dfd < 0 && left > 2)
-			left = 2;
-		ts.tv_sec = left / 1000;
-		ts.tv_nsec = (left % 1000) * 1000000;
-		if (kevent(kq, NULL, 0, &ev, 1, &ts) < 0 && errno != EINTR)
-			die("kevent:");
-	}
-	if (dfd >= 0)
-		close(dfd);
-	close(kq);
-	unlink(request);
-	unlink(ack);
-	return ok ? 0 : -1;
+	static unsigned seq;
+	char req[PM], tmp[PM], ack[PM], txt[PM + 256];
+	uint64_t t0 = mak4_now_ms(), ps;
+	int ok;
+	SP(req, "%.*s.request", (int)(strlen(dy) - 6), dy);
+	SP(tmp, "%s.tmp", req), SP(ack, "%s.ack", RP), UL(RP), UL(ack);
+	SN(txt, sizeof(txt), "%d.%llu.%u\n%s\n%s\n", (int)getpid(),
+	   (unsigned long long)t0, ++seq, cmd, RP);
+	WT(tmp, txt), D(rename(tmp, req) < 0, "rename %s:", req);
+	for (; !(ok = !AX(RP)) && (ps = mak4_now_ms() - t0) < 60000;
+	     usleep(2000))
+		I(ps >= 1000 && AX(ack) < 0, break);
+	return UL(req), UL(ack), ok ? 0 : -1;
 }
-
-/* One LLDB attach, one call, detach; loads DYLIB if needed. */
-static void
-lldb_call(const char *dylib, const char *cmd)
+static int
+run_ws(const char *dy, const char *cmd, const char *ld)
 {
-	char tmp[] = "/tmp/poc-menubar-lldb.XXXXXX";
-	char lldb[PATH_MAX], log[PATH_MAX];
+	const char *m = getenv("MAK4_INJECTOR");
+	char pid[16], log[PM], lb[256], msg[320],
+		tmp[] = "/tmp/poc-menubar-lldb.XXXXXX";
 	FILE *fp;
 	int fd;
-
-	lldb_path(lldb, sizeof(lldb));
-	snprintf(log, sizeof(log), "%s.log", report);
-	unlink(report);
-	if ((fd = mkstemp(tmp)) < 0 || !(fp = fdopen(fd, "w")))
-		die("mkstemp:");
-	fprintf(fp,
-	        "settings set symbols.enable-lldb-index-cache true\n"
-	        "settings set symbols.enable-external-lookup false\n"
-	        "settings set target.preload-symbols false\n"
-	        "settings set target.memory-module-load-level minimal\n"
-	        "process attach --pid %d\nthread select 1\n"
-	        "script options=lldb.SBExpressionOptions(); "
-	        "options.SetTrapExceptions(False); "
-	        "options.SetTryAllThreads(False); "
-	        "options.SetTimeoutInMicroSeconds(10000000); "
-	        "print(lldb.frame.EvaluateExpression('((int(*)(const char*,"
-	        "const char*,const char*))(void*)dlsym((void*)"
-	        "dlopen(\"%s\",2),\"menubar_run\"))(\"%s\",\"%s\",\"%s\")',"
-	        " options))\nprocess detach\nquit\n",
-	        (int)ws, dylib, cmd, DEST "/panel", report);
-	if (fclose(fp))
-		die("write %s:", tmp);
-	spawn_io((char *[]){ lldb, "-x", "-b", "-s", tmp, NULL }, log, NULL);
-	unlink(tmp);
-	chmod(log, 0644);
+	I(ld && S(dy, ld) && !sreq(dy, cmd), return herr(RP));
+	SP(log, "%s.log", RP);
+	if (!m || S(m, "native")) {
+		SN(pid, 16, "%d", (int)ws);
+		if (spio(AV(injector, pid, (char *)dy), log, 0))
+			return rhead(log, lb, 256),
+			       SN(msg, 320, "native " WS " loading failed%s%s",
+			          *lb ? ": " : "; see the loader log.", lb),
+			       F1(msg);
+		if (sreq(dy, cmd) < 0 &&
+		    (spio(IC("mak4_menubar_rearm", "rearm"), log, 0) ||
+		     sreq(dy, cmd) < 0))
+			return F1(WS " did not answer its request channel.");
+	} else if (S(m, "lldb")) {
+		UL(RP), D((fd = mkstemp(tmp)) < 0 || !(fp = fdopen(fd, "w")),
+		          "mkstemp:");
+		fprintf(fp, lls, (int)ws, dy, cmd, DP, RP);
+		D(fclose(fp), "write %s:", tmp);
+		spio(AV("/usr/bin/xcrun", "lldb", "-x", "-b", "-s", tmp), log,
+		     0);
+		UL(tmp), chmod(log, 0644);
+	} else
+		return F1("MAK4_INJECTOR must be native or lldb."), 2;
+	I(AX(RP) < 0,
+	  return F1("the runtime did not report; see the LLDB log."));
+	return herr(RP);
 }
-
-/* 0 when the runtime reports PASS; its report is in REPORT either way. */
-static int
-run(const char *dylib, const char *cmd, const char *loaded)
-{
-	const char *mode = getenv("MAK4_INJECTOR");
-	char pid[16], log[PATH_MAX], lbuf[256], msg[320];
-
-	if (loaded && !strcmp(dylib, loaded) && send(dylib, cmd) == 0)
-		return has_error(report);
-	if (!mode || !strcmp(mode, "native")) {
-		/* Constructors open the request channel; layer work stays on
-		 * WindowServer's main queue. */
-		snprintf(pid, sizeof(pid), "%d", (int)ws);
-		snprintf(log, sizeof(log), "%s.log", report);
-		if (spawn_io((char *[]){ injector, pid, (char *)dylib, NULL },
-		             log, NULL)) {
-			read_head(log, lbuf, sizeof(lbuf));
-			snprintf(msg, sizeof(msg),
-			         "native WindowServer loading failed%s%s",
-			         *lbuf ? ": " : "; see the loader log.", lbuf);
-			return fail1(msg);
-		}
-		if (send(dylib, cmd) < 0 &&
-		    (spawn_io((char *[]){ injector, "--call", "--existing",
-		                          pid, (char *)dylib,
-		                          "mak4_menubar_rearm", "rearm",
-		                          NULL },
-		              log, NULL) ||
-		     send(dylib, cmd) < 0))
-			return fail1("WindowServer did not answer its request "
-			             "channel.");
-	} else if (!strcmp(mode, "lldb")) {
-		lldb_call(dylib, cmd);
-	} else {
-		fail1("MAK4_INJECTOR must be native or lldb.");
-		return 2;
-	}
-	if (access(report, F_OK) < 0)
-		return fail1("the runtime did not report; see the LLDB log.");
-	return has_error(report);
-}
-
-/* "PID REST" records belong to TARGET only. */
 static char *
-record_for_pid(const char *path, pid_t target)
+record_for_pid(const char *p, pid_t t)
 {
-	char *line, *rest, *end;
-	long pid;
-
-	if (!target || !(line = mak4_read_line(path, 1)))
-		return NULL;
-	pid = strtol(line, &end, 10);
-	if (end == line || *end != ' ' || pid != target) {
-		free(line);
-		return NULL;
-	}
-	rest = copy_string(end + 1);
-	free(line);
-	return rest;
+	char *l = t ? RL(p) : 0, *e, *r = 0;
+	I(!l, return 0);
+	W(strtol(l, &e, 10) == t && e != l && *e == ' ',
+	  r = copy_string(e + 1));
+	return free(l), r;
 }
-
 static void
-write_loaded_record(const char *dir, pid_t pid, const char *dylib)
+record(const char *c)
 {
-	char loaded[PATH_MAX], tmp[PATH_MAX], text[PATH_MAX + 32];
-
-	snprintf(loaded, sizeof(loaded), "%s/loaded", dir);
-	snprintf(tmp, sizeof(tmp), "%s/loaded.tmp", dir);
-	snprintf(text, sizeof(text), "%d %s\n", (int)pid, dylib);
-	write_text(tmp, text);
-	if (rename(tmp, loaded) < 0)
-		die("rename %s:", loaded);
+	char t[256];
+	SN(t, 256, "%d %s\n", (int)ws, c);
+	P(c, KW "-on") || P(c, KW "-passive") ?
+		WT(DEST "/" KW, t) :
+		W(S(c, KW "-off"), UL(DEST "/" KW));
+	P(c, OU "-retire") ?
+		WT(DEST "/" OU, t) :
+		W(S(c, OU "-restore") || S(c, "restore"), UL(DEST "/" OU));
 }
-
-/* The blur and the menu-bar retirement belong to the image that applied
- * them, so their last requests are applied again by a replacement image. */
 static void
-record(const char *cmd)
+sdy(int oi, pid_t p0, const char *kp)
 {
-	char text[256];
-
-	snprintf(text, sizeof(text), "%d %s\n", (int)ws, cmd);
-	if (mak4_starts(cmd, "kawase-on") ||
-	    mak4_starts(cmd, "kawase-passive"))
-		write_text(DEST "/kawase", text);
-	else if (!strcmp(cmd, "kawase-off"))
-		unlink(DEST "/kawase");
-	if (mak4_starts(cmd, "outputs-retire"))
-		write_text(DEST "/outputs", text);
-	else if (!strcmp(cmd, "outputs-restore") || !strcmp(cmd, "restore"))
-		unlink(DEST "/outputs");
-}
-
-static int
-needs_current(const char *cmd)
-{
-	return mak4_starts(cmd, "outputs-") || mak4_starts(cmd, "track-") ||
-	       (mak4_starts(cmd, "kawase-") && strcmp(cmd, "kawase-off"));
-}
-
-static int
-is_restore(const char *cmd)
-{
-	return !strcmp(cmd, "restore") || !strcmp(cmd, "outputs-restore") ||
-	       !strcmp(cmd, "kawase-off");
-}
-
-/* Older builds are inert once restored; their files are not needed. */
-static void
-prune_old(const char *dir, const char *prefix, const char *keep, int keep_req)
-{
-	char path[PATH_MAX];
-	const char *base = keep ? strrchr(keep, '/') : NULL, *dot;
-	size_t stem = 0;
+	const char *dr = sd[oi][0], *b = kp ? strrchr(kp, '/') : 0, *q;
+	char p[PM], tm[PM], tx[PM + 32], *n;
+	size_t st = 0;
 	struct dirent *e;
-	DIR *d = opendir(dir);
-
-	if (!d)
-		return;
-	base = base ? base + 1 : keep;
-	if (base)
-		stem = (dot = strrchr(base, '.')) ? (size_t)(dot - base) :
-		                                    strlen(base);
+	DIR *d;
+	if (p0 > 0 && kp)
+		SN(tx, sizeof(tx), "%d %s\n", (int)p0, kp),
+			WT(PF(tm, "%s/loaded.tmp", dr), tx),
+			D(rename(tm, PF(p, "%s/loaded", dr)) < 0,
+			  "rename %s:", p);
+	I(!(d = opendir(dr)), return);
+	b = b ? b + 1 : kp;
+	W(b, st = (q = strrchr(b, '.')) ? (size_t)(q - b) : strlen(b));
 	while ((e = readdir(d))) {
-		dot = strrchr(e->d_name, '.');
-		if (e->d_name[0] == '.' || !dot ||
-		    (prefix && !mak4_starts(e->d_name, prefix)))
-			continue;
-		if (strcmp(dot, ".dylib") &&
-		    (!keep_req || strcmp(dot, ".request")))
-			continue;
-		if (base && (size_t)(dot - e->d_name) == stem &&
-		    !strncmp(e->d_name, base, stem))
-			continue;
-		snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-		unlink(path);
+		n = e->d_name, q = strrchr(n, '.');
+		if (*n != '.' && q && (!oi || P(n, "overview-")) &&
+		    (S(q, ".dylib") || (!oi && S(q, ".request"))) &&
+		    (!b || (size_t)(q - n) != st || strncmp(n, b, st)))
+			UL(PF(p, "%s/%s", dr, n));
 	}
 	closedir(d);
 }
-
 static int
-replace(const char *cmd, const char *assets, const char *current,
-        const char *loaded)
+replace(const char *cmd, const char *as, const char *cur, const char *ld)
 {
-	char *blur, *outputs;
-	int status;
-
-	sync_assets(assets);
-	blur = record_for_pid(DEST "/kawase", ws);
-	outputs = record_for_pid(DEST "/outputs", ws);
-	/* A rebuilt runtime is a new image; the old one gives the menu bar
-	 * back first (it may already be off). */
-	if (loaded && strcmp(loaded, current)) {
-		if (run(loaded, "retire", loaded)) {
-			/* Images predating retirement have only the restore
-			 * commands. */
-			run(loaded, "restore", loaded);
-			run(loaded, "kawase-off", loaded);
-			run(loaded, "outputs-restore", loaded);
-		}
-		if (blur && !mak4_starts(cmd, "kawase-on") &&
-		    !mak4_starts(cmd, "kawase-passive") &&
-		    run(current, blur, loaded) == 0)
-			loaded = current;
-		if (outputs && !mak4_starts(cmd, "outputs-retire ") &&
-		    !is_restore(cmd) && run(current, outputs, loaded) == 0)
-			loaded = current;
+	struct stat sa, sb;
+	CC_SHA256_CTX ctx;
+	unsigned char dg[32];
+	char h[65], stp[80], *bl = record_for_pid(DEST "/" KW, ws),
+			     *ou = record_for_pid(DEST "/" OU, ws);
+	int st;
+	RM(DEST "/oxygen", 1);
+	if (stat(as, &sa) || stat(DP, &sb) || sa.st_dev != sb.st_dev ||
+	    sa.st_ino != sb.st_ino) {
+		CC_SHA256_Init(&ctx), walk(as, 0, "", &ctx);
+		CC_SHA256_Final(dg, &ctx), mak4_digest_hex(dg, 32, h);
+		if (AX(DP) || rhead(DEST "/panel.stamp", stp, 80) < 64 ||
+		    strncmp(stp, h, 64))
+			RM(DP, 1), walk(as, DP, "", 0),
+				WT(DEST "/panel.stamp", h);
 	}
-	free(blur);
-	free(outputs);
-	if ((status = run(current, cmd, loaded)) == 0) {
-		record(cmd);
-		write_loaded_record(DEST, ws, current);
+	if (ld && !S(ld, cur)) {
+		if (run_ws(ld, "retire", ld))
+			run_ws(ld, "restore", ld), run_ws(ld, KW "-off", ld),
+				run_ws(ld, OU "-restore", ld);
+		W(bl && !P(cmd, KW "-on") && !P(cmd, KW "-passive") &&
+		          !run_ws(cur, bl, ld),
+		  ld = cur);
+		W(ou && !P(cmd, OU "-retire ") && !RES(cmd) &&
+		          !run_ws(cur, ou, ld),
+		  ld = cur);
 	}
-	prune_old(DEST, NULL, current, 1);
-	return status;
+	free(bl), free(ou), st = run_ws(cur, cmd, ld);
+	return W(!st, record(cmd)), sdy(0, st ? 0 : ws, cur), st;
 }
-
-static char *
-overview_loaded_for_pid(pid_t target)
-{
-	char *loaded;
-
-	if (!target)
-		return NULL;
-	loaded = record_for_pid(WALLPAPER_DEST "/loaded", target);
-	if (loaded && (!*loaded || access(loaded, F_OK) < 0)) {
-		free(loaded);
-		loaded = NULL;
-	}
-	return loaded;
-}
-
-static char *
-overview_loaded_path(pid_t *out_pid)
-{
-	pid_t target = mak4_process_named("WindowManager");
-
-	if (out_pid)
-		*out_pid = target;
-	return overview_loaded_for_pid(target);
-}
-
 static int
-overview_call(pid_t target, const char *dylib, const char *verb,
-              const char *arg, char *reply, size_t reply_cap, int *unavailable,
-              int *missing_entry)
+ovc(pid_t t, const char *dy, const char *vb, char *r, size_t n, int allow_s2)
 {
-	char pid[32], out[PATH_MAX], log[PATH_MAX], msg[512], *err;
-	char *argv[9] = { injector,     "--call",      "--existing",
-	                  pid,          (char *)dylib, "mak4_overview_call",
-	                  (char *)verb, NULL,          NULL };
-	size_t n;
-	int rc;
-
-	if (unavailable)
-		*unavailable = 0;
-	if (missing_entry)
-		*missing_entry = 0;
-	if (reply && reply_cap)
-		reply[0] = '\0';
-	snprintf(pid, sizeof(pid), "%d", (int)target);
-	snprintf(out, sizeof(out), "%s.overview.out", report);
-	snprintf(log, sizeof(log), "%s.overview.log", report);
-	unlink(out);
-	if (arg && *arg)
-		argv[7] = (char *)arg;
-	rc = spawn_io(argv, out, log);
-	if (rc == 0) {
-		n = read_head(out, reply, reply_cap);
-		unlink(out);
-		if (!n)
-			return fail1("overview runtime returned no output");
-		if (reply[n - 1] != '\n' && n + 1 < reply_cap) {
-			reply[n] = '\n';
-			reply[n + 1] = '\0';
-		}
+	char pid[32], out[PM], log[PM], msg[512], *e;
+	int st, k;
+	if (!vb) {
+		I((st = ovc(t, dy, "status", r, n, allow_s2)) || P(r, "PASS:"),
+		  return st);
+		return (st = ovc(t, dy, "activate", r, n, allow_s2)) ? st :
+		       P(r, "PASS:")                                 ? 0 :
+		                                                       -3;
+	}
+	W(r && n, r[0] = 0), SN(pid, 32, "%d", (int)t);
+	SP(out, "%s.overview.out", RP), SP(log, "%s.overview.log", RP),
+		UL(out);
+	if (!spio(IC("mak4_overview_call", vb), out, log)) {
+		k = rhead(out, r, n), UL(out);
+		I(k <= 0, return F1("overview runtime returned no output"));
+		W(r[k - 1] != '\n' && (size_t)k + 1 < n,
+		  (r[k] = '\n', r[k + 1] = 0));
 		return 0;
 	}
-	unlink(out);
-	err = mak4_read_line(log, 1);
-	if (err && unavailable && strstr(err, "runtime unavailable:")) {
-		*unavailable = 1;
-	} else if (err && missing_entry &&
-	           strstr(err, "native worker failed at stage 2")) {
-		*missing_entry = 1;
-	} else {
-		snprintf(msg, sizeof(msg), "overview runtime call failed%s%s",
-		         err && *err ? ": " : "; see the overview log",
-		         err && *err ? err : "");
-		fail1(msg);
+	UL(out), e = RL(log), st = e && SS(e, "runtime unavailable:") ? -1 : 1;
+	W(allow_s2 && st == 1 && e && SS(e, "native worker failed at stage 2"),
+	  st = -2);
+	if (st == 1)
+		SN(msg, 512, "overview runtime call failed%s%s",
+		   e && *e ? ": " : "; see the overview log",
+		   e && *e ? e : ""),
+			F1(msg);
+	return free(e), st;
+}
+static int
+load_wallpaper_into(const char *s, char *o, size_t n)
+{
+	char c[PM], r[4096], pid[32], log[PM], pc[PM], *ld;
+	int rc, tr, sm, t = PN("WindowManager");
+	I(!t, return F1("the wallpaper owner is not running"));
+	I(access(s, R_OK), return F1("the wallpaper runtime is missing"));
+	stg(1, s, c), SN(pid, 32, "%d", (int)t),
+		SP(log, "%s.overview.log", RP);
+	if ((ld = LDF(1, t))) {
+		sm = S(ld, c), rc = ovc(t, ld, sm ? 0 : "restore", r, 4096, 1);
+		free(ld);
+		I(sm && !rc, sdy(1, t, c); W(o && n, SN(o, n, "%s", r));
+		  return 0);
+		if ((rc == -3 || P(r, "ERROR:")) &&
+		    !SS(r, "Overview runtime unloading"))
+			return WT(RP, r), 1;
+		I(rc > 0, return 1);
+		W(rc == -3, usleep(20000));
 	}
-	free(err);
-	return 1;
-}
-
-static int
-inject_wallpaper(pid_t target, const char *current)
-{
-	char pid[32], log[PATH_MAX];
-
-	snprintf(pid, sizeof(pid), "%d", (int)target);
-	snprintf(log, sizeof(log), "%s.overview.log", report);
-	if (spawn_io((char *[]){ injector, pid, (char *)current, NULL }, log,
-	             NULL))
-		return fail1("wallpaper runtime loading failed; see the "
-		             "overview log");
-	write_loaded_record(WALLPAPER_DEST, target, current);
-	prune_old(WALLPAPER_DEST, "overview-", current, 0);
-	return 0;
-}
-
-/* Returns 0 on PASS, -1 when runtime replied non-PASS (written to reply),
- * 1 when overview_call itself failed (check *unavailable / *missing_entry). */
-static int
-overview_ensure_active(pid_t target, const char *dylib, char *reply,
-                       size_t reply_cap, int *unavailable, int *missing_entry)
-{
-	if (overview_call(target, dylib, "status", "", reply, reply_cap,
-	                  unavailable, missing_entry))
-		return 1;
-	if (mak4_starts(reply, "PASS:"))
-		return 0;
-	if (overview_call(target, dylib, "activate", "", reply, reply_cap,
-	                  unavailable, missing_entry))
-		return 1;
-	return mak4_starts(reply, "PASS:") ? 0 : -1;
-}
-
-/* system.sb admits executable mappings here; WindowManager's TMPDIR grant
- * admits data only. Keep this image separate from the WindowServer runtime. */
-static int
-load_wallpaper_into(const char *source, char *reply_out, size_t reply_cap)
-{
-	char current[PATH_MAX], hash[17], reply[4096], *loaded;
-	struct timespec nap = { 0, 20000000 };
-	pid_t target = mak4_process_named("WindowManager");
-	int unavailable = 0, missing_entry = 0, rc, tries, same;
-
-	if (!target)
-		return fail1("the wallpaper owner is not running");
-	if (access(source, R_OK))
-		return fail1("the wallpaper runtime is missing");
-	make_dir(WALLPAPER_DEST);
-	fingerprint(source, hash);
-	snprintf(current, sizeof(current), WALLPAPER_DEST "/overview-%s.dylib",
-	         hash);
-	if (access(current, F_OK))
-		copy_file(source, current, 0755);
-	if ((loaded = overview_loaded_for_pid(target))) {
-		same = !strcmp(loaded, current);
-		rc = same ? overview_ensure_active(target, loaded, reply,
-		                                   sizeof(reply), &unavailable,
-		                                   &missing_entry) :
-		            overview_call(target, loaded, "restore", "", reply,
-		                          sizeof(reply), &unavailable,
-		                          &missing_entry);
-		free(loaded);
-		if (same && rc == 0) {
-			write_loaded_record(WALLPAPER_DEST, target, current);
-			prune_old(WALLPAPER_DEST, "overview-", current, 0);
-			if (reply_out && reply_cap)
-				snprintf(reply_out, reply_cap, "%s", reply);
-			return 0;
-		}
-		if ((rc < 0 || mak4_starts(reply, "ERROR:")) &&
-		    !strstr(reply, "Overview runtime unloading")) {
-			write_text(report, reply);
-			return 1;
-		}
-		if (rc > 0 && !unavailable && !missing_entry)
-			return 1;
-		if (rc < 0)
-			nanosleep(&nap, NULL);
-	}
-	if (inject_wallpaper(target, current))
-		return 1;
-	for (tries = 0; reply_out && reply_cap; tries++) {
-		rc = overview_ensure_active(target, current, reply_out,
-		                            reply_cap, &unavailable,
-		                            &missing_entry);
-		if (rc == 0)
-			return 0;
-		if (tries == 0 &&
-		    ((rc > 0 && unavailable) ||
-		     (rc < 0 &&
-		      strstr(reply_out, "Overview runtime unloading")))) {
-			nanosleep(&nap, NULL);
-			if (inject_wallpaper(target, current))
-				return 1;
-			continue;
-		}
-		if (rc <= 0)
-			write_text(report, reply_out);
-		else if (unavailable)
-			fail1("wallpaper runtime did not remain loaded");
+	for (tr = 0;; tr++) {
+		if (spio(AV(injector, pid, c), log, 0))
+			return F1("wallpaper runtime loading failed; see the "
+			          "overview log");
+		sdy(1, t, c);
+		I(!o || !n || !(rc = ovc(t, c, 0, o, n, 0)), return 0);
+		I(!tr && (rc == -1 ||
+		          (rc == -3 && SS(o, "Overview runtime unloading"))),
+		  usleep(20000);
+		  continue);
+		rc == -3 ? WT(RP, o) :
+			   W(rc == -1,
+			     F1("wallpaper runtime did not remain loaded"));
 		return 1;
 	}
-	return 0;
 }
-
 static int
-overview_query(const char *verb, int cleanup)
+cn(const char *s, const char *m)
 {
-	char reply[4096], *loaded;
-	pid_t target;
-	int unavailable = 0, status;
-
-	if ((loaded = overview_loaded_path(&target))) {
-		status = overview_call(target, loaded, verb, "", reply,
-		                       sizeof(reply), &unavailable, NULL);
-		free(loaded);
-		if (status == 0) {
-			write_text(report, reply);
-			if ((status = has_error(report)) || !cleanup)
-				return status;
-		} else if (!unavailable) {
-			return 1;
-		} else if (!cleanup) {
-			unlink(WALLPAPER_DEST "/loaded");
-		}
+	int d;
+	for (; *m; m += 2) {
+		for (d = 0; *s >= '0' && *s <= '9'; d++, s++)
+			;
+		I(d < *m - 48 || d > m[1] - 48 || (m[2] && *s++ != ' '),
+		  return 0);
 	}
-	if (cleanup) {
-		unlink(WALLPAPER_DEST "/loaded");
-		prune_old(WALLPAPER_DEST, "overview-", NULL, 0);
-		if (loaded && status == 0)
-			return 0;
-	}
-	write_text(report,
-	           "HALT: Overview native fade (runtime not loaded).\n");
-	return 0;
+	return !*s;
 }
-
-static int
-load_overview(const char *cmd, const char *runtime)
-{
-	char source[PATH_MAX];
-
-	if (!mak4_starts(cmd, "outputs-retire "))
-		return 0;
-	sibling_path(runtime, "overview-wallpaper.dylib", source,
-	             sizeof(source));
-	return load_wallpaper_into(source, NULL, 0);
-}
-
 int
-main(int argc, char *argv[])
+main(int ac, char *av[])
 {
-	const char *cmd, *runtime, *assets;
-	char current[PATH_MAX], hash[17], pieces[PATH_MAX], *loaded;
-	char reply[4096];
-	int i, status;
-
-	if (geteuid() != 0) {
-		fputs("mak4-windowserver must run as root.\n", stderr);
-		return 1;
-	}
-	if (argc != 5) {
-		fputs("usage: mak4-windowserver COMMAND RUNTIME.dylib "
-		      "ASSET_DIR REPORT\n",
-		      stderr);
-		return 2;
-	}
-	cmd = argv[1];
-	runtime = argv[2];
-	assets = argv[3];
-	report = argv[4];
-	if (!valid_command(cmd)) {
-		fprintf(stderr, "Unknown command: %s\n", cmd);
-		return 2;
-	}
+	static const char vb[] =
+		" overview-load overview-unload overview-status retire "
+		"outputs-restore outputs-status outputs-trace track-status "
+		"kawase-on kawase-passive kawase-off kawase-status "
+		"kawase-trace ";
+	const char *c, *rt, *as, *p, *a;
+	char cur[PM], pc[PM], r[4096], q[64], *ld;
+	int i, st, u, ok, t;
+	if (geteuid())
+		return fputs("mak4-windowserver must run as root.\n", stderr),
+		       1;
+	if (ac != 5)
+		return fputs("usage: mak4-windowserver COMMAND RUNTIME.dylib "
+		             "ASSET_DIR REPORT\n",
+		             stderr),
+		       2;
+	c = av[1], rt = av[2], as = av[3], RP = av[4];
+	ok = !strchr(c, ' ') && SN(q, 64, " %s ", c) < 64 && SS(vb, q);
+	if (!ok && (P(c, KW "-on ") || P(c, KW "-passive ")))
+		a = strchr(c, ' ') + 1,
+		ok = cn(a, "1215121515") || cn(a, "123312");
+	else if (!ok && P(c, OU "-retire "))
+		ok = cn(c + 15, "13131313");
+	I(!ok, return fprintf(stderr, "Unknown command: %s\n", c), 2);
 	for (i = 2; i < 5; i++) {
-		if (!safe_path(argv[i])) {
-			fprintf(stderr, "Unsafe path: %s\n", argv[i]);
-			return 2;
+		ok = av[i][0] == '/' && av[i][1] && !SS(av[i], "..");
+		for (p = av[i]; ok && *p; p++)
+			ok = isalnum((unsigned char)*p) || strchr("._/ -", *p);
+		I(!ok, return fprintf(stderr, "Unsafe path: %s\n", av[i]), 2);
+	}
+	SIB(rt, "mak4-inject", injector);
+	I(S(c, "overview-load"), SIB(rt, "overview-wallpaper.dylib", cur);
+	  r[0] = 0; I(load_wallpaper_into(cur, r, 4096), return 1);
+	  return WT(RP, *r ? r : "PASS: wallpaper runtime loaded.\n"),
+	         herr(RP));
+	if (S(c, "overview-unload") || S(c, "overview-status")) {
+		u = c[9] == 'u', st = 1, t = PN("WindowManager");
+		if ((ld = LDF(1, t))) {
+			st = ovc(t, ld, u ? "restore" : "status", r, 4096, 0),
+			free(ld);
+			I(!st, WT(RP, r); I((st = herr(RP)) || !u, return st));
+			I(st && st != -1, return 1);
+			W(st == -1 && !u, UL(WD "/loaded"));
 		}
+		I(u, UL(WD "/loaded"); sdy(1, 0, 0); I(ld && !st, return 0));
+		return WT(RP, "HALT: Overview native fade (runtime not "
+		              "loaded).\n"),
+		       0;
 	}
-	sibling_path(runtime, "mak4-inject", injector, sizeof(injector));
-	if (!strcmp(cmd, "overview-load")) {
-		sibling_path(runtime, "overview-wallpaper.dylib", current,
-		             sizeof(current));
-		reply[0] = '\0';
-		if (load_wallpaper_into(current, reply, sizeof(reply)))
-			return 1;
-		write_text(report,
-		           reply[0] ? reply :
-		                      "PASS: wallpaper runtime loaded.\n");
-		return has_error(report);
-	}
-	if (!strcmp(cmd, "overview-unload"))
-		return overview_query("restore", 1);
-	if (!strcmp(cmd, "overview-status"))
-		return overview_query("status", 0);
-	snprintf(pieces, sizeof(pieces), "%s/pieces.tsv", assets);
-	if (access(runtime, F_OK) < 0 || access(pieces, F_OK) < 0) {
-		fputs("Runtime or panel pieces missing.\n", stderr);
-		return 1;
-	}
-	if (!(ws = mak4_process_named("WindowServer"))) {
-		fputs("WindowServer is not running.\n", stderr);
-		return 1;
-	}
-	make_dir(DEST);
-	make_dir(DEST "/panel");
-	fingerprint(runtime, hash);
-	snprintf(current, sizeof(current), DEST "/runtime-%s.dylib", hash);
-	if (access(current, F_OK) < 0)
-		copy_file(runtime, current, 0755);
-	loaded = record_for_pid(DEST "/loaded", ws);
-	if (loaded && access(loaded, F_OK) < 0) {
-		free(loaded);
-		loaded = NULL;
-	}
-	if (needs_current(cmd) && (!loaded || strcmp(loaded, current))) {
-		status = replace(cmd, assets, current, loaded);
-		free(loaded);
-		return status ? status : load_overview(cmd, runtime);
-	}
-	if (!loaded) {
-		if (is_restore(cmd)) {
-			write_text(report,
-			           "PASS: Apple's menu bar (the "
-			           "standalone bar runtime is not loaded).\n");
-			return 0;
-		}
-		return fail1("the standalone bar runtime is not loaded in "
-		             "this WindowServer.");
-	}
-	if ((status = run(loaded, cmd, loaded)) == 0)
-		record(cmd);
-	free(loaded);
-	return status ? status : load_overview(cmd, runtime);
+	if (AX(rt) < 0 || AX(PF(pc, "%s/pieces.tsv", as)) < 0)
+		return fputs("Runtime or panel pieces missing.\n", stderr), 1;
+	if (!(ws = PN(WS)))
+		return fputs(WS " is not running.\n", stderr), 1;
+	stg(0, rt, cur), MKR(DP), ld = LDF(0, ws);
+	if ((P(c, OU "-") || P(c, "track-") ||
+	     (P(c, KW "-") && !S(c, KW "-off"))) &&
+	    (!ld || !S(ld, cur)))
+		st = replace(c, as, cur, ld), free(ld);
+	else if (!ld)
+		return RES(c) ? (WT(RP, "PASS: Apple's menu bar (the "
+		                        "standalone bar "
+		                        "runtime is not loaded).\n"),
+		                 0) :
+		                F1("the standalone bar runtime is not loaded "
+		                   "in this " WS ".");
+	else
+		W(!(st = run_ws(ld, c, ld)), record(c)), free(ld);
+	I(!st && P(c, OU "-retire "),
+	  return SIB(rt, "overview-wallpaper.dylib", cur),
+	  load_wallpaper_into(cur, 0, 0));
+	return st;
 }

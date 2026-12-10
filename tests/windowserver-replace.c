@@ -1,7 +1,5 @@
 #include "helpers.h"
 #include <sys/sysctl.h>
-#include <ftw.h>
-#include <spawn.h>
 
 static char directory[PATH_MAX];
 static char transcript[4096];
@@ -16,37 +14,52 @@ mapped(const char *path, char buffer[PATH_MAX])
 
 	if (!strncmp(path, wallpaper, strlen(wallpaper))) {
 		CHECK(snprintf(buffer, PATH_MAX, "%s/wallpaper%s", directory,
-		    path + strlen(wallpaper)) < PATH_MAX);
+		               path + strlen(wallpaper)) < PATH_MAX);
 		return buffer;
 	}
 	if (!strncmp(path, prefix, length)) {
 		CHECK(path[length] == '/' || !path[length]);
 		CHECK(snprintf(buffer, PATH_MAX, "%s%s", directory,
-		    path + length) < PATH_MAX);
+		               path + length) < PATH_MAX);
 		return buffer;
 	}
 	CHECK(!strncmp(path, directory, strlen(directory)));
 	return path;
 }
 
-#define MAP1(rt, fn, t1) \
-	static rt fixture_##fn(const char *p, t1 a) { \
-		char b[PATH_MAX]; return fn(mapped(p, b), a); \
-	}
+#define MAP1(rt, fn, t1)                            \
+        static rt fixture_##fn(const char *p, t1 a) \
+        {                                           \
+                char b[PATH_MAX];                   \
+                return fn(mapped(p, b), a);         \
+        }
 MAP1(FILE *, fopen, const char *)
 MAP1(int, access, int)
 MAP1(int, mkdir, mode_t)
 MAP1(int, chmod, mode_t)
 MAP1(int, stat, struct stat *)
-MAP1(int, lstat, struct stat *)
 
-static int fixture_unlink(const char *p) { char b[PATH_MAX]; return unlink(mapped(p, b)); }
-static DIR *fixture_opendir(const char *p) { char b[PATH_MAX]; return opendir(mapped(p, b)); }
+static int
+fixture_unlink(const char *p)
+{
+	char b[PATH_MAX];
+
+	return unlink(mapped(p, b));
+}
+
+static DIR *
+fixture_opendir(const char *p)
+{
+	char b[PATH_MAX];
+
+	return opendir(mapped(p, b));
+}
 
 static int
 fixture_chown(const char *path, uid_t user, gid_t group)
 {
 	char b[PATH_MAX];
+
 	(void)user;
 	(void)group;
 	return access(mapped(path, b), F_OK);
@@ -83,15 +96,6 @@ fixture_process_named(const char *name)
 }
 
 static int
-fixture_nftw(const char *path,
-    int (*callback)(const char *, const struct stat *, int, struct FTW *),
-    int descriptors, int flags)
-{
-	char b[PATH_MAX];
-	return nftw(mapped(path, b), callback, descriptors, flags);
-}
-
-static int
 fixture_rename(const char *from, const char *to)
 {
 	char a[PATH_MAX], b[PATH_MAX], token[128], command[256], rep[PATH_MAX];
@@ -110,7 +114,7 @@ fixture_rename(const char *from, const char *to)
 	command[strcspn(command, "\n")] = 0;
 	rep[strcspn(rep, "\n")] = 0;
 	count = snprintf(transcript + used, sizeof(transcript) - used,
-	    "%s\t%s\n", strrchr(to, '/') + 1, command);
+	                 "%s\t%s\n", strrchr(to, '/') + 1, command);
 	CHECK(count > 0 && (size_t)count < sizeof(transcript) - used);
 	used += count;
 	file = fixture_fopen(rep, "w");
@@ -119,21 +123,48 @@ fixture_rename(const char *from, const char *to)
 	return result;
 }
 
-static int
-fixture_spawn(pid_t *pid, const char *program,
-    const posix_spawn_file_actions_t *actions,
-    const posix_spawnattr_t *attributes,
-    char *const arguments[], char *const environment[])
-{
-	char *child[] = {"/usr/bin/true", NULL};
+int mak4_write_text(const char *path, const char *text);
+char *mak4_read_line(const char *path, int lineno);
+void mak4_remove_tree(const char *path, int strict);
+pid_t mak4_spawn(char *const argv[], int out_fd, int err_fd,
+                 const char *chdir_to);
 
-	CHECK(!strcmp(program, "/fixture-injector"));
+static int
+fixture_write_text(const char *path, const char *text)
+{
+	char b[PATH_MAX];
+
+	return mak4_write_text(mapped(path, b), text);
+}
+
+static char *
+fixture_read_line(const char *path, int lineno)
+{
+	char b[PATH_MAX];
+
+	return mak4_read_line(mapped(path, b), lineno);
+}
+
+static void
+fixture_remove_tree(const char *path, int strict)
+{
+	char b[PATH_MAX];
+
+	mak4_remove_tree(mapped(path, b), strict);
+}
+
+static pid_t
+fixture_spawn(char *const arguments[], int out_fd, int err_fd,
+              const char *chdir_to)
+{
+	char *child[] = { "/usr/bin/true", NULL };
+
+	CHECK(!strcmp(arguments[0], "/fixture-injector"));
 	CHECK(atoi(arguments[1]) == getpid());
 	CHECK(strstr(arguments[2], "/runtime-new.dylib") ||
-	    strstr(arguments[2], "/Library/Apple/usr/lib/mak4/overview-"));
+	      strstr(arguments[2], "/Library/Apple/usr/lib/mak4/overview-"));
 	CHECK(!arguments[3]);
-	return posix_spawn(pid, child[0], actions, attributes, child,
-	    environment);
+	return mak4_spawn(child, out_fd, err_fd, chdir_to);
 }
 
 #define fopen fixture_fopen
@@ -144,21 +175,24 @@ fixture_spawn(pid_t *pid, const char *program,
 #define chmod fixture_chmod
 #define opendir fixture_opendir
 #define stat(path, st) fixture_stat(path, st)
-#define lstat fixture_lstat
 #define open fixture_open
 #define fchown fixture_fchown
 #define mak4_process_named fixture_process_named
-#define nftw fixture_nftw
 #define rename fixture_rename
-#define posix_spawn fixture_spawn
+#define mak4_write_text fixture_write_text
+#define mak4_read_line fixture_read_line
+#define mak4_remove_tree fixture_remove_tree
+#define mak4_spawn fixture_spawn
 #define main windowserver_main
 #include "../src/windowserver.c"
 #undef main
-#undef posix_spawn
+#undef mak4_spawn
+#undef mak4_remove_tree
+#undef mak4_read_line
+#undef mak4_write_text
 #undef rename
-#undef nftw
+#undef fchown
 #undef open
-#undef lstat
 #undef stat
 #undef opendir
 #undef unlink
@@ -183,23 +217,26 @@ main(void)
 	const char *old = DEST "/runtime-old.dylib";
 	const char *current = DEST "/runtime-new.dylib";
 	char assets[PATH_MAX], result[PATH_MAX], *saved, stale[128];
-	static const struct { const char *cmd, *from, *want; } cases[] = {
-		{"kawase-status", NULL,
-		    "runtime-old.request\tretire\n"
-		    "runtime-new.request\toutputs-retire 41 46 51 48\n"
-		    "runtime-new.request\tkawase-status\n"},
-		{"kawase-status", NULL, "runtime-new.request\tkawase-status\n"},
-		{"outputs-status", NULL,
-		    "runtime-old.request\tretire\n"
-		    "runtime-new.request\toutputs-retire 41 46 51 48\n"
-		    "runtime-new.request\toutputs-status\n"},
-		{"outputs-trace", NULL,
-		    "runtime-old.request\tretire\n"
-		    "runtime-new.request\toutputs-retire 41 46 51 48\n"
-		    "runtime-new.request\toutputs-trace\n"},
-		{"outputs-retire 10 20 30 48", NULL,
-		    "runtime-old.request\tretire\n"
-		    "runtime-new.request\toutputs-retire 10 20 30 48\n"},
+	static const struct {
+		const char *cmd, *from, *want;
+	} cases[] = {
+		{ "kawase-status", NULL,
+		  "runtime-old.request\tretire\n"
+		  "runtime-new.request\toutputs-retire 41 46 51 48\n"
+		  "runtime-new.request\tkawase-status\n" },
+		{ "kawase-status", NULL,
+		  "runtime-new.request\tkawase-status\n" },
+		{ "outputs-status", NULL,
+		  "runtime-old.request\tretire\n"
+		  "runtime-new.request\toutputs-retire 41 46 51 48\n"
+		  "runtime-new.request\toutputs-status\n" },
+		{ "outputs-trace", NULL,
+		  "runtime-old.request\tretire\n"
+		  "runtime-new.request\toutputs-retire 41 46 51 48\n"
+		  "runtime-new.request\toutputs-trace\n" },
+		{ "outputs-retire 10 20 30 48", NULL,
+		  "runtime-old.request\tretire\n"
+		  "runtime-new.request\toutputs-retire 10 20 30 48\n" },
 	};
 	size_t i;
 
@@ -217,29 +254,31 @@ main(void)
 		CHECK(replace(cases[i].cmd, assets, current, prev) == 0);
 		expect(cases[i].want);
 		if (i == 0) {
-			saved = record_for(DEST "/outputs");
+			saved = record_for_pid(DEST "/outputs", ws);
 			CHECK(saved && !strcmp(saved, retirement));
 			free(saved);
-			saved = record_for(DEST "/loaded");
+			saved = record_for_pid(DEST "/loaded", ws);
 			CHECK(saved && !strcmp(saved, current));
 			free(saved);
 		}
 	}
-	saved = record_for(DEST "/outputs");
+	saved = record_for_pid(DEST "/outputs", ws);
 	CHECK(saved && !strcmp(saved, "outputs-retire 10 20 30 48"));
 	free(saved);
 
 	CHECK(replace("outputs-restore", assets, current, old) == 0);
-	expect("runtime-old.request\tretire\nruntime-new.request\toutputs-restore\n");
-	CHECK(!record_for(DEST "/outputs"));
-	CHECK(load_wallpaper(DEST "/loaded") == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\toutputs-restore\n");
+	CHECK(!record_for_pid(DEST "/outputs", ws));
+	CHECK(load_wallpaper_into(DEST "/loaded", NULL, 0) == 0);
 
 	snprintf(stale, sizeof(stale), "%d %s\n", (int)ws + 1, retirement);
 	write_text(DEST "/outputs", stale);
 	CHECK(replace("kawase-status", assets, current, old) == 0);
-	expect("runtime-old.request\tretire\nruntime-new.request\tkawase-status\n");
-	CHECK(nftw(directory, unlink_entry, 16, FTW_DEPTH | FTW_PHYS) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tkawase-status\n");
+	mak4_remove_tree(directory, 0);
 	puts("PASS: replacement replays exact retirement; restore and "
-	    "a new server do not");
+	     "a new server do not");
 	return 0;
 }

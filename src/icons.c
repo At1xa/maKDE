@@ -1,407 +1,159 @@
-/* Single folder icons: argument parsing and lifecycle around the
- * native icon core. Privileged writes go through the C root broker. */
+/* Single folder icons: CLI around foldericon-core and the C root broker. */
 #define _DARWIN_C_SOURCE
-
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <pwd.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
-
 #include "asset-path.h"
+#include "util.h"
 #include "command.h"
 #include "icons.h"
-#include "util.h"
-
-static void
-folder_usage(FILE *out)
+#define PM PATH_MAX
+#define S(a, b) (!strcmp((a), (b)))
+#define P mak4_starts
+#define F(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
+#define FH " (see 'mak4 -t --folder -h')\n"
+#define AV(...) ((char *[]){ __VA_ARGS__, NULL })
+#define FI MAK4_FD_INHERIT
+#define RN(...) mak4_run(AV(__VA_ARGS__), FI, FI)
+#define EL(...) elevate_run(AV(__VA_ARGS__), 0)
+#define W(c, x) ((c) ? (void)(x) : (void)0)
+#define I(c, ...)            \
+        if (c) {             \
+                __VA_ARGS__; \
+        }
+#define E(...) fprintf(stderr, __VA_ARGS__)
+#define ER(...) (E("mak4: " __VA_ARGS__), free(cr), 2)
+#define FE mak4_file_exists
+#define DE mak4_dir_exists
+#define CS copy_string
+#define LE mak4_list_entries
+#define RP(x)                    \
+        ((re = realpath(x, 0)) ? \
+                 re :            \
+                 (E("mak4: %s: %s\n", x, strerror(errno)), (char *)0))
+static const char fusage[] =
+	"usage: mak4 -t --folder [set | restore | -s] [<args>]\n\nChanges "
+	"folder, drive and place icons in the IconServices cache (default: "
+	"-s).\nDefault IMAGE is assets/icons/places/folder; set and restore "
+	"elevate.\n\nCommands:\n   set [--fit match|canvas] [--for TARGET] "
+	"[IMAGE|DIR] [BACKUP_DIR]\n                              Replace icon "
+	"(default fit: match), restart\n                              Dock "
+	"and Finder\n   restore BACKUP_DIR         Restore icons, restart "
+	"Dock and Finder\n   -s [BACKUP_DIR | TARGET]   Verify backup or "
+	"inspect target (default: folder)\n\nTargets: folder (plain folders),"
+	" type:UTI (e.g. type:com.apple.home-folder),\n         or a "
+	"directory path (e.g. /).\n";
+int
+folder_icon(const char *rt, int ac, char **av)
 {
-	fputs("usage: mak4 -t --folder [set | restore | -s] [<args>]\n\n"
-	      "Changes folder, drive and place icons in the IconServices "
-	      "cache (default: -s).\n"
-	      "Default IMAGE is assets/icons/places/folder; set and restore "
-	      "elevate.\n\n"
-	      "Commands:\n"
-	      "   set [--fit match|canvas] [--for TARGET] [IMAGE|DIR] "
-	      "[BACKUP_DIR]\n"
-	      "                              Replace icon (default fit: "
-	      "match), restart\n"
-	      "                              Dock and Finder\n"
-	      "   restore BACKUP_DIR         Restore icons, restart Dock and "
-	      "Finder\n"
-	      "   -s [BACKUP_DIR | TARGET]   Verify backup or inspect target "
-	      "(default: folder)\n\n"
-	      "Targets: folder (plain folders), type:UTI (e.g. "
-	      "type:com.apple.home-folder),\n"
-	      "         or a directory path (e.g. /).\n",
-	      out);
-}
-
-static char *
-default_backup(const char *root)
-{
-	char base[PATH_MAX], stamp[32];
-	time_t now = time(NULL);
-	struct tm tm;
-
-	localtime_r(&now, &tm);
-	strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-	if (!mak4_backups_dir(root, base, sizeof(base)))
-		return pathf("%s/backups/%s-%d", root, stamp, (int)getpid());
-	return pathf("%s/%s-%d", base, stamp, (int)getpid());
-}
-
-static char *
-resolve_dir(const char *path)
-{
-	char *resolved = realpath(path, NULL);
-
-	if (!resolved)
-		fprintf(stderr, "mak4: %s: %s\n", path, strerror(errno));
-	return resolved;
-}
-
-static int
-elevate_backup(const char *core, const char *verb, const char *backup)
-{
-	return elevate_run(
-		(char *[]){ (char *)core, (char *)verb, (char *)backup, NULL },
-		0);
-}
-
-static int
-apply_verify(const char *core, const char *backup)
-{
-	int rc = elevate_backup(core, "apply", backup);
-
-	return rc ? rc :
-	            run_inherit((char *[]){ (char *)core, "verify",
-	                                    (char *)backup, NULL });
-}
-
-/*
- * Dock and Finder keep icons in process; only a restart reloads the store.
- * restart_dock_finder also reapplies the Dock and Finder modules that are on,
- * which a bare killall left unloaded. MAK4_KILLALL is the fixture's seam.
- */
-static void
-restart_apps(int quiet_stderr)
-{
-	char uid[32];
+	const char *c = ac ? av[0] : "-s", *ft = "match", *tg = "folder",
+		   *ps[2] = { 0 }, *rs[2], *x, *v, *m, *ka;
+	char b[PM], lg[PM], p[PM], f[PM], st[32], *cr,
+		*re = 0, *im = 0, *bk = 0, *l, *o, *sv, *tb;
+	struct vec a = { 0 }, nm;
 	struct passwd *pw;
-	const char *killall = getenv("MAK4_KILLALL");
-
-	if (!killall || !*killall) {
-		if (restart_dock_finder())
-			fputs("WARNING: Dock and Finder restart or module "
-			      "reload failed\n",
-			      stderr);
-		return;
+	time_t nw;
+	struct tm tm;
+	size_t r, k;
+	int i, np = 0, rc = 2, op, dr = 0,
+	       kn = S(c, "set") || S(c, "restore") || S(c, "-s");
+	for (i = 0; i < ac && !S(av[i], "--"); i++)
+		I(S(av[i], "-h") && (!i || kn), return fputs(fusage, stdout),
+		  0);
+	cr = pathf("%s/build/foldericon-core", rt);
+	I(S(c, "-s"),
+	  I(ac > 2, return ER("-t --folder -s takes at most BACKUP_DIR or "
+	                      "TARGET" FH));
+	  rc = ac == 2 && DE(av[1]) && F(p, "%s/manifest.tsv", av[1]) < PM &&
+	                       FE(p) ?
+	               (RP(av[1]) ? RN(cr, "verify", re) : 1) :
+	               RN(cr, "inspect", ac < 2 ? "folder" : av[1]);
+	  goto out);
+	I(S(c, "restore"),
+	  I(ac != 2, return ER("-t --folder restore expects BACKUP_DIR" FH));
+	  rc = RP(av[1]) ? EL(cr, "restore", re) : 1;
+	  W(re && !rc, (puts("Restored surviving cache entries."), dr = 1));
+	  goto out);
+	I(!S(c, "set"), return ER("unknown -t --folder command '%s'" FH, c));
+	for (i = 1; i < ac; i++) {
+		I(S(x = av[i], "--"),
+		  while (++i < ac) W(np++ < 2, ps[np - 1] = av[i]);
+		  break);
+		op = P(x, "--fit") ? 1 : P(x, "--for") ? 2 : 0;
+		I(!op || (x[5] && x[5] != '='),
+		  I(P(x, "--"), return ER("unknown option '%s'" FH, x));
+		  W(np++ < 2, ps[np - 1] = x); continue);
+		v = x[5] ? x + 6 : ++i < ac ? av[i] : 0;
+		I(!v, return ER("%s needs %s" FH, x,
+		                op == 1 ? "match or canvas" : "a target"));
+		*(op == 1 ? &ft : &tg) = v;
 	}
-	pw = getpwuid(getuid());
-	snprintf(uid, sizeof(uid), "%d", (int)getuid());
-	wait_status(spawn_exec((char *[]){ (char *)killall, "-u",
-	                                   pw ? pw->pw_name : uid, "Dock",
-	                                   "Finder", NULL },
-	                       -1, quiet_stderr ? -2 : -1));
-}
-
-static int
-finish_apply(const char *core, const char *backup)
-{
-	char *resolved = resolve_dir(backup);
-	int rc;
-
-	if (!resolved)
-		return 1;
-	if (!(rc = apply_verify(core, resolved))) {
-		printf("Applied. Keep this backup to undo: %s\n", resolved);
-		restart_apps(1);
-	}
-	free(resolved);
-	return rc;
-}
-
-static int
-require_user(const char *cmd)
-{
-	if (geteuid() != 0)
-		return 0;
-	fprintf(stderr,
-	        "Run %s as your normal login user; it elevates "
-	        "only the cache write.\n",
-	        cmd);
-	return 1;
-}
-
-static int
-icon_restore(const char *core, const char *kind, int argc, char **argv)
-{
-	char *resolved;
-	int rc;
-
-	if (argc != 2) {
-		fprintf(stderr,
-		        "mak4: %s restore expects BACKUP_DIR "
-		        "(see 'mak4 %s -h')\n",
-		        kind, kind);
-		return 2;
-	}
-	if (!(resolved = resolve_dir(argv[1])))
-		return 1;
-	rc = elevate_backup(core, "restore", resolved);
-	free(resolved);
-	if (!rc) {
-		puts("Restored surviving cache entries.");
-		restart_apps(1);
-	}
-	return rc;
-}
-
-static int
-icon_status(const char *core, const char *kind, int argc, char **argv)
-{
-	char manifest[PATH_MAX];
-	char *resolved;
-	const char *arg;
-	int rc;
-
-	if (argc > 2) {
-		fprintf(stderr,
-		        "mak4: %s -s takes at most BACKUP_DIR or TARGET "
-		        "(see 'mak4 %s -h')\n",
-		        kind, kind);
-		return 2;
-	}
-	if (argc < 2)
-		return run_inherit(
-			(char *[]){ (char *)core, "inspect", "folder", NULL });
-	arg = argv[1];
-	if (dir_exists(arg) &&
-	    snprintf(manifest, sizeof(manifest), "%s/manifest.tsv", arg) <
-	            (int)sizeof(manifest) &&
-	    file_exists(manifest)) {
-		if (!(resolved = resolve_dir(arg)))
-			return 1;
-		rc = run_inherit(
-			(char *[]){ (char *)core, "verify", resolved, NULL });
-		free(resolved);
-		return rc;
-	}
-	return run_inherit(
-		(char *[]){ (char *)core, "inspect", (char *)arg, NULL });
-}
-
-static void
-collect_fit_dirs(const char *base, struct vec *dirs)
-{
-	struct dirent *entry;
-	DIR *dir;
-	char path[PATH_MAX], fit[PATH_MAX];
-
-	if (!base || !*base || !(dir = opendir(base)))
-		return;
-	while ((entry = readdir(dir))) {
-		if (entry->d_name[0] == '.')
-			continue;
-		if (snprintf(path, sizeof(path), "%s/%s", base,
-		             entry->d_name) >= (int)sizeof(path) ||
-		    snprintf(fit, sizeof(fit), "%s/fit.txt", path) >=
-		            (int)sizeof(fit))
-			continue;
-		if (file_exists(fit))
-			vpush(dirs, path);
-	}
-	closedir(dir);
-}
-
-static char *
-folder_applied(const char *root, const char *core, const char *target)
-{
-	struct vec dirs = { 0 }, a = { 0 };
-	char base[PATH_MAX], legacy[PATH_MAX], fit[PATH_MAX];
-	char *line, *output, *save = NULL, *tab, *found = NULL;
-	size_t i;
-
-	if (mak4_backups_dir(root, base, sizeof(base)))
-		collect_fit_dirs(base, &dirs);
-	else
-		base[0] = '\0';
-	if (snprintf(legacy, sizeof(legacy), "%s/backups", root) <
-	            (int)sizeof(legacy) &&
-	    strcmp(legacy, base))
-		collect_fit_dirs(legacy, &dirs);
-	if (!dirs.n)
-		return NULL;
-	qsort(dirs.v, dirs.n, sizeof(*dirs.v), mak4_name_cmp);
-	vpush(&a, core);
-	vpush(&a, "status");
-	for (i = 0; i < dirs.n; i++) {
-		snprintf(fit, sizeof(fit), "%s/fit.txt", dirs.v[i]);
-		line = mak4_read_line(fit, 3);
-		if (!strcmp(line && *line ? line : "folder", target))
-			vpush(&a, dirs.v[i]);
-		free(line);
+	m = !S(ft, "match") && !S(ft, "canvas") ?
+	            "--fit must be match or canvas" :
+	    np > 2 ? "-t --folder set takes at most IMAGE|DIR and BACKUP_DIR" :
+	    !np && !S(tg, "folder") ?
+	             "IMAGE|DIR is required for --for targets" :
+	             0;
+	I(m, return ER("%s" FH, m));
+	I(!geteuid(),
+	  return E("Run set as your normal login user; it elevates only the "
+	           "cache write.\n"),
+	  free(cr), 1);
+	W(!mak4_backups_dir(rt, b, PM), b[0] = 0);
+	W(F(lg, "%s/backups", rt) >= PM || S(lg, b), lg[0] = 0);
+	rs[0] = b, rs[1] = lg, mak4_vpushm(&a, cr, "status", NULL);
+	for (r = 0; r < 2; r++) {
+		I(!*rs[r] || LE(rs[r], &nm, 0) < 0, continue);
+		for (k = 0; k < nm.n; k++)
+			I(*nm.v[k] != '.' &&
+			          F(p, "%s/%s", rs[r], nm.v[k]) < PM &&
+			          F(f, "%s/fit.txt", p) < PM && FE(f),
+			  l = mak4_read_line(f, 3);
+			  W(S(l && *l ? l : "folder", tg), vpush(&a, p));
+			  free(l));
+		vfree(&nm);
 	}
 	if (a.n > 2) {
-		(void)capture3(vargv(&a), 0, 0, &output);
-		for (line = output ? strtok_r(output, "\n", &save) : NULL;
-		     line; line = strtok_r(NULL, "\n", &save))
-			if ((tab = strchr(line, '\t')) &&
-			    (*tab++ = '\0', !strcmp(line, "applied"))) {
-				found = copy_string(tab);
-				break;
-			}
-		free(output);
+		qsort(a.v + 2, a.n - 2, sizeof(*a.v), mak4_name_cmp);
+		(void)mak4_capture(vargv(&a), 0, 0, &o), sv = 0;
+		for (l = o ? strtok_r(o, "\n", &sv) : 0; l;
+		     l = strtok_r(0, "\n", &sv))
+			I((tb = strchr(l, '\t')) &&
+			          (*tb++ = 0, S(l, "applied")),
+			  E("An icon for %s is already applied from %s.\nRun "
+			    "mak4 -t --folder restore on it first.\n",
+			    tg, tb);
+			  return free(o), vfree(&a), free(cr), 1);
+		free(o);
 	}
-	vfree(&a);
-	vfree(&dirs);
-	return found;
-}
-
-static int
-folder_set(const char *root, const char *core, int argc, char **argv)
-{
-	const char *fit = "match", *target = "folder", *pos[2] = { 0 };
-	char icons_dir[PATH_MAX];
-	char *image, *backup, *applied;
-	int i, npos = 0, rc;
-
-	for (i = 0; i < argc; i++) {
-		const char *a = argv[i], **dst, *miss;
-
-		if (!strcmp(a, "--")) {
-			while (++i < argc) {
-				if (npos < 2)
-					pos[npos] = argv[i];
-				npos++;
-			}
-			break;
-		}
-		if (!strcmp(a, "--fit") || !strncmp(a, "--fit=", 6)) {
-			dst = &fit;
-			miss = "match or canvas";
-		} else if (!strcmp(a, "--for") || !strncmp(a, "--for=", 6)) {
-			dst = &target;
-			miss = "a target";
-		} else if (!strncmp(a, "--", 2)) {
-			fprintf(stderr,
-			        "mak4: unknown option '%s' "
-			        "(see 'mak4 -t --folder -h')\n",
-			        a);
-			return 2;
-		} else {
-			if (npos < 2)
-				pos[npos] = a;
-			npos++;
-			continue;
-		}
-		if (a[5] == '=') {
-			*dst = a + 6;
-		} else if (i + 1 < argc) {
-			*dst = argv[++i];
-		} else {
-			fprintf(stderr,
-			        "mak4: %s needs %s\n"
-			        "(see 'mak4 -t --folder -h')\n",
-			        a, miss);
-			return 2;
-		}
-	}
-	if (strcmp(fit, "match") && strcmp(fit, "canvas")) {
-		fputs("mak4: --fit must be match or canvas "
-		      "(see 'mak4 -t --folder -h')\n",
-		      stderr);
-		return 2;
-	}
-	if (npos > 2) {
-		fputs("mak4: -t --folder set takes at most IMAGE|DIR and "
-		      "BACKUP_DIR (see 'mak4 -t --folder -h')\n",
-		      stderr);
-		return 2;
-	}
-	if (!npos && strcmp(target, "folder")) {
-		fputs("mak4: IMAGE|DIR is required for --for targets "
-		      "(see 'mak4 -t --folder -h')\n",
-		      stderr);
-		return 2;
-	}
-	if (require_user("set"))
-		return 1;
-	if ((applied = folder_applied(root, core, target))) {
-		fprintf(stderr,
-		        "An icon for %s is already applied from %s.\n"
-		        "Run mak4 -t --folder restore on it first.\n",
-		        target, applied);
-		free(applied);
-		return 1;
-	}
-	image = npos >= 1 ? copy_string(pos[0]) :
-	        mak4_asset_dir(root, "icons", icons_dir, sizeof(icons_dir)) ?
-	                    pathf("%s/places/folder", icons_dir) :
-	                    pathf("%s/assets/icons/places/folder", root);
-	backup = npos == 2 ? copy_string(pos[1]) : default_backup(root);
-	rc = run_inherit((char *[]){ (char *)core, "prepare", image, backup,
-	                             (char *)fit, (char *)target, NULL });
-	if (!rc)
-		rc = finish_apply(core, backup);
-	free(backup);
-	free(image);
-	return rc;
-}
-
-static int
-is_icon_subcmd(const char *s)
-{
-	return !strcmp(s, "set") || !strcmp(s, "restore") || !strcmp(s, "-s");
-}
-
-static int
-has_icon_help(int argc, char **argv)
-{
-	int i;
-
-	for (i = 0; i < argc && strcmp(argv[i], "--"); i++)
-		if (!strcmp(argv[i], "-h"))
-			return 1;
-	return 0;
-}
-
-int
-folder_icon(const char *root, int argc, char **argv)
-{
-	const char *kind = "-t --folder";
-	char *core;
-	int rc;
-
-	if (argc &&
-	    (!strcmp(argv[0], "-h") ||
-	     (is_icon_subcmd(argv[0]) && has_icon_help(argc - 1, argv + 1)))) {
-		folder_usage(stdout);
-		return 0;
-	}
-	core = pathf("%s/build/foldericon-core", root);
-	if (!argc || !strcmp(argv[0], "-s")) {
-		rc = icon_status(core, kind, argc, argv);
-	} else if (!strcmp(argv[0], "set")) {
-		rc = folder_set(root, core, argc - 1, argv + 1);
-	} else if (!strcmp(argv[0], "restore")) {
-		rc = icon_restore(core, kind, argc, argv);
-	} else {
-		fprintf(stderr,
-		        "mak4: unknown %s command '%s' "
-		        "(see 'mak4 %s -h')\n",
-		        kind, argv[0], kind);
-		rc = 2;
-	}
-	free(core);
-	return rc;
+	vfree(&a), nw = time(0), localtime_r(&nw, &tm),
+		   strftime(st, 32, "%Y%m%d-%H%M%S", &tm);
+	W(!mak4_asset_dir(rt, "icons", p, PM), F(p, "%s/assets/icons", rt));
+	im = np ? CS(ps[0]) : pathf("%s/places/folder", p);
+	W(!*b, F(b, "%s/backups", rt));
+	bk = np == 2 ? CS(ps[1]) : pathf("%s/%s-%d", b, st, (int)getpid());
+	rc = RN(cr, "prepare", im, bk, (char *)ft, (char *)tg);
+	if (!rc && RP(bk))
+		W(!(rc = EL(cr, "apply", re)) && !(rc = RN(cr, "verify", re)),
+		  (printf("Applied. Keep this backup to undo: %s\n", re),
+		   dr = 1));
+	else
+		W(!rc, rc = 1);
+out:
+	I(dr,
+	  (ka = getenv("MAK4_KILLALL")) && *ka ?
+	          (pw = getpwuid(getuid()), F(st, "%d", (int)getuid()),
+	           (void)mak4_run(AV((char *)ka, "-u", pw ? pw->pw_name : st,
+	                             "Dock", "Finder"),
+	                          FI, MAK4_FD_NULL)) :
+	          W(restart_dock_finder(),
+	            E("WARNING: Dock and Finder restart or module reload "
+	              "failed\n")));
+	return free(re), free(bk), free(im), free(cr), rc;
 }

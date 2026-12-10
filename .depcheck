@@ -14,8 +14,12 @@ Security/
 Foundation/
 ImageIO/
 IOSurface/
+libavcodec/
+libavformat/
+libavutil/
 libproc.h
 librsvg/
+libswscale/
 notify.h
 libkern/OSCacheControl.h
 objc/

@@ -5,6 +5,7 @@
 #undef main
 
 #include <CommonCrypto/CommonDigest.h>
+#include <poll.h>
 
 enum {
 	MOCK_EOF,
@@ -259,8 +260,8 @@ test_allowlist(const char *tmp, const char *binary)
 	allow_root = test_aprintf("%s/allow-root", tmp);
 	ws_bin = test_aprintf("%s/build/mak4-windowserver", allow_root);
 	other_bin = test_aprintf("%s/other-bin", tmp);
-	test_write_exec(ws_bin, "#!/bin/sh\n");
-	test_write_exec(other_bin, "#!/bin/sh\n");
+	test_write_exec(ws_bin, "#!/usr/bin/env luajit\n");
+	test_write_exec(other_bin, "#!/usr/bin/env luajit\n");
 
 	root = allow_root;
 	CHECK(permitted(ws_bin));
