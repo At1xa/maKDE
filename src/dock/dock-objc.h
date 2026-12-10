@@ -1,100 +1,101 @@
-/*
- * Shared internal Objective-C / C99 runtime helpers for src/dock/.
- * Requires <objc/message.h>, <objc/runtime.h>, <stddef.h>, <string.h>,
- * "../inject/calls.h", "../objc-hook.h" and "../objc.h"; callers using
- * LK/UL also require <pthread.h>.
- */
-
 #define EV "v16@0:8"
 #define EO "@16@0:8"
 #define EVO "v24@0:8@16"
 #define EVB "v20@0:8B16"
 #define ERECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
 #define EPSN "{CPSProcessSerNum=II}"
-
 #define ENT dispatch_group_enter(mak4_calls())
 #define LV dispatch_group_leave(mak4_calls())
 #define LK(l) pthread_mutex_lock(&(l))
 #define UL(l) pthread_mutex_unlock(&(l))
 #define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define STORE(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
-#define F(m) return dock_fail(err, (m))
+#define F(m) return (void)(err && (*err = (m))), -1
+#define Z(c, ...) ((c) ? (void)(__VA_ARGS__) : (void)0)
 #define UN __attribute__((unused))
-
+#define U8 unsigned char
+#define U32 uint32_t
+#define U64 uint64_t
+#define GC(s) objc_getClass(s)
+#define SR(s) sel_registerName(s)
+#define GIV(c, n) class_getInstanceVariable(c, n)
+#define MIMP(m) method_getImplementation(m)
+#define MR(o) MV((o), "release")
+#define MT(o) MID((o), "retain")
+#define EQ(a, b) CGRectEqualToRect(a, b)
+#define RESP(o, s) mak4_responds(o, s)
+#define ISK(o, c) MSG1(U8, (o), "isKindOfClass:", Class, (c))
+#define dock_hook_active(h) \
+        ((h)->method && MIMP((h)->method) == (h)->replacement)
+#define DOCK_FLOOR_HOOKS(r, l, o, v, d, b)                          \
+        { "setFloorFrame:", "v48@0:8" ERECT "16", (IMP)(r) },       \
+                { "setFloorOrientation:", "v24@0:8q16", (IMP)(l) }, \
+                { "appearanceDidChange:", EVO, (IMP)(o) },          \
+                { "materialStyleChanged", EV, (IMP)(v) },           \
+                { "borderStyleChanged", EV, (IMP)(v) },             \
+                { "floorScaleFactorChanged", EV, (IMP)(v) },        \
+                { "floorDisplayReconfigured", EV, (IMP)(d) },       \
+                { "forceFloorLayout", EV, (IMP)(v) },               \
+                { "activateFloor", EV, (IMP)(v) },                  \
+                { "maximumHDRHeadroomChanged", EV, (IMP)(v) },      \
+        {                                                           \
+                "iconAppearanceDidChange:glassOnlyNeedsToChange:",  \
+                        "v28@0:8@16B24", (IMP)(b)                   \
+        }
 typedef struct {
 	unsigned int high, low;
 } Psn;
-
 struct dock_method_hook {
 	const char *sel, *enc;
 	IMP rep;
 };
-
-static inline int
-dock_fail(const char **err, const char *msg)
-{
-	if (err)
-		*err = msg;
-	return -1;
-}
-
 static inline Class
-dock_tx(Class tx, int flush)
+dock_tx(Class tx, int fl)
 {
-	if (tx) {
-		MV((id)tx, "commit");
-		if (flush)
-			MV((id)tx, "flush");
-		return Nil;
-	}
-	if ((tx = objc_getClass("CATransaction"))) {
-		MV((id)tx, "begin");
-		MV1((id)tx, "setDisableActions:", unsigned char, 1);
-	}
+	if (tx)
+		return MV((id)tx, "commit"), Z(fl, MV((id)tx, "flush")), Nil;
+	Z((tx = GC("CATransaction")),
+	  (MV((id)tx, "begin"), MV1((id)tx, "setDisableActions:", U8, 1)));
 	return tx;
 }
-
-static inline int
-dock_hook_active(const struct mak4_hook *h)
-{
-	return h->method &&
-	       method_getImplementation(h->method) == h->replacement;
-}
-
 static inline IMP
-dock_hook_orig(const struct mak4_hook *hs, size_t n, SEL sel)
+dock_hook_orig(const struct mak4_hook *h, size_t n, SEL s)
 {
 	size_t i;
-
 	for (i = 0; i < n; i++)
-		if (hs[i].method && method_getName(hs[i].method) == sel)
-			return hs[i].original;
-	return NULL;
+		if (h[i].method && method_getName(h[i].method) == s)
+			return h[i].original;
+	return 0;
 }
-
 static inline const char *
-dock_methods(Class cls, const struct dock_method_hook *sp, size_t n,
-             Method *ms)
+dock_methods(Class c, const struct dock_method_hook *sp, size_t n, Method *ms)
 {
 	size_t i;
-
 	for (i = 0; i < n; i++)
-		if (!(ms[i] = mak4_method(cls, sp[i].sel, sp[i].enc, 0)))
+		if (!(ms[i] = mak4_method(c, sp[i].sel, sp[i].enc, 0)))
 			return sp[i].sel;
-	return NULL;
+	return 0;
 }
-
 static inline int
-dock_hooks_set(struct mak4_hook *hs, const Method *ms,
+dock_hooks_set(struct mak4_hook *h, const Method *m,
                const struct dock_method_hook *sp, size_t n, int on)
 {
 	int ok = 1;
 	size_t i;
-
 	for (i = 0; i < n; i++)
 		if (on)
-			mak4_hook_install(&hs[i], ms[i], sp[i].rep);
-		else if (!mak4_hook_remove(&hs[i]))
+			mak4_hook_install(&h[i], m[i], sp[i].rep);
+		else if (!mak4_hook_remove(&h[i]))
 			ok = 0;
 	return ok;
+}
+static inline int
+dock_chk_methods(const Class *cs, const char *p)
+{
+	const char *e;
+	for (; *p; p = e + strlen(e) + 1)
+		if (e = p + strlen(p) + 1,
+		    !mak4_method(cs[(unsigned char)*p - '0'], p + 1, e, 0))
+			return 0;
+	return 1;
 }

@@ -4,7 +4,11 @@ struct mak4_floor_swift_ops {
 	void (*bridge_release)(void *);
 	void (*objc_release_fn)(void *);
 };
-
+void mak4_background_detach(unsigned slot, void *layer);
+void mak4_background_restore(void);
+int mak4_background_detached(void);
+void mak4_background_dispose_sublayers(void *layer);
+int mak4_background_sublayers_empty(void *layer);
 int mak4_floor_producer_gate_dock(char *err, size_t err_size);
 int mak4_floor_producer_gate_site(uint32_t *site, uint32_t expected, char *err,
                                   size_t err_size);

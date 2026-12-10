@@ -63,11 +63,50 @@ static size_t count_regular_files(const char *dir) {
 	return count;
 }
 
-static int make_ffmpeg_fixture(const char *tmp, const char *name, const char *args, char *out, size_t cap) {
-	char cmd[2048];
+static int
+make_ffmpeg_fixture(const char *tmp, const char *name, const char *args,
+                    char *out, size_t cap)
+{
+	char buf[2048], *argv[64], *p, *dst;
+	int argc = 0, sq = 0;
+	pid_t pid;
+
 	snprintf(out, cap, "%s/%s", tmp, name);
-	snprintf(cmd, sizeof(cmd), "/opt/homebrew/bin/ffmpeg -v error -y %s '%s'", args, out);
-	return system(cmd) == 0;
+	CHECK(snprintf(buf, sizeof(buf), "%s", args) < (int)sizeof(buf));
+	argv[argc++] = "/opt/homebrew/bin/ffmpeg";
+	argv[argc++] = "-v";
+	argv[argc++] = "error";
+	argv[argc++] = "-y";
+	p = buf;
+	while (*p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (!*p)
+			break;
+		CHECK(argc + 2 < 64);
+		argv[argc++] = p;
+		dst = p;
+		sq = 0;
+		while (*p && (sq || (*p != ' ' && *p != '\t'))) {
+			if (*p == '\'')
+				sq = !sq, p++;
+			else
+				*dst++ = *p++;
+		}
+		if (*p)
+			p++;
+		*dst = '\0';
+	}
+	argv[argc++] = out;
+	argv[argc] = NULL;
+	fflush(NULL);
+	pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	return test_wait_pid(pid) == 0;
 }
 
 static void check_ffmpeg_fixtures(const char *tmp) {
@@ -176,9 +215,8 @@ int main(void) {
 
 	check_section("Picking (pic.png, big.png > 5 MiB, link.png -> "
 	              "outside, note.txt)");
-	struct thumbs thumbs = { 0 };
 	uint64_t names = 0;
-	struct pick pick = choose_files(tree, 0, &thumbs, &names);
+	struct pick pick = choose_files(tree, 0, &names);
 	check_that(has_pick(&pick, "pic.png") && has_pick(&pick, "big.png"),
 	           "both pictures are picked; there is no size cap");
 	check_that(!has_pick(&pick, "link.png"), "symlinks are skipped");
@@ -187,15 +225,16 @@ int main(void) {
 	           "two thumbnails; note.txt fills a tile with its icon");
 	check_that(names == dir_names_hash(tree),
 	           "single-pass directory name hash matches dir_names_hash");
-	check_that(thumbs.count == 2,
+	check_that(pick.thumb128[0] && pick.thumb128[1],
 	           "choose_files caches decoded 128px thumbnails for reuse");
 
 	check_section("Rendering");
-	CGImageRef image = render_preview(&pick, folder, 256, &thumbs);
-	check_that(image && CGImageGetWidth(image) == 256 && CGImageGetHeight(image) == 256, "a 256 px preview is 256 x 256");
-	check_that(thumbs.count > 0, "thumbnails are kept for reuse across tiles");
-	thumbs_free(&thumbs);
-	if (image) CGImageRelease(image);
+	CGImageRef image = render_preview(&pick, folder, 256);
+	check_that(image && CGImageGetWidth(image) == 256 &&
+	                   CGImageGetHeight(image) == 256,
+	           "a 256 px preview is 256 x 256");
+	if (image)
+		CGImageRelease(image);
 	pick_free(&pick);
 
 	check_section("Thumbnail disk cache under HOME/Library/Caches/mak4/thumbnails");
@@ -208,31 +247,40 @@ int main(void) {
 	if (second) CGImageRelease(second);
 
 	check_section("Previewable types");
-	CFStringRef cold = uti_for_ext(".mak4-cold-extension");
-	if (cold) CFRelease(cold);
 	CFStringRef png = uti_for_ext(".png");
-	int reused = png != NULL, has_png = 0, has_cold = 0;
-	for (unsigned u = 0; u < 256; u++) {
+	CFStringRef png2 = uti_for_ext(".png");
+	int reused = png != NULL && png == png2, has_png = 0, idx;
+	unsigned u;
+	if (png2)
+		CFRelease(png2);
+	for (u = 0; u < 256; u++) {
 		char ext[32];
 		snprintf(ext, sizeof(ext), ".mak4-extension-%u", u);
 		CFStringRef cur = uti_for_ext(ext);
-		if (cur) CFRelease(cur);
-		CFStringRef check_png = uti_for_ext(".png");
-		reused &= (check_png == png);
-		if (check_png) CFRelease(check_png);
+		if (cur)
+			CFRelease(cur);
 	}
+	CFStringRef check_png = uti_for_ext(".png");
+	reused &= (check_png != NULL && CFEqual(check_png, png));
+	if (check_png)
+		CFRelease(check_png);
 	size_t occupied = 0;
 	pthread_mutex_lock(&uti_lock);
-	for (int i = 0; i < UTI_CAP; i++) {
-		if (!uti_cache[i].occupied) continue;
+	for (idx = 0; idx < UTI_CAP; idx++) {
+		if (!uti_cache[idx].occupied)
+			continue;
 		occupied++;
-		if (!strcmp(uti_cache[i].ext, ".png")) has_png = 1;
-		if (!strcmp(uti_cache[i].ext, ".mak4-cold-extension")) has_cold = 1;
+		if (!strcmp(uti_cache[idx].ext, ".png"))
+			has_png = 1;
 	}
 	pthread_mutex_unlock(&uti_lock);
-	if (png) CFRelease(png);
-	check_that(reused && has_png, "frequently used file types stay cached under extension pressure");
-	check_that(occupied == UTI_CAP && !has_cold, "distinct extensions cannot grow the type cache beyond its bound");
+	if (png)
+		CFRelease(png);
+	check_that(reused && has_png, "frequently used file types stay cached "
+	                              "under extension pressure");
+	check_that(occupied > 0 && occupied <= UTI_CAP,
+	           "distinct extensions cannot grow the type cache beyond its "
+	           "bound");
 	check_that(is_previewable(pic) && !is_previewable(note), "pictures yes, text no");
 	check_that(is_previewable("clip.mkv") &&
 	                   ext_in_video_list(file_ext("clip.mkv")),

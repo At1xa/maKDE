@@ -1,6 +1,7 @@
 #include "helpers.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <objc/message.h>
@@ -9,7 +10,7 @@
 
 #include "../src/objc.h"
 #include "../src/icon-bitmap.h"
-#include "../src/finder/factory.h"
+#include "../src/finder/preview.h"
 
 static unsigned replaced;
 static id replace(id icon, id url) { (void)url; replaced++; return icon; }

@@ -6,124 +6,91 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-
+#include "../dock/menubar-fade.h"
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "../objc.h"
-#include "../dock/menubar-fade.h"
-
-struct overview_call { const char *cmd, *arg, *reply; };
-static int retired = 1, unloading;
-
+#define RK sel_registerName("mak4OverviewWallpaperOwner")
+#define CAC CLS("CAContext")
+#define MQ dispatch_get_main_queue()
+#define FA mak4_menubar_fade_active
+#define FI mak4_menubar_fade_install
+#define ISV(v) mak4_kind(v, "NSValue")
+#define PV(v) MSG(void *, v, "pointerValue")
+#define OURS(v) (ISV(v) && PV(v) == (void *)retire)
+static int ret = 1, ul;
 static void retire(void);
-static const void *registry_key(void) { return sel_registerName("mak4OverviewWallpaperOwner"); }
-
 static int
-owner_is_ours(void)
+ready(void)
 {
-	id cur = objc_getAssociatedObject(CLS("CAContext"), registry_key());
-	return cur && mak4_kind(cur, "NSValue") && MSG(void *, cur, "pointerValue") == (void *)retire;
+	id v = mak4_assoc(CAC, RK);
+	return ret && !FA() && !OURS(v);
 }
-
-static int ready(void) { return retired && !mak4_menubar_fade_active() && !owner_is_ours(); }
-
-static void
-restore_state(void)
-{
-	retired = 1;
-	mak4_menubar_fade_set_observer(NULL);
-	mak4_menubar_fade_restore();
-	if (owner_is_ours())
-		objc_setAssociatedObject(CLS("CAContext"), registry_key(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 static void
 retire(void)
 {
-	restore_state();
-	mak4_unload_later(retire, NULL, mak4_calls(), ready, &unloading);
+	id v = mak4_assoc(CAC, RK);
+	ret = 1, mak4_menubar_fade_set_observer(0),
+	mak4_menubar_fade_restore();
+	if (OURS(v))
+		mak4_setassoc(CAC, RK, nil);
+	mak4_unload_later(retire, 0, mak4_calls(), ready, &ul);
 }
-
 static void
-activate(void)
+ov_ans(void *ctx)
 {
-	id previous = objc_getAssociatedObject(CLS("CAContext"), registry_key());
-	if (previous && mak4_kind(previous, "NSValue")) {
-		/* A preceding runtime owns cleanup of its legacy wallpaper layers. */
-		void (*release)(void) = MSG(void *, previous, "pointerValue");
-		if (release && release != retire)
-			release();
-	}
-	retired = 0;
-	objc_setAssociatedObject(CLS("CAContext"), registry_key(),
-	    MSG1(id, CLS("NSValue"), "valueWithPointer:", void *, retire), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	mak4_menubar_fade_install();
-}
-
-static void
-start_on_main(void *context)
-{
-	(void)context;
-	if (!unloading)
-		activate();
-	dispatch_group_leave(mak4_calls());
-}
-
-static void
-overview_answer(void *context)
-{
-	struct overview_call *c = context;
+	static const char *const ms[4] = {
+		"HALT: Overview fade inactive.\n",
+		"ERROR: Overview retired active.\n",
+		"ERROR: Overview owner mismatch.\n",
+		"PASS: Overview fade active.\n",
+	};
+	const char **c = ctx;
 	void *pool = objc_autoreleasePoolPush();
-	int ours;
-
-	if (unloading == 2 && !mak4_unload_rearm(&unloading)) {
-		c->reply = "ERROR: Overview runtime unloading.\n";
-		objc_autoreleasePoolPop(pool);
-		return;
-	}
-	if (!strcmp(c->cmd, "status")) {
-		ours = owner_is_ours();
-		c->reply = !retired && ours ? "PASS: Overview fade active.\n" :
-		    !retired ? "ERROR: Overview fade owner mismatch.\n" :
-		    ours ? "ERROR: Overview fade retired with active owner.\n" : "HALT: Overview fade inactive.\n";
-	} else if (!strcmp(c->cmd, "restore")) {
-		if (!retired)
-			retire();
-		else {
-			restore_state();
-			if (!unloading)
-				mak4_unload_later(retire, NULL, mak4_calls(), ready, &unloading);
+	id v = mak4_assoc(CAC, RK);
+	int o = OURS(v);
+	if (c && ul == 2 && !mak4_unload_rearm(&ul))
+		c[1] = "ERROR: Overview runtime unloading.\n";
+	else if (!c || (!strcmp(c[0], "activate") && (ret || !o))) {
+		if (c || !ul) {
+			void (*rel)(void) = ISV(v) ? PV(v) : 0;
+			if (rel && rel != retire)
+				rel();
+			ret = 0, v = MSG1(id, CLS("NSValue"),
+			                  "valueWithPointer:", void *, retire);
+			mak4_setassoc(CAC, RK, v), FI();
 		}
-		c->reply = "PASS: Overview fade restored.\n";
-	} else if (!strcmp(c->cmd, "activate")) {
-		if (retired || !owner_is_ours())
-			activate();
-		else if (!mak4_menubar_fade_active())
-			mak4_menubar_fade_install();
-		c->reply = !retired && owner_is_ours() ? "PASS: Overview fade active.\n" : "ERROR: Overview fade activation failed.\n";
-	} else {
-		c->reply = "ERROR: unknown overview command.\n";
-	}
+		if (!c)
+			return dispatch_group_leave(mak4_calls()),
+			       objc_autoreleasePoolPop(pool);
+		v = mak4_assoc(CAC, RK);
+		c[1] = !ret && OURS(v) ?
+		               ms[3] :
+		               "ERROR: Overview fade activation failed.\n";
+	} else if (!strcmp(c[0], "status"))
+		c[1] = ms[(!ret << 1) | o];
+	else if (!strcmp(c[0], "restore"))
+		retire(), c[1] = "PASS: Overview fade restored.\n";
+	else if (!strcmp(c[0], "activate"))
+		(!FA() ? (void)FI() : (void)0),
+			c[1] = !ret && o ? ms[3] :
+			                   "ERROR: Overview fade activation "
+			                   "failed.\n";
+	else
+		c[1] = "ERROR: unknown overview command.\n";
 	objc_autoreleasePoolPop(pool);
 }
-
 __attribute__((visibility("default"))) const char *
 mak4_overview_call(const char *cmd, const char *arg)
 {
-	struct overview_call c;
-	if (!cmd || !*cmd)
+	const char *c[2] = { cmd, "ERROR: overview runtime no reply.\n" };
+	if ((void)arg, !cmd || !*cmd)
 		return "ERROR: missing overview command.\n";
-	c = (struct overview_call){ cmd, arg ? arg : "", "ERROR: overview runtime returned no reply.\n" };
-	if (pthread_main_np())
-		overview_answer(&c);
-	else
-		dispatch_sync_f(dispatch_get_main_queue(), &c, overview_answer);
-	return c.reply;
+	pthread_main_np() ? ov_ans(c) : dispatch_sync_f(MQ, c, ov_ans);
+	return c[1];
 }
-
 __attribute__((constructor)) static void
 start(void)
 {
-	dispatch_group_enter(mak4_calls());
-	dispatch_async_f(dispatch_get_main_queue(), NULL, start_on_main);
+	dispatch_group_enter(mak4_calls()), dispatch_async_f(MQ, 0, ov_ans);
 }

@@ -1,9 +1,14 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreServices/CoreServices.h>
+#include <dispatch/dispatch.h>
 #include <limits.h>
+#include <objc/runtime.h>
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "../src/finder/watch.h"
+#include "../src/finder/preview.h"
 #include "helpers.h"
 
 static unsigned events = 0;

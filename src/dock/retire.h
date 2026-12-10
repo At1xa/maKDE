@@ -1,3 +1,5 @@
+/* Requires objc/objc.h. */
+id dock_bar_retain(void);
 int dock_frames_retire(const char **error);
 void dock_frames_restore(void);
 int dock_frames_retired(void);

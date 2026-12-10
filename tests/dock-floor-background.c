@@ -108,13 +108,6 @@ test_objc_rel(void *o)
 	o_rels++;
 	MV((id)o, "release");
 }
-Method
-dock_method(Class c, const char *n, const char *e)
-{
-	Method m = c ? class_getInstanceMethod(c, sel_registerName(n)) : NULL;
-
-	return m && !strcmp(method_getTypeEncoding(m), e) ? m : NULL;
-}
 id
 dock_bar_retain(void)
 {

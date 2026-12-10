@@ -1,0 +1,635 @@
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libproc.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <mach-o/dyld_images.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <mach/mig_errors.h>
+#include <pthread.h>
+#include <ptrauth.h>
+#include <spawn.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/proc.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include "../process.h"
+#include "api.h"
+#include "task-port.h"
+#define SELF mach_task_self()
+#define OK KERN_SUCCESS
+#define VMF(t, a, n) mach_vm_deallocate(t, a, n)
+#define VMR(t, a, n, p, r) mach_vm_read_overwrite(t, a, n, (uintptr_t)(p), r)
+#define TI(h, f, p, c) thread_info(h, f, (thread_info_t)(p), c)
+#define EX(t, r, w, d) mach_port_extract_right(t, r, 19, w, d)
+#define PM(p, r, n) mach_port_mod_refs(SELF, p, r, n)
+#define VA(t, a, n) mach_vm_allocate(t, a, n, VM_FLAGS_ANYWHERE)
+#define VW(t, a, p, n) mach_vm_write(t, a, (vm_offset_t)(p), (unsigned)(n))
+#define SE(...) set_err(err, ecap, __VA_ARGS__)
+#define CK(k, o) chk_kr(k, o, err, ecap)
+#define MPT                                               \
+        (MACH_PORT_TYPE_SEND | MACH_PORT_TYPE_SEND_ONCE | \
+         MACH_PORT_TYPE_DEAD_NAME)
+#define DN mach_dead_name_notification_t
+#define RCV_R MACH_PORT_RIGHT_RECEIVE
+#define SND_R MACH_PORT_RIGHT_SEND
+#define PTK ptrauth_key_function_pointer
+#define OFF(f) offsetof(Req, f)
+#define TII THREAD_IDENTIFIER_INFO
+#define TIIC THREAD_IDENTIFIER_INFO_COUNT
+#define A64 ARM_THREAD_STATE64
+#define A64C ARM_THREAD_STATE64_COUNT
+extern char **environ;
+extern const unsigned char mak4_bootstrap[], mak4_worker[],
+	mak4_bootstrap_end[];
+typedef struct {
+	uint64_t create, worker, open, path, handle, pthread;
+	uint32_t error, started, done, padding;
+	uint64_t detach, self;
+	uint64_t lookup, command, argument, consume, token1, token2, entry;
+	uint64_t close, machThread;
+	uint32_t workerPort, workerError, mode, reused;
+	char reply[4096];
+} Req;
+typedef char chk_l[offsetof(Req, lookup) == 80 ? 1 : -1];
+typedef char chk_w[offsetof(Req, workerPort) == 152 ? 1 : -1];
+typedef char chk_r[offsetof(Req, reply) == 168 ? 1 : -1];
+typedef char chk_s[sizeof(Req) == 4264 ? 1 : -1];
+struct mem {
+	task_t t;
+	thread_t b;
+	mach_vm_address_t c, d, s;
+	mach_vm_size_t cn, dn, sn;
+	mach_port_t o;
+};
+struct tcache {
+	pid_t pid;
+	task_t task;
+};
+static pthread_mutex_t tlock = PTHREAD_MUTEX_INITIALIZER;
+static struct tcache *tlist;
+static size_t ntasks, cap_tasks;
+static pthread_once_t loc_once = PTHREAD_ONCE_INIT;
+static struct dyld_all_image_infos loc_img;
+static int loc_ok;
+static char loc_err[256];
+static uint64_t
+now_ns(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+static void
+rel(task_t t, mach_port_t p)
+{
+	mach_port_type_t ty = 0;
+	if (MACH_PORT_VALID(p) && !mach_port_type(t, p, &ty) && (ty & MPT))
+		mach_port_deallocate(t, p);
+}
+static int
+tdead(thread_t h)
+{
+	thread_basic_info_data_t inf;
+	mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+	kern_return_t r = TI(h, THREAD_BASIC_INFO, &inf, &n);
+	return r == KERN_INVALID_ARGUMENT || r == KERN_TERMINATED ||
+	       r == MACH_SEND_INVALID_DEST || r == MACH_RCV_PORT_DIED ||
+	       r == MIG_SERVER_DIED ||
+	       (!r && inf.run_state == TH_STATE_HALTED);
+}
+static int
+wait_dead(thread_t w, mach_msg_timeout_t ms)
+{
+	union {
+		DN n;
+		char b[sizeof(DN) + MAX_TRAILER_SIZE];
+	} m;
+	mach_port_t rx = 0, pv = 0;
+	kern_return_t r;
+	int ex = 0;
+	if (tdead(w) || mach_port_allocate(SELF, RCV_R, &rx))
+		return tdead(w);
+	r = mach_port_request_notification(SELF, w, MACH_NOTIFY_DEAD_NAME, 0,
+	                                   rx, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	                                   &pv);
+	rel(SELF, pv);
+	if (!r &&
+	    !mach_msg(&m.n.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	              sizeof(m), rx, ms, 0) &&
+	    m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
+	    m.n.not_port == w)
+		rel(SELF, w), ex = 1;
+	return PM(rx, RCV_R, -1), ex || tdead(w);
+}
+static int
+worker_done(task_t t, mach_port_t rem, unsigned ms)
+{
+	mach_port_t w = 0;
+	mach_msg_type_name_t d;
+	mach_port_type_t ty = 0;
+	kern_return_t r;
+	int ex;
+	if (EX(t, rem, &w, &d))
+		return r = mach_port_type(t, rem, &ty),
+		       r == KERN_INVALID_NAME ||
+		               (!r && (ty & MACH_PORT_TYPE_DEAD_NAME));
+	return ex = wait_dead(w, ms), rel(SELF, w), ex;
+}
+static int
+reclaim_task(const struct mem *m, uint64_t bid, unsigned ms)
+{
+	Req rq;
+	mach_port_t w = 0, rem;
+	mach_msg_type_name_t d;
+	mach_vm_size_t got, hdr = OFF(reply);
+	thread_t lb = m->b, th;
+	int ok = 0, bad = 0, al;
+	unsigned el = 0;
+	if (m->dn < hdr || !m->cn)
+		return 1;
+	for (;;) {
+		got = 0;
+		if (VMR(m->t, m->d, hdr, &rq, &got) || got != hdr)
+			break;
+		if (bid || lb) {
+			if (!rq.started)
+				goto wait;
+			if (!(th = lb)) {
+				thread_act_array_t a;
+				mach_msg_type_number_t n, sz, i;
+				thread_identifier_info_data_t ti;
+				if (!task_threads(m->t, &a, &n)) {
+					for (i = 0; i < n; i++) {
+						sz = TIIC;
+						if (!th &&
+						    !TI(a[i], TII, &ti, &sz) &&
+						    ti.thread_id == bid)
+							th = a[i];
+						else
+							rel(SELF, a[i]);
+					}
+					VMF(SELF, (uintptr_t)a,
+					    n * sizeof(*a));
+				}
+			}
+			if (th) {
+				al = thread_terminate(th) && !tdead(th);
+				if (!lb)
+					rel(SELF, th);
+				if (al)
+					goto wait;
+			}
+			bad |= VMF(m->t, m->s, m->sn) != OK, bid = 0, lb = 0;
+		}
+		if (rq.started && rq.error) {
+			ok = 1;
+			break;
+		}
+		if (MACH_PORT_VALID(rem = rq.workerPort)) {
+			if (!EX(m->t, rem, &w, &d)) {
+				rel(m->t, rem);
+				if (ms)
+					ok = wait_dead(w,
+					               ms > el ? ms - el : 1);
+				else
+					while (!(ok = wait_dead(w, 0)))
+						usleep(100000);
+			} else if (worker_done(m->t, rem, 0))
+				rel(m->t, rem), ok = 1;
+			else
+				goto wait;
+			break;
+		}
+wait:
+		if (ms && el >= ms)
+			break;
+		usleep(100000), el += 100;
+	}
+	if (ok) {
+		rel(m->t, m->o);
+		if (VMF(m->t, m->c, m->cn) != OK)
+			ok = 0;
+		if (VMF(m->t, m->d, m->dn) != OK)
+			ok = 0;
+	}
+	return rel(SELF, w), ok && !bad ? 0 : 1;
+}
+int
+mak4_inject_reclaim(pid_t pid, uint64_t id, uint64_t c, uint64_t cn,
+                    uint64_t d, uint64_t dn, uint32_t o, uint64_t b,
+                    uint64_t s, uint64_t sn)
+{
+	struct mem m = { 0, 0, c, d, s, cn, dn, sn, o };
+	int r;
+	if (!id || mak4_process_birth(pid, 0) != id)
+		return 0;
+	if (mak4_task_for_pid(pid, &m.t) != OK)
+		return 1;
+	if (mak4_process_birth(pid, 0) != id)
+		return rel(SELF, m.t), 0;
+	r = reclaim_task(&m, b, 0), rel(SELF, m.t);
+	return !r || mak4_process_birth(pid, 0) != id ? 0 : 1;
+}
+static int
+defer_reclaim(const struct mem *m)
+{
+	char exe[PATH_MAX], res[PATH_MAX], vals[10][32], *av[13], *sl;
+	const char *ov;
+	uint32_t cap = sizeof(exe);
+	uint64_t num[10] = { 0 };
+	thread_identifier_info_data_t ti;
+	mach_msg_type_number_t cnt = THREAD_IDENTIFIER_INFO_COUNT;
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t attr;
+	pid_t tgt, ch;
+	int r, st;
+	unsigned i;
+	if (pid_for_task(m->t, &tgt) || tgt <= 0)
+		return 0;
+	if ((ov = getenv("MAK4_RECLAIMER")) && *ov) {
+		if (strlen(ov) >= sizeof(res))
+			return ENAMETOOLONG;
+		strcpy(res, ov);
+	} else {
+		if (_NSGetExecutablePath(exe, &cap) || !realpath(exe, res) ||
+		    !(sl = strrchr(res, '/')))
+			return ENOENT;
+		if ((size_t)(sl - res) + 14 > sizeof(res))
+			return ENAMETOOLONG;
+		strcpy(sl + 1, "mak4-reclaim");
+	}
+	num[0] = (uint64_t)tgt, num[1] = mak4_process_birth(tgt, 0);
+	num[2] = m->c, num[3] = m->cn, num[4] = m->d, num[5] = m->dn;
+	num[6] = m->o;
+	if (m->b) {
+		if (TI(m->b, TII, &ti, &cnt))
+			return EIO;
+		num[7] = ti.thread_id, num[8] = m->s, num[9] = m->sn;
+	}
+	if (!num[1])
+		return ESRCH;
+	av[0] = res, av[1] = "--detach", av[12] = 0;
+	for (i = 0; i < 10; i++)
+		snprintf(vals[i], 32, "%llu", (unsigned long long)num[i]),
+			av[i + 2] = vals[i];
+	if ((r = posix_spawn_file_actions_init(&fa)))
+		return r;
+	for (i = 0; i < 3; i++)
+		if ((r = posix_spawn_file_actions_addopen(&fa, (int)i,
+		                                          "/dev/null", 2, 0)))
+			goto out;
+	if ((r = posix_spawnattr_init(&attr)))
+		goto out;
+	if (!(r = posix_spawnattr_setflags(&attr, 0x4000)))
+		r = posix_spawn(&ch, res, &fa, &attr, av, environ);
+	posix_spawnattr_destroy(&attr);
+	if (!r) {
+		do
+			r = waitpid(ch, &st, 0) < 0 ? errno : 0;
+		while (r == EINTR);
+		if (!r && (!WIFEXITED(st) || WEXITSTATUS(st)))
+			r = EIO;
+	}
+out:
+	return posix_spawn_file_actions_destroy(&fa), r;
+}
+pid_t
+mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
+{
+	uint64_t dl = now_ns() + (uint64_t)timeout * 1000000ULL;
+	pid_t pid = 0, pids[4096];
+	char found[2 * MAXCOMLEN + 1];
+	task_t task = 0;
+	int n, i, rdy = 0;
+	size_t off =
+		offsetof(struct dyld_all_image_infos, libSystemInitialized);
+	while (!pid) {
+		n = proc_listallpids(pids, sizeof(pids));
+		for (i = 0; i < n && !pid; i++)
+			if (pids[i] > 0 && pids[i] != old &&
+			    proc_name(pids[i], found, sizeof(found)) > 0 &&
+			    !strcmp(found, name))
+				pid = pids[i];
+		if (!pid && now_ns() > dl)
+			return *err = "the process did not start", -1;
+		if (!pid)
+			usleep(1000);
+	}
+	if (mak4_task_for_pid(pid, &task))
+		return *err = "task_for_pid failed for the new process", -1;
+	while (!rdy && now_ns() <= dl) {
+		task_dyld_info_data_t ti;
+		mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
+		mach_vm_size_t sz = 0;
+		unsigned char done = 0;
+		if (task_info(task, TASK_DYLD_INFO, (task_info_t)&ti, &cnt))
+			rdy = -1;
+		else if (!ti.all_image_info_addr)
+			rdy = 0;
+		else if (ti.all_image_info_format != 1)
+			rdy = -1;
+		else if (!VMR(task, ti.all_image_info_addr + off, 1, &done,
+		              &sz) &&
+		         sz == 1)
+			rdy = done;
+		if (!rdy)
+			usleep(200);
+	}
+	mach_port_deallocate(SELF, task);
+	if (rdy != 1)
+		return *err = rdy < 0 ? "dyld information unreadable" :
+		                        "libSystem did not initialize in time",
+		       -1;
+	return usleep(100000), pid;
+}
+
+static int
+set_err(char *err, size_t cap, const char *fmt, ...)
+{
+	va_list ap;
+	if (err && cap)
+		va_start(ap, fmt), vsnprintf(err, cap, fmt, ap), va_end(ap);
+	return -1;
+}
+static int
+chk_kr(kern_return_t kr, const char *op, char *err, size_t ecap)
+{
+	return kr == OK ? 0 : SE("%s: %s", op, mach_error_string(kr));
+}
+static int
+rd_rem(task_t t, mach_vm_address_t a, void *out, size_t n, char *err,
+       size_t ecap)
+{
+	mach_vm_size_t got = 0;
+	kern_return_t kr = VMR(t, a, n, out, &got);
+	if (kr != OK)
+		return SE("read target: %s", mach_error_string(kr));
+	return got == n ? 0 : SE("short target read");
+}
+static int
+rd_imgs(task_t t, struct dyld_all_image_infos *out, char *err, size_t ecap)
+{
+	task_dyld_info_data_t ti = { 0 };
+	mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
+	size_t pre =
+		offsetof(struct dyld_all_image_infos, sharedCacheBaseAddress) +
+		sizeof(uintptr_t);
+	if (CK(task_info(t, TASK_DYLD_INFO, (task_info_t)&ti, &cnt), "dyld"))
+		return -1;
+	if (ti.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64 ||
+	    ti.all_image_info_size < pre)
+		return SE("unsupported target dyld info");
+	memset(out, 0, sizeof(*out));
+	if (rd_rem(t, ti.all_image_info_addr, out, pre, err, ecap))
+		return -1;
+	return out->version < 15 ? SE("unsupported dyld version") : 0;
+}
+static void
+init_local(void)
+{
+	loc_ok = rd_imgs(SELF, &loc_img, loc_err, sizeof(loc_err)) == 0;
+}
+void
+mak4_inject_forget(pid_t pid)
+{
+	size_t i;
+	pthread_mutex_lock(&tlock);
+	for (i = 0; i < ntasks; i++)
+		if (tlist[i].pid == pid) {
+			rel(SELF, tlist[i].task), tlist[i] = tlist[--ntasks];
+			break;
+		}
+	pthread_mutex_unlock(&tlock);
+}
+static int
+run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
+        const char *t1, const char *t2, const char *entry, int existing,
+        uint32_t offd, int *owned, task_t prov, char *rep, size_t rcap,
+        char *err, size_t ecap)
+{
+	static const char snames[] =
+		"pthread_create_from_mach_thread\0dlopen\0pthread_detach\0"
+		"pthread_self\0dlsym\0dlclose\0mach_thread_self\0"
+		"sandbox_extension_consume\0";
+	static const uint8_t soffs[8] = {
+		OFF(create), OFF(open),  OFF(detach),     OFF(self),
+		OFF(lookup), OFF(close), OFF(machThread), OFF(consume),
+	};
+	task_t task = 0;
+	struct dyld_all_image_infos rem;
+	const char *strs[6], *sp = snames;
+	mach_vm_address_t code = 0, data = 0, stk = 0;
+	thread_t th = 0;
+	int launched = 0, safe = 0, unconf = 1, rc = -1, pend, r;
+	size_t csz = (size_t)(mak4_bootstrap_end - mak4_bootstrap),
+	       ssz = 65536;
+	size_t offs[6], dsz = sizeof(Req), pos = sizeof(Req), i, nsym = 7, n;
+	char *pay = 0;
+	Req rq = { 0 };
+	arm_thread_state64_t st = { 0 }, rst = { 0 };
+	mach_msg_type_number_t sc = A64C, tc = 0, ti;
+	thread_act_array_t ths = 0;
+	kern_return_t cv;
+	uint64_t dl, pause = 100;
+	int64_t delta;
+	struct mem m;
+	uint32_t stf = 0;
+	mach_vm_size_t got = 0;
+	pid_t act = 0;
+	if (owned)
+		*owned = 0;
+	if (rep && rcap)
+		rep[0] = 0;
+	if (err && ecap)
+		err[0] = 0;
+	if (pid <= 0 || pid == getpid())
+		return SE("invalid target PID");
+	if (!path || path[0] != '/' || access(path, R_OK))
+		return SE("dylib must be readable abs path");
+	if (prov) {
+		if (task = prov, CK(pid_for_task(task, &act), "offered task"))
+			return -1;
+		if (act != pid)
+			return SE("offered task identity changed");
+	} else {
+		pthread_mutex_lock(&tlock);
+		for (i = 0; i < ntasks; i++) {
+			mach_port_type_t ty = 0;
+			if (tlist[i].pid != pid)
+				continue;
+			if (!mach_port_type(SELF, tlist[i].task, &ty) &&
+			    (ty & MACH_PORT_TYPE_SEND) &&
+			    !PM(tlist[i].task, SND_R, 1))
+				task = tlist[i].task;
+			else
+				rel(SELF, tlist[i].task),
+					tlist[i] = tlist[--ntasks];
+			break;
+		}
+		if (!task) {
+			if (CK(mak4_task_for_pid(pid, &task), "task_for_pid"))
+				return pthread_mutex_unlock(&tlock), -1;
+			if (ntasks == cap_tasks) {
+				size_t nx = cap_tasks ? cap_tasks * 2 : 16;
+				struct tcache *g =
+					realloc(tlist, nx * sizeof(*g));
+				if (g)
+					tlist = g, cap_tasks = nx;
+			}
+			if (ntasks < cap_tasks && !PM(task, SND_R, 1))
+				tlist[ntasks++] = (struct tcache){ pid, task };
+		}
+		pthread_mutex_unlock(&tlock);
+	}
+	pthread_once(&loc_once, init_local);
+	if ((!loc_ok && SE("%s", loc_err)) || rd_imgs(task, &rem, err, ecap))
+		goto done;
+	if ((!loc_img.sharedCacheBaseAddress || !rem.sharedCacheBaseAddress ||
+	     memcmp(loc_img.sharedCacheUUID, rem.sharedCacheUUID, 16)) &&
+	    SE("target shared cache differs"))
+		goto done;
+	delta = (int64_t)(rem.sharedCacheBaseAddress -
+	                  loc_img.sharedCacheBaseAddress);
+	strs[0] = path, strs[1] = cmd ? cmd : "", strs[2] = arg ? arg : "";
+	strs[3] = t1 ? t1 : "", strs[4] = t2 ? t2 : "";
+	strs[5] = entry ? entry : "";
+	if (owned)
+		*owned = 1;
+	for (i = 0; i < 6; i++)
+		dsz += strlen(strs[i]) + 1;
+	if (!(pay = calloc(1, dsz)) && SE("out of memory"))
+		goto out;
+	for (i = 0; i < 6; i++)
+		n = strlen(strs[i]) + 1, offs[i] = pos,
+		memcpy(pay + pos, strs[i], n), pos += n;
+	if (CK(VA(task, &code, csz), "alloc code") ||
+	    CK(VA(task, &data, dsz), "alloc req") ||
+	    CK(VA(task, &stk, ssz), "alloc stack") ||
+	    CK(VW(task, code, mak4_bootstrap, csz), "write code") ||
+	    CK(mach_vm_protect(task, code, csz, 0, 5), "protect code"))
+		goto out;
+	if (*strs[3] || *strs[4])
+		nsym = 8, rq.token1 = *strs[3] ? data + offs[3] : 0,
+		rq.token2 = *strs[4] ? data + offs[4] : 0;
+	for (i = 0; i < nsym; i++, sp += strlen(sp) + 1) {
+		void *p = dlsym(RTLD_DEFAULT, sp);
+		uint64_t v;
+		if (!p && SE("missing symbol: %s", sp))
+			goto out;
+		v = (uint64_t)((int64_t)(uint64_t)ptrauth_strip(p, PTK) +
+		               delta);
+		memcpy((char *)&rq + soffs[i], &v, 8);
+	}
+	rq.worker = code + (uint64_t)(mak4_worker - mak4_bootstrap);
+	rq.path = data + offs[0], rq.command = *strs[1] ? data + offs[1] : 0;
+	rq.argument = data + offs[2], rq.entry = data + offs[5];
+	rq.mode = existing || !strcmp(strs[1], "verify") ||
+	          !strcmp(strs[1], "restore") || !strcmp(strs[1], "release");
+	memcpy(pay, &rq, sizeof(rq));
+	if (CK(VW(task, data, pay, dsz), "write req"))
+		goto out;
+	st.__x[0] = data, arm_thread_state64_set_sp(st, stk + ssz - 16);
+	arm_thread_state64_set_pc_fptr(
+		st,
+		ptrauth_sign_unauthenticated((void *)(uintptr_t)code, PTK, 0));
+	if (CK(task_threads(task, &ths, &tc), "target threads"))
+		goto out;
+	cv = tc ? thread_convert_thread_state(ths[0], 2, A64,
+	                                      (thread_state_t)&st, A64C,
+	                                      (thread_state_t)&rst, &sc) :
+	          KERN_FAILURE;
+	for (ti = 0; ti < tc; ti++)
+		rel(SELF, ths[ti]);
+	VMF(SELF, (uintptr_t)ths, tc * sizeof(thread_t));
+	if (CK(cv, "convert thread state") ||
+	    CK(thread_create_running(task, A64, (thread_state_t)&rst, sc, &th),
+	       "start bootstrap"))
+		goto out;
+	launched = 1, dl = now_ns() + 10000000000ULL;
+	for (;;) {
+		struct timespec ts = { 0, (long)(pause * 1000) };
+		if (rd_rem(task, data, &rq, OFF(reply), err, ecap))
+			goto out;
+		if (rq.started && rq.error) {
+			safe = 1, SE("pthread failed: %u", rq.error);
+			goto out;
+		}
+		if (rq.done)
+			break;
+		if (now_ns() >= dl && SE("load timed out"))
+			goto out;
+		nanosleep(&ts, 0);
+		pause = pause * 2 < 1000 ? pause * 2 : 1000;
+	}
+	if ((safe = worker_done(task, rq.workerPort, 20)))
+		rel(task, rq.workerPort);
+	if ((rq.workerError &&
+	     SE("worker failed at stage %u", rq.workerError)) ||
+	    (!rq.handle && SE("runtime unavailable: %s", strs[0])) ||
+	    rd_rem(task, data + OFF(reply), rq.reply, sizeof(rq.reply), err,
+	           ecap))
+		goto out;
+	if (rq.reply[sizeof(rq.reply) - 1] = 0, rep && rcap)
+		snprintf(rep, rcap, "%s", rq.reply);
+	unconf = 0;
+out:
+	free(pay);
+	m = (struct mem){ task, th, code, data, stk, csz, dsz, ssz, offd };
+	pend = launched && !safe;
+	if (m.b && !pend &&
+	    (VMR(m.t, m.d + OFF(started), 4, &stf, &got) || got != 4 || !stf ||
+	     (thread_terminate(m.b) && !tdead(m.b))))
+		pend = 1;
+	if (pend) {
+		r = 1;
+		if (unconf && (r = reclaim_task(&m, 0, 2000)) &&
+		    (pid_for_task(m.t, &act) || act <= 0 ||
+		     !mak4_process_birth(act, 0)))
+			r = 0;
+		if (r && (r = defer_reclaim(&m)))
+			fprintf(stderr, "mak4-inject: cleanup failed: %s\n",
+			        strerror(r));
+		rel(SELF, m.b);
+	} else {
+		rel(SELF, m.b), rel(m.t, m.o);
+		if (m.s)
+			VMF(m.t, m.s, m.sn);
+		if (m.c)
+			VMF(m.t, m.c, m.cn);
+		if (m.d)
+			VMF(m.t, m.d, m.dn);
+	}
+	rc = unconf ? -1 : 0;
+done:
+	if (!prov)
+		(rc ? mak4_inject_forget(pid) : (void)0), rel(SELF, task);
+	return rc;
+}
+int
+mak4_inject_run(pid_t pid, const char *path, const char *cmd, const char *arg,
+                const char *t1, const char *t2, const char *entry,
+                int existing, char *rep, size_t rcap, char *err, size_t ecap)
+{
+	return run_int(pid, path, cmd, arg, t1, t2, entry, existing, 0, 0, 0,
+	               rep, rcap, err, ecap);
+}
+int
+mak4_inject_run_with_right(pid_t pid, const char *path, const char *cmd,
+                           const char *arg, const char *tok, const char *entry,
+                           uint32_t task, uint32_t right, int *owned,
+                           char *rep, size_t rcap, char *err, size_t ecap)
+{
+	if (owned)
+		*owned = 0;
+	if (!task || !right || !owned)
+		return SE("offered right requires task/owned");
+	return run_int(pid, path, cmd, arg, tok, "", entry, 0, right, owned,
+	               task, rep, rcap, err, ecap);
+}

@@ -1,839 +1,485 @@
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 #include <limits.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "../image.h"
-#include "frame-piece.h"
 #include "frame.h"
-
-struct named_margins {
-	char *prefix;
-	struct mak4_frame_margins m;
+#define FP struct mak4_frame_piece
+#define FR struct mak4_frame_piece_rect
+#define FA struct mak4_frame_assets
+#define FM struct mak4_frame_margins
+#define E(...) (e && z ? (snprintf(e, z, __VA_ARGS__), 0) : 0)
+#define CG(f, ...) CGContext##f(c, __VA_ARGS__)
+#define FL(x, y, w, d, h, s) \
+        CGRectMake((x) * (s), ((h) - (y) - (d)) * (s), (w) * (s), (d) * (s))
+#define VOK(w, h)                                                           \
+        (isfinite(w) && isfinite(h) && (w) > 0 && (h) > 0 && (w) <= 8192 && \
+         (h) <= 8192)
+#define Z(c, ...) ((c) ? (void)(__VA_ARGS__) : (void)0)
+struct nm {
+	char *name;
+	FM m;
 };
-
+struct vec {
+	void *d;
+	size_t n, cap;
+};
 struct mak4_frame_assets {
-	struct mak4_frame_piece *pieces;
-	size_t npieces, cap_pieces;
-	struct named_margins *margins;
-	size_t nmargins, cap_margins;
-	struct named_margins *insets;
-	size_t ninsets, cap_insets;
-	char **composed;
-	size_t ncomposed, cap_composed;
+	struct vec pieces, margins, insets, composed;
 };
-
-static int
-set_err(char *err, size_t cap, const char *fmt, ...)
+static const char *const pn[9] = { "center",   "top",        "bottom",
+                                   "left",     "right",      "topleft",
+                                   "topright", "bottomleft", "bottomright" };
+static void *
+vfind(const struct vec *v, size_t el, const char *k)
 {
-	va_list ap;
-
-	if (err && cap) {
-		va_start(ap, fmt);
-		vsnprintf(err, cap, fmt, ap);
-		va_end(ap);
-	}
+	char *p = v->d;
+	size_t i;
+	for (i = 0; k && i < v->n; i++, p += el)
+		if (!strcmp(*(char *const *)p, k))
+			return p;
 	return 0;
 }
-
 static void *
-grow_buf(void **arr, size_t *cap, size_t count, size_t elem)
+vpush(struct vec *v, size_t el, const char *k)
 {
 	void *g;
-	size_t next;
-
-	if (count < *cap)
-		return *arr;
-	next = *cap ? *cap * 2 : 8;
-	g = realloc(*arr, next * elem);
-	if (!g)
-		return NULL;
-	*arr = g;
-	*cap = next;
-	return g;
-}
-
-static int
-strset_has(char *const *list, size_t n, const char *s)
-{
-	size_t i;
-
-	for (i = 0; i < n; i++) {
-		if (!strcmp(list[i], s))
-			return 1;
+	char *sl, *dp;
+	size_t nx = v->cap ? v->cap * 2 : 8;
+	if (v->n >= v->cap) {
+		if (!(g = realloc(v->d, nx * el)))
+			return 0;
+		v->d = g, v->cap = nx;
 	}
-	return 0;
-}
-
-static int
-strset_add(char ***list, size_t *n, size_t *cap, const char *s)
-{
-	char *dup;
-
-	if (strset_has(*list, *n, s))
-		return 1;
-	if (!grow_buf((void **)list, cap, *n, sizeof(**list)))
+	if (!(dp = strdup(k)))
 		return 0;
-	dup = strdup(s);
-	if (!dup)
-		return 0;
-	(*list)[(*n)++] = dup;
-	return 1;
+	sl = (char *)v->d + v->n++ * el;
+	return memset(sl, 0, el), *(char **)sl = dp, sl;
 }
-
 static void
-strset_free(char **list, size_t n)
+vfree(struct vec *v, size_t el)
 {
+	char *p = v->d;
 	size_t i;
-
-	for (i = 0; i < n; i++)
-		free(list[i]);
-	free(list);
+	for (i = 0; i < v->n; i++, p += el)
+		free(*(char **)p);
+	free(v->d);
 }
-
-static int
-margins_put(struct named_margins **arr, size_t *n, size_t *cap,
-            const char *prefix, struct mak4_frame_margins m)
+int
+mak4_frame_piece(CGImageRef im, double rgba[4])
 {
-	size_t i;
-
-	for (i = 0; i < *n; i++) {
-		if (!strcmp((*arr)[i].prefix, prefix)) {
-			(*arr)[i].m = m;
-			return 1;
-		}
-	}
-	if (!grow_buf((void **)arr, cap, *n, sizeof(**arr)))
-		return 0;
-	(*arr)[*n].prefix = strdup(prefix);
-	if (!(*arr)[*n].prefix)
-		return 0;
-	(*arr)[(*n)++].m = m;
-	return 1;
+	CGColorSpaceRef sp;
+	CGContextRef c;
+	const unsigned char *px;
+	size_t w, h, st, bpc, bpp, x, y;
+	uint16_t p16[4];
+	double v[4];
+	int i, rc = 0;
+	if (!im || !(w = CGImageGetWidth(im)) || !(h = CGImageGetHeight(im)) ||
+	    w > 8192 || h > 8192 ||
+	    !(sp = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)))
+		return -1;
+	bpc = CGImageGetBitsPerComponent(im) > 8 ? 16 : 8, bpp = bpc / 2;
+	c = CGBitmapContextCreate(
+		0, w, h, bpc, w * bpp, sp,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+			(bpc == 16 ? kCGBitmapByteOrder16Host : 0));
+	if (CGColorSpaceRelease(sp), !c)
+		return -1;
+	CG(DrawImage, CGRectMake(0, 0, w, h), im);
+	px = CGBitmapContextGetData(c), st = CGBitmapContextGetBytesPerRow(c);
+	for (y = 0; y < h; y++)
+		for (x = 0; x < w; x++)
+			if (memcmp(px, px + y * st + x * bpp, bpp))
+				goto done;
+	Z(bpc == 16, memcpy(p16, px, 8));
+	for (i = 0; i < 4; i++)
+		v[i] = bpc == 16 ? (double)p16[i] : (double)px[i];
+	for (i = 0; i < 3; i++)
+		rgba[i] = v[3] ? v[i] / v[3] : 0;
+	rgba[3] = v[3] / (bpc == 16 ? 65535.0 : 255.0), rc = 1;
+done:
+	return CGContextRelease(c), rc;
 }
-
-static int
-margins_get(const struct named_margins *arr, size_t n, const char *prefix,
-            struct mak4_frame_margins *out)
-{
-	size_t i;
-
-	for (i = 0; i < n; i++) {
-		if (!strcmp(arr[i].prefix, prefix)) {
-			if (out)
-				*out = arr[i].m;
-			return 1;
-		}
-	}
-	return 0;
-}
-
 static void
-margins_free(struct named_margins *arr, size_t n)
+compress_piece(FP *p, int is_mask)
 {
-	size_t i;
-
-	for (i = 0; i < n; i++)
-		free(arr[i].prefix);
-	free(arr);
+	CGImageRef im = p ? p->image : 0, res = 0;
+	CGColorSpaceRef sp = 0;
+	CGContextRef c, dc;
+	const unsigned char *px;
+	unsigned char *dst;
+	size_t w, h, st, ds, bpc, bpp, nw, nh, x, y;
+	int sr = 1, sc = 1;
+	CGBitmapInfo bi;
+	if (!im || !(w = CGImageGetWidth(im)) || !(h = CGImageGetHeight(im)) ||
+	    w > 8192 || h > 8192 ||
+	    (w == 1 && h == 1 &&
+	     (!is_mask || CGImageGetBitsPerPixel(im) == 8)))
+		return;
+	if (is_mask) {
+		bpc = 8, bpp = 1, bi = (CGBitmapInfo)kCGImageAlphaOnly;
+	} else {
+		if (!(sp = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)))
+			return;
+		bpc = CGImageGetBitsPerComponent(im) > 8 ? 16 : 8,
+		bpp = bpc / 2;
+		bi = (CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+		     (bpc == 16 ? kCGBitmapByteOrder16Host : 0);
+	}
+	c = CGBitmapContextCreate(0, w, h, bpc, w * bpp, sp, bi);
+	if (!c)
+		return Z(sp, CGColorSpaceRelease(sp));
+	CG(DrawImage, CGRectMake(0, 0, w, h), im);
+	px = CGBitmapContextGetData(c), st = CGBitmapContextGetBytesPerRow(c);
+	for (y = 1; sr && y < h; y++)
+		sr = !memcmp(px, px + y * st, w * bpp);
+	for (y = 0; sc && y < h; y++)
+		for (x = 1; sc && x < w; x++)
+			sc = !memcmp(px + y * st, px + y * st + x * bpp, bpp);
+	nw = sc ? 1 : w, nh = sr ? 1 : h;
+	if (nw > 1 && nh == 1 && h >= 2)
+		nh = 2;
+	if ((nw < w || nh < h || is_mask) &&
+	    (dc = CGBitmapContextCreate(0, nw, nh, bpc, nw * bpp, sp, bi))) {
+		dst = CGBitmapContextGetData(dc),
+		ds = CGBitmapContextGetBytesPerRow(dc);
+		for (y = 0; y < nh; y++)
+			memcpy(dst + y * ds, px + y * st, nw * bpp);
+		res = CGBitmapContextCreateImage(dc), CGContextRelease(dc);
+		if (res)
+			CGImageRelease(im), p->image = res;
+	}
+	Z(sp, CGColorSpaceRelease(sp)), CGContextRelease(c);
 }
-
-static int
-wanted_piece(const char *name, const char *only)
+FA *
+mak4_frame_assets_open_side(const char *dir, const char *only, char *e,
+                            size_t z)
 {
-	size_t olen;
-
-	if (!only || !*only)
-		return 1;
-	olen = strlen(only);
-	if (!strncmp(name, only, olen) && name[olen] == '-')
-		return 1;
-	return !strncmp(name, "mask-", 5) && !strncmp(name + 5, only, olen) &&
-	       name[5 + olen] == '-';
-}
-
-static int
-add_piece(struct mak4_frame_assets *a, const char *name, CGImageRef image,
-          double w, double h, int tile, int is_center, char *err,
-          size_t err_cap)
-{
-	struct mak4_frame_piece *p;
-
-	if (!grow_buf((void **)&a->pieces, &a->cap_pieces, a->npieces,
-	              sizeof(*p))) {
-		CGImageRelease(image);
-		return set_err(err, err_cap, "Out of memory");
-	}
-	p = &a->pieces[a->npieces];
-	memset(p, 0, sizeof(*p));
-	p->name = strdup(name);
-	if (!p->name) {
-		CGImageRelease(image);
-		return set_err(err, err_cap, "Out of memory");
-	}
-	p->image = image;
-	p->w = w;
-	p->h = h;
-	p->tile = tile;
-	a->npieces++;
-	if (is_center) {
-		double rgba[4];
-		int rc = mak4_frame_piece(p->image, rgba);
-
-		if (rc < 0)
-			return set_err(err, err_cap,
-			               "Cannot measure source artwork");
-		if (rc) {
-			p->solid = 1;
-			memcpy(p->rgba, rgba, sizeof(rgba));
-			CGImageRelease(p->image);
-			p->image = NULL;
-		}
-	}
-	return 1;
-}
-
-static int
-is_center_piece(const char *tok)
-{
-	size_t n = strlen(tok);
-
-	return !strcmp(tok, "center") ||
-	       (n > 7 && !strcmp(tok + n - 7, "-center"));
-}
-
-static int
-piece_is_tiled(const char *tok, char *const *tiled, size_t ntiled)
-{
-	const char *s, *dash;
-	char prefix[256];
-	size_t len;
-
-	if (!is_center_piece(tok))
-		return 0;
-	s = !strncmp(tok, "mask-", 5) ? tok + 5 : tok;
-	dash = strrchr(s, '-');
-	len = dash ? (size_t)(dash - s) : strlen(s);
-	if (len >= sizeof(prefix))
-		len = sizeof(prefix) - 1;
-	memcpy(prefix, s, len);
-	prefix[len] = '\0';
-	return strset_has(tiled, ntiled, prefix);
-}
-
-struct mak4_frame_assets *
-mak4_frame_assets_open_side(const char *dir, const char *only, char *err,
-                            size_t err_cap)
-{
-	char manifest[PATH_MAX], png[PATH_MAX], tok[256], arg[256];
-	FILE *fp = NULL;
-	struct mak4_frame_assets *a = NULL;
-	char **tiled = NULL;
-	size_t ntiled = 0, cap_tiled = 0;
-	int found, compose = 1;
-
-	if (!dir || !*dir) {
-		set_err(err, err_cap, "Missing panel directory");
-		return NULL;
-	}
-	if (snprintf(manifest, sizeof(manifest), "%s/pieces.tsv", dir) >=
-	            (int)sizeof(manifest) ||
-	    !(fp = fopen(manifest, "r"))) {
-		set_err(err, err_cap, "Missing piece manifest");
-		return NULL;
-	}
-	a = calloc(1, sizeof(*a));
-	if (!a) {
-		fclose(fp);
-		set_err(err, err_cap, "Out of memory");
-		return NULL;
-	}
-	found = (!only || !*only || !strcmp(only, "shadow"));
+	char mf[PATH_MAX], png[PATH_MAX], tok[256], arg[256], pfx[256];
+	FILE *fp;
+	FA *a;
+	struct vec td = { 0 };
+	int fd, comp = 1, fl, rc;
+	size_t ol = only ? strlen(only) : 0;
+	if (!dir || !*dir)
+		return E("Missing panel dir"), (FA *)0;
+	if (snprintf(mf, PATH_MAX, "%s/pieces.tsv", dir) >= PATH_MAX ||
+	    !(fp = fopen(mf, "r")))
+		return E("Missing piece manifest"), (FA *)0;
+	if (!(a = calloc(1, sizeof(*a))))
+		return fclose(fp), E("Out of memory"), (FA *)0;
+	fd = !ol || !strcmp(only, "shadow");
 	while (fscanf(fp, "%255s", tok) == 1) {
-		if (!strcmp(tok, "tile")) {
-			int flag = 0;
-
-			if (fscanf(fp, "%255s %d", arg, &flag) != 2) {
-				set_err(err, err_cap, "Malformed tile hint");
-				goto fail;
-			}
-			if (flag &&
-			    !strset_add(&tiled, &ntiled, &cap_tiled, arg))
+		if (!strcmp(tok, "tile") || !strcmp(tok, "frame")) {
+			int isf = tok[0] == 'f';
+			struct vec *dv = isf ? &a->composed : &td;
+			if (fl = -1, fscanf(fp, "%255s %d", arg, &fl) != 2 ||
+			                     (isf && fl != 0 && fl != 1))
+				goto bad;
+			Z(isf, comp = fl);
+			if (fl && !vfind(dv, sizeof(char *), arg) &&
+			    !vpush(dv, sizeof(char *), arg))
 				goto oom;
+			Z(isf && only && !strcmp(arg, only), fd = 1);
 		} else if (!strcmp(tok, "insets") || !strcmp(tok, "margins")) {
-			struct mak4_frame_margins m;
-			int is_insets = tok[0] == 'i';
-
+			FM m;
+			struct vec *dv =
+				tok[0] == 'i' ? &a->insets : &a->margins;
+			struct nm *nm;
 			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, &m.left,
-			           &m.top, &m.right, &m.bottom) != 5) {
-				set_err(err, err_cap,
-				        is_insets ? "Malformed insets" :
-				                    "Malformed margins");
-				goto fail;
-			}
-			if (!(is_insets ?
-			              margins_put(&a->insets, &a->ninsets,
-			                          &a->cap_insets, arg, m) :
-			              margins_put(&a->margins, &a->nmargins,
-			                          &a->cap_margins, arg, m)))
+			           &m.top, &m.right, &m.bottom) != 5)
+				goto bad;
+			if (!(nm = vfind(dv, sizeof(*nm), arg)) &&
+			    !(nm = vpush(dv, sizeof(*nm), arg)))
 				goto oom;
-		} else if (!strcmp(tok, "frame")) {
-			int flag = -1;
-
-			if (fscanf(fp, "%255s %d", arg, &flag) != 2 ||
-			    (flag != 0 && flag != 1)) {
-				set_err(err, err_cap,
-				        "Unsupported frame composition");
-				goto fail;
-			}
-			compose = flag;
-			if (flag && !strset_add(&a->composed, &a->ncomposed,
-			                        &a->cap_composed, arg))
-				goto oom;
-			if (only && !strcmp(arg, only))
-				found = 1;
+			nm->m = m;
 		} else {
-			double w = 0.0, h = 0.0;
-			CGImageRef img;
-			int is_center, is_tiled;
-
-			if (fscanf(fp, "%lf %lf", &w, &h) != 2) {
-				set_err(err, err_cap, "Malformed manifest");
-				goto fail;
-			}
-			if (strchr(tok, '/')) {
-				set_err(err, err_cap, "Invalid piece name");
-				goto fail;
-			}
-			if (!wanted_piece(tok, only))
+			double w = 0, h = 0, rgba[4];
+			CGImageRef im;
+			const char *s =
+				!strncmp(tok, "mask-", 5) ? tok + 5 : tok;
+			const char *da = strrchr(s, '-');
+			size_t n = strlen(tok),
+			       pl = da ? (size_t)(da - s) : strlen(s);
+			int ctr = !strcmp(tok, "center") ||
+			          (n > 7 && !strcmp(tok + n - 7, "-center"));
+			FP *p;
+			if (fscanf(fp, "%lf %lf", &w, &h) != 2 ||
+			    strchr(tok, '/'))
+				goto bad;
+			if (ol && (strncmp(s, only, ol) || s[ol] != '-'))
 				continue;
-			if (snprintf(png, sizeof(png), "%s/%s.png", dir,
-			             tok) >= (int)sizeof(png) ||
-			    !(img = mak4_image_load(png))) {
-				set_err(err, err_cap,
-				        "Cannot decode image: %s", png);
-				goto fail;
+			if (snprintf(png, PATH_MAX, "%s/%s.png", dir, tok) >=
+			            PATH_MAX ||
+			    !(im = mak4_image_load(png)))
+				goto bad;
+			if (!(p = vpush(&a->pieces, sizeof(*p), tok))) {
+				CGImageRelease(im);
+				goto oom;
 			}
-			is_center = is_center_piece(tok);
-			is_tiled = piece_is_tiled(tok, tiled, ntiled);
-			if (!add_piece(a, tok, img, compose ? round(w) : w,
-			               compose ? round(h) : h, is_tiled,
-			               is_center, err, err_cap))
-				goto fail;
+			pl = pl >= 255 ? 255 : pl, memcpy(pfx, s, pl),
+			pfx[pl] = 0, p->image = im;
+			p->w = comp ? round(w) : w, p->h = comp ? round(h) : h;
+			p->tile = ctr && vfind(&td, sizeof(char *), pfx);
+			if (ctr) {
+				if ((rc = mak4_frame_piece(im, rgba)) < 0)
+					goto bad;
+				Z(rc,
+				  (p->solid = 1, memcpy(p->rgba, rgba, 32),
+				   CGImageRelease(p->image), p->image = 0));
+			}
+			if (!p->solid && !p->tile)
+				compress_piece(p, !strncmp(tok, "mask-", 5));
 		}
 	}
-	if (!found) {
-		set_err(err, err_cap, "Missing frame: %s", only);
-		goto fail;
-	}
-	fclose(fp);
-	strset_free(tiled, ntiled);
-	if (err && err_cap)
-		err[0] = '\0';
-	return a;
+	if (!fd)
+		goto bad;
+	return fclose(fp), vfree(&td, sizeof(char *)), Z(e && z, e[0] = 0), a;
 oom:
-	set_err(err, err_cap, "Out of memory");
+	E("Out of memory");
+	goto fail;
+bad:
+	E("Malformed or missing frame asset");
 fail:
-	fclose(fp);
-	strset_free(tiled, ntiled);
-	mak4_frame_assets_close(a);
-	return NULL;
+	return fclose(fp), vfree(&td, sizeof(char *)),
+	       mak4_frame_assets_close(a), (FA *)0;
 }
-
-struct mak4_frame_assets *
-mak4_frame_assets_open(const char *dir, char *err, size_t err_cap)
+FA *
+mak4_frame_assets_open(const char *d, char *e, size_t z)
 {
-	return mak4_frame_assets_open_side(dir, NULL, err, err_cap);
+	return mak4_frame_assets_open_side(d, 0, e, z);
 }
-
 int
-mak4_frame_assets_margins(const struct mak4_frame_assets *a, const char *p,
-                          struct mak4_frame_margins *o)
+mak4_frame_assets_margins(const FA *a, const char *p, FM *o)
 {
-	return a && p ? margins_get(a->margins, a->nmargins, p, o) : 0;
+	const struct nm *n = a ? vfind(&a->margins, sizeof(*n), p) : 0;
+	return n ? (Z(o, *o = n->m), 1) : 0;
 }
-
 int
-mak4_frame_assets_insets(const struct mak4_frame_assets *a, const char *p,
-                         struct mak4_frame_margins *o)
+mak4_frame_assets_insets(const FA *a, const char *p, FM *o)
 {
-	return a && p ? margins_get(a->insets, a->ninsets, p, o) : 0;
+	const struct nm *n = a ? vfind(&a->insets, sizeof(*n), p) : 0;
+	return n ? (Z(o, *o = n->m), 1) : 0;
 }
-
 int
-mak4_frame_assets_composed(const struct mak4_frame_assets *a, const char *s)
+mak4_frame_assets_composed(const FA *a, const char *s)
 {
-	return a && s ? strset_has(a->composed, a->ncomposed, s) : 0;
+	return a && vfind(&a->composed, sizeof(char *), s) != 0;
 }
-
 void
-mak4_frame_assets_close(struct mak4_frame_assets *a)
+mak4_frame_assets_close(FA *a)
 {
+	FP *ps;
 	size_t i;
-
 	if (!a)
 		return;
-	for (i = 0; i < a->npieces; i++) {
-		free(a->pieces[i].name);
-		if (a->pieces[i].image)
-			CGImageRelease(a->pieces[i].image);
-	}
-	free(a->pieces);
-	margins_free(a->margins, a->nmargins);
-	margins_free(a->insets, a->ninsets);
-	strset_free(a->composed, a->ncomposed);
+	for (ps = a->pieces.d, i = 0; i < a->pieces.n; i++)
+		Z(ps[i].image, CGImageRelease(ps[i].image));
+	vfree(&a->pieces, sizeof(*ps)), vfree(&a->margins, sizeof(struct nm));
+	vfree(&a->insets, sizeof(struct nm)),
+		vfree(&a->composed, sizeof(char *));
 	free(a);
 }
-
-const struct mak4_frame_piece *
-mak4_frame_assets_find(const struct mak4_frame_assets *a, const char *name)
+const FP *
+mak4_frame_assets_find(const FA *a, const char *n)
 {
-	size_t i;
-
-	if (!a || !name)
-		return NULL;
-	for (i = 0; i < a->npieces; i++) {
-		if (!strcmp(a->pieces[i].name, name))
-			return &a->pieces[i];
-	}
-	return NULL;
+	return a ? vfind(&a->pieces, sizeof(FP), n) : 0;
 }
-
-static const struct mak4_frame_piece *
-need_piece(const struct mak4_frame_assets *a, const char *prefix,
-           const char *part, char *err, size_t err_cap)
+static const FP *
+need_p(const FA *a, const char *pfx, const char *pt, char *e, size_t z)
 {
-	char name[256];
-	const struct mak4_frame_piece *p;
-
-	snprintf(name, sizeof(name), "%s-%s", prefix, part);
-	p = mak4_frame_assets_find(a, name);
-	if (!p)
-		set_err(err, err_cap, "Missing piece: %s", name);
-	return p;
+	char nm[256];
+	const FP *p;
+	snprintf(nm, 256, "%s-%s", pfx, pt);
+	return (p = mak4_frame_assets_find(a, nm)) ? p :
+	                                             (E("Missing %s", nm), p);
 }
-
 CGContextRef
 mak4_frame_context(size_t w, size_t h)
 {
-	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	CGContextRef c = CGBitmapContextCreate(
-		NULL, w, h, 8, w * 4, cs,
-		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-
-	CGColorSpaceRelease(cs);
-	if (c)
-		CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
-	return c;
+	CGContextRef c = mak4_image_rgba_ctx(0, w, h);
+	return Z(c, CG(SetInterpolationQuality, kCGInterpolationHigh)), c;
 }
-
-static CGRect
-flip_rect(CGRect top, double height, double scale)
-{
-	return CGRectMake(top.origin.x * scale,
-	                  (height - top.origin.y - top.size.height) * scale,
-	                  top.size.width * scale, top.size.height * scale);
-}
-
 void
-mak4_frame_draw_piece(CGContextRef c, const struct mak4_frame_piece *p,
-                      CGRect top, double height, double scale)
+mak4_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
+                      double sc)
 {
-	CGRect dst = flip_rect(top, height, scale);
+	CGRect d =
+		FL(t.origin.x, t.origin.y, t.size.width, t.size.height, h, sc);
 	double x, y;
-
 	if (p->solid) {
-		CGColorRef color = CGColorCreateSRGB(p->rgba[0], p->rgba[1],
-		                                     p->rgba[2], p->rgba[3]);
-
-		CGContextSetFillColorWithColor(c, color);
-		CGColorRelease(color);
-		CGContextFillRect(c, dst);
-		return;
+		CGColorRef cl = CGColorCreateSRGB(p->rgba[0], p->rgba[1],
+		                                  p->rgba[2], p->rgba[3]);
+		return CG(SetFillColorWithColor, cl), CGColorRelease(cl),
+		       CG(FillRect, d);
 	}
-	if (!p->tile) {
-		CGContextDrawImage(c, dst, p->image);
-		return;
-	}
+	if (!p->tile)
+		return CG(DrawImage, d, p->image);
 	if (p->w <= 0 || p->h <= 0)
 		return;
-	CGContextSaveGState(c);
-	CGContextClipToRect(c, dst);
-	for (y = 0; y < top.size.height; y += p->h) {
-		for (x = 0; x < top.size.width; x += p->w) {
-			CGRect tile = CGRectMake(top.origin.x + x,
-			                         top.origin.y + y, p->w, p->h);
-
-			CGContextDrawImage(c, flip_rect(tile, height, scale),
-			                   p->image);
-		}
-	}
+	CGContextSaveGState(c), CG(ClipToRect, d);
+	for (y = 0; y < t.size.height; y += p->h)
+		for (x = 0; x < t.size.width; x += p->w)
+			CG(DrawImage,
+			   FL(t.origin.x + x, t.origin.y + y, p->w, p->h, h,
+			      sc),
+			   p->image);
 	CGContextRestoreGState(c);
 }
-
-static const char *const part_names[MAK4_FRAME_PARTS] = {
-	"center",  "top",      "bottom",     "left",       "right",
-	"topleft", "topright", "bottomleft", "bottomright"
-};
-
-struct frame_layout {
-	CGRect rect[MAK4_FRAME_PARTS];
-	int present[MAK4_FRAME_PARTS];
-};
-
 static int
-compute_layout(const struct mak4_frame_assets *a, const char *prefix, double w,
-               double h, unsigned borders, struct frame_layout *out, char *err,
-               size_t err_cap)
+res_parts(const FA *a, const char *pfx, double w, double h, unsigned bdr,
+          FR out[9], char *e, size_t z)
 {
-	static const struct {
-		unsigned bit;
-		const char *name;
-		int vertical;
-	} edges[4] = {
-		{ MAK4_BORDER_LEFT, "left", 0 },
-		{ MAK4_BORDER_RIGHT, "right", 0 },
-		{ MAK4_BORDER_TOP, "top", 1 },
-		{ MAK4_BORDER_BOTTOM, "bottom", 1 },
-	};
-	double e[4] = { 0 };
-	double l, r, t, b, cw, ch;
+	static const uint8_t bt[4] = { 4, 8, 1, 2 }, ix[4] = { 3, 4, 1, 2 };
+	double ed[4] = { 0 }, l, r, t, b, cw, ch;
 	int i;
-
-	memset(out, 0, sizeof(*out));
-	for (i = 0; i < 4; i++) {
-		if (borders & edges[i].bit) {
-			const struct mak4_frame_piece *p = need_piece(
-				a, prefix, edges[i].name, err, err_cap);
-
+	memset(out, 0, sizeof(*out) * 9);
+	for (i = 0; i < 4; i++)
+		if (bdr & bt[i]) {
+			const FP *p = need_p(a, pfx, pn[ix[i]], e, z);
 			if (!p)
 				return 0;
-			e[i] = edges[i].vertical ? p->h : p->w;
+			ed[i] = i >= 2 ? p->h : p->w;
 		}
-	}
-	l = e[0];
-	r = e[1];
-	t = e[2];
-	b = e[3];
-	cw = w - l - r;
-	ch = h - t - b;
-	if (cw < 0 || ch < 0)
-		return set_err(err, err_cap,
-		               "Panel too small for native borders");
+	l = ed[0], r = ed[1], t = ed[2], b = ed[3], cw = w - l - r;
+	if ((ch = h - t - b), cw < 0 || ch < 0)
+		return E("Panel too small");
 	{
-		const struct {
-			int part, ok;
-			CGRect rc;
-		} spec[MAK4_FRAME_PARTS] = {
-			{ MAK4_FRAME_CENTER, 1, CGRectMake(l, t, cw, ch) },
-			{ MAK4_FRAME_TOP, t > 0, CGRectMake(l, 0, cw, t) },
-			{ MAK4_FRAME_BOTTOM, b > 0,
-			  CGRectMake(l, h - b, cw, b) },
-			{ MAK4_FRAME_LEFT, l > 0, CGRectMake(0, t, l, ch) },
-			{ MAK4_FRAME_RIGHT, r > 0,
-			  CGRectMake(w - r, t, r, ch) },
-			{ MAK4_FRAME_TOPLEFT, t > 0 && l > 0,
-			  CGRectMake(0, 0, l, t) },
-			{ MAK4_FRAME_TOPRIGHT, t > 0 && r > 0,
-			  CGRectMake(w - r, 0, r, t) },
-			{ MAK4_FRAME_BOTTOMLEFT, b > 0 && l > 0,
-			  CGRectMake(0, h - b, l, b) },
-			{ MAK4_FRAME_BOTTOMRIGHT, b > 0 && r > 0,
-			  CGRectMake(w - r, h - b, r, b) },
+		const double g[9][4] = {
+			{ l, t, cw, ch },      { l, 0, cw, t },
+			{ l, h - b, cw, b },   { 0, t, l, ch },
+			{ w - r, t, r, ch },   { 0, 0, l, t },
+			{ w - r, 0, r, t },    { 0, h - b, l, b },
+			{ w - r, h - b, r, b }
 		};
-
-		for (i = 0; i < MAK4_FRAME_PARTS; i++) {
-			if (spec[i].ok) {
-				out->present[spec[i].part] = 1;
-				out->rect[spec[i].part] = spec[i].rc;
-			}
+		const int ok[9] = { 1,      t > 0,  b > 0,  l > 0, r > 0,
+		                    t && l, t && r, b && l, b && r };
+		for (i = 0; i < 9; i++) {
+			char nm[256];
+			const FP *p;
+			if (!ok[i])
+				continue;
+			snprintf(nm, 256, "%s-%s", pfx, pn[i]);
+			p = i >= 5 ? mak4_frame_assets_find(a, nm) :
+			             need_p(a, pfx, pn[i], e, z);
+			if (!p && i < 5)
+				return 0;
+			Z(p, out[i] = (FR){ p, g[i][0], g[i][1], g[i][2],
+			                    g[i][3] });
 		}
 	}
 	return 1;
 }
-
-static int
-valid_dims(double w, double h, char *err, size_t err_cap)
-{
-	if (!isfinite(w) || !isfinite(h) || w <= 0 || h <= 0 || w > 8192 ||
-	    h > 8192)
-		return set_err(err, err_cap, "Invalid panel geometry");
-	return 1;
-}
-
-static int
-valid_geometry(double w, double h, double scale, char *err, size_t err_cap)
-{
-	if (!valid_dims(w, h, err, err_cap) || (scale != 1.0 && scale != 2.0))
-		return set_err(err, err_cap, "Invalid panel geometry");
-	return 1;
-}
-
-static int
-resolve_parts(const struct mak4_frame_assets *a, const char *prefix, double w,
-              double h, unsigned borders,
-              struct mak4_frame_piece_rect out[MAK4_FRAME_PARTS], char *err,
-              size_t err_cap)
-{
-	struct frame_layout lay;
-	int i;
-
-	memset(out, 0, sizeof(*out) * MAK4_FRAME_PARTS);
-	if (!compute_layout(a, prefix, w, h, borders, &lay, err, err_cap))
-		return 0;
-	for (i = 0; i < MAK4_FRAME_PARTS; i++) {
-		char name[256];
-		const struct mak4_frame_piece *p;
-		int optional = i >= MAK4_FRAME_TOPLEFT;
-
-		if (!lay.present[i])
-			continue;
-		snprintf(name, sizeof(name), "%s-%s", prefix, part_names[i]);
-		p = optional ?
-		            mak4_frame_assets_find(a, name) :
-		            need_piece(a, prefix, part_names[i], err, err_cap);
-		if (!p && !optional)
-			return 0;
-		if (!p)
-			continue;
-		out[i].piece = p;
-		out[i].x = lay.rect[i].origin.x;
-		out[i].y = lay.rect[i].origin.y;
-		out[i].w = lay.rect[i].size.width;
-		out[i].h = lay.rect[i].size.height;
-	}
-	return 1;
-}
-
 int
-mak4_frame_assets_layout(
-	const struct mak4_frame_assets *a, const char *side, double w,
-	double h, unsigned borders,
-	struct mak4_frame_piece_rect out[MAK4_FRAME_PARTS], int *composed_out,
-	struct mak4_frame_piece_rect mask_out[MAK4_FRAME_PARTS], char *err,
-	size_t err_cap)
+mak4_frame_assets_layout(const FA *a, const char *s, double w, double h,
+                         unsigned bdr, FR out[9], int *co, FR mask[9], char *e,
+                         size_t z)
 {
-	struct mak4_frame_piece_rect tmp_mask[MAK4_FRAME_PARTS];
-	int composed;
-
-	if (!a || !side || !*side || !out)
-		return set_err(err, err_cap, "Missing frame assets or side");
-	if (!valid_dims(w, h, err, err_cap) ||
-	    !resolve_parts(a, side, w, h, borders, out, err, err_cap))
+	FR tmp[9];
+	int comp;
+	if (!a || !s || !*s || !out || !VOK(w, h))
+		return E("Invalid frame layout args");
+	if (!res_parts(a, s, w, h, bdr, out, e, z))
 		return 0;
-	composed = mak4_frame_assets_composed(a, side);
-	if (composed_out)
-		*composed_out = composed;
-	if (composed) {
-		char prefix[256];
-		struct mak4_frame_piece_rect *m =
-			mask_out ? mask_out : tmp_mask;
-
-		out[MAK4_FRAME_CENTER].x = 0.0;
-		out[MAK4_FRAME_CENTER].y = 0.0;
-		out[MAK4_FRAME_CENTER].w = w;
-		out[MAK4_FRAME_CENTER].h = h;
-		snprintf(prefix, sizeof(prefix), "mask-%s", side);
-		if (!resolve_parts(a, prefix, w, h, borders, m, err, err_cap))
+	comp = mak4_frame_assets_composed(a, s), Z(co, *co = comp);
+	if (comp) {
+		char pfx[256];
+		out[0].x = out[0].y = 0, out[0].w = w, out[0].h = h;
+		snprintf(pfx, 256, "mask-%s", s);
+		if (!res_parts(a, pfx, w, h, bdr, mask ? mask : tmp, e, z))
 			return 0;
-	} else if (mask_out) {
-		memset(mask_out, 0, sizeof(*mask_out) * MAK4_FRAME_PARTS);
-	}
-	if (err && err_cap)
-		err[0] = '\0';
-	return 1;
+	} else
+		Z(mask, memset(mask, 0, sizeof(*mask) * 9));
+	return Z(e && z, e[0] = 0), 1;
 }
-
 static void
-draw_resolved_parts(CGContextRef c,
-                    const struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS],
-                    int start, int snap_corners, double h, double scale)
+draw_ps(CGContextRef c, const FR ps[9], int st, int sn, double h, double sc)
 {
 	int i;
-
-	for (i = start; i < MAK4_FRAME_PARTS; i++) {
+	for (i = st; i < 9; i++) {
 		CGRect r;
-
-		if (!parts[i].piece)
+		if (!ps[i].piece)
 			continue;
-		r = CGRectMake(parts[i].x, parts[i].y, parts[i].w, parts[i].h);
-		if (snap_corners && i >= MAK4_FRAME_TOPLEFT)
-			r = CGRectMake(round(r.origin.x * scale) / scale,
-			               round(r.origin.y * scale) / scale,
-			               ceil(r.size.width * scale) / scale,
-			               ceil(r.size.height * scale) / scale);
-		mak4_frame_draw_piece(c, parts[i].piece, r, h, scale);
+		r = CGRectMake(ps[i].x, ps[i].y, ps[i].w, ps[i].h);
+		Z(sn && i >= 5, r = CGRectMake(round(r.origin.x * sc) / sc,
+		                               round(r.origin.y * sc) / sc,
+		                               ceil(r.size.width * sc) / sc,
+		                               ceil(r.size.height * sc) / sc));
+		mak4_frame_draw_piece(c, ps[i].piece, r, h, sc);
 	}
 }
-
 static CGImageRef
-finish_ctx(CGContextRef c, const char *err_msg, char *err, size_t err_cap)
+render_impl(const FA *a, const char *s, double w, double h, double sc,
+            unsigned bdr, int md, char *e, size_t z)
 {
-	CGImageRef out = CGBitmapContextCreateImage(c);
-
-	CGContextRelease(c);
-	if (!out)
-		set_err(err, err_cap, "%s", err_msg);
-	return out;
-}
-
-CGImageRef
-mak4_frame_assets_render_mask(const struct mak4_frame_assets *a,
-                              const char *side, double w, double h,
-                              double scale, unsigned borders, char *err,
-                              size_t err_cap)
-{
-	char prefix[256];
-	struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS];
-	size_t pw, ph;
-	CGContextRef mask;
-
-	if (!a || !side || !*side) {
-		set_err(err, err_cap, "Missing frame assets or side");
-		return NULL;
-	}
-	if (!valid_geometry(w, h, scale, err, err_cap))
-		return NULL;
-	snprintf(prefix, sizeof(prefix), "mask-%s", side);
-	if (!resolve_parts(a, prefix, w, h, borders, parts, err, err_cap))
-		return NULL;
-	pw = (size_t)lround(w * scale);
-	ph = (size_t)lround(h * scale);
-	mask = CGBitmapContextCreate(NULL, pw, ph, 8, pw, NULL,
-	                             (CGBitmapInfo)kCGImageAlphaOnly);
-	if (!mask) {
-		set_err(err, err_cap, "Cannot allocate panel mask");
-		return NULL;
-	}
-	CGContextSetInterpolationQuality(mask, kCGInterpolationHigh);
-	draw_resolved_parts(mask, parts, MAK4_FRAME_CENTER, 0, h, scale);
-	return finish_ctx(mask, "Cannot create panel mask", err, err_cap);
-}
-
-CGImageRef
-mak4_frame_assets_render_frame(const struct mak4_frame_assets *a,
-                               const char *side, double w, double h,
-                               double scale, unsigned borders, char *err,
-                               size_t err_cap)
-{
-	struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS];
-	CGContextRef c;
-
-	if (!a || !side || !*side) {
-		set_err(err, err_cap, "Missing frame assets or side");
-		return NULL;
-	}
-	if (!valid_geometry(w, h, scale, err, err_cap) ||
-	    !resolve_parts(a, side, w, h, borders, parts, err, err_cap))
-		return NULL;
-	c = mak4_frame_context((size_t)lround(w * scale),
-	                       (size_t)lround(h * scale));
-	if (!c) {
-		set_err(err, err_cap, "Cannot allocate panel image");
-		return NULL;
-	}
-	draw_resolved_parts(c, parts, MAK4_FRAME_CENTER, 0, h, scale);
-	CGContextSetBlendMode(c, kCGBlendModeCopy);
-	draw_resolved_parts(c, parts, MAK4_FRAME_TOP, 1, h, scale);
-	return finish_ctx(c, "Cannot create frame image", err, err_cap);
-}
-
-CGImageRef
-mak4_frame_assets_render_borders(const struct mak4_frame_assets *a,
-                                 const char *side, double w, double h,
-                                 double scale, unsigned borders, char *err,
-                                 size_t err_cap)
-{
-	CGImageRef mask;
-	struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS];
+	char pfx[256];
+	FR ps[9];
+	CGImageRef msk = 0, out;
 	CGContextRef c;
 	size_t pw, ph;
-
-	if (!a || !side || !*side) {
-		set_err(err, err_cap, "Missing frame assets or side");
-		return NULL;
-	}
-	if (!mak4_frame_assets_composed(a, side))
-		return mak4_frame_assets_render_frame(a, side, w, h, scale,
-		                                      borders, err, err_cap);
-	mask = mak4_frame_assets_render_mask(a, side, w, h, scale, borders,
-	                                     err, err_cap);
-	if (!mask)
-		return NULL;
-	if (!resolve_parts(a, side, w, h, borders, parts, err, err_cap)) {
-		CGImageRelease(mask);
-		return NULL;
-	}
-	pw = (size_t)lround(w * scale);
-	ph = (size_t)lround(h * scale);
-	c = mak4_frame_context(pw, ph);
-	if (!c) {
-		CGImageRelease(mask);
-		set_err(err, err_cap, "Cannot allocate panel image");
-		return NULL;
-	}
-	CGContextSaveGState(c);
-	CGContextClipToMask(c, CGRectMake(0, 0, pw, ph), mask);
-	mak4_frame_draw_piece(c, parts[MAK4_FRAME_CENTER].piece,
-	                      CGRectMake(0, 0, w, h), h, scale);
-	CGContextRestoreGState(c);
-	CGImageRelease(mask);
-	draw_resolved_parts(c, parts, MAK4_FRAME_TOP, 0, h, scale);
-	return finish_ctx(c, "Cannot create panel image", err, err_cap);
+	if (!a || !s || !*s || !VOK(w, h) || (sc != 1 && sc != 2))
+		return E("Invalid panel geometry"), (CGImageRef)0;
+	Z(md == 2 && !mak4_frame_assets_composed(a, s), md = 1);
+	if (md == 2 && !(msk = render_impl(a, s, w, h, sc, bdr, 0, e, z)))
+		return 0;
+	Z(!md, snprintf(pfx, 256, "mask-%s", s));
+	if (!res_parts(a, !md ? pfx : s, w, h, bdr, ps, e, z))
+		return Z(msk, CGImageRelease(msk)), (CGImageRef)0;
+	pw = (size_t)lround(w * sc), ph = (size_t)lround(h * sc);
+	c = !md ? CGBitmapContextCreate(0, pw, ph, 8, pw, 0,
+	                                (CGBitmapInfo)kCGImageAlphaOnly) :
+	          mak4_frame_context(pw, ph);
+	if (!c)
+		return Z(msk, CGImageRelease(msk)),
+		       E("Cannot alloc panel image"), (CGImageRef)0;
+	if (!md)
+		CG(SetInterpolationQuality, kCGInterpolationHigh),
+			draw_ps(c, ps, 0, 0, h, sc);
+	else if (md == 1)
+		draw_ps(c, ps, 0, 0, h, sc),
+			CG(SetBlendMode, kCGBlendModeCopy),
+			draw_ps(c, ps, 1, 1, h, sc);
+	else
+		CGContextSaveGState(c),
+			CG(ClipToMask, CGRectMake(0, 0, pw, ph), msk),
+			mak4_frame_draw_piece(c, ps[0].piece,
+			                      CGRectMake(0, 0, w, h), h, sc),
+			CGContextRestoreGState(c), CGImageRelease(msk),
+			draw_ps(c, ps, 1, 0, h, sc);
+	out = CGBitmapContextCreateImage(c), CGContextRelease(c);
+	return Z(!out, E("Cannot create panel image")), out;
 }
-
+#define RFN(nm, md)                                                   \
+        CGImageRef nm(const FA *a, const char *s, double w, double h, \
+                      double sc, unsigned b, char *e, size_t z)       \
+        {                                                             \
+                return render_impl(a, s, w, h, sc, b, md, e, z);      \
+        }
+RFN(mak4_frame_assets_render_mask, 0)
+RFN(mak4_frame_assets_render_frame, 1)
+RFN(mak4_frame_assets_render_borders, 2)
 CGImageRef
-mak4_frame_assets_render(const struct mak4_frame_assets *a, const char *side,
-                         double w, double h, double scale, double *x_pad,
-                         double *y_pad, char *err, size_t err_cap)
+mak4_frame_assets_render(const FA *a, const char *s, double w, double h,
+                         double sc, double *xp, double *yp, char *e, size_t z)
 {
-	const struct mak4_frame_piece *pl, *pr, *pt, *pb;
-
-	if (!a || !side || !*side) {
-		set_err(err, err_cap, "Missing assets or frame side");
-		return NULL;
-	}
-	if (!(pl = need_piece(a, side, "left", err, err_cap)) ||
-	    !(pr = need_piece(a, side, "right", err, err_cap)) ||
-	    !(pt = need_piece(a, side, "top", err, err_cap)) ||
-	    !(pb = need_piece(a, side, "bottom", err, err_cap)))
-		return NULL;
-	if (x_pad)
-		*x_pad = fmax(pl->w, pr->w);
-	if (y_pad)
-		*y_pad = fmax(pt->h, pb->h);
-	return mak4_frame_assets_render_borders(a, side, w, h, scale,
-	                                        MAK4_BORDER_ALL, err, err_cap);
+	const FP *pl, *pr, *pt, *pb;
+	if (!a || !s || !*s)
+		return E("Missing assets"), (CGImageRef)0;
+	if (!(pl = need_p(a, s, "left", e, z)) ||
+	    !(pr = need_p(a, s, "right", e, z)) ||
+	    !(pt = need_p(a, s, "top", e, z)) ||
+	    !(pb = need_p(a, s, "bottom", e, z)))
+		return 0;
+	Z(xp, *xp = fmax(pl->w, pr->w)), Z(yp, *yp = fmax(pt->h, pb->h));
+	return render_impl(a, s, w, h, sc, 15, 2, e, z);
 }
-
 int
-mak4_frame_save_png(CGImageRef image, const char *path, char *err,
-                    size_t err_cap)
+mak4_frame_save_png(CGImageRef im, const char *p, char *e, size_t z)
 {
-	CFURLRef url;
-	CGImageDestinationRef dst;
-	int ok;
-
-	if (!image || !path || !*path)
-		return set_err(err, err_cap, "Invalid PNG output arguments");
-	url = CFURLCreateFromFileSystemRepresentation(
-		NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-	dst = url ? CGImageDestinationCreateWithURL(url, CFSTR("public.png"),
-	                                            1, NULL) :
-	            NULL;
-	if (url)
-		CFRelease(url);
-	if (!dst)
-		return set_err(err, err_cap, "Cannot create PNG output");
-	CGImageDestinationAddImage(dst, image, NULL);
-	ok = CGImageDestinationFinalize(dst);
-	CFRelease(dst);
-	if (!ok)
-		set_err(err, err_cap, "PNG export failed");
-	return ok;
+	return !im || !p || !*p || mak4_image_write_png(im, p) < 0 ?
+	               E("PNG export failed") :
+	               1;
 }

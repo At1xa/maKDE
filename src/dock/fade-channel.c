@@ -3,79 +3,108 @@
 #include <limits.h>
 #include <notify.h>
 #include <pwd.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
 #include "fade-channel.h"
-
-void mak4_fade_channel_name(char *name, size_t size) { snprintf(name, size, "user.%u.org.mak4.panel.fade", getuid()); }
-
-static int fade_dir(char *dir, size_t size) {
-	const char *override = getenv("MAK4_PANEL_FADE_DIR");
-	struct passwd entry, *user;
-	char account[16384];
-	if (override && *override) return (size_t)snprintf(dir, size, "%s", override) < size;
-	if (getpwuid_r(getuid(), &entry, account, sizeof(account), &user) || !user || !user->pw_dir || user->pw_dir[0] != '/') return 0;
-	return (size_t)snprintf(dir, size, "%s/Library/Application Support/com.apple.windowmanager/mak4", user->pw_dir) < size;
+#define MK(d) (mkdir(d, 0700) && errno != EEXIST)
+void
+mak4_fade_channel_name(char *n, size_t z)
+{
+	snprintf(n, z, "user.%u.org.mak4.panel.fade", getuid());
 }
-
-int mak4_fade_channel_path(char *path, size_t size, const char *leaf) {
-	char dir[PATH_MAX];
-	return leaf && *leaf && fade_dir(dir, sizeof(dir)) && (size_t)snprintf(path, size, "%s/%s", dir, leaf) < size;
+static int
+fade_dir(char *d, size_t z)
+{
+	const char *ov = getenv("MAK4_PANEL_FADE_DIR");
+	struct passwd ent, *u;
+	char b[16384];
+	if (ov && *ov)
+		return (size_t)snprintf(d, z, "%s", ov) < z;
+	if (getpwuid_r(getuid(), &ent, b, sizeof(b), &u) || !u || !u->pw_dir ||
+	    u->pw_dir[0] != '/')
+		return 0;
+	return (size_t)snprintf(d, z,
+	                        "%s/Library/Application Support/"
+	                        "com.apple.windowmanager/mak4",
+	                        u->pw_dir) < z;
 }
-
-static int make_dir(const char *dir) {
-	char parent[PATH_MAX], *slash;
-	if (!mkdir(dir, 0700) || errno == EEXIST) return 1;
-	if (errno != ENOENT || getenv("MAK4_PANEL_FADE_DIR") ||
-	    snprintf(parent, sizeof(parent), "%s", dir) >= (int)sizeof(parent) || !(slash = strrchr(parent, '/'))) return 0;
-	*slash = '\0';
-	if (mkdir(parent, 0700) && errno != EEXIST) return 0;
-	return !mkdir(dir, 0700) || errno == EEXIST;
+int
+mak4_fade_channel_path(char *p, size_t z, const char *leaf)
+{
+	char d[PATH_MAX];
+	return leaf && *leaf && fade_dir(d, sizeof(d)) &&
+	       (size_t)snprintf(p, z, "%s/%s", d, leaf) < z;
 }
-
-static int write_atomic(const char *leaf, const char *data, size_t length) {
-	char dir[PATH_MAX], path[PATH_MAX], tmp[PATH_MAX];
-	size_t written = 0;
+static int
+write_atomic(const char *leaf, const char *data, size_t len)
+{
+	char d[PATH_MAX], p[PATH_MAX], t[PATH_MAX], par[PATH_MAX], *sl;
+	size_t w = 0;
 	int fd;
-	if (!fade_dir(dir, sizeof(dir)) || !make_dir(dir) ||
-	    (size_t)snprintf(path, sizeof(path), "%s/%s", dir, leaf) >= sizeof(path) ||
-	    (size_t)snprintf(tmp, sizeof(tmp), "%s.%d.tmp", path, (int)getpid()) >= sizeof(tmp) ||
-	    (fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600)) < 0) return 0;
-	while (written < length) {
-		ssize_t step = write(fd, data + written, length - written);
-		if (step < 0) { if (errno == EINTR) continue; return close(fd), unlink(tmp), 0; }
-		written += (size_t)step;
+	if (!fade_dir(d, sizeof(d)))
+		return 0;
+	if (MK(d)) {
+		if (errno != ENOENT || getenv("MAK4_PANEL_FADE_DIR") ||
+		    (size_t)snprintf(par, sizeof(par), "%s", d) >=
+		            sizeof(par) ||
+		    !(sl = strrchr(par, '/')))
+			return 0;
+		if (*sl = 0, MK(par) || MK(d))
+			return 0;
 	}
-	if (close(fd) || rename(tmp, path)) return unlink(tmp), 0;
-	return 1;
+	if ((size_t)snprintf(p, sizeof(p), "%s/%s", d, leaf) >= sizeof(p) ||
+	    (size_t)snprintf(t, sizeof(t), "%s.%d.tmp", p, (int)getpid()) >=
+	            sizeof(t) ||
+	    (fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0600)) < 0)
+		return 0;
+	while (w < len) {
+		ssize_t n = write(fd, data + w, len - w);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			return close(fd), unlink(t), 0;
+		w += (size_t)n;
+	}
+	return close(fd) || rename(t, p) ? (unlink(t), 0) : 1;
 }
-
-int mak4_fade_channel_publish(const char *data, size_t length) {
-	char name[128];
-	if (!write_atomic("panel-fade.txt", data ? data : "", data ? length : 0)) return 0;
-	mak4_fade_channel_name(name, sizeof(name));
-	return notify_post(name) == NOTIFY_STATUS_OK;
+int
+mak4_fade_channel_publish(const char *d, size_t l)
+{
+	char nm[128];
+	if (!write_atomic("panel-fade.txt", d ? d : "", d ? l : 0))
+		return 0;
+	return mak4_fade_channel_name(nm, 128), !notify_post(nm);
 }
-
-int mak4_fade_channel_read(char *buf, size_t size, size_t *length) {
-	char path[PATH_MAX];
-	size_t total = 0;
+int
+mak4_fade_channel_read(char *buf, size_t z, size_t *len)
+{
+	char p[PATH_MAX];
+	size_t tot = 0;
 	int fd;
-	if (length) *length = 0;
-	if (!buf || !size || !mak4_fade_channel_path(path, sizeof(path), "panel-fade.txt") || (fd = open(path, O_RDONLY)) < 0) return 0;
-	while (total + 1 < size) {
-		ssize_t step = read(fd, buf + total, size - 1 - total);
-		if (step < 0) { if (errno == EINTR) continue; return close(fd), 0; }
-		if (!step) break;
-		total += (size_t)step;
+	if (len)
+		*len = 0;
+	if (!buf || !z ||
+	    !mak4_fade_channel_path(p, sizeof(p), "panel-fade.txt") ||
+	    (fd = open(p, O_RDONLY)) < 0)
+		return 0;
+	while (tot + 1 < z) {
+		ssize_t n = read(fd, buf + tot, z - 1 - tot);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			return close(fd), 0;
+		if (!n)
+			break;
+		tot += (size_t)n;
 	}
-	close(fd); buf[total] = '\0';
-	if (length) *length = total;
-	return 1;
+	return close(fd), buf[tot] = 0, (len ? (*len = tot) : 0), 1;
 }
-
-int mak4_fade_channel_write_status(const char *text) { return text && write_atomic("panel-fade.status", text, strlen(text)); }
+int
+mak4_fade_channel_write_status(const char *t)
+{
+	return t && write_atomic("panel-fade.status", t, strlen(t));
+}

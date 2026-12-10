@@ -18,10 +18,8 @@
 #include <spawn.h>
 #include <stdint.h>
 
-#include "../src/dock/native-spaces.h"
-#include "../src/dock/preference-protocol.h"
-#include "../src/dock/registration-protocol.h"
-#include "../src/dock/spring-preferences.h"
+#include "../src/dock/native-state.h"
+#include "../src/dock/protocol.h"
 
 extern char **environ;
 

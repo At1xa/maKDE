@@ -4,15 +4,17 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
+#include <mach/ndr.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/dock/native-geometry.h"
-#include "../src/dock/registration-protocol.h"
+#include "../src/dock/native-state.h"
+#include "../src/dock/protocol.h"
 #include "../src/objc.h"
 
 enum {

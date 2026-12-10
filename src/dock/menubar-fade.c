@@ -5,213 +5,247 @@
 #include <mach-o/getsect.h>
 #include <mach/mach.h>
 #include <notify.h>
-#include <os/lock.h>
+#include <pthread.h>
 #include <ptrauth.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
 #include "../inject/calls.h"
 #include "fade-channel.h"
 #include "import-page.h"
 #include "menubar-fade.h"
-
+#define MLK pthread_mutex_lock(&slk)
+#define MUL pthread_mutex_unlock(&slk)
+#define GE() dispatch_group_enter(mak4_calls())
+#define GL() dispatch_group_leave(mak4_calls())
+#define MQ dispatch_get_main_queue()
+#define RNT()                                                       \
+        (notify_token >= 0 ?                                        \
+                 (notify_cancel(notify_token), notify_token = -1) : \
+                 0)
 typedef void (*set_override_fn)(void *, uint64_t, float);
 typedef void (*clear_overrides_fn)(void *);
-typedef void (*set_system_alpha_fn)(void *, uint32_t, float);
-
-struct slot { void **address, *saved; };
-struct window_entry { uint32_t id; uint64_t space; };
-
-static os_unfair_lock state_lock = OS_UNFAIR_LOCK_INIT;
-static struct slot set_slot, clear_slot;
+typedef void (*set_alpha_fn)(void *, uint32_t, float);
+struct slot {
+	void **addr, *saved;
+};
+struct went {
+	uint32_t id;
+	uint64_t space;
+};
+static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER;
+static struct slot s_slot, c_slot;
 static set_override_fn original_set;
 static clear_overrides_fn original_clear;
-static set_system_alpha_fn set_system_alpha;
-static mak4_menubar_fade_observer overview_observer;
-static struct window_entry windows[256];
-static size_t window_count;
-static int notify_token = -1, status_enabled, overview_active, overview_token = -1;
+static set_alpha_fn set_system_alpha;
+static mak4_menubar_fade_observer ov_obs;
+static struct went wins[256];
+static size_t wcnt;
+static int notify_token = -1, status_enabled, ov_act, overview_token = -1;
 static unsigned long fades, clears, applied;
-static float last_alpha = 1.0f, min_alpha = 1.0f;
-static char install_error[128];
-
-static void write_status_now(void) {
-	struct mak4_menubar_fade_stats stats;
-	char line[256];
-	if (!status_enabled) return;
-	mak4_menubar_fade_stats(&stats);
-	snprintf(line, sizeof(line), "pid=%d active=%d fades=%lu clears=%lu applied=%lu alpha=%.4f minAlpha=%.4f windows=%zu error=%s\n",
-	    (int)getpid(), stats.active, stats.fades, stats.clears, stats.applied, stats.last_alpha, stats.min_alpha, stats.windows, install_error);
-	mak4_fade_channel_write_status(line);
+static float lalpha = 1, malpha = 1;
+static char ierr[128];
+static void
+write_st(void)
+{
+	struct mak4_menubar_fade_stats s;
+	char ln[256];
+	if (!status_enabled)
+		return;
+	mak4_menubar_fade_stats(&s);
+	snprintf(ln, 256,
+	         "pid=%d active=%d fades=%lu clears=%lu applied=%lu "
+	         "alpha=%.4f minAlpha=%.4f windows=%zu error=%s\n",
+	         (int)getpid(), s.active, s.fades, s.clears, s.applied,
+	         s.last_alpha, s.min_alpha, s.windows, ierr);
+	mak4_fade_channel_write_status(ln);
 }
-
-static void schedule_status_write(void) {
-	if (!status_enabled) return;
-	dispatch_group_enter(mak4_calls());
-	dispatch_async(dispatch_get_main_queue(), ^{ write_status_now(); dispatch_group_leave(mak4_calls()); });
-}
-
-static void register_windows_bytes(const char *p, size_t length) {
-	struct window_entry parsed[256];
-	const char *end = p ? p + length : NULL;
-	char *next;
-	unsigned long long id, space;
-	size_t count = 0;
-
-	while (p && end && count < 256 && p < end) {
-		while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-		if (p >= end) break;
-		id = strtoull(p, &next, 10);
-		if (next == p || next > end) break;
-		p = next;
-		while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-		if (p >= end) break;
-		space = strtoull(p, &next, 10);
-		if (next == p || next > end) break;
-		p = next;
-		if (id && space) { parsed[count].id = (uint32_t)id; parsed[count++].space = (uint64_t)space; }
+static void
+register_windows_bytes(const char *p, size_t len)
+{
+	struct went pr[256];
+	const char *end = p ? p + len : 0;
+	char *nx;
+	unsigned long long id, sp;
+	size_t n = 0;
+	while (p && end && n < 256 && p < end) {
+		if (id = strtoull(p, &nx, 10), nx == p || nx > end)
+			break;
+		if (p = nx, sp = strtoull(p, &nx, 10), nx == p || nx > end)
+			break;
+		if (p = nx, id && sp)
+			pr[n++] = (struct went){ (uint32_t)id, (uint64_t)sp };
 	}
-	os_unfair_lock_lock(&state_lock);
-	if (count) memcpy(windows, parsed, count * sizeof(*parsed));
-	window_count = count;
-	os_unfair_lock_unlock(&state_lock);
+	if (MLK, n)
+		memcpy(wins, pr, n * sizeof(*pr));
+	wcnt = n, MUL;
 }
-
-static void read_windows_file(void) {
+static void
+read_wfile(void)
+{
 	char buf[8192];
-	size_t length = 0;
-	if (!mak4_fade_channel_read(buf, sizeof(buf), &length)) return;
-	register_windows_bytes(buf, length); write_status_now();
+	size_t len = 0;
+	if (mak4_fade_channel_read(buf, sizeof(buf), &len))
+		register_windows_bytes(buf, len), write_st();
 }
-
-static void release_notify(void) { if (notify_token >= 0) { notify_cancel(notify_token); notify_token = -1; } }
-
-static int listen_notify(void) {
-	char name[128];
-	mak4_fade_channel_name(name, sizeof(name));
-	if (notify_register_dispatch(name, &notify_token, dispatch_get_main_queue(), ^(int token) {
-		(void)token; dispatch_group_enter(mak4_calls()); read_windows_file(); dispatch_group_leave(mak4_calls());
-	}) != NOTIFY_STATUS_OK) {
-		notify_token = -1;
-		return snprintf(install_error, sizeof(install_error), "Cannot watch panel fade notifications"), 0;
-	}
+static int
+listen_notify(void)
+{
+	char nm[128];
+	mak4_fade_channel_name(nm, 128);
+	if (notify_register_dispatch(nm, &notify_token, MQ, ^(int tok) {
+	      (void)tok, GE(), read_wfile(), GL();
+	    }))
+		return notify_token = -1,
+		       snprintf(ierr, 128,
+		                "Cannot watch panel fade notifications"),
+		       0;
 	return 1;
 }
-
-static void publish_overview(int active) {
-	char name[128];
-	if (overview_token < 0) return;
-	if (notify_set_state(overview_token, ((uint64_t)(uint32_t)getpid() << 32) | !!active) == NOTIFY_STATUS_OK) {
-		snprintf(name, sizeof(name), MAK4_FADE_OVERVIEW_NAME, getuid());
-		notify_post(name);
-	}
+static void
+pub_ov(int act)
+{
+	char nm[128];
+	uint64_t v = ((uint64_t)(uint32_t)getpid() << 32) | !!act;
+	if (overview_token >= 0 && !notify_set_state(overview_token, v))
+		snprintf(nm, 128, MAK4_FADE_OVERVIEW_NAME, getuid()),
+			notify_post(nm);
 }
-
-static void apply_fade(void *transaction, uint64_t space, float alpha, int is_clear) {
+static void
+apply_fade(void *tx, uint64_t sp, float al, int clr)
+{
 	uint32_t ids[256];
-	size_t i, count = 0;
-	int want_active = !is_clear && alpha < 0.99f, transitioned;
-	mak4_menubar_fade_observer observer;
-
-	os_unfair_lock_lock(&state_lock);
-	if (is_clear) clears++; else fades++;
-	for (i = 0; i < window_count; i++) if (!space || !windows[i].space || windows[i].space == space) ids[count++] = windows[i].id;
-	if (count) {
-		if (!is_clear) { applied += count; if (alpha < min_alpha) min_alpha = alpha; }
-		last_alpha = alpha;
+	size_t i, n = 0;
+	int want = !clr && al < 0.99f, chg;
+	mak4_menubar_fade_observer obs;
+	MLK, clr ? clears++ : fades++;
+	for (i = 0; i < wcnt; i++)
+		if (!sp || !wins[i].space || wins[i].space == sp)
+			ids[n++] = wins[i].id;
+	if (n) {
+		if (!clr && (applied += n, al < malpha))
+			malpha = al;
+		lalpha = al;
 	}
-	transitioned = want_active != overview_active; overview_active = want_active; observer = overview_observer;
-	os_unfair_lock_unlock(&state_lock);
-
-	for (i = 0; i < count; i++) set_system_alpha(transaction, ids[i], alpha);
-	if (transitioned) { publish_overview(want_active); if (observer) observer(want_active); schedule_status_write(); }
+	chg = want != ov_act, ov_act = want, obs = ov_obs, MUL;
+	for (i = 0; i < n; i++)
+		set_system_alpha(tx, ids[i], al);
+	if (chg) {
+		if (pub_ov(want), obs)
+			obs(want);
+		if (status_enabled)
+			GE(), dispatch_async(MQ, ^{
+			  write_st(), GL();
+			});
+	}
 }
-
-static void wrapped_set(void *transaction, uint64_t space, float alpha) {
-	dispatch_group_enter(mak4_calls());
-	original_set(transaction, space, alpha);
-	if (alpha < 0.0f) apply_fade(transaction, space, 1.0f, 1);
-	else apply_fade(transaction, space, alpha > 1.0f ? 1.0f : alpha, 0);
-	dispatch_group_leave(mak4_calls());
+static void
+wrapped_set(void *tx, uint64_t sp, float al)
+{
+	GE(), original_set(tx, sp, al);
+	apply_fade(tx, sp, al < 0 ? 1 : (al > 1 ? 1 : al), al < 0), GL();
 }
-
-static void wrapped_clear(void *transaction) {
-	dispatch_group_enter(mak4_calls()); original_clear(transaction); apply_fade(transaction, 0, 1.0f, 1); dispatch_group_leave(mak4_calls());
+static void
+wrapped_clear(void *tx)
+{
+	GE(), original_clear(tx), apply_fade(tx, 0, 1, 1), GL();
 }
-
-static int write_slot(void **slot, void *value) {
-	kern_return_t rc = import_page_write(slot, value);
-	return rc == KERN_SUCCESS ? 1 : (snprintf(install_error, sizeof(install_error), "Cannot write import page: %d", (int)rc), 0);
-}
-
-static int replace_slot(struct slot *s, void *target, void *replacement) {
+static int
+rep_slot(struct slot *s, void *tgt, void *rep)
+{
 	kern_return_t rc;
-	if (!(s->address = import_page_find_slot(target)))
-		return snprintf(install_error, sizeof(install_error), "Cannot find menu-bar fade import slot"), 0;
-	if ((rc = import_page_redirect(s->address, replacement, &s->saved)) != KERN_SUCCESS) {
-		s->address = NULL; s->saved = NULL;
-		return snprintf(install_error, sizeof(install_error), "Cannot write import page: %d", (int)rc), 0;
-	}
+	if (!(s->addr = import_page_find_slot(tgt)))
+		return snprintf(ierr, 128, "Cannot find fade import slot"), 0;
+	if ((rc = import_page_redirect(s->addr, rep, &s->saved)))
+		return s->addr = s->saved = 0,
+		       snprintf(ierr, 128, "Cannot write import page: %d", rc),
+		       0;
 	return 1;
 }
-
-static int install_slots(void) {
-	void *set, *clear;
-	if (mak4_menubar_fade_active()) return 1;
-	install_error[0] = '\0';
-	set = dlsym(RTLD_DEFAULT, "SLSTransactionSetMenuBarSystemOverrideAlpha");
-	clear = dlsym(RTLD_DEFAULT, "SLSTransactionClearMenuBarSystemOverrideAlphas");
-	set_system_alpha = (set_system_alpha_fn)dlsym(RTLD_DEFAULT, "SLSTransactionSetWindowSystemAlpha");
-	if (!set || !clear || !set_system_alpha) return snprintf(install_error, sizeof(install_error), "Missing SkyLight menu-bar fade symbols"), 0;
-	original_set = (set_override_fn)set; original_clear = (clear_overrides_fn)clear;
-	if (!listen_notify()) return 0;
-	read_windows_file();
-	if (!replace_slot(&set_slot, set, (void *)wrapped_set)) return release_notify(), 0;
-	if (!replace_slot(&clear_slot, clear, (void *)wrapped_clear)) {
-		write_slot(set_slot.address, set_slot.saved); set_slot = (struct slot){ NULL, NULL }; return release_notify(), 0;
-	}
-	return 1;
+int
+mak4_menubar_fade_active(void)
+{
+	return s_slot.addr && c_slot.addr;
 }
-
-int mak4_menubar_fade_active(void) { return set_slot.address != NULL && clear_slot.address != NULL; }
-const char *mak4_menubar_fade_error(void) { return install_error; }
-
-int mak4_menubar_fade_install(void) {
-	int installed;
-	char name[128];
+const char *
+mak4_menubar_fade_error(void)
+{
+	return ierr;
+}
+int
+mak4_menubar_fade_install(void)
+{
+	char nm[128];
+	void *set, *clr;
+	int ok = 0;
 	if (overview_token < 0) {
-		snprintf(name, sizeof(name), MAK4_FADE_OVERVIEW_NAME, getuid());
-		if (notify_register_check(name, &overview_token) != NOTIFY_STATUS_OK) overview_token = -1;
+		snprintf(nm, 128, MAK4_FADE_OVERVIEW_NAME, getuid());
+		if (notify_register_check(nm, &overview_token))
+			overview_token = -1;
 	}
-	status_enabled = 1;
-	if ((installed = install_slots())) publish_overview(overview_active);
-	write_status_now();
-	return installed;
+	if (status_enabled = 1, mak4_menubar_fade_active())
+		ok = 1;
+	else {
+		ierr[0] = 0;
+		set = dlsym(RTLD_DEFAULT,
+		            "SLSTransactionSetMenuBarSystemOverrideAlpha");
+		clr = dlsym(RTLD_DEFAULT,
+		            "SLSTransactionClearMenuBarSystemOverrideAlphas");
+		set_system_alpha = (set_alpha_fn)dlsym(
+			RTLD_DEFAULT, "SLSTransactionSetWindowSystemAlpha");
+		if (!set || !clr || !set_system_alpha)
+			snprintf(ierr, 128, "Missing SkyLight fade symbols");
+		else if (original_set = (set_override_fn)set,
+		         original_clear = (clear_overrides_fn)clr,
+		         listen_notify()) {
+			read_wfile();
+			if (!rep_slot(&s_slot, set, (void *)wrapped_set))
+				RNT();
+			else if (!rep_slot(&c_slot, clr,
+			                   (void *)wrapped_clear))
+				import_page_write(s_slot.addr, s_slot.saved),
+					s_slot = (struct slot){ 0, 0 }, RNT();
+			else
+				ok = 1;
+		}
+	}
+	return ok ? pub_ov(ov_act) : (void)0, write_st(), ok;
 }
-
-void mak4_menubar_fade_set_observer(mak4_menubar_fade_observer observer) {
-	os_unfair_lock_lock(&state_lock); overview_observer = observer; os_unfair_lock_unlock(&state_lock);
+void
+mak4_menubar_fade_set_observer(mak4_menubar_fade_observer obs)
+{
+	MLK, ov_obs = obs, MUL;
 }
-
-void mak4_menubar_fade_restore(void) {
-	int had_status = status_enabled;
-	if (overview_token >= 0) { publish_overview(0); notify_cancel(overview_token); overview_token = -1; }
-	if (set_slot.address) write_slot(set_slot.address, set_slot.saved);
-	if (clear_slot.address) write_slot(clear_slot.address, clear_slot.saved);
-	set_slot = clear_slot = (struct slot){ NULL, NULL };
-	release_notify();
-	os_unfair_lock_lock(&state_lock);
-	window_count = 0; overview_active = 0; fades = clears = applied = 0; last_alpha = min_alpha = 1.0f;
-	os_unfair_lock_unlock(&state_lock);
-	if (had_status) write_status_now();
+void
+mak4_menubar_fade_restore(void)
+{
+	int had = status_enabled;
+	if (overview_token >= 0)
+		pub_ov(0), notify_cancel(overview_token), overview_token = -1;
+	if (s_slot.addr)
+		import_page_write(s_slot.addr, s_slot.saved);
+	if (c_slot.addr)
+		import_page_write(c_slot.addr, c_slot.saved);
+	s_slot = c_slot = (struct slot){ 0, 0 }, RNT(), MLK;
+	wcnt = 0, ov_act = 0, fades = clears = applied = 0;
+	lalpha = malpha = 1, MUL;
+	if (had)
+		write_st();
 	status_enabled = 0;
 }
-
-void mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *out) {
-	os_unfair_lock_lock(&state_lock);
-	*out = (struct mak4_menubar_fade_stats){ mak4_menubar_fade_active(), fades, clears, applied, last_alpha, min_alpha, window_count };
-	os_unfair_lock_unlock(&state_lock);
+void
+mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
+{
+	MLK;
+	*o = (struct mak4_menubar_fade_stats){ mak4_menubar_fade_active(),
+	                                       fades,
+	                                       clears,
+	                                       applied,
+	                                       lalpha,
+	                                       malpha,
+	                                       wcnt };
+	MUL;
 }

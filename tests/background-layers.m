@@ -1,7 +1,7 @@
 #define TEST_FOUNDATION
 #include "helpers.h"
 #import <QuartzCore/QuartzCore.h>
-#include "../src/dock/background-layers.h"
+#include "../src/dock/floor.h"
 
 @interface MAK4TestLayerDelegate : NSObject @end
 @implementation MAK4TestLayerDelegate @end

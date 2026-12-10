@@ -1,48 +1,52 @@
 #include <limits.h>
-#include <stdint.h>
 #include <string.h>
-
 #include "call.h"
-
-CFMessagePortRef mak4_dock_port(const char *name) {
-	CFStringRef string = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
-	CFMessagePortRef port = string ? CFMessagePortCreateRemote(NULL, string) : NULL;
-	if (string) CFRelease(string);
-	return port;
+CFMessagePortRef
+mak4_dock_port(const char *nm)
+{
+	CFStringRef s =
+		CFStringCreateWithCString(0, nm, kCFStringEncodingUTF8);
+	CFMessagePortRef p = s ? CFMessagePortCreateRemote(0, s) : 0;
+	return s ? (CFRelease(s), p) : p;
 }
-
-int mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out) {
-	CFMutableDataRef request;
-	CFDataRef reply = NULL;
-	const UInt8 *bytes;
-	UInt8 *next;
-	size_t length = 0, n;
-	CFIndex count;
-	SInt32 result;
-	CFTimeInterval timeout;
-	int status;
-
-	for (int i = 0; i < argc; i++) {
-		n = strlen(argv[i]);
-		if (n >= LONG_MAX || length > (size_t)LONG_MAX - n - 1) return 1;
-		length += n + 1;
+int
+mak4_dock_send(CFMessagePortRef pt, int ac, char *const *av, FILE *out)
+{
+	CFMutableDataRef rq;
+	CFDataRef rep = 0;
+	const UInt8 *by;
+	UInt8 *nx;
+	size_t len = 0, n;
+	CFIndex cnt;
+	SInt32 rc;
+	int i, st;
+	for (i = 0; i < ac; i++, len += n + 1)
+		if ((n = strlen(av[i])) >= LONG_MAX ||
+		    len > (size_t)LONG_MAX - n - 1)
+			return 1;
+	if (!(rq = CFDataCreateMutable(0, (CFIndex)len)))
+		return 1;
+	CFDataSetLength(rq, (CFIndex)len), nx = CFDataGetMutableBytePtr(rq);
+	for (i = 0; i < ac; i++)
+		n = strlen(av[i]) + 1, memcpy(nx, av[i], n), nx += n;
+	rc = CFMessagePortSendRequest(pt, 0, rq, 5,
+	                              ac == 1 && (!strcmp(av[0], "ping") ||
+	                                          !strcmp(av[0], "release")) ?
+	                                      3 :
+	                                      60,
+	                              kCFRunLoopDefaultMode, &rep);
+	CFRelease(rq);
+	if (rc != kCFMessagePortSuccess || !rep || CFDataGetLength(rep) < 1) {
+		if (out)
+			fprintf(stderr, "dock-call: no reply (%d)\n", rc);
+		if (rep)
+			CFRelease(rep);
+		return rc == kCFMessagePortIsInvalid ? 3 : 1;
 	}
-	if (!(request = CFDataCreateMutable(NULL, (CFIndex)length))) return 1;
-	CFDataSetLength(request, (CFIndex)length);
-	next = CFDataGetMutableBytePtr(request);
-	for (int i = 0; i < argc; i++) { n = strlen(argv[i]) + 1; memcpy(next, argv[i], n); next += n; }
-	timeout = (argc == 1 && (!strcmp(argv[0], "ping") || !strcmp(argv[0], "release"))) ? 3 : 60;
-	result = CFMessagePortSendRequest(port, 0, request, 5, timeout, kCFRunLoopDefaultMode, &reply);
-	CFRelease(request);
-	if (result != kCFMessagePortSuccess || !reply || CFDataGetLength(reply) < 1) {
-		if (out) fprintf(stderr, "dock-call: no reply from runtime (%d)\n", result);
-		if (reply) CFRelease(reply);
-		return result == kCFMessagePortIsInvalid ? 3 : 1;
-	}
-	bytes = CFDataGetBytePtr(reply);
-	count = CFDataGetLength(reply) - 1;
-	status = bytes[0] ? 1 : 0;
-	if (out && (fwrite(bytes + 1, 1, (size_t)count, out) != (size_t)count || fflush(out) == EOF)) status = 1;
-	CFRelease(reply);
-	return status;
+	by = CFDataGetBytePtr(rep), cnt = CFDataGetLength(rep) - 1;
+	st = by[0] ? 1 : 0;
+	if (out && (fwrite(by + 1, 1, (size_t)cnt, out) != (size_t)cnt ||
+	            fflush(out) == EOF))
+		st = 1;
+	return CFRelease(rep), st;
 }

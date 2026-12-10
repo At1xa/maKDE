@@ -1,219 +1,136 @@
-/*
- * Pure C runtime control port for injected dylibs.
- * Requires CoreFoundation/CoreFoundation.h, dispatch/dispatch.h, dlfcn.h,
- * stdarg.h, stdio.h, stdlib.h, string.h, unistd.h and ../inject/unload.h;
- * pthread.h for MAK4_PORT_EXPORT_CALL.
- */
-
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
-
 struct mak4_port_buf {
 	char *data;
 	size_t len, cap;
 };
-
-struct mak4_port_call {
-	const char *cmd, *arg;
-	char *reply;
-	size_t size;
-};
-
-static inline void
-mak4_port_buf_append(struct mak4_port_buf *b, const char *s, size_t n)
-{
-	char *grown;
-	size_t next;
-
-	if (!n)
-		return;
-	if (b->len + n + 1 > b->cap) {
-		next = b->cap ? b->cap * 2 : 256;
-		while (next < b->len + n + 1)
-			next *= 2;
-		if (!(grown = (char *)realloc(b->data, next)))
-			return;
-		b->data = grown;
-		b->cap = next;
-	}
-	memcpy(b->data + b->len, s, n);
-	b->len += n;
-	b->data[b->len] = '\0';
-}
-
-static inline void
-mak4_port_buf_printf(struct mak4_port_buf *b, const char *fmt, ...)
-{
-	char *s = NULL;
-	va_list ap;
-	int n;
-
-	va_start(ap, fmt);
-	n = vasprintf(&s, fmt, ap);
-	va_end(ap);
-	if (n > 0 && s)
-		mak4_port_buf_append(b, s, (size_t)n);
-	free(s);
-}
-
-static inline int
-mak4_port_reply(struct mak4_port_buf *out, int rc, const char *fmt, ...)
-{
-	char *s = NULL;
-	va_list ap;
-	int n;
-
-	va_start(ap, fmt);
-	n = vasprintf(&s, fmt, ap);
-	va_end(ap);
-	if (n > 0 && s)
-		mak4_port_buf_append(out, s, (size_t)n);
-	free(s);
-	return rc;
-}
-
-static int runtime_handle(int argc, const char *const *argv,
-                          struct mak4_port_buf *out);
+static int runtime_handle(int, const char *const *, struct mak4_port_buf *);
 static void runtime_release(void);
 static CFMessagePortRef mak4_control_port;
 static int mak4_port_unloading;
 static void mak4_port_listen(void);
-
+#define mak4_port_rearm()                                                \
+        mak4_unload_rearm_port(&mak4_port_unloading, &mak4_control_port, \
+                               mak4_port_listen)
+#define mak4_port_unload(g, r)                              \
+        mak4_unload_later((const void *)&mak4_control_port, \
+                          mak4_control_port, g, r, &mak4_port_unloading)
+#define mak4_port_buf_printf(b, ...) (void)mak4_port_reply((b), 0, __VA_ARGS__)
 static inline int
-mak4_port_rearm(void)
+mak4_port_reply(struct mak4_port_buf *b, int rc, const char *fmt, ...)
 {
-	return mak4_unload_rearm_port(&mak4_port_unloading, &mak4_control_port,
-	                              mak4_port_listen);
+	char *s = 0, *g;
+	va_list ap;
+	size_t nx, n;
+	int l;
+	if (!b)
+		return rc;
+	va_start(ap, fmt), l = vasprintf(&s, fmt, ap), va_end(ap);
+	if (l > 0 && s) {
+		n = (size_t)l;
+		if (b->len + n + 1 > b->cap) {
+			for (nx = b->cap ? b->cap * 2 : 256;
+			     nx < b->len + n + 1; nx *= 2)
+				;
+			if ((g = (char *)realloc(b->data, nx)))
+				b->data = g, b->cap = nx;
+		}
+		if (b->len + n + 1 <= b->cap)
+			memcpy(b->data + b->len, s, n), b->len += n,
+				b->data[b->len] = 0;
+	}
+	return free(s), rc;
 }
-
-static inline int
-mak4_port_unload(dispatch_group_t g, int (*ready)(void))
-{
-	return mak4_unload_later((const void *)&mak4_control_port,
-	                         mak4_control_port, g, ready,
-	                         &mak4_port_unloading);
-}
-
 static CFDataRef
-mak4_port_receive(CFMessagePortRef port, SInt32 msgid, CFDataRef data,
-                  void *info)
+mak4_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 {
 	const char *p = (const char *)CFDataGetBytePtr(data);
-	const char *end = p + CFDataGetLength(data), *argv[32];
-	struct mak4_port_buf out = { NULL, 0, 0 };
-	int argc = 0;
-	char status = 1;
-	void *pool;
-	CFDataRef reply;
-
-	(void)port;
-	(void)msgid;
-	(void)info;
-	mak4_port_buf_append(&out, "\1", 1);
-	while (p < end && argc < 32) {
-		size_t len = strnlen(p, (size_t)(end - p));
-
-		if (p + len >= end)
+	const char *end = p + CFDataGetLength(data), *av[32];
+	struct mak4_port_buf out = { 0, 0, 0 };
+	int ac = 0;
+	char st = 1;
+	void *pl;
+	CFDataRef rep;
+	(void)pt, (void)id, (void)info, mak4_port_reply(&out, 0, "\1");
+	while (p < end && ac < 32) {
+		size_t l = strnlen(p, (size_t)(end - p));
+		if (p + l >= end)
 			break;
-		argv[argc++] = p;
-		p += len + 1;
+		av[ac++] = p, p += l + 1;
 	}
-	pool = objc_autoreleasePoolPush();
-	if (!mak4_port_rearm()) {
+	pl = objc_autoreleasePoolPush();
+	if (!mak4_port_rearm())
 		mak4_port_buf_printf(&out, "ERROR: runtime unloading\n");
-	} else if (argc == 1 && !strcmp(argv[0], "ping")) {
-		status = 0;
-	} else if (argc == 1 && !strcmp(argv[0], "release")) {
-		runtime_release();
-		status = 0;
-	} else if (runtime_handle(argc, argv, &out) == 0) {
-		status = 0;
-	}
-	objc_autoreleasePoolPop(pool);
-	if (out.data)
-		out.data[0] = status;
-	reply = CFDataCreate(NULL,
-	                     (const UInt8 *)(out.data ? out.data : &status),
-	                     out.data ? (CFIndex)out.len : 1);
-	free(out.data);
-	return reply;
+	else if (ac == 1 && !strcmp(av[0], "ping"))
+		st = 0;
+	else if (ac == 1 && !strcmp(av[0], "release"))
+		runtime_release(), st = 0;
+	else if (!runtime_handle(ac, av, &out))
+		st = 0;
+	if (objc_autoreleasePoolPop(pl), out.data)
+		out.data[0] = st;
+	rep = CFDataCreate(0, (const UInt8 *)(out.data ? out.data : &st),
+	                   out.data ? (CFIndex)out.len : 1);
+	return free(out.data), rep;
 }
-
 __attribute__((constructor)) static void
 mak4_port_listen(void)
 {
-	Dl_info info;
-	const char *base, *dot;
-	char stem[256], name_buf[300];
-	size_t stem_len;
-	CFStringRef name;
-	CFMessagePortRef port;
-	CFRunLoopSourceRef source;
-
-	if (!dladdr((void *)&mak4_port_listen, &info) || !info.dli_fname)
+	Dl_info di;
+	const char *b, *dot;
+	char stm[256], nb[300];
+	size_t sl;
+	CFStringRef nm;
+	CFMessagePortRef pt;
+	CFRunLoopSourceRef src;
+	if (!dladdr((void *)&mak4_port_listen, &di) || !di.dli_fname)
 		return;
-	base = strrchr(info.dli_fname, '/');
-	base = base ? base + 1 : info.dli_fname;
-	dot = strrchr(base, '.');
-	stem_len = dot ? (size_t)(dot - base) : strlen(base);
-	if (stem_len >= sizeof(stem))
-		stem_len = sizeof(stem) - 1;
-	memcpy(stem, base, stem_len);
-	stem[stem_len] = '\0';
-	if (!strncmp(stem, "window-buttons-global-", 22))
-		snprintf(name_buf, sizeof(name_buf), "org.mak4.%s.%d", stem,
-		         (int)getpid());
-	else
-		snprintf(name_buf, sizeof(name_buf), "org.mak4.%s", stem);
-	if (!(name = CFStringCreateWithCString(NULL, name_buf,
-	                                       kCFStringEncodingUTF8)))
+	b = (b = strrchr(di.dli_fname, '/')) ? b + 1 : di.dli_fname;
+	dot = strrchr(b, '.'), sl = dot ? (size_t)(dot - b) : strlen(b);
+	sl = sl >= 255 ? 255 : sl, memcpy(stm, b, sl), stm[sl] = 0;
+	snprintf(nb, 300,
+	         !strncmp(stm, "window-buttons-global-", 22) ?
+	                 "org.mak4.%s.%d" :
+	                 "org.mak4.%s",
+	         stm, (int)getpid());
+	if (!(nm = CFStringCreateWithCString(0, nb, kCFStringEncodingUTF8)))
 		return;
-	port = CFMessagePortCreateLocal(NULL, name, mak4_port_receive, NULL,
-	                                NULL);
-	CFRelease(name);
-	if (!port)
+	pt = CFMessagePortCreateLocal(0, nm, mak4_port_receive, 0, 0);
+	if (CFRelease(nm), !pt)
 		return;
-	source = CFMessagePortCreateRunLoopSource(NULL, port, 0);
-	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-	CFRelease(source);
-	mak4_control_port = port;
+	src = CFMessagePortCreateRunLoopSource(0, pt, 0);
+	CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
+	CFRelease(src), mak4_control_port = pt;
 }
-
-#define MAK4_PORT_EXPORT_CALL(fn_name, release_msg)                           \
-        static void fn_name##_on_main_(void *context)                         \
-        {                                                                     \
-                struct mak4_port_call *c = (struct mak4_port_call *)context;  \
-                struct mak4_port_buf out = { NULL, 0, 0 };                    \
-                void *pool = objc_autoreleasePoolPush();                      \
-                if (!mak4_port_rearm()) {                                     \
-                        mak4_port_buf_printf(&out,                            \
-                                             "ERROR: runtime unloading\n");   \
-                } else if (!strcmp(c->cmd, "release")) {                      \
-                        runtime_release();                                    \
-                        mak4_port_buf_printf(&out, "%s", (release_msg));      \
-                } else {                                                      \
-                        const char *argv[2] = { c->cmd, c->arg };             \
-                        runtime_handle(c->arg && *c->arg ? 2 : 1, argv,       \
-                                       &out);                                 \
-                }                                                             \
-                objc_autoreleasePoolPop(pool);                                \
-                snprintf(c->reply, c->size, "%s", out.data ? out.data : "");  \
-                free(out.data);                                               \
-        }                                                                     \
-        __attribute__((visibility("default"))) const char *fn_name(           \
-                const char *command, const char *arg)                         \
-        {                                                                     \
-                static char replies[16][512];                                 \
-                static unsigned next_slot;                                    \
-                unsigned slot =                                               \
-                        __atomic_fetch_add(&next_slot, 1, __ATOMIC_RELAXED) % \
-                        16;                                                   \
-                struct mak4_port_call ctx = { command, arg, replies[slot],    \
-                                              sizeof(replies[slot]) };        \
-                if (pthread_main_np())                                        \
-                        fn_name##_on_main_(&ctx);                             \
-                else                                                          \
-                        dispatch_sync_f(dispatch_get_main_queue(), &ctx,      \
-                                        fn_name##_on_main_);                  \
-                return replies[slot];                                         \
+#define MAK4_PORT_EXPORT_CALL(fn, rmsg)                                      \
+        static void fn##_m_(void *ctx)                                       \
+        {                                                                    \
+                const char **c = (const char **)ctx;                         \
+                struct mak4_port_buf out = { 0, 0, 0 };                      \
+                void *pl = objc_autoreleasePoolPush();                       \
+                if (!mak4_port_rearm())                                      \
+                        mak4_port_buf_printf(&out,                           \
+                                             "ERROR: runtime unloading\n");  \
+                else if (!strcmp(c[0], "release"))                           \
+                        runtime_release(),                                   \
+                                mak4_port_buf_printf(&out, "%s", (rmsg));    \
+                else                                                         \
+                        runtime_handle(c[1] && *c[1] ? 2 : 1, c, &out);      \
+                objc_autoreleasePoolPop(pl);                                 \
+                snprintf((char *)c[2], 512, "%s", out.data ? out.data : ""); \
+                free(out.data);                                              \
+        }                                                                    \
+        __attribute__((visibility("default"))) const char *fn(               \
+                const char *cmd, const char *arg)                            \
+        {                                                                    \
+                static char rp[16][512];                                     \
+                static unsigned nx;                                          \
+                unsigned s = __atomic_fetch_add(&nx, 1, 0) % 16;             \
+                const char *ctx[3] = { cmd, arg, rp[s] };                    \
+                if (pthread_main_np())                                       \
+                        fn##_m_(ctx);                                        \
+                else                                                         \
+                        dispatch_sync_f(dispatch_get_main_queue(), ctx,      \
+                                        fn##_m_);                            \
+                return rp[s];                                                \
         }
