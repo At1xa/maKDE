@@ -1,439 +1,331 @@
-/* buttons-export OUTDIR [COLORS [DARK_COLORS]]: KDE Oxygen-style window buttons. */
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
+/* buttons-export OUTDIR [COLORS [DARK_COLORS]]: Oxygen window buttons. */
 #include <ImageIO/ImageIO.h>
-#include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
+#include <strings.h>
+#include "../image.h"
+#include "../kde-core.h"
 #include "../util.h"
 #include "metrics.h"
-
-#define OXYGEN_PI 3.14159265358979323846
-#define RGBC(r, g, b) { (r) / 255.0, (g) / 255.0, (b) / 255.0, 1.0, 1 }
-#define FX_INACTIVE { 0, 1, 2, 0.0, -0.9, 0.25, 1 }
-#define FX_DISABLED { 2, 0, 1, 0.1, 0.0, 0.65, 1 }
-
-enum { SHADE_LIGHT, SHADE_MIDLIGHT, SHADE_MID, SHADE_DARK, SHADE_SHADOW };
-enum { BTN_CLOSE, BTN_MINIMIZE, BTN_MAXIMIZE, BTN_RESTORE };
-enum { ST_ACTIVE, ST_INACTIVE, ST_HOVER, ST_PRESSED, ST_DISABLED };
-
-struct rgba { double r, g, b, a; int valid; };
-struct hcy { double h, c, y, a; };
-struct effects { int intensity, color, contrast; double intensity_amount, color_amount, contrast_amount; int enabled; };
-struct scheme {
-	struct rgba button_bg, button_text, window_bg, window_text, view_bg, decoration_hover, negative_text;
-	double contrast;
-	struct effects inactive, disabled;
+#define Q struct rgba
+#define R(r, g, b, a) ((Q){ (r), (g), (b), (a) })
+#define CL(x) fmin(1, fmax(0, (x)))
+#define GM(x) pow(CL(x), 2.2)
+#define LM(c) (GM((c).r) * YC[0] + GM((c).g) * YC[1] + GM((c).b) * YC[2])
+#define CRY(a, b) (fmax(a, b) + .05) / (fmin(a, b) + .05)
+#define CR(a, b) CRY(LM(a), LM(b))
+#define MX(x, y) (CL((x) * a0 + ((y) * b0 - (x) * a0) * t) / al)
+#define GBM(n, c) CGBitmapContextCreate(0, (n), (n), 8, (n) * 4, c, 8194)
+#define CG(f, ...) CGContext##f(__VA_ARGS__)
+#define RC CGRectMake
+#define PT CGPointMake
+#define IB kde_ini_get_buf
+#define I(c, x) ((c) ? (void)(x) : (void)0)
+#define DIE(c, ...) I((c), die(__VA_ARGS__))
+struct rgba {
+	double r, g, b, a;
 };
-
+struct sc {
+	Q c[6];
+	double k, v[2][3];
+	int m[2][3], on[2];
+};
 char *argv0 = "buttons-export";
-static const double hcy_yc[3] = { 0.2126, 0.7152, 0.0722 };
-static const struct scheme default_schemes[2] = {
-	{ RGBC(223, 220, 217), RGBC(34, 31, 30), RGBC(214, 210, 208), RGBC(34, 31, 30),
-	  RGBC(255, 255, 255), RGBC(110, 214, 255), RGBC(191, 3, 3), 0.7, FX_INACTIVE, FX_DISABLED },
-	{ RGBC(57, 53, 50), RGBC(255, 234, 225), RGBC(38, 36, 35), RGBC(255, 232, 223),
-	  RGBC(30, 29, 29), RGBC(255, 229, 208), RGBC(191, 3, 3), 0.7, FX_INACTIVE, FX_DISABLED }
-};
-
-static struct rgba rgba_f(double r, double g, double b, double a) { struct rgba c = { r, g, b, a, 1 }; return c; }
-static double clamp01(double a) { return a < 1.0 ? (a > 0.0 ? a : 0.0) : 1.0; }
-static double hcy_gamma(double n) { return pow(clamp01(n), 2.2); }
-static double hcy_igamma(double n) { return pow(clamp01(n), 1.0 / 2.2); }
-static double color_luma(struct rgba c) { return hcy_gamma(c.r) * hcy_yc[0] + hcy_gamma(c.g) * hcy_yc[1] + hcy_gamma(c.b) * hcy_yc[2]; }
-static double contrast_for_luma(double y1, double y2) { return y1 > y2 ? (y1 + 0.05) / (y2 + 0.05) : (y2 + 0.05) / (y1 + 0.05); }
-static double contrast_ratio(struct rgba c1, struct rgba c2) { return contrast_for_luma(color_luma(c1), color_luma(c2)); }
-
-static struct hcy color_to_hcy(struct rgba c) {
-	double r = hcy_gamma(c.r), g = hcy_gamma(c.g), b = hcy_gamma(c.b);
-	double p = fmax(fmax(r, g), b), n = fmin(fmin(r, g), b), d = 6.0 * (p - n);
-	struct hcy out;
-	out.a = c.a;
-	out.y = r * hcy_yc[0] + g * hcy_yc[1] + b * hcy_yc[2];
-	if (n == p) out.h = 0.0;
-	else if (r == p) out.h = (g - b) / d;
-	else if (g == p) out.h = ((b - r) / d) + (1.0 / 3.0);
-	else out.h = ((r - g) / d) + (2.0 / 3.0);
-	out.c = (r == g && g == b) ? 0.0 : fmax((out.y - n) / out.y, (p - out.y) / (1.0 - out.y));
-	return out;
+static const double YC[3] = { 0.2126, 0.7152, 0.0722 };
+static Q
+hcy(Q in, double ky, double dy, double kc)
+{
+	static const char pm[19] = "\0\1\2\1\0\2\1\2\0\2\1\0\2\0\1\0\2\1";
+	double r = GM(in.r), g = GM(in.g), b = GM(in.b);
+	double p = fmax(fmax(r, g), b), n = fmin(fmin(r, g), b);
+	double d = 6 * (p - n), y0 = r * YC[0] + g * YC[1] + b * YC[2];
+	double ch = r == g && g == b ?
+	                    0 :
+	                    fmax((y0 - n) / y0, (p - y0) / (1 - y0));
+	double c = CL(ch * kc), y = CL(y0 * ky + dy), h0 = 0, rem, hs, th, tm;
+	double t[3], o[3] = { 0 };
+	int s, i;
+	const char *q;
+	h0 = n == p ? 0 :
+	     r == p ? (g - b) / d :
+	     g == p ? (b - r) / d + 1. / 3 :
+	              (r - g) / d + 2. / 3;
+	rem = fmod(h0, 1), hs = (rem < 0 ? 1 + rem : rem > 0 ? rem : 0) * 6;
+	s = hs < 0 ? 0 : hs > 5 ? 5 : (int)hs, q = pm + s * 3;
+	th = (s & 1) ? s + 1 - hs : hs - s;
+	tm = YC[(int)q[0]] + YC[(int)q[1]] * th;
+	t[0] = tm >= y ? y + y * c * (1 - tm) / tm : y + (1 - y) * c;
+	t[1] = y +
+	       (tm >= y ? y : 1 - y) * c * (th - tm) / (tm >= y ? tm : 1 - tm);
+	t[2] = tm >= y ? y - y * c : y - (1 - y) * c * tm / (1 - tm);
+	for (i = 0; i < 3; i++)
+		o[(int)q[i]] = pow(CL(t[i]), 1. / 2.2);
+	return R(o[0], o[1], o[2], in.a);
 }
-
-static struct rgba hcy_to_color(struct hcy in) {
-	static const int perm[6][3] = { { 0, 1, 2 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 1, 0 }, { 2, 0, 1 }, { 0, 2, 1 } };
-	double rem = fmod(in.h, 1.0), h = rem < 0.0 ? 1.0 + rem : (rem > 0.0 ? rem : 0.0);
-	double c = clamp01(in.c), y = clamp01(in.y), hs = h * 6.0, th, tm, tp, to, tn, rgb[3] = { 0 };
-	int s = (int)hs;
-	s = s < 0 ? 0 : (s > 5 ? 5 : s);
-	th = (s & 1) ? (double)(s + 1) - hs : hs - (double)s;
-	tm = hcy_yc[perm[s][0]] + hcy_yc[perm[s][1]] * th;
-	if (tm >= y) {
-		tp = y + y * c * (1.0 - tm) / tm; to = y + y * c * (th - tm) / tm; tn = y - (y * c);
-	} else {
-		tp = y + (1.0 - y) * c; to = y + (1.0 - y) * c * (th - tm) / (1.0 - tm); tn = y - (1.0 - y) * c * tm / (1.0 - tm);
-	}
-	rgb[perm[s][0]] = hcy_igamma(tp); rgb[perm[s][1]] = hcy_igamma(to); rgb[perm[s][2]] = hcy_igamma(tn);
-	return rgba_f(rgb[0], rgb[1], rgb[2], in.a);
+static Q
+mix(Q a, Q b, double t)
+{
+	double a0 = a.a, b0 = b.a, al = a0 + (b0 - a0) * t;
+	return t <= 0 || isnan(t) ? a :
+	       t >= 1             ? b :
+	       al <= 0 ? R(0, 0, 0, 0) :
+	                 R(MX(a.r, b.r), MX(a.g, b.g), MX(a.b, b.b), al);
 }
-
-static struct rgba mix_color(struct rgba c1, struct rgba c2, double bias) {
-	double a;
-	if (bias <= 0.0 || isnan(bias)) return c1;
-	if (bias >= 1.0) return c2;
-	if ((a = c1.a + (c2.a - c1.a) * bias) <= 0.0) return rgba_f(0.0, 0.0, 0.0, 0.0);
-	return rgba_f(clamp01(c1.r * c1.a + (c2.r * c2.a - c1.r * c1.a) * bias) / a,
-	              clamp01(c1.g * c1.a + (c2.g * c2.a - c1.g * c1.a) * bias) / a,
-	              clamp01(c1.b * c1.a + (c2.b * c2.a - c1.b * c1.a) * bias) / a, a);
+static Q
+shade(Q c, int r, double k)
+{
+	static const double t[12] = { .05,  .01,  .03, .95, .2,  .6,
+	                              -.04, -.04, -.1, -.4, -.4, -.9 };
+	double y = LM(c), da;
+	int hi = (y > .93) * 6;
+	k = fmin(1, fmax(-1, k));
+	if (y < .006 || y > .93)
+		return hcy(c, 1, t[r + hi] + t[r + 3 + hi] * k, 1);
+	if (!r)
+		return hcy(c, 1, (.05 + y * .55) * (.25 + k * .75), 1);
+	da = -y * (.55 + k * .35);
+	return r == 1 ? hcy(c, 1, (.35 + .15 * y) * da, 1) :
+	                hcy(hcy(c, 1, da, 1), 1 - (.5 + .3 * y), 0, 1);
 }
-
-static struct rgba hcy_adjust(struct rgba color, double ky, double dy, double kc) {
-	struct hcy c = color_to_hcy(color);
-	c.y = clamp01(c.y * ky + dy); c.c = clamp01(c.c * kc);
-	return hcy_to_color(c);
-}
-
-static struct rgba scheme_shade(struct rgba color, int role, double contrast) {
-	static const double lo_b[5] = { 0.05, 0.03, 0.01, 0.02, 0.03 }, lo_k[5] = { 0.95, 0.60, 0.20, 0.40, 0.60 };
-	static const double hi_b[5] = { -0.04, -0.02, -0.04, -0.06, -0.10 }, hi_k[5] = { -0.40, -0.20, -0.40, -0.60, -0.90 };
-	double y = color_luma(color), light_amt, dark_amt;
-	contrast = contrast < 1.0 ? (contrast > -1.0 ? contrast : -1.0) : 1.0;
-	if (y < 0.006) return hcy_adjust(color, 1.0, lo_b[role] + lo_k[role] * contrast, 1.0);
-	if (y > 0.93) return hcy_adjust(color, 1.0, hi_b[role] + hi_k[role] * contrast, 1.0);
-	light_amt = (0.05 + y * 0.55) * (0.25 + contrast * 0.75);
-	dark_amt = -y * (0.55 + contrast * 0.35);
-	if (role == SHADE_LIGHT) return hcy_adjust(color, 1.0, light_amt, 1.0);
-	if (role == SHADE_MIDLIGHT) return hcy_adjust(color, 1.0, (0.15 + 0.35 * (1.0 - y)) * light_amt, 1.0);
-	if (role == SHADE_MID) return hcy_adjust(color, 1.0, (0.35 + 0.15 * y) * dark_amt, 1.0);
-	if (role == SHADE_DARK) return hcy_adjust(color, 1.0, dark_amt, 1.0);
-	return hcy_adjust(hcy_adjust(color, 1.0, dark_amt, 1.0), 1.0 - (0.5 + 0.3 * y), 0.0, 1.0);
-}
-
-static struct rgba kde4_tint(struct rgba base, struct rgba color, double amount) {
-	double base_luma, ri, target, lo = 0.0, hi = 1.0, a;
-	struct rgba result = base;
-	struct hcy h;
+static Q
+fx(const struct sc *s, int j, Q c, Q bg, int fg)
+{
+	const int *m = s->m[j];
+	const double *v = s->v[j];
+	double by, lo, hi, a, tg;
+	Q r;
 	int i;
-	if (amount <= 0.0 || isnan(amount)) return base;
-	if (amount >= 1.0) return color;
-	base_luma = color_luma(base);
-	ri = contrast_for_luma(base_luma, color_luma(color));
-	target = 1.0 + (ri + 1.0) * amount * amount * amount;
-	for (i = 0; i < 12; i++) {
-		a = 0.5 * (lo + hi);
-		h = color_to_hcy(mix_color(base, color, pow(a, 0.3)));
-		h.y = base_luma + (h.y - base_luma) * a;
-		result = hcy_to_color(h);
-		if (contrast_ratio(base, result) > target) hi = a; else lo = a;
+	if (!s->on[j])
+		return c;
+	if (fg && m[2] == 1)
+		c = mix(c, bg, v[2]);
+	else if (fg && m[2] == 2 && v[2] >= 1)
+		c = bg;
+	else if (fg && m[2] == 2 && v[2] > 0 && !isnan(v[2])) {
+		by = LM(c), lo = 0, hi = 1, r = c;
+		tg = 1 + (CRY(by, LM(bg)) + 1) * v[2] * v[2] * v[2];
+		for (i = 0; i < 12; i++)
+			a = .5 * (lo + hi),
+			r = hcy(mix(c, bg, pow(a, .3)), a, by * (1 - a), 1),
+			*(CR(c, r) > tg ? &hi : &lo) = a;
+		c = r;
 	}
-	return result;
+	c = m[0] == 2 ? hcy(c, 1 - v[0], 0, 1) : c;
+	return m[1] == 1 ? hcy(c, 1, 0, 1 - v[1]) : c;
 }
-
-static struct rgba fx_background(struct effects fx, struct rgba c) {
-	if (!fx.enabled) return c;
-	if (fx.intensity == 2) c = hcy_adjust(c, 1.0 - fx.intensity_amount, 0.0, 1.0);
-	if (fx.color == 1) c = hcy_adjust(c, 1.0, 0.0, 1.0 - fx.color_amount);
-	return c;
-}
-
-static struct rgba fx_foreground(struct effects fx, struct rgba fg, struct rgba bg) {
-	if (!fx.enabled) return fg;
-	if (fx.contrast == 1) fg = mix_color(fg, bg, fx.contrast_amount);
-	else if (fx.contrast == 2) fg = kde4_tint(fg, bg, fx.contrast_amount);
-	return fx_background(fx, fg);
-}
-
-static char *trim_span(char *s) {
-	size_t n;
-	while (*s && isspace((unsigned char)*s)) s++;
-	n = strlen(s);
-	while (n > 0 && isspace((unsigned char)s[n - 1])) s[--n] = '\0';
-	return s;
-}
-
-static void apply_effect_key(struct effects *fx, const char *key, const char *val) {
-	if (!strcmp(key, "Enable")) fx->enabled = !strcmp(val, "true") || !strcmp(val, "True") || !strcmp(val, "TRUE") || !strcmp(val, "1");
-	else if (!strcmp(key, "IntensityEffect")) fx->intensity = atoi(val);
-	else if (!strcmp(key, "IntensityAmount")) fx->intensity_amount = strtod(val, NULL);
-	else if (!strcmp(key, "ColorEffect")) fx->color = atoi(val);
-	else if (!strcmp(key, "ColorAmount")) fx->color_amount = strtod(val, NULL);
-	else if (!strcmp(key, "ContrastEffect")) fx->contrast = atoi(val);
-	else if (!strcmp(key, "ContrastAmount")) fx->contrast_amount = strtod(val, NULL);
-}
-
-static int load_scheme(const char *path, struct scheme *out) {
-	struct rgba hover[3] = { { 0 } };
-	struct { const char *grp, *key; struct rgba *dst; } map[9] = {
-		{ "Colors:Button", "BackgroundNormal", &out->button_bg }, { "Colors:Button", "ForegroundNormal", &out->button_text },
-		{ "Colors:Window", "BackgroundNormal", &out->window_bg }, { "Colors:Window", "ForegroundNormal", &out->window_text },
-		{ "Colors:Window", "DecorationHover", &hover[1] }, { "Colors:Window", "ForegroundNegative", &out->negative_text },
-		{ "Colors:View", "BackgroundNormal", &out->view_bg }, { "Colors:View", "DecorationHover", &hover[2] },
-		{ "Colors:Selection", "BackgroundNormal", &hover[0] }
+static int
+load_sc(const char *pa, struct sc *o, int dk)
+{
+	static const unsigned char rgb[36] = {
+		214, 210, 208, 223, 220, 217, 34,  31,  30,  34,  31, 30,
+		110, 214, 255, 191, 3,   3,   38,  36,  35,  57,  53, 50,
+		255, 232, 223, 255, 234, 225, 255, 229, 208, 191, 3,  3
 	};
-	char *text = read_text(path), *p, *nl, *s, *eq, *key, *val, group[256] = "";
-	int i, r, g, b;
-	if (!text) return 0;
-	*out = default_schemes[0];
-	for (p = text; *p; p = nl ? nl + 1 : p + strlen(p)) {
-		if ((nl = strchr(p, '\n'))) *nl = '\0';
-		s = trim_span(p);
-		if (!*s || *s == '#' || *s == ';') continue;
-		if (s[0] == '[') {
-			char *end = strchr(s, ']');
-			if (end) { *end = '\0'; snprintf(group, sizeof(group), "%s", s + 1); }
-			continue;
-		}
-		if (!(eq = strchr(s, '='))) continue;
-		*eq = '\0'; key = trim_span(s); val = trim_span(eq + 1);
-		for (i = 0; i < 9; i++)
-			if (!strcmp(group, map[i].grp) && !strcmp(key, map[i].key) && sscanf(val, " %d , %d , %d", &r, &g, &b) == 3)
-				*map[i].dst = rgba_f(r / 255.0, g / 255.0, b / 255.0, 1.0);
-		if (!strcmp(group, "KDE") && !strcmp(key, "contrast")) out->contrast = clamp01(strtod(val, NULL) / 10.0);
-		else if (!strcmp(group, "ColorEffects:Inactive") || !strcmp(group, "ColorEffects:Disabled"))
-			apply_effect_key(group[13] == 'I' ? &out->inactive : &out->disabled, key, val);
+	static const char *const cg[4] = { "Colors:Window", "Colors:Button",
+	                                   "Colors:Selection", "Colors:View" };
+	static const char *const ck[4] = { "BackgroundNormal",
+	                                   "ForegroundNormal",
+	                                   "DecorationHover",
+	                                   "ForegroundNegative" };
+	static const char ci[25] =
+		"\0\0\0\1\0\1\0\1\2\1\1\3\2\0\4\0\2\4\3\2\4\0\3\5";
+	static const char *const fg[2] = { "ColorEffects:Inactive",
+	                                   "ColorEffects:Disabled" };
+	static const char *const ek[6] = {
+		"IntensityEffect", "ColorEffect", "ContrastEffect",
+		"IntensityAmount", "ColorAmount", "ContrastAmount"
+	};
+	static const struct sc dft = { { { 0 } },
+	                               .7,
+	                               { { 0, -.9, .25 }, { .1, 0, .65 } },
+	                               { { 0, 1, 2 }, { 2, 0, 1 } },
+	                               { 1, 1 } };
+	const unsigned char *q = rgb + dk * 18;
+	char *tx = pa ? read_text(pa) : 0, v[128];
+	struct kde_rgb c;
+	int i, j;
+	if (pa && !tx)
+		return 0;
+	for (*o = dft, i = 0; i < 6; i++)
+		o->c[i] = R(q[i * 3] / 255., q[i * 3 + 1] / 255.,
+		            q[i * 3 + 2] / 255., 1);
+	if (!tx)
+		return 1;
+	for (i = 0; i < 8; i++)
+		I(IB(tx, cg[(int)ci[i * 3]], ck[(int)ci[i * 3 + 1]], v, 128) &&
+		          kde_parse_color(v, &c),
+		  o->c[(int)ci[i * 3 + 2]] =
+		          R(c.r / 255., c.g / 255., c.b / 255., 1));
+	I(IB(tx, "KDE", "contrast", v, 128), o->k = CL(strtod(v, 0) / 10));
+	for (j = 0; j < 2; j++) {
+		I(IB(tx, fg[j], "Enable", v, 128),
+		  o->on[j] = !strcasecmp(v, "true") || !strcmp(v, "1"));
+		for (i = 0; i < 6; i++)
+			I(IB(tx, fg[j], ek[i], v, 128),
+			  i < 3 ? (void)(o->m[j][i] = atoi(v)) :
+			          (void)(o->v[j][i - 3] = strtod(v, 0)));
 	}
-	free(text);
-	for (i = 0; i < 3; i++) if (hover[i].valid) out->decoration_hover = hover[i];
-	return 1;
+	return free(tx), 1;
 }
-
-static struct rgba calc_light_color(struct rgba c, double contrast) {
-	return color_luma(scheme_shade(c, SHADE_LIGHT, 0.5)) < color_luma(c) ? c : scheme_shade(c, SHADE_LIGHT, contrast);
-}
-static struct rgba calc_dark_color(struct rgba c, double contrast) {
-	return color_luma(scheme_shade(c, SHADE_MID, 0.5)) > color_luma(c) ?
-	    mix_color(calc_light_color(c, contrast), c, 0.3 + 0.7 * contrast) : scheme_shade(c, SHADE_MID, contrast);
-}
-static struct rgba calc_shadow_color(struct rgba c, double contrast) {
-	struct rgba mixed = mix_color(rgba_f(0.0, 0.0, 0.0, 1.0), c, c.a);
-	struct rgba out = color_luma(scheme_shade(c, SHADE_MID, 0.5)) > color_luma(c) ? mixed : scheme_shade(mixed, SHADE_SHADOW, contrast);
-	out.a = c.a;
-	return out;
-}
-
-static CGGradientRef make_gradient(CGColorSpaceRef cs, const struct rgba *cols, const CGFloat *locs, size_t n) {
-	CGFloat comps[40];
+static void
+dgrad(CGContextRef cx, CGColorSpaceRef cs, const Q *co, const CGFloat *lc,
+      size_t n, int rad, double y0, double r0, double r1)
+{
+	CGFloat cp[36];
+	CGGradientRef g;
 	size_t i;
-	for (i = 0; i < n; i++) {
-		comps[i * 4] = cols[i].r; comps[i * 4 + 1] = cols[i].g;
-		comps[i * 4 + 2] = cols[i].b; comps[i * 4 + 3] = cols[i].a;
-	}
-	return CGGradientCreateWithColorComponents(cs, comps, locs, n);
-}
-
-static void draw_radial(CGContextRef ctx, CGColorSpaceRef cs, const struct rgba *cols, const CGFloat *locs, size_t n, CGPoint center, double r0, double r1, int size) {
-	CGGradientRef g = make_gradient(cs, cols, locs, n);
-	CGContextSaveGState(ctx);
-	CGContextAddEllipseInRect(ctx, CGRectMake(0, 0, size, size));
-	CGContextClip(ctx);
-	CGContextDrawRadialGradient(ctx, g, center, r0, center, r1, kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-	CGContextRestoreGState(ctx);
+	for (i = 0; i < n; i++)
+		cp[i * 4] = co[i].r, cp[i * 4 + 1] = co[i].g,
+		       cp[i * 4 + 2] = co[i].b, cp[i * 4 + 3] = co[i].a;
+	g = CGGradientCreateWithColorComponents(cs, cp, lc, n);
+	if (rad)
+		CG(SaveGState, cx), CG(AddEllipseInRect, cx, RC(0, 0, 21, 21)),
+			CG(Clip, cx),
+			CG(DrawRadialGradient, cx, g, PT(10.5, y0), r0,
+			   PT(10.5, y0), r1, 3),
+			CG(RestoreGState, cx);
+	else
+		CG(DrawLinearGradient, cx, g, PT(0, r0), PT(0, r1), 3);
 	CGGradientRelease(g);
 }
-
-static void draw_linear(CGContextRef ctx, CGColorSpaceRef cs, struct rgba c0, struct rgba c1, double y0, double y1) {
-	struct rgba cols[2] = { c0, c1 };
-	CGFloat locs[2] = { 0.0, 1.0 };
-	CGGradientRef g = make_gradient(cs, cols, locs, 2);
-	CGContextDrawLinearGradient(ctx, g, CGPointMake(0.0, y0), CGPointMake(0.0, y1), kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-	CGGradientRelease(g);
-}
-
-static void draw_shadow(CGContextRef ctx, CGColorSpaceRef cs, struct rgba color, int size) {
-	double m = (double)(size - 2) * 0.5, k0 = (m - 4.0) / m;
-	struct rgba cols[9];
-	CGFloat locs[9];
-	int i;
-	for (i = 0; i < 8; i++) { locs[i] = (CGFloat)i * 0.125; cols[i] = color; cols[i].a *= (cos(OXYGEN_PI * i * 0.125) + 1.0) * 0.45; }
-	locs[8] = 1.0; cols[8] = color; cols[8].a = 0.0;
-	draw_radial(ctx, cs, cols, locs, 9, CGPointMake(m + 1.0, m + 1.8), k0 * m, m, size);
-}
-
-static void draw_outer_glow(CGContextRef ctx, CGColorSpaceRef cs, struct rgba color, int size) {
-	double m = (double)size * 0.5, width = 3.0, bias = 0.6 * 14.0 / (double)size, gm = m + bias - 0.9;
-	double k0 = (m - width + bias) / gm, inner = (double)size - 2.0 * width - 1.5;
-	struct rgba cols[8];
-	CGFloat locs[8];
-	int i;
-	for (i = 0; i < 8; i++) { locs[i] = (CGFloat)i / 8.0; cols[i] = color; cols[i].a *= 1.0 - sqrt((double)i / 8.0); }
-	draw_radial(ctx, cs, cols, locs, 8, CGPointMake(m, m), k0 * gm, gm, size);
-	CGContextSaveGState(ctx);
-	CGContextSetBlendMode(ctx, kCGBlendModeDestinationOut);
-	CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 1.0);
-	CGContextFillEllipseInRect(ctx, CGRectMake(width + 0.5, width + 0.5, inner, inner));
-	CGContextRestoreGState(ctx);
-}
-
-static void windeco_button(CGContextRef ctx, CGColorSpaceRef cs, struct rgba color, struct rgba glow, int sunken, double contrast) {
-	struct rgba light = calc_light_color(color, contrast), dark = calc_dark_color(color, contrast);
-	double pen = 0.7;
-	CGContextSaveGState(ctx);
-	CGContextSaveGState(ctx);
-	CGContextTranslateCTM(ctx, 0.0, -1.4);
-	draw_shadow(ctx, cs, calc_shadow_color(color, contrast), 21);
-	if (glow.valid) draw_outer_glow(ctx, cs, glow, 21);
-	CGContextRestoreGState(ctx);
-	CGContextScaleCTM(ctx, 21.0 / 18.0, 21.0 / 18.0);
-	CGContextTranslateCTM(ctx, 0.0, 0.5 - 0.668);
-	CGContextSaveGState(ctx);
-	CGContextAddEllipseInRect(ctx, CGRectMake(0.5 * (18.0 - 12.33), 1.665, 12.33, 12.33));
-	CGContextClip(ctx);
-	draw_linear(ctx, cs, sunken ? dark : light, sunken ? light : dark, 1.665, 12.33 + 1.665);
-	CGContextRestoreGState(ctx);
-	CGContextSaveGState(ctx);
-	CGContextAddEllipseInRect(ctx, CGRectMake(0.5 * (18.0 - 12.33 + pen), 1.665 + pen, 12.33 - pen, 12.33 - pen));
-	CGContextSetLineWidth(ctx, pen);
-	CGContextReplacePathWithStrokedPath(ctx);
-	CGContextClip(ctx);
-	draw_linear(ctx, cs, light, dark, 1.665, 2.0 * 12.33 + 1.665);
-	CGContextRestoreGState(ctx);
-	CGContextRestoreGState(ctx);
-}
-
-static void draw_icon(CGContextRef ctx, CGColorSpaceRef cs, struct rgba c, int kind) {
-	static const double segs[3][2][4] = {
-		[BTN_CLOSE] = { { 7.5, 7.5, 13.5, 13.5 }, { 13.5, 7.5, 7.5, 13.5 } },
-		[BTN_MINIMIZE] = { { 7.5, 9.5, 10.5, 12.5 }, { 10.5, 12.5, 13.5, 9.5 } },
-		[BTN_MAXIMIZE] = { { 7.5, 11.5, 10.5, 8.5 }, { 10.5, 8.5, 13.5, 11.5 } }
+static void
+render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
+       const char *out)
+{
+	static const CGPoint pts[16] = {
+		{ 7.5, 7.5 },  { 13.5, 13.5 }, { 13.5, 7.5 },  { 7.5, 13.5 },
+		{ 7.5, 9.5 },  { 10.5, 12.5 }, { 10.5, 12.5 }, { 13.5, 9.5 },
+		{ 7.5, 11.5 }, { 10.5, 8.5 },  { 10.5, 8.5 },  { 13.5, 11.5 },
+		{ 10.5, 7.5 }, { 13.5, 10.5 }, { 10.5, 13.5 }, { 7.5, 10.5 }
 	};
-	static const double diamond[4][2] = { { 9.0, 6.0 }, { 12.0, 9.0 }, { 9.0, 12.0 }, { 6.0, 9.0 } };
-	CGFloat comps[4] = { c.r, c.g, c.b, c.a };
-	CGColorRef col = CGColorCreate(cs, comps);
-	int i;
-	CGContextSetStrokeColorWithColor(ctx, col);
-	CGColorRelease(col);
-	if (kind == BTN_RESTORE) {
-		CGContextSaveGState(ctx);
-		CGContextTranslateCTM(ctx, 1.5, 1.5);
-		CGContextBeginPath(ctx);
-		CGContextMoveToPoint(ctx, diamond[0][0], diamond[0][1]);
-		for (i = 1; i < 4; i++) CGContextAddLineToPoint(ctx, diamond[i][0], diamond[i][1]);
-		CGContextClosePath(ctx); CGContextStrokePath(ctx); CGContextRestoreGState(ctx);
-		return;
-	}
-	for (i = 0; i < 2; i++) {
-		CGContextBeginPath(ctx);
-		CGContextMoveToPoint(ctx, segs[kind][i][0], segs[kind][i][1]);
-		CGContextAddLineToPoint(ctx, segs[kind][i][2], segs[kind][i][3]);
-		CGContextStrokePath(ctx);
-	}
-}
-
-static CGContextRef new_bitmap_ctx(CGColorSpaceRef cs, int w, int h) {
-	CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
-		(CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little));
-	if (!ctx) die("CGBitmapContextCreate failed");
-	CGContextSetAllowsAntialiasing(ctx, true);
-	CGContextSetShouldAntialias(ctx, true);
-	return ctx;
-}
-
-static void write_png(CGImageRef img, const char *path) {
-	CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-	CGImageDestinationRef dst;
-	int ok;
-	if (!url) die("cannot write %s", path);
-	dst = CGImageDestinationCreateWithURL(url, CFSTR("public.png"), 1, NULL);
-	CFRelease(url);
-	if (!dst) die("cannot write %s", path);
-	CGImageDestinationAddImage(dst, img, NULL);
-	ok = CGImageDestinationFinalize(dst);
-	CFRelease(dst);
-	if (!ok) die("cannot write %s", path);
-}
-
-static void render_button(int kind, int state, int size, int scale, const struct scheme *scheme, const char *out_path) {
-	struct rgba active_base = kind == BTN_CLOSE ? scheme->window_bg : scheme->button_bg;
-	struct rgba active_text = kind == BTN_CLOSE ? scheme->window_text : scheme->button_text;
-	struct rgba base = active_base, color = active_text, glow = { 0 };
-	int slab_size = 21 * size / 22, img_px = size * scale, slab_px = slab_size * scale;
-	double offset = 0.5 * (size - slab_size);
-	long ox = lround(offset * scale);
-	CGColorSpaceRef cs;
-	CGContextRef slab, ctx;
-	CGImageRef slab_img, out_img;
-
-	if (state == ST_INACTIVE) {
-		struct rgba inactive_text = fx_foreground(scheme->inactive, active_text, active_base);
-		double ref_ratio = contrast_ratio(active_base, mix_color(active_base, active_text, 0.4));
-		double target = ref_ratio > 2.5 ? ref_ratio : 2.5;
-		base = fx_background(scheme->inactive, active_base);
-		if (contrast_ratio(base, inactive_text) >= target) {
-			double lo = 0.0, hi = 1.0;
-			int i;
-			for (i = 0; i < 16; i++) {
-				double a = 0.5 * (lo + hi), ratio;
-				color = mix_color(base, inactive_text, a);
-				ratio = contrast_ratio(base, color);
-				if (fabs(ratio - target) < 0.01) break;
-				if (ratio > target) hi = a; else lo = a;
-			}
-		} else color = inactive_text;
-	} else if (state == ST_DISABLED) {
-		base = fx_background(scheme->disabled, active_base);
-		color = fx_foreground(scheme->disabled, active_text, active_base);
-	}
-	if (state == ST_HOVER || state == ST_PRESSED)
-		color = glow = kind == BTN_CLOSE ? scheme->negative_text : scheme->decoration_hover;
-
-	if (!(cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB))) die("CGColorSpaceCreateWithName failed");
-	slab = new_bitmap_ctx(cs, slab_px, slab_px);
-	ctx = new_bitmap_ctx(cs, img_px, img_px);
-	CGContextTranslateCTM(slab, 0.0, (double)slab_px);
-	CGContextScaleCTM(slab, (double)slab_px / 21.0, -(double)slab_px / 21.0);
-	windeco_button(slab, cs, base, glow, state == ST_PRESSED, scheme->contrast);
-	if (!(slab_img = CGBitmapContextCreateImage(slab))) die("CGBitmapContextCreateImage failed");
-	CGContextRelease(slab);
-
-	CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-	CGContextDrawImage(ctx, CGRectMake((double)ox, (double)(img_px - ox - slab_px), (double)slab_px, (double)slab_px), slab_img);
-	CGImageRelease(slab_img);
-	CGContextTranslateCTM(ctx, 0.0, (double)img_px);
-	CGContextScaleCTM(ctx, 1.0, -1.0);
-	CGContextTranslateCTM(ctx, offset * scale, offset * scale);
-	CGContextScaleCTM(ctx, (double)img_px / 22.0, (double)img_px / 22.0);
-	CGContextSetLineWidth(ctx, 1.2);
-	CGContextSetLineCap(ctx, kCGLineCapRound);
-	CGContextSetLineJoin(ctx, kCGLineJoinRound);
-	CGContextTranslateCTM(ctx, 0.0, 1.5);
-	draw_icon(ctx, cs, calc_light_color(base, scheme->contrast), kind);
-	CGContextTranslateCTM(ctx, 0.0, -1.5);
-	draw_icon(ctx, cs, color, kind);
-	if (!(out_img = CGBitmapContextCreateImage(ctx))) die("CGBitmapContextCreateImage failed");
-	CGContextRelease(ctx); CGColorSpaceRelease(cs);
-	write_png(out_img, out_path);
-	CGImageRelease(out_img);
-}
-
-int main(int argc, char **argv) {
-	static const char *const kinds[4] = { "close", "minimize", "maximize", "restore" };
-	static const char *const states[5] = { "active", "inactive", "hover", "pressed", "disabled" };
-	struct scheme schemes[2] = { default_schemes[0], default_schemes[1] };
-	int size = MAK4_BUTTON_LOGICAL_SIZE, count = 0, k, s, scale, dark;
-
-	if (argc < 2 || argc > 4) return fputs("usage: buttons-export OUTDIR [COLORS [DARK_COLORS]]\n", stderr), 2;
-	if (argc >= 3) {
-		if (!load_scheme(argv[2], &schemes[0])) die("cannot read color scheme %s", argv[2]);
-		if (argc == 4) {
-			if (!load_scheme(argv[3], &schemes[1])) die("cannot read color scheme %s", argv[3]);
-		} else {
-			const char *slash = strrchr(argv[2], '/'), *bn = slash ? slash + 1 : argv[2];
-			schemes[1] = schemes[0];
-			if (!strcmp(bn, "Oxygen.colors")) {
-				char *sib = pathf("%.*sOxygenDark.colors", (int)(bn - argv[2]), argv[2]);
-				load_scheme(sib, &schemes[1]); free(sib);
-			}
+	Q ab = s->c[k != 0], at = s->c[2 + (k != 0)], bs = ab, col = at;
+	Q gl = { 0 }, lt, dk, sh, c9[9], lc[2], it, ic;
+	CGFloat ls[9], ll[2] = { 0, 1 }, cp[4];
+	int sz = MAK4_BUTTON_LOGICAL_SIZE, ssz = 21 * sz / 22;
+	int px = sz * sc, spx = ssz * sc, i;
+	double off = .5 * (sz - ssz), kk = s->k, tg, lo, hi, a, r;
+	long ox = lround(off * sc);
+	CGContextRef sl, cx;
+	CGImageRef si, oi;
+	CGColorRef cc;
+	if (st == 1) {
+		it = fx(s, 0, at, ab, 1),
+		tg = fmax(CR(ab, mix(ab, at, .4)), 2.5);
+		bs = fx(s, 0, ab, ab, 0), col = it, lo = 0, hi = 1;
+		for (i = 0; CR(bs, it) >= tg && i < 16; i++) {
+			a = .5 * (lo + hi), col = mix(bs, it, a);
+			if (fabs((r = CR(bs, col)) - tg) < .01)
+				break;
+			*(r > tg ? &hi : &lo) = a;
 		}
+	} else if (st == 4)
+		bs = fx(s, 1, ab, ab, 0), col = fx(s, 1, at, ab, 1);
+	I(st == 2 || st == 3, col = gl = s->c[k ? 4 : 5]);
+	DIE(!(sl = GBM((size_t)spx, cs)) || !(cx = GBM((size_t)px, cs)),
+	    "bitmap context failed");
+	CG(TranslateCTM, sl, 0, spx), CG(ScaleCTM, sl, spx / 21., -spx / 21.);
+	lt = LM(shade(bs, 0, .5)) < LM(bs) ? bs : shade(bs, 0, kk);
+	dk = LM(shade(bs, 1, .5)) > LM(bs) ? mix(lt, bs, .3 + .7 * kk) :
+	                                     shade(bs, 1, kk);
+	sh = mix(R(0, 0, 0, 1), bs, bs.a);
+	I(LM(shade(bs, 1, .5)) <= LM(bs), sh = shade(sh, 2, kk));
+	sh.a = bs.a, CG(SaveGState, sl), CG(TranslateCTM, sl, 0, -1.4);
+	for (i = 0; i < 8; i++)
+		ls[i] = i * .125,
+		c9[i] = R(sh.r, sh.g, sh.b,
+		          sh.a * (cos(3.14159265358979323846 * i * .125) + 1) *
+		                  .45);
+	ls[8] = 1, c9[8] = R(sh.r, sh.g, sh.b, 0);
+	dgrad(sl, cs, c9, ls, 9, 1, 11.3, 5.5, 9.5);
+	if (gl.a > 0) {
+		for (i = 0; i < 8; i++)
+			ls[i] = i / 8.,
+			c9[i] = R(gl.r, gl.g, gl.b, gl.a * (1 - sqrt(i / 8.)));
+		dgrad(sl, cs, c9, ls, 8, 1, 10.5, 7.9, 10), CG(SaveGState, sl),
+			CG(SetBlendMode, sl, kCGBlendModeDestinationOut),
+			CG(SetRGBFillColor, sl, 0, 0, 0, 1),
+			CG(FillEllipseInRect, sl, RC(3.5, 3.5, 13.5, 13.5)),
+			CG(RestoreGState, sl);
 	}
-	mkdir_p(argv[1]);
-	for (k = 0; k < 4; k++)
-		for (s = 0; s < 5; s++)
-			for (scale = 1; scale <= 2; scale++)
-				for (dark = 0; dark <= 1; dark++) {
-					char *path = pathf("%s/%s_%s%s@%dx.png", argv[1], kinds[k], states[s], dark ? "_dark" : "", scale);
-					render_button(k, s, size, scale, &schemes[dark], path);
-					free(path); count++;
-				}
-	printf("Wrote %d button images to %s\n", count, argv[1]);
-	return 0;
+	CG(RestoreGState, sl), CG(ScaleCTM, sl, 21. / 18, 21. / 18),
+		CG(TranslateCTM, sl, 0, .5 - .668), CG(SaveGState, sl),
+		CG(AddEllipseInRect, sl,
+		   RC(.5 * (18 - 12.33), 1.665, 12.33, 12.33)),
+		CG(Clip, sl),
+		lc[0] = st == 3 ? dk : lt, lc[1] = st == 3 ? lt : dk,
+		dgrad(sl, cs, lc, ll, 2, 0, 0, 1.665, 13.995),
+		CG(RestoreGState, sl),
+		CG(AddEllipseInRect, sl,
+		   RC(.5 * (18 - 11.63), 2.365, 11.63, 11.63)),
+		CG(SetLineWidth, sl, .7), CG(ReplacePathWithStrokedPath, sl),
+		CG(Clip, sl), lc[0] = lt, lc[1] = dk,
+		dgrad(sl, cs, lc, ll, 2, 0, 0, 1.665, 26.325);
+	DIE(!(si = CGBitmapContextCreateImage(sl)), "create image failed");
+	CGContextRelease(sl),
+		CG(SetInterpolationQuality, cx, kCGInterpolationNone),
+		CG(DrawImage, cx, RC(ox, px - ox - spx, spx, spx), si),
+		CGImageRelease(si), CG(TranslateCTM, cx, 0, px),
+		CG(ScaleCTM, cx, 1, -1),
+		CG(TranslateCTM, cx, off * sc, off * sc),
+		CG(ScaleCTM, cx, px / 22., px / 22.),
+		CG(SetLineWidth, cx, 1.2), CG(SetLineCap, cx, kCGLineCapRound),
+		CG(SetLineJoin, cx, kCGLineJoinRound);
+	for (i = 0; i < 2; i++) {
+		ic = i ? col : lt, cp[0] = ic.r, cp[1] = ic.g, cp[2] = ic.b,
+		cp[3] = ic.a, cc = CGColorCreate(cs, cp),
+		CG(TranslateCTM, cx, 0, i ? -1.5 : 1.5),
+		CG(SetStrokeColorWithColor, cx, cc), CGColorRelease(cc);
+		if (k == 3)
+			CG(AddLines, cx, pts + 12, 4), CG(ClosePath, cx);
+		else
+			CG(AddLines, cx, pts + k * 4, 2), CG(StrokePath, cx),
+				CG(AddLines, cx, pts + k * 4 + 2, 2);
+		CG(StrokePath, cx);
+	}
+	DIE(!(oi = CGBitmapContextCreateImage(cx)), "create image failed");
+	CGContextRelease(cx);
+	DIE(mak4_image_write_png(oi, out) < 0, "cannot write %s", out);
+	CGImageRelease(oi);
+}
+int
+main(int argc, char **argv)
+{
+	static const char *const ks[4] = { "close", "minimize", "maximize",
+	                                   "restore" };
+	static const char *const ss[5] = { "active", "inactive", "hover",
+	                                   "pressed", "disabled" };
+	struct sc sc[2];
+	CGColorSpaceRef cs;
+	char p[PATH_MAX];
+	const char *sl, *bn;
+	int i;
+	if (argc < 2 || argc > 4)
+		return fputs("usage: buttons-export OUTDIR [COLORS [DARK]]\n",
+		             stderr),
+		       2;
+	load_sc(0, &sc[0], 0), load_sc(0, &sc[1], 1);
+	if (argc >= 3) {
+		sl = strrchr(argv[2], '/'), bn = sl ? sl + 1 : argv[2];
+		DIE(!load_sc(argv[2], &sc[0], 0), "cannot read %s", argv[2]);
+		sc[1] = sc[0];
+		DIE(argc == 4 && !load_sc(argv[3], &sc[1], 0),
+		    "cannot read %s", argv[3]);
+		I(argc == 3 && !strcmp(bn, "Oxygen.colors"),
+		  (snprintf(p, PATH_MAX, "%.*sOxygenDark.colors",
+		            (int)(bn - argv[2]), argv[2]),
+		   load_sc(p, &sc[1], 0)));
+	}
+	DIE(!(cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
+	    "sRGB failed");
+	for (mkdir_p(argv[1]), i = 0; i < 80; i++)
+		snprintf(p, PATH_MAX, "%s/%s_%s%s@%dx.png", argv[1],
+		         ks[i / 20], ss[(i / 4) % 5], (i & 1) ? "_dark" : "",
+		         1 + ((i / 2) & 1)),
+			render(cs, i / 20, (i / 4) % 5, 1 + ((i / 2) & 1),
+			       &sc[i & 1], p);
+	return CGColorSpaceRelease(cs),
+	       printf("Wrote 80 button images to %s\n", argv[1]), 0;
 }

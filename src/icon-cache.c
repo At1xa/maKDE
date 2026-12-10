@@ -1,9 +1,7 @@
 #define _DARWIN_C_SOURCE
-
 #include <CommonCrypto/CommonDigest.h>
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -12,1474 +10,1315 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
-#include <spawn.h>
 #include <stdarg.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/clonefile.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <zlib.h>
-
+#include "asset-path.h"
+#include "digest.h"
 #include "icon-bitmap.h"
+#include "kde-core.h"
 #include "util.h"
 #include "icon-cache.h"
 #include "image.h"
 #include "objc.h"
-
-enum {
-	MAK4_ICON_MAX_BYTES = 32u * 1024u * 1024u
+#define STORE "/Library/Caches/com.apple.iconservices.store"
+#define PM PATH_MAX
+#define ESZ MAK4_ICON_ERRSZ
+#define EQ(a, b) (!strcmp((a), (b)))
+#define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
+#define JP(o, d, r) jpath((o), sizeof(o), (d), (r))
+#define NP(a, b) norm_path((a), (b), sizeof(b))
+#define RP(o, d, n) (SN((o), "%s/replacement/%s", (d), (n)) >= PM)
+#define RX(r) (r).origin.x
+#define RY(r) (r).origin.y
+#define RW(r) (r).size.width
+#define RH(r) (r).size.height
+#define R4(r) RX(r), RY(r), RW(r), RH(r)
+#define I(c, x) ((c) ? (void)(x) : (void)0)
+#define SHA mak4_sha256_bytes
+#define VA mak4_vec_add_unique
+#define VH mak4_vec_has
+#define ST(p) mak4_stat_is((p), 0)
+#define BF mak4_icon_bytes_free
+#define RD mak4_icon_read
+#define RD0(p, b) mak4_icon_read((p), (b), 0, 0)
+#define IBR mak4_icon_bitmap_read
+#define AB mak4_image_alpha_bounds
+#define CGR CGRectMake
+#define CGE CGRectIsEmpty
+#define NF AT_SYMLINK_NOFOLLOW
+#define XTAG(p, a)                                                          \
+        (getxattr((p), "org.mak4.icon-theme", xt, 64, 0, XATTR_NOFOLLOW) == \
+                 64 &&                                                      \
+         !memcmp(xt, (a), 64))
+#define DTXT(o) ((o) ? mak4_utf8(MID((o), "description")) : "")
+#define FURL(p) MSG1(id, icls("NSURL"), "fileURLWithPath:", id, STR(p))
+#define NICON(a, s) MSG1(id, MID(icls("ISIcon"), "alloc"), (s), id, (a))
+#define DIE(x, ...) I((x), die(__VA_ARGS__))
+#define SUP(o, s) DIE(!(o) || !mak4_responds((o), (s)), "missing API: %s", (s))
+#define GR(p, n, c)                                                   \
+        ((p) = (n) < (c) ? (p) :                                      \
+                           erealloc((p), ((c) = (c) ? (c) * 2 : 32) * \
+                                                 sizeof(*(p))))
+#define WT(f, ...)                              \
+        (JP(fp, out, (f)), SN(ft, __VA_ARGS__), \
+         DIE(mak4_write_text(fp, ft) < 0, "write %s:", fp))
+#define SV(x) \
+        I((x)->n > 1, qsort((x)->v, (x)->n, sizeof(*(x)->v), mak4_name_cmp))
+#define RET(x, ...) \
+        if (x)      \
+        return errf(e, c, __VA_ARGS__)
+#define CT(x)  \
+        if (x) \
+        continue
+#define GT(x, l) \
+        if (x)   \
+        goto l
+#define FG(x, l, ...)                    \
+        if (x) {                         \
+                errf(e, c, __VA_ARGS__); \
+                goto l;                  \
+        }
+#define SFIND "findStoreUnitForIcon:descriptor:UUID:validationToken:"
+#define SGEN "generateImageWithDescriptor:"
+typedef struct mak4_icon_bytes Bytes;
+typedef struct mak4_icon_bitmap Hdr;
+struct rec {
+	char nm[44], bef[65], aft[65];
+	Bytes rep;
 };
-
-extern char **environ;
-
-static pthread_mutex_t claim_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct vec claimed_names;
-
-static int errf(char *err, size_t cap, const char *fmt, ...)
+struct recs {
+	struct rec *v;
+	size_t n, cap;
+};
+struct fit {
+	char mode[32], img[PM], tgt[PM];
+};
+struct cidx {
+	struct {
+		char *dig;
+		struct vec nms;
+	} *v;
+	size_t n, cap;
+};
+struct prof {
+	struct {
+		int w, h, s;
+		CGRect r;
+	} *v;
+	size_t n;
+};
+struct bctx {
+	char **av, *errs;
+	int kind, flag;
+	size_t *cnt;
+	struct vec *live;
+	const char **st;
+};
+static pthread_mutex_t clk = PTHREAD_MUTEX_INITIALIZER;
+static struct vec clm;
+static int errf(char *, size_t, const char *, ...)
 	__attribute__((format(printf, 3, 4)));
-
 static int
-errf(char *err, size_t cap, const char *fmt, ...)
+errf(char *e, size_t c, const char *f, ...)
 {
+	char b[ESZ];
 	va_list ap;
-
-	if (err && cap) {
-		va_start(ap, fmt);
-		vsnprintf(err, cap, fmt, ap);
-		va_end(ap);
-	}
-	return -1;
+	va_start(ap, f), vsnprintf(e && c ? e : b, e && c ? c : ESZ, f, ap);
+	return va_end(ap), e ? -1 : (die("%s", b), -1);
 }
-
-static size_t
-lower_bound(const void *base, size_t n, size_t stride, const char *key,
-            const char *(*keyfn)(const void *), int *found)
+static id
+icls(const char *n)
 {
-	size_t lo = 0, hi = n;
-
-	*found = 0;
-	while (lo < hi) {
-		size_t mid = lo + (hi - lo) / 2;
-		int cmp =
-			strcmp(keyfn((const char *)base + mid * stride), key);
-
-		if (cmp == 0) {
-			*found = 1;
-			return mid;
-		}
-		if (cmp < 0)
-			lo = mid + 1;
-		else
-			hi = mid;
-	}
-	return lo;
+	id c = CLS(n);
+	return DIE(!c, "missing class: %s", n), c;
 }
-
-static const char *
-str_key(const void *p)
-{
-	return *(char *const *)p;
-}
-
-static const char *
-index_key(const void *p)
-{
-	return ((const struct mak4_icon_index_entry *)p)->digest;
-}
-
-static int
-backup_cmp(const void *a, const void *b)
-{
-	return strcmp(((const struct mak4_icon_backup_item *)a)->name,
-	              ((const struct mak4_icon_backup_item *)b)->name);
-}
-
 static void
-split_normalize(const char *abs, char *out, size_t cap)
+add_v(struct vec *d, const struct vec *s)
 {
-	size_t offs[512], depth = 0, pos = 0;
-	const char *p = abs;
-
-	while (*p) {
-		const char *end;
-		size_t len;
-
-		while (*p == '/')
-			p++;
-		if (!*p)
-			break;
-		end = strchr(p, '/');
-		len = end ? (size_t)(end - p) : strlen(p);
-		if (len == 2 && p[0] == '.' && p[1] == '.') {
-			if (depth > 0)
-				pos = offs[--depth];
-		} else if (!(len == 1 && p[0] == '.')) {
-			if (depth >= sizeof(offs) / sizeof(*offs))
-				die("Path too deep");
-			if (pos + 1 + len >= cap)
-				die("Path too long");
-			offs[depth++] = pos;
-			out[pos++] = '/';
-			memcpy(out + pos, p, len);
-			pos += len;
-		}
-		p += len;
-	}
-	if (!pos) {
-		if (cap < 2)
-			die("Path too long");
-		out[pos++] = '/';
-	}
-	out[pos] = '\0';
+	size_t i;
+	for (i = 0; s && i < s->n; i++)
+		VA(d, s->v[i]);
 }
-
-void
-mak4_icon_normalize_path(const char *path, char *out, size_t cap)
-{
-	char joined[PATH_MAX * 2], cwd[PATH_MAX];
-
-	if (path && path[0] == '/') {
-		split_normalize(path, out, cap);
-		return;
-	}
-	if (!getcwd(cwd, sizeof(cwd)))
-		die("getcwd:");
-	if (!path || !*path) {
-		split_normalize(cwd, out, cap);
-		return;
-	}
-	if (snprintf(joined, sizeof(joined), "%s/%s", cwd, path) >=
-	    (int)sizeof(joined))
-		die("Path too long");
-	split_normalize(joined, out, cap);
-}
-
-void
-mak4_icon_store_path(const char *path, char *out, size_t cap)
-{
-	char abs[PATH_MAX], rabs[PATH_MAX];
-	const char *root = getenv("MAK4_ROOT"), *src = abs;
-	size_t rlen, skip = 0;
-
-	mak4_icon_normalize_path(path, abs, sizeof(abs));
-	if (root && *root) {
-		mak4_icon_normalize_path(root, rabs, sizeof(rabs));
-		rlen = strlen(rabs);
-		if (!strcmp(rabs, "/"))
-			skip = 1;
-		else if (!strncmp(abs, rabs, rlen) && abs[rlen] == '/')
-			skip = rlen + 1;
-		if (skip && abs[skip])
-			src = abs + skip;
-	}
-	if (snprintf(out, cap, "%s", src) >= (int)cap)
-		die("Path too long");
-}
-
-void
-mak4_icon_resolve_path(const char *stored, char *out, size_t cap)
-{
-	const char *root = getenv("MAK4_ROOT");
-	char joined[PATH_MAX * 2];
-
-	if (stored[0] != '/' && root && *root) {
-		mak4_icon_join(joined, sizeof(joined), root, stored);
-		mak4_icon_normalize_path(joined, out, cap);
-		return;
-	}
-	mak4_icon_normalize_path(stored, out, cap);
-}
-
-void
-mak4_icon_join(char *out, size_t cap, const char *dir, const char *rel)
-{
-	size_t dlen = strlen(dir);
-	int n;
-
-	while (dlen > 1 && dir[dlen - 1] == '/')
-		dlen--;
-	if (dlen == 1 && dir[0] == '/')
-		n = snprintf(out, cap, "/%s", rel);
-	else
-		n = snprintf(out, cap, "%.*s/%s", (int)dlen, dir, rel);
-	if (n < 0 || (size_t)n >= cap)
-		die("Path too long");
-}
-
-int
-mak4_icon_exists(const char *path)
-{
-	struct stat st;
-
-	return stat(path, &st) == 0;
-}
-
-int
-mak4_icon_is_dir(const char *path)
-{
-	struct stat st;
-
-	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-int
-mak4_icon_is_reg(const char *path)
-{
-	struct stat st;
-
-	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-void
-mak4_icon_sha256(const unsigned char *data, size_t len, char out[65])
-{
-	unsigned char d[CC_SHA256_DIGEST_LENGTH];
-	int i;
-
-	CC_SHA256(data, (CC_LONG)len, d);
-	for (i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
-		snprintf(out + 2 * i, 3, "%02x", d[i]);
-}
-
-void *
-mak4_icon_init(void)
-{
-	if (!dlopen("/System/Library/PrivateFrameworks/IconServices.framework/"
-	            "IconServices",
-	            RTLD_NOW))
-		die("Cannot load IconServices");
-	dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW);
-	return objc_autoreleasePoolPush();
-}
-
-id
-mak4_icon_cls(const char *name)
-{
-	id c = CLS(name);
-
-	if (!c)
-		die("Missing macOS class: %s", name);
-	return c;
-}
-
-void
-mak4_icon_supports(id obj, const char *sel)
-{
-	if (!obj || !MSG1(BOOL, obj, "respondsToSelector:", SEL,
-	                  sel_registerName(sel)))
-		die("Unsupported macOS private API: %s", sel);
-}
-
-const char *
-mak4_icon_text(id obj)
-{
-	const char *p = obj ? MSG(const char *, MSG(id, obj, "description"),
-	                          "UTF8String") :
-	                      NULL;
-
-	return p ? p : "";
-}
-
-id
-mak4_icon_url(const char *path)
-{
-	return MSG1(id, mak4_icon_cls("NSURL"), "fileURLWithPath:", id,
-	            STR(path));
-}
-
-static id
-descriptor(double size, double scale)
-{
-	return MSG2(id, MSG(id, mak4_icon_cls("ISImageDescriptor"), "alloc"),
-	            "initWithSize:scale:", CGSize, CGSizeMake(size, size),
-	            double, scale);
-}
-
-static id
-descriptor_image(id icon, id desc, int generate_placeholder)
-{
-	id im = MSG1(id, icon, "imageForDescriptor:", id, desc);
-
-	if (generate_placeholder && (!im || MSG(BOOL, im, "placeholder")))
-		return MSG1(id, icon, "generateImageWithDescriptor:", id,
-		            desc);
-	return im;
-}
-
-void
-mak4_icon_bytes_free(struct mak4_icon_bytes *b)
-{
-	free(b->data);
-	b->data = NULL;
-	b->len = 0;
-}
-
 static int
-backup_role(const char *path)
+rcmp(const void *a, const void *b)
 {
-	const char *s = strrchr(path, '/');
-
-	if (!s)
+	return strcmp(((const struct rec *)a)->nm,
+	              ((const struct rec *)b)->nm);
+}
+static void
+jpath(char *o, size_t c, const char *d, const char *r)
+{
+	size_t l = strlen(d);
+	while (l > 1 && d[l - 1] == '/')
+		l--;
+	DIE((unsigned)snprintf(o, c, "%.*s/%s",
+	                       (int)(l == 1 && *d == '/' ? 0 : l), d, r) >= c,
+	    "path too long");
+}
+static void
+norm_path(const char *p, char *o, size_t c)
+{
+	char j[PM * 2], cwd[PM];
+	size_t of[512], dp = 0, pos = 0, l;
+	const char *s = p, *e;
+	I(!p || *p != '/', (DIE(!getcwd(cwd, PM), "getcwd:"),
+	                    s = !p || !*p ? cwd : (JP(j, cwd, p), j)));
+	for (; *(s += strspn(s, "/")); s += l) {
+		e = strchr(s, '/'), l = e ? (size_t)(e - s) : strlen(s);
+		if (l == 2 && s[0] == '.' && s[1] == '.')
+			I(dp, pos = of[--dp]);
+		else if (l != 1 || *s != '.')
+			DIE(dp >= 512 || pos + 1 + l >= c, "path too long"),
+				of[dp++] = pos, o[pos++] = '/',
+				memcpy(o + pos, s, l), pos += l;
+	}
+	DIE(!pos && c < 2, "path too long"), I(!pos, o[pos++] = '/'),
+		o[pos] = 0;
+}
+static int
+valid_nm(const char *s)
+{
+	size_t i;
+	if (!s || strlen(s) != 43 || !EQ(s + 36, ".isdata"))
 		return 0;
-	if ((s - path == 8 || (s - path > 8 && s[-9] == '/')) &&
-	    !strncmp(s - 8, "original", 8))
-		return 1;
-	if ((s - path == 11 || (s - path > 11 && s[-12] == '/')) &&
-	    !strncmp(s - 11, "replacement", 11))
-		return 2;
-	return 0;
+	for (i = 0; i < 36; i++)
+		if (i > 7 && i < 24 && i % 5 == 3 ?
+		            s[i] != '-' :
+		            !strchr("0123456789ABCDEF", s[i]))
+			return 0;
+	return 1;
 }
-
 static int
-read_gzip(const char *path, struct mak4_icon_bytes *out, char *err,
-          size_t errcap)
+brole(const char *p)
 {
-	gzFile f = gzopen(path, "rb");
-	unsigned char chunk[65536], *buf = NULL;
-	size_t len = 0, cap = 0;
-	int n, eof, zok;
-
-	if (!f)
-		return errf(err, errcap, "Cannot read %s", path);
-	while ((n = gzread(f, chunk, sizeof(chunk))) > 0 &&
-	       len + (size_t)n <= MAK4_ICON_MAX_BYTES) {
-		if (len + (size_t)n > cap) {
-			cap = cap ? cap * 2 : 65536;
-			while (cap < len + (size_t)n)
-				cap *= 2;
-			buf = erealloc(buf, cap);
-		}
-		memcpy(buf + len, chunk, (size_t)n);
-		len += (size_t)n;
-	}
-	eof = gzeof(f);
-	zok = (gzclose(f) == Z_OK);
-	if (n != 0 || !eof || !zok) {
-		free(buf);
-		return errf(err, errcap,
-		            "Invalid/oversized compressed backup: %s", path);
-	}
-	out->data = buf;
-	out->len = len;
-	return 0;
+	const char *s = strrchr(p, '/'), *q;
+	ptrdiff_t n;
+	for (q = s; s && q > p && q[-1] != '/'; q--)
+		;
+	n = s ? s - q : 0;
+	return n == 8 && !memcmp(q, "original", 8)      ? 1 :
+	       n == 11 && !memcmp(q, "replacement", 11) ? 2 :
+	                                                  0;
 }
-
-int
-mak4_icon_read(const char *path, struct mak4_icon_bytes *out, char *err,
-               size_t errcap)
+void
+mak4_icon_bytes_free(Bytes *b)
 {
-	char gzpath[PATH_MAX];
-	int gzext, fd;
-	size_t slen = strlen(path), pos = 0;
+	free(b->data), b->data = 0, b->len = 0;
+}
+int
+mak4_icon_read(const char *p, Bytes *o, char *e, size_t c)
+{
+	char gz[PM], *d;
+	int gze, fd;
+	size_t sl = strlen(p), pos = 0, sz;
+	ssize_t n;
 	struct stat st;
 	unsigned char *buf;
-
-	out->data = NULL;
-	out->len = 0;
-	gzext = slen >= 3 && !strcmp(path + slen - 3, ".gz");
-	if (gzext)
-		snprintf(gzpath, sizeof(gzpath), "%s", path);
-	else if (snprintf(gzpath, sizeof(gzpath), "%s.gz", path) >=
-	         (int)sizeof(gzpath))
-		return errf(err, errcap, "Path too long");
-	if (backup_role(path) &&
-	    (gzext || (!mak4_icon_exists(path) && mak4_icon_exists(gzpath))))
-		return read_gzip(gzpath, out, err, errcap);
-	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
-		return errf(err, errcap, "Cannot read %s", path);
-	if (fstat(fd, &st) != 0 || st.st_size < 0 ||
-	    (uint64_t)st.st_size > MAK4_ICON_MAX_BYTES) {
-		close(fd);
-		return errf(err, errcap, "Invalid/oversized file: %s", path);
-	}
-	buf = emalloc(st.st_size ? (size_t)st.st_size : 1);
-	while (pos < (size_t)st.st_size) {
-		ssize_t n = read(fd, buf + pos, (size_t)st.st_size - pos);
-
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n <= 0) {
-			free(buf);
-			close(fd);
-			return errf(err, errcap, "Read failed: %s", path);
-		}
-		pos += (size_t)n;
-	}
-	close(fd);
-	out->data = buf;
-	out->len = (size_t)st.st_size;
-	return 0;
-}
-
-void
-mak4_icon_must_read(const char *path, struct mak4_icon_bytes *out)
-{
-	char err[MAK4_ICON_ERRSZ] = "";
-
-	if (mak4_icon_read(path, out, err, sizeof(err)) < 0)
-		die("%s", err);
-}
-
-static int
-write_all_fd(int fd, const unsigned char *data, size_t size, int use_pwrite)
-{
-	size_t pos = 0;
-
-	while (pos < size) {
-		ssize_t n = use_pwrite ? pwrite(fd, data + pos, size - pos,
-		                                (off_t)pos) :
-		                         write(fd, data + pos, size - pos);
-
-		if (n < 0 && errno == EINTR)
-			continue;
+	o->data = 0, o->len = 0, gze = sl >= 3 && EQ(p + sl - 3, ".gz");
+	RET(SN(gz, gze ? "%s" : "%s.gz", p) >= PM, "path too long");
+	if (brole(p) && (gze || (!ST(p) && ST(gz))))
+		return !(d = kde_read_gz(gz, 32u << 20, &o->len)) ?
+		               errf(e, c, "bad: %s", gz) :
+		               (o->data = (unsigned char *)d, 0);
+	RET((fd = open(p, O_RDONLY | O_CLOEXEC)) < 0, "open %s", p);
+	if (fstat(fd, &st) || st.st_size < 0 ||
+	    (uint64_t)st.st_size > (32u << 20))
+		return close(fd), errf(e, c, "bad size: %s", p);
+	for (sz = (size_t)st.st_size, buf = emalloc(sz ? sz : 1); pos < sz;) {
+		CT((n = read(fd, buf + pos, sz - pos)) < 0 && errno == EINTR);
 		if (n <= 0)
-			return 0;
+			return free(buf), close(fd), errf(e, c, "read %s", p);
 		pos += (size_t)n;
 	}
-	return 1;
+	return close(fd), o->data = buf, o->len = sz, 0;
 }
-
 static int
-compress_hfs(const char *path, char *err, size_t errcap)
+comp_hfs(const char *p, char *e, size_t c)
 {
-	char tmp[PATH_MAX];
-	const char *argv[5] = { "/usr/bin/ditto", "--hfsCompression", path,
-	                        tmp, NULL };
-	pid_t pid;
-	int status = 0;
-
-	if (snprintf(tmp, sizeof(tmp), "%s.compressed", path) >=
-	    (int)sizeof(tmp))
-		return errf(err, errcap, "Path too long");
-	if (posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv,
-	                environ) != 0)
-		return errf(err, errcap, "Cannot run ditto for %s", path);
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-		;
-	if (!WIFEXITED(status) || WEXITSTATUS(status) ||
-	    rename(tmp, path) != 0) {
-		unlink(tmp);
-		return errf(err, errcap, "Cannot compress %s", path);
-	}
+	char t[PM], *av[5] = { "/usr/bin/ditto", "--hfsCompression", 0, t, 0 };
+	av[2] = (char *)p;
+	RET(SN(t, "%s.compressed", p) >= PM, "path too long");
+	if (mak4_run(av, -1, -1) || rename(t, p))
+		return unlink(t), errf(e, c, "compress %s", p);
 	return 0;
 }
-
 int
-mak4_icon_write(const char *path, const unsigned char *data, size_t len,
-                char *err, size_t errcap)
+mak4_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
+                size_t c)
 {
-	char tmp[PATH_MAX], other[PATH_MAX];
-	int role = backup_role(path), repl = role == 2, fd, ok = 0;
-
-	if (role) {
-		if (snprintf(tmp, sizeof(tmp), "%s.XXXXXX", path) >=
-		            (int)sizeof(tmp) ||
-		    snprintf(other, sizeof(other), "%s.gz", path) >=
-		            (int)sizeof(other))
-			return errf(err, errcap, "Path too long");
-		if ((fd = mkstemp(tmp)) < 0)
-			return errf(err, errcap, "Cannot create backup: %s",
-			            path);
-		if (repl) {
-			char sum[65];
-
-			mak4_icon_sha256(data, len, sum);
-			ok = write_all_fd(fd, data, len, 0) &&
-			     !fchmod(fd, 0644) &&
-			     !fsetxattr(fd, MAK4_THEME_TAG, sum, 64, 0, 0);
+	char t[PM], oth[PM], sum[65];
+	int role = brole(p), rp = role == 2, fd, ok = 0;
+	gzFile f;
+	if (!role)
+		return (fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+		                  0666)) < 0 ?
+		               errf(e, c, "write %s", p) :
+		               (ok = !mak4_write_all(fd, d, n),
+		                !close(fd) && ok ? 0 :
+		                                   errf(e, c, "write %s", p));
+	RET(SN(t, "%s.XXXXXX", p) >= PM || SN(oth, "%s.gz", p) >= PM, "long");
+	RET((fd = mkstemp(t)) < 0, "mkstemp %s", p);
+	if (rp)
+		SHA(d, n, sum),
+			ok = !mak4_write_all(fd, d, n) && !fchmod(fd, 0644) &&
+			     !fsetxattr(fd, "org.mak4.icon-theme", sum, 64, 0,
+			                0),
 			ok = !close(fd) && ok;
-		} else {
-			gzFile f = gzdopen(fd, "wb6");
-
-			if (f) {
-				const void *src = len ? (const void *)data :
-				                        (const void *)"";
-
-				ok = gzwrite(f, src, (unsigned)len) ==
-				     (int)len;
-				ok = gzclose(f) == Z_OK && ok;
-			} else {
-				close(fd);
-			}
-		}
-		if (!ok || rename(tmp, repl ? path : other) != 0) {
-			unlink(tmp);
-			return errf(err, errcap, "Cannot finish backup: %s",
-			            path);
-		}
-		unlink(repl ? other : path);
-		return repl ? compress_hfs(path, err, errcap) : 0;
-	}
-	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)) <
-	    0)
-		return errf(err, errcap, "Cannot write %s", path);
-	ok = write_all_fd(fd, data, len, 0);
-	ok = !close(fd) && ok;
-	return ok ? 0 : errf(err, errcap, "Write failed: %s", path);
+	else if ((f = gzdopen(fd, "wb6")))
+		ok = gzwrite(f, n ? (const void *)d : "", (unsigned)n) ==
+		     (int)n,
+		ok = gzclose(f) == Z_OK && ok;
+	else
+		close(fd);
+	if (!ok || rename(t, rp ? p : oth))
+		return unlink(t), errf(e, c, "finish %s", p);
+	return unlink(rp ? oth : p), rp ? comp_hfs(p, e, c) : 0;
 }
-
-struct mak4_icon_bitmap
-mak4_icon_header(const struct mak4_icon_bytes *b)
+static int
+fsha(const char *p, char s[65], char *e, size_t c)
 {
-	struct mak4_icon_bitmap h = { 0 };
-
-	if (!mak4_icon_bitmap_read(b->data, b->len, &h))
-		die("Unsupported cache image header or pixel layout");
-	return h;
+	Bytes b;
+	return RD(p, &b, e, c) < 0 ? -1 : (SHA(b.data, b.len, s), BF(&b), 0);
 }
-
-struct mak4_icon_bytes
-mak4_icon_cache_pixels(const struct mak4_icon_bytes *b,
-                       struct mak4_icon_bitmap *hdr)
+static void
+read_excl(const char *d, struct vec *v)
 {
-	struct mak4_icon_bitmap h = mak4_icon_header(b);
-	struct mak4_icon_bytes out;
-
-	out.len =
-		(size_t)(h.width * h.scale) * (size_t)(h.height * h.scale) * 4;
-	out.data = emalloc(out.len);
-	if (!mak4_icon_bitmap_rgba8(b->data, b->len, out.data, out.len))
-		die("Unsupported cache image header or pixel layout");
-	if (hdr)
-		*hdr = h;
-	return out;
+	char p[PM], t[128];
+	FILE *f;
+	if (JP(p, d, "exclude.txt"), !(f = fopen(p, "r")))
+		return;
+	while (fscanf(f, "%127s", t) == 1)
+		VA(v, t);
+	fclose(f);
 }
-
-CGRect
-mak4_icon_cache_bounds(const struct mak4_icon_bytes *b, int min_alpha)
+static unsigned char *
+cache_px(const Bytes *b, Hdr *ho, CGRect *bo, int ma)
 {
-	struct mak4_icon_bitmap h;
-	struct mak4_icon_bytes px = mak4_icon_cache_pixels(b, &h);
-	CGRect r =
-		mak4_image_alpha_bounds(px.data, (int)(h.width * h.scale),
-		                        (int)(h.height * h.scale), min_alpha);
-
-	mak4_icon_bytes_free(&px);
-	return r;
+	Hdr h = { 0 };
+	size_t w, ht, n;
+	unsigned char *px;
+	DIE(!IBR(b->data, b->len, &h), "bad cache header"), I(ho, *ho = h);
+	w = h.width * h.scale, ht = h.height * h.scale, n = w * ht * 4;
+	px = emalloc(n);
+	DIE(!mak4_icon_bitmap_rgba8(b->data, b->len, px, n), "bad pixels");
+	return !bo ? px :
+	             (*bo = AB(px, (int)w, (int)ht, ma), free(px), (void *)0);
 }
-
-CGRect
-mak4_icon_image_bounds(CGImageRef image, int min_alpha)
+static Bytes
+repaint(const Bytes *old, CGImageRef img, const CGRect *tgt, const CGRect *bd,
+        int rnd, int crop, CGRect *pl)
 {
-	size_t w, h;
-	unsigned char *px = mak4_image_pixels_limit(image, &w, &h, 8192);
-	CGRect r;
-
-	if (!px)
-		die("Cannot measure source artwork");
-	r = mak4_image_alpha_bounds(px, (int)w, (int)h, min_alpha);
-	free(px);
-	return r;
-}
-
-struct mak4_icon_canvas
-mak4_icon_canvas_create(const struct mak4_icon_bytes *old_bytes)
-{
-	struct mak4_icon_bitmap h = mak4_icon_header(old_bytes);
-	struct mak4_icon_canvas c = { 0 };
-	int f16 = h.format == MAK4_ICON_RGBA16F;
+	Hdr h = { 0 };
+	Bytes o;
+	int w, ht, f16;
 	CGColorSpaceRef cs;
-	CGBitmapInfo info;
-
-	c.width = (int)(h.width * h.scale);
-	c.height = (int)(h.height * h.scale);
-	c.bytes.len = old_bytes->len;
-	c.bytes.data = ecalloc(old_bytes->len, 1);
-	memcpy(c.bytes.data, old_bytes->data, h.offset);
+	CGContextRef cx;
+	double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
+	double k, px, py;
+	CGRect s, d, dr;
+	CGBitmapInfo bi;
+	DIE(!IBR(old->data, old->len, &h), "bad cache header");
+	o = (Bytes){ ecalloc(old->len, 1), old->len };
+	w = (int)(h.width * h.scale), ht = (int)(h.height * h.scale);
+	f16 = h.format == MAK4_ICON_RGBA16F;
+	s = bd ? *bd : CGR(0, 0, iw, ih), d = tgt ? *tgt : CGR(0, 0, w, ht);
+	k = fmin(RW(d) / RW(s), RH(d) / RH(s));
+	px = RX(d) + (RW(d) - RW(s) * k) / 2.;
+	py = RY(d) + (RH(d) - RH(s) * k) / 2.;
+	I(rnd, (px = round(px), py = round(py)));
+	I(pl, *pl = CGR(px, py, RW(s) * k, RH(s) * k));
+	memcpy(o.data, old->data, h.offset);
 	cs = CGColorSpaceCreateWithName(f16 ? kCGColorSpaceExtendedSRGB :
 	                                      kCGColorSpaceSRGB);
-	info = (CGBitmapInfo)(kCGImageAlphaPremultipliedLast |
-	                      (f16 ? (kCGBitmapFloatComponents |
-	                              kCGBitmapByteOrder16Host) :
-	                             kCGBitmapByteOrderDefault));
-	c.context = CGBitmapContextCreate(
-		c.bytes.data + h.offset, (size_t)c.width, (size_t)c.height,
-		f16 ? 16 : 8, (size_t)c.width * (f16 ? 8 : 4), cs, info);
-	if (cs)
-		CGColorSpaceRelease(cs);
-	if (!c.context)
-		die("Cannot create bitmap context");
-	CGContextSetInterpolationQuality(c.context, kCGInterpolationHigh);
-	return c;
+	bi = kCGImageAlphaPremultipliedLast |
+	     (f16 ? kCGBitmapFloatComponents | kCGBitmapByteOrder16Host : 0);
+	cx = CGBitmapContextCreate(o.data + h.offset, (size_t)w, (size_t)ht,
+	                           f16 ? 16 : 8, (size_t)w * (f16 ? 8 : 4), cs,
+	                           bi);
+	I(cs, CGColorSpaceRelease(cs)), DIE(!cx, "bitmap context");
+	CGContextSetInterpolationQuality(cx, kCGInterpolationHigh);
+	dr = CGR(px - RX(s) * k, ht - py - (ih - RY(s)) * k, iw * k, ih * k);
+	CGContextDrawImage(cx, dr, img);
+	if (crop && bd && tgt) {
+		CGImageRef cr = CGImageCreateWithImageInRect(img, s);
+		DIE(!cr, "crop body failed");
+		CGContextSetBlendMode(cx, kCGBlendModeCopy);
+		dr = CGR(px, ht - py - RH(s) * k, RW(s) * k, RH(s) * k);
+		CGContextDrawImage(cx, dr, cr), CGImageRelease(cr);
+	}
+	return CGContextRelease(cx), o;
 }
-
-int
-mak4_icon_set_add(struct vec *set, const char *val)
+static struct vec *
+idx_get(struct cidx *x, const char *dig, int add)
 {
-	int found;
-	size_t idx = lower_bound(set->v, set->n, sizeof(*set->v), val, str_key,
-	                         &found);
-
-	if (found)
+	size_t lo = 0, hi = x->n, m;
+	int c;
+	if (!dig || !*dig)
 		return 0;
-	if (set->n + 2 > set->cap)
-		set->v = erealloc(set->v,
-		                  (set->cap = set->cap ? set->cap * 2 : 16) *
-		                          sizeof(*set->v));
-	if (idx < set->n)
-		memmove(&set->v[idx + 1], &set->v[idx],
-		        (set->n - idx) * sizeof(*set->v));
-	set->v[idx] = copy_string(val);
-	set->v[++set->n] = NULL;
-	return 1;
-}
-
-int
-mak4_icon_set_has(const struct vec *set, const char *val)
-{
-	int found;
-
-	lower_bound(set->v, set->n, sizeof(*set->v), val, str_key, &found);
-	return found;
-}
-
-void
-mak4_icon_read_tokens(const char *dir, const char *file, struct vec *out)
-{
-	char path[PATH_MAX], token[128];
-	FILE *f;
-
-	mak4_icon_join(path, sizeof(path), dir, file);
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fscanf(f, "%127s", token) == 1)
-		mak4_icon_set_add(out, token);
-	fclose(f);
-}
-
-void
-mak4_icon_cache_index_free(struct mak4_icon_cache_index *idx)
-{
-	size_t i;
-
-	for (i = 0; i < idx->count; i++) {
-		free(idx->items[i].digest);
-		vfree(&idx->items[i].names);
+	while (lo < hi) {
+		m = lo + (hi - lo) / 2, c = strcmp(x->v[m].dig, dig);
+		if (!c)
+			return &x->v[m].nms;
+		*(c < 0 ? &lo : &hi) = c < 0 ? m + 1 : m;
 	}
-	free(idx->items);
-	idx->items = NULL;
-	idx->count = idx->cap = 0;
+	if (!add)
+		return 0;
+	GR(x->v, x->n, x->cap);
+	I(lo < x->n,
+	  memmove(x->v + lo + 1, x->v + lo, (x->n - lo) * sizeof(*x->v)));
+	x->v[lo].dig = copy_string(dig);
+	memset(&x->v[lo].nms, 0, sizeof(x->v[lo].nms));
+	return &x->v[lo].nms + (x->n++, 0);
 }
-
 static void
-index_add(struct mak4_icon_cache_index *idx, const char *digest,
-          const char *name)
+idx_rw(struct cidx *o, int fr)
 {
-	int found;
-	size_t pos = lower_bound(idx->items, idx->count, sizeof(*idx->items),
-	                         digest, index_key, &found);
-
-	if (!found) {
-		if (idx->count == idx->cap)
-			idx->items = erealloc(
-				idx->items,
-				(idx->cap = idx->cap ? idx->cap * 2 : 64) *
-					sizeof(*idx->items));
-		if (pos < idx->count)
-			memmove(&idx->items[pos + 1], &idx->items[pos],
-			        (idx->count - pos) * sizeof(*idx->items));
-		idx->items[pos].digest = copy_string(digest);
-		memset(&idx->items[pos].names, 0,
-		       sizeof(idx->items[pos].names));
-		idx->count++;
+	const char *p, *nl, *ld, *bm;
+	char dig[256] = "", ln[1024];
+	size_t i, l;
+	if (fr) {
+		for (i = 0; i < o->n; i++)
+			free(o->v[i].dig), vfree(&o->v[i].nms);
+		return free(o->v), (void)memset(o, 0, sizeof(*o));
 	}
-	mak4_icon_set_add(&idx->items[pos].names, name);
-}
-
-void
-mak4_icon_cache_index_read(struct mak4_icon_cache_index *out)
-{
-	const char *p = mak4_icon_text(
-		MSG(id, mak4_icon_cls("ISIconCache"), "defaultIconCache"));
-	char digest[256] = "";
-
-	memset(out, 0, sizeof(*out));
+	memset(o, 0, sizeof(*o));
+	p = DTXT(MID(icls("ISIconCache"), "defaultIconCache"));
 	while (*p) {
-		const char *nl = strchr(p, '\n'), *lead, *bmp;
-		size_t len = nl ? (size_t)(nl - p) : strlen(p);
-		char line[1024];
-
-		if (len && p[len - 1] == '\r')
-			len--;
-		if (len >= sizeof(line))
-			len = sizeof(line) - 1;
-		memcpy(line, p, len);
-		line[len] = '\0';
-		p = nl ? nl + 1 : p + strlen(p);
-		if (mak4_starts(line, "Item ["))
-			digest[0] = '\0';
-		else if (lead = line + strspn(line, " \t"),
-		         mak4_starts(lead, "UUID: "))
-			snprintf(digest, sizeof(digest), "%s", lead + 6);
-		else if (digest[0] &&
-		         (bmp = strstr(line, "Bitmap filename: ")))
-			index_add(out, digest, bmp + 17);
+		nl = strchr(p, '\n'), l = nl ? (size_t)(nl - p) : strlen(p);
+		l -= l && p[l - 1] == '\r', l = l < 1024 ? l : 1023;
+		memcpy(ln, p, l), ln[l] = 0, p = nl ? nl + 1 : p + strlen(p);
+		if (mak4_starts(ln, "Item ["))
+			*dig = 0;
+		else if (ld = ln + strspn(ln, " \t"),
+		         mak4_starts(ld, "UUID: "))
+			SN(dig, "%s", ld + 6);
+		else
+			I(*dig && (bm = strstr(ln, "Bitmap filename: ")),
+			  VA(idx_get(o, dig, 1), bm + 17));
 	}
 }
-
-const struct vec *
-mak4_icon_cache_index_find(const struct mak4_icon_cache_index *idx,
-                           const char *digest)
+static id
+gen_img(id ic, int sz, double sc, int app, int sel, long bg, id *dout)
 {
-	int found;
-	size_t pos;
-
-	if (!digest || !*digest)
-		return NULL;
-	pos = lower_bound(idx->items, idx->count, sizeof(*idx->items), digest,
-	                  index_key, &found);
-	return found ? &idx->items[pos].names : NULL;
+	id d = MSG2(id, MID(icls("ISImageDescriptor"), "alloc"),
+	            "initWithSize:scale:", CGSize, CGSizeMake(sz, sz), double,
+	            sc),
+	   im;
+	MV1(d, "setAppearance:", long, (long)app);
+	MV1(d, "setSelectedVariant:", BOOL, (BOOL)sel);
+	I(bg, MV1(d, "setBackgroundStyle:", long, bg));
+	im = MSG1(id, ic, "imageForDescriptor:", id, d);
+	I(!im || MB(im, "placeholder"), im = MSG1(id, ic, SGEN, id, d));
+	return dout ? (*dout = d, im) : (MV(d, "release"), im);
 }
-
 static void
-warm_one(id icon, id cache, long bg, int app, int sel, int sz, double sc,
-         struct vec *out)
+cache_names(id ic, int warm, const long *bgs, size_t nbg, struct vec *o)
 {
-	void *pool = objc_autoreleasePoolPush();
-	id d = descriptor(sz, sc), im, uuid = nil, token = nil;
-	char name[64];
-
-	MSG1(void, d, "setAppearance:", long, (long)app);
-	MSG1(void, d, "setSelectedVariant:", BOOL, (BOOL)sel);
-	if (bg)
-		MSG1(void, d, "setBackgroundStyle:", long, bg);
-	im = descriptor_image(icon, d, 1);
-	if (!im || MSG(BOOL, im, "placeholder"))
-		die("IconServices returned a placeholder; refusing to replace "
-		    "a generic icon.");
-	if (MSG4(BOOL, cache,
-	         "findStoreUnitForIcon:descriptor:UUID:validationToken:", id,
-	         icon, id, d, id *, &uuid, id *, &token) &&
-	    uuid) {
-		snprintf(name, sizeof(name), "%s.isdata",
-		         mak4_icon_text(uuid));
-		mak4_icon_set_add(out, name);
+	static const int szs[10] = {
+		16, 18, 24, 32, 48, 64, 96, 128, 256, 512
+	};
+	id ca = MID(icls("ISIconCache"), "defaultIconCache"), d, im, u, tk;
+	struct cidx idx;
+	size_t k;
+	char nm[64];
+	void *pl;
+	memset(o, 0, sizeof(*o)), SUP(ic, SGEN), SUP(ca, SFIND);
+	for (k = 0; warm && k < nbg * 120; k++) {
+		pl = objc_autoreleasePoolPush(), d = u = tk = nil;
+		im = gen_img(ic, szs[(k / 2) % 10], (k & 1) ? 2. : 1.,
+		             (int)((k / 40) % 3), (int)((k / 20) % 2),
+		             bgs[k / 120], &d);
+		DIE(!im || MB(im, "placeholder"), "placeholder icon refused");
+		I(MSG4(BOOL, ca, SFIND, id, ic, id, d, id *, &u, id *, &tk) &&
+		          u,
+		  (SN(nm, "%s.isdata", DTXT(u)), VA(o, nm)));
+		MV(d, "release"), objc_autoreleasePoolPop(pl);
 	}
-	MSG(void, d, "release");
-	objc_autoreleasePoolPop(pool);
+	idx_rw(&idx, 0), add_v(o, idx_get(&idx, DTXT(MID(ic, "digest")), 0));
+	idx_rw(&idx, 1), SV(o);
 }
-
-void
-mak4_icon_cache_names(id icon, int warm, const long *bg_styles, size_t nbg,
-                      struct vec *out)
-{
-	static const int sizes[10] = { 16, 18, 24,  32,  48,
-	                               64, 96, 128, 256, 512 };
-	static const double scales[2] = { 1.0, 2.0 };
-	id cache;
-	struct mak4_icon_cache_index index;
-	const struct vec *hit;
-	size_t bi, si, sci, i;
-	int app, sel;
-
-	memset(out, 0, sizeof(*out));
-	mak4_icon_supports(icon, "generateImageWithDescriptor:");
-	cache = MSG(id, mak4_icon_cls("ISIconCache"), "defaultIconCache");
-	mak4_icon_supports(
-		cache,
-		"findStoreUnitForIcon:descriptor:UUID:validationToken:");
-	for (bi = 0; warm && bi < nbg; bi++)
-		for (app = 0; app < 3; app++)
-			for (sel = 0; sel < 2; sel++)
-				for (si = 0; si < 10; si++)
-					for (sci = 0; sci < 2; sci++)
-						warm_one(icon, cache,
-						         bg_styles[bi], app,
-						         sel, sizes[si],
-						         scales[sci], out);
-	mak4_icon_cache_index_read(&index);
-	hit = mak4_icon_cache_index_find(
-		&index, mak4_icon_text(MSG(id, icon, "digest")));
-	for (i = 0; hit && i < hit->n; i++)
-		mak4_icon_set_add(out, hit->v[i]);
-	mak4_icon_cache_index_free(&index);
-}
-
-int
-mak4_icon_valid_name(const char *s)
+static void
+recs_free(struct recs *rs)
 {
 	size_t i;
-
-	if (!s || strlen(s) != 43 || strcmp(s + 36, ".isdata") != 0)
-		return 0;
-	for (i = 0; i < 36; i++) {
-		if (i == 8 || i == 13 || i == 18 || i == 23) {
-			if (s[i] != '-')
-				return 0;
-		} else if (!((s[i] >= 'A' && s[i] <= 'F') ||
-		             (s[i] >= '0' && s[i] <= '9'))) {
-			return 0;
-		}
-	}
-	return 1;
+	for (i = 0; i < rs->n; i++)
+		BF(&rs->v[i].rep);
+	free(rs->v), memset(rs, 0, sizeof(*rs));
 }
-
-void
-mak4_icon_unlink_entries(const struct vec *names)
+static void
+recs_put(struct recs *l, const char *nm, const char *bef, unsigned char *d,
+         size_t n)
 {
-	int dirfd;
-	size_t i, removed = 0;
-
-	if (geteuid() != 0)
-		die("Administrator access required to write the shared icon "
-		    "cache.");
-	if (!names->n)
-		die("No cache entries to reset for this icon");
-	if ((dirfd = open(MAK4_ICON_STORE, O_DIRECTORY | O_CLOEXEC)) < 0)
-		die("Cannot open the icon cache store");
-	for (i = 0; i < names->n; i++) {
-		const char *name = names->v[i];
-		int fd, ok;
-		struct stat st;
-
-		if (!mak4_icon_valid_name(name))
-			die("Unexpected cache filename: %s", name);
-		fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-		if (fd < 0 && errno == ENOENT)
-			continue;
-		if (fd < 0)
-			die("Cannot open cache: %s:", name);
-		ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
-		close(fd);
-		if (!ok)
-			die("Refusing to delete a non-regular cache entry: %s",
-			    name);
-		if (unlinkat(dirfd, name, 0) != 0 && errno != ENOENT)
-			die("Cannot delete cache: %s:", name);
-		removed++;
-	}
-	close(dirfd);
-	printf("Deleted %zu cache bitmaps; macOS will re-render them from "
-	       "source.\n",
-	       removed);
+	struct rec *r;
+	DIE(strlen(nm) >= 44 || strlen(bef) != 64, "bad backup entry");
+	GR(l->v, l->n, l->cap), r = &l->v[l->n++];
+	SN(r->nm, "%s", nm), SN(r->bef, "%s", bef), SHA(d, n, r->aft);
+	r->rep = (Bytes){ d, n };
 }
-
-void
-mak4_icon_records_free(struct mak4_icon_records *rs)
+static int
+read_recs(const char *d, struct recs *o, char *e, size_t c)
 {
-	free(rs->items);
-	rs->items = NULL;
-	rs->count = 0;
-}
-
-int
-mak4_icon_read_records(const char *dir, struct mak4_icon_records *out,
-                       char *err, size_t errcap)
-{
-	char path[PATH_MAX], name[128], before[128], after[128];
+	char p[PM], nm[128], bef[128], aft[128];
+	struct rec *r;
 	FILE *f;
-	struct mak4_icon_record *items = NULL;
-	size_t count = 0, cap = 0;
-
-	out->items = NULL;
-	out->count = 0;
-	mak4_icon_join(path, sizeof(path), dir, "manifest.tsv");
-	if (!(f = fopen(path, "r")))
-		return errf(err, errcap, "Missing manifest.tsv");
-	for (;;) {
-		int rc = fscanf(f, "%127s", name);
-
-		if (rc == EOF)
-			break;
-		if (rc != 1 || fscanf(f, "%127s%127s", before, after) != 2 ||
-		    !mak4_icon_valid_name(name) || strlen(before) != 64 ||
-		    strlen(after) != 64) {
-			errf(err, errcap, "Invalid manifest");
-			goto fail;
-		}
-		if (count >= 999) {
-			errf(err, errcap, "Invalid/empty manifest");
-			goto fail;
-		}
-		if (count == cap)
-			items = erealloc(items, (cap = cap ? cap * 2 : 32) *
-			                                sizeof(*items));
-		memcpy(items[count].name, name, 44);
-		memcpy(items[count].before, before, 65);
-		memcpy(items[count].after, after, 65);
-		count++;
+	int rc;
+	memset(o, 0, sizeof(*o)), JP(p, d, "manifest.tsv");
+	RET(!(f = fopen(p, "r")), "missing manifest.tsv");
+	while ((rc = fscanf(f, "%127s", nm)) != EOF) {
+		FG(rc != 1 || fscanf(f, "%127s%127s", bef, aft) != 2 ||
+		           !valid_nm(nm) || strlen(bef) != 64 ||
+		           strlen(aft) != 64 || o->n >= 999,
+		   fail, "invalid manifest");
+		GR(o->v, o->n, o->cap), r = &o->v[o->n++];
+		memset(r, 0, sizeof(*r)), memcpy(r->nm, nm, 44);
+		memcpy(r->bef, bef, 65), memcpy(r->aft, aft, 65);
 	}
-	if (ferror(f) || !count) {
-		errf(err, errcap, "Invalid/empty manifest");
-		goto fail;
-	}
-	fclose(f);
-	out->items = items;
-	out->count = count;
-	return 0;
-
+	FG(ferror(f) || !o->n, fail, "empty manifest");
+	return fclose(f), 0;
 fail:
-	fclose(f);
-	free(items);
-	return -1;
+	return fclose(f), recs_free(o), -1;
 }
-
-void
-mak4_icon_must_read_records(const char *dir, struct mak4_icon_records *out)
+static void
+save_bak(const char *out, struct recs *l)
 {
-	char err[MAK4_ICON_ERRSZ] = "";
-
-	if (mak4_icon_read_records(dir, out, err, sizeof(err)) < 0)
-		die("%s", err);
-}
-
-void
-mak4_icon_backup_list_free(struct mak4_icon_backup_list *list)
-{
-	size_t i;
-
-	for (i = 0; i < list->count; i++)
-		mak4_icon_bytes_free(&list->items[i].replacement);
-	free(list->items);
-	list->items = NULL;
-	list->count = list->cap = 0;
-}
-
-void
-mak4_icon_backup_list_put(struct mak4_icon_backup_list *list, const char *name,
-                          const char *before, unsigned char *data, size_t len)
-{
-	struct mak4_icon_backup_item *it;
-
-	if (strlen(name) >= sizeof(list->items[0].name) ||
-	    strlen(before) != 64)
-		die("Invalid backup entry");
-	if (list->count == list->cap)
-		list->items =
-			erealloc(list->items,
-			         (list->cap = list->cap ? list->cap * 2 : 32) *
-			                 sizeof(*list->items));
-	it = &list->items[list->count++];
-	snprintf(it->name, sizeof(it->name), "%s", name);
-	snprintf(it->before, sizeof(it->before), "%s", before);
-	mak4_icon_sha256(data, len, it->after);
-	it->replacement.data = data;
-	it->replacement.len = len;
-}
-
-void
-mak4_icon_save_backup(const char *output,
-                      const struct mak4_icon_backup_list *list)
-{
-	char rdir[PATH_MAX], odir[PATH_MAX], path[PATH_MAX];
-	char err[MAK4_ICON_ERRSZ] = "";
+	char rd[PM], od[PM], p[PM];
 	FILE *f;
 	size_t i;
-
-	if (!list->count)
-		die("No accessible rendered cache entries");
-	if (list->count > 1)
-		qsort(list->items, list->count, sizeof(*list->items),
-		      backup_cmp);
-	mak4_icon_join(rdir, sizeof(rdir), output, "replacement");
-	mak4_icon_join(odir, sizeof(odir), output, "original");
-	mkdir_p(rdir);
-	mak4_remove_tree(odir, 0);
-	chmod(output, 0700);
-	for (i = 0; i < list->count; i++) {
-		const struct mak4_icon_backup_item *it = &list->items[i];
-
-		mak4_icon_join(path, sizeof(path), rdir, it->name);
-		if (mak4_icon_write(path, it->replacement.data,
-		                    it->replacement.len, err, sizeof(err)) < 0)
-			die("%s", err);
-	}
-	mak4_icon_join(path, sizeof(path), output, "manifest.tsv");
-	if (!(f = fopen(path, "w")))
-		die("Cannot write %s:", path);
-	for (i = 0; i < list->count; i++) {
-		const struct mak4_icon_backup_item *it = &list->items[i];
-
-		fprintf(f, "%s\t%s\t%s\n", it->name, it->before, it->after);
-	}
-	if (ferror(f) || fclose(f) != 0)
-		die("Write failed: %s", path);
-	mak4_icon_join(path, sizeof(path), output, ".compressed");
-	mak4_write_text(path, "");
+	DIE(!l->n, "no cache entries");
+	I(l->n > 1, qsort(l->v, l->n, sizeof(*l->v), rcmp));
+	JP(rd, out, "replacement"), JP(od, out, "original");
+	mkdir_p(rd), mak4_remove_tree(od, 0), chmod(out, 0700);
+	for (i = 0; i < l->n; i++)
+		JP(p, rd, l->v[i].nm), mak4_icon_write(p, l->v[i].rep.data,
+		                                       l->v[i].rep.len, 0, 0);
+	JP(p, out, "manifest.tsv"), DIE(!(f = fopen(p, "w")), "open %s:", p);
+	for (i = 0; i < l->n; i++)
+		fprintf(f, "%s\t%s\t%s\n", l->v[i].nm, l->v[i].bef,
+		        l->v[i].aft);
+	DIE(ferror(f) || fclose(f), "write %s", p);
+	JP(p, out, ".compressed"), mak4_write_text(p, "");
 }
-
-static void
-read_tag(const char *path, char out[65])
-{
-	ssize_t n = getxattr(path, MAK4_THEME_TAG, out, 64, 0, XATTR_NOFOLLOW);
-
-	out[n == 64 ? 64 : 0] = '\0';
-}
-
 static int
-our_clone(const char *dir, const struct mak4_icon_record *r, const char *entry,
-          const struct stat *st)
+entry_st(const char *d, const struct rec *r, const char *p,
+         const struct stat *st, char sum[65], char *e, size_t c)
 {
-	char tag[65], rpath[PATH_MAX];
-	struct stat source;
-
-	read_tag(entry, tag);
-	if (strcmp(tag, r->after) != 0 ||
-	    snprintf(rpath, sizeof(rpath), "%s/replacement/%s", dir,
-	             r->name) >= (int)sizeof(rpath))
-		return 0;
-	return stat(rpath, &source) == 0 && source.st_size == st->st_size &&
-	       source.st_mtimespec.tv_sec == st->st_mtimespec.tv_sec &&
-	       source.st_mtimespec.tv_nsec == st->st_mtimespec.tv_nsec;
+	char rp[PM], xt[64];
+	struct stat sr;
+	if (XTAG(p, r->aft) && !RP(rp, d, r->nm) && !stat(rp, &sr) &&
+	    sr.st_size == st->st_size &&
+	    !memcmp(&sr.st_mtimespec, &st->st_mtimespec,
+	            sizeof(sr.st_mtimespec)))
+		return 2;
+	return fsha(p, sum, e, c) < 0 ? -1 : EQ(sum, r->aft);
 }
-
 static int
-file_hash(const char *path, char out[65], char *err, size_t errcap)
+icon_check(const char *d, int md, const struct vec *lv, size_t *out,
+           const char **so, char *e, size_t c)
 {
-	struct mak4_icon_bytes b;
-
-	if (mak4_icon_read(path, &b, err, errcap) < 0)
-		return -1;
-	mak4_icon_sha256(b.data, b.len, out);
-	mak4_icon_bytes_free(&b);
-	return 0;
-}
-
-static int
-is_applied(const char *dir, const struct mak4_icon_record *r, int *out_yes,
-           char *err, size_t errcap)
-{
-	char p[PATH_MAX], sum[65];
+	struct recs rs;
+	struct vec cov = { 0 };
 	struct stat st;
-
-	*out_yes = 0;
-	mak4_icon_join(p, sizeof(p), MAK4_ICON_STORE, r->name);
-	if (lstat(p, &st) != 0 || !S_ISREG(st.st_mode))
-		return 0;
-	if (our_clone(dir, r, p, &st)) {
-		*out_yes = 1;
-		return 0;
+	char p[PM], sum[65];
+	const char *res;
+	size_t i, g = 0, tot = 0;
+	int es;
+	I(out, *out = 0);
+	if (read_recs(d, &rs, e, c) < 0)
+		return so ? (*so = "invalid", 0) : -1;
+	for (i = 0; i < rs.n; i++) {
+		const struct rec *r = &rs.v[i];
+		I(so && lv, VA(&cov, r->nm));
+		CT(EQ(r->bef, r->aft));
+		tot++, *sum = 0, JP(p, STORE, r->nm);
+		if (lstat(p, &st) || !S_ISREG(st.st_mode)) {
+			FG(!so && !md, fail, "evicted: %s", r->nm);
+			g += (size_t)!so;
+			continue;
+		}
+		GT((es = entry_st(d, r, p, &st, sum, e, c)) < 0, fail);
+		FG(!so && (md ? (es > 0 || !EQ(sum, r->bef)) : es <= 0), fail,
+		   "verify %s", r->nm);
+		g += (size_t)(!so || es > 0);
 	}
-	if (file_hash(p, sum, err, errcap) < 0)
-		return -1;
-	*out_yes = strcmp(sum, r->after) == 0;
-	return 0;
+	recs_free(&rs);
+	if (!so)
+		return *out = g, 0;
+	res = g == tot ? "applied" : g ? "partial" : "none";
+	if (g == tot && lv && lv->n)
+		for (read_excl(d, &cov), i = 0; i < lv->n; i++)
+			I(!VH(&cov, lv->v[i]) &&
+			          (JP(p, STORE, lv->v[i]), ST(p)),
+			  (res = "partial", i = lv->n));
+	return vfree(&cov), *so = res, 0;
+fail:
+	vfree(&cov), recs_free(&rs), I(out, *out = g);
+	return so ? (*so = "invalid", 0) : -1;
 }
-
+static void
+app_path(const char *arg, int req, char *o, size_t c)
+{
+	char cd[PM], pl[PM], rs[PM];
+	const char *p = arg;
+	size_t n;
+	id f;
+	*o = 0;
+	if (!ST(arg)) {
+		f = MSG1(id, mak4_ws(),
+		         "URLForApplicationWithBundleIdentifier:", id,
+		         STR(arg));
+		if (!f)
+			return DIE(req, "app not found: %s", arg);
+		SN(cd, "%s", DTXT(MID(f, "path"))), p = cd;
+	}
+	if (!ST(p))
+		return;
+	if (!realpath(p, rs) || (n = strlen(rs)) >= c)
+		return DIE(req, "resolve %s", p);
+	memcpy(o, rs, n + 1), JP(pl, o, "Contents/Info.plist");
+	I(n < 4 || !EQ(o + n - 4, ".app") || !ST(pl),
+	  (*o = 0, DIE(req, "not a .app: %s", p)));
+}
+static id
+target_icon(const char *t, int st)
+{
+	id ic = nil, pr;
+	char a[PM], b[256];
+	if (EQ(t, "folder")) {
+		ic = NICON(STR("public.folder"), "initWithType:");
+		if (st) {
+			SN(a, "/tmp/foldericon-probe-XXXXXX");
+			SUP(ic, "digest"), DIE(!mkdtemp(a), "mkdtemp:");
+			pr = NICON(FURL(a), "initWithURL:");
+			SN(b, "%s", pr ? DTXT(MID(pr, "digest")) : ""),
+				rmdir(a);
+			SN(a, "%s", DTXT(MID(ic, "digest")));
+			DIE(!*a || !EQ(a, b), "folder mismatch"),
+				MV(pr, "release");
+		}
+	} else if (mak4_starts(t, "type:"))
+		ic = NICON(STR(t + 5), "initWithType:");
+	else if (mak4_starts(t, "app:")) {
+		if (app_path(t + 4, st, a, PM), !*a)
+			return nil;
+		ic = NICON(FURL(a), "initWithURL:");
+	} else {
+		if (!ST(t))
+			return DIE(st, "not found: %s", t), nil;
+		ic = NICON(FURL(t), "initWithURL:");
+		DIE(ic && st &&
+		            EQ(object_getClassName(ic), "ISGenericFolderIcon"),
+		    "%s generic folder", t);
+	}
+	if (st)
+		SUP(ic, "digest");
+	else if (!ic || !mak4_responds(ic, "digest"))
+		return I(ic, MV(ic, "release")), nil;
+	return ic;
+}
+static void
+target_names(const char *t, int w, struct cidx *x, struct vec *o)
+{
+	static const long bgs[2] = { 0, 1 };
+	id ic;
+	memset(o, 0, sizeof(*o));
+	if (!w && x)
+		return I((ic = target_icon(t, 0)),
+		         (add_v(o, idx_get(x, DTXT(MID(ic, "digest")), 0)),
+		          MV(ic, "release"))),
+		       SV(o);
+	ic = target_icon(t, 1), cache_names(ic, w, bgs, 2, o),
+	MV(ic, "release");
+}
 static int
-claim_name(const char *name)
+read_fit(const char *d, struct fit *o, int st)
 {
-	int fresh;
-
-	pthread_mutex_lock(&claim_lock);
-	fresh = mak4_icon_set_add(&claimed_names, name);
-	pthread_mutex_unlock(&claim_lock);
-	return fresh;
+	char p[PM], raw[PM], leg[PM], j[PM * 2];
+	const char *rt = getenv("MAK4_ROOT"), *ap;
+	FILE *f;
+	memset(o, 0, sizeof(*o)), JP(p, d, "fit.txt"), f = fopen(p, "r");
+	if (!f || !fgets(o->mode, sizeof(o->mode), f) || !fgets(raw, PM, f))
+		return I(f, fclose(f)), DIE(st, "missing fit.txt"), -1;
+	mak4_chomp(o->mode), mak4_chomp(raw);
+	I(!fgets(o->tgt, PM, f), *o->tgt = 0);
+	mak4_chomp(o->tgt), fclose(f), I(!*o->tgt, SN(o->tgt, "folder"));
+	ap = mak4_asset_path(raw, leg, PM);
+	if (*ap != '/' && rt && *rt)
+		JP(j, rt, ap), NP(j, o->img);
+	else
+		NP(ap, o->img);
+	return 0;
 }
-
+static void
+layout_rw(const char *d, const struct vec *fl, int kp, struct vec *ll, int wr,
+          int so)
+{
+	char p[PM], ln[2048], k[128];
+	FILE *f;
+	size_t i, kl;
+	const char *tb;
+	JP(p, d, "layout.tsv");
+	if (wr) {
+		I(so, SV(ll)), DIE(!(f = fopen(p, "w")), "open %s:", p);
+		fputs("# name\tpoints@scale\treference x y w h\t"
+		      "placed x y w h\tsource\n",
+		      f);
+		for (i = 0; i < ll->n; i++)
+			fprintf(f, "%s\n", ll->v[i]);
+		DIE(ferror(f) || fclose(f), "write %s", p);
+		return;
+	}
+	if (memset(ll, 0, sizeof(*ll)), !(f = fopen(p, "r")))
+		return;
+	while (fgets(ln, sizeof(ln), f)) {
+		CT((mak4_chomp(ln), !*ln || *ln == '#'));
+		tb = strchr(ln, '\t'),
+		kl = tb ? (size_t)(tb - ln) : strlen(ln);
+		kl = kl < 128 ? kl : 127, memcpy(k, ln, kl), k[kl] = 0;
+		I((VH(fl, k) != 0) == kp, vpush(ll, ln));
+	}
+	fclose(f);
+}
+static void
+load_prof(const char *pa, struct prof *o)
+{
+	FILE *f;
+	char ln[1024], dg[128], ex[16];
+	size_t cap = 0, len, i;
+	int w, h, s, x, y, bw, bh;
+	memset(o, 0, sizeof(*o));
+	DIE(!pa || !*pa || !(f = fopen(pa, "r")), "open profile");
+	while (fgets(ln, sizeof(ln), f)) {
+		DIE((len = strlen(ln)) && ln[len - 1] != '\n' && !feof(f),
+		    "bad");
+		CT((mak4_chomp(ln), !*ln || *ln == '#'));
+		DIE(sscanf(ln, "%d%d%d%d%d%d%d%127s%15s", &w, &h, &s, &x, &y,
+		           &bw, &bh, dg, ex) != 8 ||
+		            w <= 0 || h <= 0 || w > 4096 || h > 4096 ||
+		            (s != 1 && s != 2) || x < 0 || y < 0 || bw <= 0 ||
+		            bh <= 0 || bw > w * s - x || bh > h * s - y ||
+		            strlen(dg) != 64,
+		    "bad profile");
+		for (i = 0; i < o->n; i++)
+			DIE(o->v[i].w == w && o->v[i].h == h && o->v[i].s == s,
+			    "duplicate profile");
+		GR(o->v, o->n, cap);
+		o->v[o->n].w = w, o->v[o->n].h = h, o->v[o->n].s = s;
+		o->v[o->n++].r = CGR(x, y, bw, bh);
+	}
+	fclose(f), DIE(!o->n, "empty profile");
+}
+static CGRect
+prof_b(const Hdr *h, const struct prof *p)
+{
+	size_t i;
+	for (i = 0; i < p->n; i++)
+		if (p->v[i].w == (int)h->width &&
+		    p->v[i].h == (int)h->height && p->v[i].s == (int)h->scale)
+			return p->v[i].r;
+	die("no profile for %dx%d@%u", (int)h->width, (int)h->height,
+	    h->scale);
+}
+static void
+write_plan(const char *out, const struct fit *in, const struct vec *nms,
+           struct recs *ls, struct vec *ll, const char *pp)
+{
+	static const char *const ex[6] = { ".png",  ".tif", ".tiff",
+	                                   ".webp", ".jpg", ".jpeg" };
+	struct vec es = { 0 }, fls = { 0 };
+	struct {
+		CGImageRef img;
+		CGRect bd;
+	} *all;
+	struct prof pf = { 0 };
+	size_t i, j, pln = 0, rl, sk = 0, sw, sh, bi, li;
+	int mt = EQ(in->mode, "match"), sm = EQ(in->mode, "small");
+	int lg = EQ(in->mode, "large"), app = sm || lg;
+	char ab[PM], ra[PM], fp[PM], ft[PM * 2], sum[65];
+	const char *rt = getenv("MAK4_ROOT"), *simg = ab, *dt, *nm, *bs;
+	unsigned char *px;
+	Bytes og, nx;
+	Hdr h;
+	CGRect rf, pl;
+	double bk, lk, rw, rh, k;
+	I(sm, load_prof(pp, &pf));
+	if (!app && mak4_dir_exists(in->img)) {
+		DIE(mak4_list_entries(in->img, &es, 0) < 0, "no images");
+		for (i = 0; i < es.n; i++) {
+			CT(!(dt = strrchr(es.v[i], '.')) || dt == es.v[i]);
+			for (j = 0; j < 6 && strcasecmp(dt, ex[j]); j++)
+				;
+			I(j < 6 && (JP(fp, in->img, es.v[i]),
+			            mak4_file_exists(fp)),
+			  vpush(&fls, fp));
+		}
+		vfree(&es);
+	} else
+		vpush(&fls, in->img);
+	DIE(!fls.n, "no images: %s", in->img);
+	all = ecalloc(fls.n, sizeof(*all));
+	for (i = 0; i < fls.n; i++)
+		DIE(!(all[i].img = mak4_image_load(fls.v[i])), "decode"),
+			I(!lg, (DIE(!(px = mak4_image_pixels_limit(
+					      all[i].img, &sw, &sh, 8192)),
+			            "measure"),
+			        all[i].bd = AB(px, (int)sw, (int)sh,
+			                       sm ? 255 : 128),
+			        free(px), DIE(CGE(all[i].bd), "no artwork")));
+	for (i = 0; i < nms->n; i++) {
+		nm = nms->v[i], bi = fls.n, li = 0, bk = lk = 0;
+		DIE(!valid_nm(nm), "bad cache name");
+		CT((JP(fp, STORE, nm), !ST(fp)));
+		RD0(fp, &og), SHA(og.data, og.len, sum);
+		if (app) {
+			nx = sm ? (DIE(!IBR(og.data, og.len, &h),
+			               "bad header"),
+			           rf = prof_b(&h, &pf),
+			           repaint(&og, all[0].img, &rf, &all[0].bd, 0,
+			                   1, 0)) :
+			          repaint(&og, all[0].img, 0, 0, 0, 0, 0);
+			BF(&og), recs_put(ls, nm, sum, nx.data, nx.len);
+			continue;
+		}
+		mt ? (void)cache_px(&og, &h, &rf, 128) :
+		     (DIE(!IBR(og.data, og.len, &h), "bad header"),
+		      (void)(rf = CGR(0, 0, h.width * h.scale,
+		                      h.height * h.scale)));
+		DIE(CGE(rf), "empty cache bitmap");
+		for (j = 0; j < fls.n; j++) {
+			rw = mt ? RW(all[j].bd) :
+			          (double)CGImageGetWidth(all[j].img);
+			rh = mt ? RH(all[j].bd) :
+			          (double)CGImageGetHeight(all[j].img);
+			k = fmin(RW(rf) / rw, RH(rf) / rh);
+			I(!j || k < lk, (li = j, lk = k));
+			I(k <= 1. && (bi == fls.n || k > bk),
+			  (bi = j, bk = k));
+		}
+		j = bi < fls.n ? bi : li;
+		nx = repaint(&og, all[j].img, &rf, mt ? &all[j].bd : 0, 1, 0,
+		             &pl);
+		BF(&og), recs_put(ls, nm, sum, nx.data, nx.len), pln++;
+		bs = strrchr(fls.v[j], '/');
+		vpushf(ll, "%s\t%g@%u\t%g %g %g %g\t%g %g %g %g\t%s", nm,
+		       (double)h.width, h.scale, R4(rf), R4(pl),
+		       bs ? bs + 1 : fls.v[j]);
+	}
+	for (i = 0; i < fls.n; i++)
+		CGImageRelease(all[i].img);
+	free(all), vfree(&fls), save_bak(out, ls);
+	if (app) {
+		WT("app.txt", "%s\n", in->tgt),
+			WT("size.txt", "%s\n", in->mode);
+		DIE(sm && (JP(fp, out, "reference-profile.tsv"),
+		           mak4_copy_file(pp, fp, 0644) < 0),
+		    "copy %s:", pp);
+		printf("Prepared %zu cache images for %s (%s)\nBackup: %s\n",
+		       ls->n, in->tgt, in->mode, out),
+			free(pf.v);
+		return;
+	}
+	layout_rw(out, 0, 0, ll, 1, 1), NP(in->img, ab);
+	I(rt && *rt, (NP(rt, ra), rl = strlen(ra),
+	              sk = EQ(ra, "/")                           ? 1 :
+	                   !strncmp(ab, ra, rl) && ab[rl] == '/' ? rl + 1 :
+	                                                           0,
+	              I(sk && ab[sk], simg = ab + sk)));
+	WT("fit.txt", "%s\n%s\n%s\n", in->mode, simg, in->tgt);
+	printf("Prepared %zu cache images for %s (%zu in backup, %s)\n"
+	       "Backup: %s\n",
+	       pln, in->tgt, ls->n, in->mode, out);
+}
 static int
-clone_entry(int storefd, const struct stat *owner, const char *dir,
-            const struct mak4_icon_record *r, char *err, size_t errcap)
+edit_bak(const char *d, const struct vec *drop, int warm, struct cidx *x)
 {
-	char source[PATH_MAX];
-
-	if (snprintf(source, sizeof(source), "%s/replacement/%s", dir,
-	             r->name) >= (int)sizeof(source))
-		return errf(err, errcap, "Path too long");
-	if (clonefileat(AT_FDCWD, source, storefd, r->name, CLONE_NOFOLLOW) !=
-	    0) {
-		struct mak4_icon_bytes next;
-		struct mak4_icon_bitmap h;
-		char sum[65];
-		int fd, wrote;
-
-		if (mak4_icon_read(source, &next, err, errcap) < 0)
-			return -1;
-		mak4_icon_sha256(next.data, next.len, sum);
-		if (strcmp(sum, r->after) != 0) {
-			mak4_icon_bytes_free(&next);
-			return errf(err, errcap,
-			            "Backup checksum mismatch: %s", r->name);
-		}
-		if (!mak4_icon_bitmap_read(next.data, next.len, &h)) {
-			mak4_icon_bytes_free(&next);
-			return errf(err, errcap,
-			            "Unsupported cache image header or pixel "
-			            "layout");
-		}
-		fd = openat(storefd, r->name,
-		            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW |
-		                    O_CLOEXEC,
-		            0644);
-		if (fd < 0) {
-			mak4_icon_bytes_free(&next);
-			return errf(err, errcap, "Cannot create cache: %s: %s",
-			            r->name, strerror(errno));
-		}
-		wrote = write_all_fd(fd, next.data, next.len, 1);
-		close(fd);
-		mak4_icon_bytes_free(&next);
-		if (!wrote) {
-			unlinkat(storefd, r->name, 0);
-			return errf(err, errcap, "Cache write failed: %s",
-			            r->name);
-		}
-	}
-	if (fchownat(storefd, r->name, owner->st_uid, owner->st_gid,
-	             AT_SYMLINK_NOFOLLOW) != 0 ||
-	    fchmodat(storefd, r->name, 0644, AT_SYMLINK_NOFOLLOW) != 0) {
-		unlinkat(storefd, r->name, 0);
-		return errf(
-			err, errcap,
-			"Cannot give the cache entry the store's owner: %s",
-			r->name);
-	}
-	return 0;
-}
-
-int
-mak4_icon_change(const char *dir, int restore, size_t *out_count, char *err,
-                 size_t errcap)
-{
-	struct mak4_icon_records rs;
-	int sdir;
-	struct stat owner;
-	struct vec created = { 0 };
-	size_t i, count = 0;
-
-	*out_count = 0;
-	if (geteuid() != 0)
-		return errf(
-			err, errcap,
-			"Administrator access required to write the shared "
-			"icon cache.");
-	if (mak4_icon_read_records(dir, &rs, err, errcap) < 0)
-		return -1;
-	if ((sdir = open(MAK4_ICON_STORE, O_DIRECTORY | O_CLOEXEC)) < 0) {
-		mak4_icon_records_free(&rs);
-		return errf(err, errcap, "Cannot open the icon cache store");
-	}
-	if (fstat(sdir, &owner) != 0) {
-		errf(err, errcap, "Cannot inspect the icon cache store");
-		goto rollback;
-	}
-	for (i = 0; i < rs.count; i++) {
-		const struct mak4_icon_record *r = &rs.items[i];
-		char entry[PATH_MAX], sum[65];
-		struct stat st;
-		int present, exact, ours;
-
-		if (!strcmp(r->before, r->after) || !claim_name(r->name))
-			continue;
-		mak4_icon_join(entry, sizeof(entry), MAK4_ICON_STORE, r->name);
-		present =
-			fstatat(sdir, r->name, &st, AT_SYMLINK_NOFOLLOW) == 0;
-		if (!present && errno != ENOENT) {
-			errf(err, errcap, "Cannot inspect cache: %s: %s",
-			     r->name, strerror(errno));
-			goto rollback;
-		}
-		if (present && (!S_ISREG(st.st_mode) || st.st_nlink != 1)) {
-			errf(err, errcap, "Cache layout changed: %s", r->name);
-			goto rollback;
-		}
-		exact = present && our_clone(dir, r, entry, &st);
-		ours = exact;
-		if (!ours && present) {
-			if (file_hash(entry, sum, err, errcap) < 0)
-				goto rollback;
-			ours = strcmp(sum, r->after) == 0;
-		}
-		if (restore) {
-			if (!ours)
-				continue;
-			if (unlinkat(sdir, r->name, 0) != 0 &&
-			    errno != ENOENT) {
-				errf(err, errcap,
-				     "Cannot delete cache: %s: %s", r->name,
-				     strerror(errno));
-				goto rollback;
-			}
-			count++;
+	struct fit in;
+	struct recs rs = { 0 }, ls = { 0 };
+	struct vec kp = { 0 }, st = { 0 }, ex = { 0 }, nms = { 0 };
+	struct vec tn = { 0 }, ll = { 0 };
+	char p[PM], rp[PM], now[65], rs2[65];
+	Bytes rep;
+	FILE *f;
+	size_t i, k;
+	int upd = 0;
+	I(!drop, read_fit(d, &in, 1)), read_recs(d, &rs, 0, 0);
+	for (i = 0; i < rs.n; i++) {
+		const struct rec *r = &rs.v[i];
+		JP(p, STORE, r->nm);
+		if (drop && VH(drop, r->nm)) {
+			I(ST(p), (fsha(p, now, 0, 0),
+			          DIE(EQ(now, r->aft), "restore first")));
 			continue;
 		}
-		if (exact)
-			continue;
-		if (present) {
-			if (!ours && strcmp(sum, r->before) != 0) {
-				errf(err, errcap,
-				     "Cache changed since backup; refusing to "
-				     "overwrite %s",
-				     r->name);
-				goto rollback;
-			}
-			if (unlinkat(sdir, r->name, 0) != 0) {
-				errf(err, errcap, "Cannot replace cache: %s",
-				     r->name);
-				goto rollback;
-			}
-		}
-		if (clone_entry(sdir, &owner, dir, r, err, errcap) < 0)
-			goto rollback;
-		vpush(&created, r->name);
-		count++;
-	}
-	vfree(&created);
-	close(sdir);
-	mak4_icon_records_free(&rs);
-	*out_count = count;
-	return 0;
-
-rollback:
-	for (i = 0; i < created.n; i++)
-		unlinkat(sdir, created.v[i], 0);
-	vfree(&created);
-	close(sdir);
-	mak4_icon_records_free(&rs);
-	return -1;
-}
-
-int
-mak4_icon_expand(const char *dir, size_t *out_done, char *err, size_t errcap)
-{
-	struct mak4_icon_records rs;
-	char stamp[PATH_MAX], plain[PATH_MAX];
-	int stamped, fd, rc = 0;
-	size_t i, done = 0;
-
-	if (out_done)
-		*out_done = 0;
-	mak4_icon_join(stamp, sizeof(stamp), dir, ".compressed");
-	stamped = mak4_icon_exists(stamp);
-	if (mak4_icon_read_records(dir, &rs, err, errcap) < 0)
-		return -1;
-	for (i = 0; i < rs.count; i++) {
-		const struct mak4_icon_record *r = &rs.items[i];
-		char tag[65], sum[65];
-		struct mak4_icon_bytes bytes = { 0 };
-
-		if (snprintf(plain, sizeof(plain), "%s/replacement/%s", dir,
-		             r->name) >= (int)sizeof(plain)) {
-			rc = errf(err, errcap, "Path too long");
-			break;
-		}
-		if (mak4_icon_exists(plain)) {
-			read_tag(plain, tag);
-			if (strcmp(tag, r->after) == 0) {
-				if (!stamped &&
-				    compress_hfs(plain, err, errcap) < 0) {
-					rc = -1;
-					break;
-				}
+		if (!drop) {
+			ST(p) ? fsha(p, now, 0, 0) : SN(now, "%s", r->aft);
+			if (!EQ(now, r->bef) && !EQ(now, r->aft)) {
+				VA(&st, r->nm);
 				continue;
 			}
 		}
-		if (mak4_icon_read(plain, &bytes, err, errcap) < 0) {
-			rc = -1;
-			break;
-		}
-		mak4_icon_sha256(bytes.data, bytes.len, sum);
-		if (strcmp(sum, r->after) != 0 ||
-		    mak4_icon_write(plain, bytes.data, bytes.len, err,
-		                    errcap) < 0) {
-			if (strcmp(sum, r->after) != 0)
-				errf(err, errcap,
-				     "Backup checksum mismatch: %s", r->name);
-			mak4_icon_bytes_free(&bytes);
-			rc = -1;
-			break;
-		}
-		mak4_icon_bytes_free(&bytes);
-		done++;
+		DIE(RP(rp, d, r->nm), "path too long"), RD0(rp, &rep);
+		I(!drop,
+		  (SHA(rep.data, rep.len, rs2),
+		   DIE(!EQ(rs2, r->aft), "checksum mismatch: %s", r->nm)));
+		recs_put(&ls, r->nm, r->bef, rep.data, rep.len);
+		I(!drop, VA(&kp, r->nm));
 	}
-	mak4_icon_records_free(&rs);
-	if (rc == 0) {
-		if ((fd = open(stamp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-		               0644)) >= 0)
-			close(fd);
-		if (out_done)
-			*out_done = done;
+	layout_rw(d, drop ? drop : &kp, !drop, &ll, 0, 0);
+	if (drop) {
+		for (i = 0; i < drop->n; i++)
+			for (k = 0; k < 4; k++)
+				I(SN(p, "%s/%s/%s%s", d,
+				     k < 2 ? "original" : "replacement",
+				     drop->v[i], k & 1 ? ".gz" : "") < PM,
+				  unlink(p));
+		save_bak(d, &ls), layout_rw(d, 0, 0, &ll, 1, 0);
+		JP(p, d, "exclude.txt"), DIE(!(f = fopen(p, "a")), "open");
+		for (i = 0; i < drop->n; i++)
+			fprintf(f, "%s\n", drop->v[i]);
+		DIE(ferror(f) || fclose(f), "write %s", p);
+	} else {
+		read_excl(d, &ex), target_names(in.tgt, warm, x, &tn);
+		for (i = 0; i < tn.n; i++)
+			I(!VH(&kp, tn.v[i]) && !VH(&ex, tn.v[i]),
+			  VA(&nms, tn.v[i]));
+		add_v(&nms, &st);
+		!nms.n ? (void)printf("No new variants of %s (%zu covered).\n",
+		                      in.tgt, kp.n) :
+			 (SV(&nms), write_plan(d, &in, &nms, &ls, &ll, 0),
+			  (void)(upd = 1));
 	}
-	return rc;
+	recs_free(&rs), recs_free(&ls), vfree(&kp), vfree(&st);
+	return vfree(&ex), vfree(&nms), vfree(&tn), vfree(&ll), upd;
 }
-
-struct parallel_state {
-	int n, next;
-	int (*fn)(int idx, void *ctx, char *err, size_t errcap);
-	void *ctx;
-	char *errors;
-};
-
-static void *
-parallel_worker(void *raw)
+static void
+calc_mom(const unsigned char *px, int w, int h, double m[3])
 {
-	struct parallel_state *s = raw;
-
-	for (;;) {
-		int i = __atomic_fetch_add(&s->next, 1, __ATOMIC_RELAXED);
-		char *ebuf;
-
-		if (i >= s->n)
-			break;
-		ebuf = s->errors + (size_t)i * MAK4_ICON_ERRSZ;
-		if (s->fn(i, s->ctx, ebuf, MAK4_ICON_ERRSZ) < 0 && !ebuf[0])
-			errf(ebuf, MAK4_ICON_ERRSZ, "Operation failed");
-	}
-	return NULL;
+	int x, y;
+	double a;
+	for (m[0] = m[1] = m[2] = 0, y = 0; y < h; y++)
+		for (x = 0; x < w; x++)
+			a = px[((size_t)y * (size_t)w + x) * 4 + 3], m[0] += a,
+			m[1] += a * (x + .5), m[2] += a * (y + .5);
+	I(m[0] > 0, (m[1] /= m[0], m[2] /= m[0]));
 }
-
-void
-mak4_icon_each_parallel(int n,
-                        int (*fn)(int idx, void *ctx, char *err,
-                                  size_t errcap),
-                        void *ctx)
+static void
+verify_size(const char *d, int md)
 {
-	struct parallel_state s = { n, 0, fn, ctx, NULL };
-	long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-	int nw = cpus > 0 ? (int)cpus : 1, i;
-	pthread_t *threads;
-
+	struct {
+		char nm[44], src[256];
+		CGRect r, ap;
+	} *pl = 0;
+	struct {
+		char nm[256];
+		CGRect bd;
+		double m[3];
+	} *cs = 0;
+	struct prof pf = { 0 };
+	struct fit in = { 0 };
+	struct recs rs = { 0 };
+	size_t np = 0, pc = 0, nc = 0, cc = 0, i, gd = 0, vg = 0, pi, ci, sw,
+	       sh;
+	char p[PM], sp[PM], ln[2048], nm[64], sz[64], src[256], *sm;
+	double v[8], l, t, rr, bb, k, off, ms, m[3];
+	int w, ht, ok;
+	Bytes nw;
+	Hdr h;
+	unsigned char *px, *spx;
+	CGImageRef cg;
+	CGRect a, pr, b;
+	FILE *f;
+	md == 2 ? (JP(p, d, "size.txt"), sm = mak4_read_line(p, 1),
+	           DIE(!sm || !EQ(sm, "small"), "need small mode"), free(sm),
+	           JP(p, d, "reference-profile.tsv"), load_prof(p, &pf)) :
+		  (read_fit(d, &in, 1),
+		   DIE(!EQ(in.mode, "match"), "need match"));
+	I(md != 1, (icon_check(d, 0, 0, &vg, 0, 0, 0),
+	            printf("Verified %zu cache files.\n", vg)));
+	if (md != 2 && (JP(p, d, "layout.tsv"), (f = fopen(p, "r")))) {
+		while (fgets(ln, sizeof(ln), f)) {
+			CT((mak4_chomp(ln),
+			    !*ln || *ln == '#' ||
+			            sscanf(ln,
+			                   "%63s%63s%lf%lf%lf%lf%lf%lf%lf%lf%"
+			                   "255s",
+			                   nm, sz, v, v + 1, v + 2, v + 3,
+			                   v + 4, v + 5, v + 6, v + 7,
+			                   src) != 11));
+			GR(pl, np, pc), SN(pl[np].nm, "%s", nm);
+			SN(pl[np].src, "%s", src);
+			pl[np].r = CGR(v[4], v[5], v[6], v[7]);
+			pl[np++].ap = CGR(v[0], v[1], v[2], v[3]);
+		}
+		fclose(f);
+	}
+	for (read_recs(d, &rs, 0, 0), i = 0; i < rs.n; i++) {
+		const struct rec *r = &rs.v[i];
+		md == 1 ? (void)SN(p, "%s/replacement/%s", d, r->nm) :
+			  JP(p, STORE, r->nm);
+		RD0(p, &nw);
+		if (md == 2) {
+			cache_px(&nw, &h, &b, 255), BF(&nw);
+			DIE(CGE(b), "no opaque body: %s", r->nm);
+			a = prof_b(&h, &pf), ok = CGRectEqualToRect(b, a),
+			gd += (size_t)ok;
+			printf("%dpt@%ux (%g,%g) %gx%g ref (%g,%g) %gx%g %s\n",
+			       (int)h.width, h.scale, R4(b), R4(a),
+			       ok ? "MATCH" : "MISMATCH");
+			continue;
+		}
+		px = cache_px(&nw, &h, 0, 0), BF(&nw);
+		w = (int)(h.width * h.scale), ht = (int)(h.height * h.scale);
+		for (pi = 0; pi < np && !EQ(pl[pi].nm, r->nm); pi++)
+			;
+		DIE(pi == np, "no layout: %s", r->nm);
+		a = pl[pi].ap, pr = pl[pi].r, DIE(CGE(a), "no body");
+		l = RX(pr) - RX(a), t = RY(pr) - RY(a);
+		rr = CGRectGetMaxX(a) - CGRectGetMaxX(pr);
+		bb = CGRectGetMaxY(a) - CGRectGetMaxY(pr);
+		for (ci = 0; ci < nc && !EQ(cs[ci].nm, pl[pi].src); ci++)
+			;
+		if (ci == nc) {
+			mak4_dir_exists(in.img) ? JP(sp, in.img, pl[pi].src) :
+						  (void)SN(sp, "%s", in.img);
+			DIE(!(cg = mak4_image_load(sp)), "decode %s", sp);
+			DIE(!(spx = mak4_image_pixels_limit(cg, &sw, &sh,
+			                                    8192)),
+			    "measure %s", sp);
+			CGImageRelease(cg), GR(cs, nc, cc), ci = nc++;
+			SN(cs[ci].nm, "%s", pl[pi].src);
+			cs[ci].bd = AB(spx, (int)sw, (int)sh, 128);
+			DIE(CGE(cs[ci].bd), "no artwork: %s", sp);
+			calc_mom(spx, (int)sw, (int)sh, cs[ci].m), free(spx);
+		}
+		k = RW(pr) / RW(cs[ci].bd), calc_mom(px, w, ht, m);
+		off = hypot(
+			m[1] - (RX(pr) + (cs[ci].m[1] - RX(cs[ci].bd)) * k),
+			m[2] - (RY(pr) + (cs[ci].m[2] - RY(cs[ci].bd)) * k));
+		ms = m[0] / (cs[ci].m[0] * k * k);
+		ok = (fabs(RW(pr) - RW(a)) < .01 ||
+		      fabs(RH(pr) - RH(a)) < .01) &&
+		     l >= -.5 && t >= -.5 && rr >= -.5 && bb >= -.5 &&
+		     fabs(l - rr) <= 1. && fabs(t - bb) <= 1. && off <= .5 &&
+		     fabs(ms - 1.) <= .05;
+		b = AB(px, w, ht, 128), free(px), gd += (size_t)ok;
+		printf("%dpt@%ux %.8s: ref (%g,%g) %gx%g plan (%g,%g) %gx%g "
+		       "got (%g,%g) %gx%g off %g mass x%g %s\n",
+		       (int)h.width, h.scale, r->nm, R4(a), R4(pr), R4(b), off,
+		       ms, ok ? "OK" : "FAIL");
+	}
+	DIE(gd != rs.n, "size audit failed (%zu/%zu)", gd, rs.n);
+	printf("PASS: %zu bitmaps verified.\n", gd);
+	free(pf.v), free(cs), free(pl), recs_free(&rs);
+}
+static int
+batch_step(int i, struct bctx *b, char *e, size_t c)
+{
+	char d[PM], p[PM], q[PM], sum[65], xt[64];
+	struct recs rs = { 0 };
+	struct vec cr = { 0 };
+	struct stat own, st;
+	Bytes by = { 0 };
+	Hdr h;
+	const struct rec *r;
+	const char *nm;
+	size_t k, cnt = 0;
+	int sp, fd, sfd = -1, pr, es, fr, ok;
+	if (b->kind == 3) {
+		char eb[ESZ];
+		return icon_check(b->av[i + 2], 0, &b->live[i], 0, &b->st[i],
+		                  eb, sizeof(eb));
+	}
+	NP(b->av[i + 2], d);
+	if (b->kind == 2)
+		return icon_check(d, b->flag, 0, &b->cnt[i], 0, e, c);
+	I(b->kind == 1, b->cnt[i] = 0);
+	RET(b->kind == 1 && geteuid() != 0, "root required");
+	if (read_recs(d, &rs, e, c) < 0)
+		return -1;
+	if (!b->kind) {
+		JP(q, d, ".compressed"), sp = ST(q);
+		for (k = 0; k < rs.n; k++) {
+			r = &rs.v[k];
+			FG(RP(p, d, r->nm), ef, "path too long");
+			if (ST(p) && XTAG(p, r->aft)) {
+				GT(!sp && comp_hfs(p, e, c) < 0, ef);
+				continue;
+			}
+			GT(RD(p, &by, e, c) < 0, ef);
+			SHA(by.data, by.len, sum);
+			FG(!EQ(sum, r->aft), ef, "checksum: %s", r->nm);
+			GT(mak4_icon_write(p, by.data, by.len, e, c) < 0, ef);
+			BF(&by);
+		}
+		I((fd = open(q, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+		             0644)) >= 0,
+		  close(fd));
+		return recs_free(&rs), 0;
+	}
+	FG((sfd = open(STORE, O_DIRECTORY | O_CLOEXEC)) < 0 ||
+	           fstat(sfd, &own),
+	   ef, "open store");
+	for (k = 0; k < rs.n; k++) {
+		r = &rs.v[k], nm = r->nm, *sum = 0, es = 0;
+		CT(EQ(r->bef, r->aft));
+		pthread_mutex_lock(&clk),
+			I((fr = !VH(&clm, nm)), vpush(&clm, nm));
+		pthread_mutex_unlock(&clk);
+		CT(!fr);
+		JP(q, STORE, nm), pr = !fstatat(sfd, nm, &st, NF);
+		FG(!pr && errno != ENOENT, ef, "stat %s: %s", nm,
+		   strerror(errno));
+		FG(pr && (!S_ISREG(st.st_mode) || st.st_nlink != 1), ef,
+		   "bad %s", nm);
+		GT(pr && (es = entry_st(d, r, q, &st, sum, e, c)) < 0, ef);
+		if (b->flag) {
+			CT(es <= 0);
+			FG(unlinkat(sfd, nm, 0) && errno != ENOENT, ef,
+			   "unlink %s", nm);
+			cnt++;
+			continue;
+		}
+		CT(es == 2);
+		FG(pr && !es && !EQ(sum, r->bef), ef, "changed: %s", nm);
+		FG(pr && unlinkat(sfd, nm, 0), ef, "unlink %s", nm);
+		FG(RP(p, d, nm), ef, "path too long");
+		if (clonefileat(AT_FDCWD, p, sfd, nm, CLONE_NOFOLLOW)) {
+			GT(RD(p, &by, e, c) < 0, ef);
+			SHA(by.data, by.len, sum);
+			FG(!EQ(sum, r->aft) || !IBR(by.data, by.len, &h), ef,
+			   "bad backup: %s", nm);
+			FG((fd = openat(sfd, nm,
+			                O_WRONLY | O_CREAT | O_EXCL |
+			                        O_NOFOLLOW | O_CLOEXEC,
+			                0644)) < 0,
+			   ef, "open %s", nm);
+			vpush(&cr, nm),
+				ok = !mak4_write_all(fd, by.data, by.len);
+			close(fd), BF(&by);
+			FG(!ok, ef, "write %s", nm);
+		} else
+			vpush(&cr, nm);
+		FG(fchownat(sfd, nm, own.st_uid, own.st_gid, NF) ||
+		           fchmodat(sfd, nm, 0644, NF),
+		   ef, "chmod %s", nm);
+		cnt++;
+	}
+	return vfree(&cr), close(sfd), recs_free(&rs), b->cnt[i] = cnt, 0;
+ef:
+	for (k = 0; sfd >= 0 && k < cr.n; k++)
+		unlinkat(sfd, cr.v[k], 0);
+	return BF(&by), vfree(&cr), recs_free(&rs), I(sfd >= 0, close(sfd)),
+	       -1;
+}
+static void
+par_w(void *raw, size_t x)
+{
+	struct bctx *b = raw;
+	char *eb = b->errs + x * ESZ;
+	I(batch_step((int)x, b, eb, ESZ) < 0 && !*eb, errf(eb, ESZ, "failed"));
+}
+static void
+run_batch(struct bctx *b, int n, int par)
+{
+	int i;
+	char e[ESZ] = "";
 	if (n <= 0)
 		return;
-	if (nw > n)
-		nw = n;
-	s.errors = ecalloc((size_t)n, MAK4_ICON_ERRSZ);
-	threads = ecalloc((size_t)nw, sizeof(*threads));
-	for (i = 0; i < nw; i++)
-		if (pthread_create(&threads[i], NULL, parallel_worker, &s) !=
-		    0) {
-			nw = i;
-			break;
-		}
-	if (!nw)
-		parallel_worker(&s);
-	else
-		for (i = 0; i < nw; i++)
-			pthread_join(threads[i], NULL);
+	if (!par) {
+		for (i = 0; i < n; i++)
+			DIE(batch_step(i, b, e, ESZ) < 0, "%s", e);
+		return;
+	}
+	b->errs = ecalloc((size_t)n, ESZ);
+	dispatch_apply_f((size_t)n, dispatch_get_global_queue(25, 0), b,
+	                 par_w);
 	for (i = 0; i < n; i++)
-		if (s.errors[i * MAK4_ICON_ERRSZ])
-			die("%s", s.errors + i * MAK4_ICON_ERRSZ);
-	free(threads);
-	free(s.errors);
+		DIE(b->errs[i * ESZ], "%s", b->errs + i * ESZ);
+	free(b->errs);
 }
-
 int
-mak4_icon_verify(const char *dir, int restored, size_t *out_good, char *err,
-                 size_t errcap)
+mak4_icon_main(int argc, char **argv, int is_app)
 {
-	struct mak4_icon_records rs;
-	size_t i, good = 0;
-	int rc = 0;
-
-	*out_good = 0;
-	if (mak4_icon_read_records(dir, &rs, err, errcap) < 0)
-		return -1;
-	for (i = 0; i < rs.count; i++) {
-		const struct mak4_icon_record *r = &rs.items[i];
-		char p[PATH_MAX], sum[65];
-		int ok = 0;
-
-		if (!strcmp(r->before, r->after))
-			continue;
-		mak4_icon_join(p, sizeof(p), MAK4_ICON_STORE, r->name);
-		if (restored && !mak4_icon_exists(p)) {
-			good++;
-			continue;
+	static const long bg0 = 0;
+	struct {
+		char *t, dig[256];
+	} *dg = 0;
+	void *pl;
+	const char *cmd = argc > 1 ? argv[1] : "", *sz, **sts;
+	char p[PM], p2[PM], out[PM], *end = 0, *ln;
+	struct vec nms = { 0 }, ll = { 0 }, *lv;
+	struct recs ls = { 0 };
+	struct fit in = { 0 };
+	struct bctx bc = { argv, 0, 0, 0, 0, 0, 0 };
+	struct cidx idx;
+	struct stat sb;
+	Bytes b;
+	Hdr h;
+	CGRect r;
+	size_t i, rm = 0, nd = 0, dc = 0;
+	int st = 0, k, n, as, dfd, ok, fr;
+	long rsz = 256;
+	id ic, im;
+	CGImageRef cg;
+	DIE(!dlopen("/System/Library/PrivateFrameworks/IconServices.framework/"
+	            "IconServices",
+	            RTLD_NOW),
+	    "load IconServices failed");
+	dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW);
+	pl = objc_autoreleasePoolPush();
+	if (EQ(cmd, "update") && argc == 3)
+		NP(argv[2], p), st = edit_bak(p, 0, 1, 0) ? 0 : 3;
+	else if (argc >= 3 && (EQ(cmd, "expand") || EQ(cmd, "apply") ||
+	                       EQ(cmd, "restore") || EQ(cmd, "verify") ||
+	                       EQ(cmd, "verify-restored"))) {
+		n = argc - 2,
+		bc.kind = (*cmd == 'v') * 2 + (*cmd != 'e' && *cmd != 'v');
+		bc.flag = EQ(cmd, "restore") || EQ(cmd, "verify-restored");
+		bc.cnt = bc.kind ? ecalloc((size_t)n, sizeof(size_t)) : 0;
+		for (run_batch(&bc, n, !is_app), k = 0; bc.kind && k < n; k++)
+			printf(bc.kind == 1 ? "%s %zu cache bitmaps.\n" :
+			                      "%s %zu cache files.\n",
+			       bc.kind == 2 ? "Verified" :
+			       bc.flag      ? "Removed" :
+			                      "Replaced",
+			       bc.cnt[k]);
+		free(bc.cnt);
+	} else if ((EQ(cmd, "verify-size") || EQ(cmd, "check-size")) &&
+	           argc == 3)
+		NP(argv[2], p), JP(p2, p, "fit.txt"),
+			verify_size(p, is_app && *cmd == 'v' && !ST(p2) ?
+			                       2 :
+			                       *cmd == 'c');
+	else if (EQ(cmd, "prepare") && (is_app ? (argc >= 5 && argc <= 7) :
+	                                         (argc >= 4 && argc <= 6))) {
+		sz = argc >= 6 ? argv[5] : "large";
+		as = is_app && !(argc == 6 && EQ(sz, "match"));
+		is_app ? (app_path(argv[2], 1, p, PM), NP(argv[3], in.img),
+		          NP(argv[4], out),
+		          (void)SN(in.mode, "%s", as ? sz : "match"),
+		          (void)SN(in.tgt, as ? "%s" : "app:%s", p)) :
+			 ((void)SN(in.mode, "%s",
+			           argc >= 5 ? argv[4] : "match"),
+			  NP(argv[2], in.img), NP(argv[3], out),
+			  (void)SN(in.tgt, "%s",
+			           argc == 6 ? argv[5] : "folder"));
+		DIE(as ? (!EQ(sz, "small") && !EQ(sz, "large")) :
+		         (!EQ(in.mode, "match") && !EQ(in.mode, "canvas")),
+		    "invalid fit/size mode");
+		DIE(ST(out), "backup exists: %s", out);
+		as ? (ic = NICON(FURL(p), "initWithURL:"),
+		      cache_names(ic, 1, &bg0, 1, &nms), MV(ic, "release")) :
+		     target_names(in.tgt, 1, 0, &nms);
+		DIE(!nms.n, "no icon cache entries for %s", in.tgt);
+		write_plan(out, &in, &nms, &ls, &ll, argc == 7 ? argv[6] : "");
+		recs_free(&ls), vfree(&ll);
+	} else if ((is_app && (EQ(cmd, "reset-list") || EQ(cmd, "inspect")) &&
+	            argc == 3) ||
+	           (!is_app && EQ(cmd, "inspect") && argc <= 3)) {
+		is_app ? (app_path(argv[2], 1, p, PM),
+		          ic = NICON(FURL(p), "initWithURL:"),
+		          cache_names(ic, 0, &bg0, 1, &nms),
+		          MV(ic, "release")) :
+			 target_names(argc == 3 ? argv[2] : "folder", 1, 0,
+			              &nms);
+		for (i = 0; i < nms.n; i++) {
+			CT(is_app &&
+			   printf("%s%s%s\n", *cmd == 'i' ? STORE : "",
+			          *cmd == 'i' ? "/" : "", nms.v[i]));
+			JP(p, STORE, nms.v[i]), printf("%s", p);
+			I(ST(p),
+			  (RD0(p, &b), cache_px(&b, &h, &r, 128), BF(&b),
+			   printf("\t%dpt@%ux\tbody %g,%g %gx%g", (int)h.width,
+			          h.scale, R4(r))));
+			putchar('\n');
 		}
-		if (!mak4_icon_exists(p)) {
-			rc = errf(err, errcap, "Cache entry was evicted: %s",
-			          r->name);
-			break;
+	} else if (is_app && EQ(cmd, "reset-delete") && argc >= 3) {
+		for (k = 2; k < argc; k++)
+			VA(&nms, argv[k]);
+		DIE(geteuid() != 0, "root required"),
+			DIE(!nms.n, "no entries");
+		DIE((dfd = open(STORE, O_DIRECTORY | O_CLOEXEC)) < 0,
+		    "open store");
+		for (i = 0; i < nms.n; i++) {
+			DIE(!valid_nm(nms.v[i]), "bad name: %s", nms.v[i]);
+			fr = fstatat(dfd, nms.v[i], &sb, NF);
+			CT(fr && errno == ENOENT);
+			DIE(fr || !S_ISREG(sb.st_mode) ||
+			            (unlinkat(dfd, nms.v[i], 0) &&
+			             errno != ENOENT),
+			    "unlink %s", nms.v[i]),
+				rm++;
 		}
-		if (restored) {
-			if (file_hash(p, sum, err, errcap) < 0) {
-				rc = -1;
-				break;
-			}
-			ok = strcmp(sum, r->before) == 0;
-		} else if (is_applied(dir, r, &ok, err, errcap) < 0) {
-			rc = -1;
-			break;
+		close(dfd), printf("Deleted %zu cache bitmaps.\n", rm);
+	} else if (EQ(cmd, "render") &&
+	           (is_app ? argc == 4 : (argc >= 3 && argc <= 5))) {
+		I(!is_app && argc >= 4,
+		  (errno = 0, rsz = strtol(argv[3], &end, 10),
+		   DIE(!*argv[3] || !end || *end || errno == ERANGE ||
+		               rsz <= 0 || rsz > INT_MAX,
+		       "bad size")));
+		is_app ? (app_path(argv[2], 1, p, PM), NP(argv[3], out),
+		          ic = NICON(FURL(p), "initWithURL:"), SUP(ic, SGEN)) :
+			 (NP(argv[2], out),
+			  (void)(ic = target_icon(
+					 argc == 5 ? argv[4] : "folder", 1)));
+		im = gen_img(ic, (int)rsz, 1., 0, 0, 0, 0);
+		DIE(!(cg = im ? MSG(CGImageRef, im, "CGImage") : 0), "render");
+		ok = !mak4_image_write_png(cg, out), MV(ic, "release");
+		DIE(!ok, "PNG failed"), printf("Rendered: %s\n", out);
+	} else if (!is_app && EQ(cmd, "forget") && argc >= 4) {
+		for (NP(argv[2], p), k = 3; k < argc; k++)
+			VA(&nms, argv[k]);
+		edit_bak(p, &nms, 0, 0);
+	} else if (!is_app && EQ(cmd, "update-cached") && argc >= 3) {
+		for (idx_rw(&idx, 0), k = 2; k < argc; k++)
+			NP(argv[k], p), ok = edit_bak(p, 0, 0, &idx),
+					printf("%s\t%s\n", ok ? "new" : "same",
+					       argv[k]);
+		idx_rw(&idx, 1);
+	} else if (!is_app && EQ(cmd, "status") && argc >= 3) {
+		n = argc - 2, idx_rw(&idx, 0),
+		lv = ecalloc((size_t)n, sizeof(*lv));
+		sts = ecalloc((size_t)n, sizeof(*sts));
+		bc.kind = 3, bc.live = lv, bc.st = sts;
+		for (k = 2; k < argc; k++) {
+			*out = 0, JP(p, argv[k], "fit.txt"),
+			JP(p2, argv[k], "app.txt");
+			ST(p)  ? I(!read_fit(argv[k], &in, 0),
+			           SN(out, "%s", in.tgt)) :
+			ST(p2) ? (I((ln = mak4_read_line(p2, 1)) && *ln,
+			            SN(out, "app:%s", ln)),
+			          free(ln)) :
+				 (void)0;
+			CT(!*out);
+			for (i = 0; i < nd && !EQ(dg[i].t, out); i++)
+				;
+			I(i == nd, (ic = target_icon(out, 0), GR(dg, nd, dc),
+			            dg[nd].t = copy_string(out),
+			            SN(dg[nd++].dig, "%s",
+			               ic ? DTXT(MID(ic, "digest")) : ""),
+			            I(ic, MV(ic, "release"))));
+			add_v(&lv[k - 2], idx_get(&idx, dg[i].dig, 0));
 		}
-		if (!ok) {
-			rc = errf(err, errcap, "Cache verification failed: %s",
-			          r->name);
-			break;
-		}
-		good++;
-	}
-	mak4_icon_records_free(&rs);
-	*out_good = good;
-	return rc;
-}
-
-const char *
-mak4_icon_apply_state(const char *dir, const struct vec *live)
-{
-	struct mak4_icon_records rs;
-	struct vec covered = { 0 };
-	char err[MAK4_ICON_ERRSZ], path[PATH_MAX];
-	size_t i, ours = 0, total = 0;
-	const char *res;
-
-	if (mak4_icon_read_records(dir, &rs, err, sizeof(err)) < 0)
-		return "invalid";
-	for (i = 0; i < rs.count; i++) {
-		const struct mak4_icon_record *r = &rs.items[i];
-		int yes = 0;
-
-		if (live)
-			mak4_icon_set_add(&covered, r->name);
-		if (!strcmp(r->before, r->after))
-			continue;
-		total++;
-		if (is_applied(dir, r, &yes, err, sizeof(err)) < 0) {
-			vfree(&covered);
-			mak4_icon_records_free(&rs);
-			return "invalid";
-		}
-		ours += (size_t)yes;
-	}
-	mak4_icon_records_free(&rs);
-	res = ours == total ? "applied" : ours ? "partial" : "none";
-	if (ours == total && live && live->n > 0) {
-		mak4_icon_read_tokens(dir, "exclude.txt", &covered);
-		for (i = 0; i < live->n; i++) {
-			if (!mak4_icon_set_has(&covered, live->v[i])) {
-				mak4_icon_join(path, sizeof(path),
-				               MAK4_ICON_STORE, live->v[i]);
-				if (mak4_icon_exists(path)) {
-					res = "partial";
-					break;
-				}
-			}
-		}
-	}
-	vfree(&covered);
-	return res;
-}
-
-void
-mak4_icon_render(id icon, const char *output, int size)
-{
-	id d = descriptor(size, 1.0), im = descriptor_image(icon, d, 1);
-	CGImageRef cg = im ? MSG(CGImageRef, im, "CGImage") : NULL;
-	CFURLRef u;
-	CGImageDestinationRef dest;
-	int ok;
-
-	if (!cg)
-		die("Cannot render icon");
-	u = CFURLCreateFromFileSystemRepresentation(
-		NULL, (const UInt8 *)output, (CFIndex)strlen(output), false);
-	dest = u ? CGImageDestinationCreateWithURL(u, CFSTR("public.png"), 1,
-	                                           NULL) :
-	           NULL;
-	if (u)
-		CFRelease(u);
-	if (!dest)
-		die("PNG export failed");
-	CGImageDestinationAddImage(dest, cg, NULL);
-	ok = CGImageDestinationFinalize(dest);
-	CFRelease(dest);
-	MSG(void, d, "release");
-	if (!ok)
-		die("PNG export failed");
-	printf("Rendered actual IconServices icon: %s\n", output);
+		for (run_batch(&bc, n, 1), k = 2; k < argc; k++)
+			printf("%s\t%s\n", sts[k - 2], argv[k]);
+		for (i = 0; i < nd; i++)
+			free(dg[i].t);
+		for (k = 0; k < n; k++)
+			vfree(&lv[k]);
+		free(dg), free(lv), free(sts), idx_rw(&idx, 1);
+	} else
+		die("usage: %s prepare|update|expand|apply|restore|verify|"
+		    "verify-restored|verify-size|check-size|render|inspect "
+		    "...",
+		    argv0);
+	return vfree(&nms), objc_autoreleasePoolPop(pl), st;
 }

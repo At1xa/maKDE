@@ -1,62 +1,31 @@
-/*
- * Shared KDE Plasma/Aurorae SVG loading, KColorScheme recolouring,
- * and librsvg/cairo rendering.
- * Prerequisites: <stddef.h>, <stdio.h>, <cairo.h>.
- */
-
-struct kde_rect {
-	double x, y, w, h;
-};
-
-struct kde_rgb {
-	int r, g, b;
-};
-
 struct kde_svg;
-struct vec;
-
-int kde_svg_parse_color(const char *spec, struct kde_rgb *out);
-void kde_svg_resolve_tray_colors(const char *plasma_colors,
-                                 const char *scheme_colors,
-                                 const char *accent_spec, struct kde_rgb *text,
-                                 struct kde_rgb *background,
-                                 struct kde_rgb *highlight);
-char *kde_svg_stylesheet_layered(const char *plasma_colors,
-                                 const char *scheme_colors,
-                                 const char *accent_spec);
-void kde_svg_theme_chain(const char *input, const char *data_dir,
-                         struct vec *chain);
-struct kde_svg *
-kde_svg_open_theme_layered(const char *input, const char *rel_path,
-                           const char *data_dir, const char *plasma_colors,
-                           const char *scheme_colors, const char *accent_spec);
-struct kde_svg *kde_svg_open_css(const char *svg_path, const char *css);
-struct kde_svg *kde_svg_open_icon(const char *svg_path, const char *css);
-void kde_svg_close(struct kde_svg *svg);
+struct kde_cli {
+	const char *data_dir, *colors, *scheme_colors, *accent, *pos[3];
+	int solid, npos;
+};
+struct kde_svg *kde_svg_open_css(const char *, const char *);
+struct kde_svg *kde_svg_open_icon(const char *, const char *);
 void kde_svg_init_threads(void);
-
-int kde_ini_get(const char *path, const char *group, const char *key,
-                char *out, size_t cap);
-
-int kde_svg_has(const struct kde_svg *svg, const char *id);
-int kde_svg_bounds(const struct kde_svg *svg, const char *id,
-                   struct kde_rect *out);
-int kde_svg_paint(const struct kde_svg *svg, cairo_t *cr, const char *id,
-                  struct kde_rect dst);
-int kde_svg_render_png(const struct kde_svg *svg, const char *id, int w, int h,
-                       const char *out_path, int mirror_h,
-                       const struct kde_rect *target);
-int kde_svg_render_doc_png(const struct kde_svg *svg, int size_px,
-                           const char *png_out, char *err, size_t err_cap);
-int kde_svg_render_icon(const char *svg_path, const char *css, int size_px,
-                        const char *png_out, char *err, size_t err_cap);
-
-double kde_svg_hint(const struct kde_svg *svg, const char *pfx,
-                    const char *edge, const char *kind, int vertical,
-                    double dflt);
-void kde_svg_write_hints(FILE *tsv, const struct kde_svg *svg, const char *row,
-                         const char *label, const char *pfx, const char *kind,
-                         double dflt);
-int kde_svg_export_piece(const struct kde_svg *svg, FILE *tsv,
-                         const char *out_dir, const char *out_id,
-                         const char *src_id, int w, int h, int mirror_h);
+struct kde_svg *kde_svg_open_theme_layered(const char *, const char *,
+                                           const char *, const char *,
+                                           const char *, const char *);
+void kde_svg_close(struct kde_svg *);
+int kde_svg_has(const struct kde_svg *, const char *);
+int kde_svg_bounds(const struct kde_svg *, const char *, struct kde_rect *);
+int kde_svg_paint(const struct kde_svg *, cairo_t *, const char *,
+                  struct kde_rect);
+int kde_svg_render_png(const struct kde_svg *, const char *, int, int,
+                       const char *, int, const struct kde_rect *);
+int kde_svg_render_doc_png(const struct kde_svg *, int, const char *, char *,
+                           size_t);
+int kde_svg_render_icon(const char *, const char *, int, const char *, char *,
+                        size_t);
+double kde_svg_hint(const struct kde_svg *, const char *, const char *,
+                    const char *, int, double);
+void kde_svg_write_hints(FILE *, const struct kde_svg *, const char *,
+                         const char *, const char *, const char *, double);
+int kde_svg_export_piece(const struct kde_svg *, FILE *, const char *,
+                         const char *, const char *, int, int, int);
+void kde_svg_export_frame(const struct kde_svg *, FILE *, const char *,
+                          const char *, const char *, int, int, int);
+int kde_svg_cli(int, char **, int, const char *, struct kde_cli *);

@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "../src/kde-core.h"
 #include "../src/kde-svg.h"
 #include "../src/util.h"
 #include "helpers.h"
@@ -347,8 +348,8 @@ main(void)
 			  "Accent defaults to Selection/BackgroundNormal" },
 		};
 		char *css =
-			kde_svg_stylesheet_layered(plasma_c, scheme_c, NULL);
-		char *def_css = kde_svg_stylesheet_layered(NULL, NULL, NULL);
+			kde_stylesheet(plasma_c, scheme_c, NULL, NULL, NULL);
+		char *def_css = kde_stylesheet(NULL, NULL, NULL, NULL, NULL);
 		char *env_css;
 		size_t k;
 
@@ -371,7 +372,7 @@ main(void)
 			"NULL layers produce full KDE Breeze defaults");
 
 		setenv("MAK4_COLOR_SCHEME", "EnvScheme", 1);
-		env_css = kde_svg_stylesheet_layered(plasma_c, NULL, NULL);
+		env_css = kde_stylesheet(plasma_c, NULL, NULL, NULL, NULL);
 		unsetenv("MAK4_COLOR_SCHEME");
 		check_that(strstr(env_css,
 		                  ".ColorScheme-Focus{color:#11bb66;}") !=
@@ -403,35 +404,35 @@ main(void)
 		char *c1, *c2, *c3, *c4;
 		size_t k;
 
-		check_that(kde_svg_parse_color("#e93d58", &rgb) &&
-		                   rgb.r == 233 && rgb.g == 61 && rgb.b == 88,
+		check_that(kde_parse_color("#e93d58", &rgb) && rgb.r == 233 &&
+		                   rgb.g == 61 && rgb.b == 88,
 		           "parses #RRGGBB");
-		check_that(kde_svg_parse_color("e93d58", &rgb) &&
-		                   rgb.r == 233 && rgb.g == 61 && rgb.b == 88,
+		check_that(kde_parse_color("e93d58", &rgb) && rgb.r == 233 &&
+		                   rgb.g == 61 && rgb.b == 88,
 		           "parses bare RRGGBB");
-		check_that(kde_svg_parse_color(" 233 , 61 , 88 ", &rgb) &&
+		check_that(kde_parse_color(" 233 , 61 , 88 ", &rgb) &&
 		                   rgb.r == 233 && rgb.g == 61 && rgb.b == 88,
 		           "parses R,G,B");
-		check_that(kde_svg_parse_color("255, 255, 255, 252", &rgb) &&
+		check_that(kde_parse_color("255, 255, 255, 252", &rgb) &&
 		                   rgb.r == 255 && rgb.g == 255 &&
 		                   rgb.b == 255,
 		           "parses R,G,B,A");
-		check_that(!kde_svg_parse_color("", &rgb) &&
-		                   !kde_svg_parse_color("#12345", &rgb) &&
-		                   !kde_svg_parse_color("#gggggg", &rgb) &&
-		                   !kde_svg_parse_color("256,0,0", &rgb) &&
-		                   !kde_svg_parse_color("1,2", &rgb) &&
-		                   !kde_svg_parse_color("1,2,3,256", &rgb) &&
-		                   !kde_svg_parse_color("1,2,3,4,5", &rgb) &&
-		                   !kde_svg_parse_color("1,2,3x", &rgb),
+		check_that(!kde_parse_color("", &rgb) &&
+		                   !kde_parse_color("#12345", &rgb) &&
+		                   !kde_parse_color("#gggggg", &rgb) &&
+		                   !kde_parse_color("256,0,0", &rgb) &&
+		                   !kde_parse_color("1,2", &rgb) &&
+		                   !kde_parse_color("1,2,3,256", &rgb) &&
+		                   !kde_parse_color("1,2,3,4,5", &rgb) &&
+		                   !kde_parse_color("1,2,3x", &rgb),
 		           "rejects malformed color strings");
 
-		c1 = kde_svg_stylesheet_layered(plasma_c, scheme_c, "#e93d58");
-		c2 = kde_svg_stylesheet_layered(plasma_c, scheme_c, "e93d58");
-		c3 = kde_svg_stylesheet_layered(plasma_c, scheme_c,
-		                                "233,61,88");
+		c1 = kde_stylesheet(plasma_c, scheme_c, "#e93d58", NULL, NULL);
+		c2 = kde_stylesheet(plasma_c, scheme_c, "e93d58", NULL, NULL);
+		c3 = kde_stylesheet(plasma_c, scheme_c, "233,61,88", NULL,
+		                    NULL);
 		setenv("MAK4_ACCENT_COLOR", "#e93d58", 1);
-		c4 = kde_svg_stylesheet_layered(plasma_c, scheme_c, NULL);
+		c4 = kde_stylesheet(plasma_c, scheme_c, NULL, NULL, NULL);
 		unsetenv("MAK4_ACCENT_COLOR");
 
 		check_that(strcmp(c1, c2) == 0 && strcmp(c1, c3) == 0 &&
@@ -474,7 +475,7 @@ main(void)
 			"d=\"m5 4.1h27v13h-27z\" fill=\"currentColor\"/>\n"
 			"</g>\n"
 			"</svg>\n");
-		css = kde_svg_stylesheet_layered(plasma_c, scheme_c, NULL);
+		css = kde_stylesheet(plasma_c, scheme_c, NULL, NULL, NULL);
 		svg = kde_svg_open_css(svg_path, css);
 		check_that(svg != NULL, "opens synthetic opacity-group SVG");
 		if (svg) {
@@ -638,7 +639,7 @@ main(void)
 			              "panel-background.svg",
 			          cp);
 		}
-		kde_svg_theme_chain("ta", kd, &ch);
+		kde_theme_chain("ta", kd, &ch);
 		check_that(ch.n >= 3 && strstr(ch.v[0], "/ta") &&
 		                   strstr(ch.v[1], "/tb") &&
 		                   strstr(ch.v[2], "/breeze"),
@@ -651,6 +652,54 @@ main(void)
 		                                0x12, 0x34, 0x56),
 		           "per-theme solid/->base precedes deeper solid/");
 		kde_svg_close(lsvg);
+
+		{
+			char dt[PATH_MAX], sd[PATH_MAX], *sc;
+			struct kde_svg *dsvg, *fsvg;
+
+			snprintf(dt, sizeof(dt),
+			         "%s/kde/plasma/desktoptheme/ta", kd);
+			write_rel(kd,
+			          "kde/plasma/desktoptheme/ta/widgets/"
+			          "panel-background.svg",
+			          "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+			          "viewBox=\"0 0 10 10\"><rect id=\"center\" "
+			          "width=\"10\" height=\"10\" "
+			          "fill=\"#abcdef\"/></svg>");
+			dsvg = kde_svg_open_theme_layered(
+				dt, "widgets/panel-background", kd, NULL, NULL,
+				NULL);
+			check_that(verify_uniform_layer(dsvg, "center", 10, 10,
+			                                1, 0xab, 0xcd, 0xef),
+			           "theme directory path opens "
+			           "widgets/panel-background");
+			kde_svg_close(dsvg);
+
+			fsvg = kde_svg_open_theme_layered(
+				dt, "solid/widgets/panel-background", kd, NULL,
+				NULL, NULL);
+			check_that(verify_uniform_layer(fsvg, "center", 10, 10,
+			                                1, 0xab, 0xcd, 0xef),
+			           "theme directory path falls back from "
+			           "solid/");
+			kde_svg_close(fsvg);
+
+			snprintf(sd, sizeof(sd), "%s/DirScheme", data_dir);
+			mkdir_p(sd);
+			sc = kde_find_color_scheme("DirScheme", data_dir);
+			check_that(sc == NULL,
+			           "kde_find_color_scheme skips directory "
+			           "matching scheme name");
+			free(sc);
+			write_rel(data_dir, "color-schemes/RegScheme.colors",
+			          "[Colors:Window]\n"
+			          "BackgroundNormal=1,2,3\n");
+			sc = kde_find_color_scheme("RegScheme", data_dir);
+			check_that(sc && strstr(sc, "/RegScheme.colors"),
+			           "kde_find_color_scheme finds regular "
+			           ".colors file");
+			free(sc);
+		}
 	}
 
 	check_section("Icon recoloring dark vs light and GCD concurrency");
@@ -698,8 +747,8 @@ main(void)
 			"<rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" "
 			"class=\"ColorScheme-Text\" fill=\"currentColor\"/>\n"
 			"</svg>\n");
-		dcss = kde_svg_stylesheet_layered(plasma_c, scheme_c, NULL);
-		lcss = kde_svg_stylesheet_layered(light_c, NULL, NULL);
+		dcss = kde_stylesheet(plasma_c, scheme_c, NULL, NULL, NULL);
+		lcss = kde_stylesheet(light_c, NULL, NULL, NULL, NULL);
 		for (i = 0; i < 4; i++) {
 			cairo_surface_t *sf;
 			int a, r, g, b;
@@ -800,9 +849,9 @@ main(void)
 			           "accent #e93d58");
 			kde_svg_close(asvg);
 
-			dcss = kde_svg_stylesheet_layered(real_dark,
-			                                  real_scheme, NULL);
-			lcss = kde_svg_stylesheet_layered(NULL, NULL, NULL);
+			dcss = kde_stylesheet(real_dark, real_scheme, NULL,
+			                      NULL, NULL);
+			lcss = kde_stylesheet(NULL, NULL, NULL, NULL, NULL);
 			snprintf(d_png, sizeof(d_png), "%s/start-dark.png",
 			         root);
 			snprintf(l_png, sizeof(l_png), "%s/start-light.png",

@@ -47,14 +47,12 @@ cores: $(CORES)
 dylibs: $(DYLIBS)
 
 # --- icon-cache cores (client binaries, admin writes happen at run time) ---
-build/icon-cache.o: src/icon-cache.c src/icon-cache.h src/icon-bitmap.h src/image.h src/objc.h src/util.h | build
-	$(C99S) -c $< -o $@
-build/icon-fit.o: src/icon-fit.c src/icon-fit.h src/icon-cache.h src/icon-bitmap.h src/asset-path.h src/image.h src/objc.h src/util.h | build
-	$(C99S) -c $< -o $@
-build/appicon-core: src/appicon.c src/icon-fit.h src/icon-cache.h src/util.h src/util.c build/icon-fit.o build/icon-cache.o build/icon-bitmap.o | build
-	$(C99S) $< src/util.c build/icon-fit.o build/icon-cache.o build/icon-bitmap.o $(CACHE_LIBS) -o $@
-build/foldericon-core: src/foldericon.c src/icon-fit.h src/icon-cache.h src/util.h src/util.c build/icon-fit.o build/icon-cache.o build/icon-bitmap.o | build
-	$(C99S) $< src/util.c build/icon-fit.o build/icon-cache.o build/icon-bitmap.o $(CACHE_LIBS) -o $@
+build/icon-cache.o: src/icon-cache.c src/icon-cache.h src/icon-bitmap.h src/asset-path.h src/digest.h src/image.h src/kde-core.h src/objc.h src/util.h | build
+	$(C99S) -c src/icon-cache.c -o $@
+build/appicon-core: src/appicon.c src/icon-cache.h src/icon-bitmap.h src/image.h src/util.h src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
+	$(C99S) src/appicon.c src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
+build/foldericon-core: src/foldericon.c src/icon-cache.h src/icon-bitmap.h src/util.h src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
+	$(C99S) src/foldericon.c src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/control-client.h
@@ -224,27 +222,27 @@ build/status-order.o: src/menubar/status-order.c src/menubar/status-order.h
 build/status-contract.o: src/menubar/status-contract.c src/menubar/status-contract.h
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/icons.c src/icons.h src/theme.c src/theme.h src/theme-switch.h build/theme-switch.o src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.h src/panel/process.c src/panel/process.h
-MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
+MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/icons.c src/icons.h src/theme.c src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -framework Foundation -lobjc -lz
 build/bundle.o: src/bundle.c src/bundle.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/bundle.c -o $@
-build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/panel/process.h src/util.h | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h src/objc.h src/panel/process.h src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/theme-switch.c -o $@
 build/mak4-runtime: src/runtime-ctl.c src/digest.h src/util.c src/util.h | build
 	$(C99S) src/runtime-ctl.c src/util.c -o $@
 build/mak4-status-owners: src/status-owners.c src/util.c src/util.h | build
 	$(C99S) src/status-owners.c src/util.c -o $@
 build/mak4: $(MAK4_DEPS) build/mak4.bundle | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/process.c -Wl,-sectcreate,__DATA,__mak4bundle,build/mak4.bundle $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c -Wl,-sectcreate,__DATA,__mak4bundle,build/mak4.bundle $(MAK4_LIBS) -o $@
 	codesign --force --sign - $@
 build/mak4-cli-test: tests/mak4-cli.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-lifecycle-test: tests/mak4-lifecycle.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-elevation-test: tests/mak4-elevation.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/theme-test: tests/theme.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o build/kde-core.o build/cache-publish.o src/util.c src/panel/process.c $(MAK4_LIBS) -o $@
 .PHONY: test-cli test-install test-standalone-binary
 test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
 	./build/mak4-cli-test
@@ -260,8 +258,8 @@ test-standalone-binary: build/standalone-binary-test build/mak4
 	./build/standalone-binary-test "$(CURDIR)/build/mak4"
 build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/asset-path.c src/util.c -o $@
-build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/panel/process.c src/panel/process.h src/panel/exit-wait.h src/util.c src/util.h | build
-	$(C99S) tests/theme-switch-c.c src/util.c src/panel/process.c -o $@
+build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h src/objc.h src/panel/process.c src/panel/process.h src/panel/exit-wait.h src/util.c src/util.h build/kde-core.o build/cache-publish.o | build
+	$(C99S) tests/theme-switch-c.c src/util.c src/panel/process.c build/kde-core.o build/cache-publish.o -framework CoreFoundation -framework Foundation -lobjc -lz -o $@
 .PHONY: test-theme-switch-c
 test-theme-switch-c: build/theme-switch-c-test
 	./build/theme-switch-c-test
@@ -354,10 +352,12 @@ update-kde-sources: kde-sources
 	  git -C $$dir checkout -q FETCH_HEAD && echo "$$dir $$(git -C $$dir rev-parse HEAD)"; done
 	rm -f $(ASSETS)
 	$(MAKE) assets
-build/kde-svg.o: src/kde-svg.c src/kde-svg.h src/asset-path.h src/util.h | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) -c $< -o $@
-build/panel-export: src/dock/export.c src/kde-svg.h src/util.h src/util.c build/kde-svg.o | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) $< src/util.c build/kde-svg.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+build/kde-core.o: src/kde-core.c src/kde-core.h src/asset-path.h src/util.h | build
+	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/kde-core.c -o $@
+build/kde-svg.o: src/kde-svg.c src/kde-svg.h src/kde-core.h src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) -c src/kde-svg.c -o $@
+build/panel-export: src/dock/export.c src/kde-svg.h src/kde-core.h src/util.h src/util.c build/kde-svg.o build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) src/dock/export.c src/util.c build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
 assets/panel/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 	./build/panel-export $(call theme_svg,widgets/panel-background.svg) assets/panel $(THEME_COLORS)
 	cp $(firstword $(wildcard $(PLASMA_DIR)/plasmarc) $(FALLBACK_DIR)/plasmarc) assets/panel/plasmarc
@@ -367,27 +367,29 @@ assets/panel/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 assets/panel/solid/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 	svg="$(PLASMA_DIR)/solid/widgets/panel-background.svg"; [ -f "$$svg" ] || svg="$(FALLBACK_DIR)/solid/widgets/panel-background.svg"; ./build/panel-export "$$svg" assets/panel/solid $(THEME_COLORS)
 
-build/buttons-export: src/buttons/export.c src/buttons/metrics.h src/util.h src/util.c | build
-	$(C99S) $< src/util.c -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o $@
+build/buttons-export: src/buttons/export.c src/buttons/metrics.h src/image.h src/kde-core.h src/util.h src/util.c build/kde-core.o | build
+	$(C99S) src/buttons/export.c src/util.c build/kde-core.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lz -o $@
 assets/buttons/close_active@2x.png: $(if $(DECORATION),build/aurorae-export,build/buttons-export) build/theme.stamp
 	$(if $(DECORATION),./build/aurorae-export "$(DECORATION)",./build/buttons-export) assets/buttons $(if $(DECORATION),$(THEME_COLORS),$(if $(filter Oxygen,$(COLOR_SCHEME)),,$(THEME_COLORS)))
-build/aurorae-export: src/buttons/aurorae-export.c src/buttons/metrics.h src/kde-svg.h src/util.h src/util.c build/kde-svg.o | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) $< src/util.c build/kde-svg.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+build/aurorae-export: src/buttons/aurorae-export.c src/buttons/metrics.h src/kde-svg.h src/kde-core.h src/util.h src/util.c build/kde-svg.o build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) src/buttons/aurorae-export.c src/util.c build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
 .PHONY: test-aurorae-export
 test-aurorae-export: build/aurorae-export
 	luajit tests/aurorae-export.lua build/aurorae-export
-build/icon-export: src/icon-export.c src/kde-svg.h src/asset-path.h src/util.h src/util.c build/kde-svg.o | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) $< src/util.c build/kde-svg.o $$(pkg-config --libs librsvg-2.0 cairo) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lz -o $@
-build/kde-svg-test: tests/kde-svg.c src/kde-svg.h src/util.h src/util.c build/kde-svg.o | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) $< src/util.c build/kde-svg.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+build/icon-theme.o: src/icon-theme.c src/icon-theme.h src/kde-core.h src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/icon-theme.c -o $@
+build/icon-export: src/icon-export.c src/icon-theme.h src/kde-svg.h src/kde-core.h src/image.h src/asset-path.h src/util.h src/util.c build/icon-theme.o build/kde-svg.o build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) src/icon-export.c src/util.c build/icon-theme.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lz -o $@
+build/kde-svg-test: tests/kde-svg.c src/kde-svg.h src/kde-core.h src/util.h src/util.c build/kde-svg.o build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) tests/kde-svg.c src/util.c build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
 .PHONY: test-kde-svg
 test-kde-svg: build/kde-svg-test
 	./build/kde-svg-test
 test-suite: test-kde-svg
-build/icon-lookup: src/icon-lookup.c src/arg.h | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
-build/svg-filter: src/svg-filter.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -lz -o $@
+build/icon-lookup: src/icon-lookup.c src/icon-theme.h src/arg.h src/util.h src/util.c build/icon-theme.o build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/icon-lookup.c src/util.c build/icon-theme.o build/kde-core.o -lz -o $@
+build/svg-filter: src/svg-filter.c src/kde-core.h src/util.h src/util.c build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/svg-filter.c src/util.c build/kde-core.o -lz -o $@
 assets/tray/colors: build/icon-export build/theme.stamp | kde-sources
 	$(THEME_ENV) ./build/icon-export tray --plasma "$(PLASMA_DIR)" --fallback-plasma "$(FALLBACK_DIR)" --icons "$(ICON_THEME)" $(if $(THEME_COLORS),--colors "$(THEME_COLORS)") --out assets/tray
 assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | kde-sources
@@ -485,8 +487,8 @@ build/mak4-inject build/window-buttons build/style-cache-test build/menubar-bar 
 build/window-buttons: src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/owner-record.o src/menubar/owner-record.h src/panel/ready.h build/panel-ready.o | build
 	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/task-port.o build/owner-record.o build/panel-ready.o -framework AppKit -framework ApplicationServices -framework Foundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/backup-test: tests/backup.c tests/helpers.h src/icon-cache.h src/util.h src/util.c build/icon-cache.o build/icon-bitmap.o | build
-	$(C99S) tests/backup.c src/util.c build/icon-cache.o build/icon-bitmap.o $(CACHE_LIBS) -o $@
+build/backup-test: tests/backup.c tests/helpers.h src/icon-cache.h src/util.h src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
+	$(C99S) tests/backup.c src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
 build/preview-test: tests/preview.c src/finder/preview.c build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o build/objc-try.o | build build/mak4-thumbnail
 	$(C99) -fexceptions tests/preview.c build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 
@@ -571,8 +573,8 @@ build/work-area-test: tests/work-area.c tests/notification-padding.S build/work-
 	$(C99) -Werror tests/work-area.c tests/notification-padding.S build/work-area.o build/image-uuid.o build/notification-padding.o -framework AppKit -o $@
 build/applet-hover.o: src/panel/applet-hover.c src/objc.h src/panel/applet-hover.h src/panel/icon-highlight.h
 build/menu-control.o: src/menubar/menu-control.c src/menubar/menu-control.h src/menubar/control-name.h
-build/cache-publish.o: src/cache-publish.c src/cache-publish.h | build
-	$(C99S) -c src/cache-publish.c -o $@
+build/cache-publish.o: src/cache-publish.c src/cache-publish.h Makefile | build
+	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/cache-publish.c -o $@
 build/cache-publish-test: tests/cache-publish.c src/cache-publish.c src/cache-publish.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/cache-publish.c src/cache-publish.c -o $@
 .PHONY: test-cache-publish
@@ -824,8 +826,8 @@ test-panel-fallback: build/panel-installed-test
 	./build/panel-installed-test --fallback
 
 # Plasma Task.qml uses widgets/tasks FrameSvg, independently of the panel frame.
-build/tasks-export: src/panel/tasks-export.c src/kde-svg.h src/util.h src/util.c build/kde-svg.o | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) src/panel/tasks-export.c src/util.c build/kde-svg.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+build/tasks-export: src/panel/tasks-export.c src/kde-svg.h src/kde-core.h src/util.h src/util.c build/kde-svg.o build/kde-core.o | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) src/panel/tasks-export.c src/util.c build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
 assets/tasks/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
 	src="$(PLASMA_DIR)/widgets/tasks.svg"; [ -f "$$src" ] || src="$(FALLBACK_DIR)/widgets/tasks.svg"; ./build/tasks-export "$$src" assets/tasks $(THEME_COLORS)
 build/panel-session: src/panel/session.c | build

@@ -5,7 +5,7 @@
 char *argv0 = "theme-switch-c-test";
 
 struct test_env {
-	char *root, *data, *cfg, *home, *bin, *pkg, *tar, *path;
+	char *root, *data, *cfg, *home, *bin, *pkg, *tar, *tmpdir, *path;
 	char *calls_log, *curl_log, *reload_log, *self;
 };
 
@@ -112,6 +112,8 @@ run_switch_captured(const struct test_env *e, const char *extra_key,
 		close(p_out[1]);
 		close(p_err[1]);
 		CHECK(setenv("HOME", e->home, 1) == 0);
+		CHECK(setenv("TMPDIR", e->tmpdir, 1) == 0);
+		CHECK(setenv("MAK4_TEST_NO_MACH", "1", 1) == 0);
 		CHECK(setenv("PATH", e->path, 1) == 0);
 		CHECK(setenv("MAK4_DATA_DIR", e->data, 1) == 0);
 		CHECK(setenv("MAK4_CONFIG_DIR", e->cfg, 1) == 0);
@@ -148,8 +150,28 @@ run_sw(const struct test_env *e, const char *ek, const char *ev, char **out,
 	return run_switch_captured(e, ek, ev, argc, argv, out, err);
 }
 
+static double
+jnum(CFTypeRef obj, const char *key)
+{
+	CFTypeRef v = json_get(obj, key);
+	double d = -1.0;
+
+	if (v && CFGetTypeID(v) == CFNumberGetTypeID())
+		CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &d);
+	return d;
+}
+
 static int
-near_rgb_json(const struct jval *obj, const char *key, int r, int g, int b)
+jbool(CFTypeRef obj, const char *key)
+{
+	CFTypeRef v = json_get(obj, key);
+
+	return v && CFGetTypeID(v) == CFBooleanGetTypeID() &&
+	       CFBooleanGetValue((CFBooleanRef)v);
+}
+
+static int
+near_rgb_json(CFTypeRef obj, const char *key, int r, int g, int b)
 {
 	double c[3], want[3];
 	int i;
@@ -195,38 +217,47 @@ static void
 write_mock_exporters(const char *build_dir, const char *calls_log)
 {
 	static const char *const tools[5][2] = {
-		{ "panel-export",
-		  "out=\"\"; for a in \"$@\"; do out=\"$a\"; done\n"
-		  "mkdir -p \"$out\"\n"
-		  "printf 'frame\\tsouth\\t0\\n' > \"$out/pieces.tsv\"\n" },
-		{ "tasks-export",
-		  "out=\"\"; for a in \"$@\"; do out=\"$a\"; done\n"
-		  "mkdir -p \"$out\"\n"
-		  "printf 'frame\\tnormal\\t0\\n' > \"$out/pieces.tsv\"\n" },
+		{ "panel-export", "write(arg[#arg] .. '/pieces.tsv', "
+		                  "'frame\\tsouth\\t0\\n')\n" },
+		{ "tasks-export", "write(arg[#arg] .. '/pieces.tsv', "
+		                  "'frame\\tnormal\\t0\\n')\n" },
 		{ "buttons-export",
-		  "mkdir -p \"$1\"\n"
-		  "printf 'PNG' > \"$1/close_active@2x.png\"\n" },
+		  "write(arg[1] .. '/close_active@2x.png', 'PNG')\n" },
 		{ "aurorae-export",
-		  "out=\"\"; for a in \"$@\"; do out=\"$a\"; done\n"
-		  "mkdir -p \"$out\"\n"
-		  "printf 'PNG' > \"$out/close_active@2x.png\"\n" },
+		  "write(arg[#arg] .. '/close_active@2x.png', 'PNG')\n" },
 		{ "icon-export",
-		  "out=\"\"; for a in \"$@\"; do out=\"$a\"; done\n"
-		  "mkdir -p \"$out\"\n"
-		  "if [ \"$1\" = tray ]; then\n"
-		  "  printf 'text=17,34,51\\n' > \"$out/colors\"\n"
+		  "if arg[1] == 'tray' then\n"
+		  "  write(arg[#arg] .. '/colors', 'text=17,34,51\\n')\n"
 		  "else\n"
-		  "  mkdir -p \"$out/places/folder\"\n"
-		  "  printf 'PNG' > \"$out/places/folder/256.png\"\n"
-		  "fi\n" },
+		  "  write(arg[#arg] .. '/places/folder/256.png', 'PNG')\n"
+		  "end\n" },
 	};
 	char *p, *body;
 	size_t i;
 
 	for (i = 0; i < LEN(tools); i++) {
 		p = pathf("%s/%s", build_dir, tools[i][0]);
-		body = pathf("#!/bin/sh\necho \"%s $*\" >> '%s'\n%s",
-		             tools[i][0], calls_log, tools[i][1]);
+		body = pathf(
+			"#!/usr/bin/env luajit\n"
+			"local ffi = require('ffi')\n"
+			"ffi.cdef[[int mkdir(const char *, unsigned "
+			"short);]]\n"
+			"local function mkdir_p(d)\n"
+			"  local cur = ''\n"
+			"  for s in d:gmatch('[^/]+') do\n"
+			"    cur = cur .. '/' .. s; ffi.C.mkdir(cur, 493)\n"
+			"  end\n"
+			"end\n"
+			"local function write(p, s)\n"
+			"  mkdir_p(p:match('^(.*)/'))\n"
+			"  local f = assert(io.open(p, 'wb'))\n"
+			"  f:write(s); f:close()\n"
+			"end\n"
+			"local lf = assert(io.open('%s', 'ab'))\n"
+			"lf:write('%s' .. (#arg > 0 and (' ' .. "
+			"table.concat(arg, ' ')) or '') .. '\\n')\n"
+			"lf:close()\n%s",
+			calls_log, tools[i][0], tools[i][1]);
 		test_write_exec(p, body);
 		free(p);
 		free(body);
@@ -237,7 +268,9 @@ static void
 write_poison(const char *bin, const char *name)
 {
 	char *p = pathf("%s/%s", bin, name);
-	char *body = pathf("#!/bin/sh\necho POISON_%s >&2\nexit 99\n", name);
+	char *body = pathf("#!/usr/bin/env luajit\n"
+	                   "io.stderr:write('POISON_%s\\n')\nos.exit(99)\n",
+	                   name);
 
 	test_write_exec(p, body);
 	free(p);
@@ -248,20 +281,33 @@ static void
 write_mock_curl(const char *bin, const char *log_path, const char *cases)
 {
 	char *p = pathf("%s/curl", bin);
-	char *log_line = log_path ? pathf("echo \"$*\" >> '%s'\n", log_path) :
-	                            copy_string("");
-	char *body = pathf("#!/bin/sh\n%s"
-	                   "out=\"\"; url=\"\"\n"
-	                   "while [ \"$#\" -gt 0 ]; do\n"
-	                   "  case \"$1\" in\n"
-	                   "    -o) out=\"$2\"; shift 2 ;;\n"
-	                   "    http://*|https://*) url=\"$1\"; shift ;;\n"
-	                   "    *) shift ;;\n"
-	                   "  esac\n"
-	                   "done\n"
-	                   "case \"$url\" in\n%s"
-	                   "  *) echo \"bad url: $url\" >&2; exit 1 ;;\n"
-	                   "esac\n",
+	char *log_line =
+		log_path ? pathf("local lf = assert(io.open('%s', 'ab'))\n"
+		                 "lf:write(table.concat(arg, ' ') .. '\\n')\n"
+		                 "lf:close()\n",
+		                 log_path) :
+			   copy_string("");
+	char *body = pathf("#!/usr/bin/env luajit\n%s"
+	                   "local function copy_file(src, dst)\n"
+	                   "  assert(dst and dst ~= '', 'missing -o target')\n"
+	                   "  local a = assert(io.open(src, 'rb'))\n"
+	                   "  local d = a:read('*a'); a:close()\n"
+	                   "  local b = assert(io.open(dst, 'wb'))\n"
+	                   "  b:write(d); b:close()\n"
+	                   "end\n"
+	                   "local out, url, i = '', '', 1\n"
+	                   "while i <= #arg do\n"
+	                   "  local a = arg[i]\n"
+	                   "  if a == '-o' and i < #arg then\n"
+	                   "    out = arg[i + 1]; i = i + 2\n"
+	                   "  elseif a:sub(1, 7) == 'http://' or a:sub(1, 8) "
+	                   "== 'https://' then\n"
+	                   "    url = a; i = i + 1\n"
+	                   "  else\n"
+	                   "    i = i + 1\n"
+	                   "  end\n"
+	                   "end\n%s\nio.stderr:write('bad url: ' .. url .. "
+	                   "'\\n')\nos.exit(1)\n",
 	                   log_line, cases);
 
 	test_write_exec(p, body);
@@ -322,6 +368,7 @@ env_init(struct test_env *e, const char *tmp, const char *tag,
 	e->bin = pathf("%s/%s/bin", tmp, tag);
 	e->pkg = pathf("%s/%s/pkg", tmp, tag);
 	e->tar = pathf("%s/%s/tar", tmp, tag);
+	e->tmpdir = pathf("%s/%s/tmpdir", tmp, tag);
 	e->calls_log = pathf("%s/%s/calls.log", tmp, tag);
 	e->curl_log = pathf("%s/%s/curl.log", tmp, tag);
 	e->reload_log = pathf("%s/%s/reload.log", tmp, tag);
@@ -332,6 +379,7 @@ env_init(struct test_env *e, const char *tmp, const char *tag,
 	mkdir_p(e->home);
 	mkdir_p(e->bin);
 	mkdir_p(e->tar);
+	mkdir_p(e->tmpdir);
 	if (with_exporters) {
 		bdir = pathf("%s/build", e->root);
 		write_mock_exporters(bdir, e->calls_log);
@@ -352,6 +400,7 @@ env_free(struct test_env *e)
 	free(e->bin);
 	free(e->pkg);
 	free(e->tar);
+	free(e->tmpdir);
 	free(e->path);
 	free(e->calls_log);
 	free(e->curl_log);
@@ -530,8 +579,8 @@ test_export_cache_and_reload(const char *tmp)
 		{ "aurorae/themes/synth-deco/close.svg", "<svg/>" },
 	};
 	struct test_env e;
-	char *kde, *out = NULL, *err = NULL, *raw, *body, *tmp_state;
-	struct jval *pj, *mj;
+	char *kde, *out = NULL, *err = NULL, *raw, *body, *tmp_state, fmt[64];
+	CFTypeRef pj, mj;
 
 	env_init(&e, tmp, "e", 1);
 	free(e.self);
@@ -577,17 +626,17 @@ test_export_cache_and_reload(const char *tmp)
 	CHECK(pj && near_rgb_json(pj, "background", 204, 221, 238));
 	CHECK(near_rgb_json(pj, "text", 17, 34, 51));
 	CHECK(near_rgb_json(pj, "selection", 61, 174, 233));
-	CHECK(json_get(pj, "thickness")->nval == 52);
-	CHECK(json_get(pj, "floating")->bval == 1);
-	CHECK(!strcmp(json_get(json_get(pj, "clock"), "format")->sval,
-	              "HH:mm"));
+	CHECK(jnum(pj, "thickness") == 52);
+	CHECK(jbool(pj, "floating") == 1);
+	CHECK(jtext_buf(json_get(pj, "clock"), "format", fmt, sizeof(fmt)) &&
+	      !strcmp(fmt, "HH:mm"));
 	jfree(pj);
 
 	raw = read_rel(e.cfg, "menubar.json");
 	mj = json_decode(raw);
 	free(raw);
 	CHECK(mj && near_rgb_json(mj, "selection", 61, 174, 233));
-	CHECK(json_get(mj, "thickness")->nval == 24);
+	CHECK(jnum(mj, "thickness") == 24);
 	jfree(mj);
 
 	/* Cache hit skips exporters; --rebuild bypasses cache */
@@ -614,11 +663,13 @@ test_export_cache_and_reload(const char *tmp)
 
 	/* Selective reload: nothing active -> skip; active -> reload only it
 	 */
-	body = pathf("#!/bin/sh\necho \"$*\" >> '%s'\nexit 0\n", e.reload_log);
+	body = pathf("#!/usr/bin/env luajit\n"
+	             "local f = assert(io.open('%s', 'ab'))\n"
+	             "f:write(table.concat(arg, ' ') .. '\\n')\nf:close()\n",
+	             e.reload_log);
 	test_write_exec(e.self, body);
 	free(body);
-	tmp_state =
-		pathf("%s/mak4", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+	tmp_state = pathf("%s/mak4", e.tmpdir);
 	test_rmtree(tmp_state);
 	test_write_text(e.reload_log, "");
 
@@ -669,6 +720,24 @@ test_export_cache_and_reload(const char *tmp)
 		CHECK(file_has(e.data, "theme",
 		               "name=[beta] Sumac Night Molten Glass\n",
 		               "icon_theme=breeze\n", NULL));
+
+		/* Case/separator variants canonicalize and hit shared cache */
+		test_write_text(e.calls_log, "");
+		CHECK(run_sw(&e, NULL, NULL, &out, &err, "Sumac-Glass",
+		             "--no-reload", NULL) == 0);
+		CHECK(strstr(out, "Loading theme sumac-glass from ") != NULL &&
+		      !strstr(out, "[1/5]"));
+		CHECK(file_eq(e.calls_log, ""));
+		CHECK(file_has(e.data, "theme", "name=sumac-glass\n",
+		               "plasma_theme=sumac-glass\n", NULL));
+
+		CHECK(run_sw(&e, NULL, NULL, &out, &err, "sumac glass",
+		             "--rebuild", "--no-reload", NULL) == 0);
+		CHECK(strstr(out, "Loading sumac-glass sources from ") !=
+		              NULL &&
+		      strstr(out, "Theme: sumac-glass") != NULL);
+		CHECK(file_has(e.data, "theme", "name=sumac-glass\n",
+		               "plasma_theme=sumac-glass\n", NULL));
 	}
 	test_rmtree(tmp_state);
 	free(tmp_state);
@@ -711,13 +780,21 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	make_tar(e.tar, "breeze.tar.gz", e.pkg, "breeze-v6.8.4");
 	make_tar(e.tar, "breeze-icons.tar.gz", e.pkg, "breeze-icons-v6.32.0");
 
-	cases = pathf("  https://invent.kde.org/*libplasma-v6.8.4*) "
-	              "cp '%s/libplasma.tar.gz' \"$out\" ;;\n"
-	              "  https://invent.kde.org/*breeze-icons-v6.32.0*) "
-	              "cp '%s/breeze-icons.tar.gz' \"$out\" ;;\n"
-	              "  https://invent.kde.org/*breeze-v6.8.4*) "
-	              "cp '%s/breeze.tar.gz' \"$out\" ;;\n",
-	              e.tar, e.tar, e.tar);
+	cases = pathf(
+		"if "
+		"url:match('^https://invent%%.kde%%.org/"
+		".*libplasma%%-v6%%.8%%.4') then\n"
+		"  copy_file('%s/libplasma.tar.gz', out); os.exit(0)\n"
+		"elseif "
+		"url:match('^https://invent%%.kde%%.org/"
+		".*breeze%%-icons%%-v6%%.32%%.0') then\n"
+		"  copy_file('%s/breeze-icons.tar.gz', out); os.exit(0)\n"
+		"elseif "
+		"url:match('^https://invent%%.kde%%.org/"
+		".*breeze%%-v6%%.8%%.4') then\n"
+		"  copy_file('%s/breeze.tar.gz', out); os.exit(0)\n"
+		"end\n",
+		e.tar, e.tar, e.tar);
 	write_mock_curl(e.bin, NULL, cases);
 	free(cases);
 
@@ -744,10 +821,10 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 
 	/* Missing librsvg error surfaces Homebrew install hint */
 	p = pathf("%s/build/panel-export", e.root);
-	test_write_exec(p,
-	                "#!/bin/sh\n"
-	                "echo 'dyld: Library not loaded: librsvg-2.2.dylib' "
-	                ">&2\nexit 1\n");
+	test_write_exec(p, "#!/usr/bin/env luajit\n"
+	                   "io.stderr:write('dyld: Library not loaded: "
+	                   "librsvg-2.2.dylib\\n')\n"
+	                   "os.exit(1)\n");
 	free(p);
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "--rebuild",
 	             "--no-reload", NULL) == 1);
@@ -775,7 +852,7 @@ test_kde_store_install(const char *tmp)
 		"\"https://store.example.test/files/Nordic-Darker.tar.gz\"}";
 	struct test_env e;
 	char *cases, *out = NULL, *err = NULL, *raw;
-	struct jval *pj;
+	CFTypeRef pj;
 
 	env_init(&e, tmp, "k", 1);
 	test_write_textf(e.cfg, "panel.json", "{\"thickness\":44}\n");
@@ -789,21 +866,24 @@ test_kde_store_install(const char *tmp)
 	               "136,192,208", "30,34,42");
 
 	cases = pathf(
-		"  *\"search=nord&\"*|*\"search=nordic&\"*)\n"
-		"    printf '%%s\\n' '{\"ocs\":{\"meta\":{\"status\":\"ok\","
-		"\"statuscode\":100},\"data\":[%s,%s]}}' ;;\n"
-		"  *\"search=darker&\"*)\n"
-		"    printf '%%s\\n' '{\"ocs\":{\"meta\":{\"status\":\"ok\","
-		"\"statuscode\":100},\"data\":[%s]}}' ;;\n"
-		"  *\"search=missing&\"*)\n"
-		"    printf '%%s\\n' '{\"ocs\":{\"meta\":{\"status\":\"ok\"},"
-		"\"data\":[]}}' ;;\n"
-		"  https://store.example.test/files/Nordic.tar.gz)\n"
-		"    [ -n \"$out\" ] || exit 1\n"
-		"    cp '%s/Nordic.tar.gz' \"$out\" ;;\n"
-		"  https://store.example.test/files/Nordic-Darker.tar.gz)\n"
-		"    [ -n \"$out\" ] || exit 1\n"
-		"    cp '%s/Nordic-Darker.tar.gz' \"$out\" ;;\n",
+		"if url:find('search=nord&', 1, true) or "
+		"url:find('search=nordic&', 1, true) then\n"
+		"  print('{\"ocs\":{\"meta\":{\"status\":\"ok\","
+		"\"statuscode\":100},\"data\":[%s,%s]}}'); os.exit(0)\n"
+		"elseif url:find('search=darker&', 1, true) then\n"
+		"  print('{\"ocs\":{\"meta\":{\"status\":\"ok\","
+		"\"statuscode\":100},\"data\":[%s]}}'); os.exit(0)\n"
+		"elseif url:find('search=missing&', 1, true) then\n"
+		"  print('{\"ocs\":{\"meta\":{\"status\":\"ok\"},"
+		"\"data\":[]}}'); os.exit(0)\n"
+		"elseif url == "
+		"'https://store.example.test/files/Nordic.tar.gz' then\n"
+		"  copy_file('%s/Nordic.tar.gz', out); os.exit(0)\n"
+		"elseif url == "
+		"'https://store.example.test/files/Nordic-Darker.tar.gz' "
+		"then\n"
+		"  copy_file('%s/Nordic-Darker.tar.gz', out); os.exit(0)\n"
+		"end\n",
 		n1, n2, n2, e.tar, e.tar);
 	write_mock_curl(e.bin, e.curl_log, cases);
 	free(cases);
@@ -883,7 +963,7 @@ test_kde_store_install(const char *tmp)
 	CHECK(pj && near_rgb_json(pj, "background", 46, 52, 64));
 	CHECK(near_rgb_json(pj, "text", 216, 222, 233));
 	CHECK(near_rgb_json(pj, "selection", 136, 192, 208));
-	CHECK(json_get(pj, "thickness")->nval == 44);
+	CHECK(jnum(pj, "thickness") == 44);
 	jfree(pj);
 
 	/* Single unambiguous non-exact match + MAK4_KDE_STORE_URL override */
