@@ -1,9 +1,4 @@
-#ifndef MAK4_NATIVE_OVERVIEW_H
-#define MAK4_NATIVE_OVERVIEW_H
-
-#include <ApplicationServices/ApplicationServices.h>
-#include <sys/types.h>
-
+/* Requires ApplicationServices/ApplicationServices.h and sys/types.h. */
 struct mak4_overview {
 	AXObserverRef observer;
 	AXUIElementRef application;
@@ -12,11 +7,10 @@ struct mak4_overview {
 	unsigned int generation;
 	void (^changed)(int);
 };
-
-int mak4_overview_active(const struct mak4_overview *overview);
-void mak4_overview_start(struct mak4_overview *overview, int sync_seed,
-    void (^callback)(int));
-void mak4_overview_refresh(struct mak4_overview *overview, int sync_seed);
-void mak4_overview_stop(struct mak4_overview *overview);
-
-#endif
+#define mak4_overview_active(o) ((o) ? (o)->showing : 0)
+#define mak4_overview_start(o, s, ...)                         \
+        ((o) ? (mak4_assign_block(&(o)->changed, __VA_ARGS__), \
+                mak4_overview_refresh((o), (s))) :             \
+               (void)0)
+void mak4_overview_refresh(struct mak4_overview *, int);
+void mak4_overview_stop(struct mak4_overview *);

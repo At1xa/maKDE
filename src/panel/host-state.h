@@ -1,12 +1,4 @@
-#ifndef MAK4_PANEL_HOST_STATE_H
-#define MAK4_PANEL_HOST_STATE_H
-
-#include <stddef.h>
-#include <sys/types.h>
-
-#include "../menubar/panel-geometry.h"
-#include "../menubar/spaces.h"
-#include "docking.h"
+/* Requires stddef.h, sys/types.h, docking.h, panel-geometry.h and spaces.h. */
 
 struct mak4_host_menu_end {
 	pid_t pid;
@@ -46,7 +38,5 @@ void mak4_host_status_mark_sent(struct mak4_host_state *state, pid_t pid,
 int mak4_host_disposable_owner(pid_t pid);
 void mak4_host_status_state_dir_for(const char *name, char *out, size_t cap);
 void mak4_host_poses(const struct mak4_docking *docking,
-    const struct mak4_space_target *targets, size_t count,
-    struct mak4_panel_motion motion, double now, double *out);
-
-#endif
+                     const struct mak4_space_target *targets, size_t count,
+                     struct mak4_panel_motion motion, double now, double *out);

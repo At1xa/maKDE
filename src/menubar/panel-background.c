@@ -1,6 +1,7 @@
 /* Plasma artwork inside the panel host's windows, below its applets. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <limits.h>
 #include <math.h>
 #include <objc/message.h>
@@ -16,15 +17,9 @@
 #include "../dock/frame.h"
 #include "../objc-hook.h"
 #include "../objc.h"
-#include "panel-appearance.h"
-#include "panel-blur.h"
 #include "panel-geometry.h"
-#include "panel-image.h"
-#include "panel-material.h"
-#include "panel-theme.h"
 #include "spaces.h"
 #include "surface.h"
-#include "window-coverage.h"
 #include "panel-background.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -36,7 +31,9 @@ enum {
 	VIEW_FLEX_SIZE = 2 | 16,
 	WINDOW_BELOW = -1,
 	EFFECT_BEHIND_WINDOW = 0,
-	EFFECT_STATE_ACTIVE = 1
+	EFFECT_STATE_ACTIVE = 1,
+	FX_GATE_OPAQUE = 1,
+	FX_GATE_HIDDEN = 2
 };
 
 struct transform3d {
@@ -48,7 +45,7 @@ struct panel_bg_slot {
 	struct mak4_panel_insets fixed;
 	CGRect screen_frame, base_frame, current_panel_rect;
 	CGFloat scale;
-	int floating, fullscreen, strength, endpoint_kind;
+	int floating, fullscreen, strength, endpoint_kind, noise;
 	struct mak4_contrast contrast;
 	double pose;
 	struct mak4_panel_assets *frame_assets, *opaque_assets;
@@ -80,6 +77,9 @@ static BOOL bg_docked = NO;
 static double bg_floatingness = 1.0;
 static Class bg_class;
 static ptrdiff_t bg_offset;
+static char fx_gate_key, op_gen_key;
+static unsigned long op_seq;
+static id fx_map, tr_wait, op_wait;
 
 static struct bg_data *
 bg_state(id self)
@@ -408,16 +408,93 @@ animate_opacity(id layer, double target)
 	MV2(layer, "addAnimation:forKey:", id, anim, id, STR("panelOpacity"));
 }
 
+static id
+fx_map_get(id translucent)
+{
+	return fx_map ? MSG1(id, fx_map, "objectForKey:", id, translucent) :
+	                nil;
+}
+
+static void
+fx_map_bind(id translucent, id fx)
+{
+	if (!fx_map) {
+		fx_map = MID(CLS("NSMapTable"), "weakToWeakObjectsMapTable");
+		if (fx_map)
+			CFRetain(fx_map);
+	}
+	if (fx_map && translucent && fx)
+		MV2(fx_map, "setObject:forKey:", id, fx, id, translucent);
+}
+
+static id
+wait_tok_put(id *tbl, unsigned long seq, id obj)
+{
+	id tok;
+
+	if (!*tbl) {
+		*tbl = MID(CLS("NSMapTable"), "strongToWeakObjectsMapTable");
+		if (*tbl)
+			CFRetain(*tbl);
+	}
+	if (!*tbl || !obj)
+		return nil;
+	tok = MSG1(id, CLS("NSNumber"),
+	           "numberWithUnsignedLong:", unsigned long, seq);
+	MV2(*tbl, "setObject:forKey:", id, obj, id, tok);
+	return tok;
+}
+
+static id
+wait_tok_take(id tbl, id tok)
+{
+	id obj;
+
+	if (!tbl || !tok)
+		return nil;
+	obj = MSG1(id, tbl, "objectForKey:", id, tok);
+	MV1(tbl, "removeObjectForKey:", id, tok);
+	return obj;
+}
+
+static void
+fx_set_gate(id fx, unsigned bit, int off)
+{
+	id cur;
+	unsigned flags, next;
+
+	if (!fx)
+		return;
+	cur = objc_getAssociatedObject(fx, &fx_gate_key);
+	flags = cur ? MSG(unsigned int, cur, "unsignedIntValue") : 0u;
+	next = off ? (flags | bit) : (flags & ~bit);
+	if (cur && next == flags)
+		return;
+	objc_setAssociatedObject(fx, &fx_gate_key,
+	                         MSG1(id, CLS("NSNumber"),
+	                              "numberWithUnsignedInt:", unsigned int,
+	                              next),
+	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	mak4_panel_material_set_enabled(fx, next == 0u);
+}
+
 void
 mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
                               BOOL animate)
 {
-	int changed, has_opaque;
+	int changed, has_opaque, animated;
 	float visible;
-	id hold, pair[2], vals, times;
+	id hold, pair[2], vals, times, fx, seq_num;
+	unsigned long seq;
 
 	if (!translucent || !opaque)
 		return;
+	seq = ++op_seq;
+	seq_num = MSG1(id, CLS("NSNumber"),
+	               "numberWithUnsignedLong:", unsigned long, seq);
+	objc_setAssociatedObject(translucent, &op_gen_key, seq_num,
+	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	fx = fx_map_get(translucent);
 	has_opaque = MID(opaque, "contents") != nil ||
 	             mak4_count(MID(opaque, "sublayers")) > 0;
 	visible = (target == 1.0 && has_opaque) ? 0.0f : 1.0f;
@@ -425,22 +502,77 @@ mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
 		tx_begin();
 		MV1(opaque, "setOpacity:", float, (float)target);
 		MV1(translucent, "setOpacity:", float, visible);
+		if (has_opaque && target > 0.0)
+			set_hidden(opaque, NO);
+		else if (target == 0.0)
+			set_hidden(opaque, YES);
 		MV1(opaque, "removeAnimationForKey:", id, STR("panelOpacity"));
 		MV1(translucent, "removeAnimationForKey:", id,
 		    STR("translucentVisibility"));
 		tx_commit();
+		fx_set_gate(fx, FX_GATE_OPAQUE, visible == 0.0f);
 		return;
 	}
+	if (visible != 0.0f)
+		fx_set_gate(fx, FX_GATE_OPAQUE, 0);
+	if (has_opaque && target > 0.0)
+		set_hidden(opaque, NO);
 	changed = MSG(float, opaque, "opacity") != (float)target;
 	animate_opacity(opaque, target);
+	animated = MSG1(id, opaque, "animationForKey:", id,
+	                STR("panelOpacity")) != nil;
+	if (visible == 0.0f && !animated)
+		fx_set_gate(fx, FX_GATE_OPAQUE, 1);
+	if (!animated && target == 0.0 &&
+	    MSG(float, opaque, "opacity") == 0.0f)
+		set_hidden(opaque, YES);
+	if (animated && (visible == 0.0f || target == 0.0)) {
+		id t_tok = wait_tok_put(&tr_wait, seq, translucent);
+		id o_tok = wait_tok_put(&op_wait, seq, opaque);
+		int disable_fx = visible == 0.0f;
+
+		if (t_tok)
+			CFRetain(t_tok);
+		if (o_tok)
+			CFRetain(o_tok);
+		dispatch_after(
+			dispatch_time(DISPATCH_TIME_NOW,
+			              (int64_t)MAK4_PANEL_LONG_DURATION *
+			                      NSEC_PER_MSEC),
+			dispatch_get_main_queue(), ^{
+			  id tr = wait_tok_take(tr_wait, t_tok);
+			  id op = wait_tok_take(op_wait, o_tok);
+			  id cur_num = tr ? objc_getAssociatedObject(
+						    tr, &op_gen_key) :
+			                    nil;
+
+			  if (t_tok)
+				  CFRelease(t_tok);
+			  if (o_tok)
+				  CFRelease(o_tok);
+			  if (!tr || !cur_num ||
+			      MSG(unsigned long, cur_num,
+			          "unsignedLongValue") != seq)
+				  return;
+			  if (disable_fx) {
+				  fx_set_gate(fx_map_get(tr), FX_GATE_OPAQUE,
+				              1);
+			  } else if (op && MSG(float, op, "opacity") == 0.0f &&
+			             !MSG1(id, op, "animationForKey:", id,
+			                   STR("panelOpacity"))) {
+				  tx_begin();
+				  set_hidden(op, YES);
+				  tx_commit();
+			  }
+			});
+	}
 	if (!changed && MSG(float, translucent, "opacity") == visible)
 		return;
 	tx_begin();
 	MV1(translucent, "setOpacity:", float, visible);
 	MV1(translucent, "removeAnimationForKey:", id,
 	    STR("translucentVisibility"));
-	if (visible == 0.0f &&
-	    MSG1(id, opaque, "animationForKey:", id, STR("panelOpacity"))) {
+	if (visible == 0.0f && animated) {
 		hold = MSG1(id, CLS("CAKeyframeAnimation"),
 		            "animationWithKeyPath:", id, STR("opacity"));
 		pair[0] = mak4_integer(1);
@@ -509,6 +641,21 @@ content_in_panel(id panel)
 			return view;
 	}
 	return nil;
+}
+
+void
+mak4_panel_bg_set_visible(id panel, BOOL visible)
+{
+	id art, subs, fx;
+
+	if (!panel)
+		return;
+	subs = (art = content_in_panel(panel)) ? MID(art, "subviews") : nil;
+	if (!mak4_count(subs))
+		return;
+	fx = mak4_at(subs, 0);
+	if (mak4_kind(fx, "NSVisualEffectView"))
+		fx_set_gate(fx, FX_GATE_HIDDEN, !visible);
 }
 
 static id
@@ -639,6 +786,7 @@ ensure_artwork(id panel, CGRect frame)
 		MV1(sublayers, "addObject:", id, layer);
 	}
 	MV1(MID(overlay, "layer"), "setSublayers:", id, sublayers);
+	fx_map_bind(mak4_at(sublayers, MAK4_PANEL_BG_SHADOW_LAYERS), fx);
 	CFRelease(sublayers);
 	MV1(view, "addSubview:", id, fx);
 	MV1(view, "addSubview:", id, overlay);
@@ -898,6 +1046,11 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 			    panel_rect.size, slot->scale))
 			fprintf(stderr,
 			        "Panel: cannot configure panel material\n");
+		else
+			mak4_panel_material_set_scale(
+				effect, slot->noise == 0 && slot->scale > 1.0 ?
+						0.5 :
+						1.0);
 	} else {
 		mak4_panel_material_resize(effect, panel_rect.size);
 	}
@@ -943,9 +1096,12 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 	apply_nine_slice(frame_layer, panel_rect, slot->frame_assets,
 	                 cg.borders, slot->scale, 1, fallback_color,
 	                 swap_endpoint);
-	set_hidden(opaque_layer, NO);
 	apply_nine_slice(opaque_layer, panel_rect, slot->opaque_assets,
 	                 cg.borders, slot->scale, 0, NULL, swap_endpoint);
+	set_hidden(opaque_layer,
+	           MSG(float, opaque_layer, "opacity") == 0.0f &&
+	                   !MSG1(id, opaque_layer, "animationForKey:", id,
+	                         STR("panelOpacity")));
 
 	slot->pose = pose;
 	slot->endpoint_kind = want_kind;
@@ -1216,8 +1372,19 @@ bg_update_with_config(id self, SEL cmd, id config,
 		mak4_panel_shadow(assets, &tiles, errbuf, sizeof(errbuf));
 	have_opaque = 0;
 	if (assets) {
-		snprintf(opaque_dir, sizeof(opaque_dir), "%s/solid", assets);
-		have_opaque = access(opaque_dir, F_OK) == 0;
+		id mode = mak4_get(config, "opacityMode");
+		const char *mode_cstr =
+			mak4_kind(mode, "NSString") ?
+				MSG(const char *, mode, "UTF8String") :
+				NULL;
+
+		if (mak4_panel_opacity_mode(
+			    mode_cstr, mak4_panel_theme_read(assets)
+					       .adaptiveTransparency) != 2) {
+			snprintf(opaque_dir, sizeof(opaque_dir), "%s/solid",
+			         assets);
+			have_opaque = access(opaque_dir, F_OK) == 0;
+		}
 	}
 	fixed_margins = mak4_panel_bg_fixed_margins(config, NULL);
 	loc = mak4_panel_bg_location(config);
@@ -1349,6 +1516,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 		slot->floating = is_animated;
 		slot->fullscreen = targets[i].fullscreen != 0;
 		slot->strength = strength;
+		slot->noise = blur.noise;
 		slot->contrast = blur.contrast;
 		slot->pose = pose;
 

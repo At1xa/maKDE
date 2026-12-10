@@ -19,7 +19,6 @@
 #include "../asset-path.h"
 #include "../dock/frame.h"
 #include "../menubar/panel-geometry.h"
-#include "../menubar/panel-image.h"
 #include "../objc-hook.h"
 #include "../objc.h"
 /* spaces.h requires objc.h; clock-renderer.h requires clock-line.h. */

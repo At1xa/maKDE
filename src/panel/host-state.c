@@ -1,11 +1,16 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <sys/types.h>
 #include "../objc.h"
+#include "../menubar/panel-geometry.h"
+#include "../menubar/spaces.h"
+#include "docking.h"
 #include "host-state.h"
 
 void mak4_host_state_clear(struct mak4_host_state *s) {

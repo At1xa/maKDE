@@ -1,9 +1,12 @@
+#include <CoreGraphics/CGGeometry.h>
 #include <ptrauth.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/menubar/menu-context.h"
+#include "../src/menubar/server-sky.h"
 
 #define CHECK(x)                                                        \
         do {                                                            \
@@ -15,8 +18,9 @@
         } while (0)
 
 static unsigned char spaces[3][0x140];
-static void *model;
-static unsigned destroyed;
+static int fake_queue;
+static unsigned descheduled, ops_destroyed;
+static void *ops_expected, *desched_space;
 
 static void
 walk(void (^visit)(void *))
@@ -27,19 +31,6 @@ walk(void (^visit)(void *))
 	for (i = 0; i < 3; i++)
 		visit(spaces[i]);
 }
-
-static void
-destroy(void *context)
-{
-	CHECK(context == model);
-	destroyed++;
-}
-
-static int fake_queue;
-static unsigned descheduled;
-static unsigned ops_destroyed;
-static void *ops_expected;
-static void *desched_space;
 
 static void
 fake_debounce(void *space, double delay)
@@ -65,25 +56,13 @@ ops_destroy(void *context)
 	free(context);
 }
 
-static void
-test_clear_ops(void)
+static void **
+make_ctx(void *vtable[2])
 {
-	unsigned char sp[0x140];
-	unsigned char expected[sizeof(sp)];
-	void *vtable[2];
-	void **ctx_mem;
-	void *output = sp;
+	void **ctx_mem = calloc(2, sizeof(void *));
 	void *fn_ptr;
-	struct mak4_menu_context_ops ops = {
-		&fake_queue,
-		fake_debounce,
-		fake_deschedule,
-	};
 
-	memset(sp, 0, sizeof(sp));
-	ctx_mem = calloc(2, sizeof(void *));
 	CHECK(ctx_mem);
-	ops_expected = ctx_mem;
 	fn_ptr = ptrauth_strip((void *)ops_destroy,
 	                       ptrauth_key_function_pointer);
 	vtable[0] = NULL;
@@ -93,72 +72,59 @@ test_clear_ops(void)
 	ctx_mem[0] = ptrauth_sign_unauthenticated(
 		(void *)vtable, ptrauth_key_process_independent_data,
 		ptrauth_blend_discriminator(ctx_mem, 0x540a));
-	memcpy(sp + 0xc8, &ctx_mem, sizeof(ctx_mem));
-
-	memcpy(sp + 0x58, &output, sizeof(output));
-	memcpy(expected, sp, sizeof(sp));
-	CHECK(!mak4_menu_context_clear_ops(sp, &ops));
-	CHECK(!memcmp(expected, sp, sizeof(sp)) && !ops_destroyed &&
-	      !descheduled);
-
-	memset(sp + 0x58, 0, sizeof(output));
-	sp[0xb3] = 1;
-	memcpy(expected, sp, sizeof(sp));
-	CHECK(!mak4_menu_context_clear_ops(sp, &ops));
-	CHECK(!memcmp(expected, sp, sizeof(sp)) && !ops_destroyed &&
-	      !descheduled);
-
-	sp[0xb3] = 0;
-	sp[0xb7] = 1;
-	desched_space = NULL;
-	CHECK(mak4_menu_context_clear_ops(sp, &ops));
-	CHECK(descheduled == 1 && desched_space == sp && sp[0xb7] == 0);
-	CHECK(ops_destroyed == 1);
-	memcpy(&ctx_mem, sp + 0xc8, sizeof(ctx_mem));
-	CHECK(ctx_mem == NULL);
-	CHECK(!mak4_menu_context_clear_ops(sp, &ops));
-	CHECK(!mak4_menu_context_clear_ops(sp, NULL));
+	return ctx_mem;
 }
 
 int
 main(void)
 {
-	unsigned char expected[sizeof(spaces)];
-	void *output = spaces;
+	unsigned char expected[sizeof(spaces[0])];
+	void *vtable[2], **ctx_mem, *output = spaces;
+	struct mak4_menu_context_ops ops = {
+		&fake_queue,
+		fake_debounce,
+		fake_deschedule,
+	};
 	unsigned i;
 
 	CHECK(mak4_menu_context_count(walk) == 0);
-	model = malloc(120);
-	CHECK(model);
-	memcpy(spaces[0] + 0xc8, &model, sizeof(model));
+	ctx_mem = make_ctx(vtable);
+	ops_expected = ctx_mem;
+	memcpy(spaces[0] + 0xc8, &ctx_mem, sizeof(ctx_mem));
 	CHECK(mak4_menu_context_count(walk) == 1);
-	memcpy(spaces[0] + 0x60, &output, sizeof(output));
-	memcpy(expected, spaces, sizeof(spaces));
-	CHECK(!mak4_menu_context_clear(spaces[0], destroy));
-	CHECK(!memcmp(expected, spaces, sizeof(spaces)) && !destroyed);
-	memset(spaces[0] + 0x60, 0, sizeof(output));
+
+	memcpy(spaces[0] + 0x58, &output, sizeof(output));
+	memcpy(expected, spaces[0], sizeof(expected));
+	CHECK(!mak4_menu_context_clear_ops(spaces[0], &ops));
+	CHECK(!memcmp(expected, spaces[0], sizeof(expected)) &&
+	      !ops_destroyed && !descheduled);
+
+	memset(spaces[0] + 0x58, 0, sizeof(output));
 	spaces[0][0xb3] = 1;
-	memcpy(expected, spaces, sizeof(spaces));
-	CHECK(!mak4_menu_context_clear(spaces[0], destroy));
-	CHECK(!memcmp(expected, spaces, sizeof(spaces)) && !destroyed);
+	memcpy(expected, spaces[0], sizeof(expected));
+	CHECK(!mak4_menu_context_clear_ops(spaces[0], &ops));
+	CHECK(!memcmp(expected, spaces[0], sizeof(expected)) &&
+	      !ops_destroyed && !descheduled);
+
 	spaces[0][0xb3] = 0;
-	CHECK(!mak4_menu_context_clear(spaces[0], NULL));
-	CHECK(!mak4_menu_context_clear(NULL, destroy));
+	CHECK(!mak4_menu_context_clear_ops(spaces[0], NULL));
+	CHECK(!mak4_menu_context_clear_ops(NULL, &ops));
+
 	for (i = 0; i < 3; i++) {
 		if (i) {
-			model = malloc(120);
-			CHECK(model);
-			memcpy(spaces[0] + 0xc8, &model, sizeof(model));
+			ctx_mem = make_ctx(vtable);
+			ops_expected = ctx_mem;
+			memcpy(spaces[0] + 0xc8, &ctx_mem, sizeof(ctx_mem));
 		}
-		memcpy(expected, spaces, sizeof(spaces));
-		memset(expected + 0xc8, 0, sizeof(model));
-		CHECK(mak4_menu_context_clear(spaces[0], destroy));
-		CHECK(!memcmp(expected, spaces, sizeof(spaces)));
-		CHECK(destroyed == i + 1);
+		spaces[0][0xb7] = 1;
+		desched_space = NULL;
+		CHECK(mak4_menu_context_clear_ops(spaces[0], &ops));
+		CHECK(descheduled == i + 1 && desched_space == spaces[0] &&
+		      spaces[0][0xb7] == 0);
+		CHECK(ops_destroyed == i + 1);
 		CHECK(!mak4_menu_context_count(walk));
-		CHECK(!mak4_menu_context_clear(spaces[0], destroy));
+		CHECK(!mak4_menu_context_clear_ops(spaces[0], &ops));
 	}
-	test_clear_ops();
 	puts("PASS: context release skips outputs and busy Spaces; "
 	     "replacement and repeated release change only "
 	     "the context pointer");

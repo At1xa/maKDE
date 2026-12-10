@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/menubar/native-overview.h"
 #include "../src/objc-hook.h"
 #include "helpers.h"
 

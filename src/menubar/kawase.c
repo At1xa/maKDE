@@ -1,2121 +1,1018 @@
-/*
- * KWin's blur (plugins/blur, 6.8.2) for mak4's panel backdrop, inside
- * QuartzCore's own renderer (WindowServer / runtime.cpp).
- * C + pthread TLS + objc_msgSend only: zero Objective-C metadata or TLS
- * sections so dyld can unload a retired runtime.
- *
- * On 26B131 emit_filter and GaussianBlurFilter::render take Surface **
- * and an in/out scale pointer; Context::blur_surface delegates to BlurState.
- * Hooked entries run inside mak4_calls() so unload drains active calls.
- */
+/* KWin dual Kawase blur + WindowServer runtime request channel (C only). */
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
-#include <libkern/OSCacheControl.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
-#include <mach/mach.h>
 #include <math.h>
 #include <objc/message.h>
-#include <objc/runtime.h>
 #include <pthread.h>
 #include <ptrauth.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/time.h>
-
+#include <unistd.h>
 #include "../inject/calls.h"
+#include "../inject/unload.h"
+#include "../objc.h"
+#include "arm64-match.h"
 #include "code-page.h"
-#include "filter-chain.h"
 #include "kawase.h"
-
-#define LEN(a) (sizeof(a) / sizeof(*(a)))
-void *objc_autoreleasePoolPush(void);
-void objc_autoreleasePoolPop(void *);
-
-/* Metal's types and constants (Metal.h). */
-typedef unsigned long NSUInteger;
+#include "server-sky.h"
+#define ADD(c, x) __atomic_add_fetch(&(c), (x), __ATOMIC_RELAXED)
+#define L(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
+#define ST(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELAXED)
+#define MN(a, b) ((a) < (b) ? (a) : (b))
+#define MX(a, b) ((a) > (b) ? (a) : (b))
+#define AT(a) ((uint32_t *)(a))
+#define FLD(b, o) (*(const uint64_t *)((uintptr_t)(b) + (o)))
+#define FP(b, o) ((void *)FLD((b), (o)))
+#define FO(b, o) ((id)FP((b), (o)))
+#define PAF ptrauth_key_function_pointer
+#define QFN(i) ptrauth_sign_unauthenticated((void *)qa[i], PAF, 0)
+#define LSZ(n, i) MX(1, (i) ? (int)lround((n) / (double)(1 << (i))) : (n))
+#define H0(R, o, s) ((R (*)(id, SEL))objc_msgSend)((o), hs[s])
+#define H1(R, o, s, A, a) ((R (*)(id, SEL, A))objc_msgSend)((o), hs[s], (a))
+#define H2(R, o, s, A, a, B, b) \
+        ((R (*)(id, SEL, A, B))objc_msgSend)((o), hs[s], a, b)
+#define H3(R, o, s, A, a, B, b, C, c) \
+        ((R (*)(id, SEL, A, B, C))objc_msgSend)((o), hs[s], (a), (b), (c))
+#define TD(t, o) ((o)[0] = (int)H0(U, (t), 3), (o)[1] = (int)H0(U, (t), 4))
+#define LK(m) pthread_mutex_lock(&(m))
+#define UL(m) pthread_mutex_unlock(&(m))
+#define ENT dispatch_group_enter(mak4_calls())
+#define LV dispatch_group_leave(mak4_calls())
+#define VIS __attribute__((used, visibility("hidden")))
+#define QRDY (dispatch_once_f(&qonce, 0, qinit), resolved)
+#define HKD(i)                                         \
+        (mak4_code_jump_words(w, (const void *)se[i]), \
+         !memcmp(AT(qa[i]), w, 16))
+#define GAUSS(n)                                             \
+        ((n) && FLD(n, 16) && FLD(FLD(n, 16), 64) &&         \
+         (uint64_t)ptrauth_strip(FP(FLD(FLD(n, 16), 64), 0), \
+                                 ptrauth_key_asda) == qa[11])
+#define NF(s) MSG1(id, lib, "newFunctionWithName:", id, STR(s))
+#define FAIL(o, e) (fprintf((o), "ERROR: %s\n", (e)), 1)
+#define FP_(o, e) (((e) || ((e) = mak4_server_patch_error())) ? FAIL(o, e) : 0)
+#define RL(f, s) (fgets((s), (int)sizeof(s), (f)) && strchr((s), '\n'))
+#define EQ(a, b) (!strcmp((a), (b)))
+#define PCLR mak4_server_patch_clear
+#define MQ dispatch_get_main_queue()
+typedef unsigned long U;
 typedef struct {
-	NSUInteger x, y, z;
-} MTLOrigin;
+	U x, y, z, w, h, d;
+} MReg;
 typedef struct {
-	NSUInteger width, height, depth;
-} MTLSize;
-typedef struct {
-	MTLOrigin origin;
-	MTLSize size;
-} MTLRegion;
-typedef struct {
-	double x, y, width, height, near, far;
-} MTLViewport;
-enum {
-	MTLPixelFormatR8Unorm = 10,
-	MTLPixelFormatRG11B10Float = 92,
-	MTLPixelFormatRGB9E5Float = 93,
-	MTLPixelFormatRGBA16Float = 115,
-	MTLPixelFormatRGBA32Float = 125,
-	MTLTextureUsageShaderRead = 1,
-	MTLTextureUsageRenderTarget = 4,
-	MTLStorageModePrivate = 2,
-	MTLLoadActionDontCare = 0,
-	MTLLoadActionLoad = 1,
-	MTLStoreActionStore = 1,
-	MTLPrimitiveTypeTriangle = 3,
-	MTLGPUFamilyApple3 = 1003
+	double x, y, w, h, n, f;
+} MVp;
+static const char hnames[] =
+	"renderPassDescriptor\0colorAttachments\0objectAtIndexedSubscript:\0"
+	"width\0height\0setTexture:\0setLoadAction:\0setStoreAction:\0"
+	"renderCommandEncoderWithDescriptor:\0setRenderPipelineState:\0"
+	"setViewport:\0setVertexBytes:length:atIndex:\0"
+	"setFragmentBytes:length:atIndex:\0setFragmentTexture:atIndex:\0"
+	"drawPrimitives:vertexStart:vertexCount:\0endEncoding\0";
+static const char qnames[] =
+	"__ZNK2CA3OGL18GaussianBlurFilter6renderEPKNS_6Render6FilterEPKNS0_"
+	"5LayerERNS0_7ContextEfPPNS0_7SurfaceEPfS8_bPKNS_11ColorMatrixEPKNS"
+	"_5ShapeESK_SE_SD_\0__ZN2CA3OGL7Context12blur_surfaceEfPNS0_7Surfac"
+	"eEfRKNS1_10BlurParamsEPfPK10__CFString\0__ZN2CA3OGL11emit_filterER"
+	"NS0_8RendererERKNS0_6FilterERKNS0_5LayerEfPPNS0_7SurfaceEPfPS7_bPK"
+	"NS_5ShapeESG_SC_SB_\0__ZNK2CA3OGL10BlurFilter3DODEPKNS_6Render6Fil"
+	"terEPKNS2_5LayerERNS_4RectE\0__ZN2CA3OGL7Context11array_flushEv\0_"
+	"_ZN2CA3OGL12MetalContext13stop_encodersEv\0__ZNK2CA6Render13KeyVal"
+	"ueArray13get_float_keyEjd\0__ZN2CA3OGL7Context14create_surfaceEiRK"
+	"NS_6BoundsEjPK10__CFString\0__ZN2CA3OGL7Context15release_surfaceEP"
+	"NS0_7SurfaceE\0__ZNK2CA5Shape10get_boundsERNS_6BoundsE\0__ZTVN2CA3"
+	"OGL12MetalContextE\0__ZTVN2CA3OGL18GaussianBlurFilterE\0__ZZN2CA3O"
+	"GL15render_subclassERNS0_8RendererEPKNS0_5LayerEENK7visitor14visit"
+	"_subclassEPKNS_6Render13BackdropLayerE\0__ZN2CA3OGL10FilterNode5ap"
+	"plyEfPPNS0_7SurfaceEPf\0__ZN2CA3OGL12_GLOBAL__N_115filter_backdrop"
+	"ERNS0_8RendererEPKNS0_5LayerEPKNS_6Render13BackdropLayerEPNS7_13Ba"
+	"ckdropGroupEPNS0_14BackdropBufferEPKNS_5ShapeESH_SH_RKNS_6BoundsEb"
+	"\0__ZN2CA6Render7Updater8FilterOp12apply_filterERNS_4RectEb\0__ZNK"
+	"2CA6Render6Filter9apply_dodEPKNS0_5LayerERNS_4RectE\0";
+static const char shaders[] =
+	"#include <metal_stdlib>\nusing namespace metal;\n#define F4 float4"
+	"\n#define F2 float2\n#define T2 texture2d<float>\n#define X consta"
+	"nt\n#define A V i[[stage_in]],T2 t[[texture(0)]]\n#define B X U&u["
+	"[buffer(0)]]\n#define C X K&c[[buffer(1)]]\nstruct V{F4 p[[positio"
+	"n]];F2 u;};struct R{F2 o,s;};struct U{F2 h;float f;F2 a,b;};struct"
+	" K{float4x4 m;F4 k;F2 a,b;int2 o;uint x,n,z;};\nvertex V fill(uint"
+	" i[[vertex_id]],X R&r[[buffer(0)]]){F2 q=F2((i<<1)&2,i&2);return{F"
+	"4(q*2-1,0,1),r.o+F2(q.x,1-q.y)*r.s};}\nF4 at(T2 t,F2 u,F2 a,F2 b){"
+	"constexpr sampler s(filter::linear,address::clamp_to_edge);return "
+	"t.sample(s,clamp(u,a,b));}\n#define S(v) at(t,(v),u.a,u.b)\nfragme"
+	"nt F4 down(A,B){F2 h=u.h*u.f,g=F2(h.x,-h.y);return(S(i.u)*4+S(i.u-"
+	"h)+S(i.u+h)+S(i.u+g)+S(i.u-g))/8;}\nF4 upf(F2 v,T2 t,X U&u){F2 h="
+	"u.h*u"
+	".f;return(S(v+F2(-h.x*2,0))+S(v+F2(-h.x,h.y))*2+S(v+F2(0,h.y*2))+S"
+	"(v+F2(h.x,h.y))*2+S(v+F2(h.x*2,0))+S(v+F2(h.x,-h.y))*2+S(v+F2(0,-h"
+	".y*2))+S(v+F2(-h.x,-h.y))*2)/12;}\nfragment F4 up(A,B){return upf("
+	"i.u,t,u);}\nfragment F4 last(A,T2 n[[texture(1)]],B,C){F4 p=upf(i."
+	"u,t,u);if(c.x)p=c.m*p+c.k;if(c.n){if(c.z)p=saturate(p);p.rgb+=n.re"
+	"ad(uint2((int2(floor(i.p.xy))+c.o)&255)).r;}return p;}\nfragment F"
+	"4 copy(A,C){return at(t,i.u,c.a,c.b);}\n";
+static const uint32_t pro[16] = {
+	0xd503237f, 0xd104c3ff, 0x6d0c2beb, 0x6d0d23e9, 0xd503237f, 0x6dbd23e9,
+	0xa9014ff4, 0xa9027bfd, 0xd503237f, 0xd105c3ff, 0x6d1023e9, 0xa9116ffc,
+	0xd503237f, 0xd10203ff, 0x6d0323e9, 0xa9045ff8
 };
-
-struct Routine {
-	uintptr_t address;
-	uint32_t words[4];
-};
-static struct Routine render = {
-	0, { 0xd503237f, 0xd104c3ff, 0x6d0c2beb, 0x6d0d23e9 }
-};
-static struct Routine blursurface = {
-	0, { 0xd503237f, 0x6dbd23e9, 0xa9014ff4, 0xa9027bfd }
-};
-static struct Routine emitfilter = {
-	0, { 0xd503237f, 0xd105c3ff, 0x6d1023e9, 0xa9116ffc }
-};
-static struct Routine dod = {
-	0, { 0xd503237f, 0xd10203ff, 0x6d0323e9, 0xa9045ff8 }
-};
-
-static uintptr_t arrayflush, stopencoders, floatkey, createsurface;
-static uintptr_t releasesurface, shapebounds, metalcontextvtable,
-	gaussianvtable;
-static uintptr_t backdropreturn, applyreturn, groupreturn, renderreturn,
-	damagereturn;
-static int resolved;
-
-enum {
-	CONTEXT_GSTATE = 0x2d8,
-	CONTEXT_DESTINATION = 0x2e8,
-	CONTEXT_COMMAND_BUFFER = 0xf58,
-	METAL_CREATE_SURFACE = 0x2e0,
-	METAL_BLUR_SURFACE = 0x3d0,
-	GAUSSIAN_DOD = 0x30,
-	GAUSSIAN_RENDER = 0x68,
-	SURFACE_BOUNDS = 0x38,
-	SURFACE_TEXTURE = 0xb0,
-	SURFACE_FLAGS = 0x64,
-	BLUR_FLAGS = 0x58,
-	BLUR_SURFACE_FLAGS = 0x34,
-	INPUT_RADIUS = 0x1aa
-};
-#define PARAMS_SIZE 0x60
-#define MAX_LEVELS 8
-
-typedef void (*Flush)(void *);
-typedef double (*FloatKey)(void *, unsigned, double);
-typedef void *(*CreateSurface)(void *, int, const int *, uint32_t,
-                               CFStringRef);
-typedef void (*ReleaseSurface)(void *, void *);
-typedef void (*ShapeBounds)(uint64_t, int *);
-
-static int mode, settingstrength = 15, settingsaturation = 1000;
-static int settingnoise = 5, settingcontrast = 1000, settingintensity = 1000;
-static unsigned renders, surfaces, marked, blurred, fallbacks, levelsets,
-	grown, dropped, partialcopies;
-static uint64_t copiedtexels, fulltexels;
-#ifdef MAK4_KAWASE_PROBE
-static const int *probedirty;
-void
-mak4_kawase_probe_dirty(const int *rect)
-{
-	probedirty = rect;
-}
-unsigned
-mak4_kawase_probe_partial(void)
-{
-	return __atomic_load_n(&partialcopies, __ATOMIC_RELAXED);
-}
-#endif
-static Flush flush, stop;
-static FloatKey floatvalue;
-static CreateSurface newsurface;
-static ReleaseSurface releasesurfaceto;
-static ShapeBounds boundsof;
-
-struct Caller {
-	uint64_t site;
-	unsigned calls, blurs;
-	int surface[2], bounds[4], dest[4];
-	double scale;
-	float s0, s1;
-};
-static pthread_mutex_t callerslock = PTHREAD_MUTEX_INITIALIZER;
-static struct Caller callers[8];
-static size_t ncallers;
-
-struct Last {
-	int strength, width, height, logicalwidth, logicalheight, matrixed,
-		noise;
-	double ratio;
-	unsigned long format, blurformat;
-};
-static struct Last last;
-
-struct Call {
-	const char *result, *leading;
-	int texture[2], bounds[4], dest[4], desttexture[2], out[3], clip[4];
-	double ratio, device;
-	float radius[2], offset[2], s0, s1;
-	uint32_t flags;
-};
-static pthread_mutex_t callslock = PTHREAD_MUTEX_INITIALIZER;
-static struct Call calls[128];
-static size_t ncalls, nextcall;
-
-struct Recent {
-	int width, height, kwin;
-	double ratio, device;
-	unsigned count;
-};
-static pthread_mutex_t recentlock = PTHREAD_MUTEX_INITIALIZER;
-static struct Recent recent[8];
-static size_t nrecent;
-
-static uint64_t backdropfilters[32];
-static unsigned backdropnext;
-
-struct Mark {
-	void *surface;
-	double radius;
-	uint64_t head, layer;
-};
-struct Result {
-	void *context, *surface;
-};
-struct Grow {
-	double *rect, from[4];
-};
+static const uint8_t sit[15] = { 1, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4 };
+static const float soff[15] = { 1.5f,     2,    2.5f,     3,        2.6f,
+                                3.2f,     3.8f, 4.4f,     5,        23 / 6.f,
+                                28 / 6.f, 5.5f, 38 / 6.f, 43 / 6.f, 8 };
 struct Local {
 	struct Local *next;
-	const char *refused;
-	int composed[4], backdropblur;
-	uint64_t backdrophead, backdroplayer;
-	struct Mak4FilterChain filterchain;
-	struct Mark pending;
-	unsigned char params[PARAMS_SIZE];
-	struct Result result;
-	struct Grow growing;
+	const char *rf;
+	int cm[4], bb, cr;
+	uint64_t bh, bl, ch, ph, pl;
+	void *ps, *rc, *rs;
+	double pr, *gr, gf[4];
+	unsigned char pm[0x60];
 };
-
-static unsigned
-bump(unsigned *c)
-{
-	return __atomic_add_fetch(c, 1, __ATOMIC_RELAXED);
-}
-static unsigned
-load(const unsigned *c)
-{
-	return __atomic_load_n(c, __ATOMIC_RELAXED);
-}
-static int
-setting(const int *v)
-{
-	return __atomic_load_n(v, __ATOMIC_RELAXED);
-}
-
-static pthread_key_t localkey;
-static dispatch_once_t localonce;
-static struct Local *locals;
-static pthread_mutex_t locallock = PTHREAD_MUTEX_INITIALIZER;
-
-static void
-makekey(void *ctx)
-{
-	(void)ctx;
-	if (pthread_key_create(&localkey, NULL))
-		abort();
-}
-
+struct Colour {
+	float m[16], b[4], lo[2], hi[2];
+	int32_t o[2];
+	uint32_t mx, ns, nm, pad[3];
+};
+typedef char colourlayout[sizeof(struct Colour) == 128 ? 1 : -1];
+struct Cap {
+	uint64_t src, lay;
+	int b[4], c[4], l[2];
+	double r;
+};
+struct Lvl {
+	void *q;
+	U fmt;
+	int w, h, it;
+	id tex[9], rp[9], drp;
+	struct Cap cap;
+};
+static struct {
+	id dev, pso[4];
+	U fmt;
+	int fail;
+} pl[8];
+static struct {
+	id dev, tex;
+	int str;
+} ns[16];
+static struct Lvl lc[32];
+const int *mak4_kd;
+unsigned mak4_kpc;
+static SEL hs[16];
+static dispatch_once_t qonce;
+static uintptr_t qa[17], rsite[5];
+static int resolved, mode, keyok, dfd = -1, rstop, pend;
+static struct Mak4KawaseSettings cfg = { 15, 1000, 5, 1000, 1000 };
+static struct {
+	unsigned rn, sf, mk, bl, fb, lv, gr, dr;
+	uint64_t ct, ft;
+} st;
+static void (*flush_fn)(void *), (*stop_fn)(void *);
+static double (*float_fn)(void *, unsigned, double);
+static void *(*create_fn)(void *, int, const int *, uint32_t, CFStringRef);
+static void (*rel_fn)(void *, void *), (*bnds_fn)(uint64_t, int *);
+static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER,
+		       glk = PTHREAD_MUTEX_INITIALIZER;
+static char calls[64][160], reqp[PATH_MAX], assets[PATH_MAX], lastid[128];
+static size_t cn, nc, npl, nns, nlc;
+static uint64_t bdf[32];
+static unsigned bdn;
+static pthread_key_t lockey;
+static struct {
+	Class cls;
+	ptrdiff_t off;
+	int has;
+} enc_iv[4];
+static size_t nenc;
+static struct Local *locs;
+static dispatch_source_t rsrc;
+static dispatch_queue_t rque;
+int menubar_run(const char *, const char *, const char *);
 static struct Local *
 local(void)
 {
-	struct Local *l;
-	dispatch_once_f(&localonce, NULL, makekey);
-	if ((l = pthread_getspecific(localkey)))
+	struct Local *l = pthread_getspecific(lockey);
+	if (l)
 		return l;
-	if (!(l = calloc(1, sizeof(*l))))
+	if (!(l = calloc(1, sizeof(*l))) || pthread_setspecific(lockey, l))
 		abort();
-	if (pthread_setspecific(localkey, l))
-		abort();
-	pthread_mutex_lock(&locallock);
-	l->next = locals;
-	locals = l;
-	pthread_mutex_unlock(&locallock);
-	return l;
-}
-
-static struct {
-	SEL alloc, init, retain, release, width, height, pixelformat, device;
-	SEL commandqueue, newlibrary, newfunction, vertexfunction,
-		fragmentfunction;
-	SEL colorattachments, subscript, setpixelformat, newpipeline,
-		setstoragemode;
-	SEL texturedescriptor, setusage, newtexture, replaceregion,
-		addcompleted;
-	SEL passdescriptor, settexture, setloadaction, setstoreaction, encoder;
-	SEL setpipeline, setviewport, setvertexbytes, setfragmentbytes;
-	SEL setfragmenttexture, draw, endencoding, supportsfamily, status;
-} sel;
-static dispatch_once_t selonce;
-
-static void
-registerselectors(void *unused)
-{
-	static const struct {
-		SEL *dst;
-		const char *name;
-	} map[] = {
-		{ &sel.alloc, "alloc" },
-		{ &sel.init, "init" },
-		{ &sel.retain, "retain" },
-		{ &sel.release, "release" },
-		{ &sel.width, "width" },
-		{ &sel.height, "height" },
-		{ &sel.pixelformat, "pixelFormat" },
-		{ &sel.device, "device" },
-		{ &sel.commandqueue, "commandQueue" },
-		{ &sel.newlibrary, "newLibraryWithSource:options:error:" },
-		{ &sel.newfunction, "newFunctionWithName:" },
-		{ &sel.vertexfunction, "setVertexFunction:" },
-		{ &sel.fragmentfunction, "setFragmentFunction:" },
-		{ &sel.colorattachments, "colorAttachments" },
-		{ &sel.subscript, "objectAtIndexedSubscript:" },
-		{ &sel.setpixelformat, "setPixelFormat:" },
-		{ &sel.newpipeline,
-		  "newRenderPipelineStateWithDescriptor:error:" },
-		{ &sel.setstoragemode, "setStorageMode:" },
-		{ &sel.texturedescriptor, "texture2DDescriptorWithPixelFormat:"
-		                          "width:height:mipmapped:" },
-		{ &sel.setusage, "setUsage:" },
-		{ &sel.newtexture, "newTextureWithDescriptor:" },
-		{ &sel.replaceregion,
-		  "replaceRegion:mipmapLevel:withBytes:bytesPerRow:" },
-		{ &sel.addcompleted, "addCompletedHandler:" },
-		{ &sel.passdescriptor, "renderPassDescriptor" },
-		{ &sel.settexture, "setTexture:" },
-		{ &sel.setloadaction, "setLoadAction:" },
-		{ &sel.setstoreaction, "setStoreAction:" },
-		{ &sel.encoder, "renderCommandEncoderWithDescriptor:" },
-		{ &sel.setpipeline, "setRenderPipelineState:" },
-		{ &sel.setviewport, "setViewport:" },
-		{ &sel.setvertexbytes, "setVertexBytes:length:atIndex:" },
-		{ &sel.setfragmentbytes, "setFragmentBytes:length:atIndex:" },
-		{ &sel.setfragmenttexture, "setFragmentTexture:atIndex:" },
-		{ &sel.draw, "drawPrimitives:vertexStart:vertexCount:" },
-		{ &sel.endencoding, "endEncoding" },
-		{ &sel.supportsfamily, "supportsFamily:" },
-		{ &sel.status, "status" },
-	};
-	(void)unused;
-	for (size_t i = 0; i < LEN(map); i++)
-		*map[i].dst = sel_registerName(map[i].name);
-}
-
-static id
-get(id o, SEL s)
-{
-	return ((id (*)(id, SEL))objc_msgSend)(o, s);
-}
-static NSUInteger
-number(id o, SEL s)
-{
-	return ((NSUInteger (*)(id, SEL))objc_msgSend)(o, s);
-}
-static id
-with(id o, SEL s, id v)
-{
-	return ((id (*)(id, SEL, id))objc_msgSend)(o, s, v);
+	return LK(slk), l->next = locs, locs = l, UL(slk), l;
 }
 static void
-put(id o, SEL s, id v)
+qinit(void *u)
 {
-	((void (*)(id, SEL, id))objc_msgSend)(o, s, v);
-}
-static void
-putnumber(id o, SEL s, NSUInteger v)
-{
-	((void (*)(id, SEL, NSUInteger))objc_msgSend)(o, s, v);
-}
-static id
-item(id o, SEL s, NSUInteger idx)
-{
-	return ((id (*)(id, SEL, NSUInteger))objc_msgSend)(o, s, idx);
-}
-static void
-release(id o)
-{
-	if (o)
-		((void (*)(id, SEL))objc_msgSend)(o, sel.release);
-}
-static id
-fresh(const char *cls)
-{
-	return get(get((id)objc_getClass(cls), sel.alloc), sel.init);
-}
-static id
-string(const char *t)
-{
-	return (id)CFStringCreateWithCString(NULL, t, kCFStringEncodingUTF8);
-}
-static uint64_t
-field(const void *base, size_t off)
-{
-	uint64_t v;
-	memcpy(&v, (const char *)base + off, sizeof(v));
-	return v;
-}
-static void *
-fptr(const void *base, size_t off)
-{
-	return (void *)field(base, off);
-}
-static id
-fobj(const void *base, size_t off)
-{
-	return (id)fptr(base, off);
-}
-static void
-texdims(id t, int out[2])
-{
-	out[0] = (int)number(t, sel.width);
-	out[1] = (int)number(t, sel.height);
-}
-
-struct QuartzSymbol {
-	const char *name;
-	uintptr_t start, end;
-};
-enum {
-	Q_RENDER,
-	Q_BLUR,
-	Q_EMIT,
-	Q_DOD,
-	Q_FLUSH,
-	Q_STOP,
-	Q_FLOAT,
-	Q_CREATE,
-	Q_RELEASE,
-	Q_BOUNDS,
-	Q_METAL,
-	Q_GAUSSIAN,
-	Q_VISIT,
-	Q_APPLY,
-	Q_GROUP,
-	Q_DAMAGE,
-	Q_APPLY_DOD
-};
-
-static uint32_t *
-at(uintptr_t addr)
-{
-	return (uint32_t *)addr;
-}
-
-static uintptr_t
-callreturn(const struct QuartzSymbol *s, uintptr_t target)
-{
-	uintptr_t p, result = 0;
-	for (p = s->start; p < s->end; p += 4) {
-		uint32_t word = *at(p);
-		if ((word & 0xfc000000u) == 0x94000000u) {
-			uint64_t imm = word & 0x03ffffffu;
-			uint64_t sign = 1ULL << 25;
-			int64_t disp = (int64_t)((imm ^ sign) - sign) * 4;
-			if ((uintptr_t)((int64_t)p + disp) == target) {
-				if (result)
-					return 0;
-				result = p + 4;
-			}
-		}
-	}
-	return result;
-}
-
-static uintptr_t
-rendercall(const struct QuartzSymbol *s)
-{
-	uintptr_t p, result = 0;
-	/* Authenticated call through Filter's vtable slot +0x68. */
-	for (p = s->start + 4; p < s->end; p += 4)
-		if (at(p)[-1] == 0xf2e67f10 && *at(p) == 0xd73f0910) {
-			if (result)
-				return 0;
-			result = p + 4;
-		}
-	return result;
-}
-
-static int
-filecontains(const struct segment_command_64 *s, uint32_t offset,
-             uint64_t size)
-{
-	return offset >= s->fileoff && size <= s->filesize &&
-	       offset - s->fileoff <= s->filesize - size;
-}
-
-static int
-vtableentry(const struct QuartzSymbol *table, size_t slot, uintptr_t target)
-{
-	const void *const *entry;
-	size_t offset = 0x10 + slot;
-	if (table->end - table->start < offset + sizeof(*entry) ||
-	    table->start % sizeof(*entry))
-		return 0;
-	entry = (const void *const *)(table->start + offset);
-	return (uintptr_t)ptrauth_strip(
-		       *entry, ptrauth_key_function_pointer) == target;
-}
-
-static void
-resolvequartz(void *unused)
-{
-	struct QuartzSymbol q[] = {
-		[Q_RENDER] = { .name = "__"
-		                       "ZNK2CA3OGL18GaussianBlurFilter6renderE"
-		                       "PKNS_6Render6FilterEPKNS0_5LayerERNS0_"
-		                       "7ContextEfPPNS0_7SurfaceEPfS8_bPKNS_"
-		                       "11ColorMatrixEPKNS_5ShapeESK_SE_SD_" },
-		[Q_BLUR] = { .name = "__ZN2CA3OGL7Context12blur_surfaceEfPNS0_"
-		                     "7SurfaceEfRKNS1_10BlurParamsEPfPK10__"
-		                     "CFString" },
-		[Q_EMIT] = { .name = "__ZN2CA3OGL11emit_filterERNS0_"
-		                     "8RendererERKNS0_6FilterERKNS0_"
-		                     "5LayerEfPPNS0_7SurfaceEPfPS7_bPKNS_"
-		                     "5ShapeESG_SC_SB_" },
-		[Q_DOD] = { .name = "__ZNK2CA3OGL10BlurFilter3DODEPKNS_"
-		                    "6Render6FilterEPKNS2_5LayerERNS_4RectE" },
-		[Q_FLUSH] = { .name = "__ZN2CA3OGL7Context11array_flushEv" },
-		[Q_STOP] = { .name = "__ZN2CA3OGL12MetalContext13stop_"
-		                     "encodersEv" },
-		[Q_FLOAT] = { .name = "__ZNK2CA6Render13KeyValueArray13get_"
-		                      "float_keyEjd" },
-		[Q_CREATE] = { .name = "__ZN2CA3OGL7Context14create_"
-		                       "surfaceEiRKNS_6BoundsEjPK10__"
-		                       "CFString" },
-		[Q_RELEASE] = { .name = "__ZN2CA3OGL7Context15release_"
-		                        "surfaceEPNS0_7SurfaceE" },
-		[Q_BOUNDS] = { .name = "__ZNK2CA5Shape10get_boundsERNS_"
-		                       "6BoundsE" },
-		[Q_METAL] = { .name = "__ZTVN2CA3OGL12MetalContextE" },
-		[Q_GAUSSIAN] = { .name = "__"
-		                         "ZTVN2CA3OGL18GaussianBlurFilterE" },
-		[Q_VISIT] = { .name = "__ZZN2CA3OGL15render_subclassERNS0_"
-		                      "8RendererEPKNS0_"
-		                      "5LayerEENK7visitor14visit_"
-		                      "subclassEPKNS_"
-		                      "6Render13BackdropLayerE" },
-		[Q_APPLY] = { .name = "__ZN2CA3OGL10FilterNode5applyEfPPNS0_"
-		                      "7SurfaceEPf" },
-		[Q_GROUP] = { .name = "__ZN2CA3OGL12_GLOBAL__N_115filter_"
-		                      "backdropERNS0_8RendererEPKNS0_"
-		                      "5LayerEPKNS_"
-		                      "6Render13BackdropLayerEPNS7_"
-		                      "13BackdropGroupEPNS0_"
-		                      "14BackdropBufferEPKNS_5ShapeESH_SH_"
-		                      "RKNS_6BoundsEb" },
-		[Q_DAMAGE] = { .name = "__"
-		                       "ZN2CA6Render7Updater8FilterOp12apply_"
-		                       "filterERNS_4RectEb" },
-		[Q_APPLY_DOD] = { .name = "__ZNK2CA6Render6Filter9apply_"
-		                          "dodEPKNS0_5LayerERNS_4RectE" }
-	};
-	struct Routine *hooks[] = { &render, &blursurface, &emitfilter, &dod };
+	static const uint16_t vc[12] = { 10, 0x2e0, 7, 10, 0x3d0, 1,
+	                                 11, 0x30,  3, 11, 0x68,  0 };
+	static const uint8_t rc[10] = { 12, 2, 13, 2, 14, 2, 15, 16, 2, 0 };
+	uintptr_t qs[17] = { 0 }, qe[17] = { 0 }, sl = 0, p, t, r;
 	const struct mach_header_64 *h;
-	const struct load_command *lc;
-	const struct segment_command_64 *seg, *link = NULL;
-	const struct symtab_command *sym = NULL;
-	const struct section_64 *sec, *text = NULL, *auth = NULL;
+	const struct load_command *c;
+	const struct segment_command_64 *g, *lk = 0;
+	const struct symtab_command *sy = 0;
+	const struct section_64 *sc, *tx = 0, *au = 0;
 	const struct nlist_64 *n;
-	const char *name, *strings, *end;
-	uintptr_t base, slide = 0, p;
-	uint32_t i, j, off;
-	size_t k, qlen[LEN(q)];
-	Dl_info info;
-	void *anchor;
-
-	(void)unused;
-	anchor = ptrauth_strip(dlsym(RTLD_DEFAULT, "CACurrentMediaTime"),
-	                       ptrauth_key_function_pointer);
-	if (!anchor || !dladdr(anchor, &info) || !info.dli_fname ||
-	    !strstr(info.dli_fname, "/QuartzCore.framework/") ||
-	    strcmp(strrchr(info.dli_fname, '/'), "/QuartzCore"))
+	const char *ss, *qp, *cp, *en;
+	uint32_t i, j, k, off, fd = 0, it, ia, v0, v1;
+	Dl_info di;
+	void *a;
+	if ((void)u,
+	    !(a = ptrauth_strip(dlsym(RTLD_DEFAULT, "CACurrentMediaTime"),
+	                        PAF)) ||
+	            !dladdr(a, &di) || !di.dli_fname ||
+	            !strstr(di.dli_fname, "/QuartzCore.framework/") ||
+	            !EQ(strrchr(di.dli_fname, '/'), "/QuartzCore") ||
+	            !(h = di.dli_fbase) || h->magic != MH_MAGIC_64 ||
+	            h->cputype != CPU_TYPE_ARM64)
 		return;
-	h = info.dli_fbase;
-	if (!h || h->magic != MH_MAGIC_64 || h->cputype != CPU_TYPE_ARM64)
-		return;
-	lc = (const void *)(h + 1);
-	end = (const char *)lc + h->sizeofcmds;
-	for (i = 0; i < h->ncmds; i++) {
-		if (end - (const char *)lc < (ptrdiff_t)sizeof(*lc) ||
-		    lc->cmdsize < sizeof(*lc) ||
-		    lc->cmdsize > end - (const char *)lc)
+	for (cp = (const char *)(h + 1), en = cp + h->sizeofcmds, i = 0;
+	     i < h->ncmds; i++, cp += c->cmdsize) {
+		c = (const void *)cp;
+		if ((size_t)(en - cp) < sizeof(*c) ||
+		    c->cmdsize < sizeof(*c) || c->cmdsize > (size_t)(en - cp))
 			return;
-		if (lc->cmd == LC_SYMTAB && lc->cmdsize >= sizeof(*sym))
-			sym = (const void *)lc;
-		if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(*seg)) {
-			seg = (const void *)lc;
-			sec = (const void *)(seg + 1);
-			if (seg->nsects >
-			    (lc->cmdsize - sizeof(*seg)) / sizeof(*sec))
-				return;
-			if (!strcmp(seg->segname, "__LINKEDIT"))
-				link = seg;
-			if (!strcmp(seg->segname, "__TEXT"))
-				slide = (uintptr_t)h - seg->vmaddr;
-			for (j = 0; j < seg->nsects; j++) {
-				if (!strcmp(seg->segname, "__TEXT") &&
-				    !strcmp(sec[j].sectname, "__text"))
-					text = &sec[j];
-				if (!strcmp(seg->segname, "__AUTH_CONST") &&
-				    !strcmp(sec[j].sectname, "__const"))
-					auth = &sec[j];
-			}
-		}
-		lc = (const void *)((const char *)lc + lc->cmdsize);
+		if (c->cmd == LC_SYMTAB && c->cmdsize >= sizeof(*sy))
+			sy = (const void *)c;
+		if (c->cmd != LC_SEGMENT_64 || c->cmdsize < sizeof(*g))
+			continue;
+		g = (const void *)c, sc = (const void *)(g + 1);
+		if (g->nsects > (c->cmdsize - sizeof(*g)) / sizeof(*sc))
+			return;
+		it = EQ(g->segname, "__TEXT"),
+		ia = EQ(g->segname, "__AUTH_CONST");
+		sl = it ? (uintptr_t)h - g->vmaddr : sl;
+		lk = EQ(g->segname, "__LINKEDIT") ? g : lk;
+		for (j = 0; (it || ia) && j < g->nsects; j++)
+			if (EQ(sc[j].sectname, it ? "__text" : "__const"))
+				*(it ? &tx : &au) = &sc[j];
 	}
-	if (!text || !auth || !link || !sym ||
-	    !filecontains(link, sym->symoff,
-	                  (uint64_t)sym->nsyms * sizeof(*n)) ||
-	    !filecontains(link, sym->stroff, sym->strsize))
+	if (!tx || !au || !lk || !sy ||
+	    (p = (uint64_t)sy->nsyms * sizeof(*n)) > lk->filesize ||
+	    sy->symoff < lk->fileoff ||
+	    sy->symoff - lk->fileoff > lk->filesize - p ||
+	    sy->stroff < lk->fileoff || sy->strsize > lk->filesize ||
+	    sy->stroff - lk->fileoff > lk->filesize - sy->strsize)
 		return;
-	base = slide + link->vmaddr - link->fileoff;
-	n = (const void *)(base + sym->symoff);
-	strings = (const void *)(base + sym->stroff);
-	for (k = 0; k < LEN(q); k++)
-		qlen[k] = strlen(q[k].name);
-	for (i = 0; i < sym->nsyms; i++) {
-		if ((n[i].n_type & (N_STAB | N_TYPE)) != N_SECT)
+	p = sl + lk->vmaddr - lk->fileoff, n = (const void *)(p + sy->symoff);
+	for (ss = (const void *)(p + sy->stroff), i = 0; i < sy->nsyms; i++) {
+		if ((n[i].n_type & (N_STAB | N_TYPE)) != N_SECT ||
+		    (off = n[i].n_un.n_strx) >= sy->strsize ||
+		    sy->strsize - off < 3 || memcmp(ss + off, "__Z", 3))
 			continue;
-		off = n[i].n_un.n_strx;
-		if (off >= sym->strsize)
-			continue;
-		name = strings + off;
-		if (sym->strsize - off < 3 || name[0] != '_' ||
-		    name[1] != '_' || name[2] != 'Z')
-			continue;
-		for (k = 0; k < LEN(q); k++) {
-			if (qlen[k] >= sym->strsize - off ||
-			    strcmp(name, q[k].name))
-				continue;
-			sec = k == Q_METAL || k == Q_GAUSSIAN ? auth : text;
-			p = n[i].n_value;
-			if (q[k].start || p < sec->addr ||
-			    p - sec->addr >= sec->size || (p & 3))
-				return;
-			q[k].start = p + slide;
-			q[k].end = sec->addr + sec->size + slide;
-			break;
-		}
-	}
-	for (k = 0; k < LEN(q); k++)
-		if (!q[k].start)
-			return;
-	for (i = 0; i < sym->nsyms; i++) {
-		if ((n[i].n_type & (N_STAB | N_TYPE)) != N_SECT)
-			continue;
-		p = n[i].n_value + slide;
-		for (k = 0; k < LEN(q); k++)
-			if (p > q[k].start && p < q[k].end)
-				q[k].end = p;
-	}
-	static const struct {
-		size_t qv, slot, qt;
-	} vchecks[] = {
-		{ Q_METAL, METAL_CREATE_SURFACE, Q_CREATE },
-		{ Q_METAL, METAL_BLUR_SURFACE, Q_BLUR },
-		{ Q_GAUSSIAN, GAUSSIAN_DOD, Q_DOD },
-		{ Q_GAUSSIAN, GAUSSIAN_RENDER, Q_RENDER },
-	};
-	static const struct {
-		uintptr_t *dst;
-		size_t from, to;
-	} rchecks[] = {
-		{ &backdropreturn, Q_VISIT, Q_EMIT },
-		{ &applyreturn, Q_APPLY, Q_EMIT },
-		{ &groupreturn, Q_GROUP, Q_EMIT },
-		{ &damagereturn, Q_DAMAGE, Q_APPLY_DOD },
-	};
-	for (k = 0; k < LEN(hooks); k++)
-		if (q[k].end - q[k].start < sizeof(hooks[k]->words) ||
-		    memcmp(at(q[k].start), hooks[k]->words,
-		           sizeof(hooks[k]->words)))
-			return;
-	for (k = 0; k < LEN(vchecks); k++)
-		if (!vtableentry(&q[vchecks[k].qv], vchecks[k].slot,
-		                 q[vchecks[k].qt].start))
-			return;
-	for (k = 0; k < LEN(rchecks); k++)
-		if (!(*rchecks[k].dst = callreturn(&q[rchecks[k].from],
-		                                   q[rchecks[k].to].start)))
-			return;
-	if (!(renderreturn = rendercall(&q[Q_EMIT])))
-		return;
-	for (k = 0; k < LEN(hooks); k++)
-		hooks[k]->address = q[k].start;
-	arrayflush = q[Q_FLUSH].start;
-	stopencoders = q[Q_STOP].start;
-	floatkey = q[Q_FLOAT].start;
-	createsurface = q[Q_CREATE].start;
-	releasesurface = q[Q_RELEASE].start;
-	shapebounds = q[Q_BOUNDS].start;
-	metalcontextvtable = q[Q_METAL].start + 0x10;
-	gaussianvtable = q[Q_GAUSSIAN].start + 0x10;
-	resolved = 1;
-}
-
-static int
-quartzready(void)
-{
-	static dispatch_once_t once;
-	dispatch_once_f(&once, NULL, resolvequartz);
-	return resolved;
-}
-
-static void *
-quartzfunction(uintptr_t addr)
-{
-	return ptrauth_sign_unauthenticated((void *)addr,
-	                                    ptrauth_key_function_pointer, 0);
-}
-
-/* initBlurStrengthValues: 15 strengths spread over four downsample levels. */
-static int
-strength(int value, double *offset)
-{
-	static const double offsets[4][2] = {
-		{ 1, 2 }, { 2, 3 }, { 2, 5 }, { 3, 8 }
-	};
-	double total = 0;
-	int remaining = 15, index = 0, i, j, n;
-
-	for (i = 0; i < 4; i++)
-		total += offsets[i][1] - offsets[i][0];
-	for (i = 0; i < 4; i++) {
-		n = (int)ceil((offsets[i][1] - offsets[i][0]) / total * 15);
-		remaining -= n;
-		if (remaining < 0)
-			n += remaining;
-		for (j = 1; j <= n; j++)
-			if (++index == value) {
-				if (offset)
-					*offset = offsets[i][0] +
-					          (offsets[i][1] -
-					           offsets[i][0]) /
-					                  n * j;
-				return i + 1;
+		for (k = 0, qp = qnames; k < 17; k++, qp += strlen(qp) + 1)
+			if (EQ(ss + off, qp)) {
+				sc = k == 10 || k == 11 ? au : tx,
+				p = n[i].n_value;
+				if (qs[k] || p < sc->addr ||
+				    p - sc->addr >= sc->size || (p & 3))
+					return;
+				qs[k] = p + sl,
+				qe[k] = sc->addr + sc->size + sl, fd++;
+				break;
 			}
 	}
-	if (offset)
-		*offset = 0;
-	return 0;
+	if (fd != 17)
+		return;
+	for (i = 0; i < sy->nsyms; i++)
+		if ((n[i].n_type & (N_STAB | N_TYPE)) == N_SECT)
+			for (p = n[i].n_value + sl, k = 0; k < 17; k++)
+				qe[k] = p > qs[k] && p < qe[k] ? p : qe[k];
+	for (k = 0; k < 5; k++) {
+		if (k < 4 &&
+		    (v0 = vc[k * 3], v1 = vc[k * 3 + 1],
+		     qe[k] - qs[k] < 16 ||
+		             memcmp(AT(qs[k]), pro + k * 4, 16) ||
+		             qe[v0] - qs[v0] < 0x18u + v1 || (qs[v0] & 7) ||
+		             (uintptr_t)ptrauth_strip(FP(qs[v0], 0x10 + v1),
+		                                      PAF) !=
+		                     qs[vc[k * 3 + 2]]))
+			return;
+		t = rc[k * 2 + 1] ? qs[rc[k * 2 + 1]] : 0;
+		for (r = 0, p = qs[rc[k * 2]] + (t ? 0 : 4); p < qe[rc[k * 2]];
+		     p += 4)
+			if (t ? (uintptr_t)mak4_arm64_bl(AT(p)) == t :
+			        AT(p)[-1] == 0xf2e67f10u &&
+			                    *AT(p) == 0xd73f0910u)
+				r = r ? (uintptr_t)-1 : p + 4;
+		if (!(rsite[k] = r) || r == (uintptr_t)-1)
+			return;
+	}
+	pthread_key_create(&lockey, 0) ? abort() : (void)0;
+	for (k = 0, qp = hnames; k < 16; k++, qp += strlen(qp) + 1)
+		hs[k] = sel_registerName(qp);
+	memcpy(qa, qs, sizeof(qa)), qa[10] += 16, qa[11] += 16,
+		keyok = resolved = 1;
 }
-
-static const char shaders[] =
-	"#include <metal_stdlib>\nusing namespace metal;\n"
-	"struct V { float4 position [[position]]; float2 uv; };\n"
-	"struct R { float2 origin; float2 size; };\n"
-	"vertex V fill(uint id [[vertex_id]], constant R &r [[buffer(0)]]) {\n"
-	" float2 p = float2((id << 1) & 2, id & 2);\n"
-	" return { float4(p * 2 - 1, 0, 1), r.origin + float2(p.x, 1 - p.y) * "
-	"r.size };\n}\n"
-	"struct U { float2 halfpixel; float offset; float2 lo; float2 hi; };\n"
-	"struct C { float4x4 matrix; float4 bias; float2 lo; float2 hi; int2 "
-	"origin; uint matrixed; uint noise; uint normalized; };\n"
-	"float4 at(texture2d<float> t, float2 uv, constant U &u) {\n"
-	" constexpr sampler s(filter::linear, address::clamp_to_edge);\n"
-	" return t.sample(s, clamp(uv, u.lo, u.hi));\n}\n"
-	"fragment float4 down(V in [[stage_in]], texture2d<float> t "
-	"[[texture(0)]], constant U &u [[buffer(0)]]) {\n"
-	" float2 h = u.halfpixel * u.offset;\n"
-	" float4 sum = at(t, in.uv, u) * 4;\n"
-	" sum += at(t, in.uv - h, u) + at(t, in.uv + h, u);\n"
-	" sum += at(t, in.uv + float2(h.x, -h.y), u) + at(t, in.uv - "
-	"float2(h.x, -h.y), u);\n"
-	" return sum / 8;\n}\n"
-	"float4 upsample(float2 uv, texture2d<float> t, constant U &u) {\n"
-	" float2 h = u.halfpixel * u.offset;\n"
-	" float4 sum = at(t, uv + float2(-h.x * 2, 0), u);\n"
-	" sum += at(t, uv + float2(-h.x, h.y), u) * 2;\n"
-	" sum += at(t, uv + float2(0, h.y * 2), u);\n"
-	" sum += at(t, uv + float2(h.x, h.y), u) * 2;\n"
-	" sum += at(t, uv + float2(h.x * 2, 0), u);\n"
-	" sum += at(t, uv + float2(h.x, -h.y), u) * 2;\n"
-	" sum += at(t, uv + float2(0, -h.y * 2), u);\n"
-	" sum += at(t, uv + float2(-h.x, -h.y), u) * 2;\n"
-	" return sum / 12;\n}\n"
-	"fragment float4 up(V in [[stage_in]], texture2d<float> t "
-	"[[texture(0)]], constant U &u [[buffer(0)]]) { return "
-	"upsample(in.uv, t, u); }\n"
-	"fragment float4 last(V in [[stage_in]], texture2d<float> t "
-	"[[texture(0)]], texture2d<float> noise [[texture(1)]], constant U &u "
-	"[[buffer(0)]], constant C &c [[buffer(1)]]) {\n"
-	" float4 p = upsample(in.uv, t, u);\n"
-	" if (c.matrixed) p = c.matrix * p + c.bias;\n"
-	" if (c.noise) {\n  if (c.normalized) p = saturate(p);\n"
-	"  int2 f = int2(floor(in.position.xy)) + c.origin;\n"
-	"  p.rgb += noise.read(uint2(f & 255)).r;\n }\n return p;\n}\n"
-	"fragment float4 copy(V in [[stage_in]], texture2d<float> t "
-	"[[texture(0)]], constant C &c [[buffer(1)]]) {\n"
-	" constexpr sampler s(filter::linear, address::clamp_to_edge);\n"
-	" return t.sample(s, clamp(in.uv, c.lo, c.hi));\n}\n";
-
-struct Colour {
-	float matrix[16], bias[4], lo[2], hi[2];
-	int32_t origin[2];
-	uint32_t matrixed, noise, normalized, pad[3];
-};
-typedef char colourlayout[sizeof(struct Colour) == 128 ? 1 : -1];
-
-struct Pipelines {
-	id device;
-	NSUInteger format;
-	id down, up, last, copy;
-	int failed;
-};
-static pthread_mutex_t pipelinelock = PTHREAD_MUTEX_INITIALIZER;
-static struct Pipelines pipelines[8];
-static size_t npipelines;
-
 static id
-newtex(id device, NSUInteger fmt, NSUInteger w, NSUInteger h, NSUInteger usage,
-       int priv)
+newtex(id dev, U fmt, U w, U h, U u, int p)
 {
-	id d = ((id (*)(id, SEL, NSUInteger, NSUInteger, NSUInteger,
-	                int))objc_msgSend)(
-		(id)objc_getClass("MTLTextureDescriptor"),
-		sel.texturedescriptor, fmt, w, h, 0);
-	putnumber(d, sel.setusage, usage);
-	if (priv)
-		putnumber(d, sel.setstoragemode, MTLStorageModePrivate);
-	return with(device, sel.newtexture, d);
+	id d = MSG4(id, CLS("MTLTextureDescriptor"),
+	            "texture2DDescriptorWithPixelFormat:width:height:"
+	            "mipmapped:",
+	            U, fmt, U, w, U, h, int, 0);
+	return MV1(d, "setUsage:", U, u),
+	       p ? MV1(d, "setStorageMode:", U, 2) : (void)0,
+	       MSG1(id, dev, "newTextureWithDescriptor:", id, d);
 }
-
-static id
-pipeline(id device, id library, NSUInteger format, const char *fragment)
-{
-	id d = fresh("MTLRenderPipelineDescriptor"), n1 = string("fill"),
-	   n2 = string(fragment), v, f, s;
-	v = with(library, sel.newfunction, n1);
-	f = with(library, sel.newfunction, n2);
-	if (n1)
-		CFRelease((CFTypeRef)n1);
-	if (n2)
-		CFRelease((CFTypeRef)n2);
-	put(d, sel.vertexfunction, v);
-	put(d, sel.fragmentfunction, f);
-	release(v);
-	release(f);
-	putnumber(item(get(d, sel.colorattachments), sel.subscript, 0),
-	          sel.setpixelformat, format);
-	s = ((id (*)(id, SEL, id, id *))objc_msgSend)(device, sel.newpipeline,
-	                                              d, NULL);
-	release(d);
-	return s;
-}
-
-static const struct Pipelines *
-pipelinesfor(id device, NSUInteger format)
-{
-	struct Pipelines *p = NULL;
-	id source, library;
-	pthread_mutex_lock(&pipelinelock);
-	for (size_t i = 0; i < npipelines; i++)
-		if (pipelines[i].device == device &&
-		    pipelines[i].format == format)
-			p = &pipelines[i];
-	if (p || npipelines == LEN(pipelines)) {
-		pthread_mutex_unlock(&pipelinelock);
-		return p && !p->failed ? p : NULL;
-	}
-	p = &pipelines[npipelines++];
-	*p = (struct Pipelines){ .device = device,
-	                         .format = format,
-	                         .failed = 1 };
-	source = string(shaders);
-	library = ((id (*)(id, SEL, id, id, id *))objc_msgSend)(
-		device, sel.newlibrary, source, nil, NULL);
-	if (source)
-		CFRelease((CFTypeRef)source);
-	if (library) {
-		p->down = pipeline(device, library, format, "down");
-		p->up = pipeline(device, library, format, "up");
-		p->last = pipeline(device, library, format, "last");
-		p->copy = pipeline(device, library, format, "copy");
-		release(library);
-		p->failed = !p->down || !p->up || !p->last || !p->copy;
-	}
-	pthread_mutex_unlock(&pipelinelock);
-	return p->failed ? NULL : p;
-}
-
-struct Rand {
-	uint32_t x[34];
-	unsigned n;
-};
-
 static void
-seed(struct Rand *r, unsigned value)
+cleantex(struct Lvl *s, int n)
 {
-	uint32_t all[344];
-	int32_t word = (int32_t)(value ? value : 1);
-	all[0] = (uint32_t)word;
-	for (int i = 1; i < 31; i++) {
-		if ((word = 16807 * (word % 127773) - 2836 * (word / 127773)) <
-		    0)
-			word += 2147483647;
-		all[i] = (uint32_t)word;
-	}
-	for (int i = 31; i < 34; i++)
-		all[i] = all[i - 31];
-	for (int i = 34; i < 344; i++)
-		all[i] = all[i - 31] + all[i - 3];
-	memcpy(r->x, all + 344 - 34, sizeof(r->x));
-	r->n = 344;
+	while (n >= 0)
+		mak4_rel(s->tex[n]), mak4_rel(s->rp[n]), n--;
+	mak4_rel(s->drp), mak4_rel((id)(void *)s->cap.src);
 }
-
 static int
-next(struct Rand *r)
+buf_busy(id bf)
 {
-	uint32_t v = r->x[(r->n - 31) % 34] + r->x[(r->n - 3) % 34];
-	r->x[r->n++ % 34] = v;
-	return (int)(v >> 1);
-}
-
-struct Noise {
-	id device, texture;
-	int strength;
-};
-static struct Noise noises[16];
-static size_t nnoises;
-
-static id
-noisefor(id device, int value)
-{
-	static uint8_t values[256 * 256];
-	struct Noise *found = NULL;
-	struct timeval now;
-	struct Rand r;
-	pthread_mutex_lock(&pipelinelock);
-	for (size_t i = 0; i < nnoises; i++)
-		if (noises[i].device == device && noises[i].strength == value)
-			found = &noises[i];
-	if (found || nnoises == LEN(noises)) {
-		pthread_mutex_unlock(&pipelinelock);
-		return found ? found->texture : nil;
-	}
-	found = &noises[nnoises++];
-	found->device = device;
-	found->strength = value;
-	memset(values, 0, sizeof(values));
-	if (value > 0) {
-		gettimeofday(&now, NULL);
-		seed(&r, (unsigned)(now.tv_usec / 1000));
-		for (size_t i = 0; i < sizeof(values); i++)
-			values[i] = (uint8_t)(next(&r) % value);
-	}
-	if ((found->texture = newtex(device, MTLPixelFormatR8Unorm, 256, 256,
-	                             MTLTextureUsageShaderRead, 0)))
-		((void (*)(id, SEL, MTLRegion, NSUInteger, const void *,
-		           NSUInteger))objc_msgSend)(
-			found->texture, sel.replaceregion,
-			(MTLRegion){ { 0, 0, 0 }, { 256, 256, 1 } }, 0, values,
-			256);
-	pthread_mutex_unlock(&pipelinelock);
-	return found->texture;
-}
-
-static int
-levelsize(int n, int i)
-{
-	int v = i ? (int)lround(n / (double)(1 << i)) : n;
-	return v < 1 ? 1 : v;
-}
-
-struct Capture {
-	uint64_t source, layer;
-	int bounds[4], clip[4], logical[2];
-	double ratio;
-};
-struct Levels {
-	void *queue;
-	NSUInteger format;
-	int width, height, iterations;
-	id textures[MAX_LEVELS + 1];
-	struct Capture capture;
-};
-static pthread_mutex_t levelslock = PTHREAD_MUTEX_INITIALIZER;
-static struct Levels levelcache[32];
-static size_t nlevels;
-
-static void
-cleantexset(struct Levels *set, int count)
-{
-	int i;
-
-	for (i = 0; i <= count; i++)
-		release(set->textures[i]);
-	release((id)(void *)set->capture.source);
-}
-
-static void
-dropset(struct Levels *set)
-{
-	cleantexset(set, set->iterations);
-	free(set);
-}
-
-static int
-levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
-          id out[MAX_LEVELS + 1], const struct Capture *capture, int *kept)
-{
-	struct Levels set, *evicted;
-	size_t i, oldest = (size_t)-1, onqueue = 0;
-	void *queue = (void *)get(buffer, sel.commandqueue);
-	id dev = get(buffer, sel.device), previous;
-	int k;
-
-	if (iterations > MAX_LEVELS)
-		return 0;
-	pthread_mutex_lock(&levelslock);
-	for (i = 0; i < nlevels; i++) {
-		struct Levels *l = &levelcache[i];
-		if (l->queue == queue && l->format == format &&
-		    l->width == width && l->height == height &&
-		    l->iterations == iterations) {
-			set = *l;
-			*kept = capture->layer &&
-			        !memcmp(&set.capture, capture,
-			                sizeof(*capture));
-			if (!*kept) {
-				previous = (id)(void *)set.capture.source;
-				get((id)(void *)capture->source, sel.retain);
-				set.capture = *capture;
-				dispatch_group_enter(mak4_calls());
-				put(
-					buffer, sel.addcompleted,
-					(id) ^ (id done) {
-						(void)done;
-						release(previous);
-						dispatch_group_leave(
-							mak4_calls());
-					});
-			}
-			memmove(l, l + 1, (nlevels - i - 1) * sizeof(*l));
-			levelcache[nlevels - 1] = set;
-			memcpy(out, set.textures, sizeof(set.textures));
-			pthread_mutex_unlock(&levelslock);
-			return 1;
-		}
-		if (l->queue == queue)
-			onqueue++;
-	}
-	if (nlevels == LEN(levelcache) && !onqueue) {
-		pthread_mutex_unlock(&levelslock);
-		return 0;
-	}
-	onqueue = 0;
-	__atomic_add_fetch(&levelsets, 1, __ATOMIC_RELAXED);
-	memset(&set, 0, sizeof(set));
-	set.queue = queue;
-	set.format = format;
-	set.width = width;
-	set.height = height;
-	set.iterations = iterations;
-	for (k = 0; k <= iterations; k++)
-		if (!(set.textures[k] =
-		              newtex(dev, format, (NSUInteger)(width >> k),
-		                     (NSUInteger)(height >> k),
-		                     MTLTextureUsageShaderRead |
-		                             MTLTextureUsageRenderTarget,
-		                     1))) {
-			cleantexset(&set, k - 1);
-			pthread_mutex_unlock(&levelslock);
-			return 0;
-		}
-	set.capture = *capture;
-	get((id)(void *)capture->source, sel.retain);
-	*kept = 0;
-	for (i = 0; i < nlevels; i++)
-		if (levelcache[i].queue == queue) {
-			if (oldest == (size_t)-1)
-				oldest = i;
-			onqueue++;
-		}
-	if ((onqueue >= 16 || nlevels == LEN(levelcache)) &&
-	    oldest != (size_t)-1) {
-		if (!(evicted = malloc(sizeof(*evicted)))) {
-			cleantexset(&set, iterations);
-			pthread_mutex_unlock(&levelslock);
-			return 0;
-		}
-		*evicted = levelcache[oldest];
-		dispatch_group_enter(mak4_calls());
-		put(
-			buffer, sel.addcompleted, (id) ^ (id done) {
-				(void)done;
-				dropset(evicted);
-				dispatch_group_leave(mak4_calls());
-			});
-		memmove(&levelcache[oldest], &levelcache[oldest + 1],
-		        (nlevels - oldest - 1) * sizeof(*levelcache));
-		nlevels--;
-	}
-	if (nlevels < LEN(levelcache))
-		levelcache[nlevels++] = set;
-	memcpy(out, set.textures, sizeof(set.textures));
-	pthread_mutex_unlock(&levelslock);
-	return 1;
-}
-
-static void
-setbytes(id e, SEL s, const void *p, NSUInteger n, NSUInteger idx)
-{
-	((void (*)(id, SEL, const void *, NSUInteger,
-	           NSUInteger))objc_msgSend)(e, s, p, n, idx);
-}
-
-static int
-bufferready(id buffer)
-{
+	Class c = object_getClass(bf);
+	size_t i;
+	ptrdiff_t off = 0;
+	int has = 0;
 	Ivar iv;
-
-	if (!buffer || number(buffer, sel.status) > 1)
-		return 0;
-	iv = class_getInstanceVariable(object_getClass(buffer),
-	                               "_currentCommandEncoder");
-	return !iv || !object_getIvar(buffer, iv);
+	const char *te;
+	LK(glk);
+	for (i = 0; i < nenc; i++)
+		if (enc_iv[i].cls == c)
+			return has = enc_iv[i].has, off = enc_iv[i].off,
+			       UL(glk),
+			       has && *(id const *)((const char *)bf + off) !=
+			                       nil;
+	iv = class_getInstanceVariable(c, "_currentCommandEncoder");
+	te = iv ? ivar_getTypeEncoding(iv) : 0;
+	has = iv && (!te || te[0] == '@' || te[0] == '^');
+	off = has ? ivar_getOffset(iv) : 0;
+	if (nenc < 4)
+		enc_iv[nenc].cls = c, enc_iv[nenc].off = off,
+		enc_iv[nenc].has = has, nenc++;
+	return UL(glk), has && *(id const *)((const char *)bf + off) != nil;
 }
-
 static void
-pass(id buffer, id state, id from, const float uv[4], MTLSize used, id to,
-     MTLRegion torect, double offset, const struct Colour *colour, id noise,
-     int preserve)
+scale_dilate(const int in[4], int iw, int ih, int ow, int oh, double pad,
+             int out[4])
 {
-	struct {
-		float x, y, offset, pad, lo[2], hi[2];
-	} u;
-	id rp = get((id)objc_getClass("MTLRenderPassDescriptor"),
-	            sel.passdescriptor);
-	id attachment = item(get(rp, sel.colorattachments), sel.subscript, 0),
-	   e;
-	float fw = (float)number(from, sel.width),
-	      fh = (float)number(from, sel.height);
-
-	put(attachment, sel.settexture, to);
-	putnumber(attachment, sel.setloadaction,
-	          preserve ? MTLLoadActionLoad : MTLLoadActionDontCare);
-	putnumber(attachment, sel.setstoreaction, MTLStoreActionStore);
-	e = with(buffer, sel.encoder, rp);
-	put(e, sel.setpipeline, state);
-	((void (*)(id, SEL, MTLViewport))objc_msgSend)(
-		e, sel.setviewport,
-		(MTLViewport){ (double)torect.origin.x,
-		               (double)torect.origin.y,
-		               (double)torect.size.width,
-		               (double)torect.size.height, 0, 1 });
-	setbytes(e, sel.setvertexbytes, uv, 4 * sizeof(*uv), 0);
-	u.x = 0.5f / fw;
-	u.y = 0.5f / fh;
-	u.offset = (float)offset;
-	u.pad = 0;
-	u.lo[0] = u.x;
-	u.lo[1] = u.y;
-	u.hi[0] = (used.width - 0.5f) / fw;
-	u.hi[1] = (used.height - 0.5f) / fh;
-	setbytes(e, sel.setfragmentbytes, &u, sizeof(u), 0);
-	if (colour)
-		setbytes(e, sel.setfragmentbytes, colour, sizeof(*colour), 1);
-	((void (*)(id, SEL, id, NSUInteger))objc_msgSend)(
-		e, sel.setfragmenttexture, from, 0);
-	if (noise)
-		((void (*)(id, SEL, id, NSUInteger))objc_msgSend)(
-			e, sel.setfragmenttexture, noise, 1);
-	((void (*)(id, SEL, NSUInteger, NSUInteger, NSUInteger))objc_msgSend)(
-		e, sel.draw, MTLPrimitiveTypeTriangle, 0, 3);
-	((void (*)(id, SEL))objc_msgSend)(e, sel.endencoding);
+	double sx = (double)ow / iw, sy = (double)oh / ih;
+	int x0 = MX(0, (int)floor(in[0] * sx - pad)),
+	    y0 = MX(0, (int)floor(in[1] * sy - pad)),
+	    x1 = MN(ow, (int)ceil((in[0] + in[2]) * sx + pad)),
+	    y1 = MN(oh, (int)ceil((in[1] + in[3]) * sy + pad));
+	x0 = MN(x0, ow - 1), y0 = MN(y0, oh - 1);
+	out[0] = x0, out[1] = y0;
+	out[2] = MX(1, x1 - x0), out[3] = MX(1, y1 - y0);
 }
-
-static int
-imin(int a, int b)
+static void
+defer_free(id buf, id obj, struct Lvl *ev)
 {
-	return a < b ? a : b;
+	id blk = (id) ^ (id d) {
+		(void)d, ev ? (cleantex(ev, ev->it), free(ev)) : mak4_rel(obj),
+			LV;
+	};
+	ENT, MV1(buf, "addCompletedHandler:", id, blk);
 }
-static int
-imax(int a, int b)
+static void
+pass(id buf, id pso, id fr, const float *uv, const int *us, id rp, id to,
+     int tx, int ty, const int *ts, float off, const struct Colour *col, id nt,
+     int pr)
 {
-	return a > b ? a : b;
+	float fw = H0(U, fr, 3), fh = H0(U, fr, 4), hx = .5f / fw,
+	      hy = .5f / fh;
+	float u[8] = {
+		hx, hy, off, 0, hx, hy, (us[0] - .5f) / fw, (us[1] - .5f) / fh
+	};
+	id a = H1(id, H0(id, rp, 1), 2, U, 0), e;
+	if (to)
+		H1(void, a, 5, id, to);
+	H1(void, a, 6, U, pr ? 1 : 0);
+	e = H1(id, buf, 8, id, rp);
+	if (to)
+		H1(void, a, 5, id, 0);
+	H1(void, e, 9, id, pso), H2(void, e, 13, id, fr, U, 0);
+	H1(void, e, 10, MVp, ((MVp){ tx, ty, ts[0], ts[1], 0, 1 }));
+	H3(void, e, 11, const void *, uv, U, 16, U, 0);
+	H3(void, e, 12, const void *, u, U, 32, U, 0);
+	col ? H3(void, e, 12, const void *, col, U, 128, U, 1) : (void)0;
+	nt ? H2(void, e, 13, id, nt, U, 1) : (void)0;
+	H3(void, e, 14, U, 3, U, 0, U, 3), H0(void, e, 15);
 }
-
-static const char *
-region(const int *b, const int *d, id source, double ratio, int clip[4],
-       int logical[2])
-{
-	int dim[2], limit;
-
-	texdims(source, dim);
-	clip[0] = imax(b[0], d[0]);
-	clip[1] = imax(b[1], d[1]);
-	clip[2] = imin(imin(b[0] + b[2], d[0] + d[2]), b[0] + dim[0]);
-	clip[3] = imin(imin(b[1] + b[3], d[1] + d[3]), b[1] + dim[1]);
-	if (clip[2] <= clip[0] || clip[3] <= clip[1])
-		return "outside destination";
-	logical[0] = imax(1, (int)lround((clip[2] - clip[0]) / ratio));
-	logical[1] = imax(1, (int)lround((clip[3] - clip[1]) / ratio));
-	limit = ((int (*)(id, SEL, long))objc_msgSend)(get(source, sel.device),
-	                                               sel.supportsfamily,
-	                                               MTLGPUFamilyApple3) ?
-	                16384 :
-	                8192;
-	return logical[0] + 63 > limit || logical[1] + 63 > limit ?
-	               "past texture limit" :
-	               NULL;
-}
-
-static int
-ismetal(void *context)
-{
-	return context &&
-	       (uintptr_t)ptrauth_strip(fptr(context, 0), ptrauth_key_asda) ==
-	               metalcontextvtable;
-}
-
 static void *
-blur(struct Local *l, void *context, void *surface, int value,
-     int noisestrength, double ratio, const float *matrix, uint32_t flags,
-     uint64_t layer)
+blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
+     uint32_t fl, uint64_t lay)
 {
-	id source = fobj(surface, SURFACE_TEXTURE), buffer, target,
-	   levels[MAX_LEVELS + 1];
-	void *dest = fptr(context, CONTEXT_DESTINATION), *out;
-	const int *b, *d;
-	const struct Pipelines *p;
-	struct Colour colour = { 0 };
-	struct Capture capture;
-	MTLSize sizes[MAX_LEVELS + 1];
-	NSUInteger fmt;
-	double offset;
-	float r[4], part[4], copyrect[4], sw, sh;
-	int iterations, clip[4], logical[2], x0, y0, x1, y1, w, h, lw, lh,
-		sdim[2], tdim[2];
-	int bounds[4], c[4], s[4], q[4], kept, partial, i, k, j, cx0, cy0, cx1,
-		cy1;
-	uint64_t gstate, shape;
-
-	if (!source || !dest || !(ratio > 0) || !isfinite(ratio)) {
-		l->refused = "no source";
-		return NULL;
-	}
-	b = (const int *)((char *)surface + SURFACE_BOUNDS);
-	d = (const int *)((char *)dest + SURFACE_BOUNDS);
-	if (!(iterations = strength(value, &offset))) {
-		l->refused = "no strength";
-		return NULL;
-	}
-	if ((l->refused = region(b, d, source, ratio, clip, logical)))
-		return NULL;
-	x0 = clip[0];
-	y0 = clip[1];
-	x1 = clip[2];
-	y1 = clip[3];
-	w = x1 - x0;
-	h = y1 - y0;
-	lw = logical[0];
-	lh = logical[1];
-	if (!(buffer = fobj(context, CONTEXT_COMMAND_BUFFER))) {
-		l->refused = "no command buffer";
-		return NULL;
-	}
-	bounds[0] = c[0] = x0;
-	bounds[1] = c[1] = y0;
-	bounds[2] = c[2] = w;
-	bounds[3] = c[3] = h;
-	out = newsurface(context, 1, bounds, flags, NULL);
-	target = out ? fobj(out, SURFACE_TEXTURE) : nil;
-	fmt = target ? number(target, sel.pixelformat) : 0;
-	p = target ? pipelinesfor(get(source, sel.device), fmt) : NULL;
-	capture = (struct Capture){ (uint64_t)source,
-	                            layer,
-	                            { b[0], b[1], b[2], b[3] },
-	                            { clip[0], clip[1], clip[2], clip[3] },
-	                            { lw, lh },
-	                            ratio };
-	if (target)
-		texdims(target, tdim);
-	if (!p || tdim[0] < w || tdim[1] < h ||
-	    !levelsfor(buffer, fmt, (lw + 63) & ~63, (lh + 63) & ~63,
-	               iterations, levels, &capture, &kept)) {
-		if (out)
-			releasesurfaceto(context, out);
-		l->refused = "no blur surface";
-		return NULL;
-	}
-	colour.matrixed = matrix != NULL;
-	colour.noise = noisestrength > 0;
-	colour.normalized = fmt != MTLPixelFormatRGBA16Float &&
-	                    fmt != MTLPixelFormatRGBA32Float &&
-	                    fmt != MTLPixelFormatRG11B10Float &&
-	                    fmt != MTLPixelFormatRGB9E5Float;
-	colour.origin[0] = x0;
-	colour.origin[1] = y0;
-	if (matrix)
-		for (k = 0; k < 4; k++) {
-			for (j = 0; j < 4; j++)
-				colour.matrix[j * 4 + k] = matrix[k * 5 + j];
-			colour.bias[k] = matrix[k * 5 + 4];
-		}
-	texdims(source, sdim);
-	sw = (float)sdim[0];
-	sh = (float)sdim[1];
-	colour.lo[0] = (float)(x0 - b[0] + 0.5) / sw;
-	colour.lo[1] = (float)(y0 - b[1] + 0.5) / sh;
-	colour.hi[0] = (float)(x1 - b[0] - 0.5) / sw;
-	colour.hi[1] = (float)(y1 - b[1] - 0.5) / sh;
-	if ((gstate = field(context, CONTEXT_GSTATE)) &&
-	    (shape = field((void *)gstate, 8))) {
-		boundsof(shape, s);
-		cx0 = imax(x0, s[0]);
-		cy0 = imax(y0, s[1]);
-		cx1 = imin(x1, s[0] + s[2]);
-		cy1 = imin(y1, s[1] + s[3]);
-		c[0] = cx1 <= cx0 || cy1 <= cy0 ? x0 : cx0;
-		c[1] = cx1 <= cx0 || cy1 <= cy0 ? y0 : cy0;
-		c[2] = imax(1, cx1 - cx0);
-		c[3] = imax(1, cy1 - cy0);
-	}
-	flush(context);
-	stop(context);
-	buffer = fobj(context, CONTEXT_COMMAND_BUFFER);
-	if (!bufferready(buffer)) {
-		releasesurfaceto(context, out);
-		l->refused = "busy command buffer";
-		return NULL;
-	}
-	for (i = 0; i <= iterations; i++)
-		sizes[i] = (MTLSize){ (NSUInteger)levelsize(lw, i),
-		                      (NSUInteger)levelsize(lh, i), 1 };
-	q[0] = q[1] = 0;
-	q[2] = lw;
-	q[3] = lh;
-	if (kept) {
-		memcpy(s, c, sizeof(s));
-#ifdef MAK4_KAWASE_PROBE
-		if (probedirty)
-			memcpy(s, probedirty, sizeof(s));
-#endif
-		q[0] = imax(0, (int)floor((s[0] - x0) * (double)lw / w) - 1);
-		q[1] = imax(0, (int)floor((s[1] - y0) * (double)lh / h) - 1);
-		q[2] = imin(lw,
-		            (int)ceil((s[0] + s[2] - x0) * (double)lw / w) +
-		                    1);
-		q[3] = imin(lh,
-		            (int)ceil((s[1] + s[3] - y0) * (double)lh / h) +
-		                    1);
-	}
-	copyrect[0] = (float)(x0 - b[0] + q[0] * (double)w / lw) / sw;
-	copyrect[1] = (float)(y0 - b[1] + q[1] * (double)h / lh) / sh;
-	copyrect[2] = (float)((q[2] - q[0]) * (double)w / lw) / sw;
-	copyrect[3] = (float)((q[3] - q[1]) * (double)h / lh) / sh;
-	__atomic_add_fetch(&copiedtexels,
-	                   (uint64_t)(q[2] - q[0]) * (q[3] - q[1]),
-	                   __ATOMIC_RELAXED);
-	__atomic_add_fetch(&fulltexels, (uint64_t)lw * lh, __ATOMIC_RELAXED);
-	partial = q[2] - q[0] < lw || q[3] - q[1] < lh;
-	if (partial)
-		bump(&partialcopies);
-#define CORNER(i) ((MTLRegion){ { 0, 0, 0 }, sizes[i] })
-#define UV(i, r)                                                          \
-        ((r)[0] = (r)[1] = 0,                                             \
-         (r)[2] = (float)sizes[i].width / number(levels[i], sel.width),   \
-         (r)[3] = (float)sizes[i].height / number(levels[i], sel.height), \
-         (r))
-	pass(buffer, p->copy, source, copyrect,
-	     (MTLSize){ (NSUInteger)sw, (NSUInteger)sh, 1 }, levels[0],
-	     (MTLRegion){ { (NSUInteger)q[0], (NSUInteger)q[1], 0 },
-	                  { (NSUInteger)(q[2] - q[0]),
-	                    (NSUInteger)(q[3] - q[1]), 1 } },
-	     0, &colour, nil, partial);
-	for (i = 0; i < iterations; i++)
-		pass(buffer, p->down, levels[i], UV(i, r), sizes[i],
-		     levels[i + 1], CORNER(i + 1), offset, NULL, nil, 0);
-	for (i = iterations; i > 1; i--)
-		pass(buffer, p->up, levels[i], UV(i, r), sizes[i],
-		     levels[i - 1], CORNER(i - 1), offset, NULL, nil, 0);
-	memcpy(l->composed, c, sizeof(l->composed));
-	UV(1, r);
-	part[0] = r[0] + r[2] * (c[0] - x0) / w;
-	part[1] = r[1] + r[3] * (c[1] - y0) / h;
-	part[2] = r[2] * c[2] / w;
-	part[3] = r[3] * c[3] / h;
-	pass(buffer, p->last, levels[1], part, sizes[1], target,
-	     (MTLRegion){
-		     { (NSUInteger)(c[0] - x0), (NSUInteger)(c[1] - y0), 0 },
-		     { (NSUInteger)c[2], (NSUInteger)c[3], 1 } },
-	     offset, &colour, noisefor(get(source, sel.device), noisestrength),
-	     0);
-#undef CORNER
-#undef UV
-	pthread_mutex_lock(&recentlock);
-	last.width = w;
-	last.height = h;
-	last.logicalwidth = lw;
-	last.logicalheight = lh;
-	last.blurformat = fmt;
-	last.matrixed = matrix != NULL;
-	last.noise = noisestrength;
-	pthread_mutex_unlock(&recentlock);
-	return out;
-}
-
-static void
-remember(int width, int height, double ratio, double device, int kwin)
-{
-	struct Recent *r = NULL;
-	pthread_mutex_lock(&recentlock);
-	for (size_t i = 0; i < nrecent; i++)
-		if (recent[i].width == width && recent[i].height == height)
-			r = &recent[i];
-	if (!r) {
-		if (nrecent == LEN(recent)) {
-			memmove(recent, recent + 1,
-			        (LEN(recent) - 1) * sizeof(*recent));
-			nrecent--;
-		}
-		r = &recent[nrecent++];
-		*r = (struct Recent){ .width = width, .height = height };
-	}
-	r->ratio = ratio;
-	r->device = device;
-	r->kwin = kwin;
-	r->count++;
-	pthread_mutex_unlock(&recentlock);
-}
-
-static int
-backdropfilter(uint64_t filter)
-{
-	for (size_t i = 0; i < LEN(backdropfilters); i++)
-		if (__atomic_load_n(&backdropfilters[i], __ATOMIC_RELAXED) ==
-		    filter)
-			return 1;
-	return 0;
-}
-
-static int
-gaussian(uint64_t node)
-{
-	uint64_t filter = node ? field((void *)node, 0x10) : 0,
-		 impl = filter ? field((void *)filter, 0x40) : 0;
-	return impl &&
-	       (uint64_t)ptrauth_strip((void *)field((void *)impl, 0),
-	                               ptrauth_key_asda) == gaussianvtable;
-}
-
-static int
-panel_filter(uint64_t node)
-{
-	static const char name[] = "mak4.panel.kawase";
-	uint64_t filter = node ? field((void *)node, 0x10) : 0;
-	uint64_t str = filter ? field((void *)filter, 0x30) : 0;
-	const unsigned char *s = (const unsigned char *)(uintptr_t)str;
-	uint32_t len;
-
-	if (!s || s[0x0c] != 0x37)
+	static const double lm[3] = { .2126, .7152, .0722 };
+	static const char *const pn[4] = { "down", "up", "last", "copy" };
+	static const char np[] = "newRenderPipelineStateWithDescriptor:error:";
+	static const char rr[] =
+		"replaceRegion:mipmapLevel:withBytes:bytesPerRow:";
+	static uint8_t vals[65536];
+	id sr = FO(sf, 0xb0), dv, bf, tg, *pso = 0, lib, pd, vf, ff, nt = 0;
+	void *ds = FP(cx, 0x2e8), *out, *cq;
+	const int *b = (const int *)((char *)sf + 0x38),
+		  *d = ds ? (const int *)((char *)ds + 0x38) : 0, *dr, *bx;
+	struct Colour cl;
+	struct Cap cap;
+	struct Lvl lv0, *ev, *lp;
+	struct timeval tv;
+	U fmt;
+	float r[4], sw = td[0], sh = td[1], off, kw, kh;
+	double rx, ry, cd, vv, sv;
+	uint32_t a[344], x[34], v, rn = 344;
+	int32_t wd;
+	size_t ix, exact = (size_t)-1, compat = (size_t)-1, old = (size_t)-1,
+		   onq = 0;
+	int val = L(cfg.strength), ns0 = L(cfg.noise), sz[9][2], uq[9][4],
+	    dq[9][4], it, lim, x0, y0, x1, y1, w, h, lw, lh, d2[2], kp = 0, pt,
+	    rw, rh, c[4], q[4], bx0[4], i, k, j;
+	uint64_t gs, shp;
+	if ((l->rf = !sr || !ds || !(rat > 0) || !isfinite(rat) ? "no source" :
+	             val < 1 || val > 15 ? "no strength" :
+	                                   0))
 		return 0;
-	memcpy(&len, s + 0x18, sizeof(len));
-	return len == sizeof(name) - 1 &&
-	       !memcmp(s + 0x1c, name, sizeof(name) - 1);
-}
-
-static double
-gstatescale(void *context)
-{
-	uint64_t gstate = context ? field(context, CONTEXT_GSTATE) : 0,
-		 t = gstate ? field((void *)gstate, 0x18) : 0;
-	return !t || ((*(uint8_t *)(t + 0x90) >> 4) & 1) ?
-	               0 :
-	               *(double *)(t + 0x80);
-}
-
-static const float *
-colourmatrix(float out[20])
-{
-	static const double l[3] = { 0.2126, 0.7152, 0.0722 };
-	int c = setting(&settingcontrast), i = setting(&settingintensity);
-	int s = setting(&settingsaturation);
-	double cd, id, sd;
-	int row, col;
-
-	if (c == 1000 && i == 1000 && s == 1000)
-		return NULL;
-	cd = c / 1000.0;
-	id = i / 1000.0;
-	sd = s / 1000.0;
-	memset(out, 0, 20 * sizeof(*out));
-	for (row = 0; row < 3; row++) {
-		for (col = 0; col < 3; col++)
-			out[row * 5 + col] =
-				(float)(id * cd *
-				        ((1.0 - sd) * l[col] +
-				         (row == col ? sd : 0.0)));
-		out[row * 5 + 3] = (float)(id * (1.0 - cd) * 0.5);
+	it = sit[val - 1], off = soff[val - 1], x0 = MX(b[0], d[0]),
+	y0 = MX(b[1], d[1]);
+	x1 = MN(MN(b[0] + b[2], d[0] + d[2]), b[0] + td[0]);
+	y1 = MN(MN(b[1] + b[3], d[1] + d[3]), b[1] + td[1]);
+	lw = MX(1, (int)lround((w = x1 - x0) / rat));
+	lh = MX(1, (int)lround((h = y1 - y0) / rat)), dv = MID(sr, "device");
+	lim = MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 : 8192;
+	if ((l->rf = x1 <= x0 || y1 <= y0           ? "outside destination" :
+	             lw + 63 > lim || lh + 63 > lim ? "past texture limit" :
+	             !(bf = FO(cx, 0xf58))          ? "no command buffer" :
+	                                              0))
+		return 0;
+	c[0] = x0, c[1] = y0, c[2] = w, c[3] = h;
+	out = create_fn(cx, 1, c, fl, 0), tg = out ? FO(out, 0xb0) : 0;
+	fmt = tg ? MSG(U, tg, "pixelFormat") : 0, tg ? TD(tg, d2) : 0;
+	cap = (struct Cap){ (uint64_t)sr, lay, { 0 }, { 0 }, { lw, lh }, rat };
+	memcpy(cap.b, b, 16), memcpy(cap.c, c, 16), LK(glk);
+	for (ix = 0; tg && !pso && ix < npl; ix++)
+		pl[ix].dev == dv &&pl[ix].fmt == fmt ?
+			(pso = pl[ix].fail ? 0 : pl[ix].pso, ix = 9) :
+			0;
+	if (tg && ix <= npl && npl < 8) {
+		ix = npl++, pl[ix].dev = dv, pl[ix].fmt = fmt, pl[ix].fail = 1;
+		if ((lib = MSG3(id, dv, "newLibraryWithSource:options:error:",
+		                id, STR(shaders), id, 0, id *, 0))) {
+			for (vf = NF("fill"), pl[ix].fail = 0, k = 0; k < 4;
+			     k++)
+				pd = MC("MTLRenderPipelineDescriptor", "new"),
+				ff = NF(pn[k]),
+				MV1(pd, "setVertexFunction:", id, vf),
+				MV1(pd, "setFragmentFunction:", id, ff),
+				MV1(H1(id, H0(id, pd, 1), 2, U, 0),
+				    "setPixelFormat:", U, fmt),
+				pl[ix].pso[k] =
+					MSG2(id, dv, np, id, pd, id *, 0),
+				mak4_rel(ff), mak4_rel(pd),
+				pl[ix].fail |= !pl[ix].pso[k];
+			mak4_rel(vf), mak4_rel(lib);
+		}
+		pso = pl[ix].fail ? 0 : pl[ix].pso;
 	}
-	out[18] = 1.0f;
+	if (!pso || d2[0] < w || d2[1] < h || it > 8)
+		goto fail_ul;
+	cq = (void *)MID(bf, "commandQueue"), rw = (lw + 63) & ~63,
+	rh = (lh + 63) & ~63;
+	for (ix = 0; ix < nlc; ix++)
+		if (lp = &lc[ix], lp->q == cq && lp->fmt == fmt &&
+		                          lp->w == rw && lp->h == rh &&
+		                          lp->it == it) {
+			compat = ix;
+			if (cap.lay && lp->cap.lay == cap.lay) {
+				exact = ix;
+				break;
+			}
+		} else if (lp->q == cq)
+			old = old == (size_t)-1 ? ix : old, onq++;
+	if ((ix = exact != (size_t)-1 ? exact : compat) != (size_t)-1) {
+		lp = &lc[ix], lv0 = *lp;
+		if (!(kp = cap.lay && !memcmp(&lv0.cap, &cap, sizeof(cap))))
+			CFRetain(sr),
+				defer_free(bf, (id)(void *)lv0.cap.src, 0),
+				lv0.cap = cap;
+		memmove(lp, lp + 1, (nlc - ix - 1) * sizeof(*lp)),
+			lc[nlc - 1] = lv0;
+		goto got_lv;
+	}
+	if (nlc == 32 && !onq)
+		goto fail_ul;
+	ADD(st.lv, 1), lv0 = (struct Lvl){ cq,    fmt,   rw, rh, it,
+	                                   { 0 }, { 0 }, 0,  cap };
+	for (CFRetain(sr), k = 0; k <= it; k++) {
+		id a0;
+		if (!(lv0.tex[k] = newtex(dv, fmt, (U)(rw >> k), (U)(rh >> k),
+		                          5, 1)) ||
+		    !(lv0.rp[k] = MC("MTLRenderPassDescriptor", "new")))
+			goto fail_tx;
+		a0 = H1(id, H0(id, lv0.rp[k], 1), 2, U, 0);
+		H1(void, a0, 5, id, lv0.tex[k]), H1(void, a0, 7, U, 1);
+	}
+	if (!(lv0.drp = MC("MTLRenderPassDescriptor", "new"))) {
+		k = it + 1;
+		goto fail_tx;
+	}
+	H1(void, H1(id, H0(id, lv0.drp, 1), 2, U, 0), 7, U, 1);
+	if ((onq >= 16 || nlc == 32) && old != (size_t)-1) {
+		if (!(ev = malloc(sizeof(*ev))))
+			goto fail_tx;
+		*ev = lc[old], defer_free(bf, 0, ev),
+		memmove(&lc[old], &lc[old + 1], (--nlc - old) * sizeof(*lc));
+	}
+	nlc < 32 ? (void)(lc[nlc++] = lv0) : (void)0;
+got_lv:
+	for (ix = 0; ix < nns && !(ns[ix].dev == dv && ns[ix].str == ns0);
+	     ix++)
+		;
+	if (ix < nns)
+		nt = ns[ix].tex;
+	else if (nns < 16) {
+		ix = nns++, ns[ix].dev = dv, ns[ix].str = ns0,
+		memset(vals, 0, 65536);
+		if (ns0 > 0) {
+			gettimeofday(&tv, 0),
+				wd = (int32_t)(tv.tv_usec / 1000);
+			for (a[0] = (uint32_t)(wd ? wd : (wd = 1)), i = 1;
+			     i < 31; i++)
+				wd = 16807 * (wd % 127773) -
+				     2836 * (wd / 127773),
+				a[i] = (uint32_t)(wd < 0 ? (wd += 2147483647) :
+				                           wd);
+			for (; i < 344; i++)
+				a[i] = i < 34 ? a[i - 31] :
+				                a[i - 31] + a[i - 3];
+			for (memcpy(x, a + 310, 136), i = 0; i < 65536; i++)
+				v = x[(rn - 31) % 34] + x[(rn - 3) % 34],
+				x[rn++ % 34] = v,
+				vals[i] = (uint8_t)((v >> 1) % ns0);
+		}
+		if ((nt = ns[ix].tex = newtex(dv, 10, 256, 256, 1, 0)))
+			MSG4(void, nt, rr, MReg,
+			     ((MReg){ 0, 0, 0, 256, 256, 1 }), U, 0,
+			     const void *, vals, U, 256);
+	}
+	UL(glk), memset(&cl, 0, sizeof(cl)), cd = L(cfg.contrast) / 1e3;
+	vv = L(cfg.intensity) / 1e3, sv = L(cfg.saturation) / 1e3;
+	cl.lo[0] = (x0 - b[0] + .5f) / sw, cl.lo[1] = (y0 - b[1] + .5f) / sh;
+	cl.hi[0] = (x1 - b[0] - .5f) / sw, cl.hi[1] = (y1 - b[1] - .5f) / sh;
+	cl.o[0] = x0, cl.o[1] = y0, cl.ns = ns0 > 0,
+	cl.mx = cd != 1 || vv != 1 || sv != 1;
+	cl.nm = fmt != 115 && fmt != 125 && fmt != 92 && fmt != 93;
+	for (k = 0; cl.mx && k < 3; cl.m[12 + k] = vv * (1 - cd) * .5, k++)
+		for (cl.m[15] = 1, j = 0; j < 3; j++)
+			cl.m[j * 4 + k] =
+				vv * cd * ((1 - sv) * lm[j] + (k == j) * sv);
+	if ((gs = FLD(cx, 0x2d8)) && (shp = FLD(gs, 8)))
+		bnds_fn(shp, q), q[2] += q[0], q[3] += q[1],
+			q[0] = MX(x0, q[0]), q[1] = MX(y0, q[1]),
+			q[2] = MN(x1, q[2]) - q[0], q[3] = MN(y1, q[3]) - q[1],
+			q[2] > 0 && q[3] > 0 ? (memcpy(c, q, 16), 0) :
+					       (c[2] = c[3] = 1);
+	flush_fn(cx), stop_fn(cx), bf = FO(cx, 0xf58);
+	if (!bf || MSG(U, bf, "status") > 1 || buf_busy(bf))
+		return rel_fn(cx, out), l->rf = "busy command buffer",
+		                        (void *)0;
+	for (i = 0; i <= it; i++)
+		sz[i][0] = LSZ(lw, i), sz[i][1] = LSZ(lh, i);
+	q[0] = q[1] = 0, q[2] = lw, q[3] = lh, rx = (double)lw / w,
+	ry = (double)lh / h;
+	if (kp)
+		dr = mak4_kd ? mak4_kd : c,
+		q[0] = MX(0, (int)floor((dr[0] - x0) * rx) - 1),
+		q[1] = MX(0, (int)floor((dr[1] - y0) * ry) - 1),
+		q[2] = MN(lw, (int)ceil((dr[0] + dr[2] - x0) * rx) + 1) - q[0],
+		q[3] = MN(lh, (int)ceil((dr[1] + dr[3] - y0) * ry) + 1) - q[1];
+	bx0[0] = c[0] - x0, bx0[1] = c[1] - y0, bx0[2] = c[2], bx0[3] = c[3];
+	scale_dilate(bx0, w, h, sz[1][0], sz[1][1], off + 2.0, uq[1]);
+	for (k = 2; k <= it; k++)
+		scale_dilate(uq[k - 1], sz[k - 1][0], sz[k - 1][1], sz[k][0],
+		             sz[k][1], off + 2.0, uq[k]);
+	memcpy(dq[it], uq[it], sizeof(dq[it]));
+	for (k = it - 1; k >= 1; k--)
+		scale_dilate(dq[k + 1], sz[k + 1][0], sz[k + 1][1], sz[k][0],
+		             sz[k][1], 0.5 * off + 2.0, dq[k]);
+	ADD(st.ct, (uint64_t)q[2] * q[3]), ADD(st.ft, (uint64_t)lw * lh);
+	(pt = q[2] < lw || q[3] < lh) ? ADD(mak4_kpc, 1) : 0;
+	r[0] = (float)(x0 - b[0] + q[0] / rx) / sw,
+	r[1] = (float)(y0 - b[1] + q[1] / ry) / sh;
+	r[2] = (float)(q[2] / rx) / sw, r[3] = (float)(q[3] / ry) / sh;
+	pass(bf, pso[3], sr, r, td, lv0.rp[0], 0, q[0], q[1], q + 2, 0, &cl, 0,
+	     pt);
+	for (i = 0; i < 2 * it - 1; i++)
+		k = i < it ? i : 2 * it - i, j = i < it ? k + 1 : k - 1,
+		bx = i < it ? dq[j] : uq[j], kw = (float)H0(U, lv0.tex[k], 3),
+		kh = (float)H0(U, lv0.tex[k], 4), sw = (float)sz[k][0] / kw,
+		sh = (float)sz[k][1] / kh,
+		r[0] = sw * ((float)bx[0] / sz[j][0]),
+		r[1] = sh * ((float)bx[1] / sz[j][1]),
+		r[2] = sw * ((float)bx[2] / sz[j][0]),
+		r[3] = sh * ((float)bx[3] / sz[j][1]),
+		pass(bf, pso[i >= it], lv0.tex[k], r, sz[k], lv0.rp[j], 0,
+		     bx[0], bx[1], bx + 2, off, 0, 0, 0);
+	memcpy(l->cm, c, 16), sw = (float)sz[1][0] / H0(U, lv0.tex[1], 3),
+			      sh = (float)sz[1][1] / H0(U, lv0.tex[1], 4);
+	r[0] = sw * (c[0] - x0) / w, r[1] = sh * (c[1] - y0) / h;
+	r[2] = sw * c[2] / w, r[3] = sh * c[3] / h;
+	pass(bf, pso[2], lv0.tex[1], r, sz[1], lv0.drp, tg, c[0] - x0,
+	     c[1] - y0, c + 2, off, &cl, nt, 0);
 	return out;
+fail_tx:
+	cleantex(&lv0, MN(k, it));
+fail_ul:
+	return UL(glk), out ? rel_fn(cx, out) : (void)0,
+	       l->rf = "no blur surface", (void *)0;
 }
-
-static void
-record(const struct Call *c)
-{
-	pthread_mutex_lock(&callslock);
-	calls[nextcall] = *c;
-	nextcall = (nextcall + 1) % LEN(calls);
-	if (ncalls < LEN(calls))
-		ncalls++;
-	pthread_mutex_unlock(&callslock);
-}
-
-__attribute__((used, visibility("hidden"))) void
-mak4_kawase_render(uint64_t *regs)
+VIS void
+mak4_kawase_render(uint64_t *r)
 {
 	struct Local *l = local();
-	void *filter, *keys,
-		*surface = regs[4] ? fptr((void *)regs[4], 0) : NULL;
-	int backdrop = l->backdropblur && regs[27] == renderreturn;
-
-	dispatch_group_enter(mak4_calls());
-	memset(&l->pending, 0, sizeof(l->pending));
-	l->backdropblur = 0;
-	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) != MAK4_KAWASE_OFF &&
-	    surface) {
-		bump(&renders);
-		if (backdrop && (filter = (void *)regs[1])) {
-			keys = fptr(filter, 0x38);
-			l->pending = (struct Mark){
-				surface,
-				keys ? floatvalue(keys, INPUT_RADIUS, 0) : 0,
-				l->backdrophead, l->backdroplayer
-			};
-		}
-	}
-	dispatch_group_leave(mak4_calls());
+	void *f, *k, *s = r[4] ? FP(r[4], 0) : 0;
+	int bd = l->bb && r[27] == rsite[4];
+	ENT, l->ps = 0, l->bb = 0;
+	if (L(mode) && s && (ADD(st.rn, 1), bd) && (f = (void *)r[1]))
+		k = FP(f, 0x38), l->ps = s,
+		l->pr = k ? float_fn(k, 0x1aa, 0) : 0, l->ph = l->bh,
+		l->pl = l->bl;
+	LV;
 }
-
-__attribute__((used, visibility("hidden"))) void
-mak4_kawase_blur(uint64_t *regs)
+VIS void
+mak4_kawase_blur(uint64_t *r)
 {
+	static const char bf[] =
+		"  %s: texture %dx%d, radius %g,%g, %g px/pt, device %g, "
+		"flags 0x%x, drawn %d,%d %dx%d\n";
 	struct Local *l = local();
-	struct Mark mark = l->pending;
-	struct Call call = { .leading = "none" };
-	const float *radius;
-	void *context, *out = NULL, *dest;
-	id source, t;
-	double ratio, device;
-	float matrix[20], zero[2] = { 0, 0 };
-	uint32_t extra, format, flags;
-	int m = __atomic_load_n(&mode, __ATOMIC_RELAXED);
-
-	dispatch_group_enter(mak4_calls());
-	memset(&l->pending, 0, sizeof(l->pending));
-	if (m != MAK4_KAWASE_OFF)
-		bump(&surfaces);
-	if (!mark.surface || mark.surface != (void *)regs[1] || !regs[2])
+	const float *rad;
+	void *cx, *out = 0, *ps = l->ps, *pool;
+	double rat, dev, pr = l->pr;
+	int td[2] = { 0 }, m = L(mode);
+	uint32_t ex, fmt, fl;
+	uint64_t ph = l->ph, pl0 = l->pl, gs, gt;
+	ENT, l->ps = 0, m ? ADD(st.sf, 1) : 0;
+	if (!ps || ps != (void *)r[1] || !r[2] ||
+	    (ADD(st.mk, 1),
+	     m != 2 || !(cx = (void *)r[0]) ||
+	             (uintptr_t)ptrauth_strip(FP(cx, 0), ptrauth_key_asda) !=
+	                     qa[10]))
 		return;
-	bump(&marked);
-	if (m != MAK4_KAWASE_ACTIVE || !ismetal(context = (void *)regs[0]))
-		return;
-	radius = (const float *)regs[2];
-	ratio = radius[0] / mark.radius;
-	device = gstatescale(context);
-	source = fobj(mark.surface, SURFACE_TEXTURE);
-	texdims(source, call.texture);
-	call.ratio = ratio;
-	pthread_mutex_lock(&recentlock);
-	memset(&last, 0, sizeof(last));
-	last.strength = setting(&settingstrength);
-	last.width = call.texture[0];
-	last.height = call.texture[1];
-	last.ratio = ratio;
-	last.format = number(source, sel.pixelformat);
-	pthread_mutex_unlock(&recentlock);
-	call.device = device;
-	call.radius[0] = radius[0];
-	call.radius[1] = radius[1];
-	memcpy(call.bounds, (char *)mark.surface + SURFACE_BOUNDS, 16);
-	if ((dest = fptr(context, CONTEXT_DESTINATION))) {
-		memcpy(call.dest, (char *)dest + SURFACE_BOUNDS, 16);
-		if ((t = fobj(dest, SURFACE_TEXTURE)))
-			texdims(t, call.desttexture);
-	}
-	l->refused = radius[0] != radius[1] ? "anisotropic radius" :
-	             !(device > 0)          ? "no uniform scale" :
-	             !(fabs(ratio - device) <= 1e-3 * device) ?
-	                             "capture below device scale" :
-	                             NULL;
-	memcpy(l->params, (const void *)regs[2], PARAMS_SIZE);
-	memcpy(&extra, l->params + BLUR_SURFACE_FLAGS, 4);
-	memcpy(&format, (char *)mark.surface + SURFACE_FLAGS, 4);
-	flags = ((uint32_t)(l->params[BLUR_FLAGS] & 4) << 15 ^ 0x20000) |
-	        extra | (format & 0x30);
-	if (!l->refused) {
-		void *pool = objc_autoreleasePoolPush();
-		out = blur(l, context, mark.surface, last.strength,
-		           setting(&settingnoise), ratio, colourmatrix(matrix),
-		           flags, mark.layer);
+	rad = (const float *)r[2], rat = rad[0] / pr, gs = FLD(cx, 0x2d8);
+	gt = gs ? FLD(gs, 0x18) : 0;
+	dev = gt && !(*(uint8_t *)(gt + 0x90) & 16) ? *(double *)(gt + 0x80) :
+	                                              0;
+	TD(FO(ps, 0xb0), td);
+	l->rf = rad[0] != rad[1] ? "anisotropic radius" :
+	        !(dev > 0)       ? "no uniform scale" :
+	        !(fabs(rat - dev) <= 1e-3 * dev ||
+	          (L(cfg.noise) == 0 && dev > 1.0 &&
+	           fabs(rat - 0.5 * dev) <= 1e-3 * dev)) ?
+	                     "capture below device scale" :
+	                     0;
+	memcpy(l->pm, (const void *)r[2], 0x60), memcpy(&ex, l->pm + 0x34, 4);
+	memcpy(&fmt, (char *)ps + 0x64, 4);
+	fl = ((uint32_t)(l->pm[0x58] & 4) << 15 ^ 0x20000) | ex | (fmt & 0x30);
+	memset(l->cm, 0, sizeof(l->cm));
+	if (!l->rf)
+		pool = objc_autoreleasePoolPush(),
+		out = blur(l, cx, ps, td, rat, fl, pl0),
 		objc_autoreleasePoolPop(pool);
-	}
-	call.flags = flags;
-	memcpy(call.offset, l->params + 8, 8);
-	memcpy(&call.s0, &regs[10], 4);
-	memcpy(&call.s1, &regs[12], 4);
-	if (out) {
-		memcpy(call.clip, l->composed, sizeof(call.clip));
-		if ((t = fobj(out, SURFACE_TEXTURE))) {
-			texdims(t, call.out);
-			call.out[2] = (int)number(t, sel.pixelformat);
-		}
-	}
-	call.result = out ? "KWin" : l->refused;
-	record(&call);
-	remember(call.texture[0], call.texture[1], ratio, device, out != NULL);
-	bump(out ? &blurred : &fallbacks);
+	LK(slk), snprintf(calls[nc], 160, bf,
+	                  out ? "KWin" : (l->rf ? l->rf : "failed"), td[0],
+	                  td[1], rad[0], rad[1], rat, dev, fl, l->cm[0],
+	                  l->cm[1], l->cm[2], l->cm[3]);
+	nc = (nc + 1) % 64, cn += cn < 64, UL(slk),
+	ADD(*(out ? &st.bl : &st.fb), 1);
 	if (!out)
 		return;
-	l->result = (struct Result){ context, out };
-	regs[1] = (uint64_t)out;
-	mak4_filter_chain_replaced(&l->filterchain, mark.head);
-	memcpy(l->params, zero, sizeof(zero));
-	memset(l->params + 0x10, 0, 16);
-	memset(l->params + 0x30, 0, 4);
-	l->params[BLUR_FLAGS] &= ~8;
-	regs[2] = (uint64_t)l->params;
+	l->rc = cx, l->rs = out, r[1] = (uint64_t)out, l->cr |= l->ch == ph;
+	memset(l->pm, 0, 8), memset(l->pm + 0x10, 0, 16);
+	memset(l->pm + 0x30, 0, 4), l->pm[0x58] &= ~8, r[2] = (uint64_t)l->pm;
 }
-
-__attribute__((used, visibility("hidden"))) void
-mak4_kawase_blur_done(uint64_t *regs)
+VIS void
+mak4_kawase_blur_done(uint64_t *r)
 {
 	struct Local *l = local();
-	(void)regs;
-	if (l->result.surface) {
-		releasesurfaceto(l->result.context, l->result.surface);
-		memset(&l->result, 0, sizeof(l->result));
-	}
-	dispatch_group_leave(mak4_calls());
+	(void)r, l->rs ? (rel_fn(l->rc, l->rs), l->rc = l->rs = 0) : 0, LV;
 }
-
-__attribute__((used, visibility("hidden"))) void
-mak4_kawase_dod(uint64_t *regs)
+VIS void
+mak4_kawase_dod(uint64_t *r)
 {
 	struct Local *l = local();
-	double *rect;
-	dispatch_group_enter(mak4_calls());
-	memset(&l->growing, 0, sizeof(l->growing));
-	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) != MAK4_KAWASE_ACTIVE ||
-	    regs[27] != damagereturn || !backdropfilter(regs[1]) || !regs[3])
-		return;
-	rect = (double *)regs[3];
-	if (rect[2] > 0 && rect[3] > 0 && rect[2] < 1e300 && rect[3] < 1e300) {
-		l->growing.rect = rect;
-		memcpy(l->growing.from, rect, sizeof(l->growing.from));
-	}
-}
-
-__attribute__((used, visibility("hidden"))) void
-mak4_kawase_dod_done(uint64_t *regs)
-{
-	static const double expandsize[4] = { 10, 20, 50, 150 };
-	struct Local *l = local();
-	double *r = l->growing.rect, e, x0, y0, x1, y1;
-	(void)regs;
-	if (r) {
-		e = expandsize[strength(setting(&settingstrength), NULL) - 1];
-		x0 = fmin(r[0], l->growing.from[0] - e);
-		y0 = fmin(r[1], l->growing.from[1] - e);
-		x1 = fmax(r[0] + r[2],
-		          l->growing.from[0] + l->growing.from[2] + e);
-		y1 = fmax(r[1] + r[3],
-		          l->growing.from[1] + l->growing.from[3] + e);
-		if (r[2] > 0 && r[3] > 0) {
-			r[0] = x0;
-			r[1] = y0;
-			r[2] = x1 - x0;
-			r[3] = y1 - y0;
-			bump(&grown);
-		}
-		memset(&l->growing, 0, sizeof(l->growing));
-	}
-	dispatch_group_leave(mak4_calls());
-}
-
-static void
-count(uint64_t *regs, uint64_t site, void *surface, float s1)
-{
-	struct Caller *c = NULL;
-	void *context = regs[0] ? fptr((void *)regs[0], 0) : NULL;
-	id t;
-	int width = 0;
+	double *d = (double *)r[3];
 	size_t i;
-	uint64_t dest;
-
-	if (!ismetal(context))
-		return;
-	pthread_mutex_lock(&callerslock);
-	if (surface && (t = fobj(surface, SURFACE_TEXTURE)))
-		width = (int)number(t, sel.width);
-	for (i = 0; i < ncallers; i++)
-		if (callers[i].site == site && callers[i].surface[0] == width)
-			c = &callers[i];
-	if (!c) {
-		if (ncallers == LEN(callers)) {
-			pthread_mutex_unlock(&callerslock);
-			return;
-		}
-		c = &callers[ncallers++];
-		memset(c, 0, sizeof(*c));
-		c->site = site;
-	}
-	c->calls++;
-	if (gaussian(regs[1]))
-		c->blurs++;
-	if (surface && (t = fobj(surface, SURFACE_TEXTURE))) {
-		texdims(t, c->surface);
-		memcpy(c->bounds, (char *)surface + SURFACE_BOUNDS, 16);
-	}
-	if ((dest = field(context, CONTEXT_DESTINATION)))
-		memcpy(c->dest, (char *)dest + SURFACE_BOUNDS, 16);
-	c->scale = gstatescale(context);
-	memcpy(&c->s0, &regs[12], 4);
-	c->s1 = s1;
-	pthread_mutex_unlock(&callerslock);
+	ENT, l->gr = 0;
+	for (i = 0; i < 32 && L(bdf[i]) != r[1]; i++)
+		;
+	if (L(mode) == 2 && r[27] == rsite[3] && i < 32 && d && d[2] > 0 &&
+	    d[3] > 0 && d[2] < 1e300 && d[3] < 1e300)
+		l->gr = d, memcpy(l->gf, d, 32);
 }
-
-static int
-emit(uint64_t *regs)
+VIS void
+mak4_kawase_dod_done(uint64_t *r)
+{
+	static const double ex[4] = { 10, 20, 50, 150 };
+	struct Local *l = local();
+	double *d = l->gr, e, x1, y1;
+	if ((void)r, d && d[2] > 0 && d[3] > 0)
+		e = ex[sit[L(cfg.strength) - 1] - 1],
+		x1 = fmax(d[0] + d[2], l->gf[0] + l->gf[2] + e),
+		y1 = fmax(d[1] + d[3], l->gf[1] + l->gf[3] + e),
+		d[0] = fmin(d[0], l->gf[0] - e),
+		d[1] = fmin(d[1], l->gf[1] - e), d[2] = x1 - d[0],
+		d[3] = y1 - d[1], ADD(st.gr, 1);
+	l->gr = 0, LV;
+}
+VIS int
+mak4_kawase_emit(uint64_t *r)
 {
 	struct Local *l = local();
-	uint64_t site, head, filter;
-	void *surface;
-	float s1;
-	int action, m;
-
-	l->backdropblur = 0;
-	m = __atomic_load_n(&mode, __ATOMIC_RELAXED);
-	if (m == MAK4_KAWASE_OFF)
-		return 0;
-	site = regs[29];
-	if (site != backdropreturn && site != groupreturn &&
-	    !(site == applyreturn && regs[2] && field((void *)regs[2], 0x38)))
-		return 0;
-	head = site == backdropreturn ? regs[11] :
-	       site == groupreturn    ? field((void *)regs[10], 0x18) :
-	                                regs[1];
-	if (!gaussian(head) || !panel_filter(head))
-		return 0;
-	s1 = regs[4] ? *(const float *)regs[4] : 0;
-	surface = regs[3] ? (void *)field((void *)regs[3], 0) : NULL;
-	if (m == MAK4_KAWASE_PASSIVE) {
-		count(regs, site, surface, s1);
-		l->backdropblur = gaussian(regs[1]);
-		l->backdrophead = head;
-		return 0;
+	uint64_t site = r[29], h, f, s;
+	const unsigned char *ps;
+	uint32_t plen;
+	int m = L(mode), skip = 0;
+	ENT, l->bb = 0;
+	if (!m || (site != rsite[0] && site != rsite[2] &&
+	           !(site == rsite[1] && r[2] && FLD(r[2], 0x38))))
+		return LV, 0;
+	h = site == rsite[0] ? r[11] :
+	    site == rsite[2] ? FLD(r[10], 0x18) :
+	                       r[1];
+	f = h ? FLD(h, 0x10) : 0, s = f ? FLD(f, 0x30) : 0;
+	ps = (const unsigned char *)(uintptr_t)s;
+	if (!GAUSS(h) || !ps || ps[12] != 0x37 ||
+	    (memcpy(&plen, ps + 24, 4), plen != 17) ||
+	    memcmp(ps + 28, "mak4.panel.kawase", 17))
+		return LV, 0;
+	if (m == 1)
+		return l->bb = GAUSS(r[1]), l->bh = h, LV, 0;
+	r[1] == h ? (l->ch = h, l->cr = 0) : 0;
+	if (h && r[4] && *(const float *)r[4] == 1) {
+		if (GAUSS(r[1])) {
+			size_t i;
+			for (l->cr = 0, l->bh = h, l->bb = 1,
+			    l->bl = r[2] ? FLD(r[2], 0x10) : 0,
+			    f = FLD(r[1], 0x10), i = 0;
+			     i < 32 && L(bdf[i]) != f; i++)
+				;
+			i == 32 ? ST(bdf[ADD(bdn, 1) & 31], f) : (void)0;
+		} else if (l->ch == h && l->cr)
+			ADD(st.dr, 1), skip = 1;
 	}
-	action = mak4_filter_chain_emit(&l->filterchain, head, regs[1], 1, 0,
-	                                gaussian(regs[1]), s1);
-	if (action == MAK4_FILTER_MARK) {
-		l->backdrophead = head;
-		l->backdroplayer = regs[2] ? field((void *)regs[2], 0x10) : 0;
-		l->backdropblur = 1;
-		filter = field((void *)regs[1], 0x10);
-		if (!backdropfilter(filter))
-			__atomic_store_n(
-				&backdropfilters[__atomic_fetch_add(
-							 &backdropnext, 1,
-							 __ATOMIC_RELAXED) %
-				                 LEN(backdropfilters)],
-				filter, __ATOMIC_RELAXED);
-	}
-	if (action != MAK4_FILTER_SKIP)
-		return 0;
-	bump(&dropped);
-	return 1;
+	return LV, skip;
 }
-
-__attribute__((used, visibility("hidden"))) int
-mak4_kawase_emit(uint64_t *regs)
-{
-	int skip;
-
-	dispatch_group_enter(mak4_calls());
-	skip = emit(regs);
-	dispatch_group_leave(mak4_calls());
-	return skip;
-}
-
-__attribute__((used, visibility("hidden"))) void *mak4_kawase_render_resume;
-__attribute__((used, visibility("hidden"))) void *mak4_kawase_blur_resume;
-__attribute__((used, visibility("hidden"))) void *mak4_kawase_emit_resume;
-__attribute__((used, visibility("hidden"))) void *mak4_kawase_dod_resume;
-
-__asm__(" .macro MAK4_KAWASE_SAVE op, opx\n"
-        " \\op x0,x1,[sp]\n \\op x2,x3,[sp,#16]\n \\op x4,x5,[sp,#32]\n"
-        " \\op x6,x7,[sp,#48]\n \\opx x8,[sp,#64]\n"
-        " \\op q0,q1,[sp,#80]\n \\op q2,q3,[sp,#112]\n \\op q4,q5,[sp,#144]\n "
-        "\\op q6,q7,[sp,#176]\n"
-        " .endm\n"
-        " .macro MAK4_KAWASE_ENTRY name, handler, resume\n"
-        " .text\n .p2align 2\n .private_extern \\name\n\\name:\n"
-        " stp x29,x30,[sp,#-16]!\n mov x29,sp\n sub sp,sp,#208\n"
-        " MAK4_KAWASE_SAVE stp, str\n mov x0,sp\n bl \\handler\n"
-        " MAK4_KAWASE_SAVE ldp, ldr\n add sp,sp,#208\n ldp x29,x30,[sp],#16\n"
-        " adrp x16,\\resume@PAGE\n ldr x16,[x16,\\resume@PAGEOFF]\n br x16\n "
-        ".endm\n"
-        " .macro MAK4_KAWASE_SKIP_ENTRY name, handler, resume\n"
-        " .text\n .p2align 2\n .private_extern \\name\n\\name:\n"
-        " stp x29,x30,[sp,#-16]!\n mov x29,sp\n sub sp,sp,#224\n"
-        " stp x0,x1,[sp]\n stp x2,x3,[sp,#16]\n stp x4,x5,[sp,#32]\n"
-        " stp x6,x7,[sp,#48]\n str x8,[sp,#64]\n add x16,sp,#240\n stp "
-        "x16,x26,[sp,#80]\n"
-        " stp q0,q1,[sp,#96]\n stp q2,q3,[sp,#128]\n stp q4,q5,[sp,#160]\n "
-        "stp q6,q7,[sp,#192]\n"
-        " mov x0,sp\n bl \\handler\n mov w16,w0\n"
-        " ldp x0,x1,[sp]\n ldp x2,x3,[sp,#16]\n ldp x4,x5,[sp,#32]\n"
-        " ldp x6,x7,[sp,#48]\n ldr x8,[sp,#64]\n"
-        " ldp q0,q1,[sp,#96]\n ldp q2,q3,[sp,#128]\n ldp q4,q5,[sp,#160]\n "
-        "ldp q6,q7,[sp,#192]\n"
-        " add sp,sp,#224\n ldp x29,x30,[sp],#16\n cbz w16,1f\n ret\n"
-        "1:\n adrp x16,\\resume@PAGE\n ldr x16,[x16,\\resume@PAGEOFF]\n br "
-        "x16\n .endm\n"
-        " .macro MAK4_KAWASE_WRAP_ENTRY name, handler, done, resume\n"
-        " .text\n .p2align 2\n .private_extern \\name\n\\name:\n"
-        " stp x29,x30,[sp,#-16]!\n mov x29,sp\n sub sp,sp,#208\n"
-        " MAK4_KAWASE_SAVE stp, str\n mov x0,sp\n bl \\handler\n"
-        " MAK4_KAWASE_SAVE ldp, ldr\n adrp x16,\\resume@PAGE\n ldr "
-        "x16,[x16,\\resume@PAGEOFF]\n blr x16\n"
-        " stp x0,x1,[sp]\n stp q0,q1,[sp,#80]\n mov x0,sp\n bl \\done\n"
-        " ldp x0,x1,[sp]\n ldp q0,q1,[sp,#80]\n add sp,sp,#208\n ldp "
-        "x29,x30,[sp],#16\n ret\n .endm\n"
-        " MAK4_KAWASE_ENTRY _mak4_kawase_render_entry, _mak4_kawase_render, "
-        "_mak4_kawase_render_resume\n"
-        " MAK4_KAWASE_WRAP_ENTRY _mak4_kawase_blur_entry, _mak4_kawase_blur, "
-        "_mak4_kawase_blur_done, _mak4_kawase_blur_resume\n"
-        " MAK4_KAWASE_SKIP_ENTRY _mak4_kawase_emit_entry, _mak4_kawase_emit, "
-        "_mak4_kawase_emit_resume\n"
-        " MAK4_KAWASE_WRAP_ENTRY _mak4_kawase_dod_entry, _mak4_kawase_dod, "
-        "_mak4_kawase_dod_done, _mak4_kawase_dod_resume\n");
-void mak4_kawase_render_entry(void);
-void mak4_kawase_blur_entry(void);
-void mak4_kawase_emit_entry(void);
-void mak4_kawase_dod_entry(void);
-
-struct Site {
-	const struct Routine *routine;
-	void (*entry)(void);
-	void **resume;
-};
-static const struct Site sites[] = {
-	{ &render, mak4_kawase_render_entry, &mak4_kawase_render_resume },
-	{ &blursurface, mak4_kawase_blur_entry, &mak4_kawase_blur_resume },
-	{ &emitfilter, mak4_kawase_emit_entry, &mak4_kawase_emit_resume },
-	{ &dod, mak4_kawase_dod_entry, &mak4_kawase_dod_resume }
-};
-
+VIS void *krr, *kbr, *ker, *kdr;
+__asm__(".macro M o,x,q\n\\o x0,x1,[sp]\n\\o x2,x3,[sp,#16]\n\\o x4,x5,[sp,"
+        "#32]\n\\o x6,x7,[sp,#48]\n\\x x8,[sp,#64]\n\\o q0,q1,[sp,#\\q]\n\\o"
+        " q2,q3,[sp,#\\q+32]\n\\o q4,q5,[sp,#\\q+64]\n\\o q6,q7,[sp,#\\q+96]"
+        "\n.endm\n.macro P n,k\n.text\n.p2align 2\n.private_extern _\\n\n_\\"
+        "n:\nstp x29,x30,[sp,#-16]!\nmov x29,sp\nsub sp,sp,#\\k\n.endm\n.mac"
+        "ro J r\nadrp x16,_\\r@PAGE\nldr x16,[x16,_\\r@PAGEOFF]\n.endm\n.mac"
+        "ro W n,f\nP \\n\\()e,208\nM stp,str,80\nmov x0,sp\nbl _mak4_kawase_"
+        "\\f\nM ldp,ldr,80\nJ \\n\\()r\nblr x16\nstp x0,x1,[sp]\nstp q0,q1,["
+        "sp,#80]\nmov x0,sp\nbl _mak4_kawase_\\f\\()_done\nldp x0,x1,[sp]\nl"
+        "dp q0,q1,[sp,#80]\nadd sp,sp,#208\nldp x29,x30,[sp],#16\nret\n.endm"
+        "\nP kre,208\nM stp,str,80\nmov x0,sp\nbl _mak4_kawase_render\nM ldp"
+        ",ldr,80\nadd sp,sp,#208\nldp x29,x30,[sp],#16\nJ krr\nbr x16\nP kee"
+        ",224\nM stp,str,96\nadd x16,sp,#240\nstp x16,x26,[sp,#80]\nmov x0,s"
+        "p\nbl _mak4_kawase_emit\nmov w16,w0\nM ldp,ldr,96\nadd sp,sp,#224\n"
+        "ldp x29,x30,[sp],#16\ncbz w16,1f\nret\n1:\nJ ker\nbr x16\nW kb,blur"
+        "\nW kd,dod\n");
+void kre(void), kbe(void), kee(void), kde(void);
+static void (*const se[4])(void) = { kre, kbe, kee, kde };
+static void **const sr[4] = { &krr, &kbr, &ker, &kdr };
 static void
-stub(const struct Site *s, uint32_t words[4])
-{
-	uint64_t entry = (uint64_t)ptrauth_strip((void *)s->entry,
-	                                         ptrauth_key_function_pointer);
-
-	words[0] = mak4_code_jump[0];
-	words[1] = mak4_code_jump[1];
-	words[2] = (uint32_t)entry;
-	words[3] = (uint32_t)(entry >> 32);
-}
-
-static int
-hooked(const struct Site *s)
-{
-	uint32_t words[4];
-	stub(s, words);
-	return !memcmp(at(s->routine->address), words, sizeof(words));
-}
-
-static const char *
-continuation(const struct Site *s)
-{
-	void *page;
-
-	if (*s->resume)
-		return NULL;
-	switch (mak4_code_page_continuation(
-		s->routine->words, (uintptr_t)at(s->routine->address) + 16,
-		&page)) {
-	case MAK4_CONTINUATION_ALLOC:
-		return "Cannot allocate a QuartzCore continuation";
-	case MAK4_CONTINUATION_EXEC:
-		return "QuartzCore continuation cannot be executable";
-	}
-	*s->resume = page;
-	return NULL;
-}
-
-static const char *
-modename(void)
-{
-	int m = __atomic_load_n(&mode, __ATOMIC_RELAXED);
-	return m == MAK4_KAWASE_ACTIVE  ? "active" :
-	       m == MAK4_KAWASE_PASSIVE ? "passive (counting only)" :
-	                                  "off";
-}
-
-int
-mak4_kawase_hooked(void)
-{
-	size_t i;
-
-	if (!quartzready())
-		return 0;
-	for (i = 0; i < LEN(sites); i++)
-		if (hooked(&sites[i]))
-			return 1;
-	return 0;
-}
-
-static int
-siteorig(const struct Site *s)
-{
-	return !memcmp(at(s->routine->address), s->routine->words,
-	               sizeof(s->routine->words));
-}
-
-void
 mak4_kawase_report(FILE *out)
 {
+	static const char *ms[3] = { "off", "passive (counting only)",
+	                             "active" };
+	static const char fmt[] =
+		"PASS: Kawase blur %s%s; %u gaussianBlur render(s), %u "
+		"blur_surface call(s), %u marked, %u with KWin's passes, %u "
+		"left to QuartzCore, %u blur pyramid(s) allocated, %u damage "
+		"rect(s) grown to KWin's reach; %u panel backdrop filter(s) "
+		"dropped; settings: BlurStrength %d, Saturation %d, "
+		"NoiseStrength %d, Contrast %d, Intensity %d.\nCapture copy: "
+		"%lu of %lu logical texels, %u partial copies.\n";
+	static const char *em[2] = {
+		"PASS: Kawase blur off; QuartzCore symbols or instructions "
+		"did not match.\n",
+		"ERROR: Kawase blur off, but QuartzCore's blur entry points "
+		"are not its original instructions.\n"
+	};
 	size_t i;
-	int original = 1;
-
-	if (!quartzready()) {
-		fputs("PASS: Kawase blur off; QuartzCore symbols or "
-		      "instructions did not match.\n",
-		      out);
+	int orig = 1, m, q = QRDY;
+	for (i = 0; q && i < 4; i++)
+		orig &= !memcmp(AT(qa[i]), pro + i * 4, 16);
+	if (!q || (!(m = L(mode)) && !orig))
+		return (void)fputs(em[q != 0], out);
+	fprintf(out, fmt, ms[m],
+	        orig ? " (QuartzCore's original instructions)" : "", L(st.rn),
+	        L(st.sf), L(st.mk), L(st.bl), L(st.fb), L(st.lv), L(st.gr),
+	        L(st.dr), L(cfg.strength), L(cfg.saturation), L(cfg.noise),
+	        L(cfg.contrast), L(cfg.intensity), (U)L(st.ct), (U)L(st.ft),
+	        L(mak4_kpc));
+}
+static void
+krem(FILE *out)
+{
+	uint32_t w[4];
+	size_t i;
+	for (i = 0; QRDY && i < 4; i++)
+		HKD(i) ? mak4_server_patch(AT(qa[i]), pro + i * 4, 4) :
+			 (void)0;
+	ST(mode, 0), mak4_kawase_report(out);
+}
+static void
+serve_req(void *ctx)
+{
+	char id[128], cmd[1024], rep[PATH_MAX], ack[PATH_MAX + 4], *rc, *rr;
+	FILE *f;
+	if ((void)ctx, L(rstop) || !(f = fopen(reqp, "r")))
 		return;
-	}
-	for (i = 0; i < LEN(sites); i++)
-		original &= siteorig(&sites[i]);
-	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) == MAK4_KAWASE_OFF &&
-	    !original) {
-		fputs("ERROR: Kawase blur off, but QuartzCore's blur entry "
-		      "points are not its original instructions.\n",
-		      out);
+	if (!RL(f, id) || !RL(f, cmd) || !RL(f, rep))
+		return (void)fclose(f);
+	fclose(f), *strchr(id, '\n') = *strchr(cmd, '\n') =
+			   *strchr(rep, '\n') = 0;
+	if (EQ(id, lastid))
 		return;
-	}
-	fprintf(out,
-	        "PASS: Kawase blur %s%s; %u gaussianBlur render(s), %u "
-	        "blur_surface call(s), %u marked, %u with KWin's passes, %u "
-	        "left to QuartzCore, %u blur pyramid(s) allocated, %u damage "
-	        "rect(s) grown to KWin's reach",
-	        modename(),
-	        original ? " (QuartzCore's original instructions)" : "",
-	        load(&renders), load(&surfaces), load(&marked), load(&blurred),
-	        load(&fallbacks), load(&levelsets), load(&grown));
-	pthread_mutex_lock(&recentlock);
-	if (last.strength) {
-		fprintf(out,
-		        "; last marked: strength %d, %dx%d px at %g px/pt "
-		        "(%dx%d logical), pixel format %lu",
-		        last.strength, last.width, last.height, last.ratio,
-		        last.logicalwidth, last.logicalheight, last.format);
-		if (last.width)
-			fprintf(out, ", blurred in format %lu",
-			        last.blurformat);
-		if (last.matrixed)
-			fputs(", colour matrix applied", out);
-		if (last.width)
-			fprintf(out, ", noise %d", last.noise);
-	}
-	pthread_mutex_unlock(&recentlock);
-	fprintf(out,
-	        "; %u panel backdrop filter(s) dropped; settings: "
-	        "BlurStrength %d, Saturation %d, NoiseStrength %d, "
-	        "Contrast %d, Intensity %d.\n",
-	        load(&dropped), setting(&settingstrength),
-	        setting(&settingsaturation), setting(&settingnoise),
-	        setting(&settingcontrast), setting(&settingintensity));
-	fprintf(out,
-	        "Capture copy: %llu of %llu logical texels, %u partial "
-	        "copies.\n",
-	        (unsigned long long)__atomic_load_n(&copiedtexels,
-	                                            __ATOMIC_RELAXED),
-	        (unsigned long long)__atomic_load_n(&fulltexels,
-	                                            __ATOMIC_RELAXED),
-	        load(&partialcopies));
-	pthread_mutex_lock(&recentlock);
-	for (i = 0; i < nrecent; i++)
-		fprintf(out,
-		        "  backdrop blur %dx%d: %u frame(s), %g px/pt at "
-		        "device %g, %s\n",
-		        recent[i].width, recent[i].height, recent[i].count,
-		        recent[i].ratio, recent[i].device,
-		        recent[i].kwin ? "KWin's passes" :
-		                         "left to QuartzCore");
-	pthread_mutex_unlock(&recentlock);
-	pthread_mutex_lock(&callerslock);
-	for (i = 0; i < ncallers; i++) {
-		struct Caller *c = &callers[i];
-		fprintf(out,
-		        "  emit_filter from 0x%llx: %u call(s) in blur "
-		        "chains, %u blur(s); surface %dx%d bounds %d,%d "
-		        "%dx%d, dest %d,%d %dx%d, scale %g, s0 %g s1 %g\n",
-		        (unsigned long long)c->site, c->calls, c->blurs,
-		        c->surface[0], c->surface[1], c->bounds[0],
-		        c->bounds[1], c->bounds[2], c->bounds[3], c->dest[0],
-		        c->dest[1], c->dest[2], c->dest[3], c->scale, c->s0,
-		        c->s1);
-	}
-	pthread_mutex_unlock(&callerslock);
+	if (!(rc = strdup(cmd)) || !(rr = strdup(rep)))
+		abort();
+	strlcpy(lastid, id, 128), snprintf(ack, sizeof(ack), "%s.ack", rep);
+	(f = fopen(ack, "w")) ? (void)fclose(f) : (void)0;
+	ENT, dispatch_async(MQ, ^{
+	  menubar_run(rc, assets, rr), free(rc), free(rr), LV;
+	});
 }
-
-void
-mak4_kawase_trace(FILE *out)
+__attribute__((constructor)) static void
+chan_listen(void)
 {
-	size_t i;
-
-	pthread_mutex_lock(&callslock);
-	fprintf(out, "%zu marked backdrop(s), oldest first:\n", ncalls);
-	for (i = 0; i < ncalls; i++) {
-		struct Call *c = &calls[(nextcall + LEN(calls) - ncalls + i) %
-		                        LEN(calls)];
-		fprintf(out,
-		        "  %s: texture %dx%d bounds %d,%d %dx%d, dest %d,%d "
-		        "%dx%d texture %dx%d, radius %g,%g, %g px/pt, device "
-		        "%g, flags 0x%x, out %dx%d format %d, drawn %d,%d "
-		        "%dx%d, leading colour %s, offset %g,%g, s0 %g s1 "
-		        "%g\n",
-		        c->result ? c->result : "failed", c->texture[0],
-		        c->texture[1], c->bounds[0], c->bounds[1],
-		        c->bounds[2], c->bounds[3], c->dest[0], c->dest[1],
-		        c->dest[2], c->dest[3], c->desttexture[0],
-		        c->desttexture[1], c->radius[0], c->radius[1],
-		        c->ratio, c->device, c->flags, c->out[0], c->out[1],
-		        c->out[2], c->clip[0], c->clip[1], c->clip[2],
-		        c->clip[3], c->leading ? c->leading : "none",
-		        c->offset[0], c->offset[1], c->s0, c->s1);
-	}
-	pthread_mutex_unlock(&callslock);
+	Dl_info di;
+	char p[PATH_MAX], *s;
+	FILE *f;
+	if (!dladdr((void *)chan_listen, &di) || !di.dli_fname ||
+	    (strlcpy(p, di.dli_fname, PATH_MAX), !(s = strrchr(p, '.'))))
+		return;
+	*s = 0, snprintf(reqp, PATH_MAX, "%s.request", p);
+	if ((f = fopen(reqp, "r")))
+		RL(f, lastid) ? (*strchr(lastid, '\n') = 0) : 0, fclose(f);
+	if (!(s = strrchr(p, '/')) ||
+	    (*s = 0, snprintf(assets, PATH_MAX, "%s/panel", p),
+	     (dfd = open(p, O_EVTONLY)) < 0))
+		return;
+	rque = dispatch_queue_create("org.mak4.menubar", 0);
+	if (!(rsrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, dfd,
+	                                    DISPATCH_VNODE_WRITE, rque)))
+		abort();
+	dispatch_source_set_event_handler_f(rsrc, serve_req);
+	dispatch_source_set_cancel_handler(rsrc, ^{
+	  close(dfd), dfd = -1, dispatch_release(rsrc), dispatch_release(rque),
+		      rsrc = 0, rque = 0, LV;
+	});
+	ENT, dispatch_resume(rsrc);
 }
-
+static int
+rearm(void)
+{
+	__block int cl;
+	void (^b)(void) = ^{
+	  if ((pend && mak4_unload_rearm(&pend)) || (!pend && !rsrc))
+		  ST(rstop, 0), chan_listen();
+	  cl = pend;
+	};
+	return pthread_main_np() ? b() : dispatch_sync(MQ, b), cl;
+}
+static int
+retired(void)
+{
+	struct Local *nx;
+	uint32_t w[4];
+	size_t i;
+	if (mak4_window_drag_installed())
+		return 0;
+	for (i = 0; QRDY && i < 4; i++)
+		if (HKD(i))
+			return 0;
+	for (i = 0; i < nlc; i++)
+		cleantex(&lc[i], lc[i].it);
+	for (i = 0; i < npl * 4; i++)
+		mak4_rel(pl[i / 4].pso[i & 3]);
+	for (i = 0; i < nns; i++)
+		mak4_rel(ns[i].tex);
+	if (nlc = npl = nns = 0, keyok)
+		pthread_key_delete(lockey);
+	for (; locs; locs = nx)
+		nx = locs->next, free(locs);
+	return 1;
+}
+static int
+execute(const char *cmd, FILE *out)
+{
+	static const char bset[] =
+		"Blur settings are KWin's: BlurStrength 1-15, Saturation "
+		"0-10000, NoiseStrength 0-14, Contrast 0-10000, Intensity "
+		"0-10000";
+	const char *e = 0;
+	int a[5], n, m;
+	char vb[32], tl;
+	size_t i;
+	if (rearm())
+		return FAIL(out, "WindowServer runtime is retiring");
+	if (EQ(cmd, "retire")) {
+		if (mak4_server_cmd(cmd, out, &e), e)
+			return FAIL(out, e);
+		if (PCLR(), krem(out), FP_(out, e))
+			return 1;
+		!pend &&rsrc ? (ST(rstop, 1), dispatch_source_cancel(rsrc)) :
+			       (void)0;
+		if (!mak4_unload_later((void *)chan_listen, 0, mak4_calls(),
+		                       retired, &pend))
+			return FAIL(out,
+			            "Cannot schedule WindowServer runtime "
+			            "retirement");
+		return fputs("PASS: WindowServer runtime retiring after "
+		             "outstanding calls.\n",
+		             out),
+		       0;
+	}
+	if (mak4_server_cmd(cmd, out, &e))
+		return e ? FAIL(out, e) : 0;
+	if (sscanf(cmd, "%31s", vb) == 1 &&
+	    (EQ(vb, "kawase-on") || EQ(vb, "kawase-passive"))) {
+		static const int hi[5] = { 15, 10000, 14, 10000, 10000 };
+		uint32_t w[4];
+		int sv[5] = { 15, 1000, 5, 1000, 1000 };
+		n = sscanf(cmd + strlen(vb), "%d %d %d %d %d %c", a, a + 1,
+		           a + 2, a + 3, a + 4, &tl);
+		if (n == 5 || n == 3)
+			sv[0] = a[0], sv[1] = n == 5 ? a[1] : a[1] * 10,
+			sv[2] = a[2],
+			n == 5 ? (sv[3] = a[3], sv[4] = a[4]) : 0;
+		else if (n > 0)
+			return FAIL(out, "kawase takes 0, 3 or 5 integers");
+		for (i = 0; i < 5; i++)
+			if (sv[i] < !i || sv[i] > hi[i])
+				return FAIL(out, bset);
+		ST(cfg.strength, sv[0]), ST(cfg.saturation, sv[1]),
+			ST(cfg.noise, sv[2]), ST(cfg.contrast, sv[3]),
+			ST(cfg.intensity, sv[4]);
+		if (!QRDY)
+			return FAIL(out, "QuartzCore symbols or instructions "
+			                 "did not match");
+		for (i = 0; i < 4; i++)
+			if (!HKD(i) && memcmp(AT(qa[i]), pro + i * 4, 16))
+				return FAIL(out, "QuartzCore hook instructions"
+				                 " changed after resolution");
+			else if (!*sr[i] && (e = mak4_code_continuation_err(
+						     pro + i * 4, qa[i] + 16,
+						     sr[i], "QuartzCore")))
+				return FAIL(out, e);
+		flush_fn = QFN(4), stop_fn = QFN(5), float_fn = QFN(6),
+		create_fn = QFN(7), rel_fn = QFN(8), bnds_fn = QFN(9);
+		if (!L(mode))
+			memset(&st, 0, sizeof(st)),
+				mak4_kpc = bdn = 0,
+				memset(bdf, 0, sizeof(bdf)), LK(slk),
+				cn = nc = 0, UL(slk);
+		m = vb[7] == 'o' ? MAK4_KAWASE_ACTIVE : MAK4_KAWASE_PASSIVE;
+		for (PCLR(), ST(mode, m), i = 0; i < 4; i++)
+			!HKD(i) ? mak4_server_patch(AT(qa[i]), w, 4) : (void)0;
+		return FP_(out, e) ? 1 : (mak4_kawase_report(out), 0);
+	}
+	if (EQ(cmd, "kawase-off"))
+		return PCLR(), krem(out), FP_(out, e);
+	if (EQ(cmd, "kawase-status"))
+		return mak4_kawase_report(out), 0;
+	if (EQ(cmd, "kawase-trace")) {
+		LK(slk), fprintf(out,
+		                 "%zu marked backdrop(s), oldest first:"
+		                 "\n",
+		                 cn);
+		for (i = 0; i < cn; i++)
+			fputs(calls[(nc + 64 - cn + i) % 64], out);
+		return UL(slk), 0;
+	}
+	return fprintf(out, "ERROR: Unknown command: %s\n", cmd), 1;
+}
+int
+menubar_run(const char *cmd, const char *path, const char *rep)
+{
+	char part[PATH_MAX];
+	FILE *out;
+	void *pool;
+	int rc;
+	if ((void)path, snprintf(part, PATH_MAX, "%s.part", rep) >= PATH_MAX ||
+	                        !(out = fopen(part, "w")))
+		return 1;
+	pool = objc_autoreleasePoolPush(), rc = execute(cmd, out);
+	return objc_autoreleasePoolPop(pool), fclose(out), rename(part, rep),
+	       rc;
+}
 const char *
-mak4_kawase_install(Mak4KawasePatch patch, int m,
-                    const struct Mak4KawaseSettings *settings, FILE *out)
+mak4_menubar_rearm(const char *cmd, const char *arg)
 {
-	const char *error = NULL;
-	uint32_t words[4];
-	size_t i;
-
-	if (settings->strength < 1 || settings->strength > 15 ||
-	    settings->saturation < 0 || settings->saturation > 10000 ||
-	    settings->noise < 0 || settings->noise > 14 ||
-	    settings->contrast < 0 || settings->contrast > 10000 ||
-	    settings->intensity < 0 || settings->intensity > 10000)
-		return "Blur settings are KWin's: BlurStrength 1-15, "
-		       "Saturation 0-10000, NoiseStrength 0-14, "
-		       "Contrast 0-10000, Intensity 0-10000";
-	dispatch_once_f(&selonce, NULL, registerselectors);
-	__atomic_store_n(&settingstrength, settings->strength,
-	                 __ATOMIC_RELAXED);
-	__atomic_store_n(&settingsaturation, settings->saturation,
-	                 __ATOMIC_RELAXED);
-	__atomic_store_n(&settingnoise, settings->noise, __ATOMIC_RELAXED);
-	__atomic_store_n(&settingcontrast, settings->contrast,
-	                 __ATOMIC_RELAXED);
-	__atomic_store_n(&settingintensity, settings->intensity,
-	                 __ATOMIC_RELAXED);
-	if (!quartzready())
-		return "QuartzCore symbols or instructions did not match";
-	for (i = 0; i < LEN(sites); i++)
-		if (!hooked(&sites[i]) && !siteorig(&sites[i]))
-			return "QuartzCore hook instructions changed after "
-			       "resolution";
-	flush = (Flush)quartzfunction(arrayflush);
-	stop = (Flush)quartzfunction(stopencoders);
-	floatvalue = (FloatKey)quartzfunction(floatkey);
-	newsurface = (CreateSurface)quartzfunction(createsurface);
-	releasesurfaceto = (ReleaseSurface)quartzfunction(releasesurface);
-	boundsof = (ShapeBounds)quartzfunction(shapebounds);
-	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) == MAK4_KAWASE_OFF) {
-		renders = surfaces = marked = blurred = fallbacks = 0;
-		levelsets = grown = dropped = partialcopies = 0;
-		copiedtexels = fulltexels = 0;
-		backdropnext = 0;
-		memset(backdropfilters, 0, sizeof(backdropfilters));
-		memset(&last, 0, sizeof(last));
-		pthread_mutex_lock(&callerslock);
-		ncallers = 0;
-		pthread_mutex_unlock(&callerslock);
-		pthread_mutex_lock(&recentlock);
-		nrecent = 0;
-		pthread_mutex_unlock(&recentlock);
-		pthread_mutex_lock(&callslock);
-		ncalls = nextcall = 0;
-		pthread_mutex_unlock(&callslock);
-	}
-	for (i = 0; i < LEN(sites); i++)
-		if ((error = continuation(&sites[i])))
-			return error;
-	__atomic_store_n(&mode, m, __ATOMIC_RELAXED);
-	for (i = 0; i < LEN(sites); i++)
-		if (!hooked(&sites[i])) {
-			stub(&sites[i], words);
-			patch(at(sites[i].routine->address), words, 4);
-		}
-	mak4_kawase_report(out);
-	return NULL;
-}
-
-const char *
-mak4_kawase_remove(Mak4KawasePatch patch, FILE *out)
-{
-	size_t i;
-
-	if (quartzready()) {
-		for (i = 0; i < LEN(sites); i++)
-			if (hooked(&sites[i]))
-				patch(at(sites[i].routine->address),
-				      sites[i].routine->words, 4);
-	}
-	__atomic_store_n(&mode, MAK4_KAWASE_OFF, __ATOMIC_RELAXED);
-	mak4_kawase_report(out);
-	return NULL;
-}
-
-void
-mak4_kawase_destroy(void)
-{
-	struct Local *next;
-	size_t i;
-
-	for (i = 0; i < nlevels; i++)
-		cleantexset(&levelcache[i], levelcache[i].iterations);
-	for (i = 0; i < npipelines; i++) {
-		release(pipelines[i].down);
-		release(pipelines[i].up);
-		release(pipelines[i].last);
-		release(pipelines[i].copy);
-	}
-	for (i = 0; i < nnoises; i++)
-		release(noises[i].texture);
-	nlevels = npipelines = nnoises = 0;
-	if (localonce)
-		pthread_key_delete(localkey);
-	for (; locals; locals = next) {
-		next = locals->next;
-		free(locals);
-	}
+	return (void)cmd, (void)arg,
+	       rearm() ? "ERROR: WindowServer runtime is retiring\n" :
+	                 "PASS\n";
 }

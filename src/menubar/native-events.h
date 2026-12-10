@@ -1,7 +1,4 @@
-#ifndef MAK4_NATIVE_EVENTS_H
-#define MAK4_NATIVE_EVENTS_H
-
-/* Requires objc/runtime.h and objc.h. Calls and callbacks run on the main thread. */
+/* Requires objc/runtime.h and objc.h. Main thread only. */
 struct Mak4NativeEventCalls {
 	int (*mouse)(id owner, ARG(NSEvent) event);
 	int (*key)(id owner, ARG(NSEvent) event);
@@ -12,11 +9,8 @@ struct Mak4NativeEventCalls {
 struct Mak4NativeEventCounts {
 	unsigned long mouse, key;
 };
-
+extern struct Mak4NativeEventCounts mak4_ne_cnt;
 int mak4_native_events_install(const struct Mak4NativeEventCalls *calls);
-/* Zero means a later wrapper still chains through this module. */
 int mak4_native_events_remove(void);
 void mak4_native_events_cancel(ARG(NSMenu) menu);
-struct Mak4NativeEventCounts mak4_native_events_counts(void);
-
-#endif
+#define mak4_native_events_counts() (mak4_ne_cnt)

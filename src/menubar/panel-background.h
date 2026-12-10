@@ -35,6 +35,7 @@ NSRect mak4_panel_bg_coverage_region(NSDictionary *config, NSScreen *screen,
 NSString *mak4_panel_bg_validate(NSDictionary *config);
 void mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque,
                                    double target, BOOL animate);
+void mak4_panel_bg_set_visible(NSPanel *panel, BOOL visible);
 
 __attribute__((objc_subclassing_restricted, objc_class_stub))
 @interface MAK4PanelBackground : NSObject
@@ -81,4 +82,5 @@ CGRect mak4_panel_bg_coverage_region(id config, id screen, BOOL fullscreen);
 id mak4_panel_bg_validate(id config);
 void mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
                                    BOOL animate);
+void mak4_panel_bg_set_visible(id panel, BOOL visible);
 #endif

@@ -1,8 +1,0 @@
-#ifndef MAK4_SERVER_CHANNEL_H
-#define MAK4_SERVER_CHANNEL_H
-
-void mak4_server_channel_listen(int (*run)(const char *, const char *,
-                                           const char *));
-int mak4_server_channel_retire(int (*ready)(void));
-int mak4_server_channel_closed(void);
-#endif

@@ -31,7 +31,6 @@
 #include "menu-control.h"
 #include "native-events.h"
 #include "panel-geometry.h"
-#include "panel-image.h"
 #include "popup-anchor.h"
 #include "popup-content.h"
 #include "popup-place.h"

@@ -11,7 +11,6 @@
 
 #include "../dock/frame.h"
 #include "../menubar/panel-geometry.h"
-#include "../menubar/panel-image.h"
 #include "../menubar/surface.h"
 #include "../objc.h"
 #include "dock-items.h"

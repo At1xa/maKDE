@@ -1,198 +1,107 @@
-#include <Block.h>
-#include <CoreFoundation/CoreFoundation.h>
+#include <ApplicationServices/ApplicationServices.h>
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
-#include <objc/runtime.h>
-#include <stddef.h>
-
+#include <sys/types.h>
 #include "../objc.h"
 #include "native-overview.h"
-
-static pid_t
-dock_pid(void)
-{
-	id apps = MSG1(id, CLS("NSRunningApplication"),
-	               "runningApplicationsWithBundleIdentifier:", id,
-	               (id)CFSTR("com.apple.dock"));
-	id first = apps ? MSG(id, apps, "firstObject") : 0;
-
-	return first ? MSG(pid_t, first, "processIdentifier") : 0;
-}
-
+#define AXCP AXUIElementCopyAttributeValue
+#define CS CFSTR
+#define CE CFEqual
+#define RL(fn, o)                                             \
+        fn(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), \
+           kCFRunLoopCommonModes)
+#define UPD(o, v)                                                           \
+        ((o)->showing != !!(v) && ((o)->generation++, (o)->showing = !!(v), \
+                                   (o)->changed) ?                          \
+                 (o)->changed((o)->showing) :                               \
+                 (void)0)
+typedef struct mak4_overview Ov;
 static void
-update(struct mak4_overview *overview, int active)
+rcv(AXObserverRef ob, AXUIElementRef el, CFStringRef nm, void *ctx)
 {
-	active = active ? 1 : 0;
-	if (active == overview->showing)
-		return;
-	overview->generation++;
-	overview->showing = active;
-	if (overview->changed)
-		overview->changed(active);
+	Ov *o = ctx;
+	(void)ob, (void)el, o->generation++,
+		UPD(o, !CE(nm, CS("AXExposeExit")));
 }
-
-static void
-receive(AXObserverRef observer, AXUIElementRef element, CFStringRef name,
-        void *context)
-{
-	struct mak4_overview *overview = context;
-
-	(void)observer;
-	(void)element;
-	overview->generation++;
-	update(overview, !CFEqual(name, CFSTR("AXExposeExit")));
-}
-
 static int
-probe_children(AXUIElementRef application)
+probe(AXUIElementRef app)
 {
-	CFTypeRef children = NULL, subrole;
-	CFIndex i, count;
-	int active = 0;
-
-	if (AXUIElementCopyAttributeValue(application, kAXChildrenAttribute,
-	                                  &children) != kAXErrorSuccess ||
-	    !children)
+	CFTypeRef c = 0, s;
+	CFIndex i, n;
+	int on = 0;
+	if (AXCP(app, kAXChildrenAttribute, &c) || !c)
 		return 0;
-	if (CFGetTypeID(children) == CFArrayGetTypeID()) {
-		count = CFArrayGetCount((CFArrayRef)children);
-		for (i = 0; i < count && !active; i++) {
-			subrole = NULL;
-			AXUIElementCopyAttributeValue(
-				(AXUIElementRef)CFArrayGetValueAtIndex(
-					(CFArrayRef)children, i),
-				kAXSubroleAttribute, &subrole);
-			if (subrole) {
-				active = CFEqual(subrole, CFSTR("AXMissionCont"
-				                                "rolGroup")) ||
-				         CFEqual(subrole,
-				                 CFSTR("AXExposeWindowGroup"));
-				CFRelease(subrole);
-			}
-		}
-	}
-	CFRelease(children);
-	return active;
+	if (CFGetTypeID(c) == CFArrayGetTypeID())
+		for (i = 0, n = CFArrayGetCount((CFArrayRef)c); i < n && !on;
+		     i++)
+			if (s = 0,
+			    AXCP((AXUIElementRef)CFArrayGetValueAtIndex(
+					 (CFArrayRef)c, i),
+			         kAXSubroleAttribute, &s),
+			    s)
+				on = CE(s, CS("AXMissionControlGroup")) ||
+				     CE(s, CS("AXExposeWindowGroup")),
+				CFRelease(s);
+	return CFRelease(c), on;
 }
-
 static void
-stop_source(struct mak4_overview *overview)
+stop_src(Ov *o)
 {
-	overview->generation++;
-	if (overview->observer) {
-		CFRunLoopRemoveSource(
-			CFRunLoopGetMain(),
-			AXObserverGetRunLoopSource(overview->observer),
-			kCFRunLoopCommonModes);
-		CFRelease(overview->observer);
-		overview->observer = NULL;
-	}
-	if (overview->application) {
-		CFRelease(overview->application);
-		overview->application = NULL;
-	}
-	overview->pid = 0;
+	o->generation++, o->pid = 0;
+	if (o->observer)
+		RL(CFRunLoopRemoveSource, o->observer), CFRelease(o->observer),
+			o->observer = 0;
+	o->application ? (CFRelease(o->application), o->application = 0) : 0;
 }
-
-int
-mak4_overview_active(const struct mak4_overview *overview)
-{
-	return overview ? overview->showing : 0;
-}
-
 void
-mak4_overview_refresh(struct mak4_overview *overview, int sync_seed)
+mak4_overview_refresh(Ov *o, int sync)
 {
-	static CFStringRef const names[] = {
-		CFSTR("AXExposeShowAllWindows"),
-		CFSTR("AXExposeShowFrontWindows"),
-		CFSTR("AXExposeShowDesktop"),
-		CFSTR("AXExposeExit"),
-	};
-	pid_t current;
-	AXUIElementRef application;
-	unsigned int generation;
-	size_t i;
-
-	if (!overview)
+	static CFStringRef const ev[4] = { CS("AXExposeShowAllWindows"),
+	                                   CS("AXExposeShowFrontWindows"),
+	                                   CS("AXExposeShowDesktop"),
+	                                   CS("AXExposeExit") };
+	id a;
+	pid_t cur;
+	AXUIElementRef app;
+	AXError e;
+	unsigned int g, i;
+	if (!o)
 		return;
-	current = dock_pid();
-	if (overview->observer && current == overview->pid)
+	a = MID(MSG1(id, CLS("NSRunningApplication"),
+	             "runningApplicationsWithBundleIdentifier:", id,
+	             (id)CS("com.apple.dock")),
+	        "firstObject");
+	if ((cur = MSG(pid_t, a, "processIdentifier")) == o->pid &&
+	    o->observer)
 		return;
-	stop_source(overview);
-	update(overview, 0);
-	if (!(overview->pid = current))
-		return;
-	if (AXObserverCreate(current, receive, &overview->observer) !=
-	            kAXErrorSuccess ||
-	    !overview->observer) {
-		overview->observer = NULL;
-		return;
-	}
-	if (!(overview->application = AXUIElementCreateApplication(current))) {
-		stop_source(overview);
-		return;
-	}
-	AXUIElementSetMessagingTimeout(overview->application, 0.2f);
-	for (i = 0; i < sizeof(names) / sizeof(*names); i++) {
-		AXError err = AXObserverAddNotification(overview->observer,
-		                                        overview->application,
-		                                        names[i], overview);
-
-		if (err != kAXErrorSuccess &&
-		    err != kAXErrorNotificationAlreadyRegistered) {
-			stop_source(overview);
-			return;
-		}
-	}
-	CFRunLoopAddSource(CFRunLoopGetMain(),
-	                   AXObserverGetRunLoopSource(overview->observer),
-	                   kCFRunLoopCommonModes);
-	/* Seed when enabled while Mission Control is already open. */
-	if (sync_seed) {
-		if (probe_children(overview->application))
-			update(overview, 1);
-		return;
-	}
-	application = (AXUIElementRef)CFRetain(overview->application);
-	generation = overview->generation;
+	stop_src(o), UPD(o, 0);
+	if (!(o->pid = cur) || AXObserverCreate(cur, rcv, &o->observer) ||
+	    !o->observer)
+		return (void)(o->observer = 0);
+	if (!(o->application = AXUIElementCreateApplication(cur)))
+		return stop_src(o);
+	for (AXUIElementSetMessagingTimeout(o->application, .2f), i = 0; i < 4;
+	     i++)
+		if ((e = AXObserverAddNotification(o->observer, o->application,
+		                                   ev[i], o)) &&
+		    e != kAXErrorNotificationAlreadyRegistered)
+			return stop_src(o);
+	RL(CFRunLoopAddSource, o->observer);
+	if (sync)
+		return probe(o->application) ? UPD(o, 1) : (void)0;
+	app = (AXUIElementRef)CFRetain(o->application), g = o->generation;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
 	               ^{
-			 int active = probe_children(application);
-
-			 CFRelease(application);
-			 if (active)
+			 int on = probe(app);
+			 if (CFRelease(app), on)
 				 dispatch_async(dispatch_get_main_queue(), ^{
-				   if (overview->generation == generation)
-					   update(overview, 1);
+				   o->generation == g ? UPD(o, 1) : (void)0;
 				 });
 		       });
 }
-
 void
-mak4_overview_start(struct mak4_overview *overview, int sync_seed,
-                    void (^callback)(int))
+mak4_overview_stop(Ov *o)
 {
-	if (!overview)
-		return;
-	if (overview->changed) {
-		Block_release(overview->changed);
-		overview->changed = NULL;
-	}
-	if (callback)
-		overview->changed = Block_copy(callback);
-	mak4_overview_refresh(overview, sync_seed);
-}
-
-void
-mak4_overview_stop(struct mak4_overview *overview)
-{
-	if (!overview)
-		return;
-	stop_source(overview);
-	if (overview->changed) {
-		Block_release(overview->changed);
-		overview->changed = NULL;
-	}
-	overview->showing = 0;
+	o ? (stop_src(o), mak4_assign_block(&o->changed, 0), o->showing = 0) :
+	    0;
 }

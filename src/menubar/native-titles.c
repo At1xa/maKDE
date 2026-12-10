@@ -1,443 +1,215 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <objc/message.h>
-#include <objc/runtime.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <string.h>
-
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "image-uuid.h"
 #include "native-titles.h"
-
 extern id NSApp;
-
-static int active, remotemode;
-static Method producer, remote_items_method, remote_setbar_method;
-static IMP original, remote_items_original, remote_setbar_original;
-static id hosts; /* an owned weak NSHashTable */
-static unsigned long blocked, retired, publications;
-
-struct MethodSpec {
-	const char *cls, *name, *enc;
-	int isclass;
-};
-
-static id
-ivar(id owner, Class type, const char *name, const char *encoding)
-{
-	Ivar field = class_getInstanceVariable(type, name);
-	return owner && field &&
-	                       !strcmp(ivar_getTypeEncoding(field), encoding) ?
-	               object_getIvar(owner, field) :
-	               nil;
-}
-
-static void
-perform(id owner, const char *name)
-{
-	((void (*)(id, SEL))objc_msgSend)(owner, sel_registerName(name));
-}
-
-static int
-hasmethods(const struct MethodSpec *specs, size_t n)
-{
-	size_t i;
-	for (i = 0; i < n; i++)
-		if (!mak4_appkit_method(objc_getClass(specs[i].cls),
-		                        specs[i].name, specs[i].enc,
-		                        specs[i].isclass))
-			return 0;
-	return 1;
-}
-
+struct Mak4NativeTitles mak4_nt;
+static int rem;
+static struct mak4_hook hk[3];
+static id hs;
+#define NT mak4_nt
+#define LDW "NSMenuBarLocalDisplayWindow"
+#define RMB "NSRemoteMenuBarImpl"
+#define LMB "layoutAllMenuBarsImmediately:"
+#define RW "replicantWindows"
+#define OC objc_getClass
+#define K mak4_kind
+#define CNT mak4_count
+#define AT mak4_at
+#define AK mak4_appkit_method
+#define AM(c, s, e, k) AK(OC(c), s, e, k)
+#define HK(i)            \
+        (hk[i].method && \
+         method_getImplementation(hk[i].method) == hk[i].replacement)
+#define PBI "NSMenuBarPresentationInstance"
+#define IMPL() \
+        (AM(PBI, "menuBarImpl", "@16@0:8", 1) ? MC(PBI, "menuBarImpl") : 0)
+#define PUSH()                                                              \
+        (NSApp && MID(NSApp, "mainMenu") &&                                 \
+                         AM("NSMenu", "_agent_pushMenuBarItems", "v16@0:8", \
+                            0) ?                                            \
+                 MV(MID(NSApp, "mainMenu"), "_agent_pushMenuBarItems") :    \
+                 (void)0)
 static id
 allhosts(void)
 {
-	id result = MSG(id, CLS("NSMutableSet"), "set"), owner, bydisplay,
-	   main;
-	Class manager = objc_getClass("NSMenuBarWindowManager");
-	if (hosts)
-		MSG1(void, result, "addObjectsFromArray:", id,
-		     MSG(id, hosts, "allObjects"));
-	if (mak4_appkit_method(manager, "shared", "@16@0:8", 1)) {
-		owner = MSG(id, manager, "shared");
-		if (!mak4_kind(owner, "NSMenuBarWindowManager"))
-			return nil;
-		bydisplay = ivar(owner, manager, "_windowsByDisplay",
-		                 "@\"NSMutableDictionary\"");
-		if (mak4_kind(bydisplay, "NSDictionary"))
-			MSG1(void, result, "addObjectsFromArray:", id,
-			     MSG(id, bydisplay, "allValues"));
-		if ((main = ivar(owner, manager, "_mainWindow",
-		                 "@\"NSMenuBarDisplayWindow\"")))
-			MSG1(void, result, "addObject:", id, main);
-	}
-	return MSG(id, result, "allObjects");
-}
-
-static void
-ensure(id host, SEL selector)
-{
-	if (active) {
-		MSG1(void, hosts, "addObject:", id, host);
-		++blocked;
-		return;
-	}
-	((void (*)(id, SEL))original)(host, selector);
-}
-
-static Method
-agentitemsmethod(void)
-{
-	Class mbm = objc_getClass("MBMenuBarItemManager");
-	Method m;
-	if (!mbm) {
-		dlopen("/System/Library/PrivateFrameworks/"
-		       "MenuBarClientCore.framework/MenuBarClientCore",
-		       RTLD_LAZY);
-		mbm = objc_getClass("MBMenuBarItemManager");
-	}
-	m = mbm ? class_getInstanceMethod(
-			  mbm,
-			  sel_registerName("setItems:completionHandler:")) :
-	          NULL;
-	return m && !strcmp(method_getTypeEncoding(m), "v32@0:8@16@?24") ?
-	               m :
-	               NULL;
-}
-
-static void
-setremoteitems(id self, SEL selector, id items, id handler)
-{
-	if (active) {
-		if (mak4_count(items))
-			++publications;
-		++blocked;
-		items = MSG(id, CLS("NSArray"), "array");
-	}
-	if (remote_items_original)
-		((void (*)(id, SEL, id, id))remote_items_original)(
-			self, selector, items, handler);
-}
-
-static void
-setmainbar(id self, SEL selector)
-{
-	if (active) {
-		++blocked;
-		return;
-	}
-	if (remote_setbar_original)
-		((void (*)(id, SEL))remote_setbar_original)(self, selector);
-}
-
-static void
-hookremoteitems(void)
-{
-	Method m = agentitemsmethod();
-	if (!m || remote_items_method)
-		return;
-	remote_items_method = m;
-	remote_items_original =
-		method_setImplementation(m, (IMP)setremoteitems);
-}
-
-static void
-unhook(Method *slot, IMP *saved, IMP ours, int clear)
-{
-	if (!*slot || method_getImplementation(*slot) != ours)
-		return;
-	method_setImplementation(*slot, *saved);
-	if (clear) {
-		*slot = NULL;
-		*saved = NULL;
-	}
-}
-
-static void
-pushmainmenu(void)
-{
-	id mainmenu = NSApp ? MSG(id, NSApp, "mainMenu") : nil;
-	if (mainmenu &&
-	    mak4_appkit_method(objc_getClass("NSMenu"),
-	                       "_agent_pushMenuBarItems", "v16@0:8", 0))
-		perform(mainmenu, "_agent_pushMenuBarItems");
-}
-
-void
-mak4_native_titles_retire(id host)
-{
-	id windows;
-	if (mak4_kind(host, "NSRemoteMenuBarImpl")) {
-		perform(host, "clearAsMainMenuBar");
-		pushmainmenu();
-		return;
-	}
-	if (!mak4_kind(host, "NSMenuBarLocalDisplayWindow"))
-		return;
-	if (hosts)
-		MSG1(void, hosts, "addObject:", id, host);
-	windows = MSG(id, host, "replicantWindows");
-	if (mak4_kind(windows, "NSArray"))
-		retired += mak4_count(windows);
-	perform(host, "_removeAllReplicants");
-}
-
-static id
-menubarimpl(void)
-{
-	Class p = objc_getClass("NSMenuBarPresentationInstance");
-	return mak4_appkit_method(p, "menuBarImpl", "@16@0:8", 1) ?
-	               MSG(id, p, "menuBarImpl") :
-	               nil;
-}
-
-static int
-remoteadmitted(int producer_may_be_hooked)
-{
-	static const struct MethodSpec specs[] = {
-		{ "NSRemoteMenuBarImpl", "setAsMainMenuBar", "v16@0:8", 0 },
-		{ "NSRemoteMenuBarImpl", "clearAsMainMenuBar", "v16@0:8", 0 },
-		{ "NSRemoteMenuBarImpl",
-		  "layoutAllMenuBarsImmediately:", "v20@0:8B16", 0 },
-		{ "NSMenu", "_agent_pushMenuBarItems", "v16@0:8", 0 },
-	};
-	if (active && producer_may_be_hooked)
-		return remote_items_method && remote_setbar_method &&
-		       method_getImplementation(remote_items_method) ==
-		               (IMP)setremoteitems &&
-		       method_getImplementation(remote_setbar_method) ==
-		               (IMP)setmainbar;
-	return agentitemsmethod() &&
-	       hasmethods(specs, sizeof(specs) / sizeof(*specs));
-}
-
-static int
-localhosts(void)
-{
-	id impl = menubarimpl(), list = allhosts();
-	unsigned long i;
-	if (!list ||
-	    (impl && !mak4_appkit_method(object_getClass(impl),
-	                                 "layoutAllMenuBarsImmediately:",
-	                                 "v20@0:8B16", 0)) ||
-	    mak4_kind(impl, "NSRemoteMenuBarImpl"))
+	id r = MC("NSMutableSet", "set"), o, v;
+	Class g = OC("NSMenuBarWindowManager");
+	Ivar f;
+	hs ? MV1(r, "addObjectsFromArray:", id, MID(hs, "allObjects")) :
+	     (void)0;
+	if (!AK(g, "shared", "@16@0:8", 1))
+		return MID(r, "allObjects");
+	if (!K((o = MID(g, "shared")), "NSMenuBarWindowManager"))
 		return 0;
-	for (i = 0; i < mak4_count(list); i++)
-		if (!mak4_kind(mak4_at(list, i),
-		               "NSMenuBarLocalDisplayWindow"))
+	if ((f = class_getInstanceVariable(g, "_windowsByDisplay")) &&
+	    !strcmp(ivar_getTypeEncoding(f), "@\"NSMutableDictionary\"") &&
+	    K((v = object_getIvar(o, f)), "NSDictionary"))
+		MV1(r, "addObjectsFromArray:", id, MID(v, "allValues"));
+	if ((f = class_getInstanceVariable(g, "_mainWindow")) &&
+	    !strcmp(ivar_getTypeEncoding(f), "@\"NSMenuBarDisplayWindow\"") &&
+	    (v = object_getIvar(o, f)))
+		mak4_add(r, v);
+	return MID(r, "allObjects");
+}
+static void
+on_void(id o, SEL s)
+{
+	int m = s == sel_registerName("setAsMainMenuBar");
+	if (NT.act)
+		!m ? mak4_add(hs, o) : (void)0, NT.blk++;
+	else if (hk[m * 2].original)
+		((void (*)(id, SEL))hk[m * 2].original)(o, s);
+}
+static Method
+agentm(void)
+{
+	Class c = OC("MBMenuBarItemManager");
+	Method m;
+	if (!c)
+		dlopen("/System/Library/PrivateFrameworks/MenuBarClientCore."
+		       "framework/MenuBarClientCore",
+		       RTLD_LAZY),
+			c = OC("MBMenuBarItemManager");
+	m = c ? class_getInstanceMethod(
+			c, sel_registerName("setItems:completionHandler:")) :
+	        0;
+	return m && !strcmp(method_getTypeEncoding(m), "v32@0:8@16@?24") ? m :
+	                                                                   0;
+}
+static void
+setritems(id o, SEL s, id it, id h)
+{
+	NT.act ? (NT.pub += CNT(it) != 0, NT.blk++,
+	          it = MC("NSArray", "array")) :
+		 0;
+	hk[1].original ?
+		((void (*)(id, SEL, id, id))hk[1].original)(o, s, it, h) :
+		(void)0;
+}
+void
+mak4_native_titles_retire(id h)
+{
+	id w;
+	if (K(h, RMB))
+		return MV(h, "clearAsMainMenuBar"), PUSH();
+	if (!K(h, LDW))
+		return;
+	hs ? mak4_add(hs, h) : (void)0;
+	K((w = MID(h, RW)), "NSArray") ? (NT.ret += CNT(w)) : 0;
+	MV(h, "_removeAllReplicants");
+}
+int
+mak4_native_titles_admitted(int hok)
+{
+	static const char *const cs[5] = { RMB, "NSMenu", LDW, PBI,
+	                                   "NSMenuBarWindowManager" };
+	static const char *const es[3] = { "v16@0:8", "v20@0:8B16",
+	                                   "@16@0:8" };
+	static const char ss[] =
+		"setAsMainMenuBar\0clearAsMainMenuBar\0" LMB
+		"\0_agent_pushMenuBarItems\0_ensureReplicantWindows\0"
+		"_removeAllReplicants\0_reconfigDisplay\0"
+		"_applyFrameToReplicants\0" RW "\0presentationSettings\0"
+		"menuBarImpl\0shared\0";
+	const char *ci = "000122222234", *ei = "001000002222", *p = ss;
+	id im = IMPL(), ls;
+	size_t i, isr = K(im, RMB);
+	if (NT.act && hok) {
+		if (isr || !HK(0))
+			return isr && HK(1) && HK(2);
+	} else {
+		if (isr && !agentm())
+			return 0;
+		for (i = 0; i < (isr ? 4UL : 12UL); i++, p += strlen(p) + 1)
+			if ((isr || i >= 4) &&
+			    !AM(cs[ci[i] - '0'], p, es[ei[i] - '0'], i >= 10))
+				return 0;
+		if (isr)
+			return 1;
+	}
+	if (!(ls = allhosts()) ||
+	    (im && !AK(object_getClass(im), LMB, es[1], 0)))
+		return 0;
+	for (i = 0; i < CNT(ls); i++)
+		if (!K(AT(ls, i), LDW))
 			return 0;
 	return 1;
 }
-
-int
-mak4_native_titles_admitted(int producer_may_be_hooked)
+static int
+start_remote(id im)
 {
-	static const struct MethodSpec specs[] = {
-		{ "NSMenuBarLocalDisplayWindow", "_ensureReplicantWindows",
-		  "v16@0:8", 0 },
-		{ "NSMenuBarLocalDisplayWindow", "_removeAllReplicants",
-		  "v16@0:8", 0 },
-		{ "NSMenuBarLocalDisplayWindow", "_reconfigDisplay", "v16@0:8",
-		  0 },
-		{ "NSMenuBarLocalDisplayWindow", "_applyFrameToReplicants",
-		  "v16@0:8", 0 },
-		{ "NSMenuBarLocalDisplayWindow", "replicantWindows", "@16@0:8",
-		  0 },
-		{ "NSMenuBarLocalDisplayWindow", "presentationSettings",
-		  "@16@0:8", 0 },
-		{ "NSMenuBarPresentationInstance", "menuBarImpl", "@16@0:8",
-		  1 },
-		{ "NSMenuBarWindowManager", "shared", "@16@0:8", 1 },
-	};
-	if (mak4_kind(menubarimpl(), "NSRemoteMenuBarImpl"))
-		return remoteadmitted(producer_may_be_hooked);
-	if (active && producer_may_be_hooked)
-		return producer &&
-		       method_getImplementation(producer) == (IMP)ensure &&
-		       localhosts();
-	return hasmethods(specs, sizeof(specs) / sizeof(*specs)) &&
-	       localhosts();
+	Method a = agentm(), m = 0;
+	if (!a || (!hk[2].method &&
+	           !(m = AM(RMB, "setAsMainMenuBar", "v16@0:8", 0))))
+		return 0;
+	!hk[2].method ? mak4_hook_install(&hk[2], m, (IMP)on_void) : (void)0;
+	rem = NT.act = 1, mak4_hook_install(&hk[1], a, (IMP)setritems);
+	return MV(im, "clearAsMainMenuBar"), PUSH(), 1;
 }
-
 int
 mak4_native_titles_start(void)
 {
-	Method entry, m;
-	id impl, hostlist, h, windows;
-	unsigned long i;
-
-	if (active) {
-		impl = menubarimpl();
-		if (!remotemode && mak4_kind(impl, "NSRemoteMenuBarImpl")) {
-			if (!remote_setbar_method) {
-				m = mak4_appkit_method(
-					objc_getClass("NSRemoteMenuBarImpl"),
-					"setAsMainMenuBar", "v16@0:8", 0);
-				if (m && agentitemsmethod()) {
-					remote_setbar_method = m;
-					remote_setbar_original =
-						method_setImplementation(
-							m, (IMP)setmainbar);
-				}
-			}
-			if (remote_setbar_method && agentitemsmethod()) {
-				remotemode = 1;
-				hookremoteitems();
-				perform(impl, "clearAsMainMenuBar");
-				pushmainmenu();
-			}
-			return 1;
-		}
-		hookremoteitems();
-		if (!remotemode) {
-			hostlist = allhosts();
-			for (i = 0; i < mak4_count(hostlist); i++) {
-				h = mak4_at(hostlist, i);
-				if (!mak4_kind(h,
-				               "NSMenuBarLocalDisplayWindow"))
-					continue;
-				windows = MSG(id, h, "replicantWindows");
-				if (mak4_kind(windows, "NSArray") &&
-				    mak4_count(windows) > 0)
-					mak4_native_titles_retire(h);
-			}
-		}
-		return 1;
-	}
-	if (!mak4_native_titles_admitted(0))
+	Method m;
+	id im = IMPL(), ls, h, w;
+	size_t i;
+	int was = NT.act;
+	if (!was && !mak4_native_titles_admitted(0))
 		return 0;
-	impl = menubarimpl();
-	if (mak4_kind(impl, "NSRemoteMenuBarImpl")) {
-		if (!(m = remote_setbar_method)) {
-			m = mak4_appkit_method(
-				objc_getClass("NSRemoteMenuBarImpl"),
-				"setAsMainMenuBar", "v16@0:8", 0);
-			if (!m || !agentitemsmethod())
-				return 0;
-			remote_setbar_method = m;
-			remote_setbar_original =
-				method_setImplementation(m, (IMP)setmainbar);
-		} else if (!agentitemsmethod())
-			return 0;
-		remotemode = active = 1;
-		hookremoteitems();
-		perform(impl, "clearAsMainMenuBar");
-		pushmainmenu();
+	if ((!was || !rem) && K(im, RMB))
+		return start_remote(im) || was;
+	if (!was)
+		m = AM(LDW, "_ensureReplicantWindows", "v16@0:8", 0),
+		hs = (id)CFRetain(mak4_weakset()), rem = 0, NT.act = 1,
+		mak4_hook_install(&hk[0], m, (IMP)on_void);
+	(m = agentm()) ? mak4_hook_install(&hk[1], m, (IMP)setritems) :
+			 (void)0;
+	if (rem)
 		return 1;
-	}
-	entry = mak4_appkit_method(
-		objc_getClass("NSMenuBarLocalDisplayWindow"),
-		"_ensureReplicantWindows", "v16@0:8", 0);
-	hosts = MSG(id, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"),
-	            "retain");
-	producer = entry;
-	original = method_getImplementation(entry);
-	remotemode = 0;
-	active = 1;
-	method_setImplementation(entry, (IMP)ensure);
-	hookremoteitems();
-	hostlist = allhosts();
-	for (i = 0; i < mak4_count(hostlist); i++)
-		mak4_native_titles_retire(mak4_at(hostlist, i));
-	pushmainmenu();
-	return 1;
+	for (ls = allhosts(), i = 0; i < CNT(ls); i++)
+		if (!was || (K((h = AT(ls, i)), LDW) &&
+		             K((w = MID(h, RW)), "NSArray") && CNT(w)))
+			mak4_native_titles_retire(AT(ls, i));
+	return !was ? PUSH() : (void)0, 1;
 }
-
 unsigned long
 mak4_native_titles_windows(void)
 {
-	unsigned long total = 0, i;
-	id hostlist, h, windows;
-	if (remotemode)
-		return 0;
-	hostlist = allhosts();
-	for (i = 0; i < mak4_count(hostlist); i++) {
-		h = mak4_at(hostlist, i);
-		if (!mak4_kind(h, "NSMenuBarLocalDisplayWindow"))
-			continue;
-		windows = MSG(id, h, "replicantWindows");
-		if (mak4_kind(windows, "NSArray"))
-			total += mak4_count(windows);
-	}
-	return total;
+	size_t n = 0, i;
+	id ls, h, w;
+	for (ls = rem ? 0 : allhosts(), i = 0; i < CNT(ls); i++)
+		if (K((h = AT(ls, i)), LDW) && K((w = MID(h, RW)), "NSArray"))
+			n += CNT(w);
+	return n;
 }
-
 void
 mak4_native_titles_restore(void)
 {
-	id impl, hostlist, host;
-	unsigned long i;
-	int wasremote = remotemode;
-	if (!active)
+	id im, ls, h;
+	size_t i;
+	int wr = rem;
+	if (!NT.act)
 		return;
-	active = remotemode = 0;
-	unhook(&remote_items_method, &remote_items_original,
-	       (IMP)setremoteitems, 1);
-	unhook(&remote_setbar_method, &remote_setbar_original, (IMP)setmainbar,
-	       1);
-	unhook(&producer, &original, (IMP)ensure, 1);
-	if (wasremote) {
-		if (hosts) {
-			MSG(void, hosts, "release");
-			hosts = 0;
-		}
-		pushmainmenu();
-		impl = menubarimpl();
-		if (NSApp && MSG(BOOL, NSApp, "isActive") &&
-		    mak4_kind(impl, "NSRemoteMenuBarImpl")) {
-			perform(impl, "setAsMainMenuBar");
-			MSG1(void, impl, "layoutAllMenuBarsImmediately:", BOOL,
-			     YES);
-		}
-		return;
-	}
-	hostlist = allhosts();
-	for (i = 0; i < mak4_count(hostlist); i++) {
-		host = mak4_at(hostlist, i);
-		if (!mak4_kind(host, "NSMenuBarLocalDisplayWindow"))
-			continue;
-		perform(host, "_reconfigDisplay");
-		perform(host, "_ensureReplicantWindows");
-		perform(host, "_applyFrameToReplicants");
-	}
-	pushmainmenu();
-	impl = menubarimpl();
-	if (mak4_appkit_method(object_getClass(impl),
-	                       "layoutAllMenuBarsImmediately:", "v20@0:8B16",
-	                       0))
-		MSG1(void, impl, "layoutAllMenuBarsImmediately:", BOOL, YES);
-	if (hosts) {
-		MSG(void, hosts, "release");
-		hosts = 0;
-	}
+	NT.act = rem = 0, mak4_hook_table_remove(hk, 3);
+	for (ls = wr ? 0 : allhosts(), i = 0; i < CNT(ls); i++)
+		if (K((h = AT(ls, i)), LDW))
+			MV(h, "_reconfigDisplay"),
+				MV(h, "_ensureReplicantWindows"),
+				MV(h, "_applyFrameToReplicants");
+	PUSH(), im = IMPL();
+	if (wr && NSApp && MB(NSApp, "isActive") && K(im, RMB))
+		MV(im, "setAsMainMenuBar"), MV1(im, LMB, BOOL, YES);
+	else if (!wr && AK(object_getClass(im), LMB, "v20@0:8B16", 0))
+		MV1(im, LMB, BOOL, YES);
+	mak4_assign(&hs, 0);
 }
-
 int
 mak4_native_titles_clear(void)
 {
-	return !active && !producer && !remote_items_method &&
-	       !remote_setbar_method && !hosts;
-}
-
-int
-mak4_native_titles_active(void)
-{
-	return active;
-}
-unsigned long
-mak4_native_titles_blocked(void)
-{
-	return blocked;
-}
-unsigned long
-mak4_native_titles_publications(void)
-{
-	return publications;
-}
-unsigned long
-mak4_native_titles_retired(void)
-{
-	return retired;
+	return !NT.act && !hk[0].method && !hk[1].method && !hk[2].method &&
+	       !hs;
 }

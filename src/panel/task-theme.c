@@ -1,9 +1,11 @@
 #include <CoreGraphics/CoreGraphics.h>
+#include <objc/runtime.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../menubar/raster-cache.h"
+#include "../menubar/panel-geometry.h"
+#include "../menubar/surface.h"
 #include "task-theme.h"
 
 #define STATES 5

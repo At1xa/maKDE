@@ -6,7 +6,8 @@
 #include <objc/runtime.h>
 
 #include "../src/objc.h"
-#include "../src/menubar/panel-material.h"
+#include "../src/menubar/panel-geometry.h"
+#include "../src/menubar/surface.h"
 
 struct parameters {
 	long long material, blending;

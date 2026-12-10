@@ -6,8 +6,8 @@
 #include <objc/runtime.h>
 #include "helpers.h"
 
-#include "../src/menubar/native-events.h"
 #include "../src/objc.h"
+#include "../src/menubar/native-events.h"
 
 static unsigned mice, keys, originals;
 static long begunMode;
