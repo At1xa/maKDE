@@ -1,10 +1,4 @@
-#ifndef MAK4_REVEAL_EVENTS_H
-#define MAK4_REVEAL_EVENTS_H
-
 struct mak4_reveal_events;
-/* Main run loop only, including event tracking and modal presentation. */
-struct mak4_reveal_events *mak4_reveal_events_start(const char *name,
-    void (^changed)(void));
-void mak4_reveal_events_stop(struct mak4_reveal_events *events);
-
-#endif
+struct mak4_reveal_events *mak4_reveal_events_start(const char *,
+                                                    void (^)(void));
+void mak4_reveal_events_stop(struct mak4_reveal_events *);

@@ -1,7 +1,3 @@
-#include <sys/proc.h>
-#include <sys/sysctl.h>
-#include <sys/types.h>
-#include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
@@ -13,366 +9,248 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include <xlocale.h>
-#include "exit-wait.h"
+
+#include "../util.h"
 #include "process.h"
 
 extern char **environ;
+#define IF(c, a) ((c) ? (void)(a) : (void)0)
+#define RET(c, v) \
+        if (c)    \
+        return (v)
+#define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
+#define FN(r, n, a, ...)    \
+        r n a               \
+        {                   \
+                __VA_ARGS__ \
+        }
+#define ERR(f, ...) fprintf(stderr, "panel-process: " f "\n", __VA_ARGS__)
+#define BASE(p) (strrchr(p, '/') ? strrchr(p, '/') + 1 : (p))
+#define PBI(p, i) \
+        (proc_pidinfo(p, PROC_PIDTBSDINFO, 0, &(i), sizeof(i)) == sizeof(i))
+#define PP(p, b) (proc_pidpath(p, b, sizeof(b)) > 0)
+#define FAD(a, b) posix_spawn_file_actions_adddup2(&act, a, b)
+#define FAO(d, p, f, m) posix_spawn_file_actions_addopen(&act, d, p, f, m)
+#define FAI posix_spawn_file_actions_init
+#define FAF posix_spawn_file_actions_destroy
+#define SAI posix_spawnattr_init
+#define SAF posix_spawnattr_setflags
+#define SAD posix_spawnattr_destroy
+#define SE strerror(errno)
 
-static int identity(pid_t pid, char *out, size_t size) {
-	struct proc_bsdinfo info;
-	struct tm tm;
-	time_t start;
-	char *r, *w;
-	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) {
-		if (errno == ESRCH) return 0;
-		fprintf(stderr, "panel-process: cannot inspect %d: %s\n", (int)pid, strerror(errno));
-		return -1;
-	}
-	if (info.pbi_status == SZOMB || info.pbi_uid != getuid()) return 0;
-	start = (time_t)info.pbi_start_tvsec;
-	if (!localtime_r(&start, &tm) || !strftime_l(out, size, "%a %b %e %H:%M:%S %Y", &tm, LC_C_LOCALE)) return -1;
-	for (r = w = out; *r; r++) if (*r != ' ' || w == out || w[-1] != ' ') *w++ = *r;
-	*w = '\0';
-	return 1;
-}
-
-static int record(const char *path, pid_t *pid, char *start, size_t size) {
-	char line[256], *end;
-	long n;
-	FILE *f;
-	size_t len;
-	if (!(f = fopen(path, "r"))) {
-		if (errno == ENOENT) return 0;
-		fprintf(stderr, "panel-process: cannot read %s\n", path);
-		return -1;
-	}
-	len = fread(line, 1, sizeof(line) - 1, f);
-	fclose(f);
-	line[len] = '\0';
-	if (len && line[len - 1] == '\n') line[--len] = '\0';
-	errno = 0;
-	n = strtol(line, &end, 10);
-	if (end == line || *line < '0' || *line > '9' || *end != ' ' || !end[1] ||
-	    strchr(end + 1, '\n') || errno || n < 1 || n > 2147483647 || strlen(end + 1) >= size)
-		return 0;
-	*pid = (pid_t)n;
-	strcpy(start, end + 1);
-	return 1;
-}
-
-static int running(pid_t pid, const char *start) {
-	char now[64];
-	int r = identity(pid, now, sizeof(now));
-	return r <= 0 ? r : !strcmp(now, start);
-}
-
-int mak4_panel_alive(const char *path) {
-	char start[256];
-	pid_t pid;
-	int r = record(path, &pid, start, sizeof(start));
-	return r <= 0 ? r : running(pid, start);
-}
-
-int mak4_panel_stop(const char *path, int drain_ms) {
-	static const int sigs[] = {SIGTERM, SIGKILL};
-	char start[256];
-	pid_t pid;
-	int i, r;
-	if ((r = record(path, &pid, start, sizeof(start))) < 0) return -1;
-	for (i = 0; r && i < (drain_ms > 0 ? 1 : 2); i++) {
-		if ((r = running(pid, start)) <= 0) break;
-		if (kill(-pid, sigs[i]) < 0 && kill(pid, sigs[i]) < 0 && errno != ESRCH) {
-			fprintf(stderr, "panel-process: cannot signal %d: %s\n", (int)pid, strerror(errno));
-			return -1;
-		}
-		if (mak4_exit_wait(pid, drain_ms > 0 ? drain_ms : 1000) < 0) return -1;
-		r = running(pid, start);
-	}
-	if (r) {
-		fprintf(stderr, "panel-process: %d did not stop; retaining its PID record\n", (int)pid);
-		return -1;
-	}
-	if (unlink(path) < 0 && errno != ENOENT) {
-		fprintf(stderr, "panel-process: cannot remove %s\n", path);
-		return -1;
-	}
-	return 0;
-}
-
-int
-mak4_mach_service_alive(const char *name)
-{
-	mach_port_t port = MACH_PORT_NULL;
-
-	if (!name || !*name)
-		return 0;
-	if (bootstrap_look_up(bootstrap_port, name, &port) != KERN_SUCCESS)
-		return 0;
-	if (port != MACH_PORT_NULL)
-		mach_port_deallocate(mach_task_self(), port);
-	return 1;
-}
-
-static const char *
-path_base(const char *p)
-{
-	const char *slash = strrchr(p, '/');
-	return slash ? slash + 1 : p;
-}
-
-static int
-proc_has_arg(pid_t pid, const char *want)
-{
-	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid };
-	size_t len = 0, pos, end;
-	int32_t argc, a;
-	char *buf;
-
-	if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len <= sizeof(argc))
-		return 0;
-	if (!(buf = malloc(len)))
-		return 0;
-	if (sysctl(mib, 3, buf, &len, NULL, 0) != 0 || len <= sizeof(argc)) {
-		free(buf);
-		return 0;
-	}
-	memcpy(&argc, buf, sizeof(argc));
-	if (argc <= 0) {
-		free(buf);
-		return 0;
-	}
-	pos = sizeof(argc);
-	while (pos < len && buf[pos] != '\0')
-		pos++;
-	while (pos < len && buf[pos] == '\0')
-		pos++;
-	for (a = 0; a < argc && pos < len; a++) {
-		end = pos;
-		while (end < len && buf[end] != '\0')
-			end++;
-		if (end >= len)
-			break;
-		if (strcmp(buf + pos, want) == 0) {
-			free(buf);
-			return 1;
-		}
-		pos = end + 1;
-	}
-	free(buf);
-	return 0;
-}
-
-static int
-stop_pid(pid_t pid, int drain_ms)
-{
+FN(static int, ident, (pid_t pid, char *o, size_t sz),
+   static const char *wd = "SunMonTueWedThuFriSat",
+   *mo = "JanFebMarAprMayJunJulAugSepOctNovDec";
+   struct proc_bsdinfo bi; struct tm tm; time_t st; int n;
+   RET(!PBI(pid, bi),
+       errno == ESRCH ? 0 : (ERR("cannot inspect %d: %s", (int)pid, SE), -1));
+   RET(bi.pbi_status == SZOMB || bi.pbi_uid != getuid(), 0);
+   st = (time_t)bi.pbi_start_tvsec;
+   RET(!localtime_r(&st, &tm) || (unsigned)tm.tm_wday > 6 ||
+               (unsigned)tm.tm_mon > 11,
+       -1);
+   n = snprintf(o, sz, "%.3s %.3s %d %02d:%02d:%02d %d", wd + tm.tm_wday * 3,
+                mo + tm.tm_mon * 3, tm.tm_mday, tm.tm_hour, tm.tm_min,
+                tm.tm_sec, tm.tm_year + 1900);
+   return n > 0 && (size_t)n < sz ? 1 : -1;)
+FN(static int, record, (const char *p, pid_t *pid, char *st, size_t sz),
+   char ln[256], *e;
+   long n; FILE * f; size_t l;
+   RET(!(f = fopen(p, "r")),
+       errno == ENOENT ? 0 : (ERR("cannot read %s", p), -1));
+   l = fread(ln, 1, sizeof(ln) - 1, f), fclose(f);
+   IF(l && ln[l - 1] == '\n', l--);
+   ln[l] = 0, errno = 0, n = strtol(ln, &e, 10);
+   RET(e == ln || *ln < '0' || *ln > '9' || *e != ' ' || !e[1] ||
+               strchr(e + 1, '\n') || errno || n < 1 || n > 2147483647 ||
+               strlen(e + 1) >= sz,
+       0);
+   return *pid = (pid_t)n, strcpy(st, e + 1), 1;)
+FN(static int, alive_at, (pid_t p, const char *st), char b[64];
+   int r = ident(p, b, sizeof(b)); return r <= 0 ? r : !strcmp(b, st);)
+FN(
+	static int, stop_one,
+	(pid_t pid, const char *st, int dr, const char *sfx),
 	static const int sigs[] = { SIGTERM, SIGKILL };
-	char start[64];
-	int i, r;
-
-	if ((r = identity(pid, start, sizeof(start))) <= 0)
-		return r;
-	for (i = 0; r && i < (drain_ms > 0 ? 1 : 2); i++) {
-		if ((r = running(pid, start)) <= 0)
+	char b[64]; int i, r;
+	RET(!st && ((r = ident(pid, b, sizeof(b))) <= 0 || ((st = b), 0)), r);
+	for (i = 0, r = 1; r && i < (dr > 0 ? 1 : 2); i++) {
+		if ((r = alive_at(pid, st)) <= 0)
 			break;
-		if (kill(-pid, sigs[i]) < 0 && kill(pid, sigs[i]) < 0 &&
-		    errno != ESRCH) {
-			fprintf(stderr,
-			        "panel-process: cannot signal %d: %s\n",
-			        (int)pid, strerror(errno));
-			return -1;
+		RET(kill(-pid, sigs[i]) < 0 && kill(pid, sigs[i]) < 0 &&
+		            errno != ESRCH,
+		    (ERR("cannot signal %d: %s", (int)pid, SE), -1));
+		RET(mak4_exit_wait(pid, dr > 0 ? dr : 1000) < 0, -1);
+		r = alive_at(pid, st);
+	} return r ?
+		(ERR("%d did not stop%s", (int)pid, sfx), -1) :
+		0;)
+FN(int, mak4_panel_alive, (const char *p), char st[256]; pid_t pid;
+   int r = record(p, &pid, st, sizeof(st));
+   return r <= 0 ? r : alive_at(pid, st);)
+FN(int, mak4_panel_stop, (const char *p, int dr), char st[256]; pid_t pid;
+   int r = record(p, &pid, st, sizeof(st));
+   RET(r < 0 || (r && stop_one(pid, st, dr, "; retaining its PID record") < 0),
+       -1);
+   RET(unlink(p) < 0 && errno != ENOENT, (ERR("cannot remove %s", p), -1));
+   return 0;)
+FN(int, mak4_mach_service_alive, (const char *nm),
+   mach_port_t pt = MACH_PORT_NULL;
+   RET(!nm || !*nm || bootstrap_look_up(bootstrap_port, nm, &pt), 0);
+   IF(pt != MACH_PORT_NULL, mach_port_deallocate(mach_task_self(), pt));
+   return 1;)
+FN(
+	static int, has_arg, (pid_t pid, const char *want),
+	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid }, ok = 0;
+	size_t len = 0, p, e; int32_t ac, a; char *b;
+	RET(sysctl(mib, 3, 0, &len, 0, 0) || len <= 4 || !(b = malloc(len)),
+	    0);
+	if (!sysctl(mib, 3, b, &len, 0, 0) && len > 4) {
+		memcpy(&ac, b, 4);
+		for (p = 4; p < len && b[p]; p++)
+			;
+		for (; p < len && !b[p]; p++)
+			;
+		for (a = 0; a < ac && p < len && !ok; a++, p = e + 1) {
+			for (e = p; e < len && b[e]; e++)
+				;
+			ok = e < len && !strcmp(b + p, want);
 		}
-		if (mak4_exit_wait(pid, drain_ms > 0 ? drain_ms : 1000) < 0)
-			return -1;
-		r = running(pid, start);
-	}
-	if (r) {
-		fprintf(stderr, "panel-process: %d did not stop\n", (int)pid);
-		return -1;
-	}
-	return 0;
-}
-
+	} return free(b),
+	ok;)
 int
-mak4_panel_stop_matching(const char *exe_name, const char *arg_match,
-                         int drain_ms)
+mak4_panel_stop_matching(const char *exe, const char *arg, int dr)
 {
 	uid_t uid = getuid();
-	pid_t self = getpid(), *pids = NULL, *targets = NULL;
+	pid_t self = getpid(), *ps, tg[256], pid, t, ppid;
+	struct proc_bsdinfo bi, pi;
+	char p[PROC_PIDPATHINFO_MAXSIZE], pp[PROC_PIDPATHINFO_MAXSIZE];
 	size_t cap;
-	int n, count, i, j, ntargets = 0, rc = 0;
-
-	if (!exe_name || !*exe_name)
-		return 0;
-	if ((n = proc_listallpids(NULL, 0)) <= 0)
-		return 0;
-	cap = (size_t)n + 64;
-	if (!(pids = calloc(cap, sizeof(*pids))))
-		return -1;
-	count = proc_listallpids(pids, (int)(cap * sizeof(*pids)));
-	if (count <= 0) {
-		free(pids);
-		return 0;
+	int n, cnt, i, j, nt = 0, rc = 0;
+	RET(!exe || !*exe || (n = proc_listallpids(0, 0)) <= 0, 0);
+	RET(!(ps = calloc((cap = (size_t)n + 64), sizeof(*ps))), -1);
+	if ((cnt = proc_listallpids(ps, (int)(cap * sizeof(*ps)))) <= 0)
+		return free(ps), 0;
+	IF((size_t)cnt > cap, cnt = (int)cap);
+	for (i = 0; i < cnt; i++) {
+		pid = ps[i];
+		if (pid <= 1 || pid == self || !PBI(pid, bi) ||
+		    bi.pbi_status == SZOMB || bi.pbi_uid != uid ||
+		    !PP(pid, p) || strcmp(BASE(p), exe) ||
+		    !strncmp(p, "/tmp/", 5) ||
+		    !strncmp(p, "/private/tmp/", 13) ||
+		    strstr(p, "/T/mak4-") || (arg && !has_arg(pid, arg)))
+			continue;
+		ppid = (pid_t)bi.pbi_ppid, t = pid;
+		IF(ppid > 1 && PBI(ppid, pi) && pi.pbi_status != SZOMB &&
+		           pi.pbi_uid == uid && PP(ppid, pp) &&
+		           !strcmp(BASE(pp), "panel-session"),
+		   t = ppid);
+		for (j = 0; j < nt && tg[j] != t; j++)
+			;
+		IF(j == nt && nt < 256, tg[nt++] = t);
 	}
-	if ((size_t)count > cap)
-		count = (int)cap;
-	if (!(targets = calloc((size_t)count, sizeof(*targets)))) {
-		free(pids);
-		return -1;
-	}
-	for (i = 0; i < count; i++) {
-		struct proc_bsdinfo info;
-		char path[PROC_PIDPATHINFO_MAXSIZE];
-		pid_t pid = pids[i], target;
-		int seen = 0;
-
-		if (pid <= 1 || pid == self)
-			continue;
-		if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info,
-		                 sizeof(info)) != sizeof(info))
-			continue;
-		if (info.pbi_status == SZOMB || info.pbi_uid != uid)
-			continue;
-		if (proc_pidpath(pid, path, sizeof(path)) <= 0)
-			continue;
-		if (strcmp(path_base(path), exe_name) != 0)
-			continue;
-		if (strncmp(path, "/tmp/", 5) == 0 ||
-		    strncmp(path, "/private/tmp/", 13) == 0 ||
-		    strstr(path, "/T/mak4-") != NULL)
-			continue;
-		if (arg_match && !proc_has_arg(pid, arg_match))
-			continue;
-		target = pid;
-		if (info.pbi_ppid > 1) {
-			struct proc_bsdinfo pinfo;
-			char ppath[PROC_PIDPATHINFO_MAXSIZE];
-
-			if (proc_pidinfo((pid_t)info.pbi_ppid,
-			                 PROC_PIDTBSDINFO, 0, &pinfo,
-			                 sizeof(pinfo)) == sizeof(pinfo) &&
-			    pinfo.pbi_status != SZOMB &&
-			    pinfo.pbi_uid == uid &&
-			    proc_pidpath((pid_t)info.pbi_ppid, ppath,
-			                 sizeof(ppath)) > 0 &&
-			    strcmp(path_base(ppath), "panel-session") == 0)
-				target = (pid_t)info.pbi_ppid;
-		}
-		for (j = 0; j < ntargets; j++) {
-			if (targets[j] == target) {
-				seen = 1;
-				break;
-			}
-		}
-		if (!seen)
-			targets[ntargets++] = target;
-	}
-	for (i = 0; i < ntargets; i++) {
-		if (stop_pid(targets[i], drain_ms) < 0)
-			rc = -1;
-	}
-	free(targets);
-	free(pids);
-	return rc;
+	REP(i, nt) IF(stop_one(tg[i], 0, dr, "") < 0, rc = -1);
+	return free(ps), rc;
 }
-
-static long long now_ms(void) {
-	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
-static int acknowledge(int *serving) {
-	ssize_t n;
-	if (*serving < 0) return 0;
-	while ((n = write(*serving, "S", 1)) < 0 && errno == EINTR) ;
-	close(*serving);
-	*serving = -1;
-	return n == 1 ? 0 : -1;
-}
-
-static const char *await(int fd, int timeout_ms, int *serving) {
-	struct pollfd p = {fd, POLLIN, 0};
-	long long deadline = now_ms() + timeout_ms, left;
-	int acked = 0, n;
-	char c;
-	for (;;) {
-		if ((left = deadline - now_ms()) <= 0) return "startup timed out";
-		if ((n = poll(&p, 1, (int)left)) < 0 && errno != EINTR) return "cannot wait for readiness";
-		if (n <= 0) continue;
-		while ((n = (int)read(fd, &c, 1)) < 0 && errno == EINTR) ;
-		if (n == 1 && c == 'R') return acknowledge(serving) ? "cannot acknowledge transport" : NULL;
-		if (n != 1 || c != 'S' || acked) return "exited before ready";
-		acked = 1;
-		if (acknowledge(serving)) return "cannot acknowledge transport";
-	}
-}
-
-static int write_record(const char *path, pid_t pid) {
-	char start[64];
-	FILE *f;
-	if (identity(pid, start, sizeof(start)) != 1 || !(f = fopen(path, "w"))) return -1;
-	fprintf(f, "%d %s\n", (int)pid, start);
-	return fclose(f) ? -1 : 0;
-}
-
-static void reap(pid_t pid, int timeout_ms) {
-	if (waitpid(pid, NULL, WNOHANG) != 0) return;
-	kill(pid, SIGTERM);
-	if (mak4_exit_wait(pid, timeout_ms) != 1 && kill(-pid, SIGKILL) < 0) kill(pid, SIGKILL);
-	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) ;
-}
-
-pid_t mak4_panel_spawn(const char *path, const char *log, char *const argv[], int timeout_ms, int serving) {
-	posix_spawn_file_actions_t actions;
-	posix_spawnattr_t attrs;
-	char **env = NULL;
-	const char *err = NULL;
+pid_t
+mak4_panel_spawn(const char *path, const char *log, char *const argv[], int ms,
+                 int srv)
+{
+	posix_spawn_file_actions_t act;
+	posix_spawnattr_t attr;
+	struct pollfd pfd;
+	char **env, st[64], c;
+	const char *err = 0;
+	uint64_t dl, now;
 	pid_t pid = -1;
+	FILE *f;
 	size_t n, i, j;
-	int fd[2] = {-1, -1};
-
-	if (mak4_panel_alive(path) != 0) {
-		fprintf(stderr, "panel-process: %s is already running\n", path);
+	ssize_t wn;
+	int fd[3] = { -1, -1, srv }, acked = 0, r;
+	if (mak4_panel_alive(path)) {
+		ERR("%s is already running", path);
 		goto out;
 	}
-	if (pipe(fd) < 0 || fcntl(fd[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(fd[1], F_SETFD, FD_CLOEXEC) < 0) {
+	if (pipe(fd) < 0 || fcntl(fd[0], F_SETFD, FD_CLOEXEC) < 0 ||
+	    fcntl(fd[1], F_SETFD, FD_CLOEXEC) < 0) {
 		perror("panel-process: readiness pipe");
 		goto out;
 	}
-	for (n = 0; environ[n]; n++) ;
-	if (!(env = calloc(n + 2, sizeof(*env)))) { perror("panel-process"); goto out; }
-	env[0] = "MAK4_PANEL_READY_FD=3";
-	for (i = 0, j = 1; i < n; i++)
-		if (strncmp(environ[i], "MAK4_PANEL_READY_FD=", 20) && strncmp(environ[i], "MAK4_PANEL_SERVING_FD=", 22))
-			env[j++] = environ[i];
-	posix_spawn_file_actions_init(&actions);
-	posix_spawn_file_actions_adddup2(&actions, fd[1], 3);
-	posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-	posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	posix_spawn_file_actions_adddup2(&actions, 1, 2);
-	posix_spawnattr_init(&attrs);
-	posix_spawnattr_setflags(&attrs, POSIX_SPAWN_CLOEXEC_DEFAULT);
-	if ((errno = posix_spawnp(&pid, argv[0], &actions, &attrs, argv, env))) {
-		fprintf(stderr, "panel-process: cannot launch %s: %s\n", argv[0], strerror(errno));
-		pid = -1;
+	for (n = 0; environ[n]; n++)
+		;
+	if (!(env = calloc(n + 2, sizeof(*env)))) {
+		perror("panel-process");
+		goto out;
 	}
-	posix_spawn_file_actions_destroy(&actions);
-	posix_spawnattr_destroy(&attrs);
-	free(env);
-	close(fd[1]); fd[1] = -1;
-	if (pid > 0 && (err = await(fd[0], timeout_ms, &serving)) == NULL && write_record(path, pid) < 0)
-		err = "cannot record process";
-	if (pid > 0 && err) {
-		fprintf(stderr, "panel-process: %s; see %s\n", err, log);
-		reap(pid, timeout_ms);
+	env[0] = "MAK4_PANEL_READY_FD=3", j = 1;
+	REP(i, n)
+	IF(strncmp(environ[i], "MAK4_PANEL_READY_FD=", 20) &&
+	           strncmp(environ[i], "MAK4_PANEL_SERVING_FD=", 22),
+	   env[j++] = environ[i]);
+	FAI(&act), FAD(fd[1], 3), FAO(0, "/dev/null", O_RDONLY, 0);
+	FAO(1, log, O_WRONLY | O_CREAT | O_TRUNC, 0600), FAD(1, 2);
+	SAI(&attr), SAF(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+	IF((errno = posix_spawnp(&pid, argv[0], &act, &attr, argv, env)),
+	   (ERR("cannot launch %s: %s", argv[0], SE), pid = -1));
+	FAF(&act), SAD(&attr), free(env), close(fd[1]), fd[1] = -1;
+	if (pid <= 0)
+		goto out;
+	pfd = (struct pollfd){ fd[0], POLLIN, 0 };
+	for (dl = mak4_now_ms() + (ms > 0 ? (uint64_t)ms : 0); !err;) {
+		if ((now = mak4_now_ms()) >= dl)
+			err = "startup timed out";
+		else if ((r = poll(&pfd, 1, (int)(dl - now))) < 0 &&
+		         errno != EINTR)
+			err = "cannot wait for readiness";
+		else if (r > 0) {
+			while ((r = (int)read(fd[0], &c, 1)) < 0 &&
+			       errno == EINTR)
+				;
+			if (r == 1 && (c == 'R' || (c == 'S' && !acked))) {
+				acked |= c == 'S';
+				if (fd[2] >= 0) {
+					while ((wn = write(fd[2], "S", 1)) <
+					               0 &&
+					       errno == EINTR)
+						;
+					close(fd[2]), fd[2] = -1;
+					IF(wn != 1, err = "cannot acknowledge "
+					                  "transport");
+				}
+				if (c == 'R')
+					break;
+			} else
+				err = "exited before ready";
+		}
+	}
+	if (!err) {
+		if (ident(pid, st, sizeof(st)) != 1 || !(f = fopen(path, "w")))
+			err = "cannot record process";
+		else {
+			int werr = fprintf(f, "%d %s\n", (int)pid, st) < 0;
+			if (fclose(f) || werr)
+				err = "cannot record process";
+		}
+	}
+	if (err) {
+		ERR("%s; see %s", err, log);
+		if (!waitpid(pid, 0, WNOHANG)) {
+			kill(pid, SIGTERM);
+			IF(mak4_exit_wait(pid, ms) != 1 &&
+			           kill(-pid, SIGKILL) < 0,
+			   kill(pid, SIGKILL));
+			while (waitpid(pid, 0, 0) < 0 && errno == EINTR)
+				;
+		}
 		pid = -1;
 	}
 out:
-	if (fd[0] >= 0) close(fd[0]);
-	if (fd[1] >= 0) close(fd[1]);
-	if (serving >= 0) close(serving);
+	REP(i, 3) IF(fd[i] >= 0, close(fd[i]));
 	return pid;
 }

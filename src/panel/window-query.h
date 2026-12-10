@@ -1,7 +1,4 @@
-/* Requires CoreGraphics. numbers contains native window IDs. */
-#ifndef MAK4_WINDOW_QUERY_H
-#define MAK4_WINDOW_QUERY_H
-
-CFArrayRef mak4_window_descriptions(CFArrayRef numbers) CF_RETURNS_RETAINED;
-
-#endif
+CFArrayRef mak4_window_descriptions(CFArrayRef) CF_RETURNS_RETAINED;
+CFArrayRef mak4_window_spaces(uint32_t);
+CFArrayRef mak4_space_window_ids(uint64_t);
+int mak4_panel_input_region(uint32_t, CGRect);

@@ -1,1139 +1,1159 @@
+#include <ApplicationServices/ApplicationServices.h>
 #include <Block.h>
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <limits.h>
+#include <math.h>
 #include <objc/message.h>
-#include <objc/runtime.h>
+#include <pthread.h>
 #include <ptrauth.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
 
 #include "../menubar/popup-anchor.h"
 #include "../menubar/remote.h"
 #include "../objc-hook.h"
 #include "../objc.h"
+#include "ax-menu-view.h"
+#include "composition-cache.h"
+#include "fade-sources.h"
+#include "menu-query.h"
 #include "remote-view.h"
+#include "retired-keys.h"
+#include "source-layout-state.h"
+#include "source-layout.h"
 #include "tray-accessibility.h"
 #include "tray-applets.h"
 #include "tray-expander.h"
+#include "window-query.h"
 
-/* AppKit / QuartzCore constants. */
-enum {
-	REDRAW_ON_DISPLAY = 1,
-	EV_LEFT_DOWN = 1,
-	EV_LEFT_UP = 2,
-	EV_RIGHT_DOWN = 3,
-	EV_RIGHT_UP = 4,
-	EV_LEFT_DRAG = 6,
-	EV_RIGHT_DRAG = 7,
-	EV_KEY_DOWN = 10,
-	EV_KEY_UP = 11,
-	EV_FLAGS_CHANGED = 12,
-	EV_SCROLL = 22,
-	EV_OTHER_DOWN = 25,
-	EV_OTHER_UP = 26,
-	EV_OTHER_DRAG = 27,
-	TRACK_OPTS = 0x01 | 0x02 | 0x80 | 0x200,
-	UTF8_ENCODING = 4
-};
-
-typedef struct __TISInputSource *TISInputSourceRef;
-extern const CFStringRef kTISPropertyInputSourceCategory;
-extern const CFStringRef kTISCategoryKeyboardInputSource;
-extern const CFStringRef kTISPropertyInputSourceIsSelectCapable;
-extern const CFStringRef kTISPropertyLocalizedName;
-extern CFArrayRef TISCreateInputSourceList(CFDictionaryRef properties,
-                                           Boolean includeAllInstalled);
-extern TISInputSourceRef TISCopyCurrentKeyboardInputSource(void);
-extern void *TISGetInputSourceProperty(TISInputSourceRef inputSource,
-                                       CFStringRef propertyKey);
-extern OSStatus TISSelectInputSource(TISInputSourceRef inputSource);
+typedef struct __TISInputSource *TISRef;
+typedef unsigned long UL;
+typedef struct mak4_menu_query MQY;
+typedef CFDictionaryRef CD;
+typedef CFArrayRef CA;
+typedef AXUIElementRef AXE;
+typedef struct objc_object *__attribute__((NSObject)) WeakBox;
+extern const CFStringRef kTISPropertyInputSourceCategory,
+	kTISCategoryKeyboardInputSource,
+	kTISPropertyInputSourceIsSelectCapable, kTISPropertyLocalizedName;
+extern CA TISCreateInputSourceList(CD, Boolean);
+extern TISRef TISCopyCurrentKeyboardInputSource(void);
+extern void *TISGetInputSourceProperty(TISRef, CFStringRef);
+extern OSStatus TISSelectInputSource(TISRef);
+extern id NSFontAttributeName, NSStringFromRect(CGRect),
+	NSStringFromSize(CGSize);
 extern const id kCAGravityCenter, kCAGravityResize;
 
-struct rv_slot {
+struct md {
+	IMP f;
+	const char *s;
+};
+struct fp {
+	uint32_t win;
+	pid_t pid;
+};
+struct fd {
+	struct fp *decl, *acc;
+	size_t nd, na;
+	int dirty, pend;
+};
+struct ld {
+	id sent;
 	uint64_t gen;
-	id obj;
 };
-
-struct rv_data {
+struct cc {
+	id ch, tray, col;
+	double edge, sp;
+	CGRect area;
+};
+struct mak4_menu_query {
+	int stop, refs;
+	void (^fin)(CA);
+};
+struct mact {
+	pthread_mutex_t lk;
+	dispatch_queue_t q;
+	dispatch_group_t grp;
+	AXE pr;
+	uint64_t gen;
+	int sent;
+};
+struct ax_it {
+	CFStringRef ttl;
+	AXE el;
+	CGRect r;
+	long idx;
+	int en;
+	id l;
+	CGImageRef img[2];
+};
+struct axd {
+	struct mact *act;
+	id fnt, fg, hi, ot, port;
+	double left, sc, off, oh;
+	struct ax_it *it;
+	size_t n;
+	long win, open, hov;
+	int ho;
+};
+struct rvd {
 	TrayCell *cell;
-	uint64_t token;
-	pid_t owner;
-	long source_window;
-	id port;
-	BOOL (^status_command)(const char *, id);
-	id pixels;
-	CGFloat pixels_scale;
-	int raster;
-	int interactive;
-	CGFloat (^popup_edge)(void);
-	id applet;
-	id applet_icon;
-	id applet_label;
-	id applet_color;
-	int applet_hovered;
+	WeakBox wk;
+	pid_t own;
+	long win;
+	id port, px, ap, ic, lb, col;
+	double sc;
+	int rst, itr, hov;
+	BOOL (^scmd)(const char *, id);
+	CGFloat (^edge)(void);
 };
-
-struct objc_class_stub {
-	uintptr_t isa;
-	Class (*__ptrauth(ptrauth_key_function_pointer, 1, 0xc671)
-	               initializer)(void *, uintptr_t);
-};
-
-static Class rv_class;
-static ptrdiff_t rv_offset;
-static struct rv_slot *rv_slots;
-static size_t rv_slot_cap;
-static uint64_t rv_next_gen;
-
-static struct rv_data *
-rv_state(id self)
-{
-	return (struct rv_data *)((char *)self + rv_offset);
-}
-
-static uint64_t
-rv_token_register(id obj)
-{
-	size_t i, next_cap;
-	struct rv_slot *grown;
-
-	for (i = 0; i < rv_slot_cap; i++) {
-		if (!rv_slots[i].obj) {
-			rv_slots[i].gen = ++rv_next_gen;
-			rv_slots[i].obj = obj;
-			return rv_slots[i].gen;
-		}
-	}
-	next_cap = rv_slot_cap ? rv_slot_cap * 2 : 16;
-	grown = realloc(rv_slots, next_cap * sizeof(*grown));
-	if (!grown)
-		return 0;
-	for (i = rv_slot_cap; i < next_cap; i++) {
-		grown[i].gen = 0;
-		grown[i].obj = nil;
-	}
-	rv_slots = grown;
-	i = rv_slot_cap;
-	rv_slot_cap = next_cap;
-	rv_slots[i].gen = ++rv_next_gen;
-	rv_slots[i].obj = obj;
-	return rv_slots[i].gen;
-}
+static Class cls[5];
+static ptrdiff_t off[5], wbo;
 
 static void
-rv_token_clear(uint64_t token)
+wbox_dealloc(id self, SEL cmd)
 {
-	size_t i;
+	struct mak4_weak **sl = (struct mak4_weak **)((char *)self + wbo);
+	if (*sl)
+		mak4_weak_release(*sl), *sl = NULL;
+	MSUPER(void, self, CLS("NSObject"), cmd);
+}
+static WeakBox
+wbox_new(id target)
+{
+	static const struct mak4_method_desc ms[] = {
+		{ "dealloc", (IMP)wbox_dealloc, "v16@0:8" },
+	};
+	static Class wbcls;
+	struct mak4_weak *w;
+	id b;
+	if (!wbcls)
+		wbcls = mak4_define_class("NSObject", "MAK4RVWeakBox",
+		                          sizeof(w), ms, 1, &wbo);
+	if (!wbcls || !(w = mak4_weak_new(target)))
+		return NULL;
+	if (!(b = MID((id)wbcls, "new")))
+		return mak4_weak_release(w), NULL;
+	*(struct mak4_weak **)((char *)b + wbo) = w;
+	return (WeakBox)b;
+}
+static id
+wbox_load(WeakBox b)
+{
+	return b ? mak4_weak_load(*(struct mak4_weak **)((char *)b + wbo)) : 0;
+}
+#define D(o, k, T) ((T *)((char *)(o) + off[k]))
+#define FD(o) D(o, 0, struct fd)
+#define LD(o) D(o, 1, struct ld)
+#define CC(o) ((o) ? D(o, 2, struct cc) : 0)
+#define AX(o) D(o, 3, struct axd)
+#define RV(o) D(o, 4, struct rvd)
+#define ISAX(o) (object_getClass(o) == cls[3])
+#define S(n) sel_registerName(n)
+#define Q(n) sel_isEqual(c, S(n))
+#define SUP mak4_tray_accessible_view_class()
+#define NSV CLS("NSView")
+#define AL(c) MID(CLS(c), "alloc")
+#define S1(o, m, v) MV1(o, m, id, v)
+#define SB(o, m, v) MV1(o, m, BOOL, v)
+#define SF(o, m, v) MV1(o, m, CGFloat, v)
+#define SL(o, m, v) MV1(o, m, long, v)
+#define OB(d, k) MSG1(id, d, "objectForKey:", id, k)
+#define G(d, k) mak4_get(d, k)
+#define A(p, v) mak4_assign(p, v)
+#define C(p, v) mak4_assign_copy(p, v)
+#define IF(c, a) ((c) ? (void)(a) : (void)0)
+#define RETV(c) \
+        if (c)  \
+        return
+#define RET(c, v) \
+        if (c)    \
+        return (v)
+#define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
+#define FN(r, n, a, ...)    \
+        r n a               \
+        {                   \
+                __VA_ARGS__ \
+        }
+#define DSP(o) SB(o, "setNeedsDisplay:", YES)
+#define CF(p) CFRelease(p)
+#define RT(p) ((void *)CFRetain(p))
+#define REL(p) IF(p, CF(p))
+#define RIMG(p) IF(p, (CGImageRelease(p), (p) = 0))
+#define MEQ mak4_eq
+#define MQS mak4_eqs
+#define MKS mak4_kind
+#define MCN mak4_count
+#define MAT mak4_at
+#define MCS mak4_cstr
+#define MDB mak4_double
+#define MFL mak4_flag
+#define OSTR(v) (MKS(v, "NSString") ? (v) : 0)
+#define NSVAL(v) (MKS(v, "NSValue") && !MKS(v, "NSNumber"))
+#define TK(s) ((s)->rst || (s)->itr)
+#define KB(s) (!mak4_length((s)->port) && MQS((s)->ap, "keyboard"))
+#define AT(a, i) CFArrayGetValueAtIndex(a, i)
+#define CN(a) CFArrayGetCount(a)
+#define DG(d, k) CFDictionaryGetValue(d, k)
+#define I64(d, k, o) \
+        (DG(d, k) && CFNumberGetValue(DG(d, k), kCFNumberSInt64Type, o))
+#define ACB &kCFTypeArrayCallBacks
+#define KCB &kCFTypeDictionaryKeyCallBacks
+#define VCB &kCFTypeDictionaryValueCallBacks
+#define CFMA(n) CFArrayCreateMutable(0, n, ACB)
+#define CFD(k, v, n) CFDictionaryCreate(0, k, v, n, KCB, VCB)
+#define MQ dispatch_get_main_queue()
+#define GQ dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0)
+#define RC(x, y, w, h) CGRectMake(x, y, w, h)
+#define HAS(r, p) CGRectContainsPoint(r, p)
+#define LR(o) MID(o, "layer")
+#define MDICT MC("NSMutableDictionary", "new")
+#define AUTO __attribute__((cleanup(mak4_releasing)))
+#define CVT(o, p, v) \
+        MSG2(CGPoint, o, "convertPoint:fromView:", CGPoint, p, id, v)
+#define MFNT MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, 14)
+#define FNT(s) ((s)->fnt ? (s)->fnt : MFNT)
+#define TRK(o, r, op, u)                                                    \
+        MSG4(id, AL("NSTrackingArea"),                                      \
+             "initWithRect:options:owner:userInfo:", CGRect, r, UL, op, id, \
+             o, id, u)
+#define E(f, s) { (IMP)(f), s }
+#define ALO(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)
+#define AEX(p, v) __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL)
+#define QREL(q)                                                  \
+        IF(!__atomic_sub_fetch(&(q)->refs, 1, __ATOMIC_ACQ_REL), \
+           (IF((q)->fin, Block_release((q)->fin)), free(q)))
+#define LOGX(e, w)                                                     \
+        fprintf(stderr, "Panel exception (%s): %s\n", w,               \
+                (e) && MCS(MID(e, "reason")) ? MCS(MID(e, "reason")) : \
+                                               "unknown")
 
-	if (!token)
+FN(
+	static Class, dcls,
+	(int k, const char *sup, const char *nm, size_t sz, const struct md *m,
+	 size_t n),
+	Class c = cls[k];
+	size_t i; const char *s, *p, *e; char b[64], enc[32];
+	RET(c || !(c = mak4_define_class(sup, nm, sz, 0, 0, &off[k])), c);
+	for (i = 0; i < n; i++) {
+		s = m[i].s, e = strchr(s, '|');
+		IF(e, (memcpy(enc, s, (size_t)(e - s)), enc[e - s] = 0));
+		for (s = e ? e + 1 : s; *s; s = *p ? p + 1 : p)
+			p = strchr(s, ' '), p = p ? p : s + strlen(s),
+			memcpy(b, s, (size_t)(p - s)), b[p - s] = 0,
+			mak4_class_method(c, b, m[i].f, e ? enc : 0);
+	} return cls[k] = c;)
+FN(static BOOL, ryes1, (id o, SEL c, id e), return (void)o, (void)c, (void)e,
+   YES;)
+FN(static void, tclr, (id o), id as = MID(o, "trackingAreas"), a;
+   UL i, n = MCN(as); REP(i, n) IF(MID((a = MAT(as, i)), "owner") == o,
+                                   S1(o, "removeTrackingArea:", a));)
+FN(
+	static void, ns_v, (id o, SEL c), Class k = object_getClass(o);
+	if (Q("clear")) {
+		IF(LD(o)->sent, MV(LD(o)->sent, "removeAllObjects"));
+		LD(o)->gen++;
 		return;
-	for (i = 0; i < rv_slot_cap; i++) {
-		if (rv_slots[i].gen == token) {
-			rv_slots[i].gen = 0;
-			rv_slots[i].obj = nil;
+	} if (k == cls[0]) free(FD(o)->decl),
+	free(FD(o)->acc), FD(o)->decl = FD(o)->acc = 0;
+	else if (k == cls[1]) A(&LD(o)->sent, 0);
+	else A(&CC(o)->ch, 0), A(&CC(o)->tray, 0), A(&CC(o)->col, 0);
+	MSUPER(void, o, CLS("NSObject"), c);)
+FN(static int, idv, (id v, uint64_t mx, uint64_t *o), double n;
+   RET(!MKS(v, "NSNumber"), 0); n = MDB(v);
+   RET(!isfinite(n) || n <= 0 || n > (double)mx || floor(n) != n, 0);
+   return IF(o, *o = (uint64_t)n), 1;)
+FN(static int, fpc, (const void *a, const void *b), const struct fp *x = a,
+   *y = b;
+   return x->win != y->win ? (x->win > y->win) - (x->win < y->win) :
+                             (x->pid > y->pid) - (x->pid < y->pid);)
+FN(id, mak4_fade_sources_create, (void),
+   static const struct md ms[] = { E(ns_v, "dealloc") };
+   Class c = dcls(0, "NSObject", "MAK4FadeSources", sizeof(struct fd), ms, 1);
+   return c ? mak4_ar(MID(MID((id)c, "alloc"), "init")) : 0;)
+FN(void, mak4_fade_sources_set_pending, (id o, int p),
+   IF(o, FD(o)->pend = p != 0);)
+int
+mak4_fade_sources_update(id o, id surf)
+{
+	struct fd *s;
+	struct fp *raw = 0, *acc = 0, *t;
+	size_t nr = 0, cap = 0, nd = 0, na = 0, i, j, nc;
+	id ks, po, grp, it, rst;
+	UL ki, kn, gi, gn;
+	uint64_t pv, wv;
+	CA snap = 0;
+	CFMutableArrayRef q;
+	int rt = 0, ch;
+	RET(!o, 0);
+	s = FD(o), ks = surf ? MID(surf, "allKeys") : 0;
+	for (ki = 0, kn = MCN(ks); ki < kn; ki++) {
+		po = MAT(ks, ki), grp = OB(surf, po);
+		if (!idv(po, INT_MAX, &pv) || !MKS(grp, "NSArray"))
+			continue;
+		for (gi = 0, gn = MCN(grp); gi < gn; gi++) {
+			it = MAT(grp, gi), rst = G(it, "raster");
+			if (!MKS(it, "NSDictionary") ||
+			    (rst && !MKS(rst, "NSNumber")) || MFL(rst) ||
+			    !idv(G(it, "context"), UINT32_MAX, 0) ||
+			    !idv(G(it, "window"), UINT32_MAX, &wv))
+				continue;
+			if (nr == cap) {
+				nc = cap ? cap * 2 : 16;
+				if (!(t = realloc(raw, nc * sizeof(*t))))
+					break;
+				raw = t, cap = nc;
+			}
+			raw[nr++] = (struct fp){ (uint32_t)wv, (pid_t)pv };
+		}
+	}
+	if (nr) {
+		qsort(raw, nr, sizeof(*raw), fpc);
+		for (i = 0; i < nr; i = j) {
+			int cf = 0;
+			for (j = i + 1; j < nr && raw[j].win == raw[i].win;
+			     j++)
+				cf |= raw[j].pid != raw[i].pid;
+			IF(!cf, raw[nd++] = raw[i]);
+		}
+	}
+	RET(!s->dirty && nd == s->nd &&
+	            (!nd || !memcmp(raw, s->decl, nd * sizeof(*raw))),
+	    (free(raw), s->pend));
+	if (nd && (q = CFMA((CFIndex)nd))) {
+		for (i = 0; i < nd; i++) {
+			int64_t v = raw[i].win;
+			CFNumberRef num =
+				CFNumberCreate(0, kCFNumberSInt64Type, &v);
+			IF(num, (CFArrayAppendValue(q, num), CF(num)));
+		}
+		snap = mak4_window_descriptions(q), CF(q);
+	}
+	acc = nd ? malloc(nd * sizeof(*acc)) : 0;
+	if (!nd)
+		snap = CFArrayCreate(0, 0, 0, ACB);
+	else if (snap && acc) {
+		CFIndex sn = CN(snap), si;
+		for (i = 0; i < nd; i++) {
+			int fn = 0;
+			pid_t op = 0;
+			for (si = 0; si < sn; si++) {
+				CD inf = AT(snap, si);
+				int64_t w = 0, p = 0;
+				if (I64(inf, kCGWindowNumber, &w) &&
+				    (uint32_t)w == raw[i].win &&
+				    I64(inf, kCGWindowOwnerPID, &p))
+					fn = 1, op = (pid_t)p;
+			}
+			if (fn && op == raw[i].pid)
+				acc[na++] = raw[i];
+			else if (!fn)
+				rt = 1;
+		}
+	} else if (acc) {
+		for (i = j = 0; i < nd && j < s->na;)
+			if (raw[i].win < s->acc[j].win)
+				i++;
+			else if (raw[i].win > s->acc[j].win)
+				j++;
+			else
+				IF(raw[i].pid == s->acc[j].pid,
+				   acc[na++] = raw[i]),
+					i++, j++;
+	}
+	for (ch = na != s->na, i = 0; !ch && i < na; i++)
+		ch = acc[i].win != s->acc[i].win;
+	free(s->decl), free(s->acc), s->decl = raw, s->nd = nd;
+	s->acc = acc, s->na = na, s->dirty = !snap || rt, REL(snap);
+	return ch ? (s->pend = 1) : s->pend;
+}
+FN(id, mak4_fade_sources_windows, (id o, uint64_t sp), struct fd *s;
+   CFMutableStringRef r; size_t i;
+   RET(!o || !(r = CFStringCreateMutable(0, 0)), 0);
+   if ((s = FD(o), sp)) REP(i, s->na)
+           CFStringAppendFormat(r, 0, CFSTR("%u %llu\n"), s->acc[i].win,
+                                (unsigned long long)sp);
+   return mak4_ar((id)r);)
+FN(
+	static CA, retk, (CD r, CFTypeRef c, int set), CFIndex i,
+	n = r ? CFDictionaryGetCount(r) : 0;
+	const void **ks; CFMutableArrayRef out = 0;
+	RET(!n || !(ks = malloc((size_t)n * sizeof(*ks))), 0);
+	CFDictionaryGetKeysAndValues(r, ks, 0); for (i = 0; i < n; i++) {
+		if (c && (set ? CFSetContainsValue(c, ks[i]) :
+		                CFDictionaryContainsKey(c, ks[i])))
+			continue;
+		if (!out && !(out = CFMA(0)))
+			break;
+		CFArrayAppendValue(out, ks[i]);
+	} return free(ks),
+						out;)
+FN(CA, mak4_retired_set_keys, (CD r, CFSetRef c), return retk(r, c, 1);)
+FN(CD, mak4_layout_placement,
+   (CFTypeRef w, CFTypeRef f, CFTypeRef sc, CFTypeRef sp, CFTypeRef pop,
+    CFTypeRef cell, int vis, int dr),
+   const void *ks[8] = { CFSTR("window"), CFSTR("frame"), CFSTR("visible"),
+                         CFSTR("scale") };
+   const void *vs[8] = { w, f, vis ? kCFBooleanTrue : kCFBooleanFalse, sc };
+   CFIndex n = 4; IF(sp, (ks[n] = CFSTR("popupSpacing"), vs[n++] = sp));
+   IF(pop, (ks[n] = CFSTR("popup"), vs[n++] = pop));
+   IF(cell, (ks[n] = CFSTR("cell"), vs[n++] = cell));
+   IF(dr || !vis, (ks[n] = CFSTR("drawn"),
+                   vs[n++] = dr ? kCFBooleanTrue : kCFBooleanFalse));
+   return CFD(ks, vs, n);)
+FN(int, mak4_layout_has_window, (CA ps, CFTypeRef win), CFIndex i, n = CN(ps);
+   REP(i, n) RET(DG(AT(ps, i), CFSTR("window")) &&
+                         CFEqual(DG(AT(ps, i), CFSTR("window")), win),
+                 1);
+   return 0;)
+FN(static void, l_forget, (id o, SEL c, id p),
+   IF(((void)c, p),
+      (IF(LD(o)->sent, mak4_del(LD(o)->sent, p)), LD(o)->gen++));)
+static void
+l_pub(id o, SEL c, id lays, BOOL (^snd)(id, id))
+{
+	struct ld *s = LD(o);
+	CA ret;
+	CFIndex ri, rc;
+	uint64_t gen;
+	id ks, p, fs, wire, f, enc, v, ns;
+	UL i, n, j, fn;
+	IF(((void)c, !s->sent), s->sent = MDICT);
+	if ((ret = retk((CD)s->sent, (CD)lays, 0))) {
+		rc = CN(ret);
+		REP(ri, rc)
+		IF(!lays || !OB(lays, (p = (id)AT(ret, ri))),
+		   l_forget(o, 0, p));
+		CF(ret);
+	}
+	gen = ++s->gen, ks = lays ? MID(lays, "allKeys") : 0, n = MCN(ks);
+	for (i = 0; i < n && gen == s->gen; i++) {
+		p = MAT(ks, i), fs = OB(lays, p);
+		if (MEQ(OB(s->sent, p), fs))
+			continue;
+		ns = MSG2(id, AL("NSArray"), "initWithArray:copyItems:", id,
+		          fs, BOOL, YES);
+		wire = MC("NSMutableArray", "new");
+		for (j = 0, fn = MCN(fs); j < fn; j++) {
+			f = MAT(fs, j), enc = MID(f, "mutableCopy");
+			IF(NSVAL((v = G(f, "frame"))),
+			   mak4_put(enc, "frame",
+			            NSStringFromRect(MRECT(v, "rectValue"))));
+			IF(NSVAL((v = G(f, "cell"))),
+			   mak4_put(enc, "cell",
+			            NSStringFromSize(
+					    MSG(CGSize, v, "sizeValue"))));
+			mak4_add(wire, enc), CF(enc);
+		}
+		IF(snd && snd(p, wire) && gen == s->gen && ns,
+		   mak4_set(s->sent, p, ns));
+		CF(wire), mak4_rel(ns);
+	}
+}
+FN(static Class, ilay, (void *st, uintptr_t a),
+   static const struct md ms[] = { E(ns_v, "v@:|dealloc clear"),
+                                   E(l_forget, "v@:@|forgetPort:"),
+                                   E(l_pub, "v@:@@?|publish:sender:") };
+   return (void)st, (void)a,
+          dcls(1, "NSObject", "MAK4SourceLayouts", sizeof(struct ld), ms, 3);)
+MAK4_CLASS_STUB(mak4_source_layouts_stub, "MAK4SourceLayouts", ilay);
+FN(
+	static struct cc *, c_get, (id p, int cr),
+	static const struct md ms[] = { E(ns_v, "dealloc") };
+	SEL k = S("mak4CompositionCache"); id b; Class c; RET(!p, 0);
+	if (!(b = mak4_assoc(p, k)) && cr) {
+		c = dcls(2, "NSObject", "MAK4CompositionCache_",
+		         sizeof(struct cc), ms, 1);
+		RET(!c || !(b = MID(MID((id)c, "alloc"), "init")), 0);
+		CC(b)->edge = NAN, mak4_setassoc(p, k, b), CF(b);
+	} return CC(b);)
+FN(int, mak4_panel_tray_changed, (id p, id it, CGRect ar, id col),
+   struct cc *s = c_get(p, 1);
+   RET(!s, 1); RET(s->tray && (s->tray == it || MEQ(s->tray, it)) &&
+                           CGRectEqualToRect(s->area, ar) &&
+                           (s->col == col || MEQ(s->col, col)),
+                   0);
+   return A(&s->tray, it), s->area = ar, A(&s->col, col), 1;)
+FN(id, mak4_panel_child, (id p, id k, id (^cr)(void)),
+   struct cc *s = c_get(p, 0);
+   id ch = s && s->ch ? OB(s->ch, k) : 0;
+   RET(ch && MID(ch, "superview") == p && MEQ(MID(ch, "identifier"), k), ch);
+   IF(s && s->ch, mak4_del(s->ch, k));
+   if (cr && (ch = cr()) && (s = c_get(p, 1))) IF(!s->ch, s->ch = MDICT),
+   S1(ch, "setIdentifier:", k), S1(p, "addSubview:", ch),
+   mak4_set(s->ch, k, ch);
+   return ch;)
+FN(
+	void, mak4_panel_remove_children, (id p, id want),
+	struct cc *s = c_get(p, 0);
+	CA ret; CFIndex i, n; id k, ch;
+	RETV(!s || !s->ch || !(ret = retk((CD)s->ch, (CFSetRef)want, 1)));
+	for (i = 0, n = CN(ret); i < n; i++) {
+		if (mak4_has(want, (k = (id)AT(ret, i))) ||
+		    !(ch = OB(s->ch, k)))
+			continue;
+		CFRetain(ch);
+		IF(MID(ch, "superview") == p, MV(ch, "removeFromSuperview"));
+		IF(OB(s->ch, k) == ch, mak4_del(s->ch, k));
+		CF(ch);
+	} CF(ret);)
+FN(void, mak4_panel_popup_set, (id w, CGFloat e, CGFloat sp),
+   struct cc *s = c_get(w, 1);
+   IF(s, (s->edge = e, s->sp = sp));)
+FN(CGFloat, mak4_panel_popup_edge, (id w), struct cc *s = c_get(w, 0);
+   return s ? s->edge : NAN;)
+FN(CGFloat, mak4_panel_popup_spacing, (id w), struct cc *s = c_get(w, 0);
+   return s ? s->sp : 0;)
+FN(int, mak4_panel_reveal, (id w, CGRect b, double a, double h), int ch = 0;
+   RET(!w || !isfinite(a) || a < 0 || a > 1 || !isfinite(h) || h <= 0, 0);
+   b.origin.y += round((1 - a) * h);
+   IF(!CGRectEqualToRect(mak4_frame(w), b),
+      (MV2(w, "setFrame:display:", CGRect, b, BOOL, NO), ch = 1));
+   if ((a > 0) != mak4_visible(w)) a > 0 ? MV(w, "orderFrontRegardless") :
+                                           S1(w, "orderOut:", 0),
+   ch = 1;
+   return ch;)
+MQY *
+mak4_menu_query_start(pid_t pid, mak4_menu_attribute attr, void (^fin)(CA))
+{
+	MQY *q = calloc(1, sizeof(*q));
+	IF(!q, abort()), q->refs = 2, q->fin = fin ? Block_copy(fin) : 0;
+	dispatch_async(GQ, ^{
+	  AXE app = AXUIElementCreateApplication(pid);
+	  CFMutableArrayRef res = CFMA(0);
+	  CFTypeRef bar = 0, ch = 0, t, e;
+	  CFTypeID st = CFStringGetTypeID(), bt = CFBooleanGetTypeID();
+	  CFIndex i, n;
+	  const void *ks[] = { CFSTR("element"), CFSTR("title"),
+		               CFSTR("enabled") };
+	  IF(!res, abort()), AXUIElementSetMessagingTimeout(app, .5);
+	  if (!attr(app, kAXMenuBarAttribute, &bar) && bar &&
+	      !attr((void *)bar, kAXChildrenAttribute, &ch) && ch &&
+	      CFGetTypeID(ch) == CFArrayGetTypeID())
+		  for (i = 0, n = CN(ch); i < n; i++) {
+			  AXE el = (void *)AT(ch, i);
+			  t = e = 0, attr(el, kAXTitleAttribute, &t);
+			  attr(el, kAXEnabledAttribute, &e);
+			  if (t && CFGetTypeID(t) == st &&
+			      CFStringGetLength(t) &&
+			      !CFEqual(t, CFSTR("Apple"))) {
+				  const void *vs[] = {
+					  el, t,
+					  e && CFGetTypeID(e) == bt ?
+						  e :
+						  kCFBooleanTrue
+				  };
+				  CD it = CFD(ks, vs, 3);
+				  IF(!it, abort()),
+					  CFArrayAppendValue(res, it), CF(it);
+			  }
+			  REL(t), REL(e);
+		  }
+	  REL(ch), REL(bar), CF(app);
+	  dispatch_async(MQ, ^{
+	    IF(!ALO(&q->stop) && q->fin, q->fin(res)), CF(res), QREL(q);
+	  });
+	});
+	return q;
+}
+FN(void, mak4_menu_query_stop, (MQY * q), IF(q && !AEX(&q->stop, 1), QREL(q));)
+static void
+acancel(struct mact *a)
+{
+	AXE pr;
+	int sent;
+	RETV(!a);
+	pthread_mutex_lock(&a->lk);
+	a->gen++;
+	pr = a->pr, a->pr = 0, sent = a->sent, a->sent = 0;
+	pthread_mutex_unlock(&a->lk);
+	RETV(!pr || (!sent && (CF(pr), 1)));
+	dispatch_group_async(a->grp, a->q, ^{
+	  CFTypeRef ch = 0;
+	  CFIndex i, n;
+	  if (!AXUIElementCopyAttributeValue(pr, kAXChildrenAttribute, &ch) &&
+	      ch && CFGetTypeID(ch) == CFArrayGetTypeID())
+		  for (i = 0, n = CN(ch); i < n; i++)
+			  AXUIElementPerformAction((void *)AT(ch, i),
+				                   kAXCancelAction);
+	  REL(ch), CF(pr);
+	});
+}
+FN(
+	static void, axdrop, (struct axd * s, int all), size_t i;
+	for (i = 0; i < s->n; i++) {
+		struct ax_it *x = &s->it[i];
+		RIMG(x->img[0]);
+		RIMG(x->img[1]);
+		IF(all,
+		   (REL(x->ttl), REL(x->el),
+		    IF(x->l, (MV(x->l, "removeFromSuperlayer"), CF(x->l)))));
+	} IF(all, (free(s->it), s->it = 0, s->n = 0));)
+FN(static id, vinit, (id o, SEL c, CGRect f), int ax = ISAX(o);
+   struct mact * a;
+   RET(!(o = MSUPER1(id, o, ax ? objc_getClass("NSView") : SUP, c, CGRect, f)),
+       0);
+   SB(o, "setWantsLayer:", YES); SL(o, "setLayerContentsRedrawPolicy:", 1);
+   RET(!ax, (RV(o)->wk = wbox_new(o), o)); AX(o)->hov = AX(o)->open = -1;
+   RET(!(a = calloc(1, sizeof(*a))), (CF(o), (id)0));
+   pthread_mutex_init(&a->lk, NULL);
+   a->q = dispatch_queue_create("org.mak4.menu-actions",
+                                dispatch_queue_attr_make_with_qos_class(
+					DISPATCH_QUEUE_SERIAL,
+					QOS_CLASS_USER_INTERACTIVE, 0));
+   return a->grp = dispatch_group_create(), AX(o)->act = a, o;)
+FN(static BOOL, vbool, (id o, SEL c), struct rvd *r; id l;
+   RET(Q("wantsUpdateLayer") || Q("isOpaque") || Q("isAccessibilityElement"),
+       Q("wantsUpdateLayer"));
+   RET(ISAX(o), AX(o)->ho != 0); r = RV(o);
+   RET(Q("raster") || Q("interactive") || Q("acceptsFirstResponder"),
+       (Q("raster")      ? r->rst :
+        Q("interactive") ? r->itr :
+                           TK(r)) != 0);
+   return r->ap && (l = LR(o)) &&
+          (MID(l, "contents") != 0 ||
+           (MQS(r->ap, "controlcenter") && MCN(MID(l, "sublayers")) > 0));)
+FN(static id, vget, (id o, SEL c), struct rvd *r; RET(ISAX(o), AX(o)->fg);
+   r = RV(o); return Q("port")          ? r->port :
+                     Q("pixels")        ? r->px :
+                     Q("statusCommand") ? (id)r->scmd :
+                     Q("popupEdge")     ? (id)r->edge :
+                                          r->ap;)
+FN(static id, vhit, (id o, SEL c, CGPoint pt), struct axd *s; CGPoint p;
+   size_t i;
+   RET(((void)c, !ISAX(o)), TK(RV(o)) && HAS(mak4_frame(o), pt) ? o : 0);
+   s = AX(o), p = CVT(o, pt, MID(o, "superview"));
+   REP(i, s->n) RET(HAS(s->it[i].r, p), o); return 0;)
+FN(static CGFloat, axgf, (id o, SEL c), struct axd *s = AX(o);
+   return Q("contentLeft") ? s->left :
+          s->n             ? CGRectGetMaxX(s->it[s->n - 1].r) :
+                             0;)
+FN(static void, axsl, (id o, SEL c, CGFloat v), (void)c; AX(o)->left = v;)
+FN(static void, axsz, (id o, SEL c, CGSize sz),
+   double pr = mak4_bounds(o).size.height;
+   MSUPER1(void, o, NSV, c, CGSize, sz);
+   IF(sz.height != pr, (axdrop(AX(o), 0), DSP(o)));)
+static CGImageRef
+axren(struct axd *s, struct ax_it *it, int hi, double sc)
+{
+	size_t pw = (size_t)ceil(it->r.size.width * sc),
+	       ph = (size_t)ceil(it->r.size.height * sc);
+	CGColorSpaceRef cs;
+	CGContextRef ctx;
+	id col = hi && s->hi ? s->hi :
+	         s->fg       ? s->fg :
+	                       MC("NSColor", "whiteColor");
+	const void *ks[2] = { kCTFontAttributeName,
+	                      kCTForegroundColorAttributeName };
+	const void *vs[2] = { FNT(s), MSG(CGColorRef, col, "CGColor") };
+	CD at;
+	CFAttributedStringRef as;
+	CTLineRef ln;
+	CGFloat asc = 0, dsc = 0;
+	RET(it->img[hi] || !pw || !ph, it->img[hi]);
+	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	ctx = CGBitmapContextCreate(0, pw, ph, 8, pw * 4, cs, (CGBitmapInfo)1);
+	RET((CGColorSpaceRelease(cs), !ctx), 0);
+	at = CFD(ks, vs, 2), as = CFAttributedStringCreate(0, it->ttl, at),
+	REL(at);
+	ln = CTLineCreateWithAttributedString(as), CF(as);
+	CTLineGetTypographicBounds(ln, &asc, &dsc, 0);
+	CGContextScaleCTM(ctx, sc, sc),
+		CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+	CGContextSetTextPosition(
+		ctx, 6, round((it->r.size.height - asc - dsc) / 2 + dsc));
+	CTLineDraw(ln, ctx), CF(ln),
+		it->img[hi] = CGBitmapContextCreateImage(ctx);
+	return CGContextRelease(ctx), it->img[hi];
+}
+static void
+ax_v(id o, SEL c)
+{
+	struct axd *s = AX(o);
+	id rt, l, a, inf;
+	double sc;
+	size_t i;
+	if (Q("cancelMenu"))
+		acancel(s->act);
+	else if (Q("finishMenuWork"))
+		IF(s->act, dispatch_group_wait(s->act->grp,
+		                               dispatch_time(DISPATCH_TIME_NOW,
+		                                             NSEC_PER_SEC)));
+	else if (Q("viewDidChangeBackingProperties"))
+		MSUPER(void, o, NSV, c), DSP(o);
+	else if (Q("clear"))
+		acancel(s->act),
+			s->ho = 0, s->open = -1, A(&s->ot, 0), A(&s->port, 0),
+			IF(s->n, (axdrop(s, 1), s->hov = -1,
+			          MV(o, "updateTrackingAreas"), DSP(o)));
+	else if (Q("dealloc")) {
+		struct mact *ma = s->act;
+		id *ps[] = { &s->fnt, &s->fg, &s->hi, &s->ot, &s->port };
+		if ((s->act = 0, ma)) {
+			acancel(ma);
+			dispatch_group_notify(ma->grp, ma->q, ^{
+			  pthread_mutex_destroy(&ma->lk);
+			  dispatch_release(ma->grp), dispatch_release(ma->q),
+				  free(ma);
+			});
+		}
+		axdrop(s, 1);
+		REP(i, 5) A(ps[i], 0);
+		MSUPER(void, o, NSV, c);
+	} else if (Q("updateTrackingAreas")) {
+		tclr(o);
+		REP(i, s->n)
+		inf = MDICT, mak4_put(inf, "index", mak4_num_u(i)),
+		a = TRK(o, s->it[i].r, 0x81, inf),
+		S1(o, "addTrackingArea:", a), CF(a), CF(inf);
+		MSUPER(void, o, NSV, c);
+	} else if ((rt = LR(o))) {
+		IF(s->sc != (sc = mak4_backing_scale(o, 0)),
+		   (axdrop(s, 0), s->sc = sc));
+		mak4_tx_begin();
+		for (i = 0; i < s->n; i++) {
+			struct ax_it *it = &s->it[i];
+			int hi = it->en &&
+			         ((long)i == s->hov || (long)i == s->open);
+			if (!it->l)
+				l = MC("CALayer", "layer"),
+				S1(l, "setActions:", mak4_no_layer_actions()),
+				S1(l, "setContentsGravity:", kCAGravityResize),
+				S1(rt, "addSublayer:", l), it->l = RT(l);
+			mak4_setframe(it->l, it->r),
+				SF(it->l, "setContentsScale:", sc);
+			S1(it->l, "setContents:", (id)axren(s, it, hi, sc));
+			MV1(it->l, "setOpacity:", float,
+			    it->en ? 1.0f : 0.45f);
+		}
+		mak4_tx_commit();
+	}
+}
+static void
+ax_sync(id o)
+{
+	DSP(o);
+	if (LR(o))
+		ax_v(o, S("updateLayer"));
+}
+static void
+ax_fill(id o, id arr, int own, double ox, double h)
+{
+	struct axd *s = AX(o);
+	const void *k = NSFontAttributeName, *fv = FNT(s);
+	CD at = own ? 0 : CFD(&k, &fv, 1);
+	double x = s->left, w;
+	UL i, n;
+	ax_v(o, S("clear"));
+	if ((n = MCN(arr)) && (s->it = calloc(n, sizeof(*s->it))))
+		for (s->n = n, i = 0; i < n; i++) {
+			id t = MAT(arr, i), tl = G(t, "title"),
+			   en = G(t, "enabled"),
+			   el = own ? 0 : G(t, "element");
+			s->it[i].ttl = RT(tl ? tl : STR(""));
+			s->it[i].el = el ? RT(el) : 0;
+			s->it[i].en = en ? MFL(en) : 1;
+			if (own)
+				s->it[i].r = RC(MDB(G(t, "x")) + ox, 0,
+				                MDB(G(t, "width")), h),
+				s->it[i].idx = (long)i;
+			else
+				w = ceil(tl ? MSG1(CGSize, tl,
+				                   "sizeWithAttributes:", id,
+				                   (id)at)
+				                         .width :
+				              0) +
+				    12,
+				s->it[i].r = RC(x, 0, w, h), s->it[i].idx = -1,
+				x += w;
+		}
+	REL(at);
+}
+FN(
+	static void, ax_own,
+	(id o, SEL c, id tls, id port, long win, long op, CGFloat ox),
+	struct axd *s = AX(o);
+	id sup = MID(o, "superview"), w;
+	double h = sup ? mak4_bounds(sup).size.height : 0; UL i; CGPoint ptr;
+	if (((void)c, s->ho && (s->ot == tls || MEQ(s->ot, tls)) &&
+	                      (s->port == port || MEQ(s->port, port)) &&
+	                      s->win == win && s->off == ox && s->oh == h)) {
+		IF(s->open != op, (s->open = op, ax_sync(o)));
+		return;
+	} ax_fill(o, tls, 1, ox, h);
+	C(&s->ot, tls); C(&s->port, port);
+	s->ho = 1, s->win = win, s->open = op, s->off = ox, s->oh = h;
+	w = MID(o, "window");
+	ptr = w ? CVT(o, MSG(CGPoint, w, "mouseLocationOutsideOfEventStream"),
+	              0) :
+	          CGPointMake(-1, -1);
+	REP(i, s->n) IF(HAS(s->it[i].r, ptr), s->hov = (long)i);
+	MV(o, "updateTrackingAreas"); ax_sync(o);)
+static void
+ax_id1(id o, SEL c, id v)
+{
+	struct axd *s = AX(o);
+	size_t i;
+	RETV(Q("setPanelAssets:"));
+	if (Q("setFont:") || Q("setForeground:") || Q("setHighlightedText:")) {
+		id *sl = Q("setFont:")       ? &s->fnt :
+		         Q("setForeground:") ? &s->fg :
+		                               &s->hi;
+		IF(*sl != v && !MEQ(*sl, v),
+		   (A(sl, v), axdrop(s, 0), ax_sync(o)));
+	} else if (Q("mouseEntered:") || Q("mouseExited:")) {
+		id a = MID(v, "trackingArea");
+		long ix = mak4_int(G(a ? MID(a, "userInfo") : 0, "index"));
+		Q("mouseEntered:") ? (s->hov = ix, DSP(o)) :
+				     IF(s->hov == ix, (s->hov = -1, DSP(o)));
+	} else if (Q("mouseDown:")) {
+		CGPoint pt = CVT(o, MSG(CGPoint, v, "locationInWindow"), 0);
+		char buf[96];
+		for (i = 0; i < s->n; i++) {
+			if (!HAS(s->it[i].r, pt) || !s->it[i].en)
+				continue;
+			if (s->it[i].idx >= 0) {
+				snprintf(buf, sizeof(buf), "%ld %ld %.6f",
+				         s->win, s->it[i].idx,
+				         MD(v, "timestamp"));
+				mak4_remote_command(s->port, "remote-open",
+				                    STR(buf));
+			} else if (s->act && s->it[i].el) {
+				struct mact *a = s->act;
+				AXE el = s->it[i].el;
+				uint64_t gen;
+				acancel(a);
+				pthread_mutex_lock(&a->lk);
+				a->pr = RT(el), a->sent = 0, gen = a->gen;
+				pthread_mutex_unlock(&a->lk);
+				CFRetain(el);
+				dispatch_group_async(a->grp, a->q, ^{
+				  AXError err;
+				  int go;
+				  pthread_mutex_lock(&a->lk);
+				  go = (gen == a->gen);
+				  if (go)
+					  a->sent = 1;
+				  pthread_mutex_unlock(&a->lk);
+				  if (go) {
+					  AXUIElementSetMessagingTimeout(el,
+						                         1);
+					  if ((err = AXUIElementPerformAction(
+						       el, kAXPressAction)))
+						  fprintf(stderr,
+							  "Global menu "
+							  "accessibility "
+							  "press failed: %d\n",
+							  err);
+				  }
+				  CF(el);
+				});
+			}
 			return;
 		}
-	}
+	} else
+		ax_fill(o, v, 0, 0, mak4_bounds(o).size.height),
+			MV(o, "updateTrackingAreas"), ax_sync(o);
 }
-
-static id
-rv_token_get(uint64_t token)
-{
-	size_t i;
-
-	if (!token)
-		return nil;
-	for (i = 0; i < rv_slot_cap; i++) {
-		if (rv_slots[i].gen == token)
-			return rv_slots[i].obj;
-	}
-	return nil;
-}
-
-static void
-assign_copy(id *field, id value)
-{
-	id copy = value ? MSG(id, value, "copy") : nil;
-
-	mak4_assign(field, copy);
-	if (copy)
-		CFRelease(copy);
-}
-
-static void
-assign_block(void *field, void *block)
-{
-	void **slot = field;
-	void *copy = block ? Block_copy(block) : NULL;
-
-	if (*slot)
-		Block_release(*slot);
-	*slot = copy;
-}
-
-static int
-str_eq(id s, const char *lit)
-{
-	return s && MSG1(BOOL, s, "isEqual:", id, STR(lit));
-}
-
-static const char *
-utf8(id s)
-{
-	return s ? MSG(const char *, s, "UTF8String") : NULL;
-}
-
-static id
-opt_str(id v)
-{
-	return mak4_kind(v, "NSString") ? v : nil;
-}
-
-id
-mak4_panel_tray_applet(id item)
-{
-	id applet = mak4_get(item, "applet");
-
-	if (!mak4_kind(applet, "NSString"))
-		return nil;
-	return tray_applets_known(utf8(applet)) ||
-	                       mak4_kind(mak4_get(item, "icon"), "NSString") ?
-	               applet :
-	               nil;
-}
-
-static id
-rv_init_frame(id self, SEL cmd, CGRect frame)
-{
-	struct objc_super super = { self, mak4_tray_accessible_view_class() };
-
-	self = ((id (*)(struct objc_super *, SEL, CGRect))objc_msgSendSuper)(
-		&super, cmd, frame);
-	if (self) {
-		rv_state(self)->token = rv_token_register(self);
-		MSG1(void, self, "setWantsLayer:", BOOL, YES);
-		MSG1(void, self, "setLayerContentsRedrawPolicy:", long,
-		     REDRAW_ON_DISPLAY);
-	}
-	return self;
-}
-
-static void
-rv_dealloc(id self, SEL cmd)
-{
-	struct objc_super super = { self, mak4_tray_accessible_view_class() };
-	struct rv_data *s = rv_state(self);
-
-	rv_token_clear(s->token);
-	s->token = 0;
-	tray_cell_free(s->cell);
-	s->cell = NULL;
-	mak4_assign(&s->port, nil);
-	assign_block(&s->status_command, NULL);
-	mak4_assign(&s->pixels, nil);
-	assign_block(&s->popup_edge, NULL);
-	mak4_assign(&s->applet, nil);
-	mak4_assign(&s->applet_icon, nil);
-	mak4_assign(&s->applet_label, nil);
-	mak4_assign(&s->applet_color, nil);
-	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
-}
-
+FN(id, mak4_panel_tray_applet, (id it), id a = G(it, "applet");
+   return MKS(a, "NSString") && (tray_applets_known(MCS(a)) ||
+                                 MKS(G(it, "icon"), "NSString")) ?
+                  a :
+                  0;)
+FN(static pid_t, rvgo, (id o, SEL c), return (void)c, RV(o)->own;)
+FN(static void, rvso, (id o, SEL c, pid_t v), (void)c; RV(o)->own = v;)
+FN(static long, rvgw, (id o, SEL c), return (void)c, RV(o)->win;)
+FN(static void, rvsw, (id o, SEL c, long v), (void)c; RV(o)->win = v;)
+FN(static const char *, rvsh, (id o, SEL c), struct rvd *s = RV(o);
+   RET(((void)c, MQS(s->ap, "controlcenter")),
+       MQS(s->ic, "arrow-up") ? "arrow-up" : "arrow-down");
+   return s->cell ? tray_cell_icon(s->cell) :
+          s->ic   ? MCS(s->ic) :
+                    "";)
+FN(static BOOL, rvsend, (id o, const char *vb, id arg), struct rvd *s = RV(o);
+   BOOL(^cb)(const char *, id); BOOL ok;
+   RET(!s->scmd, mak4_remote_command(s->port, vb, arg) != 0);
+   return cb = Block_copy(s->scmd), ok = cb(vb, arg), Block_release(cb), ok;)
 static BOOL
-rv_no(id self, SEL cmd)
+rvsrc(id o)
 {
-	(void)self;
-	(void)cmd;
-	return NO;
+	__block BOOL res = NO;
+	void (^go)(void) = ^{
+	  struct rvd *s = RV(o);
+	  const void *ks[] = { kTISPropertyInputSourceCategory,
+		               kTISPropertyInputSourceIsSelectCapable };
+	  const void *vs[] = { kTISCategoryKeyboardInputSource,
+		               kCFBooleanTrue };
+	  CD f = CFD(ks, vs, 2);
+	  id AUTO srcs = f ? (id)TISCreateInputSourceList(f, false) : 0;
+	  id AUTO cur = (id)TISCopyCurrentKeyboardInputSource(), AUTO mn = 0;
+	  id win = MID(o, "window"), scr = win ? MID(win, "screen") : 0;
+	  UL i, n;
+	  CGRect sl, sf, br;
+	  CGSize ms;
+	  REL(f);
+	  RETV(!MCN(srcs) || !scr || !s->edge);
+	  mn = MC("NSMenu", "new");
+	  for (i = 0, n = MCN(srcs); i < n; i++) {
+		  id src = MAT(srcs, i), it;
+		  id tl = (id)TISGetInputSourceProperty(
+			  (TISRef)src, kTISPropertyLocalizedName);
+		  if (!mak4_length(tl))
+			  continue;
+		  it = MSG3(id, mn,
+			    "addItemWithTitle:action:keyEquivalent:", id, tl,
+			    SEL, S("selectInputSource:"), id, STR(""));
+		  S1(it, "setTarget:", o),
+			  S1(it, "setRepresentedObject:", src);
+		  SL(it, "setState:", MEQ(src, cur) ? 1 : 0);
+	  }
+	  RETV(!ML(mn, "numberOfItems"));
+	  br = MSG2(CGRect, o, "convertRect:toView:", CGRect, mak4_bounds(o),
+		    id, 0);
+	  sl = MSG1(CGRect, win, "convertRectToScreen:", CGRect, br);
+	  mak4_popup_menu_prepare(mn), ms = MSG(CGSize, mn, "size"),
+				       sf = mak4_frame(scr);
+	  res = mak4_popup_menu_present(
+			mn, CGRectGetMidX(sl) - ms.width / 2, s->edge(),
+			CGRectGetMidY(sl) >= CGRectGetMidY(sf)) != 0;
+	};
+	void (^ex)(id) = ^(id e) {
+	  LOGX(e, "showInputSources");
+	};
+	return mak4_try_block(go, ex), res;
 }
-
-static BOOL
-rv_yes(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
+FN(static BOOL, rvax, (WeakBox w, id idn), id u = wbox_load(w), cmd; BOOL r;
+   RET(!u, NO); cmd = idn ? mak4_tray_accessibility_command(RV(u)->win, idn) :
+                            MID(mak4_integer(RV(u)->win), "stringValue");
+   r = !idn && KB(RV(u)) ? rvsrc(u) : rvsend(u, "remote-ax", cmd);
+   return CF(u), r;)
 static void
-rv_update_layer(id self, SEL cmd)
+rv_v(id o, SEL c)
 {
-	(void)self;
-	(void)cmd;
-}
-
-static void
-rv_forget_cell(id self)
-{
-	struct rv_data *s = rv_state(self);
-	id layer = MSG(id, self, "layer");
-
-	tray_cell_free(s->cell);
-	s->cell = NULL;
-	tray_expander_clear(layer);
-	if (!s->pixels && layer)
-		MSG1(void, layer, "setContents:", id, nil);
-}
-
-static pid_t
-rv_get_owner(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->owner;
-}
-
-static void
-rv_set_owner(id self, SEL cmd, pid_t owner)
-{
-	(void)cmd;
-	rv_state(self)->owner = owner;
-}
-
-static long
-rv_get_source_window(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->source_window;
-}
-
-static void
-rv_set_source_window(id self, SEL cmd, long win)
-{
-	(void)cmd;
-	rv_state(self)->source_window = win;
-}
-
-static id
-rv_get_port(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->port;
-}
-
-static void
-rv_set_port(id self, SEL cmd, id port)
-{
-	(void)cmd;
-	assign_copy(&rv_state(self)->port, port);
-}
-
-static BOOL (^rv_get_status_cmd(id self, SEL cmd))(const char *, id)
-{
-	(void)cmd;
-	return rv_state(self)->status_command;
-}
-
-static void
-rv_set_status_cmd(id self, SEL cmd, BOOL (^block)(const char *, id))
-{
-	(void)cmd;
-	assign_block(&rv_state(self)->status_command, block);
-}
-
-static BOOL
-rv_send_status_cmd(id self, SEL cmd, const char *verb, id argument)
-{
-	struct rv_data *s = rv_state(self);
-	BOOL (^cb)(const char *, id);
-	BOOL ok;
-
-	(void)cmd;
-	if (s->status_command) {
-		cb = Block_copy(s->status_command);
-		ok = cb(verb, argument);
-		Block_release(cb);
-		return ok;
-	}
-	return mak4_remote_command(s->port, verb, argument) != 0;
-}
-
-static id
-rv_get_pixels(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->pixels;
-}
-
-static void
-rv_set_pixels(id self, SEL cmd, id pixels)
-{
-	struct rv_data *s = rv_state(self);
-	id layer;
-
-	(void)cmd;
-	if (s->pixels == pixels)
-		return;
-	mak4_assign(&s->pixels, pixels);
-	rv_forget_cell(self);
-	if (pixels)
-		MSG1(void, self, "setWantsLayer:", BOOL, YES);
-	layer = MSG(id, self, "layer");
-	if (layer) {
-		MSG1(void, layer, "setContents:", id, pixels);
-		MSG1(void, layer, "setContentsGravity:", id, kCAGravityCenter);
-		MSG1(void, layer, "setContentsScale:", CGFloat,
-		     s->pixels_scale > 0 ? s->pixels_scale : 1.0);
-	}
-}
-
-static CGFloat
-rv_get_pixels_scale(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->pixels_scale;
-}
-
-static void
-rv_set_pixels_scale(id self, SEL cmd, CGFloat scale)
-{
-	struct rv_data *s = rv_state(self);
-	id layer;
-
-	(void)cmd;
-	if (s->pixels_scale == scale)
-		return;
-	s->pixels_scale = scale;
-	if (s->pixels && !s->applet && (layer = MSG(id, self, "layer")))
-		MSG1(void, layer, "setContentsScale:", CGFloat,
-		     scale > 0 ? scale : 1.0);
-}
-
-static int
-rv_takes_input(struct rv_data *s)
-{
-	return s->raster || s->interactive;
-}
-
-static int
-rv_local_keyboard(struct rv_data *s)
-{
-	return !mak4_length(s->port) && str_eq(s->applet, "keyboard");
-}
-
-static BOOL rv_show_input_sources(id self, SEL cmd);
-
-static void
-rv_update_input(id self)
-{
-	struct rv_data *s = rv_state(self);
-	uint64_t token = s->token;
-
-	MSG(void, self, "updateTrackingAreas");
-	if (rv_takes_input(s)) {
-		BOOL (^press)(void) = ^BOOL {
-		  id v = rv_token_get(token);
-		  struct rv_data *vs;
-
-		  if (!v)
-			  return NO;
-		  vs = rv_state(v);
-		  if (rv_local_keyboard(vs))
-			  return rv_show_input_sources(v, NULL);
-		  return rv_send_status_cmd(
-			  v, NULL, "remote-ax",
-			  MSG(id, mak4_integer(vs->source_window),
-			      "stringValue"));
+	struct rvd *s = RV(o);
+	CGRect b;
+	id win, l, a;
+	double wsc, sc;
+	CGImageRef im;
+	UL i;
+	RETV(Q("updateLayer"));
+	if (Q("dealloc")) {
+		id *ps[] = {
+			&s->port, &s->px, &s->ap, &s->ic, &s->lb, &s->col
 		};
-		BOOL (^req)(id) = ^BOOL(id identity) {
-		  id v = rv_token_get(token);
-
-		  return v &&
-			 rv_send_status_cmd(v, NULL, "remote-ax",
-			                    mak4_tray_accessibility_command(
-						    rv_state(v)->source_window,
-						    identity));
-		};
-
-		MSG1(void, self, "setTrayPress:", BOOL (^)(void), press);
-		MSG1(void, self, "setTrayControlRequest:", BOOL (^)(id), req);
-	} else {
-		MSG1(void, self, "setTrayPress:", void *, NULL);
-		MSG1(void, self, "setTrayControlRequest:", void *, NULL);
+		MV1(o, "setTrayPress:", void *, 0),
+			MV1(o, "setTrayControlRequest:", void *, 0);
+		mak4_rel((id)s->wk), s->wk = NULL, tray_cell_free(s->cell);
+		mak4_assign_block(&s->scmd, 0), mak4_assign_block(&s->edge, 0);
+		REP(i, 6) A(ps[i], 0);
+		MSUPER(void, o, SUP, c);
+	} else if (Q("updateTrackingAreas")) {
+		tclr(o);
+		IF(TK(s), (a = TRK(o, CGRectZero, 0x283, 0),
+		           S1(o, "addTrackingArea:", a), CF(a)));
+		MSUPER(void, o, SUP, c);
+	} else if (s->ap && !CGRectIsEmpty(b = mak4_bounds(o))) {
+		win = MID(o, "window"),
+		wsc = win ? MD(win, "backingScaleFactor") : 0;
+		sc = wsc > 0 ? wsc : (s->sc > 0 ? s->sc : 1);
+		if (MQS(s->ap, "controlcenter"))
+			SB(o, "setWantsLayer:", YES),
+				IF((l = LR(o)) && MID(l, "contents"),
+				   S1(l, "setContents:", 0)),
+				tray_expander_show(
+					l, b.size.width, b.size.height, sc,
+					MQS(s->ic, "arrow-up"), s->hov);
+		else if ((s->cell || (s->cell = tray_cell_new())) &&
+		         (im = tray_cell_draw(
+				  s->cell, MCS(s->ap), MCS(s->ic), MCS(s->lb),
+				  b.size.width, b.size.height, sc, s->hov,
+				  s->col ? MSG(CGColorRef, s->col, "CGColor") :
+					   0)))
+			SB(o, "setWantsLayer:", YES),
+				IF((l = LR(o)),
+				   (S1(l, "setContents:", (id)im),
+				    S1(l, "setContentsGravity:",
+				       kCAGravityResize),
+				    SF(l, "setContentsScale:", sc))),
+				CGImageRelease(im);
 	}
 }
-
-static BOOL
-rv_get_raster(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->raster != 0;
-}
-
 static void
-rv_set_raster(id self, SEL cmd, BOOL raster)
+rvfwd(id o, id ev)
 {
-	struct rv_data *s = rv_state(self);
-	int had_input = rv_takes_input(s);
-
-	(void)cmd;
-	if (s->raster != (raster != 0)) {
-		s->raster = raster != 0;
-		if (had_input != rv_takes_input(s))
-			rv_update_input(self);
-	}
-}
-
-static BOOL
-rv_get_interactive(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->interactive != 0;
-}
-
-static void
-rv_set_interactive(id self, SEL cmd, BOOL interactive)
-{
-	struct rv_data *s = rv_state(self);
-	int had_input = rv_takes_input(s);
-
-	(void)cmd;
-	if (s->interactive != (interactive != 0)) {
-		s->interactive = interactive != 0;
-		if (had_input != rv_takes_input(s))
-			rv_update_input(self);
-	}
-}
-
-static CGFloat (^rv_get_popup_edge(id self, SEL cmd))(void)
-{
-	(void)cmd;
-	return rv_state(self)->popup_edge;
-}
-
-static void
-rv_set_popup_edge(id self, SEL cmd, CGFloat (^block)(void))
-{
-	(void)cmd;
-	assign_block(&rv_state(self)->popup_edge, block);
-}
-
-static id
-rv_get_applet(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->applet;
-}
-
-static void
-rv_set_applet(id self, SEL cmd, id applet)
-{
-	struct rv_data *s = rv_state(self);
-
-	(void)cmd;
-	if (s->applet == applet ||
-	    (s->applet && MSG1(BOOL, s->applet, "isEqual:", id, applet)))
-		return;
-	assign_copy(&s->applet, applet);
-	rv_forget_cell(self);
-}
-
-static id
-rv_get_applet_icon(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->applet_icon;
-}
-
-static void
-rv_set_applet_icon(id self, SEL cmd, id icon)
-{
-	(void)cmd;
-	assign_copy(&rv_state(self)->applet_icon, icon);
-}
-
-static id
-rv_get_applet_label(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->applet_label;
-}
-
-static void
-rv_set_applet_label(id self, SEL cmd, id label)
-{
-	(void)cmd;
-	assign_copy(&rv_state(self)->applet_label, label);
-}
-
-static id
-rv_get_applet_color(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->applet_color;
-}
-
-static void
-rv_set_applet_color(id self, SEL cmd, id color)
-{
-	(void)cmd;
-	mak4_assign(&rv_state(self)->applet_color, color);
-}
-
-static BOOL
-rv_get_applet_hovered(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_state(self)->applet_hovered != 0;
-}
-
-static void
-rv_set_applet_hovered(id self, SEL cmd, BOOL hovered)
-{
-	(void)cmd;
-	rv_state(self)->applet_hovered = hovered != 0;
-}
-
-static const char *
-rv_applet_shown(id self, SEL cmd)
-{
-	struct rv_data *s = rv_state(self);
-
-	(void)cmd;
-	if (str_eq(s->applet, "controlcenter"))
-		return str_eq(s->applet_icon, "arrow-up") ? "arrow-up" :
-		                                            "arrow-down";
-	if (s->cell)
-		return tray_cell_icon(s->cell);
-	return s->applet_icon ? utf8(s->applet_icon) : "";
-}
-
-static BOOL
-rv_has_applet_layer(id self, SEL cmd)
-{
-	struct rv_data *s = rv_state(self);
-	id layer;
-
-	(void)cmd;
-	if (!s->applet || !(layer = MSG(id, self, "layer")))
-		return NO;
-	return MSG(id, layer, "contents") != nil ||
-	       (str_eq(s->applet, "controlcenter") &&
-	        mak4_count(MSG(id, layer, "sublayers")) > 0);
-}
-
-static void
-rv_configure_tray_item(id self, SEL cmd, id item, id pixels)
-{
-	struct rv_data *s = rv_state(self);
-	id v;
-
-	(void)cmd;
-	v = mak4_get(item, "pid");
-	s->owner = v ? MSG(int, v, "intValue") : 0;
-	v = mak4_get(item, "window");
-	s->source_window = v ? MSG(long, v, "integerValue") : 0;
-	assign_copy(&s->port, opt_str(mak4_get(item, "port")));
-	rv_set_pixels_scale(self, NULL, mak4_double(mak4_get(item, "scale")));
-	rv_set_raster(self, NULL, mak4_flag(mak4_get(item, "raster")));
-	rv_set_interactive(self, NULL,
-	                   mak4_flag(mak4_get(item, "interactive")));
-	rv_set_applet(self, NULL, mak4_panel_tray_applet(item));
-	assign_copy(&s->applet_icon,
-	            s->applet ? opt_str(mak4_get(item, "icon")) : nil);
-	if (s->applet && tray_applets_known(utf8(s->applet)) &&
-	    !str_eq(s->applet, "controlcenter"))
-		assign_copy(&s->applet_icon, nil);
-	assign_copy(&s->applet_label,
-	            s->applet_icon ? opt_str(mak4_get(item, "label")) : nil);
-	rv_set_pixels(self, NULL, s->raster && !s->applet ? pixels : nil);
-	mak4_tray_accessibility_metadata(self, item);
-}
-
-static void
-rv_draw_applet(id self, SEL cmd)
-{
-	struct rv_data *s = rv_state(self);
-	CGRect bounds;
-	CGFloat scale, win_scale;
-	CGImageRef image;
-	CGColorRef color;
-	id win, layer;
-
-	(void)cmd;
-	bounds = MSG(CGRect, self, "bounds");
-	if (!s->applet || CGRectIsEmpty(bounds))
-		return;
-	win = MSG(id, self, "window");
-	win_scale = win ? MSG(CGFloat, win, "backingScaleFactor") : 0;
-	scale = win_scale > 0 ? win_scale :
-	                        (s->pixels_scale > 0 ? s->pixels_scale : 1.0);
-	if (str_eq(s->applet, "controlcenter")) {
-		MSG1(void, self, "setWantsLayer:", BOOL, YES);
-		layer = MSG(id, self, "layer");
-		if (layer && MSG(id, layer, "contents"))
-			MSG1(void, layer, "setContents:", id, nil);
-		tray_expander_show(
-			layer, bounds.size.width, bounds.size.height, scale,
-			str_eq(s->applet_icon, "arrow-up"), s->applet_hovered);
+	struct rvd *s = RV(o);
+	CGPoint pt;
+	double dy = 0, dx = 0;
+	long cl = 1, btn = 0;
+	unsigned kc = 0;
+	UL t, i, n;
+	uint64_t m;
+	char hex[129] = "-", arg[320];
+	RETV(!TK(s));
+	pt = CVT(o, MSG(CGPoint, ev, "locationInWindow"), 0);
+	t = MSG(UL, ev, "type");
+	if (KB(s)) {
+		IF(t == 2 && HAS(mak4_bounds(o), pt), rvsrc(o));
 		return;
 	}
-	if (!s->cell && !(s->cell = tray_cell_new()))
-		return;
-	color = s->applet_color ? MSG(CGColorRef, s->applet_color, "CGColor") :
-	                          NULL;
-	image = tray_cell_draw(s->cell, utf8(s->applet), utf8(s->applet_icon),
-	                       utf8(s->applet_label), bounds.size.width,
-	                       bounds.size.height, scale, s->applet_hovered,
-	                       color);
-	if (!image)
-		return;
-	MSG1(void, self, "setWantsLayer:", BOOL, YES);
-	layer = MSG(id, self, "layer");
-	if (layer) {
-		MSG1(void, layer, "setContents:", id, (id)image);
-		MSG1(void, layer, "setContentsGravity:", id, kCAGravityResize);
-		MSG1(void, layer, "setContentsScale:", CGFloat, scale);
+	m = t < 64 ? 1ULL << t : 0;
+	if (t == 22) {
+		int p = MB(ev, "hasPreciseScrollingDeltas");
+		dy = MD(ev, p ? "scrollingDeltaY" : "deltaY");
+		dx = MD(ev, p ? "scrollingDeltaX" : "deltaX");
+	} else if (m & 0x600001eULL)
+		cl = ML(ev, "clickCount"), btn = ML(ev, "buttonNumber");
+	else if (m & 0x80000c0ULL)
+		btn = ML(ev, "buttonNumber");
+	else if (m & 0x1c00ULL)
+		kc = MSG(unsigned short, ev, "keyCode");
+	if (t == 10 || t == 11) {
+		id ch = MID(ev, "characters"),
+		   d = mak4_length(ch) ?
+		               MSG1(id, ch, "dataUsingEncoding:", UL, 4) :
+		               0;
+		const unsigned char *b =
+			d ? MSG(const unsigned char *, d, "bytes") : 0;
+		n = d ? MSG(UL, d, "length") : 0, n = n > 64 ? 64 : n;
+		REP(i, n) snprintf(hex + i * 2, 3, "%02x", b[i]);
 	}
-	CGImageRelease(image);
-}
-
-static BOOL
-rv_accepts_first_mouse(id self, SEL cmd, id event)
-{
-	(void)self;
-	(void)cmd;
-	(void)event;
-	return YES;
-}
-
-static BOOL
-rv_accepts_first_responder(id self, SEL cmd)
-{
-	(void)cmd;
-	return rv_takes_input(rv_state(self)) != 0;
-}
-
-static id
-rv_hit_test(id self, SEL cmd, CGPoint point)
-{
-	(void)cmd;
-	return rv_takes_input(rv_state(self)) &&
-	                       CGRectContainsPoint(MSG(CGRect, self, "frame"),
-	                                           point) ?
-	               self :
-	               nil;
-}
-
-static void
-rv_select_input_source(id self, SEL cmd, id item)
-{
-	(void)self;
-	(void)cmd;
-	TISSelectInputSource(
-		(TISInputSourceRef)MSG(id, item, "representedObject"));
-}
-
-static void
-log_exception(id exc, void *ctx)
-{
-	const char *where = ctx;
-	id reason = exc ? MSG(id, exc, "reason") : nil;
-	const char *text = utf8(reason);
-
-	fprintf(stderr, "Panel exception (%s): %s\n", where,
-	        text ? text : "unknown");
-}
-
-struct input_sources_ctx {
-	id self;
-	BOOL result;
-};
-
-static void
-show_input_sources_body(void *ctx)
-{
-	struct input_sources_ctx *c = ctx;
-	id self = c->self;
-	struct rv_data *s = rv_state(self);
-	const void *keys[2] = { kTISPropertyInputSourceCategory,
-	                        kTISPropertyInputSourceIsSelectCapable };
-	const void *vals[2] = { kTISCategoryKeyboardInputSource,
-	                        kCFBooleanTrue };
-	CFDictionaryRef filter;
-	id sources __attribute__((cleanup(mak4_releasing))) = nil;
-	id current __attribute__((cleanup(mak4_releasing))) = nil;
-	id menu __attribute__((cleanup(mak4_releasing))) = nil;
-	id win, scr, source, title, item;
-	unsigned long i, n;
-	CGRect bounds, slot, sframe;
-	CGSize msize;
-	CGFloat edge;
-
-	filter = CFDictionaryCreate(NULL, keys, vals, 2,
-	                            &kCFTypeDictionaryKeyCallBacks,
-	                            &kCFTypeDictionaryValueCallBacks);
-	if (filter) {
-		sources = (id)TISCreateInputSourceList(filter, false);
-		CFRelease(filter);
-	}
-	current = (id)TISCopyCurrentKeyboardInputSource();
-	win = MSG(id, self, "window");
-	scr = win ? MSG(id, win, "screen") : nil;
-	if (!mak4_count(sources) || !scr || !s->popup_edge)
-		return;
-	menu = MSG(id, CLS("NSMenu"), "new");
-	n = mak4_count(sources);
-	for (i = 0; i < n; i++) {
-		source = mak4_at(sources, i);
-		title = (id)TISGetInputSourceProperty(
-			(TISInputSourceRef)source, kTISPropertyLocalizedName);
-		if (!mak4_length(title))
-			continue;
-		item = MSG3(id, menu,
-		            "addItemWithTitle:action:keyEquivalent:", id,
-		            title, SEL, sel_registerName("selectInputSource:"),
-		            id, STR(""));
-		MSG1(void, item, "setTarget:", id, self);
-		MSG1(void, item, "setRepresentedObject:", id, source);
-		MSG1(void, item, "setState:", long,
-		     current &&MSG1(BOOL, source, "isEqual:", id, current) ?
-		             1 :
-		             0);
-	}
-	if (!MSG(long, menu, "numberOfItems"))
-		return;
-	bounds = MSG(CGRect, self, "bounds");
-	slot = MSG1(CGRect, win, "convertRectToScreen:", CGRect,
-	            MSG2(CGRect, self, "convertRect:toView:", CGRect, bounds,
-	                 id, nil));
-	mak4_popup_menu_prepare(menu);
-	msize = MSG(CGSize, menu, "size");
-	edge = s->popup_edge();
-	sframe = MSG(CGRect, scr, "frame");
-	c->result =
-		mak4_popup_menu_present(
-			menu, CGRectGetMidX(slot) - msize.width / 2.0, edge,
-			CGRectGetMidY(slot) >= CGRectGetMidY(sframe)) != 0;
-}
-
-static void
-log_sources_exception(id exc, void *ctx)
-{
-	(void)ctx;
-	log_exception(exc, "showInputSources");
-}
-
-static BOOL
-rv_show_input_sources(id self, SEL cmd)
-{
-	struct input_sources_ctx ctx = { self, NO };
-
-	(void)cmd;
-	if (mak4_try_catch(show_input_sources_body, &ctx,
-	                   log_sources_exception))
-		return NO;
-	return ctx.result;
-}
-
-static void
-rv_update_tracking_areas(id self, SEL cmd)
-{
-	struct objc_super super = { self, mak4_tray_accessible_view_class() };
-	id areas = MSG(id, self, "trackingAreas"), area, raw;
-	unsigned long i, n = mak4_count(areas);
-
-	for (i = 0; i < n; i++) {
-		area = mak4_at(areas, i);
-		if (MSG(id, area, "owner") == self)
-			MSG1(void, self, "removeTrackingArea:", id, area);
-	}
-	if (rv_takes_input(rv_state(self))) {
-		raw = MSG(id, CLS("NSTrackingArea"), "alloc");
-		area = MSG4(id, raw,
-		            "initWithRect:options:owner:userInfo:", CGRect,
-		            CGRectZero, unsigned long, TRACK_OPTS, id, self,
-		            id, nil);
-		MSG1(void, self, "addTrackingArea:", id, area);
-		CFRelease(area);
-	}
-	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
-}
-
-static void
-hex_characters(id event, char out[129])
-{
-	unsigned long type = MSG(unsigned long, event, "type");
-	id chars, data;
-	const unsigned char *bytes;
-	unsigned long i, n;
-
-	out[0] = '-';
-	out[1] = '\0';
-	if (type != EV_KEY_DOWN && type != EV_KEY_UP)
-		return;
-	chars = MSG(id, event, "characters");
-	if (!mak4_length(chars))
-		return;
-	data = MSG1(id, chars, "dataUsingEncoding:", unsigned long,
-	            UTF8_ENCODING);
-	n = data ? MSG(unsigned long, data, "length") : 0;
-	if (!n)
-		return;
-	bytes = MSG(const unsigned char *, data, "bytes");
-	if (n > 64)
-		n = 64;
-	for (i = 0; i < n; i++)
-		snprintf(out + i * 2, 3, "%02x", bytes[i]);
-}
-
-struct forward_ctx {
-	id self;
-	id event;
-};
-
-static void
-forward_body(void *ctx)
-{
-	struct forward_ctx *c = ctx;
-	id self = c->self, event = c->event;
-	struct rv_data *s = rv_state(self);
-	CGPoint point;
-	double dy = 0, dx = 0, ts;
-	long clicks = 1, button = 0;
-	unsigned keycode = 0;
-	unsigned long type, mods;
-	char hex[129], arg[320];
-
-	if (!rv_takes_input(s))
-		return;
-	point = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint,
-	             MSG(CGPoint, event, "locationInWindow"), id, nil);
-	type = MSG(unsigned long, event, "type");
-	if (rv_local_keyboard(s)) {
-		if (type == EV_LEFT_UP &&
-		    CGRectContainsPoint(MSG(CGRect, self, "bounds"), point))
-			rv_show_input_sources(self, NULL);
-		return;
-	}
-	switch (type) {
-	case EV_SCROLL:
-		if (MSG(BOOL, event, "hasPreciseScrollingDeltas")) {
-			dy = MSG(CGFloat, event, "scrollingDeltaY");
-			dx = MSG(CGFloat, event, "scrollingDeltaX");
-		} else {
-			dy = MSG(CGFloat, event, "deltaY");
-			dx = MSG(CGFloat, event, "deltaX");
-		}
-		break;
-	case EV_LEFT_DOWN:
-	case EV_LEFT_UP:
-	case EV_RIGHT_DOWN:
-	case EV_RIGHT_UP:
-	case EV_OTHER_DOWN:
-	case EV_OTHER_UP:
-		clicks = MSG(long, event, "clickCount");
-		button = MSG(long, event, "buttonNumber");
-		break;
-	case EV_LEFT_DRAG:
-	case EV_RIGHT_DRAG:
-	case EV_OTHER_DRAG:
-		button = MSG(long, event, "buttonNumber");
-		break;
-	case EV_KEY_DOWN:
-	case EV_KEY_UP:
-	case EV_FLAGS_CHANGED:
-		keycode = MSG(unsigned short, event, "keyCode");
-		break;
-	default:
-		break;
-	}
-	ts = MSG(double, event, "timestamp");
-	mods = MSG(unsigned long, event, "modifierFlags");
-	hex_characters(event, hex);
 	snprintf(arg, sizeof(arg),
-	         "%ld %lu %.3f %.3f %.6f %.3f %.3f %ld %ld %lu %u %s",
-	         s->source_window, type, point.x, point.y, ts, dy, dx, clicks,
-	         button, mods, keycode, hex);
-	rv_send_status_cmd(self, NULL, "remote-input", STR(arg));
+	         "%ld %lu %.3f %.3f %.6f %.3f %.3f %ld %ld %lu %u %s", s->win,
+	         t, pt.x, pt.y, MD(ev, "timestamp"), dy, dx, cl, btn,
+	         MSG(UL, ev, "modifierFlags"), kc, hex);
+	rvsend(o, "remote-input", STR(arg));
 }
-
 static void
-log_forward_exception(id exc, void *ctx)
+rv_id1(id o, SEL c, id v)
 {
-	(void)ctx;
-	log_exception(exc, "remote forward");
-}
-
-static void
-rv_forward(id self, SEL cmd, id event)
-{
-	struct forward_ctx ctx = { self, event };
-
-	(void)cmd;
-	mak4_try_catch(forward_body, &ctx, log_forward_exception);
-}
-
-static void
-rv_hover_changed(id self, BOOL hovered, id event)
-{
-	struct rv_data *s = rv_state(self);
-
-	if (s->applet) {
-		s->applet_hovered = hovered != 0;
-		rv_draw_applet(self, NULL);
+	struct rvd *s = RV(o);
+	id l;
+	if (Q("setPort:"))
+		C(&s->port, v);
+	else if (Q("setAppletColor:"))
+		A(&s->col, v);
+	else if (Q("setStatusCommand:") || Q("setPopupEdge:"))
+		mak4_assign_block(Q("setStatusCommand:") ? (void *)&s->scmd :
+		                                           (void *)&s->edge,
+		                  v);
+	else if (Q("setPixels:")) {
+		RETV(s->px == v);
+		A(&s->px, v), tray_cell_free(s->cell), s->cell = 0;
+		tray_expander_clear(LR(o)),
+			IF(v, SB(o, "setWantsLayer:", YES));
+		if ((l = LR(o)))
+			S1(l, "setContents:", v),
+				S1(l, "setContentsGravity:", kCAGravityCenter),
+				SF(l,
+				   "setContentsScale:", s->sc > 0 ? s->sc : 1);
+	} else if (Q("selectInputSource:"))
+		TISSelectInputSource((TISRef)MID(v, "representedObject"));
+	else {
+		void (^go)(void) = ^{
+		  rvfwd(o, v);
+		};
+		void (^ex)(id) = ^(id e) {
+		  LOGX(e, "remote forward");
+		};
+		IF(s->ap && (Q("mouseEntered:") || Q("mouseExited:")),
+		   (s->hov = Q("mouseEntered:"), rv_v(o, S("drawApplet"))));
+		mak4_try_block(go, ex);
 	}
-	rv_forward(self, NULL, event);
 }
-
 static void
-rv_mouse_entered(id self, SEL cmd, id event)
+rvcfg(id o, SEL c, id it, id px)
 {
-	(void)cmd;
-	rv_hover_changed(self, YES, event);
-}
-
-static void
-rv_mouse_exited(id self, SEL cmd, id event)
-{
-	(void)cmd;
-	rv_hover_changed(self, NO, event);
-}
-
-static Class
-init_rv_class(void *stub, uintptr_t arg)
-{
-	static const char *const fwd_sels[] = { "mouseDown:",
-	                                        "mouseUp:",
-	                                        "mouseDragged:",
-	                                        "mouseMoved:",
-	                                        "rightMouseDown:",
-	                                        "rightMouseUp:",
-	                                        "rightMouseDragged:",
-	                                        "otherMouseDown:",
-	                                        "otherMouseUp:",
-	                                        "otherMouseDragged:",
-	                                        "scrollWheel:",
-	                                        "keyDown:",
-	                                        "keyUp:",
-	                                        "flagsChanged:" };
-	Class type, parent;
-	size_t i;
-
-	(void)stub;
-	(void)arg;
-	if (rv_class)
-		return rv_class;
-	if ((type = objc_lookUpClass("MAK4RemoteSurfaceView"))) {
-		rv_offset = ivar_getOffset(
-			class_getInstanceVariable(type, "data"));
-		rv_class = type;
-		return type;
+	struct rvd *s = RV(o);
+	WeakBox w = s->wk;
+	int had = TK(s);
+	id v, ap, l;
+	double sc = MDB(G(it, "scale"));
+	(void)c, s->own = (v = G(it, "pid")) ? MSG(int, v, "intValue") : 0;
+	s->win = mak4_int(G(it, "window")), C(&s->port, OSTR(G(it, "port")));
+	IF(s->sc != sc && ((s->sc = sc), s->px && !s->ap && (l = LR(o))),
+	   SF(l, "setContentsScale:", sc > 0 ? sc : 1));
+	s->rst = MFL(G(it, "raster")), s->itr = MFL(G(it, "interactive"));
+	if (had != TK(s)) {
+		BOOL (^pr)(void) = TK(s) ?
+		                           ^BOOL {
+					     return rvax(w, 0);
+					   } :
+		                           0;
+		BOOL (^cr)(id) = TK(s) ?
+		                         ^BOOL(id idn) {
+					   return rvax(w, idn);
+					 } :
+		                         0;
+		MV(o, "updateTrackingAreas"),
+			MV1(o, "setTrayPress:", BOOL(^)(void), pr);
+		MV1(o, "setTrayControlRequest:", BOOL(^)(id), cr);
 	}
-	parent = mak4_tray_accessible_view_class();
-	if (!parent)
-		return Nil;
-	type = objc_allocateClassPair(parent, "MAK4RemoteSurfaceView", 0);
-	if (!type)
-		return Nil;
-	if (!mak4_class_ivar(type, "data", sizeof(struct rv_data),
-	                     "{Mak4RemoteSurfaceView=}") ||
-	    !mak4_class_method(type, "initWithFrame:", (IMP)rv_init_frame,
-	                       NULL) ||
-	    !mak4_class_method(type, "dealloc", (IMP)rv_dealloc, NULL) ||
-	    !mak4_class_method(type, "isOpaque", (IMP)rv_no, NULL) ||
-	    !mak4_class_method(type, "wantsUpdateLayer", (IMP)rv_yes, NULL) ||
-	    !mak4_class_method(type, "updateLayer", (IMP)rv_update_layer,
-	                       NULL) ||
-	    !mak4_class_method(type, "owner", (IMP)rv_get_owner, "i@:") ||
-	    !mak4_class_method(type, "setOwner:", (IMP)rv_set_owner, "v@:i") ||
-	    !mak4_class_method(type, "sourceWindow", (IMP)rv_get_source_window,
-	                       "q@:") ||
-	    !mak4_class_method(type, "setSourceWindow:",
-	                       (IMP)rv_set_source_window, "v@:q") ||
-	    !mak4_class_method(type, "port", (IMP)rv_get_port, "@@:") ||
-	    !mak4_class_method(type, "setPort:", (IMP)rv_set_port, "v@:@") ||
-	    !mak4_class_method(type, "statusCommand", (IMP)rv_get_status_cmd,
-	                       "@?@:") ||
-	    !mak4_class_method(type, "setStatusCommand:",
-	                       (IMP)rv_set_status_cmd, "v@:@?") ||
-	    !mak4_class_method(type, "sendStatusCommand:argument:",
-	                       (IMP)rv_send_status_cmd, "B@:*@") ||
-	    !mak4_class_method(type, "pixels", (IMP)rv_get_pixels, "@@:") ||
-	    !mak4_class_method(type, "setPixels:", (IMP)rv_set_pixels,
-	                       "v@:@") ||
-	    !mak4_class_method(type, "pixelsScale", (IMP)rv_get_pixels_scale,
-	                       "d@:") ||
-	    !mak4_class_method(type, "setPixelsScale:",
-	                       (IMP)rv_set_pixels_scale, "v@:d") ||
-	    !mak4_class_method(type, "raster", (IMP)rv_get_raster, "B@:") ||
-	    !mak4_class_method(type, "setRaster:", (IMP)rv_set_raster,
-	                       "v@:B") ||
-	    !mak4_class_method(type, "interactive", (IMP)rv_get_interactive,
-	                       "B@:") ||
-	    !mak4_class_method(type, "setInteractive:",
-	                       (IMP)rv_set_interactive, "v@:B") ||
-	    !mak4_class_method(type, "popupEdge", (IMP)rv_get_popup_edge,
-	                       "@?@:") ||
-	    !mak4_class_method(type, "setPopupEdge:", (IMP)rv_set_popup_edge,
-	                       "v@:@?") ||
-	    !mak4_class_method(type, "applet", (IMP)rv_get_applet, "@@:") ||
-	    !mak4_class_method(type, "setApplet:", (IMP)rv_set_applet,
-	                       "v@:@") ||
-	    !mak4_class_method(type, "appletIcon", (IMP)rv_get_applet_icon,
-	                       "@@:") ||
-	    !mak4_class_method(type, "setAppletIcon:", (IMP)rv_set_applet_icon,
-	                       "v@:@") ||
-	    !mak4_class_method(type, "appletLabel", (IMP)rv_get_applet_label,
-	                       "@@:") ||
-	    !mak4_class_method(type, "setAppletLabel:",
-	                       (IMP)rv_set_applet_label, "v@:@") ||
-	    !mak4_class_method(type, "appletColor", (IMP)rv_get_applet_color,
-	                       "@@:") ||
-	    !mak4_class_method(type, "setAppletColor:",
-	                       (IMP)rv_set_applet_color, "v@:@") ||
-	    !mak4_class_method(type, "appletHovered",
-	                       (IMP)rv_get_applet_hovered, "B@:") ||
-	    !mak4_class_method(type, "setAppletHovered:",
-	                       (IMP)rv_set_applet_hovered, "v@:B") ||
-	    !mak4_class_method(type, "appletShown", (IMP)rv_applet_shown,
-	                       "r*@:") ||
-	    !mak4_class_method(type, "configureTrayItem:pixels:",
-	                       (IMP)rv_configure_tray_item, "v@:@@") ||
-	    !mak4_class_method(type, "hasAppletLayer",
-	                       (IMP)rv_has_applet_layer, "B@:") ||
-	    !mak4_class_method(type, "drawApplet", (IMP)rv_draw_applet,
-	                       "v@:") ||
-	    !mak4_class_method(type, "acceptsFirstMouse:",
-	                       (IMP)rv_accepts_first_mouse, NULL) ||
-	    !mak4_class_method(type, "acceptsFirstResponder",
-	                       (IMP)rv_accepts_first_responder, NULL) ||
-	    !mak4_class_method(type, "hitTest:", (IMP)rv_hit_test, NULL) ||
-	    !mak4_class_method(type, "selectInputSource:",
-	                       (IMP)rv_select_input_source, "v@:@") ||
-	    !mak4_class_method(type, "showInputSources",
-	                       (IMP)rv_show_input_sources, "B@:") ||
-	    !mak4_class_method(type, "updateTrackingAreas",
-	                       (IMP)rv_update_tracking_areas, NULL) ||
-	    !mak4_class_method(type, "forward:", (IMP)rv_forward, "v@:@") ||
-	    !mak4_class_method(type, "mouseEntered:", (IMP)rv_mouse_entered,
-	                       NULL) ||
-	    !mak4_class_method(type, "mouseExited:", (IMP)rv_mouse_exited,
-	                       NULL)) {
-		objc_disposeClassPair(type);
-		return Nil;
-	}
-	for (i = 0; i < sizeof(fwd_sels) / sizeof(*fwd_sels); i++) {
-		if (!mak4_class_method(type, fwd_sels[i], (IMP)rv_forward,
-		                       NULL)) {
-			objc_disposeClassPair(type);
-			return Nil;
-		}
-	}
-	objc_registerClassPair(type);
-	rv_offset = ivar_getOffset(class_getInstanceVariable(type, "data"));
-	rv_class = type;
-	return type;
+	if ((ap = mak4_panel_tray_applet(it), s->ap != ap && !MEQ(s->ap, ap)))
+		C(&s->ap, ap), tray_cell_free(s->cell),
+			s->cell = 0, tray_expander_clear((l = LR(o))),
+			IF(!s->px && l, S1(l, "setContents:", 0));
+	C(&s->ic, s->ap && (!tray_applets_known(MCS(s->ap)) ||
+	                    MQS(s->ap, "controlcenter")) ?
+	                  OSTR(G(it, "icon")) :
+	                  0);
+	C(&s->lb, s->ic ? OSTR(G(it, "label")) : 0);
+	rv_id1(o, S("setPixels:"), s->rst && !s->ap ? px : 0);
+	mak4_tray_accessibility_metadata(o, it);
 }
-
-Class
-mak4_remote_surface_view_class(void)
-{
-	return init_rv_class(NULL, 0);
-}
-
-const struct objc_class_stub mak4_remote_surface_view_stub __asm(
-	"_OBJC_CLASS_$_MAK4RemoteSurfaceView") = { 1, init_rv_class };
+FN(static Class, iax, (void *st, uintptr_t a),
+   static const struct md
+           ms[] = { E(vinit, "initWithFrame:"), E(vhit, "hitTest:"),
+                    E(ryes1, "acceptsFirstMouse:"), E(axsz, "setFrameSize:"),
+                    E(vbool, "B@:|isOpaque wantsUpdateLayer "
+                             "isAccessibilityElement showsOwner"),
+                    E(ax_v, "v@:|dealloc viewDidChangeBackingProperties "
+                            "updateTrackingAreas "
+                            "updateLayer cancelMenu finishMenuWork clear"),
+                    E(ax_id1,
+                      "v@:@|mouseEntered: mouseExited: mouseDown: setFont: "
+                      "setForeground: setHighlightedText: setPanelAssets: "
+                      "showItems:"),
+                    E(vget, "@@:|foreground"),
+                    E(axgf, "d@:|contentLeft menuEnd"),
+                    E(axsl, "v@:d|setContentLeft:"),
+                    E(ax_own,
+                      "v@:@@qqd|showOwnerTitles:port:window:open:offset:") };
+   return (void)st, (void)a,
+          dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms, 11);)
+FN(static Class, irv, (void *st, uintptr_t a),
+   static const struct md ms
+           [] = { E(vinit, "initWithFrame:"), E(vhit, "hitTest:"),
+                  E(ryes1, "acceptsFirstMouse:"),
+                  E(vbool,
+                    "B@:|isOpaque wantsUpdateLayer acceptsFirstResponder "
+                    "raster interactive hasAppletLayer"),
+                  E(rv_v,
+                    "v@:|dealloc updateLayer updateTrackingAreas drawApplet"),
+                  E(rvgo, "i@:|owner"), E(rvso, "v@:i|setOwner:"),
+                  E(rvgw, "q@:|sourceWindow"),
+                  E(rvsw, "v@:q|setSourceWindow:"),
+                  E(vget, "@@:|port pixels applet"),
+                  E(vget, "@?@:|statusCommand popupEdge"),
+                  E(rv_id1, "v@:@?|setStatusCommand: setPopupEdge:"),
+                  E(rv_id1, "v@:@|setPort: setPixels: setAppletColor: "
+                            "selectInputSource: "
+                            "mouseEntered: mouseExited: mouseDown: mouseUp: "
+                            "mouseDragged: "
+                            "mouseMoved: rightMouseDown: rightMouseUp: "
+                            "rightMouseDragged: "
+                            "otherMouseDown: otherMouseUp: otherMouseDragged: "
+                            "scrollWheel: "
+                            "keyDown: keyUp: flagsChanged:"),
+                  E(rvsh, "r*@:|appletShown"),
+                  E(rvcfg, "v@:@@|configureTrayItem:pixels:") };
+   Class p;
+   return (void)st, (void)a,
+          cls[4]    ? cls[4] :
+          (p = SUP) ? dcls(4, class_getName(p), "MAK4RemoteSurfaceView",
+                           sizeof(struct rvd), ms, 15) :
+                      0;)
+FN(Class, mak4_ax_menu_view_class, (void), return iax(0, 0);)
+FN(Class, mak4_remote_surface_view_class, (void), return irv(0, 0);)
+MAK4_CLASS_STUB(mak4_ax_menu_view_stub, "MAK4AXMenuView", iax);
+MAK4_CLASS_STUB(mak4_remote_surface_view_stub, "MAK4RemoteSurfaceView", irv);

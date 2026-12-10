@@ -58,9 +58,10 @@ build/foldericon-core: src/foldericon.c src/icon-cache.h src/icon-bitmap.h src/u
 build/menubar-bar build/menubar-status: src/menubar/menubar-ipc.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-grid.o
 build/menubar-bar-test build/panel-items: src/panel/applet-hover.h src/panel/icon-highlight.h
-build/panel-items: src/panel/window-moves.h build/window-moves.o src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-events.h
+build/panel-items: src/panel/window-moves.h src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-events.h
+build/panel-items: src/menubar/reveal-state.h
 build/window-events-live-test: tests/window-events-live.c src/panel/window-events.h build/window-events.o build/objc-try.o
-	$(C99S) -fblocks -fexceptions tests/window-events-live.c build/window-events.o build/objc-try.o -framework AppKit -lobjc -o $@
+	$(C99S) -fblocks -fexceptions tests/window-events-live.c build/window-events.o build/objc-try.o -framework AppKit -framework ApplicationServices -lobjc -o $@
 .PHONY: test-window-events test-native-menu-frames
 test-window-events: build/window-events-live-test
 	./build/window-events-live-test
@@ -117,8 +118,8 @@ build/dock-daemon-contract: tests/dock-daemon.c src/dock/protocol.h src/dock/nat
 test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
 	./build/dock-daemon-contract "$(CURDIR)/build/mak4-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
 build/dock-badges.o: src/panel/dock-badges.c src/panel/dock-badges.h src/panel/dock-session.h src/panel/minimize-targets.h src/digest.h src/dock/call.h src/dock/minimize-target.h src/objc.h | build
-build/dock-menu-test: tests/dock-menu.c build/dock-items.o build/app-menu.o build/task-port.o src/panel/dock-items.h src/panel/dock-options.h src/dock/app-menu.h src/panel/app-windows.h build/window-spaces.o | build
-	$(C99S) tests/dock-menu.c build/dock-items.o build/app-menu.o build/task-port.o build/window-spaces.o -framework AppKit -framework ApplicationServices -lobjc -o $@
+build/dock-menu-test: tests/dock-menu.c build/dock-items.o build/app-menu.o build/task-port.o src/panel/dock-items.h src/panel/dock-options.h src/dock/app-menu.h src/panel/app-windows.h build/window-query.o | build
+	$(C99S) tests/dock-menu.c build/dock-items.o build/app-menu.o build/task-port.o build/window-query.o -framework AppKit -framework ApplicationServices -lobjc -o $@
 
 .PHONY: test-dock-menu
 test-dock-menu: build/dock-menu-test
@@ -383,13 +384,13 @@ assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | kde-so
 	$(THEME_ENV) ./build/icon-export icons --icons "$(ICON_THEME)" --plasma "$(PLASMA_DIR)" $(if $(THEME_COLORS),--colors "$(THEME_COLORS)") --out assets/icons places/folder places/start-here-kde
 
 # --- tests (no privileged writes) ---
-build/surface.o: src/menubar/surface.c src/objc.h src/objc-hook.h src/dock/frame.h src/menubar/image-uuid.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-query.h src/panel/window-spaces.h
-build/menubar-ipc.o: src/menubar/menubar-ipc.c src/objc.h src/menubar/menubar-ipc.h src/menubar/remote.h src/menubar/command-reply.h src/menubar/menu-control.h
+build/surface.o: src/menubar/surface.c src/objc.h src/objc-hook.h src/dock/frame.h src/dock/frame-piece.h src/menubar/image-uuid.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-query.h src/panel/window-spaces.h
+build/menubar-ipc.o: src/menubar/menubar-ipc.c src/objc.h src/menubar/menubar-ipc.h src/menubar/remote.h
 MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/popup.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
-build/panel-background-test: tests/panel-background.c src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-spaces.o build/window-query.o
-	$(C99) -fblocks -fexceptions tests/panel-background.c build/menu-panel.o build/window-spaces.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
+build/panel-background-test: tests/panel-background.c src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
+	$(C99) -fblocks -fexceptions tests/panel-background.c build/menu-panel.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
 
 # Fast checks: no foreground app, safe to run while working.
 build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h build/native-titles.o build/image-uuid.o | build
@@ -469,34 +470,16 @@ build/preview-test: tests/preview.c src/finder/preview.c src/finder/preview.h sr
 # System applets and expander the panel draws from state (src/panel/tray-applets.c).
 TRAY_APPLETS := build/tray-applets.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework CoreWLAN -framework Foundation -framework ImageIO -framework IOBluetooth -framework IOKit -framework QuartzCore -lobjc
-PANEL_TRAY := $(TRAY_APPLETS) build/status-record.o build/status-launch.o build/tray-grid.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/update-schedule.o build/owner-watch.o build/window-events.o build/status-notice.o
-PANEL_TRAY += build/input-region.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/reveal-events.o build/dock-call.o build/dock-badges.o build/menu-query.o build/native-overview.o build/remote-view.o
-PANEL_TRAY += build/notification-owner.o build/status-startup.o build/menu-actions.o build/ax-menu-view.o build/status-discovery.o
-build/input-region.o: src/panel/input-region.c src/panel/input-region.h
-build/reveal-events.o: src/panel/reveal-events.c src/panel/reveal-events.h
-build/space-fronts.o: src/panel/space-fronts.c src/panel/space-fronts.h src/panel/space-state.h src/panel/window-spaces.h src/menubar/spaces.h src/objc.h
-build/window-spaces.o: src/panel/window-spaces.c src/panel/window-spaces.h src/menubar/skylight-build.h
-build/space-state.o: src/panel/space-state.c src/panel/space-state.h src/panel/docking.h src/panel/space-reveal.h
+PANEL_TRAY := $(TRAY_APPLETS) build/status-launch.o build/tray-grid.o build/tray-layout.o build/tray-accessibility.o build/update-schedule.o build/window-events.o
+PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/native-overview.o build/remote-view.o
+PANEL_TRAY += build/notification-owner.o build/status-discovery.o
+build/space-state.o: src/panel/space-state.c src/panel/space-state.h src/panel/docking.h src/panel/space-fronts.h src/panel/space-reveal.h src/panel/reveal-events.h src/panel/window-query.h src/menubar/spaces.h src/menubar/skylight-build.h src/objc.h
 build/panel-items: src/panel/space-state.h
-build/menu-query.o: src/panel/menu-query.c src/panel/menu-query.h
-build/menu-actions.o: src/panel/menu-actions.c src/panel/menu-actions.h
-build/ax-menu-view.o: src/panel/ax-menu-view.c src/panel/ax-menu-view.h src/panel/menu-actions.h src/menubar/remote.h
-build/panel-items: src/panel/ax-menu-view.h
-build/panel-items: src/panel/menu-query.h
-build/docking.o: src/panel/docking.c src/panel/docking.h
-build/panel-items: build/docking.o src/panel/docking.h src/panel/dock-session.h
+build/panel-items: src/panel/ax-menu-view.h src/panel/menu-query.h
+build/panel-items: src/panel/docking.h src/panel/dock-session.h
 build/window-events.o: src/panel/window-events.c src/panel/window-events.h src/menubar/skylight-build.h
-build/owner-watch.o: src/panel/owner-watch.c src/panel/owner-watch.h src/panel/status-record.h
-build/status-notice.o: src/panel/status-notice.c src/panel/status-notice.h src/menubar/skylight-build.h
 build/update-schedule.o: src/panel/update-schedule.c src/panel/update-schedule.h
-build/source-layout-bridge.o: src/panel/source-layout.c src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h
-build/source-layout-state.o: src/panel/source-layout-state.c src/panel/source-layout-state.h
-build/retired-keys.o: src/panel/retired-keys.c src/panel/retired-keys.h
-build/source-layout.o: build/source-layout-bridge.o build/source-layout-state.o build/retired-keys.o
-	ld -arch $(ARCH) -r -keep_private_externs build/source-layout-bridge.o build/source-layout-state.o build/retired-keys.o -o $@
-build/composition-cache.o: src/panel/composition-cache.c src/panel/composition-cache.h src/panel/retired-keys.h
-build/window-query.o: src/panel/window-query.c src/panel/window-query.h
-build/fade-sources.o: src/panel/fade-sources.c src/panel/fade-sources.h src/panel/window-query.h
+build/window-query.o: src/panel/window-query.c src/panel/window-query.h src/menubar/skylight-build.h
 build/status-ax.o: src/menubar/status-ax.c src/objc.h src/menubar/status-ax.h
 build/tray-accessibility.o: src/panel/tray-accessibility.c src/panel/tray-accessibility.h
 build/status-accessibility-runtime-test: tests/status-accessibility-runtime.m build/status-transport.o build/tray-accessibility.o
@@ -509,7 +492,6 @@ build/tray-grid.o: src/panel/tray-grid.c src/panel/tray-grid.h
 build/tray-layout.o: src/panel/tray-layout.c src/panel/tray-layout.h src/panel/tray-grid.h src/menubar/status-order.h
 build/tray-grid-test: tests/tray-grid.c build/tray-grid.o
 	$(C99) tests/tray-grid.c build/tray-grid.o -o $@
-build/status-record.o: src/panel/status-record.c src/panel/status-record.h src/process.h
 
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overview.h src/objc.h
@@ -519,14 +501,14 @@ test-suite: test-native-overview
 
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/native-overview.o build/panel-background.o
 build/panel-background.o: src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/objc.h src/objc-hook.h
-build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
+build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/ax-menu-view.h src/panel/menu-query.h src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h src/panel/composition-cache.h src/panel/fade-sources.h src/panel/window-query.h src/menubar/remote.h src/menubar/popup-anchor.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
 build/panel-items: src/panel/remote-view.h build/remote-view.o
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/native-titles.o \
     build/menu-panel.o \
     build/menu-model.o build/native-events.o \
     build/work-area.o build/calls.o \
-    build/window-spaces.o build/window-query.o
+    build/window-query.o
 build/menubar-bar.dylib: $(BAR_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(BAR_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework CoreText -framework ColorSync -o $@
 build/bar.o: src/menubar/bar.c src/objc.h src/objc-hook.h src/inject/calls.h src/inject/unload.h src/menubar/command-reply.h src/menubar/menu-control.h src/menubar/menu-model.h src/menubar/native-events.h src/menubar/native-titles.h src/menubar/panel-geometry.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/remote.h src/menubar/spaces.h src/menubar/surface.h src/menubar/work-area.h
@@ -567,7 +549,7 @@ STATUS_OBJECTS := build/menu-panel.o \
     build/tray-grid.o build/status-render.o \
     build/status-windows.o \
     $(STATUS_MODELS) \
-    build/calls.o build/window-spaces.o build/window-query.o
+    build/calls.o build/window-query.o
 STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menubar/status-lifecycle.h \
     src/menubar/status-model.c src/menubar/status-model.h \
     src/menubar/status-ax.c src/menubar/status-ax.h \
@@ -610,17 +592,16 @@ build/status-transport-app-test: tests/status-transport-app.m build/status-trans
 test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib build/menubar-status build/menubar-status.dylib
 	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items: build/status-transport.o src/menubar/status-transport.h
-build/status-launch.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/exit-wait.h
-build/status-launch-fixture.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/exit-wait.h
+build/status-launch.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/status-startup.h src/panel/owner-watch.h src/panel/exit-wait.h src/process.h
+build/status-launch-fixture.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/status-startup.h src/panel/owner-watch.h src/panel/exit-wait.h src/process.h
 	$(C99S) -fblocks -Dproc_pidpath=fixture_proc_pidpath -c src/panel/status-launch.c -o $@
 build/status-launch-child: tests/status-launch-child.c | build
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/status-launch-child.c -o $@
-build/status-launch-test: tests/status-launch.c build/status-launch-fixture.o build/status-record.o build/exit-wait.o build/status-launch-child
-	$(C99S) tests/status-launch.c build/status-launch-fixture.o build/status-record.o build/exit-wait.o -framework Foundation -lobjc -o $@
-build/exit-wait.o: src/panel/exit-wait.c src/panel/exit-wait.h
-PANEL_TRAY += build/exit-wait.o
-build/exit-wait-test: tests/exit-wait.c build/exit-wait.o
-	$(C99) $< build/exit-wait.o -o $@
+build/status-launch-test: tests/status-launch.c build/status-launch-fixture.o build/util.o build/status-launch-child
+	$(C99S) -Wl,-dead_strip tests/status-launch.c build/status-launch-fixture.o build/util.o -framework Foundation -lobjc -o $@
+PANEL_TRAY += build/util.o
+build/exit-wait-test: tests/exit-wait.c build/util.o
+	$(C99) -Wl,-dead_strip tests/exit-wait.c build/util.o -o $@
 
 .PHONY: test-status-launch
 test-status-launch: build/status-launch-test build/exit-wait-test
@@ -698,11 +679,11 @@ build/menubar-control-port-test: tests/menubar-control-port.c build/menubar-ipc.
 	$(C99) tests/menubar-control-port.c build/menubar-ipc.o -framework Foundation -lobjc -o $@
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_OBJECTS := build/window-spaces.o build/app-menu.o build/task-port.o build/preview-metrics.o
+TASK_APPLET_OBJECTS := build/window-query.o build/app-menu.o build/task-port.o
 TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-windows.h src/panel/clock-renderer.h src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/icon-highlight.h src/dock/frame.h $(TASK_APPLET_OBJECTS)
 build/dock-items.o: src/panel/dock-items.c src/panel/dock-items.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-windows.h src/panel/window-spaces.h src/menubar/skylight-build.h
 build/task-applet.o: src/panel/task-applet.c src/panel/task-applet.h src/panel/dock-items.h src/panel/icon-highlight.h src/image.h src/text-line.h src/dock/frame.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/popup-anchor.h
-build/panel-preview.o: src/panel/preview.c src/panel/preview.h src/panel/task-applet.h src/panel/dock-items.h src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h src/objc.h src/objc-hook.h
+build/panel-preview.o: src/panel/preview.c src/panel/preview.h src/panel/task-applet.h src/panel/dock-items.h src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h src/objc.h src/objc-hook.h
 
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h src/objc.h src/asset-path.h src/menubar/panel-geometry.h src/menubar/surface.h
@@ -713,7 +694,7 @@ test-server-settings: build/panel-items
 build/host-state.o: src/panel/host-state.c src/panel/host-state.h src/menubar/spaces.h
 build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/host-state.h src/panel/docking.h src/menubar/reveal-state.h src/menubar/menu-notice.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/panel/preview.h src/menubar/panel-geometry.h src/menubar/native-overview.h src/asset-path.h
 build/panel-items: src/panel/items-cli.c src/panel/server-settings.h build/server-settings.o build/panel-host.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/objc-try.o | build
-	$(C99S) -fblocks -fexceptions src/panel/items-cli.c build/server-settings.o build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
+	$(C99S) -fblocks -fexceptions -Wl,-dead_strip src/panel/items-cli.c build/server-settings.o build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 .PHONY: test-panel-host
@@ -743,15 +724,14 @@ build/runtime-ctl-test: tests/runtime-ctl.c src/runtime-ctl.c src/runtime-ctl.h 
 test-runtime-ctl: build/runtime-ctl-test
 	./build/runtime-ctl-test
 test-suite: test-runtime-ctl
-build/panel-process-test: tests/panel-process.c src/panel/process.c src/panel/process.h src/panel/exit-wait.c src/panel/exit-wait.h | build
-	$(CC) -std=c99 -O2 -Wall -Wextra tests/panel-process.c src/panel/process.c src/panel/exit-wait.c -o $@
+build/panel-process-test: tests/panel-process.c src/panel/process.c src/panel/process.h src/util.c src/panel/exit-wait.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wl,-dead_strip tests/panel-process.c src/panel/process.c src/util.c -o $@
 build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h build/panel-ready.o | build
 	$(C99) $< build/panel-ready.o -o $@
 build/menubar-bar build/menubar-status build/window-buttons build/style-cache-test: src/panel/ready.h build/panel-ready.o
 build/panel-items: src/panel/ready.h build/panel-ready.o
 build/panel-ready.o: src/panel/ready.c src/panel/ready.h
-build/status-startup.o: src/panel/status-startup.c src/panel/status-startup.h src/panel/status-record.h
-build/panel-items: src/panel/status-startup.h build/status-startup.o
+build/panel-items: src/panel/status-startup.h
 build/mak4 build/mak4-cli-test build/mak4-lifecycle-test build/mak4-elevation-test build/theme-test: src/process.h
 
 .PHONY: test-panel-fallback
@@ -765,13 +745,12 @@ assets/tasks/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
 	src="$(PLASMA_DIR)/widgets/tasks.svg"; [ -f "$$src" ] || src="$(FALLBACK_DIR)/widgets/tasks.svg"; ./build/tasks-export "$$src" assets/tasks $(THEME_COLORS)
 build/panel-session: src/panel/session.c | build
 	$(CC) -std=c11 -O2 -Wall -Wextra src/panel/session.c -o $@
-build/preview-metrics.o: src/panel/preview-metrics.c src/panel/preview-metrics.h
 
 .PHONY: test-panel-preview test-panel-gpu
 test-panel-preview: build/panel-preview-test
 	MAK4_DATA_DIR=/nonexistent ./build/panel-preview-test "$(CURDIR)"
 build/panel-gpu-test: tests/panel-gpu.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) $(TASK_APPLET_DEPS) build/objc-try.o | build
-	$(C99S) -fexceptions -fblocks tests/panel-gpu.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(CACHE_LIBS) $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
+	$(C99S) -fexceptions -fblocks -Wl,-dead_strip tests/panel-gpu.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(CACHE_LIBS) $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 test-panel-gpu: build/panel-gpu-test
 	MAK4_DATA_DIR=/nonexistent ./build/panel-gpu-test "$(CURDIR)"
 test-suite: test-panel-gpu
@@ -779,8 +758,8 @@ test-suite: test-panel-gpu
 .PHONY: test-menu-layout
 test-menu-layout: build/menubar-bar-test build/menubar-bar.dylib
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
-build/panel-preview-test: tests/panel-preview.c build/panel-preview.o src/panel/preview.h src/menubar/surface.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/window-query.o build/objc-try.o | build
-	$(C99S) -fexceptions -fblocks tests/panel-preview.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/window-query.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
+build/panel-preview-test: tests/panel-preview.c build/panel-preview.o src/panel/preview.h src/menubar/surface.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/objc-try.o | build
+	$(C99S) -fexceptions -fblocks tests/panel-preview.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 build/status-discovery.o: src/panel/status-discovery.c src/panel/status-discovery.h src/menubar/notification-owner.h
 build/top-windows: src/top-windows.c build/status-discovery.o build/notification-owner.o | build
 	$(C99S) src/top-windows.c build/status-discovery.o build/notification-owner.o -framework AppKit -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation -o $@
@@ -791,8 +770,8 @@ build/panel-installed-test: tests/panel-installed.c | build
 .PHONY: test-panel-integrated
 test-panel-integrated: build/panel-installed-test
 	./build/panel-installed-test
-build/panel-reveal-live-test: tests/panel-reveal-live.c build/space-reveal.o src/panel/space-reveal.h | build
-	$(C99S) -fblocks tests/panel-reveal-live.c build/space-reveal.o -framework AppKit -lobjc -o $@
+build/panel-reveal-live-test: tests/panel-reveal-live.c build/space-state.o src/panel/space-reveal.h | build
+	$(C99S) -fblocks -Wl,-dead_strip tests/panel-reveal-live.c build/space-state.o -framework AppKit -lobjc -o $@
 .PHONY: test-panel-reveal test-panel-fullscreen
 test-panel-reveal: build/panel-reveal-live-test
 	pgrep -fl 'panel-items panel'
@@ -815,10 +794,9 @@ build/minimize-latency-fixture: scripts/minimize-latency.c | build
 test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement-client
 	luajit scripts/minimize-latency
 build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/dock-objc.h src/objc.h src/objc-hook.h src/inject/calls.h
-
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/remote-view.o build/task-applet.o build/panel-host.o
-OBJC_C := build/space-fronts.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/surface.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/composition-cache.o build/tray-applets.o build/tray-accessibility.o build/ax-menu-view.o build/panel-background.o build/panel-preview.o
+OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/surface.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(filter %.c,$^) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build
@@ -828,7 +806,6 @@ $(OBJC_C_TRY): build/objc-try.o | build
 build/objc-try.o: src/objc-try.S | build
 	$(CC) -arch $(ARCH) -c src/objc-try.S -o $@
 build/clock.o: src/panel/clock.c src/panel/clock-renderer.h src/panel/clock-line.h src/panel/presentation-cache.h src/panel/row-geometry.h src/text-line.h
-build/window-moves.o: src/panel/window-moves.c src/panel/window-moves.h
 build/menu-model.o build/native-titles.o: src/objc-hook.h
 build/popup-menu-test: tests/popup-menu.m build/popup.o
 	$(OBJCS) -fobjc-arc-exceptions tests/popup-menu.m build/popup.o -framework AppKit -o $@
@@ -841,11 +818,10 @@ build/popup-hold-test: tests/popup-hold.m build/popup.o
 build/menu-session-test: tests/menu-session.m src/menubar/menu-model.h build/native-events.o build/popup.o build/menu-model.o build/calls.o
 	$(OBJCS) -fobjc-arc-exceptions tests/menu-session.m build/native-events.o build/popup.o build/menu-model.o build/calls.o -framework AppKit -framework CoreText -o $@
 build/native-events.o: src/menubar/native-events.c src/objc.h src/menubar/native-events.h
-build/space-reveal.o: src/panel/space-reveal.c src/panel/space-reveal.h src/menubar/skylight-build.h
 
 # Own-process registration, with the installed panel's discovery left alone.
-build/status-notice-live-test: tests/status-notice-live.c build/status-notice.o
-	$(C99S) -fblocks tests/status-notice-live.c build/status-notice.o -framework AppKit -lobjc -o $@
+build/status-notice-live-test: tests/status-notice-live.c build/window-events.o
+	$(C99S) -fblocks tests/status-notice-live.c build/window-events.o -framework AppKit -framework ApplicationServices -lobjc -o $@
 .PHONY: test-status-notice-live
 test-status-notice-live: build/status-notice-live-test
 	MAK4_PANEL_CHANNEL=notice-fixture ./build/status-notice-live-test
@@ -899,10 +875,10 @@ OBJC_FREE := build/image-uuid.o build/code-page.o \
     build/status-transport.o build/owner-ctl.o \
     build/tray-grid.o \
     build/kawase.o build/calls.o \
-    build/server-sky.o build/import-page.o build/exit-wait.o \
-    build/dock-retire.o build/dock-background.o build/dock-frame.o build/finder-preview.o build/dock-floor.o build/minimize-target.o \
+    build/server-sky.o build/import-page.o build/util.o \
+    build/dock-retire.o build/dock-background.o build/dock-frame.o build/native-overview.o build/finder-preview.o build/dock-floor.o build/minimize-target.o \
     $(OBJC_C) $(OBJC_C_TRY) build/objc-try.o build/status.o build/status-test.o \
-    build/server-settings.o build/status-discovery.o build/tray-layout.o build/fade-sources.o build/status-launch.o build/source-layout-bridge.o build/dock-badges.o build/util.o
+    build/server-settings.o build/status-discovery.o build/tray-layout.o build/status-launch.o build/dock-badges.o build/window-query.o build/window-events.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
@@ -960,6 +936,7 @@ build/status-tracking-input-test: tests/status-tracking-input.c build/status-tra
 	$(C99S) -fblocks tests/status-tracking-input.c build/status-transport.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
 build/panel-material-test: tests/panel-material.c src/menubar/panel-geometry.h src/menubar/surface.h build/surface.o build/image-uuid.o build/dock-frame.o build/window-query.o
 	$(C99) tests/panel-material.c build/surface.o build/image-uuid.o build/dock-frame.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
+build/handoff-protocol.o: src/dock/handoff-protocol.c src/dock/handoff-protocol.h
 build/server-handoff.o: src/dock/server-handoff.c src/dock/server-handoff.h src/dock/protocol.h
 build/universal-owner.o: tests/universal-owner.c tests/universal-owner.h src/menubar/skylight-build.h
 build/dock-ownership-test: tests/dock-ownership.c build/universal-owner.o tests/universal-owner.h | build
@@ -967,68 +944,47 @@ build/dock-ownership-test: tests/dock-ownership.c build/universal-owner.o tests/
 test-suite: test-dock-ownership
 
 # --- Shared header prerequisites and grouped compilation rules ---
-build/bar.o build/menu-model.o build/native-titles.o: src/menubar/mb-objc.h
 HELPER_TEST_BINS := build/asset-path-test build/background-layers-test build/backup-test build/cache-publish-test build/dock-daemon-contract build/dock-floor-background-test build/dock-menu-test build/finder-contract-test build/folder-watch-test build/kde-svg-test build/mak4-cli-test build/mak4-install-test build/mak4-lifecycle-test build/menu-session-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/native-overview-test build/notification-owner-test build/owner-record-test build/panel-background-test build/panel-gpu-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-retirement-test build/panel-reveal-live-test build/popup-hold-test build/popup-menu-test build/preview-test build/root-task-port-test build/runtime-ctl-test build/runtime-unload-test build/server-unload-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-order-runtime-test build/status-owners-c-test build/status-pixels-test build/status-transport-app-test build/status-transport-test build/style-cache-test build/theme-switch-c-test build/theme-test build/windowserver-replace-test
 $(HELPER_TEST_BINS): tests/helpers.h
 
-C99_OBJS := build/app-menu.o build/calls.o build/exit-wait.o build/fade-channel.o build/import-page.o build/input-region.o build/menubar-fade.o build/minimize-target.o build/notification-owner.o build/status-record.o build/tray-grid.o
+C99_OBJS := build/app-menu.o build/calls.o build/fade-channel.o build/import-page.o build/menubar-fade.o build/minimize-target.o build/notification-owner.o build/tray-grid.o
 $(C99_OBJS): | build
 build/app-menu.o:
 	$(C99) -c src/dock/app-menu.c -o $@
 build/calls.o:
 	$(C99) -c src/inject/calls.c -o $@
-build/exit-wait.o:
-	$(C99) -c src/panel/exit-wait.c -o $@
 build/fade-channel.o:
 	$(C99) -c src/dock/fade-channel.c -o $@
 build/import-page.o:
 	$(C99) -c src/dock/import-page.c -o $@
-build/input-region.o:
-	$(C99) -c src/panel/input-region.c -o $@
 build/menubar-fade.o:
 	$(C99) -c src/dock/menubar-fade.c -o $@
 build/minimize-target.o:
 	$(C99) -c src/dock/minimize-target.c -o $@
 build/notification-owner.o:
 	$(C99) -c src/menubar/notification-owner.c -o $@
-build/status-record.o:
-	$(C99) -c src/panel/status-record.c -o $@
 build/tray-grid.o:
 	$(C99) -c src/panel/tray-grid.c -o $@
-C99S_OBJS := build/clock.o build/code-page.o build/dock-call.o build/docking.o build/fade-sources.o build/host-state.o build/image-uuid.o build/preview-metrics.o build/retired-keys.o build/server-settings.o build/source-layout-state.o build/space-reveal.o build/space-state.o build/status-discovery.o build/status-startup.o build/task-port.o build/tray-layout.o build/universal-owner.o build/update-schedule.o build/window-query.o build/window-spaces.o
+C99S_OBJS := build/clock.o build/code-page.o build/dock-call.o build/host-state.o build/image-uuid.o build/server-settings.o build/status-discovery.o build/task-port.o build/tray-layout.o build/universal-owner.o build/update-schedule.o build/window-query.o
 $(C99S_OBJS): | build
-C99S_BLOCKS_OBJS := build/dock-badges.o build/menu-actions.o build/menu-query.o build/native-overview.o build/owner-ctl.o build/owner-watch.o build/panel-ready.o build/reveal-events.o build/server-handoff.o build/source-layout-bridge.o build/status-windows.o build/status-launch.o build/status-notice.o build/status-transport.o build/window-events.o build/window-moves.o
+C99S_BLOCKS_OBJS := build/dock-badges.o build/native-overview.o build/owner-ctl.o build/panel-ready.o build/server-handoff.o build/status-windows.o build/status-launch.o build/status-transport.o build/window-events.o
 $(C99S_BLOCKS_OBJS): | build
+C99_NOVEC_VIS_OBJS := build/dock-frame.o
+$(C99_NOVEC_VIS_OBJS): | build
 build/clock.o:
 	$(C99S) -c src/panel/clock.c -o $@
 build/code-page.o:
 	$(C99S) -c src/menubar/code-page.c -o $@
 build/dock-call.o:
 	$(C99S) -c src/dock/call.c -o $@
-build/docking.o:
-	$(C99S) -c src/panel/docking.c -o $@
-build/fade-sources.o:
-	$(C99S) -c src/panel/fade-sources.c -o $@
 build/host-state.o:
 	$(C99S) -c src/panel/host-state.c -o $@
 build/image-uuid.o:
 	$(C99S) -c src/menubar/image-uuid.c -o $@
-build/preview-metrics.o:
-	$(C99S) -c src/panel/preview-metrics.c -o $@
-build/retired-keys.o:
-	$(C99S) -c src/panel/retired-keys.c -o $@
 build/server-settings.o:
 	$(C99S) -c src/panel/server-settings.c -o $@
-build/source-layout-state.o:
-	$(C99S) -c src/panel/source-layout-state.c -o $@
-build/space-reveal.o:
-	$(C99S) -c src/panel/space-reveal.c -o $@
-build/space-state.o:
-	$(C99S) -c src/panel/space-state.c -o $@
 build/status-discovery.o:
 	$(C99S) -c src/panel/status-discovery.c -o $@
-build/status-startup.o:
-	$(C99S) -c src/panel/status-startup.c -o $@
 build/task-port.o:
 	$(C99S) -c src/inject/task-port.c -o $@
 build/tray-layout.o:
@@ -1039,40 +995,24 @@ build/update-schedule.o:
 	$(C99S) -c src/panel/update-schedule.c -o $@
 build/window-query.o:
 	$(C99S) -c src/panel/window-query.c -o $@
-build/window-spaces.o:
-	$(C99S) -c src/panel/window-spaces.c -o $@
 build/dock-badges.o:
 	$(C99S) -Wno-deprecated-declarations -fblocks -c src/panel/dock-badges.c -o $@
-build/menu-actions.o:
-	$(C99S) -fblocks -c src/panel/menu-actions.c -o $@
-build/menu-query.o:
-	$(C99S) -fblocks -c src/panel/menu-query.c -o $@
 build/native-overview.o:
 	$(C99S) -fblocks -c src/menubar/native-overview.c -o $@
 build/owner-ctl.o:
 	$(C99S) -fblocks -c src/menubar/owner-ctl.c -o $@
-build/owner-watch.o:
-	$(C99S) -fblocks -c src/panel/owner-watch.c -o $@
 build/panel-ready.o:
 	$(C99S) -fblocks -c src/panel/ready.c -o $@
-build/reveal-events.o:
-	$(C99S) -fblocks -c src/panel/reveal-events.c -o $@
 build/server-handoff.o:
 	$(C99S) -fblocks -c src/dock/server-handoff.c -o $@
-build/source-layout-bridge.o:
-	$(C99S) -fblocks -c src/panel/source-layout.c -o $@
 build/status-windows.o:
 	$(C99S) -fblocks -c src/menubar/status-windows.c -o $@
 build/status-launch.o:
 	$(C99S) -fblocks -c src/panel/status-launch.c -o $@
-build/status-notice.o:
-	$(C99S) -fblocks -c src/panel/status-notice.c -o $@
 build/status-transport.o:
 	$(C99S) -fblocks -c src/menubar/status-transport.c -o $@
 build/window-events.o:
 	$(C99S) -fblocks -c src/panel/window-events.c -o $@
-build/window-moves.o:
-	$(C99S) -fblocks -c src/panel/window-moves.c -o $@
 build/dock-frame.o:
 	$(C99) -fno-vectorize -fvisibility=hidden -c src/dock/frame.c -o $@
 
@@ -1081,7 +1021,7 @@ SIMPLE_STANDALONE_TESTS := test-folder-watch test-preview
 .PHONY: $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS)
 $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS): test-%: build/%-test
 	./build/$*-test
-build/background-layers-test build/buttons-restore-old-sdk-probe build/code-page-test build/dock-floor-background-test build/exit-wait-test build/finder-contract-test build/folder-watch-test build/icon-bitmap-test build/image-uuid-test build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/menu-context-test build/menu-panel.o build/menu-session-test build/menu-status-code-test build/menubar-fade-import-test build/menubar-fade-test build/notification-owner-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-record-test build/panel-gpu-test build/panel-background-test build/panel-material-test build/popup-hold-test build/popup-menu-test build/source-layout.o build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-launch-fixture.o build/status-launch-test build/status-lifecycle-test build/status-notice-live-test build/status-pixels-test build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/window-events-live-test build/work-area-test: | build
+build/background-layers-test build/buttons-restore-old-sdk-probe build/code-page-test build/dock-floor-background-test build/exit-wait-test build/finder-contract-test build/folder-watch-test build/icon-bitmap-test build/image-uuid-test build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/menu-context-test build/menu-panel.o build/menu-session-test build/menu-status-code-test build/menubar-fade-import-test build/menubar-fade-test build/notification-owner-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-record-test build/panel-gpu-test build/panel-background-test build/panel-material-test build/popup-hold-test build/popup-menu-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-launch-fixture.o build/status-launch-test build/status-lifecycle-test build/status-notice-live-test build/status-pixels-test build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/window-events-live-test build/work-area-test: | build
 
 .PHONY: test-smoke
 test-smoke: build/dock-retirement-client

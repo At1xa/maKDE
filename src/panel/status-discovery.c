@@ -1,9 +1,6 @@
 #include <ApplicationServices/ApplicationServices.h>
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
 #include <libproc.h>
 #include <objc/message.h>
-#include <objc/runtime.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,124 +8,83 @@
 #include "../objc.h"
 #include "status-discovery.h"
 
-static int
-eligible(pid_t pid)
-{
-	char path[PROC_PIDPATHINFO_MAXSIZE];
-	const char *name;
+#define IF(c, a) ((c) ? (void)(a) : (void)0)
+#define RET(c, v) \
+        if (c)    \
+        return (v)
+#define FN(r, n, a, ...)    \
+        r n a               \
+        {                   \
+                __VA_ARGS__ \
+        }
+#define REL(p) IF(p, CFRelease(p))
+#define GI(n, o) ((n) && CFNumberGetValue((n), kCFNumberIntType, &(o)))
+#define DG(d, k) CFDictionaryGetValue(d, k)
+#define SADD CFSetAddValue
+#define SHAS CFSetContainsValue
+#define AXA AXUIElementCopyAttributeValue
+#define AXC AXUIElementGetAttributeValueCount
 
-	if (pid <= 0 || proc_pidpath(pid, path, sizeof(path)) <= 0)
-		return 0;
-	name = strrchr(path, '/');
-	name = name ? name + 1 : path;
-	return strcmp(name, "WindowServer") && strcmp(name, "panel-items") &&
-	       !strstr(path, ".appex/");
-}
-
-static int
-hasextras(pid_t pid)
-{
-	AXUIElementRef app = AXUIElementCreateApplication(pid);
-	CFTypeRef bar = NULL;
-	CFIndex count = 0;
-	pid_t owner = 0;
-
-	if (!app)
-		return 0;
-	AXUIElementSetMessagingTimeout(app, 0.1f);
-	if (AXUIElementCopyAttributeValue(app, CFSTR("AXExtrasMenuBar"),
-	                                  &bar) == kAXErrorSuccess &&
-	    CFGetTypeID(bar) == AXUIElementGetTypeID() &&
-	    AXUIElementGetPid(bar, &owner) == kAXErrorSuccess && owner == pid)
-		AXUIElementGetAttributeValueCount(bar, kAXChildrenAttribute,
-		                                  &count);
-	if (bar)
-		CFRelease(bar);
-	CFRelease(app);
-	return count > 0;
-}
-
-static void
-prune_owners(CFMutableSetRef owners)
-{
-	CFIndex n = CFSetGetCount(owners), i;
-	const void **vals;
-
-	if (n <= 0 || !(vals = calloc((size_t)n, sizeof(*vals))))
-		return;
-	CFSetGetValues(owners, vals);
-	for (i = 0; i < n; i++) {
-		int pid = 0;
-
-		if (!CFNumberGetValue((CFNumberRef)vals[i], kCFNumberIntType,
-		                      &pid) ||
-		    !eligible(pid))
-			CFSetRemoveValue(owners, vals[i]);
-	}
-	free(vals);
-}
-
+FN(static int, elig, (pid_t pid), char p[PROC_PIDPATHINFO_MAXSIZE];
+   const char *n; RET(pid <= 0 || proc_pidpath(pid, p, sizeof(p)) <= 0, 0);
+   n = strrchr(p, '/'), n = n ? n + 1 : p;
+   return strcmp(n, "WindowServer") && strcmp(n, "panel-items") &&
+          !strstr(p, ".appex/");)
+FN(static int, extras, (pid_t pid),
+   AXUIElementRef app = AXUIElementCreateApplication(pid);
+   CFTypeRef bar = 0; CFIndex cnt = 0; pid_t own = 0; RET(!app, 0);
+   AXUIElementSetMessagingTimeout(app, 0.1f);
+   IF(!AXA(app, CFSTR("AXExtrasMenuBar"), &bar) &&
+              CFGetTypeID(bar) == AXUIElementGetTypeID() &&
+              !AXUIElementGetPid(bar, &own) && own == pid,
+      AXC(bar, kAXChildrenAttribute, &cnt));
+   return REL(bar), CFRelease(app), cnt > 0;)
 CFSetRef
 mak4_status_discover(CFSetRef hosted)
 {
-	CFMutableSetRef owners;
-	CFArrayRef windows;
-	CFIndex i, count;
-	unsigned long j, acount;
-	void *pool;
-
-	pool = objc_autoreleasePoolPush();
-	owners = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
-	if (!owners) {
-		objc_autoreleasePoolPop(pool);
-		return NULL;
-	}
-	mak4_notification_owners(owners);
-	mak4_status_client_owners(owners);
-	prune_owners(owners);
-	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll,
-	                                     kCGNullWindowID);
-	if (windows) {
-		count = CFArrayGetCount(windows);
-		for (i = 0; i < count; i++) {
-			CFDictionaryRef w =
-				(CFDictionaryRef)CFArrayGetValueAtIndex(
-					windows, i);
-			CFNumberRef lnum = (CFNumberRef)CFDictionaryGetValue(
-				w, kCGWindowLayer);
-			CFNumberRef pnum = (CFNumberRef)CFDictionaryGetValue(
-				w, kCGWindowOwnerPID);
-			int layer = 0, pid = 0;
-
-			if (lnum && pnum &&
-			    CFNumberGetValue(lnum, kCFNumberIntType, &layer) &&
-			    layer == 25 &&
-			    CFNumberGetValue(pnum, kCFNumberIntType, &pid) &&
-			    eligible(pid))
-				CFSetAddValue(owners, pnum);
+	void *pool = objc_autoreleasePoolPush();
+	CFMutableSetRef ow = CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks);
+	CFArrayRef ws;
+	CFIndex i, n;
+	const void **vs;
+	unsigned long j, ac;
+	RET(!ow, (objc_autoreleasePoolPop(pool), (CFSetRef)0));
+	mak4_notification_owners(ow), mak4_status_client_owners(ow);
+	if ((n = CFSetGetCount(ow)) > 0 &&
+	    (vs = calloc((size_t)n, sizeof(*vs)))) {
+		CFSetGetValues(ow, vs);
+		for (i = 0; i < n; i++) {
+			int pid = 0;
+			IF(!GI(vs[i], pid) || !elig(pid),
+			   CFSetRemoveValue(ow, vs[i]));
 		}
-		CFRelease(windows);
+		free(vs);
+	}
+	if ((ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0))) {
+		for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
+			CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
+			CFNumberRef pn = DG(w, kCGWindowOwnerPID);
+			int lay = 0, pid = 0;
+			IF(GI(DG(w, kCGWindowLayer), lay) && lay == 25 &&
+			           GI(pn, pid) && elig(pid),
+			   SADD(ow, pn));
+		}
+		CFRelease(ws);
 	}
 	if (AXIsProcessTrusted()) {
-		id ws = MSG(id, CLS("NSWorkspace"), "sharedWorkspace");
-		id apps = MSG(id, ws, "runningApplications");
-
-		acount = mak4_count(apps);
-		for (j = 0; j < acount; j++) {
+		id apps = MID(mak4_ws(), "runningApplications");
+		for (j = 0, ac = mak4_count(apps); j < ac; j++) {
 			int pid = MSG(int, mak4_at(apps, j),
 			              "processIdentifier");
 			CFNumberRef num =
-				CFNumberCreate(NULL, kCFNumberIntType, &pid);
-
+				CFNumberCreate(0, kCFNumberIntType, &pid);
 			if (!num)
 				continue;
-			if (!CFSetContainsValue(owners, num) &&
-			    (!hosted || !CFSetContainsValue(hosted, num)) &&
-			    eligible(pid) && hasextras(pid))
-				CFSetAddValue(owners, num);
+			IF(!SHAS(ow, num) && (!hosted || !SHAS(hosted, num)) &&
+			           elig(pid) && extras(pid),
+			   SADD(ow, num));
 			CFRelease(num);
 		}
 	}
-	objc_autoreleasePoolPop(pool);
-	return owners;
+	return objc_autoreleasePoolPop(pool), ow;
 }

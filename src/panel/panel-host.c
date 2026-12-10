@@ -10,6 +10,7 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <libproc.h>
 #include <limits.h>
 #include <mach-o/loader.h>
@@ -1536,6 +1537,7 @@ host_build_windows(id self, SEL cmd)
 	}
 	mak4_space_retain(&s->space_state, &s->docking, (CFSetRef)live_spaces);
 	CFRelease(live_spaces);
+	mak4_space_seed_fronts(&s->space_state, s->space_topology);
 	host_post_fronts(self, NULL);
 	assign_owned(&s->screens, expanded);
 
@@ -1660,10 +1662,21 @@ host_build_windows(id self, SEL cmd)
 		    mak4_applet_hover_foreground(fg));
 		MV1(fallback, "setContentLeft:", CGFloat,
 		    surface.geometry.content.left - surface.geometry.frame.x);
-		if (s->fallback_pid > 0)
-			MV1(fallback, "showItems:", id,
-			    s->fallback_items ? s->fallback_items :
-			                        MID(CLS("NSArray"), "array"));
+		if (s->fallback_pid > 0) {
+			char tkey[48];
+			pid_t owner;
+
+			mak4_space_key(&target, tkey);
+			owner = mak4_space_owner(&s->space_state, tkey);
+			if (owner <= 0)
+				owner = mak4_space_front(&s->space_state,
+				                         tkey);
+			if (owner == s->fallback_pid)
+				MV1(fallback, "showItems:", id,
+				    s->fallback_items ?
+				            s->fallback_items :
+				            MID(CLS("NSArray"), "array"));
+		}
 		MV1(composition, "addSubview:", id, view);
 		MV1(composition, "addSubview:", id, fallback);
 		MV1(window, "setContentView:", id, clip);
@@ -1803,7 +1816,7 @@ host_update_popup_edge(id self, SEL cmd, id window,
 	popup_cfg = mak4_surface_config(mak4_panel_bg_presentation_config(
 		s->configuration, target.fullscreen != 0));
 	floating_applets = host_prefers_floating_applets(self, NULL, window);
-	shift = target.fullscreen ?
+	shift = (target.fullscreen || reveal < 1.0) ?
 	                host_reveal_shift(self, NULL, popup_cfg,
 	                                  surface.thickness, reveal) :
 	                0.0;
@@ -2071,11 +2084,8 @@ host_layout_panels(id self, SEL cmd)
 			mak4_surface_config(mak4_panel_bg_presentation_config(
 				s->configuration, target.fullscreen != 0));
 		reveal = i < s->panel_reveal_count ? s->panel_reveals[i] : 1.0;
-		shift = target.fullscreen ?
-		                host_reveal_shift(self, NULL, popup_cfg,
-		                                  surface.thickness, reveal) :
-		                mak4_reveal_travel(reveal, surface.thickness,
-		                                   0, 0, 0);
+		shift = host_reveal_shift(self, NULL, popup_cfg,
+		                          surface.thickness, reveal);
 		host_update_popup_edge(self, NULL, window, target, surface,
 		                       reveal);
 
@@ -2197,6 +2207,8 @@ host_layout_panels(id self, SEL cmd)
 		MV(ca, "flush");
 		for (i = 0; i < nin; i++)
 			MV(mak4_at(order_in, i), "orderFrontRegardless");
+	} else if (!animating) {
+		MV(ca, "flush");
 	}
 	for (i = 0; i < mak4_count(order_out); i++) {
 		id w = mak4_at(order_out, i);
@@ -2405,12 +2417,16 @@ host_measure(id self, SEL cmd)
 			MV1(current, "addIndex:", unsigned long, i);
 		mak4_space_key(&s->space_targets[i], key);
 		reveal = s->space_targets[i].fullscreen ?
-		                 (active ? mak4_space_reveal(
+		                 (active ? mak4_space_reveal_default(
 						   &s->space_state, key,
 						   s->space_targets[i].space,
-						   0) :
+						   0, 0.0) :
 		                           0.0) :
-		                 1.0;
+		                 (active ? mak4_space_reveal_default(
+						   &s->space_state, key,
+						   s->space_targets[i].space,
+						   0, 1.0) :
+		                           1.0);
 		if (s->panel_reveals)
 			s->panel_reveals[i] = reveal;
 		mak4_space_select_owner(&s->space_state, key,
@@ -2591,21 +2607,38 @@ static void
 host_record_front(id self, SEL cmd)
 {
 	struct host_state *s = host_state(self);
-	pid_t pid = frontmost_pid();
+	pid_t pid = frontmost_pid(), finder;
 	size_t ntargets = 0, i;
 	struct mak4_space_target *targets;
+	id finder_app;
 
 	(void)cmd;
 	if (pid <= 0)
 		return;
+	finder_app = first_object(running_apps_for_bundle("com.apple.finder"));
+	finder = finder_app ? MSG(pid_t, finder_app, "processIdentifier") : 0;
 	mak4_window_moves_watch(s->moves, pid);
 	targets = copy_space_targets(s->space_topology, &ntargets);
 	for (i = 0; i < ntargets; i++) {
 		if (mak4_space_current(&targets[i], s->space_topology)) {
 			char key[48];
+			int on_space = 0;
+			pid_t owner, prev;
 
 			mak4_space_key(&targets[i], key);
-			mak4_space_set_front(&s->space_state, key, pid);
+			owner = mak4_space_window_owner(s->space_topology,
+			                                &targets[i], pid,
+			                                &on_space);
+			prev = mak4_space_front(&s->space_state, key);
+			if (on_space)
+				mak4_space_set_front(&s->space_state, key,
+				                     pid);
+			else if (owner > 0)
+				mak4_space_set_front(&s->space_state, key,
+				                     owner);
+			else if (prev <= 0 || pid == finder)
+				mak4_space_set_front(&s->space_state, key,
+				                     pid);
 		}
 	}
 	free(targets);
@@ -3428,10 +3461,14 @@ try_fb_query(void *ctx)
 	mak4_assign(&hs->fallback_items, (id)c->items);
 	n = mak4_count(hs->windows);
 	for (i = 0; i < n; i++) {
-		id fb = host_fallback_in(c->host, NULL,
-		                         mak4_at(hs->windows, i));
+		id w = mak4_at(hs->windows, i);
+		id fb = host_fallback_in(c->host, NULL, w);
+		struct mak4_space_target target = space_target(w);
+		char tkey[48];
 
-		if (fb)
+		mak4_space_key(&target, tkey);
+		if (fb && !MSG(BOOL, fb, "showsOwner") &&
+		    mak4_space_owner(&hs->space_state, tkey) == c->pid)
 			MV1(fb, "showItems:", id, hs->fallback_items);
 	}
 	host_schedule_measure(c->host, NULL);
@@ -3489,7 +3526,7 @@ host_update_fallback(id self, SEL cmd, pid_t pid)
 	for (i = 0; i < n; i++) {
 		id fb = host_fallback_in(self, NULL, mak4_at(s->windows, i));
 
-		if (fb)
+		if (fb && !MSG(BOOL, fb, "showsOwner"))
 			MV(fb, "clear");
 	}
 	if (!pid || pid == getpid())
@@ -3633,7 +3670,7 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 {
 	struct host_state *s = host_state(self);
 	BOOL changed = NO;
-	size_t i;
+	size_t i, matched = 0;
 	unsigned long nwin = mak4_count(s->windows);
 
 	(void)cmd;
@@ -3645,40 +3682,102 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 	}
 	for (i = 0; i < s->space_target_count && i < nwin; i++) {
 		struct mak4_space_target target = s->space_targets[i];
+		struct mak4_surface surface;
+		struct mak4_panel_config popup_cfg;
 		char key[48];
-		double amount;
-		id win, comp;
-		BOOL restoring;
+		double amount, shift;
+		CGRect frame;
+		id win, ca;
+		BOOL show;
 
-		if (!target.fullscreen || !target.screen ||
+		if (!target.screen ||
 		    (space && target.space != space &&
 		     target.parent != space) ||
 		    !MSG1(BOOL, s->current_panels,
 		          "containsIndex:", unsigned long, i))
 			continue;
+		matched++;
 		mak4_space_key(&target, key);
-		amount = mak4_space_reveal(&s->space_state, key, target.space,
-		                           1);
+		amount = mak4_space_reveal_default(
+			&s->space_state, key, target.space, 1,
+			target.fullscreen ? 0.0 : 1.0);
 		if (mak4_overview_active(&s->overview))
 			continue;
 		s->panel_reveals[i] = amount;
 		win = mak4_at(s->windows, i);
-		host_update_popup_edge(self, NULL, win, target,
-		                       mak4_panel_bg_surface(s->configuration,
-		                                             target.screen,
-		                                             YES),
+		surface =
+			mak4_panel_bg_surface(s->configuration, target.screen,
+			                      target.fullscreen != 0);
+		popup_cfg =
+			mak4_surface_config(mak4_panel_bg_presentation_config(
+				s->configuration, target.fullscreen != 0));
+		host_update_popup_edge(self, NULL, win, target, surface,
 		                       amount);
-		restoring = amount > 0 && !MSG(BOOL, win, "isVisible");
-		comp = host_composition_in(self, NULL, win);
-		if (mak4_panel_reveal(
-			    win,
-			    MSG1(CGRect, s->background,
-			         "baseFrameAtIndex:", size_t, i),
-			    amount,
-			    CGRectGetHeight(MSG(CGRect, comp, "bounds"))))
+		shift = host_reveal_shift(self, NULL, popup_cfg,
+		                          surface.thickness, amount);
+		frame = MSG1(CGRect, s->background,
+		             "baseFrameAtIndex:", size_t, i);
+		frame.origin.y += shift;
+		if (!CGRectEqualToRect(MSG(CGRect, win, "frame"), frame)) {
+			MV2(win, "setFrame:display:", CGRect, frame, BOOL, NO);
 			changed = YES;
-		if (restoring)
-			mak4_panel_material_refresh(MID(win, "contentView"));
+		}
+		show = amount > 0;
+		if (show != MSG(BOOL, win, "isVisible")) {
+			if (show) {
+				ca = CLS("CATransaction");
+				mak4_panel_material_refresh(
+					MID(win, "contentView"));
+				MV(win, "displayIfNeeded");
+				MV(ca, "flush");
+				MV(win, "orderFrontRegardless");
+			} else {
+				MV1(win, "orderOut:", id, nil);
+			}
+			changed = YES;
+		}
+	}
+	if (!mak4_overview_active(&s->overview) &&
+	    ((space && !matched) || (!space && !changed))) {
+		id topo = mak4_native_managed_displays();
+		size_t nt = 0, j;
+		struct mak4_space_target *tg = copy_space_targets(topo, &nt);
+		BOOL found_in_topo = NO, targets_same = NO, current_same = NO;
+
+		if (topo && tg) {
+			for (j = 0; space && j < nt; j++) {
+				if (tg[j].space == space ||
+				    tg[j].parent == space) {
+					found_in_topo = YES;
+					break;
+				}
+			}
+			targets_same = nt == s->space_target_count &&
+			               mak4_space_targets_equal(
+					       tg, nt, s->space_targets,
+					       s->space_target_count);
+			current_same = targets_same;
+			for (j = 0; !space && current_same && j < nt; j++) {
+				BOOL was_cur = MSG1(
+					BOOL, s->current_panels,
+					"containsIndex:", unsigned long, j);
+				BOOL is_cur =
+					mak4_space_current(&tg[j], topo) != 0;
+				if (was_cur != is_cur)
+					current_same = NO;
+			}
+		}
+		free(tg);
+		if (topo && (space ? found_in_topo :
+		                     (!targets_same || !current_same))) {
+			mak4_assign(&s->space_topology, topo);
+			mak4_space_reveals_invalidate(&s->space_state);
+			if (!targets_same)
+				host_schedule_build_windows(self, NULL);
+			else
+				MV(self, "scheduleRevealMeasure");
+		}
+		return;
 	}
 	if (changed)
 		MV(self, "postSourceLayouts");

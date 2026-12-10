@@ -1,8 +1,5 @@
-#ifndef MAK4_SPACE_FRONTS_H
-#define MAK4_SPACE_FRONTS_H
-
-/* Requires objc/runtime.h. Read-only native window discovery, main thread. */
 struct mak4_space_state;
-void mak4_space_seed_fronts(struct mak4_space_state *state, id topology);
-
-#endif
+struct mak4_space_target;
+void mak4_space_seed_fronts(struct mak4_space_state *, id);
+pid_t mak4_space_window_owner(id, const struct mak4_space_target *, pid_t,
+                              int *);
