@@ -4,7 +4,7 @@ Tell whether a window covers a region of the screen.
 
 ```
 #include <CoreGraphics/CoreGraphics.h>
-#include "window-coverage.h"
+#include "spaces.h"
 
 CGRect
 mak4_coverage_region(CGRect panel, CGRect screen,
@@ -12,9 +12,6 @@ mak4_coverage_region(CGRect panel, CGRect screen,
 
 double
 mak4_coverage_primary_height(void);
-
-CFArrayRef
-mak4_coverage_windows(void);
 
 CFArrayRef
 mak4_space_coverage_windows(uint64_t space);
@@ -53,12 +50,8 @@ the shared reference for Cocoa and window-list coordinates. No screen returns ze
 
 ### The list
 
-`mak4_coverage_windows()` returns the description of every window on screen.
-The list omits desktop elements.
-A description uses the keys of `CGWindowListCopyWindowInfo`.
-
-`mak4_space_coverage_windows()` returns descriptions for ordered-in and sticky
-windows on *space*, including windows on inactive Spaces.
+`mak4_space_coverage_windows()` (`src/menubar/surface.c`) returns descriptions for ordered-in and sticky
+windows on *space*, including windows on inactive Spaces. The list omits desktop elements and uses the keys of `CGWindowListCopyWindowInfo`.
 
 `mak4_coverage_owner_eligible()` returns 1 for running regular applications
 (`activationPolicy == 0`, not hidden, positive PID other than the caller).
@@ -89,7 +82,7 @@ The function uses *primary_height* to flip the bounds of the window.
 
 ## Return Values
 
-- `mak4_coverage_windows()`, `mak4_space_coverage_windows()`: A new array. The caller releases the array.
+- `mak4_space_coverage_windows()`: A new array. The caller releases the array.
 
 - `mak4_background_coverage()`: A new array. NULL when *configuration* does not need the list.
 
@@ -103,5 +96,5 @@ The function uses *primary_height* to flip the bounds of the window.
 
 ## Caveats
 
-Call `mak4_coverage_windows()` and `mak4_background_coverage()` in a client process only.
+Call `mak4_space_coverage_windows()` and `mak4_background_coverage()` in a client process only.
 Do not make the query in WindowServer.

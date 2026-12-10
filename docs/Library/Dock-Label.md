@@ -7,7 +7,7 @@ Decode native process-label messages.
 #include <mach/mach.h>
 #include <mach/ndr.h>
 #include <stdint.h>
-#include "label-protocol.h"
+#include "protocol.h"
 
 const char *mak4_dock_label_decode(const struct mak4_label_request *request,
     CFStringRef *text);
@@ -42,16 +42,14 @@ text to null.
 
 ## Tests
 
-**make test-label-protocol** checks Unicode surrogate pairs, clear messages,
-malformed envelopes, truncated counts and size limits.
-**make test-dock-daemon** verifies independent native badge messages and their
-lifetime through the isolated compatibility service.
+**make test-dock-daemon** checks `tests/dock-daemon.c` for independent native
+badge messages and lifetime through the isolated compatibility service.
 
 ## Files
 
-- `src/dock/label-protocol.c`: Envelope validation and string decoding.
+- `src/dock/protocol.c`: Envelope validation and string decoding.
 
-- `src/dock/label-protocol.h`: Native label-protocol message layout and decoder declaration.
+- `src/dock/protocol.h`: Native label-protocol message layout and decoder declaration.
 
 ## See Also
 

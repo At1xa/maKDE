@@ -8,8 +8,6 @@ Immutable menu titles, text lines and geometry.
 
 `const struct Mak4MenuEntry *mak4_menu_model_entry(NSObject *model, NSUInteger index);`
 
-`double mak4_menu_model_end(NSObject *model, double fallback);`
-
 `int mak4_menu_model_clear(void);`
 
 ## Description
@@ -59,9 +57,6 @@ Cocoa construction and the source callback can raise exceptions.
 
 `mak4_menu_model_entry()` returns NULL for an absent model or an invalid index.
 
-`mak4_menu_model_end()` returns the final rectangle's right edge, or *fallback*
-for an empty or absent model.
-
 `mak4_menu_model_clear()` returns zero while models remain and one after
 disposal, including repeated calls without a registered class.
 
@@ -71,9 +66,9 @@ disposal, including repeated calls without a registered class.
 
 - `src/menubar/menu-model.h`: Entry structure and inline accessors.
 
-- `tests/menu-model.c`: Geometry, hidden items, panel styling, immutable text and retained line lifetime.
+- `tests/menu-session.m`: Model creation, view lifetime and session integration checks.
 
 ## See Also
 
-- [Menu Accessibility](Menu-Accessibility.md)
+- [Menu Session](Menu-Session.md)
 - [popup menus](Popup-Menu.md)

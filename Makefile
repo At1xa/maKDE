@@ -1,7 +1,7 @@
 # One build tree for every mak4 component. Outputs go to build/.
 .DEFAULT_GOAL := all
 # Injected dylibs must be arm64e (boot-args -arm64e_preview_abi).
-ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
+ARCH ?= arm64e
 # Injected images are loaded by content hash and a loaded image stays mapped, so a rebuild of
 # the same source must give the same bytes: clang's loop vectorizer orders some lanes
 # differently from run to run, and the linked debug map names clang's temporary objects.
@@ -507,11 +507,11 @@ build/panel-items: src/panel/remote-view.h build/remote-view.o
 BAR_OBJECTS := build/bar.o build/native-titles.o \
     build/menu-panel.o \
     build/menu-model.o build/native-events.o \
-    build/work-area.o build/calls.o \
+    build/calls.o \
     build/window-query.o
 build/menubar-bar.dylib: $(BAR_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(BAR_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework CoreText -framework ColorSync -o $@
-build/bar.o: src/menubar/bar.c src/objc.h src/objc-hook.h src/inject/calls.h src/inject/unload.h src/menubar/command-reply.h src/menubar/menu-control.h src/menubar/menu-model.h src/menubar/native-events.h src/menubar/native-titles.h src/menubar/panel-geometry.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/remote.h src/menubar/spaces.h src/menubar/surface.h src/menubar/work-area.h
+build/bar.o: src/menubar/bar.c src/objc.h src/objc-hook.h src/inject/calls.h src/inject/unload.h src/menubar/command-reply.h src/menubar/menu-control.h src/menubar/menu-model.h src/menubar/native-events.h src/menubar/native-titles.h src/menubar/panel-geometry.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/remote.h src/menubar/spaces.h src/menubar/surface.h
 build/popup.o: src/menubar/popup.c src/objc.h src/objc-hook.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/popup-place.h
 build/work-area.o: src/menubar/work-area.c src/objc.h src/menubar/work-area.h src/menubar/image-uuid.h src/menubar/notification-padding.h
 build/work-area-test: tests/work-area.c tests/notification-padding.S build/work-area.o build/image-uuid.o src/menubar/notification-padding.h
@@ -563,12 +563,12 @@ STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menuba
     src/inject/calls.h src/inject/unload.h src/menubar/surface.h src/menubar/spaces.h
 build/status.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
-	    -DMAK4_STATUS_CLASS=MAK4StatusView_$$(/usr/bin/openssl dgst -sha256 $(STATUS_SOURCES) | /usr/bin/openssl dgst -sha256 | awk '{print substr($$NF,1,16)}') \
+	    -DMAK4_STATUS_CLASS=$$(luajit scripts/status-class.lua MAK4StatusView $(STATUS_SOURCES)) \
 	    -c src/menubar/status.c -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 build/status-test.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
-	    -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(/usr/bin/openssl dgst -sha256 $(STATUS_SOURCES) | /usr/bin/openssl dgst -sha256 | awk '{print substr($$NF,1,16)}') \
+	    -DMAK4_STATUS_CLASS=$$(luajit scripts/status-class.lua MAK4StatusTest $(STATUS_SOURCES)) \
 	    -c src/menubar/status.c -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
@@ -688,9 +688,12 @@ build/panel-preview.o: src/panel/preview.c src/panel/preview.h src/panel/task-ap
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h src/objc.h src/asset-path.h src/menubar/panel-geometry.h src/menubar/surface.h
 
-.PHONY: test-server-settings
+.PHONY: test-server-settings test-language-policy
 test-server-settings: build/panel-items
 	luajit tests/server-settings.lua
+test-language-policy:
+	luajit tests/language-policy.lua
+test-suite: test-language-policy test-server-settings
 build/host-state.o: src/panel/host-state.c src/panel/host-state.h src/menubar/spaces.h
 build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/host-state.h src/panel/docking.h src/menubar/reveal-state.h src/menubar/menu-notice.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/panel/preview.h src/menubar/panel-geometry.h src/menubar/native-overview.h src/asset-path.h
 build/panel-items: src/panel/items-cli.c src/panel/server-settings.h build/server-settings.o build/panel-host.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/objc-try.o | build
@@ -875,7 +878,7 @@ OBJC_FREE := build/image-uuid.o build/code-page.o \
     build/status-transport.o build/owner-ctl.o \
     build/tray-grid.o \
     build/kawase.o build/calls.o \
-    build/server-sky.o build/import-page.o build/util.o \
+    build/server-sky.o build/import-page.o build/util.o build/tiling-reserve.o \
     build/dock-retire.o build/dock-background.o build/dock-frame.o build/native-overview.o build/finder-preview.o build/dock-floor.o build/minimize-target.o \
     $(OBJC_C) $(OBJC_C_TRY) build/objc-try.o build/status.o build/status-test.o \
     build/server-settings.o build/status-discovery.o build/tray-layout.o build/status-launch.o build/dock-badges.o build/window-query.o build/window-events.o
@@ -909,8 +912,16 @@ build/icon-bitmap-test: tests/icon-bitmap.c build/icon-bitmap.o src/icon-bitmap.
 build/finder-contract-test: tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o src/finder/preview.h src/icon-bitmap.h src/objc.h | build
 	$(C99) tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-finder-contract test-icon-bitmap
-build/overview-wallpaper.dylib: src/overview/overview-wallpaper.c build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o src/dock/menubar-fade.h src/inject/unload.h src/objc.h
-	$(C99) -dynamiclib -fno-vectorize -Wl,-S src/overview/overview-wallpaper.c build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
+build/tiling-reserve.o: src/overview/tiling-reserve.c src/overview/tiling-reserve.h src/dock/import-page.h src/inject/calls.h src/menubar/arm64-match.h src/menubar/code-page.h src/menubar/image-uuid.h | build
+	$(C99S) -fno-vectorize -c src/overview/tiling-reserve.c -o $@
+build/overview-wallpaper.dylib: src/overview/overview-wallpaper.c build/tiling-reserve.o build/image-uuid.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o src/overview/tiling-reserve.h src/dock/menubar-fade.h src/inject/unload.h src/objc.h
+	$(C99) -dynamiclib -fno-vectorize -Wl,-S src/overview/overview-wallpaper.c build/tiling-reserve.o build/image-uuid.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
+build/tiling-reserve-test: tests/tiling-reserve.c build/tiling-reserve.o build/image-uuid.o build/import-page.o build/code-page.o build/calls.o src/overview/tiling-reserve.h src/menubar/image-uuid.h | build
+	$(C99S) tests/tiling-reserve.c build/tiling-reserve.o build/image-uuid.o build/import-page.o build/code-page.o build/calls.o -lobjc -o $@
+.PHONY: test-tiling-reserve
+test-tiling-reserve: build/tiling-reserve-test
+	./build/tiling-reserve-test
+test-suite: test-tiling-reserve
 build/menubar-fade-test: tests/menubar-fade.c src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.c src/dock/fade-channel.h src/dock/import-page.h build/import-page.o build/code-page.o build/calls.o
 	$(C99S) tests/menubar-fade.c build/import-page.o build/code-page.o build/calls.o -framework CoreGraphics -framework CoreFoundation -o $@
 build/menubar-fade-import-test: tests/menubar-fade-import.c src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.c src/dock/fade-channel.h src/dock/import-page.h build/import-page.o build/code-page.o build/calls.o

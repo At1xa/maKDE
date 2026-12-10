@@ -23,16 +23,6 @@ mak4_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
 
 int
 mak4_layout_has_window(CFArrayRef placements, CFTypeRef window);
-
-struct mak4_layout_snapshot *
-mak4_layout_snapshot_create(CFArrayRef frames);
-
-int
-mak4_layout_snapshot_matches(const struct mak4_layout_snapshot *snapshot,
-    CFArrayRef frames);
-
-void
-mak4_layout_snapshot_free(struct mak4_layout_snapshot *snapshot);
 ```
 
 ## Description
@@ -65,26 +55,18 @@ So does a nested call of `publish:sender:`.
 
 `mak4_layout_has_window()` tells whether *placements* has an entry for *window*.
 
-### Snapshots
-
-A snapshot holds the keys and values of a frame array in one allocation.
-A snapshot retains the keys and values and copies none.
-
-- `mak4_layout_snapshot_create()`: Makes a snapshot of *frames*.
-
-- `mak4_layout_snapshot_matches()`: Compares a snapshot with *frames*, as Foundation compares objects.
-
-- `mak4_layout_snapshot_free()`: Releases a snapshot.
-
 ## Return Values
 
 `mak4_layout_placement()` returns a new dictionary.
 The caller releases the dictionary.
 
-`mak4_layout_snapshot_create()` returns NULL when an allocation fails.
-`publish:sender:` then sends that port nothing and keeps the remembered frames.
+`mak4_layout_has_window()` returns 1 for yes and 0 for no.
 
-`mak4_layout_has_window()` and `mak4_layout_snapshot_matches()` return 1 for yes and 0 for no.
+## Files
+
+- `src/panel/source-layout-state.h`: Placement helper declarations.
+
+- `src/panel/remote-view.c`: `MAK4SourceLayouts`, placement dictionary construction and key helpers.
 
 ## See Also
 

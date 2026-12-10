@@ -2,11 +2,11 @@ Track menu owner arrivals and departures.
 
 ## Synopsis
 
-`src/menubar/owner-set.h`
+`src/menubar/owner-ctl.h`
 
 ## Description
 
-The menu owner observer keeps one `mak4_owner_set` on its observation thread.
+The menu owner observer keeps one `mak4_owner_set` on its observation thread (`src/menubar/owner-ctl.c`).
 The set starts zeroed and retains its allocation between observations.
 
 - mak4_owner_set_begin(): Marks the previous observation's owners absent.
@@ -22,7 +22,7 @@ The set starts zeroed and retains its allocation between observations.
 The observer queues runtime setup for arrivals and record cleanup for departures.
 An owner that returns after an absent observation is a new arrival.
 An unchanged PID between observations remains the same member; process lifetime
-validation belongs to `src/menubar/owner-record.c`.
+validation belongs to [Owner Record](Owner-Record.md) in `src/menubar/owner-ctl.c`.
 
 ## See Also
 

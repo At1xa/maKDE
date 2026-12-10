@@ -69,6 +69,11 @@ main(int argc, char **argv)
 	tray_expander_show(layer, 30, 48, 2, 1, 1);
 	CHECK(!mak4_count(MSG(id, down, "animationKeys")) &&
 	      mak4_count(MSG(id, layer, "sublayers")) == 2);
+	/* Collapsing flips arrows back down. */
+	tray_expander_show(layer, 30, 48, 2, 0, 0);
+	CHECK(MSG(float, down, "opacity") == 1.0f &&
+	      MSG(float, up, "opacity") == 0.0f &&
+	      MSG1(id, down, "animationForKey:", id, STR("rotation")));
 	tray_expander_clear(layer);
 	CHECK(!named(layer, "down") && !named(layer, "up"));
 	objc_autoreleasePoolPop(pool);

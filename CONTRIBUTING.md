@@ -27,7 +27,7 @@ installed.
 
 | Path | What lives here |
 |---|---|
-| `src/` | Native C99 modules (`panel/`, `menubar/`, `dock/`, `finder/`, `buttons/`, `inject/`, `overview/`), thin Objective-C where Cocoa requires it, and LuaJIT runtime scripts |
+| `src/` | Native C99 modules (`panel/`, `menubar/`, `dock/`, `finder/`, `buttons/`, `inject/`, `overview/`) and thin Objective-C where Cocoa requires it |
 | `config/` | Default runtime configs (`panel.json`, `menubar.json`) |
 | `themes/` | macOS-to-KDE icon mapping table (`icons.tsv`) |
 | `tests/` | Offline C unit tests and live verification probes |
@@ -87,7 +87,7 @@ offsets.
 ## Code and documentation standards
 
 - **Languages:** C99 first, Objective-C only where Cocoa requires it, and
-  LuaJIT for runtime scripting. No Python or Rust.
+  LuaJIT for test and research scripts. No Python or Rust.
 - **Rules:** Follow [AGENTS.md](AGENTS.md). Keep CG/SLS client display APIs
   out of WindowServer and keep rules app-agnostic.
 - **Manuals:** Project documentation lives in `docs/` (start at

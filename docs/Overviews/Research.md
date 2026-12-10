@@ -23,13 +23,16 @@ shutdown from rendering changes or substitute client-side visuals for ownership.
 Use verified instruction bytes and own-process differential fixtures wherever
 native computations can be isolated. Keep Apple bytes out of shipped code.
 
-The wrappers are maintained by this project in LuaJIT.
-REA's pinned upstream checkout and packages remain under ignored
-`$MAK4_RESEARCH/local/rea`. The shared `scripts/research.lua` module provides
-JSON, argument-vector process execution, bounded child cleanup, SHA-256 and
-Mach-O UUID validation without third-party Lua modules.
-Research toolchain paths follow `HOMEBREW_PREFIX` or `brew --prefix`; the
-checkout location is derived from the wrapper's path.
+The wrappers and tool installer are maintained by this project in pure LuaJIT
+with no shell scripts or Ruby dependencies.
+REA's pinned upstream checkout and research tools (`java`, `ghidra`, `node`)
+live under ignored `$MAK4_RESEARCH/local/`.
+`scripts/proc.lua` provides pure LuaJIT FFI `posix_spawnp` process supervision
+and filesystem helpers.
+`scripts/research-tools.lua` downloads, checksum-verifies and extracts the
+pinned research archives.
+`scripts/research.lua` provides JSON, Mach-O UUID validation and session helpers
+without third-party Lua modules.
 
 - `scripts/reverse`: Manages extraction and saved Ghidra projects.
 
@@ -81,7 +84,7 @@ evidence. These files are ignored by Git.
 `ExportDyld.java`, `ImportObjC.java`, `ListSymbols.java`); override the directory
 with `MAK4_GHIDRA_SCRIPTS`.
 
-`scripts/homebrew/` holds research toolchain formulas.
+`scripts/research-tools.lua` defines and installs the pinned research tools.
 
 ## Exit Status
 

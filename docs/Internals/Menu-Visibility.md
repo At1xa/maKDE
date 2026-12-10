@@ -7,8 +7,8 @@ retired.
 
 AppKit asks WindowServer whether the menu bar of the active Space is visible.
 WindowServer answers "not visible" for a Space without an output.
-`src/menubar/menu-visibility.c` supplies the answer while the outputs are retired.
-`server-visibility.c` retains the instruction admission and branch stub.
+`src/menubar/server-sky.c` supplies the visibility answer while outputs are retired,
+holding both instruction admission and the branch stub.
 
 Control Center depends on the answer:
 
@@ -37,7 +37,7 @@ min(reveal Space+0x80, session +0x20 → +0xe0 → +0x290 → +0xe0) > 0
 
 ## Replacement
 
-`server-visibility.c` replaces the four words at `0x185fdc7a4` with a branch to a stub.
+`src/menubar/server-sky.c` replaces the four words at `0x185fdc7a4` with a branch to a stub.
 
 - Space with an output: The stub runs the four Apple words and continues at `0x185fdc7b4`.
 
@@ -64,11 +64,9 @@ The values with the stub equal the values with the Apple outputs.
 
 ## Verification
 
-**make test-menu-visibility AUTO_INSTALL=0** checks reveal-only answers and
-stationary session limits. The test covers missing session links, nonfinite
-values and answer counters without native outputs or WindowServer requests.
-The stationary comparison runs against the recovered FCMP/FCSEL instructions,
-including NaN in either operand and signed zero.
+**make test-suite AUTO_INSTALL=0** checks `tests/menu-status-code.c` and
+own-process WindowServer continuation contracts without native outputs or
+WindowServer requests.
 
 ## Notifications
 

@@ -12,9 +12,9 @@
 #include "notification-padding.h"
 #include "work-area.h"
 
-static double resv, ntop;
-static IMP ovf, orev, oth;
-static Method mvf, mrev, mth;
+static double ntop;
+static IMP orev, oth;
+static Method mrev, mth;
 static const uint32_t *rrev, *rth;
 extern id NSApp, NSApplicationDidChangeScreenParametersNotification;
 #define RET(r, o)                                                 \
@@ -80,38 +80,4 @@ mak4_work_area_notifications_restore(void)
 	rrev = rth = NULL;
 	ntop = 0;
 	POST();
-}
-
-static CGRect
-h_vf(id s, SEL c)
-{
-	CGRect f = ((CGRect (*)(id, SEL))ovf)(s, c);
-	double top;
-	if (resv > 0 &&
-	    CGRectGetMaxY(f) > (top = CGRectGetMaxY(mak4_frame(s)) - resv))
-		f.size.height =
-			top > CGRectGetMinY(f) ? top - CGRectGetMinY(f) : 0;
-	return f;
-}
-
-void
-mak4_work_area_reserve(double h)
-{
-	resv = h > 0 ? h : 0;
-	if (!mvf &&
-	    !(mvf = class_getInstanceMethod(objc_getClass("NSScreen"),
-	                                    sel_registerName("visibleFrame"))))
-		return;
-	if (resv > 0 && !ovf) {
-		ovf = method_setImplementation(mvf, (IMP)h_vf);
-	} else if (resv <= 0 && ovf) {
-		method_setImplementation(mvf, ovf);
-		ovf = NULL;
-	}
-}
-
-double
-mak4_work_area_reserved(void)
-{
-	return resv;
 }

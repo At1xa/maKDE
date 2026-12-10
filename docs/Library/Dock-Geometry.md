@@ -5,7 +5,7 @@ Read the native published Dock rectangle.
 ```c
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdint.h>
-#include "native-geometry.h"
+#include "native-state.h"
 
 int mak4_dock_geometry_read(struct mak4_dock_geometry *geometry);
 ```
@@ -43,9 +43,9 @@ The test uses its own compatibility service and preserves user settings.
 
 ## Files
 
-- `src/dock/native-geometry.c`: Build admission, symbol resolution and geometry validation.
+- `src/dock/native-state.c`: Build admission, symbol resolution and geometry validation.
 
-- `src/dock/native-geometry.h`: Native client-registration message layout.
+- `src/dock/native-state.h`: Native client-registration and geometry declarations.
 
 ## See Also
 

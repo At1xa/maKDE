@@ -1,12 +1,12 @@
 Fullscreen title-bar placement while menu outputs are retired.
 
-When a user reveals the panel in a fullscreen app, `src/menubar/companions.c`
+When a user reveals the panel in a fullscreen app, `src/menubar/server-sky.c`
 slides the app's title bar down under the panel inside WindowServer's existing
 rebuild pass.
 Without this patch, `reposition_one_menu_bar()` (`0x185cf94cc`) returns early
 on a null output and leaves fullscreen title bars pinned to the top edge.
 
-`src/menubar/companion-code.c` admits patch instructions, builds the branch to
+`src/menubar/server-sky.c` admits patch instructions, builds the branch to
 the stub and restores the native block.
 All addresses belong to SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 
@@ -20,7 +20,7 @@ The stub receives `x0` (Space) and `d0` (reveal), places companions for
 non-null Spaces, loads `CGRectZero` and continues at `0x185cf9b10`.
 Spaces with an output never reach this block.
 
-`src/menubar/companion-policy.c` replaces `cbz x8` at `0x185cf8914` with `nop`
+The patch replaces `cbz x8` at `0x185cf8914` with `nop`
 so missing outputs do not force zero reveal at `0x185cf8960`.
 Appearance selection at `0x185cf8918` reads Space `+0xa4` instead of context
 `+0x71`, preserving native light and dark AppMenuBarInfo policy after context
@@ -28,7 +28,7 @@ teardown.
 
 ## Inputs and placement
 
-Constants in `src/menubar/companions.c` bind six Apple routines:
+`src/menubar/server-sky.c` binds six Apple routines:
 
 - `companionHeight`: `calculate_menu_bar_max_companion_height` (`0x185cfc0c4`).
 - `barBounds`: `menu_bar_bounds_for_space()` (`0x185cf8e94`, raised to the
@@ -44,26 +44,26 @@ Constants in `src/menubar/companions.c` bind six Apple routines:
 
 Canonical reveal comes from `PKGManagedMenuSpaceGetMenuBarReveal`
 (`0x185e078d8`, minimum of Space `+0x80` and session limit).
-`mak4_reveal_travel()` matches `0x185cf9564..0x185cf95b4` bit for bit
-(**make test-native-reveal**).
+`mak4_reveal_travel()` (`src/menubar/reveal-state.h`) matches `0x185cf9564..0x185cf95b4` bit for bit.
 `invoke` moves each fullscreen tile companion to bar top plus height minus
 travel, placing revealed title bars directly below the panel.
 
 ## Reveal Wake-Up
 
 Every reveal step reaches the stub.
-`src/menubar/reveal-notice.c` compares canonical reveal amounts and posts
+The stub compares canonical reveal amounts and posts
 `org.mak4.panel.reveal` so the panel host updates fullscreen targets without an
 injected app runtime.
 **outputs-status** counts posts and refusals.
 
 ## Lifecycle
 
-- **outputs-retire** *R G B BAR*: Installs placement before the gate (*BAR* is
-  top docked height in points; `0` keeps Apple's bar).
+- **outputs-retire** *R G B BAR*: Installs placement before the gate. *BAR* is
+  the top docked height in points. Passing `0` zeroes companion height so
+  fullscreen title bars sit flush at the top edge.
 - **outputs-restore**: Removes placement after outputs rebuild.
 - **outputs-trace**: Drains up to 1024 placement records from
-  `src/menubar/companion-trace.c`.
+  `src/menubar/server-sky.c`.
   Run once before a gesture to clear old records, then again after.
 
 Installation validates the SkyLight UUID and six instruction groups (null
@@ -71,30 +71,15 @@ checks, null block, epilogue, mode load, capture stores and routine prologues).
 
 ## Verification
 
-- **make test-companions AUTO_INSTALL=0**: Checks placement, panel and native
-  heights, travel, stationary mode, tracing saturation and instruction
-  admission.
-- **make probe-menu-companions AUTO_INSTALL=0**: Patches the null block
-  in-process and verifies recorder delivery, null-Space skip, native rect
-  return and restoration.
-- **make probe-companion-appearance AUTO_INSTALL=0**: Tests appearance
-  selection with an inaccessible context pointer and code-page restoration.
-- **make test-reveal-notice AUTO_INSTALL=0**: Checks canonical placement, final
-  hide delivery, independent Spaces and retry.
+- **make test-suite AUTO_INSTALL=0**: Checks travel arithmetic, instruction
+  admission and context teardown across own-process fixtures (`tests/menu-context.c`).
 - **make test-panel-source-reveal**, **make test-panel-toolbar-hold** and
   **make test-panel-new-space**: Live fullscreen reveal and three-second
   toolbar hold checks.
 
 ## Examples
 
-Run in-process companion and reveal checks:
-
-```sh
-make probe-menu-companions AUTO_INSTALL=0
-make test-native-reveal AUTO_INSTALL=0
-```
-
-Drain old placements, perform a fullscreen reveal, then inspect:
+Inspect companion placements around a fullscreen reveal:
 
 ```sh
 scripts/windowserver outputs-trace

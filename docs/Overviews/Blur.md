@@ -23,8 +23,8 @@ Tune blur, noise and contrast with **mak4 -p blur**, **mak4 -p noise** and
 - **Saturation**: 100 to 500 (default 150, JSON `saturation`).
 - **NoiseStrength**: 0 to 14 (default 5, JSON `noiseStrength`).
 
-The hook replaces only admitted Gaussian backdrop chains headed by the panel's
-named `mak4.panel.kawase` filter at capture scale 1.
+The hook replaces admitted Gaussian backdrop chains headed by `mak4.panel.kawase`.
+HiDPI captures use scale 1 by default, or scale 0.5 when `NoiseStrength` is 0.
 Trailing colour filters on that chain are skipped only after replacement
 succeeds, because KWin's final pass supplies contrast, saturation, intensity
 and noise.
@@ -44,7 +44,7 @@ Mission Control's KDE Overview desktop blur is tracked separately in
 
 ### Panel material
 
-`src/menubar/panel-material.c` owns one WindowServer-aware backdrop layer
+`src/menubar/surface.c` owns one WindowServer-aware backdrop layer
 through a replacement provider installed before the visual-effect view updates.
 `mak4_panel_material_install()` admits AppKit UUID
 `84d3429a-075d-366d-95d1-36b2d44e8b5d`, QuartzCore UUID
@@ -53,7 +53,7 @@ encodings before installing.
 `mak4_panel_material_configure()` updates filters and the compact mask layer;
 native material and tint layers are never constructed.
 
-Run **make test-panel-material AUTO_INSTALL=0** to check provider, backdrop and
+Run **make test-suite AUTO_INSTALL=0** (`tests/panel-material.c`) to check provider, backdrop and
 mask disposal and repeated geometry or appearance changes.
 
 ### Native contract
@@ -74,13 +74,13 @@ Installation validates exact instructions and call sites in
   `expandSize` on the `Updater::FilterOp::apply_filter` path.
 
 Source captures stay read-only.
-Each downsample level keeps at least one texel, and the last pass draws inside
-QuartzCore's clip while every level covers the full region.
+Intermediate passes `1..2*it-1` use a backward-cone dilated scissor derived from the composed destination rectangle.
+Those passes shade only contributing texels under `MTLLoadActionDontCare`, while the final pass draws inside QuartzCore's clip.
 
 ### Texture ownership
 
-Intermediate textures reuse per-queue allocations rounded up to 64 texels, with
-each level clamped to its corner.
+Intermediate textures reuse per-queue allocations rounded up to 64 texels, preferring matching `cap.lay` layer keys.
+Each pyramid entry pre-allocates reusable `MTLRenderPassDescriptor` objects, and command-buffer busy checks cache `_currentCommandEncoder` ivar offsets per class.
 Level 0 retains the capture texture and refreshes only the native damage
 bounding rectangle grown by one logical texel.
 New captures or geometry changes perform a full copy.
@@ -100,24 +100,17 @@ scripts/windowserver kawase-status
 scripts/windowserver kawase-trace
 ```
 
-Regression probes:
+Validation checks:
 
-- **make probe-kawase-hook**: Own-process CARenderer checks for panel blur,
-  saturation, noise, partial redraw, P3 output and stock-identical negative
-  cases (plain Gaussian, Liquid Glass, sub-1 capture scale).
-- **make probe-blur-damage**: Live moving-layer damage probe verifying partial
-  capture copies in `kawase-status`.
-- **make probe-kawase-metal**: Metal passes against `scripts/kawase.h`.
-- **make probe-panel-kwin** and **make probe-backdrop-kwin**: Read-only live
-  comparisons (require screen capture).
-- **make probe-blur-cost**: Controlled GPU cost comparison.
+- **make test-panel-gpu AUTO_INSTALL=0**: Own-process CARenderer checks (`tests/panel-gpu.c`) for panel blur,
+  saturation, noise, partial redraw and P3 output.
+- **make test-server-unload AUTO_INSTALL=0**: Verifies WindowServer Kawase hook removal and unloading.
 
 ## Files
 
 - `src/menubar/kawase.c`: WindowServer and QuartzCore integration and GPU passes.
 - `src/menubar/panel-background.c`: Artwork composition and material setup.
-- `src/menubar/panel-material.c`: Panel backdrop, filters and mask lifecycle.
-- `scripts/kawase.h`: KWin reference model.
+- `src/menubar/surface.c`: Panel backdrop, filters and mask lifecycle.
 
 ## See Also
 

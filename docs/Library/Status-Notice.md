@@ -47,21 +47,15 @@ registration or allocation fails, or the block is NULL.
 
 ## Tests
 
-**make test-status-notice AUTO_INSTALL=0** checks burst coalescing,
-registration failure, late callbacks, restart, callback-owned cancellation
-and concurrent shutdown.
-The test uses mocked native registration with the production callback code.
-
 **make test-status-notice-live AUTO_INSTALL=0** creates and removes an
 own-process status item and receives native list notifications.
 An ordinary own-process window produces no status notification.
+The fixture checks burst coalescing, cancellation, restart and callback lifetime.
 The fixture has no autosave name and does not activate.
 
 ## Files
 
-- `src/panel/status-notice.c`: Native registration, token lifetime and queued delivery.
-
-- `tests/status-notice.c`: Burst, cancellation, restart and callback lifetime checks.
+- `src/panel/window-events.c`, `src/panel/status-notice.h`: Native registration, token lifetime and queued delivery.
 
 - `tests/status-notice-live.c`: Native registration and removal fixture.
 

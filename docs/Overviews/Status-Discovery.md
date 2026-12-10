@@ -2,7 +2,7 @@ Logical status-item identity and server-window ownership.
 
 macOS status items can live in a real WindowServer window or a synthetic AppKit
 scene window, so **mak4** tracks logical items separately from window IDs.
-Run **make probe-status-owner-census AUTO_INSTALL=0** to inspect both paths in
+Run **make test-status-lifecycle AUTO_INSTALL=0** to inspect retirement and restoration in
 an isolated process.
 
 Status discovery must distinguish logical items from server windows.
@@ -22,15 +22,8 @@ can discard its fallback sources.
 
 ## Verification
 
-- **make probe-status-owner-census AUTO_INSTALL=0**: Creates the system-selected scene item and records its AppKit fields.
-  The census matches each window number against the server list.
-  Matching records include the server ID, owner PID and layer.
-
-- **build/status-owner-census --local**: Creates a local item after checking the existing item contract and
-  initializer encoding. The local probe records the same fields as the default probe.
-
-Both probes remove their own item on exit.
-Output is in `build/probe/status-owner-census/own.PID.txt`.
+- **make test-status-lifecycle AUTO_INSTALL=0**: Exercises custom and scene status-item lifecycle, retirement and restoration (`tests/status-lifecycle.m`).
+- **make test-status-banner AUTO_INSTALL=0**: Checks Control Center scene placement and banner retire guards (`tests/status-banner.m`).
 
 The exact-build REA input is SkyLight UUID
 `995bcbdd56563d16bfa10ab357c2a13e`.
@@ -51,11 +44,7 @@ this output does not prove a logical-item-to-owner mapping by itself.
 
 - `src/panel/status-discovery.c`: Fallback owner discovery.
 
-- `src/menubar/status-registration.c`: Local registration retirement.
-
-- `src/menubar/status-lifecycle.c`: App-side creation and window lifecycle.
-
-- `scripts/status-owner-census.c`: Own-process ownership probe.
+- `src/menubar/status-lifecycle.c`: App-side creation, registration retirement and window lifecycle.
 
 - `scripts/rea-macho-range.lua`: Bounded code extraction for REA.
 

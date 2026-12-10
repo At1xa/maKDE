@@ -5,23 +5,23 @@ bsm/libbsm.h
 cairo.h
 CommonCrypto/
 copyfile.h
-CoreGraphics/
 CoreFoundation/
+CoreGraphics/
 CoreServices/
 CoreText/
 dispatch/
-Security/
 Foundation/
 ImageIO/
 IOSurface/
 libavcodec/
 libavformat/
 libavutil/
+libkern/OSByteOrder.h
+libkern/OSCacheControl.h
 libproc.h
 librsvg/
 libswscale/
 notify.h
-libkern/OSCacheControl.h
 objc/
 ptrauth.h
 QuartzCore/
@@ -39,10 +39,10 @@ zlib.h
 -framework CoreText
 -framework CoreWLAN
 -framework Foundation
+-framework ImageIO
 -framework IOBluetooth
 -framework IOKit
 -framework IOSurface
--framework ImageIO
 -framework Metal
 -framework QuartzCore
 -framework QuickLook

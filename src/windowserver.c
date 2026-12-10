@@ -288,21 +288,25 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 	return W(!st, record(cmd)), sdy(0, st ? 0 : ws, cur), st;
 }
 static int
-ovc(pid_t t, const char *dy, const char *vb, char *r, size_t n, int allow_s2)
+ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
+    size_t n, int allow_s2)
 {
 	char pid[32], out[PM], log[PM], msg[512], *e;
 	int st, k;
 	if (!vb) {
-		I((st = ovc(t, dy, "status", r, n, allow_s2)) || P(r, "PASS:"),
+		I((st = ovc(t, dy, "status", 0, r, n, allow_s2)) ||
+		          P(r, "PASS:"),
 		  return st);
-		return (st = ovc(t, dy, "activate", r, n, allow_s2)) ? st :
-		       P(r, "PASS:")                                 ? 0 :
-		                                                       -3;
+		return (st = ovc(t, dy, "activate", 0, r, n, allow_s2)) ? st :
+		       P(r, "PASS:")                                    ? 0 :
+		                                                          -3;
 	}
 	W(r && n, r[0] = 0), SN(pid, 32, "%d", (int)t);
 	SP(out, "%s.overview.out", RP), SP(log, "%s.overview.log", RP),
 		UL(out);
-	if (!spio(IC("mak4_overview_call", vb), out, log)) {
+	if (!spio(AV(injector, "--call", "--existing", pid, (char *)dy,
+	             "mak4_overview_call", (char *)vb, (char *)arg),
+	          out, log)) {
 		k = rhead(out, r, n), UL(out);
 		I(k <= 0, return F1("overview runtime returned no output"));
 		W(r[k - 1] != '\n' && (size_t)k + 1 < n,
@@ -329,7 +333,8 @@ load_wallpaper_into(const char *s, char *o, size_t n)
 	stg(1, s, c), SN(pid, 32, "%d", (int)t),
 		SP(log, "%s.overview.log", RP);
 	if ((ld = LDF(1, t))) {
-		sm = S(ld, c), rc = ovc(t, ld, sm ? 0 : "restore", r, 4096, 1);
+		sm = S(ld, c),
+		rc = ovc(t, ld, sm ? 0 : "restore", 0, r, 4096, 1);
 		free(ld);
 		I(sm && !rc, sdy(1, t, c); W(o && n, SN(o, n, "%s", r));
 		  return 0);
@@ -344,7 +349,7 @@ load_wallpaper_into(const char *s, char *o, size_t n)
 			return F1("wallpaper runtime loading failed; see the "
 			          "overview log");
 		sdy(1, t, c);
-		I(!o || !n || !(rc = ovc(t, c, 0, o, n, 0)), return 0);
+		I(!o || !n || !(rc = ovc(t, c, 0, 0, o, n, 0)), return 0);
 		I(!tr && (rc == -1 ||
 		          (rc == -3 && SS(o, "Overview runtime unloading"))),
 		  usleep(20000);
@@ -371,10 +376,11 @@ int
 main(int ac, char *av[])
 {
 	static const char vb[] =
-		" overview-load overview-unload overview-status retire "
-		"outputs-restore outputs-status outputs-trace track-status "
-		"kawase-on kawase-passive kawase-off kawase-status "
-		"kawase-trace ";
+		" overview-load overview-unload overview-status "
+		"overview-tiling-status retire outputs-restore outputs-status "
+		"outputs-trace track-status kawase-on kawase-passive "
+		"kawase-off "
+		"kawase-status kawase-trace ";
 	const char *c, *rt, *as, *p, *a;
 	char cur[PM], pc[PM], r[4096], q[64], *ld;
 	int i, st, u, ok, t;
@@ -392,7 +398,10 @@ main(int ac, char *av[])
 		a = strchr(c, ' ') + 1,
 		ok = cn(a, "1215121515") || cn(a, "123312");
 	else if (!ok && P(c, OU "-retire "))
-		ok = cn(c + 15, "13131313");
+		ok = cn(c + 15, "131313131315151:") ||
+		     cn(c + 15, "13131313131515") || cn(c + 15, "13131313");
+	else if (!ok && P(c, "overview-tiling "))
+		ok = cn(c + 16, "131311") || cn(c + 16, "1313");
 	I(!ok, return fprintf(stderr, "Unknown command: %s\n", c), 2);
 	for (i = 2; i < 5; i++) {
 		ok = av[i][0] == '/' && av[i][1] && !SS(av[i], "..");
@@ -405,11 +414,25 @@ main(int ac, char *av[])
 	  r[0] = 0; I(load_wallpaper_into(cur, r, 4096), return 1);
 	  return WT(RP, *r ? r : "PASS: wallpaper runtime loaded.\n"),
 	         herr(RP));
-	if (S(c, "overview-unload") || S(c, "overview-status")) {
+	if (P(c, "overview-tiling ")) {
+		SIB(rt, "overview-wallpaper.dylib", cur);
+		I(load_wallpaper_into(cur, 0, 0), return 1);
+		t = PN("WindowManager");
+		I(!t || !(ld = LDF(1, t)),
+		  return F1("overview runtime is not loaded"));
+		st = ovc(t, ld, "tiling", c + 16, r, 4096, 0), free(ld);
+		I(st, return 1);
+		return WT(RP, r), herr(RP);
+	}
+	if (S(c, "overview-unload") || S(c, "overview-status") ||
+	    S(c, "overview-tiling-status")) {
+		const char *ov = S(c, "overview-unload") ? "restore" :
+		                 S(c, "overview-tiling-status") ?
+		                                           "tiling-status" :
+		                                           "status";
 		u = c[9] == 'u', st = 1, t = PN("WindowManager");
 		if ((ld = LDF(1, t))) {
-			st = ovc(t, ld, u ? "restore" : "status", r, 4096, 0),
-			free(ld);
+			st = ovc(t, ld, ov, 0, r, 4096, 0), free(ld);
 			I(!st, WT(RP, r); I((st = herr(RP)) || !u, return st));
 			I(st && st != -1, return 1);
 			W(st == -1 && !u, UL(WD "/loaded"));

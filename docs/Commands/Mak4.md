@@ -60,6 +60,8 @@ Most module commands accept **1**, **0** or **-s** (default **-s**).
 - **-p blur** [*STRENGTH* | **off**]: Read or set KWin blur strength (0 to 15, default 15).
 - **-p noise** [*STRENGTH*]: Read or set KWin blur noise (0 to 14, default 5).
 - **-p contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]: Read, toggle, reset or set Background Contrast (0 to 10).
+- **-p floating** [**1|0|true|false**]: Read or set floating panel geometry (default `1`).
+- **-p location** [**top|bottom**]: Read or set screen edge placement (default `top`).
   All **-p** tuning commands reload an active panel immediately.
 
 - **-m** [**1|0|-s**]: Control the standalone 24 pt KDE top bar (`config/menubar.json`) while keeping Apple's Dock.
@@ -143,6 +145,8 @@ mak4 -p size 64
 mak4 -p opacity translucent
 mak4 -p blur off
 mak4 -p contrast 0.3 0.5 1.9
+mak4 -p floating 0
+mak4 -p location bottom
 mak4 -v -p -s
 ```
 
@@ -173,7 +177,6 @@ mak4 -t --icons 1 Finder
 ## Caveats
 
 The panel is experimental.
-`luajit` must be on `PATH` for panel, Dock and Finder runtime commands.
 
 Some components require Accessibility permission or administrator access.
 Runtime loading requires SIP disabled, `-arm64e_preview_abi` in `boot-args`,

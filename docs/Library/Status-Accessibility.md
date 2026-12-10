@@ -3,38 +3,32 @@ Forward public status-item accessibility actions.
 ## Synopsis
 
 ```c
-#include "status-ax-target.h"
+#include "status-ax.h"
 
-void *mak4_status_ax_target(void *root);
-int mak4_status_ax_targets(void *root, void *targets, unsigned capacity);
-int mak4_status_ax_enabled(void *value);
+id mak4_status_accessibility(id view, int menu);
+id mak4_status_accessibility_request(const char *request);
+int mak4_status_accessibility_request_context(id view, int menu, id request,
+                                              long window,
+                                              void (^set_event)(NSEvent *),
+                                              BOOL (^present)(void));
+int mak4_status_navigate(id root, unsigned long type, unsigned keycode,
+                         unsigned long flags, long window,
+                         void (^set_event)(NSEvent *));
 ```
 
 ## Description
 
 Call on the main thread with own-process Cocoa accessibility objects.
-The C traversal keeps no cached action objects and allocates no heap storage.
-The caller supplies an array of object pointers for `mak4_status_ax_targets()`.
-
-`mak4_status_ax_target()` prefers the root's explicit action.
-Otherwise the function selects a unique action among the root's accessibility
-children, stopping descent at each action.
-Selection rejects multiple action targets rather than guessing.
-Traversal is limited to 256 objects and 16 descendant levels.
-Cycles, repeated objects and oversized trees fail closed.
-
-`mak4_status_ax_targets()` uses the same traversal to enumerate all actions
-in accessibility-child order. An incomplete traversal copies no partial list.
-
-`mak4_status_ax_enabled()` checks control enablement for views and public
-accessibility enablement for other accessibility objects.
-Disabled controls remain disabled.
-Missing enablement selectors do not disable an otherwise valid object.
+`src/menubar/status-ax.c` traverses the view's accessibility tree up to
+16 descendant levels to select action targets, build owner metadata, forward
+control actions and handle keyboard navigation.
+`mak4_status_accessibility()` prefers an explicit root label and otherwise uses
+the unique target's label.
+`mak4_status_accessibility_request_context()` and `mak4_status_navigate()` retain
+a scoped mouse or keyboard event on the active slot.
 
 ### Owner metadata and action identity
 
-The Cocoa bridge in `status-accessibility.c` preserves an explicit root label
-and otherwise uses the unique target's label.
 Single press-action items keep their existing slot action. A single slider or
 incrementor publishes a child to preserve its role and adjustment actions.
 A multi-control item publishes `axControls`: each control has an opaque identity,
@@ -56,7 +50,7 @@ Application exceptions reject the action and restore the prior event.
 
 ### Keyboard navigation
 
-`src/menubar/status-navigation.c` cycles published control identities with
+`mak4_status_navigate()` in `src/menubar/status-ax.c` cycles published control identities with
 Tab, Shift-Tab and Left or Right. Space and Return activate the focused
 identity through the same owner action context. Reordering preserves focus;
 removal or replacement invalidates activation until navigation selects a new
@@ -65,12 +59,10 @@ list clears focus. A retained identity string keeps no action object alive.
 
 The module uses the published descriptor list for both focus and activation,
 so targets omitted from metadata cannot shift the selected action.
-**make test-status-navigation** checks reordering, replacement, reverse cycling
-and disabled controls.
 
 ### Panel children
 
-`tray-accessibility.m` exposes a group with individual public accessibility
+`src/panel/tray-accessibility.c` exposes a group with individual public accessibility
 children for multi-control metadata. Child objects keep their identity across
 label, enabled-state and frame changes. Geometry follows the panel slot without
 another owner request. Hidden, withdrawn and off-Space slots reject activation.
@@ -81,25 +73,18 @@ previous behavior. Neither path creates a native status backing.
 
 ## Return Values
 
-`mak4_status_ax_target()` returns a borrowed action object or null.
+`mak4_status_accessibility()` returns an action-metadata dictionary or `nil`.
 
-`mak4_status_ax_targets()` returns the copied target count, or -1 for an invalid,
-incomplete or oversized tree or insufficient caller storage.
-Targets belong to the current accessibility tree; do not retain the list as an
-activation cache.
+`mak4_status_accessibility_request()` decodes `remote-ax` tokens into an array or `nil`.
 
-`mak4_status_ax_enabled()` returns 1 for an enabled object and 0 for a disabled
-or null object.
+`mak4_status_accessibility_request_context()` and `mak4_status_navigate()` return 1 when handled and 0 otherwise.
 
 ## Tests
 
-**make test-status-ax-target** checks traversal, disabled controls, multiple
-targets, caller capacity and cycles.
+**make test-status-extended-input AUTO_INSTALL=0** checks keyboard control
+navigation, reordering, replacement, reverse cycling and disabled controls.
 
-**make test-tray-accessibility** checks child navigation, role and value
-forwarding, geometry, identity reuse, replacement and disabled or withdrawn actions.
-
-**make test-status-accessibility-runtime** loads the real runtime and retires a
+**make test-status-accessibility-runtime AUTO_INSTALL=0** loads the real runtime and retires a
 custom owner with two controls. The fixture forwards both child actions and rejects
 disabled and stale requests. A single slider forwards increment and decrement,
 preserves the current event and rejects disabled or removed targets. Restoration returns the original window model and view parent.

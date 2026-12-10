@@ -129,12 +129,22 @@ void mak4_host_status_state_dir_for(const char *name, char *out, size_t cap) {
 	snprintf(out, cap, "%.*s/mak4/%s", (int)len, base, (name && *name) ? name : "panel");
 }
 
-void mak4_host_poses(const struct mak4_docking *docking, const struct mak4_space_target *targets,
-    size_t count, struct mak4_panel_motion motion, double now, double *out) {
+void
+mak4_host_poses(const struct mak4_docking *docking,
+                const struct mak4_space_target *targets, size_t count,
+                struct mak4_panel_motion motion, double now, int floating,
+                double *out)
+{
 	double val = mak4_panel_motion_value(motion, now);
 	for (size_t i = 0; i < count; i++) {
 		char key[48];
+		if (!floating) {
+			out[i] = 0.0;
+			continue;
+		}
 		mak4_space_key(&targets[i], key);
-		out[i] = mak4_docking_current(docking, key) ? val : mak4_docking_saved(docking, key) ? 0.0 : 1.0;
+		out[i] = mak4_docking_current(docking, key) ? val :
+		         mak4_docking_saved(docking, key)   ? 0.0 :
+		                                              1.0;
 	}
 }

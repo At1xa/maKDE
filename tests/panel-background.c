@@ -972,6 +972,39 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	}
 	mak4_panel_bg_set_floatingness(1.0);
 	MV(bg, "clear");
+	{
+		id nonflt = dict_copy(docked);
+		struct mak4_surface ns;
+		struct mak4_panel_config nc;
+		id pcfg;
+		CGRect sf = get_frame(targets[0].screen);
+
+		mak4_put(nonflt, "floating", (id)kCFBooleanFalse);
+		nc = mak4_surface_config(nonflt);
+		ns = mak4_panel_bg_surface(nonflt, targets[0].screen, NO);
+		pcfg = mak4_panel_bg_presentation_config(nonflt, NO);
+		check_that(
+			nc.floating == 0 && ns.geometry.frame.y == 0 &&
+				ns.geometry.frame.w ==
+					(int)lround(sf.size.width) &&
+				!mak4_flag(mak4_get(pcfg, "floating")),
+			"Non-floating configuration keeps zero floating gap "
+			"and docked pose");
+	}
+	{
+		id bot = dict_copy(docked);
+		struct mak4_surface bs;
+		CGRect sf = get_frame(targets[0].screen);
+
+		mak4_put(bot, "location", STR("bottom"));
+		mak4_put(bot, "floating", (id)kCFBooleanFalse);
+		bs = mak4_panel_bg_surface(bot, targets[0].screen, NO);
+		check_that(bs.geometry.window.y ==
+		                           (int)lround(sf.size.height) - 48 &&
+		                   bs.borders == 1u,
+		           "Bottom docked configuration pins to bottom edge "
+		           "with desktop-facing top border");
+	}
 }
 
 static float
@@ -1295,6 +1328,11 @@ coverage(void)
 			                        screen, "top", 1),
 			   region),
 	           "a top panel's region is 1 pt lower");
+	check_that(CGRectEqualToRect(
+			   mak4_coverage_region(CGRectMake(0, 0, 1440, 24),
+			                        screen, "bottom", 1),
+			   CGRectMake(0, 1, 1440, 24)),
+	           "a bottom panel's region is 1 pt higher");
 	check_that(mak4_windows_cover((CFArrayRef)arr1(ordinary), region, 900),
 	           "an ordinary window reaching the region covers the panel, "
 	           "even our own");
@@ -1354,6 +1392,122 @@ snapshot_ordering(id docked, const struct mak4_space_target *targets,
 	MV(bg, "clear");
 }
 
+static void
+backdrop_gating(id docked, const struct mak4_space_target *targets, id host)
+{
+	id bg = mak4_panel_bg_create(), cfg, art, fx, bd, layers, opaque;
+
+	check_section("Backdrop and mask compaction gating");
+	cfg = dict_copy(docked);
+	mak4_put(cfg, "opacityMode", STR("translucent"));
+	bg_update(bg, cfg, targets, 1, arr1(host), YES, NULL);
+	layers = layers_of(bg, host);
+	opaque = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS + 1);
+	check_that(!mak4_count(subs_of(opaque)),
+	           "Translucent mode skips loading opaque frame sublayers");
+
+	cfg = dict_copy(docked);
+	mak4_put(cfg, "opacityMode", STR("adaptive"));
+	mak4_put(cfg, "panelCovered", (id)kCFBooleanFalse);
+	bg_update(bg, cfg, targets, 1, arr1(host), YES, NULL);
+	art = MSG1(id, bg, "contentInPanel:", id, host);
+	fx = mak4_at(MID(art, "subviews"), 0);
+	bd = mak4_at(MID(MID(fx, "layer"), "sublayers"), 0);
+	check_that(mak4_kind(bd, "CABackdropLayer") &&
+	                   MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
+	           "Adaptive uncovered mode enables backdrop layer and view");
+
+	cfg = dict_copy(docked);
+	mak4_put(cfg, "opacityMode", STR("opaque"));
+	bg_apply(bg, cfg, nil, nil, NULL, NO);
+	check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
+	           "Immediate opaque mode disables backdrop layer and hides "
+	           "effect view");
+
+	mak4_panel_bg_set_visible(host, YES);
+	check_that(
+		!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
+		"Visible notification keeps backdrop disabled while opaque");
+
+	cfg = dict_copy(docked);
+	mak4_put(cfg, "opacityMode", STR("translucent"));
+	bg_apply(bg, cfg, nil, nil, NULL, NO);
+	check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
+	           "Switching back to translucent re-enables backdrop "
+	           "immediately");
+
+	mak4_panel_bg_set_visible(host, NO);
+	check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
+	           "Off-space or hidden panel disables backdrop layer");
+
+	mak4_panel_bg_set_visible(host, YES);
+	check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
+	           "Returning to visible space re-enables translucent "
+	           "backdrop");
+	MV(bg, "clear");
+}
+
+static void
+mask_compaction_1d(const char *directory)
+{
+	char root[PATH_MAX], p[PATH_MAX], err[256] = "";
+	unsigned char white[4] = { 255, 255, 255, 255 };
+	FILE *fp;
+	struct mak4_frame_assets *fa;
+	const struct mak4_frame_piece *mp;
+	CGImageRef sm;
+	static const char *const parts[18] = {
+		"south-center",          "south-top",
+		"south-bottom",          "south-left",
+		"south-right",           "south-topleft",
+		"south-topright",        "south-bottomleft",
+		"south-bottomright",     "mask-south-center",
+		"mask-south-top",        "mask-south-bottom",
+		"mask-south-left",       "mask-south-right",
+		"mask-south-topleft",    "mask-south-topright",
+		"mask-south-bottomleft", "mask-south-bottomright"
+	};
+	size_t i;
+
+	test_mkdtemp(root, sizeof(root), "mak4-1dmask");
+	snprintf(p, sizeof(p), "%s/pieces.tsv", root);
+	CHECK((fp = fopen(p, "w")) != NULL);
+	fprintf(fp, "frame\tsouth\t1\nmargins\tsouth\t6\t6\t6\t6\n");
+	for (i = 0; i < TEST_LEN(parts); i++)
+		fprintf(fp, "%s\t8\t8\n", parts[i]);
+	fclose(fp);
+	for (i = 0; i < TEST_LEN(parts); i++) {
+		snprintf(p, sizeof(p), "%s/%s.png", root, parts[i]);
+		write_png_rgba(p, 8, 8, white, white, 0);
+	}
+	fa = mak4_frame_assets_open_side(root, "south", err, sizeof(err));
+	mp = fa ? mak4_frame_assets_find(fa, "mask-south-bottom") : NULL;
+	sm = mak4_panel_stretch_mask(root, "bottom", MAK4_PANEL_BOTTOM, 400,
+	                             48, 2.0, err, sizeof(err));
+	check_that(mp && mp->image && CGImageGetBitsPerPixel(mp->image) == 8 &&
+	                   CGImageGetWidth(mp->image) == 1 &&
+	                   CGImageGetHeight(mp->image) == 1 && sm &&
+	                   CGImageGetWidth(sm) == 1 &&
+	                   CGImageGetHeight(sm) == 1,
+	           "Uniform pieces and docked masks collapse to 1x1 8-bit "
+	           "alpha");
+	if (sm)
+		CGImageRelease(sm);
+	if (fa)
+		mak4_frame_assets_close(fa);
+	test_rmtree(root);
+
+	fa = mak4_frame_assets_open_side(directory, "north", err, sizeof(err));
+	mp = fa ? mak4_frame_assets_find(fa, "mask-north-bottom") : NULL;
+	check_that(mp && mp->image && CGImageGetBitsPerPixel(mp->image) == 8 &&
+	                   CGImageGetWidth(mp->image) == 2048 &&
+	                   CGImageGetHeight(mp->image) == 2,
+	           "Oxygen 16-bit mask-north-bottom compacts to 2048x2 8-bit "
+	           "alpha");
+	if (fa)
+		mak4_frame_assets_close(fa);
+}
+
 int
 main(void)
 {
@@ -1398,6 +1552,8 @@ main(void)
 
 	validation(docked);
 	snapshot_ordering(docked, targets, 1, host);
+	backdrop_gating(docked, targets, host);
+	mask_compaction_1d(assets_path);
 	composition(docked, targets, 1, host, root, tasks);
 	nine_slice_and_tiling(assets_path, targets, host);
 	animation(docked, targets, 1, host);

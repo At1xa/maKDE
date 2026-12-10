@@ -25,14 +25,14 @@ Finder, window buttons and icons. Native menu bar and Dock stop producing frames
 
 ## Features
 
-- **Plasma panel:** Global Menu, System Tray, task manager and clock.
+- **Plasma panel:** Global Menu (with macOS Help search popup), System Tray, task manager and clock, with floating or docked poses on the top or bottom screen edge.
 - **KDE window buttons:** replaces traffic light buttons with KDE buttons.
 - **Dolphin-style Finder:** live picture previews on folder icons and KDE
   Finder defaults.
 - **Any Plasma theme:** Oxygen is the default theme.
 - **Modular:** toggle each module independently.
-- **Fast:** written in C99 (with thin Objective-C only where Cocoa requires it)
-  and LuaJIT.
+- **Fast:** written in C99 (with thin Objective-C only where Cocoa requires it);
+  LuaJIT is used only for build, test and research scripts.
 
 ## Install
 
@@ -88,6 +88,7 @@ prints `1`.
 mak4 1                      # panel, Finder and window buttons
 mak4 0                      # back to native macOS
 mak4 -s                     # check modules and native surfaces
+mak4 -p NAME [VALUE]         # tune size, opacity, blur, noise, contrast, floating, location
 mak4 -t NAME                # switch theme, or search and install from KDE sources
 mak4 -t --icons 1           # theme app and folder icons
 mak4 -t --folder set IMAGE

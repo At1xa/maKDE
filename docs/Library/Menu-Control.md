@@ -39,11 +39,11 @@ a delivery error because the command may already have changed the runtime.
 
 ## Files
 
-- `src/menubar/control-name.h`: Shared endpoint construction.
+- `src/menubar/menu-control.h`: Listener registration declaration.
 
-- `src/menubar/control-client.c`: Request framing and delivery.
+- `src/menubar/menubar-ipc.h`: Shared endpoint construction, client send and reply declarations.
 
-- `src/menubar/menu-control.c`: Main-loop listener and request validation.
+- `src/menubar/menubar-ipc.c`: Endpoint framing, client delivery and main-loop listener.
 
 ## See Also
 

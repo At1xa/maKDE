@@ -10,6 +10,16 @@ Independent popup menus with original actions and delegates.
 
 `int mak4_popup_menu_clear(void);`
 
+`CGFloat mak4_popup_menu_top_padding(id menu);`
+
+`void mak4_popup_menu_prepare(id menu);`
+
+`CGPoint mak4_popup_menu_location(id menu, CGFloat x, CGFloat edge, int toppanel);`
+
+`int mak4_popup_menu_present(id menu, CGFloat x, CGFloat edge, int toppanel);`
+
+`int mak4_popup_anchor_clear(void);`
+
 ## Description
 
 The module creates an independent popup presentation of an owner's menu tree.
@@ -56,6 +66,16 @@ The presentation's owner is weak.
 Popup destruction removes source observers and clears the presentation delegate.
 A retained presentation remains inert after its popup owner disappears.
 
+### Anchoring and presentation
+
+`mak4_popup_menu_top_padding()` measures the top padding of *menu*.
+`mak4_popup_menu_prepare()` updates *menu* layout before presentation.
+`mak4_popup_menu_location()` computes the popup origin from *x*, *edge* and *toppanel*.
+`mak4_popup_menu_present()` prepares *menu* and opens the popup at that origin.
+
+For bottom panels, `mak4_popup_menu_present()` installs scoped `NSPopupMenuWindow` hooks (`_safePositioningRectForScreen:`, `setFrame:display:animate:` and `updateWindowFrameTo:offset:animated:completion:`) to keep the popup anchored above the panel edge.
+`mak4_popup_anchor_clear()` removes those `NSPopupMenuWindow` hooks during runtime teardown.
+
 ### Class lifetime
 
 The delegate and presentation classes register dynamically for each loaded
@@ -80,12 +100,14 @@ disposal, including repeated calls without registered classes.
 
 ## Files
 
-- `src/menubar/popup-menu.c`: Dynamic classes, source mappings and observer ownership.
+- `src/menubar/popup-anchor.h`: Popup preparation, location, presentation and anchor-hook teardown interface.
+
+- `src/menubar/popup.c`: Dynamic classes, source mappings, observer ownership and `NSPopupMenuWindow` bottom-anchoring hooks.
 
 - `tests/popup-menu.m`: Action identity, notifications, attributes, forwarding, exceptions, synchronous
   release, menu copying and observer cleanup.
 
 ## See Also
 
-- [Menu Accessibility](Menu-Accessibility.md)
+- [Menu Model](Menu-Model.md)
 - [Menu Ownership](../Overviews/Menu-Ownership.md)

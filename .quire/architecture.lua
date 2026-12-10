@@ -2,7 +2,7 @@ return {
 	title = "mak4 Architecture",
 	header = false,
 	output = "assets/architecture.png",
-	width = 1600,
+	width = 1960,
 	theme = {
 		card_line_h = 25,
 		font_sans = "'Noto Sans', -apple-system, BlinkMacSystemFont, sans-serif",
@@ -44,6 +44,7 @@ return {
 					title = "Theme Pipeline",
 					lines = {
 						{ text = "theme.c  kde-svg.c", mono = true },
+						{ text = "kde-core.c  icon-theme.c", mono = true },
 						"Atomic asset publish",
 					},
 				},
@@ -71,8 +72,8 @@ return {
 					title = "Plasma Panel Host",
 					weight = 1.65,
 					lines = {
-						{ text = "panel-host.c  task-applet.c  tray-grid.c", mono = true },
-						{ text = "ax-menu-view.c  preview.c  space-reveal.c", mono = true },
+						{ text = "panel-host.c  task-applet.c  tray-grid.c  session.c", mono = true },
+						{ text = "remote-view.c  preview.c  space-state.c", mono = true },
 						"Global Menu, Tray, Tasks & Clock per Space",
 					},
 				},
@@ -101,14 +102,14 @@ return {
 				{
 					title = "Dock MIG",
 					lines = {
-						{ text = "handoff-protocol.c", mono = true },
+						{ text = "protocol.c", mono = true },
 						"Receive-right handoff",
 					},
 				},
 				{
 					title = "Darwin Notify",
 					lines = {
-						{ text = "space-reveal.c", mono = true },
+						{ text = "space-state.c", mono = true },
 						"Reveal & fade sync",
 					},
 				},
@@ -127,20 +128,31 @@ return {
 			cards = {
 				{
 					title = "WindowServer",
+					weight = 1.32,
 					lines = {
-						{ text = "menubar.dylib", mono = true },
-						"Retire bar & blur",
+						{ text = "server-sky.c  menubar.dylib", mono = true },
+						"Work area, blur & retire",
+					},
+				},
+				{
+					title = "WindowManager",
+					weight = 1.25,
+					lines = {
+						{ text = "overview-wallpaper.dylib", mono = true },
+						"Fade & tiling reserve",
 					},
 				},
 				{
 					title = "Dock",
+					weight = 0.98,
 					lines = {
 						{ text = "dock-*.dylib", mono = true },
-						"Strip gate & Spaces",
+						"Quiesce & strip gate",
 					},
 				},
 				{
 					title = "Finder",
+					weight = 1.00,
 					lines = {
 						{ text = "finder-preview.dylib", mono = true },
 						"Folder previews",
@@ -148,9 +160,10 @@ return {
 				},
 				{
 					title = "AppKit Owners",
+					weight = 1.2,
 					lines = {
 						{ text = "menubar-*  buttons", mono = true },
-						"Menus, tray & buttons",
+						"Menus, popups & buttons",
 					},
 				},
 			},
@@ -173,8 +186,8 @@ return {
 				line_h = 25,
 				lines = {
 					{ text = "util.c  digest.h  objc.h", mono = true },
-					{ text = "frame-piece.c  menu-model.c", mono = true },
-					{ text = "wifi-level.c  window-coverage.c", mono = true },
+					{ text = "frame-piece.h  menu-model.c", mono = true },
+					{ text = "wifi-level.h  surface.c", mono = true },
 					"Pure-C models & hashing",
 				},
 			},
@@ -190,13 +203,13 @@ return {
 				},
 			},
 			{
-				title = "Unit & Contract Tests",
+				title = "Unit & Policy Tests",
 				weight = 28,
 				line_h = 25,
 				lines = {
 					{ text = "make test AUTO_INSTALL=0", mono = true },
-					"Stock macOS (SIP on)",
-					"Zero live state changes",
+					{ text = "language-policy.lua", mono = true },
+					"Zero shell/Ruby; no SIP changes",
 				},
 			},
 		},

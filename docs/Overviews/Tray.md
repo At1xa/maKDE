@@ -3,7 +3,8 @@ Tray rendering and interaction.
 The panel system tray draws macOS status items and Control Center icons in a
 KDE grid next to the clock, keeping clicks and popups working.
 Run **mak4 -v -p -s** to inspect retired status windows and
-**make test-tray-grid AUTO_INSTALL=0** to check tray layout.
+**make test-suite AUTO_INSTALL=0** (including `tests/tray-grid.c` and
+`tests/tray-expander.c`) to check tray layout.
 
 ## Component ownership
 
@@ -13,7 +14,7 @@ The original icon view is detached and retained for restoration; the owned view
 draws theme artwork from native service observers.
 
 Control Center modules without state use fixed symbolic tray artwork
-(`applets/22x22`, Oxygen fallback) from `src/menubar/module-icons.c`.
+(`applets/22x22`, Oxygen fallback) from `src/menubar/status-render.c`.
 These modules include accessibility, AirDrop, display, hearing, keyboard
 brightness, music recognition, screen mirroring, Stage Manager and user
 switcher.
@@ -61,7 +62,8 @@ One grid holds every owner's items, excluding the Control Centre expander:
 | 7 + expander | 236 | 2 | 214 |
 | 3, no expander | 94 | 2 | none |
 
-`src/panel/tray-grid.c` owns this calculation (`make test-tray-grid`).
+`src/panel/tray-grid.c` and `src/panel/tray-expander.h` own layout calculations.
+The expander draws `arrow-down` on `top` panels and `arrow-up` on `bottom` panels.
 `src/menubar/status.c` uses these metrics until host cells arrive; full cell
 bounds define hover and clicks.
 
@@ -85,10 +87,7 @@ TextInputMenuAgent's host.
 The getter at `0x18b3838f4` has a 292-byte own-process range with SHA-256
 `fe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67`.
 The icon runtime rejects unsupported action contracts before reporting success.
-
-Use `scripts/status-owner-probe.c` to inspect ownership and view trees, and
-`scripts/objc-method-bytes.c` to extract method byte ranges.
-Current evidence lives in `build/probe/controlcenter-theme-26B131/`.
+Current native evidence lives in `build/probe/controlcenter-theme-26B131/`.
 
 ## Panel placement and switching
 
@@ -113,13 +112,17 @@ On the panel, module windows stay non-key so the front window keeps focus.
 Control Center dismisses on outside presses (`0x10015c75c`) and switches via
 its presenter; `0x10036a7f0` acts on press and closes on a release 0.5 s later.
 
-KDE's `PopupPlasmaWindow::updatePosition` (libplasma and Plasma 6.4.6) sets the
-module's visible top 8 pt (`Kirigami.Units.largeSpacing`) below the floating
-panel body, and 0 when docked.
-Content views set the visible top: 1 pt inside a module window, 6 pt inside
+KDE's `PopupPlasmaWindow::updatePosition` (libplasma and Plasma 6.4.6) offsets
+module popups by 8 pt (`Kirigami.Units.largeSpacing`) from a floating panel
+body, and 0 pt when docked or non-floating.
+Popups open downward below `popupEdge` on `top` panels and upward above
+`popupEdge` on `bottom` panels (`NSRectEdge` flips from min-Y to max-Y).
+Content views set the visible inset: 1 pt inside a module window, 6 pt inside
 Control Center's window.
-Modules placed before SwiftUI layout are placed again on the next main-queue
-turn.
+Modules placed before SwiftUI layout are placed again on the next main-queue turn.
+
+`src/menubar/status.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin on subview resizes.
+Unsettled layouts retry on the main queue for up to 6 turns.
 **panel-items status** lists tray layers' screen rects with top-left origins.
 
 ### Hosted input
@@ -147,17 +150,14 @@ uses the same activation bridge.
 pixels and supplies raster input offsets.
 Flipped layer-backed views are normalized before publication.
 
-- **make test-status-view-exports**: Limits rendering exports to tray placement
-  and cached publication.
-- **make test-status-window-input**: Checks window-dependent custom views
-  (including NSHostingView), centred click coordinates and restoration.
+- **make test-tray-applets**, **make test-tray-expander**: Check tray applet icons,
+  placement rects and `arrow-down` / `arrow-up` expander orientation offline.
+- **make test-status-drawing**: Checks windowless tray rendering and input.
 - **make test-status-tracking**: Checks tracked release coordinates, owned-cell
   hitboxes and constraint restoration without the native menu bar.
 
-Physical input probes must query WindowServer bounds and verify owner PID and
+Physical input probes query WindowServer bounds and verify owner PID and
 on-screen state because `NSWindow.frame` can be stale during Space transitions.
-`scripts/click.c` supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`
-and rejects hidden or foreign targets.
 
 ## See Also
 

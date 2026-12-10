@@ -71,11 +71,11 @@ The probe uses this mode to check the result.
 
 ## Files
 
-- `src/inject/reclaim.c`: Mapping ownership, thread exit checks and helper launch.
+- `src/inject/inject.c`: Mapping ownership, thread exit checks and helper launch.
 
 - `src/inject/reclaim-main.c`: Helper command and detached process.
 
-- `src/inject/request.h`: Request layout shared with the native loader and bootstrap.
+- `src/inject/api.h`: Request layout shared with the native loader and bootstrap.
 
 ## Exit Status
 
@@ -89,7 +89,6 @@ The loader reports helper-launch failure and retains unconfirmed mappings.
 
 ## See Also
 
-- [Inject Reclaim Probe](Inject-Reclaim-Probe.md)
 - [Runtime Failures](../Overviews/Runtime-Failures.md)
 
 ## Caveats

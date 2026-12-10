@@ -12,7 +12,7 @@ The module supplies native menu-event callbacks for a menu session.
 Configure the layout reader before installing the callback table through
 [the native event module](Native-Events.md).
 The reader fills a borrowed snapshot of panels, source views, immutable model,
-source slots, integration mode and panel height.
+source slots, panel height, floating mode (`floating`) and bottom placement (`bottom`).
 All calls run on the main thread.
 
 A recorded tracking object belongs to the session.
@@ -43,9 +43,12 @@ Other presses retain native popup behavior.
 
 Left and Right navigate enabled titles, wrapping at the ends and reversing
 direction for a right-to-left interface.
+When `NSApp.keyWindow.firstResponder` is an `NSText` (such as the Help search field),
+keyboard navigation keeps native handling.
 A selected custom view keeps native keyboard handling.
-Right on a selected submenu and Left with an attached submenu also keep native
-handling, so nested menus open and close before root title navigation.
+
+Right on a selected submenu keeps native handling.
+Left with an attached submenu or `_nextMenu` also keeps native handling, so nested menus open and close before root navigation.
 Other keys pass through.
 
 ### Cancellation
@@ -57,16 +60,14 @@ Handled cancellation uses the session's cancellation and wake-event lifecycle.
 
 ## Files
 
-- `src/menubar/menu-input.c`: Tracking ownership, pointer routing, title lookup and keyboard navigation.
+- `src/menubar/menu-model.c`: Tracking ownership, pointer routing, title lookup and keyboard navigation.
 
-- `src/menubar/menu-sources.c`: Placed source lookup and slot-relative coordinates.
+- `src/menubar/menu-model.h`: Input snapshot (`struct Mak4MenuInput`) and source lookup declarations.
 
 - `src/menubar/bar.c`: Current layout reader and native popup presentation.
 
 - `tests/menu-session.m`: Named-root and contextual identity, pointer presses, disabled titles,
   submenu pass-through, stale events, wrapping and right-to-left navigation.
-
-- `tests/menu-sources.c`: Slot coordinates and edge rules.
 
 ## See Also
 

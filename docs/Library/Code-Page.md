@@ -23,12 +23,10 @@ Repeated unchanged patches perform no replacement.
 
 ## Verification
 
-**make test-code-page AUTO_INSTALL=0** checks executing replacement code,
-unchanged neighbouring bytes, executable protection, invalid bounds and restoration.
-
-**make probe-menu-gate AUTO_INSTALL=0** and
-**make probe-menu-companions AUTO_INSTALL=0** check the admitted native SkyLight
-pages in the probe process and restore their original bytes.
+`tests/code-page.c` checks executing replacement code, unchanged neighbouring bytes,
+executable protection, invalid bounds and restoration.
+**make test-suite AUTO_INSTALL=0** exercises code-page patching via
+`tests/menu-status-code.c` against executable continuations.
 
 ## See Also
 

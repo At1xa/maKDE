@@ -637,8 +637,17 @@ btn_ax_show_menu(id self, SEL cmd)
 	return (void)cmd,
 	       try_log("task accessibilityPerformShowMenu",
 	               ^{
-			 id menu = btn_ctx_menu(BS(self), 0, 0);
-			 if (MB(self, "isEnabled") && menu)
+			 CGFloat edge = NAN;
+			 int top = 0;
+			 id menu = MB(self, "isEnabled") ?
+			                   btn_ctx_menu(BS(self), &edge,
+			                                &top) :
+			                   0,
+			    win;
+			 CGRect r;
+			 if (!menu)
+				 return;
+			 if (isnan(edge) || !(win = MID(self, "window")))
 				 MSG3(BOOL, menu,
 				      "popUpMenuPositioningItem:atLocation:"
 				      "inView:",
@@ -648,6 +657,15 @@ btn_ax_show_menu(id self, SEL cmd)
 					      mak4_bounds(self).size.height),
 				      id, self),
 					 ok = YES;
+			 else
+				 r = MSG1(CGRect, win,
+				          "convertRectToScreen:", CGRect,
+				          MSG2(CGRect, self,
+				               "convertRect:toView:", CGRect,
+				               mak4_bounds(self), id, 0)),
+				 (void)mak4_popup_menu_present(
+					 menu, r.origin.x, edge, top),
+				 ok = YES;
 		       }),
 	       ok;
 }

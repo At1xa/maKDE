@@ -1,9 +1,13 @@
 #define TEST_APPKIT
 #include "helpers.h"
+#import <dlfcn.h>
+#import <objc/message.h>
 #include <objc/runtime.h>
 
 #include "../src/objc.h"
+#include "../src/menubar/popup-anchor.h"
 #include "../src/menubar/popup-menu.h"
+#include "../src/menubar/popup-place.h"
 
 static unsigned actions;
 static __weak id sender;
@@ -42,6 +46,66 @@ static __weak id sender;
 @implementation PopupTarget
 - (void)invoke:(id)item { actions++; sender = item; }
 @end
+
+@interface NextMenuMock : NSMenu
+@property(nonatomic, strong) NSMenu *nextMenu;
+@property(nonatomic) NSSize forcedSize;
+@end
+@implementation NextMenuMock
+- (NSMenu *)_nextMenu { return self.nextMenu; }
+- (NSSize)size { return self.forcedSize; }
+@end
+
+@interface DynamicMenuDelegate : NSObject<NSMenuDelegate>
+@end
+@implementation DynamicMenuDelegate
+- (void)menuWillOpen:(NSMenu *)menu {
+	int i;
+	for (i = 0; i < 6; i++)
+		[menu addItemWithTitle:[NSString stringWithFormat:@"Dynamic %d", i] action:NULL keyEquivalent:@""];
+}
+@end
+
+static NSMenu *
+makeMenu(NSString *title, int count)
+{
+	NSMenu *m = [[NSMenu alloc] initWithTitle:title];
+	int i;
+	for (i = 0; i < count; i++)
+		[m addItemWithTitle:[NSString stringWithFormat:@"Item %d", i + 1] action:NULL keyEquivalent:@""];
+	return m;
+}
+
+static CGRect
+visiblePopupFrame(void)
+{
+	for (NSWindow *w in NSApp.windows)
+		if (w.isVisible && [NSStringFromClass(w.class) isEqualToString:@"NSPopupMenuWindow"])
+			return w.frame;
+	return CGRectZero;
+}
+
+static CGRect
+presentAndCapture(NSMenu *m, CGFloat x, CGFloat edge, int top, void (^whileOpen)(NSMenu *))
+{
+	__block CGRect shown = CGRectZero;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
+	    dispatch_get_main_queue(), ^{
+		    if (whileOpen) {
+			    whileOpen(m);
+			    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
+				dispatch_get_main_queue(), ^{
+					shown = visiblePopupFrame();
+					[m cancelTrackingWithoutAnimation];
+				});
+		    } else {
+			    shown = visiblePopupFrame();
+			    [m cancelTrackingWithoutAnimation];
+		    }
+	    });
+	(void)mak4_popup_menu_present(m, x, edge, top);
+	return shown;
+}
 
 static void
 mapping(void)
@@ -90,6 +154,40 @@ mapping(void)
 	CHECK(actions == 1);
 	copy = [shown copy];
 	CHECK(copy && copy.numberOfItems == shown.numberOfItems && !mak4_popup_menu_clear());
+	{
+		CGPoint botPt = mak4_popup_menu_location(shown, 20, 48, 0);
+		CGFloat expected = 48 + shown.size.height - mak4_popup_menu_top_padding(shown);
+		CHECK(fabs(botPt.x - 20) < 1e-6 && fabs(botPt.y - expected) < 1e-6);
+	}
+	{
+		NextMenuMock *head = [NextMenuMock new], *tail = [NextMenuMock new];
+		CGRect scr = NSScreen.mainScreen.frame;
+		CGFloat pad, exp;
+		CGPoint pt;
+
+		[head addItemWithTitle:@"Search" action:NULL keyEquivalent:@""];
+		head.forcedSize = NSMakeSize(220, 34);
+		tail.forcedSize = NSMakeSize(220, 120);
+		head.nextMenu = tail;
+		pad = mak4_popup_menu_top_padding(head);
+		pt = mak4_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
+		exp = CGRectGetMinY(scr) + 48 + 34 - pad;
+		CHECK(fabs(pt.y - exp) < 1e-6);
+
+		head.forcedSize = NSMakeSize(220, CGRectGetHeight(scr) + 200);
+		head.nextMenu = nil;
+		pt = mak4_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
+		CHECK(fabs(pt.y - (CGRectGetMaxY(scr) - pad)) < 1e-6);
+	}
+	{
+		CGRect scr = CGRectMake(0, 0, 1440, 900);
+		CGRect bslot = CGRectMake(1200, 8, 32, 32);
+		struct PopupMargin m = {20, 20, 75.5, 20};
+		CGPoint pt = popup_place(bslot, 44, scr, CGSizeMake(360, 400), m, 8);
+		CHECK(fabs(pt.y - (44 + 400 - 75.5)) < 1e-6);
+		pt = popup_place(bslot, 44, scr, CGSizeMake(360, 1200), m, 8);
+		CHECK(fabs(pt.y - (900 - 8 + 20)) < 1e-6);
+	}
 	[NSNotificationCenter.defaultCenter removeObserver:will];
 	[NSNotificationCenter.defaultCenter removeObserver:did];
 }
@@ -178,6 +276,81 @@ reentrant(void)
 	target.onupdate = nil;
 }
 
+static void
+bottom_present(void)
+{
+	CGRect scr = NSScreen.mainScreen.frame, f;
+	CGFloat e48 = CGRectGetMinY(scr) + 48, e60 = CGRectGetMinY(scr) + 60, x = CGRectGetMinX(scr) + 120;
+	NSMenu *m1, *malt, *mdyn, *mtall, *mlive, *hm, *prev, *ctx;
+	NSMenuItem *alt;
+	DynamicMenuDelegate *del;
+	void *h;
+	void (*fn)(void);
+	__block CGRect ctxFrame = CGRectZero;
+
+	m1 = makeMenu(@"One", 1);
+	f = presentAndCapture(m1, x, e48, 0, nil);
+	CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e48) < 0.5);
+	f = presentAndCapture(m1, x, e60, 0, nil);
+	CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e60) < 0.5);
+
+	malt = makeMenu(@"Alt", 2);
+	alt = [malt addItemWithTitle:@"Alt Item" action:NULL keyEquivalent:@""];
+	alt.alternate = YES;
+	alt.keyEquivalentModifierMask = NSEventModifierFlagOption;
+	[malt addItemWithTitle:@"Quit" action:NULL keyEquivalent:@"q"];
+	alt = [malt addItemWithTitle:@"Quit and Keep Windows" action:NULL keyEquivalent:@"q"];
+	alt.alternate = YES;
+	alt.keyEquivalentModifierMask = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+	f = presentAndCapture(malt, x, e48, 0, nil);
+	CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e48) < 0.5);
+
+	mdyn = makeMenu(@"Dyn", 1);
+	del = [DynamicMenuDelegate new];
+	mdyn.delegate = del;
+	f = presentAndCapture(mdyn, x, e48, 0, nil);
+	CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e48) < 0.5);
+
+	mtall = makeMenu(@"Tall", 45);
+	f = presentAndCapture(mtall, x, e48, 0, nil);
+	CHECK(!CGRectIsEmpty(f) && NSMinY(f) >= e48 - 0.5 && NSMaxY(f) <= CGRectGetMaxY(scr) + 0.5);
+
+	mlive = makeMenu(@"Live", 2);
+	f = presentAndCapture(mlive, x, e48, 0, ^(NSMenu *open) {
+		[open addItemWithTitle:@"Added 1" action:NULL keyEquivalent:@""];
+		[open addItemWithTitle:@"Added 2" action:NULL keyEquivalent:@""];
+		[open addItemWithTitle:@"Added 3" action:NULL keyEquivalent:@""];
+	});
+	CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e48) < 0.5 && f.size.height > 80);
+
+	h = dlopen("/System/Library/PrivateFrameworks/Shortcut.framework/Shortcut", RTLD_LAZY);
+	fn = h ? (void (*)(void))dlsym(h, "SCTInitShortcut") : NULL;
+	if (fn) {
+		fn();
+		hm = makeMenu(@"Help", 2);
+		[NSApp setHelpMenu:hm];
+		[NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidBeginTrackingNotification object:hm];
+		prev = [hm respondsToSelector:sel_registerName("_previousMenu")] ?
+		    ((id (*)(id, SEL))objc_msgSend)(hm, sel_registerName("_previousMenu")) : nil;
+		if (prev && prev != hm) {
+			mak4_popup_menu_prepare(hm);
+			f = presentAndCapture(prev, x + 80, e48, 0, nil);
+			CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e48) < 0.5);
+		}
+		[NSNotificationCenter.defaultCenter postNotificationName:NSMenuDidEndTrackingNotification object:hm];
+		[NSApp setHelpMenu:nil];
+	}
+
+	ctx = makeMenu(@"Context", 2);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
+	    dispatch_get_main_queue(), ^{
+		    ctxFrame = visiblePopupFrame();
+		    [ctx cancelTrackingWithoutAnimation];
+	    });
+	[ctx popUpMenuPositioningItem:nil atLocation:NSMakePoint(x + 120, CGRectGetMinY(scr) + 500) inView:nil];
+	CHECK(!CGRectIsEmpty(ctxFrame) && NSMinY(ctxFrame) > CGRectGetMinY(scr) + 300);
+}
+
 int
 main(void)
 {
@@ -187,6 +360,7 @@ main(void)
 		forwarding();
 		reentrant();
 		cleanup();
+		bottom_present();
 	}
 	CHECK(mak4_popup_menu_clear() && mak4_popup_menu_clear());
 	@autoreleasepool {

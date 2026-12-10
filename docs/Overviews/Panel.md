@@ -15,10 +15,21 @@ command joins all startup jobs before success or rollback.
 
 ### Window
 
-A panel is hidden, floating or docked. Mission Control fades the whole panel
-and hosted tray windows together in the native transaction. A visible panel
-retains its blur throughout the fade; raster failures cannot hide only the
-backdrop.
+A panel is hidden, floating or docked.
+When `floating` is `false`, desktop panels stay docked flush to the screen edge without floating margins or coverage docking transitions.
+When `location` is `bottom`, panels attach to the bottom edge, clamp bottom work area, and open popups, menus and previews upward.
+
+Top and bottom work-area reserves are centralized inside WindowServer and
+WindowManager, giving un-injected AppKit applications exact
+`NSScreen.visibleFrame` bounds without per-app swizzling.
+WindowServer handles menu height, autohide, Dock rect, broadcast hooks and
+drag exclusion in `src/menubar/server-sky.c` ([Window Drag](../Internals/Window-Drag.md)).
+
+`src/mak4.c` backs up and restores `NSGlobalDomain _HIHideMenuBar`.
+WindowManager applies layout reserves in [Window Tiling](../Internals/Window-Tiling.md).
+WindowManager tiling covers maximize, half and quarter snaps, and preview outlines.
+Mission Control fades the whole panel and hosted tray windows together in the native transaction.
+A visible panel retains its blur throughout the fade; raster failures cannot hide only the backdrop.
 
 A panel window holds one composition with five parts:
 
@@ -52,8 +63,8 @@ Tray sources receive native pointer events.
 A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
 
-For an owner without a runtime, `ax-menu-view.c` displays authoritative AX
-titles. [Menu Actions](../Library/Menu-Actions.md) owns queued presses and
+For an owner without a runtime, `src/panel/remote-view.c` displays authoritative AX
+titles through `MAK4AXMenuView` and queues background AX presses and
 cancellations without blocking the host.
 
 ### Messages
@@ -64,10 +75,10 @@ The composition and fade messages of the host are:
 
 - 4: Registers a context.
 
-WindowServer wakes the host through a Darwin notification.
-The host reads the native amount for each current fullscreen WallSpace.
-The host then compares the amount with the frame and the visibility of the panel window.
-The host moves the popup anchors only after a geometry change.
+WindowServer wakes the host through a Darwin notification on top panels.
+On `top` panels, the host reads native WallSpace reveal and updates panel frames.
+On `bottom` panels, a bottom-edge pointer hover timer (gated cleanly on an active fullscreen Space so desktop idle emits zero wakeups) drives fullscreen reveal.
+The host moves popup anchors only after a geometry change.
 
 Reveal notices use a Mach-port run-loop source in common, tracking and modal
 modes, so a nested event loop cannot defer a fullscreen hover reveal.
@@ -148,13 +159,11 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 - `src/panel/panel-host.c`, `src/panel/host-state.c`: The host.
 
-- `src/panel/input-region.c`: Sets the panel body's event shape independently of its shadow.
-
-- `src/panel/launch-environment.c`: Overrides inherited worker mode for application launches.
+- `src/panel/input-region.h`, `src/panel/dock-items.c`: Event shape helper and child launch environment overrides.
 
 - `config/panel.json`: The configuration of the host.
 
-- `src/menubar/surface.c`, `src/menubar/panel-geometry.c`: Read and validate shared JSON configuration and convert Plasma geometry.
+- `src/menubar/surface.c`, `src/menubar/panel-geometry.h`: Read and validate shared JSON configuration and convert Plasma geometry.
   Menu and status owners require readable artwork when configured and an
   integrated panel. Menu owners also validate the font.
 
@@ -164,7 +173,7 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 - `src/menubar/remote.h`: The messages of an owner.
 
-- `remote-view.c`: The slot geometry of one source.
+- `src/panel/remote-view.c`: The slot geometry and fallback accessibility menu view of one source.
 
 ## Examples
 
@@ -187,3 +196,5 @@ mak4 -p 0
 - [Retired Keys](../Library/Retired-Keys.md)
 - [Source Layout](../Library/Source-Layout.md)
 - [Terms](Terms.md)
+- [Window Drag](../Internals/Window-Drag.md)
+- [Window Tiling](../Internals/Window-Tiling.md)

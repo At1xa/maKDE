@@ -34,9 +34,9 @@ Unfinished work follows implementation order.
    Host restart rebinds from published owner metadata, including windowless
    owners.
 
-   Run **make probe-status-capability AUTO_INSTALL=0** to test task-inserted
+   Run **make test-status-transport-app AUTO_INSTALL=0** to test task-inserted
    rights, pixel-carried return capabilities, dead endpoints and fresh owners
-   with lookup and registration denied.
+   without named registration.
 
 ### Owner stream and transport verification
 
@@ -51,9 +51,8 @@ A full owner control queue leaves host layouts uncommitted and schedules one
 delayed retry per endpoint; input actions are never replayed.
 Deferred pixel rejections coalesce into an owner-wide invalidation.
 
-- **make test-status-transport AUTO_INSTALL=0**: Covers authenticated layout
-  and input, failed handshakes, endpoint replacement, queue pressure, rejected
-  frames and cleanup under sandbox profiles denying named lookup.
+- **make test-suite AUTO_INSTALL=0**: Runs `tests/status-transport.c` for sandboxed transport checks.
+  The test suite verifies authenticated layout, input, handshakes, endpoint replacement, queue pressure and rejected frames.
 - **make test-status-transport-app AUTO_INSTALL=0**: Loads the AppKit runtime
   after sandboxing; checks windowless pixel publication, actions, event masks,
   accessibility, menu cancellation and native restoration.

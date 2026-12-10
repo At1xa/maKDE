@@ -43,12 +43,12 @@ and restore a native window without rerunning subclass initializers.
 clears both native fields, detaches the view, closes the window and calls
 `mak4_status_window_term()` via `_termWindowIfOwner`.
 Detaching the view avoids Control Centre locking focus on a resized dead
-window; `status-views.c` focuses windowless views on a scratch pixel.
+window; `src/menubar/status-render.c` focuses windowless views on a scratch pixel.
 
 `mak4_status_lifecycle_active()` restores the clock with a fresh status window
 holding the same view, registered on wake.
 Failed restoration keeps the item inert and keeps hooks installed for retry.
-`status-lifecycle.c` retries failed disposals on state reads and blocks
+`src/menubar/status-lifecycle.c` retries failed disposals on state reads and blocks
 reentrant disposal.
 
 ### Controller capabilities
@@ -73,8 +73,7 @@ See [Reclaim](../Tools/Reclaim.md).
 - **`NSStatusItem._updateItemForMetrics:`**: Creates per-display replicants via
   `_NSStatusItemMetricsEnumerateDisplays` and
   `NSStatusItemReplicant _initWithStatusBar:parent:`.
-  `status-lifecycle.c` skips this method for retired and inert items;
-  `scripts/status-replicant-probe.c` logs replica stacks.
+  `src/menubar/status-lifecycle.c` skips this method for retired and inert items.
 
 ### Window models
 
@@ -89,36 +88,20 @@ See [Reclaim](../Tools/Reclaim.md).
 - **`NSWindow._changeWindowFrameFromConstraintsIfNecessary` (`0x184ad1f4c`)**:
   Computes constraint-driven window frames (424-byte SHA-256
   `4191786a6f3a18238d275e248dca32fcd0b5a47d4337f58e47b2d99e1226f2ee`).
-  `src/menubar/status-model-layout.c` admits the hash and encoding before
+  `src/menubar/status-model.c` admits the hash and encoding before
   installing the scoped gate.
 
 See [Status Accessibility](../Library/Status-Accessibility.md) for the public accessibility
 action selector.
 
-## Probes
+## Verification
 
-- **make probe-status-lifecycle**: Checks AppKit UUID, selector encoding and
-  16-byte SHA-256 of `_uninstall` and `_wakeStatusItem`; writes
-  `build/probe/status-lifecycle/result.json`.
-- **make probe-status-window**: Removes the probe window, constructs a new
-  `NSStatusBarWindow` with the retained button and wakes registration.
-- **make probe-status-owner-census**: Validates the C census;
-  **make build/status-owner-census.dylib** builds the read-only owner probe
-  writing `build/probe/status-owner-census/`.
-- **make probe-status-window-dispose**: Checks disposal hash, unregisters and
-  disposes the retained model, drains backing references and reconstructs a
-  fresh native model with identical geometry.
 - **make test-status-lifecycle**: Tests retained and orphan backing disposal,
-  reentrant exceptions, retries and native restoration.
-- **make probe-status-custom-model**: Verifies `_termWindowIfOwner` and
-  `_commonAwake` hashes, KVO observation and same-model restoration; writes
-  `build/probe/status-model-rebuild/custom-kvo.txt`.
-- **make probe-status-custom-cycles**: Runs eight backing teardown and
-  restoration cycles with orphan disposal and stable constraints (requires
-  native placement active); writes
-  `build/probe/status-model-rebuild/custom-cycles.txt`.
-- **make test-status-bitmap**: Checks flipped and unflipped bitmap capture at
-  1x, 1.5x and 2x, cache reuse and exception cleanup.
+  reentrant exceptions, retries and native restoration (`tests/status-lifecycle.m`).
+- **make test-suite AUTO_INSTALL=0**: Runs `tests/status-bitmap.m`, checking flipped
+  and unflipped bitmap capture at 1x, 1.5x and 2x, cache reuse and exception cleanup.
+- **make test-status-order-runtime**: Checks metadata ordering and restored native views (`tests/status-order-runtime.m`).
+- **make test-status-drawing**: Checks windowless tray rendering and input (`tests/menubar-status.m`).
 
 ## See Also
 
@@ -129,7 +112,5 @@ action selector.
 
 ## Caveats
 
-**probe-status-lifecycle** tests an unnamed item without saved order.
-**probe-status-window-dispose** covers base-item teardown and restoration.
-**probe-status-custom-model** covers same-model KVO restoration; repeated
-cycles require **probe-status-custom-cycles**.
+Own-process status-lifecycle fixtures verify teardown and restoration on
+isolated items rather than all live owner transitions.

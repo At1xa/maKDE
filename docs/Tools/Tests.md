@@ -44,19 +44,17 @@ Compilation finishes before the clock starts; setup, execution and cleanup stay
 inside the clock.
 A slow or failed test returns nonzero, waits for cleanup after an overrun, and
 never averages durations or retries failures.
-Own-process budgets also run during **make test**.
-**make test-time-budget** checks the budget runner's completion, overrun
-rejection and child-failure preservation.
+Own-process budgets also run during **make test** using `tests/time-budget.lua`.
 
 ### Failures
 
 A failed C test prints the file, line and failed expression, then exits nonzero:
 
 ```
-tests/clock-line.c:42: width == 96
+tests/panel-background.c:42: width == 96
 ```
 
-A test including `tests/check.h` prints one line per check and the totals:
+A test including `tests/helpers.h` prints one line per check and the totals:
 
 ```
 == Clock
@@ -72,9 +70,8 @@ Panel row: 1 passed, 1 failed
 - **make test**: Shipped boundary tests requiring no live session.
   Manual checks run separately with **make test-manuals**.
 
-- **make test-panel-row**, **make test-panel-preview**: Clock, row rendering
-  and panel preview checks.
-  Arithmetic targets run independently without repeating panel fixtures.
+- **make test-panel-preview**, **make test-panel-gpu**: Panel preview,
+  backdrop material, raster stretch and floating or location layout checks.
 
 - **make test-lifetimes**: Runs runtime unload, server unload, folder watch,
   preview, status launch and panel process fixtures concurrently.
@@ -84,8 +81,8 @@ Panel row: 1 passed, 1 failed
 - **make test-status-order-runtime**: Waits for exact tray metadata and
   restored native views within three seconds.
 
-- **build/native-titles-test**: Preserves menu policy and actions across two
-  retirement cycles and two menu changes per cycle.
+- **make test-menu-layout**: Checks menu model, popup presentation and
+  Help menu tracking in `tests/menubar-bar.m`.
 
 - **make test-native-events**: Checks native key and mouse dispatch, forwarding
   and hook restoration in-process without opening a tracking menu.
@@ -97,8 +94,8 @@ Panel row: 1 passed, 1 failed
   right clicks, hover, fractional scroll and restoration.
   Hidden items and withdrawn slots reject queued presses and cancel held
   gestures.
-  **test-popup-anchor** and **test-popup-content** check popup placement
-  without ordering windows.
+  `tests/popup-hold.m` and `tests/popup-menu.m` check popup placement and
+  top and bottom orientation.
 
 - **make test-manuals**: Builds `man/` from `docs/` when `quire` is installed,
   checks `man/` with mandoc, and runs `quire check`; skips cleanly when `quire`
@@ -107,9 +104,17 @@ Panel row: 1 passed, 1 failed
 - **make test-objc-free**: Rejects Objective-C metadata and unreadable objects
   in converted unloadable runtime objects.
 
-- **make test-windowserver-replace**: Checks retirement requests across runtime
-  replacement using temporary staging files and a disposable child, without
-  contacting WindowServer.
+Shipped tooling and tests use C, minimal Objective-C, assembly and pure LuaJIT
+(`scripts/proc.lua`), without shell scripts, Ruby or `system()`.
+**make test-language-policy AUTO_INSTALL=0** (`tests/language-policy.lua`) enforces
+that policy across the repository.
+
+- **make test-suite**: Runs all pure-C and own-process contract tests, including
+  `tests/windowserver-replace.c`, `tests/panel-background.c`,
+  `tests/mak4-cli.c`, `tests/server-settings.lua`, `tests/work-area.c`,
+  `tests/language-policy.lua`, `tests/tray-expander.c` and `tests/code-page.c`.
+  Live Dock retirement and minimize checks use `tests/dock-retirement.lua` and
+  `tests/dock-minimize.lua`.
 
 ### Live targets
 
@@ -141,22 +146,16 @@ Panel row: 1 passed, 1 failed
   **make test-panel-retirement-complete** also rejects off-screen status
   windows in every Space.
 
-- **make test-panel-reopen**: Presses a fixture task through the installed
-  panel accessibility tree to verify app reopening.
+- **make test-panel-reopen** (client fixture): Runs reopen checks through the
+  panel accessibility tree when built with the test suite.
 
-- **make test-panel-command**: Measures three installed **mak4 0** and
-  **mak4 1** cycles against 500 ms per command and logs to `build/probe/`.
-  **make test-panel-startup** limits cycles to **mak4 -p 0** and **mak4 -p 1**.
-
-- **make probe-***name*: Runs a single native-routine probe; see [Terms](../Overviews/Terms.md).
+- **make test-kde-svg**, **make test-icon-lookup**: Offline SVG stylesheet
+  rendering and Freedesktop icon lookup tests.
 
 ### Running live suites
 
 Visible integration checks use the installed panel; unit checks own windowless
 models and place any owned WindowServer window outside every display.
-To compare restored native menu geometry, build
-**make build/native-menu-geometry-probe AUTO_INSTALL=0** and run
-`build/native-menu-geometry-probe` before **mak4 1** and after **mak4 0**.
 
 A live suite can activate applications, open menus and start Mission Control:
 
@@ -171,9 +170,9 @@ Only the user accepts live behavior; a passed live suite is not acceptance.
 
 - `tests/`: One program for each test.
 
-- `tests/check.h`: Check helpers printing PASS or FAIL.
+- `tests/helpers.h`: Check helpers printing `PASS` or `FAIL`.
 
-- `build/probe/`: Output of the probes.
+- `build/probe/`: Output of local probes.
 
 ## Exit Status
 

@@ -31,7 +31,7 @@ the panel restores native notification placement.
 
 - `src/menubar/notification-owner.c`: Executable contract and same-user process discovery.
 
-- `src/menubar/notification-padding.c`: Unique padding calculation matcher.
+- `src/menubar/notification-padding.h`: Unique padding calculation matcher.
 
 - `src/menubar/work-area.c`: Caller-specific screen and status-bar query replacement.
 

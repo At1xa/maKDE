@@ -14,6 +14,11 @@
 #include "popup-menu.h"
 #include "popup-place.h"
 
+struct BotPop {
+	id menu;
+	CGFloat x, edge;
+	int active;
+};
 struct State {
 	id src, disp, items, kids, obs;
 	struct mak4_weak *self;
@@ -24,7 +29,10 @@ extern id NSMenuDidRemoveItemNotification, NSMenuDidChangeItemNotification;
 static Class delcls, dispcls, holdcls;
 static ptrdiff_t soff, ooff;
 static unsigned long live;
-static struct mak4_hook chook, vhook;
+static struct mak4_hook chook, vhook, bhk[3];
+static struct BotPop botpop;
+static unsigned botdepth;
+static Ivar biv_impl, biv_par;
 static CFMutableArrayRef hwins;
 static struct Mak4PopupHold hst;
 static id mkpopup(id, id);
@@ -512,7 +520,7 @@ mak4_popup_menu_owns(OBJ(NSObject) p, id src)
 int
 mak4_popup_menu_clear(void)
 {
-	if (live)
+	if (live || !mak4_popup_anchor_clear())
 		return 0;
 	if (dispcls)
 		objc_disposeClassPair(dispcls);
@@ -558,21 +566,176 @@ mak4_popup_menu_prepare(id m)
 CGPoint
 mak4_popup_menu_location(id m, CGFloat x, CGFloat edge, int top)
 {
-	return CGPointMake(
-		x,
-		popup_edge_top(edge, top, MSG(CGSize, m, "size").height, 0) -
-			mak4_popup_menu_top_padding(m));
+	CGFloat h = MSG(CGSize, m, "size").height, pad, y;
+	id scs, sc = 0;
+	unsigned long i, n;
+	CGRect scr;
+	pad = mak4_popup_menu_top_padding(m);
+	y = popup_edge_top(edge, top, h, 0) - pad;
+	if (!top) {
+		scs = mak4_screens();
+		for (i = 0, n = mak4_count(scs); i < n; i++)
+			if (CGRectContainsPoint(mak4_frame(mak4_at(scs, i)),
+			                        CGPointMake(x, edge))) {
+				sc = mak4_at(scs, i);
+				break;
+			}
+		if (!sc)
+			sc = MC("NSScreen", "mainScreen");
+		if (sc) {
+			scr = mak4_frame(sc);
+			if (y + pad > CGRectGetMaxY(scr))
+				y = CGRectGetMaxY(scr) - pad;
+		}
+	}
+	return CGPointMake(x, y);
+}
+
+static id
+bot_screen(id w)
+{
+	id scs = mak4_screens(), sc;
+	unsigned long i, n = mak4_count(scs);
+	CGPoint pt = CGPointMake(botpop.x, botpop.edge);
+	for (i = 0; i < n; i++) {
+		sc = mak4_at(scs, i);
+		if (CGRectContainsPoint(mak4_frame(sc), pt))
+			return sc;
+	}
+	if (w && (sc = MID(w, "screen")))
+		return sc;
+	return MC("NSScreen", "mainScreen");
+}
+
+static int
+bot_is_root(id w)
+{
+	id impl;
+	if (!botpop.active || !botpop.menu || !biv_impl || !biv_par)
+		return 0;
+	if (object_getIvar(w, biv_par))
+		return 0;
+	impl = object_getIvar(w, biv_impl);
+	return impl && mak4_responds(impl, "menu") &&
+	       MID(impl, "menu") == botpop.menu;
+}
+
+static CGRect
+bot_rect(id w, CGRect r)
+{
+	id sc;
+	CGRect sf;
+	CGFloat maxh;
+	if (!bot_is_root(w))
+		return r;
+	sc = bot_screen(w);
+	if (sc) {
+		sf = mak4_frame(sc);
+		maxh = CGRectGetMaxY(sf) - botpop.edge;
+		if (maxh > 0 && r.size.height > maxh)
+			r.size.height = maxh;
+	}
+	r.origin.y = botpop.edge;
+	return r;
+}
+
+static CGRect
+h_psafe(id s, SEL c, id scr)
+{
+	CGRect r = ((CGRect (*)(id, SEL, id))bhk[0].original)(s, c, scr), sf;
+	CGFloat maxy;
+	if (botpop.active && scr) {
+		sf = mak4_frame(scr);
+		if (botpop.edge > CGRectGetMinY(sf) &&
+		    botpop.edge < CGRectGetMaxY(sf) &&
+		    CGRectGetMinY(r) < botpop.edge) {
+			maxy = CGRectGetMaxY(r);
+			r.origin.y = botpop.edge;
+			r.size.height =
+				maxy > botpop.edge ? maxy - botpop.edge : 0;
+		}
+	}
+	return r;
+}
+
+static void
+h_pframe(id s, SEL c, CGRect r, BOOL d, BOOL a)
+{
+	((void (*)(id, SEL, CGRect, BOOL, BOOL))bhk[1].original)(
+		s, c, bot_rect(s, r), d, a);
+}
+
+static void
+h_pupd(id s, SEL c, CGRect r, CGPoint off, BOOL a, id cb)
+{
+	((void (*)(id, SEL, CGRect, CGPoint, BOOL, id))bhk[2].original)(
+		s, c, bot_rect(s, r), off, a, cb);
+}
+
+static int
+bot_install(void)
+{
+	static const struct mak4_hook_desc bd[3] = {
+		{ "NSPopupMenuWindow", "_safePositioningRectForScreen:",
+		  "{CGRect={CGPoint=dd}{CGSize=dd}}24@0:8@16", 0, 1,
+		  (IMP)h_psafe },
+		{ "NSPopupMenuWindow", "setFrame:display:animate:",
+		  "v56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48B52", 0, 1,
+		  (IMP)h_pframe },
+		{ "NSPopupMenuWindow",
+		  "updateWindowFrameTo:offset:animated:completion:",
+		  "v76@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16{CGPoint=dd}"
+		  "48B64@?68",
+		  0, 1, (IMP)h_pupd },
+	};
+	Class pc;
+	if (bhk[0].method)
+		return 1;
+	if (!(pc = C("NSPopupMenuWindow")))
+		return 0;
+	biv_impl = class_getInstanceVariable(pc, "_impl");
+	biv_par = class_getInstanceVariable(pc, "_parentItem");
+	if (!biv_impl || !biv_par)
+		return 0;
+	return mak4_hook_table_install(bhk, bd, 3);
+}
+
+int
+mak4_popup_anchor_clear(void)
+{
+	if (botdepth)
+		return 0;
+	return mak4_hook_table_remove(bhk, 3);
+}
+
+static void
+bot_pop_end(struct BotPop *prev)
+{
+	botpop = *prev;
+	if (botdepth)
+		botdepth--;
 }
 
 int
 mak4_popup_menu_present(id m, CGFloat x, CGFloat edge, int top)
 {
+	CGPoint loc;
 	if (!m)
 		return 0;
 	mak4_popup_menu_prepare(m);
+	loc = mak4_popup_menu_location(m, x, edge, top);
+	if (!top) {
+		struct BotPop prev __attribute__((cleanup(bot_pop_end))) =
+			botpop;
+		bot_install();
+		botdepth++;
+		botpop = (struct BotPop){ m, x, edge, 1 };
+		return MSG3(BOOL, m,
+		            "popUpMenuPositioningItem:atLocation:inView:", id,
+		            0, CGPoint, loc, id, 0) != 0;
+	}
 	return MSG3(BOOL, m, "popUpMenuPositioningItem:atLocation:inView:", id,
-	            0, CGPoint, mak4_popup_menu_location(m, x, edge, top), id,
-	            0) != 0;
+	            0, CGPoint, loc, id, 0) != 0;
 }
 
 void
@@ -657,13 +820,18 @@ popup_place(CGRect sl, double edge, CGRect scr, CGSize sz,
 {
 	int top = CGRectGetMidY(sl) >= CGRectGetMidY(scr);
 	double w = sz.width - m.left - m.right,
-	       x = round(CGRectGetMidX(sl) - w / 2);
+	       x = round(CGRectGetMidX(sl) - w / 2),
+	       y = popup_edge_top(edge, top, sz.height,
+	                          top ? m.top : m.bottom);
 	if (x + w > CGRectGetMaxX(scr) - sp)
 		x = CGRectGetMaxX(scr) - sp - w;
 	if (x < CGRectGetMinX(scr) + sp)
 		x = CGRectGetMinX(scr) + sp;
-	return CGPointMake(x - m.left, popup_edge_top(edge, top, sz.height,
-	                                              top ? m.top : m.bottom));
+	if (y - sz.height + m.bottom < CGRectGetMinY(scr) + sp)
+		y = CGRectGetMinY(scr) + sp + sz.height - m.bottom;
+	if (y - m.top > CGRectGetMaxY(scr) - sp)
+		y = CGRectGetMaxY(scr) - sp + m.top;
+	return CGPointMake(x - m.left, y);
 }
 
 struct PopupMargin

@@ -167,7 +167,7 @@ user-process injection library. The inspected upstream
 selects `ARCHS = x86_64` and x86-specific disassembler settings, with x86/ACID32
 valid architectures; it does not establish an Apple-silicon arm64e target.
 
-Mak4's [loader](../src/inject/main.c) uses Mach task access, remote memory,
+Mak4's [loader](../src/inject/inject.c) uses Mach task access, remote memory,
 an arm64e bootstrap and authenticated target-process calls. Its restoration and
 generation lifetime contracts are part of that user-process architecture.
 The inference from the architecture mismatch is that Lilu cannot replace this

@@ -386,6 +386,8 @@ fixture(int argc, char **argv)
 			              "PASS: wallpaper runtime loaded.\n" :
 			              "HALT: wallpaper runtime is not "
 			              "loaded.\n";
+		else if (!strncmp(argv[1], "overview-tiling ", 16))
+			msg = "PASS: Overview tiling reserve updated.\n";
 		free(loaded);
 		CHECK(mak4_write_text(argv[4], msg) == 0);
 		return rc;
@@ -487,7 +489,8 @@ fixture(int argc, char **argv)
 		if (!strcmp(argv[1], "server-settings")) {
 			if (fail && !strcmp(fail, "server-settings"))
 				return 1;
-			puts("outputs-retire 41 46 51 48\nkawase-off");
+			puts("outputs-retire 41 46 51 48\nkawase-off\n"
+			     "overview-tiling 48 0");
 		} else if (!strcmp(argv[1], "blur"))
 			puts("0 100 1");
 		else if (!strcmp(argv[1], "background"))
@@ -808,6 +811,8 @@ main(int argc, char **argv)
 	free(path);
 	CHECK(state_alive_in(dock_state, "window-buttons") == 0);
 	TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-load\t");
+	TEST_EXPECT_TRACE(trace,
+	                  "mak4-windowserver\toverview-tiling 48 0 1\t");
 	TEST_EXPECT_TRACE(trace, "window-buttons.pid");
 	TEST_REJECT_TRACE(trace, "foldericon-core\tapply\t");
 	TEST_REJECT_TRACE(trace, "launchctl\tbootstrap\t");

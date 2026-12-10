@@ -1,5 +1,6 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <Block.h>
+#include <IOSurface/IOSurface.h>
 #include <dispatch/dispatch.h>
 #include <limits.h>
 #include <math.h>
@@ -104,7 +105,7 @@ struct rvd {
 	long win;
 	id port, px, ap, ic, lb, col;
 	double sc;
-	int rst, itr, hov;
+	int rst, itr, hov, bot;
 	BOOL (^scmd)(const char *, id);
 	CGFloat (^edge)(void);
 };
@@ -867,7 +868,7 @@ FN(static long, rvgw, (id o, SEL c), return (void)c, RV(o)->win;)
 FN(static void, rvsw, (id o, SEL c, long v), (void)c; RV(o)->win = v;)
 FN(static const char *, rvsh, (id o, SEL c), struct rvd *s = RV(o);
    RET(((void)c, MQS(s->ap, "controlcenter")),
-       MQS(s->ic, "arrow-up") ? "arrow-up" : "arrow-down");
+       (s->ic ? MQS(s->ic, "arrow-up") : s->bot) ? "arrow-up" : "arrow-down");
    return s->cell ? tray_cell_icon(s->cell) :
           s->ic   ? MCS(s->ic) :
                     "";)
@@ -963,7 +964,9 @@ rv_v(id o, SEL c)
 				   S1(l, "setContents:", 0)),
 				tray_expander_show(
 					l, b.size.width, b.size.height, sc,
-					MQS(s->ic, "arrow-up"), s->hov);
+					s->ic ? MQS(s->ic, "arrow-up") :
+						s->bot,
+					s->hov);
 		else if ((s->cell || (s->cell = tray_cell_new())) &&
 		         (im = tray_cell_draw(
 				  s->cell, MCS(s->ap), MCS(s->ic), MCS(s->lb),
@@ -1025,6 +1028,18 @@ rvfwd(id o, id ev)
 	rvsend(o, "remote-input", STR(arg));
 }
 static void
+rv_b1(id o, SEL c, BOOL v)
+{
+	struct rvd *s = RV(o);
+	int bot = !v;
+	(void)c;
+	if (s->bot == bot)
+		return;
+	s->bot = bot;
+	if (s->ap && MQS(s->ap, "controlcenter"))
+		rv_v(o, S("drawApplet"));
+}
+static void
 rv_id1(id o, SEL c, id v)
 {
 	struct rvd *s = RV(o);
@@ -1038,15 +1053,29 @@ rv_id1(id o, SEL c, id v)
 		                                           (void *)&s->edge,
 		                  v);
 	else if (Q("setPixels:")) {
+		double sc = s->sc > 0 ? s->sc : 1;
 		RETV(s->px == v);
 		A(&s->px, v), tray_cell_free(s->cell), s->cell = 0;
 		tray_expander_clear(LR(o)),
 			IF(v, SB(o, "setWantsLayer:", YES));
+		if (v) {
+			CGRect b = mak4_bounds(o);
+			id win = MID(o, "window");
+			double wsc = win ? MD(win, "backingScaleFactor") : 0;
+			size_t pw = IOSurfaceGetWidth((IOSurfaceRef)v);
+			size_t ph = IOSurfaceGetHeight((IOSurfaceRef)v);
+			if (b.size.width > 0 && b.size.height > 0 && wsc > 0 &&
+			    pw == (size_t)ceil(b.size.width * wsc) &&
+			    ph == (size_t)ceil(b.size.height * wsc))
+				sc = wsc;
+			else if (s->sc <= 0 && wsc > 0)
+				sc = wsc;
+		}
 		if ((l = LR(o)))
 			S1(l, "setContents:", v),
 				S1(l, "setContentsGravity:", kCAGravityCenter),
-				SF(l,
-				   "setContentsScale:", s->sc > 0 ? s->sc : 1);
+				SB(l, "setMasksToBounds:", YES),
+				SF(l, "setContentsScale:", sc);
 	} else if (Q("selectInputSource:"))
 		TISSelectInputSource((TISRef)MID(v, "representedObject"));
 	else {
@@ -1133,6 +1162,7 @@ FN(static Class, irv, (void *st, uintptr_t a),
                   E(rvgo, "i@:|owner"), E(rvso, "v@:i|setOwner:"),
                   E(rvgw, "q@:|sourceWindow"),
                   E(rvsw, "v@:q|setSourceWindow:"),
+                  E(rv_b1, "v@:B|setTopEdge:"),
                   E(vget, "@@:|port pixels applet"),
                   E(vget, "@?@:|statusCommand popupEdge"),
                   E(rv_id1, "v@:@?|setStatusCommand: setPopupEdge:"),
@@ -1151,7 +1181,7 @@ FN(static Class, irv, (void *st, uintptr_t a),
    return (void)st, (void)a,
           cls[4]    ? cls[4] :
           (p = SUP) ? dcls(4, class_getName(p), "MAK4RemoteSurfaceView",
-                           sizeof(struct rvd), ms, 15) :
+                           sizeof(struct rvd), ms, 16) :
                       0;)
 FN(Class, mak4_ax_menu_view_class, (void), return iax(0, 0);)
 FN(Class, mak4_remote_surface_view_class, (void), return irv(0, 0);)

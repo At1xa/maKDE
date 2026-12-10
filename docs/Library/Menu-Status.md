@@ -2,7 +2,11 @@ Update status assignment after a retired menu-output rebuild.
 
 ## Synopsis
 
-`void mak4_menu_status_rebuild(struct mak4_menu_status *state, void *space);`
+`const char *mak4_menu_status_hook(uint32_t *site, const uint32_t original[4], struct mak4_menu_status *state, Mak4ServerPatch patch);`
+
+`int mak4_menu_status_hook_owns(const uint32_t *site);`
+
+`int mak4_menu_status_hooked(const uint32_t *site);`
 
 ## Description
 
@@ -27,26 +31,19 @@ A missing link selects hidden state.
 Space output, busy and appearance fields are at `0x60`, `0xb3` and `0xa4`.
 These contracts belong to SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 
-`server-menu-status.c` and `server-menu-status.h` admit native routines.
-The C `menu-status-code` module installs the rebuild stub and owns its executable
-continuation. The continuation survives hook removal until image unload, so an
+`src/menubar/server-sky.c` and `src/menubar/server-sky.h` admit native routines, install the rebuild stub and own its executable continuation. The continuation survives hook removal until image unload, so an
 in-flight native rebuild can still return through the original instructions.
-The stub calls the original rebuild before the C module.
-The C module makes no client display requests.
+The stub calls the original rebuild before updating status assignment.
+The WindowServer runtime makes no client display requests.
 
 ## Verification
 
-**make test-menu-status AUTO_INSTALL=0** checks output and busy guards,
-update and assignment order, appearance, visibility and missing session links.
+**make test-suite AUTO_INSTALL=0** runs `tests/menu-status-code.c`.
+The test checks output and busy guards, update order, appearance, visibility and missing links.
+The suite also verifies own-process execution across reinstall and removal.
 The callbacks in this own-process fixture replace native routines.
 The fixture does not establish live wake or recreation independence for every
 hosted source.
-
-**make test-menu-status-code AUTO_INSTALL=0** executes an authenticated
-own-process fixture through the hook, proving that original execution precedes
-status assignment. Reinstall and removal preserve execution and original bytes.
-**make probe-menu-gate AUTO_INSTALL=0** also runs the admitted native rebuild's
-guarded path through the C hook and checks full page restoration.
 
 Installed off/on and fullscreen reveal checks passed with the C module.
 The installed status report showed zero native menu outputs and five retired

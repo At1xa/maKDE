@@ -61,12 +61,7 @@ Exact-build assembly and bounded REA records are in
 
 ## Verification
 
-- **make test-minimize-target AUTO_INSTALL=0**: Checks rectangle-source replacement, preservation of the normalized source
-  crop, display selection, missing-target behavior, snapshots and restoration.
-
-- **make test-dock-frame-service AUTO_INSTALL=0**: Checks that queued events and active transitions run while the original
-  strip producer remains uncalled. Idle frames are skipped and restoration
-  reinstalls the producer.
+- **make test-dock-floor-background AUTO_INSTALL=0**: Checks floor replacement, Dock transition contracts and restoration.
 
 - **make test-minimize-latency-live AUTO_INSTALL=0**: Runs six cycles for an app launched during retirement and six for an app
   with a native tile before retirement. Measures actual window disappearance,
@@ -76,19 +71,13 @@ Exact-build assembly and bounded REA records are in
 - **make test-dock-minimize-live AUTO_INSTALL=0**: Checks AppKit minimized state, WindowServer onscreen state and restored
   button visibility.
 
-- **make build/finder-animation-probe AUTO_INSTALL=0**: Builds the live Finder check. The probe opens a disposable empty folder,
-  minimizes and restores the window, then closes the window and restores foreground.
-
 - **make test-dock-retirement-live AUTO_INSTALL=0**: Checks Dock strip retirement through fullscreen transitions.
-
-Exact-build assembly and pseudocode are in
-`build/probe/minimize-latency-rea` and the admitted Dock analysis.
 
 ## Files
 
 - `src/dock/minimize-target.c`: Native animation target adapter and target registry.
 
-- `src/panel/minimize-targets.c`: Painted task-icon geometry and publication.
+- `src/panel/minimize-targets.h`, `src/panel/panel-host.c`: Painted task-icon geometry and publication.
 
 - `scripts/minimize-latency`: Live fixture orchestration in LuaJIT.
 

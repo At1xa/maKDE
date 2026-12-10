@@ -2,13 +2,9 @@ Menu drawing, tracking and accessibility view lifecycle.
 
 ## Synopsis
 
-`NSView *mak4_menu_view_create(NSRect frame, const struct Mak4MenuViewCalls *calls, const struct Mak4MenuAXCalls *ax);`
+`NSView *mak4_menu_view_create(NSRect frame, const struct Mak4MenuViewCalls *calls);`
 
 `struct Mak4MenuView *mak4_menu_view_data(NSView *view);`
-
-`int mak4_menu_view_managed(NSView *view);`
-
-`int mak4_menu_view_clear(void);`
 
 ## Description
 
@@ -20,8 +16,7 @@ Callback tables remain valid until the view is destroyed.
 `mak4_menu_view_data()` gives borrowed state for a view created by this module.
 The inline accessor supports the remaining popup-session integration without
 message dispatch for every field read.
-`mak4_menu_view_managed()` identifies this runtime's view class before cleanup.
-The state includes source identity, remote placement, screen frame, hover index
+The state includes source identity, remote placement, screen frame, elements
 and attachment state.
 
 ### Model and drawing
@@ -63,9 +58,9 @@ accessibility owners and releases the model and elements.
 Repeated detach is harmless.
 Destruction performs the same cleanup.
 
-`mak4_menu_view_clear()` disposes the class after all views have gone.
+`mak4_menu_model_clear()` disposes the dynamic model, view and accessibility element classes after all instances have gone.
 Call after callbacks and autorelease pools have drained.
-Retained views delay disposal until a later call.
+Retained instances delay disposal until a later call.
 
 ## Return Values
 
@@ -73,20 +68,15 @@ Retained views delay disposal until a later call.
 failure.
 Cocoa setup and callbacks can raise exceptions.
 
-`mak4_menu_view_clear()` returns zero while views remain and one after disposal,
-including repeated calls without a registered class.
-
 ## Files
 
-- `src/menubar/menu-view.c`: Dynamic class, drawing, KVO, input and accessibility ownership.
+- `src/menubar/menu-model.c`: Dynamic class, drawing, KVO, input and accessibility ownership.
 
 - `src/menubar/bar.c`: Popup-session, Space and clock callbacks.
 
-- `tests/menu-view.c`: Drawing, hover, remote hit testing, AX identity, KVO and tracking teardown,
-  detached actions and class recreation.
+- `tests/menu-session.m`: View creation, model adoption and teardown in the integrated session suite.
 
 ## See Also
 
 - [Menu Model](Menu-Model.md)
-- [Menu Accessibility](Menu-Accessibility.md)
 - [popup menus](Popup-Menu.md)

@@ -28,11 +28,11 @@ The host separately records the current frontmost application for active Spaces.
 
 ## Files
 
-- `src/panel/space-fronts.c`: Discovery and owner-policy cache.
+- `src/panel/space-fronts.h`, `src/panel/panel-host.c`: Discovery and owner-policy cache.
 
 - `src/panel/space-state.c`: Stored front-app entries.
 
-- `src/menubar/spaces.c`: Desktop and WallSpace target discovery.
+- `src/menubar/spaces.h`, `src/menubar/surface.c`: Desktop and WallSpace target discovery.
 
 ## See Also
 

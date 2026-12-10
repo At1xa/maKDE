@@ -4,7 +4,7 @@ Maintain native spring-loading preference state.
 
 ```c
 #include <CoreFoundation/CoreFoundation.h>
-#include "spring-preferences.h"
+#include "native-state.h"
 ```
 
 ## Description
@@ -45,9 +45,9 @@ teardown without changing user preferences.
 
 ## Files
 
-- `src/dock/spring-preferences.c`: Preference conversion, reading and observation.
+- `src/dock/native-state.c`: Preference conversion, reading and observation.
 
-- `src/dock/spring-preferences.h`: Shared state declaration and lifecycle interface.
+- `src/dock/native-state.h`: Shared state declaration and lifecycle interface.
 
 ## See Also
 

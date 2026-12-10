@@ -215,7 +215,7 @@ static const char *const u_cmd[9][2] = {
 	{ "0", "[-v] 0\n\nStops active modules and restores native macOS.\n" },
 	{ "-s", "[-v] -s\n\nReports OK, NATV, HALT or FAIL.\n" },
 	{ "-p", "[-v] -p [1 | 0 | -s]\n   or: mak4 -p size [POINTS] | opacity "
-	        "| blur | noise | contrast\n" },
+	        "| blur | noise | contrast | floating | location\n" },
 	{ "-m", "-m [1 | 0 | -s]\n\nStandalone 24 pt KDE top bar.\n" },
 	{ "-d", "-d [background | finder-icon | trash-icon] [1 | 0 | -s]\n" },
 	{ "-f", "-f [preferences | folder-previews] [1 | 0 | -s]\n" },
@@ -481,6 +481,75 @@ dock_retired(void)
 	close(p[0]), buf[t] = 0, WS(ch);
 	return SS(buf, "PASS: Dock production retired") != 0;
 }
+static void
+notify_tiling(void)
+{
+	if (!LIVE())
+		return;
+	CFNotificationCenterPostNotification(
+		CFNotificationCenterGetDistributedCenter(),
+		CFSTR("AppleInterfaceMenuBarHidingChangedNotification"), NULL,
+		NULL, true);
+}
+static void
+menubar_autohide_set(int hide)
+{
+	char bd[PM], p[PM];
+	CFPropertyListRef v;
+	int cur = 0;
+	if (!LIVE())
+		return;
+	W(!BD(bd), F(bd, "%s/backups", root));
+	F(p, "%s/menubar-autohide", bd);
+	if (!EX(p)) {
+		mkdir_p(bd);
+		v = CFPreferencesCopyValue(
+			CFSTR("_HIHideMenuBar"), kCFPreferencesAnyApplication,
+			kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+		if (!v)
+			WT(p, "missing\n");
+		else {
+			if (CFGetTypeID(v) == CFBooleanGetTypeID())
+				cur = CFBooleanGetValue(v) ? 1 : 0;
+			else if (CFGetTypeID(v) == CFNumberGetTypeID())
+				CFNumberGetValue(v, kCFNumberIntType, &cur);
+			WT(p, cur ? "1\n" : "0\n");
+			CFRelease(v);
+		}
+	}
+	CFPreferencesSetValue(CFSTR("_HIHideMenuBar"),
+	                      hide ? kCFBooleanTrue : kCFBooleanFalse,
+	                      kCFPreferencesAnyApplication,
+	                      kCFPreferencesCurrentUser,
+	                      kCFPreferencesAnyHost);
+	CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+	                         kCFPreferencesCurrentUser,
+	                         kCFPreferencesAnyHost);
+}
+static void
+menubar_autohide_restore(void)
+{
+	char bd[PM], p[PM], *s;
+	CFPropertyListRef v;
+	if (!LIVE())
+		return;
+	W(!BD(bd), F(bd, "%s/backups", root));
+	F(p, "%s/menubar-autohide", bd);
+	if (!EX(p))
+		return;
+	s = RD(p);
+	v = (!s || P(s, "missing")) ?
+	            NULL :
+	            (*s == '1' ? kCFBooleanTrue : kCFBooleanFalse);
+	free(s);
+	CFPreferencesSetValue(
+		CFSTR("_HIHideMenuBar"), v, kCFPreferencesAnyApplication,
+		kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+	CFPreferencesSynchronize(kCFPreferencesAnyApplication,
+	                         kCFPreferencesCurrentUser,
+	                         kCFPreferencesAnyHost);
+	unlink(p);
+}
 static int
 bo(const struct bar_spec *b, const char *c)
 {
@@ -501,10 +570,11 @@ bo(const struct bar_spec *b, const char *c)
 		W(p2, WS(p2));
 		return 1;
 	}
+	menubar_autohide_restore();
 	if (fflush(stdout), !(p1 = FK())) {
 		int f = 0;
 		SF(1), f |= wr("kawase-off", 0) != 0;
-		W(b->wd, f |= wr("overview-unload", 0) != 0);
+		f |= wr("overview-unload", 0) != 0;
 		W(bm(c, "off", 0, 0),
 		  (E(ER "native app menu restoration failed\n"), f = 1));
 		_exit(f | (wr("outputs-restore", 0) != 0) |
@@ -518,6 +588,7 @@ bo(const struct bar_spec *b, const char *c)
 		_exit(f);
 	}
 	r = WS(p1) != 0 || (p2 && WS(p2) != 0);
+	notify_tiling();
 	W(!r && !MPF(1, 2000, 50),
 	  (E(ER "native menu bar did not return\n"), r = 1));
 	if (r)
@@ -588,17 +659,33 @@ bc(int bi, const char *vb)
 	     "status view restoration failed before reload"),
 	   TCH(p)));
 	wt = NOW(), fflush(stdout);
-	if (!(hj = FK())) {
-		char *ws = 0, *ln, *sv0 = 0;
-		int f;
+	{
+		char *ws = 0, *tln;
+		int cf, top;
 		PVV(&a, c, 0, "server-settings", 0);
-		f = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
-		vfree(&a), W(!f, mak4_chomp(ws));
-		FL(ln, f ? 0 : ws, sv0)
-		W(wr(ln, 0), (E(WSN " setup failed: %s\n", ln), f = 1));
-		W(b->wd && wr("overview-load", 0),
-		  (E(WSN " setup failed: overview-load\n"), f = 1));
-		ptm(b->nm, "windowserver", wt), free(ws), _exit(f);
+		cf = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
+		vfree(&a), W(!cf, mak4_chomp(ws));
+		if (!cf && (tln = SS(ws, "outputs-retire ")) &&
+		    sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1)
+			menubar_autohide_set(top == 0);
+		if (!(hj = FK())) {
+			char *ln, *sv0 = 0;
+			int f = cf;
+			FL(ln, f ? 0 : ws, sv0)
+			{
+				char cmd[128];
+				const char *s = ln;
+				if (P(ln, "overview-tiling "))
+					F(cmd, "%s %d", ln, b->wd ? 1 : 0),
+						s = cmd;
+				W(wr(s, 0),
+				  (E(WSN " setup failed: %s\n", s), f = 1));
+			}
+			W(b->wd && wr("overview-load", 0),
+			  (E(WSN " setup failed: overview-load\n"), f = 1));
+			ptm(b->nm, "windowserver", wt), free(ws), _exit(f);
+		}
+		free(ws);
 	}
 	ht = NOW(),
 	F(s, "%d.%llu", getpid(), (ULL)mak4_process_birth(getpid(), 1));
@@ -620,6 +707,7 @@ bc(int bi, const char *vb)
 		;
 	close(sv[0]), ptm(b->nm, "transport", ht), r = WS(hj),
 						   tr = tj > 0 ? WS(tj) : 1;
+	W(!r, notify_tiling());
 	sr = !(ak == 1 && y == 'S'), st = NOW();
 	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp)), unlink(tp);
 	W(ak == 1 && y == 'S' && notify_post(n), sr = 1), ptm(b->nm, ST, st);
@@ -644,7 +732,7 @@ panel_cmd(int ac, char **av)
 	static const struct {
 		const char *k, *e;
 		int lo, hi;
-	} ps[5] = {
+	} ps[7] = {
 		{ "size", "must be an integer from 20 to 256", 20, 256 },
 		{ "opacity", "must be adaptive, translucent or opaque", -1,
 		  0 },
@@ -653,17 +741,19 @@ panel_cmd(int ac, char **av)
 		{ "contrast",
 		  "takes 1, 0, reset or CONTRAST INTENSITY SATURATION", -2,
 		  0 },
+		{ "floating", "must be 1, 0, true or false", -3, 0 },
+		{ "location", "must be top or bottom", -4, 0 },
 	};
 	const char *k = av[0], *v, *e;
 	char *c, dir[PM], *sl;
 	struct vec a = { 0 };
 	int i, r, ok;
 	I(S(k, "on") || S(k, "off") || S(k, ST), return bc(0, k));
-	for (i = 0; i < 5 && !S(k, ps[i].k); i++)
+	for (i = 0; i < 7 && !S(k, ps[i].k); i++)
 		;
-	D(i == 5,
-	  "-p takes 1, 0, -s, size, opacity, blur, noise or contrast" H(
-		  " -p"));
+	D(i == 7,
+	  "-p takes 1, 0, -s, size, opacity, blur, noise, contrast, floating "
+	  "or location" H(" -p"));
 	c = BCFG(1, "panel.json");
 	I(ac == 1, PVV(&a, c, 0, "get", k); r = vr(&a, FI, FI);
 	  return free(c), r);
@@ -673,6 +763,9 @@ panel_cmd(int ac, char **av)
 	                               (i == 2 && S(v, "off")) :
 	      ps[i].lo == -1 ? S(v, "adaptive") || S(v, "translucent") ||
 	                               S(v, "opaque") :
+	      ps[i].lo == -3 ? S(v, "1") || S(v, "0") || S(v, "true") ||
+	                               S(v, "false") :
+	      ps[i].lo == -4 ? S(v, "top") || S(v, "bottom") :
 	                       S(v, "1") || S(v, "0") || S(v, "reset"));
 	if (i == 4 && ac == 4)
 		ok = 1,

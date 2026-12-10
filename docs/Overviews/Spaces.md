@@ -2,11 +2,9 @@ Native menu-Space ownership, publication, reveal and fade contracts.
 
 ## Synopsis
 
-`make test-native-reveal AUTO_INSTALL=0`
+`make test-panel-reveal AUTO_INSTALL=0`
 
-`make probe-menu-companions AUTO_INSTALL=0`
-
-`make test-remote-surface AUTO_INSTALL=0`
+`make test-suite AUTO_INSTALL=0`
 
 ## Description
 
@@ -53,8 +51,8 @@ managed Spaces resolve through their `+0x140` server menu-space object.
 The admitted addresses and output decision are in the
 [output production contract](../Internals/Menu-Outputs.md#production).
 
-`src/menubar/reveal-state.c` implements the native reveal arithmetic, checked
-bit-for-bit by `make test-native-reveal`; the admitted range and travel contract
+`src/menubar/reveal-state.h` implements the native reveal arithmetic.
+The admitted range and travel contract
 are in [companion placement](../Internals/Menu-Companions.md#inputs-and-placement).
 
 Fullscreen companions belong to tile Spaces (type 5) whose parent is a managed
@@ -74,7 +72,7 @@ on reveal, clone, display and appearance state.
 
 ### Replacement windows
 
-`src/menubar/spaces.c` assigns owned windows through UUID-admitted
+`src/menubar/surface.c` assigns owned windows through UUID-admitted
 `SLSAddWindowsToSpaces` and `SLSRemoveWindowsFromSpaces`. Ordinary panels
 target desktop Spaces; fullscreen panels target WallSpaces. The parent managed
 Space, WallSpace and content tile are separate identities.
@@ -93,15 +91,22 @@ metadata refresh through the existing binding.
 ### Reveal
 
 A transient empty topology does not destroy existing outputs. Fullscreen
-panels begin hidden. WindowServer posts a Darwin notification on changed canonical reveal
-amounts; the host reads each current fullscreen WallSpace and applies its amount.
+panels begin hidden.
+
+On `top` panels, WindowServer posts a Darwin notification on changed canonical reveal
+amounts; the host reads each current fullscreen WallSpace and applies the amount.
+WindowServer passes the top docked height (`BAR`) for top companion placement.
+On `bottom` panels, `0 pt` zeroes companion height so fullscreen title bars sit
+flush at the top edge.
+On `bottom` panels, a pointer hover timer inside `src/panel/panel-host.c` drives
+a `CADisplayLink` vertical slide animation along the bottom screen edge.
 Menu owners register no reveal observers and send no reveal wake-ups.
 
-`src/panel/space-reveal.c` admits the SkyLight image before calling
+`src/panel/space-reveal.h` (`src/panel/space-state.c`) admits the SkyLight image before calling
 `SLSGetSpaceMenuBarReveal` (`0x185d58ec8`). The server handler at
 `0x185fcf204` returns the minimum of menu Space `+0x80` and the session reveal
 limit, without reading an output window. The client performs a server request;
-its native failure value is zero, indistinguishable from a hidden bar.
+native failure returns zero, matching a hidden bar.
 
 [Space State](../Library/Space-State.md) caches each target's amount between
 server wake-ups. App activation, hide, unhide and overview transitions invalidate
@@ -138,7 +143,7 @@ The hooks add the same alpha to exact panel and hosted tray window and Space pai
 in the same transaction.
 
 Host endpoint message 3 publishes those pairs;
-fade-sources.m validates hosted source IDs against their publishing PIDs.
+`src/panel/remote-view.c` validates hosted source IDs against their publishing PIDs.
 Unchanged declarations reuse the accepted set.
 The animation hooks run synchronously inside the open native transaction,
 skipping IPC, window discovery and event-loop pumping.
@@ -160,16 +165,18 @@ For Dock UUID `485b91459ff03738b6fddc9d9eb50e6c`, the set-alpha import slot
 is `__auth_got + 0x2318` (unslid `0x100376318`). The read-only data page
 is replaced with an identical mapping containing the prepared slot.
 Neighbouring slots retain their bytes and addresses, preserving pointer
-authentication discriminators. `tests/dock-import-page.c` checks the
+authentication discriminators. `tests/menubar-fade-import.c` checks the
 page's protection, neighbouring bytes and restoration in-process.
 
 ## Files
 
-`src/menubar/spaces.c`, `src/menubar/spaces.h` - owned output assignment, native topology and presentation queries.
+- `src/menubar/surface.c`, `src/menubar/spaces.h`: Owned output assignment, native topology and presentation queries.
 
-`src/menubar/reveal-state.c` - native reveal arithmetic.
+- `src/menubar/reveal-state.h`: Native reveal arithmetic.
 
-`src/dock/menubar-fade.c`, `src/dock/import-page.c` - Dock transaction integration.
+- `src/dock/menubar-fade.c`, `src/dock/import-page.c`: Dock transaction integration.
+
+- `src/panel/space-reveal.h`, `src/panel/space-state.c`: Fullscreen reveal state and caching.
 
 ## See Also
 

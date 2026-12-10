@@ -63,23 +63,18 @@ Target pruning and **mak4_space_clear** release reveal state with owner state.
 
 ## Tests
 
-**make test-space-state AUTO_INSTALL=0** checks pruning, surviving poses,
-empty topology, deterministic publication, owner exit and reveal cache lifecycle.
-One thousand transient target keys are created and removed while the
-retained target count stays at one.
-
-**make test-space-reveal AUTO_INSTALL=0** checks image admission, invalid amounts
-and symbol lookup reuse.
+**make test-panel-reveal** checks image admission and reveal reads using
+`tests/panel-reveal-live.c`.
 
 ## Files
 
-- `src/panel/space-state.c`: Owner storage, publication and live-target retention.
+- `src/panel/space-state.c`: Owner storage, saved docking poses, reveal cache and live-target retention.
 
-- `src/panel/space-reveal.c`: Admitted client reveal getter.
+- `src/panel/space-reveal.h`, `src/panel/docking.h`: Reveal getter and docking state interfaces.
 
-- `src/panel/docking.c`: Saved poses and pruning by target key.
+- `src/panel/host-state.c`: Desktop pose integration in the panel host.
 
-- `tests/space-state.c`: Own-process state and lifetime checks.
+- `tests/panel-reveal-live.c`: Own-process reveal checks against the live state module.
 
 ## See Also
 

@@ -2,11 +2,11 @@ Store and verify runtime owner lifetimes.
 
 ## Synopsis
 
-`src/menubar/owner-record.h`
+`src/menubar/owner-ctl.h`
 
 ## Description
 
-mak4_owner_read() classifies a process and its runtime record.
+`mak4_owner_read()` (`src/menubar/owner-ctl.c`) classifies a process and its runtime record.
 A record contains the process birth time as decimal seconds and microseconds
 on the first line, then the runtime path on the second line.
 The record is named `PID.loaded` in the supplied directory.

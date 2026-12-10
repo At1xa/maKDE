@@ -5,7 +5,7 @@ Validate and count published ordinary desktops.
 ```c
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
-#include "native-spaces.h"
+#include "native-state.h"
 
 int mak4_dock_workspace_count(CFArrayRef displays, int32_t *count);
 int mak4_dock_workspace_read(int32_t *count);
@@ -44,9 +44,9 @@ workspace RPC is compared with the independent native HIServices count.
 
 ## Files
 
-- `src/dock/native-spaces.c`: Snapshot validation and native reading.
+- `src/dock/native-state.c`: Snapshot validation and native reading.
 
-- `src/dock/native-spaces.h`: Snapshot validation and native reading declarations.
+- `src/dock/native-state.h`: Snapshot validation and native reading declarations.
 
 ## See Also
 

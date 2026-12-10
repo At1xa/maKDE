@@ -2,7 +2,9 @@ Refuse native strip objects before allocation.
 
 ## Synopsis
 
-**make test-dock-allocation AUTO_INSTALL=0**
+`dock_frames_retire()`
+
+`dock_frames_restore()`
 
 ## Description
 
@@ -11,11 +13,11 @@ tiles or window copies.
 No native strip icons appear, while Dock services, Mission Control and Spaces
 keep running.
 
-`src/dock/lifecycle.c` replaces `allocWithZone:` on the metaclasses of
+`src/dock/retire.c` replaces `allocWithZone:` on the metaclasses of
 `DOCKProcessTile`, `DOCKFileTile` and `DockWindowCopy`. Each scoped allocator
 returns `nil` without allocating an object. The native initializer and
 deallocator do not run. Unrelated classes retain their allocation behavior.
-Restoration restores each class's original allocator implementation.
+`dock_frames_restore()` restores each class's original allocator implementation.
 
 The gate admits the native class through its constructor selector and full
 Objective-C type encoding, then checks the allocator encoding
@@ -39,30 +41,9 @@ The native process-tile caller allocates with `objc_alloc` at `0x10004d7b4`,
 then invokes the initializer at `0x10004d7f4`. Returning `nil` from the scoped
 allocator prevents both construction and deallocation of an unfinished tile.
 
-### Own-process fixture
-
-`tests/dock-allocation.c` includes the production gate and checks four
-installation and restoration cycles. Each cycle blocks `objc_alloc`, `alloc`,
-`allocWithZone:`, `new` and inherited-subclass allocation. No object initializer
-or deallocator runs during the refused allocations. An unrelated class still
-allocates normally; restoration permits initialization and normal destruction.
-
-### Background input comparison
-
-`dock_lifecycle_control()` accepts `frames-input-restore`,
-`frames-input-retire` and `frames-input-status`. Restore forwards the latest
-native background-event mask and shape, including subsequent updates. Retire
-clears that mask and shape and resumes suppression. Allocation, window ordering
-and Dock rectangle gates remain active in both modes.
-
-A refused native mask change preserves the preceding mode. The own-process
-allocation fixture also checks these controls, independent connection routing,
-latest-state forwarding and failure rollback. These controls do not establish
-which native gesture service consumes the background-event region.
-
 ## Files
 
-- `build/probe/dock-allocation-26B131/`: Exact-build Objective-C metadata, caller assembly and REA instruction results.
+- `src/dock/retire.c`, `src/dock/retire.h`: Tile allocation gate, strip window disposal and restoration.
 
 ## See Also
 

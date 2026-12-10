@@ -58,8 +58,6 @@ through the module.
 - `tests/menubar-events.c`: Native consume and pass-through events, repeat installation, foreign
   wrapper chains, reentrant retirement and exact restoration.
 
-- `scripts/menu-event-probe.c`: Native menu-event routing probe.
-
 ## See Also
 
 - [Menu Session](Menu-Session.md)

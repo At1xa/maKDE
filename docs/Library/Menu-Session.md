@@ -8,9 +8,11 @@ Coordinate popup tracking and title presses.
 
 `void mak4_menu_session_cancel(int withdraw);`
 
-`void mak4_menu_session_dispose(NSView *view, NSWindow *panel);`
+`void mak4_menu_session_dispose(NSView *view);`
 
-`void mak4_menu_session_presentation_end(void);`
+`void mak4_menu_session_present(NSObject *popup, NSMenu *source, NSMenu *menu);`
+
+`void mak4_menu_session_track(id tracker);`
 
 ## Description
 
@@ -37,15 +39,11 @@ A true *withdraw* argument also discards the pending title.
 Cleanup removes the tagged wake events and preserves unrelated application
 events in their original order.
 
-`mak4_menu_session_dispose()` cancels a tracked view and defers closing its
-panel until tracking returns.
-An untracked panel closes immediately.
-A null panel cancels a windowless source without closing a window.
+`mak4_menu_session_dispose()` cancels a tracked view and clears presentation state when the view matches the active session.
 
-`mak4_menu_session_presentation_end()` releases the menu, source menu, popup
-and tracker after native tracking ends.
-The coordinator also clears presentation state when preparation or tracking raises an
-exception, discards a failed switch and releases a deferred panel.
+`mak4_menu_session_present()` records the active popup, source menu and presentation menu, clearing the tracked object when the menu becomes nil.
+`mak4_menu_session_track()` records the active tracking object for the session.
+Cleanup clears presentation state when preparation or tracking raises an exception and discards a failed switch.
 
 ## Return Values
 
@@ -56,12 +54,12 @@ closed title's gesture.
 
 ## Files
 
-- `src/menubar/menu-session.c`: Tracking coordinator and retained state.
+- `src/menubar/menu-model.c`: Tracking coordinator and retained state.
 
 - `src/menubar/bar.c`: Native tracking and publication callbacks.
 
 - `tests/menu-session.m`: Switching, stale presses, cancellation, wake preservation, exception
-  cleanup, detached targets and deferred panel close.
+  cleanup, detached targets and deferred disposal.
 
 ## See Also
 

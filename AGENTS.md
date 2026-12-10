@@ -11,8 +11,9 @@ remaining work lives in todo/ (start at todo/README.md).
 The priority is native menu-bar retirement: replace native production and
 lifecycle while keeping general WindowServer and system services running.
 
-Native code is C, with Objective-C only where Cocoa requires it. Runtime
-scripting is LuaJIT.
+Native code is C, with Objective-C only where Cocoa requires it. Tooling, tests,
+research wrappers and benchmarks use LuaJIT (`scripts/proc.lua`), never shell
+scripts or Ruby, and never in runtime hot paths.
 
 Validate private contracts with exact-build REA and the smallest own-process or
 live probe before implementing. Keep CG/SLS client display APIs out of

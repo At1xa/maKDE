@@ -36,13 +36,11 @@ Wire sizes:
 
 ## Implementation coverage
 
-- **Labels, badges and client registration**: `src/dock/label-protocol.c` and
-  `src/dock/registration-protocol.c`.
+- **Labels, badges and client registration**: `src/dock/protocol.c`.
 - **Workspace count, orientation, enum and hot corners**:
-  `src/dock/compat-daemon.c`, `src/dock/native-spaces.c` and
-  `src/dock/native-geometry.c`.
-- **Spring preferences and wire decoding**: `src/dock/spring-preferences.c` and
-  `src/dock/preference-protocol.c` (excludes drag-hover spring loading).
+  `src/dock/compat-daemon.c` and `src/dock/native-state.c`.
+- **Spring preferences and wire decoding**: `src/dock/native-state.c` and
+  `src/dock/protocol.c` (excludes drag-hover spring loading).
 - **App Dock menus and Mission Control fade**: `src/dock/app-menu.c` and
   `src/dock/menubar-fade.c`.
 - **Task targets, views and artwork**: `src/panel/dock-items.c` and
@@ -74,7 +72,7 @@ Fields are `name`, `command` (2 app, 1 window), `tag` (flattened index), `mark`
 
 Commands reach `_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:`
 with modifier flags 0; modal apps answer `-50`.
-Run **make probe-dock-menu AUTO_INSTALL=0** to test both messages in-process.
+Run **make test-dock-menu AUTO_INSTALL=0** to test Dock menu decoding in-process.
 
 ### Panel access and closed apps
 
@@ -91,19 +89,24 @@ right click; System Settings uses
 
 **mak4 -p 1** calls `dock_frames_retire()`; **mak4 -p 0** calls
 `dock_frames_restore()`.
-`src/panel/dock-session.c` reapplies retirement and Mission Control fade when
+`src/panel/dock-session.h` (`src/panel/panel-host.c`) reapplies retirement and Mission Control fade when
 Dock restarts, advancing on process-exit events without polling.
+
+Before retiring Dock, `src/panel/dock-badges.c` records `dock-background.loaded` so teardown knows a runtime was loaded.
+`src/runtime-ctl.c` falls back to a digest-derived port name when a stored port is unavailable.
+`src/mak4.c` resolves the temporary state directory with a `confstr(_CS_DARWIN_USER_TEMP_DIR)` fallback and retains `restore.pending` when restore fails so a later run retries.
+During `lc_restore()`, `src/dock/retire.c` checks `com.apple.dock` `autohide` before ordering bar windows back on screen.
 The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 
 ### Animation and tiles
 
-- **Animation gate (`src/dock/frame-gate.c`)**: Intercepts
+- **Animation gate (`src/dock/retire.c`)**: Intercepts
   `pthread_cond_signal` for condition variable `0x1003d3668` (signalled by
   `StartAnimation` at `0x100030608` with flag `0x1003e2c78`).
   Parks `AnimationThreadProc` (`0x100018364`) before `0x10005a33c` while
   retired, and passes signals when `StopAnimation` (`0x10005a2fc`) clears
   running flag `0x1003d3698`.
-- **App tiles (`src/dock/lifecycle.c`)**: Refuses
+- **App tiles (`src/dock/retire.c`)**: Refuses
   `DOCKProcessTile initWithPSN:url:bookmark:name:useProcessName:` (`0x10005d6b4`),
   `DOCKProcessTile initWithTile:psn:` (`0x10005dae8`) and
   `DOCKFileTile initWithPSN:url:bookmark:` (`0x10005bac0`).
@@ -115,6 +118,9 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
   `DOCKWindowTile initWithWindow:psn:tid:parentTile:` finishes other minimizes
   without animation.
   Unminimizing uses the native path.
+- **Background quiescing and DockHelper XPC (`src/dock/retire.c`)**:
+  Returns true for `-[DockBar animationThreadDisabled]` and suppresses continuity, DockExtra, attention, and hover-enter callbacks while retired.
+  Invalidates live `_TtC8DockCore20DockHelperConnection` XPC sessions, stubs `-init` via superclass `init`, and reinstates a fresh singleton on restoration.
 
 ### Strip windows, edge input and geometry
 
@@ -132,7 +138,8 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 - **Published geometry**: Publisher `0x10003572c` updates the cached rect,
   broadcasts `0x4b1` and calls `SLSSetDockRectWithOrientation`.
   Retirement publishes a zero rect (verified via `SLSGetDockRectWithOrientation`),
-  suppresses broadcasts and preserves native state for restoration without
+  zeroes `-[_TtC8DockCore8WVExpose setDockInfoWithDisplayID:currentInset:maximumInset:orientation:]`
+  for [Window Tiling](../Internals/Window-Tiling.md), suppresses broadcasts and preserves native state for restoration without
   changing autohide.
 
 ### Verification

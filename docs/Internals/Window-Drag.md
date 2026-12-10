@@ -18,42 +18,36 @@ Its menu block at `0x185dca2e0` calls `menu_bar_bounds_for_space` at
 `0x185dca384`. Instructions at `0x185dca388` save the returned rectangle in
 `d10`, `d9`, `d8` and `d11`, adding one point to the height.
 
-`src/menubar/window-drag.c` replaces those four instructions. The entry keeps
-the returned origin and width, takes the greater of native height and the
-panel's docked top strip, then executes the displaced instructions. The native
-addition of one point remains. Native Space eligibility, hidden fullscreen
-menu behavior and cross-display clipping remain in the original caller.
+`src/menubar/server-sky.c` replaces those four instructions. For a positive top
+strip, the entry keeps origin and width, raises height to the docked strip, and
+runs the displaced instructions. When the top strip is zero (bottom panels),
+the entry zeroes width and sets height to `-1` before SkyLight's `+1`. This
+clears the top drag exclusion completely. Native Space eligibility, hidden
+fullscreen menu behavior and cross-display clipping remain in the original
+caller.
 
-**outputs-retire** installs the exclusion with the configured top strip.
-**outputs-restore** restores the original instructions.
+**outputs-retire** *R G B* [*TOP BOTTOM W H*] installs the drag exclusion with
+the configured top strip.
+When *TOP BOTTOM W H* are provided, `src/menubar/server-sky.c` also centralizes
+work-area reservation in WindowServer.
+WindowServer hooks menu-bar height, autohide queries, Dock rects and `0x4b1` and
+`'mbhc'` broadcasts across injected and un-injected apps.
+**outputs-restore** restores the original instructions and work-area state.
 
 The entry calls no client display APIs. Display `+0xd8` stays unchanged.
 
 ## Validation
 
-- **make probe-window-drag AUTO_INSTALL=0**: Admits the SkyLight UUID, rectangle instructions and adjacent call site.
-  Exercises the entry with a negative display origin, a taller panel, a smaller
-  panel and zero reservation. Remaps the own-process code page and compares
-  the entire restored page with its original bytes.
-
-- **build/probe/window-drag/live** *height*: Drags a disposable Cocoa window toward the top of the primary display.
-  Restores the pointer and foreground application and closes the window.
-  Requires event-posting access. A 48 pt panel stopped the window at 49 pt;
-  the native baseline stopped the window at 25 pt.
+- **make test-suite AUTO_INSTALL=0**: Checks code-page remapping (`tests/code-page.c`) and WindowServer channel replacement (`tests/windowserver-replace.c`) offline.
+- `scripts/windowserver outputs-status`: Inspects live drag-exclusion installation state without modifying windows.
 
 ## Files
 
-- `src/menubar/window-drag.c`: Drag rectangle entry and instruction admission.
-
-- `scripts/window-drag-probe.c`: Own-process entry and page-restoration probe.
-
-- `scripts/window-drag-live.c`: Live drag probe with a disposable window.
-  An optional report path instead of `fullscreen` checks native input targets
-  across the title bar of a window placed at the requested top coordinate.
-  Run this check with a nonfloating panel to exclude its visible floating body.
+- `src/menubar/server-sky.c`: Drag rectangle entry, instruction admission and code-page restoration.
 
 ## See Also
 
 - [Menu Outputs](Menu-Outputs.md)
 - [Menu Companions](Menu-Companions.md)
 - [Menu Ownership](../Overviews/Menu-Ownership.md)
+- [Window Tiling](Window-Tiling.md)

@@ -30,14 +30,16 @@ milli(double v)
 }
 
 static int
-settings_values(id cfg, const char *root, long rgb[3], long *bar,
-                int blur_out[5])
+settings_values(id cfg, const char *root, long rgb[3], long *bar, long *bot,
+                long *sw, long *sh, unsigned long *did, int blur_out[5])
 {
 	char assets[1024];
-	id resolved, docked, screens, first, fallback, bg;
+	id resolved, docked, screens, first, desc, num, fallback, bg;
 	struct mak4_blur blur;
 	double sat, con, inten;
-	CGRect screen;
+	unsigned long dv;
+	int loc;
+	CGRect screen, frame;
 
 	if (!mak4_kind(cfg, "NSDictionary") || mak4_surface_validate(cfg))
 		return 1;
@@ -48,8 +50,13 @@ settings_values(id cfg, const char *root, long rgb[3], long *bar,
 	    mak4_asset_dir(root, "panel", assets, sizeof(assets)))
 		mak4_put(resolved, "panelAssets", STR(assets));
 	*bar = 0;
-	if (mak4_surface_config(resolved).location ==
-	    MAK4_PANEL_LOCATION_TOP) {
+	*bot = 0;
+	*sw = 0;
+	*sh = 0;
+	*did = 1;
+	loc = mak4_surface_config(resolved).location;
+	if (loc == MAK4_PANEL_LOCATION_TOP ||
+	    loc == MAK4_PANEL_LOCATION_BOTTOM) {
 		screens = MSG(id, CLS("NSScreen"), "screens");
 		first = mak4_count(screens) ? mak4_at(screens, 0) : nil;
 		if (!first)
@@ -60,10 +67,20 @@ settings_values(id cfg, const char *root, long rgb[3], long *bar,
 			return 1;
 		mak4_put(docked, "floating", mak4_boolean(0));
 		screen = MSG(CGRect, first, "frame");
-		*bar = lround(
-			CGRectGetMaxY(screen) -
-			CGRectGetMinY(
-				mak4_surface_for(docked, screen, 0, 0).frame));
+		*sw = lround(screen.size.width);
+		*sh = lround(screen.size.height);
+		desc = MSG(id, first, "deviceDescription");
+		num = desc ? mak4_get(desc, "NSScreenNumber") : nil;
+		dv = num ? MSG(unsigned long, num, "unsignedLongValue") : 0;
+		if (dv)
+			*did = dv;
+		frame = mak4_surface_for(docked, screen, 0, 0).frame;
+		if (loc == MAK4_PANEL_LOCATION_TOP)
+			*bar = lround(CGRectGetMaxY(screen) -
+			              CGRectGetMinY(frame));
+		else
+			*bot = lround(CGRectGetMaxY(frame) -
+			              CGRectGetMinY(screen));
 	}
 	fallback = MSG4(id, CLS("NSColor"),
 	                "colorWithSRGBRed:green:blue:alpha:", CGFloat,
@@ -88,33 +105,40 @@ settings_values(id cfg, const char *root, long rgb[3], long *bar,
 int
 mak4_panel_server_settings(const char *cmd, const char *root)
 {
-	long rgb[3], bar;
+	long rgb[3], bar, bot, sw, sh;
+	unsigned long did;
 	int settings, blur[5], res;
 	void *pool;
 
 	settings = !strcmp(cmd, "server-settings");
 	if (!settings && strcmp(cmd, "background") && strcmp(cmd, "bar") &&
-	    strcmp(cmd, "blur"))
+	    strcmp(cmd, "blur") && strcmp(cmd, "tiling") &&
+	    strcmp(cmd, "screen"))
 		return -1;
 	pool = objc_autoreleasePoolPush();
 	res = settings_values(mak4_surface_configuration(STR(root), 0), root,
-	                      rgb, &bar, blur);
+	                      rgb, &bar, &bot, &sw, &sh, &did, blur);
 	objc_autoreleasePoolPop(pool);
 	if (res)
 		return res;
 	if (settings)
-		printf("outputs-retire %ld %ld %ld %ld\n", rgb[0], rgb[1],
-		       rgb[2], bar);
+		printf("outputs-retire %ld %ld %ld %ld %ld %ld %ld %lu\n",
+		       rgb[0], rgb[1], rgb[2], bar, bot, sw, sh, did);
 	else if (!strcmp(cmd, "background"))
 		printf("%ld %ld %ld\n", rgb[0], rgb[1], rgb[2]);
 	else if (!strcmp(cmd, "bar"))
 		printf("%ld\n", bar);
+	else if (!strcmp(cmd, "tiling"))
+		printf("%ld %ld\n", bar, bot);
+	else if (!strcmp(cmd, "screen"))
+		printf("%ld %ld %lu\n", sw, sh, did);
 	if (settings) {
 		if (blur[0] <= 0)
 			puts("kawase-off");
 		else
 			printf("kawase-on %d %d %d %d %d\n", blur[0], blur[1],
 			       blur[2], blur[3], blur[4]);
+		printf("overview-tiling %ld %ld\n", bar, bot);
 	} else if (!strcmp(cmd, "blur")) {
 		printf("%d %d %d %d %d\n", blur[0], blur[1], blur[2], blur[3],
 		       blur[4]);

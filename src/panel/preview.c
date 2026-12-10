@@ -98,7 +98,9 @@ static ptrdiff_t cvo, pvo, wbo;
 #define RIMG(p) IF(p, (CGImageRelease(p), (p) = 0))
 #define SUB(a, b) MSG1(id, a, "stringByAppendingPathComponent:", id, STR(b))
 #define RC(x, y, w, h) CGRectMake(x, y, w, h)
-#define WRC(a) RC(CGRectGetMinX(a), CGRectGetMaxY(a) - h, (a).size.width, h)
+#define WRC(a, bot)                                                           \
+        RC(CGRectGetMinX(a), (bot) ? CGRectGetMinY(a) : CGRectGetMaxY(a) - h, \
+           (a).size.width, h)
 #define FR(o) mak4_frame(o)
 #define BN(o) mak4_bounds(o)
 #define SFR(o, r) mak4_setframe(o, r)
@@ -343,6 +345,8 @@ FN(
 	     &s->mar);
 	ta = G(val, "taskAssets");
 	IF(s->tsk, S1(s->tsk, "setAssetsDirectory:", ta ? ta : s->dt));
+	IF(s->tsk, MV1(s->tsk, "setTopEdge:", BOOL,
+	               !mak4_eqs(G(val, "location"), "bottom")));
 	A(&s->ast, p); C(&s->cfg, val); fv = G(val, "fontSize");
 	z = fmin(fmax(fv ? mak4_double(fv) : 14, 8), 32);
 	fg = mak4_surface_color(G(val, "text"), WHT);
@@ -457,8 +461,10 @@ play(id o, SEL c)
 	if (s->dbg && (!s->bg || !SEQ(s->bgsz, b.size) || s->bgsc != sc)) {
 		char err[1024];
 		CGImageRef im = mak4_panel_image(
-			mak4_utf8(s->ast), "top", g.borders, g.frame.w,
-			g.frame.h, sc, err, sizeof(err));
+			mak4_utf8(s->ast),
+			mak4_eqs(G(s->cfg, "location"), "bottom") ? "bottom" :
+								    "top",
+			g.borders, g.frame.w, g.frame.h, sc, err, sizeof(err));
 		if (!im) {
 			id m = STR(err);
 			IF(!MEQ(s->err, m),
@@ -623,22 +629,27 @@ FN(static void, reg_pv, (void),
 	static const char *wb[4] = { "setReleasedWhenClosed:",
 	                             "setHidesOnDeactivate:", "setOpaque:",
 	                             "setHasShadow:" };
-	id scr, mod, vw, win, disp, obs;
+	id scr, mod, vw, win, disp, obs, cfg;
 	CGRect v;
 	void (^scb)(id);
-	int i;
+	int i, bot;
 	IF(h < 20 || h > 256, RAISE("Preview height must be 20..256 points"));
 	MC("NSApplication", "sharedApplication");
 	MSG1(BOOL, NSApp, "setActivationPolicy:", long, 2);
 	IF(!(scr = MC("NSScreen", "mainScreen")),
 	   RAISE("No display available"));
 	v = MRECT(scr, "visibleFrame"),
+	cfg = mak4_surface_configuration(root, 0);
+	bot = mak4_kind(cfg, "NSDictionary") &&
+	      mak4_surface_config(cfg).location == MAK4_PANEL_LOCATION_BOTTOM;
 	mod = MID((id)mak4_dock_items_class(), "new");
 	vw = MSG2(id, MID((id)ipv(0, 0), "alloc"), "initWithRoot:model:", id,
 	          root, id, mod);
+	IF(mak4_kind(cfg, "NSDictionary"),
+	   S1(vw, "setSurfaceConfiguration:", cfg));
 	win = MSG4(id, MID(CLS("NSPanel"), "alloc"),
 	           "initWithContentRect:styleMask:backing:defer:", CGRect,
-	           WRC(v), UL, 1UL << 7, UL, 2, BOOL, NO);
+	           WRC(v, bot), UL, 1UL << 7, UL, 2, BOOL, NO);
 	REP(i, 4) SB(win, wb[i], NO);
 	S1(win, "setBackgroundColor:", MC("NSColor", "clearColor"));
 	MV1(win, "setLevel:", long, 3),
@@ -665,7 +676,8 @@ FN(static void, reg_pv, (void),
 		     tgt = c);
 	  RETV(!tgt && !(tgt = MC("NSScreen", "mainScreen")));
 	  a = MRECT(tgt, "visibleFrame");
-	  MV2(win, "setFrame:display:", CGRect, WRC(a), BOOL, YES), LAY(vw);
+	  MV2(win, "setFrame:display:", CGRect, WRC(a, bot), BOOL, YES),
+		  LAY(vw);
 	};
 	obs = mak4_addobs(mak4_nc(),
 	                  NSApplicationDidChangeScreenParametersNotification,

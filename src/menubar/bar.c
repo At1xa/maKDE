@@ -25,7 +25,6 @@
 #include "remote.h"
 #include "spaces.h"
 #include "surface.h"
-#include "work-area.h"
 #define CNT mak4_count
 #define AT mak4_at
 #define K mak4_kind
@@ -156,7 +155,15 @@ help_prepare(id mn, struct Trk *tk)
 static void
 readin(struct Mak4MenuInput *s)
 {
-	*s = (struct Mak4MenuInput){ vs, mdl, &sr, ht };
+	*s = (struct Mak4MenuInput){
+		vs,
+		mdl,
+		&sr,
+		ht,
+		cfg ? SF(config)(cfg).floating : 1,
+		cfg ? SF(config)(cfg).location == MAK4_PANEL_LOCATION_BOTTOM :
+		      0
+	};
 }
 static void
 track(id v, long idx)
@@ -444,7 +451,7 @@ restore(int kc)
 	id *sl[] = { &vs, &cfg, &mdl, &fnt, &pub }, v;
 	size_t i, cn;
 	PH(remove)(), ins ? publish(1, 1) : (void)0;
-	mak4_work_area_reserve(0), NT(restore)(), ins = ov = skey[0] = 0;
+	NT(restore)(), ins = ov = skey[0] = 0;
 	NE(remove)(), mak4_hook_remove(&thk);
 	if (obs) {
 		for (i = 0, cn = CNT((id)obs); i + 1 < cn; i += 2)
@@ -500,7 +507,7 @@ run(const char *cmd, const char *arg, char *tx)
 		"tification\0NSMenuDidChangeItemNotification\0";
 	static const char vfmt[] =
 		"%s menu preview %s, sources=%zu, rebuilds=%lu, lines=%lu, "
-		"observers=%lu, mouseEvents=%lu, keyEvents=%lu, workArea=%lld,"
+		"observers=%lu, mouseEvents=%lu, keyEvents=%lu,"
 		" integrated=%d, menuEnd=%lld, attributedTitles=%lu, active=%d"
 		", overview=%d, managedSpace=%llu, tileSpace=%llu, wallSpace="
 		"%llu, nativeTitlesRetired=%d, nativeTitleWindows=%lu, retired"
@@ -518,10 +525,9 @@ run(const char *cmd, const char *arg, char *tx)
 	void (^lv)(void);
 	size_t i;
 	MSrc *ms;
-	struct mak4_panel_config p;
 	struct Mak4NativeEventCounts ev;
 	struct Mak4PopupHold h;
-	if (pend == 2) {
+	if (pend) {
 		if (!mak4_unload_rearm(&pend))
 			return "ERROR: menu runtime unloading.\n";
 		if (!ctl || !CFMessagePortIsValid(ctl))
@@ -593,8 +599,7 @@ run(const char *cmd, const char *arg, char *tx)
 		if (restore(1), !NT(start)())
 			return "ERROR: native title producer retirement "
 			       "unavailable; native titles left intact.\n";
-		ASN(&cfg, pd), ins = 1, p = SF(config)(pd);
-		mak4_work_area_reserve(p.location ? 0 : p.thickness);
+		ASN(&cfg, pd), ins = 1;
 		mak4_setassoc(NSApp, RKEY, (id)rblk);
 		obs = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
 		mq = MC("NSOperationQueue", "mainQueue");
@@ -616,9 +621,8 @@ run(const char *cmd, const char *arg, char *tx)
 		return "ERROR: unknown menu preview command.\n";
 	ev = NE(counts)(), h = PH(status)(), mn = MC("NSScreen", "mainScreen");
 	snprintf(tx, 2048, vfmt, ins ? "PASS:" : "ERROR:", ins ? "on" : "off",
-	         sr.n, rb, ln, obn, ev.mouse, ev.key,
-	         llround(mak4_work_area_reserved()), ins, llround(MEND()), att,
-	         ACT(), ov, ULL mak4_native_space(),
+	         sr.n, rb, ln, obn, ev.mouse, ev.key, ins, llround(MEND()),
+	         att, ACT(), ov, ULL mak4_native_space(),
 	         ULL mak4_native_fullscreen_space(mn, "tileSpaceID"),
 	         ULL mak4_native_fullscreen_space(mn, "wallSpaceID"),
 	         mak4_nt.act, NT(windows)(), mak4_nt.ret, mak4_nt.blk,

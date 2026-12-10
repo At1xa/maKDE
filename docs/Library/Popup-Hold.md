@@ -67,7 +67,7 @@ repeated calls without hooks, and zero while another wrapper still chains throug
 
 ## Files
 
-- `src/menubar/popup-hold.c`: Method wrappers, retained windows, fallback timer and retirement.
+- `src/menubar/popup.c`: Method wrappers, retained windows, fallback timer and retirement.
 
 - `tests/popup-hold.m`: Ordering, visibility, timeout, inherited close, retained-window cleanup,
   retirement and foreign-wrapper rehook.

@@ -1,6 +1,8 @@
-WindowManager panel fade runtime lifecycle.
+WindowManager panel fade and window-tiling runtime lifecycle.
 
-`src/overview/overview-wallpaper.c` installs the panel fade hooks in WindowManager.
+`src/overview/overview-wallpaper.c` installs the panel fade hooks and
+`src/overview/tiling-reserve.c` installs the window-tiling work-area reserve
+hooks in WindowManager.
 The runtime leaves native Mission Control wallpaper filters, tint, layer
 production and appearance unchanged. Replacement of that native appearance
 producer remains unfinished.
@@ -21,8 +23,12 @@ WindowManager's sandbox denies the panel fade Mach service names.
 After retiring menu outputs, the privileged WindowServer helper stages
 `overview-wallpaper.dylib` under `/Library/Apple/usr/lib/mak4` and loads the
 runtime into WindowManager. The imported sandbox profile permits executable
-mappings under `/Library/Apple/usr/lib`. The helper's overview-load command
-accepts only the wallpaper runtime and performs that load alone.
+mappings under `/Library/Apple/usr/lib`. The helper's **overview-load** command accepts only the wallpaper runtime and
+performs that load alone.
+**overview-tiling** forwards `tiling <top> <bottom> <no_dock>` to
+`mak4_overview_call("tiling", ...)` in WindowManager to update tiling reserves,
+and **overview-tiling-status** queries `mak4_overview_call("tiling-status", ...)`
+for active reserve geometry and hook counters.
 
 ### Fade channel
 
@@ -45,29 +51,16 @@ Retirement restores the owned fade hooks and unloads after callbacks drain.
 retirement and verifies native wallpaper filters and sublayers stay unchanged.
 The fixture uses an isolated fade channel and only its own QuartzCore objects.
 
-### Context probe
-
-`scripts/overview-context-probe.c` builds a read-only injected probe.
-The probe records twelve main-queue snapshots at one-second intervals.
-Each snapshot includes context IDs, layer classes and names, geometry, opacity,
-background alpha and filter lists. Hosted context IDs link wallpaper hosts
-to their remote producers.
-
-The probe never changes layer properties.
-The image must remain loaded until all snapshots finish.
-
-`MAK4_OVERVIEW_PROBE_FILE` selects an exact output path when set.
-Otherwise the probe creates a unique `overview-context-PID-TIME.txt` file in
-the process temporary directory. Existing files are refused.
-Copy live captures to `build/probe/` for analysis.
-
 ## Files
 
 - `src/overview/overview-wallpaper.c`: Fade owner registration and runtime retirement.
+
+- `src/overview/tiling-reserve.c`: WindowManager window-tiling work-area reserve.
 
 - `src/windowserver.c`: Privileged staging and loading.
 
 ## See Also
 
 - [Blur rendering](../Overviews/Blur.md)
+- [Window Tiling](../Internals/Window-Tiling.md)
 - [native analysis](../Overviews/Research.md)

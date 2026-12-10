@@ -124,12 +124,12 @@ main(int argc, char **argv)
 		  "takes 1, 0 or -s (see 'mak4 -m -h')" },
 		{ 3,
 		  { "mak4", "-p", "bogus", NULL },
-		  "takes 1, 0, -s, size, opacity, blur, noise or contrast "
-		  "(see 'mak4 -p -h')" },
+		  "takes 1, 0, -s, size, opacity, blur, noise, contrast, "
+		  "floating or location (see 'mak4 -p -h')" },
 		{ 3,
 		  { "mak4", "-p", "verify", NULL },
-		  "takes 1, 0, -s, size, opacity, blur, noise or contrast "
-		  "(see 'mak4 -p -h')" },
+		  "takes 1, 0, -s, size, opacity, blur, noise, contrast, "
+		  "floating or location (see 'mak4 -p -h')" },
 		{ 4,
 		  { "mak4", "-p", "size", "19", NULL },
 		  "panel size must be an integer from 20 to 256" },
@@ -171,6 +171,12 @@ main(int argc, char **argv)
 		{ 6,
 		  { "mak4", "-p", "contrast", "0.3", "0.5", "nan", NULL },
 		  "panel contrast values must be numbers from 0 to 10" },
+		{ 4,
+		  { "mak4", "-p", "floating", "bogus", NULL },
+		  "panel floating must be 1, 0, true or false" },
+		{ 4,
+		  { "mak4", "-p", "location", "left", NULL },
+		  "panel location must be top or bottom" },
 		{ 4,
 		  { "mak4", "-t", "--icons", "bogus", NULL },
 		  "takes 1, 0 or -s (see 'mak4 -t --icons -h')" },
@@ -432,7 +438,8 @@ main(int argc, char **argv)
 	      !*err);
 	CHECK(!strstr(out, "verify") && strstr(out, "opacity") &&
 	      strstr(out, "blur") && strstr(out, "noise") &&
-	      strstr(out, "contrast"));
+	      strstr(out, "contrast") && strstr(out, "floating") &&
+	      strstr(out, "location"));
 	free(out);
 	free(err);
 
@@ -468,19 +475,39 @@ main(int argc, char **argv)
 			{ 4,
 			  { "mak4", "-p", "size", "64", NULL },
 			  "ARG:set|size|64\nPASS: panel size 64 points" },
+			{ 3,
+			  { "mak4", "-p", "floating", NULL },
+			  "ARG:get|floating\n" },
+			{ 4,
+			  { "mak4", "-p", "floating", "0", NULL },
+			  "ARG:set|floating|0\nPASS: panel floating 0" },
+			{ 4,
+			  { "mak4", "-p", "floating", "1", NULL },
+			  "ARG:set|floating|1\nPASS: panel floating 1" },
+			{ 3,
+			  { "mak4", "-p", "location", NULL },
+			  "ARG:get|location\n" },
+			{ 4,
+			  { "mak4", "-p", "location", "bottom", NULL },
+			  "ARG:set|location|bottom\nPASS: panel location "
+			  "bottom" },
+			{ 4,
+			  { "mak4", "-p", "location", "top", NULL },
+			  "ARG:set|location|top\nPASS: panel location top" },
 		};
 
 		snprintf(bdir, sizeof(bdir), "%s/build", tmp);
 		mkdir_p(bdir);
 		snprintf(stub, sizeof(stub), "%s/panel-items", bdir);
-		CHECK(mak4_write_text(
-			      stub, "#!/bin/sh\n"
-				    "cmd=$1; shift; shift\n"
-				    "if [ \"$cmd\" = set ]; then shift; fi\n"
-				    "printf 'ARG:%s' \"$cmd\"\n"
-				    "for a in \"$@\"; do printf '|%s' \"$a\"; "
-				    "done\n"
-				    "printf '\\n'\n") == 0);
+		CHECK(mak4_write_text(stub,
+		                      "#!/usr/bin/env luajit\n"
+		                      "local cmd = arg[1]\n"
+		                      "local start = cmd == 'set' and 4 or 3\n"
+		                      "io.write('ARG:' .. (cmd or ''))\n"
+		                      "for i = start, #arg do\n"
+		                      "  io.write('|' .. arg[i])\n"
+		                      "end\n"
+		                      "io.write('\\n')\n") == 0);
 		CHECK(chmod(stub, 0755) == 0);
 		for (i = 0; i < LEN(psets); i++)
 			check_cli(tmp, 0, psets[i].argc, psets[i].argv,

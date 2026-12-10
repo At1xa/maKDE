@@ -42,13 +42,10 @@ and binds its current callbacks before adding tracking areas.
 
 ### Verification
 
-`scripts/buttons-provider-probe.c` captures method encodings, image UUIDs and
-4096 instruction bytes for the appearance provider without calling its methods.
-The probe takes an existing empty output directory and refuses existing captures.
-
-`scripts/buttons-restore-probe.c` checks native actions, frames, tracking areas,
+`scripts/buttons-restore-probe.c` (**make probe-buttons-restore**) checks native actions, frames, tracking areas,
 rendering and restoration across eight cycles and four image reloads.
 Build the probe against SDK 15.5 as well as the current SDK to exercise both providers.
+`tests/buttons-contract.c` checks method encodings and contract admission offline.
 
 ### Appearance catalogs
 

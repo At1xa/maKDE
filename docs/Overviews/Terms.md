@@ -14,7 +14,7 @@ The last line of an entry names the place of the word in the code.
   Code: `serverCompanions`.
 
 - gate: A patch that stops the production of one native routine.
-  Code: `gate` in `server-outputs.c`.
+  Code: `mak4_menu_status_hook()` in `src/menubar/server-sky.c`.
 
 - hosted: Shown in a slot of the panel, not in the bar of Apple.
   The word applies to a status item and to a menu window.
@@ -35,7 +35,7 @@ The last line of an entry names the place of the word in the code.
 
 - probe: A program that checks one native routine in the process of the probe.
   A probe changes no live state.
-  Command: **make probe-***name*.
+  Directory: `scripts/`.
 
 - replicant: A copy that AppKit makes of a title window or of a status item.
   AppKit does the layout of each copy again on every update.

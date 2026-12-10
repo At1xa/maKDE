@@ -15,7 +15,7 @@ against a replacement image. Only an explicit output restore or a new output
 retirement command supersedes the saved command. Saved records from another
 WindowServer process are ignored.
 
-The channel in `src/menubar/server-channel.c` owns its directory descriptor,
+The channel in `src/menubar/server-sky.c` owns its directory descriptor,
 dispatch source and queue. Source cancellation closes the descriptor and drops
 the source's reference to the image's call group. Each queued request enters
 the same group until the request handler returns.
@@ -41,22 +41,18 @@ require migration before unloading.
 
 ## Validation
 
-- **make test-windowserver-replace AUTO_INSTALL=0**: Checks saved retirement replay before status and trace requests, explicit
-  restore, replacement settings and stale records without a live server.
+- **make test-suite AUTO_INSTALL=0**: Runs `tests/windowserver-replace.c` to test saved retirement replay.
+  The fixture checks status and trace requests, explicit restore, settings and stale records offline.
 
 - **make test-server-unload AUTO_INSTALL=0**: Loads the actual WindowServer runtime in the test process, retires the
   runtime, drains the channel and checks dyld's image list. Repeats the cycle
   three times with the same path.
 
-- **make probe-kawase-hook AUTO_INSTALL=0**: Checks the renderer against the KWin model and exact restored native output.
-
-- **make probe-kawase-unload AUTO_INSTALL=0**: Loads the runtime into the CARenderer probe and runs renderer comparisons
-  with active GPU resources. Retires the image and checks that the image is
-  unmapped. A subsequent render equals stock output exactly.
+- **make test-panel-gpu AUTO_INSTALL=0**: Exercises renderer composition and teardown in an isolated process.
 
 ## Files
 
-- `src/menubar/server-channel.c`: Request ownership, cancellation and unload scheduling.
+- `src/menubar/server-sky.c`: Request channel ownership, cancellation and unload scheduling.
 
 - `src/menubar/kawase.c`: Renderer resources and final release.
 

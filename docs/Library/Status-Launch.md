@@ -30,10 +30,8 @@ a later owner notice.
 
 Stop marks the session stopped, prevents later icon-to-status stages and
 waits for launched subprocesses to exit while servicing the main run loop.
-The C helper `mak4_runloop_poll()` runs pending work with a zero run-loop
-timeout, then pauses for one millisecond. A timed enclosing run can lose its
-timeout when a callback drains a longer nested run. Polling without that
-timeout keeps shutdown and completion-driven stops able to return.
+A timed enclosing run can lose its timeout when a callback drains a nested run.
+Polling pending work directly keeps shutdown and completion-driven stops able to return.
 
 The running status transport remains available during this drain.
 Stopped sessions do not invoke the caller's completion block.
@@ -67,9 +65,9 @@ retains the live child and its ownership record.
 
 ## Files
 
-- `src/panel/status-launch.c`: Foundation subprocess handling and launch-session lifetime.
+- `src/panel/status-launch.c`: Foundation subprocess handling, locked PID records and launch-session lifetime.
 
-- `src/panel/status-record.c`: Locked append and removal of restoration PIDs.
+- `src/panel/status-record.h`: Restoration PID record helpers.
 
 - `tests/status-launch.c`: Disposable icon and status subprocess fixtures.
 

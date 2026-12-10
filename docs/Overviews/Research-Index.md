@@ -59,15 +59,7 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - [Menu Model](../Library/Menu-Model.md) — Immutable menu titles, text lines and geometry.
 
-- [Status Entry](../Library/Status-Entry.md) — Typed status-item storage and resource ownership.
-
 - [Popup Menu](../Library/Popup-Menu.md) — Independent popup menus with original actions and delegates.
-
-- [Menu Accessibility](../Library/Menu-Accessibility.md) — Menu accessibility identity and deferred actions.
-
-- [Hosted Panel](../Library/Hosted-Panel.md) — Hosted menu and tray panel input and lifetime.
-
-- [Status Slot](../Library/Status-Slot.md) — Hosted tray hit testing and dynamic slot class lifetime.
 
 - [Status Accessibility](../Library/Status-Accessibility.md) — Public accessibility action selection for retired status items.
 
@@ -133,13 +125,7 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 ### Tools
 
-- [Raster Stretch Bench](../Tools/Raster-Stretch-Bench.md) — Measure compact mask construction.
-
-- [Task Construction Probe](../Tools/Task-Construction-Probe.md) — Measure task-view initialization and item population.
-
 - [Reclaim](../Tools/Reclaim.md) — Release delegated injection mappings after kernel worker exit.
-
-- [Inject Reclaim Probe](../Tools/Inject-Reclaim-Probe.md) — Test deferred mapping reclamation after an injected worker exits.
 
 - [Tests](../Tools/Tests.md) — Run and write the tests.
 
@@ -158,6 +144,8 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 - [Status Lifecycle](../Internals/Status-Lifecycle.md) — Native status-item registration, windows and wake.
 
 - [Window Drag](../Internals/Window-Drag.md) — WindowServer drag exclusion under the replacement panel.
+
+- [Window Tiling](../Internals/Window-Tiling.md) — WindowManager window-tiling work-area reserve under the replacement panel.
 
 - [Finder Icons](../Internals/Finder-Icons.md) — Finder URL factory hooks and IconFoundation bitmap layouts.
 
