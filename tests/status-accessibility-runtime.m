@@ -1,6 +1,8 @@
 #define TEST_APPKIT
 #include "helpers.h"
+#include <IOSurface/IOSurfaceRef.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
 #include <objc/runtime.h>
 #include "../src/menubar/status-pixels.h"
 #include "../src/panel/tray-accessibility.h"

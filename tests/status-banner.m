@@ -7,7 +7,9 @@ static void require(int ok, const char *msg);
 #include "helpers.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <IOSurface/IOSurfaceRef.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
 #include <math.h>
 #include <unistd.h>
 
@@ -48,7 +50,7 @@ static id agentInitWin(id self, SEL _cmd, NSRect r, NSUInteger s, NSBackingStore
 	    objc_msgSendSuper)(&sup, @selector(initWithContentRect:styleMask:backing:defer:), r, s, b, df);
 }
 static void registerClasses(void) {
-	Class a, c;
+	Class a, c, m;
 	NSUInteger sz = sizeof(id);
 	if (!objc_getClass("MenuBarCore.DisplayItemAppKitWindow")) {
 		a = objc_allocateClassPair([NSWindow class], "MenuBarCore.DisplayItemAppKitWindow", 0);
@@ -65,6 +67,11 @@ static void registerClasses(void) {
 		REQUIRE(c != Nil && class_addIvar(c, "controller", sz, (NSUInteger)log2(sz), "@"),
 		    "register cc banner class failed");
 		objc_registerClassPair(c);
+	}
+	if (!objc_getClass("ControlCenterApp.ModuleWindow")) {
+		m = objc_allocateClassPair([NSPanel class], "ControlCenterApp.ModuleWindow", 0);
+		REQUIRE(m != Nil, "register cc module window failed");
+		objc_registerClassPair(m);
 	}
 }
 static NSWindow *newAgentWin(NSMutableArray *all, NSRect r, NSInteger lvl, NSString *ident) {
@@ -360,6 +367,33 @@ int main(int argc, char **argv) { @autoreleasepool {
 		checkAnchor(legacyB, soundSlot, scr, topEdge, 1, 1, "legacy SystemBannerWindow did not anchor");
 		REQUIRE(legacyB.level == 101 && (legacyB.collectionBehavior & 2) == 2, "legacy visibility not enforced");
 		REQUIRE(parsePlacements(call("verify", "")) == placements + 1, "legacy animate+orderFront double counted");
+
+		{
+			NSWindow *modW;
+			NSView *sub;
+			NSRect settledFrame;
+			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
+			modW = [[objc_getClass("ControlCenterApp.ModuleWindow") alloc]
+			    initWithContentRect:NSMakeRect(NSMinX(ccSlot), NSMinY(ccSlot) - 200, 200, 200)
+			    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+			[wins addObject:modW]; modW.releasedWhenClosed = NO;
+			modW.level = NSStatusWindowLevel;
+			sub = [[NSView alloc] initWithFrame:NSMakeRect(4, 4, 192, 106)];
+			[modW.contentView addSubview:sub];
+			[modW orderFront:nil];
+			REQUIRE(modW.alphaValue == 0.0, "unsettled ModuleWindow was not held invisible");
+			sub.frame = NSMakeRect(4, 4, 192, 192);
+			REQUIRE(test_pump_runloop_until(^BOOL{ return modW.alphaValue >= 0.99; }, 1.0),
+			    "settled ModuleWindow did not reveal");
+			REQUIRE(modW.alphaValue == 1.0 && fabs(NSMaxY(modW.frame) - (topEdge + 4.0)) <= 1.0,
+			    "settled ModuleWindow placed at wrong vertical anchor");
+			settledFrame = modW.frame;
+			[sub setHidden:YES];
+			[modW setFrameTopLeftPoint:NSMakePoint(10, 10)];
+			REQUIRE(NSEqualRects(modW.frame, settledFrame),
+			    "closing unsettled ModuleWindow jumped on teardown");
+			[modW orderOut:nil];
+		}
 
 		REQUIRE(!strncmp(call("restore", ""), "PASS:", 5), "restore failed");
 		REQUIRE(legacyB.level == 0 && legacyB.collectionBehavior == 0, "restore did not revert legacy props");

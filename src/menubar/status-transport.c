@@ -1,10 +1,15 @@
 #include <Block.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurfaceRef.h>
 #include <bsm/libbsm.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <libproc.h>
+#include <mach/mach.h>
+#include <math.h>
 #include <pthread.h>
+#include <servers/bootstrap.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,697 +21,912 @@
 #include "status-pixels.h"
 #include "status-transport.h"
 
-enum { CONTROL = 0x4d345343, CAPACITY = 16384 };
+#define CTL_ID 0x4d345343
+#define PKT_CAP 16384
+#define BGRA 0x42475241
+#define SELF mach_task_self()
+#define MQ dispatch_get_main_queue()
+#define BTH(p) mak4_process_birth((p), 1)
+#define MOD(p, r, d) mach_port_mod_refs(SELF, (p), (r), (d))
+#define REL(p) \
+        (MACH_PORT_VALID(p) ? (void)mach_port_deallocate(SELF, (p)) : (void)0)
+#define RCVO                                                \
+        (MACH_RCV_MSG | MACH_RCV_TIMEOUT |                  \
+         MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | \
+         MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT))
+#define LK(h) pthread_mutex_lock(&(h)->lock)
+#define UL(h) pthread_mutex_unlock(&(h)->lock)
+#define EQ(a, b) (!strcmp((a), (b)))
+#define DS_M(p, q) \
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, (p), 0, (q))
 
-void
-mak4_status_retry_cancel(struct mak4_status_retry *retry)
-{
-	++retry->generation;
-	retry->pending = 0;
-}
-
-void
-mak4_status_retry_schedule(struct mak4_status_retry *retry, void (*changed)(void))
-{
-	unsigned long generation = retry->generation;
-
-	if (retry->pending) return;
-	retry->pending = 1;
-	dispatch_async(dispatch_get_main_queue(), ^{
-		if (generation != retry->generation) return;
-		retry->pending = 0;
-		changed();
-	});
-}
-
-struct packet { mach_msg_header_t header; uint32_t length; char bytes[CAPACITY]; };
+struct packet {
+	mach_msg_header_t hdr;
+	uint32_t len;
+	char bytes[PKT_CAP];
+};
 struct endpoint {
 	struct endpoint *next;
 	char *name;
 	pid_t pid;
 	uint64_t birth;
-	mach_port_t control;
+	mach_port_t ctl;
 	int pending, retry, refresh;
 };
 struct mak4_status_host {
-	mach_port_t receiver, pixels;
-	dispatch_source_t source, bootstrap_source;
-	dispatch_queue_t bootstrap_queue;
-	dispatch_semaphore_t bootstrap_done;
+	mach_port_t rcv, pixels;
+	dispatch_source_t src, bsrc;
+	dispatch_queue_t bq;
+	dispatch_semaphore_t bdone;
 	pthread_mutex_t lock;
-	struct endpoint *endpoints;
-	void (^connected)(pid_t, const char *);
-	void (^message)(pid_t, const char *, const char *);
+	struct endpoint *eps;
+	void (^conn)(pid_t, const char *);
+	void (^msg)(pid_t, const char *, const char *);
 	int stopped;
-	unsigned references;
+	unsigned refs;
 };
 struct mak4_status_owner {
-	mach_port_t receiver, host, pixels;
+	mach_port_t rcv, host, pixels;
 	pid_t pid;
-	CFRunLoopSourceRef source;
-	void (^command)(const char *, const char *);
+	CFRunLoopSourceRef src;
+	void (^cmd)(const char *, const char *);
 	int stopped, retry, delivering;
-	unsigned references;
+	unsigned refs;
 };
 struct received {
-	union { struct packet packet; unsigned char bytes[sizeof(struct packet) + MAX_TRAILER_SIZE]; } message;
-	char *command, *argument;
+	union {
+		struct packet pkt;
+		unsigned char b[sizeof(struct packet) + MAX_TRAILER_SIZE];
+	} m;
+	char *cmd, *arg;
 	pid_t pid;
-	mach_port_t control;
+	mach_port_t ctl;
 };
-
-static void release(mach_port_t port) { if (MACH_PORT_VALID(port)) mach_port_deallocate(mach_task_self(), port); }
+static uint8_t hlut[256][256];
+static int hlb;
 
 static int
-cansend(mach_port_t port)
+hright(mach_port_t p, mach_port_type_t w)
 {
-	mach_port_type_t type;
-	return mach_port_type(mach_task_self(), port, &type) == KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND);
+	mach_port_type_t t;
+	return mach_port_type(SELF, p, &t) == KERN_SUCCESS && (t & w);
+}
+
+static kern_return_t
+smsg(mach_msg_header_t *h)
+{
+	kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+	                            h->msgh_size, 0, 0, 0, 0);
+	if (kr != MACH_MSG_SUCCESS) {
+		if (MACH_MSGH_BITS_LOCAL(h->msgh_bits) ==
+		    MACH_MSG_TYPE_PORT_SEND)
+			REL(h->msgh_local_port);
+		h->msgh_local_port = 0, mach_msg_destroy(h);
+	}
+	return kr;
+}
+
+static int
+audit_ok(mach_msg_header_t *h, pid_t *pid)
+{
+	mach_msg_audit_trailer_t *a =
+		(void *)((unsigned char *)h + round_msg(h->msgh_size));
+	if (h->msgh_remote_port &&
+	    (!MACH_PORT_VALID(h->msgh_remote_port) ||
+	     MACH_MSGH_BITS_REMOTE(h->msgh_bits) != MACH_MSG_TYPE_PORT_SEND))
+		return 0;
+	if (a->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 ||
+	    a->msgh_trailer_size < sizeof(*a) ||
+	    audit_token_to_euid(a->msgh_audit) != geteuid())
+		return 0;
+	return *pid = audit_token_to_pid(a->msgh_audit), 1;
+}
+
+size_t
+mak4_status_pixels_row(size_t w, size_t h)
+{
+	size_t r;
+	if (!w || !h || w > UINT32_MAX / 4 || h > UINT32_MAX)
+		return 0;
+	r = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, w * 4);
+	return !r || h > INT64_MAX / r || h > SIZE_MAX / r ? 0 : r;
+}
+
+IOSurfaceRef
+mak4_status_pixels_create(size_t w, size_t h)
+{
+	const void *k[6] = {
+		kIOSurfaceWidth,           kIOSurfaceHeight,
+		kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow,
+		kIOSurfaceAllocSize,       kIOSurfacePixelFormat
+	};
+	size_t r = mak4_status_pixels_row(w, h), i;
+	int64_t v[6] = { (int64_t)w, (int64_t)h,       4,
+	                 (int64_t)r, (int64_t)(r * h), BGRA };
+	CFNumberRef num[6];
+	CFDictionaryRef pr;
+	IOSurfaceRef s;
+	if (!r)
+		return NULL;
+	for (i = 0; i < 6; i++)
+		num[i] = CFNumberCreate(NULL, kCFNumberSInt64Type, &v[i]);
+	pr = CFDictionaryCreate(NULL, k, (const void **)num, 6,
+	                        &kCFTypeDictionaryKeyCallBacks,
+	                        &kCFTypeDictionaryValueCallBacks);
+	s = IOSurfaceCreate(pr), CFRelease(pr);
+	for (i = 0; i < 6; i++)
+		CFRelease(num[i]);
+	return s;
+}
+
+kern_return_t
+mak4_status_send_pixels(mach_port_t h, uint64_t id, IOSurfaceRef surf,
+                        mach_port_t ctl)
+{
+	mach_port_t p;
+	struct Mak4StatusPixels m;
+	kern_return_t kr;
+	if (ctl && !MACH_PORT_VALID(ctl))
+		return KERN_INVALID_RIGHT;
+	if (!MACH_PORT_VALID(p = IOSurfaceCreateMachPort(surf)))
+		return KERN_RESOURCE_SHORTAGE;
+	m = (struct Mak4StatusPixels){
+		.header = { MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+		                           ctl ? MACH_MSG_TYPE_MAKE_SEND : 0) |
+		                    MACH_MSGH_BITS_COMPLEX,
+		            sizeof(m), h, ctl, 0, MAK4_STATUS_PIXELS },
+		.body = { 1 },
+		.surface = { p, 0, 0, MACH_MSG_TYPE_COPY_SEND,
+		             MACH_MSG_PORT_DESCRIPTOR },
+		.identity = id,
+	};
+	return kr = smsg(&m.header), REL(p), kr;
+}
+
+static kern_return_t
+pub_px(const char *svc, mach_port_t *h, mach_port_t ctl, uint64_t id,
+       IOSurfaceRef cand, IOSurfaceRef *cur, int *pub)
+{
+	kern_return_t kr;
+	*pub = 0;
+	if (!cand)
+		return KERN_INVALID_ARGUMENT;
+	if (!svc) {
+		if (!hright(*h, MACH_PORT_TYPE_SEND))
+			return MACH_SEND_INVALID_DEST;
+		if (ctl && !hright(ctl, MACH_PORT_TYPE_RECEIVE))
+			return KERN_INVALID_RIGHT;
+	}
+	if (cand == *cur)
+		return KERN_SUCCESS;
+	if (svc && !MACH_PORT_VALID(*h) &&
+	    (kr = bootstrap_look_up(bootstrap_port, svc, h)))
+		return kr;
+	if (!(kr = mak4_status_send_pixels(*h, id, cand, ctl))) {
+		CFRetain(cand);
+		if (*cur)
+			CFRelease(*cur);
+		*cur = cand, *pub = 1;
+	} else if (svc && kr != MACH_SEND_TIMED_OUT) {
+		REL(*h), *h = 0;
+	}
+	return kr;
+}
+
+kern_return_t
+mak4_status_publish_pixels_to(mach_port_t h, mach_port_t c, uint64_t id,
+                              IOSurfaceRef cd, IOSurfaceRef *cu, int *pb)
+{
+	return pub_px(NULL, &h, c, id, cd, cu, pb);
+}
+
+kern_return_t
+mak4_status_publish_pixels(const char *s, mach_port_t *h, uint64_t id,
+                           IOSurfaceRef cd, IOSurfaceRef *cu, int *pb)
+{
+	return pub_px(s, h, 0, id, cd, cu, pb);
+}
+
+kern_return_t
+mak4_status_receive_pixels(mach_port_t pt, mach_msg_timeout_t to, pid_t *ow,
+                           uint64_t *id, IOSurfaceRef *sf, mach_port_t *ctl)
+{
+	union {
+		mach_msg_header_t hdr;
+		unsigned char
+			b[sizeof(struct Mak4StatusPixels) + MAX_TRAILER_SIZE];
+	} m;
+	struct Mak4StatusPixels *f = (void *)&m;
+	kern_return_t kr;
+	pid_t pid;
+	*sf = NULL, *ow = 0, *id = 0;
+	if (ctl)
+		*ctl = 0;
+	if ((kr = mach_msg(&m.hdr, RCVO, 0, sizeof(m), pt, to, 0)))
+		return kr;
+	kr = KERN_INVALID_ARGUMENT;
+	if (m.hdr.msgh_id == MAK4_STATUS_PIXELS &&
+	    m.hdr.msgh_size == sizeof(*f) &&
+	    (m.hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+	    f->body.msgh_descriptor_count == 1 &&
+	    f->surface.type == MACH_MSG_PORT_DESCRIPTOR &&
+	    f->surface.disposition == MACH_MSG_TYPE_PORT_SEND &&
+	    audit_ok(&m.hdr, &pid) &&
+	    (*sf = IOSurfaceLookupFromMachPort(f->surface.name))) {
+		if (IOSurfaceGetPixelFormat(*sf) == BGRA) {
+			*ow = pid, *id = f->identity, kr = KERN_SUCCESS;
+			if (ctl)
+				*ctl = m.hdr.msgh_remote_port,
+				m.hdr.msgh_remote_port = 0;
+		} else {
+			CFRelease(*sf), *sf = NULL;
+		}
+	}
+	return mach_msg_destroy(&m.hdr), kr;
+}
+
+int
+mak4_status_pixels_available(const char *svc)
+{
+	mach_port_t p = 0;
+	kern_return_t kr = bootstrap_look_up(bootstrap_port, svc, &p);
+	return !kr ? (REL(p), 1) : 0;
+}
+
+kern_return_t
+mak4_status_pixels_listen(const char *nm, mach_port_t *pt)
+{
+	name_t svc;
+	kern_return_t kr;
+	*pt = 0;
+	if (!nm || strlen(nm) >= sizeof(svc))
+		return KERN_INVALID_ARGUMENT;
+	memcpy(svc, nm, strlen(nm) + 1);
+	if ((kr = mach_port_allocate(SELF, MACH_PORT_RIGHT_RECEIVE, pt)))
+		return kr;
+	kr = mach_port_insert_right(SELF, *pt, *pt, MACH_MSG_TYPE_MAKE_SEND);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	if (!kr)
+		kr = bootstrap_register(bootstrap_port, svc, *pt);
+#pragma clang diagnostic pop
+	if (kr)
+		mak4_status_pixels_close(*pt), *pt = 0;
+	return kr;
+}
+
+kern_return_t
+mak4_status_pixels_close(mach_port_t p)
+{
+	kern_return_t kr = MOD(p, MACH_PORT_RIGHT_RECEIVE, -1);
+	return kr ? kr : mach_port_deallocate(SELF, p);
+}
+
+void
+mak4_status_pixels_highlight(unsigned char *px, size_t st, size_t w, size_t h)
+{
+	int a, c;
+	size_t y;
+	if (!hlb) {
+		for (a = 1; a < 256; a++) {
+			double e = 1 / (2 * fmax(.25, .7 * a / 255.) + .5);
+			for (c = 0; c < 256; c++)
+				hlut[a][c] = (uint8_t)lround(
+					fmin(1, pow(c / 255., e)) * 255);
+		}
+		hlb = 1;
+	}
+	for (y = 0; y < h; y++) {
+		unsigned char *p = px + y * st, *e = p + w * 4;
+		for (; p < e; p += 4)
+			if (p[3]) {
+				const uint8_t *r = hlut[p[3]];
+				p[0] = r[p[0]], p[1] = r[p[1]], p[2] = r[p[2]];
+			}
+	}
+}
+
+void
+mak4_status_retry_cancel(struct mak4_status_retry *r)
+{
+	++r->generation, r->pending = 0;
+}
+
+void
+mak4_status_retry_schedule(struct mak4_status_retry *r, void (*ch)(void))
+{
+	unsigned long g = r->generation;
+	if (r->pending)
+		return;
+	r->pending = 1;
+	dispatch_async(MQ, ^{
+	  if (g == r->generation)
+		  r->pending = 0, ch();
+	});
 }
 
 static void
-drop_endpoint(struct endpoint **cursor)
+drop_ep(struct endpoint **cur)
 {
-	struct endpoint *ep = *cursor;
-
-	*cursor = ep->next;
-	release(ep->control);
-	free(ep->name);
-	free(ep);
+	struct endpoint *ep = *cur;
+	*cur = ep->next, REL(ep->ctl), free(ep->name), free(ep);
 }
 
 static void
-drop_matching(struct mak4_status_host *host, pid_t pid, mach_port_t control, struct endpoint *keep)
+drop_m(struct mak4_status_host *h, pid_t pid, mach_port_t ctl,
+       struct endpoint *keep)
 {
-	struct endpoint **cursor = &host->endpoints, *ep;
-
-	while ((ep = *cursor))
-		if (ep != keep && (!pid || ep->pid == pid) && (control == MACH_PORT_NULL || ep->control == control))
-			drop_endpoint(cursor);
+	struct endpoint **c = &h->eps, *ep;
+	while ((ep = *c))
+		if (ep != keep && (!pid || ep->pid == pid) &&
+		    (!ctl || ep->ctl == ctl))
+			drop_ep(c);
 		else
-			cursor = &ep->next;
+			c = &ep->next;
 }
 
 static struct endpoint *
-find_ep(struct mak4_status_host *host, pid_t pid, mach_port_t control, const char *name, int pending)
+find_ep(struct mak4_status_host *h, pid_t pid, mach_port_t ctl, const char *nm,
+        int pd)
 {
 	struct endpoint *ep;
-
-	for (ep = host->endpoints; ep; ep = ep->next)
-		if ((pending < 0 || ep->pending == pending) && (!pid || ep->pid == pid) &&
-		    (control == MACH_PORT_NULL || ep->control == control) && (!name || !strcmp(ep->name, name)))
+	for (ep = h->eps; ep; ep = ep->next)
+		if ((pd < 0 || ep->pending == pd) &&
+		    (!pid || ep->pid == pid) && (!ctl || ep->ctl == ctl) &&
+		    (!nm || EQ(ep->name, nm)))
 			return ep;
 	return NULL;
 }
 
 static kern_return_t
-sendpacket(mach_port_t destination, mach_port_t receiver, const char *command, const char *argument)
+spkt(mach_port_t dst, mach_port_t rcv, const char *c, const char *a)
 {
-	struct packet packet;
-	size_t a = strlen(command) + 1, b = strlen(argument) + 1;
-	kern_return_t result;
+	struct packet p = { 0 };
+	size_t al = strlen(c) + 1, bl = strlen(a) + 1;
+	if (al > PKT_CAP || bl > PKT_CAP - al)
+		return KERN_INVALID_ARGUMENT;
+	p.len = (uint32_t)(al + bl);
+	memcpy(p.bytes, c, al), memcpy(p.bytes + al, a, bl);
+	p.hdr = (mach_msg_header_t){
+		MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+		               rcv ? MACH_MSG_TYPE_MAKE_SEND : 0),
+		round_msg(sizeof(p.hdr) + sizeof(p.len) + al + bl),
+		dst,
+		rcv,
+		0,
+		CTL_ID
+	};
+	return smsg(&p.hdr);
+}
 
-	if (a > CAPACITY || b > CAPACITY - a) return KERN_INVALID_ARGUMENT;
-	memset(&packet, 0, sizeof(packet));
-	packet.length = (uint32_t)(a + b);
-	memcpy(packet.bytes, command, a);
-	memcpy(packet.bytes + a, argument, b);
-	packet.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, receiver ? MACH_MSG_TYPE_MAKE_SEND : 0);
-	packet.header.msgh_remote_port = destination;
-	packet.header.msgh_local_port = receiver;
-	packet.header.msgh_id = CONTROL;
-	packet.header.msgh_size = round_msg(sizeof(packet.header) + sizeof(packet.length) + a + b);
-	result = mach_msg(&packet.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-	    packet.header.msgh_size, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
-	if (result != KERN_SUCCESS) {
-		if (MACH_MSGH_BITS_LOCAL(packet.header.msgh_bits) == MACH_MSG_TYPE_PORT_SEND)
-			release(packet.header.msgh_local_port);
-		packet.header.msgh_local_port = MACH_PORT_NULL;
-		mach_msg_destroy(&packet.header);
+static kern_return_t
+dpkt(mach_msg_header_t *hdr, struct received *r)
+{
+	struct packet *p = (void *)hdr;
+	char *sep;
+	kern_return_t kr = KERN_INVALID_ARGUMENT;
+	if (hdr->msgh_id == CTL_ID &&
+	    !(hdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+	    hdr->msgh_size >= sizeof(*hdr) + 6 &&
+	    hdr->msgh_size <= sizeof(*p) && p->len >= 2 && p->len <= PKT_CAP &&
+	    hdr->msgh_size == round_msg(sizeof(*hdr) + 4 + p->len) &&
+	    (sep = memchr(p->bytes, 0, p->len)) &&
+	    sep < p->bytes + p->len - 1 &&
+	    memchr(sep + 1, 0, (size_t)(p->bytes + p->len - sep - 1)) ==
+	            p->bytes + p->len - 1 &&
+	    audit_ok(hdr, &r->pid)) {
+		r->cmd = p->bytes, r->arg = sep + 1;
+		r->ctl = hdr->msgh_remote_port, hdr->msgh_remote_port = 0;
+		kr = KERN_SUCCESS;
 	}
-	return result;
+	return mach_msg_destroy(hdr), kr;
 }
 
 static kern_return_t
-decodepacket(mach_msg_header_t *header, struct received *received)
+rpkt(mach_port_t pt, mach_msg_timeout_t to, struct received *r)
 {
-	mach_msg_audit_trailer_t *audit;
-	kern_return_t result = KERN_INVALID_ARGUMENT;
-	char *bytes, *separator;
-	size_t length;
-
-	if (header->msgh_id != CONTROL || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-	    header->msgh_size < sizeof(*header) + sizeof(uint32_t) + 2 || header->msgh_size > sizeof(struct packet))
-		goto done;
-	if (header->msgh_remote_port != MACH_PORT_NULL &&
-	    (!MACH_PORT_VALID(header->msgh_remote_port) ||
-	    MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND))
-		goto done;
-	bytes = ((struct packet *)header)->bytes;
-	length = ((struct packet *)header)->length;
-	if (length < 2 || length > CAPACITY ||
-	    header->msgh_size != round_msg(sizeof(*header) + sizeof(uint32_t) + length))
-		goto done;
-	separator = memchr(bytes, 0, length);
-	if (!separator || separator == bytes + length - 1 ||
-	    memchr(separator + 1, 0, bytes + length - separator - 1) != bytes + length - 1)
-		goto done;
-	audit = (mach_msg_audit_trailer_t *)((unsigned char *)header + round_msg(header->msgh_size));
-	if (audit->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 ||
-	    audit->msgh_trailer_size < sizeof(*audit) || audit_token_to_euid(audit->msgh_audit) != geteuid())
-		goto done;
-	received->command = bytes;
-	received->argument = separator + 1;
-	received->pid = audit_token_to_pid(audit->msgh_audit);
-	received->control = header->msgh_remote_port;
-	header->msgh_remote_port = MACH_PORT_NULL;
-	result = KERN_SUCCESS;
-done:
-	mach_msg_destroy(header);
-	return result;
-}
-
-static kern_return_t
-receivepacket(mach_port_t port, mach_msg_timeout_t timeout, struct received *received)
-{
-	mach_msg_header_t *header = &received->message.packet.header;
-	kern_return_t result;
-
-	memset(received, 0, sizeof(*received));
-	result = mach_msg(header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
-	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0,
-	    sizeof(received->message), port, timeout, MACH_PORT_NULL);
-	return result == KERN_SUCCESS ? decodepacket(header, received) : result;
+	kern_return_t kr;
+	memset(r, 0, sizeof(*r));
+	kr = mach_msg(&r->m.pkt.hdr, RCVO, 0, sizeof(r->m), pt, to, 0);
+	return kr ? kr : dpkt(&r->m.pkt.hdr, r);
 }
 
 static void
-releasehost(struct mak4_status_host *host)
+relh(struct mak4_status_host *h)
 {
-	unsigned left;
-
-	pthread_mutex_lock(&host->lock);
-	left = --host->references;
-	pthread_mutex_unlock(&host->lock);
-	if (left) return;
-	Block_release(host->connected);
-	Block_release(host->message);
-	pthread_mutex_destroy(&host->lock);
-	free(host);
+	unsigned l;
+	LK(h), l = --h->refs, UL(h);
+	if (l)
+		return;
+	Block_release(h->conn), Block_release(h->msg);
+	pthread_mutex_destroy(&h->lock), free(h);
 }
 
 static void
-retryendpoint(struct mak4_status_host *host, struct endpoint *endpoint)
+retry_ep(struct mak4_status_host *h, struct endpoint *ep)
 {
-	char *name;
-	mach_port_t control;
-	pid_t pid;
-
-	if (host->stopped || endpoint->retry || !(name = strdup(endpoint->name))) return;
-	control = endpoint->control;
-	if (mach_port_mod_refs(mach_task_self(), control, MACH_PORT_RIGHT_SEND, 1) != KERN_SUCCESS) {
-		free(name);
+	char *nm;
+	mach_port_t ctl = ep->ctl;
+	pid_t pid = ep->pid;
+	if (h->stopped || ep->retry || !(nm = strdup(ep->name)))
+		return;
+	if (MOD(ctl, MACH_PORT_RIGHT_SEND, 1)) {
+		free(nm);
 		return;
 	}
-	pid = endpoint->pid;
-	endpoint->retry = 1;
-	++host->references;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-		struct endpoint *current;
-		kern_return_t result;
-		void (^notify)(pid_t, const char *, const char *) = NULL;
-
-		pthread_mutex_lock(&host->lock);
-		current = find_ep(host, pid, control, NULL, 0);
-		if (!host->stopped && current && current->birth == mak4_process_birth(pid, 1)) {
-			current->retry = 0;
-			if (current->refresh) {
-				result = sendpacket(control, MACH_PORT_NULL, "remote-pixels-retry-all", "");
-				if (result == KERN_SUCCESS) current->refresh = 0;
-				else if (result == MACH_SEND_TIMED_OUT) retryendpoint(host, current);
-			}
-			notify = Block_copy(host->message);
-		}
-		pthread_mutex_unlock(&host->lock);
-		if (notify) { notify(pid, "retry", name); Block_release(notify); }
-		release(control);
-		free(name);
-		releasehost(host);
-	});
-}
-
-void
-mak4_status_host_forget(struct mak4_status_host *host, pid_t pid)
-{
-	if (!host) return;
-	pthread_mutex_lock(&host->lock);
-	drop_matching(host, pid, MACH_PORT_NULL, NULL);
-	pthread_mutex_unlock(&host->lock);
-}
-
-static int
-accepts_locked(struct mak4_status_host *host, pid_t pid, mach_port_t control)
-{
-	struct endpoint *ep = host->stopped ? NULL : find_ep(host, pid, control, NULL, 0);
-	return ep && ep->birth == mak4_process_birth(pid, 1);
+	ep->retry = 1, ++h->refs;
+	dispatch_after(
+		dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), MQ, ^{
+		  struct endpoint *cur;
+		  kern_return_t kr;
+		  void (^nf)(pid_t, const char *, const char *) = NULL;
+		  LK(h);
+		  cur = find_ep(h, pid, ctl, NULL, 0);
+		  if (!h->stopped && cur && cur->birth == BTH(pid)) {
+			  cur->retry = 0;
+			  if (cur->refresh) {
+				  kr = spkt(ctl, 0, "remote-pixels-retry-all",
+				            "");
+				  if (!kr)
+					  cur->refresh = 0;
+				  else if (kr == MACH_SEND_TIMED_OUT)
+					  retry_ep(h, cur);
+			  }
+			  nf = Block_copy(h->msg);
+		  }
+		  UL(h);
+		  if (nf)
+			  nf(pid, "retry", nm), Block_release(nf);
+		  REL(ctl), free(nm), relh(h);
+		});
 }
 
 static void
-enroll(struct mak4_status_host *host, struct received *received, int async)
+enroll(struct mak4_status_host *h, struct received *r, int async)
 {
-	struct endpoint *endpoint, **cursor, *old;
-	char *end, *name = NULL;
-	const char *suffix;
-	long pid;
-	pid_t connected_pid = 0;
-	unsigned pending = 0;
-
-	if (!MACH_PORT_VALID(received->control)) return;
-	pthread_mutex_lock(&host->lock);
-	if (host->stopped) goto unlock;
-	if (!strcmp(received->command, "goodbye")) {
-		drop_matching(host, received->pid, received->control, NULL);
-		goto unlock;
+	struct endpoint *ep, **c, *old;
+	char *end, *nm = NULL;
+	const char *sfx;
+	pid_t cp = 0;
+	unsigned pd = 0;
+	if (!MACH_PORT_VALID(r->ctl))
+		return;
+	LK(h);
+	if (h->stopped)
+		goto ul;
+	if (EQ(r->cmd, "goodbye")) {
+		drop_m(h, r->pid, r->ctl, NULL);
+		goto ul;
 	}
-	if (!strcmp(received->command, "confirm")) {
-		endpoint = find_ep(host, received->pid, received->control, received->argument, 1);
-		if (!endpoint || endpoint->birth != mak4_process_birth(received->pid, 1) ||
-		    sendpacket(received->control, MACH_PORT_NULL, "bound", received->argument) != KERN_SUCCESS)
-			goto unlock;
-		drop_matching(host, received->pid, MACH_PORT_NULL, endpoint);
-		endpoint->pending = 0;
-		connected_pid = endpoint->pid;
-		name = strdup(endpoint->name);
-		if (async && name) ++host->references;
-		pthread_mutex_unlock(&host->lock);
-		if (!name) return;
+	if (EQ(r->cmd, "confirm")) {
+		ep = find_ep(h, r->pid, r->ctl, r->arg, 1);
+		if (!ep || ep->birth != BTH(r->pid) ||
+		    spkt(r->ctl, 0, "bound", r->arg))
+			goto ul;
+		drop_m(h, r->pid, 0, ep), ep->pending = 0, cp = ep->pid;
+		if ((nm = strdup(ep->name)) && async)
+			++h->refs;
+		UL(h);
+		if (!nm)
+			return;
 		if (async)
-			dispatch_async(dispatch_get_main_queue(), ^{
-				if (!host->stopped) host->connected(connected_pid, name);
-				free(name);
-				releasehost(host);
+			dispatch_async(MQ, ^{
+			  if (!h->stopped)
+				  h->conn(cp, nm);
+			  free(nm), relh(h);
 			});
-		else {
-			host->connected(connected_pid, name);
-			free(name);
-		}
+		else
+			h->conn(cp, nm), free(nm);
 		return;
 	}
-	if (strcmp(received->command, "hello")) goto unlock;
-	suffix = strrchr(received->argument, '.');
-	if (!suffix || !suffix[1]) goto unlock;
-	pid = strtol(suffix + 1, &end, 10);
-	if (*end || pid != received->pid) goto unlock;
-	cursor = &host->endpoints;
-	while ((old = *cursor))
-		if (old->birth == mak4_process_birth(old->pid, 1) && cansend(old->control) &&
-		    !(old->pending && old->pid == received->pid)) {
-			pending += old->pending;
-			cursor = &old->next;
-		} else
-			drop_endpoint(cursor);
-	if (pending >= 64 || !(endpoint = calloc(1, sizeof(*endpoint)))) goto unlock;
-	endpoint->name = strdup(received->argument);
-	endpoint->birth = mak4_process_birth(received->pid, 1);
-	if (!endpoint->name || !endpoint->birth ||
-	    sendpacket(received->control, host->pixels, "ready", received->argument) != KERN_SUCCESS) {
-		free(endpoint->name);
-		free(endpoint);
-		goto unlock;
+	if (!EQ(r->cmd, "hello") || !(sfx = strrchr(r->arg, '.')) || !sfx[1] ||
+	    strtol(sfx + 1, &end, 10) != r->pid || *end)
+		goto ul;
+	for (c = &h->eps; (old = *c);)
+		if (old->birth == BTH(old->pid) &&
+		    hright(old->ctl, MACH_PORT_TYPE_SEND) &&
+		    !(old->pending && old->pid == r->pid))
+			pd += old->pending, c = &old->next;
+		else
+			drop_ep(c);
+	if (pd >= 64 || !(ep = calloc(1, sizeof(*ep))))
+		goto ul;
+	ep->name = strdup(r->arg), ep->birth = BTH(r->pid);
+	if (!ep->name || !ep->birth ||
+	    spkt(r->ctl, h->pixels, "ready", r->arg)) {
+		free(ep->name), free(ep);
+		goto ul;
 	}
-	endpoint->control = received->control;
-	received->control = MACH_PORT_NULL;
-	endpoint->pid = received->pid;
-	endpoint->pending = 1;
-	endpoint->next = host->endpoints;
-	host->endpoints = endpoint;
-unlock:
-	pthread_mutex_unlock(&host->lock);
+	ep->ctl = r->ctl, r->ctl = 0, ep->pid = r->pid, ep->pending = 1;
+	ep->next = h->eps, h->eps = ep;
+ul:
+	UL(h);
 }
 
 static void
-drainhost(struct mak4_status_host *host, int async)
+drainh(struct mak4_status_host *h, int async)
 {
-	struct received received;
-	kern_return_t result;
+	struct received r;
+	struct endpoint *ep;
+	kern_return_t kr;
 	unsigned i;
-	int stopped;
-	char *cmd, *arg;
+	int st, ok;
+	char *cm, *ag;
 	pid_t pid;
-
 	for (i = 0; i < 32; i++) {
-		pthread_mutex_lock(&host->lock);
-		stopped = host->stopped;
-		pthread_mutex_unlock(&host->lock);
-		if (stopped) break;
-		result = receivepacket(host->receiver, 0, &received);
-		if (result == MACH_RCV_TIMED_OUT) break;
-		if (result != KERN_SUCCESS) continue;
-		if (!strcmp(received.command, "status") || !strcmp(received.command, "tray")) {
-			if (async) {
-				cmd = arg = NULL;
-				pid = received.pid;
-				pthread_mutex_lock(&host->lock);
-				if (accepts_locked(host, received.pid, received.control)) {
-					cmd = strdup(received.command);
-					arg = strdup(received.argument);
-					if (cmd && arg) ++host->references;
-					else { free(cmd); free(arg); cmd = arg = NULL; }
-				}
-				pthread_mutex_unlock(&host->lock);
-				if (cmd)
-					dispatch_async(dispatch_get_main_queue(), ^{
-						if (!host->stopped) host->message(pid, cmd, arg);
-						free(cmd); free(arg); releasehost(host);
-					});
-			} else if (mak4_status_host_accepts(host, received.pid, received.control))
-				host->message(received.pid, received.command, received.argument);
-		} else
-			enroll(host, &received, async);
-		release(received.control);
+		LK(h), st = h->stopped, UL(h);
+		if (st || (kr = rpkt(h->rcv, 0, &r)) == MACH_RCV_TIMED_OUT)
+			break;
+		if (kr)
+			continue;
+		if (EQ(r.cmd, "status") || EQ(r.cmd, "tray")) {
+			cm = ag = NULL, pid = r.pid;
+			LK(h);
+			ep = h->stopped ? NULL :
+			                  find_ep(h, pid, r.ctl, NULL, 0);
+			ok = ep && ep->birth == BTH(pid);
+			if (ok && async) {
+				cm = strdup(r.cmd), ag = strdup(r.arg);
+				if (cm && ag)
+					++h->refs;
+				else
+					free(cm), free(ag), cm = ag = NULL;
+			}
+			UL(h);
+			if (async && cm)
+				dispatch_async(MQ, ^{
+				  if (!h->stopped)
+					  h->msg(pid, cm, ag);
+				  free(cm), free(ag), relh(h);
+				});
+			else if (!async && ok)
+				h->msg(pid, r.cmd, r.arg);
+		} else {
+			enroll(h, &r, async);
+		}
+		REL(r.ctl);
 	}
 }
 
 static void
-finish_bootstrap(struct mak4_status_host *host)
+finboot(struct mak4_status_host *h)
 {
-	if (!host->bootstrap_source) return;
-	dispatch_source_cancel(host->bootstrap_source);
-	dispatch_semaphore_wait(host->bootstrap_done, DISPATCH_TIME_FOREVER);
-	dispatch_release(host->bootstrap_source);
-	dispatch_release(host->bootstrap_queue);
-	dispatch_release(host->bootstrap_done);
-	host->bootstrap_source = NULL;
-	host->bootstrap_queue = NULL;
-	host->bootstrap_done = NULL;
-}
-
-static void
-attach_main(struct mak4_status_host *host)
-{
-	finish_bootstrap(host);
-	if (host->stopped || !(host->source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
-	    host->receiver, 0, dispatch_get_main_queue())))
+	if (!h->bsrc)
 		return;
-	dispatch_source_set_event_handler(host->source, ^{ drainhost(host, 0); });
-	dispatch_source_set_cancel_handler(host->source, ^{
-		mak4_status_pixels_close(host->receiver);
-		dispatch_release(host->source);
-		host->source = NULL;
-		releasehost(host);
-	});
-	dispatch_resume(host->source);
-	drainhost(host, 0);
+	dispatch_source_cancel(h->bsrc);
+	dispatch_semaphore_wait(h->bdone, DISPATCH_TIME_FOREVER);
+	dispatch_release(h->bsrc), dispatch_release(h->bq);
+	dispatch_release(h->bdone);
+	h->bsrc = NULL, h->bq = NULL, h->bdone = NULL;
 }
 
 struct mak4_status_host *
-mak4_status_host_start(const char *service, mach_port_t pixels,
-    void (^connected)(pid_t, const char *), void (^message)(pid_t, const char *, const char *))
+mak4_status_host_start(const char *svc, mach_port_t px,
+                       void (^conn)(pid_t, const char *),
+                       void (^msg)(pid_t, const char *, const char *))
 {
-	struct mak4_status_host *host;
-	dispatch_queue_attr_t attr;
-
-	if (!connected || !message || !MACH_PORT_VALID(pixels) || !(host = calloc(1, sizeof(*host))))
+	struct mak4_status_host *h;
+	if (!conn || !msg || !MACH_PORT_VALID(px) ||
+	    !(h = calloc(1, sizeof(*h))))
 		return NULL;
-	host->references = 2;
-	if (pthread_mutex_init(&host->lock, NULL)) { free(host); return NULL; }
-	attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
-	host->bootstrap_queue = dispatch_queue_create("org.mak4.status-host", attr);
-	host->bootstrap_done = dispatch_semaphore_create(0);
-	if (!host->bootstrap_queue || !host->bootstrap_done ||
-	    mak4_status_pixels_listen(service, &host->receiver) != KERN_SUCCESS)
+	h->refs = 2;
+	if (pthread_mutex_init(&h->lock, NULL))
+		return free(h), (struct mak4_status_host *)NULL;
+	h->bq = dispatch_queue_create(
+		"org.mak4.status-host",
+		dispatch_queue_attr_make_with_qos_class(
+			DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+	h->bdone = dispatch_semaphore_create(0);
+	if (!h->bq || !h->bdone || mak4_status_pixels_listen(svc, &h->rcv))
 		goto fail;
-	if (!(host->bootstrap_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
-	    host->receiver, 0, host->bootstrap_queue))) {
-		mak4_status_pixels_close(host->receiver);
+	if (!(h->bsrc = DS_M(h->rcv, h->bq))) {
+		mak4_status_pixels_close(h->rcv);
 		goto fail;
 	}
-	host->pixels = pixels;
-	host->connected = Block_copy(connected);
-	host->message = Block_copy(message);
-	dispatch_source_set_event_handler(host->bootstrap_source, ^{ drainhost(host, 1); });
-	dispatch_source_set_cancel_handler(host->bootstrap_source, ^{ dispatch_semaphore_signal(host->bootstrap_done); });
-	dispatch_resume(host->bootstrap_source);
-	dispatch_async(dispatch_get_main_queue(), ^{ attach_main(host); releasehost(host); });
-	return host;
+	h->pixels = px, h->conn = Block_copy(conn), h->msg = Block_copy(msg);
+	dispatch_source_set_event_handler(h->bsrc, ^{
+	  drainh(h, 1);
+	});
+	dispatch_source_set_cancel_handler(h->bsrc, ^{
+	  dispatch_semaphore_signal(h->bdone);
+	});
+	dispatch_resume(h->bsrc);
+	dispatch_async(MQ, ^{
+	  finboot(h);
+	  if (!h->stopped && (h->src = DS_M(h->rcv, MQ))) {
+		  dispatch_source_set_event_handler(h->src, ^{
+		    drainh(h, 0);
+		  });
+		  dispatch_source_set_cancel_handler(h->src, ^{
+		    mak4_status_pixels_close(h->rcv);
+		    dispatch_release(h->src), h->src = NULL, relh(h);
+		  });
+		  dispatch_resume(h->src), drainh(h, 0);
+	  }
+	  relh(h);
+	});
+	return h;
 fail:
-	if (host->bootstrap_queue) dispatch_release(host->bootstrap_queue);
-	if (host->bootstrap_done) dispatch_release(host->bootstrap_done);
-	pthread_mutex_destroy(&host->lock);
-	free(host);
-	return NULL;
+	if (h->bq)
+		dispatch_release(h->bq);
+	if (h->bdone)
+		dispatch_release(h->bdone);
+	return pthread_mutex_destroy(&h->lock), free(h),
+	       (struct mak4_status_host *)NULL;
 }
 
 void
-mak4_status_host_stop(struct mak4_status_host *host)
+mak4_status_host_stop(struct mak4_status_host *h)
 {
-	if (!host) return;
-	pthread_mutex_lock(&host->lock);
-	if (host->stopped) { pthread_mutex_unlock(&host->lock); return; }
-	host->stopped = 1;
-	drop_matching(host, 0, MACH_PORT_NULL, NULL);
-	pthread_mutex_unlock(&host->lock);
-	if (host->bootstrap_source) {
-		finish_bootstrap(host);
-		mak4_status_pixels_close(host->receiver);
-		releasehost(host);
-	} else if (host->source)
-		dispatch_source_cancel(host->source);
+	if (!h)
+		return;
+	LK(h);
+	if (h->stopped) {
+		UL(h);
+		return;
+	}
+	h->stopped = 1, drop_m(h, 0, 0, NULL), UL(h);
+	if (h->bsrc)
+		finboot(h), mak4_status_pixels_close(h->rcv), relh(h);
+	else if (h->src)
+		dispatch_source_cancel(h->src);
 }
 
-static int has_locked(struct mak4_status_host *host, const char *name) {
-	struct endpoint *ep = host->stopped || !name ? NULL : find_ep(host, 0, MACH_PORT_NULL, name, 0);
-	return ep && ep->birth == mak4_process_birth(ep->pid, 1) && cansend(ep->control);
+void
+mak4_status_host_forget(struct mak4_status_host *h, pid_t pid)
+{
+	if (h)
+		LK(h), drop_m(h, pid, 0, NULL), UL(h);
 }
 
-#define WITH_HOST(host, def, body) do { \
-	if (!(host)) return (def); \
-	pthread_mutex_lock(&(host)->lock); \
-	{ body; } \
-	pthread_mutex_unlock(&(host)->lock); \
-} while (0)
-
-int mak4_status_host_has(struct mak4_status_host *host, const char *name) {
-	int r = 0; WITH_HOST(host, 0, r = has_locked(host, name)); return r;
-}
-
-int mak4_status_host_has_pid(struct mak4_status_host *host, pid_t pid) {
-	int r = 0;
-	WITH_HOST(host, 0, if (!host->stopped) for (struct endpoint *ep = host->endpoints; ep; ep = ep->next)
-	    if (ep->pid == pid && has_locked(host, ep->name)) { r = 1; break; });
-	return r;
-}
-
-static int command_locked(struct mak4_status_host *host, const char *name, const char *command, const char *argument) {
-	struct endpoint *ep = host->stopped ? NULL : find_ep(host, 0, MACH_PORT_NULL, name, 0);
-	kern_return_t result;
-	if (!ep) return -1;
-	if (ep->birth != mak4_process_birth(ep->pid, 1)) return 0;
-	result = sendpacket(ep->control, MACH_PORT_NULL, command, argument);
-	if (result == MACH_SEND_TIMED_OUT && (!strcmp(command, "remote-layout") || !strcmp(command, "remote-status-layout")))
-		retryendpoint(host, ep);
-	return result == KERN_SUCCESS;
-}
-
-int mak4_status_host_command(struct mak4_status_host *host, const char *name, const char *command, const char *argument) {
-	int r = -1; WITH_HOST(host, -1, r = command_locked(host, name, command, argument)); return r;
-}
-
-int mak4_status_host_command_pid(struct mak4_status_host *host, pid_t pid, const char *command, const char *argument) {
-	int r = -1;
-	WITH_HOST(host, -1, struct endpoint *ep = host->stopped ? NULL : find_ep(host, pid, MACH_PORT_NULL, NULL, 0);
-	    if (ep) r = command_locked(host, ep->name, command, argument));
-	return r;
-}
-
-int mak4_status_host_accepts(struct mak4_status_host *host, pid_t pid, mach_port_t control) {
-	int r = 0; WITH_HOST(host, 0, r = accepts_locked(host, pid, control)); return r;
-}
-
-int mak4_status_host_retry(struct mak4_status_host *host, pid_t pid, mach_port_t control, uint64_t identity) {
-	char argument[32];
+static int
+hq(struct mak4_status_host *h, pid_t pid, mach_port_t ctl, const char *nm,
+   const char *cmd, const char *arg)
+{
 	struct endpoint *ep;
-	kern_return_t result = KERN_FAILURE;
-	WITH_HOST(host, 0, if (accepts_locked(host, pid, control)) {
-		snprintf(argument, sizeof(argument), "%llu", (unsigned long long)identity);
-		result = sendpacket(control, MACH_PORT_NULL, "remote-pixels-retry", argument);
-		if (result == MACH_SEND_TIMED_OUT && (ep = find_ep(host, pid, control, NULL, 0))) {
-			ep->refresh = 1; retryendpoint(host, ep);
-		}
-	});
-	return result == KERN_SUCCESS;
+	kern_return_t kr;
+	int r = cmd ? -1 : 0;
+	if (!h)
+		return r;
+	LK(h);
+	if (h->stopped)
+		goto out;
+	if (!cmd) {
+		for (ep = h->eps; ep; ep = ep->next)
+			if (!ep->pending && (!pid || ep->pid == pid) &&
+			    (!ctl || ep->ctl == ctl) &&
+			    (!nm || EQ(ep->name, nm)) &&
+			    ep->birth == BTH(ep->pid) &&
+			    (ctl || hright(ep->ctl, MACH_PORT_TYPE_SEND))) {
+				r = 1;
+				break;
+			}
+		goto out;
+	}
+	if (!(ep = find_ep(h, pid, 0, nm, 0)))
+		goto out;
+	if (ep->birth != BTH(ep->pid)) {
+		r = 0;
+		goto out;
+	}
+	if ((kr = spkt(ep->ctl, 0, cmd, arg)) == MACH_SEND_TIMED_OUT &&
+	    (EQ(cmd, "remote-layout") || EQ(cmd, "remote-status-layout")))
+		retry_ep(h, ep);
+	r = !kr;
+out:
+	return UL(h), r;
+}
+
+int
+mak4_status_host_has(struct mak4_status_host *h, const char *nm)
+{
+	return nm && nm[0] ? hq(h, 0, 0, nm, NULL, NULL) : 0;
+}
+
+int
+mak4_status_host_has_pid(struct mak4_status_host *h, pid_t p)
+{
+	return p > 0 ? hq(h, p, 0, NULL, NULL, NULL) : 0;
+}
+
+int
+mak4_status_host_accepts(struct mak4_status_host *h, pid_t p, mach_port_t c)
+{
+	return p > 0 && c != MACH_PORT_NULL ? hq(h, p, c, NULL, NULL, NULL) :
+	                                      0;
+}
+
+int
+mak4_status_host_command(struct mak4_status_host *h, const char *nm,
+                         const char *c, const char *a)
+{
+	return nm && nm[0] && c && c[0] ? hq(h, 0, 0, nm, c, a) : -1;
+}
+
+int
+mak4_status_host_command_pid(struct mak4_status_host *h, pid_t p,
+                             const char *c, const char *a)
+{
+	return p > 0 && c && c[0] ? hq(h, p, 0, NULL, c, a) : -1;
+}
+
+int
+mak4_status_host_retry(struct mak4_status_host *h, pid_t pid, mach_port_t ctl,
+                       uint64_t id)
+{
+	char arg[32];
+	struct endpoint *ep;
+	kern_return_t kr = KERN_FAILURE;
+	if (!h)
+		return 0;
+	LK(h);
+	if (!h->stopped && (ep = find_ep(h, pid, ctl, NULL, 0)) &&
+	    ep->birth == BTH(pid)) {
+		snprintf(arg, sizeof(arg), "%llu", (unsigned long long)id);
+		if ((kr = spkt(ctl, 0, "remote-pixels-retry", arg)) ==
+		    MACH_SEND_TIMED_OUT)
+			ep->refresh = 1, retry_ep(h, ep);
+	}
+	return UL(h), !kr;
 }
 
 static void
-releaseowner(struct mak4_status_owner *owner)
+relow(struct mak4_status_owner *o)
 {
-	if (--owner->references) return;
-	release(owner->host);
-	release(owner->pixels);
-	if (owner->command) Block_release(owner->command);
-	free(owner);
+	if (--o->refs)
+		return;
+	REL(o->host), REL(o->pixels);
+	if (o->cmd)
+		Block_release(o->cmd);
+	free(o);
 }
 
-static mach_port_t ownerport(void *context) { return ((struct mak4_status_owner *)context)->receiver; }
+static mach_port_t
+oport(void *ctx)
+{
+	return ((struct mak4_status_owner *)ctx)->rcv;
+}
 
 static void *
-ownerinput(void *message, CFIndex size, CFAllocatorRef allocator, void *context)
+oinp(void *msg, CFIndex sz, CFAllocatorRef al, void *ctx)
 {
-	struct mak4_status_owner *owner = context;
-	struct received received = {0};
-
-	(void)allocator;
-	++owner->references;
-	if (size >= (CFIndex)sizeof(mach_msg_header_t) && decodepacket(message, &received) == KERN_SUCCESS) {
-		if (!owner->stopped && received.pid == owner->pid && !received.control) {
-			owner->delivering++;
-			owner->command(received.command, received.argument);
-			owner->delivering--;
-		}
-		release(received.control);
+	struct mak4_status_owner *o = ctx;
+	struct received r = { 0 };
+	(void)al, ++o->refs;
+	if (sz >= (CFIndex)sizeof(mach_msg_header_t) && !dpkt(msg, &r)) {
+		if (!o->stopped && r.pid == o->pid && !r.ctl)
+			o->delivering++, o->cmd(r.cmd, r.arg), o->delivering--;
+		REL(r.ctl);
 	}
-	releaseowner(owner);
-	return NULL;
+	return relow(o), NULL;
 }
 
 struct mak4_status_owner *
-mak4_status_owner_bind(mach_port_t offered, const char *name, void (^command)(const char *, const char *))
+mak4_status_owner_bind(mach_port_t off, const char *nm,
+                       void (^cmd)(const char *, const char *))
 {
-	struct mak4_status_owner *owner;
-	struct received received;
-	kern_return_t result;
-	CFRunLoopSourceContext1 context = {0};
-	CFStringRef modes[3];
+	struct mak4_status_owner *o;
+	struct received r;
+	kern_return_t kr;
+	CFRunLoopSourceContext1 ctx = { .version = 1,
+	                                .getPort = oport,
+	                                .perform = oinp };
+	CFStringRef ms[3];
 	size_t i;
-
-	if (!command || !MACH_PORT_VALID(offered) || !cansend(offered) || !(owner = calloc(1, sizeof(*owner))))
+	if (!cmd || !MACH_PORT_VALID(off) ||
+	    !hright(off, MACH_PORT_TYPE_SEND) || !(o = calloc(1, sizeof(*o))))
 		return NULL;
-	owner->references = 1;
-	if (mach_port_mod_refs(mach_task_self(), offered, MACH_PORT_RIGHT_SEND, 1) != KERN_SUCCESS) goto fail;
-	owner->host = offered;
-	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &owner->receiver) != KERN_SUCCESS ||
-	    sendpacket(offered, owner->receiver, "hello", name) != KERN_SUCCESS ||
-	    receivepacket(owner->receiver, 250, &received) != KERN_SUCCESS)
+	o->refs = 1;
+	if (MOD(off, MACH_PORT_RIGHT_SEND, 1))
 		goto fail;
-	if (strcmp(received.command, "ready") || strcmp(received.argument, name) ||
-	    !MACH_PORT_VALID(received.control)) {
-		release(received.control);
+	o->host = off;
+	if (mach_port_allocate(SELF, MACH_PORT_RIGHT_RECEIVE, &o->rcv) ||
+	    spkt(off, o->rcv, "hello", nm) || rpkt(o->rcv, 250, &r))
+		goto fail;
+	if (!EQ(r.cmd, "ready") || !EQ(r.arg, nm) || !MACH_PORT_VALID(r.ctl)) {
+		REL(r.ctl);
 		goto fail;
 	}
-	owner->pixels = received.control;
-	owner->pid = received.pid;
-	owner->command = Block_copy(command);
-	result = sendpacket(offered, owner->receiver, "confirm", name);
-	if (result == KERN_SUCCESS) {
-		result = receivepacket(owner->receiver, 250, &received);
-		if (result == KERN_SUCCESS && (received.pid != owner->pid || received.control ||
-		    strcmp(received.command, "bound") || strcmp(received.argument, name))) {
-			release(received.control);
-			result = KERN_INVALID_ARGUMENT;
-		}
-	}
-	if (result != KERN_SUCCESS) goto fail;
-	context.version = 1;
-	context.info = owner;
-	context.getPort = ownerport;
-	context.perform = ownerinput;
-	if (!(owner->source = CFRunLoopSourceCreate(NULL, 0, (void *)&context))) goto fail;
-	modes[0] = kCFRunLoopCommonModes;
-	modes[1] = CFSTR("NSEventTrackingRunLoopMode");
-	modes[2] = CFSTR("NSModalPanelRunLoopMode");
-	for (i = 0; i < 3; i++) CFRunLoopAddSource(CFRunLoopGetMain(), owner->source, modes[i]);
-	return owner;
+	o->pixels = r.ctl, o->pid = r.pid, o->cmd = Block_copy(cmd);
+	kr = spkt(off, o->rcv, "confirm", nm);
+	if (!kr && !(kr = rpkt(o->rcv, 250, &r)) &&
+	    (r.pid != o->pid || r.ctl || !EQ(r.cmd, "bound") ||
+	     !EQ(r.arg, nm)))
+		REL(r.ctl), kr = KERN_INVALID_ARGUMENT;
+	ctx.info = o;
+	if (kr || !(o->src = CFRunLoopSourceCreate(NULL, 0, (void *)&ctx)))
+		goto fail;
+	ms[0] = kCFRunLoopCommonModes,
+	ms[1] = CFSTR("NSEventTrackingRunLoopMode");
+	ms[2] = CFSTR("NSModalPanelRunLoopMode");
+	for (i = 0; i < 3; i++)
+		CFRunLoopAddSource(CFRunLoopGetMain(), o->src, ms[i]);
+	return o;
 fail:
-	if (MACH_PORT_VALID(owner->receiver))
-		mach_port_mod_refs(mach_task_self(), owner->receiver, MACH_PORT_RIGHT_RECEIVE, -1);
-	releaseowner(owner);
-	return NULL;
+	if (MACH_PORT_VALID(o->rcv))
+		MOD(o->rcv, MACH_PORT_RIGHT_RECEIVE, -1);
+	return relow(o), (struct mak4_status_owner *)NULL;
 }
 
 void
-mak4_status_owner_stop(struct mak4_status_owner *owner)
+mak4_status_owner_stop(struct mak4_status_owner *o)
 {
-	if (!owner || owner->stopped) return;
-	owner->stopped = 1;
-	sendpacket(owner->host, owner->receiver, "goodbye", "");
-	CFRunLoopSourceInvalidate(owner->source);
-	CFRelease(owner->source);
-	owner->source = NULL;
-	mach_port_mod_refs(mach_task_self(), owner->receiver, MACH_PORT_RIGHT_RECEIVE, -1);
-	owner->receiver = MACH_PORT_NULL;
-	releaseowner(owner);
+	if (!o || o->stopped)
+		return;
+	o->stopped = 1, spkt(o->host, o->rcv, "goodbye", "");
+	CFRunLoopSourceInvalidate(o->src), CFRelease(o->src), o->src = NULL;
+	MOD(o->rcv, MACH_PORT_RIGHT_RECEIVE, -1), o->rcv = 0, relow(o);
 }
 
 int
-mak4_status_owner_live(struct mak4_status_owner *owner)
+mak4_status_owner_live(struct mak4_status_owner *o)
 {
-	return owner && !owner->stopped && cansend(owner->host) && cansend(owner->pixels);
+	return o && !o->stopped && hright(o->host, MACH_PORT_TYPE_SEND) &&
+	       hright(o->pixels, MACH_PORT_TYPE_SEND);
 }
 
 int
-mak4_status_transport_available(struct mak4_status_owner *owner, const char *local, const char *service)
+mak4_status_transport_available(struct mak4_status_owner *o, const char *loc,
+                                const char *svc)
 {
-	CFStringRef name;
-	CFMessagePortRef port;
-
-	if (mak4_status_owner_live(owner)) return 1;
-	if (!(name = CFStringCreateWithCString(NULL, local, kCFStringEncodingUTF8))) return 0;
-	port = CFMessagePortCreateRemote(NULL, name);
-	CFRelease(name);
-	if (!port) return 0;
-	CFRelease(port);
-	return mak4_status_pixels_available(service);
-}
-
-int mak4_status_owner_receiving(struct mak4_status_owner *owner) { return owner && owner->delivering; }
-
-int
-mak4_status_owner_replace(struct mak4_status_owner **owner, const char *offered,
-    const char *name, void (^command)(const char *, const char *))
-{
-	struct mak4_status_owner *next;
-	char *end;
-	unsigned long port;
-
-	errno = 0;
-	port = strtoul(offered, &end, 10);
-	if (!*offered || *end || errno || port > UINT32_MAX ||
-	    !(next = mak4_status_owner_bind((mach_port_t)port, name, command)))
+	CFStringRef n;
+	CFMessagePortRef p;
+	if (mak4_status_owner_live(o))
+		return 1;
+	if (!(n = CFStringCreateWithCString(NULL, loc, kCFStringEncodingUTF8)))
 		return 0;
-	mak4_status_owner_stop(*owner);
-	*owner = next;
-	return 1;
+	p = CFMessagePortCreateRemote(NULL, n), CFRelease(n);
+	return p ? (CFRelease(p), mak4_status_pixels_available(svc)) : 0;
+}
+
+int
+mak4_status_owner_receiving(struct mak4_status_owner *o)
+{
+	return o && o->delivering;
+}
+
+int
+mak4_status_owner_replace(struct mak4_status_owner **o, const char *off,
+                          const char *nm,
+                          void (^cmd)(const char *, const char *))
+{
+	struct mak4_status_owner *nx;
+	char *e;
+	unsigned long pt;
+	errno = 0, pt = strtoul(off, &e, 10);
+	if (!*off || *e || errno || pt > UINT32_MAX ||
+	    !(nx = mak4_status_owner_bind((mach_port_t)pt, nm, cmd)))
+		return 0;
+	return mak4_status_owner_stop(*o), *o = nx, 1;
 }
 
 kern_return_t
-mak4_status_owner_message(struct mak4_status_owner *owner, const char *command, const char *argument)
+mak4_status_owner_message(struct mak4_status_owner *o, const char *c,
+                          const char *a)
 {
-	kern_return_t result;
-
-	if (!owner || owner->stopped) return MACH_SEND_INVALID_DEST;
-	result = sendpacket(owner->host, owner->receiver, command, argument);
-	if (result == MACH_SEND_TIMED_OUT && !owner->retry) {
-		owner->retry = 1;
-		++owner->references;
-		dispatch_async(dispatch_get_main_queue(), ^{
-			owner->retry = 0;
-			if (!owner->stopped) {
-				owner->delivering++;
-				owner->command("remote-transport-retry", "");
-				owner->delivering--;
-			}
-			releaseowner(owner);
+	kern_return_t kr;
+	if (!o || o->stopped)
+		return MACH_SEND_INVALID_DEST;
+	kr = spkt(o->host, o->rcv, c, a);
+	if (kr == MACH_SEND_TIMED_OUT && !o->retry) {
+		o->retry = 1, ++o->refs;
+		dispatch_async(MQ, ^{
+		  o->retry = 0;
+		  if (!o->stopped)
+			  o->delivering++,
+				  o->cmd("remote-transport-retry", ""),
+				  o->delivering--;
+		  relow(o);
 		});
 	}
-	return result;
+	return kr;
 }
 
 kern_return_t
-mak4_status_owner_publish(struct mak4_status_owner *owner, uint64_t identity,
-    IOSurfaceRef candidate, IOSurfaceRef *current, int *published)
+mak4_status_owner_publish(struct mak4_status_owner *o, uint64_t id,
+                          IOSurfaceRef cd, IOSurfaceRef *cu, int *pb)
 {
-	*published = 0;
-	if (!owner || owner->stopped) return MACH_SEND_INVALID_DEST;
-	return mak4_status_publish_pixels_to(owner->pixels, owner->receiver,
-	    identity, candidate, current, published);
+	return *pb = 0, !o || o->stopped ? MACH_SEND_INVALID_DEST :
+	                                   pub_px(NULL, &o->pixels, o->rcv, id,
+	                                          cd, cu, pb);
 }

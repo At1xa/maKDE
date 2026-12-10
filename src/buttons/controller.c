@@ -1,424 +1,319 @@
-/* Native app-wide controller. No shell subprocess per app, and no idle polling. */
-#include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <copyfile.h>
 #include <dispatch/dispatch.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <notify.h>
+struct _malloc_zone_t;
+extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "../asset-path.h"
-#include "../digest.h"
 #include "../inject/api.h"
-#include "../menubar/owner-record.h"
+#include "../menubar/owner-ctl.h"
 #include "../objc.h"
 #include "../panel/ready.h"
+#include "../util.h"
 
-extern char *sandbox_extension_issue_file(const char *, const char *, unsigned);
-extern id NSTemporaryDirectory(void);
 extern BOOL NSApplicationLoad(void);
+static char lib[PATH_MAX], stem[256], assets[PATH_MAX], sdir[PATH_MAX];
+static char *ltok, *atok;
+static dispatch_queue_t wq;
+static pthread_mutex_t tlock = PTHREAD_MUTEX_INITIALIZER;
+static struct mak4_owner_set seen;
+#define EQ(a, b) (!strcmp((a), (b)))
+#define RT(v) (EQ(v, "on") ? "set" : EQ(v, "off") ? "restore" : "verify")
 
-static void init_appkit(void) { (void)NSApplicationLoad(); }
-static void ensure_appkit(void) { static pthread_once_t o = PTHREAD_ONCE_INIT; pthread_once(&o, init_appkit); }
-
-struct str_buf { char *data; size_t len, cap; };
-struct app_item { pid_t pid; char *name, *reply; int ok; };
-struct apply_batch { struct app_item *items; const char *command; };
-struct service_ctx { const char **args; size_t nargs; struct str_buf report; unsigned count, failed; };
-struct async_job { pid_t pid; char *name; };
-
-static char library[PATH_MAX], library_stem[256], assets[PATH_MAX], state_dir[PATH_MAX];
-static char *library_token, *assets_token;
-static dispatch_queue_t work_queue;
-static pthread_mutex_t token_lock = PTHREAD_MUTEX_INITIALIZER;
-static pid_t *seen_pids;
-static size_t seen_count;
-
-static void buf_append(struct str_buf *b, const char *s, size_t n) {
-	if (!n) return;
-	if (b->len + n + 1 > b->cap) {
-		size_t next = b->cap ? b->cap * 2 : 256;
-		char *grown;
-		while (next < b->len + n + 1) next *= 2;
-		if (!(grown = realloc(b->data, next))) return;
-		b->data = grown; b->cap = next;
-	}
-	memcpy(b->data + b->len, s, n);
-	b->data[b->len += n] = '\0';
-}
-
-static double now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
-static int mkdirs(const char *path) {
-	char tmp[PATH_MAX], *p;
-	if (snprintf(tmp, sizeof(tmp), "%s", path) >= (int)sizeof(tmp)) return -1;
-	for (p = tmp + 1; *p; p++)
-		if (*p == '/') {
-			*p = '\0';
-			if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
-			*p = '/';
-		}
-	return mkdir(tmp, 0755) == 0 || errno == EEXIST ? 0 : -1;
-}
-
-static int copy_dylib(const char *src, const char *dst) {
-	char tmp[PATH_MAX];
-	int in, out;
-	if (snprintf(tmp, sizeof(tmp), "%s.tmp.%d", dst, (int)getpid()) >= (int)sizeof(tmp)) return -1;
-	if ((in = open(src, O_RDONLY | O_CLOEXEC)) < 0) return -1;
-	if ((out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755)) < 0) return close(in), -1;
-	if (fcopyfile(in, out, NULL, COPYFILE_DATA) != 0 || fchmod(out, 0755) != 0)
-		return close(out), close(in), unlink(tmp), -1;
-	if (close(out) != 0) return close(in), unlink(tmp), -1;
-	close(in);
-	return rename(tmp, dst) != 0 ? (unlink(tmp), -1) : 0;
-}
-
-static char *issue_token(const char *path, char *err, size_t cap) {
-	char *tok = sandbox_extension_issue_file("com.apple.app-sandbox.read", path, 0);
-	if (!tok) snprintf(err, cap, "cannot issue sandbox read extension");
-	return tok;
-}
-
-static int port_call(pid_t pid, const char *command, char *reply, size_t reply_cap, char *err, size_t err_cap) {
-	char name[320], req[PATH_MAX + 64];
+static int
+pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
+{
+	char nm[320], req[PATH_MAX + 64];
 	CFStringRef n;
-	CFMessagePortRef port;
-	CFDataRef data, reply_data = NULL;
-	SInt32 rc;
-	size_t req_len = strlen(command) + 1, copy;
-	CFIndex rlen;
-
-	snprintf(name, sizeof(name), "org.mak4.%s.%d", library_stem, (int)pid);
-	n = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
-	port = n ? CFMessagePortCreateRemote(NULL, n) : NULL;
-	if (n) CFRelease(n);
-	if (!port) return 1;
-	memcpy(req, command, req_len);
-	if (!strcmp(command, "set")) {
-		size_t alen = strlen(assets) + 1;
-		if (req_len + alen > sizeof(req)) return CFRelease(port), snprintf(err, err_cap, "asset path too long"), -1;
-		memcpy(req + req_len, assets, alen); req_len += alen;
+	CFMessagePortRef pt;
+	CFDataRef d, rd = NULL;
+	SInt32 r;
+	size_t rl = strlen(c) + 1, al, cp;
+	CFIndex g;
+	snprintf(nm, sizeof(nm), "org.mak4.%s.%d", stem, (int)pid);
+	n = CFStringCreateWithCString(NULL, nm, kCFStringEncodingUTF8);
+	pt = n ? CFMessagePortCreateRemote(NULL, n) : NULL;
+	if (n)
+		CFRelease(n);
+	if (!pt)
+		return 1;
+	memcpy(req, c, rl);
+	if (EQ(c, "set")) {
+		al = strlen(assets) + 1;
+		if (rl + al > sizeof(req))
+			return CFRelease(pt),
+			       snprintf(eb, ec, "asset path too long"), -1;
+		memcpy(req + rl, assets, al), rl += al;
 	}
-	data = CFDataCreate(NULL, (const UInt8 *)req, (CFIndex)req_len);
-	rc = CFMessagePortSendRequest(port, 0, data, 0.5, 2.0, kCFRunLoopDefaultMode, &reply_data);
-	CFRelease(data); CFRelease(port);
-	if (rc != kCFMessagePortSuccess || !reply_data || (rlen = CFDataGetLength(reply_data)) < 1) {
-		if (reply_data) CFRelease(reply_data);
-		return snprintf(err, err_cap, "loaded app did not answer its command port"), -1;
+	d = CFDataCreate(NULL, (const UInt8 *)req, (CFIndex)rl);
+	r = CFMessagePortSendRequest(pt, 0, d, .5, 2.0, kCFRunLoopDefaultMode,
+	                             &rd);
+	CFRelease(d), CFRelease(pt);
+	if (r != kCFMessagePortSuccess || !rd ||
+	    (g = CFDataGetLength(rd)) < 1) {
+		if (rd)
+			CFRelease(rd);
+		return snprintf(eb, ec,
+		                "loaded app did not answer its command port"),
+		       -1;
 	}
-	copy = (size_t)(rlen - 1);
-	if (copy >= reply_cap) copy = reply_cap - 1;
-	memcpy(reply, (const char *)CFDataGetBytePtr(reply_data) + 1, copy);
-	reply[copy] = '\0';
-	CFRelease(reply_data);
-	return 0;
+	cp = (size_t)(g - 1);
+	if (cp >= rc)
+		cp = rc - 1;
+	memcpy(rep, (const char *)CFDataGetBytePtr(rd) + 1, cp);
+	return rep[cp] = '\0', CFRelease(rd), 0;
 }
 
-#ifndef MAK4_BUTTONS_OWNER_EXITED
-static int owner_exited(pid_t pid) { return mak4_owner_wait_exit(pid); }
-#endif
-
-static void emit_line(struct str_buf *report, FILE *fp, const char *fmt, ...) {
-	char *msg = NULL;
-	va_list ap;
-	int n;
-	va_start(ap, fmt); n = vasprintf(&msg, fmt, ap); va_end(ap);
-	if (n > 0 && msg) {
-		if (report) buf_append(report, msg, (size_t)n);
-		else { fputs(msg, fp); if (fp == stdout) fflush(fp); }
-	}
-	free(msg);
-}
-
-static int apply_one(pid_t pid, const char *name, const char *command, struct str_buf *report) {
-	double t0;
-	char reply[4096] = "", err[512] = "";
-	int prc, is_set = !strcmp(command, "set");
-	if (pid == getpid()) return 1;
-	t0 = now_ms();
-	prc = port_call(pid, command, reply, sizeof(reply), err, sizeof(err));
-	if (prc > 0) {
-		const char *t1 = "", *t2 = "";
-		if (is_set) {
-			pthread_mutex_lock(&token_lock);
-			if (!library_token) library_token = issue_token(state_dir, err, sizeof(err));
-			if (!assets_token) assets_token = issue_token(assets, err, sizeof(err));
-			t1 = library_token ? library_token : ""; t2 = assets_token ? assets_token : "";
-			pthread_mutex_unlock(&token_lock);
-			if (!*t1 || !*t2) { prc = -1; goto failed; }
+static int
+apply(pid_t pid, const char *nm, const char *c, char **ro)
+{
+	struct mak4_sb sb = { 0 };
+	uint64_t t0;
+	char rep[4096] = "", eb[512] = "";
+	int pr, ok = 0, is = EQ(c, "set");
+	const char *t1 = "", *t2 = "";
+	if (pid == getpid())
+		return 1;
+	t0 = mak4_now_ms();
+	if ((pr = pcall(pid, c, rep, sizeof(rep), eb, sizeof(eb))) > 0) {
+		if (is) {
+			pthread_mutex_lock(&tlock);
+			if (!ltok)
+				ltok = mak4_owner_sandbox_read(sdir, eb,
+				                               sizeof(eb));
+			if (!atok)
+				atok = mak4_owner_sandbox_read(assets, eb,
+				                               sizeof(eb));
+			t1 = ltok ? ltok : "", t2 = atok ? atok : "";
+			pthread_mutex_unlock(&tlock);
+			if (!*t1 || !*t2)
+				goto fail;
 		}
-		prc = mak4_inject_run(pid, library, command, is_set ? assets : "", t1, t2,
-		    "mak4_buttons_call", 0, reply, sizeof(reply), err, sizeof(err));
+		pr = mak4_inject_run(pid, lib, c, is ? assets : "", t1, t2,
+		                     "mak4_buttons_call", 0, rep, sizeof(rep),
+		                     eb, sizeof(eb));
 	}
-	if (prc == 0) {
-		emit_line(report, stdout, "%s [%d] %.3f ms: %s", name, (int)pid, now_ms() - t0, reply);
-		return strncmp(reply, "PASS:", 5) == 0;
+	if (!pr) {
+		mak4_sb_addf(&sb, "%s [%d] %llu.000 ms: %s", nm, (int)pid,
+		             (unsigned long long)(mak4_now_ms() - t0), rep);
+		ok = !strncmp(rep, "PASS:", 5);
+		goto done;
 	}
-failed:
-	if (!strcmp(command, "restore") && !strncmp(err, "runtime unavailable:", 20))
-		return emit_line(report, stdout, "%s [%d]: PASS: already using macOS buttons.\n", name, (int)pid), 1;
-	if (owner_exited(pid))
-		return emit_line(report, stdout, "%s [%d]: PASS: exited before the runtime command.\n", name, (int)pid), 1;
-	emit_line(report, stderr, "%s [%d]: %s\n", name, (int)pid, err);
-	return 0;
+fail:
+	if (EQ(c, "restore") && !strncmp(eb, "runtime unavailable:", 20))
+		mak4_sb_addf(&sb,
+		             "%s [%d]: PASS: already using macOS buttons.\n",
+		             nm, (int)pid),
+			ok = 1;
+	else if (mak4_owner_wait_exit(pid))
+		mak4_sb_addf(&sb,
+		             "%s [%d]: PASS: exited before the runtime "
+		             "command.\n",
+		             nm, (int)pid),
+			ok = 1;
+	else
+		mak4_sb_addf(&sb, "%s [%d]: %s\n", nm, (int)pid, eb);
+done:
+	if (ro)
+		*ro = sb.data;
+	else if (sb.data)
+		fputs(sb.data, ok ? stdout : stderr), ok ? fflush(stdout) : 0,
+			mak4_sb_free(&sb);
+	return ok;
 }
 
-static void apply_worker(void *ctx, size_t i) {
-	struct apply_batch *batch = ctx;
-	struct app_item *it = &batch->items[i];
-	struct str_buf buf = { NULL, 0, 0 };
-	void *pool = objc_autoreleasePoolPush();
-	it->ok = apply_one(it->pid, it->name, batch->command, &buf);
-	it->reply = buf.data;
-	objc_autoreleasePoolPop(pool);
+static int
+elig(id app)
+{
+	return !MB(app, "isTerminated") &&
+	       MSG(pid_t, app, "processIdentifier") != getpid() &&
+	       ML(app, "activationPolicy") == 0;
 }
 
-static unsigned apply_all(struct app_item *items, size_t count, const char *command, struct str_buf *report) {
-	struct apply_batch batch = { items, command };
-	unsigned failed = 0;
-	if (!count) return 0;
-	dispatch_apply_f(count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &batch, apply_worker);
-	for (size_t i = 0; i < count; i++) {
-		if (!items[i].ok) failed++;
-		if (items[i].reply) {
-			if (report) buf_append(report, items[i].reply, strlen(items[i].reply));
-			else fputs(items[i].reply, items[i].ok ? stdout : stderr);
-			free(items[i].reply); items[i].reply = NULL;
-		}
-	}
-	if (!report) fflush(stdout);
-	return failed;
-}
-
-static int eligible(id app) {
-	long policy;
-	id url, path;
-	const char *p;
-	size_t n;
-	if (MSG(BOOL, app, "isTerminated") || MSG(pid_t, app, "processIdentifier") == getpid()) return 0;
-	policy = MSG(long, app, "activationPolicy");
-	if (policy == 2) return 0;
-	if (policy == 0) return 1;
-	url = MSG(id, app, "bundleURL");
-	path = url ? MSG(id, url, "path") : nil;
-	p = path ? MSG(const char *, path, "UTF8String") : NULL;
-	if (!p || (n = strlen(p)) < 4 || strcmp(p + n - 4, ".app") != 0) return 0;
-	return strncmp(p, "/System/Library/", 16) && strncmp(p, "/System/Cryptexes/", 18) && strncmp(p, "/usr/", 5);
-}
-
-static id running_apps(unsigned long *total) {
-	id ws = MSG(id, CLS("NSWorkspace"), "sharedWorkspace");
-	id apps = ws ? MSG(id, ws, "runningApplications") : nil;
-	*total = mak4_count(apps);
-	return apps;
-}
-
-static size_t matching_apps(const char *const *names, size_t nnames, struct app_item **out) {
-	unsigned long total;
-	id apps;
-	struct app_item *list;
-	size_t count = 0;
-	ensure_appkit();
-	apps = running_apps(&total);
-	list = total ? calloc(total, sizeof(*list)) : NULL;
-	*out = NULL;
-	if (!list) return 0;
-	for (unsigned long i = 0; i < total; i++) {
-		id app = mak4_at(apps, i), exe;
-		const char *lname, *ename;
-		int match = nnames == 0;
-		if (!eligible(app)) continue;
-		lname = MSG(const char *, MSG(id, app, "localizedName"), "UTF8String");
-		exe = MSG(id, MSG(id, app, "executableURL"), "lastPathComponent");
-		ename = exe ? MSG(const char *, exe, "UTF8String") : NULL;
-		for (size_t j = 0; !match && j < nnames; j++)
-			match = (lname && !strcmp(lname, names[j])) || (ename && !strcmp(ename, names[j]));
-		if (!match) continue;
-		list[count].pid = MSG(pid_t, app, "processIdentifier");
-		list[count++].name = strdup(lname ? lname : "App");
-	}
-	*out = list;
-	return count;
-}
-
-static void free_apps(struct app_item *items, size_t count) { for (size_t i = 0; i < count; i++) free(items[i].name); free(items); }
-static const char *runtime_command(const char *verb) { return !strcmp(verb, "on") ? "set" : (!strcmp(verb, "off") ? "restore" : "verify"); }
-
-static void service_work(void *raw) {
-	struct service_ctx *c = raw;
-	struct app_item *apps = NULL;
-	void *pool = objc_autoreleasePoolPush();
-	c->count = (unsigned)matching_apps(c->args + 1, c->nargs - 1, &apps);
-	c->failed = apply_all(apps, c->count, runtime_command(c->args[0]), &c->report);
-	free_apps(apps, c->count);
-	objc_autoreleasePoolPop(pool);
-}
-
-static CFDataRef service_receive(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *info) {
-	const char *bytes = (const char *)CFDataGetBytePtr(data), *args[256];
-	size_t length = (size_t)CFDataGetLength(data), off = 0, nargs = 0;
-	struct service_ctx ctx = { 0 };
-	struct str_buf resp = { NULL, 0, 0 };
+static CFDataRef
+svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
+{
+	const char *b = (const char *)CFDataGetBytePtr(d), *args[256];
+	const char **av = args;
+	size_t len = (size_t)CFDataGetLength(d), off = 0, na = 0;
+	__block size_t cnt = 0;
+	__block unsigned fail = 0;
+	__block char *body = NULL;
+	struct mak4_sb r = { 0 };
 	CFDataRef out;
-	char status;
-	(void)port; (void)msgid; (void)info;
-	if (!length || length > 32768 || bytes[length - 1] != '\0') return NULL;
-	while (off < length && nargs < 256) {
-		size_t n = strnlen(bytes + off, length - off);
-		args[nargs++] = bytes + off; off += n + 1;
-	}
-	if (nargs == 1 && !strcmp(args[0], "ping")) return CFDataCreate(NULL, (const UInt8 *)"", 1);
-	if (!nargs || (strcmp(args[0], "on") && strcmp(args[0], "off") && strcmp(args[0], "status"))) return NULL;
-	ctx.args = args; ctx.nargs = nargs;
-	dispatch_sync_f(work_queue, &ctx, service_work);
-	emit_line(&ctx.report, NULL, "%u apps checked, %u unavailable.\n", ctx.count, ctx.failed);
-	status = (ctx.failed || (!ctx.count && strcmp(args[0], "off") != 0)) ? 1 : 0;
-	buf_append(&resp, &status, 1);
-	if (ctx.report.data) { buf_append(&resp, ctx.report.data, ctx.report.len); free(ctx.report.data); }
-	out = CFDataCreate(NULL, (const UInt8 *)resp.data, (CFIndex)resp.len);
-	free(resp.data);
-	return out;
+	char st;
+	(void)pt, (void)mid, (void)info;
+	if (!len || len > 32768 || b[len - 1] != '\0')
+		return NULL;
+	while (off < len && na < 256)
+		args[na++] = b + off, off += strnlen(b + off, len - off) + 1;
+	if (na == 1 && EQ(args[0], "ping"))
+		return CFDataCreate(NULL, (const UInt8 *)"", 1);
+	if (!na || (!EQ(args[0], "on") && !EQ(args[0], "off") &&
+	            !EQ(args[0], "status")))
+		return NULL;
+	dispatch_sync(wq, ^{
+	  const char *cmd = RT(av[0]);
+	  void *p = objc_autoreleasePoolPush();
+	  fail = mak4_owner_run_apps(
+		  elig, av + 1, na - 1,
+		  ^int(pid_t pid, const char *nm, char **ro) {
+		    return apply(pid, nm, cmd, ro);
+		  },
+		  &cnt, &body);
+	  objc_autoreleasePoolPop(p);
+	});
+	st = fail || (!cnt && !EQ(args[0], "off")) ? 1 : 0;
+	mak4_sb_add(&r, &st, 1);
+	if (body)
+		mak4_sb_adds(&r, body), free(body);
+	mak4_sb_addf(&r, "%zu apps checked, %u unavailable.\n", cnt, fail);
+	out = CFDataCreate(NULL, (const UInt8 *)r.data, (CFIndex)r.len);
+	return mak4_sb_free(&r), out;
 }
 
-static void async_apply(void *raw) {
-	struct async_job *job = raw;
+static void
+wobs(id s, SEL c, id k, id o, id ch, void *ctx)
+{
 	void *pool = objc_autoreleasePoolPush();
-	apply_one(job->pid, job->name, "set", NULL);
-	objc_autoreleasePoolPop(pool);
-	free(job->name); free(job);
-}
-
-static void async_forget(void *raw) { mak4_inject_forget((pid_t)(intptr_t)raw); }
-static int pid_in_list(const pid_t *list, size_t n, pid_t pid) { for (size_t i = 0; i < n; i++) if (list[i] == pid) return 1; return 0; }
-
-static void watcher_observe(id self, SEL cmd, id key, id object, id change, void *ctx) {
-	unsigned long total;
-	id apps = running_apps(&total);
-	pid_t *cur = total ? calloc(total, sizeof(*cur)) : NULL;
-	size_t ncur = 0;
-	(void)self; (void)cmd; (void)key; (void)object; (void)change; (void)ctx;
-	for (unsigned long i = 0; i < total; i++) {
-		id app = mak4_at(apps, i);
-		pid_t pid;
-		if (!eligible(app)) continue;
-		pid = MSG(pid_t, app, "processIdentifier");
-		if (cur) cur[ncur++] = pid;
-		if (!pid_in_list(seen_pids, seen_count, pid)) {
-			const char *lname = MSG(const char *, MSG(id, app, "localizedName"), "UTF8String");
-			struct async_job *job = malloc(sizeof(*job));
-			if (job && (job->name = strdup(lname ? lname : "App"))) {
-				job->pid = pid; dispatch_async_f(work_queue, job, async_apply);
-			} else free(job);
+	id apps = MID(mak4_ws(), "runningApplications"), a;
+	unsigned long i, n = mak4_count(apps);
+	pid_t pid;
+	char *nm;
+	(void)s, (void)c, (void)k, (void)o, (void)ch, (void)ctx;
+	mak4_owner_set_begin(&seen);
+	for (i = 0; i < n; i++) {
+		if (!elig(a = mak4_at(apps, i)))
+			continue;
+		pid = MSG(pid_t, a, "processIdentifier");
+		if (mak4_owner_set_seen(&seen, pid) == 1) {
+			nm = copy_string(mak4_owner_app_name(a));
+			dispatch_async(wq, ^{
+			  void *p = objc_autoreleasePoolPush();
+			  apply(pid, nm, "set", NULL),
+				  objc_autoreleasePoolPop(p), free(nm);
+			});
 		}
 	}
-	for (size_t i = 0; i < seen_count; i++)
-		if (!pid_in_list(cur, ncur, seen_pids[i]))
-			dispatch_async_f(work_queue, (void *)(intptr_t)seen_pids[i], async_forget);
-	free(seen_pids); seen_pids = cur; seen_count = ncur;
+	mak4_owner_set_end(&seen, ^(int dead) {
+	  dispatch_async(wq, ^{
+	    mak4_inject_forget((pid_t)dead);
+	  });
+	});
+	dispatch_async(wq, ^{
+	  malloc_zone_pressure_relief(NULL, 0);
+	});
+	objc_autoreleasePoolPop(pool);
 }
 
-static int prepare(const char *root, char *err, size_t cap) {
-	char src[PATH_MAX], hex[65];
-	const char *tmp;
-	if (!mak4_asset_dir(root, "buttons", assets, sizeof(assets)))
-		return snprintf(err, cap, "root path too long"), -1;
-	tmp = MSG(const char *, NSTemporaryDirectory(), "UTF8String");
-	if (!tmp || snprintf(state_dir, sizeof(state_dir), "%smak4/global-buttons", tmp) >= (int)sizeof(state_dir) || mkdirs(state_dir) != 0)
-		return snprintf(err, cap, "cannot create state directory"), -1;
-	if (snprintf(src, sizeof(src), "%s/build/window-buttons.dylib", root) >= (int)sizeof(src) || mak4_file_digest(src, MAK4_SHA256, hex) != 0)
-		return snprintf(err, cap, "window-buttons.dylib is missing; run make"), -1;
-	snprintf(library_stem, sizeof(library_stem), "window-buttons-global-%s", hex);
-	if (snprintf(library, sizeof(library), "%s/%s.dylib", state_dir, library_stem) >= (int)sizeof(library))
-		return snprintf(err, cap, "library path too long"), -1;
-	if (access(library, F_OK) != 0 && copy_dylib(src, library) != 0)
-		return snprintf(err, cap, "cannot stage window-buttons.dylib"), -1;
-	return 0;
-}
-
-static int run_watch(char *err, size_t cap) {
-	char svc[128], ready[160];
-	CFStringRef n;
-	CFMessagePortRef service;
-	CFRunLoopSourceRef source;
-	Class cls;
-	id watcher;
-	int token;
-	work_queue = dispatch_queue_create("org.mak4.windowbuttons.work",
-	    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-	snprintf(svc, sizeof(svc), "org.mak4.windowbuttons.%u", (unsigned)getuid());
-	n = CFStringCreateWithCString(NULL, svc, kCFStringEncodingUTF8);
-	service = n ? CFMessagePortCreateLocal(NULL, n, service_receive, NULL, NULL) : NULL;
-	if (n) CFRelease(n);
-	if (!service) return snprintf(err, cap, "window-button watcher is already running"), -1;
-	source = CFMessagePortCreateRunLoopSource(NULL, service, 0);
-	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-	CFRelease(source);
-	cls = objc_allocateClassPair(objc_getClass("NSObject"), "MAK4ButtonWatcher", 0);
-	class_addMethod(cls, sel_registerName("observeValueForKeyPath:ofObject:change:context:"), (IMP)watcher_observe, "v@:@@@@");
-	objc_registerClassPair(cls);
-	watcher = MSG(id, (id)cls, "new");
-	MSG4(void, MSG(id, CLS("NSWorkspace"), "sharedWorkspace"), "addObserver:forKeyPath:options:context:",
-	    id, watcher, id, STR("runningApplications"), unsigned long, 1UL, void *, NULL);
-	snprintf(ready, sizeof(ready), "%s.ready", svc);
-	if (notify_register_check(ready, &token) == NOTIFY_STATUS_OK) notify_set_state(token, (uint64_t)getpid());
-	notify_post(ready);
-	mak4_panel_ready();
-	puts("Watching GUI app launches; idle work is event driven."); fflush(stdout);
-	CFRunLoopRun();
-	return 0;
-}
-
-int main(int argc, char **argv) {
+int
+main(int argc, char **argv)
+{
 	void *pool = objc_autoreleasePoolPush();
-	char err[256];
-	const char *verb, *command;
-	int status = 1;
-	if (argc < 3)
-		return fputs("usage: window-buttons ROOT on|off|status|watch [--pid PID | APP...]\n", stderr), objc_autoreleasePoolPop(pool), 2;
-	if (prepare(argv[1], err, sizeof(err)) != 0) goto fail;
-	ensure_appkit();
-	verb = argv[2]; command = runtime_command(verb);
-	if (!strcmp(verb, "watch")) {
-		if (run_watch(err, sizeof(err)) != 0) goto fail;
-		status = 0;
-	} else if (strcmp(verb, "on") && strcmp(verb, "off") && strcmp(verb, "status")) {
-		snprintf(err, sizeof(err), "unknown windowbuttons command"); goto fail;
-	} else if (argc == 5 && !strcmp(argv[3], "--pid")) {
+	char eb[256], svc[128], rdy[160];
+	const char *v, *cmd;
+	int st = 1, tok;
+	if (argc < 3) {
+		fputs("usage: window-buttons ROOT on|off|status|watch "
+		      "[--pid PID | APP...]\n",
+		      stderr),
+			st = 2;
+		goto out;
+	}
+	if (!mak4_asset_dir(argv[1], "buttons", assets, sizeof(assets))) {
+		snprintf(eb, sizeof(eb), "root path too long");
+		goto fail;
+	}
+	if (mak4_owner_stage_dylib(argv[1], "global-buttons", "window-buttons",
+	                           "window-buttons-global", sdir, sizeof(sdir),
+	                           NULL, 0, lib, sizeof(lib), stem,
+	                           sizeof(stem), eb, sizeof(eb)))
+		goto fail;
+	(void)NSApplicationLoad(), v = argv[2], cmd = RT(v);
+	if (EQ(v, "watch")) {
+		CFStringRef n;
+		CFMessagePortRef mp;
+		CFRunLoopSourceRef rs;
+		Class cls;
+		wq = mak4_owner_workq("org.mak4.windowbuttons.work");
+		snprintf(svc, sizeof(svc), "org.mak4.windowbuttons.%u",
+		         (unsigned)getuid());
+		n = CFStringCreateWithCString(NULL, svc,
+		                              kCFStringEncodingUTF8);
+		mp = n ? CFMessagePortCreateLocal(NULL, n, svc_recv, NULL,
+		                                  NULL) :
+		         NULL;
+		if (n)
+			CFRelease(n);
+		if (!mp) {
+			snprintf(eb, sizeof(eb),
+			         "window-button watcher is already running");
+			goto fail;
+		}
+		rs = CFMessagePortCreateRunLoopSource(NULL, mp, 0);
+		CFRunLoopAddSource(CFRunLoopGetMain(), rs,
+		                   kCFRunLoopCommonModes);
+		CFRelease(rs);
+		cls = objc_allocateClassPair(objc_getClass("NSObject"),
+		                             "MAK4ButtonWatcher", 0);
+		class_addMethod(
+			cls,
+			sel_registerName("observeValueForKeyPath:ofObject:"
+			                 "change:context:"),
+			(IMP)wobs, "v@:@@@@");
+		objc_registerClassPair(cls);
+		MSG4(void, mak4_ws(),
+		     "addObserver:forKeyPath:options:context:", id,
+		     MID((id)cls, "new"), id, STR("runningApplications"),
+		     unsigned long, 1UL, void *, NULL);
+		snprintf(rdy, sizeof(rdy), "%s.ready", svc);
+		if (notify_register_check(rdy, &tok) == NOTIFY_STATUS_OK)
+			notify_set_state(tok, (uint64_t)getpid());
+		notify_post(rdy), mak4_panel_ready();
+		puts("Watching GUI app launches; idle work is event driven.");
+		objc_autoreleasePoolPop(pool), pool = NULL;
+		malloc_zone_pressure_relief(NULL, 0);
+		fflush(stdout), CFRunLoopRun(), st = 0;
+	} else if (!EQ(v, "on") && !EQ(v, "off") && !EQ(v, "status")) {
+		snprintf(eb, sizeof(eb), "unknown windowbuttons command");
+		goto fail;
+	} else if (argc == 5 && EQ(argv[3], "--pid")) {
 		char *end = NULL;
 		long pid = strtol(argv[4], &end, 10);
-		if (!*argv[4] || *end || pid <= 0 || pid > INT32_MAX) { snprintf(err, sizeof(err), "invalid PID"); goto fail; }
-		status = apply_one((pid_t)pid, "App", command, NULL) ? 0 : 1;
+		if (!*argv[4] || *end || pid <= 0 || pid > INT32_MAX) {
+			snprintf(eb, sizeof(eb), "invalid PID");
+			goto fail;
+		}
+		st = apply((pid_t)pid, "App", cmd, NULL) ? 0 : 1;
 	} else {
-		struct app_item *apps = NULL;
-		size_t count = matching_apps((const char *const *)(argv + 3), (size_t)(argc - 3), &apps);
-		unsigned failed = apply_all(apps, count, command, NULL);
-		free_apps(apps, count);
-		if (!count && strcmp(verb, "off") != 0)
-			return fputs("No matching GUI apps are running.\n", stderr), objc_autoreleasePoolPop(pool), 1;
-		printf("%zu apps checked, %u unavailable.\n", count, failed);
-		status = failed ? 1 : 0;
+		size_t n = 0;
+		unsigned fail = mak4_owner_run_apps(
+			elig, (const char *const *)(argv + 3),
+			(size_t)(argc - 3),
+			^int(pid_t p, const char *nm, char **r) {
+			  return apply(p, nm, cmd, r);
+			},
+			&n, NULL);
+		if (!n && !EQ(v, "off")) {
+			fputs("No matching GUI apps are running.\n", stderr);
+			goto out;
+		}
+		printf("%zu apps checked, %u unavailable.\n", n, fail);
+		st = fail ? 1 : 0;
 	}
-	objc_autoreleasePoolPop(pool);
-	return status;
+out:
+	return pool ? objc_autoreleasePoolPop(pool) : (void)0, st;
 fail:
-	fprintf(stderr, "window-buttons: %s\n", err);
-	objc_autoreleasePoolPop(pool);
-	return 1;
+	fprintf(stderr, "window-buttons: %s\n", eb);
+	goto out;
 }

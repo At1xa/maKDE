@@ -2,7 +2,7 @@
 #include <libproc.h>
 #include <stdint.h>
 #include <sys/proc_info.h>
-#include "../src/menubar/owner-record.h"
+#include "../src/menubar/owner-ctl.h"
 
 static int
 state(const char *directory, int pid, struct mak4_owner *owner)

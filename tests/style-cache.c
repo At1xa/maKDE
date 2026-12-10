@@ -5,9 +5,10 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include "helpers.h"
 
-#include "../src/menubar/title-controller.h"
+#include "../src/menubar/owner-ctl.h"
 #include "../src/objc.h"
 
 extern char **environ;
@@ -116,6 +117,35 @@ main(int argc, char **argv)
 	                (int)sizeof(cached),
 	        "cached path too long");
 	complete(cached);
+
+	{
+		struct stat before_st, after_st;
+		char piece_p[PATH_MAX];
+
+		REQUIRE(snprintf(piece_p, sizeof(piece_p), "%s/pieces.tsv",
+		                 cached) < (int)sizeof(piece_p) &&
+		                stat(piece_p, &before_st) == 0,
+		        "cached pieces.tsv stat failed");
+		REQUIRE(mak4_title_copy_style(root, lib, state,
+		                              "/config/panel.json", "bar.json",
+		                              err, sizeof(err)) == 0,
+		        err[0] ? err : "hit copyStyle failed");
+		REQUIRE(stat(piece_p, &after_st) == 0 &&
+		                before_st.st_ino == after_st.st_ino,
+		        "streaming cache check republished matching assets");
+		data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id,
+		            STR(bar_path));
+		config = data ? MSG3(id, CLS("NSJSONSerialization"),
+		                     "JSONObjectWithData:options:error:", id,
+		                     data, unsigned long, 0UL, id *, NULL) :
+		                nil;
+		cached_obj = mak4_get(config, "panelAssets");
+		REQUIRE(mak4_kind(cached_obj, "NSString") &&
+		                !strcmp(MSG(const char *, cached_obj,
+		                            "UTF8String"),
+		                        cached),
+		        "streaming cache hit path mismatch");
+	}
 
 	snprintf(item_path, sizeof(item_path), "%s/pieces.tsv", cached);
 	unlink(item_path);

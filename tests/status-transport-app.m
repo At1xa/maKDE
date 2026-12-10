@@ -12,7 +12,7 @@
 
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-transport.h"
-#include "../src/menubar/status-offer.h"
+#include "../src/menubar/owner-ctl.h"
 
 enum {
 	READY, BIND, CHECK, DISABLE, CHECK_DISABLED, RIGHT, CHECK_RIGHT,

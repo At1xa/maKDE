@@ -2,10 +2,10 @@
 #include "helpers.h"
 #import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
+#include <mach/mach.h>
 #include "../src/menubar/status-pixels.h"
-#include "../src/menubar/status-canvas.h"
-#include "../src/menubar/status-view.h"
-#include "../src/menubar/status-scene.h"
+#include "../src/menubar/status-render.h"
+#include "../src/menubar/status-windows.h"
 
 @interface BitmapRoot : NSView
 @property BOOL inverted, failing;

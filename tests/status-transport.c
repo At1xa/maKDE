@@ -1,6 +1,8 @@
 #define TEST_MACH
 #include "helpers.h"
 #include <Block.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurface.h>
 #include <dispatch/dispatch.h>
 #include <sandbox.h>
 #include <servers/bootstrap.h>
@@ -9,7 +11,7 @@
 
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-transport.h"
-#include "../src/menubar/status-offer.h"
+#include "../src/menubar/owner-ctl.h"
 
 extern char **environ;
 

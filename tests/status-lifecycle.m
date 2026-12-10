@@ -6,7 +6,7 @@
 #include <pthread.h>
 
 #include "../src/objc.h"
-#include "../src/menubar/status-contract.h"
+#include "../src/menubar/status-model.h"
 #include "../src/menubar/status-lifecycle.h"
 
 @interface NSWindow (BackingFixture)

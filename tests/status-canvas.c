@@ -4,10 +4,13 @@
  */
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurface.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/types.h>
 
-#include "../src/menubar/status-canvas.h"
+#include "../src/menubar/status-pixels.h"
+#include "../src/menubar/status-render.h"
 
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \

@@ -1,9 +1,14 @@
-#ifndef MAK4_BATTERY_ICON_H
-#define MAK4_BATTERY_ICON_H
+/* Requires stddef.h and stdio.h. */
+static inline void
+battery_icon(int present, int percent, int plugged, char *name, size_t size)
+{
+	int lv = percent >= 95 ? 100 :
+	         percent > 5   ? (percent + 5) / 10 * 10 :
+	                         0;
 
-/* Requires stddef.h. */
-
-/* The battery icon name Plasma shows (see battery-icon.c) into name. */
-void battery_icon(int present, int percent, int plugged, char *name,
-    size_t size);
-#endif
+	if (!present)
+		snprintf(name, size, "battery-missing");
+	else
+		snprintf(name, size, "battery-%03d%s", lv,
+		         plugged ? "-charging" : "");
+}

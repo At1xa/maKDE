@@ -5,9 +5,7 @@
 #include <signal.h>
 #include <spawn.h>
 
-#include "../src/menubar/control-client.h"
-#include "../src/menubar/control-name.h"
-#include "../src/menubar/menu-control.h"
+#include "../src/menubar/menubar-ipc.h"
 
 extern char **environ;
 static pid_t owner;

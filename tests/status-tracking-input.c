@@ -1,5 +1,6 @@
 #include "helpers.h"
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>

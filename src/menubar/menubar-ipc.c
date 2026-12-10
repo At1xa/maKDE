@@ -1,0 +1,236 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <dlfcn.h>
+#include <limits.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "../objc.h"
+#include "menubar-ipc.h"
+#include "remote.h"
+
+#define U8D(o) MSG1(id, (o), "dataUsingEncoding:", unsigned long, 4)
+#define JS(s, o)                                                           \
+        MSG3(id, CLS("NSJSONSerialization"), s, id, (o), unsigned long, 0, \
+             id *, NULL)
+
+CFStringRef
+mak4_control_name(const char *p, int pid)
+{
+	const char *s;
+	CFStringRef t, nm;
+	size_t n;
+	if (!p || pid <= 0)
+		return NULL;
+	s = (s = strrchr(p, '/')) ? s + 1 : p, n = strlen(s);
+	if (n > 6 && !strcmp(s + n - 6, ".dylib"))
+		n -= 6;
+	if (!n || n > INT_MAX ||
+	    !(t = CFStringCreateWithBytes(NULL, (const UInt8 *)s, (CFIndex)n,
+	                                  kCFStringEncodingUTF8, 0)))
+		return NULL;
+	nm = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.mak4.menu.%@.%d"),
+	                              t, pid);
+	return CFRelease(t), nm;
+}
+
+static CFStringRef
+img_port(const void *img)
+{
+	Dl_info di;
+	return dladdr(img, &di) && di.dli_fname ?
+	               mak4_control_name(di.dli_fname, (int)getpid()) :
+	               NULL;
+}
+
+static int
+scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
+{
+	CFMessagePortRef pt;
+	CFMutableDataRef req;
+	size_t al = strlen(c), bl = strlen(a), n;
+	UInt8 *p;
+	SInt32 r;
+	if (rep)
+		*rep = NULL;
+	if (!nm)
+		return rep ? kCFMessagePortTransportError : 0;
+	pt = CFMessagePortCreateRemote(NULL, nm);
+	if (rel)
+		CFRelease(nm);
+	if (!pt)
+		return 0;
+	if (bl > SIZE_MAX - 2 || al > SIZE_MAX - bl - 2 ||
+	    al + bl + 2 > LONG_MAX ||
+	    !(req = CFDataCreateMutable(NULL, (CFIndex)(n = al + bl + 2))))
+		return CFRelease(pt), rep ? kCFMessagePortTransportError : 0;
+	CFDataSetLength(req, (CFIndex)n), p = CFDataGetMutableBytePtr(req);
+	memcpy(p, c, al + 1), memcpy(p + al + 1, a, bl + 1);
+	r = CFMessagePortSendRequest(pt, 0, req, rep ? 5 : 0, rep ? 15 : 0,
+	                             rep ? kCFRunLoopDefaultMode : NULL, rep);
+	CFRelease(req), CFRelease(pt);
+	if (!rep)
+		return r == kCFMessagePortSuccess;
+	if (r != kCFMessagePortSuccess || !*rep) {
+		if (*rep)
+			CFRelease(*rep), *rep = NULL;
+		return r ? r : kCFMessagePortTransportError;
+	}
+	return 1;
+}
+
+int
+mak4_control_send(const char *ep, const char *c, const char *a, CFDataRef *r)
+{
+	return scmd(CFStringCreateWithCString(NULL, ep, kCFStringEncodingUTF8),
+	            c, a, r, 1);
+}
+
+int
+mak4_control_send_image(const char *p, int pid, const char *c, const char *a,
+                        CFDataRef *r)
+{
+	return scmd(mak4_control_name(p, pid), c, a, r, 1);
+}
+
+static CFDataRef
+recv_cb(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
+{
+	const char *(*fn)(const char *, const char *) = info;
+	const char *rep = "ERROR: malformed menu command.\n", *b, *e, *sep;
+	CFIndex n = d ? CFDataGetLength(d) : 0;
+	CFDataRef out;
+	void *pool = objc_autoreleasePoolPush();
+	(void)pt, (void)mid;
+	if (n >= 2) {
+		b = (const char *)CFDataGetBytePtr(d), e = b + n;
+		sep = memchr(b, 0, (size_t)n);
+		if (sep && sep < e - 1 &&
+		    memchr(sep + 1, 0, (size_t)(e - sep - 1)) == e - 1)
+			rep = fn(b, sep + 1);
+	}
+	if (!rep)
+		rep = "ERROR: menu runtime returned no reply.\n";
+	out = CFDataCreate(NULL, (const UInt8 *)rep, (CFIndex)strlen(rep));
+	return objc_autoreleasePoolPop(pool), out;
+}
+
+CFMessagePortRef
+mak4_menu_control_listen(const void *img,
+                         const char *(*fn)(const char *, const char *))
+{
+	CFMessagePortContext ctx = { 0, (void *)fn, NULL, NULL, NULL };
+	CFMessagePortRef pt;
+	CFRunLoopSourceRef s;
+	CFStringRef nm = img_port(img);
+	if (!nm)
+		return NULL;
+	pt = CFMessagePortCreateLocal(NULL, nm, recv_cb, &ctx, NULL);
+	CFRelease(nm);
+	if (!pt)
+		return NULL;
+	s = CFMessagePortCreateRunLoopSource(NULL, pt, 0);
+	CFRunLoopAddSource(CFRunLoopGetMain(), s, kCFRunLoopCommonModes);
+	return CFRelease(s), pt;
+}
+
+const char *
+mak4_command_reply(const char *nm, const char *txt)
+{
+	CFMutableDictionaryRef td;
+	CFStringRef k = CFStringCreateWithFormat(
+		NULL, NULL, CFSTR("org.mak4.reply.%s"), nm);
+	CFDataRef d = CFDataCreate(NULL, (const UInt8 *)txt,
+	                           (CFIndex)strlen(txt) + 1);
+	if (!k || !d)
+		abort();
+	td = (CFMutableDictionaryRef)MID(MC("NSThread", "currentThread"),
+	                                 "threadDictionary");
+	CFDictionarySetValue(td, k, d), CFRelease(k), CFRelease(d);
+	return (const char *)CFDataGetBytePtr(d);
+}
+
+id
+mak4_remote_channel(const char *nm)
+{
+	const char *sfx = getenv("MAK4_PANEL_CHANNEL");
+	CFStringRef ch;
+	if (!sfx || !*sfx)
+		return STR(nm);
+	ch = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s.%s"), nm, sfx);
+	return ch ? mak4_ar((id)ch) : STR(nm);
+}
+
+id
+mak4_remote_encode(id v)
+{
+	id d = JS("dataWithJSONObject:options:error:", v);
+	return d ? mak4_ar(MSG2(id, MC("NSString", "alloc"),
+	                        "initWithData:encoding:", id, d, unsigned long,
+	                        4)) :
+	           0;
+}
+
+id
+mak4_remote_decode(id t)
+{
+	id d = mak4_kind(t, "NSString") ? U8D(t) : 0;
+	return d ? JS("JSONObjectWithData:options:error:", d) : 0;
+}
+
+static int
+shost(int kind, id d)
+{
+	CFMessagePortRef h = CFMessagePortCreateRemote(
+		NULL, (CFStringRef)mak4_remote_channel("org.mak4.panel.host"));
+	SInt32 r;
+	if (!h)
+		return 0;
+	r = CFMessagePortSendRequest(h, kind, (CFDataRef)d, .01, 0, NULL,
+	                             NULL);
+	return CFRelease(h), r == kCFMessagePortSuccess;
+}
+
+void
+mak4_remote_publish(const char *k, id m)
+{
+	id ks[2] = { STR("kind"), STR("message") }, vs[2] = { STR(k), m };
+	id b = MSG3(id, CLS("NSDictionary"),
+	            "dictionaryWithObjects:forKeys:count:", id *, vs, id *, ks,
+	            unsigned long, 2);
+	id d = U8D(mak4_remote_encode(b));
+	if (!d || !shost(4, d))
+		mak4_dnc_post(mak4_remote_channel(
+				      !strcmp(k, "tray") ?
+					      "org.mak4.panel.tray-surfaces" :
+					      "org.mak4.panel.menu-surfaces"),
+		              m, 0);
+}
+
+void
+mak4_remote_announce(id o)
+{
+	id d = U8D(o);
+	if (!d || !shost(6, d))
+		mak4_dnc_post(mak4_remote_channel("org.mak4.panel.menu"), o,
+		              0);
+}
+
+id
+mak4_remote_own_port(void)
+{
+	CFStringRef p = img_port((void *)&mak4_remote_own_port);
+	return p ? mak4_ar((id)p) : STR("");
+}
+
+int
+mak4_remote_command(id nm, const char *v, id a)
+{
+	const char *s = a ? mak4_cstr(a) : NULL;
+	return mak4_length(nm) ?
+	               scmd((CFStringRef)nm, v, s ? s : "", NULL, 0) :
+	               0;
+}

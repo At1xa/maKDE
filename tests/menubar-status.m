@@ -9,6 +9,7 @@ static void require(int ok, const char *msg);
 #include "helpers.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <IOSurface/IOSurfaceRef.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <stdint.h>
@@ -16,8 +17,7 @@ static void require(int ok, const char *msg);
 #include "../src/objc.h"
 #include "../src/menubar/remote.h"
 #include "../src/menubar/status-pixels.h"
-#include "../src/menubar/status-canvas.h"
-#include "../src/menubar/status-view.h"
+#include "../src/menubar/status-render.h"
 
 typedef const char *(*Call)(const char *, const char *);
 static const char *runtimePath;

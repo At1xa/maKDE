@@ -1,7 +1,9 @@
 #define TEST_APPKIT
 #define TEST_MACH
 #include "helpers.h"
+#include <IOSurface/IOSurfaceRef.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
