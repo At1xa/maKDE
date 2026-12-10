@@ -1,8 +1,9 @@
+#include <CoreGraphics/CoreGraphics.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/panel/tray-keyboard.h"
+#include "../src/panel/tray-applets.h"
 
 #define CHECK(e) do { if (!(e)) { printf("%s:%d: failed %s\n", __FILE__, \
     __LINE__, #e); return 1; } } while (0)

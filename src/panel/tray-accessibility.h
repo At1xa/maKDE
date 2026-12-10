@@ -8,7 +8,7 @@ __attribute__((objc_subclassing_restricted, objc_class_stub))
 @end
 
 void mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view,
-    NSDictionary *metadata);
+                                      NSDictionary *metadata);
 NSString *mak4_tray_accessibility_command(NSInteger item, NSString *control);
 #else
 Class mak4_tray_accessible_view_class(void);

@@ -1,20 +1,27 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/panel/tray-sound.h"
+#include "../src/panel/tray-applets.h"
 
-#define CHECK(e) do { if (!(e)) { printf("%s:%d: failed %s\n", __FILE__, \
-    __LINE__, #e); return 1; } } while (0)
+#define CHECK(e)                                                              \
+        do {                                                                  \
+                if (!(e)) {                                                   \
+                        printf("%s:%d: failed %s\n", __FILE__, __LINE__, #e); \
+                        return 1;                                             \
+                }                                                             \
+        } while (0)
 
-static void changed(const char *icon, void *context);
+static void changed(const char *icon, const char *label, void *context);
 
 static int reports;
 static const char *last;
 
 static void
-changed(const char *icon, void *context)
+changed(const char *icon, const char *label, void *context)
 {
+	(void)label;
 	(void)context;
 	reports++;
 	last = icon;

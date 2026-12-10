@@ -18,7 +18,6 @@
 #include "../src/panel/app-windows.h"
 #include "../src/panel/dock-items.h"
 #include "../src/panel/dock-options.h"
-#include "../src/panel/dock-spaces.h"
 
 enum {
 	MOD_SHIFT = 1UL << 17,

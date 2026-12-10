@@ -1,49 +1,65 @@
 #include <math.h>
 #include <stddef.h>
+
 #include "tray-grid.h"
 
-static double qround(double f) { return floor(f + 0.5); }
+#define QR(f) floor((f) + 0.5)
 
-static double placecolumn(struct TrayGridItem *items, size_t first, size_t last, size_t exp, double right, double col, double h) {
-	for (size_t i = first; i <= last; ++i) {
-		if (i == exp) continue;
-		items[i].x = right - col; items[i].width = col; items[i].height = h;
-	}
-	return right - col;
+struct TrayGridMetrics
+tray_grid_metrics(int t, size_t n)
+{
+	size_t r = t > 0 ? (size_t)t / (TRAY_ICON + TRAY_SMALL_SPACING) : 0;
+	r = r > n ? n : r;
+	r = r ? r : 1;
+	return (struct TrayGridMetrics){ r, n / r + (n % r != 0),
+	                                 t < TRAY_ICON ? TRAY_ICON :
+	                                                 TRAY_ICON + 8,
+	                                 t / (int)r };
 }
-
-double tray_grid(struct TrayGridItem *items, size_t count, size_t expander, int thickness) {
-	double grid = 0, col = 0, cell, right, w, cut, gridx, expx, expw, cellh, base;
-	size_t i, k, n, rows, first = 0;
+double
+tray_grid(struct TrayGridItem *it, size_t cnt, size_t exp, int t)
+{
+	double grid = 0, col = 0, cell, rt, w, cut, gx, ex = 0, ew, ch, base;
+	size_t i, j, k, n, rows, first = 0;
 	struct TrayGridMetrics m;
-
-	if (!count || thickness <= 0) return 0;
-	n = count - (expander < count);
-	m = tray_grid_metrics(thickness, n);
-	rows = m.rows; cellh = m.cellHeight;
-	for (i = k = 0; i < count; ++i) {
-		if (i == expander) continue;
-		if (k++ % rows == 0) { grid += col; col = 0; }
-		cell = items[i].length;
-		items[i].width = isfinite(cell) && cell > m.cellWidth ? cell : m.cellWidth;
-		if (items[i].width > col) col = items[i].width;
-	}
-	grid += col;
-	expw = expander < count ? TRAY_ICON : 0;
-	w = grid + expw + TRAY_SMALL_SPACING;
-	if (expw > 0) {
-		base = grid > 0 ? grid : 1;
-		cut = qround(grid + TRAY_SMALL_SPACING * base / (base + expw));
-		gridx = qround((cut - grid) / 2);
-		expx = qround(cut + (w - cut - expw) / 2);
-	} else { gridx = qround((w - grid) / 2); expx = 0; }
-	right = -w + gridx + grid; col = 0;
-	for (i = k = 0; i < count; ++i) {
-		if (i == expander) continue;
-		if ((cell = items[i].width) > col) col = cell;
-		items[i].y = thickness - (k % rows + 1) * cellh;
-		if (++k % rows == 0 || k == n) { right = placecolumn(items, first, i, expander, right, col, cellh); col = 0; first = i + 1; }
-	}
-	if (expw > 0) { items[expander].x = -w + expx; items[expander].y = 0; items[expander].width = expw; items[expander].height = thickness; }
+	if (!cnt || t <= 0)
+		return 0;
+	n = cnt - (exp < cnt), m = tray_grid_metrics(t, n), rows = m.rows,
+	ch = m.cellHeight;
+	for (i = k = 0; i < cnt; ++i)
+		if (i != exp) {
+			if (k++ % rows == 0)
+				grid += col, col = 0;
+			cell = it[i].length;
+			it[i].width = isfinite(cell) && cell > m.cellWidth ?
+			                      cell :
+			                      m.cellWidth;
+			if (it[i].width > col)
+				col = it[i].width;
+		}
+	grid += col, ew = exp < cnt ? TRAY_ICON : 0, w = grid + ew + 4;
+	if (ew > 0)
+		base = grid > 0 ? grid : 1,
+		cut = QR(grid + 4 * base / (base + ew)),
+		gx = QR((cut - grid) / 2), ex = QR(cut + (w - cut - ew) / 2);
+	else
+		gx = QR((w - grid) / 2);
+	for (rt = -w + gx + grid, col = 0, i = k = 0; i < cnt; ++i)
+		if (i != exp) {
+			if ((cell = it[i].width) > col)
+				col = cell;
+			it[i].y = t - (k % rows + 1) * ch;
+			if (++k % rows == 0 || k == n) {
+				for (j = first; j <= i; ++j)
+					if (j != exp)
+						it[j].x = rt - col,
+						it[j].width = col,
+						it[j].height = ch;
+				rt -= col, col = 0, first = i + 1;
+			}
+		}
+	if (ew > 0)
+		it[exp] = (struct TrayGridItem){ it[exp].length, -w + ex, 0,
+		                                 ew, t };
 	return w;
 }

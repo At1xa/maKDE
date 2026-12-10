@@ -7,8 +7,7 @@
 #include <string.h>
 
 #include "../src/objc.h"
-#include "../src/panel/tray-art.h"
-#include "../src/panel/tray-expander.h"
+#include "../src/panel/tray-applets.h"
 
 #define CHECK(e)                                                              \
         do {                                                                  \

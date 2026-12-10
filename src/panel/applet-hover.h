@@ -1,12 +1,2 @@
-#ifndef MAK4_APPLET_HOVER_H
-#define MAK4_APPLET_HOVER_H
-
-/* Requires objc/runtime.h.
- *
- * StatusNotifierItem.qml binds Icon.active to containsMouse. The same effect
- * applies to the global-menu foreground, with no selection box. */
-
-/* The hovered colour of an NSColor, autoreleased, or color itself. */
+/* Requires objc/runtime.h. */
 id mak4_applet_hover_foreground(id color);
-
-#endif

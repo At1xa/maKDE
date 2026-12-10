@@ -1,21 +1,28 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/panel/tray-playing.h"
+#include "../src/panel/tray-applets.h"
 
-#define CHECK(e) do { if (!(e)) { printf("%s:%d: failed %s\n", __FILE__, \
-    __LINE__, #e); return 1; } } while (0)
+#define CHECK(e)                                                              \
+        do {                                                                  \
+                if (!(e)) {                                                   \
+                        printf("%s:%d: failed %s\n", __FILE__, __LINE__, #e); \
+                        return 1;                                             \
+                }                                                             \
+        } while (0)
 
-static void changed(const char *icon, void *context);
+static void changed(const char *icon, const char *label, void *context);
 
 static int reports, repeats;
 static const char *last;
 
 /* Media may really start or stop meanwhile; each report is a change. */
 static void
-changed(const char *icon, void *context)
+changed(const char *icon, const char *label, void *context)
 {
+	(void)label;
 	(void)context;
 	if (last && !strcmp(last, icon))
 		repeats++;

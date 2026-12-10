@@ -4,9 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/panel/tray-art.h"
 #include "../src/panel/icon-highlight.h"
-#include "../src/panel/tray-battery.h"
+#include "../src/panel/tray-applets.h"
 
 #define CHECK(e) do { if (!(e)) { printf("%s:%d: failed %s\n", __FILE__, \
     __LINE__, #e); return 1; } } while (0)
