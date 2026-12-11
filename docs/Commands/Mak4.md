@@ -23,8 +23,8 @@ modified native surfaces.
 - **-h** [*opt*]: Print top-level command summary or usage for *opt*, then exit.
   *opt* **-h** also prints usage for *opt*.
 
-- **-v**: Print millisecond phase timings, full theme logs or retirement
-  metrics.
+- **-v**: Print millisecond phase timings, host and image diagnostics, full
+  theme logs or retirement metrics.
   Works before or after *command*.
 
 ## Commands
@@ -40,9 +40,12 @@ modified native surfaces.
 
 - **-s**: Inspect active modules and native surfaces without modifying state.
   Shows `OK`, `NATV` (untouched native), `HALT` (halted service) or `FAIL`
-  (missing native menu-bar outputs), plus timing, RSS and PIDs.
-  `Admin helper` names `mak4-root`, serving privileged calls and same-user task
-  ports until restart.
+  (missing native menu-bar outputs or an unreachable `mak4-root` socket), plus
+  timing, RSS and PIDs.
+  `Admin helper` probes the `mak4-root` control socket when the helper runs,
+  serving privileged calls and same-user task ports until restart.
+  Emits a note when `./build/mak4` differs from the running binary.
+  **mak4 -v -s** appends `host`, `admitted` Mach-O UUID and `install` lines.
 
 ### Panel, menu bar and Dock
 
@@ -134,6 +137,7 @@ Start desktop modules, inspect status and restore macOS:
 ```sh
 mak4 1
 mak4 -s
+mak4 -v -s
 mak4 0
 ```
 

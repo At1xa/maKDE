@@ -19,10 +19,11 @@ Validate private contracts with exact-build REA and the smallest own-process or
 live probe before implementing. Keep CG/SLS client display APIs out of
 WindowServer, and keep rules app-agnostic.
 
-Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve the
-user's windows and settings and restore test state. A WindowServer crash or
-logout is recoverable; proceed with WindowServer injection as needed. Use the
-installed `mak4`.
+Before live state changes, check `mak4 -s` (or `mak4 -v -s` for host, admitted
+UUID and install diagnostics) alongside `pgrep -fl 'panel-items panel'`.
+Preserve the user's windows and settings and restore test state. A WindowServer
+crash or logout is recoverable; proceed with WindowServer injection as needed.
+Use the installed `mak4`.
 
 For runtime changes: `make test AUTO_INSTALL=0`, the focused checks, `make
 install`, then a focused commit. Documentation-only changes require link and

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include "asset-path.h"
 #include "bundle.h"
+#include "diag.h"
 #include "util.h"
 #include "command.h"
 #include "icons.h"
@@ -347,7 +348,8 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 	I(pid, return pid);
 	PF(p, "%s/%s.pid", d, n);
 	if (ac < 0) {
-		r = mak4_panel_stop(p, h ? 30000 : 0);
+		r = mak4_panel_stop(p, h ? 5000 : 0);
+		W(r < 0 && h, r = mak4_panel_stop(p, 0));
 		W(!r && LIVE(), r = h && MSA("org.mak4.panel.host") ?
 		                            PSM("panel-items", 0, 30000) :
 		                    S(n, "menus") ?
@@ -555,30 +557,20 @@ bo(const struct bar_spec *b, const char *c)
 {
 	const char *d = BDIR(b);
 	char p[PM], q[PM];
-	int r, p1, p2 = 0, ms, hs, merr, herr;
+	int r, p1 = 0, p2 = 0, ms, hs, merr, herr;
 	mkdir_p(d), TCH(PF(p, "%s/restore.pending", d));
 	ms = st0(d, "menus"), hs = st0(d, "host");
 	merr = WS(ms) != 0, herr = WS(hs) != 0;
-	if (merr || herr) {
-		if (b->wd && (fflush(stdout), !(p2 = FK()))) {
-			int f = 0;
-			SF(1), SF(2);
-			f |= dc(DB, 0, "frames-restore", 0) != 0;
-			f |= dc(DB, 0, "fade-off", 0) != 0;
-			_exit(f);
-		}
-		W(p2, WS(p2));
-		return 1;
-	}
+	r = merr || herr;
 	menubar_autohide_restore();
+	r |= wr("kawase-off", 0) != 0;
+	W(!merr && bm(c, "off", 0, 0),
+	  (E(ER "native app menu restoration failed\n"), r = 1));
+	r |= wr("outputs-restore", 0) != 0;
 	if (fflush(stdout), !(p1 = FK())) {
 		int f = 0;
-		SF(1), f |= wr("kawase-off", 0) != 0;
-		f |= wr("overview-unload", 0) != 0;
-		W(bm(c, "off", 0, 0),
-		  (E(ER "native app menu restoration failed\n"), f = 1));
-		_exit(f | (wr("outputs-restore", 0) != 0) |
-		      (bs(d, "restore", c, 0) != 0));
+		SF(1), f |= wr("overview-unload", 0) != 0;
+		_exit(f | (bs(d, "restore", c, 0) != 0));
 	}
 	if (b->wd && (fflush(stdout), !(p2 = FK()))) {
 		int f = 0;
@@ -587,9 +579,9 @@ bo(const struct bar_spec *b, const char *c)
 		f |= dc(DB, 0, "fade-off", 0) != 0;
 		_exit(f);
 	}
-	r = WS(p1) != 0 || (p2 && WS(p2) != 0);
+	r |= WS(p1) != 0 || (p2 && WS(p2) != 0);
 	notify_tiling();
-	W(!r && !MPF(1, 2000, 50),
+	W(!r && !MPF(1, 2000, 10),
 	  (E(ER "native menu bar did not return\n"), r = 1));
 	if (r)
 		return E(ER "%s processes stopped, but native runtime "
@@ -1179,9 +1171,9 @@ run_all(const char *vb, const char *only)
 	int jb[32], er = 0, nj = 0, pe = 0, dl = 0, any = 0, fail = 0;
 	int onv = S(vb, "on"), offv = S(vb, "off"), stv = S(vb, ST);
 	int all = !only || !*only, vi = onv ? 1 : offv ? 2 : 0;
-	const char *rd = GE("MAK4_REPORT_DIR"), *rm = 0, *rg = 0;
+	const char *rd = GE("MAK4_REPORT_DIR"), *rm = 0, *rg = 0, *am = "-";
 	uint64_t t0;
-	char fl[PM], rb[PM], *fn;
+	char fl[PM], rb[PM], sk[PM], derr[256], dmsg[300], *fn;
 	FILE *fp;
 	size_t i, g;
 	PR("%sing mak4%s%s...\n", vs[vi], all ? "" : " ", all ? "" : only);
@@ -1315,14 +1307,30 @@ run_all(const char *vb, const char *only)
 	W(all && stv && (RREQ("Dock") || RREQ("Finder")),
 	  (E(ER "application restart pending; run mak4 1 or 0 again\n"),
 	   fail++));
-	mak4_report_row(&rep, rtm, 5,
-	                AV("Admin helper", "-", "exe", BP(rb, "mak4-root"),
-	                   "mak4-root"));
+	BP(rb, "mak4-root");
+	if (mak4_diag_exe_pid(rb) > 0 &&
+	    mak4_diag_ping_root(RSK(sk), derr, sizeof(derr)) < 0) {
+		am = "admin-helper";
+		WT(PF(fl, "%s/%s.rc", rtm, am), "1\n");
+		WT(PF(fl, "%s/%s", rtm, am), PF(dmsg, ER "%s\n", derr));
+	}
+	W(mak4_report_row(
+		  &rep, rtm, 5,
+		  AV("Admin helper", (char *)am, "exe", rb, "mak4-root")) &&
+	          all,
+	  fail++);
 	mak4_report_realtime(&rep, t0 + pm),
 		W(pm, PR("%-8s %-24s %5llu ms\n", "", "password", (ULL)pm));
 	W(rd && *rd, mak4_copy_tree(rtm, rd, 0)),
 		PR("%sed%s", vs[vi], fail ? "" : ".\n"),
 		W(fail, PR("; %d failed.\n", fail));
+	if (stv && all) {
+		if (verb)
+			mak4_diag_print_verbose(self, "./build/mak4");
+		else if (mak4_diag_binary_drift(self, "./build/mak4") ==
+		         MAK4_DRIFT_DIFF)
+			O("note: installed mak4 differs from ./build/mak4");
+	}
 	return mak4_remove_tree(rtm, 0), free(rtm), rtm = 0, fail != 0;
 }
 static int
