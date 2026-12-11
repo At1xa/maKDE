@@ -5,7 +5,7 @@ Dependencies under replacement review and proposed tools.
 This document separates current dependencies to examine from possible replacements
 and additions. Nothing listed as a candidate is selected or installed by this
 review. todo/dependencies records dependencies retained for now,
-including REA and its supporting tools, C/POSIX, KDE artwork, Git and make.
+including Ghidra, `ipsw` and Java research tools, C/POSIX, KDE artwork, Git and make.
 Apple-specific platform frameworks remain outside this review's scope.
 Native menu-bar retirement remains the priority.
 
@@ -254,7 +254,7 @@ flashcards and presentation/web frameworks are outside this consideration.
 | [alt](https://github.com/radare/alt) | Language/AST experiment; no established need in native contract analysis. |
 | [dietline](https://github.com/radare/radare2/blob/master/libr/cons/dietline.c), srw (see suckless catalog) | Relevant only to a future interactive research CLI; current tools are command-oriented. |
 | [bug](https://vicerveza.homeunix.net/~viric/soft/bug/) | Task tracking overlap; retain `todo/` as the authoritative remaining-work list. Upstream was unavailable during review. |
-| [slpm](https://github.com/radare/slpm) | No verified replacement for pinned Homebrew research packages on macOS arm64. |
+| [slpm](https://github.com/radare/slpm) | No verified replacement for pinned Homebrew packages on macOS arm64. |
 | [sup](https://oldgit.suckless.org/sup/) | No established replacement for current reversible macOS elevation/session contracts. |
 | [tiv](https://github.com/radare/tiv) | Optional terminal image inspection; its GDK-based viewer adds dependencies and does not establish visual correctness. |
 | [Lopsub, via maan](https://people.tuebingen.mpg.de/maan/lopsub/) | Generate C option parsing and roff documentation from one specification. Candidate for growing native CLIs; needs linked library and macOS validation. |

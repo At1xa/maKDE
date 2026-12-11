@@ -124,7 +124,7 @@ boundaries, and standalone tool breakdown.
 | Installed data | `$PREFIX/share/mak4` | Installed themes, icons and runtime assets |
 | Configuration | `config/panel.json`, `config/menubar.json` | Panel layout, widgets and menu bar rules |
 | Themes | `themes/`, `vendor/` | Icon mapping table (`icons.tsv`) and upstream KDE sources |
-| Build and research | `build/`, `build/rea/`, `~/ghidra_scripts/` | Local build outputs, exact-build REA artifacts and Ghidra scripts |
+| Build and research | `build/`, `~/Library/mak4-re/`, `~/ghidra_scripts/` | Local build outputs, persistent Ghidra/`ipsw` research workspace (`$MAK4_RESEARCH`) and Ghidra scripts |
 
 Source layout:
 

@@ -1,3 +1,4 @@
+if _G._mak4_proc then return _G._mak4_proc end
 local ffi = require('ffi')
 local bit = require('bit')
 
@@ -530,4 +531,5 @@ function M.capture(argv, opts)
 	return r.out, r.code, r.err
 end
 
+_G._mak4_proc = M
 return M

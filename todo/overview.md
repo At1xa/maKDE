@@ -15,7 +15,7 @@ Contracts and probes are in [the blur reference](../docs/Overviews/Blur.md).
    the KDE Overview blur replacement is implemented and validated.
 
 Exact-build material findings for the next probe live in
-`build/probe/overview-contract-26B131/`. REA's bounded decompilation of
+`build/probe/overview-contract-26B131/`. Exact-build decompilation of
 `0x10047a85c` shows the native material producer clears the root's children
 and creates its backdrop, fill and optional chameleon. Argument ownership,
 callers, existing-instance migration and restoration require a focused probe

@@ -116,7 +116,7 @@ accessibility opens one popup.
 
 ### Validation requirements
 
-Admit new private contracts with exact-build REA and a minimal probe first.
+Admit new private contracts with exact-build analysis (Ghidra and `ipsw`) and a minimal probe first.
 KDE geometry must come from `$MAK4_RESEARCH/local/plasma-6.8.2`.
 Never call CG or SLS client display APIs from WindowServer.
 

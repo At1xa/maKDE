@@ -31,7 +31,7 @@ installed.
 | `config/` | Default runtime configs (`panel.json`, `menubar.json`) |
 | `themes/` | macOS-to-KDE icon mapping table (`icons.tsv`) |
 | `tests/` | Offline C unit tests and live verification probes |
-| `scripts/` | Exact-build REA helpers (`scripts/rea`), probes and packaging scripts |
+| `scripts/` | Exact-build reverse-engineering helpers (`scripts/reverse`, Ghidra and `ipsw`), probes and packaging scripts |
 | `docs/` | Project manuals (`docs/Home.md`, `docs/Overviews/Research-Index.md`) |
 | `todo/` | Active worklists (`dock.md`, `overview.md`, `starter.md`) |
 
@@ -75,8 +75,10 @@ iterated on quickly (see [docs/Overviews/Themes.md](docs/Overviews/Themes.md)):
 verifying each private contract on that exact build rather than guessing
 offsets.
 
-1. Run `scripts/rea` against the target system binary to inspect symbols,
-   sections and exact-build addresses (outputs stay local under `build/rea/`).
+1. Run `scripts/reverse setup`, `scripts/reverse extract` and `scripts/reverse ipsw`
+   or `scripts/reverse analyze` against the target system binary to inspect symbols,
+   sections and exact-build addresses (tools and projects live under `$MAK4_RESEARCH`,
+   default `~/Library/mak4-re`).
 2. Confirm the `Image UUID` admission entry and offset/pattern resolution in
    `src/inject/` and the target module.
 3. Validate with the smallest own-process or live probe before changing

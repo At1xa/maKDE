@@ -1,5 +1,5 @@
 -- Pure LuaJIT installer and locator for mak4 binary research tools
--- (Java and Ghidra). Node.js uses the system node on PATH.
+-- (Java, Ghidra, ReVa and ipsw).
 local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.'
 local proc = dofile(dir .. '/proc.lua')
 
@@ -15,12 +15,28 @@ M.specs = {
 		check = 'Contents/Home/bin/java',
 	},
 	ghidra = {
-		version = '12.1.4',
-		url = 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip',
-		sha256 = 'ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db',
+		version = 'Ghidra_12.2_build',
+		url = 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip',
+		sha256 = '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67',
 		archive = 'ghidra.zip',
 		unpack = 'zip',
 		check = 'Ghidra/Features/Decompiler/os/mac_arm_64/decompile',
+	},
+	ipsw = {
+		version = 'v3.1.761',
+		url = 'https://github.com/blacktop/ipsw/releases/download/v3.1.761/ipsw_3.1.761_macOS_arm64.tar.gz',
+		sha256 = '5c2b714ac5dbb3f9487402766626a59304aa101d65c4ed1ded908f15bd55f816',
+		archive = 'ipsw.tar.gz',
+		unpack = 'tar_gz',
+		check = 'ipsw',
+	},
+	reva = {
+		version = 'v7.3.2',
+		url = 'https://github.com/cyberkaida/reverse-engineering-assistant/releases/download/v7.3.2/ghidra_12.2_PUBLIC_20261113_reverse-engineering-assistant.zip',
+		sha256 = '6ed8e3ac49e7cf7d5e3e019c18865f000e68c33f4f4fdd77182d59f2d3c508b6',
+		archive = 'reva-12.2.zip',
+		unpack = 'zip',
+		check = 'lib/reverse-engineering-assistant.jar',
 	},
 }
 
@@ -32,7 +48,8 @@ local function run_checked(argv, opts)
 	return r
 end
 
-local function single_subdir(root)
+local function single_subdir(root, check)
+	if check and proc.exists(root .. '/' .. check) then return root end
 	local entries = assert(proc.ls(root), 'cannot read ' .. root)
 	local dirs = {}
 	for _, name in ipairs(entries) do
@@ -81,6 +98,7 @@ function M.ensure(localdir, name)
 	assert(actual == spec.sha256,
 		name .. ' checksum mismatch: expected ' .. spec.sha256 .. ', got ' .. actual)
 
+	proc.mkdir_p(localdir .. '/tools')
 	local stage = proc.mkdtemp(localdir .. '/tools/' .. name .. '-stage')
 	local ok, err = pcall(function()
 		if spec.unpack == 'tar_gz' then
@@ -92,7 +110,7 @@ function M.ensure(localdir, name)
 		else
 			error('unsupported unpack mode: ' .. tostring(spec.unpack))
 		end
-		local src_root = single_subdir(stage)
+		local src_root = single_subdir(stage, spec.check)
 		if name == 'ghidra' then
 			local cpp = src_root .. '/Ghidra/Features/Decompiler/src/decompile/cpp'
 			run_checked({
@@ -103,6 +121,8 @@ function M.ensure(localdir, name)
 			proc.mkdir_p(native)
 			proc.write_file(native .. '/decompile', proc.read_file(cpp .. '/ghidra_opt'))
 			proc.chmod(native .. '/decompile', 493)
+		elseif name == 'ipsw' and proc.exists(src_root .. '/ipsw') then
+			proc.chmod(src_root .. '/ipsw', 493)
 		end
 		proc.rm_rf(dst)
 		proc.mkdir_p(proc.dirname(dst))
@@ -122,7 +142,42 @@ function M.locate(localdir, name)
 	if home and proc.exists(home .. '/' .. name .. '/' .. spec.check) then
 		return home .. '/' .. name
 	end
+	if name == 'ipsw' then
+		local bin = proc.which('ipsw')
+		if bin then return proc.dirname(bin) end
+	end
 	return dst
+end
+
+function M.install_reva(localdir)
+	local ghidra = M.locate(localdir, 'ghidra')
+	local java = M.locate(localdir, 'java') .. '/Contents/Home/bin'
+	local reva = M.locate(localdir, 'reva')
+	local src = dir .. '/RevaHeadlessMain.java'
+	assert(proc.exists(reva .. '/' .. M.specs.reva.check), 'ReVa is missing; run scripts/reverse setup')
+	assert(proc.exists(src), 'Missing ReVa launcher source: ' .. src)
+	local ext = ghidra .. '/Ghidra/Extensions/reverse-engineering-assistant'
+	local jar = ext .. '/lib/mak4-reva-launcher.jar'
+	local marker = ext .. '/.mak4-reva'
+	local stamp = M.specs.reva.version .. ' ' .. M.specs.reva.sha256 .. ' ' .. proc.sha256(proc.read_file(src))
+	if proc.exists(jar) and proc.exists(marker)
+		and proc.read_file(marker):match('^%s*(.-)%s*$') == stamp then
+		return ext
+	end
+	proc.rm_rf(ext)
+	proc.mkdir_p(proc.dirname(ext))
+	run_checked({ '/bin/cp', '-R', reva, ext })
+	local build = proc.mkdtemp(localdir .. '/tools/reva-launcher')
+	local ok, err = pcall(function()
+		local cp = ghidra .. '/Ghidra/Framework/Utility/lib/Utility.jar:'
+			.. ext .. '/lib/reverse-engineering-assistant.jar'
+		run_checked({ java .. '/javac', '-cp', cp, '-d', build, src })
+		run_checked({ java .. '/jar', 'cf', jar, '-C', build, 'RevaHeadlessMain.class' })
+	end)
+	proc.rm_rf(build)
+	if not ok then error(err, 0) end
+	proc.write_file(marker, stamp .. '\n')
+	return ext
 end
 
 return M

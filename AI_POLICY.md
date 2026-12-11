@@ -30,7 +30,7 @@ can't explain a change without asking the tool that wrote it, it isn't ready.
   to look closer.
 - **Verify private macOS claims.** Never guess offsets, private selectors,
   SkyLight/WindowServer behavior or symbols. Every private contract claim must
-  be backed by exact-build REA (`scripts/rea`) or a minimal own-process/live
+  be backed by exact-build Ghidra/`ipsw` analysis (`scripts/reverse`) or a minimal own-process/live
   probe you ran yourself.
 - **Agents don't act alone.** Nothing gets opened, posted or pushed by an agent
   before a person has read and verified it.

@@ -2,7 +2,7 @@ Dependencies retained for the current replacement review.
 
 ## DESCRIPTION
 
-These dependencies are retained for now: REA and its supporting research tools,
+These dependencies are retained for now: Ghidra, `ipsw` and Java research tools,
 standard C libraries and POSIX interfaces, KDE artwork/sources, Git, make and
 LuaJIT. Other current dependencies and proposed tools are in todo/candidates.
 
@@ -27,17 +27,18 @@ Oxygen is the default and fallback. Pins are defined in the
 
 | Dependency | Use / checkout selection |
 | --- | --- |
-| REA | CLI/MCP research backend; [upstream](https://github.com/morluto/rea), revision `e5ee3ac658cd10ba23700e1757c86ce0a4520406` selected by [wrapper](../scripts/rea) |
-| Node.js | REA runtime; [research-tools.lua](../scripts/research-tools.lua) pins `24.18.0` |
-| npm | REA `ci` and `build:cached`; local package declares `npm@11.16.0` |
-| Ghidra | Exact-image import, decompilation and symbol analysis; [research-tools.lua](../scripts/research-tools.lua) pins `12.1.4` |
+| Ghidra | Exact-image import, decompilation and symbol analysis; [research-tools.lua](../scripts/research-tools.lua) pins `12.2` |
+| ReVa | Headless Ghidra MCP server extension (`scripts/reverse mcp`); [upstream](https://github.com/cyberkaida/reverse-engineering-assistant), [research-tools.lua](../scripts/research-tools.lua) pins `v7.3.2` |
+| ipsw | Dyld shared cache extraction, Mach-O and symbol inspection; [upstream](https://github.com/blacktop/ipsw), [research-tools.lua](../scripts/research-tools.lua) pins `v3.1.761` |
 | Temurin/OpenJDK | Ghidra Java runtime; [research-tools.lua](../scripts/research-tools.lua) pins `25.0.4.1` |
-| LuaJIT | Project-written REA/Ghidra wrappers, JSON and process supervision; Apple CommonCrypto supplies SHA-256 through FFI |
+| LuaJIT | Project-written Ghidra and `ipsw` wrappers, JSON and process supervision; Apple CommonCrypto supplies SHA-256 through FFI |
 
 Pinned archive URLs and SHA-256 digests live in pure LuaJIT in
 [research-tools.lua](../scripts/research-tools.lua), orchestrated via
-[proc.lua](../scripts/proc.lua), [rea](../scripts/rea) and
-[reverse](../scripts/reverse).
+[proc.lua](../scripts/proc.lua) and [reverse](../scripts/reverse). Tools and
+extracted binaries stay under `$MAK4_RESEARCH` (default `~/Library/mak4-re`).
+`.quire/config.lua` separates compile dependencies (`upstream`) from research
+tools (`tools`, upgraded via `quire deps upgrade --tools`).
 
 ## SEE ALSO
 

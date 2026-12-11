@@ -54,7 +54,7 @@ changing methods.
 
 - `DockEventQueue performWithContext:`, `0x10006d9fc`: Preserves system-event handling with the original frame context.
 
-Exact-build assembly and bounded REA records are in
+Exact-build assembly and contract records are in
 `build/probe/minimize-transition-contract.json`,
 `build/probe/dock-event-access-contract.json` and
 `build/probe/dock-frame-producer-contract.json`.

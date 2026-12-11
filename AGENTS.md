@@ -15,9 +15,9 @@ Native code is C, with Objective-C only where Cocoa requires it. Tooling, tests,
 research wrappers and benchmarks use LuaJIT (`scripts/proc.lua`), never shell
 scripts or Ruby, and never in runtime hot paths.
 
-Validate private contracts with exact-build REA and the smallest own-process or
-live probe before implementing. Keep CG/SLS client display APIs out of
-WindowServer, and keep rules app-agnostic.
+Validate private contracts with exact-build analysis (`scripts/reverse`: Ghidra
+and `ipsw`) and the smallest own-process or live probe before implementing. Keep
+CG/SLS client display APIs out of WindowServer, and keep rules app-agnostic.
 
 Before live state changes, check `mak4 -s` (or `mak4 -v -s` for host, admitted
 UUID and install diagnostics) alongside `pgrep -fl 'panel-items panel'`.

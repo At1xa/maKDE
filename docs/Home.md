@@ -47,7 +47,7 @@
 | [Panel](Overviews/Panel.md) | The panel host |
 | [Panel Rasters](Overviews/Panel-Rasters.md) | Compact blur masks, GPU nine-slice composition and raster bounds |
 | [Performance](Overviews/Performance.md) | Performance constraints and measurement commands |
-| [Research](Overviews/Research.md) | Exact-build native analysis and project-owned REA wrappers |
+| [Research](Overviews/Research.md) | Exact-build native analysis with Ghidra, ipsw and LuaJIT wrappers |
 | [Research Index](Overviews/Research-Index.md) | Current architecture, native contracts and analysis tools |
 | [Runtime Failures](Overviews/Runtime-Failures.md) | Panel and menu-bar failure recovery contracts |
 | [Server Retirement](Overviews/Server-Retirement.md) | Draining and unloading rebuilt WindowServer runtimes |

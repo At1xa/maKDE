@@ -25,28 +25,17 @@ can discard its fallback sources.
 - **make test-status-lifecycle AUTO_INSTALL=0**: Exercises custom and scene status-item lifecycle, retirement and restoration (`tests/status-lifecycle.m`).
 - **make test-status-banner AUTO_INSTALL=0**: Checks Control Center scene placement and banner retire guards (`tests/status-banner.m`).
 
-The exact-build REA input is SkyLight UUID
-`995bcbdd56563d16bfa10ab357c2a13e`.
-The 512-byte range starting at `0x185ca96cc` has SHA-256
-`2bcccfed3c5eed60f8f68fa4af95ed28c9f8ea73c2a96777ddfeb83ecbd54d60`.
-The range contains the transactional replicant-registration entry.
-REA reads its assembly and pseudocode as a raw ARM64 input.
-The decompilation has unresolved callees and adjacent-function warnings;
-this output does not prove a logical-item-to-owner mapping by itself.
-
-- **luajit scripts/rea-macho-range.lua** *image address length output*: Copies an exact virtual-address range from a thin 64-bit Mach-O image.
-  The extractor checks load-command and file-backed segment bounds, then prints the image
-  UUID and the extracted bytes' SHA-256.
-  This allows REA to inspect code from cache images whose absent link-edit data
-  prevents direct import.
+On SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`, the 512-byte range
+starting at `0x185ca96cc` (SHA-256
+`2bcccfed3c5eed60f8f68fa4af95ed28c9f8ea73c2a96777ddfeb83ecbd54d60`) contains the
+transactional replicant-registration entry. Static decompilation of this range
+alone does not prove a logical-item-to-owner mapping.
 
 ## Files
 
 - `src/panel/status-discovery.c`: Fallback owner discovery.
 
 - `src/menubar/status-lifecycle.c`: App-side creation, registration retirement and window lifecycle.
-
-- `scripts/rea-macho-range.lua`: Bounded code extraction for REA.
 
 ## See Also
 
