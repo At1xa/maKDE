@@ -157,6 +157,7 @@ static int verb;
 static uint64_t p0, pm, sa;
 static int is_on(const char *), window_buttons(const char *, int, char **),
 	ra(unsigned, int), frl(void), poll_native_menubar(int, int, int);
+static void rfd(const char *, int, int, int[2]);
 static pid_t (*spawn_proc)(char *const *, int, int, const char *) = mak4_spawn;
 static int (*menubar_poll_fn)(int, int, int) = poll_native_menubar;
 static const struct bar_spec bars[2] = {
@@ -467,21 +468,23 @@ temp_dir(char *b, size_t n)
 static int
 dock_retired(void)
 {
-	int p[2];
-	pid_t ch;
-	char buf[512];
-	ssize_t n, t = 0;
-	I(!LIVE() || pipe(p) < 0, return 0);
-	if (fflush(stdout), !(ch = FK())) {
-		close(p[0]), dup2(p[1], 1), close(p[1]), SF(2);
-		_exit(dc(DB, 0, "frames-status", 0) != 0);
+	char lp[PM], bn[PM], *t, *sp, *e, *out = 0;
+	int ok = 0;
+	I(!DS || !(t = RD(PF(lp, "%s/%s.loaded", DS, DB))), return 0);
+	if ((sp = strchr(t, ' ')) && sp[1]) {
+		for (e = sp + 1; *e && *e != '\n' && *e != '\r'; e++)
+			;
+		*e = 0;
+		if (sp[1]) {
+			mak4_capture(AV(BP(bn, "dock-call"), sp + 1,
+			                "frames-status", ""),
+			             0, 1, &out);
+			ok = out &&
+			     SS(out, "PASS: Dock production retired") != 0;
+			free(out);
+		}
 	}
-	close(p[1]);
-	while (t < (ssize_t)sizeof(buf) - 1 &&
-	       (n = read(p[0], buf + t, sizeof(buf) - 1 - (size_t)t)) > 0)
-		t += n;
-	close(p[0]), buf[t] = 0, WS(ch);
-	return SS(buf, "PASS: Dock production retired") != 0;
+	return free(t), ok;
 }
 static void
 notify_tiling(void)
@@ -557,29 +560,28 @@ bo(const struct bar_spec *b, const char *c)
 {
 	const char *d = BDIR(b);
 	char p[PM], q[PM];
-	int r, p1 = 0, p2 = 0, ms, hs, merr, herr;
+	int r, p1 = 0, ms, hs, sv[2];
 	mkdir_p(d), TCH(PF(p, "%s/restore.pending", d));
 	ms = st0(d, "menus"), hs = st0(d, "host");
-	merr = WS(ms) != 0, herr = WS(hs) != 0;
-	r = merr || herr;
-	menubar_autohide_restore();
+	r = WS(ms) != 0;
+	r |= WS(hs) != 0;
 	r |= wr("kawase-off", 0) != 0;
-	W(!merr && bm(c, "off", 0, 0),
-	  (E(ER "native app menu restoration failed\n"), r = 1));
 	r |= wr("outputs-restore", 0) != 0;
+	W(bm(c, "off", 0, 0),
+	  (E(ER "native app menu restoration failed\n"), r = 1));
 	if (fflush(stdout), !(p1 = FK())) {
 		int f = 0;
 		SF(1), f |= wr("overview-unload", 0) != 0;
 		_exit(f | (bs(d, "restore", c, 0) != 0));
 	}
-	if (b->wd && (fflush(stdout), !(p2 = FK()))) {
-		int f = 0;
-		SF(1), SF(2);
-		f |= dc(DB, 0, "frames-restore", 0) != 0;
-		f |= dc(DB, 0, "fade-off", 0) != 0;
-		_exit(f);
+	if (b->wd) {
+		rfd("/dev/null", O_WRONLY, 1, sv);
+		r |= dc(DB, 0, "frames-restore", 0) != 0;
+		r |= dc(DB, 0, "fade-off", 0) != 0;
+		rfd(0, 0, 0, sv);
 	}
-	r |= WS(p1) != 0 || (p2 && WS(p2) != 0);
+	r |= WS(p1) != 0;
+	menubar_autohide_restore();
 	notify_tiling();
 	W(!r && !MPF(1, 2000, 10),
 	  (E(ER "native menu bar did not return\n"), r = 1));
@@ -606,7 +608,7 @@ bc(int bi, const char *vb)
 	char *c, p[PM], tp[PM], *o = 0, y, s[64], n[128], se[96];
 	uint64_t wt, mt, ht, st;
 	int r = 0, an = !S(vb, "off-quiet"), h, m, sr, tr, tf, v = 0, sv[2];
-	int om, oh, mj, hs, hj, tj = -1;
+	int om, oh, mj, hs, hj, tj = -1, ah = -1;
 	ssize_t ak;
 	struct vec a = { 0 };
 	D(bi && !S(vb, "on") && !S(vb, "off") && an && !S(vb, ST),
@@ -659,7 +661,7 @@ bc(int bi, const char *vb)
 		vfree(&a), W(!cf, mak4_chomp(ws));
 		if (!cf && (tln = SS(ws, "outputs-retire ")) &&
 		    sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1)
-			menubar_autohide_set(top == 0);
+			ah = top == 0;
 		if (!(hj = FK())) {
 			char *ln, *sv0 = 0;
 			int f = cf;
@@ -699,6 +701,7 @@ bc(int bi, const char *vb)
 		;
 	close(sv[0]), ptm(b->nm, "transport", ht), r = WS(hj),
 						   tr = tj > 0 ? WS(tj) : 1;
+	W(!r && ah >= 0, menubar_autohide_set(ah));
 	W(!r, notify_tiling());
 	sr = !(ak == 1 && y == 'S'), st = NOW();
 	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp)), unlink(tp);
@@ -862,11 +865,14 @@ finder_tweaks(const char *vb)
 static unsigned
 finder_features_on(void)
 {
-	pid_t p1, p2;
-	I(!(p1 = FK()), SF(1); SF(2); _exit(RT(FR, 0, 1, AV("verify")) != 0));
+	pid_t p2;
+	int sv[2], r1;
 	I(!(p2 = FK()), SF(1); SF(2);
 	  _exit(window_buttons(ST, 1, AV("Finder")) != 0));
-	return (!WS(p1) ? FF_PREVIEW : 0) | (!WS(p2) ? 2 : 0);
+	rfd("/dev/null", O_WRONLY, 1, sv);
+	r1 = RT(FR, 0, 1, AV("verify"));
+	rfd(0, 0, 0, sv);
+	return (!r1 ? FF_PREVIEW : 0) | (!WS(p2) ? 2 : 0);
 }
 static void
 rfd(const char *p, int fl, int e2, int sv[2])
@@ -933,7 +939,7 @@ window_buttons(const char *vb, int ac, char **av)
 	F(cl, "org.mak4.windowbuttons.%d", (int)getuid()),
 		VBP(&a, "dock-call");
 	VP(&a, cl, vb), vpushv(&a, ac, av);
-	if ((st = vr(&a, FI, FI)) == 3)
+	if ((st = vr(&a, FI, FI)) == 3 || (st && S(vb, "off")))
 		VBP(&a, WB), VP(&a, root, vb), vpushv(&a, ac, av),
 			st = vr(&a, FI, FI) != 0;
 	W(!ac && S(vb, "off"), (st |= WS(st0(DS, WB)) != 0, clb()));
@@ -1168,7 +1174,7 @@ run_all(const char *vb, const char *only)
 	};
 	static const char *const vs[3] = { "Check", "Start", "Stopp" };
 	struct mak4_report rep;
-	int jb[32], er = 0, nj = 0, pe = 0, dl = 0, any = 0, fail = 0;
+	int jb[32], er = 0, nj = 0, pe = 0, dl = 0, any = 0, dr = 0, fail = 0;
 	int onv = S(vb, "on"), offv = S(vb, "off"), stv = S(vb, ST);
 	int all = !only || !*only, vi = onv ? 1 : offv ? 2 : 0;
 	const char *rd = GE("MAK4_REPORT_DIR"), *rm = 0, *rg = 0, *am = "-";
@@ -1179,6 +1185,8 @@ run_all(const char *vb, const char *only)
 	PR("%sing mak4%s%s...\n", vs[vi], all ? "" : " ", all ? "" : only);
 	fflush(stdout), t0 = p0 = NOW(), pm = 0, mr();
 	LP(i, LEN(M), any |= IN(M[i].name, only) && IS(M[i].name));
+	dr = offv && IN(PN, only) && !IS(PN) && dock_retired();
+	any |= dr;
 	if (onv || (offv && any)) {
 		PR("Requesting administrator rights..."), fflush(stdout);
 		sa = NOW();
@@ -1189,7 +1197,7 @@ run_all(const char *vb, const char *only)
 	W(pm && ENV("MAK4_TIMING"), E("%6llu ms password\n", (ULL)pm));
 	PH("administrator rights");
 	I(!(rtm = mak4_mktemp(0, "mak4-all", 1)), return 1);
-	W(offv && IN(PN, only) && (IS(PN) || dock_retired()),
+	W(offv && IN(PN, only) && (IS(PN) || dr),
 	  (WS(JS(PN, "off")), pe = 1, PH("panel off")));
 	W(all && !stv, (mak4_rt_tidy(root, DS), SE("MAK4_RESTART_DIR", rtm)));
 	PH("tidy");

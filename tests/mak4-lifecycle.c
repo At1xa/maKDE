@@ -111,11 +111,14 @@ fixture_panel_alive(const char *path)
 int
 fixture_panel_stop(const char *path, int drain_ms)
 {
+	const char *fail = getenv("MAK4_FIXTURE_FAIL");
 	char *serving = pathf("%s.serving", path);
 	CHECK(!drain_ms == !strstr(path, "/host.pid"));
 	unlink(path);
 	unlink(serving);
 	free(serving);
+	if (fail && !strcmp(fail, "menus-stop") && strstr(path, "/menus.pid"))
+		return -1;
 	return 0;
 }
 
@@ -313,6 +316,14 @@ fixture_rt_run(const char *rt_root, const char *state, const char *name,
 		puts("ERROR: fixture frames-restore failed");
 		return 1;
 	}
+	if (fail &&
+	    (!strcmp(fail, "finder-preview") ||
+	     !strcmp(fail, "finder-both")) &&
+	    !strcmp(name, "finder-preview") && argc >= 1 &&
+	    !strcmp(argv[0], "verify")) {
+		puts("ERROR: fixture finder-preview verify failed");
+		return 1;
+	}
 	puts("PASS: fixture runtime");
 	return 0;
 }
@@ -496,6 +507,22 @@ fixture(int argc, char **argv)
 		else if (!strcmp(argv[1], "background"))
 			puts("41 46 51");
 		return 0;
+	}
+	if (!strcmp(name, "dock-call")) {
+		if (argc >= 3 && !strcmp(argv[2], "frames-status")) {
+			puts(getenv("MAK4_FIXTURE_DOCK_RETIRED") ?
+			             "PASS: Dock production retired" :
+			             "ERROR: Dock production active");
+			return 0;
+		}
+		if (fail &&
+		    (!strcmp(fail, "finder-buttons") ||
+		     !strcmp(fail, "finder-both")) &&
+		    argc >= 3 && !strcmp(argv[2], "status"))
+			return 1;
+		if (fail && !strcmp(fail, "dock-call-off") && argc >= 3 &&
+		    !strcmp(argv[2], "off"))
+			return 1;
 	}
 	if (!strcmp(name, "menubar-bar") && argc >= 3 &&
 	    !strcmp(argv[2], "on")) {
@@ -699,14 +726,21 @@ main(int argc, char **argv)
 	TEST_REJECT_TRACE(trace, "height");
 	check_trace_order(
 		trace,
-		(const char *[]){ "mak4-windowserver\tkawase-off\t", path,
-		                  "mak4-windowserver\toutputs-restore\t",
+		(const char *[]){ "mak4-windowserver\tkawase-off\t",
+		                  "mak4-windowserver\toutputs-restore\t", path,
 		                  "\trestore\t" },
 		4);
 	free(path);
 	CHECK(panel_alive("host") != 0 && panel_alive("menus") != 0 &&
 	      !is_on("panel") && panel_cmd(1, off) == 0);
-	CHECK(finder_features_on() & FF_PREVIEW);
+	CHECK(finder_features_on() == (FF_PREVIEW | 2));
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "finder-preview", 1) == 0 &&
+	      finder_features_on() == 2);
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "finder-buttons", 1) == 0 &&
+	      finder_features_on() == FF_PREVIEW);
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "finder-both", 1) == 0 &&
+	      finder_features_on() == 0);
+	unsetenv("MAK4_FIXTURE_FAIL");
 	CHECK(dock_load("force", 1, (char *[]){ "finder-preview" }) == 0 &&
 	      getenv("MAK4_RELAUNCH") == NULL);
 
@@ -778,8 +812,8 @@ main(int argc, char **argv)
 	path = pathf("menubar-bar\t%s\toff\n", root);
 	check_trace_order(
 		trace,
-		(const char *[]){ "mak4-windowserver\tkawase-off\t", path,
-		                  "mak4-windowserver\toutputs-restore\t",
+		(const char *[]){ "mak4-windowserver\tkawase-off\t",
+		                  "mak4-windowserver\toutputs-restore\t", path,
 		                  "\trestore\t" },
 		4);
 	free(path);
@@ -939,6 +973,42 @@ main(int argc, char **argv)
 		      panel_cmd(1, off) == 0 && !is_on("panel"));
 		TEST_EXPECT_TRACE(trace,
 		                  "mak4-windowserver\toverview-unload\t");
+		CHECK(panel_cmd(1, on) == 0 &&
+		      mak4_write_text(trace, "") == 0 &&
+		      setenv("MAK4_FIXTURE_FAIL", "menus-stop", 1) == 0);
+		if (!(child = fork_checked())) {
+			silence_fd(STDERR_FILENO);
+			_exit(panel_cmd(1, off));
+		}
+		CHECK(wait_status(child) != 0);
+		unsetenv("MAK4_FIXTURE_FAIL");
+		path = pathf("menubar-bar\t%s\toff\n", root);
+		TEST_EXPECT_TRACE(trace, path);
+		free(path);
+		CHECK(panel_cmd(1, off) == 0 && !is_on("panel"));
+	}
+	{
+		char *loaded = pathf("%s/dock-background.loaded", dock_state);
+		CHECK(!dock_retired());
+		test_write_text(loaded,
+		                "12345 org.mak4.dock-background-test\n");
+		CHECK(!dock_retired());
+		CHECK(setenv("MAK4_FIXTURE_DOCK_RETIRED", "1", 1) == 0 &&
+		      dock_retired());
+		path = pathf("%s/reports-orphan-dock-off", tmp);
+		CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 &&
+		      mak4_write_text(trace, "") == 0 && !is_on("panel") &&
+		      run_all("off", "panel") == 0);
+		check_reports(path);
+		free(path);
+		if (geteuid())
+			TEST_EXPECT_TRACE(trace, "mak4-root\trun\t");
+		TEST_EXPECT_TRACE(trace,
+		                  "mak4-windowserver\toutputs-restore\t");
+		TEST_EXPECT_TRACE(trace, "\tframes-restore\t");
+		unsetenv("MAK4_FIXTURE_DOCK_RETIRED");
+		unlink(loaded);
+		free(loaded);
 	}
 	{
 		char *finder_arg[] = { "Finder" },
@@ -958,6 +1028,13 @@ main(int argc, char **argv)
 		      state_alive_in(dock_state, "window-buttons") != 0 &&
 		      window_buttons("status", 0, NULL) != 0);
 		free(legacy_plist);
+		CHECK(mak4_write_text(trace, "") == 0 &&
+		      setenv("MAK4_FIXTURE_FAIL", "dock-call-off", 1) == 0 &&
+		      window_buttons("off", 1, finder_arg) == 0);
+		unsetenv("MAK4_FIXTURE_FAIL");
+		path = pathf("window-buttons\t%s\toff\tFinder\n", root);
+		TEST_EXPECT_TRACE(trace, path);
+		free(path);
 		check_marked_module("window-buttons", finder_arg);
 		CHECK(module_run("dock/background", "on", 1, panel_arg) == 0 &&
 		      is_on("dock/background") &&
