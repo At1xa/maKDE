@@ -156,7 +156,7 @@ struct Lvl {
 static struct {
 	id dev, pso[4];
 	U fmt;
-	int fail;
+	int fail, lim;
 } pl[8];
 static struct {
 	id dev, tex;
@@ -168,7 +168,8 @@ unsigned mak4_kpc;
 static SEL hs[16];
 static dispatch_once_t qonce;
 static uintptr_t qa[17], rsite[5];
-static int resolved, mode, keyok, dfd = -1, rstop, pend;
+static int resolved, mode, keyok, dfd = -1, rstop, pend, trace_enabled,
+				  capture_enabled;
 static struct Mak4KawaseSettings cfg = { 15, 1000, 5, 1000, 1000 };
 static struct {
 	unsigned rn, sf, mk, bl, fb, lv, gr, dr;
@@ -195,6 +196,12 @@ static struct Local *locs;
 static dispatch_source_t rsrc;
 static dispatch_queue_t rque;
 int menubar_run(const char *, const char *, const char *);
+static int
+env_flag(const char *nm)
+{
+	const char *v = getenv(nm);
+	return v && *v && strcmp(v, "0");
+}
 static struct Local *
 local(void)
 {
@@ -426,7 +433,8 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		   onq = 0;
 	int val = L(cfg.strength), ns0 = L(cfg.noise), sz[9][2], uq[9][4],
 	    dq[9][4], it, lim, x0, y0, x1, y1, w, h, lw, lh, d2[2], kp = 0, pt,
-	    rw, rh, c[4], q[4], bx0[4], i, k, j;
+	    rw, rh, c[4], q[4], bx0[4], i, k, j,
+	    snap = L(capture_enabled) || mak4_kd != NULL;
 	uint64_t gs, shp;
 	if ((l->rf = !sr || !ds || !(rat > 0) || !isfinite(rat) ? "no source" :
 	             val < 1 || val > 15 ? "no strength" :
@@ -438,23 +446,36 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 	y1 = MN(MN(b[1] + b[3], d[1] + d[3]), b[1] + td[1]);
 	lw = MX(1, (int)lround((w = x1 - x0) / rat));
 	lh = MX(1, (int)lround((h = y1 - y0) / rat)), dv = MID(sr, "device");
-	lim = MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 : 8192;
-	if ((l->rf = x1 <= x0 || y1 <= y0           ? "outside destination" :
-	             lw + 63 > lim || lh + 63 > lim ? "past texture limit" :
-	             !(bf = FO(cx, 0xf58))          ? "no command buffer" :
-	                                              0))
+	if ((l->rf = x1 <= x0 || y1 <= y0  ? "outside destination" :
+	             !(bf = FO(cx, 0xf58)) ? "no command buffer" :
+	                                     0))
 		return 0;
+	LK(glk);
+	for (lim = 0, ix = 0; ix < npl; ix++)
+		if (pl[ix].dev == dv && pl[ix].lim) {
+			lim = pl[ix].lim;
+			break;
+		}
+	UL(glk);
+	if (!lim)
+		lim = MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 :
+		                                                      8192;
+	if (lw + 63 > lim || lh + 63 > lim)
+		return l->rf = "past texture limit", (void *)0;
 	c[0] = x0, c[1] = y0, c[2] = w, c[3] = h;
 	out = create_fn(cx, 1, c, fl, 0), tg = out ? FO(out, 0xb0) : 0;
 	fmt = tg ? MSG(U, tg, "pixelFormat") : 0, tg ? TD(tg, d2) : 0;
-	cap = (struct Cap){ (uint64_t)sr, lay, { 0 }, { 0 }, { lw, lh }, rat };
+	cap = (struct Cap){
+		snap ? (uint64_t)sr : 0, lay, { 0 }, { 0 }, { lw, lh }, rat
+	};
 	memcpy(cap.b, b, 16), memcpy(cap.c, c, 16), LK(glk);
 	for (ix = 0; tg && !pso && ix < npl; ix++)
 		pl[ix].dev == dv &&pl[ix].fmt == fmt ?
 			(pso = pl[ix].fail ? 0 : pl[ix].pso, ix = 9) :
 			0;
 	if (tg && ix <= npl && npl < 8) {
-		ix = npl++, pl[ix].dev = dv, pl[ix].fmt = fmt, pl[ix].fail = 1;
+		ix = npl++, pl[ix].dev = dv, pl[ix].fmt = fmt, pl[ix].fail = 1,
+		pl[ix].lim = lim;
 		if ((lib = MSG3(id, dv, "newLibraryWithSource:options:error:",
 		                id, STR(shaders), id, 0, id *, 0))) {
 			for (vf = NF("fill"), pl[ix].fail = 0, k = 0; k < 4;
@@ -490,10 +511,14 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 			old = old == (size_t)-1 ? ix : old, onq++;
 	if ((ix = exact != (size_t)-1 ? exact : compat) != (size_t)-1) {
 		lp = &lc[ix], lv0 = *lp;
-		if (!(kp = cap.lay && !memcmp(&lv0.cap, &cap, sizeof(cap))))
-			CFRetain(sr),
-				defer_free(bf, (id)(void *)lv0.cap.src, 0),
-				lv0.cap = cap;
+		kp = snap && cap.lay && !memcmp(&lv0.cap, &cap, sizeof(cap));
+		if (!kp) {
+			if (snap)
+				CFRetain(sr);
+			if (lv0.cap.src)
+				defer_free(bf, (id)(void *)lv0.cap.src, 0);
+			lv0.cap = cap;
+		}
 		memmove(lp, lp + 1, (nlc - ix - 1) * sizeof(*lp)),
 			lc[nlc - 1] = lv0;
 		goto got_lv;
@@ -502,7 +527,7 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		goto fail_ul;
 	ADD(st.lv, 1), lv0 = (struct Lvl){ cq,    fmt,   rw, rh, it,
 	                                   { 0 }, { 0 }, 0,  cap };
-	for (CFRetain(sr), k = 0; k <= it; k++) {
+	for (snap ? (void)CFRetain(sr) : (void)0, k = 0; k <= it; k++) {
 		id a0;
 		if (!(lv0.tex[k] = newtex(dv, fmt, (U)(rw >> k), (U)(rh >> k),
 		                          5, 1)) ||
@@ -678,11 +703,13 @@ mak4_kawase_blur(uint64_t *r)
 		pool = objc_autoreleasePoolPush(),
 		out = blur(l, cx, ps, td, rat, fl, pl0),
 		objc_autoreleasePoolPop(pool);
-	LK(slk), snprintf(calls[nc], 160, bf,
-	                  out ? "KWin" : (l->rf ? l->rf : "failed"), td[0],
-	                  td[1], rad[0], rad[1], rat, dev, fl, l->cm[0],
-	                  l->cm[1], l->cm[2], l->cm[3]);
-	nc = (nc + 1) % 64, cn += cn < 64, UL(slk),
+	if (L(trace_enabled)) {
+		LK(slk), snprintf(calls[nc], 160, bf,
+		                  out ? "KWin" : (l->rf ? l->rf : "failed"),
+		                  td[0], td[1], rad[0], rad[1], rat, dev, fl,
+		                  l->cm[0], l->cm[1], l->cm[2], l->cm[3]);
+		nc = (nc + 1) % 64, cn += cn < 64, UL(slk);
+	}
 	ADD(*(out ? &st.bl : &st.fb), 1);
 	if (!out)
 		return;
@@ -822,7 +849,9 @@ krem(FILE *out)
 	for (i = 0; QRDY && i < 4; i++)
 		HKD(i) ? mak4_server_patch(AT(qa[i]), pro + i * 4, 4) :
 			 (void)0;
-	ST(mode, 0), mak4_kawase_report(out);
+	ST(mode, 0), ST(trace_enabled, env_flag("MAK4_KAWASE_TRACE")),
+		ST(capture_enabled, env_flag("MAK4_KAWASE_CAPTURE")),
+		mak4_kawase_report(out);
 }
 static void
 serve_req(void *ctx)
@@ -851,6 +880,8 @@ chan_listen(void)
 	Dl_info di;
 	char p[PATH_MAX], *s;
 	FILE *f;
+	ST(trace_enabled, env_flag("MAK4_KAWASE_TRACE"));
+	ST(capture_enabled, env_flag("MAK4_KAWASE_CAPTURE"));
 	if (!dladdr((void *)chan_listen, &di) || !di.dli_fname ||
 	    (strlcpy(p, di.dli_fname, PATH_MAX), !(s = strrchr(p, '.'))))
 		return;
@@ -900,7 +931,7 @@ retired(void)
 		mak4_rel(pl[i / 4].pso[i & 3]);
 	for (i = 0; i < nns; i++)
 		mak4_rel(ns[i].tex);
-	if (nlc = npl = nns = 0, keyok)
+	if (nlc = npl = nns = 0, memset(pl, 0, sizeof(pl)), keyok)
 		pthread_key_delete(lockey);
 	for (; locs; locs = nx)
 		nx = locs->next, free(locs);
@@ -970,6 +1001,8 @@ execute(const char *cmd, FILE *out)
 				return FAIL(out, e);
 		flush_fn = QFN(4), stop_fn = QFN(5), float_fn = QFN(6),
 		create_fn = QFN(7), rel_fn = QFN(8), bnds_fn = QFN(9);
+		ST(trace_enabled, env_flag("MAK4_KAWASE_TRACE"));
+		ST(capture_enabled, env_flag("MAK4_KAWASE_CAPTURE"));
 		if (!L(mode))
 			memset(&st, 0, sizeof(st)),
 				mak4_kpc = bdn = 0,
@@ -985,6 +1018,7 @@ execute(const char *cmd, FILE *out)
 	if (EQ(cmd, "kawase-status"))
 		return mak4_kawase_report(out), 0;
 	if (EQ(cmd, "kawase-trace")) {
+		ST(trace_enabled, 1);
 		LK(slk), fprintf(out,
 		                 "%zu marked backdrop(s), oldest first:"
 		                 "\n",

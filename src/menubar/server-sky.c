@@ -45,10 +45,7 @@
 #define OS(e) gate_site(3, 3, 0x39460108u, 0x52800028u, (e))
 #define CS(e) gate_site(4, 0, 0xd503237fu, 0xd65f03c0u, (e))
 #define OG(t, e) ((t = OS(e)) ? (*t == 0x52800028u) : -1)
-#define DREM()                                                             \
-        (PCLR(),                                                           \
-         mak4_window_drag_installed() ? PTCH(dsite, P + 152, 4) : (void)0, \
-         s_dh = 0, PERR())
+#define DREM() drag_restore()
 #define EQ(s) (!strcmp(cmd, (s)))
 #define ER(m) return *err = (m), 1
 typedef uint32_t U32;
@@ -98,26 +95,37 @@ static CU32 P[] = {
 	0x1e612000, 0x1e614c00, 0x39009268, 0xb900227f, 0xd503237f, 0xd101c3ff,
 	0xa9035ff8, 0xa90457f6, 0x4ea01c0a, 0x4ea11c29, 0x4ea21c48, 0xf9422ea8,
 	0xb9420af4, 0xa9402269, 0xcb090115, 0x910012a1, 0xaa1303e0, 0x94000000,
-	0xf9400ff6, 0xb9420913, 0xf9400fe0, 0xb4000000, 0x94000000, 0xb4000048,
-	0x3944ad08, 0x12000108, 0x39009028, 0xb900203f, 0xad420101, 0x0e616821,
-	0x4e616801, 0x3c824021, 0xb9406109, 0xb9003429, 0xb9406508, 0xb9003828,
-	0xb900203f, 0x6d420400, 0x0e617800, 0x0e617821, 0xfd401802, 0xad020500,
-	0xfd003102, 0xb900203f, 0x36180168, 0x2a1503e2, 0x6f00e400, 0xaa1403e0,
-	0xaa1303e1, 0x52800003, 0x52800004, 0xd2800005, 0x52800006, 0x94000000
+	0xf9400ff6, 0xb4000248, 0xb9420913, 0xf9400fe0, 0xb4000000, 0x94000000,
+	0xb4000048, 0x3944ad08, 0x12000108, 0x39009028, 0xb900203f, 0xad420101,
+	0x0e616821, 0x4e616801, 0x3c824021, 0xb9406109, 0xb9003429, 0xb9406508,
+	0xb9003828, 0xb900203f, 0x6d420400, 0x0e617800, 0x0e617821, 0xfd401802,
+	0xad020500, 0xfd003102, 0xb900203f, 0x36180168, 0x2a1503e2, 0x6f00e400,
+	0xaa1403e0, 0xaa1303e1, 0x52800003, 0x52800004, 0xd2800005, 0x52800006,
+	0x94000000, 0x94000000, 0xf9407808, 0xb9400509, 0x11000529, 0xb9000509,
+	0xb9400509, 0x35000069, 0x52800029, 0xb9000509, 0xf9400270, 0xaa1303f1,
+	0xf2f01d91, 0xaa1303e0, 0x94000000, 0xb4000060, 0xb9402816, 0x14000002,
+	0x52800016, 0xaa1303e0, 0xaa1303e0, 0x94000000, 0xb4000080, 0x6d40a408,
+	0x6d41ac0a, 0xb9402816, 0xb4000120, 0xd503237f, 0xa9bf7bfd, 0x910003fd,
+	0x94000006, 0xb4000040, 0xb9402800, 0xa8c17bfd, 0xd50323ff, 0xd65f03c0
 };
 static CU32 M[] = { F, C, F, F, F, B, F, F, B, F, C, F, F, B, F, F, F, F, F,
                     F, F, F, F, F, F, F, B, L, F, F, 0, F, F, B, 0, F, F, F,
                     F, F, F, F, F, F, F, F, F, A, L, F, F, C, F, F, C, A, L,
                     F, F, F, F, F, F, F, F, F, F, F, F, F, F, F, F, F, F, F,
                     F, F, F, F, B, F, B, B, A, D, F, F, F, F, F, A, D, A, D,
-                    F, F, F, B, F, F, F, F, F, F, F, F, F, F, F, F, B, F, F,
-                    F, F, F, B, F, F, F, C, B, F, F, F, F, F, F, F, F, F, B };
-static const int16_t PO[] = { 0,   9,   14,  27,  34,  55,  63,  78, 96,
-                              105, 126, 156, 163, 167, 172, 181, 188 },
-		     PL[] = { 9,  5, 13, 7, 21, 8, 15, 18, 9,
-		              21, 3, 7,  4, 5,  9, 7,  10 },
-		     MO[] = { 0,  9,   14,  27,  34, -1, 55, 70, -1,
-		              88, 109, 112, 119, -1, -1, -1, 123 };
+                    F, F, F, B, F, F, F, F, F, F, F, F, F, F, F, F, B, 0, F,
+                    F, F, F, B, F, C, 0, F, C, B, F, F, 0, F, F, 0, 0, 0, 0,
+                    F, F, F, F, F, 0, 0, 0, 0, F, F, F, F, 0, 0, 0, 0, F, F,
+                    F, F, B, B, F, F, F, F, F, F, F, F, F, F, F, F, B, F, 0,
+                    F, F, F, F, B, F, F, F, 0, F, F, F, F, F, F, 0, F, F, F };
+static const int16_t PO[] = { 0,   9,   14,  27,  34,  55,  63,
+                              78,  96,  105, 126, 156, 163, 168,
+                              173, 182, 189, 199, 211, 218, 224 },
+		     PL[] = { 9, 5, 13, 7, 21, 8,  15, 18, 9, 21, 3,
+		              7, 5, 5,  9, 7,  10, 12, 7,  6, 10 },
+		     MO[] = { 0,   9,   14,  27,  34,  -1,  55,
+		              70,  -1,  88,  109, 112, 119, 124,
+		              129, 138, 145, 155, 167, 174, 180 };
 static const char *PE[] = {
 	"SkyLight companion reposition does not match",
 	"SkyLight menu-bar visibility does not match",
@@ -135,9 +143,17 @@ static const char *PE[] = {
 	"SkyLight menu bar autohide getter does not match",
 	"SkyLight dock rect getter does not match",
 	"SkyLight dock rect setter does not match",
-	"SkyLight broadcast notification poster missing"
+	"SkyLight broadcast notification poster missing",
+	"SkyLight display set changed seed does not match",
+	"SkyLight menu-bar bounds site 1 does not match",
+	"SkyLight menu-bar bounds site 2 does not match",
+	"SkyLight managed menu space bar height does not match"
 };
-typedef char chk_p[sizeof(P) == 792 && sizeof(M) == 532 &&
+typedef char chk_p[sizeof(P) == 936 && sizeof(M) == 760 &&
+                                   sizeof(PO) / sizeof(*PO) == 21 &&
+                                   sizeof(PL) / sizeof(*PL) == 21 &&
+                                   sizeof(MO) / sizeof(*MO) == 21 &&
+                                   sizeof(PE) / sizeof(*PE) == 21 &&
                                    offsetof(struct CompLit, space) == 0x50 ?
                            1 :
                            -1];
@@ -151,7 +167,7 @@ struct WaBcast {
 };
 static CU32 *stxt, *vrep, *vsp;
 static U32 *vtgt, *dsite, vsav[4], csav[4], *wa_enc, *wa_mh, *wa_ah, *wa_gd,
-	*wa_sd, *wa_bn;
+	*wa_sd, *wa_bn, *wa_mb1, *wa_mb2, *wa_smh;
 static size_t scnt, coff[3];
 static int sres, sadm, csav_ok, wa_on, dk_saved, wa_top, wa_bot, wa_sw, wa_sh;
 static uint32_t wa_did = 1u;
@@ -161,7 +177,7 @@ static float (*c_o)(void *);
 static int (*c_s)(void *), (*v_stat)(void *);
 static void (*c_w)(void *, void (^)(void *, void *)),
 	(*c_inv)(struct CompLit *, void *, void *), **csess, **vsess,
-	**wa_sess, *(*wa_camgr)(void),
+	**wa_sess, *(*wa_camgr)(void), *(*wa_dset)(void *),
 	(*wa_post)(uint32_t, const void *, unsigned long, int, double, int,
 	           const uint32_t *, int);
 static unsigned cpl, cmv, cent, cnull, trn, vans, vvis;
@@ -681,7 +697,7 @@ wa_session(void)
 static int
 wa_resolve(const char **err)
 {
-	CU32 *mt, *ca1, *pn;
+	CU32 *mt, *ca1, *pn, *ds;
 	uintptr_t ss;
 	if (!wa_enc) {
 		if (!(mt = fpat(11, 0, 0, err)))
@@ -691,10 +707,10 @@ wa_resolve(const char **err)
 	if (!wa_mh) {
 		if (!(mt = fpat(12, 0, 0, err)))
 			return 0;
-		if ((size_t)(mt - stxt) < 19 || !(ca1 = BT(mt - 12)) ||
-		    ca1 != BT(mt - 19))
+		if ((size_t)(mt - stxt) < 18 || !(ca1 = BT(mt - 11)) ||
+		    ca1 != BT(mt - 18))
 			return FAIL(err, PE[12]), 0;
-		wa_camgr = SFN(ca1), wa_mh = (U32 *)mt;
+		wa_camgr = SFN(ca1), wa_mh = (U32 *)(mt + 1);
 	}
 	if (!wa_ah) {
 		if (!(mt = fpat(13, 0, 0, err)))
@@ -720,34 +736,71 @@ wa_resolve(const char **err)
 			return FAIL(err, PE[16]), 0;
 		wa_bn = (U32 *)(mt + 1), wa_post = SFN(pn);
 	}
+	if (!wa_dset) {
+		if (!(mt = fpat(17, 0, 0, err)))
+			return 0;
+		if (!(ds = BT(mt)) || !INTXT(ds))
+			return FAIL(err, PE[17]), 0;
+		wa_dset = SFN(ds);
+	}
+	if (!wa_mb1) {
+		if (!(mt = fpat(18, 0, 0, err)))
+			return 0;
+		wa_mb1 = (U32 *)(mt + 3);
+	}
+	if (!wa_mb2) {
+		if (!(mt = fpat(19, 0, 0, err)))
+			return 0;
+		wa_mb2 = (U32 *)(mt + 5);
+	}
+	if (!wa_smh) {
+		if (!(mt = fpat(20, 0, 0, err)))
+			return 0;
+		wa_smh = (U32 *)(mt + 6);
+	}
 	return 1;
 }
 static void
 wa_notify(const float rect[4], uint32_t reason, uint32_t orient)
 {
+	static const uint32_t coord[3] = { 10u, 0u, 0u };
 	struct {
 		float r[4];
 		uint32_t reason, orient;
 	} msg;
-	void *mgr;
+	void *mgr, *ds, *seeds;
 	uint64_t seed = 0;
-	uint32_t did = wa_did ? wa_did : 1u;
+	uint32_t did = wa_did ? wa_did : 1u, cseed;
 	if (wa_camgr && (mgr = wa_camgr())) {
 		seed = __sync_add_and_fetch((uint64_t *)((char *)mgr + 0x398),
 		                            1);
 		if (!seed)
 			seed = __sync_add_and_fetch(
 				(uint64_t *)((char *)mgr + 0x398), 1);
+		ds = wa_dset ? wa_dset(mgr) : NULL;
+		if (ds) {
+			RD(ds, 0xf0, seeds);
+			if (seeds) {
+				cseed = __sync_add_and_fetch(
+					(uint32_t *)((char *)seeds + 0x4), 1);
+				if (!cseed)
+					__sync_add_and_fetch(
+						(uint32_t *)((char *)seeds +
+						             0x4),
+						1);
+			}
+		}
 	}
 	if (!wa_post)
 		return;
 	if (seed)
 		wa_post(0x7cu, &seed, sizeof(seed), 0, 0.0, 0, 0, 0);
+	wa_post(0x7fu, &did, sizeof(did), 0, 0.0, 0, 0, 0);
 	memcpy(msg.r, rect, sizeof(msg.r));
 	msg.reason = reason;
 	msg.orient = orient;
 	wa_post(0x4b1u, &msg, sizeof(msg), 0, 0.0, 0, 0, 0);
-	wa_post(0x7fu, &did, sizeof(did), 0, 0.0, 0, 0, 0);
+	wa_post(0x528u, coord, sizeof(coord), 0, 0.0, 0, 0, 0);
 	wa_post(0x51cu, 0, 0, 0, 0.0, 0, 0, 0);
 	wa_post(0x51du, 0, 0, 0, 0.0, 0, 0, 0);
 	wa_post(0x6d626863u, 0, 0, 0, 0.0, 0, 0, 0);
@@ -760,19 +813,28 @@ wa_restore(void)
 	float nr[4] = { 0 };
 	uint32_t nres = 0, nori = 2;
 	void *sess;
+	int patched = 0;
+	if (!wa_enc)
+		(void)wa_resolve(0);
 	PCLR();
 	if (wa_enc && *wa_enc != P[PO[11]])
-		PTCH(wa_enc, P + PO[11], 1), EF(PERR());
-	if (wa_mh && *wa_mh != P[PO[12]])
-		PTCH(wa_mh, P + PO[12], 1), EF(PERR());
+		patched = 1, PTCH(wa_enc, P + PO[11], 1), EF(PERR());
+	if (wa_mh && *wa_mh != P[PO[12] + 1])
+		patched = 1, PTCH(wa_mh, P + PO[12] + 1, 1), EF(PERR());
 	if (wa_ah && *wa_ah != P[PO[13] + 2])
-		PTCH(wa_ah, P + PO[13] + 2, 1), EF(PERR());
+		patched = 1, PTCH(wa_ah, P + PO[13] + 2, 1), EF(PERR());
+	if (wa_mb1 && *wa_mb1 != P[PO[18] + 3])
+		patched = 1, PTCH(wa_mb1, P + PO[18] + 3, 1), EF(PERR());
+	if (wa_mb2 && *wa_mb2 != P[PO[19] + 5])
+		patched = 1, PTCH(wa_mb2, P + PO[19] + 5, 1), EF(PERR());
+	if (wa_smh && *wa_smh != P[PO[20] + 6])
+		patched = 1, PTCH(wa_smh, P + PO[20] + 6, 1), EF(PERR());
 	if (wa_gd && ISJ(wa_gd))
-		PTCH(wa_gd, P + PO[14], 4), EF(PERR());
+		patched = 1, PTCH(wa_gd, P + PO[14], 4), EF(PERR());
 	if (wa_sd && ISJ(wa_sd))
-		PTCH(wa_sd, P + PO[15], 4), EF(PERR());
+		patched = 1, PTCH(wa_sd, P + PO[15], 4), EF(PERR());
 	if (wa_bn && ISJ(wa_bn))
-		PTCH(wa_bn, P + PO[16] + 1, 4), EF(PERR());
+		patched = 1, PTCH(wa_bn, P + PO[16] + 1, 4), EF(PERR());
 	PCLR();
 	if (dk_saved) {
 		dr = s_dk_rect;
@@ -783,9 +845,18 @@ wa_restore(void)
 		nres = dr.reason, nori = dr.orient;
 		dk_saved = 0;
 	}
-	if (wa_on)
+	if (wa_on || patched) {
+		if (nr[0] == 0.f && nr[1] == 0.f && nr[2] == 0.f &&
+		    nr[3] == 0.f) {
+			nr[0] = 0.f;
+			nr[1] = wa_sh > 0 ? (float)wa_sh : 1.f;
+			nr[2] = wa_sw > 0 ? (float)wa_sw : 0.f;
+			nr[3] = 0.f;
+			nres = 0u, nori = 2u;
+		}
 		wa_on = wa_top = wa_bot = wa_sw = wa_sh = 0,
 		wa_notify(nr, nres, nori), wa_did = 1u;
+	}
 	return first;
 }
 static const char *
@@ -802,7 +873,9 @@ wa_apply(int top, int bot, int sw, int sh)
 		s_wa_bc.r[2] = (float)sw, s_wa_bc.r[3] = (float)bot,
 		s_wa_bc.reason = 1u;
 	else
-		memset(s_wa_bc.r, 0, sizeof(s_wa_bc.r)), s_wa_bc.reason = 0u;
+		s_wa_bc.r[0] = 0.f, s_wa_bc.r[1] = sh > 0 ? (float)sh : 1.f,
+		s_wa_bc.r[2] = sw > 0 ? (float)sw : 0.f, s_wa_bc.r[3] = 0.f,
+		s_wa_bc.reason = 0u;
 	s_wa_bc.orient = 2u;
 	if ((sess = wa_session())) {
 		if (!dk_saved)
@@ -836,12 +909,35 @@ wa_apply(int top, int bot, int sw, int sh)
 	PTCH(wa_ah, &w, 1);
 	if ((err = PERR()))
 		goto fail;
+	w = 0x52800016u | ((U32)(top & 0xffffu) << 5);
+	PTCH(wa_mb1, &w, 1);
+	if ((err = PERR()))
+		goto fail;
+	PTCH(wa_mb2, &w, 1);
+	if ((err = PERR()))
+		goto fail;
+	w = 0x52800000u | ((U32)(top & 0xffffu) << 5);
+	PTCH(wa_smh, &w, 1);
+	if ((err = PERR()))
+		goto fail;
 	wa_on = 1, wa_top = top, wa_bot = bot, wa_sw = sw, wa_sh = sh;
 	wa_notify(s_wa_bc.r, s_wa_bc.reason, s_wa_bc.orient);
 	return 0;
 fail:
 	(void)wa_restore();
 	return err;
+}
+static const char *
+drag_restore(void)
+{
+	CU32 *af;
+	if (!dsite && (af = fpat(8, 0, 0, 0)) && (size_t)(af - stxt) >= 6)
+		dsite = (U32 *)(uintptr_t)(af - 4);
+	PCLR();
+	if (dsite && ISJ(dsite))
+		PTCH(dsite, P + 152, 4);
+	s_dh = 0;
+	return PERR();
 }
 int
 mak4_window_drag_installed(void)
@@ -867,9 +963,9 @@ mak4_server_cmd(const char *cmd, FILE *out, const char **err)
 	*err = 0;
 	if (EQ("retire")) {
 		if ((g = OG(t, err)) >= 0) {
-			e = g ? outputs_restore(out) : 0;
-			e2 = DREM();
 			e3 = wa_restore();
+			e2 = DREM();
+			e = g ? outputs_restore(out) : 0;
 			*err = e ? e : (e2 ? e2 : e3);
 		}
 		return 1;
@@ -911,9 +1007,9 @@ mak4_server_cmd(const char *cmd, FILE *out, const char **err)
 		return 1;
 	}
 	if (EQ("outputs-restore")) {
-		e = outputs_restore(out);
-		e2 = DREM();
 		e3 = wa_restore();
+		e2 = DREM();
+		e = outputs_restore(out);
 		*err = e ? e : (e2 ? e2 : e3);
 		return 1;
 	}
