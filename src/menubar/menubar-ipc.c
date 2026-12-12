@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,123 @@
 #include "../objc.h"
 #include "menubar-ipc.h"
 #include "remote.h"
+
+#define PC_CAP 32
+static pthread_mutex_t pc_lk = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+	CFStringRef name;
+	CFMessagePortRef port;
+	uint64_t used;
+} pc[PC_CAP];
+static uint64_t pc_clk;
+
+static CFMessagePortRef
+port_get(CFStringRef nm)
+{
+	size_t i, slot = PC_CAP, old = PC_CAP;
+	CFMessagePortRef pt;
+	CFStringRef cp;
+	if (!nm)
+		return NULL;
+	pthread_mutex_lock(&pc_lk);
+	for (i = 0; i < PC_CAP; i++) {
+		if (!pc[i].name) {
+			if (slot == PC_CAP)
+				slot = i;
+			continue;
+		}
+		if (CFEqual(pc[i].name, nm)) {
+			if (CFMessagePortIsValid(pc[i].port)) {
+				pc[i].used = ++pc_clk;
+				pt = (CFMessagePortRef)CFRetain(pc[i].port);
+				return pthread_mutex_unlock(&pc_lk), pt;
+			}
+			CFRelease(pc[i].name);
+			CFMessagePortInvalidate(pc[i].port);
+			CFRelease(pc[i].port);
+			pc[i].name = NULL, pc[i].port = NULL;
+			slot = i;
+			break;
+		}
+		if (old == PC_CAP || pc[i].used < pc[old].used)
+			old = i;
+	}
+	pthread_mutex_unlock(&pc_lk);
+	if (!(pt = CFMessagePortCreateRemote(NULL, nm)))
+		return NULL;
+	cp = CFStringCreateCopy(NULL, nm);
+	if (!cp)
+		return pt;
+	pthread_mutex_lock(&pc_lk);
+	slot = PC_CAP, old = PC_CAP;
+	for (i = 0; i < PC_CAP; i++) {
+		if (pc[i].name && CFEqual(pc[i].name, cp)) {
+			if (CFMessagePortIsValid(pc[i].port)) {
+				CFMessagePortRef ex =
+					(CFMessagePortRef)CFRetain(pc[i].port);
+				pc[i].used = ++pc_clk;
+				pthread_mutex_unlock(&pc_lk);
+				CFRelease(cp), CFRelease(pt);
+				return ex;
+			}
+			CFRelease(pc[i].name);
+			CFMessagePortInvalidate(pc[i].port);
+			CFRelease(pc[i].port);
+			pc[i].name = NULL, pc[i].port = NULL;
+			slot = i;
+			break;
+		}
+		if (!pc[i].name && slot == PC_CAP)
+			slot = i;
+		else if (pc[i].name &&
+		         (old == PC_CAP || pc[i].used < pc[old].used))
+			old = i;
+	}
+	if (slot == PC_CAP) {
+		slot = old;
+		CFRelease(pc[slot].name);
+		CFMessagePortInvalidate(pc[slot].port);
+		CFRelease(pc[slot].port);
+	}
+	pc[slot].name = cp;
+	pc[slot].port = (CFMessagePortRef)CFRetain(pt);
+	pc[slot].used = ++pc_clk;
+	pthread_mutex_unlock(&pc_lk);
+	return pt;
+}
+
+static void
+port_drop(CFStringRef nm, CFMessagePortRef bad)
+{
+	size_t i;
+	if (!nm || !bad)
+		return;
+	pthread_mutex_lock(&pc_lk);
+	for (i = 0; i < PC_CAP; i++)
+		if (pc[i].name && CFEqual(pc[i].name, nm) &&
+		    pc[i].port == bad) {
+			CFRelease(pc[i].name);
+			CFMessagePortInvalidate(pc[i].port);
+			CFRelease(pc[i].port);
+			pc[i].name = NULL, pc[i].port = NULL;
+			break;
+		}
+	pthread_mutex_unlock(&pc_lk);
+}
+
+__attribute__((destructor)) static void
+port_cache_fini(void)
+{
+	size_t i;
+	pthread_mutex_lock(&pc_lk);
+	for (i = 0; i < PC_CAP; i++) {
+		if (pc[i].name)
+			CFRelease(pc[i].name), pc[i].name = NULL;
+		if (pc[i].port)
+			CFRelease(pc[i].port), pc[i].port = NULL;
+	}
+	pthread_mutex_unlock(&pc_lk);
+}
 
 #define U8D(o) MSG1(id, (o), "dataUsingEncoding:", unsigned long, 4)
 #define JS(s, o)                                                           \
@@ -58,19 +176,38 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 		*rep = NULL;
 	if (!nm)
 		return rep ? kCFMessagePortTransportError : 0;
-	pt = CFMessagePortCreateRemote(NULL, nm);
-	if (rel)
-		CFRelease(nm);
-	if (!pt)
-		return 0;
 	if (bl > SIZE_MAX - 2 || al > SIZE_MAX - bl - 2 ||
 	    al + bl + 2 > LONG_MAX ||
 	    !(req = CFDataCreateMutable(NULL, (CFIndex)(n = al + bl + 2))))
-		return CFRelease(pt), rep ? kCFMessagePortTransportError : 0;
+		return rel ? CFRelease(nm) : (void)0,
+		       rep ? kCFMessagePortTransportError : 0;
 	CFDataSetLength(req, (CFIndex)n), p = CFDataGetMutableBytePtr(req);
 	memcpy(p, c, al + 1), memcpy(p + al + 1, a, bl + 1);
+	if (!(pt = port_get(nm)))
+		return CFRelease(req), rel ? CFRelease(nm) : (void)0, 0;
 	r = CFMessagePortSendRequest(pt, 0, req, rep ? 5 : 0, rep ? 15 : 0,
 	                             rep ? kCFRunLoopDefaultMode : NULL, rep);
+	if (r == kCFMessagePortSuccess) {
+		if (!CFMessagePortIsValid(pt))
+			port_drop(nm, pt);
+	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(pt)) {
+		if (rep && *rep)
+			CFRelease(*rep), *rep = NULL;
+		port_drop(nm, pt), CFRelease(pt);
+		if (!(pt = port_get(nm)))
+			return CFRelease(req), rel ? CFRelease(nm) : (void)0,
+			       0;
+		r = CFMessagePortSendRequest(
+			pt, 0, req, rep ? 5 : 0, rep ? 15 : 0,
+			rep ? kCFRunLoopDefaultMode : NULL, rep);
+		if (r == kCFMessagePortIsInvalid ||
+		    r == kCFMessagePortTransportError ||
+		    !CFMessagePortIsValid(pt))
+			port_drop(nm, pt);
+	} else if (r == kCFMessagePortTransportError)
+		port_drop(nm, pt);
+	if (rel)
+		CFRelease(nm);
 	CFRelease(req), CFRelease(pt);
 	if (!rep)
 		return r == kCFMessagePortSuccess;
@@ -184,13 +321,29 @@ mak4_remote_decode(id t)
 static int
 shost(int kind, id d)
 {
-	CFMessagePortRef h = CFMessagePortCreateRemote(
-		NULL, (CFStringRef)mak4_remote_channel("org.mak4.panel.host"));
+	CFStringRef ch =
+		(CFStringRef)mak4_remote_channel("org.mak4.panel.host");
+	CFMessagePortRef h = port_get(ch);
 	SInt32 r;
 	if (!h)
 		return 0;
 	r = CFMessagePortSendRequest(h, kind, (CFDataRef)d, .01, 0, NULL,
 	                             NULL);
+	if (r == kCFMessagePortSuccess) {
+		if (!CFMessagePortIsValid(h))
+			port_drop(ch, h);
+	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(h)) {
+		port_drop(ch, h), CFRelease(h);
+		if (!(h = port_get(ch)))
+			return 0;
+		r = CFMessagePortSendRequest(h, kind, (CFDataRef)d, .01, 0,
+		                             NULL, NULL);
+		if (r == kCFMessagePortIsInvalid ||
+		    r == kCFMessagePortTransportError ||
+		    !CFMessagePortIsValid(h))
+			port_drop(ch, h);
+	} else if (r == kCFMessagePortTransportError)
+		port_drop(ch, h);
 	return CFRelease(h), r == kCFMessagePortSuccess;
 }
 

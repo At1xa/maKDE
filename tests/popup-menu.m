@@ -66,6 +66,31 @@ static __weak id sender;
 }
 @end
 
+@interface LazyCountDelegate : NSObject<NSMenuDelegate>
+@property(nonatomic, weak) NSMenu *expected;
+@property(nonatomic, copy) NSArray<NSString *> *titles;
+@property(nonatomic, strong) PopupTarget *target;
+@property(nonatomic) unsigned counts, updates;
+@end
+@implementation LazyCountDelegate
+- (NSInteger)numberOfItemsInMenu:(NSMenu *)menu {
+	CHECK(menu == self.expected);
+	self.counts++;
+	return (NSInteger)self.titles.count;
+}
+- (BOOL)menu:(NSMenu *)menu updateItem:(NSMenuItem *)item
+    atIndex:(NSInteger)index shouldCancel:(BOOL)shouldCancel {
+	(void)shouldCancel;
+	CHECK(menu == self.expected);
+	self.updates++;
+	item.title = self.titles[(NSUInteger)index];
+	item.target = self.target;
+	item.action = @selector(invoke:);
+	item.enabled = YES;
+	return YES;
+}
+@end
+
 static NSMenu *
 makeMenu(NSString *title, int count)
 {
@@ -253,6 +278,76 @@ forwarding(void)
 }
 
 static void
+lazy_count_submenu(void)
+{
+	NSMenu *source = [NSMenu new], *childA = [NSMenu new], *childB = [NSMenu new];
+	NSMenu *shown, *subA, *subB;
+	NSMenuItem *itA, *itB;
+	NSObject *popup;
+	PopupTarget *target = [PopupTarget new];
+	LazyCountDelegate *delA = [LazyCountDelegate new], *delB = [LazyCountDelegate new];
+	unsigned prev;
+
+	source.autoenablesItems = NO;
+	childA.autoenablesItems = NO;
+	childB.autoenablesItems = NO;
+	delA.expected = childA;
+	delA.titles = @[@"One", @"Two"];
+	delA.target = target;
+	childA.delegate = delA;
+	delB.expected = childB;
+	delB.titles = @[@"Solo"];
+	delB.target = target;
+	childB.delegate = delB;
+	itA = [source addItemWithTitle:@"LazyA" action:NULL keyEquivalent:@""];
+	itA.submenu = childA;
+	itB = [source addItemWithTitle:@"LazyB" action:NULL keyEquivalent:@""];
+	itB.submenu = childB;
+
+	popup = mak4_popup_menu_create(source, [source copy]);
+	CHECK(popup);
+	shown = mak4_popup_menu_display(popup);
+	subA = [shown itemAtIndex:0].submenu;
+	subB = [shown itemAtIndex:1].submenu;
+	CHECK(subA && subA != childA && subB && subB != childB);
+	CHECK([subA.delegate respondsToSelector:@selector(menuNeedsUpdate:)]);
+	CHECK(![subA.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
+	CHECK(delA.counts == 0 && delA.updates == 0);
+
+	[subA update];
+	CHECK(subA.numberOfItems == 2 &&
+	    [[subA itemAtIndex:0].title isEqual:@"One"] &&
+	    [[subA itemAtIndex:1].title isEqual:@"Two"]);
+	CHECK(![subA.delegate respondsToSelector:@selector(menuNeedsUpdate:)]);
+	CHECK([subA.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
+
+	delA.titles = @[@"Alpha", @"Beta", @"Gamma"];
+	[subA update];
+	CHECK(subA.numberOfItems == 3 &&
+	    [[subA itemAtIndex:0].title isEqual:@"Alpha"] &&
+	    [[subA itemAtIndex:1].title isEqual:@"Beta"] &&
+	    [[subA itemAtIndex:2].title isEqual:@"Gamma"]);
+
+	delA.titles = @[@"Delta"];
+	[subA.delegate menuNeedsUpdate:subA];
+	CHECK(subA.numberOfItems == 1 &&
+	    [[subA itemAtIndex:0].title isEqual:@"Delta"]);
+
+	prev = actions;
+	[subA performActionForItemAtIndex:0];
+	CHECK(actions == prev + 1 && sender == [childA itemAtIndex:0]);
+
+	CHECK([subB.delegate respondsToSelector:@selector(menuNeedsUpdate:)]);
+	CHECK(![subB.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
+	CHECK([subB.delegate numberOfItemsInMenu:subB] == 1 && delB.counts == 1 &&
+	    childB.numberOfItems == 1);
+	CHECK(![subB.delegate respondsToSelector:@selector(menuNeedsUpdate:)]);
+	CHECK([subB.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
+	[subB update];
+	CHECK(subB.numberOfItems == 1 && [[subB itemAtIndex:0].title isEqual:@"Solo"]);
+}
+
+static void
 reentrant(void)
 {
 	NSMenu *source = [NSMenu new], *shown;
@@ -358,6 +453,7 @@ main(void)
 		test_app_init(0);
 		mapping();
 		forwarding();
+		lazy_count_submenu();
 		reentrant();
 		cleanup();
 		bottom_present();

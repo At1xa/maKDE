@@ -1,5 +1,6 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dirent.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <limits.h>
@@ -227,32 +228,75 @@ apply(pid_t pid, const char *nm, const char *cmd)
 		}
 	}
 	if ((rc = sctl(sel, pid, cmd, arg, rep, sizeof(rep), eb, sizeof(eb))) <
-	    0)
-		goto fail;
-	if (!rc) {
-		if (EQ(cmd, "restore") && o.state != MAK4_OWNER_LOADED &&
-		    unsent(&o, nm, cmd, 0, ""))
-			return 1;
-		if (EQ(cmd, "set") || EQ(cmd, "inspect")) {
-			char leb[512] = "";
-			int lr = mak4_inject_run(pid, sel, "", "", tok, "", "",
-			                         0, NULL, 0, leb, sizeof(leb));
-			if (EQ(cmd, "set") && need_offer && !offered && !lr)
-				offered = offer(pid, nm, sel, tok, svc, 1);
-			if ((rc = sctl(sel, pid, cmd, arg, rep, sizeof(rep),
-			               eb, sizeof(eb))) < 0)
-				goto fail;
-			if (!rc &&
-			    (lr ? (snprintf(eb, sizeof(eb), "%s", leb), 1) :
-			          mak4_inject_run(pid, sel, cmd, arg, tok, "",
-			                          CFG->ent, 0, rep,
-			                          sizeof(rep), eb,
-			                          sizeof(eb))))
-				goto fail;
-		} else if (mak4_inject_run(pid, sel, cmd, "", "", "", CFG->ent,
-		                           EQ(cmd, "refresh"), rep,
-		                           sizeof(rep), eb, sizeof(eb))) {
+	    0) {
+		if (rc != kCFMessagePortIsInvalid)
 			goto fail;
+		rc = 0;
+		eb[0] = '\0';
+	}
+	if (!rc) {
+		if (EQ(cmd, "restore") && o.state != MAK4_OWNER_LOADED) {
+			DIR *dp = opendir(sdir);
+			if (dp) {
+				struct dirent *de;
+				char pfx[64], cand[PATH_MAX];
+				size_t pl = (size_t)snprintf(pfx, sizeof(pfx),
+				                             "%s-", CFG->rt);
+				while ((de = readdir(dp))) {
+					size_t dl = strlen(de->d_name);
+					int n;
+					if (dl <= pl + 6 ||
+					    strncmp(de->d_name, pfx, pl) ||
+					    strcmp(de->d_name + dl - 6,
+					           ".dylib"))
+						continue;
+					n = snprintf(cand, sizeof(cand),
+					             "%s/%s", sdir,
+					             de->d_name);
+					if (n < 0 ||
+					    (size_t)n >= sizeof(cand) ||
+					    EQ(cand, sel))
+						continue;
+					rc = sctl(cand, pid, cmd, arg, rep,
+					          sizeof(rep), eb, sizeof(eb));
+					if (rc > 0)
+						break;
+					rc = 0;
+					eb[0] = '\0';
+				}
+				closedir(dp);
+			}
+			if (rc <= 0 && unsent(&o, nm, cmd, 0, ""))
+				return unlink(rec), 1;
+		}
+		if (!rc) {
+			if (EQ(cmd, "set") || EQ(cmd, "inspect")) {
+				char leb[512] = "";
+				int lr = mak4_inject_run(pid, sel, "", "", tok,
+				                         "", "", 0, NULL, 0,
+				                         leb, sizeof(leb));
+				if (EQ(cmd, "set") && need_offer && !offered &&
+				    !lr)
+					offered = offer(pid, nm, sel, tok, svc,
+					                1);
+				if ((rc = sctl(sel, pid, cmd, arg, rep,
+				               sizeof(rep), eb, sizeof(eb))) <
+				    0)
+					goto fail;
+				if (!rc &&
+				    (lr ? (snprintf(eb, sizeof(eb), "%s", leb),
+				           1) :
+				          mak4_inject_run(pid, sel, cmd, arg,
+				                          tok, "", CFG->ent, 0,
+				                          rep, sizeof(rep), eb,
+				                          sizeof(eb))))
+					goto fail;
+			} else if (mak4_inject_run(
+					   pid, sel, cmd, "", "", "", CFG->ent,
+					   EQ(cmd, "refresh"), rep,
+					   sizeof(rep), eb, sizeof(eb))) {
+				goto fail;
+			}
 		}
 	}
 	ok = !strncmp(rep, "PASS:", 5);
@@ -268,8 +312,12 @@ apply(pid_t pid, const char *nm, const char *cmd)
 	}
 	return printf("%s [%d]: %s", nm, (int)pid, rep), fflush(stdout), ok;
 fail:
-	if (unsent(&o, nm, cmd, !strncmp(eb, "runtime unavailable:", 20), eb))
+	if (unsent(&o, nm, cmd, !strncmp(eb, "runtime unavailable:", 20),
+	           eb)) {
+		if (EQ(cmd, "restore"))
+			unlink(rec);
 		return 1;
+	}
 	if (mak4_owner_wait_exit(pid))
 		return printf("%s [%d]: PASS: exited before the runtime "
 		              "command.\n",

@@ -67,7 +67,7 @@ static char skey[64 * 48 + 1];
 static CFMutableArrayRef obs;
 static double ht, stx;
 static int ins, fp, ov, pend;
-static struct mak4_hook thk;
+static struct mak4_hook thk, mhk;
 static size_t rb, ln, obn, att;
 static CFMessagePortRef ctl;
 static struct {
@@ -187,11 +187,16 @@ track(id v, long idx)
 			MV1(m, "performActionForItemAtIndex:", long, pos);
 		return;
 	}
-	MV(sc, "update"), sn = mak4_copy(sc), sh = PM(create)(sc, sn);
+	sn = mak4_copy(sc), sh = PM(create)(sc, sn);
 	if (CFRelease(sn), !sh)
 		FAIL("Cannot create popup menu");
 	mn = PM(display)(sh);
-	disp = is_help_menu(sc) ? help_prepare(mn, &tk) : mn;
+	if (is_help_menu(sc)) {
+		PM(prepare)(mn);
+		disp = help_prepare(mn, &tk);
+	} else {
+		disp = mn;
+	}
 	MS(present)(sh, sc, disp);
 	ms = MC("NSScreen", "mainScreen"), scr = VD(v)->screenFrame;
 	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr,
@@ -215,8 +220,6 @@ track(id v, long idx)
 		now = mak4_uptime(), tm.dms = (tm.dl - tm.pr) * 1e3,
 		tm.pms = (now - tm.dl) * 1e3, tm.tms = (now - tm.pr) * 1e3,
 		tm.mms = fmax(tm.tms, tm.mms), tm.op++, tm.pr = -1;
-	if (disp != mn)
-		PM(prepare)(mn);
 	PM(present)(disp, RX(e->rect) + bs.origin.x, eg, (int)top);
 }
 static CGRect
@@ -442,17 +445,18 @@ static int
 ready(void)
 {
 	return !ins && !S_.view && PH(remove)() && NE(remove)() &&
-	       mak4_hook_remove(&thk) && mak4_menu_model_clear() &&
-	       PM(clear)() && NT(clear)();
+	       mak4_hook_remove(&thk) && mak4_hook_remove(&mhk) &&
+	       mak4_menu_model_clear() && PM(clear)() && NT(clear)();
 }
 static void
 restore(int kc)
 {
 	id *sl[] = { &vs, &cfg, &mdl, &fnt, &pub }, v;
 	size_t i, cn;
-	PH(remove)(), ins ? publish(1, 1) : (void)0;
+	MS(cancel)(1), PH(remove)(), mak4_popup_anchor_clear();
+	ins ? publish(1, 1) : (void)0;
 	NT(restore)(), ins = ov = skey[0] = 0;
-	NE(remove)(), mak4_hook_remove(&thk);
+	NE(remove)(), mak4_hook_remove(&thk), mak4_hook_remove(&mhk);
 	if (obs) {
 		for (i = 0, cn = CNT((id)obs); i + 1 < cn; i += 2)
 			MV1(AT((id)obs, i), "removeObserver:", id,
@@ -479,6 +483,13 @@ mtitle(id o, SEL s, id t)
 		sched();
 }
 static void
+mmenu(id o, SEL s, id m)
+{
+	((void (*)(id, SEL, id))mhk.original)(o, s, m);
+	if (ins && o == NSApp)
+		sched();
+}
+static void
 note(int a, id n)
 {
 	id o = MID(n, "object");
@@ -487,7 +498,7 @@ note(int a, id n)
 	a == 3 ? layout() : (void)0, a == 3 || a == 4 ? RETON() : (void)0;
 	a == 0 || a == 4 ? vis(ACT()) :
 	a < 3            ? vis(a == 1) :
-	a == 5           ? (ASN(&pub, 0), ACT() ? vis(1) : publish(0, 0)) :
+	a == 5 ? (ASN(&pub, 0), flush(), ACT() ? vis(1) : publish(0, 0)) :
 	a == 6 && (mak4_eqs(o, "0") || mak4_eqs(o, "1")) ?
 		 ((ov = mak4_eqs(o, "1")) ? MS(cancel)(0) :
 		                            (RETON(), vis(ACT()))) :
@@ -529,7 +540,9 @@ run(const char *cmd, const char *arg, char *tx)
 	struct Mak4PopupHold h;
 	if (pend) {
 		if (!mak4_unload_rearm(&pend))
-			return "ERROR: menu runtime unloading.\n";
+			return EQ("restore") ?
+			               "PASS: menu runtime unloading.\n" :
+			               "ERROR: menu runtime unloading.\n";
 		if (!ctl || !CFMessagePortIsValid(ctl))
 			mak4_rel((id)ctl),
 				ctl = mak4_menu_control_listen(
@@ -574,7 +587,10 @@ run(const char *cmd, const char *arg, char *tx)
 				                               NAN;
 		return "PASS: source layout applied.\n";
 	}
-	if (EQ("restore"))
+	if (EQ("restore")) {
+		if ((lv = (void (^)(void))mak4_assoc(NSApp, RKEY)) &&
+		    lv != rblk)
+			lv();
 		return restore(2),
 		       snprintf(
 			       tx, 2048,
@@ -582,6 +598,7 @@ run(const char *cmd, const char *arg, char *tx)
 			       "lifecycle restored, nativeTitleWindows=%lu.\n",
 			       NT(windows)()),
 		       tx;
+	}
 	if (EQ("set")) {
 		pd = SF(read)(MSG1(id, STR(arg),
 		                   "stringByAppendingPathComponent:", id,
@@ -616,6 +633,9 @@ run(const char *cmd, const char *arg, char *tx)
 		}
 		mak4_hook_admit(&thk, "NSMenu", "setTitle:", "v24@0:8@16", 0,
 		                1, (IMP)mtitle);
+		mak4_hook_admit(&mhk, "NSApplication",
+		                "setMainMenu:", "v24@0:8@16", 0, 1,
+		                (IMP)mmenu);
 		RETON(), layout();
 	} else if (!EQ("verify"))
 		return "ERROR: unknown menu preview command.\n";

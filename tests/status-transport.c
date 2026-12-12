@@ -109,9 +109,15 @@ static void command(const char *verb, const char *argument) {
 		bindowner();
 		return;
 	}
+	if (!strcmp(verb, "abrupt")) {
+		_exit(0);
+	}
 	if (!strcmp(verb, "finish")) {
-		mak4_status_owner_stop(owner); owner = NULL;
-		dispatch_async(dispatch_get_main_queue(), ^{ exit(0); });
+		mak4_status_owner_stop(owner);
+		owner = NULL;
+		dispatch_async(dispatch_get_main_queue(), ^{
+		  exit(0);
+		});
 		return;
 	}
 	if (!strcmp(verb, "remote-pixels-retry")) {
@@ -233,28 +239,68 @@ static void pressurehost(void) {
 	});
 }
 
-static void ownerfinished(void) {
-	poll_main(1, ^int { return !offers; }, ^{
-		require(metadata == 6, "owner metadata stream");
-		mach_port_deallocate(mach_task_self(), returnedcontrol);
-		returnedcontrol = MACH_PORT_NULL;
-		mak4_status_host_forget(host, child);
-		require(mak4_status_host_command(host, ownername, "remote-input", "") == -1, "endpoint absent");
-		close(inputfd); close(outputfd);
-		if (ownerstarts < 2) { startowner(); offer(); return; }
-		mak4_status_host_stop(host);
-		dispatch_source_cancel(pixelsource);
-		Block_release(pixelhandler);
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-			require(retrycalls == 1, "coalesced local pixel retry");
-			puts("PASS: two sandbox profiles, control/pixel restart, publisher restart and bidirectional queue recovery");
-			exit(0);
+static void
+ownerfinished(void)
+{
+	poll_main(
+		1,
+		^int {
+		  return !offers;
+		},
+		^{
+		  require(metadata == 6, "owner metadata stream");
+		  if (ownerstarts == 2) {
+			  require(!mak4_status_host_accepts(host, child,
+			                                    returnedcontrol),
+			          "exited owner rejected by accepts");
+			  require(!mak4_status_host_has_pid(host, child) &&
+			                  !mak4_status_host_has(host,
+			                                        ownername),
+			          "exited owner rejected by liveness");
+			  require(!mak4_status_host_retry(host, child,
+			                                  returnedcontrol, 11),
+			          "exited owner rejected by retry");
+			  require(mak4_status_host_command(host, ownername,
+			                                   "remote-input",
+			                                   "") == 0,
+			          "exited owner rejected by command");
+		  }
+		  mach_port_deallocate(mach_task_self(), returnedcontrol);
+		  returnedcontrol = MACH_PORT_NULL;
+		  mak4_status_host_forget(host, child);
+		  require(mak4_status_host_command(host, ownername,
+		                                   "remote-input", "") == -1,
+		          "endpoint absent");
+		  close(inputfd);
+		  close(outputfd);
+		  if (ownerstarts < 2) {
+			  startowner();
+			  offer();
+			  return;
+		  }
+		  mak4_status_host_stop(host);
+		  dispatch_source_cancel(pixelsource);
+		  Block_release(pixelhandler);
+		  dispatch_after(
+			  dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
+			  dispatch_get_main_queue(), ^{
+			    require(retrycalls == 1,
+			            "coalesced local pixel retry");
+			    puts("PASS: two sandbox profiles, control/pixel "
+			         "restart, publisher restart and "
+			         "bidirectional queue recovery");
+			    exit(0);
+			  });
 		});
-	});
 }
 
-static void finish(void) {
-	require(mak4_status_host_command(host, ownername, "finish", "") == 1, "finish fixture owner");
+static void
+finish(void)
+{
+	require(mak4_status_host_command(
+			host, ownername,
+			ownerstarts == 2 ? "abrupt" : "finish", "") == 1,
+	        "finish fixture owner");
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
 		require(test_wait_pid(child) == 0, "owner clean exit");
 		dispatch_async(dispatch_get_main_queue(), ^{ ownerfinished(); });

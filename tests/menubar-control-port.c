@@ -10,6 +10,7 @@
 extern char **environ;
 static pid_t owner;
 static unsigned calls;
+static CFMessagePortRef srv_port;
 
 static void
 cleanup(void)
@@ -25,8 +26,14 @@ command(const char *verb, const char *argument)
 {
 	static char reply[1024];
 
+	if (!strcmp(verb, "close")) {
+		if (srv_port)
+			CFMessagePortInvalidate(srv_port);
+		return "PASS: closed.\n";
+	}
 	snprintf(reply, sizeof(reply), "%s %u %s %s",
-	    pthread_main_np() ? "main" : "worker", ++calls, verb, argument);
+	         pthread_main_np() ? "main" : "worker", ++calls, verb,
+	         argument);
 	return strcmp(verb, "null") ? reply : NULL;
 }
 
@@ -73,16 +80,18 @@ main(int argc, char **argv)
 	char *child[] = {argv[0], "serve", NULL};
 	posix_spawn_file_actions_t actions;
 	struct pollfd ready;
-	CFMessagePortRef port;
 	CFDataRef reply;
 	char byte, expected[1024];
 	int pipes[2], i;
 
 	if (argc == 2 && !strcmp(argv[1], "serve")) {
-		port = mak4_menu_control_listen((const void *)&main, command);
-		CHECK(port && write(STDOUT_FILENO, "R", 1) == 1);
+		srv_port =
+			mak4_menu_control_listen((const void *)&main, command);
+		CHECK(srv_port && write(STDOUT_FILENO, "R", 1) == 1);
 		CFRunLoopRun();
-		CFMessagePortInvalidate(port); CFRelease(port);
+		CFMessagePortInvalidate(srv_port);
+		CFRelease(srv_port);
+		srv_port = NULL;
 		return 0;
 	}
 	CHECK(argc == 1);
@@ -111,9 +120,14 @@ main(int argc, char **argv)
 		snprintf(expected, sizeof(expected), "main %d %s %s", i + 1, verbs[i], arguments[i]);
 		check_reply(reply, expected);
 	}
-	CHECK(mak4_control_send_image(argv[0], owner, "null", "", &reply) == 1);
+	CHECK(mak4_control_send_image(argv[0], owner, "null", "", &reply) ==
+	      1);
 	check_reply(reply, "ERROR: menu runtime returned no reply.\n");
-	i = owner; cleanup();
+	CHECK(mak4_control_send_image(argv[0], owner, "close", "", &reply) ==
+	      1);
+	check_reply(reply, "PASS: closed.\n");
+	i = owner;
+	cleanup();
 	CHECK(!mak4_control_send_image(argv[0], i, "verify", "", &reply) && !reply);
 	puts("PASS: UTF-8 names, framing rejection, null replies, main-thread delivery and endpoint removal with owner exit");
 	return 0;

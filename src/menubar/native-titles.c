@@ -210,6 +210,7 @@ mak4_native_titles_restore(void)
 int
 mak4_native_titles_clear(void)
 {
-	return !NT.act && !hk[0].method && !hk[1].method && !hk[2].method &&
-	       !hs;
+	if (NT.act)
+		return 0;
+	return mak4_hook_table_remove(hk, 3) && !hs;
 }

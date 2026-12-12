@@ -49,6 +49,7 @@ struct endpoint {
 	struct endpoint *next;
 	char *name;
 	pid_t pid;
+	int pidver;
 	uint64_t birth;
 	mach_port_t ctl;
 	int pending, retry, refresh;
@@ -80,6 +81,7 @@ struct received {
 	} m;
 	char *cmd, *arg;
 	pid_t pid;
+	int pidver;
 	mach_port_t ctl;
 };
 static uint8_t hlut[256][256];
@@ -107,7 +109,7 @@ smsg(mach_msg_header_t *h)
 }
 
 static int
-audit_ok(mach_msg_header_t *h, pid_t *pid)
+audit_ok(mach_msg_header_t *h, pid_t *pid, int *pidver)
 {
 	mach_msg_audit_trailer_t *a =
 		(void *)((unsigned char *)h + round_msg(h->msgh_size));
@@ -119,7 +121,10 @@ audit_ok(mach_msg_header_t *h, pid_t *pid)
 	    a->msgh_trailer_size < sizeof(*a) ||
 	    audit_token_to_euid(a->msgh_audit) != geteuid())
 		return 0;
-	return *pid = audit_token_to_pid(a->msgh_audit), 1;
+	*pid = audit_token_to_pid(a->msgh_audit);
+	if (pidver)
+		*pidver = audit_token_to_pidversion(a->msgh_audit);
+	return 1;
 }
 
 size_t
@@ -251,7 +256,7 @@ mak4_status_receive_pixels(mach_port_t pt, mach_msg_timeout_t to, pid_t *ow,
 	    f->body.msgh_descriptor_count == 1 &&
 	    f->surface.type == MACH_MSG_PORT_DESCRIPTOR &&
 	    f->surface.disposition == MACH_MSG_TYPE_PORT_SEND &&
-	    audit_ok(&m.hdr, &pid) &&
+	    audit_ok(&m.hdr, &pid, NULL) &&
 	    (*sf = IOSurfaceLookupFromMachPort(f->surface.name))) {
 		if (IOSurfaceGetPixelFormat(*sf) == BGRA) {
 			*ow = pid, *id = f->identity, kr = KERN_SUCCESS;
@@ -381,16 +386,21 @@ find_ep(struct mak4_status_host *h, pid_t pid, mach_port_t ctl, const char *nm,
 static kern_return_t
 spkt(mach_port_t dst, mach_port_t rcv, const char *c, const char *a)
 {
-	struct packet p = { 0 };
+	struct packet p;
 	size_t al = strlen(c) + 1, bl = strlen(a) + 1;
+	size_t used, total;
 	if (al > PKT_CAP || bl > PKT_CAP - al)
 		return KERN_INVALID_ARGUMENT;
+	used = sizeof(p.hdr) + sizeof(p.len) + al + bl;
+	total = round_msg(used);
 	p.len = (uint32_t)(al + bl);
 	memcpy(p.bytes, c, al), memcpy(p.bytes + al, a, bl);
+	if (total > used)
+		memset(p.bytes + al + bl, 0, total - used);
 	p.hdr = (mach_msg_header_t){
 		MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
 		               rcv ? MACH_MSG_TYPE_MAKE_SEND : 0),
-		round_msg(sizeof(p.hdr) + sizeof(p.len) + al + bl),
+		(mach_msg_size_t)total,
 		dst,
 		rcv,
 		0,
@@ -414,7 +424,7 @@ dpkt(mach_msg_header_t *hdr, struct received *r)
 	    sep < p->bytes + p->len - 1 &&
 	    memchr(sep + 1, 0, (size_t)(p->bytes + p->len - sep - 1)) ==
 	            p->bytes + p->len - 1 &&
-	    audit_ok(hdr, &r->pid)) {
+	    audit_ok(hdr, &r->pid, &r->pidver)) {
 		r->cmd = p->bytes, r->arg = sep + 1;
 		r->ctl = hdr->msgh_remote_port, hdr->msgh_remote_port = 0;
 		kr = KERN_SUCCESS;
@@ -426,7 +436,8 @@ static kern_return_t
 rpkt(mach_port_t pt, mach_msg_timeout_t to, struct received *r)
 {
 	kern_return_t kr;
-	memset(r, 0, sizeof(*r));
+	memset(&r->m.pkt.hdr, 0, sizeof(r->m.pkt.hdr) + sizeof(r->m.pkt.len));
+	r->cmd = NULL, r->arg = NULL, r->pid = 0, r->pidver = 0, r->ctl = 0;
 	kr = mach_msg(&r->m.pkt.hdr, RCVO, 0, sizeof(r->m), pt, to, 0);
 	return kr ? kr : dpkt(&r->m.pkt.hdr, r);
 }
@@ -500,7 +511,7 @@ enroll(struct mak4_status_host *h, struct received *r, int async)
 	}
 	if (EQ(r->cmd, "confirm")) {
 		ep = find_ep(h, r->pid, r->ctl, r->arg, 1);
-		if (!ep || ep->birth != BTH(r->pid) ||
+		if (!ep || ep->pidver != r->pidver ||
 		    spkt(r->ctl, 0, "bound", r->arg))
 			goto ul;
 		drop_m(h, r->pid, 0, ep), ep->pending = 0, cp = ep->pid;
@@ -531,7 +542,8 @@ enroll(struct mak4_status_host *h, struct received *r, int async)
 			drop_ep(c);
 	if (pd >= 64 || !(ep = calloc(1, sizeof(*ep))))
 		goto ul;
-	ep->name = strdup(r->arg), ep->birth = BTH(r->pid);
+	ep->name = strdup(r->arg), ep->pidver = r->pidver,
+	ep->birth = BTH(r->pid);
 	if (!ep->name || !ep->birth ||
 	    spkt(r->ctl, h->pixels, "ready", r->arg)) {
 		free(ep->name), free(ep);
@@ -564,7 +576,7 @@ drainh(struct mak4_status_host *h, int async)
 			LK(h);
 			ep = h->stopped ? NULL :
 			                  find_ep(h, pid, r.ctl, NULL, 0);
-			ok = ep && ep->birth == BTH(pid);
+			ok = ep && ep->pidver == r.pidver;
 			if (ok && async) {
 				cm = strdup(r.cmd), ag = strdup(r.arg);
 				if (cm && ag)
@@ -791,8 +803,9 @@ static void *
 oinp(void *msg, CFIndex sz, CFAllocatorRef al, void *ctx)
 {
 	struct mak4_status_owner *o = ctx;
-	struct received r = { 0 };
+	struct received r;
 	(void)al, ++o->refs;
+	r.cmd = NULL, r.arg = NULL, r.pid = 0, r.pidver = 0, r.ctl = 0;
 	if (sz >= (CFIndex)sizeof(mach_msg_header_t) && !dpkt(msg, &r)) {
 		if (!o->stopped && r.pid == o->pid && !r.ctl)
 			o->delivering++, o->cmd(r.cmd, r.arg), o->delivering--;
