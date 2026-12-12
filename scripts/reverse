@@ -1,9 +1,13 @@
 #!/usr/bin/env luajit
 local dir = arg[0]:match('^(.*)/') or '.'
 local R = dofile(dir .. '/research.lua')
+local proc = dofile(dir .. '/proc.lua')
 local tools = dofile(dir .. '/research-tools.lua')
 local localdir = R.localdir
 local scripts = os.getenv('MAK4_GHIDRA_SCRIPTS') or ((os.getenv('HOME') or '') .. '/ghidra_scripts')
+local repo_scripts = R.root .. '/scripts'
+local dsc_path = '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e'
+local index_order = {'WindowServer', 'WindowManager', 'Dock', 'ControlCenter', 'SkyLight', 'QuartzCore', 'HIToolbox', 'AppKit'}
 local images = {
 	SkyLight = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight',
 	AppKit = '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit',
@@ -26,8 +30,82 @@ local function toolchain()
 end
 local project = localdir .. '/projects'
 local function keys(t) local out = {}; for key in pairs(t) do out[#out + 1] = key end; table.sort(out); return out end
+local function os_build()
+	local build = R.trim(R.capture({'sw_vers', '-buildVersion'}))
+	assert(build ~= '', 'cannot determine macOS build version')
+	return build
+end
+local function script_path()
+	local out = {}
+	if proc.is_dir(repo_scripts) then out[#out + 1] = repo_scripts end
+	if scripts ~= repo_scripts and proc.is_dir(scripts) then out[#out + 1] = scripts end
+	assert(#out > 0, 'Missing Ghidra scripts directory: ' .. repo_scripts .. ' / ' .. scripts)
+	return table.concat(out, ';')
+end
 local function require_script(name)
-	assert(R.exists(scripts .. '/' .. name), 'Missing Ghidra script ' .. name .. ' in ' .. scripts .. ' (default ~/ghidra_scripts; override with MAK4_GHIDRA_SCRIPTS)')
+	assert(R.exists(repo_scripts .. '/' .. name) or R.exists(scripts .. '/' .. name),
+		'Missing Ghidra script ' .. name .. ' in ' .. repo_scripts .. ' or ' .. scripts .. ' (override with MAK4_GHIDRA_SCRIPTS)')
+end
+local function ipsw_run(args, opts)
+	toolchain()
+	assert(R.exists(ipsw), 'ipsw is missing; run scripts/reverse setup')
+	local ropts = {env = {LC_ALL = 'C'}}
+	if opts then for k, v in pairs(opts) do ropts[k] = v end end
+	if ropts.inherit == nil and ropts.capture == nil and ropts.capture_out == nil then
+		ropts.inherit = true
+	end
+	local cmd = {ipsw}
+	for _, a in ipairs(args) do cmd[#cmd + 1] = tostring(a) end
+	return proc.run(cmd, ropts)
+end
+local function demangle_swift_map(lines)
+	local uniq, seen = {}, {}
+	for _, line in ipairs(lines) do
+		for tok in line:gmatch('_?%$s[A-Za-z0-9_$.]+') do
+			if not seen[tok] then
+				seen[tok] = true
+				uniq[#uniq + 1] = tok
+			end
+		end
+	end
+	if #uniq == 0 then return {} end
+	local res = proc.run({'/usr/bin/xcrun', 'swift-demangle', '--compact'}, {
+		stdin = table.concat(uniq, '\n') .. '\n',
+		capture = true,
+	})
+	if not res.ok then return {} end
+	local map, i = {}, 1
+	for d in res.out:gmatch('[^\n]+') do
+		if uniq[i] and d ~= uniq[i] then map[uniq[i]] = d end
+		i = i + 1
+	end
+	return map
+end
+local function annotate_swift_lines(lines)
+	local map = demangle_swift_map(lines)
+	local out = {}
+	for _, line in ipairs(lines) do
+		local notes = {}
+		for tok in line:gmatch('_?%$s[A-Za-z0-9_$.]+') do
+			local d = map[tok]
+			if d and not line:find(d, 1, true) then notes[#notes + 1] = d end
+		end
+		if #notes > 0 then
+			out[#out + 1] = line .. '  ; ' .. table.concat(notes, ' | ')
+		else
+			out[#out + 1] = line
+		end
+	end
+	return out
+end
+local swift_demangler_cache
+local function swift_demangler()
+	if swift_demangler_cache == nil then
+		local r = proc.run({'/usr/bin/xcrun', '--find', 'swift-demangle'}, {capture = true, capture_err = true})
+		local p = r.ok and R.trim(r.out) or ''
+		swift_demangler_cache = (p ~= '' and R.exists(p)) and p or false
+	end
+	return swift_demangler_cache or nil
 end
 local function headless(argv, log, memory)
 	toolchain()
@@ -38,20 +116,24 @@ local function headless(argv, log, memory)
 		'-cp', ghidra .. '/Ghidra/Framework/Utility/lib/Utility.jar',
 		'ghidra.Ghidra', 'ghidra.app.util.headless.AnalyzeHeadless', argv)
 	R.mkdir(R.dirname(log)); print('Ghidra log: ' .. log); io.flush()
-	local _, code = R.run(command, {cwd = R.root, out = log, err = log, check = false})
+	local env
+	local demangler = swift_demangler()
+	if demangler then env = {GHIDRA_SWIFT_DEMANGLER = demangler} end
+	local r = proc.run(command, {cwd = R.root, out = log, merge_err = true, env = env})
 	local text = R.read(log)
-	assert(code == 0 and not text:find('ERROR ', 1, true) and not text:find('DECOMPILATION FAILED:', 1, true), 'Ghidra failed; inspect ' .. log)
 	assert(not text:find('REPORT: Analysis timed out', 1, true), 'Ghidra analysis timed out; saved imports may be used for selective exports: ' .. log)
+	assert(r.code == 0 and not text:find('ERROR ', 1, true) and not text:find('DECOMPILATION FAILED:', 1, true), 'Ghidra failed; inspect ' .. log)
 end
 local function setup()
 	tools.ensure(localdir, 'java')
 	tools.ensure(localdir, 'ghidra')
+	tools.patch_swift_cspec(localdir)
 	tools.ensure(localdir, 'ipsw')
 	tools.ensure(localdir, 'reva')
 	tools.install_reva(localdir)
 end
 local function extract()
-	local cache = '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e'
+	local cache = dsc_path
 	assert(R.exists(cache), 'This workflow currently expects an arm64e macOS dyld cache')
 	local output = localdir .. '/binaries'
 	R.mkdir(project); R.mkdir(output)
@@ -61,14 +143,15 @@ local function extract()
 		for _, name in ipairs(keys(images)) do
 			local binary = output .. '/' .. name
 			if R.exists(binary) then R.run({'/bin/rm', '-f', binary}) end
-			R.run({ipsw, 'dyld', 'extract', cache, images[name], '-o', output})
+			local r = ipsw_run({'dyld', 'extract', cache, images[name], '-o', output}, {inherit = true})
+			assert(r.ok, 'ipsw dyld extract failed for ' .. name .. ' (code ' .. r.code .. ')')
 		end
 	else
 		local marker = R.root .. '/build/menubar-titles.dylib'
 		if not R.exists(marker) then R.run({'make', 'build/menubar-titles.dylib'}, {cwd = R.root}) end
 		local operation = R.exists(project .. '/cache-export.gpr') and {'-process', marker:match('[^/]+$')} or {'-import', marker}
 		require_script('ExportDyld.java')
-		headless(R.args(project, 'cache-export', operation, '-noanalysis', '-scriptPath', scripts,
+		headless(R.args(project, 'cache-export', operation, '-noanalysis', '-scriptPath', script_path(),
 			'-preScript', 'ExportDyld.java', cache, output, paths), localdir .. '/extract.log', '8G')
 	end
 	local manifest = {os = R.capture({'sw_vers'}), cache = cache, images = {}}
@@ -112,7 +195,7 @@ local function analyze(target, needles, seconds, export)
 	if not imported and not resumable and R.exists(output .. '/' .. target) then R.run({'/bin/rm', '-rf', output .. '/' .. target}) end
 	require_script('DecompileSelected.java')
 	local ok, err = pcall(headless, R.args(project, target, operation, '-max-cpu', '2', '-analysisTimeoutPerFile', seconds,
-		'-scriptPath', scripts, '-postScript', 'DecompileSelected.java', output, needles), log)
+		'-scriptPath', script_path(), '-postScript', 'DecompileSelected.java', output, needles), log)
 	if R.exists(log) and R.read(log):find('Save succeeded for:', 1, true) then R.write(project .. '/' .. target .. '.imported', digest .. '\n') end
 	if not ok then error(err, 0) end
 	local index = output .. '/' .. target .. '/functions.tsv'
@@ -127,7 +210,7 @@ local function symbols(target, needles)
 	local output = localdir .. '/' .. target .. '-symbols.tsv'
 	require_script('ListSymbols.java')
 	headless(R.args(project, target, '-process', target, '-noanalysis', '-readOnly',
-		'-scriptPath', scripts, '-postScript', 'ListSymbols.java', output, needles), localdir .. '/' .. target .. '-symbols.log')
+		'-scriptPath', script_path(), '-postScript', 'ListSymbols.java', output, needles), localdir .. '/' .. target .. '-symbols.log')
 	assert(R.exists(output) and R.trim(R.read(output)) ~= '', 'No matching symbols; inspect the project manually'); print(output)
 end
 local function labelRunning(target, needles, pid)
@@ -161,7 +244,7 @@ local function labelRunning(target, needles, pid)
 	local output = localdir .. '/' .. target .. '-runtime-methods.tsv'
 	R.write(output, table.concat(records, '\n') .. '\n')
 	require_script('ImportObjC.java'); require_script('DecompileSelected.java')
-	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', scripts,
+	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', script_path(),
 		'-preScript', 'ImportObjC.java', output, '-postScript', 'DecompileSelected.java', localdir .. '/decompiled', needles),
 		localdir .. '/' .. target .. '-labels.log')
 	print('Validated live runtime labels saved: ' .. output)
@@ -174,7 +257,7 @@ local function label(target, needles, pid, classes)
 	R.run(R.args(R.root .. '/build/objc-inspect', 'symbols', output, {'MenuBar', 'StatusBar', 'StatusItem', 'MenuImpl', 'MenuTracking', 'NSMenu', 'AppleMenu'}, classes), {cwd = R.root})
 	assert(R.read(output):find('# AppKit UUID ' .. R.image_uuid(localdir .. '/binaries/AppKit'), 1, true), 'Runtime AppKit differs from extracted AppKit; extract this OS build first')
 	require_script('ImportObjC.java'); require_script('DecompileSelected.java')
-	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', scripts,
+	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', script_path(),
 		'-preScript', 'ImportObjC.java', output, '-postScript', 'DecompileSelected.java', localdir .. '/decompiled',
 		#needles > 0 and needles or {'NSMenuTrackingSession', 'MenuBarImpl', 'StatusItem', 'StatusBarButton'}), localdir .. '/AppKit-labels.log')
 	print('Runtime method encodings and labeled decompilation saved under ' .. localdir)
@@ -218,7 +301,7 @@ local function mcp(argv)
 		end
 		i = i + 1
 	end
-	name = name or 'mak4'
+	name = name or ('mak4_' .. os_build())
 	R.mkdir(project)
 	local props = localdir .. '/reva.properties'
 	R.write(props, table.concat({
@@ -228,6 +311,8 @@ local function mcp(argv)
 		'reva.server.options.api.key.authentication.enabled=false',
 		'reva.server.options.decompiler.timeout.seconds=30',
 	}, '\n') .. '\n')
+	local demangler = swift_demangler()
+	if demangler then R.setenv('GHIDRA_SWIFT_DEMANGLER', demangler) end
 	local disabled = scripting and '' or 'scripting'
 	R.exec(R.args(java, '-Djava.system.class.loader=ghidra.GhidraClassLoader',
 		'-Djava.awt.headless=true', '-Dfile.encoding=UTF8', '--enable-native-access=ALL-UNNAMED',
@@ -235,20 +320,242 @@ local function mcp(argv)
 		'-cp', ghidra .. '/Ghidra/Framework/Utility/lib/Utility.jar',
 		'ghidra.Ghidra', 'RevaHeadlessMain', props, project, name, disabled))
 end
-local usage = 'usage: reverse setup|extract|ui | mcp [PROJECT] [--port N] [--allow-scripting] | ipsw [ARG ...] | analyze|decompile|symbols|label TARGET [ARGUMENT ...] [--analysis-seconds N] [--pid PID] [--classes CLASS ...]'
+local function project_has_target(proj_name, target)
+	for _, sub in ipairs({'idata', 'versioned'}) do
+		local idx = project .. '/' .. proj_name .. '.rep/' .. sub .. '/~index.dat'
+		if R.exists(idx) then
+			for line in R.read(idx):gmatch('[^\n]+') do
+				if line:match('^%s*%x+:([^:]+):%x+%s*$') == target then return true end
+			end
+		end
+	end
+	return false
+end
+local function index(targets, seconds, overwrite)
+	local list = #targets > 0 and targets or index_order
+	for _, target in ipairs(list) do
+		assert(images[target] or standalone[target], 'unknown target: ' .. target)
+	end
+	require_script('DisableSlowAnalyzers.java')
+	require_script('ApplySwiftABI.java')
+	R.mkdir(project)
+	local proj_name = 'mak4_' .. os_build()
+	for _, target in ipairs(list) do
+		if not overwrite and project_has_target(proj_name, target) then
+			print('Skipping ' .. target .. ' (already imported in ' .. proj_name .. '; pass --overwrite to re-index)')
+		else
+			local binary = localdir .. '/binaries/' .. target
+			assert(R.exists(binary), 'Run reverse extract first: ' .. binary)
+			local op = {'-import', binary, '-loader', 'MachoLoader', '-loader-reexport', 'false', '-processor', 'AARCH64:LE:64:AppleSilicon', '-cspec', 'default'}
+			if overwrite then
+				op[#op + 1] = '-overwrite'
+				op[#op + 1] = '-commit'
+				op[#op + 1] = 're-index'
+			end
+			local log = localdir .. '/' .. target .. '-index.log'
+			headless(R.args(project, proj_name, op, '-max-cpu', '4', '-analysisTimeoutPerFile', seconds,
+				'-scriptPath', script_path(), '-preScript', 'DisableSlowAnalyzers.java',
+				'-postScript', 'ApplySwiftABI.java'), log)
+			print('Indexed ' .. target .. ' into ' .. proj_name)
+		end
+	end
+end
+local function sym(symbol, image)
+	assert(symbol and symbol ~= '', 'usage: reverse sym <SYMBOL_OR_SELECTOR> [IMAGE]')
+	assert(R.exists(dsc_path), 'Missing dyld shared cache: ' .. dsc_path)
+	local argv = {'dyld', 'symaddr', dsc_path}
+	if image and image ~= '' then
+		argv[#argv + 1] = '--image'
+		argv[#argv + 1] = images[image] or image
+	end
+	argv[#argv + 1] = '--'
+	argv[#argv + 1] = symbol
+	local r = ipsw_run(argv, {capture = true, capture_err = true})
+	if r.err ~= '' then io.stderr:write(r.err) end
+	assert(r.ok, 'ipsw dyld symaddr failed (' .. r.code .. ')')
+	local lines = {}
+	for line in r.out:gmatch('[^\n]+') do lines[#lines + 1] = line end
+	for _, line in ipairs(annotate_swift_lines(lines)) do print(line) end
+end
+local function analyze_disass_abi(lines)
+	local x20_written, x20_self = false, false
+	local floats, float_seen = {}, {}
+	for _, line in ipairs(lines) do
+		local mnem, raw_ops = line:match('^0x%x+:%s+[%x%s]+%s+(%S+)%s*(.*)$')
+		if mnem then
+			mnem = mnem:lower()
+			local ops = raw_ops:gsub('%s*;.*$', ''):gsub('%s*//.*$', '')
+			for reg in ops:gmatch('%f[%w]([dqv][0-3])%f[^%w]') do
+				if not float_seen[reg] then
+					float_seen[reg] = true
+					floats[#floats + 1] = reg
+				end
+			end
+			local is_store = (mnem == 'str' or mnem == 'stur' or mnem == 'stp')
+			local is_no_dst = (mnem == 'cmp' or mnem == 'cmn' or mnem == 'tst'
+				or mnem == 'cbz' or mnem == 'cbnz' or mnem == 'tbz' or mnem == 'tbnz'
+				or mnem == 'br' or mnem == 'blr' or mnem == 'ret' or mnem == 'retab' or mnem == 'retaa')
+			if is_store then
+				local addr = ops:match('%[(.-)%]') or ''
+				local base_sp = addr:find('%f[%w]sp%f[^%w]') or addr:find('%f[%w]fp%f[^%w]') or addr:find('%f[%w]x29%f[^%w]')
+				local addr_x20 = addr:find('%f[%w][xw]20%f[^%w]')
+				local src_x20 = ops:find('%f[%w][xw]20%f[^%w]')
+				if src_x20 and not (base_sp and not addr_x20) and not x20_written then
+					x20_self = true
+				end
+			elseif is_no_dst then
+				if ops:find('%f[%w][xw]20%f[^%w]') and not x20_written then
+					x20_self = true
+				end
+			else
+				local dst, rest = ops:match('^([^,]+),(.*)$')
+				if not dst then dst, rest = ops, '' end
+				if rest:find('%f[%w][xw]20%f[^%w]') and not x20_written then
+					x20_self = true
+				end
+				if dst:find('%f[%w][xw]20%f[^%w]') then
+					x20_written = true
+				end
+			end
+		end
+	end
+	if not x20_self and #floats == 0 then return nil end
+	local parts = {}
+	if x20_self then parts[#parts + 1] = 'reads x20 before write (swiftself)' end
+	if #floats > 0 then parts[#parts + 1] = 'uses ' .. table.concat(floats, ', ') end
+	return '[abi] ' .. table.concat(parts, '; ')
+end
+local function disass(target, expr, use_cache)
+	assert(target and expr, 'usage: reverse disass <TARGET> <VADDR_OR_SYMBOL> [--cache]')
+	local is_dsc = images[target] ~= nil
+	assert(is_dsc or standalone[target], 'unknown target: ' .. target)
+	local argv
+	if is_dsc then
+		assert(R.exists(dsc_path), 'Missing dyld shared cache: ' .. dsc_path)
+		argv = {'dyld', 'disass', dsc_path}
+		if expr:match('^0[xX]%x+$') then
+			argv[#argv + 1] = '--vaddr'; argv[#argv + 1] = expr
+		else
+			argv[#argv + 1] = '--symbol-image'; argv[#argv + 1] = images[target]
+			argv[#argv + 1] = '--symbol'; argv[#argv + 1] = expr
+		end
+	else
+		local binary = localdir .. '/binaries/' .. target
+		assert(R.exists(binary), 'Run reverse extract first: ' .. binary)
+		argv = {'macho', 'disass', binary}
+		if expr:match('^0[xX]%x+$') then
+			argv[#argv + 1] = '--vaddr'; argv[#argv + 1] = expr
+		else
+			argv[#argv + 1] = '--symbol'; argv[#argv + 1] = expr
+		end
+	end
+	if use_cache then
+		local cache_dir = localdir .. '/cache'
+		R.mkdir(cache_dir)
+		argv[#argv + 1] = '--cache'
+		argv[#argv + 1] = cache_dir .. '/' .. (is_dsc and 'dsc.a2s' or (target .. '.a2s'))
+	else
+		argv[#argv + 1] = '-q'
+	end
+	argv[#argv + 1] = '--demangle'
+	local r = ipsw_run(argv, {capture = true, capture_err = true})
+	if r.err ~= '' then io.stderr:write(r.err) end
+	assert(r.ok, 'ipsw disass failed (' .. r.code .. ')')
+	local lines = {}
+	for line in r.out:gmatch('[^\n]+') do lines[#lines + 1] = line end
+	local abi = analyze_disass_abi(lines)
+	if abi then print(abi) end
+	for _, line in ipairs(annotate_swift_lines(lines)) do print(line) end
+end
+local function objc_dump(target, class_name)
+	assert(target, 'usage: reverse objc <TARGET> [CLASS]')
+	if images[target] then
+		assert(R.exists(dsc_path), 'Missing dyld shared cache: ' .. dsc_path)
+		local argv = {'class-dump', dsc_path, images[target], '--demangle'}
+		if class_name and class_name ~= '' then
+			argv[#argv + 1] = '--class'; argv[#argv + 1] = class_name
+		end
+		local r = ipsw_run(argv, {inherit = true})
+		os.exit(r.code)
+	else
+		assert(standalone[target], 'unknown target: ' .. target)
+		local binary = localdir .. '/binaries/' .. target
+		assert(R.exists(binary), 'Run reverse extract first: ' .. binary)
+		if class_name and class_name ~= '' then
+			local r = ipsw_run({'class-dump', binary, '--class', class_name, '--demangle'}, {inherit = true})
+			os.exit(r.code)
+		end
+		local r = ipsw_run({'macho', 'info', '-o', binary}, {inherit = true})
+		os.exit(r.code)
+	end
+end
+local usage = table.concat({
+	'usage:',
+	'  reverse setup|extract|ui',
+	'  reverse index [TARGET ...] [--analysis-seconds N] [--overwrite]',
+	'  reverse mcp [PROJECT] [--port N] [--allow-scripting]',
+	'  reverse sym <SYMBOL_OR_SELECTOR> [IMAGE]',
+	'  reverse disass <TARGET> <VADDR_OR_SYMBOL> [--cache]',
+	'  reverse objc <TARGET> [CLASS]',
+	'  reverse ipsw [ARG ...]',
+	'  reverse analyze|decompile|symbols|label TARGET [ARGUMENT ...] [--analysis-seconds N] [--pid PID] [--classes CLASS ...]',
+}, '\n')
 R.main(function()
-	if arg[1] == '--help' or arg[1] == '-h' then print(usage); return end
+	if arg[1] == '--help' or arg[1] == '-h' or not arg[1] then print(usage); return end
 	if arg[1] == 'ipsw' then
-		toolchain()
-		assert(R.exists(ipsw), 'ipsw is missing; run scripts/reverse setup')
-		local pass = {ipsw}
+		local pass = {}
 		for i = 2, #arg do pass[#pass + 1] = arg[i] end
-		R.exec(pass)
+		local r = ipsw_run(pass, {inherit = true})
+		os.exit(r.code)
 	end
 	if arg[1] == 'mcp' then
 		local pass = {}
 		for i = 2, #arg do pass[#pass + 1] = arg[i] end
 		mcp(pass)
+		return
+	end
+	if arg[1] == 'sym' then
+		assert(#arg >= 2 and #arg <= 3, 'usage: reverse sym <SYMBOL_OR_SELECTOR> [IMAGE]')
+		sym(arg[2], arg[3])
+		return
+	end
+	if arg[1] == 'disass' then
+		local target, expr, use_cache
+		for i = 2, #arg do
+			local value = arg[i]
+			if value == '--cache' then use_cache = true
+			elseif value:sub(1, 2) == '--' then error('unknown option: ' .. value, 0)
+			elseif not target then target = value
+			elseif not expr then expr = value
+			else error('unexpected argument: ' .. value, 0) end
+		end
+		disass(target, expr, use_cache)
+		return
+	end
+	if arg[1] == 'objc' then
+		assert(#arg >= 2 and #arg <= 3, 'usage: reverse objc <TARGET> [CLASS]')
+		objc_dump(arg[2], arg[3])
+		return
+	end
+	if arg[1] == 'index' then
+		local targets, seconds, overwrite, i = {}, 180, false, 2
+		while i <= #arg do
+			local value = arg[i]
+			if value == '--analysis-seconds' then
+				i = i + 1
+				local n = tonumber(arg[i])
+				assert(n and n % 1 == 0 and n > 0, '--analysis-seconds requires a positive integer')
+				seconds = n
+			elseif value == '--overwrite' then
+				overwrite = true
+			elseif value:sub(1, 2) == '--' then
+				error('unknown option: ' .. value, 0)
+			else
+				targets[#targets + 1] = value
+			end
+			i = i + 1
+		end
+		index(targets, seconds, overwrite)
 		return
 	end
 	local command, target, needles, classes, seconds, pid = arg[1], nil, {}, {}, 300, nil

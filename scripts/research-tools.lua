@@ -149,6 +149,239 @@ function M.locate(localdir, name)
 	return dst
 end
 
+local SWIFTCALL_BLOCK = [[  <!-- mak4-swiftcall -->
+  <prototype name="__swiftcall" extrapop="0" stackshift="0">
+    <input>
+      <pentry minsize="8" maxsize="8" storage="hiddenret">
+        <register name="x8"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q0"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q1"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q2"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q3"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q4"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q5"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q6"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q7"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x20"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x0"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x1"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x2"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x3"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x4"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x5"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x6"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x7"/>
+      </pentry>
+      <pentry minsize="1" maxsize="500" align="8">
+        <addr offset="0" space="stack"/>
+      </pentry>
+      <rule>
+        <datatype name="homogeneous-float-aggregate"/>
+        <join_per_primitive storage="float"/>
+      </rule>
+      <rule>
+        <datatype name="homogeneous-float-aggregate"/>
+        <goto_stack/>
+        <consume_extra storage="float"/>
+      </rule>
+      <rule>
+        <datatype name="struct" minsize="17"/>
+        <convert_to_ptr/>
+      </rule>
+      <rule>
+        <datatype name="union" minsize="17"/>
+        <convert_to_ptr/>
+      </rule>
+      <rule>
+        <datatype name="any"/>
+        <varargs first="0"/>
+        <goto_stack/>
+      </rule>
+      <rule>
+        <datatype name="float"/>
+        <consume storage="float"/>
+      </rule>
+      <rule>
+        <datatype name="float"/>
+        <goto_stack/>
+      </rule>
+      <rule>
+        <datatype name="any"/>
+        <join align="true"/>
+      </rule>
+    </input>
+    <output>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q0"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q1"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q2"/>
+      </pentry>
+      <pentry minsize="1" maxsize="16" storage="float">
+        <register name="q3"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x0"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x1"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x2"/>
+      </pentry>
+      <pentry minsize="1" maxsize="8" extension="zero">
+        <register name="x3"/>
+      </pentry>
+      <rule>
+        <datatype name="homogeneous-float-aggregate"/>
+        <join_per_primitive storage="float"/>
+      </rule>
+      <rule>
+        <datatype name="float"/>
+        <consume storage="float"/>
+      </rule>
+      <rule>
+        <datatype name="any" minsize="33"/>
+        <hidden_return voidlock="true"/>
+      </rule>
+      <rule>
+        <datatype name="any"/>
+        <join/>
+      </rule>
+    </output>
+    <unaffected>
+      <register name="x19"/>
+      <register name="x21"/>
+      <register name="x22"/>
+      <register name="x23"/>
+      <register name="x24"/>
+      <register name="x25"/>
+      <register name="x26"/>
+      <register name="x27"/>
+      <register name="x28"/>
+      <register name="x29"/>
+      <register name="x30"/>
+      <register name="sp"/>
+      <register name="d8"/>
+      <register name="d9"/>
+      <register name="d10"/>
+      <register name="d11"/>
+      <register name="d12"/>
+      <register name="d13"/>
+      <register name="d14"/>
+      <register name="d15"/>
+    </unaffected>
+    <killedbycall>
+      <register name="x0"/>
+      <register name="x1"/>
+      <register name="x2"/>
+      <register name="x3"/>
+      <register name="x4"/>
+      <register name="x5"/>
+      <register name="x6"/>
+      <register name="x7"/>
+      <register name="q0"/>
+      <register name="q1"/>
+      <register name="q2"/>
+      <register name="q3"/>
+      <register name="x8"/>
+      <register name="x9"/>
+      <register name="x10"/>
+      <register name="x11"/>
+      <register name="x12"/>
+      <register name="x13"/>
+      <register name="x14"/>
+      <register name="x15"/>
+      <register name="x16"/>
+      <register name="x17"/>
+      <register name="x18"/>
+      <register name="d4"/>
+      <register name="d5"/>
+      <register name="d6"/>
+      <register name="d7"/>
+      <register name="d16"/>
+      <register name="d17"/>
+      <register name="d18"/>
+      <register name="d19"/>
+      <register name="d20"/>
+      <register name="d21"/>
+      <register name="d22"/>
+      <register name="d23"/>
+      <register name="d24"/>
+      <register name="d25"/>
+      <register name="d26"/>
+      <register name="d27"/>
+      <register name="d28"/>
+      <register name="d29"/>
+      <register name="d30"/>
+      <register name="d31"/>
+    </killedbycall>
+  </prototype>
+  <!-- /mak4-swiftcall -->]]
+
+function M.patch_swift_cspec(localdir)
+	local ghidra = M.locate(localdir, 'ghidra')
+	local cspec = ghidra .. '/Ghidra/Processors/AARCH64/data/languages/AARCH64_apple.cspec'
+	assert(proc.exists(cspec), 'Missing AARCH64_apple.cspec: ' .. cspec)
+	local text = proc.read_file(cspec)
+	local s, e = text:find('  <!-- mak4-swiftcall -->', 1, true), nil
+	if s then
+		local _, end_e = text:find('  <!-- /mak4-swiftcall -->', s, true)
+		if end_e then
+			local updated = text:sub(1, s - 1) .. SWIFTCALL_BLOCK .. text:sub(end_e + 1)
+			if updated ~= text then proc.write_file(cspec, updated) end
+			return cspec
+		end
+		return cspec
+	end
+	if text:find('name="__swiftcall"', 1, true) then
+		return cspec
+	end
+	local anchor = '</default_proto>'
+	local pos, pos_end = text:find(anchor, 1, true)
+	assert(pos, 'Missing </default_proto> in ' .. cspec)
+	local updated = text:sub(1, pos_end) .. '\n\n' .. SWIFTCALL_BLOCK .. text:sub(pos_end + 1)
+	proc.write_file(cspec, updated)
+	return cspec
+end
+
 function M.install_reva(localdir)
 	local ghidra = M.locate(localdir, 'ghidra')
 	local java = M.locate(localdir, 'java') .. '/Contents/Home/bin'
