@@ -97,7 +97,7 @@ build/dock-autohide-probe: scripts/dock-autohide-probe.c | build
 	$(C99) scripts/dock-autohide-probe.c -o $@
 
 .PHONY: test-dock-retirement-live
-test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe
+test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe build/dock-call build/mak4-inject build/panel-items
 	luajit tests/dock-retirement.lua
 
 .PHONY: test-dock-minimize-live
@@ -438,21 +438,21 @@ build/inject-smoke-loader: tests/inject-smoke-loader.c build/inject.o src/inject
 # Live, with the installed panel on: Mission Control fade without native outputs.
 .PHONY: test-panel-fade
 build/panel-fade-test: tests/panel-fade.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations -fblocks $< -framework ApplicationServices -framework CoreServices -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations -fblocks tests/panel-fade.c -framework ApplicationServices -framework CoreServices -o $@
 test-panel-fade: build/panel-fade-test
 	pgrep -fl 'panel-items panel'
-	./build/panel-fade-test "$(PREFIX)/libexec/mak4"
+	./build/panel-fade-test "$(CURDIR)"
 
 # Live, with the installed panel on: Apple's menu bar produces no window.
 .PHONY: test-panel-retirement
 build/panel-retirement-test: tests/panel-retirement.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra $< -framework ApplicationServices -o $@
-test-panel-retirement: build/panel-retirement-test
-	./build/panel-retirement-test "$(PREFIX)/libexec/mak4"
+	$(CC) -std=c99 -O2 -Wall -Wextra tests/panel-retirement.c -framework ApplicationServices -o $@
+test-panel-retirement: build/panel-retirement-test build/menubar-status
+	./build/panel-retirement-test "$(CURDIR)"
 
 .PHONY: test-panel-retirement-complete
-test-panel-retirement-complete: build/panel-retirement-test
-	./build/panel-retirement-test "$(PREFIX)/libexec/mak4" --complete
+test-panel-retirement-complete: build/panel-retirement-test build/menubar-status
+	./build/panel-retirement-test "$(CURDIR)" --complete
 clean:
 	rm -rf build man
 
