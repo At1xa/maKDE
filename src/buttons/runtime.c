@@ -51,6 +51,7 @@ static struct prov pv[2] = {
 };
 static struct mak4_hook uh;
 static Class trk;
+static id trk_own, ap_dark, ap_nms;
 static const char khov, ktrk, kdrw, kknd;
 static IMP
 porig(id s, SEL c)
@@ -94,8 +95,11 @@ redraw(id b, int n)
 	V1(b, "setNeedsLayout:", BOOL, 1), V1(b, "setNeedsDisplay:", BOOL, 1);
 	if (l)
 		V0(l, "setNeedsDisplay");
-	if (n)
+	if (n) {
 		V0(b, "layoutSubtreeIfNeeded");
+		if (I0(b, "layer") && B0(b, "wantsUpdateLayer"))
+			V0(b, "updateLayer");
+	}
 }
 static void
 hover_ev(id s, SEL c, id ev)
@@ -110,8 +114,7 @@ hover_ev(id s, SEL c, id ev)
 static int
 render_btn(id cl, id v, id vp)
 {
-	static id own;
-	id w, l, dr, c, a[2], nms, bt, vl, inf, ta;
+	id w, l, dr, c, bt, vl, inf, ta;
 	int k = -1, dk, hi;
 	unsigned ik, st, ix;
 	double sc, cs;
@@ -129,15 +132,15 @@ render_btn(id cl, id v, id vp)
 	if (k < 0)
 		return 0;
 	if (!AG(v, &ktrk)) {
-		if (!own)
-			own = I0(I0((id)trk, "alloc"), "init");
+		if (!trk_own)
+			trk_own = I0(I0((id)trk, "alloc"), "init");
 		vl = I1(CLS("NSValue"), "valueWithNonretainedObject:", id, v);
 		inf = MSG2(id, CLS("NSDictionary"),
 		           "dictionaryWithObject:forKey:", id, vl, id,
 		           STR("button"));
 		ta = MSG4(id, I0(CLS("NSTrackingArea"), "alloc"),
 		          "initWithRect:options:owner:userInfo:", CGRect,
-		          CGRectZero, unsigned long, 0x281UL, id, own, id,
+		          CGRectZero, unsigned long, 0x281UL, id, trk_own, id,
 		          inf);
 		V1(v, "addTrackingArea:", id, ta), AS(v, &ktrk, ta);
 		V0(ta, "release");
@@ -149,13 +152,27 @@ render_btn(id cl, id v, id vp)
 	     B0(w, "isKeyWindow") || B0(w, "isMainWindow") ? 0 :
 	                                                     1;
 	sc = MSG(double, w, "backingScaleFactor");
-	a[0] = STR("NSAppearanceNameAqua");
-	a[1] = STR("NSAppearanceNameDarkAqua");
-	nms = MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *, a,
-	           unsigned long, 2UL);
-	bt = I1(I0(v, "effectiveAppearance"),
-	        "bestMatchFromAppearancesWithNames:", id, nms);
-	dk = st == 1 || !MSG1(BOOL, bt, "isEqualToString:", id, a[1]);
+	if (!ap_nms) {
+		id aq = (id)CFStringCreateWithCString(
+			NULL, "NSAppearanceNameAqua", kCFStringEncodingUTF8);
+		ap_dark = (id)CFStringCreateWithCString(
+			NULL, "NSAppearanceNameDarkAqua",
+			kCFStringEncodingUTF8);
+		if (aq && ap_dark) {
+			id arr[2] = { aq, ap_dark };
+			ap_nms = MSG2(id, I0(CLS("NSArray"), "alloc"),
+			              "initWithObjects:count:", id *, arr,
+			              unsigned long, 2UL);
+		}
+		mak4_rel(aq);
+		if (!ap_nms)
+			mak4_rel(ap_dark), ap_dark = nil;
+	}
+	bt = ap_nms ? I1(I0(v, "effectiveAppearance"),
+	                 "bestMatchFromAppearancesWithNames:", id, ap_nms) :
+	              nil;
+	dk = st == 1 || !ap_dark ||
+	     !MSG1(BOOL, bt, "isEqualToString:", id, ap_dark);
 	ik = k == 2 && (MSG(unsigned long, w, "styleMask") & 16384UL) ?
 	             3u :
 	             (unsigned)k;
@@ -202,7 +219,11 @@ vp1(id s, SEL c, BOOL a)
 static void
 btn_upd(id s, SEL c, CGRect f, id v)
 {
-	if (!render_btn(s, v, nil))
+	id vp = use_vp && MSG1(BOOL, s, "respondsToSelector:", SEL,
+	                       SL("_visualProvider")) ?
+	                I0(s, "_visualProvider") :
+	                nil;
+	if (!render_btn(s, v, vp))
 		((void (*)(id, SEL, CGRect, id))uh.original)(s, c, f, v);
 }
 static void
@@ -241,40 +262,44 @@ static int
 hooks_state(int all)
 {
 	int i, j;
-	if ((all && !inst) || (uh.method && all != HACT(&uh)))
-		return !all;
+	if (!all) {
+		if (uh.method)
+			return 1;
+		for (i = 0; i < 2; i++)
+			for (j = 0; j < 5; j++)
+				if (pv[i].h[j].method)
+					return 1;
+		return 0;
+	}
+	if (!inst || (uh.method && !HACT(&uh)))
+		return 0;
 	for (i = 0; i < 2; i++)
 		for (j = 0; pv[i].c && j < 5; j++)
-			if (all != HACT(&pv[i].h[j]))
-				return !all;
-	return all;
+			if (!HACT(&pv[i].h[j]))
+				return 0;
+	return 1;
 }
 static int
-btn_install(void)
+hooks_unhook(void)
 {
-	char nm[64];
-	struct mak4_buttons_vp_contract vp;
-	Method um = mak4_buttons_update_method(), vm[2][5], rm[3];
-	int i, j;
-	use_vp = 0, memset(vm, 0, sizeof(vm));
+	int i, j, ok = mak4_hook_remove(&uh);
 	for (i = 0; i < 2; i++)
-		if (pv[i].c = 0, mak4_buttons_vp_named_contract(pv[i].n, &vp))
-			pv[i].c = objc_getClass(pv[i].n),
-			memcpy(vm[i], &vp, sizeof(vm[i])), use_vp = 1;
-	if (!use_vp && !um)
-		return 0;
-	snprintf(nm, sizeof(nm), "MAK4ButtonTracker_%lx",
-	         (unsigned long)(uintptr_t)&btn_install);
-	if (!trk && !(trk = objc_lookUpClass(nm))) {
-		if (!(trk = objc_allocateClassPair(objc_getClass("NSObject"),
-		                                   nm, 0)))
-			return 0;
-		objc_registerClassPair(trk);
-	}
-	CRM(trk, "mouseEntered:", (IMP)hover_ev);
-	CRM(trk, "mouseExited:", (IMP)hover_ev);
-	rm[0] = um, rm[1] = pv[0].c ? vm[0][0] : 0,
-	rm[2] = pv[1].c ? vm[1][0] : 0;
+		for (j = 0; j < 5; j++)
+			if (!mak4_hook_remove(&pv[i].h[j]))
+				ok = 0;
+	return ok;
+}
+static int
+release_prior(void)
+{
+	struct mak4_buttons_vp_contract vp;
+	Method rm[3];
+	int i, j;
+	rm[0] = mak4_buttons_update_method();
+	for (i = 0; i < 2; i++)
+		rm[i + 1] = mak4_buttons_vp_named_contract(pv[i].n, &vp) ?
+		                    vp.layout :
+		                    0;
 	for (j = 0; j < 3; j++)
 		for (i = 0; rm[j] && i < 16; i++) {
 			IMP p = MI(rm[j]);
@@ -298,6 +323,34 @@ btn_install(void)
 			if (dlclose(o), MI(rm[j]) == p)
 				return 0;
 		}
+	return 1;
+}
+static int
+btn_install(void)
+{
+	char nm[64];
+	struct mak4_buttons_vp_contract vp;
+	Method um = mak4_buttons_update_method(), vm[2][5];
+	int i, j;
+	use_vp = 0, memset(vm, 0, sizeof(vm));
+	for (i = 0; i < 2; i++)
+		if (pv[i].c = 0, mak4_buttons_vp_named_contract(pv[i].n, &vp))
+			pv[i].c = objc_getClass(pv[i].n),
+			memcpy(vm[i], &vp, sizeof(vm[i])), use_vp = 1;
+	if (!use_vp && !um)
+		return 0;
+	snprintf(nm, sizeof(nm), "MAK4ButtonTracker_%lx",
+	         (unsigned long)(uintptr_t)&btn_install);
+	if (!trk && !(trk = objc_lookUpClass(nm))) {
+		if (!(trk = objc_allocateClassPair(objc_getClass("NSObject"),
+		                                   nm, 0)))
+			return 0;
+		objc_registerClassPair(trk);
+	}
+	CRM(trk, "mouseEntered:", (IMP)hover_ev);
+	CRM(trk, "mouseExited:", (IMP)hover_ev);
+	if (!release_prior())
+		return 0;
 	for (i = 0; i < 2; i++)
 		for (j = 0; pv[i].c && j < 5; j++)
 			mak4_hook_install(&pv[i].h[j], vm[i][j],
@@ -308,8 +361,9 @@ static int
 ready_to_unload(void)
 {
 	IMP ig;
-	if (LD(en) || hooks_state(0))
+	if (LD(en) || !hooks_unhook() || hooks_state(0))
 		return 0;
+	inst = 0;
 	if (!trk)
 		return 1;
 	ig = MI(class_getInstanceMethod(objc_getClass("NSObject"),
@@ -321,14 +375,16 @@ ready_to_unload(void)
 static void
 runtime_release(void)
 {
-	int i, j;
-	if (ST(en, 0), inst) {
-		for (i = 0; i < 2; i++)
-			for (j = 0; pv[i].c && j < 5; j++)
-				mak4_hook_remove(&pv[i].h[j]);
-		mak4_hook_remove(&uh), inst = 0;
-	}
-	if (redraw_all(), clr_imgs(), !hooks_state(0))
+	ST(en, 0);
+	if (inst) {
+		if (hooks_unhook())
+			inst = 0;
+	} else
+		release_prior();
+	redraw_all(), clr_imgs();
+	mak4_rel(trk_own), trk_own = nil;
+	mak4_rel(ap_nms), mak4_rel(ap_dark), ap_nms = ap_dark = nil;
+	if (!LD(en))
 		mak4_port_unload(0, ready_to_unload);
 }
 static int

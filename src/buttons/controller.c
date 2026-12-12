@@ -21,12 +21,12 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../panel/ready.h"
 #include "../util.h"
 
-extern BOOL NSApplicationLoad(void);
 static char lib[PATH_MAX], stem[256], assets[PATH_MAX], sdir[PATH_MAX];
 static char *ltok, *atok;
 static dispatch_queue_t wq;
 static pthread_mutex_t tlock = PTHREAD_MUTEX_INITIALIZER;
 static struct mak4_owner_set seen;
+static int stopping;
 #define EQ(a, b) (!strcmp((a), (b)))
 #define RT(v) (EQ(v, "on") ? "set" : EQ(v, "off") ? "restore" : "verify")
 
@@ -63,6 +63,8 @@ pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
 	    (g = CFDataGetLength(rd)) < 1) {
 		if (rd)
 			CFRelease(rd);
+		if (r == kCFMessagePortIsInvalid)
+			return 1;
 		return snprintf(eb, ec,
 		                "loaded app did not answer its command port"),
 		       -1;
@@ -86,17 +88,18 @@ apply(pid_t pid, const char *nm, const char *c, char **ro)
 		return 1;
 	t0 = mak4_now_ms();
 	if ((pr = pcall(pid, c, rep, sizeof(rep), eb, sizeof(eb))) > 0) {
-		if (is) {
+		if (is || EQ(c, "restore")) {
 			pthread_mutex_lock(&tlock);
 			if (!ltok)
 				ltok = mak4_owner_sandbox_read(sdir, eb,
 				                               sizeof(eb));
-			if (!atok)
+			if (is && ltok && !atok)
 				atok = mak4_owner_sandbox_read(assets, eb,
 				                               sizeof(eb));
-			t1 = ltok ? ltok : "", t2 = atok ? atok : "";
+			t1 = ltok ? ltok : "";
+			t2 = is && atok ? atok : "";
 			pthread_mutex_unlock(&tlock);
-			if (!*t1 || !*t2)
+			if (!*t1 || (is && !*t2))
 				goto fail;
 		}
 		pr = mak4_inject_run(pid, lib, c, is ? assets : "", t1, t2,
@@ -162,6 +165,10 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 	if (!na || (!EQ(args[0], "on") && !EQ(args[0], "off") &&
 	            !EQ(args[0], "status")))
 		return NULL;
+	if (EQ(args[0], "off"))
+		__atomic_store_n(&stopping, 1, __ATOMIC_RELEASE);
+	else if (EQ(args[0], "on"))
+		__atomic_store_n(&stopping, 0, __ATOMIC_RELEASE);
 	dispatch_sync(wq, ^{
 	  const char *cmd = RT(av[0]);
 	  void *p = objc_autoreleasePoolPush();
@@ -183,37 +190,42 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 }
 
 static void
-wobs(id s, SEL c, id k, id o, id ch, void *ctx)
+wadd(id app)
 {
-	void *pool = objc_autoreleasePoolPush();
-	id apps = MID(mak4_ws(), "runningApplications"), a;
-	unsigned long i, n = mak4_count(apps);
 	pid_t pid;
 	char *nm;
-	(void)s, (void)c, (void)k, (void)o, (void)ch, (void)ctx;
-	mak4_owner_set_begin(&seen);
-	for (i = 0; i < n; i++) {
-		if (!elig(a = mak4_at(apps, i)))
-			continue;
-		pid = MSG(pid_t, a, "processIdentifier");
-		if (mak4_owner_set_seen(&seen, pid) == 1) {
-			nm = copy_string(mak4_owner_app_name(a));
-			dispatch_async(wq, ^{
-			  void *p = objc_autoreleasePoolPush();
-			  apply(pid, nm, "set", NULL),
-				  objc_autoreleasePoolPop(p), free(nm);
-			});
-		}
+	if (__atomic_load_n(&stopping, __ATOMIC_ACQUIRE) || !elig(app))
+		return;
+	pid = MSG(pid_t, app, "processIdentifier");
+	if (mak4_owner_set_seen(&seen, pid) == 1) {
+		nm = copy_string(mak4_owner_app_name(app));
+		dispatch_async(wq, ^{
+		  void *p = objc_autoreleasePoolPush();
+		  if (!__atomic_load_n(&stopping, __ATOMIC_ACQUIRE))
+			  apply(pid, nm, "set", NULL);
+		  objc_autoreleasePoolPop(p), free(nm);
+		});
 	}
-	mak4_owner_set_end(&seen, ^(int dead) {
-	  dispatch_async(wq, ^{
-	    mak4_inject_forget((pid_t)dead);
-	  });
-	});
-	dispatch_async(wq, ^{
-	  malloc_zone_pressure_relief(NULL, 0);
-	});
-	objc_autoreleasePoolPop(pool);
+}
+
+static void
+on_note(id s, SEL c, id note)
+{
+	void *p = objc_autoreleasePoolPush();
+	id app = mak4_get(MID(note, "userInfo"), "NSWorkspaceApplicationKey");
+	pid_t pid;
+	(void)s;
+	if (app) {
+		if (c == sel_registerName("launched:"))
+			wadd(app);
+		else if (mak4_owner_set_remove(
+				 &seen,
+				 pid = MSG(pid_t, app, "processIdentifier")))
+			dispatch_async(wq, ^{
+			  mak4_inject_forget(pid);
+			});
+	}
+	objc_autoreleasePoolPop(p);
 }
 
 int
@@ -239,12 +251,14 @@ main(int argc, char **argv)
 	                           NULL, 0, lib, sizeof(lib), stem,
 	                           sizeof(stem), eb, sizeof(eb)))
 		goto fail;
-	(void)NSApplicationLoad(), v = argv[2], cmd = RT(v);
+	v = argv[2], cmd = RT(v);
 	if (EQ(v, "watch")) {
 		CFStringRef n;
 		CFMessagePortRef mp;
 		CFRunLoopSourceRef rs;
 		Class cls;
+		id w, nc, apps;
+		unsigned long j, na;
 		wq = mak4_owner_workq("org.mak4.windowbuttons.work");
 		snprintf(svc, sizeof(svc), "org.mak4.windowbuttons.%u",
 		         (unsigned)getuid());
@@ -266,16 +280,26 @@ main(int argc, char **argv)
 		CFRelease(rs);
 		cls = objc_allocateClassPair(objc_getClass("NSObject"),
 		                             "MAK4ButtonWatcher", 0);
-		class_addMethod(
-			cls,
-			sel_registerName("observeValueForKeyPath:ofObject:"
-			                 "change:context:"),
-			(IMP)wobs, "v@:@@@@");
+		class_addMethod(cls, sel_registerName("launched:"),
+		                (IMP)on_note, "v@:@");
+		class_addMethod(cls, sel_registerName("terminated:"),
+		                (IMP)on_note, "v@:@");
 		objc_registerClassPair(cls);
-		MSG4(void, mak4_ws(),
-		     "addObserver:forKeyPath:options:context:", id,
-		     MID((id)cls, "new"), id, STR("runningApplications"),
-		     unsigned long, 1UL, void *, NULL);
+		w = MID((id)cls, "new"), nc = mak4_ws_nc();
+		MSG4(void, nc, "addObserver:selector:name:object:", id, w, SEL,
+		     sel_registerName("launched:"), id,
+		     STR("NSWorkspaceDidLaunchApplicationNotification"), id,
+		     0);
+		MSG4(void, nc, "addObserver:selector:name:object:", id, w, SEL,
+		     sel_registerName("terminated:"), id,
+		     STR("NSWorkspaceDidTerminateApplicationNotification"), id,
+		     0);
+		apps = MID(mak4_ws(), "runningApplications");
+		for (j = 0, na = mak4_count(apps); j < na; j++)
+			wadd(mak4_at(apps, j));
+		dispatch_async(wq, ^{
+		  malloc_zone_pressure_relief(NULL, 0);
+		});
 		snprintf(rdy, sizeof(rdy), "%s.ready", svc);
 		if (notify_register_check(rdy, &tok) == NOTIFY_STATUS_OK)
 			notify_set_state(tok, (uint64_t)getpid());
