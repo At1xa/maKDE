@@ -282,10 +282,11 @@ elevate_once(void)
 	RSK(sk), F(bn, "%s/build/mak4-root", root), F(u, "%d", (int)getuid());
 	r = R0(bn, "run", sk) &&
 	    R0("/usr/bin/sudo", "-n", bn, "serve", sk, u, root);
-	W(r, (t0 = NOW(),
-	      r = R0("/usr/bin/osascript", "-e", (char *)osa_s, bn, "serve",
-	             sk, u, root),
-	      pm += NOW() - t0));
+	W(r && !ENV("MAK4_NO_PROMPT"),
+	  (t0 = NOW(),
+	   r = R0("/usr/bin/osascript", "-e", (char *)osa_s, bn, "serve", sk,
+	          u, root),
+	   pm += NOW() - t0));
 	return !r ? 0 :
 	            (SE("MAK4_ADMIN_REFUSED", "1"),
 	             E("mak4: administrator password not given.\n"), 1);

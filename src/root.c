@@ -340,7 +340,8 @@ main(int ac, char *av[])
 	signal(SIGCHLD, SIG_IGN);
 	for (;;) {
 		if ((c = accept(s, 0, 0)) < 0) {
-			if (errno == EINTR)
+			if (errno == EINTR || errno == ECONNABORTED ||
+			    errno == EAGAIN || errno == EWOULDBLOCK)
 				continue;
 			break;
 		}

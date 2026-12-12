@@ -25,6 +25,9 @@ local ok, rc = pcall(function()
 		local run_cmd = { root_bin, 'run', sock }
 		for _, v in ipairs(cmd) do run_cmd[#run_cmd + 1] = v end
 		proc.run(run_cmd, { quiet = true })
+	elseif os.getenv('MAK4_NO_PROMPT') and os.getenv('MAK4_NO_PROMPT') ~= '' then
+		io.stderr:write('windowserver: mak4-root broker unavailable and MAK4_NO_PROMPT is set\n')
+		return 1
 	else
 		local sudo_cmd = { 'sudo' }
 		for _, v in ipairs(cmd) do sudo_cmd[#sudo_cmd + 1] = v end
