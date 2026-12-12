@@ -211,15 +211,14 @@ mak4_window_moves_watch(WM *m, pid_t pid)
 	w->busy = 1, w->next = m->head, m->head = w, m->n++;
 	CFRunLoopAddSource(RL, SRC(w), CM);
 	dispatch_async(GQ, ^{
-	  CFStringRef ns[6] = { kAXWindowMovedNotification,
+	  CFStringRef ns[5] = { kAXWindowMovedNotification,
 		                kAXWindowResizedNotification,
 		                kAXWindowCreatedNotification,
 		                kAXWindowMiniaturizedNotification,
-		                kAXWindowDeminiaturizedNotification,
-		                kAXUIElementDestroyedNotification };
+		                kAXWindowDeminiaturizedNotification };
 	  int ok = 1;
 	  size_t i;
-	  for (i = 0; i < 6 && ok; i++) {
+	  for (i = 0; i < 5 && ok; i++) {
 		  AXError e =
 			  AXObserverAddNotification(w->obs, w->app, ns[i], w);
 		  IF(e && e != kAXErrorNotificationAlreadyRegistered, ok = 0);

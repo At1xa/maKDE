@@ -50,7 +50,7 @@ struct cvd {
 };
 struct pvd {
 	WK wk;
-	id mod, tsk, ast, dp, dt, err, cv, bgl, cfg, cel, sub, min, obs[4];
+	id mod, tsk, ast, dp, dt, err, cv, bgl, cfg, cel, sub;
 	struct mak4_panel_insets mar;
 	CR ck;
 	struct mak4_clock_label clbl;
@@ -145,7 +145,8 @@ FN(static id, tmr, (double d, void (^b)(id)),
    id r = MC("NSRunLoop", "mainRunLoop"),
    t = MSG3(id, CLS("NSTimer"), "timerWithTimeInterval:repeats:block:", double,
             d, BOOL, NO, void (^)(id), b);
-   return MV2(r, "addTimer:forMode:", id, t, id, NSRunLoopCommonModes), t;)
+   return IF(d >= 1.0, MV1(t, "setTolerance:", double, 0.25)),
+          MV2(r, "addTimer:forMode:", id, t, id, NSRunLoopCommonModes), t;)
 FN(static BOOL, vbool, (id o, SEL c), struct pvd *s;
    RET(Q("wantsUpdateLayer"), YES);
    RET(Q("isOpaque") || Q("isAccessibilityElement"), NO); s = PV(o);
@@ -164,6 +165,84 @@ FN(static id, cinit, (id o, SEL c, CGRect f),
 FN(static void, vsz, (id o, SEL c, CGSize z),
    MSUPER1(void, o, NSV, c, CGSize, z);
    object_getClass(o) == cvc ? DSP(o) : LAY(o);)
+struct cv_cache_entry {
+	CGSize sz;
+	double sc, cch, cbot;
+	id ct, cd;
+	void *font;
+	CGColorRef fg;
+	CGImageRef img;
+};
+static struct cv_cache_entry cv_cache[8];
+static size_t cv_cache_n;
+
+static void
+cv_cache_clear(void)
+{
+	size_t i;
+	for (i = 0; i < cv_cache_n; i++) {
+		IF(cv_cache[i].ct, CFRelease(cv_cache[i].ct));
+		IF(cv_cache[i].cd, CFRelease(cv_cache[i].cd));
+		IF(cv_cache[i].font, CFRelease(cv_cache[i].font));
+		IF(cv_cache[i].fg, CGColorRelease(cv_cache[i].fg));
+		IF(cv_cache[i].img, CGImageRelease(cv_cache[i].img));
+	}
+	memset(cv_cache, 0, sizeof(cv_cache));
+	cv_cache_n = 0;
+}
+
+static CGImageRef
+cv_cache_get(const CR *r, CGSize sz, double sc, id ts, id ds)
+{
+	size_t i;
+	struct cv_cache_entry e;
+	for (i = cv_cache_n; i-- > 0;) {
+		e = cv_cache[i];
+		if (SEQ(e.sz, sz) && e.sc == sc && e.cch == r->contentHeight &&
+		    e.cbot == r->contentBottom && MEQ(e.ct, ts) &&
+		    MEQ(e.cd, ds) &&
+		    (e.font == r->font ||
+		     (e.font && r->font && CFEqual(e.font, r->font))) &&
+		    (e.fg == r->foreground ||
+		     (e.fg && r->foreground &&
+		      CGColorEqualToColor(e.fg, r->foreground)))) {
+			memmove(&cv_cache[i], &cv_cache[i + 1],
+			        (cv_cache_n - i - 1) * sizeof(e));
+			cv_cache[cv_cache_n - 1] = e;
+			return CGImageRetain(e.img);
+		}
+	}
+	return 0;
+}
+
+static void
+cv_cache_put(const CR *r, CGSize sz, double sc, id ts, id ds, CGImageRef img)
+{
+	struct cv_cache_entry e;
+	if (!img)
+		return;
+	if (cv_cache_n == 8) {
+		e = cv_cache[0];
+		IF(e.ct, CFRelease(e.ct));
+		IF(e.cd, CFRelease(e.cd));
+		IF(e.font, CFRelease(e.font));
+		IF(e.fg, CGColorRelease(e.fg));
+		IF(e.img, CGImageRelease(e.img));
+		memmove(&cv_cache[0], &cv_cache[1], 7 * sizeof(e));
+		cv_cache_n--;
+	}
+	e.sz = sz;
+	e.sc = sc;
+	e.cch = r->contentHeight;
+	e.cbot = r->contentBottom;
+	e.ct = ts ? (id)CFStringCreateCopy(0, (CFStringRef)ts) : 0;
+	e.cd = ds ? (id)CFStringCreateCopy(0, (CFStringRef)ds) : 0;
+	e.font = r->font ? (void *)CFRetain(r->font) : 0;
+	e.fg = r->foreground ? CGColorRetain(r->foreground) : 0;
+	e.img = CGImageRetain(img);
+	cv_cache[cv_cache_n++] = e;
+}
+
 static void
 cv_v(id o, SEL c)
 {
@@ -193,14 +272,22 @@ cv_v(id o, SEL c)
 		      s->cgen == s->gen && s->cch == s->r->contentHeight &&
 		      s->cbot == s->r->contentBottom && MEQ(s->ct, ts) &&
 		      MEQ(s->cd, ds))) {
-			pw = (size_t)ceil(b.size.width * sc);
-			ph = (size_t)ceil(b.size.height * sc), RIMG(s->img);
-			if (pw && ph && (ctx = mak4_frame_context(pw, ph)))
-				CGContextScaleCTM(ctx, sc, sc),
-					mak4_clock_draw(s->r, ctx, b, b, 0),
+			RIMG(s->img);
+			if (!(s->img = cv_cache_get(s->r, b.size, sc, ts,
+			                            ds))) {
+				pw = (size_t)ceil(b.size.width * sc);
+				ph = (size_t)ceil(b.size.height * sc);
+				if (pw && ph &&
+				    (ctx = mak4_frame_context(pw, ph))) {
+					CGContextScaleCTM(ctx, sc, sc);
+					mak4_clock_draw(s->r, ctx, b, b, 0);
 					s->img = CGBitmapContextCreateImage(
-						ctx),
+						ctx);
 					CGContextRelease(ctx);
+					cv_cache_put(s->r, b.size, sc, ts, ds,
+					             s->img);
+				}
+			}
 			C(&s->ct, ts), C(&s->cd, ds), s->csz = b.size,
 						      s->csc = sc;
 			s->cgen = s->gen, s->cch = s->r->contentHeight;
@@ -399,17 +486,123 @@ FN(static CGSize, pintr, (id o, SEL c), PG g;
    return (void)c,
           CGSizeMake(ceil(r->required) + g.content.left + g.content.right,
                      BN(o).size.height);)
-FN(
-	static void, ptick, (id o), struct pvd *s = PV(o); WK w = s->wk;
-	double dl, now; void (^cb)(id) =
-				^(id t) {
-				  id u = WL(w);
-				  IF(((void)t, u), (ptick(u), CF(u)));
-				};
-	CKB(&s->ck); DSP(s->cv); INV(o); LAY(o);
-	IF(s->min, (MV(s->min, "invalidate"), A(&s->min, 0)));
-	if (s->on) now = MD(MC("NSDate", "date"), "timeIntervalSince1970"),
-	dl = fmax(0.05, 60 - fmod(now, 60)), A(&s->min, tmr(dl, cb));)
+struct pv_sub {
+	struct pv_sub *next;
+	id view_ptr;
+	WK wk;
+};
+static struct {
+	struct pv_sub *subs;
+	id min, obs[4];
+	int cd;
+} pv_hub;
+
+static void
+pv_tick_one(id o)
+{
+	struct pvd *s = PV(o);
+	CKB(&s->ck);
+	DSP(s->cv);
+	INV(o);
+	LAY(o);
+}
+
+static void
+pv_hub_tick_all(int reset_fmt)
+{
+	struct pv_sub *it;
+	id u;
+	double now, dl;
+	for (it = pv_hub.subs; it; it = it->next) {
+		if (!(u = WL(it->wk)))
+			continue;
+		if (PV(u)->on) {
+			if (reset_fmt)
+				mak4_clock_formats_clear(&PV(u)->ck.formats);
+			pv_tick_one(u);
+		}
+		CF(u);
+	}
+	IF(pv_hub.min, (MV(pv_hub.min, "invalidate"), A(&pv_hub.min, 0)));
+	if (pv_hub.subs) {
+		now = MD(MC("NSDate", "date"), "timeIntervalSince1970");
+		dl = fmax(0.05, 60 - fmod(now, 60));
+		A(&pv_hub.min, tmr(dl, ^(id t) {
+		  (void)t;
+		  pv_hub_tick_all(0);
+		}));
+	}
+}
+
+static void
+pv_hub_add(id o)
+{
+	struct pvd *s = PV(o);
+	struct pv_sub *sub = calloc(1, sizeof(*sub));
+	id ns[4] = { NSCurrentLocaleDidChangeNotification,
+	             NSSystemTimeZoneDidChangeNotification,
+	             NSSystemClockDidChangeNotification,
+	             NSWorkspaceDidWakeNotification };
+	id mq = MC("NSOperationQueue", "mainQueue");
+	void (^op)(id) = ^(id note) {
+	  (void)note;
+	  if (!pv_hub.cd && pv_hub.subs) {
+		  pv_hub.cd = 1;
+		  dispatch_async(MQ, ^{
+		    pv_hub.cd = 0;
+		    if (pv_hub.subs)
+			    cv_cache_clear(), pv_hub_tick_all(1);
+		  });
+	  }
+	};
+	UL i;
+	double now, dl;
+	if (!sub)
+		return;
+	sub->view_ptr = o;
+	sub->wk = (WK)CFRetain((CFTypeRef)s->wk);
+	sub->next = pv_hub.subs;
+	pv_hub.subs = sub;
+	if (!pv_hub.obs[0])
+		REP(i, 4)
+	A(&pv_hub.obs[i],
+	  mak4_addobs(i < 3 ? mak4_nc() : mak4_ws_nc(), ns[i], 0, mq, op));
+	pv_tick_one(o);
+	if (!pv_hub.min) {
+		now = MD(MC("NSDate", "date"), "timeIntervalSince1970");
+		dl = fmax(0.05, 60 - fmod(now, 60));
+		A(&pv_hub.min, tmr(dl, ^(id t) {
+		  (void)t;
+		  pv_hub_tick_all(0);
+		}));
+	}
+}
+
+static void
+pv_hub_del(id o)
+{
+	struct pv_sub **pp = &pv_hub.subs, *cur;
+	UL i;
+	while ((cur = *pp)) {
+		if (cur->view_ptr == o) {
+			*pp = cur->next;
+			CFRelease((CFTypeRef)cur->wk);
+			free(cur);
+			break;
+		}
+		pp = &cur->next;
+	}
+	if (!pv_hub.subs) {
+		pv_hub.cd = 0;
+		IF(pv_hub.min,
+		   (MV(pv_hub.min, "invalidate"), A(&pv_hub.min, 0)));
+		REP(i, 4)
+		IF(pv_hub.obs[i], (S1(i < 3 ? mak4_nc() : mak4_ws_nc(),
+		                      "removeObserver:", pv_hub.obs[i]),
+		                   A(&pv_hub.obs[i], 0)));
+		cv_cache_clear();
+	}
+}
 static void
 play(id o, SEL c)
 {
@@ -515,28 +708,6 @@ pv_v(id o, SEL c)
 		TXE;
 	} else if (Q("start")) {
 		WK w = s->wk;
-		id ns[4] = { NSCurrentLocaleDidChangeNotification,
-		             NSSystemTimeZoneDidChangeNotification,
-		             NSSystemClockDidChangeNotification,
-		             NSWorkspaceDidWakeNotification };
-		id mq = MC("NSOperationQueue", "mainQueue");
-		void (^op)(id) = ^(id note) {
-		  id u = ((void)note, WL(w));
-		  if (u && !PV(u)->cd && PV(u)->on) {
-			  UL gen = (PV(u)->cd = 1, PV(u)->cgen);
-			  WK wr = PV(u)->wk;
-			  dispatch_async(MQ, ^{
-			    id v = WL(wr);
-			    IF(v, (IF(PV(v)->cgen == gen &&
-					      ((PV(v)->cd = 0), PV(v)->on),
-				      (mak4_clock_formats_clear(
-					       &PV(v)->ck.formats),
-				       ptick(v))),
-				   CF(v)));
-			  });
-		  }
-		  IF(u, CF(u));
-		};
 		void (^sub)(id, UL) = ^(id it, UL g) {
 		  id u = ((void)g, WL(w));
 		  IF(u, (IF(PV(u)->tsk, S1(PV(u)->tsk, "setItems:", it)),
@@ -547,19 +718,12 @@ pv_v(id o, SEL c)
 		IF(s->mod,
 		   A(&s->sub,
 		     MSG1(id, s->mod, "subscribe:", void (^)(id, UL), sub)));
-		REP(i, 4)
-		A(&s->obs[i], mak4_addobs(i < 3 ? mak4_nc() : mak4_ws_nc(),
-		                          ns[i], 0, mq, op));
-		ptick(o);
+		pv_hub_add(o);
 	} else if (Q("stop")) {
 		s->on = s->cd = 0, s->cgen++;
 		IF(s->sub, (IF(s->mod, S1(s->mod, "unsubscribe:", s->sub)),
 		            A(&s->sub, 0)));
-		IF(s->min, (MV(s->min, "invalidate"), A(&s->min, 0)));
-		REP(i, 4)
-		IF(s->obs[i], (S1(i < 3 ? mak4_nc() : mak4_ws_nc(),
-		                  "removeObserver:", s->obs[i]),
-		               A(&s->obs[i], 0)));
+		pv_hub_del(o);
 	} else {
 		id *ps[] = { &s->mod, &s->tsk, &s->ast, &s->dp,  &s->dt,
 		             &s->err, &s->cv,  &s->bgl, &s->cfg, &s->cel };

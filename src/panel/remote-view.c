@@ -635,6 +635,83 @@ FN(static void, axsz, (id o, SEL c, CGSize sz),
    double pr = mak4_bounds(o).size.height;
    MSUPER1(void, o, NSV, c, CGSize, sz);
    IF(sz.height != pr, (axdrop(AX(o), 0), DSP(o)));)
+#define AX_LRU_CAP 128
+
+struct ax_title_entry {
+	CFStringRef ttl;
+	size_t pw, ph;
+	double sc, h;
+	void *font;
+	CGColorRef col;
+	CGImageRef img;
+};
+
+static struct ax_title_entry ax_lru[AX_LRU_CAP];
+static size_t ax_lru_count;
+
+static void
+ax_lru_drop(struct ax_title_entry *e)
+{
+	REL(e->ttl);
+	REL(e->font);
+	if (e->col)
+		CGColorRelease(e->col);
+	RIMG(e->img);
+}
+
+static CGImageRef
+ax_lru_get(CFStringRef ttl, size_t pw, size_t ph, double sc, double h,
+           const void *font, CGColorRef col)
+{
+	size_t i;
+	struct ax_title_entry e;
+
+	if (!ttl)
+		return 0;
+	for (i = ax_lru_count; i-- > 0;) {
+		e = ax_lru[i];
+		if (e.pw == pw && e.ph == ph && e.sc == sc && e.h == h &&
+		    !CFStringCompare(e.ttl, ttl, 0) &&
+		    (e.font == font ||
+		     (e.font && font && CFEqual(e.font, font))) &&
+		    (e.col == col ||
+		     (e.col && col && CGColorEqualToColor(e.col, col)))) {
+			memmove(&ax_lru[i], &ax_lru[i + 1],
+			        (ax_lru_count - i - 1) * sizeof(e));
+			ax_lru[ax_lru_count - 1] = e;
+			return CGImageRetain(e.img);
+		}
+	}
+	return 0;
+}
+
+static void
+ax_lru_put(CFStringRef ttl, size_t pw, size_t ph, double sc, double h,
+           const void *font, CGColorRef col, CGImageRef img)
+{
+	struct ax_title_entry e;
+
+	if (!ttl || !img || !col)
+		return;
+	e.ttl = CFStringCreateCopy(0, ttl);
+	if (!e.ttl)
+		return;
+	if (ax_lru_count == AX_LRU_CAP) {
+		ax_lru_drop(&ax_lru[0]);
+		memmove(&ax_lru[0], &ax_lru[1],
+		        (AX_LRU_CAP - 1) * sizeof(ax_lru[0]));
+		ax_lru_count--;
+	}
+	e.pw = pw;
+	e.ph = ph;
+	e.sc = sc;
+	e.h = h;
+	e.font = font ? (void *)CFRetain(font) : 0;
+	e.col = CGColorRetain(col);
+	e.img = CGImageRetain(img);
+	ax_lru[ax_lru_count++] = e;
+}
+
 static CGImageRef
 axren(struct axd *s, struct ax_it *it, int hi, double sc)
 {
@@ -645,18 +722,26 @@ axren(struct axd *s, struct ax_it *it, int hi, double sc)
 	id col = hi && s->hi ? s->hi :
 	         s->fg       ? s->fg :
 	                       MC("NSColor", "whiteColor");
-	const void *ks[2] = { kCTFontAttributeName,
-	                      kCTForegroundColorAttributeName };
-	const void *vs[2] = { FNT(s), MSG(CGColorRef, col, "CGColor") };
+	const void *fnt = FNT(s);
+	CGColorRef cgcol = MSG(CGColorRef, col, "CGColor");
+	const void *ks[2], *vs[2];
+	CFIndex nk = 0;
 	CD at;
 	CFAttributedStringRef as;
 	CTLineRef ln;
 	CGFloat asc = 0, dsc = 0;
 	RET(it->img[hi] || !pw || !ph, it->img[hi]);
+	if ((it->img[hi] = ax_lru_get(it->ttl, pw, ph, sc, it->r.size.height,
+	                              fnt, cgcol)))
+		return it->img[hi];
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	ctx = CGBitmapContextCreate(0, pw, ph, 8, pw * 4, cs, (CGBitmapInfo)1);
 	RET((CGColorSpaceRelease(cs), !ctx), 0);
-	at = CFD(ks, vs, 2), as = CFAttributedStringCreate(0, it->ttl, at),
+	if (fnt)
+		ks[nk] = kCTFontAttributeName, vs[nk++] = fnt;
+	if (cgcol)
+		ks[nk] = kCTForegroundColorAttributeName, vs[nk++] = cgcol;
+	at = CFD(ks, vs, nk), as = CFAttributedStringCreate(0, it->ttl, at),
 	REL(at);
 	ln = CTLineCreateWithAttributedString(as), CF(as);
 	CTLineGetTypographicBounds(ln, &asc, &dsc, 0);
@@ -666,6 +751,8 @@ axren(struct axd *s, struct ax_it *it, int hi, double sc)
 		ctx, 6, round((it->r.size.height - asc - dsc) / 2 + dsc));
 	CTLineDraw(ln, ctx), CF(ln),
 		it->img[hi] = CGBitmapContextCreateImage(ctx);
+	ax_lru_put(it->ttl, pw, ph, sc, it->r.size.height, fnt, cgcol,
+	           it->img[hi]);
 	return CGContextRelease(ctx), it->img[hi];
 }
 static void
@@ -745,8 +832,12 @@ ax_fill(id o, id arr, int own, double ox, double h)
 	const void *k = NSFontAttributeName, *fv = FNT(s);
 	CD at = own ? 0 : CFD(&k, &fv, 1);
 	double x = s->left, w;
+	struct ax_it *old_it = s->it;
+	size_t old_n = s->n, reused = 0;
 	UL i, n;
-	ax_v(o, S("clear"));
+	acancel(s->act);
+	s->ho = 0, s->open = -1, s->hov = -1, A(&s->ot, 0), A(&s->port, 0);
+	s->it = 0, s->n = 0;
 	if ((n = MCN(arr)) && (s->it = calloc(n, sizeof(*s->it))))
 		for (s->n = n, i = 0; i < n; i++) {
 			id t = MAT(arr, i), tl = G(t, "title"),
@@ -755,6 +846,9 @@ ax_fill(id o, id arr, int own, double ox, double h)
 			s->it[i].ttl = RT(tl ? tl : STR(""));
 			s->it[i].el = el ? RT(el) : 0;
 			s->it[i].en = en ? MFL(en) : 1;
+			if (i < old_n && old_it[i].l)
+				s->it[i].l = old_it[i].l, old_it[i].l = 0,
+				reused++;
 			if (own)
 				s->it[i].r = RC(MDB(G(t, "x")) + ox, 0,
 				                MDB(G(t, "width")), h),
@@ -769,6 +863,17 @@ ax_fill(id o, id arr, int own, double ox, double h)
 				s->it[i].r = RC(x, 0, w, h), s->it[i].idx = -1,
 				x += w;
 		}
+	for (i = 0; i < old_n; i++) {
+		RIMG(old_it[i].img[0]);
+		RIMG(old_it[i].img[1]);
+		REL(old_it[i].ttl);
+		REL(old_it[i].el);
+		IF(old_it[i].l,
+		   (MV(old_it[i].l, "removeFromSuperlayer"), CF(old_it[i].l)));
+	}
+	free(old_it);
+	(void)reused;
+	IF(!s->n && old_n, DSP(o));
 	REL(at);
 }
 FN(
@@ -951,7 +1056,7 @@ rv_v(id o, SEL c)
 		MSUPER(void, o, SUP, c);
 	} else if (Q("updateTrackingAreas")) {
 		tclr(o);
-		IF(TK(s), (a = TRK(o, CGRectZero, 0x283, 0),
+		IF(TK(s), (a = TRK(o, CGRectZero, 0x281, 0),
 		           S1(o, "addTrackingArea:", a), CF(a)));
 		MSUPER(void, o, SUP, c);
 	} else if (s->ap && !CGRectIsEmpty(b = mak4_bounds(o))) {
@@ -1079,15 +1184,19 @@ rv_id1(id o, SEL c, id v)
 	} else if (Q("selectInputSource:"))
 		TISSelectInputSource((TISRef)MID(v, "representedObject"));
 	else {
-		void (^go)(void) = ^{
-		  rvfwd(o, v);
-		};
-		void (^ex)(id) = ^(id e) {
-		  LOGX(e, "remote forward");
-		};
-		IF(s->ap && (Q("mouseEntered:") || Q("mouseExited:")),
-		   (s->hov = Q("mouseEntered:"), rv_v(o, S("drawApplet"))));
-		mak4_try_block(go, ex);
+		if (s->ap && (Q("mouseEntered:") || Q("mouseExited:"))) {
+			s->hov = Q("mouseEntered:"), rv_v(o, S("drawApplet"));
+			RETV(!s->rst);
+		}
+		{
+			void (^go)(void) = ^{
+			  rvfwd(o, v);
+			};
+			void (^ex)(id) = ^(id e) {
+			  LOGX(e, "remote forward");
+			};
+			mak4_try_block(go, ex);
+		}
 	}
 }
 static void

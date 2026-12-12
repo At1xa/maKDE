@@ -399,7 +399,7 @@ icon_content(id img)
 	static const char key = 0;
 	id c;
 	CGSize sz;
-	CGRect prop = RM(0, 0, 256, 256), res = CGRectZero, b;
+	CGRect prop = RM(0, 0, 64, 64), res = CGRectZero, b;
 	CGImageRef bm;
 	double pw, ph, side, x, top, sx, sy;
 	size_t w, h;
@@ -424,18 +424,84 @@ icon_content(id img)
 		res = RM(x * sx, (ph - top - side) * sy, side * sx, side * sy);
 	return mak4_setassoc(img, &key, mak4_rectval(res)), res;
 }
-FN(static id, shared_icon, (id ustr), static id cache;
-   id k = ustr ? ustr : STR(""); id ic; id u; id ws; IF(!cache, cache = MDIC);
-   if ((ic = K(cache, k))) return ic;
-   u = M1(CLS("NSURL"), "URLWithString:", k), ws = mak4_ws();
-   ic = u && MB(u, "isFileURL") ?
-                M1(ws, "iconForFile:", MID(u, "path")) :
-                M1(ws, "iconForContentType:",
-                   M1(CLS("UTType"),
-                      "typeWithFilenameExtension:", STR("webloc")));
-   IF(ic, (IF(MC_(cache) >= 256, MV(cache, "removeAllObjects")),
-           mak4_set(cache, k, ic)));
-   return ic)
+static id
+compact_icon(id src)
+{
+	CGRect prop, dst;
+	CGSize sz;
+	CGContextRef ctx;
+	CGImageRef bm, cg;
+	double sc, dw, dh, bw, bh;
+	id gc, cur, res = 0;
+	if (!src || (sz = MSG(CGSize, src, "size")).width <= 0 ||
+	    sz.height <= 0)
+		return 0;
+	if (!(ctx = mak4_frame_context(128, 128)))
+		return (id)CFRetain(src);
+	sc = 64.0 / fmax(sz.width, sz.height);
+	dw = sz.width * sc, dh = sz.height * sc;
+	prop = RM(0, 0, dw, dh);
+	CGS(ctx, 2, 2);
+	gc = CLS("NSGraphicsContext");
+	MV(gc, "saveGraphicsState");
+	cur = MSG2(id, gc,
+	           "graphicsContextWithCGContext:flipped:", CGContextRef, ctx,
+	           BOOL, NO);
+	S(gc, "setCurrentContext:", cur);
+	bm = MSG3(CGImageRef, src,
+	          "CGImageForProposedRect:context:hints:", CGRect *, &prop, id,
+	          cur, id, 0);
+	if (bm) {
+		bw = (double)CGImageGetWidth(bm);
+		bh = (double)CGImageGetHeight(bm);
+		if (bw > 0 && bh > 0) {
+			sc = 64.0 / fmax(bw, bh);
+			dw = bw * sc, dh = bh * sc;
+		}
+		dst = RM((64.0 - dw) / 2.0, (64.0 - dh) / 2.0, dw, dh);
+		CGContextDrawImage(ctx, dst, bm);
+	} else {
+		dst = RM((64.0 - dw) / 2.0, (64.0 - dh) / 2.0, dw, dh);
+		MSG4(void, src,
+		     "drawInRect:fromRect:operation:fraction:", CGRect, dst,
+		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
+	}
+	MV(gc, "restoreGraphicsState");
+	cg = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	if (cg) {
+		res = MSG2(id, MID(CLS("NSImage"), "alloc"),
+		           "initWithCGImage:size:", CGImageRef, cg, CGSize,
+		           CGSizeMake(64, 64));
+		CGImageRelease(cg);
+	}
+	return res ? res : (id)CFRetain(src);
+}
+static id
+shared_icon(id ustr)
+{
+	static id cache;
+	id k = ustr ? ustr : STR(""), ic, u, ws, out;
+	void *pool;
+	IF(!cache, cache = MDIC);
+	if ((ic = K(cache, k)))
+		return ic;
+	pool = objc_autoreleasePoolPush();
+	u = M1(CLS("NSURL"), "URLWithString:", k), ws = mak4_ws();
+	ic = u && MB(u, "isFileURL") ?
+	             M1(ws, "iconForFile:", MID(u, "path")) :
+	             M1(ws, "iconForContentType:",
+	                M1(CLS("UTType"),
+	                   "typeWithFilenameExtension:", STR("webloc")));
+	out = compact_icon(ic);
+	objc_autoreleasePoolPop(pool);
+	if (out) {
+		IF(MC_(cache) >= 256, MV(cache, "removeAllObjects"));
+		mak4_set(cache, k, out), CFRelease(out);
+		return K(cache, k);
+	}
+	return 0;
+}
 FN(static id, btn_init, (id self, SEL cmd, CGRect f), id cell;
    if (!(self = MSUPER1(id, self, objc_getClass("NSButton"), cmd, CGRect,
                         f))) return 0;
@@ -476,22 +542,52 @@ FN(static void, btn_tracking, (id self, SEL cmd),
                            CGRectZero, size_t, 0x281UL, id, self, id, 0),
    ASN(&s->track, a), CFRelease(a), S(self, "addTrackingArea:", s->track);
    MSUPER(void, self, objc_getClass("NSButton"), cmd))
-static CGImageRef
-btn_icon_cg(struct btn_data *s, int hi)
+static uint64_t
+icon_uid(id img)
 {
-	unsigned slot = !!hi;
-	CGFloat sc = s->sc > 0 ? s->sc : 2;
-	size_t w, h;
-	CGContextRef ctx;
-	const struct badge *b;
-	id gc = CLS("NSGraphicsContext");
-	if (s->icg[slot])
-		return s->icg[slot];
-	if (!s->icon || s->irect.size.width <= 0 || s->irect.size.height <= 0)
+	static const char ikey = 0;
+	static uint64_t next_id;
+	id v;
+	uint64_t uid;
+	if (!img)
 		return 0;
-	w = (size_t)lround(s->irect.size.width * sc),
-	h = (size_t)lround(s->irect.size.height * sc);
-	if (!w || !h || !(ctx = mak4_frame_context(w, h)))
+	if ((v = mak4_assoc(img, &ikey)))
+		return MSG(uint64_t, v, "unsignedLongLongValue");
+	uid = ++next_id;
+	mak4_setassoc(img, &ikey,
+	              MSG1(id, CLS("NSNumber"),
+	                   "numberWithUnsignedLongLong:", uint64_t, uid));
+	return uid;
+}
+static CGImageRef
+shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
+{
+	struct icon_cg_entry {
+		uint64_t uid;
+		size_t w, h;
+		int hi;
+		CGImageRef cg;
+	};
+	static struct icon_cg_entry lru[128];
+	static size_t count;
+	uint64_t uid = icon_uid(s->icon);
+	CGImageRef base = 0;
+	CGContextRef ctx;
+	id gc = CLS("NSGraphicsContext");
+	struct icon_cg_entry hit;
+	size_t i;
+	if (uid) {
+		for (i = count; i-- > 0;)
+			if (lru[i].uid == uid && lru[i].w == w &&
+			    lru[i].h == h && lru[i].hi == !!hi) {
+				hit = lru[i];
+				memmove(&lru[i], &lru[i + 1],
+				        (count - i - 1) * sizeof(*lru));
+				lru[count - 1] = hit;
+				return hit.cg;
+			}
+	}
+	if (!(ctx = mak4_frame_context(w, h)))
 		return 0;
 	MV(gc, "saveGraphicsState");
 	S(gc, "setCurrentContext:",
@@ -503,14 +599,46 @@ btn_icon_cg(struct btn_data *s, int hi)
 	MV(gc, "restoreGraphicsState");
 	IF(hi, mak4_icon_highlight((void *)CGBitmapContextGetData(ctx), w * h,
 	                           0.7));
-	if ((b = btn_badge(s))->line)
-		CGContextSaveGState(ctx), CGT(ctx, 0, (CGFloat)h),
-			CGS(ctx, sc, -sc),
-			CGT(ctx, -s->irect.origin.x, -s->irect.origin.y),
-			CGContextSetBlendMode(ctx, kCGBlendModeDestinationOut),
-			CGP(ctx, b->mask),
-			CGContextSetGrayFillColor(ctx, 0, 1), CGF(ctx),
-			CGContextRestoreGState(ctx);
+	base = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	if (base && uid) {
+		if (count == 128) {
+			CGImageRelease(lru[0].cg);
+			memmove(&lru[0], &lru[1], 127 * sizeof(*lru));
+			count--;
+		}
+		lru[count++] = (struct icon_cg_entry){ uid, w, h, !!hi, base };
+	}
+	return base;
+}
+static CGImageRef
+btn_icon_cg(struct btn_data *s, int hi)
+{
+	unsigned slot = !!hi;
+	CGFloat sc = s->sc > 0 ? s->sc : 2;
+	size_t w, h;
+	CGContextRef ctx;
+	const struct badge *b;
+	CGImageRef base;
+	if (s->icg[slot])
+		return s->icg[slot];
+	if (!s->icon || s->irect.size.width <= 0 || s->irect.size.height <= 0)
+		return 0;
+	w = (size_t)lround(s->irect.size.width * sc),
+	h = (size_t)lround(s->irect.size.height * sc);
+	if (!w || !h || !(base = shared_icon_cg(s, w, h, hi)))
+		return 0;
+	b = btn_badge(s);
+	if (!b->line)
+		return s->icg[slot] = CGImageRetain(base);
+	if (!(ctx = mak4_frame_context(w, h)))
+		return s->icg[slot] = CGImageRetain(base);
+	CGContextDrawImage(ctx, RM(0, 0, (CGFloat)w, (CGFloat)h), base);
+	CGContextSaveGState(ctx), CGT(ctx, 0, (CGFloat)h), CGS(ctx, sc, -sc),
+		CGT(ctx, -s->irect.origin.x, -s->irect.origin.y),
+		CGContextSetBlendMode(ctx, kCGBlendModeDestinationOut),
+		CGP(ctx, b->mask), CGContextSetGrayFillColor(ctx, 0, 1),
+		CGF(ctx), CGContextRestoreGState(ctx);
 	return s->icg[slot] = CGBitmapContextCreateImage(ctx),
 	       CGContextRelease(ctx), s->icg[slot];
 }

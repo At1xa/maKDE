@@ -44,7 +44,7 @@ typedef void (^chg_blk)(id, unsigned long);
 typedef void (^err_blk)(id);
 struct di_state {
 	id items, ws_obs, pref_obs, ppath, subs, bms, cprefs, badges;
-	dispatch_source_t pdir;
+	dispatch_source_t pdir, ptimer;
 	struct stat pstat;
 	int started, pending, pdirty, manual;
 	size_t rev, gen;
@@ -311,6 +311,19 @@ mak4_app_windows_from_cg(pid_t pid, CFArrayRef cgw,
 	}
 	return n;
 }
+static CFArrayRef
+ax_win_attrs(void)
+{
+	static CFArrayRef attrs;
+
+	if (!attrs) {
+		const void *k[5] = { kAXSubroleAttribute, kAXTitleAttribute,
+		                     A_M, kAXMainAttribute,
+		                     kAXFocusedAttribute };
+		attrs = CFArrayCreate(0, k, 5, &kCFTypeArrayCallBacks);
+	}
+	return attrs;
+}
 static size_t
 app_wlist(pid_t pid, struct mak4_app_window *out, size_t cap)
 {
@@ -324,28 +337,62 @@ app_wlist(pid_t pid, struct mak4_app_window *out, size_t cap)
 	if ((wins = ax_wins(pid, 0.25f, 0))) {
 		for (j = 0; j < CNT(wins) && n < 64; j++) {
 			AXUIElementRef w = (void *)AT(wins, j);
-			CFTypeRef s = AXS(w, kAXSubroleAttribute), tr;
+			CFArrayRef vals = 0;
+			CFTypeRef s = 0, tr = 0, mv = 0, av = 0, fv = 0;
 			struct mak4_app_window e = { 0 };
-			int sk = 0;
-			if (s)
-				sk = CFEqual(s, CFSTR("AXDesktop")) ||
-				     CFEqual(s, kAXSystemDialogSubrole) ||
-				     CFEqual(s, kAXFloatingWindowSubrole),
-				CFRelease(s);
-			if (sk)
-				continue;
+			int sk = 0, batched = 0;
+			if (!AXUIElementCopyMultipleAttributeValues(
+				    w, ax_win_attrs(), 0, &vals) &&
+			    vals && CNT(vals) == 5) {
+				batched = 1;
+				s = AT(vals, 0), tr = AT(vals, 1),
+				mv = AT(vals, 2), av = AT(vals, 3),
+				fv = AT(vals, 4);
+				if (IS(s, String))
+					sk = CFEqual(s, CFSTR("AXDesktop")) ||
+					     CFEqual(s,
+					             kAXSystemDialogSubrole) ||
+					     CFEqual(s,
+					             kAXFloatingWindowSubrole);
+				if (sk) {
+					CFRelease(vals);
+					continue;
+				}
+				if (IS(tr, String))
+					UTF(tr, e.title);
+				e.minimized = IS(mv, Boolean) &&
+				              CFBooleanGetValue(mv);
+				e.active = !e.minimized &&
+				           ((IS(av, Boolean) &&
+				             CFBooleanGetValue(av)) ||
+				            (IS(fv, Boolean) &&
+				             CFBooleanGetValue(fv)));
+				CFRelease(vals);
+			} else {
+				REL(vals);
+				if ((s = AXS(w, kAXSubroleAttribute)))
+					sk = CFEqual(s, CFSTR("AXDesktop")) ||
+					     CFEqual(s,
+					             kAXSystemDialogSubrole) ||
+					     CFEqual(s,
+					             kAXFloatingWindowSubrole),
+					CFRelease(s);
+				if (sk)
+					continue;
+				if ((tr = AXS(w, kAXTitleAttribute)))
+					UTF(tr, e.title), CFRelease(tr);
+			}
 			e.wid = ax_wid(w);
-			if ((tr = AXS(w, kAXTitleAttribute)))
-				UTF(tr, e.title), CFRelease(tr);
 			if (!e.title[0] && e.wid &&
 			    (tr = sls_tit(e.wid, &cid)))
 				UTF(tr, e.title), CFRelease(tr);
 			if (!e.title[0] && !e.wid)
 				continue;
-			e.minimized = ax_bool(w, A_M);
-			e.active = !e.minimized &&
-			           (ax_bool(w, kAXMainAttribute) ||
-			            ax_bool(w, kAXFocusedAttribute));
+			if (!batched)
+				e.minimized = ax_bool(w, A_M),
+				e.active = !e.minimized &&
+				           (ax_bool(w, kAXMainAttribute) ||
+				            ax_bool(w, kAXFocusedAttribute));
 			act |= e.active,
 				e.space_id = e.wid ? win_sp(e.wid, 0) : 0,
 				buf[n++] = e;
@@ -1008,6 +1055,49 @@ do_schedule(id self)
 		});
 }
 static void
+clear_prefs_timer(struct di_state *s)
+{
+	if (!s->ptimer)
+		return;
+	dispatch_source_cancel(s->ptimer);
+	dispatch_release(s->ptimer);
+	s->ptimer = 0;
+}
+static void
+schedule_prefs_check(id self)
+{
+	struct di_state *s = ST(self);
+	WeakBox w = s->weak;
+	size_t gen = s->gen;
+	int created = 0;
+	if (!s->started)
+		return;
+	if (!s->ptimer) {
+		s->ptimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,
+		                                   0, 0, DQ);
+		if (!s->ptimer)
+			return;
+		created = 1;
+		dispatch_source_set_event_handler(s->ptimer, ^{
+		  obs_fire(w, "dock pref vnode", ^(id o) {
+		    struct di_state *os = ST(o);
+		    if (os->gen != gen)
+			    return;
+		    clear_prefs_timer(os);
+		    if (prefs_changed(os))
+			    os->pdirty = 1, TMC(&os->ms), do_schedule(o);
+		  });
+		});
+	}
+	dispatch_source_set_timer(
+		s->ptimer,
+		dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC),
+		DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+	if (created)
+		dispatch_resume(s->ptimer);
+}
+static void login_refresh_async(void);
+static void
 stop_obs(id self, int full)
 {
 	struct di_state *s = ST(self);
@@ -1029,6 +1119,7 @@ stop_obs(id self, int full)
 	}
 	IF(s->pref_obs,
 	   (S(mak4_dnc(), S_RM, s->pref_obs), AS(s->pref_obs, 0)));
+	clear_prefs_timer(s);
 	IF(s->pdir, (dispatch_source_cancel(s->pdir),
 	             dispatch_release(s->pdir), s->pdir = 0));
 }
@@ -1077,10 +1168,8 @@ begin_obs(id self)
 			     DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd,
 			     DISPATCH_VNODE_WRITE, DQ))) {
 			dispatch_source_set_event_handler(s->pdir, ^{
-			  obs_fire(w, "dock pref vnode", ^(id o) {
-			    if (prefs_changed(ST(o)))
-				    ST(o)->pdirty = 1, TMC(&ST(o)->ms),
-				    do_schedule(o);
+			  obs_fire(w, "dock pref vnode schedule", ^(id o) {
+			    schedule_prefs_check(o);
 			  });
 			});
 			dispatch_source_set_cancel_handler(s->pdir, ^{
@@ -1090,6 +1179,7 @@ begin_obs(id self)
 		} else
 			close(fd);
 	}
+	login_refresh_async();
 	MV(self, "refresh");
 }
 FN(static id, di_init, (id self, SEL cmd), struct di_state *s;
@@ -1333,22 +1423,119 @@ di_pl(id s, SEL c, id app)
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static CFMutableSetRef login_urls;
+static LSSharedFileListRef login_list;
+static int login_ready, login_loading, login_dirty;
+
+static void
+login_obs_cb(LSSharedFileListRef list, void *ctx)
+{
+	(void)list, (void)ctx;
+	login_ready = 0;
+	if (login_loading) {
+		login_dirty = 1;
+		return;
+	}
+	login_refresh_async();
+}
+static void
+login_ensure_list(void)
+{
+	if (!login_list && (login_list = LSSharedFileListCreate(
+				    0, kLSSharedFileListSessionLoginItems, 0)))
+		LSSharedFileListAddObserver(login_list, CFRunLoopGetMain(),
+		                            kCFRunLoopCommonModes,
+		                            login_obs_cb, 0);
+}
+static CFMutableSetRef
+login_copy_urls_sync(LSSharedFileListRef list)
+{
+	UInt32 seed = 0;
+	CFArrayRef items;
+	CFMutableSetRef set;
+	CFIndex i, n;
+	LSSharedFileListItemRef it;
+	CFURLRef u;
+	id su;
+	if (!list || !(set = CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks)))
+		return 0;
+	items = LSSharedFileListCopySnapshot(list, &seed);
+	for (i = 0, n = items ? CNT(items) : 0; i < n; i++)
+		if ((u = LSSharedFileListItemCopyResolvedURL(
+			     (it = (void *)AT(items, i)), 3, 0))) {
+			if ((su = STD((id)u)))
+				CFSetAddValue(set, (const void *)su);
+			CFRelease(u);
+		}
+	return REL(items), set;
+}
+static void
+login_refresh_async(void)
+{
+	if (login_loading)
+		return;
+	login_loading = 1;
+	login_dirty = 0;
+	dispatch_async(GQ, ^{
+	  void *pool = objc_autoreleasePoolPush();
+	  LSSharedFileListRef tmp = LSSharedFileListCreate(
+		  0, kLSSharedFileListSessionLoginItems, 0);
+	  CFMutableSetRef set = login_copy_urls_sync(tmp);
+	  REL(tmp);
+	  objc_autoreleasePoolPop(pool);
+	  dispatch_async(DQ, ^{
+	    login_loading = 0;
+	    login_ensure_list();
+	    if (login_dirty) {
+		    REL(set);
+		    login_dirty = 0;
+		    login_ready = 0;
+		    login_refresh_async();
+		    return;
+	    }
+	    if (set) {
+		    REL(login_urls);
+		    login_urls = set;
+		    login_ready = 1;
+	    }
+	  });
+	});
+}
 static int
 login_op(id app, int set, int on)
 {
-	LSSharedFileListRef list =
-		app ? LSSharedFileListCreate(
-			      0, kLSSharedFileListSessionLoginItems, 0) :
-		      0;
+	LSSharedFileListRef list;
 	UInt32 seed = 0;
 	CFArrayRef items;
 	CFIndex i, n;
 	id want;
 	LSSharedFileListItemRef found = 0, add, it;
 	CFURLRef u;
+	if (!app)
+		return 0;
+	want = STD(app);
+	if (!set && want) {
+		login_ensure_list();
+		if (login_ready && login_urls)
+			return CFSetContainsValue(login_urls,
+			                          (const void *)want) != 0;
+		if (login_list) {
+			CFMutableSetRef s = login_copy_urls_sync(login_list);
+			if (s) {
+				REL(login_urls);
+				login_urls = s;
+				login_ready = 1;
+				return CFSetContainsValue(
+					       login_urls,
+					       (const void *)want) != 0;
+			}
+		}
+	}
+	list = LSSharedFileListCreate(0, kLSSharedFileListSessionLoginItems,
+	                              0);
 	if (!list)
 		return 0;
-	items = LSSharedFileListCopySnapshot(list, &seed), want = STD(app);
+	items = LSSharedFileListCopySnapshot(list, &seed);
 	for (i = 0, n = items ? CNT(items) : 0; i < n && !found; i++)
 		if ((u = LSSharedFileListItemCopyResolvedURL(
 			     (it = (void *)AT(items, i)), 3, 0)))
@@ -1356,10 +1543,15 @@ login_op(id app, int set, int on)
 	if (set && on && !found &&
 	    (add = LSSharedFileListInsertItemURL(list,
 	                                         kLSSharedFileListItemLast, 0,
-	                                         0, (CFURLRef)app, 0, 0)))
+	                                         0, (CFURLRef)app, 0, 0))) {
 		CFRelease(add);
-	else if (set && !on && found)
+		if (login_urls && want)
+			CFSetAddValue(login_urls, (const void *)want);
+	} else if (set && !on && found) {
 		LSSharedFileListItemRemove(list, found);
+		if (login_urls && want)
+			CFSetRemoveValue(login_urls, (const void *)want);
+	}
 	return REL(items), CFRelease(list), found != 0;
 }
 #pragma clang diagnostic pop
@@ -2027,11 +2219,11 @@ di_pa(id self, SEL cmd, MAK4DockAction act, id ident, err_blk done)
 			               "r:",
 			               STR("com.apple.dock"))) > 0;
 			for (pids = ARR(G(item, "pids")), i = 0, n = C(pids);
-			     i < n; i++)
+			     i < n && !dock_on; i++)
 				if ((pid = I32(A(pids, i))) > 0) {
 					if ((st = app_wstate(pid)) == 1)
 						fb = 0, i = n;
-					else if (!fb && !dock_on && st == 2)
+					else if (!fb && st == 2)
 						fb = pid;
 				}
 		}

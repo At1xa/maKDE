@@ -80,6 +80,15 @@ ensure_gpu_fixture(void)
 }
 
 static id
+null_menu_bar_font(id self, SEL cmd, CGFloat size)
+{
+	(void)self;
+	(void)cmd;
+	(void)size;
+	return nil;
+}
+
+static id
 arr_of(id *objs, unsigned long n)
 {
 	return MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *, objs,
@@ -541,6 +550,45 @@ run_gpu_tests(void *arg)
 		CFRelease(normal_menu_contents);
 	free(menu_px);
 	free(menu_open_px);
+	{
+		Method mb_font = class_getClassMethod(
+			objc_getClass("NSFont"),
+			sel_registerName("menuBarFontOfSize:"));
+		IMP orig_font =
+			mb_font ? method_getImplementation(mb_font) : NULL;
+		id custom_font = MSG1(id, CLS("NSFont"),
+		                      "boldSystemFontOfSize:", CGFloat, 13.0);
+		size_t null_font_alpha = 0, custom_font_alpha = 0;
+		unsigned char *null_font_px = NULL, *custom_font_px = NULL;
+
+		if (mb_font && orig_font) {
+			method_setImplementation(mb_font,
+			                         (IMP)null_menu_bar_font);
+			MV1(menu_view, "setFont:", id, custom_font);
+			MV1(menu_view, "setFont:", id, nil);
+			flush_view(menu_view);
+			null_font_px = render_layer_pixels(
+				MID(menu_view, "layer"), 600, 64, 2.0,
+				&null_font_alpha);
+			MV1(menu_view, "setFont:", id, custom_font);
+			flush_view(menu_view);
+			custom_font_px = render_layer_pixels(
+				MID(menu_view, "layer"), 600, 64, 2.0,
+				&custom_font_alpha);
+			MV1(menu_view, "setFont:", id, nil);
+			flush_view(menu_view);
+			method_setImplementation(mb_font, orig_font);
+		}
+		check_that(mb_font != NULL && custom_font != nil &&
+		                   null_font_px != NULL &&
+		                   null_font_alpha > 0 &&
+		                   custom_font_px != NULL &&
+		                   custom_font_alpha > 0,
+		           "MAK4AXMenuView renders cleanly across NULL and "
+		           "non-NULL fonts in the title LRU cache");
+		free(null_font_px);
+		free(custom_font_px);
+	}
 	MV(menu_win, "close");
 	CFRelease(menu_win);
 	CFRelease(menu_view);

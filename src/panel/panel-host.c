@@ -89,8 +89,6 @@ enum {
 	STYLE_BORDERLESS = 0,
 	STYLE_NONACTIVATING = 1 << 7,
 	BACKING_BUFFERED = 2,
-	/* AppKit NSWindowDepthSixtyfourBitRGB (<AppKit/NSGraphics.h>) */
-	MAK4_WINDOW_DEPTH_64BIT_RGB = 0x210,
 	REDRAW_ON_SET_NEEDS_DISPLAY = 1,
 	AUTORESIZE_NONE = 0,
 	OCCLUSION_VISIBLE = 1UL << 1,
@@ -161,6 +159,14 @@ struct host_weak {
 	unsigned refs;
 };
 
+#define HOST_ELIG_CAP 64
+#define HOST_MEASURE_THROTTLE_SEC 0.032
+
+struct host_elig_entry {
+	pid_t pid;
+	uint8_t ok;
+};
+
 struct host_state {
 	id root;
 	id presentation_key;
@@ -223,6 +229,8 @@ struct host_state {
 	id floating_display_link;
 	id bottom_reveal_link;
 	id bottom_reveal_timer;
+	id bottom_global_monitor;
+	id bottom_local_monitor;
 	double *panel_reveals;
 	double animation_max;
 	double tray_width;
@@ -249,6 +257,12 @@ struct host_state {
 	id source_layouts;
 	struct mak4_overview overview;
 	struct host_weak *weak_self;
+	struct host_elig_entry elig_cache[HOST_ELIG_CAP];
+	size_t elig_count;
+	BOOL elig_active;
+	double measure_last_time;
+	dispatch_source_t measure_throttle_source;
+	BOOL measure_throttle_pending;
 };
 
 struct c_ivar {
@@ -818,6 +832,8 @@ static void host_serve_dock(id self, SEL cmd);
 static void host_owner_exited(id self, SEL cmd, pid_t pid);
 static void host_status_owner_exited(id self, SEL cmd, pid_t pid);
 static void host_release_idle_owner(id self, SEL cmd, pid_t pid);
+static int host_cfg_floating(struct host_state *s);
+static void host_attach_status_owners(id self, SEL cmd, id discovered);
 
 static void
 host_stop_owned_handles(id self, SEL cmd)
@@ -869,9 +885,25 @@ clear_bottom_reveal_link(struct host_state *s)
 }
 
 static void
+clear_bottom_reveal_monitors(struct host_state *s)
+{
+	if (s->bottom_global_monitor) {
+		MV1(CLS("NSEvent"), "removeMonitor:", id,
+		    s->bottom_global_monitor);
+		assign_owned(&s->bottom_global_monitor, nil);
+	}
+	if (s->bottom_local_monitor) {
+		MV1(CLS("NSEvent"), "removeMonitor:", id,
+		    s->bottom_local_monitor);
+		assign_owned(&s->bottom_local_monitor, nil);
+	}
+}
+
+static void
 clear_bottom_reveal_timer(struct host_state *s)
 {
 	clear_bottom_reveal_link(s);
+	clear_bottom_reveal_monitors(s);
 	if (!s->bottom_reveal_timer)
 		return;
 	MV(s->bottom_reveal_timer, "invalidate");
@@ -879,6 +911,158 @@ clear_bottom_reveal_timer(struct host_state *s)
 }
 
 static void sync_bottom_reveal_timer(id self);
+static void host_watch_running_apps(struct host_state *s);
+
+static void
+clear_measure_throttle(struct host_state *s)
+{
+	if (s->measure_throttle_source) {
+		dispatch_source_cancel(s->measure_throttle_source);
+		dispatch_release(s->measure_throttle_source);
+		s->measure_throttle_source = NULL;
+	}
+	s->measure_throttle_pending = NO;
+}
+
+static void
+host_elig_reset(struct host_state *s, BOOL active)
+{
+	s->elig_count = 0;
+	s->elig_active = active;
+}
+
+static void
+host_elig_end(struct host_state **sp)
+{
+	if (*sp)
+		host_elig_reset(*sp, NO);
+}
+
+static BOOL
+host_has_menu_surfaces(struct host_state *s, pid_t pid)
+{
+	return pid > 0 &&
+	       mak4_count(dict_obj(s->menu_surfaces, mak4_integer(pid))) > 0;
+}
+
+static BOOL
+host_coverage_eligible(struct host_state *s, pid_t pid)
+{
+	size_t i;
+	int ok;
+
+	if (pid <= 0)
+		return NO;
+	if (s->elig_active) {
+		for (i = 0; i < s->elig_count; i++)
+			if (s->elig_cache[i].pid == pid)
+				return s->elig_cache[i].ok != 0;
+	}
+	ok = mak4_coverage_owner_eligible(pid) != 0;
+	if (s->elig_active && s->elig_count < HOST_ELIG_CAP)
+		s->elig_cache[s->elig_count++] =
+			(struct host_elig_entry){ pid, (uint8_t)ok };
+	return ok != 0;
+}
+
+static BOOL
+host_needs_moves(struct host_state *s)
+{
+	return (mak4_flag(mak4_get(s->configuration, "integrated")) &&
+	        host_cfg_floating(s)) ||
+	       mak4_coverage_needed((CFDictionaryRef)s->configuration) != 0;
+}
+
+static void
+run_throttled_measure(void *arg)
+{
+	id obj = arg;
+	struct host_state *hs = host_state(obj);
+
+	if (!hs->running)
+		return;
+	clear_measure_throttle(hs);
+	hs->measure_last_time = CACurrentMediaTime();
+	host_schedule_measure(obj, NULL);
+}
+
+static void
+try_window_moves(void *ctx)
+{
+	id owner = ctx;
+	struct host_state *s = host_state(owner);
+	double now = CACurrentMediaTime();
+	double elapsed = now - s->measure_last_time;
+	double delay;
+	struct host_weak *w;
+
+	if (!s->running)
+		return;
+	if (s->measure_last_time <= 0.0 ||
+	    elapsed >= HOST_MEASURE_THROTTLE_SEC) {
+		clear_measure_throttle(s);
+		s->measure_last_time = now;
+		host_schedule_measure(owner, NULL);
+		return;
+	}
+	s->measure_throttle_pending = YES;
+	if (s->measure_throttle_source)
+		return;
+	delay = HOST_MEASURE_THROTTLE_SEC - elapsed;
+	w = weak_retain(s->weak_self);
+	s->measure_throttle_source = dispatch_source_create(
+		DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+	if (!s->measure_throttle_source) {
+		weak_release(w);
+		s->measure_throttle_pending = NO;
+		s->measure_last_time = now;
+		host_schedule_measure(owner, NULL);
+		return;
+	}
+	dispatch_source_set_timer(
+		s->measure_throttle_source,
+		dispatch_time(DISPATCH_TIME_NOW,
+		              (int64_t)(delay * (double)NSEC_PER_SEC)),
+		DISPATCH_TIME_FOREVER, 4 * NSEC_PER_MSEC);
+	dispatch_source_set_event_handler(s->measure_throttle_source, ^{
+	  id target = weak_load(w);
+
+	  if (!target)
+		  return;
+	  host_try("throttledMeasure", run_throttled_measure, target);
+	  CFRelease(target);
+	});
+	dispatch_source_set_cancel_handler(s->measure_throttle_source, ^{
+	  weak_release(w);
+	});
+	dispatch_resume(s->measure_throttle_source);
+}
+
+static void
+host_sync_moves(id self, struct host_state *s)
+{
+	struct host_weak *w = s->weak_self;
+
+	(void)self;
+	if (!s->running || !host_needs_moves(s)) {
+		if (s->moves) {
+			mak4_window_moves_destroy(s->moves);
+			s->moves = NULL;
+		}
+		return;
+	}
+	if (!s->moves) {
+		s->moves = mak4_window_moves_create(^{
+		  id owner = weak_load(w);
+
+		  if (!owner)
+			  return;
+		  host_try("windowMoves", try_window_moves, owner);
+		  CFRelease(owner);
+		});
+		host_watch_running_apps(s);
+	}
+}
 
 static void
 host_stop_event_handles(id self, SEL cmd)
@@ -887,6 +1071,7 @@ host_stop_event_handles(id self, SEL cmd)
 
 	(void)cmd;
 	clear_bottom_reveal_timer(s);
+	clear_measure_throttle(s);
 	mak4_overview_stop(&s->overview);
 	mak4_status_notice_stop(s->status_registrations);
 	s->status_registrations = NULL;
@@ -915,7 +1100,9 @@ host_dealloc(id self, SEL cmd)
 		s->weak_self = NULL;
 	}
 	clear_floating_display_link(s);
+	clear_bottom_reveal_link(s);
 	clear_bottom_reveal_timer(s);
+	clear_measure_throttle(s);
 	host_cancel_status_startup_watch(self, NULL);
 	n = mak4_count(s->observers);
 	for (i = 0; i < n; i++) {
@@ -1609,6 +1796,7 @@ host_build_windows(id self, SEL cmd)
 	s->topology_retry_pending = NO;
 	clear_floating_display_link(s);
 	clear_bottom_reveal_link(s);
+	clear_bottom_reveal_link(s);
 	previous = s->windows ? MID(s->windows, "mutableCopy") :
 	                        MID(CLS("NSMutableArray"), "new");
 	assign_owned(&s->windows, MID(CLS("NSMutableArray"), "new"));
@@ -1629,7 +1817,6 @@ host_build_windows(id self, SEL cmd)
 	mak4_space_retain(&s->space_state, &s->docking, (CFSetRef)live_spaces);
 	CFRelease(live_spaces);
 	mak4_space_seed_fronts(&s->space_state, s->space_topology);
-	host_post_fronts(self, NULL);
 	assign_owned(&s->screens, expanded);
 
 	weak_host = s->weak_self;
@@ -1675,8 +1862,6 @@ host_build_windows(id self, SEL cmd)
 		MV1(window, "setBackgroundColor:", id,
 		    MID(CLS("NSColor"), "clearColor"));
 		MV1(window, "setLevel:", long, MAK4_PANEL_BG_LEVEL);
-		MV1(window, "setDepthLimit:", int32_t,
-		    MAK4_WINDOW_DEPTH_64BIT_RGB);
 		mak4_space_bind(window, &target);
 		milestone("panel window bound");
 
@@ -2072,6 +2257,7 @@ host_layout_animating_panels(id self, SEL cmd, double now)
 		MV(view, "layoutSubtreeIfNeeded");
 		host_reposition_remote_tray(self, NULL, window);
 		host_layout_remote_menu(self, NULL, window, owner);
+		fb = host_fallback_in(self, NULL, window);
 		if (fb) {
 			CGRect ff = cbounds;
 
@@ -2257,6 +2443,7 @@ host_layout_panels(id self, SEL cmd)
 		host_layout_remote_menu(self, NULL, window, owner);
 		remote_time += CACurrentMediaTime() - t0;
 
+		fb = host_fallback_in(self, NULL, window);
 		if (fb) {
 			ff = cbounds;
 			ff.origin.x = MSG(CGFloat, view, "menuStart") -
@@ -2380,22 +2567,29 @@ host_covers_touching(id self, SEL cmd, id list, CGRect region, uint64_t space,
                      uint32_t **touching, size_t *count, size_t *cap)
 {
 	struct host_state *s = host_state(self);
+	struct host_state *elig_guard __attribute__((cleanup(host_elig_end))) =
+		NULL;
 	double reference = mak4_coverage_primary_height();
 	BOOL covered = NO;
 	unsigned long i, n = mak4_count(list);
 
 	(void)cmd;
+	if (!s->elig_active) {
+		host_elig_reset(s, YES);
+		elig_guard = s;
+	}
 	for (i = 0; i < n; i++) {
 		id info = mak4_at(list, i);
 		id owner_pid = mak4_get_key(info, kCGWindowOwnerPID);
 		id window;
 		BOOL here;
 
-		if (owner_pid && !mak4_coverage_owner_eligible((pid_t)MSG(
-					 int, owner_pid, "intValue")))
-			continue;
 		if (!mak4_window_covers((CFDictionaryRef)info, region,
 		                        reference))
+			continue;
+		if (owner_pid &&
+		    !host_coverage_eligible(
+			    s, (pid_t)MSG(int, owner_pid, "intValue")))
 			continue;
 		window = mak4_get_key(info, kCGWindowNumber);
 		here = !space;
@@ -2452,6 +2646,8 @@ static void
 host_measure(id self, SEL cmd)
 {
 	struct host_state *s = host_state(self);
+	struct host_state *elig_guard __attribute__((cleanup(host_elig_end))) =
+		NULL;
 	size_t nwanted = 0, i;
 	struct mak4_space_target *wanted;
 	BOOL coverage_ran, apply_appearance, animate_appearance;
@@ -2462,6 +2658,11 @@ host_measure(id self, SEL cmd)
 	mak4_update_begin(&s->updates, MAK4_UPDATE_MEASURE, 0);
 	if (!s->running || mak4_overview_active(&s->overview))
 		return;
+	if (!s->elig_active) {
+		host_elig_reset(s, YES);
+		elig_guard = s;
+	}
+	host_sync_moves(self, s);
 	wanted = copy_space_targets(s->space_topology, &nwanted);
 	if (nwanted &&
 	    !space_targets_match_frames(wanted, nwanted, s->space_targets,
@@ -2484,8 +2685,11 @@ host_measure(id self, SEL cmd)
 		s->floating_animation, CACurrentMediaTime()));
 	host_schedule_floating_frame(self, NULL);
 	front = frontmost_pid();
+	if (front > 0 && mak4_host_menu_end_has(&s->host_state, front) &&
+	    !dict_obj(s->menu_surfaces, mak4_integer(front)))
+		dist_post(STR("org.mak4.panel.menu-request"), nil);
 	MV1(self, "updateFallback:", pid_t,
-	    mak4_host_menu_end_has(&s->host_state, front) ? 0 : front);
+	    host_has_menu_surfaces(s, front) ? 0 : front);
 
 	if (mak4_surface_config(s->configuration).location ==
 	    MAK4_PANEL_LOCATION_BOTTOM) {
@@ -2574,6 +2778,10 @@ host_measure(id self, SEL cmd)
 			     NO);
 	}
 	s->appearance_switch = NO;
+	if (elig_guard) {
+		elig_guard = NULL;
+		host_elig_reset(s, NO);
+	}
 	MV(self, "layoutPanels");
 	MV(self, "postStatusLayout");
 	host_schedule_floating_frame(self, NULL);
@@ -2583,6 +2791,8 @@ static void
 host_update_touching(id self, SEL cmd, id coverage)
 {
 	struct host_state *s = host_state(self);
+	struct host_state *elig_guard __attribute__((cleanup(host_elig_end))) =
+		NULL;
 	BOOL need_docking =
 		mak4_flag(mak4_get(s->configuration, "integrated")) &&
 		host_cfg_floating(s);
@@ -2592,9 +2802,14 @@ host_update_touching(id self, SEL cmd, id coverage)
 	size_t count = 0, cap = 0, i;
 
 	(void)cmd;
+	host_sync_moves(self, s);
 	if (!need_docking && !need_opacity) {
 		mak4_window_events_watch(s->window_events, NULL, 0);
 		return;
+	}
+	if (!s->elig_active) {
+		host_elig_reset(s, YES);
+		elig_guard = s;
 	}
 	for (i = 0; i < s->space_target_count; i++) {
 		struct mak4_space_target target = s->space_targets[i];
@@ -2610,7 +2825,7 @@ host_update_touching(id self, SEL cmd, id coverage)
 		                  host_windows_for_space(self, NULL,
 		                                         target.space);
 		nl = mak4_count(list);
-		for (j = 0; j < nl; j++) {
+		for (j = 0; j < nl && s->moves; j++) {
 			id win = mak4_at(list, j);
 			id layer = mak4_get_key(win, kCGWindowLayer);
 
@@ -2619,7 +2834,7 @@ host_update_touching(id self, SEL cmd, id coverage)
 				pid_t pid =
 					opid ? MSG(int, opid, "intValue") : 0;
 
-				if (mak4_coverage_owner_eligible(pid))
+				if (host_coverage_eligible(s, pid))
 					mak4_window_moves_watch(s->moves, pid);
 			}
 		}
@@ -2634,6 +2849,10 @@ host_update_touching(id self, SEL cmd, id coverage)
 		if (mak4_docking_set(&s->docking, key, space_touching) &&
 		    mak4_docking_current(&s->docking, key))
 			host_apply_docking(self, NULL, space_touching);
+	}
+	if (elig_guard) {
+		elig_guard = NULL;
+		host_elig_reset(s, NO);
 	}
 	mak4_window_events_watch(s->window_events, windows, count);
 	free(windows);
@@ -2723,7 +2942,8 @@ host_record_front(id self, SEL cmd)
 		return;
 	finder_app = first_object(running_apps_for_bundle("com.apple.finder"));
 	finder = finder_app ? MSG(pid_t, finder_app, "processIdentifier") : 0;
-	mak4_window_moves_watch(s->moves, pid);
+	if (s->moves && host_coverage_eligible(s, pid))
+		mak4_window_moves_watch(s->moves, pid);
 	targets = copy_space_targets(s->space_topology, &ntargets);
 	for (i = 0; i < ntargets; i++) {
 		if (mak4_space_current(&targets[i], s->space_topology)) {
@@ -2748,7 +2968,6 @@ host_record_front(id self, SEL cmd)
 		}
 	}
 	free(targets);
-	host_post_fronts(self, NULL);
 }
 
 struct seed_bg_ctx {
@@ -2777,7 +2996,6 @@ try_seed_main(void *ctx)
 
 	if (os->running &&
 	    mak4_space_merge_fronts(&os->space_state, c->incoming)) {
-		host_post_fronts(c->owner, NULL);
 		host_schedule_measure(c->owner, NULL);
 	}
 }
@@ -2822,16 +3040,8 @@ host_seed_fronts(id self, SEL cmd)
 static void
 host_post_fronts(id self, SEL cmd)
 {
-	struct host_state *s = host_state(self);
-	CFStringRef cf = mak4_space_fronts(&s->space_state);
-	id msg = cf ? MID((id)cf, "autorelease") : nil;
-
+	(void)self;
 	(void)cmd;
-	if (msg && s->fronts_sent &&
-	    MSG1(BOOL, msg, "isEqual:", id, s->fronts_sent))
-		return;
-	mak4_assign(&s->fronts_sent, msg);
-	dist_post(STR("org.mak4.panel.fronts"), msg);
 }
 
 static int
@@ -2925,12 +3135,8 @@ host_apply_menu_end(id self, SEL cmd, double end, pid_t pid, id surfaces,
 		host_release_idle_owner(self, NULL, pid);
 		return changed;
 	}
-	if (update_menus) {
+	if (update_menus)
 		dict_set(s->menu_surfaces, key, surfaces);
-	} else if (!mak4_host_menu_end_has(&s->host_state, pid)) {
-		mak4_assign(&s->fronts_sent, nil);
-		host_post_fronts(self, NULL);
-	}
 	MV1(self, "watchOwner:", pid_t, pid);
 	return mak4_host_menu_end_set(&s->host_state, pid, end) != 0;
 }
@@ -2964,6 +3170,11 @@ host_remote_changed(id self, SEL cmd, id message, id kind)
 			CFArrayRef retired;
 			unsigned long i, n = mak4_count(surfaces);
 
+			BOOL hosted_tray =
+				dict_obj(s->tray_surfaces, pkey) != nil ||
+				mak4_status_host_has_pid(s->tray_transport,
+				                         pid);
+
 			dict_set(s->tray_surfaces, pkey, surfaces);
 			MV1(self, "watchOwner:", pid_t, pid);
 			if (mak4_fade_sources_update(s->fade_sources,
@@ -2994,8 +3205,11 @@ host_remote_changed(id self, SEL cmd, id message, id kind)
 					    (id)retired);
 				CFRelease(retired);
 			}
-			if (s->owns_session_endpoint)
-				MV(self, "statusItemsChanged");
+			if (!hosted_tray && s->owns_session_endpoint) {
+				id owners = MSG1(id, CLS("NSSet"),
+				                 "setWithObject:", id, pkey);
+				host_attach_status_owners(self, NULL, owners);
+			}
 		}
 	} else if (str_eq_c(kind, "menu") &&
 	           mak4_kind((end_obj = mak4_get(data, "end")), "NSNumber")) {
@@ -3455,7 +3669,6 @@ host_owner_exited(id self, SEL cmd, pid_t pid)
 	dict_del(s->owner_exits, key);
 	mak4_window_moves_forget(s->moves, pid);
 	mak4_space_forget_pid(&s->space_state, pid);
-	host_post_fronts(self, NULL);
 	snprintf(msg, sizeof(msg), "%d -1", pid);
 	MV1(self, "menuChanged:", id, STR(msg));
 	host_status_owner_exited(self, NULL, pid);
@@ -3569,7 +3782,7 @@ try_fb_query(void *ctx)
 	unsigned long i, n;
 
 	if (hs->fallback_token != c->token ||
-	    mak4_host_menu_end_has(&hs->host_state, c->pid))
+	    host_has_menu_surfaces(hs, c->pid))
 		return;
 	mak4_assign(&hs->fallback_items, (id)c->items);
 	n = mak4_count(hs->windows);
@@ -3605,8 +3818,7 @@ try_fb_start(void *ctx)
 	unsigned long token = c->token;
 	pid_t pid = c->pid;
 
-	if (os->fallback_token != token ||
-	    mak4_host_menu_end_has(&os->host_state, pid))
+	if (os->fallback_token != token || host_has_menu_surfaces(os, pid))
 		return;
 	os->fallback_query = mak4_menu_query_start(
 		pid, mak4_panel_host_ax_copy, ^(CFArrayRef items) {
@@ -4103,10 +4315,13 @@ static void
 sync_bottom_reveal_timer(id self)
 {
 	struct host_state *s = host_state(self);
-	id frv, tmr;
+	struct host_weak *w = s->weak_self;
+	unsigned long mask = (1UL << 5) | (1UL << 2) | (1UL << 4) |
+	                     (1UL << 6) | (1UL << 7) | (1UL << 26) |
+	                     (1UL << 27);
+	id frv, mon;
 	size_t i;
 	int need = 0;
-	struct host_weak *w;
 
 	if (s->running &&
 	    mak4_surface_config(s->configuration).location ==
@@ -4128,25 +4343,41 @@ sync_bottom_reveal_timer(id self)
 		clear_bottom_reveal_timer(s);
 		return;
 	}
-	if (s->bottom_reveal_timer)
-		return;
-	w = s->weak_self;
-	tmr = MSG3(id, CLS("NSTimer"),
-	           "timerWithTimeInterval:repeats:block:", double, 0.06, BOOL,
-	           YES, void (^)(id), ^(id t) {
-		     id owner = weak_load(w);
-		     (void)t;
-		     if (!owner)
-			     return;
-		     host_try("bottomReveal", try_bottom_reveal, owner);
-		     CFRelease(owner);
-		   });
-	if (tmr) {
-		assign_owned(&s->bottom_reveal_timer, (id)CFRetain(tmr));
-		MV2(MID(CLS("NSRunLoop"), "mainRunLoop"),
-		    "addTimer:forMode:", id, tmr, id,
-		    (id)kCFRunLoopCommonModes);
+	if (!s->bottom_global_monitor) {
+		mon = MSG2(id, CLS("NSEvent"),
+		           "addGlobalMonitorForEventsMatchingMask:handler:",
+		           unsigned long, mask, void (^)(id), ^(id ev) {
+			     id owner = weak_load(w);
+
+			     (void)ev;
+			     if (!owner)
+				     return;
+			     host_try("bottomRevealGlobal", try_bottom_reveal,
+			              owner);
+			     CFRelease(owner);
+			   });
+		if (mon)
+			assign_owned(&s->bottom_global_monitor,
+			             (id)CFRetain(mon));
 	}
+	if (!s->bottom_local_monitor) {
+		mon = MSG2(id, CLS("NSEvent"),
+		           "addLocalMonitorForEventsMatchingMask:handler:",
+		           unsigned long, mask, id (^)(id), ^id(id ev) {
+			     id owner = weak_load(w);
+
+			     if (owner) {
+				     host_try("bottomRevealLocal",
+				              try_bottom_reveal, owner);
+				     CFRelease(owner);
+			     }
+			     return ev;
+			   });
+		if (mon)
+			assign_owned(&s->bottom_local_monitor,
+			             (id)CFRetain(mon));
+	}
+	host_tick_bottom_reveal(self);
 }
 
 static id
@@ -5020,20 +5251,93 @@ host_handle_window_event(id self, SEL cmd, uint32_t type)
 		host_schedule_frame_refresh_cov(self, NULL, NO);
 	} else if (type == 0x324 || type == 0x326) {
 		s->coverage_notices++;
-		host_schedule_measure(self, NULL);
+		try_window_moves(self);
 	}
+}
+
+struct app_probe_ctx {
+	id host;
+	unsigned long gen;
+	pid_t pid;
+	int found;
+};
+
+static void
+try_app_probe_bg(void *ctx)
+{
+	struct app_probe_ctx *c = ctx;
+
+	c->found = mak4_status_probe_pid(c->pid);
+}
+
+static void
+try_app_probe_main(void *ctx)
+{
+	struct app_probe_ctx *c = ctx;
+	struct host_state *hs = host_state(c->host);
+	id key;
+	id owners;
+
+	if (!c->found || !hs->running || hs->generation != c->gen ||
+	    !hs->owns_session_endpoint || !hs->coordinates_status ||
+	    mak4_status_startup_pending(&hs->status_startup))
+		return;
+	key = mak4_integer(c->pid);
+	owners = MSG1(id, CLS("NSSet"), "setWithObject:", id, key);
+	host_attach_status_owners(c->host, NULL, owners);
 }
 
 static void
 host_handle_app_launched(id self, SEL cmd, id app)
 {
 	struct host_state *s = host_state(self);
+	pid_t pid = app ? MSG(pid_t, app, "processIdentifier") : 0;
 
 	(void)cmd;
 	mak4_overview_refresh(&s->overview, 0);
 	if (!s->menubar_only)
 		MV1(self, "repairDock:", id, app);
-	MV(self, "statusItemsChanged");
+	if (pid > 0 && s->running && s->owns_session_endpoint &&
+	    s->coordinates_status &&
+	    !mak4_status_startup_pending(&s->status_startup)) {
+		id pkey = mak4_integer(pid);
+		id hosted = host_hosted_status_owners(self, NULL);
+
+		if (!dict_obj(s->tray_surfaces, pkey) &&
+		    !MSG1(BOOL, hosted, "containsObject:", id, pkey)) {
+			unsigned long gen = s->generation;
+			struct host_weak *w = weak_retain(s->weak_self);
+
+			dispatch_async(
+				dispatch_get_global_queue(QOS_CLASS_UTILITY,
+				                          0),
+				^{
+				  void *pool = objc_autoreleasePoolPush();
+				  struct app_probe_ctx bg = { nil, gen, pid,
+				                              0 };
+				  int found;
+
+				  host_try("appLaunched probe",
+				           try_app_probe_bg, &bg);
+				  found = bg.found;
+				  objc_autoreleasePoolPop(pool);
+				  dispatch_async(dispatch_get_main_queue(), ^{
+				    id host = weak_load(w);
+
+				    weak_release(w);
+				    if (host) {
+					    struct app_probe_ctx mc = {
+						    host, gen, pid, found
+					    };
+
+					    host_try("appLaunched probe main",
+						     try_app_probe_main, &mc);
+					    CFRelease(host);
+				    }
+				  });
+				});
+		}
+	}
 	host_schedule_frame_refresh(self, NULL);
 }
 
@@ -5042,7 +5346,6 @@ host_handle_app_terminated(id self, SEL cmd, pid_t pid)
 {
 	(void)cmd;
 	host_owner_exited(self, NULL, pid);
-	MV(self, "statusItemsChanged");
 }
 
 struct obs_name {
@@ -5134,7 +5437,9 @@ host_handle_wake(id self, SEL cmd)
 	if (!s->running)
 		return;
 	clear_floating_display_link(s);
+	clear_bottom_reveal_link(s);
 	mak4_overview_refresh(&s->overview, 0);
+	host_sync_moves(self, s);
 	host_watch_running_apps(s);
 	s->front_dirty = YES;
 	host_schedule_frame_refresh(self, NULL);
@@ -5210,12 +5515,6 @@ try_reveal_cb(void *ctx)
 
 	if (host_state(o)->running)
 		MV1(o, "revealSpace:", uint64_t, 0);
-}
-
-static void
-try_window_moves(void *ctx)
-{
-	host_schedule_measure((id)ctx, NULL);
 }
 
 struct win_ev_ctx {
@@ -5386,15 +5685,8 @@ host_start(id self, SEL cmd)
 		});
 	milestone("observers");
 	mak4_window_moves_destroy(s->moves);
-	s->moves = mak4_window_moves_create(^{
-	  id owner = weak_load(w);
-
-	  if (!owner)
-		  return;
-	  host_try("windowMoves", try_window_moves, owner);
-	  CFRelease(owner);
-	});
-	host_watch_running_apps(s);
+	s->moves = NULL;
+	host_sync_moves(self, s);
 	host_observe_wake(self, NULL);
 	milestone("moves");
 	host_seed_fronts(self, NULL);
@@ -5438,6 +5730,7 @@ host_stop(id self, SEL cmd)
 
 	(void)cmd;
 	clear_floating_display_link(s);
+	clear_bottom_reveal_link(s);
 	if (s->owns_session_endpoint && !s->menubar_only &&
 	    !s->watching_applets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; "
@@ -5736,10 +6029,11 @@ static CFDataRef
 host_status_reply(CFMessagePortRef local, SInt32 message, CFDataRef request,
                   void *context)
 {
-	id arg = request ? MSG2(id, MID(CLS("NSString"), "alloc"),
-	                        "initWithData:encoding:", id, (id)request,
-	                        unsigned long, UTF8_ENCODING) :
-	                   nil;
+	id arg = request && message != 8 ?
+	                 MSG2(id, MID(CLS("NSString"), "alloc"),
+	                      "initWithData:encoding:", id, (id)request,
+	                      unsigned long, UTF8_ENCODING) :
+	                 nil;
 	struct reply_ctx rc = {
 		(id)context, message, request, arg, nil, NULL
 	};

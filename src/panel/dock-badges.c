@@ -68,6 +68,7 @@ struct mak4_dock_session {
 static Class b_cls;
 static ptrdiff_t b_off;
 static int (*psnforpid)(int, void *);
+static int (*pidforpsn)(const void *, pid_t *);
 
 #define ST(o) ((struct badges *)((char *)(o) + b_off))
 #define DQ dispatch_get_main_queue()
@@ -558,7 +559,8 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	const struct Mak4MinimizeQuery *qp = 0;
 	size_t i, j, m, k, ni, nb;
 	double top, ba = -1, a;
-	int hit = 0;
+	int hit = 0, have_target = 0;
+	pid_t target_pid = 0;
 	CGRect f, s, ov, wf, bf, *ic = &t.icon, *sc = &t.screen;
 	CGPoint off;
 	if (!val || !d)
@@ -569,8 +571,13 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		memcpy(&q, CFDataGetBytePtr(req), sizeof(q)), qp = &q;
 	}
 	IF(!psnforpid, psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID"));
+	IF(!pidforpsn, pidforpsn = dlsym(RTLD_DEFAULT, "GetProcessPID"));
+	if (qp && pidforpsn && !pidforpsn(qp->psn, &target_pid) &&
+	    target_pid > 0)
+		have_target = 1;
 	scrs = mak4_screens();
-	if (!psnforpid || !C(scrs) || !(wins = mak4_ivar_obj(h, "_windows")))
+	if ((!have_target && !psnforpid) || !C(scrs) ||
+	    !(wins = mak4_ivar_obj(h, "_windows")))
 		return d;
 	bg = mak4_ivar_obj(h, "_background"), top = MY(mak4_frame(A(scrs, 0)));
 	for (i = 0; i < C(wins); i++) {
@@ -586,7 +593,7 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 			                     bf.origin.y - wf.origin.y));
 		}
 		ap = MID(MSG1(id, h, "viewIn:", id, w), "taskApplet");
-		MV(ap, "layoutSubtreeIfNeeded");
+		IF(MB(ap, "needsLayout"), MV(ap, "layoutSubtreeIfNeeded"));
 		its = MID(ap, "items"), btns = MID(ap, "taskButtons");
 		for (j = m = 0, ni = C(its), nb = C(btns); j < nb && m < ni;
 		     j++, m++) {
@@ -613,12 +620,19 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 			if (!vrect(*ic) || !vrect(*sc))
 				continue;
 			for (pids = G(it, "pids"), k = 0; k < C(pids); k++) {
-				if (psnforpid(MSG(int, A(pids, k), "intValue"),
-				              t.psn))
+				pid_t cur_pid =
+					MSG(int, A(pids, k), "intValue");
+				if (have_target) {
+					if (cur_pid != target_pid)
+						continue;
+					memcpy(t.psn, qp->psn, sizeof(t.psn));
+				} else if (psnforpid(cur_pid, t.psn)) {
 					continue;
+				}
 				if (!qp)
 					APP(t);
-				else if (!memcmp(t.psn, qp->psn,
+				else if (have_target ||
+				         !memcmp(t.psn, qp->psn,
 				                 sizeof(t.psn))) {
 					ov = vrect(qp->bounds) ?
 					             CGRectIntersection(
