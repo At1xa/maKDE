@@ -35,6 +35,7 @@ static struct inf {
 	CFAbsoluteTime t;
 } infs[64];
 static CFStringRef thost;
+static CFMessagePortRef tport;
 static id dbar, live, snap;
 static Class tcls, rcls;
 static Ivar riv;
@@ -108,27 +109,78 @@ tgt_dir(CGRect ic, CGRect sc)
 	return vm > 128 && hm < vm ? (ld <= rd ? 4 : 3) :
 	                             (cy < CGRectGetMidY(sc) ? 1 : 2);
 }
+static CFMessagePortRef
+port_get(void)
+{
+	CFStringRef h;
+	CFMessagePortRef mp;
+	LK(lk);
+	if (tport && !CFMessagePortIsValid(tport))
+		CFMessagePortInvalidate(tport), CFRelease(tport), tport = 0;
+	if (tport)
+		return mp = (CFMessagePortRef)CFRetain(tport), UL(lk), mp;
+	h = thost ? CFRetain(thost) : 0, UL(lk);
+	if (!h || (mp = CFMessagePortCreateRemote(0, h), CFRelease(h), !mp))
+		return 0;
+	LK(lk);
+	if (!thost)
+		CFMessagePortInvalidate(mp), CFRelease(mp), mp = 0;
+	else if (!tport)
+		tport = (CFMessagePortRef)CFRetain(mp);
+	else if (CFMessagePortIsValid(tport))
+		CFRelease(mp), mp = (CFMessagePortRef)CFRetain(tport);
+	else
+		CFMessagePortInvalidate(tport), CFRelease(tport),
+			tport = (CFMessagePortRef)CFRetain(mp);
+	return UL(lk), mp;
+}
+static void
+port_drop(CFMessagePortRef bad)
+{
+	LK(lk);
+	if (bad && tport == bad)
+		CFMessagePortInvalidate(tport), CFRelease(tport), tport = 0;
+	UL(lk);
+}
 static int
 query_tgt(Psn psn, CGRect b, M_T *out)
 {
 	struct Mak4MinimizeQuery q = { { psn.high, psn.low }, b };
 	const M_T *cs;
-	CFStringRef h;
 	CFMessagePortRef mp;
 	CFDataRef req, rep = 0;
 	CFIndex len;
+	SInt32 r;
 	size_t i, n;
 	double best = -1, a;
 	int ok = 0;
-	LK(lk), h = thost ? CFRetain(thost) : 0, UL(lk);
-	if (!h || (mp = CFMessagePortCreateRemote(0, h), CFRelease(h), !mp))
+	if (!(req = CFDataCreate(0, (const UInt8 *)&q, sizeof(q))))
 		return 0;
-	if ((req = CFDataCreate(0, (const UInt8 *)&q, sizeof(q))))
-		Z(CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
-		                           kCFRunLoopDefaultMode, &rep),
-		  rep = 0),
-			CFRelease(req);
-	if (CFRelease(mp), LK(lk), qrs++, UL(lk), !rep)
+	if (!(mp = port_get()))
+		return CFRelease(req), 0;
+	r = CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
+	                             kCFRunLoopDefaultMode, &rep);
+	if (r == kCFMessagePortSuccess) {
+		if (!CFMessagePortIsValid(mp))
+			port_drop(mp);
+	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(mp)) {
+		if (rep)
+			CFRelease(rep), rep = 0;
+		port_drop(mp), CFRelease(mp);
+		if ((mp = port_get())) {
+			r = CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
+			                             kCFRunLoopDefaultMode,
+			                             &rep);
+			if (r == kCFMessagePortIsInvalid ||
+			    r == kCFMessagePortTransportError ||
+			    !CFMessagePortIsValid(mp))
+				port_drop(mp);
+		}
+	} else if (r == kCFMessagePortTransportError)
+		port_drop(mp);
+	if (r != kCFMessagePortSuccess && rep)
+		CFRelease(rep), rep = 0;
+	if (CFRelease(req), Z(mp, CFRelease(mp)), LK(lk), qrs++, UL(lk), !rep)
 		return 0;
 	len = CFDataGetLength(rep);
 	if (len > 0 && !(len % (CFIndex)sizeof(*cs)) &&
@@ -392,6 +444,8 @@ mak4_minimize_stop(void)
 		t = mak4_at(ts, i), mak4_setassoc(t, &ka, nil), CLRT(t);
 	MR(live), MR(snap), live = snap = nil, STORE(pend, 0);
 	memset(infs, 0, sizeof(infs)), Z(thost, (CFRelease(thost), thost = 0));
+	Z(tport,
+	  (CFMessagePortInvalidate(tport), CFRelease(tport), tport = 0));
 	upd = dbar, dbar = nil, act = 0, UL(lk);
 	return Z(upd, (MV1(upd, "setNeedUpdate:", U8, 1), MR(upd))), 0;
 }

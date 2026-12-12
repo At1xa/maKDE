@@ -184,10 +184,15 @@ static int
 mcap(U32 mask, void *reg, int hr, void **eo)
 {
 	id prev = nil;
-	int sup;
+	int sup, keep;
 	Z(hr, MT((id)reg)), LK(mlk);
-	Z(hr, (prev = nreg, nreg = (id)reg, cmask = 1));
-	nmask = mask, sup = LOAD(act);
+	sup = LOAD(act);
+	keep = !sup || !cmask || ((mask & SMASK) && (!hr || reg));
+	if (keep) {
+		Z(hr, (prev = nreg, nreg = (id)reg));
+		nmask = mask, cmask = 1;
+	} else if (hr)
+		prev = (id)reg;
 	Z(sup, __atomic_add_fetch(&regs, 1, __ATOMIC_RELAXED));
 	Z(eo && (*eo = sup ? ereg : 0), CFRetain(*eo));
 	return UL(mlk), MR(prev), sup;
@@ -696,9 +701,9 @@ lc_restore(void)
 	CGRect r, fr;
 	int rsn, ori, show_win;
 	Boolean ah;
-	U32 wid, did;
+	U32 wid, did, rmask;
 	CFArrayRef apps;
-	id rr = STR("mak4-restore"), d, w, f, ly, sp, mini, cur, sep;
+	id rr = STR("mak4-restore"), d, w, f, ly, sp, mini, cur, sep, rreg, bg;
 	unsigned long n, i, si;
 	CFIndex ai, an;
 	Class tx;
@@ -790,15 +795,22 @@ lc_restore(void)
 	URSW(), CACHE(r), LK(mlk);
 	for (i = 0; i < 4; i++)
 		import_page_write(imp_s[i].slot, imp_s[i].saved);
+	rmask = nmask, rreg = nreg, nreg = nil, cmask = 0;
+	STORE(act, 0), UL(mlk), rel_ereg();
+	if (rmask || rreg)
+		ORIG(0, reg_f)(mcid, rmask, rreg);
+	MR(rreg);
+	if (rmask && (bg = MID(dock, "backgroundEventsController")) &&
+	    RESP(bg, "setMaskWithCachedShape:"))
+		MV1(bg, "setMaskWithCachedShape:", U32, rmask);
 	ah = CFPreferencesGetAppBooleanValue(CFSTR("autohide"),
 	                                     CFSTR("com.apple.dock"), NULL);
 	show_win = shown0 || !ah;
-	STORE(act, 0), wid = SWID();
+	wid = SWID();
 	Z(show_win && wid, ord_w(mcid, wid, 1, 0));
 	MV1(dock, "setFBarWindowShown:", U8, (U8)show_win);
 	MV1(dock, "setFBarWindowNeedsToBeShown:", U8, (U8)show_win);
 	MV(dock, "updateDigTrackingRects");
-	ORIG(0, reg_f)(mcid, nmask, nreg), CLRM(), UL(mlk), rel_ereg();
 	publish(r, rsn, ori);
 	if (wvo && wv_slot && *wv_slot && wvh)
 		wvo(*wv_slot,

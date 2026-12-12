@@ -59,9 +59,16 @@ mak4_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 		av[ac++] = p, p += l + 1;
 	}
 	pl = objc_autoreleasePoolPush();
-	if (!mak4_port_rearm())
-		mak4_port_buf_printf(&out, "ERROR: runtime unloading\n");
-	else if (ac == 1 && !strcmp(av[0], "ping"))
+	if (!mak4_port_rearm()) {
+		if (ac == 1 &&
+		    (!strcmp(av[0], "restore") || !strcmp(av[0], "release")))
+			mak4_port_buf_printf(&out,
+			                     "PASS: runtime unloading\n"),
+				st = 0;
+		else
+			mak4_port_buf_printf(&out,
+			                     "ERROR: runtime unloading\n");
+	} else if (ac == 1 && !strcmp(av[0], "ping"))
 		st = 0;
 	else if (ac == 1 && !strcmp(av[0], "release"))
 		runtime_release(), st = 0;
@@ -109,8 +116,12 @@ mak4_port_listen(void)
                 struct mak4_port_buf out = { 0, 0, 0 };                      \
                 void *pl = objc_autoreleasePoolPush();                       \
                 if (!mak4_port_rearm())                                      \
-                        mak4_port_buf_printf(&out,                           \
-                                             "ERROR: runtime unloading\n");  \
+                        mak4_port_buf_printf(                                \
+                                &out,                                        \
+                                !strcmp(c[0], "restore") ||                  \
+                                                !strcmp(c[0], "release") ?   \
+                                        "PASS: runtime unloading\n" :        \
+                                        "ERROR: runtime unloading\n");       \
                 else if (!strcmp(c[0], "release"))                           \
                         runtime_release(),                                   \
                                 mak4_port_buf_printf(&out, "%s", (rmsg));    \

@@ -55,8 +55,22 @@ typedef struct {
 	dispatch_source_t death;
 	uint64_t gen;
 } Client;
+typedef struct Fwd {
+	mach_port_t rp, cli;
+	mach_msg_bits_t disp;
+	mach_msg_id_t id;
+	dispatch_source_t rcv, tmr;
+	int done, refs;
+	struct Fwd *next;
+} Fwd;
 static Badge *badges;
 static Client *clients;
+static Fwd *fwds;
+static union {
+	uint64_t align;
+	mach_msg_header_t header;
+	unsigned char bytes[65536 + MAX_TRAILER_SIZE];
+} msgbuf;
 static size_t bcnt, bcap, ccnt, ccap;
 static uint64_t cgen;
 static struct mak4_spring_preferences spr;
@@ -385,20 +399,15 @@ handle_msg(mach_msg_header_t *h, size_t cap, int dock)
 static void
 drain(mach_port_t port)
 {
-	static union {
-		uint64_t align;
-		mach_msg_header_t header;
-		unsigned char bytes[65536 + MAX_TRAILER_SIZE];
-	} buf;
 	mach_msg_option_t opts =
 		0x102 | MACH_RCV_TRAILER_TYPE(0) |
 		MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
 	unsigned n;
 	for (n = 0; n < 64 && !stopg; n++) {
 		mach_msg_return_t rc;
-		memset(&buf.header, 0, sizeof(buf.header));
-		rc = mach_msg(&buf.header, opts, 0, sizeof(buf.bytes), port, 0,
-		              0);
+		memset(&msgbuf.header, 0, sizeof(msgbuf.header));
+		rc = mach_msg(&msgbuf.header, opts, 0, sizeof(msgbuf.bytes),
+		              port, 0, 0);
 		if (rc == MACH_RCV_TIMED_OUT)
 			return;
 		if (rc == MACH_RCV_TOO_LARGE) {
@@ -407,37 +416,94 @@ drain(mach_port_t port)
 		}
 		if (rc)
 			return (void)ERR("receive failed: 0x%x\n", rc);
-		Z(!handle_msg(&buf.header, sizeof(buf.bytes), port == dport),
-		  mach_msg_destroy(&buf.header));
+		Z(!handle_msg(&msgbuf.header, sizeof(msgbuf.bytes),
+		              port == dport),
+		  mach_msg_destroy(&msgbuf.header));
 	}
 }
 static void
-fwd_reply(mach_port_t rp, mach_port_t cli, mach_msg_bits_t disp,
+fwd_finish(Fwd *f, mach_msg_header_t *r, mach_msg_return_t g)
+{
+	Fwd **pp;
+	mig_reply_error_t e;
+	if (!f || f->done)
+		return;
+	f->done = 1;
+	for (pp = &fwds; *pp && *pp != f; pp = &(*pp)->next)
+		;
+	if (*pp)
+		*pp = f->next;
+	CSRC(f->tmr), CSRC(f->rcv);
+	if (!g && r && r->msgh_id != MACH_NOTIFY_SEND_ONCE) {
+		r->msgh_remote_port = f->cli;
+		r->msgh_local_port = r->msgh_voucher_port = 0;
+		r->msgh_bits =
+			MACH_MSGH_BITS(f->disp, 0) | (r->msgh_bits & CPLX);
+		Z(SEND(r, r->msgh_size, 100), mach_msg_destroy(r));
+	} else {
+		if (!g && r)
+			mach_msg_destroy(r);
+		e = (mig_reply_error_t){ { MACH_MSGH_BITS(f->disp, 0),
+		                           sizeof(e), f->cli, 0, 0,
+		                           f->id + 100 },
+		                         NDR_record,
+		                         MIG_SERVER_DIED };
+		ERR("no Dock reply 0x%x: 0x%x\n", f->id,
+		    g ? g : (r ? (mach_msg_return_t)r->msgh_id : 0));
+		Z(SEND(&e.Head, sizeof(e), 100),
+		  mach_port_deallocate(MTS, f->cli));
+	}
+}
+static void
+fwd_recv(Fwd *f)
+{
+	mach_msg_return_t g;
+	if (!f || f->done)
+		return;
+	memset(&msgbuf.header, 0, sizeof(msgbuf.header));
+	g = mach_msg(&msgbuf.header, 0x102, 0, sizeof(msgbuf.bytes), f->rp, 0,
+	             0);
+	if (g != MACH_RCV_TIMED_OUT)
+		fwd_finish(f, &msgbuf.header, g);
+}
+static void
+fwd_watch(mach_port_t rp, mach_port_t cli, mach_msg_bits_t disp,
           mach_msg_id_t id)
 {
-	size_t cap = 65536 + MAX_TRAILER_SIZE;
-	unsigned char *b = malloc(cap);
-	mach_msg_header_t *r = (void *)b;
-	mach_msg_return_t g = MACH_RCV_INVALID_NAME;
+	Fwd *f = calloc(1, sizeof(*f));
 	mig_reply_error_t e = { { MACH_MSGH_BITS(disp, 0), sizeof(e), cli, 0,
 	                          0, id + 100 },
 	                        NDR_record,
 	                        MIG_SERVER_DIED };
-	if (b && MPV(rp))
-		memset(r, 0, sizeof(*r)),
-			g = mach_msg(r, 0x102, 0, (mach_msg_size_t)cap, rp,
-			             5000, 0);
-	if (!g) {
-		r->msgh_remote_port = cli;
-		r->msgh_local_port = r->msgh_voucher_port = 0;
-		r->msgh_bits = MACH_MSGH_BITS(disp, 0) | (r->msgh_bits & CPLX);
-		Z(SEND(r, r->msgh_size, 100), mach_msg_destroy(r));
-	} else {
-		ERR("no Dock reply 0x%x: 0x%x\n", id, g);
-		Z(SEND(&e.Head, sizeof(e), 100),
-		  mach_port_deallocate(MTS, cli));
-	}
-	free(b), MRXC(rp);
+	if (f && MPV(rp)) {
+		f->rp = rp, f->cli = cli, f->disp = disp, f->id = id;
+		f->rcv = DS(MACH_RECV, rp, 0);
+		f->tmr = f->rcv ? DS(TIMER, 0, 0) : 0;
+		if (f->rcv && f->tmr) {
+			f->refs = 2, f->next = fwds, fwds = f;
+			DSE(f->rcv, fwd_recv(f));
+			DSC(f->rcv, MRXC(rp); Z(!--f->refs, free(f)));
+			dispatch_source_set_timer(
+				f->tmr,
+				dispatch_time(DISPATCH_TIME_NOW, 5000000000LL),
+				DISPATCH_TIME_FOREVER, 50000000LL);
+			DSE(f->tmr, fwd_finish(f, 0, MACH_RCV_TIMED_OUT));
+			DSC(f->tmr, Z(!--f->refs, free(f)));
+			dispatch_resume(f->rcv), dispatch_resume(f->tmr);
+			return;
+		}
+		if (f->rcv) {
+			f->refs = 1;
+			DSC(f->rcv, MRXC(rp); Z(!--f->refs, free(f)));
+			dispatch_source_cancel(f->rcv);
+			dispatch_resume(f->rcv);
+			dispatch_release(f->rcv), f->rcv = 0;
+		} else
+			MRXC(rp), free(f);
+	} else
+		free(f), MRXC(rp);
+	ERR("no Dock reply 0x%x: 0x%x\n", id, KERN_RESOURCE_SHORTAGE);
+	Z(SEND(&e.Head, sizeof(e), 100), mach_port_deallocate(MTS, cli));
 }
 static int
 fwd_dock(mach_msg_header_t *h)
@@ -460,11 +526,7 @@ fwd_dock(mach_msg_header_t *h)
 		h->msgh_local_port = rp, h->msgh_bits |= MACH_MSGH_BITS(0, 21);
 	}
 	if (!(sent = SEND(h, h->msgh_size, 100))) {
-		Z(cli, dispatch_async(dispatch_get_global_queue(
-					      QOS_CLASS_USER_INITIATED, 0),
-		                      ^{
-					fwd_reply(rp, cli, disp, id);
-				      }));
+		Z(cli, fwd_watch(rp, cli, disp, id));
 		return 1;
 	}
 	if (MRXC(rp), MREL(cli), sent == MACH_SEND_INVALID_DEST)
@@ -531,6 +593,8 @@ stop_daemon(int st)
 		CSRC(badges[i].w), Z(badges[i].lbl, CFRelease(badges[i].lbl));
 	for (bcnt = 0; ccnt;)
 		forget_cli(clients[0].ow);
+	while (fwds)
+		fwd_finish(fwds, 0, MACH_RCV_TIMED_OUT);
 	CSRC(sigs[0]), CSRC(sigs[1]), CSRC(pwatch);
 	drcv ? (void)CSRC(drcv) : rcv ? (void)CSRC(rcv) : rel_exit();
 }

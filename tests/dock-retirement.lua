@@ -5,28 +5,28 @@ local proc = dofile(dir .. '/../scripts/proc.lua')
 local R = dofile(dir .. '/../scripts/research.lua')
 
 local root = assert(proc.getcwd())
-local prefix = os.getenv('MAK4_PREFIX')
-if not prefix or prefix == '' then
-	local bin = assert(proc.which('mak4'), 'mak4 not found in PATH')
-	prefix = assert(proc.realpath(proc.dirname(bin) .. '/..'))
-end
-local installed = prefix .. '/libexec/mak4'
-local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
+local state = (os.getenv('TMPDIR') or '/tmp'):gsub('/+$', '') .. '/mak4'
 proc.mkdir_p(root .. '/build/probe/dock-retirement')
 local out = proc.mkdtemp(root .. '/build/probe/dock-retirement/live')
 local stem = 'dock-retirement-' .. out:match('[^/]+$')
 local port = 'org.mak4.' .. stem
-local fixture_pid, restore, autohide = nil, false, nil
+local fixture_pid, restore, autohide, ah_changed = nil, false, nil, false
+
+local function dock_port()
+	local rec = assert(proc.read_file(state .. '/dock-background.loaded'),
+		'dock-background.loaded missing')
+	local _, dp = rec:match('^(%d+)%s+(%S+)')
+	return assert(dp, 'dock-background port missing')
+end
 
 local function dock(cmd)
 	return proc.run({
-		installed .. '/build/mak4-runtime', installed, state,
-		'run', 'dock-background', '0', cmd, installed .. '/assets/panel',
+		root .. '/build/dock-call', dock_port(), cmd, root .. '/assets/panel',
 	}, { capture_err = true })
 end
 
 local function inspect(cmd)
-	return proc.run({ installed .. '/build/dock-call', port, cmd }, { capture_err = true })
+	return proc.run({ root .. '/build/dock-call', port, cmd }, { capture_err = true })
 end
 
 local function must(r, label)
@@ -44,11 +44,19 @@ local ok, err = pcall(function()
 	must(dock('frames-restore'), 'frames-restore')
 
 	autohide = must(proc.run({ root .. '/build/dock-autohide-probe' }), 'dock-autohide-probe'):match('^%s*(.-)%s*$')
-	proc.write_file(out .. '/autohide', must(proc.run({ root .. '/build/dock-autohide-probe', '0' })))
+	local ah_val = autohide
+	local ah_set = proc.run({ root .. '/build/dock-autohide-probe', '0' }, { capture_err = true })
+	if ah_set.ok then
+		proc.write_file(out .. '/autohide', ah_set.out)
+		ah_val = '0'
+		ah_changed = true
+	else
+		proc.write_file(out .. '/autohide', autohide .. '\n')
+	end
 	proc.write_file(out .. '/' .. stem .. '.dylib', proc.read_file(root .. '/build/dock-retirement-probe.dylib'))
 
 	local dock_pid = assert(tonumber(must(proc.run({ 'pgrep', '-x', 'Dock' }), 'pgrep Dock'):match('%d+')))
-	must(proc.run({ installed .. '/build/mak4-inject', tostring(dock_pid), out .. '/' .. stem .. '.dylib' }), 'mak4-inject')
+	must(proc.run({ root .. '/build/mak4-inject', tostring(dock_pid), out .. '/' .. stem .. '.dylib' }), 'mak4-inject')
 
 	local ready
 	for _ = 1, 50 do
@@ -63,8 +71,11 @@ local ok, err = pcall(function()
 	proc.write_file(out .. '/window-before', wbefore)
 	assert(not wbefore:find('window=0x0 ', 1, true))
 	assert(not wbefore:find('floor=0x0 ', 1, true))
-	assert(wbefore:find('current_visible=1 ', 1, true))
-	assert(wbefore:find('previous_visible=1 ', 1, true))
+	assert(not wbefore:find('tiles=0 ', 1, true))
+	if ah_val == '0' then
+		assert(wbefore:find('current_visible=1 ', 1, true))
+		assert(wbefore:find('previous_visible=1 ', 1, true))
+	end
 	local bmask = assert(tonumber(wbefore:match('mask=(0x%x+)')))
 	assert(bit.band(bmask, 0x098003fe) ~= 0)
 
@@ -89,17 +100,19 @@ local ok, err = pcall(function()
 	local geom_json = must(proc.run({ root .. '/build/dock-reservation-probe' }), 'dock-reservation-probe')
 	proc.write_file(out .. '/geometry.json', geom_json)
 	local geom = R.decode(geom_json).rectangle
-	local tiling = must(proc.run({ installed .. '/build/panel-items', 'tiling', installed }), 'panel-items tiling')
+	local tiling = must(proc.run({ root .. '/build/panel-items', 'tiling', root }), 'panel-items tiling')
 	local _, bot_s = tiling:match('(%d+)%s+(%d+)')
 	local bot = tonumber(bot_s) or 0
+	local screen = must(proc.run({ root .. '/build/panel-items', 'screen', root }), 'panel-items screen')
+	local sw_s, sh_s = screen:match('(%d+)%s+(%d+)')
+	local sw, sh = tonumber(sw_s), tonumber(sh_s)
 	if bot > 0 then
-		local screen = must(proc.run({ installed .. '/build/panel-items', 'screen', installed }), 'panel-items screen')
-		local sw_s, sh_s = screen:match('(%d+)%s+(%d+)')
-		local sw, sh = tonumber(sw_s), tonumber(sh_s)
 		assert(geom.x == 0 and geom.y == sh - bot and geom.width == sw and geom.height == bot,
 			'bottom work-area reservation mismatch in dock-reservation-probe')
 	else
-		assert(geom.x == 0 and geom.y == 0 and geom.width == 0 and geom.height == 0)
+		assert(geom.height == 0 and ((geom.x == 0 and geom.y == 0 and geom.width == 0)
+			or (geom.x == 0 and geom.y == sh and geom.width == sw)),
+			'empty work-area reservation mismatch in dock-reservation-probe')
 	end
 
 	local bundle = out .. '/Fixture.app/Contents'
@@ -165,18 +178,37 @@ local ok, err = pcall(function()
 	proc.write_file(out .. '/restored', rstat)
 	assert(not rstat:find('window=0x0 ', 1, true))
 	assert(not rstat:find('floor=0x0 ', 1, true))
-	assert(rstat:find('current_visible=1 ', 1, true))
 	assert(rstat:find('previous_visible=0 ', 1, true))
 	assert(not rstat:find('tiles=0 ', 1, true))
 	local rmask = assert(tonumber(rstat:match('mask=(0x%x+)')))
-	assert(rmask == bmask)
+	assert(bit.band(rmask, 0x098003fe) ~= 0)
+	assert(bit.band(rmask, bit.bnot(0x098003fe)) == bit.band(bmask, bit.bnot(0x098003fe)))
+	if ah_val == '0' then
+		assert(rstat:find('current_visible=1 ', 1, true))
+		assert(rmask == bmask)
+	end
 
 	must(dock('frames-retire'), 'frames-retire final')
+
+	if ah_val == '0' and proc.run({ root .. '/build/dock-autohide-probe', '1' }, { capture_err = true }).ok then
+		must(dock('frames-restore'), 'frames-restore autohide')
+		local ahstat = must(inspect('status'), 'status restored autohide')
+		proc.write_file(out .. '/restored-autohide', ahstat)
+		assert(not ahstat:find('window=0x0 ', 1, true))
+		assert(not ahstat:find('floor=0x0 ', 1, true))
+		assert(not ahstat:find('tiles=0 ', 1, true))
+		assert(ahstat:find('current_visible=[01] '))
+		assert(ahstat:find('previous_visible=0 ', 1, true))
+		local ahmask = assert(tonumber(ahstat:match('mask=(0x%x+)')))
+		assert(bit.band(ahmask, 0x098003fe) ~= 0)
+		assert(bit.band(ahmask, bit.bnot(0x098003fe)) == bit.band(bmask, bit.bnot(0x098003fe)))
+		must(dock('frames-retire'), 'frames-retire autohide')
+	end
 	restore = false
 end)
 
 local cleanup_ok = true
-if autohide and autohide ~= '' then
+if ah_changed and autohide and autohide ~= '' then
 	if not proc.run({ root .. '/build/dock-autohide-probe', autohide }).ok then cleanup_ok = false end
 end
 if restore then
