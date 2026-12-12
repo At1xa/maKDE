@@ -15,9 +15,9 @@ can't explain a change without asking the tool that wrote it, it isn't ready.
 - **Be able to explain your changes.** You don't need to understand every single
   line, but reviewers may ask why a change is there and how it works. "The AI
   did it that way" isn't an answer, and neither is a pasted reply from it.
-- **Run it.** Run `make test AUTO_INSTALL=0` and `make test-manuals` locally.
-  For runtime changes, run the relevant live checks too. "Should work" means
-  you didn't check. A fixed bug comes with a test.
+- **Run it.** Run `make test` locally (offline only; includes all C, LuaJIT and
+  manual checks). For runtime changes, run the relevant live checks too. "Should
+  work" means you didn't check. A fixed bug comes with a test.
 - **Read the code around it first.** AI tools love writing a second version of
   something `mak4` already has, or introducing abstractions that fight the C99
   + LuaJIT codebase. Use what exists.

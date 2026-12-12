@@ -27,7 +27,7 @@ DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-backgr
 .PHONY: all production install cores dylibs test clean
 
 .PHONY: test-suite test-lifetimes-run
-test: all
+test: production build/mak4-install
 	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
 	$(MAKE) -j5 test-suite AUTO_INSTALL=0
 PREFIX ?= $(or $(HOMEBREW_PREFIX),$(shell cat build/.install-prefix 2>/dev/null),/usr/local)
@@ -371,6 +371,7 @@ build/aurorae-export: src/buttons/aurorae-export.c src/buttons/metrics.h src/kde
 .PHONY: test-aurorae-export
 test-aurorae-export: build/aurorae-export
 	luajit tests/aurorae-export.lua build/aurorae-export
+test-suite: test-aurorae-export
 build/icon-theme.o: src/icon-theme.c src/icon-theme.h src/kde-core.h src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c src/icon-theme.c -o $@
 build/icon-export: src/icon-export.c src/icon-theme.h src/kde-svg.h src/kde-core.h src/image.h src/asset-path.h src/util.h src/util.c build/icon-theme.o build/kde-svg.o build/kde-core.o | build
@@ -407,7 +408,7 @@ build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h buil
 test-status-tracking: build/menubar-status-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --tracking-only
 test-suite: test-status-tracking
-test-suite: all build/mak4 build/panel-background-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
+test-suite: production build/mak4-install build/mak4 build/panel-background-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
 	./build/panel-background-test
 
 # Live checks: menus are serial; the unrelated signed injection child runs alongside them.
@@ -695,12 +696,14 @@ build/panel-preview.o: src/panel/preview.c src/panel/preview.h src/panel/task-ap
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h src/objc.h src/asset-path.h src/menubar/panel-geometry.h src/menubar/surface.h
 
-.PHONY: test-server-settings test-language-policy
+.PHONY: test-server-settings test-language-policy test-proc
 test-server-settings: build/panel-items
 	luajit tests/server-settings.lua
 test-language-policy:
 	luajit tests/language-policy.lua
-test-suite: test-language-policy test-server-settings
+test-proc:
+	luajit tests/proc.lua
+test-suite: test-language-policy test-server-settings test-proc
 build/host-state.o: src/panel/host-state.c src/panel/host-state.h src/menubar/spaces.h
 build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/host-state.h src/panel/docking.h src/menubar/reveal-state.h src/menubar/menu-notice.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/panel/preview.h src/menubar/panel-geometry.h src/menubar/native-overview.h src/asset-path.h
 build/panel-items: src/panel/items-cli.c src/panel/server-settings.h build/server-settings.o build/panel-host.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/objc-try.o | build
@@ -715,6 +718,7 @@ test-panel-host: test-panel-integrated test-panel-fade
 test-manuals: manuals
 	@if test -d man; then mandoc -T lint -W warning man/man*/*; else echo "SKIP: quire not installed; no generated manuals"; fi
 	@if command -v quire >/dev/null && test -d docs; then quire check; fi
+test-suite: test-manuals
 
 .PHONY: test-panel-process
 test-panel-process: build/panel-process-test build/panel-session build/panel-process-fixture
@@ -876,6 +880,7 @@ test-status-order-window-events: build/status-order-runtime-test build/menubar-s
 .PHONY: test-icon-lookup
 test-icon-lookup: build/icon-lookup build/icon-export
 	MAK4_VENDOR_DIR="$(VENDOR_DIR)" luajit tests/icon-lookup.lua build/icon-lookup
+test-suite: test-icon-lookup
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).

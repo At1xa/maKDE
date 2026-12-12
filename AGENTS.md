@@ -25,8 +25,11 @@ Preserve the user's windows and settings and restore test state. A WindowServer
 crash or logout is recoverable; proceed with WindowServer injection as needed.
 Use the installed `mak4`.
 
-For runtime changes: `make test AUTO_INSTALL=0`, the focused checks, `make
-install`, then a focused commit. Documentation-only changes require link and
-content checks. `quire` is an optional build-time tool: `make install` and tests
-succeed without it, and build and check man pages from `docs/` when `quire` is
-installed.
+For runtime changes: `make test` (offline only — never auto-installs, and
+includes all LuaJIT checks and `test-manuals` when `quire` is installed), the
+focused live checks, `make install`, then a focused commit. Do not invoke
+individual `tests/*.lua` scripts or `quire sync`/`check`/`lint` manually unless
+isolating a specific failure: `hooks/check.lua` auto-syncs and lints `quire`
+on doc edits, `.git/hooks/pre-commit` syncs on commit, and `make test` runs
+everything offline. Documentation-only changes need only `make test-manuals`.
+`quire` is optional: `make install` and `make test` succeed without it.

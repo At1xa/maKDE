@@ -14,14 +14,14 @@ You can build and run the offline test suite and manual checks without
 disabling SIP or installing anything into `$PREFIX`:
 
 ```sh
-make test AUTO_INSTALL=0
-make test-manuals
+make test
 ```
 
-Both commands run locally and require no network access or system modifications.
-`quire` is an optional build-time tool: `make install` and tests succeed without
-it, and generate, install and check man pages from `docs/` when `quire` is
-installed.
+`make test` runs locally without auto-installing, requires no network access or
+system modifications, and includes all C tests, LuaJIT policy/exporter tests
+and manual checks. `quire` is an optional build-time tool: `make install` and
+`make test` succeed without it, and generate, install and check man pages from
+`docs/` when `quire` is installed.
 
 ## Repository layout
 
@@ -48,7 +48,7 @@ config handling without touching WindowServer.
    offline test target.
 3. Run the suite:
    ```sh
-   make test AUTO_INSTALL=0
+   make test
    ```
 4. Keep tests deterministic, self-contained and fast.
 
@@ -59,7 +59,7 @@ iterated on quickly (see [docs/Overviews/Themes.md](docs/Overviews/Themes.md)):
 
 1. Edit `config/panel.json` or a theme entry in `themes/` (or test a KDE theme
    with `mak4 -t NAME`).
-2. Run offline config and rendering checks with `make test AUTO_INSTALL=0`.
+2. Run offline config and rendering checks with `make test`.
 3. If you have `mak4` installed on a test machine, check live state before and
    after:
    ```sh
@@ -83,7 +83,7 @@ offsets.
    `src/inject/` and the target module.
 3. Validate with the smallest own-process or live probe before changing
    production code.
-4. Run `make test AUTO_INSTALL=0`, the focused live checks, and `make install`
+4. Run `make test`, the focused live checks, and `make install`
    before committing.
 
 ## Code and documentation standards

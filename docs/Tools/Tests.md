@@ -67,8 +67,9 @@ Panel row: 1 passed, 1 failed
 
 ### Own-process targets
 
-- **make test**: Shipped boundary tests requiring no live session.
-  Manual checks run separately with **make test-manuals**.
+- **make test**: Full offline test suite (never auto-installs). Covers all
+  pure-C tests, lifetime and unload checks, LuaJIT checks and
+  **make test-manuals** when `quire` is installed.
 
 - **make test-panel-preview**, **make test-panel-gpu**: Panel preview,
   backdrop material, raster stretch and floating or location layout checks.
@@ -109,12 +110,13 @@ Shipped tooling and tests use C, minimal Objective-C, assembly and pure LuaJIT
 **make test-language-policy AUTO_INSTALL=0** (`tests/language-policy.lua`) enforces
 that policy across the repository.
 
-- **make test-suite**: Runs all pure-C and own-process contract tests, including
-  `tests/windowserver-replace.c`, `tests/panel-background.c`,
-  `tests/mak4-cli.c`, `tests/server-settings.lua`, `tests/work-area.c`,
-  `tests/language-policy.lua`, `tests/tray-expander.c` and `tests/code-page.c`.
-  Live Dock retirement and minimize checks use `tests/dock-retirement.lua` and
-  `tests/dock-minimize.lua`.
+- **make test-suite**: Runs all pure-C, LuaJIT and manual contract tests,
+  including `tests/windowserver-replace.c`, `tests/panel-background.c`,
+  `tests/mak4-cli.c`, `tests/server-settings.lua`, `tests/aurorae-export.lua`,
+  `tests/icon-lookup.lua`, `tests/proc.lua`, `tests/work-area.c`,
+  `tests/language-policy.lua`, `tests/tray-expander.c`, `tests/code-page.c`
+  and `test-manuals`. Live Dock retirement and minimize checks use
+  `tests/dock-retirement.lua` and `tests/dock-minimize.lua`.
 
 ### Live targets
 
