@@ -38,8 +38,8 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *c, size_t w, size_t h)
 {
 	CGColorSpaceRef sp;
 	CGContextRef ctx;
-	size_t r = mak4_status_pixels_row(w, h), u, y;
-	unsigned char *px;
+	size_t r = mak4_status_pixels_row(w, h);
+	int fresh = 0;
 	if (!r || c->drawing)
 		return NULL;
 	ctx = c->context;
@@ -58,15 +58,13 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *c, size_t w, size_t h)
 		if (c->context)
 			CGContextRelease(c->context);
 		c->context = ctx;
-		if (r > (u = w * 4))
-			for (px = CGBitmapContextGetData(ctx), y = 0; y < h;
-			     y++)
-				memset(px + y * r + u, 0, r - u);
+		fresh = 1;
 	}
 	CGContextSaveGState(ctx), CGContextBeginPath(ctx);
 	CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
 	CGContextSetTextPosition(ctx, 0, 0);
-	CGContextClearRect(ctx, CGRectMake(0, 0, w, h));
+	if (!fresh)
+		CGContextClearRect(ctx, CGRectMake(0, 0, w, h));
 	return c->drawing = 1, ctx;
 }
 

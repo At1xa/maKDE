@@ -1108,6 +1108,47 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 	slot->current_panel_rect = panel_rect;
 }
 
+static int
+mask_surf_eq(const struct mak4_surface *a, const struct mak4_surface *b)
+{
+	return a->borders == b->borders &&
+	       a->frame.size.width == b->frame.size.width &&
+	       a->frame.size.height == b->frame.size.height;
+}
+
+static CGImageRef
+reuse_slot_mask(const struct panel_bg_slot *slots, size_t count,
+                id windows_copy, int stretch, CGFloat scale, int integrated,
+                int want_floating, const struct mak4_surface *target)
+{
+	size_t k;
+
+	for (k = 0; k < count; k++) {
+		const struct panel_bg_slot *prev = &slots[k];
+		struct mak4_panel_config pcfg = prev->config;
+		struct mak4_surface psurf;
+		CGImageRef cand = want_floating ? prev->floating_mask :
+		                                  prev->docked_mask;
+		int pstretch;
+
+		if (!cand || prev->scale != scale)
+			continue;
+		pstretch = MSG(CGFloat, mak4_at(windows_copy, k),
+		               "backingScaleFactor") == prev->scale;
+		if (pstretch != stretch)
+			continue;
+		if (want_floating)
+			pcfg.floatingness = 1.0;
+		else if (integrated && pcfg.floating)
+			pcfg.floatingness = 0.0;
+		psurf = surface_from_cfg(pcfg, prev->screen_frame,
+		                         prev->fixed);
+		if (mask_surf_eq(&psurf, target))
+			return CGImageRetain(cand);
+	}
+	return NULL;
+}
+
 static CGImageRef
 build_mask(id panel, const char *dir, const char *loc,
            const struct mak4_surface *s, CGFloat scale, id *err_msg)
@@ -1521,6 +1562,9 @@ bg_update_with_config(id self, SEL cmd, id config,
 		slot->pose = pose;
 
 		if (assets) {
+			int stretch = MSG(CGFloat, panel,
+			                  "backingScaleFactor") == scale;
+
 			errbuf[0] = '\0';
 			if (!(slot->frame_assets = mak4_panel_assets_retain(
 				      assets, loc, errbuf, sizeof(errbuf))) ||
@@ -1539,15 +1583,25 @@ bg_update_with_config(id self, SEL cmd, id config,
 				err_msg = STR(msg);
 				goto fail;
 			}
-			if (!(slot->docked_mask = build_mask(panel, assets,
+			slot->docked_mask = reuse_slot_mask(
+				new_slots, i, windows_copy, stretch, scale,
+				integrated && base_cfg.floating, 0,
+				&docked_surf);
+			if (!slot->docked_mask &&
+			    !(slot->docked_mask = build_mask(panel, assets,
 			                                     loc, &docked_surf,
 			                                     scale, &err_msg)))
 				goto fail;
-			if (is_animated &&
-			    !(slot->floating_mask = build_mask(
-				      panel, assets, loc, &float_surf, scale,
-				      &err_msg)))
-				goto fail;
+			if (is_animated) {
+				slot->floating_mask = reuse_slot_mask(
+					new_slots, i, windows_copy, stretch,
+					scale, 1, 1, &float_surf);
+				if (!slot->floating_mask &&
+				    !(slot->floating_mask = build_mask(
+					      panel, assets, loc, &float_surf,
+					      scale, &err_msg)))
+					goto fail;
+			}
 			if (have_opaque) {
 				char oerr[256] = "";
 

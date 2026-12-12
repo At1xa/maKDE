@@ -62,7 +62,7 @@
 #define DT(e) ((struct entry *)((char *)(e) + e_off))
 #define CTRL(d) ((d)->btn ? (d)->btn : (d)->root)
 #define ITEM(e) mak4_ar(objc_loadWeakRetained((id *)&DT(e)->item))
-#define IDV(e) (DT(e)->id ? DT(e)->id : (uint64_t)mak4_winnum(DT(e)->orig))
+#define IDV(e) eid(e)
 #define OWN(e) flag_or(GET(ITEM(e), "view"), "mak4OwnTrayView", 0)
 #define MLOC() MSG(CGPoint, CLS("NSEvent"), "mouseLocation")
 #define DS(p) (*(p) ? (CFRelease(*(p)), *(p) = NULL) : NULL)
@@ -205,6 +205,7 @@ static struct {
 } trk;
 static const short wsub = 0x4d34;
 static const char rkey, pmkey, phkey, wkey, tpkey, bdkey, pankey, pkkey;
+static uint64_t eid(id);
 static void schedlay(void);
 static void sdirty_cb(void);
 static void setact(id, int);
@@ -246,6 +247,17 @@ fmt(const char *f, ...)
 	va_list ap;
 	va_start(ap, f), vsnprintf(b, sizeof(b), f, ap), va_end(ap);
 	return STR(b);
+}
+
+static uint64_t
+eid(id e)
+{
+	struct entry *d = DT(e);
+	long w;
+	if (d->id)
+		return d->id;
+	w = mak4_winnum(d->orig);
+	return w > 0 ? (uint64_t)w : 0;
 }
 
 static uint64_t
@@ -2654,8 +2666,14 @@ syncsc(void)
 	}
 	CFRelease(cp), nms = MID(ws, "allKeys");
 	for (i = 0, n = mak4_count(nms); i < n; i++) {
+		long wn;
 		nm = mak4_at(nms, i), idv = mak4_utf8(nm);
 		rs = MSG1(id, ws, "objectForKey:", id, nm);
+		if (!(w = mak4_status_scene_representative(rs)) ||
+		    (wn = mak4_winnum(w)) <= 0) {
+			un = 1;
+			continue;
+		}
 		if (EQ(idv, "com.apple.menuextra.clock")) {
 			iscene(nm, rs, 1);
 			continue;
@@ -2665,12 +2683,11 @@ syncsc(void)
 			iscene(nm, rs, 0);
 			continue;
 		}
-		if (!(w = mak4_status_scene_representative(rs)) ||
-		    !(e = e_new()))
+		if (!(e = e_new()))
 			continue;
 		d = DT(e), A(&d->scene, nm), A(&d->reps, rs), A(&d->orig, w);
 		A(&d->root, MID(w, "contentView"));
-		d->id = MSG(unsigned long long, w, "windowNumber"), d->ap = ap;
+		d->id = (uint64_t)wn, d->ap = ap;
 		scwins(rs, 1);
 		if (!ap)
 			d->rast = d->dirty = YES;
@@ -2951,6 +2968,7 @@ restore(int kc)
 	mak4_work_area_notifications_restore(), ++gen,
 		pflt = 1, ploc = MAK4_PANEL_LOCATION_TOP;
 	inst = lpend = sdirty = 0, sunres = 0, stopstmr(), rmpairs(&obs);
+	mak4_status_scene_set_retire(0, NULL);
 	cp = ents ? mak4_copy(ents) : 0;
 	for (i = 0, n = mak4_count(cp); i < n; i++) {
 		e = mak4_at(cp, i);
@@ -2963,8 +2981,7 @@ restore(int kc)
 				MV1(ents, "removeObject:", id, e), ok = 0;
 	}
 	mak4_rel(cp), DP(&pxhost), mak4_status_retry_cancel(&pxret);
-	irestore(), mak4_status_scene_set_retire(0, NULL),
-		mak4_status_banner_clear_slots();
+	irestore(), mak4_status_banner_clear_slots();
 	mak4_status_agent_restore(), rmpairs(&pobs);
 	if (awid >= 0)
 		pubmsg("status", fmt("%d -1", (int)getpid()), 0);
@@ -3832,10 +3849,19 @@ answer(void *ctx)
 	} else if (EQ(cm, "verify")) {
 		c->rep = (c->own = stline());
 	} else if (EQ(cm, "restore")) {
-		c->rep = restore(0) ? "PASS: status preview removed; native "
-		                      "status items restored.\n" :
-		                      "ERROR: native status restoration "
-		                      "failed; windowless items retained.\n";
+		void (^lv)(void) = (void (^)(void))mak4_assoc(
+			NSApp, S("mak4MenubarStatusRetire"));
+		int ok;
+		if (lv && lv != retblk)
+			lv();
+		ok = (!lv || lv == retblk ||
+		      mak4_assoc(NSApp, S("mak4MenubarStatusRetire")) !=
+		              (id)lv) &&
+		     restore(0);
+		c->rep = ok ? "PASS: status preview removed; native "
+		              "status items restored.\n" :
+		              "ERROR: native status restoration "
+		              "failed; windowless items retained.\n";
 		retire();
 	} else if (EQ(cm, "refresh")) {
 		c->rep = !inst ? "ERROR: status preview off.\n" :

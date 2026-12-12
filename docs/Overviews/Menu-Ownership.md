@@ -112,7 +112,8 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 - `src/menubar/status.c`, `src/menubar/status-windows.c`: Adopts native item views and roots and leaves native placeholders and windows.
   Uses the original status windows for native event delivery and for the order of hosted items.
   Retires drawn status items, scene replicas (`AppKit.NSHostedViewSceneWindow`), and the native clock while suspending `ClockController` minute timers.
-  Quiesces `MenuBarAgent` metrics and appearance observers (`metricsDidChange:` with empty metrics and `malloc_zone_pressure_relief`), restoring everything on **off**.
+  `mak4_status_agent_retire()` retires `MenuBarAgent` display windows while keeping scene providers active.
+  Empty metrics and update replay run only during restore on **off**.
 
   Extends `BentoBackdrop` and normalizes `ModuleWindow` `shadowInsets.top` on bottom panels.
   Suppresses non-applet `NSPopover` animations at status+2 level, intercepts windowless `NSMenu` popups, and syncs Control Center expander rotation.
