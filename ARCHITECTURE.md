@@ -10,13 +10,13 @@ Regenerate this diagram with `quire diagram` from [`.quire/architecture.lua`](.q
 - **2. Replacement Host & Compat Daemon** (`panel-items`, `panel-session`, `mak4-dockd`): Unprivileged user-space processes that render one Plasma panel per Space and handle `com.apple.dock.server` MIG compatibility while the native Dock strip is retired.
 - **3. IPC & Fail-Closed Contract Layer** (`status-transport.c`, `protocol.c`, `space-state.c`, `image-uuid.c`): Authenticated Mach/IOSurface pixel transport, Dock receive-right handoff, Darwin reveal and fade notifications, and Mach-O `Image UUID` and ARM64 instruction gates.
 - **4. Injected macOS System Runtimes** (`menubar.dylib`, `overview-wallpaper.dylib`, `dock-*.dylib`, `finder-preview.dylib`, `menubar-*`, `window-buttons.dylib`): Thin hooks inside `WindowServer`, `WindowManager`, `Dock`, `Finder`, and AppKit owners that stop native frame production, reserve tiling work area, and forward state out-of-process.
-- **Offline / No-SIP Core** (`src/util.c`, `src/dock/frame-piece.h`, `src/menubar/menu-model.c`, standalone exporters, `tests/`): Pure-C geometry, hashing, and models, deterministic SVG/PNG asset exporters, and own-process unit tests that build and run on stock macOS with SIP enabled.
+- **Own-Process / No-SIP Core** (`src/util.c`, `src/dock/frame-piece.h`, `src/menubar/menu-model.c`, standalone exporters, `tests/`): Pure-C geometry, hashing, and models, deterministic SVG/PNG asset exporters, and own-process unit tests that build and run on stock macOS with SIP enabled.
 
 ## How the Boundary Works
 
 Heavy drawing, Plasma theme composition, task lists, hover previews, and configuration state live outside Apple system processes in `panel-items` and `mak4-dockd`. Injected runtimes stay small and app-agnostic: they verify the loaded Apple binary's `Image UUID`, Objective-C selector encodings, and ARM64 instruction bytes before patching, retire native menu-bar/Dock output at production rather than hiding windows behind overlays, and stream menu titles, IOSurface status frames, and fade alpha over typed Mach/Darwin contracts.
 
-Because all desktop modules read published generations from `assets/` and `panel.json`, switching themes (`mak4 -t NAME`) re-renders artwork offline in parallel and atomically swaps asset directories without recompiling or restarting system services.
+Because all desktop modules read published generations from `assets/` and `panel.json`, switching themes (`mak4 -t NAME`) re-renders artwork locally in parallel and atomically swaps asset directories without recompiling or restarting system services.
 
 ## Use Cases & Independent Operation
 
@@ -27,7 +27,7 @@ Modules are decoupled so `mak4` supports three distinct operating scopes without
    - Use KDE window buttons only (`mak4 -b 1`) while keeping the native menu bar and Dock.
    - Use Dolphin-style Finder folder previews and KDE icons (`mak4 -f 1`, `mak4 -t --icons 1`) without injecting into `WindowServer` or `Dock`.
    - Switch Plasma themes, colour schemes, or individual folder images on the fly (`mak4 -t NAME`, `mak4 -t --folder set IMAGE`).
-3. **Standalone Offline Tools & No-SIP Development**: The asset exporters (`panel-export`, `tasks-export`, `buttons-export`, `aurorae-export`, `icon-export`, `icon-lookup`, `svg-filter`), FFmpeg thumbnailer (`mak4-thumbnail`), icon-cache utilities (`appicon-core`, `foldericon-core`), pure-C unit tests (`make test AUTO_INSTALL=0`), and read-only status inspection (`mak4 -s`) run independently on stock macOS with SIP enabled and perform zero live system injection.
+3. **Standalone Local Tools & No-SIP Development**: The asset exporters (`panel-export`, `tasks-export`, `buttons-export`, `aurorae-export`, `icon-export`, `icon-lookup`, `svg-filter`), FFmpeg thumbnailer (`mak4-thumbnail`), icon-cache utilities (`appicon-core`, `foldericon-core`), pure-C unit tests (`make test AUTO_INSTALL=0`), and read-only status inspection (`mak4 -s`) run independently on stock macOS with SIP enabled and perform zero live system injection.
 
 ## Core Modules
 
@@ -68,7 +68,7 @@ Modules are decoupled so `mak4` supports three distinct operating scopes without
 
 ## Shared C99 Core & Headers
 
-Pure-C modules and headers live at the root of `src/` and in self-contained subfiles that compile and test offline without live system injection:
+Pure-C modules and headers live at the root of `src/` and in self-contained subfiles that compile and test in-process without live system injection:
 
 - [`src/util.c`](src/util.c) / [`src/util.h`](src/util.h): Checked allocators, fail-fast error helpers, and filesystem/string utilities.
 - [`src/arg.h`](src/arg.h): Portable POSIX option-parsing macros.
@@ -77,11 +77,11 @@ Pure-C modules and headers live at the root of `src/` and in self-contained subf
 - [`src/objc.h`](src/objc.h), [`src/objc-hook.h`](src/objc-hook.h): Typed C99 wrappers for Objective-C runtime messaging, class lookup, and method swizzling.
 - [`src/image.h`](src/image.h), [`src/icon-bitmap.c`](src/icon-bitmap.c), [`src/icon-cache.c`](src/icon-cache.c), [`src/kde-core.c`](src/kde-core.c): CoreGraphics and ImageIO bitmap loading, icon fitting, IconServices cache helpers, and KDE metadata parsing.
 - [`src/menubar/image-uuid.c`](src/menubar/image-uuid.c), [`src/menubar/arm64-match.h`](src/menubar/arm64-match.h): Loaded Mach-O UUID verification and ARM64 instruction pattern matching.
-- [`src/dock/frame-piece.h`](src/dock/frame-piece.h), [`src/menubar/menu-model.c`](src/menubar/menu-model.c), [`src/menubar/wifi-level.h`](src/menubar/wifi-level.h), [`src/menubar/work-area.c`](src/menubar/work-area.c), [`src/menubar/surface.c`](src/menubar/surface.c): Pure-C geometry, 9-slice frame, menu-model, signal-level, work-area reserve, and window-coverage logic verified offline in [`tests/`](tests/).
+- [`src/dock/frame-piece.h`](src/dock/frame-piece.h), [`src/menubar/menu-model.c`](src/menubar/menu-model.c), [`src/menubar/wifi-level.h`](src/menubar/wifi-level.h), [`src/menubar/work-area.c`](src/menubar/work-area.c), [`src/menubar/surface.c`](src/menubar/surface.c): Pure-C geometry, 9-slice frame, menu-model, signal-level, work-area reserve, and window-coverage logic verified in-process in [`tests/`](tests/).
 
 ## Standalone Exporters & Tools
 
-Offline utilities and asset exporters built by [`Makefile`](Makefile) that can be invoked directly without enabling desktop injection:
+Standalone utilities and asset exporters built by [`Makefile`](Makefile) that can be invoked directly without enabling desktop injection:
 
 | Binary | Primary Source(s) | Purpose |
 | --- | --- | --- |
@@ -143,7 +143,7 @@ flowchart LR
 | Required Build | Clang (C99 / Objective-C ARC, `arm64e`), POSIX `make`, `librsvg`, `cairo`, `zlib`, `libbsm`, `LuaJIT` | Builds all core binaries, exporters, injected dylibs, and runs `make test AUTO_INSTALL=0`. |
 | Optional Build | `FFmpeg` (`libavformat`, `libavcodec`, `libavutil`, `libswscale`), `quire` (with optional `raylib` for PNG diagrams) | `FFmpeg` builds `mak4-thumbnail`; `quire` generates/checks manuals and renders `.quire/architecture.lua`. |
 | System Frameworks | `AppKit`, `CoreFoundation`, `CoreGraphics`, `CoreServices`, `CoreText`, `QuartzCore`, `IOSurface`, `ImageIO`, `ApplicationServices`, `QuickLook`, `Security`, `Metal`, `SkyLight` (private SPIs) | Linked by native hosts, exporters, and injected dylibs (declared in [`.quire/deps`](.quire/deps)). |
-| Runtime / SIP Scope | Pure-C unit tests and exporters run on stock macOS with SIP enabled; live `WindowServer`, `Dock`, `Finder`, and AppKit injection requires `-arm64e_preview_abi` and SIP disabled for task ports. | Keeps offline development and CI isolated from live system state. |
+| Runtime / SIP Scope | Pure-C unit tests and exporters run on stock macOS with SIP enabled; live `WindowServer`, `Dock`, `Finder`, and AppKit injection requires `-arm64e_preview_abi` and SIP disabled for task ports. | Keeps local development and CI isolated from live system state. |
 
 ## Architecture Invariants
 

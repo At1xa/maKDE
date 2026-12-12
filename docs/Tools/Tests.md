@@ -67,7 +67,7 @@ Panel row: 1 passed, 1 failed
 
 ### Own-process targets
 
-- **make test**: Full offline test suite (never auto-installs). Covers all
+- **make test**: Full local test suite (never auto-installs). Covers all
   pure-C tests, lifetime and unload checks, LuaJIT checks and
   **make test-manuals** when `quire` is installed.
 
@@ -151,7 +151,7 @@ that policy across the repository.
 - **make test-panel-reopen** (client fixture): Runs reopen checks through the
   panel accessibility tree when built with the test suite.
 
-- **make test-kde-svg**, **make test-icon-lookup**: Offline SVG stylesheet
+- **make test-kde-svg**, **make test-icon-lookup**: Local SVG stylesheet
   rendering and Freedesktop icon lookup tests.
 
 ### Running live suites

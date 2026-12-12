@@ -107,7 +107,7 @@ installs an exact or unique match (listing close matches when ambiguous).
   rest, for example `mak4 -b 1` (KDE window buttons only), `mak4 -f 1`
   (Dolphin-style Finder previews only), or `mak4 -t --icons 1` (themed app and
   folder icons only).
-- **Offline exporters and tests (SIP enabled):** build and run the pure-C unit
+- **Local exporters and tests (SIP enabled):** build and run the pure-C unit
   suite (`make test AUTO_INSTALL=0`), render Plasma/Aurorae/icon artwork with
   standalone exporters (`panel-export`, `tasks-export`, `buttons-export`,
   `icon-export`), or inspect live surfaces read-only (`mak4 -s`) with no
@@ -134,7 +134,7 @@ Source layout:
 - `src/finder/` — Dolphin-style folder previews and Finder defaults
 - `src/buttons/` — KDE window button provider and decoration rendering
 - `src/inject/` — process injection, `Image UUID` admission and offset resolution
-- `tests/` — offline C unit tests and live verification probes
+- `tests/` — own-process C unit tests and live verification probes
 
 ## Project status
 
@@ -157,7 +157,7 @@ hooks refuse to load instead of writing into unknown addresses.
 
 ## Contributing
 
-Issues and pull requests are welcome for C modules, offline tests, Plasma
+Issues and pull requests are welcome for C modules, own-process tests, Plasma
 themes, documentation and macOS build ports. Start with
 [CONTRIBUTING.md](CONTRIBUTING.md), read [AI_POLICY.md](AI_POLICY.md) before
 submitting, and check [todo/starter.md](todo/starter.md) for self-contained
