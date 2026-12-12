@@ -157,12 +157,15 @@ function M.is_link(path)
 	return C.readlink(path, buf, 1) >= 0
 end
 
-function M.is_dir(path)
-	if M.is_link(path) then return false end
+local function is_dir_follow(path)
 	local d = C.opendir(path)
 	if d == nil then return false end
 	C.closedir(d)
 	return true
+end
+
+function M.is_dir(path)
+	return not M.is_link(path) and is_dir_follow(path)
 end
 
 function M.ls(dir)
@@ -184,12 +187,12 @@ end
 
 function M.mkdir_p(path, mode)
 	mode = mode or 493
-	if path == '' or M.is_dir(path) then return true end
+	if path == '' or is_dir_follow(path) then return true end
 	local parent = M.dirname(path)
-	if parent ~= '.' and parent ~= '/' and parent ~= path then
+	if parent ~= '' and parent ~= '.' and parent ~= '/' and parent ~= path then
 		M.mkdir_p(parent, mode)
 	end
-	if C.mkdir(path, mode) ~= 0 and not M.is_dir(path) then
+	if C.mkdir(path, mode) ~= 0 and not is_dir_follow(path) then
 		error('mkdir failed for ' .. path .. ': errno ' .. ffi.errno(), 0)
 	end
 	return true
