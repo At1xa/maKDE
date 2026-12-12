@@ -138,22 +138,31 @@ mak4_folder_watch_active(const struct mak4_folder_watch *w)
 {
 	return w->stream != 0;
 }
-int
-mak4_folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
-                        FSEventStreamCallback cb)
+static int
+folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
+                   FSEventStreamCallback cb, CFTimeInterval lat,
+                   FSEventStreamCreateFlags fl, CFArrayRef excl)
 {
 	const void *v = p;
 	CFArrayRef a;
 	if (w->stream)
 		return 1;
 	a = CFArrayCreate(0, &v, 1, &kCFTypeArrayCallBacks);
-	w->stream =
-		FS(Create, 0, cb, 0, a, kFSEventStreamEventIdSinceNow, 0.3, 0);
+	w->stream = FS(Create, 0, cb, 0, a, kFSEventStreamEventIdSinceNow, lat,
+	               fl);
 	if (CFRelease(a), !w->stream)
 		return 0;
+	if (excl)
+		FS(SetExclusionPaths, w->stream, excl);
 	w->queue = dispatch_queue_create("org.mak4.folderpreview.watch", 0);
 	FS(SetDispatchQueue, w->stream, w->queue);
 	return FS(Start, w->stream) ? 1 : (mak4_folder_watch_stop(w, 0), 0);
+}
+int
+mak4_folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
+                        FSEventStreamCallback cb)
+{
+	return folder_watch_start(w, p, cb, 0.3, 0, 0);
 }
 void
 mak4_folder_watch_stop(struct mak4_folder_watch *w, dispatch_group_t d)
@@ -693,7 +702,7 @@ eforget(struct entry *e)
 static void
 evict(const char *keep, int by)
 {
-	while (by ? cbytes > (128u << 20) : ecnt > 4096) {
+	while (by ? cbytes > (32u << 20) : ecnt > 4096) {
 		struct entry *o = 0, *e, **l;
 		size_t i;
 		for (i = 0; i < EB; i++)
@@ -758,11 +767,16 @@ reload_tree(id v, id seen)
 static void
 reload_views(void *ctx)
 {
-	void *pl = objc_autoreleasePoolPush();
-	id seen = MC("NSMutableSet", "set"), c;
-	id ws = MID(MC("NSApplication", "sharedApplication"), "windows");
-	unsigned long i, n = mak4_count(ws);
-	for (__atomic_store_n(&rpend, 0, __ATOMIC_RELAXED), i = 0; i < n; i++)
+	void *pl;
+	id seen, ws, c;
+	unsigned long i, n;
+	__atomic_store_n(&rpend, 0, __ATOMIC_RELAXED);
+	if (ctx && !LD(enabled))
+		return (void)GL(wg);
+	pl = objc_autoreleasePoolPush();
+	seen = MC("NSMutableSet", "set");
+	ws = MID(MC("NSApplication", "sharedApplication"), "windows");
+	for (i = 0, n = mak4_count(ws); i < n; i++)
 		if ((c = MID(mak4_at(ws, i), "contentView")))
 			reload_tree(c, seen);
 	objc_autoreleasePoolPop(pl), Z(ctx, GL(wg));
@@ -794,7 +808,7 @@ job_work(void *raw)
 		return CR(im), ULK(lk), pick_free(&pk), free(sig);
 	if (!pkd) {
 		if (!e->picked || !e->sig || !sig || strcmp(e->sig, sig))
-			chg = e->rmask != 0, e->done = 0;
+			chg = e->rmask != 0, eforget(e);
 		pick_free(&e->pick), e->pick = pk, memset(&pk, 0, sizeof(pk));
 		free(e->sig), e->sig = sig, sig = 0, e->picked = 1;
 		Z(!e->pick.count && (chg || e->rmask), (eforget(e), chg = 1));
@@ -910,24 +924,54 @@ icon_for_url(id icon, id u)
 	e->used = ++uclk, e->gen = e->gen ? e->gen : ++gen;
 	return r = MT(e->icon), evict(p, 0), ULK(lk), r;
 }
+static int
+watch_ignored(const char *p)
+{
+	const char *hm = getenv("HOME");
+	size_t hl;
+	if (!strcmp(p, "/tmp") || !strncmp(p, "/tmp/", 5) ||
+	    !strcmp(p, "/private") || !strncmp(p, "/private/", 9) ||
+	    strstr(p, "/."))
+		return 1;
+	if (hm && hm[0] == '/') {
+		for (hl = strlen(hm); hl > 1 && hm[hl - 1] == '/'; hl--)
+			;
+		if (!strncmp(p, hm, hl) && !strncmp(p + hl, "/Library", 8) &&
+		    (p[hl + 8] == '\0' || p[hl + 8] == '/'))
+			return 1;
+	}
+	return 0;
+}
 static void
 changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
         const FSEventStreamEventFlags *fl, const FSEventStreamEventId *ids)
 {
 	char **list = (char **)paths, p[PATH_MAX];
 	size_t i, l;
+	int inv = 0;
 	(void)st, (void)ctx, (void)fl, (void)ids;
 	for (i = 0; LD(enabled) && i < n; i++) {
 		struct pick pk;
 		uint64_t g;
 		char *sig;
 		struct entry *e;
-		int any = 0, j;
 		SN(p, "%s", list[i]);
 		for (l = strlen(p); l > 1 && p[l - 1] == '/'; p[--l] = 0)
 			;
+		if (watch_ignored(p))
+			continue;
 		LK(lk), e = efind(p, 0);
-		if (!e || !e->picked || !pick_copy(&pk, &e->pick)) {
+		if (!e) {
+			ULK(lk);
+			continue;
+		}
+		if (!e->picked) {
+			if (e->queued)
+				e->queued = 0, e->gen = ++gen, inv = 1;
+			ULK(lk);
+			continue;
+		}
+		if (!pick_copy(&pk, &e->pick)) {
 			ULK(lk);
 			continue;
 		}
@@ -935,13 +979,18 @@ changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 		pick_free(&pk), LK(lk), e = efind(p, 0);
 		if (e && e->picked && e->gen == g &&
 		    (!e->sig || !sig || strcmp(e->sig, sig))) {
-			e->picked = e->done = e->queued = 0, e->gen = ++gen;
-			for (j = 0; j < NB; j++)
-				Z(e->reps[j], (qjob(e, j), any = 1));
-			Z(!any, qjob(e, 1));
+			pick_free(&e->pick);
+			free(e->sig), e->sig = 0;
+			e->done = e->picked = e->queued = 0;
+			e->gen = ++gen, inv = 1;
 		}
 		ULK(lk), free(sig);
 	}
+	if (inv && LD(enabled) &&
+	    !__atomic_exchange_n(&rpend, 1, __ATOMIC_ACQ_REL))
+		GE(wg), dispatch_after_f(dispatch_time(0, 150000000),
+		                         dispatch_get_main_queue(), (void *)1,
+		                         reload_views);
 }
 static int
 install_hooks(void)
@@ -1050,8 +1099,30 @@ handle_work(void *raw)
 		}
 		mg = wg, bag_upd(icls, GC("ISImageBagIcon"), (IMP)migrated, 1);
 		if (!LD(enabled)) {
-			if (!mak4_folder_watch_start(&fwatch, CFSTR("/"),
-			                             changed))
+			char hp[PATH_MAX], lp[PATH_MAX];
+			CFStringRef ls = 0;
+			const void *xs[4] = { CFSTR("/private"),
+			                      CFSTR("/System"), CFSTR("/dev"),
+			                      0 };
+			CFIndex nx = 3;
+			CFArrayRef ex;
+			size_t hl;
+			int ok;
+			if (hm && hm[0] == '/' &&
+			    SN(hp, "%s", hm) < (int)sizeof(hp)) {
+				for (hl = strlen(hp);
+				     hl > 1 && hp[hl - 1] == '/'; hp[--hl] = 0)
+					;
+				if (SN(lp, "%s/Library", hl > 1 ? hp : "") <
+				            (int)sizeof(lp) &&
+				    (ls = CFS(lp)))
+					xs[nx++] = ls;
+			}
+			ex = CFArrayCreate(0, xs, nx, &kCFTypeArrayCallBacks);
+			ok = ex && folder_watch_start(&fwatch, CFSTR("/"),
+			                              changed, 1.5, 0, ex);
+			CR(ex), CR(ls);
+			if (!ok)
 				HE("Cannot watch folder changes");
 			ST(enabled, 1);
 		}

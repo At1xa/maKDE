@@ -185,9 +185,139 @@ static void check_ffmpeg_fixtures(const char *tmp) {
 	check_that(upright && CGImageGetWidth(upright) == 24 && CGImageGetHeight(upright) == 64,
 	    "embedded JPEG orientation survives the shared decoder");
 	if (upright) CGImageRelease(upright);
-	if (frame) CGImageRelease(frame);
-	if (picture) CGImageRelease(picture);
-	if (small) CGImageRelease(small);
+	if (frame)
+		CGImageRelease(frame);
+	if (picture)
+		CGImageRelease(picture);
+	if (small)
+		CGImageRelease(small);
+}
+
+static char watch_seen[PATH_MAX], watch_excl[PATH_MAX];
+static int watch_saw_seen, watch_saw_excl;
+static dispatch_semaphore_t watch_sem;
+
+static void
+test_watch_cb(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
+              const FSEventStreamEventFlags *fl,
+              const FSEventStreamEventId *ids)
+{
+	char **list = (char **)paths, p[PATH_MAX];
+	size_t i, l, el = strlen(watch_excl);
+	(void)st, (void)ctx, (void)fl, (void)ids;
+	for (i = 0; i < n; i++) {
+		SN(p, "%s", list[i]);
+		for (l = strlen(p); l > 1 && p[l - 1] == '/'; p[--l] = 0)
+			;
+		if (!strcmp(p, watch_excl) ||
+		    (!strncmp(p, watch_excl, el) && p[el] == '/'))
+			__atomic_store_n(&watch_saw_excl, 1, __ATOMIC_RELEASE);
+		if (!strcmp(p, watch_seen) &&
+		    !__atomic_exchange_n(&watch_saw_seen, 1, __ATOMIC_ACQ_REL))
+			dispatch_semaphore_signal(watch_sem);
+	}
+}
+
+static void
+check_changed_keeps_reps(CGImageRef folder, const char *pic)
+{
+	static const char cdir[] = "/mak4-changed-regression";
+	char *paths[1] = { (char *)cdir };
+	struct entry *e;
+	uint64_t gen_before;
+	int kept, reset;
+
+	check_section("changed() preserves cached reps while resetting state");
+	LK(lk);
+	e = efind(cdir, 1);
+	CHECK(e != NULL);
+	e->reps[0] = CGImageRetain(folder);
+	e->bytes = RBY(e->reps[0]);
+	cbytes += e->bytes;
+	e->rmask = 1u;
+	e->done = 1u;
+	e->queued = 2u;
+	e->picked = 1;
+	e->pick.files[0] = strdup(pic);
+	CHECK(e->pick.files[0] != NULL);
+	e->pick.count = 1;
+	e->sig = strdup("stale-sig");
+	CHECK(e->sig != NULL);
+	e->gen = ++gen;
+	gen_before = e->gen;
+	ULK(lk);
+
+	ST(enabled, 1);
+	__atomic_store_n(&rpend, 1, __ATOMIC_RELAXED);
+	changed(NULL, NULL, 1, paths, NULL, NULL);
+	ST(enabled, 0);
+	__atomic_store_n(&rpend, 0, __ATOMIC_RELAXED);
+
+	LK(lk);
+	kept = e->reps[0] == folder && e->rmask == 1u;
+	reset = e->done == 0 && e->picked == 0 && e->queued == 0 &&
+	        e->sig == NULL && e->pick.count == 0 && e->gen > gen_before;
+	ULK(lk);
+
+	check_that(kept, "changed() keeps existing reps and rmask intact");
+	check_that(reset, "changed() resets done/picked/queued/sig and "
+	                  "bumps gen");
+}
+
+static void
+check_folder_watch_exclusions(void)
+{
+	char tmpl[PATH_MAX], wroot[PATH_MAX];
+	char excl_file[PATH_MAX], seen_file[PATH_MAX];
+	struct mak4_folder_watch w = { 0 };
+	CFStringRef root_s, excl_s;
+	CFArrayRef ex;
+	dispatch_group_t dg;
+	int started;
+
+	check_section("folder_watch_start with fl=0 and exclusion paths");
+	snprintf(tmpl, sizeof(tmpl), "/private/tmp/mak4-fswatch-XXXXXX");
+	CHECK(mkdtemp(tmpl) != NULL);
+	CHECK(realpath(tmpl, wroot) != NULL);
+	snprintf(watch_excl, sizeof(watch_excl), "%s/excluded", wroot);
+	snprintf(watch_seen, sizeof(watch_seen), "%s/seen/sub", wroot);
+	snprintf(excl_file, sizeof(excl_file), "%s/ignored.txt", watch_excl);
+	snprintf(seen_file, sizeof(seen_file), "%s/hit.txt", watch_seen);
+	test_mkdir_p(watch_excl);
+
+	__atomic_store_n(&watch_saw_seen, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&watch_saw_excl, 0, __ATOMIC_RELAXED);
+	watch_sem = dispatch_semaphore_create(0);
+	CHECK(watch_sem != NULL);
+
+	root_s = CFS(wroot);
+	excl_s = CFS(watch_excl);
+	CHECK(root_s && excl_s);
+	ex = CFArrayCreate(0, (const void **)&excl_s, 1,
+	                   &kCFTypeArrayCallBacks);
+	CHECK(ex != NULL);
+	started = folder_watch_start(&w, root_s, test_watch_cb, 0.05, 0, ex);
+	check_that(started, "folder_watch_start starts with exclusion array");
+	if (started) {
+		test_write_text(excl_file, "excluded\n");
+		test_write_text(seen_file, "visible\n");
+		dispatch_semaphore_wait(
+			watch_sem,
+			dispatch_time(DISPATCH_TIME_NOW, 5LL * NSEC_PER_SEC));
+		FSEventStreamFlushSync(w.stream);
+		dg = dispatch_group_create();
+		mak4_folder_watch_stop(&w, dg);
+		dispatch_group_wait(dg, DISPATCH_TIME_FOREVER);
+		dispatch_release(dg);
+	}
+	CR(ex), CR(excl_s), CR(root_s);
+	dispatch_release(watch_sem), watch_sem = NULL;
+	test_rmtree(wroot);
+
+	check_that(__atomic_load_n(&watch_saw_seen, __ATOMIC_ACQUIRE) == 1,
+	           "same-process writes outside excluded dir are delivered");
+	check_that(__atomic_load_n(&watch_saw_excl, __ATOMIC_ACQUIRE) == 0,
+	           "writes inside excluded dir are ignored");
 }
 
 int main(void) {
@@ -286,7 +416,11 @@ int main(void) {
 	                   ext_in_video_list(file_ext("clip.mkv")),
 	           "videos without a registered type are previewable");
 
-	if (access("/opt/homebrew/bin/ffmpeg", X_OK) == 0) check_ffmpeg_fixtures(tmp);
+	check_changed_keeps_reps(folder, pic);
+	check_folder_watch_exclusions();
+
+	if (access("/opt/homebrew/bin/ffmpeg", X_OK) == 0)
+		check_ffmpeg_fixtures(tmp);
 	CGImageRelease(folder);
 	objc_autoreleasePoolPop(pool);
 	test_rmtree(tmp);
