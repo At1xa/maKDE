@@ -142,7 +142,7 @@ The replacement's Dock runtime intercepts the Dock's set and clear import slots.
 The hooks add the same alpha to exact panel and hosted tray window and Space pairs
 in the same transaction.
 
-Host endpoint message 3 publishes those pairs;
+The fade channel file (`panel-fade.txt`) publishes those pairs;
 `src/panel/remote-view.c` validates hosted source IDs against their publishing PIDs.
 Unchanged declarations reuse the accepted set.
 The animation hooks run synchronously inside the open native transaction,

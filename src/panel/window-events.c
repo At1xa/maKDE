@@ -22,7 +22,8 @@ struct mak4_window_events {
 	size_t n, cap, tcap, regs;
 	uintptr_t tok;
 	unsigned refs;
-	int conn, stop, sub;
+	int conn, stop, sub, move_pend;
+	uint32_t move_t, move_w;
 	void (^cb)(uint32_t, uint32_t);
 };
 struct mak4_status_notice {
@@ -97,21 +98,53 @@ FN(static int, u32c, (const void *a, const void *b),
    return (x > y) - (x < y);)
 FN(static void, ev_rel, (WE * e), int z; LK(); z = !--e->refs; UL();
    IF(z, (BREL(e->cb), free(e->ids), free(e->tmp), free(e)));)
-FN(
-	static void, ev_rx, (uint32_t t, void *b, uint32_t sz, void *ctx),
+static void
+ev_rx(uint32_t t, void *b, uint32_t sz, void *ctx)
+{
 	WE *e;
-	uint32_t w; RETV(!b || sz != 4); memcpy(&w, b, 4); LK(); e = cur_ev;
+	uint32_t w;
+
+	RETV(!b || sz != 4);
+	memcpy(&w, b, 4);
+	LK();
+	e = cur_ev;
 	if (!e || e->tok != (uintptr_t)ctx || e->stop ||
 	    (t != 0x32b && (!e->n || !bsearch(&w, e->ids, e->n, 4, u32c)))) {
 		UL();
 		return;
-	} e->refs++;
-	UL(); dispatch_async(MQ, ^{
+	}
+	if (t == 0x324 || t == 0x326) {
+		e->move_t = t;
+		e->move_w = w;
+		if (e->move_pend) {
+			UL();
+			return;
+		}
+		e->move_pend = 1;
+		e->refs++;
+		UL();
+		dispatch_async(MQ, ^{
+		  uint32_t mt, mw;
+		  LK();
+		  e->move_pend = 0;
+		  mt = e->move_t;
+		  mw = e->move_w;
+		  UL();
+		  IF(!e->stop && e->n && bsearch(&mw, e->ids, e->n, 4, u32c),
+		     e->cb(mt, mw));
+		  ev_rel(e);
+		});
+		return;
+	}
+	e->refs++;
+	UL();
+	dispatch_async(MQ, ^{
 	  IF(!e->stop && (t == 0x32b ||
-	                  (e->n && bsearch(&w, e->ids, e->n, 4, u32c))),
+		          (e->n && bsearch(&w, e->ids, e->n, 4, u32c))),
 	     e->cb(t, w));
 	  ev_rel(e);
-	});)
+	});
+}
 FN(WE *, mak4_window_events_start, (void (^cb)(uint32_t, uint32_t)), WE *e;
    size_t i; int c;
    RET(!cb || !(c = sconn(1)) || !(e = calloc(1, sizeof(*e))), 0);

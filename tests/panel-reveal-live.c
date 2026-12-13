@@ -13,6 +13,7 @@
 
 #include "../src/objc.h"
 
+#include "../src/dock/fade-channel.h"
 #include "../src/panel/space-reveal.h"
 
 extern char **environ;
@@ -349,10 +350,9 @@ static int
 window_found_on_space(void *ctx)
 {
 	struct window_wait *w = ctx;
-	char *text, *line, *save = NULL;
+	char text[65536], *line, *save = NULL;
 
-	text = request(3);
-	if (!text)
+	if (!mak4_fade_channel_read(text, sizeof(text), NULL))
 		return 0;
 	for (line = strtok_r(text, "\n", &save); line;
 	     line = strtok_r(NULL, "\n", &save)) {
@@ -363,7 +363,6 @@ window_found_on_space(void *ctx)
 		    parent == w->space && !*w->window)
 			*w->window = candidate;
 	}
-	free(text);
 	return *w->window != 0;
 }
 

@@ -68,11 +68,6 @@ static void try_handoff(void);
 
 #define ST(o) ((struct badges *)((char *)(o) + b_off))
 #define DQ dispatch_get_main_queue()
-#define DSC dispatch_source_create
-#define DSE dispatch_source_set_event_handler
-#define DSX dispatch_source_set_cancel_handler
-#define DSK dispatch_source_cancel
-#define DSR dispatch_release
 #define IF(c, e) ((c) ? ((e), 0) : 0)
 #define SN snprintf
 #define G mak4_get
@@ -116,25 +111,29 @@ publish(struct badges *s, int clr)
 	s->changed(d, s->changed_ctx);
 }
 static void
+badges_async(struct badges *s, size_t gen, void (^fn)(struct badges *))
+{
+	struct mak4_weak *w = mak4_weak_retain(s->weak);
+	dispatch_async(DQ, ^{
+	  id o = mak4_weak_load(w);
+	  fn(o && ST(o)->gen == gen ? ST(o) : 0);
+	  mak4_rel(o), mak4_weak_release(w);
+	});
+}
+static void
 on_srv_event(const char *ev, void *ctx)
 {
 	struct badges *s = ctx;
-	int listen = !strcmp(ev, "listening"), serve = !strcmp(ev, "serving");
-	size_t gen = s->gen;
-	struct mak4_weak *w;
-	if (!listen && !serve)
+	int listen = !strcmp(ev, "listening");
+	if (!listen && strcmp(ev, "serving"))
 		return;
-	w = mak4_weak_retain(s->weak);
-	dispatch_async(DQ, ^{
-	  id o = mak4_weak_load(w);
-	  if (o && ST(o)->gen == gen) {
-		  struct badges *b = ST(o);
-		  if (listen)
-			  b->listening = 1, ho_badges = b, try_handoff();
-		  else
-			  b->serving = 1;
-	  }
-	  mak4_rel(o), mak4_weak_release(w);
+	badges_async(s, s->gen, ^(struct badges *b) {
+	  if (!b)
+		  return;
+	  if (listen)
+		  b->listening = 1, ho_badges = b, try_handoff();
+	  else
+		  b->serving = 1;
 	});
 }
 static void
@@ -144,7 +143,6 @@ apply_badge(struct badges *b, int pid, const char *copy, int ver)
 	CFStringRef cf;
 	size_t i, cap;
 	int chg = 0;
-
 	for (i = 0; i < b->nown && !cur; i++)
 		IF(b->owns[i].pid == pid, cur = &b->owns[i]);
 	if (copy) {
@@ -153,43 +151,36 @@ apply_badge(struct badges *b, int pid, const char *copy, int ver)
 			return;
 		if (!cur || cur->ver != ver || !CFEqual(cur->label, cf)) {
 			if (!cur) {
-				if (b->nown >= b->ocap) {
-					cap = b->ocap ? b->ocap * 2 : 8;
-					if ((g = realloc(b->owns,
-					                 cap * sizeof(*g))))
-						b->owns = g, b->ocap = cap;
-				}
-				if (b->nown < b->ocap)
-					cur = &b->owns[b->nown++],
-					cur->pid = pid, cur->label = 0;
+				if (b->nown >= b->ocap &&
+				    (g = realloc(b->owns,
+				                 (cap = b->ocap ? b->ocap * 2 :
+				                                  8) *
+				                         sizeof(*g))))
+					b->owns = g, b->ocap = cap;
+				IF(b->nown < b->ocap,
+				   (cur = &b->owns[b->nown++], cur->pid = pid,
+				    cur->label = 0));
 			}
-			if (cur)
-				IF(cur->label, CFRelease(cur->label)),
-					cur->ver = ver,
-					cur->label = (CFStringRef)CFRetain(cf),
-					chg = 1;
+			IF(cur,
+			   (IF(cur->label, CFRelease(cur->label)),
+			    cur->ver = ver,
+			    cur->label = (CFStringRef)CFRetain(cf), chg = 1));
 		}
 		CFRelease(cf);
-	} else if (cur && cur->ver == ver) {
+	} else if (cur && cur->ver == ver)
 		CFRelease(cur->label), *cur = b->owns[--b->nown], chg = 1;
-	}
 	IF(chg, publish(b, 0));
 }
 static void
 on_srv_badge(int pid, const char *lbl, int ver, void *ctx)
 {
 	struct badges *s = ctx;
-	size_t gen = s->gen;
 	char *copy = lbl ? strdup(lbl) : 0;
-	struct mak4_weak *w;
 	if (pid <= 0 || (lbl && !copy))
 		return;
-	w = mak4_weak_retain(s->weak);
-	dispatch_async(DQ, ^{
-	  id o = mak4_weak_load(w);
-	  if (o && ST(o)->gen == gen)
-		  apply_badge(ST(o), pid, copy, ver);
-	  free(copy), mak4_rel(o), mak4_weak_release(w);
+	badges_async(s, s->gen, ^(struct badges *b) {
+	  IF(b, apply_badge(b, pid, copy, ver));
+	  free(copy);
 	});
 }
 static void
@@ -259,10 +250,8 @@ FN(
 	if (!__atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL)) {
 		IF(s->target, CFRelease(s->target));
 		IF(s->done, Block_release(s->done));
-		IF(s->q, DSR(s->q));
-		free(s->root);
-		free(s->state);
-		free(s);
+		IF(s->q, dispatch_release(s->q));
+		free(s->root), free(s->state), free(s);
 	})
 static int
 ds_write_loaded(struct mak4_dock_session *s)
@@ -283,17 +272,11 @@ ds_done(struct mak4_dock_session *s, int ok)
 {
 	if (s->stopped)
 		return;
-	if (ok)
-		ok = ds_write_loaded(s);
+	IF(ok, ok = ds_write_loaded(s));
 	REF(s), dispatch_async(DQ, ^{
-	  if (!s->stopped) {
-		  if (ok) {
-			  s->retired = 1;
-			  ho_session = s;
-			  try_handoff();
-		  }
-		  IF(s->done, s->done(ok));
-	  }
+	  if (!s->stopped)
+		  IF(ok, (s->retired = 1, ho_session = s, try_handoff())),
+			  IF(s->done, s->done(ok));
 	  ds_rel(s);
 	});
 }
@@ -343,44 +326,40 @@ ds_adv(struct mak4_dock_session *s, int stage)
 		old = mak4_dock_port(s->oldport);
 		st = old ? mak4_dock_send(old, 1, &v, 0) : 3,
 		IF(old, CFRelease(old));
-		if (st && st != 3) {
-			ds_done(s, 0);
-			return;
-		}
+		if (st && st != 3)
+			return ds_done(s, 0);
 		stage = 1;
 	}
 	if (stage == 1 && (!s->reuse || ds_req(s, "ping", 0))) {
 		s->reuse = 0,
 		SN(ex, PATH_MAX, "%s/build/mak4-inject", s->root),
 		SN(pid, 32, "%d", s->dock);
-		if (posix_spawn(&ch, ex, 0, 0, av, environ)) {
-			ds_done(s, 0);
-			return;
-		}
+		if (posix_spawn(&ch, ex, 0, 0, av, environ))
+			return ds_done(s, 0);
 		REF(s);
-		if (!(ds = DSC(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)ch,
-		               DISPATCH_PROC_EXIT, s->q))) {
-			while ((r = waitpid(ch, &st, 0)) < 0 && errno == EINTR)
-				;
-			IF(!s->stopped,
-			   OK_EX(r, ch, st) ? ds_adv(s, 2) : ds_done(s, 0)),
-				ds_rel(s);
-			return;
+		if ((ds = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+		                                 (uintptr_t)ch,
+		                                 DISPATCH_PROC_EXIT, s->q))) {
+			dispatch_source_set_event_handler(ds, ^{
+			  int cst = 0;
+			  pid_t cr;
+			  while ((cr = waitpid(ch, &cst, WNOHANG)) < 0 &&
+				 errno == EINTR)
+				  ;
+			  dispatch_source_cancel(ds);
+			  IF(!s->stopped, OK_EX(cr, ch, cst) ? ds_adv(s, 2) :
+				                               ds_done(s, 0));
+			});
+			dispatch_source_set_cancel_handler(ds, ^{
+			  dispatch_release(ds), ds_rel(s);
+			});
+			return dispatch_resume(ds);
 		}
-		DSE(ds, ^{
-		  int cst = 0;
-		  pid_t cr;
-		  while ((cr = waitpid(ch, &cst, WNOHANG)) < 0 &&
-			 errno == EINTR)
-			  ;
-		  DSK(ds), IF(!s->stopped, OK_EX(cr, ch, cst) ? ds_adv(s, 2) :
-			                                        ds_done(s, 0));
-		});
-		DSX(ds,
-		    ^{
-		      DSR(ds), ds_rel(s);
-		    }),
-			dispatch_resume(ds);
+		while ((r = waitpid(ch, &st, 0)) < 0 && errno == EINTR)
+			;
+		IF(!s->stopped,
+		   OK_EX(r, ch, st) ? ds_adv(s, 2) : ds_done(s, 0)),
+			ds_rel(s);
 		return;
 	}
 	if (s->stopped)
@@ -414,31 +393,24 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 	  char src[PATH_MAX], tmp[PATH_MAX], rec[PATH_MAX], sum[33];
 	  FILE *f;
 	  int op, ok, st = 1;
-	  if (s->stopped) {
-		  ds_rel(s);
-		  return;
-	  }
+	  if (s->stopped)
+		  return ds_rel(s);
 	  ok = SN(src, PATH_MAX, "%s/build/dock-background.dylib", s->root) <
 		       PATH_MAX &&
 	       mak4_file_digest(src, MAK4_MD5, sum) >= 0 &&
 	       SN(s->copy, PATH_MAX, "%s/dock-background-%s.dylib", s->state,
 		  sum) < PATH_MAX;
-	  if (ok) {
-		  SN(s->port, 128, "org.mak4.dock-background-%s", sum);
-		  if (access(s->copy, F_OK)) {
-			  SN(tmp, PATH_MAX, "%s/.dock-background.%d.%d",
-			     s->state, getpid(), s->dock);
-			  unlink(tmp);
+	  if (ok && (SN(s->port, 128, "org.mak4.dock-background-%s", sum),
+		     access(s->copy, F_OK)))
+		  SN(tmp, PATH_MAX, "%s/.dock-background.%d.%d", s->state,
+		     getpid(), s->dock),
+			  unlink(tmp),
 			  ok = !copyfile(src, tmp, 0,
-				         COPYFILE_DATA | COPYFILE_EXCL) &&
-			       (!link(tmp, s->copy) || errno == EEXIST);
+			                 COPYFILE_DATA | COPYFILE_EXCL) &&
+			       (!link(tmp, s->copy) || errno == EEXIST),
 			  unlink(tmp);
-		  }
-	  }
-	  if (!ok) {
-		  ds_done(s, 0), ds_rel(s);
-		  return;
-	  }
+	  if (!ok)
+		  return ds_done(s, 0), ds_rel(s);
 	  SN(rec, PATH_MAX, "%s/dock-background.loaded", s->state);
 	  if ((f = fopen(rec, "r"))) {
 		  if (fscanf(f, "%d %127s", &op, s->oldport) == 2 &&
@@ -471,15 +443,15 @@ CFDataRef
 mak4_minimize_targets_query(void *val, CFDataRef req)
 {
 	CFMutableDataRef d = CFDataCreateMutable(0, 0);
-	id h = val, wins, scrs, bg, w, ap, its, btns, it, pids, btn;
+	id h = val, wins, scrs, bg, cur, w, ap, its, btns, it, pids, btn;
 	struct Mak4MinimizeQuery q;
 	struct Mak4MinimizeTarget t, best = { 0 };
 	const struct Mak4MinimizeQuery *qp = 0;
-	size_t i, j, m, k, ni, nb;
-	double top, ba = -1;
-	int hit = 0, have_target = 0;
+	size_t i, j, m, k, nw, ni, nb;
+	double top, ba = -1, qarea = 0;
+	int hit = 0, have_target = 0, use_cur = 0;
 	pid_t target_pid = 0;
-	CGRect f, s, wf, bf, *ic = &t.icon, *sc = &t.screen;
+	CGRect s, wf, bf, *ic = &t.icon, *sc = &t.screen;
 	CGPoint off;
 	if (!val || !d)
 		return d;
@@ -487,6 +459,8 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		if (CFDataGetLength(req) != (CFIndex)sizeof(q))
 			return d;
 		memcpy(&q, CFDataGetBytePtr(req), sizeof(q)), qp = &q;
+		if (vrect(qp->bounds))
+			qarea = qp->bounds.size.width * qp->bounds.size.height;
 	}
 	IF(!psnforpid, psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID"));
 	IF(!pidforpsn, pidforpsn = dlsym(RTLD_DEFAULT, "GetProcessPID"));
@@ -494,11 +468,16 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	              target_pid > 0;
 	scrs = mak4_screens();
 	if ((!have_target && !psnforpid) || !C(scrs) ||
-	    !(wins = mak4_ivar_obj(h, "_windows")))
+	    !(wins = mak4_ivar_obj(h, "_windows")) || !(nw = C(wins)))
 		return d;
 	bg = mak4_ivar_obj(h, "_background"), top = MY(mak4_frame(A(scrs, 0)));
-	for (i = 0; i < C(wins); i++) {
-		if (!MB((w = A(wins, i)), "isOnActiveSpace"))
+	cur = mak4_ivar_obj(h, "_currentPanels"), use_cur = cur && C(cur) > 0;
+	for (i = use_cur ? MSG(size_t, cur, "firstIndex") : 0; i < nw;
+	     i = use_cur ? MSG1(size_t, cur, "indexGreaterThanIndex:", size_t,
+	                        i) :
+	                   i + 1) {
+		w = A(wins, i);
+		if (!use_cur && !MB(w, "isOnActiveSpace"))
 			continue;
 		off = CGPointZero, s = mak4_frame(MID(w, "screen"));
 		if (bg && mak4_responds(w, "isVisible") && !mak4_visible(w) &&
@@ -528,10 +507,10 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 					continue;
 			}
 			btn = A(btns, j);
-			f = MSG2(CGRect, btn, "convertRect:toView:", CGRect,
-			         MRECT(btn, "iconRect"), id, 0);
 			*ic = MSG1(CGRect, w, "convertRectToScreen:", CGRect,
-			           f);
+			           MSG2(CGRect, btn,
+			                "convertRect:toView:", CGRect,
+			                MRECT(btn, "iconRect"), id, 0));
 			ic->origin.x += off.x,
 				ic->origin.y = top - MY(*ic) - off.y;
 			*sc = s, sc->origin.y = top - MY(s);
@@ -547,19 +526,21 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 			if (have_target) {
 				memcpy(t.psn, qp->psn, sizeof(t.psn));
 				pick_best(qp, &t, &best, &ba, &hit);
-				continue;
+				break;
 			}
-			for (k = 0; k < C(pids); k++) {
-				if (psnforpid(MSG(int, A(pids, k), "intValue"),
-				              t.psn))
-					continue;
-				if (!qp)
-					APP(t);
-				else if (!memcmp(t.psn, qp->psn,
-				                 sizeof(t.psn)))
-					pick_best(qp, &t, &best, &ba, &hit);
-			}
+			for (k = 0; k < C(pids); k++)
+				if (!psnforpid(
+					    MSG(int, A(pids, k), "intValue"),
+					    t.psn))
+					!qp ? APP(t) :
+					!memcmp(t.psn, qp->psn,
+					        sizeof(t.psn)) ?
+					      pick_best(qp, &t, &best, &ba,
+					                &hit) :
+					      (void)0;
 		}
+		if (have_target && hit && (!qarea || ba >= qarea))
+			break;
 	}
 	return IF(qp && hit, APP(best)), d;
 }

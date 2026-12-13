@@ -34,9 +34,9 @@ struct insets {
 	double l, t, r, b;
 };
 struct task_art {
-	struct mak4_frame_assets *assets;
-	char *dir, names[20][32];
-	int sel[20], have_m[2], top;
+	struct mak4_frame_assets *assets[10];
+	char *dir, names[10][32];
+	int sel[20], failed[10], have_m[2], top;
 	size_t count;
 	struct insets m[2];
 	struct mak4_raster_cache imgs;
@@ -86,7 +86,7 @@ struct app_data {
 static struct task_art *themes;
 static Class btn_cls, app_cls;
 static ptrdiff_t btn_off, app_off;
-static const char icon_content_key, icon_cg_key;
+static const char icon_content_key;
 
 #define BS(o) ((struct btn_data *)((char *)(o) + btn_off))
 #define AS(o) ((struct app_data *)((char *)(o) + app_off))
@@ -98,7 +98,6 @@ static const char icon_content_key, icon_cg_key;
 #define ND(o) B((o), "setNeedsDisplay:", YES)
 #define NL(o) B((o), "setNeedsLayout:", YES)
 #define II(o) MV((o), "invalidateIntrinsicContentSize")
-#define FSR(p) ((p) ? MSG(const char *, (p), "fileSystemRepresentation") : 0)
 #define IF(c, e) ((c) ? ((e), 0) : 0)
 #define RCF(p) (*(p) ? (CFRelease(*(p)), *(p) = 0, 0) : 0)
 #define RIMG(p) (*(p) ? (CGImageRelease(*(p)), *(p) = 0, 0) : 0)
@@ -106,7 +105,10 @@ static const char icon_content_key, icon_cg_key;
 #define ASC mak4_assign_copy
 #define MC_ mak4_count
 #define MA_ mak4_at
+#define NSV objc_getClass("NSView")
+#define NSB objc_getClass("NSButton")
 #define SRN sel_registerName
+#define Q(x) sel_isEqual(cmd, SRN(x))
 #define RM CGRectMake
 #define EA MC("NSArray", "array")
 #define MDIC MC("NSMutableDictionary", "new")
@@ -131,6 +133,9 @@ static const char icon_content_key, icon_cg_key;
         ((s)->apid ? MSG(int, (s)->apid, "intValue") > 0 &&         \
                              mak4_has(G((it), "pids"), (s)->apid) : \
                      mak4_flag(G((it), "active")))
+#define B_LOC_CLR(s)                                           \
+        (RCF(&(s)->b_lbl), RCF(&(s)->b_txt), RCF(&(s)->b_loc), \
+         RCF(&(s)->b_fmt))
 #define BCLR(b)                                              \
         (RCF(&(b)->line), RCF(&(b)->mask), RCF(&(b)->outer), \
          RCF(&(b)->border), memset((b), 0, sizeof(*(b))))
@@ -145,16 +150,21 @@ static const char icon_content_key, icon_cg_key;
                 __VA_ARGS__; \
         }
 
+struct margin_ent {
+	char name[32];
+	struct insets m;
+};
 static int
-scan_centers(const char *dir, char names[][32], size_t cap, size_t *out_n)
+scan_manifest(const char *dir, char names[][32], size_t cap, size_t *out_n,
+              struct margin_ent *ms, size_t mcap, size_t *out_m)
 {
 	char mf[PATH_MAX], tok[256], arg[256];
 	double d[4];
 	int fl;
 	FILE *fp;
-	size_t n = 0;
+	size_t n = 0, nm = 0;
 
-	*out_n = 0;
+	*out_n = *out_m = 0;
 	if (snprintf(mf, PATH_MAX, "%s/pieces.tsv", dir) >= PATH_MAX ||
 	    !(fp = fopen(mf, "r")))
 		return 0;
@@ -166,9 +176,13 @@ scan_centers(const char *dir, char names[][32], size_t cap, size_t *out_n)
 			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, &d[0],
 			           &d[1], &d[2], &d[3]) != 5)
 				break;
+			if (tok[0] == 'm' && nm < mcap && strlen(arg) < 32)
+				strcpy(ms[nm].name, arg),
+					ms[nm++].m =
+						(struct insets){ d[0], d[1],
+						                 d[2], d[3] };
 		} else {
 			size_t l = strlen(tok);
-
 			if (fscanf(fp, "%lf %lf", &d[0], &d[1]) != 2)
 				break;
 			if (strncmp(tok, "mask-", 5) && n < cap) {
@@ -181,42 +195,18 @@ scan_centers(const char *dir, char names[][32], size_t cap, size_t *out_n)
 			}
 		}
 	}
-	fclose(fp);
-	*out_n = n;
-	return 1;
-}
-struct avail_ctx {
-	char (*names)[32];
-	size_t n;
-};
-static int
-pred_avail(const char *name, void *ctx)
-{
-	struct avail_ctx *av = ctx;
-	size_t i;
-	for (i = 0; i < av->n; i++)
-		if (!strcmp(av->names[i], name))
-			return 1;
-	return 0;
+	return fclose(fp), *out_n = n, *out_m = nm, 1;
 }
 static int
-pred_assets(const char *name, void *ctx)
-{
-	char pn[128];
-	snprintf(pn, sizeof(pn), "%s%s", *name ? name : "",
-	         *name ? "-center" : "center");
-	return mak4_frame_assets_find(ctx, pn) != 0;
-}
-static int
-pick_center(int top, unsigned idx, int (*pred)(const char *, void *),
-            void *ctx, char out[32])
+pick_center(int top, unsigned idx, char (*avail)[32], size_t navail,
+            char out[32])
 {
 	static const char *const b[5] = { "", "normal", "focus", "minimized",
 	                                  "attention" };
 	const char *edge = top ? "north-" : "south-", *base = b[idx / 2 % 5],
 		   *c[3];
 	char hv[24];
-	size_t nc = 0, j;
+	size_t nc = 0, i, j;
 	unsigned k;
 	if (idx % 2)
 		snprintf(hv, sizeof(hv), "%s-hover",
@@ -224,20 +214,22 @@ pick_center(int top, unsigned idx, int (*pred)(const char *, void *),
 			c[nc++] = hv, IF(*base, c[nc++] = "hover");
 	for (c[nc++] = base, j = 0; j < nc; j++)
 		for (k = 0; k < 2; k++)
-			if (snprintf(out, 32, "%s%s", k ? "" : edge, c[j]),
-			    pred(out, ctx))
-				return 1;
+			for (snprintf(out, 32, "%s%s", k ? "" : edge, c[j]),
+			     i = 0;
+			     i < navail; i++)
+				if (!strcmp(avail[i], out))
+					return 1;
 	return 0;
 }
 static struct task_art *
 art_open(const char *dir, int top)
 {
 	struct task_art *a;
-	struct mak4_frame_margins fm;
-	char avail[64][32], pbuf[10][32], name[32], err[256];
-	const char *pfxs[10];
-	unsigned idx, start, end;
-	size_t i, navail = 0, np = 0;
+	char avail[64][32], name[32];
+	struct margin_ent ms[64];
+	unsigned idx, start;
+	size_t i, navail = 0, nm = 0;
+	int s;
 
 	if (!dir || !*dir)
 		return 0;
@@ -245,56 +237,45 @@ art_open(const char *dir, int top)
 	for (a = themes; a; a = a->next)
 		if (a->top == top && !strcmp(a->dir, dir))
 			return a->refs++, a;
+	if (!scan_manifest(dir, avail, 64, &navail, ms, 64, &nm) || !navail)
+		return fprintf(stderr,
+		               "Task artwork (%s): Missing piece manifest\n",
+		               dir),
+		       (struct task_art *)0;
 	if (!(a = calloc(1, sizeof(*a))) || !(a->dir = strdup(dir)))
-		goto fail;
-	a->top = top;
-	for (idx = 0; idx < 20; idx++)
-		a->sel[idx] = -1;
-	start = (unsigned)(top * 10), end = start + 10;
-	if (scan_centers(dir, avail, 64, &navail) && navail) {
-		struct avail_ctx av = { avail, navail };
-		for (idx = start; idx < end; idx++) {
-			if (!pick_center(top, idx, pred_avail, &av, name))
-				continue;
-			for (i = 0; i < np && strcmp(pbuf[i], name); i++)
-				;
-			if (i == np && np < 10)
-				strcpy(pbuf[np], name), pfxs[np] = pbuf[np],
-							np++;
-		}
-	}
-	a->assets =
-		np ? mak4_frame_assets_open_prefixes(dir, pfxs, np, err, 256) :
-		     mak4_frame_assets_open(dir, err, 256);
-	if (!a->assets) {
-		fprintf(stderr, "Task artwork (%s): %s\n", dir, err);
-		goto fail;
-	}
-	for (idx = start; idx < end; idx++) {
-		if (!pick_center(top, idx, pred_assets, a->assets, name))
+		return free(a), (struct task_art *)0;
+	a->top = top, memset(a->sel, -1, sizeof(a->sel));
+	start = (unsigned)(top * 10);
+	for (idx = start; idx < start + 10; idx++) {
+		if (!pick_center(top, idx, avail, navail, name))
 			continue;
 		for (i = 0; i < a->count && strcmp(a->names[i], name); i++)
 			;
-		IF(i == a->count, strcpy(a->names[a->count++], name)),
+		if (i == a->count && a->count < 10)
+			strcpy(a->names[a->count++], name);
+		if (i < a->count)
 			a->sel[idx] = (int)i;
 	}
-	{
-		int s = a->sel[ASEL(top, 1, 0)];
-		if (s >= 0 &&
-		    mak4_frame_assets_margins(a->assets, a->names[s], &fm))
-			a->m[top] = (struct insets){ fm.left, fm.top, fm.right,
-			                             fm.bottom },
-			a->have_m[top] = 1;
-	}
+	if ((s = a->sel[ASEL(top, 1, 0)]) >= 0)
+		for (i = 0; i < nm; i++)
+			if (!strcmp(ms[i].name, a->names[s]))
+				a->m[top] = ms[i].m, a->have_m[top] = 1;
 	return a->refs = 1, a->next = themes, themes = a;
-fail:
-	return IF(a, free(a->dir)), free(a), (struct task_art *)0;
 }
-FN(static void, art_close, (struct task_art * a),
-   struct task_art **p = &themes;
-   if (!a || --a->refs) return; while (*p && *p != a) p = &(*p)->next;
-   IF(*p == a, *p = a->next), mak4_raster_clear(&a->imgs),
-   mak4_frame_assets_close(a->assets), free(a->dir), free(a))
+static void
+art_close(struct task_art *a)
+{
+	struct task_art **p = &themes;
+	size_t i;
+	if (!a || --a->refs)
+		return;
+	while (*p && *p != a)
+		p = &(*p)->next;
+	IF(*p == a, *p = a->next), mak4_raster_clear(&a->imgs);
+	for (i = 0; i < a->count; i++)
+		IF(a->assets[i], mak4_frame_assets_close(a->assets[i]));
+	free(a->dir), free(a);
+}
 static CGImageRef
 art_image(struct task_art *a, int top, unsigned st, int hov, double w,
           double h, double sc)
@@ -312,12 +293,23 @@ art_image(struct task_art *a, int top, unsigned st, int hov, double w,
 	key = (struct mak4_raster_key){ "", idx, 0, 0, w, h, sc };
 	if ((img = mak4_raster_get(&a->imgs, &key)))
 		return img;
+	if (!a->assets[idx]) {
+		const char *pfx = a->names[idx];
+		if (a->failed[idx])
+			return 0;
+		if (!(a->assets[idx] = mak4_frame_assets_open_prefixes(
+			      a->dir, &pfx, 1, err, sizeof(err))))
+			return a->failed[idx] = 1,
+			       fprintf(stderr, "Task artwork (%s): %s\n",
+			               a->dir, err),
+			       (CGImageRef)0;
+	}
 	for (i = 0; i < 4; i++)
 		if (snprintf(n, 160, "%s-%s", a->names[idx], ed[i]) < 160 &&
-		    mak4_frame_assets_find(a->assets, n))
+		    mak4_frame_assets_find(a->assets[idx], n))
 			b |= bt[i];
-	if ((img = mak4_frame_assets_render_frame(a->assets, a->names[idx], w,
-	                                          h, sc, b, err, 256)))
+	if ((img = mak4_frame_assets_render_frame(
+		     a->assets[idx], a->names[idx], w, h, sc, b, err, 256)))
 		mak4_raster_put(&a->imgs, &key, img, 4 * 1024 * 1024, 16);
 	return img;
 }
@@ -371,11 +363,10 @@ btn_badge(struct btn_data *s)
 	long long n;
 	double h = round(s->irect.size.width * 0.45), w, off, rt, px;
 	if (!lbl || !CFStringGetLength(lbl))
-		RCF(&s->b_lbl), RCF(&s->b_txt), RCF(&s->b_loc), RCF(&s->b_fmt);
+		B_LOC_CLR(s);
 	else if ((cur = CFLocaleCopyCurrent())) {
 		if (!s->b_loc || !CFEqual(cur, s->b_loc))
-			RCF(&s->b_lbl), RCF(&s->b_txt), RCF(&s->b_loc),
-				RCF(&s->b_fmt), s->b_loc = cur;
+			B_LOC_CLR(s), s->b_loc = cur;
 		else
 			CFRelease(cur);
 		if (s->b_txt && s->b_lbl && CFEqual(s->b_lbl, lbl))
@@ -409,13 +400,15 @@ btn_badge(struct btn_data *s)
 		return &s->bd;
 	if (!txt || !CFStringGetLength(txt) || s->ibox.size.height < 16 ||
 	    h <= 0)
-		return BCLR(&s->bd), ASC(&s->bstr, (id)txt), DROP(s, 0),
-		       &s->bd;
+		goto clear;
 	if (!(nx.line = badge_line(txt, 100, s->bcol.text, &nx)))
 		return &s->bd;
-	if (nx.asc + nx.desc <= 0)
-		return CFRelease(nx.line), BCLR(&s->bd),
-		       ASC(&s->bstr, (id)txt), DROP(s, 0), &s->bd;
+	if (nx.asc + nx.desc <= 0) {
+		CFRelease(nx.line);
+clear:
+		return BCLR(&s->bd), ASC(&s->bstr, (id)txt), DROP(s, 0),
+		       &s->bd;
+	}
 	px = fmax(5, 100 * fmin(36, round(h)) / (nx.asc + nx.desc)),
 	CFRelease(nx.line);
 	if (!(nx.line = badge_line(txt, px, s->bcol.text, &nx)))
@@ -433,13 +426,30 @@ btn_badge(struct btn_data *s)
 	                     &s->bd;
 }
 static CGRect
+square_bounds(CGRect b, double w, double h)
+{
+	double s = fmin(fmax(b.size.width, b.size.height), fmin(w, h));
+	return RM(fmin(fmax(CGRectGetMidX(b) - s / 2, 0), w - s),
+	          fmin(fmax(CGRectGetMidY(b) - s / 2, 0), h - s), s, s);
+}
+static id
+nsgc_push(CGContextRef ctx)
+{
+	id gc = CLS("NSGraphicsContext"),
+	   cur = MSG2(id, gc,
+	              "graphicsContextWithCGContext:flipped:", CGContextRef,
+	              ctx, BOOL, NO);
+	MV(gc, "saveGraphicsState"), S(gc, "setCurrentContext:", cur);
+	return cur;
+}
+static CGRect
 icon_content(id img)
 {
 	id c;
 	CGSize sz;
-	CGRect prop = RM(0, 0, 64, 64), res = CGRectZero, b;
+	CGRect prop = RM(0, 0, 64, 64), res = CGRectZero, b, sq;
 	CGImageRef bm;
-	double pw, ph, side, x, top, sx, sy;
+	double pw, ph, sx, sy;
 	size_t w, h;
 	unsigned char *px;
 	if (!img || (sz = MSG(CGSize, img, "size")).width <= 0 ||
@@ -455,96 +465,51 @@ icon_content(id img)
 	pw = (double)CGImageGetWidth(bm), ph = (double)CGImageGetHeight(bm);
 	b = mak4_image_alpha_bounds(px, (int)w, (int)h, 96), free(px);
 	if (!CGRectIsEmpty(b))
-		side = fmin(fmax(b.size.width, b.size.height), fmin(pw, ph)),
-		x = fmin(fmax(CGRectGetMidX(b) - side / 2, 0), pw - side),
-		top = fmin(fmax(CGRectGetMidY(b) - side / 2, 0), ph - side),
-		sx = sz.width / pw, sy = sz.height / ph,
-		res = RM(x * sx, (ph - top - side) * sy, side * sx, side * sy);
+		sq = square_bounds(b, pw, ph), sx = sz.width / pw,
+		sy = sz.height / ph,
+		res = RM(sq.origin.x * sx,
+		         (ph - sq.origin.y - sq.size.height) * sy,
+		         sq.size.width * sx, sq.size.height * sy);
 	return mak4_setassoc(img, &icon_content_key, mak4_rectval(res)), res;
 }
 static id
 compact_icon(id src)
 {
-	CGRect prop, dst, b;
+	CGRect prop, dst;
 	CGSize sz;
-	CGContextRef ctx, c2;
-	CGImageRef bm, cg, sub, tight;
-	double sc, dw, dh, bw, bh;
-	id gc, cur, res = 0;
+	CGContextRef ctx;
+	CGImageRef bm, cg;
+	double pt = 64.0, sc, dw, dh, bw, bh;
+	id cur, res = 0;
 	if (!src || (sz = MSG(CGSize, src, "size")).width <= 0 ||
 	    sz.height <= 0)
 		return 0;
-	if (!(ctx = mak4_frame_context(96, 96)))
+	if (!(ctx = mak4_frame_context(128, 128)))
 		return (id)CFRetain(src);
-	sc = 48.0 / fmax(sz.width, sz.height);
-	dw = sz.width * sc, dh = sz.height * sc;
-	prop = RM(0, 0, dw, dh);
-	CGS(ctx, 2, 2);
-	gc = CLS("NSGraphicsContext");
-	MV(gc, "saveGraphicsState");
-	cur = MSG2(id, gc,
-	           "graphicsContextWithCGContext:flipped:", CGContextRef, ctx,
-	           BOOL, NO);
-	S(gc, "setCurrentContext:", cur);
-	bm = MSG3(CGImageRef, src,
-	          "CGImageForProposedRect:context:hints:", CGRect *, &prop, id,
-	          cur, id, 0);
-	if (bm) {
-		bw = (double)CGImageGetWidth(bm);
+	sc = pt / fmax(sz.width, sz.height), dw = sz.width * sc,
+	dh = sz.height * sc, prop = RM(0, 0, dw, dh), CGS(ctx, 2, 2);
+	cur = nsgc_push(ctx);
+	if ((bm = MSG3(CGImageRef, src,
+	               "CGImageForProposedRect:context:hints:", CGRect *,
+	               &prop, id, cur, id, 0))) {
+		bw = (double)CGImageGetWidth(bm),
 		bh = (double)CGImageGetHeight(bm);
-		if (bw > 0 && bh > 0) {
-			sc = 48.0 / fmax(bw, bh);
-			dw = bw * sc, dh = bh * sc;
-		}
-		dst = RM((48.0 - dw) / 2.0, (48.0 - dh) / 2.0, dw, dh);
+		if (bw > 0 && bh > 0)
+			sc = pt / fmax(bw, bh), dw = bw * sc, dh = bh * sc;
+	}
+	dst = RM((pt - dw) / 2.0, (pt - dh) / 2.0, dw, dh);
+	if (bm)
 		CGContextDrawImage(ctx, dst, bm);
-	} else {
-		dst = RM((48.0 - dw) / 2.0, (48.0 - dh) / 2.0, dw, dh);
+	else
 		MSG4(void, src,
 		     "drawInRect:fromRect:operation:fraction:", CGRect, dst,
 		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
-	}
-	MV(gc, "restoreGraphicsState");
-	b = mak4_image_alpha_bounds(CGBitmapContextGetData(ctx), 96, 96, 96);
-	cg = CGBitmapContextCreateImage(ctx);
-	CGContextRelease(ctx);
-	if (cg && !CGRectIsEmpty(b)) {
-		double side = fmin(fmax(b.size.width, b.size.height), 96.0);
-		double cx = fmin(fmax(CGRectGetMidX(b) - side / 2.0, 0.0),
-		                 96.0 - side);
-		double cy = fmin(fmax(CGRectGetMidY(b) - side / 2.0, 0.0),
-		                 96.0 - side);
-		CGRect crop = CGRectIntersection(
-			CGRectIntegral(RM(cx, cy, side, side)),
-			RM(0, 0, 96, 96));
-
-		if (crop.size.width > 0 && crop.size.height > 0 &&
-		    (crop.size.width < 96.0 || crop.size.height < 96.0) &&
-		    (sub = CGImageCreateWithImageInRect(cg, crop))) {
-			size_t cw = (size_t)crop.size.width;
-			size_t ch = (size_t)crop.size.height;
-
-			if ((c2 = mak4_frame_context(cw, ch))) {
-				CGContextDrawImage(
-					c2, RM(0, 0, (CGFloat)cw, (CGFloat)ch),
-					sub);
-				tight = CGBitmapContextCreateImage(c2);
-				CGContextRelease(c2);
-				if (tight)
-					CGImageRelease(cg), cg = tight;
-			}
-			CGImageRelease(sub);
-		}
-	}
+	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
+	cg = CGBitmapContextCreateImage(ctx), CGContextRelease(ctx);
 	if (cg) {
 		res = MSG2(id, MID(CLS("NSImage"), "alloc"),
 		           "initWithCGImage:size:", CGImageRef, cg, CGSize,
-		           CGSizeMake(48, 48));
-		if (res) {
-			mak4_setassoc(res, &icon_content_key,
-			              mak4_rectval(RM(0, 0, 48, 48)));
-			mak4_setassoc(res, &icon_cg_key, (id)cg);
-		}
+		           CGSizeMake(pt, pt));
 		CGImageRelease(cg);
 	}
 	return res ? res : (id)CFRetain(src);
@@ -552,12 +517,21 @@ compact_icon(id src)
 static id
 shared_icon(id ustr)
 {
-	static id cache;
+	struct si_entry {
+		id key, img;
+	};
+	static struct si_entry lru[32];
+	static size_t cnt;
+	struct si_entry tmp;
 	id k = ustr ? ustr : STR(""), ic, u, ws, out;
+	size_t i;
 	void *pool;
-	IF(!cache, cache = MDIC);
-	if ((ic = K(cache, k)))
-		return ic;
+	for (i = cnt; i-- > 0;)
+		if (mak4_eq(lru[i].key, k)) {
+			id img = lru[i].img;
+			mak4_lru_promote(lru, sizeof(tmp), cnt, i, &tmp);
+			return img;
+		}
 	pool = objc_autoreleasePoolPush();
 	u = M1(CLS("NSURL"), "URLWithString:", k), ws = mak4_ws();
 	ic = u && MB(u, "isFileURL") ?
@@ -568,15 +542,16 @@ shared_icon(id ustr)
 	out = compact_icon(ic);
 	objc_autoreleasePoolPop(pool);
 	if (out) {
-		IF(MC_(cache) >= 64, MV(cache, "removeAllObjects"));
-		mak4_set(cache, k, out), CFRelease(out);
-		return K(cache, k);
+		if (cnt == 32)
+			mak4_rel(lru[0].key), mak4_rel(lru[0].img),
+				mak4_lru_shift(lru, sizeof(*lru), 32), cnt--;
+		lru[cnt++] = (struct si_entry){ mak4_copy(k), out };
+		return out;
 	}
 	return 0;
 }
 FN(static id, btn_init, (id self, SEL cmd, CGRect f), id cell;
-   if (!(self = MSUPER1(id, self, objc_getClass("NSButton"), cmd, CGRect,
-                        f))) return 0;
+   if (!(self = MSUPER1(id, self, NSB, cmd, CGRect, f))) return 0;
    B(self, "setWantsLayer:", YES), B(self, "setBordered:", NO),
    MV1(self, "setLayerContentsRedrawPolicy:", long, 1),
    MV1(self, "setFocusRingType:", size_t, 1), S(self, "setTitle:", STR("")),
@@ -593,11 +568,9 @@ btn_dealloc(id self, SEL cmd)
 	int i;
 	objc_destroyWeak(&s->owner), RIMG(&s->fcg[0]), RIMG(&s->fcg[1]),
 		DROP(s, 1);
-	for (RCF(&s->b_lbl), RCF(&s->b_txt), RCF(&s->b_loc), RCF(&s->b_fmt),
-	     i = 0;
-	     i < 7; i++)
+	for (B_LOC_CLR(s), i = 0; i < 7; i++)
 		ASN(p[i], 0);
-	MSUPER(void, self, objc_getClass("NSButton"), cmd);
+	MSUPER(void, self, NSB, cmd);
 }
 FN(static void, btn_layers, (id self), struct btn_data *s = BS(self);
    id root = MID(self, "layer"); id l; int i;
@@ -613,23 +586,21 @@ FN(static void, btn_tracking, (id self, SEL cmd),
                            "initWithRect:options:owner:userInfo:", CGRect,
                            CGRectZero, size_t, 0x281UL, id, self, id, 0),
    ASN(&s->track, a), CFRelease(a), S(self, "addTrackingArea:", s->track);
-   MSUPER(void, self, objc_getClass("NSButton"), cmd))
+   MSUPER(void, self, NSB, cmd))
 static uint64_t
 icon_uid(id img)
 {
 	static const char ikey = 0;
 	static uint64_t next_id;
 	id v;
-	uint64_t uid;
 	if (!img)
 		return 0;
 	if ((v = mak4_assoc(img, &ikey)))
 		return MSG(uint64_t, v, "unsignedLongLongValue");
-	uid = ++next_id;
 	mak4_setassoc(img, &ikey,
-	              MSG1(id, CLS("NSNumber"),
-	                   "numberWithUnsignedLongLong:", uint64_t, uid));
-	return uid;
+	              MSG1(id, CLS("NSNumber"), "numberWithUnsignedLongLong:",
+	                   uint64_t, ++next_id));
+	return next_id;
 }
 static CGImageRef
 shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
@@ -640,19 +611,14 @@ shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
 		int hi;
 		CGImageRef cg;
 	};
-	static struct icon_cg_entry lru[64];
+	static struct icon_cg_entry lru[32];
 	static size_t count;
-	CGImageRef att =
-		s->icon ? (CGImageRef)mak4_assoc(s->icon, &icon_cg_key) : 0;
 	uint64_t uid;
 	CGImageRef base = 0;
 	CGContextRef ctx;
-	id gc = CLS("NSGraphicsContext");
 	struct icon_cg_entry hit;
 	size_t i;
 
-	if (!hi && att)
-		return att;
 	uid = icon_uid(s->icon);
 	if (uid) {
 		for (i = count; i-- > 0;)
@@ -666,27 +632,19 @@ shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
 	}
 	if (!(ctx = mak4_frame_context(w, h)))
 		return 0;
-	if (att) {
-		CGContextDrawImage(ctx, RM(0, 0, (CGFloat)w, (CGFloat)h), att);
-	} else {
-		MV(gc, "saveGraphicsState");
-		S(gc, "setCurrentContext:",
-		  MSG2(id, gc, "graphicsContextWithCGContext:flipped:",
-		       CGContextRef, ctx, BOOL, NO));
-		MSG4(void, s->icon,
-		     "drawInRect:fromRect:operation:fraction:", CGRect,
-		     RM(0, 0, (CGFloat)w, (CGFloat)h), CGRect, s->icont,
-		     size_t, 1, CGFloat, 1.0);
-		MV(gc, "restoreGraphicsState");
-	}
+	CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+	nsgc_push(ctx);
+	MSG4(void, s->icon, "drawInRect:fromRect:operation:fraction:", CGRect,
+	     RM(0, 0, (CGFloat)w, (CGFloat)h), CGRect, s->icont, size_t, 1,
+	     CGFloat, 1.0);
+	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
 	IF(hi, mak4_icon_highlight((void *)CGBitmapContextGetData(ctx), w * h,
 	                           0.7));
-	base = CGBitmapContextCreateImage(ctx);
-	CGContextRelease(ctx);
+	base = CGBitmapContextCreateImage(ctx), CGContextRelease(ctx);
 	if (base && uid) {
-		if (count == 64)
+		if (count == 32)
 			CGImageRelease(lru[0].cg),
-				mak4_lru_shift(lru, sizeof(*lru), 64), count--;
+				mak4_lru_shift(lru, sizeof(*lru), 32), count--;
 		lru[count++] = (struct icon_cg_entry){ uid, w, h, !!hi, base };
 	}
 	return base;
@@ -709,9 +667,7 @@ btn_icon_cg(struct btn_data *s, int hi)
 	if (!w || !h || !(base = shared_icon_cg(s, w, h, hi)))
 		return 0;
 	b = btn_badge(s);
-	if (!b->line)
-		return s->icg[slot] = CGImageRetain(base);
-	if (!(ctx = mak4_frame_context(w, h)))
+	if (!b->line || !(ctx = mak4_frame_context(w, h)))
 		return s->icg[slot] = CGImageRetain(base);
 	CGContextDrawImage(ctx, RM(0, 0, (CGFloat)w, (CGFloat)h), base);
 	CGContextSaveGState(ctx), CGT(ctx, 0, (CGFloat)h), CGS(ctx, sc, -sc),
@@ -803,197 +759,198 @@ btn_show_menu(id self, id ev, const char *tag)
 	mak4_try_log(tag, ^{
 	  CGFloat edge = NAN;
 	  int top = 0;
-	  id menu = (!ev && !MB(self, "isEnabled")) ?
-	                    0 :
-	                    btn_ctx_menu(BS(self), &edge, &top),
+	  id menu = !ev && !MB(self, "isEnabled") ?
+		            0 :
+		            btn_ctx_menu(BS(self), &edge, &top),
 	     win;
-	  CGRect r;
 	  if (!menu)
 		  return;
-	  if (isnan(edge) || !(win = MID(self, "window"))) {
-		  if (ev)
-			  MSG3(void, CLS("NSMenu"),
-			       "popUpContextMenu:withEvent:forView:", id, menu,
-			       id, ev, id, self);
-		  else
-			  MSG3(BOOL, menu,
-			       "popUpMenuPositioningItem:atLocation:inView:",
-			       id, 0, CGPoint,
-			       CGPointMake(0, mak4_bounds(self).size.height),
-			       id, self);
-	  } else {
-		  r = MSG1(CGRect, win, "convertRectToScreen:", CGRect,
-			   MSG2(CGRect, self, "convertRect:toView:", CGRect,
-			        mak4_bounds(self), id, 0));
-		  mak4_popup_menu_present(menu, r.origin.x, edge, top);
-	  }
+	  if (!isnan(edge) && (win = MID(self, "window")))
+		  mak4_popup_menu_present(
+			  menu,
+			  MSG1(CGRect, win, "convertRectToScreen:", CGRect,
+			       MSG2(CGRect, self, "convertRect:toView:",
+			            CGRect, mak4_bounds(self), id, 0))
+				  .origin.x,
+			  edge, top);
+	  else if (ev)
+		  MSG3(void, CLS("NSMenu"),
+		       "popUpContextMenu:withEvent:forView:", id, menu, id, ev,
+		       id, self);
+	  else
+		  MSG3(BOOL, menu,
+		       "popUpMenuPositioningItem:atLocation:inView:", id, 0,
+		       CGPoint, CGPointMake(0, mak4_bounds(self).size.height),
+		       id, self);
 	  ok = YES;
 	});
 	return ok;
 }
 static void
-btn_right_down(id self, SEL cmd, id ev)
+btn_with_pmods(struct btn_data *s, size_t next, size_t rest, void (^fn)(void))
 {
-	(void)cmd, btn_show_menu(self, ev, "task rightMouseDown");
-}
-static void
-btn_mouse_or_click(id self, SEL cmd, id arg)
-{
-	struct btn_data *s = BS(self);
-	size_t saved = s->pmods, mods;
-	if (cmd == SRN("mouseDown:")) {
-		if ((mods = MSG(size_t, arg, "modifierFlags")) & (1UL << 18)) {
-			btn_right_down(self, 0, arg);
-			return;
-		}
-		s->pmods = mods, saved = 0;
-	} else
-		s->pmods = 0;
-	mak4_try_rethrow(
-		^{
-		  MSUPER1(void, self, objc_getClass("NSButton"), cmd, id, arg);
-		},
-		^{
-		  s->pmods = saved;
-		});
+	s->pmods = next;
+	mak4_try_rethrow(fn, ^{
+	  s->pmods = rest;
+	});
 }
 static BOOL
-btn_ax_show_menu(id self, SEL cmd)
+btn_ax_act(id self, SEL cmd)
 {
-	return (void)cmd,
-	       btn_show_menu(self, 0, "task accessibilityPerformShowMenu");
-}
-static BOOL
-btn_ax_press(id self, SEL cmd)
-{
-	struct btn_data *s = BS(self);
-	size_t saved = s->pmods;
 	__block BOOL ok = NO;
-	if ((void)cmd, !MB(self, "isEnabled"))
+	if (Q("accessibilityPerformShowMenu"))
+		return btn_show_menu(self, 0,
+		                     "task accessibilityPerformShowMenu");
+	if (!MB(self, "isEnabled"))
 		return NO;
-	s->pmods = 0;
-	mak4_try_rethrow(
-		^{
-		  ok = MSG2(BOOL, self, "sendAction:to:", SEL,
-		            MSG(SEL, self, "action"), id, MID(self, "target"));
-		},
-		^{
-		  s->pmods = saved;
-		});
+	btn_with_pmods(BS(self), 0, BS(self)->pmods, ^{
+	  ok = MSG2(BOOL, self, "sendAction:to:", SEL,
+		    MSG(SEL, self, "action"), id, MID(self, "target"));
+	});
 	return ok;
 }
-FN(static BOOL, ret_yes, (id s, SEL c), return (void)s, (void)c, YES)
-FN(static BOOL, ret_no, (id s, SEL c), return (void)s, (void)c, NO)
+FN(static BOOL, ret_bool, (id self, SEL cmd),
+   return Q("isOpaque")                ? NO :
+          Q("isAccessibilitySelected") ? BS(self)->active != 0 :
+                                         YES)
 FN(static BOOL, ret_1st, (id s, SEL c, id v), return (void)s, (void)c, (void)v,
    YES)
 FN(static CGRect, btn_irect, (id s, SEL c), return (void)c, BS(s)->irect)
-FN(static BOOL, btn_ax_sel, (id s, SEL c), return (void)c, BS(s)->active != 0)
 FN(static void, btn_layout, (id s, SEL c), (void)c, btn_layers(s), ND(s))
-FN(static void, btn_hover, (id s, SEL c, id v), (void)v,
-   BS(s)->hover = c == SRN("mouseEntered:"), ND(s))
-FN(static void, set_btn_icon, (id b, id img),
-   if (BS(b)->icon != img) ASN(&BS(b)->icon, img),
-   BS(b)->icont = icon_content(img), RIMG(&BS(b)->icg[0]),
-   RIMG(&BS(b)->icg[1]), ND(b))
-FN(static void, btn_set_icon, (id s, SEL c, id v), (void)c, set_btn_icon(s, v))
-FN(static void, btn_set_badge, (id s, SEL c, id v), (void)c,
-   IF(v != BS(s)->btxt && (!v || !mak4_eq(v, BS(s)->btxt)),
-      (ASC(&BS(s)->btxt, v), DROP(BS(s), 0), ND(s))))
-static Class
-init_btn_class(void)
+FN(static void, btn_detach, (id b), B(b, "setEnabled:", NO),
+   S(b, "setTarget:", 0), MV1(b, "setAction:", SEL, 0))
+static void
+set_btn_icon(id b, id img)
+{
+	struct btn_data *bs = BS(b);
+	if (bs->icon != img)
+		ASN(&bs->icon, img), bs->icont = icon_content(img),
+				     RIMG(&bs->icg[0]), RIMG(&bs->icg[1]),
+				     ND(b);
+}
+static void
+btn_obj(id self, SEL cmd, id v)
+{
+	struct btn_data *bs = BS(self);
+	if (Q("setIconImage:"))
+		set_btn_icon(self, v);
+	else if (!cmd || Q("setBadgeText:")) {
+		if (v != bs->btxt && (!v || !mak4_eq(v, bs->btxt)))
+			ASC(&bs->btxt, v), DROP(bs, 0), ND(self);
+	} else if (Q("rightMouseDown:"))
+		btn_show_menu(self, v, "task rightMouseDown");
+	else if (Q("mouseEntered:") || Q("mouseExited:")) {
+		int ent = Q("mouseEntered:");
+		bs->hover = ent;
+		if (ent) {
+			if (!bs->fcg[1] && bs->fk.ok && bs->fk.st < 5) {
+				id o = objc_loadWeakRetained(&bs->owner);
+				IF(o, (bs->fcg[1] = art_image(
+					       AS(o)->theme, bs->fk.top,
+					       bs->fk.st, 1, bs->fk.w,
+					       bs->fk.h, bs->fk.sc),
+				       CFRelease(o)));
+			}
+		} else
+			RIMG(&bs->fcg[1]), RIMG(&bs->icg[1]);
+		ND(self);
+	} else {
+		size_t mods = 0, rest = bs->pmods;
+		if (Q("mouseDown:")) {
+			if ((mods = MSG(size_t, v, "modifierFlags")) &
+			    (1UL << 18)) {
+				btn_show_menu(self, v, "task rightMouseDown");
+				return;
+			}
+			rest = 0;
+		}
+		btn_with_pmods(bs, mods, rest, ^{
+		  MSUPER1(void, self, NSB, cmd, id, v);
+		});
+	}
+}
+FN(static void, btn_sync_bcol, (id b, const struct bcolors *col),
+   IF(memcmp(&BS(b)->bcol, col, sizeof(*col)),
+      (BS(b)->bcol = *col, DROP(BS(b), 1), ND(b))))
+FN(static void, set_str_if, (id b, const char *g, const char *s, id v),
+   id cur = MID(b, g);
+   IF(cur != v && !mak4_eq(cur, v), S(b, s, v)))
+Class
+mak4_task_button_class(void)
 {
 	static const struct mak4_method_spec m[] = {
 		E(btn_init, "initWithFrame:"),
 		E(btn_dealloc, "dealloc"),
 		E(btn_irect, "{CGRect={CGPoint=dd}{CGSize=dd}}@:|iconRect"),
-		E(btn_set_icon, "v@:@|setIconImage:"),
-		E(btn_set_badge, "v@:@|setBadgeText:"),
+		E(btn_obj, "v@:@|setIconImage: setBadgeText: mouseEntered: "
+		           "mouseExited: mouseDown: performClick: "
+		           "rightMouseDown:"),
 		E(btn_tracking, "updateTrackingAreas"),
-		E(btn_hover, "mouseEntered: mouseExited:"),
-		E(ret_yes, "isFlipped wantsUpdateLayer"),
-		E(ret_no, "isOpaque"),
+		E(ret_bool, "B@:|isFlipped wantsUpdateLayer isOpaque "
+		            "isAccessibilitySelected"),
 		E(btn_layout, "layout"),
 		E(btn_update_layer, "updateLayer"),
 		E(ret_1st, "acceptsFirstMouse:"),
-		E(btn_ax_sel, "B@:|isAccessibilitySelected"),
-		E(btn_mouse_or_click, "mouseDown: performClick:"),
-		E(btn_right_down, "rightMouseDown:"),
-		E(btn_ax_show_menu, "B@:|accessibilityPerformShowMenu"),
-		E(btn_ax_press, "B@:|accessibilityPerformPress")
+		E(btn_ax_act, "B@:|accessibilityPerformShowMenu "
+		              "accessibilityPerformPress")
 	};
 	if (!btn_cls)
-		btn_cls = mak4_define_class_spec("NSButton", "MAK4TaskButton",
-		                                 sizeof(struct btn_data), m, 17,
-		                                 &btn_off);
+		btn_cls = mak4_define_class_spec(
+			"NSButton", "MAK4TaskButton", sizeof(struct btn_data),
+			m, sizeof(m) / sizeof(*m), &btn_off);
 	return btn_cls;
 }
 static id
 app_init(id self, SEL cmd, id dir, id model)
 {
 	struct app_data *s;
-	if ((void)cmd,
-	    !(self = MSUPER1(id, self, objc_getClass("NSView"),
-	                     SRN("initWithFrame:"), CGRect, RM(0, 0, 0, 24))))
+	if ((void)cmd, !(self = MSUPER1(id, self, NSV, SRN("initWithFrame:"),
+	                                CGRect, RM(0, 0, 0, 24))))
 		return 0;
 	B(self, "setWantsLayer:", YES),
 		MV1(self, "setLayerContentsRedrawPolicy:", long, 1);
 	s = AS(self), s->weak = mak4_wbox_new(self), s->bcol = load_bcolors(0);
-	s->top = 1, s->theme = art_open(FSR(dir), s->top), ASC(&s->adir, dir),
-	ASN(&s->model, model);
+	s->top = 1, s->theme = art_open(mak4_fsrep(dir), s->top),
+	ASC(&s->adir, dir), ASN(&s->model, model);
 	s->btns = MDIC, s->pedge = NAN, ASN(&s->items, EA);
 	S(self, "setAccessibilityRole:", NSAccessibilityGroupRole);
 	return S(self, "setAccessibilityLabel:", STR("Applications")), self;
 }
-FN(static void, app_noop, (id s, SEL c), (void)s, (void)c)
-FN(static id, app_get, (id s, SEL c), struct app_data *d = AS(s);
-   return sel_isEqual(c, SRN("assetsDirectory")) ? d->adir :
-          sel_isEqual(c, SRN("items"))           ? d->items :
-          d->tbtns                               ? d->tbtns :
-                                                   EA)
-FN(static CGFloat, app_scale, (id s, SEL c), return (void)c, AS(s)->rsc)
-FN(static void, app_set_fail, (id s, SEL c, err_blk v), (void)c,
-   mak4_assign_block(&AS(s)->failed, v))
-FN(static void, app_set_f, (id s, SEL c, CGFloat v), struct app_data *d = AS(s);
-   if (sel_isEqual(c, SRN("setPopupEdge:"))) d->pedge = v;
-   else if (sel_isEqual(c, SRN("setLauncherInset:")))
-           IF(d->linset != v, (d->linset = v, II(s), NL(s)));
-   else IF((v == 0 || v == 1 || v == 2) && d->rsc != v, (d->rsc = v, NL(s))))
+FN(static id, btn_for_item, (struct app_data * s, id it), id k = G(it, "id");
+   return k ? K(s->btns, k) : 0)
+FN(static void, sync_btn_icon, (id b, id it, id ficon),
+   id ic = ISF(it) ? ficon : 0;
+   set_btn_icon(b, ic ? ic : shared_icon(G(it, "url"))))
+FN(static id, app_get, (id self, SEL cmd), struct app_data *d = AS(self);
+   return Q("assetsDirectory") ? d->adir :
+          Q("items")           ? d->items :
+          d->tbtns             ? d->tbtns :
+                                 EA)
+FN(static void, app_set_f, (id self, SEL cmd, CGFloat v),
+   struct app_data *d = AS(self);
+   if (Q("setPopupEdge:")) d->pedge = v; else if (Q("setLauncherInset:"))
+           IF(d->linset != v, (d->linset = v, II(self), NL(self)));
+   else IF((v == 0 || v == 1 || v == 2) && d->rsc != v,
+           (d->rsc = v, NL(self))))
 static void
-app_set_top(id self, SEL cmd, BOOL v)
+app_reload_theme(id self, id dir, int top)
 {
 	struct app_data *s = AS(self);
-	int top = v != 0;
-	struct task_art *t;
-
-	if ((void)cmd, s->top == top)
-		return;
-	s->top = top, t = art_open(FSR(s->adir), s->top);
+	struct task_art *t = art_open(mak4_fsrep(dir), top);
+	s->top = top, IF(dir != s->adir, ASC(&s->adir, dir));
 	art_close(s->theme), s->theme = t, s->trev++, II(self), NL(self),
-		ND(self);
+			     ND(self);
 }
-FN(static void, app_set_fsize, (id s, SEL c, CGSize v),
-   MSUPER1(void, s, objc_getClass("NSView"), c, CGSize, v), II(s), NL(s))
-FN(static void, app_backing, (id s, SEL c),
-   MSUPER(void, s, objc_getClass("NSView"), c), NL(s))
-FN(static void, app_set_assets, (id self, SEL cmd, id dir),
-   struct app_data *s = AS(self);
-   struct task_art * t; if ((void)cmd, s->adir &&mak4_eq(s->adir, dir)) return;
-   t = art_open(FSR(dir), s->top), ASC(&s->adir, dir), art_close(s->theme),
-   s->theme = t, s->trev++, II(self), NL(self), ND(self))
-FN(static void, app_set_active_pid, (id self, SEL cmd, id pid),
-   struct app_data *s = AS(self);
-   size_t i; size_t n; id it; id k; id b;
-   if ((void)cmd, s->apid == pid || (s->apid && mak4_eq(s->apid, pid))) return;
-   for (ASC(&s->apid, pid), i = 0, n = MC_(s->items); i < n;
-        i++) if ((k = G((it = MA_(s->items, i)), "id")) && (b = K(s->btns, k)))
-           BS(b)
-                   ->active = ACT(s, it);
-   NL(self))
+FN(static void, app_set_top, (id self, SEL cmd, BOOL v),
+   if ((void)cmd, AS(self)->top != (v != 0))
+           app_reload_theme(self, AS(self)->adir, v != 0))
+FN(static void, app_set_fsize, (id self, SEL cmd, CGSize v),
+   MSUPER1(void, self, NSV, cmd, CGSize, v), II(self), NL(self))
 static void
 app_set_items(id self, SEL cmd, id items)
 {
 	struct app_data *s = AS(self);
-	id keep, ks, it, role, ident, b, icon, lbl, arr;
+	id keep, ks, it, role, ident, b, lbl, arr;
 	size_t i, n;
 	if ((void)cmd, s->items && mak4_eq(s->items, items))
 		return;
@@ -1007,7 +964,7 @@ app_set_items(id self, SEL cmd, id items)
 			continue;
 		mak4_add(keep, (ident = G(it, "id")));
 		if (!(b = K(s->btns, ident))) {
-			Class c = init_btn_class();
+			Class c = mak4_task_button_class();
 			if (!c)
 				continue;
 			b = MSG1(id, MID((id)c, "alloc"),
@@ -1019,47 +976,56 @@ app_set_items(id self, SEL cmd, id items)
 			mak4_set(s->btns, ident, b), S(self, "addSubview:", b),
 				CFRelease(b);
 		}
-		btn_set_badge(b, 0, G(it, "badge"));
-		IF(memcmp(&BS(b)->bcol, &s->bcol, sizeof(s->bcol)),
-		   (BS(b)->bcol = s->bcol, DROP(BS(b), 1), ND(b)));
+		btn_obj(b, 0, G(it, "badge"));
+		btn_sync_bcol(b, &s->bcol);
 		BS(b)->active = ACT(s, it), lbl = G(it, "label");
-		S(b, "setAccessibilityLabel:", lbl), S(b, "setToolTip:", lbl);
-		icon = ISF(it) ? s->ficon : 0;
-		if (!icon)
-			icon = shared_icon(G(it, "url"));
-		set_btn_icon(b, icon);
+		set_str_if(b, "accessibilityLabel",
+		           "setAccessibilityLabel:", lbl);
+		set_str_if(b, "toolTip", "setToolTip:", lbl);
+		sync_btn_icon(b, it, s->ficon);
 	}
 	for (ks = mak4_copy(MID(s->btns, "allKeys")), i = 0, n = MC_(ks);
 	     i < n; i++)
 		if (!mak4_has(keep, (ident = MA_(ks, i))))
-			b = K(s->btns, ident), B(b, "setEnabled:", NO),
-			S(b, "setTarget:", 0), MV1(b, "setAction:", SEL, 0),
+			b = K(s->btns, ident), btn_detach(b),
 			MV(b, "removeFromSuperview"), mak4_del(s->btns, ident);
 	for (CFRelease(ks), CFRelease(keep), arr = mak4_arr(), i = 0,
 	                                     n = MC_(s->items);
 	     i < n; i++)
-		if ((ident = G(MA_(s->items, i), "id")) &&
-		    (b = K(s->btns, ident)))
-			mak4_add(arr, b);
+		IF((b = btn_for_item(s, MA_(s->items, i))), mak4_add(arr, b));
 	ASC(&s->tbtns, arr), II(self), NL(self);
 }
-FN(static void, app_set_finder_icon, (id self, SEL cmd, id icon),
-   struct app_data *s = AS(self);
-   size_t i; size_t n; id it; id k; id b;
-   for ((void)cmd, ASN(&s->ficon, icon), i = 0, n = MC_(s->items); i < n;
-        i++) if (ISF((it = MA_(s->items, i))) && (k = G(it, "id")) &&
-                 (b = K(s->btns, k)))
-           set_btn_icon(b, icon ? icon : shared_icon(G(it, "url")));
-   ND(self))
-FN(static void, app_set_colors, (id self, SEL cmd, id path),
-   struct app_data *s = AS(self);
-   id vals = MID(s->btns, "allValues"); id b; size_t i; size_t n;
-   for ((void)cmd, ASC(&s->cfile, path), s->bcol = load_bcolors(FSR(path)),
-        i = 0, n = MC_(vals);
-        i < n; i++) b = MA_(vals, i),
-   IF(memcmp(&BS(b)->bcol, &s->bcol, sizeof(s->bcol)),
-      (BS(b)->bcol = s->bcol, DROP(BS(b), 1))),
-   ND(b))
+static void
+app_set_obj(id self, SEL cmd, id val)
+{
+	struct app_data *s = AS(self);
+	size_t i, n;
+	id it, b, vals;
+	if (Q("setActivationFailed:"))
+		mak4_assign_block(&s->failed, val);
+	else if (Q("setAssetsDirectory:")) {
+		if (!s->adir || !mak4_eq(s->adir, val))
+			app_reload_theme(self, val, s->top);
+	} else if (Q("setActivePID:")) {
+		if (s->apid == val || (s->apid && mak4_eq(s->apid, val)))
+			return;
+		for (ASC(&s->apid, val), i = 0, n = MC_(s->items); i < n; i++)
+			if ((b = btn_for_item(s, (it = MA_(s->items, i)))))
+				BS(b)->active = ACT(s, it);
+		NL(self);
+	} else if (Q("setFinderIcon:")) {
+		for (ASN(&s->ficon, val), i = 0, n = MC_(s->items); i < n; i++)
+			if (ISF((it = MA_(s->items, i))) &&
+			    (b = btn_for_item(s, it)))
+				sync_btn_icon(b, it, val);
+		ND(self);
+	} else
+		for (ASC(&s->cfile, val),
+		     s->bcol = load_bcolors(mak4_fsrep(val)),
+		     vals = MID(s->btns, "allValues"), i = 0, n = MC_(vals);
+		     i < n; i++)
+			btn_sync_bcol(MA_(vals, i), &s->bcol);
+}
 FN(static double, launcher_space, (id self), struct app_data *s = AS(self);
    double h = mak4_bounds(self).size.height; double slot; double mw;
    struct insets m; if (!s->has_l) return 0;
@@ -1076,14 +1042,21 @@ FN(static CGSize, app_intrinsic, (id s, SEL c),
                                              (double)AS(s)->tcnt :
                              0,
                      h))
-FN(static CGFloat, app_min_w, (id s, SEL c),
-   double h = mak4_bounds(s).size.height;
-   double b = fmin(h, 48); double a; struct insets m;
-   if ((void)c, !AS(s)->theme || b <= 0) return 0;
-   m = AM(AS(s)->theme, AS(s)->top), a = b - m.t - m.b;
-   return launcher_space(s) +
-          fmax(0, b + m.l + m.r - MM(m.t, a) - MM(m.b, a)) *
-                  (double)AS(s)->tcnt)
+static CGFloat
+app_get_f(id self, SEL cmd)
+{
+	double h, b, a;
+	struct insets m;
+	if (Q("renderingScale"))
+		return AS(self)->rsc;
+	h = mak4_bounds(self).size.height, b = fmin(h, 48);
+	if (!AS(self)->theme || b <= 0)
+		return 0;
+	m = AM(AS(self)->theme, AS(self)->top), a = b - m.t - m.b;
+	return launcher_space(self) +
+	       fmax(0, b + m.l + m.r - MM(m.t, a) - MM(m.b, a)) *
+	               (double)AS(self)->tcnt;
+}
 static void
 app_layout(id self, SEL cmd)
 {
@@ -1093,7 +1066,7 @@ app_layout(id self, SEL cmd)
 	double h = b.size.height, w, x = 0, ls, sc, sw, off, isz;
 	int r;
 	size_t i, n;
-	MSUPER(void, self, objc_getClass("NSView"), cmd);
+	MSUPER(void, self, NSV, cmd);
 	if (!s->theme || h <= 0)
 		return;
 	m = AM(s->theme, s->top), w = MAXW(h, m), ls = launcher_space(self);
@@ -1101,16 +1074,11 @@ app_layout(id self, SEL cmd)
 	sc = mak4_backing_scale(self, s->rsc), IF(sc != 1 && sc != 2, sc = 2);
 	box = icon_box(w, h, w, m),
 	r = (int)fmin(box.size.width, box.size.height);
-	r = r < 16 ? r :
-	    r < 22 ? 16 :
-	    r < 32 ? 22 :
-	    r < 48 ? 32 :
-	    r < 64 ? 48 :
-	             r;
+	if (r >= 16 && r < 64)
+		r = r < 22 ? 16 : r < 32 ? 22 : r < 48 ? 32 : 48;
 	isz = round(r * sc) / sc;
 	for (i = 0, n = MC_(s->items); i < n; i++) {
-		id it = MA_(s->items, i), k = G(it, "id"),
-		   btn = k ? K(s->btns, k) : 0;
+		id it = MA_(s->items, i), btn = btn_for_item(s, it);
 		int l = ISF(it);
 		sw = l ? ls - 4 : w, off = l ? (sw - w) / 2 : 0;
 		if (btn) {
@@ -1124,23 +1092,25 @@ app_layout(id self, SEL cmd)
 				   box.origin.y + (box.size.height - isz) / 2,
 				   isz, isz);
 			CGRect nb = CGRectOffset(box, off, 0);
-			mak4_setframe(btn, RM(x, 0, sw, h));
+			mak4_set_frame_if(btn, RM(x, 0, sw, h));
 			if (!bs->fk.ok || memcmp(&bs->fk, &fk, sizeof(fk))) {
 				RIMG(&bs->fcg[0]), RIMG(&bs->fcg[1]);
-				if (!l)
+				if (!l) {
 					bs->fcg[0] =
 						art_image(s->theme, s->top, st,
-						          0, sw, h, sc),
-					bs->fcg[1] =
-						art_image(s->theme, s->top, st,
-						          1, sw, h, sc);
+						          0, sw, h, sc);
+					if (bs->hover)
+						bs->fcg[1] = art_image(
+							s->theme, s->top, st,
+							1, sw, h, sc);
+				}
 				bs->fk = fk, ND(btn);
 			}
-			IF(!CGRectEqualToRect(bs->ibox, nb),
-			   (bs->ibox = nb, DROP(bs, 1), ND(btn)));
+			if (!CGRectEqualToRect(bs->ibox, nb) ||
+			    !CGRectEqualToRect(bs->irect, nr))
+				bs->ibox = nb, bs->irect = nr, DROP(bs, 1),
+				ND(btn);
 			IF(bs->sc != sc, (bs->sc = sc, DROP(bs, 0), ND(btn)));
-			IF(!CGRectEqualToRect(bs->irect, nr),
-			   (bs->irect = nr, DROP(bs, 1), ND(btn)));
 		}
 		x += l ? ls : w;
 	}
@@ -1162,84 +1132,78 @@ app_open_task(id self, SEL cmd, id btn)
 	     cb);
 }
 static void
-app_start(id self, SEL cmd)
+app_v0(id self, SEL cmd)
 {
 	struct app_data *s = AS(self);
-	mak4_wbox w = s->weak;
-	void (^sub)(id, size_t) = ^(id items, size_t rev) {
-	  id o = mak4_wbox_load(w);
-	  (void)rev;
-	  if (o)
-		  mak4_try_log("task applet items",
-			       ^{
-				 app_set_items(o, 0, items);
-			       }),
-			  mak4_rel(o);
-	};
-	if ((void)cmd, !s->sub && s->model)
-		ASN(&s->sub, MSG1(id, s->model,
-		                  "subscribe:", void (^)(id, size_t), sub));
-}
-FN(static void, app_stop, (id s, SEL c), (void)c,
-   IF(AS(s)->sub,
-      (IF(AS(s)->model, S(AS(s)->model, "unsubscribe:", AS(s)->sub)),
-       ASN(&AS(s)->sub, 0))))
-static void
-app_dealloc(id self, SEL cmd)
-{
-	struct app_data *s = AS(self);
-	id vals = s->btns ? MID(s->btns, "allValues") : 0, b;
-	id *p[8] = { &s->model, &s->btns,  &s->tbtns, &s->adir,
-	             &s->cfile, &s->items, &s->apid,  &s->ficon };
-	size_t i, n = MC_(vals);
-	art_close(s->theme), s->theme = 0, app_stop(self, 0);
-	for (i = 0; i < n; i++)
-		b = MA_(vals, i), B(b, "setEnabled:", NO),
-		S(b, "setTarget:", 0), MV1(b, "setAction:", SEL, 0);
-	for (i = 0; i < 8; i++)
-		ASN(p[i], 0);
-	mak4_assign_block(&s->failed, 0);
-	IF(s->weak, (mak4_rel((id)s->weak), s->weak = 0));
-	MSUPER(void, self, objc_getClass("NSView"), cmd);
+	if (Q("updateLayer"))
+		return;
+	if (Q("viewDidChangeBackingProperties"))
+		return MSUPER(void, self, NSV, cmd), (void)NL(self);
+	if (Q("start")) {
+		mak4_wbox w = s->weak;
+		void (^sub)(id, size_t) = ^(id items, size_t rev) {
+		  id o = mak4_wbox_load(w);
+		  (void)rev;
+		  if (o)
+			  mak4_try_log("task applet items",
+				       ^{
+					 app_set_items(o, 0, items);
+				       }),
+				  mak4_rel(o);
+		};
+		IF(!s->sub && s->model,
+		   ASN(&s->sub, MSG1(id, s->model, "subscribe:",
+		                     void (^)(id, size_t), sub)));
+	} else if (Q("stop")) {
+		IF(s->sub, (IF(s->model, S(s->model, "unsubscribe:", s->sub)),
+		            ASN(&s->sub, 0)));
+	} else {
+		id vals = s->btns ? MID(s->btns, "allValues") : 0;
+		id *p[8] = { &s->model, &s->btns,  &s->tbtns, &s->adir,
+		             &s->cfile, &s->items, &s->apid,  &s->ficon };
+		size_t i, n = MC_(vals);
+		art_close(s->theme), s->theme = 0, app_v0(self, SRN("stop"));
+		for (i = 0; i < n; i++)
+			btn_detach(MA_(vals, i));
+		for (i = 0; i < 8; i++)
+			ASN(p[i], 0);
+		mak4_assign_block(&s->failed, 0);
+		IF(s->weak, (mak4_rel((id)s->weak), s->weak = 0));
+		MSUPER(void, self, NSV, cmd);
+	}
 }
 static Class
 init_app_class(void *stub, uintptr_t arg)
 {
 	static const struct mak4_method_spec m[] = {
 		E(app_init, "@@:@@|initWithAssets:model:"),
-		E(app_dealloc, "dealloc"),
-		E(ret_no, "isOpaque"),
-		E(ret_yes, "wantsUpdateLayer"),
-		E(app_noop, "updateLayer"),
+		E(ret_bool, "B@:|isOpaque wantsUpdateLayer"),
+		E(app_v0,
+		  "v@:|dealloc updateLayer viewDidChangeBackingProperties "
+		  "start stop"),
 		E(app_get,
 		  "@@:|accessibilityChildren taskButtons assetsDirectory "
 		  "items"),
-		E(app_set_assets, "v@:@|setAssetsDirectory:"),
-		E(app_set_active_pid, "v@:@|setActivePID:"),
+		E(app_set_obj,
+		  "v@:@|setAssetsDirectory: setActivePID: setFinderIcon: "
+		  "setColorsFile:"),
+		E(app_set_obj, "v@:@?|setActivationFailed:"),
 		E(app_set_items, "v@:@|setItems:"),
-		E(app_set_finder_icon, "v@:@|setFinderIcon:"),
-		E(app_set_colors, "v@:@|setColorsFile:"),
-		E(app_scale, "d@:|renderingScale"),
+		E(app_get_f, "d@:|renderingScale minimumContentWidth"),
 		E(app_set_f,
 		  "v@:d|setRenderingScale: setLauncherInset: setPopupEdge:"),
 		E(app_set_top, "v@:B|setTopEdge:"),
-		E(app_set_fail, "v@:@?|setActivationFailed:"),
 		E(app_intrinsic, "intrinsicContentSize"),
-		E(app_min_w, "d@:|minimumContentWidth"),
 		E(app_set_fsize, "setFrameSize:"),
-		E(app_backing, "viewDidChangeBackingProperties"),
 		E(app_layout, "layout"),
-		E(app_open_task, "v@:@|openTask:"),
-		E(app_start, "v@:|start"),
-		E(app_stop, "v@:|stop")
+		E(app_open_task, "v@:@|openTask:")
 	};
 	(void)stub, (void)arg;
 	if (!app_cls)
-		app_cls = mak4_define_class_spec("NSView", "MAK4TaskApplet",
-		                                 sizeof(struct app_data), m, 23,
-		                                 &app_off);
+		app_cls = mak4_define_class_spec(
+			"NSView", "MAK4TaskApplet", sizeof(struct app_data), m,
+			sizeof(m) / sizeof(*m), &app_off);
 	return app_cls;
 }
-FN(Class, mak4_task_button_class, (void), return init_btn_class())
 FN(Class, mak4_task_applet_class, (void), return init_app_class(0, 0))
 MAK4_CLASS_STUB(mak4_task_applet_stub, "MAK4TaskApplet", init_app_class);

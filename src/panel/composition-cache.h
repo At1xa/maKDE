@@ -4,4 +4,3 @@ int mak4_panel_tray_changed(id, id, CGRect, id);
 void mak4_panel_popup_set(id, CGFloat, CGFloat);
 CGFloat mak4_panel_popup_edge(id);
 CGFloat mak4_panel_popup_spacing(id);
-int mak4_panel_reveal(id, CGRect, double, double);

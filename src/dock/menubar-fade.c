@@ -1,3 +1,4 @@
+#include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -29,6 +30,9 @@
 typedef void (*set_override_fn)(void *, uint64_t, float);
 typedef void (*clear_overrides_fn)(void *);
 typedef void (*set_alpha_fn)(void *, uint32_t, float);
+typedef int (*main_conn_fn)(void);
+typedef void *(*tx_create_fn)(int);
+typedef int (*tx_commit_fn)(void *, int);
 struct slot {
 	void **addr, *saved;
 };
@@ -41,9 +45,12 @@ static struct slot s_slot, c_slot;
 static set_override_fn original_set;
 static clear_overrides_fn original_clear;
 static set_alpha_fn set_system_alpha;
+static main_conn_fn main_conn;
+static tx_create_fn tx_create;
+static tx_commit_fn tx_commit;
 static mak4_menubar_fade_observer ov_obs;
-static struct went wins[256];
-static size_t wcnt;
+static struct went wins[256], faded[256];
+static size_t wcnt, fcnt;
 static int notify_token = -1, status_enabled, ov_act, overview_token = -1;
 static unsigned long fades, clears, applied;
 static float lalpha = 1, malpha = 1;
@@ -63,14 +70,68 @@ write_st(void)
 	         s.last_alpha, s.min_alpha, s.windows, ierr);
 	mak4_fade_channel_write_status(ln);
 }
+static int
+wins_has(const struct went *w, size_t cnt, uint32_t id, uint64_t sp)
+{
+	size_t i;
+	for (i = 0; i < cnt; i++)
+		if (w[i].id == id && w[i].space == sp)
+			return 1;
+	return 0;
+}
+static int
+ids_has(const uint32_t *ids, size_t n, uint32_t id)
+{
+	size_t i;
+	for (i = 0; i < n; i++)
+		if (ids[i] == id)
+			return 1;
+	return 0;
+}
+static void
+faded_put(uint32_t id, uint64_t sp)
+{
+	size_t i;
+	for (i = 0; i < fcnt; i++)
+		if (faded[i].id == id)
+			return (void)(faded[i].space = sp);
+	if (fcnt < 256)
+		faded[fcnt++] = (struct went){ id, sp };
+}
+static void
+faded_del(size_t idx)
+{
+	if (idx >= fcnt)
+		return;
+	if (idx + 1 < fcnt)
+		memmove(&faded[idx], &faded[idx + 1],
+		        (fcnt - idx - 1) * sizeof(*faded));
+	fcnt--;
+}
+static void
+restore_ids(const uint32_t *ids, size_t n)
+{
+	void *tx;
+	int cid;
+	size_t i;
+	if (!n || !set_system_alpha || !main_conn || !tx_create || !tx_commit)
+		return;
+	if (!(cid = main_conn()) || !(tx = tx_create(cid)))
+		return;
+	for (i = 0; i < n; i++)
+		set_system_alpha(tx, ids[i], 1.0f);
+	tx_commit(tx, 0);
+	CFRelease(tx);
+}
 static void
 register_windows_bytes(const char *p, size_t len)
 {
 	struct went pr[256];
+	uint32_t drop[256];
 	const char *end = p ? p + len : 0;
 	char *nx;
 	unsigned long long id, sp;
-	size_t n = 0;
+	size_t n = 0, i, ndrop = 0;
 	while (p && end && n < 256 && p < end) {
 		if (id = strtoull(p, &nx, 10), nx == p || nx > end)
 			break;
@@ -81,7 +142,16 @@ register_windows_bytes(const char *p, size_t len)
 	}
 	if (MLK, n)
 		memcpy(wins, pr, n * sizeof(*pr));
-	wcnt = n, MUL;
+	wcnt = n;
+	if (!ov_act) {
+		for (i = 0; i < fcnt;)
+			if (!wins_has(pr, n, faded[i].id, faded[i].space))
+				drop[ndrop++] = faded[i].id, faded_del(i);
+			else
+				i++;
+	}
+	MUL;
+	restore_ids(drop, ndrop);
 }
 static void
 read_wfile(void)
@@ -117,30 +187,47 @@ pub_ov(int act)
 static void
 apply_fade(void *tx, uint64_t sp, float al, int clr)
 {
-	uint32_t ids[256];
+	uint32_t ids[512];
 	size_t i, n = 0;
 	int want = !clr && al < 0.99f, chg;
+	float out_al = want ? al : 1.0f;
 	mak4_menubar_fade_observer obs;
 	MLK, clr ? clears++ : fades++;
+	chg = want != ov_act, ov_act = want, obs = ov_obs;
 	for (i = 0; i < wcnt; i++)
-		if (!sp || !wins[i].space || wins[i].space == sp)
+		if (!sp || !wins[i].space || wins[i].space == sp) {
 			ids[n++] = wins[i].id;
+			if (want)
+				faded_put(wins[i].id, wins[i].space);
+		}
+	if (!want) {
+		for (i = 0; i < fcnt;)
+			if (!sp || !faded[i].space || faded[i].space == sp ||
+			    ((clr || !ov_act) &&
+			     !wins_has(wins, wcnt, faded[i].id,
+			               faded[i].space))) {
+				if (n < 512 && !ids_has(ids, n, faded[i].id))
+					ids[n++] = faded[i].id;
+				faded_del(i);
+			} else
+				i++;
+	}
 	if (n) {
 		if (!clr && (applied += n, al < malpha))
 			malpha = al;
-		lalpha = al;
+		lalpha = out_al;
 	}
-	chg = want != ov_act, ov_act = want, obs = ov_obs, MUL;
+	MUL;
 	for (i = 0; i < n; i++)
-		set_system_alpha(tx, ids[i], al);
+		set_system_alpha(tx, ids[i], out_al);
 	if (chg) {
 		if (pub_ov(want), obs)
 			obs(want);
-		if (status_enabled)
-			GE(), dispatch_async(MQ, ^{
-			  write_st(), GL();
-			});
 	}
+	if (status_enabled && (chg || clr))
+		GE(), dispatch_async(MQ, ^{
+		  write_st(), GL();
+		});
 }
 static void
 wrapped_set(void *tx, uint64_t sp, float al)
@@ -196,6 +283,12 @@ mak4_menubar_fade_install(void)
 		            "SLSTransactionClearMenuBarSystemOverrideAlphas");
 		set_system_alpha = (set_alpha_fn)dlsym(
 			RTLD_DEFAULT, "SLSTransactionSetWindowSystemAlpha");
+		main_conn = (main_conn_fn)dlsym(RTLD_DEFAULT,
+		                                "SLSMainConnectionID");
+		tx_create = (tx_create_fn)dlsym(RTLD_DEFAULT,
+		                                "SLSTransactionCreate");
+		tx_commit = (tx_commit_fn)dlsym(RTLD_DEFAULT,
+		                                "SLSTransactionCommit");
 		if (!set || !clr || !set_system_alpha)
 			snprintf(ierr, 128, "Missing SkyLight fade symbols");
 		else if (original_set = (set_override_fn)set,
@@ -222,7 +315,15 @@ mak4_menubar_fade_set_observer(mak4_menubar_fade_observer obs)
 void
 mak4_menubar_fade_restore(void)
 {
+	uint32_t rem[256];
+	size_t i, nrem = 0;
 	int had = status_enabled;
+	MLK;
+	for (i = 0; i < fcnt; i++)
+		rem[nrem++] = faded[i].id;
+	fcnt = 0;
+	MUL;
+	restore_ids(rem, nrem);
 	if (overview_token >= 0)
 		pub_ov(0), notify_cancel(overview_token), overview_token = -1;
 	if (s_slot.addr)
@@ -230,7 +331,7 @@ mak4_menubar_fade_restore(void)
 	if (c_slot.addr)
 		import_page_write(c_slot.addr, c_slot.saved);
 	s_slot = c_slot = (struct slot){ 0, 0 }, RNT(), MLK;
-	wcnt = 0, ov_act = 0, fades = clears = applied = 0;
+	wcnt = 0, fcnt = 0, ov_act = 0, fades = clears = applied = 0;
 	lalpha = malpha = 1, MUL;
 	if (had)
 		write_st();

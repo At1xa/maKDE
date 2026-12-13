@@ -45,10 +45,28 @@ static void sample(CFRunLoopTimerRef timer, void *context) {
 int main(int argc, char **argv) {
 	char text[512];
 	CFRunLoopTimerRef timer;
+	CFAbsoluteTime end;
+	int ready = 0;
 	(void)argv;
-	if (argc != 2) return 2;
-	if (!status(text, sizeof(text)) || field(text, "active=") != 1 || field(text, " windows=") < 1 || field(text, " alpha=") != 1) {
-		fputs("panel-fade: need an installed fade owner, registered panel windows and closed Mission Control\n", stderr);
+	if (argc != 2)
+		return 2;
+	end = CFAbsoluteTimeGetCurrent() + 2.0;
+	for (;;) {
+		if (status(text, sizeof(text)) &&
+		    field(text, "active=") == 1 &&
+		    field(text, " windows=") >= 1 &&
+		    field(text, " alpha=") == 1) {
+			ready = 1;
+			break;
+		}
+		if (CFAbsoluteTimeGetCurrent() >= end)
+			break;
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+	}
+	if (!ready) {
+		fputs("panel-fade: need an installed fade owner, registered "
+		      "panel windows and closed Mission Control\n",
+		      stderr);
 		return 2;
 	}
 	fputs(text, stdout);

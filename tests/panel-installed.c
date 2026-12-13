@@ -1,6 +1,7 @@
-#include "helpers.h"
 #include <ApplicationServices/ApplicationServices.h>
 #include <math.h>
+#include "helpers.h"
+#include "../src/dock/fade-channel.h"
 
 struct output { unsigned window; unsigned long long space; CGRect frame; int found, shown; };
 
@@ -37,7 +38,7 @@ integer(CFDictionaryRef window, CFStringRef key)
 int
 main(int argc, char **argv)
 {
-	char *status, *windows, *line, *next, *at;
+	char *status, windows[65536], *line, *next, *at;
 	struct output *outputs;
 	CFArrayRef listed;
 	CFDictionaryRef window;
@@ -54,7 +55,7 @@ main(int argc, char **argv)
 
 	CHECK(argc == 1 || fallback);
 	status = request(1);
-	windows = request(3);
+	CHECK(mak4_fade_channel_read(windows, sizeof(windows), NULL));
 	CHECK(sscanf(status, "PASS: panel host replies; pid=%d space=%llu front=%d overview=%d",
 	    &pid, &space, &front, &overview) == 4 && pid > 0 && front > 0 && !overview);
 	for (at = windows; *at; at++)
@@ -128,6 +129,8 @@ main(int argc, char **argv)
 	printf("PASS: installed panel owns exactly %zu declared outputs; "
 	    "WindowServer frames, task/menu/tray allocation and current visibility agree%s\n", count,
 	    fallback ? "; current menu uses AX fallback" : "");
-	CFRelease(listed); free(outputs); free(windows); free(status);
+	CFRelease(listed);
+	free(outputs);
+	free(status);
 	return 0;
 }

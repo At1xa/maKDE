@@ -86,11 +86,15 @@ typedef struct {
 	const char *name;
 	char icon[32], label[16];
 } Applet;
-struct TrayCell {
+struct cell_key {
 	char icon[48], label[32];
 	double w, h, scale;
-	int hovered, drawn;
+	int hovered;
 	CGColorRef color;
+};
+struct TrayCell {
+	struct cell_key k;
+	int drawn;
 };
 struct radios {
 	id client, connect, links, bobs[2];
@@ -98,10 +102,7 @@ struct radios {
 	int active, wifi_on, wifi_lvl;
 };
 struct tray_cell_cache_entry {
-	char icon[48], label[32];
-	double w, h, scale;
-	int hovered;
-	CGColorRef color;
+	struct cell_key k;
 	CGImageRef img;
 };
 static struct tray_cell_cache_entry cell_cache[32];
@@ -153,51 +154,20 @@ cell_cache_clear(void)
 {
 	size_t i;
 	for (i = 0; i < cell_cache_n; i++)
-		REL(cell_cache[i].color),
+		REL(cell_cache[i].k.color),
 			IF(cell_cache[i].img,
 			   CGImageRelease(cell_cache[i].img));
 	memset(cell_cache, 0, sizeof(cell_cache)), cell_cache_n = 0;
 }
 static int
-cell_eq(const struct tray_cell_cache_entry *e, const char *ic, const char *lb,
-        double w, double h, double sc, int hov, CGColorRef col)
+cell_eq(const struct cell_key *a, const struct cell_key *b)
 {
-	return !strcmp(e->icon, ic) && !strcmp(e->label, lb) && e->w == w &&
-	       e->h == h && e->scale == sc && e->hovered == hov &&
-	       (e->color == col ||
-	        (e->color && col && CGColorEqualToColor(e->color, col)));
-}
-static CGImageRef
-cell_cache_get(const char *ic, const char *lb, double w, double h, double sc,
-               int hov, CGColorRef col)
-{
-	struct tray_cell_cache_entry tmp;
-	size_t i;
-	for (i = cell_cache_n; i-- > 0;)
-		if (cell_eq(&cell_cache[i], ic, lb, w, h, sc, hov, col)) {
-			CGImageRef img = CGImageRetain(cell_cache[i].img);
-			mak4_lru_promote(cell_cache, sizeof(tmp), cell_cache_n,
-			                 i, &tmp);
-			return img;
-		}
-	return 0;
-}
-static void
-cell_cache_put(const char *ic, const char *lb, double w, double h, double sc,
-               int hov, CGColorRef col, CGImageRef img)
-{
-	struct tray_cell_cache_entry e = { 0 };
-	if (!img)
-		return;
-	if (cell_cache_n == 32)
-		REL(cell_cache[0].color), CGImageRelease(cell_cache[0].img),
-			mak4_lru_shift(cell_cache, sizeof(e), 32),
-			cell_cache_n--;
-	strlcpy(e.icon, ic, sizeof(e.icon)),
-		strlcpy(e.label, lb, sizeof(e.label));
-	e.w = w, e.h = h, e.scale = sc, e.hovered = hov;
-	e.color = col ? CGColorRetain(col) : 0, e.img = CGImageRetain(img);
-	cell_cache[cell_cache_n++] = e;
+	return !strcmp(a->icon, b->icon) && !strcmp(a->label, b->label) &&
+	       a->w == b->w && a->h == b->h && a->scale == b->scale &&
+	       a->hovered == b->hovered &&
+	       (a->color == b->color ||
+	        (a->color && b->color &&
+	         CGColorEqualToColor(a->color, b->color)));
 }
 FN(void, tray_art_root, (const char *d), REL(art_cache), art_cache = 0,
    cell_cache_clear(), SN(art_root, PATH_MAX, "%s", d))
@@ -215,28 +185,26 @@ tray_art(const char *nm, int ret, int act)
 	if (!(k = CFStringCreateWithFormat(0, 0, CFSTR("%s/%d/%d"), nm,
 	                                   ret != 0, act != 0)))
 		return 0;
-	if (!(img = (void *)CFDictionaryGetValue(art_cache, k))) {
-		if (act && (pl = tray_art(nm, ret, 0))) {
-			size_t w = CGImageGetWidth(pl),
-			       h = CGImageGetHeight(pl);
-			CGContextRef cx = mak4_bitmap_ctx(w, h, 0, 0);
-			if (!cx)
-				return CFRelease(k), pl;
-			CGContextDrawImage(cx, RM(0, 0, w, h), pl);
-			mak4_icon_highlight(CGBitmapContextGetData(cx), w * h,
-			                    0.7);
-			img = CGBitmapContextCreateImage(cx),
-			CGContextRelease(cx);
-			if (!img)
-				return CFRelease(k), pl;
-		} else if (!act)
-			for (i = 0; i < 2 && !img; i++)
-				if (SN(p, PATH_MAX, "%s/%s/%d.png", art_root,
-				       nm, sz[i]) < PATH_MAX)
-					img = mak4_image_load(p);
-		IF(img, (CFDictionarySetValue(art_cache, k, img),
-		         CGImageRelease(img)));
-	}
+	if ((img = (void *)CFDictionaryGetValue(art_cache, k)))
+		return CFRelease(k), img;
+	if (act && (pl = tray_art(nm, ret, 0))) {
+		size_t w = CGImageGetWidth(pl), h = CGImageGetHeight(pl);
+		CGContextRef cx = mak4_bitmap_ctx(w, h, 0, 0);
+		if (cx)
+			CGContextDrawImage(cx, RM(0, 0, w, h), pl),
+				mak4_icon_highlight(CGBitmapContextGetData(cx),
+				                    w * h, 0.7),
+				img = CGBitmapContextCreateImage(cx),
+				CGContextRelease(cx);
+		if (!img)
+			return CFRelease(k), pl;
+	} else if (!act)
+		for (i = 0; i < 2 && !img; i++)
+			if (SN(p, PATH_MAX, "%s/%s/%d.png", art_root, nm,
+			       sz[i]) < PATH_MAX)
+				img = mak4_image_load(p);
+	IF(img,
+	   (CFDictionarySetValue(art_cache, k, img), CGImageRelease(img)));
 	return CFRelease(k), img;
 }
 CGImageRef
@@ -411,11 +379,12 @@ tray_keyboard_count(void)
 		                   &kCFTypeDictionaryValueCallBacks);
 	CFArrayRef s;
 	size_t n = 0;
-	if (!f)
-		return 0;
-	IF((s = TISCreateInputSourceList(f, 0)),
-	   (n = (size_t)CFArrayGetCount(s), CFRelease(s)));
-	return CFRelease(f), n;
+	if (f) {
+		IF((s = TISCreateInputSourceList(f, 0)),
+		   (n = (size_t)CFArrayGetCount(s), CFRelease(s)));
+		CFRelease(f);
+	}
+	return n;
 }
 FN(void, tray_keyboard_format,
    (size_t src, const char *lang, char *ic, size_t isz, char *lb, size_t lsz),
@@ -465,12 +434,12 @@ mr_req(void)
 	}
 	mr_busy = 1, mr_get(DQ, ^(Boolean p) {
 	  const char *ic;
-	  if ((mr_busy = 0, !mr_on))
-		  return;
-	  if (mr_again)
-		  mr_again = 0, mr_req();
-	  else if ((ic = tray_playing_icon(p)) != mr_shown)
-		  mr_shown = ic, mr_cb(ic, "", mr_ctx);
+	  if ((mr_busy = 0, mr_on)) {
+		  if (mr_again)
+			  mr_again = 0, mr_req();
+		  else if ((ic = tray_playing_icon(p)) != mr_shown)
+			  mr_shown = ic, mr_cb(ic, "", mr_ctx);
+	  }
 	});
 }
 FN(static void, mr_note,
@@ -533,16 +502,16 @@ snd_bind(int on)
 			IF(snd_hasm, ALSN(0, snd_dev, &snd_mute, snd_lcb)),
 			snd_dev = snd_hasv = snd_hasm = 0;
 	snd_v = 1, snd_m = 0, snd_shown = 0;
-	if (!on || AGET(1, &snd_out, snd_dev) || !snd_dev) {
+	if (!on || AGET(1, &snd_out, snd_dev) || !snd_dev)
 		snd_dev = 0;
-		return;
+	else {
+		for (i = 0; i < 3 && !snd_hasv; i++)
+			IF(AudioObjectHasProperty(snd_dev, &snd_vols[i]),
+			   (snd_vol = snd_vols[i], snd_hasv = 1));
+		snd_hasm = AudioObjectHasProperty(snd_dev, &snd_mute);
+		IF(snd_hasv, ALSN(1, snd_dev, &snd_vol, snd_lcb)),
+			IF(snd_hasm, ALSN(1, snd_dev, &snd_mute, snd_lcb));
 	}
-	for (i = 0; i < 3 && !snd_hasv; i++)
-		IF(AudioObjectHasProperty(snd_dev, &snd_vols[i]),
-		   (snd_vol = snd_vols[i], snd_hasv = 1));
-	snd_hasm = AudioObjectHasProperty(snd_dev, &snd_mute);
-	IF(snd_hasv, ALSN(1, snd_dev, &snd_vol, snd_lcb)),
-		IF(snd_hasm, ALSN(1, snd_dev, &snd_mute, snd_lcb));
 }
 void
 tray_sound_start(TrayStateChanged cb, void *ctx)
@@ -587,15 +556,13 @@ static void
 report_wifi(id self)
 {
 	struct radios *r = ST(self);
-	id ifc = r->client ? MID(r->client, "interface") : 0;
-	id inm = ifc ? MID(ifc, "interfaceName") : 0;
-	int on = ifc && MB(ifc, "powerOn");
-	int lvl = on ? mak4_wifi_level(ML(ifc, "rssiValue")) : -2;
-
+	id ifc = r->client ? MID(r->client, "interface") : 0,
+	   inm = ifc ? MID(ifc, "interfaceName") : 0;
+	int on = ifc && MB(ifc, "powerOn"),
+	    lvl = on ? mak4_wifi_level(ML(ifc, "rssiValue")) : -2;
 	pthread_mutex_lock(&wifi_lk);
-	strlcpy(r->wifi_if, inm ? mak4_utf8(inm) : "", sizeof(r->wifi_if));
-	r->wifi_on = on;
-	r->wifi_lvl = lvl;
+	strlcpy(r->wifi_if, inm ? mak4_utf8(inm) : "", sizeof(r->wifi_if)),
+		r->wifi_on = on, r->wifi_lvl = lvl;
 	pthread_mutex_unlock(&wifi_lk);
 	set_app(mak4_wifi_icon(lvl), "", &applets[6]);
 }
@@ -630,30 +597,25 @@ r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 	struct radios *r = ST(self);
 	char nbuf[32];
 	int lvl = mak4_wifi_level(rssi), wake = 0;
-
 	(void)cmd, (void)rate;
 	if (!nm || !CFStringGetCString((CFStringRef)nm, nbuf, sizeof(nbuf),
 	                               kCFStringEncodingUTF8))
 		return;
 	pthread_mutex_lock(&wifi_lk);
 	if (r->active && r->wifi_on && r->wifi_if[0] &&
-	    !strcmp(nbuf, r->wifi_if) && r->wifi_lvl != lvl) {
-		r->wifi_lvl = lvl;
-		wake = 1;
-	}
+	    !strcmp(nbuf, r->wifi_if) && r->wifi_lvl != lvl)
+		r->wifi_lvl = lvl, wake = 1;
 	pthread_mutex_unlock(&wifi_lk);
-	if (!wake)
-		return;
-	r_main(self, ^(int ok) {
-	  int cur;
-
-	  if (!ok)
-		  return;
-	  pthread_mutex_lock(&wifi_lk);
-	  cur = ST(self)->wifi_on ? ST(self)->wifi_lvl : -2;
-	  pthread_mutex_unlock(&wifi_lk);
-	  set_app(mak4_wifi_icon(cur), "", &applets[6]);
-	});
+	if (wake)
+		r_main(self, ^(int ok) {
+		  int cur;
+		  if (ok) {
+			  pthread_mutex_lock(&wifi_lk);
+			  cur = ST(self)->wifi_on ? ST(self)->wifi_lvl : -2;
+			  pthread_mutex_unlock(&wifi_lk);
+			  set_app(mak4_wifi_icon(cur), "", &applets[6]);
+		  }
+		});
 }
 static void
 r_bt(id self, SEL cmd, id note, id dev)
@@ -665,12 +627,11 @@ r_bt(id self, SEL cmd, id note, id dev)
 	  id a;
 	  if (ok) {
 		  r = ST(self);
-		  if (!disc)
+		  if (!disc ||
+		      (dev && (a = MID(dev, "addressString")) &&
+		       M1(r->links, "objectForKey:", a) == note &&
+		       (MV(note, "unregister"), mak4_del(r->links, a), 1)))
 			  watch_dev(self, dev), report_bt(self);
-		  else if (dev && (a = MID(dev, "addressString")) &&
-			   M1(r->links, "objectForKey:", a) == note)
-			  MV(note, "unregister"), mak4_del(r->links, a),
-				  watch_dev(self, dev), report_bt(self);
 	  }
 	  IF(disc, REL(note)), REL(dev);
 	});
@@ -679,12 +640,10 @@ static void
 r_stop_obj(id self)
 {
 	struct radios *r = ST(self);
-	id vals, nc = MC("NSNotificationCenter", "defaultCenter");
+	id vals, nc = mak4_nc();
 	size_t i, n;
 	pthread_mutex_lock(&wifi_lk);
-	r->active = 0;
-	r->wifi_on = 0;
-	r->wifi_if[0] = 0;
+	r->active = r->wifi_on = 0, r->wifi_if[0] = 0;
 	pthread_mutex_unlock(&wifi_lk);
 	for (i = 0; i < 2; i++)
 		IF(r->bobs[i],
@@ -697,12 +656,10 @@ r_stop_obj(id self)
 			MV(mak4_at(vals, i), "unregister");
 		MV(r->links, "removeAllObjects"), AS(&r->links, 0);
 	}
-	if (r->client)
-		S(r->client, "setDelegate:", 0),
-			MSG1(BOOL, r->client,
-			     "stopMonitoringAllEventsAndReturnError:", id *,
-			     0),
-			AS(&r->client, 0);
+	IF(r->client, (S(r->client, "setDelegate:", 0),
+	               MSG1(BOOL, r->client,
+	                    "stopMonitoringAllEventsAndReturnError:", id *, 0),
+	               AS(&r->client, 0)));
 }
 FN(static void, r_dealloc, (id s, SEL c), r_stop_obj(s),
    MSUPER(void, s, objc_getClass("NSObject"), c))
@@ -756,10 +713,8 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 	if (!r_cls || !(radios = o = MID(MID((id)r_cls, "alloc"), "init")))
 		return;
 	r = ST(o), pool = objc_autoreleasePoolPush();
-	pthread_mutex_lock(&wifi_lk);
-	r->active = 1;
-	r->wifi_lvl = -99;
-	pthread_mutex_unlock(&wifi_lk);
+	pthread_mutex_lock(&wifi_lk), r->active = 1, r->wifi_lvl = -99,
+				      pthread_mutex_unlock(&wifi_lk);
 	if ((r->client = MC("CWWiFiClient", "new")))
 		for (S(r->client, "setDelegate:", o), i = 0; i < 3; i++)
 			MSG2(BOOL, r->client,
@@ -792,35 +747,49 @@ tray_applets_unwatch(void)
 	applets[3].icon[0] = applets[3].label[0] = 0, notify = 0;
 }
 FN(TrayCell *, tray_cell_new, (void), return calloc(1, sizeof(TrayCell)))
-FN(void, tray_cell_free, (TrayCell * c), IF(c, (REL(c->color), free(c))))
+FN(void, tray_cell_free, (TrayCell * c), IF(c, (REL(c->k.color), free(c))))
 FN(const char *, tray_cell_icon, (const TrayCell *c),
-   return *c->icon ? c->icon : c->label)
+   return *c->k.icon ? c->k.icon : c->k.label)
 CGImageRef
 tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
                double w, double h, double sc, int hov, CGColorRef col)
 {
 	Applet *a;
-	CGImageRef img, art;
+	struct cell_key k = { { 0 }, { 0 }, w, h, sc, hov, col };
+	CGImageRef img = 0, art;
+	struct tray_cell_cache_entry tmp, e;
+	size_t i;
 	if (!ic) {
 		if (!(a = find_app(ap)))
 			return 0;
 		ic = a->icon, lb = a->label;
 	}
 	IF(!lb, lb = "");
-	if ((!*ic && !*lb) ||
-	    (c->drawn && !strcmp(c->icon, ic) && !strcmp(c->label, lb) &&
-	     c->w == w && c->h == h && c->scale == sc && c->hovered == hov &&
-	     (c->color == col ||
-	      (c->color && col && CGColorEqualToColor(c->color, col)))))
+	if (!*ic && !*lb)
 		return 0;
-	if (!(img = cell_cache_get(ic, lb, w, h, sc, hov, col))) {
+	strlcpy(k.icon, ic, 48), strlcpy(k.label, lb, 32);
+	if (c->drawn && cell_eq(&c->k, &k))
+		return 0;
+	for (i = cell_cache_n; i-- > 0;)
+		if (cell_eq(&cell_cache[i].k, &k)) {
+			img = CGImageRetain(cell_cache[i].img);
+			mak4_lru_promote(cell_cache, sizeof(tmp), cell_cache_n,
+			                 i, &tmp);
+			break;
+		}
+	if (!img) {
 		art = *ic ? tray_art(ic, sc > 1, hov) : 0;
 		if (!(img = tray_art_create_cell(w, h, sc, art, lb, col)))
 			return 0;
-		cell_cache_put(ic, lb, w, h, sc, hov, col, img);
+		if (cell_cache_n == 32)
+			REL(cell_cache[0].k.color),
+				CGImageRelease(cell_cache[0].img),
+				mak4_lru_shift(cell_cache, sizeof(e), 32),
+				cell_cache_n--;
+		e = (struct tray_cell_cache_entry){ k, CGImageRetain(img) };
+		e.k.color = col ? CGColorRetain(col) : 0;
+		cell_cache[cell_cache_n++] = e;
 	}
-	strlcpy(c->icon, ic, 48), strlcpy(c->label, lb, 32), c->w = w,
-							     c->h = h;
-	c->scale = sc, c->hovered = hov, c->drawn = 1, REL(c->color);
-	return c->color = col ? CGColorRetain(col) : 0, img;
+	REL(c->k.color), c->k = k, c->k.color = col ? CGColorRetain(col) : 0;
+	return c->drawn = 1, img;
 }

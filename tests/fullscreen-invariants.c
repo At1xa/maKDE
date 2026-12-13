@@ -26,6 +26,29 @@
 extern double CACurrentMediaTime(void);
 extern id NSRunLoopCommonModes;
 
+static CGPoint stub_mouse_pt;
+
+static CGPoint
+stub_mouse_location(id self, SEL cmd)
+{
+	(void)self, (void)cmd;
+	return stub_mouse_pt;
+}
+
+static unsigned long
+stub_pressed_buttons(id self, SEL cmd)
+{
+	(void)self, (void)cmd;
+	return 0UL;
+}
+
+static AXError
+stub_ax_copy(AXUIElementRef el, CFStringRef attr, CFTypeRef *out)
+{
+	(void)el, (void)attr, (void)out;
+	return kAXErrorFailure;
+}
+
 static void *
 ivar_ptr(id obj, const char *name)
 {
@@ -345,6 +368,226 @@ test_panel_host_invariants(const char *root)
 	CFRelease(host);
 }
 
+static void
+test_bottom_fullscreen_invariants(const char *root)
+{
+	id screen = MID(CLS("NSScreen"), "mainScreen");
+	id cfg, host, bg, wins, scrs, cur, err = nil, w_desk, w_fs;
+	struct mak4_space_target *targets;
+	struct mak4_panel_motion *bot_anim;
+	double *reveals;
+	CGRect sf, pf, wf;
+	uint32_t display;
+	Method ml_m, pb_m;
+	IMP ml_orig = NULL, pb_orig = NULL;
+	AXError (*ax_orig)(AXUIElementRef, CFStringRef, CFTypeRef *);
+	BOOL *running_ptr;
+	id *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
+	struct mak4_space_target **tg_ptr;
+	size_t *tcnt_ptr, *rcnt_ptr;
+	double **rev_ptr;
+
+	check_section("MAK4PanelHost bottom fullscreen reveal invariants");
+	if (!screen) {
+		id list = mak4_screens();
+		screen = mak4_count(list) ? mak4_at(list, 0) : nil;
+	}
+	REQUIRE(screen != nil, "No NSScreen available for bottom test");
+	sf = mak4_frame(screen);
+	display = mak4_screen_display(screen);
+
+	cfg = mak4_dict();
+	mak4_put(cfg, "thickness", mak4_integer(48));
+	mak4_put(cfg, "location", STR("bottom"));
+	mak4_put(cfg, "floating", mak4_boolean(1));
+	mak4_put(cfg, "integrated", mak4_boolean(1));
+	mak4_put(cfg, "opacityMode", STR("translucent"));
+	mak4_put(cfg, "blurStrength", mak4_integer(0));
+	mak4_put(cfg, "clock", mak4_boolean(0));
+	mak4_put(cfg, "fullscreenReveal", mak4_boolean(1));
+
+	stub_mouse_pt = CGPointMake(sf.origin.x + 10.0, sf.origin.y + 1.0);
+	ml_m = class_getClassMethod((Class)CLS("NSEvent"),
+	                            sel_registerName("mouseLocation"));
+	pb_m = class_getClassMethod((Class)CLS("NSEvent"),
+	                            sel_registerName("pressedMouseButtons"));
+	if (ml_m)
+		ml_orig = method_setImplementation(ml_m,
+		                                   (IMP)stub_mouse_location);
+	if (pb_m)
+		pb_orig = method_setImplementation(pb_m,
+		                                   (IMP)stub_pressed_buttons);
+	ax_orig = mak4_panel_host_ax_copy,
+	mak4_panel_host_ax_copy = stub_ax_copy;
+
+	host = MSG3(id, MID((id)mak4_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
+	            id, cfg, BOOL, YES);
+	REQUIRE(host != nil, "Failed to allocate bottom MAK4PanelHost");
+
+	running_ptr = ivar_ptr(host, "_running");
+	bot_anim = ivar_ptr(host, "_bottomRevealMotion");
+	topo_ptr = ivar_ptr(host, "_spaceTopology");
+	wins_ptr = ivar_ptr(host, "_windows");
+	scrs_ptr = ivar_ptr(host, "_screens");
+	cur_ptr = ivar_ptr(host, "_currentPanels");
+	tg_ptr = ivar_ptr(host, "_spaceTargets");
+	tcnt_ptr = ivar_ptr(host, "_spaceTargetCount");
+	rev_ptr = ivar_ptr(host, "_panelReveals");
+	rcnt_ptr = ivar_ptr(host, "_panelRevealCount");
+	bg = *(id *)ivar_ptr(host, "_background");
+	REQUIRE(bg != nil, "Bottom host background missing");
+
+	targets = calloc(2, sizeof(*targets));
+	REQUIRE(targets != NULL, "OOM");
+	targets[0] = (struct mak4_space_target){ screen, sf,   display,
+	                                         1001,   1001, 0 };
+	targets[1] = (struct mak4_space_target){ screen, sf,   display,
+	                                         2001,   2002, 1 };
+	w_desk = make_panel_window(
+		mak4_panel_bg_surface(cfg, screen, NO).window);
+	w_fs = make_panel_window(
+		mak4_panel_bg_surface(cfg, screen, YES).window);
+	wins = *wins_ptr;
+	MV(wins, "removeAllObjects");
+	MV1(wins, "addObject:", id, w_desk);
+	MV1(wins, "addObject:", id, w_fs);
+	scrs = mak4_arr();
+	mak4_add(scrs, screen);
+	mak4_add(scrs, screen);
+	mak4_assign(scrs_ptr, scrs);
+	free(*tg_ptr);
+	*tg_ptr = targets;
+	*tcnt_ptr = 2;
+	*running_ptr = YES;
+
+	REQUIRE(MSG6(BOOL, bg,
+	             "updateWithConfig:targets:count:hosts:"
+	             "updateAppearance:error:",
+	             id, cfg, const struct mak4_space_target *, targets,
+	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	        "bottom background updateWithConfig succeeded");
+
+	mak4_assign(topo_ptr, make_topology(2001));
+	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
+	           1UL);
+	mak4_assign(cur_ptr, cur);
+	reveals = calloc(2, sizeof(*reveals));
+	REQUIRE(reveals != NULL, "OOM");
+	*rev_ptr = reveals;
+	*rcnt_ptr = 2;
+
+	/* Frame 0 of bottom slide-in: reveal > 0 keeps fullscreen visible */
+	*bot_anim =
+		(struct mak4_panel_motion){ 0.0, 1.0, CACurrentMediaTime() };
+	MV1(host, "bottomRevealFrame:", id, nil);
+	test_pump_app_for(.02);
+	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] > 0.0,
+	           "bottomRevealFrame frame 0 shows fullscreen panel and sets "
+	           "reveal > 0");
+
+	/* Active bottom reveal survives non-move measure + layoutPanels */
+	*bot_anim = (struct mak4_panel_motion){ 1.0, 1.0, 0.0 };
+	MV1(host, "bottomRevealFrame:", id, nil);
+	MV(host, "measure");
+	test_pump_app_for(.02);
+	pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
+	wf = mak4_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 1.0 &&
+	                   fabs(pf.origin.x) < 1e-6 &&
+	                   fabs(pf.size.width - sf.size.width) < 1e-6 &&
+	                   fabs(wf.origin.y - sf.origin.y) < 1.0,
+	           "measure preserves active bottom fullscreen reveal with "
+	           "pose=0 full-width docked frame");
+
+	/* Target == 0 hides fullscreen cleanly and keeps it out on layout */
+	*bot_anim = (struct mak4_panel_motion){ 0.0, 0.0, 0.0 };
+	MV1(host, "bottomRevealFrame:", id, nil);
+	MV(host, "layoutPanels");
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
+	           "bottomRevealFrame target=0 hides fullscreen cleanly");
+
+	/* fullscreenReveal=0 clears active bottom reveal immediately on
+	 * measure */
+	*running_ptr = NO;
+	MV(wins, "removeAllObjects");
+	MV(bg, "clear");
+	mak4_assign(cur_ptr, nil);
+	CFRelease(host);
+
+	mak4_put(cfg, "fullscreenReveal", mak4_boolean(0));
+	host = MSG3(id, MID((id)mak4_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
+	            id, cfg, BOOL, YES);
+	REQUIRE(host != nil, "Failed to allocate bottom MAK4PanelHost 2");
+	running_ptr = ivar_ptr(host, "_running");
+	bot_anim = ivar_ptr(host, "_bottomRevealMotion");
+	topo_ptr = ivar_ptr(host, "_spaceTopology");
+	wins_ptr = ivar_ptr(host, "_windows");
+	scrs_ptr = ivar_ptr(host, "_screens");
+	cur_ptr = ivar_ptr(host, "_currentPanels");
+	tg_ptr = ivar_ptr(host, "_spaceTargets");
+	tcnt_ptr = ivar_ptr(host, "_spaceTargetCount");
+	rev_ptr = ivar_ptr(host, "_panelReveals");
+	rcnt_ptr = ivar_ptr(host, "_panelRevealCount");
+	bg = *(id *)ivar_ptr(host, "_background");
+	REQUIRE(bg != nil, "Bottom host 2 background missing");
+
+	targets = calloc(2, sizeof(*targets));
+	REQUIRE(targets != NULL, "OOM");
+	targets[0] = (struct mak4_space_target){ screen, sf,   display,
+	                                         1001,   1001, 0 };
+	targets[1] = (struct mak4_space_target){ screen, sf,   display,
+	                                         2001,   2002, 1 };
+	wins = *wins_ptr;
+	MV(wins, "removeAllObjects");
+	MV1(wins, "addObject:", id, w_desk);
+	MV1(wins, "addObject:", id, w_fs);
+	scrs = mak4_arr();
+	mak4_add(scrs, screen);
+	mak4_add(scrs, screen);
+	mak4_assign(scrs_ptr, scrs);
+	free(*tg_ptr);
+	*tg_ptr = targets;
+	*tcnt_ptr = 2;
+	*running_ptr = YES;
+	REQUIRE(MSG6(BOOL, bg,
+	             "updateWithConfig:targets:count:hosts:"
+	             "updateAppearance:error:",
+	             id, cfg, const struct mak4_space_target *, targets,
+	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	        "bottom background 2 updateWithConfig succeeded");
+	mak4_assign(topo_ptr, make_topology(2001));
+	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
+	           1UL);
+	mak4_assign(cur_ptr, cur);
+	reveals = calloc(2, sizeof(*reveals));
+	REQUIRE(reveals != NULL, "OOM");
+	*rev_ptr = reveals;
+	*rcnt_ptr = 2;
+	*bot_anim = (struct mak4_panel_motion){ 1.0, 1.0, 0.0 };
+	MV1(host, "bottomRevealFrame:", id, nil);
+	MV(host, "measure");
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
+	           "fullscreenReveal=0 clears active bottom reveal on first "
+	           "measure");
+
+	*running_ptr = NO;
+	MV1(w_desk, "orderOut:", id, nil);
+	MV1(w_fs, "orderOut:", id, nil);
+	MV(w_desk, "close");
+	MV(w_fs, "close");
+	MV(wins, "removeAllObjects");
+	MV(bg, "clear");
+	mak4_assign(cur_ptr, nil);
+	CFRelease(host);
+	mak4_panel_host_ax_copy = ax_orig;
+	if (ml_m && ml_orig)
+		method_setImplementation(ml_m, ml_orig);
+	if (pb_m && pb_orig)
+		method_setImplementation(pb_m, pb_orig);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -358,6 +601,7 @@ main(int argc, char **argv)
 	test_space_targets_equal_invariant();
 	test_space_reveal_default_error_reset();
 	test_panel_host_invariants(root);
+	test_bottom_fullscreen_invariants(root);
 	rc = check_finish("fullscreen-invariants");
 	objc_autoreleasePoolPop(pool);
 	return rc;

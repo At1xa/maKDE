@@ -100,8 +100,6 @@ FN(
 		else
 			e->rev = def, e->rev_ok = 0;
 	} return e->rev;)
-FN(double, mak4_space_reveal, (S * s, const char *k, uint64_t sp, int ref),
-   return mak4_space_reveal_default(s, k, sp, ref, 0.0);)
 FN(void, mak4_space_reveals_invalidate, (S * s), E *e;
    FOR(s->entries) e->rev_ok = 0;)
 FN(void, mak4_space_reveals_reset, (S * s), E *e;
@@ -137,16 +135,6 @@ FN(void, mak4_space_retain, (S * s, D *d, CFSetRef ks), CFStringRef dk;
    IF(!CFSetContainsValue(ks, dk),
       (free(d->desktop), d->desktop = 0, d->docked = 0));
    CF(dk);)
-FN(
-	CFStringRef, mak4_space_fronts, (const S *s),
-	CFMutableStringRef m = CFStringCreateMutable(0, 0);
-	CFStringRef k; E * e; IF(!m, abort());
-	FOR(s->entries) if (e->front > 0) {
-		const char *sp = CFStringGetLength(m) ? " " : "";
-		IF(!(k = CS(e->key)), abort());
-		CFStringAppendFormat(m, 0, CFSTR("%s%@=%d"), sp, k, e->front);
-		CF(k);
-	} return m;)
 FN(int, mak4_space_merge_fronts, (S * dst, const S *src), E *e, *d; int ch = 0;
    FOR(src->entries)
            IF(e->front > 0 && (!(d = ef(dst->entries, e->key)) || !d->front),

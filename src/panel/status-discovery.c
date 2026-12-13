@@ -1,137 +1,241 @@
 #include <ApplicationServices/ApplicationServices.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <libproc.h>
-#include <objc/message.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../menubar/notification-owner.h"
-#include "../objc.h"
 #include "status-discovery.h"
 
-#define IF(c, a) ((c) ? (void)(a) : (void)0)
-#define RET(c, v) \
-        if (c)    \
-        return (v)
-#define FN(r, n, a, ...)    \
-        r n a               \
-        {                   \
-                __VA_ARGS__ \
-        }
-#define REL(p) IF(p, CFRelease(p))
+extern void mak4_status_image_owners(CFMutableSetRef owners);
+
 #define GI(n, o) ((n) && CFNumberGetValue((n), kCFNumberIntType, &(o)))
-#define DG(d, k) CFDictionaryGetValue(d, k)
-#define SADD CFSetAddValue
-#define SHAS CFSetContainsValue
-#define AXA AXUIElementCopyAttributeValue
-#define AXC AXUIElementGetAttributeValueCount
+#define DG(d, k) CFDictionaryGetValue((d), (k))
+#define DS(h, f, s)                   \
+        if (!((f) = dlsym((h), (s)))) \
+        return 0
+#define KS(h, f, s)                            \
+        do {                                   \
+                CFStringRef *kp = dlsym(h, s); \
+                if (!kp || !((f) = *kp))       \
+                        return 0;              \
+        } while (0)
+
+static struct {
+	CFArrayRef (*apps)(int);
+	CFDictionaryRef (*info)(int, CFTypeRef, CFArrayRef);
+	CFStringRef k_pid, k_type, k_fg, k_ui;
+	CFArrayRef fk, ik;
+	int init, ok;
+} ls;
+static struct {
+	Boolean (*trusted)(void);
+	AXUIElementRef (*app)(pid_t);
+	AXError (*to)(AXUIElementRef, float);
+	AXError (*attr)(AXUIElementRef, CFStringRef, CFTypeRef *);
+	CFTypeID (*tid)(void);
+	AXError (*pid)(AXUIElementRef, pid_t *);
+	AXError (*cnt)(AXUIElementRef, CFStringRef, CFIndex *);
+	int init, ok;
+} ax;
+struct cand {
+	pid_t pid;
+	unsigned char hit;
+};
 
 static int
-elig_path(pid_t pid, char *p, size_t sz)
+ls_init(void)
 {
+	const void *fk[2], *ik[1];
+	void *h;
+	if (ls.init)
+		return ls.ok;
+	ls.init = 1;
+	h = dlopen("/System/Library/Frameworks/CoreServices.framework/"
+	           "Frameworks/LaunchServices.framework/LaunchServices",
+	           RTLD_LAZY);
+	if (!h)
+		return 0;
+	DS(h, ls.apps, "_LSCopyRunningApplicationArray");
+	DS(h, ls.info, "_LSCopyApplicationInformation");
+	KS(h, ls.k_pid, "_kLSPIDKey");
+	KS(h, ls.k_type, "_kLSApplicationTypeKey");
+	KS(h, ls.k_fg, "_kLSApplicationForegroundTypeKey");
+	KS(h, ls.k_ui, "_kLSApplicationUIElementTypeKey");
+	fk[0] = ls.k_pid, fk[1] = ls.k_type, ik[0] = kCFBundleIdentifierKey;
+	ls.fk = CFArrayCreate(NULL, fk, 2, &kCFTypeArrayCallBacks);
+	ls.ik = CFArrayCreate(NULL, ik, 1, &kCFTypeArrayCallBacks);
+	return ls.ok = (ls.fk != NULL && ls.ik != NULL);
+}
+static int
+ax_init(void)
+{
+	void *h;
+	if (ax.init)
+		return ax.ok;
+	ax.init = 1;
+	h = dlopen("/System/Library/Frameworks/ApplicationServices.framework/"
+	           "Versions/A/Frameworks/HIServices.framework/HIServices",
+	           RTLD_LAZY);
+	if (!h)
+		return 0;
+	DS(h, ax.trusted, "AXIsProcessTrusted");
+	DS(h, ax.app, "AXUIElementCreateApplication");
+	DS(h, ax.to, "AXUIElementSetMessagingTimeout");
+	DS(h, ax.attr, "AXUIElementCopyAttributeValue");
+	DS(h, ax.tid, "AXUIElementGetTypeID");
+	DS(h, ax.pid, "AXUIElementGetPid");
+	DS(h, ax.cnt, "AXUIElementGetAttributeValueCount");
+	return ax.ok = 1;
+}
+static int
+elig(pid_t pid, char *p, size_t sz)
+{
+	char b[PROC_PIDPATHINFO_MAXSIZE];
 	const char *n;
-
+	if (!p)
+		p = b, sz = sizeof(b);
 	if (pid <= 0 || proc_pidpath(pid, p, (uint32_t)sz) <= 0)
 		return 0;
-	n = strrchr(p, '/');
-	n = n ? n + 1 : p;
+	n = (n = strrchr(p, '/')) ? n + 1 : p;
 	return strcmp(n, "WindowServer") && strcmp(n, "panel-items") &&
 	       !strstr(p, ".appex/");
 }
-
-FN(static int, elig, (pid_t pid), char p[PROC_PIDPATHINFO_MAXSIZE];
-   return elig_path(pid, p, sizeof(p));)
-FN(static int, extras, (pid_t pid),
-   AXUIElementRef app = AXUIElementCreateApplication(pid);
-   CFTypeRef bar = 0; CFIndex cnt = 0; pid_t own = 0; RET(!app, 0);
-   AXUIElementSetMessagingTimeout(app, 0.1f);
-   IF(!AXA(app, CFSTR("AXExtrasMenuBar"), &bar) &&
-              CFGetTypeID(bar) == AXUIElementGetTypeID() &&
-              !AXUIElementGetPid(bar, &own) && own == pid,
-      AXC(bar, kAXChildrenAttribute, &cnt));
-   return REL(bar), CFRelease(app), cnt > 0;)
 static int
-has_status_win(pid_t pid)
+extras(pid_t pid)
+{
+	AXUIElementRef ap = ax.app(pid);
+	CFTypeRef bar = NULL;
+	CFIndex cnt = 0;
+	pid_t own = 0;
+	if (!ap)
+		return 0;
+	ax.to(ap, 0.05f);
+	if (!ax.attr(ap, CFSTR("AXExtrasMenuBar"), &bar) && bar &&
+	    CFGetTypeID(bar) == ax.tid() &&
+	    !ax.pid((AXUIElementRef)bar, &own) && own == pid)
+		ax.cnt((AXUIElementRef)bar, kAXChildrenAttribute, &cnt);
+	if (bar)
+		CFRelease(bar);
+	return CFRelease(ap), cnt > 0;
+}
+static void
+extras_work(void *ctx, size_t idx)
+{
+	struct cand *cs = ctx;
+	cs[idx].hit = (unsigned char)extras(cs[idx].pid);
+}
+static int
+scan_wins(pid_t match, CFMutableSetRef out)
 {
 	CFArrayRef ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
 	CFIndex i, n;
 	int found = 0;
-
 	if (!ws)
 		return 0;
 	for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
+		CFNumberRef pn = DG(w, kCGWindowOwnerPID);
 		int lay = 0, own = 0;
-
-		if (GI(DG(w, kCGWindowLayer), lay) && lay == 25 &&
-		    GI(DG(w, kCGWindowOwnerPID), own) && own == (int)pid) {
+		if (!GI(DG(w, kCGWindowLayer), lay) || lay != 25 ||
+		    !GI(pn, own))
+			continue;
+		if (out) {
+			if (elig(own, NULL, 0))
+				CFSetAddValue(out, pn);
+		} else if (own == (int)match) {
 			found = 1;
 			break;
 		}
 	}
-	CFRelease(ws);
-	return found;
+	return CFRelease(ws), found;
 }
-
+static int
+pid_set(CFMutableSetRef ow, CFSetRef hosted, int pid, int add)
+{
+	CFNumberRef num = CFNumberCreate(0, kCFNumberIntType, &pid);
+	int r;
+	if (!num)
+		return 0;
+	r = add ? (CFSetAddValue(ow, num), 1) :
+	          !CFSetContainsValue(ow, num) &&
+	                    (!hosted || !CFSetContainsValue(hosted, num));
+	return CFRelease(num), r;
+}
 int
 mak4_status_probe_pid(pid_t pid)
 {
 	char p[PROC_PIDPATHINFO_MAXSIZE];
-
-	if (!elig_path(pid, p, sizeof(p)))
+	if (!elig(pid, p, sizeof(p)))
 		return 0;
-	if (mak4_notification_owner_image(p) || mak4_status_client_image(p) ||
-	    has_status_win(pid))
-		return 1;
-	return AXIsProcessTrusted() && extras(pid);
+	return mak4_notification_owner_image(p) ||
+	       mak4_status_client_image(p) || scan_wins(pid, NULL) ||
+	       (ax_init() && ax.trusted() && extras(pid));
 }
-
 CFSetRef
 mak4_status_discover(CFSetRef hosted)
 {
-	void *pool = objc_autoreleasePoolPush();
 	CFMutableSetRef ow = CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks);
-	CFArrayRef ws;
+	CFArrayRef apps;
 	CFIndex i, n;
 	const void **vs;
-	unsigned long j, ac;
-
-	RET(!ow, (objc_autoreleasePoolPop(pool), (CFSetRef)0));
-	mak4_notification_owners(ow), mak4_status_client_owners(ow);
+	if (!ow)
+		return NULL;
+	mak4_status_image_owners(ow);
 	if ((n = CFSetGetCount(ow)) > 0 &&
 	    (vs = calloc((size_t)n, sizeof(*vs)))) {
 		CFSetGetValues(ow, vs);
 		for (i = 0; i < n; i++) {
 			int pid = 0;
-			IF(!GI(vs[i], pid) || !elig(pid),
-			   CFSetRemoveValue(ow, vs[i]));
+			if (!GI(vs[i], pid) || !elig(pid, NULL, 0))
+				CFSetRemoveValue(ow, vs[i]);
 		}
 		free(vs);
 	}
-	if ((ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0))) {
-		for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
-			CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
-			CFNumberRef pn = DG(w, kCGWindowOwnerPID);
-			int lay = 0, pid = 0;
-			IF(GI(DG(w, kCGWindowLayer), lay) && lay == 25 &&
-			           GI(pn, pid) && elig(pid),
-			   SADD(ow, pn));
-		}
-		CFRelease(ws);
-	}
-	if (AXIsProcessTrusted()) {
-		id apps = MID(mak4_ws(), "runningApplications");
-		for (j = 0, ac = mak4_count(apps); j < ac; j++) {
-			int pid = MSG(int, mak4_at(apps, j),
-			              "processIdentifier");
-			CFNumberRef num =
-				CFNumberCreate(0, kCFNumberIntType, &pid);
-			if (!num)
+	scan_wins(0, ow);
+	if (ax_init() && ax.trusted() && ls_init() && (apps = ls.apps(-2))) {
+		CFIndex ac = CFArrayGetCount(apps);
+		pid_t self = getpid();
+		struct cand *cs =
+			ac > 0 ? calloc((size_t)ac, sizeof(*cs)) : NULL;
+		size_t ncand = 0, k;
+		for (i = 0; cs && i < ac; i++) {
+			CFTypeRef asn = CFArrayGetValueAtIndex(apps, i), ty;
+			CFDictionaryRef d = ls.info(-2, asn, ls.fk);
+			int pid = 0, ok;
+			if (!d && !(d = ls.info(-2, asn, NULL)))
 				continue;
-			IF(!SHAS(ow, num) && (!hosted || !SHAS(hosted, num)) &&
-			           elig(pid) && extras(pid),
-			   SADD(ow, num));
-			CFRelease(num);
+			ty = DG(d, ls.k_type);
+			ok = GI(DG(d, ls.k_pid), pid) && pid > 0 &&
+			     pid != self && ty &&
+			     (CFEqual(ty, ls.k_fg) || CFEqual(ty, ls.k_ui));
+			CFRelease(d);
+			if (!ok || !pid_set(ow, hosted, pid, 0) ||
+			    !elig(pid, NULL, 0))
+				continue;
+			if ((d = ls.info(-2, asn, ls.ik))) {
+				CFTypeRef bid = DG(d, kCFBundleIdentifierKey);
+				ok = !bid ||
+				     CFGetTypeID(bid) != CFStringGetTypeID() ||
+				     !CFEqual(bid, CFSTR("com.apple.dock"));
+				CFRelease(d);
+				if (!ok)
+					continue;
+			}
+			cs[ncand++].pid = (pid_t)pid;
 		}
+		CFRelease(apps);
+		if (ncand > 0)
+			dispatch_apply_f(ncand,
+			                 dispatch_get_global_queue(
+						 QOS_CLASS_USER_INITIATED, 0),
+			                 cs, extras_work);
+		for (k = 0; k < ncand; k++)
+			if (cs[k].hit)
+				pid_set(ow, NULL, (int)cs[k].pid, 1);
+		free(cs);
 	}
-	return objc_autoreleasePoolPop(pool), ow;
+	return ow;
 }
