@@ -1,4 +1,4 @@
-// Position-independent remote code; offsets checked by main.c static_asserts.
+// Position-independent remote code; offsets checked by inject.c static_asserts.
 .text
 .p2align 2
 .globl _mak4_bootstrap, _mak4_worker, _mak4_bootstrap_end
@@ -15,6 +15,10 @@ _mak4_bootstrap:
     mov w1, #1
     add x2, x19, #52
     stlr w1, [x2]
+    cbz w0, 1f
+    add x0, x19, #176
+    ldr x16, [x19, #152]
+    blr x16
 1:  wfe
     b 1b
 _mak4_worker:
@@ -27,7 +31,7 @@ _mak4_worker:
     mov x20, x0
     ldr x16, [x19, #144]
     blr x16
-    str w0, [x19, #152]
+    str w0, [x19, #160]
     mov x0, x20
     ldr x16, [x19, #64]
     blr x16
@@ -37,9 +41,9 @@ _mak4_worker:
     blr x16
     cbz x0, 4f
     mov w1, #1
-    str w1, [x19, #164]
+    str w1, [x19, #172]
     b 5f
-4:  ldr w1, [x19, #160]
+4:  ldr w1, [x19, #168]
     cbnz w1, 7f
     // Extensions are needed only on first load; retain exactly one of each.
     ldr x0, [x19, #112]
@@ -70,7 +74,7 @@ _mak4_worker:
     ldr x1, [x19, #96]
     blr x16
     cbz x0, 9f
-    add x1, x19, #168
+    add x1, x19, #200
     mov x2, #4095
 10: ldrb w3, [x0], #1
     strb w3, [x1], #1
@@ -78,7 +82,7 @@ _mak4_worker:
     subs x2, x2, #1
     b.ne 10b
     strb wzr, [x1]
-6:  ldr w1, [x19, #164]
+6:  ldr w1, [x19, #172]
     cbz w1, 7f
     ldr x0, [x19, #32]
     ldr x16, [x19, #136]
@@ -86,14 +90,15 @@ _mak4_worker:
 7:  mov w1, #1
     add x2, x19, #56
     stlr w1, [x2]
-    mov x0, #0
+    add x0, x19, #176
+    ldr x16, [x19, #152]
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #48
-    ret
+    br x16
 8:  mov w1, #1 // sandbox extension rejected
-    str w1, [x19, #156]
+    str w1, [x19, #164]
     b 7b
 9:  mov w1, #2 // exported command missing
-    str w1, [x19, #156]
+    str w1, [x19, #164]
     b 6b
 _mak4_bootstrap_end:

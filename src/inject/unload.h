@@ -59,15 +59,20 @@ mak4_unload_now(void *ctx)
 	if (u->gen != mak4_ug)
 		return dlclose(u->handle), free(u);
 	if (u->ready && !u->ready()) {
-		if (u->tries < 8) {
-			u->tries++;
-			dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,
-			                               (int64_t)(25000000LL
-			                                         << u->tries)),
-			                 MAK4_UQ, u, mak4_unload_now);
+		if (u->group && dispatch_group_wait(u->group, 0) &&
+		    u->tries++ < 8) {
+			dispatch_group_notify_f(u->group, MAK4_UQ, u,
+			                        mak4_unload_now);
 			return;
 		}
-		return *u->pending = 0, dlclose(u->handle), free(u);
+		if (!u->tries++) {
+			dispatch_async_f(MAK4_UQ, u, mak4_unload_now);
+			return;
+		}
+		*u->pending = 0;
+		dlclose(u->handle);
+		free(u);
+		return;
 	}
 	mak4_uc = g = dispatch_group_create(), mak4_ua = u->address;
 	mak4_up = u->port, dispatch_group_enter(g), dispatch_retain(g);
