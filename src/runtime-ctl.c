@@ -278,9 +278,10 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	}
 	for (i = 0; i < nn; i++) {
 		I(!all && PG(c, pt[i]), RM(ST, ns[i], pid, pt[i]); continue);
-		W(!S(md, "wait"), (SN(pb, 32, "%d", (int)pid),
-		                   W(RL(c, ns[i], pb, op, 256),
-		                     CP(op, 1, (char *[]){ "release" }, 0))));
+		W(!S(md, "wait") && !S(md, "force"),
+		  (SN(pb, 32, "%d", (int)pid),
+		   W(RL(c, ns[i], pb, op, 256),
+		     CP(op, 1, (char *[]){ "release" }, 0))));
 		d = PF("%s/%s-%s.dylib", ST, ns[i], sm[i]);
 		if (!mak4_file_exists(d)) {
 			tm = PF("%s.tmp.%d", d, (int)getpid());

@@ -74,6 +74,10 @@ main(int argc, char **argv)
 	            !errno && end != v && !*end && n >= 0),
 	   ssec = n);
 	if (mod && !stopping && MONO(ts) - st >= ssec) {
+		const char *opt = !strcmp(mod, "panel")    ? "-p" :
+		                  !strcmp(mod, "menu-bar") ? "-m" :
+		                                             mod;
+		const char *verb = opt != mod ? "0" : "off";
 		int sg = WIFSIGNALED(stw);
 		fprintf(stderr,
 		        "panel host ended unexpectedly (%s %d); restoring the "
@@ -86,7 +90,7 @@ main(int argc, char **argv)
 			snprintf(m4, sizeof(m4), "%s/mak4", dirname(p));
 		if (m4[0] && !fork())
 			setsid(), IF(fork(), _exit(0)),
-				execl(m4, m4, mod, "off", (char *)0),
+				execl(m4, m4, opt, verb, (char *)0),
 				_exit(127);
 	}
 	return WIFSIGNALED(stw) ? 128 + WTERMSIG(stw) : WEXITSTATUS(stw);

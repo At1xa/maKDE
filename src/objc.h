@@ -119,45 +119,37 @@ mak4_rel(id o)
 	if (o)
 		CFRelease(o);
 }
-
 static inline void
 mak4_releasing(id *object)
 {
 	mak4_rel(*object);
 }
-
 static inline void
 mak4_assign(void *field, id value)
 {
 	id *slot = (id *)field;
-
 	if (value)
 		CFRetain(value);
 	if (*slot)
 		CFRelease(*slot);
 	*slot = value;
 }
-
 static inline void
 mak4_assign_copy(void *field, id value)
 {
 	id copy = value ? MID(value, "copy") : 0;
-
 	mak4_assign(field, copy);
 	mak4_rel(copy);
 }
-
 static inline void
 mak4_assign_block(void *field, const void *block)
 {
 	void **slot = (void **)field;
 	void *copy = block ? _Block_copy(block) : NULL;
-
 	if (*slot)
 		_Block_release(*slot);
 	*slot = copy;
 }
-
 #define mak4_dict() MC("NSMutableDictionary", "dictionary")
 #define mak4_arr() MC("NSMutableArray", "array")
 static inline id
@@ -244,6 +236,22 @@ mak4_u64v(id v)
 {
 	return v ? MSG(unsigned long long, v, "unsignedLongLongValue") : 0;
 }
+static inline id
+mak4_ns_utf8(id s)
+{
+	return s ? MSG1(id, s, "dataUsingEncoding:", unsigned long, 4UL) : 0;
+}
+static inline const char *
+mak4_fsrep(id s)
+{
+	return s ? MSG(const char *, s, "fileSystemRepresentation") : NULL;
+}
+static inline id
+mak4_path_join(id a, const char *b)
+{
+	return a ? MSG1(id, a, "stringByAppendingPathComponent:", id, STR(b)) :
+	           0;
+}
 #define mak4_number(v) \
         MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, (double)(v))
 #define mak4_integer(v) \
@@ -259,6 +267,17 @@ mak4_u64v(id v)
         MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, (v) != 0)
 #define mak4_uptime() MD(MC("NSProcessInfo", "processInfo"), "systemUptime")
 #define mak4_mainthread() ((int)MB(CLS("NSThread"), "isMainThread"))
+#ifdef DISPATCH_API_VERSION
+static inline void
+mak4_cancel_source(dispatch_source_t *slot)
+{
+	if (*slot) {
+		dispatch_source_cancel(*slot);
+		dispatch_release(*slot);
+		*slot = NULL;
+	}
+}
+#endif
 static inline int
 mak4_responds(id o, const char *s)
 {
@@ -286,6 +305,26 @@ mak4_winnum(id w)
 #define mak4_setassoc(o, k, v)                  \
         objc_setAssociatedObject((o), (k), (v), \
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+static inline void *
+mak4_assoc_pod(id o, const void *k, size_t sz, int create)
+{
+	id d = o ? mak4_assoc(o, k) : 0;
+	CFMutableDataRef m;
+	unsigned char *p;
+	size_t i;
+
+	if (d)
+		return CFDataGetMutableBytePtr((CFMutableDataRef)d);
+	if (!create || !o || !(m = CFDataCreateMutable(NULL, (CFIndex)sz)))
+		return NULL;
+	CFDataSetLength(m, (CFIndex)sz);
+	p = CFDataGetMutableBytePtr(m);
+	for (i = 0; i < sz; i++)
+		p[i] = 0;
+	mak4_setassoc(o, k, (id)m);
+	CFRelease(m);
+	return p;
+}
 #define mak4_dnc_post(n, o, info)                                            \
         MSG4(void, mak4_dnc(),                                               \
              "postNotificationName:object:userInfo:deliverImmediately:", id, \
@@ -470,6 +509,31 @@ mak4_wbox_load(mak4_wbox b)
 }
 
 static inline id
+mak4_wassoc_get(id o, const void *k)
+{
+	id b = o ? mak4_assoc(o, k) : 0;
+
+	return b ? mak4_ar(mak4_wbox_load((mak4_wbox)b)) : 0;
+}
+
+static inline void
+mak4_wassoc_set(id o, const void *k, id v)
+{
+	mak4_wbox b;
+
+	if (!o)
+		return;
+	if (!v) {
+		mak4_setassoc(o, k, 0);
+		return;
+	}
+	if ((b = mak4_wbox_new(v))) {
+		mak4_setassoc(o, k, (id)b);
+		CFRelease(b);
+	}
+}
+
+static inline id
 mak4_json_decode(id data, unsigned long opts)
 {
 	return data ? MSG3(id, CLS("NSJSONSerialization"),
@@ -488,20 +552,6 @@ mak4_json_encode(id obj, unsigned long opts)
 }
 
 #ifdef EOF
-struct mak4_try_log_ctx_ {
-	const char *where;
-	void (*fn)(void *);
-	void *arg;
-};
-
-static inline void
-mak4_try_log_run_(void *ctx)
-{
-	struct mak4_try_log_ctx_ *c = (struct mak4_try_log_ctx_ *)ctx;
-
-	c->fn(c->arg);
-}
-
 static inline void
 mak4_try_log_catch_(id exc, void *ctx)
 {
@@ -511,22 +561,6 @@ mak4_try_log_catch_(id exc, void *ctx)
 
 	fprintf(stderr, "Panel exception (%s): %s\n", where,
 	        rs ? rs : "unknown");
-}
-
-static inline void
-mak4_try_log_fn_catch_(id exc, void *ctx)
-{
-	struct mak4_try_log_ctx_ *c = (struct mak4_try_log_ctx_ *)ctx;
-
-	mak4_try_log_catch_(exc, (void *)c->where);
-}
-
-static inline int
-mak4_try_log_fn(const char *where, void (*fn)(void *), void *arg)
-{
-	struct mak4_try_log_ctx_ c = { where, fn, arg };
-
-	return mak4_try_catch(mak4_try_log_run_, &c, mak4_try_log_fn_catch_);
 }
 #endif
 
@@ -542,6 +576,15 @@ static inline void
 mak4_setframe(id v, CGRect r)
 {
 	MV1(v, "setFrame:", CGRect, r);
+}
+static inline void
+mak4_set_frame_if(id o, CGRect r)
+{
+	CGRect f = mak4_frame(o);
+
+	if (f.origin.x != r.origin.x || f.origin.y != r.origin.y ||
+	    f.size.width != r.size.width || f.size.height != r.size.height)
+		mak4_setframe(o, r);
 }
 static inline int
 mak4_empty_rect(CGRect r)

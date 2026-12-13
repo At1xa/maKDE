@@ -506,12 +506,21 @@ main(int ac, char *av[])
 	}
 	RP = av[4], SIB(av[2], "mak4-inject", injector);
 	for (i = s0; i < s1; i++) {
+		if (batch && S(av[i], "no-overview")) {
+			skip_ov = 1;
+			continue;
+		}
 		I(!valid_cmd(av[i]),
 		  return fprintf(stderr, "Unknown command: %s\n", av[i]), 2);
 		skip_ov |= batch && (P(av[i], "overview-tiling ") ||
 		                     S(av[i], "overview-load"));
 	}
-	for (i = s0; i < s1 && !st; i++)
-		st = run_one(av[i], av[2], av[3], skip_ov);
+	for (i = s0; i < s1; i++) {
+		int rc;
+		if (S(av[i], "no-overview") || (st && !RES(av[i])))
+			continue;
+		if ((rc = run_one(av[i], av[2], av[3], skip_ov)) && !st)
+			st = rc;
+	}
 	return st;
 }
