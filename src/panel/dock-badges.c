@@ -28,6 +28,7 @@
 #include "../objc.h"
 #include "dock-badges.h"
 #include "dock-session.h"
+#include "exit-wait.h"
 #include "minimize-targets.h"
 
 extern char **environ;
@@ -50,7 +51,7 @@ struct badges {
 	size_t plen, pcap, nown, ocap, gen;
 	struct run *run;
 	struct owner *owns;
-	int serving;
+	int serving, listening;
 	Mak4DockBadgesChangedFn changed;
 	Mak4DockBadgesDiedFn died;
 	void *changed_ctx, *died_ctx;
@@ -62,13 +63,16 @@ struct mak4_dock_session {
 	dispatch_queue_t q;
 	unsigned refs;
 	volatile sig_atomic_t stopped;
-	int reuse;
+	int reuse, retired, handoff;
 	void (^done)(int);
 };
 static Class b_cls;
 static ptrdiff_t b_off;
+static struct badges *ho_badges;
+static struct mak4_dock_session *ho_session;
 static int (*psnforpid)(int, void *);
 static int (*pidforpsn)(const void *, pid_t *);
+static void try_handoff(void);
 
 #define ST(o) ((struct badges *)((char *)(o) + b_off))
 #define DQ dispatch_get_main_queue()
@@ -141,12 +145,15 @@ recv_line(struct badges *s, const char *ln, size_t len)
 	d = MSG3(id, CLS("NSData"),
 	         "dataWithBytesNoCopy:length:freeWhenDone:", void *,
 	         (void *)ln, size_t, len, BOOL, NO);
-	o = d ? MSG3(id, CLS("NSJSONSerialization"),
-	             "JSONObjectWithData:options:error:", id, d, size_t, 0,
-	             id *, 0) :
-	        0;
+	o = mak4_json_decode(d, 0);
 	if (!K((ev = K(o, "NSDictionary") ? G(o, "event") : 0), "NSString"))
 		return;
+	if (CEQ(ev, "listening")) {
+		s->listening = 1;
+		ho_badges = s;
+		try_handoff();
+		return;
+	}
 	if (CEQ(ev, "serving")) {
 		s->serving = 1;
 		return;
@@ -221,15 +228,16 @@ drain_pipe(struct run *r)
 static int
 wait_ch(pid_t pid, int ms)
 {
-	int i, st;
+	int st;
 	pid_t r;
-	for (i = 0; i <= ms; i += 5) {
-		if ((r = waitpid(pid, &st, WNOHANG)) == pid ||
-		    (r < 0 && errno == ECHILD))
-			return 1;
-		IF(i < ms, usleep(5000));
-	}
-	return 0;
+	if ((r = waitpid(pid, &st, WNOHANG)) == pid ||
+	    (r < 0 && errno == ECHILD))
+		return 1;
+	if (mak4_exit_wait(pid, ms) != 1)
+		return 0;
+	while ((r = waitpid(pid, &st, 0)) < 0 && errno == EINTR)
+		;
+	return r == pid || (r < 0 && errno == ECHILD);
 }
 static void
 stop_run(struct badges *s, int sync)
@@ -251,11 +259,14 @@ stop_run(struct badges *s, int sync)
 		}
 		detach(s, r);
 	}
-	s->serving = 0, IF(sync, publish(s, 1));
+	s->serving = s->listening = 0;
+	IF(ho_badges == s, ho_badges = 0);
+	IF(ho_session, ho_session->handoff = 0);
+	IF(sync, publish(s, 1));
 }
 FN(static void, b_dealloc, (id self, SEL cmd), struct badges *s = ST(self);
-   size_t i;
-   for (stop_run(s, 0), i = 0; i < s->nown; i++) CFRelease(s->owns[i].label);
+   size_t i; for (stop_run(s, 0), IF(ho_badges == s, ho_badges = 0), i = 0;
+                  i < s->nown; i++) CFRelease(s->owns[i].label);
    free(s->owns), free(s->pend), free(s->daemon), free(s->svc),
    MSUPER(void, self, objc_getClass("NSObject"), cmd))
 id
@@ -299,7 +310,7 @@ mak4_dock_badges_start(id o, id *error)
 	IF(s->run, stop_run(s, 1));
 	if (!s->daemon || !s->svc)
 		goto err_out;
-	if ((s->serving = 0, pipe(pfd) < 0)) {
+	if ((s->serving = s->listening = 0, pipe(pfd) < 0)) {
 		err = errno;
 		goto err_out;
 	}
@@ -363,7 +374,10 @@ mak4_dock_badges_start(id o, id *error)
 	  detach(own, r),
 		  fprintf(stderr, "Panel badges: mak4-dockd exited (%d)\n",
 		          code);
-	  publish(own, 1), srv = own->serving, own->serving = 0;
+	  publish(own, 1), srv = own->serving,
+			   own->serving = own->listening = 0;
+	  IF(ho_badges == own, ho_badges = 0);
+	  IF(ho_session, ho_session->handoff = 0);
 	  IF(own->died, own->died(srv, own->died_ctx));
 	});
 	DSX(r->ps, ^{
@@ -408,7 +422,15 @@ ds_done(struct mak4_dock_session *s, int ok)
 	if (ok)
 		ok = ds_write_loaded(s);
 	REF(s), dispatch_async(DQ, ^{
-	  IF(!s->stopped && s->done, s->done(ok)), ds_rel(s);
+	  if (!s->stopped) {
+		  if (ok) {
+			  s->retired = 1;
+			  ho_session = s;
+			  try_handoff();
+		  }
+		  IF(s->done, s->done(ok));
+	  }
+	  ds_rel(s);
 	});
 }
 FN(static int, ds_req,
@@ -419,6 +441,30 @@ FN(static int, ds_req,
            CFRelease(s->target),
    s->target = 0;
    return st)
+static void
+try_handoff(void)
+{
+	struct mak4_dock_session *s = ho_session;
+	struct badges *b = ho_badges;
+	char *svc;
+	if (!s || s->stopped || !s->retired || s->handoff || !b ||
+	    !b->listening || b->serving || !b->svc || !b->run ||
+	    b->run->reaped)
+		return;
+	if (!(svc = strdup(b->svc)))
+		return;
+	s->handoff = 1;
+	REF(s);
+	dispatch_async(s->q, ^{
+	  int rc = s->stopped ? 1 : ds_req(s, "server-handoff", svc);
+	  free(svc);
+	  dispatch_async(DQ, ^{
+	    if (rc && ho_session == s)
+		    s->handoff = 0;
+	    ds_rel(s);
+	  });
+	});
+}
 static void
 ds_adv(struct mak4_dock_session *s, int stage)
 {
@@ -477,12 +523,8 @@ ds_adv(struct mak4_dock_session *s, int stage)
 	if (s->stopped)
 		return;
 	ds_write_loaded(s);
-	if (ds_req(s, "fade-on", as))
-		ds_done(s, 0);
-	else if (!s->stopped)
-		ds_req(s, "frames-retire", as) ?
-			(ds_req(s, "fade-off", as), ds_done(s, 0)) :
-			ds_done(s, 1);
+	if (!s->stopped)
+		ds_done(s, !ds_req(s, "frames-retire", as));
 }
 struct mak4_dock_session *
 mak4_dock_session_start(const char *root, const char *state, pid_t pid,
@@ -548,7 +590,8 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 	return s;
 }
 FN(void, mak4_dock_session_stop, (struct mak4_dock_session * s),
-   IF(s && !s->stopped, (s->stopped = 1, ds_rel(s))))
+   IF(s && !s->stopped,
+      (IF(ho_session == s, ho_session = 0), s->stopped = 1, ds_rel(s))))
 CFDataRef
 mak4_minimize_targets_query(void *val, CFDataRef req)
 {
@@ -602,6 +645,20 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 				m++;
 			if (m >= ni)
 				break;
+			pids = G(it, "pids");
+			if (!C(pids))
+				continue;
+			if (have_target) {
+				int match = 0;
+				for (k = 0; k < C(pids); k++)
+					if (MSG(int, A(pids, k), "intValue") ==
+					    target_pid) {
+						match = 1;
+						break;
+					}
+				if (!match)
+					continue;
+			}
 			btn = A(btns, j);
 			f = MSG2(CGRect, btn, "convertRect:toView:", CGRect,
 			         MRECT(btn, "iconRect"), id, 0);
@@ -619,20 +676,26 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 			                  MY(*sc) - ic->size.height);
 			if (!vrect(*ic) || !vrect(*sc))
 				continue;
-			for (pids = G(it, "pids"), k = 0; k < C(pids); k++) {
+			if (have_target) {
+				memcpy(t.psn, qp->psn, sizeof(t.psn));
+				ov = vrect(qp->bounds) ?
+				             CGRectIntersection(qp->bounds,
+				                                *sc) :
+				             CGRectNull;
+				a = CGRectIsNull(ov) ?
+				            0 :
+				            ov.size.width * ov.size.height;
+				IF(a > ba, (ba = a, best = t, hit = 1));
+				continue;
+			}
+			for (k = 0; k < C(pids); k++) {
 				pid_t cur_pid =
 					MSG(int, A(pids, k), "intValue");
-				if (have_target) {
-					if (cur_pid != target_pid)
-						continue;
-					memcpy(t.psn, qp->psn, sizeof(t.psn));
-				} else if (psnforpid(cur_pid, t.psn)) {
+				if (psnforpid(cur_pid, t.psn))
 					continue;
-				}
 				if (!qp)
 					APP(t);
-				else if (have_target ||
-				         !memcmp(t.psn, qp->psn,
+				else if (!memcmp(t.psn, qp->psn,
 				                 sizeof(t.psn))) {
 					ov = vrect(qp->bounds) ?
 					             CGRectIntersection(

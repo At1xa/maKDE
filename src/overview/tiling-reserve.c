@@ -19,7 +19,6 @@
 
 #define MAX_RESERVE 256u
 #define ARM64_PACIBSP 0xd503237fu
-#define ARM64_NOP 0xd503201fu
 #define ARM64_MOV_W3_1 0x52800023u
 
 typedef int32_t (*mbar_height_fn)(uint32_t display, uint32_t *height);
@@ -27,6 +26,11 @@ typedef int32_t (*autohide_fn)(uint32_t cid, uint8_t *enabled);
 typedef uint32_t (*main_cid_fn)(void);
 typedef void (*setdock_fn)(void *dc, uint32_t ori, uint32_t did, double cur,
                            double max);
+typedef void *(*cf_center_fn)(void);
+typedef void *(*cf_str_fn)(const void *, const char *, uint32_t);
+typedef void (*cf_post_fn)(void *, const void *, const void *, const void *,
+                           uint8_t);
+typedef void (*cf_rel_fn)(const void *);
 
 static const uint8_t wm_uuid[16] = { 0xda, 0x71, 0x53, 0x08, 0xd7, 0x0a,
                                      0x37, 0xc0, 0xb0, 0x20, 0x14, 0x31,
@@ -77,6 +81,7 @@ static uint32_t s_last_dhas __attribute__((used));
 
 static uint32_t cur_top;
 static int active;
+static int s_resync;
 
 static void **mbar_slot;
 static void *mbar_saved;
@@ -86,14 +91,12 @@ static mbar_height_fn orig_mbar;
 static autohide_fn orig_ah;
 static main_cid_fn main_cid;
 
-static uint32_t *p_guard;
 static uint32_t *p_re;
 static uint32_t *p_redk;
 static uint32_t *p_hu;
 static uint32_t *p_sdi;
 static uint32_t *s_sdi_entry;
 static uint32_t *p_dsc;
-static int guard_patched;
 static int re_patched;
 static int redk_patched;
 static int hu_patched;
@@ -335,19 +338,74 @@ h_mbar(uint32_t display, uint32_t *height)
 	return r;
 }
 
+static void
+repost_hiding(void *ctx)
+{
+	cf_center_fn get_dc;
+	cf_str_fn mk_str;
+	cf_post_fn post;
+	cf_rel_fn rel;
+	void *dc, *nm;
+
+	(void)ctx;
+	if (__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		get_dc = (cf_center_fn)dlsym(
+			RTLD_DEFAULT,
+			"CFNotificationCenterGetDistributedCenter");
+		mk_str = (cf_str_fn)dlsym(RTLD_DEFAULT,
+		                          "CFStringCreateWithCString");
+		post = (cf_post_fn)dlsym(
+			RTLD_DEFAULT, "CFNotificationCenterPostNotification");
+		rel = (cf_rel_fn)dlsym(RTLD_DEFAULT, "CFRelease");
+		if (get_dc && mk_str && post && rel && (dc = get_dc()) &&
+		    (nm = mk_str(NULL,
+		                 "AppleInterfaceMenuBarHidingChangedNotificati"
+		                 "on",
+		                 0x08000100u))) {
+			post(dc, nm, NULL, NULL, 1);
+			rel(nm);
+		}
+	}
+	dispatch_group_leave(mak4_calls());
+}
+
+static void
+mark_dirty(uint32_t top)
+{
+	uint8_t *flag;
+	uint8_t real_ah = 0, want = top == 0 ? 1u : 0u;
+
+	if (s_dc) {
+		__atomic_store_n(&s_resync, 0, __ATOMIC_RELEASE);
+		flag = (uint8_t *)s_dc + 0x69;
+		if (*flag == want)
+			*flag ^= 1u;
+		return;
+	}
+	if (orig_ah && main_cid && orig_ah(main_cid(), &real_ah) == 0 &&
+	    (real_ah != 0) == want)
+		__atomic_store_n(&s_resync, 1, __ATOMIC_RELEASE);
+}
+
 static int32_t
 h_ah(uint32_t cid, uint8_t *enabled)
 {
 	int32_t r = 0;
+	uint8_t want;
 
 	dispatch_group_enter(mak4_calls());
 	__atomic_add_fetch(&s_ah_hits, 1u, __ATOMIC_RELAXED);
 	if (__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		want = __atomic_load_n(&cur_top, __ATOMIC_ACQUIRE) == 0 ? 1u :
+		                                                          0u;
+		if (__atomic_exchange_n(&s_resync, 0, __ATOMIC_ACQ_REL)) {
+			want ^= 1u;
+			dispatch_group_enter(mak4_calls());
+			dispatch_async_f(dispatch_get_main_queue(), NULL,
+			                 repost_hiding);
+		}
 		if (enabled)
-			*enabled = __atomic_load_n(&cur_top,
-			                           __ATOMIC_ACQUIRE) == 0 ?
-			                   1 :
-			                   0;
+			*enabled = want;
 	} else if (orig_ah) {
 		r = orig_ah(cid, enabled);
 	}
@@ -449,6 +507,7 @@ mak4_tiling_reserve_restore(void)
 	int ke = 0;
 
 	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&s_resync, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&cur_top, 0, __ATOMIC_RELEASE);
 	s_tb = 0.0;
 	__atomic_store_n(&s_nd, 0u, __ATOMIC_RELEASE);
@@ -472,11 +531,6 @@ mak4_tiling_reserve_restore(void)
 	if (re_patched && p_re) {
 		mak4_code_page_patch(p_re, pat_reconfig + 1, 4, &ke);
 		re_patched = 0;
-	}
-	if (guard_patched && p_guard) {
-		w = pat_guard[3];
-		mak4_code_page_patch(p_guard, &w, 1, &ke);
-		guard_patched = 0;
 	}
 	if (ah_slot && ah_saved)
 		import_page_write(ah_slot, ah_saved);
@@ -526,7 +580,6 @@ mak4_tiling_reserve_restore(void)
 	orig_mbar = NULL;
 	orig_ah = NULL;
 	main_cid = NULL;
-	p_guard = NULL;
 	p_re = NULL;
 	p_redk = NULL;
 	p_hu = NULL;
@@ -551,9 +604,14 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 		return 1;
 	}
 	if (active) {
-		__atomic_store_n(&s_nd, no_dock ? 1u : 0u, __ATOMIC_RELEASE);
+		uint32_t nd = no_dock ? 1u : 0u;
+		int chg =
+			top != cur_top || (double)bottom != s_tb || nd != s_nd;
+		__atomic_store_n(&s_nd, nd, __ATOMIC_RELEASE);
 		__atomic_store_n(&cur_top, top, __ATOMIC_RELEASE);
 		s_tb = (double)bottom;
+		if (chg)
+			mark_dirty(top);
 		return 1;
 	}
 	hdr = (const struct mach_header_64 *)_dyld_get_image_header(0);
@@ -581,7 +639,6 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	orig_mbar = (mbar_height_fn)sym_mbar;
 	orig_ah = (autohide_fn)sym_ah;
 	main_cid = (main_cid_fn)sym_cid;
-	p_guard = words + sites.guard;
 	p_re = words + sites.reconfig;
 	p_redk = words + sites.reconfig_dock;
 	p_hu = words + sites.hiding;
@@ -599,10 +656,6 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 		goto fail;
 	if (import_page_redirect(ah_slot, (void *)h_ah, &ah_saved))
 		goto fail;
-	w = ARM64_NOP;
-	if (mak4_code_page_patch(p_guard, &w, 1, &ke))
-		goto fail;
-	guard_patched = 1;
 	mak4_code_jump_words(j_re, (const void *)mak4_tr_reconfig);
 	if (mak4_code_page_patch(p_re, j_re, 4, &ke))
 		goto fail;
@@ -623,6 +676,7 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	if (mak4_code_page_patch(p_dsc, &w, 1, &ke))
 		goto fail;
 	dsc_patched = 1;
+	mark_dirty(top);
 	__atomic_store_n(&active, 1, __ATOMIC_RELEASE);
 	return 1;
 fail:

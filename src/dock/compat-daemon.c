@@ -1,14 +1,21 @@
-#include <ApplicationServices/ApplicationServices.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGGeometry.h>
 #include <bsm/libbsm.h>
 #include <ctype.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <mach/mig_errors.h>
 #include <mach/ndr.h>
+#include <pthread.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
+struct _malloc_zone_t;
+extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "native-state.h"
 #include "protocol.h"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -63,13 +70,23 @@ typedef struct Fwd {
 	int done, refs;
 	struct Fwd *next;
 } Fwd;
+typedef struct {
+	uint32_t highLongOfPSN;
+	uint32_t lowLongOfPSN;
+} Psn;
+enum {
+	MSG_INIT = 4096,
+	MSG_MAX = 65536
+};
 static Badge *badges;
 static Client *clients;
 static Fwd *fwds;
+static int32_t (*get_psn_pid)(const Psn *, pid_t *);
+static pthread_once_t psn_once = PTHREAD_ONCE_INIT;
 static union {
 	uint64_t align;
 	mach_msg_header_t header;
-	unsigned char bytes[65536 + MAX_TRAILER_SIZE];
+	unsigned char bytes[MSG_INIT + MAX_TRAILER_SIZE];
 } msgbuf;
 static size_t bcnt, bcap, ccnt, ccap;
 static uint64_t cgen;
@@ -184,10 +201,24 @@ forget_cli(Owner o)
 	Z(f, (CSRC(f->death), *f = clients[--ccnt]));
 }
 static void
+res_psn(void)
+{
+	void *h = dlopen("/System/Library/Frameworks/ApplicationServices."
+	                 "framework/Versions/A/Frameworks/HIServices."
+	                 "framework/HIServices",
+	                 RTLD_LAZY);
+	if (!h)
+		h = dlopen("/System/Library/Frameworks/ApplicationServices."
+		           "framework/ApplicationServices",
+		           RTLD_LAZY);
+	get_psn_pid = h ? dlsym(h, "GetProcessPID") :
+	                  dlsym(RTLD_DEFAULT, "GetProcessPID");
+}
+static void
 reg_cli(struct mak4_dock_client_registration *req, Owner o,
         const audit_token_t *aud)
 {
-	ProcessSerialNumber psn;
+	Psn psn;
 	pid_t pid = 0;
 	struct mak4_dock_geometry dg;
 	struct mak4_dock_client_geometry gm;
@@ -197,7 +228,9 @@ reg_cli(struct mak4_dock_client_registration *req, Owner o,
 	if (!mak4_dock_client_registration_valid(req))
 		return fail_req(&req->header, MIG_BAD_ARGUMENTS);
 	memcpy(&psn, &req->processSerial, sizeof(psn));
-	if (GetProcessPID(&psn, &pid) || pid != o.pid || !alive(aud))
+	pthread_once(&psn_once, res_psn);
+	if (!get_psn_pid || get_psn_pid(&psn, &pid) || pid != o.pid ||
+	    !alive(aud))
 		return fail_req(&req->header, KERN_NO_ACCESS);
 	if (!mak4_dock_geometry_read(&dg))
 		return fail_req(&req->header, KERN_NOT_SUPPORTED);
@@ -396,6 +429,35 @@ handle_msg(mach_msg_header_t *h, size_t cap, int dock)
 			fail_req(h, MIG_BAD_ID);
 	return 0;
 }
+static mach_msg_return_t
+recv_msg(mach_port_t port, mach_msg_option_t opts, mach_msg_header_t **out,
+         size_t *cap, void **heap)
+{
+	mach_msg_return_t rc;
+	size_t need;
+	void *dyn;
+	*out = 0, *cap = 0, *heap = 0;
+	memset(&msgbuf.header, 0, sizeof(msgbuf.header));
+	rc = mach_msg(&msgbuf.header, opts | MACH_RCV_LARGE, 0,
+	              sizeof(msgbuf.bytes), port, 0, 0);
+	if (rc == MACH_RCV_TOO_LARGE) {
+		need = (size_t)round_msg(msgbuf.header.msgh_size) +
+		       MAX_TRAILER_SIZE;
+		if (need <= MSG_MAX + MAX_TRAILER_SIZE &&
+		    (dyn = malloc(need))) {
+			memset(dyn, 0, sizeof(mach_msg_header_t));
+			rc = mach_msg((mach_msg_header_t *)dyn, opts, 0,
+			              (mach_msg_size_t)need, port, 0, 0);
+			if (!rc)
+				return *out = dyn, *cap = need, *heap = dyn, 0;
+			return free(dyn), rc;
+		}
+		memset(&msgbuf.header, 0, sizeof(msgbuf.header));
+		return mach_msg(&msgbuf.header, opts, 0, sizeof(msgbuf.bytes),
+		                port, 0, 0);
+	}
+	return *out = &msgbuf.header, *cap = sizeof(msgbuf.bytes), rc;
+}
 static void
 drain(mach_port_t port)
 {
@@ -404,10 +466,10 @@ drain(mach_port_t port)
 		MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
 	unsigned n;
 	for (n = 0; n < 64 && !stopg; n++) {
-		mach_msg_return_t rc;
-		memset(&msgbuf.header, 0, sizeof(msgbuf.header));
-		rc = mach_msg(&msgbuf.header, opts, 0, sizeof(msgbuf.bytes),
-		              port, 0, 0);
+		mach_msg_header_t *hdr = 0;
+		void *heap = 0;
+		size_t cap = 0;
+		mach_msg_return_t rc = recv_msg(port, opts, &hdr, &cap, &heap);
 		if (rc == MACH_RCV_TIMED_OUT)
 			return;
 		if (rc == MACH_RCV_TOO_LARGE) {
@@ -416,9 +478,8 @@ drain(mach_port_t port)
 		}
 		if (rc)
 			return (void)ERR("receive failed: 0x%x\n", rc);
-		Z(!handle_msg(&msgbuf.header, sizeof(msgbuf.bytes),
-		              port == dport),
-		  mach_msg_destroy(&msgbuf.header));
+		Z(!handle_msg(hdr, cap, port == dport), mach_msg_destroy(hdr));
+		free(heap);
 	}
 }
 static void
@@ -457,14 +518,16 @@ fwd_finish(Fwd *f, mach_msg_header_t *r, mach_msg_return_t g)
 static void
 fwd_recv(Fwd *f)
 {
+	mach_msg_header_t *hdr = 0;
+	void *heap = 0;
+	size_t cap = 0;
 	mach_msg_return_t g;
 	if (!f || f->done)
 		return;
-	memset(&msgbuf.header, 0, sizeof(msgbuf.header));
-	g = mach_msg(&msgbuf.header, 0x102, 0, sizeof(msgbuf.bytes), f->rp, 0,
-	             0);
+	g = recv_msg(f->rp, 0x102, &hdr, &cap, &heap);
 	if (g != MACH_RCV_TIMED_OUT)
-		fwd_finish(f, &msgbuf.header, g);
+		fwd_finish(f, hdr, g);
+	free(heap);
 }
 static void
 fwd_watch(mach_port_t rp, mach_port_t cli, mach_msg_bits_t disp,
@@ -645,5 +708,6 @@ main(int argc, char **argv)
 	  ERR("spring preferences unavailable\n"));
 	ERR("listening on %s\n", sname);
 	puts("{\"event\":\"listening\"}"), fflush(stdout);
+	malloc_zone_pressure_relief(NULL, 0);
 	CFRunLoopRun(), stop_daemon(1), dispatch_main();
 }

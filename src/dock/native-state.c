@@ -1,4 +1,5 @@
-#include <CoreGraphics/CoreGraphics.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGGeometry.h>
 #include <dlfcn.h>
 #include <limits.h>
 #include <mach-o/loader.h>
@@ -15,36 +16,53 @@
 #define DI64(d, k, v) \
         (IST(DV(d, k), Number) && CFNumberGetValue(DV(d, k), 4, v))
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
+static uint32_t (*cg_main_disp)(void);
 static uint32_t (*sls_conn)(void);
 static void (*sls_rect)(uint32_t, CGRect *, int32_t *, int32_t *);
 static CFArrayRef (*sls_spaces)(uint32_t);
 static pthread_once_t sls_once = PTHREAD_ONCE_INIT;
+static void *
+sl_sym(void *h, const char *n)
+{
+	void *sym = dlsym(h ? h : RTLD_DEFAULT, n);
+	return mak4_skylight_build(sym) ? sym : 0;
+}
 static void
 res_sls(void)
 {
-	sls_conn = mak4_skylight_sym("SLSMainConnectionID");
-	sls_rect = mak4_skylight_sym("SLSGetDockRectWithOrientation");
-	sls_spaces = mak4_skylight_sym("SLSCopyManagedDisplaySpaces");
+	void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/"
+	                  "CoreGraphics",
+	                  RTLD_LAZY);
+	void *sl = dlopen("/System/Library/PrivateFrameworks/"
+	                  "SkyLight.framework/SkyLight",
+	                  RTLD_LAZY);
+	cg_main_disp = cg ? dlsym(cg, "CGMainDisplayID") :
+	                    dlsym(RTLD_DEFAULT, "CGMainDisplayID");
+	sls_conn = sl_sym(sl, "SLSMainConnectionID");
+	sls_rect = sl_sym(sl, "SLSGetDockRectWithOrientation");
+	sls_spaces = sl_sym(sl, "SLSCopyManagedDisplaySpaces");
 }
 static uint32_t
 cid_get(void)
 {
 	return pthread_once(&sls_once, res_sls),
-	       sls_conn ? ((void)CGMainDisplayID(), sls_conn()) : 0;
+	       sls_conn ? (Z(cg_main_disp, (void)cg_main_disp()), sls_conn()) :
+	                  0;
 }
 int
 mak4_dock_geometry_read(struct mak4_dock_geometry *g)
 {
-	struct mak4_dock_geometry r = { CGRectNull, INT32_MIN, INT32_MIN };
+	struct mak4_dock_geometry r = { { { INFINITY, INFINITY }, { 0, 0 } },
+	                                INT32_MIN,
+	                                INT32_MIN };
 	uint32_t c = cid_get();
 	if (!c || !sls_rect)
 		return 0;
 	sls_rect(c, &r.frame, &r.reason, &r.orientation);
-	if (CGRectIsNull(r.frame) || !isfinite(r.frame.origin.x) ||
-	    !isfinite(r.frame.origin.y) || !isfinite(r.frame.size.width) ||
-	    !isfinite(r.frame.size.height) || r.frame.size.width < 0 ||
-	    r.frame.size.height < 0 || r.reason == INT32_MIN ||
-	    r.orientation == INT32_MIN)
+	if (!isfinite(r.frame.origin.x) || !isfinite(r.frame.origin.y) ||
+	    !isfinite(r.frame.size.width) || !isfinite(r.frame.size.height) ||
+	    r.frame.size.width < 0 || r.frame.size.height < 0 ||
+	    r.reason == INT32_MIN || r.orientation == INT32_MIN)
 		return 0;
 	return *g = r, 1;
 }

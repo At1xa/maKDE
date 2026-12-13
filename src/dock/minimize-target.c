@@ -153,33 +153,26 @@ query_tgt(Psn psn, CGRect b, M_T *out)
 	SInt32 r;
 	size_t i, n;
 	double best = -1, a;
-	int ok = 0;
+	int ok = 0, t;
 	if (!(req = CFDataCreate(0, (const UInt8 *)&q, sizeof(q))))
 		return 0;
 	if (!(mp = port_get()))
 		return CFRelease(req), 0;
-	r = CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
-	                             kCFRunLoopDefaultMode, &rep);
-	if (r == kCFMessagePortSuccess) {
-		if (!CFMessagePortIsValid(mp))
+	for (t = 0; t < 2 && mp; t++) {
+		int inv;
+		r = CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
+		                             kCFRunLoopDefaultMode, &rep);
+		inv = r == kCFMessagePortIsInvalid ||
+		      !CFMessagePortIsValid(mp);
+		if (inv || r == kCFMessagePortTransportError)
 			port_drop(mp);
-	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(mp)) {
-		if (rep)
-			CFRelease(rep), rep = 0;
-		port_drop(mp), CFRelease(mp);
-		if ((mp = port_get())) {
-			r = CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
-			                             kCFRunLoopDefaultMode,
-			                             &rep);
-			if (r == kCFMessagePortIsInvalid ||
-			    r == kCFMessagePortTransportError ||
-			    !CFMessagePortIsValid(mp))
-				port_drop(mp);
-		}
-	} else if (r == kCFMessagePortTransportError)
-		port_drop(mp);
-	if (r != kCFMessagePortSuccess && rep)
-		CFRelease(rep), rep = 0;
+		if (r == kCFMessagePortSuccess)
+			break;
+		Z(rep, (CFRelease(rep), rep = 0));
+		if (t || !inv)
+			break;
+		CFRelease(mp), mp = port_get();
+	}
 	if (CFRelease(req), Z(mp, CFRelease(mp)), LK(lk), qrs++, UL(lk), !rep)
 		return 0;
 	len = CFDataGetLength(rep);
@@ -223,12 +216,14 @@ res_anim(id s, int fl, CGRect *r, U8 *d)
 	else
 		Z(!VR(*r), *r = CGRectZero);
 }
-#define H(nm, args, ...)     \
-        static void nm args  \
-        {                    \
-                ENT;         \
-                __VA_ARGS__; \
-                LV;          \
+#define H(nm, args, ...)             \
+        static void nm args          \
+        {                            \
+                ENT;                 \
+                {                    \
+                        __VA_ARGS__; \
+                }                    \
+                LV;                  \
         }
 H(ign_gf, (id s UN, SEL c UN, FRect r UN), (void)0)
 H(l_rm, (id s, SEL c, U32 w, Psn p),

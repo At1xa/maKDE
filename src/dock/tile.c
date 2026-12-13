@@ -168,12 +168,7 @@ static const struct dock_method_hook th_specs[4] = {
 static int
 th_state(int all)
 {
-	size_t i;
-	for (i = 0; i < 4; i++)
-		if (all ? !dock_hook_active(&thooks[i]) :
-		          thooks[i].method != 0)
-			return !all;
-	return all;
+	return dock_hooks_state(thooks, 4, all);
 }
 static int
 th_inst(id t, struct mak4_port_buf *out)
@@ -259,12 +254,10 @@ finder_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 static int
 trash_full(id t, BOOL *val, struct mak4_port_buf *out)
 {
-	Ivar iv = GIV(object_getClass(t), "_trashFull");
 	BOOL v = NO;
-	if (!iv || strcmp(ivar_getTypeEncoding(iv), "B"))
+	if (rd_iv(t, "_trashFull", &v, sizeof(v), "!B"))
 		return EF("Unsupported Trash state field\n");
-	return memcpy(&v, (char *)t + ivar_getOffset(iv), sizeof(v)), *val = v,
-	                                                              0;
+	return *val = v, 0;
 }
 static int
 trash_apply(struct mak4_port_buf *out)

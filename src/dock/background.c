@@ -51,25 +51,12 @@ disp_cb(CGDirectDisplayID i UN, CGDisplayChangeSummaryFlags f UN, void *c UN)
 	STORE(disp_chg, 1);
 }
 static int
-rd_iv(id o, const char *n, void *out, size_t sz, int is_obj)
-{
-	Ivar iv = o ? GIV(object_getClass(o), n) : 0;
-	const char *e = iv ? ivar_getTypeEncoding(iv) : 0;
-	if (!e || (is_obj ? (e[0] != '@' && e[0]) : (e[0] && strcmp(e, "q"))))
-		return -1;
-	if (is_obj && e[0] == '@')
-		*(id *)out = object_getIvar(o, iv);
-	else
-		memcpy(out, (const char *)o + ivar_getOffset(iv), sz);
-	return 0;
-}
-static int
 find_floor(id bar, int req, id *out)
 {
 	Class fc = GC("_TtC8DockCore16ModernFloorLayer");
 	id bf = nil;
 	if (*out = nil,
-	    !fc || rd_iv(bar, "floorLayer", &bf, 8, 1) || (bf && !ISK(bf, fc)))
+	    !fc || rd_iv(bar, "floorLayer", &bf, 8, 0) || (bf && !ISK(bf, fc)))
 		return E("Invalid DockBar floorLayer");
 	return *out = bf, req && !bf ? E("Missing live Dock floor") : 0;
 }
@@ -92,12 +79,12 @@ inspect_floor(id fl, int *ori_o, id *gc_o, id *rt_o, id *hit_o, CGRect *fr_o)
 	id gc = nil, rt = nil, hit = nil, sib = nil, par;
 	CGRect f;
 	int i;
-	if (!fl || !lc || rd_iv(fl, "orientation", &o, 8, 0) || o < 0 ||
-	    o > 2 || rd_iv(fl, "glassController", &gc, 8, 1) || !gc ||
-	    rd_iv(gc, "rootLayer", &rt, 8, 1) || !rt || !ISK(rt, lc))
+	if (!fl || !lc || rd_iv(fl, "orientation", &o, 8, "q") || o < 0 ||
+	    o > 2 || rd_iv(fl, "glassController", &gc, 8, 0) || !gc ||
+	    rd_iv(gc, "rootLayer", &rt, 8, 0) || !rt || !ISK(rt, lc))
 		return E("Missing floor layer or glass rootLayer");
 	for (i = 0; i < 3; i++) {
-		if (rd_iv(fl, sibs[i], &sib, 8, 1) || rt == sib)
+		if (rd_iv(fl, sibs[i], &sib, 8, 0) || rt == sib)
 			return E("Unsupported floor child fields");
 		Z(!i, hit = sib);
 	}
@@ -291,11 +278,7 @@ static const struct dock_method_hook hspecs[11] = { DOCK_FLOOR_HOOKS(
 static int
 hooks_active(int all)
 {
-	size_t i;
-	for (i = 0; i < 11; i++)
-		if (all ? !dock_hook_active(&hooks[i]) : hooks[i].method != 0)
-			return !all;
-	return all;
+	return dock_hooks_state(hooks, 11, all);
 }
 static int
 restore_all(void)

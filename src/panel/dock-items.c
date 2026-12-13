@@ -5,6 +5,7 @@
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <mach-o/loader.h>
 #include <objc/message.h>
@@ -27,6 +28,7 @@
 #include "app-windows.h"
 #include "dock-items.h"
 #include "dock-options.h"
+#include "exit-wait.h"
 #include "window-spaces.h"
 
 extern id NSHomeDirectory(void),
@@ -36,67 +38,28 @@ extern id NSHomeDirectory(void),
 	NSWorkspaceDidActivateApplicationNotification,
 	NSWorkspaceDidDeactivateApplicationNotification,
 	NSWorkspaceDidHideApplicationNotification,
-	NSWorkspaceDidUnhideApplicationNotification;
+	NSWorkspaceDidUnhideApplicationNotification,
+	NSWorkspaceActiveSpaceDidChangeNotification,
+	NSApplicationDidChangeScreenParametersNotification;
 extern const double NSFontWeightBold;
 
-typedef struct objc_object *__attribute__((NSObject)) WeakBox;
 typedef void (^chg_blk)(id, unsigned long);
 typedef void (^err_blk)(id);
 struct di_state {
-	id items, ws_obs, pref_obs, ppath, subs, bms, cprefs, badges;
-	dispatch_source_t pdir, ptimer;
-	struct stat pstat;
+	id items, ws_obs, app_obs, pref_obs, ppath, pdir_path, subs, bms,
+		cprefs, badges;
+	CFArrayRef cached_spaces;
+	dispatch_source_t pdir;
 	int started, pending, pdirty, manual;
 	size_t rev, gen;
 	struct mak4_task_model_state ms;
 	chg_blk changed;
-	WeakBox weak;
+	mak4_wbox weak;
 };
 static Class di_cls;
-static ptrdiff_t di_off, wbo;
+static ptrdiff_t di_off;
 static void *sls[9];
 static int sls_ok;
-
-static void
-wbox_dealloc(id self, SEL cmd)
-{
-	struct mak4_weak **sl = (struct mak4_weak **)((char *)self + wbo);
-
-	if (*sl) {
-		mak4_weak_release(*sl);
-		*sl = NULL;
-	}
-	MSUPER(void, self, objc_getClass("NSObject"), cmd);
-}
-
-static WeakBox
-wbox_new(id target)
-{
-	static const struct mak4_method_desc ms[] = {
-		{ "dealloc", (IMP)wbox_dealloc, "v16@0:8" },
-	};
-	static Class cls;
-	struct mak4_weak *w;
-	id b;
-
-	if (!cls)
-		cls = mak4_define_class("NSObject", "MAK4DIWeakBox", sizeof(w),
-		                        ms, 1, &wbo);
-	if (!cls || !(w = mak4_weak_new(target)))
-		return NULL;
-	if (!(b = MID((id)cls, "new"))) {
-		mak4_weak_release(w);
-		return NULL;
-	}
-	*(struct mak4_weak **)((char *)b + wbo) = w;
-	return (WeakBox)b;
-}
-
-static id
-wbox_load(WeakBox b)
-{
-	return b ? mak4_weak_load(*(struct mak4_weak **)((char *)b + wbo)) : 0;
-}
 
 #define ST(o) ((struct di_state *)((char *)(o) + di_off))
 #define IF(c, e) ((c) ? ((e), 0) : 0)
@@ -798,35 +761,108 @@ mak4_dock_update_other_rows(id rows, id target, id k, id val, int rem)
 	return res = mak4_copy(next), CFRelease(next), mak4_ar(res);
 }
 static void
-on_main(WeakBox w, void (^fn)(id))
+on_main(mak4_wbox w, void (^fn)(id))
 {
 	dispatch_async(DQ, ^{
-	  id o = wbox_load(w);
+	  id o = mak4_wbox_load(w);
 	  IF(o, (fn(o), CFRelease(o)));
 	});
 }
-static int
-try_log(const char *w, void (^fn)(void))
-{
-	return mak4_try_block(fn, ^(id e) {
-	  id r = e ? MID(e, "reason") : 0;
-	  fprintf(stderr, "Panel exception (%s): %s\n", w,
-		  r && mak4_cstr(r) ? mak4_cstr(r) : "unknown");
-	});
-}
 static void
-obs_fire(WeakBox w, const char *tag, void (^fn)(id))
+obs_fire(mak4_wbox w, const char *tag, void (^fn)(id))
 {
-	id o = wbox_load(w);
+	id o = mak4_wbox_load(w);
 	if (o)
-		try_log(tag,
-		        ^{
-			  fn(o);
-			}),
+		mak4_try_log(tag,
+		             ^{
+			       fn(o);
+			     }),
 			CFRelease(o);
 }
 FN(static id, scaled_icon, (id src), id cp = mak4_copy(src);
    return IF(cp, MV1(cp, "setSize:", CGSize, CGSizeMake(16, 16))), mak4_ar(cp))
+
+#define ICON_LRU_CAP 64
+struct icon_lru_entry {
+	int kind; /* 0 = icon-path, 1 = recent-file, 2 = hfs */
+	uint32_t hfs;
+	id path;
+	id img;
+};
+static struct icon_lru_entry icon_lru[ICON_LRU_CAP];
+static size_t icon_lru_count;
+
+static id
+icon_lru_get(int kind, uint32_t hfs, id path)
+{
+	size_t i;
+	struct icon_lru_entry e;
+	for (i = icon_lru_count; i-- > 0;) {
+		e = icon_lru[i];
+		if (e.kind == kind &&
+		    (kind == 2 ? e.hfs == hfs : EQ(e.path, path))) {
+			memmove(&icon_lru[i], &icon_lru[i + 1],
+			        (icon_lru_count - i - 1) * sizeof(e));
+			icon_lru[icon_lru_count - 1] = e;
+			return e.img;
+		}
+	}
+	return 0;
+}
+
+static void
+icon_lru_put(int kind, uint32_t hfs, id path, id img)
+{
+	struct icon_lru_entry e;
+	if (!img || (kind != 2 && !path))
+		return;
+	if (icon_lru_count == ICON_LRU_CAP) {
+		mak4_rel(icon_lru[0].path);
+		mak4_rel(icon_lru[0].img);
+		memmove(&icon_lru[0], &icon_lru[1],
+		        (ICON_LRU_CAP - 1) * sizeof(icon_lru[0]));
+		icon_lru_count--;
+	}
+	e.kind = kind;
+	e.hfs = hfs;
+	e.path = kind != 2 ? mak4_copy(path) : 0;
+	e.img = (id)CFRetain(img);
+	icon_lru[icon_lru_count++] = e;
+}
+
+static id
+cached_path_icon(id path, int recent)
+{
+	int kind = recent ? 1 : 0;
+	id img = icon_lru_get(kind, 0, path), ic = 0;
+	if (img)
+		return img;
+	if (recent) {
+		ic = M1(WS, "iconForFile:", path);
+	} else {
+		ic = mak4_ar(M1(MID(CLS("NSImage"), "alloc"),
+		                "initWithContentsOfFile:", path));
+		if (!ic && B1(FM, "fileExistsAtPath:", path))
+			ic = M1(WS, "iconForFile:", path);
+	}
+	if (ic && (img = scaled_icon(ic)))
+		icon_lru_put(kind, 0, path, img);
+	return img;
+}
+
+static id
+cached_hfs_icon(uint32_t code)
+{
+	id img = icon_lru_get(2, code, 0), v, ic;
+	if (img)
+		return img;
+	ic = (v = NSFileTypeForHFSTypeCode(code)) ?
+	             M1(WS, "iconForFileType:", v) :
+	             0;
+	if (ic && (img = scaled_icon(ic)))
+		icon_lru_put(2, code, 0, img);
+	return img;
+}
 static void
 show_menu_imgs(id menu)
 {
@@ -999,23 +1035,6 @@ item_by_id(id self, id ident)
 			return c;
 	return 0;
 }
-static int
-prefs_changed(struct di_state *s)
-{
-	struct stat cur = { 0 };
-	const char *p = s->ppath ? MSG(const char *, s->ppath,
-	                               "fileSystemRepresentation") :
-	                           0;
-	int ch;
-	IF(p, stat(p, &cur));
-	ch = cur.st_ino != s->pstat.st_ino ||
-	     cur.st_size != s->pstat.st_size ||
-	     memcmp(&cur.st_mtimespec, &s->pstat.st_mtimespec,
-	            sizeof(cur.st_mtimespec)) ||
-	     memcmp(&cur.st_ctimespec, &s->pstat.st_ctimespec,
-	            sizeof(cur.st_ctimespec));
-	return s->pstat = cur, ch;
-}
 static void
 do_publish(id self)
 {
@@ -1030,7 +1049,7 @@ do_publish(id self)
 	if (!mak4_task_model_prepare(&s->ms, self, &next))
 		return;
 	AS(s->items, next), s->rev++;
-	try_log("dock-items publish", ^{
+	mak4_try_log("dock-items publish", ^{
 	  id ks = mak4_copy(MID(s->subs, "allKeys"));
 	  chg_blk cb;
 	  size_t i, n;
@@ -1049,52 +1068,89 @@ do_schedule(id self)
 	if (s->started && !s->pending && (s->pending = 1))
 		on_main(s->weak, ^(id o) {
 		  if (ST(o)->gen == gen)
-			  ST(o)->pending = 0, try_log("dock-items schedule", ^{
+			  ST(o)->pending = 0,
+			  mak4_try_log("dock-items schedule", ^{
 			    IF(ST(o)->started, do_publish(o));
 			  });
 		});
 }
 static void
-clear_prefs_timer(struct di_state *s)
-{
-	if (!s->ptimer)
-		return;
-	dispatch_source_cancel(s->ptimer);
-	dispatch_release(s->ptimer);
-	s->ptimer = 0;
-}
-static void
-schedule_prefs_check(id self)
+watch_prefs_vnode(id self)
 {
 	struct di_state *s = ST(self);
-	WeakBox w = s->weak;
+	mak4_wbox w = s->weak;
 	size_t gen = s->gen;
-	int created = 0;
+	const char *pp, *dp;
+	int fd;
+	dispatch_source_t src;
+	IF(s->pdir, (dispatch_source_cancel(s->pdir),
+	             dispatch_release(s->pdir), s->pdir = 0));
 	if (!s->started)
 		return;
-	if (!s->ptimer) {
-		s->ptimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,
-		                                   0, 0, DQ);
-		if (!s->ptimer)
-			return;
-		created = 1;
-		dispatch_source_set_event_handler(s->ptimer, ^{
-		  obs_fire(w, "dock pref vnode", ^(id o) {
-		    struct di_state *os = ST(o);
-		    if (os->gen != gen)
-			    return;
-		    clear_prefs_timer(os);
-		    if (prefs_changed(os))
+	pp = s->ppath ?
+	             MSG(const char *, s->ppath, "fileSystemRepresentation") :
+	             0;
+	if (pp && (fd = open(pp, O_EVTONLY | O_CLOEXEC)) >= 0) {
+		if ((src = dispatch_source_create(
+			     DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd,
+			     DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME |
+				     DISPATCH_VNODE_WRITE |
+				     DISPATCH_VNODE_ATTRIB,
+			     DQ))) {
+			s->pdir = src;
+			dispatch_source_set_event_handler(src, ^{
+			  unsigned long fl = dispatch_source_get_data(src);
+			  obs_fire(w, "dock pref vnode", ^(id o) {
+			    struct di_state *os = ST(o);
+			    if (os->gen != gen || !os->started)
+				    return;
+			    if (fl & (DISPATCH_VNODE_DELETE |
+				      DISPATCH_VNODE_RENAME))
+				    watch_prefs_vnode(o);
 			    os->pdirty = 1, TMC(&os->ms), do_schedule(o);
-		  });
-		});
+			  });
+			});
+			dispatch_source_set_cancel_handler(src, ^{
+			  close(fd);
+			});
+			dispatch_resume(src);
+			return;
+		}
+		close(fd);
+		return;
 	}
-	dispatch_source_set_timer(
-		s->ptimer,
-		dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC),
-		DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
-	if (created)
-		dispatch_resume(s->ptimer);
+	dp = s->pdir_path ? MSG(const char *, s->pdir_path,
+	                        "fileSystemRepresentation") :
+	                    0;
+	if (dp && (fd = open(dp, O_EVTONLY | O_CLOEXEC)) >= 0) {
+		if ((src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE,
+		                                  (uintptr_t)fd,
+		                                  DISPATCH_VNODE_WRITE, DQ))) {
+			s->pdir = src;
+			dispatch_source_set_event_handler(src, ^{
+			  obs_fire(w, "dock pref dir", ^(id o) {
+			    struct di_state *os = ST(o);
+			    const char *p =
+				    os->ppath ?
+					    MSG(const char *, os->ppath,
+					        "fileSystemRepresentation") :
+					    0;
+			    if (os->gen != gen || !os->started)
+				    return;
+			    if (p && !access(p, F_OK)) {
+				    watch_prefs_vnode(o);
+				    os->pdirty = 1, TMC(&os->ms),
+				    do_schedule(o);
+			    }
+			  });
+			});
+			dispatch_source_set_cancel_handler(src, ^{
+			  close(fd);
+			});
+			dispatch_resume(src);
+		} else
+			close(fd);
+	}
 }
 static void login_refresh_async(void);
 static void
@@ -1117,9 +1173,10 @@ stop_obs(id self, int full)
 			S(nc, S_RM, A(s->ws_obs, i));
 		AS(s->ws_obs, 0);
 	}
+	IF(s->app_obs, (S(mak4_nc(), S_RM, s->app_obs), AS(s->app_obs, 0)));
 	IF(s->pref_obs,
 	   (S(mak4_dnc(), S_RM, s->pref_obs), AS(s->pref_obs, 0)));
-	clear_prefs_timer(s);
+	REL(s->cached_spaces), s->cached_spaces = 0;
 	IF(s->pdir, (dispatch_source_cancel(s->pdir),
 	             dispatch_release(s->pdir), s->pdir = 0));
 }
@@ -1134,13 +1191,19 @@ begin_obs(id self)
 	              NSWorkspaceDidHideApplicationNotification,
 	              NSWorkspaceDidUnhideApplicationNotification };
 	id mq = MQ, nc = mak4_ws_nc(), dir, t;
-	WeakBox w = s->weak;
-	const char *dp;
-	int i, fd;
+	mak4_wbox w = s->weak;
+	int i;
 	void (^wsb)(id) = ^(id note) {
 	  id nm = note ? MID(note, "name") : 0;
 	  obs_fire(w, "workspace observer", ^(id o) {
 	    mak4_task_model_notice(&ST(o)->ms, nm), do_schedule(o);
+	  });
+	};
+	void (^spb)(id) = ^(id note) {
+	  (void)note;
+	  obs_fire(w, "spaces cache invalidate", ^(id o) {
+	    struct di_state *os = ST(o);
+	    REL(os->cached_spaces), os->cached_spaces = 0;
 	  });
 	};
 	if (!MT || s->started)
@@ -1149,6 +1212,13 @@ begin_obs(id self)
 	     i++)
 		IF((t = mak4_addobs(nc, nms[i], 0, mq, wsb)),
 		   mak4_add(s->ws_obs, t));
+	IF((t = mak4_addobs(nc, NSWorkspaceActiveSpaceDidChangeNotification, 0,
+	                    mq, spb)),
+	   mak4_add(s->ws_obs, t));
+	AS(s->app_obs,
+	   mak4_addobs(mak4_nc(),
+	               NSApplicationDidChangeScreenParametersNotification, 0,
+	               mq, spb));
 	AS(s->pref_obs,
 	   mak4_addobs(mak4_dnc(), STR("com.apple.dock.prefchanged"), 0, mq,
 	               ^(id note) {
@@ -1159,42 +1229,27 @@ begin_obs(id self)
 		       }));
 	dir = M1(NSHomeDirectory(), "stringByAppendingPathComponent:",
 	         STR("Library/Preferences"));
+	AS(s->pdir_path, dir);
 	AS(s->ppath, M1(dir, "stringByAppendingPathComponent:",
 	                STR("com.apple.dock.plist")));
-	prefs_changed(s),
-		dp = MSG(const char *, dir, "fileSystemRepresentation");
-	if (dp && (fd = open(dp, O_EVTONLY | O_CLOEXEC)) >= 0) {
-		if ((s->pdir = dispatch_source_create(
-			     DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd,
-			     DISPATCH_VNODE_WRITE, DQ))) {
-			dispatch_source_set_event_handler(s->pdir, ^{
-			  obs_fire(w, "dock pref vnode schedule", ^(id o) {
-			    schedule_prefs_check(o);
-			  });
-			});
-			dispatch_source_set_cancel_handler(s->pdir, ^{
-			  close(fd);
-			});
-			dispatch_resume(s->pdir);
-		} else
-			close(fd);
-	}
+	watch_prefs_vnode(self);
 	login_refresh_async();
 	MV(self, "refresh");
 }
 FN(static id, di_init, (id self, SEL cmd), struct di_state *s;
    if (!(self = MSUPER(id, self, objc_getClass("NSObject"), cmd))) return 0;
    return s = ST(self), AS(s->items, EA), s->subs = MDIC,
-          s->weak = wbox_new(self), self)
+          s->weak = mak4_wbox_new(self), self)
 static void
 di_dealloc(id self, SEL cmd)
 {
 	struct di_state *s = ST(self);
-	id *p[6] = { &s->items, &s->ppath,  &s->subs,
+	id *p[7] = { &s->items, &s->ppath,  &s->pdir_path, &s->subs,
 	             &s->bms,   &s->cprefs, &s->badges };
 	int i;
-	for (stop_obs(self, 0), i = 0; i < 6; i++)
+	for (stop_obs(self, 0), i = 0; i < 7; i++)
 		mak4_assign(p[i], 0);
+	REL(s->cached_spaces), s->cached_spaces = 0;
 	mak4_assign_block(&s->changed, 0);
 	IF(s->weak, (mak4_rel((id)s->weak), s->weak = 0));
 	MSUPER(void, self, objc_getClass("NSObject"), cmd);
@@ -1270,7 +1325,7 @@ di_sbg(id self, SEL cmd, id badges)
 	struct di_state *s = ST(self);
 	(void)cmd;
 	if (!MT) {
-		WeakBox cp = (WeakBox)mak4_copy(badges);
+		mak4_wbox cp = (mak4_wbox)mak4_copy(badges);
 		on_main(s->weak, ^(id o) {
 		  S(o, "setBadges:", (id)cp);
 		});
@@ -1292,7 +1347,7 @@ di_us(id self, SEL cmd, id tok)
 	struct di_state *s = ST(self);
 	(void)cmd;
 	if (!MT) {
-		WeakBox wt = (WeakBox)tok;
+		mak4_wbox wt = (mak4_wbox)tok;
 		on_main(s->weak, ^(id o) {
 		  S(o, "unsubscribe:", (id)wt);
 		});
@@ -1321,17 +1376,33 @@ di_fbw(id s, SEL c, pid_t pid, BOOL active)
 		mak4_add(list, e);
 	return list;
 }
+#define RC_CACHE_CAP 32
+struct rc_entry {
+	id bundle;
+	int ver;
+	ino_t ino;
+	off_t size;
+	struct timespec mtime;
+	id urls;
+};
+static struct rc_entry rc_cache[RC_CACHE_CAP];
+static size_t rc_cache_count;
+
 static id
 di_rc(id s, SEL c, id bundle)
 {
 	const char *cn =
 		"NSDictionary\0NSArray\0NSString\0NSData\0NSNumber\0NSUUID";
-	CFStringRef p;
+	CFStringRef p = 0, matched_p = 0;
 	id low, data = 0, cls, root, items, urls, fm, it, vis, u;
+	struct stat st;
+	const char *fs;
+	int ver = 0;
 	size_t i, n;
 	if ((void)s, (void)c, !L(bundle))
 		return EA;
-	for (low = MID(bundle, "lowercaseString"), i = 0; i < 2 && !data; i++)
+	low = MID(bundle, "lowercaseString");
+	for (i = 0; i < 2 && !ver; i++) {
 		if ((p = CFStringCreateWithFormat(
 			     0, 0,
 			     CFSTR("%@/Library/Application Support/"
@@ -1339,10 +1410,35 @@ di_rc(id s, SEL c, id bundle)
 			           "com.apple.LSSharedFileList."
 			           "ApplicationRecentDocuments/%@.sfl%d"),
 			     (CFStringRef)NSHomeDirectory(), (CFStringRef)low,
-			     4 - (int)i)))
-			data = M1(CLS("NSData"),
-			          "dataWithContentsOfFile:", (id)p),
-			CFRelease(p);
+			     4 - (int)i))) {
+			fs = MSG(const char *, (id)p,
+			         "fileSystemRepresentation");
+			if (fs && !stat(fs, &st)) {
+				ver = 4 - (int)i;
+				matched_p = p;
+			} else {
+				CFRelease(p);
+			}
+		}
+	}
+	if (!ver)
+		return EA;
+	for (i = rc_cache_count; i-- > 0;) {
+		struct rc_entry e = rc_cache[i];
+		if (e.ver == ver && e.ino == st.st_ino &&
+		    e.size == st.st_size &&
+		    e.mtime.tv_sec == st.st_mtimespec.tv_sec &&
+		    e.mtime.tv_nsec == st.st_mtimespec.tv_nsec &&
+		    EQ(e.bundle, low)) {
+			memmove(&rc_cache[i], &rc_cache[i + 1],
+			        (rc_cache_count - i - 1) * sizeof(e));
+			rc_cache[rc_cache_count - 1] = e;
+			CFRelease(matched_p);
+			return e.urls;
+		}
+	}
+	data = M1(CLS("NSData"), "dataWithContentsOfFile:", (id)matched_p);
+	CFRelease(matched_p);
 	if (!data)
 		return EA;
 	for (cls = MC("NSMutableSet", "new"), i = 0; i < 6;
@@ -1360,6 +1456,28 @@ di_rc(id s, SEL c, id bundle)
 		    (u = RBM(G(it, "Bookmark"))) && MB(u, "isFileURL") &&
 		    B1(fm, "fileExistsAtPath:", MID(u, "path")))
 			mak4_add(urls, u);
+	for (i = 0; i < rc_cache_count; i++) {
+		if (EQ(rc_cache[i].bundle, low)) {
+			mak4_rel(rc_cache[i].bundle);
+			mak4_rel(rc_cache[i].urls);
+			memmove(&rc_cache[i], &rc_cache[i + 1],
+			        (rc_cache_count - i - 1) *
+			                sizeof(rc_cache[0]));
+			rc_cache_count--;
+			break;
+		}
+	}
+	if (rc_cache_count == RC_CACHE_CAP) {
+		mak4_rel(rc_cache[0].bundle);
+		mak4_rel(rc_cache[0].urls);
+		memmove(&rc_cache[0], &rc_cache[1],
+		        (RC_CACHE_CAP - 1) * sizeof(rc_cache[0]));
+		rc_cache_count--;
+	}
+	rc_cache[rc_cache_count++] =
+		(struct rc_entry){ mak4_copy(low),  ver,
+		                   st.st_ino,       st.st_size,
+		                   st.st_mtimespec, mak4_copy(urls) };
 	return urls;
 }
 static id
@@ -1559,8 +1677,17 @@ FN(static BOOL, di_ur, (id s, SEL c, pid_t a), return (void)s, (void)c,
    app_unresp(a) != 0)
 FN(static BOOL, di_ol, (id s, SEL c, id a), return (void)s, (void)c,
    login_op(a, 0, 0) != 0)
-FN(static CFArrayRef, di_csp, (id s, SEL c), return (void)s, (void)c,
-   copy_ds())
+static CFArrayRef
+di_csp(id self, SEL c)
+{
+	struct di_state *s = ST(self);
+	(void)c;
+	if (!s->started)
+		return copy_ds();
+	if (!s->cached_spaces)
+		s->cached_spaces = copy_ds();
+	return s->cached_spaces ? (CFArrayRef)CFRetain(s->cached_spaces) : 0;
+}
 FN(static size_t, di_mf, (id s, SEL c), return (void)s, (void)c,
    MSG(size_t, CLS("NSEvent"), "modifierFlags"))
 FN(static id, di_sb, (id s, SEL c, id b),
@@ -1687,6 +1814,7 @@ static void
 di_rl(id s, SEL c, pid_t pid)
 {
 	id finder = RAPP(pid), u = finder ? MID(finder, "bundleURL") : 0;
+	pid_t fpid;
 	(void)s, (void)c;
 	IF(!u, u = M1(CLS("NSURL"), "fileURLWithPath:",
 	              STR("/System/Library/CoreServices/Finder.app")));
@@ -1694,12 +1822,15 @@ di_rl(id s, SEL c, pid_t pid)
 		MSG3(void, WS, M_OPN, id, u, id, OCFG, id, 0);
 		return;
 	}
-	MB(finder, app_unresp(PID(finder)) ? "forceTerminate" : "terminate");
+	fpid = PID(finder);
+	MB(finder, app_unresp(fpid) ? "forceTerminate" : "terminate");
 	CFRetain(finder), CFRetain(u);
 	dispatch_async(GQ, ^{
-	  int i;
-	  for (i = 0; i < 20 && !MB(finder, "isTerminated"); i++)
-		  IF(i == 10, MB(finder, "forceTerminate")), usleep(50000);
+	  if (!MB(finder, "isTerminated") && !mak4_exit_wait(fpid, 500) &&
+	      !MB(finder, "isTerminated")) {
+		  MB(finder, "forceTerminate");
+		  mak4_exit_wait(fpid, 500);
+	  }
 	  dispatch_async(DQ, ^{
 	    MSG3(void, WS, M_OPN, id, u, id, OCFG, id, 0);
 	    CFRelease(u), CFRelease(finder);
@@ -1712,6 +1843,7 @@ di_sa(id s, SEL c, id app)
 	pid_t pid;
 	id nc;
 	__block id tok = 0;
+	__block dispatch_source_t tmr = 0;
 	__block int fired = 0;
 	if ((void)s, (void)c, !app || MB(app, "isTerminated"))
 		return;
@@ -1720,6 +1852,7 @@ di_sa(id s, SEL c, id app)
 		return;
 	}
 	nc = (id)CFRetain(mak4_ws_nc());
+	tmr = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, DQ);
 	tok = mak4_addobs(
 		nc, NSWorkspaceDidActivateApplicationNotification, 0, MQ,
 		^(id note) {
@@ -1729,15 +1862,31 @@ di_sa(id s, SEL c, id app)
 			  return;
 		  fired = 1,
 		  IF(tok, (S(nc, S_RM, tok), CFRelease(tok), tok = 0));
+		  IF(tmr, dispatch_source_cancel(tmr));
 		  expose_or_focus(pid);
 		});
 	IF(tok, CFRetain(tok));
-	dispatch_after(dispatch_time(0, (int64_t)(1500 * NSEC_PER_MSEC)), DQ,
-	               ^{
-			 fired = 1,
-			 IF(tok, (S(nc, S_RM, tok), CFRelease(tok), tok = 0)),
-			 CFRelease(nc);
-		       });
+	if (tmr) {
+		dispatch_source_set_timer(
+			tmr, dispatch_time(0, (int64_t)(1500 * NSEC_PER_MSEC)),
+			DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+		dispatch_source_set_event_handler(tmr, ^{
+		  if (fired)
+			  return;
+		  fired = 1,
+		  IF(tok, (S(nc, S_RM, tok), CFRelease(tok), tok = 0));
+		  dispatch_source_cancel(tmr);
+		});
+		dispatch_source_set_cancel_handler(tmr, ^{
+		  dispatch_release(tmr);
+		  tmr = 0;
+		  CFRelease(nc);
+		});
+		dispatch_resume(tmr);
+	} else {
+		IF(tok, (S(nc, S_RM, tok), CFRelease(tok), tok = 0));
+		CFRelease(nc);
+	}
 	IF(MB(app, "isHidden"), MB(app, "unhide"));
 	MSG1(BOOL, app, "activateWithOptions:", size_t, 2UL);
 }
@@ -1878,19 +2027,15 @@ add_app_items(id self, id items, id menu, id pid, id ident,
 			SS(e, EQCF(v, "\xe2\x9c\x93") ? 1L : -1L);
 		if (!(v = G(it, "icon-enabled")) || mak4_flag(v)) {
 			ic = 0;
-			if (KS((v = G(it, "icon-path"))) && L(v)) {
-				ic = mak4_ar(M1(MID(CLS("NSImage"), "alloc"),
-				                "initWithContentsOfFile:", v));
-				if (!ic && B1(FM, "fileExistsAtPath:", v))
-					ic = M1(WS, "iconForFile:", v);
-			} else if (KN((v = G(it, "system-icon"))))
-				ic = (v = NSFileTypeForHFSTypeCode(U32(v))) ?
-				             M1(WS, "iconForFileType:", v) :
-				             0;
-			else if (KDA((v = G(it, "flat-icon"))))
-				ic = mak4_ar(M1(MID(CLS("NSImage"), "alloc"),
-				                "initWithData:", v));
-			IF(ic, S(e, "setImage:", scaled_icon(ic)));
+			if (KS((v = G(it, "icon-path"))) && L(v))
+				ic = cached_path_icon(v, 0);
+			else if (KN((v = G(it, "system-icon"))))
+				ic = cached_hfs_icon(U32(v));
+			else if (KDA((v = G(it, "flat-icon"))) &&
+			         (ic = mak4_ar(M1(MID(CLS("NSImage"), "alloc"),
+			                          "initWithData:", v))))
+				ic = scaled_icon(ic);
+			IF(ic, S(e, "setImage:", ic));
 		}
 		if (KN((v = G(it, "dynamic"))))
 			mask = mak4_app_menu_decode_dynamic_modifiers(U32(v)),
@@ -1999,8 +2144,7 @@ di_cmd(id self, SEL cmd, id ident, CGDirectDisplayID disp_in)
 				  e = AE(menu,
 					 M1(fm, "displayNameAtPath:", dp), 10,
 					 0, doc),
-				  S(e, "setImage:",
-				    scaled_icon(M1(WS, "iconForFile:", dp)));
+				  S(e, "setImage:", cached_path_icon(dp, 1));
 		  }
 	  opts = new_menu(STR("Options"));
 	  if (!finder && app) {
@@ -2056,12 +2200,12 @@ di_cmd(id self, SEL cmd, id ident, CGDirectDisplayID disp_in)
 		  AEC(menu, "Open", 1, 0, 0);
 	  show_menu_imgs(menu), res = menu;
 	};
-	return (void)cmd, try_log("contextMenuForItem", fn), res;
+	return (void)cmd, mak4_try_log("contextMenuForItem", fn), res;
 }
 static void
 di_ama(id self, SEL cmd, id sender)
 {
-	(void)cmd, try_log("appMenuAction", ^{
+	(void)cmd, mak4_try_log("appMenuAction", ^{
 	  id p = MID(sender, "representedObject"), idt = G(p, "id");
 	  size_t f;
 	  uint32_t c;
@@ -2156,7 +2300,7 @@ di_ca(id self, SEL cmd, id sender)
 				  MB(proc, "terminate");
 		  }
 	};
-	(void)cmd, try_log("contextAction", fn);
+	(void)cmd, mak4_try_log("contextAction", fn);
 }
 static void
 di_pa(id self, SEL cmd, MAK4DockAction act, id ident, err_blk done)
@@ -2173,9 +2317,9 @@ di_pa(id self, SEL cmd, MAK4DockAction act, id ident, err_blk done)
 	if (!MT) {
 		id ic = mak4_copy(ident);
 		err_blk dcp = done ? Block_copy(done) : 0;
-		WeakBox w = s->weak;
+		mak4_wbox w = s->weak;
 		dispatch_async(DQ, ^{
-		  id o = wbox_load(w);
+		  id o = mak4_wbox_load(w);
 		  o ? (di_pa(o, 0, act, ic, dcp), CFRelease(o)) :
 		      IF(dcp, dcp(0));
 		  IF(dcp, Block_release(dcp)), mak4_rel(ic);

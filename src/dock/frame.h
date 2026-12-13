@@ -38,6 +38,9 @@ struct mak4_frame_assets *mak4_frame_assets_open(const char *dir, char *err,
 struct mak4_frame_assets *mak4_frame_assets_open_side(const char *dir,
                                                       const char *only,
                                                       char *err, size_t cap);
+struct mak4_frame_assets *
+mak4_frame_assets_open_prefixes(const char *dir, const char *const *prefixes,
+                                size_t n, char *err, size_t cap);
 void mak4_frame_assets_close(struct mak4_frame_assets *a);
 const struct mak4_frame_piece *
 mak4_frame_assets_find(const struct mak4_frame_assets *a, const char *name);

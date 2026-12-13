@@ -90,6 +90,30 @@ dock_hooks_set(struct mak4_hook *h, const Method *m,
 	return ok;
 }
 static inline int
+dock_hooks_state(const struct mak4_hook *h, size_t n, int all)
+{
+	size_t i;
+	for (i = 0; i < n; i++)
+		if (all ? !dock_hook_active(&h[i]) : h[i].method != 0)
+			return !all;
+	return all;
+}
+static inline int
+rd_iv(id o, const char *n, void *out, size_t sz, const char *enc)
+{
+	Ivar iv = o ? GIV(object_getClass(o), n) : 0;
+	const char *e = iv ? ivar_getTypeEncoding(iv) : 0;
+	if (!e || (!enc          ? (e[0] != '@' && e[0]) :
+	           enc[0] == '!' ? strcmp(e, enc + 1) != 0 :
+	                           (e[0] && strcmp(e, enc))))
+		return -1;
+	if (!enc && e[0] == '@')
+		*(id *)out = object_getIvar(o, iv);
+	else
+		memcpy(out, (const char *)o + ivar_getOffset(iv), sz);
+	return 0;
+}
+static inline int
 dock_chk_methods(const Class *cs, const char *p)
 {
 	const char *e;
