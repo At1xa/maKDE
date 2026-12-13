@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "../image.h"
+#include "../lru.h"
 #include "../menubar/battery-icon.h"
 #include "../menubar/wifi-level.h"
 #include "../objc-hook.h"
@@ -67,7 +68,6 @@ extern id const kCAMediaTimingFunctionLinear,
                 AudioObjectRemovePropertyListenerBlock)((d), (a), snd_q, (b))
 #define S(o, s, v) MV1((o), (s), id, (v))
 #define M1(o, s, a) MSG1(id, (o), (s), id, (a))
-#define M(s, f, e) { s, (IMP)(f), e }
 #define ST(s) ((struct radios *)((char *)(s) + r_off))
 #define SN snprintf
 #define RM CGRectMake
@@ -148,63 +148,55 @@ FN(static void, set_app, (const char *ic, const char *lb, void *ctx),
    Applet *a = ctx;
    if (strcmp(ic, a->icon) || strcmp(lb, a->label)) strlcpy(a->icon, ic, 32),
    strlcpy(a->label, lb, 16), IF(notify, notify(notify_ctx)))
-FN(static CGContextRef, mk_ctx, (size_t w, size_t h, size_t bpr, uint32_t fl),
-   CGColorSpaceRef sp = CGColorSpaceCreateDeviceRGB();
-   CGContextRef cx = CGBitmapContextCreate(0, w, h, 8, bpr, sp, fl);
-   return CGColorSpaceRelease(sp), cx)
 static void
 cell_cache_clear(void)
 {
 	size_t i;
-
-	for (i = 0; i < cell_cache_n; i++) {
-		REL(cell_cache[i].color);
-		IF(cell_cache[i].img, CGImageRelease(cell_cache[i].img));
-	}
-	memset(cell_cache, 0, sizeof(cell_cache));
-	cell_cache_n = 0;
+	for (i = 0; i < cell_cache_n; i++)
+		REL(cell_cache[i].color),
+			IF(cell_cache[i].img,
+			   CGImageRelease(cell_cache[i].img));
+	memset(cell_cache, 0, sizeof(cell_cache)), cell_cache_n = 0;
+}
+static int
+cell_eq(const struct tray_cell_cache_entry *e, const char *ic, const char *lb,
+        double w, double h, double sc, int hov, CGColorRef col)
+{
+	return !strcmp(e->icon, ic) && !strcmp(e->label, lb) && e->w == w &&
+	       e->h == h && e->scale == sc && e->hovered == hov &&
+	       (e->color == col ||
+	        (e->color && col && CGColorEqualToColor(e->color, col)));
 }
 static CGImageRef
 cell_cache_get(const char *ic, const char *lb, double w, double h, double sc,
                int hov, CGColorRef col)
 {
+	struct tray_cell_cache_entry tmp;
 	size_t i;
-	struct tray_cell_cache_entry e;
-
-	for (i = cell_cache_n; i-- > 0;) {
-		e = cell_cache[i];
-		if (!strcmp(e.icon, ic) && !strcmp(e.label, lb) && e.w == w &&
-		    e.h == h && e.scale == sc && e.hovered == hov &&
-		    (e.color == col ||
-		     (e.color && col && CGColorEqualToColor(e.color, col)))) {
-			memmove(&cell_cache[i], &cell_cache[i + 1],
-			        (cell_cache_n - i - 1) * sizeof(e));
-			cell_cache[cell_cache_n - 1] = e;
-			return CGImageRetain(e.img);
+	for (i = cell_cache_n; i-- > 0;)
+		if (cell_eq(&cell_cache[i], ic, lb, w, h, sc, hov, col)) {
+			CGImageRef img = CGImageRetain(cell_cache[i].img);
+			mak4_lru_promote(cell_cache, sizeof(tmp), cell_cache_n,
+			                 i, &tmp);
+			return img;
 		}
-	}
 	return 0;
 }
 static void
 cell_cache_put(const char *ic, const char *lb, double w, double h, double sc,
                int hov, CGColorRef col, CGImageRef img)
 {
-	struct tray_cell_cache_entry e;
-
+	struct tray_cell_cache_entry e = { 0 };
 	if (!img)
 		return;
-	if (cell_cache_n == 32) {
-		REL(cell_cache[0].color);
-		CGImageRelease(cell_cache[0].img);
-		memmove(&cell_cache[0], &cell_cache[1], 31 * sizeof(e));
-		cell_cache_n--;
-	}
-	memset(&e, 0, sizeof(e));
-	strlcpy(e.icon, ic, sizeof(e.icon));
-	strlcpy(e.label, lb, sizeof(e.label));
+	if (cell_cache_n == 32)
+		REL(cell_cache[0].color), CGImageRelease(cell_cache[0].img),
+			mak4_lru_shift(cell_cache, sizeof(e), 32),
+			cell_cache_n--;
+	strlcpy(e.icon, ic, sizeof(e.icon)),
+		strlcpy(e.label, lb, sizeof(e.label));
 	e.w = w, e.h = h, e.scale = sc, e.hovered = hov;
-	e.color = col ? CGColorRetain(col) : 0;
-	e.img = CGImageRetain(img);
+	e.color = col ? CGColorRetain(col) : 0, e.img = CGImageRetain(img);
 	cell_cache[cell_cache_n++] = e;
 }
 FN(void, tray_art_root, (const char *d), REL(art_cache), art_cache = 0,
@@ -227,8 +219,7 @@ tray_art(const char *nm, int ret, int act)
 		if (act && (pl = tray_art(nm, ret, 0))) {
 			size_t w = CGImageGetWidth(pl),
 			       h = CGImageGetHeight(pl);
-			CGContextRef cx = mk_ctx(
-				w, h, w * 4, kCGImageAlphaPremultipliedLast);
+			CGContextRef cx = mak4_bitmap_ctx(w, h, 0, 0);
 			if (!cx)
 				return CFRelease(k), pl;
 			CGContextDrawImage(cx, RM(0, 0, w, h), pl);
@@ -261,9 +252,8 @@ tray_art_create_cell(double w, double h, double sc, CGImageRef ic,
 	CFStringRef s;
 	if (!isfinite(w) || !isfinite(h) || !isfinite(sc) || w <= 0 ||
 	    h <= 0 || sc <= 0 ||
-	    !(cx = mk_ctx((size_t)ceil(w * sc), (size_t)ceil(h * sc), 0,
-	                  kCGImageAlphaPremultipliedFirst |
-	                          kCGBitmapByteOrder32Little)))
+	    !(cx = mak4_bitmap_ctx((size_t)ceil(w * sc), (size_t)ceil(h * sc),
+	                           0, 0)))
 		return 0;
 	CGContextScaleCTM(cx, sc, sc);
 	if (lb && *lb && col)
@@ -722,22 +712,21 @@ FN(int, tray_applets_active, (const char *nm), Applet *a = find_app(nm);
 void
 tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 {
-	static const struct mak4_method_desc m[] = {
-		M("dealloc", r_dealloc, 0),
-		M("powerStateDidChangeForWiFiInterfaceWithName:", r_wifi,
-		  "v@:@"),
-		M("linkDidChangeForWiFiInterfaceWithName:", r_wifi, "v@:@"),
-		M("linkQualityDidChangeForWiFiInterfaceWithName:rssi:"
-		  "transmitRate:",
-		  r_qual, "v@:@qd"),
-		M("connected:device:", r_bt, "v@:@@"),
-		M("disconnected:device:", r_bt, "v@:@@")
+	static const struct mak4_method_spec m[] = {
+		{ (IMP)r_dealloc, "dealloc" },
+		{ (IMP)r_wifi,
+		  "v@:@|powerStateDidChangeForWiFiInterfaceWithName: "
+		  "linkDidChangeForWiFiInterfaceWithName:" },
+		{ (IMP)r_qual,
+		  "v@:@qd|linkQualityDidChangeForWiFiInterfaceWithName:"
+		  "rssi:transmitRate:" },
+		{ (IMP)r_bt,
+		  "v@:@@|connected:device: disconnected:device:" }
 	};
 	static const long ev[3] = { 1, 5, 6 };
 	id bn[2] = { IOBluetoothHostControllerPoweredOnNotification,
 	             IOBluetoothHostControllerPoweredOffNotification };
-	id nc = MC("NSNotificationCenter", "defaultCenter"),
-	   mq = MC("NSOperationQueue", "mainQueue"), paired, o;
+	id nc = mak4_nc(), mq = MC("NSOperationQueue", "mainQueue"), paired, o;
 	struct radios *r;
 	Protocol *pr;
 	size_t i, n;
@@ -756,11 +745,12 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 		}
 	IF(i == 3, (bat_on = 1, bat_post()));
 	tray_keyboard_start(set_app, &applets[3]),
-		tray_playing_start(set_app, &applets[4]);
-	tray_sound_start(set_app, &applets[5]);
+		tray_playing_start(set_app, &applets[4]),
+		tray_sound_start(set_app, &applets[5]);
 	if (!r_cls &&
-	    (r_cls = mak4_define_class("NSObject", "MAK4TrayRadios_",
-	                               sizeof(struct radios), m, 6, &r_off)) &&
+	    (r_cls = mak4_define_class_spec("NSObject", "MAK4TrayRadios_",
+	                                    sizeof(struct radios), m, 4,
+	                                    &r_off)) &&
 	    (pr = objc_getProtocol("CWEventDelegate")))
 		class_addProtocol(r_cls, pr);
 	if (!r_cls || !(radios = o = MID(MID((id)r_cls, "alloc"), "init")))
