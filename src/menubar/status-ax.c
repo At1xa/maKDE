@@ -104,6 +104,21 @@ mak4_status_input_parse(const char *tx, struct mak4_status_input *out)
 	return *out = in, 1;
 }
 
+static id
+ax_label(id p, id sec, id fb)
+{
+	id tx = MID(p, "accessibilityLabel");
+	if (!mak4_length(tx) && sec)
+		tx = MID(sec, "accessibilityLabel");
+	if (!mak4_length(tx) && K(p, "NSButton"))
+		tx = MID(p, "title");
+	if (!mak4_length(tx) && K(p, "NSView"))
+		tx = MID(p, "toolTip");
+	if (!mak4_length(tx))
+		tx = fb;
+	return tx ? tx : STR("");
+}
+
 static int
 ax_en(id it)
 {
@@ -202,7 +217,7 @@ descs(id v, id *tgts, int cnt)
 			mak4_del(mp, old);
 	}
 	for (i = 0; i < cnt; i++) {
-		id t = tgts[i], d, rl, vl, tx, vs[4];
+		id t = tgts[i], d, rl, vl, vs[4];
 		if (!(idt = MSG1(id, mp, "objectForKey:", id, t))) {
 			if ((nx = mak4_u64v(G(st, "next"))) == ULLONG_MAX)
 				return MC("NSArray", "array");
@@ -233,16 +248,11 @@ descs(id v, id *tgts, int cnt)
 		vl = R(t, "accessibilityValue") ?
 		             MID(t, "accessibilityValue") :
 		             0;
-		tx = MID(t, "accessibilityLabel");
-		if (!mak4_length(tx) && K(t, "NSButton"))
-			tx = MID(t, "title");
-		if (!mak4_length(tx) && K(t, "NSView"))
-			tx = MID(t, "toolTip");
-		if (!mak4_length(tx))
-			tx = MID(v, "accessibilityLabel");
 		if (!K(vl, "NSString") && !K(vl, "NSNumber"))
 			vl = MC("NSNull", "null");
-		P(d, "id", idt), P(d, "label", tx ? tx : STR(""));
+		P(d, "id", idt),
+			P(d, "label",
+			  ax_label(t, 0, MID(v, "accessibilityLabel")));
 		P(d, "role",
 		  K(rl, "NSString") ? rl : NSAccessibilityButtonRole);
 		P(d, "value", vl),
@@ -265,24 +275,18 @@ mak4_status_accessibility(id v, int menu)
 		      struct ax_walk w = { 0 };
 		      int cnt = ax_find(v, 0, &w) ? (int)w.count : -1, en;
 		      id t = cnt == 1 ? w.targets[0] : 0;
-		      id rl = t ? MID(t, "accessibilityRole") : 0, ks, tx;
+		      id rl = t ? MID(t, "accessibilityRole") : 0, ks;
 		      ks = !menu && (cnt > 1 || mak4_eqs(rl, "AXSlider") ||
 		                     mak4_eqs(rl, "AXIncrementor")) ?
 		                   descs(v, w.targets, cnt) :
 		                   MC("NSArray", "array");
-		      tx = MID(v, "accessibilityLabel");
-		      if (!mak4_length(tx) && t)
-			      tx = MID(t, "accessibilityLabel");
-		      if (!mak4_length(tx) && K(v, "NSButton"))
-			      tx = MID(v, "title");
-		      if (!mak4_length(tx))
-			      tx = MID(v, "toolTip");
-		      if (!mak4_length(tx))
-			      tx = MID(MC("NSProcessInfo", "processInfo"),
-			               "processName");
 		      en = ax_en(v) &&
 		           (menu || mak4_count(ks) || (t && ax_en(t)));
-		      res = mak4_dict(), P(res, "axLabel", tx ? tx : STR(""));
+		      res = mak4_dict();
+		      P(res, "axLabel",
+		        ax_label(v, t,
+		                 MID(MC("NSProcessInfo", "processInfo"),
+		                     "processName")));
 		      P(res, "axControls", ks),
 			      P(res, "axEnabled", mak4_boolean(en));
 		    },

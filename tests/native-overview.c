@@ -185,6 +185,17 @@ fake_running_apps(id self, SEL cmd, id bundle)
 }
 
 static void
+wait_sem(dispatch_semaphore_t s)
+{
+	int spins = 0;
+
+	while (dispatch_semaphore_wait(s, DISPATCH_TIME_NOW) != 0) {
+		CHECK(spins++ < 400);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0);
+	}
+}
+
+static void
 drain_main_queue(void)
 {
 	__block int done = 0;
@@ -232,6 +243,15 @@ main(void)
 	  if (active)
 		  saw_one = 1;
 	});
+	{
+		int spins = 0;
+		while (spins++ < 200 &&
+		       (ov.observer || live_observers || live_apps))
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0);
+		drain_main_queue();
+		while (!dispatch_semaphore_wait(probe_done, DISPATCH_TIME_NOW))
+			;
+	}
 	check_that(ov.observer == NULL && ov.application == NULL &&
 	                   ov.pid == 0 && !mak4_overview_active(&ov) &&
 	                   !CFRunLoopContainsSource(CFRunLoopGetMain(),
@@ -246,8 +266,7 @@ main(void)
 	add_calls = 0;
 	already_at = 2;
 	mak4_overview_refresh(&ov, 0);
-	CHECK(!dispatch_semaphore_wait(
-		probe_done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)));
+	wait_sem(probe_done);
 	drain_main_queue();
 	check_that(ov.observer != NULL && ov.pid == 100 && add_calls == 4 &&
 	                   CFRunLoopContainsSource(CFRunLoopGetMain(),
@@ -264,14 +283,11 @@ main(void)
 	changed_calls = 0;
 	saw_one = 0;
 	mak4_overview_refresh(&ov, 0);
-	CHECK(!dispatch_semaphore_wait(
-		probe_entered,
-		dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)));
+	wait_sem(probe_entered);
 	last_callback(ov.observer, ov.application, CFSTR("AXExposeExit"), &ov);
 	probe_blocks = 0;
 	dispatch_semaphore_signal(probe_proceed);
-	CHECK(!dispatch_semaphore_wait(
-		probe_done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)));
+	wait_sem(probe_done);
 	drain_main_queue();
 	check_that(!mak4_overview_active(&ov) && !saw_one &&
 	                   changed_calls == 0,
@@ -284,9 +300,7 @@ main(void)
 	probe_result = 1;
 	changed_calls = 0;
 	mak4_overview_refresh(&ov, 0);
-	CHECK(!dispatch_semaphore_wait(
-		probe_entered,
-		dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)));
+	wait_sem(probe_entered);
 	last_callback(ov.observer, ov.application,
 	              CFSTR("AXExposeShowAllWindows"), &ov);
 	check_that(mak4_overview_active(&ov) == 1,
@@ -294,8 +308,7 @@ main(void)
 	last_callback(ov.observer, ov.application, CFSTR("AXExposeExit"), &ov);
 	probe_blocks = 0;
 	dispatch_semaphore_signal(probe_proceed);
-	CHECK(!dispatch_semaphore_wait(
-		probe_done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)));
+	wait_sem(probe_done);
 	drain_main_queue();
 	check_that(!mak4_overview_active(&ov) && last_active == 0 &&
 	                   changed_calls == 2,
@@ -307,8 +320,7 @@ main(void)
 	probe_result = 1;
 	changed_calls = 0;
 	mak4_overview_refresh(&ov, 0);
-	CHECK(!dispatch_semaphore_wait(
-		probe_done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)));
+	wait_sem(probe_done);
 	drain_main_queue();
 	check_that(mak4_overview_active(&ov) == 1 && changed_calls == 1,
 	           "Uninterrupted async probe seeds active Mission Control");

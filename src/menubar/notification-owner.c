@@ -1,4 +1,5 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <mach-o/fat.h>
@@ -7,7 +8,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -15,6 +15,7 @@
 #include "notification-padding.h"
 
 #define BE32(v) __builtin_bswap32(v)
+#define HDR_CAP 32768
 struct img_rec {
 	struct img_rec *next;
 	dev_t dev;
@@ -28,26 +29,102 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned icnt;
 
 static int
-slice_flags(const unsigned char *b, size_t sz)
+pread_all(int fd, void *buf, size_t len, off_t off)
+{
+	size_t got = 0;
+	ssize_t n;
+	while (got < len) {
+		n = pread(fd, (unsigned char *)buf + got, len - got,
+		          off + (off_t)got);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return 0;
+		got += (size_t)n;
+	}
+	return 1;
+}
+static const unsigned char *
+read_buf(int fd, off_t off, size_t len, unsigned char *sbuf, size_t scap,
+         unsigned char **dyn)
+{
+	unsigned char *dst = sbuf;
+	if (len > scap && !(dst = *dyn = malloc(len)))
+		return NULL;
+	return pread_all(fd, dst, len, off) ? dst : NULL;
+}
+static int
+has_bytes(const unsigned char *buf, size_t len, const char *pat, size_t plen)
+{
+	size_t i;
+	for (i = 0; len >= plen && i + plen <= len; i++)
+		if (buf[i] == (unsigned char)pat[0] &&
+		    !memcmp(buf + i, pat, plen))
+			return 1;
+	return 0;
+}
+static int
+scan_fd_bytes(int fd, off_t off, size_t len, const char *pat, size_t plen)
+{
+	unsigned char buf[HDR_CAP];
+	size_t keep = plen > 1 ? plen - 1 : 0, pos = 0, carry = 0, chunk;
+	while (pos < len) {
+		chunk = len - pos;
+		if (chunk > sizeof(buf) - carry)
+			chunk = sizeof(buf) - carry;
+		if (!pread_all(fd, buf + carry, chunk, off + (off_t)pos))
+			return 0;
+		if (has_bytes(buf, carry + chunk, pat, plen))
+			return 1;
+		pos += chunk;
+		if (pos < len && keep) {
+			size_t avail = carry + chunk;
+			carry = avail < keep ? avail : keep;
+			memmove(buf, buf + avail - carry, carry);
+		}
+	}
+	return 0;
+}
+static int
+slice_flags(int fd, off_t base, size_t sz, const unsigned char *pre,
+            size_t pre_len)
 {
 	static const char sn[] = "_revealedMenuBarHeight";
-	const struct mach_header_64 *h = (const void *)b;
+	unsigned char hbuf[HDR_CAP], *dyn = NULL, *tdyn = NULL;
+	const unsigned char *b, *tb;
+	const struct mach_header_64 *h;
 	const struct load_command *lc;
-	size_t off = sizeof(*h), toff = 0, tsz = 0, k;
+	size_t hlen, need, off, toff = 0, tsz = 0, moff = 0, msz = 0;
 	unsigned i, j;
-	int sel = 0, cli = 0;
-	if (sz < sizeof(*h) || h->magic != MH_MAGIC_64 ||
-	    h->cputype != CPU_TYPE_ARM64 || h->filetype != MH_EXECUTE ||
+	int cli = 0, pad = 0, res = 0;
+	if (sz < sizeof(*h))
+		return 0;
+	hlen = pre && pre_len >= sizeof(*h) ?
+	               pre_len :
+	               (sz < sizeof(hbuf) ? sz : sizeof(hbuf));
+	b = pre && pre_len >= sizeof(*h) ?
+	            pre :
+	            read_buf(fd, base, hlen, hbuf, sizeof(hbuf), &dyn);
+	if (!b)
+		return 0;
+	h = (const void *)b;
+	if (h->magic != MH_MAGIC_64 || h->cputype != CPU_TYPE_ARM64 ||
+	    h->filetype != MH_EXECUTE ||
 	    h->ncmds > h->sizeofcmds / sizeof(*lc) ||
 	    h->sizeofcmds > sz - sizeof(*h))
 		return 0;
-	for (i = 0; i < h->ncmds; i++, off += lc->cmdsize) {
-		if (off > sizeof(*h) + h->sizeofcmds - sizeof(*lc))
-			return 0;
+	need = sizeof(*h) + h->sizeofcmds;
+	if (need > hlen) {
+		if (!(b = read_buf(fd, base, need, hbuf, sizeof(hbuf), &dyn)))
+			goto done;
+		hlen = need, h = (const void *)b;
+	}
+	for (off = sizeof(*h), i = 0; i < h->ncmds; i++, off += lc->cmdsize) {
+		if (off > need - sizeof(*lc))
+			goto done;
 		lc = (const void *)(b + off);
-		if (lc->cmdsize < sizeof(*lc) ||
-		    lc->cmdsize > sizeof(*h) + h->sizeofcmds - off)
-			return 0;
+		if (lc->cmdsize < sizeof(*lc) || lc->cmdsize > need - off)
+			goto done;
 		if (lc->cmd == LC_LOAD_DYLIB ||
 		    lc->cmd == LC_LOAD_WEAK_DYLIB) {
 			const struct dylib_command *dc = (const void *)lc;
@@ -64,7 +141,7 @@ slice_flags(const unsigned char *b, size_t sz)
 			if (lc->cmdsize < sizeof(*sg) ||
 			    sg->nsects >
 			            (lc->cmdsize - sizeof(*sg)) / sizeof(*sc))
-				return 0;
+				goto done;
 			for (j = 0; j < sg->nsects; j++, sc++) {
 				int tx = !strncmp(sc->sectname, "__text", 16);
 				if (strncmp(sc->segname, "__TEXT", 16) ||
@@ -73,43 +150,50 @@ slice_flags(const unsigned char *b, size_t sz)
 					continue;
 				if (sc->offset > sz ||
 				    sc->size > sz - sc->offset)
-					return 0;
-				if (tx) {
-					toff = sc->offset;
-					tsz = sc->size;
-				} else {
-					for (k = 0; !sel &&
-					            k + sizeof(sn) <= sc->size;
-					     k++)
-						sel = !memcmp(b + sc->offset +
-						                      k,
-						              sn, sizeof(sn));
-				}
+					goto done;
+				if (tx)
+					toff = sc->offset, tsz = sc->size;
+				else
+					moff = sc->offset, msz = sc->size;
 			}
 		}
 	}
-	return cli |
-	       (sel && tsz && !(toff % 4) &&
-	                        mak4_notification_padding(
-					(const void *)(b + toff), tsz / 4) ?
-	                1 :
-	                0);
+	if (msz >= sizeof(sn) && tsz && !(toff % 4) &&
+	    (moff <= hlen && msz <= hlen - moff ?
+	             has_bytes(b + moff, msz, sn, sizeof(sn)) :
+	             scan_fd_bytes(fd, base + (off_t)moff, msz, sn,
+	                           sizeof(sn)))) {
+		tb = toff <= hlen && tsz <= hlen - toff ?
+		             b + toff :
+		             read_buf(fd, base + (off_t)toff, tsz, NULL, 0,
+		                      &tdyn);
+		if (tb)
+			pad = mak4_notification_padding((const void *)tb,
+			                                tsz / 4);
+		free(tdyn);
+	}
+	res = cli | (pad ? 1 : 0);
+done:
+	return free(dyn), res;
 }
-
+static int
+stat_ok(const struct stat *st)
+{
+	return st->st_size > 0 && (uintmax_t)st->st_size <= SIZE_MAX;
+}
 static int
 image_flags(const char *path)
 {
 	struct stat st;
 	struct img_rec *im;
+	unsigned char hdr[HDR_CAP], *fdyn = NULL;
+	const unsigned char *fb;
 	const struct fat_header *fh;
 	const struct fat_arch *fa;
-	const unsigned char *p;
-	void *b;
-	size_t fsz;
-	int fd, res = 0;
+	size_t fsz, hlen, need;
+	int fd = -1, res = 0;
 	uint32_t i, n, off, len;
-	if (!path || stat(path, &st) || st.st_size <= 0 ||
-	    (uintmax_t)st.st_size > SIZE_MAX)
+	if (!path || stat(path, &st) || !stat_ok(&st))
 		return 0;
 	pthread_mutex_lock(&lock);
 	for (im = imgs; im; im = im->next)
@@ -120,95 +204,98 @@ image_flags(const char *path)
 			res = im->flags;
 			goto out;
 		}
-	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0 || fstat(fd, &st) ||
+	    !stat_ok(&st))
 		goto out;
-	if (fstat(fd, &st) || st.st_size <= 0 ||
-	    (uintmax_t)st.st_size > SIZE_MAX) {
-		close(fd);
-		goto out;
-	}
 	fsz = (size_t)st.st_size;
-	b = mmap(NULL, fsz, PROT_READ, MAP_PRIVATE, fd, 0);
-	close(fd);
-	if (b == MAP_FAILED)
+	hlen = fsz < sizeof(hdr) ? fsz : sizeof(hdr);
+	if (!pread_all(fd, hdr, hlen, 0))
 		goto out;
-	p = b;
-	fh = b;
-	if (fsz >= sizeof(*fh)) {
+	fh = (const void *)hdr;
+	if (hlen >= sizeof(*fh)) {
 		if (fh->magic != FAT_CIGAM) {
-			res = slice_flags(p, fsz);
+			res = slice_flags(fd, 0, fsz, hdr, hlen);
 		} else if ((n = BE32(fh->nfat_arch)) <=
 		           (fsz - sizeof(*fh)) / sizeof(*fa)) {
-			fa = (const void *)(fh + 1);
-			for (i = 0; i < n; i++, fa++) {
-				off = BE32(fa->offset);
-				len = BE32(fa->size);
-				if (BE32(fa->cputype) == CPU_TYPE_ARM64 &&
-				    off <= fsz && len <= fsz - off)
-					res |= slice_flags(p + off, len);
+			need = sizeof(*fh) + (size_t)n * sizeof(*fa);
+			fb = need <= hlen ?
+			             hdr :
+			             read_buf(fd, 0, need, hdr, 0, &fdyn);
+			fa = fb ? (const void *)(fb + sizeof(*fh)) : NULL;
+			for (i = 0; fa && i < n; i++, fa++) {
+				size_t plen = 0;
+				off = BE32(fa->offset), len = BE32(fa->size);
+				if (BE32(fa->cputype) != CPU_TYPE_ARM64 ||
+				    off > fsz || len > fsz - off)
+					continue;
+				if (off < hlen)
+					plen = hlen - off < len ? hlen - off :
+					                          len;
+				res |= slice_flags(fd, (off_t)off, len,
+				                   plen ? hdr + off : NULL,
+				                   plen);
 			}
+			free(fdyn);
 		}
 	}
-	munmap(b, fsz);
 	if (icnt < 512 && (im = malloc(sizeof(*im)))) {
 		*im = (struct img_rec){ imgs,       st.st_dev,       st.st_ino,
 		                        st.st_size, st.st_mtimespec, res };
-		imgs = im;
-		icnt++;
+		imgs = im, icnt++;
 	}
 out:
+	if (fd >= 0)
+		close(fd);
 	pthread_mutex_unlock(&lock);
 	return res;
 }
-
 int
 mak4_notification_owner_image(const char *p)
 {
 	return (image_flags(p) & 1) != 0;
 }
-
 int
 mak4_status_client_image(const char *p)
 {
 	return (image_flags(p) & 2) != 0;
 }
-
 static void
 collect(CFMutableSetRef owners, int mask)
 {
 	struct proc_bsdinfo info;
 	char p[PROC_PIDPATHINFO_MAXSIZE];
-	pid_t *pids;
-	int b = proc_listpids(PROC_UID_ONLY, getuid(), NULL, 0), cnt, i;
+	pid_t *pids, self = getpid();
+	uid_t uid = getuid();
+	int b = proc_listpids(PROC_UID_ONLY, uid, NULL, 0), cnt, i;
 	if (b <= 0 || !(pids = malloc((size_t)b)))
 		return;
-	cnt = proc_listpids(PROC_UID_ONLY, getuid(), pids, b) /
-	      (int)sizeof(*pids);
+	cnt = proc_listpids(PROC_UID_ONLY, uid, pids, b) / (int)sizeof(*pids);
 	for (i = 0; i < cnt; i++) {
 		CFNumberRef v;
-		if (pids[i] <= 0 || pids[i] == getpid() ||
+		if (pids[i] <= 0 || pids[i] == self ||
 		    proc_pidinfo(pids[i], PROC_PIDTBSDINFO, 0, &info,
 		                 sizeof(info)) != sizeof(info) ||
-		    info.pbi_uid != getuid() ||
+		    info.pbi_uid != uid ||
 		    proc_pidpath(pids[i], p, sizeof(p)) <= 0 ||
 		    !(image_flags(p) & mask))
 			continue;
-		if ((v = CFNumberCreate(NULL, kCFNumberIntType, &pids[i]))) {
-			CFSetAddValue(owners, v);
-			CFRelease(v);
-		}
+		if ((v = CFNumberCreate(NULL, kCFNumberIntType, &pids[i])))
+			CFSetAddValue(owners, v), CFRelease(v);
 	}
 	free(pids);
 }
-
 void
 mak4_notification_owners(CFMutableSetRef o)
 {
 	collect(o, 1);
 }
-
 void
 mak4_status_client_owners(CFMutableSetRef o)
 {
 	collect(o, 2);
+}
+void
+mak4_status_image_owners(CFMutableSetRef o)
+{
+	collect(o, 3);
 }

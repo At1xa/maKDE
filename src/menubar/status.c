@@ -49,10 +49,13 @@
 #define A(p, v) mak4_assign((p), (v))
 #define G(d, k) mak4_get((d), k)
 #define P(d, k, v) mak4_put((d), k, (v))
+#define PSTR(d, k, s) P((d), (k), (s) ? (s) : STR(""))
 #define B(x) mak4_boolean(x)
 #define N(x) mak4_number(x)
 #define I(x) mak4_integer(x)
 #define U(x) mak4_u64(x)
+#define CNT(a) mak4_count(a)
+#define AT(a, i) mak4_at((a), (i))
 #define EQ(a, b) (!strcmp((a), (b)))
 #define IS(w, c) ((c) && (w) && MSG1(BOOL, (w), "isKindOfClass:", Class, (c)))
 #define GET(o, s) mak4_obj_getter((o), (s))
@@ -64,11 +67,26 @@
 #define MQ dispatch_get_main_queue()
 #define RL CFRunLoopGetMain()
 #define PF(v) MV1((v), "setPostsFrameChangedNotifications:", BOOL, YES)
+#define STR_TR(v, b) \
+        MV1((v), "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, (b))
+#define CST(s, a) MV1(CLS("NSLayoutConstraint"), (s), id, (a))
 #define DGE() dispatch_group_enter(mak4_calls())
 #define DGL() dispatch_group_leave(mak4_calls())
 #define DRECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
+#define SBW "NSStatusBarWindow"
+#define SIT "NSStatusItem"
+#define SSI "NSSceneStatusItem"
+#define LSI "NSLocalStatusItem"
+#define DWIN "MenuBarCore.DisplayItemAppKitWindow"
+#define FTL "setFrameTopLeftPoint:"
 #define MASK(t) (1ULL << (t))
-#define EMP(r) ((r).size.width <= 0 || (r).size.height <= 0)
+#define EMP(r) mak4_empty_rect(r)
+#define ALGN(p) ((p) && !((uintptr_t)(p) & 7))
+#define ASSOC(o, k) mak4_assoc((o), (k))
+#define SASSOC(o, k, v) mak4_setassoc((o), (k), (v))
+#define POD(o, k, T, c) ((T *)mak4_assoc_pod((o), (k), sizeof(T), (c)))
+#define RM_OBS(c, t) (MV1((c), "removeObserver:", id, (t)), --nobs)
+#define HK(c, s, e, m, f) { (c), (s), (e), (m), 0, (IMP)(f) }
 #define DT(e) ((struct entry *)((char *)(e) + e_off))
 #define CTRL(d) ((d)->btn ? (d)->btn : (d)->root)
 #define ITEM(e) mak4_ar(objc_loadWeakRetained((id *)&DT(e)->item))
@@ -76,9 +94,17 @@
 #define ECELL(d) ((d)->cell.width > 0 ? (d)->cell : (d)->pslot.size)
 #define PBASE(o, c) class_getMethodImplementation(pbase(o), (c))
 #define NEXT(h, c) mak4_addhook_next((h), (c))
-#define ASSOC(o, k) mak4_assoc((o), (k))
-#define SASSOC(o, k, v) mak4_setassoc((o), (k), (v))
+#define MH(k, c) NEXT(&modhk[k], (c))
+#define BH(k, c) NEXT(&bdhk[k], (c))
 #define NS_EV CLS("NSEvent")
+#define RTL(r) CGPointMake(CGRectGetMinX(r), CGRectGetMaxY(r))
+#define POS(x) (isfinite(x) && (x) > 0)
+#define ELIVE(e) ((e) && DT(e)->rast && DT(e)->svis && mak4_has(ents, (e)))
+#define SCU(w) (mak4_status_scene_window(w) && !mak4_status_scene_retired(w))
+#define INVPUB() (awid = -1, A(&psurfs, 0), schedlay())
+#define NC_POST(n, o, i)                                                   \
+        MSG3(void, mak4_nc(), "postNotificationName:object:userInfo:", id, \
+             (n), id, (o), id, (i))
 #define RETAG()                                                          \
         (mak4_status_banner_retire_guard(1), mak4_status_agent_retire(), \
          mak4_status_banner_retire_guard(0))
@@ -92,7 +118,6 @@
         (MACH_PORT_VALID(*(p)) ?                                            \
                  (mach_port_deallocate(mach_task_self(), *(p)), *(p) = 0) : \
                  (*(p) = 0))
-#define RSTR(v) (mak4_responds((v), "mak4PanelDraws:"))
 #define K_RET S("mak4MenubarStatusRetire")
 #define K_WL S("mak4WindowlessTray")
 #define LD 1
@@ -112,11 +137,19 @@
 #define OD 25
 #define OU 26
 #define OGR 27
+#define M_LR (MASK(LD) | MASK(RD))
+#define M_DN (M_LR | MASK(OD))
+#define M_EE (MASK(ENT) | MASK(EXT))
+#define M_CLK (M_DN | MASK(LU) | MASK(RU) | MASK(OU))
+#define M_KEY (MASK(KD_) | MASK(KU_) | MASK(FLG))
+#define M_UP \
+        (MASK(LU) | MASK(LGR) | MASK(RU) | MASK(RGR) | MASK(OU) | MASK(OGR))
 #define EB_BTN 0
 #define EB_RT 1
 #define EB_IT 2
 #define EB_WN 3
 #define EB_ID 4
+#define EB_CELL 5
 #define SH_ND 0
 #define SH_NDR 1
 #define SH_LF 2
@@ -308,23 +341,15 @@ vec_grow(void **p, size_t *cap, size_t n, size_t esz)
 		return 0;
 	return *p = nr, *cap = nc, 1;
 }
-static int
-assoc_get_pod(id o, const void *k, void *out, size_t sz)
+static CGFloat
+popup_edge(const struct entry *d, CGRect scr, int *top_out)
 {
-	CFDataRef d = o ? (CFDataRef)mak4_assoc(o, k) : NULL;
-	if (!d || CFGetTypeID(d) != CFDataGetTypeID() ||
-	    (size_t)CFDataGetLength(d) != sz)
-		return memset(out, 0, sz), 0;
-	return memcpy(out, CFDataGetBytePtr(d), sz), 1;
-}
-static void
-assoc_set_pod(id o, const void *k, const void *v, size_t sz)
-{
-	CFDataRef d =
-		v ? CFDataCreate(NULL, (const UInt8 *)v, (CFIndex)sz) : NULL;
-	mak4_setassoc(o, k, (id)d);
-	if (d)
-		CFRelease(d);
+	int top = CGRectGetMidY(d->pslot) >= CGRectGetMidY(scr);
+	if (top_out)
+		*top_out = top;
+	return !isnan(d->pedge) ? d->pedge :
+	                          (top ? CGRectGetMinY(d->pslot) :
+	                                 CGRectGetMaxY(d->pslot));
 }
 static void
 clear_pentry(id e)
@@ -332,10 +357,36 @@ clear_pentry(id e)
 	if (e && mak4_ar(objc_loadWeakRetained(&pentry)) == e)
 		objc_storeWeak(&pentry, 0);
 }
+static void
+rl_run(void (^blk)(void))
+{
+	DGE();
+	CFRunLoopPerformBlock(RL, kCFRunLoopCommonModes, ^{
+	  blk(), DGL();
+	});
+	CFRunLoopWakeUp(RL);
+}
+static id
+tray_msg(id sfs)
+{
+	id bd = mak4_dict();
+	return P(bd, "pid", I(getpid())), P(bd, "surfaces", sfs),
+	       mak4_remote_encode(bd);
+}
+static Class
+mk_cls(Class *sl, const char *sup, const char *pfx, size_t iv,
+       const struct mak4_method_spec *sp, size_t n, ptrdiff_t *off)
+{
+	char nm[64];
+	if (!*sl)
+		snprintf(nm, sizeof(nm), "%s_%p", pfx, (const void *)sl),
+			*sl = mak4_define_class_spec(sup, nm, iv, sp, n, off);
+	return *sl;
+}
 static long
 ewinnum(id e)
 {
-	long w = DT(e)->orig ? ML(DT(e)->orig, "windowNumber") : 0;
+	long w = mak4_winnum(DT(e)->orig);
 	return w > 0 ? w : 0;
 }
 static uint64_t
@@ -364,17 +415,10 @@ e_new(void)
 {
 	static const struct mak4_method_spec sp[1] = { { (IMP)e_dealloc,
 	                                                 "dealloc" } };
-	char nm[64];
 	id e;
-	if (!e_cls) {
-		snprintf(nm, sizeof(nm), "MAK4StatusEntry_%p",
-		         (const void *)&e_cls);
-		if (!(e_cls = mak4_define_class_spec("NSObject", nm,
-		                                     sizeof(struct entry), sp,
-		                                     1, &e_off)))
-			return 0;
-	}
-	if (!(e = MID((id)e_cls, "alloc")))
+	if (!mk_cls(&e_cls, "NSObject", "MAK4StatusEntry",
+	            sizeof(struct entry), sp, 1, &e_off) ||
+	    !(e = MID((id)e_cls, "alloc")))
 		return 0;
 	return e_live++,
 	       (e = MID(e, "init")) ? (DT(e)->pedge = NAN, mak4_ar(e)) : 0;
@@ -382,18 +426,18 @@ e_new(void)
 static id
 eby(int m, id o, uint64_t idv)
 {
-	unsigned long i, n = mak4_count(ents);
-	id e;
-	struct entry *d;
+	unsigned long i, n;
 	if (m != EB_ID && !o)
 		return 0;
-	for (i = 0; i < n; i++) {
-		e = mak4_at(ents, i), d = DT(e);
+	for (i = 0, n = CNT(ents); i < n; i++) {
+		id e = AT(ents, i);
+		struct entry *d = DT(e);
 		if ((m == EB_BTN && d->btn == o && d->rast) ||
 		    (m == EB_RT && d->root == o && d->rast) ||
 		    (m == EB_IT && ITEM(e) == o) ||
 		    (m == EB_WN && d->orig == o) ||
-		    (m == EB_ID && IDV(e) == idv))
+		    (m == EB_ID && IDV(e) == idv) ||
+		    (m == EB_CELL && d->btn && MID(d->btn, "cell") == o))
 			return e;
 	}
 	return 0;
@@ -475,16 +519,6 @@ v_ent(id v)
 	               0 :
 	               rowner(v);
 }
-static id
-vroot(id v, CGRect *sl)
-{
-	id e = v_ent(v);
-	if (!e)
-		return 0;
-	if (sl)
-		*sl = dslot(e);
-	return DT(e)->root;
-}
 static void
 vmark(id v)
 {
@@ -493,7 +527,6 @@ vmark(id v)
 	if (d && !d->pdr && !d->dirty)
 		d->dirty = YES, schedlay();
 }
-
 static void
 v_nd(id s, SEL c, BOOL v)
 {
@@ -511,7 +544,7 @@ vscr(id s)
 {
 	id w;
 	return !rndr && (!(w = MID(s, "window")) ||
-	                 ML(w, "windowNumber") == -1 || vroot(s, NULL));
+	                 ML(w, "windowNumber") == -1 || v_ent(s));
 }
 static void
 v_lock(id s, SEL c)
@@ -545,22 +578,18 @@ v_unlock(id s, SEL c)
 		CGContextRestoreGState(sctx);
 	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
 }
-static BOOL
-v_yes(id a, SEL s)
-{
-	return (void)a, (void)s, YES;
-}
-static BOOL
-v_no(id a, SEL s)
-{
-	return (void)a, (void)s, NO;
-}
+#define BOOLIMP(f, v)                         \
+        static BOOL f(id a, SEL s)            \
+        {                                     \
+                return (void)a, (void)s, (v); \
+        }
+BOOLIMP(v_yes, YES)
+BOOLIMP(v_no, NO)
 static void
 v_agone(id a, SEL s)
 {
 	MSUPER(void, a, C("NSWindow"), s), a_live--;
 }
-
 static id
 pop_detach(id pop)
 {
@@ -568,23 +597,26 @@ pop_detach(id pop)
 	   pa = pop ? ASSOC(pop, &pankey) : nil,
 	   en = pop && pops ? MGET(pops, pop) : nil;
 	if (tk)
-		MV1(mak4_nc(), "removeObserver:", id, tk), --nobs,
-			SASSOC(pop, &pkkey, nil);
+		RM_OBS(mak4_nc(), tk), SASSOC(pop, &pkkey, nil);
 	if (pa)
 		MV1(pop, "setAnimates:", BOOL, mak4_flag(pa)),
 			SASSOC(pop, &pankey, nil);
 	if (pop && pops)
-		MV1(pops, "removeObjectForKey:", id, pop);
+		mak4_del(pops, pop);
 	return en;
 }
 static CGRect
-anchor_rect(id rt, CGRect sl)
+vslot(id rt, CGRect sl, id *an_out)
 {
-	id e = rowner(rt);
+	id e = rowner(rt), an = ancs ? MGET(ancs, rt) : 0;
 	struct entry *d = e ? DT(e) : NULL;
 	if (ploc == MAK4_PANEL_LOCATION_BOTTOM && d && !isnan(d->pedge) &&
 	    d->pedge > CGRectGetMaxY(sl))
 		sl.size.height = d->pedge - sl.origin.y;
+	if (an && !EMP(sl) && !CGRectEqualToRect(mak4_frame(an), sl))
+		MV2(an, "setFrame:display:", CGRect, sl, BOOL, NO);
+	if (an_out)
+		*an_out = an;
 	return sl;
 }
 static void
@@ -595,70 +627,60 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 		{ (IMP)v_no, "canBecomeKeyWindow" },
 		{ (IMP)v_agone, "dealloc" },
 	};
-	id rt, an, e, tok;
+	id rt, an = 0, e, tok;
 	struct entry *d;
 	CGRect sl;
-	char nm[64];
-	if ((rt = vroot(v, &sl))) {
-		if (EMP(sl))
+	mak4_status_compact_cancel();
+	if (!(e = v_ent(v)))
+		goto orig;
+	d = DT(e), rt = d->root, sl = dslot(e);
+	if (EMP(sl))
+		return;
+	sl = vslot(rt, sl, &an);
+	if (!an) {
+		if (!mk_cls(&a_cls, "NSWindow", "MAK4StatusAnchor", 0, asp, 3,
+		            NULL) ||
+		    !(an = MID((id)a_cls, "alloc")))
 			return;
-		sl = anchor_rect(rt, sl), e = rowner(rt), d = e ? DT(e) : NULL;
-		if ((an = MGET(ancs, rt))) {
-			if (!CGRectEqualToRect(mak4_frame(an), sl))
-				MV2(an, "setFrame:display:", CGRect, sl, BOOL,
-				    NO);
-		} else {
-			if (!a_cls) {
-				snprintf(nm, sizeof(nm), "MAK4StatusAnchor_%p",
-				         (const void *)&a_cls);
-				if (!(a_cls = mak4_define_class_spec(
-					      "NSWindow", nm, 0, asp, 3,
-					      NULL)))
-					return;
-			}
-			if (!(an = MID((id)a_cls, "alloc")))
-				return;
-			a_live++;
-			if (!(an = MSG4(id, an,
-			                "initWithContentRect:styleMask:"
-			                "backing:defer:",
-			                CGRect, sl, unsigned long, 0UL,
-			                unsigned long, 2UL, BOOL, YES)))
-				return;
-			MV1(an, "setReleasedWhenClosed:", BOOL, NO),
-				mak4_set(ancs, rt, an), CFRelease(an);
-		}
-		MV1(an, "setLevel:", long, (long)(kCGStatusWindowLevel + 2));
-		if (e && d && d->rast && !ASSOC(s, &pkkey)) {
-			SASSOC(s, &pankey, B(MB(s, "animates"))),
-				MV1(s, "setAnimates:", BOOL, NO);
-			d->popc++, d->open = YES, setact(e, 1);
-			if (!pops)
-				A(&pops, WM);
-			mak4_set(pops, s, e);
-			if ((tok = mak4_addobs(
-				     mak4_nc(), NSPopoverDidCloseNotification,
-				     s, 0, ^(id n) {
-				       id en = pop_detach(MID(n, "object"));
-				       struct entry *ed;
-				       if (!en || !ents || !mak4_has(ents, en))
-					       return;
-				       ed = DT(en), ed->popc -= !!ed->popc,
-				       ed->open = ed->popc > 0;
-				       if (inst && !ed->open)
-					       ed->hov = ed->svis &&
-					                 CGRectContainsPoint(
-								 ed->pslot,
-								 MLOC()),
-					       setact(en, ed->hov);
-				     })))
-				SASSOC(s, &pkkey, tok), ++nobs;
-		}
-		r = MSG2(CGRect, v, "convertRect:toView:", CGRect, r, id, rt);
-		if (ploc == MAK4_PANEL_LOCATION_BOTTOM)
-			r.origin.y = 0, r.size.height = sl.size.height;
-		v = MID(an, "contentView");
+		a_live++;
+		if (!(an = MSG4(id, an,
+		                "initWithContentRect:styleMask:backing:defer:",
+		                CGRect, sl, unsigned long, 0UL, unsigned long,
+		                2UL, BOOL, YES)))
+			return;
+		MV1(an, "setReleasedWhenClosed:", BOOL, NO),
+			mak4_set(ancs, rt, an), CFRelease(an);
 	}
+	MV1(an, "setLevel:", long, (long)(kCGStatusWindowLevel + 2));
+	if (d->rast && !ASSOC(s, &pkkey)) {
+		SASSOC(s, &pankey, B(MB(s, "animates"))),
+			MV1(s, "setAnimates:", BOOL, NO);
+		d->popc++, d->open = YES, setact(e, 1);
+		if (!pops)
+			A(&pops, WM);
+		mak4_set(pops, s, e);
+		if ((tok = mak4_addobs(
+			     mak4_nc(), NSPopoverDidCloseNotification, s, 0,
+			     ^(id n) {
+			       id en = pop_detach(MID(n, "object"));
+			       struct entry *ed;
+			       if (!en || !mak4_has(ents, en))
+				       return;
+			       ed = DT(en), ed->popc -= !!ed->popc,
+			       ed->open = ed->popc > 0;
+			       if (inst && !ed->open)
+				       ed->hov = ed->svis &&
+				                 CGRectContainsPoint(ed->pslot,
+				                                     MLOC()),
+				       setact(en, ed->hov);
+			     })))
+			SASSOC(s, &pkkey, tok), ++nobs;
+	}
+	r = MSG2(CGRect, v, "convertRect:toView:", CGRect, r, id, rt);
+	if (ploc == MAK4_PANEL_LOCATION_BOTTOM)
+		r.origin.y = 0, r.size.height = sl.size.height;
+	v = MID(an, "contentView");
+orig:
 	if (ploc == MAK4_PANEL_LOCATION_BOTTOM && edge == 1)
 		edge = 3;
 	((void (*)(id, SEL, CGRect, id, unsigned long))sths[SH_POP].original)(
@@ -667,28 +689,19 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 static BOOL
 v_mpop(id s, SEL c, id it, CGPoint pt, id v)
 {
-	id rt, e;
-	CGRect sl;
-	if (inst && v && !MID(v, "window") && (rt = vroot(v, &sl)) &&
-	    (e = rowner(rt)) && DT(e)->svis && present(e, s))
+	id e;
+	if (inst && v && !MID(v, "window") && (e = v_ent(v)) && DT(e)->svis &&
+	    present(e, s))
 		return YES;
 	return ((BOOL (*)(id, SEL, id, CGPoint, id))sths[SH_MPOP].original)(
 		s, c, it, pt, v);
-}
-static void
-vslot(id rt, CGRect sl)
-{
-	id an = ancs ? MGET(ancs, rt) : 0;
-	sl = anchor_rect(rt, sl);
-	if (an && !EMP(sl) && !CGRectEqualToRect(mak4_frame(an), sl))
-		MV2(an, "setFrame:display:", CGRect, sl, BOOL, NO);
 }
 static id
 vstr(id rt, const char *nm)
 {
 	SEL s = S(nm);
 	id v = mak4_responds(rt, nm) ? ((id (*)(id, SEL))objc_msgSend)(rt, s) :
-	                               mak4_assoc(rt, s);
+	                               ASSOC(rt, s);
 	return K(v, "NSString") ? v : 0;
 }
 static void
@@ -717,32 +730,18 @@ setpdr(id e, BOOL dr)
 	d->pdr = dr;
 	if (dr)
 		DS(&d->px_s);
-	if (RSTR(d->root))
-		((void (*)(id, SEL, BOOL))objc_msgSend)(
-			d->root, S("mak4PanelDraws:"), dr);
+	if (mak4_responds(d->root, "mak4PanelDraws:"))
+		MV1(d->root, "mak4PanelDraws:", BOOL, dr);
 	if (!dr)
 		d->dirty = YES, schedlay();
 }
-static void
-setslot(id e, CGRect f)
-{
-	struct entry *d = DT(e);
-	if (EMP(f))
-		return;
-	d->pslot = f;
-	if (d->lc || d->ret)
-		mak4_status_lifecycle_place(ITEM(e), f);
-	if (d->rast && !d->scene)
-		vslot(d->root, dslot(e));
-}
-
 static int
 inband(CGPoint pt)
 {
 	id ls = mak4_screens();
-	unsigned long i, n = mak4_count(ls);
-	for (i = 0; i < n; i++) {
-		id scr = mak4_at(ls, i);
+	unsigned long i, n;
+	for (i = 0, n = CNT(ls); i < n; i++) {
+		id scr = AT(ls, i);
 		CGRect f = mak4_frame(scr);
 		if (CGRectContainsPoint(f, pt)) {
 			int flt = pflt && !mak4_native_fullscreen(
@@ -821,9 +820,9 @@ pdone(struct pctx *p)
 			if (MSG(short, ev, "subtype") != wsub ||
 			    ML(ev, "data1") != (long)&trk)
 				mak4_add(oth, ev);
-		for (i = mak4_count(oth); i > 0; i--)
-			MV2(NSApp, "postEvent:atStart:", id,
-			    mak4_at(oth, i - 1), BOOL, YES);
+		for (i = CNT(oth); i > 0; i--)
+			MV2(NSApp, "postEvent:atStart:", id, AT(oth, i - 1),
+			    BOOL, YES);
 	}
 	--trk.d, CFRelease(p->e);
 	if (p->ent)
@@ -841,11 +840,8 @@ present(id e, id pop)
 	int top;
 	if (!m || !d->rast || trk.n >= 16)
 		return 0;
-	scr = mak4_frame(sscr(e)),
-	top = CGRectGetMidY(bar) >= CGRectGetMidY(scr);
-	ed = !isnan(d->pedge) ?
-	             d->pedge :
-	             (top ? CGRectGetMinY(bar) : CGRectGetMaxY(bar));
+	mak4_status_compact_cancel();
+	scr = mak4_frame(sscr(e)), ed = popup_edge(d, scr, &top);
 	++trk.d, trk.e[trk.n] = (id)CFRetain(e), trk.m[trk.n] = 0;
 	A(&trk.m[trk.n++], m), d->open = YES, setact(e, 1);
 	{
@@ -857,7 +853,6 @@ present(id e, id pop)
 	}
 	return 1;
 }
-
 static Class
 pbase(id o)
 {
@@ -872,9 +867,8 @@ sopen(id e, BOOL on)
 {
 	if (!e)
 		return on;
-	if (!on && DT(e)->popc)
-		return DT(e)->open = YES, setact(e, 1), NO;
-	return DT(e)->open = on, setact(e, on || DT(e)->hov), NO;
+	DT(e)->open = on || DT(e)->popc > 0;
+	return setact(e, DT(e)->open || DT(e)->hov), NO;
 }
 static void
 pact(id s, SEL c, id a)
@@ -900,27 +894,15 @@ pchl(id s, SEL c, BOOL on, CGRect f, id v)
 	on = sopen(eby(EB_BTN, v, 0), on);
 	((void (*)(id, SEL, BOOL, CGRect, id))PBASE(s, c))(s, c, on, f, v);
 }
-static long
-psendact(id s, SEL c, unsigned long long m)
-{
-	id e = eby(EB_BTN, s, 0);
-	long r = ((sa_fn)PBASE(s, c))(s, c, m);
-	if (e)
-		DT(e)->amask = m, DT(e)->has_amask = 1;
-	return r;
-}
-static long
-pcsendact(id s, SEL c, unsigned long long m)
-{
-	unsigned long i, n;
-	long r = ((sa_fn)PBASE(s, c))(s, c, m);
-	for (i = 0, n = mak4_count(ents); i < n; i++) {
-		struct entry *d = DT(mak4_at(ents, i));
-		if (d->btn && MID(d->btn, "cell") == s)
-			return d->amask = m, d->has_amask = 1, r;
-	}
-	return r;
-}
+#define PSEND(f, mode)                                                      \
+        static long f(id s, SEL c, unsigned long long m)                    \
+        {                                                                   \
+                id e = eby((mode), s, 0);                                   \
+                long r = ((sa_fn)PBASE(s, c))(s, c, m);                     \
+                return e ? (DT(e)->amask = m, DT(e)->has_amask = 1, r) : r; \
+        }
+PSEND(psendact, EB_BTN)
+PSEND(pcsendact, EB_CELL)
 static Class
 mkproxy(Class t, int cell)
 {
@@ -956,18 +938,17 @@ ibg(id s, SEL c, CGRect r, BOOL hl)
 		hl = DT(e)->open != hl ? sopen(e, hl) : NO;
 	((void (*)(id, SEL, CGRect, BOOL))sths[SH_BG].original)(s, c, r, hl);
 }
-
 static id
 natitem(id w, id *btn, int rep)
 {
 	Class rc = C("NSStatusBarContentView"), bc = C("NSStatusBarButton");
 	id rt = MID(w, "contentView"), wr, cd, it;
 	if (!rc || !bc || !rt || object_getClass(rt) != rc ||
-	    mak4_count(MID(rt, "subviews")) != 1)
+	    CNT(MID(rt, "subviews")) != 1)
 		return 0;
 	wr = MID(MID(rt, "subviews"), "firstObject");
 	if (object_getClass(wr) != C("NSView") ||
-	    mak4_count(MID(wr, "subviews")) != 1)
+	    CNT(MID(wr, "subviews")) != 1)
 		return 0;
 	cd = MID(MID(wr, "subviews"), "firstObject");
 	if (rep && IS(cd, bc) && mak4_has(prxs, (id)object_getClass(cd)))
@@ -1000,35 +981,12 @@ custitem(id w)
 	               it :
 	               0;
 }
-static int
-ancd(id e, CGPoint pt, CGFloat h)
-{
-	struct entry *d;
-	CGFloat lo, hi;
-	if (!e || !(d = DT(e))->rast || !d->svis || !mak4_has(ents, e))
-		return 0;
-	lo = CGRectGetMinY(d->pslot) - 8, hi = CGRectGetMaxY(d->pslot) + 8;
-	return (pt.y >= lo && pt.y <= hi) ||
-	       (h > 0 && pt.y - h >= lo && pt.y - h <= hi);
-}
 static void
 expopen(id e, BOOL open)
 {
 	struct entry *d = e ? DT(e) : NULL;
 	if (d && d->ap && EQ(d->ap, "controlcenter") && d->open != open)
 		d->open = open, schedlay();
-}
-static int
-mod_unsettled(struct PopupMargin m, CGSize sz, double extra_top)
-{
-	double dt;
-	if (extra_top > 0.5 && m.top >= extra_top - 0.5)
-		dt = fmin(extra_top, m.top), m.top -= dt, sz.height -= dt;
-	return m.top < -0.5 || m.bottom < -0.5 || m.left < -0.5 ||
-	       m.right < -0.5 ||
-	       (sz.height > 0 && (m.top > fmax(64.0, sz.height * 0.12) ||
-	                          sz.height - m.top - m.bottom < 40.0)) ||
-	       (sz.width > 0 && sz.width - m.left - m.right < 40.0);
 }
 static id
 pget(void)
@@ -1048,60 +1006,57 @@ mod_is_bottom(id w)
 	                                  CGRectGetMidY(mak4_frame(sscr(e))) :
 	                          ploc == MAK4_PANEL_LOCATION_BOTTOM;
 }
-static double
+static void
 mod_sync_top_pad(id w, int force_restore)
 {
-	struct mod_top_pad st;
+	struct mod_top_pad *st = POD(w, &tpkey, struct mod_top_pad, 0);
 	void *owner = NULL, *pc, *mod;
 	double *topp, target;
-	int had = assoc_get_pod(w, &tpkey, &st, sizeof(st)), is_bento;
-	if (force_restore && !had)
-		return 0.0;
+	int is_bento, dirty = 0;
+	if (force_restore && !st)
+		return;
 	if (!cc_pad.ok || !w ||
 	    !(owner = cc_pad.weak_load((char *)w + cc_pad.win_owner)) ||
-	    ((uintptr_t)owner & 7) ||
+	    !ALGN(owner) ||
 	    !is_sub(object_getClass((id)owner), cc_pad.mc_cls) ||
 	    malloc_size(owner) < (size_t)cc_pad.mc_pc + sizeof(void *) ||
 	    malloc_size(owner) < (size_t)cc_pad.mc_mod + sizeof(void *) ||
-	    !(pc = *(void **)((char *)owner + cc_pad.mc_pc)) ||
-	    ((uintptr_t)pc & 7) ||
+	    !(pc = *(void **)((char *)owner + cc_pad.mc_pc)) || !ALGN(pc) ||
 	    !is_sub(object_getClass((id)pc), cc_pad.mpc_cls) ||
 	    malloc_size(pc) < (size_t)cc_pad.mpc_insets + 32) {
-		if (owner)
-			cc_pad.swift_rel(owner);
 		if (force_restore)
-			assoc_set_pod(w, &tpkey, NULL, 0);
-		return st.active ? st.extra_top : 0.0;
+			SASSOC(w, &tpkey, nil);
+		goto out;
 	}
 	mod = *(void **)((char *)owner + cc_pad.mc_mod);
 	topp = (double *)((char *)pc + cc_pad.mpc_insets);
-	is_bento = mod && !((uintptr_t)mod & 7) &&
-	           is_sub(object_getClass((id)mod), cc_pad.bb_cls);
+	is_bento =
+		ALGN(mod) && is_sub(object_getClass((id)mod), cc_pad.bb_cls);
 	if (!force_restore && inst && mod_is_bottom(w)) {
 		target = popup_top_pad_target(is_bento, *topp);
-		if (!st.active || fabs(*topp - target) > 0.5)
-			st = (struct mod_top_pad){ *topp, target - *topp, 1 },
-			*topp = target,
-			assoc_set_pod(w, &tpkey, &st, sizeof(st)),
-			MV1(MID(w, "contentView"), "setNeedsLayout:", BOOL,
-			    YES);
-	} else if (st.active) {
-		if (fabs(*topp - st.orig_top) > 0.5)
-			*topp = st.orig_top, MV1(MID(w, "contentView"),
-			                         "setNeedsLayout:", BOOL, YES);
-		st = (struct mod_top_pad){ 0 };
-		assoc_set_pod(w, &tpkey, NULL, 0);
-	} else if (force_restore) {
-		assoc_set_pod(w, &tpkey, NULL, 0);
+		if (!st || !st->active || fabs(*topp - target) > 0.5) {
+			if ((st = POD(w, &tpkey, struct mod_top_pad, 1)))
+				*st = (struct mod_top_pad){ *topp,
+				                            target - *topp,
+				                            1 };
+			*topp = target, dirty = 1;
+		}
+	} else if ((st && st->active) || force_restore) {
+		if (st && st->active && fabs(*topp - st->orig_top) > 0.5)
+			*topp = st->orig_top, dirty = 1;
+		SASSOC(w, &tpkey, nil);
 	}
-	return cc_pad.swift_rel(owner), st.active ? st.extra_top : 0.0;
+	if (dirty)
+		MV1(MID(w, "contentView"), "setNeedsLayout:", BOOL, YES);
+out:
+	if (owner)
+		cc_pad.swift_rel(owner);
 }
 static void
 bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 {
-	struct bd_state st;
-	int had = assoc_get_pod(s, &bdkey, &st, sizeof(st)), flips = 0, y_up,
-	    do_ext = 0;
+	struct bd_state *st = POD(s, &bdkey, struct bd_state, 0);
+	int flips = 0, y_up, do_ext = 0;
 	id p, r = s, ks, w, cv, sv;
 	unsigned long i, n;
 	double ext;
@@ -1113,50 +1068,45 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 	y_up = !(flips & 1);
 	if (inst) {
 		do_ext = ploc == MAK4_PANEL_LOCATION_BOTTOM;
-		if (mods)
-			for (ks = MKEYS(mods), i = 0, n = mak4_count(ks);
-			     i < n; i++) {
-				w = mak4_at(ks, i), cv = MID(w, "contentView");
-				sv = cv ? MID(cv, "superview") : nil;
-				if ((cv && MID(cv, "layer") == r) ||
-				    (sv && MID(sv, "layer") == r)) {
-					do_ext = mod_is_bottom(w);
-					break;
-				}
+		for (ks = mods ? MKEYS(mods) : 0, i = 0, n = CNT(ks); i < n;
+		     i++) {
+			w = AT(ks, i), cv = MID(w, "contentView");
+			sv = cv ? MID(cv, "superview") : nil;
+			if ((cv && MID(cv, "layer") == r) ||
+			    (sv && MID(sv, "layer") == r)) {
+				do_ext = mod_is_bottom(w);
+				break;
 			}
+		}
 	}
 	ext = do_ext ? 30.0 : 0.0;
-	if (lay) {
-		if ((!had && ext == 0.0) ||
-		    (had && fabs(ext - st.applied_ext) <= 0.5 &&
-		     y_up == st.applied_up))
-			return;
-		if (!had)
-			st.raw_bounds = mak4_bounds(s),
-			st.raw_pos = MSG(CGPoint, s, "position"),
-			st.has_bounds = st.has_pos = 1;
-	}
+	if (lay && ((!st && ext == 0.0) ||
+	            (st && fabs(ext - st->applied_ext) <= 0.5 &&
+	             y_up == st->applied_up)))
+		return;
+	if (!st && !(st = POD(s, &bdkey, struct bd_state, 1)))
+		return;
 	if (nb)
-		st.raw_bounds = *nb, st.has_bounds = 1;
+		st->raw_bounds = *nb, st->has_bounds = 1;
 	if (np)
-		st.raw_pos = *np, st.has_pos = 1;
+		st->raw_pos = *np, st->has_pos = 1;
+	bnd = st->has_bounds ? st->raw_bounds : mak4_bounds(s);
+	pos = st->has_pos ? st->raw_pos : MSG(CGPoint, s, "position");
+	if (lay)
+		st->raw_bounds = bnd, st->raw_pos = pos,
+		st->has_bounds = st->has_pos = 1;
 	if (bds)
 		mak4_add(bds, s);
-	bnd = st.has_bounds ? st.raw_bounds : mak4_bounds(s);
-	pos = st.has_pos ? st.raw_pos : MSG(CGPoint, s, "position");
-	if (lay && !st.has_pos)
-		st.raw_pos = pos, st.has_pos = 1;
 	popup_backdrop_extend(bnd, pos, MSG(CGPoint, s, "anchorPoint"), ext,
 	                      y_up, &eb, &ep);
-	st.applied_ext = ext, st.applied_up = y_up;
-	assoc_set_pod(s, &bdkey, &st, sizeof(st));
+	st->applied_ext = ext, st->applied_up = y_up;
 	if (lay)
 		mak4_tx_begin();
 	bd_in++;
-	if ((nb || lay) && (bimp = NEXT(&bdhk[BH_BND], S("setBounds:"))))
+	if ((nb || lay) && (bimp = BH(BH_BND, S("setBounds:"))))
 		((void (*)(id, SEL, CGRect))bimp)(s, S("setBounds:"), eb);
-	if ((np || lay || (nb && st.has_pos)) &&
-	    (pimp = NEXT(&bdhk[BH_POS], S("setPosition:"))))
+	if ((np || lay || (nb && st->has_pos)) &&
+	    (pimp = BH(BH_POS, S("setPosition:"))))
 		((void (*)(id, SEL, CGPoint))pimp)(s, S("setPosition:"), ep);
 	bd_in--;
 	if (lay)
@@ -1165,17 +1115,15 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 static void
 bd_setbounds(id s, SEL c, CGRect b)
 {
-	if (bd_in || MID(s, "modelLayer") != s)
-		((void (*)(id, SEL, CGRect))NEXT(&bdhk[BH_BND], c))(s, c, b);
-	else
+	bd_in || MID(s, "modelLayer") != s ?
+		((void (*)(id, SEL, CGRect))BH(BH_BND, c))(s, c, b) :
 		bd_apply(s, &b, NULL, 0);
 }
 static void
 bd_setpos(id s, SEL c, CGPoint p)
 {
-	if (bd_in || MID(s, "modelLayer") != s)
-		((void (*)(id, SEL, CGPoint))NEXT(&bdhk[BH_POS], c))(s, c, p);
-	else
+	bd_in || MID(s, "modelLayer") != s ?
+		((void (*)(id, SEL, CGPoint))BH(BH_POS, c))(s, c, p) :
 		bd_apply(s, NULL, &p, 0);
 }
 static void
@@ -1183,29 +1131,24 @@ bd_layout(id s, SEL c)
 {
 	if (!bd_in && MID(s, "modelLayer") == s)
 		bd_apply(s, NULL, NULL, 1);
-	((void (*)(id, SEL))NEXT(&bdhk[BH_LAY], c))(s, c);
+	((void (*)(id, SEL))BH(BH_LAY, c))(s, c);
 }
 static void
 mod_clear_watch(id w)
 {
-	id a = w ? mak4_assoc(w, &wkey) : nil;
+	id a = w ? ASSOC(w, &wkey) : nil;
 	unsigned long i, n;
 	if (!a)
 		return;
-	for (i = 1, n = mak4_count(a); i < n; i++)
-		MV1(mak4_nc(), "removeObserver:", id, mak4_at(a, i)), --nobs;
-	mak4_setassoc(w, &wkey, nil);
+	for (i = 1, n = CNT(a); i < n; i++)
+		RM_OBS(mak4_nc(), AT(a, i));
+	SASSOC(w, &wkey, nil);
 }
 static void
 mod_repin(id win)
 {
-	CGRect wf;
-	if (!inst || !win || mod_in || !MB(win, "isVisible") ||
-	    !MGET(mods, win))
-		return;
-	wf = mak4_frame(win);
-	MV1(win, "setFrameTopLeftPoint:", CGPoint,
-	    CGPointMake(CGRectGetMinX(wf), CGRectGetMaxY(wf)));
+	if (inst && win && !mod_in && MB(win, "isVisible") && MGET(mods, win))
+		MV1(win, FTL, CGPoint, RTL(mak4_frame(win)));
 }
 static void
 mod_watch_content(id w, int settled)
@@ -1220,10 +1163,9 @@ mod_watch_content(id w, int settled)
 		return;
 	rt = MID(w, "contentView"), ss = rt ? MID(rt, "subviews") : nil;
 	b = rt ? mak4_bounds(rt) : CGRectZero;
-	for (i = 0, n = mak4_count(ss); i < n; i++) {
-		v = mak4_at(ss, i), f = mak4_frame(v);
-		if (MB(v, "isHidden") || MD(v, "alphaValue") <= 0 ||
-		    mak4_empty_rect(f))
+	for (i = 0, n = CNT(ss); i < n; i++) {
+		v = AT(ss, i), f = mak4_frame(v);
+		if (MB(v, "isHidden") || MD(v, "alphaValue") <= 0 || EMP(f))
 			continue;
 		area = f.size.width * f.size.height;
 		if (!CGRectEqualToRect(f, b) && CGRectContainsRect(b, f) &&
@@ -1235,8 +1177,8 @@ mod_watch_content(id w, int settled)
 	if (!(c = c_in ? c_in : (!settled ? (c_any ? c_any : rt) : nil)))
 		return;
 	tag = ((unsigned long long)(uintptr_t)c) | (settled ? 0ULL : 1ULL);
-	if ((prev = ASSOC(w, &wkey)) && mak4_count(prev) >= 1 &&
-	    mak4_u64v(mak4_at(prev, 0)) == tag)
+	if ((prev = ASSOC(w, &wkey)) && CNT(prev) >= 1 &&
+	    mak4_u64v(AT(prev, 0)) == tag)
 		return;
 	last = mak4_frame(c).size, mod_clear_watch(w), PF(c);
 	tok = mak4_addobs(mak4_nc(), NSViewFrameDidChangeNotification, c, 0,
@@ -1261,22 +1203,32 @@ mod_watch_content(id w, int settled)
 		wtok ? (mak4_add(a, wtok), ++nobs) : 0, SASSOC(w, &wkey, a);
 }
 static void
-mod_clear_hold(id w, int restore_alpha)
+mod_clear_hold(id w)
 {
 	id ah = w ? ASSOC(w, &phkey) : nil;
 	double a;
-	if (!ah)
-		return;
-	if (restore_alpha)
+	if (ah)
 		a = mak4_double(ah),
-		MV1(w, "setAlphaValue:", double, a > 0.0 ? a : 1.0);
-	SASSOC(w, &phkey, nil);
+		MV1(w, "setAlphaValue:", double, a > 0 ? a : 1),
+		SASSOC(w, &phkey, nil);
 }
 static void
 mod_reset(id w)
 {
-	mod_sync_top_pad(w, 1), mod_clear_hold(w, 1), mod_clear_watch(w);
-	assoc_set_pod(w, &pmkey, NULL, 0);
+	mod_sync_top_pad(w, 1), mod_clear_hold(w), mod_clear_watch(w);
+	SASSOC(w, &pmkey, nil);
+}
+static int
+mod_unsettled(struct PopupMargin m, CGSize sz, double extra_top)
+{
+	double dt;
+	if (extra_top > 0.5 && m.top >= extra_top - 0.5)
+		dt = fmin(extra_top, m.top), m.top -= dt, sz.height -= dt;
+	return m.top < -0.5 || m.bottom < -0.5 || m.left < -0.5 ||
+	       m.right < -0.5 ||
+	       (sz.height > 0 && (m.top > fmax(64.0, sz.height * 0.12) ||
+	                          sz.height - m.top - m.bottom < 40.0)) ||
+	       (sz.width > 0 && sz.width - m.left - m.right < 40.0);
 }
 static CGPoint
 bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
@@ -1284,12 +1236,13 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 	id pr = pget(), kn, rm, rw, e, inf;
 	CGRect nat, scr, wf;
 	struct PopupMargin m, cm;
-	struct mod_top_pad tp;
-	struct mod_margin mm;
-	CGFloat ed;
+	struct mod_top_pad *tp;
+	struct mod_margin *mm;
+	CGFloat ed, lo, hi;
 	double etop;
 	int laid, top, settled = 1, uns, hm;
 	struct entry *d;
+	mod_sync_top_pad(w, 0), mod_in++;
 	if (setp)
 		*setp = 1;
 	if (fr && pr && !DT(pr)->scene)
@@ -1299,7 +1252,7 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 		kn = pr, objc_storeWeak(&pentry, 0), mak4_set(mods, w, kn);
 	if (kn && DT(kn)->scene) {
 		if (!DT(kn)->svis)
-			return pt;
+			return mod_in--, pt;
 		if (MB(w, "isVisible"))
 			expopen(kn, YES);
 		e = kn;
@@ -1315,45 +1268,40 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 		pt.x += DT(rm)->pslot.origin.x - nat.origin.x,
 			pt.y += DT(rm)->pslot.origin.y - nat.origin.y;
 	e = kn ? 0 : pr;
-	if (ancd(e, pt, sz.height) ||
-	    (fr && e && !DT(e)->scene && CGRectIsEmpty(nat) && DT(e)->lc &&
-	     DT(e)->rast && DT(e)->svis && mak4_has(ents, e))) {
+	if (ELIVE(e) &&
+	    ((lo = CGRectGetMinY(DT(e)->pslot) - 8,
+	      hi = CGRectGetMaxY(DT(e)->pslot) + 8,
+	      (pt.y >= lo && pt.y <= hi) ||
+	              (sz.height > 0 && pt.y - sz.height >= lo &&
+	               pt.y - sz.height <= hi)) ||
+	     (fr && !DT(e)->scene && CGRectIsEmpty(nat) && DT(e)->lc))) {
 		objc_storeWeak(&pentry, 0), mak4_set(mods, w, e);
 		inf = mak4_dict();
 		P(inf, "expander",
 		  B(mak4_eqs(MID(ITEM(e), "autosaveName"), "BentoBox")));
-		MSG3(void, mak4_nc(),
-		     "postNotificationName:object:userInfo:", id,
-		     STR("org.mak4.tray.popup-window"), id, w, id, inf);
-	} else if (!(e = kn) || !(d = DT(e))->rast || !d->svis ||
-	           !mak4_has(ents, e)) {
-		return pt;
+		NC_POST(STR("org.mak4.tray.popup-window"), w, inf);
+	} else if (!ELIVE((e = kn))) {
+		return mod_in--, pt;
 	}
 place:
 	d = DT(e), scr = mak4_frame(sscr(e)), m = mak4_popup_content(w, &laid);
-	etop = assoc_get_pod(w, &tpkey, &tp, sizeof(tp)) && tp.active ?
-	               tp.extra_top :
-	               0.0;
-	top = CGRectGetMidY(d->pslot) >= CGRectGetMidY(scr);
-	ed = !isnan(d->pedge) ?
-	             d->pedge :
-	             (top ? CGRectGetMinY(d->pslot) : CGRectGetMaxY(d->pslot));
+	tp = POD(w, &tpkey, struct mod_top_pad, 0);
+	etop = tp && tp->active ? tp->extra_top : 0.0;
+	ed = popup_edge(d, scr, &top);
 	wf = mak4_frame(w), uns = !laid || mod_unsettled(m, sz, etop);
-	hm = (assoc_get_pod(w, &pmkey, &mm, sizeof(mm)) &&
-	      mm.tag == (uintptr_t)e) ?
-	             (cm = mm.m, 1) :
+	mm = POD(w, &pmkey, struct mod_margin, 0);
+	hm = mm && mm->tag == (uintptr_t)e ? (cm = mm->m, 1) :
 	     d->has_mod_m && CGSizeEqualToSize(sz, d->mod_msz) ?
-	             (cm = d->mod_m, 1) :
-	             0;
+	                                     (cm = d->mod_m, 1) :
+	                                     0;
 	if (uns && MB(w, "isVisible") && hm) {
 		if (CGSizeEqualToSize(sz, wf.size))
-			return CGPointMake(CGRectGetMinX(wf),
-			                   CGRectGetMaxY(wf));
+			return mod_in--, RTL(wf);
 		m = cm;
 	}
 	if (!uns) {
-		mm = (struct mod_margin){ m, (uintptr_t)e };
-		assoc_set_pod(w, &pmkey, &mm, sizeof(mm));
+		if ((mm = POD(w, &pmkey, struct mod_margin, 1)))
+			*mm = (struct mod_margin){ m, (uintptr_t)e };
 		d->mod_m = m, d->mod_msz = sz, d->has_mod_m = 1;
 	} else {
 		settled = 0;
@@ -1363,15 +1311,7 @@ place:
 			m = cm;
 	}
 	top &&settled ? mod_clear_watch(w) : mod_watch_content(w, settled);
-	return popup_place(d->pslot, ed, scr, sz, m, d->psp);
-}
-static CGPoint
-mod_place_frame(id s, CGPoint tl, CGSize sz, int fr, int *setp)
-{
-	CGPoint np;
-	mod_sync_top_pad(s, 0);
-	mod_in++, np = bmod(s, tl, sz, fr, setp), mod_in--;
-	return np;
+	return mod_in--, popup_place(d->pslot, ed, scr, sz, m, d->psp);
 }
 static CGRect
 mod_reframe(id s, CGRect f)
@@ -1382,9 +1322,7 @@ mod_reframe(id s, CGRect f)
 		return f;
 	fr = !MGET(mods, s);
 	if (!fr || pget()) {
-		np = mod_place_frame(
-			s, CGPointMake(CGRectGetMinX(f), CGRectGetMaxY(f)),
-			f.size, fr, &settled);
+		np = bmod(s, RTL(f), f.size, fr, &settled);
 		if (MGET(mods, s))
 			f.origin = CGPointMake(np.x, np.y - f.size.height);
 	}
@@ -1393,39 +1331,36 @@ mod_reframe(id s, CGRect f)
 static void
 modfrm(id s, SEL c, CGRect f, BOOL disp)
 {
-	IMP nx = NEXT(&modhk[MH_FRM], c);
-	f = mod_reframe(s, f);
-	mod_in++, ((void (*)(id, SEL, CGRect, BOOL))nx)(s, c, f, disp),
-		mod_in--;
+	f = mod_reframe(s, f), mod_in++;
+	((void (*)(id, SEL, CGRect, BOOL))MH(MH_FRM, c))(s, c, f, disp);
+	mod_in--;
 }
 static void
 modanm(id s, SEL c, CGRect f, BOOL disp, BOOL anm)
 {
-	IMP nx = NEXT(&modhk[MH_ANM], c);
-	f = mod_reframe(s, f);
-	mod_in++,
-		((void (*)(id, SEL, CGRect, BOOL, BOOL))nx)(s, c, f, disp,
-		                                            anm),
-		mod_in--;
+	f = mod_reframe(s, f), mod_in++;
+	((void (*)(id, SEL, CGRect, BOOL, BOOL))MH(MH_ANM, c))(s, c, f, disp,
+	                                                       anm);
+	mod_in--;
 }
 static void
 modorg(id s, SEL c, CGPoint o)
 {
-	IMP nx = NEXT(&modhk[MH_ORG], c);
 	CGRect f = mak4_frame(s);
-	f.origin = o, f = mod_reframe(s, f);
-	mod_in++, ((void (*)(id, SEL, CGPoint))nx)(s, c, f.origin), mod_in--;
+	f.origin = o, f = mod_reframe(s, f), mod_in++;
+	((void (*)(id, SEL, CGPoint))MH(MH_ORG, c))(s, c, f.origin);
+	mod_in--;
 }
 static void
 modtl(id s, SEL c, CGPoint pt)
 {
-	IMP nx = NEXT(&modhk[MH_TL], c);
+	IMP nx = MH(MH_TL, c);
 	id kn = inst && mods ? MGET(mods, s) : nil;
 	CGRect wf = mak4_frame(s);
-	CGPoint cur = CGPointMake(CGRectGetMinX(wf), CGRectGetMaxY(wf));
+	CGPoint cur = RTL(wf);
 	int fr = inst && mods && !kn, settled = 1, held = 0;
 	if (inst && mods && !mod_in) {
-		pt = mod_place_frame(s, pt, wf.size, fr, &settled);
+		pt = bmod(s, pt, wf.size, fr, &settled);
 		held = settled && ASSOC(s, &phkey) != nil;
 		if (kn && settled && !held && MB(s, "isVisible") &&
 		    fabs(pt.x - cur.x) < 0.5 && fabs(pt.y - cur.y) < 0.5)
@@ -1435,13 +1370,13 @@ modtl(id s, SEL c, CGPoint pt)
 		mak4_tx_begin();
 	mod_in++, ((void (*)(id, SEL, CGPoint))nx)(s, c, pt), mod_in--;
 	if (held)
-		mod_clear_hold(s, 1), mak4_tx_commit(),
+		mod_clear_hold(s), mak4_tx_commit(),
 			MV(CLS("CATransaction"), "flush");
 }
 static void
 modord(id s, SEL c, long place, long other)
 {
-	IMP nx = NEXT(&modhk[MH_ORD], c), fimp;
+	IMP nx = MH(MH_ORD, c), fimp;
 	int settled = 1, fr;
 	CGRect f;
 	CGPoint cur, np;
@@ -1455,17 +1390,16 @@ modord(id s, SEL c, long place, long other)
 		expopen(me, NO), clear_pentry(me), mod_reset(s);
 		return mak4_status_compact_memory(1);
 	}
+	mak4_status_compact_cancel();
 	fr = !MGET(mods, s);
 	if ((!fr || pget()) && !MB(s, "isVisible")) {
-		mod_sync_top_pad(s, 0), MV(s, "layoutIfNeeded");
-		f = mak4_frame(s);
-		cur = CGPointMake(CGRectGetMinX(f), CGRectGetMaxY(f));
-		np = mod_place_frame(s, cur, f.size, fr, &settled);
+		f = mak4_frame(s), cur = RTL(f);
+		np = bmod(s, cur, f.size, fr, &settled);
 		if (!CGPointEqualToPoint(np, cur) &&
-		    (fimp = NEXT(&modhk[MH_TL], S("setFrameTopLeftPoint:"))))
+		    (fimp = MH(MH_TL, S(FTL))))
 			mod_in++,
-				((void (*)(id, SEL, CGPoint))fimp)(
-					s, S("setFrameTopLeftPoint:"), np),
+				((void (*)(id, SEL, CGPoint))fimp)(s, S(FTL),
+				                                   np),
 				mod_in--;
 		if (!settled && !ASSOC(s, &phkey))
 			a = MD(s, "alphaValue"),
@@ -1500,19 +1434,19 @@ addmon(id s, SEL c, unsigned long long msk, id h)
 	struct mak4_weak *wk;
 	if (ag_on && (msk == 0x2ULL || msk == 0x0200000aULL))
 		return nil;
+	if (ag_on || !(msk & M_CLK))
+		return ((id (*)(id, SEL, unsigned long long, id))evh[EV_ADD]
+		                .original)(s, c, msk, h);
 	orig = h ? (void (^)(id))MID(h, "copy") : NULL;
 	if (orig)
 		wr = ^(id ev) {
 		  unsigned long t = MSG(unsigned long, ev, "type"), i, n;
 		  CGPoint pt;
-		  if (inst &&
-		      (MASK(t) & (MASK(LD) | MASK(LU) | MASK(RD) | MASK(RU) |
-			          MASK(OD) | MASK(OU))) &&
-		      inband((pt = evpt(ev))))
-			  for (i = 0, n = mak4_count(ents); i < n; i++)
-				  if (DT(mak4_at(ents, i))->svis &&
+		  if (inst && (MASK(t) & M_CLK) && inband((pt = evpt(ev))))
+			  for (i = 0, n = CNT(ents); i < n; i++)
+				  if (DT(AT(ents, i))->svis &&
 				      CGRectContainsPoint(
-					      DT(mak4_at(ents, i))->pslot, pt))
+					      DT(AT(ents, i))->pslot, pt))
 					  return;
 		  orig(ev);
 		};
@@ -1526,7 +1460,6 @@ addmon(id s, SEL c, unsigned long long msk, id h)
 		mak4_rel((id)orig);
 	return tok;
 }
-
 static void
 tim_recreate(id s, SEL c, id cb)
 {
@@ -1556,10 +1489,10 @@ popmenu(id s, SEL c, id m)
 static BOOL
 modkey(id s, SEL c)
 {
-	return inst ? NO : ((BOOL (*)(id, SEL))NEXT(&modhk[MH_KEY], c))(s, c);
+	return inst ? NO : ((BOOL (*)(id, SEL))MH(MH_KEY, c))(s, c);
 }
 static const struct addhook_desc mod_desc[MH_CNT] = {
-	{ "setFrameTopLeftPoint:", "v32@0:8{CGPoint=dd}16", (IMP)modtl },
+	{ FTL, "v32@0:8{CGPoint=dd}16", (IMP)modtl },
 	{ "orderWindow:relativeTo:", "v32@0:8q16q24", (IMP)modord },
 	{ "setFrame:display:", "v52@0:8" DRECT "16B48", (IMP)modfrm },
 	{ "setFrame:display:animate:", "v56@0:8" DRECT "16B48B52",
@@ -1572,7 +1505,6 @@ static const struct addhook_desc mod_desc[MH_CNT] = {
 	{ "setPosition:", "v32@0:8{CGPoint=dd}16", (IMP)bd_setpos },
 	{ "layoutSublayers", "v16@0:8", (IMP)bd_layout },
 };
-
 static int
 beslot(id e, struct mak4_banner_slot *o)
 {
@@ -1593,9 +1525,9 @@ blocal(void *w, struct mak4_banner_slot *o)
 {
 	id it = mak4_ivar_obj(mak4_ivar_obj(w, "controller"), "statusItem"),
 	   sc = mak4_ivar_obj(it, "_sceneIdentifier"), e;
-	unsigned long i, n = mak4_count(ents);
-	for (i = 0; i < n; i++) {
-		e = mak4_at(ents, i);
+	unsigned long i, n;
+	for (i = 0, n = CNT(ents); i < n; i++) {
+		e = AT(ents, i);
 		if ((it && ITEM(e) == it) ||
 		    (sc && DT(e)->scene && mak4_eq(DT(e)->scene, sc)))
 			return beslot(e, o);
@@ -1605,12 +1537,12 @@ blocal(void *w, struct mak4_banner_slot *o)
 static void
 bwalk(mak4_banner_emit_fn emit, void *ctx)
 {
-	unsigned long i, n = mak4_count(ents);
+	unsigned long i, n;
 	id e, it, au, sc, ap;
 	struct entry *d;
 	struct mak4_banner_slot sl;
-	for (i = 0; i < n; i++) {
-		if (!beslot((e = mak4_at(ents, i)), &sl))
+	for (i = 0, n = CNT(ents); i < n; i++) {
+		if (!beslot((e = AT(ents, i)), &sl))
 			continue;
 		d = DT(e), it = ITEM(e), au = it ? MID(it, "autosaveName") : 0;
 		sc = d->scene ? d->scene :
@@ -1629,24 +1561,24 @@ vtree(id v, unsigned d, unsigned *rem)
 	if (!v || !*rem)
 		return MC("NSDictionary", "dictionary");
 	--*rem, ks = mak4_arr(), ss = MID(v, "subviews");
-	for (i = 0, n = mak4_count(ss); d < 6 && i < n && *rem; i++)
-		mak4_add(ks, vtree(mak4_at(ss, i), d + 1, rem));
+	for (i = 0, n = CNT(ss); d < 6 && i < n && *rem; i++)
+		mak4_add(ks, vtree(AT(ss, i), d + 1, rem));
 	t = mak4_dict(), P(t, "class", STR(object_getClassName(v)));
 	P(t, "frame", NSStringFromRect(mak4_frame(v))), P(t, "children", ks);
-	return P(t, "truncated", B(mak4_count(ks) < n)), t;
+	return P(t, "truncated", B(CNT(ks) < n)), t;
 }
 static char *
 inv(void)
 {
 	id ws = mak4_arr(), ids = mak4_arr(), aws = MID(NSApp, "windows");
-	id w, btn, it, rt, rc, idt, lg, rep, js, tx, e, v, s;
-	Class wc = C("NSStatusBarWindow");
-	unsigned long i, n = mak4_count(aws), tot, ic;
+	id w, btn, it, rt, rc, idt, lg, rep, js, tx, e, v;
+	Class wc = C(SBW);
+	unsigned long i, n, tot, ic;
 	unsigned rem;
 	int std;
 	char *res;
-	for (i = 0; i < n; i++) {
-		if (!IS((w = mak4_at(aws, i)), wc))
+	for (i = 0, n = CNT(aws); i < n; i++) {
+		if (!IS((w = AT(aws, i)), wc))
 			continue;
 		btn = 0, it = GET(w, "statusItem"),
 		std = natitem(w, &btn, 0) != 0, rt = MID(w, "contentView");
@@ -1654,37 +1586,37 @@ inv(void)
 			rt = DT(e)->root, std = DT(e)->btn != 0, it = ITEM(e);
 		rem = 128, rc = mak4_dict();
 		P(rc, "windowClass", STR(object_getClassName(w))),
-			P(rc, "visible", B(MB(w, "isVisible")));
-		P(rc, "standard", B(std)),
+			P(rc, "visible", B(MB(w, "isVisible"))),
+			P(rc, "standard", B(std)),
 			P(rc, "viewTree", vtree(rt, 0, &rem));
-		if (K(it, "NSStatusItem")) {
+		if (K(it, SIT)) {
 			lg = logitem(it), idt = mak4_dict();
 			P(idt, "window", I(ML(w, "windowNumber"))),
-				P(idt, "class", STR(object_getClassName(it)));
-			s = lg ? MID(lg, "autosaveName") : 0;
-			P(idt, "replica", B(isrep(it))),
-				P(idt, "logicalName", s ? s : STR(""));
-			mak4_add(ids, idt), s = MID(it, "autosaveName");
-			P(rc, "autosaveName", s ? s : STR("")),
+				P(idt, "class", STR(object_getClassName(it))),
+				P(idt, "replica", B(isrep(it))),
+				PSTR(idt, "logicalName",
+				     lg ? MID(lg, "autosaveName") : 0);
+			mak4_add(ids, idt),
+				PSTR(rc, "autosaveName",
+				     MID(it, "autosaveName")),
 				P(rc, "hasMenu", B(MID(it, "menu") != 0));
 			v = MID(it, "view");
-			P(rc, "customViewClass",
-			  v ? STR(object_getClassName(v)) : STR(""));
+			PSTR(rc, "customViewClass",
+			     v ? STR(object_getClassName(v)) : 0);
 		}
 		mak4_add(ws, rc);
 	}
-	tot = mak4_count(ws), ic = mak4_count(ids), rep = mak4_dict();
+	tot = CNT(ws), ic = CNT(ids), rep = mak4_dict();
 	P(rep, "windows", ws), P(rep, "logicalItems", ids);
 	for (;;) {
-		P(rep, "omittedWindows", I((long)(tot - mak4_count(ws))));
-		P(rep, "omittedLogicalItems", I((long)(ic - mak4_count(ids))));
+		P(rep, "omittedWindows", I((long)(tot - CNT(ws)))),
+			P(rep, "omittedLogicalItems",
+			  I((long)(ic - CNT(ids))));
 		if (!(js = mak4_json_encode(rep, 2UL)) ||
 		    mak4_length(js) <= 3800)
 			break;
-		if (mak4_count(ws))
-			MV(ws, "removeLastObject");
-		else if (mak4_count(ids))
-			MV(ids, "removeLastObject");
+		if (CNT(ws) || CNT(ids))
+			MV(CNT(ws) ? ws : ids, "removeLastObject");
 		else
 			break;
 	}
@@ -1719,11 +1651,9 @@ notify_sdirty(id *ps, id ctr, id nm, id obj)
 static void
 rmpairs(id *ps)
 {
-	unsigned long i, n = mak4_count(*ps);
+	unsigned long i, n = CNT(*ps);
 	for (i = 0; i + 1 < n; i += 2)
-		MV1(mak4_at(*ps, i), "removeObserver:", id,
-		    mak4_at(*ps, i + 1)),
-			--nobs;
+		RM_OBS(AT(*ps, i), AT(*ps, i + 1));
 	A(ps, 0);
 }
 static void
@@ -1745,13 +1675,15 @@ watch(id e, id nm, id obj, void (^cb)(void))
 	mak4_rel((id)cp);
 }
 static void
-wframes(id e, id w)
+reg_ent(id e, id w)
 {
 	id ns[3] = { NSWindowDidMoveNotification,
 	             NSWindowDidResizeNotification,
 	             NSWindowDidChangeScreenNotification };
+	id rt = DT(e)->root;
 	int i;
-	watch(e, NSViewFrameDidChangeNotification, DT(e)->root, ^{
+	PF(rt), SASSOC(rt, K_WL, B(1)), rt_reg(rt, e), mak4_add(ents, e);
+	watch(e, NSViewFrameDidChangeNotification, rt, ^{
 	  if (!laying)
 		  schedlay();
 	});
@@ -1770,18 +1702,19 @@ restr(void)
 static void
 scwins(id rs, int ret)
 {
-	unsigned long i, n = mak4_count(rs);
-	for (i = 0; i < n; i++)
+	unsigned long i, n;
+	for (i = 0, n = CNT(rs); i < n; i++)
 		(ret ? mak4_status_scene_retire_window :
-		       mak4_status_scene_restore_window)(mak4_at(rs, i));
+		       mak4_status_scene_restore_window)(AT(rs, i));
 }
 static void
-rmiss(id old, id rs)
+sc_swap(id *slot, id rs)
 {
-	unsigned long i, n = mak4_count(old);
-	for (i = 0; i < n; i++)
-		if (!mak4_has(rs, mak4_at(old, i)))
-			mak4_status_scene_restore_window(mak4_at(old, i));
+	unsigned long i, n;
+	for (i = 0, n = CNT(*slot); i < n; i++)
+		if (!mak4_has(rs, AT(*slot, i)))
+			mak4_status_scene_restore_window(AT(*slot, i));
+	A(slot, rs), scwins(rs, 1);
 }
 static void
 suspclk(void)
@@ -1803,15 +1736,15 @@ suspclk(void)
 	    *(const uint32_t *)((const char *)di.dli_fbase + 0x211218) !=
 	            0xf9435908u ||
 	    !(clk = *(void **)((const char *)di.dli_fbase + 0x95b458)) ||
-	    ((uintptr_t)clk & 7) || object_getClass((id)clk) != cc)
+	    !ALGN(clk) || object_getClass((id)clk) != cc)
 		return;
 	iv = class_getInstanceVariable(cc, "timer");
 	off = iv ? ivar_getOffset(iv) :
 	           *(const ptrdiff_t *)((const char *)di.dli_fbase + 0x8d86b0);
 	if (off <= 0 || (size_t)off + sizeof(void *) > malloc_size(clk) ||
-	    !(tmr = *(dispatch_source_t *)((char *)clk + off)) ||
-	    ((uintptr_t)tmr & 7) || !(tc = object_getClass((id)tmr)) ||
-	    !(cn = class_getName(tc)) || strncmp(cn, "OS_dispatch_source", 18))
+	    !(tmr = *(dispatch_source_t *)((char *)clk + off)) || !ALGN(tmr) ||
+	    !(tc = object_getClass((id)tmr)) || !(cn = class_getName(tc)) ||
+	    strncmp(cn, "OS_dispatch_source", 18))
 		return;
 	dispatch_retain(tmr), dispatch_suspend(tmr), clk_tmr = tmr,
 						     clk_susp = 1;
@@ -1831,9 +1764,8 @@ iscene(id nm, id rs, int clk)
 	struct irec *r;
 	for (i = 0; i < ninerts; i++)
 		if (inerts[i].scene && mak4_eq(inerts[i].scene, nm))
-			return rmiss(inerts[i].wins, rs),
-			       A(&inerts[i].wins, rs), scwins(rs, 1);
-	r = inert_push(clk), A(&r->scene, nm), A(&r->wins, rs), scwins(rs, 1);
+			return sc_swap(&inerts[i].wins, rs);
+	r = inert_push(clk), A(&r->scene, nm), sc_swap(&r->wins, rs);
 	if (clk)
 		suspclk();
 }
@@ -1845,17 +1777,17 @@ irestore(void)
 		dispatch_resume(clk_tmr), dispatch_release(clk_tmr);
 		clk_tmr = NULL, clk_susp = 0;
 		if (NSSystemClockDidChangeNotification)
-			MV2(mak4_nc(), "postNotificationName:object:", id,
-			    NSSystemClockDidChangeNotification, id, nil);
+			NC_POST(NSSystemClockDidChangeNotification, nil, nil);
 	}
 	for (i = 0; i < ninerts; i++) {
-		if (inerts[i].item)
-			mak4_status_registration_restore(inerts[i].item),
-				mak4_status_lifecycle_active(inerts[i].item);
-		if (inerts[i].wins)
-			scwins(inerts[i].wins, 0);
-		mak4_rel(inerts[i].scene), mak4_rel(inerts[i].wins),
-			mak4_rel(inerts[i].win), mak4_rel(inerts[i].item);
+		struct irec *r = &inerts[i];
+		if (r->item)
+			mak4_status_registration_restore(r->item),
+				mak4_status_lifecycle_active(r->item);
+		if (r->wins)
+			scwins(r->wins, 0);
+		mak4_rel(r->scene), mak4_rel(r->wins), mak4_rel(r->win),
+			mak4_rel(r->item);
 	}
 	free(inerts), inerts = NULL, ninerts = 0;
 }
@@ -1897,15 +1829,12 @@ hitem(id w, id it, id rt, id btn, Class px, int wind)
 	fr = btn || wind ? MID(rt, "superview") : rt;
 	A(&d->np, MID(rt, "superview"));
 	for (an = fr; an; an = MID(an, "superview"))
-		for (ls = MID(an, "constraints"), i = 0, n = mak4_count(ls);
-		     i < n; i++) {
-			c = mak4_at(ls, i);
-			if (MID(c, "firstItem") == rt ||
+		for (ls = MID(an, "constraints"), i = 0, n = CNT(ls); i < n;
+		     i++)
+			if (MID((c = AT(ls, i)), "firstItem") == rt ||
 			    MID(c, "secondItem") == rt)
 				mak4_add(cs, c);
-		}
-	A(&d->ncs, cs);
-	MV1(CLS("NSLayoutConstraint"), "deactivateConstraints:", id, cs);
+	A(&d->ncs, cs), CST("deactivateConstraints:", cs);
 	ap = btn ? MID(rt, "effectiveAppearance") : 0;
 	MV(rt, "removeFromSuperview");
 	if (btn) {
@@ -1917,10 +1846,8 @@ hitem(id w, id it, id rt, id btn, Class px, int wind)
 		MV1(d->bh, "setActive:", BOOL, YES),
 			MV1(btn, "highlight:", BOOL, NO);
 	} else if (!wind) {
-		MV1(rt, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL,
-		    YES);
+		STR_TR(rt, YES);
 	}
-	PF(rt), SASSOC(rt, K_WL, B(1)), rt_reg(rt, e);
 	d->ret = mak4_status_lifecycle_retire_fallback(it, w, rt,
 	                                               btn ? 0 : wind, &d->id);
 	if (!d->ret) {
@@ -1928,7 +1855,7 @@ hitem(id w, id it, id rt, id btn, Class px, int wind)
 		if (!d->id && mak4_winnum(w) > 0)
 			d->id = (uint64_t)mak4_winnum(w);
 	}
-	mak4_add(ents, e), wframes(e, d->ret ? 0 : w);
+	reg_ent(e, d->ret ? 0 : w);
 	if (!d->ret)
 		watch(e, NSWindowWillCloseNotification, w, ^{
 		  mak4_status_registration_closed(w, ITEM(e)), unhost(e, 0);
@@ -1941,16 +1868,14 @@ host(id w)
 {
 	id btn = 0, it, lg, ow, wr;
 	Class px;
-	int is_btn, i, clk = 0;
+	int is_btn, i, clk, sv = 0, rt = 0;
 	size_t k;
 	if (!ML(w, "windowNumber") || mak4_status_model_context(w))
 		return;
 	it = GET(w, "statusItem");
-	if (!K(it, "NSStatusItem") || GET(it, "_window") != w ||
-	    !mak4_status_contract())
+	if (!K(it, SIT) || GET(it, "_window") != w || !mak4_status_contract())
 		return;
-	if (!isrep(it) &&
-	    (K(it, "NSSceneStatusItem") || K(it, "NSLocalStatusItem")) &&
+	if (!isrep(it) && (K(it, SSI) || K(it, LSI)) &&
 	    !mak4_has(mak4_status_native_items(), it))
 		return;
 	it = natitem(w, &btn, 1),
@@ -1961,22 +1886,18 @@ host(id w)
 		return;
 	lg = logitem(it),
 	clk = lg && mak4_eqs(MID(lg, "autosaveName"), "Clock");
-	for (k = 0; !clk && lg && k < ninerts; k++)
-		clk = inerts[k].win &&
-		      logitem(GET(inerts[k].win, "statusItem")) == lg;
+	for (k = 0; lg && k < ninerts; k++)
+		sv |= inerts[k].win == w, rt |= inerts[k].item == lg,
+			clk |= inerts[k].win &&
+			       logitem(GET(inerts[k].win, "statusItem")) == lg;
 	if (clk) {
-		int sv = 0, rt = 0;
-		struct irec *r;
-		for (k = 0; k < ninerts; k++)
-			sv |= inerts[k].win == w,
-				rt |= lg && inerts[k].item == lg;
 		if (!sv) {
-			r = inert_push(1), A(&r->win, w);
+			struct irec *r = inert_push(1);
+			A(&r->win, w);
 			if (!rt && lg &&
-			    (K(lg, "NSSceneStatusItem") ||
+			    (K(lg, SSI) ||
 			     mak4_status_registration_retire(lg)) &&
-			    (mak4_status_lifecycle_inert(lg) ||
-			     !K(lg, "NSSceneStatusItem")))
+			    (mak4_status_lifecycle_inert(lg) || !K(lg, SSI)))
 				A(&r->item, lg);
 		}
 		return suspclk();
@@ -1989,7 +1910,7 @@ host(id w)
 		return;
 	ow = GET(it, "view"), wr = btn ? MID(btn, "superview") : 0;
 	is_btn = btn && px && !ow && wr && MID(wr, "superview") &&
-	         mak4_count(MID(wr, "subviews")) == 1 &&
+	         CNT(MID(wr, "subviews")) == 1 &&
 	         MID(MID(wr, "subviews"), "firstObject") == btn;
 	if (!is_btn && !(ow && hcust && !btn))
 		return;
@@ -2002,20 +1923,20 @@ host(id w)
 static void
 adopt(void)
 {
-	Class wc = C("NSStatusBarWindow");
+	Class wc = C(SBW);
 	id ws, w, nat, it;
 	unsigned long i, n;
 	if (!wc)
 		return;
 	sdirty = 1, MV(rej, "removeAllObjects");
 	nat = mak4_status_native_items();
-	for (i = 0, n = mak4_count(nat); i < n; i++)
-		if (!isrep((it = mak4_at(nat, i))) &&
-		    (w = GET(it, "_window")) && !eby(EB_WN, w, 0))
+	for (i = 0, n = CNT(nat); i < n; i++)
+		if (!isrep((it = AT(nat, i))) && (w = GET(it, "_window")) &&
+		    !eby(EB_WN, w, 0))
 			host(w);
 	ws = mak4_copy(MID(NSApp, "windows"));
-	for (i = 0, n = mak4_count(ws); i < n; i++)
-		if (IS((w = mak4_at(ws, i)), wc) && !eby(EB_WN, w, 0))
+	for (i = 0, n = CNT(ws); i < n; i++)
+		if (IS((w = AT(ws, i)), wc) && !eby(EB_WN, w, 0))
 			host(w);
 	CFRelease(ws);
 }
@@ -2051,66 +1972,53 @@ unhost(id e, int rem)
 	rmpairs(&d->obs);
 	if (d->scene) {
 		scwins(d->reps, 0);
-	} else {
-		rt = d->root, btn = d->btn, it = ITEM(e);
-		att = btn || (it && GET(it, "view") == rt);
-		if (d->ret && !d->lc) {
-			wk = mak4_status_lifecycle_restore_fallback(
-				it, d->orig, rem);
-			if (!wk && !rem && it)
-				mak4_status_registration_restore(it);
-			d->ret = NO;
-		}
-		if (rt) {
-			setpdr(e, NO), MV1(rt, "setAppearance:", id, d->sap);
-			SASSOC(rt, K_WL, 0);
-			for (k = 0; k < nrt; k++)
-				if (rts[k].v == rt) {
-					rts[k] = rts[--nrt];
-					break;
-				}
-			if (btn) {
-				MV1(d->bh, "setActive:", BOOL, NO),
-					A(&d->bh, 0), d->hl = NO, d->pbtn = 0;
-				if (object_getClass(btn) == d->px)
-					object_setClass(btn, d->bcls);
-				else
-					++kcls;
-				cell = MID(btn, "cell");
-				if (d->cpx && cell &&
-				    object_getClass(cell) == d->cpx)
-					object_setClass(cell, d->ccls);
-			} else {
-				MV1(rt, "setAutoresizingMask:", unsigned long,
-				    d->smsk);
-			}
-			if (!rem) {
-				if (att && d->np &&
-				    MID(rt, "superview") != d->np)
-					MV1(d->np, "addSubview:", id, rt);
-				if (!btn && d->sfrm.size.width >= 0 &&
-				    !CGRectEqualToRect(mak4_frame(rt),
-				                       d->sfrm))
-					mak4_setframe(rt, d->sfrm);
-				MV1(rt,
-				    "setPostsFrameChangedNotifications:", BOOL,
-				    d->spost);
-				MV1(rt,
-				    "setTranslatesAutoresizingMaskIntoConstrai"
-				    "nts:",
-				    BOOL, d->str);
-				if (att && d->ncs)
-					MV1(CLS("NSLayoutConstraint"),
-					    "activateConstraints:", id,
-					    d->ncs);
-			}
-		}
-		if (wk)
-			mak4_status_lifecycle_wake_fallback(it);
+		goto done;
 	}
+	rt = d->root, btn = d->btn, it = ITEM(e);
+	att = btn || (it && GET(it, "view") == rt);
+	if (d->ret && !d->lc) {
+		wk = mak4_status_lifecycle_restore_fallback(it, d->orig, rem);
+		if (!wk && !rem && it)
+			mak4_status_registration_restore(it);
+		d->ret = NO;
+	}
+	if (!rt)
+		goto wake;
+	setpdr(e, NO), MV1(rt, "setAppearance:", id, d->sap);
+	SASSOC(rt, K_WL, 0);
+	for (k = 0; k < nrt; k++)
+		if (rts[k].v == rt) {
+			rts[k] = rts[--nrt];
+			break;
+		}
+	if (btn) {
+		MV1(d->bh, "setActive:", BOOL, NO), A(&d->bh, 0), d->hl = NO,
+								  d->pbtn = 0;
+		object_getClass(btn) == d->px ?
+			(void)object_setClass(btn, d->bcls) :
+			(void)++kcls;
+		if (d->cpx && (cell = MID(btn, "cell")) &&
+		    object_getClass(cell) == d->cpx)
+			object_setClass(cell, d->ccls);
+	} else {
+		MV1(rt, "setAutoresizingMask:", unsigned long, d->smsk);
+	}
+	if (!rem) {
+		if (att && d->np && MID(rt, "superview") != d->np)
+			MV1(d->np, "addSubview:", id, rt);
+		if (!btn && d->sfrm.size.width >= 0)
+			mak4_set_frame_if(rt, d->sfrm);
+		MV1(rt, "setPostsFrameChangedNotifications:", BOOL, d->spost),
+			STR_TR(rt, d->str);
+		if (att && d->ncs)
+			CST("activateConstraints:", d->ncs);
+	}
+wake:
+	if (wk)
+		mak4_status_lifecycle_wake_fallback(it);
+done:
 	MV1(ents, "removeObject:", id, e), CFRelease(e);
 }
-
 static int
 pubmsg(const char *v, id msg, int fb)
 {
@@ -2127,9 +2035,15 @@ pubmsg(const char *v, id msg, int fb)
 static id
 pubframe(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGFloat sc)
 {
+	static const char *const ak[3][2] = {
+		{ "mak4TrayApplet", "applet" },
+		{ "mak4TrayAppletIcon", "icon" },
+		{ "mak4TrayAppletLabel", "label" },
+	};
 	struct entry *d = DT(e);
-	id it = ITEM(e), s = mak4_dict(), v, ap, ic, lb;
+	id it = ITEM(e), s = mak4_dict(), v, av, lb;
 	double pos = mak4_status_preferred_position(it);
+	int k;
 	P(s, "window", U(IDV(e))), P(s, "port", mak4_remote_own_port());
 	P(s, "x", N(x - pright)), P(s, "y", N(y - py_));
 	P(s, "width", N(sz.width)), P(s, "height", N(ch));
@@ -2159,13 +2073,8 @@ pubframe(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGFloat sc)
 	v = CTRL(d);
 	MV1(s, "addEntriesFromDictionary:", id,
 	    mak4_status_accessibility(v, it && MID(it, "menu")));
-	if ((ap = vstr(v, "mak4TrayApplet"))) {
-		P(s, "applet", ap);
-		if ((ic = vstr(v, "mak4TrayAppletIcon")))
-			P(s, "icon", ic);
-		if ((lb = vstr(v, "mak4TrayAppletLabel")))
-			P(s, "label", lb);
-	}
+	for (k = 0; k < 3 && (av = vstr(v, ak[k][0])); k++)
+		mak4_set(s, STR(ak[k][1]), av);
 	return s;
 }
 static void
@@ -2175,11 +2084,10 @@ rframe(id e, CGRect f, CGFloat sc)
 	IOSurfaceRef sf, pv;
 	int pub = 0;
 	id fg = G(cfg, "text");
-	if (mak4_count(fg) == 3)
-		mak4_status_render_appearance(d->root,
-		                              mak4_double(mak4_at(fg, 0)),
-		                              mak4_double(mak4_at(fg, 1)),
-		                              mak4_double(mak4_at(fg, 2)));
+	if (CNT(fg) == 3)
+		mak4_status_render_appearance(d->root, mak4_double(AT(fg, 0)),
+		                              mak4_double(AT(fg, 1)),
+		                              mak4_double(AT(fg, 2)));
 	rndr = 1;
 	sf = mak4_status_render_cached(&d->cvs, d->scene ? nil : d->root,
 	                               CTRL(d), f.size.width, f.size.height,
@@ -2230,7 +2138,7 @@ rsurf(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGRect *rf,
 		org = mak4_status_content_origin(d->root, CTRL(d), cell, sc);
 		mak4_status_model_align(d->root, org.x, org.y);
 		if (!CGPointEqualToPoint(org, d->dorg))
-			d->dorg = org, vslot(d->root, dslot(e));
+			d->dorg = org, vslot(d->root, dslot(e), NULL);
 		if (d->psc != sc)
 			d->psc = sc, d->dirty = YES;
 	}
@@ -2247,10 +2155,10 @@ sync_lc(void)
 	   it, rt, vw;
 	uint64_t idv, sq;
 	struct entry *d;
-	unsigned long i, nc = mak4_count(cp), ns = mak4_count(sn);
+	unsigned long i, n;
 	int mod = 0;
-	for (i = 0; i < nc; i++) {
-		cd = mak4_at(cp, i), d = DT(cd);
+	for (i = 0, n = CNT(cp); i < n; i++) {
+		cd = AT(cp, i), d = DT(cd);
 		if (d->lc &&
 		    (!(ow = ITEM(cd)) || !mak4_has(sn, ow) ||
 		     !mak4_status_lifecycle_info(ow, &rt, NULL, NULL, NULL) ||
@@ -2258,19 +2166,17 @@ sync_lc(void)
 			unhost(cd, 0), mod = 1;
 	}
 	CFRelease(cp);
-	for (i = 0; i < ns; i++) {
-		it = mak4_at(sn, i);
+	for (i = 0, n = CNT(sn); i < n; i++) {
+		it = AT(sn, i);
 		if (!mak4_status_lifecycle_info(it, &rt, &vw, &idv, &sq) ||
 		    eby(EB_IT, it, 0))
 			continue;
 		e = init_ent(it, rt, K(vw, "NSButton") ? vw : 0, Nil);
 		d = DT(e), d->lc = YES, d->id = idv, d->seq = sq;
-		PF(rt), mak4_setassoc(rt, K_WL, B(1)), rt_reg(rt, e);
-		mak4_add(ents, e), wframes(e, 0), mod = 1;
+		reg_ent(e, 0), mod = 1;
 	}
 	if (mod)
-		MV2(mak4_nc(), "postNotificationName:object:", id,
-		    STR("org.mak4.status-items.changed"), id, 0);
+		NC_POST(STR("org.mak4.status-items.changed"), 0, 0);
 }
 static void
 stopsw(void)
@@ -2283,16 +2189,13 @@ stopsw(void)
 static void
 sc_poll_cb(CFRunLoopObserverRef ob, CFRunLoopActivity ac, void *info)
 {
-	id ws, w, k;
+	id ws = MID(NSApp, "windows"), w, k;
 	unsigned long i, n;
 	(void)ob, (void)ac, (void)info;
 	if (!inst || lpend)
 		return;
-	for (ws = MID(NSApp, "windows"), i = 0, n = mak4_count(ws); i < n;
-	     i++) {
-		w = mak4_at(ws, i);
-		if (!mak4_status_scene_window(w) ||
-		    mak4_status_scene_retired(w) || mak4_winnum(w) <= 0)
+	for (i = 0, n = CNT(ws); i < n; i++) {
+		if (!SCU((w = AT(ws, i))) || mak4_winnum(w) <= 0)
 			continue;
 		k = GET(mak4_status_scene_item(MID(w, "contentView")),
 		        "accessibilityIdentifier");
@@ -2308,29 +2211,27 @@ syncsc(void)
 	struct entry *d;
 	unsigned long i, n;
 	size_t k;
-	int un = 0;
+	int un = 0, isclk;
 	ws = mak4_status_scene_windows(&un), sdirty = 0;
 	for (k = ninerts; k > 0; k--) {
-		if (!(nm = inerts[k - 1].scene))
+		struct irec *r = &inerts[k - 1];
+		if (!(nm = r->scene))
 			continue;
 		if ((rs = MGET(ws, nm)))
-			iscene(nm, rs, inerts[k - 1].clk), mak4_del(ws, nm);
+			iscene(nm, rs, r->clk), mak4_del(ws, nm);
 		else
-			scwins(inerts[k - 1].wins, 0),
-				mak4_rel(inerts[k - 1].scene),
-				mak4_rel(inerts[k - 1].wins),
-				inerts[k - 1] = inerts[--ninerts];
+			scwins(r->wins, 0), mak4_rel(r->scene),
+				mak4_rel(r->wins), *r = inerts[--ninerts];
 	}
-	cp = mak4_copy(ents);
-	for (i = 0, n = mak4_count(cp); i < n; i++) {
-		e = mak4_at(cp, i), d = DT(e);
+	for (cp = mak4_copy(ents), i = 0, n = CNT(cp); i < n; i++) {
+		e = AT(cp, i), d = DT(e);
 		if (!d->scene)
 			continue;
 		if (!(rs = MGET(ws, d->scene))) {
 			unhost(e, 0);
 			continue;
 		}
-		rmiss(d->reps, rs), A(&d->reps, rs), scwins(rs, 1);
+		sc_swap(&d->reps, rs);
 		w = mak4_status_scene_representative(rs);
 		A(&d->orig, w), A(&d->root, MID(w, "contentView"));
 		if (d->rast)
@@ -2338,25 +2239,25 @@ syncsc(void)
 		mak4_del(ws, d->scene);
 	}
 	CFRelease(cp), nms = MID(ws, "allKeys");
-	for (i = 0, n = mak4_count(nms); i < n; i++) {
+	for (i = 0, n = CNT(nms); i < n; i++) {
 		long wn;
-		nm = mak4_at(nms, i), idv = mak4_utf8(nm), rs = MGET(ws, nm);
+		nm = AT(nms, i), idv = mak4_utf8(nm), rs = MGET(ws, nm);
 		if (!(w = mak4_status_scene_representative(rs)) ||
 		    (wn = mak4_winnum(w)) <= 0) {
 			un = 1;
 			continue;
 		}
-		if (EQ(idv, "com.apple.menuextra.clock") ||
-		    (!(ap = mak4_status_scene_applet(idv)) &&
-		     mak4_status_scene_builtin(idv))) {
-			iscene(nm, rs, EQ(idv, "com.apple.menuextra.clock"));
+		isclk = EQ(idv, "com.apple.menuextra.clock");
+		if (isclk || (!(ap = mak4_status_scene_applet(idv)) &&
+		              mak4_status_scene_builtin(idv))) {
+			iscene(nm, rs, isclk);
 			continue;
 		}
 		if (!(e = e_new()))
 			continue;
-		d = DT(e), A(&d->scene, nm), A(&d->reps, rs), A(&d->orig, w);
-		A(&d->root, MID(w, "contentView")), d->id = (uint64_t)wn;
-		d->ap = ap, scwins(rs, 1);
+		d = DT(e), A(&d->scene, nm), sc_swap(&d->reps, rs);
+		A(&d->orig, w), A(&d->root, MID(w, "contentView"));
+		d->id = (uint64_t)wn, d->ap = ap;
 		if (!ap)
 			d->rast = d->dirty = YES;
 		mak4_add(ents, e);
@@ -2365,10 +2266,8 @@ syncsc(void)
 	if (!un)
 		return;
 	nc = mak4_nc(), ws = MID(NSApp, "windows");
-	for (i = 0, n = mak4_count(ws); i < n; i++) {
-		w = mak4_at(ws, i);
-		if (!mak4_status_scene_window(w) ||
-		    mak4_status_scene_retired(w))
+	for (i = 0, n = CNT(ws); i < n; i++) {
+		if (!SCU((w = AT(ws, i))))
 			continue;
 		notify_sdirty(&sobs, nc, NSWindowDidExposeNotification, w);
 		notify_sdirty(&sobs, nc, NSWindowDidUpdateNotification, w);
@@ -2384,8 +2283,8 @@ syncsc(void)
 static void
 layout(void)
 {
-	id cp, nat, e, it, w, *sh, sfs, sf, bd, msg;
-	struct Mak4StatusOrder *ord;
+	id cp, nat, e, it, w, *sh, sfs, sf, msg;
+	struct Mak4StatusOrder *ord = NULL;
 	struct TrayGridMetrics gr;
 	size_t n = 0, j;
 	unsigned long i, nc, idx = 0;
@@ -2399,22 +2298,19 @@ layout(void)
 	sync_lc(), ++nlay, laying = 1;
 	if (sdirty)
 		syncsc();
-	nat = mak4_status_native_items(), cp = mak4_copy(ents);
-	nc = mak4_count(cp);
+	nat = mak4_status_native_items(), cp = mak4_copy(ents), nc = CNT(cp);
 	if (!(sh = calloc(nc + 1, sizeof(*sh))))
 		abort();
 	for (i = 0; i < nc; i++) {
-		e = mak4_at(cp, i), d = DT(e);
+		e = AT(cp, i), d = DT(e);
 		if (d->scene) {
 			sh[n++] = e;
 			continue;
 		}
 		if (!(it = ITEM(e)) ||
 		    (!d->lc && (mak4_status_lifecycle_fallback_removed(it) ||
-		                (d->ret &&
-		                 (K(it, "NSSceneStatusItem") ||
-		                  K(it, "NSLocalStatusItem")) &&
-		                 nat && !mak4_has(nat, it))))) {
+		                (d->ret && (K(it, SSI) || K(it, LSI)) && nat &&
+		                 !mak4_has(nat, it))))) {
 			unhost(e, 1);
 			continue;
 		}
@@ -2429,26 +2325,24 @@ layout(void)
 		if (MB(it, "isVisible"))
 			sh[n++] = e;
 	}
-	ord = n ? calloc(n, sizeof(*ord)) : NULL;
-	for (j = 0; j < n; j++) {
-		if (DT(sh[j])->rast && DT(sh[j])->btn)
-			MV(DT(sh[j])->root, "layoutSubtreeIfNeeded");
-		if (ord)
+	if (n && (ord = calloc(n, sizeof(*ord)))) {
+		for (j = 0; j < n; j++) {
+			e = sh[j], d = DT(e);
+			if (d->rast && d->btn)
+				MV(d->root, "layoutSubtreeIfNeeded");
 			ord[j] = (struct Mak4StatusOrder){
-				mak4_status_preferred_position(ITEM(sh[j])),
-				eseq(sh[j]), j, sh[j]
+				mak4_status_preferred_position(ITEM(e)),
+				eseq(e), j, e
 			};
-	}
-	if (ord)
+		}
 		mak4_status_order(ord, n);
+	}
 	gr = tray_grid_metrics((int)lround(pht), n);
 	for (og = n > 0, j = 0; j < n; j++) {
-		if (ord)
-			sh[j] = ord[j].value;
-		og &= OWN(sh[j]) || DT(sh[j])->ap;
-		tot += OWN(sh[j]) || DT(sh[j])->ap ?
-		               gr.cellWidth :
-		               mak4_frame(DT(sh[j])->root).size.width;
+		int isg;
+		e = sh[j] = ord ? ord[j].value : sh[j], d = DT(e);
+		isg = OWN(e) || d->ap, og &= isg;
+		tot += isg ? gr.cellWidth : mak4_frame(d->root).size.width;
 	}
 	free(ord);
 	if (og)
@@ -2456,32 +2350,32 @@ layout(void)
 	if (tot != awid &&
 	    pubmsg("status", fmt("%d %.2f", (int)getpid(), (double)tot), 1))
 		awid = tot;
-	if (pright >= 0) {
+	if (pright < 0)
+		goto done;
+	{
 		struct {
 			CGRect f;
 			CGFloat sc;
 		} *rf = n ? calloc(n, sizeof(*rf)) : NULL;
 		sfs = mak4_arr(), x = pright;
 		for (j = 0; j < n; j++) {
-			sz = mak4_frame(DT(sh[j])->root).size;
-			if (OWN(sh[j]) || DT(sh[j])->ap)
+			e = sh[j], d = DT(e), sz = mak4_frame(d->root).size;
+			if (OWN(e) || d->ap)
 				sz.width = gr.cellWidth;
 			ch = og ? gr.cellHeight : pht;
 			x = og ? pright - (idx / gr.rows + 1) * gr.cellWidth :
 			         x - sz.width;
 			y = og ? py_ + pht - (idx % gr.rows + 1) * ch : py_;
 			++idx;
-			sf = DT(sh[j])->ap ?
-			             (DT(sh[j])->dirty = NO,
-			              pubframe(sh[j], x, y, sz, ch, 1)) :
-			             rsurf(sh[j], x, y, sz, ch,
+			sf = d->ap ? (d->dirty = NO,
+			              pubframe(e, x, y, sz, ch, 1)) :
+			             rsurf(e, x, y, sz, ch,
 			                   rf ? &rf[j].f : NULL,
 			                   rf ? &rf[j].sc : NULL);
 			if (sf)
 				mak4_add(sfs, sf);
 		}
-		bd = mak4_dict(), P(bd, "pid", I(getpid()));
-		P(bd, "surfaces", sfs), msg = mak4_remote_encode(bd);
+		msg = tray_msg(sfs);
 		if ((!psurfs || !mak4_eq(psurfs, msg)) &&
 		    pubmsg("tray", msg, 1))
 			A(&psurfs, msg);
@@ -2490,6 +2384,7 @@ layout(void)
 				rframe(sh[j], rf[j].f, rf[j].sc);
 		free(rf);
 	}
+done:
 	free(sh), CFRelease(cp), laying = 0;
 }
 static void
@@ -2504,13 +2399,11 @@ schedlay(void)
 	}
 	if (lpend)
 		return;
-	lpend = 1, sc = gen, DGE();
-	CFRunLoopPerformBlock(RL, kCFRunLoopCommonModes, ^{
+	lpend = 1, sc = gen;
+	rl_run(^{
 	  if (sc == gen)
 		  layout();
-	  DGL();
 	});
-	CFRunLoopWakeUp(RL);
 }
 static int
 addhooks_op(struct mak4_addhook *hk, Class cls, const struct addhook_desc *d,
@@ -2533,30 +2426,29 @@ unhookall(int fin)
 {
 	id ks, rv = nil, l, tok;
 	unsigned long j, n;
-	struct bd_state bs;
-	if (mods)
-		for (ks = MKEYS(mods), j = 0, n = mak4_count(ks); j < n; j++)
-			mod_reset(mak4_at(ks, j));
+	for (ks = MKEYS(mods), j = 0, n = CNT(ks); j < n; j++)
+		mod_reset(AT(ks, j));
 	objc_storeWeak(&pentry, 0), ptime = 0, A(&mods, 0);
 	if (bds) {
+		struct bd_state *bs;
 		rv = ALL(bds), mak4_tx_begin(), bd_in++;
-		for (j = 0, n = mak4_count(rv); j < n; j++) {
-			l = mak4_at(rv, j);
-			if (!assoc_get_pod(l, &bdkey, &bs, sizeof(bs)))
+		for (j = 0, n = CNT(rv); j < n; j++) {
+			l = AT(rv, j);
+			if (!(bs = POD(l, &bdkey, struct bd_state, 0)))
 				continue;
-			if (bs.has_bounds)
-				MV1(l, "setBounds:", CGRect, bs.raw_bounds);
-			if (bs.has_pos)
-				MV1(l, "setPosition:", CGPoint, bs.raw_pos);
-			assoc_set_pod(l, &bdkey, NULL, 0);
+			if (bs->has_bounds)
+				MV1(l, "setBounds:", CGRect, bs->raw_bounds);
+			if (bs->has_pos)
+				MV1(l, "setPosition:", CGPoint, bs->raw_pos);
+			SASSOC(l, &bdkey, nil);
 		}
 		bd_in--, mak4_tx_commit();
 	}
 	addhooks_op(bdhk, Nil, bd_desc, BH_CNT, fin);
 	if (rv) {
 		mak4_tx_begin();
-		for (j = 0, n = mak4_count(rv); j < n; j++)
-			l = mak4_at(rv, j), MV(l, "setNeedsLayout"),
+		for (j = 0, n = CNT(rv); j < n; j++)
+			l = AT(rv, j), MV(l, "setNeedsLayout"),
 			MV(l, "layoutIfNeeded");
 		mak4_tx_commit();
 	}
@@ -2573,18 +2465,14 @@ unhookall(int fin)
 			    "addGlobalMonitorForEventsMatchingMask:handler:",
 			    unsigned long long, mons[j].msk, id,
 			    (id)mons[j].orig);
-			mak4_rel(tok);
 		}
 		mak4_weak_release(mons[j].wtok), mak4_rel((id)mons[j].orig);
 	}
 	nmons = 0, mak4_hook_remove(&evh[EV_REM]), mak4_hook_remove(&timrh),
 	mak4_hook_remove(&timmh), tim_dirty = tim_open = 0;
-	if (pops) {
-		for (ks = MKEYS(pops), j = 0, n = mak4_count(ks); j < n; j++)
-			pop_detach(mak4_at(ks, j));
-		A(&pops, 0);
-	}
-	mak4_hook_table_remove(sths, SH_CNT);
+	for (ks = MKEYS(pops), j = 0, n = CNT(ks); j < n; j++)
+		pop_detach(AT(ks, j));
+	A(&pops, 0), mak4_hook_table_remove(sths, SH_CNT);
 	if (ancs)
 		MV(ancs, "removeAllObjects");
 	mak4_status_registration_unhook(), mak4_status_model_unhook(),
@@ -2593,7 +2481,7 @@ unhookall(int fin)
 static int
 restore(int kc)
 {
-	id cp, e, emp;
+	id cp, e;
 	unsigned long i, n;
 	int ok = 1;
 	if (!mak4_status_lifecycle_unhook())
@@ -2602,9 +2490,8 @@ restore(int kc)
 		pflt = 1, ploc = MAK4_PANEL_LOCATION_TOP,
 		inst = lpend = sdirty = 0;
 	stopsw(), rmpairs(&obs), mak4_status_scene_set_retire(0, NULL);
-	for (cp = ents ? mak4_copy(ents) : 0, i = 0, n = mak4_count(cp); i < n;
-	     i++) {
-		e = mak4_at(cp, i);
+	for (cp = ents ? mak4_copy(ents) : 0, i = 0, n = CNT(cp); i < n; i++) {
+		e = AT(cp, i);
 		if (mak4_try_block(
 			    ^{
 			      unhost(e, 0);
@@ -2619,9 +2506,7 @@ restore(int kc)
 	if (awid >= 0)
 		pubmsg("status", fmt("%d -1", (int)getpid()), 0);
 	if (cfg)
-		emp = mak4_dict(), P(emp, "pid", I(getpid())),
-		P(emp, "surfaces", MC("NSArray", "array")),
-		pubmsg("tray", mak4_remote_encode(emp), 0);
+		pubmsg("tray", tray_msg(MC("NSArray", "array")), 0);
 	A(&psurfs, 0), awid = pright = -1, unhookall(0),
 		       mak4_status_compact_memory(1);
 	A(&ents, 0), A(&rej, 0), A(&cfg, 0), hcust = 0, nrt = 0;
@@ -2636,13 +2521,12 @@ static char *
 stline(void)
 {
 	id rs = MC("NSMutableString", "string"), e, nm, it;
-	unsigned long i, ne = mak4_count(ents), nr = 0, nrt_ = 0, nrc = 0,
-			 nlc = 0;
+	unsigned long i, ne, nr = 0, nrt_ = 0, nrc = 0, nlc = 0;
 	size_t k;
 	struct entry *d;
 	char *res;
-	for (i = 0; i < ne; i++) {
-		e = mak4_at(ents, i), d = DT(e), it = ITEM(e);
+	for (i = 0, ne = CNT(ents); i < ne; i++) {
+		e = AT(ents, i), d = DT(e), it = ITEM(e);
 		nrt_ += !!(d->ret || d->lc), nlc += !!d->lc;
 		if (!d->rast)
 			continue;
@@ -2682,14 +2566,13 @@ aplay(id obj)
 	if (!K(obj, "NSString"))
 		return;
 	ps = MSG1(id, obj, "componentsSeparatedByString:", id, STR(" "));
-	n = mak4_count(ps);
+	n = CNT(ps);
 	if (!inst || (n != 5 && n != 7) ||
-	    MSG(int, mak4_at(ps, 0), "intValue") != getpid())
+	    MSG(int, AT(ps, 0), "intValue") != getpid())
 		return;
-	pright = mak4_double(mak4_at(ps, 1)),
-	py_ = mak4_double(mak4_at(ps, 2));
-	pht = mak4_double(mak4_at(ps, 3));
-	pspc = n == 7 ? MSG(long long, mak4_at(ps, 5), "longLongValue") : 0;
+	pright = mak4_double(AT(ps, 1)), py_ = mak4_double(AT(ps, 2));
+	pht = mak4_double(AT(ps, 3));
+	pspc = n == 7 ? MSG(long long, AT(ps, 5), "longLongValue") : 0;
 	schedlay();
 }
 static id
@@ -2707,29 +2590,25 @@ mkev(id e, const struct mak4_status_input *in)
 	                           MSG(unsigned long, NS_EV, "modifierFlags");
 	CGEventRef sc;
 	id ev, ch;
-	if (in->type == ENT || in->type == EXT)
+	if (MASK(in->type) & M_EE)
 		return ((ee_fn)objc_msgSend)(
 			NS_EV,
 			S("enterExitEventWithType:location:modifierFlags:"
 			  "timestamp:windowNumber:context:eventNumber:"
 			  "trackingNumber:userData:"),
 			in->type, in->point, fl, in->time, w, 0, 0L, 0L, NULL);
-	if (in->type == SCR)
-		return (sc = CGEventCreateScrollWheelEvent(
-				NULL, kCGScrollEventUnitLine, 2, 0, 0)) ?
-		               (CGEventSetDoubleValueField(
-					sc,
-					kCGScrollWheelEventFixedPtDeltaAxis1,
-					in->deltaY),
-		                CGEventSetDoubleValueField(
-					sc,
-					kCGScrollWheelEventFixedPtDeltaAxis2,
-					in->deltaX),
-		                ev = MSG1(id, NS_EV,
-		                          "eventWithCGEvent:", CGEventRef, sc),
-		                CFRelease(sc), ev) :
-		               0;
-	if (MASK(in->type) & (MASK(KD_) | MASK(KU_) | MASK(FLG))) {
+	if (in->type == SCR) {
+		if (!(sc = CGEventCreateScrollWheelEvent(
+			      NULL, kCGScrollEventUnitLine, 2, 0, 0)))
+			return 0;
+		CGEventSetDoubleValueField(
+			sc, kCGScrollWheelEventFixedPtDeltaAxis1, in->deltaY);
+		CGEventSetDoubleValueField(
+			sc, kCGScrollWheelEventFixedPtDeltaAxis2, in->deltaX);
+		ev = MSG1(id, NS_EV, "eventWithCGEvent:", CGEventRef, sc);
+		return CFRelease(sc), ev;
+	}
+	if (MASK(in->type) & M_KEY) {
 		unsigned char out[65];
 		size_t i, l = in->charshex ? strlen(in->charshex) : 0;
 		unsigned b;
@@ -2759,8 +2638,7 @@ mkev(id e, const struct mak4_status_input *in)
 		S("mouseEventWithType:location:modifierFlags:timestamp:"
 		  "windowNumber:context:eventNumber:clickCount:pressure:"),
 		in->type, in->point, fl, in->time, w, 0, in->button, cl,
-		(MASK(in->type) & (MASK(LD) | MASK(RD) | MASK(OD))) ? 1.f :
-								      0.f);
+		(MASK(in->type) & M_DN) ? 1.f : 0.f);
 }
 static void
 dropin(unsigned **p)
@@ -2812,17 +2690,16 @@ deliv(id e, struct mak4_status_input in)
 				 }) ||
 	    !(ev = mkev(e, &in)))
 		return;
-	if (mt & (MASK(LD) | MASK(RD) | MASK(OD)))
+	if (mt & M_DN)
 		objc_storeWeak(&pentry, e);
 	if ((pv = MID(NSApp, "currentEvent")))
 		CFRetain(pv);
 	setcev(ev);
-	if ((mt & (MASK(LD) | MASK(RD))) && present(e, 0)) {
-		;
-	} else if (d->btn && (mt & (MASK(LD) | MASK(LU) | MASK(RD) | MASK(RU) |
-	                            MASK(ENT) | MASK(EXT)))) {
+	if ((mt & M_LR) && present(e, 0))
+		goto done;
+	if (d->btn && (mt & (M_LR | MASK(LU) | MASK(RU) | M_EE))) {
 		id btn = d->btn;
-		if (mt & (MASK(ENT) | MASK(EXT))) {
+		if (mt & M_EE) {
 			set_hov(e, in.type == ENT);
 		} else if (MB(btn, "isEnabled")) {
 			uint8_t wh = (mt & (MASK(LD) | MASK(LU))) ? 1 : 2;
@@ -2834,7 +2711,7 @@ deliv(id e, struct mak4_status_input in)
 				fn(btn, S("sendActionOn:"), d->amask);
 				d->has_amask = 1;
 			}
-			if (mt & (MASK(LD) | MASK(RD)))
+			if (mt & M_LR)
 				d->pbtn = wh;
 			else if (d->pbtn == wh)
 				d->pbtn = 0;
@@ -2846,19 +2723,16 @@ deliv(id e, struct mak4_status_input in)
 				     MSG(SEL, btn, "action"), id,
 				     MID(btn, "target"));
 		}
-	} else if (idepth > 0 && !d->btn &&
-	           (mt & (MASK(LU) | MASK(LGR) | MASK(RU) | MASK(RGR) |
-	                  MASK(OU) | MASK(OGR)))) {
+	} else if (idepth > 0 && !d->btn && (mt & M_UP)) {
 		MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
 	} else {
-		if (mt & (MASK(ENT) | MASK(EXT)))
-			d->hov = in.type == ENT, setact(e, d->hov || d->open);
-		if (mt & (MASK(LD) | MASK(RD) | MASK(OD))) {
+		if (mt & M_EE)
+			set_hov(e, in.type == ENT);
+		if (mt & M_DN) {
 			unsigned *p __attribute__((cleanup(dropin))) = &idepth;
 			++idepth, MV1(vw, sel, id, ev);
 		} else {
-			MV1(mt & (MASK(ENT) | MASK(EXT)) ? rt : vw, sel, id,
-			    ev);
+			MV1(mt & M_EE ? rt : vw, sel, id, ev);
 		}
 	}
 done:
@@ -2869,30 +2743,37 @@ aslay(id frs)
 {
 	id cp, e, fr, cv, pop;
 	struct entry *d;
-	unsigned long i, nc, k, nf = mak4_count(frs);
+	unsigned long i, nc, k, nf = CNT(frs);
 	uint64_t wid;
 	CGFloat sc;
 	CGSize cell;
+	CGRect f;
 	if (!inst)
 		return;
-	for (cp = mak4_copy(ents), i = 0, nc = mak4_count(cp); i < nc; i++) {
-		e = mak4_at(cp, i), d = DT(e), wid = IDV(e), d->svis = NO;
+	for (cp = mak4_copy(ents), i = 0, nc = CNT(cp); i < nc; i++) {
+		e = AT(cp, i), d = DT(e), wid = IDV(e), d->svis = NO;
 		for (fr = 0, k = 0; k < nf && !fr; k++)
-			if (mak4_u64v(G(mak4_at(frs, k), "window")) == wid)
-				fr = mak4_at(frs, k);
+			if (mak4_u64v(G(AT(frs, k), "window")) == wid)
+				fr = AT(frs, k);
 		if (fr) {
 			sc = mak4_double(G(fr, "scale")), cv = G(fr, "cell");
-			if (isfinite(sc) && sc > 0 && sc != d->ssc)
+			if (POS(sc) && sc != d->ssc)
 				d->ssc = sc, d->dirty = YES;
 			cell = K(cv, "NSString") ? NSSizeFromString(cv) :
 			                           CGSizeZero;
-			if (isfinite(cell.width) && isfinite(cell.height) &&
-			    cell.width > 0 && cell.height > 0 &&
+			if (POS(cell.width) && POS(cell.height) &&
 			    !CGSizeEqualToSize(cell, d->cell))
 				d->cell = cell, d->dirty = YES;
 			d->pbd = d->rast,
 			d->svis = mak4_flag(G(fr, "visible"));
-			setslot(e, NSRectFromString(G(fr, "frame")));
+			if (!EMP((f = NSRectFromString(G(fr, "frame"))))) {
+				d->pslot = f;
+				if (d->lc || d->ret)
+					mak4_status_lifecycle_place(ITEM(e),
+					                            f);
+				if (d->rast && !d->scene)
+					vslot(d->root, dslot(e), NULL);
+			}
 			pop = G(fr, "popup");
 			d->pedge = K(pop, "NSNumber") ? mak4_double(pop) : NAN;
 			d->psp = mak4_double(G(fr, "popupSpacing"));
@@ -2912,9 +2793,9 @@ aslay(id frs)
 static void
 rstpx(int unb)
 {
-	unsigned long i, n = mak4_count(ents);
-	for (i = 0; i < n; i++) {
-		struct entry *d = DT(mak4_at(ents, i));
+	unsigned long i, n;
+	for (i = 0, n = CNT(ents); i < n; i++) {
+		struct entry *d = DT(AT(ents, i));
 		if (!d->rast)
 			continue;
 		DS(&d->px_s), DS(&d->rel_s), d->dirty = YES;
@@ -2940,15 +2821,14 @@ remax(const char *arg)
 		return "ERROR: malformed accessibility action.\n";
 	if (!inst)
 		return rep;
-	cp = mak4_copy(ents);
-	for (i = 0, n = mak4_count(cp); i < n; i++) {
-		e = mak4_at(cp, i), it = ITEM(e);
+	for (cp = mak4_copy(ents), i = 0, n = CNT(cp); i < n; i++) {
+		e = AT(cp, i), it = ITEM(e);
 		if ((!DT(e)->rast && !DT(e)->scene) || !DT(e)->svis ||
 		    !mak4_eq(fmt("%llu", (unsigned long long)IDV(e)),
-		             mak4_at(ps, 0)))
+		             AT(ps, 0)))
 			continue;
 		if (DT(e)->scene) {
-			if (mak4_count(ps) == 1 && prsc(e, 0))
+			if (CNT(ps) == 1 && prsc(e, 0))
 				rep = "PASS: accessibility press delivered.\n";
 			break;
 		}
@@ -2981,6 +2861,7 @@ remin(const char *arg)
 	    (!(d = DT(e))->rast && !d->scene))
 		return "ERROR: no such raster item.\n";
 	if (d->scene) {
+		int drop = 0;
 		if (!d->svis)
 			return "ERROR: status item is not visible.\n";
 		if (!d->ap && (in.type == ENT || in.type == EXT))
@@ -2989,18 +2870,18 @@ remin(const char *arg)
 			d->pbtn = in.type == LD ? 1 : 2;
 			if (!d->ap)
 				setact(e, 1);
-			if (CGRectContainsPoint(
-				    (CGRect){ CGPointZero, ECELL(d) },
-				    in.point) &&
-			    !prsc(e, in.type == RD))
-				return d->pbtn = 0,
-				       d->ap ? (void)0 :
-				               setact(e, d->hov || d->open),
-				       "ERROR: scene action unavailable.\n";
-		} else if (in.type == LU || in.type == RU) {
+			drop = CGRectContainsPoint(
+				       (CGRect){ CGPointZero, ECELL(d) },
+				       in.point) &&
+			       !prsc(e, in.type == RD);
+		} else if (in.type == LU || in.type == RU)
+			drop = 2;
+		if (drop) {
 			d->pbtn = 0;
 			if (!d->ap)
 				setact(e, d->hov || d->open);
+			if (drop == 1)
+				return "ERROR: scene action unavailable.\n";
 		}
 		return "PASS: scene input delivered.\n";
 	}
@@ -3019,7 +2900,7 @@ set_module_hooks(void)
 {
 	Class mt = C("ControlCenterApp.ModuleWindow"), wc = C("NSWindow"), bd,
 	      cabd, cs[3], bb;
-	Method bm = class_getInstanceMethod(wc, S("setFrameTopLeftPoint:"));
+	Method bm = class_getInstanceMethod(wc, S(FTL));
 	Dl_info di;
 	ptrdiff_t wo = 0, mp = 0, mm = 0, mi;
 	struct mak4_ivar_desc iv[3] = {
@@ -3031,8 +2912,7 @@ set_module_hooks(void)
 	void *wl, *sr;
 	if (!hcust)
 		return;
-	if (!mt || !bm ||
-	    !MSG1(BOOL, (id)mt, "isSubclassOfClass:", Class, wc) ||
+	if (!mt || !bm || !is_sub(mt, wc) ||
 	    !EQ(method_getTypeEncoding(bm), "v32@0:8{CGPoint=dd}16") ||
 	    !addhooks_op(modhk, mt, mod_desc, MH_CNT, 0))
 		return (void)(mst = "unavailable");
@@ -3059,142 +2939,163 @@ set_module_hooks(void)
 	sr = dlsym(RTLD_DEFAULT, "swift_release");
 	if (wo > 0 && mp > 0 && mm > 0 && mi > 0 &&
 	    (size_t)mi + 32 <= class_getInstanceSize(cs[2]) && wl && sr)
-		cc_pad.ok = 1, cc_pad.mc_cls = cs[1], cc_pad.mpc_cls = cs[2],
-		cc_pad.bb_cls = bb, cc_pad.win_owner = wo, cc_pad.mc_pc = mp,
-		cc_pad.mc_mod = mm, cc_pad.mpc_insets = mi,
-		cc_pad.weak_load = (void *(*)(void *))wl,
-		cc_pad.swift_rel = (void (*)(void *))sr;
+		cc_pad = (struct cc_pad_meta){ 1,  cs[1], cs[2], bb, wo,
+		                               mp, mm,    mi,    wl, sr };
+}
+static void
+on_panel_note(int kind, id n)
+{
+	id o = MID(n, "object"), l;
+	if (kind == 0 && !pxtr)
+		aplay(o);
+	else if (kind == 1 && !pxtr && K(o, "NSString") &&
+	         K((l = mak4_remote_decode(o)), "NSDictionary") &&
+	         mak4_eq(G(l, "port"), mak4_remote_own_port()) &&
+	         K(G(l, "frames"), "NSArray"))
+		aslay(G(l, "frames"));
+	else if (kind == 2 && inst)
+		DP(&pxhost), mak4_status_retry_cancel(&pxret), rstpx(1),
+			INVPUB();
+}
+static void
+on_win_note(int kind, id w, unsigned long ig)
+{
+	id me, hd;
+	if (!inst || ig != gen)
+		return;
+	if (kind == 0) {
+		me = MGET(mods, w), expopen(me, NO), clear_pentry(me);
+		if (IS(w, modhk[MH_TL].type))
+			mod_reset(w);
+		return;
+	}
+	if (kind == 1 && IS(w, modhk[MH_TL].type) && !MB(w, "isVisible"))
+		expopen(MGET(mods, w), NO);
+	if (mak4_status_scene_window(w))
+		return sdirty_cb();
+	if (!IS(w, C(SBW)) || mak4_has(rej, w))
+		return;
+	if (eby(EB_WN, w, 0))
+		return schedlay();
+	hd = (id)CFRetain(w);
+	rl_run(^{
+	  unsigned long bef;
+	  if (inst && ig == gen && IS(hd, C(SBW)) && !mak4_has(rej, hd) &&
+	      !eby(EB_WN, hd, 0)) {
+		  bef = CNT(ents), host(hd);
+		  if (CNT(ents) != bef)
+			  schedlay();
+		  else if (MB(hd, "isVisible"))
+			  mak4_add(rej, hd);
+	  }
+	  CFRelease(hd);
+	});
 }
 static const char *
 set_cmd(const char *path)
 {
 	static const struct mak4_hook_desc evd[EV_CNT] = {
-		{ "NSEvent", "addGlobalMonitorForEventsMatchingMask:handler:",
-		  "@32@0:8Q16@?24", 1, 0, (IMP)addmon },
-		{ "NSEvent", "removeMonitor:", "v24@0:8@16", 1, 0,
-		  (IMP)remmon },
+		HK("NSEvent", "addGlobalMonitorForEventsMatchingMask:handler:",
+		   "@32@0:8Q16@?24", 1, addmon),
+		HK("NSEvent", "removeMonitor:", "v24@0:8@16", 1, remmon),
 	},
 	                                   shd[SH_CNT] = {
-		{ "NSView", "setNeedsDisplay:", "v20@0:8B16", 0, 0,
-		  (IMP)v_nd },
-		{ "NSView", "setNeedsDisplayInRect:", "v48@0:8" DRECT "16", 0,
-		  0, (IMP)v_ndr },
-		{ "NSView", "lockFocus", "v16@0:8", 0, 0, (IMP)v_lock },
-		{ "NSView", "unlockFocus", "v16@0:8", 0, 0, (IMP)v_unlock },
-		{ "NSPopover", "showRelativeToRect:ofView:preferredEdge:",
-		  "v64@0:8" DRECT "16@48Q56", 0, 0, (IMP)v_pop },
-		{ "NSMenu", "popUpMenuPositioningItem:atLocation:inView:",
-		  "B48@0:8@16{CGPoint=dd}24@40", 0, 0, (IMP)v_mpop },
-		{ "NSStatusItem", "popUpStatusItemMenu:", "v24@0:8@16", 0, 0,
-		  (IMP)popmenu },
-		{ "NSStatusItem",
-		  "drawStatusBarBackgroundInRect:withHighlight:",
-		  "v52@0:8" DRECT "16B48", 0, 0, (IMP)ibg },
+		HK("NSView", "setNeedsDisplay:", "v20@0:8B16", 0, v_nd),
+		HK("NSView", "setNeedsDisplayInRect:", "v48@0:8" DRECT "16", 0,
+		   v_ndr),
+		HK("NSView", "lockFocus", "v16@0:8", 0, v_lock),
+		HK("NSView", "unlockFocus", "v16@0:8", 0, v_unlock),
+		HK("NSPopover", "showRelativeToRect:ofView:preferredEdge:",
+		   "v64@0:8" DRECT "16@48Q56", 0, v_pop),
+		HK("NSMenu", "popUpMenuPositioningItem:atLocation:inView:",
+		   "B48@0:8@16{CGPoint=dd}24@40", 0, v_mpop),
+		HK("NSStatusItem", "popUpStatusItemMenu:", "v24@0:8@16", 0,
+		   popmenu),
+		HK("NSStatusItem",
+		   "drawStatusBarBackgroundInRect:withHighlight:",
+		   "v52@0:8" DRECT "16B48", 0, ibg),
+	};
+	static const char *const pchs[3] = {
+		"org.mak4.panel.status-layout",
+		"org.mak4.panel.source-layout",
+		"org.mak4.panel.status-request",
 	};
 	struct mak4_panel_config pn;
 	const char *err, *te;
 	id fl, pd, vl, sh, q = MC("NSOperationQueue", "mainQueue"),
 			   nc = mak4_nc(), ks;
-	id wn[3] = { NSWindowDidChangeOcclusionStateNotification,
+	id wn[4] = { NSWindowWillCloseNotification,
+	             NSWindowDidChangeOcclusionStateNotification,
 	             NSWindowDidMoveNotification,
 	             NSWindowDidResizeNotification };
 	unsigned long ig, j, kn;
 	Class tim;
 	Method tm;
-	int i, nhcust, nhbtns, same;
-	fl = MSG1(id, STR(path ? path : ""),
-	          "stringByAppendingPathComponent:", id, STR("bar.json"));
+	int i, nhcust, nhbtns, hot;
+	fl = mak4_path_join(STR(path ? path : ""), "bar.json");
 	if ((err = mak4_surface_validate_owner((pd = mak4_surface_read(fl, 0)),
 	                                       0)))
 		return err;
-	same = !mak4_assoc(NSApp, K_RET) ||
-	       mak4_assoc(NSApp, K_RET) == (id)retblk;
+	hot = inst == 1 &&
+	      (!ASSOC(NSApp, K_RET) || ASSOC(NSApp, K_RET) == (id)retblk);
 	if (!retire_prev())
 		return "ERROR: previous status runtime could not restore its "
 		       "items.\n";
 	pn = mak4_surface_config(pd), vl = G(pd, "windowlessButtons");
 	nhcust = mak4_flag(G(pd, "customViews")),
 	nhbtns = vl ? mak4_flag(vl) : 1;
-	if (inst == 1 && same && hcust == nhcust && hbtns == nhbtns) {
-		if (!WA(pn))
-			return "ERROR: native notification work area "
-			       "unavailable.\n";
-		A(&cfg, pd), pflt = pn.floating != 0, ploc = pn.location;
-		if (role != 0)
-			return mak4_status_compact_memory(1), NULL;
-		mak4_status_scene_set_retire(1, sdirty_cb);
-		if (mods)
-			for (ks = MKEYS(mods), j = 0, kn = mak4_count(ks);
-			     j < kn; j++)
-				mod_sync_top_pad(mak4_at(ks, j), 0);
-		if (bds)
-			for (ks = ALL(bds), j = 0, kn = mak4_count(ks); j < kn;
-			     j++)
-				MV(mak4_at(ks, j), "setNeedsLayout");
-		return A(&psurfs, 0), awid = -1, sdirty = 1, rstpx(0),
-		                      layout(), NULL;
-	}
-	if (!restore(1))
+	hot = hot && hcust == nhcust && hbtns == nhbtns;
+	if (!hot && !restore(1))
 		return "ERROR: native status restoration failed.\n";
 	if (!WA(pn))
 		return "ERROR: native notification work area unavailable.\n";
-	A(&cfg, pd), A(&ents, mak4_arr());
+	A(&cfg, pd), pflt = pn.floating != 0, ploc = pn.location;
+	if (hot) {
+		if (role != 0)
+			return mak4_status_compact_memory(1), NULL;
+		mak4_status_scene_set_retire(1, sdirty_cb);
+		for (ks = MKEYS(mods), j = 0, kn = CNT(ks); j < kn; j++)
+			mod_sync_top_pad(AT(ks, j), 0);
+		for (ks = ALL(bds), j = 0, kn = CNT(ks); j < kn; j++)
+			MV(AT(ks, j), "setNeedsLayout");
+		return A(&psurfs, 0), awid = -1, sdirty = 1, rstpx(0),
+		                      layout(), NULL;
+	}
+	A(&ents, mak4_arr());
 	if (!prxs) {
 		const void *pk = S("mak4MenubarStatusProxies");
 		if (!(sh = ASSOC(NSApp, pk)))
 			sh = MC("NSMutableSet", "set"), SASSOC(NSApp, pk, sh);
 		A(&prxs, sh);
 	}
-	hcust = nhcust, pflt = pn.floating != 0, ploc = pn.location,
-	hbtns = nhbtns, pright = awid = -1, pspc = 0, role = 0;
+	hcust = nhcust, hbtns = nhbtns, pright = awid = -1, pspc = 0, role = 0;
 	if (!C("ControlCenterApp.ModuleWindow") &&
 	    !C("ControlCenterApp.SystemBannerWindow") &&
 	    !C("SystemBannerUI.SystemBannerWindow")) {
-		Class swc = C("NSStatusBarWindow");
+		Class swc = C(SBW);
 		id ws = NSApp ? MID(NSApp, "windows") : 0;
 		int any = 0;
-		for (j = 0, kn = mak4_count(ws); j < kn && !any; j++)
-			any = (swc && IS(mak4_at(ws, j), swc)) ||
-			      mak4_status_scene_window(mak4_at(ws, j));
+		for (j = 0, kn = CNT(ws); j < kn && !any; j++)
+			any = (swc && IS(AT(ws, j), swc)) ||
+			      mak4_status_scene_window(AT(ws, j));
 		if (!any)
-			role = C("MenuBarCore.DisplayItemAppKitWindow") ? 2 :
+			role = C(DWIN) ? 2 :
 			       C("_TtC21NotificationCenterApp13GlobalMargin"
 			         "s") ?
-			                                                  1 :
-			                                                  0;
+			                 1 :
+			                 0;
 	}
 	if (role == 1)
-		return inst = 1, SASSOC(NSApp, K_RET, (id)retblk),
-		       mak4_status_compact_memory(1), NULL;
+		goto finish;
 	mak4_hook_table_install(evh, evd, EV_CNT);
-	if (role == 2)
-		return mak4_status_banner_install(blocal, bwalk),
-		       inst = 1, ag_on = 1, SASSOC(NSApp, K_RET, (id)retblk),
-		       RETAG(), mak4_status_compact_memory(1), NULL;
-	if (!pxtr) {
-		addobs(&pobs, mak4_dnc(), CH("org.mak4.panel.status-layout"),
-		       0, q, ^(id n) {
-			 if (!pxtr)
-				 aplay(MID(n, "object"));
-		       });
-		addobs(&pobs, mak4_dnc(), CH("org.mak4.panel.source-layout"),
-		       0, q, ^(id n) {
-			 id o = MID(n, "object"), l;
-			 if (!pxtr && K(o, "NSString") &&
-			     K((l = mak4_remote_decode(o)), "NSDictionary") &&
-			     mak4_eq(G(l, "port"), mak4_remote_own_port()) &&
-			     K(G(l, "frames"), "NSArray"))
-				 aslay(G(l, "frames"));
-		       });
+	if (role == 2) {
+		mak4_status_banner_install(blocal, bwalk), ag_on = 1, RETAG();
+		goto finish;
 	}
-	addobs(&pobs, mak4_dnc(), CH("org.mak4.panel.status-request"), 0, q,
-	       ^(id n) {
-		 (void)n;
-		 if (inst)
-			 DP(&pxhost), mak4_status_retry_cancel(&pxret),
-				 rstpx(1), awid = -1, A(&psurfs, 0),
-					   schedlay();
-	       });
+	for (i = pxtr ? 2 : 0; i < 3; i++)
+		addobs(&pobs, mak4_dnc(), CH(pchs[i]), 0, q, ^(id n) {
+		  on_panel_note(i, n);
+		});
 	if ((tim = C("TIMPrivate"))) {
 		mak4_hook_admit(&timrh, "TIMPrivate",
 		                "recreateMenu:", "v24@0:8@?16", 0, 0,
@@ -3214,55 +3115,20 @@ set_cmd(const char *path)
 	mak4_status_scene_set_retire(1, sdirty_cb);
 	if (hbtns && !restr())
 		mak4_status_lifecycle_hook(schedlay, hcust);
-	SASSOC(NSApp, K_RET, (id)retblk);
 	notify_sdirty(&obs, nc,
 	              NSApplicationDidChangeScreenParametersNotification, 0);
 	notify_sdirty(&obs, mak4_ws_nc(),
 	              NSWorkspaceActiveSpaceDidChangeNotification, 0);
 	A(&rej, mak4_weakset()), ig = gen;
-	if (C("NSStatusBarWindow")) {
-		addobs(&obs, nc, NSWindowWillCloseNotification, 0, 0, ^(id n) {
-		  id w = MID(n, "object"), me;
-		  if (!inst || ig != gen)
-			  return;
-		  me = MGET(mods, w), expopen(me, NO), clear_pentry(me);
-		  if (IS(w, modhk[MH_TL].type))
-			  mod_reset(w);
-		});
-		for (i = 0; i < 3; i++)
+	if (C(SBW))
+		for (i = 0; i < 4; i++)
 			addobs(&obs, nc, wn[i], 0, 0, ^(id n) {
-			  id w = MID(n, "object"), hd;
-			  if (!inst || ig != gen)
-				  return;
-			  if (!i && IS(w, modhk[MH_TL].type) &&
-			      !MB(w, "isVisible"))
-				  expopen(MGET(mods, w), NO);
-			  if (mak4_status_scene_window(w))
-				  return sdirty_cb();
-			  if (!IS(w, C("NSStatusBarWindow")) ||
-			      mak4_has(rej, w))
-				  return;
-			  if (eby(EB_WN, w, 0))
-				  return schedlay();
-			  hd = (id)CFRetain(w), DGE();
-			  CFRunLoopPerformBlock(RL, kCFRunLoopCommonModes, ^{
-			    unsigned long bef;
-			    if (inst && ig == gen &&
-				IS(hd, C("NSStatusBarWindow")) &&
-				!mak4_has(rej, hd) && !eby(EB_WN, hd, 0)) {
-				    bef = mak4_count(ents), host(hd);
-				    if (mak4_count(ents) != bef)
-					    schedlay();
-				    else if (MB(hd, "isVisible"))
-					    mak4_add(rej, hd);
-			    }
-			    CFRelease(hd), DGL();
-			  });
-			  CFRunLoopWakeUp(RL);
+			  on_win_note(i, MID(n, "object"), ig);
 			});
-	}
-	ag_on = C("MenuBarCore.DisplayItemAppKitWindow") != Nil;
+	ag_on = C(DWIN) != Nil;
 	RETAG(), adopt(), layout();
+finish:
+	inst = 1, SASSOC(NSApp, K_RET, (id)retblk);
 	return mak4_status_compact_memory(1), NULL;
 }
 struct cctx {
@@ -3290,12 +3156,11 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 	    EQ(cm, "remote-pixels-retry-all")) {
 		int all = EQ(cm, "remote-pixels-retry-all");
 		idv = strtoull(ag, NULL, 10);
-		for (i = 0, n = mak4_count(ents); inst && i < n; i++) {
-			e = mak4_at(ents, i), d = DT(e);
+		for (i = 0, n = CNT(ents); inst && i < n; i++) {
+			e = AT(ents, i), d = DT(e);
 			if (!d->rast || (!all && IDV(e) != idv))
 				continue;
-			DS(&d->px_s), d->dirty = YES, awid = -1, A(&psurfs, 0),
-				      schedlay();
+			DS(&d->px_s), d->dirty = YES, INVPUB();
 			if (!all)
 				break;
 		}
@@ -3309,9 +3174,9 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 			      mak4_menubar_status_call(v, vl);
 			    }))
 			return "ERROR: status capability handshake failed.\n";
-		mak4_status_retry_cancel(&pxret), rstpx(1);
+		mak4_status_retry_cancel(&pxret), pright = -1, rstpx(1);
 		if (inst)
-			awid = -1, A(&psurfs, 0), schedlay();
+			INVPUB();
 		return "PASS: status pixel and control capabilities bound.\n";
 	}
 	if (EQ(cm, "remote-status-layout"))
@@ -3388,11 +3253,10 @@ ready(void)
 	    ninerts || clk_tmr || clk_susp || kcls)
 		return 0;
 	mak4_status_compact_cancel(), unhookall(1);
-	for (i = 0; i < MH_CNT; i++)
-		if (modhk[i].hooked || (i < BH_CNT && bdhk[i].hooked))
-			return 0;
 	for (i = 0; i < SH_CNT; i++)
-		if (sths[i].method || (i < EV_CNT && evh[i].method))
+		if (sths[i].method || (i < EV_CNT && evh[i].method) ||
+		    (i < MH_CNT && modhk[i].hooked) ||
+		    (i < BH_CNT && bdhk[i].hooked))
 			return 0;
 	if (timrh.method || timmh.method || bds || pops ||
 	    !mak4_native_events_remove() || !mak4_popup_anchor_clear() ||
@@ -3403,12 +3267,11 @@ ready(void)
 		pool = objc_autoreleasePoolPush();
 		n = (size_t)snprintf(pfx, sizeof(pfx), "%s_",
 		                     TXT(MAK4_STATUS_CLASS));
-		all = ALL(prxs), tot = mak4_count(all);
+		all = ALL(prxs), tot = CNT(all);
 		if (tot && !(ls = malloc(tot * sizeof(*ls))))
 			return objc_autoreleasePoolPop(pool), 0;
 		for (k = 0; k < tot; k++)
-			if (!strncmp(class_getName(
-					     (Class)(t = mak4_at(all, k))),
+			if (!strncmp(class_getName((Class)(t = AT(all, k))),
 			             pfx, n))
 				ls[cnt++] = (Class)t,
 				MV1(prxs, "removeObject:", id, t);
@@ -3420,14 +3283,10 @@ ready(void)
 	}
 	if (ASSOC(NSApp, K_RET) == (id)retblk)
 		SASSOC(NSApp, K_RET, 0);
-	if (e_cls)
-		objc_disposeClassPair(e_cls);
-	if (a_cls)
-		objc_disposeClassPair(a_cls);
+	e_cls ? objc_disposeClassPair(e_cls) : (void)0,
+		a_cls ? objc_disposeClassPair(a_cls) : (void)0;
 	e_cls = a_cls = Nil, e_off = 0, A(&ancs, 0), A(&ents, 0), A(&rej, 0),
-	A(&cfg, 0), A(&psurfs, 0);
-	if (sctx)
-		CGContextRelease(sctx), sctx = NULL;
+	A(&cfg, 0), A(&psurfs, 0), DS(&sctx);
 	free(rts), free(mons), rts = NULL, mons = NULL,
 			       nrt = crt = nmons = cmons = 0;
 	return mak4_status_lifecycle_clear(), 1;

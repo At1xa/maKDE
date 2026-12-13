@@ -166,7 +166,26 @@ test_api(const char *tmp)
 	free(out), free(err);
 	body = test_read_alloc(log, NULL);
 	CHECK(!strcmp(body, want));
-	free(body), free(want);
+	free(body);
+
+	{
+		char *empty_tool = pathf("%s/empty-tool", tmp);
+		test_write_exec(empty_tool, "#!/usr/bin/env luajit\n");
+		CHECK(mak4_write_text(log, "") == 0);
+		c.tool = empty_tool;
+		CHECK(capture_fn(run_api_call, &c, &out, &err) == 0 && !*out &&
+		      !*err);
+		free(out), free(err);
+		body = test_read_alloc(log, NULL);
+		CHECK(!strcmp(body, want));
+		free(body);
+		body = test_read_alloc(rec, NULL);
+		want = pathf("%s\n", self_str);
+		CHECK(!strcmp(body, want));
+		free(body), free(want);
+		c.tool = tool;
+		free(empty_tool);
+	}
 
 	c.verb = "status";
 	want = pathf("status --pid %s\n", self_str);

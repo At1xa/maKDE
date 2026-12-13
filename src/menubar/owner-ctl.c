@@ -12,6 +12,7 @@
 #include <libproc.h>
 #include <limits.h>
 #include <mach/mach.h>
+#include <mach/vm_purgable.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -30,22 +31,17 @@
 #include "../process.h"
 #include "../util.h"
 #include "owner-ctl.h"
+struct _malloc_zone_t;
+extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
+extern char *sandbox_extension_issue_file(const char *, const char *,
+                                          unsigned);
+typedef AXUIElementRef AxEl;
+typedef void (*ls_cb_fn)(uint32_t, double, CFDictionaryRef, CFTypeRef, void *,
+                         int, const void *);
 struct tgt {
 	pid_t pid;
 	char *nm, *rep;
 	int ok;
-};
-typedef void (*ls_cb_fn)(uint32_t, double, CFDictionaryRef, CFTypeRef, void *,
-                         int, const void *);
-struct ls_api {
-	CFArrayRef (*copy_apps)(int);
-	CFDictionaryRef (*copy_info)(int, CFTypeRef, CFArrayRef);
-	const void *(*sched)(int, ls_cb_fn, void *, CFTypeRef, CFRunLoopRef,
-	                     CFStringRef);
-	OSStatus (*mod)(const void *, uint32_t, const uint32_t *, uint32_t,
-	                const uint32_t *, CFTypeRef, CFTypeRef);
-	CFStringRef k_type, k_fg, k_ui, k_name, k_pid, k_exe;
-	int init, ok;
 };
 struct watch_ctx {
 	mak4_owner_eligible_fn elig;
@@ -56,17 +52,60 @@ struct jhit {
 	const char *ms, *me, *vs, *ve, *pcom, *ncom, *end;
 	int found, total;
 };
-extern char *sandbox_extension_issue_file(const char *, const char *,
-                                          unsigned);
 char *argv0 = "mak4";
-static struct ls_api ls;
+static const char *const pdirs[3] = { NULL, "solid", "menu" };
+static struct {
+	CFArrayRef (*apps)(int);
+	CFDictionaryRef (*info)(int, CFTypeRef, CFArrayRef);
+	const void *(*sched)(int, ls_cb_fn, void *, CFTypeRef, CFRunLoopRef,
+	                     CFStringRef);
+	OSStatus (*mod)(const void *, uint32_t, const uint32_t *, uint32_t,
+	                const uint32_t *, CFTypeRef, CFTypeRef);
+	CFStringRef k_type, k_fg, k_ui, k_name, k_pid, k_exe;
+	CFArrayRef fk, ak;
+	int init, ok;
+} ls;
+static struct {
+	Boolean (*trusted)(void);
+	AxEl (*app)(pid_t);
+	AXError (*to)(AxEl, float);
+	AXError (*attr)(AxEl, CFStringRef, CFTypeRef *);
+	CFTypeID (*tid)(void);
+	int init, ok;
+} ax;
+static dispatch_source_t relief_tm;
 #define FAIL(...) return ferr(err, ec, __VA_ARGS__)
+#define CFAIL(...)                          \
+        do {                                \
+                ferr(err, ec, __VA_ARGS__); \
+                goto out;                   \
+        } while (0)
 #define VMF(p, n) \
         vm_deallocate(mach_task_self(), (vm_address_t)(p), (n) * sizeof(*(p)))
 #define DE(p) mach_port_deallocate(mach_task_self(), (p))
 #define GQ dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)
 #define SOK(b, c, ...) (snprintf((b), (c), __VA_ARGS__) < (int)(c))
 #define CFR(p) ((p) ? (CFRelease(p), 0) : 0)
+#define LV(a, b, k)                               \
+        ((a) && CFDictionaryGetValue((a), (k)) ?  \
+                 CFDictionaryGetValue((a), (k)) : \
+                 ((b) ? CFDictionaryGetValue((b), (k)) : NULL))
+#define JWS(p) ((p) + strspn((p), " \t\n\r"))
+#define M_OK KERN_SUCCESS
+#define M_SND MACH_PORT_TYPE_SEND
+#define M_RSND MACH_PORT_RIGHT_SEND
+#define M_CSND MACH_MSG_TYPE_COPY_SEND
+#define SFMT "%lld %lld %lld %lld %lld %lld %lld %lld %lld "
+#define DS(h, f, s)                 \
+        if (!((f) = dlsym(h, (s)))) \
+        return 0
+#define KS(h, f, s)                            \
+        do {                                   \
+                CFStringRef *kp = dlsym(h, s); \
+                if (!kp || !((f) = *kp))       \
+                        return 0;              \
+        } while (0)
+
 static int
 ferr(char *e, size_t n, const char *fmt, ...)
 {
@@ -82,16 +121,57 @@ cpat(const char *s, const char *d, unsigned m)
 	int r = mak4_copy_file(s, t, m) || rename(t, d);
 	return r ? (unlink(t), free(t), -1) : (free(t), 0);
 }
-static CFStringRef
-ls_key(void *h, const char *sym)
+static void
+relief_run(void *ctx)
 {
-	CFStringRef *p = dlsym(h, sym);
-	return p ? *p : NULL;
+	int st = 0;
+	(void)ctx;
+	if (relief_tm)
+		dispatch_source_cancel(relief_tm), dispatch_release(relief_tm),
+			relief_tm = NULL;
+	vm_purgable_control(mach_task_self(), 0, VM_PURGABLE_PURGE_ALL, &st);
+	malloc_zone_pressure_relief(NULL, 0);
+}
+void
+mak4_owner_relief_sched(void)
+{
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  int fresh = !relief_tm;
+	  if (fresh && !(relief_tm = dispatch_source_create(
+				 DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+				 dispatch_get_main_queue())))
+		  return;
+	  if (fresh)
+		  dispatch_source_set_event_handler_f(relief_tm, relief_run);
+	  dispatch_source_set_timer(
+		  relief_tm,
+		  dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+		  DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+	  if (fresh)
+		  dispatch_resume(relief_tm);
+	});
+}
+static void
+run_pool(size_t n, size_t cap, void (^work)(size_t))
+{
+	if (n == 1) {
+		work(0);
+	} else if (n > 1) {
+		__block size_t next = 0;
+		dispatch_apply(n < cap ? n : cap, GQ, ^(size_t w) {
+		  size_t k;
+		  (void)w;
+		  while ((k = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED)) <
+			 n)
+			  work(k);
+		});
+	}
 }
 static int
 ls_init(void)
 {
 	void *h;
+	const void *fk[2], *ak[5];
 	if (ls.init)
 		return ls.ok;
 	ls.init = 1;
@@ -100,24 +180,22 @@ ls_init(void)
 	           RTLD_LAZY);
 	if (!h)
 		return 0;
-	ls.copy_apps = dlsym(h, "_LSCopyRunningApplicationArray");
-	ls.copy_info = dlsym(h, "_LSCopyApplicationInformation");
+	DS(h, ls.apps, "_LSCopyRunningApplicationArray");
+	DS(h, ls.info, "_LSCopyApplicationInformation");
 	ls.sched = dlsym(h, "_LSScheduleNotificationFunction");
 	ls.mod = dlsym(h, "_LSModifyNotification");
-	ls.k_type = ls_key(h, "_kLSApplicationTypeKey");
-	ls.k_fg = ls_key(h, "_kLSApplicationForegroundTypeKey");
-	ls.k_ui = ls_key(h, "_kLSApplicationUIElementTypeKey");
-	ls.k_name = ls_key(h, "_kLSDisplayNameKey");
-	ls.k_pid = ls_key(h, "_kLSPIDKey");
-	ls.k_exe = ls_key(h, "_kLSExecutablePathKey");
-	return ls.ok = ls.copy_apps && ls.copy_info && ls.k_type && ls.k_fg &&
-	               ls.k_ui && ls.k_name && ls.k_pid && ls.k_exe;
-}
-static const void *
-ls_val(CFDictionaryRef a, CFDictionaryRef b, CFStringRef k)
-{
-	const void *v = a ? CFDictionaryGetValue(a, k) : NULL;
-	return v ? v : (b ? CFDictionaryGetValue(b, k) : NULL);
+	KS(h, ls.k_type, "_kLSApplicationTypeKey");
+	KS(h, ls.k_fg, "_kLSApplicationForegroundTypeKey");
+	KS(h, ls.k_ui, "_kLSApplicationUIElementTypeKey");
+	KS(h, ls.k_name, "_kLSDisplayNameKey");
+	KS(h, ls.k_pid, "_kLSPIDKey");
+	KS(h, ls.k_exe, "_kLSExecutablePathKey");
+	fk[0] = ls.k_pid, fk[1] = ls.k_type;
+	ak[0] = ls.k_pid, ak[1] = ls.k_type, ak[2] = ls.k_name;
+	ak[3] = kCFBundleIdentifierKey, ak[4] = ls.k_exe;
+	ls.fk = CFArrayCreate(NULL, fk, 2, &kCFTypeArrayCallBacks);
+	ls.ak = CFArrayCreate(NULL, ak, 5, &kCFTypeArrayCallBacks);
+	return ls.ok = (ls.fk != NULL && ls.ak != NULL);
 }
 static void
 cf_str_buf(CFTypeRef v, char *dst, size_t cap, const char *fb)
@@ -131,30 +209,46 @@ cf_str_buf(CFTypeRef v, char *dst, size_t cap, const char *fb)
 static int
 ls_fill_app(CFDictionaryRef a, CFDictionaryRef b, struct mak4_owner_app *out)
 {
-	CFTypeRef pn, ty;
+	CFTypeRef pn = LV(a, b, ls.k_pid), ty;
 	char path[PATH_MAX];
 	const char *sl;
 	int pid = 0;
 	memset(out, 0, sizeof(*out));
-	pn = ls_val(a, b, ls.k_pid);
 	if (!pn || CFGetTypeID(pn) != CFNumberGetTypeID() ||
 	    !CFNumberGetValue((CFNumberRef)pn, kCFNumberIntType, &pid) ||
 	    pid <= 0)
 		return 0;
-	out->pid = (pid_t)pid;
-	ty = ls_val(a, b, ls.k_type);
+	out->pid = (pid_t)pid, ty = LV(a, b, ls.k_type);
 	out->policy = (ty && CFEqual(ty, ls.k_fg)) ? 0 :
 	              (ty && CFEqual(ty, ls.k_ui)) ? 1 :
 	                                             2;
-	cf_str_buf(ls_val(a, b, ls.k_name), out->name, sizeof(out->name),
-	           "App");
-	cf_str_buf(ls_val(a, b, kCFBundleIdentifierKey), out->bundle_id,
+	cf_str_buf(LV(a, b, ls.k_name), out->name, sizeof(out->name), "App");
+	cf_str_buf(LV(a, b, kCFBundleIdentifierKey), out->bundle_id,
 	           sizeof(out->bundle_id), "");
-	cf_str_buf(ls_val(a, b, ls.k_exe), path, sizeof(path), "");
+	cf_str_buf(LV(a, b, ls.k_exe), path, sizeof(path), "");
 	if (*path)
 		sl = strrchr(path, '/'),
 		snprintf(out->exe, sizeof(out->exe), "%s", sl ? sl + 1 : path);
 	return 1;
+}
+static CFDictionaryRef
+ls_info(CFTypeRef asn, CFArrayRef keys)
+{
+	CFDictionaryRef d = asn ? ls.info(-2, asn, keys) : NULL;
+	return d ? d : (asn && keys ? ls.info(-2, asn, NULL) : NULL);
+}
+static int
+ls_query_app(CFTypeRef asn, CFDictionaryRef data, mak4_owner_eligible_fn elig,
+             struct mak4_owner_app *out)
+{
+	CFDictionaryRef d = ls_info(asn, ls.fk);
+	int ok = ls_fill_app(d, data, out) && (!elig || elig(out));
+	CFR(d);
+	if (!ok)
+		return 0;
+	d = ls_info(asn, ls.ak);
+	ok = ls_fill_app(d, data, out) && (!elig || elig(out));
+	return CFR(d), ok;
 }
 static void
 ls_watch_cb(uint32_t code, double ts, CFDictionaryRef data, CFTypeRef asn,
@@ -162,21 +256,18 @@ ls_watch_cb(uint32_t code, double ts, CFDictionaryRef data, CFTypeRef asn,
 {
 	struct watch_ctx *w = ctx;
 	struct mak4_owner_app app;
-	CFDictionaryRef info = NULL;
 	(void)ts, (void)sid, (void)nid;
 	if (code == 0x102 || code == 0x103) {
-		if (!ls_fill_app(data, NULL, &app) && asn &&
-		    (info = ls.copy_info(-2, asn, NULL)))
+		CFDictionaryRef info = NULL;
+		if (!ls_fill_app(data, NULL, &app) &&
+		    (info = ls_info(asn, ls.fk)))
 			ls_fill_app(info, data, &app);
 		if (CFR(info), app.pid > 0 && w->on_exit)
 			w->on_exit(app.pid);
-		return;
-	}
-	if (asn)
-		info = ls.copy_info(-2, asn, NULL);
-	if (ls_fill_app(info, data, &app) && w->elig(&app) && w->on_app)
+	} else if (ls_query_app(asn, data, w->elig, &app) && w->on_app) {
 		w->on_app(&app, 0);
-	CFR(info);
+	}
+	mak4_owner_relief_sched();
 }
 dispatch_queue_t
 mak4_owner_workq(const char *nm)
@@ -227,42 +318,28 @@ mak4_owner_run_apps(mak4_owner_eligible_fn elig, const char *const *ns,
 	struct mak4_sb sb = { 0 };
 	size_t n = 0, j;
 	unsigned fail = 0;
-	if (!ls_init() || !(apps = ls.copy_apps(-2)))
+	if (!ls_init() || !(apps = ls.apps(-2)))
 		return cnt ? (*cnt = 0) : 0, rep ? (*rep = NULL, 0) : 0;
 	tot = CFArrayGetCount(apps);
 	v = tot ? ecalloc((size_t)tot, sizeof(*v)) : NULL;
 	for (i = 0; i < tot; i++) {
-		CFDictionaryRef info = ls.copy_info(
-			-2, CFArrayGetValueAtIndex(apps, i), NULL);
 		struct mak4_owner_app a;
 		int m = !nn;
-		if (!info)
+		if (!ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL, elig,
+		                  &a))
 			continue;
-		if (ls_fill_app(info, NULL, &a) && elig(&a)) {
-			for (j = 0; !m && j < nn; j++)
-				m = !strcmp(a.name, ns[j]) ||
-				    (*a.exe && !strcmp(a.exe, ns[j]));
-			if (m)
-				v[n].pid = a.pid,
-				v[n++].nm = copy_string(a.name);
-		}
-		CFRelease(info);
+		for (j = 0; !m && j < nn; j++)
+			m = !strcmp(a.name, ns[j]) ||
+			    (*a.exe && !strcmp(a.exe, ns[j]));
+		if (m)
+			v[n].pid = a.pid, v[n++].nm = copy_string(a.name);
 	}
 	CFRelease(apps);
 	if (cnt)
 		*cnt = n;
-	if (n == 1) {
-		v[0].ok = fn(v[0].pid, v[0].nm, &v[0].rep);
-	} else if (n > 1) {
-		__block size_t next = 0;
-		dispatch_apply(n < 8 ? n : 8, GQ, ^(size_t w) {
-		  size_t k;
-		  (void)w;
-		  while ((k = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED)) <
-			 n)
-			  v[k].ok = fn(v[k].pid, v[k].nm, &v[k].rep);
-		});
-	}
+	run_pool(n, 3, ^(size_t k) {
+	  v[k].ok = fn(v[k].pid, v[k].nm, &v[k].rep);
+	});
 	for (j = 0; j < n; j++) {
 		fail += !v[j].ok;
 		if (v[j].rep)
@@ -299,19 +376,15 @@ mak4_owner_watch(mak4_owner_eligible_fn elig, int scan_existing,
 			Block_release(w->on_exit);
 		return free(w), -1;
 	}
-	if (scan_existing && (apps = ls.copy_apps(-2))) {
+	if (scan_existing && (apps = ls.apps(-2))) {
 		for (i = 0, tot = CFArrayGetCount(apps); i < tot; i++) {
-			CFDictionaryRef info = ls.copy_info(
-				-2, CFArrayGetValueAtIndex(apps, i), NULL);
 			struct mak4_owner_app a;
-			if (!info)
-				continue;
-			if (ls_fill_app(info, NULL, &a) && elig(&a) &&
+			if (ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL,
+			                 elig, &a) &&
 			    w->on_app)
 				w->on_app(&a, 1);
-			CFRelease(info);
 		}
-		CFRelease(apps);
+		CFRelease(apps), mak4_owner_relief_sched();
 	}
 	return 0;
 }
@@ -372,42 +445,71 @@ mak4_owner_read(const char *d, const char *nm, int pid, struct mak4_owner *o)
 	ok = fgets(r, sizeof(r), fp) != NULL;
 	if (!ok || !fgets(ln, sizeof(ln), fp))
 		ln[0] = '\0';
-	if (fclose(fp) || !ok || !strchr(r, '\n') || r[0] < '0' || r[0] > '9')
-		return o->state;
-	errno = 0, s = strtoull(r, &e, 10);
-	if (errno || *e++ != '.' || *e < '0' || *e > '9')
-		return o->state;
-	u = strtoull(e, &e, 10);
-	if (errno || strcmp(e, "\n") || u >= 1000000 ||
-	    s > (UINT64_MAX - u) / 1000000 || !(b = s * 1000000 + u))
+	if (fclose(fp) || !ok || !strchr(r, '\n') ||
+	    !isdigit((unsigned char)r[0]) ||
+	    (errno = 0, s = strtoull(r, &e, 10),
+	     errno || *e++ != '.' || !isdigit((unsigned char)*e)) ||
+	    (u = strtoull(e, &e, 10),
+	     errno || strcmp(e, "\n") || u >= 1000000 ||
+	             s > (UINT64_MAX - u) / 1000000 || !(b = s * 1000000 + u)))
 		return o->state;
 	o->state = b == o->birth ? MAK4_OWNER_LOADED : MAK4_OWNER_STALE;
-	if (o->state == MAK4_OWNER_LOADED) {
-		dl = strlen(d), nl = strlen(nm), l = strcspn(ln, "\n");
-		bs = ln + dl + 1;
-		if (l < sizeof(o->runtime) && l > dl + 1 &&
-		    !strncmp(ln, d, dl) && ln[dl] == '/' &&
-		    !memchr(bs, '/', l - dl - 1) && !strncmp(bs, nm, nl) &&
-		    bs[nl] == '-') {
-			memcpy(o->runtime, ln, l), o->runtime[l] = '\0';
-			if (!mak4_stat_is(o->runtime, S_IFREG))
-				o->runtime[0] = '\0';
-		}
+	if (o->state != MAK4_OWNER_LOADED)
+		return o->state;
+	dl = strlen(d), nl = strlen(nm), l = strcspn(ln, "\n");
+	bs = ln + dl + 1;
+	if (l < sizeof(o->runtime) && l > dl + 1 && !strncmp(ln, d, dl) &&
+	    ln[dl] == '/' && !memchr(bs, '/', l - dl - 1) &&
+	    !strncmp(bs, nm, nl) && bs[nl] == '-') {
+		memcpy(o->runtime, ln, l), o->runtime[l] = '\0';
+		if (!mak4_stat_is(o->runtime, S_IFREG))
+			o->runtime[0] = '\0';
 	}
 	return o->state;
 }
+static int
+ax_init(void)
+{
+	void *h;
+	if (ax.init)
+		return ax.ok;
+	ax.init = 1;
+	h = dlopen("/System/Library/Frameworks/ApplicationServices.framework/"
+	           "Versions/A/Frameworks/HIServices.framework/HIServices",
+	           RTLD_LAZY);
+	if (!h)
+		return 0;
+	DS(h, ax.trusted, "AXIsProcessTrusted");
+	DS(h, ax.app, "AXUIElementCreateApplication");
+	DS(h, ax.to, "AXUIElementSetMessagingTimeout");
+	DS(h, ax.attr, "AXUIElementCopyAttributeValue");
+	DS(h, ax.tid, "AXUIElementGetTypeID");
+	return ax.ok = 1;
+}
+void
+mak4_owner_ax_poke(pid_t pid)
+{
+	AxEl ap;
+	CFTypeRef kd = NULL;
+	if (!ax_init() || !ax.trusted() || !(ap = ax.app(pid)))
+		return;
+	ax.to(ap, .05f);
+	if (ax.attr(ap, kAXChildrenAttribute, &kd) == kAXErrorSuccess)
+		CFR(kd);
+	CFRelease(ap);
+}
 static CFTypeRef
-axat(AXUIElementRef el, CFStringRef a, CFTypeID t)
+axat(AxEl el, CFStringRef a, CFTypeID t)
 {
 	CFTypeRef v = NULL;
-	if (AXUIElementCopyAttributeValue(el, a, &v) != kAXErrorSuccess || !v)
+	if (ax.attr(el, a, &v) != kAXErrorSuccess || !v)
 		return NULL;
 	return CFGetTypeID(v) == t ? v : (CFRelease(v), (CFTypeRef)NULL);
 }
 enum mak4_owner_verdict
-mak4_owner_unsent(struct mak4_owner *o, const char *cmd, int unl, int ax)
+mak4_owner_unsent(struct mak4_owner *o, const char *cmd, int unl, int axok)
 {
-	AXUIElementRef app;
+	AxEl ap;
 	CFTypeRef bar, kd = NULL, t;
 	CFIndex i, n;
 	int un, fd = 0;
@@ -417,26 +519,23 @@ mak4_owner_unsent(struct mak4_owner *o, const char *cmd, int unl, int ax)
 	     o->state == MAK4_OWNER_STALE || o->state == MAK4_OWNER_ACCESSIBLE;
 	if (!strcmp(cmd, "restore"))
 		return un || unl ? MAK4_OWNER_NATIVE : MAK4_OWNER_FAIL;
-	if (strcmp(cmd, "set") || !ax || !un)
+	if (strcmp(cmd, "set") || !axok || !un)
 		return MAK4_OWNER_FAIL;
-	if (o->state != MAK4_OWNER_ACCESSIBLE) {
-		app = AXUIElementCreateApplication(o->pid);
-		AXUIElementSetMessagingTimeout(app, .5);
-		if ((bar = axat(app, kAXMenuBarAttribute,
-		                AXUIElementGetTypeID())))
-			AXUIElementSetMessagingTimeout((AXUIElementRef)bar,
-			                               .5),
-				kd = axat((AXUIElementRef)bar,
-				          kAXChildrenAttribute,
+	if (o->state != MAK4_OWNER_ACCESSIBLE && ax_init() &&
+	    (ap = ax.app(o->pid))) {
+		ax.to(ap, .5f);
+		if ((bar = axat(ap, kAXMenuBarAttribute, ax.tid())))
+			ax.to((AxEl)bar, .5f),
+				kd = axat((AxEl)bar, kAXChildrenAttribute,
 				          CFArrayGetTypeID());
 		for (i = 0, n = kd ? CFArrayGetCount(kd) : 0; i < n && !fd;
 		     i++)
-			t = axat((AXUIElementRef)CFArrayGetValueAtIndex(kd, i),
+			t = axat((AxEl)CFArrayGetValueAtIndex(kd, i),
 			         kAXTitleAttribute, CFStringGetTypeID()),
 			fd = t && CFStringGetLength(t) &&
 			     !CFEqual(t, CFSTR("Apple")),
 			CFR(t);
-		CFR(kd), CFR(bar), CFRelease(app);
+		CFR(kd), CFR(bar), CFRelease(ap);
 		if (fd)
 			o->state = MAK4_OWNER_ACCESSIBLE;
 	}
@@ -483,20 +582,9 @@ mak4_owner_batch(int ac, const char *const *av, int (^fn)(int))
 			if (ps[j] == ps[i])
 				return free(rs), free(ps), -1;
 	}
-	if (ac == 1)
-		rs[0] = !fn(ps[0]);
-	else {
-		__block size_t next = 0;
-		dispatch_apply((size_t)ac < 8 ? (size_t)ac : 8, GQ,
-		               ^(size_t w) {
-				 size_t k;
-				 (void)w;
-				 while ((k = __atomic_fetch_add(
-						 &next, 1, __ATOMIC_RELAXED)) <
-				        (size_t)ac)
-					 rs[k] = !fn(ps[k]);
-			       });
-	}
+	run_pool((size_t)ac, 3, ^(size_t k) {
+	  rs[k] = !fn(ps[k]);
+	});
 	for (i = 0; i < ac; i++)
 		fl += rs[i];
 	return free(rs), free(ps), fl;
@@ -508,103 +596,91 @@ ptab(task_t t, ipc_info_name_array_t *na, mach_msg_type_number_t *nc)
 	ipc_info_tree_name_array_t tr;
 	mach_msg_type_number_t tc;
 	kern_return_t kr = mach_port_space_info(t, &info, na, nc, &tr, &tc);
-	return kr == KERN_SUCCESS && tc ? (VMF(tr, tc), kr) : kr;
+	return kr == M_OK && tc ? (VMF(tr, tc), kr) : kr;
+}
+static int
+same_right(task_t t, mach_port_t rem, mach_port_t h)
+{
+	mach_msg_type_name_t dp;
+	mach_port_t ext;
+	if (mach_port_extract_right(t, rem, M_CSND, &ext, &dp) != M_OK)
+		return 0;
+	return DE(ext), ext == h && dp == MACH_MSG_TYPE_PORT_SEND;
 }
 static kern_return_t
 fright(task_t t, mach_port_t h, int add, mach_port_t *rem)
 {
 	ipc_info_name_array_t nm;
 	mach_msg_type_number_t nc, i;
-	mach_msg_type_name_t dp;
-	mach_port_t ext;
 	natural_t obj = 0;
 	kern_return_t kr;
-	if ((kr = ptab(mach_task_self(), &nm, &nc)) != KERN_SUCCESS)
+	if ((kr = ptab(mach_task_self(), &nm, &nc)) != M_OK)
 		return kr;
 	for (i = 0; i < nc && !obj; i++)
-		if (nm[i].iin_name == h &&
-		    (nm[i].iin_type & MACH_PORT_TYPE_SEND))
+		if (nm[i].iin_name == h && (nm[i].iin_type & M_SND))
 			obj = nm[i].iin_object;
 	VMF(nm, nc);
-	if (!obj || (kr = ptab(t, &nm, &nc)) != KERN_SUCCESS)
+	if (!obj || (kr = ptab(t, &nm, &nc)) != M_OK)
 		return obj ? kr : KERN_INVALID_NAME;
-	for (kr = KERN_INVALID_NAME, i = 0; i < nc && kr != KERN_SUCCESS;
-	     i++) {
-		if (!(nm[i].iin_type & MACH_PORT_TYPE_SEND) ||
-		    nm[i].iin_object != obj ||
-		    mach_port_extract_right(t, nm[i].iin_name,
-		                            MACH_MSG_TYPE_COPY_SEND, &ext,
-		                            &dp) != KERN_SUCCESS)
-			continue;
-		if (ext == h && dp == MACH_MSG_TYPE_PORT_SEND) {
+	for (kr = KERN_INVALID_NAME, i = 0; i < nc && kr != M_OK; i++)
+		if ((nm[i].iin_type & M_SND) && nm[i].iin_object == obj &&
+		    same_right(t, nm[i].iin_name, h)) {
 			kr = add ? mach_port_mod_refs(t, nm[i].iin_name,
-			                              MACH_PORT_RIGHT_SEND,
-			                              1) :
-			           KERN_SUCCESS;
-			if (kr == KERN_SUCCESS && rem)
+			                              M_RSND, 1) :
+			           M_OK;
+			if (kr == M_OK && rem)
 				*rem = nm[i].iin_name;
 		}
-		DE(ext);
-	}
 	return VMF(nm, nc), kr;
 }
 int
 mak4_status_has_host_right(pid_t pid, const char *svc)
 {
-	mach_port_t h = MACH_PORT_NULL, t = MACH_PORT_NULL;
+	mach_port_t h = 0, t = 0;
 	kern_return_t kr;
 	int fd = 0;
 	if (pid <= 0 || pid == getpid())
 		return 0;
-	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != KERN_SUCCESS)
+	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != M_OK)
 		return kr == BOOTSTRAP_UNKNOWN_SERVICE ? -1 : 0;
-	if (mak4_task_for_pid(pid, &t) == KERN_SUCCESS)
-		fd = fright(t, h, 0, NULL) == KERN_SUCCESS, DE(t);
+	if (mak4_task_for_pid(pid, &t) == M_OK)
+		fd = fright(t, h, 0, NULL) == M_OK, DE(t);
 	return DE(h), fd;
 }
 kern_return_t
 mak4_status_offer(pid_t pid, const char *svc,
                   int (^bind)(mach_port_t, mach_port_t, int *))
 {
-	mach_port_t t = MACH_PORT_NULL, h = MACH_PORT_NULL, rem, ext;
-	mach_msg_type_name_t ty;
+	mach_port_t t = 0, h = 0, rem;
 	kern_return_t kr;
 	unsigned i;
 	int bd, ow = 0;
 	if (!bind || pid <= 0)
 		return KERN_INVALID_ARGUMENT;
-	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != KERN_SUCCESS)
+	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != M_OK)
 		return kr;
-	if ((kr = mak4_task_for_pid(pid, &t)) != KERN_SUCCESS)
+	if ((kr = mak4_task_for_pid(pid, &t)) != M_OK)
 		goto done;
 	for (i = 0; i < 128; i++) {
 		if ((kr = mach_port_allocate(t, MACH_PORT_RIGHT_DEAD_NAME,
-		                             &rem)) != KERN_SUCCESS)
+		                             &rem)) != M_OK)
 			break;
 		mach_port_deallocate(t, rem);
-		kr = mach_port_insert_right(t, rem, h,
-		                            MACH_MSG_TYPE_COPY_SEND);
+		kr = mach_port_insert_right(t, rem, h, M_CSND);
 		if (kr == KERN_RIGHT_EXISTS) {
-			kr = pid == getpid() ?
-			             mach_port_mod_refs(t, rem = h,
-			                                MACH_PORT_RIGHT_SEND,
-			                                1) :
-			             fright(t, h, 1, &rem);
+			kr = pid == getpid() ? mach_port_mod_refs(t, rem = h,
+			                                          M_RSND, 1) :
+			                       fright(t, h, 1, &rem);
 			break;
 		}
 		if (kr != KERN_NAME_EXISTS)
 			break;
 	}
-	if (kr != KERN_SUCCESS)
+	if (kr != M_OK)
 		goto done;
-	bd = bind(rem, t, &ow), kr = bd > 0 ? KERN_SUCCESS : KERN_FAILURE;
-	if (!ow && bd >= 0 &&
-	    mach_port_extract_right(t, rem, MACH_MSG_TYPE_COPY_SEND, &ext,
-	                            &ty) == KERN_SUCCESS) {
-		if (ext == h && ty == MACH_MSG_TYPE_PORT_SEND)
-			mach_port_deallocate(t, rem);
-		DE(ext);
-	}
+	bd = bind(rem, t, &ow), kr = bd > 0 ? M_OK : KERN_FAILURE;
+	if (!ow && bd >= 0 && same_right(t, rem, h))
+		mach_port_deallocate(t, rem);
 done:
 	if (MACH_PORT_VALID(t))
 		DE(t);
@@ -612,13 +688,9 @@ done:
 }
 /* Minimal JSON object scanner for bar.json panelAssets rewriting. */
 static const char *
-jws(const char *p)
-{
-	return p + strspn(p, " \t\n\r");
-}
-static const char *
 jstr(const char *p, struct mak4_sb *out)
 {
+	static const char ek[] = "nrtbf", ev[] = "\n\r\t\b\f";
 	if (*p++ != '"')
 		return NULL;
 	while (*p && *p != '"') {
@@ -627,34 +699,26 @@ jstr(const char *p, struct mak4_sb *out)
 			return NULL;
 		if (ch == '\\') {
 			char e = *p++;
+			const char *ep;
 			if (!e)
 				return NULL;
 			if (e == 'u') {
 				unsigned v = 0;
 				int k;
 				for (k = 0; k < 4; k++) {
-					unsigned char hx = (unsigned char)p[k];
-					if (!isxdigit(hx))
+					unsigned char x = (unsigned char)p[k];
+					if (!isxdigit(x))
 						return NULL;
 					v = (v << 4) |
-					    (unsigned)(isdigit(hx) ?
-					                       hx - '0' :
-					                       tolower(hx) -
-					                               'a' +
-					                               10);
+					    (unsigned)((x & 15) +
+					               (x >= 'A' ? 9 : 0));
 				}
-				p += 4;
-				if (out)
-					mak4_sb_addc(out,
-					             v < 0x80 ? (char)v : '?');
-				continue;
+				p += 4, ch = v < 0x80 ? (unsigned char)v : '?';
+			} else {
+				ch = (unsigned char)((ep = strchr(ek, e)) ?
+				                             ev[ep - ek] :
+				                             e);
 			}
-			ch = (unsigned char)(e == 'n' ? '\n' :
-			                     e == 'r' ? '\r' :
-			                     e == 't' ? '\t' :
-			                     e == 'b' ? '\b' :
-			                     e == 'f' ? '\f' :
-			                                e);
 		}
 		if (out)
 			mak4_sb_addc(out, (char)ch);
@@ -667,43 +731,42 @@ jval(const char *p, int dep)
 	char cl, *end;
 	if (dep > 32)
 		return NULL;
-	p = jws(p);
+	p = JWS(p);
 	if (*p == '"')
 		return jstr(p, NULL);
 	if (*p == '{' || *p == '[') {
 		cl = *p == '{' ? '}' : ']';
-		if (*(p = jws(p + 1)) == cl)
+		if (*(p = JWS(p + 1)) == cl)
 			return p + 1;
 		for (;;) {
-			if (cl == '}' && (!(p = jstr(p, NULL)) ||
-			                  *(p = jws(p)) != ':' || !(p++)))
+			if ((cl == '}' && (!(p = jstr(p, NULL)) ||
+			                   *(p = JWS(p)) != ':' || !(p++))) ||
+			    !(p = jval(p, dep + 1)))
 				return NULL;
-			if (!(p = jval(p, dep + 1)))
-				return NULL;
-			if (*(p = jws(p)) == cl)
+			if (*(p = JWS(p)) == cl)
 				return p + 1;
 			if (*p != ',')
 				return NULL;
-			p = jws(p + 1);
+			p = JWS(p + 1);
 		}
 	}
 	if (!strncmp(p, "true", 4) || !strncmp(p, "null", 4))
 		return p + 4;
 	if (!strncmp(p, "false", 5))
 		return p + 5;
-	if (*p == '-' || isdigit((unsigned char)*p))
-		return strtod(p, &end), end > p ? end : NULL;
-	return NULL;
+	return *p == '-' || isdigit((unsigned char)*p) ?
+	               (strtod(p, &end), end > p ? end : NULL) :
+	               NULL;
 }
 static int
 jfind_key(const char *src, const char *key, struct jhit *h)
 {
-	const char *p = jws(src), *lc = NULL;
+	const char *p = JWS(src), *lc = NULL;
 	memset(h, 0, sizeof(*h));
 	if (*p != '{')
 		return 0;
-	if (*(p = jws(p + 1)) == '}')
-		return h->end = p, !*jws(p + 1);
+	if (*(p = JWS(p + 1)) == '}')
+		return h->end = p, !*JWS(p + 1);
 	for (;;) {
 		struct mak4_sb kb = { 0 };
 		const char *ms = p, *vs, *ve, *nx;
@@ -711,31 +774,19 @@ jfind_key(const char *src, const char *key, struct jhit *h)
 		if (!(p = jstr(p, &kb)))
 			return mak4_sb_free(&kb), 0;
 		match = kb.data && !strcmp(kb.data, key), mak4_sb_free(&kb);
-		if (*(p = jws(p)) != ':')
+		if (*(p = JWS(p)) != ':' || !(ve = jval(vs = JWS(p + 1), 1)))
 			return 0;
-		if (!(ve = jval(vs = jws(p + 1), 1)))
-			return 0;
-		nx = jws(ve), h->total++;
+		nx = JWS(ve), h->total++;
 		if (match)
-			h->found = 1, h->ms = ms, h->me = ve, h->vs = vs,
-			h->ve = ve, h->pcom = lc,
-			h->ncom = *nx == ',' ? nx : NULL;
+			*h = (struct jhit){ ms,     ve, vs,
+			                    ve,     lc, *nx == ',' ? nx : NULL,
+			                    h->end, 1,  h->total };
 		if (*nx == '}')
-			return h->end = nx, !*jws(nx + 1);
+			return h->end = nx, !*JWS(nx + 1);
 		if (*nx != ',')
 			return 0;
-		lc = nx, p = jws(nx + 1);
+		lc = nx, p = JWS(nx + 1);
 	}
-}
-static void
-jappend_esc(struct mak4_sb *sb, const char *s)
-{
-	for (mak4_sb_addc(sb, '"'); *s; s++) {
-		if (*s == '"' || *s == '\\')
-			mak4_sb_addc(sb, '\\');
-		mak4_sb_addc(sb, *s);
-	}
-	mak4_sb_addc(sb, '"');
 }
 static int
 pfilt(const struct dirent *e)
@@ -791,14 +842,17 @@ same_file(const char *a, const char *b)
 out:
 	return fb >= 0 ? close(fb) : 0, fa >= 0 ? close(fa) : 0, eq;
 }
+static char *
+subpath(const char *a, const char *b)
+{
+	return a && b ? pathf("%s/%s", a, b) : copy_string(a ? a : b);
+}
 static int
 count_pieces(const char *root, int is_dst)
 {
-	static const char *const ds[3] = { NULL, "solid", "menu" };
 	int di, total = 0;
 	for (di = 0; di < 3; di++) {
-		char *p = ds[di] ? pathf("%s/%s", root, ds[di]) :
-		                   copy_string(root);
+		char *p = subpath(root, pdirs[di]);
 		DIR *dp = opendir(p);
 		struct dirent *de;
 		free(p);
@@ -811,22 +865,35 @@ count_pieces(const char *root, int is_dst)
 			const char *nm = de->d_name;
 			if (!strcmp(nm, ".") || !strcmp(nm, ".."))
 				continue;
-			if (is_dst)
-				total += di || (strcmp(nm, ".stamp") &&
-				                strcmp(nm, "solid") &&
-				                strcmp(nm, "menu"));
-			else
-				total += pfilt(de) != 0;
+			total += is_dst ? (di || (strcmp(nm, ".stamp") &&
+			                          strcmp(nm, "solid") &&
+			                          strcmp(nm, "menu"))) :
+			                  (pfilt(de) != 0);
 		}
 		closedir(dp);
 	}
 	return total;
 }
 static int
+stat_pair(const char *dir, const char *dst, const char *rel, long long v[9])
+{
+	char sp[PATH_MAX], dp[PATH_MAX];
+	struct stat ss, ds;
+	if (!SOK(sp, sizeof(sp), "%s/%s", dir, rel) || stat(sp, &ss) ||
+	    !S_ISREG(ss.st_mode) || !SOK(dp, sizeof(dp), "%s/%s", dst, rel) ||
+	    stat(dp, &ds) || !S_ISREG(ds.st_mode))
+		return 0;
+	v[0] = ss.st_size, v[1] = ss.st_mtimespec.tv_sec,
+	v[2] = ss.st_mtimespec.tv_nsec, v[3] = ds.st_size,
+	v[4] = ds.st_mtimespec.tv_sec, v[5] = ds.st_mtimespec.tv_nsec,
+	v[6] = ds.st_ctimespec.tv_sec, v[7] = ds.st_ctimespec.tv_nsec,
+	v[8] = (long long)ds.st_ino;
+	return 1;
+}
+static int
 stamp_hit(const char *dir, const char *od, const char *cand)
 {
-	char sp[PATH_MAX], ln[PATH_MAX + 256], p[PATH_MAX], rel[PATH_MAX];
-	struct stat ss, ds;
+	char sp[PATH_MAX], ln[PATH_MAX + 256], rel[PATH_MAX];
 	FILE *fp;
 	size_t odlen = strlen(od);
 	int want = 0;
@@ -837,24 +904,11 @@ stamp_hit(const char *dir, const char *od, const char *cand)
 	if (!fgets(ln, sizeof(ln), fp) || (mak4_chomp(ln), strcmp(ln, dir)))
 		return fclose(fp), 0;
 	while (fgets(ln, sizeof(ln), fp)) {
-		long long v[8];
-		unsigned long long dino;
-		if (sscanf(ln,
-		           "%lld %lld %lld %lld %lld %lld %lld %lld %llu "
-		           "%[^\n]",
-		           v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7,
-		           &dino, rel) != 10 ||
-		    !SOK(p, sizeof(p), "%s/%s", dir, rel) || stat(p, &ss) ||
-		    !S_ISREG(ss.st_mode) || ss.st_size != v[0] ||
-		    ss.st_mtimespec.tv_sec != v[1] ||
-		    ss.st_mtimespec.tv_nsec != v[2] ||
-		    !SOK(p, sizeof(p), "%s/%s", cand, rel) || stat(p, &ds) ||
-		    !S_ISREG(ds.st_mode) || ds.st_size != v[3] ||
-		    ds.st_mtimespec.tv_sec != v[4] ||
-		    ds.st_mtimespec.tv_nsec != v[5] ||
-		    ds.st_ctimespec.tv_sec != v[6] ||
-		    ds.st_ctimespec.tv_nsec != v[7] ||
-		    (unsigned long long)ds.st_ino != dino)
+		long long v[9], cur[9];
+		if (sscanf(ln, SFMT "%[^\n]", v, v + 1, v + 2, v + 3, v + 4,
+		           v + 5, v + 6, v + 7, v + 8, rel) != 10 ||
+		    !stat_pair(dir, cand, rel, cur) ||
+		    memcmp(cur, v, sizeof(cur)))
 			return fclose(fp), 0;
 		want++;
 	}
@@ -865,27 +919,15 @@ static void
 write_stamp(const char *dir, const char *stg, const struct vec *ks)
 {
 	struct mak4_sb sb = { 0 };
-	struct stat ss, ds;
-	char sp[PATH_MAX], dp[PATH_MAX];
+	char dp[PATH_MAX];
+	long long v[9];
 	size_t i;
 	mak4_sb_addf(&sb, "%s\n", dir);
 	for (i = 0; i < ks->n; i++) {
-		if (!SOK(sp, sizeof(sp), "%s/%s", dir, ks->v[i]) ||
-		    !SOK(dp, sizeof(dp), "%s/%s", stg, ks->v[i]) ||
-		    stat(sp, &ss) || stat(dp, &ds))
+		if (!stat_pair(dir, stg, ks->v[i], v))
 			return mak4_sb_free(&sb);
-		mak4_sb_addf(&sb,
-		             "%lld %lld %lld %lld %lld %lld %lld %lld %llu "
-		             "%s\n",
-		             (long long)ss.st_size,
-		             (long long)ss.st_mtimespec.tv_sec,
-		             (long long)ss.st_mtimespec.tv_nsec,
-		             (long long)ds.st_size,
-		             (long long)ds.st_mtimespec.tv_sec,
-		             (long long)ds.st_mtimespec.tv_nsec,
-		             (long long)ds.st_ctimespec.tv_sec,
-		             (long long)ds.st_ctimespec.tv_nsec,
-		             (unsigned long long)ds.st_ino, ks->v[i]);
+		mak4_sb_addf(&sb, SFMT "%s\n", v[0], v[1], v[2], v[3], v[4],
+		             v[5], v[6], v[7], v[8], ks->v[i]);
 	}
 	if (SOK(dp, sizeof(dp), "%s/.stamp", stg))
 		(void)mak4_write_atomic(dp, sb.data, sb.len, 0644);
@@ -897,7 +939,6 @@ static int
 cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
        const char *prev, char *out, size_t oc, char *err, size_t ec)
 {
-	static const char *const ds[3] = { NULL, "solid", "menu" };
 	char leg[PATH_MAX], dir[PATH_MAX], tmp[PATH_MAX], hex[65];
 	char *stg = NULL, *p, *c, *sp;
 	struct vec ks = { 0 };
@@ -905,7 +946,7 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 	CC_SHA256_CTX fp;
 	unsigned char dig[CC_SHA256_DIGEST_LENGTH];
 	size_t i;
-	int di, j, cnt, hm = 0, ok = 1, rc = -1;
+	int di, j, cnt, hm = 0, ok = 1, rc = -1, sr;
 	if (cfg) {
 		const char *m = mak4_asset_path(cfg, leg, sizeof(leg));
 		snprintf(dir, sizeof(dir), m[0] == '/' ? "%s" : "%s/%s",
@@ -923,45 +964,34 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 		return 0;
 	CC_SHA256_Init(&fp);
 	for (di = 0; di < 3; di++) {
-		p = ds[di] ? pathf("%s/%s", dir, ds[di]) : copy_string(dir);
+		p = subpath(dir, pdirs[di]);
 		if (di == 2 && !mak4_dir_exists(p)) {
 			free(p);
 			continue;
 		}
-		if ((cnt = scandir(p, &nl, pfilt, alphasort)) < 0) {
-			ferr(err, ec, "cannot read panel piece directory: %s",
-			     p),
-				free(p);
-			goto out;
-		}
-		for (j = 0; j < cnt; j++) {
-			char *rel = ds[di] ? pathf("%s/%s", ds[di],
-			                           nl[j]->d_name) :
-			                     copy_string(nl[j]->d_name);
-			int sr = (c = pathf("%s/%s", p, nl[j]->d_name),
-			          stream_hash(&fp, c, rel, &hm));
-			free(c), free(nl[j]);
-			if (sr) {
-				free(rel);
-				while (++j < cnt)
-					free(nl[j]);
-				free(nl), free(p);
-				ferr(err, ec, "cannot read panel piece");
-				goto out;
+		if ((cnt = scandir(p, &nl, pfilt, alphasort)) < 0)
+			return ferr(err, ec,
+			            "cannot read panel piece directory: %s",
+			            p),
+			       free(p), vfree(&ks), -1;
+		for (sr = 0, j = 0; j < cnt; j++) {
+			if (!sr) {
+				char *rel = subpath(pdirs[di], nl[j]->d_name);
+				c = pathf("%s/%s", p, nl[j]->d_name);
+				sr = stream_hash(&fp, c, rel, &hm), free(c);
+				sr ? free(rel) : vpush_owned(&ks, rel);
 			}
-			vpush_owned(&ks, rel);
+			free(nl[j]);
 		}
 		free(nl), free(p);
+		if (sr)
+			CFAIL("cannot read panel piece");
 	}
-	if (!hm) {
-		ferr(err, ec, "missing panel assets; run make assets");
-		goto out;
-	}
+	if (!hm)
+		CFAIL("missing panel assets; run make assets");
 	CC_SHA256_Final(dig, &fp), mak4_digest_hex(dig, 32, hex);
-	if (!SOK(out, oc, "%s/panel-%s", od, hex)) {
-		ferr(err, ec, "cached artwork path too long");
-		goto out;
-	}
+	if (!SOK(out, oc, "%s/panel-%s", od, hex))
+		CFAIL("cached artwork path too long");
 	for (i = 0; i < ks.n && ok; i++)
 		sp = pathf("%s/%s", dir, ks.v[i]),
 		p = pathf("%s/%s", out, ks.v[i]), ok = same_file(sp, p),
@@ -971,26 +1001,19 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 		goto out;
 	}
 	if (!SOK(tmp, sizeof(tmp), "%s.retired.XXXXXX", out) ||
-	    !(stg = mkdtemp(tmp))) {
-		ferr(err, ec, "cannot create panel artwork cache directory");
-		goto out;
-	}
+	    !(stg = mkdtemp(tmp)))
+		CFAIL("cannot create panel artwork cache directory");
 	for (i = 0; i < ks.n; i++) {
 		sp = pathf("%s/%s", dir, ks.v[i]),
-		p = pathf("%s/%s", stg, ks.v[i]);
-		c = copy_string(p), mkdir_p(dirname(c)), free(c);
-		if (cpat(sp, p, 0644)) {
-			free(sp), free(p),
-				ferr(err, ec, "cannot cache panel piece");
-			goto out;
-		}
-		free(sp), free(p);
+		p = pathf("%s/%s", stg, ks.v[i]), c = copy_string(p);
+		mkdir_p(dirname(c)), free(c);
+		sr = cpat(sp, p, 0644), free(sp), free(p);
+		if (sr)
+			CFAIL("cannot cache panel piece");
 	}
 	write_stamp(dir, stg, &ks);
-	if (cache_publish(stg, out) < 0) {
-		ferr(err, ec, "publish panel artwork: %s", strerror(errno));
-		goto out;
-	}
+	if (cache_publish(stg, out) < 0)
+		CFAIL("publish panel artwork: %s", strerror(errno));
 	stg = NULL, rc = 0;
 out:
 	vfree(&ks);
@@ -1003,12 +1026,12 @@ int
 mak4_title_copy_style(const char *rt, const char *slib, const char *od,
                       const char *st, const char *sf, char *err, size_t ec)
 {
-	const char *sel = getenv("MAK4_MENU_CONFIG"), *rel, *sl;
+	const char *sel = getenv("MAK4_MENU_CONFIG"), *rel, *sl, *cp;
 	char src[PATH_MAX], dst[PATH_MAX], cac[PATH_MAX], ad[PATH_MAX], rn[64];
-	char *raw, *prev_raw;
+	char *raw = NULL, *prev_raw;
 	struct jhit h, ph;
 	struct mak4_sb out = { 0 }, cfgv = { 0 }, prevv = { 0 };
-	int n, rc = 0;
+	int n, rc = 0, isbar = !strcmp(sf, "bar.json");
 	size_t rl;
 	if (sel && *sel)
 		n = snprintf(src, sizeof(src), sel[0] == '/' ? "%s" : "%s/%s",
@@ -1028,15 +1051,14 @@ mak4_title_copy_style(const char *rt, const char *slib, const char *od,
 		FAIL("config path too long");
 	if (!SOK(dst, sizeof(dst), "%s/%s", od, sf))
 		FAIL("target style path too long");
-	if (strcmp(sf, "bar.json"))
-		return cpat(src, dst, 0644) ?
-		               ferr(err, ec, "cannot copy style file: %s",
-		                    strerror(errno)) :
-		               0;
-	if (!(raw = read_text(src)) || !jfind_key(raw, "panelAssets", &h))
+	if (!isbar || !(raw = read_text(src)) ||
+	    !jfind_key(raw, "panelAssets", &h))
 		return free(raw),
 		       cpat(src, dst, 0644) ?
-		               ferr(err, ec, "cannot copy bar configuration") :
+		               ferr(err, ec,
+		                    isbar ? "cannot copy bar configuration" :
+		                            "cannot copy style file: %s",
+		                    strerror(errno)) :
 		               0;
 	if ((prev_raw = read_text(dst)) &&
 	    jfind_key(prev_raw, "panelAssets", &ph) && ph.found &&
@@ -1053,16 +1075,18 @@ mak4_title_copy_style(const char *rt, const char *slib, const char *od,
 	else if (!(rc = cpanel(rt, slib, od,
 	                       h.found ? (cfgv.data ? cfgv.data : "") : NULL,
 	                       prevv.data, cac, sizeof(cac), err, ec))) {
-		if (h.found)
-			mak4_sb_add(&out, raw, (size_t)(h.vs - raw)),
-				jappend_esc(&out, cac),
-				mak4_sb_adds(&out, h.ve);
-		else
-			mak4_sb_add(&out, raw, (size_t)(h.end - raw)),
-				h.total ? mak4_sb_addc(&out, ',') : (void)0,
-				mak4_sb_adds(&out, "\"panelAssets\":"),
-				jappend_esc(&out, cac),
-				mak4_sb_adds(&out, h.end);
+		mak4_sb_add(&out, raw,
+		            (size_t)((h.found ? h.vs : h.end) - raw));
+		if (!h.found)
+			h.total ? mak4_sb_addc(&out, ',') : (void)0,
+				mak4_sb_adds(&out, "\"panelAssets\":");
+		for (mak4_sb_addc(&out, '"'), cp = cac; *cp; cp++) {
+			if (*cp == '"' || *cp == '\\')
+				mak4_sb_addc(&out, '\\');
+			mak4_sb_addc(&out, *cp);
+		}
+		mak4_sb_addc(&out, '"'),
+			mak4_sb_adds(&out, h.found ? h.ve : h.end);
 	}
 	if (!rc && mak4_write_atomic(dst, out.data, out.len, 0644))
 		rc = ferr(err, ec, "cannot write bar configuration");

@@ -66,6 +66,12 @@ mapped(const char *path)
 	return 0;
 }
 
+static void
+noop_timer_cb(CFRunLoopTimerRef t, void *info)
+{
+	(void)t, (void)info;
+}
+
 static int
 is_unmapped(void *ctx)
 {
@@ -280,6 +286,38 @@ main(int argc, char **argv)
 	}
 	test_pump_runloop_until(is_unmapped, path, 2);
 	CHECK(!mapped(path));
+	{
+		static const char *const modes[2] = {
+			"NSEventTrackingRunLoopMode", "NSModalPanelRunLoopMode"
+		};
+		CFRunLoopRef rl = CFRunLoopGetMain();
+		CFArrayRef all = CFRunLoopCopyAllModes(rl);
+		CFRunLoopTimerRef t;
+		CFIndex mi, mn;
+
+		CHECK(all);
+		for (mi = 0, mn = CFArrayGetCount(all); mi < mn; mi++) {
+			CFStringRef mode = CFArrayGetValueAtIndex(all, mi);
+			CFRetain(mode);
+			CHECK(CFStringGetLength(mode) > 0);
+			CFRelease(mode);
+		}
+		CFRelease(all);
+		t = CFRunLoopTimerCreate(NULL,
+		                         CFAbsoluteTimeGetCurrent() + 60.0, 0,
+		                         0, 0, noop_timer_cb, NULL);
+		CHECK(t);
+		CFRunLoopAddTimer(rl, t, kCFRunLoopCommonModes);
+		for (mi = 0; mi < 2; mi++) {
+			CFStringRef m = CFStringCreateWithCString(
+				NULL, modes[mi], kCFStringEncodingUTF8);
+			CHECK(m);
+			CFRunLoopAddTimer(rl, t, m);
+			CFRelease(m);
+		}
+		CFRunLoopTimerInvalidate(t);
+		CFRelease(t);
+	}
 	if (statusItem) {
 		id btn = MSG(id, statusItem, "button");
 

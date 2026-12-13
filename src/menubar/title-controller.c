@@ -1,12 +1,9 @@
-#include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <limits.h>
 #include <mach/mach.h>
-struct _malloc_zone_t;
-extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -21,6 +18,9 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../util.h"
 #include "menubar-ipc.h"
 #include "owner-ctl.h"
+
+extern void mak4_owner_relief_sched(void);
+extern void mak4_owner_ax_poke(pid_t pid);
 
 static const struct {
 	const char *rt, *ent, *st, *use;
@@ -42,6 +42,11 @@ static struct mak4_owner_set seen;
                 st = fmsg(__VA_ARGS__); \
                 goto out;               \
         } while (0)
+#define EFAIL(...)                                     \
+        do {                                           \
+                snprintf(eb, sizeof(eb), __VA_ARGS__); \
+                goto fail;                             \
+        } while (0)
 
 static int
 fmsg(const char *fmt, ...)
@@ -51,15 +56,16 @@ fmsg(const char *fmt, ...)
 	va_start(ap, fmt), vfprintf(stderr, fmt, ap), va_end(ap);
 	return fputc('\n', stderr), 1;
 }
-
 static int
-sctl(const char *p, pid_t pid, const char *c, const char *a, char *rep,
-     size_t rc, char *eb, size_t ec)
+sctl(const char *p, pid_t pid, const char *c, const char *a, int live,
+     char *rep, size_t rc, char *eb, size_t ec)
 {
 	CFDataRef resp = NULL;
 	int r = mak4_control_send_image(p, pid, c, a, &resp);
 	size_t n;
 	if (r <= 0) {
+		if (live && r == kCFMessagePortIsInvalid)
+			return eb && ec ? (eb[0] = '\0', 0) : 0;
 		if (r < 0 && eb && ec)
 			snprintf(eb, ec,
 			         "menu runtime delivery failed (%d); command "
@@ -79,7 +85,6 @@ sctl(const char *p, pid_t pid, const char *c, const char *a, char *rep,
 		CFRelease(resp);
 	return 1;
 }
-
 static int
 elig(const struct mak4_owner_app *app)
 {
@@ -104,7 +109,6 @@ elig(const struct mak4_owner_app *app)
 	return (app->policy == 0 || (CFG->cap && app->policy == 1)) &&
 	       app->pid > 0 && app->pid != getpid();
 }
-
 static int
 unsent(struct mak4_owner *o, const char *nm, const char *c, int unl,
        const char *why)
@@ -121,7 +125,6 @@ unsent(struct mak4_owner *o, const char *nm, const char *c, int unl,
 	            1) :
 	           0;
 }
-
 static int
 offer(pid_t pid, const char *nm, const char *sp, const char *tok,
       const char *svc, int hc)
@@ -133,10 +136,8 @@ offer(pid_t pid, const char *nm, const char *sp, const char *tok,
 		  int r = 0;
 		  snprintf(pa, sizeof(pa), "%u", (unsigned)pt);
 		  if (hc)
-			  r = sctl(sp, pid, "remote-capability", pa, rp,
+			  r = sctl(sp, pid, "remote-capability", pa, 1, rp,
 			           sizeof(rp), NULL, 0);
-		  if (r == kCFMessagePortIsInvalid)
-			  r = 0;
 		  if (r < 0)
 			  return fprintf(stderr,
 			                 "%s [%d]: status capability "
@@ -162,162 +163,121 @@ offer(pid_t pid, const char *nm, const char *sp, const char *tok,
 		        nm, (int)pid, mach_error_string(kr), kr);
 	return ok;
 }
-
+static int
+restore_scan(pid_t pid, const char *sel, const char *cmd, const char *arg,
+             char *rep, size_t rsz, char *eb, size_t esz)
+{
+	DIR *dp = opendir(sdir);
+	struct dirent *de;
+	char pfx[64], cand[PATH_MAX];
+	size_t pl;
+	int rc = 0;
+	if (!dp)
+		return 0;
+	pl = (size_t)snprintf(pfx, sizeof(pfx), "%s-", CFG->rt);
+	while ((de = readdir(dp))) {
+		size_t dl = strlen(de->d_name);
+		int n;
+		if (dl <= pl + 6 || strncmp(de->d_name, pfx, pl) ||
+		    strcmp(de->d_name + dl - 6, ".dylib"))
+			continue;
+		n = snprintf(cand, sizeof(cand), "%s/%s", sdir, de->d_name);
+		if (n < 0 || (size_t)n >= sizeof(cand) || EQ(cand, sel))
+			continue;
+		if ((rc = sctl(cand, pid, cmd, arg, 1, rep, rsz, eb, esz)) > 0)
+			break;
+		rc = 0, eb[0] = '\0';
+	}
+	return closedir(dp), rc;
+}
 static int
 apply(pid_t pid, const char *nm, const char *cmd)
 {
 	struct mak4_owner o;
 	char rec[PATH_MAX], sel[PATH_MAX], rep[4096] = "", eb[512] = "";
 	char svc[256] = "";
-	const char *arg = EQ(cmd, "set") ? sdir : "", *tok = etok ? etok : "";
+	int is_set = EQ(cmd, "set"), is_res = EQ(cmd, "restore");
+	const char *arg = is_set ? sdir : "", *tok = etok ? etok : "";
 	int rc, ok, need_offer = 0, offered = 0;
 	mak4_owner_read(sdir, CFG->rt, pid, &o);
-	if (!o.birth && o.state != MAK4_OWNER_EXITED) {
-		snprintf(eb, sizeof(eb), "cannot identify menu-owner process");
-		goto fail;
-	}
+	if (!o.birth && o.state != MAK4_OWNER_EXITED)
+		EFAIL("cannot identify menu-owner process");
 	if (o.state == MAK4_OWNER_EXITED && unsent(&o, nm, cmd, 0, ""))
 		return 1;
 	snprintf(rec, sizeof(rec), "%s/%d.loaded", sdir, (int)pid);
 	snprintf(sel, sizeof(sel), "%s",
-	         !EQ(cmd, "set") && !EQ(cmd, "inspect") && *o.runtime ?
-	                 o.runtime :
-	                 libp);
-	if (EQ(cmd, "set") && *o.runtime && !EQ(o.runtime, libp)) {
+	         !is_set && !EQ(cmd, "inspect") && *o.runtime ? o.runtime :
+	                                                        libp);
+	if (is_set && *o.runtime && !EQ(o.runtime, libp)) {
 		char orp[256] = "";
-		(void)sctl(o.runtime, pid, "restore", "", orp, sizeof(orp),
+		(void)sctl(o.runtime, pid, "restore", "", 0, orp, sizeof(orp),
 		           NULL, 0);
 	}
-	if (CFG->cap && EQ(cmd, "set")) {
+	if (CFG->cap && is_set) {
 		const char *ch = getenv("MAK4_PANEL_CHANNEL");
 		char vr[4096] = "";
 		int vrc, live;
 		snprintf(svc, sizeof(svc), "org.mak4.panel.status-control%s%s",
 		         ch && *ch ? "." : "", ch && *ch ? ch : "");
-		if ((vrc = sctl(sel, pid, "verify", "", vr, sizeof(vr), eb,
-		                sizeof(eb))) < 0) {
-			if (vrc != kCFMessagePortIsInvalid)
-				goto fail;
-			vrc = 0;
-			eb[0] = '\0';
-		}
+		if ((vrc = sctl(sel, pid, "verify", "", 1, vr, sizeof(vr), eb,
+		                sizeof(eb))) < 0)
+			goto fail;
 		live = (vrc == 1 && !strncmp(vr, "PASS:", 5) &&
 		        strstr(vr, "directTransport=1,") &&
 		        strstr(vr, "pixelLastResult=0,") &&
 		        strstr(vr, "restricted=0,")) ||
 		       (!vrc && o.state == MAK4_OWNER_LOADED &&
 		        EQ(o.runtime, sel));
-		need_offer = !live || !mak4_status_has_host_right(pid, svc);
-		if (need_offer)
+		if ((need_offer =
+		             !live || !mak4_status_has_host_right(pid, svc)))
 			offered = offer(pid, nm, sel, tok, svc, vrc == 1);
 	}
-	if (CFG->cap && (EQ(cmd, "set") || EQ(cmd, "refresh")) &&
-	    AXIsProcessTrusted()) {
-		AXUIElementRef ap = AXUIElementCreateApplication(pid);
-		CFTypeRef kd = NULL;
-		if (ap) {
-			AXUIElementSetMessagingTimeout(ap, .25f);
-			if (AXUIElementCopyAttributeValue(
-				    ap, kAXChildrenAttribute, &kd) ==
-			            kAXErrorSuccess &&
-			    kd)
-				CFRelease(kd);
-			CFRelease(ap);
-		}
-	}
-	if ((rc = sctl(sel, pid, cmd, arg, rep, sizeof(rep), eb, sizeof(eb))) <
-	    0) {
-		if (rc != kCFMessagePortIsInvalid)
-			goto fail;
-		rc = 0;
-		eb[0] = '\0';
-	}
+	if (CFG->cap && EQ(cmd, "refresh"))
+		mak4_owner_ax_poke(pid);
+	if ((rc = sctl(sel, pid, cmd, arg, 1, rep, sizeof(rep), eb,
+	               sizeof(eb))) < 0)
+		goto fail;
+	if (CFG->cap && !rc && is_set)
+		mak4_owner_ax_poke(pid);
 	if (!rc) {
-		if (EQ(cmd, "restore") && o.state != MAK4_OWNER_LOADED) {
-			DIR *dp = opendir(sdir);
-			if (dp) {
-				struct dirent *de;
-				char pfx[64], cand[PATH_MAX];
-				size_t pl = (size_t)snprintf(pfx, sizeof(pfx),
-				                             "%s-", CFG->rt);
-				while ((de = readdir(dp))) {
-					size_t dl = strlen(de->d_name);
-					int n;
-					if (dl <= pl + 6 ||
-					    strncmp(de->d_name, pfx, pl) ||
-					    strcmp(de->d_name + dl - 6,
-					           ".dylib"))
-						continue;
-					n = snprintf(cand, sizeof(cand),
-					             "%s/%s", sdir,
-					             de->d_name);
-					if (n < 0 ||
-					    (size_t)n >= sizeof(cand) ||
-					    EQ(cand, sel))
-						continue;
-					rc = sctl(cand, pid, cmd, arg, rep,
-					          sizeof(rep), eb, sizeof(eb));
-					if (rc > 0)
-						break;
-					rc = 0;
-					eb[0] = '\0';
-				}
-				closedir(dp);
-			}
+		if (is_res && o.state != MAK4_OWNER_LOADED) {
+			rc = restore_scan(pid, sel, cmd, arg, rep, sizeof(rep),
+			                  eb, sizeof(eb));
 			if (rc <= 0 && unsent(&o, nm, cmd, 0, ""))
 				return unlink(rec), 1;
 		}
-		if (!rc) {
-			if (EQ(cmd, "set") && need_offer && !offered) {
-				char leb[512] = "";
-				int lr = mak4_inject_run(pid, sel, "", "", tok,
-				                         "", "", 0, NULL, 0,
-				                         leb, sizeof(leb));
-				if (!lr)
-					offered = offer(pid, nm, sel, tok, svc,
-					                1);
-				if ((rc = sctl(sel, pid, cmd, arg, rep,
-				               sizeof(rep), eb, sizeof(eb))) <
-				    0)
-					goto fail;
-				if (!rc &&
-				    (lr ? (snprintf(eb, sizeof(eb), "%s", leb),
-				           1) :
-				          mak4_inject_run(pid, sel, cmd, arg,
-				                          tok, "", CFG->ent, 0,
-				                          rep, sizeof(rep), eb,
-				                          sizeof(eb))))
-					goto fail;
-			} else if (EQ(cmd, "set") || EQ(cmd, "inspect")) {
-				if (mak4_inject_run(pid, sel, cmd, arg, tok,
-				                    "", CFG->ent, 0, rep,
-				                    sizeof(rep), eb,
-				                    sizeof(eb)))
-					goto fail;
-			} else if (mak4_inject_run(
-					   pid, sel, cmd, "", "", "", CFG->ent,
-					   EQ(cmd, "refresh"), rep,
-					   sizeof(rep), eb, sizeof(eb))) {
+		if (!rc && is_set && need_offer && !offered) {
+			char leb[512] = "";
+			int lr = mak4_inject_run(pid, sel, "", "", tok, "", "",
+			                         0, NULL, 0, leb, sizeof(leb));
+			if (!lr)
+				offered = offer(pid, nm, sel, tok, svc, 1);
+			if ((rc = sctl(sel, pid, cmd, arg, 0, rep, sizeof(rep),
+			               eb, sizeof(eb))) < 0)
 				goto fail;
-			}
+			if (!rc && lr)
+				EFAIL("%s", leb);
+		}
+		if (!rc) {
+			int si = is_set || EQ(cmd, "inspect");
+			if (mak4_inject_run(pid, sel, cmd, si ? arg : "",
+			                    si ? tok : "", "", CFG->ent,
+			                    EQ(cmd, "refresh"), rep,
+			                    sizeof(rep), eb, sizeof(eb)))
+				goto fail;
 		}
 	}
 	ok = !strncmp(rep, "PASS:", 5);
-	if (ok && (EQ(cmd, "set") || EQ(cmd, "verify"))) {
-		if (mak4_owner_write(sdir, &o, sel) < 0) {
-			snprintf(eb, sizeof(eb),
-			         "cannot record menu owner: %s",
-			         strerror(errno));
-			goto fail;
-		}
-	} else if (ok && EQ(cmd, "restore")) {
+	if (ok && (is_set || EQ(cmd, "verify"))) {
+		if (mak4_owner_write(sdir, &o, sel) < 0)
+			EFAIL("cannot record menu owner: %s", strerror(errno));
+	} else if (ok && is_res)
 		unlink(rec);
-	}
 	return printf("%s [%d]: %s", nm, (int)pid, rep), fflush(stdout), ok;
 fail:
 	if (unsent(&o, nm, cmd, !strncmp(eb, "runtime unavailable:", 20),
 	           eb)) {
-		if (EQ(cmd, "restore"))
+		if (is_res)
 			unlink(rec);
 		return 1;
 	}
@@ -328,7 +288,6 @@ fail:
 		       1;
 	return fprintf(stderr, "%s [%d]: %s\n", nm, (int)pid, eb), 0;
 }
-
 static void
 wadd(const struct mak4_owner_app *app, int init)
 {
@@ -340,11 +299,10 @@ wadd(const struct mak4_owner_app *app, int init)
 	      mak4_owner_read(sdir, CFG->rt, pid, &o) == MAK4_OWNER_LOADED)) {
 		nm = copy_string(app->name);
 		dispatch_async(wq, ^{
-		  apply(pid, nm, "set"), free(nm);
+		  apply(pid, nm, "set"), free(nm), mak4_owner_relief_sched();
 		});
 	}
 }
-
 int
 main(int argc, char **argv)
 {
@@ -358,11 +316,10 @@ main(int argc, char **argv)
 	char src[PATH_MAX], eb[512];
 	int st = 1, f, bit = CFG->cap ? 2 : 1;
 	size_t i, n;
-	if (argc < 3) {
-		fprintf(stderr, "usage: %s ROOT %s\n", CFG->rt, CFG->use);
-		st = 2;
-		goto out;
-	}
+	if (argc < 3)
+		return fprintf(stderr, "usage: %s ROOT %s\n", CFG->rt,
+		               CFG->use),
+		       2;
 	for (v = argv[2], i = 0; i < 6; i++)
 		if (EQ(v, vs[i].v) && (vs[i].m & bit))
 			cmd = vs[i].c;
@@ -407,7 +364,7 @@ main(int argc, char **argv)
 			    }) < 0)
 			DIE("cannot watch menu owners");
 		dispatch_async(wq, ^{
-		  malloc_zone_pressure_relief(NULL, 0);
+		  mak4_owner_relief_sched();
 		});
 		puts("Watching menu owners; no idle polling. Stop this "
 		     "watcher before turning titles off.");
@@ -416,8 +373,7 @@ main(int argc, char **argv)
 		                      kCFRunLoopCommonModes, ^{
 					mak4_panel_ready();
 				      });
-		malloc_zone_pressure_relief(NULL, 0);
-		CFRunLoopRun(), st = 0;
+		mak4_owner_relief_sched(), CFRunLoopRun(), st = 0;
 		goto out;
 	}
 	if (argc >= 4 && (EQ(argv[3], "--pids") || EQ(argv[3], "--pid"))) {

@@ -25,11 +25,19 @@
 #define WN(w) ML((w), "windowNumber")
 #define STRIP(p) ptrauth_strip((void *)(p), ptrauth_key_function_pointer)
 #define IV(o, c, n) object_getIvar((o), class_getInstanceVariable((c), (n)))
-#define AT(d)                                      \
-        MV1(MC("NSProcessInfo", "processInfo"),    \
-            (d) ? "disableAutomaticTermination:" : \
-                  "enableAutomaticTermination:",   \
-            id, (id)CFSTR("mak4 custom status models"))
+static void
+at_term(int d)
+{
+	CFStringRef r = CFStringCreateWithCString(
+		0, "mak4 custom status models", kCFStringEncodingUTF8);
+	if (r)
+		MV1(MC("NSProcessInfo", "processInfo"),
+		    d ? "disableAutomaticTermination:" :
+		        "enableAutomaticTermination:",
+		    id, (id)r),
+			CFRelease(r);
+}
+#define AT(d) at_term(d)
 #define KD(o, c) mak4_kind((o), (c))
 
 static struct mak4_hook awh, vsh, lyh;
@@ -258,8 +266,7 @@ void
 mak4_status_model_detach(void *w)
 {
 	id rt, ct;
-	CFDataRef sv;
-	CGRect f;
+	CGRect *sv, f;
 	if (!w)
 		return;
 	rt = AS(w, "root"), ct = AS(w, "cont"), SAS(w, "ctx", nil);
@@ -268,10 +275,9 @@ mak4_status_model_detach(void *w)
 	if (ct)
 		MV(ct, "removeFromSuperview");
 	SAS(w, "root", nil), SAS(w, "cont", nil);
-	if ((sv = (CFDataRef)AS(w, "frame")))
-		CFDataGetBytes(sv, CFRangeMake(0, sizeof(f)), (UInt8 *)&f),
-			SAS(w, "frame", nil),
-			MV2(w, "setFrame:display:", CGRect, f, BOOL, NO);
+	if ((sv = mak4_assoc_pod(w, K("frame"), sizeof(*sv), 0)))
+		f = *sv, SAS(w, "frame", nil),
+		MV2(w, "setFrame:display:", CGRect, f, BOOL, NO);
 }
 
 int
@@ -284,9 +290,8 @@ mak4_status_model_attach(void *w, void *v)
 		"_changeWindowFrameFromConstraintsIfNecessary]";
 	id cnt, ct, c[4];
 	CFArrayRef act;
-	CFDataRef sv;
 	Method lm;
-	CGRect f, nat;
+	CGRect f, *sv;
 	size_t i;
 	if (!w || !v || !pthread_main_np() ||
 	    mak4_assoc(w, PK) != (id)kCFBooleanTrue || WN(w) != -1)
@@ -312,12 +317,10 @@ mak4_status_model_attach(void *w, void *v)
 	f = mak4_frame(v), f.origin = CGPointZero;
 	ct = mak4_ar(
 		MSG1(id, MC("NSView", "alloc"), "initWithFrame:", CGRect, f));
-	nat = mak4_frame(w);
-	if (!ct ||
-	    !(sv = CFDataCreate(NULL, (const UInt8 *)&nat, sizeof(nat))))
+	if (!ct || !(sv = mak4_assoc_pod(w, K("frame"), sizeof(*sv), 1)))
 		return 0;
-	SAS(w, "frame", (id)sv), CFRelease(sv), SAS(w, "cont", ct);
-	SAS(w, "root", v), SAS(w, "ctx", (id)kCFBooleanTrue);
+	*sv = mak4_frame(w), SAS(w, "cont", ct), SAS(w, "root", v),
+	SAS(w, "ctx", (id)kCFBooleanTrue);
 	MV1(cnt, "addSubview:", id, ct), MV1(ct, "addSubview:", id, v);
 	MV1(v, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, NO);
 	for (i = 0; i < 4; i++)
@@ -328,9 +331,9 @@ mak4_status_model_attach(void *w, void *v)
 		return mak4_status_model_detach(w), 0;
 	CFAutorelease(act);
 	MV1(CLS("NSLayoutConstraint"), "activateConstraints:", id, (id)act);
-	if (MID(v, "window") != w || WN(w) != -1)
-		return mak4_status_model_detach(w), 0;
-	return 1;
+	return MID(v, "window") == w && WN(w) == -1 ?
+	               1 :
+	               (mak4_status_model_detach(w), 0);
 }
 
 void
@@ -347,8 +350,7 @@ mak4_status_model_place(void *w, double x, double y, double wd, double ht)
 	f = mak4_frame(rt);
 	f.origin =
 		CGPointMake((wd - f.size.width) / 2, (ht - f.size.height) / 2);
-	if (!CGRectEqualToRect(f, mak4_frame(ct)))
-		mak4_setframe(ct, f);
+	mak4_set_frame_if(ct, f);
 	if ((scr = mak4_screen_for_rect(t)) &&
 	    (sc = MD(scr, "backingScaleFactor")) > 0 &&
 	    (!(pv = AS(w, "scale")) || mak4_double(pv) != sc)) {
@@ -405,13 +407,12 @@ void
 mak4_status_model_align(void *v, double x, double y)
 {
 	id w = MID(v, "window"), ct;
-	CGRect f, nx;
+	CGRect nx;
 	if (!mak4_status_model_context(w))
 		return;
-	ct = AS(w, "cont"), f = nx = mak4_frame(ct);
+	ct = AS(w, "cont"), nx = mak4_frame(ct);
 	nx.origin = CGPointMake(x, y);
-	if (!CGRectEqualToRect(f, nx))
-		mak4_setframe(ct, nx);
+	mak4_set_frame_if(ct, nx);
 }
 
 int
@@ -420,14 +421,10 @@ mak4_status_model_hold(void *val)
 	id w = val;
 	Method m, b;
 	IMP imp;
-	Class cls;
-	if (!w || !pthread_main_np() || !mak4_status_contract())
-		return 0;
-	for (cls = object_getClass(w); cls && cls != C("NSStatusBarWindow");
-	     cls = class_getSuperclass(cls))
-		;
-	if (!cls || !(m = mak4_method(object_getClass(w), "_commonAwake",
-	                              "v16@0:8", 0)))
+	if (!w || !pthread_main_np() || !mak4_status_contract() ||
+	    !KD(w, "NSStatusBarWindow") ||
+	    !(m = mak4_method(object_getClass(w), "_commonAwake", "v16@0:8",
+	                      0)))
 		return 0;
 	imp = method_getImplementation(m);
 	if (!awh.method) {

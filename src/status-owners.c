@@ -21,11 +21,23 @@
                 __VA_ARGS__;              \
         }
 static int (*owners_path_fn)(pid_t, char *, size_t) = mak4_proc_path;
+static void
+owners_add(pid_t **p, size_t *n, size_t *c, pid_t x)
+{
+	size_t i;
+	for (i = 0; i < *n && (*p)[i] < x; i++)
+		;
+	I(i < *n && (*p)[i] == x, return);
+	W(*n == *c,
+	  (*c = *c ? *c * 2 : 16, *p = erealloc(*p, *c * sizeof(**p))));
+	memmove(*p + i + 1, *p + i, (*n - i) * sizeof(**p));
+	(*p)[i] = x, (*n)++;
+}
 static size_t
 owners_parse(const char *t, int al, pid_t **out)
 {
-	pid_t *p = 0, x;
-	size_t n = 0, c = 0, i;
+	pid_t *p = 0;
+	size_t n = 0, c = 0;
 	const char *s, *e;
 	char *q;
 	long v;
@@ -40,11 +52,7 @@ owners_parse(const char *t, int al, pid_t **out)
 		if (q != e || errno || v <= 0 || v > INT_MAX ||
 		    (al && kill((pid_t)v, 0)))
 			continue;
-		for (x = (pid_t)v, i = 0; i < n && p[i] < x; i++)
-			;
-		I(i < n && p[i] == x, continue);
-		W(n == c, (c = c ? c * 2 : 16, p = erealloc(p, c * 4)));
-		memmove(p + i + 1, p + i, (n++ - i) * 4), p[i] = x;
+		owners_add(&p, &n, &c, (pid_t)v);
 	}
 	return *out = p, n;
 }
@@ -70,25 +78,29 @@ mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
                          const char *log, int ac, char *const *av)
 {
 	const char *c = cf && *cf ? cf : getenv("MAK4_STATUS_OWNERS_FILE");
-	char *t = c && *c ? read_text(c) : 0, p[PATH_MAX],
-	     *ta[3] = { (char *)tl, "--status-owners", 0 };
-	pid_t *ps = 0, ch;
-	size_t n, i, k = 0, l;
+	char *t = c && *c ? read_text(c) : 0, *old = read_text(rec),
+	     p[PATH_MAX], *ta[3] = { (char *)tl, "--status-owners", 0 };
+	pid_t *ps = 0, *op = 0, ch;
+	size_t n, no, cap, i, k = 0, l;
 	FILE *f;
 	int st, rc;
 	if (!t && (st = mak4_capture(ta, 0, 0, &t)))
 		return E("status-owners: %s could not list status owners "
 		         "(status %d)\n",
 		         tl, st),
-		       free(t), 1;
-	for (n = owners_parse(t, 0, &ps), free(t), i = 0; i < n; i++)
+		       free(old), free(t), 1;
+	n = owners_parse(t, 0, &ps), free(t), cap = n;
+	no = owners_parse(old, 1, &op), free(old);
+	LP(i, no, owners_add(&ps, &n, &cap, op[i]));
+	free(op);
+	for (i = 0; i < n; i++)
 		if (owners_path_fn(ps[i], p, PATH_MAX) && *p &&
 		    !strstr(p, "WindowServer") && !strstr(p, ".appex/") &&
 		    ((l = strlen(p)) < 12 ||
 		     strcmp(p + l - 12, "/panel-items")))
 			ps[k++] = ps[i];
 	I(!k, return free(ps), 0);
-	st = !(f = fopen(rec, "a"));
+	st = !(f = fopen(rec, "w"));
 	LP(i, st ? 0 : k, fprintf(f, "%d\n", (int)ps[i]));
 	W(f, st = ferror(f) || fclose(f));
 	if (st)
@@ -101,15 +113,21 @@ mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
 	       free(ps), rc;
 }
 static int
-each(const char *rec, const char *log, const char *vb, int d, int ac,
-     char *const *av)
+each(const char *rec, const char *log, const char *vb, int d, int batch,
+     int ac, char *const *av)
 {
 	char *t = read_text(rec);
-	pid_t *p = 0, *ch;
+	pid_t *p = 0, *ch, one;
 	size_t n = owners_parse(t, 1, &p), i, nf = 0;
 	free(t);
 	I(d && !n, return puts("ERROR: no active status owners."), free(p), 1);
-	ch = ecalloc(n ? n : 1, 4);
+	if (!n)
+		return free(p), 0;
+	if (batch) {
+		one = sp(log, ac, av, vb, n == 1 ? "--pid" : "--pids", n, p);
+		return free(p), !(one > 0 && !mak4_wait(one, 0));
+	}
+	ch = ecalloc(n, sizeof(*ch));
 	LP(i, n, ch[i] = sp(log, ac, av, vb, "--pid", 1, &p[i]));
 	LP(i, n, nf += !(ch[i] > 0 && !mak4_wait(ch[i], 0)));
 	return free(ch), free(p), nf != 0;
@@ -117,10 +135,10 @@ each(const char *rec, const char *log, const char *vb, int d, int ac,
 int
 mak4_status_owners_restore(const char *r, const char *l, int c, char *const *v)
 {
-	return each(r, l, "off", 0, c, v);
+	return each(r, l, "off", 0, 1, c, v);
 }
 int
 mak4_status_owners_status(const char *r, const char *l, int c, char *const *v)
 {
-	return each(r, l, "status", 1, c, v);
+	return each(r, l, "status", 1, 0, c, v);
 }
