@@ -8,6 +8,7 @@
 #include <libproc.h>
 #include <mach/mach.h>
 #include <dirent.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -95,6 +96,73 @@ fx(int s, int o, uint32_t *l, int f[3], int *g)
 	return W(*g, memcpy(f, CMSG_DATA(cm), 12)), 0;
 }
 static int
+owned_safe(const char *p, mode_t type)
+{
+	struct stat st;
+	return !lstat(p, &st) && (st.st_mode & S_IFMT) == type &&
+	       (st.st_uid == owner || st.st_uid == 0) && !(st.st_mode & 0022);
+}
+static int
+runtime_path_in(const char *const *ls, size_t n, const char *r)
+{
+	struct passwd *pw = getpwuid(owner);
+	char cf[PM], rcd[PM], rdir[PM], rdy[PM];
+	const char *p, *h, *tail;
+	size_t rl, i;
+	I(!pw || !pw->pw_dir || !*pw->pw_dir ||
+	          snprintf(cf, PM, "%s/Library/Caches/mak4", pw->pw_dir) >=
+	                  PM ||
+	          !realpath(cf, rcd) || !owned_safe(rcd, S_IFDIR),
+	  return 0);
+	rl = strlen(rcd);
+	I(strncmp(r, rcd, rl) || strncmp(r + rl, "/runtime-", 9), return 0);
+	h = r + rl + 9;
+	for (i = 0; i < 16; i++)
+		I(!((h[i] >= '0' && h[i] <= '9') ||
+		    (h[i] >= 'a' && h[i] <= 'f')),
+		  return 0);
+	I(h[16] != '/', return 0);
+	p = h + 16, tail = p + 1;
+	I((size_t)(p - r) >= PM ||
+	          snprintf(rdir, PM, "%.*s", (int)(p - r), r) >= PM ||
+	          snprintf(rdy, PM, "%s/.ready", rdir) >= PM ||
+	          !owned_safe(rdir, S_IFDIR) || !owned_safe(rdy, S_IFREG) ||
+	          !owned_safe(r, S_IFREG),
+	  return 0);
+	for (i = 0; i < n; i++)
+		if (SC(tail, ls[i]))
+			return 1;
+	return 0;
+}
+static int
+dev_path_in(const char *const *ls, size_t n, const char *r)
+{
+	struct passwd *pw = getpwuid(owner);
+	char hd[PM], dir[PM], mk[PM], mc[PM];
+	size_t hl, rl, i;
+	I(!pw || !pw->pw_dir || !*pw->pw_dir || !realpath(pw->pw_dir, hd),
+	  return 0);
+	hl = strlen(hd), rl = strlen(r);
+	I(rl <= hl || strncmp(r, hd, hl) || r[hl] != '/', return 0);
+	for (i = 0; i < n; i++) {
+		size_t ll = strlen(ls[i]);
+		if (rl > ll + 1 && r[rl - ll - 1] == '/' &&
+		    SC(r + rl - ll, ls[i])) {
+			int dl = (int)(rl - ll - 1);
+			if (dl <= 0 || dl >= PM ||
+			    snprintf(dir, PM, "%.*s", dl, r) >= PM ||
+			    snprintf(mk, PM, "%s/Makefile", dir) >= PM ||
+			    snprintf(mc, PM, "%s/src/mak4.c", dir) >= PM)
+				return 0;
+			return owned_safe(dir, S_IFDIR) &&
+			       owned_safe(mk, S_IFREG) &&
+			       owned_safe(mc, S_IFREG) &&
+			       owned_safe(r, S_IFREG);
+		}
+	}
+	return 0;
+}
+static int
 path_in(const char *d, const char *const *ls, size_t n, const char *c)
 {
 	char w[PM], p[PM], r[PM];
@@ -104,7 +172,8 @@ path_in(const char *d, const char *const *ls, size_t n, const char *c)
 		if (snprintf(p, PM, "%s/%s", d, ls[i]) < PM &&
 		    realpath(p, w) && SC(w, r))
 			return 1;
-	return 0;
+	return d == root &&
+	       (runtime_path_in(ls, n, r) || dev_path_in(ls, n, r));
 }
 static void
 handle(int c)
@@ -166,7 +235,9 @@ handle(int c)
 	            !(kr = MP(allocate, ct, MACH_PORT_RIGHT_DEAD_NAME, &na));
 	     i++) {
 		MP(deallocate, ct, na), kr = MP(insert_right, ct, na, tt, CS);
-		I(!kr || kr != KERN_NAME_EXISTS, W(!kr, rm = na); break);
+		I(kr != KERN_NAME_EXISTS && kr != KERN_FAILURE,
+		  W(!kr, rm = na);
+		  break);
 	}
 	I(kr != KERN_RIGHT_EXISTS, goto dun);
 	for (ps = 0; ps < 2; ps++) {
@@ -263,21 +334,23 @@ reap_pidfile(const char *pp, const char *sk, const char *self_pp)
 static void
 reap_siblings(const char *d, const char *sk, const char *self_pp)
 {
-	const char *base, *dash;
+	const char *base, *p;
 	char ep[PM], pr[PM];
-	size_t plen, nl;
+	size_t ulen, nl;
 	DIR *dp;
 	struct dirent *de;
 	base = strrchr(sk, '/'), base = base ? base + 1 : sk;
-	dash = strchr(base, '-');
-	if (!dash || !(dp = opendir(d))) {
+	for (p = base; *p >= '0' && *p <= '9'; p++)
+		;
+	if (p == base || (*p != '.' && *p != '-') || !(dp = opendir(d))) {
 		if (*self_pp)
 			reap_pidfile(self_pp, sk, self_pp);
 		return;
 	}
-	plen = (size_t)(dash - base + 1);
+	ulen = (size_t)(p - base);
 	while ((de = readdir(dp))) {
-		if (strncmp(de->d_name, base, plen))
+		if (strncmp(de->d_name, base, ulen) ||
+		    (de->d_name[ulen] != '.' && de->d_name[ulen] != '-'))
 			continue;
 		nl = strlen(de->d_name);
 		if (nl > 4 && SC(de->d_name + nl - 4, ".pid") &&
@@ -286,7 +359,8 @@ reap_siblings(const char *d, const char *sk, const char *self_pp)
 	}
 	rewinddir(dp);
 	while ((de = readdir(dp))) {
-		if (strncmp(de->d_name, base, plen))
+		if (strncmp(de->d_name, base, ulen) ||
+		    (de->d_name[ulen] != '.' && de->d_name[ulen] != '-'))
 			continue;
 		nl = strlen(de->d_name);
 		if (nl > 5 && SC(de->d_name + nl - 5, ".sock") &&

@@ -157,18 +157,13 @@ compress_piece(FP *p, int is_mask, int is_center)
 	    (is_mask ? CGImageGetBitsPerPixel(im) == 8 :
 	               CGImageGetBitsPerComponent(im) == 8))
 		return 0;
-	bpp = is_mask ? 1 : 4;
-	cw = w, ch = h;
-	if (is_center && !p->tile) {
-		if (cw > 256)
-			cw = 256;
-		if (ch > 64)
-			ch = 64;
-	}
+	bpp = is_mask ? 1 : 4, cw = w, ch = h;
+	if (is_center && !p->tile)
+		Z(cw > 256, cw = 256), Z(ch > 64, ch = 64);
 	if (!(c = piece_ctx(cw, ch, is_mask, 0)))
 		return is_center ? -1 : 0;
-	if (cw != w || ch != h)
-		CG(SetInterpolationQuality, kCGInterpolationHigh);
+	Z(cw != w || ch != h,
+	  CG(SetInterpolationQuality, kCGInterpolationHigh));
 	CG(DrawImage, CGRectMake(0, 0, cw, ch), im);
 	px = CGBitmapContextGetData(c), st = CGBitmapContextGetBytesPerRow(c);
 	for (y = 1; sr && y < ch; y++)
@@ -177,18 +172,14 @@ compress_piece(FP *p, int is_mask, int is_center)
 		for (x = 1; sc && x < cw; x++)
 			sc = !memcmp(px + y * st, px + y * st + x * bpp, bpp);
 	if (is_center && sr && sc) {
-		if (is_mask) {
-			p->rgba[0] = p->rgba[1] = p->rgba[2] =
-				px[0] ? 1.0 : 0.0;
-			p->rgba[3] = px[0] / 255.0;
-		} else {
-			double a = (double)px[3];
-			for (i = 0; i < 3; i++)
-				p->rgba[i] = a ? px[i] / a : 0.0;
-			p->rgba[3] = a / 255.0;
-		}
-		p->solid = 1, CGImageRelease(im), p->image = 0;
-		return CGContextRelease(c), 0;
+		double a = (double)px[is_mask ? 0 : 3];
+		for (i = 0; i < 3; i++)
+			p->rgba[i] = is_mask ? (px[0] ? 1.0 : 0.0) :
+			             a       ? px[i] / a :
+			                       0.0;
+		p->rgba[3] = a / 255.0, p->solid = 1;
+		return CGImageRelease(im), p->image = 0, CGContextRelease(c),
+		                           0;
 	}
 	if (p->tile) {
 		if ((is_mask || CGImageGetBitsPerComponent(im) != 8) &&
@@ -197,34 +188,10 @@ compress_piece(FP *p, int is_mask, int is_center)
 		return CGContextRelease(c), 0;
 	}
 	nw = sc ? 1 : cw, nh = sr ? 1 : ch;
-	if (nw > 1 && nh == 1 && ch >= 2)
-		nh = 2;
+	Z(nw > 1 && nh == 1 && ch >= 2, nh = 2);
 	tw = nw, th = nh;
-	if (!is_center && !is_mask && tw > 512)
-		tw = 512;
-	if (tw < nw || th < nh) {
-		if (nw < cw || nh < ch) {
-			if ((dc = piece_ctx(nw, nh, is_mask, 0))) {
-				dst = CGBitmapContextGetData(dc);
-				ds = CGBitmapContextGetBytesPerRow(dc);
-				for (y = 0; y < nh; y++)
-					memcpy(dst + y * ds, px + y * st,
-					       nw * bpp);
-				src = CGBitmapContextCreateImage(dc);
-				CGContextRelease(dc);
-			}
-		} else {
-			src = CGBitmapContextCreateImage(c);
-		}
-		if (src && (dc = piece_ctx(tw, th, is_mask, 0))) {
-			CGContextSetInterpolationQuality(dc,
-			                                 kCGInterpolationHigh);
-			CGContextDrawImage(dc, CGRectMake(0, 0, tw, th), src);
-			res = CGBitmapContextCreateImage(dc);
-			CGContextRelease(dc);
-		}
-		Z(src, CGImageRelease(src));
-	} else if (nw < cw || nh < ch) {
+	Z(!is_center && !is_mask && tw > 512, tw = 512);
+	if (nw < cw || nh < ch) {
 		if ((dc = piece_ctx(nw, nh, is_mask, 0))) {
 			dst = CGBitmapContextGetData(dc);
 			ds = CGBitmapContextGetBytesPerRow(dc);
@@ -233,12 +200,21 @@ compress_piece(FP *p, int is_mask, int is_center)
 			res = CGBitmapContextCreateImage(dc);
 			CGContextRelease(dc);
 		}
-	} else if (cw != w || ch != h || is_mask ||
-	           CGImageGetBitsPerComponent(im) != 8) {
+	} else if (tw < nw || th < nh || cw != w || ch != h || is_mask ||
+	           CGImageGetBitsPerComponent(im) != 8)
 		res = CGBitmapContextCreateImage(c);
+	if (res && (tw < nw || th < nh)) {
+		src = res, res = 0;
+		if ((dc = piece_ctx(tw, th, is_mask, 0)))
+			CGContextSetInterpolationQuality(dc,
+			                                 kCGInterpolationHigh),
+				CGContextDrawImage(
+					dc, CGRectMake(0, 0, tw, th), src),
+				res = CGBitmapContextCreateImage(dc),
+				CGContextRelease(dc);
+		CGImageRelease(src);
 	}
-	if (res)
-		CGImageRelease(im), p->image = res;
+	Z(res, (CGImageRelease(im), p->image = res));
 	return CGContextRelease(c), 0;
 }
 static int
@@ -532,26 +508,20 @@ render_impl(const FA *a, const char *s, double w, double h, double sc,
 	if (!res_parts(a, !md ? pfx : s, w, h, bdr, ps, e, z))
 		return Z(msk, CGImageRelease(msk)), (CGImageRef)0;
 	pw = (size_t)lround(w * sc), ph = (size_t)lround(h * sc);
-	c = !md ? CGBitmapContextCreate(0, pw, ph, 8, pw, 0,
-	                                (CGBitmapInfo)kCGImageAlphaOnly) :
-	          mak4_frame_context(pw, ph);
-	if (!c)
+	if (!(c = !md ? piece_ctx(pw, ph, 1, 0) : mak4_frame_context(pw, ph)))
 		return Z(msk, CGImageRelease(msk)),
 		       E("Cannot alloc panel image"), (CGImageRef)0;
-	if (!md)
-		CG(SetInterpolationQuality, kCGInterpolationHigh),
-			draw_ps(c, ps, 0, 0, h, sc);
-	else if (md == 1)
-		draw_ps(c, ps, 0, 0, h, sc),
-			CG(SetBlendMode, kCGBlendModeCopy),
-			draw_ps(c, ps, 1, 1, h, sc);
+	if (md < 2)
+		Z(!md, CG(SetInterpolationQuality, kCGInterpolationHigh)),
+			draw_ps(c, ps, 0, 0, h, sc),
+			Z(md, CG(SetBlendMode, kCGBlendModeCopy));
 	else
 		CGContextSaveGState(c),
 			CG(ClipToMask, CGRectMake(0, 0, pw, ph), msk),
 			mak4_frame_draw_piece(c, ps[0].piece,
 			                      CGRectMake(0, 0, w, h), h, sc),
-			CGContextRestoreGState(c), CGImageRelease(msk),
-			draw_ps(c, ps, 1, 0, h, sc);
+			CGContextRestoreGState(c), CGImageRelease(msk);
+	Z(md, draw_ps(c, ps, 1, md == 1, h, sc));
 	out = CGBitmapContextCreateImage(c), CGContextRelease(c);
 	return Z(!out, E("Cannot create panel image")), out;
 }

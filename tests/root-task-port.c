@@ -4,7 +4,6 @@
 #include "../src/root.c"
 #undef main
 
-#include <CommonCrypto/CommonDigest.h>
 #include <poll.h>
 
 enum {
@@ -27,17 +26,6 @@ stop_child(pid_t *pid)
 	kill(*pid, SIGTERM);
 	test_wait_pid(*pid);
 	*pid = 0;
-}
-
-static void
-sha256_prefix(const char *text, char out[33])
-{
-	unsigned char md[CC_SHA256_DIGEST_LENGTH];
-	int i;
-
-	CC_SHA256(text, (CC_LONG)strlen(text), md);
-	for (i = 0; i < 16; i++)
-		snprintf(out + 2 * i, 3, "%02x", md[i]);
 }
 
 static int
@@ -210,35 +198,20 @@ run_mock_once(const char *sock_path, int mode, pid_t target,
 static void
 test_socket_paths(const char *binary)
 {
-	char sock[PATH_MAX], hex[33], want[PATH_MAX], real_root[PATH_MAX];
-	char *copy, *slash;
+	char sock[PATH_MAX], want[PATH_MAX];
 
+	(void)binary;
 	CHECK(setenv("MAK4_ROOT_SOCKET", "/tmp/custom-mak4.sock", 1) == 0);
 	CHECK(mak4_root_socket_path(sock, sizeof(sock)) == 0);
 	CHECK(!strcmp(sock, "/tmp/custom-mak4.sock"));
 	CHECK(unsetenv("MAK4_ROOT_SOCKET") == 0);
 
+	snprintf(want, sizeof(want), "/var/run/mak4/%d.sock", (int)getuid());
 	CHECK(setenv("MAK4_ROOT", "/tmp/test-mak4-root", 1) == 0);
-	sha256_prefix("/tmp/test-mak4-root", hex);
-	snprintf(want, sizeof(want), "/var/run/mak4/%d-%s.sock",
-	    (int)getuid(), hex);
 	CHECK(mak4_root_socket_path(sock, sizeof(sock)) == 0);
 	CHECK(!strcmp(sock, want));
 	CHECK(unsetenv("MAK4_ROOT") == 0);
 
-	copy = strdup(binary);
-	CHECK(copy != NULL);
-	slash = strrchr(copy, '/');
-	CHECK(slash != NULL);
-	*slash = '\0';
-	slash = strrchr(copy, '/');
-	CHECK(slash != NULL && !strcmp(slash + 1, "build"));
-	*slash = '\0';
-	CHECK(realpath(copy, real_root) != NULL);
-	free(copy);
-	sha256_prefix(real_root, hex);
-	snprintf(want, sizeof(want), "/var/run/mak4/%d-%s.sock",
-	    (int)getuid(), hex);
 	CHECK(mak4_root_socket_path(sock, sizeof(sock)) == 0);
 	CHECK(!strcmp(sock, want));
 }
@@ -255,8 +228,11 @@ test_allowlist(const char *tmp, const char *binary)
 		"build/panel-items",
 	};
 	char *allow_root, *ws_bin, *other_bin, *link_path;
+	char *out_mk, *out_mc, *out_ws;
+	struct passwd *pw;
 	size_t i;
 
+	owner = getuid();
 	allow_root = test_aprintf("%s/allow-root", tmp);
 	ws_bin = test_aprintf("%s/build/mak4-windowserver", allow_root);
 	other_bin = test_aprintf("%s/other-bin", tmp);
@@ -278,6 +254,59 @@ test_allowlist(const char *tmp, const char *binary)
 		unlink(link_path);
 		free(link_path);
 	}
+
+	out_mk = test_aprintf("%s/outside-dev/Makefile", tmp);
+	out_mc = test_aprintf("%s/outside-dev/src/mak4.c", tmp);
+	out_ws = test_aprintf("%s/outside-dev/build/mak4-windowserver", tmp);
+	test_write_text(out_mk, "all:\n");
+	test_write_text(out_mc, "int main(void) { return 0; }\n");
+	test_write_exec(out_ws, "#!/usr/bin/env luajit\n");
+	CHECK(!permitted(out_ws));
+	free(out_mk);
+	free(out_mc);
+	free(out_ws);
+
+	pw = getpwuid(owner);
+	if (pw && pw->pw_dir && *pw->pw_dir) {
+		char dev_tmp[PATH_MAX];
+		char *dev_mk, *dev_mc, *dev_ws, *dev_inj;
+
+		CHECK(snprintf(dev_tmp, sizeof(dev_tmp),
+		               "%s/Library/Caches/mak4-dev-test.XXXXXX",
+		               pw->pw_dir) < (int)sizeof(dev_tmp));
+		test_mkdir_parents(dev_tmp);
+		CHECK(mkdtemp(dev_tmp) != NULL);
+
+		dev_mk = test_aprintf("%s/Makefile", dev_tmp);
+		dev_mc = test_aprintf("%s/src/mak4.c", dev_tmp);
+		dev_ws = test_aprintf("%s/build/mak4-windowserver", dev_tmp);
+		dev_inj = test_aprintf("%s/build/mak4-inject", dev_tmp);
+		test_write_text(dev_mk, "all:\n");
+		test_write_text(dev_mc, "int main(void) { return 0; }\n");
+		test_write_exec(dev_ws, "#!/usr/bin/env luajit\n");
+		test_write_exec(dev_inj, "#!/usr/bin/env luajit\n");
+
+		CHECK(permitted(dev_ws));
+		CHECK(!mak4_root_task_permitted(allow_root, dev_ws));
+		CHECK(mak4_root_task_permitted(allow_root, dev_inj));
+		CHECK(!permitted(dev_inj));
+
+		unlink(dev_mk);
+		CHECK(!permitted(dev_ws));
+		CHECK(!mak4_root_task_permitted(allow_root, dev_inj));
+
+		test_write_text(dev_mk, "all:\n");
+		unlink(dev_mc);
+		CHECK(!permitted(dev_ws));
+		CHECK(!mak4_root_task_permitted(allow_root, dev_inj));
+
+		test_rmtree(dev_tmp);
+		free(dev_mk);
+		free(dev_mc);
+		free(dev_ws);
+		free(dev_inj);
+	}
+
 	free(allow_root);
 	free(ws_bin);
 	free(other_bin);

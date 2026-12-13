@@ -1,17 +1,13 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
-#include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
-#include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include "../digest.h"
 #include "task-port.h"
 static int
 fullio(int fd, void *buf, size_t n, int out)
@@ -31,32 +27,15 @@ fullio(int fd, void *buf, size_t n, int out)
 int
 mak4_root_socket_path(char *out, size_t sz)
 {
-	char rb[PATH_MAX], exe[PATH_MAX], par[PATH_MAX], h[65], *sl, *bs;
-	const char *ev, *rt;
-	uint32_t cap = sizeof(exe);
+	const char *ev;
+	int n;
 	if (!out || !sz)
 		return -1;
 	if ((ev = getenv("MAK4_ROOT_SOCKET")) && *ev)
-		return snprintf(out, sz, "%s", ev) < (int)sz ? 0 : -1;
-	if ((ev = getenv("MAK4_ROOT")) && *ev)
-		rt = ev;
-	else if (_NSGetExecutablePath(exe, &cap) || !realpath(exe, rb) ||
-	         !(sl = strrchr(rb, '/')))
-		return -1;
-	else {
-		*(sl == rb ? sl + 1 : sl) = 0, bs = strrchr(rb, '/');
-		rt = rb;
-		if (bs && !strcmp(bs + 1, "build")) {
-			*(bs == rb ? rb + 1 : bs) = 0;
-			if (realpath(rb, par))
-				rt = par;
-		}
-	}
-	mak4_sha256_bytes(rt, strlen(rt), h), h[32] = 0;
-	return snprintf(out, sz, "/var/run/mak4/%d-%s.sock", (int)getuid(),
-	                h) < (int)sz ?
-	               0 :
-	               -1;
+		n = snprintf(out, sz, "%s", ev);
+	else
+		n = snprintf(out, sz, "/var/run/mak4/%d.sock", (int)getuid());
+	return n > 0 && (size_t)n < sz ? 0 : -1;
 }
 kern_return_t
 mak4_task_for_pid_at(const char *sp, pid_t pid, task_t *out)

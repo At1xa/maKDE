@@ -47,9 +47,16 @@ hisvc(const char *n)
 const mach_port_t *
 mak4_app_menu_client_port_slot(void)
 {
-	const uint32_t *c = STRIP(hisvc("CoreDockRegisterClientWithRunLoop"));
-	const void *get = STRIP(hisvc("MSHGetMachPortFromSource"));
+	static int done;
+	static const mach_port_t *cached;
+	const uint32_t *c;
+	const void *get;
 	int i;
+	if (done)
+		return cached;
+	done = 1;
+	c = STRIP(hisvc("CoreDockRegisterClientWithRunLoop"));
+	get = STRIP(hisvc("MSHGetMachPortFromSource"));
 	for (i = 0; c && get && i < 80; i++) {
 		unsigned reg = 0;
 		uintptr_t b;
@@ -67,7 +74,9 @@ mak4_app_menu_client_port_slot(void)
 		if ((ins & 0xFFC0001Fu) != 0xB9000000u ||
 		    ((ins >> 5) & 31u) != reg)
 			return 0;
-		return (const mach_port_t *)(b + ((ins >> 10) & 0xFFFu) * 4);
+		return cached = (const mach_port_t *)(b +
+		                                      ((ins >> 10) & 0xFFFu) *
+		                                              4);
 	}
 	return 0;
 }
@@ -165,8 +174,8 @@ rep_get(void)
 CFArrayRef
 mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 {
-	int (*uns)(const void *, uint64_t, CFTypeRef *) =
-		hisvc("UnserializeCFType");
+	static int (*uns)(const void *, uint64_t, CFTypeRef *);
+	static int uns_done;
 	mach_port_t rep;
 	union {
 		mach_msg_header_t hdr;
@@ -174,6 +183,8 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 	} m = { 0 };
 	kern_return_t rc;
 	CFArrayRef arr = 0;
+	if (!uns_done)
+		uns_done = 1, uns = hisvc("UnserializeCFType");
 	if (!port || !uns || !(rep = rep_get()))
 		return 0;
 	if (!to || to > 80)

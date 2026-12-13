@@ -378,27 +378,41 @@ fixture(int argc, char **argv)
 			(ov && *ov) ?
 				pathf("%s/mak4/fixture-overview-loaded", ov) :
 				NULL;
-		int rc = 0;
-		CHECK(argc == 5);
-		if (fail && !strcmp(fail, argv[1])) {
-			msg = "ERROR: fixture server failure\n";
-			rc = 1;
-		} else if (!strcmp(argv[1], "overview-load")) {
-			if (loaded)
-				test_write_text(loaded, "");
-			msg = "PASS: wallpaper runtime loaded.\n";
-		} else if (!strcmp(argv[1], "overview-unload")) {
-			if (loaded)
-				unlink(loaded);
-			msg = "HALT: wallpaper runtime unloaded.\n";
-		} else if (!strcmp(argv[1], "overview-status"))
-			msg = (loaded && file_exists(loaded) &&
-			       !getenv("MAK4_FIXTURE_OVERVIEW_HALT")) ?
-			              "PASS: wallpaper runtime loaded.\n" :
-			              "HALT: wallpaper runtime is not "
-			              "loaded.\n";
-		else if (!strncmp(argv[1], "overview-tiling ", 16))
-			msg = "PASS: Overview tiling reserve updated.\n";
+		int rc = 0, batch = argc >= 6 && !strcmp(argv[1], "batch");
+		int s0 = batch ? 5 : 1, s1 = batch ? argc : 2;
+		CHECK(argc == 5 || batch);
+		for (i = s0; i < s1 && !rc; i++) {
+			const char *c = argv[i];
+			if (batch && !strcmp(c, "no-overview"))
+				continue;
+			if (batch)
+				trace_argv("mak4-windowserver", 4,
+				           (char *[]){ (char *)c, argv[2],
+				                       argv[3], argv[4] });
+			if (fail && !strcmp(fail, c)) {
+				msg = "ERROR: fixture server failure\n";
+				rc = 1;
+			} else if (!strcmp(c, "overview-load")) {
+				if (loaded)
+					test_write_text(loaded, "");
+				msg = "PASS: wallpaper runtime loaded.\n";
+			} else if (!strcmp(c, "overview-unload")) {
+				if (loaded)
+					unlink(loaded);
+				msg = "HALT: wallpaper runtime unloaded.\n";
+			} else if (!strcmp(c, "overview-status"))
+				msg = (loaded && file_exists(loaded) &&
+				       !getenv("MAK4_FIXTURE_OVERVIEW_HALT")) ?
+				              "PASS: wallpaper runtime "
+				              "loaded.\n" :
+				              "HALT: wallpaper runtime is not "
+				              "loaded.\n";
+			else if (!strncmp(c, "overview-tiling ", 16))
+				msg = "PASS: Overview tiling reserve "
+				      "updated.\n";
+			else
+				msg = "PASS: fixture server\n";
+		}
 		free(loaded);
 		CHECK(mak4_write_text(argv[4], msg) == 0);
 		return rc;
@@ -727,9 +741,14 @@ main(int argc, char **argv)
 	check_trace_order(
 		trace,
 		(const char *[]){ "mak4-windowserver\tkawase-off\t",
-		                  "mak4-windowserver\toutputs-restore\t", path,
+		                  "mak4-windowserver\toutputs-restore\t",
+		                  path },
+		3);
+	check_trace_order(
+		trace,
+		(const char *[]){ "mak4-windowserver\toutputs-restore\t",
 		                  "\trestore\t" },
-		4);
+		2);
 	free(path);
 	CHECK(panel_alive("host") != 0 && panel_alive("menus") != 0 &&
 	      !is_on("panel") && panel_cmd(1, off) == 0);
@@ -813,9 +832,14 @@ main(int argc, char **argv)
 	check_trace_order(
 		trace,
 		(const char *[]){ "mak4-windowserver\tkawase-off\t",
-		                  "mak4-windowserver\toutputs-restore\t", path,
+		                  "mak4-windowserver\toutputs-restore\t",
+		                  path },
+		3);
+	check_trace_order(
+		trace,
+		(const char *[]){ "mak4-windowserver\toutputs-restore\t",
 		                  "\trestore\t" },
-		4);
+		2);
 	free(path);
 
 	test_write_textf(tmp, "themes/icons.tsv",

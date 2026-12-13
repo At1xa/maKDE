@@ -57,7 +57,7 @@ _mak4_worker:
     ldr x16, [x19, #16]
     blr x16
 5:  str x0, [x19, #32]
-    cbz x0, 7f
+    cbz x0, 12f
     ldr x1, [x19, #88]
     cbz x1, 6f
     ldr x1, [x19, #128]
@@ -70,7 +70,7 @@ _mak4_worker:
     ldr x1, [x19, #96]
     blr x16
     cbz x0, 9f
-    add x1, x19, #200
+    add x1, x19, #208
     mov x2, #4095
 10: ldrb w3, [x0], #1
     strb w3, [x1], #1
@@ -100,4 +100,17 @@ _mak4_worker:
 9:  mov w1, #2 // exported command missing
     str w1, [x19, #164]
     b 6b
+12: ldr x16, [x19, #200]
+    cbz x16, 7b
+    blr x16
+    cbz x0, 7b
+    add x1, x19, #208
+    mov x2, #4095
+13: ldrb w3, [x0], #1
+    strb w3, [x1], #1
+    cbz w3, 7b
+    subs x2, x2, #1
+    b.ne 13b
+    strb wzr, [x1]
+    b 7b
 _mak4_bootstrap_end:

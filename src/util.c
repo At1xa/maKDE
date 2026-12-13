@@ -4,7 +4,6 @@
  * die("open %s:", path) prints "prog: open x: <system reason>"; a message
  * ending in ':' gets strerror(errno) appended.
  */
-#include <CommonCrypto/CommonDigest.h>
 #include <copyfile.h>
 #include <ctype.h>
 #include <dirent.h>
@@ -34,7 +33,6 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include "digest.h"
 #include "util.h"
 extern char **environ;
 __attribute__((weak)) char *argv0 = "mak4";
@@ -609,21 +607,14 @@ mak4_exe_pid(const char *path)
 int
 mak4_root_socket(char *buf, size_t cap)
 {
-	unsigned char md[CC_SHA256_DIGEST_LENGTH];
-	char hash[33];
 	const char *env;
 	int n;
 	if (!buf || !cap)
 		return -1;
 	if ((env = getenv("MAK4_ROOT_SOCKET")) && *env)
 		n = snprintf(buf, cap, "%s", env);
-	else if (!(env = getenv("MAK4_ROOT")) || !*env)
-		return -1;
 	else
-		CC_SHA256(env, (CC_LONG)strlen(env), md),
-			mak4_digest_hex(md, 16, hash),
-			n = snprintf(buf, cap, "/var/run/mak4/%d-%s.sock",
-			             (int)getuid(), hash);
+		n = snprintf(buf, cap, "/var/run/mak4/%d.sock", (int)getuid());
 	return n > 0 && (size_t)n < cap ? 0 : -1;
 }
 uint64_t

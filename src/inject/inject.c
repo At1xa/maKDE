@@ -14,6 +14,8 @@
 #include <ptrauth.h>
 #include <spawn.h>
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "../process.h"
+#include "../util.h"
 #include "api.h"
 #include "task-port.h"
 #define SELF mach_task_self()
@@ -58,14 +61,16 @@ typedef struct {
 	uint64_t close, machThread, machSend;
 	uint32_t workerPort, workerError, mode, reused;
 	mach_msg_header_t msg;
+	uint64_t dlerr;
 	char reply[4096];
 } Req;
 typedef char chk_l[offsetof(Req, lookup) == 80 ? 1 : -1];
 typedef char chk_ms[offsetof(Req, machSend) == 152 ? 1 : -1];
 typedef char chk_w[offsetof(Req, workerPort) == 160 ? 1 : -1];
 typedef char chk_m[offsetof(Req, msg) == 176 ? 1 : -1];
-typedef char chk_r[offsetof(Req, reply) == 200 ? 1 : -1];
-typedef char chk_s[sizeof(Req) == 4296 ? 1 : -1];
+typedef char chk_de[offsetof(Req, dlerr) == 200 ? 1 : -1];
+typedef char chk_r[offsetof(Req, reply) == 208 ? 1 : -1];
+typedef char chk_s[sizeof(Req) == 4304 ? 1 : -1];
 struct mem {
 	task_t t;
 	thread_t b;
@@ -450,81 +455,6 @@ defer_reclaim(const struct mem *m)
 out:
 	return posix_spawn_file_actions_destroy(&fa), r;
 }
-struct cf_rl_src_ctx {
-	long v;
-	void *p[9];
-};
-typedef void (*lw_ls_cb_fn)(uint32_t, double, const void *, const void *,
-                            void *, int, const void *);
-struct lw_ctx {
-	void *rl, *src;
-	void (*src_sig)(void *);
-	void (*rl_wake)(void *);
-	void (*rl_stop)(void *);
-	dispatch_semaphore_t sem;
-	int active, use_rl, refs;
-};
-static pthread_mutex_t lw_lock = PTHREAD_MUTEX_INITIALIZER;
-static void
-lw_release(void *p)
-{
-	struct lw_ctx *c = p;
-	if (__atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL) == 0) {
-		if (c->sem)
-			dispatch_release(c->sem);
-		free(c);
-	}
-}
-static void
-lw_nop(void *info)
-{
-	(void)info;
-}
-static void
-lw_wake(struct lw_ctx *w)
-{
-	pthread_mutex_lock(&lw_lock);
-	if (w->active) {
-		if (w->use_rl)
-			w->src_sig(w->src), w->rl_wake(w->rl);
-		else if (w->sem)
-			dispatch_semaphore_signal(w->sem);
-	}
-	pthread_mutex_unlock(&lw_lock);
-}
-static void
-lw_sig_f(void *p)
-{
-	lw_wake(p);
-}
-static void
-lw_ls_cb(uint32_t code, double ts, const void *data, const void *asn,
-         void *ctx, int sid, const void *nid)
-{
-	struct lw_ctx *w = ctx;
-	(void)code, (void)ts, (void)data, (void)asn, (void)sid, (void)nid;
-	pthread_mutex_lock(&lw_lock);
-	if (w->active && w->use_rl)
-		w->src_sig(w->src), w->rl_stop(w->rl);
-	pthread_mutex_unlock(&lw_lock);
-}
-static dispatch_source_t
-lw_src(dispatch_source_type_t ty, uintptr_t h, uintptr_t mask,
-       dispatch_queue_t q, struct lw_ctx *w, dispatch_function_t fn)
-{
-	dispatch_source_t ds = dispatch_source_create(ty, h, mask, q);
-	if (!ds)
-		return NULL;
-	__atomic_add_fetch(&w->refs, 1, __ATOMIC_RELAXED);
-	dispatch_set_context(ds, w);
-	dispatch_source_set_event_handler_f(ds, fn);
-	dispatch_source_set_cancel_handler_f(ds, lw_release);
-	if (ty == DISPATCH_SOURCE_TYPE_TIMER)
-		dispatch_source_set_timer(
-			ds, dispatch_time(DISPATCH_TIME_NOW, 50000000LL),
-			50000000ULL, 10000000ULL);
-	return dispatch_resume(ds), ds;
-}
 static pid_t
 find_pid_excl(const char *name, pid_t old)
 {
@@ -537,6 +467,11 @@ find_pid_excl(const char *name, pid_t old)
 		    !strcmp(found, name))
 			return pids[i];
 	return 0;
+}
+static pid_t
+find_pid_excl_cb(const char *name, void *ctx)
+{
+	return find_pid_excl(name, *(const pid_t *)ctx);
 }
 static void
 dyld_init(void)
@@ -583,6 +518,20 @@ dyld_proc_ready(task_t task)
 	}
 }
 static int
+wait_1ms(dispatch_semaphore_t *rsem, uint64_t now, uint64_t dl)
+{
+	uint64_t wait_ns = 1000000ULL;
+	if (now >= dl)
+		return 0;
+	if (dl - now < wait_ns)
+		wait_ns = dl - now;
+	if (!*rsem && !(*rsem = dispatch_semaphore_create(0)))
+		return 0;
+	dispatch_semaphore_wait(
+		*rsem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)wait_ns));
+	return 1;
+}
+static int
 wait_libsystem_fb(task_t task, uint64_t dl)
 {
 	size_t off =
@@ -605,18 +554,8 @@ wait_libsystem_fb(task_t task, uint64_t dl)
 		              &sz) &&
 		         sz == 1)
 			rdy = done ? 1 : 0;
-		if (!rdy) {
-			uint64_t now = now_ns(), wait_ns = 1000000ULL;
-			if (now >= dl)
-				break;
-			if (dl - now < wait_ns)
-				wait_ns = dl - now;
-			if (!rsem && !(rsem = dispatch_semaphore_create(0)))
-				break;
-			dispatch_semaphore_wait(
-				rsem, dispatch_time(DISPATCH_TIME_NOW,
-				                    (int64_t)wait_ns));
-		}
+		if (!rdy && !wait_1ms(&rsem, now_ns(), dl))
+			break;
 	} while (!rdy && now_ns() <= dl);
 	if (rsem)
 		dispatch_release(rsem);
@@ -684,20 +623,12 @@ wait_main_ready(task_t task, uint64_t dl)
 		now = now_ns();
 		if (now >= dl)
 			break;
-		if (notif) {
+		if (notif)
 			dispatch_semaphore_wait(
 				dyld_sem, dispatch_time(DISPATCH_TIME_NOW,
 				                        (int64_t)(dl - now)));
-		} else {
-			uint64_t wait_ns = 1000000ULL;
-			if (dl - now < wait_ns)
-				wait_ns = dl - now;
-			if (!rsem && !(rsem = dispatch_semaphore_create(0)))
-				break;
-			dispatch_semaphore_wait(
-				rsem, dispatch_time(DISPATCH_TIME_NOW,
-				                    (int64_t)wait_ns));
-		}
+		else if (!wait_1ms(&rsem, now, dl))
+			break;
 	} while (now_ns() <= dl);
 	__atomic_sub_fetch(&dyld_waiters, 1, __ATOMIC_ACQ_REL);
 	if (notif)
@@ -715,144 +646,10 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 {
 	uint64_t dl =
 		now_ns() + (timeout > 0 ? (uint64_t)timeout * 1000000ULL : 0);
-	pid_t pid = find_pid_excl(name, old);
+	pid_t pid = mak4_wait_proc_launch(name, old, timeout, find_pid_excl_cb,
+	                                  &old);
 	task_t task = 0;
 	int rdy = 0;
-	if (!pid && timeout > 0) {
-		static const uint32_t codes[4] = { 0x100, 0x110, 0x120,
-		                                   0x231 };
-		void *(*rl_cur)(void);
-		void *(*src_new)(void *, long, struct cf_rl_src_ctx *);
-		void (*rl_add)(void *, void *, void *);
-		void (*rl_rem)(void *, void *, void *);
-		void (*src_sig)(void *);
-		void (*rl_wake)(void *);
-		int32_t (*rl_run)(void *, double, unsigned char);
-		void (*rl_stop)(void *);
-		void (*cf_rel)(const void *);
-		void *const *p_mode;
-		void *mode = NULL, *rl = NULL, *src = NULL;
-		const void *(*ls_sched)(int, lw_ls_cb_fn, void *, const void *,
-		                        void *, void *);
-		int32_t (*ls_mod)(const void *, uint32_t, const uint32_t *,
-		                  uint32_t, const uint32_t *, const void *,
-		                  const void *);
-		int32_t (*ls_unsched)(const void *);
-		dispatch_queue_t q;
-		dispatch_source_t ds_p = NULL, ds_t = NULL;
-		struct cf_rl_src_ctx sc = { 0,
-		                            { NULL, NULL, NULL, NULL, NULL,
-			                      NULL, NULL, NULL,
-			                      (void *)lw_nop } };
-		struct lw_ctx *w;
-		const void *nid = NULL;
-		void *cf, *ls;
-		int ls_reg = 0, use_rl = 0;
-		if ((w = calloc(1, sizeof(*w)))) {
-			w->refs = 1;
-			cf = dlopen("/System/Library/Frameworks/"
-			            "CoreFoundation.framework/CoreFoundation",
-			            RTLD_LAZY);
-			rl_cur = cf ? dlsym(cf, "CFRunLoopGetCurrent") : NULL;
-			src_new =
-				cf ? dlsym(cf, "CFRunLoopSourceCreate") : NULL;
-			rl_add = cf ? dlsym(cf, "CFRunLoopAddSource") : NULL;
-			rl_rem =
-				cf ? dlsym(cf, "CFRunLoopRemoveSource") : NULL;
-			src_sig =
-				cf ? dlsym(cf, "CFRunLoopSourceSignal") : NULL;
-			rl_wake = cf ? dlsym(cf, "CFRunLoopWakeUp") : NULL;
-			rl_run = cf ? dlsym(cf, "CFRunLoopRunInMode") : NULL;
-			rl_stop = cf ? dlsym(cf, "CFRunLoopStop") : NULL;
-			cf_rel = cf ? dlsym(cf, "CFRelease") : NULL;
-			p_mode =
-				cf ? dlsym(cf, "kCFRunLoopDefaultMode") : NULL;
-			mode = p_mode ? *p_mode : NULL;
-			if (rl_cur && src_new && rl_add && rl_rem && src_sig &&
-			    rl_wake && rl_run && rl_stop && cf_rel && mode &&
-			    (rl = rl_cur()) && (src = src_new(NULL, 0, &sc))) {
-				rl_add(rl, src, mode);
-				use_rl = w->use_rl = 1;
-				w->rl = rl, w->src = src;
-				w->src_sig = src_sig, w->rl_wake = rl_wake,
-				w->rl_stop = rl_stop;
-			} else if (!(w->sem = dispatch_semaphore_create(0))) {
-				free(w);
-				w = NULL;
-			}
-		}
-		if (w) {
-			w->active = 1;
-			if (use_rl) {
-				ls = dlopen(
-					"/System/Library/Frameworks/"
-					"CoreServices.framework/Frameworks/"
-					"LaunchServices.framework/"
-					"LaunchServices",
-					RTLD_LAZY);
-				ls_sched = ls ? dlsym(ls, "_LSScheduleNotifica"
-				                          "tionFunc"
-				                          "tion") :
-				                NULL;
-				ls_mod = ls ? dlsym(ls,
-				                    "_LSModifyNotification") :
-				              NULL;
-				ls_unsched = ls ? dlsym(ls, "_LSUnscheduleNoti"
-				                            "ficationFu"
-				                            "nction") :
-				                  NULL;
-				if (ls_sched && ls_mod && ls_unsched &&
-				    (nid = ls_sched(-2, lw_ls_cb, w, NULL, rl,
-				                    mode))) {
-					if (ls_mod(nid, 4, codes, 0, NULL,
-					           NULL, NULL) == 0)
-						ls_reg = 1;
-					else
-						ls_unsched(nid), nid = NULL;
-				}
-			}
-			q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,
-			                              0);
-			if (old > 0)
-				ds_p = lw_src(DISPATCH_SOURCE_TYPE_PROC,
-				              (uintptr_t)old,
-				              DISPATCH_PROC_EXIT, q, w,
-				              lw_sig_f);
-			if (!ls_reg)
-				ds_t = lw_src(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-				              q, w, lw_sig_f);
-			while (!(pid = find_pid_excl(name, old))) {
-				uint64_t now = now_ns();
-				if (now >= dl)
-					break;
-				if (use_rl)
-					rl_run(rl,
-					       (double)(dl - now) /
-					               1000000000.0,
-					       1);
-				else
-					dispatch_semaphore_wait(
-						w->sem,
-						dispatch_time(
-							DISPATCH_TIME_NOW,
-							(int64_t)(dl - now)));
-			}
-			pthread_mutex_lock(&lw_lock);
-			w->active = 0;
-			pthread_mutex_unlock(&lw_lock);
-			if (ds_t)
-				dispatch_source_cancel(ds_t),
-					dispatch_release(ds_t);
-			if (ds_p)
-				dispatch_source_cancel(ds_p),
-					dispatch_release(ds_p);
-			if (nid)
-				ls_unsched(nid);
-			if (use_rl)
-				rl_rem(rl, src, mode), cf_rel(src);
-			lw_release(w);
-		}
-	}
 	if (!pid)
 		return *err = "the process did not start", -1;
 	if (mak4_task_for_pid(pid, &task))
@@ -943,7 +740,7 @@ insert_done_port(task_t task, mach_port_t rx, mach_port_t *out)
 		mach_port_deallocate(task, rem);
 		kr = mach_port_insert_right(task, rem, rx,
 		                            MACH_MSG_TYPE_MAKE_SEND_ONCE);
-		if (kr != KERN_NAME_EXISTS)
+		if (kr != KERN_NAME_EXISTS && kr != KERN_FAILURE)
 			break;
 	}
 	if (kr == OK)
@@ -959,11 +756,11 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	static const char snames[] =
 		"pthread_create_from_mach_thread\0dlopen\0pthread_detach\0"
 		"pthread_self\0dlsym\0dlclose\0mach_thread_self\0"
-		"mach_msg_send\0sandbox_extension_consume\0";
-	static const uint8_t soffs[9] = {
-		OFF(create),     OFF(open),     OFF(detach),
-		OFF(self),       OFF(lookup),   OFF(close),
-		OFF(machThread), OFF(machSend), OFF(consume),
+		"mach_msg_send\0dlerror\0sandbox_extension_consume\0";
+	static const uint8_t soffs[10] = {
+		OFF(create), OFF(open),    OFF(detach),     OFF(self),
+		OFF(lookup), OFF(close),   OFF(machThread), OFF(machSend),
+		OFF(dlerr),  OFF(consume),
 	};
 	task_t task = 0;
 	struct dyld_all_image_infos rem;
@@ -974,7 +771,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	int launched = 0, safe = 0, unconf = 1, rc = -1, pend, r;
 	size_t csz = (size_t)(mak4_bootstrap_end - mak4_bootstrap),
 	       ssz = 65536;
-	size_t offs[6], dsz = sizeof(Req), pos = sizeof(Req), i, nsym = 8, n;
+	size_t offs[6], dsz = sizeof(Req), pos = sizeof(Req), i, nsym = 9, n;
 	char *pay = 0;
 	Req rq = { 0 };
 	arm_thread_state64_t st = { 0 }, rst = { 0 };
@@ -1070,7 +867,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	    CK(insert_done_port(task, rx, &done_rem), "insert reply port"))
 		goto out;
 	if (*strs[3] || *strs[4])
-		nsym = 9, rq.token1 = *strs[3] ? data + offs[3] : 0,
+		nsym = 10, rq.token1 = *strs[3] ? data + offs[3] : 0,
 		rq.token2 = *strs[4] ? data + offs[4] : 0;
 	for (i = 0; i < nsym; i++, sp += strlen(sp) + 1) {
 		void *p = dlsym(RTLD_DEFAULT, sp);
@@ -1144,10 +941,19 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			goto out;
 		}
 	}
-	if ((rq.workerError &&
-	     SE("worker failed at stage %u", rq.workerError)) ||
-	    (!rq.handle && SE("runtime unavailable: %s", strs[0])) ||
-	    rd_rem(task, data + OFF(reply), rq.reply, sizeof(rq.reply), err,
+	if (rq.workerError && SE("worker failed at stage %u", rq.workerError))
+		goto out;
+	if (!rq.handle) {
+		if (!rq.mode &&
+		    !rd_rem(task, data + OFF(reply), rq.reply,
+		            sizeof(rq.reply), err, ecap) &&
+		    (rq.reply[sizeof(rq.reply) - 1] = 0, rq.reply[0]))
+			SE("dlopen failed: %s: %s", strs[0], rq.reply);
+		else
+			SE("runtime unavailable: %s", strs[0]);
+		goto out;
+	}
+	if (rd_rem(task, data + OFF(reply), rq.reply, sizeof(rq.reply), err,
 	           ecap))
 		goto out;
 	if (rq.reply[sizeof(rq.reply) - 1] = 0, rep && rcap)

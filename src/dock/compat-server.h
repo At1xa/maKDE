@@ -7,4 +7,3 @@ struct mak4_dock_server *mak4_dock_server_start(const char *service_name,
                                                 Mak4DockServerBadgeFn badge_cb,
                                                 void *ctx, int *out_errno);
 void mak4_dock_server_stop(struct mak4_dock_server *srv);
-int mak4_dock_server_serving(const struct mak4_dock_server *srv);
