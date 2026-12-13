@@ -25,93 +25,7 @@
 #define MI method_getImplementation
 #define HACT(h) ((h)->method && MI((h)->method) == (h)->replacement)
 #define R(c, ...) mak4_port_reply(out, (c), __VA_ARGS__)
-#define MS0(R, o, k) ((R (*)(id, SEL))objc_msgSend)((id)(o), sel[k])
-#define MS1(R, o, k, T, a) \
-        ((R (*)(id, SEL, T))objc_msgSend)((id)(o), sel[k], (a))
-#define CRM(c, s, i) class_replaceMethod((c), (s), (i), "v@:@")
-enum {
-	S_WIN,
-	S_STDBTN,
-	S_ENABLED,
-	S_HILITE,
-	S_KEY,
-	S_MAIN,
-	S_SCALE,
-	S_EFFAPP,
-	S_BESTMATCH,
-	S_EQSTR,
-	S_STYLE,
-	S_HASSUB,
-	S_RMSUB,
-	S_LAYER,
-	S_WANTSLAYER,
-	S_BOUNDS,
-	S_CONTENTS,
-	S_CSCALE,
-	S_SETCONTENTS,
-	S_SETCSCALE,
-	S_SETCGRAV,
-	S_SETMASKS,
-	S_BTNCELL,
-	S_CTRLVIEW,
-	S_RESPONDS,
-	S_VISPROV,
-	S_NEEDSLAYOUT,
-	S_NEEDSDISPLAY,
-	S_LNEEDSDISPLAY,
-	S_ENTER,
-	S_EXIT,
-	S_TRKAREA,
-	S_USERINFO,
-	S_OBJKEY,
-	S_NONRET,
-	S_TRKAREAS,
-	S_OWNER,
-	S_RMTRK,
-	S_ADDTRK,
-	S_COUNT
-};
-static const char *const sel_names[S_COUNT] = {
-	"window",
-	"standardWindowButton:",
-	"isEnabled",
-	"isHighlighted",
-	"isKeyWindow",
-	"isMainWindow",
-	"backingScaleFactor",
-	"effectiveAppearance",
-	"bestMatchFromAppearancesWithNames:",
-	"isEqualToString:",
-	"styleMask",
-	"hasSubviews",
-	"removeSubviews",
-	"layer",
-	"setWantsLayer:",
-	"bounds",
-	"contents",
-	"contentsScale",
-	"setContents:",
-	"setContentsScale:",
-	"setContentsGravity:",
-	"setMasksToBounds:",
-	"buttonCell",
-	"controlView",
-	"respondsToSelector:",
-	"_visualProvider",
-	"setNeedsLayout:",
-	"setNeedsDisplay:",
-	"setNeedsDisplay",
-	"mouseEntered:",
-	"mouseExited:",
-	"trackingArea",
-	"userInfo",
-	"objectForKey:",
-	"nonretainedObjectValue",
-	"trackingAreas",
-	"owner",
-	"removeTrackingArea:",
-	"addTrackingArea:"
-};
+#define CRM(c, s, i) class_replaceMethod((c), sel_registerName(s), (i), "v@:@")
 struct prov {
 	const char *n;
 	Class c;
@@ -120,10 +34,11 @@ struct prov {
 struct btn_st {
 	int kind;
 	unsigned drawn;
-	unsigned char has_trk, hover, has_draw;
+	id last_eff;
+	CGSize last_size;
+	double last_sc;
+	unsigned char has_trk, hover, has_draw, last_dark, has_eff;
 };
-static dispatch_once_t sel_once;
-static SEL sel[S_COUNT];
 static int en, use_vp, inst, tried[SLOTS];
 static char *assets;
 static CGImageRef imgs[SLOTS];
@@ -139,20 +54,6 @@ static struct mak4_hook uh;
 static Class trk;
 static id trk_own, ap_dark, ap_nms, s_btn, s_ctr;
 static const char kst;
-static void
-init_sels_cb(void *ctx)
-{
-	int i;
-
-	(void)ctx;
-	for (i = 0; i < S_COUNT; i++)
-		sel[i] = sel_registerName(sel_names[i]);
-}
-static void
-init_sels(void)
-{
-	dispatch_once_f(&sel_once, NULL, init_sels_cb);
-}
 static id
 mk_cstr(const char *s)
 {
@@ -173,7 +74,7 @@ get_btn_st(id v, id w, int create)
 	if (!create || !w)
 		return NULL;
 	for (j = 0; j < 3 && k < 0; j++)
-		if (v == MS1(id, w, S_STDBTN, long, j))
+		if (v == MSG1(id, w, "standardWindowButton:", long, j))
 			k = (int)j;
 	if (!(md = CFDataCreateMutable(NULL, (CFIndex)sizeof(*bs))))
 		return NULL;
@@ -193,8 +94,7 @@ clr_imgs(void)
 	for (i = 0; i < SLOTS; i++) {
 		if (imgs[i])
 			CGImageRelease(imgs[i]);
-		imgs[i] = 0;
-		tried[i] = 0;
+		imgs[i] = 0, tried[i] = 0;
 	}
 }
 static CGImageRef
@@ -215,12 +115,12 @@ load_img(unsigned k, unsigned s, int d, int r)
 static void
 redraw(id b)
 {
-	id l = MS0(id, b, S_LAYER);
+	id l = MID(b, "layer");
 
-	MS1(void, b, S_NEEDSLAYOUT, BOOL, 1);
-	MS1(void, b, S_NEEDSDISPLAY, BOOL, 1);
+	MV1(b, "setNeedsLayout:", BOOL, 1);
+	MV1(b, "setNeedsDisplay:", BOOL, 1);
 	if (l)
-		MS0(void, l, S_LNEEDSDISPLAY);
+		MV(l, "setNeedsDisplay");
 }
 static void
 hover_ev(id s, SEL c, id ev)
@@ -231,17 +131,19 @@ hover_ev(id s, SEL c, id ev)
 	(void)s;
 	if (!LD(en) || !s_btn)
 		return;
-	u = MS0(id, MS0(id, ev, S_TRKAREA), S_USERINFO);
-	b = MS0(id, MS1(id, u, S_OBJKEY, id, s_btn), S_NONRET);
+	u = MID(MID(ev, "trackingArea"), "userInfo");
+	b = MID(MSG1(id, u, "objectForKey:", id, s_btn),
+	        "nonretainedObjectValue");
 	if (!b || !(bs = get_btn_st(b, nil, 0)))
 		return;
-	bs->hover = (unsigned char)sel_isEqual(c, sel[S_ENTER]);
+	bs->hover = (unsigned char)sel_isEqual(
+		c, sel_registerName("mouseEntered:"));
 	redraw(b);
 }
 static int
 render_btn(id cl, id v, id vp)
 {
-	id w, l, bt, vl, inf, ta;
+	id w, l, bt, eff, vl, inf, ta;
 	struct btn_st *bs;
 	int k, dk, hi;
 	unsigned ik, st, ix;
@@ -249,7 +151,7 @@ render_btn(id cl, id v, id vp)
 	CGRect b;
 	CGImageRef g;
 
-	if (!LD(en) || !v || !cl || !(w = MS0(id, v, S_WIN)))
+	if (!LD(en) || !v || !cl || !(w = MID(v, "window")))
 		return 0;
 	bs = get_btn_st(v, w, 1);
 	if (!bs || (k = bs->kind) < 0)
@@ -267,78 +169,93 @@ render_btn(id cl, id v, id vp)
 		          "initWithRect:options:owner:userInfo:", CGRect,
 		          CGRectZero, unsigned long, 0x281UL, id, trk_own, id,
 		          inf);
-		MS1(void, v, S_ADDTRK, id, ta);
+		MV1(v, "addTrackingArea:", id, ta);
 		MV(ta, "release");
 		bs->has_trk = 1;
 	}
 	hi = bs->hover != 0;
-	st = !MS0(BOOL, v, S_ENABLED) || !MS0(BOOL, cl, S_ENABLED) ? 4 :
-	     hi && MS0(BOOL, cl, S_HILITE)                         ? 3 :
-	     hi                                                    ? 2 :
-	     MS0(BOOL, w, S_KEY) || MS0(BOOL, w, S_MAIN)           ? 0 :
-	                                                             1;
-	sc = MS0(double, w, S_SCALE);
+	st = !MB(v, "isEnabled") || !MB(cl, "isEnabled")   ? 4 :
+	     hi && MB(cl, "isHighlighted")                 ? 3 :
+	     hi                                            ? 2 :
+	     MB(w, "isKeyWindow") || MB(w, "isMainWindow") ? 0 :
+	                                                     1;
+	sc = MD(w, "backingScaleFactor");
 	if (st == 1) {
 		dk = 1;
 	} else {
-		if (!ap_nms) {
-			id aq = mk_cstr("NSAppearanceNameAqua");
-
-			ap_dark = mk_cstr("NSAppearanceNameDarkAqua");
-			if (aq && ap_dark) {
-				id arr[2] = { aq, ap_dark };
-
-				ap_nms = MSG2(id, MID(CLS("NSArray"), "alloc"),
-				              "initWithObjects:count:", id *,
-				              arr, unsigned long, 2UL);
-			}
-			mak4_rel(aq);
+		eff = MID(v, "effectiveAppearance");
+		if (bs->has_eff && bs->last_eff == eff) {
+			dk = bs->last_dark;
+		} else {
 			if (!ap_nms) {
-				mak4_rel(ap_dark);
-				ap_dark = nil;
+				id aq = mk_cstr("NSAppearanceNameAqua");
+
+				ap_dark = mk_cstr("NSAppearanceNameDarkAqua");
+				if (aq && ap_dark) {
+					id arr[2] = { aq, ap_dark };
+
+					ap_nms = MSG2(
+						id,
+						MID(CLS("NSArray"), "alloc"),
+						"initWithObjects:count:", id *,
+						arr, unsigned long, 2UL);
+				}
+				mak4_rel(aq);
+				if (!ap_nms)
+					mak4_rel(ap_dark), ap_dark = nil;
 			}
+			bt = ap_nms ?
+			             MSG1(id, eff,
+			                  "bestMatchFromAppearancesWithNames:",
+			                  id, ap_nms) :
+			             nil;
+			dk = !ap_dark ||
+			     !MSG1(BOOL, bt, "isEqualToString:", id, ap_dark);
+			bs->last_eff = eff;
+			bs->last_dark = (unsigned char)dk;
+			bs->has_eff = 1;
 		}
-		bt = ap_nms ? MS1(id, MS0(id, v, S_EFFAPP), S_BESTMATCH, id,
-		                  ap_nms) :
-		              nil;
-		dk = !ap_dark || !MS1(BOOL, bt, S_EQSTR, id, ap_dark);
 	}
-	ik = k == 2 && (MS0(unsigned long, w, S_STYLE) & 16384UL) ?
+	ik = k == 2 && (MSG(unsigned long, w, "styleMask") & 16384UL) ?
 	             3u :
 	             (unsigned)k;
 	if (!(g = load_img(ik, st, dk, sc > 1.0)))
 		return 0;
-	if (vp && MS0(BOOL, vp, S_HASSUB))
-		MS0(void, vp, S_RMSUB);
-	if (!(l = MS0(id, v, S_LAYER))) {
-		MS1(void, v, S_WANTSLAYER, BOOL, 1);
-		if (!(l = MS0(id, v, S_LAYER)))
+	if (vp && MB(vp, "hasSubviews"))
+		MV(vp, "removeSubviews");
+	if (!(l = MID(v, "layer"))) {
+		MV1(v, "setWantsLayer:", BOOL, 1);
+		if (!(l = MID(v, "layer")))
 			return 1;
 	}
-	b = MS0(CGRect, v, S_BOUNDS);
-	cs = mak4_button_contents_scale((double)CGImageGetWidth(g),
-	                                b.size.width, b.size.height, sc);
+	b = MRECT(v, "bounds");
 	ix = IDX(ik, st, dk, sc > 1.0);
 	if (bs->has_draw && bs->drawn == ix &&
-	    MS0(id, l, S_CONTENTS) == (id)g &&
-	    fabs(MS0(double, l, S_CSCALE) - cs) < 1e-6)
+	    bs->last_size.width == b.size.width &&
+	    bs->last_size.height == b.size.height && bs->last_sc == sc &&
+	    MID(l, "contents") == (id)g)
 		return 1;
+	cs = mak4_button_contents_scale((double)CGImageGetWidth(g),
+	                                b.size.width, b.size.height, sc);
+	if (bs->has_draw && bs->drawn == ix && MID(l, "contents") == (id)g &&
+	    fabs(MD(l, "contentsScale") - cs) < 1e-6)
+		return bs->last_size = b.size, bs->last_sc = sc, 1;
 	if (!s_ctr)
 		s_ctr = mk_cstr("center");
-	bs->has_draw = 1;
-	bs->drawn = ix;
-	MS1(void, l, S_SETCONTENTS, id, (id)g);
-	MS1(void, l, S_SETCSCALE, double, cs);
-	MS1(void, l, S_SETCGRAV, id, s_ctr);
-	MS1(void, l, S_SETMASKS, BOOL, 0);
+	bs->has_draw = 1, bs->drawn = ix, bs->last_size = b.size,
+	bs->last_sc = sc;
+	MV1(l, "setContents:", id, (id)g);
+	MV1(l, "setContentsScale:", double, cs);
+	MV1(l, "setContentsGravity:", id, s_ctr);
+	MV1(l, "setMasksToBounds:", BOOL, 0);
 	return 1;
 }
 static int
 vpr(id s)
 {
-	id cl = LD(en) && s ? MS0(id, s, S_BTNCELL) : nil;
+	id cl = LD(en) && s ? MID(s, "buttonCell") : nil;
 
-	return cl ? render_btn(cl, MS0(id, cl, S_CTRLVIEW), s) : 0;
+	return cl ? render_btn(cl, MID(cl, "controlView"), s) : 0;
 }
 #define VP0_TRAMP(P, I)                                                 \
         static void vp0_##P##_##I(id s, SEL c)                          \
@@ -372,8 +289,8 @@ static const IMP vp_imps[2][5] = {
 static void
 btn_upd(id s, SEL c, CGRect f, id v)
 {
-	id vp = use_vp && MS1(BOOL, s, S_RESPONDS, SEL, sel[S_VISPROV]) ?
-	                MS0(id, s, S_VISPROV) :
+	id vp = use_vp && mak4_responds(s, "_visualProvider") ?
+	                MID(s, "_visualProvider") :
 	                nil;
 
 	if (!render_btn(s, v, vp))
@@ -388,32 +305,34 @@ redraw_all(void)
 	long j;
 	double sc;
 
-	init_sels();
 	ws = MID(MC("NSApplication", "sharedApplication"), "windows");
 	n = mak4_count(ws);
 	for (i = 0; i < n; i++)
 		for (w = mak4_at(ws, i), j = 0; j < 3; j++) {
-			if (!(b = MS1(id, w, S_STDBTN, long, j)))
+			if (!(b = MSG1(id, w, "standardWindowButton:", long,
+			               j)))
 				continue;
 			if (!on) {
 				if (trk_own) {
-					tas = MS0(id, b, S_TRKAREAS);
+					tas = MID(b, "trackingAreas");
 					tn = mak4_count(tas);
 					for (ti = tn; ti-- > 0;) {
 						ta = mak4_at(tas, ti);
-						if (MS0(id, ta, S_OWNER) ==
+						if (MID(ta, "owner") ==
 						    trk_own)
-							MS1(void, b, S_RMTRK,
+							MV1(b,
+							    "removeTrackingAre"
+							    "a:",
 							    id, ta);
 					}
 				}
 				AS(b, &kst, nil);
-				if ((l = MS0(id, b, S_LAYER))) {
-					sc = MS0(double, w, S_SCALE);
-					MS1(void, l, S_SETCONTENTS, id, nil);
-					MS1(void, l, S_SETCSCALE, double,
+				if ((l = MID(b, "layer"))) {
+					sc = MD(w, "backingScaleFactor");
+					MV1(l, "setContents:", id, nil);
+					MV1(l, "setContentsScale:", double,
 					    sc > 0.0 ? sc : 1.0);
-					MS1(void, l, S_SETCGRAV, id,
+					MV1(l, "setContentsGravity:", id,
 					    STR("resize"));
 				}
 			}
@@ -445,11 +364,8 @@ hooks_state(int all)
 static int
 hooks_unhook(void)
 {
-	int ok = mak4_hook_remove(&uh);
-
-	ok &= mak4_hook_table_remove(pv[0].h, 5);
-	ok &= mak4_hook_table_remove(pv[1].h, 5);
-	return ok;
+	return mak4_hook_remove(&uh) & mak4_hook_table_remove(pv[0].h, 5) &
+	       mak4_hook_table_remove(pv[1].h, 5);
 }
 static int
 release_prior(void)
@@ -493,14 +409,15 @@ release_prior(void)
 static int
 btn_install(void)
 {
+	static const struct mak4_method_spec trk_ms[1] = {
+		{ (IMP)hover_ev, "v@:@|mouseEntered: mouseExited:" },
+	};
 	char nm[64];
 	struct mak4_buttons_vp_contract vp;
 	Method um = mak4_buttons_update_method(), vm[2][5];
 	int i, j;
 
-	init_sels();
-	use_vp = 0;
-	memset(vm, 0, sizeof(vm));
+	use_vp = 0, memset(vm, 0, sizeof(vm));
 	for (i = 0; i < 2; i++) {
 		pv[i].c = 0;
 		if (mak4_buttons_vp_named_contract(pv[i].n, &vp)) {
@@ -513,14 +430,11 @@ btn_install(void)
 		return 0;
 	snprintf(nm, sizeof(nm), "MAK4ButtonTracker_%lx",
 	         (unsigned long)(uintptr_t)&btn_install);
-	if (!trk && !(trk = objc_lookUpClass(nm))) {
-		if (!(trk = objc_allocateClassPair(objc_getClass("NSObject"),
-		                                   nm, 0)))
-			return 0;
-		objc_registerClassPair(trk);
-	}
-	CRM(trk, sel[S_ENTER], (IMP)hover_ev);
-	CRM(trk, sel[S_EXIT], (IMP)hover_ev);
+	if (!trk && !(trk = mak4_define_class_spec("NSObject", nm, 0, trk_ms,
+	                                           1, NULL)))
+		return 0;
+	CRM(trk, "mouseEntered:", (IMP)hover_ev);
+	CRM(trk, "mouseExited:", (IMP)hover_ev);
 	if (!release_prior())
 		return 0;
 	for (i = 0; i < 2; i++)
@@ -545,8 +459,8 @@ ready_to_unload(void)
 	                                sel_registerName("self")));
 	if (!ig)
 		return 0;
-	CRM(trk, sel[S_ENTER], ig);
-	CRM(trk, sel[S_EXIT], ig);
+	CRM(trk, "mouseEntered:", ig);
+	CRM(trk, "mouseExited:", ig);
 	return 1;
 }
 static void
@@ -559,13 +473,9 @@ runtime_release(void)
 	} else {
 		release_prior();
 	}
-	redraw_all();
-	clr_imgs();
-	mak4_rel(trk_own);
-	mak4_rel(ap_nms);
-	mak4_rel(ap_dark);
-	mak4_rel(s_btn);
-	mak4_rel(s_ctr);
+	redraw_all(), clr_imgs();
+	mak4_rel(trk_own), mak4_rel(ap_nms), mak4_rel(ap_dark);
+	mak4_rel(s_btn), mak4_rel(s_ctr);
 	trk_own = ap_nms = ap_dark = s_btn = s_ctr = nil;
 	if (!LD(en))
 		mak4_port_unload(0, ready_to_unload);
@@ -582,16 +492,13 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 		    hooks_state(1))
 			return R(0, "PASS: window buttons are styled "
 			            "(already applied).\n");
-		clr_imgs();
-		free(assets);
-		assets = strdup(av[1]);
+		clr_imgs(), free(assets), assets = strdup(av[1]);
 		if (!load_img(0, 0, 0, 1))
 			return R(1, "ERROR: No button images in %s\n",
 			         assets ? assets : "");
 		if (!inst && !(inst = btn_install()))
 			return R(1, "ERROR: Unsupported AppKit signature\n");
-		ST(en, 1);
-		redraw_all();
+		ST(en, 1), redraw_all();
 		return R(0, "PASS: window buttons are styled.\n");
 	}
 	if (!strcmp(av[0], "restore")) {

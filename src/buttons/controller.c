@@ -4,8 +4,6 @@
 #include <notify.h>
 struct _malloc_zone_t;
 extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
-#include <objc/message.h>
-#include <objc/runtime.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -18,7 +16,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../asset-path.h"
 #include "../inject/api.h"
 #include "../menubar/owner-ctl.h"
-#include "../objc.h"
 #include "../panel/ready.h"
 #include "../util.h"
 
@@ -137,11 +134,9 @@ done:
 }
 
 static int
-elig(id app)
+elig(const struct mak4_owner_app *app)
 {
-	return !MB(app, "isTerminated") &&
-	       MSG(pid_t, app, "processIdentifier") != getpid() &&
-	       ML(app, "activationPolicy") == 0;
+	return app->policy == 0 && app->pid > 0 && app->pid != getpid();
 }
 
 static CFDataRef
@@ -172,7 +167,6 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 		__atomic_store_n(&stopping, 0, __ATOMIC_RELEASE);
 	dispatch_sync(wq, ^{
 	  const char *cmd = RT(av[0]);
-	  void *p = objc_autoreleasePoolPush();
 	  fail = mak4_owner_run_apps(
 		  elig, av + 1, na - 1,
 		  ^int(pid_t pid, const char *nm, char **ro) {
@@ -184,7 +178,6 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 		    return apply(pid, nm, cmd, ro);
 		  },
 		  &cnt, &body);
-	  objc_autoreleasePoolPop(p);
 	});
 	st = fail || (!cnt && !EQ(args[0], "off")) ? 1 : 0;
 	mak4_sb_add(&r, &st, 1);
@@ -198,57 +191,37 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 }
 
 static void
-wadd(id app)
+wadd(const struct mak4_owner_app *app)
 {
-	pid_t pid;
+	pid_t pid = app->pid;
 	char *nm;
-	if (__atomic_load_n(&stopping, __ATOMIC_ACQUIRE) || !elig(app))
+	int fresh;
+	if (__atomic_load_n(&stopping, __ATOMIC_ACQUIRE))
 		return;
-	pid = MSG(pid_t, app, "processIdentifier");
-	if (mak4_owner_set_seen(&seen, pid) == 1) {
-		nm = copy_string(mak4_owner_app_name(app));
+	pthread_mutex_lock(&tlock);
+	fresh = mak4_owner_set_seen(&seen, pid) == 1;
+	pthread_mutex_unlock(&tlock);
+	if (fresh) {
+		nm = copy_string(app->name);
 		dispatch_async(wq, ^{
-		  void *p = objc_autoreleasePoolPush();
 		  if (!__atomic_load_n(&stopping, __ATOMIC_ACQUIRE))
 			  apply(pid, nm, "set", NULL);
-		  objc_autoreleasePoolPop(p), free(nm);
+		  free(nm);
 		});
 	}
-}
-
-static void
-on_note(id s, SEL c, id note)
-{
-	void *p = objc_autoreleasePoolPush();
-	id app = mak4_get(MID(note, "userInfo"), "NSWorkspaceApplicationKey");
-	pid_t pid;
-	(void)s;
-	if (app) {
-		if (c == sel_registerName("launched:"))
-			wadd(app);
-		else if (mak4_owner_set_remove(
-				 &seen,
-				 pid = MSG(pid_t, app, "processIdentifier")))
-			dispatch_async(wq, ^{
-			  mak4_inject_forget(pid);
-			});
-	}
-	objc_autoreleasePoolPop(p);
 }
 
 int
 main(int argc, char **argv)
 {
-	void *pool = objc_autoreleasePoolPush();
 	char eb[256], svc[128], rdy[160];
 	const char *v, *cmd;
 	int st = 1, tok;
 	if (argc < 3) {
 		fputs("usage: window-buttons ROOT on|off|status|watch "
 		      "[--pid PID | APP...]\n",
-		      stderr),
-			st = 2;
-		goto out;
+		      stderr);
+		return 2;
 	}
 	if (!mak4_asset_dir(argv[1], "buttons", assets, sizeof(assets))) {
 		snprintf(eb, sizeof(eb), "root path too long");
@@ -264,8 +237,6 @@ main(int argc, char **argv)
 		CFStringRef n;
 		CFMessagePortRef mp;
 		CFRunLoopSourceRef rs;
-		Class cls;
-		id w, nc;
 		int passive = argc == 4 && EQ(argv[3], "--passive");
 		signal(SIGHUP, SIG_IGN);
 		wq = mak4_owner_workq("org.mak4.windowbuttons.work");
@@ -287,27 +258,24 @@ main(int argc, char **argv)
 		CFRunLoopAddSource(CFRunLoopGetMain(), rs,
 		                   kCFRunLoopCommonModes);
 		CFRelease(rs);
-		cls = objc_allocateClassPair(objc_getClass("NSObject"),
-		                             "MAK4ButtonWatcher", 0);
-		class_addMethod(cls, sel_registerName("launched:"),
-		                (IMP)on_note, "v@:@");
-		class_addMethod(cls, sel_registerName("terminated:"),
-		                (IMP)on_note, "v@:@");
-		objc_registerClassPair(cls);
-		w = MID((id)cls, "new"), nc = mak4_ws_nc();
-		MSG4(void, nc, "addObserver:selector:name:object:", id, w, SEL,
-		     sel_registerName("launched:"), id,
-		     STR("NSWorkspaceDidLaunchApplicationNotification"), id,
-		     0);
-		MSG4(void, nc, "addObserver:selector:name:object:", id, w, SEL,
-		     sel_registerName("terminated:"), id,
-		     STR("NSWorkspaceDidTerminateApplicationNotification"), id,
-		     0);
-		if (!passive) {
-			id apps = MID(mak4_ws(), "runningApplications");
-			unsigned long j, na;
-			for (j = 0, na = mak4_count(apps); j < na; j++)
-				wadd(mak4_at(apps, j));
+		if (mak4_owner_watch(
+			    elig, !passive,
+			    ^(const struct mak4_owner_app *app, int init) {
+			      (void)init, wadd(app);
+			    },
+			    ^(pid_t pid) {
+			      int had;
+			      pthread_mutex_lock(&tlock);
+			      had = mak4_owner_set_remove(&seen, pid);
+			      pthread_mutex_unlock(&tlock);
+			      if (had)
+				      dispatch_async(wq, ^{
+					mak4_inject_forget(pid);
+				      });
+			    }) < 0) {
+			snprintf(eb, sizeof(eb),
+			         "cannot watch GUI app launches");
+			goto fail;
 		}
 		dispatch_async(wq, ^{
 		  malloc_zone_pressure_relief(NULL, 0);
@@ -317,7 +285,6 @@ main(int argc, char **argv)
 			notify_set_state(tok, (uint64_t)getpid());
 		notify_post(rdy), mak4_panel_ready();
 		puts("Watching GUI app launches; idle work is event driven.");
-		objc_autoreleasePoolPop(pool), pool = NULL;
 		malloc_zone_pressure_relief(NULL, 0);
 		fflush(stdout), CFRunLoopRun(), st = 0;
 	} else if (!EQ(v, "on") && !EQ(v, "off") && !EQ(v, "status")) {
@@ -342,14 +309,13 @@ main(int argc, char **argv)
 			&n, NULL);
 		if (!n && !EQ(v, "off")) {
 			fputs("No matching GUI apps are running.\n", stderr);
-			goto out;
+			return 1;
 		}
 		printf("%zu apps checked, %u unavailable.\n", n, fail);
 		st = fail ? 1 : 0;
 	}
-out:
-	return pool ? objc_autoreleasePoolPop(pool) : (void)0, st;
+	return st;
 fail:
 	fprintf(stderr, "window-buttons: %s\n", eb);
-	goto out;
+	return st;
 }

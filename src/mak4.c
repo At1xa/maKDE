@@ -12,8 +12,6 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <notify.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -407,6 +405,13 @@ cgs(CFDictionaryRef w, CFStringRef k, const char *n)
 	       (n ? S(b, n) : S(b, "Window Server") || S(b, WSN));
 }
 static int
+cgn(CFDictionaryRef w, CFStringRef k)
+{
+	CFNumberRef x = CGV(w, k);
+	int v = 0;
+	return W(x, CFNumberGetValue(x, kCFNumberIntType, &v)), v;
+}
+static int
 smb(struct mb_scan *s, int wws, int wcc)
 {
 	CFArrayRef ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
@@ -418,85 +423,39 @@ smb(struct mb_scan *s, int wws, int wcc)
 	for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
 		CFBooleanRef on = CGV(w, kCGWindowIsOnscreen);
-		CFNumberRef x;
-		int ly = 0, ow = 0, fw, wn = 0, hit = 0;
-		W((x = CGV(w, kCGWindowLayer)),
-		  CFNumberGetValue(x, kCFNumberIntType, &ly));
-		W((x = CGV(w, kCGWindowOwnerPID)),
-		  CFNumberGetValue(x, kCFNumberIntType, &ow));
-		W((x = CGV(w, kCGWindowNumber)),
-		  CFNumberGetValue(x, kCFNumberIntType, &wn));
-		fw = wp > 0 ? ow == (int)wp : cgs(w, kCGWindowOwnerName, 0);
-		if (fw && cgs(w, kCGWindowName, "underbelly"))
-			s->ub++, hit = 1;
+		int ly = cgn(w, kCGWindowLayer),
+		    ow = cgn(w, kCGWindowOwnerPID);
+		int wn = cgn(w, kCGWindowNumber), hit = 0;
+		int fw =
+			wp > 0 ? ow == (int)wp : cgs(w, kCGWindowOwnerName, 0);
+		I(fw && cgs(w, kCGWindowName, "underbelly"), s->ub++; hit = 1);
 		if (ly == 24) {
-			if (s->ap > 0 && ow == (int)s->ap)
-				s->ag++, hit = 1;
-			if (cgs(w, kCGWindowName, "Menubar")) {
-				s->out++;
-				if (fw)
-					s->ws++, hit = 1;
-			}
+			I(s->ap > 0 && ow == (int)s->ap, s->ag++; hit = 1);
+			I(cgs(w, kCGWindowName, "Menubar"), s->out++;
+			  W(fw, (s->ws++, hit = 1)));
 		}
-		if (hit && wn > 0 && s->nids < LEN(s->ids))
-			s->ids[s->nids++] = (uint32_t)wn;
+		W(hit && wn > 0 && s->nids < LEN(s->ids),
+		  s->ids[s->nids++] = (uint32_t)wn);
 		W(ly == 25, (s->sh += on && CFBooleanGetValue(on),
 		             s->cc += s->cp > 0 && ow == (int)s->cp));
 	}
 	return CFRelease(ws), 1;
 }
 typedef void (*sky_nfn)(uint32_t, void *, uint32_t, void *);
-struct rl_wait {
+static pthread_mutex_t rl_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
 	CFRunLoopRef rl;
 	CFRunLoopSourceRef src;
-};
-static pthread_mutex_t rl_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct rl_wait *rl_cur;
+} *rl_cur;
 static void
-rl_wake(void)
+sky_cb(uint32_t t, void *b, uint32_t sz, void *ctx)
 {
+	(void)t, (void)b, (void)sz, (void)ctx;
 	pthread_mutex_lock(&rl_lock);
 	if (rl_cur)
 		CFRunLoopSourceSignal(rl_cur->src),
 			CFRunLoopWakeUp(rl_cur->rl);
 	pthread_mutex_unlock(&rl_lock);
-}
-static void
-sky_cb(uint32_t t, void *b, uint32_t sz, void *ctx)
-{
-	(void)t, (void)b, (void)sz, (void)ctx, rl_wake();
-}
-static dispatch_source_t
-sky_ep_start(int conn)
-{
-	int (*ep_fn)(int, mach_port_t *) =
-		mak4_skylight_sym("SLSGetEventPort");
-	int (*nevt)(int, void *, size_t) =
-		mak4_skylight_sym("SLSGetNextEventRecord");
-	mach_port_t ep = 0;
-	dispatch_source_t ds;
-	if (!ep_fn || !nevt || ep_fn(conn, &ep) || !MACH_PORT_VALID(ep) ||
-	    !(ds = dispatch_source_create(
-		      DISPATCH_SOURCE_TYPE_MACH_RECV, ep, 0,
-		      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0))))
-		return NULL;
-	dispatch_source_set_event_handler(ds, ^{
-	  uint8_t ev[512];
-	  while (nevt(conn, ev, sizeof(ev)) == 0)
-		  ;
-	});
-	return dispatch_resume(ds), ds;
-}
-static void
-sky_ep_stop(dispatch_source_t ds)
-{
-	if (ds)
-		dispatch_source_cancel(ds), dispatch_release(ds);
-}
-static void
-ws_cb(id s, SEL c, id n)
-{
-	(void)s, (void)c, (void)n, rl_wake();
 }
 static int
 mb_match(int want, struct mb_scan *s)
@@ -511,10 +470,15 @@ poll_native_menubar(int want, int wms, int sms)
 	int (*add)(int, sky_nfn, uint32_t, void *);
 	int (*rem)(int, sky_nfn, uint32_t, void *);
 	int (*req)(int, const uint32_t *, uint32_t);
+	int (*ep_fn)(int, mach_port_t *), (*nevt)(int, void *, size_t);
 	CFRunLoopSourceContext sc = { 0 };
-	struct rl_wait w;
+	struct {
+		CFRunLoopRef rl;
+		CFRunLoopSourceRef src;
+	} w;
 	struct mb_scan s;
 	dispatch_source_t ds = NULL;
+	mach_port_t ep = 0;
 	uint64_t end, now;
 	int ok, conn, i, nreg = 0, sub = 0;
 	(void)sms;
@@ -523,108 +487,42 @@ poll_native_menubar(int want, int wms, int sms)
 	add = mak4_skylight_sym("SLSRegisterConnectionNotifyProc");
 	rem = mak4_skylight_sym("SLSRemoveConnectionNotifyProc");
 	req = mak4_skylight_sym("SLSRequestNotificationsForWindows");
+	ep_fn = mak4_skylight_sym("SLSGetEventPort");
+	nevt = mak4_skylight_sym("SLSGetNextEventRecord");
 	conn = add && rem ? mak4_skylight_conn() : 0;
 	if (!conn || !(w.src = CFRunLoopSourceCreate(NULL, 0, &sc)))
 		return mb_match(want, &s);
 	w.rl = CFRunLoopGetCurrent();
 	CFRunLoopAddSource(w.rl, w.src, kCFRunLoopDefaultMode);
-	pthread_mutex_lock(&rl_lock);
-	rl_cur = &w;
-	pthread_mutex_unlock(&rl_lock);
-	for (i = 0; i < 3; i++, nreg++)
-		if (add(conn, sky_cb, ev[i], NULL))
-			break;
-	if (!want && req && s.nids && !req(conn, s.ids, (uint32_t)s.nids))
-		sub = 1;
-	ds = sky_ep_start(conn);
-	end = NOW() + (uint64_t)wms;
-	while (!(ok = mb_match(want, &s)) && (now = NOW()) < end)
+	pthread_mutex_lock(&rl_lock), rl_cur = (void *)&w,
+				      pthread_mutex_unlock(&rl_lock);
+	for (i = 0; i < 3 && !add(conn, sky_cb, ev[i], NULL); i++, nreg++)
+		;
+	W(!want && req && s.nids && !req(conn, s.ids, (uint32_t)s.nids),
+	  sub = 1);
+	if (ep_fn && nevt && !ep_fn(conn, &ep) && MACH_PORT_VALID(ep) &&
+	    (ds = dispatch_source_create(
+		     DISPATCH_SOURCE_TYPE_MACH_RECV, ep, 0,
+		     dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,
+		                               0)))) {
+		dispatch_source_set_event_handler(ds, ^{
+		  uint8_t eb[512];
+		  while (nevt(conn, eb, sizeof(eb)) == 0)
+			  ;
+		});
+		dispatch_resume(ds);
+	}
+	for (end = NOW() + (uint64_t)wms;
+	     !(ok = mb_match(want, &s)) && (now = NOW()) < end;)
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode,
 		                   (double)(end - now) / 1000.0, true);
-	sky_ep_stop(ds);
-	if (sub)
-		req(conn, NULL, 0);
-	for (i = 0; i < nreg; i++)
-		rem(conn, sky_cb, ev[i], NULL);
-	pthread_mutex_lock(&rl_lock);
-	rl_cur = NULL;
-	pthread_mutex_unlock(&rl_lock);
+	W(ds, (dispatch_source_cancel(ds), dispatch_release(ds)));
+	W(sub, req(conn, NULL, 0));
+	LP(i, nreg, rem(conn, sky_cb, ev[i], NULL));
+	pthread_mutex_lock(&rl_lock), rl_cur = NULL,
+				      pthread_mutex_unlock(&rl_lock);
 	CFRunLoopRemoveSource(w.rl, w.src, kCFRunLoopDefaultMode);
-	CFRelease(w.src);
-	return ok;
-}
-static int
-wait_proc_launch(const char *name, int wms)
-{
-	int (*add)(int, sky_nfn, uint32_t, void *);
-	int (*rem)(int, sky_nfn, uint32_t, void *);
-	CFRunLoopSourceContext sc = { 0 };
-	struct rl_wait w;
-	dispatch_source_t ds = NULL;
-	uint64_t end, now;
-	id obs = 0, nc = 0, ws;
-	Class cls;
-	int conn = 0, reg = 0, ok;
-	if ((ok = UP(name) > 0) || wms <= 0)
-		return ok;
-	if (!(w.src = CFRunLoopSourceCreate(NULL, 0, &sc)))
-		return UP(name) > 0;
-	w.rl = CFRunLoopGetCurrent();
-	CFRunLoopAddSource(w.rl, w.src, kCFRunLoopDefaultMode);
-	pthread_mutex_lock(&rl_lock);
-	rl_cur = &w;
-	pthread_mutex_unlock(&rl_lock);
-	(void)CGMainDisplayID();
-	add = mak4_skylight_sym("SLSRegisterConnectionNotifyProc");
-	rem = mak4_skylight_sym("SLSRemoveConnectionNotifyProc");
-	if (add && rem && (conn = mak4_skylight_conn()) &&
-	    !add(conn, sky_cb, 0x32b, NULL))
-		reg = 1, ds = sky_ep_start(conn);
-	if (dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",
-	           RTLD_LAZY) &&
-	    (ws = ((id (*)(id, SEL))objc_msgSend)(
-		     (id)objc_getClass("NSWorkspace"),
-		     sel_registerName("sharedWorkspace"))) &&
-	    (nc = ((id (*)(id, SEL))objc_msgSend)(
-		     ws, sel_registerName("notificationCenter")))) {
-		cls = objc_lookUpClass("MAK4LaunchWaiter");
-		if (!cls &&
-		    (cls = objc_allocateClassPair(objc_getClass("NSObject"),
-		                                  "MAK4LaunchWaiter", 0))) {
-			class_addMethod(cls, sel_registerName("launched:"),
-			                (IMP)ws_cb, "v@:@");
-			objc_registerClassPair(cls);
-		}
-		if (cls && (obs = ((id (*)(id, SEL))objc_msgSend)(
-				    (id)cls, sel_registerName("new")))) {
-			CFStringRef nm = CFSTR(
-				"NSWorkspaceDidLaunchApplicationNotification");
-			((void (*)(id, SEL, id, SEL, id, id))objc_msgSend)(
-				nc,
-				sel_registerName(
-					"addObserver:selector:name:object:"),
-				obs, sel_registerName("launched:"), (id)nm,
-				(id)0);
-		}
-	}
-	end = NOW() + (uint64_t)wms;
-	while (!(ok = UP(name) > 0) && (now = NOW()) < end)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode,
-		                   (double)(end - now) / 1000.0, true);
-	sky_ep_stop(ds);
-	if (obs && nc) {
-		((void (*)(id, SEL, id))objc_msgSend)(
-			nc, sel_registerName("removeObserver:"), obs);
-		CFRelease(obs);
-	}
-	if (reg)
-		rem(conn, sky_cb, 0x32b, NULL);
-	pthread_mutex_lock(&rl_lock);
-	rl_cur = NULL;
-	pthread_mutex_unlock(&rl_lock);
-	CFRunLoopRemoveSource(w.rl, w.src, kCFRunLoopDefaultMode);
-	CFRelease(w.src);
-	return ok;
+	return CFRelease(w.src), ok;
 }
 static int
 bm(const char *cfg, const char *c, const char *sd, const char *gm)
@@ -676,47 +574,36 @@ menubar_autohide(int mode)
 {
 	char bd[PM], p[PM], *s;
 	CFPropertyListRef v;
+	CFStringRef k = CFSTR("_HIHideMenuBar"),
+		    a = kCFPreferencesAnyApplication,
+		    u = kCFPreferencesCurrentUser, h = kCFPreferencesAnyHost;
 	int cur = 0;
-	if (!LIVE())
-		return;
-	W(!BD(bd), F(bd, "%s/backups", root));
-	F(p, "%s/menubar-autohide", bd);
+	I(!LIVE(), return);
+	W(!BD(bd), F(bd, "%s/backups", root)), F(p, "%s/menubar-autohide", bd);
 	if (mode < 0) {
-		if (!EX(p))
-			return;
-		s = RD(p);
-		v = (!s || P(s, "missing")) ?
-		            NULL :
-		            (*s == '1' ? kCFBooleanTrue : kCFBooleanFalse);
+		I(!EX(p), return);
+		s = RD(p), v = !s || P(s, "missing") ? 0 :
+		               *s == '1'             ? kCFBooleanTrue :
+		                                       kCFBooleanFalse;
 		free(s);
 	} else {
 		if (!EX(p)) {
-			mkdir_p(bd);
-			v = CFPreferencesCopyValue(
-				CFSTR("_HIHideMenuBar"),
-				kCFPreferencesAnyApplication,
-				kCFPreferencesCurrentUser,
-				kCFPreferencesAnyHost);
+			mkdir_p(bd), v = CFPreferencesCopyValue(k, a, u, h);
 			if (!v)
 				WT(p, "missing\n");
 			else {
-				if (CFGetTypeID(v) == CFBooleanGetTypeID())
-					cur = CFBooleanGetValue(v) ? 1 : 0;
-				else if (CFGetTypeID(v) == CFNumberGetTypeID())
-					CFNumberGetValue(v, kCFNumberIntType,
-					                 &cur);
-				WT(p, cur ? "1\n" : "0\n");
-				CFRelease(v);
+				IF(CFGetTypeID(v) == CFBooleanGetTypeID(),
+				   cur = CFBooleanGetValue(v) != 0,
+				   W(CFGetTypeID(v) == CFNumberGetTypeID(),
+				     CFNumberGetValue(v, kCFNumberIntType,
+				                      &cur)));
+				WT(p, cur ? "1\n" : "0\n"), CFRelease(v);
 			}
 		}
 		v = mode ? kCFBooleanTrue : kCFBooleanFalse;
 	}
-	CFPreferencesSetValue(
-		CFSTR("_HIHideMenuBar"), v, kCFPreferencesAnyApplication,
-		kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-	CFPreferencesSynchronize(kCFPreferencesAnyApplication,
-	                         kCFPreferencesCurrentUser,
-	                         kCFPreferencesAnyHost);
+	CFPreferencesSetValue(k, v, a, u, h),
+		CFPreferencesSynchronize(a, u, h);
 	W(mode < 0, unlink(p));
 }
 static int
@@ -772,7 +659,7 @@ bc(int bi, const char *vb)
 	char *c, p[PM], tp[PM], *o = 0, y, s[64], n[128], se[96];
 	uint64_t wt, mt, ht, st;
 	int r = 0, an = !S(vb, "off-quiet"), h, m, sr, tr, tf, v = 0, sv[2];
-	int om, oh, mj, hs, hj, tj = -1, ah = -1;
+	int om, oh, mj, hs, hj, oj, tj = -1, ah = -1;
 	ssize_t ak;
 	struct vec a = { 0 };
 	D(bi && !S(vb, "on") && !S(vb, "off") && an && !S(vb, ST),
@@ -816,36 +703,7 @@ bc(int bi, const char *vb)
 	  (D(bs(d, "restore", c, 0),
 	     "status view restoration failed before reload"),
 	   TCH(p)));
-	wt = NOW(), fflush(stdout);
-	{
-		char *ws = 0, *tln;
-		int cf, top;
-		PVV(&a, c, 0, "server-settings", 0);
-		cf = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
-		vfree(&a), W(!cf, mak4_chomp(ws));
-		if (!cf && (tln = SS(ws, "outputs-retire ")) &&
-		    sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1)
-			ah = top == 0;
-		if (!(hj = FK())) {
-			char *ln, *sv0 = 0;
-			int f = cf;
-			FL(ln, f ? 0 : ws, sv0)
-			{
-				char cmd[128];
-				const char *s = ln;
-				if (P(ln, "overview-tiling "))
-					F(cmd, "%s %d", ln, b->wd ? 1 : 0),
-						s = cmd;
-				W(wr(s, 0),
-				  (E(WSN " setup failed: %s\n", s), f = 1));
-			}
-			W(b->wd && wr("overview-load", 0),
-			  (E(WSN " setup failed: overview-load\n"), f = 1));
-			ptm(b->nm, "windowserver", wt), free(ws), _exit(f);
-		}
-		free(ws);
-	}
-	ht = NOW(),
+	wt = ht = NOW(), fflush(stdout);
 	F(s, "%d.%llu", getpid(), (ULL)mak4_process_birth(getpid(), 1));
 	F(n, "org.mak4.panel.status-setup.%s", s),
 		F(se, "MAK4_STATUS_SETUP=%s", s);
@@ -861,16 +719,46 @@ bc(int bi, const char *vb)
 	  (tj = spawn_proc(AV(BP(p, "top-windows"), "--status-owners"), tf, FN,
 	                   0),
 	   close(tf)));
+	{
+		char *ws = 0, *tln;
+		int cf, top;
+		PVV(&a, c, 0, "server-settings", 0);
+		cf = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
+		vfree(&a), W(!cf, mak4_chomp(ws));
+		if (!cf && (tln = SS(ws, "outputs-retire ")) &&
+		    sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1)
+			ah = top == 0;
+		if (!(hj = FK())) {
+			char *ln, *sv0 = 0;
+			int f = cf;
+			FL(ln, f ? 0 : ws, sv0)
+			W(!P(ln, "overview-tiling ") && wr(ln, 0),
+			  (E(WSN " setup failed: %s\n", ln), f = 1));
+			ptm(b->nm, "windowserver", wt), free(ws), _exit(f);
+		}
+		if (!(oj = FK())) {
+			char *ln, *sv0 = 0, cmd[128];
+			int f = 0;
+			FL(ln, cf ? 0 : ws, sv0)
+			I(P(ln, "overview-tiling "),
+			  F(cmd, "%s %d", ln, b->wd ? 1 : 0);
+			  W(wr(cmd, 0),
+			    (E(WSN " setup failed: %s\n", cmd), f = 1)));
+			W(!cf && b->wd && wr("overview-load", 0),
+			  (E(WSN " setup failed: overview-load\n"), f = 1));
+			free(ws), _exit(f);
+		}
+		free(ws);
+	}
 	while ((ak = read(sv[0], &y, 1)) < 0 && errno == EINTR)
 		;
 	close(sv[0]), ptm(b->nm, "transport", ht), r = WS(hj),
 						   tr = tj > 0 ? WS(tj) : 1;
-	W(!r && ah >= 0, menubar_autohide(ah));
-	W(!r, notify_tiling());
+	W(!r && ah >= 0, menubar_autohide(ah)), W(!r, notify_tiling());
 	sr = !(ak == 1 && y == 'S'), st = NOW();
 	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp)), unlink(tp);
 	W(ak == 1 && y == 'S' && notify_post(n), sr = 1), ptm(b->nm, ST, st);
-	h = WS(hs), ptm(b->nm, "window", ht), m = WS(mj);
+	h = WS(hs), ptm(b->nm, "window", ht), m = WS(mj), r |= WS(oj);
 	W(!h && !r && !sr && !m,
 	  (v = rcm(AV(BP(p, "panel-items"), ST), FN, FI) != 0,
 	   W(!MPF(0, 1000, 25),
@@ -1199,11 +1087,10 @@ ra(unsigned mk, int wt)
 	     return E(ER "Dock or Finder did not exit before runtime "
 	                 "reload\n"),
 	     1));
-	for (i = 0; wt && i < 2; i++) {
-		I(!(mk & (1U << i)), continue);
-		I(!wait_proc_launch(ap[i], 10000),
+	for (i = 0; wt && i < 2; i++)
+		I((mk & (1U << i)) &&
+		          !mak4_wait_proc_launch(ap[i], old[i], 10000, 0, 0),
 		  return E("%s is not running.\n", ap[i]), 1);
-	}
 	LP(i, 2, W(mk & (1U << i), unlink(PF(p, "%s/restart-%s", DS, ap[i]))));
 	return 0;
 }
@@ -1384,6 +1271,7 @@ run_all(const char *vb, const char *only)
 				E("WARNING: Finder preload failed; retrying "
 				  "with folder previews\n"),
 				W((t = RD(fl)), (fputs(t, stderr), free(t)));
+		jb[nj++] = JS(FV, "on"), jb[nj++] = JS(WB, "on");
 		PH("Finder runtime loaded"),
 			W(verb, PR(" %llu ms", (ULL)(NOW() - sa)));
 		putchar('\n'), fflush(stdout), t = RD(fl);
@@ -1404,6 +1292,7 @@ run_all(const char *vb, const char *only)
 	for (i = 0; i < LEN(M); i++) {
 		const char *n = M[i].name;
 		if (!IN(n, only) || (onv && all && (M[i].fl & 1)) ||
+		    (onv && all && (S(n, FV) || S(n, WB))) ||
 		    (S(n, PN) && pe) || (S(n, IT) && !stv) ||
 		    (S(n, FV) && offv) || (S(n, FP) && onv))
 			continue;

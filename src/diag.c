@@ -18,62 +18,40 @@
 #include <sys/sysctl.h>
 #include <sys/un.h>
 #include <unistd.h>
-
 #include "diag.h"
+#include "menubar/skylight-build.h"
 #include "util.h"
-
 #define ROOT_PING_MAGIC 0x4D345450u
 #define MAX_LOAD_CMDS (1024u * 1024u)
 #define MAX_PLIST_BYTES (64u * 1024u)
 #define CMP_CHUNK 65536u
 #define CSR_DISABLED_MASK 0x67u
 #define SLIB "/System/Library/"
-
 extern int csr_get_active_config(uint32_t *config);
-
 static const struct admitted_image {
-	const char *name, *path, *sym;
-	uint8_t uuid[16];
+	const char *name, *path, *sym, *uuid;
 } admitted_images[6] = {
-	{ "Dock",
-	  SLIB "CoreServices/Dock.app/Contents/MacOS/Dock",
-	  NULL,
-	  { 0xc5, 0x39, 0x75, 0xb1, 0x29, 0x56, 0x3e, 0xd4, 0xb6, 0x99, 0xd4,
-	    0xce, 0x2e, 0x6a, 0x60, 0x2c } },
+	{ "Dock", SLIB "CoreServices/Dock.app/Contents/MacOS/Dock", NULL,
+	  "C53975B1-2956-3ED4-B699-D4CE2E6A602C" },
 	{ "ControlCenter",
 	  SLIB "CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
-	  NULL,
-	  { 0x88, 0x52, 0x73, 0xcf, 0xc3, 0x96, 0x35, 0x70, 0x83, 0x4a, 0x4a,
-	    0x40, 0x48, 0x45, 0x2f, 0xd9 } },
+	  NULL, "885273CF-C396-3570-834A-4A4048452FD9" },
 	{ "WindowServer",
 	  SLIB "PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
-	  NULL,
-	  { 0x54, 0xcd, 0xc3, 0x1c, 0xf5, 0x4a, 0x38, 0xb0, 0x95, 0xbc, 0x80,
-	    0xe4, 0x0c, 0x8d, 0x9d, 0x68 } },
-	{ "SkyLight",
-	  SLIB "PrivateFrameworks/SkyLight.framework/SkyLight",
-	  "SLSMainConnectionID",
-	  { 0x1a, 0xd2, 0x6a, 0xfb, 0xb3, 0x13, 0x30, 0x86, 0x95, 0xf0, 0x43,
-	    0xfc, 0x18, 0xb8, 0xfb, 0xca } },
-	{ "AppKit",
-	  SLIB "Frameworks/AppKit.framework/AppKit",
-	  "NSApp",
-	  { 0x84, 0xd3, 0x42, 0x9a, 0x07, 0x5d, 0x36, 0x6d, 0x95, 0xd1, 0x36,
-	    0xb2, 0xd4, 0x4e, 0x8b, 0x5d } },
-	{ "QuartzCore",
-	  SLIB "Frameworks/QuartzCore.framework/QuartzCore",
-	  "CATransform3DIdentity",
-	  { 0x65, 0x64, 0xb2, 0x06, 0x08, 0x13, 0x35, 0xd3, 0xbd, 0xb4, 0x91,
-	    0xa2, 0x7b, 0x73, 0x41, 0x90 } },
+	  NULL, "54CDC31C-F54A-38B0-95BC-80E40C8D9D68" },
+	{ "SkyLight", SLIB "PrivateFrameworks/SkyLight.framework/SkyLight",
+	  "SLSMainConnectionID", "1AD26AFB-B313-3086-95F0-43FC18B8FBCA" },
+	{ "AppKit", SLIB "Frameworks/AppKit.framework/AppKit", "NSApp",
+	  "84D3429A-075D-366D-95D1-36B2D44E8B5D" },
+	{ "QuartzCore", SLIB "Frameworks/QuartzCore.framework/QuartzCore",
+	  "CATransform3DIdentity", "6564B206-0813-35D3-BDB4-91A27B734190" },
 };
-
 static ssize_t
 read_io(int fd, void *buf, size_t len, off_t off)
 {
 	unsigned char *p = buf;
 	size_t got = 0;
 	ssize_t n;
-
 	while (got < len) {
 		errno = 0;
 		n = off < 0 ? read(fd, p + got, len - got) :
@@ -83,38 +61,32 @@ read_io(int fd, void *buf, size_t len, off_t off)
 				continue;
 			return -1;
 		}
-		if (n == 0)
+		if (!n)
 			break;
 		got += (size_t)n;
 	}
 	return (ssize_t)got;
 }
-
 static int
 open_reg(const char *path, uint64_t *size)
 {
 	struct stat st;
 	int fd;
-
 	if (!path || !*path || (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
 		return -1;
 	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
 		return close(fd), -1;
 	return *size = (uint64_t)st.st_size, fd;
 }
-
 static const char *
 sysctl_str(const char *name, char *buf, size_t cap, const char *fb)
 {
 	size_t len = cap;
-
 	buf[0] = '\0';
 	if (sysctlbyname(name, buf, &len, NULL, 0) < 0 || !len)
 		return fb;
-	buf[cap - 1] = '\0';
-	return buf;
+	return buf[cap - 1] = '\0', buf;
 }
-
 static int
 find_macho_slice(int fd, uint64_t fsize, uint64_t *off_out, uint64_t *sz_out)
 {
@@ -126,12 +98,10 @@ find_macho_slice(int fd, uint64_t fsize, uint64_t *off_out, uint64_t *sz_out)
 	uint64_t off, sz;
 	size_t esz;
 	int is64;
-
 	if (fsize < sizeof(struct mach_header_64) ||
 	    read_io(fd, head, sizeof(head), 0) != (ssize_t)sizeof(head))
 		return 0;
-	magic = head[0];
-	if (magic == MH_MAGIC_64)
+	if ((magic = head[0]) == MH_MAGIC_64)
 		return *off_out = 0, *sz_out = fsize, 1;
 	is64 = magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64;
 	if (!is64 && magic != FAT_MAGIC && magic != FAT_CIGAM)
@@ -141,9 +111,7 @@ find_macho_slice(int fd, uint64_t fsize, uint64_t *off_out, uint64_t *sz_out)
 	if (nfat > 64)
 		nfat = 64;
 	for (i = 0; i < nfat; i++) {
-		off_t pos =
-			(off_t)(sizeof(struct fat_header) + (size_t)i * esz);
-
+		off_t pos = (off_t)(sizeof(struct fat_header) + i * esz);
 		if ((uint64_t)pos + esz > fsize ||
 		    read_io(fd, &u, esz, pos) != (ssize_t)esz)
 			return 0;
@@ -164,29 +132,27 @@ find_macho_slice(int fd, uint64_t fsize, uint64_t *off_out, uint64_t *sz_out)
 	}
 	return 0;
 }
-
 static int
 loaded_image_uuid(const char *path, const char *sym, uint8_t out[16])
 {
-	void *handle, *addr;
+	void *handle, *addr = !strcmp(sym, "SLSMainConnectionID") ?
+	                              mak4_skylight_sym(sym) :
+	                              NULL;
 	Dl_info info;
 	const struct mach_header_64 *hdr;
-
-	if (!(handle = dlopen(path, RTLD_LAZY)) ||
-	    !(addr = dlsym(handle, sym)) || !dladdr(addr, &info) ||
-	    !info.dli_fbase)
+	if (!addr && (handle = dlopen(path, RTLD_LAZY)))
+		addr = dlsym(handle, sym);
+	if (!addr || !dladdr(addr, &info) || !info.dli_fbase)
 		return 0;
 	hdr = info.dli_fbase;
 	return mak4_diag_macho_uuid(
 		hdr, sizeof(*hdr) + (size_t)hdr->sizeofcmds, out);
 }
-
 pid_t
 mak4_diag_exe_pid(const char *path)
 {
 	return mak4_exe_pid(path);
 }
-
 int
 mak4_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
 {
@@ -196,7 +162,6 @@ mak4_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
 	uint32_t rep[2];
 	const char *why;
 	int s = -1, one = 1, kr;
-
 	if (err && err_sz)
 		err[0] = '\0';
 	if (!sock_path || !*sock_path ||
@@ -238,7 +203,6 @@ fail:
 		close(s);
 	return -1;
 }
-
 int
 mak4_diag_binary_drift(const char *self_path, const char *build_path)
 {
@@ -246,7 +210,6 @@ mak4_diag_binary_drift(const char *self_path, const char *build_path)
 	unsigned char *buf = NULL;
 	int fa = -1, fb = -1, res = MAK4_DRIFT_NONE;
 	ssize_t na, nb;
-
 	if (!self_path || !*self_path || !build_path || !*build_path ||
 	    stat(build_path, &sb) < 0 || !S_ISREG(sb.st_mode) ||
 	    stat(self_path, &sa) < 0 || !S_ISREG(sa.st_mode))
@@ -255,24 +218,24 @@ mak4_diag_binary_drift(const char *self_path, const char *build_path)
 		return MAK4_DRIFT_MATCH;
 	if (sa.st_size != sb.st_size)
 		return MAK4_DRIFT_DIFF;
-	if ((fa = open(self_path, O_RDONLY | O_CLOEXEC)) < 0 ||
-	    (fb = open(build_path, O_RDONLY | O_CLOEXEC)) < 0 ||
-	    !(buf = malloc(CMP_CHUNK * 2)))
-		goto out;
-	res = MAK4_DRIFT_MATCH;
-	for (;;) {
-		na = read_io(fa, buf, CMP_CHUNK, -1);
-		nb = read_io(fb, buf + CMP_CHUNK, CMP_CHUNK, -1);
-		if (na < 0 || nb < 0)
-			res = MAK4_DRIFT_NONE;
-		else if (na != nb ||
-		         (na > 0 && memcmp(buf, buf + CMP_CHUNK, (size_t)na)))
-			res = MAK4_DRIFT_DIFF;
-		else if (na > 0)
-			continue;
-		break;
+	if ((fa = open(self_path, O_RDONLY | O_CLOEXEC)) >= 0 &&
+	    (fb = open(build_path, O_RDONLY | O_CLOEXEC)) >= 0 &&
+	    (buf = malloc(CMP_CHUNK * 2))) {
+		res = MAK4_DRIFT_MATCH;
+		for (;;) {
+			na = read_io(fa, buf, CMP_CHUNK, -1);
+			nb = read_io(fb, buf + CMP_CHUNK, CMP_CHUNK, -1);
+			if (na < 0 || nb < 0)
+				res = MAK4_DRIFT_NONE;
+			else if (na != nb ||
+			         (na > 0 &&
+			          memcmp(buf, buf + CMP_CHUNK, (size_t)na)))
+				res = MAK4_DRIFT_DIFF;
+			else if (na > 0)
+				continue;
+			break;
+		}
 	}
-out:
 	free(buf);
 	if (fa >= 0)
 		close(fa);
@@ -280,13 +243,11 @@ out:
 		close(fb);
 	return res;
 }
-
 int
 mak4_diag_bootarg_has(const char *args, const char *token)
 {
 	static const char ws[] = " \t\n\r";
 	size_t tlen, n;
-
 	if (!args || !token || !*token)
 		return 0;
 	tlen = strlen(token);
@@ -298,7 +259,6 @@ mak4_diag_bootarg_has(const char *args, const char *token)
 	}
 	return 0;
 }
-
 void
 mak4_diag_format_uuid(const uint8_t u[16], char out[37])
 {
@@ -308,7 +268,6 @@ mak4_diag_format_uuid(const uint8_t u[16], char out[37])
 	         u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9],
 	         u[10], u[11], u[12], u[13], u[14], u[15]);
 }
-
 int
 mak4_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
 {
@@ -320,7 +279,6 @@ mak4_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
 	size_t rem;
 	uint32_t i;
 	int found = 0;
-
 	if (!image || !out || size < sizeof(header))
 		return 0;
 	memcpy(&header, cur, sizeof(header));
@@ -345,7 +303,6 @@ mak4_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
 	}
 	return found && !rem ? (memcpy(out, tmp, sizeof(tmp)), 1) : 0;
 }
-
 int
 mak4_diag_file_uuid(const char *path, uint8_t out[16])
 {
@@ -354,7 +311,6 @@ mak4_diag_file_uuid(const char *path, uint8_t out[16])
 	uint64_t fsize, off = 0, ssz = 0;
 	size_t total;
 	int fd, ok = 0;
-
 	if (!out || (fd = open_reg(path, &fsize)) < 0)
 		return 0;
 	if (find_macho_slice(fd, fsize, &off, &ssz) && ssz >= sizeof(hdr) &&
@@ -367,11 +323,8 @@ mak4_diag_file_uuid(const char *path, uint8_t out[16])
 		    read_io(fd, buf, total, (off_t)off) == (ssize_t)total)
 			ok = mak4_diag_macho_uuid(buf, total, out);
 	}
-	free(buf);
-	close(fd);
-	return ok;
+	return free(buf), close(fd), ok;
 }
-
 int
 mak4_diag_libval_disabled(const char *plist_path)
 {
@@ -381,7 +334,6 @@ mak4_diag_libval_disabled(const char *plist_path)
 	CFTypeRef val;
 	uint64_t fsize;
 	int fd, res = 0, num = 0;
-
 	if ((fd = open_reg(plist_path, &fsize)) < 0)
 		return 0;
 	if (fsize <= MAX_PLIST_BYTES && (buf = malloc((size_t)fsize)) &&
@@ -406,11 +358,8 @@ mak4_diag_libval_disabled(const char *plist_path)
 		CFRelease(plist);
 	if (data)
 		CFRelease(data);
-	free(buf);
-	close(fd);
-	return res;
+	return free(buf), close(fd), res;
 }
-
 void
 mak4_diag_print_verbose(const char *self_path, const char *build_path)
 {
@@ -422,7 +371,6 @@ mak4_diag_print_verbose(const char *self_path, const char *build_path)
 	uint8_t actual[16];
 	size_t i;
 	int arm64e_abi, libval, drift, ok;
-
 	vs = sysctl_str("kern.osproductversion", ver, sizeof(ver), "unknown");
 	bs = sysctl_str("kern.osversion", bld, sizeof(bld), "unknown");
 	sp = csr_get_active_config(&csr) != 0 ? "unknown" :
@@ -436,24 +384,20 @@ mak4_diag_print_verbose(const char *self_path, const char *build_path)
 		"/Library/Preferences/com.apple.security.libraryvalidation."
 		"plist");
 	printf("host: macOS %s (%s), SIP %s, -arm64e_preview_abi %s, "
-	       "DisableLibraryValidation %s\n",
+	       "DisableLibraryValidation %s\nadmitted: ",
 	       vs, bs, sp, arm64e_abi ? "on" : "off", libval ? "on" : "off");
-	fputs("admitted: ", stdout);
 	for (i = 0; i < sizeof(admitted_images) / sizeof(*admitted_images);
 	     i++) {
 		const struct admitted_image *im = &admitted_images[i];
-
 		ok = im->sym ? loaded_image_uuid(im->path, im->sym, actual) :
 		               mak4_diag_file_uuid(im->path, actual);
-		printf("%s%s ", i ? ", " : "", im->name);
-		if (!ok)
-			fputs("MISMATCH unavailable", stdout);
-		else if (!memcmp(actual, im->uuid, sizeof(actual)))
-			fputs("OK", stdout);
-		else {
+		if (ok)
 			mak4_diag_format_uuid(actual, ustr);
-			printf("MISMATCH %s", ustr);
-		}
+		printf("%s%s %s%s", i ? ", " : "", im->name,
+		       !ok                     ? "MISMATCH unavailable" :
+		       !strcmp(ustr, im->uuid) ? "OK" :
+		                                 "MISMATCH ",
+		       ok && strcmp(ustr, im->uuid) ? ustr : "");
 	}
 	drift = mak4_diag_binary_drift(self_path, build_path);
 	printf("\ninstall: %s%s\n", self_path ? self_path : "unknown",

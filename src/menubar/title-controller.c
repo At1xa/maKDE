@@ -5,8 +5,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <mach/mach.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
 struct _malloc_zone_t;
 extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <servers/bootstrap.h>
@@ -19,7 +17,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <unistd.h>
 
 #include "../inject/api.h"
-#include "../objc.h"
 #include "../panel/ready.h"
 #include "../util.h"
 #include "menubar-ipc.h"
@@ -40,9 +37,6 @@ static dispatch_queue_t wq;
 static struct mak4_owner_set seen;
 #define CFG (&modes[MAK4_TITLE_MODE])
 #define EQ(a, b) (!strcmp((a), (b)))
-#define OBS(nc, w, s, n)                                                    \
-        MSG4(void, (nc), "addObserver:selector:name:object:", id, (w), SEL, \
-             sel_registerName(s), id, STR(n), id, 0)
 #define DIE(...)                        \
         do {                            \
                 st = fmsg(__VA_ARGS__); \
@@ -87,24 +81,28 @@ sctl(const char *p, pid_t pid, const char *c, const char *a, char *rep,
 }
 
 static int
-elig(id app)
+elig(const struct mak4_owner_app *app)
 {
-	static id excl;
-	id b;
-	long pol;
-	if (!excl) {
+	static struct vec excl;
+	static int init;
+	if (!init) {
 		const char *e = getenv("MAK4_MENU_EXCLUDE");
-		id p = MSG1(id, STR(e ? e : ""),
-		            "componentsSeparatedByString:", id, STR(","));
-		excl = MID(MSG1(id, CLS("NSSet"), "setWithArray:", id, p),
-		           "retain");
+		init = 1;
+		if (e && *e) {
+			char *cp = copy_string(e), *p = cp, *cm;
+			for (; *p; p = cm ? cm + 1 : p + strlen(p)) {
+				if ((cm = strchr(p, ',')))
+					*cm = '\0';
+				if (*p)
+					vpush(&excl, p);
+			}
+			free(cp);
+		}
 	}
-	if ((b = MID(app, "bundleIdentifier")) && mak4_has(excl, b))
+	if (*app->bundle_id && mak4_vec_has(&excl, app->bundle_id))
 		return 0;
-	pol = ML(app, "activationPolicy");
-	return (pol == 0 || (CFG->cap && pol == 1)) &&
-	       !MB(app, "isTerminated") &&
-	       MSG(int, app, "processIdentifier") != getpid();
+	return (app->policy == 0 || (CFG->cap && app->policy == 1)) &&
+	       app->pid > 0 && app->pid != getpid();
 }
 
 static int
@@ -270,13 +268,12 @@ apply(pid_t pid, const char *nm, const char *cmd)
 				return unlink(rec), 1;
 		}
 		if (!rc) {
-			if (EQ(cmd, "set") || EQ(cmd, "inspect")) {
+			if (EQ(cmd, "set") && need_offer && !offered) {
 				char leb[512] = "";
 				int lr = mak4_inject_run(pid, sel, "", "", tok,
 				                         "", "", 0, NULL, 0,
 				                         leb, sizeof(leb));
-				if (EQ(cmd, "set") && need_offer && !offered &&
-				    !lr)
+				if (!lr)
 					offered = offer(pid, nm, sel, tok, svc,
 					                1);
 				if ((rc = sctl(sel, pid, cmd, arg, rep,
@@ -290,6 +287,12 @@ apply(pid_t pid, const char *nm, const char *cmd)
 				                          tok, "", CFG->ent, 0,
 				                          rep, sizeof(rep), eb,
 				                          sizeof(eb))))
+					goto fail;
+			} else if (EQ(cmd, "set") || EQ(cmd, "inspect")) {
+				if (mak4_inject_run(pid, sel, cmd, arg, tok,
+				                    "", CFG->ent, 0, rep,
+				                    sizeof(rep), eb,
+				                    sizeof(eb)))
 					goto fail;
 			} else if (mak4_inject_run(
 					   pid, sel, cmd, "", "", "", CFG->ent,
@@ -327,43 +330,19 @@ fail:
 }
 
 static void
-wadd(id app, int init)
+wadd(const struct mak4_owner_app *app, int init)
 {
 	struct mak4_owner o;
-	pid_t pid;
+	pid_t pid = app->pid;
 	char *nm;
-	if (!elig(app))
-		return;
-	pid = MSG(int, app, "processIdentifier");
 	if (mak4_owner_set_seen(&seen, pid) == 1 &&
 	    !(init && getenv("MAK4_MENU_INITIALIZED") &&
 	      mak4_owner_read(sdir, CFG->rt, pid, &o) == MAK4_OWNER_LOADED)) {
-		nm = copy_string(mak4_owner_app_name(app));
+		nm = copy_string(app->name);
 		dispatch_async(wq, ^{
-		  void *p = objc_autoreleasePoolPush();
-		  apply(pid, nm, "set"), objc_autoreleasePoolPop(p), free(nm);
+		  apply(pid, nm, "set"), free(nm);
 		});
 	}
-}
-
-static void
-on_note(id s, SEL c, id note)
-{
-	id app = mak4_get(MID(note, "userInfo"), "NSWorkspaceApplicationKey");
-	pid_t pid;
-	(void)s;
-	if (!app)
-		return;
-	if (c == sel_registerName("launched:"))
-		wadd(app, 0);
-	else if (mak4_owner_set_remove(
-			 &seen, pid = MSG(int, app, "processIdentifier")))
-		dispatch_async(wq, ^{
-		  char rec[PATH_MAX];
-		  mak4_inject_forget(pid);
-		  snprintf(rec, sizeof(rec), "%s/%d.loaded", sdir, (int)pid);
-		  unlink(rec);
-		});
 }
 
 int
@@ -375,7 +354,6 @@ main(int argc, char **argv)
 	} vs[] = { { "on", "set", 3 },          { "off", "restore", 3 },
 	           { "status", "verify", 3 },   { "watch", "verify", 1 },
 	           { "refresh", "refresh", 2 }, { "inspect", "inspect", 2 } };
-	void *pool = objc_autoreleasePoolPush();
 	const char *v, *cmd = NULL;
 	char src[PATH_MAX], eb[512];
 	int st = 1, f, bit = CFG->cap ? 2 : 1;
@@ -406,32 +384,28 @@ main(int argc, char **argv)
 			DIE("%s", eb);
 	}
 	if (!CFG->cap && EQ(v, "watch")) {
-		Class cls;
-		id w, nc, apps;
-		unsigned long j, na;
 		if (argc != 3)
 			DIE("watch observes all regular GUI app launches; no "
 			    "app arguments");
 		signal(SIGHUP, SIG_IGN);
 		wq = mak4_owner_workq("org.mak4.menu-titles");
-		if ((cls = objc_allocateClassPair(objc_getClass("NSObject"),
-		                                  "MAK4MenuOwnerWatcher", 0)))
-			class_addMethod(cls, sel_registerName("launched:"),
-			                (IMP)on_note, "v@:@"),
-				class_addMethod(
-					cls, sel_registerName("terminated:"),
-					(IMP)on_note, "v@:@"),
-				objc_registerClassPair(cls);
-		else
-			cls = objc_getClass("MAK4MenuOwnerWatcher");
-		w = MID((id)cls, "new"), nc = mak4_ws_nc();
-		OBS(nc, w, "launched:",
-		    "NSWorkspaceDidLaunchApplicationNotification");
-		OBS(nc, w, "terminated:",
-		    "NSWorkspaceDidTerminateApplicationNotification");
-		apps = MID(mak4_ws(), "runningApplications");
-		for (j = 0, na = mak4_count(apps); j < na; j++)
-			wadd(mak4_at(apps, j), 1);
+		if (mak4_owner_watch(
+			    elig, 1,
+			    ^(const struct mak4_owner_app *app, int init) {
+			      wadd(app, init);
+			    },
+			    ^(pid_t pid) {
+			      if (mak4_owner_set_remove(&seen, pid))
+				      dispatch_async(wq, ^{
+					char rec[PATH_MAX];
+					mak4_inject_forget(pid);
+					snprintf(rec, sizeof(rec),
+					         "%s/%d.loaded", sdir,
+					         (int)pid);
+					unlink(rec);
+				      });
+			    }) < 0)
+			DIE("cannot watch menu owners");
 		dispatch_async(wq, ^{
 		  malloc_zone_pressure_relief(NULL, 0);
 		});
@@ -442,9 +416,8 @@ main(int argc, char **argv)
 		                      kCFRunLoopCommonModes, ^{
 					mak4_panel_ready();
 				      });
-		objc_autoreleasePoolPop(pool), pool = NULL;
 		malloc_zone_pressure_relief(NULL, 0);
-		MV(MC("NSRunLoop", "currentRunLoop"), "run"), st = 0;
+		CFRunLoopRun(), st = 0;
 		goto out;
 	}
 	if (argc >= 4 && (EQ(argv[3], "--pids") || EQ(argv[3], "--pid"))) {
@@ -452,9 +425,7 @@ main(int argc, char **argv)
 			DIE("one PID is required");
 		f = mak4_owner_batch(argc - 4, (const char *const *)(argv + 4),
 		                     ^int(int pid) {
-				       void *p = objc_autoreleasePoolPush();
-				       int ok = apply(pid, "App", cmd);
-				       return objc_autoreleasePoolPop(p), ok;
+				       return apply(pid, "App", cmd);
 				     });
 		st = f < 0 ? fmsg("invalid PID list") : (f ? 1 : 0);
 		goto out;
@@ -471,5 +442,5 @@ main(int argc, char **argv)
 		DIE("no matching menu owners");
 	printf("%zu apps checked, %d unavailable.\n", n, f), st = f ? 1 : 0;
 out:
-	return pool ? objc_autoreleasePoolPop(pool) : (void)0, st;
+	return st;
 }

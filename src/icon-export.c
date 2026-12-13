@@ -68,7 +68,7 @@ rsize(const char *s, const char *d, int z, int ex, struct kde_svg **g,
 		    CGImageGetHeight(im) == (size_t)z)
 			CGImageRelease(im), ex = 1;
 		else {
-			cx = mak4_image_rgba_ctx(0, (size_t)z, (size_t)z);
+			cx = mak4_bitmap_ctx((size_t)z, (size_t)z, 0, 0);
 			RV(!cx, (CGImageRelease(im), ER(er, "ctx failed")));
 			CGContextSetInterpolationQuality(cx, 3);
 			CGContextDrawImage(cx, CGRectMake(0, 0, z, z), im),

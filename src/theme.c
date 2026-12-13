@@ -27,7 +27,6 @@
 #define SP(o, e, ...) spawn_exec((char *[]){ __VA_ARGS__, 0 }, (o), (e))
 #define VP mak4_vpushm
 #define RL mak4_read_line
-#define UT UTTypeCreatePreferredIdentifierForTag
 #define CF8 kCFStringEncodingUTF8
 #define PM PATH_MAX
 #define GR(p, n, c)                                                   \
@@ -85,8 +84,8 @@ load_tbl(const char *pa, int argc, char **argv)
 {
 	char *tx = read_text(pa), *ln, *nl, *tg, *im, *e, *s, *p;
 	char rel[PM], buf[PM], ht[300], hi[64], m[128], u[256];
-	struct ent *en;
 	CFStringRef cm, cu;
+	struct ent *en;
 	size_t n, ml;
 	int i, ok, lp;
 	DIE(!tx, "open %s:", pa);
@@ -99,13 +98,15 @@ load_tbl(const char *pa, int argc, char **argv)
 		DIE((!EQ(ln, "app") && !EQ(ln, "place")) || !*tg || !*im,
 		    "bad entry in %s", pa);
 		if (*ln == 'p' && EQ(tg, "host")) {
-			ml = 128, ok = 0;
+			ml = sizeof(m), ok = 0;
 			if (!sysctlbyname("hw.model", m, &ml, 0, 0) && *m &&
 			    (m[127] = 0,
 			     (cm = CFStringCreateWithCString(0, m, CF8)))) {
-				D1 D2 cu = UT(
-					CFSTR("com.apple.device-model-code"),
-					cm, 0);
+				D1 D2 cu =
+					UTTypeCreatePreferredIdentifierForTag(
+						CFSTR("com.apple.device-model-"
+						      "code"),
+						cm, 0);
 				if (cu &&
 				    CFStringGetCString(cu, u, 256, CF8) && *u)
 					lp = UTTypeConformsTo(
@@ -126,8 +127,10 @@ load_tbl(const char *pa, int argc, char **argv)
 		CT(argc && i == argc);
 		GR(es, ne, ec), en = &es[ne++];
 		*en = (struct ent){ CS(tg), 0, 0, *ln == 'a', 0, 0, 0 };
-		SN(rel, "icons/%s", im), i = mak4_asset_dir(rt, rel, buf, PM);
-		en->im = i ? CS(buf) : pathf("%s/assets/icons/%s", rt, im);
+		SN(rel, "icons/%s", im);
+		en->im = mak4_asset_dir(rt, rel, buf, PM) ?
+		                 CS(buf) :
+		                 pathf("%s/assets/icons/%s", rt, im);
 		s = CS(EQ(tg, "/") ? "root" : tg);
 		I((p = strstr(s, "/Applications/")),
 		  memmove(p, p + 14, strlen(p + 14) + 1));
@@ -156,8 +159,8 @@ col_b(const char *dr, int one)
 		for (j = 0; j < nb && !EQ(bs[j].dr, d); j++)
 			;
 		CT(j < nb);
-		GR(bs, nb, bc), b = &bs[nb++],
-				*b = (struct bak){ CS(d), 0, 0 };
+		GR(bs, nb, bc), b = &bs[nb++];
+		*b = (struct bak){ CS(d), 0, 0 };
 		if (SN(fp, "%s/fit.txt", d), FE(fp))
 			s = RL(fp, 3),
 			b->tg = s && *s ? s : (free(s), CS("folder"));
@@ -229,12 +232,12 @@ rcore(const char *v, const char *f, struct vec *r, int md)
 	int rc, o1, o2, dn;
 	VP(&a, co, v, (char *)0), I(f, vpush(&a, f));
 	vpushv(&a, (int)r->n, r->v), av = vargv(&a);
-	if (md == 3)
-		o1 = dup(1), o2 = dup(2), dn = open("/dev/null", O_WRONLY),
-		I(dn >= 0, (dup2(dn, 1), dup2(dn, 2), close(dn))),
-		rc = elevate_run(av, 1), dup2(o1, 1), dup2(o2, 2), close(o1),
-		close(o2);
-	else
+	if (md == 3) {
+		o1 = dup(1), o2 = dup(2), dn = open("/dev/null", O_WRONLY);
+		I(dn >= 0, (dup2(dn, 1), dup2(dn, 2), close(dn)));
+		rc = elevate_run(av, 1);
+		dup2(o1, 1), dup2(o2, 2), close(o1), close(o2);
+	} else
 		rc = !md     ? run_inherit(av) :
 		     md == 1 ? run_null(av) :
 		               elevate_run(av, 1);
@@ -262,7 +265,7 @@ sp_ent(struct ent *e, size_t i, int vfy, void *ctx)
 	I(e->app, DIE(!realpath(et, rl), "resolve %s:", et));
 	SN(tg, e->app ? "app:%s" : "%s", e->app ? rl : et);
 	for (j = 0; j < nb; j++) {
-		CT((!strncmp(bs[j].dr, st, slen) && bs[j].dr[slen] == '/') ||
+		CT((mak4_starts(bs[j].dr, st) && bs[j].dr[slen] == '/') ||
 		   bs[j].st != 1 || !bs[j].tg || !EQ(bs[j].tg, tg));
 		return printf("keep %s: already themed by %s\n", et, bs[j].dr),
 		       cnt[0]++, 0;
@@ -270,8 +273,8 @@ sp_ent(struct ent *e, size_t i, int vfy, void *ctx)
 	if ((has = DE(dr))) {
 		SN(p, "%s/fit.txt", dr), s = RL(p, 2);
 		SN(rs, s && *s == '/' ? "%s" : "%s/%s",
-		   s && *s == '/' ? s : rt, s ? s : ""),
-			free(s);
+		   s && *s == '/' ? s : rt, s ? s : "");
+		free(s);
 		I(stat(p, &fit) < 0, memset(&fit, 0, sizeof(fit)));
 		if (!EQ(rs, im) || tnewer(im, &fit.st_mtimespec)) {
 			RV(bst(dr) != 3,
@@ -327,14 +330,14 @@ res_sh(struct vec *pd)
 		          !mak4_vec_has(pd, bs[i].dr),
 		  vpush(&drs, bs[i].dr));
 	for (vpushv(&drs, (int)pd->n, pd->v), i = 0; i < drs.n; i++) {
-		SN(p, "%s/manifest.tsv", drs.v[i]),
-			DIE(!(tx = read_text(p)), "open %s:", p);
+		SN(p, "%s/manifest.tsv", drs.v[i]);
+		DIE(!(tx = read_text(p)), "open %s:", p);
 		for (ln = tx; *ln; ln = nl) {
 			nl = ln + strcspn(ln, "\n"), I(*nl, *nl++ = 0);
 			nm = strtok(ln, " \t\r");
 			af = nm && strtok(0, " \t\r") ? strtok(0, " \t\r") : 0;
-			DIE(!af, "bad manifest in %s", drs.v[i]),
-				GR(tl, nt, tc);
+			DIE(!af, "bad manifest in %s", drs.v[i]);
+			GR(tl, nt, tc);
 			tl[nt++] = (struct tile){ CS(nm), CS(af), drs.v[i], 0,
 			                          i };
 		}
@@ -370,8 +373,8 @@ int
 theme_run(const char *root, const char *verb, int argc, char **argv)
 {
 	static const char *ss[3] = { "-", "applied", "backup" };
-	const char *ev, *s, *sf, *tp;
-	char tn[256] = "", ov[PM] = "", bd[PM], lg[PM], dr[PM], p[PM], *o, *q;
+	const char *ev, *s, *sf;
+	char tn[256] = "", ov[PM] = "", bd[PM], lg[PM], p[PM], *dr, *o, *q;
 	char *av[4] = { 0, "check-size", 0, 0 };
 	struct vec ds = { 0 }, a = { 0 };
 	struct ent *e;
@@ -421,8 +424,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 				cnt[1]++;
 				continue;
 			}
-			SN(p, "%s/manifest.tsv", e->dr),
-				DIE(!(o = read_text(p)), "open %s:", p);
+			SN(p, "%s/manifest.tsv", e->dr);
+			DIE(!(o = read_text(p)), "open %s:", p);
 			for (q = o; *q; q++)
 				n += *q == '\n';
 			free(o), vpush(&ds, e->dr), pr++;
@@ -445,8 +448,9 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 		else {
 			if ((rc = rcore("apply", 0, &ds, 3))) {
 				nc = sysconf(_SC_NPROCESSORS_ONLN);
-				nw = nc > 0 ? (size_t)nc : 1,
-				nw = nw < ds.n ? nw : ds.n;
+				nw = nc > 0 && (size_t)nc < ds.n ? (size_t)nc :
+				     nc > 0                      ? ds.n :
+				                                   1;
 				ch = ecalloc(nw, sizeof(*ch));
 				for (i = 0; i < nw; i++) {
 					for (VP(&a, co, "update-cached",
@@ -477,10 +481,9 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			printf("Restored %zu targets.\n", ds.n);
 		vfree(&ds);
 	} else if (EQ(vb, "verify")) {
-		tp = getenv("TMPDIR"), load_b(0);
-		SN(dr, "%s/mak4-verify.XXXXXX", tp && *tp ? tp : "/tmp");
-		DIE(!mkdtemp(dr), "mkdtemp:"), rpool(1, dr);
-		for (i = 0; i < ne; i++) {
+		load_b(0);
+		DIE(!(dr = mak4_mktemp(0, "mak4-verify", 1)), "mkdtemp:");
+		for (rpool(1, dr), i = 0; i < ne; i++) {
 			CT((e = &es[i])->rs < 0);
 			if (e->rs)
 				SN(p, "%s/%zu", dr, i),
@@ -495,9 +498,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			else
 				gd++;
 		}
-		remove_tree(dr),
-			rc = b2 != 0,
-			printf("verify: %zu pass; %zu fail.\n", gd, b2);
+		remove_tree(dr), free(dr), rc = b2 != 0;
+		printf("verify: %zu pass; %zu fail.\n", gd, b2);
 	} else if (EQ(vb, "status") || EQ(vb, "list")) {
 		for (ls = *vb == 'l', load_b(0), i = 0; i < ne; i++) {
 			e = &es[i], has = HM(e->dr), x = has ? bst(e->dr) : 0;

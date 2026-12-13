@@ -2,12 +2,11 @@
 #define _DARWIN_C_SOURCE
 #include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <dispatch/dispatch.h>
-#include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
-#include <pthread.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,87 +82,16 @@ def_call(const char *pt, int ac, char *const *av, FILE *out)
 	                (void)0),
 	       CFRelease(mp), r;
 }
-typedef void (*rt_nfn)(uint32_t, void *, uint32_t, void *);
-struct rt_wait {
-	CFRunLoopRef rl;
-	CFRunLoopSourceRef src;
-};
-static pthread_mutex_t rt_wlock = PTHREAD_MUTEX_INITIALIZER;
-static struct rt_wait *rt_wcur;
-static void
-rt_wcb(uint32_t t, void *b, uint32_t sz, void *ctx)
+static pid_t
+find_cb(const char *a, void *ctx)
 {
-	(void)t, (void)b, (void)sz, (void)ctx;
-	pthread_mutex_lock(&rt_wlock);
-	if (rt_wcur)
-		CFRunLoopSourceSignal(rt_wcur->src),
-			CFRunLoopWakeUp(rt_wcur->rl);
-	pthread_mutex_unlock(&rt_wlock);
+	return ((const struct rt_ctx *)ctx)->find_proc(a);
 }
 static pid_t
 wa(const struct rt_ctx *c, const char *a, int n)
 {
-	int (*cid)(void), (*add)(int, rt_nfn, uint32_t, void *),
-		(*rem)(int, rt_nfn, uint32_t, void *),
-		(*ep_fn)(int, mach_port_t *), (*nevt)(int, void *, size_t);
-	CFRunLoopSourceContext sc = { 0 };
-	struct rt_wait w;
-	dispatch_source_t ds = NULL;
-	mach_port_t ep = 0;
-	uint64_t end, now;
-	void *sky;
-	pid_t p;
-	int conn = 0, reg = 0;
-	if ((p = c->find_proc(a)) > 0)
-		return p;
-	if (n <= 1)
-		return E("%s is not running.\n", a), 0;
-	sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/"
-	             "SkyLight",
-	             RTLD_LAZY);
-	cid = sky ? dlsym(sky, "SLSMainConnectionID") : 0;
-	add = sky ? dlsym(sky, "SLSRegisterConnectionNotifyProc") : 0;
-	rem = sky ? dlsym(sky, "SLSRemoveConnectionNotifyProc") : 0;
-	ep_fn = sky ? dlsym(sky, "SLSGetEventPort") : 0;
-	nevt = sky ? dlsym(sky, "SLSGetNextEventRecord") : 0;
-	if ((w.src = CFRunLoopSourceCreate(NULL, 0, &sc))) {
-		w.rl = CFRunLoopGetCurrent();
-		CFRunLoopAddSource(w.rl, w.src, kCFRunLoopDefaultMode);
-		pthread_mutex_lock(&rt_wlock);
-		rt_wcur = &w;
-		pthread_mutex_unlock(&rt_wlock);
-		if (cid && add && rem && (conn = cid()) &&
-		    !add(conn, rt_wcb, 0x32b, NULL)) {
-			reg = 1;
-			if (ep_fn && nevt && !ep_fn(conn, &ep) &&
-			    MACH_PORT_VALID(ep) &&
-			    (ds = dispatch_source_create(
-				     DISPATCH_SOURCE_TYPE_MACH_RECV, ep, 0,
-				     dispatch_get_global_queue(
-					     QOS_CLASS_USER_INITIATED, 0)))) {
-				dispatch_source_set_event_handler(ds, ^{
-				  uint8_t ev[512];
-				  while (nevt(conn, ev, sizeof(ev)) == 0)
-					  ;
-				});
-				dispatch_resume(ds);
-			}
-		}
-		end = mak4_now_ms() + (uint64_t)n * 10ULL;
-		while ((p = c->find_proc(a)) <= 0 &&
-		       (now = mak4_now_ms()) < end)
-			CFRunLoopRunInMode(kCFRunLoopDefaultMode,
-			                   (double)(end - now) / 1000.0, true);
-		if (ds)
-			dispatch_source_cancel(ds), dispatch_release(ds);
-		if (reg)
-			rem(conn, rt_wcb, 0x32b, NULL);
-		pthread_mutex_lock(&rt_wlock);
-		rt_wcur = NULL;
-		pthread_mutex_unlock(&rt_wlock);
-		CFRunLoopRemoveSource(w.rl, w.src, kCFRunLoopDefaultMode);
-		CFRelease(w.src);
-	}
+	pid_t p = mak4_wait_proc_launch(a, 0, n > 1 ? n * 10 : 0, find_cb,
+	                                (void *)c);
 	return p > 0 ? p : (E("%s is not running.\n", a), 0);
 }
 static int
@@ -224,10 +152,12 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 		"set symbols.enable-external-lookup false\nsettings set "
 		"target.preload-symbols false\nsettings set "
 		"target.memory-module-load-level minimal\n";
-	struct proc_bsdinfo bi;
-	char *cp = mak4_mktemp(0, "mak4-lldb", 0), pb[32];
+	char *cp = mak4_mktemp(0, "mak4-lldb", 0), pb[32], buf[512];
 	const char *v;
-	int ch[256], i, j, n, fnd, ok, lp, np;
+	struct pollfd pf;
+	uint64_t end, now;
+	ssize_t nr;
+	int i, ok, lp, np, pfd[2] = { -1, -1 }, lfd = -1, seen = 0, eof = 0;
 	FILE *fp;
 	I(!cp, return 0);
 	I(!(fp = fopen(cp, "w")), return UL(cp), free(cp), 0);
@@ -249,30 +179,66 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 		fputs("\", 2)\n", fp);
 	}
 	fputs("process detach\nquit\n", fp), ok = !ferror(fp) && !fclose(fp);
-	I(!ok || inj("/usr/bin/xcrun", 5,
-	             (char *[]){ "lldb", "-x", "-b", "-s", cp }, 0, 0, lg,
-	             &lp) < 0,
-	  ok = 0;
-	  goto dn);
-	I(!wf || pid <= 0, MW(lp, 0); goto dn);
-	for (i = fnd = 0; i < 100 && !fnd; i++, W(!fnd, usleep(50000))) {
-		n = proc_listchildpids(lp, ch, (int)sizeof(ch));
-		I(n > 256, n = 256);
-		LP(j, n,
-		   fnd |=
-		   proc_info(ch[j], &bi) && S(bi.pbi_comm, "debugserver"));
+	I(!ok, goto dn);
+	if (!wf || pid <= 0) {
+		ok = !inj("/usr/bin/xcrun", 5,
+		          (char *[]){ "lldb", "-x", "-b", "-s", cp }, 0, 0, lg,
+		          &lp);
+		W(ok, MW(lp, 0));
+		goto dn;
 	}
-	usleep(300000), kill(pid, SIGTERM);
-	I(mak4_exit_wait(lp, 30000) > 0, MW(lp, 0); goto dn);
+	if (pipe(pfd) < 0 ||
+	    (lfd = open(lg, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644)) <
+	            0 ||
+	    (lp = mak4_spawn(
+		     AV("/usr/bin/xcrun", "lldb", "-x", "-b", "-s", cp),
+		     pfd[1], pfd[1], 0)) < 0) {
+		ok = 0;
+		goto dn;
+	}
+	close(pfd[1]), pfd[1] = -1, pf.fd = pfd[0], pf.events = POLLIN;
+	for (end = mak4_now_ms() + 5000;
+	     !eof && (now = mak4_now_ms()) < end;) {
+		int pr = poll(&pf, 1, seen ? 150 : (int)(end - now));
+		if (pr < 0 && errno == EINTR)
+			continue;
+		if (pr <= 0)
+			break;
+		if ((nr = read(pfd[0], buf, sizeof(buf) - 1)) <= 0) {
+			eof = 1;
+			break;
+		}
+		(void)mak4_write_all(lfd, buf, (size_t)nr);
+		buf[nr] = 0, seen |= strstr(buf, "attach") != 0;
+	}
+	kill(pid, SIGTERM);
+	for (end = mak4_now_ms() + 30000;
+	     !eof && (now = mak4_now_ms()) < end;) {
+		int pr = poll(&pf, 1, (int)(end - now));
+		if (pr < 0 && errno == EINTR)
+			continue;
+		if (pr <= 0)
+			break;
+		if ((nr = read(pfd[0], buf, sizeof(buf))) <= 0) {
+			eof = 1;
+			break;
+		}
+		(void)mak4_write_all(lfd, buf, (size_t)nr);
+	}
+	if (eof || mak4_exit_wait(lp, 0) > 0) {
+		MW(lp, 0);
+		goto dn;
+	}
 	kill(lp, SIGTERM), MW(lp, 0), OFN();
 	if ((np = wa(c, app, 1000)) > 0)
-		usleep(1000000), SN(pb, 32, "%d", (int)np),
+		SN(pb, 32, "%d", (int)np),
 			inj(c->inject_tool, 1, (char *[]){ pb }, nd, dy, lg,
 			    0);
 	else
 		ok = 0;
 dn:
-	return UL(cp), free(cp), ok;
+	W(pfd[0] >= 0, close(pfd[0])), W(pfd[1] >= 0, close(pfd[1]));
+	return W(lfd >= 0, close(lfd)), UL(cp), free(cp), ok;
 }
 static int
 runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,

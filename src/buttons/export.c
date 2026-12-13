@@ -18,7 +18,7 @@
 #define CRY(a, b) (fmax(a, b) + .05) / (fmin(a, b) + .05)
 #define CR(a, b) CRY(LM(a), LM(b))
 #define MX(x, y) (CL((x) * a0 + ((y) * b0 - (x) * a0) * t) / al)
-#define GBM(n, c) CGBitmapContextCreate(0, (n), (n), 8, (n) * 4, c, 8194)
+#define GBM(n) mak4_bitmap_ctx((n), (n), 0, 0)
 #define CG(f, ...) CGContext##f(__VA_ARGS__)
 #define RC CGRectMake
 #define PT CGPointMake
@@ -224,7 +224,7 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 	} else if (st == 4)
 		bs = fx(s, 1, ab, ab, 0), col = fx(s, 1, at, ab, 1);
 	I(st == 2 || st == 3, col = gl = s->c[k ? 4 : 5]);
-	DIE(!(sl = GBM((size_t)spx, cs)) || !(cx = GBM((size_t)px, cs)),
+	DIE(!(sl = GBM((size_t)spx)) || !(cx = GBM((size_t)px)),
 	    "bitmap context failed");
 	CG(TranslateCTM, sl, 0, spx), CG(ScaleCTM, sl, spx / 21., -spx / 21.);
 	lt = LM(shade(bs, 0, .5)) < LM(bs) ? bs : shade(bs, 0, kk);

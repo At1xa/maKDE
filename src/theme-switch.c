@@ -446,13 +446,11 @@ canon_entry(const char *cd)
 	int fd = open(cd, O_RDONLY | O_SYMLINK);
 	SN(out, PM, "%s", cd);
 	if (fd >= 0) {
-		if (fcntl(fd, F_GETPATH, real) >= 0 && *(b = pb(real))) {
-			if ((sl = strrchr(out, '/')))
-				SN(sl + 1, PM - (size_t)(sl + 1 - out), "%s",
-				   b);
-			else
-				SN(out, PM, "%s", b);
-		}
+		if (fcntl(fd, F_GETPATH, real) >= 0 && *(b = pb(real)))
+			(sl = strrchr(out, '/')) ?
+				(void)SN(sl + 1, PM - (size_t)(sl + 1 - out),
+				         "%s", b) :
+				(void)SN(out, PM, "%s", b);
 		close(fd);
 	}
 	return CS(out);
@@ -575,24 +573,20 @@ live_host_flag(void)
 	char buf[512];
 	CFIndex n;
 	RV(!mak4_mach_service_alive("org.mak4.panel.host"), 0);
-	if ((mp = CFMessagePortCreateRemote(0,
-	                                    CFSTR("org.mak4.panel.host")))) {
-		if (CFMessagePortSendRequest(mp, 1, 0, .2, .2,
-		                             kCFRunLoopDefaultMode,
-		                             &rep) == 0 &&
-		    rep) {
-			n = CFDataGetLength(rep);
-			if ((size_t)n >= sizeof(buf))
-				n = sizeof(buf) - 1;
-			memcpy(buf, CFDataGetBytePtr(rep), (size_t)n);
-			buf[n] = 0;
-			if (!strstr(buf, "nativeDock="))
-				f = "-m";
-			CFRelease(rep);
-		}
-		CFRelease(mp);
+	if (!(mp = CFMessagePortCreateRemote(0, CFSTR("org.mak4.panel.host"))))
+		return f;
+	if (!CFMessagePortSendRequest(mp, 1, 0, .2, .2, kCFRunLoopDefaultMode,
+	                              &rep) &&
+	    rep) {
+		n = CFDataGetLength(rep);
+		if ((size_t)n >= sizeof(buf))
+			n = sizeof(buf) - 1;
+		memcpy(buf, CFDataGetBytePtr(rep), (size_t)n), buf[n] = 0;
+		if (!strstr(buf, "nativeDock="))
+			f = "-m";
+		CFRelease(rep);
 	}
-	return f;
+	return CFRelease(mp), f;
 }
 static int
 pkg_ext(const char *s, int *ko)
@@ -1272,8 +1266,8 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	int md = 0, eo = 0, i, rc = 2, hu[6], any = 0, all = 1, oxy, ch, bh,
 	    dl = 0, rel = 0, rrc, hb = 0;
 	size_t ix, j, n = 0, v;
-	c.nr = (ev = getenv("MAK4_THEME_NO_RELOAD")) && *ev && !EQ(ev, "0");
-	c.vb = (ev = getenv("MAK4_VERBOSE")) && *ev && !EQ(ev, "0");
+	c.nr = mak4_env_on("MAK4_THEME_NO_RELOAD");
+	c.vb = mak4_env_on("MAK4_VERBOSE");
 	for (i = 0; i < argc; i++) {
 		a = argv[i];
 		if (eo || *a != '-' || !a[1]) {
@@ -1394,25 +1388,16 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		ck = NE(lsp->f[1]) ? lsp->f[1] :
 		     NE(lsp->f[2]) ? lsp->f[2] :
 		                     lsp->f[3];
-		if (NE(ck) && NEQ(nm.data, ck)) {
-			SN(ck_buf, sizeof(ck_buf), "%s", ck);
-			use_nm = ck_buf;
-		}
+		if (NE(ck) && NEQ(nm.data, ck))
+			SN(ck_buf, sizeof(ck_buf), "%s", ck), use_nm = ck_buf;
 		cdir = theme_cdir(&c, NE(ck) ? ck : use_nm);
 		if (!c.rb && !cache_ready(cdir) && NE(ck) &&
-		    !NEQ(nm.data, ck) && (cc = theme_cdir(&c, nm.data))) {
-			if (cache_ready(cc)) {
-				free(cdir);
-				cdir = cc;
-			} else {
-				free(cc);
-			}
-		}
-	} else {
+		    !NEQ(nm.data, ck) && (cc = theme_cdir(&c, nm.data)))
+			cache_ready(cc) ? (free(cdir), cdir = cc) :
+					  (void)free(cc);
+	} else
 		cdir = theme_cdir(&c, use_nm);
-	}
-	ch = !c.rb && cache_ready(cdir);
-	if (ch)
+	if ((ch = !c.rb && cache_ready(cdir)))
 		bh = 0;
 	if (ch || bh) {
 		if (ch) {

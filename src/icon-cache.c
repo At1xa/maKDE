@@ -60,9 +60,8 @@
          !memcmp(xt, (a), 64))
 #define DTXT(o) ((o) ? mak4_utf8(MID((o), "description")) : "")
 #define FURL(p) furl(p)
-#define NICON(a, s)              \
-        (ensure_icon_services(), \
-         MSG1(id, MID(icls("ISIcon"), "alloc"), (s), id, (a)))
+#define NICON(a, s) \
+        (load_fw(0), MSG1(id, MID(icls("ISIcon"), "alloc"), (s), id, (a)))
 #define DIE(x, ...) I((x), die(__VA_ARGS__))
 #define SUP(o, s) DIE(!(o) || !mak4_responds((o), (s)), "missing API: %s", (s))
 #define GR(p, n, c)                                                   \
@@ -126,7 +125,7 @@ struct bctx {
 };
 static pthread_mutex_t clk = PTHREAD_MUTEX_INITIALIZER;
 static struct vec clm;
-static int is_loaded, ak_loaded;
+static int fw_loaded[2];
 static int errf(char *, size_t, const char *, ...)
 	__attribute__((format(printf, 3, 4)));
 static int
@@ -138,30 +137,24 @@ errf(char *e, size_t c, const char *f, ...)
 	return va_end(ap), e ? -1 : (die("%s", b), -1);
 }
 static void
-ensure_icon_services(void)
+load_fw(int ak)
 {
-	if (is_loaded)
+	static const char *const p[2] = {
+		"/System/Library/PrivateFrameworks/IconServices.framework/"
+		"IconServices",
+		"/System/Library/Frameworks/AppKit.framework/AppKit"
+	};
+	if (fw_loaded[ak])
 		return;
-	DIE(!dlopen("/System/Library/PrivateFrameworks/IconServices.framework/"
-	            "IconServices",
-	            RTLD_LAZY),
-	    "load IconServices failed");
-	is_loaded = 1;
-}
-static void
-ensure_appkit(void)
-{
-	if (ak_loaded)
-		return;
-	dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",
-	       RTLD_LAZY);
-	ak_loaded = 1;
+	if (!dlopen(p[ak], RTLD_LAZY) && !ak)
+		die("load IconServices failed");
+	fw_loaded[ak] = 1;
 }
 static id
 icls(const char *n)
 {
 	id c;
-	ensure_icon_services();
+	load_fw(0);
 	c = CLS(n);
 	return DIE(!c, "missing class: %s", n), c;
 }
@@ -368,7 +361,6 @@ repaint(const Bytes *old, CGImageRef img, const CGRect *tgt, const CGRect *bd,
 	double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
 	double k, px, py;
 	CGRect s, d, dr;
-	CGBitmapInfo bi;
 	DIE(!IBR(old->data, old->len, &h), "bad cache header");
 	o = (Bytes){ ecalloc(old->len, 1), old->len };
 	w = (int)(h.width * h.scale), ht = (int)(h.height * h.scale);
@@ -380,14 +372,19 @@ repaint(const Bytes *old, CGImageRef img, const CGRect *tgt, const CGRect *bd,
 	I(rnd, (px = round(px), py = round(py)));
 	I(pl, *pl = CGR(px, py, RW(s) * k, RH(s) * k));
 	memcpy(o.data, old->data, h.offset);
-	cs = CGColorSpaceCreateWithName(f16 ? kCGColorSpaceExtendedSRGB :
-	                                      kCGColorSpaceSRGB);
-	bi = kCGImageAlphaPremultipliedLast |
-	     (f16 ? kCGBitmapFloatComponents | kCGBitmapByteOrder16Host : 0);
-	cx = CGBitmapContextCreate(o.data + h.offset, (size_t)w, (size_t)ht,
-	                           f16 ? 16 : 8, (size_t)w * (f16 ? 8 : 4), cs,
-	                           bi);
-	I(cs, CGColorSpaceRelease(cs)), DIE(!cx, "bitmap context");
+	if (!f16)
+		cx = mak4_bitmap_ctx((size_t)w, (size_t)ht, 0,
+		                     o.data + h.offset);
+	else {
+		cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
+		cx = CGBitmapContextCreate(o.data + h.offset, (size_t)w,
+		                           (size_t)ht, 16, (size_t)w * 8, cs,
+		                           kCGImageAlphaPremultipliedLast |
+		                                   kCGBitmapFloatComponents |
+		                                   kCGBitmapByteOrder16Host);
+		I(cs, CGColorSpaceRelease(cs));
+	}
+	DIE(!cx, "bitmap context");
 	CGContextSetInterpolationQuality(cx, kCGInterpolationHigh);
 	dr = CGR(px - RX(s) * k, ht - py - (ih - RY(s)) * k, iw * k, ih * k);
 	CGContextDrawImage(cx, dr, img);
@@ -620,7 +617,7 @@ app_path(const char *arg, int req, char *o, size_t c)
 	if (!ST(arg)) {
 		if (!*arg || *arg == '/')
 			return DIE(req, "app not found: %s", arg);
-		ensure_appkit();
+		load_fw(1);
 		f = MSG1(id, mak4_ws(),
 		         "URLForApplicationWithBundleIdentifier:", id,
 		         STR(arg));
@@ -640,15 +637,16 @@ static id
 target_icon(const char *t, int st)
 {
 	id ic = nil, pr;
-	char a[PM], b[256];
+	char a[PM], b[256], *td;
 	if (EQ(t, "folder")) {
 		ic = NICON(STR("public.folder"), "initWithType:");
 		if (st) {
-			SN(a, "/tmp/foldericon-probe-XXXXXX");
-			SUP(ic, "digest"), DIE(!mkdtemp(a), "mkdtemp:");
-			pr = NICON(FURL(a), "initWithURL:");
-			SN(b, "%s", pr ? DTXT(MID(pr, "digest")) : ""),
-				rmdir(a);
+			SUP(ic, "digest");
+			DIE(!(td = mak4_mktemp(0, "foldericon-probe", 1)),
+			    "mkdtemp:");
+			pr = NICON(FURL(td), "initWithURL:");
+			SN(b, "%s", pr ? DTXT(MID(pr, "digest")) : "");
+			rmdir(td), free(td);
 			SN(a, "%s", DTXT(MID(ic, "digest")));
 			DIE(!*a || !EQ(a, b), "folder mismatch"),
 				MV(pr, "release");
