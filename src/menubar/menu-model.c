@@ -33,6 +33,9 @@
 #define CP CGRectContainsPoint
 #define SC mak4_menu_session_cancel
 #define S_ mak4_menu_session
+#define CLRP() (SET(S_.pendingView, 0), S_.pending = -1)
+#define NXM() \
+        (mak4_responds(S_.menu, "_nextMenu") ? MID(S_.menu, "_nextMenu") : 0)
 #define AXB(e, v, i)                                         \
         (mak4_weak_ivar_store((e), avo, (v)), *AXI(e) = (i), \
          (!(v) || (i) < 0) && WK(&qd) == (e) ? (void)UNQ() : (void)0)
@@ -65,10 +68,10 @@ reg(const char *sup, const char *px, const void *idp, const char *nm,
 		return Nil;
 	if (dz ? !mak4_class_ivar(t, "data", dz, de) :
 	         !mak4_class_ivar(t, "view", sizeof(id), "@") ||
-	                    !mak4_class_ivar(t, "index", sizeof(long), "q"))
+	                    !mak4_class_ivar(t, "index", sizeof(long), "q") ||
+	                    (class_setWeakIvarLayout(t, wk), 0))
 		return objc_disposeClassPair(t), Nil;
-	for (!dz ? class_setWeakIvarLayout(t, wk) : (void)0, i = 0; i < n;
-	     i++, p += strlen(p) + 1)
+	for (i = 0; i < n; i++, p += strlen(p) + 1)
 		if (!mak4_class_method(t, p, im[i], en ? en[i] : 0))
 			return objc_disposeClassPair(t), Nil;
 	objc_registerClassPair(t);
@@ -80,6 +83,7 @@ static void
 obj_void(id o, SEL s)
 {
 	Class c = object_getClass(o);
+	struct Mak4MenuView *vd = VD(o);
 	size_t i, n;
 	if (c == mc) {
 		struct Mak4MenuModel *d =
@@ -88,59 +92,61 @@ obj_void(id o, SEL s)
 			mak4_rel(d->entries[i].item),
 				mak4_rel(d->entries[i].source),
 				mak4_rel(d->entries[i].title);
-		free(d->entries), MSUPER(void, o, OC("NSObject"), s), ml--;
-	} else if (c == ic) {
-		mak4_weak_ivar_store(o, avo, 0),
-			MSUPER(void, o, OC("NSAccessibilityElement"), s), al--;
-	} else {
-		struct Mak4MenuView *d = VD(o);
-		if (d->attached)
-			MSG3(void, NSApp,
-			     "removeObserver:forKeyPath:context:", id, o, id,
-			     STR("mainMenu"), void *, &mkey),
-				d->attached = NO, d->calls->observer(-1);
-		for (i = 0, n = CNT(d->elements); i < n; i++)
-			AXB(AT(d->elements, i), 0, -1);
-		SET(d->elements, 0), SET(d->entries, 0);
-		s == SL("dealloc") ? (MSUPER(void, o, OC("NSView"), s), vl--) :
-				     0;
+		return free(d->entries), MSUPER(void, o, OC("NSObject"), s),
+		       (void)ml--;
 	}
+	if (c == ic)
+		return mak4_weak_ivar_store(o, avo, 0),
+		       MSUPER(void, o, OC("NSAccessibilityElement"), s),
+		       (void)al--;
+	if (vd->attached)
+		MSG3(void, NSApp, "removeObserver:forKeyPath:context:", id, o,
+		     id, STR("mainMenu"), void *, &mkey),
+			vd->attached = NO, vd->calls->observer(-1);
+	for (i = 0, n = CNT(vd->elements); i < n; i++)
+		AXB(AT(vd->elements, i), 0, -1);
+	SET(vd->elements, 0), SET(vd->entries, 0);
+	if (s == SL("dealloc"))
+		MSUPER(void, o, OC("NSView"), s), vl--;
 }
 id
 mak4_menu_model_create(id items, id (*src)(OBJ(NSMenuItem), int), id fn,
                        double st, double h)
 {
-	const IMP im[1] = { (IMP)obj_void };
 	const void *pl, *tx, *ln;
 	id m, it, ti, at;
 	struct Mak4MenuModel *s;
 	struct Mak4MenuEntry *e;
 	size_t i, n = CNT(items);
 	if (!mc)
-		mc = reg("NSObject", "MAK4MenuModel_", &mc, "dealloc\0", im, 0,
-		         1, sizeof(*s), "{Mak4MenuModel=^vQ}",
-		         &mak4_menu_model_offset);
+		mc = reg("NSObject", "MAK4MenuModel_", &mc, "dealloc\0",
+		         (const IMP[]){ (IMP)obj_void }, 0, 1, sizeof(*s),
+		         "{Mak4MenuModel=^vQ}", &mak4_menu_model_offset);
 	if (!mc || !(m = MID((id)mc, "alloc")) ||
 	    (ml++, !(m = MID(m, "init"))))
 		return 0;
-	MID(m, "autorelease"),
-		s = (void *)((char *)m + mak4_menu_model_offset);
+	mak4_ar(m), s = (void *)((char *)m + mak4_menu_model_offset);
 	if (n && !(s->entries = calloc(n, sizeof(*e))))
 		return 0;
 	at = fn ? MSG2(id, CLS("NSDictionary"),
 	               "dictionaryWithObject:forKey:", id, fn, id,
 	               (id)kCTFontAttributeName) :
-	          MC("NSDictionary", "dictionary");
+	          mak4_dict();
 	for (i = 0; i < n; i++) {
 		if (MB((it = AT(items, i)), "isHidden"))
 			continue;
 		ti = src(it, !s->count), e = &s->entries[s->count++];
 		pl = mak4_kind(ti, "NSAttributedString") ? MID(ti, "string") :
 		                                           ti;
-		pl = pl ? pl : CFSTR(""), e->item = (id)CFRetain(it);
-		e->source = ti ? (id)CFRetain(ti) : 0;
-		e->title = (id)CFStringCreateCopy(0, pl);
-		tx = CFAttributedStringCreate(0, pl, (CFDictionaryRef)at);
+		e->item = (id)CFRetain(it),
+		e->source = ti ? (id)CFRetain(ti) : 0,
+		e->title = pl ? (id)CFStringCreateCopy(0, pl) :
+		                (id)CFStringCreateWithCString(
+					0, "", kCFStringEncodingUTF8);
+		tx = e->title ?
+		             CFAttributedStringCreate(0, (CFStringRef)e->title,
+		                                      (CFDictionaryRef)at) :
+		             0;
 		ln = tx ? CTLineCreateWithAttributedString(tx) : 0;
 		if (mak4_rel((id)tx), !ln)
 			return 0;
@@ -184,12 +190,12 @@ ax_bool(id el, SEL s)
 	dispatch_group_enter(mak4_calls());
 	mak4_menu_defer(^{
 	  id c, cv;
-	  long ci;
 	  if (tok == gen && (c = objc_loadWeakRetained(&qd)))
 		  objc_storeWeak(&qd, 0),
-			  cv = AXO(c), ci = *AXI(c),
-			  EN(VE(cv, ci)) ? VD(cv)->calls->open(cv, ci) :
-					   (void)0,
+			  cv = AXO(c),
+			  EN(VE(cv, *AXI(c))) ?
+				  VD(cv)->calls->open(cv, *AXI(c)) :
+				  (void)0,
 			  CFRelease(c);
 	  dispatch_group_leave(mak4_calls());
 	});
@@ -241,29 +247,28 @@ v_adopt(id v, SEL sel, id m)
 			el = MME(p, j)->item == MME(m, i)->item ? AT(els, j) :
 			                                          0;
 		if (!el) {
-			ic = ic ? ic :
-			          reg("NSAccessibilityElement", "MAK4MenuAX_",
-			              &ic, axn, axi, 0, 11, 0, 0, 0);
+			if (!ic)
+				ic = reg("NSAccessibilityElement",
+				         "MAK4MenuAX_", &ic, axn, axi, 0, 11,
+				         0, 0, 0);
 			if (!ic || !(el = MID((id)ic, "alloc")) ||
 			    (al++, !(el = MID(el, "init"))))
 				mak4_raise(NSMallocException,
 				           "Cannot create menu accessibility "
 				           "items");
-			el = MID(el, "autorelease");
+			mak4_ar(el);
 		}
 		AXB(el, v, (long)i), mak4_add(up, el);
 	}
-	for (j = 0; j < cnt; j++) {
-		for (i = 0; i < n && MME(m, i)->item != MME(p, j)->item; i++)
-			;
-		i == n ? AXB(AT(els, j), v, -1) : (void)0;
-	}
+	for (j = 0; j < cnt; j++)
+		if (!mak4_has(up, (el = AT(els, j))))
+			AXB(el, v, -1);
 	SET(d->elements, up);
 fin:
 	SET(d->entries, m);
-	chg ? NSAccessibilityPostNotification(
-		      v, NSAccessibilityLayoutChangedNotification) :
-	      (void)0;
+	if (chg)
+		NSAccessibilityPostNotification(
+			v, NSAccessibilityLayoutChangedNotification);
 }
 static id
 v_hit(id v, SEL sel, CGPoint pt)
@@ -310,12 +315,12 @@ mak4_menu_view_create(CGRect f, const struct Mak4MenuViewCalls *c)
 	if (!vc || !(v = MID((id)vc, "alloc")) ||
 	    (vl++, !(v = MSG1(id, v, "initWithFrame:", CGRect, f))))
 		return 0;
-	d = VD(v), d->calls = c, d->attached = YES;
-	MV1(v, "setAccessibilityRole:", id, NSAccessibilityGroupRole);
-	MV1(v, "setAccessibilityLabel:", id, STR("mak4 application menus"));
+	d = VD(v), d->calls = c, d->attached = YES,
+	MV1(v, "setAccessibilityRole:", id, NSAccessibilityGroupRole),
+	MV1(v, "setAccessibilityLabel:", id, STR("mak4 application menus")),
 	MSG4(void, NSApp, "addObserver:forKeyPath:options:context:", id, v, id,
 	     STR("mainMenu"), size_t, 0, void *, &mkey);
-	return c->observer(1), MID(v, "autorelease");
+	return c->observer(1), mak4_ar(v);
 }
 int
 mak4_menu_model_clear(void)
@@ -325,7 +330,8 @@ mak4_menu_model_clear(void)
 	if (ml || vl || al)
 		return 0;
 	for (i = 0; i < 3; i++)
-		*cs[i] ? (objc_disposeClassPair(*cs[i]), *cs[i] = Nil) : 0;
+		if (*cs[i])
+			objc_disposeClassPair(*cs[i]), *cs[i] = Nil;
 	return UNQ(),
 	       mak4_menu_model_offset = mak4_menu_view_offset = avo = aio = 0,
 	       1;
@@ -337,7 +343,8 @@ mak4_menu_session_cancel(int w)
 		"otherEventWithType:location:modifierFlags:timestamp:"
 		"windowNumber:context:subtype:data1:data2:";
 	id ev;
-	w ? (SET(S_.pendingView, 0), S_.pending = -1) : 0;
+	if (w)
+		CLRP();
 	if (!S_.menu || (S_.calls->cancel(S_.menu), S_.woken))
 		return;
 	ev = ((FEv)objc_msgSend)(CLS("NSEvent"), SL(es), 15, CGPointZero, 0, 0,
@@ -348,7 +355,8 @@ void
 mak4_menu_session_present(id p, id s, id m)
 {
 	SET(S_.popup, p), SET(S_.sourceMenu, s), SET(S_.menu, m);
-	!m ? SET(S_.tracker, 0) : (void)0;
+	if (!m)
+		SET(S_.tracker, 0);
 }
 void
 mak4_menu_session_track(id t)
@@ -371,21 +379,21 @@ fin(struct Op *o)
 		S_.closedIndex = o->i, S_.closedAt = mak4_uptime();
 	if (S_.woken) {
 		for (S_.woken = 0, oth = mak4_arr();
-		     (ev = MSG4(id, NSApp, ns, unsigned long long,
-		                (1ULL << 15), id, 0, id,
-		                (id)kCFRunLoopDefaultMode, BOOL, YES));)
+		     (ev = MSG4(id, NSApp, ns, unsigned long long, 1ULL << 15,
+		                id, 0, id, (id)kCFRunLoopDefaultMode, BOOL,
+		                YES));)
 			if (MSG(short, ev, "subtype") != 0x4d35 ||
 			    ML(ev, "data1") != (long)&S_)
 				mak4_add(oth, ev);
-		for (i = CNT(oth); i > 0; i--)
-			MV2(NSApp, "postEvent:atStart:", id, AT(oth, i - 1),
-			    BOOL, YES);
+		for (i = CNT(oth); i--;)
+			MV2(NSApp, "postEvent:atStart:", id, AT(oth, i), BOOL,
+			    YES);
 	}
 	mak4_menu_session_present(0, 0, 0), SET(S_.view, 0), S_.index = -1;
-	!o->ok ? (SET(S_.pendingView, 0), S_.pending = -1) : 0;
-	!VAL(S_.pendingView, S_.pending) ?
-		(mak4_popup_hold_end(1), S_.calls->publish()) :
-		(void)0;
+	if (!o->ok)
+		CLRP();
+	if (!VAL(S_.pendingView, S_.pending))
+		mak4_popup_hold_end(1), S_.calls->publish();
 	CFRelease(o->v);
 }
 static void
@@ -408,12 +416,11 @@ mak4_menu_session_open(id v, long i, const struct Mak4MenuSessionCalls *c)
 		               (void)0;
 	for (S_.calls = c, cur = (id)CFRetain(v); VAL(cur, i);)
 		SET(S_.view, cur),
-			S_.index = i, SET(S_.pendingView, 0), S_.pending = -1,
-			S_.openedAt = mak4_uptime(), trk1(cur, i, c),
-			nx = S_.pendingView, S_.pendingView = 0,
-			i = S_.pending, S_.pending = -1, CFRelease(cur),
-			cur = nx;
-	SET(S_.pendingView, 0), S_.pending = -1, mak4_popup_hold_end(1);
+			S_.index = i, CLRP(), S_.openedAt = mak4_uptime(),
+			trk1(cur, i, c), nx = S_.pendingView,
+			S_.pendingView = 0, i = S_.pending, S_.pending = -1,
+			CFRelease(cur), cur = nx;
+	CLRP(), mak4_popup_hold_end(1);
 }
 int
 mak4_menu_session_selected(id v, long i)
@@ -433,10 +440,10 @@ owns(id tr)
 	id im;
 	if (!S_.view || !S_.menu || !tr)
 		return 0;
-	if (tr == S_.tracker)
-		return 1;
-	rt = class_getInstanceVariable(object_getClass(tr), "_rootMenu");
-	return (rt && ivar_getTypeEncoding(rt)[0] == '@' &&
+	return tr == S_.tracker ||
+	       ((rt = class_getInstanceVariable(object_getClass(tr),
+	                                        "_rootMenu")) &&
+	        ivar_getTypeEncoding(rt)[0] == '@' &&
 	        object_getIvar(tr, rt) == S_.menu) ||
 	       (mak4_responds(tr, "_firstContextualImpl") &&
 	        mak4_responds((im = MID(tr, "_firstContextualImpl")),
@@ -446,20 +453,17 @@ owns(id tr)
 static void
 in_beg(id tr)
 {
-	owns(tr) ? SET(S_.tracker, tr) : (void)0;
+	if (owns(tr))
+		SET(S_.tracker, tr);
 }
 static int
 in_can(id m)
 {
-	id nxm = (S_.menu && mak4_responds(S_.menu, "_nextMenu")) ?
-	                 MID(S_.menu, "_nextMenu") :
-	                 0;
-	return m != S_.menu &&
-	                       !(S_.menu &&
-	                         (m == nxm || m == MID(NSApp, "mainMenu"))) &&
-	                       !mak4_popup_menu_owns(S_.popup, m) ?
-	               0 :
-	               (SC(0), 1);
+	if (m != S_.menu &&
+	    !(S_.menu && (m == NXM() || m == MID(NSApp, "mainMenu"))) &&
+	    !mak4_popup_menu_owns(S_.popup, m))
+		return 0;
+	return SC(0), 1;
 }
 static int
 pe(id tr, id ev, int dn)
@@ -468,7 +472,7 @@ pe(id tr, id ev, int dn)
 	const struct mak4_menu_source *src = 0, *v0;
 	CGPoint pt, lp, g;
 	CGEventRef cg;
-	CGRect f;
+	CGRect f, r;
 	double band;
 	id v = 0, w, sc, c;
 	long idx = -1;
@@ -498,8 +502,8 @@ pe(id tr, id ev, int dn)
 	for (i = 0; v && lp.y >= 0 && lp.y < st.height && idx < 0 &&
 	            i < MMC(st.model);
 	     i++)
-		if (lp.x >= CGRectGetMinX(MME(st.model, i)->rect) &&
-		    lp.x < CGRectGetMaxX(MME(st.model, i)->rect))
+		if (r = MME(st.model, i)->rect,
+		    lp.x >= r.origin.x && lp.x < r.origin.x + r.size.width)
 			idx = (long)i;
 	if (EN(VE(v, idx)))
 		return dn ? (VD(v)->calls->press(v, idx, MD(ev, "timestamp")),
@@ -527,23 +531,18 @@ static int
 in_key(id tr, id ev)
 {
 	unsigned short cd = MSG(unsigned short, ev, "keyCode");
-	id sel, m, kw, fr, nxm;
+	id sel, m, nxm;
 	long tot, stp, nx, k;
 	int rt = cd == 124;
-	if (!owns(tr) || (cd != 123 && cd != 124))
+	if (!owns(tr) || (cd != 123 && cd != 124) ||
+	    mak4_kind(MID(MID(NSApp, "keyWindow"), "firstResponder"),
+	              "NSText"))
 		return 0;
-	kw = MID(NSApp, "keyWindow"), fr = kw ? MID(kw, "firstResponder") : 0;
-	if (fr && mak4_kind(fr, "NSText"))
-		return 0;
-	sel = MID(S_.menu, "highlightedItem");
-	nxm = (S_.menu && mak4_responds(S_.menu, "_nextMenu")) ?
-	              MID(S_.menu, "_nextMenu") :
-	              0;
-	if (!sel && nxm)
-		sel = MID(nxm, "highlightedItem");
-	if ((sel && MID(sel, "view")) || (rt && sel && MID(sel, "submenu")) ||
-	    (!rt && (MID(S_.menu, "attachedMenu") ||
-	             (nxm && MID(nxm, "attachedMenu")))) ||
+	nxm = NXM(), sel = MID(S_.menu, "highlightedItem"),
+	sel = sel ? sel : MID(nxm, "highlightedItem");
+	if (MID(sel, "view") || (rt && MID(sel, "submenu")) ||
+	    (!rt &&
+	     (MID(S_.menu, "attachedMenu") || MID(nxm, "attachedMenu"))) ||
 	    !(tot = (long)MMC((m = VD(S_.view)->entries))))
 		return 0;
 	stp = (ML(NSApp, "userInterfaceLayoutDirection") == 1) ^ rt ? 1 : -1;

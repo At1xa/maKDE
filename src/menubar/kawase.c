@@ -102,24 +102,24 @@ static const char qnames[] =
 	"2CA6Render6Filter9apply_dodEPKNS0_5LayerERNS_4RectE\0";
 static const char shaders[] =
 	"#include <metal_stdlib>\nusing namespace metal;\n#define F4 float4"
-	"\n#define F2 float2\n#define T2 texture2d<float>\n#define X consta"
-	"nt\n#define A V i[[stage_in]],T2 t[[texture(0)]]\n#define B X U&u["
-	"[buffer(0)]]\n#define C X K&c[[buffer(1)]]\nstruct V{F4 p[[positio"
-	"n]];F2 u;};struct R{F2 o,s;};struct U{F2 h;float f;F2 a,b;};struct"
-	" K{float4x4 m;F4 k;F2 a,b;int2 o;uint x,n,z;};\nvertex V fill(uint"
-	" i[[vertex_id]],X R&r[[buffer(0)]]){F2 q=F2((i<<1)&2,i&2);return{F"
-	"4(q*2-1,0,1),r.o+F2(q.x,1-q.y)*r.s};}\nF4 at(T2 t,F2 u,F2 a,F2 b){"
-	"constexpr sampler s(filter::linear,address::clamp_to_edge);return "
-	"t.sample(s,clamp(u,a,b));}\n#define S(v) at(t,(v),u.a,u.b)\nfragme"
-	"nt F4 down(A,B){F2 h=u.h*u.f,g=F2(h.x,-h.y);return(S(i.u)*4+S(i.u-"
-	"h)+S(i.u+h)+S(i.u+g)+S(i.u-g))/8;}\nF4 upf(F2 v,T2 t,X U&u){F2 h="
-	"u.h*u"
-	".f;return(S(v+F2(-h.x*2,0))+S(v+F2(-h.x,h.y))*2+S(v+F2(0,h.y*2))+S"
-	"(v+F2(h.x,h.y))*2+S(v+F2(h.x*2,0))+S(v+F2(h.x,-h.y))*2+S(v+F2(0,-h"
-	".y*2))+S(v+F2(-h.x,-h.y))*2)/12;}\nfragment F4 up(A,B){return upf("
-	"i.u,t,u);}\nfragment F4 last(A,T2 n[[texture(1)]],B,C){F4 p=upf(i."
-	"u,t,u);if(c.x)p=c.m*p+c.k;if(c.n){if(c.z)p=saturate(p);p.rgb+=n.re"
-	"ad(uint2((int2(floor(i.p.xy))+c.o)&255)).r;}return p;}\n";
+	"\n#define H4 half4\n#define F2 float2\n#define T2 texture2d<half>\n"
+	"#define X constant\n#define A V i[[stage_in]],T2 t[[texture(0)]]\n"
+	"#define B X U&u[[buffer(0)]]\n#define C X K&c[[buffer(1)]]\nstruct "
+	"V{F4 p[[position]];F2 u;};struct R{F2 o,s;};struct U{F2 h;float f;F2"
+	" a,b;};struct K{float4x4 m;F4 k;F2 a,b;int2 o;uint x,n,z;};\nvertex "
+	"V fill(uint i[[vertex_id]],X R&r[[buffer(0)]]){F2 q=F2((i<<1)&2,i&2)"
+	";return{F4(q*2-1,0,1),r.o+F2(q.x,1-q.y)*r.s};}\nH4 at(T2 t,F2 u,F2 a"
+	",F2 b){constexpr sampler s(filter::linear,address::clamp_to_edge);re"
+	"turn t.sample(s,clamp(u,a,b));}\n#define S(v) at(t,(v),u.a,u.b)\n"
+	"fragment H4 down(A,B){F2 h=u.h*u.f,g=F2(h.x,-h.y);return(S(i.u)*4.0h"
+	"+S(i.u-h)+S(i.u+h)+S(i.u+g)+S(i.u-g))/8.0h;}\nH4 upf(F2 v,T2 t,X U&u"
+	"){F2 h=u.h*u.f;return(S(v+F2(-h.x*2,0))+S(v+F2(-h.x,h.y))*2.0h+S(v+F"
+	"2(0,h.y*2))+S(v+F2(h.x,h.y))*2.0h+S(v+F2(h.x*2,0))+S(v+F2(h.x,-h.y))"
+	"*2.0h+S(v+F2(0,-h.y*2))+S(v+F2(-h.x,-h.y))*2.0h)/12.0h;}\nfragment H"
+	"4 up(A,B){return upf(i.u,t,u);}\nfragment H4 last(A,T2 n[[texture(1)"
+	"]],B,C){H4 p=upf(i.u,t,u);if(c.x)p=H4(c.m*F4(p)+c.k);if(c.n){if(c.z)"
+	"p=saturate(p);p.rgb+=n.read(uint2((int2(floor(i.p.xy))+c.o)&255)).r;"
+	"}return p;}\n";
 static const uint32_t pro[16] = {
 	0xd503237f, 0xd104c3ff, 0x6d0c2beb, 0x6d0d23e9, 0xd503237f, 0x6dbd23e9,
 	0xa9014ff4, 0xa9027bfd, 0xd503237f, 0xd105c3ff, 0x6d1023e9, 0xa9116ffc,
@@ -176,7 +176,7 @@ static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER,
 		       glk = PTHREAD_MUTEX_INITIALIZER,
 		       llk = PTHREAD_MUTEX_INITIALIZER;
 static char calls[64][160], reqp[PATH_MAX], assets[PATH_MAX], lastid[128];
-static size_t cn, nc, npl, nns, nlc;
+static size_t cn, nc, npl, nns, nlc, nenc;
 static uint64_t bdf[32];
 static unsigned bdn;
 static pthread_key_t lockey;
@@ -185,7 +185,6 @@ static struct {
 	ptrdiff_t off;
 	int has;
 } enc_iv[4];
-static size_t nenc;
 static struct Local *locs;
 static dispatch_source_t rsrc;
 static dispatch_queue_t rque;
@@ -234,9 +233,10 @@ qinit(void *u)
 		return;
 	for (cp = (const char *)(h + 1), en = cp + h->sizeofcmds, i = 0;
 	     i < h->ncmds; i++, cp += c->cmdsize) {
+		size_t rem = (size_t)(en - cp);
 		c = (const void *)cp;
-		if ((size_t)(en - cp) < sizeof(*c) ||
-		    c->cmdsize < sizeof(*c) || c->cmdsize > (size_t)(en - cp))
+		if (rem < sizeof(*c) || c->cmdsize < sizeof(*c) ||
+		    c->cmdsize > rem)
 			return;
 		if (c->cmd == LC_SYMTAB && c->cmdsize >= sizeof(*sy))
 			sy = (const void *)c;
@@ -304,7 +304,8 @@ qinit(void *u)
 		if (!(rsite[k] = r) || r == (uintptr_t)-1)
 			return;
 	}
-	pthread_key_create(&lockey, 0) ? abort() : (void)0;
+	if (pthread_key_create(&lockey, 0))
+		abort();
 	for (k = 0, qp = hnames; k < 20; k++, qp += strlen(qp) + 1)
 		hs[k] = sel_registerName(qp);
 	memcpy(qa, qs, sizeof(qa)), qa[10] += 16, qa[11] += 16,
@@ -321,11 +322,25 @@ newtex(id dev, U fmt, U w, U h, U u, int p)
 	       p ? MV1(d, "setStorageMode:", U, 2) : (void)0,
 	       MSG1(id, dev, "newTextureWithDescriptor:", id, d);
 }
+static id
+mk_rp(id *att, id tex)
+{
+	id rp = MC("MTLRenderPassDescriptor", "new"), a0;
+	if (!rp)
+		return 0;
+	a0 = H1(id, H0(id, rp, 1), 2, U, 0), *att = a0 ? (id)CFRetain(a0) : 0;
+	H1(void, a0, 7, U, 1);
+	if (tex)
+		H1(void, a0, 5, id, tex), H1(void, a0, 6, U, 0);
+	else
+		MV1(a0, "setClearColor:", MClr, ((MClr){ 0, 0, 0, 0 }));
+	return rp;
+}
 static void
 cleantex(struct Lvl *s, int n)
 {
-	while (n > 0)
-		n--, mak4_rel(s->tex[n]), mak4_rel(s->rp_att[n]),
+	while (n-- > 0)
+		mak4_rel(s->tex[n]), mak4_rel(s->rp_att[n]),
 			mak4_rel(s->rp[n]);
 	mak4_rel(s->drp_att), mak4_rel(s->drp);
 }
@@ -335,58 +350,62 @@ purge_lc(void)
 	struct Lvl *ev = 0;
 	size_t n;
 	LK(llk), LK(glk);
-	n = nlc;
-	if (n && (ev = malloc(n * sizeof(*ev))))
+	if ((n = nlc) && (ev = malloc(n * sizeof(*ev))))
 		memcpy(ev, lc, n * sizeof(*ev)), nlc = 0;
 	UL(glk), UL(llk);
 	if (!ev)
 		return;
-	ENT;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
-	               MQ, ^{
-			 size_t i;
-			 for (i = 0; i < n; i++)
-				 cleantex(&ev[i], ev[i].it);
-			 free(ev), LV;
-		       });
+	ENT, dispatch_after(
+		     dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), MQ,
+		     ^{
+		       size_t i;
+		       for (i = 0; i < n; i++)
+			       cleantex(&ev[i], ev[i].it);
+		       free(ev), LV;
+		     });
 }
 static int
 buf_busy(id bf)
 {
 	Class c = object_getClass(bf);
-	size_t i;
+	size_t i, n = __atomic_load_n(&nenc, __ATOMIC_ACQUIRE);
 	ptrdiff_t off = 0;
 	int has = 0;
 	Ivar iv;
 	const char *te;
+	for (i = 0; i < n; i++)
+		if (enc_iv[i].cls == c)
+			return enc_iv[i].has &&
+			       *(id const *)((const char *)bf +
+			                     enc_iv[i].off) != nil;
 	LK(glk);
 	for (i = 0; i < nenc; i++)
-		if (enc_iv[i].cls == c)
-			return has = enc_iv[i].has, off = enc_iv[i].off,
-			       UL(glk),
-			       has && *(id const *)((const char *)bf + off) !=
-			                       nil;
-	iv = class_getInstanceVariable(c, "_currentCommandEncoder");
-	te = iv ? ivar_getTypeEncoding(iv) : 0;
-	has = iv && (!te || te[0] == '@' || te[0] == '^');
+		if (enc_iv[i].cls == c) {
+			has = enc_iv[i].has, off = enc_iv[i].off;
+			goto ul;
+		}
+	iv = class_getInstanceVariable(c, "_currentCommandEncoder"),
+	te = iv ? ivar_getTypeEncoding(iv) : 0,
+	has = iv && (!te || te[0] == '@' || te[0] == '^'),
 	off = has ? ivar_getOffset(iv) : 0;
 	if (nenc < 4)
 		enc_iv[nenc].cls = c, enc_iv[nenc].off = off,
-		enc_iv[nenc].has = has, nenc++;
+		enc_iv[nenc].has = has,
+		__atomic_store_n(&nenc, nenc + 1, __ATOMIC_RELEASE);
+ul:
 	return UL(glk), has && *(id const *)((const char *)bf + off) != nil;
 }
 static void
-scale_dilate(const int in[4], int iw, int ih, int ow, int oh, double pad,
+scale_dilate(const int in[4], const int is[2], const int os[2], double pad,
              int out[4])
 {
-	double sx = (double)ow / iw, sy = (double)oh / ih;
-	int x0 = MX(0, (int)floor(in[0] * sx - pad)),
-	    y0 = MX(0, (int)floor(in[1] * sy - pad)),
-	    x1 = MN(ow, (int)ceil((in[0] + in[2]) * sx + pad)),
-	    y1 = MN(oh, (int)ceil((in[1] + in[3]) * sy + pad));
-	x0 = MN(x0, ow - 1), y0 = MN(y0, oh - 1);
-	out[0] = x0, out[1] = y0;
-	out[2] = MX(1, x1 - x0), out[3] = MX(1, y1 - y0);
+	double sx = (double)os[0] / is[0], sy = (double)os[1] / is[1];
+	int x0 = MN(MX(0, (int)floor(in[0] * sx - pad)), os[0] - 1),
+	    y0 = MN(MX(0, (int)floor(in[1] * sy - pad)), os[1] - 1),
+	    x1 = MN(os[0], (int)ceil((in[0] + in[2]) * sx + pad)),
+	    y1 = MN(os[1], (int)ceil((in[1] + in[3]) * sy + pad));
+	out[0] = x0, out[1] = y0, out[2] = MX(1, x1 - x0),
+	out[3] = MX(1, y1 - y0);
 }
 static void
 defer_free(id buf, struct Lvl *ev)
@@ -410,20 +429,17 @@ get_pso(id dv, U fmt, int lim)
 		return 0;
 	ix = npl++, pl[ix].dev = dv, pl[ix].fmt = fmt, pl[ix].fail = 1,
 	pl[ix].lim = lim;
-	if ((lib = MSG3(id, dv, "newLibraryWithSource:options:error:", id,
-	                STR(shaders), id, 0, id *, 0))) {
-		for (vf = NF("fill"), pl[ix].fail = 0, k = 0; k < 3; k++)
-			pd = MC("MTLRenderPipelineDescriptor", "new"),
-			ff = NF(pn[k]), MV1(pd, "setVertexFunction:", id, vf),
-			MV1(pd, "setFragmentFunction:", id, ff),
-			MV1(H1(id, H0(id, pd, 1), 2, U, 0),
-			    "setPixelFormat:", U, fmt),
-			pl[ix].pso[k] = MSG2(id, dv, np, id, pd, id *, 0),
-			mak4_rel(ff), mak4_rel(pd),
-			pl[ix].fail |= !pl[ix].pso[k];
-		mak4_rel(vf), mak4_rel(lib);
-	}
-	return pl[ix].fail ? 0 : pl[ix].pso;
+	if (!(lib = MSG3(id, dv, "newLibraryWithSource:options:error:", id,
+	                 STR(shaders), id, 0, id *, 0)))
+		return 0;
+	for (vf = NF("fill"), pl[ix].fail = 0, k = 0; k < 3; k++)
+		pd = MC("MTLRenderPipelineDescriptor", "new"), ff = NF(pn[k]),
+		MV1(pd, "setVertexFunction:", id, vf),
+		MV1(pd, "setFragmentFunction:", id, ff),
+		MV1(H1(id, H0(id, pd, 1), 2, U, 0), "setPixelFormat:", U, fmt),
+		pl[ix].pso[k] = MSG2(id, dv, np, id, pd, id *, 0),
+		mak4_rel(ff), mak4_rel(pd), pl[ix].fail |= !pl[ix].pso[k];
+	return mak4_rel(vf), mak4_rel(lib), pl[ix].fail ? 0 : pl[ix].pso;
 }
 static void
 pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
@@ -437,12 +453,10 @@ pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
 		hx = .5f / fw, hy = .5f / fh;
 		ub[0] = hx, ub[1] = hy, ub[2] = off, ub[3] = 0;
 		ub[4] = hx, ub[5] = hy, ub[6] = (us[0] - .5f) / fw,
-		ub[7] = (us[1] - .5f) / fh;
-		u = ub;
+		ub[7] = (us[1] - .5f) / fh, u = ub;
 	}
 	if (to)
-		H1(void, a, 5, id, to);
-	H1(void, a, 6, U, la);
+		H1(void, a, 5, id, to), H1(void, a, 6, U, la);
 	e = H1(id, buf, 8, id, rp);
 	if (to)
 		H1(void, a, 5, id, 0);
@@ -450,8 +464,10 @@ pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
 	H1(void, e, 10, MVp, ((MVp){ tx, ty, ts[0], ts[1], 0, 1 }));
 	H3(void, e, 11, const void *, uv, U, 16, U, 0);
 	H3(void, e, 12, const void *, u, U, 32, U, 0);
-	col ? H3(void, e, 12, const void *, col, U, 128, U, 1) : (void)0;
-	nt ? H2(void, e, 13, id, nt, U, 1) : (void)0;
+	if (col)
+		H3(void, e, 12, const void *, col, U, 128, U, 1);
+	if (nt)
+		H2(void, e, 13, id, nt, U, 1);
 	H3(void, e, 14, U, 3, U, 0, U, 3), H0(void, e, 15);
 }
 static void *
@@ -473,14 +489,14 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 	U fmt = 0, dfmt = 0, la = 0;
 	float r[4], u0[8], sw = td[0], sh = td[1], off, sw0, sh0;
 	double cd, vv, sv;
-	uint32_t a[344], x[34], v, rn = 344, *df = 0, f;
+	uint32_t x[34], v, *df = 0, f;
 	int32_t wd;
 	uint16_t m0;
 	size_t ix, old = (size_t)-1, onq = 0;
 	int val = L(cfg.strength), ns0 = half_res ? 0 : L(cfg.noise), sz[5][2],
-	    uq[5][4], dq[5][4], it, lim, x0, y0, x1, y1, w, h, lw, lh, d2[2],
-	    dtd[2], rw, rh, oc[4], c[4], q[4], bx0[4], i, k, j, fw, fh, tx = 0,
-	    ty = 0, direct = 0;
+	    uq[5][4], dq[5][4], it, lim = 0, x0, y0, x1, y1, w, h, lw, lh,
+	    d2[2], dtd[2], rw, rh, oc[4], c[4], q[4], bx0[4], i, k, j, fw, fh,
+	    tx = 0, ty = 0, direct = 0, use_last, rj;
 	uint64_t gs, shp;
 	*did_dir = 0;
 	if ((l->rf = !sr || !ds || !(rat > 0) || !isfinite(rat) ? "no source" :
@@ -495,20 +511,10 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 	lh = MX(1, (int)lround((h = y1 - y0) / rat)), dv = H0(id, sr, 16);
 	if ((l->rf = x1 <= x0 || y1 <= y0  ? "outside destination" :
 	             !(bf = FO(cx, 0xf58)) ? "no command buffer" :
+	             lw + 63 > 16384 || lh + 63 > 16384 ?
+	                                     "past texture limit" :
 	                                     0))
 		return 0;
-	LK(glk);
-	for (lim = 0, ix = 0; ix < npl; ix++)
-		if (pl[ix].dev == dv && pl[ix].lim) {
-			lim = pl[ix].lim;
-			break;
-		}
-	UL(glk);
-	if (!lim)
-		lim = MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 :
-		                                                      8192;
-	if (lw + 63 > lim || lh + 63 > lim)
-		return l->rf = "past texture limit", (void *)0;
 	oc[0] = c[0] = x0, oc[1] = c[1] = y0, oc[2] = c[2] = w,
 	oc[3] = c[3] = h;
 	if ((gs = FLD(cx, 0x2d8)) && (shp = FLD(gs, 8)))
@@ -519,39 +525,45 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 					       (c[2] = c[3] = 1);
 	dtex = can_dir ? FO(ds, 0xb0) : 0;
 	if (can_dir) {
-		if (!dtex)
-			ADD(st.dir_rej[4], 1);
-		else if ((*(const uint32_t *)((const char *)ds + 0x98) &
-		          0x3eu) != 0)
-			ADD(st.dir_rej[5], 1);
-		else if ((*(const uint16_t *)((const char *)ds + 0x12c) &
-		          0x300u) != 0 ||
-		         (*(const uint16_t *)((const char *)ds + 0x12c) &
-		          0xfu) != 1)
-			ADD(st.dir_rej[6], 1);
-		else {
-			TD(dtex, dtd);
-			tx = c[0] - d[0], ty = c[1] - d[1];
-			if (tx >= 0 && ty >= 0 && tx + c[2] <= dtd[0] &&
-			    ty + c[3] <= dtd[1])
-				direct = 1;
-			else
-				ADD(st.dir_rej[7], 1);
-		}
+		uint16_t dflags =
+			*(const uint16_t *)((const char *)ds + 0x12c);
+		rj = !dtex ? 4 :
+		     (*(const uint32_t *)((const char *)ds + 0x98) & 0x3eu) ?
+		             5 :
+		     (dflags & 0x300u) || (dflags & 0xfu) != 1 ?
+		             6 :
+		             (TD(dtex, dtd), tx = c[0] - d[0],
+		              ty = c[1] - d[1],
+		              tx >= 0 && ty >= 0 && tx + c[2] <= dtd[0] &&
+		                              ty + c[3] <= dtd[1] ?
+		                      -1 :
+		                      7);
+		if (rj >= 0)
+			ADD(st.dir_rej[rj], 1);
+		else
+			direct = 1;
 	}
-	LK(llk);
+	LK(llk), LK(glk);
+	for (ix = 0; ix < npl && !(pl[ix].dev == dv && pl[ix].lim); ix++)
+		;
+	lim = ix < npl ?
+	              pl[ix].lim :
+	              (MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 :
+	                                                               8192);
+	if (lw + 63 > lim || lh + 63 > lim)
+		goto fail_lim;
 	if (direct) {
-		fmt = H0(U, sr, 17);
-		dfmt = H0(U, dtex, 17);
-		LK(glk);
+		fmt = H0(U, sr, 17), dfmt = H0(U, dtex, 17);
 		pso = get_pso(dv, fmt, lim);
 		lpso = pso ? (dfmt == fmt ? pso : get_pso(dv, dfmt, lim)) : 0;
 		if (!pso || !lpso)
-			ADD(st.dir_rej[8], 1), UL(glk), direct = 0;
+			ADD(st.dir_rej[8], 1), direct = 0;
+		else
+			tg = dtex;
 	}
 	if (!direct) {
-		out = create_fn(cx, 1, oc, fl, 0),
-		tg = out ? FO(out, 0xb0) : 0;
+		UL(glk), out = create_fn(cx, 1, oc, fl, 0),
+			 tg = out ? FO(out, 0xb0) : 0;
 		fmt = dfmt = tg ? H0(U, tg, 17) : 0;
 		if (tg)
 			TD(tg, d2);
@@ -559,10 +571,7 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		pso = lpso = tg ? get_pso(dv, fmt, lim) : 0;
 		if (!pso || d2[0] < w || d2[1] < h)
 			goto fail_ul;
-	} else
-		tg = dtex;
-	if (it > 4)
-		goto fail_ul;
+	}
 	cq = (void *)H0(id, bf, 18), rw = (lw + 63) & ~63,
 	rh = (lh + 63) & ~63;
 	for (ix = 0; ix < nlc; ix++)
@@ -579,31 +588,22 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		goto fail_ul;
 	ADD(st.lv, 1), lv0 = (struct Lvl){ cq,    fmt,   rw,    rh, it,
 	                                   { 0 }, { 0 }, { 0 }, 0,  0 };
-	for (k = 1; k <= it; k++) {
-		id a0;
+	for (k = 1; k <= it; k++)
 		if (!(lv0.tex[k - 1] = newtex(dv, fmt, (U)(rw >> k),
 		                              (U)(rh >> k), 5, 1)) ||
-		    !(lv0.rp[k - 1] = MC("MTLRenderPassDescriptor", "new")))
+		    !(lv0.rp[k - 1] =
+		              mk_rp(&lv0.rp_att[k - 1], lv0.tex[k - 1])))
 			goto fail_tx;
-		a0 = H1(id, H0(id, lv0.rp[k - 1], 1), 2, U, 0);
-		lv0.rp_att[k - 1] = a0 ? (id)CFRetain(a0) : 0;
-		H1(void, a0, 5, id, lv0.tex[k - 1]), H1(void, a0, 7, U, 1);
-	}
-	if (!(lv0.drp = MC("MTLRenderPassDescriptor", "new")))
+	if (!(lv0.drp = mk_rp(&lv0.drp_att, 0)))
 		goto fail_tx;
-	{
-		id a0 = H1(id, H0(id, lv0.drp, 1), 2, U, 0);
-		lv0.drp_att = a0 ? (id)CFRetain(a0) : 0;
-		H1(void, a0, 7, U, 1);
-		MV1(a0, "setClearColor:", MClr, ((MClr){ 0, 0, 0, 0 }));
-	}
 	if ((onq >= 2 || nlc == 4) && old != (size_t)-1) {
 		if (!(ev = malloc(sizeof(*ev))))
 			goto fail_tx;
 		*ev = lc[old], defer_free(bf, ev),
 		memmove(&lc[old], &lc[old + 1], (--nlc - old) * sizeof(*lc));
 	}
-	nlc < 4 ? (void)(lc[nlc++] = lv0) : (void)0;
+	if (nlc < 4)
+		lc[nlc++] = lv0;
 got_lv:
 	if (ns0 > 0) {
 		for (ix = 0;
@@ -613,23 +613,24 @@ got_lv:
 		if (ix < nns)
 			nt = ns[ix].tex;
 		else if (nns < 16) {
-			ix = nns++, ns[ix].dev = dv, ns[ix].str = ns0,
-			memset(vals, 0, 65536);
+			ix = nns++, ns[ix].dev = dv, ns[ix].str = ns0;
 			gettimeofday(&tv, 0),
 				wd = (int32_t)(tv.tv_usec / 1000);
-			for (a[0] = (uint32_t)(wd ? wd : (wd = 1)), i = 1;
+			for (x[0] = (uint32_t)(wd ? wd : (wd = 1)), i = 1;
 			     i < 31; i++)
 				wd = 16807 * (wd % 127773) -
 				     2836 * (wd / 127773),
-				a[i] = (uint32_t)(wd < 0 ? (wd += 2147483647) :
+				x[i] = (uint32_t)(wd < 0 ? (wd += 2147483647) :
 				                           wd);
-			for (; i < 344; i++)
-				a[i] = i < 34 ? a[i - 31] :
-				                a[i - 31] + a[i - 3];
-			for (memcpy(x, a + 310, 136), i = 0; i < 65536; i++)
-				v = x[(rn - 31) % 34] + x[(rn - 3) % 34],
-				x[rn++ % 34] = v,
-				vals[i] = (uint8_t)((v >> 1) % ns0);
+			for (; i < 34; i++)
+				x[i] = x[i - 31];
+			for (; i < 344 + 65536; i++) {
+				v = x[(i - 31) % 34] + x[(i - 3) % 34],
+				x[i % 34] = v;
+				if (i >= 344)
+					vals[i - 344] =
+						(uint8_t)((v >> 1) % ns0);
+			}
 			if ((nt = ns[ix].tex = newtex(dv, 10, 256, 256, 1, 0)))
 				MSG4(void, nt, rr, MReg,
 				     ((MReg){ 0, 0, 0, 256, 256, 1 }), U, 0,
@@ -654,68 +655,62 @@ got_lv:
 	for (i = 0; i <= it; i++)
 		sz[i][0] = LSZ(lw, i), sz[i][1] = LSZ(lh, i);
 	bx0[0] = c[0] - x0, bx0[1] = c[1] - y0, bx0[2] = c[2], bx0[3] = c[3];
-	scale_dilate(bx0, w, h, sz[1][0], sz[1][1], off + 2.0, uq[1]);
+	scale_dilate(bx0, (int[]){ w, h }, sz[1], off + 2.0, uq[1]);
 	for (k = 2; k <= it; k++)
-		scale_dilate(uq[k - 1], sz[k - 1][0], sz[k - 1][1], sz[k][0],
-		             sz[k][1], off + 2.0, uq[k]);
+		scale_dilate(uq[k - 1], sz[k - 1], sz[k], off + 2.0, uq[k]);
 	memcpy(dq[it], uq[it], sizeof(dq[it]));
 	for (k = it - 1; k >= 1; k--)
-		scale_dilate(dq[k + 1], sz[k + 1][0], sz[k + 1][1], sz[k][0],
-		             sz[k][1], 0.5 * off + 2.0, dq[k]);
-	bx = dq[1];
-	r[0] = ((x0 - b[0]) + (float)w * bx[0] / sz[1][0]) / sw;
-	r[1] = ((y0 - b[1]) + (float)h * bx[1] / sz[1][1]) / sh;
-	r[2] = ((float)w * bx[2] / sz[1][0]) / sw;
-	r[3] = ((float)h * bx[3] / sz[1][1]) / sh;
+		scale_dilate(dq[k + 1], sz[k + 1], sz[k], 0.5 * off + 2.0,
+		             dq[k]);
+	bx = dq[1], sw0 = (float)w / ((float)sz[1][0] * sw),
+	sh0 = (float)h / ((float)sz[1][1] * sh);
+	r[0] = (x0 - b[0]) / sw + bx[0] * sw0,
+	r[1] = (y0 - b[1]) / sh + bx[1] * sh0, r[2] = bx[2] * sw0,
+	r[3] = bx[3] * sh0;
 	u0[0] = .5f * w / ((float)lw * sw), u0[1] = .5f * h / ((float)lh * sh);
-	u0[2] = off, u0[3] = 0;
-	u0[4] = cl.lo[0], u0[5] = cl.lo[1], u0[6] = cl.hi[0], u0[7] = cl.hi[1];
+	u0[2] = off, u0[3] = 0, memcpy(u0 + 4, cl.lo, 16);
 	pass(bf, pso[0], sr, td[0], td[1], r, 0, u0, lv0.rp[0], lv0.rp_att[0],
 	     0, bx[0], bx[1], bx + 2, off, 0, 0, 0);
 	for (i = 1; i < 2 * it - 1; i++)
 		k = i < it ? i : 2 * it - i, j = i < it ? k + 1 : k - 1,
 		bx = i < it ? dq[j] : uq[j], fw = rw >> k, fh = rh >> k,
-		sw0 = (float)sz[k][0] / fw, sh0 = (float)sz[k][1] / fh,
-		r[0] = sw0 * ((float)bx[0] / sz[j][0]),
-		r[1] = sh0 * ((float)bx[1] / sz[j][1]),
-		r[2] = sw0 * ((float)bx[2] / sz[j][0]),
-		r[3] = sh0 * ((float)bx[3] / sz[j][1]),
+		sw0 = (float)sz[k][0] / ((float)fw * sz[j][0]),
+		sh0 = (float)sz[k][1] / ((float)fh * sz[j][1]),
+		r[0] = bx[0] * sw0, r[1] = bx[1] * sh0, r[2] = bx[2] * sw0,
+		r[3] = bx[3] * sh0,
 		pass(bf, pso[i >= it], lv0.tex[k - 1], fw, fh, r, sz[k], 0,
 		     lv0.rp[j - 1], lv0.rp_att[j - 1], 0, bx[0], bx[1], bx + 2,
 		     off, 0, 0, 0);
-	if (direct) {
-		df = (uint32_t *)((char *)ds + 0x98), f = *df;
-		if (tx == 0 && ty == 0 && c[2] == dtd[0] && c[3] == dtd[1])
-			la = 0;
-		else if (f & 0x20000000u)
-			la = 2;
-		else if (f & 0x80000000u)
-			la = 1;
-		else
-			la = 0;
-	}
+	if (direct)
+		df = (uint32_t *)((char *)ds + 0x98), f = *df,
+		la = tx || ty || c[2] != dtd[0] || c[3] != dtd[1] ?
+		             (f & 0x20000000u ? 2 :
+		              f & 0x80000000u ? 1 :
+		                                0) :
+		             0;
 	memcpy(l->cm, c, 16), fw = rw >> 1, fh = rh >> 1,
-			      sw0 = (float)sz[1][0] / fw,
-			      sh0 = (float)sz[1][1] / fh;
-	r[0] = sw0 * (c[0] - x0) / w, r[1] = sh0 * (c[1] - y0) / h;
-	r[2] = sw0 * c[2] / w, r[3] = sh0 * c[3] / h;
-	pass(bf, lpso[2], lv0.tex[0], fw, fh, r, sz[1], 0, lv0.drp,
-	     lv0.drp_att, tg, direct ? tx : c[0] - x0, direct ? ty : c[1] - y0,
-	     c + 2, off, &cl, nt, la);
-	if (direct) {
-		*df = (*df & ~0x20000000u) | 0xc0000000u;
-		memcpy(&m0, (char *)cx + 0x631, 2);
-		m0 |= 0x0880u;
-		memcpy((char *)cx + 0x631, &m0, 2);
-		*did_dir = 1;
-	}
-	UL(llk);
-	return out;
+			      sw0 = (float)sz[1][0] / ((float)fw * w),
+			      sh0 = (float)sz[1][1] / ((float)fh * h);
+	r[0] = (c[0] - x0) * sw0, r[1] = (c[1] - y0) * sh0, r[2] = c[2] * sw0,
+	r[3] = c[3] * sh0, use_last = cl.mx || cl.ns;
+	pass(bf, lpso[use_last ? 2 : 1], lv0.tex[0], fw, fh, r, sz[1], 0,
+	     lv0.drp, lv0.drp_att, tg, direct ? tx : c[0] - x0,
+	     direct ? ty : c[1] - y0, c + 2, off, use_last ? &cl : 0,
+	     use_last ? nt : 0, la);
+	if (direct)
+		*df = (*df & ~0x20000000u) | 0xc0000000u,
+		memcpy(&m0, (char *)cx + 0x631, 2), m0 |= 0x0880u,
+		memcpy((char *)cx + 0x631, &m0, 2), *did_dir = 1;
+	return UL(llk), out;
 fail_tx:
 	cleantex(&lv0, MN(k, it));
 fail_ul:
-	return UL(glk), UL(llk), out ? rel_fn(cx, out) : (void)0,
-	       l->rf = "no blur surface", (void *)0;
+	l->rf = "no blur surface";
+	goto out_err;
+fail_lim:
+	l->rf = "past texture limit";
+out_err:
+	return UL(glk), UL(llk), out ? rel_fn(cx, out) : (void)0, (void *)0;
 }
 VIS void
 mak4_kawase_render(uint64_t *r)
@@ -739,7 +734,8 @@ mak4_kawase_blur(uint64_t *r)
 	const float *rad;
 	void *cx, *out = 0, *ps = l->ps, *pool, *st0;
 	double rat, dev, pr = l->pr;
-	int td[2] = { 0 }, m = L(mode), half_res, can_dir, did_dir = 0, ok;
+	int td[2] = { 0 }, m = L(mode), half_res, can_dir = 0, did_dir = 0, ok,
+	    rj;
 	uint32_t ex, fmt, fl;
 	uint64_t ph = l->ph, gs, gt;
 	ENT, l->ps = 0, m ? ADD(st.sf, 1) : 0;
@@ -749,32 +745,32 @@ mak4_kawase_blur(uint64_t *r)
 	             (uintptr_t)ptrauth_strip(FP(cx, 0), ptrauth_key_asda) !=
 	                     qa[10]))
 		return 0;
-	rad = (const float *)r[2], rat = rad[0] / pr, gs = FLD(cx, 0x2d8);
-	gt = gs ? FLD(gs, 0x18) : 0;
+	rad = (const float *)r[2], rat = rad[0] / pr, gs = FLD(cx, 0x2d8),
+	gt = gs ? FLD(gs, 0x18) : 0,
 	dev = gt && !(*(uint8_t *)(gt + 0x90) & 16) ? *(double *)(gt + 0x80) :
-	                                              0;
-	TD(FO(ps, 0xb0), td);
-	half_res = dev > 1.0 && fabs(rat - 0.5 * dev) <= 1e-3 * dev;
+	                                              0,
+	TD(FO(ps, 0xb0), td),
+	half_res = dev > 1.0 && fabs(rat - 0.5 * dev) <= 1e-3 * dev,
 	l->rf = rad[0] != rad[1] ? "anisotropic radius" :
 	        !(dev > 0)       ? "no uniform scale" :
 	        !(fabs(rat - dev) <= 1e-3 * dev || half_res) ?
 	                     "capture below device scale" :
 	                     0;
-	memcpy(l->pm, (const void *)r[2], 0x60), memcpy(&ex, l->pm + 0x34, 4);
-	memcpy(&fmt, (char *)ps + 0x64, 4);
-	fl = ((uint32_t)(l->pm[0x58] & 4) << 15 ^ 0x20000) | ex | (fmt & 0x30);
-	memset(l->cm, 0, sizeof(l->cm));
-	st0 = FP(cx, 0x10), can_dir = 0;
+	memcpy(l->pm, (const void *)r[2], 0x60), memcpy(&ex, l->pm + 0x34, 4),
+		memcpy(&fmt, (char *)ps + 0x64, 4),
+		fl = ((uint32_t)(l->pm[0x58] & 4) << 15 ^ 0x20000) | ex |
+		     (fmt & 0x30),
+		memset(l->cm, 0, sizeof(l->cm)), st0 = FP(cx, 0x10);
 	if (!l->rf) {
-		if (*(const float *)((const char *)r + 80) !=
-		    *(const float *)((const char *)r + 96))
-			ADD(st.dir_rej[0], 1);
-		else if (!st0 || FLD(st0, 8) != 0x3c003c003c003c00ULL)
-			ADD(st.dir_rej[1], 1);
-		else if (FLD(r[2], 0x10))
-			ADD(st.dir_rej[2], 1);
-		else if (FLD(r[2], 0x20))
-			ADD(st.dir_rej[3], 1);
+		rj = *(const float *)((const char *)r + 80) !=
+		                     *(const float *)((const char *)r + 96) ?
+		             0 :
+		     !st0 || FLD(st0, 8) != 0x3c003c003c003c00ULL ? 1 :
+		     FLD(r[2], 0x10)                              ? 2 :
+		     FLD(r[2], 0x20)                              ? 3 :
+		                                                    -1;
+		if (rj >= 0)
+			ADD(st.dir_rej[rj], 1);
 		else
 			can_dir = 1;
 		pool = objc_autoreleasePoolPush(),
@@ -798,9 +794,9 @@ mak4_kawase_blur(uint64_t *r)
 	l->cr |= l->ch == ph;
 	if (did_dir)
 		return ADD(st.drd, 1), LV, 1;
-	l->rc = cx, l->rs = out, r[1] = (uint64_t)out;
-	memset(l->pm, 0, 8), memset(l->pm + 0x10, 0, 16);
-	memset(l->pm + 0x30, 0, 4), l->pm[0x58] &= ~8, r[2] = (uint64_t)l->pm;
+	l->rc = cx, l->rs = out, r[1] = (uint64_t)out, memset(l->pm, 0, 8),
+	memset(l->pm + 0x10, 0, 16), memset(l->pm + 0x30, 0, 4),
+	l->pm[0x58] &= ~8, r[2] = (uint64_t)l->pm;
 	return 0;
 }
 VIS void
@@ -860,7 +856,8 @@ mak4_kawase_emit(uint64_t *r)
 		return LV, 0;
 	if (m == 1)
 		return l->bb = GAUSS(r[1]), l->bh = h, LV, 0;
-	r[1] == h ? (l->ch = h, l->cr = 0) : 0;
+	if (r[1] == h)
+		l->ch = h, l->cr = 0;
 	if (h && r[4] && *(const float *)r[4] == 1) {
 		if (GAUSS(r[1])) {
 			size_t i;
@@ -868,7 +865,8 @@ mak4_kawase_emit(uint64_t *r)
 			    f = FLD(r[1], 0x10), i = 0;
 			     i < 32 && L(bdf[i]) != f; i++)
 				;
-			i == 32 ? ST(bdf[ADD(bdn, 1) & 31], f) : (void)0;
+			if (i == 32)
+				ST(bdf[ADD(bdn, 1) & 31], f);
 		} else if (l->ch == h && l->cr)
 			ADD(st.dr, 1), skip = 1;
 	}
@@ -902,35 +900,34 @@ mak4_kawase_report(FILE *out)
 {
 	static const char *ms[3] = { "off", "passive (counting only)",
 	                             "active" };
-	static const char fmt[] =
-		"PASS: Kawase blur %s%s; %u gaussianBlur render(s), %u "
-		"blur_surface call(s), %u marked, %u with KWin's passes (%u "
-		"direct), %u left to QuartzCore, %u blur pyramid(s) "
-		"allocated, %u damage rect(s) grown to KWin's reach; %u panel "
-		"backdrop filter(s) dropped; dir_rej=%u,%u,%u,%u,%u,%u,%u,%u,"
-		"%u; settings: BlurStrength %d, "
-		"Saturation %d, NoiseStrength %d, Contrast %d, Intensity "
-		"%d.\n";
-	static const char *em[2] = {
-		"PASS: Kawase blur off; QuartzCore symbols or instructions "
-		"did not match.\n",
-		"ERROR: Kawase blur off, but QuartzCore's blur entry points "
-		"are not its original instructions.\n"
-	};
 	size_t i;
 	int orig = 1, m, q = QRDY;
 	for (i = 0; q && i < 4; i++)
 		orig &= !memcmp(AT(qa[i]), pro + i * 4, 16);
 	if (!q || (!(m = L(mode)) && !orig))
-		return (void)fputs(em[q != 0], out);
-	fprintf(out, fmt, ms[m],
-	        orig ? " (QuartzCore's original instructions)" : "", L(st.rn),
-	        L(st.sf), L(st.mk), L(st.bl), L(st.drd), L(st.fb), L(st.lv),
-	        L(st.gr), L(st.dr), L(st.dir_rej[0]), L(st.dir_rej[1]),
-	        L(st.dir_rej[2]), L(st.dir_rej[3]), L(st.dir_rej[4]),
-	        L(st.dir_rej[5]), L(st.dir_rej[6]), L(st.dir_rej[7]),
-	        L(st.dir_rej[8]), L(cfg.strength), L(cfg.saturation),
-	        L(cfg.noise), L(cfg.contrast), L(cfg.intensity));
+		return (void)fputs(
+			q ? "ERROR: Kawase blur off, but QuartzCore's blur "
+			    "entry points are not its original instructions."
+			    "\n" :
+			    "PASS: Kawase blur off; QuartzCore symbols or "
+			    "instructions did not match.\n",
+			out);
+	fprintf(out,
+	        "PASS: Kawase blur %s%s; %u gaussianBlur render(s), %u "
+	        "blur_surface call(s), %u marked, %u with KWin's passes (%u "
+	        "direct), %u left to QuartzCore, %u blur pyramid(s) "
+	        "allocated, %u damage rect(s) grown to KWin's reach; %u panel "
+	        "backdrop filter(s) dropped; dir_rej=",
+	        ms[m], orig ? " (QuartzCore's original instructions)" : "",
+	        L(st.rn), L(st.sf), L(st.mk), L(st.bl), L(st.drd), L(st.fb),
+	        L(st.lv), L(st.gr), L(st.dr));
+	for (i = 0; i < 9; i++)
+		fprintf(out, "%s%u", i ? "," : "", L(st.dir_rej[i]));
+	fprintf(out,
+	        "; settings: BlurStrength %d, Saturation %d, NoiseStrength "
+	        "%d, Contrast %d, Intensity %d.\n",
+	        L(cfg.strength), L(cfg.saturation), L(cfg.noise),
+	        L(cfg.contrast), L(cfg.intensity));
 }
 static void
 krem(FILE *out)
@@ -938,8 +935,8 @@ krem(FILE *out)
 	uint32_t w[4];
 	size_t i;
 	for (i = 0; QRDY && i < 4; i++)
-		HKD(i) ? mak4_server_patch(AT(qa[i]), pro + i * 4, 4) :
-			 (void)0;
+		if (HKD(i))
+			mak4_server_patch(AT(qa[i]), pro + i * 4, 4);
 	ST(mode, 0), ST(trace_enabled, env_flag("MAK4_KAWASE_TRACE")),
 		purge_lc(), mak4_kawase_report(out);
 }
@@ -959,7 +956,8 @@ serve_req(void *ctx)
 	if (!(rc = strdup(cmd)) || !(rr = strdup(rep)))
 		abort();
 	strlcpy(lastid, id, 128), snprintf(ack, sizeof(ack), "%s.ack", rep);
-	(f = fopen(ack, "w")) ? (void)fclose(f) : (void)0;
+	if ((f = fopen(ack, "w")))
+		fclose(f);
 	ENT, dispatch_async(MQ, ^{
 	  menubar_run(rc, assets, rr), free(rc), free(rr), LV;
 	});
@@ -1022,8 +1020,8 @@ retired(void)
 		mak4_rel(ns[i].tex);
 	if (nlc = npl = nns = 0, memset(pl, 0, sizeof(pl)), keyok)
 		pthread_key_delete(lockey);
-	for (; locs; locs = nx)
-		nx = locs->next, free(locs);
+	for (; locs; nx = locs->next, free(locs), locs = nx)
+		;
 	return 1;
 }
 static int
@@ -1033,91 +1031,85 @@ execute(const char *cmd, FILE *out)
 		"Blur settings are KWin's: BlurStrength 1-15, Saturation "
 		"0-10000, NoiseStrength 0-14, Contrast 0-10000, Intensity "
 		"0-10000";
+	static const int hi[5] = { 15, 10000, 14, 10000, 10000 };
 	const char *e = 0;
-	int a[5], n, m;
+	uint32_t w[4];
+	int a[5], sv[5] = { 15, 1000, 5, 1000, 1000 }, n, m, old_it;
 	char vb[32], tl;
 	size_t i;
 	if (rearm())
 		return FAIL(out, "WindowServer runtime is retiring");
 	if (EQ(cmd, "retire")) {
-		if (mak4_server_cmd(cmd, out, &e), e)
-			return FAIL(out, e);
-		if (PCLR(), krem(out), FP_(out, e))
-			return 1;
-		!pend &&rsrc ? (ST(rstop, 1), dispatch_source_cancel(rsrc)) :
-			       (void)0;
-		if (!mak4_unload_later((void *)chan_listen, 0, mak4_calls(),
-		                       retired, &pend))
-			return FAIL(out,
-			            "Cannot schedule WindowServer runtime "
-			            "retirement");
-		return fputs("PASS: WindowServer runtime retiring after "
-		             "outstanding calls.\n",
-		             out),
-		       0;
+		if ((mak4_server_cmd(cmd, out, &e), e) ||
+		    (PCLR(), krem(out), FP_(out, e)))
+			return e ? FAIL(out, e) : 1;
+		if (!pend && rsrc)
+			ST(rstop, 1), dispatch_source_cancel(rsrc);
+		return mak4_unload_later((void *)chan_listen, 0, mak4_calls(),
+		                         retired, &pend) ?
+		               (fputs("PASS: WindowServer runtime retiring "
+		                      "after outstanding calls.\n",
+		                      out),
+		                0) :
+		               FAIL(out, "Cannot schedule WindowServer "
+		                         "runtime retirement");
 	}
 	if (mak4_server_cmd(cmd, out, &e))
 		return e ? FAIL(out, e) : 0;
-	if (sscanf(cmd, "%31s", vb) == 1 &&
-	    (EQ(vb, "kawase-on") || EQ(vb, "kawase-passive"))) {
-		static const int hi[5] = { 15, 10000, 14, 10000, 10000 };
-		uint32_t w[4];
-		int sv[5] = { 15, 1000, 5, 1000, 1000 },
-		    old_it = sit[L(cfg.strength) - 1];
-		n = sscanf(cmd + strlen(vb), "%d %d %d %d %d %c", a, a + 1,
-		           a + 2, a + 3, a + 4, &tl);
-		if (n == 5 || n == 3)
-			sv[0] = a[0], sv[1] = n == 5 ? a[1] : a[1] * 10,
-			sv[2] = a[2],
-			n == 5 ? (sv[3] = a[3], sv[4] = a[4]) : 0;
-		else if (n > 0)
-			return FAIL(out, "kawase takes 0, 3 or 5 integers");
-		for (i = 0; i < 5; i++)
-			if (sv[i] < !i || sv[i] > hi[i])
-				return FAIL(out, bset);
-		ST(cfg.strength, sv[0]), ST(cfg.saturation, sv[1]),
-			ST(cfg.noise, sv[2]), ST(cfg.contrast, sv[3]),
-			ST(cfg.intensity, sv[4]);
-		if (sit[sv[0] - 1] != old_it)
-			purge_lc();
-		if (!QRDY)
-			return FAIL(out, "QuartzCore symbols or instructions "
-			                 "did not match");
-		for (i = 0; i < 4; i++)
-			if (!HKD(i) && memcmp(AT(qa[i]), pro + i * 4, 16))
-				return FAIL(out, "QuartzCore hook instructions"
-				                 " changed after resolution");
-			else if (!*sr[i] && (e = mak4_code_continuation_err(
-						     pro + i * 4, qa[i] + 16,
-						     sr[i], "QuartzCore")))
-				return FAIL(out, e);
-		flush_fn = QFN(4), stop_fn = QFN(5), float_fn = QFN(6),
-		create_fn = QFN(7), rel_fn = QFN(8), bnds_fn = QFN(9);
-		ST(trace_enabled, env_flag("MAK4_KAWASE_TRACE"));
-		if (!L(mode))
-			memset(&st, 0, sizeof(st)),
-				bdn = 0, memset(bdf, 0, sizeof(bdf)), LK(slk),
-				cn = nc = 0, UL(slk);
-		m = vb[7] == 'o' ? MAK4_KAWASE_ACTIVE : MAK4_KAWASE_PASSIVE;
-		for (PCLR(), ST(mode, m), i = 0; i < 4; i++)
-			!HKD(i) ? mak4_server_patch(AT(qa[i]), w, 4) : (void)0;
-		return FP_(out, e) ? 1 : (mak4_kawase_report(out), 0);
-	}
 	if (EQ(cmd, "kawase-off"))
 		return PCLR(), krem(out), FP_(out, e);
 	if (EQ(cmd, "kawase-status"))
 		return mak4_kawase_report(out), 0;
 	if (EQ(cmd, "kawase-trace")) {
-		ST(trace_enabled, 1);
-		LK(slk), fprintf(out,
-		                 "%zu marked backdrop(s), oldest first:"
-		                 "\n",
-		                 cn);
+		ST(trace_enabled, 1), LK(slk);
+		fprintf(out, "%zu marked backdrop(s), oldest first:\n", cn);
 		for (i = 0; i < cn; i++)
 			fputs(calls[(nc + 64 - cn + i) % 64], out);
 		return UL(slk), 0;
 	}
-	return fprintf(out, "ERROR: Unknown command: %s\n", cmd), 1;
+	if (sscanf(cmd, "%31s", vb) != 1 ||
+	    !(EQ(vb, "kawase-on") || EQ(vb, "kawase-passive")))
+		return fprintf(out, "ERROR: Unknown command: %s\n", cmd), 1;
+	old_it = sit[L(cfg.strength) - 1];
+	n = sscanf(cmd + strlen(vb), "%d %d %d %d %d %c", a, a + 1, a + 2,
+	           a + 3, a + 4, &tl);
+	if (n == 5 || n == 3)
+		sv[0] = a[0], sv[1] = n == 5 ? a[1] : a[1] * 10, sv[2] = a[2],
+		n == 5 ? (sv[3] = a[3], sv[4] = a[4]) : 0;
+	else if (n > 0)
+		return FAIL(out, "kawase takes 0, 3 or 5 integers");
+	for (i = 0; i < 5; i++)
+		if (sv[i] < !i || sv[i] > hi[i])
+			return FAIL(out, bset);
+	ST(cfg.strength, sv[0]), ST(cfg.saturation, sv[1]),
+		ST(cfg.noise, sv[2]), ST(cfg.contrast, sv[3]),
+		ST(cfg.intensity, sv[4]);
+	if (sit[sv[0] - 1] != old_it)
+		purge_lc();
+	if (!QRDY)
+		return FAIL(
+			out,
+			"QuartzCore symbols or instructions did not match");
+	for (i = 0; i < 4; i++)
+		if (!HKD(i) && memcmp(AT(qa[i]), pro + i * 4, 16))
+			return FAIL(out, "QuartzCore hook instructions "
+			                 "changed after resolution");
+		else if (!*sr[i] && (e = mak4_code_continuation_err(
+					     pro + i * 4, qa[i] + 16, sr[i],
+					     "QuartzCore")))
+			return FAIL(out, e);
+	flush_fn = QFN(4), stop_fn = QFN(5), float_fn = QFN(6),
+	create_fn = QFN(7), rel_fn = QFN(8), bnds_fn = QFN(9),
+	ST(trace_enabled, env_flag("MAK4_KAWASE_TRACE"));
+	if (!L(mode))
+		memset(&st, 0, sizeof(st)),
+			bdn = 0, memset(bdf, 0, sizeof(bdf)), LK(slk),
+			cn = nc = 0, UL(slk);
+	m = vb[7] == 'o' ? MAK4_KAWASE_ACTIVE : MAK4_KAWASE_PASSIVE;
+	for (PCLR(), ST(mode, m), i = 0; i < 4; i++)
+		if (!HKD(i))
+			mak4_server_patch(AT(qa[i]), w, 4);
+	return FP_(out, e) ? 1 : (mak4_kawase_report(out), 0);
 }
 int
 menubar_run(const char *cmd, const char *path, const char *rep)

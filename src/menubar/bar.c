@@ -62,9 +62,8 @@ extern id NSApp, NSInternalInconsistencyException,
 	NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification;
 CGRect NSRectFromString(id s);
 static struct mak4_menu_sources sr;
-static id vs, cfg, fnt, mdl, pub;
+static id vs, cfg, fnt, mdl, pub, obs;
 static char skey[64 * 48 + 1];
-static CFMutableArrayRef obs;
 static double ht, stx;
 static int ins, fp, ov, pend, sp_pend;
 static struct mak4_hook hks[2];
@@ -102,73 +101,57 @@ struct Trk {
 static void
 tend(struct Trk *t)
 {
-	if (t->hprev && t->hmn) {
+	if (t->hprev && t->hmn)
 		MV2(mak4_nc(), "postNotificationName:object:", id,
-		    NSMenuDidEndTrackingNotification, id, t->hmn);
-		if (mak4_responds(t->hprev, "_setNextMenu:"))
-			MV1(t->hprev, "_setNextMenu:", id, t->horig);
-	}
+		    NSMenuDidEndTrackingNotification, id, t->hmn),
+			mak4_responds(t->hprev, "_setNextMenu:") ?
+				MV1(t->hprev, "_setNextMenu:", id, t->horig) :
+				(void)0;
 	if (t->hset)
 		MV1(NSApp, "setHelpMenu:", id, t->horig);
 	mak4_rel(t->hprev), mak4_rel(t->horig), mak4_rel(t->hmn),
 		mak4_rel(t->held);
-	t->hprev = t->horig = t->hmn = 0, t->hset = 0;
 	if (t->on)
 		NE(set_active)(0), MS(present)(0, 0, 0);
 	if (t->en)
 		DGL();
 }
-static int
-is_help_menu(id sc)
-{
-	id hm = MID(NSApp, "helpMenu");
-	return hm ? sc == hm : mak4_eqs(MID(sc, "title"), "Help");
-}
-static void
-help_init(void)
-{
-	static int done;
-	void *h;
-	void (*fn)(void);
-	if (done)
-		return;
-	done = 1;
-	h = dlopen("/System/Library/PrivateFrameworks/Shortcut.framework/"
-	           "Shortcut",
-	           RTLD_LAZY);
-	if (h && (fn = (void (*)(void))dlsym(h, "SCTInitShortcut")))
-		fn();
-}
 static id
 help_prepare(id mn, struct Trk *tk)
 {
+	static const char fw[] =
+		"/System/Library/PrivateFrameworks/Shortcut.framework/"
+		"Shortcut";
+	static int hinit;
+	void *h;
+	void (*fn)(void);
 	id orig, prev;
-	help_init();
-	orig = MID(NSApp, "helpMenu");
-	tk->horig = orig ? (id)CFRetain(orig) : 0;
-	MV1(NSApp, "setHelpMenu:", id, mn);
-	tk->hset = 1, tk->hmn = (id)CFRetain(mn);
+	if (!hinit && (hinit = 1, (h = dlopen(fw, RTLD_LAZY))) &&
+	    (fn = (void (*)(void))dlsym(h, "SCTInitShortcut")))
+		fn();
+	orig = MID(NSApp, "helpMenu"),
+	tk->horig = orig ? (id)CFRetain(orig) : 0,
+	MV1(NSApp, "setHelpMenu:", id, mn), tk->hset = 1,
+	tk->hmn = (id)CFRetain(mn),
 	MV2(mak4_nc(), "postNotificationName:object:", id,
 	    NSMenuDidBeginTrackingNotification, id, mn);
 	prev = mak4_responds(mn, "_previousMenu") ? MID(mn, "_previousMenu") :
 	                                            0;
-	if (prev && prev != mn)
-		return tk->hprev = (id)CFRetain(prev), prev;
-	return mn;
+	return prev && prev != mn ? (tk->hprev = (id)CFRetain(prev), prev) :
+	                            mn;
 }
 static void
 readin(struct Mak4MenuInput *s)
 {
+	struct mak4_panel_config c =
+		cfg ? SF(config)(cfg) : (struct mak4_panel_config){ 0 };
 	*s = (struct Mak4MenuInput){
 		vs,
 		mdl,
 		&sr,
 		ht,
-		cfg && !NF(SD(MC("NSScreen", "mainScreen"))) ?
-			SF(config)(cfg).floating :
-			0,
-		cfg ? SF(config)(cfg).location == MAK4_PANEL_LOCATION_BOTTOM :
-		      0
+		cfg && !NF(SD(MC("NSScreen", "mainScreen"))) ? c.floating : 0,
+		cfg ? c.location == MAK4_PANEL_LOCATION_BOTTOM : 0
 	};
 }
 static void
@@ -190,22 +173,24 @@ track(id v, long idx)
 		MV(MM(), "update");
 	if (!MB(it, "isEnabled"))
 		return;
-	if (!sc) {
-		if ((m = MID(it, "menu")) &&
-		    (pos = MSG1(long, m, "indexOfItem:", id, it)) >= 0)
-			MV1(m, "performActionForItemAtIndex:", long, pos);
-		return;
-	}
-	if (!(sh = PM(create)(sc, sc)))
+	if (!sc)
+		return (m = MID(it, "menu")) &&
+		                       (pos = MSG1(long, m, "indexOfItem:", id,
+		                                   it)) >= 0 ?
+		               MV1(m, "performActionForItemAtIndex:", long,
+		                   pos) :
+		               (void)0;
+	if (!(sh = PM(create_deferred)(sc)))
 		FAIL("Cannot create popup menu");
-	mn = PM(display)(sh);
-	disp = is_help_menu(sc) ? (PM(prepare)(mn), help_prepare(mn, &tk)) :
-	                          mn;
-	MS(present)(sh, sc, disp);
-	ms = MC("NSScreen", "mainScreen"), scr = VD(v)->screenFrame;
+	mn = PM(display)(sh), m = MID(NSApp, "helpMenu"),
+	disp = (m ? sc == m : mak4_eqs(MID(sc, "title"), "Help")) ?
+	               (PM(prepare)(mn), help_prepare(mn, &tk)) :
+	               mn,
+	MS(present)(sh, sc, disp), ms = MC("NSScreen", "mainScreen"),
+	scr = VD(v)->screenFrame,
 	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr,
-	rs = fsrc(VD(v)->source);
-	bs = rs ? rs->slot : CGRectZero, eg = rs ? rs->popup : NAN;
+	rs = fsrc(VD(v)->source), bs = rs ? rs->slot : CGRectZero,
+	eg = rs ? rs->popup : NAN;
 	if (mak4_empty_rect(bs)) {
 		struct mak4_surface sf =
 			SF(for)(cfg, scr, ms ? NF(SD(ms)) : 0, 1);
@@ -215,10 +200,9 @@ track(id v, long idx)
 			     mak4_panel_geometry_popup_edge(
 				     SF(config)(cfg).location, sf.geometry, 0);
 	}
-	top = CGRectGetMidY(bs) >= CGRectGetMidY(scr);
-	eg = isnan(eg) ? (top ? CGRectGetMinY(bs) : CGRectGetMaxY(bs)) : eg;
-	NE(set_active)(1);
-	tk.on = 1;
+	top = CGRectGetMidY(bs) >= CGRectGetMidY(scr),
+	eg = isnan(eg) ? (top ? CGRectGetMinY(bs) : CGRectGetMaxY(bs)) : eg,
+	NE(set_active)(1), tk.on = 1;
 	if (tm.pr >= 0)
 		now = mak4_uptime(), tm.dms = (tm.dl - tm.pr) * 1e3,
 		tm.pms = (now - tm.dl) * 1e3, tm.tms = (now - tm.pr) * 1e3,
@@ -304,7 +288,7 @@ publish(int r, int ann)
 	const struct Mak4MenuEntry *e;
 	id ls = mak4_arr(),
 	   sh = r || !mdl ? MC("NSArray", "array") : mak4_arr(), v, b, m;
-	CFStringRef o;
+	char annb[64];
 	size_t i, n;
 	double w = fmax(1, ceil(MEND())), lh;
 	for (i = 0, n = r || !mdl ? 0 : MMC(mdl); i < n; i++)
@@ -315,9 +299,9 @@ publish(int r, int ann)
 		                 mak4_boolean(MB(e->item, "isEnabled"))));
 	for (i = 0, n = r ? 0 : CNT(vs); i < n; i++)
 		if ((s = fsrc(VD((v = AT(vs, i)))->source)))
-			lh = (mak4_empty_rect(s->slot) ? mak4_frame(v) :
-			                                 s->slot)
-			             .size.height,
+			lh = mak4_empty_rect(s->slot) ?
+			             mak4_frame(v).size.height :
+			             s->slot.size.height,
 			mak4_add(ls,
 			         mkd(sk, mak4_integer(s->id), RM(own_port)(),
 			             STR(s->key), ND(w), ND(stx), ND(lh), sh,
@@ -327,10 +311,10 @@ publish(int r, int ann)
 	        ND(r ? -1 : MEND()), ls);
 	if (!mak4_eq(pub, (m = RM(encode)(b))))
 		ASN(&pub, m), RM(publish)("menu", m);
-	if (ann &&
-	    (o = CFStringCreateWithFormat(0, 0, CFSTR("%d %.2f"),
-	                                  (int)getpid(), r ? -1. : MEND())))
-		RM(announce)((id)o), CFRelease(o);
+	if (ann)
+		snprintf(annb, sizeof(annb), "%d %.2f", (int)getpid(),
+		         r ? -1. : MEND()),
+			RM(announce)(STR(annb));
 }
 static int
 sync_mdl(void)
@@ -342,10 +326,11 @@ sync_mdl(void)
 	for (its = cur ? MID(MM(), "itemArray") : 0, i = 0, c = CNT(its);
 	     cur && i < c; i++)
 		if (!MB((it = AT(its, i)), "isHidden"))
-			e = MME(mdl, n), n++,
+			e = MME(mdl, n++),
 			cur = e && e->item == it &&
 			      mak4_eq(e->source, tsrc(it, n == 1));
-	!(cur = cur && n == MMC(mdl)) ? build() : (void)0;
+	if (!(cur = cur && n == MMC(mdl)))
+		build();
 	for (i = 0, c = CNT(vs); i < c; i++)
 		MV1(AT(vs, i), "adopt:", id, mdl);
 	return cur;
@@ -353,11 +338,8 @@ sync_mdl(void)
 static void
 flush(void)
 {
-	int cur;
-	if (fp = 0, !ins)
-		return;
-	cur = sync_mdl();
-	publish(0, !cur && ACT()), RETON();
+	if (fp = 0, ins)
+		publish(0, !sync_mdl() && ACT()), RETON();
 }
 static void
 sched(void)
@@ -391,10 +373,9 @@ vis(int on)
 	struct mak4_space_target f[64];
 	char sig[sizeof(skey)];
 	size_t n = tgts(f, sig);
-	if (n && strcmp(sig, skey))
-		layout(f, n, sig);
-	else if (on)
-		RETON(), publish(0, 1);
+	n &&strcmp(sig, skey) ? layout(f, n, sig) :
+	on                    ? (RETON(), publish(0, 1)) :
+				(void)0;
 }
 static void
 layout(const struct mak4_space_target *tf, size_t tn, const char *tsig)
@@ -407,10 +388,8 @@ layout(const struct mak4_space_target *tf, size_t tn, const char *tsig)
 	id fr = MID(mak4_screens(), "firstObject"), ch = 0, t, pv, v;
 	double sz = 14, w;
 	size_t i, j, n;
-	if (tf)
-		f = tf, n = tn, memcpy(skey, tsig, sizeof(skey));
-	else
-		f = buf, n = tgts(buf, skey);
+	f = tf ? tf : buf;
+	n = tf ? (memcpy(skey, tsig, sizeof(skey)), tn) : tgts(buf, skey);
 	if (fr)
 		s = SF(for)(cfg, mak4_frame(fr), NF(SD(fr)), 1),
 		ht = s.thickness, stx = RX(s.content) - RX(s.frame);
@@ -419,8 +398,8 @@ layout(const struct mak4_space_target *tf, size_t tn, const char *tsig)
 	if ((t = mak4_get(cfg, "font")))
 		ch = MSG2(id, CLS("NSFont"), "fontWithName:size:", id, t,
 		          double, sz);
-	if (!ch)
-		ch = MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", double, sz);
+	ch = ch ? ch :
+	          MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", double, sz);
 	if (ASN(&fnt, ch), build(), w = fmax(1, ceil(MEND())),
 	    !(nx = calloc(n ? n : 1, sizeof(*nx))))
 		goto tail;
@@ -428,13 +407,11 @@ layout(const struct mak4_space_target *tf, size_t tn, const char *tsig)
 		mak4_space_key(&f[i], key);
 		for (old = 0, j = 0; !old && j < sr.n; j++)
 			old = !strcmp(sr.v[j].key, key) ? &sr.v[j] : 0;
-		if (old)
-			nx[i] = *old;
-		else
-			nx[i].id = ++sr.next,
-			strlcpy(nx[i].key, key, sizeof(nx[i].key)),
-			nx[i].slot = CGRectNull, nx[i].popup = NAN;
-		nx[i].screen = f[i].frame;
+		old ? (void)(nx[i] = *old) :
+		      (void)(nx[i].id = ++sr.next,
+		             strlcpy(nx[i].key, key, sizeof(nx[i].key)),
+		             nx[i].slot = CGRectNull, nx[i].popup = NAN),
+			nx[i].screen = f[i].frame;
 	}
 	free(sr.v), sr.v = nx, sr.n = n;
 	pv = (id)CFRetain(vs ? vs : mak4_arr()), ASN(&vs, mak4_arr());
@@ -451,18 +428,17 @@ layout(const struct mak4_space_target *tf, size_t tn, const char *tsig)
 			FAIL("Cannot create menu view");
 		else
 			VD(v)->source = sr.v[i].id;
-		mak4_setframe(v, CGRectMake(0, 0, w, s.frame.size.height));
-		VD(v)->screenFrame = sr.v[i].screen;
-		MV1(v, "adopt:", id, mdl), mak4_add(vs, v);
+		mak4_setframe(v, CGRectMake(0, 0, w, s.frame.size.height)),
+			VD(v)->screenFrame = sr.v[i].screen,
+			MV1(v, "adopt:", id, mdl), mak4_add(vs, v);
 	}
 	for (i = 0; i < CNT(pv); i++)
 		v = AT(pv, i), MV(v, "detach"), MS(dispose)(v);
 	CFRelease(pv);
 tail:
 	if (ACT())
-		RETON(), publish(0, 1);
-	else
-		publish(0, 0);
+		RETON();
+	publish(0, ACT());
 }
 static void (^const rblk)(void) = ^{
   restore(2);
@@ -477,23 +453,22 @@ ready(void)
 static void
 restore(int kc)
 {
-	id *sl[] = { &vs, &cfg, &mdl, &fnt, &pub }, v;
+	id *sl[] = { &vs, &cfg, &mdl, &fnt, &pub, &obs }, v;
 	size_t i, cn;
 	MS(cancel)(1), PH(remove)(), mak4_popup_anchor_clear();
-	ins ? publish(1, 1) : (void)0;
+	if (ins)
+		publish(1, 1);
 	NT(restore)(), ins = ov = skey[0] = 0;
 	NE(remove)(), mak4_hook_table_remove(hks, 2);
-	if (obs) {
-		for (i = 0, cn = CNT((id)obs); i + 1 < cn; i += 2)
-			MV1(AT((id)obs, i), "removeObserver:", id,
-			    AT((id)obs, i + 1));
-		obn -= cn / 2, CFRelease(obs), obs = 0;
-	}
+	for (i = 0, cn = CNT(obs); i + 1 < cn; i += 2)
+		MV1(AT(obs, i), "removeObserver:", id, AT(obs, i + 1));
+	obn -= cn / 2;
 	for (i = 0; i < CNT(vs); i++)
 		v = AT(vs, i), MV(v, "detach"), MS(dispose)(v);
-	for (free(sr.v), memset(&sr, 0, sizeof(sr)), i = 0; i < 5; i++)
+	for (free(sr.v), memset(&sr, 0, sizeof(sr)), i = 0; i < 6; i++)
 		ASN(sl[i], 0);
-	kc != 1 ? mak4_panel_cache_clear() : (void)0;
+	if (kc != 1)
+		mak4_panel_cache_clear();
 	if (mak4_assoc(NSApp, RKEY) == (id)rblk)
 		mak4_setassoc(NSApp, RKEY, 0);
 	if (kc == 2)
@@ -525,28 +500,18 @@ note(int a, id n)
 	id o = MID(n, "object");
 	if (!ins)
 		return;
-	if (a == 3) {
-		layout(NULL, 0, NULL);
-		if (!ACT())
-			RETON();
-	} else if (a == 4) {
-		if (!ACT())
-			RETON();
-		vis(ACT());
-	} else if (a == 0 || a == 1)
+	if (a == 3)
+		layout(NULL, 0, NULL), !ACT() ? RETON() : (void)0;
+	else if (a < 2)
 		vis(a ? 1 : ACT());
 	else if (a == 5)
 		ASN(&pub, 0), ACT() ? (sync_mdl(), vis(1)) : flush();
-	else if (a == 6 && (mak4_eqs(o, "0") || mak4_eqs(o, "1"))) {
-		if ((ov = mak4_eqs(o, "1")))
-			MS(cancel)(0);
-		else {
-			if (!ACT())
-				RETON();
-			vis(ACT());
-		}
-	} else if (a == 7 && o == MM())
-		sched();
+	else if (a == 7)
+		o == MM() ? sched() : (void)0;
+	else if (a == 4 || (a == 6 && (mak4_eqs(o, "0") || mak4_eqs(o, "1"))))
+		a == 6 && (ov = mak4_eqs(o, "1")) ?
+			MS(cancel)(0) :
+			((!ACT() ? RETON() : (void)0), vis(ACT()));
 }
 static const char *
 run(const char *cmd, const char *arg, char *tx)
@@ -603,14 +568,12 @@ run(const char *cmd, const char *arg, char *tx)
 		if (!v)
 			return "ERROR: no such menu source.\n";
 		CFRetain(v), DGE();
-		if ((S_.view && pr < S_.openedAt) || MS(closed)(v, ix, pr)) {
-		} else if (S_.view == v && S_.index == ix)
-			MS(cancel)(1);
-		else
-			tm.pr = pr, tm.dl = mak4_uptime(),
-			MV1(v, "openIndex:", long, ix);
-		CFRelease(v), DGL();
-		return "PASS: menu opening.\n";
+		if (!((S_.view && pr < S_.openedAt) || MS(closed)(v, ix, pr)))
+			S_.view == v &&S_.index == ix ?
+				MS(cancel)(1) :
+				(tm.pr = pr, tm.dl = mak4_uptime(),
+				 MV1(v, "openIndex:", long, ix));
+		return CFRelease(v), DGL(), "PASS: menu opening.\n";
 	}
 	if (EQ("remote-layout")) {
 		if (!K((fr = RM(decode)(STR(arg))), "NSArray"))
@@ -621,8 +584,8 @@ run(const char *cmd, const char *arg, char *tx)
 			if (K((f = AT(fr, i)), "NSDictionary") &&
 			    K((w = mak4_get(f, "window")), "NSNumber") &&
 			    K((r = mak4_get(f, "frame")), "NSString") &&
-			    (sc = MSG(long long, w, "longLongValue")) > 0 &&
-			    sc <= UINT32_MAX && (ms = fsrc((uint32_t)sc)))
+			    (sc = mak4_int(w)) > 0 && sc <= UINT32_MAX &&
+			    (ms = fsrc((uint32_t)sc)))
 				e = mak4_get(f, "popup"),
 				ms->slot = NSRectFromString(r),
 				ms->popup = K(e, "NSNumber") ? mak4_double(e) :
@@ -634,18 +597,15 @@ run(const char *cmd, const char *arg, char *tx)
 		    lv != rblk)
 			lv();
 		return restore(2),
-		       snprintf(
-			       tx, 2048,
-			       "PASS: menu preview removed; native title "
-			       "lifecycle restored, nativeTitleWindows=%lu.\n",
-			       NT(windows)()),
+		       snprintf(tx, 2048,
+		                "PASS: menu preview removed; native title "
+		                "lifecycle restored, "
+		                "nativeTitleWindows=%lu.\n",
+		                NT(windows)()),
 		       tx;
 	}
 	if (EQ("set")) {
-		pd = SF(read)(MSG1(id, STR(arg),
-		                   "stringByAppendingPathComponent:", id,
-		                   STR("bar.json")),
-		              0);
+		pd = SF(read)(mak4_path_join(STR(arg), "bar.json"), 0);
 		if ((err = SF(validate_owner)(pd, 1)))
 			return err;
 		if ((lv = (void (^)(void))mak4_assoc(NSApp, RKEY)) &&
@@ -658,25 +618,26 @@ run(const char *cmd, const char *arg, char *tx)
 		if (restore(1), !NT(start)())
 			return "ERROR: native title producer retirement "
 			       "unavailable; native titles left intact.\n";
-		ASN(&cfg, pd), ins = 1;
-		mak4_setassoc(NSApp, RKEY, (id)rblk);
-		obs = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+		ASN(&cfg, pd), ASN(&obs, mak4_arr()),
+			ins = 1, mak4_setassoc(NSApp, RKEY, (id)rblk);
 		mq = MC("NSOperationQueue", "mainQueue");
 		for (np = nms, i = 0; i < 11; i++, np += strlen(np) + 1) {
 			int a = ai[i] - '0';
-			id c = cs3[ci[i] - '0'], nm = STR(np), ob;
+			id c = cs3[ci[i] - '0'], nm = STR(np);
 			if (i != 6 && i != 7 && (sp = dlsym(RTLD_DEFAULT, np)))
 				nm = *sp;
-			ob = mak4_addobs(c, nm, 0, a == 7 ? 0 : mq, ^(id n) {
-			  note(a, n);
-			});
-			CFArrayAppendValue(obs, c),
-				CFArrayAppendValue(obs, ob), obn++;
+			mak4_add(obs, c),
+				mak4_add(obs,
+				         mak4_addobs(c, nm, 0, a == 7 ? 0 : mq,
+				                     ^(id n) {
+						       note(a, n);
+						     })),
+				obn++;
 		}
-		mak4_hook_table_install(hks, hkd, 2);
-		mak4_menu_input_configure(readin);
-		NE(install)(&mak4_menu_input_events), NE(set_active)(0);
-		layout(NULL, 0, NULL);
+		mak4_hook_table_install(hks, hkd, 2),
+			mak4_menu_input_configure(readin),
+			NE(install)(&mak4_menu_input_events),
+			NE(set_active)(0), layout(NULL, 0, NULL);
 	} else if (!EQ("verify"))
 		return "ERROR: unknown menu preview command.\n";
 	ev = NE(counts)(), h = PH(status)(), mn = MC("NSScreen", "mainScreen");

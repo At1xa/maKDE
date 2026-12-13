@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/types.h>
 #include <unistd.h>
 #include "../dock/frame.h"
 #include "../lru.h"
@@ -24,6 +23,7 @@
 #include "surface.h"
 #define K mak4_kind
 #define G mak4_get
+#define GS mak4_get_string
 #define D mak4_double
 #define IF CGImageRelease
 #define CG(f) CGImageGet##f(img)
@@ -56,13 +56,18 @@
                                   (PRF){ a, b, 0, 0 })
 #define SPD(m, h, t, e) \
         (!(gb & (m)) ? 0. : ((h) >= 0 ? (h) : d ? (int)(t) : (t)) + (e))
-#define ST(i, d, a, b, c, e) \
-        (o.tiles[i] = (struct mak4_panel_shadow_tile){ d, { a, b, c, e } })
 #define SAX(a, w, b, v)                                                       \
         ((a) + (w) > (b) ? (se = fmin((a) + (w), (b) + (v)), ss = fmax(a, b), \
                             sh = (se - ss) / 2, (w) = se - sh - (a),          \
                             (v) = (b) + (v) - ss - sh, (b) = ss + sh) :       \
                            0)
+#define SPT struct mak4_space_target
+#define DV CFDictionaryGetValue
+#define SPK sel_registerName("mak4OwnedMenuSpace")
+#define SPK_SCR sel_registerName("mak4OwnedMenuSpaceScreen")
+#define ID64(d) ((d) ? mak4_u64v(G((d), "id64")) : 0)
+#define A1(v) (CFArrayRef) MS1("NSArray", "arrayWithObject:", mak4_integer(v))
+#define CFN(d, k) (K((v = (id)DV((d), (k))), "NSNumber") ? D(v) : 0.)
 typedef const char *CS;
 typedef struct mak4_raster_key RK;
 typedef struct mak4_raster_cache RC;
@@ -73,6 +78,9 @@ typedef struct mak4_panel_continuous PCO;
 typedef struct mak4_panel_rect PR;
 typedef struct mak4_panel_rectf PRF;
 typedef struct mak4_contrast CT;
+typedef void (*FMv)(uint32_t, CFArrayRef, CFArrayRef);
+typedef void (*FTg)(CFTypeRef, uint32_t, const uint64_t *, int32_t, int32_t);
+extern CFUUIDRef CGDisplayCreateUUIDFromDisplayID(uint32_t);
 struct mat_par {
 	long long material, blending;
 	double radius;
@@ -106,18 +114,13 @@ duuid_reconfig(CGDirectDisplayID d, CGDisplayChangeSummaryFlags fl, void *u)
 {
 	(void)d, (void)fl, (void)u, LK(), duuid_n = 0, duuid_gen++, UL();
 }
-static void
+__attribute__((destructor)) static void
 duuid_unreg(void)
 {
 	int r;
 	LK(), r = duuid_reg, duuid_reg = 0, duuid_n = 0, duuid_gen++, UL();
 	if (r)
 		CGDisplayRemoveReconfigurationCallback(duuid_reconfig, NULL);
-}
-__attribute__((destructor)) static void
-duuid_fini(void)
-{
-	duuid_unreg();
 }
 PCO
 mak4_panel_lcore(PC c, PR s, int cl, int md, int dc, int *to)
@@ -142,11 +145,11 @@ mak4_panel_lcore(PC c, PR s, int cl, int md, int dc, int *to)
 	g.window = (PRF){ wx, c.location ? s.y + s.h - tt : s.y, ln, tt };
 	g.frame = (PRF){ gp, gp, ln - 2 * gp, th }, lx = wx + gp,
 	ty = g.window.y + gp;
-	g.borders = 15u & ~(gp <= ep ? (c.location ? 2u : 1u) : 0u) &
-	            ~((lx <= s.x + ep) * 4u |
-	              (lx + g.frame.w >= s.x + s.w - ep) * 8u |
-	              (ty <= s.y + ep) * 1u |
-	              (ty + g.frame.h >= s.y + s.h - ep) * 2u);
+	g.borders =
+		15u & ~(gp <= ep ? (c.location ? 2u : 1u) : 0u) &
+		~((lx <= s.x + ep) * 4u |
+		  (lx + g.frame.w >= s.x + s.w - ep) * 8u |
+		  (ty <= s.y + ep) * 1u | (ty + th >= s.y + s.h - ep) * 2u);
 	return to ? (*to = th) : 0, g;
 }
 struct mak4_panel_geometry
@@ -170,17 +173,14 @@ mak4_panel_score(PCO g, const struct mak4_panel_size t[8], PI h, int d)
 	struct mak4_panel_shadow o = { 0 };
 	struct mak4_panel_size s[8] = { 0 };
 	unsigned gb = g.borders;
-	PRF f = g.frame, w = g.window, tl, tr, br, bl, tp, rt, bt, lt;
+	PRF f = g.frame, w = g.window, tl, tr, br, bl, tp, rt, bt, lt, ds[8];
 	double pl = SPD(4, h.left, t[6].w, -f.x),
 	       pt = SPD(1, h.top, t[0].h, -f.y),
 	       pr = SPD(8, h.right, t[2].w, f.x + f.w - w.w),
 	       pb = SPD(2, h.bottom, t[4].h, f.y + f.h - w.h), l = -pl,
 	       u = -pt, r = w.w + pr, b = w.h + pb, ml, mt, mr, mb, se, ss, sh;
 	int i;
-	for (o.padding =
-	             (PI){ lround(pl), lround(pt), lround(pr), lround(pb) },
-	    i = 0;
-	     i < 8; i++)
+	for (i = 0; i < 8; i++)
 		if ((gb & sd[i]) == sd[i])
 			s[i] = t[i];
 	ml = M3(s[7].w, s[6].w, s[5].w), mt = M3(s[7].h, s[0].h, s[1].h);
@@ -196,12 +196,19 @@ mak4_panel_score(PCO g, const struct mak4_panel_size t[8], PI h, int d)
 	bt = (PRF){ bl.x + bl.w, b - s[4].h, br.x - bl.x - bl.w, s[4].h };
 	lt = (PRF){ l, tl.y + tl.h, s[6].w, bl.y - tl.y - tl.h };
 	SAX(lt.x, lt.w, rt.x, rt.w), SAX(tp.y, tp.h, bt.y, bt.h);
-	ST(7, tl, 0, 0, tl.w, tl.h), ST(1, tr, s[1].w - tr.w, 0, tr.w, tr.h);
-	ST(3, br, s[3].w - br.w, s[3].h - br.h, br.w, br.h);
-	ST(5, bl, 0, s[5].h - bl.h, bl.w, bl.h), ST(0, tp, 0, 0, s[0].w, tp.h);
-	ST(2, rt, s[2].w - rt.w, 0, rt.w, s[2].h);
-	ST(4, bt, 0, s[4].h - bt.h, s[4].w, bt.h);
-	return ST(6, lt, 0, 0, lt.w, s[6].h), o;
+	ds[0] = tp, ds[1] = tr, ds[2] = rt, ds[3] = br, ds[4] = bt, ds[5] = bl,
+	ds[6] = lt, ds[7] = tl;
+	o.padding = (PI){ lround(pl), lround(pt), lround(pr), lround(pb) };
+	for (i = 0; i < 8; i++) {
+		double cw = !(i & 3) ? s[i].w : ds[i].w,
+		       ch = (i & 3) == 2 ? s[i].h : ds[i].h;
+		o.tiles[i] = (struct mak4_panel_shadow_tile){
+			ds[i],
+			{ i >= 1 && i <= 3 ? s[i].w - cw : 0,
+			  i >= 3 && i <= 5 ? s[i].h - ch : 0, cw, ch }
+		};
+	}
+	return o;
 }
 double
 mak4_panel_motion_value(struct mak4_panel_motion m, double now)
@@ -268,12 +275,11 @@ mak4_panel_theme_read(CS dir)
 		if (ln[strcspn(ln, "\r\n")] = 0,
 		    !*(p = trim(ln)) || *p == '#' || *p == ';')
 			continue;
-		if (*p == '[') {
-			if ((e = strchr(p, ']')))
-				*e = 0, snprintf(grp, 64, "%s", trim(p + 1));
+		if (*p == '[' && (e = strchr(p, ']'))) {
+			*e = 0, snprintf(grp, 64, "%s", trim(p + 1));
 			continue;
 		}
-		if (!(v = strchr(p, '=')))
+		if (*p == '[' || !(v = strchr(p, '=')))
 			continue;
 		for (*v++ = 0, k = trim(p), v = trim(v), g = tk, i = 0; i < 6;
 		     i++, g = kn + strlen(kn) + 1)
@@ -304,11 +310,14 @@ mak4_surface_configuration(id rt, unsigned long opt)
 {
 	CS v = getenv("MAK4_MENU_CONFIG");
 	id p = rt ? STR(v ? v : "config/panel.json") : 0;
-	if (!p)
-		return 0;
-	if (!MB(p, "isAbsolutePath"))
-		p = MSG1(id, rt, "stringByAppendingPathComponent:", id, p);
-	return mak4_surface_read(p, opt);
+	return p ? mak4_surface_read(
+			   MB(p, "isAbsolutePath") ?
+				   p :
+				   MSG1(id, rt,
+				        "stringByAppendingPathComponent:", id,
+				        p),
+			   opt) :
+	           0;
 }
 static int
 prgb(id vals, double c[3])
@@ -331,13 +340,6 @@ mak4_surface_validate(id cfg)
 		"ews\0windowlessButtons\0shadow\0clock\0integrated\0fullscreen"
 		"Reveal\0backgroundContrast\0\0edge\0height\0x\0y\0width\0pane"
 		"lStyle\0";
-	static const CS vf[5] = {
-		"ERROR: invalid %s.\n", "ERROR: invalid panel %s.\n",
-		"ERROR: invalid %s.\n", "ERROR: %s must be a boolean.\n",
-		("ERROR: %s was replaced by Plasma's panel options (location, "
-		 "thickness, lengthMode, alignment, offset, minLength, "
-		 "maxLength, floating).\n")
-	};
 	static const char vc[] =
 		"location\0top\0bottom\0\0opacityMode\0adaptive\0opaque\0"
 		"translucent\0\0lengthMode\0fill\0fit\0custom\0\0alignment\0"
@@ -347,6 +349,13 @@ mak4_surface_validate(id cfg)
 		"Saturation, 100 to 500\0noiseStrength\0is KWin's blur "
 		"NoiseStrength, 0 to 14\0contrast\0\0intensity\0\0"
 		"contrastSaturation\0\0";
+	static const CS vf[4] = {
+		"ERROR: invalid %s.\n", "ERROR: invalid panel %s.\n",
+		"ERROR: %s must be a boolean.\n",
+		"ERROR: %s was replaced by Plasma's panel options (location, "
+		"thickness, lengthMode, alignment, offset, minLength, "
+		"maxLength, floating).\n"
+	};
 	static const int vhi[6] = { 15, 500, 14, 10, 10, 10 };
 	static char eb[192];
 	id v;
@@ -355,26 +364,27 @@ mak4_surface_validate(id cfg)
 	int b;
 	for (p = vg, i = 0; i < 5; i++, p++)
 		for (; *p; p += strlen(p) + 1)
-			if ((v = mak4_get_string(cfg, p)) &&
+			if ((v = GS(cfg, p)) &&
 			    (i == 0 ? !K(v, "NSString") || !mak4_length(v) :
 			     i == 1 ? !ISN(v) || D(v) < 0 :
 			     i == 2 ? !K(v, "NSNumber") :
 			     i == 3 ? !ISB(v) :
 			              1))
-				return snprintf(eb, 192, vf[i], p), eb;
+				return snprintf(eb, 192,
+				                vf[i == 2 ? 0 : i - (i > 2)],
+				                p),
+				       eb;
 	for (p = vc, i = 0; i < 4; i++, p++) {
-		for (k = p, p += strlen(p) + 1,
-		    b = (v = mak4_get_string(cfg, k)) != 0;
-		     *p; p += strlen(p) + 1)
+		for (k = p, p += strlen(p) + 1, b = (v = GS(cfg, k)) != 0; *p;
+		     p += strlen(p) + 1)
 			b &= !IS(v, p);
 		if (b)
 			return snprintf(eb, 192, vf[0], k), eb;
 	}
 	for (p = vr, i = 0; i < 6; i++, p = e + strlen(e) + 1)
 		if (e = p + strlen(p) + 1,
-		    (v = mak4_get_string(cfg, p)) &&
-		            (!ISN(v) || D(v) < (i == 1) * 100 ||
-		             D(v) > vhi[i]))
+		    (v = GS(cfg, p)) && (!ISN(v) || D(v) < (i == 1) * 100 ||
+		                         D(v) > vhi[i]))
 			return snprintf(eb, 192, "ERROR: %s %s.\n", p,
 			                *e ? e :
 			                     "must be a number from 0 to 10"),
@@ -419,7 +429,7 @@ mak4_surface_blur(id cfg)
 	    dk = !prgb(G(cfg, "background"), c) ||
 	         .2126 * c[0] + .7152 * c[1] + .0722 * c[2] < 127. / 255,
 	    s0 = (v = G(cfg, "blurStrength")) ? (int)lround(D(v)) : 15;
-	b.strength = th.blurBehind ? CLP(s0, 0, 15) : 0;
+	b.strength = th.blurBehind ? CLP(s0, 0, 15) : 0,
 	b.noise = (v = G(cfg, "noiseStrength")) ?
 	                  CLP((int)lround(D(v)), 0, 14) :
 	                  5;
@@ -452,16 +462,19 @@ mak4_surface_lcfg(PC c, CGRect s, PI fx)
 	struct mak4_panel_geometry g = PM(layout)(
 		c, (PR){ lround(s.origin.x), 0, sw, lround(s.size.height) },
 		sw, fx, 0);
-	CGRect w = R(g.window.x, CGRectGetMaxY(s) - g.window.y - g.window.h,
-	             g.window.w, g.window.h),
-	       f = R(w.origin.x + g.frame.x,
-	             CGRectGetMaxY(w) - g.frame.y - g.frame.h, g.frame.w,
-	             g.frame.h),
-	       ct = R(w.origin.x + g.content.left,
-	              w.origin.y + g.content.bottom,
-	              w.size.width - g.content.left - g.content.right,
-	              w.size.height - g.content.top - g.content.bottom);
-	return (struct mak4_surface){ w, f, ct, g.borders, g.frame.h, g };
+	CGFloat wy = CGRectGetMaxY(s) - g.window.y - g.window.h;
+	return (struct mak4_surface){
+		R(g.window.x, wy, g.window.w, g.window.h),
+		R(g.window.x + g.frame.x,
+		  wy + g.window.h - g.frame.y - g.frame.h, g.frame.w,
+		  g.frame.h),
+		R(g.window.x + g.content.left, wy + g.content.bottom,
+		  g.window.w - g.content.left - g.content.right,
+		  g.window.h - g.content.top - g.content.bottom),
+		g.borders,
+		g.frame.h,
+		g
+	};
 }
 id
 mak4_surface_color(id vals, id fb)
@@ -588,40 +601,24 @@ mak4_panel_assets_retain(CS dir, CS loc, char *err, size_t sz)
 			mak4_lru_shift(ac, sizeof(e), acn--);
 	return ac[acn++] = e, UL(), e;
 }
-CGImageRef
-mak4_panel_render(CS dir, CS loc, unsigned b, double w, double h, double sc,
-                  unsigned m, char *err, size_t sz)
+static CGImageRef
+compact_mask(CGImageRef img)
 {
-	PA *a = PM(assets_retain)(dir, loc, err, sz);
-	RK k;
-	CGImageRef img, ex, res = 0;
 	CFDataRef dt;
 	CGDataProviderRef pv;
 	CFMutableDataRef cp;
+	CGImageRef res = 0;
 	const unsigned char *s0, *s;
-	unsigned char *dst, val;
+	unsigned char *dst, *d, val;
 	size_t rw, rh, row, mid, l, r, cap, nw, nh, y, p, q;
 	int sr = 1;
-	if (!a)
-		return 0;
-	k = (RK){ dir, !strcmp(a->side, "south"), b & MAK4_BORDER_ALL, m, w, h,
-	          sc };
-	if (LK(), (img = mak4_raster_get(&imgs, &k)), UL(), img)
-		return PM(assets_release)(a), img;
-	img = (m ? FA(render_mask) : FA(render_borders))(
-		a->assets, a->side, w, h, sc, k.borders, err, sz);
-	if (PM(assets_release)(a), !img)
-		return err && sz && !*err ?
-		               (EF(err, sz, "%s", "Cannot render panel"),
-		                (CGImageRef)0) :
-		               0;
-	if (m != 2 || !CGImageIsMask(img) || CG(BitsPerComponent) != 8 ||
+	if (!CGImageIsMask(img) || CG(BitsPerComponent) != 8 ||
 	    CG(BitsPerPixel) != 8 || !(rw = CG(Width)) || !(rh = CG(Height)) ||
 	    !(row = CG(BytesPerRow)) || rh > SIZE_MAX / row || rw > row ||
 	    !(dt = CGDataProviderCopyData(CG(DataProvider))))
-		goto put;
+		return img;
 	if ((size_t)CFDataGetLength(dt) < rh * row)
-		goto drop;
+		return CFRelease(dt), img;
 	for (s0 = CFDataGetBytePtr(dt), mid = rw / 2, l = 0, r = rw - 1, y = 0;
 	     y < rh; y++, l = p, r = q) {
 		for (s = s0 + y * row, val = s[mid], p = mid;
@@ -632,35 +629,52 @@ mak4_panel_render(CS dir, CS loc, unsigned b, double w, double h, double sc,
 	}
 	for (y = 1; sr && y < rh; y++)
 		sr = !memcmp(s0, s0 + y * row, rw);
-	nh = sr ? 1 : rh, nw = (l == 0 && r == rw - 1) ? 1 : 4;
-	if (nw != 1) {
-		for (cap = HI(l, rw - r - 1) + 1;
-		     cap < rw / 2 && nw / 2 - 1 < cap && nw < rw / 2; nw *= 2)
-			;
-		if (cap >= rw / 2 || nw >= rw || nw / 2 - 1 < cap)
-			nw = rw;
-	}
+	nh = sr ? 1 : rh, nw = !l && r == rw - 1 ? 1 : 4,
+	cap = HI(l, rw - r - 1) + 1;
+	for (; nw > 1 && cap < rw / 2 && nw / 2 - 1 < cap && nw < rw / 2;
+	     nw *= 2)
+		;
+	if (nw > 1 && (cap >= rw / 2 || nw >= rw || nw / 2 - 1 < cap))
+		nw = rw;
 	if ((nw == rw && nh == rh) || !(cp = CFDataCreateMutable(0, nw * nh)))
-		goto drop;
-	for (CFDataSetLength(cp, nw * nh), dst = CFDataGetMutableBytePtr(cp),
-	                                   y = 0;
-	     y < nh; y++)
-		if (nw == 1)
-			dst[y] = s0[y * row];
-		else if (nw == rw)
-			memcpy(dst + y * nw, s0 + y * row, nw);
+		return CFRelease(dt), img;
+	CFDataSetLength(cp, nw * nh), dst = CFDataGetMutableBytePtr(cp);
+	for (y = 0; y < nh; y++) {
+		s = s0 + y * row, d = dst + y * nw;
+		if (nw < rw && nw > 1)
+			cap = nw / 2 - 1, memcpy(d, s, cap + 2),
+			memcpy(d + cap + 2, s + rw - cap, cap);
 		else
-			cap = nw / 2 - 1,
-			memcpy(dst + y * nw, s0 + y * row, cap + 2),
-			memcpy(dst + y * nw + cap + 2, s0 + y * row + rw - cap,
-			       cap);
+			memcpy(d, s, nw);
+	}
 	if (pv = CGDataProviderCreateWithCFData(cp), CFRelease(cp), pv)
 		res = CGImageMaskCreate(nw, nh, 8, 8, nw, pv, CG(Decode),
 		                        CG(ShouldInterpolate)),
 		CGDataProviderRelease(pv);
-drop:
-	CFRelease(dt), res ? (IF(img), img = res) : 0;
-put:
+	return CFRelease(dt), res ? (IF(img), res) : img;
+}
+CGImageRef
+mak4_panel_render(CS dir, CS loc, unsigned b, double w, double h, double sc,
+                  unsigned m, char *err, size_t sz)
+{
+	PA *a = PM(assets_retain)(dir, loc, err, sz);
+	RK k;
+	CGImageRef img, ex;
+	if (!a)
+		return 0;
+	k = (RK){ dir, !strcmp(a->side, "south"), b & MAK4_BORDER_ALL, m, w, h,
+	          sc };
+	if (LK(), (img = mak4_raster_get(&imgs, &k)), UL(), img)
+		return PM(assets_release)(a), img;
+	img = (m ? FA(render_mask) : FA(render_borders))(
+		a->assets, a->side, w, h, sc, k.borders, err, sz);
+	if (PM(assets_release)(a), !img)
+		return (err && sz && !*err ?
+		                EF(err, sz, "%s", "Cannot render panel") :
+		                0),
+		       (CGImageRef)0;
+	if (m == 2)
+		img = compact_mask(img);
 	if (LK(), (ex = mak4_raster_get(&imgs, &k)))
 		return UL(), IF(img), ex;
 	return mak4_raster_put(&imgs, &k, img, MAK4_RASTER_BUDGET,
@@ -727,17 +741,16 @@ mak4_panel_margins_err(CS dir, CS loc, double out[4], char *err, size_t sz)
 {
 	PA *a = PM(assets_retain)(dir, loc, err, sz);
 	struct mak4_frame_margins m;
-	CS side;
 	if (!a)
 		return 0;
-	if (side = a->side, !FA(margins)(a->assets, side, &m))
-		return PM(assets_release)(a),
-		       EF(err, sz,
+	if (!FA(margins)(a->assets, a->side, &m))
+		return EF(err, sz,
 		          "Panel manifest has no margins for %s; re-export "
 		          "assets",
-		          side);
-	return PM(assets_release)(a), out[0] = m.left, out[1] = m.top,
-	                              out[2] = m.right, out[3] = m.bottom, 1;
+		          a->side),
+		       PM(assets_release)(a), 0;
+	return out[0] = m.left, out[1] = m.top, out[2] = m.right,
+	       out[3] = m.bottom, PM(assets_release)(a), 1;
 }
 void
 mak4_panel_cache_clear(void)
@@ -752,15 +765,15 @@ mak4_panel_cache_usage(size_t *b, size_t *e)
 {
 	LK(), *b = imgs.bytes, *e = imgs.count, UL();
 }
-static id
-mat_filters(double sig, CT c)
+static int
+mat_set_filters(id bd, double sig, CT c)
 {
-	id res = MC("NSMutableArray", "new"), f;
+	id res = mak4_arr(), f;
 	struct mak4_color_matrix m;
 	if (sig > 0) {
 		if (!(f = MS1("CAFilter",
 		              "filterWithType:", STR("gaussianBlur"))))
-			return mak4_rel(res), (id)0;
+			return 0;
 		MV1(f, "setName:", id, STR("mak4.panel.kawase")),
 			SV(f, "inputRadius", mak4_number(sig)),
 			SV(f, "inputNormalizeEdges", mak4_boolean(1)),
@@ -769,14 +782,14 @@ mat_filters(double sig, CT c)
 	if (!PM(contrast_is_identity)(c)) {
 		if (!(f = MS1("CAFilter",
 		              "filterWithType:", STR("colorMatrix"))))
-			return mak4_rel(res), (id)0;
+			return 0;
 		m = PM(contrast_matrix)(c.contrast, c.intensity, c.saturation);
 		SV(f, "inputColorMatrix",
 		   MSG1(id, CLS("NSValue"), "valueWithCAColorMatrix:",
 		        struct mak4_color_matrix, m)),
 			mak4_add(res, f);
 	}
-	return res;
+	return MV1(bd, "setFilters:", id, res), 1;
 }
 static int
 place_bd(id lyr, id view, struct mat_st *m, CGRect f, int sm)
@@ -787,25 +800,25 @@ place_bd(id lyr, id view, struct mat_st *m, CGRect f, int sm)
 			lyr = MID(view, "layer");
 	if (!lyr || !m || !m->bd)
 		return 0;
-	f = mak4_empty_rect(f) ? mak4_bounds(lyr) : f, mak4_setframe(m->bd, f);
-	MID(m->bd, "superlayer") != lyr ? MV1(lyr, "addSublayer:", id, m->bd) :
-					  (void)0;
-	return sm && (mk = MID(m->bd, "mask")) ? mak4_setframe(mk, f) :
-	                                         (void)0,
-	       1;
+	f = mak4_empty_rect(f) ? mak4_bounds(lyr) : f,
+	mak4_set_frame_if(m->bd, f);
+	if (MID(m->bd, "superlayer") != lyr)
+		MV1(lyr, "addSublayer:", id, m->bd);
+	if (sm && (mk = MID(m->bd, "mask")))
+		mak4_set_frame_if(mk, f);
+	return 1;
 }
 static void
 mat_upd(id self, SEL cmd, id lyr, struct mat_par p)
 {
-	(void)cmd, (void)p,
-		lyr ? place_bd(lyr, 0, MST(self), mak4_bounds(lyr), 1) : 0;
+	(void)cmd, (void)p, place_bd(lyr, 0, MST(self), CGRectZero, 1);
 }
 static void
 mat_chg(id self, SEL cmd, BOOL d)
 {
-	id lyr = MID(MID(self, "visualEffectView"), "layer");
 	(void)cmd, (void)d,
-		lyr ? place_bd(lyr, 0, MST(self), mak4_bounds(lyr), 1) : 0;
+		place_bd(MID(MID(self, "visualEffectView"), "layer"), 0,
+		         MST(self), CGRectZero, 1);
 }
 int
 mak4_panel_material_install(id view)
@@ -835,84 +848,84 @@ mak4_panel_material_install(id view)
 	Method m;
 	CS p = cs, e, ci = "10122", ui = "01022";
 	char nm[64];
-	id o, bd, grp, flt;
+	id o, bd, grp;
 	int i;
-	if (!view)
+	if (!K(view, "NSVisualEffectView"))
 		return 0;
-	if (!pcls) {
-		cl[0] = objc_getClass("NSVisualEffectView"),
-		cl[1] = objc_getClass("NSVisualEffectViewCoreUIImpl"),
-		cl[2] = objc_getClass("CABackdropLayer");
-		if (!mak4_bind_ivars(cl, &ivd, 1))
-			return 0;
-		for (i = 0; i < 5; i++, p = e + strlen(e) + 1) {
-			e = p + strlen(p) + 1;
-			m = class_getInstanceMethod(cl[ci[i] - '0'],
-			                            sel_registerName(p));
-			if (!m || strcmp(method_getTypeEncoding(m), e) ||
-			    (ui[i] != '0' &&
-			     !mak4_symbol_uuid(
+	if (pcls)
+		goto have;
+	cl[0] = objc_getClass("NSVisualEffectView"),
+	cl[1] = objc_getClass("NSVisualEffectViewCoreUIImpl"),
+	cl[2] = objc_getClass("CABackdropLayer");
+	if (!mak4_bind_ivars(cl, &ivd, 1))
+		return 0;
+	for (i = 0; i < 5; i++, p = e + strlen(e) + 1)
+		if (e = p + strlen(p) + 1,
+		    !(m = class_getInstanceMethod(cl[ci[i] - '0'],
+		                                  sel_registerName(p))) ||
+		            strcmp(method_getTypeEncoding(m), e) ||
+		            (ui[i] != '0' &&
+		             !mak4_symbol_uuid(
 				     (void *)method_getImplementation(m),
 				     (const uint8_t *)&uu[(ui[i] - '1') * 2])))
-				return 0;
-		}
-		snprintf(nm, 64, "MAK4PanelMaterial2_%lx",
-		         (unsigned long)(uintptr_t)&pcls);
-		if (!(pcls = mak4_define_class_spec(
-			      "NSVisualEffectViewCoreUIImpl", nm,
-			      sizeof(struct mat_st), ms, 2, &soff)))
 			return 0;
-	}
-	if (!K(view, "NSVisualEffectView") || MP(view) || IVR(view))
-		return MP(view) != 0;
-	if (!(o = MID((id)pcls, "new")))
+	snprintf(nm, 64, "MAK4PanelMaterial2_%lx",
+	         (unsigned long)(uintptr_t)&pcls);
+	if (!(pcls = mak4_define_class_spec("NSVisualEffectViewCoreUIImpl", nm,
+	                                    sizeof(struct mat_st), ms, 2,
+	                                    &soff)))
+		return 0;
+have:
+	if ((o = MP(view)))
+		return 1;
+	if (IVR(view) || !(o = MID((id)pcls, "new")))
 		return 0;
 	if (!(bd = MC("CABackdropLayer", "layer")) ||
 	    !(grp = MC("NSVisualEffectView",
 	               "_behindWindowBackdropGroupName")) ||
-	    !(flt = mat_filters(0, idc)))
+	    !mat_set_filters(bd, 0, idc))
 		return mak4_rel(o), 0;
-	MV1(bd, "setName:", id, STR("mak4.panel.backdrop"));
-	MV1(bd, "setGroupName:", id, grp);
-	MV1(bd, "setGroupNamespace:", id, STR("hostingNamespacedContext"));
-	MV1(bd, "setFilters:", id, flt), mak4_rel(flt);
-	MV1(bd, "setWindowServerAware:", BOOL, YES);
-	MV1(bd, "setScale:", double, 1), MV1(bd, "setMarginWidth:", double, 0);
-	mak4_setassoc(o, &bd_key, bd), *MST(o) = (struct mat_st){ bd, 0, idc };
-	MV1(o, "setVisualEffectView:", id, view), object_setIvar(view, iiv, o);
+	MV1(bd, "setName:", id, STR("mak4.panel.backdrop")),
+		MV1(bd, "setGroupName:", id, grp),
+		MV1(bd, "setGroupNamespace:", id,
+		    STR("hostingNamespacedContext")),
+		MV1(bd, "setWindowServerAware:", BOOL, YES),
+		MV1(bd, "setScale:", double, 1),
+		MV1(bd, "setMarginWidth:", double, 0),
+		mak4_setassoc(o, &bd_key, bd),
+		*MST(o) = (struct mat_st){ bd, 0, idc },
+		MV1(o, "setVisualEffectView:", id, view),
+		object_setIvar(view, iiv, o);
 	return mak4_rel(o), 1;
 }
 int
 mak4_panel_material_configure(id view, int str, CT c, CGImageRef img,
                               CGSize sz, CGFloat sc)
 {
-	id o = MP(view), flt, mk;
+	id o = MP(view), mk, bd;
 	struct mat_st *m;
 	CT t;
 	CGRect fr = R(0, 0, sz.width, sz.height), ctr = R(0, 0, 1, 1);
 	double w;
 	if (!o)
 		return 0;
-	m = MST(o), t = m->ct;
+	m = MST(o), bd = m->bd, t = m->ct;
 	if (m->str != str ||
 	    !((PM(contrast_is_identity)(t) && PM(contrast_is_identity)(c)) ||
 	      (t.enabled == c.enabled && t.contrast == c.contrast &&
 	       t.intensity == c.intensity && t.saturation == c.saturation))) {
-		if (!(flt = mat_filters(PM(blur_sigma)(str), c)))
+		if (!mat_set_filters(bd, PM(blur_sigma)(str), c))
 			return 0;
-		MV1(m->bd, "setFilters:", id, flt), mak4_rel(flt),
-			m->str = str, m->ct = c;
+		m->str = str, m->ct = c;
 	}
 	if (!img)
-		return MV1(m->bd, "setMask:", id, 0),
-		       place_bd(0, view, m, fr, 0), 1;
+		return MV1(bd, "setMask:", id, 0), place_bd(0, view, m, fr, 0),
+		       1;
 	if (!isfinite(sc) || sc <= 0 || sz.width <= 0 || sz.height <= 0)
 		return 0;
-	if (!(mk = MID(m->bd, "mask"))) {
-		if (!(mk = MC("CALayer", "layer")))
-			return 0;
-		MV1(m->bd, "setMask:", id, mk);
-	}
+	if (!(mk = MID(bd, "mask")) && (!(mk = MC("CALayer", "layer")) ||
+	                                (MV1(bd, "setMask:", id, mk), 0)))
+		return 0;
 	if ((w = CG(Width)) < lround(sz.width * sc) && w > 2)
 		ctr = R(((w - 2) / 2) / w, 0, 2 / w, 1);
 	if (MID(mk, "contents") != (id)img)
@@ -921,7 +934,7 @@ mak4_panel_material_configure(id view, int str, CT c, CGImageRef img,
 		MV1(mk, "setContentsScale:", CGFloat, sc);
 	if (!CGRectEqualToRect(MRECT(mk, "contentsCenter"), ctr))
 		MV1(mk, "setContentsCenter:", CGRect, ctr);
-	return mak4_setframe(mk, fr), place_bd(0, view, m, fr, 0), 1;
+	return mak4_set_frame_if(mk, fr), place_bd(0, view, m, fr, 0), 1;
 }
 int
 mak4_panel_material_resize(id view, CGSize sz)
@@ -939,13 +952,13 @@ mak4_panel_material_owned(id view)
 void
 mak4_panel_material_set_enabled(id view, int enabled)
 {
-	id o = MP(view);
+	id o = MP(view), bd;
 	BOOL en = enabled != 0;
 	if (!o)
 		return;
-	mak4_tx_begin();
-	if (MB(MST(o)->bd, "isEnabled") != en)
-		MV1(MST(o)->bd, "setEnabled:", BOOL, en);
+	bd = MST(o)->bd, mak4_tx_begin();
+	if (MB(bd, "isEnabled") != en)
+		MV1(bd, "setEnabled:", BOOL, en);
 	if (MB(view, "isHidden") != (BOOL)!en)
 		MV1(view, "setHidden:", BOOL, (BOOL)!en);
 	mak4_tx_commit();
@@ -953,11 +966,10 @@ mak4_panel_material_set_enabled(id view, int enabled)
 void
 mak4_panel_material_set_scale(id view, double sc)
 {
-	id o = MP(view);
-	if (!o || !isfinite(sc) || sc <= 0)
-		return;
-	if (fabs(MSG(double, MST(o)->bd, "scale") - sc) > 1e-6)
-		MV1(MST(o)->bd, "setScale:", double, sc);
+	id o = MP(view), bd;
+	if (o && isfinite(sc) && sc > 0 &&
+	    fabs(MSG(double, (bd = MST(o)->bd), "scale") - sc) > 1e-6)
+		MV1(bd, "setScale:", double, sc);
 }
 void
 mak4_panel_material_refresh(id root)
@@ -965,27 +977,18 @@ mak4_panel_material_refresh(id root)
 	id o, ch;
 	size_t i, n;
 	if ((o = MP(root)))
-		return MSG(BOOL, MST(o)->bd, "isEnabled") ?
+		return MB(MST(o)->bd, "isEnabled") ?
 		               MV(MST(o)->bd, "setNeedsDisplay") :
 		               (void)0;
 	for (ch = root ? MID(root, "subviews") : 0, i = 0, n = mak4_count(ch);
 	     i < n; i++)
 		mak4_panel_material_refresh(mak4_at(ch, i));
 }
-#define SPT struct mak4_space_target
-#define DV CFDictionaryGetValue
-#define SPK sel_registerName("mak4OwnedMenuSpace")
-#define ID64(d) ((d) ? mak4_u64v(G((d), "id64")) : 0)
-#define A1(v) (CFArrayRef) MS1("NSArray", "arrayWithObject:", mak4_integer(v))
-#define CFN(d, k) (K((v = (id)DV((d), (k))), "NSNumber") ? D(v) : 0.)
-typedef void (*FMv)(uint32_t, CFArrayRef, CFArrayRef);
-typedef void (*FTg)(CFTypeRef, uint32_t, const uint64_t *, int32_t, int32_t);
-extern CFUUIDRef CGDisplayCreateUUIDFromDisplayID(uint32_t);
 static void *
 sl(int i)
 {
 	static void *S[7];
-	static const char *N[7] = {
+	static const CS N[7] = {
 		"SLSGetDisplayMenubarHeight", "SLSCopyManagedDisplaySpaces",
 		"SLSAddWindowsToSpaces",      "SLSRemoveWindowsFromSpaces",
 		"SLSTransactionCreate",       "SLSTransactionSetWindowTags",
@@ -994,13 +997,13 @@ sl(int i)
 	return S[i] ? S[i] : (S[i] = mak4_skylight_sym(N[i]));
 }
 uint64_t
-mak4_sc(int k, uintptr_t a, const char *n)
+mak4_sc(int k, uintptr_t a, CS n)
 {
-	static const char *ss[4] = { "isDisplayFullScreen:",
-	                             "activeSpaceOnDisplay:", 0,
-	                             "visibleFullScreenSpaceOnScreen:" },
-			  *se[4] = { "B20@0:8I16", "Q24@0:8^I16", "Q16@0:8",
-			             "@24@0:8@16" };
+	static const CS ss[4] = { "isDisplayFullScreen:",
+	                          "activeSpaceOnDisplay:", 0,
+	                          "visibleFullScreenSpaceOnScreen:" },
+			se[4] = { "B20@0:8I16", "Q24@0:8^I16", "Q16@0:8",
+			          "@24@0:8@16" };
 	id c;
 	SEL s;
 	Method m;
@@ -1017,21 +1020,20 @@ mak4_sc(int k, uintptr_t a, const char *n)
 	             class_getInstanceMethod(object_getClass(c), s);
 	if (!m || strcmp(method_getTypeEncoding(m), se[k - (k == 4)]))
 		return 0;
-	if (!k)
-		return (uint64_t)((BOOL (*)(id, SEL, uint32_t))objc_msgSend)(
-			c, s, (uint32_t)a);
-	if (k == 2)
-		return ((uint64_t (*)(id, SEL))objc_msgSend)(c, s);
-	return ((uint64_t (*)(id, SEL, uintptr_t))objc_msgSend)(c, s, a);
+	return !k ? (uint64_t)((BOOL (*)(id, SEL, uint32_t))objc_msgSend)(
+			    c, s, (uint32_t)a) :
+	       k == 2 ?
+	            ((uint64_t (*)(id, SEL))objc_msgSend)(c, s) :
+	            ((uint64_t (*)(id, SEL, uintptr_t))objc_msgSend)(c, s, a);
 }
-static const char *
+static CS
 disp_uuid(uint32_t d, char buf[64])
 {
 	CFUUIDRef u;
 	CFStringRef s;
 	size_t i;
 	uint64_t gen;
-	int reg = 0;
+	int reg;
 	for (LK(), i = 0; i < duuid_n; i++)
 		if (duuid[i].id == d)
 			return memcpy(buf, duuid[i].uuid, 64), UL(), buf;
@@ -1042,7 +1044,7 @@ disp_uuid(uint32_t d, char buf[64])
 		return NULL;
 	s = CFUUIDCreateString(0, u), CFRelease(u);
 	if (!s || !CFStringGetCString(s, buf, 64, kCFStringEncodingUTF8))
-		return mak4_rel((id)s), (const char *)0;
+		return mak4_rel((id)s), (CS)0;
 	CFRelease(s), LK();
 	if (duuid_gen == gen && duuid_n < 16) {
 		for (i = 0; i < duuid_n && duuid[i].id != d; i++)
@@ -1056,14 +1058,14 @@ static id
 dentry(id ds, uint32_t d)
 {
 	char ub[64];
-	const char *u = disp_uuid(d, ub);
+	CS u = disp_uuid(d, ub), es;
 	id e, en;
 	unsigned long i, n = u ? mak4_count(ds) : 0;
 	for (i = 0; i < n; i++)
 		if (K((e = mak4_at(ds, i)), "NSDictionary") &&
 		    K((en = G(e, "Display Identifier")), "NSString") &&
-		    (!strcmp(mak4_utf8(en), u) ||
-		     (n == 1 && !strcmp(mak4_utf8(en), "Main"))))
+		    (es = mak4_utf8(en),
+		     !strcmp(es, u) || (n == 1 && !strcmp(es, "Main"))))
 			return e;
 	return 0;
 }
@@ -1102,9 +1104,10 @@ mak4_space_targets(id topo, SPT *out, size_t cap)
 				o = ID64(w);
 			else if (ty)
 				continue;
-			if (par && o && n++ < cap)
-				out[n - 1] = (SPT){ sc, mak4_frame(sc), d, par,
-				                    o,  ty == 4 };
+			if (par && o && n < cap)
+				out[n] = (SPT){ sc, mak4_frame(sc), d, par,
+				                o,  ty == 4 };
+			n += par && o;
 		}
 	return n;
 }
@@ -1112,11 +1115,12 @@ int
 mak4_space_current(const SPT *t, id tp)
 {
 	id c;
-	if (!t->space)
-		return 1;
-	c = G(dentry(tp ? tp : mak4_native_managed_displays(), t->display),
-	      "Current Space");
-	return K(c, "NSDictionary") && ID64(c) == t->parent;
+	return !t->space ||
+	       (K((c = G(dentry(tp ? tp : mak4_native_managed_displays(),
+	                        t->display),
+	                 "Current Space")),
+	          "NSDictionary") &&
+	        ID64(c) == t->parent);
 }
 int
 mak4_space_targets_equal(const SPT *a, size_t na, const SPT *b, size_t nb)
@@ -1132,69 +1136,57 @@ mak4_space_targets_equal(const SPT *a, size_t na, const SPT *b, size_t nb)
 void
 mak4_space_binding(id w, SPT *t)
 {
-	CFArrayRef ar = (CFArrayRef)mak4_assoc(w, SPK);
-	CFDataRef d;
-	if (ar && CFGetTypeID(ar) == CFArrayGetTypeID() &&
-	    CFArrayGetCount(ar) == 2 &&
-	    (d = (CFDataRef)CFArrayGetValueAtIndex(ar, 0)) &&
-	    CFGetTypeID(d) == CFDataGetTypeID() &&
-	    (size_t)CFDataGetLength(d) == sizeof(*t))
-		memcpy(t, CFDataGetBytePtr(d), sizeof(*t)),
-			t->screen = (id)CFArrayGetValueAtIndex(ar, 1);
-	else
-		memset(t, 0, sizeof(*t));
+	SPT *d = mak4_assoc_pod(w, SPK, sizeof(*t), 0);
+	d ? (*t = *d, t->screen = mak4_assoc(w, SPK_SCR), (void)0) :
+	    (void)memset(t, 0, sizeof(*t));
 }
 int
 mak4_space_bind(id w, const SPT *t)
 {
-	SPT p, sv;
-	const void *dt, *ws, *tx, *vals[2], *ar;
+	SPT p, *d;
+	void *fn[5];
+	const void *ws, *tx;
+	CFArrayRef cur;
+	id v;
 	uint32_t c;
 	uint64_t tag = (uint64_t)1 << 63, sp;
 	long wid;
-	int i;
+	size_t i, n;
 	if (!w || !t->screen || !t->space ||
 	    !(c = (uint32_t)mak4_skylight_conn()))
 		return 0;
-	for (i = 2; i < 7; i++)
-		if (!sl(i))
+	for (i = 0; i < 5; i++)
+		if (!(fn[i] = sl((int)i + 2)))
 			return 0;
 	mak4_space_binding(w, &p);
-	if (p.space != t->space || p.display != t->display) {
-		CFArrayRef cur;
-		CFIndex ci, cn;
-		CFTypeRef v;
-		MV1(w, "orderOut:", id, 0),
-			MV1(w, "setCollectionBehavior:", unsigned long,
-			    0x50UL);
-		ws = A1((wid = mak4_winnum(w))),
-		((FMv)sl(2))(c, ws, A1((long)t->space));
-		if (wid > 0 && (cur = mak4_window_spaces((uint32_t)wid))) {
-			for (ci = 0, cn = CFArrayGetCount(cur); ci < cn; ci++)
-				if ((v = CFArrayGetValueAtIndex(cur, ci)) &&
-				    CFGetTypeID(v) == CFNumberGetTypeID() &&
-				    (sp = 0,
-				     CFNumberGetValue(v, kCFNumberSInt64Type,
-				                      &sp)) &&
-				    sp && sp != t->space)
-					((FMv)sl(3))(c, ws, A1((long)sp));
-			CFRelease(cur);
-		} else if (p.space && p.space != t->space)
-			((FMv)sl(3))(c, ws, A1((long)p.space));
-		if (wid > 0 && (tx = ((CFTypeRef (*)(uint32_t))sl(4))(c)))
-			((FTg)sl(5))(tx, (uint32_t)wid, &tag, 64, 0),
-				((uint32_t (*)(CFTypeRef, int32_t))sl(6))(tx,
-				                                          1),
-				CFRelease(tx);
-	} else if (p.screen == t->screen && p.parent == t->parent &&
-	           p.fullscreen == t->fullscreen)
-		return 1;
-	sv = *t, sv.screen = 0, sv.frame = CGRectZero;
-	vals[0] = dt = CFDataCreate(0, (const UInt8 *)&sv, sizeof(sv)),
-	vals[1] = t->screen;
-	ar = dt ? CFArrayCreate(0, vals, 2, &kCFTypeArrayCallBacks) : 0;
-	mak4_rel((id)dt);
-	return ar ? (mak4_setassoc(w, SPK, (id)ar), CFRelease(ar), 1) : 0;
+	if (p.space == t->space && p.display == t->display) {
+		if (p.screen == t->screen && p.parent == t->parent &&
+		    p.fullscreen == t->fullscreen)
+			return 1;
+		goto save;
+	}
+	MV1(w, "orderOut:", id, 0),
+		MV1(w, "setCollectionBehavior:", unsigned long, 0x50UL);
+	ws = A1((wid = mak4_winnum(w)));
+	if (wid > 0 && (cur = mak4_window_spaces((uint32_t)wid))) {
+		for (i = 0, n = mak4_count((id)cur); i < n; i++)
+			if (K((v = mak4_at((id)cur, i)), "NSNumber") &&
+			    (sp = mak4_u64v(v)) && sp != t->space)
+				((FMv)fn[1])(c, ws, A1((long)sp));
+		CFRelease(cur);
+	}
+	if (p.space && p.space != t->space)
+		((FMv)fn[1])(c, ws, A1((long)p.space));
+	((FMv)fn[0])(c, ws, A1((long)t->space));
+	if (wid > 0 && (tx = ((CFTypeRef (*)(uint32_t))fn[2])(c)))
+		((FTg)fn[3])(tx, (uint32_t)wid, &tag, 64, 0),
+			((uint32_t (*)(CFTypeRef, int32_t))fn[4])(tx, 1),
+			CFRelease(tx);
+save:
+	if (!(d = mak4_assoc_pod(w, SPK, sizeof(*d), 1)))
+		return 0;
+	*d = *t, d->screen = 0, d->frame = CGRectZero;
+	return mak4_setassoc(w, SPK_SCR, t->screen), 1;
 }
 CGRect
 mak4_coverage_region(CGRect p, CGRect s, CS loc, double dist)
@@ -1225,9 +1217,10 @@ mak4_space_coverage_windows(uint64_t sp)
 int
 mak4_coverage_owner_eligible(pid_t p)
 {
-	static const char ra[] = "runningApplicationWithProcessIdentifier:";
 	id a = p > 0 && p != getpid() ?
-	               MSG1(id, CLS("NSRunningApplication"), ra, pid_t, p) :
+	               MSG1(id, CLS("NSRunningApplication"),
+	                    "runningApplicationWithProcessIdentifier:", pid_t,
+	                    p) :
 	               0;
 	return a && !ML(a, "activationPolicy") && !MB(a, "isHidden");
 }

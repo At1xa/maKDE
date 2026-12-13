@@ -369,14 +369,15 @@ restore_dock_rect(const double saved[4], uint32_t s_res, uint32_t s_ori,
 static void
 check_work_area_contracts(void)
 {
-	static const uint32_t bcast_order[] = { 0x7cu,  0x7fu,  0x4b1u,
-	                                        0x51cu, 0x51du, 0x6d626863u };
+	static const uint32_t bcast_order[] = { 0x6d626863u, 0x7cu,  0x7fu,
+	                                        0x4b1u,      0x528u, 0x51cu,
+	                                        0x51du };
 	const double hidden[4] = { 0.0, 0.0, 0.0, 0.0 };
 	const double visible[4] = { 0.0, 816.0, 1440.0, 84.0 };
 	float r[4];
 	uint32_t res = 99u, ori = 99u, cseed;
 	uint64_t sseed;
-	int i7c = -1, i7f = -1, i4b1 = -1;
+	int imbhc = -1, i7c = -1, i7f = -1, i4b1 = -1, i528 = -1;
 	size_t i;
 
 	compute_dock_rect(0, 1440, 900, r, &res, &ori);
@@ -411,14 +412,19 @@ check_work_area_contracts(void)
 	CHECK(sseed == 1ULL);
 
 	for (i = 0; i < TEST_LEN(bcast_order); i++) {
-		if (bcast_order[i] == 0x7cu)
+		if (bcast_order[i] == 0x6d626863u)
+			imbhc = (int)i;
+		else if (bcast_order[i] == 0x7cu)
 			i7c = (int)i;
 		else if (bcast_order[i] == 0x7fu)
 			i7f = (int)i;
 		else if (bcast_order[i] == 0x4b1u)
 			i4b1 = (int)i;
+		else if (bcast_order[i] == 0x528u)
+			i528 = (int)i;
 	}
-	CHECK(i7c >= 0 && i7f > i7c && i4b1 > i7f);
+	CHECK(imbhc == 0 && i7c > imbhc && i7f > i7c && i4b1 > i7f &&
+	      i528 > i4b1);
 }
 
 int

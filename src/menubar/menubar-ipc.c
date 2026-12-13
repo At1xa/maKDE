@@ -1,4 +1,5 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGGeometry.h>
 #include <dlfcn.h>
 #include <limits.h>
 #include <objc/message.h>
@@ -25,12 +26,15 @@ static CFStringRef own_pt;
 static pid_t own_pid;
 
 static void
-port_clear(size_t i)
+port_clear(size_t i, int inv)
 {
-	CFRelease(pc[i].name);
-	CFMessagePortInvalidate(pc[i].port);
-	CFRelease(pc[i].port);
-	pc[i].name = NULL, pc[i].port = NULL;
+	if (pc[i].name)
+		CFRelease(pc[i].name), pc[i].name = NULL;
+	if (pc[i].port) {
+		if (inv)
+			CFMessagePortInvalidate(pc[i].port);
+		CFRelease(pc[i].port), pc[i].port = NULL;
+	}
 }
 
 static CFMessagePortRef
@@ -46,7 +50,7 @@ port_find(CFStringRef nm, size_t *slot, size_t *old)
 			if (CFMessagePortIsValid(pc[i].port))
 				return pc[i].used = ++pc_clk,
 				       (CFMessagePortRef)CFRetain(pc[i].port);
-			port_clear(i), *slot = i;
+			port_clear(i, 1), *slot = i;
 			break;
 		} else if (*old == PC_CAP || pc[i].used < pc[*old].used)
 			*old = i;
@@ -75,7 +79,7 @@ port_get(CFStringRef nm)
 		return pthread_mutex_unlock(&pc_lk), CFRelease(cp),
 		       CFRelease(pt), ex;
 	if (slot == PC_CAP)
-		port_clear((slot = old));
+		port_clear((slot = old), 1);
 	pc[slot].name = cp, pc[slot].port = (CFMessagePortRef)CFRetain(pt);
 	pc[slot].used = ++pc_clk;
 	return pthread_mutex_unlock(&pc_lk), pt;
@@ -91,7 +95,7 @@ port_drop(CFStringRef nm, CFMessagePortRef bad)
 	for (i = 0; i < PC_CAP; i++)
 		if (pc[i].name && CFEqual(pc[i].name, nm) &&
 		    pc[i].port == bad) {
-			port_clear(i);
+			port_clear(i, 1);
 			break;
 		}
 	pthread_mutex_unlock(&pc_lk);
@@ -102,18 +106,12 @@ port_cache_fini(void)
 {
 	size_t i;
 	pthread_mutex_lock(&pc_lk);
-	for (i = 0; i < PC_CAP; i++) {
-		if (pc[i].name)
-			CFRelease(pc[i].name), pc[i].name = NULL;
-		if (pc[i].port)
-			CFRelease(pc[i].port), pc[i].port = NULL;
-	}
+	for (i = 0; i < PC_CAP; i++)
+		port_clear(i, 0);
 	if (own_pt)
 		CFRelease(own_pt), own_pt = NULL, own_pid = 0;
 	pthread_mutex_unlock(&pc_lk);
 }
-
-#define U8D(o) MSG1(id, (o), "dataUsingEncoding:", unsigned long, 4)
 
 CFStringRef
 mak4_control_name(const char *p, int pid)
@@ -148,30 +146,27 @@ static SInt32
 port_send(CFStringRef nm, SInt32 msgid, CFDataRef req, double st, double rt,
           CFStringRef mode, CFDataRef *rep, int *found)
 {
-	CFMessagePortRef pt = port_get(nm);
-	SInt32 r;
-	if (!pt)
-		return *found = 0, 0;
-	*found = 1;
-	r = CFMessagePortSendRequest(pt, msgid, req, st, rt, mode, rep);
-	if (r == kCFMessagePortSuccess) {
-		if (!CFMessagePortIsValid(pt))
-			port_drop(nm, pt);
-	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(pt)) {
-		if (rep && *rep)
-			CFRelease(*rep), *rep = NULL;
-		port_drop(nm, pt), CFRelease(pt);
-		if (!(pt = port_get(nm)))
+	SInt32 r = 0;
+	int attempt;
+	for (attempt = 0; attempt < 2; attempt++) {
+		CFMessagePortRef pt = port_get(nm);
+		int bad;
+		if (!pt)
 			return *found = 0, 0;
+		*found = 1;
 		r = CFMessagePortSendRequest(pt, msgid, req, st, rt, mode,
 		                             rep);
-		if (r == kCFMessagePortIsInvalid ||
-		    r == kCFMessagePortTransportError ||
-		    !CFMessagePortIsValid(pt))
+		bad = r == kCFMessagePortIsInvalid ||
+		      !CFMessagePortIsValid(pt);
+		if (bad || r == kCFMessagePortTransportError)
 			port_drop(nm, pt);
-	} else if (r == kCFMessagePortTransportError)
-		port_drop(nm, pt);
-	return CFRelease(pt), r;
+		CFRelease(pt);
+		if (r == kCFMessagePortSuccess || !bad || attempt)
+			break;
+		if (rep && *rep)
+			CFRelease(*rep), *rep = NULL;
+	}
+	return r;
 }
 
 static int
@@ -243,11 +238,12 @@ CFMessagePortRef
 mak4_menu_control_listen(const void *img,
                          const char *(*fn)(const char *, const char *))
 {
+	static const char *const extra[2] = { "NSEventTrackingRunLoopMode",
+	                                      "NSModalPanelRunLoopMode" };
 	CFMessagePortContext ctx = { 0, (void *)fn, NULL, NULL, NULL };
 	CFMessagePortRef pt;
 	CFRunLoopSourceRef s;
 	CFStringRef nm = img_port(img);
-	CFStringRef ms[3];
 	size_t i;
 	if (!nm)
 		return NULL;
@@ -256,11 +252,14 @@ mak4_menu_control_listen(const void *img,
 	if (!pt)
 		return NULL;
 	s = CFMessagePortCreateRunLoopSource(NULL, pt, 0);
-	ms[0] = kCFRunLoopCommonModes;
-	ms[1] = CFSTR("NSEventTrackingRunLoopMode");
-	ms[2] = CFSTR("NSModalPanelRunLoopMode");
-	for (i = 0; i < 3; i++)
-		CFRunLoopAddSource(CFRunLoopGetMain(), s, ms[i]);
+	CFRunLoopAddSource(CFRunLoopGetMain(), s, kCFRunLoopCommonModes);
+	for (i = 0; i < 2; i++) {
+		CFStringRef m = CFStringCreateWithCString(
+			NULL, extra[i], kCFStringEncodingUTF8);
+		if (m)
+			CFRunLoopAddSource(CFRunLoopGetMain(), s, m),
+				CFRelease(m);
+	}
 	return CFRelease(s), pt;
 }
 
@@ -304,18 +303,21 @@ mak4_remote_encode(id v)
 id
 mak4_remote_decode(id t)
 {
-	return mak4_kind(t, "NSString") ? mak4_json_decode(U8D(t), 0) : 0;
+	return mak4_kind(t, "NSString") ?
+	               mak4_json_decode(mak4_ns_utf8(t), 0) :
+	               0;
 }
 
-static int
-shost(int kind, id d)
+static void
+shost_or_dnc(int kind, id d, const char *ch, id obj)
 {
-	CFStringRef ch =
-		(CFStringRef)mak4_remote_channel("org.mak4.panel.host");
 	int found;
-	SInt32 r =
-		port_send(ch, kind, (CFDataRef)d, .01, 0, NULL, NULL, &found);
-	return found && r == kCFMessagePortSuccess;
+	if (!d ||
+	    port_send((CFStringRef)mak4_remote_channel("org.mak4.panel.host"),
+	              kind, (CFDataRef)d, .01, 0, NULL, NULL,
+	              &found) != kCFMessagePortSuccess ||
+	    !found)
+		mak4_dnc_post(mak4_remote_channel(ch), obj, 0);
 }
 
 void
@@ -325,22 +327,16 @@ mak4_remote_publish(const char *k, id m)
 	id b = MSG3(id, CLS("NSDictionary"),
 	            "dictionaryWithObjects:forKeys:count:", id *, vs, id *, ks,
 	            unsigned long, 2);
-	id d = U8D(mak4_remote_encode(b));
-	if (!d || !shost(4, d))
-		mak4_dnc_post(mak4_remote_channel(
-				      !strcmp(k, "tray") ?
-					      "org.mak4.panel.tray-surfaces" :
-					      "org.mak4.panel.menu-surfaces"),
-		              m, 0);
+	shost_or_dnc(4, mak4_ns_utf8(mak4_remote_encode(b)),
+	             !strcmp(k, "tray") ? "org.mak4.panel.tray-surfaces" :
+	                                  "org.mak4.panel.menu-surfaces",
+	             m);
 }
 
 void
 mak4_remote_announce(id o)
 {
-	id d = U8D(o);
-	if (!d || !shost(6, d))
-		mak4_dnc_post(mak4_remote_channel("org.mak4.panel.menu"), o,
-		              0);
+	shost_or_dnc(6, mak4_ns_utf8(o), "org.mak4.panel.menu", o);
 }
 
 id
