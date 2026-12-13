@@ -1,3 +1,5 @@
+#include <Block.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -75,6 +77,25 @@ struct tcache {
 	pid_t pid;
 	task_t task;
 };
+struct dyld_proc_state {
+	uint64_t ts;
+	uint32_t cnt, icnt;
+	uint8_t state;
+};
+typedef void (^dyld_ev_blk)(unsigned char, uint64_t, uint64_t,
+                            const unsigned char *, const char *);
+static struct {
+	void *(*create)(task_t, uint64_t, kern_return_t *);
+	void (*state)(void *, struct dyld_proc_state *);
+	void (*rel)(void *);
+	void *(*notify)(task_t, dispatch_queue_t, dyld_ev_blk, void (^)(void),
+	                kern_return_t *);
+	void (*notify_main)(void *, void (^)(void));
+	void (*notify_rel)(void *);
+} dyld_api;
+static pthread_once_t dyld_once = PTHREAD_ONCE_INIT;
+static dispatch_semaphore_t dyld_sem;
+static int dyld_waiters;
 static pthread_mutex_t tlock = PTHREAD_MUTEX_INITIALIZER;
 static struct tcache *tlist;
 static size_t ntasks, cap_tasks;
@@ -108,28 +129,125 @@ tdead(thread_t h)
 	       (!r && inf.run_state == TH_STATE_HALTED);
 }
 static int
-wait_dead(thread_t w, mach_msg_timeout_t ms)
+tdead_task(task_t t)
+{
+	mach_port_type_t ty = 0;
+	pid_t pid = 0;
+	if (!MACH_PORT_VALID(t) || mach_port_type(SELF, t, &ty) ||
+	    (ty & MACH_PORT_TYPE_DEAD_NAME))
+		return 1;
+	return pid_for_task(t, &pid) != OK || pid <= 0;
+}
+static void
+drain_dn(mach_port_t rx, mach_port_t a, mach_port_t b)
+{
+	union {
+		DN n;
+		char buf[sizeof(DN) + MAX_TRAILER_SIZE];
+	} m;
+	while (!mach_msg(&m.n.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	                 sizeof(m), rx, 0, 0))
+		if (m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
+			if (MACH_PORT_VALID(a) && m.n.not_port == a)
+				rel(SELF, a);
+			else if (MACH_PORT_VALID(b) && m.n.not_port == b)
+				rel(SELF, b);
+		}
+}
+static int
+wait_task_slice(task_t t, mach_msg_timeout_t ms)
 {
 	union {
 		DN n;
 		char b[sizeof(DN) + MAX_TRAILER_SIZE];
 	} m;
 	mach_port_t rx = 0, pv = 0;
-	kern_return_t r;
+	int dead = 0;
+	if (tdead_task(t) || mach_port_allocate(SELF, RCV_R, &rx))
+		return tdead_task(t);
+	if (!mach_port_request_notification(SELF, t, MACH_NOTIFY_DEAD_NAME, 0,
+	                                    rx, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	                                    &pv)) {
+		rel(SELF, pv);
+		if (!mach_msg(&m.n.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+		              0, sizeof(m), rx, ms, 0) &&
+		    m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
+		    m.n.not_port == t)
+			rel(SELF, t), dead = 1;
+		else {
+			pv = 0;
+			mach_port_request_notification(
+				SELF, t, MACH_NOTIFY_DEAD_NAME, 0,
+				MACH_PORT_NULL, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+				&pv);
+			rel(SELF, pv);
+			drain_dn(rx, t, 0);
+		}
+	} else
+		rel(SELF, pv), dead = tdead_task(t);
+	return PM(rx, RCV_R, -1), dead || tdead_task(t);
+}
+static int
+wait_dead(task_t t, thread_t w, mach_msg_timeout_t ms)
+{
+	union {
+		DN n;
+		char b[sizeof(DN) + MAX_TRAILER_SIZE];
+	} m;
+	mach_port_t rx = 0, pv = 0;
+	uint64_t end = ms ? now_ns() + (uint64_t)ms * 1000000ULL : 0, now;
+	mach_msg_timeout_t sl;
+	kern_return_t r, rw, rt;
 	int ex = 0;
-	if (tdead(w) || mach_port_allocate(SELF, RCV_R, &rx))
-		return tdead(w);
-	r = mach_port_request_notification(SELF, w, MACH_NOTIFY_DEAD_NAME, 0,
-	                                   rx, MACH_MSG_TYPE_MAKE_SEND_ONCE,
-	                                   &pv);
+	if (tdead(w) || tdead_task(t) || mach_port_allocate(SELF, RCV_R, &rx))
+		return tdead(w) || tdead_task(t);
+	rw = mach_port_request_notification(SELF, w, MACH_NOTIFY_DEAD_NAME, 0,
+	                                    rx, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	                                    &pv);
 	rel(SELF, pv);
-	if (!r &&
-	    !mach_msg(&m.n.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
-	              sizeof(m), rx, ms, 0) &&
-	    m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
-	    m.n.not_port == w)
-		rel(SELF, w), ex = 1;
-	return PM(rx, RCV_R, -1), ex || tdead(w);
+	pv = 0;
+	rt = mach_port_request_notification(SELF, t, MACH_NOTIFY_DEAD_NAME, 0,
+	                                    rx, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+	                                    &pv);
+	rel(SELF, pv);
+	while (!ex && !tdead(w) && !tdead_task(t)) {
+		if (ms) {
+			now = now_ns();
+			if (now >= end)
+				break;
+			sl = (mach_msg_timeout_t)((end - now + 999999ULL) /
+			                          1000000ULL);
+			if (sl > 250)
+				sl = 250;
+		} else
+			sl = 250;
+		r = mach_msg(&m.n.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+		             0, sizeof(m), rx, sl, 0);
+		if (r == OK &&
+		    m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
+			if (m.n.not_port == w)
+				rel(SELF, w), ex = 1;
+			else if (m.n.not_port == t)
+				rel(SELF, t), ex = 1;
+		} else if (r != MACH_RCV_TIMED_OUT)
+			break;
+	}
+	if (!rw) {
+		pv = 0;
+		mach_port_request_notification(
+			SELF, w, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL,
+			MACH_MSG_TYPE_MAKE_SEND_ONCE, &pv);
+		rel(SELF, pv);
+	}
+	if (!rt) {
+		pv = 0;
+		mach_port_request_notification(
+			SELF, t, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL,
+			MACH_MSG_TYPE_MAKE_SEND_ONCE, &pv);
+		rel(SELF, pv);
+	}
+	drain_dn(rx, w, t);
+	return PM(rx, RCV_R, -1), ex || tdead(w) || tdead_task(t);
 }
 static int
 worker_done(task_t t, mach_port_t rem, unsigned ms)
@@ -143,18 +261,20 @@ worker_done(task_t t, mach_port_t rem, unsigned ms)
 		return r = mach_port_type(t, rem, &ty),
 		       r == KERN_INVALID_NAME ||
 		               (!r && (ty & MACH_PORT_TYPE_DEAD_NAME));
-	return ex = wait_dead(w, ms), rel(SELF, w), ex;
+	ex = wait_dead(t, w, ms);
+	return rel(SELF, w), ex;
 }
 static int
-reclaim_task(const struct mem *m, uint64_t bid, unsigned ms)
+reclaim_task(struct mem *m, uint64_t bid, unsigned ms)
 {
 	Req rq;
 	mach_port_t w = 0, rem;
 	mach_msg_type_name_t d;
 	mach_vm_size_t got, hdr = OFF(reply);
 	thread_t lb = m->b, th;
+	uint64_t end = ms ? now_ns() + (uint64_t)ms * 1000000ULL : 0, now;
+	mach_msg_timeout_t sl;
 	int ok = 0, bad = 0, al;
-	unsigned el = 0;
 	if (m->dn < hdr || !m->cn)
 		return 1;
 	for (;;) {
@@ -189,7 +309,10 @@ reclaim_task(const struct mem *m, uint64_t bid, unsigned ms)
 				if (al)
 					goto wait;
 			}
-			bad |= VMF(m->t, m->s, m->sn) != OK, bid = 0, lb = 0;
+			bad |= VMF(m->t, m->s, m->sn) != OK, bid = 0;
+			if (lb)
+				rel(SELF, lb), m->b = 0, lb = 0;
+			m->s = 0, m->sn = 0;
 		}
 		if (rq.started && rq.error) {
 			ok = 1;
@@ -197,23 +320,47 @@ reclaim_task(const struct mem *m, uint64_t bid, unsigned ms)
 		}
 		if (MACH_PORT_VALID(rem = rq.workerPort)) {
 			if (!EX(m->t, rem, &w, &d)) {
-				rel(m->t, rem);
-				if (ms)
-					ok = wait_dead(w,
-					               ms > el ? ms - el : 1);
+				now = now_ns();
+				sl = !ms ? 0 :
+				     end > now ?
+				           (mach_msg_timeout_t)((end - now +
+				                                 999999ULL) /
+				                                1000000ULL) :
+				           1;
+				ok = wait_dead(m->t, w, sl);
+				if (ok)
+					rel(m->t, rem);
+			} else {
+				mach_port_type_t ty = 0;
+				kern_return_t tr =
+					mach_port_type(m->t, rem, &ty);
+				if (tr == KERN_INVALID_NAME ||
+				    (!tr && (ty & MACH_PORT_TYPE_DEAD_NAME)))
+					rel(m->t, rem), ok = 1;
+				else if (tdead_task(m->t))
+					break;
 				else
-					while (!(ok = wait_dead(w, 0)))
-						usleep(100000);
-			} else if (worker_done(m->t, rem, 0))
-				rel(m->t, rem), ok = 1;
-			else
-				goto wait;
+					goto wait;
+			}
+			break;
+		}
+		if (rq.done) {
+			ok = 1;
 			break;
 		}
 wait:
-		if (ms && el >= ms)
+		if (ms) {
+			now = now_ns();
+			if (now >= end)
+				break;
+			sl = (mach_msg_timeout_t)((end - now + 999999ULL) /
+			                          1000000ULL);
+			if (sl > 100)
+				sl = 100;
+		} else
+			sl = 100;
+		if (wait_task_slice(m->t, sl))
 			break;
-		usleep(100000), el += 100;
 	}
 	if (ok) {
 		rel(m->t, m->o);
@@ -303,31 +450,146 @@ defer_reclaim(const struct mem *m)
 out:
 	return posix_spawn_file_actions_destroy(&fa), r;
 }
-pid_t
-mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
+struct cf_rl_src_ctx {
+	long v;
+	void *p[9];
+};
+typedef void (*lw_ls_cb_fn)(uint32_t, double, const void *, const void *,
+                            void *, int, const void *);
+struct lw_ctx {
+	void *rl, *src;
+	void (*src_sig)(void *);
+	void (*rl_wake)(void *);
+	void (*rl_stop)(void *);
+	dispatch_semaphore_t sem;
+	int active, use_rl, refs;
+};
+static pthread_mutex_t lw_lock = PTHREAD_MUTEX_INITIALIZER;
+static void
+lw_release(void *p)
 {
-	uint64_t dl = now_ns() + (uint64_t)timeout * 1000000ULL;
-	pid_t pid = 0, pids[4096];
+	struct lw_ctx *c = p;
+	if (__atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+		if (c->sem)
+			dispatch_release(c->sem);
+		free(c);
+	}
+}
+static void
+lw_nop(void *info)
+{
+	(void)info;
+}
+static void
+lw_wake(struct lw_ctx *w)
+{
+	pthread_mutex_lock(&lw_lock);
+	if (w->active) {
+		if (w->use_rl)
+			w->src_sig(w->src), w->rl_wake(w->rl);
+		else if (w->sem)
+			dispatch_semaphore_signal(w->sem);
+	}
+	pthread_mutex_unlock(&lw_lock);
+}
+static void
+lw_sig_f(void *p)
+{
+	lw_wake(p);
+}
+static void
+lw_ls_cb(uint32_t code, double ts, const void *data, const void *asn,
+         void *ctx, int sid, const void *nid)
+{
+	struct lw_ctx *w = ctx;
+	(void)code, (void)ts, (void)data, (void)asn, (void)sid, (void)nid;
+	pthread_mutex_lock(&lw_lock);
+	if (w->active && w->use_rl)
+		w->src_sig(w->src), w->rl_stop(w->rl);
+	pthread_mutex_unlock(&lw_lock);
+}
+static dispatch_source_t
+lw_src(dispatch_source_type_t ty, uintptr_t h, uintptr_t mask,
+       dispatch_queue_t q, struct lw_ctx *w, dispatch_function_t fn)
+{
+	dispatch_source_t ds = dispatch_source_create(ty, h, mask, q);
+	if (!ds)
+		return NULL;
+	__atomic_add_fetch(&w->refs, 1, __ATOMIC_RELAXED);
+	dispatch_set_context(ds, w);
+	dispatch_source_set_event_handler_f(ds, fn);
+	dispatch_source_set_cancel_handler_f(ds, lw_release);
+	if (ty == DISPATCH_SOURCE_TYPE_TIMER)
+		dispatch_source_set_timer(
+			ds, dispatch_time(DISPATCH_TIME_NOW, 50000000LL),
+			50000000ULL, 10000000ULL);
+	return dispatch_resume(ds), ds;
+}
+static pid_t
+find_pid_excl(const char *name, pid_t old)
+{
+	pid_t pids[4096];
 	char found[2 * MAXCOMLEN + 1];
-	task_t task = 0;
-	int n, i, rdy = 0;
+	int n = proc_listallpids(pids, sizeof(pids)), i;
+	for (i = 0; i < n; i++)
+		if (pids[i] > 0 && pids[i] != old &&
+		    proc_name(pids[i], found, sizeof(found)) > 0 &&
+		    !strcmp(found, name))
+			return pids[i];
+	return 0;
+}
+static void
+dyld_init(void)
+{
+	dyld_api.create = dlsym(RTLD_DEFAULT, "_dyld_process_info_create");
+	dyld_api.state = dlsym(RTLD_DEFAULT, "_dyld_process_info_get_state");
+	dyld_api.rel = dlsym(RTLD_DEFAULT, "_dyld_process_info_release");
+	dyld_api.notify = dlsym(RTLD_DEFAULT, "_dyld_process_info_notify");
+	dyld_api.notify_main =
+		dlsym(RTLD_DEFAULT, "_dyld_process_info_notify_main");
+	dyld_api.notify_rel =
+		dlsym(RTLD_DEFAULT, "_dyld_process_info_notify_release");
+	dyld_sem = dispatch_semaphore_create(0);
+}
+static void
+dyld_wake_all(void)
+{
+	int n = __atomic_load_n(&dyld_waiters, __ATOMIC_ACQUIRE);
+	int i;
+	for (i = 0; i < (n > 1 ? n : 1); i++)
+		dispatch_semaphore_signal(dyld_sem);
+}
+static int
+dyld_proc_ready(task_t task)
+{
+	kern_return_t kr = 0;
+	void *info = dyld_api.create(task, 0, &kr);
+	if (info) {
+		struct dyld_proc_state st = { 0 };
+		dyld_api.state(info, &st);
+		dyld_api.rel(info);
+		if (st.state >= 0x50 && st.state < 0x60)
+			return 1;
+		if (st.state >= 0x60)
+			return -1;
+		return 0;
+	}
+	{
+		task_dyld_info_data_t ti;
+		mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
+		if (task_info(task, TASK_DYLD_INFO, (task_info_t)&ti, &cnt))
+			return -1;
+		return 0;
+	}
+}
+static int
+wait_libsystem_fb(task_t task, uint64_t dl)
+{
 	size_t off =
 		offsetof(struct dyld_all_image_infos, libSystemInitialized);
-	while (!pid) {
-		n = proc_listallpids(pids, sizeof(pids));
-		for (i = 0; i < n && !pid; i++)
-			if (pids[i] > 0 && pids[i] != old &&
-			    proc_name(pids[i], found, sizeof(found)) > 0 &&
-			    !strcmp(found, name))
-				pid = pids[i];
-		if (!pid && now_ns() > dl)
-			return *err = "the process did not start", -1;
-		if (!pid)
-			usleep(1000);
-	}
-	if (mak4_task_for_pid(pid, &task))
-		return *err = "task_for_pid failed for the new process", -1;
-	while (!rdy && now_ns() <= dl) {
+	dispatch_semaphore_t rsem = NULL;
+	int rdy = 0;
+	do {
 		task_dyld_info_data_t ti;
 		mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
 		mach_vm_size_t sz = 0;
@@ -336,21 +598,277 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 			rdy = -1;
 		else if (!ti.all_image_info_addr)
 			rdy = 0;
-		else if (ti.all_image_info_format != 1)
+		else if (ti.all_image_info_format !=
+		         TASK_DYLD_ALL_IMAGE_INFO_64)
 			rdy = -1;
 		else if (!VMR(task, ti.all_image_info_addr + off, 1, &done,
 		              &sz) &&
 		         sz == 1)
-			rdy = done;
-		if (!rdy)
-			usleep(200);
+			rdy = done ? 1 : 0;
+		if (!rdy) {
+			uint64_t now = now_ns(), wait_ns = 1000000ULL;
+			if (now >= dl)
+				break;
+			if (dl - now < wait_ns)
+				wait_ns = dl - now;
+			if (!rsem && !(rsem = dispatch_semaphore_create(0)))
+				break;
+			dispatch_semaphore_wait(
+				rsem, dispatch_time(DISPATCH_TIME_NOW,
+				                    (int64_t)wait_ns));
+		}
+	} while (!rdy && now_ns() <= dl);
+	if (rsem)
+		dispatch_release(rsem);
+	return rdy;
+}
+static int
+wait_main_ready(task_t task, uint64_t dl)
+{
+	__block int main_seen = 0, exit_seen = 0;
+	void (^ex_blk)(void) = NULL, (^mn_blk)(void) = NULL;
+	dispatch_queue_t q;
+	dispatch_semaphore_t rsem = NULL;
+	void *notif = NULL;
+	int rdy;
+	pthread_once(&dyld_once, dyld_init);
+	if (!dyld_api.create || !dyld_api.state || !dyld_api.rel)
+		return wait_libsystem_fb(task, dl);
+	if ((rdy = dyld_proc_ready(task)) != 0)
+		return rdy;
+	q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+	__atomic_add_fetch(&dyld_waiters, 1, __ATOMIC_ACQ_REL);
+	do {
+		uint64_t now;
+		if (!notif && dyld_api.notify && dyld_api.notify_main &&
+		    dyld_api.notify_rel && dyld_sem) {
+			kern_return_t kr = 0;
+			if (!ex_blk)
+				ex_blk = Block_copy(^{
+				  __atomic_store_n(&exit_seen, 1,
+					           __ATOMIC_RELEASE);
+				  dyld_wake_all();
+				});
+			if (ex_blk)
+				notif = dyld_api.notify(
+					task, q,
+					^(unsigned char u, uint64_t t,
+					  uint64_t mh,
+					  const unsigned char *uuid,
+					  const char *p) {
+					  (void)u, (void)t, (void)mh,
+						  (void)uuid, (void)p;
+					},
+					ex_blk, &kr);
+			if (notif) {
+				if (!mn_blk)
+					mn_blk = Block_copy(^{
+					  __atomic_store_n(&main_seen, 1,
+						           __ATOMIC_RELEASE);
+					  dyld_wake_all();
+					});
+				if (mn_blk)
+					dyld_api.notify_main(notif, mn_blk);
+			}
+		}
+		if (__atomic_load_n(&exit_seen, __ATOMIC_ACQUIRE)) {
+			rdy = -1;
+			break;
+		}
+		if (__atomic_load_n(&main_seen, __ATOMIC_ACQUIRE)) {
+			rdy = 1;
+			break;
+		}
+		if ((rdy = dyld_proc_ready(task)) != 0)
+			break;
+		now = now_ns();
+		if (now >= dl)
+			break;
+		if (notif) {
+			dispatch_semaphore_wait(
+				dyld_sem, dispatch_time(DISPATCH_TIME_NOW,
+				                        (int64_t)(dl - now)));
+		} else {
+			uint64_t wait_ns = 1000000ULL;
+			if (dl - now < wait_ns)
+				wait_ns = dl - now;
+			if (!rsem && !(rsem = dispatch_semaphore_create(0)))
+				break;
+			dispatch_semaphore_wait(
+				rsem, dispatch_time(DISPATCH_TIME_NOW,
+				                    (int64_t)wait_ns));
+		}
+	} while (now_ns() <= dl);
+	__atomic_sub_fetch(&dyld_waiters, 1, __ATOMIC_ACQ_REL);
+	if (notif)
+		dyld_api.notify_rel(notif);
+	if (mn_blk)
+		Block_release(mn_blk);
+	if (ex_blk)
+		Block_release(ex_blk);
+	if (rsem)
+		dispatch_release(rsem);
+	return rdy;
+}
+pid_t
+mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
+{
+	uint64_t dl =
+		now_ns() + (timeout > 0 ? (uint64_t)timeout * 1000000ULL : 0);
+	pid_t pid = find_pid_excl(name, old);
+	task_t task = 0;
+	int rdy = 0;
+	if (!pid && timeout > 0) {
+		static const uint32_t codes[4] = { 0x100, 0x110, 0x120,
+		                                   0x231 };
+		void *(*rl_cur)(void);
+		void *(*src_new)(void *, long, struct cf_rl_src_ctx *);
+		void (*rl_add)(void *, void *, void *);
+		void (*rl_rem)(void *, void *, void *);
+		void (*src_sig)(void *);
+		void (*rl_wake)(void *);
+		int32_t (*rl_run)(void *, double, unsigned char);
+		void (*rl_stop)(void *);
+		void (*cf_rel)(const void *);
+		void *const *p_mode;
+		void *mode = NULL, *rl = NULL, *src = NULL;
+		const void *(*ls_sched)(int, lw_ls_cb_fn, void *, const void *,
+		                        void *, void *);
+		int32_t (*ls_mod)(const void *, uint32_t, const uint32_t *,
+		                  uint32_t, const uint32_t *, const void *,
+		                  const void *);
+		int32_t (*ls_unsched)(const void *);
+		dispatch_queue_t q;
+		dispatch_source_t ds_p = NULL, ds_t = NULL;
+		struct cf_rl_src_ctx sc = { 0,
+		                            { NULL, NULL, NULL, NULL, NULL,
+			                      NULL, NULL, NULL,
+			                      (void *)lw_nop } };
+		struct lw_ctx *w;
+		const void *nid = NULL;
+		void *cf, *ls;
+		int ls_reg = 0, use_rl = 0;
+		if ((w = calloc(1, sizeof(*w)))) {
+			w->refs = 1;
+			cf = dlopen("/System/Library/Frameworks/"
+			            "CoreFoundation.framework/CoreFoundation",
+			            RTLD_LAZY);
+			rl_cur = cf ? dlsym(cf, "CFRunLoopGetCurrent") : NULL;
+			src_new =
+				cf ? dlsym(cf, "CFRunLoopSourceCreate") : NULL;
+			rl_add = cf ? dlsym(cf, "CFRunLoopAddSource") : NULL;
+			rl_rem =
+				cf ? dlsym(cf, "CFRunLoopRemoveSource") : NULL;
+			src_sig =
+				cf ? dlsym(cf, "CFRunLoopSourceSignal") : NULL;
+			rl_wake = cf ? dlsym(cf, "CFRunLoopWakeUp") : NULL;
+			rl_run = cf ? dlsym(cf, "CFRunLoopRunInMode") : NULL;
+			rl_stop = cf ? dlsym(cf, "CFRunLoopStop") : NULL;
+			cf_rel = cf ? dlsym(cf, "CFRelease") : NULL;
+			p_mode =
+				cf ? dlsym(cf, "kCFRunLoopDefaultMode") : NULL;
+			mode = p_mode ? *p_mode : NULL;
+			if (rl_cur && src_new && rl_add && rl_rem && src_sig &&
+			    rl_wake && rl_run && rl_stop && cf_rel && mode &&
+			    (rl = rl_cur()) && (src = src_new(NULL, 0, &sc))) {
+				rl_add(rl, src, mode);
+				use_rl = w->use_rl = 1;
+				w->rl = rl, w->src = src;
+				w->src_sig = src_sig, w->rl_wake = rl_wake,
+				w->rl_stop = rl_stop;
+			} else if (!(w->sem = dispatch_semaphore_create(0))) {
+				free(w);
+				w = NULL;
+			}
+		}
+		if (w) {
+			w->active = 1;
+			if (use_rl) {
+				ls = dlopen(
+					"/System/Library/Frameworks/"
+					"CoreServices.framework/Frameworks/"
+					"LaunchServices.framework/"
+					"LaunchServices",
+					RTLD_LAZY);
+				ls_sched = ls ? dlsym(ls, "_LSScheduleNotifica"
+				                          "tionFunc"
+				                          "tion") :
+				                NULL;
+				ls_mod = ls ? dlsym(ls,
+				                    "_LSModifyNotification") :
+				              NULL;
+				ls_unsched = ls ? dlsym(ls, "_LSUnscheduleNoti"
+				                            "ficationFu"
+				                            "nction") :
+				                  NULL;
+				if (ls_sched && ls_mod && ls_unsched &&
+				    (nid = ls_sched(-2, lw_ls_cb, w, NULL, rl,
+				                    mode))) {
+					if (ls_mod(nid, 4, codes, 0, NULL,
+					           NULL, NULL) == 0)
+						ls_reg = 1;
+					else
+						ls_unsched(nid), nid = NULL;
+				}
+			}
+			q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,
+			                              0);
+			if (old > 0)
+				ds_p = lw_src(DISPATCH_SOURCE_TYPE_PROC,
+				              (uintptr_t)old,
+				              DISPATCH_PROC_EXIT, q, w,
+				              lw_sig_f);
+			if (!ls_reg)
+				ds_t = lw_src(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+				              q, w, lw_sig_f);
+			while (!(pid = find_pid_excl(name, old))) {
+				uint64_t now = now_ns();
+				if (now >= dl)
+					break;
+				if (use_rl)
+					rl_run(rl,
+					       (double)(dl - now) /
+					               1000000000.0,
+					       1);
+				else
+					dispatch_semaphore_wait(
+						w->sem,
+						dispatch_time(
+							DISPATCH_TIME_NOW,
+							(int64_t)(dl - now)));
+			}
+			pthread_mutex_lock(&lw_lock);
+			w->active = 0;
+			pthread_mutex_unlock(&lw_lock);
+			if (ds_t)
+				dispatch_source_cancel(ds_t),
+					dispatch_release(ds_t);
+			if (ds_p)
+				dispatch_source_cancel(ds_p),
+					dispatch_release(ds_p);
+			if (nid)
+				ls_unsched(nid);
+			if (use_rl)
+				rl_rem(rl, src, mode), cf_rel(src);
+			lw_release(w);
+		}
+	}
+	if (!pid)
+		return *err = "the process did not start", -1;
+	if (mak4_task_for_pid(pid, &task))
+		return *err = "task_for_pid failed for the new process", -1;
+	{
+		uint64_t rdy_dl = now_ns() + 2000000000ULL;
+		if (dl > rdy_dl)
+			rdy_dl = dl;
+		rdy = wait_main_ready(task, rdy_dl);
 	}
 	mach_port_deallocate(SELF, task);
 	if (rdy != 1)
 		return *err = rdy < 0 ? "dyld information unreadable" :
 		                        "libSystem did not initialize in time",
 		       -1;
-	return usleep(100000), pid;
+	return pid;
 }
 
 static int
@@ -465,8 +983,6 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	kern_return_t cv;
 	int64_t delta;
 	struct mem m;
-	uint32_t stf = 0;
-	mach_vm_size_t got = 0;
 	pid_t act = 0;
 	if (owned)
 		*owned = 0;
@@ -514,7 +1030,18 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 		pthread_mutex_unlock(&tlock);
 	}
 	pthread_once(&loc_once, init_local);
-	if ((!loc_ok && SE("%s", loc_err)) || rd_imgs(task, &rem, err, ecap))
+	if (!loc_ok && SE("%s", loc_err))
+		goto done;
+	{
+		int wr = wait_main_ready(task, now_ns() + 5000000000ULL);
+		if (wr != 1) {
+			SE("%s", wr < 0 ? "dyld information unreadable" :
+			                  "process did not finish "
+			                  "initialization in time");
+			goto done;
+		}
+	}
+	if (rd_imgs(task, &rem, err, ecap))
 		goto done;
 	if ((!loc_img.sharedCacheBaseAddress || !rem.sharedCacheBaseAddress ||
 	     memcmp(loc_img.sharedCacheUUID, rem.sharedCacheUUID, 16)) &&
@@ -606,8 +1133,8 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 				SE("worker exited before completion");
 				goto out;
 			}
-			safe = 1;
-			rel(task, rq.workerPort);
+			if ((safe = worker_done(task, rq.workerPort, 20)))
+				rel(task, rq.workerPort);
 		} else if (mr == OK && rm.h.msgh_id == MACH_NOTIFY_SEND_ONCE) {
 			done_rem = 0;
 			SE("worker exited before completion");
@@ -638,22 +1165,12 @@ out:
 		PM(rx, RCV_R, -1);
 	m = (struct mem){ task, th, code, data, stk, csz, dsz, ssz, offd };
 	pend = launched && !safe;
-	if (m.b && !pend) {
-		if (!VMR(m.t, m.d + OFF(started), 4, &stf, &got) && got == 4 &&
-		    !stf)
-			for (i = 0; i < 200 && !stf; i++) {
-				usleep(100);
-				if (VMR(m.t, m.d + OFF(started), 4, &stf,
-				        &got) ||
-				    got != 4)
-					break;
-			}
-		if (!stf || (thread_terminate(m.b) && !tdead(m.b)))
-			pend = 1;
-	}
+	if (m.b && !pend &&
+	    (!rq.started || (thread_terminate(m.b) && !tdead(m.b))))
+		pend = 1;
 	if (pend) {
 		r = 1;
-		if (unconf && (r = reclaim_task(&m, 0, 2000)) &&
+		if (unconf && (r = reclaim_task(&m, 0, 5000)) &&
 		    (pid_for_task(m.t, &act) || act <= 0 ||
 		     !mak4_process_birth(act, 0)))
 			r = 0;

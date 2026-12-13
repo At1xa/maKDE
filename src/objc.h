@@ -158,16 +158,8 @@ mak4_assign_block(void *field, const void *block)
 	*slot = copy;
 }
 
-static inline id
-mak4_dict(void)
-{
-	return MC("NSMutableDictionary", "dictionary");
-}
-static inline id
-mak4_arr(void)
-{
-	return MC("NSMutableArray", "array");
-}
+#define mak4_dict() MC("NSMutableDictionary", "dictionary")
+#define mak4_arr() MC("NSMutableArray", "array")
 static inline id
 mak4_get_key(id d, CFStringRef k)
 {
@@ -180,26 +172,10 @@ mak4_get_string(id d, const char *k)
 {
 	return d ? mak4_get_key(d, (CFStringRef)STR(k)) : 0;
 }
-static inline void
-mak4_put(id d, const char *k, id v)
-{
-	MV2(d, "setObject:forKey:", id, v, id, STR(k));
-}
-static inline void
-mak4_set(id m, id k, id v)
-{
-	MV2(m, "setObject:forKey:", id, v, id, k);
-}
-static inline void
-mak4_del(id m, id k)
-{
-	MV1(m, "removeObjectForKey:", id, k);
-}
-static inline void
-mak4_add(id a, id o)
-{
-	MV1(a, "addObject:", id, o);
-}
+#define mak4_put(d, k, v) MV2((d), "setObject:forKey:", id, (v), id, STR(k))
+#define mak4_set(m, k, v) MV2((m), "setObject:forKey:", id, (v), id, (k))
+#define mak4_del(m, k) MV1((m), "removeObjectForKey:", id, (k))
+#define mak4_add(a, o) MV1((a), "addObject:", id, (o))
 static inline int
 mak4_has(id c, id o)
 {
@@ -210,11 +186,8 @@ mak4_count(id c)
 {
 	return c ? MSG(unsigned long, c, "count") : 0;
 }
-static inline id
-mak4_at(id a, unsigned long i)
-{
-	return MSG1(id, a, "objectAtIndex:", unsigned long, i);
-}
+#define mak4_at(a, i) \
+        MSG1(id, (a), "objectAtIndex:", unsigned long, (unsigned long)(i))
 static inline int
 mak4_kind(id o, const char *n)
 {
@@ -225,11 +198,7 @@ mak4_eq(id a, id b)
 {
 	return a && MSG1(BOOL, a, "isEqual:", id, b);
 }
-static inline int
-mak4_eqs(id a, const char *s)
-{
-	return mak4_eq(a, STR(s));
-}
+#define mak4_eqs(a, s) mak4_eq((a), STR(s))
 static inline id
 mak4_copy(id o)
 {
@@ -275,43 +244,21 @@ mak4_u64v(id v)
 {
 	return v ? MSG(unsigned long long, v, "unsignedLongLongValue") : 0;
 }
-static inline id
-mak4_number(double v)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, v);
-}
-static inline id
-mak4_integer(long v)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, v);
-}
-static inline id
-mak4_num_u(unsigned long v)
-{
-	return MSG1(id, CLS("NSNumber"),
-	            "numberWithUnsignedLong:", unsigned long, v);
-}
-static inline id
-mak4_u64(unsigned long long n)
-{
-	return MSG1(id, CLS("NSNumber"),
-	            "numberWithUnsignedLongLong:", unsigned long long, n);
-}
-static inline id
-mak4_boolean(int v)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, v != 0);
-}
-static inline double
-mak4_uptime(void)
-{
-	return MD(MC("NSProcessInfo", "processInfo"), "systemUptime");
-}
-static inline int
-mak4_mainthread(void)
-{
-	return MB(CLS("NSThread"), "isMainThread");
-}
+#define mak4_number(v) \
+        MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, (double)(v))
+#define mak4_integer(v) \
+        MSG1(id, CLS("NSNumber"), "numberWithLong:", long, (long)(v))
+#define mak4_num_u(v)                                                       \
+        MSG1(id, CLS("NSNumber"), "numberWithUnsignedLong:", unsigned long, \
+             (unsigned long)(v))
+#define mak4_u64(n)                                             \
+        MSG1(id, CLS("NSNumber"),                               \
+             "numberWithUnsignedLongLong:", unsigned long long, \
+             (unsigned long long)(n))
+#define mak4_boolean(v) \
+        MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, (v) != 0)
+#define mak4_uptime() MD(MC("NSProcessInfo", "processInfo"), "systemUptime")
+#define mak4_mainthread() ((int)MB(CLS("NSThread"), "isMainThread"))
 static inline int
 mak4_responds(id o, const char *s)
 {
@@ -328,58 +275,21 @@ mak4_winnum(id w)
 {
 	return w ? ML(w, "windowNumber") : 0;
 }
-static inline id
-mak4_nc(void)
-{
-	return MC("NSNotificationCenter", "defaultCenter");
-}
-static inline id
-mak4_dnc(void)
-{
-	return MC("NSDistributedNotificationCenter", "defaultCenter");
-}
-static inline id
-mak4_ws(void)
-{
-	return MC("NSWorkspace", "sharedWorkspace");
-}
-static inline id
-mak4_ws_nc(void)
-{
-	return MID(mak4_ws(), "notificationCenter");
-}
-static inline id
-mak4_screens(void)
-{
-	return MC("NSScreen", "screens");
-}
-static inline id
-mak4_weakmap(void)
-{
-	return MC("NSMapTable", "weakToStrongObjectsMapTable");
-}
-static inline id
-mak4_weakset(void)
-{
-	return MC("NSHashTable", "weakObjectsHashTable");
-}
-static inline id
-mak4_assoc(id o, const void *k)
-{
-	return objc_getAssociatedObject(o, k);
-}
-static inline void
-mak4_setassoc(id o, const void *k, id v)
-{
-	objc_setAssociatedObject(o, k, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-static inline void
-mak4_dnc_post(id n, id o, id info)
-{
-	MSG4(void, mak4_dnc(),
-	     "postNotificationName:object:userInfo:deliverImmediately:", id, n,
-	     id, o, id, info, BOOL, YES);
-}
+#define mak4_nc() MC("NSNotificationCenter", "defaultCenter")
+#define mak4_dnc() MC("NSDistributedNotificationCenter", "defaultCenter")
+#define mak4_ws() MC("NSWorkspace", "sharedWorkspace")
+#define mak4_ws_nc() MID(mak4_ws(), "notificationCenter")
+#define mak4_screens() MC("NSScreen", "screens")
+#define mak4_weakmap() MC("NSMapTable", "weakToStrongObjectsMapTable")
+#define mak4_weakset() MC("NSHashTable", "weakObjectsHashTable")
+#define mak4_assoc(o, k) objc_getAssociatedObject((o), (k))
+#define mak4_setassoc(o, k, v)                  \
+        objc_setAssociatedObject((o), (k), (v), \
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+#define mak4_dnc_post(n, o, info)                                            \
+        MSG4(void, mak4_dnc(),                                               \
+             "postNotificationName:object:userInfo:deliverImmediately:", id, \
+             (n), id, (o), id, (info), BOOL, YES)
 static inline void
 mak4_tx_begin(void)
 {
@@ -387,11 +297,7 @@ mak4_tx_begin(void)
 	MV(tx, "begin");
 	MV1(tx, "setDisableActions:", BOOL, YES);
 }
-static inline void
-mak4_tx_commit(void)
-{
-	MV(CLS("CATransaction"), "commit");
-}
+#define mak4_tx_commit() MV(CLS("CATransaction"), "commit")
 
 static inline id
 mak4_ivar_obj(id o, const char *name)
@@ -630,16 +536,8 @@ mak4_rectval(CGRect r)
 {
 	return MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect, r);
 }
-static inline CGRect
-mak4_frame(id v)
-{
-	return MRECT(v, "frame");
-}
-static inline CGRect
-mak4_bounds(id v)
-{
-	return MRECT(v, "bounds");
-}
+#define mak4_frame(v) MRECT((v), "frame")
+#define mak4_bounds(v) MRECT((v), "bounds")
 static inline void
 mak4_setframe(id v, CGRect r)
 {

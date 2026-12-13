@@ -15,10 +15,6 @@ _mak4_bootstrap:
     mov w1, #1
     add x2, x19, #52
     stlr w1, [x2]
-    cbz w0, 1f
-    add x0, x19, #176
-    ldr x16, [x19, #152]
-    blr x16
 1:  wfe
     b 1b
 _mak4_worker:
@@ -87,7 +83,10 @@ _mak4_worker:
     ldr x0, [x19, #32]
     ldr x16, [x19, #136]
     blr x16
-7:  mov w1, #1
+7:  add x2, x19, #52
+11: ldar w1, [x2]
+    cbz w1, 11b
+    mov w1, #1
     add x2, x19, #56
     stlr w1, [x2]
     add x0, x19, #176

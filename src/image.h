@@ -3,15 +3,24 @@
  * ImageIO/ImageIO.h, math.h, stdlib.h and string.h. */
 
 static inline CGContextRef
-mak4_image_rgba_ctx(void *pixels, size_t w, size_t h)
+mak4_bitmap_ctx(size_t w, size_t h, int gray, unsigned char *buf)
 {
-	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGColorSpaceRef cs =
+		gray ? CGColorSpaceCreateDeviceGray() :
+		       CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	CGContextRef ctx = CGBitmapContextCreate(
-		pixels, w, h, 8, w * 4, cs,
-		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+		buf, w, h, 8, gray ? w : w * 4, cs,
+		(CGBitmapInfo)(gray ? kCGImageAlphaNone :
+		                      kCGImageAlphaPremultipliedLast));
 
 	CGColorSpaceRelease(cs);
 	return ctx;
+}
+
+static inline CGContextRef
+mak4_image_rgba_ctx(void *pixels, size_t w, size_t h)
+{
+	return mak4_bitmap_ctx(w, h, 0, (unsigned char *)pixels);
 }
 
 static inline unsigned char *

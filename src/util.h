@@ -85,6 +85,9 @@ int mak4_wait(pid_t pid, long *maxrss);
 int mak4_run(char *const argv[], int out_fd, int err_fd);
 int mak4_capture(char *const argv[], int merge_err, int null_err, char **out);
 int mak4_exit_wait(pid_t pid, int timeout_ms);
+pid_t mak4_wait_proc_launch(const char *name, pid_t exclude_pid,
+                            int timeout_ms,
+                            pid_t (*find_fn)(const char *, void *), void *ctx);
 int mak4_mkdir_p(const char *path);
 void mkdir_p(const char *path);
 /* Never follows symlinks. strict reports failures; zero keeps cleanup best
