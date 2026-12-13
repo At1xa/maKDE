@@ -239,9 +239,7 @@ set_setting(const char *root, const char *dest, const char *key, int nval,
 		fputs(err, stderr);
 		return 1;
 	}
-	data = MSG3(id, CLS("NSJSONSerialization"),
-	            "dataWithJSONObject:options:error:", id, parsed,
-	            unsigned long, JSON_WRITE_PRETTY, id *, NULL);
+	data = mak4_json_encode(parsed, JSON_WRITE_PRETTY);
 	return data && MSG2(BOOL, data, "writeToFile:atomically:", id,
 	                    STR(dest), BOOL, YES) ?
 	               0 :
@@ -450,9 +448,7 @@ run_cli(void *arg)
 		   MSG1(id, CLS("NSNumber"),
 		        "numberWithUnsignedLong:", unsigned long, rev));
 	  mak4_put(dict, "items", items);
-	  data = MSG3(id, CLS("NSJSONSerialization"),
-		      "dataWithJSONObject:options:error:", id, dict,
-		      unsigned long, JSON_WRITE_SORTED, id *, NULL);
+	  data = mak4_json_encode(dict, JSON_WRITE_SORTED);
 	  if (data) {
 		  fwrite(MSG(const void *, data, "bytes"), 1,
 			 MSG(unsigned long, data, "length"), stdout);
@@ -473,7 +469,6 @@ run_cli(void *arg)
 		} else {
 			__block int done = 0;
 			__block int res = 0;
-			id loop = MSG(id, CLS("NSRunLoop"), "mainRunLoop");
 
 			MSG3(void, model,
 			     "performAction:item:completion:", unsigned long,
@@ -490,12 +485,10 @@ run_cli(void *arg)
 				       res = 1;
 			       }
 			       done = 1;
+			       CFRunLoopStop(CFRunLoopGetMain());
 			     });
 			while (!done)
-				MSG1(void, loop, "runUntilDate:", id,
-				     MSG1(id, CLS("NSDate"),
-				          "dateWithTimeIntervalSinceNow:",
-				          double, 0.1));
+				CFRunLoopRun();
 			ctx->rc = res;
 			return;
 		}

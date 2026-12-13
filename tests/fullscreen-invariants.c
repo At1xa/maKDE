@@ -1,0 +1,364 @@
+#define TEST_APPKIT
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <QuartzCore/QuartzCore.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "helpers.h"
+
+#include "../src/objc.h"
+#include "../src/menubar/panel-geometry.h"
+#include "../src/menubar/spaces.h"
+#include "../src/menubar/surface.h"
+#include "../src/menubar/panel-background.h"
+#include "../src/panel/docking.h"
+#include "../src/panel/host-state.h"
+#include "../src/panel/panel-host.h"
+#include "../src/panel/space-state.h"
+
+extern double CACurrentMediaTime(void);
+extern id NSRunLoopCommonModes;
+
+static void *
+ivar_ptr(id obj, const char *name)
+{
+	Ivar iv = class_getInstanceVariable(object_getClass(obj), name);
+
+	CHECK(iv != NULL);
+	return (char *)obj + ivar_getOffset(iv);
+}
+
+static id
+make_topology(uint64_t current_parent)
+{
+	id cur = mak4_dict();
+	id disp = mak4_dict();
+	id arr;
+
+	mak4_put(cur, "id64", mak4_u64(current_parent));
+	mak4_put(disp, "Display Identifier", STR("Main"));
+	mak4_put(disp, "Current Space", cur);
+	arr = MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *, &disp,
+	           unsigned long, 1UL);
+	return arr;
+}
+
+static id
+make_panel_window(CGRect frame)
+{
+	id win = MSG4(id, MID(CLS("NSPanel"), "alloc"),
+	              "initWithContentRect:styleMask:backing:defer:", CGRect,
+	              frame, unsigned long, 0UL, unsigned long, 2UL, BOOL, NO);
+	id clip =
+		MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
+		     CGRectMake(0, 0, CGRectGetWidth(frame),
+		                CGRectGetHeight(frame)));
+	id comp =
+		MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
+		     CGRectMake(0, 0, CGRectGetWidth(frame),
+		                CGRectGetHeight(frame)));
+
+	MV1(win, "setReleasedWhenClosed:", BOOL, NO);
+	MV1(win, "setHidesOnDeactivate:", BOOL, NO);
+	MV1(clip, "setWantsLayer:", BOOL, YES);
+	MV1(comp, "setIdentifier:", id, STR("mak4.panel-body"));
+	MV1(comp, "setWantsLayer:", BOOL, YES);
+	MV1(clip, "addSubview:", id, comp);
+	MV1(win, "setContentView:", id, clip);
+	CFRelease(comp);
+	CFRelease(clip);
+	return MID(win, "autorelease");
+}
+
+static void
+test_host_poses_invariant(void)
+{
+	struct mak4_docking dock = { 0 };
+	struct mak4_space_target targets[2];
+	struct mak4_panel_motion settled = { 1.0, 1.0, 0.0 };
+	struct mak4_panel_motion animating = { 0.5, 1.0, 100.0 };
+	double out[2] = { -1.0, -1.0 };
+	char key0[48];
+
+	check_section("mak4_host_poses fullscreen invariant");
+	memset(targets, 0, sizeof(targets));
+	targets[0].display = 1;
+	targets[0].parent = 1001;
+	targets[0].space = 1001;
+	targets[0].fullscreen = 0;
+	targets[1].display = 1;
+	targets[1].parent = 2001;
+	targets[1].space = 2002;
+	targets[1].fullscreen = 1;
+
+	mak4_host_poses(&dock, targets, 2, settled, 100.0, 1, out);
+	check_that(out[0] == 1.0 && out[1] == 0.0,
+	           "floating=1 settled emits 1.0 for desktop and 0.0 for "
+	           "fullscreen");
+
+	mak4_docking_adopt(&dock, "");
+	mak4_host_poses(&dock, targets, 2, animating, 100.05, 1, out);
+	check_that(out[1] == 0.0,
+	           "floating=1 animating with desktop=\"\" emits 0.0 for "
+	           "fullscreen");
+
+	mak4_space_key(&targets[0], key0);
+	mak4_docking_adopt(&dock, key0);
+	mak4_host_poses(&dock, targets, 2, animating, 100.05, 1, out);
+	check_that(fabs(out[0] - mak4_panel_motion_value(animating, 100.05)) <
+	                           1e-9 &&
+	                   out[1] == 0.0,
+	           "active desktop animates while fullscreen stays strictly "
+	           "0.0");
+
+	mak4_docking_clear(&dock);
+}
+
+static void
+test_space_targets_equal_invariant(void)
+{
+	struct mak4_space_target a, b;
+
+	check_section("mak4_space_targets_equal fullscreen & parent checks");
+	memset(&a, 0, sizeof(a));
+	a.display = 1;
+	a.parent = 1001;
+	a.space = 1001;
+	a.fullscreen = 0;
+	b = a;
+	check_that(mak4_space_targets_equal(&a, 1, &b, 1) == 1,
+	           "identical targets compare equal");
+
+	b.fullscreen = 1;
+	check_that(mak4_space_targets_equal(&a, 1, &b, 1) == 0,
+	           "flipping fullscreen with same (display, space) returns 0");
+
+	b = a;
+	b.parent = 1002;
+	check_that(mak4_space_targets_equal(&a, 1, &b, 1) == 0,
+	           "changing parent with same (display, space) returns 0");
+}
+
+static void
+test_space_reveal_default_error_reset(void)
+{
+	struct mak4_space_state st = { 0 };
+	double r1, r2, r3;
+
+	check_section("mak4_space_reveal_default error reset on failed ref=1");
+	r1 = mak4_space_reveal_default(&st, "1:0", 0, 0, 1.0);
+	check_that(r1 == 1.0,
+	           "initial call with unreadable space uses fallback 1.0");
+	r2 = mak4_space_reveal_default(&st, "1:0", 0, 1, 0.0);
+	check_that(r2 == 0.0,
+	           "failed ref=1 resets reveal to def=0.0 instead of keeping "
+	           "1.0");
+	r3 = mak4_space_reveal_default(&st, "1:0", 0, 0, 0.25);
+	check_that(r3 == 0.25,
+	           "failed ref=1 cleared rev_ok so next ref=0 uses new def");
+	mak4_space_clear(&st);
+}
+
+static void
+test_panel_host_invariants(const char *root)
+{
+	id screen = MID(CLS("NSScreen"), "mainScreen");
+	id cfg, host, bg, wins, scrs, w_desk, w_fs, link, err = nil;
+	struct mak4_space_target *targets;
+	struct mak4_panel_motion *anim;
+	double *reveals;
+	CGRect sf, pf;
+	uint32_t display;
+	BOOL *docked_ptr, *running_ptr;
+	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
+	struct mak4_space_target **tg_ptr;
+	size_t *tcnt_ptr, *rcnt_ptr;
+	double **rev_ptr;
+
+	check_section("MAK4PanelHost adoptDesktop & layoutPanels invariants");
+	if (!screen) {
+		id list = mak4_screens();
+		screen = mak4_count(list) ? mak4_at(list, 0) : nil;
+	}
+	REQUIRE(screen != nil, "No NSScreen available for host test");
+	sf = mak4_frame(screen);
+	display = mak4_screen_display(screen);
+
+	cfg = mak4_dict();
+	mak4_put(cfg, "thickness", mak4_integer(28));
+	mak4_put(cfg, "location", STR("top"));
+	mak4_put(cfg, "floating", mak4_boolean(1));
+	mak4_put(cfg, "integrated", mak4_boolean(1));
+	mak4_put(cfg, "opacityMode", STR("translucent"));
+	mak4_put(cfg, "blurStrength", mak4_integer(0));
+	mak4_put(cfg, "clock", mak4_boolean(0));
+
+	host = MSG3(id, MID((id)mak4_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
+	            id, cfg, BOOL, YES);
+	REQUIRE(host != nil, "Failed to allocate MAK4PanelHost");
+
+	docked_ptr = ivar_ptr(host, "_docked");
+	running_ptr = ivar_ptr(host, "_running");
+	anim = ivar_ptr(host, "_floatingAnimation");
+	link_ptr = ivar_ptr(host, "_floatingDisplayLink");
+	topo_ptr = ivar_ptr(host, "_spaceTopology");
+	wins_ptr = ivar_ptr(host, "_windows");
+	scrs_ptr = ivar_ptr(host, "_screens");
+	cur_ptr = ivar_ptr(host, "_currentPanels");
+	tg_ptr = ivar_ptr(host, "_spaceTargets");
+	tcnt_ptr = ivar_ptr(host, "_spaceTargetCount");
+	rev_ptr = ivar_ptr(host, "_panelReveals");
+	rcnt_ptr = ivar_ptr(host, "_panelRevealCount");
+	bg = *(id *)ivar_ptr(host, "_background");
+	REQUIRE(bg != nil, "Host background missing");
+
+	/* 1. adoptDesktop:"" must force docked=YES, floatingness=0.0, paused
+	 * link */
+	*docked_ptr = NO;
+	*anim = (struct mak4_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
+	mak4_panel_bg_set_docked(NO);
+	mak4_panel_bg_set_floatingness(1.0);
+	link = MSG2(id, screen, "displayLinkWithTarget:selector:", id, host,
+	            SEL, sel_registerName("floatingFrame:"));
+	mak4_assign(link_ptr, link);
+	MV2(*link_ptr, "addToRunLoop:forMode:", id,
+	    MID(CLS("NSRunLoop"), "mainRunLoop"), id, NSRunLoopCommonModes);
+	MV1(*link_ptr, "setPaused:", BOOL, NO);
+
+	MV1(host, "adoptDesktop:", id, STR(""));
+	check_that(*docked_ptr == YES && mak4_panel_bg_floatingness() == 0.0 &&
+	                   anim->from == 0.0 && anim->target == 0.0 &&
+	                   anim->started == 0.0 &&
+	                   MSG(BOOL, *link_ptr, "isPaused") == YES,
+	           "adoptDesktop:\"\" forces docked=YES, floatingness=0.0, "
+	           "settled motion, and paused display link");
+
+	/* Calling adoptDesktop:"" a second time still enforces the invariant
+	 */
+	*docked_ptr = NO;
+	mak4_panel_bg_set_floatingness(1.0);
+	MV1(host, "adoptDesktop:", id, STR(""));
+	check_that(*docked_ptr == YES && mak4_panel_bg_floatingness() == 0.0,
+	           "repeat adoptDesktop:\"\" still forces docked=YES and "
+	           "floatingness=0.0");
+	MV(*link_ptr, "invalidate");
+	mak4_assign(link_ptr, nil);
+
+	/* 2. Build 2-target layout: [0]=desktop, [1]=fullscreen */
+	targets = calloc(2, sizeof(*targets));
+	REQUIRE(targets != NULL, "OOM");
+	targets[0] = (struct mak4_space_target){ screen, sf,   display,
+	                                         1001,   1001, 0 };
+	targets[1] = (struct mak4_space_target){ screen, sf,   display,
+	                                         2001,   2002, 1 };
+	w_desk = make_panel_window(
+		mak4_panel_bg_surface(cfg, screen, NO).window);
+	w_fs = make_panel_window(
+		mak4_panel_bg_surface(cfg, screen, YES).window);
+	wins = *wins_ptr;
+	MV(wins, "removeAllObjects");
+	MV1(wins, "addObject:", id, w_desk);
+	MV1(wins, "addObject:", id, w_fs);
+	scrs = mak4_arr();
+	mak4_add(scrs, screen);
+	mak4_add(scrs, screen);
+	mak4_assign(scrs_ptr, scrs);
+	free(*tg_ptr);
+	*tg_ptr = targets;
+	*tcnt_ptr = 2;
+	*running_ptr = YES;
+
+	REQUIRE(MSG6(BOOL, bg,
+	             "updateWithConfig:targets:count:hosts:"
+	             "updateAppearance:error:",
+	             id, cfg, const struct mak4_space_target *, targets,
+	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	        "background updateWithConfig succeeded");
+
+	/* 2a. Out-of-range panel_reveal_count == 0 on active fullscreen space
+	 */
+	mak4_assign(topo_ptr, make_topology(2001));
+	free(*rev_ptr);
+	*rev_ptr = NULL;
+	*rcnt_ptr = 0;
+	MV(host, "layoutPanels");
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
+	           "layoutPanels with panel_reveal_count==0 keeps fullscreen "
+	           "hidden");
+
+	/* Verify fullscreen frame has zero horizontal floating inset */
+	pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
+	check_that(fabs(pf.origin.x) < 1e-6 &&
+	                   fabs(pf.size.width - sf.size.width) < 1e-6,
+	           "fullscreen panelFrame spans full display width under "
+	           "floating=true");
+
+	/* 2b. Fullscreen previously ordered front with reveal==0.0 must hide
+	 */
+	reveals = calloc(2, sizeof(*reveals));
+	REQUIRE(reveals != NULL, "OOM");
+	reveals[0] = 1.0;
+	reveals[1] = 0.0;
+	*rev_ptr = reveals;
+	*rcnt_ptr = 2;
+	MV(w_fs, "orderFrontRegardless");
+	REQUIRE(MSG(BOOL, w_fs, "isVisible") == YES,
+	        "precondition: w_fs ordered in");
+	MV(host, "layoutPanels");
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
+	           "layoutPanels orders out fullscreen window when reveal==0");
+
+	/* 2c. Fullscreen with reveal==1.0 while OFF-SPACE must hide */
+	mak4_assign(topo_ptr, make_topology(1001));
+	reveals[1] = 1.0;
+	MV(w_fs, "orderFrontRegardless");
+	MV(host, "layoutPanels");
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
+	           "layoutPanels hides off-space fullscreen even if reveal==1 "
+	           "and zeroes its reveal");
+
+	/* 2d. Fullscreen with NaN reveal on-space must hide */
+	mak4_assign(topo_ptr, make_topology(2001));
+	reveals[1] = NAN;
+	MV(w_fs, "orderFrontRegardless");
+	MV(host, "layoutPanels");
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
+	           "layoutPanels hides fullscreen window when reveal is NaN");
+
+	/* Clean up */
+	*running_ptr = NO;
+	MV1(w_desk, "orderOut:", id, nil);
+	MV1(w_fs, "orderOut:", id, nil);
+	MV(w_desk, "close");
+	MV(w_fs, "close");
+	MV(wins, "removeAllObjects");
+	MV(bg, "clear");
+	mak4_assign(cur_ptr, nil);
+	CFRelease(host);
+}
+
+int
+main(int argc, char **argv)
+{
+	void *pool = objc_autoreleasePoolPush();
+	const char *root = argc > 1 ? argv[1] : ".";
+	id app = MID(CLS("NSApplication"), "sharedApplication");
+	int rc;
+
+	MSG1(BOOL, app, "setActivationPolicy:", long, 2L);
+	test_host_poses_invariant();
+	test_space_targets_equal_invariant();
+	test_space_reveal_default_error_reset();
+	test_panel_host_invariants(root);
+	rc = check_finish("fullscreen-invariants");
+	objc_autoreleasePoolPop(pool);
+	return rc;
+}

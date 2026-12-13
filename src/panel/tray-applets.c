@@ -9,6 +9,7 @@
 #include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -93,8 +94,19 @@ struct TrayCell {
 };
 struct radios {
 	id client, connect, links, bobs[2];
-	int active;
+	char wifi_if[32];
+	int active, wifi_on, wifi_lvl;
 };
+struct tray_cell_cache_entry {
+	char icon[48], label[32];
+	double w, h, scale;
+	int hovered;
+	CGColorRef color;
+	CGImageRef img;
+};
+static struct tray_cell_cache_entry cell_cache[32];
+static size_t cell_cache_n;
+static pthread_mutex_t wifi_lk = PTHREAD_MUTEX_INITIALIZER;
 static char art_root[PATH_MAX];
 static CFMutableDictionaryRef art_cache;
 static const char *bat_ev[3] = { "com.apple.system.powersources.percent",
@@ -140,8 +152,63 @@ FN(static CGContextRef, mk_ctx, (size_t w, size_t h, size_t bpr, uint32_t fl),
    CGColorSpaceRef sp = CGColorSpaceCreateDeviceRGB();
    CGContextRef cx = CGBitmapContextCreate(0, w, h, 8, bpr, sp, fl);
    return CGColorSpaceRelease(sp), cx)
+static void
+cell_cache_clear(void)
+{
+	size_t i;
+
+	for (i = 0; i < cell_cache_n; i++) {
+		REL(cell_cache[i].color);
+		IF(cell_cache[i].img, CGImageRelease(cell_cache[i].img));
+	}
+	memset(cell_cache, 0, sizeof(cell_cache));
+	cell_cache_n = 0;
+}
+static CGImageRef
+cell_cache_get(const char *ic, const char *lb, double w, double h, double sc,
+               int hov, CGColorRef col)
+{
+	size_t i;
+	struct tray_cell_cache_entry e;
+
+	for (i = cell_cache_n; i-- > 0;) {
+		e = cell_cache[i];
+		if (!strcmp(e.icon, ic) && !strcmp(e.label, lb) && e.w == w &&
+		    e.h == h && e.scale == sc && e.hovered == hov &&
+		    (e.color == col ||
+		     (e.color && col && CGColorEqualToColor(e.color, col)))) {
+			memmove(&cell_cache[i], &cell_cache[i + 1],
+			        (cell_cache_n - i - 1) * sizeof(e));
+			cell_cache[cell_cache_n - 1] = e;
+			return CGImageRetain(e.img);
+		}
+	}
+	return 0;
+}
+static void
+cell_cache_put(const char *ic, const char *lb, double w, double h, double sc,
+               int hov, CGColorRef col, CGImageRef img)
+{
+	struct tray_cell_cache_entry e;
+
+	if (!img)
+		return;
+	if (cell_cache_n == 32) {
+		REL(cell_cache[0].color);
+		CGImageRelease(cell_cache[0].img);
+		memmove(&cell_cache[0], &cell_cache[1], 31 * sizeof(e));
+		cell_cache_n--;
+	}
+	memset(&e, 0, sizeof(e));
+	strlcpy(e.icon, ic, sizeof(e.icon));
+	strlcpy(e.label, lb, sizeof(e.label));
+	e.w = w, e.h = h, e.scale = sc, e.hovered = hov;
+	e.color = col ? CGColorRetain(col) : 0;
+	e.img = CGImageRetain(img);
+	cell_cache[cell_cache_n++] = e;
+}
 FN(void, tray_art_root, (const char *d), REL(art_cache), art_cache = 0,
-   SN(art_root, PATH_MAX, "%s", d))
+   cell_cache_clear(), SN(art_root, PATH_MAX, "%s", d))
 CGImageRef
 tray_art(const char *nm, int ret, int act)
 {
@@ -527,18 +594,20 @@ r_main(id self, void (^fn)(int))
 	});
 }
 static void
-report_wifi(id self, id nm, long rssi, int hr)
+report_wifi(id self)
 {
-	id ifc = ST(self)->client ? MID(ST(self)->client, "interface") : 0;
+	struct radios *r = ST(self);
+	id ifc = r->client ? MID(r->client, "interface") : 0;
 	id inm = ifc ? MID(ifc, "interfaceName") : 0;
-	if (!hr || (nm && inm && MSG1(BOOL, nm, "isEqualToString:", id, inm)))
-		set_app(mak4_wifi_icon(
-				ifc && MB(ifc, "powerOn") ?
-					mak4_wifi_level(
-						hr ? rssi :
-						     ML(ifc, "rssiValue")) :
-					-2),
-		        "", &applets[6]);
+	int on = ifc && MB(ifc, "powerOn");
+	int lvl = on ? mak4_wifi_level(ML(ifc, "rssiValue")) : -2;
+
+	pthread_mutex_lock(&wifi_lk);
+	strlcpy(r->wifi_if, inm ? mak4_utf8(inm) : "", sizeof(r->wifi_if));
+	r->wifi_on = on;
+	r->wifi_lvl = lvl;
+	pthread_mutex_unlock(&wifi_lk);
+	set_app(mak4_wifi_icon(lvl), "", &applets[6]);
 }
 FN(static void, report_bt, (id s),
    id c = MC("IOBluetoothHostController", "defaultController");
@@ -562,15 +631,38 @@ static void
 r_wifi(id self, SEL cmd, id nm)
 {
 	(void)cmd, (void)nm, r_main(self, ^(int ok) {
-	  IF(ok, report_wifi(self, 0, 0, 0));
+	  IF(ok, report_wifi(self));
 	});
 }
 static void
 r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 {
-	(void)cmd, (void)rate, IF(nm, CFRetain(nm));
+	struct radios *r = ST(self);
+	char nbuf[32];
+	int lvl = mak4_wifi_level(rssi), wake = 0;
+
+	(void)cmd, (void)rate;
+	if (!nm || !CFStringGetCString((CFStringRef)nm, nbuf, sizeof(nbuf),
+	                               kCFStringEncodingUTF8))
+		return;
+	pthread_mutex_lock(&wifi_lk);
+	if (r->active && r->wifi_on && r->wifi_if[0] &&
+	    !strcmp(nbuf, r->wifi_if) && r->wifi_lvl != lvl) {
+		r->wifi_lvl = lvl;
+		wake = 1;
+	}
+	pthread_mutex_unlock(&wifi_lk);
+	if (!wake)
+		return;
 	r_main(self, ^(int ok) {
-	  IF(ok, report_wifi(self, nm, rssi, 1)), REL(nm);
+	  int cur;
+
+	  if (!ok)
+		  return;
+	  pthread_mutex_lock(&wifi_lk);
+	  cur = ST(self)->wifi_on ? ST(self)->wifi_lvl : -2;
+	  pthread_mutex_unlock(&wifi_lk);
+	  set_app(mak4_wifi_icon(cur), "", &applets[6]);
 	});
 }
 static void
@@ -599,7 +691,12 @@ r_stop_obj(id self)
 	struct radios *r = ST(self);
 	id vals, nc = MC("NSNotificationCenter", "defaultCenter");
 	size_t i, n;
-	for (r->active = 0, i = 0; i < 2; i++)
+	pthread_mutex_lock(&wifi_lk);
+	r->active = 0;
+	r->wifi_on = 0;
+	r->wifi_if[0] = 0;
+	pthread_mutex_unlock(&wifi_lk);
+	for (i = 0; i < 2; i++)
 		IF(r->bobs[i],
 		   (S(nc, "removeObserver:", r->bobs[i]), AS(&r->bobs[i], 0)));
 	IF(r->connect, (MV(r->connect, "unregister"), AS(&r->connect, 0)));
@@ -668,13 +765,17 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 		class_addProtocol(r_cls, pr);
 	if (!r_cls || !(radios = o = MID(MID((id)r_cls, "alloc"), "init")))
 		return;
-	r = ST(o), r->active = 1, pool = objc_autoreleasePoolPush();
+	r = ST(o), pool = objc_autoreleasePoolPush();
+	pthread_mutex_lock(&wifi_lk);
+	r->active = 1;
+	r->wifi_lvl = -99;
+	pthread_mutex_unlock(&wifi_lk);
 	if ((r->client = MC("CWWiFiClient", "new")))
 		for (S(r->client, "setDelegate:", o), i = 0; i < 3; i++)
 			MSG2(BOOL, r->client,
 			     "startMonitoringEventWithType:error:", long,
 			     ev[i], id *, 0);
-	report_wifi(o, 0, 0, 0), r->links = MC("NSMutableDictionary", "new");
+	report_wifi(o), r->links = MC("NSMutableDictionary", "new");
 	AS(&r->connect, MSG2(id, CLS("IOBluetoothDevice"),
 	                     "registerForConnectNotifications:selector:", id,
 	                     o, SEL, SRN("connected:device:")));
@@ -722,9 +823,12 @@ tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
 	     (c->color == col ||
 	      (c->color && col && CGColorEqualToColor(c->color, col)))))
 		return 0;
-	art = *ic ? tray_art(ic, sc > 1, hov) : 0;
-	if (!(img = tray_art_create_cell(w, h, sc, art, lb, col)))
-		return 0;
+	if (!(img = cell_cache_get(ic, lb, w, h, sc, hov, col))) {
+		art = *ic ? tray_art(ic, sc > 1, hov) : 0;
+		if (!(img = tray_art_create_cell(w, h, sc, art, lb, col)))
+			return 0;
+		cell_cache_put(ic, lb, w, h, sc, hov, col, img);
+	}
 	strlcpy(c->icon, ic, 48), strlcpy(c->label, lb, 32), c->w = w,
 							     c->h = h;
 	c->scale = sc, c->hovered = hov, c->drawn = 1, REL(c->color);

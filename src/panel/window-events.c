@@ -101,12 +101,12 @@ FN(
 	static void, ev_rx, (uint32_t t, void *b, uint32_t sz, void *ctx),
 	WE *e;
 	uint32_t w; RETV(!b || sz != 4); memcpy(&w, b, 4); LK(); e = cur_ev;
-	if (!e || e->tok != (uintptr_t)ctx) {
+	if (!e || e->tok != (uintptr_t)ctx || e->stop ||
+	    (t != 0x32b && (!e->n || !bsearch(&w, e->ids, e->n, 4, u32c)))) {
 		UL();
 		return;
-	} e->refs++,
-	UL();
-	dispatch_async(MQ, ^{
+	} e->refs++;
+	UL(); dispatch_async(MQ, ^{
 	  IF(!e->stop && (t == 0x32b ||
 	                  (e->n && bsearch(&w, e->ids, e->n, 4, u32c))),
 	     e->cb(t, w));
@@ -138,11 +138,14 @@ mak4_window_events_watch(WE *e, const uint32_t *ids, size_t n)
 	   e->tmp[u++] = e->tmp[i]);
 	RET(u == e->n && (!u || !memcmp(e->ids, e->tmp, u * 4)), 0);
 	RET(sky.req(e->conn, u ? e->tmp : 0, (uint32_t)u), -1);
+	LK();
 	s = e->ids, cap = e->cap, e->ids = e->tmp, e->cap = e->tcap;
-	return e->sub = 1, e->n = u, e->tmp = s, e->tcap = cap, 1;
+	e->sub = 1, e->n = u, e->tmp = s, e->tcap = cap;
+	UL();
+	return 1;
 }
 FN(void, mak4_window_events_stop, (WE * e), size_t i; RETV(!e || e->stop);
-   e->stop = 1; LK(); cur_ev = cur_ev == e ? 0 : cur_ev; UL();
+   LK(); e->stop = 1; cur_ev = cur_ev == e ? 0 : cur_ev; UL();
    REP(i, e->regs) sky.rem(e->conn, ev_rx, ev_t[i], (void *)e->tok);
    IF(e->sub, sky.req(e->conn, 0, 0)); ev_rel(e);)
 FN(static void, sn_rel, (SN * n), unsigned r; LK(); r = --n->refs; UL();
@@ -158,14 +161,12 @@ FN(
 	} n->q = 1,
 	n->refs++, UL();
 	dispatch_async(MQ, ^{
-	  dispatch_async(MQ, ^{
-	    void (^cb)(void);
-	    LK();
-	    n->q = 0;
-	    UL();
-	    IF((cb = n->cb ? BCPY(n->cb) : 0), (cb(), BREL(cb)));
-	    sn_rel(n);
-	  });
+	  void (^cb)(void);
+	  LK();
+	  n->q = 0;
+	  UL();
+	  IF((cb = n->cb ? BCPY(n->cb) : 0), (cb(), BREL(cb)));
+	  sn_rel(n);
 	});)
 FN(SN *, mak4_status_notice_start, (void (^cb)(void)), SN *n; int c;
    RET(!cb || !(c = sconn(0)) || !(n = calloc(1, sizeof(*n))), 0);

@@ -35,7 +35,7 @@ struct insets {
 struct task_art {
 	struct mak4_frame_assets *assets;
 	char *dir, names[20][32];
-	int sel[20], have_m[2];
+	int sel[20], have_m[2], top;
 	size_t count;
 	struct insets m[2];
 	struct mak4_raster_cache imgs;
@@ -75,7 +75,7 @@ typedef struct objc_object *__attribute__((NSObject)) WeakBox;
 
 struct app_data {
 	struct bcolors bcol;
-	id model, btns, icons, sub, tbtns, adir, cfile, items, apid, ficon;
+	id model, btns, sub, tbtns, adir, cfile, items, apid, ficon;
 	struct task_art *theme;
 	WeakBox weak;
 	uint64_t trev;
@@ -87,6 +87,7 @@ struct app_data {
 static struct task_art *themes;
 static Class btn_cls, app_cls;
 static ptrdiff_t btn_off, app_off, wbo;
+static const char icon_content_key, icon_cg_key;
 
 static void
 wbox_dealloc(id self, SEL cmd)
@@ -195,31 +196,119 @@ try_log(const char *w, void (^fn)(void))
 		  r && mak4_cstr(r) ? mak4_cstr(r) : "unknown");
 	});
 }
+static int
+scan_centers(const char *dir, char names[][32], size_t cap, size_t *out_n)
+{
+	char mf[PATH_MAX], tok[256], arg[256];
+	double d[4];
+	int fl;
+	FILE *fp;
+	size_t n = 0;
+
+	*out_n = 0;
+	if (snprintf(mf, PATH_MAX, "%s/pieces.tsv", dir) >= PATH_MAX ||
+	    !(fp = fopen(mf, "r")))
+		return 0;
+	while (fscanf(fp, "%255s", tok) == 1) {
+		if (!strcmp(tok, "tile") || !strcmp(tok, "frame")) {
+			if (fscanf(fp, "%255s %d", arg, &fl) != 2)
+				break;
+		} else if (!strcmp(tok, "insets") || !strcmp(tok, "margins")) {
+			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, &d[0],
+			           &d[1], &d[2], &d[3]) != 5)
+				break;
+		} else {
+			size_t l = strlen(tok);
+
+			if (fscanf(fp, "%lf %lf", &d[0], &d[1]) != 2)
+				break;
+			if (strncmp(tok, "mask-", 5) && n < cap) {
+				if (!strcmp(tok, "center"))
+					names[n++][0] = 0;
+				else if (l > 7 && l - 7 < 32 &&
+				         !strcmp(tok + l - 7, "-center"))
+					memcpy(names[n], tok, l - 7),
+						names[n++][l - 7] = 0;
+			}
+		}
+	}
+	fclose(fp);
+	*out_n = n;
+	return 1;
+}
+static int
+has_center(char names[][32], size_t n, const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (!strcmp(names[i], name))
+			return 1;
+	return 0;
+}
 static struct task_art *
-art_open(const char *dir)
+art_open(const char *dir, int top)
 {
 	static const char *const b[5] = { "", "normal", "focus", "minimized",
 	                                  "attention" };
 	struct task_art *a;
 	struct mak4_frame_margins fm;
-	char name[32], hv[24], pn[128], err[256];
-	unsigned idx, top, k;
-	size_t i, nc, j;
-	const char *edge, *base, *c[3];
+	char avail[64][32], pbuf[10][32], name[32], hv[24], pn[128], err[256];
+	const char *pfxs[10], *edge, *base, *c[3];
+	unsigned idx, k, start, end;
+	size_t i, nc, j, navail = 0, np = 0;
+	int scanned;
+
 	if (!dir || !*dir)
 		return 0;
+	top = !!top;
 	for (a = themes; a; a = a->next)
-		if (!strcmp(a->dir, dir))
+		if (a->top == top && !strcmp(a->dir, dir))
 			return a->refs++, a;
 	if (!(a = calloc(1, sizeof(*a))) || !(a->dir = strdup(dir)))
 		goto fail;
-	if (!(a->assets = mak4_frame_assets_open(dir, err, 256))) {
+	a->top = top;
+	for (idx = 0; idx < 20; idx++)
+		a->sel[idx] = -1;
+	start = (unsigned)(top * 10);
+	end = start + 10;
+	scanned = scan_centers(dir, avail, 64, &navail);
+	if (scanned && navail) {
+		for (idx = start; idx < end; idx++) {
+			int ok = 0;
+
+			edge = top ? "north-" : "south-";
+			base = b[idx / 2 % 5], nc = 0;
+			if (idx % 2)
+				snprintf(hv, 24, "%s-hover",
+				         *base ? base : "launcher"),
+					c[nc++] = hv,
+					IF(*base, c[nc++] = "hover");
+			for (c[nc++] = base, j = 0; j < nc && !ok; j++)
+				for (k = 0; k < 2 && !ok; k++)
+					snprintf(name, 32, "%s%s",
+					         k ? "" : edge, c[j]),
+						ok = has_center(avail, navail,
+						                name);
+			if (!ok)
+				continue;
+			for (i = 0; i < np && strcmp(pbuf[i], name); i++)
+				;
+			if (i == np && np < 10)
+				strcpy(pbuf[np], name), pfxs[np] = pbuf[np],
+							np++;
+		}
+	}
+	a->assets =
+		np ? mak4_frame_assets_open_prefixes(dir, pfxs, np, err, 256) :
+		     mak4_frame_assets_open(dir, err, 256);
+	if (!a->assets) {
 		fprintf(stderr, "Task artwork (%s): %s\n", dir, err);
 		goto fail;
 	}
-	for (idx = 0; idx < 20; idx++) {
+	for (idx = start; idx < end; idx++) {
 		int ok = 0;
-		a->sel[idx] = -1, edge = idx / 10 ? "north-" : "south-",
+		edge = top ? "north-" : "south-";
 		base = b[idx / 2 % 5], nc = 0;
 		if (idx % 2)
 			snprintf(hv, 24, "%s-hover",
@@ -229,7 +318,9 @@ art_open(const char *dir)
 			for (k = 0; k < 2 && !ok; k++)
 				snprintf(name, 32, "%s%s", k ? "" : edge,
 				         c[j]),
-					snprintf(pn, 128, "%s-center", name),
+					snprintf(pn, 128, "%s%s",
+					         *name ? name : "",
+					         *name ? "-center" : "center"),
 					ok = mak4_frame_assets_find(a->assets,
 					                            pn) != 0;
 		if (!ok)
@@ -239,8 +330,9 @@ art_open(const char *dir)
 		IF(i == a->count, strcpy(a->names[a->count++], name)),
 			a->sel[idx] = (int)i;
 	}
-	for (top = 0; top < 2; top++) {
+	{
 		int s = a->sel[ASEL(top, 1, 0)];
+
 		if (s >= 0 &&
 		    mak4_frame_assets_margins(a->assets, a->names[s], &fm))
 			a->m[top] = (struct insets){ fm.left, fm.top, fm.right,
@@ -279,7 +371,7 @@ art_image(struct task_art *a, int top, unsigned st, int hov, double w,
 			b |= bt[i];
 	if ((img = mak4_frame_assets_render_frame(a->assets, a->names[idx], w,
 	                                          h, sc, b, err, 256)))
-		mak4_raster_put(&a->imgs, &key, img, SIZE_MAX, 32);
+		mak4_raster_put(&a->imgs, &key, img, 4 * 1024 * 1024, 16);
 	return img;
 }
 FN(static CGRect, icon_box, (double w, double h, double min, struct insets m),
@@ -396,7 +488,6 @@ btn_badge(struct btn_data *s)
 static CGRect
 icon_content(id img)
 {
-	static const char key = 0;
 	id c;
 	CGSize sz;
 	CGRect prop = RM(0, 0, 64, 64), res = CGRectZero, b;
@@ -407,7 +498,7 @@ icon_content(id img)
 	if (!img || (sz = MSG(CGSize, img, "size")).width <= 0 ||
 	    sz.height <= 0)
 		return CGRectZero;
-	if ((c = mak4_assoc(img, &key)))
+	if ((c = mak4_assoc(img, &icon_content_key)))
 		return MRECT(c, "rectValue");
 	bm = MSG3(CGImageRef, img,
 	          "CGImageForProposedRect:context:hints:", CGRect *, &prop, id,
@@ -422,23 +513,23 @@ icon_content(id img)
 		top = fmin(fmax(CGRectGetMidY(b) - side / 2, 0), ph - side),
 		sx = sz.width / pw, sy = sz.height / ph,
 		res = RM(x * sx, (ph - top - side) * sy, side * sx, side * sy);
-	return mak4_setassoc(img, &key, mak4_rectval(res)), res;
+	return mak4_setassoc(img, &icon_content_key, mak4_rectval(res)), res;
 }
 static id
 compact_icon(id src)
 {
-	CGRect prop, dst;
+	CGRect prop, dst, b;
 	CGSize sz;
-	CGContextRef ctx;
-	CGImageRef bm, cg;
+	CGContextRef ctx, c2;
+	CGImageRef bm, cg, sub, tight;
 	double sc, dw, dh, bw, bh;
 	id gc, cur, res = 0;
 	if (!src || (sz = MSG(CGSize, src, "size")).width <= 0 ||
 	    sz.height <= 0)
 		return 0;
-	if (!(ctx = mak4_frame_context(128, 128)))
+	if (!(ctx = mak4_frame_context(96, 96)))
 		return (id)CFRetain(src);
-	sc = 64.0 / fmax(sz.width, sz.height);
+	sc = 48.0 / fmax(sz.width, sz.height);
 	dw = sz.width * sc, dh = sz.height * sc;
 	prop = RM(0, 0, dw, dh);
 	CGS(ctx, 2, 2);
@@ -455,24 +546,58 @@ compact_icon(id src)
 		bw = (double)CGImageGetWidth(bm);
 		bh = (double)CGImageGetHeight(bm);
 		if (bw > 0 && bh > 0) {
-			sc = 64.0 / fmax(bw, bh);
+			sc = 48.0 / fmax(bw, bh);
 			dw = bw * sc, dh = bh * sc;
 		}
-		dst = RM((64.0 - dw) / 2.0, (64.0 - dh) / 2.0, dw, dh);
+		dst = RM((48.0 - dw) / 2.0, (48.0 - dh) / 2.0, dw, dh);
 		CGContextDrawImage(ctx, dst, bm);
 	} else {
-		dst = RM((64.0 - dw) / 2.0, (64.0 - dh) / 2.0, dw, dh);
+		dst = RM((48.0 - dw) / 2.0, (48.0 - dh) / 2.0, dw, dh);
 		MSG4(void, src,
 		     "drawInRect:fromRect:operation:fraction:", CGRect, dst,
 		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
 	}
 	MV(gc, "restoreGraphicsState");
+	b = mak4_image_alpha_bounds(CGBitmapContextGetData(ctx), 96, 96, 96);
 	cg = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
+	if (cg && !CGRectIsEmpty(b)) {
+		double side = fmin(fmax(b.size.width, b.size.height), 96.0);
+		double cx = fmin(fmax(CGRectGetMidX(b) - side / 2.0, 0.0),
+		                 96.0 - side);
+		double cy = fmin(fmax(CGRectGetMidY(b) - side / 2.0, 0.0),
+		                 96.0 - side);
+		CGRect crop = CGRectIntersection(
+			CGRectIntegral(RM(cx, cy, side, side)),
+			RM(0, 0, 96, 96));
+
+		if (crop.size.width > 0 && crop.size.height > 0 &&
+		    (crop.size.width < 96.0 || crop.size.height < 96.0) &&
+		    (sub = CGImageCreateWithImageInRect(cg, crop))) {
+			size_t cw = (size_t)crop.size.width;
+			size_t ch = (size_t)crop.size.height;
+
+			if ((c2 = mak4_frame_context(cw, ch))) {
+				CGContextDrawImage(
+					c2, RM(0, 0, (CGFloat)cw, (CGFloat)ch),
+					sub);
+				tight = CGBitmapContextCreateImage(c2);
+				CGContextRelease(c2);
+				if (tight)
+					CGImageRelease(cg), cg = tight;
+			}
+			CGImageRelease(sub);
+		}
+	}
 	if (cg) {
 		res = MSG2(id, MID(CLS("NSImage"), "alloc"),
 		           "initWithCGImage:size:", CGImageRef, cg, CGSize,
-		           CGSizeMake(64, 64));
+		           CGSizeMake(48, 48));
+		if (res) {
+			mak4_setassoc(res, &icon_content_key,
+			              mak4_rectval(RM(0, 0, 48, 48)));
+			mak4_setassoc(res, &icon_cg_key, (id)cg);
+		}
 		CGImageRelease(cg);
 	}
 	return res ? res : (id)CFRetain(src);
@@ -496,7 +621,7 @@ shared_icon(id ustr)
 	out = compact_icon(ic);
 	objc_autoreleasePoolPop(pool);
 	if (out) {
-		IF(MC_(cache) >= 256, MV(cache, "removeAllObjects"));
+		IF(MC_(cache) >= 64, MV(cache, "removeAllObjects"));
 		mak4_set(cache, k, out), CFRelease(out);
 		return K(cache, k);
 	}
@@ -568,14 +693,20 @@ shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
 		int hi;
 		CGImageRef cg;
 	};
-	static struct icon_cg_entry lru[128];
+	static struct icon_cg_entry lru[64];
 	static size_t count;
-	uint64_t uid = icon_uid(s->icon);
+	CGImageRef att =
+		s->icon ? (CGImageRef)mak4_assoc(s->icon, &icon_cg_key) : 0;
+	uint64_t uid;
 	CGImageRef base = 0;
 	CGContextRef ctx;
 	id gc = CLS("NSGraphicsContext");
 	struct icon_cg_entry hit;
 	size_t i;
+
+	if (!hi && att)
+		return att;
+	uid = icon_uid(s->icon);
 	if (uid) {
 		for (i = count; i-- > 0;)
 			if (lru[i].uid == uid && lru[i].w == w &&
@@ -589,22 +720,27 @@ shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
 	}
 	if (!(ctx = mak4_frame_context(w, h)))
 		return 0;
-	MV(gc, "saveGraphicsState");
-	S(gc, "setCurrentContext:",
-	  MSG2(id, gc, "graphicsContextWithCGContext:flipped:", CGContextRef,
-	       ctx, BOOL, NO));
-	MSG4(void, s->icon, "drawInRect:fromRect:operation:fraction:", CGRect,
-	     RM(0, 0, (CGFloat)w, (CGFloat)h), CGRect, s->icont, size_t, 1,
-	     CGFloat, 1.0);
-	MV(gc, "restoreGraphicsState");
+	if (att) {
+		CGContextDrawImage(ctx, RM(0, 0, (CGFloat)w, (CGFloat)h), att);
+	} else {
+		MV(gc, "saveGraphicsState");
+		S(gc, "setCurrentContext:",
+		  MSG2(id, gc, "graphicsContextWithCGContext:flipped:",
+		       CGContextRef, ctx, BOOL, NO));
+		MSG4(void, s->icon,
+		     "drawInRect:fromRect:operation:fraction:", CGRect,
+		     RM(0, 0, (CGFloat)w, (CGFloat)h), CGRect, s->icont,
+		     size_t, 1, CGFloat, 1.0);
+		MV(gc, "restoreGraphicsState");
+	}
 	IF(hi, mak4_icon_highlight((void *)CGBitmapContextGetData(ctx), w * h,
 	                           0.7));
 	base = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	if (base && uid) {
-		if (count == 128) {
+		if (count == 64) {
 			CGImageRelease(lru[0].cg);
-			memmove(&lru[0], &lru[1], 127 * sizeof(*lru));
+			memmove(&lru[0], &lru[1], 63 * sizeof(*lru));
 			count--;
 		}
 		lru[count++] = (struct icon_cg_entry){ uid, w, h, !!hi, base };
@@ -714,7 +850,7 @@ btn_ctx_menu(struct btn_data *s, CGFloat *eo, int *to)
 		                 "contextMenuForItem:displayID:", id, s->ident,
 		                 uint32_t, did) :
 		            M1(as->model, "contextMenuForItem:", s->ident);
-	return IF(m, mak4_popup_menu_prepare(m)), CFRelease(o), m;
+	return CFRelease(o), m;
 }
 static void
 btn_right_down(id self, SEL cmd, id ev)
@@ -875,10 +1011,9 @@ app_init(id self, SEL cmd, id dir, id model)
 	B(self, "setWantsLayer:", YES),
 		MV1(self, "setLayerContentsRedrawPolicy:", long, 1);
 	s = AS(self), s->weak = wbox_new(self), s->bcol = load_bcolors(0);
-	s->theme = art_open(FSR(dir)), ASC(&s->adir, dir),
+	s->top = 1, s->theme = art_open(FSR(dir), s->top), ASC(&s->adir, dir),
 	ASN(&s->model, model);
-	s->btns = MDIC, s->icons = MDIC, s->top = 1, s->pedge = NAN,
-	ASN(&s->items, EA);
+	s->btns = MDIC, s->pedge = NAN, ASN(&s->items, EA);
 	S(self, "setAccessibilityRole:", NSAccessibilityGroupRole);
 	return S(self, "setAccessibilityLabel:", STR("Applications")), self;
 }
@@ -895,8 +1030,22 @@ FN(static void, app_set_fail, (id s, SEL c, err_blk v), (void)c,
 FN(static void, app_set_scale, (id s, SEL c, CGFloat v), (void)c,
    IF((v == 0 || v == 1 || v == 2) && AS(s)->rsc != v,
       (AS(s)->rsc = v, NL(s))))
-FN(static void, app_set_top, (id s, SEL c, BOOL v), (void)c,
-   IF(AS(s)->top != (v != 0), (AS(s)->top = v != 0, II(s), NL(s))))
+static void
+app_set_top(id self, SEL cmd, BOOL v)
+{
+	struct app_data *s = AS(self);
+	int top = v != 0;
+	struct task_art *t;
+
+	if ((void)cmd, s->top == top)
+		return;
+	s->top = top;
+	t = art_open(FSR(s->adir), s->top);
+	art_close(s->theme);
+	s->theme = t;
+	s->trev++;
+	II(self), NL(self), ND(self);
+}
 FN(static void, app_set_inset, (id s, SEL c, CGFloat v), (void)c,
    IF(AS(s)->linset != v, (AS(s)->linset = v, II(s), NL(s))))
 FN(static void, app_set_fsize, (id s, SEL c, CGSize v),
@@ -906,7 +1055,7 @@ FN(static void, app_backing, (id s, SEL c),
 FN(static void, app_set_assets, (id self, SEL cmd, id dir),
    struct app_data *s = AS(self);
    struct task_art * t; if ((void)cmd, s->adir &&mak4_eq(s->adir, dir)) return;
-   t = art_open(FSR(dir)), ASC(&s->adir, dir), art_close(s->theme),
+   t = art_open(FSR(dir), s->top), ASC(&s->adir, dir), art_close(s->theme),
    s->theme = t, s->trev++, II(self), NL(self), ND(self))
 FN(static void, app_set_active_pid, (id self, SEL cmd, id pid),
    struct app_data *s = AS(self);
@@ -953,9 +1102,8 @@ app_set_items(id self, SEL cmd, id items)
 		BS(b)->active = ACT(s, it), lbl = G(it, "label");
 		S(b, "setAccessibilityLabel:", lbl), S(b, "setToolTip:", lbl);
 		icon = ISF(it) ? s->ficon : 0;
-		if (!icon && !(icon = K(s->icons, ident)) &&
-		    (icon = shared_icon(G(it, "url"))))
-			mak4_set(s->icons, ident, icon);
+		if (!icon)
+			icon = shared_icon(G(it, "url"));
 		set_btn_icon(b, icon);
 	}
 	for (ks = mak4_copy(MID(s->btns, "allKeys")), i = 0, n = MC_(ks);
@@ -963,8 +1111,7 @@ app_set_items(id self, SEL cmd, id items)
 		if (!mak4_has(keep, (ident = MA_(ks, i))))
 			b = K(s->btns, ident), B(b, "setEnabled:", NO),
 			S(b, "setTarget:", 0), MV1(b, "setAction:", SEL, 0),
-			MV(b, "removeFromSuperview"), mak4_del(s->btns, ident),
-			mak4_del(s->icons, ident);
+			MV(b, "removeFromSuperview"), mak4_del(s->btns, ident);
 	for (CFRelease(ks), CFRelease(keep), arr = mak4_arr(), i = 0,
 	                                     n = MC_(s->items);
 	     i < n; i++)
@@ -979,7 +1126,7 @@ FN(static void, app_set_finder_icon, (id self, SEL cmd, id icon),
    for ((void)cmd, ASN(&s->ficon, icon), i = 0, n = MC_(s->items); i < n;
         i++) if (ISF((it = MA_(s->items, i))) && (k = G(it, "id")) &&
                  (b = K(s->btns, k)))
-           set_btn_icon(b, icon ? icon : K(s->icons, k));
+           set_btn_icon(b, icon ? icon : shared_icon(G(it, "url")));
    ND(self))
 FN(static void, app_set_colors, (id self, SEL cmd, id path),
    struct app_data *s = AS(self);
@@ -1119,14 +1266,14 @@ app_dealloc(id self, SEL cmd)
 {
 	struct app_data *s = AS(self);
 	id vals = s->btns ? MID(s->btns, "allValues") : 0, b;
-	id *p[9] = { &s->model, &s->btns,  &s->icons, &s->tbtns, &s->adir,
+	id *p[8] = { &s->model, &s->btns,  &s->tbtns, &s->adir,
 	             &s->cfile, &s->items, &s->apid,  &s->ficon };
 	size_t i, n = MC_(vals);
 	art_close(s->theme), s->theme = 0, app_stop(self, 0);
 	for (i = 0; i < n; i++)
 		b = MA_(vals, i), B(b, "setEnabled:", NO),
 		S(b, "setTarget:", 0), MV1(b, "setAction:", SEL, 0);
-	for (i = 0; i < 9; i++)
+	for (i = 0; i < 8; i++)
 		ASN(p[i], 0);
 	mak4_assign_block(&s->failed, 0);
 	IF(s->weak, (mak4_rel((id)s->weak), s->weak = 0));

@@ -264,6 +264,48 @@ parse_number(const char *status, const char *name)
 }
 
 static int
+parse_fullscreen_status(const char *status, int *visible_out, double *pose_out,
+                        CGRect *frame_out, unsigned long long *wall_out)
+{
+	char *copy, *line, *save = NULL;
+	int found = 0;
+
+	if (!status || !(copy = strdup(status)))
+		return 0;
+	for (line = strtok_r(copy, "\n", &save); line;
+	     line = strtok_r(NULL, "\n", &save)) {
+		const char *p;
+		double fx = 0, fy = 0, fw = 0, fh = 0, pose = -1.0;
+		int vis = -1;
+		unsigned long long wall = 0;
+
+		if (!strstr(line, "onSpace=1 fullscreen=1"))
+			continue;
+		if ((p = strstr(line, "visible=")))
+			vis = atoi(p + 8);
+		if ((p = strstr(line, "wall=")))
+			wall = strtoull(p + 5, NULL, 10);
+		if ((p = strstr(line, "frame=")) &&
+		    sscanf(p + 6, "{{%lf, %lf}, {%lf, %lf}}", &fx, &fy, &fw,
+		           &fh) == 4 &&
+		    frame_out)
+			*frame_out = CGRectMake(fx, fy, fw, fh);
+		if ((p = strstr(line, "pose=")))
+			pose = strtod(p + 5, NULL);
+		if (visible_out)
+			*visible_out = vis;
+		if (pose_out)
+			*pose_out = pose;
+		if (wall_out)
+			*wall_out = wall;
+		found = 1;
+		break;
+	}
+	free(copy);
+	return found;
+}
+
+static int
 front_is_pid(void *ctx)
 {
 	id ws = MSG(id, CLS("NSWorkspace"), "sharedWorkspace");
@@ -430,6 +472,9 @@ main(int argc, char **argv)
 	char *end, *status = NULL, *text = NULL;
 	const char *root, *err_msg = NULL;
 	int shown = 0, hidden = 0, held = 0, result = 1;
+	int init_vis = -1, after_vis = -1, fs_invariants_ok = 0;
+	double init_pose = -1.0, after_pose = -1.0;
+	CGRect init_frame = CGRectZero, after_frame = CGRectZero;
 	int new_space = argc > 2 && !strcmp(argv[argc - 1], "--new-space");
 	CGEventRef event;
 	CGRect display;
@@ -618,6 +663,27 @@ main(int argc, char **argv)
 			FAIL_TEST("Panel did not initially hide away from the "
 			          "edge");
 	}
+	status = request(1);
+	if (!parse_fullscreen_status(status, &init_vis, &init_pose,
+	                             &init_frame, NULL))
+		FAIL_TEST("Missing fullscreen status line after initial hide");
+	free(status);
+	status = NULL;
+	printf("initialFullscreen visible=%d pose=%g "
+	       "frame={%.1f,%.1f,%.1f,%.1f} "
+	       "display={%.1f,%.1f,%.1f,%.1f}\n",
+	       init_vis, init_pose, init_frame.origin.x, init_frame.origin.y,
+	       init_frame.size.width, init_frame.size.height, display.origin.x,
+	       display.origin.y, display.size.width, display.size.height);
+	if (init_vis != 0)
+		FAIL_TEST("Fullscreen panel status reported visible!=0 away "
+		          "from the edge");
+	if (fabs(init_pose) > 1e-6)
+		FAIL_TEST("Fullscreen panel pose must be 0");
+	if (fabs(init_frame.origin.x - display.origin.x) > 1.0 ||
+	    fabs(init_frame.size.width - display.size.width) > 1.0)
+		FAIL_TEST("Fullscreen panel frame must span full display "
+		          "width");
 	move_ptr(edge);
 	for (i = 0; i < 200 && !shown; ++i) {
 		pump_for(.01);
@@ -692,10 +758,22 @@ main(int argc, char **argv)
 	}
 	status = request(1);
 	after_height = parse_number(status, "nativeMenuHeight=");
+	if (parse_fullscreen_status(status, &after_vis, &after_pose,
+	                            &after_frame, NULL)) {
+		fs_invariants_ok =
+			after_vis == 0 && fabs(after_pose) <= 1e-6 &&
+			fabs(after_frame.origin.x - display.origin.x) <= 1.0 &&
+			fabs(after_frame.size.width - display.size.width) <=
+				1.0;
+	}
 	printf("window=%u space=%llu shown=%d hidden=%d "
-	       "toolbarHeld=%d\nnativeMenuHeight=%lu unchanged=%d\n",
+	       "toolbarHeld=%d\nnativeMenuHeight=%lu unchanged=%d\n"
+	       "afterFullscreen visible=%d pose=%g width=%.1f "
+	       "invariantsOk=%d\n",
 	       window, space, shown, hidden, held, height,
-	       height > 0 && height != ULONG_MAX && height == after_height);
+	       height > 0 && height != ULONG_MAX && height == after_height,
+	       after_vis, after_pose, after_frame.size.width,
+	       fs_invariants_ok);
 	if (existing) {
 		text = query_existing_runtime(root, existing_pid, &err_msg);
 		if (!text)
@@ -711,7 +789,7 @@ main(int argc, char **argv)
 	if (parse_number(text, "nativeTitlesRetired=") != 1 ||
 	    parse_number(text, "nativeTitleWindows=") != 0)
 		publications = 0;
-	result = shown && hidden && held && height > 0 &&
+	result = shown && hidden && held && fs_invariants_ok && height > 0 &&
 	                         height != ULONG_MAX &&
 	                         height == after_height && publications > 0 ?
 	                 0 :

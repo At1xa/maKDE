@@ -17,15 +17,43 @@
 void
 mak4_icon_highlight(unsigned char *p, size_t n, double amt)
 {
-	double a;
+	static unsigned char lut[256];
+	static double lut_amt = -1.0;
 	size_t i;
 	int c;
-	for (i = 0; i < n; i++, p += 4)
-		if (p[3])
-			for (a = p[3] / 255.0, c = 0; c < 3; c++)
-				p[c] = (unsigned char)lround(
-					fmin(1, COMP(p[c] / 255.0, a, amt)) *
-					255);
+
+	if (amt != lut_amt) {
+		double g = 1.0 / (2.0 * fmax(0.25, amt) + 0.5);
+		int k;
+
+		for (k = 0; k < 256; k++)
+			lut[k] = (unsigned char)lround(
+				fmin(1.0, pow(k / 255.0, g)) * 255.0);
+		lut_amt = amt;
+	}
+	for (i = 0; i < n; i++, p += 4) {
+		if (!p[3])
+			continue;
+		if (p[3] == 255) {
+			p[0] = lut[p[0]];
+			p[1] = lut[p[1]];
+			p[2] = lut[p[2]];
+		} else {
+			double m = amt * (p[3] / 255.0);
+
+			if (m > 0.25) {
+				double g = 1.0 / (2.0 * m + 0.5);
+
+				for (c = 0; c < 3; c++)
+					if (p[c])
+						p[c] = (unsigned char)lround(
+							fmin(1.0,
+							     pow(p[c] / 255.0,
+							         g)) *
+							255.0);
+			}
+		}
+	}
 }
 id
 mak4_applet_hover_foreground(id color)

@@ -88,15 +88,18 @@ FN(double, mak4_space_reveal_read, (uint64_t sp),
    static int in; double v; RET(!sp, -1);
    IF(!in, (in = 1, fn = mak4_skylight_sym("SLSGetSpaceMenuBarReveal")));
    return fn && (v = fn(sp)) >= 0 && v <= 1 ? v : -1;)
-FN(double, mak4_space_reveal_default,
-   (S * s, const char *k, uint64_t sp, int ref, double def),
-   E *e = eg(&s->entries, k);
-   double v;
-   IF(e->rev_sp != sp, (e->rev_sp = sp, e->rev = def, e->rev_ok = 0));
-   IF(!e->rev_ok, e->rev = def);
-   IF((ref || !e->rev_ok) && (v = mak4_space_reveal_read(sp)) >= 0,
-      (e->rev = v, e->rev_ok = 1));
-   return e->rev;)
+FN(
+	double, mak4_space_reveal_default,
+	(S * s, const char *k, uint64_t sp, int ref, double def),
+	E *e = eg(&s->entries, k);
+	double v;
+	IF(e->rev_sp != sp, (e->rev_sp = sp, e->rev = def, e->rev_ok = 0));
+	IF(!e->rev_ok, e->rev = def); if (ref || !e->rev_ok) {
+		if ((v = mak4_space_reveal_read(sp)) >= 0)
+			e->rev = v, e->rev_ok = 1;
+		else
+			e->rev = def, e->rev_ok = 0;
+	} return e->rev;)
 FN(double, mak4_space_reveal, (S * s, const char *k, uint64_t sp, int ref),
    return mak4_space_reveal_default(s, k, sp, ref, 0.0);)
 FN(void, mak4_space_reveals_invalidate, (S * s), E *e;

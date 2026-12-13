@@ -136,9 +136,11 @@ mak4_host_poses(const struct mak4_docking *docking,
                 double *out)
 {
 	double val = mak4_panel_motion_value(motion, now);
-	for (size_t i = 0; i < count; i++) {
+	size_t i;
+
+	for (i = 0; i < count; i++) {
 		char key[48];
-		if (!floating) {
+		if (!floating || targets[i].fullscreen) {
 			out[i] = 0.0;
 			continue;
 		}
