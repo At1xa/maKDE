@@ -1,4 +1,5 @@
 /* mak4-windowserver: stage and run commands in WindowServer/WindowManager. */
+#include <sys/event.h>
 #include <sys/stat.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <copyfile.h>
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include "util.h"
 #include "digest.h"
@@ -160,17 +162,52 @@ static int
 sreq(const char *dy, const char *cmd)
 {
 	static unsigned seq;
-	char req[PM], tmp[PM], ack[PM], txt[PM + 256];
-	uint64_t t0 = mak4_now_ms(), ps;
-	int ok;
+	char req[PM], tmp[PM], ack[PM], dir[PM], txt[PM + 256];
+	const char *sl;
+	struct kevent ev;
+	struct timespec ts;
+	uint64_t t0 = mak4_now_ms(), ps, lim, rem;
+	int ok = 0, acked = 0, kq = -1, dfd = -1, n;
 	SP(req, "%.*s.request", (int)(strlen(dy) - 6), dy);
 	SP(tmp, "%s.tmp", req), SP(ack, "%s.ack", RP), UL(RP), UL(ack);
 	SN(txt, sizeof(txt), "%d.%llu.%u\n%s\n%s\n", (int)getpid(),
 	   (unsigned long long)t0, ++seq, cmd, RP);
 	WT(tmp, txt), D(rename(tmp, req) < 0, "rename %s:", req);
-	for (; !(ok = !AX(RP)) && (ps = mak4_now_ms() - t0) < 60000;
-	     usleep(2000))
-		I(ps >= 1000 && AX(ack) < 0, break);
+	if (!AX(RP))
+		return UL(req), UL(ack), 0;
+	sl = strrchr(RP, '/');
+	if (!sl)
+		SN(dir, PM, ".");
+	else if (sl == RP)
+		SN(dir, PM, "/");
+	else
+		SN(dir, PM, "%.*s", (int)(sl - RP), RP);
+	if ((dfd = open(dir, O_EVTONLY | O_CLOEXEC)) >= 0 &&
+	    (kq = kqueue()) >= 0) {
+		EV_SET(&ev, (uintptr_t)dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+		       NOTE_WRITE, 0, NULL);
+		if (kevent(kq, &ev, 1, NULL, 0, NULL) < 0)
+			close(kq), kq = -1;
+	}
+	for (;;) {
+		if (!AX(RP)) {
+			ok = 1;
+			break;
+		}
+		if (!acked && !AX(ack))
+			acked = 1;
+		ps = mak4_now_ms() - t0;
+		lim = acked ? 60000 : 1000;
+		if (ps >= lim || kq < 0)
+			break;
+		rem = lim - ps;
+		ts.tv_sec = (time_t)(rem / 1000);
+		ts.tv_nsec = (long)((rem % 1000) * 1000000);
+		n = kevent(kq, NULL, 0, &ev, 1, &ts);
+		if (n < 0 && errno != EINTR)
+			break;
+	}
+	W(kq >= 0, close(kq)), W(dfd >= 0, close(dfd));
 	return UL(req), UL(ack), ok ? 0 : -1;
 }
 static int

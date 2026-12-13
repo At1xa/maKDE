@@ -459,9 +459,10 @@ mak4_surface_for(id cfg, CGRect scr, int fs, double fl)
 	PI fx = { 0 };
 	id a = G(cfg, "panelAssets");
 	double m[4] = { 0 };
-	mak4_flag(G(cfg, "integrated")) && c.floating ?
-		(c.floatingness = fs ? 0 : fl) :
-		0;
+	if (fs)
+		c.floating = 0, c.floatingness = 0;
+	else if (mak4_flag(G(cfg, "integrated")) && c.floating)
+		c.floatingness = fl;
 	if (K(a, "NSString") &&
 	    PM(margins_err)(mak4_utf8(a), c.location ? "bottom" : "top", m, 0,
 	                    0))
@@ -1076,7 +1077,9 @@ mak4_space_targets_equal(const SPT *a, size_t na, const SPT *b, size_t nb)
 {
 	size_t i;
 	for (i = 0; na == nb && i < na; i++)
-		if (a[i].display != b[i].display || a[i].space != b[i].space)
+		if (a[i].display != b[i].display || a[i].space != b[i].space ||
+		    a[i].parent != b[i].parent ||
+		    !!a[i].fullscreen != !!b[i].fullscreen)
 			return 0;
 	return na == nb;
 }
@@ -1113,13 +1116,32 @@ mak4_space_bind(id w, const SPT *t)
 			return 0;
 	mak4_space_binding(w, &p);
 	if (p.space != t->space || p.display != t->display) {
+		CFArrayRef cur;
+		CFIndex ci, cn;
+		uint64_t sp;
+
 		MV1(w, "orderOut:", id, 0),
 			MV1(w, "setCollectionBehavior:", unsigned long,
 			    0x50UL);
 		ws = A1((wid = mak4_winnum(w))),
 		((FMv)sl(2))(c, ws, A1((long)t->space));
-		if (p.space && p.space != t->space)
+		if (wid > 0 && (cur = mak4_window_spaces((uint32_t)wid))) {
+			for (ci = 0, cn = CFArrayGetCount(cur); ci < cn;
+			     ci++) {
+				CFTypeRef v = CFArrayGetValueAtIndex(cur, ci);
+
+				sp = 0;
+				if (v &&
+				    CFGetTypeID(v) == CFNumberGetTypeID() &&
+				    CFNumberGetValue(v, kCFNumberSInt64Type,
+				                     &sp) &&
+				    sp && sp != t->space)
+					((FMv)sl(3))(c, ws, A1((long)sp));
+			}
+			CFRelease(cur);
+		} else if (p.space && p.space != t->space) {
 			((FMv)sl(3))(c, ws, A1((long)p.space));
+		}
 		if (wid > 0 && (tx = ((CFTypeRef (*)(uint32_t))sl(4))(c)))
 			((FTg)sl(5))(tx, (uint32_t)wid, &tag, 64, 0),
 				((uint32_t (*)(CFTypeRef, int32_t))sl(6))(tx,

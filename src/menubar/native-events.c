@@ -33,9 +33,14 @@ cancel(id o, SEL s)
 	((FV0)hk[k].original)(o, s);
 }
 void
+mak4_native_events_set_active(int on)
+{
+	act = on != 0;
+}
+void
 mak4_native_events_cancel(ARG(NSMenu) m)
 {
-	act &&hk[4].original ?
+	hk[4].original ?
 		((FV0)hk[4].original)(m, S("cancelTrackingWithoutAnimation")) :
 		MV(m, "cancelTrackingWithoutAnimation");
 }
@@ -45,13 +50,12 @@ on_ev(id o, SEL s, id e)
 	int k = s == S("_keyDownEventHandler:")   ? 1 :
 	        s == S("_trackDownEventHandler:") ? 2 :
 	                                            0;
-	int (*fn)(id, id) = k == 1 ? cb.key : k == 2 ? cb.down : cb.mouse;
+	int (*fn)(id, id);
+	if (!act)
+		return ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);
+	fn = k == 1 ? cb.key : k == 2 ? cb.down : cb.mouse;
 	k < 2 ? (void)(k ? mak4_ne_cnt.key++ : mak4_ne_cnt.mouse++) : (void)0;
-	return act && fn &&
-	                       fn(o,
-	                          k == 1 ?
-	                                  e :
-	                                  MID(e, "originalOrSyntheticEvent")) ?
+	return fn && fn(o, k == 1 ? e : MID(e, "originalOrSyntheticEvent")) ?
 	               YES :
 	               ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);
 }

@@ -18,7 +18,9 @@ extern const uint32_t mak4_test_padding_sequence[];
 enum {
 	PAT_F = 0xffffffffu,
 	PAT_B = 0xfc000000u,
-	PAT_C = 0xff00001fu
+	PAT_C = 0xff00001fu,
+	PAT_A = 0x9f00001fu,
+	PAT_L = 0xffc003ffu
 };
 
 struct SkyPat {
@@ -79,6 +81,19 @@ static const uint32_t pat_smh_w[] = { 0xb4000120u, 0xd503237fu, 0xa9bf7bfdu,
                                       0xd65f03c0u };
 static const uint32_t pat_smh_m[] = { PAT_F, PAT_F, PAT_F, PAT_F, PAT_F,
                                       PAT_F, 0,     PAT_F, PAT_F, PAT_F };
+static const uint32_t pat_cap_w[] = { 0x00000000u, 0xd101c3ffu, 0xa9054ff4u,
+                                      0xa9067bfdu, 0x910183fdu, 0x90000008u,
+                                      0xf9400108u, 0xf9400108u, 0xf81e83a8u,
+                                      0x90000008u, 0xf9400108u, 0xb4000008u,
+                                      0xf9401102u };
+static const uint32_t pat_cap_m[] = { 0,     PAT_F, PAT_F, PAT_F, PAT_F,
+                                      PAT_A, PAT_L, PAT_F, PAT_F, PAT_A,
+                                      PAT_L, PAT_C, PAT_F };
+static const uint32_t pat_int_w[] = { 0x00000000u, 0xd10643ffu, 0xa91467fau,
+                                      0xa9155ff8u, 0xa91657f6u, 0xa9174ff4u,
+                                      0xa9187bfdu, 0x910603fdu, 0xaa0103f4u };
+static const uint32_t pat_int_m[] = { 0,     PAT_F, PAT_F, PAT_F, PAT_F,
+                                      PAT_F, PAT_F, PAT_F, PAT_F };
 
 static const struct SkyPat sky_pats[] = {
 	{ "wa_enc", pat_enc_w, pat_enc_m, TEST_LEN(pat_enc_w), 0, 0xb9420af4u,
@@ -95,7 +110,11 @@ static const struct SkyPat sky_pats[] = {
 	{ "mbb_site2", pat_mbb2_w, pat_mbb2_m, TEST_LEN(pat_mbb2_w), 5,
 	  0xb9402816u, 0 },
 	{ "get_mbh", pat_smh_w, pat_smh_m, TEST_LEN(pat_smh_w), 6, 0xb9402800u,
-	  0 }
+	  0 },
+	{ "capture_resolve", pat_cap_w, pat_cap_m, TEST_LEN(pat_cap_w), 0,
+	  0xd503237fu, 0 },
+	{ "menubar_intersections", pat_int_w, pat_int_m, TEST_LEN(pat_int_w),
+	  0, 0xd503237fu, 0 }
 };
 
 static size_t

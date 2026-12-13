@@ -155,9 +155,12 @@ int
 mak4_native_titles_start(void)
 {
 	Method m;
-	id im = IMPL(), ls, h, w;
+	id im, ls, h, w;
 	size_t i;
 	int was = NT.act;
+	if (was && rem && HK(1) && HK(2))
+		return 1;
+	im = IMPL();
 	if (!was && !mak4_native_titles_admitted(0))
 		return 0;
 	if ((!was || !rem) && K(im, RMB))
@@ -166,8 +169,8 @@ mak4_native_titles_start(void)
 		m = AM(LDW, "_ensureReplicantWindows", "v16@0:8", 0),
 		hs = (id)CFRetain(mak4_weakset()), rem = 0, NT.act = 1,
 		mak4_hook_install(&hk[0], m, (IMP)on_void);
-	(m = agentm()) ? mak4_hook_install(&hk[1], m, (IMP)setritems) :
-			 (void)0;
+	if (!HK(1) && (m = agentm()))
+		mak4_hook_install(&hk[1], m, (IMP)setritems);
 	if (rem)
 		return 1;
 	for (ls = allhosts(), i = 0; i < CNT(ls); i++)

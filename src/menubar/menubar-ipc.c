@@ -21,6 +21,8 @@ static struct {
 	uint64_t used;
 } pc[PC_CAP];
 static uint64_t pc_clk;
+static CFStringRef own_pt;
+static pid_t own_pid;
 
 static CFMessagePortRef
 port_get(CFStringRef nm)
@@ -127,6 +129,8 @@ port_cache_fini(void)
 		if (pc[i].port)
 			CFRelease(pc[i].port), pc[i].port = NULL;
 	}
+	if (own_pt)
+		CFRelease(own_pt), own_pt = NULL, own_pid = 0;
 	pthread_mutex_unlock(&pc_lk);
 }
 
@@ -263,6 +267,8 @@ mak4_menu_control_listen(const void *img,
 	CFMessagePortRef pt;
 	CFRunLoopSourceRef s;
 	CFStringRef nm = img_port(img);
+	CFStringRef ms[3];
+	size_t i;
 	if (!nm)
 		return NULL;
 	pt = CFMessagePortCreateLocal(NULL, nm, recv_cb, &ctx, NULL);
@@ -270,7 +276,11 @@ mak4_menu_control_listen(const void *img,
 	if (!pt)
 		return NULL;
 	s = CFMessagePortCreateRunLoopSource(NULL, pt, 0);
-	CFRunLoopAddSource(CFRunLoopGetMain(), s, kCFRunLoopCommonModes);
+	ms[0] = kCFRunLoopCommonModes;
+	ms[1] = CFSTR("NSEventTrackingRunLoopMode");
+	ms[2] = CFSTR("NSModalPanelRunLoopMode");
+	for (i = 0; i < 3; i++)
+		CFRunLoopAddSource(CFRunLoopGetMain(), s, ms[i]);
 	return CFRelease(s), pt;
 }
 
@@ -375,8 +385,14 @@ mak4_remote_announce(id o)
 id
 mak4_remote_own_port(void)
 {
-	CFStringRef p = img_port((void *)&mak4_remote_own_port);
-	return p ? mak4_ar((id)p) : STR("");
+	pid_t pid = getpid();
+	if (!own_pt || own_pid != pid) {
+		if (own_pt)
+			CFRelease(own_pt);
+		own_pt = img_port((void *)&mak4_remote_own_port);
+		own_pid = pid;
+	}
+	return own_pt ? (id)own_pt : STR("");
 }
 
 int

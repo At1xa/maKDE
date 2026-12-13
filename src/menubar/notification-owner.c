@@ -56,8 +56,7 @@ slice_flags(const unsigned char *b, size_t sz)
 			if (lc->cmdsize >= sizeof(*dc) && no >= sizeof(*dc) &&
 			    no < lc->cmdsize &&
 			    memchr(nm, '\0', lc->cmdsize - no) &&
-			    (strstr(nm, "/MenuBarClient.framework/") ||
-			     strstr(nm, "/SystemUIPlugin.framework/")))
+			    strstr(nm, "/MenuBarClient.framework/"))
 				cli = 2;
 		} else if (lc->cmd == LC_SEGMENT_64) {
 			const struct segment_command_64 *sg = (const void *)lc;

@@ -29,6 +29,10 @@ struct AttrSel {
 	const char *gname, *sname;
 	SEL get, set;
 };
+struct AttrCache {
+	Class cls;
+	uint32_t mask;
+};
 extern id NSMallocException, NSMenuDidAddItemNotification;
 extern id NSMenuDidRemoveItemNotification, NSMenuDidChangeItemNotification;
 static Class delcls, dispcls, holdcls;
@@ -79,6 +83,7 @@ static struct AttrSel menu_attrs[7] = {
 	{ 'i', "presentationStyle", "setPresentationStyle:", 0, 0 },
 	{ 'i', "selectionMode", "setSelectionMode:", 0, 0 },
 };
+static struct AttrCache item_rc[2], menu_rc[2];
 static id mkpopup(id, id);
 static id mkpopup_lazy(id);
 static void materialize(id);
@@ -142,8 +147,8 @@ invoke(id p, SEL s, id sd)
 {
 	id o, m;
 	long i;
-	(void)s;
 	HOLD(p);
+	(void)s;
 	if ((o = MAP(p, sd)) && MB(o, "isEnabled") && !MB(o, "isHidden") &&
 	    (m = MID(o, "menu")) &&
 	    (i = MSG1(long, m, "indexOfItem:", id, o)) >= 0)
@@ -198,14 +203,29 @@ akid(id p, id it, id src)
 }
 
 static void
-cattrs(id d, id src, const struct AttrSel *a, size_t na)
+cattrs(id d, id src, const struct AttrSel *a, size_t na,
+       struct AttrCache rc[2])
 {
+	Class cls = object_getClass(d);
+	uint32_t mask = 0;
 	size_t i;
+	if (rc[0].cls == cls) {
+		mask = rc[0].mask;
+	} else if (rc[1].cls == cls) {
+		mask = rc[1].mask;
+	} else {
+		for (i = 0; i < na; i++)
+			if (MSG1(BOOL, d, "respondsToSelector:", SEL,
+			         a[i].set))
+				mask |= 1u << i;
+		rc[1] = rc[0], rc[0] = (struct AttrCache){ cls, mask };
+	}
 	for (i = 0; i < na; i++) {
-		SEL g = a[i].get, s = a[i].set;
-		char k = a[i].kind;
-		if (!MSG1(BOOL, d, "respondsToSelector:", SEL, s))
+		SEL g, s;
+		char k;
+		if (!(mask & (1u << i)))
 			continue;
+		g = a[i].get, s = a[i].set, k = a[i].kind;
 		if (k == 'o')
 			CPY(id, d, src, s, g);
 		else if (k == 'i')
@@ -223,7 +243,7 @@ sattrs(id p, id orig, id it)
 	struct State *st = ST(p);
 	id sub, sh = MID(it, "submenu"), ms = 0;
 	unsigned long i;
-	cattrs(it, orig, item_attrs, 20), STGT(p, it, orig);
+	cattrs(it, orig, item_attrs, 20, item_rc), STGT(p, it, orig);
 	for (i = 0; i < mak4_count(st->kids); i++)
 		if (ST(mak4_at(st->kids, i))->disp == sh) {
 			ms = ST(mak4_at(st->kids, i))->src;
@@ -267,41 +287,45 @@ syncpop(id p)
 	int sm;
 	if (st->sync || st->lazy)
 		return;
-	HOLD(p);
-	SYNC(st);
-	os = MID(st->src, "itemArray"), sh = MID(st->disp, "itemArray");
-	n = mak4_count(sh), sm = mak4_count(os) == n;
-	for (i = 0; sm && i < n; i++)
-		sm = MAP(p, mak4_at(sh, i)) == mak4_at(os, i);
-	if (sm) {
-		for (i = 0; i < n; i++)
-			sattrs(p, mak4_at(os, i), mak4_at(sh, i));
-		cattrs(st->disp, st->src, menu_attrs, 7);
-		syncsel(p);
-		return;
-	}
-	MV(st->disp, "removeAllItems");
-	for (i = 0; i < mak4_count(os); i++) {
-		o = mak4_at(os, i);
-		if (MID(o, "submenu") && !MID(o, "view")) {
-			it = MSG3(id, MC("NSMenuItem", "alloc"),
-			          "initWithTitle:action:keyEquivalent:", id,
-			          STR(""), SEL, NULL, id, STR(""));
-			MV1(st->disp, "addItem:", id, it),
-				mak4_set(st->items, it, o);
-			sattrs(p, o, it);
-		} else {
-			it = MID(o, "copy");
-			MV1(st->disp, "addItem:", id, it),
-				mak4_set(st->items, it, o);
-			STGT(p, it, o);
-			if ((sub = MID(o, "submenu")))
-				akid(p, it, sub);
+	{
+		HOLD(p);
+		SYNC(st);
+		os = MID(st->src, "itemArray"),
+		sh = MID(st->disp, "itemArray");
+		n = mak4_count(sh), sm = mak4_count(os) == n;
+		for (i = 0; sm && i < n; i++)
+			sm = MAP(p, mak4_at(sh, i)) == mak4_at(os, i);
+		if (sm) {
+			for (i = 0; i < n; i++)
+				sattrs(p, mak4_at(os, i), mak4_at(sh, i));
+			cattrs(st->disp, st->src, menu_attrs, 7, menu_rc);
+			syncsel(p);
+			return;
 		}
-		CFRelease(it);
+		MV(st->disp, "removeAllItems");
+		for (i = 0; i < mak4_count(os); i++) {
+			o = mak4_at(os, i);
+			if (MID(o, "submenu") && !MID(o, "view")) {
+				it = MSG3(
+					id, MC("NSMenuItem", "alloc"),
+					"initWithTitle:action:keyEquivalent:",
+					id, STR(""), SEL, NULL, id, STR(""));
+				MV1(st->disp, "addItem:", id, it),
+					mak4_set(st->items, it, o);
+				sattrs(p, o, it);
+			} else {
+				it = MID(o, "copy");
+				MV1(st->disp, "addItem:", id, it),
+					mak4_set(st->items, it, o);
+				STGT(p, it, o);
+				if ((sub = MID(o, "submenu")))
+					akid(p, it, sub);
+			}
+			CFRelease(it);
+		}
+		cattrs(st->disp, st->src, menu_attrs, 7, menu_rc);
+		syncsel(p);
 	}
-	cattrs(st->disp, st->src, menu_attrs, 7);
-	syncsel(p);
 }
 
 static BOOL
@@ -380,8 +404,11 @@ numitems(id p, SEL s, id m)
 	d = RESP(p, s);
 	n = d ? MSG1(long, d, "numberOfItemsInMenu:", id, st->src) :
 	        NI(st->src);
-	SYNC(st);
-	return scnt(st->src, n), n;
+	{
+		SYNC(st);
+		scnt(st->src, n);
+	}
+	return n;
 }
 
 static BOOL
@@ -602,7 +629,7 @@ materialize(id p)
 	st->self = mak4_weak_new(p);
 	if (!st->self)
 		mak4_raise(NSMallocException, "Cannot create popup weak ref");
-	cattrs(st->disp, st->src, menu_attrs, 7);
+	cattrs(st->disp, st->src, menu_attrs, 7, menu_rc);
 	mak4_assign(&st->kids, mak4_arr()), mak4_assign(&st->obs, mak4_arr());
 	attach_obs(p);
 	MV1(st->disp, "setDelegate:", id, 0);
@@ -623,7 +650,7 @@ mkpopup(id src, id sn)
 	            MC("NSMapTable", "strongToStrongObjectsMapTable"));
 	if (!(st->self = mak4_weak_new(p)))
 		return CFRelease(p), (id)0;
-	cattrs(sf, sn, menu_attrs, 7);
+	cattrs(sf, sn, menu_attrs, 7, menu_rc);
 	sel = mak4_arr();
 	if (mak4_responds(sf, "setSelectedItems:")) {
 		its = MID(src, "selectedItems");
@@ -702,6 +729,8 @@ mak4_popup_menu_clear(void)
 		objc_disposeClassPair(dispcls);
 	if (delcls)
 		objc_disposeClassPair(delcls);
+	memset(item_rc, 0, sizeof(item_rc));
+	memset(menu_rc, 0, sizeof(menu_rc));
 	return dispcls = delcls = Nil, soff = ooff = 0, 1;
 }
 
@@ -742,7 +771,7 @@ mak4_popup_menu_prepare(id m)
 CGPoint
 mak4_popup_menu_location(id m, CGFloat x, CGFloat edge, int top)
 {
-	CGFloat h = MSG(CGSize, m, "size").height, pad, y;
+	CGFloat h = top ? 0 : MSG(CGSize, m, "size").height, pad, y;
 	id scs, sc = 0;
 	unsigned long i, n;
 	CGRect scr;

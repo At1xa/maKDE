@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "../dock/frame.h"
@@ -26,6 +27,7 @@
 
 extern id const kCAGravityResize;
 extern id const kCAAnimationDiscrete;
+extern id const kCAFilterNearest;
 
 enum {
 	VIEW_FLEX_SIZE = 2 | 16,
@@ -65,6 +67,8 @@ struct bg_data {
 	struct mak4_panel_shadow_assets shadow_tiles;
 	int have_shadow;
 	CGColorRef fallback_color;
+	char *theme_assets;
+	int theme_adaptive, have_theme;
 };
 
 struct objc_class_stub {
@@ -77,9 +81,9 @@ static BOOL bg_docked = NO;
 static double bg_floatingness = 1.0;
 static Class bg_class;
 static ptrdiff_t bg_offset;
-static char fx_gate_key, op_gen_key;
+static char fx_gate_key, fx_noise_want_key, op_gen_key;
 static unsigned long op_seq;
-static id fx_map, tr_wait, op_wait;
+static id fx_map, noise_map, tr_wait, op_wait;
 
 static struct bg_data *
 bg_state(id self)
@@ -92,21 +96,6 @@ translate3d(CGFloat tx, CGFloat ty, CGFloat tz)
 {
 	return (struct transform3d){ { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx,
 	                               ty, tz, 1 } };
-}
-
-static void
-tx_begin(void)
-{
-	id ca = CLS("CATransaction");
-
-	MV(ca, "begin");
-	MV1(ca, "setDisableActions:", BOOL, YES);
-}
-
-static void
-tx_commit(void)
-{
-	MV(CLS("CATransaction"), "commit");
 }
 
 static void
@@ -144,32 +133,16 @@ set_bg_color(id layer, CGColorRef col)
 		MV1(layer, "setBackgroundColor:", CGColorRef, col);
 }
 
-static struct mak4_surface
-surface_from_cfg(struct mak4_panel_config cfg, CGRect screen,
-                 struct mak4_panel_insets fixed)
+static void
+normalize_slot_cfg(struct mak4_panel_config *cfg, int fullscreen,
+                   int integrated, double pose)
 {
-	struct mak4_panel_rect d = { (int)lround(CGRectGetMinX(screen)), 0,
-	                             (int)lround(screen.size.width),
-	                             (int)lround(screen.size.height) };
-	struct mak4_panel_geometry g =
-		mak4_panel_layout(cfg, d, d.w, fixed, 0);
-	CGRect w = CGRectMake(g.window.x,
-	                      CGRectGetMaxY(screen) - g.window.y - g.window.h,
-	                      g.window.w, g.window.h);
-
-	return (struct mak4_surface){
-		w,
-		CGRectMake(CGRectGetMinX(w) + g.frame.x,
-		           CGRectGetMaxY(w) - g.frame.y - g.frame.h, g.frame.w,
-		           g.frame.h),
-		CGRectMake(CGRectGetMinX(w) + g.content.left,
-		           CGRectGetMinY(w) + g.content.bottom,
-		           w.size.width - g.content.left - g.content.right,
-		           w.size.height - g.content.top - g.content.bottom),
-		g.borders,
-		g.frame.h,
-		g
-	};
+	if (fullscreen) {
+		cfg->floating = 0;
+		cfg->floatingness = 0.0;
+	} else if (integrated && cfg->floating) {
+		cfg->floatingness = pose;
+	}
 }
 
 void
@@ -246,12 +219,20 @@ mak4_panel_bg_presentation_config(id config, BOOL fullscreen)
 {
 	id resolved;
 
+	if (fullscreen) {
+		if (!mak4_flag(mak4_get(config, "floating")) &&
+		    !mak4_get(config, "floatingness"))
+			return config;
+		resolved = MID(MID(config, "mutableCopy"), "autorelease");
+		mak4_put(resolved, "floating", mak4_boolean(0));
+		mak4_put(resolved, "floatingness", mak4_number(0.0));
+		return resolved;
+	}
 	if (!mak4_flag(mak4_get(config, "integrated")) ||
 	    !mak4_flag(mak4_get(config, "floating")))
 		return config;
 	resolved = MID(MID(config, "mutableCopy"), "autorelease");
-	mak4_put(resolved, "floatingness",
-	         mak4_number(fullscreen ? 0.0 : bg_floatingness));
+	mak4_put(resolved, "floatingness", mak4_number(bg_floatingness));
 	return resolved;
 }
 
@@ -261,10 +242,11 @@ mak4_panel_bg_surface(id config, id screen, BOOL fullscreen)
 	CGRect frame = screen ? MSG(CGRect, screen, "frame") : CGRectZero;
 	struct mak4_panel_config cfg = mak4_surface_config(config);
 
-	if (mak4_flag(mak4_get(config, "integrated")) && cfg.floating)
-		cfg.floatingness = fullscreen ? 0.0 : bg_floatingness;
-	return surface_from_cfg(cfg, frame,
-	                        mak4_panel_bg_fixed_margins(config, NULL));
+	normalize_slot_cfg(&cfg, fullscreen != 0,
+	                   mak4_flag(mak4_get(config, "integrated")),
+	                   bg_floatingness);
+	return mak4_surface_lcfg(cfg, frame,
+	                         mak4_panel_bg_fixed_margins(config, NULL));
 }
 
 CGRect
@@ -281,7 +263,7 @@ mak4_panel_bg_coverage_region(id config, id screen, BOOL fullscreen)
 		struct mak4_panel_config cfg = mak4_surface_config(config);
 
 		cfg.floatingness = 1.0;
-		s = surface_from_cfg(
+		s = mak4_surface_lcfg(
 			cfg, frame, mak4_panel_bg_fixed_margins(config, NULL));
 	} else {
 		s = mak4_panel_bg_surface(config, screen, fullscreen);
@@ -386,9 +368,9 @@ animate_opacity(id layer, double target)
 	pres = MID(layer, "presentationLayer");
 	from = pres ? MSG(float, pres, "opacity") :
 	              MSG(float, layer, "opacity");
-	tx_begin();
+	mak4_tx_begin();
 	MV1(layer, "setOpacity:", float, (float)target);
-	tx_commit();
+	mak4_tx_commit();
 	if (fabs(from - target) < 1e-6) {
 		MV1(layer, "removeAnimationForKey:", id, STR("panelOpacity"));
 		return;
@@ -457,6 +439,102 @@ wait_tok_take(id tbl, id tok)
 	return obj;
 }
 
+static id
+noise_map_get(id fx)
+{
+	return noise_map ? MSG1(id, noise_map, "objectForKey:", id, fx) : nil;
+}
+
+static void
+noise_map_bind(id fx, id noise)
+{
+	if (!noise_map) {
+		noise_map =
+			MID(CLS("NSMapTable"), "weakToWeakObjectsMapTable");
+		if (noise_map)
+			CFRetain(noise_map);
+	}
+	if (noise_map && fx && noise)
+		MV2(noise_map, "setObject:forKey:", id, noise, id, fx);
+}
+
+static CGImageRef
+noise_tile_image(int strength)
+{
+	static int cached_str;
+	static CGImageRef cached_img;
+	uint32_t a[344], x[34], v;
+	int32_t wd;
+	struct timeval tv;
+	CGColorSpaceRef cs;
+	CGContextRef ctx;
+	unsigned char *px;
+	int i, rn = 34;
+
+	if (strength <= 0)
+		return NULL;
+	if (cached_img && cached_str == strength)
+		return cached_img;
+	if (!(cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)))
+		return NULL;
+	ctx = CGBitmapContextCreate(
+		NULL, 256, 256, 8, 256 * 4, cs,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+	CGColorSpaceRelease(cs);
+	if (!ctx)
+		return NULL;
+	px = CGBitmapContextGetData(ctx);
+	gettimeofday(&tv, NULL);
+	wd = (int32_t)(tv.tv_usec / 1000);
+	if (!wd)
+		wd = 1;
+	a[0] = (uint32_t)wd;
+	for (i = 1; i < 31; i++) {
+		wd = 16807 * (wd % 127773) - 2836 * (wd / 127773);
+		if (wd < 0)
+			wd += 2147483647;
+		a[i] = (uint32_t)wd;
+	}
+	for (; i < 344; i++)
+		a[i] = i < 34 ? a[i - 31] : a[i - 31] + a[i - 3];
+	memcpy(x, a + 310, sizeof(x));
+	for (i = 0; i < 65536; i++) {
+		uint8_t val;
+
+		v = x[(rn - 31) % 34] + x[(rn - 3) % 34];
+		x[rn++ % 34] = v;
+		val = (uint8_t)((v >> 1) % (uint32_t)strength);
+		px[i * 4 + 0] = val;
+		px[i * 4 + 1] = val;
+		px[i * 4 + 2] = val;
+		px[i * 4 + 3] = val;
+	}
+	if (cached_img)
+		CGImageRelease(cached_img);
+	cached_img = CGBitmapContextCreateImage(ctx);
+	cached_str = cached_img ? strength : 0;
+	CGContextRelease(ctx);
+	return cached_img;
+}
+
+static void
+fx_sync_noise(id fx)
+{
+	id noise = noise_map_get(fx), gcur, wcur;
+	unsigned flags;
+	int want;
+
+	if (!noise)
+		return;
+	gcur = objc_getAssociatedObject(fx, &fx_gate_key);
+	flags = gcur ? MSG(unsigned int, gcur, "unsignedIntValue") : 0u;
+	wcur = objc_getAssociatedObject(fx, &fx_noise_want_key);
+	want = wcur ? MSG(int, wcur, "intValue") : 0;
+	mak4_tx_begin();
+	set_hidden(noise, (flags != 0u || !want) ? YES : NO);
+	mak4_tx_commit();
+}
+
 static void
 fx_set_gate(id fx, unsigned bit, int off)
 {
@@ -476,6 +554,7 @@ fx_set_gate(id fx, unsigned bit, int off)
 	                              next),
 	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	mak4_panel_material_set_enabled(fx, next == 0u);
+	fx_sync_noise(fx);
 }
 
 void
@@ -499,7 +578,7 @@ mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
 	             mak4_count(MID(opaque, "sublayers")) > 0;
 	visible = (target == 1.0 && has_opaque) ? 0.0f : 1.0f;
 	if (!animate) {
-		tx_begin();
+		mak4_tx_begin();
 		MV1(opaque, "setOpacity:", float, (float)target);
 		MV1(translucent, "setOpacity:", float, visible);
 		if (has_opaque && target > 0.0)
@@ -509,7 +588,7 @@ mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
 		MV1(opaque, "removeAnimationForKey:", id, STR("panelOpacity"));
 		MV1(translucent, "removeAnimationForKey:", id,
 		    STR("translucentVisibility"));
-		tx_commit();
+		mak4_tx_commit();
 		fx_set_gate(fx, FX_GATE_OPAQUE, visible == 0.0f);
 		return;
 	}
@@ -560,15 +639,15 @@ mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
 			  } else if (op && MSG(float, op, "opacity") == 0.0f &&
 			             !MSG1(id, op, "animationForKey:", id,
 			                   STR("panelOpacity"))) {
-				  tx_begin();
+				  mak4_tx_begin();
 				  set_hidden(op, YES);
-				  tx_commit();
+				  mak4_tx_commit();
 			  }
 			});
 	}
 	if (!changed && MSG(float, translucent, "opacity") == visible)
 		return;
-	tx_begin();
+	mak4_tx_begin();
 	MV1(translucent, "setOpacity:", float, visible);
 	MV1(translucent, "removeAnimationForKey:", id,
 	    STR("translucentVisibility"));
@@ -593,7 +672,7 @@ mak4_panel_bg_animate_opacity(id translucent, id opaque, double target,
 		MV2(translucent, "addAnimation:forKey:", id, hold, id,
 		    STR("translucentVisibility"));
 	}
-	tx_commit();
+	mak4_tx_commit();
 }
 
 static void
@@ -669,42 +748,6 @@ panel_layers(id panel)
 	return MID(MID(mak4_at(subs, n - 1), "layer"), "sublayers");
 }
 
-static id
-no_layer_actions(void)
-{
-	static const char *const names[14] = {
-		"contents",
-		"contentsScale",
-		"contentsRect",
-		"contentsCenter",
-		"frame",
-		"bounds",
-		"position",
-		"hidden",
-		"backgroundColor",
-		"sublayers",
-		"mask",
-		"masksToBounds",
-		"instanceCount",
-		"instanceTransform",
-	};
-	static id actions;
-	id keys[14], vals[14], null_act;
-	size_t i;
-
-	if (!actions) {
-		null_act = MID(CLS("NSNull"), "null");
-		for (i = 0; i < LEN(names); i++) {
-			keys[i] = STR(names[i]);
-			vals[i] = null_act;
-		}
-		actions = MSG3(id, MID(CLS("NSDictionary"), "alloc"),
-		               "initWithObjects:forKeys:count:", id *, vals,
-		               id *, keys, unsigned long, LEN(names));
-	}
-	return actions;
-}
-
 static CGRect
 local_rect(CGRect w, CGRect f, double x, double y, double rw, double rh)
 {
@@ -754,17 +797,20 @@ shadow_frame(struct mak4_surface s, int have_shadow,
 static id
 ensure_artwork(id panel, CGRect frame)
 {
-	id view, fx, overlay, sublayers, layer;
+	id view, fx, noise, overlay, sublayers, layer, nl, nmask, rx, ry, tile;
 	int t;
 
 	view = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
 	            CGRectMake(0, 0, frame.size.width, frame.size.height));
 	fx = MSG1(id, MID(CLS("NSVisualEffectView"), "alloc"),
 	          "initWithFrame:", CGRect, CGRectZero);
+	noise = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
+	             CGRectZero);
 	overlay = MSG1(id, MID(CLS("NSView"), "alloc"),
 	               "initWithFrame:", CGRect, MSG(CGRect, view, "bounds"));
 	if (!mak4_panel_material_install(fx)) {
 		CFRelease(overlay);
+		CFRelease(noise);
 		CFRelease(fx);
 		CFRelease(view);
 		return nil;
@@ -775,12 +821,34 @@ ensure_artwork(id panel, CGRect frame)
 	MV1(overlay, "setAutoresizingMask:", unsigned long, VIEW_FLEX_SIZE);
 	MV1(fx, "setBlendingMode:", long, EFFECT_BEHIND_WINDOW);
 	MV1(fx, "setState:", long, EFFECT_STATE_ACTIVE);
+	MV1(noise, "setWantsLayer:", BOOL, YES);
+	MV1(noise, "setHidden:", BOOL, YES);
+	nl = MID(noise, "layer");
+	MV1(nl, "setActions:", id, mak4_no_layer_actions());
+	MV1(nl, "setMasksToBounds:", BOOL, YES);
+	nmask = MID(CLS("CALayer"), "layer");
+	MV1(nmask, "setActions:", id, mak4_no_layer_actions());
+	MV1(nl, "setMask:", id, nmask);
+	rx = MID(CLS("CAReplicatorLayer"), "layer");
+	ry = MID(CLS("CAReplicatorLayer"), "layer");
+	tile = MID(CLS("CALayer"), "layer");
+	MV1(rx, "setActions:", id, mak4_no_layer_actions());
+	MV1(ry, "setActions:", id, mak4_no_layer_actions());
+	MV1(tile, "setActions:", id, mak4_no_layer_actions());
+	MV1(tile, "setContentsGravity:", id, kCAGravityResize);
+	MV1(tile, "setMinificationFilter:", id, kCAFilterNearest);
+	MV1(tile, "setMagnificationFilter:", id, kCAFilterNearest);
+	MV1(tile, "setEdgeAntialiasingMask:", unsigned int, 0);
+	MV1(ry, "addSublayer:", id, tile);
+	MV1(rx, "addSublayer:", id, ry);
+	MV1(nl, "addSublayer:", id, rx);
+	noise_map_bind(fx, noise);
 	MV1(overlay, "setWantsLayer:", BOOL, YES);
 	sublayers = MID(CLS("NSMutableArray"), "new");
 	for (t = 0; t < MAK4_PANEL_BG_SHADOW_LAYERS + 2; t++) {
 		layer = MID(CLS("CALayer"), "layer");
 		if (t < MAK4_PANEL_BG_SHADOW_LAYERS)
-			MV1(layer, "setActions:", id, no_layer_actions());
+			MV1(layer, "setActions:", id, mak4_no_layer_actions());
 		else if (t == MAK4_PANEL_BG_SHADOW_LAYERS + 1)
 			MV1(layer, "setOpacity:", float, 0.0f);
 		MV1(sublayers, "addObject:", id, layer);
@@ -789,11 +857,13 @@ ensure_artwork(id panel, CGRect frame)
 	fx_map_bind(mak4_at(sublayers, MAK4_PANEL_BG_SHADOW_LAYERS), fx);
 	CFRelease(sublayers);
 	MV1(view, "addSubview:", id, fx);
+	MV1(view, "addSubview:", id, noise);
 	MV1(view, "addSubview:", id, overlay);
 	MSG3(void, MID(panel, "contentView"),
 	     "addSubview:positioned:relativeTo:", id, view, long, WINDOW_BELOW,
 	     id, nil);
 	CFRelease(overlay);
+	CFRelease(noise);
 	CFRelease(fx);
 	return MID(view, "autorelease");
 }
@@ -810,7 +880,7 @@ ensure_piece_sublayers(id parent)
 	            "arrayWithCapacity:", unsigned long, MAK4_FRAME_PARTS);
 	for (i = 0; i < MAK4_FRAME_PARTS; i++) {
 		sub = MID(CLS("CALayer"), "layer");
-		MV1(sub, "setActions:", id, no_layer_actions());
+		MV1(sub, "setActions:", id, mak4_no_layer_actions());
 		MV1(sub, "setContentsGravity:", id, kCAGravityResize);
 		MV1(sub, "setEdgeAntialiasingMask:", unsigned int, 0);
 		MV1(subs, "addObject:", id, sub);
@@ -886,9 +956,9 @@ configure_piece_layer(id layer, const struct mak4_frame_piece_rect *pr,
 			rx = MID(CLS("CAReplicatorLayer"), "layer");
 			ry = MID(CLS("CAReplicatorLayer"), "layer");
 			tile = MID(CLS("CALayer"), "layer");
-			MV1(rx, "setActions:", id, no_layer_actions());
-			MV1(ry, "setActions:", id, no_layer_actions());
-			MV1(tile, "setActions:", id, no_layer_actions());
+			MV1(rx, "setActions:", id, mak4_no_layer_actions());
+			MV1(ry, "setActions:", id, mak4_no_layer_actions());
+			MV1(tile, "setActions:", id, mak4_no_layer_actions());
 			MV1(tile, "setContentsGravity:", id, kCAGravityResize);
 			MV1(tile, "setEdgeAntialiasingMask:", unsigned int, 0);
 			MV1(ry, "addSublayer:", id, tile);
@@ -960,7 +1030,8 @@ apply_nine_slice(id host_layer, CGRect panel_rect,
 
 		if (!mask_root) {
 			mask_root = MID(CLS("CALayer"), "layer");
-			MV1(mask_root, "setActions:", id, no_layer_actions());
+			MV1(mask_root, "setActions:", id,
+			    mak4_no_layer_actions());
 			MV1(center_layer, "setMask:", id, mask_root);
 		}
 		set_frame(mask_root, bounds);
@@ -976,6 +1047,80 @@ apply_nine_slice(id host_layer, CGRect panel_rect,
 }
 
 static void
+apply_slot_noise(id effect, id noise, const struct panel_bg_slot *slot,
+                 CGRect panel_rect, CGImageRef mask_img)
+{
+	int want_noise =
+		slot->scale > 1.0 && slot->noise > 0 && slot->strength > 0;
+	id nl, nmask, nsubs, rx, rsubs, ry, tsubs, tile;
+	CGRect fr;
+
+	objc_setAssociatedObject(effect, &fx_noise_want_key,
+	                         mak4_integer(want_noise),
+	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	if (!noise)
+		return;
+	set_frame(noise, panel_rect);
+	nl = MID(noise, "layer");
+	fr = CGRectMake(0, 0, panel_rect.size.width, panel_rect.size.height);
+	nmask = nl ? MID(nl, "mask") : nil;
+	if (!mask_img) {
+		if (nl && nmask)
+			MV1(nl, "setMask:", id, nil);
+	} else if (nl) {
+		CGRect ctr = CGRectMake(0, 0, 1, 1);
+		double mw = (double)CGImageGetWidth(mask_img);
+
+		if (!nmask) {
+			nmask = MID(CLS("CALayer"), "layer");
+			MV1(nmask, "setActions:", id, mak4_no_layer_actions());
+			MV1(nl, "setMask:", id, nmask);
+		}
+		if (mw < lround(panel_rect.size.width * slot->scale) && mw > 2)
+			ctr = CGRectMake(((mw - 2.0) / 2.0) / mw, 0, 2.0 / mw,
+			                 1.0);
+		set_contents(nmask, mask_img);
+		set_scale(nmask, slot->scale);
+		if (!CGRectEqualToRect(MSG(CGRect, nmask, "contentsCenter"),
+		                       ctr))
+			MV1(nmask, "setContentsCenter:", CGRect, ctr);
+		set_frame(nmask, fr);
+	}
+	if (want_noise && nl && mak4_count((nsubs = MID(nl, "sublayers")))) {
+		rx = mak4_at(nsubs, 0);
+		rsubs = rx ? MID(rx, "sublayers") : nil;
+		ry = mak4_count(rsubs) ? mak4_at(rsubs, 0) : nil;
+		tsubs = ry ? MID(ry, "sublayers") : nil;
+		tile = mak4_count(tsubs) ? mak4_at(tsubs, 0) : nil;
+		if (rx && ry && tile) {
+			double tile_pt = 256.0 / slot->scale;
+			long nx = (long)ceil(panel_rect.size.width / tile_pt);
+			long ny = (long)ceil(panel_rect.size.height / tile_pt);
+			CGImageRef nimg = noise_tile_image(slot->noise);
+
+			if (nx < 1)
+				nx = 1;
+			if (ny < 1)
+				ny = 1;
+			set_frame(rx, fr);
+			if (MSG(long, rx, "instanceCount") != nx)
+				MV1(rx, "setInstanceCount:", long, nx);
+			MV1(rx, "setInstanceTransform:", struct transform3d,
+			    translate3d(tile_pt, 0, 0));
+			set_frame(ry, fr);
+			if (MSG(long, ry, "instanceCount") != ny)
+				MV1(ry, "setInstanceCount:", long, ny);
+			MV1(ry, "setInstanceTransform:", struct transform3d,
+			    translate3d(0, tile_pt, 0));
+			set_frame(tile, CGRectMake(0, 0, tile_pt, tile_pt));
+			set_contents(tile, nimg);
+			set_scale(tile, slot->scale);
+		}
+	}
+	fx_sync_noise(effect);
+}
+
+static void
 apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
                 const struct mak4_panel_shadow_assets *tiles, int have_shadow,
                 CGColorRef fallback_color, int force)
@@ -985,7 +1130,7 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 	struct mak4_panel_continuous cg;
 	struct mak4_panel_shadow shadow = { 0 };
 	CGRect w_rect, panel_rect;
-	id artwork, subs, effect, layers, frame_layer, opaque_layer;
+	id artwork, subs, effect, noise, layers, frame_layer, opaque_layer;
 	int want_kind, swap_endpoint, t;
 	CGImageRef mask_img;
 
@@ -995,6 +1140,7 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 	if (!artwork || mak4_count((subs = MID(artwork, "subviews"))) < 2)
 		return;
 	effect = mak4_at(subs, 0);
+	noise = mak4_count(subs) >= 3 ? mak4_at(subs, 1) : nil;
 	layers = MID(MID(mak4_at(subs, mak4_count(subs) - 1), "layer"),
 	             "sublayers");
 	if (!mak4_kind(effect, "NSVisualEffectView") ||
@@ -1003,10 +1149,16 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 	frame_layer = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS);
 	opaque_layer = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS + 1);
 
-	pose = pose < 0.0 ? 0.0 : pose > 1.0 ? 1.0 : pose;
 	cfg = slot->config;
-	if (slot->floating && !slot->fullscreen)
-		cfg.floatingness = pose;
+	if (slot->fullscreen) {
+		pose = 0.0;
+		cfg.floating = 0;
+		cfg.floatingness = 0.0;
+	} else {
+		pose = pose < 0.0 ? 0.0 : pose > 1.0 ? 1.0 : pose;
+		if (slot->floating)
+			cfg.floatingness = pose;
+	}
 	display = (struct mak4_panel_rect){
 		(int)lround(CGRectGetMinX(slot->screen_frame)), 0,
 		(int)lround(slot->screen_frame.size.width),
@@ -1048,12 +1200,11 @@ apply_slot_pose(struct panel_bg_slot *slot, id panel, double pose,
 			        "Panel: cannot configure panel material\n");
 		else
 			mak4_panel_material_set_scale(
-				effect, slot->noise == 0 && slot->scale > 1.0 ?
-						0.5 :
-						1.0);
+				effect, slot->scale > 1.0 ? 0.5 : 1.0);
 	} else {
 		mak4_panel_material_resize(effect, panel_rect.size);
 	}
+	apply_slot_noise(effect, noise, slot, panel_rect, mask_img);
 
 	if (have_shadow && tiles) {
 		struct mak4_panel_size sizes[8];
@@ -1118,8 +1269,8 @@ mask_surf_eq(const struct mak4_surface *a, const struct mak4_surface *b)
 
 static CGImageRef
 reuse_slot_mask(const struct panel_bg_slot *slots, size_t count,
-                id windows_copy, int stretch, CGFloat scale, int integrated,
-                int want_floating, const struct mak4_surface *target)
+                id windows_copy, int stretch, CGFloat scale, int want_floating,
+                const struct mak4_surface *target)
 {
 	size_t k;
 
@@ -1137,12 +1288,14 @@ reuse_slot_mask(const struct panel_bg_slot *slots, size_t count,
 		               "backingScaleFactor") == prev->scale;
 		if (pstretch != stretch)
 			continue;
-		if (want_floating)
+		if (want_floating) {
 			pcfg.floatingness = 1.0;
-		else if (integrated && pcfg.floating)
+		} else if (prev->fullscreen || prev->floating) {
+			pcfg.floating = 0;
 			pcfg.floatingness = 0.0;
-		psurf = surface_from_cfg(pcfg, prev->screen_frame,
-		                         prev->fixed);
+		}
+		psurf = mak4_surface_lcfg(pcfg, prev->screen_frame,
+		                          prev->fixed);
 		if (mask_surf_eq(&psurf, target))
 			return CGImageRetain(cand);
 	}
@@ -1202,6 +1355,7 @@ bg_dealloc(id self, SEL cmd)
 	free(s->targets);
 	free(s->base_frames);
 	free(s->poses);
+	free(s->theme_assets);
 	mak4_assign(&s->windows, nil);
 	mak4_assign(&s->regions, nil);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
@@ -1286,7 +1440,15 @@ bg_set_poses(id self, SEL cmd, const double *poses, size_t count)
 	s->poses = NULL;
 	s->pose_count = 0;
 	if (poses && count && (s->poses = malloc(count * sizeof(*s->poses)))) {
+		size_t i;
+
 		memcpy(s->poses, poses, count * sizeof(*s->poses));
+		for (i = 0; i < count; i++) {
+			if ((i < s->target_count &&
+			     s->targets[i].fullscreen) ||
+			    (i < s->slot_count && s->slots[i].fullscreen))
+				s->poses[i] = 0.0;
+		}
 		s->pose_count = count;
 	}
 }
@@ -1310,6 +1472,20 @@ bg_coverage(id self, SEL cmd, id config)
 	return arr ? MID((id)arr, "autorelease") : nil;
 }
 
+static int
+bg_theme_adaptive(struct bg_data *s, const char *assets)
+{
+	const char *want = assets ? assets : "";
+
+	if (s->have_theme && s->theme_assets && !strcmp(s->theme_assets, want))
+		return s->theme_adaptive;
+	free(s->theme_assets);
+	s->theme_assets = strdup(want);
+	s->theme_adaptive = mak4_panel_theme_read(assets).adaptiveTransparency;
+	s->have_theme = s->theme_assets != NULL;
+	return s->theme_adaptive;
+}
+
 static void
 bg_apply_appearance_full(id self, SEL cmd, id config, id coverage, id indices,
                          BOOL (^covered)(CGRect, uint64_t), BOOL animate)
@@ -1319,7 +1495,7 @@ bg_apply_appearance_full(id self, SEL cmd, id config, id coverage, id indices,
 	                                            1, 0 };
 	id mode, layers;
 	const char *assets;
-	int pinned, pinned_covered;
+	int pinned, pinned_covered, cfg_floating;
 	double reference;
 	unsigned long i, n;
 
@@ -1332,8 +1508,8 @@ bg_apply_appearance_full(id self, SEL cmd, id config, id coverage, id indices,
 		mak4_kind(mode, "NSString") ?
 			MSG(const char *, mode, "UTF8String") :
 			NULL,
-		mak4_panel_theme_read(assets).adaptiveTransparency);
-	appearance.floating = mak4_flag(mak4_get(config, "floating"));
+		bg_theme_adaptive(s, assets));
+	cfg_floating = mak4_flag(mak4_get(config, "floating"));
 	pinned = mak4_get(config, "panelCovered") != nil;
 	pinned_covered = mak4_flag(mak4_get(config, "panelCovered"));
 	reference = mak4_coverage_primary_height();
@@ -1345,6 +1521,9 @@ bg_apply_appearance_full(id self, SEL cmd, id config, id coverage, id indices,
 		    !MSG1(BOOL, indices, "containsIndex:", unsigned long, i))
 			continue;
 		space = i < s->target_count ? s->targets[i].space : 0;
+		appearance.floating =
+			cfg_floating &&
+			!(i < s->target_count && s->targets[i].fullscreen);
 		reg = MSG(CGRect, mak4_at(s->regions, i), "rectValue");
 		appearance.screenCovered =
 			pinned  ? pinned_covered :
@@ -1412,6 +1591,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 		shadows && assets &&
 		mak4_panel_shadow(assets, &tiles, errbuf, sizeof(errbuf));
 	have_opaque = 0;
+	s->have_theme = 0;
 	if (assets) {
 		id mode = mak4_get(config, "opacityMode");
 		const char *mode_cstr =
@@ -1420,12 +1600,13 @@ bg_update_with_config(id self, SEL cmd, id config,
 				NULL;
 
 		if (mak4_panel_opacity_mode(
-			    mode_cstr, mak4_panel_theme_read(assets)
-					       .adaptiveTransparency) != 2) {
+			    mode_cstr, bg_theme_adaptive(s, assets)) != 2) {
 			snprintf(opaque_dir, sizeof(opaque_dir), "%s/solid",
 			         assets);
 			have_opaque = access(opaque_dir, F_OK) == 0;
 		}
+	} else {
+		bg_theme_adaptive(s, NULL);
 	}
 	fixed_margins = mak4_panel_bg_fixed_margins(config, NULL);
 	loc = mak4_panel_bg_location(config);
@@ -1487,17 +1668,21 @@ bg_update_with_config(id self, SEL cmd, id config,
 		scale = MSG(CGFloat, screen, "backingScaleFactor");
 		if (scale <= 0)
 			scale = 1.0;
-		pose = i < s->pose_count ? s->poses[i] : shared;
-		pose = pose < 0.0 ? 0.0 : pose > 1.0 ? 1.0 : pose;
+		if (targets[i].fullscreen) {
+			pose = 0.0;
+		} else {
+			pose = i < s->pose_count ? s->poses[i] : shared;
+			pose = pose < 0.0 ? 0.0 : pose > 1.0 ? 1.0 : pose;
+		}
 		bg_floatingness = pose;
 
 		is_floating_desktop =
 			base_cfg.floating && !targets[i].fullscreen;
 		is_animated = is_floating_desktop && integrated;
-		if (integrated && base_cfg.floating)
-			slot_cfg.floatingness =
-				targets[i].fullscreen ? 0.0 : pose;
-		surf = surface_from_cfg(slot_cfg, screen_frame, fixed_margins);
+		normalize_slot_cfg(&slot_cfg, targets[i].fullscreen != 0,
+		                   integrated, pose);
+		surf = mak4_surface_lcfg(slot_cfg, screen_frame,
+		                         fixed_margins);
 		frame = shadow_frame(surf, have_shadow, &tiles, &shadow);
 		if (is_floating_desktop) {
 			struct mak4_panel_config pc = base_cfg;
@@ -1507,7 +1692,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 					(double)gap / MAK4_PANEL_FLOATING_GAP;
 				frame = CGRectUnion(
 					frame,
-					shadow_frame(surface_from_cfg(
+					shadow_frame(mak4_surface_lcfg(
 							     pc, screen_frame,
 							     fixed_margins),
 					             have_shadow, &tiles,
@@ -1539,11 +1724,11 @@ bg_update_with_config(id self, SEL cmd, id config,
 			struct mak4_panel_config ep = base_cfg;
 
 			ep.floatingness = 0.0;
-			docked_surf = surface_from_cfg(ep, screen_frame,
-			                               fixed_margins);
+			docked_surf = mak4_surface_lcfg(ep, screen_frame,
+			                                fixed_margins);
 			ep.floatingness = 1.0;
-			float_surf = surface_from_cfg(ep, screen_frame,
-			                              fixed_margins);
+			float_surf = mak4_surface_lcfg(ep, screen_frame,
+			                               fixed_margins);
 		} else {
 			docked_surf = surf;
 			float_surf = surf;
@@ -1584,8 +1769,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 				goto fail;
 			}
 			slot->docked_mask = reuse_slot_mask(
-				new_slots, i, windows_copy, stretch, scale,
-				integrated && base_cfg.floating, 0,
+				new_slots, i, windows_copy, stretch, scale, 0,
 				&docked_surf);
 			if (!slot->docked_mask &&
 			    !(slot->docked_mask = build_mask(panel, assets,
@@ -1595,7 +1779,7 @@ bg_update_with_config(id self, SEL cmd, id config,
 			if (is_animated) {
 				slot->floating_mask = reuse_slot_mask(
 					new_slots, i, windows_copy, stretch,
-					scale, 1, 1, &float_surf);
+					scale, 1, &float_surf);
 				if (!slot->floating_mask &&
 				    !(slot->floating_mask = build_mask(
 					      panel, assets, loc, &float_surf,
@@ -1624,13 +1808,13 @@ bg_update_with_config(id self, SEL cmd, id config,
 	}
 
 	if (count) {
-		tx_begin();
+		mak4_tx_begin();
 		for (i = 0; i < count; i++)
 			apply_slot_pose(&new_slots[i],
 			                mak4_at(windows_copy, i),
 			                new_slots[i].pose, &tiles, have_shadow,
 			                fallback_color, 1);
-		tx_commit();
+		mak4_tx_commit();
 	}
 
 	release_slots(s);
@@ -1694,15 +1878,16 @@ bg_update_poses(id self, SEL cmd, const double *poses, size_t count)
 		return NO;
 	bg_set_poses(self, NULL, poses, count);
 	for (i = 0; i < count; i++) {
-		double pose = poses[i] < 0.0 ? 0.0 :
-		              poses[i] > 1.0 ? 1.0 :
-		                               poses[i];
+		double pose = s->slots[i].fullscreen ? 0.0 :
+		              poses[i] < 0.0         ? 0.0 :
+		              poses[i] > 1.0         ? 1.0 :
+		                                       poses[i];
 
 		if (fabs(s->slots[i].pose - pose) < 1e-6 &&
 		    s->slots[i].endpoint_kind >= 0)
 			continue;
 		if (!began) {
-			tx_begin();
+			mak4_tx_begin();
 			began = 1;
 		}
 		apply_slot_pose(&s->slots[i], mak4_at(s->windows, i), pose,
@@ -1710,7 +1895,7 @@ bg_update_poses(id self, SEL cmd, const double *poses, size_t count)
 		                s->fallback_color, 0);
 	}
 	if (began)
-		tx_commit();
+		mak4_tx_commit();
 	return YES;
 }
 
@@ -1725,6 +1910,7 @@ bg_clear(id self, SEL cmd)
 	release_slots(s);
 	mak4_panel_shadow_release(&s->shadow_tiles);
 	s->have_shadow = 0;
+	s->have_theme = 0;
 	if (s->fallback_color) {
 		CGColorRelease(s->fallback_color);
 		s->fallback_color = NULL;

@@ -780,15 +780,15 @@ composition(id docked, const struct mak4_space_target *targets,
 			   s.borders, err, sizeof(err)) :
 	           NULL;
 	saved_opacity = get_op(frame);
-	tx_begin();
+	mak4_tx_begin();
 	MV1(frame, "setOpacity:", float, 1.0f);
-	tx_commit();
+	mak4_tx_commit();
 	check_that(ref && pixels_match(ref, frame, scale, 2),
 	           "GPU 9-slice composition matches Oxygen CPU render "
 	           "pixel-for-pixel including bottom glint");
-	tx_begin();
+	mak4_tx_begin();
 	MV1(frame, "setOpacity:", float, saved_opacity);
-	tx_commit();
+	mak4_tx_commit();
 	CGImageRelease(ref);
 	mak4_frame_assets_close(fa);
 
@@ -1508,6 +1508,111 @@ mask_compaction_1d(const char *directory)
 		mak4_frame_assets_close(fa);
 }
 
+static void
+fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
+                        id host)
+{
+	id bg = mak4_panel_bg_create(), screen = targets[0].screen;
+	id host2 = make_panel(CGRectMake(0, 0, 400, 48), NO);
+	struct mak4_space_target two[2], alt[2];
+	CGRect sf = get_frame(screen);
+	double hostile[2] = { 1.0, 1.0 };
+	double mid[2] = { 0.5, 1.0 };
+	double high[2] = { 1.0, 0.75 };
+	int integ;
+
+	check_section(
+		"Fullscreen never floats (integrated and non-integrated)");
+	two[0] = targets[0];
+	two[0].fullscreen = 0;
+	two[1] = targets[0];
+	two[1].space += 1;
+	two[1].parent += 1;
+	two[1].fullscreen = 1;
+	alt[0] = two[0];
+	alt[1] = two[1];
+	alt[1].fullscreen = 0;
+	check_that(!mak4_space_targets_equal(two, 2, alt, 2),
+	           "mak4_space_targets_equal distinguishes fullscreen flag");
+	alt[1] = two[1];
+	alt[1].parent += 1;
+	check_that(!mak4_space_targets_equal(two, 2, alt, 2),
+	           "mak4_space_targets_equal distinguishes parent Space");
+
+	for (integ = 0; integ <= 1; integ++) {
+		id cfg = dict_copy(docked), pcfg, fl, subs;
+		struct mak4_surface sfor, sbg;
+		CGRect pf, bf;
+		struct panel_bg_slot *slot;
+
+		mak4_put(cfg, "floating", (id)kCFBooleanTrue);
+		mak4_put(cfg, "integrated",
+		         integ ? (id)kCFBooleanTrue : (id)kCFBooleanFalse);
+		mak4_put(cfg, "floatingness", mak4_number(1.0));
+		mak4_panel_bg_set_floatingness(1.0);
+		sfor = mak4_surface_for(cfg, sf, 1, 1.0);
+		sbg = mak4_panel_bg_surface(cfg, screen, YES);
+		pcfg = mak4_panel_bg_presentation_config(cfg, YES);
+		check_that(sfor.geometry.frame.x == 0 &&
+		                   sfor.geometry.frame.y == 0 &&
+		                   sfor.geometry.frame.w ==
+		                           (int)lround(sf.size.width) &&
+		                   sfor.borders == MAK4_PANEL_BOTTOM &&
+		                   sbg.geometry.frame.x == 0 &&
+		                   sbg.geometry.frame.y == 0 &&
+		                   sbg.geometry.frame.w ==
+		                           (int)lround(sf.size.width) &&
+		                   sbg.borders == MAK4_PANEL_BOTTOM &&
+		                   !mak4_flag(mak4_get(pcfg, "floating")) &&
+		                   mak4_double(mak4_get(
+					   pcfg, "floatingness")) == 0.0,
+		           integ ? "Integrated fullscreen surface and "
+		                   "presentation config stay docked" :
+		                   "Non-integrated fullscreen surface and "
+		                   "presentation config stay docked");
+
+		MV2(bg, "setPoses:count:", const double *, hostile, size_t, 2);
+		check_that(bg_update(bg, cfg, two, 2, arr2(host, host2), NO,
+		                     NULL),
+		           "Background updates desktop + fullscreen pair with "
+		           "hostile poses");
+		bg_poses(bg, mid, 2);
+		bg_poses(bg, high, 2);
+		pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
+		bf = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, 1);
+		fl = mak4_at(layers_of(bg, host2),
+		             MAK4_PANEL_BG_SHADOW_LAYERS);
+		subs = subs_of(fl);
+		slot = &bg_state(bg)->slots[1];
+		check_that(
+			slot->fullscreen == 1 && slot->floating == 0 &&
+				slot->pose == 0.0 &&
+				slot->config.floating == 0 &&
+				slot->config.floatingness == 0.0 &&
+				pf.origin.x == 0.0 &&
+				pf.size.width == sf.size.width &&
+				bf.size.height == 48.0 + 8.0 &&
+				is_hid(mak4_at(subs, MAK4_FRAME_TOP)) &&
+				is_hid(mak4_at(subs, MAK4_FRAME_LEFT)) &&
+				is_hid(mak4_at(subs, MAK4_FRAME_RIGHT)) &&
+				is_hid(mak4_at(subs, MAK4_FRAME_TOPLEFT)) &&
+				is_hid(mak4_at(subs, MAK4_FRAME_TOPRIGHT)) &&
+				is_hid(mak4_at(subs, MAK4_FRAME_BOTTOMLEFT)) &&
+				is_hid(mak4_at(subs,
+				               MAK4_FRAME_BOTTOMRIGHT)) &&
+				!is_hid(mak4_at(subs, MAK4_FRAME_BOTTOM)) &&
+				get_frame(mak4_at(subs, MAK4_FRAME_BOTTOM))
+						.size.width == sf.size.width,
+			integ ? "Integrated fullscreen slot keeps full width, "
+				"x == 0, pose == 0 and no floating borders" :
+				"Non-integrated fullscreen slot keeps full "
+				"width, x == 0, pose == 0 and no floating "
+				"borders");
+		MV(bg, "clear");
+	}
+	MV(host2, "close");
+}
+
 int
 main(void)
 {
@@ -1553,6 +1658,7 @@ main(void)
 	validation(docked);
 	snapshot_ordering(docked, targets, 1, host);
 	backdrop_gating(docked, targets, host);
+	fullscreen_never_floats(docked, targets, host);
 	mask_compaction_1d(assets_path);
 	composition(docked, targets, 1, host, root, tasks);
 	nine_slice_and_tiling(assets_path, targets, host);
