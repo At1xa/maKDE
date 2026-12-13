@@ -46,8 +46,6 @@ const struct mak4_frame_piece *
 mak4_frame_assets_find(const struct mak4_frame_assets *a, const char *name);
 int mak4_frame_assets_margins(const struct mak4_frame_assets *a, const char *p,
                               struct mak4_frame_margins *out);
-int mak4_frame_assets_insets(const struct mak4_frame_assets *a, const char *p,
-                             struct mak4_frame_margins *out);
 int mak4_frame_assets_composed(const struct mak4_frame_assets *a,
                                const char *side);
 int mak4_frame_assets_layout(const struct mak4_frame_assets *a,

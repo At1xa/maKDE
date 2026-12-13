@@ -17,8 +17,6 @@
 #define RK sel_registerName("mak4OverviewWallpaperOwner")
 #define CAC CLS("CAContext")
 #define MQ dispatch_get_main_queue()
-#define FA mak4_menubar_fade_active
-#define FI mak4_menubar_fade_install
 #define ISV(v) mak4_kind(v, "NSValue")
 #define PV(v) MSG(void *, v, "pointerValue")
 #define OURS(v) (ISV(v) && PV(v) == (void *)retire)
@@ -27,16 +25,15 @@ static void retire(void);
 static int
 ready(void)
 {
-	id v = mak4_assoc(CAC, RK);
-	return ret && !FA() && !mak4_tiling_reserve_active() && !OURS(v);
+	return ret && !mak4_menubar_fade_active() &&
+	       !mak4_tiling_reserve_active() && !OURS(mak4_assoc(CAC, RK));
 }
 static void
 retire(void)
 {
-	id v = mak4_assoc(CAC, RK);
 	ret = 1, mak4_menubar_fade_set_observer(0),
 	mak4_menubar_fade_restore(), mak4_tiling_reserve_restore();
-	if (OURS(v))
+	if (OURS(mak4_assoc(CAC, RK)))
 		mak4_setassoc(CAC, RK, nil);
 	mak4_unload_later(retire, 0, mak4_calls(), ready, &ul);
 }
@@ -55,20 +52,25 @@ ov_ans(void *ctx)
 	int o = OURS(v);
 	if (c && ul && !mak4_unload_rearm(&ul))
 		c[2] = "ERROR: Overview runtime unloading.\n";
-	else if (!c || (!strcmp(c[0], "activate") && (ret || !o))) {
-		if (c || !ul) {
-			void (*rel)(void) = ISV(v) ? PV(v) : 0;
-			if (rel && rel != retire)
-				rel();
-			ret = 0, v = MSG1(id, CLS("NSValue"),
-			                  "valueWithPointer:", void *, retire);
-			mak4_setassoc(CAC, RK, v), FI();
-		}
+	else if (!c || !strcmp(c[0], "activate")) {
+		if (ret || !o) {
+			if (c || !ul) {
+				void (*rel)(void) = ISV(v) ? PV(v) : 0;
+				if (rel && rel != retire)
+					rel();
+				ret = 0,
+				mak4_setassoc(CAC, RK,
+				              MSG1(id, CLS("NSValue"),
+				                   "valueWithPointer:", void *,
+				                   retire));
+				mak4_menubar_fade_install();
+			}
+		} else if (!mak4_menubar_fade_active())
+			mak4_menubar_fade_install();
 		if (!c)
 			return dispatch_group_leave(mak4_calls()),
 			       objc_autoreleasePoolPop(pool);
-		v = mak4_assoc(CAC, RK);
-		c[2] = !ret && OURS(v) ?
+		c[2] = !ret && OURS(mak4_assoc(CAC, RK)) ?
 		               ms[3] :
 		               "ERROR: Overview fade activation failed.\n";
 	} else if (!strcmp(c[0], "status"))
@@ -82,20 +84,14 @@ ov_ans(void *ctx)
 		c[2] = st;
 	} else if (!strcmp(c[0], "restore"))
 		retire(), c[2] = "PASS: Overview fade restored.\n";
-	else if (!strcmp(c[0], "activate"))
-		(!FA() ? (void)FI() : (void)0),
-			c[2] = !ret && o ? ms[3] :
-			                   "ERROR: Overview fade activation "
-			                   "failed.\n";
 	else if (!strcmp(c[0], "tiling")) {
 		uint32_t top = 0, bot = 0;
 		int nd = 0;
-		if (!mak4_tiling_reserve_parse(c[1], &top, &bot, &nd))
-			c[2] = "ERROR: invalid tiling reserve arguments.\n";
-		else if (!mak4_tiling_reserve_apply(top, bot, nd))
-			c[2] = "ERROR: tiling reserve activation failed.\n";
-		else
-			c[2] = "PASS: Overview tiling reserve updated.\n";
+		c[2] = !mak4_tiling_reserve_parse(c[1], &top, &bot, &nd) ?
+		               "ERROR: invalid tiling reserve arguments.\n" :
+		       !mak4_tiling_reserve_apply(top, bot, nd) ?
+		               "ERROR: tiling reserve activation failed.\n" :
+		               "PASS: Overview tiling reserve updated.\n";
 	} else
 		c[2] = "ERROR: unknown overview command.\n";
 	objc_autoreleasePoolPop(pool);

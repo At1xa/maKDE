@@ -27,7 +27,7 @@ struct vec {
 	size_t n, cap;
 };
 struct mak4_frame_assets {
-	struct vec pieces, margins, insets, composed;
+	struct vec pieces, margins, composed;
 };
 static const char *const pn[9] = { "center",   "top",        "bottom",
                                    "left",     "right",      "topleft",
@@ -72,19 +72,43 @@ piece_ctx(size_t w, size_t h, int is_mask, int bpc16)
 {
 	CGColorSpaceRef sp;
 	CGContextRef c;
-	size_t bpc, bpp;
-	CGBitmapInfo bi;
 
 	if (is_mask)
 		return CGBitmapContextCreate(0, w, h, 8, w, 0,
 		                             (CGBitmapInfo)kCGImageAlphaOnly);
+	if (!bpc16)
+		return mak4_bitmap_ctx(w, h, 0, 0);
 	if (!(sp = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)))
 		return 0;
-	bpc = bpc16 ? 16 : 8, bpp = bpc / 2;
-	bi = (CGBitmapInfo)kCGImageAlphaPremultipliedLast |
-	     (bpc16 ? kCGBitmapByteOrder16Host : 0);
-	c = CGBitmapContextCreate(0, w, h, bpc, w * bpp, sp, bi);
+	c = CGBitmapContextCreate(
+		0, w, h, 16, w * 8, sp,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+			kCGBitmapByteOrder16Host);
 	return CGColorSpaceRelease(sp), c;
+}
+static CGImageRef
+load_piece_image(const char *path)
+{
+	CFURLRef url;
+	CGImageSourceRef src;
+	CGImageRef img = 0;
+	const void *k = kCGImageSourceShouldCache;
+	const void *v = kCFBooleanFalse;
+	CFDictionaryRef opts;
+
+	if (!path || !*path ||
+	    !(url = CFURLCreateFromFileSystemRepresentation(
+		      0, (const UInt8 *)path, (CFIndex)strlen(path), 0)))
+		return 0;
+	src = CGImageSourceCreateWithURL(url, 0);
+	CFRelease(url);
+	if (!src)
+		return 0;
+	opts = CFDictionaryCreate(0, &k, &v, 1, &kCFTypeDictionaryKeyCallBacks,
+	                          &kCFTypeDictionaryValueCallBacks);
+	img = CGImageSourceCreateImageAtIndex(src, 0, opts);
+	Z(opts, CFRelease(opts));
+	return CFRelease(src), img;
 }
 int
 mak4_frame_piece(CGImageRef im, double rgba[4])
@@ -124,7 +148,7 @@ compress_piece(FP *p, int is_mask, int is_center)
 	CGContextRef c, dc;
 	const unsigned char *px;
 	unsigned char *dst;
-	size_t w, h, st, ds, bpp, nw, nh, tw, th, x, y;
+	size_t w, h, cw, ch, st, ds, bpp, nw, nh, tw, th, x, y;
 	int sr = 1, sc = 1, i;
 	if (!im || !(w = CGImageGetWidth(im)) || !(h = CGImageGetHeight(im)) ||
 	    w > 8192 || h > 8192)
@@ -134,14 +158,23 @@ compress_piece(FP *p, int is_mask, int is_center)
 	               CGImageGetBitsPerComponent(im) == 8))
 		return 0;
 	bpp = is_mask ? 1 : 4;
-	if (!(c = piece_ctx(w, h, is_mask, 0)))
+	cw = w, ch = h;
+	if (is_center && !p->tile) {
+		if (cw > 256)
+			cw = 256;
+		if (ch > 64)
+			ch = 64;
+	}
+	if (!(c = piece_ctx(cw, ch, is_mask, 0)))
 		return is_center ? -1 : 0;
-	CG(DrawImage, CGRectMake(0, 0, w, h), im);
+	if (cw != w || ch != h)
+		CG(SetInterpolationQuality, kCGInterpolationHigh);
+	CG(DrawImage, CGRectMake(0, 0, cw, ch), im);
 	px = CGBitmapContextGetData(c), st = CGBitmapContextGetBytesPerRow(c);
-	for (y = 1; sr && y < h; y++)
-		sr = !memcmp(px, px + y * st, w * bpp);
-	for (y = 0; sc && y < h; y++)
-		for (x = 1; sc && x < w; x++)
+	for (y = 1; sr && y < ch; y++)
+		sr = !memcmp(px, px + y * st, cw * bpp);
+	for (y = 0; sc && y < ch; y++)
+		for (x = 1; sc && x < cw; x++)
 			sc = !memcmp(px + y * st, px + y * st + x * bpp, bpp);
 	if (is_center && sr && sc) {
 		if (is_mask) {
@@ -163,20 +196,14 @@ compress_piece(FP *p, int is_mask, int is_center)
 			CGImageRelease(im), p->image = res;
 		return CGContextRelease(c), 0;
 	}
-	nw = sc ? 1 : w, nh = sr ? 1 : h;
-	if (nw > 1 && nh == 1 && h >= 2)
+	nw = sc ? 1 : cw, nh = sr ? 1 : ch;
+	if (nw > 1 && nh == 1 && ch >= 2)
 		nh = 2;
 	tw = nw, th = nh;
-	if (is_center) {
-		if (tw > 512)
-			tw = 512;
-		if (th > 128)
-			th = 128;
-	} else if (!is_mask && tw > 512) {
+	if (!is_center && !is_mask && tw > 512)
 		tw = 512;
-	}
 	if (tw < nw || th < nh) {
-		if (nw < w || nh < h) {
+		if (nw < cw || nh < ch) {
 			if ((dc = piece_ctx(nw, nh, is_mask, 0))) {
 				dst = CGBitmapContextGetData(dc);
 				ds = CGBitmapContextGetBytesPerRow(dc);
@@ -187,7 +214,7 @@ compress_piece(FP *p, int is_mask, int is_center)
 				CGContextRelease(dc);
 			}
 		} else {
-			src = CGImageRetain(im);
+			src = CGBitmapContextCreateImage(c);
 		}
 		if (src && (dc = piece_ctx(tw, th, is_mask, 0))) {
 			CGContextSetInterpolationQuality(dc,
@@ -197,7 +224,7 @@ compress_piece(FP *p, int is_mask, int is_center)
 			CGContextRelease(dc);
 		}
 		Z(src, CGImageRelease(src));
-	} else if (nw < w || nh < h) {
+	} else if (nw < cw || nh < ch) {
 		if ((dc = piece_ctx(nw, nh, is_mask, 0))) {
 			dst = CGBitmapContextGetData(dc);
 			ds = CGBitmapContextGetBytesPerRow(dc);
@@ -206,7 +233,8 @@ compress_piece(FP *p, int is_mask, int is_center)
 			res = CGBitmapContextCreateImage(dc);
 			CGContextRelease(dc);
 		}
-	} else if (is_mask || CGImageGetBitsPerComponent(im) != 8) {
+	} else if (cw != w || ch != h || is_mask ||
+	           CGImageGetBitsPerComponent(im) != 8) {
 		res = CGBitmapContextCreateImage(c);
 	}
 	if (res)
@@ -255,16 +283,18 @@ open_impl(const char *dir, const char *only, const char *const *prefixes,
 			Z(isf && only && !strcmp(arg, only), fd = 1);
 		} else if (!strcmp(tok, "insets") || !strcmp(tok, "margins")) {
 			FM m;
-			struct vec *dv =
-				tok[0] == 'i' ? &a->insets : &a->margins;
 			struct nm *nm;
 			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, &m.left,
 			           &m.top, &m.right, &m.bottom) != 5)
 				goto bad;
-			if (!(nm = vfind(dv, sizeof(*nm), arg)) &&
-			    !(nm = vpush(dv, sizeof(*nm), arg)))
-				goto oom;
-			nm->m = m;
+			if (tok[0] == 'm') {
+				if (!(nm = vfind(&a->margins, sizeof(*nm),
+				                 arg)) &&
+				    !(nm = vpush(&a->margins, sizeof(*nm),
+				                 arg)))
+					goto oom;
+				nm->m = m;
+			}
 		} else {
 			double w = 0, h = 0;
 			CGImageRef im;
@@ -274,6 +304,7 @@ open_impl(const char *dir, const char *only, const char *const *prefixes,
 			size_t n = strlen(tok), pl = da ? (size_t)(da - s) : 0;
 			int ctr = !strcmp(tok, "center") ||
 			          (n > 7 && !strcmp(tok + n - 7, "-center"));
+			int tiled;
 			FP *p;
 			if (fscanf(fp, "%lf %lf", &w, &h) != 2 ||
 			    strchr(tok, '/'))
@@ -284,9 +315,11 @@ open_impl(const char *dir, const char *only, const char *const *prefixes,
 			pfx[pl] = 0;
 			if (prefixes && !match_prefixes(pfx, prefixes, np))
 				continue;
+			tiled = ctr &&
+			        vfind(&td, sizeof(char *), pl ? pfx : s);
 			if (snprintf(png, PATH_MAX, "%s/%s.png", dir, tok) >=
 			            PATH_MAX ||
-			    !(im = mak4_image_load(png)))
+			    !(im = load_piece_image(png)))
 				goto bad;
 			if (!(p = vpush(&a->pieces, sizeof(*p), tok))) {
 				CGImageRelease(im);
@@ -294,8 +327,7 @@ open_impl(const char *dir, const char *only, const char *const *prefixes,
 			}
 			p->image = im;
 			p->w = comp ? round(w) : w, p->h = comp ? round(h) : h;
-			p->tile = ctr &&
-			          vfind(&td, sizeof(char *), pl ? pfx : s);
+			p->tile = tiled;
 			if (compress_piece(p, !strncmp(tok, "mask-", 5), ctr) <
 			    0)
 				goto bad;
@@ -337,12 +369,6 @@ mak4_frame_assets_margins(const FA *a, const char *p, FM *o)
 	return n ? (Z(o, *o = n->m), 1) : 0;
 }
 int
-mak4_frame_assets_insets(const FA *a, const char *p, FM *o)
-{
-	const struct nm *n = a ? vfind(&a->insets, sizeof(*n), p) : 0;
-	return n ? (Z(o, *o = n->m), 1) : 0;
-}
-int
 mak4_frame_assets_composed(const FA *a, const char *s)
 {
 	return a && vfind(&a->composed, sizeof(char *), s) != 0;
@@ -357,8 +383,7 @@ mak4_frame_assets_close(FA *a)
 	for (ps = a->pieces.d, i = 0; i < a->pieces.n; i++)
 		Z(ps[i].image, CGImageRelease(ps[i].image));
 	vfree(&a->pieces, sizeof(*ps)), vfree(&a->margins, sizeof(struct nm));
-	vfree(&a->insets, sizeof(struct nm)),
-		vfree(&a->composed, sizeof(char *));
+	vfree(&a->composed, sizeof(char *));
 	free(a);
 }
 const FP *

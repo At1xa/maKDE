@@ -1,13 +1,21 @@
+#include <libkern/OSCacheControl.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <mach/mach.h>
+#include <ptrauth.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
+#include "../src/menubar/code-page.h"
 #include "../src/menubar/image-uuid.h"
 #include "../src/overview/tiling-reserve.h"
+
+#define ARM64_NOP 0xd503201fu
+#define ARM64_MOV_W3_1 0x52800023u
 
 #define CHECK(expr)                                                        \
         do {                                                               \
@@ -102,6 +110,8 @@ test_admit_synthetic(void)
 	CHECK(s.hiding == 44);
 	CHECK(s.setdock == 62);
 	CHECK(s.dsc == 75);
+	CHECK(buf[s.guard] == pat_guard[3]);
+	CHECK(buf[s.dsc] == pat_dsc[1]);
 
 	/* Missing pacibsp prologue at setdock - 12 must fail closed. */
 	buf[50] = 0;
@@ -112,10 +122,119 @@ test_admit_synthetic(void)
 	memcpy(buf + 84, pat_guard, sizeof(pat_guard));
 	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
 
-	/* Missing pattern must fail closed. */
+	/* Missing guard pattern must fail closed. */
 	memset(buf + 84, 0, sizeof(pat_guard));
+	memset(buf + 4, 0, sizeof(pat_guard));
+	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
+	memcpy(buf + 4, pat_guard, sizeof(pat_guard));
+
+	/* Missing dsc pattern must fail closed. */
 	memset(buf + 74, 0, sizeof(pat_dsc));
 	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
+	return 0;
+}
+
+static void
+dummy_stub(void)
+{
+}
+
+static int
+test_guard_nop_patch(void)
+{
+	/* Wraps pat_guard[0..5] so s.guard (b.eq +0x2c) branches to word 17.
+	 */
+	static const uint32_t guard_stub[20] = {
+		0xa9bf5bf3u, /* stp x19, x22, [sp, #-16]! */
+		0xaa0203f3u, /* mov x19, x2 */
+		0x2a0103f6u, /* mov w22, w1 */
+		0x12000008u, /* and w8, w0, #1 */
+		0x3901a668u, /* strb w8, [x19, #0x69] */
+		0x6b0802dfu, /* cmp w22, w8 */
+		0x54000160u, /* b.eq +0x2c -> word 17 */
+		0xaa1303e0u, /* mov x0, x19 */
+		0xaa1303e1u, /* mov x1, x19 */
+		0x52800020u, /* mov w0, #1 (rebuilt) */
+		0xa8c15bf3u, /* ldp x19, x22, [sp], #16 */
+		0xd65f03c0u, /* ret */
+		ARM64_NOP,   ARM64_NOP, ARM64_NOP,
+		ARM64_NOP,   ARM64_NOP, 0x52800000u, /* mov w0, #0 (skipped) */
+		0xa8c15bf3u, /* ldp x19, x22, [sp], #16 */
+		0xd65f03c0u  /* ret */
+	};
+	const uint32_t *orig_pats[6] = {
+		pat_guard + 3,  pat_reconfig + 1, pat_reconfig_dock + 1,
+		pat_hiding + 4, pat_setdock + 2,  pat_dsc + 1
+	};
+	uint32_t *page, *sites_ptr[6], jw[4], w;
+	struct mak4_tiling_sites s, s2;
+	uint8_t dc[0x80];
+	int (*fn)(int, int, uint8_t *);
+	int ke = 0, i;
+
+	page = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
+	            MAP_PRIVATE | MAP_ANON, -1, 0);
+	CHECK(page != MAP_FAILED);
+	memset(page, 0, vm_page_size);
+	memcpy(page, guard_stub, sizeof(guard_stub));
+	memcpy(page + 24, pat_reconfig, sizeof(pat_reconfig));
+	memcpy(page + 36, pat_reconfig_dock, sizeof(pat_reconfig_dock));
+	memcpy(page + 48, pat_hiding, sizeof(pat_hiding));
+	page[60] = 0xd503237fu;
+	memcpy(page + 70, pat_setdock, sizeof(pat_setdock));
+	memcpy(page + 84, pat_dsc, sizeof(pat_dsc));
+	CHECK(mak4_tiling_reserve_admit(page, 128, &s) == 1);
+	CHECK(s.guard == 6 && s.reconfig == 25 && s.reconfig_dock == 37 &&
+	      s.hiding == 52 && s.setdock == 72 && s.dsc == 85);
+	sys_icache_invalidate(page, vm_page_size);
+	CHECK(!mprotect(page, vm_page_size, PROT_READ | PROT_EXEC));
+	fn = (int (*)(int, int, uint8_t *))ptrauth_sign_unauthenticated(
+		(void *)page, ptrauth_key_function_pointer, 0);
+
+	/* Unpatched guard skips rebuild when old_ah == new_ah. */
+	memset(dc, 0, sizeof(dc));
+	CHECK(fn(1, 1, dc) == 0 && dc[0x69] == 1);
+	CHECK(fn(0, 0, dc) == 0 && dc[0x69] == 0);
+	CHECK(fn(1, 0, dc) == 1 && dc[0x69] == 1);
+
+	/* Apply all 6 patches: guard NOP, 4 jump stubs, dsc mov w3, #1. */
+	sites_ptr[0] = page + s.guard;
+	sites_ptr[1] = page + s.reconfig;
+	sites_ptr[2] = page + s.reconfig_dock;
+	sites_ptr[3] = page + s.hiding;
+	sites_ptr[4] = page + s.setdock;
+	sites_ptr[5] = page + s.dsc;
+	w = ARM64_NOP;
+	CHECK(!mak4_code_page_patch(sites_ptr[0], &w, 1, &ke) && !ke);
+	mak4_code_jump_words(jw, (const void *)dummy_stub);
+	for (i = 1; i <= 4; i++) {
+		CHECK(!mak4_code_page_patch(sites_ptr[i], jw, 4, &ke) && !ke);
+		CHECK(mak4_code_is_jump(sites_ptr[i]));
+	}
+	w = ARM64_MOV_W3_1;
+	CHECK(!mak4_code_page_patch(sites_ptr[5], &w, 1, &ke) && !ke);
+	CHECK(page[s.guard] == ARM64_NOP && page[s.dsc] == ARM64_MOV_W3_1);
+
+	/* NOP'd guard falls through even when old_ah == new_ah. */
+	CHECK(fn(1, 1, dc) == 1 && dc[0x69] == 1);
+	CHECK(fn(0, 0, dc) == 1 && dc[0x69] == 0);
+
+	/* Restore all 6 sites in reverse order (5 down to 0). */
+	for (i = 5; i >= 0; i--)
+		CHECK(!mak4_code_page_patch(sites_ptr[i], orig_pats[i],
+		                            (i == 0 || i == 5) ? 1 : 4, &ke) &&
+		      !ke);
+	CHECK(mak4_tiling_reserve_admit(page, 128, &s2) == 1 &&
+	      memcmp(&s, &s2, sizeof(s)) == 0);
+	CHECK(fn(1, 1, dc) == 0 && fn(0, 0, dc) == 0);
+
+	/* Restore-time dirtying of [dc + 0x69] forces immediate rebuild. */
+	dc[0x69] = 0;
+	if (dc[0x69] == 0)
+		dc[0x69] ^= 1u;
+	CHECK(fn(0, dc[0x69], dc) == 1 && dc[0x69] == 0);
+
+	CHECK(!munmap(page, vm_page_size));
 	return 0;
 }
 
@@ -152,10 +271,11 @@ check_macho_slice(const uint8_t *img, size_t len)
 					struct mak4_tiling_sites sites;
 					size_t off = sec[j].offset;
 					size_t sz = sec[j].size;
+					const uint32_t *words =
+						(const uint32_t *)(img + off);
 					CHECK(off + sz <= len);
 					CHECK(mak4_tiling_reserve_admit(
-						      (const uint32_t *)(img +
-						                         off),
+						      words,
 						      sz / sizeof(uint32_t),
 						      &sites) == 1);
 					CHECK(sites.guard && sites.reconfig &&
@@ -163,6 +283,9 @@ check_macho_slice(const uint8_t *img, size_t len)
 					      sites.hiding &&
 					      sites.setdock >= 12u &&
 					      sites.dsc);
+					CHECK(words[sites.guard] ==
+					              pat_guard[3] &&
+					      words[sites.dsc] == pat_dsc[1]);
 					return 0;
 				}
 			}
@@ -235,6 +358,7 @@ main(void)
 
 	CHECK(test_parse() == 0);
 	CHECK(test_admit_synthetic() == 0);
+	CHECK(test_guard_nop_patch() == 0);
 	CHECK(test_real_wm() == 0);
 
 	/* Fail closed outside WindowManager. */

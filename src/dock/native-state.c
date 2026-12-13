@@ -16,37 +16,28 @@
 #define DI64(d, k, v) \
         (IST(DV(d, k), Number) && CFNumberGetValue(DV(d, k), 4, v))
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
-static uint32_t (*cg_main_disp)(void);
-static uint32_t (*sls_conn)(void);
+static uint32_t (*cg_main_disp)(void), (*sls_conn)(void);
 static void (*sls_rect)(uint32_t, CGRect *, int32_t *, int32_t *);
 static CFArrayRef (*sls_spaces)(uint32_t);
 static pthread_once_t sls_once = PTHREAD_ONCE_INIT;
-static void *
-sl_sym(void *h, const char *n)
-{
-	void *sym = dlsym(h ? h : RTLD_DEFAULT, n);
-	return mak4_skylight_build(sym) ? sym : 0;
-}
 static void
 res_sls(void)
 {
-	void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/"
-	                  "CoreGraphics",
-	                  RTLD_LAZY);
-	void *sl = dlopen("/System/Library/PrivateFrameworks/"
-	                  "SkyLight.framework/SkyLight",
-	                  RTLD_LAZY);
-	cg_main_disp = cg ? dlsym(cg, "CGMainDisplayID") :
-	                    dlsym(RTLD_DEFAULT, "CGMainDisplayID");
-	sls_conn = sl_sym(sl, "SLSMainConnectionID");
-	sls_rect = sl_sym(sl, "SLSGetDockRectWithOrientation");
-	sls_spaces = sl_sym(sl, "SLSCopyManagedDisplaySpaces");
+	dlopen("/System/Library/Frameworks/CoreGraphics.framework/"
+	       "CoreGraphics",
+	       RTLD_LAZY | RTLD_GLOBAL);
+	dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+	       RTLD_LAZY | RTLD_GLOBAL);
+	cg_main_disp = dlsym(RTLD_DEFAULT, "CGMainDisplayID");
+	sls_conn = mak4_skylight_sym("SLSMainConnectionID");
+	sls_rect = mak4_skylight_sym("SLSGetDockRectWithOrientation");
+	sls_spaces = mak4_skylight_sym("SLSCopyManagedDisplaySpaces");
 }
 static uint32_t
 cid_get(void)
 {
-	return pthread_once(&sls_once, res_sls),
-	       sls_conn ? (Z(cg_main_disp, (void)cg_main_disp()), sls_conn()) :
+	pthread_once(&sls_once, res_sls);
+	return sls_conn ? (Z(cg_main_disp, (void)cg_main_disp()), sls_conn()) :
 	                  0;
 }
 int
@@ -152,9 +143,8 @@ int
 mak4_spring_start(struct mak4_spring_preferences *s, CFStringRef note)
 {
 	mak4_spring_stop(s);
-	if (!(s->center = CFNotificationCenterGetDistributedCenter()))
-		return 0;
-	if (!(s->notification = CFStringCreateCopy(0, note)))
+	if (!(s->center = CFNotificationCenterGetDistributedCenter()) ||
+	    !(s->notification = CFStringCreateCopy(0, note)))
 		return s->center = 0, 0;
 	CFNotificationCenterAddObserver(s->center, s, spr_chg, s->notification,
 	                                0, 4);

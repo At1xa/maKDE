@@ -4,6 +4,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/ndr.h>
+#include <pthread.h>
 #include <ptrauth.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -134,29 +135,60 @@ mak4_app_menu_take_port(pid_t pid)
 		mach_port_extract_right(t, nm, 20, &send, &acq);
 	return mach_port_deallocate(SELF, t), send;
 }
+static pthread_key_t rep_key;
+static pthread_once_t rep_once = PTHREAD_ONCE_INIT;
+static void
+rep_dtor(void *v)
+{
+	mach_port_t p = (mach_port_t)(uintptr_t)v;
+	if (MACH_PORT_VALID(p))
+		mach_port_mod_refs(SELF, p, 1, -1);
+}
+static void
+rep_init(void)
+{
+	pthread_key_create(&rep_key, rep_dtor);
+}
+static mach_port_t
+rep_get(void)
+{
+	mach_port_t p;
+	pthread_once(&rep_once, rep_init);
+	p = (mach_port_t)(uintptr_t)pthread_getspecific(rep_key);
+	if (MACH_PORT_VALID(p))
+		return p;
+	if (mach_port_allocate(SELF, 1, &p))
+		return 0;
+	pthread_setspecific(rep_key, (void *)(uintptr_t)p);
+	return p;
+}
 CFArrayRef
 mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 {
 	int (*uns)(const void *, uint64_t, CFTypeRef *) =
 		hisvc("UnserializeCFType");
-	mach_port_t rep = 0;
+	mach_port_t rep;
 	union {
 		mach_msg_header_t hdr;
 		uint8_t b[256];
 	} m = { 0 };
 	kern_return_t rc;
 	CFArrayRef arr = 0;
-	if (!port || !uns || mach_port_allocate(SELF, 1, &rep))
+	if (!port || !uns || !(rep = rep_get()))
 		return 0;
+	if (!to || to > 80)
+		to = 80;
 	m.hdr = (mach_msg_header_t){ .msgh_bits = MACH_MSGH_BITS(19, 21),
 	                             .msgh_size = sizeof(m.hdr),
 	                             .msgh_remote_port = port,
 	                             .msgh_local_port = rep,
 	                             .msgh_id = MAK4_APP_MENU_COPY_MSG };
 	rc = mach_msg(&m.hdr, 0x113, sizeof(m.hdr), sizeof(m), rep, to, 0);
-	mach_port_mod_refs(SELF, rep, 1, -1);
-	if (rc)
+	if (rc) {
+		mach_port_mod_refs(SELF, rep, 1, -1);
+		pthread_setspecific(rep_key, 0);
 		return 0;
+	}
 	if (m.hdr.msgh_id == MAK4_APP_MENU_COPY_MSG + 100 &&
 	    (m.hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
 	    m.hdr.msgh_size == 64) {
