@@ -28,12 +28,17 @@ static void copy_artwork(const char *to) {
 }
 
 /* Valid PNG + 6 MiB padding: decodable, and over any 5 MiB cap. */
-static void make_big(const char *path) {
+static void
+make_big(const char *path)
+{
 	size_t n = 6u << 20;
+	char *zeros;
+	FILE *out;
 	copy_artwork(path);
-	char *zeros = calloc(1, n);
-	FILE *out = fopen(path, "ab");
-	CHECK(zeros && out && fwrite(zeros, 1, n, out) == n && fclose(out) == 0);
+	zeros = calloc(1, n);
+	out = fopen(path, "ab");
+	CHECK(zeros && out && fwrite(zeros, 1, n, out) == n &&
+	      fclose(out) == 0);
 	free(zeros);
 }
 
@@ -110,78 +115,141 @@ make_ffmpeg_fixture(const char *tmp, const char *name, const char *args,
 }
 
 static void check_ffmpeg_fixtures(const char *tmp) {
-	static const char *const formats[] = {"mp3", "m4a", "flac"};
-	char webm[PATH_MAX], art[PATH_MAX], cover[PATH_MAX], bare[PATH_MAX], junk[PATH_MAX];
-	char back[PATH_MAX], front[PATH_MAX], oriented[PATH_MAX], rotated[PATH_MAX], args[1024];
-	char audio[PATH_MAX], empty[PATH_MAX];
+	static const char *const formats[] = { "mp3", "m4a", "flac" };
+	char webm[PATH_MAX], art[PATH_MAX], cover[PATH_MAX], bare[PATH_MAX],
+		junk[PATH_MAX];
+	char back[PATH_MAX], front[PATH_MAX], oriented[PATH_MAX],
+		rotated[PATH_MAX], args[1024];
+	char audio[PATH_MAX], empty[PATH_MAX], *junk_data;
+	CGImageRef frame, picture, small, chosen, rectangular, upright;
+	CFURLRef u;
+	CGImageDestinationRef jpeg;
+	int orientation = 6;
+	CFNumberRef value;
+	const void *okey, *oval;
+	CFDictionaryRef metadata;
+	size_t i;
 
 	check_section("Media helper (mak4-thumbnail) on ffmpeg-made fixtures");
-	CHECK(make_ffmpeg_fixture(tmp, "clip.webm", "-f lavfi -i testsrc2=size=640x360:rate=25:duration=2 -c:v libvpx-vp9", webm, sizeof(webm)));
-	CHECK(make_ffmpeg_fixture(tmp, "art.png", "-f lavfi -i testsrc2=size=300x300 -frames:v 1", art, sizeof(art)));
-	snprintf(args, sizeof(args), "-f lavfi -i sine=duration=1 -i '%s' -map 0 -map 1 -c:a libopus -c:v png -disposition:v attached_pic", art);
-	CHECK(make_ffmpeg_fixture(tmp, "cover.mka", args, cover, sizeof(cover)));
-	CHECK(make_ffmpeg_fixture(tmp, "bare.opus", "-f lavfi -i sine=duration=1 -c:a libopus", bare, sizeof(bare)));
+	CHECK(make_ffmpeg_fixture(
+		tmp, "clip.webm",
+		"-f lavfi -i testsrc2=size=640x360:rate=25:duration=2 -c:v "
+		"libvpx-vp9",
+		webm, sizeof(webm)));
+	CHECK(make_ffmpeg_fixture(
+		tmp, "art.png",
+		"-f lavfi -i testsrc2=size=300x300 -frames:v 1", art,
+		sizeof(art)));
+	snprintf(args, sizeof(args),
+	         "-f lavfi -i sine=duration=1 -i '%s' -map 0 -map 1 -c:a "
+	         "libopus -c:v png -disposition:v attached_pic",
+	         art);
+	CHECK(make_ffmpeg_fixture(tmp, "cover.mka", args, cover,
+	                          sizeof(cover)));
+	CHECK(make_ffmpeg_fixture(tmp, "bare.opus",
+	                          "-f lavfi -i sine=duration=1 -c:a libopus",
+	                          bare, sizeof(bare)));
 	snprintf(junk, sizeof(junk), "%s/junk.mkv", tmp);
-	char *junk_data = malloc(4096);
+	junk_data = malloc(4096);
 	CHECK(junk_data != NULL);
 	memset(junk_data, 'x', 4096);
 	test_write_bytes(junk, junk_data, 4096, 0644);
 	free(junk_data);
 
-	CGImageRef frame = media_thumbnail(webm, 128, 0);
-	check_that(frame && CGImageGetWidth(frame) == 128 && CGImageGetHeight(frame) == 72,
-	    "a WebM frame fits 128 px with its aspect ratio");
-	CGImageRef picture = media_thumbnail(cover, 128, 1);
-	check_that(picture && CGImageGetWidth(picture) == 128 && CGImageGetHeight(picture) == 128,
-	    "an attached cover is read and shrunk to 128 px");
-	CGImageRef small = media_thumbnail(cover, 512, 1);
-	check_that(small && CGImageGetWidth(small) == 300, "a cover is never enlarged");
-	check_that(!media_thumbnail(bare, 128, 1), "audio without a cover has no thumbnail");
-	check_that(!media_thumbnail(junk, 128, 0), "an unreadable file has no thumbnail");
+	frame = media_thumbnail(webm, 128, 0);
+	check_that(frame && CGImageGetWidth(frame) == 128 &&
+	                   CGImageGetHeight(frame) == 72,
+	           "a WebM frame fits 128 px with its aspect ratio");
+	picture = media_thumbnail(cover, 128, 1);
+	check_that(picture && CGImageGetWidth(picture) == 128 &&
+	                   CGImageGetHeight(picture) == 128,
+	           "an attached cover is read and shrunk to 128 px");
+	small = media_thumbnail(cover, 512, 1);
+	check_that(small && CGImageGetWidth(small) == 300,
+	           "a cover is never enlarged");
+	check_that(!media_thumbnail(bare, 128, 1),
+	           "audio without a cover has no thumbnail");
+	check_that(!media_thumbnail(junk, 128, 0),
+	           "an unreadable file has no thumbnail");
 
-	for (size_t i = 0; i < 3; i++) {
+	for (i = 0; i < 3; i++) {
 		char name[64], msg_buf[128];
+		CGImageRef img;
 		snprintf(name, sizeof(name), "cover.%s", formats[i]);
-		snprintf(args, sizeof(args), "-f lavfi -i sine=duration=0.1 -i '%s' -map 0:a -map 1:v -c:v png -disposition:v attached_pic ", art);
-		CHECK(make_ffmpeg_fixture(tmp, name, args, audio, sizeof(audio)));
-		CGImageRef img = media_thumbnail(audio, 128, 1);
-		snprintf(msg_buf, sizeof(msg_buf), "%s artwork uses the shared C decoder", formats[i]);
-		check_that(img && CGImageGetWidth(img) == 128 && CGImageGetHeight(img) == 128, msg_buf);
-		if (img) CGImageRelease(img);
+		snprintf(args, sizeof(args),
+		         "-f lavfi -i sine=duration=0.1 -i '%s' -map 0:a -map "
+		         "1:v -c:v png -disposition:v attached_pic ",
+		         art);
+		CHECK(make_ffmpeg_fixture(tmp, name, args, audio,
+		                          sizeof(audio)));
+		img = media_thumbnail(audio, 128, 1);
+		snprintf(msg_buf, sizeof(msg_buf),
+		         "%s artwork uses the shared C decoder", formats[i]);
+		check_that(img && CGImageGetWidth(img) == 128 &&
+		                   CGImageGetHeight(img) == 128,
+		           msg_buf);
+		if (img)
+			CGImageRelease(img);
 		snprintf(name, sizeof(name), "bare.%s", formats[i]);
-		CHECK(make_ffmpeg_fixture(tmp, name, "-f lavfi -i sine=duration=0.1", empty, sizeof(empty)));
-		snprintf(msg_buf, sizeof(msg_buf), "%s without artwork has no generic-note thumbnail", formats[i]);
+		CHECK(make_ffmpeg_fixture(tmp, name,
+		                          "-f lavfi -i sine=duration=0.1",
+		                          empty, sizeof(empty)));
+		snprintf(msg_buf, sizeof(msg_buf),
+		         "%s without artwork has no generic-note thumbnail",
+		         formats[i]);
 		check_that(!media_thumbnail(empty, 128, 1), msg_buf);
 	}
 
-	CHECK(make_ffmpeg_fixture(tmp, "back.png", "-f lavfi -i color=c=red:s=32x16 -frames:v 1", back, sizeof(back)));
-	CHECK(make_ffmpeg_fixture(tmp, "front.png", "-f lavfi -i color=c=blue:s=64x24 -frames:v 1", front, sizeof(front)));
-	snprintf(args, sizeof(args), "-f lavfi -i sine=duration=0.1 -i '%s' -i '%s' -map 0:a -map 1:v -map 2:v "
-	    "-c:a flac -c:v png -disposition:v attached_pic -metadata:s:v:0 'comment=Cover (back)' -metadata:s:v:1 'comment=Cover (front)'",
-	    back, front);
-	CHECK(make_ffmpeg_fixture(tmp, "multiple.flac", args, audio, sizeof(audio)));
-	CGImageRef chosen = media_thumbnail(audio, 128, 1);
-	check_that(chosen && CGImageGetWidth(chosen) == 64 && CGImageGetHeight(chosen) == 24,
-	    "FLAC prefers the front cover over an earlier back cover");
-	if (chosen) CGImageRelease(chosen);
+	CHECK(make_ffmpeg_fixture(
+		tmp, "back.png", "-f lavfi -i color=c=red:s=32x16 -frames:v 1",
+		back, sizeof(back)));
+	CHECK(make_ffmpeg_fixture(
+		tmp, "front.png",
+		"-f lavfi -i color=c=blue:s=64x24 -frames:v 1", front,
+		sizeof(front)));
+	snprintf(args, sizeof(args),
+	         "-f lavfi -i sine=duration=0.1 -i '%s' -i '%s' -map 0:a -map "
+	         "1:v -map 2:v "
+	         "-c:a flac -c:v png -disposition:v attached_pic "
+	         "-metadata:s:v:0 'comment=Cover (back)' -metadata:s:v:1 "
+	         "'comment=Cover (front)'",
+	         back, front);
+	CHECK(make_ffmpeg_fixture(tmp, "multiple.flac", args, audio,
+	                          sizeof(audio)));
+	chosen = media_thumbnail(audio, 128, 1);
+	check_that(chosen && CGImageGetWidth(chosen) == 64 &&
+	                   CGImageGetHeight(chosen) == 24,
+	           "FLAC prefers the front cover over an earlier back cover");
+	if (chosen)
+		CGImageRelease(chosen);
 
 	snprintf(oriented, sizeof(oriented), "%s/oriented.jpg", tmp);
-	CFURLRef u = path_url(oriented);
-	CGImageDestinationRef jpeg = u ? CGImageDestinationCreateWithURL(u, CFSTR("public.jpeg"), 1, NULL) : NULL;
-	if (u) CFRelease(u);
-	int orientation = 6;
-	CFNumberRef value = CFNumberCreate(NULL, kCFNumberIntType, &orientation);
-	const void *okey = kCGImagePropertyOrientation, *oval = value;
-	CFDictionaryRef metadata = make_dict(&okey, &oval, 1);
-	CGImageRef rectangular = mak4_image_load(front);
+	u = path_url(oriented);
+	jpeg = u ? CGImageDestinationCreateWithURL(u, CFSTR("public.jpeg"), 1,
+	                                           NULL) :
+	           NULL;
+	if (u)
+		CFRelease(u);
+	value = CFNumberCreate(NULL, kCFNumberIntType, &orientation);
+	okey = kCGImagePropertyOrientation, oval = value;
+	metadata = make_dict(&okey, &oval, 1);
+	rectangular = mak4_image_load(front);
 	CHECK(jpeg && value && metadata && rectangular);
 	CGImageDestinationAddImage(jpeg, rectangular, metadata);
-	check_that(CGImageDestinationFinalize(jpeg), "create oriented cover fixture");
-	CGImageRelease(rectangular); CFRelease(metadata); CFRelease(value); CFRelease(jpeg);
+	check_that(CGImageDestinationFinalize(jpeg),
+	           "create oriented cover fixture");
+	CGImageRelease(rectangular);
+	CFRelease(metadata);
+	CFRelease(value);
+	CFRelease(jpeg);
 
-	snprintf(args, sizeof(args), "-f lavfi -i sine=duration=0.1 -i '%s' -map 0:a -map 1:v -c:a flac -c:v copy -disposition:v attached_pic", oriented);
-	CHECK(make_ffmpeg_fixture(tmp, "oriented.flac", args, rotated, sizeof(rotated)));
-	CGImageRef upright = media_thumbnail(rotated, 128, 1);
+	snprintf(args, sizeof(args),
+	         "-f lavfi -i sine=duration=0.1 -i '%s' -map 0:a -map 1:v "
+	         "-c:a flac -c:v copy -disposition:v attached_pic",
+	         oriented);
+	CHECK(make_ffmpeg_fixture(tmp, "oriented.flac", args, rotated,
+	                          sizeof(rotated)));
+	upright = media_thumbnail(rotated, 128, 1);
 	check_that(upright && CGImageGetWidth(upright) == 24 && CGImageGetHeight(upright) == 64,
 	    "embedded JPEG orientation survives the shared decoder");
 	if (upright) CGImageRelease(upright);
@@ -320,33 +388,144 @@ check_folder_watch_exclusions(void)
 	           "writes inside excluded dir are ignored");
 }
 
-int main(void) {
-	void *pool = objc_autoreleasePoolPush();
-	char tmp[PATH_MAX], tree[PATH_MAX], outside[PATH_MAX], pic[PATH_MAX], big[PATH_MAX];
-	char real_pic[PATH_MAX], link[PATH_MAX], note[PATH_MAX], cache_dir[PATH_MAX];
+static id
+test_bag_imp(id s, SEL c, id d)
+{
+	(void)s, (void)c, (void)d;
+	return nil;
+}
 
-	CHECK(dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_NOW));
-	CHECK(dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW));
+static void
+check_bag_class_tracking(void)
+{
+	size_t len = 0;
+	char *src;
+	Class base, bag, c1, c2;
+	id set;
+	int i, ok_mig = 1, ok_rst = 1;
+
+	check_section("Bag class tracking without objc_copyClassList");
+	src = test_read_alloc("src/finder/preview.c", &len);
+	check_that(src && !strstr(src, "objc_copyClassList"),
+	           "src/finder/preview.c never calls objc_copyClassList");
+	free(src);
+
+	base = objc_getClass("NSObject");
+	bag = objc_allocateClassPair(base, "MAK4TestBagBase", 0);
+	CHECK(bag != Nil);
+	for (i = 0; i < 2; i++)
+		CHECK(class_addMethod(bag, SR(psels[i]), (IMP)test_bag_imp,
+		                      "@24@0:8@16"));
+	objc_registerClassPair(bag);
+
+	c1 = objc_allocateClassPair(bag, "MAK4FolderPreviewIcon_test1", 0);
+	c2 = objc_allocateClassPair(bag, "MAK4FolderPreviewIcon_test2", 0);
+	CHECK(c1 != Nil && c2 != Nil);
+	objc_registerClassPair(c1);
+	objc_registerClassPair(c2);
+
+	bag_reg(bag, c1);
+	bag_reg(bag, c2);
+	set = objc_getAssociatedObject((id)bag,
+	                               SR("mak4.folderPreview.classes"));
+	check_that(set && mak4_has(set, (id)c1) && mak4_has(set, (id)c2),
+	           "registered subclasses are tracked on the bag class");
+
+	CHECK(bag_upd(c1, bag, (IMP)preview_image, 0));
+	CHECK(bag_upd(c1, bag, 0, 0));
+	CHECK(bag_upd(c2, bag, (IMP)preview_image, 0));
+	CHECK(bag_upd(c2, bag, (IMP)migrated, 1));
+	for (i = 0; i < 2; i++) {
+		Method m1 = class_getInstanceMethod(c1, SR(psels[i]));
+		Method m2 = class_getInstanceMethod(c2, SR(psels[i]));
+		if (!m1 || MI(m1) != (IMP)migrated || !m2 ||
+		    MI(m2) != (IMP)preview_image)
+			ok_mig = 0;
+	}
+	check_that(ok_mig, "reload migrates prior subclasses without "
+	                   "touching the active subclass");
+
+	CHECK(bag_upd(0, bag, 0, 1));
+	CHECK(bag_upd(c2, bag, 0, 0));
+	for (i = 0; i < 2; i++) {
+		Method m1 = class_getInstanceMethod(c1, SR(psels[i]));
+		Method m2 = class_getInstanceMethod(c2, SR(psels[i]));
+		if (!m1 || MI(m1) != (IMP)test_bag_imp || !m2 ||
+		    MI(m2) != (IMP)test_bag_imp)
+			ok_rst = 0;
+	}
+	check_that(ok_rst, "restore reverts both migrated and active "
+	                   "subclasses to the bag IMP");
+	objc_setAssociatedObject((id)bag, SR("mak4.folderPreview.classes"),
+	                         nil, OBJC_ASSOCIATION_RETAIN);
+}
+
+static void
+check_corners_opaque(CGImageRef folder)
+{
+	unsigned char px[4 * 4 * 4];
+	CGContextRef ctx;
+	CGImageRef solid;
+
+	check_section("4-corner opacity inspection");
+	check_that(!corners_opaque(folder),
+	           "transparent-corner folder PNG is not opaque");
+	memset(px, 255, sizeof(px));
+	ctx = mak4_image_rgba_ctx(px, 4, 4);
+	CHECK(ctx != NULL);
+	solid = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	CHECK(solid != NULL);
+	check_that(corners_opaque(solid),
+	           "solid-corner RGBA image is detected as opaque");
+	CGImageRelease(solid);
+}
+
+int
+main(void)
+{
+	void *pool = objc_autoreleasePoolPush();
+	char tmp[PATH_MAX], tree[PATH_MAX], outside[PATH_MAX], pic[PATH_MAX],
+		big[PATH_MAX];
+	char real_pic[PATH_MAX], link[PATH_MAX], note[PATH_MAX],
+		cache_dir[PATH_MAX];
+	CGImageRef folder, image, first, second;
+	uint64_t names = 0;
+	struct pick pick;
+	CFStringRef png, png2, check_png;
+	int reused, has_png = 0, idx;
+	unsigned u;
+	size_t occupied = 0;
+
+	CHECK(dlopen("/System/Library/PrivateFrameworks/"
+	             "IconServices.framework/IconServices",
+	             RTLD_NOW));
+	CHECK(dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",
+	             RTLD_NOW));
 	test_mkdtemp(tmp, sizeof(tmp), "mak4-preview");
 	CHECK(setenv("HOME", tmp, 1) == 0);
 	snprintf(tree, sizeof(tree), "%s/tree", tmp);
 	snprintf(outside, sizeof(outside), "%s/outside", tmp);
-	test_mkdir_p(tree); test_mkdir_p(outside);
+	test_mkdir_p(tree);
+	test_mkdir_p(outside);
 	snprintf(pic, sizeof(pic), "%s/pic.png", tree);
 	snprintf(big, sizeof(big), "%s/big.png", tree);
 	snprintf(real_pic, sizeof(real_pic), "%s/real.png", outside);
 	snprintf(link, sizeof(link), "%s/link.png", tree);
 	snprintf(note, sizeof(note), "%s/note.txt", tree);
-	copy_artwork(pic); make_big(big); copy_artwork(real_pic);
+	copy_artwork(pic);
+	make_big(big);
+	copy_artwork(real_pic);
 	CHECK(symlink(real_pic, link) == 0);
 	test_write_text(note, "not a picture\n");
-	CGImageRef folder = mak4_image_load("assets/icons/places/folder/256.png");
+	folder = mak4_image_load("assets/icons/places/folder/256.png");
 	CHECK(folder != NULL);
 
+	snprintf(cache_dir, sizeof(cache_dir),
+	         "%s/Library/Caches/mak4/thumbnails", tmp);
 	check_section("Picking (pic.png, big.png > 5 MiB, link.png -> "
 	              "outside, note.txt)");
-	uint64_t names = 0;
-	struct pick pick = choose_files(tree, 0, &names);
+	pick = choose_files(tree, 0, &names);
 	check_that(has_pick(&pick, "pic.png") && has_pick(&pick, "big.png"),
 	           "both pictures are picked; there is no size cap");
 	check_that(!has_pick(&pick, "link.png"), "symlinks are skipped");
@@ -355,46 +534,50 @@ int main(void) {
 	           "two thumbnails; note.txt fills a tile with its icon");
 	check_that(names == dir_names_hash(tree),
 	           "single-pass directory name hash matches dir_names_hash");
-	check_that(pick.thumb128[0] && pick.thumb128[1],
-	           "choose_files caches decoded 128px thumbnails for reuse");
+	check_that(count_regular_files(cache_dir) == 0,
+	           "choose_files defers thumbnailing until render_preview");
 
 	check_section("Rendering");
-	CGImageRef image = render_preview(&pick, folder, 256);
+	image = render_preview(&pick, folder, 256);
 	check_that(image && CGImageGetWidth(image) == 256 &&
 	                   CGImageGetHeight(image) == 256,
 	           "a 256 px preview is 256 x 256");
+	check_that(count_regular_files(cache_dir) > 0,
+	           "render_preview writes thumbnails once at render time");
 	if (image)
 		CGImageRelease(image);
 	pick_free(&pick);
 
-	check_section("Thumbnail disk cache under HOME/Library/Caches/mak4/thumbnails");
-	CGImageRef first = thumbnail(pic, 128);
-	snprintf(cache_dir, sizeof(cache_dir), "%s/Library/Caches/mak4/thumbnails", tmp);
-	check_that(first && count_regular_files(cache_dir) > 0, "the first thumbnail() writes a cache file");
-	CGImageRef second = thumbnail(pic, 128);
+	check_section("Thumbnail disk cache under "
+	              "HOME/Library/Caches/mak4/thumbnails");
+	first = thumbnail(pic, 128);
+	check_that(first && count_regular_files(cache_dir) > 0,
+	           "the first thumbnail() writes a cache file");
+	second = thumbnail(pic, 128);
 	check_that(second != NULL, "the second thumbnail() is served");
-	if (first) CGImageRelease(first);
-	if (second) CGImageRelease(second);
+	if (first)
+		CGImageRelease(first);
+	if (second)
+		CGImageRelease(second);
 
 	check_section("Previewable types");
-	CFStringRef png = uti_for_ext(".png");
-	CFStringRef png2 = uti_for_ext(".png");
-	int reused = png != NULL && png == png2, has_png = 0, idx;
-	unsigned u;
+	png = uti_for_ext(".png");
+	png2 = uti_for_ext(".png");
+	reused = png != NULL && png == png2;
 	if (png2)
 		CFRelease(png2);
 	for (u = 0; u < 256; u++) {
 		char ext[32];
+		CFStringRef cur;
 		snprintf(ext, sizeof(ext), ".mak4-extension-%u", u);
-		CFStringRef cur = uti_for_ext(ext);
+		cur = uti_for_ext(ext);
 		if (cur)
 			CFRelease(cur);
 	}
-	CFStringRef check_png = uti_for_ext(".png");
+	check_png = uti_for_ext(".png");
 	reused &= (check_png != NULL && CFEqual(check_png, png));
 	if (check_png)
 		CFRelease(check_png);
-	size_t occupied = 0;
 	pthread_mutex_lock(&uti_lock);
 	for (idx = 0; idx < UTI_CAP; idx++) {
 		if (!uti_cache[idx].occupied)
@@ -416,6 +599,8 @@ int main(void) {
 	                   ext_in_video_list(file_ext("clip.mkv")),
 	           "videos without a registered type are previewable");
 
+	check_bag_class_tracking();
+	check_corners_opaque(folder);
 	check_changed_keeps_reps(folder, pic);
 	check_folder_watch_exclusions();
 

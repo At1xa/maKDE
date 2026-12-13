@@ -31,6 +31,7 @@ extern CGImageRef QLThumbnailImageCreate(CFAllocatorRef, CFURLRef, CGSize,
 #define NB 6
 #define EB 512
 #define UTI_CAP 128
+#define DEV_CAP 16
 #define LK(m) pthread_mutex_lock(&(m))
 #define ULK(m) pthread_mutex_unlock(&(m))
 #define LD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
@@ -63,9 +64,6 @@ extern CGImageRef QLThumbnailImageCreate(CFAllocatorRef, CFURLRef, CGSize,
 #define DV &kCFTypeDictionaryValueCallBacks
 #define make_dict(k, v, n) CFDictionaryCreate(0, k, v, n, DK, DV)
 #define UC(u, t) ((u) && UTTypeConformsTo(u, CFSTR(t)))
-#define BI(b, i)                                \
-        (LD(art_ready) && art[i] ? GR(art[i]) : \
-                                   render_isicon(b, bkts[i] / 2.0, 2))
 #define FO(i) \
         (fhooks[i].method && MI(fhooks[i].method) == fhooks[i].replacement)
 #define HE(m) return (void)mak4_port_buf_printf(c->out, "ERROR: " m "\n")
@@ -77,7 +75,6 @@ static const char *const psels[2] = { "imageForDescriptor:",
                                       "imageForImageDescriptor:" };
 struct pick {
 	char *files[4];
-	CGImageRef thumb128[4];
 	size_t count, real;
 };
 struct job {
@@ -107,24 +104,55 @@ struct entry {
 	struct entry *next;
 };
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER,
-		       uti_lock = PTHREAD_MUTEX_INITIALIZER;
+		       uti_lock = PTHREAD_MUTEX_INITIALIZER,
+		       art_lk = PTHREAD_MUTEX_INITIALIZER,
+		       watch_lk = PTHREAD_MUTEX_INITIALIZER;
 static struct entry *ebkts[EB];
-static size_t ecnt, cbytes, wjobs;
+static size_t ecnt, cbytes, wjobs, home_len;
 static uint64_t uclk, gen;
 static int enabled, rpend, inst, art_ready;
-static unsigned wbusy;
+static unsigned wbusy, dev_pos;
 static unsigned long rcnt;
 static dispatch_group_t wg, mg, fgrp;
 static dispatch_semaphore_t wsem;
+static dispatch_source_t mpsrc;
 static Class icls;
 static id phold, (*fcb)(id, id);
 static struct uti_ent uti_cache[UTI_CAP];
+static struct {
+	dev_t dev;
+	int local, valid;
+} dev_cache[DEV_CAP];
 static struct mak4_folder_watch fwatch;
 static const char pkey, bkey;
-static char ttool[PATH_MAX], *aroot;
-static pthread_once_t ttool_once = PTHREAD_ONCE_INIT;
+static char ttool[PATH_MAX], art_dir[PATH_MAX], home_buf[PATH_MAX], *aroot;
+static pthread_once_t ttool_once = PTHREAD_ONCE_INIT,
+		      home_once = PTHREAD_ONCE_INIT;
 static CGImageRef art[NB];
 static struct mak4_hook fhooks[3];
+static void
+init_home(void)
+{
+	const char *h = getenv("HOME");
+	size_t l;
+	if (!h || h[0] != '/' ||
+	    SN(home_buf, "%s", h) >= (int)sizeof(home_buf)) {
+		home_buf[0] = 0, home_len = 0;
+		return;
+	}
+	for (l = strlen(home_buf); l > 1 && home_buf[l - 1] == '/';
+	     home_buf[--l] = 0)
+		;
+	home_len = l;
+}
+static const char *
+cached_home(size_t *olen)
+{
+	pthread_once(&home_once, init_home);
+	if (olen)
+		*olen = home_len;
+	return home_buf[0] ? home_buf : 0;
+}
 static uint64_t
 fnv1a(const char *s)
 {
@@ -136,7 +164,7 @@ fnv1a(const char *s)
 int
 mak4_folder_watch_active(const struct mak4_folder_watch *w)
 {
-	return w->stream != 0;
+	return LD(w->stream) != 0;
 }
 static int
 folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
@@ -145,18 +173,23 @@ folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
 {
 	const void *v = p;
 	CFArrayRef a;
-	if (w->stream)
+	FSEventStreamRef s;
+	dispatch_queue_t q;
+	if (LD(w->stream))
 		return 1;
 	a = CFArrayCreate(0, &v, 1, &kCFTypeArrayCallBacks);
-	w->stream = FS(Create, 0, cb, 0, a, kFSEventStreamEventIdSinceNow, lat,
-	               fl);
-	if (CFRelease(a), !w->stream)
+	s = FS(Create, 0, cb, 0, a, kFSEventStreamEventIdSinceNow, lat, fl);
+	if (CFRelease(a), !s)
 		return 0;
 	if (excl)
-		FS(SetExclusionPaths, w->stream, excl);
-	w->queue = dispatch_queue_create("org.mak4.folderpreview.watch", 0);
-	FS(SetDispatchQueue, w->stream, w->queue);
-	return FS(Start, w->stream) ? 1 : (mak4_folder_watch_stop(w, 0), 0);
+		FS(SetExclusionPaths, s, excl);
+	q = dispatch_queue_create("org.mak4.folderpreview.watch", 0);
+	FS(SetDispatchQueue, s, q);
+	if (!FS(Start, s))
+		return FS(Invalidate, s), FS(Release, s), dispatch_release(q),
+		       0;
+	w->queue = q, ST(w->stream, s);
+	return 1;
 }
 int
 mak4_folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
@@ -167,9 +200,10 @@ mak4_folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
 void
 mak4_folder_watch_stop(struct mak4_folder_watch *w, dispatch_group_t d)
 {
-	if (w->stream)
-		FS(Stop, w->stream), FS(Invalidate, w->stream),
-			FS(Release, w->stream), w->stream = 0;
+	FSEventStreamRef s = LD(w->stream);
+	if (s)
+		ST(w->stream, 0), FS(Stop, s), FS(Invalidate, s),
+			FS(Release, s);
 	if (w->queue)
 		Z(d, GA(d, w->queue, 0, (dispatch_function_t)free)),
 			dispatch_release(w->queue), w->queue = 0;
@@ -230,76 +264,32 @@ mak4_folder_factory_restore(void)
 {
 	mak4_hook_table_remove(fhooks, 3);
 }
-static id
-render_folder(const CGImageRef *im, id s, id d)
+static CGImageRef
+art_get(int bi)
 {
-	CGSize sz = MSG(CGSize, d, "size");
-	double sc = MD(d, "scale"), sw = sz.width * sc, sh = sz.height * sc;
-	double br = 0, r;
-	size_t w, h, i, n = NB;
-	CGImageRef b = 0, res = 0, g;
-	CGContextRef c;
-	id a = nil, o;
-	if (!(sc > 0 && sw > 0 && sh > 0 && sw <= 4096 && sh <= 4096))
-		return nil;
-	w = (size_t)ceil(sw), h = (size_t)ceil(sh);
-	if (!(im = !im && LD(art_ready) ? art : im))
-		n = mak4_count((a = MID(s, "images")));
-	for (i = 0; i < n; i++)
-		if ((g = im ? im[i] :
-		              MSG(CGImageRef, mak4_at(a, i), "CGImage")) &&
-		    GW(g) && GH(g)) {
-			r = fmin((double)GW(g) / w, (double)GH(g) / h);
-			if (!b || (r >= 1 ? (br < 1 || r < br) : r > br))
-				b = g, br = r;
-		}
-	if (!b)
-		return nil;
-	if (GW(b) == w && GH(b) == h)
-		res = GR(b);
-	else if ((c = mak4_image_rgba_ctx(0, w, h)))
-		CG(SetInterpolationQuality, kCGInterpolationHigh),
-			CD((CGFloat)w, (CGFloat)h, b),
-			res = CGBitmapContextCreateImage(c),
-			CGContextRelease(c);
-	if (!res)
-		return nil;
-	o = MSG2(id, MC("IFImage", "alloc"),
-	         "initWithCGImage:scale:", CGImageRef, res, double, sc);
-	return CGImageRelease(res), mak4_ar(o);
-}
-static id
-migrated(id s, SEL c, id d)
-{
-	id m;
-	return (void)c, GE(mg), m = render_folder(0, s, d), GL(mg), m;
-}
-static int
-bag_upd(Class cls, Class bag, IMP imp, int sc)
-{
-	Class *cl;
-	unsigned n = 1, i, j;
-	if (!bag)
+	CGImageRef im;
+	char p[PATH_MAX];
+	if (!LD(art_ready) || bi < 0 || bi >= NB)
 		return 0;
-	for (cl = sc ? objc_copyClassList(&n) : &cls, i = 0; i < n; i++) {
-		if (sc && (class_getSuperclass(cl[i]) != bag ||
-		           (imp && (cl[i] == cls ||
-		                    strncmp(class_getName(cl[i]),
-		                            "MAK4FolderPreviewIcon_", 22)))))
-			continue;
-		for (j = 0; j < 2; j++) {
-			SEL s = SR(psels[j]);
-			Method o = class_getInstanceMethod(bag, s),
-			       m = class_getInstanceMethod(cl[i], s);
-			IMP oi = o ? MI(o) : 0;
-			if (!o)
-				return Z(sc, free(cl)), 0;
-			if (!sc || (m && MI(m) == (imp ? oi : (IMP)migrated)))
-				class_replaceMethod(cl[i], s, imp ? imp : oi,
-				                    method_getTypeEncoding(o));
-		}
-	}
-	return Z(sc, free(cl)), 1;
+	LK(art_lk);
+	if (!art[bi] && art_dir[0] &&
+	    SN(p, "%s/places/folder/%u.png", art_dir, bkts[bi]) <
+	            (int)sizeof(p))
+		art[bi] = mak4_image_load(p);
+	im = art[bi] ? GR(art[bi]) : 0;
+	ULK(art_lk);
+	return im;
+}
+static void
+art_clear(void)
+{
+	int j;
+	ST(art_ready, 0);
+	LK(art_lk);
+	for (j = 0; j < NB; j++)
+		CR(art[j]), art[j] = 0;
+	art_dir[0] = 0;
+	ULK(art_lk);
 }
 static CGImageRef
 render_isicon(id ic, double pt, double sc)
@@ -313,12 +303,134 @@ render_isicon(id ic, double pt, double sc)
 	cg = im ? MSG(CGImageRef, im, "CGImage") : 0;
 	return MR(d), cg ? GR(cg) : 0;
 }
+static CGImageRef
+base_icon(id b, int i)
+{
+	CGImageRef g = art_get(i);
+	return g ? g : render_isicon(b, bkts[i] / 2.0, 2);
+}
+static id
+render_folder(const CGImageRef *im, id s, id d)
+{
+	CGSize sz = MSG(CGSize, d, "size");
+	double sc = MD(d, "scale"), sw = sz.width * sc, sh = sz.height * sc;
+	double br = 0, r;
+	size_t w, h, i, n = NB;
+	CGImageRef b = 0, res = 0, owned = 0, g;
+	CGContextRef c;
+	id a = nil, o;
+	if (!(sc > 0 && sw > 0 && sh > 0 && sw <= 4096 && sh <= 4096))
+		return nil;
+	w = (size_t)ceil(sw), h = (size_t)ceil(sh);
+	if (!im && LD(art_ready)) {
+		size_t px = w > h ? w : h;
+		for (i = 0; i + 1 < NB && bkts[i] < px; i++)
+			;
+		b = owned = art_get((int)i);
+	}
+	if (!b) {
+		if (!im)
+			n = mak4_count((a = MID(s, "images")));
+		for (i = 0; i < n; i++)
+			if ((g = im ? im[i] :
+			              MSG(CGImageRef, mak4_at(a, i),
+			                  "CGImage")) &&
+			    GW(g) && GH(g)) {
+				r = fmin((double)GW(g) / w, (double)GH(g) / h);
+				if (!b ||
+				    (r >= 1 ? (br < 1 || r < br) : r > br))
+					b = g, br = r;
+			}
+	}
+	if (!b)
+		return CR(owned), nil;
+	if (GW(b) == w && GH(b) == h)
+		res = GR(b);
+	else if ((c = mak4_image_rgba_ctx(0, w, h)))
+		CG(SetInterpolationQuality, kCGInterpolationHigh),
+			CD((CGFloat)w, (CGFloat)h, b),
+			res = CGBitmapContextCreateImage(c),
+			CGContextRelease(c);
+	CR(owned);
+	if (!res)
+		return nil;
+	o = MSG2(id, MC("IFImage", "alloc"),
+	         "initWithCGImage:scale:", CGImageRef, res, double, sc);
+	return CGImageRelease(res), mak4_ar(o);
+}
+static id
+migrated(id s, SEL c, id d)
+{
+	id m;
+	return (void)c, GE(mg), m = render_folder(0, s, d), GL(mg), m;
+}
+static id
+bag_set(Class bag, int create)
+{
+	const void *k = SR("mak4.folderPreview.classes");
+	id s = bag ? mak4_assoc((id)bag, k) : nil;
+	if (!s && bag && create)
+		s = MC("NSMutableSet", "set"),
+		objc_setAssociatedObject((id)bag, k, s,
+		                         OBJC_ASSOCIATION_RETAIN);
+	return s;
+}
+static void
+bag_reg(Class bag, Class cls)
+{
+	void *pl;
+	id s;
+	if (!bag || !cls)
+		return;
+	pl = objc_autoreleasePoolPush();
+	if ((s = bag_set(bag, 1)))
+		mak4_add(s, (id)cls);
+	objc_autoreleasePoolPop(pl);
+}
+static int
+bag_upd(Class cls, Class bag, IMP imp, int sc)
+{
+	void *pl;
+	id s, arr = nil;
+	unsigned long n = 1, i;
+	unsigned j;
+	if (!bag)
+		return 0;
+	pl = objc_autoreleasePoolPush();
+	if (sc) {
+		s = bag_set(bag, 0);
+		arr = s ? MID(s, "allObjects") : nil;
+		n = mak4_count(arr);
+	}
+	for (i = 0; i < n; i++) {
+		Class c = sc ? (Class)mak4_at(arr, i) : cls;
+		if (!c)
+			continue;
+		if (sc && (class_getSuperclass(c) != bag ||
+		           (imp && (c == cls ||
+		                    strncmp(class_getName(c),
+		                            "MAK4FolderPreviewIcon_", 22)))))
+			continue;
+		for (j = 0; j < 2; j++) {
+			SEL sl = SR(psels[j]);
+			Method o = class_getInstanceMethod(bag, sl),
+			       m = class_getInstanceMethod(c, sl);
+			IMP oi = o ? MI(o) : 0;
+			if (!o)
+				return objc_autoreleasePoolPop(pl), 0;
+			if (!sc || (m && MI(m) == (imp ? oi : (IMP)migrated)))
+				class_replaceMethod(c, sl, imp ? imp : oi,
+				                    method_getTypeEncoding(o));
+		}
+	}
+	return objc_autoreleasePoolPop(pl), 1;
+}
 static void
 pick_free(struct pick *p)
 {
 	int i;
 	for (i = 0; i < 4; i++)
-		CR(p->thumb128[i]), free(p->files[i]);
+		free(p->files[i]);
 	memset(p, 0, sizeof(*p));
 }
 static int
@@ -329,8 +441,6 @@ pick_copy(struct pick *d, const struct pick *s)
 	for (i = 0; i < s->count; i++, d->count++)
 		if (!(d->files[i] = strdup(s->files[i])))
 			return pick_free(d), 0;
-		else if (s->thumb128[i])
-			d->thumb128[i] = GR(s->thumb128[i]);
 	return 1;
 }
 static const char *
@@ -380,18 +490,24 @@ ext_in_video_list(const char *e)
 static int
 is_previewable(const char *file)
 {
-	static const char ts[] =
-		"public.image\0public.audiovisual-content\0public.audio\0"
-		"com.adobe.pdf\0com.adobe.postscript\0"
-		"com.adobe.encapsulated-postscript\0public.font\0"
-		"org.idpf.epub-container\0org.oasis-open.opendocument\0";
-	const char *ext = file_ext(file), *p;
-	CFStringRef u = uti_for_ext(ext), t;
-	int ok = 0;
+	static const CFStringRef ts[9] = {
+		CFSTR("public.image"),
+		CFSTR("public.audiovisual-content"),
+		CFSTR("public.audio"),
+		CFSTR("com.adobe.pdf"),
+		CFSTR("com.adobe.postscript"),
+		CFSTR("com.adobe.encapsulated-postscript"),
+		CFSTR("public.font"),
+		CFSTR("org.idpf.epub-container"),
+		CFSTR("org.oasis-open.opendocument")
+	};
+	const char *ext = file_ext(file);
+	CFStringRef u = uti_for_ext(ext);
+	int ok = 0, i;
 	if (!u)
 		return 0;
-	for (p = ts; *p && !ok; p += strlen(p) + 1)
-		t = CFS(p), ok = t && UTTypeConformsTo(u, t), CR(t);
+	for (i = 0; i < 9 && !ok; i++)
+		ok = UTTypeConformsTo(u, ts[i]);
 	if (ok &&
 	    (UC(u, "public.text") || CFStringHasPrefix(u, CFSTR("dyn."))))
 		ok = 0;
@@ -412,6 +528,12 @@ init_ttool(void)
 		SN(ttool, "%s/libexec/mak4/build/mak4-thumbnail", pf[rc]);
 	Z(access(ttool, X_OK), (ttool[0] = 1, ttool[1] = 0));
 }
+static void
+free_media_buf(void *info, const void *data, size_t size)
+{
+	(void)data, (void)size;
+	free(info);
+}
 static CGImageRef
 media_thumbnail(const char *file, int mx, int cov)
 {
@@ -423,7 +545,7 @@ media_thumbnail(const char *file, int mx, int cov)
 	posix_spawn_file_actions_t fa;
 	posix_spawnattr_t at;
 	pid_t pid;
-	void *cf, *pr, *cs, *im;
+	void *pr, *cs, *im;
 	pthread_once(&ttool_once, init_ttool);
 	if (ttool[0] != '/' || pipe(p))
 		return 0;
@@ -459,20 +581,32 @@ media_thumbnail(const char *file, int mx, int cov)
 	    !hd || !w || !h || w > 16384 || h > 16384 ||
 	    len != (size_t)hd + (size_t)w * h * 4)
 		return free(d), (CGImageRef)0;
-	cf = (void *)CFDataCreate(0, d + hd, (CFIndex)((size_t)w * h * 4));
-	free(d), pr = cf ? CGDataProviderCreateWithCFData(cf) : 0, CR(cf);
+	pr = CGDataProviderCreateWithData(d, d + hd, (size_t)w * h * 4,
+	                                  free_media_buf);
+	if (!pr)
+		return free(d), (CGImageRef)0;
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	im = pr && cs ? CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, 0x2002u,
-	                              pr, 0, 0, 0) :
-	                0;
+	im = cs ? CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, 0x2002u, pr, 0,
+	                        0, 0) :
+	          0;
 	return CR(cs), CR(pr), im;
+}
+static void
+mk_parents(const char *path)
+{
+	char d[PATH_MAX], *sl;
+	if (SN(d, "%s", path) >= (int)sizeof(d))
+		return;
+	for (sl = d + 1; *sl; sl++)
+		if (*sl == '/')
+			*sl = 0, mkdir(d, 0755), *sl = '/';
 }
 static CGImageRef
 thumbnail(const char *file, int sz)
 {
 	struct stat src, hit;
-	char cd[PATH_MAX], tmp[PATH_MAX], hex[65], *sl;
-	const char *hm = getenv("HOME"), *ext;
+	char cd[PATH_MAX], tmp[PATH_MAX], hex[65];
+	const char *hm = cached_home(0), *ext;
 	CGImageRef im = 0;
 	CFStringRef u;
 	CFURLRef fu;
@@ -520,14 +654,20 @@ thumbnail(const char *file, int sz)
 		    !im && (UC(u, "public.movie") || ext_in_video_list(ext)))
 			im = media_thumbnail(file, sz, 0);
 	}
-	if (CR(u), SN(tmp, "%s", cd) < (int)sizeof(tmp))
-		for (sl = tmp + 1; *sl; sl++)
-			if (*sl == '/')
-				*sl = 0, mkdir(tmp, 0755), *sl = '/';
+	CR(u);
 	if (SN(tmp, "%s.%d.%lx", cd, (int)getpid(),
 	       (unsigned long)(uintptr_t)pthread_self()) < (int)sizeof(tmp)) {
-		int fd = -1, ok = im ? !mak4_image_write_png(im, tmp) :
-		                       (fd = open(tmp, 0x601, 0600)) >= 0;
+		int fd = -1, ok;
+		ok = im ? !mak4_image_write_png(im, tmp) :
+		          (fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC,
+		                     0600)) >= 0;
+		if (!ok && (im ? (access(cd, F_OK) && errno == ENOENT) :
+		                 errno == ENOENT)) {
+			mk_parents(cd);
+			ok = im ? !mak4_image_write_png(im, tmp) :
+			          (fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC,
+			                     0600)) >= 0;
+		}
 		Z(fd >= 0, close(fd)), ts[0] = ts[1] = src.st_mtimespec;
 		Z(!ok || (utimensat(AT_FDCWD, tmp, ts, 0), rename(tmp, cd)),
 		  unlink(tmp));
@@ -549,7 +689,6 @@ choose_files(const char *dir, int dep, uint64_t *onm)
 	if (!d)
 		return Z(onm, *onm = 0), p;
 	while ((e = readdir(d))) {
-		CGImageRef t;
 		Z(onm && sn < 500,
 		  (nm ^= e->d_name[0] != '.' ? fnv1a(e->d_name) : 0, sn++));
 		if (p.count == 4) {
@@ -573,12 +712,10 @@ choose_files(const char *dir, int dep, uint64_t *onm)
 			break;
 		if (!st.st_size)
 			continue;
-		if (!(t = is_previewable(full) ? thumbnail(full, 128) : 0))
+		if (!is_previewable(full))
 			Z(no < 4, oth[no++] = strdup(full));
 		else if ((p.files[p.count] = strdup(full)))
-			p.thumb128[p.count++] = t;
-		else
-			CGImageRelease(t);
+			p.count++;
 	}
 	closedir(d), Z(onm, *onm = nm);
 	for (i = 0; !p.count && dep < 2 && i < ns; i++) {
@@ -597,6 +734,73 @@ out:
 	for (i = 0; i < no; i++)
 		free(oth[i]);
 	return p;
+}
+static int
+corners_opaque(CGImageRef t)
+{
+	CGImageAlphaInfo ai = CGImageGetAlphaInfo(t);
+	CGBitmapInfo bi = CGImageGetBitmapInfo(t);
+	size_t w = GW(t), h = GH(t), bpr;
+	int last, first, lit, big, ao;
+	if (!w || !h)
+		return 0;
+	if (ai == kCGImageAlphaNone || ai == kCGImageAlphaNoneSkipLast ||
+	    ai == kCGImageAlphaNoneSkipFirst)
+		return 1;
+	last = ai == kCGImageAlphaPremultipliedLast || ai == kCGImageAlphaLast;
+	first = ai == kCGImageAlphaPremultipliedFirst ||
+	        ai == kCGImageAlphaFirst;
+	lit = (bi & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
+	big = !(bi & kCGBitmapByteOrderMask) ||
+	      (bi & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Big;
+	if (CGImageGetBitsPerComponent(t) == 8 &&
+	    CGImageGetBitsPerPixel(t) == 32 &&
+	    !(bi & kCGBitmapFloatComponents) && (last || first) &&
+	    (lit || big)) {
+		CGDataProviderRef pr = CGImageGetDataProvider(t);
+		CFDataRef d = pr ? CGDataProviderCopyData(pr) : 0;
+		bpr = CGImageGetBytesPerRow(t);
+		if (d) {
+			const UInt8 *p = CFDataGetBytePtr(d);
+			int ok = 0;
+			if (p && bpr >= w * 4 &&
+			    (size_t)CFDataGetLength(d) >=
+			            (h - 1) * bpr + w * 4) {
+				ao = (last ^ lit) ? 3 : 0;
+				ok = p[ao] == 255 &&
+				     p[(w - 1) * 4 + ao] == 255 &&
+				     p[(h - 1) * bpr + ao] == 255 &&
+				     p[(h - 1) * bpr + (w - 1) * 4 + ao] ==
+				             255;
+			}
+			return CFRelease(d), ok;
+		}
+	}
+	{
+		unsigned char px[16] = { 0 };
+		CGContextRef c = mak4_image_rgba_ctx(px, 2, 2);
+		size_t xs[2], ys[2];
+		int xi, yi;
+		if (!c)
+			return 0;
+		xs[0] = 0, xs[1] = w - 1, ys[0] = 0, ys[1] = h - 1;
+		for (yi = 0; yi < 2; yi++)
+			for (xi = 0; xi < 2; xi++) {
+				CGImageRef cr = CGImageCreateWithImageInRect(
+					t, CGRectMake((CGFloat)xs[xi],
+					              (CGFloat)ys[yi], 1, 1));
+				if (cr)
+					CGContextDrawImage(
+						c,
+						CGRectMake((CGFloat)xi,
+						           (CGFloat)yi, 1, 1),
+						cr),
+						CGImageRelease(cr);
+			}
+		CGContextRelease(c);
+		return px[3] == 255 && px[7] == 255 && px[11] == 255 &&
+		       px[15] == 255;
+	}
 }
 static CGImageRef
 render_preview(const struct pick *pk, CGImageRef fld, int sz)
@@ -622,14 +826,11 @@ render_preview(const struct pick *pk, CGImageRef fld, int sz)
 	cl = CGColorCreateSRGB(0, 0, 0, 0.5);
 	for (i = 0; i < pk->count; i++) {
 		const char *f = pk->files[i];
-		int ic = i >= pk->real, opq;
-		CGImageRef t = 0;
-		CGImageAlphaInfo ai;
+		int ic = i >= pk->real;
+		CGImageRef t = ic ? 0 : thumbnail(f, tsz);
 		double iw, ih, sc, fr, fw, fh, ds;
 		uint64_t r;
-		if (!ic && tsz == 128 && pk->thumb128[i])
-			t = GR(pk->thumb128[i]);
-		else if (ic) {
+		if (!t) {
 			void *pl = objc_autoreleasePoolPush();
 			id fu = MSG1(id, CLS("NSURL"), "fileURLWithPath:", id,
 			             STR(f));
@@ -639,8 +840,7 @@ render_preview(const struct pick *pk, CGImageRef fld, int sz)
 			ds = tsz >= 32 ? 2.0 : 1.0;
 			t = io ? render_isicon(io, tsz / ds, ds) : 0;
 			MR(io), objc_autoreleasePoolPop(pl);
-		} else
-			t = thumbnail(f, tsz);
+		}
 		if (!t)
 			continue;
 		iw = (double)GW(t), ih = (double)GH(t);
@@ -651,18 +851,8 @@ render_preview(const struct pick *pk, CGImageRef fld, int sz)
 		CG(RotateCTM, (-8 + (int)((r >> 33) % 17)) * M_PI / 180.0);
 		CG(ScaleCTM, sc, sc), CG(TranslateCTM, -fw / 2.0, -fh / 2.0);
 		CG(SetShadowWithColor, CS(rad / 2.0, rad / 2.0), rad, cl);
-		CG(BeginTransparencyLayer, 0), ai = CGImageGetAlphaInfo(t);
-		if (!(opq = ai == 0 || ai == 5 || ai == 6)) {
-			size_t pw = 0, ph = 0;
-			unsigned char *px =
-				mak4_image_pixels_limit(t, &pw, &ph, 8192);
-			opq = px && pw && ph && px[3] == 255 &&
-			      px[pw * 4 - 1] == 255 &&
-			      px[(ph - 1) * pw * 4 + 3] == 255 &&
-			      px[ph * pw * 4 - 1] == 255;
-			free(px);
-		}
-		if (opq) {
+		CG(BeginTransparencyLayer, 0);
+		if (corners_opaque(t)) {
 			CGPathRef pt = CGPathCreateWithRoundedRect(
 				CGRectMake(0, 0, fw, fh), fr / 2, fr / 2, 0);
 			CG(SetRGBFillColor, 1, 1, 1, 1), CG(AddPath, pt);
@@ -689,7 +879,7 @@ efind(const char *p, int add)
 			return e;
 	if (!add || !(e = calloc(1, sizeof(*e))) || !(e->path = strdup(p)))
 		return free(add ? e : 0), (struct entry *)0;
-	return e->next = ebkts[h], ebkts[h] = e, ecnt++, e;
+	return e->next = ebkts[h], ebkts[h] = e, ST(ecnt, ecnt + 1), e;
 }
 static void
 eforget(struct entry *e)
@@ -702,7 +892,7 @@ eforget(struct entry *e)
 static void
 evict(const char *keep, int by)
 {
-	while (by ? cbytes > (32u << 20) : ecnt > 4096) {
+	while (by ? cbytes > (12u << 20) : ecnt > 4096) {
 		struct entry *o = 0, *e, **l;
 		size_t i;
 		for (i = 0; i < EB; i++)
@@ -719,11 +909,61 @@ evict(const char *keep, int by)
 			for (l = &ebkts[fnv1a(o->path) & (EB - 1)];
 			     *l && *l != o; l = &(*l)->next)
 				;
-			Z(*l == o, (*l = o->next, ecnt--)), eforget(o);
+			Z(*l == o, (*l = o->next, ST(ecnt, ecnt - 1))),
+				eforget(o);
 			pick_free(&o->pick), free(o->sig), free(o->path);
 			MR(o->icon), MR(o->base), free(o);
 		}
 	}
+}
+static void
+mp_evict(void *ctx)
+{
+	size_t i;
+	struct entry *e;
+	(void)ctx;
+	if (!LD(enabled))
+		return;
+	LK(lk);
+	for (i = 0; i < EB; i++)
+		for (e = ebkts[i]; e; e = e->next)
+			eforget(e);
+	ULK(lk);
+}
+static void
+mp_done(void *ctx)
+{
+	dispatch_release((dispatch_source_t)ctx);
+	GL(wg);
+}
+static void
+mp_start(void)
+{
+	dispatch_source_t s;
+	if (mpsrc)
+		return;
+	s = dispatch_source_create(
+		DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+		DISPATCH_MEMORYPRESSURE_WARN |
+			DISPATCH_MEMORYPRESSURE_CRITICAL,
+		dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+	if (!s)
+		return;
+	GE(wg);
+	dispatch_set_context(s, s);
+	dispatch_source_set_event_handler_f(s, mp_evict);
+	dispatch_source_set_cancel_handler_f(s, mp_done);
+	mpsrc = s;
+	dispatch_resume(s);
+}
+static void
+mp_stop(void)
+{
+	dispatch_source_t s = mpsrc;
+	if (!s)
+		return;
+	mpsrc = 0;
+	dispatch_source_cancel(s);
 }
 static uint64_t
 dir_names_hash(const char *dir)
@@ -782,10 +1022,18 @@ reload_views(void *ctx)
 	objc_autoreleasePoolPop(pl), Z(ctx, GL(wg));
 }
 static void
+sched_reload(void)
+{
+	if (LD(enabled) && !__atomic_exchange_n(&rpend, 1, __ATOMIC_ACQ_REL))
+		GE(wg), dispatch_after_f(dispatch_time(0, 150000000),
+		                         dispatch_get_main_queue(), (void *)1,
+		                         reload_views);
+}
+static void
 job_work(void *raw)
 {
 	struct job *j = raw;
-	int bi = j->bidx, pkd = 0, chg = 0, i;
+	int bi = j->bidx, pkd = 0, chg = 0;
 	unsigned bit = 1u << bi;
 	id base;
 	struct pick pk = { 0 };
@@ -799,11 +1047,9 @@ job_work(void *raw)
 		return e->queued &= ~bit, ULK(lk), MR(base);
 	if (ULK(lk), !pkd)
 		pk = choose_files(j->path, 0, &nm), sig = build_sig(nm, &pk);
-	if (pk.count > 0 && (fld = BI(base, bi)))
+	if (pk.count > 0 && (fld = base_icon(base, bi)))
 		im = render_preview(&pk, fld, (int)bkts[bi]),
 		CGImageRelease(fld);
-	for (i = 0; i < 4; i++)
-		CR(pk.thumb128[i]), pk.thumb128[i] = 0;
 	if (MR(base), LK(lk), !(e = efind(j->path, 0)) || e->gen != g)
 		return CR(im), ULK(lk), pick_free(&pk), free(sig);
 	if (!pkd) {
@@ -819,10 +1065,7 @@ job_work(void *raw)
 	e->rmask = im ? (e->rmask | bit) : (e->rmask & ~bit);
 	e->done |= bit, e->queued &= ~bit, chg = chg || im != 0;
 	evict(j->path, 1), ULK(lk), pick_free(&pk), free(sig), AA(rcnt, 1);
-	if (chg && !__atomic_exchange_n(&rpend, 1, __ATOMIC_ACQ_REL))
-		GE(wg), dispatch_after_f(dispatch_time(0, 150000000),
-		                         dispatch_get_main_queue(), (void *)1,
-		                         reload_views);
+	Z(chg, sched_reload());
 }
 static void
 job_run(void *raw)
@@ -855,91 +1098,18 @@ qjob(struct entry *e, int bi)
 	j->bidx = bi, j->gen = e->gen, e->queued |= bit, AA(wjobs, 1);
 	GA(wg, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), j, job_run);
 }
-static id
-preview_image(id self, SEL cmd, id desc)
-{
-	const char *p = mak4_cstr(mak4_assoc(self, &pkey));
-	CGSize sz = MSG(CGSize, desc, "size");
-	double sc = MD(desc, "scale");
-	CGImageRef sn[NB] = { 0 };
-	int any = 0, i;
-	id im;
-	if ((void)cmd, GE(wg), p && LD(enabled)) {
-		struct entry *e;
-		LK(lk);
-		if (!(e = efind(p, 0)) && (e = efind(p, 1)))
-			e->icon = MT(self), e->gen = ++gen, e->used = ++uclk,
-			e->base = MT(mak4_assoc(self, &bkey)), evict(p, 0),
-			e = efind(p, 0);
-		if (e) {
-			double px = fmax(sz.width, sz.height) * sc;
-			int bi, rdy;
-			for (i = 0; i < NB && px > (double)bkts[i]; i++)
-				;
-			bi = i < NB ? i : NB - 1, e->used = ++uclk;
-			Z(!(rdy = (e->done & (1u << bi)) != 0), qjob(e, bi));
-			if (e->rmask && !(rdy && !e->reps[bi]))
-				for (i = 0; i < NB; i++)
-					Z(e->reps[i],
-					  (sn[i] = GR(e->reps[i]), any = 1));
-		}
-		ULK(lk);
-	}
-	im = render_folder(any ? sn : 0, any ? nil : self, desc);
-	for (i = 0; any && i < NB; i++)
-		CR(sn[i]);
-	return GL(wg), im;
-}
-static id
-icon_for_url(id icon, id u)
-{
-	const char *p = u ? mak4_utf8(MID(u, "path")) : "";
-	struct statfs fs;
-	struct entry *e;
-	id r, ic;
-	int i;
-	if (!*p || statfs(p, &fs) || !(fs.f_flags & MNT_LOCAL))
-		return icon;
-	if (LK(lk), !(e = efind(p, 0))) {
-		if (!phold) {
-			id imgs = mak4_arr();
-			for (i = 0; i < NB; i++) {
-				CGImageRef cg = BI(icon, i);
-				id im = cg ? MSG2(id, MC("IFImage", "alloc"),
-				                  "initWithCGImage:scale:",
-				                  CGImageRef, cg, double, 2) :
-				             nil;
-				Z(im, (mak4_add(imgs, im), MR(im))), CR(cg);
-			}
-			phold = MID(imgs, "copy");
-		}
-		ic = MSG1(id, MC("ISIcon", "alloc"), "initWithImages:", id,
-		          phold);
-		if (!ic || !(e = efind(p, 1)))
-			return MR(ic), ULK(lk), icon;
-		object_setClass(e->icon = ic, icls), e->base = icon;
-		AS(ic, &pkey, STR(p)), AS(ic, &bkey, icon);
-	} else
-		MR(icon);
-	e->used = ++uclk, e->gen = e->gen ? e->gen : ++gen;
-	return r = MT(e->icon), evict(p, 0), ULK(lk), r;
-}
 static int
 watch_ignored(const char *p)
 {
-	const char *hm = getenv("HOME");
-	size_t hl;
+	size_t hl = 0;
+	const char *hm = cached_home(&hl);
 	if (!strcmp(p, "/tmp") || !strncmp(p, "/tmp/", 5) ||
 	    !strcmp(p, "/private") || !strncmp(p, "/private/", 9) ||
 	    strstr(p, "/."))
 		return 1;
-	if (hm && hm[0] == '/') {
-		for (hl = strlen(hm); hl > 1 && hm[hl - 1] == '/'; hl--)
-			;
-		if (!strncmp(p, hm, hl) && !strncmp(p + hl, "/Library", 8) &&
-		    (p[hl + 8] == '\0' || p[hl + 8] == '/'))
-			return 1;
-	}
+	if (hm && !strncmp(p, hm, hl) && !strncmp(p + hl, "/Library", 8) &&
+	    (p[hl + 8] == '\0' || p[hl + 8] == '/'))
+		return 1;
 	return 0;
 }
 static void
@@ -950,6 +1120,8 @@ changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 	size_t i, l;
 	int inv = 0;
 	(void)st, (void)ctx, (void)fl, (void)ids;
+	if (!LD(enabled) || !LD(ecnt))
+		return;
 	for (i = 0; LD(enabled) && i < n; i++) {
 		struct pick pk;
 		uint64_t g;
@@ -958,10 +1130,8 @@ changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 		SN(p, "%s", list[i]);
 		for (l = strlen(p); l > 1 && p[l - 1] == '/'; p[--l] = 0)
 			;
-		if (watch_ignored(p))
-			continue;
 		LK(lk), e = efind(p, 0);
-		if (!e) {
+		if (!e || watch_ignored(p)) {
 			ULK(lk);
 			continue;
 		}
@@ -986,11 +1156,138 @@ changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 		}
 		ULK(lk), free(sig);
 	}
-	if (inv && LD(enabled) &&
-	    !__atomic_exchange_n(&rpend, 1, __ATOMIC_ACQ_REL))
-		GE(wg), dispatch_after_f(dispatch_time(0, 150000000),
-		                         dispatch_get_main_queue(), (void *)1,
-		                         reload_views);
+	Z(inv, sched_reload());
+}
+static int
+start_root_watch(void)
+{
+	char lp[PATH_MAX];
+	CFStringRef ls = 0;
+	const void *xs[4] = { CFSTR("/private"), CFSTR("/System"),
+	                      CFSTR("/dev"), 0 };
+	CFIndex nx = 3;
+	CFArrayRef ex;
+	const char *hm;
+	size_t hl = 0;
+	int ok = 1;
+	LK(watch_lk);
+	if (LD(enabled) && !mak4_folder_watch_active(&fwatch)) {
+		hm = cached_home(&hl);
+		if (hm &&
+		    SN(lp, "%s/Library", hl > 1 ? hm : "") < (int)sizeof(lp) &&
+		    (ls = CFS(lp)))
+			xs[nx++] = ls;
+		ex = CFArrayCreate(0, xs, nx, &kCFTypeArrayCallBacks);
+		ok = ex && folder_watch_start(&fwatch, CFSTR("/"), changed,
+		                              1.5, 0, ex);
+		CR(ex), CR(ls);
+	}
+	ULK(watch_lk);
+	return ok;
+}
+static int
+is_local_path(const char *p)
+{
+	struct stat st;
+	struct statfs fs;
+	int i, loc;
+	if (!p || !*p || stat(p, &st))
+		return 0;
+	LK(lk);
+	for (i = 0; i < DEV_CAP; i++)
+		if (dev_cache[i].valid && dev_cache[i].dev == st.st_dev)
+			return loc = dev_cache[i].local, ULK(lk), loc;
+	ULK(lk);
+	if (statfs(p, &fs))
+		return 0;
+	loc = (fs.f_flags & MNT_LOCAL) != 0;
+	LK(lk);
+	for (i = 0; i < DEV_CAP; i++)
+		if (dev_cache[i].valid && dev_cache[i].dev == st.st_dev)
+			return dev_cache[i].local = loc, ULK(lk), loc;
+	i = (int)(dev_pos++ % DEV_CAP);
+	dev_cache[i].dev = st.st_dev, dev_cache[i].local = loc;
+	dev_cache[i].valid = 1;
+	return ULK(lk), loc;
+}
+static id
+preview_image(id self, SEL cmd, id desc)
+{
+	const char *p = mak4_cstr(mak4_assoc(self, &pkey));
+	CGSize sz = MSG(CGSize, desc, "size");
+	double sc = MD(desc, "scale");
+	CGImageRef sn[NB] = { 0 };
+	int any = 0, added = 0, i;
+	id im;
+	if ((void)cmd, GE(wg), p && LD(enabled)) {
+		struct entry *e;
+		LK(lk);
+		if (!(e = efind(p, 0)) && (e = efind(p, 1)))
+			e->icon = MT(self), e->gen = ++gen, e->used = ++uclk,
+			e->base = MT(mak4_assoc(self, &bkey)), evict(p, 0),
+			e = efind(p, 0), added = e != 0;
+		if (e) {
+			double px = fmax(sz.width, sz.height) * sc;
+			int bi, rdy;
+			for (i = 0; i < NB && px > (double)bkts[i]; i++)
+				;
+			bi = i < NB ? i : NB - 1, e->used = ++uclk;
+			Z(!(rdy = (e->done & (1u << bi)) != 0), qjob(e, bi));
+			if (e->rmask && !(rdy && !e->reps[bi]))
+				for (i = 0; i < NB; i++)
+					Z(e->reps[i],
+					  (sn[i] = GR(e->reps[i]), any = 1));
+		}
+		ULK(lk);
+		Z(added && LD(enabled) && !LD(fwatch.stream),
+		  start_root_watch());
+	}
+	im = render_folder(any ? sn : 0, any ? nil : self, desc);
+	for (i = 0; any && i < NB; i++)
+		CR(sn[i]);
+	return GL(wg), im;
+}
+static id
+icon_for_url(id icon, id u)
+{
+	const char *p = u ? mak4_utf8(MID(u, "path")) : "";
+	struct entry *e;
+	id r, ic;
+	int added = 0;
+	if (!*p)
+		return icon;
+	LK(lk);
+	if ((e = efind(p, 0))) {
+		MR(icon), e->used = ++uclk, e->gen = e->gen ? e->gen : ++gen;
+		return r = MT(e->icon), ULK(lk), r;
+	}
+	ULK(lk);
+	if (!is_local_path(p))
+		return icon;
+	LK(lk);
+	if (!(e = efind(p, 0))) {
+		if (!phold) {
+			id imgs = mak4_arr();
+			CGImageRef cg = base_icon(icon, 3);
+			id im = cg ? MSG2(id, MC("IFImage", "alloc"),
+			                  "initWithCGImage:scale:", CGImageRef,
+			                  cg, double, 2) :
+			             nil;
+			Z(im, (mak4_add(imgs, im), MR(im))), CR(cg);
+			phold = MID(imgs, "copy");
+		}
+		ic = MSG1(id, MC("ISIcon", "alloc"), "initWithImages:", id,
+		          phold);
+		if (!ic || !(e = efind(p, 1)))
+			return MR(ic), ULK(lk), icon;
+		object_setClass(e->icon = ic, icls), e->base = icon;
+		AS(ic, &pkey, STR(p)), AS(ic, &bkey, icon), added = 1;
+	} else
+		MR(icon);
+	e->used = ++uclk, e->gen = e->gen ? e->gen : ++gen;
+	r = MT(e->icon), evict(p, 0), ULK(lk);
+	Z(added && LD(enabled) && !LD(fwatch.stream), start_root_watch());
+	return r;
 }
 static int
 install_hooks(void)
@@ -1006,6 +1303,7 @@ install_hooks(void)
 			return 0;
 		objc_registerClassPair(icls);
 	}
+	bag_reg(bag, icls);
 	bag_upd(icls, bag, (IMP)preview_image, 0);
 	return mak4_folder_factory_install(icon_for_url, wg);
 }
@@ -1029,9 +1327,12 @@ fini_preview(void)
 	}
 	for (MR(phold), free(aroot), j = 0; j < UTI_CAP; j++)
 		Z(uti_cache[j].occupied, CR(uti_cache[j].uti));
-	for (j = 0; j < NB; j++)
-		CR(art[j]);
-	Z(wsem, dispatch_release(wsem)), Z(wg, dispatch_release(wg));
+	art_clear();
+	Z(wsem, dispatch_release(wsem));
+	if (mpsrc)
+		dispatch_source_cancel(mpsrc), mpsrc = 0;
+	else
+		Z(wg, dispatch_release(wg));
 }
 static int
 ready_to_unload(void)
@@ -1044,11 +1345,13 @@ runtime_release(void)
 {
 	size_t i;
 	struct entry *e;
-	ST(enabled, 0), bag_upd(0, GC("ISImageBagIcon"), 0, 1);
-	mak4_folder_watch_stop(&fwatch, wg), LK(lk);
+	ST(enabled, 0), mp_stop(), bag_upd(0, GC("ISImageBagIcon"), 0, 1);
+	LK(watch_lk), mak4_folder_watch_stop(&fwatch, wg), ULK(watch_lk);
+	art_clear(), LK(lk);
 	for (i = 0; i < EB; i++)
 		for (e = ebkts[i]; e; e = e->next)
 			eforget(e), e->picked = e->queued = 0, e->gen = ++gen;
+	MR(phold), phold = nil, memset(dev_cache, 0, sizeof(dev_cache));
 	ULK(lk), mak4_folder_factory_restore(), reload_views(0);
 	Z(!mak4_folder_factory_attached(),
 	  mak4_port_unload(wg, ready_to_unload));
@@ -1073,7 +1376,7 @@ handle_work(void *raw)
 			       c->out, "PASS: Finder folder previews off; "
 				       "folders show their own icons.\n");
 	if (!strcmp(cmd, "set")) {
-		const char *root = c->argv[1], *hm = getenv("HOME");
+		const char *root = c->argv[1], *hm = cached_home(0);
 		char p[PATH_MAX], d[PATH_MAX];
 		if (c->argc != 2 || !root || root[0] != '/' ||
 		    strlen(root) >= PATH_MAX ||
@@ -1084,47 +1387,21 @@ handle_work(void *raw)
 		       hm) < (int)sizeof(p) &&
 		    !access(p, F_OK) &&
 		    mak4_asset_dir(aroot, "icons", d, sizeof(d))) {
-			CGImageRef atmp[NB] = { 0 };
-			size_t j;
 			for (i = 0; i < NB; i++)
 				if (SN(p, "%s/places/folder/%u.png", d,
 				       bkts[i]) >= (int)sizeof(p) ||
-				    !(atmp[i] = mak4_image_load(p))) {
-					for (j = 0; j < NB; j++)
-						CR(atmp[j]);
+				    access(p, R_OK))
 					HE("Cannot load folder artwork");
-				}
-			memcpy(art, atmp, sizeof(atmp));
+			LK(art_lk), SN(art_dir, "%s", d), ULK(art_lk);
 			ST(art_ready, 1);
 		}
 		mg = wg, bag_upd(icls, GC("ISImageBagIcon"), (IMP)migrated, 1);
 		if (!LD(enabled)) {
-			char hp[PATH_MAX], lp[PATH_MAX];
-			CFStringRef ls = 0;
-			const void *xs[4] = { CFSTR("/private"),
-			                      CFSTR("/System"), CFSTR("/dev"),
-			                      0 };
-			CFIndex nx = 3;
-			CFArrayRef ex;
-			size_t hl;
-			int ok;
-			if (hm && hm[0] == '/' &&
-			    SN(hp, "%s", hm) < (int)sizeof(hp)) {
-				for (hl = strlen(hp);
-				     hl > 1 && hp[hl - 1] == '/'; hp[--hl] = 0)
-					;
-				if (SN(lp, "%s/Library", hl > 1 ? hp : "") <
-				            (int)sizeof(lp) &&
-				    (ls = CFS(lp)))
-					xs[nx++] = ls;
-			}
-			ex = CFArrayCreate(0, xs, nx, &kCFTypeArrayCallBacks);
-			ok = ex && folder_watch_start(&fwatch, CFSTR("/"),
-			                              changed, 1.5, 0, ex);
-			CR(ex), CR(ls);
-			if (!ok)
+			ST(enabled, 1), mp_start();
+			if (LD(ecnt) && !start_root_watch()) {
+				ST(enabled, 0), mp_stop();
 				HE("Cannot watch folder changes");
-			ST(enabled, 1);
+			}
 		}
 		reload_views(0);
 	} else if (!strcmp(cmd, "verify")) {
