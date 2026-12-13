@@ -24,79 +24,61 @@ static uint64_t pc_clk;
 static CFStringRef own_pt;
 static pid_t own_pid;
 
+static void
+port_clear(size_t i)
+{
+	CFRelease(pc[i].name);
+	CFMessagePortInvalidate(pc[i].port);
+	CFRelease(pc[i].port);
+	pc[i].name = NULL, pc[i].port = NULL;
+}
+
+static CFMessagePortRef
+port_find(CFStringRef nm, size_t *slot, size_t *old)
+{
+	size_t i;
+	*slot = *old = PC_CAP;
+	for (i = 0; i < PC_CAP; i++) {
+		if (!pc[i].name) {
+			if (*slot == PC_CAP)
+				*slot = i;
+		} else if (CFEqual(pc[i].name, nm)) {
+			if (CFMessagePortIsValid(pc[i].port))
+				return pc[i].used = ++pc_clk,
+				       (CFMessagePortRef)CFRetain(pc[i].port);
+			port_clear(i), *slot = i;
+			break;
+		} else if (*old == PC_CAP || pc[i].used < pc[*old].used)
+			*old = i;
+	}
+	return NULL;
+}
+
 static CFMessagePortRef
 port_get(CFStringRef nm)
 {
-	size_t i, slot = PC_CAP, old = PC_CAP;
-	CFMessagePortRef pt;
+	size_t slot, old;
+	CFMessagePortRef pt, ex;
 	CFStringRef cp;
 	if (!nm)
 		return NULL;
 	pthread_mutex_lock(&pc_lk);
-	for (i = 0; i < PC_CAP; i++) {
-		if (!pc[i].name) {
-			if (slot == PC_CAP)
-				slot = i;
-			continue;
-		}
-		if (CFEqual(pc[i].name, nm)) {
-			if (CFMessagePortIsValid(pc[i].port)) {
-				pc[i].used = ++pc_clk;
-				pt = (CFMessagePortRef)CFRetain(pc[i].port);
-				return pthread_mutex_unlock(&pc_lk), pt;
-			}
-			CFRelease(pc[i].name);
-			CFMessagePortInvalidate(pc[i].port);
-			CFRelease(pc[i].port);
-			pc[i].name = NULL, pc[i].port = NULL;
-			slot = i;
-			break;
-		}
-		if (old == PC_CAP || pc[i].used < pc[old].used)
-			old = i;
-	}
+	if ((pt = port_find(nm, &slot, &old)))
+		return pthread_mutex_unlock(&pc_lk), pt;
 	pthread_mutex_unlock(&pc_lk);
 	if (!(pt = CFMessagePortCreateRemote(NULL, nm)))
 		return NULL;
-	cp = CFStringCreateCopy(NULL, nm);
-	if (!cp)
+	if (!(cp = CFStringCreateCopy(NULL, nm)))
 		return pt;
 	pthread_mutex_lock(&pc_lk);
-	slot = PC_CAP, old = PC_CAP;
-	for (i = 0; i < PC_CAP; i++) {
-		if (pc[i].name && CFEqual(pc[i].name, cp)) {
-			if (CFMessagePortIsValid(pc[i].port)) {
-				CFMessagePortRef ex =
-					(CFMessagePortRef)CFRetain(pc[i].port);
-				pc[i].used = ++pc_clk;
-				pthread_mutex_unlock(&pc_lk);
-				CFRelease(cp), CFRelease(pt);
-				return ex;
-			}
-			CFRelease(pc[i].name);
-			CFMessagePortInvalidate(pc[i].port);
-			CFRelease(pc[i].port);
-			pc[i].name = NULL, pc[i].port = NULL;
-			slot = i;
-			break;
-		}
-		if (!pc[i].name && slot == PC_CAP)
-			slot = i;
-		else if (pc[i].name &&
-		         (old == PC_CAP || pc[i].used < pc[old].used))
-			old = i;
-	}
-	if (slot == PC_CAP) {
-		slot = old;
-		CFRelease(pc[slot].name);
-		CFMessagePortInvalidate(pc[slot].port);
-		CFRelease(pc[slot].port);
-	}
-	pc[slot].name = cp;
-	pc[slot].port = (CFMessagePortRef)CFRetain(pt);
+	if ((ex = port_find(cp, &slot, &old)))
+		return pthread_mutex_unlock(&pc_lk), CFRelease(cp),
+		       CFRelease(pt), ex;
+	if (slot == PC_CAP)
+		port_clear((slot = old));
+	pc[slot].name = cp, pc[slot].port = (CFMessagePortRef)CFRetain(pt);
 	pc[slot].used = ++pc_clk;
-	pthread_mutex_unlock(&pc_lk);
-	return pt;
+	return pthread_mutex_unlock(&pc_lk), pt;
 }
 
 static void
@@ -109,10 +91,7 @@ port_drop(CFStringRef nm, CFMessagePortRef bad)
 	for (i = 0; i < PC_CAP; i++)
 		if (pc[i].name && CFEqual(pc[i].name, nm) &&
 		    pc[i].port == bad) {
-			CFRelease(pc[i].name);
-			CFMessagePortInvalidate(pc[i].port);
-			CFRelease(pc[i].port);
-			pc[i].name = NULL, pc[i].port = NULL;
+			port_clear(i);
 			break;
 		}
 	pthread_mutex_unlock(&pc_lk);
@@ -135,9 +114,6 @@ port_cache_fini(void)
 }
 
 #define U8D(o) MSG1(id, (o), "dataUsingEncoding:", unsigned long, 4)
-#define JS(s, o)                                                           \
-        MSG3(id, CLS("NSJSONSerialization"), s, id, (o), unsigned long, 0, \
-             id *, NULL)
 
 CFStringRef
 mak4_control_name(const char *p, int pid)
@@ -168,14 +144,44 @@ img_port(const void *img)
 	               NULL;
 }
 
+static SInt32
+port_send(CFStringRef nm, SInt32 msgid, CFDataRef req, double st, double rt,
+          CFStringRef mode, CFDataRef *rep, int *found)
+{
+	CFMessagePortRef pt = port_get(nm);
+	SInt32 r;
+	if (!pt)
+		return *found = 0, 0;
+	*found = 1;
+	r = CFMessagePortSendRequest(pt, msgid, req, st, rt, mode, rep);
+	if (r == kCFMessagePortSuccess) {
+		if (!CFMessagePortIsValid(pt))
+			port_drop(nm, pt);
+	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(pt)) {
+		if (rep && *rep)
+			CFRelease(*rep), *rep = NULL;
+		port_drop(nm, pt), CFRelease(pt);
+		if (!(pt = port_get(nm)))
+			return *found = 0, 0;
+		r = CFMessagePortSendRequest(pt, msgid, req, st, rt, mode,
+		                             rep);
+		if (r == kCFMessagePortIsInvalid ||
+		    r == kCFMessagePortTransportError ||
+		    !CFMessagePortIsValid(pt))
+			port_drop(nm, pt);
+	} else if (r == kCFMessagePortTransportError)
+		port_drop(nm, pt);
+	return CFRelease(pt), r;
+}
+
 static int
 scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 {
-	CFMessagePortRef pt;
 	CFMutableDataRef req;
 	size_t al = strlen(c), bl = strlen(a), n;
 	UInt8 *p;
 	SInt32 r;
+	int found;
 	if (rep)
 		*rep = NULL;
 	if (!nm)
@@ -187,32 +193,13 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 		       rep ? kCFMessagePortTransportError : 0;
 	CFDataSetLength(req, (CFIndex)n), p = CFDataGetMutableBytePtr(req);
 	memcpy(p, c, al + 1), memcpy(p + al + 1, a, bl + 1);
-	if (!(pt = port_get(nm)))
-		return CFRelease(req), rel ? CFRelease(nm) : (void)0, 0;
-	r = CFMessagePortSendRequest(pt, 0, req, rep ? 5 : 0, rep ? 15 : 0,
-	                             rep ? kCFRunLoopDefaultMode : NULL, rep);
-	if (r == kCFMessagePortSuccess) {
-		if (!CFMessagePortIsValid(pt))
-			port_drop(nm, pt);
-	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(pt)) {
-		if (rep && *rep)
-			CFRelease(*rep), *rep = NULL;
-		port_drop(nm, pt), CFRelease(pt);
-		if (!(pt = port_get(nm)))
-			return CFRelease(req), rel ? CFRelease(nm) : (void)0,
-			       0;
-		r = CFMessagePortSendRequest(
-			pt, 0, req, rep ? 5 : 0, rep ? 15 : 0,
-			rep ? kCFRunLoopDefaultMode : NULL, rep);
-		if (r == kCFMessagePortIsInvalid ||
-		    r == kCFMessagePortTransportError ||
-		    !CFMessagePortIsValid(pt))
-			port_drop(nm, pt);
-	} else if (r == kCFMessagePortTransportError)
-		port_drop(nm, pt);
+	r = port_send(nm, 0, req, rep ? 5 : 0, rep ? 15 : 0,
+	              rep ? kCFRunLoopDefaultMode : NULL, rep, &found);
 	if (rel)
 		CFRelease(nm);
-	CFRelease(req), CFRelease(pt);
+	CFRelease(req);
+	if (!found)
+		return 0;
 	if (!rep)
 		return r == kCFMessagePortSuccess;
 	if (r != kCFMessagePortSuccess || !*rep) {
@@ -221,13 +208,6 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 		return r ? r : kCFMessagePortTransportError;
 	}
 	return 1;
-}
-
-int
-mak4_control_send(const char *ep, const char *c, const char *a, CFDataRef *r)
-{
-	return scmd(CFStringCreateWithCString(NULL, ep, kCFStringEncodingUTF8),
-	            c, a, r, 1);
 }
 
 int
@@ -314,7 +294,7 @@ mak4_remote_channel(const char *nm)
 id
 mak4_remote_encode(id v)
 {
-	id d = JS("dataWithJSONObject:options:error:", v);
+	id d = mak4_json_encode(v, 0);
 	return d ? mak4_ar(MSG2(id, MC("NSString", "alloc"),
 	                        "initWithData:encoding:", id, d, unsigned long,
 	                        4)) :
@@ -324,8 +304,7 @@ mak4_remote_encode(id v)
 id
 mak4_remote_decode(id t)
 {
-	id d = mak4_kind(t, "NSString") ? U8D(t) : 0;
-	return d ? JS("JSONObjectWithData:options:error:", d) : 0;
+	return mak4_kind(t, "NSString") ? mak4_json_decode(U8D(t), 0) : 0;
 }
 
 static int
@@ -333,28 +312,10 @@ shost(int kind, id d)
 {
 	CFStringRef ch =
 		(CFStringRef)mak4_remote_channel("org.mak4.panel.host");
-	CFMessagePortRef h = port_get(ch);
-	SInt32 r;
-	if (!h)
-		return 0;
-	r = CFMessagePortSendRequest(h, kind, (CFDataRef)d, .01, 0, NULL,
-	                             NULL);
-	if (r == kCFMessagePortSuccess) {
-		if (!CFMessagePortIsValid(h))
-			port_drop(ch, h);
-	} else if (r == kCFMessagePortIsInvalid || !CFMessagePortIsValid(h)) {
-		port_drop(ch, h), CFRelease(h);
-		if (!(h = port_get(ch)))
-			return 0;
-		r = CFMessagePortSendRequest(h, kind, (CFDataRef)d, .01, 0,
-		                             NULL, NULL);
-		if (r == kCFMessagePortIsInvalid ||
-		    r == kCFMessagePortTransportError ||
-		    !CFMessagePortIsValid(h))
-			port_drop(ch, h);
-	} else if (r == kCFMessagePortTransportError)
-		port_drop(ch, h);
-	return CFRelease(h), r == kCFMessagePortSuccess;
+	int found;
+	SInt32 r =
+		port_send(ch, kind, (CFDataRef)d, .01, 0, NULL, NULL, &found);
+	return found && r == kCFMessagePortSuccess;
 }
 
 void

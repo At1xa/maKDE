@@ -67,7 +67,7 @@ static char skey[64 * 48 + 1];
 static CFMutableArrayRef obs;
 static double ht, stx;
 static int ins, fp, ov, pend, sp_pend;
-static struct mak4_hook thk, mhk;
+static struct mak4_hook hks[2];
 static size_t rb, ln, obn, att;
 static CFMessagePortRef ctl;
 static struct {
@@ -110,11 +110,13 @@ tend(struct Trk *t)
 	}
 	if (t->hset)
 		MV1(NSApp, "setHelpMenu:", id, t->horig);
-	mak4_rel(t->hprev), mak4_rel(t->horig), mak4_rel(t->hmn);
+	mak4_rel(t->hprev), mak4_rel(t->horig), mak4_rel(t->hmn),
+		mak4_rel(t->held);
 	t->hprev = t->horig = t->hmn = 0, t->hset = 0;
-	mak4_rel(t->held);
-	t->on ? (NE(set_active)(0), MS(present)(0, 0, 0)) : (void)0;
-	t->en ? DGL() : (void)0;
+	if (t->on)
+		NE(set_active)(0), MS(present)(0, 0, 0);
+	if (t->en)
+		DGL();
 }
 static int
 is_help_menu(id sc)
@@ -173,7 +175,7 @@ static void
 track(id v, long idx)
 {
 	struct Trk tk __attribute__((cleanup(tend))) = { 0 };
-	id it, sc, m, sn, sh, mn, disp, ms;
+	id it, sc, m, sh, mn, disp, ms;
 	const struct Mak4MenuEntry *e;
 	MSrc *rs;
 	CGRect scr, bs;
@@ -194,16 +196,11 @@ track(id v, long idx)
 			MV1(m, "performActionForItemAtIndex:", long, pos);
 		return;
 	}
-	sn = mak4_copy(sc), sh = PM(create)(sc, sn);
-	if (CFRelease(sn), !sh)
+	if (!(sh = PM(create)(sc, sc)))
 		FAIL("Cannot create popup menu");
 	mn = PM(display)(sh);
-	if (is_help_menu(sc)) {
-		PM(prepare)(mn);
-		disp = help_prepare(mn, &tk);
-	} else {
-		disp = mn;
-	}
+	disp = is_help_menu(sc) ? (PM(prepare)(mn), help_prepare(mn, &tk)) :
+	                          mn;
 	MS(present)(sh, sc, disp);
 	ms = MC("NSScreen", "mainScreen"), scr = VD(v)->screenFrame;
 	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr,
@@ -474,8 +471,8 @@ static int
 ready(void)
 {
 	return !ins && !S_.view && PH(remove)() && NE(remove)() &&
-	       mak4_hook_remove(&thk) && mak4_hook_remove(&mhk) &&
-	       mak4_menu_model_clear() && PM(clear)() && NT(clear)();
+	       mak4_hook_table_remove(hks, 2) && mak4_menu_model_clear() &&
+	       PM(clear)() && NT(clear)();
 }
 static void
 restore(int kc)
@@ -485,7 +482,7 @@ restore(int kc)
 	MS(cancel)(1), PH(remove)(), mak4_popup_anchor_clear();
 	ins ? publish(1, 1) : (void)0;
 	NT(restore)(), ins = ov = skey[0] = 0;
-	NE(remove)(), mak4_hook_remove(&thk), mak4_hook_remove(&mhk);
+	NE(remove)(), mak4_hook_table_remove(hks, 2);
 	if (obs) {
 		for (i = 0, cn = CNT((id)obs); i + 1 < cn; i += 2)
 			MV1(AT((id)obs, i), "removeObserver:", id,
@@ -507,17 +504,21 @@ static void
 mtitle(id o, SEL s, id t)
 {
 	id m;
-	((void (*)(id, SEL, id))thk.original)(o, s, t);
+	((void (*)(id, SEL, id))hks[0].original)(o, s, t);
 	if (ins && NSApp && (m = MM()) && MID(o, "supermenu") == m)
 		sched();
 }
 static void
 mmenu(id o, SEL s, id m)
 {
-	((void (*)(id, SEL, id))mhk.original)(o, s, m);
+	((void (*)(id, SEL, id))hks[1].original)(o, s, m);
 	if (ins && o == NSApp)
 		sched();
 }
+static const struct mak4_hook_desc hkd[2] = {
+	{ "NSMenu", "setTitle:", "v24@0:8@16", 0, 1, (IMP)mtitle },
+	{ "NSApplication", "setMainMenu:", "v24@0:8@16", 0, 1, (IMP)mmenu },
+};
 static void
 note(int a, id n)
 {
@@ -532,17 +533,11 @@ note(int a, id n)
 		if (!ACT())
 			RETON();
 		vis(ACT());
-	} else if (a == 0) {
-		vis(ACT());
-	} else if (a == 1) {
-		vis(1);
-	} else if (a == 5) {
-		ASN(&pub, 0);
-		if (ACT())
-			sync_mdl(), vis(1);
-		else
-			flush();
-	} else if (a == 6 && (mak4_eqs(o, "0") || mak4_eqs(o, "1"))) {
+	} else if (a == 0 || a == 1)
+		vis(a ? 1 : ACT());
+	else if (a == 5)
+		ASN(&pub, 0), ACT() ? (sync_mdl(), vis(1)) : flush();
+	else if (a == 6 && (mak4_eqs(o, "0") || mak4_eqs(o, "1"))) {
 		if ((ov = mak4_eqs(o, "1")))
 			MS(cancel)(0);
 		else {
@@ -550,9 +545,8 @@ note(int a, id n)
 				RETON();
 			vis(ACT());
 		}
-	} else if (a == 7 && o == MM()) {
+	} else if (a == 7 && o == MM())
 		sched();
-	}
 }
 static const char *
 run(const char *cmd, const char *arg, char *tx)
@@ -679,11 +673,7 @@ run(const char *cmd, const char *arg, char *tx)
 			CFArrayAppendValue(obs, c),
 				CFArrayAppendValue(obs, ob), obn++;
 		}
-		mak4_hook_admit(&thk, "NSMenu", "setTitle:", "v24@0:8@16", 0,
-		                1, (IMP)mtitle);
-		mak4_hook_admit(&mhk, "NSApplication",
-		                "setMainMenu:", "v24@0:8@16", 0, 1,
-		                (IMP)mmenu);
+		mak4_hook_table_install(hks, hkd, 2);
 		mak4_menu_input_configure(readin);
 		NE(install)(&mak4_menu_input_events), NE(set_active)(0);
 		layout(NULL, 0, NULL);

@@ -5,6 +5,7 @@
 #include <copyfile.h>
 #include <ctype.h>
 #include <dirent.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -38,9 +39,7 @@
         D((mkdir(p, 0755) < 0 && errno != EEXIST) || chown(p, 0, 0) < 0 || \
                   chmod(p, 0755) < 0,                                      \
           "install %s:", p)
-#define IC(f, a) \
-        AV(injector, "--call", "--existing", pid, (char *)dy, f, (char *)(a))
-#define SU CC_SHA256_Update
+#define OVD(rt, b) (SIB(rt, "overview-wallpaper.dylib", b), (b))
 #define WT write_text
 #define AX(p) access((p), F_OK)
 #define RL(p) mak4_read_line((p), 1)
@@ -77,6 +76,12 @@ write_text(const char *p, const char *t)
 {
 	D(mak4_write_text(p, t) < 0, "write %s:", p);
 }
+static void
+awt(const char *p, const char *t)
+{
+	char tm[PM];
+	WT(PF(tm, "%s.tmp", p), t), D(rename(tm, p) < 0, "rename %s:", p);
+}
 static int
 fail1(const char *m)
 {
@@ -88,8 +93,8 @@ rhead(const char *p, char *b, size_t n)
 {
 	FILE *f = fopen(p, "r");
 	size_t r;
-	I(!f, return b[0] = 0, -1);
-	return r = fread(b, 1, n - 1, f), fclose(f), b[r] = 0, (int)r;
+	return f ? (r = fread(b, 1, n - 1, f), fclose(f), b[r] = 0, (int)r) :
+	           (b[0] = 0, -1);
 }
 static int
 herr(const char *p)
@@ -141,9 +146,11 @@ walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)
 		I(!c, SP(pd, "%s/%s", d, v.v[i]);
 		  id ? walk(ps, pd, "", 0) : cpr(ps, pd, 0644); continue);
 		SP(pd, "%s%s%s", rel, *rel ? "/" : "", v.v[i]);
-		SU(c, pd, (CC_LONG)strlen(pd) + 1), SU(c, id ? "D" : "F", 1);
+		CC_SHA256_Update(c, pd, (CC_LONG)strlen(pd) + 1);
+		CC_SHA256_Update(c, id ? "D" : "F", 1);
 		I(id, walk(ps, 0, pd, c); continue);
-		D(FD(ps, MAK4_SHA256, fh) < 0, "read %s:", ps), SU(c, fh, 64);
+		D(FD(ps, MAK4_SHA256, fh) < 0, "read %s:", ps);
+		CC_SHA256_Update(c, fh, 64);
 	}
 	vfree(&v);
 }
@@ -162,53 +169,39 @@ static int
 sreq(const char *dy, const char *cmd)
 {
 	static unsigned seq;
-	char req[PM], tmp[PM], ack[PM], dir[PM], txt[PM + 256];
-	const char *sl;
+	char req[PM], ack[PM], dir[PM], txt[PM + 256];
+	const char *sl = strrchr(RP, '/');
 	struct kevent ev;
 	struct timespec ts;
 	uint64_t t0 = mak4_now_ms(), ps, lim, rem;
-	int ok = 0, acked = 0, kq = -1, dfd = -1, n;
+	int ok = 0, acked = 0, kq = -1, dfd;
 	SP(req, "%.*s.request", (int)(strlen(dy) - 6), dy);
-	SP(tmp, "%s.tmp", req), SP(ack, "%s.ack", RP), UL(RP), UL(ack);
+	SP(ack, "%s.ack", RP), UL(RP), UL(ack);
 	SN(txt, sizeof(txt), "%d.%llu.%u\n%s\n%s\n", (int)getpid(),
 	   (unsigned long long)t0, ++seq, cmd, RP);
-	WT(tmp, txt), D(rename(tmp, req) < 0, "rename %s:", req);
-	if (!AX(RP))
-		return UL(req), UL(ack), 0;
-	sl = strrchr(RP, '/');
-	if (!sl)
-		SN(dir, PM, ".");
-	else if (sl == RP)
-		SN(dir, PM, "/");
-	else
-		SN(dir, PM, "%.*s", (int)(sl - RP), RP);
+	awt(req, txt);
+	I(!AX(RP), return UL(req), UL(ack), 0);
+	SN(dir, PM, "%.*s", sl ? (sl == RP ? 1 : (int)(sl - RP)) : 1,
+	   sl ? RP : ".");
 	if ((dfd = open(dir, O_EVTONLY | O_CLOEXEC)) >= 0 &&
 	    (kq = kqueue()) >= 0) {
 		EV_SET(&ev, (uintptr_t)dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
 		       NOTE_WRITE, 0, NULL);
-		if (kevent(kq, &ev, 1, NULL, 0, NULL) < 0)
-			close(kq), kq = -1;
+		W(kevent(kq, &ev, 1, NULL, 0, NULL) < 0, (close(kq), kq = -1));
 	}
 	for (;;) {
-		if (!AX(RP)) {
-			ok = 1;
-			break;
-		}
-		if (!acked && !AX(ack))
-			acked = 1;
-		ps = mak4_now_ms() - t0;
-		lim = acked ? 60000 : 1000;
-		if (ps >= lim || kq < 0)
-			break;
+		I(!AX(RP), ok = 1; break);
+		W(!acked && !AX(ack), acked = 1);
+		ps = mak4_now_ms() - t0, lim = acked ? 60000 : 1000;
+		I(ps >= lim || kq < 0, break);
 		rem = lim - ps;
-		ts.tv_sec = (time_t)(rem / 1000);
-		ts.tv_nsec = (long)((rem % 1000) * 1000000);
-		n = kevent(kq, NULL, 0, &ev, 1, &ts);
-		if (n < 0 && errno != EINTR)
-			break;
+		ts = (struct timespec){ (time_t)(rem / 1000),
+		                        (long)((rem % 1000) * 1000000) };
+		I(kevent(kq, NULL, 0, &ev, 1, &ts) < 0 && errno != EINTR,
+		  break);
 	}
-	W(kq >= 0, close(kq)), W(dfd >= 0, close(dfd));
-	return UL(req), UL(ack), ok ? 0 : -1;
+	return W(kq >= 0, close(kq)), W(dfd >= 0, close(dfd)), UL(req),
+	       UL(ack), ok ? 0 : -1;
 }
 static int
 run_ws(const char *dy, const char *cmd, const char *ld)
@@ -228,7 +221,9 @@ run_ws(const char *dy, const char *cmd, const char *ld)
 			          *lb ? ": " : "; see the loader log.", lb),
 			       F1(msg);
 		if (sreq(dy, cmd) < 0 &&
-		    (spio(IC("mak4_menubar_rearm", "rearm"), log, 0) ||
+		    (spio(AV(injector, "--call", "--existing", pid, (char *)dy,
+		             "mak4_menubar_rearm", "rearm"),
+		          log, 0) ||
 		     sreq(dy, cmd) < 0))
 			return F1(WS " did not answer its request channel.");
 	} else if (S(m, "lldb")) {
@@ -241,9 +236,9 @@ run_ws(const char *dy, const char *cmd, const char *ld)
 		UL(tmp), chmod(log, 0644);
 	} else
 		return F1("MAK4_INJECTOR must be native or lldb."), 2;
-	I(AX(RP) < 0,
-	  return F1("the runtime did not report; see the LLDB log."));
-	return herr(RP);
+	return AX(RP) < 0 ?
+	               F1("the runtime did not report; see the LLDB log.") :
+	               herr(RP);
 }
 static char *
 record_for_pid(const char *p, pid_t t)
@@ -270,24 +265,21 @@ static void
 sdy(int oi, pid_t p0, const char *kp)
 {
 	const char *dr = sd[oi][0], *b = kp ? strrchr(kp, '/') : 0, *q;
-	char p[PM], tm[PM], tx[PM + 32], *n;
+	char p[PM], tx[PM + 32], *n;
 	size_t st = 0;
 	struct dirent *e;
 	DIR *d;
-	if (p0 > 0 && kp)
-		SN(tx, sizeof(tx), "%d %s\n", (int)p0, kp),
-			WT(PF(tm, "%s/loaded.tmp", dr), tx),
-			D(rename(tm, PF(p, "%s/loaded", dr)) < 0,
-			  "rename %s:", p);
+	I(p0 > 0 && kp, SN(tx, sizeof(tx), "%d %s\n", (int)p0, kp);
+	  awt(PF(p, "%s/loaded", dr), tx));
 	I(!(d = opendir(dr)), return);
 	b = b ? b + 1 : kp;
 	W(b, st = (q = strrchr(b, '.')) ? (size_t)(q - b) : strlen(b));
 	while ((e = readdir(d))) {
 		n = e->d_name, q = strrchr(n, '.');
-		if (*n != '.' && q && (!oi || P(n, "overview-")) &&
-		    (S(q, ".dylib") || (!oi && S(q, ".request"))) &&
-		    (!b || (size_t)(q - n) != st || strncmp(n, b, st)))
-			UL(PF(p, "%s/%s", dr, n));
+		W(*n != '.' && q && (!oi || P(n, "overview-")) &&
+		          (S(q, ".dylib") || (!oi && S(q, ".request"))) &&
+		          (!b || (size_t)(q - n) != st || strncmp(n, b, st)),
+		  UL(PF(p, "%s/%s", dr, n)));
 	}
 	closedir(d);
 }
@@ -353,12 +345,19 @@ ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
 	UL(out), e = RL(log), st = e && SS(e, "runtime unavailable:") ? -1 : 1;
 	W(allow_s2 && st == 1 && e && SS(e, "native worker failed at stage 2"),
 	  st = -2);
-	if (st == 1)
-		SN(msg, 512, "overview runtime call failed%s%s",
-		   e && *e ? ": " : "; see the overview log",
-		   e && *e ? e : ""),
-			F1(msg);
+	W(st == 1,
+	  (SN(msg, 512, "overview runtime call failed%s%s",
+	      e && *e ? ": " : "; see the overview log", e && *e ? e : ""),
+	   F1(msg)));
 	return free(e), st;
+}
+static void
+wait_unload(void)
+{
+	dispatch_semaphore_t s = dispatch_semaphore_create(0);
+	W(s, (dispatch_semaphore_wait(
+		      s, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)),
+	      dispatch_release(s)));
 }
 static int
 load_wallpaper_into(const char *s, char *o, size_t n)
@@ -371,30 +370,30 @@ load_wallpaper_into(const char *s, char *o, size_t n)
 		SP(log, "%s.overview.log", RP);
 	if ((ld = LDF(1, t))) {
 		sm = S(ld, c),
-		rc = ovc(t, ld, sm ? 0 : "restore", 0, r, 4096, 1);
-		free(ld);
+		rc = ovc(t, ld, sm ? 0 : "restore", 0, r, 4096, 1), free(ld);
 		I(sm && !rc, sdy(1, t, c); W(o && n, SN(o, n, "%s", r));
 		  return 0);
-		if ((rc == -3 || P(r, "ERROR:")) &&
-		    !SS(r, "Overview runtime unloading"))
-			return WT(RP, r), 1;
+		I((rc == -3 || P(r, "ERROR:")) &&
+		          !SS(r, "Overview runtime unloading"),
+		  return WT(RP, r), 1);
 		I(rc > 0, return 1);
-		W(rc == -3, usleep(20000));
+		W(rc == -3, wait_unload());
 	}
 	for (tr = 0;; tr++) {
-		if (spio(AV(injector, pid, c), log, 0))
-			return F1("wallpaper runtime loading failed; see the "
-			          "overview log");
+		I(spio(AV(injector, pid, c), log, 0),
+		  return F1("wallpaper runtime loading failed; see the "
+		            "overview log"));
 		sdy(1, t, c);
 		I(!o || !n || !(rc = ovc(t, c, 0, 0, o, n, 0)), return 0);
 		I(!tr && (rc == -1 ||
 		          (rc == -3 && SS(o, "Overview runtime unloading"))),
-		  usleep(20000);
+		  wait_unload();
 		  continue);
-		rc == -3 ? WT(RP, o) :
-			   W(rc == -1,
-			     F1("wallpaper runtime did not remain loaded"));
-		return 1;
+		return rc == -3 ? WT(RP, o) :
+		                  W(rc == -1,
+		                    F1("wallpaper runtime did not remain "
+		                       "loaded")),
+		       1;
 	}
 }
 static int
@@ -409,96 +408,110 @@ cn(const char *s, const char *m)
 	}
 	return !*s;
 }
-int
-main(int ac, char *av[])
+static int
+valid_cmd(const char *c)
 {
 	static const char vb[] =
 		" overview-load overview-unload overview-status "
 		"overview-tiling-status retire outputs-restore outputs-status "
 		"outputs-trace track-status kawase-on kawase-passive "
-		"kawase-off "
-		"kawase-status kawase-trace ";
-	const char *c, *rt, *as, *p, *a;
-	char cur[PM], pc[PM], r[4096], q[64], *ld;
-	int i, st, u, ok, t;
-	if (geteuid())
-		return fputs("mak4-windowserver must run as root.\n", stderr),
-		       1;
-	if (ac != 5)
-		return fputs("usage: mak4-windowserver COMMAND RUNTIME.dylib "
-		             "ASSET_DIR REPORT\n",
-		             stderr),
-		       2;
-	c = av[1], rt = av[2], as = av[3], RP = av[4];
-	ok = !strchr(c, ' ') && SN(q, 64, " %s ", c) < 64 && SS(vb, q);
-	if (!ok && (P(c, KW "-on ") || P(c, KW "-passive ")))
-		a = strchr(c, ' ') + 1,
-		ok = cn(a, "1215121515") || cn(a, "123312");
-	else if (!ok && P(c, OU "-retire "))
-		ok = cn(c + 15, "131313131315151:") ||
-		     cn(c + 15, "13131313131515") || cn(c + 15, "13131313");
-	else if (!ok && P(c, "overview-tiling "))
-		ok = cn(c + 16, "131311") || cn(c + 16, "1313");
-	I(!ok, return fprintf(stderr, "Unknown command: %s\n", c), 2);
-	for (i = 2; i < 5; i++) {
-		ok = av[i][0] == '/' && av[i][1] && !SS(av[i], "..");
-		for (p = av[i]; ok && *p; p++)
-			ok = isalnum((unsigned char)*p) || strchr("._/ -", *p);
-		I(!ok, return fprintf(stderr, "Unsafe path: %s\n", av[i]), 2);
-	}
-	SIB(rt, "mak4-inject", injector);
-	I(S(c, "overview-load"), SIB(rt, "overview-wallpaper.dylib", cur);
-	  r[0] = 0; I(load_wallpaper_into(cur, r, 4096), return 1);
-	  return WT(RP, *r ? r : "PASS: wallpaper runtime loaded.\n"),
-	         herr(RP));
-	if (P(c, "overview-tiling ")) {
-		SIB(rt, "overview-wallpaper.dylib", cur);
-		I(load_wallpaper_into(cur, 0, 0), return 1);
-		t = PN("WindowManager");
-		I(!t || !(ld = LDF(1, t)),
-		  return F1("overview runtime is not loaded"));
-		st = ovc(t, ld, "tiling", c + 16, r, 4096, 0), free(ld);
-		I(st, return 1);
-		return WT(RP, r), herr(RP);
-	}
-	if (S(c, "overview-unload") || S(c, "overview-status") ||
-	    S(c, "overview-tiling-status")) {
-		const char *ov = S(c, "overview-unload") ? "restore" :
-		                 S(c, "overview-tiling-status") ?
-		                                           "tiling-status" :
-		                                           "status";
-		u = c[9] == 'u', st = 1, t = PN("WindowManager");
-		if ((ld = LDF(1, t))) {
-			st = ovc(t, ld, ov, 0, r, 4096, 0), free(ld);
-			I(!st, WT(RP, r); I((st = herr(RP)) || !u, return st));
-			I(st && st != -1, return 1);
-			W(st == -1 && !u, UL(WD "/loaded"));
+		"kawase-off kawase-status kawase-trace ";
+	char q[64];
+	const char *a;
+	return (!strchr(c, ' ') && SN(q, 64, " %s ", c) < 64 && SS(vb, q)) ||
+	       ((P(c, KW "-on ") || P(c, KW "-passive ")) &&
+	        (a = strchr(c, ' ') + 1,
+	         cn(a, "1215121515") || cn(a, "123312"))) ||
+	       (P(c, OU "-retire ") &&
+	        (cn(c + 15, "131313131315151:") ||
+	         cn(c + 15, "13131313131515") || cn(c + 15, "13131313"))) ||
+	       (P(c, "overview-tiling ") &&
+	        (cn(c + 16, "131311") || cn(c + 16, "1313")));
+}
+static int
+run_one(const char *c, const char *rt, const char *as, int skip_ov)
+{
+	char cur[PM], pc[PM], r[4096], *ld;
+	int st = 1, u, t, tl;
+	if (P(c, "overview-")) {
+		if (S(c, "overview-load")) {
+			r[0] = 0;
+			I(load_wallpaper_into(OVD(rt, cur), r, 4096),
+			  return 1);
+			return WT(RP,
+			          *r ? r :
+			               "PASS: wallpaper runtime loaded.\n"),
+			       herr(RP);
 		}
+		tl = P(c, "overview-tiling "), u = c[9] == 'u';
+		I(tl && load_wallpaper_into(OVD(rt, cur), 0, 0), return 1);
+		t = PN("WindowManager");
+		if ((ld = LDF(1, t))) {
+			const char *ov = tl          ? "tiling" :
+			                 u           ? "restore" :
+			                 c[9] == 't' ? "tiling-status" :
+			                               "status";
+			st = ovc(t, ld, ov, tl ? c + 16 : 0, r, 4096, 0),
+			free(ld);
+			I(!st, WT(RP, r); I((st = herr(RP)) || !u, return st));
+			I(tl || (st && st != -1), return 1);
+			W(st == -1 && !u, UL(WD "/loaded"));
+		} else if (tl)
+			return F1("overview runtime is not loaded");
 		I(u, UL(WD "/loaded"); sdy(1, 0, 0); I(ld && !st, return 0));
 		return WT(RP, "HALT: Overview native fade (runtime not "
 		              "loaded).\n"),
 		       0;
 	}
-	if (AX(rt) < 0 || AX(PF(pc, "%s/pieces.tsv", as)) < 0)
-		return fputs("Runtime or panel pieces missing.\n", stderr), 1;
-	if (!(ws = PN(WS)))
-		return fputs(WS " is not running.\n", stderr), 1;
+	I(AX(rt) < 0 || AX(PF(pc, "%s/pieces.tsv", as)) < 0,
+	  return fputs("Runtime or panel pieces missing.\n", stderr), 1);
+	I(!ws && !(ws = PN(WS)), return fputs(WS " is not running.\n", stderr),
+	  1);
 	stg(0, rt, cur), MKR(DP), ld = LDF(0, ws);
 	if ((P(c, OU "-") || P(c, "track-") ||
 	     (P(c, KW "-") && !S(c, KW "-off"))) &&
 	    (!ld || !S(ld, cur)))
 		st = replace(c, as, cur, ld), free(ld);
 	else if (!ld)
-		return RES(c) ? (WT(RP, "PASS: Apple's menu bar (the "
-		                        "standalone bar "
-		                        "runtime is not loaded).\n"),
+		return RES(c) ? (WT(RP,
+		                    "PASS: Apple's menu bar (the standalone "
+		                    "bar runtime is not loaded).\n"),
 		                 0) :
 		                F1("the standalone bar runtime is not loaded "
 		                   "in this " WS ".");
 	else
 		W(!(st = run_ws(ld, c, ld)), record(c)), free(ld);
-	I(!st && P(c, OU "-retire "),
-	  return SIB(rt, "overview-wallpaper.dylib", cur),
-	  load_wallpaper_into(cur, 0, 0));
+	return !st && !skip_ov && P(c, OU "-retire ") ?
+	               load_wallpaper_into(OVD(rt, cur), 0, 0) :
+	               st;
+}
+int
+main(int ac, char *av[])
+{
+	const char *p;
+	int i, ok, batch = ac >= 6 && S(av[1], "batch"), skip_ov = 0, st = 0,
+		   s0 = batch ? 5 : 1, s1 = batch ? ac : 2;
+	I(geteuid(),
+	  return fputs("mak4-windowserver must run as root.\n", stderr), 1);
+	I(ac != 5 && !batch,
+	  return fputs("usage: mak4-windowserver COMMAND|batch RUNTIME.dylib "
+	               "ASSET_DIR REPORT [CMD ...]\n",
+	               stderr),
+	  2);
+	for (i = 2; i < 5; i++) {
+		ok = av[i][0] == '/' && av[i][1] && !SS(av[i], "..");
+		for (p = av[i]; ok && *p; p++)
+			ok = isalnum((unsigned char)*p) || strchr("._/ -", *p);
+		I(!ok, return fprintf(stderr, "Unsafe path: %s\n", av[i]), 2);
+	}
+	RP = av[4], SIB(av[2], "mak4-inject", injector);
+	for (i = s0; i < s1; i++) {
+		I(!valid_cmd(av[i]),
+		  return fprintf(stderr, "Unknown command: %s\n", av[i]), 2);
+		skip_ov |= batch && (P(av[i], "overview-tiling ") ||
+		                     S(av[i], "overview-load"));
+	}
+	for (i = s0; i < s1 && !st; i++)
+		st = run_one(av[i], av[2], av[3], skip_ov);
 	return st;
 }

@@ -45,43 +45,44 @@ static Ivar biv_impl, biv_par;
 static CFMutableArrayRef hwins;
 static struct Mak4PopupHold hst;
 static SEL s_invoke, s_menuNeedsUpdate, s_numberOfItemsInMenu, s_updateItem,
-	s_menuWillOpen;
+	s_menuWillOpen, s_menuDidClose;
+#define OA(g, s) { 'o', g, s, 0, 0 }
+#define IA(g, s) { 'i', g, s, 0, 0 }
+#define BA(g, s) { 'b', g, s, 0, 0 }
+#define FA(g, s) { 'f', g, s, 0, 0 }
 static struct AttrSel item_attrs[20] = {
-	{ 'o', "title", "setTitle:", 0, 0 },
-	{ 'o', "attributedTitle", "setAttributedTitle:", 0, 0 },
-	{ 'o', "image", "setImage:", 0, 0 },
-	{ 'i', "state", "setState:", 0, 0 },
-	{ 'b', "isEnabled", "setEnabled:", 0, 0 },
-	{ 'b', "isHidden", "setHidden:", 0, 0 },
-	{ 'o', "keyEquivalent", "setKeyEquivalent:", 0, 0 },
-	{ 'i', "keyEquivalentModifierMask", "setKeyEquivalentModifierMask:", 0,
-	  0 },
-	{ 'b', "isAlternate", "setAlternate:", 0, 0 },
-	{ 'i', "indentationLevel", "setIndentationLevel:", 0, 0 },
-	{ 'b', "allowsKeyEquivalentWhenHidden",
-	  "setAllowsKeyEquivalentWhenHidden:", 0, 0 },
-	{ 'b', "allowsAutomaticKeyEquivalentLocalization",
-	  "setAllowsAutomaticKeyEquivalentLocalization:", 0, 0 },
-	{ 'b', "allowsAutomaticKeyEquivalentMirroring",
-	  "setAllowsAutomaticKeyEquivalentMirroring:", 0, 0 },
-	{ 'o', "badge", "setBadge:", 0, 0 },
-	{ 'o', "toolTip", "setToolTip:", 0, 0 },
-	{ 'i', "tag", "setTag:", 0, 0 },
-	{ 'o', "representedObject", "setRepresentedObject:", 0, 0 },
-	{ 'o', "onStateImage", "setOnStateImage:", 0, 0 },
-	{ 'o', "offStateImage", "setOffStateImage:", 0, 0 },
-	{ 'o', "mixedStateImage", "setMixedStateImage:", 0, 0 },
+	OA("title", "setTitle:"),
+	OA("attributedTitle", "setAttributedTitle:"),
+	OA("image", "setImage:"),
+	IA("state", "setState:"),
+	BA("isEnabled", "setEnabled:"),
+	BA("isHidden", "setHidden:"),
+	OA("keyEquivalent", "setKeyEquivalent:"),
+	IA("keyEquivalentModifierMask", "setKeyEquivalentModifierMask:"),
+	BA("isAlternate", "setAlternate:"),
+	IA("indentationLevel", "setIndentationLevel:"),
+	BA("allowsKeyEquivalentWhenHidden",
+	   "setAllowsKeyEquivalentWhenHidden:"),
+	BA("allowsAutomaticKeyEquivalentLocalization",
+	   "setAllowsAutomaticKeyEquivalentLocalization:"),
+	BA("allowsAutomaticKeyEquivalentMirroring",
+	   "setAllowsAutomaticKeyEquivalentMirroring:"),
+	OA("badge", "setBadge:"),
+	OA("toolTip", "setToolTip:"),
+	IA("tag", "setTag:"),
+	OA("representedObject", "setRepresentedObject:"),
+	OA("onStateImage", "setOnStateImage:"),
+	OA("offStateImage", "setOffStateImage:"),
+	OA("mixedStateImage", "setMixedStateImage:"),
 };
 static struct AttrSel menu_attrs[7] = {
-	{ 'o', "font", "setFont:", 0, 0 },
-	{ 'f', "minimumWidth", "setMinimumWidth:", 0, 0 },
-	{ 'b', "showsStateColumn", "setShowsStateColumn:", 0, 0 },
-	{ 'b', "allowsContextMenuPlugIns", "setAllowsContextMenuPlugIns:", 0,
-	  0 },
-	{ 'i', "userInterfaceLayoutDirection",
-	  "setUserInterfaceLayoutDirection:", 0, 0 },
-	{ 'i', "presentationStyle", "setPresentationStyle:", 0, 0 },
-	{ 'i', "selectionMode", "setSelectionMode:", 0, 0 },
+	OA("font", "setFont:"),
+	FA("minimumWidth", "setMinimumWidth:"),
+	BA("showsStateColumn", "setShowsStateColumn:"),
+	BA("allowsContextMenuPlugIns", "setAllowsContextMenuPlugIns:"),
+	IA("userInterfaceLayoutDirection", "setUserInterfaceLayoutDirection:"),
+	IA("presentationStyle", "setPresentationStyle:"),
+	IA("selectionMode", "setSelectionMode:"),
 };
 static struct AttrCache item_rc[2], menu_rc[2];
 static id mkpopup(id, id);
@@ -119,7 +120,6 @@ unsync(int **f)
 {
 	**f = 0;
 }
-
 static void
 scnt(id m, long tot)
 {
@@ -133,7 +133,6 @@ scnt(id m, long tot)
 	while (tot >= 0 && (n = NI(m)) > tot)
 		MV1(m, "removeItemAtIndex:", long, n - 1);
 }
-
 static id
 allocc(id t, SEL s, void *z)
 {
@@ -141,7 +140,6 @@ allocc(id t, SEL s, void *z)
 	               void *, z);
 	return o ? (++live, o) : 0;
 }
-
 static void
 invoke(id p, SEL s, id sd)
 {
@@ -154,7 +152,6 @@ invoke(id p, SEL s, id sd)
 	    (i = MSG1(long, m, "indexOfItem:", id, o)) >= 0)
 		MV1(m, "performActionForItemAtIndex:", long, i);
 }
-
 static void
 perform(id m, SEL s, long i)
 {
@@ -167,14 +164,12 @@ perform(id m, SEL s, long i)
 	else
 		MSUPER1(void, m, C("NSMenu"), s, long, i);
 }
-
 static void
 ddisp(id m, SEL s)
 {
 	mak4_weak_ivar_set(m, ooff, 0);
 	MSUPER(void, m, C("NSMenu"), s), live--;
 }
-
 static void
 ddel(id p, SEL s)
 {
@@ -191,7 +186,6 @@ ddel(id p, SEL s)
 	mak4_assign(&st->disp, 0), mak4_assign(&st->src, 0);
 	MSUPER(void, p, C("NSObject"), s), live--;
 }
-
 static void
 akid(id p, id it, id src)
 {
@@ -209,11 +203,11 @@ cattrs(id d, id src, const struct AttrSel *a, size_t na,
 	Class cls = object_getClass(d);
 	uint32_t mask = 0;
 	size_t i;
-	if (rc[0].cls == cls) {
+	if (rc[0].cls == cls)
 		mask = rc[0].mask;
-	} else if (rc[1].cls == cls) {
+	else if (rc[1].cls == cls)
 		mask = rc[1].mask;
-	} else {
+	else {
 		for (i = 0; i < na; i++)
 			if (MSG1(BOOL, d, "respondsToSelector:", SEL,
 			         a[i].set))
@@ -236,7 +230,6 @@ cattrs(id d, id src, const struct AttrSel *a, size_t na,
 			CPY(BOOL, d, src, s, g);
 	}
 }
-
 static void
 sattrs(id p, id orig, id it)
 {
@@ -256,7 +249,6 @@ sattrs(id p, id orig, id it)
 	else
 		MV1(it, "setSubmenu:", id, 0);
 }
-
 static void
 syncsel(id p)
 {
@@ -265,7 +257,7 @@ syncsel(id p)
 	long i, n, dn;
 	if (!mak4_responds(st->disp, "setSelectedItems:"))
 		return;
-	ss = MID(st->src, "selectedItems");
+	ss = MID(st->src, "selectedItems"),
 	ds = MID(st->disp, "selectedItems");
 	if (!mak4_count(ss) && !mak4_count(ds))
 		return;
@@ -442,8 +434,8 @@ fwdm(id p, SEL s, id m)
 	struct State *st = ST(p);
 	id d;
 	(void)m;
-	if (s == s_menuWillOpen) {
-		if (st->lazy)
+	if (s == s_menuWillOpen || s == s_menuDidClose) {
+		if (s == s_menuWillOpen && st->lazy)
 			needsupd(p, s_menuNeedsUpdate, m);
 		st->prepared = 0;
 	}
@@ -549,6 +541,7 @@ ensure_cls(void)
 	s_numberOfItemsInMenu = S("numberOfItemsInMenu:");
 	s_updateItem = S("menu:updateItem:atIndex:shouldCancel:");
 	s_menuWillOpen = S("menuWillOpen:");
+	s_menuDidClose = S("menuDidClose:");
 	p = mak4_class_allocate(obj, "MAK4Popup_", &delcls);
 	d = mak4_class_allocate(menu, "MAK4PopupDisplay_", &dispcls);
 	if (!p || !d ||
@@ -569,8 +562,14 @@ ensure_cls(void)
 	class_addProtocol(p, pr), class_setWeakIvarLayout(d, wk);
 	objc_registerClassPair(p), objc_registerClassPair(d);
 	delcls = p, dispcls = d;
-	soff = ivar_getOffset(class_getInstanceVariable(p, "state"));
-	ooff = ivar_getOffset(class_getInstanceVariable(d, "owner"));
+	{
+		Class cs[2] = { p, d };
+		const struct mak4_ivar_desc ivs[2] = {
+			{ 0, "state", NULL, 0, NULL, &soff },
+			{ 1, "owner", NULL, 0, NULL, &ooff },
+		};
+		mak4_bind_ivars(cs, ivs, 2);
+	}
 	return 1;
 }
 
@@ -589,11 +588,10 @@ attach_obs(id p)
 			   id cur = mak4_weak_load(w);
 			   (void)note;
 			   if (cur && !ST(cur)->sync)
-				   syncpop(cur);
+				   ST(cur)->prepared = 0, syncpop(cur);
 			   mak4_rel(cur);
 			 }));
 }
-
 static id
 mkpopup_base(id src, id title, int lazy)
 {
@@ -610,13 +608,11 @@ mkpopup_base(id src, id title, int lazy)
 		MV1(sf, "setDelegate:", id, p);
 	return p;
 }
-
 static id
 mkpopup_lazy(id src)
 {
 	return mkpopup_base(src, MID(src, "title"), 1);
 }
-
 static void
 materialize(id p)
 {
@@ -626,21 +622,19 @@ materialize(id p)
 	st->lazy = 0;
 	mak4_assign(&st->items,
 	            MC("NSMapTable", "strongToStrongObjectsMapTable"));
-	st->self = mak4_weak_new(p);
-	if (!st->self)
+	if (!(st->self = mak4_weak_new(p)))
 		mak4_raise(NSMallocException, "Cannot create popup weak ref");
 	cattrs(st->disp, st->src, menu_attrs, 7, menu_rc);
 	mak4_assign(&st->kids, mak4_arr()), mak4_assign(&st->obs, mak4_arr());
 	attach_obs(p);
-	MV1(st->disp, "setDelegate:", id, 0);
-	MV1(st->disp, "setDelegate:", id, p);
+	MV1(st->disp, "setDelegate:", id, 0),
+		MV1(st->disp, "setDelegate:", id, p);
 }
 
 static id
 mkpopup(id src, id sn)
 {
-	id p = mkpopup_base(src, MID(sn, "title"), 0), sf, sel, its, it, o,
-	   sub;
+	id p = mkpopup_base(src, MID(sn, "title"), 0), sf, its, it, o, sub;
 	struct State *st;
 	long i, n;
 	if (!p)
@@ -650,23 +644,15 @@ mkpopup(id src, id sn)
 	            MC("NSMapTable", "strongToStrongObjectsMapTable"));
 	if (!(st->self = mak4_weak_new(p)))
 		return CFRelease(p), (id)0;
+	mak4_assign(&st->kids, mak4_arr()), mak4_assign(&st->obs, mak4_arr());
+	if (sn == src)
+		return syncpop(p), attach_obs(p), p;
 	cattrs(sf, sn, menu_attrs, 7, menu_rc);
-	sel = mak4_arr();
-	if (mak4_responds(sf, "setSelectedItems:")) {
-		its = MID(src, "selectedItems");
-		for (i = 0; i < (long)mak4_count(its); i++)
-			if ((n = MSG1(long, src, "indexOfItem:", id,
-			              mak4_at(its, (unsigned long)i))) >= 0 &&
-			    n < NI(sn))
-				mak4_add(sel, IT(sn, n));
-	}
 	its = MID(sn, "itemArray");
 	for (i = 0; i < (long)mak4_count(its); i++)
 		it = mak4_at(its, (unsigned long)i),
 		MV1(sn, "removeItem:", id, it), MV1(sf, "addItem:", id, it);
-	if (mak4_responds(sf, "setSelectedItems:"))
-		MV1(sf, "setSelectedItems:", id, sel);
-	mak4_assign(&st->kids, mak4_arr()), mak4_assign(&st->obs, mak4_arr());
+	syncsel(p);
 	n = NI(src) < NI(sf) ? NI(src) : NI(sf);
 	for (i = 0; i < n; i++) {
 		it = IT(sf, i), o = IT(src, i);
@@ -676,19 +662,16 @@ mkpopup(id src, id sn)
 	}
 	return attach_obs(p), p;
 }
-
 id
 mak4_popup_menu_create(id s, id sn)
 {
 	return s && sn && ensure_cls() ? mak4_ar(mkpopup(s, sn)) : 0;
 }
-
 id
 mak4_popup_menu_display(OBJ(NSObject) p)
 {
 	return p ? ST(p)->disp : 0;
 }
-
 static int
 menu_owns_sub(id m, id target, int depth)
 {
@@ -703,7 +686,6 @@ menu_owns_sub(id m, id target, int depth)
 			return 1;
 	return 0;
 }
-
 int
 mak4_popup_menu_owns(OBJ(NSObject) p, id src)
 {
@@ -719,7 +701,6 @@ mak4_popup_menu_owns(OBJ(NSObject) p, id src)
 			return 1;
 	return 0;
 }
-
 int
 mak4_popup_menu_clear(void)
 {
@@ -729,11 +710,10 @@ mak4_popup_menu_clear(void)
 		objc_disposeClassPair(dispcls);
 	if (delcls)
 		objc_disposeClassPair(delcls);
-	memset(item_rc, 0, sizeof(item_rc));
-	memset(menu_rc, 0, sizeof(menu_rc));
+	memset(item_rc, 0, sizeof(item_rc)),
+		memset(menu_rc, 0, sizeof(menu_rc));
 	return dispcls = delcls = Nil, soff = ooff = 0, 1;
 }
-
 CGFloat
 mak4_popup_menu_top_padding(id m)
 {
@@ -745,15 +725,22 @@ mak4_popup_menu_top_padding(id m)
 	               0 :
 	               5;
 }
-
+static id
+disp_owner(id m)
+{
+	return m && dispcls && object_getClass(m) == dispcls ?
+	               mak4_weak_ivar_get(m, ooff) :
+	               0;
+}
 void
 mak4_popup_menu_prepare(id m)
 {
-	id d;
+	id d, p = disp_owner(m);
 	long i, n;
-	if (!m)
+	int own;
+	if (!m || (p && ST(p)->prepared))
 		return;
-	d = MID(m, "delegate");
+	d = MID(m, "delegate"), own = p && d == p;
 	if (mak4_responds(d, "menuNeedsUpdate:")) {
 		MV1(d, "menuNeedsUpdate:", id, m);
 	} else if (mak4_responds(d, "numberOfItemsInMenu:") &&
@@ -764,84 +751,63 @@ mak4_popup_menu_prepare(id m)
 			          "menu:updateItem:atIndex:shouldCancel:", id,
 			          m, id, IT(m, i), long, i, BOOL, NO))
 				break;
+		if (own)
+			cattrs(m, ST(p)->src, menu_attrs, 7, menu_rc);
 	}
-	MV(m, "update");
+	if (!own)
+		MV(m, "update");
+	if (p)
+		ST(p)->prepared = 1;
 }
-
-CGPoint
-mak4_popup_menu_location(id m, CGFloat x, CGFloat edge, int top)
-{
-	CGFloat h = top ? 0 : MSG(CGSize, m, "size").height, pad, y;
-	id scs, sc = 0;
-	unsigned long i, n;
-	CGRect scr;
-	pad = mak4_popup_menu_top_padding(m);
-	y = popup_edge_top(edge, top, h, 0) - pad;
-	if (!top) {
-		scs = mak4_screens();
-		for (i = 0, n = mak4_count(scs); i < n; i++)
-			if (CGRectContainsPoint(mak4_frame(mak4_at(scs, i)),
-			                        CGPointMake(x, edge))) {
-				sc = mak4_at(scs, i);
-				break;
-			}
-		if (!sc)
-			sc = MC("NSScreen", "mainScreen");
-		if (sc) {
-			scr = mak4_frame(sc);
-			if (y + pad > CGRectGetMaxY(scr))
-				y = CGRectGetMaxY(scr) - pad;
-		}
-	}
-	return CGPointMake(x, y);
-}
-
 static id
-bot_screen(id w)
+screen_at(CGFloat x, CGFloat edge, id w)
 {
 	id scs = mak4_screens(), sc;
 	unsigned long i, n = mak4_count(scs);
-	CGPoint pt = CGPointMake(botpop.x, botpop.edge);
-	for (i = 0; i < n; i++) {
-		sc = mak4_at(scs, i);
-		if (CGRectContainsPoint(mak4_frame(sc), pt))
+	CGPoint pt = CGPointMake(x, edge);
+	for (i = 0; i < n; i++)
+		if (CGRectContainsPoint(mak4_frame((sc = mak4_at(scs, i))),
+		                        pt))
 			return sc;
-	}
-	if (w && (sc = MID(w, "screen")))
-		return sc;
-	return MC("NSScreen", "mainScreen");
+	return w && (sc = MID(w, "screen")) ? sc :
+	                                      MC("NSScreen", "mainScreen");
 }
-
+CGPoint
+mak4_popup_menu_location(id m, CGFloat x, CGFloat edge, int top)
+{
+	CGFloat h = top ? 0 : MSG(CGSize, m, "size").height,
+		pad = mak4_popup_menu_top_padding(m),
+		y = popup_edge_top(edge, top, h, 0) - pad;
+	id sc;
+	CGRect scr;
+	if (!top && (sc = screen_at(x, edge, 0)) &&
+	    (scr = mak4_frame(sc), y + pad > CGRectGetMaxY(scr)))
+		y = CGRectGetMaxY(scr) - pad;
+	return CGPointMake(x, y);
+}
 static int
 bot_is_root(id w)
 {
 	id impl;
-	if (!botpop.active || !botpop.menu || !biv_impl || !biv_par)
-		return 0;
-	if (object_getIvar(w, biv_par))
+	if (!botpop.active || !botpop.menu || !biv_impl || !biv_par ||
+	    object_getIvar(w, biv_par))
 		return 0;
 	impl = object_getIvar(w, biv_impl);
 	return impl && mak4_responds(impl, "menu") &&
 	       MID(impl, "menu") == botpop.menu;
 }
-
 static CGRect
 bot_rect(id w, CGRect r)
 {
 	id sc;
-	CGRect sf;
 	CGFloat maxh;
 	if (!bot_is_root(w))
 		return r;
-	sc = bot_screen(w);
-	if (sc) {
-		sf = mak4_frame(sc);
-		maxh = CGRectGetMaxY(sf) - botpop.edge;
-		if (maxh > 0 && r.size.height > maxh)
-			r.size.height = maxh;
-	}
-	r.origin.y = botpop.edge;
-	return r;
+	if ((sc = screen_at(botpop.x, botpop.edge, w)) &&
+	    (maxh = CGRectGetMaxY(mak4_frame(sc)) - botpop.edge) > 0 &&
+	    r.size.height > maxh)
+		r.size.height = maxh;
+	return r.origin.y = botpop.edge, r;
 }
 
 static CGRect
@@ -849,34 +815,26 @@ h_psafe(id s, SEL c, id scr)
 {
 	CGRect r = ((CGRect (*)(id, SEL, id))bhk[0].original)(s, c, scr), sf;
 	CGFloat maxy;
-	if (botpop.active && scr) {
-		sf = mak4_frame(scr);
-		if (botpop.edge > CGRectGetMinY(sf) &&
-		    botpop.edge < CGRectGetMaxY(sf) &&
-		    CGRectGetMinY(r) < botpop.edge) {
-			maxy = CGRectGetMaxY(r);
-			r.origin.y = botpop.edge;
-			r.size.height =
-				maxy > botpop.edge ? maxy - botpop.edge : 0;
-		}
-	}
+	if (botpop.active && scr &&
+	    (sf = mak4_frame(scr), botpop.edge > CGRectGetMinY(sf) &&
+	                                   botpop.edge < CGRectGetMaxY(sf) &&
+	                                   CGRectGetMinY(r) < botpop.edge))
+		maxy = CGRectGetMaxY(r), r.origin.y = botpop.edge,
+		r.size.height = maxy > botpop.edge ? maxy - botpop.edge : 0;
 	return r;
 }
-
 static void
 h_pframe(id s, SEL c, CGRect r, BOOL d, BOOL a)
 {
 	((void (*)(id, SEL, CGRect, BOOL, BOOL))bhk[1].original)(
 		s, c, bot_rect(s, r), d, a);
 }
-
 static void
 h_pupd(id s, SEL c, CGRect r, CGPoint off, BOOL a, id cb)
 {
 	((void (*)(id, SEL, CGRect, CGPoint, BOOL, id))bhk[2].original)(
 		s, c, bot_rect(s, r), off, a, cb);
 }
-
 static int
 bot_install(void)
 {
@@ -893,26 +851,21 @@ bot_install(void)
 		  "48B64@?68",
 		  0, 1, (IMP)h_pupd },
 	};
+	static const struct mak4_ivar_desc bi[2] = {
+		{ 0, "_impl", NULL, 0, &biv_impl, NULL },
+		{ 0, "_parentItem", NULL, 0, &biv_par, NULL },
+	};
 	Class pc;
 	if (bhk[0].method)
 		return 1;
-	if (!(pc = C("NSPopupMenuWindow")))
-		return 0;
-	biv_impl = class_getInstanceVariable(pc, "_impl");
-	biv_par = class_getInstanceVariable(pc, "_parentItem");
-	if (!biv_impl || !biv_par)
-		return 0;
-	return mak4_hook_table_install(bhk, bd, 3);
+	return (pc = C("NSPopupMenuWindow")) && mak4_bind_ivars(&pc, bi, 2) &&
+	       mak4_hook_table_install(bhk, bd, 3);
 }
-
 int
 mak4_popup_anchor_clear(void)
 {
-	if (botdepth)
-		return 0;
-	return mak4_hook_table_remove(bhk, 3);
+	return !botdepth && mak4_hook_table_remove(bhk, 3);
 }
-
 static void
 bot_pop_end(struct BotPop *prev)
 {
@@ -920,16 +873,19 @@ bot_pop_end(struct BotPop *prev)
 	if (botdepth)
 		botdepth--;
 }
-
 static void
 clear_prep(id *mp)
 {
-	id m = *mp, p;
-	if (m && dispcls && object_getClass(m) == dispcls &&
-	    (p = mak4_weak_ivar_get(m, ooff)))
+	id p = disp_owner(*mp);
+	if (p)
 		ST(p)->prepared = 0;
 }
-
+static int
+pop_at(id m, CGPoint loc)
+{
+	return MSG3(BOOL, m, "popUpMenuPositioningItem:atLocation:inView:", id,
+	            0, CGPoint, loc, id, 0) != 0;
+}
 int
 mak4_popup_menu_present(id m, CGFloat x, CGFloat edge, int top)
 {
@@ -937,25 +893,20 @@ mak4_popup_menu_present(id m, CGFloat x, CGFloat edge, int top)
 	id p, pm __attribute__((cleanup(clear_prep))) = 0;
 	if (!m)
 		return 0;
-	mak4_popup_menu_prepare(m);
+	if (!(p = disp_owner(m)) || !ST(p)->prepared)
+		mak4_popup_menu_prepare(m);
 	loc = mak4_popup_menu_location(m, x, edge, top);
-	if (dispcls && object_getClass(m) == dispcls &&
-	    (p = mak4_weak_ivar_get(m, ooff)))
+	if (p)
 		ST(p)->prepared = 1, pm = m;
 	if (!top) {
 		struct BotPop prev __attribute__((cleanup(bot_pop_end))) =
 			botpop;
-		bot_install();
-		botdepth++;
-		botpop = (struct BotPop){ m, x, edge, 1 };
-		return MSG3(BOOL, m,
-		            "popUpMenuPositioningItem:atLocation:inView:", id,
-		            0, CGPoint, loc, id, 0) != 0;
+		bot_install(), botdepth++,
+			botpop = (struct BotPop){ m, x, edge, 1 };
+		return pop_at(m, loc);
 	}
-	return MSG3(BOOL, m, "popUpMenuPositioningItem:atLocation:inView:", id,
-	            0, CGPoint, loc, id, 0) != 0;
+	return pop_at(m, loc);
 }
-
 void
 mak4_popup_hold_end(int early)
 {
@@ -963,15 +914,13 @@ mak4_popup_hold_end(int early)
 	CFIndex i, n;
 	if (early && hst.holding)
 		hst.early++;
-	hst.holding = 0, hwins = NULL;
-	if (!pd)
+	if (hst.holding = 0, hwins = NULL, !pd)
 		return;
 	for (i = 0, n = CFArrayGetCount(pd); i < n; i++)
 		((void (*)(id, SEL))chook.original)(
 			(id)CFArrayGetValueAtIndex(pd, i), S("close"));
 	CFRelease(pd);
 }
-
 static void
 hclose(id w, SEL s)
 {
@@ -980,7 +929,6 @@ hclose(id w, SEL s)
 	else
 		((void (*)(id, SEL))chook.original)(w, s);
 }
-
 static void
 hvis(id w, SEL s, BOOL v)
 {
@@ -990,7 +938,6 @@ hvis(id w, SEL s, BOOL v)
 	    !CFArrayContainsValue(hwins, CFRangeMake(0, n), w))
 		hst.shown++, mak4_popup_hold_end(0);
 }
-
 int
 mak4_popup_hold_begin(Class pop)
 {
@@ -1015,16 +962,14 @@ mak4_popup_hold_begin(Class pop)
 	hwins = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	return hst.holding = 1, hst.switches++, 1;
 }
-
 int
 mak4_popup_hold_remove(void)
 {
 	mak4_popup_hold_end(0);
-	if (!(mak4_hook_remove(&chook) & mak4_hook_remove(&vhook)))
-		return 0;
-	return holdcls = Nil, 1;
+	return (mak4_hook_remove(&chook) & mak4_hook_remove(&vhook)) ?
+	               (holdcls = Nil, 1) :
+	               0;
 }
-
 struct Mak4PopupHold
 mak4_popup_hold_status(void)
 {

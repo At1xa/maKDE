@@ -78,7 +78,8 @@ static const char hnames[] =
 	"renderCommandEncoderWithDescriptor:\0setRenderPipelineState:\0"
 	"setViewport:\0setVertexBytes:length:atIndex:\0"
 	"setFragmentBytes:length:atIndex:\0setFragmentTexture:atIndex:\0"
-	"drawPrimitives:vertexStart:vertexCount:\0endEncoding\0";
+	"drawPrimitives:vertexStart:vertexCount:\0endEncoding\0device\0"
+	"pixelFormat\0commandQueue\0status\0";
 static const char qnames[] =
 	"__ZNK2CA3OGL18GaussianBlurFilter6renderEPKNS_6Render6FilterEPKNS0_"
 	"5LayerERNS0_7ContextEfPPNS0_7SurfaceEPfS8_bPKNS_11ColorMatrixEPKNS"
@@ -147,7 +148,7 @@ struct Lvl {
 	void *q;
 	U fmt;
 	int w, h, it;
-	id tex[4], rp[4], drp;
+	id tex[4], rp[4], rp_att[4], drp, drp_att;
 };
 static struct {
 	id dev, pso[3];
@@ -159,13 +160,13 @@ static struct {
 	int str;
 } ns[16];
 static struct Lvl lc[4];
-static SEL hs[16];
+static SEL hs[20];
 static dispatch_once_t qonce;
 static uintptr_t qa[17], rsite[5];
 static int resolved, mode, keyok, dfd = -1, rstop, pend, trace_enabled;
 static struct Mak4KawaseSettings cfg = { 15, 1000, 5, 1000, 1000 };
 static struct {
-	unsigned rn, sf, mk, bl, drd, fb, lv, gr, dr;
+	unsigned rn, sf, mk, bl, drd, fb, lv, gr, dr, dir_rej[9];
 } st;
 static void (*flush_fn)(void *), (*stop_fn)(void *);
 static double (*float_fn)(void *, unsigned, double);
@@ -304,7 +305,7 @@ qinit(void *u)
 			return;
 	}
 	pthread_key_create(&lockey, 0) ? abort() : (void)0;
-	for (k = 0, qp = hnames; k < 16; k++, qp += strlen(qp) + 1)
+	for (k = 0, qp = hnames; k < 20; k++, qp += strlen(qp) + 1)
 		hs[k] = sel_registerName(qp);
 	memcpy(qa, qs, sizeof(qa)), qa[10] += 16, qa[11] += 16,
 		keyok = resolved = 1;
@@ -324,8 +325,9 @@ static void
 cleantex(struct Lvl *s, int n)
 {
 	while (n > 0)
-		n--, mak4_rel(s->tex[n]), mak4_rel(s->rp[n]);
-	mak4_rel(s->drp);
+		n--, mak4_rel(s->tex[n]), mak4_rel(s->rp_att[n]),
+			mak4_rel(s->rp[n]);
+	mak4_rel(s->drp_att), mak4_rel(s->drp);
 }
 static void
 purge_lc(void)
@@ -425,12 +427,12 @@ get_pso(id dv, U fmt, int lim)
 }
 static void
 pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
-     const float *uo, id rp, id to, int tx, int ty, const int *ts, float off,
-     const struct Colour *col, id nt, U la)
+     const float *uo, id rp, id a, id to, int tx, int ty, const int *ts,
+     float off, const struct Colour *col, id nt, U la)
 {
 	float ub[8], hx, hy;
 	const float *u = uo;
-	id a = H1(id, H0(id, rp, 1), 2, U, 0), e;
+	id e;
 	if (!u) {
 		hx = .5f / fw, hy = .5f / fh;
 		ub[0] = hx, ub[1] = hy, ub[2] = off, ub[3] = 0;
@@ -490,7 +492,7 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 	x1 = MN(MN(b[0] + b[2], d[0] + d[2]), b[0] + td[0]);
 	y1 = MN(MN(b[1] + b[3], d[1] + d[3]), b[1] + td[1]);
 	lw = MX(1, (int)lround((w = x1 - x0) / rat));
-	lh = MX(1, (int)lround((h = y1 - y0) / rat)), dv = MID(sr, "device");
+	lh = MX(1, (int)lround((h = y1 - y0) / rat)), dv = H0(id, sr, 16);
 	if ((l->rf = x1 <= x0 || y1 <= y0  ? "outside destination" :
 	             !(bf = FO(cx, 0xf58)) ? "no command buffer" :
 	                                     0))
@@ -516,30 +518,41 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 			q[2] > 0 && q[3] > 0 ? (memcpy(c, q, 16), 0) :
 					       (c[2] = c[3] = 1);
 	dtex = can_dir ? FO(ds, 0xb0) : 0;
-	if (dtex &&
-	    (*(const uint32_t *)((const char *)ds + 0x98) & 0x3eu) == 0 &&
-	    (*(const uint16_t *)((const char *)ds + 0x12c) & 0x300u) == 0 &&
-	    (*(const uint16_t *)((const char *)ds + 0x12c) & 0xfu) == 1) {
-		TD(dtex, dtd);
-		tx = c[0] - d[0], ty = c[1] - d[1];
-		if (tx >= 0 && ty >= 0 && tx + c[2] <= dtd[0] &&
-		    ty + c[3] <= dtd[1])
-			direct = 1;
+	if (can_dir) {
+		if (!dtex)
+			ADD(st.dir_rej[4], 1);
+		else if ((*(const uint32_t *)((const char *)ds + 0x98) &
+		          0x3eu) != 0)
+			ADD(st.dir_rej[5], 1);
+		else if ((*(const uint16_t *)((const char *)ds + 0x12c) &
+		          0x300u) != 0 ||
+		         (*(const uint16_t *)((const char *)ds + 0x12c) &
+		          0xfu) != 1)
+			ADD(st.dir_rej[6], 1);
+		else {
+			TD(dtex, dtd);
+			tx = c[0] - d[0], ty = c[1] - d[1];
+			if (tx >= 0 && ty >= 0 && tx + c[2] <= dtd[0] &&
+			    ty + c[3] <= dtd[1])
+				direct = 1;
+			else
+				ADD(st.dir_rej[7], 1);
+		}
 	}
 	LK(llk);
 	if (direct) {
-		fmt = MSG(U, sr, "pixelFormat");
-		dfmt = MSG(U, dtex, "pixelFormat");
+		fmt = H0(U, sr, 17);
+		dfmt = H0(U, dtex, 17);
 		LK(glk);
 		pso = get_pso(dv, fmt, lim);
 		lpso = pso ? (dfmt == fmt ? pso : get_pso(dv, dfmt, lim)) : 0;
 		if (!pso || !lpso)
-			UL(glk), direct = 0;
+			ADD(st.dir_rej[8], 1), UL(glk), direct = 0;
 	}
 	if (!direct) {
 		out = create_fn(cx, 1, oc, fl, 0),
 		tg = out ? FO(out, 0xb0) : 0;
-		fmt = dfmt = tg ? MSG(U, tg, "pixelFormat") : 0;
+		fmt = dfmt = tg ? H0(U, tg, 17) : 0;
 		if (tg)
 			TD(tg, d2);
 		LK(glk);
@@ -550,7 +563,7 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		tg = dtex;
 	if (it > 4)
 		goto fail_ul;
-	cq = (void *)MID(bf, "commandQueue"), rw = (lw + 63) & ~63,
+	cq = (void *)H0(id, bf, 18), rw = (lw + 63) & ~63,
 	rh = (lh + 63) & ~63;
 	for (ix = 0; ix < nlc; ix++)
 		if (lp = &lc[ix], lp->q == cq && lp->fmt == fmt &&
@@ -564,8 +577,8 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 			old = old == (size_t)-1 ? ix : old, onq++;
 	if (nlc == 4 && !onq)
 		goto fail_ul;
-	ADD(st.lv, 1),
-		lv0 = (struct Lvl){ cq, fmt, rw, rh, it, { 0 }, { 0 }, 0 };
+	ADD(st.lv, 1), lv0 = (struct Lvl){ cq,    fmt,   rw,    rh, it,
+	                                   { 0 }, { 0 }, { 0 }, 0,  0 };
 	for (k = 1; k <= it; k++) {
 		id a0;
 		if (!(lv0.tex[k - 1] = newtex(dv, fmt, (U)(rw >> k),
@@ -573,12 +586,14 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		    !(lv0.rp[k - 1] = MC("MTLRenderPassDescriptor", "new")))
 			goto fail_tx;
 		a0 = H1(id, H0(id, lv0.rp[k - 1], 1), 2, U, 0);
+		lv0.rp_att[k - 1] = a0 ? (id)CFRetain(a0) : 0;
 		H1(void, a0, 5, id, lv0.tex[k - 1]), H1(void, a0, 7, U, 1);
 	}
 	if (!(lv0.drp = MC("MTLRenderPassDescriptor", "new")))
 		goto fail_tx;
 	{
 		id a0 = H1(id, H0(id, lv0.drp, 1), 2, U, 0);
+		lv0.drp_att = a0 ? (id)CFRetain(a0) : 0;
 		H1(void, a0, 7, U, 1);
 		MV1(a0, "setClearColor:", MClr, ((MClr){ 0, 0, 0, 0 }));
 	}
@@ -633,7 +648,7 @@ got_lv:
 			cl.m[j * 4 + k] =
 				vv * cd * ((1 - sv) * lm[j] + (k == j) * sv);
 	flush_fn(cx), stop_fn(cx), bf = FO(cx, 0xf58);
-	if (!bf || MSG(U, bf, "status") > 1 || buf_busy(bf))
+	if (!bf || H0(U, bf, 19) > 1 || buf_busy(bf))
 		return UL(llk), out ? rel_fn(cx, out) : (void)0,
 		       l->rf = "busy command buffer", (void *)0;
 	for (i = 0; i <= it; i++)
@@ -655,8 +670,8 @@ got_lv:
 	u0[0] = .5f * w / ((float)lw * sw), u0[1] = .5f * h / ((float)lh * sh);
 	u0[2] = off, u0[3] = 0;
 	u0[4] = cl.lo[0], u0[5] = cl.lo[1], u0[6] = cl.hi[0], u0[7] = cl.hi[1];
-	pass(bf, pso[0], sr, td[0], td[1], r, 0, u0, lv0.rp[0], 0, bx[0],
-	     bx[1], bx + 2, off, 0, 0, 0);
+	pass(bf, pso[0], sr, td[0], td[1], r, 0, u0, lv0.rp[0], lv0.rp_att[0],
+	     0, bx[0], bx[1], bx + 2, off, 0, 0, 0);
 	for (i = 1; i < 2 * it - 1; i++)
 		k = i < it ? i : 2 * it - i, j = i < it ? k + 1 : k - 1,
 		bx = i < it ? dq[j] : uq[j], fw = rw >> k, fh = rh >> k,
@@ -666,7 +681,8 @@ got_lv:
 		r[2] = sw0 * ((float)bx[2] / sz[j][0]),
 		r[3] = sh0 * ((float)bx[3] / sz[j][1]),
 		pass(bf, pso[i >= it], lv0.tex[k - 1], fw, fh, r, sz[k], 0,
-		     lv0.rp[j - 1], 0, bx[0], bx[1], bx + 2, off, 0, 0, 0);
+		     lv0.rp[j - 1], lv0.rp_att[j - 1], 0, bx[0], bx[1], bx + 2,
+		     off, 0, 0, 0);
 	if (direct) {
 		df = (uint32_t *)((char *)ds + 0x98), f = *df;
 		if (tx == 0 && ty == 0 && c[2] == dtd[0] && c[3] == dtd[1])
@@ -683,9 +699,9 @@ got_lv:
 			      sh0 = (float)sz[1][1] / fh;
 	r[0] = sw0 * (c[0] - x0) / w, r[1] = sh0 * (c[1] - y0) / h;
 	r[2] = sw0 * c[2] / w, r[3] = sh0 * c[3] / h;
-	pass(bf, lpso[2], lv0.tex[0], fw, fh, r, sz[1], 0, lv0.drp, tg,
-	     direct ? tx : c[0] - x0, direct ? ty : c[1] - y0, c + 2, off, &cl,
-	     nt, la);
+	pass(bf, lpso[2], lv0.tex[0], fw, fh, r, sz[1], 0, lv0.drp,
+	     lv0.drp_att, tg, direct ? tx : c[0] - x0, direct ? ty : c[1] - y0,
+	     c + 2, off, &cl, nt, la);
 	if (direct) {
 		*df = (*df & ~0x20000000u) | 0xc0000000u;
 		memcpy(&m0, (char *)cx + 0x631, 2);
@@ -748,16 +764,24 @@ mak4_kawase_blur(uint64_t *r)
 	memcpy(&fmt, (char *)ps + 0x64, 4);
 	fl = ((uint32_t)(l->pm[0x58] & 4) << 15 ^ 0x20000) | ex | (fmt & 0x30);
 	memset(l->cm, 0, sizeof(l->cm));
-	st0 = FP(cx, 0x10);
-	can_dir = (*(const float *)((const char *)r + 80) ==
-	           *(const float *)((const char *)r + 96)) &&
-	          st0 && FLD(st0, 8) == 0x3c003c003c003c00ULL &&
-	          !FLD(r[2], 0x20);
-	if (!l->rf)
+	st0 = FP(cx, 0x10), can_dir = 0;
+	if (!l->rf) {
+		if (*(const float *)((const char *)r + 80) !=
+		    *(const float *)((const char *)r + 96))
+			ADD(st.dir_rej[0], 1);
+		else if (!st0 || FLD(st0, 8) != 0x3c003c003c003c00ULL)
+			ADD(st.dir_rej[1], 1);
+		else if (FLD(r[2], 0x10))
+			ADD(st.dir_rej[2], 1);
+		else if (FLD(r[2], 0x20))
+			ADD(st.dir_rej[3], 1);
+		else
+			can_dir = 1;
 		pool = objc_autoreleasePoolPush(),
 		out = blur(l, cx, ps, td, rat, fl, half_res, can_dir,
 		           &did_dir),
 		objc_autoreleasePoolPop(pool);
+	}
 	ok = did_dir || out != 0;
 	if (L(trace_enabled)) {
 		LK(slk), snprintf(calls[nc], 160, bf,
@@ -883,7 +907,8 @@ mak4_kawase_report(FILE *out)
 		"blur_surface call(s), %u marked, %u with KWin's passes (%u "
 		"direct), %u left to QuartzCore, %u blur pyramid(s) "
 		"allocated, %u damage rect(s) grown to KWin's reach; %u panel "
-		"backdrop filter(s) dropped; settings: BlurStrength %d, "
+		"backdrop filter(s) dropped; dir_rej=%u,%u,%u,%u,%u,%u,%u,%u,"
+		"%u; settings: BlurStrength %d, "
 		"Saturation %d, NoiseStrength %d, Contrast %d, Intensity "
 		"%d.\n";
 	static const char *em[2] = {
@@ -901,7 +926,10 @@ mak4_kawase_report(FILE *out)
 	fprintf(out, fmt, ms[m],
 	        orig ? " (QuartzCore's original instructions)" : "", L(st.rn),
 	        L(st.sf), L(st.mk), L(st.bl), L(st.drd), L(st.fb), L(st.lv),
-	        L(st.gr), L(st.dr), L(cfg.strength), L(cfg.saturation),
+	        L(st.gr), L(st.dr), L(st.dir_rej[0]), L(st.dir_rej[1]),
+	        L(st.dir_rej[2]), L(st.dir_rej[3]), L(st.dir_rej[4]),
+	        L(st.dir_rej[5]), L(st.dir_rej[6]), L(st.dir_rej[7]),
+	        L(st.dir_rej[8]), L(cfg.strength), L(cfg.saturation),
 	        L(cfg.noise), L(cfg.contrast), L(cfg.intensity));
 }
 static void
