@@ -174,11 +174,11 @@ load_b(int all)
 	char d[PM] = "", lg[PM], *o, *ln, *sv = 0, *tp;
 	size_t i;
 	int s;
-	I(mak4_backups_dir(rt, d, PM), col_b(d, 0));
-	I(SN(lg, "%s/backups", rt) < PM && !EQ(lg, d), col_b(lg, 0));
-	if (all)
+	if (all) {
+		I(mak4_backups_dir(rt, d, PM), col_b(d, 0));
+		I(SN(lg, "%s/backups", rt) < PM && !EQ(lg, d), col_b(lg, 0));
 		col_b(st, 0);
-	else
+	} else
 		for (i = 0; i < ne; i++)
 			col_b(es[i].dr, 1);
 	if (!nb)

@@ -77,14 +77,12 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
         struct rent *e)
 {
 	const char *m = sp[1], *l, *op, *nx, *a;
-	char *t, *o = 0, *rs = 0, *p, *q, *u, fp[PATH_MAX], w[64], nb[33],
-		 pb[4096];
+	char *t, *o = 0, *rs = 0, *p, *q, *u, fp[PATH_MAX], w[64], nb[33];
 	struct proc_bsdinfo bi;
-	struct kinfo_proc *ls;
 	time_t tm;
 	ULL v;
-	size_t n, k;
-	int i, rc, sk, ok, bp, ch[4], cp, id;
+	size_t n;
+	int i, rc, sk, ok, bp, ch[4], id;
 	e->lb = sp[0], W(!S(m, "-"), (o = RF(""), rs = RF(".rc")));
 	e->o = o ? o : (pr && pr->o ? copy_string(pr->o) : 0);
 	rc = rs ? atoi(rs) : 0, free(rs);
@@ -128,13 +126,7 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 			  bp = ch[0]);
 			W(ok, AP(e, bp, sp[i], 1));
 		} else if (S(a, "exe") && i + 2 < ns) {
-			ls = mak4_processes(&n), bp = 0;
-			LP(k, n, cp = ls[k].kp_proc.p_pid;
-			   W(cp > 0 && (!bp || cp < bp) &&
-			             mak4_proc_path(cp, pb, 4096) &&
-			             S(pb, sp[i + 1]),
-			     bp = cp));
-			free(ls), AP(e, bp, sp[i + 2], 1), i += 2;
+			AP(e, mak4_exe_pid(sp[i + 1]), sp[i + 2], 1), i += 2;
 		}
 	}
 	o = e->o, e->s = !o ? (pr ? pr->s : !e->k * 2) : !SS(o, "PASS:");

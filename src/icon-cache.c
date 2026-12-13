@@ -59,8 +59,10 @@
                  64 &&                                                      \
          !memcmp(xt, (a), 64))
 #define DTXT(o) ((o) ? mak4_utf8(MID((o), "description")) : "")
-#define FURL(p) MSG1(id, icls("NSURL"), "fileURLWithPath:", id, STR(p))
-#define NICON(a, s) MSG1(id, MID(icls("ISIcon"), "alloc"), (s), id, (a))
+#define FURL(p) furl(p)
+#define NICON(a, s)              \
+        (ensure_icon_services(), \
+         MSG1(id, MID(icls("ISIcon"), "alloc"), (s), id, (a)))
 #define DIE(x, ...) I((x), die(__VA_ARGS__))
 #define SUP(o, s) DIE(!(o) || !mak4_responds((o), (s)), "missing API: %s", (s))
 #define GR(p, n, c)                                                   \
@@ -124,6 +126,7 @@ struct bctx {
 };
 static pthread_mutex_t clk = PTHREAD_MUTEX_INITIALIZER;
 static struct vec clm;
+static int is_loaded, ak_loaded;
 static int errf(char *, size_t, const char *, ...)
 	__attribute__((format(printf, 3, 4)));
 static int
@@ -134,11 +137,39 @@ errf(char *e, size_t c, const char *f, ...)
 	va_start(ap, f), vsnprintf(e && c ? e : b, e && c ? c : ESZ, f, ap);
 	return va_end(ap), e ? -1 : (die("%s", b), -1);
 }
+static void
+ensure_icon_services(void)
+{
+	if (is_loaded)
+		return;
+	DIE(!dlopen("/System/Library/PrivateFrameworks/IconServices.framework/"
+	            "IconServices",
+	            RTLD_LAZY),
+	    "load IconServices failed");
+	is_loaded = 1;
+}
+static void
+ensure_appkit(void)
+{
+	if (ak_loaded)
+		return;
+	dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",
+	       RTLD_LAZY);
+	ak_loaded = 1;
+}
 static id
 icls(const char *n)
 {
-	id c = CLS(n);
+	id c;
+	ensure_icon_services();
+	c = CLS(n);
 	return DIE(!c, "missing class: %s", n), c;
+}
+static id
+furl(const char *p)
+{
+	id c = icls("NSURL");
+	return MSG1(id, c, "fileURLWithPath:", id, STR(p));
 }
 static void
 add_v(struct vec *d, const struct vec *s)
@@ -285,8 +316,21 @@ mak4_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
 static int
 fsha(const char *p, char s[65], char *e, size_t c)
 {
+	char gz[PM];
+	struct stat st;
+	size_t sl = strlen(p);
+	int gze = sl >= 3 && EQ(p + sl - 3, ".gz");
 	Bytes b;
-	return RD(p, &b, e, c) < 0 ? -1 : (SHA(b.data, b.len, s), BF(&b), 0);
+	if (gze || (brole(p) && !ST(p) && SN(gz, "%s.gz", p) < PM && ST(gz)))
+		return RD(p, &b, e, c) < 0 ?
+		               -1 :
+		               (SHA(b.data, b.len, s), BF(&b), 0);
+	RET(stat(p, &st) < 0, "open %s", p);
+	RET(st.st_size < 0 || (uint64_t)st.st_size > (32u << 20),
+	    "bad size: %s", p);
+	return mak4_file_digest(p, MAK4_SHA256, s) < 0 ?
+	               errf(e, c, "read %s", p) :
+	               0;
 }
 static void
 read_excl(const char *d, struct vec *v)
@@ -384,12 +428,14 @@ idx_rw(struct cidx *o, int fr)
 	const char *p, *nl, *ld, *bm;
 	char dig[256] = "", ln[1024];
 	size_t i, l;
+	void *pl;
 	if (fr) {
 		for (i = 0; i < o->n; i++)
 			free(o->v[i].dig), vfree(&o->v[i].nms);
 		return free(o->v), (void)memset(o, 0, sizeof(*o));
 	}
 	memset(o, 0, sizeof(*o));
+	pl = objc_autoreleasePoolPush();
 	p = DTXT(MID(icls("ISIconCache"), "defaultIconCache"));
 	while (*p) {
 		nl = strchr(p, '\n'), l = nl ? (size_t)(nl - p) : strlen(p);
@@ -404,6 +450,7 @@ idx_rw(struct cidx *o, int fr)
 			I(*dig && (bm = strstr(ln, "Bitmap filename: ")),
 			  VA(idx_get(o, dig, 1), bm + 17));
 	}
+	objc_autoreleasePoolPop(pl);
 }
 static id
 gen_img(id ic, int sz, double sc, int app, int sel, long bg, id *dout)
@@ -571,6 +618,9 @@ app_path(const char *arg, int req, char *o, size_t c)
 	id f;
 	*o = 0;
 	if (!ST(arg)) {
+		if (!*arg || *arg == '/')
+			return DIE(req, "app not found: %s", arg);
+		ensure_appkit();
 		f = MSG1(id, mak4_ws(),
 		         "URLForApplicationWithBundleIdentifier:", id,
 		         STR(arg));
@@ -634,7 +684,8 @@ target_names(const char *t, int w, struct cidx *x, struct vec *o)
 		         (add_v(o, idx_get(x, DTXT(MID(ic, "digest")), 0)),
 		          MV(ic, "release"))),
 		       SV(o);
-	ic = target_icon(t, 1), cache_names(ic, w, bgs, 2, o),
+	ic = target_icon(t, 1);
+	cache_names(ic, w > 0, bgs, (size_t)(w ? w : 1), o);
 	MV(ic, "release");
 }
 static int
@@ -885,7 +936,7 @@ edit_bak(const char *d, const struct vec *drop, int warm, struct cidx *x)
 			fprintf(f, "%s\n", drop->v[i]);
 		DIE(ferror(f) || fclose(f), "write %s", p);
 	} else {
-		read_excl(d, &ex), target_names(in.tgt, warm, x, &tn);
+		read_excl(d, &ex), target_names(in.tgt, warm ? 2 : 0, x, &tn);
 		for (i = 0; i < tn.n; i++)
 			I(!VH(&kp, tn.v[i]) && !VH(&ex, tn.v[i]),
 			  VA(&nms, tn.v[i]));
@@ -961,7 +1012,7 @@ verify_size(const char *d, int md)
 	}
 	for (read_recs(d, &rs, 0, 0), i = 0; i < rs.n; i++) {
 		const struct rec *r = &rs.v[i];
-		md == 1 ? (void)SN(p, "%s/replacement/%s", d, r->nm) :
+		md == 1 ? DIE(RP(p, d, r->nm), "path too long") :
 			  JP(p, STORE, r->nm);
 		RD0(p, &nw);
 		if (md == 2) {
@@ -1147,7 +1198,6 @@ run_batch(struct bctx *b, int n, int par)
 int
 mak4_icon_main(int argc, char **argv, int is_app)
 {
-	static const long bg0 = 0;
 	struct {
 		char *t, dig[256];
 	} *dg = 0;
@@ -1168,11 +1218,6 @@ mak4_icon_main(int argc, char **argv, int is_app)
 	long rsz = 256;
 	id ic, im;
 	CGImageRef cg;
-	DIE(!dlopen("/System/Library/PrivateFrameworks/IconServices.framework/"
-	            "IconServices",
-	            RTLD_NOW),
-	    "load IconServices failed");
-	dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW);
 	pl = objc_autoreleasePoolPush();
 	if (EQ(cmd, "update") && argc == 3)
 		NP(argv[2], p), st = edit_bak(p, 0, 1, 0) ? 0 : 3;
@@ -1201,34 +1246,31 @@ mak4_icon_main(int argc, char **argv, int is_app)
 	                                         (argc >= 4 && argc <= 6))) {
 		sz = argc >= 6 ? argv[5] : "large";
 		as = is_app && !(argc == 6 && EQ(sz, "match"));
-		is_app ? (app_path(argv[2], 1, p, PM), NP(argv[3], in.img),
-		          NP(argv[4], out),
-		          (void)SN(in.mode, "%s", as ? sz : "match"),
-		          (void)SN(in.tgt, as ? "%s" : "app:%s", p)) :
-			 ((void)SN(in.mode, "%s",
-			           argc >= 5 ? argv[4] : "match"),
-			  NP(argv[2], in.img), NP(argv[3], out),
-			  (void)SN(in.tgt, "%s",
-			           argc == 6 ? argv[5] : "folder"));
+		if (is_app) {
+			app_path(argv[2], 1, p, PM);
+			NP(argv[3], in.img), NP(argv[4], out);
+			SN(in.mode, "%s", as ? sz : "match");
+			SN(in.tgt, as ? "%s" : "app:%s", p);
+		} else {
+			SN(in.mode, "%s", argc >= 5 ? argv[4] : "match");
+			NP(argv[2], in.img), NP(argv[3], out);
+			SN(in.tgt, "%s", argc == 6 ? argv[5] : "folder");
+		}
 		DIE(as ? (!EQ(sz, "small") && !EQ(sz, "large")) :
 		         (!EQ(in.mode, "match") && !EQ(in.mode, "canvas")),
 		    "invalid fit/size mode");
 		DIE(ST(out), "backup exists: %s", out);
-		as ? (ic = NICON(FURL(p), "initWithURL:"),
-		      cache_names(ic, 1, &bg0, 1, &nms), MV(ic, "release")) :
-		     target_names(in.tgt, 1, 0, &nms);
+		target_names(as ? (SN(p2, "app:%s", p), p2) : in.tgt,
+		             as ? 1 : 2, 0, &nms);
 		DIE(!nms.n, "no icon cache entries for %s", in.tgt);
 		write_plan(out, &in, &nms, &ls, &ll, argc == 7 ? argv[6] : "");
 		recs_free(&ls), vfree(&ll);
 	} else if ((is_app && (EQ(cmd, "reset-list") || EQ(cmd, "inspect")) &&
 	            argc == 3) ||
 	           (!is_app && EQ(cmd, "inspect") && argc <= 3)) {
-		is_app ? (app_path(argv[2], 1, p, PM),
-		          ic = NICON(FURL(p), "initWithURL:"),
-		          cache_names(ic, 0, &bg0, 1, &nms),
-		          MV(ic, "release")) :
-			 target_names(argc == 3 ? argv[2] : "folder", 1, 0,
-			              &nms);
+		target_names(is_app ? (SN(p, "app:%s", argv[2]), p) :
+		                      (argc == 3 ? argv[2] : "folder"),
+		             is_app ? 0 : 2, 0, &nms);
 		for (i = 0; i < nms.n; i++) {
 			CT(is_app &&
 			   printf("%s%s%s\n", *cmd == 'i' ? STORE : "",
@@ -1265,11 +1307,10 @@ mak4_icon_main(int argc, char **argv, int is_app)
 		   DIE(!*argv[3] || !end || *end || errno == ERANGE ||
 		               rsz <= 0 || rsz > INT_MAX,
 		       "bad size")));
-		is_app ? (app_path(argv[2], 1, p, PM), NP(argv[3], out),
-		          ic = NICON(FURL(p), "initWithURL:"), SUP(ic, SGEN)) :
+		is_app ? (SN(p, "app:%s", argv[2]), NP(argv[3], out)) :
 			 (NP(argv[2], out),
-			  (void)(ic = target_icon(
-					 argc == 5 ? argv[4] : "folder", 1)));
+			  (void)SN(p, "%s", argc == 5 ? argv[4] : "folder"));
+		ic = target_icon(p, 1), SUP(ic, SGEN);
 		im = gen_img(ic, (int)rsz, 1., 0, 0, 0, 0);
 		DIE(!(cg = im ? MSG(CGImageRef, im, "CGImage") : 0), "render");
 		ok = !mak4_image_write_png(cg, out), MV(ic, "release");
@@ -1290,6 +1331,7 @@ mak4_icon_main(int argc, char **argv, int is_app)
 		sts = ecalloc((size_t)n, sizeof(*sts));
 		bc.kind = 3, bc.live = lv, bc.st = sts;
 		for (k = 2; k < argc; k++) {
+			void *ipl = objc_autoreleasePoolPush();
 			*out = 0, JP(p, argv[k], "fit.txt"),
 			JP(p2, argv[k], "app.txt");
 			ST(p)  ? I(!read_fit(argv[k], &in, 0),
@@ -1298,23 +1340,27 @@ mak4_icon_main(int argc, char **argv, int is_app)
 			            SN(out, "app:%s", ln)),
 			          free(ln)) :
 				 (void)0;
-			CT(!*out);
-			for (i = 0; i < nd && !EQ(dg[i].t, out); i++)
-				;
-			I(i == nd, (ic = target_icon(out, 0), GR(dg, nd, dc),
-			            dg[nd].t = copy_string(out),
-			            SN(dg[nd++].dig, "%s",
-			               ic ? DTXT(MID(ic, "digest")) : ""),
-			            I(ic, MV(ic, "release"))));
-			add_v(&lv[k - 2], idx_get(&idx, dg[i].dig, 0));
+			if (*out) {
+				for (i = 0; i < nd && !EQ(dg[i].t, out); i++)
+					;
+				I(i == nd,
+				  (ic = target_icon(out, 0), GR(dg, nd, dc),
+				   dg[nd].t = copy_string(out),
+				   SN(dg[nd++].dig, "%s",
+				      ic ? DTXT(MID(ic, "digest")) : ""),
+				   I(ic, MV(ic, "release"))));
+				add_v(&lv[k - 2], idx_get(&idx, dg[i].dig, 0));
+			}
+			objc_autoreleasePoolPop(ipl);
 		}
-		for (run_batch(&bc, n, 1), k = 2; k < argc; k++)
-			printf("%s\t%s\n", sts[k - 2], argv[k]);
 		for (i = 0; i < nd; i++)
 			free(dg[i].t);
+		free(dg), dg = 0, nd = 0, idx_rw(&idx, 1);
+		for (run_batch(&bc, n, 1), k = 2; k < argc; k++)
+			printf("%s\t%s\n", sts[k - 2], argv[k]);
 		for (k = 0; k < n; k++)
 			vfree(&lv[k]);
-		free(dg), free(lv), free(sts), idx_rw(&idx, 1);
+		free(lv), free(sts);
 	} else
 		die("usage: %s prepare|update|expand|apply|restore|verify|"
 		    "verify-restored|verify-size|check-size|render|inspect "

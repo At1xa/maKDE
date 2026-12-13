@@ -2,9 +2,12 @@
 #define _DARWIN_C_SOURCE
 #include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +31,7 @@
                 __VA_ARGS__;              \
         }
 #define E(...) fprintf(stderr, __VA_ARGS__)
-#define EN(s, x) (strlen(s) > strlen(x) && S((s) + strlen(s) - strlen(x), (x)))
+#define EN(s, x) (strlen(s) > strlen(x) && mak4_ends((s), (x), 0))
 #define DIG(s) ((s) && *(s) && !(s)[strspn((s), "0123456789")])
 #define proc_info(p, o)                                         \
         ((p) > 0 && proc_pidinfo((p), PROC_PIDTBSDINFO, 0, (o), \
@@ -74,15 +77,94 @@ def_call(const char *pt, int ac, char *const *av, FILE *out)
 	CFMessagePortRef mp = mak4_dock_port(pt);
 	int r;
 	I(!mp, return 3);
-	return r = mak4_dock_send(mp, ac, av, out), CFRelease(mp), r;
+	return r = mak4_dock_send(mp, ac, av, out),
+	       (CFGetTypeID(mp) == CFMessagePortGetTypeID() ?
+	                CFMessagePortInvalidate(mp) :
+	                (void)0),
+	       CFRelease(mp), r;
+}
+typedef void (*rt_nfn)(uint32_t, void *, uint32_t, void *);
+struct rt_wait {
+	CFRunLoopRef rl;
+	CFRunLoopSourceRef src;
+};
+static pthread_mutex_t rt_wlock = PTHREAD_MUTEX_INITIALIZER;
+static struct rt_wait *rt_wcur;
+static void
+rt_wcb(uint32_t t, void *b, uint32_t sz, void *ctx)
+{
+	(void)t, (void)b, (void)sz, (void)ctx;
+	pthread_mutex_lock(&rt_wlock);
+	if (rt_wcur)
+		CFRunLoopSourceSignal(rt_wcur->src),
+			CFRunLoopWakeUp(rt_wcur->rl);
+	pthread_mutex_unlock(&rt_wlock);
 }
 static pid_t
 wa(const struct rt_ctx *c, const char *a, int n)
 {
+	int (*cid)(void), (*add)(int, rt_nfn, uint32_t, void *),
+		(*rem)(int, rt_nfn, uint32_t, void *),
+		(*ep_fn)(int, mach_port_t *), (*nevt)(int, void *, size_t);
+	CFRunLoopSourceContext sc = { 0 };
+	struct rt_wait w;
+	dispatch_source_t ds = NULL;
+	mach_port_t ep = 0;
+	uint64_t end, now;
+	void *sky;
 	pid_t p;
-	for (; n-- > 0; usleep(10000))
-		I((p = c->find_proc(a)) > 0, return p);
-	return E("%s is not running.\n", a), 0;
+	int conn = 0, reg = 0;
+	if ((p = c->find_proc(a)) > 0)
+		return p;
+	if (n <= 1)
+		return E("%s is not running.\n", a), 0;
+	sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/"
+	             "SkyLight",
+	             RTLD_LAZY);
+	cid = sky ? dlsym(sky, "SLSMainConnectionID") : 0;
+	add = sky ? dlsym(sky, "SLSRegisterConnectionNotifyProc") : 0;
+	rem = sky ? dlsym(sky, "SLSRemoveConnectionNotifyProc") : 0;
+	ep_fn = sky ? dlsym(sky, "SLSGetEventPort") : 0;
+	nevt = sky ? dlsym(sky, "SLSGetNextEventRecord") : 0;
+	if ((w.src = CFRunLoopSourceCreate(NULL, 0, &sc))) {
+		w.rl = CFRunLoopGetCurrent();
+		CFRunLoopAddSource(w.rl, w.src, kCFRunLoopDefaultMode);
+		pthread_mutex_lock(&rt_wlock);
+		rt_wcur = &w;
+		pthread_mutex_unlock(&rt_wlock);
+		if (cid && add && rem && (conn = cid()) &&
+		    !add(conn, rt_wcb, 0x32b, NULL)) {
+			reg = 1;
+			if (ep_fn && nevt && !ep_fn(conn, &ep) &&
+			    MACH_PORT_VALID(ep) &&
+			    (ds = dispatch_source_create(
+				     DISPATCH_SOURCE_TYPE_MACH_RECV, ep, 0,
+				     dispatch_get_global_queue(
+					     QOS_CLASS_USER_INITIATED, 0)))) {
+				dispatch_source_set_event_handler(ds, ^{
+				  uint8_t ev[512];
+				  while (nevt(conn, ev, sizeof(ev)) == 0)
+					  ;
+				});
+				dispatch_resume(ds);
+			}
+		}
+		end = mak4_now_ms() + (uint64_t)n * 10ULL;
+		while ((p = c->find_proc(a)) <= 0 &&
+		       (now = mak4_now_ms()) < end)
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode,
+			                   (double)(end - now) / 1000.0, true);
+		if (ds)
+			dispatch_source_cancel(ds), dispatch_release(ds);
+		if (reg)
+			rem(conn, rt_wcb, 0x32b, NULL);
+		pthread_mutex_lock(&rt_wlock);
+		rt_wcur = NULL;
+		pthread_mutex_unlock(&rt_wlock);
+		CFRunLoopRemoveSource(w.rl, w.src, kCFRunLoopDefaultMode);
+		CFRelease(w.src);
+	}
+	return p > 0 ? p : (E("%s is not running.\n", a), 0);
 }
 static int
 rec(const char *st, const char *nm, char pid[64], char pt[256])
@@ -404,12 +486,14 @@ mak4_rt_cli(int ac, char **av)
 {
 	static const char cm[] = " tidy load run loaded pid launched app ";
 	const char *r, *s, *cmd, *md, *dy = 0, *e;
-	char *as = 0, **rs, pt[256];
+	char *as = 0, **rs, pt[256], tb[PM];
 	int nr, rc = 2, cnt, sh, pid = 0;
 	struct rt_ctx c;
 	if (ac >= 2 && hw(cm, av[1]) && !(ac >= 4 && hw(cm, av[3]))) {
 		r = GE("MAK4_ROOT", "."), e = getenv("MAK4_STATE_DIR");
-		s = e && *e ? e : (as = PF("%s/mak4", GE("TMPDIR", "/tmp")));
+		s = e && *e ?
+		            e :
+		            (as = PF("%s/mak4", mak4_tmpdir(tb, sizeof(tb))));
 		cmd = av[1], rs = av + 2, nr = ac - 2;
 	} else if (ac >= 4 && hw(cm, av[3]))
 		r = av[1], s = av[2], cmd = av[3], rs = av + 4, nr = ac - 4;

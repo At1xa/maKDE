@@ -9,8 +9,8 @@
 #include <objc/runtime.h>
 struct _malloc_zone_t;
 extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
-#include <objc/runtime.h>
 #include <servers/bootstrap.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -412,6 +412,7 @@ main(int argc, char **argv)
 		if (argc != 3)
 			DIE("watch observes all regular GUI app launches; no "
 			    "app arguments");
+		signal(SIGHUP, SIG_IGN);
 		wq = mak4_owner_workq("org.mak4.menu-titles");
 		if ((cls = objc_allocateClassPair(objc_getClass("NSObject"),
 		                                  "MAK4MenuOwnerWatcher", 0)))

@@ -14,25 +14,13 @@ mak4_image_rgba_ctx(void *pixels, size_t w, size_t h)
 	return ctx;
 }
 
-static inline int
-mak4_image_draw_pixels(CGImageRef image, void *pixels, size_t w, size_t h)
-{
-	CGContextRef ctx = mak4_image_rgba_ctx(pixels, w, h);
-
-	if (!ctx)
-		return 0;
-	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h),
-	                   image);
-	CGContextRelease(ctx);
-	return 1;
-}
-
 static inline unsigned char *
 mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
                         size_t maximum)
 {
 	size_t w, h;
 	unsigned char *buf;
+	CGContextRef ctx;
 
 	if (!image)
 		return NULL;
@@ -41,10 +29,13 @@ mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
 	if (!w || !h || w > maximum || h > maximum ||
 	    !(buf = calloc(w * h, 4)))
 		return NULL;
-	if (!mak4_image_draw_pixels(image, buf, w, h)) {
+	if (!(ctx = mak4_image_rgba_ctx(buf, w, h))) {
 		free(buf);
 		return NULL;
 	}
+	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h),
+	                   image);
+	CGContextRelease(ctx);
 	if (out_w)
 		*out_w = w;
 	if (out_h)

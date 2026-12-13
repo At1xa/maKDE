@@ -9,11 +9,14 @@
 #include <mach/mach.h>
 #include <dirent.h>
 #include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "inject/task-port.h"
+#include "util.h"
 #define MX 65536
 #define PM PATH_MAX
 #define S mach_task_self()
@@ -243,14 +246,9 @@ reap_pidfile(const char *pp, const char *sk, const char *self_pp)
 		    proc_pidpath(old, ex, 4096) > 0 &&
 		    (l = strlen(ex)) >= 10 && SC(ex + l - 10, "/mak4-root") &&
 		    (!kill(old, SIGTERM) || errno == ESRCH)) {
-			for (i = 0;
-			     i < 20 && (!kill(old, 0) || errno != ESRCH); i++)
-				usleep(25000);
-			if (!kill(old, 0) && !kill(old, SIGKILL))
-				for (i = 0; i < 10 &&
-				            (!kill(old, 0) || errno != ESRCH);
-				     i++)
-					usleep(25000);
+			if (mak4_exit_wait(old, 500) != 1 &&
+			    !kill(old, SIGKILL))
+				mak4_exit_wait(old, 250);
 		}
 	}
 	if (strcmp(pp, self_pp)) {

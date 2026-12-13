@@ -270,11 +270,6 @@ mak4_int(id v)
 {
 	return v ? ML(v, "integerValue") : 0;
 }
-static inline unsigned long
-mak4_uint(id v)
-{
-	return v ? MSG(unsigned long, v, "unsignedIntegerValue") : 0;
-}
 static inline unsigned long long
 mak4_u64v(id v)
 {
@@ -289,11 +284,6 @@ static inline id
 mak4_integer(long v)
 {
 	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, v);
-}
-static inline id
-mak4_num_i(long v)
-{
-	return mak4_integer(v);
 }
 static inline id
 mak4_num_u(unsigned long v)
@@ -496,6 +486,144 @@ mak4_weak_load(struct mak4_weak *w)
 	return w ? objc_loadWeakRetained(&w->target) : 0;
 }
 
+typedef struct objc_object *__attribute__((NSObject)) mak4_wbox;
+
+static inline ptrdiff_t
+mak4_wbox_off_(id b)
+{
+	static ptrdiff_t off;
+	Ivar iv;
+
+	if (!off && b &&
+	    (iv = class_getInstanceVariable(object_getClass(b), "data")))
+		off = ivar_getOffset(iv);
+	return off;
+}
+
+static inline void
+mak4_wbox_dealloc_(id self, SEL cmd)
+{
+	ptrdiff_t off = mak4_wbox_off_(self);
+	struct mak4_weak **sl;
+
+	if (off) {
+		sl = (struct mak4_weak **)((char *)self + off);
+		if (*sl) {
+			mak4_weak_release(*sl);
+			*sl = NULL;
+		}
+	}
+	MSUPER(void, self, objc_getClass("NSObject"), cmd);
+}
+
+static inline mak4_wbox
+mak4_wbox_new(id target)
+{
+	static Class cls;
+	static ptrdiff_t off;
+	struct mak4_weak *w;
+	Class sup;
+	Ivar iv;
+	id b;
+
+	if (!cls) {
+		cls = objc_lookUpClass("MAK4WeakBox");
+		if (!cls && (sup = objc_getClass("NSObject")) &&
+		    (cls = objc_allocateClassPair(sup, "MAK4WeakBox", 0))) {
+			if (!class_addIvar(cls, "data", sizeof(w),
+			                   sizeof(void *) == 8 ? 3 : 2, "?") ||
+			    !class_addMethod(cls, sel_registerName("dealloc"),
+			                     (IMP)mak4_wbox_dealloc_,
+			                     "v16@0:8")) {
+				objc_disposeClassPair(cls);
+				cls = Nil;
+			} else {
+				objc_registerClassPair(cls);
+			}
+		}
+		if (cls && (iv = class_getInstanceVariable(cls, "data")))
+			off = ivar_getOffset(iv);
+	}
+	if (!cls || !off || !(w = mak4_weak_new(target)))
+		return NULL;
+	if (!(b = MID((id)cls, "new"))) {
+		mak4_weak_release(w);
+		return NULL;
+	}
+	*(struct mak4_weak **)((char *)b + off) = w;
+	return (mak4_wbox)b;
+}
+
+static inline id
+mak4_wbox_load(mak4_wbox b)
+{
+	ptrdiff_t off = mak4_wbox_off_((id)b);
+
+	return off ? mak4_weak_load(*(struct mak4_weak **)((char *)b + off)) :
+	             0;
+}
+
+static inline id
+mak4_json_decode(id data, unsigned long opts)
+{
+	return data ? MSG3(id, CLS("NSJSONSerialization"),
+	                   "JSONObjectWithData:options:error:", id, data,
+	                   unsigned long, opts, id *, NULL) :
+	              0;
+}
+
+static inline id
+mak4_json_encode(id obj, unsigned long opts)
+{
+	return obj ? MSG3(id, CLS("NSJSONSerialization"),
+	                  "dataWithJSONObject:options:error:", id, obj,
+	                  unsigned long, opts, id *, NULL) :
+	             0;
+}
+
+#ifdef EOF
+struct mak4_try_log_ctx_ {
+	const char *where;
+	void (*fn)(void *);
+	void *arg;
+};
+
+static inline void
+mak4_try_log_run_(void *ctx)
+{
+	struct mak4_try_log_ctx_ *c = (struct mak4_try_log_ctx_ *)ctx;
+
+	c->fn(c->arg);
+}
+
+static inline void
+mak4_try_log_catch_(id exc, void *ctx)
+{
+	const char *where = (const char *)ctx;
+	id reason = exc ? MID(exc, "reason") : 0;
+	const char *rs = reason ? mak4_cstr(reason) : NULL;
+
+	fprintf(stderr, "Panel exception (%s): %s\n", where,
+	        rs ? rs : "unknown");
+}
+
+static inline void
+mak4_try_log_fn_catch_(id exc, void *ctx)
+{
+	struct mak4_try_log_ctx_ *c = (struct mak4_try_log_ctx_ *)ctx;
+
+	mak4_try_log_catch_(exc, (void *)c->where);
+}
+
+static inline int
+mak4_try_log_fn(const char *where, void (*fn)(void *), void *arg)
+{
+	struct mak4_try_log_ctx_ c = { where, fn, arg };
+
+	return mak4_try_catch(mak4_try_log_run_, &c, mak4_try_log_fn_catch_);
+}
+#endif
+
 #if defined(CGGEOMETRY_H_) || defined(CF_DEFINES_CG_TYPES)
 static inline id
 mak4_rectval(CGRect r)
@@ -603,5 +731,15 @@ mak4_try_rethrow(void (^fn)(void), void (^cleanup)(void))
 	if (threw && c.caught)
 		MV(mak4_ar(c.caught), "raise");
 }
+
+#ifdef EOF
+static inline int
+mak4_try_log(const char *where, void (^fn)(void))
+{
+	return mak4_try_block(fn, ^(id exc) {
+	  mak4_try_log_catch_(exc, (void *)where);
+	});
+}
+#endif
 #endif
 #endif

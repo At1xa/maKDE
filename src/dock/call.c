@@ -7,6 +7,8 @@ mak4_dock_port(const char *nm)
 	CFStringRef s =
 		CFStringCreateWithCString(0, nm, kCFStringEncodingUTF8);
 	CFMessagePortRef p = s ? CFMessagePortCreateRemote(0, s) : 0;
+	if (s && !p)
+		p = CFMessagePortCreateRemote(0, s);
 	return s ? (CFRelease(s), p) : p;
 }
 int

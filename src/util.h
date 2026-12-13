@@ -35,10 +35,13 @@ int mak4_write_atomic(const char *path, const void *buf, size_t len,
                       unsigned mode);
 int mak4_env_on(const char *name);
 int mak4_starts(const char *s, const char *prefix);
+int mak4_ends(const char *s, const char *suffix, int nocase);
 int mak4_name_cmp(const void *a, const void *b);
 void mak4_chomp(char *s);
 size_t mak4_trim_span(const char *s, size_t len, const char **out);
 void mak4_strip_slashes(char *s);
+int mak4_parent_dir(char *path);
+const char *mak4_tmpdir(char *buf, size_t cap);
 void vpush(struct vec *v, const char *s);
 void vpush_owned(struct vec *v, char *s);
 void vpushv(struct vec *v, int argc, char **argv);
@@ -70,8 +73,11 @@ int mak4_process_named(const char *name);
 /* A living process owned by the calling user; zero when none is found. */
 int mak4_user_process_named(const char *name);
 int mak4_proc_path(pid_t pid, char *buf, size_t cap);
+pid_t mak4_exe_pid(const char *path);
 int mak4_root_socket(char *buf, size_t cap);
 uint64_t mak4_now_ms(void);
+pid_t mak4_spawn_env(char *const argv[], char *const envp[], int in_fd,
+                     int out_fd, int err_fd, const char *chdir_to);
 pid_t mak4_spawn(char *const argv[], int out_fd, int err_fd,
                  const char *chdir_to);
 /* When maxrss is non-NULL, receives ru_maxrss (bytes on macOS). */
@@ -79,6 +85,7 @@ int mak4_wait(pid_t pid, long *maxrss);
 int mak4_run(char *const argv[], int out_fd, int err_fd);
 int mak4_capture(char *const argv[], int merge_err, int null_err, char **out);
 int mak4_exit_wait(pid_t pid, int timeout_ms);
+int mak4_mkdir_p(const char *path);
 void mkdir_p(const char *path);
 /* Never follows symlinks. strict reports failures; zero keeps cleanup best
  * effort. */

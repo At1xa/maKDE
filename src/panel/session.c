@@ -52,7 +52,7 @@ main(int argc, char **argv)
 	RET(argc < 2, 2);
 	RET(signal(SIGHUP, SIG_IGN) == SIG_ERR,
 	    (perror("panel session signal"), 1));
-	RET(setsid() < 0,
+	RET(getsid(0) != getpid() && setsid() < 0,
 	    (fprintf(stderr, "panel session: %s\n", strerror(errno)), 1));
 	sigemptyset(&blk), sigaddset(&blk, SIGTERM), sigaddset(&blk, SIGINT);
 	sa.sa_handler = stop, sigprocmask(SIG_BLOCK, &blk, &old);

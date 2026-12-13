@@ -1,13 +1,12 @@
 /*
  * Objective-C runtime hooking, dynamic class creation, and table binding.
- * Requires objc/runtime.h, stddef.h and string.h; dlfcn.h for mak4_bind_syms;
- * ptrauth.h for MAK4_CLASS_STUB.
+ * Requires objc/runtime.h, stddef.h and string.h; ptrauth.h for
+ * MAK4_CLASS_STUB.
  *
  * A later wrapper may retain our implementation as its predecessor, so
  * removal must leave its chain intact. Dynamic classes remain owned by their
  * runtime, which disposes them after the last instance is destroyed.
  */
-#define MAK4_HOOK_API 1
 
 #define MAK4_CLASS_STUB(sym, cls_name, init_fn)                            \
         const struct {                                                     \
@@ -41,17 +40,9 @@ struct mak4_ivar_desc {
 	ptrdiff_t *off_out;
 };
 
-struct mak4_sym_desc {
-	const char *name;
-	void *dst;
-	int required;
-};
-
-struct mak4_method_bind {
-	unsigned cls_idx;
-	const char *name, *encoding;
-	int own;
-	Method *out;
+struct mak4_method_spec {
+	IMP imp;
+	const char *spec;
 };
 
 static inline Method
@@ -243,6 +234,42 @@ mak4_define_class(const char *super_name, const char *name, size_t data_size,
 	return type;
 }
 
+static inline Class
+mak4_define_class_spec(const char *super_name, const char *name,
+                       size_t data_size, const struct mak4_method_spec *specs,
+                       size_t count, ptrdiff_t *offset)
+{
+	Class c = mak4_define_class(super_name, name, data_size, NULL, 0,
+	                            offset);
+	size_t i, n;
+	const char *s, *p, *e;
+	char b[64], enc[64];
+
+	for (i = 0; c && i < count; i++) {
+		s = specs[i].spec;
+		e = strchr(s, '|');
+		if (e) {
+			n = (size_t)(e - s);
+			if (n >= sizeof(enc))
+				n = sizeof(enc) - 1;
+			memcpy(enc, s, n);
+			enc[n] = '\0';
+		}
+		for (s = e ? e + 1 : s; *s; s = *p ? p + 1 : p) {
+			p = strchr(s, ' ');
+			if (!p)
+				p = s + strlen(s);
+			n = (size_t)(p - s);
+			if (n >= sizeof(b))
+				n = sizeof(b) - 1;
+			memcpy(b, s, n);
+			b[n] = '\0';
+			mak4_class_method(c, b, specs[i].imp, e ? enc : NULL);
+		}
+	}
+	return c;
+}
+
 static inline int
 mak4_bind_ivars(Class const *classes, const struct mak4_ivar_desc *desc,
                 size_t n)
@@ -272,41 +299,6 @@ mak4_bind_ivars(Class const *classes, const struct mak4_ivar_desc *desc,
 	}
 	return 1;
 }
-
-static inline int
-mak4_bind_methods(Class const *classes, const struct mak4_method_bind *desc,
-                  size_t n)
-{
-	size_t i;
-
-	for (i = 0; i < n; i++) {
-		Method m = mak4_method(classes[desc[i].cls_idx], desc[i].name,
-		                       desc[i].encoding, desc[i].own);
-
-		if (!m)
-			return 0;
-		if (desc[i].out)
-			*desc[i].out = m;
-	}
-	return 1;
-}
-
-#ifdef RTLD_DEFAULT
-static inline int
-mak4_bind_syms(const struct mak4_sym_desc *desc, size_t n)
-{
-	size_t i;
-
-	for (i = 0; i < n; i++) {
-		void *p = dlsym(RTLD_DEFAULT, desc[i].name);
-
-		memcpy(desc[i].dst, &p, sizeof(p));
-		if (desc[i].required && !p)
-			return 0;
-	}
-	return 1;
-}
-#endif
 
 static inline id
 mak4_weak_ivar_get(id object, ptrdiff_t offset)

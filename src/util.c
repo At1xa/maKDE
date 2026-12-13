@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/clonefile.h>
 #include <sys/event.h>
 #include <sys/resource.h>
@@ -31,9 +32,23 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "digest.h"
 #include "util.h"
 
 extern char **environ;
+
+static int
+close_err(int fd, int rc)
+{
+	int saved = errno;
+
+	if (close(fd) < 0 && !rc) {
+		rc = -1;
+		saved = errno;
+	}
+	errno = saved;
+	return rc;
+}
 
 void
 die(const char *fmt, ...)
@@ -115,12 +130,7 @@ mak4_copy_file(const char *src, const char *dst, unsigned mode)
 		result = fcopyfile(in, out, NULL, COPYFILE_DATA);
 		if (!result && mode)
 			result = fchmod(out, mode);
-		saved = errno;
-		if (close(out) < 0 && !result) {
-			result = -1;
-			saved = errno;
-		}
-		errno = saved;
+		result = close_err(out, result);
 	}
 	saved = errno;
 	close(in);
@@ -217,16 +227,38 @@ mak4_list_entries(const char *dir, struct vec *out, int dirs_only)
 	return 0;
 }
 
+const char *
+mak4_tmpdir(char *buf, size_t cap)
+{
+	const char *e = getenv("TMPDIR");
+	size_t n;
+
+	if (!buf || !cap)
+		return e && *e ? e : "/tmp";
+	if (e && *e)
+		snprintf(buf, cap, "%s", e);
+	else if ((n = confstr(_CS_DARWIN_USER_TEMP_DIR, buf, cap)) <= 1 ||
+	         n > cap)
+		return "/tmp";
+	mak4_strip_slashes(buf);
+	return buf;
+}
+
 char *
 mak4_mktemp(const char *dir, const char *prefix, int is_dir)
 {
-	const char *base = dir && *dir ? dir : getenv("TMPDIR");
-	char *dcopy, *tmpl;
+	char tb[PATH_MAX], *dcopy = NULL, *tmpl;
+	const char *base;
 	int fd;
 
-	dcopy = copy_string(base && *base ? base : "/tmp");
-	mak4_strip_slashes(dcopy);
-	tmpl = pathf("%s/%s.XXXXXX", strcmp(dcopy, "/") ? dcopy : "",
+	if (dir && *dir) {
+		dcopy = copy_string(dir);
+		mak4_strip_slashes(dcopy);
+		base = dcopy;
+	} else {
+		base = mak4_tmpdir(tb, sizeof(tb));
+	}
+	tmpl = pathf("%s/%s.XXXXXX", strcmp(base, "/") ? base : "",
 	             prefix && *prefix ? prefix : "mak4");
 	free(dcopy);
 	if (is_dir) {
@@ -286,6 +318,20 @@ mak4_strip_slashes(char *s)
 	n = strlen(s);
 	while (n > 1 && s[n - 1] == '/')
 		s[--n] = '\0';
+}
+
+int
+mak4_parent_dir(char *path)
+{
+	char *s;
+
+	if (!path || !*path)
+		return 0;
+	mak4_strip_slashes(path);
+	if (!(s = strrchr(path, '/')))
+		return 0;
+	s[s == path ? 1 : 0] = '\0';
+	return 1;
 }
 
 void
@@ -529,19 +575,12 @@ mak4_write_all(int fd, const void *buf, size_t len)
 int
 mak4_write_text(const char *path, const char *text)
 {
-	int fd, rc, saved;
+	int fd;
 
 	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)) <
 	    0)
 		return -1;
-	rc = mak4_write_all(fd, text, strlen(text));
-	saved = errno;
-	if (close(fd) < 0 && !rc) {
-		rc = -1;
-		saved = errno;
-	}
-	errno = saved;
-	return rc;
+	return close_err(fd, mak4_write_all(fd, text, strlen(text)));
 }
 
 int
@@ -560,15 +599,10 @@ mak4_write_atomic(const char *path, const void *buf, size_t len, unsigned mode)
 	rc = mak4_write_all(fd, buf, len);
 	if (!rc)
 		rc = fchmod(fd, mode ? mode : 0644);
+	rc = close_err(fd, rc);
+	if (!rc && rename(tmp, path) < 0)
+		rc = -1;
 	saved = errno;
-	if (close(fd) < 0 && !rc) {
-		rc = -1;
-		saved = errno;
-	}
-	if (!rc && rename(tmp, path) < 0) {
-		rc = -1;
-		saved = errno;
-	}
 	if (rc < 0)
 		unlink(tmp);
 	free(tmp);
@@ -588,6 +622,17 @@ int
 mak4_starts(const char *s, const char *prefix)
 {
 	return !strncmp(s, prefix, strlen(prefix));
+}
+
+int
+mak4_ends(const char *s, const char *suffix, int nocase)
+{
+	size_t sl, fl;
+
+	if (!s || !suffix || (sl = strlen(s)) < (fl = strlen(suffix)))
+		return 0;
+	return nocase ? !strcasecmp(s + sl - fl, suffix) :
+	                !strcmp(s + sl - fl, suffix);
 }
 
 int
@@ -670,23 +715,40 @@ int
 mak4_proc_path(pid_t pid, char *buf, size_t cap)
 {
 	char tmp[PROC_PIDPATHINFO_MAXSIZE];
+	char *dst = cap >= sizeof(tmp) ? buf : tmp;
+	uint32_t dcap = (uint32_t)(cap >= sizeof(tmp) ? cap : sizeof(tmp));
 	int len;
 
-	if (pid <= 0 || !buf || cap == 0)
+	if (pid <= 0 || !buf || !cap)
 		return 0;
-	if (cap >= sizeof(tmp)) {
-		len = proc_pidpath(pid, buf, (uint32_t)cap);
-		if (len <= 0 || (size_t)len >= cap)
-			return 0;
-		buf[len] = '\0';
-		return 1;
-	}
-	len = proc_pidpath(pid, tmp, sizeof(tmp));
+	len = proc_pidpath(pid, dst, dcap);
 	if (len <= 0 || (size_t)len >= cap)
 		return 0;
-	memcpy(buf, tmp, (size_t)len);
+	if (dst != buf)
+		memcpy(buf, tmp, (size_t)len);
 	buf[len] = '\0';
 	return 1;
+}
+
+pid_t
+mak4_exe_pid(const char *path)
+{
+	struct kinfo_proc *ls;
+	char pb[PROC_PIDPATHINFO_MAXSIZE];
+	size_t i, n = 0;
+	pid_t best = 0, cp;
+
+	if (!path || !*path)
+		return 0;
+	ls = mak4_processes(&n);
+	for (i = 0; i < n; i++) {
+		cp = ls[i].kp_proc.p_pid;
+		if (cp > 0 && (!best || cp < best) &&
+		    mak4_proc_path(cp, pb, sizeof(pb)) && !strcmp(pb, path))
+			best = cp;
+	}
+	free(ls);
+	return best;
 }
 
 int
@@ -695,7 +757,7 @@ mak4_root_socket(char *buf, size_t cap)
 	unsigned char md[CC_SHA256_DIGEST_LENGTH];
 	char hash[33];
 	const char *env;
-	int i, n;
+	int n;
 
 	if (!buf || !cap)
 		return -1;
@@ -706,8 +768,7 @@ mak4_root_socket(char *buf, size_t cap)
 	if (!(env = getenv("MAK4_ROOT")) || !*env)
 		return -1;
 	CC_SHA256(env, (CC_LONG)strlen(env), md);
-	for (i = 0; i < 16; i++)
-		snprintf(hash + 2 * i, 3, "%02x", md[i]);
+	mak4_digest_hex(md, 16, hash);
 	n = snprintf(buf, cap, "/var/run/mak4/%d-%s.sock", (int)getuid(),
 	             hash);
 	return n > 0 && (size_t)n < cap ? 0 : -1;
@@ -730,12 +791,14 @@ spawn_fd_action(posix_spawn_file_actions_t *act, int target, int spec)
 		return posix_spawn_file_actions_addinherit_np(act, target);
 	if (spec == MAK4_FD_NULL)
 		return posix_spawn_file_actions_addopen(
-			act, target, "/dev/null", O_WRONLY, 0);
+			act, target, "/dev/null",
+			target == STDIN_FILENO ? O_RDONLY : O_WRONLY, 0);
 	return posix_spawn_file_actions_adddup2(act, spec, target);
 }
 
 pid_t
-mak4_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
+mak4_spawn_env(char *const argv[], char *const envp[], int in_fd, int out_fd,
+               int err_fd, const char *chdir_to)
 {
 	posix_spawn_file_actions_t act;
 	posix_spawnattr_t attr;
@@ -745,25 +808,24 @@ mak4_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
 	if ((err = posix_spawn_file_actions_init(&act)))
 		goto fail;
 	act_ok = 1;
-	if ((err = posix_spawn_file_actions_addinherit_np(&act, STDIN_FILENO)))
-		goto fail;
-	if ((err = spawn_fd_action(&act, STDOUT_FILENO, out_fd)))
-		goto fail;
-	if ((err = spawn_fd_action(&act, STDERR_FILENO, err_fd)))
-		goto fail;
+	err = spawn_fd_action(&act, STDIN_FILENO, in_fd);
+	if (!err)
+		err = spawn_fd_action(&act, STDOUT_FILENO, out_fd);
+	if (!err)
+		err = spawn_fd_action(&act, STDERR_FILENO, err_fd);
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-	if (chdir_to && *chdir_to &&
-	    (err = posix_spawn_file_actions_addchdir_np(&act, chdir_to)))
-		goto fail;
+	if (!err && chdir_to && *chdir_to)
+		err = posix_spawn_file_actions_addchdir_np(&act, chdir_to);
 #pragma clang diagnostic pop
-	if ((err = posix_spawnattr_init(&attr)))
-		goto fail;
-	attr_ok = 1;
-	if ((err = posix_spawnattr_setflags(&attr,
-	                                    POSIX_SPAWN_CLOEXEC_DEFAULT)))
-		goto fail;
-	err = posix_spawnp(&pid, argv[0], &act, &attr, argv, environ);
+	if (!err && !(err = posix_spawnattr_init(&attr))) {
+		attr_ok = 1;
+		err = posix_spawnattr_setflags(&attr,
+		                               POSIX_SPAWN_CLOEXEC_DEFAULT);
+		if (!err)
+			err = posix_spawnp(&pid, argv[0], &act, &attr, argv,
+			                   envp ? envp : environ);
+	}
 fail:
 	if (act_ok)
 		posix_spawn_file_actions_destroy(&act);
@@ -774,6 +836,13 @@ fail:
 		return -1;
 	}
 	return pid;
+}
+
+pid_t
+mak4_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
+{
+	return mak4_spawn_env(argv, NULL, MAK4_FD_INHERIT, out_fd, err_fd,
+	                      chdir_to);
 }
 
 int
@@ -907,23 +976,40 @@ mak4_remove_tree(const char *path, int strict)
 		die("%s:", path);
 }
 
-void
-mkdir_p(const char *path)
+int
+mak4_mkdir_p(const char *path)
 {
 	char *copy, *slash;
 	struct stat st;
+	int rc = 0;
 
+	if (!path || !*path) {
+		errno = EINVAL;
+		return -1;
+	}
 	if (stat(path, &st) == 0) {
 		if (S_ISDIR(st.st_mode))
-			return;
-		die("%s: not a directory", path);
+			return 0;
+		errno = ENOTDIR;
+		return -1;
 	}
 	copy = copy_string(path);
 	if ((slash = strrchr(copy, '/')) && slash != copy) {
 		*slash = '\0';
-		mkdir_p(copy);
+		rc = mak4_mkdir_p(copy);
 	}
 	free(copy);
-	if (mkdir(path, 0777) < 0 && errno != EEXIST)
+	if (rc < 0)
+		return -1;
+	return mkdir(path, 0777) < 0 &&
+	                       (errno != EEXIST || !mak4_dir_exists(path)) ?
+	               -1 :
+	               0;
+}
+
+void
+mkdir_p(const char *path)
+{
+	if (mak4_mkdir_p(path) < 0)
 		die("%s:", path);
 }

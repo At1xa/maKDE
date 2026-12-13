@@ -7,6 +7,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,7 +59,7 @@ pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
 	d = CFDataCreate(NULL, (const UInt8 *)req, (CFIndex)rl);
 	r = CFMessagePortSendRequest(pt, 0, d, .5, 2.0, kCFRunLoopDefaultMode,
 	                             &rd);
-	CFRelease(d), CFRelease(pt);
+	CFRelease(d), CFMessagePortInvalidate(pt), CFRelease(pt);
 	if (r != kCFMessagePortSuccess || !rd ||
 	    (g = CFDataGetLength(rd)) < 1) {
 		if (rd)
@@ -175,6 +176,11 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 	  fail = mak4_owner_run_apps(
 		  elig, av + 1, na - 1,
 		  ^int(pid_t pid, const char *nm, char **ro) {
+		    if (EQ(cmd, "set")) {
+			    pthread_mutex_lock(&tlock);
+			    mak4_owner_set_seen(&seen, pid);
+			    pthread_mutex_unlock(&tlock);
+		    }
 		    return apply(pid, nm, cmd, ro);
 		  },
 		  &cnt, &body);
@@ -186,7 +192,9 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 		mak4_sb_adds(&r, body), free(body);
 	mak4_sb_addf(&r, "%zu apps checked, %u unavailable.\n", cnt, fail);
 	out = CFDataCreate(NULL, (const UInt8 *)r.data, (CFIndex)r.len);
-	return mak4_sb_free(&r), out;
+	mak4_sb_free(&r);
+	malloc_zone_pressure_relief(NULL, 0);
+	return out;
 }
 
 static void
@@ -257,8 +265,9 @@ main(int argc, char **argv)
 		CFMessagePortRef mp;
 		CFRunLoopSourceRef rs;
 		Class cls;
-		id w, nc, apps;
-		unsigned long j, na;
+		id w, nc;
+		int passive = argc == 4 && EQ(argv[3], "--passive");
+		signal(SIGHUP, SIG_IGN);
 		wq = mak4_owner_workq("org.mak4.windowbuttons.work");
 		snprintf(svc, sizeof(svc), "org.mak4.windowbuttons.%u",
 		         (unsigned)getuid());
@@ -294,9 +303,12 @@ main(int argc, char **argv)
 		     sel_registerName("terminated:"), id,
 		     STR("NSWorkspaceDidTerminateApplicationNotification"), id,
 		     0);
-		apps = MID(mak4_ws(), "runningApplications");
-		for (j = 0, na = mak4_count(apps); j < na; j++)
-			wadd(mak4_at(apps, j));
+		if (!passive) {
+			id apps = MID(mak4_ws(), "runningApplications");
+			unsigned long j, na;
+			for (j = 0, na = mak4_count(apps); j < na; j++)
+				wadd(mak4_at(apps, j));
+		}
 		dispatch_async(wq, ^{
 		  malloc_zone_pressure_relief(NULL, 0);
 		});

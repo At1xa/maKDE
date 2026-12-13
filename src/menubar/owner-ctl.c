@@ -42,7 +42,6 @@ struct tgt {
 };
 extern char *sandbox_extension_issue_file(const char *, const char *,
                                           unsigned);
-extern id NSTemporaryDirectory(void);
 char *argv0 = "mak4";
 #define FAIL(...) return ferr(err, ec, __VA_ARGS__)
 #define RDAT(p) MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, STR(p))
@@ -52,9 +51,6 @@ char *argv0 = "mak4";
         vm_deallocate(mach_task_self(), (vm_address_t)(p), (n) * sizeof(*(p)))
 #define DE(p) mach_port_deallocate(mach_task_self(), (p))
 #define SH(p, n) CC_SHA256_Update(&fp, (p), (CC_LONG)(n))
-#define JS(s, o, f)                                                          \
-        MSG3(id, CLS("NSJSONSerialization"), s, id, (o), unsigned long, (f), \
-             id *, NULL)
 #define GQ dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)
 #define SOK(b, c, ...) (snprintf((b), (c), __VA_ARGS__) < (int)(c))
 #define CFR(p) ((p) ? (CFRelease(p), 0) : 0)
@@ -90,10 +86,9 @@ mak4_owner_stage_dylib(const char *rt, const char *sub, const char *lib,
                        size_t soc, char *dst, size_t dc, char *st, size_t stc,
                        char *err, size_t ec)
 {
-	char src[PATH_MAX], hex[65], sb[256];
-	id td = NSTemporaryDirectory();
-	const char *tmp = td ? mak4_cstr(td) : NULL;
-	if (!SOK(sd, sc, "%smak4/%s", tmp ? tmp : "/tmp/", sub))
+	char src[PATH_MAX], hex[65], sb[256], tb[PATH_MAX];
+	const char *tmp = mak4_tmpdir(tb, sizeof(tb));
+	if (!SOK(sd, sc, "%s/mak4/%s", tmp, sub))
 		FAIL("cannot create state directory");
 	mkdir_p(sd);
 	if (!SOK(src, sizeof(src), "%s/build/%s.dylib", rt, lib) ||
@@ -153,12 +148,23 @@ mak4_owner_run_apps(int (*elig)(id), const char *const *ns, size_t nn,
 	}
 	if (cnt)
 		*cnt = n;
-	if (n)
-		dispatch_apply(n, GQ, ^(size_t k) {
-		  void *p = objc_autoreleasePoolPush();
-		  v[k].ok = fn(v[k].pid, v[k].nm, &v[k].rep);
-		  objc_autoreleasePoolPop(p);
+	if (n == 1) {
+		void *p = objc_autoreleasePoolPush();
+		v[0].ok = fn(v[0].pid, v[0].nm, &v[0].rep);
+		objc_autoreleasePoolPop(p);
+	} else if (n > 1) {
+		__block size_t next = 0;
+		dispatch_apply(2, GQ, ^(size_t w) {
+		  size_t k;
+		  (void)w;
+		  while ((k = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED)) <
+			 n) {
+			  void *p = objc_autoreleasePoolPush();
+			  v[k].ok = fn(v[k].pid, v[k].nm, &v[k].rep);
+			  objc_autoreleasePoolPop(p);
+		  }
 		});
+	}
 	for (j = 0; j < n; j++) {
 		fail += !v[j].ok;
 		if (v[j].rep)
@@ -370,9 +376,18 @@ mak4_owner_batch(int ac, const char *const *av, int (^fn)(int))
 			if (ps[j] == ps[i])
 				goto bad;
 	}
-	dispatch_apply((size_t)ac, GQ, ^(size_t k) {
-	  rs[k] = !fn(ps[k]);
-	});
+	if (ac == 1) {
+		rs[0] = !fn(ps[0]);
+	} else {
+		__block size_t next = 0;
+		dispatch_apply(2, GQ, ^(size_t w) {
+		  size_t k;
+		  (void)w;
+		  while ((k = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED)) <
+			 (size_t)ac)
+			  rs[k] = !fn(ps[k]);
+		});
+	}
 	for (i = 0; i < ac; i++)
 		fl += rs[i];
 	return free(rs), free(ps), fl;
@@ -702,7 +717,7 @@ mak4_title_copy_style(const char *rt, const char *slib, const char *od,
 		                    strerror(errno)) :
 		               0;
 	pool = objc_autoreleasePoolPush(), b = RDAT(src);
-	pd = b ? JS("JSONObjectWithData:options:error:", b, 0) : 0;
+	pd = b ? mak4_json_decode(b, 0) : 0;
 	if (!mak4_kind(pd, "NSDictionary")) {
 		rc = cpat(src, dst, 0644) ?
 		             ferr(err, ec, "cannot copy bar configuration") :
@@ -715,8 +730,7 @@ mak4_title_copy_style(const char *rt, const char *slib, const char *od,
 		                       mak4_get(cfg, "panelAssets"), cac,
 		                       sizeof(cac), err, ec)))
 			mak4_put(cfg, "panelAssets", STR(cac));
-		if (!rc && (!(enc = JS("dataWithJSONObject:options:error:",
-		                       cfg, 1)) ||
+		if (!rc && (!(enc = mak4_json_encode(cfg, 1)) ||
 		            mak4_write_atomic(dst, DP(enc), DL(enc), 0644)))
 			rc = ferr(err, ec, "cannot write bar configuration");
 	}

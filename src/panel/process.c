@@ -195,7 +195,8 @@ mak4_panel_spawn(const char *path, const char *log, char *const argv[], int ms,
 	   env[j++] = environ[i]);
 	FAI(&act), FAD(fd[1], 3), FAO(0, "/dev/null", O_RDONLY, 0);
 	FAO(1, log, O_WRONLY | O_CREAT | O_TRUNC, 0600), FAD(1, 2);
-	SAI(&attr), SAF(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+	SAI(&attr),
+		SAF(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID);
 	IF((errno = posix_spawnp(&pid, argv[0], &act, &attr, argv, env)),
 	   (ERR("cannot launch %s: %s", argv[0], SE), pid = -1));
 	FAF(&act), SAD(&attr), free(env), close(fd[1]), fd[1] = -1;

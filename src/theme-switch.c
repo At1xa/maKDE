@@ -2,11 +2,11 @@
 #define _DARWIN_C_SOURCE
 #include <CoreFoundation/CoreFoundation.h>
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,9 +61,7 @@
 #define CD kCFNumberDoubleType
 #define AX(a, i) CFArrayGetValueAtIndex((CFArrayRef)(a), (i))
 #define AC(a) CFArrayGetCount((CFArrayRef)(a))
-#define FAO posix_spawn_file_actions_addopen
-#define FAD posix_spawn_file_actions_adddup2
-#define FAI posix_spawn_file_actions_addinherit_np
+#define sfx mak4_ends
 #define CLCP(s, d) (!clonefile((s), (d), 0) || !CP((s), (d)))
 #define JT jtext_buf
 #define NV(s) ((s) ? (s) : "")
@@ -171,13 +169,6 @@ hc(const char *d, const char *r, int w)
 	return NE(d) && NE(r) && J2(b, d, r) && (w ? DE(b) : FE(b));
 }
 static int
-sfx(const char *s, const char *f, int ci)
-{
-	size_t sl, fl;
-	RV(!s || !f || (sl = strlen(s)) < (fl = strlen(f)), 0);
-	return ci ? !strcasecmp(s + sl - fl, f) : EQ(s + sl - fl, f);
-}
-static int
 nmatch(const char *a, const char *b, int md)
 {
 	if (md == 2) {
@@ -213,9 +204,8 @@ dpath(const char *p, char b[PM])
 static int
 watomic(const char *p, const char *t)
 {
-	char d[PM], *s;
-	I(SN(d, PM, "%s", p) && (mak4_strip_slashes(d), (s = strrchr(d, '/'))),
-	  (s[s == d ? 1 : 0] = 0, mkdir_p(d)));
+	char d[PM];
+	I(SN(d, PM, "%s", p) && mak4_parent_dir(d), mkdir_p(d));
 	return mak4_write_atomic(p, t, strlen(t), 0644);
 }
 static int
@@ -262,19 +252,14 @@ in_path(const char *nm)
 static int
 spawn_p(char *const av[], char *const ep[], const char *lg, int vb, pid_t *pid)
 {
-	posix_spawn_file_actions_t fa;
-	posix_spawnattr_t at;
-	int q = !vb && lg, er, ow = O_WRONLY | O_CREAT | O_TRUNC;
-	RV((er = posix_spawn_file_actions_init(&fa)), er);
-	er = FAO(&fa, 0, "/dev/null", O_RDONLY, 0);
-	I(!er, er = q ? FAO(&fa, 1, lg, ow, 0644) || FAD(&fa, 1, 2) :
-	                FAI(&fa, 1) || FAI(&fa, 2));
-	I(!er && !(er = posix_spawnattr_init(&at)),
-	  (I(!(er = posix_spawnattr_setflags(&at,
-	                                     POSIX_SPAWN_CLOEXEC_DEFAULT)),
-	     er = posix_spawnp(pid, av[0], &fa, &at, av, ep ? ep : environ)),
-	   posix_spawnattr_destroy(&at)));
-	posix_spawn_file_actions_destroy(&fa);
+	int q = !vb && lg, fd = MAK4_FD_INHERIT, er;
+	if (q && (fd = open(lg, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+	                    0644)) < 0)
+		return er = errno,
+		       fprintf(stderr, "%s: %s\n", av[0], strerror(er)), er;
+	*pid = mak4_spawn_env(av, ep, MAK4_FD_NULL, fd, fd, 0);
+	er = *pid < 0 ? errno : 0;
+	I(q, close(fd));
 	I(er && q, fprintf(stderr, "%s: %s\n", av[0], strerror(er)));
 	return er;
 }
@@ -333,9 +318,7 @@ json_decode(const char *t)
 	pl = objc_autoreleasePoolPush();
 	d = CFDataCreateWithBytesNoCopy(0, (const UInt8 *)t,
 	                                (CFIndex)strlen(t), kCFAllocatorNull);
-	I(d, (ob = MSG3(id, CLS("NSJSONSerialization"),
-	                "JSONObjectWithData:options:error:", id, (id)d,
-	                unsigned long, 1UL, id *, 0),
+	I(d, (ob = mak4_json_decode((id)d, 1UL),
 	      o = ob ? CFRetain((CFTypeRef)ob) : 0, CFRelease(d)));
 	return objc_autoreleasePoolPop(pl), o;
 }
@@ -674,9 +657,7 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 	G(!SN(dp, PM, "%s", dir) || !J2(ds[0], w->kd, "icons/breeze") ||
 	          !J2(ds[1], w->kd, "icons/breeze-dark"),
 	  done);
-	mak4_strip_slashes(dp);
-	(s = strrchr(dp, '/')) ? (void)(s[s == dp ? 1 : 0] = 0) :
-				 (void)SN(dp, PM, ".");
+	I(!mak4_parent_dir(dp), SN(dp, PM, "."));
 	s = J2(sp, dp, "icons-dark") && DE(sp) ? sp : 0;
 	mkdir_p(ds[0]), mkdir_p(ds[1]);
 	cm = J2(sb, dir, "commonthemeinfo.theme.in") ? RT(sb) : 0;
@@ -969,7 +950,7 @@ ens_c(const struct ctx *c, const char *nm, const char *ct, int k, char **o,
 }
 static int
 res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
-         struct spec **out)
+         struct spec **pre, struct spec **out)
 {
 	static const char *cs[3] = { "104", "112", "132" };
 	struct spec *s = 0;
@@ -977,7 +958,10 @@ res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
 	const char *lp = "libplasma";
 	int got = 0, rc, fr, i;
 	*out = 0, I(dl, *dl = 0);
-	if ((rc = res_loc(nm, c, &s))) {
+	if (pre && *pre) {
+		s = *pre, *pre = 0;
+		free(s->f[0]), s->f[0] = CS(nm);
+	} else if ((rc = res_loc(nm, c, &s))) {
 		RV(!ft, 1);
 		RV((fr = fetch_kde(c, nm, "722x104x112", 1, &got, &in)),
 		   (free(in), fr < 0 ? fr : 1));
@@ -1246,9 +1230,7 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 				mak4_add(ar, mak4_number(cols[i][j]));
 			mak4_put((id)cfg, cks[i], ar);
 		}
-	dt = MSG3(id, CLS("NSJSONSerialization"),
-	          "dataWithJSONObject:options:error:", id, (id)cfg,
-	          unsigned long, 3UL, id *, 0);
+	dt = mak4_json_encode((id)cfg, 3UL);
 	I(dt,
 	  (n = CFDataGetLength((CFDataRef)dt), enc = emalloc((size_t)n + 2),
 	   memcpy(enc, CFDataGetBytePtr((CFDataRef)dt), (size_t)n),
@@ -1277,10 +1259,10 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	struct mak4_sb nm = { 0 };
 	struct vec ls = { 0 };
 	struct spec *sp = 0, *lsp = 0;
-	const char *ar = 0, *e, *sb, *hm = getenv("HOME"), *a,
-		   *tmp = getenv("TMPDIR"), *am[7][2] = { { 0 } };
+	const char *ar = 0, *e, *sb, *hm = getenv("HOME"), *a, *tmp,
+		   *am[7][2] = { { 0 } };
 	const char *lnf, *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0, *hf;
-	char dd[PM], c1[PM], dr[1024], p[PM], mt[PM], db[PM],
+	char dd[PM], c1[PM], dr[1024], p[PM], mt[PM], db[PM], td[PM],
 		lg[PM] = "", ck_buf[PM], ax[32] = "";
 	char *st[7], *lr[3] = { 0 }, *ld, *raw, *cdir = 0, *cc = 0, *bd,
 		     *av[5], **f;
@@ -1334,7 +1316,8 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	I(NE(e = getenv("MAK4_MENU_CONFIG")), c.pj = CS(e));
 	I(c.cg, (c.pj = c.pj ? c.pj : PF("%s/panel.json", c.cg),
 	         c.mj = PF("%s/menubar.json", c.cg)));
-	c.ds = PF("%s/mak4", NE(tmp) ? tmp : "/tmp");
+	tmp = mak4_tmpdir(td, PM);
+	c.ds = PF("%s/mak4", tmp);
 	I(NE(c.da),
 	  (I(J2(p, c.da, "kde"), VA(&c.dirs, p)), VA(&c.dirs, c.da)));
 	for (ix = 0; (rc = mak4_kde_search_dir(ix, dr, 1024)) >= 0; ix++)
@@ -1425,9 +1408,6 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 				free(cc);
 			}
 		}
-		frv(lsp->f, 11);
-		free(lsp);
-		lsp = 0;
 	} else {
 		cdir = theme_cdir(&c, use_nm);
 	}
@@ -1444,7 +1424,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		} else
 			STEP("Loading theme oxygen from bundled assets..."),
 				I(c.as, RM(c.as));
-		if (res_spec(use_nm, &c, 0, &dl, &sp))
+		if (res_spec(use_nm, &c, 0, &dl, &lsp, &sp))
 			sp = ecalloc(1, sizeof(*sp)),
 			sp->f[0] = CS(bh ? "oxygen" : use_nm),
 			I(oxy, (sp->f[1] = CS("org.kde.oxygen"),
@@ -1452,7 +1432,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 			        sp->f[3] = CS("OxygenDark"),
 			        sp->f[4] = CS("oxygen")));
 	} else {
-		EG((rrc = res_spec(use_nm, &c, 1, &dl, &sp)) > 0, sw_out,
+		EG((rrc = res_spec(use_nm, &c, 1, &dl, &lsp, &sp)) > 0, sw_out,
 		   "unknown theme: %s", use_nm);
 		G(rrc < 0 || exp_assets(&c, sp, cdir) < 0, sw_out);
 	}
@@ -1492,8 +1472,8 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		  am[n++][0] = "-b");
 		if (n) {
 			STEP("[5/5] Reloading active modules...");
-			SN(lg, PM, "%s/mak4-theme-reload-%d.log",
-			   NE(tmp) ? tmp : "/tmp", (int)getpid());
+			SN(lg, PM, "%s/mak4-theme-reload-%d.log", tmp,
+			   (int)getpid());
 			for (v = 0; v < 2; v++)
 				for (ix = 0; ix < n; ix++) {
 					av[0] = c.sf,
@@ -1517,7 +1497,8 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	       (double)(mak4_now_ms() - t0) / 1000.),
 		fflush(stdout), rc = 0;
 sw_out:
-	I(*lg, unlink(lg)), I(sp, (frv(sp->f, 11), free(sp))), free(cdir);
+	I(*lg, unlink(lg)), I(lsp, (frv(lsp->f, 11), free(lsp)));
+	I(sp, (frv(sp->f, 11), free(sp))), free(cdir);
 done:
 	for (i = 0; i < 11; i++)
 		free((&c.rt)[i]);
