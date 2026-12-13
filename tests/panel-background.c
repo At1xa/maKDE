@@ -648,7 +648,7 @@ nine_slice_and_tiling(const char *panel_dir,
 	mak4_frame_assets_close(ca);
 
 	/* Multi-Space asset texture sharing. */
-	host2 = make_panel(CGRectMake(0, 0, 400, 48), NO);
+	host2 = make_panel(CGRectMake(0, 0, 400, 48), YES);
 	two[0] = targets[0];
 	two[1] = targets[0];
 	two[1].space += 1;
@@ -1513,7 +1513,7 @@ fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
                         id host)
 {
 	id bg = mak4_panel_bg_create(), screen = targets[0].screen;
-	id host2 = make_panel(CGRectMake(0, 0, 400, 48), NO);
+	id host2 = make_panel(CGRectMake(0, 0, 400, 48), YES);
 	struct mak4_space_target two[2], alt[2];
 	CGRect sf = get_frame(screen);
 	double hostile[2] = { 1.0, 1.0 };
@@ -1647,7 +1647,7 @@ main(void)
 		return 2;
 	}
 	targets[0].fullscreen = 0;
-	host = make_panel(CGRectMake(0, 0, 400, 48), NO);
+	host = make_panel(CGRectMake(0, 0, 400, 48), YES);
 	MV1(host, "setIdentifier:", id, STR("mak4.panel"));
 	root = MID(host, "contentView");
 	tasks = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,

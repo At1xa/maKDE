@@ -151,10 +151,12 @@ pixels and supplies raster input offsets.
 Flipped layer-backed views are normalized before publication.
 
 - **make test-tray-applets**, **make test-tray-expander**: Check tray applet icons,
-  placement rects and `arrow-down` / `arrow-up` expander orientation offline.
-- **make test-status-drawing**: Checks windowless tray rendering and input.
-- **make test-status-tracking**: Checks tracked release coordinates, owned-cell
-  hitboxes and constraint restoration without the native menu bar.
+  placement rects and `arrow-down` / `arrow-up` expander orientation in-process.
+- **make test-status-drawing** (under `test-live`): Checks windowless tray
+  rendering, input and bottom-panel popup placement (`--bottom-popups-live`).
+- **make test-status-tracking** (under `test-suite`): Checks tracked release
+  coordinates, owned-cell hitboxes and constraint restoration without the
+  native menu bar.
 
 Physical input probes query WindowServer bounds and verify owner PID and
 on-screen state because `NSWindow.frame` can be stale during Space transitions.

@@ -13,15 +13,16 @@ and waits for the command to exit. The recipient creates no AppKit windows
 or fullscreen tile connection. A successful run requires a successful command,
 at least one reveal wake-up and no native menu-bar output before or afterward.
 
-**test-panel-new-space** runs the live panel reveal fixture through this
-recipient. The fixture creates a new fullscreen Space with its own window.
-The installed panel belongs to a separate process. The fixture checks the
-panel window at reveal, during a three-second toolbar hold and after hiding.
-Native menu height must stay unchanged and title source publication must stay
-retired.
+**test-panel-new-space** runs the live panel reveal driver through this
+recipient. The driver opens a temporary document in TextEdit and enters a new
+fullscreen Space via Accessibility, letting the installed Global Menu watcher
+serve TextEdit natively. The installed panel belongs to a separate process.
+The driver checks the panel window at reveal, during a three-second toolbar
+hold and after hiding. Native menu height must stay unchanged and title source
+publication must stay retired.
 
-The fixture restores its foreground and pointer state and closes
-its fullscreen window.
+The driver exits fullscreen, closes only the temporary TextEdit document and
+restores its foreground and pointer state.
 
 The WindowServer companion-placement hook posts the process-independent
 wake-up after canonical reveal changes. The panel subscribes to that wake-up

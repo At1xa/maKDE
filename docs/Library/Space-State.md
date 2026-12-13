@@ -63,8 +63,9 @@ Target pruning and **mak4_space_clear** release reveal state with owner state.
 
 ## Tests
 
-**make test-panel-reveal** checks image admission and reveal reads using
-`tests/panel-reveal-live.c`.
+**make test-panel-reveal** checks image admission and live fullscreen reveal
+reads using `tests/panel-reveal-live.c` against an existing fullscreen app or
+TextEdit via Accessibility.
 
 ## Files
 
@@ -74,7 +75,7 @@ Target pruning and **mak4_space_clear** release reveal state with owner state.
 
 - `src/panel/host-state.c`: Desktop pose integration in the panel host.
 
-- `tests/panel-reveal-live.c`: Own-process reveal checks against the live state module.
+- `tests/panel-reveal-live.c`: Live fullscreen reveal checks against an existing fullscreen app or TextEdit via Accessibility.
 
 ## See Also
 

@@ -115,19 +115,21 @@ Overview wake-ups refresh the cache without moving panel geometry.
 The active Space query at AppKit `0x18429d844` calls `CGSGetActiveSpace`;
 the host passes no display-output pointer.
 
-**make test-panel-reveal** creates a disposable fullscreen window with a real
-AppKit event loop. The test checks reveal, hide and server wake-ups both without
-a menu runtime and with the installed runtime loaded. Discovery pauses during
-the checks and resumes afterward. Each fixture closes its window and restores
-the cursor and foreground. The bottom of the revealed toolbar keeps the panel
-visible without changing the published native menu height.
+**make test-panel-reveal** reuses an existing fullscreen app or opens a
+temporary TextEdit document and enters fullscreen via Accessibility. The
+installed Global Menu watcher stays active so TextEdit runs through production
+discovery. The test checks reveal, hide, server wake-ups and retired title
+publication. The driver then exits fullscreen, closes only the temporary document and
+restores the cursor and foreground. The revealed toolbar keeps the panel visible
+without changing the published native menu height.
 
 **make test-panel-toolbar-hold AUTO_INSTALL=0** samples the panel throughout a
 three-second hold over the revealed toolbar, then requires the panel to hide.
 The report includes the native WallSpace reveal at hold entry and at the first
 failed sample, distinguishing native hide progression from panel-only movement.
-The test restores the pointer and foreground and resumes owner discovery.
-The shorter reveal check retains its one-second hold for its existing timing budget.
+The test restores the pointer and foreground after closing any temporary
+TextEdit window.
+The shorter reveal check retains its one-second hold within its 10-second timing budget.
 A sustained hold on one fullscreen owner does not prove display or Space transitions.
 
 ### Mission Control fade

@@ -73,12 +73,86 @@ make_topology(uint64_t current_parent)
 	return arr;
 }
 
+static void
+offscreen_order_front(id self, SEL cmd)
+{
+	(void)cmd;
+	*(BOOL *)ivar_ptr(self, "_mockVisible") = YES;
+}
+
+static void
+offscreen_order_window(id self, SEL cmd, long place, long other)
+{
+	(void)cmd, (void)other;
+	*(BOOL *)ivar_ptr(self, "_mockVisible") = (place != 0);
+}
+
+static void
+offscreen_order_out(id self, SEL cmd, id sender)
+{
+	(void)cmd, (void)sender;
+	*(BOOL *)ivar_ptr(self, "_mockVisible") = NO;
+}
+
+static BOOL
+offscreen_is_visible(id self, SEL cmd)
+{
+	(void)cmd;
+	return *(BOOL *)ivar_ptr(self, "_mockVisible");
+}
+
+static void
+offscreen_display_if_needed(id self, SEL cmd)
+{
+	(void)self, (void)cmd;
+}
+
+static Class
+offscreen_panel_class(void)
+{
+	static Class cls;
+
+	if (!cls) {
+		size_t al = offsetof(
+			struct {
+				char c;
+				BOOL v;
+			},
+			v);
+		uint8_t align = 0;
+
+		while (((size_t)1 << align) < al)
+			align++;
+		cls = objc_allocateClassPair((Class)CLS("NSPanel"),
+		                             "MAK4OffscreenHostPanel", 0);
+		CHECK(cls != Nil);
+		CHECK(class_addIvar(cls, "_mockVisible", sizeof(BOOL), align,
+		                    "c"));
+		CHECK(class_addMethod(cls,
+		                      sel_registerName("orderFrontRegardless"),
+		                      (IMP)offscreen_order_front, "v@:"));
+		CHECK(class_addMethod(
+			cls, sel_registerName("orderWindow:relativeTo:"),
+			(IMP)offscreen_order_window, "v@:qq"));
+		CHECK(class_addMethod(cls, sel_registerName("orderOut:"),
+		                      (IMP)offscreen_order_out, "v@:@"));
+		CHECK(class_addMethod(cls, sel_registerName("isVisible"),
+		                      (IMP)offscreen_is_visible, "c@:"));
+		CHECK(class_addMethod(cls, sel_registerName("displayIfNeeded"),
+		                      (IMP)offscreen_display_if_needed,
+		                      "v@:"));
+		objc_registerClassPair(cls);
+	}
+	return cls;
+}
+
 static id
 make_panel_window(CGRect frame)
 {
-	id win = MSG4(id, MID(CLS("NSPanel"), "alloc"),
-	              "initWithContentRect:styleMask:backing:defer:", CGRect,
-	              frame, unsigned long, 0UL, unsigned long, 2UL, BOOL, NO);
+	id win =
+		MSG4(id, MID((id)offscreen_panel_class(), "alloc"),
+		     "initWithContentRect:styleMask:backing:defer:", CGRect,
+		     frame, unsigned long, 0UL, unsigned long, 2UL, BOOL, YES);
 	id clip =
 		MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
 		     CGRectMake(0, 0, CGRectGetWidth(frame),
@@ -356,6 +430,12 @@ test_panel_host_invariants(const char *root)
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
 	           "layoutPanels hides fullscreen window when reveal is NaN");
 
+	check_that(
+		MSG(long, w_desk, "windowNumber") == -1 &&
+			MSG(long, w_fs, "windowNumber") == -1,
+		"host invariant panels stay deferred with zero WindowServer "
+		"windows");
+
 	/* Clean up */
 	*running_ptr = NO;
 	MV1(w_desk, "orderOut:", id, nil);
@@ -481,7 +561,6 @@ test_bottom_fullscreen_invariants(const char *root)
 	*bot_anim =
 		(struct mak4_panel_motion){ 0.0, 1.0, CACurrentMediaTime() };
 	MV1(host, "bottomRevealFrame:", id, nil);
-	test_pump_app_for(.02);
 	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] > 0.0,
 	           "bottomRevealFrame frame 0 shows fullscreen panel and sets "
 	           "reveal > 0");
@@ -490,7 +569,6 @@ test_bottom_fullscreen_invariants(const char *root)
 	*bot_anim = (struct mak4_panel_motion){ 1.0, 1.0, 0.0 };
 	MV1(host, "bottomRevealFrame:", id, nil);
 	MV(host, "measure");
-	test_pump_app_for(.02);
 	pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
 	wf = mak4_frame(w_fs);
 	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 1.0 &&
@@ -571,6 +649,12 @@ test_bottom_fullscreen_invariants(const char *root)
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
 	           "fullscreenReveal=0 clears active bottom reveal on first "
 	           "measure");
+
+	check_that(
+		MSG(long, w_desk, "windowNumber") == -1 &&
+			MSG(long, w_fs, "windowNumber") == -1,
+		"host invariant panels stay deferred with zero WindowServer "
+		"windows");
 
 	*running_ptr = NO;
 	MV1(w_desk, "orderOut:", id, nil);

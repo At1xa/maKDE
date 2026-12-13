@@ -74,11 +74,18 @@ static void registerClasses(void) {
 		objc_registerClassPair(m);
 	}
 }
+static void makeInvisibleFixture(NSWindow *w) {
+	w.opaque = NO;
+	w.backgroundColor = NSColor.clearColor;
+	w.hasShadow = NO;
+	w.ignoresMouseEvents = YES;
+}
 static NSWindow *newAgentWin(NSMutableArray *all, NSRect r, NSInteger lvl, NSString *ident) {
 	NSWindow *w = ((id (*)(id, SEL, NSRect))objc_msgSend)(
 	    [objc_getClass("MenuBarCore.DisplayItemAppKitWindow") alloc],
 	    @selector(initSwiftWithContentRect:), r);
 	REQUIRE(w != nil, "alloc agent window failed");
+	makeInvisibleFixture(w);
 	w.releasedWhenClosed = NO; w.level = lvl; w.collectionBehavior = 0x50;
 	if (ident) { w.identifier = ident; w.accessibilityIdentifier = ident; }
 	[all addObject:w];
@@ -359,7 +366,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 		legacyB = [[objc_getClass("ControlCenterApp.SystemBannerWindow") alloc]
 		    initWithContentRect:NSMakeRect(NSMinX(scr), NSMinY(scr), 200, 50)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-		[wins addObject:legacyB]; legacyB.releasedWhenClosed = NO; legacyB.level = 0; legacyB.collectionBehavior = 0;
+		[wins addObject:legacyB]; makeInvisibleFixture(legacyB); legacyB.releasedWhenClosed = NO; legacyB.level = 0; legacyB.collectionBehavior = 0;
 		object_setIvar(legacyB, class_getInstanceVariable([legacyB class], "controller"), ctrl);
 		placements = parsePlacements(call("verify", ""));
 		[legacyB setFrame:NSMakeRect(10, 10, 200, 50) display:NO animate:NO];
@@ -376,7 +383,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 			modW = [[objc_getClass("ControlCenterApp.ModuleWindow") alloc]
 			    initWithContentRect:NSMakeRect(NSMinX(ccSlot), NSMinY(ccSlot) - 200, 200, 200)
 			    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-			[wins addObject:modW]; modW.releasedWhenClosed = NO;
+			[wins addObject:modW]; makeInvisibleFixture(modW); modW.releasedWhenClosed = NO;
 			modW.level = NSStatusWindowLevel;
 			sub = [[NSView alloc] initWithFrame:NSMakeRect(4, 4, 192, 106)];
 			[modW.contentView addSubview:sub];

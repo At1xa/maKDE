@@ -91,8 +91,8 @@ test-suite: test-dock-floor-background test-background-layers
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c scripts/probe-helpers.h src/objc.h | build
 	$(C99) -dynamiclib scripts/dock-retirement-probe.c -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
 	codesign --force --sign - $@
-build/dock-retirement-client: tests/dock-retirement-client.c | build
-	$(C99S) tests/dock-retirement-client.c -framework AppKit -lobjc -o $@
+build/dock-retirement-client: tests/dock-retirement-client.c tests/helpers.h | build
+	$(C99S) tests/dock-retirement-client.c -framework AppKit -framework ApplicationServices -lobjc -o $@
 build/dock-autohide-probe: scripts/dock-autohide-probe.c | build
 	$(C99) scripts/dock-autohide-probe.c -o $@
 
@@ -685,6 +685,7 @@ build/menubar-status-test: tests/menubar-status.m build/menubar-ipc.o build/stat
 test-status-drawing: build/menubar-status-test build/menubar-status-test.dylib
 	./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --hidden-item-only
 	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --windowless-tray-only
+	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --bottom-popups-live
 build/menubar-control-port-test: tests/menubar-control-port.c build/menubar-ipc.o src/menubar/menubar-ipc.h | build
 	$(C99) tests/menubar-control-port.c build/menubar-ipc.o -framework Foundation -lobjc -o $@
 
@@ -786,18 +787,18 @@ build/status-discovery.o: src/panel/status-discovery.c src/panel/status-discover
 build/top-windows: src/top-windows.c build/status-discovery.o build/notification-owner.o | build
 	$(C99S) src/top-windows.c build/status-discovery.o build/notification-owner.o -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation -o $@
 
-# Integrated panel, live: host + Global Menu runtime in the dedicated fixture only.
+# Integrated panel, live: host + Global Menu runtime with an existing fullscreen app or TextEdit.
 build/panel-installed-test: tests/panel-installed.c build/fade-channel.o | build
 	$(C99) tests/panel-installed.c build/fade-channel.o -framework ApplicationServices -o $@
 .PHONY: test-panel-integrated
 test-panel-integrated: build/panel-installed-test
 	./build/panel-installed-test
 build/panel-reveal-live-test: tests/panel-reveal-live.c build/space-state.o build/fade-channel.o src/panel/space-reveal.h | build
-	$(C99S) -fblocks -Wl,-dead_strip tests/panel-reveal-live.c build/space-state.o build/fade-channel.o -framework AppKit -lobjc -o $@
+	$(C99S) -fblocks -Wl,-dead_strip tests/panel-reveal-live.c build/space-state.o build/fade-channel.o -framework AppKit -framework ApplicationServices -lobjc -o $@
 .PHONY: test-panel-reveal test-panel-fullscreen
 test-panel-reveal: build/panel-reveal-live-test
 	pgrep -fl 'panel-items panel'
-	luajit tests/time-budget.lua 2 test-panel-reveal -- env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua
+	luajit tests/time-budget.lua 10 test-panel-reveal -- env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua
 test-panel-fullscreen: test-panel-reveal
 build/server-unload-test: tests/server-unload.c | build
 	$(C99) tests/server-unload.c -framework CoreFoundation -o $@

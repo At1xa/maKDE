@@ -6,7 +6,6 @@
 #include <objc/runtime.h>
 #include "helpers.h"
 #include <ApplicationServices/ApplicationServices.h>
-#include <dlfcn.h>
 #include <limits.h>
 #include <math.h>
 #include <spawn.h>
@@ -26,6 +25,7 @@ extern char **environ;
 
 struct space_wait {
 	int *entered;
+	AXUIElementRef ax_window;
 	unsigned long long *space;
 };
 
@@ -41,19 +41,48 @@ struct hidden_wait {
 
 struct toolbar_wait {
 	pid_t pid;
+	AXUIElementRef ax_window;
 	CGRect display;
 	CGPoint *toolbar;
 	CGPoint previous;
 	unsigned stable;
 };
 
+struct textedit_app_wait {
+	id *app;
+};
+
+struct probe_window_wait {
+	const char *probe_path;
+	const char *probe_real;
+	id *app;
+	pid_t *pid;
+	AXUIElementRef *window;
+};
+
+struct runtime_wait {
+	const char *root;
+	pid_t pid;
+	char *text;
+	const char *err_msg;
+	unsigned long publications;
+	int ok;
+};
+
+struct exit_fs_wait {
+	AXUIElementRef window;
+	CFAbsoluteTime last_try;
+};
+
+struct close_wait {
+	AXUIElementRef window;
+	int pressed;
+};
+
 static void
 pump_for(double seconds)
 {
-	id app = MSG(id, CLS("NSApplication"), "sharedApplication");
-
 	test_pump_app_for(seconds);
-	MSG(void, app, "updateWindows");
 }
 
 static int
@@ -61,9 +90,17 @@ wait_for(double seconds, int (*done)(void *), void *ctx)
 {
 	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + seconds;
 
-	while (!done(ctx) && CFAbsoluteTimeGetCurrent() < deadline)
+	for (;;) {
+		void *pool = objc_autoreleasePoolPush();
+		int ok = done(ctx);
+
+		if (ok || CFAbsoluteTimeGetCurrent() >= deadline) {
+			objc_autoreleasePoolPop(pool);
+			return ok;
+		}
 		pump_for(.01);
-	return done(ctx);
+		objc_autoreleasePoolPop(pool);
+	}
 }
 
 static char *
@@ -113,18 +150,132 @@ move_ptr(CGPoint point)
 }
 
 static int
+str_ends_with(const char *s, const char *suffix)
+{
+	size_t slen, tlen;
+
+	if (!s || !suffix)
+		return 0;
+	slen = strlen(s);
+	tlen = strlen(suffix);
+	return slen >= tlen && strcmp(s + slen - tlen, suffix) == 0;
+}
+
+static int
+ax_bool_attr(AXUIElementRef element, CFStringRef attr)
+{
+	CFTypeRef value = NULL;
+	int yes;
+
+	if (AXUIElementCopyAttributeValue(element, attr, &value) !=
+	            kAXErrorSuccess ||
+	    !value)
+		return 0;
+	yes = CFGetTypeID(value) == CFBooleanGetTypeID() &&
+	      CFBooleanGetValue((CFBooleanRef)value);
+	CFRelease(value);
+	return yes;
+}
+
+static int
+ax_string_attr(AXUIElementRef element, CFStringRef attr, char *buf, size_t cap)
+{
+	CFTypeRef value = NULL;
+	int ok = 0;
+
+	if (AXUIElementCopyAttributeValue(element, attr, &value) !=
+	            kAXErrorSuccess ||
+	    !value)
+		return 0;
+	if (CFGetTypeID(value) == CFStringGetTypeID())
+		ok = CFStringGetCString((CFStringRef)value, buf, (CFIndex)cap,
+		                        kCFStringEncodingUTF8);
+	CFRelease(value);
+	return ok;
+}
+
+static int
+ax_window_is_fullscreen(AXUIElementRef window)
+{
+	return ax_bool_attr(window, CFSTR("AXFullScreen"));
+}
+
+static int
+ax_window_is_gone(AXUIElementRef window)
+{
+	CFTypeRef role = NULL;
+	AXError err =
+		AXUIElementCopyAttributeValue(window, kAXRoleAttribute, &role);
+
+	if (role)
+		CFRelease(role);
+	return err != kAXErrorSuccess;
+}
+
+static int
+ax_enter_fullscreen(void *ctx)
+{
+	AXUIElementRef window = *(AXUIElementRef *)ctx;
+
+	if (ax_window_is_fullscreen(window))
+		return 1;
+	return AXUIElementSetAttributeValue(window, CFSTR("AXFullScreen"),
+	                                    kCFBooleanTrue) == kAXErrorSuccess;
+}
+
+static int
+ax_exit_fullscreen_step(void *ctx)
+{
+	struct exit_fs_wait *w = ctx;
+	CFAbsoluteTime now;
+
+	if (!ax_window_is_fullscreen(w->window))
+		return 1;
+	now = CFAbsoluteTimeGetCurrent();
+	if (now - w->last_try >= 0.5) {
+		AXUIElementSetAttributeValue(w->window, CFSTR("AXFullScreen"),
+		                             kCFBooleanFalse);
+		w->last_try = now;
+	}
+	return !ax_window_is_fullscreen(w->window);
+}
+
+static int
+ax_close_step(void *ctx)
+{
+	struct close_wait *w = ctx;
+	CFTypeRef close_btn = NULL;
+
+	if (ax_window_is_gone(w->window))
+		return 1;
+	if (!w->pressed &&
+	    AXUIElementCopyAttributeValue(w->window, kAXCloseButtonAttribute,
+	                                  &close_btn) == kAXErrorSuccess &&
+	    close_btn) {
+		if (AXUIElementPerformAction((AXUIElementRef)close_btn,
+		                             kAXPressAction) ==
+		    kAXErrorSuccess)
+			w->pressed = 1;
+		CFRelease(close_btn);
+	}
+	return ax_window_is_gone(w->window);
+}
+
+static int
+app_is_terminated(void *ctx)
+{
+	return MSG(BOOL, (id)ctx, "isTerminated") != NO;
+}
+
+static int
 check_ax_window(AXUIElementRef window, CGPoint *toolbar, pid_t owner)
 {
-	CFTypeRef value = NULL, button = NULL, position = NULL, size = NULL;
+	CFTypeRef button = NULL, position = NULL, size = NULL;
 	CGPoint point;
 	CGSize extent;
-	int fs, located;
+	int located;
 
-	AXUIElementCopyAttributeValue(window, CFSTR("AXFullScreen"), &value);
-	fs = value && CFEqual(value, kCFBooleanTrue);
-	if (value)
-		CFRelease(value);
-	if (!fs)
+	if (!ax_window_is_fullscreen(window))
 		return 0;
 	AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute,
 	                              &button);
@@ -135,11 +286,12 @@ check_ax_window(AXUIElementRef window, CGPoint *toolbar, pid_t owner)
 		                              kAXSizeAttribute, &size);
 		CFRelease(button);
 	}
-	located =
-		position && size &&
-		AXValueGetValue((AXValueRef)position, kAXValueCGPointType,
-		                &point) &&
-		AXValueGetValue((AXValueRef)size, kAXValueCGSizeType, &extent);
+	located = position && size &&
+	          AXValueGetValue((AXValueRef)position, kAXValueCGPointType,
+	                          &point) &&
+	          AXValueGetValue((AXValueRef)size, kAXValueCGSizeType,
+	                          &extent) &&
+	          extent.width > 0 && extent.height > 0;
 	if (position)
 		CFRelease(position);
 	if (size)
@@ -316,22 +468,14 @@ front_is_pid(void *ctx)
 }
 
 static int
-fixture_is_active(void *ctx)
-{
-	id app = MSG(id, CLS("NSApplication"), "sharedApplication");
-	id fixture = (id)ctx;
-
-	return MSG(BOOL, app, "isActive") &&
-	       MSG(BOOL, fixture, "isKeyWindow") &&
-	       MSG(BOOL, fixture, "isOnActiveSpace");
-}
-
-static int
 panel_on_fullscreen_space(void *ctx)
 {
 	struct space_wait *w = ctx;
 	char *text, *line, *save = NULL;
 
+	if (w->ax_window && !*w->entered &&
+	    ax_window_is_fullscreen(w->ax_window))
+		*w->entered = 1;
 	if (!*w->entered)
 		return 0;
 	text = request(1);
@@ -378,9 +522,15 @@ static int
 toolbar_is_stable(void *ctx)
 {
 	struct toolbar_wait *w = ctx;
+	int ok = (w->ax_window &&
+	          check_ax_window(w->ax_window, w->toolbar, w->pid)) ||
+	         fullscreen_app(w->toolbar, w->pid) != nil;
 
-	if (!fullscreen_app(w->toolbar, w->pid))
-		return 1;
+	if (!ok) {
+		w->stable = 0;
+		w->previous = CGPointMake(NAN, NAN);
+		return 0;
+	}
 	w->stable =
 		CGRectContainsPoint(w->display, *w->toolbar) &&
 				CGPointEqualToPoint(w->previous, *w->toolbar) ?
@@ -391,9 +541,117 @@ toolbar_is_stable(void *ctx)
 }
 
 static int
-flag_is_set(void *ctx)
+spawn_open_textedit(const char *probe_path)
 {
-	return *(int *)ctx;
+	char *args[5];
+	pid_t child;
+
+	args[0] = "open";
+	args[1] = "-a";
+	args[2] = "/System/Applications/TextEdit.app";
+	args[3] = (char *)probe_path;
+	args[4] = NULL;
+	if (posix_spawn(&child, "/usr/bin/open", NULL, NULL, args, environ) !=
+	    0)
+		return 0;
+	return test_wait_pid(child) == 0;
+}
+
+static int
+textedit_app_found(void *ctx)
+{
+	struct textedit_app_wait *w = ctx;
+	id running = MSG1(id, CLS("NSRunningApplication"),
+	                  "runningApplicationsWithBundleIdentifier:", id,
+	                  STR("com.apple.TextEdit"));
+	id first;
+
+	if (!running || mak4_count(running) == 0)
+		return 0;
+	first = mak4_at(running, 0);
+	CFRetain(first);
+	*w->app = first;
+	return 1;
+}
+
+static int
+probe_window_score(AXUIElementRef win, const char *probe_path,
+                   const char *probe_real)
+{
+	char doc[PATH_MAX * 2], title[256];
+
+	if (ax_string_attr(win, kAXDocumentAttribute, doc, sizeof(doc)) &&
+	    doc[0]) {
+		if (str_ends_with(doc, probe_path) ||
+		    (probe_real[0] && str_ends_with(doc, probe_real)))
+			return 2;
+		if (str_ends_with(doc, "/probe.txt"))
+			return 1;
+		return 0;
+	}
+	if (ax_string_attr(win, kAXTitleAttribute, title, sizeof(title)) &&
+	    title[0]) {
+		if (!strcmp(title, "probe.txt") || !strcmp(title, "probe"))
+			return 1;
+	}
+	return 0;
+}
+
+static int
+probe_window_found(void *ctx)
+{
+	struct probe_window_wait *w = ctx;
+	id running = MSG1(id, CLS("NSRunningApplication"),
+	                  "runningApplicationsWithBundleIdentifier:", id,
+	                  STR("com.apple.TextEdit"));
+	unsigned long i, n = mak4_count(running);
+	AXUIElementRef best = NULL;
+	id best_app = nil;
+	int best_score = 0;
+
+	for (i = 0; i < n; i++) {
+		id candidate = mak4_at(running, i);
+		pid_t pid = MSG(int, candidate, "processIdentifier");
+		AXUIElementRef app_el = AXUIElementCreateApplication(pid);
+		CFTypeRef windows = NULL;
+		CFIndex j, count;
+
+		if (AXUIElementCopyAttributeValue(app_el, kAXWindowsAttribute,
+		                                  &windows) ==
+		            kAXErrorSuccess &&
+		    windows && CFGetTypeID(windows) == CFArrayGetTypeID()) {
+			count = CFArrayGetCount((CFArrayRef)windows);
+			for (j = 0; j < count; j++) {
+				AXUIElementRef win =
+					(AXUIElementRef)CFArrayGetValueAtIndex(
+						(CFArrayRef)windows, j);
+				int score = probe_window_score(
+					win, w->probe_path, w->probe_real);
+
+				if (score > best_score) {
+					if (best)
+						CFRelease(best);
+					best = (AXUIElementRef)CFRetain(win);
+					best_app = candidate;
+					best_score = score;
+				}
+			}
+		}
+		if (windows)
+			CFRelease(windows);
+		CFRelease(app_el);
+	}
+	if (!best)
+		return 0;
+	if (best_app && best_app != *w->app) {
+		CFRetain(best_app);
+		if (*w->app)
+			CFRelease(*w->app);
+		*w->app = best_app;
+	}
+	*w->pid = MSG(int, *w->app, "processIdentifier");
+	*w->window = best;
+	return 1;
 }
 
 static char *
@@ -453,22 +711,49 @@ query_existing_runtime(const char *root, pid_t pid, const char **err_out)
 	return buf;
 }
 
+static int
+runtime_titles_retired(void *ctx)
+{
+	struct runtime_wait *w = ctx;
+	const char *qerr = NULL;
+	char *text;
+	unsigned long pub;
+
+	text = query_existing_runtime(w->root, w->pid, &qerr);
+	if (!text) {
+		w->err_msg = qerr;
+		return 0;
+	}
+	free(w->text);
+	w->text = text;
+	w->err_msg = NULL;
+	pub = parse_number(text, "retiredTitlePublications=");
+	if (parse_number(text, "nativeTitlesRetired=") == 1 &&
+	    parse_number(text, "nativeTitleWindows=") == 0 && pub > 0) {
+		w->publications = pub;
+		w->ok = 1;
+		return 1;
+	}
+	w->publications = 0;
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
 	void *pool;
-	id app, ws, original = nil, existing = nil, fixture = nil;
-	id entering = nil, nc;
+	id app, ws, original = nil, existing = nil, te_app = nil;
+	AXUIElementRef opened_ax_window = NULL;
 	char directory[PATH_MAX] = "";
-	void *library = NULL;
-	const char *(*call)(const char *, const char *) = NULL;
+	char probe_path[PATH_MAX] = "";
+	char probe_real[PATH_MAX] = "";
 	CGPoint toolbar_point = CGPointZero, pointer, away, edge;
 	unsigned window = 0, i;
 	unsigned long long space = 0, wall = 0;
 	unsigned long height, publications, after_height;
 	double y = 0, hold = 1;
-	__block int entered = 0;
-	char *end, *status = NULL, *text = NULL;
+	int entered = 0, launched_textedit = 0;
+	char *end, *status = NULL;
 	const char *root, *err_msg = NULL;
 	int shown = 0, hidden = 0, held = 0, result = 1;
 	int init_vis = -1, after_vis = -1, fs_invariants_ok = 0;
@@ -477,7 +762,8 @@ main(int argc, char **argv)
 	int new_space = argc > 2 && !strcmp(argv[argc - 1], "--new-space");
 	CGEventRef event;
 	CGRect display;
-	pid_t orig_pid = 0, existing_pid = 0;
+	pid_t orig_pid = 0, existing_pid = 0, target_pid = 0;
+	struct runtime_wait rw = { 0 };
 
 	if (new_space)
 		argc--;
@@ -525,106 +811,78 @@ main(int argc, char **argv)
 		existing_pid = MSG(int, existing, "processIdentifier");
 	}
 	app = MSG(id, CLS("NSApplication"), "sharedApplication");
-	MSG1(BOOL, app, "setActivationPolicy:", long, existing ? 2L : 0L);
+	MSG1(BOOL, app, "setActivationPolicy:", long, 2L);
 	MSG(void, app, "finishLaunching");
-	if (!existing) {
-		id menu, app_item, submenu, toolbar;
 
-		menu = MSG1(id, MSG(id, CLS("NSMenu"), "alloc"),
-		            "initWithTitle:", id, STR("Main"));
-		app_item = MSG3(id, menu,
-		                "addItemWithTitle:action:keyEquivalent:", id,
-		                STR("Application"), SEL, (SEL)0, id, STR(""));
-		submenu = MSG1(id, MSG(id, CLS("NSMenu"), "alloc"),
-		               "initWithTitle:", id, STR("Application"));
-		MSG1(void, app_item, "setSubmenu:", id, submenu);
-		MSG3(id, submenu, "addItemWithTitle:action:keyEquivalent:", id,
-		     STR("Quit"), SEL, sel_registerName("terminate:"), id,
-		     STR("q"));
-		MSG1(void, app, "setMainMenu:", id, menu);
-		MSG(void, submenu, "release");
-		MSG(void, menu, "release");
-
-		fixture = MSG4(
-			id, MSG(id, CLS("NSWindow"), "alloc"),
-			"initWithContentRect:styleMask:backing:defer:", CGRect,
-			CGRectMake(100, 100, 600, 400), unsigned long,
-			1UL | 2UL | 8UL, unsigned long, 2UL, BOOL, NO);
-		MSG1(void, fixture, "setReleasedWhenClosed:", BOOL, NO);
-		MSG1(void, fixture, "setTitle:", id,
-		     STR("mak4 fullscreen reveal test"));
-		toolbar = MSG1(id, MSG(id, CLS("NSToolbar"), "alloc"),
-		               "initWithIdentifier:", id,
-		               STR("mak4.reveal.test"));
-		MSG1(void, fixture, "setToolbar:", id, toolbar);
-		MSG(void, toolbar, "release");
-		MSG1(void, fixture, "setCollectionBehavior:", unsigned long,
-		     128UL);
-	}
 	event = CGEventCreate(NULL);
 	pointer = CGEventGetLocation(event);
 	CFRelease(event);
 	display = CGDisplayBounds(CGMainDisplayID());
 	away = CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display));
 	edge = CGPointMake(CGRectGetMidX(display), CGRectGetMinY(display));
-	nc = MSG(id, CLS("NSNotificationCenter"), "defaultCenter");
 
 	move_ptr(away);
 	if (existing) {
+		target_pid = existing_pid;
 		printf("Reusing fullscreen app pid=%d\n", existing_pid);
 		MSG1(BOOL, existing, "activateWithOptions:", unsigned long,
 		     0UL);
 		wait_for(2, front_is_pid, &existing_pid);
 		entered = 1;
 	} else {
-		char cfg_src[PATH_MAX], cfg_dst[PATH_MAX], lib_path[PATH_MAX];
-		char *cfg_buf;
-		size_t cfg_len;
-		void (^on_enter)(id);
+		id running =
+			MSG1(id, CLS("NSRunningApplication"),
+			     "runningApplicationsWithBundleIdentifier:", id,
+			     STR("com.apple.TextEdit"));
+		struct textedit_app_wait taw;
+		struct probe_window_wait pww;
 
-		MSG1(void, fixture, "makeKeyAndOrderFront:", id, nil);
-		MSG1(void, app, "activateIgnoringOtherApps:", BOOL, YES);
-		if (!wait_for(2, fixture_is_active, fixture))
-			FAIL_TEST("Fixture did not become active");
+		if (running && mak4_count(running) > 0) {
+			te_app = mak4_at(running, 0);
+			CFRetain(te_app);
+			launched_textedit = 0;
+		} else {
+			launched_textedit = 1;
+		}
 		test_mkdtemp(directory, sizeof(directory), "mak4-reveal");
-		snprintf(cfg_src, sizeof(cfg_src), "%s/config/panel.json",
-		         root);
-		snprintf(cfg_dst, sizeof(cfg_dst), "%s/bar.json", directory);
-		if (!test_is_file(cfg_src))
-			FAIL_TEST("Cannot prepare installed configuration");
-		cfg_buf = test_read_alloc(cfg_src, &cfg_len);
-		test_write_bytes(cfg_dst, cfg_buf, cfg_len, 0644);
-		free(cfg_buf);
-		snprintf(lib_path, sizeof(lib_path),
-		         "%s/build/menubar-bar.dylib", root);
-		library = dlopen(lib_path, RTLD_NOW | RTLD_LOCAL);
-		call = library ? (const char *(*)(const char *, const char *))
-		                         dlsym(library,
-		                               "mak4_menubar_bar_call") :
-		                 NULL;
-		if (!call || strncmp(call("set", directory), "PASS:", 5))
-			FAIL_TEST("Cannot load installed menu runtime");
-		on_enter = ^(id note) {
-		  (void)note;
-		  entered = 1;
-		};
-		entering =
-			MSG4(id, nc,
-			     "addObserverForName:object:queue:usingBlock:", id,
-			     STR("NSWindowDidEnterFullScreenNotification"), id,
-			     fixture, id, nil, void (^)(id), on_enter);
-		if (entering)
-			CFRetain(entering);
-		MSG1(void, fixture, "toggleFullScreen:", id, nil);
+		snprintf(probe_path, sizeof(probe_path), "%s/probe.txt",
+		         directory);
+		test_write_text(probe_path, "");
+		if (!realpath(probe_path, probe_real))
+			probe_real[0] = '\0';
+		if (!spawn_open_textedit(probe_path))
+			FAIL_TEST("Cannot open TextEdit document");
+		if (launched_textedit) {
+			taw.app = &te_app;
+			if (!wait_for(5, textedit_app_found, &taw) || !te_app)
+				FAIL_TEST("TextEdit did not launch");
+		}
+		target_pid = MSG(int, te_app, "processIdentifier");
+		pww.probe_path = probe_path;
+		pww.probe_real = probe_real;
+		pww.app = &te_app;
+		pww.pid = &target_pid;
+		pww.window = &opened_ax_window;
+		if (!wait_for(5, probe_window_found, &pww) ||
+		    !opened_ax_window)
+			FAIL_TEST("Cannot locate TextEdit probe window");
+		MSG1(BOOL, te_app, "activateWithOptions:", unsigned long, 0UL);
+		if (!wait_for(3, front_is_pid, &target_pid))
+			FAIL_TEST("TextEdit did not become active");
+		AXUIElementPerformAction(opened_ax_window, kAXRaiseAction);
+		move_ptr(away);
+		if (!wait_for(1, ax_enter_fullscreen, &opened_ax_window))
+			FAIL_TEST("Cannot enter TextEdit fullscreen");
 	}
 
 	{
 		struct space_wait sw;
 
 		sw.entered = &entered;
+		sw.ax_window = opened_ax_window;
 		sw.space = &space;
 		if (!wait_for(8, panel_on_fullscreen_space, &sw))
-			FAIL_TEST("No panel on the new fullscreen Space");
+			FAIL_TEST("No panel on the fullscreen Space");
 	}
 	status = request(1);
 	if (status) {
@@ -649,10 +907,11 @@ main(int argc, char **argv)
 		ww.window = &window;
 		wait_for(2, window_found_on_space, &ww);
 	}
-	printf("owner=%d window=%u reused=%d\n",
-	       existing ? existing_pid : getpid(), window, existing != nil);
+	printf("owner=%d window=%u reused=%d\n", target_pid, window,
+	       existing != nil);
 	if (!window)
-		FAIL_TEST("Fixture runtime or panel window is unavailable");
+		FAIL_TEST("Panel window is unavailable");
+	move_ptr(away);
 	{
 		struct hidden_wait hw;
 
@@ -691,41 +950,16 @@ main(int argc, char **argv)
 	}
 	if (shown) {
 		CFAbsoluteTime deadline;
+		struct toolbar_wait tw;
 
-		if (existing) {
-			struct toolbar_wait tw;
-
-			tw.pid = existing_pid;
-			tw.display = display;
-			tw.toolbar = &toolbar_point;
-			tw.previous = CGPointMake(NAN, NAN);
-			tw.stable = 0;
-			if (!wait_for(2, toolbar_is_stable, &tw) ||
-			    tw.stable < 10)
-				FAIL_TEST("Cannot locate existing fullscreen "
-				          "toolbar");
-		} else {
-			id close_btn = MSG1(
-				id, fixture,
-				"standardWindowButton:", unsigned long, 0UL);
-			id buttons = MSG(id, close_btn, "superview");
-			id bwin = MSG(id, buttons, "window");
-			CGRect bbounds = MSG(CGRect, buttons, "bounds");
-			CGRect in_win = MSG2(CGRect, buttons,
-			                     "convertRect:toView:", CGRect,
-			                     bbounds, id, nil);
-			CGRect tb =
-				MSG1(CGRect, bwin,
-				     "convertRectToScreen:", CGRect, in_win);
-			id first_screen =
-				MSG(id, MSG(id, CLS("NSScreen"), "screens"),
-				    "firstObject");
-			CGRect sf = MSG(CGRect, first_screen, "frame");
-
-			toolbar_point = CGPointMake(
-				CGRectGetMidX(tb),
-				CGRectGetMaxY(sf) - CGRectGetMinY(tb) - 1);
-		}
+		tw.pid = target_pid;
+		tw.ax_window = opened_ax_window;
+		tw.display = display;
+		tw.toolbar = &toolbar_point;
+		tw.previous = CGPointMake(NAN, NAN);
+		tw.stable = 0;
+		if (!wait_for(3, toolbar_is_stable, &tw) || tw.stable < 10)
+			FAIL_TEST("Cannot locate fullscreen toolbar");
 		move_ptr(toolbar_point);
 		printf("toolbarRevealStart=%.6f "
 		       "wall=%llu\ntoolbarPoint={%.3f,%.3f}\n",
@@ -736,14 +970,17 @@ main(int argc, char **argv)
 		while (CFAbsoluteTimeGetCurrent() < deadline) {
 			pump_for(.01);
 			if (!sample(window, &y) || y != 0) {
-				if (held)
+				if (held) {
+					double rem =
+						deadline -
+						CFAbsoluteTimeGetCurrent();
+
 					printf("toolbarHoldLost y=%.3f "
 					       "remaining=%.3f "
 					       "nativeReveal=%.6f\n",
-					       y,
-					       deadline -
-					               CFAbsoluteTimeGetCurrent(),
+					       y, rem,
 					       mak4_space_reveal_read(wall));
+				}
 				held = 0;
 			}
 		}
@@ -773,21 +1010,15 @@ main(int argc, char **argv)
 	       height > 0 && height != ULONG_MAX && height == after_height,
 	       after_vis, after_pose, after_frame.size.width,
 	       fs_invariants_ok);
-	if (existing) {
-		text = query_existing_runtime(root, existing_pid, &err_msg);
-		if (!text)
-			goto cleanup;
-	} else {
-		const char *report = call("verify", "");
-
-		if (report)
-			text = strdup(report);
+	rw.root = root;
+	rw.pid = target_pid;
+	wait_for(3, runtime_titles_retired, &rw);
+	if (!rw.text && rw.err_msg) {
+		err_msg = rw.err_msg;
+		goto cleanup;
 	}
-	publications = parse_number(text, "retiredTitlePublications=");
+	publications = rw.ok ? rw.publications : 0;
 	printf("retiredTitlePublications=%lu\n", publications);
-	if (parse_number(text, "nativeTitlesRetired=") != 1 ||
-	    parse_number(text, "nativeTitleWindows=") != 0)
-		publications = 0;
 	result = shown && hidden && held && fs_invariants_ok && height > 0 &&
 	                         height != ULONG_MAX &&
 	                         height == after_height && publications > 0 ?
@@ -798,40 +1029,32 @@ cleanup:
 	if (err_msg)
 		fprintf(stderr, "%s\n", err_msg);
 	free(status);
-	free(text);
-	if (entering) {
-		MSG1(void, nc, "removeObserver:", id, entering);
-		CFRelease(entering);
-	}
-	if (call)
-		call("restore", "");
-	if (fixture && (MSG(unsigned long, fixture, "styleMask") & 16384UL)) {
-		__block int exited = 0;
-		id observer;
-		void (^on_exit)(id) = ^(id note) {
-		  (void)note;
-		  exited = 1;
-		};
+	free(rw.text);
+	if (opened_ax_window) {
+		struct close_wait cw;
 
-		observer =
-			MSG4(id, nc,
-			     "addObserverForName:object:queue:usingBlock:", id,
-			     STR("NSWindowDidExitFullScreenNotification"), id,
-			     fixture, id, nil, void (^)(id), on_exit);
-		MSG1(void, fixture, "toggleFullScreen:", id, nil);
-		wait_for(5, flag_is_set, &exited);
-		MSG1(void, nc, "removeObserver:", id, observer);
-		if (!exited) {
-			fputs("Fixture did not exit fullscreen\n", stderr);
-			result = 1;
+		if (ax_window_is_fullscreen(opened_ax_window)) {
+			struct exit_fs_wait efw;
+
+			efw.window = opened_ax_window;
+			efw.last_try = 0;
+			if (!wait_for(5, ax_exit_fullscreen_step, &efw)) {
+				fputs("TextEdit did not exit fullscreen\n",
+				      stderr);
+				result = 1;
+			}
 		}
+		cw.window = opened_ax_window;
+		cw.pressed = 0;
+		wait_for(2, ax_close_step, &cw);
+		CFRelease(opened_ax_window);
 	}
-	if (fixture) {
-		MSG(void, fixture, "close");
-		MSG(void, fixture, "release");
+	if (launched_textedit && te_app) {
+		MSG(BOOL, te_app, "terminate");
+		wait_for(2, app_is_terminated, te_app);
 	}
-	if (library)
-		dlclose(library);
+	if (te_app)
+		CFRelease(te_app);
 	if (directory[0])
 		test_rmtree(directory);
 	move_ptr(pointer);

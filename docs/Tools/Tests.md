@@ -37,7 +37,7 @@ checks monotonic wall-time budgets:
 **make test-performance-live AUTO_INSTALL=0** checks live targets with the
 installed panel running:
 
-- `test-panel-reveal` (also `test-panel-fullscreen`): 2 seconds.
+- `test-panel-reveal` (also `test-panel-fullscreen`): 10 seconds.
 - `test-live`: 20 seconds.
 
 Compilation finishes before the clock starts; setup, execution and cleanup stay
@@ -92,7 +92,8 @@ Panel row: 1 passed, 1 failed
   backing, removes half, and restores original views and visibility.
 
 - **make test-status-drawing**: Windowless tray pixels, forwarded left and
-  right clicks, hover, fractional scroll and restoration.
+  right clicks, hover, fractional scroll, restoration and bottom-panel popup
+  placement (`--bottom-popups-live`).
   Hidden items and withdrawn slots reject queued presses and cancel held
   gestures.
   `tests/popup-hold.m` and `tests/popup-menu.m` check popup placement and
@@ -137,8 +138,9 @@ that policy across the repository.
 
 - **make test-panel-source-reveal**: Checks zero retired title-source IDs and
   fullscreen reveal with the installed runtime.
-  Uses an existing fullscreen window or creates a disposable app, checks reveal,
-  hide, toolbar hold and native height, then restores foreground and cursor.
+  Uses an existing fullscreen window or opens a temporary TextEdit document via
+  Accessibility. Checks reveal, hide, toolbar hold and native height, then
+  closes the document and restores foreground and cursor.
 
 - **make test-panel-fade**: Mission Control fade without native outputs
   (requires installed panel on).

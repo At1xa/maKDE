@@ -68,10 +68,15 @@ Exact-build assembly and contract records are in
   rejects instant disappearance and checks consistent completion timing.
   Restores Dock retirement, the foreground app and disposable window state.
 
-- **make test-dock-minimize-live AUTO_INSTALL=0**: Checks AppKit minimized state, WindowServer onscreen state and restored
+- **make test-dock-minimize-live AUTO_INSTALL=0**: Drives a dedicated TextEdit
+  instance via Accessibility (`tests/dock-retirement-client.c --minimize-only`)
+  to check minimized state, WindowServer onscreen state and restored
   button visibility.
 
-- **make test-dock-retirement-live AUTO_INSTALL=0**: Checks Dock strip retirement through fullscreen transitions.
+- **make test-dock-retirement-live AUTO_INSTALL=0**: Drives a dedicated TextEdit
+  instance via Accessibility (`tests/dock-retirement-client.c`) to check Dock
+  strip retirement, tile refusal and restoration through minimize and fullscreen
+  transitions.
 
 ## Files
 

@@ -144,9 +144,13 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 
 ### Verification
 
-- **make test-dock-retirement-live AUTO_INSTALL=0**: Checks ordered-out strip,
-  zero rect, tile refusal, minimize completion, fullscreen round trip and
-  restoration; writes `build/probe/dock-retirement/`.
+- **make test-dock-retirement-live AUTO_INSTALL=0**: Drives a dedicated
+  TextEdit instance via Accessibility (`tests/dock-retirement-client.c`).
+  Checks ordered-out strip, zero rect, tile refusal, minimize completion,
+  fullscreen round trip and restoration; writes `build/probe/dock-retirement/`.
+- **make test-dock-minimize-live AUTO_INSTALL=0**: Drives a dedicated
+  TextEdit instance through Accessibility (`--minimize-only`) to check
+  minimize and restore window state while Dock is retired.
 - **make build/dock-lifecycle-probe.dylib AUTO_INSTALL=0**: Read-only census
   writing `build/probe/dock-retirement/census.txt`.
 - **make build/dock-order-probe.dylib AUTO_INSTALL=0**: Logs strip ordering

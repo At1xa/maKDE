@@ -23,21 +23,9 @@ end
 local identity = assert(proc.info(watcher))
 assert(identity.uid == proc.uid and proc.path(watcher):match('/menubar%-bar$'),
     'Global Menu watcher identity changed')
-local stopped = identity.status == 4
--- Pause discovery only; the installed host and existing owner runtimes keep running.
-if not stopped then assert(proc.signal(watcher, 17), 'Cannot pause menu discovery') end
-local ok, result = xpcall(function()
-    local root = assert(proc.path(watcher):match('^(.*)/build/menubar%-bar$'))
-    local command = {'./build/panel-reveal-live-test', root}
-    assert(#arg <= 2,
-        'usage: panel-reveal-live.lua [HOLD_SECONDS] [--new-space]')
-    for _, value in ipairs(arg) do command[#command + 1] = value end
-    return proc.run(command)
-end, debug.traceback)
-local current = proc.info(watcher)
-if not stopped and current and current.start_sec == identity.start_sec and
-    current.start_usec == identity.start_usec then
-    assert(proc.signal(watcher, 19), 'Cannot resume menu discovery')
-end
-assert(ok, result)
-os.exit(result)
+local root = assert(proc.path(watcher):match('^(.*)/build/menubar%-bar$'))
+local command = {'./build/panel-reveal-live-test', root}
+assert(#arg <= 2,
+    'usage: panel-reveal-live.lua [HOLD_SECONDS] [--new-space]')
+for _, value in ipairs(arg) do command[#command + 1] = value end
+os.exit(proc.run(command))

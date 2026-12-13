@@ -10,7 +10,7 @@ proc.mkdir_p(root .. '/build/probe/dock-retirement')
 local out = proc.mkdtemp(root .. '/build/probe/dock-retirement/live')
 local stem = 'dock-retirement-' .. out:match('[^/]+$')
 local port = 'org.mak4.' .. stem
-local fixture_pid, restore, autohide, ah_changed = nil, false, nil, false
+local client_proc, fixture_pid, restore, autohide, ah_changed = nil, nil, false, nil, false
 
 local function dock_port()
 	local rec = assert(proc.read_file(state .. '/dock-background.loaded'),
@@ -115,37 +115,34 @@ local ok, err = pcall(function()
 			'empty work-area reservation mismatch in dock-reservation-probe')
 	end
 
-	local bundle = out .. '/Fixture.app/Contents'
-	proc.mkdir_p(bundle .. '/MacOS')
-	proc.write_file(bundle .. '/MacOS/fixture', proc.read_file(root .. '/build/dock-retirement-client'))
-	proc.chmod(bundle .. '/MacOS/fixture', 493)
-	proc.write_file(bundle .. '/Info.plist', [[<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>fixture</string>
-<key>CFBundleIdentifier</key><string>org.mak4.dock-retirement-fixture</string>
-<key>CFBundleName</key><string>Dock retirement fixture</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-</dict></plist>
-]])
-	must(proc.run({ 'codesign', '--force', '--sign', '-', out .. '/Fixture.app' }), 'codesign Fixture.app')
-	must(proc.run({ 'open', '-g', '-n', out .. '/Fixture.app', '--args', out .. '/client.log' }), 'open Fixture.app')
+	client_proc = proc.spawn({
+		root .. '/build/dock-retirement-client', out .. '/client.log',
+	}, { out_path = out .. '/client.out', err_path = out .. '/client.err' })
 
-	for _ = 1, 60 do
-		if proc.exists(out .. '/client.log') and #proc.read_file(out .. '/client.log') > 0 then break end
+	local clog = ''
+	local deadline = proc.now_ms() + 20000
+	while proc.now_ms() < deadline do
+		if proc.exists(out .. '/client.log') then
+			clog = proc.read_file(out .. '/client.log')
+			if ('\n' .. clog):find('\nwindowed=', 1, true) then break end
+		end
+		if client_proc:wait(0) ~= nil then
+			if proc.exists(out .. '/client.log') then
+				clog = proc.read_file(out .. '/client.log')
+			end
+			break
+		end
 		proc.sleep_ms(100)
 	end
-	local clog = proc.read_file(out .. '/client.log')
-	fixture_pid = assert(tonumber(clog:match('\npid=(%d+)') or clog:match('^pid=(%d+)')))
-	proc.sleep_ms(8500)
-	clog = proc.read_file(out .. '/client.log')
+	fixture_pid = assert(tonumber(clog:match('\npid=(%d+)') or clog:match('^pid=(%d+)')),
+		'missing pid in client.log:\n' .. clog)
 	io.write(clog)
 	for _, needle in ipairs({
 		'minimized=1', 'minimized_onscreen=0', 'restored=1',
 		'restored_onscreen=1', 'restored_buttons=1', 'fullscreen=1', 'windowed=1',
 	}) do
 		assert(('\n' .. clog .. '\n'):find('\n' .. needle .. '\n', 1, true),
-			'missing expected fixture line: ' .. needle)
+			'missing expected client line: ' .. needle)
 	end
 	assert(tonumber(must(proc.run({ 'pgrep', '-x', 'Dock' })):match('%d+')) == dock_pid)
 
@@ -213,6 +210,17 @@ if ah_changed and autohide and autohide ~= '' then
 end
 if restore then
 	if not dock('frames-retire').ok then cleanup_ok = false end
+end
+if client_proc then
+	if client_proc:wait(0) == nil then
+		client_proc:terminate(15)
+		if client_proc:wait(5000) == nil then
+			client_proc:terminate(9)
+			client_proc:wait(1000)
+			cleanup_ok = false
+		end
+	end
+	client_proc:close()
 end
 if fixture_pid and proc.kill(fixture_pid, 0) then
 	if not proc.kill(fixture_pid, 15) then cleanup_ok = false end

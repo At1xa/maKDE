@@ -1,7 +1,7 @@
 package.path = 'tests/?.lua;' .. package.path
 local proc = require('proc')
 local groups = arg[1] == 'live' and {
- {2, 'test-panel-reveal'},
+ {10, 'test-panel-reveal'},
  {20, 'test-live'},
 } or {
  {5, 'test-runtime-unload'},

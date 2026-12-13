@@ -539,7 +539,7 @@ static int countHostedPanelClasses(void) {
 	return found;
 }
 
-static void testBottomPopups(void) {
+static void testBottomPopups(BOOL livePopups) {
 	struct StatusFixture fix;
 	Class modCls = objc_getClass("ControlCenterApp.ModuleWindow");
 	NSStatusItem *item = nil;
@@ -590,6 +590,8 @@ static void testBottomPopups(void) {
 
 		modWin = [[modCls alloc] initWithContentRect:NSMakeRect(0, 0, 300, 300)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+		modWin.opaque = NO; modWin.backgroundColor = NSColor.clearColor;
+		modWin.hasShadow = NO; modWin.ignoresMouseEvents = YES;
 		modWin.releasedWhenClosed = NO;
 		card = [[NSView alloc] initWithFrame:NSMakeRect(20, 40, 260, 240)];
 		[modWin.contentView addSubview:card];
@@ -607,6 +609,8 @@ static void testBottomPopups(void) {
 		[native.contentView addSubview:view];
 		modWin2 = [[modCls alloc] initWithContentRect:NSMakeRect(0, 400, 280, 260)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+		modWin2.opaque = NO; modWin2.backgroundColor = NSColor.clearColor;
+		modWin2.hasShadow = NO; modWin2.ignoresMouseEvents = YES;
 		modWin2.releasedWhenClosed = NO;
 		card2 = [[NSView alloc] initWithFrame:NSMakeRect(16, 30, 248, 210)];
 		[modWin2.contentView addSubview:card2];
@@ -619,6 +623,8 @@ static void testBottomPopups(void) {
 		require(!strncmp(invoke("remote-input", up.UTF8String), "PASS:", 5), "third bottom release failed");
 		modWin3 = [[modCls alloc] initWithContentRect:NSMakeRect(0, 0, 656, 964)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+		modWin3.opaque = NO; modWin3.backgroundColor = NSColor.clearColor;
+		modWin3.hasShadow = NO; modWin3.ignoresMouseEvents = YES;
 		modWin3.releasedWhenClosed = NO;
 		card3 = [[NSView alloc] initWithFrame:NSMakeRect(166.5, 434.5, 304, 496)];
 		[modWin3.contentView addSubview:card3];
@@ -639,19 +645,21 @@ static void testBottomPopups(void) {
 		require(fabs(NSMinY(modWin3.frame) + 610.5 - pedge) < 1.0,
 		    "full-height bottom ModuleWindow jumped on transient unsettled layout");
 
-		popover = [NSPopover new];
-		popover.animates = YES;
-		vc = [NSViewController new];
-		vc.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)];
-		popover.contentViewController = vc;
-		[popover showRelativeToRect:view.bounds ofView:view preferredEdge:NSRectEdgeMinY];
-		for (NSWindow *w in NSApp.windows)
-			if (!strncmp(class_getName(w.class), "MAK4StatusAnchor_", 17))
-				anchor = w;
-		require(anchor != nil && fabs(NSMaxY(anchor.frame) - pedge) < 1.0 &&
-		    anchor.level == kCGStatusWindowLevel + 2,
-		    "bottom NSPopover anchor window did not extend to pedge at status+2 level");
-		[popover close];
+		if (livePopups) {
+			popover = [NSPopover new];
+			popover.animates = YES;
+			vc = [NSViewController new];
+			vc.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)];
+			popover.contentViewController = vc;
+			[popover showRelativeToRect:view.bounds ofView:view preferredEdge:NSRectEdgeMinY];
+			for (NSWindow *w in NSApp.windows)
+				if (!strncmp(class_getName(w.class), "MAK4StatusAnchor_", 17))
+					anchor = w;
+			require(anchor != nil && fabs(NSMaxY(anchor.frame) - pedge) < 1.0 &&
+			    anchor.level == kCGStatusWindowLevel + 2,
+			    "bottom NSPopover anchor window did not extend to pedge at status+2 level");
+			[popover close];
+		}
 
 		{
 			CGRect out_b; CGPoint out_p;
@@ -667,7 +675,7 @@ static void testBottomPopups(void) {
 		require(strncmp(invoke("set", fix.directory.UTF8String), "ERROR", 5) &&
 		    [itemState(item)[@"identity"] unsignedLongLongValue] == identity,
 		    "in-place re-set failed or changed status item identity");
-		{
+		if (livePopups) {
 			NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pop"];
 			NSTimer *tmr;
 			[menu addItemWithTitle:@"One" action:nil keyEquivalent:@""];
@@ -734,7 +742,7 @@ static void testTrackingOnly(void) {
 		if (item) [NSStatusBar.systemStatusBar removeStatusItem:item];
 	}
 	puts("PASS: windowless currentEvent and tracking-loop release corrected at both padding edges");
-	testBottomPopups();
+	testBottomPopups(NO);
 }
 
 static void testSceneOnly(void) {
@@ -796,6 +804,7 @@ int main(int argc, char **argv) {
 			if (!strcmp(argv[2], "--hidden-item-only")) testHiddenItemOnly();
 			else if (!strcmp(argv[2], "--windowless-tray-only")) testWindowlessTrayOnly();
 			else if (!strcmp(argv[2], "--tracking-only")) testTrackingOnly();
+			else if (!strcmp(argv[2], "--bottom-popups-live")) testBottomPopups(YES);
 			else if (!strcmp(argv[2], "--scene-only")) testSceneOnly();
 			else return 2;
 			return 0;

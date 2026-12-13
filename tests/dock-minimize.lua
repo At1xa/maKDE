@@ -25,28 +25,16 @@ assert(rt.ok)
 proc.write_file(out .. '/before', rt.out)
 assert(rt.out:find('PASS: Dock production retired', 1, true), 'Dock production is not retired')
 
-local bundle = out .. '/Fixture.app/Contents'
-proc.mkdir_p(bundle .. '/MacOS')
-proc.write_file(bundle .. '/MacOS/fixture', proc.read_file('build/dock-retirement-client'))
-proc.chmod(bundle .. '/MacOS/fixture', 493)
-proc.write_file(bundle .. '/Info.plist', [[<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>org.mak4.test.dock-minimize</string>
-<key>CFBundleExecutable</key><string>fixture</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-</dict></plist>
-]])
-assert(proc.run({ 'codesign', '--force', '--sign', '-', out .. '/Fixture.app' }).ok)
-
 local fg_res = proc.run({ './build/dock-retirement-client', '--foreground' })
 assert(fg_res.ok)
 local foreground = fg_res.out:match('^%s*(.-)%s*$')
 
+os.remove(out .. '/client.log')
 local op = proc.run({
-	'open', '-W', '-n', out .. '/Fixture.app',
-	'--args', root .. '/' .. out .. '/client.log', '--minimize-only', foreground,
-})
-assert(op.ok, 'Fixture app failed')
+	'./build/dock-retirement-client',
+	root .. '/' .. out .. '/client.log', '--minimize-only', foreground,
+}, { capture_err = true })
+assert(op.ok, 'dock-retirement-client failed: ' .. (op.err or ''))
 
 local log = proc.read_file(out .. '/client.log')
 io.write(log)
