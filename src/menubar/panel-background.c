@@ -1020,9 +1020,11 @@ bg_apply_appearance_full(id self, SEL cmd, id cfg, id cov, id idx,
 	unsigned long i, n;
 	if ((void)cmd, !cfg || CNT(s->windows) != CNT(s->regions))
 		return;
-	app.mode = bg_opacity_mode(s, cfg, assets_cstr(cfg)),
-	cflt = mak4_flag(G(cfg, "floating")), pc = G(cfg, "panelCovered"),
-	pcov = mak4_flag(pc), ref = mak4_coverage_primary_height();
+	app.mode = bg_opacity_mode(s, cfg, assets_cstr(cfg));
+	cflt = mak4_flag(G(cfg, "floating"));
+	pc = G(cfg, "panelCovered");
+	pcov = mak4_flag(pc);
+	ref = !pc && !covered && cov ? mak4_coverage_primary_height() : 0;
 	for (i = 0, n = CNT(s->windows); i < n; i++) {
 		Slot *sl = i < s->slot_count ? &s->slots[i] : NULL;
 		CGRect reg;

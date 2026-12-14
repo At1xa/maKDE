@@ -754,6 +754,32 @@ test_bottom_fullscreen_invariants(const char *root)
 }
 
 static void
+test_coverage_pass(void)
+{
+	struct mak4_coverage_pass pass = { 0 };
+	const struct mak4_coverage_result *result;
+	CGRect top = CGRectMake(0, 876, 1440, 24);
+	CGRect shifted = CGRectOffset(top, 0, -1);
+	id list = mak4_arr(), replacement = mak4_arr();
+	size_t capacity = sizeof(pass.results) / sizeof(*pass.results), i;
+
+	mak4_host_record_coverage(&pass, 1, top, list, 0);
+	result = mak4_host_find_coverage(&pass, 1, top, list);
+	CHECK(result && !result->covered);
+	CHECK(!mak4_host_find_coverage(&pass, 2, top, list));
+	CHECK(!mak4_host_find_coverage(&pass, 1, shifted, list));
+	CHECK(!mak4_host_find_coverage(&pass, 1, top, replacement));
+	for (i = 2; i <= capacity + 1; i++)
+		mak4_host_record_coverage(&pass, i, top, list, 1);
+	CHECK(pass.count == capacity);
+	result = mak4_host_find_coverage(&pass, capacity, top, list);
+	CHECK(result && result->covered);
+	CHECK(!mak4_host_find_coverage(&pass, capacity + 1, top, list));
+	pass.count = 0;
+	CHECK(!mak4_host_find_coverage(&pass, 1, top, list));
+}
+
+static void
 test_host_owners(void)
 {
 	struct mak4_host_state state = { 0 };
@@ -814,6 +840,7 @@ main(int argc, char **argv)
 
 	MSG1(BOOL, app, "setActivationPolicy:", long, 2L);
 	test_host_owners();
+	test_coverage_pass();
 	test_host_poses_invariant();
 	test_space_targets_equal_invariant();
 	test_space_reveal_default_error_reset();

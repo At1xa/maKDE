@@ -131,7 +131,9 @@ The host counts only regular, non-hidden windows on each evaluated Space
 
 - Fixed opacity, animation step — No coverage query.
 
-One query serves every panel window of an update.
+The host shares a window list across panels on the same Space.
+During one measurement, opacity can reuse the docking result for the same
+Space, window list and panel region. A missing result triggers a fresh scan.
 
 - Rule: [Window Coverage](../Library/Window-Coverage.md)
 

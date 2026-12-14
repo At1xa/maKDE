@@ -16,6 +16,32 @@
 #include "docking.h"
 #include "host-state.h"
 
+void
+mak4_host_record_coverage(struct mak4_coverage_pass *pass, uint64_t space,
+                          CGRect region, const void *list, int covered)
+{
+	if (pass->count < sizeof(pass->results) / sizeof(*pass->results))
+		pass->results[pass->count++] =
+			(struct mak4_coverage_result){ space, region, list,
+			                               covered };
+}
+
+const struct mak4_coverage_result *
+mak4_host_find_coverage(const struct mak4_coverage_pass *pass, uint64_t space,
+                        CGRect region, const void *list)
+{
+	size_t i;
+
+	for (i = 0; i < pass->count; i++) {
+		const struct mak4_coverage_result *result = &pass->results[i];
+
+		if (result->space == space && result->list == list &&
+		    CGRectEqualToRect(result->region, region))
+			return result;
+	}
+	return NULL;
+}
+
 static ssize_t
 menu_index(const struct mak4_host_state *s, pid_t pid)
 {

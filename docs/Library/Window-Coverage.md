@@ -78,6 +78,10 @@ The origin of *region* is at the bottom left.
 *primary_height* is the height of the primary display.
 The function uses *primary_height* to flip the bounds of the window.
 
+During minimization the Dock can move the window-list bounds over the panel.
+For a matching window with a valid ID, the function also checks the live layout
+bounds when available. A tile crossing the panel alone does not count.
+
 `mak4_windows_cover()` tells whether one window of *windows* covers *region*.
 
 ## Return Values

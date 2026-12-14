@@ -6,6 +6,25 @@ struct mak4_host_menu_end {
 	double end;
 };
 
+/* Borrow window lists for one synchronous measurement only. */
+struct mak4_coverage_result {
+	uint64_t space;
+	CGRect region;
+	const void *list;
+	int covered;
+};
+
+struct mak4_coverage_pass {
+	struct mak4_coverage_result results[8];
+	size_t count;
+};
+
+void mak4_host_record_coverage(struct mak4_coverage_pass *pass, uint64_t space,
+                               CGRect region, const void *list, int covered);
+const struct mak4_coverage_result *
+mak4_host_find_coverage(const struct mak4_coverage_pass *pass, uint64_t space,
+                        CGRect region, const void *list);
+
 struct mak4_status_layout {
 	uint64_t parent;
 	int thickness, visible, overview;

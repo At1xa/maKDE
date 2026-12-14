@@ -191,7 +191,7 @@ struct host_state {
 	size_t space_target_count, panel_reveal_count, panel_reveal_cap;
 	id background;
 	struct mak4_host_state host_state;
-	id space_topology, coverage, fallback_items, tray_layout,
+	id space_topology, fallback_items, tray_layout,
 		current_panels, fs_pool;
 	BOOL coordinates_status, owns_session_endpoint, running, windows_dirty,
 		front_dirty, appearance_switch, status_scan_pending,
@@ -225,7 +225,7 @@ struct host_state {
 	double animation_max, tray_width;
 	unsigned long animation_frames, snapshots, dockings, coverage_notices,
 		tray_pixel_rejects;
-	id coverage_spaces, space_coverage, tray_surfaces, menu_surfaces,
+	id space_coverage, tray_surfaces, menu_surfaces,
 		tray_pixels, owner_exits, status_rebinds, unoccluded_windows;
 	struct mak4_reveal_events *reveal_events;
 	unsigned long generation, fallback_token;
@@ -365,14 +365,12 @@ static const uint16_t host_slot_offs[] = { OF(root),
                                            OF(screens),
                                            OF(background),
                                            OF(space_topology),
-                                           OF(coverage),
                                            OF(fallback_items),
                                            OF(tray_layout),
                                            OF(current_panels),
                                            OF(fs_pool),
                                            OF(status_pending),
                                            OF(observers),
-                                           OF(coverage_spaces),
                                            OF(space_coverage),
                                            OF(tray_surfaces),
                                            OF(menu_surfaces),
@@ -926,8 +924,7 @@ static void host_layout_remote_tray(id, id), host_attach_status_owners(id, id),
 static void host_schedule_update(id, int, BOOL, void (^)(id));
 static void host_measure(id, SEL);
 static void host_update_popup_edge(id, id, SPT, struct mak4_surface, double);
-static BOOL host_update_touching_impl(id, id),
-	host_position_reveal_window(id, size_t, id, SPT, double);
+static BOOL host_position_reveal_window(id, size_t, id, SPT, double);
 static double host_status_total(id);
 static id host_tray_layout(id);
 
@@ -2353,13 +2350,10 @@ host_animate_panel(id self)
 	host_schedule_floating_frame(self);
 }
 static id
-host_windows_for_space(id self, uint64_t space)
+host_windows_for_space(HS *s, uint64_t space)
 {
-	HS *s = host_state(self);
 	id key, list;
 	CFArrayRef arr;
-	if (s->coverage)
-		return s->coverage;
 	if (!space)
 		return nil;
 	if (!s->space_coverage)
@@ -2403,37 +2397,11 @@ remember_window(struct touching_windows *windows, uint32_t window)
 	windows->ids[windows->count++] = window;
 }
 
-static BOOL
-host_window_in_space(HS *s, id window, uint64_t space)
-{
-	id spaces;
-	unsigned long i, n;
-
-	if (!space)
-		return YES;
-	if (!window)
-		return NO;
-	spaces = DGET(s->coverage_spaces, window);
-	if (!spaces) {
-		CFArrayRef list = mak4_window_spaces(
-			MSG(uint32_t, window, "unsignedIntValue"));
-
-		if (!list)
-			return NO;
-		spaces = mak4_ar((id)list);
-		DSET(s->coverage_spaces, window, spaces);
-	}
-	for (i = 0, n = CNT(spaces); i < n; i++)
-		if (mak4_u64v(AT(spaces, i)) == space)
-			return YES;
-	return NO;
-}
-
 /* Watch eligible owners even when none of their windows touch the panel yet.
  */
 static BOOL
-host_covers_touching(HS *s, id list, CGRect region, uint64_t space,
-                     struct touching_windows *windows)
+host_scan_windows(HS *s, id list, CGRect region,
+                  struct touching_windows *windows)
 {
 	double reference = mak4_coverage_primary_height();
 	BOOL covered = NO;
@@ -2462,11 +2430,9 @@ host_covers_touching(HS *s, id list, CGRect region, uint64_t space,
 			mak4_window_moves_watch(s->moves, pid);
 		if (!covers)
 			continue;
-		window = mak4_get_key(info, kCGWindowNumber);
-		if (!host_window_in_space(s, window, space))
-			continue;
 		if (!windows)
 			return YES;
+		window = mak4_get_key(info, kCGWindowNumber);
 		covered = YES;
 		remember_window(windows,
 		                MSG(uint32_t, window, "unsignedIntValue"));
@@ -2474,93 +2440,29 @@ host_covers_touching(HS *s, id list, CGRect region, uint64_t space,
 	return covered;
 }
 
-static void
-host_measure(id self, SEL cmd)
-{
-	HS *s = host_state(self);
-	BOOL move_only, coverage_ran, apply_appearance, touch_changed = NO,
-							op_changed;
-	pid_t front;
-	(void)cmd;
-	mak4_update_begin(&s->updates, MAK4_UPDATE_MEASURE, 0);
-	if (!s->running || HOST_OV(s))
-		return;
-	move_only = s->move_measure;
-	host_sync_moves(s, NO);
-	if ((!move_only || !s->space_targets || !s->space_target_count) &&
-	    host_targets_changed(s, NULL, NULL))
-		host_build_windows_impl(self, NO, YES), move_only = NO;
-	host_adopt_desktop(self, NULL, host_current_desktop(self));
-	coverage_ran = mak4_update_coverage(&s->updates) != 0;
-	apply_appearance = coverage_ran || s->appearance_switch;
-	op_changed = s->appearance_switch;
-	if (coverage_ran)
-		s->snapshots++, assign_owned(&s->coverage_spaces, NEW_DICT()),
-			assign_owned(&s->space_coverage, NEW_DICT()),
-			touch_changed =
-				host_update_touching_impl(self, s->coverage);
-	PBG(set_floatingness)(PMOT(value)(s->floating_animation, NOW()));
-	host_schedule_floating_frame(self);
-	if (!move_only || !s->current_panels ||
-	    s->panel_reveal_count != s->space_target_count ||
-	    s->appearance_switch) {
-		front = frontmost_pid();
-		if (front > 0 && MH(menu_end_has)(&s->host_state, front) &&
-		    !DGET(s->menu_surfaces, INT(front)))
-			DISTPOST(STR("org.mak4.panel.menu-request"), nil);
-		host_update_fallback(
-			self, host_has_menu_surfaces(s, front) ? 0 : front);
-		host_sync_current_panels(self, NO, front, host_finder_pid(s));
-		sync_bottom_reveal_timer(self);
-		host_sync_reveal_settle(self);
-	}
-	if (apply_appearance) {
-		struct ns_range range = { 0, CNT(s->windows) };
-		id inactive = MSG1(
-			id, CLS("NSMutableIndexSet"),
-			"indexSetWithIndexesInRange:", struct ns_range, range);
-		double op_before = MD(s->background, "panelOpacity");
-		__block uint64_t cov_mask = 0;
-		__block unsigned cov_bit = 0;
-		BOOL (^cov_blk)(CGRect, uint64_t) = ^BOOL(CGRect region,
-		                                          uint64_t space) {
-		  BOOL cov;
-		  if (!mak4_coverage_needed((CFDictionaryRef)s->configuration))
-			  return NO;
-		  cov = host_covers_touching(
-			  s,
-			  s->coverage ? s->coverage :
-					host_windows_for_space(self, space),
-			  region, s->coverage ? space : 0, NULL);
-		  if (cov && cov_bit < 64)
-			  cov_mask |= 1ULL << cov_bit;
-		  return cov_bit++, cov;
-		};
-		void (^apply_app)(id, BOOL) = ^(id idx, BOOL anim) {
-		  MSG5(void, s->background,
-		       "applyAppearance:coverage:indices:covered:animate:", id,
-		       s->configuration, id, nil, id, idx,
-		       BOOL (^)(CGRect, uint64_t), cov_blk, BOOL, anim);
-		};
-		S1(inactive, "removeIndexes:", s->current_panels);
-		apply_app(s->current_panels, !s->appearance_switch);
-		if (fabs(MD(s->background, "panelOpacity") - op_before) >
-		            1e-6 ||
-		    !s->cov_mask_valid || cov_mask != s->cov_mask)
-			op_changed = YES;
-		s->cov_mask = cov_mask, s->cov_mask_valid = YES;
-		if (!move_only && CNT(inactive))
-			apply_app(inactive, NO);
-	}
-	s->appearance_switch = NO;
-	if (move_only && !touch_changed && !op_changed &&
-	    !host_has_active_float_anim(s))
-		return (void)(s->move_measure = NO);
-	host_layout_panels(self, NULL), s->move_measure = NO;
-	host_post_status_layout(self), host_schedule_floating_frame(self);
-}
 static BOOL
-host_update_touching_impl(id self, id coverage)
+host_covered(HS *s, struct mak4_coverage_pass *pass, uint64_t space,
+             CGRect region, struct touching_windows *windows)
+{
+	id list = host_windows_for_space(s, space);
+	const struct mak4_coverage_result *result;
+	BOOL covered;
+
+	if (!list)
+		return NO;
+	if (!windows) {
+		result = MH(find_coverage)(pass, space, region, list);
+		if (result)
+			return result->covered;
+		return host_scan_windows(s, list, region, NULL);
+	}
+	covered = host_scan_windows(s, list, region, windows);
+	MH(record_coverage)(pass, space, region, list, covered);
+	return covered;
+}
+
+static BOOL
+host_update_touching(id self, struct mak4_coverage_pass *pass)
 {
 	HS *s = host_state(self);
 	BOOL need_dock =
@@ -2582,21 +2484,17 @@ host_update_touching_impl(id self, id coverage)
 	nreg = CNT(regions);
 	for (i = 0; i < s->space_target_count; i++) {
 		SPT target = s->space_targets[i];
-		id list;
 		CGRect region;
 		BOOL touching;
 		char key[48];
 		if (target.fullscreen || !target.screen ||
-		    (s->move_measure && !coverage && !HOST_CUR(s, &target)))
+		    (s->move_measure && !HOST_CUR(s, &target)))
 			continue;
-		list = coverage ? coverage :
-		                  host_windows_for_space(self, target.space);
 		region = i < nreg ? MRECT(AT(regions, i), "rectValue") :
 		                    PBG(coverage_region)(s->configuration,
 		                                         target.screen, NO);
-		touching = host_covers_touching(s, list, region,
-		                                coverage ? target.space : 0,
-		                                &windows);
+		touching =
+			host_covered(s, pass, target.space, region, &windows);
 		if (!need_dock)
 			continue;
 		SP(key)(&target, key);
@@ -2614,13 +2512,108 @@ host_update_touching_impl(id self, id coverage)
 	return changed;
 }
 
-static void
-host_update_touching(id self, SEL cmd, id coverage)
+static BOOL
+host_apply_appearance(HS *s, struct mak4_coverage_pass *pass, BOOL move_only)
 {
-	(void)cmd;
-	host_sync_moves(host_state(self), NO);
-	host_update_touching_impl(self, coverage);
+	double previous = MD(s->background, "panelOpacity");
+	BOOL adaptive =
+		mak4_coverage_needed((CFDictionaryRef)s->configuration);
+	BOOL changed;
+	__block uint64_t mask = 0;
+	__block unsigned bit = 0;
+	BOOL (^covered)(CGRect, uint64_t) =
+		^BOOL(CGRect region, uint64_t space) {
+		  BOOL hit;
+
+		  if (!adaptive)
+			  return NO;
+		  hit = host_covered(s, pass, space, region, NULL);
+		  if (hit && bit < 64)
+			  mask |= 1ULL << bit;
+		  bit++;
+		  return hit;
+		};
+	void (^apply)(id, BOOL) = ^(id indices, BOOL animate) {
+	  MSG5(void, s->background,
+	       "applyAppearance:coverage:indices:covered:animate:", id,
+	       s->configuration, id, nil, id, indices,
+	       BOOL (^)(CGRect, uint64_t), covered, BOOL, animate);
+	};
+
+	/* Only current panels contribute to the visible coverage mask. */
+	apply(s->current_panels, !s->appearance_switch);
+	changed = s->appearance_switch || !s->cov_mask_valid ||
+	          mask != s->cov_mask ||
+	          fabs(MD(s->background, "panelOpacity") - previous) > 1e-6;
+	s->cov_mask = mask;
+	s->cov_mask_valid = YES;
+	if (!move_only && CNT(s->current_panels) < CNT(s->windows)) {
+		struct ns_range range = { 0, CNT(s->windows) };
+		id inactive = MSG1(
+			id, CLS("NSMutableIndexSet"),
+			"indexSetWithIndexesInRange:", struct ns_range, range);
+
+		S1(inactive, "removeIndexes:", s->current_panels);
+		apply(inactive, NO);
+	}
+	return changed;
 }
+
+static void
+host_measure(id self, SEL cmd)
+{
+	HS *s = host_state(self);
+	struct mak4_coverage_pass pass;
+	BOOL move_only, coverage_ran, touch_changed = NO, opacity_changed = NO;
+	pid_t front;
+	(void)cmd;
+	mak4_update_begin(&s->updates, MAK4_UPDATE_MEASURE, 0);
+	if (!s->running || HOST_OV(s))
+		return;
+	move_only = s->move_measure;
+	host_sync_moves(s, NO);
+	if ((!move_only || !s->space_targets || !s->space_target_count) &&
+	    host_targets_changed(s, NULL, NULL)) {
+		host_build_windows_impl(self, NO, YES);
+		move_only = NO;
+	}
+	host_adopt_desktop(self, NULL, host_current_desktop(self));
+	pass.count = 0;
+	coverage_ran = mak4_update_coverage(&s->updates) != 0;
+	if (coverage_ran) {
+		s->snapshots++;
+		ASN(&s->space_coverage, nil);
+		touch_changed = host_update_touching(self, &pass);
+	}
+	PBG(set_floatingness)(PMOT(value)(s->floating_animation, NOW()));
+	host_schedule_floating_frame(self);
+	if (!move_only || !s->current_panels ||
+	    s->panel_reveal_count != s->space_target_count ||
+	    s->appearance_switch) {
+		front = frontmost_pid();
+		if (front > 0 && MH(menu_end_has)(&s->host_state, front) &&
+		    !DGET(s->menu_surfaces, INT(front)))
+			DISTPOST(STR("org.mak4.panel.menu-request"), nil);
+		host_update_fallback(
+			self, host_has_menu_surfaces(s, front) ? 0 : front);
+		host_sync_current_panels(self, NO, front, host_finder_pid(s));
+		sync_bottom_reveal_timer(self);
+		host_sync_reveal_settle(self);
+	}
+	if (coverage_ran || s->appearance_switch)
+		opacity_changed = host_apply_appearance(s, &pass, move_only);
+	s->appearance_switch = NO;
+	if (move_only && !touch_changed && !opacity_changed &&
+	    !host_has_active_float_anim(s)) {
+		s->move_measure = NO;
+		return;
+	}
+	host_layout_panels(self, NULL);
+	s->move_measure = NO;
+	host_post_status_layout(self);
+	host_schedule_floating_frame(self);
+}
+
 static void
 host_schedule_floating_frame(id self)
 {
@@ -5014,7 +5007,7 @@ host_stop(id self, SEL cmd)
 			MV(colls[i], "removeAllObjects");
 	if (s->fade_sources)
 		mak4_fade_sources_update(s->fade_sources, s->tray_surfaces);
-	ASN(&s->coverage_spaces, nil), ASN(&s->space_coverage, nil);
+	ASN(&s->space_coverage, nil);
 	host_publish_fade_windows(self, NULL);
 	if (s->background)
 		MV(s->background, "clear");
@@ -5042,7 +5035,6 @@ register_panel_host_methods(void)
 		{ (IMP)host_adopt_desktop, "v@:@|adoptDesktop:" },
 		{ (IMP)host_layout_panels, "v@:|layoutPanels" },
 		{ (IMP)host_measure, "v@:|measure" },
-		{ (IMP)host_update_touching, "v@:@|updateTouching:" },
 		{ (IMP)host_link_cb,
 		  "v@:@|floatingFrame: bottomRevealFrame:" },
 		{ (IMP)host_remote_changed, "v@:@@|remoteChanged:kind:" },
