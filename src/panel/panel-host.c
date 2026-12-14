@@ -66,6 +66,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "minimize-targets.h"
 #include "owner-watch.h"
 #include "panel-host.h"
+#include "panel-popup.h"
 #include "preview.h"
 #include "ready.h"
 #include "remote-view.h"
@@ -138,40 +139,6 @@ struct panel_layout_snap {
 	double popup_edge, popup_spacing;
 	uint8_t visible;
 };
-enum mak4_popup_surface {
-	MAK4_PS_NONE = 0,
-	MAK4_PS_APP = 1,
-	MAK4_PS_TRAY_LOCAL = 2,
-	MAK4_PS_MENU = 3,
-	MAK4_PS_TRAY = 4
-};
-#define PS_REMOTE(k) ((k) == MAK4_PS_MENU || (k) == MAK4_PS_TRAY)
-#define PS_LOCAL(k) ((k) == MAK4_PS_APP || (k) == MAK4_PS_TRAY_LOCAL)
-#define IS_CTX_CLICK(b, m) ((b) == 1UL || ((b) == 0UL && ((m) & (1UL << 18))))
-struct mak4_active_popup {
-	enum mak4_popup_surface kind;
-	pid_t pid;
-	uint64_t id;
-	id port;
-	int has_id;
-};
-struct panel_popup_target {
-	int kind;
-	int pad;
-	uint64_t id;
-	id view;
-};
-struct panel_popup_replay {
-	int pending, kind;
-	id window, target_view;
-	CGPoint screen_pt;
-	unsigned long btn, mods;
-};
-typedef char
-	panel_popup_target_fit[sizeof(struct panel_popup_target) <=
-	                                       MAK4_POPUP_SESSION_TARGET_MAX ?
-	                               1 :
-	                               -1];
 
 /* The parts of the configuration dictionary read on hot paths, parsed once. */
 struct host_config {
@@ -238,13 +205,7 @@ struct host_state {
 	dispatch_source_t measure_throttle_source, reveal_settle_source,
 		compact_source;
 	BOOL fronts_seeded, cov_mask_valid, measure_throttle_pending;
-	struct mak4_active_popup active_popup;
-	pid_t last_popup_pid;
-	double last_popup_closed_at, direct_click_ts, fwd_click_ts;
-	struct mak4_popup_session popup_session;
-	struct panel_popup_target last_closed_target;
-	struct panel_popup_replay popup_replay;
-	id session_menu;
+	struct mak4_panel_popup popup;
 	struct host_config config;
 	/* The poses last given to the background, valid when poses_presented.
 	 */
@@ -416,13 +377,40 @@ pause_link(id link)
 	if (link)
 		MV1(link, "setPaused:", BOOL, YES);
 }
-static void host_dismiss_active_popup(id), host_teardown_popups(id),
-	host_prepare_popup_click(id, enum mak4_popup_surface, pid_t),
-	host_handle_popup_state(id, id, pid_t),
-	host_record_click(HS *, double);
-static BOOL host_open_local_popup(id, enum mak4_popup_surface, uint64_t, id,
-                                  double);
-static const struct mak4_popup_session_ops host_popup_ops;
+static const struct mak4_panel_popup_ops host_popup_ops;
+static void
+host_dismiss_active_popup(id self)
+{
+	mak4_panel_popup_dismiss(&host_state(self)->popup);
+}
+static void
+host_teardown_popups(id self)
+{
+	mak4_panel_popup_teardown(&host_state(self)->popup);
+}
+static void
+host_prepare_popup_click(id self, enum mak4_popup_surface kind, pid_t pid)
+{
+	mak4_panel_popup_prepare_click(&host_state(self)->popup, kind, pid);
+}
+static void
+host_handle_popup_state(id self, id obj, pid_t verified_pid)
+{
+	mak4_panel_popup_handle_state(&host_state(self)->popup, obj,
+	                              verified_pid);
+}
+static void
+host_record_click(HS *s, double ts)
+{
+	mak4_panel_popup_record_click(&s->popup, ts);
+}
+static BOOL
+host_open_local_popup(id self, enum mak4_popup_surface kind, uint64_t idv,
+                      id view, double ev_ts)
+{
+	return mak4_panel_popup_open_local(&host_state(self)->popup, kind, idv,
+	                                   view, ev_ts) != 0;
+}
 static void
 host_order_out(id self, id w)
 {
@@ -1072,8 +1060,7 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 		return nil;
 	s = host_state(self);
 	s->weak_self = mak4_weak_new(self);
-	mak4_popup_session_init(&s->popup_session, &host_popup_ops,
-	                        sizeof(struct panel_popup_target), self);
+	mak4_panel_popup_init(&s->popup, &host_popup_ops, self);
 	config = configuration ? MID(configuration, "mutableCopy") :
 	                         MC("NSMutableDictionary", "new");
 	s->menubar_only = menubar_only;
@@ -2843,185 +2830,17 @@ host_send_status_command(id self, id port, const char *verb, id argument)
 	                     mak4_remote_command(port, verb, argument) != 0;
 }
 
-static struct panel_popup_target
-make_popup_target(int kind, uint64_t idv, id view)
-{
-	return (struct panel_popup_target){ kind, 0, idv, view };
-}
-
 static int
-ts_close(double a, double b)
+host_popup_can_interact(void *ctx)
 {
-	return a > 0.0 && b > 0.0 && fabs(a - b) < 0.01;
+	HS *s = host_state((id)ctx);
+	return s->running && !mak4_overview_active(&s->overview);
 }
 
-static void
-host_record_click(HS *s, double ts)
-{
-	id ev = ts > 0.0 ? nil : (NSApp ? MID(NSApp, "currentEvent") : nil);
-	double t = ts > 0.0 ? ts : (ev ? MD(ev, "timestamp") : 0.0);
-	if (t > 0.0)
-		s->direct_click_ts = t;
-}
-
-static void
-host_set_active_popup(HS *s, enum mak4_popup_surface kind, pid_t pid,
-                      uint64_t idv, int has_id, id port)
-{
-	s->active_popup.kind = kind;
-	s->active_popup.pid = pid;
-	s->active_popup.id = idv;
-	s->active_popup.has_id = has_id;
-	mak4_assign_copy(&s->active_popup.port, port);
-}
-
-static void
-host_clear_active_popup(HS *s)
-{
-	if (PS_REMOTE(s->active_popup.kind)) {
-		s->last_popup_pid = s->active_popup.pid;
-		s->last_popup_closed_at = mak4_uptime();
-	}
-	host_set_active_popup(s, MAK4_PS_NONE, 0, 0, 0, nil);
-}
-
-static void
-host_clear_popup_replay(HS *s)
-{
-	mak4_assign(&s->popup_replay.window, nil);
-	mak4_assign(&s->popup_replay.target_view, nil);
-	memset(&s->popup_replay, 0, sizeof(s->popup_replay));
-}
-static void
-host_dismiss_active_popup(id self)
-{
-	HS *s = host_state(self);
-	enum mak4_popup_surface kind = s->active_popup.kind;
-	pid_t pid = s->active_popup.pid;
-	id port = s->active_popup.port ? (id)CFRetain(s->active_popup.port) :
-	                                 nil,
-	   tp;
-	host_clear_popup_replay(s);
-	if (kind != MAK4_PS_NONE)
-		host_clear_active_popup(s);
-	if (kind == MAK4_PS_MENU) {
-		if (mak4_length((tp = mak4_length(port) ?
-		                              port :
-		                              host_surface_port(
-						      s->menu_surfaces, pid))))
-			mak4_remote_command(tp, "remote-close", STR(""));
-	} else if (kind == MAK4_PS_TRAY) {
-		if ((pid <= 0 || mak4_status_host_command_pid(
-					 s->tray_transport, pid,
-					 "remote-popup-close", "") < 0) &&
-		    mak4_length((tp = mak4_length(port) ?
-		                              port :
-		                              host_surface_port(
-						      s->tray_surfaces, pid))))
-			host_send_status_command(
-				self, tp, "remote-popup-close", STR(""));
-	} else if (kind != MAK4_PS_NONE ||
-	           mak4_popup_session_active(&s->popup_session))
-		mak4_popup_session_cancel(&s->popup_session, 1);
-	mak4_rel(port);
-}
-
-static void
-host_teardown_popups(id self)
-{
-	HS *s = host_state(self);
-	host_dismiss_active_popup(self);
-	mak4_popup_session_teardown(&s->popup_session);
-	mak4_assign(&s->session_menu, nil);
-	host_clear_active_popup(s);
-}
-static void
-host_prepare_popup_click(id self, enum mak4_popup_surface kind, pid_t pid)
-{
-	HS *s = host_state(self);
-	enum mak4_popup_surface cur = s->active_popup.kind;
-	host_record_click(s, 0.0);
-	if (cur != MAK4_PS_NONE && !(PS_LOCAL(cur) && PS_LOCAL(kind)) &&
-	    !(PS_REMOTE(cur) && cur == kind && pid > 0 &&
-	      s->active_popup.pid == pid))
-		host_dismiss_active_popup(self);
-}
-static void
-host_send_view_click(id win, id view, CGPoint pt, unsigned long btn,
-                     unsigned long mods, int send_up)
-{
-	typedef id (*mefn)(id, SEL, unsigned long, CGPoint, unsigned long,
-	                   double, long, id, long, long, float);
-	static const unsigned long t[2][3] = { { 1UL, 3UL, 25UL },
-	                                       { 2UL, 4UL, 26UL } };
-	static const char *const sel[2][3] = {
-		{ "mouseDown:", "rightMouseDown:", "otherMouseDown:" },
-		{ "mouseUp:", "rightMouseUp:", "otherMouseUp:" }
-	};
-	unsigned long bi = btn < 2UL ? btn : 2UL;
-	CGPoint wpt =
-		MSG1(CGPoint, win, "convertPointFromScreen:", CGPoint, pt);
-	double now = mak4_uptime();
-	long wn = mak4_winnum(win);
-	SEL ms = sel_registerName(
-		"mouseEventWithType:location:modifierFlags:timestamp:"
-		"windowNumber:context:eventNumber:clickCount:pressure:");
-	int ph;
-	for (ph = 0; ph <= (send_up != 0); ph++) {
-		id ev = ((mefn)objc_msgSend)(CLS("NSEvent"), ms, t[ph][bi],
-		                             wpt, mods, now, wn, nil,
-		                             (long)btn, 1L, ph ? 0.0f : 1.0f);
-		if (ev)
-			MSG1_SEL(void, view, sel_registerName(sel[ph][bi]), id,
-			         ev);
-	}
-}
 static id
-host_target_view(id hit, id comp, int *kind_out)
+host_panel_hit(CGPoint pt, id *win_out, id *comp_out, void *ctx)
 {
-	Class cs[3] = { mak4_task_button_class(),
-	                mak4_remote_surface_view_class(),
-	                mak4_ax_menu_view_class() };
-	id v;
-	int k;
-	for (v = hit; v && v != comp; v = MID(v, "superview"))
-		for (k = 0; k < 3; k++)
-			if (cs[k] &&
-			    MSG1(BOOL, v, "isKindOfClass:", id, (id)cs[k])) {
-				*kind_out = k;
-				return v;
-			}
-	return nil;
-}
-static void
-host_exec_view_click(id owner, id win, id view, int kind, CGPoint pt,
-                     unsigned long btn, unsigned long mods, double ts,
-                     int open_local)
-{
-	if (kind == 0) {
-		if (!MB(view, "isEnabled"))
-			return;
-		if (open_local && IS_CTX_CLICK(btn, mods))
-			host_open_local_popup(owner, MAK4_PS_APP,
-			                      (uint64_t)(uintptr_t)view, view,
-			                      ts);
-		else if (btn == 0UL)
-			mak4_task_button_activate(view, mods);
-	} else if (kind == 1) {
-		if (open_local && mak4_remote_view_is_local_keyboard(view)) {
-			if (btn == 0UL)
-				host_open_local_popup(
-					owner, MAK4_PS_TRAY_LOCAL,
-					(uint64_t)ML(view, "sourceWindow"),
-					view, ts);
-		} else
-			host_send_view_click(win, view, pt, btn, mods, 1);
-	} else if (kind == 2 && btn == 0UL)
-		host_send_view_click(win, view, pt, 0UL, mods, 0);
-}
-static id
-host_panel_hit(HS *s, CGPoint pt, id *win_out, id *comp_out)
-{
+	HS *s = host_state((id)ctx);
 	unsigned long i, n = mak4_count(s->windows);
 	for (i = 0; i < n; i++) {
 		id w = mak4_at(s->windows, i), comp, cv, sup;
@@ -3038,310 +2857,107 @@ host_panel_hit(HS *s, CGPoint pt, id *win_out, id *comp_out)
 		     !CGRectContainsPoint(view_screen_rect(w, comp), pt)))
 			continue;
 		wpt = MSG1(CGPoint, w, "convertPointFromScreen:", CGPoint, pt);
-		cv = MID(w, "contentView"),
+		cv = MID(w, "contentView");
 		sup = cv ? MID(cv, "superview") : nil;
 		hpt = sup ? MSG2(CGPoint, sup,
 		                 "convertPoint:fromView:", CGPoint, wpt, id,
 		                 nil) :
 		            wpt;
-		return *win_out = w, *comp_out = comp,
-		       cv ? MSG1(id, cv, "hitTest:", CGPoint, hpt) : nil;
+		*win_out = w;
+		*comp_out = comp;
+		return cv ? MSG1(id, cv, "hitTest:", CGPoint, hpt) : nil;
 	}
 	return nil;
 }
-static void
-host_handle_popup_click(id self, id dict, pid_t pid)
+
+static int
+host_owns_popup_view(int kind, id view, void *ctx)
 {
-	HS *s = host_state(self);
-	id xo = mak4_get(dict, "x"), yo = mak4_get(dict, "y"),
-	   bo = mak4_get(dict, "btn"), mo = mak4_get(dict, "mods"),
-	   to = mak4_get(dict, "ts"), fo = mak4_get(dict, "from");
-	CGPoint pt;
-	unsigned long btn, mods;
-	double ts, now = mak4_uptime();
-	int aok = s->active_popup.pid == pid &&
-	          PS_REMOTE(s->active_popup.kind),
-	    from_menu;
-	if (!s->running || mak4_overview_active(&s->overview) ||
-	    mak4_popup_session_active(&s->popup_session) ||
-	    !mak4_kind(xo, "NSNumber") || !mak4_kind(yo, "NSNumber") ||
-	    (!aok && !(s->last_popup_pid == pid &&
-	               now - s->last_popup_closed_at < 1.0)))
-		return;
-	if (aok)
-		host_clear_active_popup(s);
-	pt = CGPointMake(mak4_double(xo), mak4_double(yo));
-	btn = mak4_kind(bo, "NSNumber") ? (unsigned long)mak4_u64v(bo) : 0UL;
-	mods = mak4_kind(mo, "NSNumber") ? (unsigned long)mak4_u64v(mo) : 0UL;
-	ts = mak4_kind(to, "NSNumber") ? mak4_double(to) : 0.0;
-	if (!isfinite(pt.x) || !isfinite(pt.y) ||
-	    (ts > 0.0 && (now - ts > 1.0 || ts_close(ts, s->direct_click_ts) ||
-	                  ts_close(ts, s->fwd_click_ts))))
-		return;
-	if (ts > 0.0)
-		s->fwd_click_ts = ts;
-	from_menu = mak4_kind(fo, "NSString") && mak4_eqs(fo, "menu");
-	host_main_async(s->weak_self, "popupClick", ^(id owner) {
-	  HS *os = host_state(owner);
-	  id w = nil, comp = nil, hit, v;
-	  int k = -1;
-	  if (!os->running || mak4_overview_active(&os->overview) ||
-	      mak4_popup_session_active(&os->popup_session) ||
-	      ts_close(ts, os->direct_click_ts) ||
-	      !(hit = host_panel_hit(os, pt, &w, &comp)) ||
-	      !(v = host_target_view(hit, comp, &k)))
-		  return;
-	  if ((k == 1 && !from_menu &&
-	       !mak4_remote_view_is_local_keyboard(v) &&
-	       MSG(pid_t, v, "owner") == pid) ||
-	      (k == 2 && from_menu && MSG(pid_t, v, "owner") == pid))
-		  return;
-	  host_exec_view_click(owner, w, v, k, pt, btn, mods, ts, 1);
-	});
-}
-static void
-host_handle_popup_state(id self, id obj, pid_t verified_pid)
-{
-	HS *s = host_state(self);
-	id dict = mak4_kind(obj, "NSDictionary") ? obj :
-	                                           mak4_remote_decode(obj),
-	   po, ko, oo, io, pto;
-	enum mak4_popup_surface kind;
-	pid_t pid;
-	int has_id;
-	if (!mak4_kind(dict, "NSDictionary") ||
-	    !mak4_kind((po = mak4_get(dict, "pid")), "NSNumber") ||
-	    !mak4_kind((ko = mak4_get(dict, "kind")), "NSString") ||
-	    (pid = (pid_t)nsint(po)) <= 0 ||
-	    (verified_pid > 0 && pid != verified_pid))
-		return;
-	if (mak4_eqs(ko, "click"))
-		return host_handle_popup_click(self, dict, pid);
-	if (!mak4_kind((oo = mak4_get(dict, "open")), "NSNumber") ||
-	    (kind = mak4_eqs(ko, "menu") ? MAK4_PS_MENU :
-	            mak4_eqs(ko, "tray") ? MAK4_PS_TRAY :
-	                                   MAK4_PS_NONE) == MAK4_PS_NONE)
-		return;
-	io = mak4_get(dict, "id");
-	has_id = mak4_kind(io, "NSNumber") != 0;
-	pto = mak4_kind(mak4_get(dict, "port"), "NSString") ?
-	              mak4_get(dict, "port") :
-	              nil;
-	if (nsint(oo)) {
-		if (s->active_popup.kind != MAK4_PS_NONE &&
-		    !(s->active_popup.kind == kind &&
-		      s->active_popup.pid == pid))
-			host_dismiss_active_popup(self);
-		host_set_active_popup(s, kind, pid, has_id ? mak4_u64v(io) : 0,
-		                      has_id, pto);
-	} else if (s->active_popup.kind == kind &&
-	           s->active_popup.pid == pid &&
-	           (!s->active_popup.has_id || !has_id ||
-	            s->active_popup.id == mak4_u64v(io) ||
-	            (kind == MAK4_PS_MENU && !mak4_u64v(io))))
-		host_clear_active_popup(s);
-}
-static BOOL
-host_owns_popup_view(HS *s, int kind, id view)
-{
+	HS *s = host_state((id)ctx);
 	unsigned long i, n = mak4_count(s->windows);
 	if (!view || (kind == MAK4_PS_TRAY_LOCAL &&
 	              (!MSG1(BOOL, view, "isKindOfClass:", id,
 	                     (id)mak4_remote_surface_view_class()) ||
 	               !mak4_remote_view_is_local_keyboard(view))))
-		return NO;
+		return 0;
 	for (i = 0; i < n; i++) {
 		id w = mak4_at(s->windows, i), p, list = nil;
 		if (!mak4_visible(w))
 			continue;
-		if (kind == MAK4_PS_APP)
-			p = host_view_in(nil, NULL, w),
-			p = p ? MID(p, "taskApplet") : nil,
+		if (kind == MAK4_PS_APP) {
+			p = host_view_in(nil, NULL, w);
+			p = p ? MID(p, "taskApplet") : nil;
 			list = p ? MID(p, "taskButtons") : nil;
-		else if (kind == MAK4_PS_TRAY_LOCAL)
-			p = host_composition_in(w),
+		} else if (kind == MAK4_PS_TRAY_LOCAL) {
+			p = host_composition_in(w);
 			list = p ? MID(p, "subviews") : nil;
+		}
 		if (IDX_OF(list, view) != (unsigned long)LONG_MAX)
-			return YES;
-	}
-	return NO;
-}
-
-static void
-host_set_popup_replay(HS *s, id win, id view, int kind, CGPoint pt,
-                      unsigned long btn, unsigned long mods)
-{
-	host_clear_popup_replay(s);
-	s->popup_replay = (struct panel_popup_replay){ 1,  kind, nil, nil,
-	                                               pt, btn,  mods };
-	mak4_assign(&s->popup_replay.window, win);
-	mak4_assign(&s->popup_replay.target_view, view);
-}
-static void
-host_dispatch_popup_replay(id self)
-{
-	HS *s = host_state(self);
-	struct panel_popup_replay r;
-	MW *w;
-	if (!s->popup_replay.pending)
-		return;
-	r = s->popup_replay;
-	memset(&s->popup_replay, 0, sizeof(s->popup_replay));
-	w = mak4_weak_retain(s->weak_self);
-	dispatch_async(dispatch_get_main_queue(), ^{
-	  host_weak_try_rel(w, "popupReplay", ^(id owner) {
-	    HS *os = host_state(owner);
-	    if (os->running && !mak4_overview_active(&os->overview) &&
-		!mak4_popup_session_active(&os->popup_session) && r.window &&
-		r.target_view && MID(r.target_view, "window") == r.window &&
-		mak4_visible(r.window))
-		    host_exec_view_click(owner, r.window, r.target_view,
-				         r.kind, r.screen_pt, r.btn, r.mods,
-				         0.0, 0);
-	  });
-	  mak4_rel(r.window), mak4_rel(r.target_view);
-	});
-}
-static void
-host_popup_present(const void *target, void *ctx)
-{
-	HS *s = host_state((id)ctx);
-	const struct panel_popup_target *t = target;
-	id view = t ? t->view : nil;
-	if (!s->running || mak4_overview_active(&s->overview) || !view ||
-	    !host_owns_popup_view(s, t->kind, view))
-		return;
-	CFRetain(view);
-	mak4_try_log("panel popup present", ^{
-	  struct mak4_popup_anchor a = { 0 };
-	  id m = t->kind == MAK4_PS_APP ?
-		         mak4_task_button_popup(view, NULL) :
-		 t->kind == MAK4_PS_TRAY_LOCAL ?
-		         mak4_remote_view_keyboard_popup(view, NULL) :
-		         nil;
-	  id win = MID(view, "window");
-	  if (m && win &&
-	      mak4_popup_view_anchor(view, mak4_panel_popup_edge(win),
-		                     mak4_panel_popup_spacing(win), &a))
-		  mak4_assign(&s->session_menu, m),
-			  mak4_popup_menu_present_anchored(m, &a);
-	});
-	mak4_assign(&s->session_menu, nil);
-	CFRelease(view);
-}
-
-static id
-host_popup_active_menu(const void *t, void *ctx)
-{
-	(void)t;
-	return host_state((id)ctx)->session_menu;
-}
-
-static int
-host_popup_owns_menu(id menu, void *ctx)
-{
-	id sm = host_state((id)ctx)->session_menu;
-	for (; menu && sm; menu = MID(menu, "supermenu"))
-		if (menu == sm)
 			return 1;
+	}
 	return 0;
 }
+
 static void
-host_popup_on_state(int open, const void *target, void *ctx)
+host_popup_dismiss_remote(enum mak4_popup_surface kind, pid_t pid, id port,
+                          void *ctx)
 {
-	HS *s = host_state((id)ctx);
-	const struct panel_popup_target *t = target;
-	if (!t)
-		return;
-	if (open)
-		host_set_active_popup(s, (enum mak4_popup_surface)t->kind,
-		                      getpid(), t->id, 1, nil);
-	else if ((s->last_closed_target = *t,
-	          !mak4_popup_session_active(&s->popup_session) &&
-	                  s->active_popup.kind ==
-	                          (enum mak4_popup_surface)t->kind &&
-	                  s->active_popup.pid == getpid() &&
-	                  s->active_popup.id == t->id))
-		host_clear_active_popup(s);
-}
-static int
-host_popup_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
-                     void *next_out, void *ctx)
-{
-	HS *s = host_state((id)ctx);
-	const struct panel_popup_target *cur =
-		mak4_popup_session_current(&s->popup_session);
-	struct panel_popup_target *nx = next_out;
-	id w = nil, comp = nil, hit, v;
-	double opened_at;
-	unsigned long mods;
-	int k = -1, sk;
-	if (down != 1)
-		return MAK4_POPUP_HIT_PASS;
-	opened_at = mak4_popup_session_opened_at(&s->popup_session);
-	if (ts > 0.0 && opened_at > 0.0 && ts < opened_at &&
-	    opened_at - ts < 2.0)
-		return MAK4_POPUP_HIT_CONSUME;
-	mods = MSG(unsigned long, CLS("NSEvent"), "modifierFlags");
-	if (!(hit = host_panel_hit(s, pt, &w, &comp)) && !w)
-		return MAK4_POPUP_HIT_PASS;
-	if (!(v = host_target_view(hit, comp, &k))) {
-		host_clear_popup_replay(s);
-		return MAK4_POPUP_HIT_CANCEL;
-	}
-	if (k == 2 || (k == 0 && !IS_CTX_CLICK(btn, mods)) ||
-	    (k == 1 && !mak4_remote_view_is_local_keyboard(v))) {
-		(k == 1 || btn == 0UL ?
-		         host_set_popup_replay(s, w, v, k, pt, btn, mods) :
-		         host_clear_popup_replay(s));
-		return MAK4_POPUP_HIT_CANCEL;
-	}
-	host_clear_popup_replay(s);
-	sk = k == 0 ? MAK4_PS_APP : MAK4_PS_TRAY_LOCAL;
-	if ((cur && cur->kind == sk && cur->view == v) ||
-	    (k == 0 ? !MB(v, "isEnabled") : btn != 0UL))
-		return MAK4_POPUP_HIT_CANCEL;
-	*nx = make_popup_target(sk,
-	                        k == 0 ? (uint64_t)(uintptr_t)v :
-	                                 (uint64_t)ML(v, "sourceWindow"),
-	                        v);
-	return MAK4_POPUP_HIT_SWITCH;
-}
-static const struct mak4_popup_session_ops host_popup_ops = {
-	host_popup_present,
-	host_popup_active_menu,
-	host_popup_hit_panel,
-	NULL,
-	host_popup_on_state,
-	host_popup_owns_menu,
-	NULL
-};
-static BOOL
-host_open_local_popup(id self, enum mak4_popup_surface kind, uint64_t idv,
-                      id view, double ev_ts)
-{
+	id self = (id)ctx, tp;
 	HS *s = host_state(self);
-	struct panel_popup_target t;
-	double closed_at;
-	if (!s->running || mak4_overview_active(&s->overview) || !view)
-		return NO;
-	host_record_click(s, ev_ts);
-	t = make_popup_target((int)kind, idv, view);
-	closed_at = mak4_popup_session_closed_at(&s->popup_session);
-	if (!mak4_popup_session_active(&s->popup_session) && ev_ts > 0.0 &&
-	    closed_at > 0.0 && ev_ts <= closed_at && closed_at - ev_ts < 2.0 &&
-	    s->last_closed_target.kind == t.kind &&
-	    s->last_closed_target.view == t.view &&
-	    s->last_closed_target.id == t.id)
-		return NO;
-	host_prepare_popup_click(self, kind, getpid());
-	host_clear_popup_replay(s);
-	CFRetain(self);
-	mak4_popup_session_open(&s->popup_session, &t);
-	host_dispatch_popup_replay(self);
-	CFRelease(self);
-	return YES;
+	if (kind == MAK4_PS_MENU) {
+		if (mak4_length((tp = mak4_length(port) ?
+		                              port :
+		                              host_surface_port(
+						      s->menu_surfaces, pid))))
+			mak4_remote_command(tp, "remote-close", STR(""));
+	} else if (kind == MAK4_PS_TRAY) {
+		if ((pid <= 0 || mak4_status_host_command_pid(
+					 s->tray_transport, pid,
+					 "remote-popup-close", "") < 0) &&
+		    mak4_length((tp = mak4_length(port) ?
+		                              port :
+		                              host_surface_port(
+						      s->tray_surfaces, pid))))
+			host_send_status_command(
+				self, tp, "remote-popup-close", STR(""));
+	}
 }
+
+static void
+host_popup_schedule_main(const char *tag, void (^work)(void),
+                         void (^cleanup)(void), void *ctx)
+{
+	HS *s = host_state((id)ctx);
+	MW *w = mak4_weak_retain(s->weak_self);
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  host_weak_try_rel(w, tag, ^(id owner) {
+	    (void)owner;
+	    if (work)
+		    work();
+	  });
+	  if (cleanup)
+		  cleanup();
+	});
+}
+
+static void
+host_popup_retain(void *ctx)
+{
+	CFRetain((id)ctx);
+}
+
+static void
+host_popup_release(void *ctx)
+{
+	CFRelease((id)ctx);
+}
+
+static const struct mak4_panel_popup_ops host_popup_ops = {
+	host_popup_can_interact,  host_panel_hit,
+	host_owns_popup_view,     host_popup_dismiss_remote,
+	host_popup_schedule_main, host_popup_retain,
+	host_popup_release
+};
 static BOOL
 host_apply_menu_end(id self, double end, pid_t pid, id surfaces,
                     BOOL update_menus)
@@ -3781,8 +3397,7 @@ host_owner_exited(id self, pid_t pid)
 	id key = mak4_integer(pid), mstr;
 	if (pid == s->finder_pid)
 		s->finder_pid_valid = NO;
-	if (s->active_popup.pid == pid && PS_REMOTE(s->active_popup.kind))
-		host_clear_active_popup(s);
+	mak4_panel_popup_owner_exited(&s->popup, pid);
 	host_stop_owner_watch(s, key);
 	mak4_window_moves_forget(s->moves, pid);
 	mak4_space_forget_pid(&s->space_state, pid);
