@@ -10,9 +10,6 @@
 #include "../menubar/arm64-match.h"
 #include "../menubar/code-page.h"
 #include "import-page.h"
-#define SA(p) ptrauth_strip(p, ptrauth_key_asia)
-#define CP mak4_code_page_patch
-#define GS(h, a, b, z) getsectiondata(h, a, b, z)
 #define HDR ((const struct mach_header_64 *)_dyld_get_image_header(0))
 static struct pstub {
 	void **slot;
@@ -32,10 +29,12 @@ import_page_find_slot(void *tgt)
 {
 	const struct mach_header_64 *h = HDR;
 	unsigned long sz = 0, i;
-	void **sec = h ? (void **)GS(h, "__DATA_CONST", "__auth_got", &sz) : 0;
-	void *w = SA(tgt);
+	void **sec = h ? (void **)getsectiondata(h, "__DATA_CONST",
+	                                         "__auth_got", &sz) :
+	                 0;
+	void *w = ptrauth_strip(tgt, ptrauth_key_asia);
 	for (i = 0; sec && i < sz / 8; i++)
-		if (SA(sec[i]) == w)
+		if (ptrauth_strip(sec[i], ptrauth_key_asia) == w)
 			return &sec[i];
 	return 0;
 }
@@ -44,15 +43,17 @@ patch_stub(uint32_t *st, const uint32_t w[4])
 {
 	size_t f = (vm_page_size - ((uintptr_t)st & (vm_page_size - 1))) / 4;
 	int ke = 0, bad;
-	bad = f >= 4 ? !!CP(st, w, 4, &ke) :
-	               CP(st, w, f, &ke) || CP(st + f, w + f, 4 - f, &ke);
+	bad = f >= 4 ? !!mak4_code_page_patch(st, w, 4, &ke) :
+	               mak4_code_page_patch(st, w, f, &ke) ||
+	                       mak4_code_page_patch(st + f, w + f, 4 - f, &ke);
 	return bad ? (ke ? (kern_return_t)ke : KERN_PROTECTION_FAILURE) : 0;
 }
 static kern_return_t
 write_jmp(uint32_t *st, void *v)
 {
 	uint32_t j[4];
-	return mak4_code_jump_words(j, SA(v)), patch_stub(st, j);
+	return mak4_code_jump_words(j, ptrauth_strip(v, ptrauth_key_asia)),
+	       patch_stub(st, j);
 }
 kern_return_t
 import_page_write(void **slot, void *val)
@@ -73,7 +74,9 @@ import_page_write(void **slot, void *val)
 		return 0;
 	if (!(e = find_ps(0)))
 		return KERN_RESOURCE_SHORTAGE;
-	sts = h ? (uint32_t *)GS(h, "__TEXT", "__auth_stubs", &sz) : 0;
+	sts = h ? (uint32_t *)getsectiondata(h, "__TEXT", "__auth_stubs",
+	                                     &sz) :
+	          0;
 	for (i = 0; sts && !st && i + 4 <= sz / 4; i += 4) {
 		uint32_t *s = sts + i;
 		if ((s[0] & 0x9f00001fU) == 0x90000011U &&
@@ -93,7 +96,8 @@ import_page_redirect(void **slot, void *rep, void **saved_out)
 {
 	if (saved_out)
 		*saved_out = *slot;
-	return import_page_write(
-		slot,
-		ptrauth_sign_unauthenticated(SA(rep), ptrauth_key_asia, slot));
+	return import_page_write(slot,
+	                         ptrauth_sign_unauthenticated(
+					 ptrauth_strip(rep, ptrauth_key_asia),
+					 ptrauth_key_asia, slot));
 }

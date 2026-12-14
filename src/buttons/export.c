@@ -12,17 +12,14 @@
 #include "metrics.h"
 #define Q struct rgba
 #define R(r, g, b, a) ((Q){ (r), (g), (b), (a) })
-#define CL(x) fmin(1, fmax(0, (x)))
-#define GM(x) pow(CL(x), 2.2)
-#define LM(c) (GM((c).r) * YC[0] + GM((c).g) * YC[1] + GM((c).b) * YC[2])
+#define LM(c)                                          \
+        (pow(fmin(1, fmax(0, ((c).r))), 2.2) * YC[0] + \
+         pow(fmin(1, fmax(0, ((c).g))), 2.2) * YC[1] + \
+         pow(fmin(1, fmax(0, ((c).b))), 2.2) * YC[2])
 #define CRY(a, b) (fmax(a, b) + .05) / (fmin(a, b) + .05)
-#define CR(a, b) CRY(LM(a), LM(b))
-#define MX(x, y) (CL((x) * a0 + ((y) * b0 - (x) * a0) * t) / al)
-#define GBM(n) mak4_bitmap_ctx((n), (n), 0, 0)
+#define MX(x, y) \
+        (fmin(1, fmax(0, ((x) * a0 + ((y) * b0 - (x) * a0) * t))) / al)
 #define CG(f, ...) CGContext##f(__VA_ARGS__)
-#define RC CGRectMake
-#define PT CGPointMake
-#define IB kde_ini_get_buf
 #define I(c, x) ((c) ? (void)(x) : (void)0)
 #define DIE(c, ...) I((c), die(__VA_ARGS__))
 struct rgba {
@@ -39,13 +36,16 @@ static Q
 hcy(Q in, double ky, double dy, double kc)
 {
 	static const char pm[19] = "\0\1\2\1\0\2\1\2\0\2\1\0\2\0\1\0\2\1";
-	double r = GM(in.r), g = GM(in.g), b = GM(in.b);
+	double r = pow(fmin(1, fmax(0, in.r)), 2.2),
+	       g = pow(fmin(1, fmax(0, in.g)), 2.2),
+	       b = pow(fmin(1, fmax(0, in.b)), 2.2);
 	double p = fmax(fmax(r, g), b), n = fmin(fmin(r, g), b);
 	double d = 6 * (p - n), y0 = r * YC[0] + g * YC[1] + b * YC[2];
 	double ch = r == g && g == b ?
 	                    0 :
 	                    fmax((y0 - n) / y0, (p - y0) / (1 - y0));
-	double c = CL(ch * kc), y = CL(y0 * ky + dy), h0 = 0, rem, hs, th, tm;
+	double c = fmin(1, fmax(0, (ch * kc))),
+	       y = fmin(1, fmax(0, (y0 * ky + dy))), h0 = 0, rem, hs, th, tm;
 	double t[3], o[3] = { 0 };
 	int s, i;
 	const char *q;
@@ -62,7 +62,7 @@ hcy(Q in, double ky, double dy, double kc)
 	       (tm >= y ? y : 1 - y) * c * (th - tm) / (tm >= y ? tm : 1 - tm);
 	t[2] = tm >= y ? y - y * c : y - (1 - y) * c * tm / (1 - tm);
 	for (i = 0; i < 3; i++)
-		o[(int)q[i]] = pow(CL(t[i]), 1. / 2.2);
+		o[(int)q[i]] = pow(fmin(1, fmax(0, t[i])), 1. / 2.2);
 	return R(o[0], o[1], o[2], in.a);
 }
 static Q
@@ -110,7 +110,7 @@ fx(const struct sc *s, int j, Q c, Q bg, int fg)
 		for (i = 0; i < 12; i++)
 			a = .5 * (lo + hi),
 			r = hcy(mix(c, bg, pow(a, .3)), a, by * (1 - a), 1),
-			*(CR(c, r) > tg ? &hi : &lo) = a;
+			*(CRY(LM(c), LM(r)) > tg ? &hi : &lo) = a;
 		c = r;
 	}
 	c = m[0] == 2 ? hcy(c, 1 - v[0], 0, 1) : c;
@@ -155,16 +155,18 @@ load_sc(const char *pa, struct sc *o, int dk)
 	if (!tx)
 		return 1;
 	for (i = 0; i < 8; i++)
-		I(IB(tx, cg[(int)ci[i * 3]], ck[(int)ci[i * 3 + 1]], v, 128) &&
+		I(kde_ini_get_buf(tx, cg[(int)ci[i * 3]],
+		                  ck[(int)ci[i * 3 + 1]], v, 128) &&
 		          kde_parse_color(v, &c),
 		  o->c[(int)ci[i * 3 + 2]] =
 		          R(c.r / 255., c.g / 255., c.b / 255., 1));
-	I(IB(tx, "KDE", "contrast", v, 128), o->k = CL(strtod(v, 0) / 10));
+	I(kde_ini_get_buf(tx, "KDE", "contrast", v, 128),
+	  o->k = fmin(1, fmax(0, (strtod(v, 0) / 10))));
 	for (j = 0; j < 2; j++) {
-		I(IB(tx, fg[j], "Enable", v, 128),
+		I(kde_ini_get_buf(tx, fg[j], "Enable", v, 128),
 		  o->on[j] = !strcasecmp(v, "true") || !strcmp(v, "1"));
 		for (i = 0; i < 6; i++)
-			I(IB(tx, fg[j], ek[i], v, 128),
+			I(kde_ini_get_buf(tx, fg[j], ek[i], v, 128),
 			  i < 3 ? (void)(o->m[j][i] = atoi(v)) :
 			          (void)(o->v[j][i - 3] = strtod(v, 0)));
 	}
@@ -182,13 +184,15 @@ dgrad(CGContextRef cx, CGColorSpaceRef cs, const Q *co, const CGFloat *lc,
 		       cp[i * 4 + 2] = co[i].b, cp[i * 4 + 3] = co[i].a;
 	g = CGGradientCreateWithColorComponents(cs, cp, lc, n);
 	if (rad)
-		CG(SaveGState, cx), CG(AddEllipseInRect, cx, RC(0, 0, 21, 21)),
+		CG(SaveGState, cx),
+			CG(AddEllipseInRect, cx, CGRectMake(0, 0, 21, 21)),
 			CG(Clip, cx),
-			CG(DrawRadialGradient, cx, g, PT(10.5, y0), r0,
-			   PT(10.5, y0), r1, 3),
+			CG(DrawRadialGradient, cx, g, CGPointMake(10.5, y0),
+			   r0, CGPointMake(10.5, y0), r1, 3),
 			CG(RestoreGState, cx);
 	else
-		CG(DrawLinearGradient, cx, g, PT(0, r0), PT(0, r1), 3);
+		CG(DrawLinearGradient, cx, g, CGPointMake(0, r0),
+		   CGPointMake(0, r1), 3);
 	CGGradientRelease(g);
 }
 static void
@@ -213,18 +217,19 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 	CGColorRef cc;
 	if (st == 1) {
 		it = fx(s, 0, at, ab, 1),
-		tg = fmax(CR(ab, mix(ab, at, .4)), 2.5);
+		tg = fmax(CRY(LM(ab), LM(mix(ab, at, .4))), 2.5);
 		bs = fx(s, 0, ab, ab, 0), col = it, lo = 0, hi = 1;
-		for (i = 0; CR(bs, it) >= tg && i < 16; i++) {
+		for (i = 0; CRY(LM(bs), LM(it)) >= tg && i < 16; i++) {
 			a = .5 * (lo + hi), col = mix(bs, it, a);
-			if (fabs((r = CR(bs, col)) - tg) < .01)
+			if (fabs((r = CRY(LM(bs), LM(col))) - tg) < .01)
 				break;
 			*(r > tg ? &hi : &lo) = a;
 		}
 	} else if (st == 4)
 		bs = fx(s, 1, ab, ab, 0), col = fx(s, 1, at, ab, 1);
 	I(st == 2 || st == 3, col = gl = s->c[k ? 4 : 5]);
-	DIE(!(sl = GBM((size_t)spx)) || !(cx = GBM((size_t)px)),
+	DIE(!(sl = mak4_bitmap_ctx(((size_t)spx), ((size_t)spx), 0, 0)) ||
+	            !(cx = mak4_bitmap_ctx(((size_t)px), ((size_t)px), 0, 0)),
 	    "bitmap context failed");
 	CG(TranslateCTM, sl, 0, spx), CG(ScaleCTM, sl, spx / 21., -spx / 21.);
 	lt = LM(shade(bs, 0, .5)) < LM(bs) ? bs : shade(bs, 0, kk);
@@ -247,26 +252,27 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 		dgrad(sl, cs, c9, ls, 8, 1, 10.5, 7.9, 10), CG(SaveGState, sl),
 			CG(SetBlendMode, sl, kCGBlendModeDestinationOut),
 			CG(SetRGBFillColor, sl, 0, 0, 0, 1),
-			CG(FillEllipseInRect, sl, RC(3.5, 3.5, 13.5, 13.5)),
+			CG(FillEllipseInRect, sl,
+			   CGRectMake(3.5, 3.5, 13.5, 13.5)),
 			CG(RestoreGState, sl);
 	}
 	CG(RestoreGState, sl), CG(ScaleCTM, sl, 21. / 18, 21. / 18),
 		CG(TranslateCTM, sl, 0, .5 - .668), CG(SaveGState, sl),
 		CG(AddEllipseInRect, sl,
-		   RC(.5 * (18 - 12.33), 1.665, 12.33, 12.33)),
+		   CGRectMake(.5 * (18 - 12.33), 1.665, 12.33, 12.33)),
 		CG(Clip, sl),
 		lc[0] = st == 3 ? dk : lt, lc[1] = st == 3 ? lt : dk,
 		dgrad(sl, cs, lc, ll, 2, 0, 0, 1.665, 13.995),
 		CG(RestoreGState, sl),
 		CG(AddEllipseInRect, sl,
-		   RC(.5 * (18 - 11.63), 2.365, 11.63, 11.63)),
+		   CGRectMake(.5 * (18 - 11.63), 2.365, 11.63, 11.63)),
 		CG(SetLineWidth, sl, .7), CG(ReplacePathWithStrokedPath, sl),
 		CG(Clip, sl), lc[0] = lt, lc[1] = dk,
 		dgrad(sl, cs, lc, ll, 2, 0, 0, 1.665, 26.325);
 	DIE(!(si = CGBitmapContextCreateImage(sl)), "create image failed");
 	CGContextRelease(sl),
 		CG(SetInterpolationQuality, cx, kCGInterpolationNone),
-		CG(DrawImage, cx, RC(ox, px - ox - spx, spx, spx), si),
+		CG(DrawImage, cx, CGRectMake(ox, px - ox - spx, spx, spx), si),
 		CGImageRelease(si), CG(TranslateCTM, cx, 0, px),
 		CG(ScaleCTM, cx, 1, -1),
 		CG(TranslateCTM, cx, off * sc, off * sc),

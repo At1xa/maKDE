@@ -21,11 +21,6 @@
 #include "fade-channel.h"
 #include "import-page.h"
 #include "menubar-fade.h"
-#define MLK pthread_mutex_lock(&slk)
-#define MUL pthread_mutex_unlock(&slk)
-#define GE() dispatch_group_enter(mak4_calls())
-#define GL() dispatch_group_leave(mak4_calls())
-#define MQ dispatch_get_main_queue()
 #define RNT()                                                       \
         (notify_token >= 0 ?                                        \
                  (notify_cancel(notify_token), notify_token = -1) : \
@@ -165,7 +160,7 @@ register_windows_bytes(const char *p, size_t len)
 		if (p = nx, id && sp)
 			pr[n++] = (struct went){ (uint32_t)id, (uint64_t)sp };
 	}
-	if (MLK, n)
+	if (pthread_mutex_lock(&slk), n)
 		memcpy(wins, pr, n * sizeof(*pr));
 	wcnt = n;
 	if (!ov_act) {
@@ -175,7 +170,7 @@ register_windows_bytes(const char *p, size_t len)
 			else
 				i++;
 	}
-	MUL;
+	pthread_mutex_unlock(&slk);
 	restore_ids(drop, ndrop);
 }
 static void
@@ -191,9 +186,11 @@ listen_notify(void)
 {
 	char nm[128];
 	mak4_fade_channel_name(nm, 128);
-	if (notify_register_dispatch(nm, &notify_token, MQ, ^(int tok) {
-	      (void)tok, GE(), read_wfile(), GL();
-	    }))
+	if (notify_register_dispatch(
+		    nm, &notify_token, dispatch_get_main_queue(), ^(int tok) {
+		      (void)tok, dispatch_group_enter(mak4_calls()),
+			      read_wfile(), dispatch_group_leave(mak4_calls());
+		    }))
 		return notify_token = -1,
 		       snprintf(ierr, 128,
 		                "Cannot watch panel fade notifications"),
@@ -217,7 +214,7 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 	int want = !clr && al < 0.99f, chg, pub_st;
 	float out_al = want ? al : 1.0f;
 	mak4_menubar_fade_observer obs;
-	MLK, clr ? clears++ : fades++;
+	pthread_mutex_lock(&slk), clr ? clears++ : fades++;
 	chg = want != ov_act, ov_act = want, obs = ov_obs;
 	for (i = 0; i < wcnt; i++)
 		if (!sp || !wins[i].space || wins[i].space == sp) {
@@ -248,7 +245,7 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 		st_faded = 1;
 	else if (!want && (clr || n || !fcnt))
 		st_faded = 0;
-	MUL;
+	pthread_mutex_unlock(&slk);
 	for (i = 0; i < n; i++)
 		set_system_alpha(tx, ids[i], out_al);
 	if (chg) {
@@ -256,20 +253,23 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 			obs(want);
 	}
 	if (status_enabled && pub_st)
-		GE(), dispatch_async(MQ, ^{
-		  write_st(), GL();
-		});
+		dispatch_group_enter(mak4_calls()),
+			dispatch_async(dispatch_get_main_queue(), ^{
+			  write_st(), dispatch_group_leave(mak4_calls());
+			});
 }
 static void
 wrapped_set(void *tx, uint64_t sp, float al)
 {
-	GE(), original_set(tx, sp, al);
-	apply_fade(tx, sp, al < 0 ? 1 : (al > 1 ? 1 : al), al < 0), GL();
+	dispatch_group_enter(mak4_calls()), original_set(tx, sp, al);
+	apply_fade(tx, sp, al < 0 ? 1 : (al > 1 ? 1 : al), al < 0),
+		dispatch_group_leave(mak4_calls());
 }
 static void
 wrapped_clear(void *tx)
 {
-	GE(), original_clear(tx), apply_fade(tx, 0, 1, 1), GL();
+	dispatch_group_enter(mak4_calls()), original_clear(tx),
+		apply_fade(tx, 0, 1, 1), dispatch_group_leave(mak4_calls());
 }
 static int
 rep_slot(struct slot *s, void *tgt, void *rep)
@@ -347,7 +347,7 @@ mak4_menubar_fade_install(void)
 void
 mak4_menubar_fade_set_observer(mak4_menubar_fade_observer obs)
 {
-	MLK, ov_obs = obs, MUL;
+	pthread_mutex_lock(&slk), ov_obs = obs, pthread_mutex_unlock(&slk);
 }
 void
 mak4_menubar_fade_restore(void)
@@ -355,11 +355,11 @@ mak4_menubar_fade_restore(void)
 	uint32_t rem[256];
 	size_t i, nrem = 0;
 	int had = status_enabled, defer = other_owner_alive();
-	MLK;
+	pthread_mutex_lock(&slk);
 	for (i = 0; i < fcnt; i++)
 		rem[nrem++] = faded[i].id;
 	fcnt = 0;
-	MUL;
+	pthread_mutex_unlock(&slk);
 	restore_ids(rem, nrem);
 	if (overview_token >= 0) {
 		if (!defer)
@@ -370,10 +370,11 @@ mak4_menubar_fade_restore(void)
 		import_page_write(s_slot.addr, s_slot.saved);
 	if (c_slot.addr)
 		import_page_write(c_slot.addr, c_slot.saved);
-	s_slot = c_slot = (struct slot){ 0, 0 }, RNT(), MLK;
+	s_slot = c_slot = (struct slot){ 0, 0 }, RNT(),
+	pthread_mutex_lock(&slk);
 	wcnt = 0, fcnt = 0, ov_act = 0, st_faded = 0,
 	fades = clears = applied = 0;
-	lalpha = malpha = 1, MUL;
+	lalpha = malpha = 1, pthread_mutex_unlock(&slk);
 	if (had && !defer)
 		write_st();
 	status_enabled = 0;
@@ -381,7 +382,7 @@ mak4_menubar_fade_restore(void)
 void
 mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
 {
-	MLK;
+	pthread_mutex_lock(&slk);
 	*o = (struct mak4_menubar_fade_stats){ mak4_menubar_fade_active(),
 	                                       fades,
 	                                       clears,
@@ -389,5 +390,5 @@ mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
 	                                       lalpha,
 	                                       malpha,
 	                                       wcnt };
-	MUL;
+	pthread_mutex_unlock(&slk);
 }

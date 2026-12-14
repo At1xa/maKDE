@@ -17,13 +17,11 @@
 #include "contract.h"
 #include "metrics.h"
 #define SLOTS 80
-#define LD(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
-#define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELAXED)
 #define IDX(k, s, d, r) ((((k) * 5 + (s)) * 2 + !!(d)) * 2 + !!(r))
-#define MI method_getImplementation
-#define HACT(h) ((h)->method && MI((h)->method) == (h)->replacement)
+#define HACT(h)         \
+        ((h)->method && \
+         method_getImplementation((h)->method) == (h)->replacement)
 #define R(c, ...) mak4_port_reply(out, (c), __VA_ARGS__)
-#define CRM(c, s, i) class_replaceMethod((c), sel_registerName(s), (i), "v@:@")
 struct prov {
 	const char *n;
 	Class c;
@@ -109,7 +107,7 @@ hover_ev(id s, SEL c, id ev)
 	struct btn_st *bs;
 
 	(void)s;
-	if (!LD(en))
+	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
 		return;
 	u = MID(MID(ev, "trackingArea"), "userInfo");
 	b = MID(mak4_get(u, "button"), "nonretainedObjectValue");
@@ -130,8 +128,9 @@ render_btn(id cl, id v, id vp)
 	CGRect b;
 	CGImageRef g;
 
-	if (!LD(en) || !v || !cl || !(w = MID(v, "window")) ||
-	    !(bs = get_btn_st(v, w, 1)) || (k = bs->kind) < 0)
+	if (!__atomic_load_n(&en, __ATOMIC_RELAXED) || !v || !cl ||
+	    !(w = MID(v, "window")) || !(bs = get_btn_st(v, w, 1)) ||
+	    (k = bs->kind) < 0)
 		return 0;
 	if (!bs->has_trk) {
 		if (!trk_own)
@@ -213,7 +212,9 @@ render_btn(id cl, id v, id vp)
 static int
 vpr(id s)
 {
-	id cl = LD(en) && s ? MID(s, "buttonCell") : nil;
+	id cl = __atomic_load_n(&en, __ATOMIC_RELAXED) && s ?
+	                MID(s, "buttonCell") :
+	                nil;
 
 	return cl ? render_btn(cl, MID(cl, "controlView"), s) : 0;
 }
@@ -232,7 +233,8 @@ vpr(id s)
         }
 #define VPG(P) VP0(P, 0) VP0(P, 1) VP0(P, 2) VP1(P, 3) VP0(P, 4)
 VPG(0)
-VPG(1) static const IMP vp_imps[2][5] = {
+VPG(1)
+static const IMP vp_imps[2][5] = {
 	{ (IMP)vp0_0_0, (IMP)vp0_0_1, (IMP)vp0_0_2, (IMP)vp1_0_3,
 	  (IMP)vp0_0_4 },
 	{ (IMP)vp0_1_0, (IMP)vp0_1_1, (IMP)vp0_1_2, (IMP)vp1_1_3,
@@ -253,7 +255,7 @@ redraw_all(void)
 {
 	id ws, w, b, l, tas, ta;
 	unsigned long i, n, ti, tn;
-	int on = LD(en) != 0;
+	int on = __atomic_load_n(&en, __ATOMIC_RELAXED) != 0;
 	long j;
 	double sc;
 
@@ -329,7 +331,7 @@ release_prior(void)
 		                    0;
 	for (j = 0; j < 3; j++)
 		for (i = 0; rm[j] && i < 16; i++) {
-			IMP p = MI(rm[j]);
+			IMP p = method_getImplementation(rm[j]);
 			Dl_info di = { 0 };
 			const char *b, *(*fn)(const char *, const char *);
 			void *o;
@@ -349,7 +351,7 @@ release_prior(void)
 			if (fn)
 				fn("release", "");
 			dlclose(o);
-			if (MI(rm[j]) == p)
+			if (method_getImplementation(rm[j]) == p)
 				return 0;
 		}
 	return 1;
@@ -381,8 +383,10 @@ btn_install(void)
 	if (!trk && !(trk = mak4_define_class_spec("NSObject", nm, 0, trk_ms,
 	                                           1, NULL)))
 		return 0;
-	CRM(trk, "mouseEntered:", (IMP)hover_ev);
-	CRM(trk, "mouseExited:", (IMP)hover_ev);
+	class_replaceMethod(trk, sel_registerName("mouseEntered:"),
+	                    ((IMP)hover_ev), "v@:@");
+	class_replaceMethod(trk, sel_registerName("mouseExited:"),
+	                    ((IMP)hover_ev), "v@:@");
 	if (!release_prior())
 		return 0;
 	for (i = 0; i < 2; i++)
@@ -398,23 +402,25 @@ ready_to_unload(void)
 {
 	IMP ig;
 
-	if (LD(en) || !hooks_unhook() || hooks_state(0))
+	if (__atomic_load_n(&en, __ATOMIC_RELAXED) || !hooks_unhook() ||
+	    hooks_state(0))
 		return 0;
 	inst = 0;
 	if (!trk)
 		return 1;
-	ig = MI(class_getInstanceMethod(objc_getClass("NSObject"),
-	                                sel_registerName("self")));
+	ig = method_getImplementation(class_getInstanceMethod(
+		objc_getClass("NSObject"), sel_registerName("self")));
 	if (!ig)
 		return 0;
-	CRM(trk, "mouseEntered:", ig);
-	CRM(trk, "mouseExited:", ig);
+	class_replaceMethod(trk, sel_registerName("mouseEntered:"), ig,
+	                    "v@:@");
+	class_replaceMethod(trk, sel_registerName("mouseExited:"), ig, "v@:@");
 	return 1;
 }
 static void
 runtime_release(void)
 {
-	ST(en, 0);
+	__atomic_store_n(&en, 0, __ATOMIC_RELAXED);
 	if (inst) {
 		if (hooks_unhook())
 			inst = 0;
@@ -422,7 +428,7 @@ runtime_release(void)
 		release_prior();
 	}
 	redraw_all(), clr_imgs(), mak4_rel(trk_own), trk_own = nil;
-	if (!LD(en))
+	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
 		mak4_port_unload(0, ready_to_unload);
 }
 static int
@@ -433,8 +439,8 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 	if (!strcmp(av[0], "set")) {
 		if (ac != 2)
 			return R(1, "ERROR: set needs button dir\n");
-		if (LD(en) && assets && !strcmp(assets, av[1]) &&
-		    hooks_state(1))
+		if (__atomic_load_n(&en, __ATOMIC_RELAXED) && assets &&
+		    !strcmp(assets, av[1]) && hooks_state(1))
 			return R(0, "PASS: window buttons are styled "
 			            "(already applied).\n");
 		clr_imgs(), free(assets), assets = strdup(av[1]);
@@ -443,7 +449,7 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 			         assets ? assets : "");
 		if (!inst && !(inst = btn_install()))
 			return R(1, "ERROR: Unsupported AppKit signature\n");
-		ST(en, 1), redraw_all();
+		__atomic_store_n(&en, 1, __ATOMIC_RELAXED), redraw_all();
 		return R(0, "PASS: window buttons are styled.\n");
 	}
 	if (!strcmp(av[0], "restore")) {
@@ -451,7 +457,8 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 		return R(0, "PASS: window buttons are macOS's again.\n");
 	}
 	if (!strcmp(av[0], "verify"))
-		return !LD(en) || !hooks_state(1) ?
+		return !__atomic_load_n(&en, __ATOMIC_RELAXED) ||
+		                       !hooks_state(1) ?
 		               R(1, "ERROR: Window buttons are macOS's\n") :
 		               R(0, "PASS: window buttons are styled (%s).\n",
 		                 assets ? assets : "");

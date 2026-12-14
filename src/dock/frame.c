@@ -12,8 +12,6 @@
 #define FM struct mak4_frame_margins
 #define E(...) (e && z ? (snprintf(e, z, __VA_ARGS__), 0) : 0)
 #define CG(f, ...) CGContext##f(c, __VA_ARGS__)
-#define FL(x, y, w, d, h, s) \
-        CGRectMake((x) * (s), ((h) - (y) - (d)) * (s), (w) * (s), (d) * (s))
 #define VOK(w, h)                                                           \
         (isfinite(w) && isfinite(h) && (w) > 0 && (h) > 0 && (w) <= 8192 && \
          (h) <= 8192)
@@ -386,8 +384,9 @@ void
 mak4_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
                       double sc)
 {
-	CGRect d =
-		FL(t.origin.x, t.origin.y, t.size.width, t.size.height, h, sc);
+	CGRect d = CGRectMake(t.origin.x * sc,
+	                      (h - t.origin.y - t.size.height) * sc,
+	                      t.size.width * sc, t.size.height * sc);
 	double x, y;
 	if (p->solid) {
 		CGColorRef cl = CGColorCreateSRGB(p->rgba[0], p->rgba[1],
@@ -403,8 +402,9 @@ mak4_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
 	for (y = 0; y < t.size.height; y += p->h)
 		for (x = 0; x < t.size.width; x += p->w)
 			CG(DrawImage,
-			   FL(t.origin.x + x, t.origin.y + y, p->w, p->h, h,
-			      sc),
+			   CGRectMake((t.origin.x + x) * sc,
+			              (h - (t.origin.y + y) - p->h) * sc,
+			              p->w * sc, p->h * sc),
 			   p->image);
 	CGContextRestoreGState(c);
 }

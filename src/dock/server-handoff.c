@@ -12,13 +12,9 @@
 #include "protocol.h"
 #include "server-handoff.h"
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#define MTS mach_task_self()
-#define MPN MACH_PORT_NULL
-#define MPV MACH_PORT_VALID
 #define ER(...) return snprintf(out, size, "ERROR: " __VA_ARGS__), 1
 #define IDESC(d, n, dp) ((d).name = (n), (d).disposition = (dp), (d).type = 0)
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
-#define CPLX MACH_MSGH_BITS_COMPLEX
 #define DSE(s, b)                               \
         dispatch_source_set_event_handler(s, ^{ \
           b;                                    \
@@ -34,7 +30,7 @@ static const char dksrv[] = "com.apple.dock.server", pfx[] = "org.mak4.dockd";
 static const void *subsys;
 static CFRunLoopSourceRef fwd_src;
 static void (*ret_hook)(void);
-static mach_port_t srv = MPN, ntfy = MPN, *nsets;
+static mach_port_t srv = MACH_PORT_NULL, ntfy = MACH_PORT_NULL, *nsets;
 static size_t ncnt;
 static dispatch_source_t rets;
 static int away;
@@ -54,7 +50,7 @@ reserve(mach_port_t r)
 {
 	size_t i;
 	for (i = 0; i < ncnt; i++)
-		mach_port_insert_member(MTS, r, nsets[i]);
+		mach_port_insert_member(mach_task_self(), r, nsets[i]);
 }
 static void
 comeback(void)
@@ -68,12 +64,14 @@ comeback(void)
 	if (mach_msg(&m.r.header, 0x102, 0, sizeof(m), ntfy, 0, 0))
 		return;
 	if (m.r.header.msgh_id != MAK4_DOCK_RETURN_MSG ||
-	    !(m.r.header.msgh_bits & CPLX) ||
+	    !(m.r.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
 	    m.r.body.msgh_descriptor_count != 1 || m.r.server.type ||
 	    m.r.server.disposition != 16)
 		return (void)mach_msg_destroy(&m.r.header);
 	if ((r = m.r.server.name) != srv)
-		Z(MPV(srv), mach_port_deallocate(MTS, srv)), srv = r;
+		Z(MACH_PORT_VALID(srv),
+		  mach_port_deallocate(mach_task_self(), srv)),
+			srv = r;
 	reserve(r), away = 0, returned++, holder[0] = 0, rereg(), unwatch();
 	Z(ret_hook, ret_hook());
 }
@@ -83,9 +81,9 @@ unwatch(void)
 	mach_port_t p = ntfy;
 	if (!rets || away)
 		return;
-	DSC(rets, mach_port_mod_refs(MTS, p, 1, -1));
+	DSC(rets, mach_port_mod_refs(mach_task_self(), p, 1, -1));
 	dispatch_source_cancel(rets), dispatch_release(rets), rets = 0;
-	ntfy = MPN;
+	ntfy = MACH_PORT_NULL;
 }
 int
 mak4_dock_server_handoff(const char *svc, char *out, size_t size)
@@ -142,23 +140,23 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 	}
 	if (!fwd_src) {
 		if (!create || !portof ||
-		    !(fwd_src = create(0, 0, subsys, 0, MPN, 0)))
+		    !(fwd_src = create(0, 0, subsys, 0, MACH_PORT_NULL, 0)))
 			ER("cannot create the forward source.\n");
-		mach_port_set_attributes(MTS, portof(fwd_src), 1,
+		mach_port_set_attributes(mach_task_self(), portof(fwd_src), 1,
 		                         (mach_port_info_t)&lim, 1);
 		CFRunLoopAddSource(CFRunLoopGetMain(), fwd_src,
 		                   kCFRunLoopCommonModes);
 	}
-	if (srv == MPN) {
+	if (srv == MACH_PORT_NULL) {
 		if ((kr = bootstrap_look_up(bootstrap_port, dksrv, &nm)))
 			ER("look up %s: 0x%x.\n", dksrv, kr);
-		if (mach_port_type(MTS, nm, &ty) ||
+		if (mach_port_type(mach_task_self(), nm, &ty) ||
 		    !(ty & MACH_PORT_TYPE_RECEIVE)) {
-			mach_port_deallocate(MTS, nm);
+			mach_port_deallocate(mach_task_self(), nm);
 			ER("Dock does not hold %s.\n", dksrv);
 		}
 		srv = nm;
-	} else if (mach_port_type(MTS, srv, &ty) ||
+	} else if (mach_port_type(mach_task_self(), srv, &ty) ||
 	           !(ty & MACH_PORT_TYPE_RECEIVE))
 		ER("Dock does not hold %s.\n", dksrv);
 	{
@@ -167,23 +165,27 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		mach_msg_type_number_t nc, nt, nmb, i, j;
 		mach_port_t *fd = 0;
 		free(nsets), nsets = 0, ncnt = 0;
-		if ((kr = mach_port_names(MTS, &nms, &nc, &tys, &nt)))
+		if ((kr = mach_port_names(mach_task_self(), &nms, &nc, &tys,
+		                          &nt)))
 			ER("port names: 0x%x.\n", kr);
 		if (!(fd = malloc(nc * sizeof(*fd))))
 			kr = KERN_RESOURCE_SHORTAGE;
 		for (i = 0; !kr && i < nc; i++) {
 			if (!(tys[i] & MACH_PORT_TYPE_PORT_SET))
 				continue;
-			if ((kr = mach_port_get_set_status(MTS, nms[i], &mb,
-			                                   &nmb)))
+			if ((kr = mach_port_get_set_status(mach_task_self(),
+			                                   nms[i], &mb, &nmb)))
 				break;
 			for (j = 0; j < nmb; j++)
 				if (mb[j] == srv)
 					fd[ncnt++] = nms[i];
-			vm_deallocate(MTS, (uintptr_t)mb, nmb * sizeof(*mb));
+			vm_deallocate(mach_task_self(), (uintptr_t)mb,
+			              nmb * sizeof(*mb));
 		}
-		vm_deallocate(MTS, (uintptr_t)nms, nc * sizeof(*nms));
-		vm_deallocate(MTS, (uintptr_t)tys, nt * sizeof(*tys));
+		vm_deallocate(mach_task_self(), (uintptr_t)nms,
+		              nc * sizeof(*nms));
+		vm_deallocate(mach_task_self(), (uintptr_t)tys,
+		              nt * sizeof(*tys));
 		if (kr || !ncnt)
 			return free(fd),
 			       ncnt = 0,
@@ -192,8 +194,8 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 			       1;
 		nsets = fd;
 	}
-	kr = mach_port_get_attributes(MTS, srv, 2, (mach_port_info_t)&st,
-	                              &cnt);
+	kr = mach_port_get_attributes(mach_task_self(), srv, 2,
+	                              (mach_port_info_t)&st, &cnt);
 	if (kr ||
 	    (st.mps_flags & (MACH_PORT_STATUS_FLAG_GUARDED |
 	                     MACH_PORT_STATUS_FLAG_STRICT_GUARD |
@@ -202,25 +204,30 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 	if ((kr = bootstrap_look_up(bootstrap_port, svc, &dmn)))
 		ER("look up %s: 0x%x.\n", svc, kr);
 	if (!rets) {
-		if (mach_port_allocate(MTS, 1, &ntfy) ||
+		if (mach_port_allocate(mach_task_self(), 1, &ntfy) ||
 		    !(rets = dispatch_source_create(
 			      DISPATCH_SOURCE_TYPE_MACH_RECV, ntfy, 0,
 			      dispatch_get_main_queue()))) {
-			Z(MPV(ntfy), mach_port_mod_refs(MTS, ntfy, 1, -1));
-			ntfy = MPN, mach_port_deallocate(MTS, dmn);
+			Z(MACH_PORT_VALID(ntfy),
+			  mach_port_mod_refs(mach_task_self(), ntfy, 1, -1));
+			ntfy = MACH_PORT_NULL,
+			mach_port_deallocate(mach_task_self(), dmn);
 			ER("cannot watch for the return.\n");
 		}
 		DSE(rets, comeback()), dispatch_resume(rets);
 	}
 	memset(&m, 0, sizeof(m));
-	m.header = (mach_msg_header_t){
-		MACH_MSGH_BITS(19, 0) | CPLX, sizeof(m), dmn, 0, 0,
-		MAK4_DOCK_HANDOFF_MSG
-	};
+	m.header = (mach_msg_header_t){ MACH_MSGH_BITS(19, 0) |
+	                                        MACH_MSGH_BITS_COMPLEX,
+	                                sizeof(m),
+	                                dmn,
+	                                0,
+	                                0,
+	                                MAK4_DOCK_HANDOFF_MSG };
 	m.body.msgh_descriptor_count = 3, IDESC(m.server, srv, 16);
 	IDESC(m.forward, portof(fwd_src), 20), IDESC(m.back, ntfy, 20);
 	kr = mach_msg(&m.header, 0x11, sizeof(m), 0, 0, 0, 0);
-	mach_port_deallocate(MTS, dmn);
+	mach_port_deallocate(mach_task_self(), dmn);
 	if (kr) {
 		if (kr != MACH_SEND_INVALID_DEST &&
 		    kr != MACH_SEND_INVALID_HEADER &&
@@ -228,8 +235,9 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		    kr != MACH_SEND_INVALID_RIGHT &&
 		    kr != MACH_SEND_INVALID_MEMORY &&
 		    kr != MACH_SEND_INVALID_DATA &&
-		    kr != MACH_SEND_INVALID_NOTIFY && MPV(m.forward.name))
-			mach_port_deallocate(MTS, m.forward.name),
+		    kr != MACH_SEND_INVALID_NOTIFY &&
+		    MACH_PORT_VALID(m.forward.name))
+			mach_port_deallocate(mach_task_self(), m.forward.name),
 				reserve(m.server.name);
 		unwatch();
 		ER("send to %s: 0x%x.\n", svc, kr);
@@ -242,18 +250,19 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 void
 mak4_dock_server_status(char *out, size_t size)
 {
-	mach_port_t nm = MPN;
+	mach_port_t nm = MACH_PORT_NULL;
 	mach_port_status_t st = { 0 };
 	mach_msg_type_number_t cnt = MACH_PORT_RECEIVE_STATUS_COUNT;
 	mach_port_type_t ty = 0;
 	kern_return_t lkr, tkr = KERN_FAILURE, akr = KERN_FAILURE;
 	int recv, dead, ok;
 	if (!(lkr = bootstrap_look_up(bootstrap_port, dksrv, &nm))) {
-		if (!(tkr = mach_port_type(MTS, nm, &ty)) &&
+		if (!(tkr = mach_port_type(mach_task_self(), nm, &ty)) &&
 		    (ty & MACH_PORT_TYPE_RECEIVE))
-			akr = mach_port_get_attributes(
-				MTS, nm, 2, (mach_port_info_t)&st, &cnt);
-		mach_port_deallocate(MTS, nm);
+			akr = mach_port_get_attributes(mach_task_self(), nm, 2,
+			                               (mach_port_info_t)&st,
+			                               &cnt);
+		mach_port_deallocate(mach_task_self(), nm);
 	}
 	recv = !lkr && !tkr && !!(ty & MACH_PORT_TYPE_RECEIVE);
 	dead = !lkr && !tkr && !!(ty & MACH_PORT_TYPE_DEAD_NAME);

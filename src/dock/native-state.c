@@ -12,9 +12,9 @@
         kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, \
                 kCFPreferencesAnyHost
 #define IST(v, t) ((v) && CFGetTypeID(v) == CF##t##GetTypeID())
-#define DV(d, k) CFDictionaryGetValue(d, CFSTR(k))
-#define DI64(d, k, v) \
-        (IST(DV(d, k), Number) && CFNumberGetValue(DV(d, k), 4, v))
+#define DI64(d, k, v)                                      \
+        (IST(CFDictionaryGetValue(d, CFSTR(k)), Number) && \
+         CFNumberGetValue(CFDictionaryGetValue(d, CFSTR(k)), 4, v))
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
 static uint32_t (*cg_main_disp)(void), (*sls_conn)(void);
 static void (*sls_rect)(uint32_t, CGRect *, int32_t *, int32_t *);
@@ -70,7 +70,8 @@ mak4_dock_workspace_count(CFArrayRef ds, int32_t *cnt)
 	for (i = 0; i < nd; i++) {
 		CFDictionaryRef d = CFArrayGetValueAtIndex(ds, i);
 		CFArrayRef sp;
-		if (!IST(d, Dictionary) || !(sp = DV(d, "Spaces")) ||
+		if (!IST(d, Dictionary) ||
+		    !(sp = CFDictionaryGetValue(d, CFSTR("Spaces"))) ||
 		    !IST(sp, Array) || !(ns = CFArrayGetCount(sp)))
 			goto done;
 		for (j = 0; j < ns; j++) {
@@ -82,7 +83,7 @@ mak4_dock_workspace_count(CFArrayRef ds, int32_t *cnt)
 				goto done;
 			if (k)
 				continue;
-			idn = DV(s, "id64");
+			idn = CFDictionaryGetValue(s, CFSTR("id64"));
 			if (CFSetContainsValue(ids, idn) ||
 			    (CFSetAddValue(ids, idn),
 			     CFSetGetCount(ids) > INT32_MAX))

@@ -3,9 +3,6 @@
 #include <mach/ndr.h>
 #include <string.h>
 #include "protocol.h"
-#define CPLX MACH_MSGH_BITS_COMPLEX
-#define PDESC MACH_MSG_PORT_DESCRIPTOR
-#define ODESC MACH_MSG_OOL_DESCRIPTOR
 #define NDROK(x) (!memcmp(&(x), &NDR_record, sizeof(NDR_record)))
 _Static_assert(sizeof(struct mak4_label_request) == 116 &&
                        offsetof(struct mak4_label_request, data) == 28 &&
@@ -28,10 +25,13 @@ mak4_dock_client_registration_init(struct mak4_dock_client_registration *r,
                                    mach_port_t svc, mach_port_t cb, uint64_t s)
 {
 	*r = (struct mak4_dock_client_registration){
-		.header = { MACH_MSGH_BITS(19, 0) | CPLX, sizeof(*r), svc, 0,
-		            0, MAK4_DOCK_REGISTER_CLIENT_MSG },
+		.header = { MACH_MSGH_BITS(19, 0) | MACH_MSGH_BITS_COMPLEX,
+		            sizeof(*r), svc, 0, 0,
+		            MAK4_DOCK_REGISTER_CLIENT_MSG },
 		.body = { 1 },
-		.callback = { .name = cb, .disposition = 19, .type = PDESC },
+		.callback = { .name = cb,
+		              .disposition = 19,
+		              .type = MACH_MSG_PORT_DESCRIPTOR },
 		.ndr = NDR_record,
 		.processSerial = s
 	};
@@ -42,9 +42,10 @@ mak4_dock_client_registration_valid(
 {
 	return r->header.msgh_id == MAK4_DOCK_REGISTER_CLIENT_MSG &&
 	       r->header.msgh_size == sizeof(*r) &&
-	       (r->header.msgh_bits & CPLX) &&
+	       (r->header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
 	       r->body.msgh_descriptor_count == 1 &&
-	       r->callback.type == PDESC && r->callback.disposition == 17 &&
+	       r->callback.type == MACH_MSG_PORT_DESCRIPTOR &&
+	       r->callback.disposition == 17 &&
 	       MACH_PORT_VALID(r->callback.name) && NDROK(r->ndr);
 }
 int
@@ -53,7 +54,7 @@ mak4_dock_client_geometry_decode(const mach_msg_header_t *m, size_t cap,
 {
 	if (cap < sizeof(*out) || m->msgh_size != sizeof(*out) ||
 	    m->msgh_id != MAK4_DOCK_CLIENT_GEOMETRY_MSG ||
-	    (m->msgh_bits & CPLX))
+	    (m->msgh_bits & MACH_MSGH_BITS_COMPLEX))
 		return 0;
 	return memcpy(out, m, sizeof(*out)), NDROK(out->ndr);
 }
@@ -66,9 +67,10 @@ mak4_dock_label_decode(const struct mak4_label_request *r, CFStringRef *text)
 	*text = 0;
 	if (r->header.msgh_id != MAK4_PROCESS_LABEL_MESSAGE ||
 	    r->header.msgh_size != sizeof(*r) ||
-	    !(r->header.msgh_bits & CPLX) ||
-	    r->body.msgh_descriptor_count != 1 || r->data.type != ODESC ||
-	    !NDROK(r->ndr) || r->flags != 1 || r->length != r->data.size ||
+	    !(r->header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+	    r->body.msgh_descriptor_count != 1 ||
+	    r->data.type != MACH_MSG_OOL_DESCRIPTOR || !NDROK(r->ndr) ||
+	    r->flags != 1 || r->length != r->data.size ||
 	    r->length > (1u << 20))
 		return "invalid label request";
 	if (!r->length)
@@ -88,7 +90,7 @@ mak4_dock_forward_rewrite(mach_msg_header_t *m, mach_port_t fwd,
                           mach_port_t *vch)
 {
 	mach_msg_bits_t rep = MACH_MSGH_BITS_REMOTE(m->msgh_bits);
-	mach_msg_bits_t cplx = m->msgh_bits & CPLX;
+	mach_msg_bits_t cplx = m->msgh_bits & MACH_MSGH_BITS_COMPLEX;
 	if (m->msgh_size < sizeof(*m) || !MACH_PORT_VALID(fwd))
 		return 0;
 	if (!MACH_PORT_VALID(m->msgh_remote_port))
@@ -106,9 +108,10 @@ mak4_dock_forward_rewrite(mach_msg_header_t *m, mach_port_t fwd,
 			mach_msg_descriptor_t *d = (void *)p;
 			if (p + sizeof(mach_msg_type_descriptor_t) > end)
 				return 0;
-			if (d->type.type == PDESC)
+			if (d->type.type == MACH_MSG_PORT_DESCRIPTOR)
 				step = sizeof(mach_msg_port_descriptor_t);
-			else if (d->type.type == ODESC || d->type.type == 3)
+			else if (d->type.type == MACH_MSG_OOL_DESCRIPTOR ||
+			         d->type.type == 3)
 				step = sizeof(mach_msg_ool_descriptor_t),
 				d->out_of_line.deallocate = 1;
 			else if (d->type.type == 2)

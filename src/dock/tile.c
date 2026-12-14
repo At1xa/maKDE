@@ -29,7 +29,6 @@
 #define ISF(t)                              \
         (mak4_kind(t, "DOCKDesktopTile") && \
          ceq(MID(t, "bundleIdentifier"), "com.apple.finder"))
-#define TH_ST(a) dock_hooks_state(thooks, 4, (a))
 static CGImageRef f_exp, t_img[2];
 static id f_tile, t_tile;
 static CGRect f_ref;
@@ -175,7 +174,7 @@ th_inst(id t, struct mak4_port_buf *out)
 {
 	Method ms[4];
 	const char *msel;
-	if (TH_ST(1))
+	if (dock_hooks_state(thooks, 4, 1))
 		return 0;
 	if ((msel = dock_methods(object_getClass(t), th_specs, 4, ms)))
 		return EF("Missing %s\n", msel);
@@ -200,7 +199,9 @@ finder_chk(id t, struct mak4_port_buf *out)
 		return EF("No active Finder tile theme\n");
 	if (!(c = cur_img(t, out)) || !mak4_image_equal(c, f_exp))
 		return EF("Finder Dock layer diverged\n");
-	return TH_ST(1) ? 0 : EF("Finder tile hook inactive\n");
+	return dock_hooks_state(thooks, 4, 1) ?
+	               0 :
+	               EF("Finder tile hook inactive\n");
 }
 static int
 finder_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
@@ -294,7 +295,7 @@ trash_verify(struct mak4_port_buf *out)
 	if (!(c = cur_img(t_tile, out)) ||
 	    !mak4_image_equal(c, t_img[fl != 0]))
 		return EF("Trash pixels diverged\n");
-	return dock_hook_active(&thook) && TH_ST(1) ?
+	return dock_hook_active(&thook) && dock_hooks_state(thooks, 4, 1) ?
 	               0 :
 	               EF("Trash state hook inactive\n");
 }
@@ -367,7 +368,8 @@ trash_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 			if (!pr[i])
 				return Z(pr[0], CGImageRelease(pr[0])), 1;
 		}
-		if (t_tile == t && dock_hook_active(&thook) && TH_ST(1)) {
+		if (t_tile == t && dock_hook_active(&thook) &&
+		    dock_hooks_state(thooks, 4, 1)) {
 			Z(t_img[0], CGImageRelease(t_img[0]));
 			Z(t_img[1], CGImageRelease(t_img[1]));
 			t_img[0] = pr[0], t_img[1] = pr[1];
@@ -413,7 +415,7 @@ trash_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 static int
 ready_to_unload(void)
 {
-	return !TH_ST(0) && !thook.method;
+	return !dock_hooks_state(thooks, 4, 0) && !thook.method;
 }
 static void
 runtime_release(void)

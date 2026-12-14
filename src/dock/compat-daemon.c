@@ -10,7 +10,6 @@
 #include "compat-server.h"
 struct _malloc_zone_t;
 extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
-#define MQ dispatch_get_main_queue()
 static struct mak4_dock_server *srv;
 static const char *svc_name;
 static int stopg;
@@ -30,7 +29,7 @@ stop_cli(int st)
 static void
 fail_out(void)
 {
-	dispatch_async(MQ, ^{
+	dispatch_async(dispatch_get_main_queue(), ^{
 	  stop_cli(1);
 	});
 }
@@ -77,7 +76,7 @@ main(int argc, char **argv)
 		signal(sn[i], SIG_IGN),
 			srcs[i] = dispatch_source_create(
 				DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)sn[i],
-				0, MQ),
+				0, dispatch_get_main_queue()),
 			dispatch_source_set_event_handler(srcs[i],
 			                                  ^{
 							    stop_cli(0);
@@ -94,7 +93,7 @@ main(int argc, char **argv)
 		    pr != getppid() ||
 		    !(srcs[2] = dispatch_source_create(
 			      DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pr,
-			      DISPATCH_PROC_EXIT, MQ)))
+			      DISPATCH_PROC_EXIT, dispatch_get_main_queue())))
 			fprintf(stderr, "mak4-dockd: invalid parent\n"),
 				stop_cli(1);
 		dispatch_source_set_event_handler(srcs[2], ^{

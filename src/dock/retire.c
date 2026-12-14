@@ -41,24 +41,17 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #define IVP(iv) ((char *)dock + ivar_getOffset(iv))
 #define CACHE(r) memcpy(IVP(br_iv), &(CGRect[1]){ r }[0], sizeof(CGRect))
 #define SIV(iv, v) memcpy(IVP(iv), &(id[1]){ v }[0], sizeof(id))
-#define ALZ(c) MSG1(id, (id)(c), "allocWithZone:", void *, 0)
 #define EVQ(b, body)                                                 \
         MV1(b, "accessingLockedEventQueue:", void (^)(id), ^(id q) { \
           body;                                                      \
         })
 #define BS(s, e, f) { s, e, (IMP)(f) }
-#define BV(s) BS(s, EV, bar_i)
-#define BO(s) BS(s, EO, bar_i)
 #define SWD(o) ((struct swd *)((char *)(o) + sw_off))
 #define BSKIP (LOAD(bmuted) && self == dock)
-#define SWID() ((dock && MDO("window")) ? MSG(U32, MDO("window"), "wid") : 0u)
-#define MDO(s) MID(dock, (s))
-#define DSET(s, v) MV1(dock, (s), id, (v))
-#define DADD(t, r) MV2(dock, "addTile:forReason:", id, (t), id, (r))
-#define ADD_TILE(t, r) Z((t) && TOK(t), DADD((t), (r)))
-#define URSW() \
-        Z(sw_cls, (objc_disposeClassPair(sw_cls), sw_cls = Nil, sw_off = 0))
-#define CFV CFDictionaryGetValue
+#define SWID()                                          \
+        ((dock && MID(dock, "window")) ?                \
+                 MSG(U32, MID(dock, "window"), "wid") : \
+                 0u)
 #define ISSTR(x) ((x) && CFGetTypeID(x) == CFStringGetTypeID())
 #define RV(c, v) \
         if (c)   \
@@ -187,31 +180,25 @@ refusealloc(id s UN, SEL c UN, void *z UN)
                         ((fn)o) call;                        \
                 LV;                                          \
         }
-#define BH(nm, rt, args, fn, call, def) \
-        DH(nm, rt, args, BSKIP, bar_s, NBH, fn, call, def)
-#define BHV(nm, args, fn, call) DHV(nm, args, BSKIP, bar_s, NBH, fn, call)
-#define QHF(nm, rt, args, fn, call, def) \
-        DH(nm, rt, args, LOAD(act), q_hooks, NQH, fn, call, def)
-#define QHV(nm, args, fn, call) \
-        DHV(nm, args, LOAD(act), q_hooks, NQH, fn, call)
-BH(bar_i, UP, (id self, SEL s, UP a, UP b, UP c), UP (*)(id, SEL, UP, UP, UP),
-   (self, s, a, b, c), 0)
-BHV(bar_rect, (id self, SEL s, CGRect r), void (*)(id, SEL, CGRect),
-    (self, s, r))
-BHV(bar_dd, (id self, SEL s, double a, double b),
+DH(bar_i, UP, (id self, SEL s, UP a, UP b, UP c), BSKIP, bar_s, NBH,
+   UP (*)(id, SEL, UP, UP, UP), (self, s, a, b, c), 0)
+DHV(bar_rect, (id self, SEL s, CGRect r), BSKIP, bar_s, NBH,
+    void (*)(id, SEL, CGRect), (self, s, r))
+DHV(bar_dd, (id self, SEL s, double a, double b), BSKIP, bar_s, NBH,
     void (*)(id, SEL, double, double), (self, s, a, b))
-BH(bar_grect, CGRect, (id self, SEL s), CGRect (*)(id, SEL), (self, s),
-   CGRectZero)
-BH(bar_qq, U64, (id self, SEL s, U64 a), U64 (*)(id, SEL, U64), (self, s, a),
-   a)
-QHF(q_i, UP, (id self, SEL s, UP a, UP b, UP c, UP d),
-    UP (*)(id, SEL, UP, UP, UP, UP), (self, s, a, b, c, d), 0)
-QHV(q_ls, (id self, SEL s, int n, double t, id data, id asn),
-    void (*)(id, SEL, int, double, id, id), (self, s, n, t, data, asn))
-QHV(q_attn, (id self, SEL s, double dur, id q), void (*)(id, SEL, double, id),
-    (self, s, dur, q))
-QHF(q_mouse, U8, (id self, SEL s, id h, CGPoint pt, U8 allow),
-    U8 (*)(id, SEL, id, CGPoint, U8), (self, s, h, pt, allow), 0)
+DH(bar_grect, CGRect, (id self, SEL s), BSKIP, bar_s, NBH, CGRect (*)(id, SEL),
+   (self, s), CGRectZero)
+DH(bar_qq, U64, (id self, SEL s, U64 a), BSKIP, bar_s, NBH,
+   U64 (*)(id, SEL, U64), (self, s, a), a)
+DH(q_i, UP, (id self, SEL s, UP a, UP b, UP c, UP d), LOAD(act), q_hooks, NQH,
+   UP (*)(id, SEL, UP, UP, UP, UP), (self, s, a, b, c, d), 0)
+DHV(q_ls, (id self, SEL s, int n, double t, id data, id asn), LOAD(act),
+    q_hooks, NQH, void (*)(id, SEL, int, double, id, id),
+    (self, s, n, t, data, asn))
+DHV(q_attn, (id self, SEL s, double dur, id q), LOAD(act), q_hooks, NQH,
+    void (*)(id, SEL, double, id), (self, s, dur, q))
+DH(q_mouse, U8, (id self, SEL s, id h, CGPoint pt, U8 allow), LOAD(act),
+   q_hooks, NQH, U8 (*)(id, SEL, id, CGPoint, U8), (self, s, h, pt, allow), 0)
 static id
 q_dh_init(id self, SEL s)
 {
@@ -244,19 +231,19 @@ mcap(U32 mask, void *reg, int hr, void **eo)
 	return UL(mlk), MR(prev), sup;
 }
 static const struct dock_method_hook bspecs[NBH] = {
-	BV("makeDirty"),
+	BS("makeDirty", EV, bar_i),
 	DOCK_FLOOR_HOOKS(bar_rect, bar_i, bar_i, bar_i, bar_i, bar_i),
 	BS("floorFrame", ERECT "16@0:8", bar_grect),
 	BS("setFloorGlobalSeparatorPosition:recentPosition:", "v32@0:8d16d24",
 	   bar_dd),
-	BV("addFloorRecentSeparator"),
-	BV("removeFloorRecentSeparator"),
+	BS("addFloorRecentSeparator", EV, bar_i),
+	BS("removeFloorRecentSeparator", EV, bar_i),
 	BS("insertFloorIntoSuperlayer:atIndex:", "v32@0:8@16q24", bar_i),
-	BO("trashTile"),
-	BO("desktopTile"),
-	BO("separatorTile"),
-	BO("continuityTile"),
-	BO("dummyTile"),
+	BS("trashTile", EO, bar_i),
+	BS("desktopTile", EO, bar_i),
+	BS("separatorTile", EO, bar_i),
+	BS("continuityTile", EO, bar_i),
+	BS("dummyTile", EO, bar_i),
 	BS("addTile:forReason:", EVOO, bar_i),
 	BS("insertTile:atIndex:forReason:", EVOQO, bar_i),
 	BS("replaceTileAtIndex:withTile:forReason:", "v40@0:8q16@24@32",
@@ -266,8 +253,8 @@ static const struct dock_method_hook bspecs[NBH] = {
 	BS("removeTilesAtIndexes:forReason:", EVOO, bar_i),
 	BS("removeTilesIdenticalTo:forReason:", EVOO, bar_i),
 	BS("addRecentSeparatorAtIndexIfNecessary:", "Q24@0:8Q16", bar_qq),
-	BV("updateDigTrackingRects"),
-	BV("updateDigTrackingRectsDeferred"),
+	BS("updateDigTrackingRects", EV, bar_i),
+	BS("updateDigTrackingRectsDeferred", EV, bar_i),
 	BS("showAllWindowsWithTransaction:", EVPTR, bar_i),
 	BS("showAllWindowsIfNecessaryWithTransaction:", EVPTR, bar_i),
 	BS("handleDockEventShowContinuityTile:", "v24@0:8^{?=BI}16", bar_i)
@@ -417,10 +404,10 @@ wv_apply(int zero)
 	int has = 0;
 	if (!o || !wv_slot || !*wv_slot)
 		return;
-	Z(zero,
-	  (did = MSG(U32, MDO("display"), "identifier"), ori = (U32)bar_ori,
-	   wc = (bar_ori == 2 || bar_ori == 0) ? lrect.size.height :
-	                                         lrect.size.width));
+	Z(zero, (did = MSG(U32, MID(dock, "display"), "identifier"),
+	         ori = (U32)bar_ori,
+	         wc = (bar_ori == 2 || bar_ori == 0) ? lrect.size.height :
+	                                               lrect.size.width));
 	LK(mlk);
 	zero ? (Z(!wv_has, (wv_did = did, wv_ori = ori, wv_cur = wv_max = wc,
 	                    wv_has = 1)),
@@ -546,7 +533,7 @@ sw_dealloc(id self, SEL c)
 static id
 sw_str(CFDictionaryRef info, const void *k)
 {
-	CFTypeRef v = info && k ? CFV(info, k) : 0;
+	CFTypeRef v = info && k ? CFDictionaryGetValue(info, k) : 0;
 	return ISSTR(v) ? (id)CFRetain(v) : nil;
 }
 static const U32 *
@@ -673,7 +660,9 @@ sw_wrap(id self, SEL s, uintptr_t a, uintptr_t b)
 			Z(!d->label,
 			  d->label = sw_str(info, kCFBundleNameKey));
 			d->bid = sw_str(info, kCFBundleIdentifierKey);
-			p = bpathk && *bpathk ? CFV(info, *bpathk) : 0;
+			p = bpathk && *bpathk ?
+			            CFDictionaryGetValue(info, *bpathk) :
+			            0;
 			Z(ISSTR(p), d->url = (id)CFURLCreateWithFileSystemPath(
 					    0, (CFStringRef)p, 0, 1));
 			CFRelease(info);
@@ -721,7 +710,8 @@ rest_prefs(CFStringRef key, int mode, id rsn)
 			             "createOtherTileFromPlist:isStatic:"
 			             "differentLocalization:anyStaticsEver:",
 			             id, (id)it, U8, 0, U8, 0, U8, 0);
-			ADD_TILE(ot, rsn);
+			Z(ot && TOK(ot),
+			  MV2(dock, "addTile:forReason:", id, ot, id, rsn));
 			continue;
 		}
 		t = MSG6(id, dock,
@@ -731,15 +721,21 @@ rest_prefs(CFStringRef key, int mode, id rsn)
 		         id, (id)it, U8, 0, U8, 0, U8, 0, U8, 0, U8, 0);
 		CT(!TOK(t));
 		if (mode == 1 && !sep)
-			sp = MDO("recentSeparatorTile"),
-			Z(!sp && (sp = MSG1(id, ALZ(sep_cls),
+			sp = MID(dock, "recentSeparatorTile"),
+			Z(!sp && (sp = MSG1(id,
+			                    MSG1(id, (id)sep_cls,
+			                         "allocWithZone:", void *, 0),
 			                    "initWithDock:", id, dock)),
-			  (DSET("setRecentSeparatorTile:", sp), MR(sp))),
-			ADD_TILE(MDO("recentSeparatorTile"), rsn),
+			  (MV1(dock, "setRecentSeparatorTile:", id, sp),
+			   MR(sp))),
+			Z(MID(dock, "recentSeparatorTile") &&
+			          TOK(MID(dock, "recentSeparatorTile")),
+			  MV2(dock, "addTile:forReason:", id,
+			      MID(dock, "recentSeparatorTile"), id, rsn)),
 			MV(dock, "addFloorRecentSeparator"), sep = 1;
 		Z(mode == 1 && RESP(t, "setIsRecent:"),
 		  MV1(t, "setIsRecent:", U8, 1));
-		DADD(t, rsn);
+		MV2(dock, "addTile:forReason:", id, t, id, rsn);
 	}
 	CFRelease(list);
 }
@@ -755,9 +751,10 @@ publish(CGRect r, int rsn, int ori)
 	return ORIG(3, bc_f)(0x4b1, &d, sizeof(d)),
 	       ORIG(2, rct_f)(mcid, r, rsn, ori);
 }
-#define LC_RET()                                                           \
-        (LOAD(act) && !bar_iv(bw_iv) && !fl_get() && !MDO("windowCopy") && \
-         !MDO("tileDragWindow") && !mak4_count(dock ? MDO("tiles") : nil))
+#define LC_RET()                                                     \
+        (LOAD(act) && !bar_iv(bw_iv) && !fl_get() &&                 \
+         !MID(dock, "windowCopy") && !MID(dock, "tileDragWindow") && \
+         !mak4_count(dock ? MID(dock, "tiles") : nil))
 static void
 lc_restore(void)
 {
@@ -780,13 +777,16 @@ lc_restore(void)
 	STORE(mta_n, 0), mta_ok = 0, sw_tiles = nil,
 			 mak4_hook_table_remove(sw_h, 4);
 	mak4_hook_table_remove(bar_s + 1, NBH - 1), tx = dock_tx(Nil, 0);
-	d = MDO("display"), did = MSG(U32, d, "identifier");
-	Z(lbl_ok && lbl_cls && !MDO("labelLayer") && d &&
-	          (lbl = MSG2(id, ALZ(lbl_cls), "initWithOrientation:display:",
-	                      int64_t, (int64_t)bori, id, d)),
-	  (DSET("setLabelLayer:", lbl), MR(lbl)));
+	d = MID(dock, "display"), did = MSG(U32, d, "identifier");
+	Z(lbl_ok && lbl_cls && !MID(dock, "labelLayer") && d &&
+	          (lbl = MSG2(
+			   id,
+			   MSG1(id, (id)lbl_cls, "allocWithZone:", void *, 0),
+			   "initWithOrientation:display:", int64_t,
+			   (int64_t)bori, id, d)),
+	  (MV1(dock, "setLabelLayer:", id, lbl), MR(lbl)));
 	lbl_cls = Nil, lbl_ok = 0;
-	if ((w = MSG5(id, ALZ(win_cls),
+	if ((w = MSG5(id, MSG1(id, (id)win_cls, "allocWithZone:", void *, 0),
 	              "initWithFrame:connection:display:tags:level:", CGRect,
 	              MSG(CGRect, d, "screenBoundsIncludingMenuBar"), U32,
 	              mcid, U32, did, U64, 0x20000000000ULL, int, 0x14))) {
@@ -797,10 +797,13 @@ lc_restore(void)
 		Z(wid && setwprop,
 		  setwprop(mcid, wid, CFSTR("kCGSWindowTitle"),
 		           CFSTR("Dock")));
-		Z((sp = MDO("space")) && wid,
+		Z((sp = MID(dock, "space")) && wid,
 		  (MV2(sp, "addWindow:usingConnection:", U32, wid, U32, mcid),
 		   MV(sp, "show")));
-		f = FL_SW ? (fl_init ? fl_init((int64_t)bori, ALZ(fl_cls)) :
+		f = FL_SW ? (fl_init ? fl_init((int64_t)bori,
+		                               MSG1(id, (id)fl_cls,
+		                                    "allocWithZone:", void *,
+		                                    0)) :
 		                       nil) :
 		            MID((id)fl_cls, "new");
 		Z(f,
@@ -810,19 +813,26 @@ lc_restore(void)
 		   MV(dock, "activateFloor"),
 		   MV1(dock, "setFloorOrientation:", int64_t, (int64_t)bori)));
 	}
-	ADD_TILE(MDO("desktopTile"), rr);
+	Z(MID(dock, "desktopTile") && TOK(MID(dock, "desktopTile")),
+	  MV2(dock, "addTile:forReason:", id, MID(dock, "desktopTile"), id,
+	      rr));
 	rest_prefs(CFSTR("persistent-apps"), 0, rr);
 	Z(MSG(U8, dock, "showRecents"),
 	  rest_prefs(CFSTR("recent-apps"), 1, rr));
-	ADD_TILE(MDO("separatorTile"), rr);
+	Z(MID(dock, "separatorTile") && TOK(MID(dock, "separatorTile")),
+	  MV2(dock, "addTile:forReason:", id, MID(dock, "separatorTile"), id,
+	      rr));
 	rest_prefs(CFSTR("persistent-others"), 2, rr);
-	mini = MDO("miniWindowTiles"), cur = MDO("tiles");
+	mini = MID(dock, "miniWindowTiles"), cur = MID(dock, "tiles");
 	for (i = 0, n = mak4_count(mini); i < n; i++)
-		Z(!arr_has(cur, mak4_at(mini, i)), DADD(mak4_at(mini, i), rr));
-	ADD_TILE(MDO("trashTile"), rr);
+		Z(!arr_has(cur, mak4_at(mini, i)),
+		  MV2(dock, "addTile:forReason:", id, mak4_at(mini, i), id,
+		      rr));
+	Z(MID(dock, "trashTile") && TOK(MID(dock, "trashTile")),
+	  MV2(dock, "addTile:forReason:", id, MID(dock, "trashTile"), id, rr));
 	if ((apps = runapps(-2, 1, apptype, fgtype))) {
-		cur = MDO("tiles"), n = mak4_count(cur),
-		sep = MDO("separatorTile");
+		cur = MID(dock, "tiles"), n = mak4_count(cur),
+		sep = MID(dock, "separatorTile");
 		for (si = 0; si < n && mak4_at(cur, si) != sep; si++)
 			;
 		for (ai = 0, an = CFArrayGetCount(apps); ai < an; ai++) {
@@ -854,9 +864,10 @@ lc_restore(void)
 	for (i = 0; i < 4; i++)
 		import_page_write(imp_s[i].slot, imp_s[i].saved);
 	rmask = nmask, rreg = nreg, nreg = nil, cmask = 0, STORE(act, 0),
-	URSW(), UL(mlk), rel_ereg();
+	Z(sw_cls, (objc_disposeClassPair(sw_cls), sw_cls = Nil, sw_off = 0)),
+	UL(mlk), rel_ereg();
 	Z(rmask || rreg, ORIG(0, reg_f)(mcid, rmask, rreg)), MR(rreg);
-	Z(rmask && (bg = MDO("backgroundEventsController")) &&
+	Z(rmask && (bg = MID(dock, "backgroundEventsController")) &&
 	          RESP(bg, "setMaskWithCachedShape:"),
 	  MV1(bg, "setMaskWithCachedShape:", U32, rmask));
 	show_win = shown0 ||
@@ -998,8 +1009,9 @@ lc_retire(const char **err)
 			F("Dock restore symbol unavailable");
 		memcpy(spts[i], &sym, sizeof(sym));
 	}
-	tg[0] = cls, tg[1] = win_cls, tg[2] = object_getClass(MDO("display")),
-	tg[3] = object_getClass(MDO("space")), tg[4] = sep_cls,
+	tg[0] = cls, tg[1] = win_cls,
+	tg[2] = object_getClass(MID(dock, "display")),
+	tg[3] = object_getClass(MID(dock, "space")), tg[4] = sep_cls,
 	tg[5] = GC("BackgroundEventsController");
 	if ((miss = dock_methods(cls, bspecs, NBH, bar_ms)))
 		F(miss);
@@ -1115,8 +1127,8 @@ sw_bad:
 			RB("cannot write Dock import page");
 	if (getm(mcid, &mask))
 		RB("cannot read Dock edge mask");
-	MV1(MDO("backgroundEventsController"), "setMaskWithCachedShape:", U32,
-	    mask);
+	MV1(MID(dock, "backgroundEventsController"),
+	    "setMaskWithCachedShape:", U32, mask);
 	LK(mlk), mlkd = 1;
 	if (!cmask || ORIG(0, reg_f)(mcid, nmask & ~SMASK, ereg))
 		RB("cannot clear Dock edge region");
@@ -1128,11 +1140,11 @@ sw_bad:
 		__atomic_store_n(&regs, 0, __ATOMIC_RELAXED),
 		__atomic_store_n(&rects, 0, __ATOMIC_RELAXED), UL(mlk),
 		mlkd = 0, pool = objc_autoreleasePoolPush(),
-		tmr = MDO("writeTimer"), cur = MDO("tiles"),
-		mini = MDO("miniWindowTiles"),
+		tmr = MID(dock, "writeTimer"), cur = MID(dock, "tiles"),
+		mini = MID(dock, "miniWindowTiles"),
 		snap = cur ? MID(cur, "copy") : nil,
 		Z(tmr, (dispatch_source_cancel((dispatch_source_t)tmr),
-		        DSET("setWriteTimer:", nil))),
+		        MV1(dock, "setWriteTimer:", id, nil))),
 		STORE(bmuted, 1),
 		mak4_hook_install(&bar_s[0], bar_ms[0], bspecs[0].rep);
 	for (i = 0, n = mak4_count(snap); i < n; i++) {
@@ -1148,18 +1160,18 @@ sw_bad:
 	      MSG1(id, (id)ic, "indexSetWithIndexesInRange:", BarRng,
 	           ((BarRng){ 0, n })),
 	      id, STR("mak4-retire"))),
-		MR(snap), MV(MDO("tilesToDelete"), "removeAllObjects"),
-		MV(MDO("freeTiles"), "removeAllObjects"),
+		MR(snap), MV(MID(dock, "tilesToDelete"), "removeAllObjects"),
+		MV(MID(dock, "freeTiles"), "removeAllObjects"),
 		guids = MSG(CFTypeRef, dock, "fTileGUIDS"),
 		Z(guids && CFGetTypeID(guids) == CFSetGetTypeID(),
 		  CFSetRemoveAllValues((CFMutableSetRef)guids));
-	if ((lbl = MDO("labelLayer")))
+	if ((lbl = MID(dock, "labelLayer")))
 		Z(RESP(lbl, "detach"), MV(lbl, "detach")),
 			Z(lbl_ok, (Z(RESP(lbl, "removeFromSuperlayer"),
 			             MV(lbl, "removeFromSuperlayer")),
-			           DSET("setLabelLayer:", nil)));
+			           MV1(dock, "setLabelLayer:", id, nil)));
 	for (p = tsetters; *p; p += strlen(p) + 1)
-		DSET(p, nil);
+		MV1(dock, p, id, nil);
 	dock_hooks_set(bar_s + 1, bar_ms + 1, bspecs + 1, NBH - 1, 1),
 		sw_tiles = nil, dock_hooks_set(sw_h, sw_ms, sw_specs, 4, 1);
 	for (i = 0; i < 9; i++) {
@@ -1197,7 +1209,8 @@ sw_bad:
 	}
 	Z((fl = fl_get()),
 	  (MV(fl, "removeFromSuperlayer"), fl_set(nil), MR(fl)));
-	DSET("setWindowCopy:", nil), DSET("setTileDragWindow:", nil);
+	MV1(dock, "setWindowCopy:", id, nil),
+		MV1(dock, "setTileDragWindow:", id, nil);
 	Z((w = bar_iv(bw_iv)),
 	  (ord_w(mcid, MSG(U32, w, "wid"), 0, 0), SIV(bw_iv, nil), MR(w)));
 	BAR_SHOWN(0), wv_apply(1), CACHE(CGRectZero), Z(tx, dock_tx(tx, 1));
@@ -1220,7 +1233,9 @@ rb:
 	for (i = 0; i < imp_n; i++)
 		import_page_write(imp_s[i].slot, imp_s[i].saved);
 	return LK(mlk), MR(nreg), nreg = nil, cmask = 0, UL(mlk), rel_ereg(),
-	                          URSW(), -1;
+	                          Z(sw_cls, (objc_disposeClassPair(sw_cls),
+	                                     sw_cls = Nil, sw_off = 0)),
+	                          -1;
 }
 static U8
 service(id b, SEL s, struct fctx *c, U8 *sh, void *tx)

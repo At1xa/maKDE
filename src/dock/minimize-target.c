@@ -21,7 +21,6 @@
 #define CLRT(t) (mak4_setassoc(t, &kt, nil), mak4_setassoc(t, &kd, nil))
 #define PCLOSE(p) (CFMessagePortInvalidate(p), CFRelease(p), (p) = 0)
 #define M_T struct Mak4MinimizeTarget
-#define NOW() clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
 #define RV(c, v) \
         if (c)   \
         return (v)
@@ -183,7 +182,7 @@ query_tgt(Psn psn, CGRect b, M_T *out)
 	CFDataRef req, rep = 0;
 	CFIndex len;
 	size_t i, n;
-	uint64_t now = NOW();
+	uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 	double best = -1, a;
 	int ok = 0, t;
 	for (LK(lk), i = 0; i < 4; i++)
@@ -225,7 +224,7 @@ query_tgt(Psn psn, CGRect b, M_T *out)
 			Z(a > best, (best = a, *out = cs[i], ok = 1));
 		}
 	Z(ok,
-	  (now = NOW(), LK(lk),
+	  (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), LK(lk),
 	   tcache[tcache_idx++ & 3] = (struct TgtCache){ psn, b, *out, now },
 	   UL(lk)));
 	return CFRelease(rep), ok;

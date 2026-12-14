@@ -14,9 +14,6 @@
 #include "../inject/task-port.h"
 #include "../menubar/arm64-match.h"
 #include "app-menu.h"
-#define SELF mach_task_self()
-#define STRIP(p) ptrauth_strip(p, ptrauth_key_function_pointer)
-#define VMR(t, a, n, p, r) mach_vm_read_overwrite(t, a, n, (uintptr_t)(p), r)
 #pragma pack(push, 4)
 struct mak4_app_menu_cmd {
 	mach_msg_header_t hdr;
@@ -55,8 +52,10 @@ mak4_app_menu_client_port_slot(void)
 	if (done)
 		return cached;
 	done = 1;
-	c = STRIP(hisvc("CoreDockRegisterClientWithRunLoop"));
-	get = STRIP(hisvc("MSHGetMachPortFromSource"));
+	c = ptrauth_strip(hisvc("CoreDockRegisterClientWithRunLoop"),
+	                  ptrauth_key_function_pointer);
+	get = ptrauth_strip(hisvc("MSHGetMachPortFromSource"),
+	                    ptrauth_key_function_pointer);
 	for (i = 0; c && get && i < 80; i++) {
 		unsigned reg = 0;
 		uintptr_t b;
@@ -113,8 +112,9 @@ dyld_cache(mach_port_t t, uint64_t *sl, uint8_t u[16])
 		return 0;
 	w = ti.all_image_info_size < sizeof(ii) ? ti.all_image_info_size :
 	                                          sizeof(ii);
-	if (VMR(t, ti.all_image_info_addr, w, &ii, &rd) || rd != w ||
-	    ii.version < 13)
+	if (mach_vm_read_overwrite(t, ti.all_image_info_addr, w,
+	                           (uintptr_t)(&ii), &rd) ||
+	    rd != w || ii.version < 13)
 		return 0;
 	return *sl = (uint64_t)ii.sharedCacheSlide,
 	       memcpy(u, ii.sharedCacheUUID, 16), 1;
@@ -135,14 +135,15 @@ mak4_app_menu_take_port(pid_t pid)
 	if (!slot || pid <= 0 || mak4_task_for_pid(pid, &t))
 		return 0;
 	if (!chk)
-		chk = 1, ok = dyld_cache(SELF, &ss, su);
+		chk = 1, ok = dyld_cache(mach_task_self(), &ss, su);
 	addr = (uint64_t)(uintptr_t)slot;
 	if (ok && dyld_cache(t, &ts, tu) && !memcmp(su, tu, 16))
 		addr = mak4_app_menu_adjust_slot(addr, ss, ts);
-	if (!VMR(t, addr, 4, &nm, &rd) && rd == 4 && MACH_PORT_VALID(nm) &&
-	    !mach_port_type(t, nm, &ty) && (ty & MACH_PORT_TYPE_RECEIVE))
+	if (!mach_vm_read_overwrite(t, addr, 4, (uintptr_t)(&nm), &rd) &&
+	    rd == 4 && MACH_PORT_VALID(nm) && !mach_port_type(t, nm, &ty) &&
+	    (ty & MACH_PORT_TYPE_RECEIVE))
 		mach_port_extract_right(t, nm, 20, &send, &acq);
-	return mach_port_deallocate(SELF, t), send;
+	return mach_port_deallocate(mach_task_self(), t), send;
 }
 static pthread_key_t rep_key;
 static pthread_once_t rep_once = PTHREAD_ONCE_INIT;
@@ -151,7 +152,7 @@ rep_dtor(void *v)
 {
 	mach_port_t p = (mach_port_t)(uintptr_t)v;
 	if (MACH_PORT_VALID(p))
-		mach_port_mod_refs(SELF, p, 1, -1);
+		mach_port_mod_refs(mach_task_self(), p, 1, -1);
 }
 static void
 rep_init(void)
@@ -166,7 +167,7 @@ rep_get(void)
 	p = (mach_port_t)(uintptr_t)pthread_getspecific(rep_key);
 	if (MACH_PORT_VALID(p))
 		return p;
-	if (mach_port_allocate(SELF, 1, &p))
+	if (mach_port_allocate(mach_task_self(), 1, &p))
 		return 0;
 	pthread_setspecific(rep_key, (void *)(uintptr_t)p);
 	return p;
@@ -196,7 +197,7 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 	                             .msgh_id = MAK4_APP_MENU_COPY_MSG };
 	rc = mach_msg(&m.hdr, 0x113, sizeof(m.hdr), sizeof(m), rep, to, 0);
 	if (rc) {
-		mach_port_mod_refs(SELF, rep, 1, -1);
+		mach_port_mod_refs(mach_task_self(), rep, 1, -1);
 		pthread_setspecific(rep_key, 0);
 		return 0;
 	}
@@ -251,10 +252,10 @@ mak4_app_menu_port_for_pid(pid_t pid)
 		mach_port_type_t ty = 0;
 		if (ents[i].pid != pid)
 			continue;
-		if (!mach_port_type(SELF, ents[i].port, &ty) &&
+		if (!mach_port_type(mach_task_self(), ents[i].port, &ty) &&
 		    !(ty & MACH_PORT_TYPE_DEAD_NAME))
 			return ents[i].port;
-		mach_port_deallocate(SELF, ents[i].port);
+		mach_port_deallocate(mach_task_self(), ents[i].port);
 		ents[i] = ents[--nents];
 		break;
 	}
@@ -264,7 +265,7 @@ mak4_app_menu_port_for_pid(pid_t pid)
 		size_t nx = cap ? cap * 2 : 16;
 		void *p = realloc(ents, nx * sizeof(*ents));
 		if (!p)
-			return mach_port_deallocate(SELF, tk), 0;
+			return mach_port_deallocate(mach_task_self(), tk), 0;
 		ents = p, cap = nx;
 	}
 	return ents[nents].pid = pid, ents[nents++].port = tk, tk;
@@ -275,7 +276,8 @@ mak4_app_menu_invalidate_pid(pid_t pid)
 	size_t i;
 	for (i = 0; i < nents; i++)
 		if (ents[i].pid == pid)
-			return (void)mach_port_deallocate(SELF, ents[i].port),
+			return (void)mach_port_deallocate(mach_task_self(),
+			                                  ents[i].port),
 			       (void)(ents[i] = ents[--nents]);
 }
 size_t
