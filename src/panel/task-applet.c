@@ -82,6 +82,17 @@ struct frame_key {
 	double width, height, scale;
 };
 
+/* Field by field: the padding after valid holds no defined value. */
+static int
+frame_key_equal(const struct frame_key *a, const struct frame_key *b)
+{
+	return a->valid && b->valid &&
+	       a->artwork_revision == b->artwork_revision &&
+	       a->state == b->state && a->top == b->top &&
+	       a->width == b->width && a->height == b->height &&
+	       a->scale == b->scale;
+}
+
 struct task_button {
 	struct frame_key frame_key;
 	id owner, item_id, icon_image, icon_url, icon_dir, badge_value,
@@ -1983,7 +1994,7 @@ applet_layout_button(struct task_applet *s, const struct layout_metrics *lm,
 	CGRect box = CGRectOffset(lm->icon_box, offset, 0);
 
 	mak4_set_frame_if(button, CGRectMake(x, 0, slot, h));
-	if (!b->frame_key.valid || memcmp(&b->frame_key, &key, sizeof(key))) {
+	if (!frame_key_equal(&b->frame_key, &key)) {
 		clear_image(&b->frame_images[0]);
 		clear_image(&b->frame_images[1]);
 		if (!finder) {
