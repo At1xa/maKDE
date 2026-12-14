@@ -738,7 +738,9 @@ hq(Host *h, pid_t pid, mach_port_t ctl, const char *nm, const char *cmd,
 		goto out;
 	if (!cmd) {
 		for (ep = h->eps; ep; ep = ep->next)
-			if (EPM(ep, pid, ctl, nm, 0) && ALIVE(ep, !ctl)) {
+			if (EPM(ep, pid, ctl, nm, 0) &&
+			    (ctl ? hright(ep->ctl, MACH_PORT_TYPE_SEND) :
+			           ALIVE(ep, 1))) {
 				r = 1;
 				break;
 			}
