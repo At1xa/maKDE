@@ -107,8 +107,11 @@ badges_async(struct badges *s, size_t gen, void (^fn)(struct badges *))
 	struct mak4_weak *w = mak4_weak_retain(s->weak);
 	dispatch_async(dispatch_get_main_queue(), ^{
 	  id o = mak4_weak_load(w);
-	  fn(o && ST(o)->gen == gen ? ST(o) : 0);
-	  mak4_rel(o), mak4_weak_release(w);
+	  fn(o && __atomic_load_n(&ST(o)->gen, __ATOMIC_ACQUIRE) == gen ?
+		     ST(o) :
+		     0);
+	  mak4_rel(o);
+	  mak4_weak_release(w);
 	});
 }
 static void
@@ -117,10 +120,11 @@ on_srv_event(const char *ev, void *ctx)
 	struct badges *s = ctx;
 	if (strcmp(ev, "serving"))
 		return;
-	badges_async(s, s->gen, ^(struct badges *b) {
-	  if (b)
-		  b->serving = 1;
-	});
+	badges_async(s, __atomic_load_n(&s->gen, __ATOMIC_ACQUIRE),
+	             ^(struct badges *b) {
+		       if (b)
+			       b->serving = 1;
+		     });
 }
 static void
 apply_badge(struct badges *b, int pid, const char *copy, int ver)
@@ -169,16 +173,18 @@ on_srv_badge(int pid, const char *lbl, int ver, void *ctx)
 	char *copy = lbl ? strdup(lbl) : 0;
 	if (pid <= 0 || (lbl && !copy))
 		return;
-	badges_async(s, s->gen, ^(struct badges *b) {
-	  IF(b, apply_badge(b, pid, copy, ver));
-	  free(copy);
-	});
+	badges_async(s, __atomic_load_n(&s->gen, __ATOMIC_ACQUIRE),
+	             ^(struct badges *b) {
+		       if (b)
+			       apply_badge(b, pid, copy, ver);
+		       free(copy);
+		     });
 }
 static void
 stop_run(struct badges *s, int sync)
 {
 	struct mak4_dock_server *srv = s->srv;
-	s->gen++;
+	__atomic_add_fetch(&s->gen, 1, __ATOMIC_RELEASE);
 	s->srv = 0;
 	IF(srv, mak4_dock_server_stop(srv));
 	s->serving = 0;
@@ -367,9 +373,7 @@ ds_adv(struct mak4_dock_session *s, int stage)
 	}
 	if (s->stopped)
 		return;
-	ds_write_loaded(s);
-	if (!s->stopped)
-		ds_done(s, !ds_req(s, "frames-retire", as));
+	ds_done(s, !ds_req(s, "frames-retire", as));
 }
 struct mak4_dock_session *
 mak4_dock_session_start(const char *root, const char *state, pid_t pid,
