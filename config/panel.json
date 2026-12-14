@@ -6,8 +6,11 @@
   "floating": true,
   "opacityMode": "adaptive",
   "integrated": true,
+  "shadow": true,
   "clock": false,
-  "backgroundOwner": "org.mak4.panel",
+  "backgroundOwner": "org.makde.panel",
+  "font": "",
+  "useThemeFont": false,
   "fontSize": 14,
   "text": [
     0.9019607843137255,
@@ -26,5 +29,28 @@
     0.6
   ],
   "fullscreenReveal": true,
-  "customViews": true
+  "customViews": true,
+  "dockTilePlugins": true,
+  "taskManager": {
+    "enabled": true,
+    "iconSpacing": 0,
+    "showBadges": true,
+    "showToolTips": true,
+    "showOnlyCurrentDesktop": false,
+    "showOnlyMinimized": false,
+    "middleClickAction": "newInstance"
+  },
+  "globalMenu": {
+    "enabled": true,
+    "compactView": false
+  },
+  "systemTray": {
+    "enabled": true,
+    "iconSpacing": 2,
+    "scaleIconsToFit": false,
+    "reverseIconOrder": false,
+    "showAllItems": false,
+    "hiddenItems": [],
+    "shownItems": []
+  }
 }

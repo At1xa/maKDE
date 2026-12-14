@@ -1,34 +1,33 @@
 # Project instructions
 
-Use the `suckless` and `antislop` skills.
+Use the `suckless` skill.
 
-No GitHub: no Actions workflows, local build and test only, nothing tied to one
-Git host. Agent runners and repository snapshot managers are out of scope.
-Use the existing Git identity for commits.
+Local build and test only, independent of any Git host. Use the existing Git
+identity for commits.
 
-Research is outside the checkout, in `$MAK4_RESEARCH` or `../mak4-research`:
-`work/` holds remaining work, one list per area, and `man/` the manuals' sources,
-read and written through quire. Start at mak4-research-index(7). Analysis
-programs are in `scripts/`; their output goes to `build/probe/`.
+Project manuals live in docs/ (start at docs/Overviews/Research-Index.md) and
+remaining work lives in docs/todo/ (start at docs/todo/README.md). Only
+README.md, LICENSE and AGENTS.md stay at the repository root; images live in
+docs/images/.
 
 The priority is native menu-bar retirement: replace native production and
-lifecycle. Transparency, hidden views, placeholders and covering the native bar
-are not retirement. Keep general WindowServer and system services running.
+lifecycle while keeping general WindowServer and system services running.
 
-Native code is C, with Objective-C only where Cocoa requires it. The codebase is migrating off C++ and
-Objective-C++: write new code as C modules with plain headers, and when you
-change C++ move that logic into such a module, leaving thin glue. Runtime
-scripting is LuaJIT; the codebase is migrating off bash.
+Native code is C, with Objective-C only where Cocoa requires it. Tooling, tests,
+research wrappers and benchmarks use LuaJIT (`scripts/proc.lua`), never use anything else.
+Use `scripts/live-probe.lua` for compact read-only live snapshots.
 
-Validate private contracts with exact-build REA and the smallest own-process or
-live probe before implementing. Never call CG/SLS client display APIs from
-WindowServer. No app-specific rules.
+Validate private contracts with exact-build analysis (`scripts/reverse.lua`: Ghidra
+and `ipsw`) and the smallest own-process or live probe before implementing. Keep
+CG/SLS client display APIs out of WindowServer, and keep rules app-agnostic.
 
-Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve the
-user's windows and settings and restore test state. A WindowServer crash or
-logout is recoverable; never stop, defer or gate WindowServer injection on it.
-Use the installed `mak4`.
+Before live state changes, check `mkd -s` (or `mkd -v -s` for host, admitted
+UUID and install diagnostics) alongside `pgrep -fl 'panel-items panel'`.
+Preserve the user's windows and settings and restore test state. A WindowServer
+crash or logout is recoverable; proceed with WindowServer injection as needed.
+Use the installed `mkd`.
 
-For runtime changes: `make test AUTO_INSTALL=0`, the focused checks, `make
-install`, then a focused commit. Documentation-only changes need link and
-content checks, not foreground runtime tests.
+For runtime changes: `make test` (does not auto-install, and includes all
+LuaJIT checks), the focused live checks, `make install`, then a focused commit.
+Do not invoke individual `tests/*.lua` scripts manually unless isolating a
+specific failure.
