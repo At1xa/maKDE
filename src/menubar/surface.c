@@ -1229,6 +1229,7 @@ mak4_window_covers(CFDictionaryRef f, CGRect r, double ph)
 {
 	CFDictionaryRef d;
 	CGRect b;
+	double window;
 	id v;
 	if (!f || mak4_empty_rect(r) || trunc(CFN(f, kCGWindowLayer)) != 0 ||
 	    CFN(f, kCGWindowAlpha) <= 0 || !(d = DV(f, kCGWindowBounds)) ||
@@ -1236,7 +1237,13 @@ mak4_window_covers(CFDictionaryRef f, CGRect r, double ph)
 	    !CGRectMakeWithDictionaryRepresentation(d, &b) ||
 	    mak4_empty_rect(b))
 		return 0;
-	return b.origin.y = ph - b.origin.y - b.size.height,
+	r.origin.y = ph - CGRectGetMaxY(r);
+	if (!CGRectIntersectsRect(b, r))
+		return 0;
+	/* Dock animates list bounds into the task tile during minimize. */
+	window = CFN(f, kCGWindowNumber);
+	return window <= 0 || window > UINT32_MAX ||
+	       !mak4_window_bounds((uint32_t)window, &b) ||
 	       CGRectIntersectsRect(b, r);
 }
 int

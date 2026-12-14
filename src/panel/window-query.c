@@ -25,12 +25,14 @@ static struct {
 	CFArrayRef (*sp)(int, uint32_t, CFArrayRef),
 		(*wn)(int, uint32_t, CFArrayRef, uint32_t, uint64_t *,
 		      uint64_t *);
+	int (*bounds)(int, uint32_t, CGRect *);
 	int (*rg)(const CGRect *, CFTypeRef *);
 	void (*sh)(int, uint32_t, CFTypeRef);
 } sky;
 FN(static int, sconn, (void),
    IF(!sky.in, (sky.in = 1, sky.sp = SYM("SLSCopySpacesForWindows"),
                 sky.wn = SYM("SLSCopyWindowsWithOptionsAndTags"),
+                sky.bounds = SYM("SLSGetWindowBounds"),
                 sky.rg = dlsym(RTLD_DEFAULT, "CGSNewRegionWithRect"),
                 sky.sh = SYM("SLSSetWindowEventShape")));
    return mak4_skylight_conn();)
@@ -73,3 +75,10 @@ FN(int, mak4_panel_input_region, (uint32_t w, CGRect b), CFTypeRef rgn = 0;
    int c = sconn();
    RET(!w || !sky.rg || !sky.sh || !c || sky.rg(&b, &rgn) || !rgn, -1);
    return sky.sh(c, w, rgn), CFRelease(rgn), 0;)
+int
+mak4_window_bounds(uint32_t w, CGRect *bounds)
+{
+	int c = sconn();
+
+	return c && sky.bounds && !sky.bounds(c, w, bounds);
+}

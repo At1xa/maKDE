@@ -1320,6 +1320,8 @@ coverage(void)
 	CGRect screen = CGRectMake(0, 0, 1440, 900);
 	CGRect region = CGRectMake(0, 875, 1440, 24);
 	id ordinary = cov_window(CGRectMake(0, 200, 1440, 680), 0, 1);
+	id panel = make_panel(CGRectMake(100, 100, 400, 300), NO);
+	id tile = cov_window(region, 0, 1);
 
 	check_section("Coverage: the panel moved 1 pt in from its edge "
 	              "(panelview.cpp:812-830, Panel.qml:120)");
@@ -1336,6 +1338,13 @@ coverage(void)
 	check_that(mak4_windows_cover((CFArrayRef)arr1(ordinary), region, 900),
 	           "an ordinary window reaching the region covers the panel, "
 	           "even our own");
+	MV2(tile, "setObject:forKey:", id,
+	    mak4_integer(MSG(long, panel, "windowNumber")), id,
+	    (id)kCGWindowNumber);
+	check_that(!mak4_window_covers((CFDictionaryRef)tile, region, 900),
+	           "A minimize tile over the panel does not move the layout "
+	           "frame");
+	MV(panel, "close");
 	check_that(
 		!mak4_windows_cover((CFArrayRef)arr1(cov_window(
 					    region, MAK4_PANEL_BG_LEVEL, 1)),
