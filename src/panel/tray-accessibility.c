@@ -33,24 +33,11 @@ static Class ctrl_cls, view_cls;
 static ptrdiff_t ctrl_off, view_off;
 #define CS(s) ((struct ctrl_data *)((char *)(s) + ctrl_off))
 #define VS(s) ((struct view_data *)((char *)(s) + view_off))
-#define G(d, k) mak4_get((d), k)
-#define EQ(a, b) MSG1(BOOL, (a), "isEqual:", id, (b))
-#define K(v, c) mak4_kind((v), c)
-#define KS(v) K((v), "NSString")
-#define KN(v) K((v), "NSNumber")
-#define C(a) mak4_count(a)
-#define A(a, i) mak4_at((a), (i))
-#define L(s) mak4_length(s)
-#define ATD(a, i) mak4_double(A((a), (i)))
 #define WSLOT(x)                                           \
         id slot __attribute__((cleanup(mak4_releasing))) = \
                 objc_loadWeakRetained(&(x))
-#define K_SL NSAccessibilitySliderRole
-#define K_IN NSAccessibilityIncrementorRole
 #define A_INC "accessibilityPerformIncrement"
 #define A_DEC "accessibilityPerformDecrement"
-#define SRN sel_registerName
-#define EA MC("NSArray", "array")
 #define M(s, f, e) { s, (IMP)(f), e }
 
 static int
@@ -65,10 +52,11 @@ static int
 nums(id v, size_t n)
 {
 	size_t i;
-	if (!K(v, "NSArray") || C(v) != n)
+	if (!mak4_kind(v, "NSArray") || mak4_count(v) != n)
 		return 0;
 	for (i = 0; i < n; i++)
-		if (!KN(A(v, i)) || !isfinite(ATD(v, i)))
+		if (!mak4_kind(mak4_at(v, i), "NSNumber") ||
+		    !isfinite(mak4_double(mak4_at(v, i))))
 			return 0;
 	return 1;
 }
@@ -83,25 +71,32 @@ mak4_tray_accessibility_command(long it, id c)
 void
 mak4_tray_accessibility_metadata(id view, id meta)
 {
-	id l = G(meta, "axLabel"), e = G(meta, "axEnabled"),
-	   cs = G(meta, "axControls"), cur, acc, ids, c, cid;
+	id l = mak4_get(meta, "axLabel"), e = mak4_get(meta, "axEnabled"),
+	   cs = mak4_get(meta, "axControls"), cur, acc, ids, c, cid;
 	size_t i, n;
-	MV1(view, "setAccessibilityLabel:", id, KS(l) ? l : 0);
-	MV1(view, "setAccessibilityEnabled:", BOOL, KN(e) && mak4_flag(e));
-	if ((cur = MID(view, "trayControls")) && EQ(cur, cs))
+	MV1(view, "setAccessibilityLabel:", id,
+	    mak4_kind(l, "NSString") ? l : 0);
+	MV1(view, "setAccessibilityEnabled:", BOOL,
+	    mak4_kind(e, "NSNumber") && mak4_flag(e));
+	if ((cur = MID(view, "trayControls")) &&
+	    MSG1(BOOL, cur, "isEqual:", id, cs))
 		return;
-	if (!K(cs, "NSArray") || !(n = C(cs)) || n > 256) {
-		MV1(view, "setTrayControls:", id, EA);
+	if (!mak4_kind(cs, "NSArray") || !(n = mak4_count(cs)) || n > 256) {
+		MV1(view, "setTrayControls:", id, MC("NSArray", "array"));
 		return;
 	}
 	for (acc = MC("NSMutableArray", "new"),
 	    ids = MC("NSMutableSet", "new"), i = 0;
 	     i < n; i++) {
-		c = A(cs, i);
-		if (!K(c, "NSDictionary") || !KS((cid = G(c, "id"))) ||
-		    !L(cid) || L(cid) > 32 || mak4_has(ids, cid) ||
-		    !KS(G(c, "label")) || !KN(G(c, "enabled")) ||
-		    !nums(G(c, "frame"), 4) || !nums(G(c, "size"), 2)) {
+		c = mak4_at(cs, i);
+		if (!mak4_kind(c, "NSDictionary") ||
+		    !mak4_kind((((cid = mak4_get(c, "id")))), "NSString") ||
+		    !mak4_length(cid) || mak4_length(cid) > 32 ||
+		    mak4_has(ids, cid) ||
+		    !mak4_kind(mak4_get(c, "label"), "NSString") ||
+		    !mak4_kind(mak4_get(c, "enabled"), "NSNumber") ||
+		    !nums(mak4_get(c, "frame"), 4) ||
+		    !nums(mak4_get(c, "size"), 2)) {
 			MV(acc, "removeAllObjects");
 			break;
 		}
@@ -126,21 +121,23 @@ c_parent(id s, SEL c)
 static id
 c_label(id s, SEL c)
 {
-	return (void)c, G(CS(s)->desc, "label");
+	return (void)c, mak4_get(CS(s)->desc, "label");
 }
 
 static id
 c_role(id s, SEL c)
 {
-	id r = G(CS(s)->desc, "role");
-	return (void)c, KS(r) ? r : NSAccessibilityButtonRole;
+	id r = mak4_get(CS(s)->desc, "role");
+	return (void)c,
+	       mak4_kind(r, "NSString") ? r : NSAccessibilityButtonRole;
 }
 
 static id
 c_value(id s, SEL c)
 {
-	id v = G(CS(s)->desc, "value");
-	return (void)c, KS(v) || KN(v) ? v : 0;
+	id v = mak4_get(CS(s)->desc, "value");
+	return (void)c,
+	       mak4_kind(v, "NSString") || mak4_kind(v, "NSNumber") ? v : 0;
 }
 
 static BOOL
@@ -148,7 +145,7 @@ c_enabled(id s, SEL c)
 {
 	WSLOT(CS(s)->slot);
 	return (void)c, slot && MB(slot, "isAccessibilityEnabled") &&
-	                        mak4_flag(G(CS(s)->desc, "enabled"));
+	                        mak4_flag(mak4_get(CS(s)->desc, "enabled"));
 }
 static CGRect
 c_frame(id self, SEL cmd)
@@ -159,12 +156,18 @@ c_frame(id self, SEL cmd)
 	CGRect b, f;
 	if ((void)cmd, !slot)
 		return CGRectZero;
-	r = G(s->desc, "frame"), sz = G(s->desc, "size"),
+	r = mak4_get(s->desc, "frame"), sz = mak4_get(s->desc, "size"),
 	b = mak4_bounds(slot);
 	f = CGRectIntersection(
-		CGRectMake(ATD(r, 0) + (b.size.width - ATD(sz, 0)) / 2,
-		           ATD(r, 1) + (b.size.height - ATD(sz, 1)) / 2,
-		           ATD(r, 2), ATD(r, 3)),
+		CGRectMake(
+			mak4_double(mak4_at(r, 0)) +
+				(b.size.width - mak4_double(mak4_at(sz, 0))) /
+					2,
+			mak4_double(mak4_at(r, 1)) +
+				(b.size.height - mak4_double(mak4_at(sz, 1))) /
+					2,
+			mak4_double(mak4_at(r, 2)),
+			mak4_double(mak4_at(r, 3))),
 		b);
 	if (CGRectIsEmpty(f) || !(w = MID(slot, "window")))
 		return CGRectZero;
@@ -190,8 +193,12 @@ static BOOL
 c_allowed(id s, SEL c, SEL a)
 {
 	id r;
-	return a == SRN(A_INC) || a == SRN(A_DEC) ?
-	               (r = c_role(s, 0), EQ(r, K_SL) || EQ(r, K_IN)) :
+	return a == sel_registerName(A_INC) || a == sel_registerName(A_DEC) ?
+	               (r = c_role(s, 0),
+	                MSG1(BOOL, r, "isEqual:", id,
+	                     NSAccessibilitySliderRole) ||
+	                        MSG1(BOOL, r, "isEqual:", id,
+	                             NSAccessibilityIncrementorRole)) :
 	               MSUPER1(BOOL, s,
 	                       objc_getClass("NSAccessibilityElement"), c, SEL,
 	                       a);
@@ -202,10 +209,10 @@ c_act(id self, SEL cmd)
 	struct ctrl_data *s = CS(self);
 	WSLOT(s->slot);
 	req_blk req;
-	id arg = G(s->desc, "id"), r;
-	const char *act = cmd == SRN(A_INC) ? "increment" :
-	                  cmd == SRN(A_DEC) ? "decrement" :
-	                                      0;
+	id arg = mak4_get(s->desc, "id"), r;
+	const char *act = cmd == sel_registerName(A_INC) ? "increment" :
+	                  cmd == sel_registerName(A_DEC) ? "decrement" :
+	                                                   0;
 	CFStringRef fmt;
 	BOOL ok;
 	if (!slot || !c_is_el(self, 0) || !c_enabled(self, 0) ||
@@ -213,7 +220,10 @@ c_act(id self, SEL cmd)
 		return NO;
 	if (act) {
 		r = c_role(self, 0);
-		if ((!EQ(r, K_SL) && !EQ(r, K_IN)) ||
+		if ((!MSG1(BOOL, r, "isEqual:", id,
+		           NSAccessibilitySliderRole) &&
+		     !MSG1(BOOL, r, "isEqual:", id,
+		           NSAccessibilityIncrementorRole)) ||
 		    !(fmt = CFStringCreateWithFormat(0, 0, CFSTR("%@ %s"),
 		                                     (void *)arg, act)))
 			return NO;
@@ -233,8 +243,9 @@ v_dealloc(id s, SEL c)
 static void
 v_set_blk(id s, SEL c, void *v)
 {
-	mak4_assign_block(c == SRN("setTrayPress:") ? (void *)&VS(s)->press :
-	                                              (void *)&VS(s)->req,
+	mak4_assign_block(c == sel_registerName("setTrayPress:") ?
+	                          (void *)&VS(s)->press :
+	                          (void *)&VS(s)->req,
 	                  v);
 }
 
@@ -259,21 +270,23 @@ v_ctrls_g(id s, SEL c)
 static id
 v_children(id s, SEL c)
 {
-	return (void)c, shown(s) && VS(s)->req ? VS(s)->ctrls : EA;
+	return (void)c,
+	       shown(s) && VS(s)->req ? VS(s)->ctrls : MC("NSArray", "array");
 }
 
 static BOOL
 v_is_el(id s, SEL c)
 {
-	return (void)c, (VS(s)->press || (C(VS(s)->ctrls) && VS(s)->req)) &&
-	                        L(MID(s, "accessibilityLabel")) && shown(s);
+	return (void)c,
+	       (VS(s)->press || (mak4_count(VS(s)->ctrls) && VS(s)->req)) &&
+	               mak4_length(MID(s, "accessibilityLabel")) && shown(s);
 }
 
 static id
 v_role(id s, SEL c)
 {
-	return (void)c, C(VS(s)->ctrls) ? NSAccessibilityGroupRole :
-	                                  NSAccessibilityButtonRole;
+	return (void)c, mak4_count(VS(s)->ctrls) ? NSAccessibilityGroupRole :
+	                                           NSAccessibilityButtonRole;
 }
 static void
 v_ctrls_s(id self, SEL cmd, id ctrls)
@@ -297,7 +310,9 @@ v_ctrls_s(id self, SEL cmd, id ctrls)
 	id next, d, el, old, did;
 	size_t i, n, j, on;
 	int made;
-	if ((void)cmd, s->raw == ctrls || (s->raw && EQ(s->raw, ctrls)))
+	if ((void)cmd,
+	    s->raw == ctrls ||
+	            (s->raw && MSG1(BOOL, s->raw, "isEqual:", id, ctrls)))
 		return;
 	mak4_assign_copy(&s->raw, ctrls);
 	if (!ctrl_cls)
@@ -305,10 +320,15 @@ v_ctrls_s(id self, SEL cmd, id ctrls)
 			"NSAccessibilityElement", "MAK4TrayControl",
 			sizeof(struct ctrl_data), cm, 12, &ctrl_off);
 	next = MC("NSMutableArray", "new");
-	for (i = 0, n = C(ctrls), on = C(s->ctrls); i < n; i++) {
-		d = A(ctrls, i), did = G(d, "id"), el = 0;
+	for (i = 0, n = mak4_count(ctrls), on = mak4_count(s->ctrls); i < n;
+	     i++) {
+		d = mak4_at(ctrls, i), did = mak4_get(d, "id"), el = 0;
 		for (j = 0; j < on && !el; j++)
-			if (EQ(G(CS((old = A(s->ctrls, j)))->desc, "id"), did))
+			if (MSG1(BOOL,
+			         mak4_get(CS((old = mak4_at(s->ctrls, j)))
+			                          ->desc,
+			                  "id"),
+			         "isEqual:", id, did))
 				el = old;
 		if ((made = !el && ctrl_cls))
 			el = MID((id)ctrl_cls, "new");
@@ -326,7 +346,7 @@ v_press(id s, SEL c)
 	struct view_data *d = VS(s);
 	press_blk p;
 	BOOL ok;
-	if ((void)c, C(d->ctrls) || !v_is_el(s, 0) ||
+	if ((void)c, mak4_count(d->ctrls) || !v_is_el(s, 0) ||
 	                     !MB(s, "isAccessibilityEnabled") || !d->press)
 		return NO;
 	return p = Block_copy(d->press), ok = p(), Block_release(p), ok;

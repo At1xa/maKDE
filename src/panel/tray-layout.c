@@ -14,8 +14,6 @@
 #include "tray-layout.h"
 
 /* Layout dictionaries live entirely in the panel executable. */
-#define PUT(d, key, value) \
-        MV2(d, "setObject:forKey:", id, value, id, (id)CFSTR(key))
 
 static int
 has_applet(id item, const char *name)
@@ -46,16 +44,24 @@ mak4_tray_add_keyboard(id groups, int enabled)
 		}
 	}
 	item = mak4_dict();
-	PUT(item, "window", mak4_integer(0));
-	PUT(item, "length", mak4_integer(TRAY_ICON));
-	PUT(item, "applet", (id)CFSTR("keyboard"));
-	PUT(item, "axLabel", (id)CFSTR("Keyboard Input Sources"));
-	PUT(item, "axEnabled", mak4_boolean(1));
-	PUT(item, "interactive", mak4_boolean(1));
+	MV2(item, "setObject:forKey:", id, mak4_integer(0), id,
+	    (id)CFSTR("window"));
+	MV2(item, "setObject:forKey:", id, mak4_integer(TRAY_ICON), id,
+	    (id)CFSTR("length"));
+	MV2(item, "setObject:forKey:", id, (id)CFSTR("keyboard"), id,
+	    (id)CFSTR("applet"));
+	MV2(item, "setObject:forKey:", id, (id)CFSTR("Keyboard Input Sources"),
+	    id, (id)CFSTR("axLabel"));
+	MV2(item, "setObject:forKey:", id, mak4_boolean(1), id,
+	    (id)CFSTR("axEnabled"));
+	MV2(item, "setObject:forKey:", id, mak4_boolean(1), id,
+	    (id)CFSTR("interactive"));
 	group = mak4_dict();
-	PUT(group, "pid", mak4_integer(getpid()));
-	PUT(group, "surfaces",
-	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, item));
+	MV2(group, "setObject:forKey:", id, mak4_integer(getpid()), id,
+	    (id)CFSTR("pid"));
+	MV2(group, "setObject:forKey:", id,
+	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, item), id,
+	    (id)CFSTR("surfaces"));
 	mak4_add(groups, group);
 }
 
@@ -94,9 +100,11 @@ collect_group(id group, struct Mak4StatusOrder *order, size_t *count)
 		if (!mak4_kind(sequence, "NSNumber"))
 			sequence = window;
 		if (pid)
-			PUT(item, "pid", pid);
+			MV2(item, "setObject:forKey:", id, pid, id,
+			    (id)CFSTR("pid"));
 		key = tray_key(pid, window);
-		PUT(item, "key", (id)key);
+		MV2(item, "setObject:forKey:", id, (id)key, id,
+		    (id)CFSTR("key"));
 		CFRelease(key);
 		order[*count] = (struct Mak4StatusOrder){
 			.position = mak4_kind(position, "NSNumber") ?
@@ -141,10 +149,14 @@ mak4_tray_layout(id groups, int thickness, double *width)
 	*width = tray_grid(cells, n, expander, thickness);
 	for (i = 0; i < n; i++) {
 		id item = order[i].value;
-		PUT(item, "x", mak4_number(cells[i].x));
-		PUT(item, "y", mak4_number(cells[i].y));
-		PUT(item, "width", mak4_number(cells[i].width));
-		PUT(item, "height", mak4_number(cells[i].height));
+		MV2(item, "setObject:forKey:", id, mak4_number(cells[i].x), id,
+		    (id)CFSTR("x"));
+		MV2(item, "setObject:forKey:", id, mak4_number(cells[i].y), id,
+		    (id)CFSTR("y"));
+		MV2(item, "setObject:forKey:", id, mak4_number(cells[i].width),
+		    id, (id)CFSTR("width"));
+		MV2(item, "setObject:forKey:", id,
+		    mak4_number(cells[i].height), id, (id)CFSTR("height"));
 		mak4_add(items, item);
 		CFRelease(item);
 	}

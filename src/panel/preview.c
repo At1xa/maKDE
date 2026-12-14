@@ -63,15 +63,6 @@ static Class cvc, pvc;
 static ptrdiff_t cvo, pvo;
 #define CV(o) ((struct cvd *)((char *)(o) + cvo))
 #define PV(o) ((struct pvd *)((char *)(o) + pvo))
-#define S(n) sel_registerName(n)
-#define Q(n) sel_isEqual(c, S(n))
-#define NSV CLS("NSView")
-#define S1(o, m, v) MV1(o, m, id, v)
-#define SB(o, m, v) MV1(o, m, BOOL, v)
-#define SF(o, m, v) MV1(o, m, CGFloat, v)
-#define G(d, k) mak4_get(d, k)
-#define A(p, v) mak4_assign(p, v)
-#define C(p, v) mak4_assign_copy(p, v)
 #define IF(c, a) ((c) ? (void)(a) : (void)0)
 #define RETV(c) \
         if (c)  \
@@ -80,37 +71,14 @@ static ptrdiff_t cvo, pvo;
         if (c)    \
         return (v)
 #define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
-#define DSP(o) SB(o, "setNeedsDisplay:", YES)
-#define LAY(o) SB(o, "setNeedsLayout:", YES)
-#define INV(o) MV(o, "invalidateIntrinsicContentSize")
-#define ADD(p, v) S1(p, "addSubview:", v)
-#define REM(v) IF(v, MV(v, "removeFromSuperview"))
-#define RIMG(p) IF(p, (CGImageRelease(p), (p) = 0))
-#define RC(x, y, w, h) CGRectMake(x, y, w, h)
-#define WRC(a, bot)                                                           \
-        RC(CGRectGetMinX(a), (bot) ? CGRectGetMinY(a) : CGRectGetMaxY(a) - h, \
-           (a).size.width, h)
-#define REQ(a, b) CGRectEqualToRect(a, b)
-#define SEQ(a, b) CGSizeEqualToSize(a, b)
-#define LR(o) MID(o, "layer")
-#define MQ dispatch_get_main_queue()
-#define WHT MC("NSColor", "whiteColor")
-#define CF(p) CFRelease(p)
-#define WL(w) mak4_wbox_load(w)
-#define CKB(k) mak4_clock_build(k, NAN)
-#define RAISE(m) mak4_raise(NSInvalidArgumentException, m)
 #define E(f, s) { (IMP)(f), s }
-
-#define DCLS(nm, sz, ms, off)                              \
-        mak4_define_class_spec("NSView", (nm), (sz), (ms), \
-                               sizeof(ms) / sizeof(*(ms)), (off))
 
 static void
 setl(id l, CGImageRef i, double s)
 {
-	S1(l, "setContents:", (id)i);
-	IF(i, (SF(l, "setContentsScale:", s),
-	       S1(l, "setContentsGravity:", kCAGravityResize)));
+	MV1(l, "setContents:", id, (id)i);
+	IF(i, (MV1(l, "setContentsScale:", CGFloat, s),
+	       MV1(l, "setContentsGravity:", id, kCAGravityResize)));
 }
 
 static id
@@ -128,12 +96,14 @@ static BOOL
 vbool(id o, SEL c)
 {
 	struct pvd *s;
-	RET(Q("wantsUpdateLayer"), YES);
-	RET(Q("isOpaque") || Q("isAccessibilityElement"), NO);
+	RET(sel_isEqual(c, sel_registerName("wantsUpdateLayer")), YES);
+	RET(sel_isEqual(c, sel_registerName("isOpaque")) ||
+	            sel_isEqual(c, sel_registerName("isAccessibilityElement")),
+	    NO);
 	s = PV(o);
-	return (Q("contentFits") ? s->fits :
-	        Q("drawsChrome") ? s->chr :
-	                           s->dbg) != 0;
+	return (sel_isEqual(c, sel_registerName("contentFits")) ? s->fits :
+	        sel_isEqual(c, sel_registerName("drawsChrome")) ? s->chr :
+	                                                          s->dbg) != 0;
 }
 
 static BOOL
@@ -151,8 +121,8 @@ rnil1(id s, SEL c, CGPoint p)
 static id
 cinit(id o, SEL c, CGRect f)
 {
-	IF((o = MSUPER1(id, o, NSV, c, CGRect, f)),
-	   (SB(o, "setWantsLayer:", YES),
+	IF((o = MSUPER1(id, o, CLS("NSView"), c, CGRect, f)),
+	   (MV1(o, "setWantsLayer:", BOOL, YES),
 	    MV1(o, "setLayerContentsRedrawPolicy:", long, 1)));
 	return o;
 }
@@ -160,8 +130,9 @@ cinit(id o, SEL c, CGRect f)
 static void
 vsz(id o, SEL c, CGSize z)
 {
-	MSUPER1(void, o, NSV, c, CGSize, z);
-	object_getClass(o) == cvc ? DSP(o) : LAY(o);
+	MSUPER1(void, o, CLS("NSView"), c, CGSize, z);
+	object_getClass(o) == cvc ? MV1(o, "setNeedsDisplay:", BOOL, YES) :
+				    MV1(o, "setNeedsLayout:", BOOL, YES);
 }
 struct cv_cache_entry {
 	CGSize sz;
@@ -177,7 +148,8 @@ static size_t cv_cache_n;
 static void
 cv_entry_free(struct cv_cache_entry *e)
 {
-	IF(e->ct, CF(e->ct)), IF(e->cd, CF(e->cd)), IF(e->font, CF(e->font));
+	IF(e->ct, CFRelease(e->ct)), IF(e->cd, CFRelease(e->cd)),
+		IF(e->font, CFRelease(e->font));
 	IF(e->fg, CGColorRelease(e->fg)), IF(e->img, CGImageRelease(e->img));
 }
 static void
@@ -194,7 +166,7 @@ cv_cache_get(const CR *r, CGSize sz, double sc, id ts, id ds)
 	size_t i;
 	for (i = cv_cache_n; i-- > 0;) {
 		struct cv_cache_entry *e = &cv_cache[i];
-		if (SEQ(e->sz, sz) && e->sc == sc &&
+		if (CGSizeEqualToSize(e->sz, sz) && e->sc == sc &&
 		    e->cch == r->contentHeight &&
 		    e->cbot == r->contentBottom && mak4_eq(e->ct, ts) &&
 		    mak4_eq(e->cd, ds) &&
@@ -241,26 +213,30 @@ cv_v(id o, SEL c)
 	double sc;
 	size_t pw, ph;
 	CGContextRef ctx;
-	if (Q("dealloc"))
-		return RIMG(s->img), A(&s->ct, 0), A(&s->cd, 0),
-		       MSUPER(void, o, NSV, c);
-	if (Q("viewDidChangeBackingProperties"))
-		return MSUPER(void, o, NSV, c), (void)DSP(o);
-	RETV(!(l = LR(o)));
+	if (sel_isEqual(c, sel_registerName("dealloc")))
+		return IF(s->img, (CGImageRelease(s->img), s->img = 0)),
+		       mak4_assign(&s->ct, 0), mak4_assign(&s->cd, 0),
+		       MSUPER(void, o, CLS("NSView"), c);
+	if (sel_isEqual(c, sel_registerName("viewDidChangeBackingProperties")))
+		return MSUPER(void, o, CLS("NSView"), c),
+		       (void)MV1(o, "setNeedsDisplay:", BOOL, YES);
+	RETV(!(l = MID(o, "layer")));
 	b = mak4_bounds(o);
 	if (!s->r || !s->r->enabled || mak4_empty_rect(b)) {
-		RIMG(s->img), A(&s->ct, 0), A(&s->cd, 0);
-		mak4_tx_begin(), S1(l, "setContents:", 0), mak4_tx_commit();
+		IF(s->img, (CGImageRelease(s->img), s->img = 0)),
+			mak4_assign(&s->ct, 0), mak4_assign(&s->cd, 0);
+		mak4_tx_begin(), MV1(l, "setContents:", id, 0),
+			mak4_tx_commit();
 		return;
 	}
 	sc = mak4_backing_scale(o, s->rsc);
 	ts = s->r->timeText ? (id)s->r->timeText : STR("");
 	ds = s->r->dateText ? (id)s->r->dateText : STR("");
-	if (!(s->img && SEQ(s->csz, b.size) && s->csc == sc &&
+	if (!(s->img && CGSizeEqualToSize(s->csz, b.size) && s->csc == sc &&
 	      s->cgen == s->gen && s->cch == s->r->contentHeight &&
 	      s->cbot == s->r->contentBottom && mak4_eq(s->ct, ts) &&
 	      mak4_eq(s->cd, ds))) {
-		RIMG(s->img);
+		IF(s->img, (CGImageRelease(s->img), s->img = 0));
 		if (!(s->img = cv_cache_get(s->r, b.size, sc, ts, ds))) {
 			pw = (size_t)ceil(b.size.width * sc);
 			ph = (size_t)ceil(b.size.height * sc);
@@ -272,11 +248,12 @@ cv_v(id o, SEL c)
 				cv_cache_put(s->r, b.size, sc, ts, ds, s->img);
 			}
 		}
-		C(&s->ct, ts), C(&s->cd, ds), s->csz = b.size, s->csc = sc;
+		mak4_assign_copy(&s->ct, ts), mak4_assign_copy(&s->cd, ds),
+			s->csz = b.size, s->csc = sc;
 		s->cgen = s->gen, s->cch = s->r->contentHeight;
 		s->cbot = s->r->contentBottom;
 	}
-	mak4_tx_begin(), S1(l, "setActions:", mak4_no_layer_actions()),
+	mak4_tx_begin(), MV1(l, "setActions:", id, mak4_no_layer_actions()),
 		setl(l, s->img, sc), mak4_tx_commit();
 }
 
@@ -291,8 +268,9 @@ mak4_panel_clock_view_class(void)
 		E(cv_v, "v@:|dealloc viewDidChangeBackingProperties "
 		        "updateLayer")
 	};
-	IF(!cvc,
-	   cvc = DCLS("MAK4PanelClockView", sizeof(struct cvd), ms, &cvo));
+	IF(!cvc, cvc = mak4_define_class_spec(
+			 "NSView", "MAK4PanelClockView", sizeof(struct cvd),
+			 ms, sizeof(ms) / sizeof(*ms), (&cvo)));
 	return cvc;
 }
 
@@ -302,7 +280,8 @@ pmar(const char *d, const char *loc, struct mak4_panel_insets *o)
 	char err[1024] = { 0 };
 	double f[4];
 	IF(!mak4_panel_margins_err(d, loc, f, err, sizeof(err)),
-	   RAISE(err[0] ? err : "Panel margins error"));
+	   mak4_raise(NSInvalidArgumentException,
+	              err[0] ? err : "Panel margins error"));
 	o->left = (int)lround(f[0]), o->top = (int)lround(f[1]);
 	o->right = (int)lround(f[2]), o->bottom = (int)lround(f[3]);
 }
@@ -321,8 +300,10 @@ static void pv_hub_del(id o);
 static void
 pv_clock_apply_style(struct pvd *s)
 {
-	id fv = s->cfg ? G(s->cfg, "fontSize") : 0;
-	id fg = s->cfg ? mak4_surface_color(G(s->cfg, "text"), WHT) : WHT;
+	id fv = s->cfg ? mak4_get(s->cfg, "fontSize") : 0;
+	id fg = s->cfg ? mak4_surface_color(mak4_get(s->cfg, "text"),
+	                                    MC("NSColor", "whiteColor")) :
+	                 MC("NSColor", "whiteColor");
 	mak4_clock_set_font(
 		&s->ck,
 		(CTFontRef)MSG1(id, CLS("NSFont"),
@@ -338,21 +319,27 @@ pv_clock_ensure(id o)
 	RETV(!s->chr || s->cv);
 	IF(!s->ck_in, (mak4_clock_init(&s->ck), s->ck_in = 1));
 	s->ck.enabled = 1, pv_clock_apply_style(s);
-	el = MC("NSAccessibilityElement", "new"), A(&s->cel, el), CF(el);
-	S1(el, "setAccessibilityRole:", NSAccessibilityStaticTextRole);
-	S1(el, "setAccessibilityLabel:", STR("Clock"));
-	S1(el, "setAccessibilityParent:", o);
+	el = MC("NSAccessibilityElement", "new"), mak4_assign(&s->cel, el),
+	CFRelease(el);
+	MV1(el, "setAccessibilityRole:", id, NSAccessibilityStaticTextRole);
+	MV1(el, "setAccessibilityLabel:", id, STR("Clock"));
+	MV1(el, "setAccessibilityParent:", id, o);
 	cv = MID((id)mak4_panel_clock_view_class(), "new");
-	A(&s->cv, cv), CF(cv), CV(cv)->r = &s->ck, CV(cv)->rsc = s->rsc;
-	ADD(o, cv), CKB(&s->ck), CV(cv)->gen++, DSP(cv), s->a_clk = -1;
+	mak4_assign(&s->cv, cv), CFRelease(cv), CV(cv)->r = &s->ck,
+						CV(cv)->rsc = s->rsc;
+	MV1(o, "addSubview:", id, cv), mak4_clock_build(&s->ck, NAN),
+		CV(cv)->gen++, MV1(cv, "setNeedsDisplay:", BOOL, YES),
+		s->a_clk = -1;
 }
 static void
 pv_clock_teardown(id o)
 {
 	struct pvd *s = PV(o);
 	pv_hub_del(o);
-	IF(s->cv, (CV(s->cv)->r = 0, REM(s->cv), A(&s->cv, 0)));
-	A(&s->cel, 0);
+	IF(s->cv,
+	   (CV(s->cv)->r = 0, IF(s->cv, MV(s->cv, "removeFromSuperview")),
+	    mak4_assign(&s->cv, 0)));
+	mak4_assign(&s->cel, 0);
 	IF(s->ck_in, (mak4_clock_destroy(&s->ck), s->ck_in = 0));
 	mak4_panel_clock_label_clear(&s->clbl), s->cf = 0, s->a_clk = -1;
 }
@@ -377,31 +364,34 @@ pinit(id o, SEL c, id root, id mod)
 		  err ? mak4_cstr(MID(err, "localizedDescription")) : 0;
 	  fprintf(stderr, "Panel action: %s\n", ld ? ld : "unknown");
 	};
-	RET(((void)c, !(o = cinit(o, S("initWithFrame:"), RC(0, 0, 800, 24)))),
+	RET(((void)c, !(o = cinit(o, sel_registerName("initWithFrame:"),
+	                          CGRectMake(0, 0, 800, 24)))),
 	    0);
 	s = PV(o), s->wk = mak4_wbox_new(o);
-	A(&s->mod, mod), A(&s->dp, asub(root, "panel", "build/assets/panel"));
-	A(&s->ast, s->dp),
-		A(&s->dt, asub(root, "tasks", "build/assets/tasks"));
+	mak4_assign(&s->mod, mod),
+		mak4_assign(&s->dp, asub(root, "panel", "build/assets/panel"));
+	mak4_assign(&s->ast, s->dp),
+		mak4_assign(&s->dt, asub(root, "tasks", "build/assets/tasks"));
 	pmar(mak4_utf8(s->ast), "top", &s->mar);
-	A(&s->mar_dir, s->ast), s->mar_bot = 0;
+	mak4_assign(&s->mar_dir, s->ast), s->mar_bot = 0;
 	if (mod) {
 		id fdir = mak4_path_join(
 			asub(root, "icons", "build/assets/icons"),
 			"places/start-here-kde");
 		t = MSG2(id, MID((id)mak4_task_applet_class(), "alloc"),
 		         "initWithAssets:model:", id, s->dt, id, mod);
-		A(&s->tsk, t), mak4_rel(t);
-		S1(t, "setFinderIconDirectory:", fdir);
-		S1(t, "setColorsFile:",
-		   mak4_path_join(asub(root, "tray", "build/assets/tray"),
-		                  "colors"));
+		mak4_assign(&s->tsk, t), mak4_rel(t);
+		MV1(t, "setFinderIconDirectory:", id, fdir);
+		MV1(t, "setColorsFile:", id,
+		    mak4_path_join(asub(root, "tray", "build/assets/tray"),
+		                   "colors"));
 		MV1(t, "setActivationFailed:", void (^)(id), af);
-		ADD(o, t), S1(t, "setItems:", MID(mod, "items"));
+		MV1(o, "addSubview:", id, t),
+			MV1(t, "setItems:", id, MID(mod, "items"));
 	}
 	s->chr = s->dbg = 1, s->a_tsk = s->a_clk = -1;
-	S1(o, "setAccessibilityRole:", NSAccessibilityGroupRole);
-	return S1(o, "setAccessibilityLabel:", STR("Panel preview")), o;
+	MV1(o, "setAccessibilityRole:", id, NSAccessibilityGroupRole);
+	return MV1(o, "setAccessibilityLabel:", id, STR("Panel preview")), o;
 }
 
 static id
@@ -409,19 +399,21 @@ pgid(id o, SEL c)
 {
 	struct mak4_space_target t = { 0 };
 	id w;
-	RET(Q("taskApplet"), PV(o)->tsk);
-	RET(Q("surfaceConfiguration"), PV(o)->cfg);
+	RET(sel_isEqual(c, sel_registerName("taskApplet")), PV(o)->tsk);
+	RET(sel_isEqual(c, sel_registerName("surfaceConfiguration")),
+	    PV(o)->cfg);
 	w = MID(o, "window");
 	mak4_space_binding(w, &t);
 	RET(t.space && (!w || !MB(w, "isOnActiveSpace")),
 	    MC("NSArray", "array"));
-	return MSUPER(id, o, NSV, c);
+	return MSUPER(id, o, CLS("NSView"), c);
 }
 
 static CGFloat
 pgf(id o, SEL c)
 {
-	return Q("menuStart") ? PV(o)->ms : PV(o)->tr;
+	return sel_isEqual(c, sel_registerName("menuStart")) ? PV(o)->ms :
+	                                                       PV(o)->tr;
 }
 
 static CGRect
@@ -436,27 +428,38 @@ psf(id o, SEL c, CGFloat v)
 {
 	struct pvd *s = PV(o);
 	double *sl;
-	if (Q("setRenderingScale:")) {
+	if (sel_isEqual(c, sel_registerName("setRenderingScale:"))) {
 		IF(v != 0 && v != 1 && v != 2,
-		   RAISE("Invalid rendering scale"));
+		   mak4_raise(NSInvalidArgumentException,
+		              "Invalid rendering scale"));
 		IF(s->rsc != v,
-		   (s->rsc = v, IF(s->cv, (CV(s->cv)->rsc = v, DSP(s->cv))),
-		    LAY(o), IF(s->tsk, SF(s->tsk, "setRenderingScale:", v))));
+		   (s->rsc = v,
+		    IF(s->cv, (CV(s->cv)->rsc = v,
+		               MV1(s->cv, "setNeedsDisplay:", BOOL, YES))),
+		    MV1(o, "setNeedsLayout:", BOOL, YES),
+		    IF(s->tsk,
+		       MV1(s->tsk, "setRenderingScale:", CGFloat, v))));
 		return;
 	}
-	sl = Q("setMenuEnd:")     ? &s->mend :
-	     Q("setStatusStart:") ? &s->ss :
-	                            &s->sw;
-	IF(*sl != v, (*sl = v, LAY(o)));
+	sl = sel_isEqual(c, sel_registerName("setMenuEnd:"))     ? &s->mend :
+	     sel_isEqual(c, sel_registerName("setStatusStart:")) ? &s->ss :
+	                                                           &s->sw;
+	IF(*sl != v, (*sl = v, MV1(o, "setNeedsLayout:", BOOL, YES)));
 }
 static void
 psb(id o, SEL c, BOOL v)
 {
 	struct pvd *s = PV(o);
-	int ic = Q("setDrawsChrome:"), b = v != 0;
+	int ic = sel_isEqual(c, sel_registerName("setDrawsChrome:")),
+	    b = v != 0;
 	IF(ic, pv_set_chrome(o, b));
-	IF(s->dbg != b, (s->dbg = b, RIMG(s->bg), LAY(o), DSP(o)));
-	IF(ic, (INV(o), LAY(o), DSP(o)));
+	IF(s->dbg != b,
+	   (s->dbg = b, IF(s->bg, (CGImageRelease(s->bg), s->bg = 0)),
+	    MV1(o, "setNeedsLayout:", BOOL, YES),
+	    MV1(o, "setNeedsDisplay:", BOOL, YES)));
+	IF(ic, (MV(o, "invalidateIntrinsicContentSize"),
+	        MV1(o, "setNeedsLayout:", BOOL, YES),
+	        MV1(o, "setNeedsDisplay:", BOOL, YES)));
 }
 static void
 pso(id o, SEL c, id val)
@@ -464,25 +467,29 @@ pso(id o, SEL c, id val)
 	struct pvd *s = PV(o);
 	id p, ta;
 	int bot;
-	if (Q("setTrayChanged:")) {
+	if (sel_isEqual(c, sel_registerName("setTrayChanged:"))) {
 		mak4_assign_block(&s->tcb, val);
 		return;
 	}
 	RETV(mak4_eq(s->cfg, val));
-	bot = mak4_eqs(G(val, "location"), "bottom");
-	p = G(val, "panelAssets"), p = p ? p : s->dp;
+	bot = mak4_eqs(mak4_get(val, "location"), "bottom");
+	p = mak4_get(val, "panelAssets"), p = p ? p : s->dp;
 	if (!mak4_eq(s->mar_dir, p) || s->mar_bot != bot)
 		pmar(mak4_utf8(p), bot ? "bottom" : "top", &s->mar),
-			A(&s->mar_dir, p), s->mar_bot = bot;
-	ta = G(val, "taskAssets");
-	IF(s->tsk, (S1(s->tsk, "setAssetsDirectory:", ta ? ta : s->dt),
-	            SB(s->tsk, "setTopEdge:", !bot)));
-	A(&s->ast, p), C(&s->cfg, val);
+			mak4_assign(&s->mar_dir, p), s->mar_bot = bot;
+	ta = mak4_get(val, "taskAssets");
+	IF(s->tsk, (MV1(s->tsk, "setAssetsDirectory:", id, ta ? ta : s->dt),
+	            MV1(s->tsk, "setTopEdge:", BOOL, !bot)));
+	mak4_assign(&s->ast, p), mak4_assign_copy(&s->cfg, val);
 	if (s->cv)
 		pv_clock_apply_style(s),
-			mak4_clock_formats_clear(&s->ck.formats), CKB(&s->ck),
-			CV(s->cv)->gen++, DSP(s->cv);
-	s->gv = 0, RIMG(s->bg), INV(o), LAY(o), DSP(o);
+			mak4_clock_formats_clear(&s->ck.formats),
+			mak4_clock_build(&s->ck, NAN), CV(s->cv)->gen++,
+			MV1(s->cv, "setNeedsDisplay:", BOOL, YES);
+	s->gv = 0, IF(s->bg, (CGImageRelease(s->bg), s->bg = 0)),
+	MV(o, "invalidateIntrinsicContentSize"),
+	MV1(o, "setNeedsLayout:", BOOL, YES),
+	MV1(o, "setNeedsDisplay:", BOOL, YES);
 }
 static const struct mak4_row_cache *
 pmeas(id o, PG *go)
@@ -511,12 +518,14 @@ pmeas(id o, PG *go)
 		              ck->contentBottom != g->content.bottom))
 			ck->contentBottom = g->content.bottom,
 			IF(ck->contentHeight != ch,
-			   (ck->contentHeight = ch, CKB(ck))),
-			DSP(s->cv);
+			   (ck->contentHeight = ch,
+			    mak4_clock_build(ck, NAN))),
+			MV1(s->cv, "setNeedsDisplay:", BOOL, YES);
 	}
 	if (s->tsk)
 		sz = mak4_frame(s->tsk).size,
-		SF(s->tsk, "setLauncherInset:", g->content.top - g->frame.y),
+		MV1(s->tsk, "setLauncherInset:", CGFloat,
+		    g->content.top - g->frame.y),
 		IF(sz.height != g->frame.h,
 		   MV1(s->tsk, "setFrameSize:", CGSize,
 		       CGSizeMake(sz.width, g->frame.h)));
@@ -555,18 +564,22 @@ pv_tick_one(id o)
 {
 	struct pvd *s = PV(o);
 	RETV(!s->chr || !s->cv);
-	CKB(&s->ck), DSP(s->cv), INV(o), LAY(o);
+	mak4_clock_build(&s->ck, NAN),
+		MV1(s->cv, "setNeedsDisplay:", BOOL, YES),
+		MV(o, "invalidateIntrinsicContentSize"),
+		MV1(o, "setNeedsLayout:", BOOL, YES);
 }
 static void
 pv_hub_arm(void)
 {
 	double dl;
-	IF(pv_hub.min, (MV(pv_hub.min, "invalidate"), A(&pv_hub.min, 0)));
+	IF(pv_hub.min,
+	   (MV(pv_hub.min, "invalidate"), mak4_assign(&pv_hub.min, 0)));
 	RETV(!pv_hub.subs);
 	dl = fmax(0.05,
 	          60 - fmod(MD(MC("NSDate", "date"), "timeIntervalSince1970"),
 	                    60));
-	A(&pv_hub.min, tmr(dl, ^(id t) {
+	mak4_assign(&pv_hub.min, tmr(dl, ^(id t) {
 	  (void)t, pv_hub_tick(0);
 	}));
 }
@@ -576,12 +589,12 @@ pv_hub_tick(int rst)
 	struct pv_sub *it;
 	id u;
 	for (it = pv_hub.subs; it; it = it->next) {
-		if (!(u = WL(it->wk)))
+		if (!(u = mak4_wbox_load(it->wk)))
 			continue;
 		if (PV(u)->on && PV(u)->chr && PV(u)->cv)
 			IF(rst, mak4_clock_formats_clear(&PV(u)->ck.formats)),
 				pv_tick_one(u);
-		CF(u);
+		CFRelease(u);
 	}
 	pv_hub_arm();
 }
@@ -605,15 +618,16 @@ pv_hub_add(id o)
 		void (^op)(id) = ^(id note) {
 		  (void)note;
 		  if (!pv_hub.cd && pv_hub.subs && (pv_hub.cd = 1))
-			  dispatch_async(MQ, ^{
+			  dispatch_async(dispatch_get_main_queue(), ^{
 			    pv_hub.cd = 0;
 			    IF(pv_hub.subs,
 			       (cv_cache_clear(), pv_hub_tick(1)));
 			  });
 		};
 		REP(i, 4)
-		A(&pv_hub.obs[i], mak4_addobs(i < 3 ? mak4_nc() : mak4_ws_nc(),
-		                              ns[i], 0, mq, op));
+		mak4_assign(&pv_hub.obs[i],
+		            mak4_addobs(i < 3 ? mak4_nc() : mak4_ws_nc(),
+		                        ns[i], 0, mq, op));
 	}
 	pv_tick_one(o), IF(!pv_hub.min, pv_hub_arm());
 }
@@ -624,18 +638,20 @@ pv_hub_del(id o)
 	UL i;
 	while ((cur = *pp)) {
 		if (cur->view_ptr == o) {
-			*pp = cur->next, CF((CFTypeRef)cur->wk), free(cur);
+			*pp = cur->next, CFRelease((CFTypeRef)cur->wk),
+			free(cur);
 			break;
 		}
 		pp = &cur->next;
 	}
 	RETV(pv_hub.subs);
 	pv_hub.cd = 0;
-	IF(pv_hub.min, (MV(pv_hub.min, "invalidate"), A(&pv_hub.min, 0)));
+	IF(pv_hub.min,
+	   (MV(pv_hub.min, "invalidate"), mak4_assign(&pv_hub.min, 0)));
 	REP(i, 4)
-	IF(pv_hub.obs[i], (S1(i < 3 ? mak4_nc() : mak4_ws_nc(),
-	                      "removeObserver:", pv_hub.obs[i]),
-	                   A(&pv_hub.obs[i], 0)));
+	IF(pv_hub.obs[i], (MV1(i < 3 ? mak4_nc() : mak4_ws_nc(),
+	                       "removeObserver:", id, pv_hub.obs[i]),
+	                   mak4_assign(&pv_hub.obs[i], 0)));
 	cv_cache_clear();
 }
 static void
@@ -651,7 +667,7 @@ play(id o, SEL c)
 	int rd, wt, wc;
 	id ch[2];
 	UL nc = 0;
-	MSUPER(void, o, NSV, c);
+	MSUPER(void, o, CLS("NSView"), c);
 	RETV(w <= 0 || h < 20);
 	row = pmeas(o, &g), sl = row->layout;
 	IF(s->fits && !sl.fits,
@@ -660,12 +676,13 @@ play(id o, SEL c)
 	         stderr));
 	s->fits = sl.fits, s->cf = s->chr && row->clock_fits;
 	if (s->tsk)
-		s->fits ? (f = RC(g.content.left + sl.tasks.x,
-		                  h - g.frame.y - g.frame.h, sl.tasks.width,
-		                  g.frame.h),
-		           IF(!MID(s->tsk, "superview"), ADD(o, s->tsk)),
+		s->fits ? (f = CGRectMake(g.content.left + sl.tasks.x,
+		                          h - g.frame.y - g.frame.h,
+		                          sl.tasks.width, g.frame.h),
+		           IF(!MID(s->tsk, "superview"),
+		              MV1(o, "addSubview:", id, s->tsk)),
 		           mak4_set_frame_if(s->tsk, f)) :
-			  REM(s->tsk);
+			  IF(s->tsk, MV(s->tsk, "removeFromSuperview"));
 	s->cend = g.content.right;
 	ox = !sl.fits           ? 0 :
 	     sl.menu.width > 0  ? sl.menu.x :
@@ -675,22 +692,26 @@ play(id o, SEL c)
 	tr = w - g.content.right - (s->cf ? ck->content.width + 4 : 0);
 	IF((s->ms != ms || s->tr != tr) &&
 	           ((s->ms = ms), (s->tr = tr), s->tcb),
-	   dispatch_async(MQ, s->tcb));
-	bgr = RC(g.frame.x, h - g.frame.y - g.frame.h, g.frame.w, g.frame.h);
-	rd = !REQ(bgr, s->bgr), s->bgr = bgr;
+	   dispatch_async(dispatch_get_main_queue(), s->tcb));
+	bgr = CGRectMake(g.frame.x, h - g.frame.y - g.frame.h, g.frame.w,
+	                 g.frame.h);
+	rd = !CGRectEqualToRect(bgr, s->bgr), s->bgr = bgr;
 	if (s->chr && s->cv) {
-		S1(s->cel, "setAccessibilityValue:",
-		   mak4_panel_clock_label(&s->clbl, ck->dateText,
-		                          ck->timeText));
+		MV1(s->cel, "setAccessibilityValue:", id,
+		    mak4_panel_clock_label(&s->clbl, ck->dateText,
+		                           ck->timeText));
 		MV1(s->cel, "setAccessibilityFrameInParentSpace:", CGRect,
 		    mak4_clock_content_frame(ck, b, s->cend));
-		mak4_set_frame_if(s->cv, RC(w - s->cend - ck->content.width, 0,
-		                            ck->content.width, h));
-		s->cf ? IF(!MID(s->cv, "superview"), ADD(o, s->cv)) :
-			REM(s->cv);
+		mak4_set_frame_if(s->cv,
+		                  CGRectMake(w - s->cend - ck->content.width,
+		                             0, ck->content.width, h));
+		s->cf ? IF(!MID(s->cv, "superview"),
+		           MV1(o, "addSubview:", id, s->cv)) :
+			IF(s->cv, MV(s->cv, "removeFromSuperview"));
 	}
 	sc = mak4_backing_scale(o, s->rsc), sc = sc == 1 || sc == 2 ? sc : 2;
-	if (s->dbg && (!s->bg || !SEQ(s->bgsz, b.size) || s->bgsc != sc)) {
+	if (s->dbg &&
+	    (!s->bg || !CGSizeEqualToSize(s->bgsz, b.size) || s->bgsc != sc)) {
 		char err[1024];
 		CGImageRef im = mak4_panel_image(
 			mak4_utf8(s->ast), s->mar_bot ? "bottom" : "top",
@@ -699,11 +720,15 @@ play(id o, SEL c)
 			id m = STR(err);
 			IF(!mak4_eq(s->err, m),
 			   fprintf(stderr, "Panel artwork: %s\n", err));
-			A(&s->err, m), RIMG(s->bg), REM(s->tsk), REM(s->cv);
+			mak4_assign(&s->err, m),
+				IF(s->bg, (CGImageRelease(s->bg), s->bg = 0)),
+				IF(s->tsk, MV(s->tsk, "removeFromSuperview")),
+				IF(s->cv, MV(s->cv, "removeFromSuperview"));
 			s->fits = s->cf = 0, s->a_tsk = s->a_clk = -1, rd = 1;
 		} else {
-			A(&s->err, 0), RIMG(s->bg), s->bg = im,
-						    s->bgsz = b.size;
+			mak4_assign(&s->err, 0),
+				IF(s->bg, (CGImageRelease(s->bg), s->bg = 0)),
+				s->bg = im, s->bgsz = b.size;
 			s->bgsc = sc, rd = 1;
 		}
 	}
@@ -711,12 +736,12 @@ play(id o, SEL c)
 	if (s->a_tsk != wt || s->a_clk != wc) {
 		IF(wt, ch[nc++] = s->tsk);
 		IF(wc, ch[nc++] = s->cel);
-		S1(o, "setAccessibilityChildren:",
-		   MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *,
-		        ch, UL, nc));
+		MV1(o, "setAccessibilityChildren:", id,
+		    MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *,
+		         ch, UL, nc));
 		s->a_tsk = wt, s->a_clk = wc;
 	}
-	IF(rd, DSP(o));
+	IF(rd, MV1(o, "setNeedsDisplay:", BOOL, YES));
 }
 static void
 pv_v(id o, SEL c)
@@ -725,54 +750,59 @@ pv_v(id o, SEL c)
 	UL i;
 	id l, bg;
 	double sc;
-	if (Q("viewDidChangeBackingProperties"))
-		MSUPER(void, o, NSV, c), LAY(o);
-	else if (Q("updateLayer")) {
-		RETV(!(l = LR(o)));
+	if (sel_isEqual(c, sel_registerName("viewDidChangeBackingProperties")))
+		MSUPER(void, o, CLS("NSView"), c),
+			MV1(o, "setNeedsLayout:", BOOL, YES);
+	else if (sel_isEqual(c, sel_registerName("updateLayer"))) {
+		RETV(!(l = MID(o, "layer")));
 		sc = s->bgsc > 0 ? s->bgsc : 1, mak4_tx_begin();
 		IF(MSG(CGColorRef, l, "backgroundColor"),
 		   MV1(l, "setBackgroundColor:", CGColorRef, 0));
-		if (!s->dbg || !s->bg || REQ(s->bgr, mak4_bounds(o)))
-			IF(s->bgl, (SB(s->bgl, "setHidden:", YES),
-			            S1(s->bgl, "setContents:", 0))),
+		if (!s->dbg || !s->bg ||
+		    CGRectEqualToRect(s->bgr, mak4_bounds(o)))
+			IF(s->bgl, (MV1(s->bgl, "setHidden:", BOOL, YES),
+			            MV1(s->bgl, "setContents:", id, 0))),
 				setl(l, s->dbg ? s->bg : 0, sc);
 		else {
-			S1(l, "setContents:", 0);
+			MV1(l, "setContents:", id, 0);
 			if (!s->bgl)
 				bg = MC("CALayer", "layer"),
-				S1(bg, "setActions:", mak4_no_layer_actions()),
+				MV1(bg, "setActions:", id,
+				    mak4_no_layer_actions()),
 				MV2(l, "insertSublayer:atIndex:", id, bg,
 				    unsigned, 0),
-				A(&s->bgl, bg);
+				mak4_assign(&s->bgl, bg);
 			mak4_setframe(s->bgl, s->bgr), setl(s->bgl, s->bg, sc);
-			SB(s->bgl, "setHidden:", NO);
+			MV1(s->bgl, "setHidden:", BOOL, NO);
 		}
 		mak4_tx_commit();
-	} else if (Q("start")) {
+	} else if (sel_isEqual(c, sel_registerName("start"))) {
 		mak4_wbox w = s->wk;
 		void (^sub)(id, UL) = ^(id it, UL g) {
-		  id u = ((void)g, WL(w));
-		  IF(u, (IF(PV(u)->tsk, S1(PV(u)->tsk, "setItems:", it)),
-			 LAY(u), CF(u)));
+		  id u = ((void)g, mak4_wbox_load(w));
+		  IF(u, (IF(PV(u)->tsk, MV1(PV(u)->tsk, "setItems:", id, it)),
+			 MV1(u, "setNeedsLayout:", BOOL, YES), CFRelease(u)));
 		};
 		RETV(s->on);
 		s->on = 1;
-		IF(s->mod,
-		   A(&s->sub,
-		     MSG1(id, s->mod, "subscribe:", void (^)(id, UL), sub)));
+		IF(s->mod, mak4_assign(&s->sub, MSG1(id, s->mod, "subscribe:",
+		                                     void (^)(id, UL), sub)));
 		IF(s->chr, (pv_clock_ensure(o), pv_hub_add(o)));
-	} else if (Q("stop")) {
+	} else if (sel_isEqual(c, sel_registerName("stop"))) {
 		s->on = 0;
-		IF(s->sub, (IF(s->mod, S1(s->mod, "unsubscribe:", s->sub)),
-		            A(&s->sub, 0)));
+		IF(s->sub,
+		   (IF(s->mod, MV1(s->mod, "unsubscribe:", id, s->sub)),
+		    mak4_assign(&s->sub, 0)));
 		pv_hub_del(o);
 	} else {
 		id *ps[] = { &s->mod, &s->tsk, &s->ast, &s->dp,     &s->dt,
 		             &s->err, &s->bgl, &s->cfg, &s->mar_dir };
-		pv_v(o, S("stop")), mak4_rel((id)s->wk),
-			s->wk = NULL, pv_clock_teardown(o), RIMG(s->bg);
-		REP(i, 9) A(ps[i], 0);
-		mak4_assign_block(&s->tcb, 0), MSUPER(void, o, NSV, c);
+		pv_v(o, sel_registerName("stop")), mak4_rel((id)s->wk),
+			s->wk = NULL, pv_clock_teardown(o),
+			IF(s->bg, (CGImageRelease(s->bg), s->bg = 0));
+		REP(i, 9) mak4_assign(ps[i], 0);
+		mak4_assign_block(&s->tcb, 0),
+			MSUPER(void, o, CLS("NSView"), c);
 	}
 }
 
@@ -801,8 +831,9 @@ ipv(void *st, uintptr_t a)
 	};
 	return (void)st, (void)a,
 	       pvc ? pvc :
-	             (pvc = DCLS("MAK4PanelPreview", sizeof(struct pvd), ms,
-	                         &pvo));
+	             (pvc = mak4_define_class_spec(
+			      "NSView", "MAK4PanelPreview", sizeof(struct pvd),
+			      ms, sizeof(ms) / sizeof(*ms), (&pvo)));
 }
 
 Class
@@ -820,12 +851,13 @@ reg_pv(void)
 static void
 sloop(void *ctx)
 {
-	SEL s = S("otherEventWithType:location:modifierFlags:timestamp:"
-	          "windowNumber:context:subtype:data1:data2:");
+	SEL s = sel_registerName(
+		"otherEventWithType:location:modifierFlags:timestamp:"
+		"windowNumber:context:subtype:data1:data2:");
 	id ev = ((id (*)(id, SEL, UL, CGPoint, UL, double, long, id, short,
 	                 long, long))objc_msgSend)(
 		CLS("NSEvent"), s, 15, CGPointZero, 0, 0, 0, 0, 0, 0, 0);
-	(void)ctx, S1(NSApp, "stop:", 0);
+	(void)ctx, MV1(NSApp, "stop:", id, 0);
 	MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
 }
 void
@@ -839,7 +871,8 @@ runUntilStopped(double dur)
 	REP(i, 3)
 	old[i] = signal(sigs[i], SIG_IGN),
 	srcs[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL,
-	                                 (uintptr_t)sigs[i], 0, MQ),
+	                                 (uintptr_t)sigs[i], 0,
+	                                 dispatch_get_main_queue()),
 	dispatch_source_set_event_handler_f(srcs[i], sloop),
 	dispatch_resume(srcs[i]);
 	IF(dur > 0, exp = tmr(dur, ^(id t) {
@@ -859,11 +892,13 @@ runPanelPreview(id root, int h, double dur)
 	CGRect v;
 	void (^scb)(id);
 	int i, bot, rc = 1;
-	IF(h < 20 || h > 256, RAISE("Preview height must be 20..256 points"));
+	IF(h < 20 || h > 256,
+	   mak4_raise(NSInvalidArgumentException,
+	              "Preview height must be 20..256 points"));
 	MC("NSApplication", "sharedApplication");
 	MSG1(BOOL, NSApp, "setActivationPolicy:", long, 2);
 	IF(!(scr = MC("NSScreen", "mainScreen")),
-	   RAISE("No display available"));
+	   mak4_raise(NSInvalidArgumentException, "No display available"));
 	v = MRECT(scr, "visibleFrame"),
 	cfg = mak4_surface_configuration(root, 0);
 	IF(!mak4_kind(cfg, "NSDictionary"), cfg = 0);
@@ -872,15 +907,18 @@ runPanelPreview(id root, int h, double dur)
 	mod = MID((id)mak4_dock_items_class(), "new");
 	vw = MSG2(id, MID((id)ipv(0, 0), "alloc"), "initWithRoot:model:", id,
 	          root, id, mod);
-	IF(cfg, S1(vw, "setSurfaceConfiguration:", cfg));
+	IF(cfg, MV1(vw, "setSurfaceConfiguration:", id, cfg));
 	win = MSG4(id, MID(CLS("NSPanel"), "alloc"),
 	           "initWithContentRect:styleMask:backing:defer:", CGRect,
-	           WRC(v, bot), UL, 1UL << 7, UL, 2, BOOL, NO);
-	REP(i, 4) SB(win, wb[i], NO);
-	S1(win, "setBackgroundColor:", MC("NSColor", "clearColor"));
+	           CGRectMake(CGRectGetMinX(v),
+	                      bot ? CGRectGetMinY(v) : CGRectGetMaxY(v) - h,
+	                      v.size.width, h),
+	           UL, 1UL << 7, UL, 2, BOOL, NO);
+	REP(i, 4) MV1(win, wb[i], BOOL, NO);
+	MV1(win, "setBackgroundColor:", id, MC("NSColor", "clearColor"));
 	MV1(win, "setLevel:", long, 3),
 		MV1(win, "setCollectionBehavior:", UL, 0x152);
-	S1(win, "setContentView:", vw), MV(vw, "start"),
+	MV1(win, "setContentView:", id, vw), MV(vw, "start"),
 		MV(vw, "layoutSubtreeIfNeeded");
 	if (!MB(vw, "contentFits")) {
 		fputs("Panel tasks do not fit this display at the requested "
@@ -897,8 +935,12 @@ runPanelPreview(id root, int h, double dur)
 		     tgt = c);
 	  RETV(!tgt && !(tgt = MC("NSScreen", "mainScreen")));
 	  MV2(win, "setFrame:display:", CGRect,
-	      WRC(MRECT(tgt, "visibleFrame"), bot), BOOL, YES),
-		  LAY(vw);
+	      CGRectMake(CGRectGetMinX(MRECT(tgt, "visibleFrame")),
+		         bot ? CGRectGetMinY(MRECT(tgt, "visibleFrame")) :
+		               CGRectGetMaxY(MRECT(tgt, "visibleFrame")) - h,
+		         MRECT(tgt, "visibleFrame").size.width, h),
+	      BOOL, YES),
+		  MV1(vw, "setNeedsLayout:", BOOL, YES);
 	};
 	obs = mak4_addobs(mak4_nc(),
 	                  NSApplicationDidChangeScreenParametersNotification,
@@ -910,9 +952,9 @@ runPanelPreview(id root, int h, double dur)
 	      "Stop with Ctrl-C in this terminal. Native Dock/menu/status "
 	      "services remain active.\n",
 	      stderr);
-	runUntilStopped(dur), S1(mak4_nc(), "removeObserver:", obs);
-	S1(win, "orderOut:", 0), mak4_panel_cache_clear(), rc = 0;
+	runUntilStopped(dur), MV1(mak4_nc(), "removeObserver:", id, obs);
+	MV1(win, "orderOut:", id, 0), mak4_panel_cache_clear(), rc = 0;
 out:
-	return MV(vw, "stop"), MV(win, "close"), CF(win), CF(vw),
+	return MV(vw, "stop"), MV(win, "close"), CFRelease(win), CFRelease(vw),
 	       mak4_rel(mod), rc;
 }

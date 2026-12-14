@@ -64,18 +64,8 @@ static int (*psnforpid)(int, void *);
 static int (*pidforpsn)(const void *, pid_t *);
 
 #define ST(o) ((struct badges *)((char *)(o) + b_off))
-#define DQ dispatch_get_main_queue()
 #define IF(c, e) ((c) ? ((e), 0) : 0)
-#define SN snprintf
-#define G mak4_get
-#define C mak4_count
-#define A mak4_at
-#define REF(s) __atomic_add_fetch(&(s)->refs, 1, __ATOMIC_RELAXED)
 #define OK_EX(r, c, st) ((r) == (c) && WIFEXITED(st) && !WEXITSTATUS(st))
-#define MX CGRectGetMaxX
-#define MY CGRectGetMaxY
-#define CL(v, lo, hi) fmax((lo), fmin((v), (hi)))
-#define APP(x) CFDataAppendBytes(d, (void *)&(x), sizeof(x))
 
 static void
 main_only(void)
@@ -89,8 +79,8 @@ static int
 vrect(CGRect r)
 {
 	return isfinite(r.origin.x) && isfinite(r.origin.y) &&
-	       isfinite(MX(r)) && isfinite(MY(r)) && r.size.width > 0 &&
-	       r.size.height > 0;
+	       isfinite(CGRectGetMaxX(r)) && isfinite(CGRectGetMaxY(r)) &&
+	       r.size.width > 0 && r.size.height > 0;
 }
 static void
 publish(struct badges *s, int clr)
@@ -115,7 +105,7 @@ static void
 badges_async(struct badges *s, size_t gen, void (^fn)(struct badges *))
 {
 	struct mak4_weak *w = mak4_weak_retain(s->weak);
-	dispatch_async(DQ, ^{
+	dispatch_async(dispatch_get_main_queue(), ^{
 	  id o = mak4_weak_load(w);
 	  fn(o && ST(o)->gen == gen ? ST(o) : 0);
 	  mak4_rel(o), mak4_weak_release(w);
@@ -278,8 +268,8 @@ ds_write_loaded(struct mak4_dock_session *s)
 	char path[PATH_MAX], tmp[PATH_MAX];
 	FILE *f;
 	int ok;
-	SN(path, PATH_MAX, "%s/dock-background.loaded", s->state);
-	SN(tmp, PATH_MAX, "%s/dock-background.%d", s->state, getpid());
+	snprintf(path, PATH_MAX, "%s/dock-background.loaded", s->state);
+	snprintf(tmp, PATH_MAX, "%s/dock-background.%d", s->state, getpid());
 	ok = (f = fopen(tmp, "w")) ? (fprintf(f, "%d %s\n", s->dock, s->port),
 	                              !fclose(f) && !rename(tmp, path)) :
 	                             0;
@@ -292,11 +282,12 @@ ds_done(struct mak4_dock_session *s, int ok)
 	if (s->stopped)
 		return;
 	IF(ok, ok = ds_write_loaded(s));
-	REF(s), dispatch_async(DQ, ^{
-	  if (!s->stopped)
-		  IF(s->done, s->done(ok));
-	  ds_rel(s);
-	});
+	__atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED),
+		dispatch_async(dispatch_get_main_queue(), ^{
+		  if (!s->stopped)
+			  IF(s->done, s->done(ok));
+		  ds_rel(s);
+		});
 }
 
 static int
@@ -320,7 +311,7 @@ ds_adv(struct mak4_dock_session *s, int stage)
 	pid_t ch, r;
 	int st = 0;
 	IF(!mak4_asset_dir(s->root, "panel", as, PATH_MAX),
-	   SN(as, PATH_MAX, "%s/build/assets/panel", s->root));
+	   snprintf(as, PATH_MAX, "%s/build/assets/panel", s->root));
 	if (!stage) {
 		old = mak4_dock_port(s->oldport);
 		st = old ? mak4_dock_send(old, 1, &v, 0) : 3,
@@ -331,11 +322,11 @@ ds_adv(struct mak4_dock_session *s, int stage)
 	}
 	if (stage == 1 && (!s->reuse || ds_req(s, "ping", 0))) {
 		s->reuse = 0,
-		SN(ex, PATH_MAX, "%s/build/mak4-inject", s->root),
-		SN(pid, 32, "%d", s->dock);
+		snprintf(ex, PATH_MAX, "%s/build/mak4-inject", s->root),
+		snprintf(pid, 32, "%d", s->dock);
 		if (posix_spawn(&ch, ex, 0, 0, av, environ))
 			return ds_done(s, 0);
-		REF(s);
+		__atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED);
 		if ((ds = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
 		                                 (uintptr_t)ch,
 		                                 DISPATCH_PROC_EXIT, s->q))) {
@@ -381,7 +372,7 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 		IF(s, (free(s->root), free(s->state), free(s)));
 		if (fin) {
 			void (^cb)(int) = Block_copy(fin);
-			dispatch_async(DQ, ^{
+			dispatch_async(dispatch_get_main_queue(), ^{
 			  cb(0), Block_release(cb);
 			});
 		}
@@ -394,15 +385,16 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 	  int op, ok, st = 1;
 	  if (s->stopped)
 		  return ds_rel(s);
-	  ok = SN(src, PATH_MAX, "%s/build/dock-background.dylib", s->root) <
-		       PATH_MAX &&
+	  ok = snprintf(src, PATH_MAX, "%s/build/dock-background.dylib",
+		        s->root) < PATH_MAX &&
 	       mak4_file_digest(src, MAK4_MD5, sum) >= 0 &&
-	       SN(s->copy, PATH_MAX, "%s/dock-background-%s.dylib", s->state,
-		  sum) < PATH_MAX;
-	  if (ok && (SN(s->port, 128, "org.mak4.dock-background-%s", sum),
-		     access(s->copy, F_OK)))
-		  SN(tmp, PATH_MAX, "%s/.dock-background.%d.%d", s->state,
-		     getpid(), s->dock),
+	       snprintf(s->copy, PATH_MAX, "%s/dock-background-%s.dylib",
+		        s->state, sum) < PATH_MAX;
+	  if (ok &&
+	      (snprintf(s->port, 128, "org.mak4.dock-background-%s", sum),
+	       access(s->copy, F_OK)))
+		  snprintf(tmp, PATH_MAX, "%s/.dock-background.%d.%d",
+			   s->state, getpid(), s->dock),
 			  unlink(tmp),
 			  ok = !copyfile(src, tmp, 0,
 			                 COPYFILE_DATA | COPYFILE_EXCL) &&
@@ -410,7 +402,7 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 			  unlink(tmp);
 	  if (!ok)
 		  return ds_done(s, 0), ds_rel(s);
-	  SN(rec, PATH_MAX, "%s/dock-background.loaded", s->state);
+	  snprintf(rec, PATH_MAX, "%s/dock-background.loaded", s->state);
 	  if ((f = fopen(rec, "r"))) {
 		  if (fscanf(f, "%d %127s", &op, s->oldport) == 2 &&
 		      op == s->dock &&
@@ -469,16 +461,18 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	have_target = qp && pidforpsn && !pidforpsn(qp->psn, &target_pid) &&
 	              target_pid > 0;
 	scrs = mak4_screens();
-	if ((!have_target && !psnforpid) || !C(scrs) ||
-	    !(wins = mak4_ivar_obj(h, "_windows")) || !(nw = C(wins)))
+	if ((!have_target && !psnforpid) || !mak4_count(scrs) ||
+	    !(wins = mak4_ivar_obj(h, "_windows")) || !(nw = mak4_count(wins)))
 		return d;
-	bg = mak4_ivar_obj(h, "_background"), top = MY(mak4_frame(A(scrs, 0)));
-	cur = mak4_ivar_obj(h, "_currentPanels"), use_cur = cur && C(cur) > 0;
+	bg = mak4_ivar_obj(h, "_background"),
+	top = CGRectGetMaxY(mak4_frame(mak4_at(scrs, 0)));
+	cur = mak4_ivar_obj(h, "_currentPanels"),
+	use_cur = cur && mak4_count(cur) > 0;
 	for (i = use_cur ? MSG(size_t, cur, "firstIndex") : 0; i < nw;
 	     i = use_cur ? MSG1(size_t, cur, "indexGreaterThanIndex:", size_t,
 	                        i) :
 	                   i + 1) {
-		w = A(wins, i);
+		w = mak4_at(wins, i);
 		if (!use_cur && !MB(w, "isOnActiveSpace"))
 			continue;
 		off = CGPointZero, s = mak4_frame(MID(w, "screen"));
@@ -493,36 +487,44 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		ap = MID(MSG1(id, h, "viewIn:", id, w), "taskApplet");
 		IF(MB(ap, "needsLayout"), MV(ap, "layoutSubtreeIfNeeded"));
 		its = MID(ap, "items"), btns = MID(ap, "taskButtons");
-		for (j = m = 0, ni = C(its), nb = C(btns); j < nb && m < ni;
-		     j++, m++) {
-			while (m < ni && mak4_eq(G((it = A(its, m)), "role"),
-			                         (id)CFSTR("spacer")))
+		for (j = m = 0, ni = mak4_count(its), nb = mak4_count(btns);
+		     j < nb && m < ni; j++, m++) {
+			while (m < ni &&
+			       mak4_eq(mak4_get((it = mak4_at(its, m)),
+			                        "role"),
+			               (id)CFSTR("spacer")))
 				m++;
-			if (m >= ni || !C((pids = G(it, "pids"))))
+			if (m >= ni ||
+			    !mak4_count((pids = mak4_get(it, "pids"))))
 				continue;
 			if (have_target) {
-				for (k = 0; k < C(pids); k++)
-					if (MSG(int, A(pids, k), "intValue") ==
-					    target_pid)
+				for (k = 0; k < mak4_count(pids); k++)
+					if (MSG(int, mak4_at(pids, k),
+					        "intValue") == target_pid)
 						break;
-				if (k == C(pids))
+				if (k == mak4_count(pids))
 					continue;
 			}
-			btn = A(btns, j);
+			btn = mak4_at(btns, j);
 			*ic = MSG1(CGRect, w, "convertRectToScreen:", CGRect,
 			           MSG2(CGRect, btn,
 			                "convertRect:toView:", CGRect,
 			                MRECT(btn, "iconRect"), id, 0));
 			ic->origin.x += off.x,
-				ic->origin.y = top - MY(*ic) - off.y;
-			*sc = s, sc->origin.y = top - MY(s);
+				ic->origin.y =
+					top - CGRectGetMaxY(*ic) - off.y;
+			*sc = s, sc->origin.y = top - CGRectGetMaxY(s);
 			ic->size.width = fmin(ic->size.width, sc->size.width);
 			ic->size.height =
 				fmin(ic->size.height, sc->size.height);
-			ic->origin.x = CL(ic->origin.x, sc->origin.x,
-			                  MX(*sc) - ic->size.width);
-			ic->origin.y = CL(ic->origin.y, sc->origin.y,
-			                  MY(*sc) - ic->size.height);
+			ic->origin.x =
+				fmax(sc->origin.x,
+				     fmin(ic->origin.x, (CGRectGetMaxX(*sc) -
+				                         ic->size.width)));
+			ic->origin.y =
+				fmax(sc->origin.y,
+				     fmin(ic->origin.y, (CGRectGetMaxY(*sc) -
+				                         ic->size.height)));
 			if (!vrect(*ic) || !vrect(*sc))
 				continue;
 			if (have_target) {
@@ -530,11 +532,12 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 				pick_best(qp, &t, &best, &ba, &hit);
 				break;
 			}
-			for (k = 0; k < C(pids); k++)
-				if (!psnforpid(
-					    MSG(int, A(pids, k), "intValue"),
-					    t.psn))
-					!qp ? APP(t) :
+			for (k = 0; k < mak4_count(pids); k++)
+				if (!psnforpid(MSG(int, mak4_at(pids, k),
+				                   "intValue"),
+				               t.psn))
+					!qp ? CFDataAppendBytes(d, (void *)&t,
+					                        sizeof(t)) :
 					!memcmp(t.psn, qp->psn,
 					        sizeof(t.psn)) ?
 					      pick_best(qp, &t, &best, &ba,
@@ -544,5 +547,7 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		if (have_target && hit && (!qarea || ba >= qarea))
 			break;
 	}
-	return IF(qp && hit, APP(best)), d;
+	return IF(qp && hit,
+	          CFDataAppendBytes(d, (void *)&best, sizeof(best))),
+	       d;
 }

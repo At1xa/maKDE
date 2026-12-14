@@ -12,7 +12,6 @@
 extern void mak4_status_image_owners(CFMutableSetRef owners);
 
 #define GI(n, o) ((n) && CFNumberGetValue((n), kCFNumberIntType, &(o)))
-#define DG(d, k) CFDictionaryGetValue((d), (k))
 #define DS(h, f, s)                   \
         if (!((f) = dlsym((h), (s)))) \
         return 0
@@ -137,10 +136,10 @@ scan_wins(pid_t match, CFMutableSetRef out)
 		return 0;
 	for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
-		CFNumberRef pn = DG(w, kCGWindowOwnerPID);
+		CFNumberRef pn = CFDictionaryGetValue(w, kCGWindowOwnerPID);
 		int lay = 0, own = 0;
-		if (!GI(DG(w, kCGWindowLayer), lay) || lay != 25 ||
-		    !GI(pn, own))
+		if (!GI(CFDictionaryGetValue(w, kCGWindowLayer), lay) ||
+		    lay != 25 || !GI(pn, own))
 			continue;
 		if (out) {
 			if (elig(own, NULL, 0))
@@ -207,16 +206,17 @@ mak4_status_discover(CFSetRef hosted)
 			int pid = 0, ok;
 			if (!d && !(d = ls.info(-2, asn, NULL)))
 				continue;
-			ty = DG(d, ls.k_type);
-			ok = GI(DG(d, ls.k_pid), pid) && pid > 0 &&
-			     pid != self && ty &&
+			ty = CFDictionaryGetValue(d, ls.k_type);
+			ok = GI(CFDictionaryGetValue(d, ls.k_pid), pid) &&
+			     pid > 0 && pid != self && ty &&
 			     (CFEqual(ty, ls.k_fg) || CFEqual(ty, ls.k_ui));
 			CFRelease(d);
 			if (!ok || !pid_set(ow, hosted, pid, 0) ||
 			    !elig(pid, NULL, 0))
 				continue;
 			if ((d = ls.info(-2, asn, ls.ik))) {
-				CFTypeRef bid = DG(d, kCFBundleIdentifierKey);
+				CFTypeRef bid = CFDictionaryGetValue(
+					d, kCFBundleIdentifierKey);
 				ok = !bid ||
 				     CFGetTypeID(bid) != CFStringGetTypeID() ||
 				     !CFEqual(bid, CFSTR("com.apple.dock"));

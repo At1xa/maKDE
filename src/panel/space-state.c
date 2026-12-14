@@ -47,17 +47,7 @@ struct mak4_reveal_events {
         return (v)
 #define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
 #define FOR(h) for (e = (h); e; e = e->next)
-#define CF(p) CFRelease(p)
-#define REL(p) IF(p, CF(p))
-#define CS(s) CFStringCreateWithCString(0, s, kCFStringEncodingUTF8)
-#define AT(a, i) CFArrayGetValueAtIndex(a, i)
-#define CN(a) CFArrayGetCount(a)
-#define DG(d, k) CFDictionaryGetValue(d, k)
-#define N64(n, v) CFNumberGetValue(n, kCFNumberSInt64Type, &(v))
 #define WOPT (kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements)
-#define RAPP(p)                               \
-        MSG1(id, CLS("NSRunningApplication"), \
-             "runningApplicationWithProcessIdentifier:", pid_t, p)
 
 static E *
 ef(E *e, const char *k)
@@ -85,9 +75,11 @@ eprune(E **lk, CFSetRef ks)
 	CFStringRef s;
 	int k;
 	while ((e = *lk)) {
-		IF(!(s = CS(e->key)), abort());
+		IF(!(s = CFStringCreateWithCString(0, e->key,
+		                                   kCFStringEncodingUTF8)),
+		   abort());
 		k = CFSetContainsValue(ks, s);
-		CF(s);
+		CFRelease(s);
 		k ? (void)(lk = &e->next) :
 		    (*lk = e->next, free(e->key), free(e));
 	}
@@ -221,10 +213,12 @@ mak4_space_retain(S *s, D *d, CFSetRef ks)
 	eprune(&s->entries, ks);
 	eprune(&d->entries, ks);
 	RETV(!d->desktop);
-	IF(!(dk = CS(d->desktop)), abort());
+	IF(!(dk = CFStringCreateWithCString(0, d->desktop,
+	                                    kCFStringEncodingUTF8)),
+	   abort());
 	IF(!CFSetContainsValue(ks, dk),
 	   (free(d->desktop), d->desktop = 0, d->docked = 0));
-	CF(dk);
+	CFRelease(dk);
 }
 
 int
@@ -263,7 +257,7 @@ mak4_docking_set(D *s, const char *k, int t)
 static double
 wn(CFDictionaryRef w, CFStringRef k)
 {
-	CFNumberRef v = DG(w, k);
+	CFNumberRef v = CFDictionaryGetValue(w, k);
 	double n = 0;
 	return v ? (CFNumberGetValue(v, kCFNumberDoubleType, &n), n) : 0;
 }
@@ -273,7 +267,8 @@ is_reg_app(pid_t p)
 	id app;
 	if (p <= 0 || p == getpid())
 		return 0;
-	app = RAPP(p);
+	app = MSG1(id, CLS("NSRunningApplication"),
+	           "runningApplicationWithProcessIdentifier:", pid_t, p);
 	return app && !ML(app, "activationPolicy");
 }
 static pid_t
@@ -335,9 +330,9 @@ mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
 	ids = mak4_space_window_ids(tg->fullscreen && tg->parent ? tg->parent :
 	                                                           tg->space);
 	ws = ids ? mak4_window_descriptions(ids) : 0;
-	n = ws ? CN(ws) : 0;
+	n = ws ? CFArrayGetCount(ws) : 0;
 	for (i = 0; i < n; i++) {
-		CFDictionaryRef w = AT(ws, i);
+		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
 		if (wn(w, kCGWindowLayer) != 0 || wn(w, kCGWindowAlpha) <= 0)
 			continue;
 		p = (pid_t)wn(w, kCGWindowOwnerPID);
@@ -350,8 +345,8 @@ mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
 		if (top && (!cand || hit))
 			break;
 	}
-	REL(ws);
-	REL(ids);
+	IF(ws, CFRelease(ws));
+	IF(ids, CFRelease(ids));
 	if (cand_on)
 		*cand_on = hit;
 	return top;
@@ -374,11 +369,13 @@ regular_owner(CFMutableDictionaryRef owners, pid_t pid)
 	return value == kCFBooleanTrue;
 }
 
-/* Walk windows front to back. Remove a target as soon as its owner is known. */
+/* Walk windows front to back. Remove a target as soon as its owner is known.
+ */
 static void
 seed_windows(S *state, struct pending_front *pending, size_t remaining)
 {
-	CFMutableDictionaryRef owners = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+	CFMutableDictionaryRef owners =
+		CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
 	CFArrayRef windows;
 	CFIndex i, j, count;
 
@@ -406,12 +403,16 @@ seed_windows(S *state, struct pending_front *pending, size_t remaining)
 			uint64_t space = 0;
 			size_t k = 0;
 
-			if (!N64(AT(spaces, j), space) || !space)
+			if (!CFNumberGetValue(
+				    CFArrayGetValueAtIndex(spaces, j),
+				    kCFNumberSInt64Type, &space) ||
+			    !space)
 				continue;
 			while (k < remaining) {
 				struct pending_front *target = &pending[k];
 
-				if (target->space != space && target->parent != space) {
+				if (target->space != space &&
+				    target->parent != space) {
 					k++;
 					continue;
 				}
@@ -443,7 +444,9 @@ mak4_space_seed_fronts(S *state, id topology,
 		mak4_space_key(target, entry->key);
 		if (mak4_space_front(state, entry->key))
 			continue;
-		pid = target->fullscreen ? topo_space_pid(topology, target->space) : 0;
+		pid = target->fullscreen ?
+		              topo_space_pid(topology, target->space) :
+		              0;
 		if (pid > 0) {
 			mak4_space_set_front(state, entry->key, pid);
 			continue;
@@ -505,7 +508,7 @@ mak4_reveal_events_stop(R *ev)
 	RETV(!ev || ev->stop);
 	ev->stop = 1;
 	CFRunLoopSourceInvalidate(ev->src);
-	CF(ev->src);
+	CFRelease(ev->src);
 	notify_cancel(ev->tok);
 	IF(!--ev->refs, (Block_release(ev->cb), free(ev)));
 }

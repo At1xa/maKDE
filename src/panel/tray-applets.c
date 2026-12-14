@@ -54,28 +54,13 @@ extern id const kCAMediaTimingFunctionLinear,
 	IOBluetoothHostControllerPoweredOffNotification;
 
 #define EXP_K (id) CFSTR("mak4.expander.expanded")
-#define DG(d, k) CFDictionaryGetValue((d), CFSTR(k))
 #define IF(c, e) ((c) ? ((e), 0) : 0)
-#define REL(x) IF((x), CFRelease(x))
-#define DQ dispatch_get_main_queue()
-#define CADD(c, o, f, n) \
-        CFNotificationCenterAddObserver((c), (o), (f), (n), 0, 4)
-#define CRM(c, o, n) CFNotificationCenterRemoveObserver((c), (o), (n), 0)
 #define AGET(d, a, v) \
         (sz = sizeof(v), AudioObjectGetPropertyData((d), (a), 0, 0, &sz, &(v)))
 #define ALSN(on, d, a, b)                             \
         ((on) ? AudioObjectAddPropertyListenerBlock : \
                 AudioObjectRemovePropertyListenerBlock)((d), (a), snd_q, (b))
-#define S(o, s, v) MV1((o), (s), id, (v))
-#define M1(o, s, a) MSG1(id, (o), (s), id, (a))
 #define ST(s) ((struct radios *)((char *)(s) + r_off))
-#define SN snprintf
-#define RM CGRectMake
-#define N mak4_number
-#define K_SEL kTISNotifySelectedKeyboardInputSourceChanged
-#define K_EN kTISNotifyEnabledKeyboardInputSourcesChanged
-#define SRN sel_registerName
-#define AS mak4_assign
 
 typedef struct {
 	const char *name;
@@ -159,7 +144,7 @@ cell_cache_clear(void)
 {
 	size_t i;
 	for (i = 0; i < cell_cache_n; i++)
-		REL(cell_cache[i].k.color),
+		IF(cell_cache[i].k.color, CFRelease(cell_cache[i].k.color)),
 			IF(cell_cache[i].img,
 			   CGImageRelease(cell_cache[i].img));
 	memset(cell_cache, 0, sizeof(cell_cache)), cell_cache_n = 0;
@@ -178,8 +163,9 @@ cell_eq(const struct cell_key *a, const struct cell_key *b)
 void
 tray_art_root(const char *d)
 {
-	REL(art_cache), art_cache = 0, cell_cache_clear(),
-			SN(art_root, PATH_MAX, "%s", d);
+	IF(art_cache, CFRelease(art_cache)),
+		art_cache = 0, cell_cache_clear(),
+		snprintf(art_root, PATH_MAX, "%s", d);
 }
 CGImageRef
 tray_art(const char *nm, int ret, int act)
@@ -201,7 +187,7 @@ tray_art(const char *nm, int ret, int act)
 		size_t w = CGImageGetWidth(pl), h = CGImageGetHeight(pl);
 		CGContextRef cx = mak4_bitmap_ctx(w, h, 0, 0);
 		if (cx) {
-			CGContextDrawImage(cx, RM(0, 0, w, h), pl);
+			CGContextDrawImage(cx, CGRectMake(0, 0, w, h), pl);
 			mak4_icon_highlight(CGBitmapContextGetData(cx), w * h);
 			img = CGBitmapContextCreateImage(cx);
 			CGContextRelease(cx);
@@ -210,8 +196,8 @@ tray_art(const char *nm, int ret, int act)
 			return CFRelease(k), pl;
 	} else if (!act)
 		for (i = 0; i < 2 && !img; i++)
-			if (SN(p, PATH_MAX, "%s/%s/%d.png", art_root, nm,
-			       sz[i]) < PATH_MAX)
+			if (snprintf(p, PATH_MAX, "%s/%s/%d.png", art_root, nm,
+			             sz[i]) < PATH_MAX)
 				img = mak4_image_load(p);
 	IF(img,
 	   (CFDictionarySetValue(art_cache, k, img), CGImageRelease(img)));
@@ -238,7 +224,7 @@ tray_art_create_cell(double w, double h, double sc, CGImageRef ic,
 		s = CFStringCreateWithCString(0, lb, 0x8000100),
 		IF((ln = mak4_text_line(s, 0, col, 13)),
 		   tw = CTLineGetTypographicBounds(ln, &a, &d, 0)),
-		REL(s);
+		IF(s, CFRelease(s));
 	p = tray_content_rect(
 		CGSizeMake(w, h),
 		CGSizeMake((ic ? 22 : 0) + (ln ? tw + (ic ? 3 : 0) : 0), 22),
@@ -246,8 +232,9 @@ tray_art_create_cell(double w, double h, double sc, CGImageRef ic,
 	x = p.origin.x;
 	IF(ln, (CGContextSetTextPosition(cx, x, round((h - a + d) / 2)),
 	        CTLineDraw(ln, cx), CFRelease(ln), x += tw + 3));
-	IF(ic, (CGContextSetInterpolationQuality(cx, kCGInterpolationHigh),
-	        CGContextDrawImage(cx, RM(x, p.origin.y, 22, 22), ic)));
+	IF(ic,
+	   (CGContextSetInterpolationQuality(cx, kCGInterpolationHigh),
+	    CGContextDrawImage(cx, CGRectMake(x, p.origin.y, 22, 22), ic)));
 	return img = CGBitmapContextCreateImage(cx), CGContextRelease(cx), img;
 }
 static id
@@ -260,8 +247,9 @@ exp_glyph(id l, const char *nm, int mk)
 		              "NSString") &&
 		    !strcmp(mak4_utf8(gn), nm))
 			return g;
-	return mk ? (g = MC("CALayer", "layer"), S(g, "setName:", STR(nm)),
-	             S(l, "addSublayer:", g), g) :
+	return mk ? (g = MC("CALayer", "layer"),
+	             MV1(g, "setName:", id, STR(nm)),
+	             MV1(l, "addSublayer:", id, g), g) :
 	            0;
 }
 static void
@@ -272,14 +260,14 @@ exp_up(id g, const char *ic, int up, double w, double h, double sc, int hov,
 	                                { "opacity", "opacity" } };
 	CGImageRef img = tray_art(ic, sc > 1, hov);
 	CGPoint c = CGPointMake(w / 2, h / 2);
-	CGRect box = RM(0, 0, 22, 22);
+	CGRect box = CGRectMake(0, 0, 22, 22);
 	double off = up ? -1 : 0,
 	       a[2] = { (fr + off) * M_PI, up ? fr : 1 - fr },
 	       b[2] = { (to + off) * M_PI, up ? to : 1 - to };
 	id lin, an;
 	int i;
 	if (MID(g, "contents") != (id)img)
-		S(g, "setContents:", (id)img),
+		MV1(g, "setContents:", id, ((id)img)),
 			MV1(g, "setContentsScale:", CGFloat,
 			    img ? CGImageGetWidth(img) / 22.0 : sc);
 	IF(!CGRectEqualToRect(MSG(CGRect, g, "bounds"), box),
@@ -288,20 +276,22 @@ exp_up(id g, const char *ic, int up, double w, double h, double sc, int hov,
 	   MV1(g, "setPosition:", CGPoint, c));
 	if (!chg)
 		return;
-	MV2(g, "setValue:forKeyPath:", id, N(b[0]), id, STR(pk[0][0]));
+	MV2(g, "setValue:forKeyPath:", id, mak4_number(b[0]), id,
+	    STR(pk[0][0]));
 	MV1(g, "setOpacity:", float, (float)b[1]);
 	if (dur <= 0) {
 		MV(g, "removeAllAnimations");
 		return;
 	}
-	lin = M1(CLS("CAMediaTimingFunction"),
-	         "functionWithName:", kCAMediaTimingFunctionLinear);
+	lin = MSG1(id, CLS("CAMediaTimingFunction"), "functionWithName:", id,
+	           kCAMediaTimingFunctionLinear);
 	for (i = 0; i < 2; i++)
-		an = M1(CLS("CABasicAnimation"),
-		        "animationWithKeyPath:", STR(pk[i][0])),
-		S(an, "setFromValue:", N(a[i])), S(an, "setToValue:", N(b[i])),
+		an = MSG1(id, CLS("CABasicAnimation"),
+		          "animationWithKeyPath:", id, STR(pk[i][0])),
+		MV1(an, "setFromValue:", id, mak4_number(a[i])),
+		MV1(an, "setToValue:", id, mak4_number(b[i])),
 		MV1(an, "setDuration:", double, dur),
-		S(an, "setTimingFunction:", lin),
+		MV1(an, "setTimingFunction:", id, lin),
 		MV2(g, "addAnimation:forKey:", id, an, id, STR(pk[i][1]));
 }
 void
@@ -309,7 +299,7 @@ tray_expander_show(void *t, double w, double h, double sc, int ex, int hov)
 {
 	id l = t, dn = exp_glyph(l, "down", 1), up = exp_glyph(l, "up", 1),
 	   sh = MID(dn, "presentationLayer"),
-	   was = M1(l, "valueForKey:", EXP_K);
+	   was = MSG1(id, l, "valueForKey:", id, EXP_K);
 	int wnt = ex != 0, chg = !was || MSG(int, was, "intValue") != wnt;
 	double to = wnt ? 1 : 0,
 	       fr = was ? 1.0 - (double)MSG(float, sh ? sh : dn, "opacity") :
@@ -327,7 +317,7 @@ tray_expander_clear(void *t)
 {
 	id l = t;
 	id g;
-	if (!l || !M1(l, "valueForKey:", EXP_K))
+	if (!l || !MSG1(id, l, "valueForKey:", id, EXP_K))
 		return;
 	mak4_tx_begin(),
 		IF((g = exp_glyph(l, "down", 0)),
@@ -344,19 +334,20 @@ tray_battery_read(char *ic, size_t isz, char *lb, size_t lsz)
 	CFStringRef cc = CFSTR("com.apple.controlcenter");
 	CFPropertyListRef pv;
 	int found = 0, sh = 0;
-	for (SN(lb, lsz, "%s", ""), i = 0; i < n && !found; i++) {
+	for (snprintf(lb, lsz, "%s", ""), i = 0; i < n && !found; i++) {
 		CFDictionaryRef s = IOPSGetPowerSourceDescription(
 			info, CFArrayGetValueAtIndex(list, i));
-		CFStringRef t = s ? DG(s, "Type") : 0, st;
+		CFStringRef t = s ? CFDictionaryGetValue(s, CFSTR("Type")) : 0,
+			    st;
 		CFNumberRef num;
 		int cur = 0, max = 100, pct;
 		if (!t || !CFEqual(t, CFSTR("InternalBattery")))
 			continue;
-		IF((num = DG(s, "Current Capacity")),
+		IF((num = CFDictionaryGetValue(s, CFSTR("Current Capacity"))),
 		   CFNumberGetValue(num, kCFNumberIntType, &cur));
-		IF((num = DG(s, "Max Capacity")),
+		IF((num = CFDictionaryGetValue(s, CFSTR("Max Capacity"))),
 		   CFNumberGetValue(num, kCFNumberIntType, &max));
-		st = DG(s, "Power Source State"),
+		st = CFDictionaryGetValue(s, CFSTR("Power Source State")),
 		pct = max > 0 ? (int)lround(cur * 100.0 / max) : 0;
 		battery_icon(1, pct, st && CFEqual(st, CFSTR("AC Power")), ic,
 		             isz);
@@ -371,15 +362,16 @@ tray_battery_read(char *ic, size_t isz, char *lb, size_t lsz)
 				CFNumberGetValue(pv, kCFNumberIntType, &sh);
 			CFRelease(pv);
 		}
-		IF(sh, SN(lb, lsz, "%d%%", pct)), found = 1;
+		IF(sh, snprintf(lb, lsz, "%d%%", pct)), found = 1;
 	}
-	IF(!found, battery_icon(0, 0, 0, ic, isz)), REL(list), REL(info);
+	IF(!found, battery_icon(0, 0, 0, ic, isz)), IF(list, CFRelease(list)),
+		IF(info, CFRelease(info));
 }
 static void
 bat_post(void)
 {
 	if (!bat_q && (bat_q = 1))
-		dispatch_async(DQ, ^{
+		dispatch_async(dispatch_get_main_queue(), ^{
 		  char ic[32], lb[16];
 		  if ((bat_q = 0, bat_on))
 			  tray_battery_read(ic, 32, lb, 16),
@@ -416,10 +408,10 @@ tray_keyboard_format(size_t src, const char *lang, char *ic, size_t isz,
 		return;
 	if (lang && *lang)
 		has = lb && lsz ?
-		              (SN(lb, lsz, "%s", lang),
+		              (snprintf(lb, lsz, "%s", lang),
 		               IF((d = strchr(lb, '-')), *d = 0), lb[0] != 0) :
 		              lang[0] != '-';
-	IF(ic && isz, SN(ic, isz, "%s", has ? "" : "input-keyboard"));
+	IF(ic && isz, snprintf(ic, isz, "%s", has ? "" : "input-keyboard"));
 }
 
 void
@@ -455,10 +447,15 @@ void
 tray_keyboard_start(TrayStateChanged cb, void *ctx)
 {
 	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
-	tray_keyboard_stop(), kb_cb = cb, kb_ctx = ctx, kb_on = 1,
-			      CADD(c, &kb_on, kb_note, K_SEL),
-			      CADD(c, &kb_on, kb_note, K_EN),
-			      kb_note(0, 0, 0, 0, 0);
+	tray_keyboard_stop(),
+		kb_cb = cb, kb_ctx = ctx, kb_on = 1,
+		CFNotificationCenterAddObserver(
+			c, (&kb_on), kb_note,
+			kTISNotifySelectedKeyboardInputSourceChanged, 0, 4),
+		CFNotificationCenterAddObserver(
+			c, (&kb_on), kb_note,
+			kTISNotifyEnabledKeyboardInputSourcesChanged, 0, 4),
+		kb_note(0, 0, 0, 0, 0);
 }
 
 void
@@ -466,7 +463,13 @@ tray_keyboard_stop(void)
 {
 	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
 	if (kb_on && !(kb_on = 0))
-		CRM(c, &kb_on, K_SEL), CRM(c, &kb_on, K_EN);
+		CFNotificationCenterRemoveObserver(
+			c, (&kb_on),
+			kTISNotifySelectedKeyboardInputSourceChanged, 0),
+			CFNotificationCenterRemoveObserver(
+				c, (&kb_on),
+				kTISNotifyEnabledKeyboardInputSourcesChanged,
+				0);
 }
 
 const char *
@@ -481,7 +484,7 @@ mr_req(void)
 		mr_again = 1;
 		return;
 	}
-	mr_busy = 1, mr_get(DQ, ^(Boolean p) {
+	mr_busy = 1, mr_get(dispatch_get_main_queue(), ^(Boolean p) {
 	  const char *ic;
 	  if ((mr_busy = 0, mr_on)) {
 		  if (mr_again)
@@ -515,12 +518,13 @@ tray_playing_start(TrayStateChanged cb, void *ctx)
 		            "MRMediaRemoteRegisterForNowPlayingNotifications"),
 		nm = dlsym(fw, "kMRMediaRemoteNowPlayingApplicationIsPlayingDi"
 		               "dChangeNotification"),
-		mr_nm = nm ? *nm : 0, IF(reg, reg(DQ));
+		mr_nm = nm ? *nm : 0, IF(reg, reg(dispatch_get_main_queue()));
 	if (!mr_get)
 		mr_shown = tray_playing_icon(1), mr_cb(mr_shown, "", mr_ctx);
 	else
-		IF(mr_nm, CADD(CFNotificationCenterGetLocalCenter(), &mr_on,
-		               mr_note, mr_nm)),
+		IF(mr_nm, CFNotificationCenterAddObserver(
+				  CFNotificationCenterGetLocalCenter(),
+				  (&mr_on), mr_note, mr_nm, 0, 4)),
 			mr_req();
 }
 
@@ -528,7 +532,9 @@ void
 tray_playing_stop(void)
 {
 	if (mr_on && !(mr_on = mr_again = 0) && mr_nm)
-		CRM(CFNotificationCenterGetLocalCenter(), &mr_on, mr_nm);
+		CFNotificationCenterRemoveObserver(
+			CFNotificationCenterGetLocalCenter(), (&mr_on), mr_nm,
+			0);
 }
 
 const char *
@@ -548,7 +554,7 @@ snd_read(int rv, int rm)
 	IF(rv && snd_hasv, AGET(snd_dev, &snd_vol, snd_v));
 	IF(rm && snd_hasm, AGET(snd_dev, &snd_mute, snd_m));
 	if ((ic = tray_sound_icon(snd_m != 0, snd_v)) != snd_shown)
-		snd_shown = ic, dispatch_async(DQ, ^{
+		snd_shown = ic, dispatch_async(dispatch_get_main_queue(), ^{
 		  IF(snd_on, snd_cb(ic, "", snd_ctx));
 		});
 }
@@ -606,7 +612,7 @@ tray_sound_stop(void)
 static void
 r_main(id self, void (^fn)(int))
 {
-	CFRetain(self), dispatch_async(DQ, ^{
+	CFRetain(self), dispatch_async(dispatch_get_main_queue(), ^{
 	  void *p = objc_autoreleasePoolPush();
 	  fn(radios == self && ST(self)->active);
 	  objc_autoreleasePoolPop(p), CFRelease(self);
@@ -644,9 +650,11 @@ watch_dev(id self, id dev)
 	struct radios *r = ST(self);
 	id a, l;
 	if (dev && (a = MID(dev, "addressString")) &&
-	    !M1(r->links, "objectForKey:", a) && MB(dev, "isConnected") &&
-	    (l = MSG2(id, dev, "registerForDisconnectNotification:selector:",
-	              id, self, SEL, SRN("disconnected:device:"))))
+	    !MSG1(id, r->links, "objectForKey:", id, a) &&
+	    MB(dev, "isConnected") &&
+	    (l = MSG2(id, dev,
+	              "registerForDisconnectNotification:selector:", id, self,
+	              SEL, sel_registerName("disconnected:device:"))))
 		mak4_set(r->links, a, l);
 }
 static void
@@ -685,7 +693,7 @@ r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 static void
 r_bt(id self, SEL cmd, id note, id dev)
 {
-	int disc = cmd == SRN("disconnected:device:");
+	int disc = cmd == sel_registerName("disconnected:device:");
 	IF(disc && note, CFRetain(note)), IF(dev, CFRetain(dev));
 	r_main(self, ^(int ok) {
 	  struct radios *r;
@@ -694,11 +702,11 @@ r_bt(id self, SEL cmd, id note, id dev)
 		  r = ST(self);
 		  if (!disc ||
 		      (dev && (a = MID(dev, "addressString")) &&
-		       M1(r->links, "objectForKey:", a) == note &&
+		       MSG1(id, r->links, "objectForKey:", id, a) == note &&
 		       (MV(note, "unregister"), mak4_del(r->links, a), 1)))
 			  watch_dev(self, dev), report_bt(self);
 	  }
-	  IF(disc, REL(note)), REL(dev);
+	  IF(disc, IF(note, CFRelease(note))), IF(dev, CFRelease(dev));
 	});
 }
 static void
@@ -711,20 +719,21 @@ r_stop_obj(id self)
 	r->active = r->wifi_on = 0, r->wifi_if[0] = 0;
 	pthread_mutex_unlock(&wifi_lk);
 	for (i = 0; i < 2; i++)
-		IF(r->bobs[i],
-		   (S(nc, "removeObserver:", r->bobs[i]), AS(&r->bobs[i], 0)));
-	IF(r->connect, (MV(r->connect, "unregister"), AS(&r->connect, 0)));
+		IF(r->bobs[i], (MV1(nc, "removeObserver:", id, r->bobs[i]),
+		                mak4_assign(&r->bobs[i], 0)));
+	IF(r->connect,
+	   (MV(r->connect, "unregister"), mak4_assign(&r->connect, 0)));
 	if (r->links) {
 		for (vals = MID(r->links, "allValues"), i = 0,
 		    n = mak4_count(vals);
 		     i < n; i++)
 			MV(mak4_at(vals, i), "unregister");
-		MV(r->links, "removeAllObjects"), AS(&r->links, 0);
+		MV(r->links, "removeAllObjects"), mak4_assign(&r->links, 0);
 	}
-	IF(r->client, (S(r->client, "setDelegate:", 0),
+	IF(r->client, (MV1(r->client, "setDelegate:", id, 0),
 	               MSG1(BOOL, r->client,
 	                    "stopMonitoringAllEventsAndReturnError:", id *, 0),
-	               AS(&r->client, 0)));
+	               mak4_assign(&r->client, 0)));
 }
 
 static void
@@ -771,7 +780,8 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 						       notify_ctx = ctx;
 	tray_battery_read(applets[0].icon, 32, applets[0].label, 16);
 	for (i = 0; i < 3; i++)
-		if (notify_register_dispatch(bat_ev[i], &bat_tok[i], DQ,
+		if (notify_register_dispatch(bat_ev[i], &bat_tok[i],
+		                             dispatch_get_main_queue(),
 		                             ^(int t) {
 					       (void)t, bat_post();
 					     })) {
@@ -795,22 +805,25 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 	pthread_mutex_lock(&wifi_lk), r->active = 1, r->wifi_lvl = -99,
 				      pthread_mutex_unlock(&wifi_lk);
 	if ((r->client = MC("CWWiFiClient", "new")))
-		for (S(r->client, "setDelegate:", o), i = 0; i < 3; i++)
+		for (MV1(r->client, "setDelegate:", id, o), i = 0; i < 3; i++)
 			MSG2(BOOL, r->client,
 			     "startMonitoringEventWithType:error:", long,
 			     ev[i], id *, 0);
 	report_wifi(o), r->links = MC("NSMutableDictionary", "new");
-	AS(&r->connect, MSG2(id, CLS("IOBluetoothDevice"),
-	                     "registerForConnectNotifications:selector:", id,
-	                     o, SEL, SRN("connected:device:")));
+	mak4_assign(&r->connect,
+	            MSG2(id, CLS("IOBluetoothDevice"),
+	                 "registerForConnectNotifications:selector:", id, o,
+	                 SEL, sel_registerName("connected:device:")));
 	for (paired = MC("IOBluetoothDevice", "pairedDevices"), i = 0,
 	    n = mak4_count(paired);
 	     i < n; i++)
 		watch_dev(o, mak4_at(paired, i));
 	for (i = 0; i < 2; i++)
-		AS(&r->bobs[i], mak4_addobs(nc, bn[i], 0, mq, ^(id note) {
-		  (void)note, IF(radios == o && r->active, report_bt(o));
-		}));
+		mak4_assign(
+			&r->bobs[i], mak4_addobs(nc, bn[i], 0, mq, ^(id note) {
+			  (void)note,
+				  IF(radios == o && r->active, report_bt(o));
+			}));
 	report_bt(o), objc_autoreleasePoolPop(pool);
 }
 void
@@ -835,7 +848,7 @@ tray_cell_new(void)
 void
 tray_cell_free(TrayCell *c)
 {
-	IF(c, (REL(c->k.color), free(c)));
+	IF(c, (IF(c->k.color, CFRelease(c->k.color)), free(c)));
 }
 
 const char *
@@ -875,7 +888,8 @@ tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
 		if (!(img = tray_art_create_cell(w, h, sc, art, lb, col)))
 			return 0;
 		if (cell_cache_n == 32)
-			REL(cell_cache[0].k.color),
+			IF(cell_cache[0].k.color,
+			   CFRelease(cell_cache[0].k.color)),
 				CGImageRelease(cell_cache[0].img),
 				mak4_lru_shift(cell_cache, sizeof(e), 32),
 				cell_cache_n--;
@@ -883,6 +897,7 @@ tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
 		e.k.color = col ? CGColorRetain(col) : 0;
 		cell_cache[cell_cache_n++] = e;
 	}
-	REL(c->k.color), c->k = k, c->k.color = col ? CGColorRetain(col) : 0;
+	IF(c->k.color, CFRelease(c->k.color)),
+		c->k = k, c->k.color = col ? CGColorRetain(col) : 0;
 	return c->drawn = 1, img;
 }

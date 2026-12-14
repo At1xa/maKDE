@@ -19,8 +19,6 @@ typedef struct mak4_row_widths RW;
 #define R(p) (*(p) ? (CFRelease(*(p)), *(p) = 0, 0) : 0)
 #define EQ(a, b) ((a) == (b) || ((a) && (b) && CFEqual((a), (b))))
 #define SET(p, v) ((p) ? (*(p) = (v), 0) : 0)
-#define BND(l, a, d) CTLineGetTypographicBounds((l), (a), (d), 0)
-#define RM CGRectMake
 #define LCLR(c)                                                         \
         (R(&(c)->text), R(&(c)->locale), R(&(c)->font), R(&(c)->color), \
          R(&(c)->line), memset((c), 0, sizeof(*(c))))
@@ -52,13 +50,14 @@ line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 		fg = cl ? CGColorRetain(cl) : CGColorCreateGenericGray(0, 1);
 		if (!(nx.line = fg ? mak4_text_line(t, f, fg, px) : 0))
 			return R(&fg), CFRelease(loc), (CTLineRef)0;
-		nx.width = BND(nx.line, &a, &b);
+		nx.width = CTLineGetTypographicBounds(nx.line, (&a), (&b), 0);
 		if (band > 0 && a + b > band) {
 			CFRelease(nx.line);
 			if (!(nx.line = mak4_text_line(t, f, fg,
 			                               px * band / (a + b))))
 				return R(&fg), CFRelease(loc), (CTLineRef)0;
-			nx.width = BND(nx.line, &a, &b);
+			nx.width = CTLineGetTypographicBounds(nx.line, (&a),
+			                                      (&b), 0);
 		}
 		R(&fg), nx.ascent = a, nx.descent = b, nx.text = CFRetain(t);
 		nx.locale = CFRetain(loc), nx.pixel = px, nx.band = band;
@@ -187,8 +186,9 @@ mak4_clock_build(CR *c, double ut)
 CGRect
 mak4_clock_content_frame(const CR *c, CGRect b, double e)
 {
-	return RM(b.size.width - e - c->content.width, c->contentBottom,
-	          c->content.width, c->contentHeight);
+	return CGRectMake(b.size.width - e - c->content.width,
+	                  c->contentBottom, c->content.width,
+	                  c->contentHeight);
 }
 void
 mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
@@ -207,7 +207,7 @@ mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
 	ox = blk.origin.x, text = CGContextGetTextMatrix(cx);
 	CGContextSaveGState(cx), CGContextSetAlpha(cx, 1);
 	CGContextSetTextMatrix(cx, CGAffineTransformIdentity);
-	CGContextClipToRect(cx, RM(ox, y, w, c->contentHeight));
+	CGContextClipToRect(cx, CGRectMake(ox, y, w, c->contentHeight));
 	if (!c->oneLine) {
 		dl(cx, c->time, ox + round((w - c->timeWidth) / 2),
 		   y + c->dateHeight, c->timeHeight, c->timeAscent,
@@ -223,8 +223,9 @@ mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
 						cx, c->foreground) :
 					CGContextSetGrayFillColor(cx, 0, 1);
 			p = CGPathCreateWithRoundedRect(
-				RM(ox + c->dateWidth + c->spaceAdvance + sr,
-				   y + (h - sh) / 2, sw, sh),
+				CGRectMake(ox + c->dateWidth +
+				                   c->spaceAdvance + sr,
+				           y + (h - sh) / 2, sw, sh),
 				sr, sr, 0);
 			CGContextAddPath(cx, p), CGContextFillPath(cx),
 				CGPathRelease(p);

@@ -10,8 +10,6 @@
 #define RET(c, v) \
         if (c)    \
         return (v)
-#define REL(p) IF(p, CFRelease(p))
-#define SYM(s) mak4_skylight_sym(s)
 #define ACB &kCFTypeArrayCallBacks
 #define LACK(s) \
         (fputs("window-spaces: SkyLight lacks " s "\n", stderr), (CFArrayRef)0)
@@ -28,11 +26,12 @@ static struct {
 static int
 sconn(void)
 {
-	IF(!sky.in, (sky.in = 1, sky.sp = SYM("SLSCopySpacesForWindows"),
-	             sky.wn = SYM("SLSCopyWindowsWithOptionsAndTags"),
-	             sky.bounds = SYM("SLSGetWindowBounds"),
-	             sky.rg = dlsym(RTLD_DEFAULT, "CGSNewRegionWithRect"),
-	             sky.sh = SYM("SLSSetWindowEventShape")));
+	IF(!sky.in,
+	   (sky.in = 1, sky.sp = mak4_skylight_sym("SLSCopySpacesForWindows"),
+	    sky.wn = mak4_skylight_sym("SLSCopyWindowsWithOptionsAndTags"),
+	    sky.bounds = mak4_skylight_sym("SLSGetWindowBounds"),
+	    sky.rg = dlsym(RTLD_DEFAULT, "CGSNewRegionWithRect"),
+	    sky.sh = mak4_skylight_sym("SLSSetWindowEventShape")));
 	return mak4_skylight_conn();
 }
 
@@ -41,7 +40,7 @@ one(CFNumberType t, const void *v)
 {
 	CFNumberRef n = CFNumberCreate(0, t, v);
 	CFArrayRef a = n ? CFArrayCreate(0, (const void **)&n, 1, ACB) : 0;
-	return REL(n), a;
+	return IF(n, CFRelease(n)), a;
 }
 CFArrayRef
 mak4_window_descriptions(CFArrayRef ns)
@@ -71,7 +70,8 @@ mak4_window_spaces(uint32_t w)
 	CFArrayRef q, r;
 	int c = sconn();
 	RET(!sky.sp || !c, LACK("SLSCopySpacesForWindows"));
-	q = one(kCFNumberSInt32Type, &w), r = q ? sky.sp(c, 7, q) : 0, REL(q);
+	q = one(kCFNumberSInt32Type, &w), r = q ? sky.sp(c, 7, q) : 0,
+	IF(q, CFRelease(q));
 	IF(!r, fprintf(stderr, "window-spaces: no Spaces for window %u\n", w));
 	return r;
 }
@@ -86,7 +86,7 @@ mak4_space_window_ids(uint64_t sp)
 	RET(!sp, 0);
 	q = one(kCFNumberSInt64Type, &sp),
 	r = q ? sky.wn(c, 0, q, 2, &s, &cl) : 0;
-	return REL(q), r;
+	return IF(q, CFRelease(q)), r;
 }
 
 int
