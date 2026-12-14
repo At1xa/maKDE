@@ -110,11 +110,11 @@ ov_probe_async(Ov *o, unsigned int g)
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
 	               ^{
 			 int on = probe(app);
-			 CFRelease(app);
 			 dispatch_async(dispatch_get_main_queue(), ^{
 			   Ov *live = pend_take(p);
 			   if (live && live->generation == g && on)
 				   UPD(live, 1);
+			   CFRelease(app);
 			 });
 		       });
 }

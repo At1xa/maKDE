@@ -72,7 +72,7 @@ test_remote(void)
 	unsigned long base_blocked, base_pubs;
 
 	[NSApplication sharedApplication];
-	[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+	[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 	[NSApp finishLaunching];
 	menu = build_menu(&item, &action, &keep);
 	impl = object(objc_getClass("NSMenuBarPresentationInstance"), "menuBarImpl");

@@ -673,7 +673,7 @@ mak4_status_offer(pid_t pid, const char *svc,
 			                       fright(t, h, 1, &rem);
 			break;
 		}
-		if (kr != KERN_NAME_EXISTS)
+		if (kr != KERN_NAME_EXISTS && kr != KERN_FAILURE)
 			break;
 	}
 	if (kr != M_OK)
@@ -953,11 +953,15 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 		         m[0] == '/' ? m : rt, m);
 	} else {
 		if (!mak4_asset_dir(rt, "panel", dir, sizeof(dir)))
-			snprintf(dir, sizeof(dir), "%s/assets/panel", rt);
+			snprintf(dir, sizeof(dir), "%s/build/assets/panel",
+			         rt);
 		p = pathf("%s/pieces.tsv", dir);
-		if (!mak4_stat_is(p, S_IFREG) && slib && realpath(slib, tmp))
-			snprintf(dir, sizeof(dir), "%s/assets/panel",
-			         dirname(dirname(tmp)));
+		if (!mak4_stat_is(p, S_IFREG) && slib && realpath(slib, tmp)) {
+			const char *sr = dirname(dirname(tmp));
+			if (!mak4_asset_dir(sr, "panel", dir, sizeof(dir)))
+				snprintf(dir, sizeof(dir),
+				         "%s/build/assets/panel", sr);
+		}
 		free(p);
 	}
 	if (prev && stamp_hit(dir, od, prev) && SOK(out, oc, "%s", prev))

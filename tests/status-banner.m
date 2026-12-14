@@ -100,7 +100,7 @@ static void postSlots(NSString *ch, int pid, NSArray *slots, BOOL *acked) {
 }
 static void checkAnchor(NSWindow *w, NSRect slot, NSRect scr, CGFloat yEdge, int top, int vis, const char *msg) {
 	CGFloat bw = NSWidth(w.frame), bh = NSHeight(w.frame);
-	CGFloat x = round(NSMidX(slot) - bw / 2.0), y = top ? yEdge - bh : yEdge;
+	CGFloat x = round(NSMidX(slot) - bw / 2.0), y = top ? yEdge - 4.0 - bh : yEdge + 4.0;
 	if (x + bw > NSMaxX(scr) - 4.0) x = NSMaxX(scr) - 4.0 - bw;
 	REQUIRE((!vis || w.isVisible) && fabs(w.frame.origin.x - x) < 1.0 && fabs(w.frame.origin.y - y) < 1.0, msg);
 }
@@ -284,7 +284,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 				NSRect cSlot = NSMakeRect(NSMaxX(scr) - 124, topEdge, 22, panelH);
 				NSRect sbSlot = NSMakeRect(NSMaxX(scr) - 246, NSMinY(scr), 30, panelH);
 				NSWindow *vol367, *bat367, *cc367;
-				CGFloat topY = topEdge + 9.5 - 151.0;
+				CGFloat topY = topEdge - 8.0 + 9.5 - 151.0;
 				CGFloat volX = round(NSMidX(sSlot) - 153.0) - 30.5;
 				CGFloat batX = round(NSMidX(bSlot) - 153.0) - 30.5;
 				CGFloat ccX = NSMaxX(scr) - 8.0 - 306.0 - 30.5;
@@ -327,7 +327,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 				[vol367 setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 151) display:NO];
 				[vol367 orderFront:nil];
 				REQUIRE(fabs(vol367.frame.origin.x - volX) < 0.6 &&
-				    fabs(vol367.frame.origin.y - (botEdge - 75.5)) < 0.6,
+				    fabs(vol367.frame.origin.y - (botEdge + 8.0 - 75.5)) < 0.6,
 				    "367x151 bottom banner margin mismatch");
 				[vol367 orderOut:nil];
 			}
@@ -392,7 +392,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 			sub.frame = NSMakeRect(4, 4, 192, 192);
 			REQUIRE(test_pump_runloop_until(^BOOL{ return modW.alphaValue >= 0.99; }, 1.0),
 			    "settled ModuleWindow did not reveal");
-			REQUIRE(modW.alphaValue == 1.0 && fabs(NSMaxY(modW.frame) - (topEdge + 4.0)) <= 1.0,
+			REQUIRE(modW.alphaValue == 1.0 && fabs(NSMaxY(modW.frame) - (topEdge - 4.0 + 4.0)) <= 1.0,
 			    "settled ModuleWindow placed at wrong vertical anchor");
 			settledFrame = modW.frame;
 			[sub setHidden:YES];

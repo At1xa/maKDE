@@ -48,24 +48,24 @@ mak4_asset_file_exists(const char *path)
 }
 
 static inline int
-mak4_kde_data_dir(char *out, size_t size)
+mak4_xdg_dir(const char *env, const char *xdg_env, const char *home_sfx,
+             char *out, size_t size)
 {
-	static const struct {
-		const char *env, *sfx;
-	} src[3] = {
-		{ "MAK4_DATA_DIR", "" },
-		{ "XDG_DATA_HOME", "/mak4" },
-		{ "HOME", "/.local/share/mak4" },
-	};
-	const char *v;
+	const char *envs[3], *sfxs[3], *v;
 	size_t i;
 	int n;
 
 	if (!out || !size)
 		return 0;
+	envs[0] = env;
+	envs[1] = xdg_env;
+	envs[2] = "HOME";
+	sfxs[0] = "";
+	sfxs[1] = "/mak4";
+	sfxs[2] = home_sfx;
 	for (i = 0; i < 3; i++) {
-		if ((v = getenv(src[i].env)) && *v) {
-			n = snprintf(out, size, "%s%s", v, src[i].sfx);
+		if (envs[i] && (v = getenv(envs[i])) && *v) {
+			n = snprintf(out, size, "%s%s", v, sfxs[i]);
 			return n > 0 && (size_t)n < size;
 		}
 	}
@@ -73,30 +73,29 @@ mak4_kde_data_dir(char *out, size_t size)
 }
 
 static inline int
-mak4_backups_dir(const char *root, char *out, size_t size)
+mak4_kde_data_dir(char *out, size_t size)
 {
-	char base[1024];
-	int n;
+	return mak4_xdg_dir("MAK4_DATA_DIR", "XDG_DATA_HOME",
+	                    "/.local/share/mak4", out, size);
+}
 
-	if (!out || !size)
-		return 0;
-	if (mak4_kde_data_dir(base, sizeof(base)))
-		root = base;
-	else if (!root || !*root)
-		return 0;
-	n = snprintf(out, size, "%s/backups", root);
-	return n > 0 && (size_t)n < size;
+static inline int
+mak4_config_dir(char *out, size_t size)
+{
+	return mak4_xdg_dir("MAK4_CONFIG_DIR", "XDG_CONFIG_HOME",
+	                    "/.config/mak4", out, size);
 }
 
 static inline int
 mak4_asset_dir(const char *root, const char *role, char *out, size_t size)
 {
 	char base[1024], cand[1024];
-	int n;
+	int has_data, n;
 
 	if (!role || !*role || !out || !size)
 		return 0;
-	if (mak4_kde_data_dir(base, sizeof(base))) {
+	has_data = mak4_kde_data_dir(base, sizeof(base));
+	if (has_data) {
 		n = snprintf(cand, sizeof(cand), "%s/assets/%s", base, role);
 		if (n > 0 && (size_t)n < sizeof(cand) &&
 		    mak4_asset_dir_exists(cand)) {
@@ -104,10 +103,30 @@ mak4_asset_dir(const char *root, const char *role, char *out, size_t size)
 			return n > 0 && (size_t)n < size;
 		}
 	}
-	if (!root || !*root)
-		return 0;
-	n = snprintf(out, size, "%s/assets/%s", root, role);
-	return n > 0 && (size_t)n < size;
+	if (root && *root) {
+		n = snprintf(cand, sizeof(cand), "%s/build/assets/%s", root,
+		             role);
+		if (n > 0 && (size_t)n < sizeof(cand) &&
+		    mak4_asset_dir_exists(cand)) {
+			n = snprintf(out, size, "%s", cand);
+			return n > 0 && (size_t)n < size;
+		}
+		n = snprintf(cand, sizeof(cand), "%s/assets/%s", root, role);
+		if (n > 0 && (size_t)n < sizeof(cand) &&
+		    mak4_asset_dir_exists(cand)) {
+			n = snprintf(out, size, "%s", cand);
+			return n > 0 && (size_t)n < size;
+		}
+	}
+	if (has_data) {
+		n = snprintf(out, size, "%s/assets/%s", base, role);
+		return n > 0 && (size_t)n < size;
+	}
+	if (root && *root) {
+		n = snprintf(out, size, "%s/build/assets/%s", root, role);
+		return n > 0 && (size_t)n < size;
+	}
+	return 0;
 }
 
 static inline int

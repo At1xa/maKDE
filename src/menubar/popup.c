@@ -16,8 +16,9 @@
 #include "popup-place.h"
 struct BotPop {
 	id menu;
-	CGFloat x, edge;
-	int active;
+	struct mak4_popup_anchor anc;
+	CGFloat x;
+	int active, anchored;
 };
 struct State {
 	id src, disp, items, kids, obs;
@@ -668,7 +669,7 @@ mak4_popup_menu_location(id m, CGFloat x, CGFloat edge, int top)
 {
 	CGFloat pad = mak4_popup_menu_top_padding(m),
 		y = popup_edge_top(edge, top,
-		                   top ? 0 : MSG(CGSize, m, "size").height,
+		                   top ? 0 : MSG(CGSize, m, "size").height, 0,
 		                   0) -
 		    pad,
 		my;
@@ -678,33 +679,77 @@ mak4_popup_menu_location(id m, CGFloat x, CGFloat edge, int top)
 		y = my - pad;
 	return CGPointMake(x, y);
 }
+static double
+popup_avail_height(const struct mak4_popup_anchor *a)
+{
+	double sp = popup_spacing_clamp(a->spacing),
+	       e0 = popup_edge_top(a->edge, a->top, 0.0, 0.0, sp);
+	if (CGRectIsEmpty(a->screen))
+		return -1.0;
+	return a->top ? fmin(e0, CGRectGetMaxY(a->screen) - sp) -
+	                        (CGRectGetMinY(a->screen) + sp) :
+	                (CGRectGetMaxY(a->screen) - sp) -
+	                        fmax(e0, CGRectGetMinY(a->screen) + sp);
+}
 static CGRect
 bot_rect(id w, CGRect r)
 {
+	struct PopupMargin zm = { 0, 0, 0, 0 };
+	struct mak4_popup_anchor a;
 	id impl, sc;
-	CGFloat mh;
+	CGRect sf;
+	CGPoint pt;
+	CGFloat mh, sp, ed;
 	if (!botpop.active || !botpop.menu || !biv_impl || !biv_par ||
 	    object_getIvar(w, biv_par) ||
 	    !(impl = object_getIvar(w, biv_impl)) ||
-	    !mak4_responds(impl, "menu") || MID(impl, "menu") != botpop.menu)
+	    !mak4_responds(impl, "menu") || MID(impl, "menu") != botpop.menu ||
+	    r.size.width <= 0 || r.size.height <= 0)
 		return r;
-	if ((sc = screen_at(botpop.x, botpop.edge, w)) &&
-	    (mh = CGRectGetMaxY(mak4_frame(sc)) - botpop.edge) > 0 &&
-	    r.size.height > mh)
+	a = botpop.anc;
+	sp = popup_spacing_clamp(a.spacing);
+	ed = isfinite(a.edge) ?
+	             a.edge :
+	             (a.top ? CGRectGetMinY(a.slot) : CGRectGetMaxY(a.slot));
+	sf = a.screen;
+	if (CGRectIsEmpty(sf) && (sc = screen_at(botpop.x, ed, w)))
+		sf = mak4_frame(sc);
+	if (!botpop.anchored) {
+		if (!CGRectIsEmpty(sf) && (mh = CGRectGetMaxY(sf) - ed) > 0 &&
+		    r.size.height > mh)
+			r.size.height = mh;
+		return r.origin.y = ed, r;
+	}
+	a.screen = sf, a.edge = ed, a.spacing = sp;
+	if ((mh = popup_avail_height(&a)) > 0 && r.size.height > mh)
 		r.size.height = mh;
-	return r.origin.y = botpop.edge, r;
+	pt = mak4_popup_place(&a, r.size, zm);
+	r.origin = CGPointMake(pt.x, pt.y - r.size.height);
+	return r;
 }
 static CGRect
 h_psafe(id s, SEL c, id scr)
 {
 	CGRect r = ((CGRect (*)(id, SEL, id))bhk[0].original)(s, c, scr), sf;
-	CGFloat my;
-	if (botpop.active && scr &&
-	    (sf = mak4_frame(scr), botpop.edge > CGRectGetMinY(sf) &&
-	                                   botpop.edge < CGRectGetMaxY(sf) &&
-	                                   CGRectGetMinY(r) < botpop.edge))
-		my = CGRectGetMaxY(r), r.origin.y = botpop.edge,
-		r.size.height = my > botpop.edge ? my - botpop.edge : 0;
+	CGFloat my, sp, lim;
+	if (!botpop.active || !scr || !isfinite(botpop.anc.edge))
+		return r;
+	sf = mak4_frame(scr);
+	sp = popup_spacing_clamp(botpop.anc.spacing);
+	if (!botpop.anc.top) {
+		lim = botpop.anc.edge + sp;
+		if (lim > CGRectGetMinY(sf) && lim < CGRectGetMaxY(sf) &&
+		    CGRectGetMinY(r) < lim)
+			my = CGRectGetMaxY(r), r.origin.y = lim,
+			r.size.height = my > lim ? my - lim : 0;
+	} else if (botpop.anchored) {
+		lim = botpop.anc.edge - sp;
+		if (lim > CGRectGetMinY(sf) && lim < CGRectGetMaxY(sf) &&
+		    CGRectGetMaxY(r) > lim)
+			r.size.height = lim > CGRectGetMinY(r) ?
+			                        lim - CGRectGetMinY(r) :
+			                        0;
+	}
 	return r;
 }
 static void
@@ -761,29 +806,68 @@ clear_prep(id *mp)
 	if (p)
 		ST(p)->prepared = 0;
 }
-int
-mak4_popup_menu_present(id m, CGFloat x, CGFloat edge, int top)
+static int
+pop_present_at(id m, CGPoint loc, const struct mak4_popup_anchor *a,
+               int anchored)
 {
-	CGPoint loc;
-	id p, pm __attribute__((cleanup(clear_prep))) = 0;
-	if (!m)
-		return 0;
-	if ((p = disp_owner(m)) ? !ST(p)->prepared : !top)
-		mak4_popup_menu_prepare(m);
-	loc = mak4_popup_menu_location(m, x, edge, top);
-	if (p)
-		ST(p)->prepared = 1, pm = m;
-	if (!top) {
+	if (anchored || (a && !a->top)) {
 		struct BotPop prev __attribute__((cleanup(bot_pop_end))) =
 			botpop;
 		bot_install(), botdepth++,
-			botpop = (struct BotPop){ m, x, edge, 1 };
+			botpop = (struct BotPop){
+				m, a ? *a : (struct mak4_popup_anchor){ 0 },
+				loc.x, 1, anchored
+			};
 		return MSG3(BOOL, m,
 		            "popUpMenuPositioningItem:atLocation:inView:", id,
 		            0, CGPoint, loc, id, 0) != 0;
 	}
 	return MSG3(BOOL, m, "popUpMenuPositioningItem:atLocation:inView:", id,
 	            0, CGPoint, loc, id, 0) != 0;
+}
+int
+mak4_popup_menu_present(id m, CGFloat x, CGFloat edge, int top)
+{
+	struct mak4_popup_anchor a = { CGRectZero, CGRectZero,
+	                               edge,       0.0,
+	                               top,        MAK4_POPUP_ALIGN_LEFT };
+	CGPoint loc;
+	id p, pm __attribute__((cleanup(clear_prep))) = 0;
+	if (!m)
+		return 0;
+	if (!(p = disp_owner(m)) || !ST(p)->prepared)
+		mak4_popup_menu_prepare(m);
+	loc = mak4_popup_menu_location(m, x, edge, top);
+	if (p)
+		ST(p)->prepared = 1, pm = m;
+	return pop_present_at(m, loc, &a, 0);
+}
+int
+mak4_popup_menu_present_anchored(id m, const struct mak4_popup_anchor *a)
+{
+	struct PopupMargin zm = { 0, 0, 0, 0 };
+	struct mak4_popup_anchor eff;
+	CGSize sz;
+	CGPoint loc;
+	double mh;
+	id p, pm __attribute__((cleanup(clear_prep))) = 0;
+	if (!m || !a)
+		return 0;
+	if (!(p = disp_owner(m)) || !ST(p)->prepared)
+		mak4_popup_menu_prepare(m);
+	eff = *a;
+	eff.spacing = popup_spacing_clamp(eff.spacing);
+	if (!isfinite(eff.edge))
+		eff.edge = eff.top ? CGRectGetMinY(eff.slot) :
+		                     CGRectGetMaxY(eff.slot);
+	sz = MSG(CGSize, m, "size");
+	if ((mh = popup_avail_height(&eff)) > 0 && sz.height > mh)
+		sz.height = mh;
+	loc = mak4_popup_place(&eff, sz, zm);
+	loc.y -= mak4_popup_menu_top_padding(m);
+	if (p)
+		ST(p)->prepared = 1, pm = m;
+	return pop_present_at(m, loc, &eff, 1);
 }
 void
 mak4_popup_hold_end(int early)
@@ -855,19 +939,60 @@ mak4_popup_hold_status(void)
 	return r.count = hwins ? (unsigned long)CFArrayGetCount(hwins) : 0, r;
 }
 CGPoint
+mak4_popup_place(const struct mak4_popup_anchor *a, CGSize sz,
+                 struct PopupMargin m)
+{
+	double w, x, y, ed, sp, mn_x, mx_x, mn_y, mx_y;
+	if (!a)
+		return CGPointZero;
+	sp = popup_spacing_clamp(a->spacing);
+	ed = isfinite(a->edge) ? a->edge :
+	                         (a->top ? CGRectGetMinY(a->slot) :
+	                                   CGRectGetMaxY(a->slot));
+	w = fmax(0.0, sz.width - m.left - m.right);
+	x = a->align == MAK4_POPUP_ALIGN_CENTER ?
+	            round(CGRectGetMidX(a->slot) - w / 2.0) :
+	            round(CGRectGetMinX(a->slot));
+	y = popup_edge_top(ed, a->top, sz.height, a->top ? m.top : m.bottom,
+	                   sp);
+	if (!CGRectIsEmpty(a->screen)) {
+		mn_x = CGRectGetMinX(a->screen) + sp;
+		mx_x = CGRectGetMaxX(a->screen) - sp - w;
+		x = mx_x < mn_x ? mn_x : fmax(mn_x, fmin(x, mx_x));
+		mn_y = CGRectGetMinY(a->screen) + sp + sz.height - m.bottom;
+		mx_y = CGRectGetMaxY(a->screen) - sp + m.top;
+		y = mx_y < mn_y ? mx_y : fmin(mx_y, fmax(y, mn_y));
+	}
+	return CGPointMake(x - m.left, y);
+}
+CGPoint
 popup_place(CGRect sl, double edge, CGRect scr, CGSize sz,
             struct PopupMargin m, double sp)
 {
-	int top = CGRectGetMidY(sl) >= CGRectGetMidY(scr);
-	double w = sz.width - m.left - m.right,
-	       x = round(CGRectGetMidX(sl) - w / 2),
-	       y = popup_edge_top(edge, top, sz.height,
-	                          top ? m.top : m.bottom);
-	x = fmax(CGRectGetMinX(scr) + sp,
-	         fmin(x, CGRectGetMaxX(scr) - sp - w));
-	y = fmin(CGRectGetMaxY(scr) - sp + m.top,
-	         fmax(y, CGRectGetMinY(scr) + sp + sz.height - m.bottom));
-	return CGPointMake(x - m.left, y);
+	struct mak4_popup_anchor a = { sl,
+	                               scr,
+	                               edge,
+	                               sp,
+	                               CGRectGetMidY(sl) >= CGRectGetMidY(scr),
+	                               MAK4_POPUP_ALIGN_CENTER };
+	return mak4_popup_place(&a, sz, m);
+}
+CGRect NSRectFromString(id);
+void
+mak4_popup_layout_decode(id d, struct mak4_popup_layout *out)
+{
+	id r, p, sp;
+	*out = (struct mak4_popup_layout){ CGRectNull, NAN, 0.0, 0 };
+	if (!d)
+		return;
+	r = mak4_get(d, "frame"), p = mak4_get(d, "popup"),
+	sp = mak4_get(d, "popupSpacing");
+	if (mak4_kind(r, "NSString"))
+		out->frame = NSRectFromString(r), out->has_frame = 1;
+	if (mak4_kind(p, "NSNumber"))
+		out->edge = mak4_double(p);
+	if (mak4_kind(sp, "NSNumber"))
+		out->spacing = popup_spacing_clamp(mak4_double(sp));
 }
 struct PopupMargin
 mak4_popup_content(id win, int *rdy)

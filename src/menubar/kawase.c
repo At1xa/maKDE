@@ -23,6 +23,7 @@
 #include "code-page.h"
 #include "kawase.h"
 #include "server-sky.h"
+#include "server-style.h"
 #define ADD(c, x) __atomic_add_fetch(&(c), (x), __ATOMIC_RELAXED)
 #define L(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
 #define ST(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELAXED)
@@ -1007,7 +1008,7 @@ retired(void)
 	struct Local *nx;
 	uint32_t w[4];
 	size_t i;
-	if (mak4_window_drag_installed())
+	if (mak4_window_drag_installed() || mak4_style_installed())
 		return 0;
 	for (i = 0; QRDY && i < 4; i++)
 		if (HKD(i))
@@ -1022,6 +1023,7 @@ retired(void)
 		pthread_key_delete(lockey);
 	for (; locs; nx = locs->next, free(locs), locs = nx)
 		;
+	mak4_style_destroy();
 	return 1;
 }
 static int
@@ -1041,6 +1043,7 @@ execute(const char *cmd, FILE *out)
 		return FAIL(out, "WindowServer runtime is retiring");
 	if (EQ(cmd, "retire")) {
 		if ((mak4_server_cmd(cmd, out, &e), e) ||
+		    (mak4_style_retire(&e), e) ||
 		    (PCLR(), krem(out), FP_(out, e)))
 			return e ? FAIL(out, e) : 1;
 		if (!pend && rsrc)
@@ -1054,7 +1057,13 @@ execute(const char *cmd, FILE *out)
 		               FAIL(out, "Cannot schedule WindowServer "
 		                         "runtime retirement");
 	}
+	if (!strncmp(cmd, "outputs-retire ", 15) && mak4_style_installed() &&
+	    mak4_style_retire(&e))
+		return FAIL(out,
+		            e ? e : "Cannot restore native menu-bar style");
 	if (mak4_server_cmd(cmd, out, &e))
+		return e ? FAIL(out, e) : 0;
+	if (mak4_style_cmd(cmd, out, &e))
 		return e ? FAIL(out, e) : 0;
 	if (EQ(cmd, "kawase-off"))
 		return PCLR(), krem(out), FP_(out, e);

@@ -1624,7 +1624,8 @@ main(void)
 	int status;
 
 	CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
-	CHECK(snprintf(assets_path, sizeof(assets_path), "%s/assets/panel",
+	CHECK(snprintf(assets_path, sizeof(assets_path),
+	               "%s/build/assets/panel",
 	               cwd) < (int)sizeof(assets_path));
 	docked = dict1("panelAssets", STR(assets_path));
 	mak4_put(docked, "location", STR("top"));

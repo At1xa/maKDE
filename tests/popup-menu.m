@@ -209,7 +209,7 @@ mapping(void)
 		CGRect bslot = CGRectMake(1200, 8, 32, 32);
 		struct PopupMargin m = {20, 20, 75.5, 20};
 		CGPoint pt = popup_place(bslot, 44, scr, CGSizeMake(360, 400), m, 8);
-		CHECK(fabs(pt.y - (44 + 400 - 75.5)) < 1e-6);
+		CHECK(fabs(pt.y - (44 + 8 + 400 - 75.5)) < 1e-6);
 		pt = popup_place(bslot, 44, scr, CGSizeMake(360, 1200), m, 8);
 		CHECK(fabs(pt.y - (900 - 8 + 20)) < 1e-6);
 	}
@@ -278,6 +278,16 @@ forwarding(void)
 }
 
 static void
+populateMenu(NSMenu *menu)
+{
+	SEL pop = sel_registerName("_populate:");
+	if ([menu respondsToSelector:pop])
+		((void (*)(id, SEL, BOOL))objc_msgSend)(menu, pop, NO);
+	else
+		[menu update];
+}
+
+static void
 lazy_count_submenu(void)
 {
 	NSMenu *source = [NSMenu new], *childA = [NSMenu new], *childB = [NSMenu new];
@@ -314,7 +324,7 @@ lazy_count_submenu(void)
 	CHECK(![subA.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
 	CHECK(delA.counts == 0 && delA.updates == 0);
 
-	[subA update];
+	populateMenu(subA);
 	CHECK(subA.numberOfItems == 2 &&
 	    [[subA itemAtIndex:0].title isEqual:@"One"] &&
 	    [[subA itemAtIndex:1].title isEqual:@"Two"]);
@@ -322,7 +332,7 @@ lazy_count_submenu(void)
 	CHECK([subA.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
 
 	delA.titles = @[@"Alpha", @"Beta", @"Gamma"];
-	[subA update];
+	populateMenu(subA);
 	CHECK(subA.numberOfItems == 3 &&
 	    [[subA itemAtIndex:0].title isEqual:@"Alpha"] &&
 	    [[subA itemAtIndex:1].title isEqual:@"Beta"] &&
@@ -343,7 +353,7 @@ lazy_count_submenu(void)
 	    childB.numberOfItems == 1);
 	CHECK(![subB.delegate respondsToSelector:@selector(menuNeedsUpdate:)]);
 	CHECK([subB.delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
-	[subB update];
+	populateMenu(subB);
 	CHECK(subB.numberOfItems == 1 && [[subB itemAtIndex:0].title isEqual:@"Solo"]);
 }
 

@@ -48,7 +48,7 @@ local function require_script(name)
 end
 local function ipsw_run(args, opts)
 	toolchain()
-	assert(R.exists(ipsw), 'ipsw is missing; run scripts/reverse setup')
+	assert(R.exists(ipsw), 'ipsw is missing; run scripts/reverse.lua setup')
 	local ropts = {env = {LC_ALL = 'C'}}
 	if opts then for k, v in pairs(opts) do ropts[k] = v end end
 	if ropts.inherit == nil and ropts.capture == nil and ropts.capture_out == nil then
@@ -109,7 +109,7 @@ local function swift_demangler()
 end
 local function headless(argv, log, memory)
 	toolchain()
-	assert(R.exists(java), 'Java research runtime is missing; run scripts/reverse setup')
+	assert(R.exists(java), 'Java research runtime is missing; run scripts/reverse.lua setup')
 	local command = R.args(java, '-Djava.system.class.loader=ghidra.GhidraClassLoader',
 		'-Djava.awt.headless=true', '-Dfile.encoding=UTF8', '--enable-native-access=ALL-UNNAMED',
 		'-XX:ParallelGCThreads=2', '-XX:CICompilerCount=2', '-Xmx' .. (memory or '4G'),
@@ -264,7 +264,7 @@ local function label(target, needles, pid, classes)
 end
 local function ui()
 	toolchain()
-	assert(R.exists(java), 'Java research runtime is missing; run scripts/reverse setup')
+	assert(R.exists(java), 'Java research runtime is missing; run scripts/reverse.lua setup')
 	local flags = {}
 	for line in R.read(ghidra .. '/support/launch.properties'):gmatch('[^\n]+') do
 		local value = line:match('^VMARGS=(.*)') or line:match('^VMARGS_MACOS=(.*)')
@@ -281,7 +281,7 @@ local function ui()
 end
 local function mcp(argv)
 	toolchain()
-	assert(R.exists(java), 'Java research runtime is missing; run scripts/reverse setup')
+	assert(R.exists(java), 'Java research runtime is missing; run scripts/reverse.lua setup')
 	tools.install_reva(localdir)
 	local name, port, scripting, i = nil, 8765, false, 1
 	while i <= #argv do

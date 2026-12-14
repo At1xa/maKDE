@@ -303,7 +303,7 @@ run_gpu_tests(void *arg)
 
 	root = STR(ctx->argv[1]);
 	task_assets = MSG1(id, root, "stringByAppendingPathComponent:", id,
-	                   STR("assets/tasks"));
+	                   STR("build/assets/tasks"));
 	task_app_cls = mak4_task_applet_class();
 	task_btn_cls = mak4_task_button_class();
 	ax_cls = mak4_ax_menu_view_class();

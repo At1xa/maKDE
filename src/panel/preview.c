@@ -340,8 +340,9 @@ pinit(id o, SEL c, id root, id mod)
 	RET(((void)c, !(o = cinit(o, S("initWithFrame:"), RC(0, 0, 800, 24)))),
 	    0);
 	s = PV(o), s->wk = mak4_wbox_new(o);
-	A(&s->mod, mod), A(&s->dp, asub(root, "panel", "assets/panel"));
-	A(&s->ast, s->dp), A(&s->dt, asub(root, "tasks", "assets/tasks"));
+	A(&s->mod, mod), A(&s->dp, asub(root, "panel", "build/assets/panel"));
+	A(&s->ast, s->dp),
+		A(&s->dt, asub(root, "tasks", "build/assets/tasks"));
 	pmar(mak4_utf8(s->ast), "top", &s->mar);
 	A(&s->mar_dir, s->ast), s->mar_bot = 0;
 	if (mod) {
@@ -350,7 +351,7 @@ pinit(id o, SEL c, id root, id mod)
 			"places/start-here-kde/256.png",
 			"places/start-here-kde/64.png"
 		};
-		id idir = asub(root, "icons", "assets/icons");
+		id idir = asub(root, "icons", "build/assets/icons");
 		fp = mak4_path_join(idir, fs[0]);
 		if (!fic || !mak4_eq(fpc, fp)) {
 			int fi;
@@ -364,7 +365,7 @@ pinit(id o, SEL c, id root, id mod)
 		         "initWithAssets:model:", id, s->dt, id, mod);
 		A(&s->tsk, t), mak4_rel(t), S1(t, "setFinderIcon:", fic);
 		S1(t, "setColorsFile:",
-		   mak4_path_join(asub(root, "tray", "assets/tray"),
+		   mak4_path_join(asub(root, "tray", "build/assets/tray"),
 		                  "colors"));
 		MV1(t, "setActivationFailed:", void (^)(id), af);
 		ADD(o, t), S1(t, "setItems:", MID(mod, "items"));

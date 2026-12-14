@@ -29,7 +29,7 @@ static AXObserverCallback last_callback;
 static int live_observers, live_apps;
 static unsigned add_calls, fail_add_at, already_at;
 static int probe_blocks, probe_result;
-static dispatch_semaphore_t probe_entered, probe_proceed, probe_done;
+static dispatch_semaphore_t probe_entered, probe_proceed;
 
 static pid_t
 fake_process_id(id self, SEL cmd)
@@ -63,11 +63,8 @@ test_cf_release(CFTypeRef obj)
 	if (CFGetTypeID(obj) == CFStringGetTypeID() &&
 	    CFStringHasPrefix((CFStringRef)obj, CFSTR("mak4.test.observer.")))
 		__atomic_sub_fetch(&live_observers, 1, __ATOMIC_RELEASE);
-	else if (CFGetTypeID(obj) == CFNumberGetTypeID()) {
+	else if (CFGetTypeID(obj) == CFNumberGetTypeID())
 		__atomic_sub_fetch(&live_apps, 1, __ATOMIC_RELEASE);
-		if (probe_done)
-			dispatch_semaphore_signal(probe_done);
-	}
 	CFRelease(obj);
 }
 
@@ -207,6 +204,18 @@ drain_main_queue(void)
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0);
 }
 
+static void
+wait_pending(void)
+{
+	int spins = 0;
+
+	while (pend != NULL) {
+		CHECK(spins++ < 400);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0);
+	}
+	drain_main_queue();
+}
+
 int
 main(void)
 {
@@ -230,7 +239,6 @@ main(void)
 	fake_source = CFRunLoopSourceCreate(NULL, 0, &ctx);
 	probe_entered = dispatch_semaphore_create(0);
 	probe_proceed = dispatch_semaphore_create(0);
-	probe_done = dispatch_semaphore_create(0);
 
 	/* Partial AXObserverAddNotification failure must clean up completely.
 	 */
@@ -243,15 +251,7 @@ main(void)
 	  if (active)
 		  saw_one = 1;
 	});
-	{
-		int spins = 0;
-		while (spins++ < 200 &&
-		       (ov.observer || live_observers || live_apps))
-			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0);
-		drain_main_queue();
-		while (!dispatch_semaphore_wait(probe_done, DISPATCH_TIME_NOW))
-			;
-	}
+	wait_pending();
 	check_that(ov.observer == NULL && ov.application == NULL &&
 	                   ov.pid == 0 && !mak4_overview_active(&ov) &&
 	                   !CFRunLoopContainsSource(CFRunLoopGetMain(),
@@ -266,8 +266,7 @@ main(void)
 	add_calls = 0;
 	already_at = 2;
 	mak4_overview_refresh(&ov, 0);
-	wait_sem(probe_done);
-	drain_main_queue();
+	wait_pending();
 	check_that(ov.observer != NULL && ov.pid == 100 && add_calls == 4 &&
 	                   CFRunLoopContainsSource(CFRunLoopGetMain(),
 	                                           fake_source,
@@ -287,8 +286,7 @@ main(void)
 	last_callback(ov.observer, ov.application, CFSTR("AXExposeExit"), &ov);
 	probe_blocks = 0;
 	dispatch_semaphore_signal(probe_proceed);
-	wait_sem(probe_done);
-	drain_main_queue();
+	wait_pending();
 	check_that(!mak4_overview_active(&ov) && !saw_one &&
 	                   changed_calls == 0,
 	           "Live AXExposeExit bumps generation so in-flight probe "
@@ -308,8 +306,7 @@ main(void)
 	last_callback(ov.observer, ov.application, CFSTR("AXExposeExit"), &ov);
 	probe_blocks = 0;
 	dispatch_semaphore_signal(probe_proceed);
-	wait_sem(probe_done);
-	drain_main_queue();
+	wait_pending();
 	check_that(!mak4_overview_active(&ov) && last_active == 0 &&
 	                   changed_calls == 2,
 	           "Show then Exit invalidates in-flight probe cleanly");
@@ -320,8 +317,7 @@ main(void)
 	probe_result = 1;
 	changed_calls = 0;
 	mak4_overview_refresh(&ov, 0);
-	wait_sem(probe_done);
-	drain_main_queue();
+	wait_pending();
 	check_that(mak4_overview_active(&ov) == 1 && changed_calls == 1,
 	           "Uninterrupted async probe seeds active Mission Control");
 
@@ -337,7 +333,6 @@ main(void)
 	CFRelease(fake_source);
 	dispatch_release(probe_entered);
 	dispatch_release(probe_proceed);
-	dispatch_release(probe_done);
 	objc_autoreleasePoolPop(pool);
 	return check_finish("Native overview observer");
 }

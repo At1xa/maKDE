@@ -28,6 +28,7 @@
 #include "panel-geometry.h"
 #include "popup-anchor.h"
 #include "popup-place.h"
+#include "popup-session.h"
 #include "remote.h"
 #include "spaces.h"
 #include "status-ax.h"
@@ -245,6 +246,13 @@ struct mod_margin {
 	struct PopupMargin m;
 	uintptr_t tag;
 };
+struct mod_retry {
+	int tries, armed;
+};
+struct mod_ptmr {
+	struct mak4_weak *wk;
+	dispatch_source_t tmr;
+};
 struct addhook_desc {
 	const char *sel, *enc;
 	IMP imp;
@@ -259,16 +267,19 @@ static struct mak4_hook sths[SH_CNT], evh[EV_CNT], timrh, timmh;
 static struct mak4_addhook modhk[MH_CNT], bdhk[BH_CNT];
 static CGContextRef sctx;
 static int mod_in, bd_in, clk_susp, tim_dirty, tim_open, ag_on, role, rndr,
-	inst, lpend, laying, sdirty, hcust, hbtns = 1, pend, pflt = 1,
+	inst, lpend, laying, sdirty, hcust, hbtns = 1, hrest, pend, pflt = 1,
 					    ploc = MAK4_PANEL_LOCATION_TOP;
-static id ancs, ents, obs, sobs, prxs, cfg, rej, psurfs, pobs, pentry, mods,
-	bds, pops;
+static id ancs, ents, obs, sobs, prxs, cfg, rej, psurfs, ppop_msg, pobs,
+	pentry, mods, bds, pops;
 static struct irec *inerts;
 static struct rt_rec *rts;
 static struct mon_rec *mons;
 static size_t ninerts, nrt, crt, nmons, cmons;
-static dispatch_source_t clk_tmr;
+static dispatch_source_t clk_tmr, mod_sw_tmr;
 static CFRunLoopObserverRef scobs;
+static struct mod_ptmr ph_tmrs[4];
+static struct mak4_weak *mod_sw_wk;
+static int mod_hold;
 static double ptime;
 static struct cc_pad_meta cc_pad;
 static unsigned idepth;
@@ -281,17 +292,41 @@ static CGFloat pright = -1, py_, pht, awid = -1;
 static uint64_t pspc;
 static const char *mst = "off";
 static CFMessagePortRef ctlp;
-static struct {
-	id e[16], m[16];
-	int n, d, wk;
-} trk;
-static const short wsub = 0x4d34;
-static const char pmkey, phkey, wkey, tpkey, bdkey, pankey, pkkey;
+struct st_pop_target {
+	id entry;
+	id menu;
+};
+struct st_pop_replay {
+	id entry;
+	CGPoint pt;
+	unsigned long btn, mods;
+	double ts, captured_at;
+	int pending;
+};
+struct st_replayed {
+	id entry;
+	unsigned long btn;
+	double ts, at;
+	int phase;
+};
+static struct mak4_popup_session st_sess;
+static id st_cur_e, st_cur_m, st_pend_e, st_pend_m, st_closed_e, st_in_e;
+static struct st_pop_replay st_replay;
+static struct st_replayed st_replayed;
+static unsigned long st_in_btn;
+static double st_in_ts, st_in_at;
+static const char rkey, pmkey, phkey, wkey, tpkey, bdkey, pankey, pkkey,
+	popkey;
 
 static void listen(void);
 static void schedlay(void);
 static void setact(id, int);
-static int present(id, id);
+static int present_at(id, id, double);
+#define present(e, p) present_at((e), (p), -1.0)
+static int pubmsg(const char *, id, int);
+static void deliv(id, struct mak4_status_input);
+static int prsc(id, int);
+static void close_mods(void);
 static void unhost(id, int);
 static void retire(void);
 static void (^const retblk)(void) = ^{
@@ -341,15 +376,79 @@ vec_grow(void **p, size_t *cap, size_t n, size_t esz)
 		return 0;
 	return *p = nr, *cap = nc, 1;
 }
-static CGFloat
-popup_edge(const struct entry *d, CGRect scr, int *top_out)
+static id
+sscr(id e)
 {
-	int top = CGRectGetMidY(d->pslot) >= CGRectGetMidY(scr);
-	if (top_out)
-		*top_out = top;
-	return !isnan(d->pedge) ? d->pedge :
-	                          (top ? CGRectGetMinY(d->pslot) :
-	                                 CGRectGetMaxY(d->pslot));
+	id sc = mak4_screen_for_rect(DT(e)->pslot);
+	if (!sc && DT(e)->orig)
+		sc = MID(DT(e)->orig, "screen");
+	return sc ? sc : MC("NSScreen", "mainScreen");
+}
+static struct mak4_popup_anchor
+entry_anchor(id e)
+{
+	struct entry *d = DT(e);
+	CGRect sl = !EMP(d->pslot) ?
+	                    d->pslot :
+	                    (d->orig ? mak4_frame(d->orig) : CGRectZero);
+	CGRect scr = mak4_frame(sscr(e));
+	int top = !EMP(sl) && !EMP(scr) ?
+	                  CGRectGetMidY(sl) >= CGRectGetMidY(scr) :
+	                  ploc == MAK4_PANEL_LOCATION_TOP;
+	double ed = isfinite(d->pedge) ?
+	                    d->pedge :
+	                    (top ? CGRectGetMinY(sl) : CGRectGetMaxY(sl));
+	double sp = popup_spacing_clamp(d->psp);
+	return (struct mak4_popup_anchor){ sl, scr, ed,
+	                                   sp, top, MAK4_POPUP_ALIGN_CENTER };
+}
+static void
+pub_popup_fb(id msg)
+{
+	id d = mak4_ns_utf8(msg);
+	CFStringRef ch = (CFStringRef)CH("org.mak4.panel.host");
+	CFMessagePortRef pt;
+	SInt32 sr = kCFMessagePortTransportError;
+	if (d && ch && (pt = CFMessagePortCreateRemote(NULL, ch)))
+		sr = CFMessagePortSendRequest(pt, 9, (CFDataRef)d, .01, 0,
+		                              NULL, NULL),
+		CFRelease(pt);
+	if (sr != kCFMessagePortSuccess)
+		mak4_dnc_post(CH("org.mak4.panel.popup-state"), msg, 0);
+}
+static void
+send_popup_msg(id msg, int save, int force_fb)
+{
+	if (!msg)
+		return;
+	CFRetain(msg);
+	if ((pubmsg("popup", msg, 1) ||
+	     ((!save || force_fb || !inst) && (pub_popup_fb(msg), 1))) &&
+	    save && ppop_msg == msg)
+		A(&ppop_msg, 0);
+	CFRelease(msg);
+}
+#define flush_popup_state(f) send_popup_msg(ppop_msg, 1, (f))
+static void
+emit_popup_state(uint64_t idv, int open)
+{
+	id bd, msg;
+	if (!inst && open)
+		return;
+	bd = mak4_dict();
+	P(bd, "pid", I(getpid())), P(bd, "kind", STR("tray")),
+		P(bd, "id", U(idv)), P(bd, "open", I(open ? 1 : 0)),
+		P(bd, "port", mak4_remote_own_port());
+	if ((msg = mak4_remote_encode(bd)))
+		A(&ppop_msg, msg), send_popup_msg(msg, 1, !inst);
+}
+static void
+mod_pop_close(id w, int emit)
+{
+	id pid = ASSOC(w, &popkey);
+	if (pid)
+		SASSOC(w, &popkey, nil),
+			emit ? emit_popup_state(mak4_u64v(pid), 0) : (void)0;
 }
 static void
 clear_pentry(id e)
@@ -524,7 +623,7 @@ vmark(id v)
 {
 	id e = v_ent(v);
 	struct entry *d = e ? DT(e) : NULL;
-	if (d && !d->pdr && !d->dirty)
+	if (d && !d->pdr && !rndr && (!d->dirty || d->pbd))
 		d->dirty = YES, schedlay();
 }
 static void
@@ -596,6 +695,7 @@ pop_detach(id pop)
 	id tk = pop ? ASSOC(pop, &pkkey) : nil,
 	   pa = pop ? ASSOC(pop, &pankey) : nil,
 	   en = pop && pops ? MGET(pops, pop) : nil;
+	uint64_t idv = en ? IDV(en) : 0;
 	if (tk)
 		RM_OBS(mak4_nc(), tk), SASSOC(pop, &pkkey, nil);
 	if (pa)
@@ -603,21 +703,42 @@ pop_detach(id pop)
 			SASSOC(pop, &pankey, nil);
 	if (pop && pops)
 		mak4_del(pops, pop);
+	if (en)
+		emit_popup_state(idv, 0);
 	return en;
 }
 static CGRect
 vslot(id rt, CGRect sl, id *an_out)
 {
 	id e = rowner(rt), an = ancs ? MGET(ancs, rt) : 0;
-	struct entry *d = e ? DT(e) : NULL;
-	if (ploc == MAK4_PANEL_LOCATION_BOTTOM && d && !isnan(d->pedge) &&
-	    d->pedge > CGRectGetMaxY(sl))
-		sl.size.height = d->pedge - sl.origin.y;
+	struct mak4_popup_anchor anc;
+	if (e && !EMP(sl) && isfinite(DT(e)->pedge)) {
+		anc = entry_anchor(e);
+		if (!anc.top) {
+			if (anc.edge > CGRectGetMaxY(sl))
+				sl.size.height = anc.edge - sl.origin.y;
+		} else if (anc.edge < CGRectGetMinY(sl)) {
+			sl.size.height += CGRectGetMinY(sl) - anc.edge;
+			sl.origin.y = anc.edge;
+		}
+	}
 	if (an && !EMP(sl) && !CGRectEqualToRect(mak4_frame(an), sl))
 		MV2(an, "setFrame:display:", CGRect, sl, BOOL, NO);
 	if (an_out)
 		*an_out = an;
 	return sl;
+}
+static void
+close_pops(id skip)
+{
+	id ks, p;
+	unsigned long i, n;
+	if (!pops)
+		return;
+	ks = MKEYS(pops);
+	for (i = 0, n = CNT(ks); i < n; i++)
+		if ((p = AT(ks, i)) != skip)
+			MV1(p, "performClose:", id, nil);
 }
 static void
 v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
@@ -627,15 +748,22 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 		{ (IMP)v_no, "canBecomeKeyWindow" },
 		{ (IMP)v_agone, "dealloc" },
 	};
-	id rt, an = 0, e, tok;
+	id rt, an = 0, e = 0, tok, pvc, pv, pw;
 	struct entry *d;
-	CGRect sl;
+	CGRect sl, wf;
+	struct mak4_popup_anchor anc;
+	struct PopupMargin zm = { 0, 0, 0, 0 };
+	CGPoint pt;
+	int bot;
 	mak4_status_compact_cancel();
 	if (!(e = v_ent(v)))
 		goto orig;
 	d = DT(e), rt = d->root, sl = dslot(e);
 	if (EMP(sl))
 		return;
+	if (mak4_popup_session_active(&st_sess))
+		mak4_popup_session_cancel(&st_sess, 1);
+	close_pops(s), close_mods();
 	sl = vslot(rt, sl, &an);
 	if (!an) {
 		if (!mk_cls(&a_cls, "NSWindow", "MAK4StatusAnchor", 0, asp, 3,
@@ -659,6 +787,7 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 		if (!pops)
 			A(&pops, WM);
 		mak4_set(pops, s, e);
+		emit_popup_state(IDV(e), 1);
 		if ((tok = mak4_addobs(
 			     mak4_nc(), NSPopoverDidCloseNotification, s, 0,
 			     ^(id n) {
@@ -677,14 +806,22 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 			SASSOC(s, &pkkey, tok), ++nobs;
 	}
 	r = MSG2(CGRect, v, "convertRect:toView:", CGRect, r, id, rt);
-	if (ploc == MAK4_PANEL_LOCATION_BOTTOM)
-		r.origin.y = 0, r.size.height = sl.size.height;
+	r.origin.y = 0, r.size.height = sl.size.height;
 	v = MID(an, "contentView");
 orig:
-	if (ploc == MAK4_PANEL_LOCATION_BOTTOM && edge == 1)
+	bot = e ? !entry_anchor(e).top : ploc == MAK4_PANEL_LOCATION_BOTTOM;
+	if (bot && edge == 1)
 		edge = 3;
 	((void (*)(id, SEL, CGRect, id, unsigned long))sths[SH_POP].original)(
 		s, c, r, v, edge);
+	if (e && (pvc = MID(s, "contentViewController")) &&
+	    (pv = MID(pvc, "view")) && (pw = MID(pv, "window")) && pw != an &&
+	    !EMP((wf = mak4_frame(pw)))) {
+		anc = entry_anchor(e),
+		pt = mak4_popup_place(&anc, wf.size, zm);
+		if (isfinite(pt.x) && isfinite(pt.y))
+			MV1(pw, FTL, CGPoint, pt);
+	}
 }
 static BOOL
 v_mpop(id s, SEL c, id it, CGPoint pt, id v)
@@ -740,17 +877,26 @@ inband(CGPoint pt)
 {
 	id ls = mak4_screens();
 	unsigned long i, n;
+	double bh = pht > 0.0 ?
+	                    pht :
+	                    (st_cur_e && !EMP(DT(st_cur_e)->pslot) ?
+	                             DT(st_cur_e)->pslot.size.height :
+	                             (cfg ? (double)mak4_surface_config(cfg)
+	                                              .thickness :
+	                                    0.0));
+	int bot = st_cur_e && !EMP(DT(st_cur_e)->pslot) ?
+	                  !entry_anchor(st_cur_e).top :
+	                  ploc == MAK4_PANEL_LOCATION_BOTTOM;
 	for (i = 0, n = CNT(ls); i < n; i++) {
 		id scr = AT(ls, i);
 		CGRect f = mak4_frame(scr);
 		if (CGRectContainsPoint(f, pt)) {
 			int flt = pflt && !mak4_native_fullscreen(
 						  mak4_screen_display(scr));
-			double b = pht +
+			double b = bh +
 			           (flt ? 2 * MAK4_PANEL_FLOATING_GAP : 0) + 1;
-			return ploc == MAK4_PANEL_LOCATION_BOTTOM ?
-			               pt.y <= CGRectGetMinY(f) + b :
-			               pt.y >= CGRectGetMaxY(f) - b;
+			return bot ? pt.y <= CGRectGetMinY(f) + b :
+			             pt.y >= CGRectGetMaxY(f) - b;
 		}
 	}
 	return 0;
@@ -772,86 +918,287 @@ evpt(id ev)
 	}
 	return MLOC();
 }
-static int
-tdown(id ow, id ev)
-{
-	return (void)ow, trk.d && trk.n && inband(evpt(ev)) ?
-	                         (mak4_native_events_cancel(trk.m[0]), 1) :
-	                         0;
-}
-static int
-tpass(id a, id b)
-{
-	return (void)a, (void)b, 0;
-}
-static id
-sscr(id e)
-{
-	id sc = mak4_screen_for_rect(DT(e)->pslot);
-	if (!sc && DT(e)->orig)
-		sc = MID(DT(e)->orig, "screen");
-	return sc ? sc : MC("NSScreen", "mainScreen");
-}
-struct pctx {
-	id e;
-	int hk, ent;
-};
 static void
-pdone(struct pctx *p)
+dgl_cleanup(int *en)
 {
-	struct entry *d = DT(p->e);
-	id pop;
-	if (p->hk)
-		mak4_native_events_remove();
-	d->open = NO, d->hov = CGRectContainsPoint(d->pslot, MLOC()),
-	setact(p->e, d->hov);
-	if (trk.n)
-		pop = trk.e[--trk.n], A(&trk.m[trk.n], 0), trk.e[trk.n] = 0,
-		mak4_rel(pop);
-	while (trk.d == 1 && trk.wk) {
-		id oth = mak4_arr(), ev;
-		unsigned long i;
-		trk.wk = 0;
-		while ((ev = MSG4(id, NSApp,
-		                  "nextEventMatchingMask:untilDate:inMode:"
-		                  "dequeue:",
-		                  unsigned long long, MASK(APD), id, 0, id,
-		                  (id)kCFRunLoopDefaultMode, BOOL, YES)))
-			if (MSG(short, ev, "subtype") != wsub ||
-			    ML(ev, "data1") != (long)&trk)
-				mak4_add(oth, ev);
-		for (i = CNT(oth); i > 0; i--)
-			MV2(NSApp, "postEvent:atStart:", id, AT(oth, i - 1),
-			    BOOL, YES);
-	}
-	--trk.d, CFRelease(p->e);
-	if (p->ent)
+	if (*en)
 		DGL();
 }
-static int
-present(id e, id pop)
+static void
+st_sess_present(const void *target, void *ctx)
 {
-	static const struct Mak4NativeEventCalls cs = { tpass, tpass, 0, 0,
-	                                                tdown };
+	const struct st_pop_target *t = target;
+	struct mak4_popup_anchor anc;
+	if ((void)ctx, t && t->entry && t->menu && mak4_has(ents, t->entry) &&
+	                       DT(t->entry)->rast)
+		anc = entry_anchor(t->entry),
+		mak4_popup_menu_present_anchored(t->menu, &anc);
+}
+static id
+st_sess_menu(const void *target, void *ctx)
+{
+	return (void)ctx,
+	       target ? ((const struct st_pop_target *)target)->menu : 0;
+}
+static int
+st_sess_owns(id m, void *ctx)
+{
+	for ((void)ctx; m && st_cur_m; m = MID(m, "supermenu"))
+		if (m == st_cur_m)
+			return 1;
+	return 0;
+}
+static unsigned long
+input_btn(unsigned long t, long b)
+{
+	return t == LD || t == LU || t == LGR ? 0UL :
+	       t == RD || t == RU || t == RGR ? 1UL :
+	       b > 0                          ? (unsigned long)b :
+	                                        0UL;
+}
+static unsigned long
+btn_ev_type(unsigned long btn, int up)
+{
+	return btn == 0UL ? (up ? LU : LD) :
+	       btn == 1UL ? (up ? RU : RD) :
+	                    (up ? OU : OD);
+}
+static void
+clear_st_replay(void)
+{
+	A(&st_replay.entry, 0), memset(&st_replay, 0, sizeof(st_replay));
+}
+static void
+clear_st_replayed(void)
+{
+	objc_storeWeak(&st_replayed.entry, 0);
+	memset(&st_replayed, 0, sizeof(st_replayed));
+}
+static void
+replay_unwind(int *ok)
+{
+	if (!*ok)
+		clear_st_replay();
+}
+static void
+capture_st_replay(id e, CGPoint pt, unsigned long btn, unsigned long mods,
+                  double ts)
+{
+	struct entry *d;
+	clear_st_replay();
+	if (!e || !((d = DT(e))->scene ||
+	            (d->rast && (!d->btn || MB(d->btn, "isEnabled")))))
+		return;
+	A(&st_replay.entry, e);
+	st_replay = (struct st_pop_replay){ st_replay.entry, pt, btn, mods, ts,
+	                                    mak4_uptime(),   1 };
+}
+static int
+st_replay_dup(id e, const struct mak4_status_input *in)
+{
+	double now;
+	int dn, ht;
+	if (!e || !in || !(MASK(in->type) & M_CLK) || !st_replayed.phase)
+		return 0;
+	now = mak4_uptime();
+	if (st_replayed.at <= 0.0 || now - st_replayed.at > 2.0)
+		return clear_st_replayed(), 0;
+	if (mak4_ar(objc_loadWeakRetained(&st_replayed.entry)) != e)
+		return 0;
+	dn = (MASK(in->type) & M_DN) != 0;
+	if (input_btn(in->type, in->button) != st_replayed.btn)
+		return dn ? (clear_st_replayed(), 0) : 0;
+	ht = in->time > 0.0 && st_replayed.ts > 0.0;
+	if (dn)
+		return st_replayed.phase == 1 &&
+		                       (ht ? fabs(in->time - st_replayed.ts) <
+		                                        0.005 :
+		                             now - st_replayed.at < 0.25) ?
+		               (st_replayed.phase = 2, 1) :
+		               (clear_st_replayed(), 0);
+	return (ht ? in->time >= st_replayed.ts - 0.005 &&
+	                        in->time <= st_replayed.ts + 0.5 :
+	             now - st_replayed.at < 0.5) ?
+	               (clear_st_replayed(), 1) :
+	               0;
+}
+static void
+dispatch_st_replay(void)
+{
+	struct st_pop_replay r;
+	unsigned long ig;
+	if (!st_replay.pending)
+		return;
+	r = st_replay, memset(&st_replay, 0, sizeof(st_replay)), ig = gen,
+	DGE();
+	dispatch_async(MQ, ^{
+	  id e = r.entry;
+	  struct entry *d;
+	  double now = mak4_uptime();
+	  int handled = e && mak4_ar(objc_loadWeakRetained(&st_in_e)) == e &&
+		        st_in_btn == r.btn && st_in_at >= r.captured_at &&
+		        (r.ts <= 0.0 || st_in_ts <= 0.0 ||
+		         fabs(st_in_ts - r.ts) < 0.005);
+	  if (!handled && inst && ig == gen &&
+	      !mak4_popup_session_active(&st_sess) && e && mak4_has(ents, e) &&
+	      (d = DT(e))->svis && r.captured_at > 0.0 &&
+	      now - r.captured_at < 1.0) {
+		  objc_storeWeak(&st_replayed.entry, e);
+		  st_replayed.btn = r.btn, st_replayed.ts = r.ts,
+		  st_replayed.at = now, st_replayed.phase = 1;
+		  if (d->scene) {
+			  prsc(e, r.btn == 1UL);
+		  } else if (d->rast) {
+			  struct mak4_status_input in = {
+				  .identity = IDV(e),
+				  .type = btn_ev_type(r.btn, 0),
+				  .point = CGPointMake(
+					  r.pt.x - d->pslot.origin.x,
+					  r.pt.y - d->pslot.origin.y),
+				  .time = now,
+				  .clicks = 1,
+				  .button = (long)r.btn,
+				  .flags = r.mods,
+				  .hasflags = 1,
+			  };
+			  deliv(e, in);
+			  if (inst && ig == gen &&
+			      !mak4_popup_session_active(&st_sess) &&
+			      mak4_popup_session_closed_at(&st_sess) < now &&
+			      mak4_has(ents, e) && (d = DT(e))->svis &&
+			      !d->open)
+				  in.type = btn_ev_type(r.btn, 1),
+				  in.time = mak4_uptime(), deliv(e, in);
+		  }
+	  }
+	  mak4_rel(e), DGL();
+	});
+}
+static int
+st_sess_hit(CGPoint pt, int down, unsigned long btn, double ts, void *next_out,
+            void *ctx)
+{
+	unsigned long i, n, mods;
+	double opened;
+	(void)ctx;
+	if (down <= 0)
+		return MAK4_POPUP_HIT_PASS;
+	opened = mak4_popup_session_opened_at(&st_sess);
+	if (ts > 0.0 && ts < opened && opened - ts < 2.0)
+		return MAK4_POPUP_HIT_CONSUME;
+	mods = MSG(unsigned long, NS_EV, "modifierFlags");
+	for (i = 0, n = CNT(ents); i < n; i++) {
+		id oe = AT(ents, i), om;
+		struct entry *od = DT(oe);
+		if (!od->svis || !CGRectContainsPoint(od->pslot, pt))
+			continue;
+		if (oe == st_cur_e)
+			return clear_st_replay(), MAK4_POPUP_HIT_CANCEL;
+		if ((btn == 0UL || btn == 1UL) && od->rast &&
+		    (!od->btn || MB(od->btn, "isEnabled")) &&
+		    (om = MID(ITEM(oe), "menu"))) {
+			struct st_pop_target *nx = next_out;
+			clear_st_replay(), A(&st_pend_e, oe),
+				A(&st_pend_m, om);
+			*nx = (struct st_pop_target){ oe, om };
+			return MAK4_POPUP_HIT_SWITCH;
+		}
+		capture_st_replay(oe, pt, btn, mods, ts);
+		return MAK4_POPUP_HIT_CANCEL;
+	}
+	clear_st_replay();
+	return inband(pt) ? MAK4_POPUP_HIT_CANCEL_REPOST : MAK4_POPUP_HIT_PASS;
+}
+static void
+st_sess_state(int open, const void *target, void *ctx)
+{
+	const struct st_pop_target *t = target;
+	id e = t ? t->entry : 0;
+	uint64_t idv = e ? IDV(e) : 0;
+	struct entry *d;
+	(void)ctx;
+	if (open) {
+		A(&st_cur_e, e), A(&st_cur_m, t ? t->menu : 0),
+			A(&st_pend_e, 0), A(&st_pend_m, 0);
+		if (e && mak4_has(ents, e))
+			DT(e)->open = YES, setact(e, 1),
+			emit_popup_state(idv, 1);
+		return;
+	}
+	if (e)
+		objc_storeWeak(&st_closed_e, e);
+	if (e && mak4_has(ents, e))
+		d = DT(e), d->open = d->popc > 0,
+		d->hov = d->svis && CGRectContainsPoint(d->pslot, MLOC()),
+		setact(e, d->open || d->hov);
+	A(&st_cur_e, 0), A(&st_cur_m, 0);
+	if (!mak4_popup_session_active(&st_sess)) {
+		A(&st_pend_e, 0), A(&st_pend_m, 0);
+		if (e)
+			emit_popup_state(idv, 0);
+	}
+}
+static void
+st_sess_repost(CGPoint pt, unsigned long btn, unsigned long mods, double ts,
+               void *ctx)
+{
+	id bd, msg;
+	(void)ctx;
+	if (!inst)
+		return;
+	bd = mak4_dict();
+	P(bd, "pid", I(getpid())), P(bd, "kind", STR("click")),
+		P(bd, "from", STR("tray")), P(bd, "x", N(pt.x)),
+		P(bd, "y", N(pt.y)), P(bd, "btn", U(btn)),
+		P(bd, "mods", U(mods)), P(bd, "ts", N(ts));
+	if ((msg = mak4_remote_encode(bd)))
+		send_popup_msg(msg, 0, 1);
+}
+static const struct mak4_popup_session_ops st_sess_ops = {
+	st_sess_present, st_sess_menu, st_sess_hit,   NULL,
+	st_sess_state,   st_sess_owns, st_sess_repost
+};
+static int
+present_at(id e, id pop, double ts)
+{
 	struct entry *d = DT(e);
 	id m = pop ? pop : MID(ITEM(e), "menu");
-	CGRect bar = d->pslot, scr;
-	CGFloat ed;
-	int top;
-	if (!m || !d->rast || trk.n >= 16)
+	struct st_pop_target tgt;
+	double t0;
+	if (!m || !d->rast)
 		return 0;
-	mak4_status_compact_cancel();
-	scr = mak4_frame(sscr(e)), ed = popup_edge(d, scr, &top);
-	++trk.d, trk.e[trk.n] = (id)CFRetain(e), trk.m[trk.n] = 0;
-	A(&trk.m[trk.n++], m), d->open = YES, setact(e, 1);
-	{
-		struct pctx p
-			__attribute__((cleanup(pdone))) = { (id)CFRetain(e), 0,
-			                                    1 };
-		DGE(), p.hk = trk.d == 1 && mak4_native_events_install(&cs);
-		mak4_popup_menu_present(m, CGRectGetMinX(bar), ed, top);
+	if (mak4_popup_session_active(&st_sess)) {
+		t0 = mak4_popup_session_opened_at(&st_sess);
+		if (ts > 0.0 && ts < t0 && t0 - ts < 2.0)
+			return 1;
+		clear_st_replay();
+		if (st_cur_e == e && st_cur_m == m && !st_sess.has_pend)
+			return mak4_popup_session_cancel(&st_sess, 1), 1;
+		A(&st_pend_e, e), A(&st_pend_m, m);
+		tgt = (struct st_pop_target){ e, m };
+		return mak4_popup_session_open(&st_sess, &tgt), 1;
 	}
-	return 1;
+	t0 = mak4_popup_session_closed_at(&st_sess);
+	if (ts > 0.0 && ts <= t0 && t0 - ts < 2.0 &&
+	    mak4_ar(objc_loadWeakRetained(&st_closed_e)) == e)
+		return 1;
+	clear_st_replay(), close_pops(0), close_mods(),
+		mak4_status_compact_cancel();
+	if (!st_sess.ops)
+		mak4_popup_session_init(&st_sess, &st_sess_ops, sizeof(tgt),
+		                        NULL);
+	{
+		id he __attribute__((cleanup(mak4_releasing))) =
+			(id)CFRetain(e);
+		id hm __attribute__((cleanup(mak4_releasing))) =
+			(id)CFRetain(m);
+		int dg __attribute__((cleanup(dgl_cleanup))) = 1;
+		int ok __attribute__((cleanup(replay_unwind))) = 0;
+		(void)he, (void)hm, (void)dg, DGE();
+		tgt = (struct st_pop_target){ e, m };
+		mak4_popup_session_open(&st_sess, &tgt), ok = 1;
+	}
+	return dispatch_st_replay(), 1;
 }
 static Class
 pbase(id o)
@@ -1203,20 +1550,207 @@ mod_watch_content(id w, int settled)
 		wtok ? (mak4_add(a, wtok), ++nobs) : 0, SASSOC(w, &wkey, a);
 }
 static void
-mod_clear_hold(id w)
+mod_unhold_alpha(id w)
 {
 	id ah = w ? ASSOC(w, &phkey) : nil;
 	double a;
+	if (w)
+		SASSOC(w, &rkey, nil);
 	if (ah)
 		a = mak4_double(ah),
 		MV1(w, "setAlphaValue:", double, a > 0 ? a : 1),
 		SASSOC(w, &phkey, nil);
 }
 static void
+mod_cancel_hold_tmr(id w)
+{
+	int i;
+	for (i = 0; i < 4; i++) {
+		id cur;
+		dispatch_source_t t;
+		if (!ph_tmrs[i].tmr)
+			continue;
+		cur = mak4_weak_load(ph_tmrs[i].wk);
+		if (!w || !cur || cur == w) {
+			t = ph_tmrs[i].tmr;
+			ph_tmrs[i].tmr = NULL, ph_tmrs[i].wk = NULL;
+			dispatch_source_cancel(t), dispatch_release(t);
+			if (!w && cur)
+				mod_unhold_alpha(cur);
+		}
+		mak4_rel(cur);
+	}
+}
+static void
+mod_clear_hold(id w)
+{
+	mod_cancel_hold_tmr(w), mod_unhold_alpha(w);
+}
+static void
 mod_reset(id w)
 {
 	mod_sync_top_pad(w, 1), mod_clear_hold(w), mod_clear_watch(w);
-	SASSOC(w, &pmkey, nil);
+	SASSOC(w, &pmkey, nil), SASSOC(w, &popkey, nil);
+}
+static void
+mod_sw_close_win(id w, int do_ord, int compact)
+{
+	id me;
+	IMP nx;
+	if (!w)
+		return;
+	me = mods ? MGET(mods, w) : nil, mod_pop_close(w, compact);
+	if (do_ord && MB(w, "isVisible"))
+		modhk[MH_ORD].hooked &&
+				(nx = MH(MH_ORD,
+				         S("orderWindow:relativeTo:"))) ?
+			((void (*)(id, SEL, long, long))nx)(
+				w, S("orderWindow:relativeTo:"), 0, 0) :
+			MV1(w, "orderOut:", id, nil);
+	if (mods)
+		mak4_del(mods, w);
+	expopen(me, NO), clear_pentry(me), mod_reset(w);
+	if (do_ord && compact && inst)
+		mak4_status_compact_memory(1);
+}
+static void
+mod_sw_flush(id skip_win)
+{
+	id hw = mak4_weak_load(mod_sw_wk);
+	dispatch_source_t t = mod_sw_tmr;
+	mod_hold = 0;
+	if (t)
+		mod_sw_tmr = NULL, dispatch_source_cancel(t),
+		dispatch_release(t);
+	mak4_weak_release(mod_sw_wk), mod_sw_wk = NULL;
+	if (hw) {
+		if (hw != skip_win)
+			mod_sw_close_win(hw, 1, skip_win == nil);
+		CFRelease(hw);
+	}
+}
+static void
+close_mods(void)
+{
+	id ks = mods ? MKEYS(mods) : nil, w;
+	unsigned long i, n;
+	mod_sw_flush(nil);
+	for (i = 0, n = CNT(ks); i < n; i++)
+		if (MB((w = AT(ks, i)), "isVisible"))
+			MV1(w, "orderOut:", id, nil);
+}
+static int
+mod_sw_arm(id e)
+{
+	id ks, w, me, hw;
+	unsigned long i, n;
+	int vis_other = 0;
+	dispatch_source_t t;
+	if (!inst || !mods || !e)
+		return 0;
+	hw = mak4_weak_load(mod_sw_wk);
+	if (hw && MGET(mods, hw) == e)
+		return CFRelease(hw), mod_sw_flush(nil), 0;
+	mak4_rel(hw);
+	for (ks = MKEYS(mods), i = 0, n = CNT(ks); i < n && !vis_other; i++)
+		w = AT(ks, i), me = MGET(mods, w),
+		vis_other = MB(w, "isVisible") && !ASSOC(w, &phkey) && me &&
+		            me != e;
+	if (!vis_other)
+		return 0;
+	mod_hold = 1;
+	if (!mod_sw_tmr && (t = dispatch_source_create(
+				    DISPATCH_SOURCE_TYPE_TIMER, 0, 0, MQ))) {
+		DGE();
+		dispatch_source_set_cancel_handler(t, ^{
+		  DGL();
+		});
+		dispatch_source_set_event_handler(t, ^{
+		  mod_sw_flush(nil);
+		});
+		mod_sw_tmr = t, dispatch_resume(t);
+	}
+	if (mod_sw_tmr)
+		dispatch_source_set_timer(mod_sw_tmr,
+		                          dispatch_time(DISPATCH_TIME_NOW,
+		                                        150LL * NSEC_PER_MSEC),
+		                          DISPATCH_TIME_FOREVER,
+		                          15LL * NSEC_PER_MSEC);
+	return 1;
+}
+static void
+mod_finish_hold(id s)
+{
+	mod_clear_hold(s);
+	if (mod_hold)
+		mod_sw_flush(s);
+	mak4_tx_commit(), MV(CLS("CATransaction"), "flush");
+}
+static void
+mod_arm_hold_tmr(id w)
+{
+	int i, slot = -1;
+	struct mak4_weak *wk;
+	dispatch_source_t t;
+	if (!w)
+		return;
+	mod_cancel_hold_tmr(w);
+	for (i = 0; i < 4 && slot < 0; i++)
+		if (!ph_tmrs[i].tmr)
+			slot = i;
+	if (slot < 0 || !(wk = mak4_weak_new(w)))
+		return;
+	if (!(t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+	                                 MQ)))
+		return mak4_weak_release(wk);
+	DGE();
+	dispatch_source_set_cancel_handler(t, ^{
+	  mak4_weak_release(wk), DGL();
+	});
+	dispatch_source_set_event_handler(t, ^{
+	  id lt = mak4_weak_load(wk);
+	  int j;
+	  for (j = 0; j < 4; j++)
+		  if (ph_tmrs[j].wk == wk) {
+			  dispatch_source_t s = ph_tmrs[j].tmr;
+			  ph_tmrs[j].tmr = NULL, ph_tmrs[j].wk = NULL;
+			  dispatch_source_cancel(s), dispatch_release(s);
+			  break;
+		  }
+	  if (lt) {
+		  if (ASSOC(lt, &phkey))
+			  mak4_tx_begin(),
+				  inst ? MV1(lt, FTL, CGPoint,
+				             RTL(mak4_frame(lt))) :
+					 (void)0,
+				  mod_finish_hold(lt);
+		  CFRelease(lt);
+	  }
+	});
+	ph_tmrs[slot].wk = wk, ph_tmrs[slot].tmr = t;
+	dispatch_source_set_timer(
+		t, dispatch_time(DISPATCH_TIME_NOW, 50LL * NSEC_PER_MSEC),
+		DISPATCH_TIME_FOREVER, 5LL * NSEC_PER_MSEC);
+	dispatch_resume(t);
+}
+static void
+mod_sched_retry(id w)
+{
+	struct mod_retry *r;
+	id lt;
+	if (!inst || !w || !ASSOC(w, &phkey) ||
+	    !(r = POD(w, &rkey, struct mod_retry, 1)) || r->armed ||
+	    r->tries >= 4)
+		return;
+	r->tries++, r->armed = 1, lt = (id)CFRetain(w), DGE();
+	dispatch_async(MQ, ^{
+	  struct mod_retry *rr = POD(lt, &rkey, struct mod_retry, 0);
+	  if (rr)
+		  rr->armed = 0;
+	  if (inst && rr && ASSOC(lt, &phkey) && MB(lt, "isVisible"))
+		  MV1(lt, FTL, CGPoint, RTL(mak4_frame(lt)));
+	  CFRelease(lt), DGL();
+	});
 }
 static int
 mod_unsettled(struct PopupMargin m, CGSize sz, double extra_top)
@@ -1234,14 +1768,18 @@ static CGPoint
 bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 {
 	id pr = pget(), kn, rm, rw, e, inf;
-	CGRect nat, scr, wf;
+	CGRect nat, wf;
+	CGSize pre_sz, psz;
+	struct mak4_popup_anchor anc;
 	struct PopupMargin m, cm;
 	struct mod_top_pad *tp;
 	struct mod_margin *mm;
-	CGFloat ed, lo, hi;
+	CGFloat lo, hi;
 	double etop;
-	int laid, top, settled = 1, uns, hm;
+	int laid, top, settled = 1, uns, hm, resizing;
 	struct entry *d;
+	pre_sz = mak4_frame(w).size;
+	resizing = !CGSizeEqualToSize(sz, pre_sz);
 	mod_sync_top_pad(w, 0), mod_in++;
 	if (setp)
 		*setp = 1;
@@ -1284,40 +1822,55 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 		return mod_in--, pt;
 	}
 place:
-	d = DT(e), scr = mak4_frame(sscr(e)), m = mak4_popup_content(w, &laid);
+	d = DT(e), anc = entry_anchor(e), top = anc.top;
+	m = mak4_popup_content(w, &laid);
 	tp = POD(w, &tpkey, struct mod_top_pad, 0);
 	etop = tp && tp->active ? tp->extra_top : 0.0;
-	ed = popup_edge(d, scr, &top);
-	wf = mak4_frame(w), uns = !laid || mod_unsettled(m, sz, etop);
+	wf = mak4_frame(w), psz = resizing ? sz : wf.size;
+	uns = !laid || mod_unsettled(m, wf.size, etop);
 	mm = POD(w, &pmkey, struct mod_margin, 0);
 	hm = mm && mm->tag == (uintptr_t)e ? (cm = mm->m, 1) :
-	     d->has_mod_m && CGSizeEqualToSize(sz, d->mod_msz) ?
+	     d->has_mod_m && CGSizeEqualToSize(psz, d->mod_msz) ?
 	                                     (cm = d->mod_m, 1) :
 	                                     0;
-	if (uns && MB(w, "isVisible") && hm) {
-		if (CGSizeEqualToSize(sz, wf.size))
-			return mod_in--, RTL(wf);
-		m = cm;
-	}
-	if (!uns) {
-		if ((mm = POD(w, &pmkey, struct mod_margin, 1)))
-			*mm = (struct mod_margin){ m, (uintptr_t)e };
-		d->mod_m = m, d->mod_msz = sz, d->has_mod_m = 1;
-	} else {
+	if (resizing) {
 		settled = 0;
+		if (d->has_mod_m && CGSizeEqualToSize(sz, d->mod_msz))
+			m = d->mod_m;
+		else if (uns && hm)
+			m = cm;
+		mod_watch_content(w, 0);
+	} else {
+		if (uns && MB(w, "isVisible") && hm)
+			return mod_in--, RTL(wf);
+		if (!uns) {
+			if ((mm = POD(w, &pmkey, struct mod_margin, 1)))
+				*mm = (struct mod_margin){ m, (uintptr_t)e };
+			d->mod_m = m, d->mod_msz = wf.size, d->has_mod_m = 1;
+			SASSOC(w, &rkey, nil);
+		} else {
+			settled = 0;
+			if (hm)
+				m = cm;
+		}
+		top &&settled ? mod_clear_watch(w) :
+				mod_watch_content(w, settled);
+	}
+	if (!settled) {
 		if (setp)
 			*setp = 0;
-		if (hm)
-			m = cm;
+		if (ASSOC(w, &phkey))
+			mod_sched_retry(w);
 	}
-	top &&settled ? mod_clear_watch(w) : mod_watch_content(w, settled);
-	return mod_in--, popup_place(d->pslot, ed, scr, sz, m, d->psp);
+	return mod_in--, mak4_popup_place(&anc, psz, m);
 }
 static CGRect
-mod_reframe(id s, CGRect f)
+mod_reframe(id s, CGRect f, int *held_out)
 {
 	int fr, settled = 1;
 	CGPoint np;
+	if (held_out)
+		*held_out = 0;
 	if (!inst || !mods || mod_in)
 		return f;
 	fr = !MGET(mods, s);
@@ -1325,31 +1878,62 @@ mod_reframe(id s, CGRect f)
 		np = bmod(s, RTL(f), f.size, fr, &settled);
 		if (MGET(mods, s))
 			f.origin = CGPointMake(np.x, np.y - f.size.height);
+		if (held_out && settled && ASSOC(s, &phkey) != nil)
+			*held_out = 1;
 	}
 	return f;
 }
 static void
+mod_set_frame(id s, SEL c, CGRect f, BOOL disp, BOOL anm, int with_anm)
+{
+	int held = 0,
+	    resizing = !CGSizeEqualToSize(f.size, mak4_frame(s).size), tx;
+	f = mod_reframe(s, f, &held);
+	tx = held || (resizing && inst && mods && !mod_in && MGET(mods, s));
+	if (tx)
+		mak4_tx_begin();
+	mod_in++;
+	if (with_anm)
+		((void (*)(id, SEL, CGRect, BOOL, BOOL))MH(MH_ANM, c))(
+			s, c, f, disp, (held || ASSOC(s, &phkey)) ? NO : anm);
+	else
+		((void (*)(id, SEL, CGRect, BOOL))MH(MH_FRM, c))(s, c, f,
+		                                                 disp);
+	mod_in--;
+	if (held)
+		mod_finish_hold(s);
+	else {
+		if (inst && mods && !mod_in &&
+		    (resizing ? MGET(mods, s) != nil :
+		                ASSOC(s, &phkey) && MB(s, "isVisible")))
+			MV1(s, FTL, CGPoint, RTL(mak4_frame(s)));
+		if (tx)
+			mak4_tx_commit();
+	}
+}
+static void
 modfrm(id s, SEL c, CGRect f, BOOL disp)
 {
-	f = mod_reframe(s, f), mod_in++;
-	((void (*)(id, SEL, CGRect, BOOL))MH(MH_FRM, c))(s, c, f, disp);
-	mod_in--;
+	mod_set_frame(s, c, f, disp, NO, 0);
 }
 static void
 modanm(id s, SEL c, CGRect f, BOOL disp, BOOL anm)
 {
-	f = mod_reframe(s, f), mod_in++;
-	((void (*)(id, SEL, CGRect, BOOL, BOOL))MH(MH_ANM, c))(s, c, f, disp,
-	                                                       anm);
-	mod_in--;
+	mod_set_frame(s, c, f, disp, anm, 1);
 }
 static void
 modorg(id s, SEL c, CGPoint o)
 {
 	CGRect f = mak4_frame(s);
-	f.origin = o, f = mod_reframe(s, f), mod_in++;
+	int held = 0;
+	f.origin = o, f = mod_reframe(s, f, &held);
+	if (held)
+		mak4_tx_begin();
+	mod_in++;
 	((void (*)(id, SEL, CGPoint))MH(MH_ORG, c))(s, c, f.origin);
 	mod_in--;
+	if (held)
+		mod_finish_hold(s);
 }
 static void
 modtl(id s, SEL c, CGPoint pt)
@@ -1361,6 +1945,7 @@ modtl(id s, SEL c, CGPoint pt)
 	int fr = inst && mods && !kn, settled = 1, held = 0;
 	if (inst && mods && !mod_in) {
 		pt = bmod(s, pt, wf.size, fr, &settled);
+		cur = RTL(mak4_frame(s));
 		held = settled && ASSOC(s, &phkey) != nil;
 		if (kn && settled && !held && MB(s, "isVisible") &&
 		    fabs(pt.x - cur.x) < 0.5 && fabs(pt.y - cur.y) < 0.5)
@@ -1370,29 +1955,49 @@ modtl(id s, SEL c, CGPoint pt)
 		mak4_tx_begin();
 	mod_in++, ((void (*)(id, SEL, CGPoint))nx)(s, c, pt), mod_in--;
 	if (held)
-		mod_clear_hold(s), mak4_tx_commit(),
-			MV(CLS("CATransaction"), "flush");
+		mod_finish_hold(s);
 }
 static void
 modord(id s, SEL c, long place, long other)
 {
 	IMP nx = MH(MH_ORD, c), fimp;
-	int settled = 1, fr;
+	int settled = 1, fr, reused;
 	CGRect f;
 	CGPoint cur, np;
 	double a;
-	id me;
+	id me, pr, hw;
 	if (!inst || !mods)
 		return ((void (*)(id, SEL, long, long))nx)(s, c, place, other);
 	if (place == 0) {
+		if (mod_hold && MB(s, "isVisible") && !ASSOC(s, &phkey)) {
+			hw = mak4_weak_load(mod_sw_wk);
+			if (hw != s) {
+				if (hw)
+					mod_sw_close_win(hw, 1, 0);
+				mak4_weak_release(mod_sw_wk);
+				mod_sw_wk = mak4_weak_new(s);
+			}
+			mak4_rel(hw);
+			return;
+		}
 		me = MGET(mods, s);
 		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
+		mod_pop_close(s, 1);
+		mak4_del(mods, s);
 		expopen(me, NO), clear_pentry(me), mod_reset(s);
 		return mak4_status_compact_memory(1);
 	}
 	mak4_status_compact_cancel();
+	hw = mak4_weak_load(mod_sw_wk);
+	reused = hw && hw == s;
+	mak4_rel(hw);
+	if (reused || ((me = MGET(mods, s)) && (pr = pget()) && pr != me &&
+	               DT(pr)->scene && DT(pr)->svis))
+		reused = 1, mod_sw_flush(s), mod_sw_close_win(s, 0, 0);
 	fr = !MGET(mods, s);
-	if ((!fr || pget()) && !MB(s, "isVisible")) {
+	if ((!fr || pget()) && (reused || !MB(s, "isVisible"))) {
+		mod_in++, mod_sync_top_pad(s, 0), MV(s, "layoutIfNeeded"),
+			mod_in--;
 		f = mak4_frame(s), cur = RTL(f);
 		np = bmod(s, cur, f.size, fr, &settled);
 		if (!CGPointEqualToPoint(np, cur) &&
@@ -1404,11 +2009,25 @@ modord(id s, SEL c, long place, long other)
 		if (!settled && !ASSOC(s, &phkey))
 			a = MD(s, "alphaValue"),
 			SASSOC(s, &phkey, N(a > 0.0 ? a : 1.0)),
-			MV1(s, "setAlphaValue:", double, 0.0);
+			MV1(s, "setAlphaValue:", double, 0.0),
+			mod_arm_hold_tmr(s), mod_sched_retry(s);
 	}
-	((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-	if (MB(s, "isVisible"))
-		expopen(MGET(mods, s), YES);
+	if (mod_hold && !ASSOC(s, &phkey)) {
+		mak4_tx_begin();
+		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
+		mod_sw_flush(s);
+		mak4_tx_commit(), MV(CLS("CATransaction"), "flush");
+	} else {
+		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
+	}
+	if (MB(s, "isVisible")) {
+		me = MGET(mods, s);
+		expopen(me, YES);
+		if (me && !ASSOC(s, &popkey)) {
+			SASSOC(s, &popkey, U(IDV(me)));
+			emit_popup_state(IDV(me), 1);
+		}
+	}
 }
 static void
 remmon(id s, SEL c, id tok)
@@ -1442,12 +2061,14 @@ addmon(id s, SEL c, unsigned long long msk, id h)
 		wr = ^(id ev) {
 		  unsigned long t = MSG(unsigned long, ev, "type"), i, n;
 		  CGPoint pt;
-		  if (inst && (MASK(t) & M_CLK) && inband((pt = evpt(ev))))
+		  if (inst && (MASK(t) & M_CLK)) {
+			  pt = evpt(ev);
 			  for (i = 0, n = CNT(ents); i < n; i++)
 				  if (DT(AT(ents, i))->svis &&
 				      CGRectContainsPoint(
 					      DT(AT(ents, i))->pslot, pt))
 					  return;
+		  }
 		  orig(ev);
 		};
 	tok = ((id (*)(id, SEL, unsigned long long, id))evh[EV_ADD].original)(
@@ -1463,7 +2084,7 @@ addmon(id s, SEL c, unsigned long long msk, id h)
 static void
 tim_recreate(id s, SEL c, id cb)
 {
-	if (inst && !trk.d && !tim_open && !cb)
+	if (inst && !mak4_popup_session_active(&st_sess) && !tim_open && !cb)
 		return (void)(tim_dirty = 1);
 	((void (*)(id, SEL, id))timrh.original)(s, c, cb);
 }
@@ -1945,30 +2566,23 @@ unhost(id e, int rem)
 {
 	struct entry *d;
 	id rt, btn, it, cell;
-	int i, wk = 0, att;
+	int wk = 0, att;
 	size_t k;
 	if (!mak4_has(ents, e))
 		return;
 	CFRetain(e), d = DT(e), clear_pentry(e);
-	for (i = 0; trk.d && i < trk.n; i++) {
-		if (trk.e[i] != e)
-			continue;
-		MV(trk.m[i], "cancelTrackingWithoutAnimation");
-		if (!trk.wk) {
-			typedef id (*oe_fn)(id, SEL, unsigned long, CGPoint,
-			                    unsigned long, double, long, id,
-			                    short, long, long);
-			id we = ((oe_fn)objc_msgSend)(
-				NS_EV,
-				S("otherEventWithType:location:modifierFlags:"
-				  "timestamp:windowNumber:context:subtype:"
-				  "data1:data2:"),
-				(unsigned long)APD, CGPointZero, 0UL, 0.0, 0L,
-				0, wsub, (long)&trk, 0L);
-			trk.wk = 1,
-			MV2(NSApp, "postEvent:atStart:", id, we, BOOL, NO);
-		}
-	}
+	if (st_pend_e == e)
+		st_sess.has_pend = 0, A(&st_pend_e, 0), A(&st_pend_m, 0);
+	if (st_replay.entry == e)
+		clear_st_replay();
+	if (mak4_popup_session_active(&st_sess) && st_cur_e == e)
+		mak4_popup_session_cancel(&st_sess, 1);
+	if (mak4_ar(objc_loadWeakRetained(&st_closed_e)) == e)
+		objc_storeWeak(&st_closed_e, 0);
+	if (mak4_ar(objc_loadWeakRetained(&st_replayed.entry)) == e)
+		clear_st_replayed();
+	if (mak4_ar(objc_loadWeakRetained(&st_in_e)) == e)
+		objc_storeWeak(&st_in_e, 0);
 	rmpairs(&d->obs);
 	if (d->scene) {
 		scwins(d->reps, 0);
@@ -2026,10 +2640,14 @@ pubmsg(const char *v, id msg, int fb)
 		pxtr ? mak4_status_owner_message(pxtr, v, mak4_utf8(msg)) : -1;
 	if (r == MACH_SEND_TIMED_OUT)
 		return 0;
-	if (!pxtr || (fb && r != KERN_SUCCESS))
-		EQ(v, "tray") ?
-			mak4_remote_publish("tray", msg) :
+	if (!pxtr || (fb && r != KERN_SUCCESS)) {
+		if (EQ(v, "tray"))
+			mak4_remote_publish("tray", msg);
+		else if (EQ(v, "popup"))
+			pub_popup_fb(msg);
+		else
 			mak4_dnc_post(CH("org.mak4.panel.status"), msg, 0);
+	}
 	return 1;
 }
 static id
@@ -2094,7 +2712,7 @@ rframe(id e, CGRect f, CGFloat sc)
 	                               sc, d->hl, d->px_s);
 	rndr = 0, ++pxr, ++d->rnd;
 	if (!sf)
-		return (void)++pxf;
+		return (void)(d->dirty = NO, ++pxf);
 	pv = d->px_s ? (IOSurfaceRef)CFRetain(d->px_s) : NULL;
 	pxlast = pxtr ? mak4_status_owner_publish(pxtr, IDV(e), sf, &d->px_s,
 	                                          &pub) :
@@ -2186,27 +2804,39 @@ stopsw(void)
 		CFRunLoopObserverInvalidate(scobs), CFRelease(scobs),
 			scobs = NULL;
 }
+static uint64_t
+scene_id(const char *s)
+{
+	uint64_t h = UINT64_C(14695981039346656037);
+	for (; s && *s; s++)
+		h = (h ^ (unsigned char)*s) * UINT64_C(1099511628211);
+	return UINT64_C(0x0010000000000000) |
+	       ((h ^ (h >> 52)) & UINT64_C(0x000fffffffffffff));
+}
 static void
 sc_poll_cb(CFRunLoopObserverRef ob, CFRunLoopActivity ac, void *info)
 {
-	id ws = MID(NSApp, "windows"), w, k;
+	id ws = MID(NSApp, "windows"), w, v, k;
 	unsigned long i, n;
 	(void)ob, (void)ac, (void)info;
 	if (!inst || lpend)
 		return;
 	for (i = 0, n = CNT(ws); i < n; i++) {
-		if (!SCU((w = AT(ws, i))) || mak4_winnum(w) <= 0)
+		if (!SCU((w = AT(ws, i))))
 			continue;
-		k = GET(mak4_status_scene_item(MID(w, "contentView")),
-		        "accessibilityIdentifier");
-		if (K(k, "NSString") && mak4_length(k))
+		v = MID(w, "contentView");
+		k = GET(mak4_status_scene_item(v), "accessibilityIdentifier");
+		if (K(k, "NSString") && mak4_length(k) &&
+		    (mak4_status_scene_builtin(mak4_utf8(k)) ||
+		     (v && MID(v, "layer") && !MB(v, "isHidden") &&
+		      !EMP(mak4_bounds(v)))))
 			return sdirty_cb();
 	}
 }
 static void
 syncsc(void)
 {
-	id ws, nms, nm, cp, e, w, rs, nc, v;
+	id ws, nms, nm, cp, e, w, rs, nc;
 	const char *idv, *ap;
 	struct entry *d;
 	unsigned long i, n;
@@ -2242,8 +2872,7 @@ syncsc(void)
 	for (i = 0, n = CNT(nms); i < n; i++) {
 		long wn;
 		nm = AT(nms, i), idv = mak4_utf8(nm), rs = MGET(ws, nm);
-		if (!(w = mak4_status_scene_representative(rs)) ||
-		    (wn = mak4_winnum(w)) <= 0) {
+		if (!(w = mak4_status_scene_representative(rs))) {
 			un = 1;
 			continue;
 		}
@@ -2255,9 +2884,10 @@ syncsc(void)
 		}
 		if (!(e = e_new()))
 			continue;
+		wn = mak4_winnum(w);
 		d = DT(e), A(&d->scene, nm), sc_swap(&d->reps, rs);
 		A(&d->orig, w), A(&d->root, MID(w, "contentView"));
-		d->id = (uint64_t)wn, d->ap = ap;
+		d->id = wn > 0 ? (uint64_t)wn : scene_id(idv), d->ap = ap;
 		if (!ap)
 			d->rast = d->dirty = YES;
 		mak4_add(ents, e);
@@ -2265,17 +2895,15 @@ syncsc(void)
 	stopsw();
 	if (!un)
 		return;
-	nc = mak4_nc(), ws = MID(NSApp, "windows");
-	for (i = 0, n = CNT(ws); i < n; i++) {
-		if (!SCU((w = AT(ws, i))))
-			continue;
-		notify_sdirty(&sobs, nc, NSWindowDidExposeNotification, w);
-		notify_sdirty(&sobs, nc, NSWindowDidUpdateNotification, w);
-		if ((v = MID(w, "contentView")))
-			PF(v), notify_sdirty(&sobs, nc,
-			                     NSViewFrameDidChangeNotification,
-			                     v);
-	}
+	nc = mak4_nc();
+	for (i = 0; i < 2; i++)
+		addobs(&sobs, nc,
+		       i ? NSWindowDidUpdateNotification :
+		           NSWindowDidExposeNotification,
+		       0, 0, ^(id note) {
+			 if (inst && SCU(MID(note, "object")))
+				 sdirty_cb();
+		       });
 	if ((scobs = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting,
 	                                     true, 0, sc_poll_cb, NULL)))
 		CFRunLoopAddObserver(RL, scobs, kCFRunLoopCommonModes);
@@ -2347,6 +2975,7 @@ layout(void)
 	free(ord);
 	if (og)
 		tot = gr.columns * gr.cellWidth;
+	flush_popup_state(0);
 	if (tot != awid &&
 	    pubmsg("status", fmt("%d %.2f", (int)getpid(), (double)tot), 1))
 		awid = tot;
@@ -2424,10 +3053,18 @@ addhooks_op(struct mak4_addhook *hk, Class cls, const struct addhook_desc *d,
 static void
 unhookall(int fin)
 {
-	id ks, rv = nil, l, tok;
+	id ks, rv = nil, l, tok, w;
 	unsigned long j, n;
+	clear_st_replay(), clear_st_replayed();
+	objc_storeWeak(&st_in_e, 0);
+	st_in_btn = 0, st_in_ts = st_in_at = 0.0;
+	mak4_popup_session_teardown(&st_sess);
+	if (!mak4_popup_session_active(&st_sess))
+		A(&st_cur_e, 0), A(&st_cur_m, 0), A(&st_pend_e, 0),
+			A(&st_pend_m, 0), objc_storeWeak(&st_closed_e, 0);
+	mod_sw_flush(nil), mod_cancel_hold_tmr(nil);
 	for (ks = MKEYS(mods), j = 0, n = CNT(ks); j < n; j++)
-		mod_reset(AT(ks, j));
+		w = AT(ks, j), mod_pop_close(w, !fin), mod_reset(w);
 	objc_storeWeak(&pentry, 0), ptime = 0, A(&mods, 0);
 	if (bds) {
 		struct bd_state *bs;
@@ -2507,8 +3144,8 @@ restore(int kc)
 		pubmsg("status", fmt("%d -1", (int)getpid()), 0);
 	if (cfg)
 		pubmsg("tray", tray_msg(MC("NSArray", "array")), 0);
-	A(&psurfs, 0), awid = pright = -1, unhookall(0),
-		       mak4_status_compact_memory(1);
+	A(&psurfs, 0), awid = pright = -1, unhookall(0), flush_popup_state(1),
+		       A(&ppop_msg, 0), mak4_status_compact_memory(1);
 	A(&ents, 0), A(&rej, 0), A(&cfg, 0), hcust = 0, nrt = 0;
 	if (!kc)
 		mak4_status_owner_stop(pxtr), pxtr = NULL,
@@ -2695,7 +3332,7 @@ deliv(id e, struct mak4_status_input in)
 	if ((pv = MID(NSApp, "currentEvent")))
 		CFRetain(pv);
 	setcev(ev);
-	if ((mt & M_LR) && present(e, 0))
+	if ((mt & M_LR) && present_at(e, 0, in.time))
 		goto done;
 	if (d->btn && (mt & (M_LR | MASK(LU) | MASK(RU) | M_EE))) {
 		id btn = d->btn;
@@ -2741,17 +3378,19 @@ done:
 static void
 aslay(id frs)
 {
-	id cp, e, fr, cv, pop;
+	id cp, e, fr, cv;
 	struct entry *d;
+	struct mak4_popup_layout pl;
 	unsigned long i, nc, k, nf = CNT(frs);
 	uint64_t wid;
 	CGFloat sc;
 	CGSize cell;
-	CGRect f;
+	int changed;
 	if (!inst)
 		return;
 	for (cp = mak4_copy(ents), i = 0, nc = CNT(cp); i < nc; i++) {
-		e = AT(cp, i), d = DT(e), wid = IDV(e), d->svis = NO;
+		e = AT(cp, i), d = DT(e), wid = IDV(e), d->svis = NO,
+		changed = 0;
 		for (fr = 0, k = 0; k < nf && !fr; k++)
 			if (mak4_u64v(G(AT(frs, k), "window")) == wid)
 				fr = AT(frs, k);
@@ -2766,17 +3405,30 @@ aslay(id frs)
 				d->cell = cell, d->dirty = YES;
 			d->pbd = d->rast,
 			d->svis = mak4_flag(G(fr, "visible"));
-			if (!EMP((f = NSRectFromString(G(fr, "frame"))))) {
-				d->pslot = f;
+			mak4_popup_layout_decode(fr, &pl);
+			if ((isnan(pl.edge) != isnan(d->pedge)) ||
+			    (!isnan(pl.edge) &&
+			     fabs(pl.edge - d->pedge) > 0.5) ||
+			    fabs(pl.spacing - d->psp) > 0.5)
+				changed = 1;
+			d->pedge = pl.edge, d->psp = pl.spacing;
+			if (pl.has_frame && !EMP(pl.frame)) {
+				if (!CGRectEqualToRect(pl.frame, d->pslot))
+					changed = 1;
+				d->pslot = pl.frame;
 				if (d->lc || d->ret)
 					mak4_status_lifecycle_place(ITEM(e),
-					                            f);
+					                            pl.frame);
 				if (d->rast && !d->scene)
 					vslot(d->root, dslot(e), NULL);
 			}
-			pop = G(fr, "popup");
-			d->pedge = K(pop, "NSNumber") ? mak4_double(pop) : NAN;
-			d->psp = mak4_double(G(fr, "popupSpacing"));
+			if (changed && mods) {
+				id ks = MKEYS(mods), mw;
+				unsigned long mi, mn;
+				for (mi = 0, mn = CNT(ks); mi < mn; mi++)
+					if (MGET(mods, (mw = AT(ks, mi))) == e)
+						mod_repin(mw);
+			}
 			if (!d->scene)
 				setpdr(e, mak4_flag(G(fr, "drawn")));
 		}
@@ -2806,10 +3458,14 @@ rstpx(int unb)
 static int
 prsc(id e, int sec)
 {
+	int armed;
 	ptime = mak4_uptime(), objc_storeWeak(&pentry, e);
-	return mak4_status_scene_press(DT(e)->root, sec) ?
-	               1 :
-	               (clear_pentry(e), 0);
+	armed = mod_sw_arm(e);
+	if (mak4_status_scene_press(DT(e)->root, sec))
+		return 1;
+	if (armed)
+		mod_sw_flush(nil);
+	return clear_pentry(e), 0;
 }
 static const char *
 remax(const char *arg)
@@ -2855,11 +3511,39 @@ remin(const char *arg)
 	id e, it;
 	struct entry *d;
 	struct mak4_status_input in;
+	const char *ok;
 	if (!mak4_status_input_parse(arg, &in))
 		return "ERROR: malformed remote-input.\n";
 	if (!inst || !(e = eby(EB_ID, 0, in.identity)) ||
 	    (!(d = DT(e))->rast && !d->scene))
 		return "ERROR: no such raster item.\n";
+	ok = d->scene ? "PASS: scene input delivered.\n" :
+	                "PASS: input delivered.\n";
+	if (st_replay_dup(e, &in))
+		return ok;
+	if (mak4_popup_session_active(&st_sess) && e != st_cur_e &&
+	    (d->scene || !MID(ITEM(e), "menu"))) {
+		if ((MASK(in.type) & M_DN) && d->svis) {
+			unsigned long fl = in.hasflags ?
+			                           in.flags :
+			                           MSG(unsigned long, NS_EV,
+			                               "modifierFlags");
+			capture_st_replay(
+				e,
+				CGPointMake(d->pslot.origin.x + in.point.x,
+				            d->pslot.origin.y + in.point.y),
+				input_btn(in.type, in.button), fl, in.time);
+			return mak4_popup_session_cancel(&st_sess, 1), ok;
+		}
+		if (st_replay.pending && st_replay.entry == e &&
+		    (MASK(in.type) & M_UP))
+			return ok;
+	}
+	if (!mak4_popup_session_active(&st_sess) && (MASK(in.type) & M_DN)) {
+		objc_storeWeak(&st_in_e, e);
+		st_in_btn = input_btn(in.type, in.button);
+		st_in_ts = in.time, st_in_at = mak4_uptime();
+	}
 	if (d->scene) {
 		int drop = 0;
 		if (!d->svis)
@@ -2964,8 +3648,19 @@ on_win_note(int kind, id w, unsigned long ig)
 	if (!inst || ig != gen)
 		return;
 	if (kind == 0) {
-		me = MGET(mods, w), expopen(me, NO), clear_pentry(me);
-		if (IS(w, modhk[MH_TL].type))
+		int is_mod = IS(w, modhk[MH_TL].type), hold = 0;
+		me = mods ? MGET(mods, w) : nil;
+		if (is_mod) {
+			id hw = mak4_weak_load(mod_sw_wk);
+			hold = mod_hold && hw && hw != w;
+			if (mod_hold && (!hw || hw == w))
+				mod_sw_flush(w);
+			mak4_rel(hw), mod_pop_close(w, !hold);
+		}
+		if (mods)
+			mak4_del(mods, w);
+		expopen(me, NO), clear_pentry(me);
+		if (is_mod)
 			mod_reset(w);
 		return;
 	}
@@ -3031,7 +3726,7 @@ set_cmd(const char *path)
 	unsigned long ig, j, kn;
 	Class tim;
 	Method tm;
-	int i, nhcust, nhbtns, hot;
+	int i, nhcust, nhbtns, nrest = restr(), hot;
 	fl = mak4_path_join(STR(path ? path : ""), "bar.json");
 	if ((err = mak4_surface_validate_owner((pd = mak4_surface_read(fl, 0)),
 	                                       0)))
@@ -3044,18 +3739,24 @@ set_cmd(const char *path)
 	pn = mak4_surface_config(pd), vl = G(pd, "windowlessButtons");
 	nhcust = mak4_flag(G(pd, "customViews")),
 	nhbtns = vl ? mak4_flag(vl) : 1;
-	hot = hot && hcust == nhcust && hbtns == nhbtns;
+	hot = hot && hcust == nhcust && hbtns == nhbtns && hrest == nrest;
 	if (!hot && !restore(1))
 		return "ERROR: native status restoration failed.\n";
 	if (!WA(pn))
 		return "ERROR: native notification work area unavailable.\n";
 	A(&cfg, pd), pflt = pn.floating != 0, ploc = pn.location;
 	if (hot) {
-		if (role != 0)
+		if (role != 0) {
+			if (role == 2)
+				RETAG();
 			return mak4_status_compact_memory(1), NULL;
+		}
 		mak4_status_scene_set_retire(1, sdirty_cb);
+		for (j = 0, kn = CNT(ents); j < kn; j++)
+			DT(AT(ents, j))->has_mod_m = 0;
 		for (ks = MKEYS(mods), j = 0, kn = CNT(ks); j < kn; j++)
-			mod_sync_top_pad(AT(ks, j), 0);
+			SASSOC(AT(ks, j), &pmkey, nil),
+				mod_sync_top_pad(AT(ks, j), 0);
 		for (ks = ALL(bds), j = 0, kn = CNT(ks); j < kn; j++)
 			MV(AT(ks, j), "setNeedsLayout");
 		return A(&psurfs, 0), awid = -1, sdirty = 1, rstpx(0),
@@ -3068,7 +3769,8 @@ set_cmd(const char *path)
 			sh = MC("NSMutableSet", "set"), SASSOC(NSApp, pk, sh);
 		A(&prxs, sh);
 	}
-	hcust = nhcust, hbtns = nhbtns, pright = awid = -1, pspc = 0, role = 0;
+	hcust = nhcust, hbtns = nhbtns, hrest = nrest, pright = awid = -1,
+	pspc = 0, role = 0;
 	if (!C("ControlCenterApp.ModuleWindow") &&
 	    !C("ControlCenterApp.SystemBannerWindow") &&
 	    !C("SystemBannerUI.SystemBannerWindow")) {
@@ -3131,6 +3833,13 @@ finish:
 	inst = 1, SASSOC(NSApp, K_RET, (id)retblk);
 	return mak4_status_compact_memory(1), NULL;
 }
+static void
+close_popups(void)
+{
+	clear_st_replay();
+	mak4_popup_session_cancel(&st_sess, 1);
+	close_pops(0), close_mods();
+}
 struct cctx {
 	const char *cmd, *arg, *rep;
 	char *own;
@@ -3150,7 +3859,7 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 		return "ERROR: direct status session requires its control "
 		       "capability.\n";
 	if (EQ(cm, "remote-transport-retry"))
-		return inst ? schedlay() : (void)0,
+		return flush_popup_state(0), inst ? schedlay() : (void)0,
 		       "PASS: owner publication retry scheduled.\n";
 	if (EQ(cm, "remote-pixels-retry") ||
 	    EQ(cm, "remote-pixels-retry-all")) {
@@ -3176,7 +3885,7 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 			return "ERROR: status capability handshake failed.\n";
 		mak4_status_retry_cancel(&pxret), pright = -1, rstpx(1);
 		if (inst)
-			INVPUB();
+			flush_popup_state(0), INVPUB();
 		return "PASS: status pixel and control capabilities bound.\n";
 	}
 	if (EQ(cm, "remote-status-layout"))
@@ -3195,6 +3904,8 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 		                DS(&d->rel_s),
 		                "PASS: released frame recycled.\n") :
 		               "PASS: released frame not held.\n";
+	if (EQ(cm, "remote-popup-close"))
+		return close_popups(), "PASS: status popups closed.\n";
 	if (EQ(cm, "remote-layout"))
 		return K((fr = mak4_remote_decode(STR(ag))), "NSArray") ?
 		               (aslay(fr), "PASS: source layout applied.\n") :
@@ -3249,9 +3960,13 @@ ready(void)
 	id all, t;
 	Class *ls;
 	unsigned long tot, k;
-	if (inst || pxtr || trk.d || nmons || obs || pobs || sobs || scobs ||
-	    ninerts || clk_tmr || clk_susp || kcls)
+	if (inst || pxtr || mak4_popup_session_active(&st_sess) || nmons ||
+	    obs || pobs || sobs || scobs || ninerts || clk_tmr || clk_susp ||
+	    kcls || mod_hold || mod_sw_tmr || mod_sw_wk)
 		return 0;
+	for (i = 0; i < 4; i++)
+		if (ph_tmrs[i].tmr)
+			return 0;
 	mak4_status_compact_cancel(), unhookall(1);
 	for (i = 0; i < SH_CNT; i++)
 		if (sths[i].method || (i < EV_CNT && evh[i].method) ||
@@ -3259,6 +3974,8 @@ ready(void)
 		    (i < BH_CNT && bdhk[i].hooked))
 			return 0;
 	if (timrh.method || timmh.method || bds || pops ||
+	    !mak4_popup_session_ready(&st_sess) || st_cur_e || st_cur_m ||
+	    st_pend_e || st_pend_m || st_replay.entry || st_replay.pending ||
 	    !mak4_native_events_remove() || !mak4_popup_anchor_clear() ||
 	    e_live || a_live || !mak4_status_agent_ready() ||
 	    !mak4_status_banner_ready() || !mak4_status_model_ready())
@@ -3286,7 +4003,7 @@ ready(void)
 	e_cls ? objc_disposeClassPair(e_cls) : (void)0,
 		a_cls ? objc_disposeClassPair(a_cls) : (void)0;
 	e_cls = a_cls = Nil, e_off = 0, A(&ancs, 0), A(&ents, 0), A(&rej, 0),
-	A(&cfg, 0), A(&psurfs, 0), DS(&sctx);
+	A(&cfg, 0), A(&psurfs, 0), A(&ppop_msg, 0), DS(&sctx);
 	free(rts), free(mons), rts = NULL, mons = NULL,
 			       nrt = crt = nmons = cmons = 0;
 	return mak4_status_lifecycle_clear(), 1;

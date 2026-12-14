@@ -22,6 +22,8 @@
 #include "popup-anchor.h"
 #include "popup-hold.h"
 #include "popup-menu.h"
+#include "popup-place.h"
+#include "popup-session.h"
 #include "remote.h"
 #include "spaces.h"
 #include "surface.h"
@@ -60,12 +62,11 @@
 typedef struct mak4_menu_source MSrc;
 extern id NSApp, NSInternalInconsistencyException,
 	NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification;
-CGRect NSRectFromString(id s);
 static struct mak4_menu_sources sr;
 static id vs, cfg, fnt, mdl, pub, obs;
 static char skey[64 * 48 + 1];
 static double ht, stx;
-static int ins, fp, ov, pend, sp_pend;
+static int ins, fp, ov, pend, sp_pend, pop_open;
 static struct mak4_hook hks[2];
 static size_t rb, ln, obn, att;
 static CFMessagePortRef ctl;
@@ -85,6 +86,57 @@ mkd(const char *k, ...)
 	for (va_start(a, k); *k; k += strlen(k) + 1)
 		mak4_put(d, k, va_arg(a, id));
 	return va_end(a), d;
+}
+static void
+send_popup_dict(id b)
+{
+	id msg = RM(encode)(b), d = msg ? mak4_ns_utf8(msg) : 0;
+	CFStringRef ch = (CFStringRef)RM(channel)("org.mak4.panel.host");
+	CFMessagePortRef pt;
+	SInt32 r = kCFMessagePortTransportError;
+	if (!msg)
+		return;
+	if (d && ch && (pt = CFMessagePortCreateRemote(NULL, ch))) {
+		r = CFMessagePortSendRequest(pt, 9, (CFDataRef)d, .01, 0, NULL,
+		                             NULL);
+		CFRelease(pt);
+	}
+	if (r != kCFMessagePortSuccess)
+		mak4_dnc_post(RM(channel)("org.mak4.panel.popup-state"), msg,
+		              0);
+}
+static void
+send_popup_state(int open, unsigned long long idv)
+{
+	send_popup_dict(mkd("pid\0kind\0id\0open\0port\0",
+	                    mak4_integer(getpid()), STR("menu"), mak4_u64(idv),
+	                    mak4_integer(open ? 1 : 0), RM(own_port)()));
+}
+static void
+on_popup_repost(CGPoint pt, unsigned long btn, unsigned long mods, double ts,
+                void *ctx)
+{
+	(void)ctx;
+	if (!ins)
+		return;
+	send_popup_dict(mkd("pid\0kind\0from\0x\0y\0btn\0mods\0ts\0",
+	                    mak4_integer(getpid()), STR("click"), STR("menu"),
+	                    ND(pt.x), ND(pt.y), mak4_u64(btn), mak4_u64(mods),
+	                    ND(ts)));
+}
+static void
+on_menu_state(int open, size_t idx, void *ctx)
+{
+	(void)ctx;
+	if (open) {
+		if (!ins)
+			return;
+		pop_open = 1;
+		send_popup_state(1, (unsigned long long)idx);
+	} else if (pop_open) {
+		pop_open = 0;
+		send_popup_state(0, (unsigned long long)idx);
+	}
 }
 static MSrc *
 fsrc(uint32_t id)
@@ -112,7 +164,7 @@ tend(struct Trk *t)
 	mak4_rel(t->hprev), mak4_rel(t->horig), mak4_rel(t->hmn),
 		mak4_rel(t->held);
 	if (t->on)
-		NE(set_active)(0), MS(present)(0, 0, 0);
+		MS(present)(0, 0, 0);
 	if (t->en)
 		DGL();
 }
@@ -158,11 +210,12 @@ static void
 track(id v, long idx)
 {
 	struct Trk tk __attribute__((cleanup(tend))) = { 0 };
-	id it, sc, m, sh, mn, disp, ms;
+	struct mak4_popup_anchor anc;
+	id it, sc, m, sh, mn, disp, ms, sc2;
 	const struct Mak4MenuEntry *e;
 	MSrc *rs;
-	CGRect scr, bs;
-	double eg, now;
+	CGRect scr, bs, tslot;
+	double eg, psp, now;
 	long pos, top;
 	DGE(), tk.en = 1, tk.held = VD(v)->entries;
 	tk.held = tk.held ? (id)CFRetain(tk.held) : 0;
@@ -190,24 +243,38 @@ track(id v, long idx)
 	scr = VD(v)->screenFrame,
 	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr,
 	rs = fsrc(VD(v)->source), bs = rs ? rs->slot : CGRectZero,
-	eg = rs ? rs->popup : NAN;
+	eg = rs ? rs->popup : NAN,
+	psp = rs ? popup_spacing_clamp(rs->spacing) : 0.0;
 	if (mak4_empty_rect(bs)) {
-		struct mak4_surface sf =
-			SF(for)(cfg, scr, ms ? NF(SD(ms)) : 0, 1);
+		int fs = ms ? NF(SD(ms)) : 0;
+		struct mak4_panel_config pc = SF(config)(cfg);
+		struct mak4_surface sf = SF(for)(cfg, scr, fs, 1);
 		bs = sf.frame;
-		if (isnan(eg))
-			eg = CGRectGetMaxY(scr) -
-			     mak4_panel_geometry_popup_edge(
-				     SF(config)(cfg).location, sf.geometry, 0);
+		if (!isfinite(eg))
+			eg = pc.location == MAK4_PANEL_LOCATION_BOTTOM ?
+			             CGRectGetMaxY(bs) :
+			             CGRectGetMinY(bs);
+		if (!rs)
+			psp = !fs && pc.floating ?
+			              (double)MAK4_PANEL_LARGE_SPACING :
+			              0.0;
 	}
+	if ((sc2 = mak4_screen_for_rect(bs)))
+		scr = mak4_frame(sc2);
 	top = CGRectGetMidY(bs) >= CGRectGetMidY(scr),
-	eg = isnan(eg) ? (top ? CGRectGetMinY(bs) : CGRectGetMaxY(bs)) : eg,
-	NE(set_active)(1), tk.on = 1;
+	eg = !isfinite(eg) ? (top ? CGRectGetMinY(bs) : CGRectGetMaxY(bs)) :
+	                     eg,
+	tslot = CGRectMake(RX(e->rect) + bs.origin.x, bs.origin.y,
+	                   e->rect.size.width, bs.size.height),
+	anc = (struct mak4_popup_anchor){ tslot,    scr,
+	                                  eg,       popup_spacing_clamp(psp),
+	                                  (int)top, MAK4_POPUP_ALIGN_LEFT },
+	tk.on = 1;
 	if (tm.pr >= 0)
 		now = mak4_uptime(), tm.dms = (tm.dl - tm.pr) * 1e3,
 		tm.pms = (now - tm.dl) * 1e3, tm.tms = (now - tm.pr) * 1e3,
 		tm.mms = fmax(tm.tms, tm.mms), tm.op++, tm.pr = -1;
-	PM(present)(disp, RX(e->rect) + bs.origin.x, eg, (int)top);
+	mak4_popup_menu_present_anchored(disp, &anc);
 }
 static CGRect
 hframe(id v)
@@ -410,7 +477,8 @@ layout(const struct mak4_space_target *tf, size_t tn, const char *tsig)
 		old ? (void)(nx[i] = *old) :
 		      (void)(nx[i].id = ++sr.next,
 		             strlcpy(nx[i].key, key, sizeof(nx[i].key)),
-		             nx[i].slot = CGRectNull, nx[i].popup = NAN),
+		             nx[i].slot = CGRectNull, nx[i].popup = NAN,
+		             nx[i].spacing = 0),
 			nx[i].screen = f[i].frame;
 	}
 	free(sr.v), sr.v = nx, sr.n = n;
@@ -446,7 +514,7 @@ static void (^const rblk)(void) = ^{
 static int
 ready(void)
 {
-	return !ins && !S_.view && PH(remove)() && NE(remove)() &&
+	return !ins && MS(ready)() && NE(remove)() &&
 	       mak4_hook_table_remove(hks, 2) && mak4_menu_model_clear() &&
 	       PM(clear)() && NT(clear)();
 }
@@ -455,7 +523,10 @@ restore(int kc)
 {
 	id *sl[] = { &vs, &cfg, &mdl, &fnt, &pub, &obs }, v;
 	size_t i, cn;
-	MS(cancel)(1), PH(remove)(), mak4_popup_anchor_clear();
+	if (pop_open)
+		pop_open = 0, send_popup_state(0, 0);
+	mak4_popup_session_set_repost(NULL, NULL);
+	MS(teardown)();
 	if (ins)
 		publish(1, 1);
 	NT(restore)(), ins = ov = skey[0] = 0;
@@ -539,7 +610,7 @@ run(const char *cmd, const char *arg, char *tx)
 	long ix;
 	double pr;
 	char tl;
-	id v, fr, f, w, r, e, mn, pd, *sp, mq,
+	id v, fr, f, w, mn, pd, *sp, mq,
 		cs3[3] = { mak4_nc(), mak4_ws_nc(), mak4_dnc() };
 	void (^lv)(void);
 	size_t i;
@@ -575,21 +646,28 @@ run(const char *cmd, const char *arg, char *tx)
 				 MV1(v, "openIndex:", long, ix));
 		return CFRelease(v), DGL(), "PASS: menu opening.\n";
 	}
+	if (EQ("remote-close")) {
+		MS(cancel)(1);
+		return "PASS: menu closed.\n";
+	}
 	if (EQ("remote-layout")) {
 		if (!K((fr = RM(decode)(STR(arg))), "NSArray"))
 			return "ERROR: malformed source layout.\n";
 		for (i = 0; ins && i < sr.n; i++)
-			sr.v[i].slot = CGRectNull, sr.v[i].popup = NAN;
+			sr.v[i].slot = CGRectNull, sr.v[i].popup = NAN,
+			sr.v[i].spacing = 0;
 		for (i = 0; ins && i < CNT(fr); i++)
 			if (K((f = AT(fr, i)), "NSDictionary") &&
 			    K((w = mak4_get(f, "window")), "NSNumber") &&
-			    K((r = mak4_get(f, "frame")), "NSString") &&
 			    (sc = mak4_int(w)) > 0 && sc <= UINT32_MAX &&
-			    (ms = fsrc((uint32_t)sc)))
-				e = mak4_get(f, "popup"),
-				ms->slot = NSRectFromString(r),
-				ms->popup = K(e, "NSNumber") ? mak4_double(e) :
-				                               NAN;
+			    (ms = fsrc((uint32_t)sc))) {
+				struct mak4_popup_layout pl;
+				mak4_popup_layout_decode(f, &pl);
+				if (pl.has_frame)
+					ms->slot = pl.frame,
+					ms->popup = pl.edge,
+					ms->spacing = pl.spacing;
+			}
 		return "PASS: source layout applied.\n";
 	}
 	if (EQ("restore")) {
@@ -636,8 +714,9 @@ run(const char *cmd, const char *arg, char *tx)
 		}
 		mak4_hook_table_install(hks, hkd, 2),
 			mak4_menu_input_configure(readin),
-			NE(install)(&mak4_menu_input_events),
-			NE(set_active)(0), layout(NULL, 0, NULL);
+			mak4_popup_session_set_repost(on_popup_repost, NULL),
+			MS(set_state)(on_menu_state, NULL),
+			layout(NULL, 0, NULL);
 	} else if (!EQ("verify"))
 		return "ERROR: unknown menu preview command.\n";
 	ev = NE(counts)(), h = PH(status)(), mn = MC("NSScreen", "mainScreen");

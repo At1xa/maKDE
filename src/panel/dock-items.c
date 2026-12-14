@@ -532,21 +532,6 @@ cmd_n(AXUIElementRef el, int d)
 	return CFRelease(ch), ok;
 }
 static void
-reopen_app_ae(pid_t pid)
-{
-	AEDesc addr = { 0 };
-	AppleEvent ev = { 0 };
-	if (pid <= 0 || AECreateDesc(typeKernelProcessID, &pid, sizeof(pid),
-	                             &addr) != noErr)
-		return;
-	if (AECreateAppleEvent(kCoreEventClass, kAEReopenApplication, &addr,
-	                       kAutoGenerateReturnID, kAnyTransactionID,
-	                       &ev) == noErr)
-		(void)AESendMessage(&ev, 0, kAENoReply, 1000),
-			AEDisposeDesc(&ev);
-	AEDisposeDesc(&addr);
-}
-static void
 present_win(pid_t pid)
 {
 	AXUIElementRef app = 0;
@@ -2196,8 +2181,8 @@ di_pa(id self, SEL cmd, MAK4DockAction act, id ident, err_blk done)
 	struct di_state *s = ST(self);
 	id item, role, u = 0, cfg, ein, eout, pids, info, keys, k;
 	const char *ks;
-	pid_t fb = 0, reopen_pid = 0, pid, off_pid = 0, zero_pid = 0;
-	int dock_on = 0, ec = 0, st, has_on = 0, has_zero = 0;
+	pid_t fb = 0, pid;
+	int dock_on = 0, ec = 0, st;
 	size_t i, n;
 	err_blk dc;
 	void (^fin)(id, id);
@@ -2252,54 +2237,21 @@ di_pa(id self, SEL cmd, MAK4DockAction act, id ident, err_blk done)
 			               "r:",
 			               STR("com.apple.dock"))) > 0;
 			for (pids = ARR(G(item, "pids")), i = 0, n = C(pids);
-			     i < n; i++) {
-				if ((pid = I32(A(pids, i))) <= 0)
-					continue;
-				st = app_wstate(pid);
-				if (st == 1) {
-					has_on = 1;
-					break;
+			     i < n && !dock_on; i++)
+				if ((pid = I32(A(pids, i))) > 0) {
+					if ((st = app_wstate(pid)) == 1)
+						fb = 0, i = n;
+					else if (!fb && st == 2)
+						fb = pid;
 				}
-				if (st == 2)
-					IF(!off_pid, off_pid = pid);
-				else
-					has_zero = 1,
-					IF(!zero_pid, zero_pid = pid);
-			}
-			if (!has_on) {
-				fb = (!dock_on && off_pid) ? off_pid :
-				     has_zero              ? zero_pid :
-				                             0;
-				reopen_pid =
-					(has_zero ||
-					 ISF(G(item, "bundleIdentifier"))) ?
-						(off_pid ? off_pid :
-						           zero_pid) :
-						0;
-			}
 		}
 	}
 	fin = ^(id app, id err) {
-	  pid_t tp = app ? PID(app) : (reopen_pid ? reopen_pid : fb);
-	  if (!err && tp > 0) {
-		  if (reopen_pid > 0) {
-			  dispatch_async(GQ, ^{
-			    reopen_app_ae(tp);
-			    if (off_pid > 0 && !dock_on)
-				    present_win(tp);
-			  });
-			  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-				                       150 * NSEC_PER_MSEC),
-				         GQ, ^{
-					   if (app_wstate(tp) == 0)
-						   present_win(tp);
-					 });
-		  } else if (fb > 0) {
-			  dispatch_async(GQ, ^{
-			    present_win(tp);
-			  });
-		  }
-	  }
+	  pid_t tp = app ? PID(app) : fb;
+	  if (!err && fb > 0 && tp > 0)
+		  dispatch_async(GQ, ^{
+		    present_win(tp);
+		  });
 	  IF(err, CFRetain(err));
 	  dispatch_async(DQ, ^{
 	    IF(dc, (dc(err), Block_release(dc))), mak4_rel(err);

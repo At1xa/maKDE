@@ -97,10 +97,12 @@ run_switch_captured(const struct test_env *e, const char *extra_key,
 	CHECK(pid >= 0);
 	if (!pid) {
 		static const char *const unset_vars[] = {
-			"XDG_DATA_HOME",   "MAK4_THEME_NO_RELOAD",
+			"XDG_DATA_HOME",   "XDG_CONFIG_HOME",
+			"MAK4_VENDOR_DIR", "MAK4_THEME_NO_RELOAD",
 			"MAK4_VERBOSE",    "MAK4_LOOK_AND_FEEL",
 			"MAK4_THEME",      "MAK4_COLOR_SCHEME",
 			"MAK4_ICON_THEME", "MAK4_KDE_STORE_URL",
+			"MAK4_NO_PROFILE",
 		};
 		size_t i;
 		int rc;
@@ -385,7 +387,7 @@ env_init(struct test_env *e, const char *tmp, const char *tag,
 		write_mock_exporters(bdir, e->calls_log);
 		free(bdir);
 		test_write_textf(e->root, "config/panel.json", "{}\n");
-		test_write_textf(e->root, "themes/icons.tsv",
+		test_write_textf(e->root, "config/icons.tsv",
 		                 "place\tfolder\tplaces/folder\tnote\n");
 	}
 }
@@ -439,16 +441,41 @@ test_accent_and_tarballs(void)
 }
 
 static void
-test_status_list_and_bundled(const char *tmp)
+test_status_list_and_vendor(const char *tmp)
 {
 	static const struct kv_file root_files[] = {
 		{ "config/panel.json",
 		  "{\"background\":[0.16,0.18,0.2],\"text\":[0.9,0.9,0.9],"
 		  "\"selection\":[0.22,0.4,0.6],\"selectionText\":[0.9,0.9,"
 		  "0.9],\"thickness\":48}\n" },
-		{ "assets/panel/pieces.tsv", "frame\tsouth\t0\n" },
-		{ "assets/tasks/pieces.tsv", "frame\tnormal\t0\n" },
-		{ "assets/icons/places/folder/256.png", "PNG" },
+		{ "config/menubar.json", "{\"thickness\":24}\n" },
+	};
+	static const struct kv_file vendor_files[] = {
+		{ "vendor/oxygen/lookandfeel/org.kde.oxygen/contents/defaults",
+		  "[plasmarc][Theme]\nname=oxygen\n"
+		  "[kdeglobals][General]\nColorScheme=OxygenDark\n"
+		  "[kdeglobals][Icons]\nTheme=oxygen\n" },
+		{ "vendor/oxygen/desktoptheme/oxygen/widgets/"
+		  "panel-background.svg",
+		  "<svg/>" },
+		{ "vendor/oxygen/desktoptheme/oxygen/colors",
+		  "[Colors:Window]\nBackgroundNormal=41,46,51\n"
+		  "ForegroundNormal=230,231,232\n" },
+		{ "vendor/oxygen/color-schemes/Oxygen.colors",
+		  "[Colors:Window]\nBackgroundNormal=214,210,208\n"
+		  "ForegroundNormal=34,31,30\n" },
+		{ "vendor/oxygen/color-schemes/OxygenDark.colors",
+		  "[Colors:Window]\nBackgroundNormal=41,46,51\n"
+		  "ForegroundNormal=230,231,232\n"
+		  "[Colors:Selection]\nBackgroundNormal=56,102,153\n"
+		  "ForegroundNormal=255,255,255\n" },
+		{ "vendor/oxygen-icons/index.theme",
+		  "[Icon Theme]\nName=Oxygen\n" },
+		{ "vendor/libplasma/src/desktoptheme/breeze/widgets/"
+		  "panel-background.svg",
+		  "<svg/>" },
+		{ "vendor/libplasma/src/desktoptheme/breeze/plasmarc",
+		  "[BlurBehindEffect]\nenabled=true\n" },
 	};
 	static const struct kv_file kde_files[] = {
 		{ "kde/plasma/look-and-feel/org.example.custom/contents/"
@@ -464,13 +491,14 @@ test_status_list_and_bundled(const char *tmp)
 		{ "--root", "/tmp" },        { "--data-dir", "/tmp" },
 		{ "--root=/tmp", NULL },     { "--data-dir=/tmp", NULL },
 		{ "--search", NULL },        { "--search", "nordic" },
-		{ "--search=nordic", NULL },
+		{ "--search=nordic", NULL }, { "--folder", NULL },
+		{ "--folder", "restore" },   { "--folder=foo", NULL },
 	};
 	struct test_env e;
 	char *out = NULL, *err = NULL, *out2 = NULL, *err2 = NULL;
 	size_t i;
 
-	env_init(&e, tmp, "s", 0);
+	env_init(&e, tmp, "s", 1);
 	write_poison(e.bin, "make");
 	write_poison(e.bin, "curl");
 	write_files(e.root, root_files, LEN(root_files));
@@ -482,19 +510,22 @@ test_status_list_and_bundled(const char *tmp)
 
 	/* Help */
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-h", NULL) == 0);
-	CHECK(has_all(out, "--accent", "--rebuild", "--icons", "--folder",
+	CHECK(has_all(out, "--accent", "--rebuild", "--icons [1 | 0 | -s]",
 	              NULL));
-	CHECK(!strstr(out, "--search") && !*err);
+	CHECK(!strstr(out, "--folder") && !strstr(out, "BACKUP_DIR") &&
+	      !strstr(out, "--search") && !*err);
 
 	/* Default status matches explicit -s; verbose matches MAK4_VERBOSE */
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, NULL) == 0);
 	CHECK(run_sw(&e, NULL, NULL, &out2, &err2, "-s", NULL) == 0);
-	CHECK(!strcmp(out, out2) && strstr(out, "(bundled)") &&
-	      !strstr(out, "  panel:") && !strstr(out, "Panel config:"));
+	CHECK(!strcmp(out, out2) && strstr(out, "(not installed)") &&
+	      !strstr(out, "(bundled)") && !strstr(out, "  panel:") &&
+	      !strstr(out, "Panel config:"));
 
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", "-v", NULL) == 0);
-	CHECK(has_all(out, "  panel: ", "Panel config: ", "  selectionText: ",
-	              NULL));
+	CHECK(has_all(out, "  panel: ", "(missing)",
+	              "Panel config: ", "  selectionText: ", NULL));
+	CHECK(!strstr(out, "(bundled)"));
 	CHECK(run_sw(&e, "MAK4_VERBOSE", "1", &out2, &err2, NULL) == 0);
 	CHECK(!strcmp(out2, out));
 
@@ -505,7 +536,8 @@ test_status_list_and_bundled(const char *tmp)
 	                 "colors",
 	                 "[Colors:Window]\nBackgroundNormal=1,2,3\n");
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "--list", NULL) == 0);
-	CHECK(strstr(out, "Default: oxygen (bundled)") != NULL);
+	CHECK(strstr(out, "Default: oxygen\n") != NULL &&
+	      !strstr(out, "(bundled)"));
 	CHECK(!strstr(out, "Presets:") && !strstr(out, "(none)") && !*err);
 	CHECK(list_line_has(out, "Look-and-Feel: ", "org.example.custom"));
 	CHECK(list_line_has(out, "Desktop themes: ", "custom-plasma"));
@@ -513,14 +545,71 @@ test_status_list_and_bundled(const char *tmp)
 	CHECK(list_line_has(out, "Icon themes: ", "custom-icons"));
 	CHECK(list_line_has(out, "Aurorae decorations: ", "custom-deco"));
 
-	/* Bundled oxygen fast path clears user assets and avoids curl/make */
-	test_write_textf(e.data, "assets/panel/stale.txt", "stale");
+	/* Local vendor lookup exports oxygen offline without curl/make */
+	write_files(e.root, vendor_files, LEN(vendor_files));
+	test_write_text(e.calls_log, "");
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "--no-reload",
 	             NULL) == 0);
-	CHECK(has_all(out, "Loading theme oxygen from bundled assets...",
-	              "Theme: oxygen", NULL));
-	CHECK(test_absentf(e.data, "assets/panel/stale.txt"));
-	CHECK(!strstr(err, "POISON_"));
+	CHECK(has_all(out, "Loading oxygen sources from ",
+	              "[1/5] Exporting panel frames...", "Theme: oxygen",
+	              NULL));
+	CHECK(!strstr(out, "Downloading ") && !strstr(out, "(bundled)") &&
+	      !strstr(err, "POISON_"));
+	CHECK(test_is_filef(e.data, "assets/panel/pieces.tsv") &&
+	      test_is_filef(e.data, "assets/dock/pieces.tsv") &&
+	      test_is_filef(e.data, "assets/tasks/pieces.tsv") &&
+	      test_is_filef(e.data, "assets/buttons/close_active@2x.png") &&
+	      test_is_filef(e.data, "assets/tray/colors") &&
+	      test_is_filef(e.data, "assets/icons/places/folder/256.png"));
+	CHECK(file_has(e.data, "theme", "name=oxygen\n",
+	               "look_and_feel=org.kde.oxygen\n",
+	               "plasma_theme=oxygen\n", "color_scheme=OxygenDark\n",
+	               "icon_theme=oxygen\n", NULL));
+
+	/* Status reports installed once all 6 roles exist; second switch hits
+	 * cache without running exporters or curl. */
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", NULL) == 0);
+	CHECK(strstr(out, "(installed)") != NULL && !strstr(out, "(bundled)"));
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", "-v", NULL) == 0);
+	CHECK(strstr(out, "  panel: ") != NULL &&
+	      strstr(out, "(installed)") != NULL && !strstr(out, "(missing)"));
+	test_write_text(e.calls_log, "");
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "--no-reload",
+	             NULL) == 0);
+	CHECK(strstr(out, "Loading theme oxygen from ") != NULL &&
+	      !strstr(out, "[1/5]") && file_eq(e.calls_log, ""));
+
+	/* Default config dir falls back to ~/.config/mak4 when unset. */
+	{
+		pid_t pid;
+		char *cfg_pj = pathf("%s/.config/mak4/panel.json", e.home);
+
+		fflush(NULL);
+		pid = fork();
+		CHECK(pid >= 0);
+		if (!pid) {
+			int fd = open("/dev/null", O_WRONLY);
+			if (fd >= 0) {
+				dup2(fd, STDOUT_FILENO);
+				dup2(fd, STDERR_FILENO);
+				close(fd);
+			}
+			unsetenv("MAK4_CONFIG_DIR");
+			unsetenv("XDG_CONFIG_HOME");
+			unsetenv("MAK4_MENU_CONFIG");
+			unsetenv("MAK4_VENDOR_DIR");
+			CHECK(setenv("HOME", e.home, 1) == 0);
+			CHECK(setenv("MAK4_DATA_DIR", e.data, 1) == 0);
+			CHECK(setenv("TMPDIR", e.tmpdir, 1) == 0);
+			CHECK(setenv("PATH", e.path, 1) == 0);
+			_exit(mak4_theme_switch(
+				e.root, e.self, NULL, 2,
+				(char *[]){ "oxygen", "--no-reload" }));
+		}
+		CHECK(test_wait_pid(pid) == 0);
+		CHECK(test_is_file(cfg_pj));
+		free(cfg_pj);
+	}
 
 	/* Invalid accent & removed options return exit code 2 */
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "--accent",
@@ -546,6 +635,34 @@ test_status_list_and_bundled(const char *tmp)
 	free(out2);
 	free(err2);
 	env_free(&e);
+}
+
+static void
+check_reload(const struct test_env *e, const char *tmp_state, const char *ek,
+             const char *ev, char **out, char **err, const char *want_log,
+             const char *want_err, ...)
+{
+	va_list ap;
+	const char *m;
+
+	test_rmtree(tmp_state);
+	test_write_text(e->reload_log, "");
+	va_start(ap, want_err);
+	while ((m = va_arg(ap, const char *)))
+		test_write_textf(tmp_state, m, "");
+	va_end(ap);
+	CHECK(run_sw(e, ek, ev, out, err, "org.example.synth", "--accent",
+	             "#3daee9", "--decoration", "synth-deco",
+	             NULL) == (want_err ? 1 : 0));
+	if (want_err)
+		CHECK(strstr(*err, want_err) != NULL &&
+		      !strstr(*err, "MISSING_NO_PROFILE"));
+	else
+		CHECK(*want_log ? has_all(*out,
+		                          "[5/5] Reloading active modules...",
+		                          "(reloaded)", NULL) :
+		                  !strstr(*out, "Reloading active modules"));
+	CHECK(file_eq(e->reload_log, want_log));
 }
 
 static int
@@ -662,28 +779,48 @@ test_export_cache_and_reload(const char *tmp)
 	CHECK(file_has(e.calls_log, NULL, "panel-export", NULL));
 
 	/* Selective reload: nothing active -> skip; active -> reload only it
-	 */
+	 * with MAK4_NO_PROFILE=1 so saved module profile is never mutated. */
 	body = pathf("#!/usr/bin/env luajit\n"
+	             "if os.getenv('MAK4_NO_PROFILE') ~= '1' then\n"
+	             "  io.stderr:write('MISSING_NO_PROFILE\\n')\n"
+	             "  os.exit(98)\n"
+	             "end\n"
 	             "local f = assert(io.open('%s', 'ab'))\n"
-	             "f:write(table.concat(arg, ' ') .. '\\n')\nf:close()\n",
+	             "f:write(table.concat(arg, ' ') .. '\\n')\nf:close()\n"
+	             "if os.getenv('MAK4_FAIL_RELOAD_ON') == '1' and "
+	             "arg[#arg] == '1' then\n"
+	             "  io.stderr:write('FAIL_PHASE_1\\n')\n"
+	             "  os.exit(1)\n"
+	             "end\n",
 	             e.reload_log);
 	test_write_exec(e.self, body);
 	free(body);
 	tmp_state = pathf("%s/mak4", e.tmpdir);
-	test_rmtree(tmp_state);
-	test_write_text(e.reload_log, "");
-
-	CHECK(run_synth(&e, &out, &err, NULL, NULL) == 0);
-	CHECK(!strstr(out, "Reloading active modules"));
-	CHECK(file_eq(e.reload_log, ""));
-
-	test_write_textf(tmp_state, "panel/restore.pending", "");
-	test_write_textf(tmp_state, "on/dock-background", "");
-	CHECK(run_synth(&e, &out, &err, NULL, NULL) == 0);
-	CHECK(has_all(out, "[5/5] Reloading active modules...", "(reloaded)",
-	              NULL));
-	CHECK(file_eq(e.reload_log,
-	              "-p 0\n-d background 0\n-p 1\n-d background 1\n"));
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "", NULL, NULL);
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err,
+	             "-p 0\n-d background 0\n-p 1\n-d background 1\n", NULL,
+	             "panel/restore.pending", "on/dock-background", NULL);
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err,
+	             "-m 0\n-d background 0\n-d finder-icon 0\n"
+	             "-d trash-icon 0\n-f folder-previews 0\n-b 0\n"
+	             "-m 1\n-d background 1\n-d finder-icon 1\n"
+	             "-d trash-icon 1\n-f folder-previews 1\n-b 1\n",
+	             NULL, "on/menu-bar", "on/dock-background",
+	             "on/dock-finder-icon", "on/dock-trash-icon",
+	             "on/finder-folder-previews", "on/window-buttons", NULL);
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-m 0\n-m 1\n",
+	             NULL, "menu-bar/restore.pending", NULL);
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-p 0\n-p 1\n",
+	             NULL, "panel/restore.pending", "on/menu-bar", NULL);
+	test_write_textf(e.cfg, "modules",
+	                 "menu-bar\ndock/background\nwindow-buttons\n");
+	check_reload(&e, tmp_state, "MAK4_FAIL_RELOAD_ON", "1", &out, &err,
+	             "-m 0\n-d background 0\n-b 0\n-m 1\n",
+	             "reload -m 1 failed", "on/menu-bar", "on/dock-background",
+	             "on/window-buttons", NULL);
+	CHECK(file_has(e.cfg, "modules",
+	               "menu-bar\ndock/background\nwindow-buttons\n", NULL) &&
+	      getenv("MAK4_NO_PROFILE") == NULL);
 
 	/* Multi-word unquoted name, metadata.desktop, R,G,B,A, icon fallback
 	 */
@@ -997,13 +1134,13 @@ main(void)
 
 	test_mkdtemp(tmp, sizeof(tmp), "mak4-theme-c-test");
 	test_accent_and_tarballs();
-	test_status_list_and_bundled(tmp);
+	test_status_list_and_vendor(tmp);
 	test_export_cache_and_reload(tmp);
 	test_curl_breeze_and_librsvg_hint(tmp);
 	test_kde_store_install(tmp);
 	test_rmtree(tmp);
-	puts("PASS: theme-switch list, removed flags, accent, cache, KDE "
-	     "v6.8.4/v6.32.0 fetch, KDE Store install, exporters and "
+	puts("PASS: theme-switch list, removed flags, accent, cache, vendor, "
+	     "KDE v6.8.4/v6.32.0 fetch, KDE Store install, exporters and "
 	     "selective reload");
 	return 0;
 }

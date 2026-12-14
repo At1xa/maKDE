@@ -267,17 +267,18 @@ static void
 test_panel_host_invariants(const char *root)
 {
 	id screen = MID(CLS("NSScreen"), "mainScreen");
-	id cfg, host, bg, wins, scrs, w_desk, w_fs, link, err = nil;
+	id cfg, host, bg, wins, scrs, w_desk, w_fs, link, cur, err = nil;
 	struct mak4_space_target *targets;
 	struct mak4_panel_motion *anim;
-	double *reveals;
-	CGRect sf, pf;
+	double *reveals, fs_thick;
+	CGRect sf, pf, base_desk, base_fs, wf;
 	uint32_t display;
 	BOOL *docked_ptr, *running_ptr;
 	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
 	struct mak4_space_target **tg_ptr;
-	size_t *tcnt_ptr, *rcnt_ptr;
+	size_t *tcnt_ptr, *rcnt_ptr, pi;
 	double **rev_ptr;
+	const double poisons[3] = { 0.5, 0.0, NAN };
 
 	check_section("MAK4PanelHost adoptDesktop & layoutPanels invariants");
 	if (!screen) {
@@ -429,6 +430,86 @@ test_panel_host_invariants(const char *root)
 	MV(host, "layoutPanels");
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
 	           "layoutPanels hides fullscreen window when reveal is NaN");
+
+	/* 2e. Desktop partial/zero/NaN reveal poison keeps desktop pinned
+	 * at baseFrame and visible */
+	mak4_assign(topo_ptr, make_topology(1001));
+	base_desk = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, 0);
+	for (pi = 0; pi < 3; pi++) {
+		reveals[0] = poisons[pi];
+		MV(host, "layoutPanels");
+		wf = mak4_frame(w_desk);
+		check_that(CGRectEqualToRect(wf, base_desk) &&
+		                   MSG(BOOL, w_desk, "isVisible") == YES &&
+		                   reveals[0] == 1.0,
+		           "desktop reveal poison leaves w_desk at baseFrame "
+		           "and visible");
+	}
+
+	/* 2f. Fullscreen partial (0.5) reveal shifts w_fs, survives bg
+	 * updateWithConfig, and re-parks + hides on desktop switch via
+	 * revealSpace:0 */
+	mak4_assign(topo_ptr, make_topology(2001));
+	base_fs = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, 1);
+	fs_thick = mak4_panel_bg_surface(cfg, screen, YES).thickness;
+	reveals[1] = 0.5;
+	MV(host, "layoutPanels");
+	wf = mak4_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == YES &&
+	                   fabs((wf.origin.y - base_fs.origin.y) -
+	                        round(0.5 * fs_thick)) < 1e-6,
+	           "fullscreen partial reveal shifts w_fs origin.y by "
+	           "+round(0.5 * thickness) and shows w_fs");
+
+	REQUIRE(MSG6(BOOL, bg,
+	             "updateWithConfig:targets:count:hosts:"
+	             "updateAppearance:error:",
+	             id, cfg, const struct mak4_space_target *, targets,
+	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	        "background updateWithConfig succeeded during fullscreen "
+	        "reveal");
+	wf = mak4_frame(w_fs);
+	check_that(fabs((wf.origin.y - base_fs.origin.y) -
+	                round(0.5 * fs_thick)) < 1e-6,
+	           "bg updateWithConfig preserves visible fullscreen "
+	           "origin.y");
+
+	mak4_assign(topo_ptr, make_topology(1001));
+	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
+	           0UL);
+	mak4_assign(cur_ptr, cur);
+	reveals[0] = 0.5;
+	MV1(host, "revealSpace:", uint64_t, 0ULL);
+	wf = mak4_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
+	                           1e-6 &&
+	                   CGRectEqualToRect(mak4_frame(w_desk), base_desk) &&
+	                   reveals[0] == 1.0,
+	           "revealSpace:0 on desktop hides off-space w_fs, re-parks "
+	           "at base+thickness, and keeps w_desk at baseFrame");
+
+	/* 2g. Stale current_panels pointing at fullscreen while topology is
+	 * already desktop still hides and re-parks w_fs on revealSpace:0 */
+	mak4_assign(topo_ptr, make_topology(2001));
+	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
+	           1UL);
+	mak4_assign(cur_ptr, cur);
+	reveals[1] = 0.5;
+	MV(host, "layoutPanels");
+	REQUIRE(MSG(BOOL, w_fs, "isVisible") == YES,
+	        "precondition: w_fs visible at partial reveal");
+	mak4_assign(topo_ptr, make_topology(1001));
+	reveals[0] = 0.0;
+	MV1(host, "revealSpace:", uint64_t, 0ULL);
+	wf = mak4_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
+	                           1e-6 &&
+	                   CGRectEqualToRect(mak4_frame(w_desk), base_desk) &&
+	                   reveals[0] == 1.0,
+	           "revealSpace:0 with stale fullscreen current_panels hides "
+	           "and re-parks w_fs and keeps w_desk at baseFrame");
 
 	check_that(
 		MSG(long, w_desk, "windowNumber") == -1 &&

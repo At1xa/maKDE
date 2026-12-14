@@ -387,7 +387,7 @@ function M.install_reva(localdir)
 	local java = M.locate(localdir, 'java') .. '/Contents/Home/bin'
 	local reva = M.locate(localdir, 'reva')
 	local src = dir .. '/RevaHeadlessMain.java'
-	assert(proc.exists(reva .. '/' .. M.specs.reva.check), 'ReVa is missing; run scripts/reverse setup')
+	assert(proc.exists(reva .. '/' .. M.specs.reva.check), 'ReVa is missing; run scripts/reverse.lua setup')
 	assert(proc.exists(src), 'Missing ReVa launcher source: ' .. src)
 	local ext = ghidra .. '/Ghidra/Extensions/reverse-engineering-assistant'
 	local jar = ext .. '/lib/mak4-reva-launcher.jar'

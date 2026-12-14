@@ -43,7 +43,7 @@ struct badges {
 	struct mak4_weak *weak;
 	struct owner *owns;
 	size_t nown, ocap, gen;
-	int serving, listening;
+	int serving;
 	Mak4DockBadgesChangedFn changed;
 	Mak4DockBadgesDiedFn died;
 	void *changed_ctx, *died_ctx;
@@ -55,16 +55,13 @@ struct mak4_dock_session {
 	dispatch_queue_t q;
 	unsigned refs;
 	volatile sig_atomic_t stopped;
-	int reuse, retired, handoff;
+	int reuse;
 	void (^done)(int);
 };
 static Class b_cls;
 static ptrdiff_t b_off;
-static struct badges *ho_badges;
-static struct mak4_dock_session *ho_session;
 static int (*psnforpid)(int, void *);
 static int (*pidforpsn)(const void *, pid_t *);
-static void try_handoff(void);
 
 #define ST(o) ((struct badges *)((char *)(o) + b_off))
 #define DQ dispatch_get_main_queue()
@@ -124,15 +121,10 @@ static void
 on_srv_event(const char *ev, void *ctx)
 {
 	struct badges *s = ctx;
-	int listen = !strcmp(ev, "listening");
-	if (!listen && strcmp(ev, "serving"))
+	if (strcmp(ev, "serving"))
 		return;
 	badges_async(s, s->gen, ^(struct badges *b) {
-	  if (!b)
-		  return;
-	  if (listen)
-		  b->listening = 1, ho_badges = b, try_handoff();
-	  else
+	  if (b)
 		  b->serving = 1;
 	});
 }
@@ -189,14 +181,12 @@ stop_run(struct badges *s, int sync)
 	struct mak4_dock_server *srv = s->srv;
 	s->gen++, s->srv = 0;
 	IF(srv, mak4_dock_server_stop(srv));
-	s->serving = s->listening = 0;
-	IF(ho_badges == s, ho_badges = 0);
-	IF(ho_session, ho_session->handoff = 0);
+	s->serving = 0;
 	IF(sync, publish(s, 1));
 }
 FN(static void, b_dealloc, (id self, SEL cmd), struct badges *s = ST(self);
-   size_t i; for (stop_run(s, 0), IF(ho_badges == s, ho_badges = 0), i = 0;
-                  i < s->nown; i++) CFRelease(s->owns[i].label);
+   size_t i;
+   for (stop_run(s, 0), i = 0; i < s->nown; i++) CFRelease(s->owns[i].label);
    mak4_weak_release(s->weak), free(s->owns), free(s->svc),
    MSUPER(void, self, objc_getClass("NSObject"), cmd))
 id
@@ -234,7 +224,7 @@ mak4_dock_badges_start(id o, id *error)
 		return 1;
 	if (!s->svc || !s->weak)
 		goto err_out;
-	s->serving = s->listening = 0, s->gen++;
+	s->serving = 0, s->gen++;
 	if ((s->srv = mak4_dock_server_start(s->svc, on_srv_event,
 	                                     on_srv_badge, s, &err)))
 		return 1;
@@ -275,8 +265,7 @@ ds_done(struct mak4_dock_session *s, int ok)
 	IF(ok, ok = ds_write_loaded(s));
 	REF(s), dispatch_async(DQ, ^{
 	  if (!s->stopped)
-		  IF(ok, (s->retired = 1, ho_session = s, try_handoff())),
-			  IF(s->done, s->done(ok));
+		  IF(s->done, s->done(ok));
 	  ds_rel(s);
 	});
 }
@@ -289,29 +278,6 @@ FN(static int, ds_req,
    s->target = 0;
    return st)
 static void
-try_handoff(void)
-{
-	struct mak4_dock_session *s = ho_session;
-	struct badges *b = ho_badges;
-	char *svc;
-	if (!s || s->stopped || !s->retired || s->handoff || !b ||
-	    !b->listening || b->serving || !b->svc || !b->srv)
-		return;
-	if (!(svc = strdup(b->svc)))
-		return;
-	s->handoff = 1;
-	REF(s);
-	dispatch_async(s->q, ^{
-	  int rc = s->stopped ? 1 : ds_req(s, "server-handoff", svc);
-	  free(svc);
-	  dispatch_async(DQ, ^{
-	    if (rc && ho_session == s)
-		    s->handoff = 0;
-	    ds_rel(s);
-	  });
-	});
-}
-static void
 ds_adv(struct mak4_dock_session *s, int stage)
 {
 	char as[PATH_MAX], ex[PATH_MAX], pid[32],
@@ -321,7 +287,7 @@ ds_adv(struct mak4_dock_session *s, int stage)
 	pid_t ch, r;
 	int st = 0;
 	IF(!mak4_asset_dir(s->root, "panel", as, PATH_MAX),
-	   SN(as, PATH_MAX, "%s/assets/panel", s->root));
+	   SN(as, PATH_MAX, "%s/build/assets/panel", s->root));
 	if (!stage) {
 		old = mak4_dock_port(s->oldport);
 		st = old ? mak4_dock_send(old, 1, &v, 0) : 3,
@@ -425,8 +391,7 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 	return s;
 }
 FN(void, mak4_dock_session_stop, (struct mak4_dock_session * s),
-   IF(s && !s->stopped,
-      (IF(ho_session == s, ho_session = 0), s->stopped = 1, ds_rel(s))))
+   IF(s && !s->stopped, (s->stopped = 1, ds_rel(s))))
 static void
 pick_best(const struct Mak4MinimizeQuery *qp,
           const struct Mak4MinimizeTarget *t, struct Mak4MinimizeTarget *best,

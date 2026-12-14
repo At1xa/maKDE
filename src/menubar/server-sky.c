@@ -362,6 +362,7 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 {
 	CU32 *r;
 	void *sym;
+	const void *raw;
 	Dl_info di;
 	const struct mach_header_64 *h;
 	const struct load_command *lc;
@@ -378,7 +379,8 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 	if (sres)
 		goto ready;
 	sres = 1, sym = dlsym(RTLD_DEFAULT, "SLSGetDisplayMenubarHeight");
-	if (!mak4_skylight_build(sym) || !dladdr(sym, &di))
+	raw = sym ? ptrauth_strip(sym, PAF) : 0;
+	if (!mak4_skylight_build(raw) || !dladdr(raw, &di))
 		goto ready;
 	h = di.dli_fbase;
 	for (cur = (const uint8_t *)(h + 1), i = 0; i < h->ncmds && !sadm;
@@ -400,6 +402,31 @@ ready:
 	if (!pat_cached)
 		fpat_populate(), pat_cached = 1;
 	return (r = pat_cache[id]) ? r : (FAIL(err, PE[id]), (CU32 *)0);
+}
+int
+mak4_sky_text(CU32 **start, size_t *count, const char **err)
+{
+	const char *ign = 0;
+	if (!sres)
+		(void)fpat(5, 0, 0, &ign);
+	if (!sadm)
+		return FAIL(err, "SkyLight image is not admitted");
+	if (start)
+		*start = stxt;
+	if (count)
+		*count = scnt;
+	return 1;
+}
+Walk
+mak4_sky_space_walk(const char **err)
+{
+	CU32 *m = fpat(5, 0, 0, err);
+	return m ? (Walk)SFN(m) : 0;
+}
+void (*mak4_sky_rebuild_entry(const char **err))(void)
+{
+	CU32 *m = fpat(6, 0, 0, err);
+	return m ? (void (*)(void))SFN(m) : 0;
 }
 void
 mak4_server_patch(U32 *tgt, CU32 *w, size_t n)
@@ -885,13 +912,13 @@ wa_notify(const struct WaBcast *msg)
 	void *mgr, *ds, *seeds;
 	uint64_t seed = 0, *sp64;
 	uint32_t did = wa_did ? wa_did : 1u, *sp32;
-	const struct WaEv ev[7] = { { 0x6d626863u, 0, 0 },
-	                            { 0x7cu, &seed, sizeof(seed) },
+	const struct WaEv ev[7] = { { 0x7cu, &seed, sizeof(seed) },
 	                            { 0x7fu, &did, sizeof(did) },
 	                            { 0x4b1u, msg, sizeof(*msg) },
 	                            { 0x528u, coord, sizeof(coord) },
 	                            { 0x51cu, 0, 0 },
-	                            { 0x51du, 0, 0 } };
+	                            { 0x51du, 0, 0 },
+	                            { 0x6d626863u, 0, 0 } };
 	size_t i;
 	if (wa_camgr && (mgr = wa_camgr())) {
 		sp64 = (uint64_t *)((char *)mgr + 0x398);

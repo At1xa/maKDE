@@ -22,7 +22,8 @@ static Class fixture_class(const char *name) {
 
 static void copy_artwork(const char *to) {
 	size_t len = 0;
-	char *data = test_read_alloc("assets/icons/places/folder/256.png", &len);
+	char *data = test_read_alloc(
+		"build/assets/icons/places/folder/256.png", &len);
 	test_write_bytes(to, data, len, 0644);
 	free(data);
 }
@@ -518,7 +519,7 @@ main(void)
 	copy_artwork(real_pic);
 	CHECK(symlink(real_pic, link) == 0);
 	test_write_text(note, "not a picture\n");
-	folder = mak4_image_load("assets/icons/places/folder/256.png");
+	folder = mak4_image_load("build/assets/icons/places/folder/256.png");
 	CHECK(folder != NULL);
 
 	snprintf(cache_dir, sizeof(cache_dir),

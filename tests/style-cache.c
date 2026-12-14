@@ -75,8 +75,8 @@ main(int argc, char **argv)
 
 	pool = objc_autoreleasePoolPush();
 	test_mkdtemp(root, sizeof(root), "mak4-style");
-	REQUIRE(snprintf(assets, sizeof(assets), "%s/assets/panel", root) <
-	                (int)sizeof(assets),
+	REQUIRE(snprintf(assets, sizeof(assets), "%s/build/assets/panel",
+	                 root) < (int)sizeof(assets),
 	        "assets path too long");
 	REQUIRE(snprintf(state, sizeof(state), "%s/state", root) <
 	                (int)sizeof(state),

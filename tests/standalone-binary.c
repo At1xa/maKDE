@@ -23,11 +23,11 @@ run_isolated(const char *bin, const char *home, const char *tmp_dir,
              const char *work, char *const argv[], char **out, char **err)
 {
 	static const char *const drop[] = {
-		"MAK4_ROOT",       "MAK4_DATA_DIR",      "XDG_DATA_HOME",
-		"MAK4_VENDOR_DIR", "MAK4_RUNTIME_DIR",   "MAK4_SELF",
-		"MAK4_CONFIG_DIR", "MAK4_MENU_CONFIG",   "MAK4_ROOT_SOCKET",
-		"MAK4_PEAK",       "MAK4_PARTS",         "MAK4_RUN",
-		"MAK4_VERBOSE",    "MAK4_ADMIN_REFUSED",
+		"MAK4_ROOT",        "MAK4_DATA_DIR",    "XDG_DATA_HOME",
+		"MAK4_VENDOR_DIR",  "MAK4_RUNTIME_DIR", "MAK4_SELF",
+		"MAK4_CONFIG_DIR",  "XDG_CONFIG_HOME",  "MAK4_MENU_CONFIG",
+		"MAK4_ROOT_SOCKET", "MAK4_PEAK",        "MAK4_PARTS",
+		"MAK4_RUN",         "MAK4_VERBOSE",     "MAK4_ADMIN_REFUSED",
 	};
 	int p_out[2], p_err[2];
 	size_t i;
@@ -120,20 +120,13 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 	static const char *const files[] = {
 		"config/panel.json",
 		"config/menubar.json",
-		"themes/icons.tsv",
-		"profiles/macos14-settings.tsv",
-		"assets/panel/pieces.tsv",
-		"assets/panel/solid/pieces.tsv",
-		"assets/tasks/pieces.tsv",
-		"assets/buttons/close_active@2x.png",
-		"assets/tray/colors",
-		"assets/icons/places/folder/256.png",
+		"config/icons.tsv",
 	};
 	static const char *const excluded[] = {
 		"build/mak4",
-		"assets/sources",
-		"assets/.DS_Store",
-		"assets/tasks/frames",
+		"assets",
+		"themes",
+		"profiles",
 	};
 	static const char *const signed_bins[] = {
 		"build/mak4-root",
@@ -238,8 +231,8 @@ main(int argc, char **argv)
 	rc = run_isolated(bin, home, tmp_dir, work,
 	                  (char *[]){ "./mak4", "-t", "--list", NULL }, &out,
 	                  &err);
-	CHECK(rc == 0 && !*err && strstr(out, "Default: oxygen (bundled)") &&
-	      !strstr(out, "Presets:"));
+	CHECK(rc == 0 && !*err && strstr(out, "Default: oxygen") &&
+	      !strstr(out, "(bundled)") && !strstr(out, "Presets:"));
 	free(out);
 	free(err);
 
@@ -247,7 +240,8 @@ main(int argc, char **argv)
 	                  (char *[]){ "./mak4", "-t", "-s", NULL }, &out,
 	                  &err);
 	CHECK(rc == 0 && !*err && strstr(out, "Theme: oxygen") &&
-	      strstr(out, rdir) && strstr(out, "(bundled)"));
+	      strstr(out, "/.local/share/mak4/assets (not installed)") &&
+	      !strstr(out, "(bundled)"));
 	free(out);
 	free(err);
 

@@ -370,7 +370,7 @@ public class ApplySwiftABI extends GhidraScript {
 	@Override
 	public void run() throws Exception {
 		if (currentProgram.getCompilerSpec().getCallingConvention("__swiftcall") == null) {
-			throw new IllegalStateException("Missing __swiftcall in compiler spec; run scripts/reverse setup");
+			throw new IllegalStateException("Missing __swiftcall in compiler spec; run scripts/reverse.lua setup");
 		}
 		x20 = currentProgram.getRegister("x20");
 		w20 = currentProgram.getRegister("w20");

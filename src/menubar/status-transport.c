@@ -518,7 +518,8 @@ drainh(Host *h, int async)
 				h_dispatch(h, async, ep->pid, "retry",
 				           ep->name);
 			}
-		} else if (EQ(r.cmd, "status") || EQ(r.cmd, "tray")) {
+		} else if (EQ(r.cmd, "status") || EQ(r.cmd, "tray") ||
+		           EQ(r.cmd, "popup")) {
 			ep = find_ep(h, r.pid, r.ctl, NULL, 0);
 			if (ep && ep->pidver == r.pidver)
 				dis = 1,

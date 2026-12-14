@@ -28,7 +28,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "minimize-target.h"
 #include "retire.h"
 #define SMASK 0x098003feu
-#define NBH 36
+#define NBH 35
 #define NQH 26
 #define EVOO "v32@0:8@16@24"
 #define EVOQO "v40@0:8@16q24@32"
@@ -192,7 +192,6 @@ refusealloc(id s UN, SEL c UN, void *z UN)
         DH(nm, rt, args, LOAD(act), q_hooks, NQH, fn, call, def)
 #define QHV(nm, args, fn, call) \
         DHV(nm, args, LOAD(act), q_hooks, NQH, fn, call)
-BH(bar_yes, U8, (id self, SEL s), U8 (*)(id, SEL), (self, s), 1)
 BH(bar_i, UP, (id self, SEL s, UP a, UP b, UP c), UP (*)(id, SEL, UP, UP, UP),
    (self, s, a, b, c), 0)
 BHV(bar_rect, (id self, SEL s, CGRect r), void (*)(id, SEL, CGRect),
@@ -269,7 +268,6 @@ static const struct dock_method_hook bspecs[NBH] = {
 	BV("updateDigTrackingRectsDeferred"),
 	BS("showAllWindowsWithTransaction:", EVPTR, bar_i),
 	BS("showAllWindowsIfNecessaryWithTransaction:", EVPTR, bar_i),
-	BS("animationThreadDisabled", "B16@0:8", bar_yes),
 	BS("handleDockEventShowContinuityTile:", "v24@0:8^{?=BI}16", bar_i)
 };
 static const char qsp[] =

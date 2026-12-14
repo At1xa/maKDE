@@ -17,7 +17,6 @@
 #define PM PATH_MAX
 #define HV(c) ((c) >= 'a' ? (c) - 'a' + 10 : (c) - '0')
 #define S(a, b) (!strcmp((a), (b)))
-#define P mak4_starts
 #define W(c, x) ((c) ? (void)(x) : (void)0)
 #define D(c, ...) W(c, die(__VA_ARGS__))
 #define I(c, ...)            \
@@ -47,12 +46,7 @@ collect(struct vec *out, const char *p)
 	D(!s || l >= PM || !mk4b_relpath_ok(s, l), "invalid bundle path: %s",
 	  p);
 	memcpy(r, s, l), r[l] = 0, sl = strrchr(r, '/'), b = sl ? sl + 1 : r;
-	I(S(b, ".DS_Store") || S(r, "assets/sources") ||
-	          P(r, "assets/sources/") || S(r, "assets/tasks/frames") ||
-	          P(r, "assets/tasks/frames/") ||
-	          (P(r, "assets/build-") && !strchr(r + 13, '/') && l >= 16 &&
-	           S(r + l - 3, ".sh")),
-	  return);
+	I(S(b, ".DS_Store"), return);
 	D(lstat(r, &st) < 0, "lstat %s:", r);
 	I(!S_ISDIR(st.st_mode), W(S_ISREG(st.st_mode), vpush(out, r)); return);
 	D(mak4_list_entries(r, &k, 0) < 0, "opendir %s:", r);

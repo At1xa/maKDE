@@ -21,7 +21,7 @@ end
 
 local function dock(cmd)
 	return proc.run({
-		root .. '/build/dock-call', dock_port(), cmd, root .. '/assets/panel',
+		root .. '/build/dock-call', dock_port(), cmd, '',
 	}, { capture_err = true })
 end
 

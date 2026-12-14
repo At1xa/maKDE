@@ -535,7 +535,7 @@ main(void)
 	objc_autoreleasePoolPop(in);
 
 	in = objc_autoreleasePoolPush();
-	run_ok("set", "assets/panel", "native floor production retired");
+	run_ok("set", "build/assets/panel", "native floor production retired");
 	objc_autoreleasePoolPop(in);
 	CHECK(mak4_floor_producer_gated() && tramp[2] == 0xd503201fu &&
 	      p_calls == 1 && !sub_live && sub_deal == 9 && b_rels >= 2 &&
@@ -568,11 +568,13 @@ main(void)
 	      mat_calls == 1 && brd_calls == 1 && sc_calls == 1 &&
 	      dsp_calls == 1 && hdr_calls == 1 && ic_calls == 1);
 
-	run_ok("test-layout", "assets/panel", "zero native floor production");
+	run_ok("test-layout", "build/assets/panel",
+	       "zero native floor production");
 	CHECK(p_calls == 1 && !sub_live);
 	check_neg();
-	run_ok("verify", "assets/panel", NULL);
-	run_ok("restore", "assets/panel", "original Dock background restored");
+	run_ok("verify", "build/assets/panel", NULL);
+	run_ok("restore", "build/assets/panel",
+	       "original Dock background restored");
 	CHECK(!mak4_floor_producer_gated() && !hooks_active(0) &&
 	      tramp[2] == 0x94000003u && p_calls == 2 && sub_live == 9);
 	subs = MID(mock_floor, "sublayers");

@@ -587,20 +587,23 @@ char *
 mak4_resolve_icon_table(const char *rt, const char *th,
                         const char *const *dirs, size_t nd)
 {
+	static const char *const sub[2] = { "config", "themes" };
 	const char *env = getenv("THEME"), *b, *nm, *d;
 	char dd[1024], p[PATH_MAX];
 	size_t i;
-	int rc;
+	int rc, k;
 	RV(env && *env, CS(env));
-	RV(!th || !*th, rt && *rt ? pathf("%s/themes/icons.tsv", rt) : 0);
+	RV(!th || !*th, rt && *rt ? pathf("%s/config/icons.tsv", rt) : 0);
 	for (nm = (b = strrchr(th, '/')) && b[1] ? b + 1 : th, i = 0;
 	     !i || (dirs ? i <= nd :
 	                   (rc = mak4_kde_search_dir(i - 1, dd, 1024)) >= 0);
 	     i++) {
 		d = !i ? rt : dirs ? dirs[i - 1] : rc ? dd : 0;
-		RV(d && *d && SN(p, "%s/themes/%s.tsv", d, nm) < PATH_MAX &&
-		           mak4_stat_is(p, S_IFREG),
-		   CS(p));
+		for (k = 0; d && *d && k < 2; k++)
+			RV((unsigned)SN(p, "%s/%s/%s.tsv", d, sub[k], nm) <
+			                   PATH_MAX &&
+			           mak4_stat_is(p, S_IFREG),
+			   CS(p));
 	}
-	return rt && *rt ? pathf("%s/themes/icons.tsv", rt) : 0;
+	return rt && *rt ? pathf("%s/config/icons.tsv", rt) : 0;
 }

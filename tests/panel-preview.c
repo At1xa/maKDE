@@ -253,11 +253,11 @@ run_body(void *ctx)
 	check_that(
 		MSG3(BOOL, files, "copyItemAtPath:toPath:error:", id,
 		     MSG1(id, root, "stringByAppendingPathComponent:", id,
-		          STR("assets/panel")),
+		          STR("build/assets/panel")),
 		     id, panel, id *, NULL) &&
 			MSG3(BOOL, files, "copyItemAtPath:toPath:error:", id,
 			     MSG1(id, root, "stringByAppendingPathComponent:",
-			          id, STR("assets/tasks")),
+			          id, STR("build/assets/tasks")),
 			     id, tasks, id *, NULL),
 		"Prepared an external theme bundle whose path contains "
 		"spaces");

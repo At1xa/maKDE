@@ -2,12 +2,15 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <limits.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach/mach.h>
 #include <notify.h>
 #include <pthread.h>
 #include <ptrauth.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -51,10 +54,30 @@ static tx_commit_fn tx_commit;
 static mak4_menubar_fade_observer ov_obs;
 static struct went wins[256], faded[256];
 static size_t wcnt, fcnt;
-static int notify_token = -1, status_enabled, ov_act, overview_token = -1;
+static int notify_token = -1, status_enabled, ov_act, st_faded,
+	   overview_token = -1;
 static unsigned long fades, clears, applied;
 static float lalpha = 1, malpha = 1;
 static char ierr[128];
+static int
+other_owner_alive(void)
+{
+	const char *img = _dyld_get_image_name(0), *sl;
+	char p[PATH_MAX], buf[256];
+	FILE *f;
+	int pid = 0, a = 0;
+	if (!img || !(sl = strrchr(img, '/')) || strcmp(sl + 1, "Dock"))
+		return 0;
+	if (!mak4_fade_channel_path(p, sizeof(p), "panel-fade.status") ||
+	    !(f = fopen(p, "r")))
+		return 0;
+	if (!fgets(buf, (int)sizeof(buf), f))
+		buf[0] = 0;
+	fclose(f);
+	return sscanf(buf, "pid=%d active=%d", &pid, &a) == 2 && a == 1 &&
+	       pid > 1 && pid != (int)getpid() &&
+	       (!kill((pid_t)pid, 0) || errno == EPERM);
+}
 static void
 write_st(void)
 {
@@ -63,6 +86,8 @@ write_st(void)
 	if (!status_enabled)
 		return;
 	mak4_menubar_fade_stats(&s);
+	if (!s.fades && !s.clears && other_owner_alive())
+		return;
 	snprintf(ln, 256,
 	         "pid=%d active=%d fades=%lu clears=%lu applied=%lu "
 	         "alpha=%.4f minAlpha=%.4f windows=%zu error=%s\n",
@@ -189,7 +214,7 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 {
 	uint32_t ids[512];
 	size_t i, n = 0;
-	int want = !clr && al < 0.99f, chg;
+	int want = !clr && al < 0.99f, chg, pub_st;
 	float out_al = want ? al : 1.0f;
 	mak4_menubar_fade_observer obs;
 	MLK, clr ? clears++ : fades++;
@@ -217,6 +242,12 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 			malpha = al;
 		lalpha = out_al;
 	}
+	pub_st = chg || clr || (want && n && !st_faded) ||
+	         (!want && st_faded && (n || !fcnt));
+	if (want && n)
+		st_faded = 1;
+	else if (!want && (clr || n || !fcnt))
+		st_faded = 0;
 	MUL;
 	for (i = 0; i < n; i++)
 		set_system_alpha(tx, ids[i], out_al);
@@ -224,7 +255,7 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 		if (pub_ov(want), obs)
 			obs(want);
 	}
-	if (status_enabled && (chg || clr))
+	if (status_enabled && pub_st)
 		GE(), dispatch_async(MQ, ^{
 		  write_st(), GL();
 		});
@@ -305,7 +336,13 @@ mak4_menubar_fade_install(void)
 				ok = 1;
 		}
 	}
-	return ok ? pub_ov(ov_act) : (void)0, write_st(), ok;
+	if (ok) {
+		struct mak4_menubar_fade_stats s;
+		mak4_menubar_fade_stats(&s);
+		if (s.fades || s.clears || !other_owner_alive())
+			pub_ov(ov_act);
+	}
+	return write_st(), ok;
 }
 void
 mak4_menubar_fade_set_observer(mak4_menubar_fade_observer obs)
@@ -317,23 +354,27 @@ mak4_menubar_fade_restore(void)
 {
 	uint32_t rem[256];
 	size_t i, nrem = 0;
-	int had = status_enabled;
+	int had = status_enabled, defer = other_owner_alive();
 	MLK;
 	for (i = 0; i < fcnt; i++)
 		rem[nrem++] = faded[i].id;
 	fcnt = 0;
 	MUL;
 	restore_ids(rem, nrem);
-	if (overview_token >= 0)
-		pub_ov(0), notify_cancel(overview_token), overview_token = -1;
+	if (overview_token >= 0) {
+		if (!defer)
+			pub_ov(0);
+		notify_cancel(overview_token), overview_token = -1;
+	}
 	if (s_slot.addr)
 		import_page_write(s_slot.addr, s_slot.saved);
 	if (c_slot.addr)
 		import_page_write(c_slot.addr, c_slot.saved);
 	s_slot = c_slot = (struct slot){ 0, 0 }, RNT(), MLK;
-	wcnt = 0, fcnt = 0, ov_act = 0, fades = clears = applied = 0;
+	wcnt = 0, fcnt = 0, ov_act = 0, st_faded = 0,
+	fades = clears = applied = 0;
 	lalpha = malpha = 1, MUL;
-	if (had)
+	if (had && !defer)
 		write_st();
 	status_enabled = 0;
 }

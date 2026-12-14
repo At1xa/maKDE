@@ -158,7 +158,8 @@ arm_tm(dispatch_source_t *tp, uint64_t ms, void (*fn)(void *), void *ctx)
 	dispatch_set_context(*tp, ctx);
 	dispatch_source_set_timer(
 		*tp, dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC),
-		DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+		DISPATCH_TIME_FOREVER,
+		(uint64_t)(ms < 50 ? ms / 5 : 50) * NSEC_PER_MSEC);
 	if (fresh)
 		dispatch_resume(*tp);
 }
@@ -863,7 +864,7 @@ static int
 try_retire_sc(id s)
 {
 	id v, k, st;
-	if (mak4_winnum(s) <= 0 || !(k = sckey(s, &v)) || !scready(v, k))
+	if (!(k = sckey(s, &v)) || !scready(v, k))
 		return 0;
 	mak4_status_scene_retire_window(s);
 	if ((st = mak4_assoc(s, &sck)))
@@ -954,11 +955,14 @@ void
 mak4_status_scene_retire_window(void *win)
 {
 	id w = win, st;
+	int vis;
 	if (!w || !SCW(w) || mak4_assoc(w, &sck))
 		return;
-	ewh(), st = mak4_dict(), P(st, "wanted", B(MB(w, "isVisible")));
+	vis = MB(w, "isVisible");
+	ewh(), st = mak4_dict(), P(st, "wanted", B(vis));
 	mak4_setassoc(w, &sck, st), mak4_add(ensure_weak(&rscenes, 0), w);
-	++ioout, MV1(w, "orderOut:", id, nil), --ioout;
+	if (vis)
+		++ioout, MV1(w, "orderOut:", id, nil), --ioout;
 	if (mak4_responds(w, "discardCachedImage"))
 		MV(w, "discardCachedImage");
 	ag_qwin(w, st, 0), mak4_status_compact_memory(1);
@@ -1221,6 +1225,8 @@ cagtm(void)
 	DROPOBS(mak4_nc(), &agobs), mak4_cancel_source(&agtm), ATST(agrest, 0),
 		mak4_hook_remove(&nch);
 }
+static const char ag_nf_name[] =
+	"kSLSCoordinatedMenuBarAgentUpdateNotificationName";
 static void
 ag_finish(void *ctx)
 {
@@ -1230,8 +1236,7 @@ ag_finish(void *ctx)
 	id d, nc, inf;
 	int run = ATLD(agrest), ok;
 	(void)ctx, cagtm();
-	if (!run || !agmp || !agrg || !aglnc || !agnf ||
-	    !MACH_PORT_VALID(pt = agmp()))
+	if (!run || !agmp || !agrg || !aglnc || !MACH_PORT_VALID(pt = agmp()))
 		return;
 	ok = agrg(pt, 1, &raw, &len) == KERN_SUCCESS && raw && len;
 	pl = ok ? objc_autoreleasePoolPush() : NULL;
@@ -1242,20 +1247,20 @@ ag_finish(void *ctx)
 		vm_deallocate(mach_task_self(), (vm_address_t)raw, len);
 	if (!ok)
 		return;
-	if (d && agnf && (nc = aglnc()) &&
+	if (d && (nc = aglnc()) &&
 	    (inf = MSG2(id, CLS("NSDictionary"),
 	                "dictionaryWithObject:forKey:", id, d, id,
 	                STR("update"))))
 		MSG3(void, nc, "postNotificationName:object:userInfo:", id,
-		     (id)agnf, id, nil, id, inf);
+		     agnf ? (id)agnf : STR(ag_nf_name), id, nil, id, inf);
 	objc_autoreleasePoolPop(pl);
 }
 static void
 ag_post(id s, SEL c, id nm, id obj, id inf)
 {
 	IMP orig;
-	if (ATLD(agrest) && aglnc && s == aglnc() && agnf &&
-	    mak4_eq(nm, (id)agnf))
+	if (ATLD(agrest) && aglnc && s == aglnc() &&
+	    (agnf ? mak4_eq(nm, (id)agnf) : mak4_eqs(nm, ag_nf_name)))
 		return;
 	if ((orig = ATLD(nc_orig) ? ATLD(nc_orig) : nch.original))
 		((void (*)(id, SEL, id, id, id))orig)(s, c, nm, obj, inf);
@@ -1314,8 +1319,10 @@ mak4_status_agent_restore(void)
 			   wc),
 			invoked = 1;
 	ATST(agrest, 1);
-	if (!invoked || cdwins(0) == 0)
+	if (!invoked)
 		return ag_finish(NULL);
+	if (cdwins(0) == 0)
+		return arm_tm(&agtm, 25, ag_finish, NULL);
 	A(&agobs,
 	  mak4_addobs(mak4_nc(), NSWindowWillCloseNotification, 0, 0,
 	              ^(id n) {
@@ -1349,15 +1356,13 @@ mak4_status_scene_windows(int *unres)
 	for (i = 0; i < n; i++) {
 		if (!SCW((w = AT(ws, i))))
 			continue;
-		if (!(k = sckey(w, &v)) ||
-		    (!mak4_status_scene_retired(w) &&
-		     (mak4_winnum(w) <= 0 || !scready(v, k)))) {
-			if (unres && ((!k && v) ||
-			              (k && !mak4_status_scene_retired(w) &&
-			               mak4_winnum(w) <= 0)))
+		if (!(k = sckey(w, &v))) {
+			if (v && unres)
 				*unres = 1;
 			continue;
 		}
+		if (!mak4_status_scene_retired(w) && !scready(v, k))
+			continue;
 		if (!(g = MGET(scs, k)))
 			g = mak4_arr(), mak4_set(scs, k, g);
 		mak4_add(g, w);

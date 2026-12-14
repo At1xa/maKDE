@@ -20,7 +20,8 @@ static struct mak4_status_host *host;
 static IOSurfaceRef surface, current[2];
 static pid_t child;
 static int inputfd, outputfd, rejected, restarting;
-static unsigned bindings, frames, metadata, recoveries, layoutsent, layoutreceived;
+static unsigned bindings, frames, metadata, popupmsgs, recoveries, layoutsent,
+	layoutreceived;
 static unsigned hostrecoveries, framerecoveries, hostepoch, ownerbindings, ownerstarts, offers, retrycalls;
 static mach_port_t returnedcontrol, offeredhost, pixels, retiredhost;
 static char ownername[128], service[128];
@@ -53,7 +54,8 @@ static void startowner(void) {
 	posix_spawn_file_actions_t actions;
 
 	++ownerstarts;
-	bindings = frames = metadata = recoveries = layoutsent = hostrecoveries = framerecoveries = rejected = 0;
+	bindings = frames = metadata = popupmsgs = recoveries = layoutsent =
+		hostrecoveries = framerecoveries = rejected = 0;
 	require(pipe(tochild) == 0 && pipe(fromchild) == 0, "fixture pipes");
 	snprintf(readarg, sizeof(readarg), "%d", tochild[0]);
 	snprintf(writearg, sizeof(writearg), "%d", fromchild[1]);
@@ -153,8 +155,15 @@ static void bindowner(void) {
 		++ownerbindings;
 		mak4_status_owner_stop(owner); owner = next; offeredhost = offered;
 		for (i = 0; i < 2; i++) { if (current[i]) CFRelease(current[i]); current[i] = NULL; }
-		require(mak4_status_owner_message(owner, "status", "width") == KERN_SUCCESS &&
-		    mak4_status_owner_message(owner, "tray", "metadata") == KERN_SUCCESS, "direct owner width/metadata");
+		require(mak4_status_owner_message(owner, "status", "width") ==
+		                        KERN_SUCCESS &&
+		                mak4_status_owner_message(owner, "tray",
+		                                          "metadata") ==
+		                        KERN_SUCCESS &&
+		                mak4_status_owner_message(owner, "popup",
+		                                          "open") ==
+		                        KERN_SUCCESS,
+		        "direct owner width/metadata/popup");
 	}
 	transfer(outputfd, &result, sizeof(result), 1);
 	require(result, "owner capability handshake");
@@ -248,7 +257,8 @@ ownerfinished(void)
 		  return !offers;
 		},
 		^{
-		  require(metadata == 6, "owner metadata stream");
+		  require(metadata == 6 && popupmsgs == 3,
+		          "owner metadata and popup stream");
 		  if (ownerstarts == 2) {
 			  require(!mak4_status_host_accepts(host, child,
 			                                    returnedcontrol),
@@ -331,8 +341,15 @@ static struct mak4_status_host *starthost(mach_port_t pixel_port) {
 		if (!strcmp(verb, "tray") && !strcmp(argument, "frame-retry")) { ++framerecoveries; return; }
 		if (!strcmp(verb, "tray") && !strcmp(argument, "pressure")) return;
 		if (!strcmp(verb, "tray") && !strcmp(argument, "recovered")) { ++recoveries; return; }
-		require((!strcmp(verb, "status") && !strcmp(argument, "width")) ||
-		    (!strcmp(verb, "tray") && !strcmp(argument, "metadata")), "direct owner metadata payload");
+		if (!strcmp(verb, "popup") && !strcmp(argument, "open")) {
+			++popupmsgs;
+			return;
+		}
+		require((!strcmp(verb, "status") &&
+		         !strcmp(argument, "width")) ||
+		                (!strcmp(verb, "tray") &&
+		                 !strcmp(argument, "metadata")),
+		        "direct owner metadata payload");
 		++metadata;
 	});
 }

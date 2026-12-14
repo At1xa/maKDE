@@ -73,12 +73,6 @@ main(void)
 	CHECK(getenv("MAK4_ADMIN_REFUSED"));
 	attempt("prompt", "", 1);
 	unsetenv("MAK4_ADMIN_REFUSED");
-	CHECK(setenv("MAK4_NO_PROMPT", "1", 1) == 0);
-	attempt("broker", "broker\n", 0);
-	attempt("prompt", "broker\nsudo\n", 1);
-	CHECK(getenv("MAK4_ADMIN_REFUSED"));
-	unsetenv("MAK4_ADMIN_REFUSED");
-	unsetenv("MAK4_NO_PROMPT");
 	attempt("broker", "broker\n", 0);
 	mak4_remove_tree(tmp, 0);
 	free((void *)trace_path);

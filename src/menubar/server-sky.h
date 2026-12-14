@@ -24,3 +24,6 @@ int mak4_window_drag_installed(void);
 int mak4_menu_status_hook_owns(const uint32_t *);
 const char *mak4_menu_status_hook(uint32_t *, const uint32_t[4],
                                   struct mak4_menu_status *, Mak4ServerPatch);
+int mak4_sky_text(const uint32_t **, size_t *, const char **);
+void (*mak4_sky_space_walk(const char **))(void (^)(void *));
+void (*mak4_sky_rebuild_entry(const char **))(void);

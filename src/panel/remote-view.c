@@ -14,6 +14,7 @@
 #include "../image.h"
 #include "../lru.h"
 #include "../menubar/popup-anchor.h"
+#include "../menubar/popup-place.h"
 #include "../menubar/remote.h"
 #include "../objc-hook.h"
 #include "../objc.h"
@@ -94,8 +95,10 @@ struct axd {
 	double left, sc, off, oh;
 	struct ax_it *it;
 	size_t n;
+	pid_t own;
 	long win, open, hov;
 	int ho;
+	void (^pop_prepare)(pid_t, uint64_t);
 };
 struct rvd {
 	TrayCell *cell;
@@ -107,6 +110,9 @@ struct rvd {
 	int rst, itr, hov, bot, act;
 	BOOL (^scmd)(const char *, id);
 	CGFloat (^edge)(void);
+	CGFloat (^spacing)(void);
+	void (^pop_prepare)(pid_t, uint64_t);
+	BOOL (^pop_open)(id, double);
 };
 static Class cls[5];
 static ptrdiff_t off[5];
@@ -622,6 +628,9 @@ FN(static id, vget, (id o, SEL c), struct rvd *r; RET(ISAX(o), AX(o)->fg);
                      Q("pixels")        ? r->px :
                      Q("statusCommand") ? (id)r->scmd :
                      Q("popupEdge")     ? (id)r->edge :
+                     Q("popupSpacing")  ? (id)r->spacing :
+                     Q("popupPrepare")  ? (id)r->pop_prepare :
+                     Q("popupOpen")     ? (id)r->pop_open :
                                           r->ap;)
 FN(static id, vhit, (id o, SEL c, CGPoint pt), struct axd *s; CGPoint p;
    size_t i;
@@ -740,12 +749,14 @@ ax_v(id o, SEL c)
 		MSUPER(void, o, NSV, c), DSP(o);
 	else if (Q("clear"))
 		acancel(s->act),
-			s->ho = 0, s->open = -1, A(&s->ot, 0), A(&s->port, 0),
+			s->ho = 0, s->own = 0, s->open = -1, A(&s->ot, 0),
+			A(&s->port, 0),
 			IF(s->n, (axdrop(s, 1), s->hov = -1,
 			          MV(o, "updateTrackingAreas"), DSP(o)));
 	else if (Q("dealloc")) {
 		struct mact *ma = s->act;
 		id *ps[] = { &s->fnt, &s->fg, &s->hi, &s->ot, &s->port };
+		mak4_assign_block(&s->pop_prepare, 0);
 		if ((s->act = 0, ma))
 			acancel(ma), dispatch_group_notify(ma->grp, ma->q, ^{
 			  pthread_mutex_destroy(&ma->lk),
@@ -855,7 +866,10 @@ ax_id1(id o, SEL c, id v)
 	struct axd *s = AX(o);
 	size_t i;
 	RETV(Q("setPanelAssets:"));
-	if (Q("setFont:") || Q("setForeground:") || Q("setHighlightedText:")) {
+	if (Q("setPopupPrepare:"))
+		mak4_assign_block(&s->pop_prepare, v);
+	else if (Q("setFont:") || Q("setForeground:") ||
+	         Q("setHighlightedText:")) {
 		id *sl = Q("setFont:")       ? &s->fnt :
 		         Q("setForeground:") ? &s->fg :
 		                               &s->hi;
@@ -872,6 +886,14 @@ ax_id1(id o, SEL c, id v)
 		for (i = 0; i < s->n; i++) {
 			if (!HAS(s->it[i].r, pt) || !s->it[i].en)
 				continue;
+			if (s->pop_prepare) {
+				void (^prep)(pid_t, uint64_t) =
+					Block_copy(s->pop_prepare);
+				prep(s->own, (uint64_t)(s->it[i].idx >= 0 ?
+				                                s->it[i].idx :
+				                                (long)i));
+				Block_release(prep);
+			}
 			if (s->it[i].idx >= 0) {
 				snprintf(buf, sizeof(buf), "%ld %ld %.6f",
 				         s->win, s->it[i].idx,
@@ -914,8 +936,10 @@ FN(id, mak4_panel_tray_applet, (id it), id a = G(it, "applet");
                                        mak4_kind(G(it, "icon"), "NSString")) ?
                   a :
                   0;)
-FN(static pid_t, rvgo, (id o, SEL c), return (void)c, RV(o)->own;)
-FN(static void, rvso, (id o, SEL c, pid_t v), (void)c; RV(o)->own = v;)
+FN(static pid_t, rvgo, (id o, SEL c), return (void)c,
+   ISAX(o) ? AX(o)->own : RV(o)->own;)
+FN(static void, rvso, (id o, SEL c, pid_t v), (void)c;
+   ISAX(o) ? (AX(o)->own = v) : (RV(o)->own = v);)
 FN(static long, rvgw, (id o, SEL c), return (void)c, RV(o)->win;)
 FN(static void, rvsw, (id o, SEL c, long v), (void)c; RV(o)->win = v;)
 FN(static const char *, rvsh, (id o, SEL c), struct rvd *s = RV(o);
@@ -928,52 +952,118 @@ FN(static const char *, rvsh, (id o, SEL c), struct rvd *s = RV(o);
 FN(static BOOL, rvsend, (id o, const char *vb, id arg), struct rvd *s = RV(o);
    return s->scmd ? s->scmd(vb, arg) :
                     mak4_remote_command(s->port, vb, arg) != 0;)
+int
+mak4_remote_view_is_local_keyboard(id o)
+{
+	if (!o || !cls[4] || !MSG1(BOOL, o, "isKindOfClass:", id, (id)cls[4]))
+		return 0;
+	return KB(RV(o)) != 0;
+}
+id
+mak4_remote_view_keyboard_popup(id o, struct mak4_popup_anchor *anchor_out)
+{
+	struct rvd *s;
+	id srcs, win, scr, res;
+	id __attribute__((cleanup(mak4_releasing))) cur = 0;
+	id __attribute__((cleanup(mak4_releasing))) mn = 0;
+	UL i, n;
+	CGRect sl, sf;
+	CGFloat ed, sp;
+	int top;
+
+	if (!mak4_remote_view_is_local_keyboard(o))
+		return 0;
+	s = RV(o);
+	srcs = (id)tis_sources();
+	win = MID(o, "window");
+	scr = win ? MID(win, "screen") : 0;
+	if (!mak4_count(srcs) || !win)
+		return 0;
+	cur = (id)TISCopyCurrentKeyboardInputSource();
+	mn = MC("NSMenu", "new");
+	for (i = 0, n = mak4_count(srcs); i < n; i++) {
+		id src = mak4_at(srcs, i), it;
+		id tl = (id)TISGetInputSourceProperty(
+			(TISRef)src, kTISPropertyLocalizedName);
+		if (!mak4_length(tl))
+			continue;
+		it = MSG3(id, mn, "addItemWithTitle:action:keyEquivalent:", id,
+		          tl, SEL, S("selectInputSource:"), id, STR(""));
+		S1(it, "setTarget:", o);
+		S1(it, "setRepresentedObject:", src);
+		SL(it, "setState:", mak4_eq(src, cur) ? 1 : 0);
+	}
+	if (!ML(mn, "numberOfItems"))
+		return 0;
+	sl = MSG1(CGRect, win, "convertRectToScreen:", CGRect,
+	          MSG2(CGRect, o, "convertRect:toView:", CGRect,
+	               mak4_bounds(o), id, 0));
+	if (!scr)
+		scr = mak4_screen_for_rect(sl);
+	if (!scr)
+		scr = MC("NSScreen", "mainScreen");
+	if (!scr)
+		return 0;
+	sf = mak4_frame(scr);
+	top = CGRectGetMidY(sl) >= CGRectGetMidY(sf);
+	ed = s->edge ? s->edge() : mak4_panel_popup_edge(win);
+	if (!isfinite(ed))
+		ed = top ? CGRectGetMinY(sl) : CGRectGetMaxY(sl);
+	sp = s->spacing ? s->spacing() : mak4_panel_popup_spacing(win);
+	if (anchor_out) {
+		anchor_out->slot = sl;
+		anchor_out->screen = sf;
+		anchor_out->edge = ed;
+		anchor_out->spacing = popup_spacing_clamp(sp);
+		anchor_out->top = top;
+		anchor_out->align = MAK4_POPUP_ALIGN_CENTER;
+	}
+	res = mak4_ar(mn);
+	mn = 0;
+	return res;
+}
 static BOOL
-rvsrc(id o)
+rvsrc(id o, double ev_ts)
 {
 	__block BOOL res = NO;
 	mak4_try_log("showInputSources", ^{
 	  struct rvd *s = RV(o);
-	  id srcs = (id)tis_sources();
-	  id __attribute__((cleanup(mak4_releasing))) cur =
-		  (id)TISCopyCurrentKeyboardInputSource();
-	  id __attribute__((cleanup(mak4_releasing))) mn = 0;
-	  id win = MID(o, "window"), scr = win ? MID(win, "screen") : 0;
-	  UL i, n;
-	  CGRect sl, sf;
-	  CGSize ms;
-	  RETV(!mak4_count(srcs) || !scr || !s->edge);
-	  mn = MC("NSMenu", "new");
-	  for (i = 0, n = mak4_count(srcs); i < n; i++) {
-		  id src = mak4_at(srcs, i), it;
-		  id tl = (id)TISGetInputSourceProperty(
-			  (TISRef)src, kTISPropertyLocalizedName);
-		  if (!mak4_length(tl))
-			  continue;
-		  it = MSG3(id, mn,
-			    "addItemWithTitle:action:keyEquivalent:", id, tl,
-			    SEL, S("selectInputSource:"), id, STR(""));
-		  S1(it, "setTarget:", o),
-			  S1(it, "setRepresentedObject:", src);
-		  SL(it, "setState:", mak4_eq(src, cur) ? 1 : 0);
+	  struct mak4_popup_anchor anchor;
+	  id mn;
+	  if (s->pop_open) {
+		  BOOL (^open_blk)(id, double) = Block_copy(s->pop_open);
+		  res = open_blk(o, ev_ts);
+		  Block_release(open_blk);
+		  return;
 	  }
-	  RETV(!ML(mn, "numberOfItems"));
-	  sl = MSG1(CGRect, win, "convertRectToScreen:", CGRect,
-		    MSG2(CGRect, o, "convertRect:toView:", CGRect,
-		         mak4_bounds(o), id, 0));
-	  ms = MSG(CGSize, mn, "size"), sf = mak4_frame(scr);
-	  res = mak4_popup_menu_present(
-			mn, CGRectGetMidX(sl) - ms.width / 2, s->edge(),
-			CGRectGetMidY(sl) >= CGRectGetMidY(sf)) != 0;
+	  memset(&anchor, 0, sizeof(anchor));
+	  if (!(mn = mak4_remote_view_keyboard_popup(o, &anchor)))
+		  return;
+	  res = mak4_popup_menu_present_anchored(mn, &anchor) != 0;
 	});
 	return res;
 }
-FN(static BOOL, rvax, (mak4_wbox w, id idn), id u = mak4_wbox_load(w), cmd;
-   BOOL r; RET(!u, NO);
-   cmd = idn ? mak4_tray_accessibility_command(RV(u)->win, idn) :
-               MID(mak4_integer(RV(u)->win), "stringValue");
-   r = !idn && KB(RV(u)) ? rvsrc(u) : rvsend(u, "remote-ax", cmd);
-   return CF(u), r;)
+static BOOL
+rvax(mak4_wbox w, id idn)
+{
+	id u = mak4_wbox_load(w), cmd;
+	BOOL r;
+	RET(!u, NO);
+	cmd = idn ? mak4_tray_accessibility_command(RV(u)->win, idn) :
+	            MID(mak4_integer(RV(u)->win), "stringValue");
+	if (!idn && KB(RV(u)))
+		r = rvsrc(u, 0.0);
+	else {
+		if (RV(u)->pop_prepare) {
+			void (^prep)(pid_t, uint64_t) =
+				Block_copy(RV(u)->pop_prepare);
+			prep(RV(u)->own, (uint64_t)RV(u)->win);
+			Block_release(prep);
+		}
+		r = rvsend(u, "remote-ax", cmd);
+	}
+	return CF(u), r;
+}
 static void
 rv_v(id o, SEL c)
 {
@@ -991,7 +1081,10 @@ rv_v(id o, SEL c)
 		MV1(o, "setTrayPress:", void *, 0),
 			MV1(o, "setTrayControlRequest:", void *, 0);
 		mak4_rel((id)s->wk), s->wk = NULL, tray_cell_free(s->cell);
-		mak4_assign_block(&s->scmd, 0), mak4_assign_block(&s->edge, 0);
+		mak4_assign_block(&s->scmd, 0), mak4_assign_block(&s->edge, 0),
+			mak4_assign_block(&s->spacing, 0),
+			mak4_assign_block(&s->pop_prepare, 0),
+			mak4_assign_block(&s->pop_open, 0);
 		REP(i, 6) A(ps[i], 0);
 		MSUPER(void, o, SUP, c);
 	} else if (Q("updateTrackingAreas")) {
@@ -1039,10 +1132,25 @@ rvfwd(id o, id ev)
 	RETV(!TK(s));
 	pt = CVT(o, MSG(CGPoint, ev, "locationInWindow"), 0);
 	t = MSG(UL, ev, "type");
-	if (KB(s))
-		return IF(t == 1 && HAS(mak4_bounds(o), pt), rvsrc(o));
+	if (KB(s)) {
+		if (t == 1 && HAS(mak4_bounds(o), pt))
+			rvsrc(o, MD(ev, "timestamp"));
+		else if ((t == 3 || t == 25) && HAS(mak4_bounds(o), pt) &&
+		         s->pop_prepare) {
+			void (^prep)(pid_t, uint64_t) =
+				Block_copy(s->pop_prepare);
+			prep(s->own, (uint64_t)s->win);
+			Block_release(prep);
+		}
+		return;
+	}
 	RETV(t == 5 && !s->act &&
 	     !MSG(UL, CLS("NSEvent"), "pressedMouseButtons"));
+	if ((t == 1 || t == 3 || t == 25) && s->pop_prepare) {
+		void (^prep)(pid_t, uint64_t) = Block_copy(s->pop_prepare);
+		prep(s->own, (uint64_t)s->win);
+		Block_release(prep);
+	}
 	m = t < 64 ? 1ULL << t : 0;
 	IF(m & 0x0a0000caULL, s->act = 1);
 	IF(t == 9, s->act = 0);
@@ -1109,10 +1217,16 @@ rv_id1(id o, SEL c, id v)
 		C(&s->port, v);
 	else if (Q("setAppletColor:"))
 		A(&s->col, v);
-	else if (Q("setStatusCommand:") || Q("setPopupEdge:"))
-		mak4_assign_block(Q("setStatusCommand:") ? (void *)&s->scmd :
-		                                           (void *)&s->edge,
-		                  v);
+	else if (Q("setStatusCommand:") || Q("setPopupEdge:") ||
+	         Q("setPopupSpacing:") || Q("setPopupPrepare:") ||
+	         Q("setPopupOpen:"))
+		mak4_assign_block(
+			Q("setStatusCommand:") ? (void *)&s->scmd :
+			Q("setPopupEdge:")     ? (void *)&s->edge :
+			Q("setPopupSpacing:")  ? (void *)&s->spacing :
+			Q("setPopupPrepare:")  ? (void *)&s->pop_prepare :
+						 (void *)&s->pop_open,
+			v);
 	else if (Q("setPixels:")) {
 		double sc = s->sc > 0 ? s->sc : 1, wsc;
 		CGRect b;
@@ -1196,13 +1310,15 @@ FN(static Class, iax, (void *st, uintptr_t a),
                       "v@:@|mouseEntered: mouseExited: mouseDown: setFont: "
                       "setForeground: setHighlightedText: setPanelAssets: "
                       "showItems:"),
-                    E(vget, "@@:|foreground"),
+                    E(ax_id1, "v@:@?|setPopupPrepare:"), E(rvgo, "i@:|owner"),
+                    E(rvso, "v@:i|setOwner:"), E(vget, "@@:|foreground"),
                     E(axgf, "d@:|contentLeft menuEnd"),
                     E(axsl, "v@:d|setContentLeft:"),
                     E(ax_own,
                       "v@:@@qqd|showOwnerTitles:port:window:open:offset:") };
    return (void)st, (void)a,
-          dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms, 11);)
+          dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms,
+               sizeof(ms) / sizeof(*ms));)
 FN(static Class, irv, (void *st, uintptr_t a),
    static const struct mak4_method_spec ms
            [] = { E(vinit, "initWithFrame:"), E(vhit, "hitTest:"),
@@ -1217,8 +1333,11 @@ FN(static Class, irv, (void *st, uintptr_t a),
                   E(rvsw, "v@:q|setSourceWindow:"),
                   E(rv_b1, "v@:B|setTopEdge:"),
                   E(vget, "@@:|port pixels applet"),
-                  E(vget, "@?@:|statusCommand popupEdge"),
-                  E(rv_id1, "v@:@?|setStatusCommand: setPopupEdge:"),
+                  E(vget, "@?@:|statusCommand popupEdge popupSpacing "
+                          "popupPrepare popupOpen"),
+                  E(rv_id1, "v@:@?|setStatusCommand: setPopupEdge: "
+                            "setPopupSpacing: setPopupPrepare: "
+                            "setPopupOpen:"),
                   E(rv_id1, "v@:@|setPort: setPixels: setAppletColor: "
                             "selectInputSource: "
                             "mouseEntered: mouseExited: mouseDown: mouseUp: "

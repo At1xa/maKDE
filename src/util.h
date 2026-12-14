@@ -34,6 +34,15 @@ int mak4_write_text(const char *path, const char *text);
 int mak4_write_atomic(const char *path, const void *buf, size_t len,
                       unsigned mode);
 int mak4_env_on(const char *name);
+static inline int
+mak4_parse_toggle(const char *s, int *out)
+{
+	if (!s || (s[0] != '0' && s[0] != '1') || s[1] != '\0')
+		return 0;
+	if (out)
+		*out = s[0] - '0';
+	return 1;
+}
 int mak4_starts(const char *s, const char *prefix);
 int mak4_ends(const char *s, const char *suffix, int nocase);
 int mak4_name_cmp(const void *a, const void *b);

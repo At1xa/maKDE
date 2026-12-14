@@ -3,7 +3,7 @@ struct mak4_menu_source {
 	uint32_t id;
 	char key[96];
 	CGRect screen, slot;
-	double popup;
+	double popup, spacing;
 };
 struct mak4_menu_sources {
 	struct mak4_menu_source *v;
@@ -108,3 +108,6 @@ int mak4_menu_session_selected(id, long);
 int mak4_menu_session_closed(id, long, double);
 void mak4_menu_session_present(id, id, id);
 void mak4_menu_session_track(id);
+void mak4_menu_session_set_state(void (*)(int, size_t, void *), void *);
+void mak4_menu_session_teardown(void);
+int mak4_menu_session_ready(void);

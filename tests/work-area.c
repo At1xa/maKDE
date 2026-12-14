@@ -369,9 +369,9 @@ restore_dock_rect(const double saved[4], uint32_t s_res, uint32_t s_ori,
 static void
 check_work_area_contracts(void)
 {
-	static const uint32_t bcast_order[] = { 0x6d626863u, 0x7cu,  0x7fu,
-	                                        0x4b1u,      0x528u, 0x51cu,
-	                                        0x51du };
+	static const uint32_t bcast_order[] = { 0x7cu,      0x7fu,  0x4b1u,
+	                                        0x528u,     0x51cu, 0x51du,
+	                                        0x6d626863u };
 	const double hidden[4] = { 0.0, 0.0, 0.0, 0.0 };
 	const double visible[4] = { 0.0, 816.0, 1440.0, 84.0 };
 	float r[4];
@@ -423,8 +423,8 @@ check_work_area_contracts(void)
 		else if (bcast_order[i] == 0x528u)
 			i528 = (int)i;
 	}
-	CHECK(imbhc == 0 && i7c > imbhc && i7f > i7c && i4b1 > i7f &&
-	      i528 > i4b1);
+	CHECK(i7c == 0 && i7f > i7c && i4b1 > i7f && i528 > i4b1 &&
+	      imbhc == (int)TEST_LEN(bcast_order) - 1);
 }
 
 int

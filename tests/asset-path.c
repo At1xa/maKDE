@@ -12,6 +12,8 @@ clear_theme_env(void)
 {
 	unsetenv("MAK4_DATA_DIR");
 	unsetenv("XDG_DATA_HOME");
+	unsetenv("MAK4_CONFIG_DIR");
+	unsetenv("XDG_CONFIG_HOME");
 	unsetenv("MAK4_ROOT");
 	unsetenv("MAK4_LOOK_AND_FEEL");
 	unsetenv("MAK4_THEME");
@@ -68,30 +70,72 @@ test_asset_dir_resolution(const char *tmp)
 	test_mkdir_p(home);
 
 	clear_theme_env();
-	CHECK(setenv("HOME", home, 1) == 0);
+	unsetenv("HOME");
 	CHECK(!mak4_asset_dir(root, NULL, out, sizeof(out)));
 	CHECK(!mak4_asset_dir(root, "", out, sizeof(out)));
 	CHECK(!mak4_asset_dir(root, "panel", NULL, sizeof(out)));
 	CHECK(!mak4_asset_dir(root, "panel", out, 0));
 	CHECK(!mak4_asset_dir(root, "panel", out, 4));
 	CHECK(!mak4_asset_dir(NULL, "panel", out, sizeof(out)));
+	CHECK(!mak4_asset_dir("", "panel", out, sizeof(out)));
 
+	/* Without data dir or existing asset dirs, falls back to
+	 * <root>/build/assets/<role>. */
 	for (i = 0; i < TEST_LEN(roles); i++) {
-		snprintf(want, sizeof(want), "%s/assets/%s", root, roles[i]);
+		snprintf(want, sizeof(want), "%s/build/assets/%s", root,
+		         roles[i]);
 		CHECK(mak4_asset_dir(root, roles[i], out, sizeof(out)));
 		CHECK(!strcmp(out, want));
 	}
 
-	/* Regular file under data_dir/assets/panel must not override. */
+	/* With HOME set and no existing dirs, falls back to
+	 * HOME/.local/share/mak4/assets/<role>. */
+	CHECK(setenv("HOME", home, 1) == 0);
+	for (i = 0; i < TEST_LEN(roles); i++) {
+		snprintf(want, sizeof(want), "%s/.local/share/mak4/assets/%s",
+		         home, roles[i]);
+		CHECK(mak4_asset_dir(root, roles[i], out, sizeof(out)));
+		CHECK(!strcmp(out, want));
+		CHECK(mak4_asset_dir(NULL, roles[i], out, sizeof(out)));
+		CHECK(!strcmp(out, want));
+	}
+
+	/* Regular files at any candidate path must not match as directories.
+	 */
 	snprintf(path, sizeof(path), "%s/.local/share/mak4/assets/panel",
 	         home);
 	test_write_text(path, "not a dir\n");
-	snprintf(want, sizeof(want), "%s/assets/panel", root);
+	snprintf(want, sizeof(want), "%s/build/assets/panel", root);
+	test_write_text(want, "not a dir\n");
+	snprintf(out, sizeof(out), "%s/assets/panel", root);
+	test_write_text(out, "not a dir\n");
+	CHECK(mak4_asset_dir(root, "panel", out, sizeof(out)));
+	CHECK(!strcmp(out, path));
+	unsetenv("HOME");
 	CHECK(mak4_asset_dir(root, "panel", out, sizeof(out)));
 	CHECK(!strcmp(out, want));
 	CHECK(unlink(path) == 0);
+	CHECK(unlink(want) == 0);
+	snprintf(path, sizeof(path), "%s/assets/panel", root);
+	CHECK(unlink(path) == 0);
 
-	/* HOME/.local/share/mak4/assets/<role> */
+	/* Existing <root>/assets/<role> (fixture dir) beats non-existent
+	 * data dir and non-existent <root>/build/assets/<role>. */
+	CHECK(setenv("HOME", home, 1) == 0);
+	snprintf(want, sizeof(want), "%s/assets/panel", root);
+	test_mkdir_p(want);
+	CHECK(mak4_asset_dir(root, "panel", out, sizeof(out)));
+	CHECK(!strcmp(out, want));
+
+	/* Existing <root>/build/assets/<role> overrides <root>/assets/<role>.
+	 */
+	snprintf(want, sizeof(want), "%s/build/assets/panel", root);
+	test_mkdir_p(want);
+	CHECK(mak4_asset_dir(root, "panel", out, sizeof(out)));
+	CHECK(!strcmp(out, want));
+
+	/* Existing HOME/.local/share/mak4/assets/<role> overrides
+	 * <root>/build/assets/<role>. */
 	for (i = 0; i < TEST_LEN(roles); i++) {
 		snprintf(want, sizeof(want), "%s/.local/share/mak4/assets/%s",
 		         home, roles[i]);
@@ -100,14 +144,14 @@ test_asset_dir_resolution(const char *tmp)
 		CHECK(!strcmp(out, want));
 	}
 
-	/* XDG_DATA_HOME/mak4/assets/<role> overrides HOME */
+	/* XDG_DATA_HOME/mak4/assets/<role> overrides HOME. */
 	CHECK(setenv("XDG_DATA_HOME", xdg, 1) == 0);
 	snprintf(want, sizeof(want), "%s/mak4/assets/panel", xdg);
 	test_mkdir_p(want);
 	CHECK(mak4_asset_dir(root, "panel", out, sizeof(out)));
 	CHECK(!strcmp(out, want));
 
-	/* MAK4_DATA_DIR/assets/<role> overrides XDG_DATA_HOME */
+	/* MAK4_DATA_DIR/assets/<role> overrides XDG_DATA_HOME. */
 	CHECK(setenv("MAK4_DATA_DIR", data, 1) == 0);
 	snprintf(want, sizeof(want), "%s/assets/panel", data);
 	test_mkdir_p(want);
@@ -231,46 +275,39 @@ test_kde_search_and_settings(const char *tmp)
 }
 
 static void
-test_backups_dir_resolution(const char *tmp)
+test_config_dir_resolution(const char *tmp)
 {
-	char root[PATH_MAX], home[PATH_MAX], xdg[PATH_MAX], data[PATH_MAX];
+	char home[PATH_MAX], xdg[PATH_MAX], cfg[PATH_MAX];
 	char want[PATH_MAX], out[PATH_MAX];
 
-	snprintf(root, sizeof(root), "%s/broot", tmp);
-	snprintf(home, sizeof(home), "%s/bhome", tmp);
-	snprintf(xdg, sizeof(xdg), "%s/bxdg", tmp);
-	snprintf(data, sizeof(data), "%s/bdata", tmp);
+	snprintf(home, sizeof(home), "%s/chome", tmp);
+	snprintf(xdg, sizeof(xdg), "%s/cxdg", tmp);
+	snprintf(cfg, sizeof(cfg), "%s/ccfg", tmp);
 
 	clear_theme_env();
 	unsetenv("HOME");
-	CHECK(!mak4_backups_dir(root, NULL, sizeof(out)));
-	CHECK(!mak4_backups_dir(root, out, 0));
-	CHECK(!mak4_backups_dir(root, out, 4));
-	CHECK(!mak4_backups_dir(NULL, out, sizeof(out)));
-	CHECK(!mak4_backups_dir("", out, sizeof(out)));
+	CHECK(!mak4_config_dir(NULL, sizeof(out)));
+	CHECK(!mak4_config_dir(out, 0));
+	CHECK(!mak4_config_dir(out, 4));
+	CHECK(!mak4_config_dir(out, sizeof(out)));
 
-	/* Fallback to <root>/backups when no data env/HOME is set */
-	snprintf(want, sizeof(want), "%s/backups", root);
-	CHECK(mak4_backups_dir(root, out, sizeof(out)));
-	CHECK(!strcmp(out, want));
-
-	/* HOME/.local/share/mak4/backups */
+	/* HOME/.config/mak4 */
 	CHECK(setenv("HOME", home, 1) == 0);
-	snprintf(want, sizeof(want), "%s/.local/share/mak4/backups", home);
-	CHECK(mak4_backups_dir(root, out, sizeof(out)));
+	CHECK(!mak4_config_dir(out, 4));
+	snprintf(want, sizeof(want), "%s/.config/mak4", home);
+	CHECK(mak4_config_dir(out, sizeof(out)));
 	CHECK(!strcmp(out, want));
 
-	/* XDG_DATA_HOME/mak4/backups overrides HOME */
-	CHECK(setenv("XDG_DATA_HOME", xdg, 1) == 0);
-	snprintf(want, sizeof(want), "%s/mak4/backups", xdg);
-	CHECK(mak4_backups_dir(root, out, sizeof(out)));
+	/* XDG_CONFIG_HOME/mak4 overrides HOME */
+	CHECK(setenv("XDG_CONFIG_HOME", xdg, 1) == 0);
+	snprintf(want, sizeof(want), "%s/mak4", xdg);
+	CHECK(mak4_config_dir(out, sizeof(out)));
 	CHECK(!strcmp(out, want));
 
-	/* MAK4_DATA_DIR/backups overrides XDG_DATA_HOME */
-	CHECK(setenv("MAK4_DATA_DIR", data, 1) == 0);
-	snprintf(want, sizeof(want), "%s/backups", data);
-	CHECK(mak4_backups_dir(root, out, sizeof(out)));
-	CHECK(!strcmp(out, want));
+	/* MAK4_CONFIG_DIR overrides XDG_CONFIG_HOME */
+	CHECK(setenv("MAK4_CONFIG_DIR", cfg, 1) == 0);
+	CHECK(mak4_config_dir(out, sizeof(out)));
+	CHECK(!strcmp(out, cfg));
 }
 
 int
@@ -286,7 +323,7 @@ main(void)
 	test_legacy_paths();
 	test_asset_dir_resolution(tmp);
 	test_kde_search_and_settings(tmp);
-	test_backups_dir_resolution(tmp);
+	test_config_dir_resolution(tmp);
 
 	test_rmtree(tmp);
 	puts("PASS: runtime asset path and KDE data resolution");

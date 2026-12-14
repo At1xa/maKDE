@@ -7,7 +7,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include "asset-path.h"
 #include "util.h"
 #define PM PATH_MAX
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -25,22 +24,17 @@
 #define RP realpath
 char *argv0 = "install";
 static void
-sd(const char *sr, const char *ds, int mv)
+sd(const char *sr, const char *ds)
 {
-	struct stat st;
 	struct vec v;
 	char s[PM], d[PM];
 	size_t i;
-	I(mak4_list_entries(sr, &v, 0) < 0, D(mv, "opendir %s:", sr); return);
+	I(mak4_list_entries(sr, &v, 0) < 0, return);
 	for (mkdir_p(ds), i = 0; i < v.n; i++) {
-		I(!mv && v.v[i][0] == '.', continue);
+		I(v.v[i][0] == '.', continue);
 		D(F(s, "%s/%s", sr, v.v[i]) || F(d, "%s/%s", ds, v.v[i]),
 		  "path too long: %s", v.v[i]);
-		I(!mv, D(REG(s) && CF(s, d, 0644) < 0, "copy %s to %s:", s, d);
-		  continue);
-		I(!lstat(d, &st) || !rename(s, d), continue);
-		D(errno != EXDEV || mak4_copy_tree(s, d, 0) < 0,
-		  "move %s to %s:", s, d);
+		D(REG(s) && CF(s, d, 0644) < 0, "copy %s to %s:", s, d);
 	}
 	vfree(&v);
 }
@@ -52,7 +46,6 @@ install_main(int ac, char **av)
 		   *pf = ac > 1 ? av[1] : "/usr/local", *e;
 	char wd[PM], bs[PM], lg[PM], rs[PM], bn[PM], sr[PM], tm[PM], dt[PM],
 		a[PM], b[PM], *rt = 0, *sl;
-	struct stat st;
 	size_t i;
 	D(*pf != '/' || S(pf, "/") || strchr(pf, '\n') ||
 	          F(bs, "%s%s", ds, pf) || F(lg, "%s/libexec/mak4", bs),
@@ -80,12 +73,9 @@ install_main(int ac, char **av)
 	W(rename(tm, dt) < 0, (i = (size_t)errno, unlink(tm), errno = (int)i,
 	                       die("rename %s:", dt)));
 	for (i = 0; i < 2; i++)
-		W(!F(a, "%s/man/man%d", rt, sc[i]) &&
+		W(!F(a, "%s/build/man/man%d", rt, sc[i]) &&
 		          !F(b, "%s/share/man/man%d", bs, sc[i]),
-		  sd(a, b, 0));
-	W(!*ds && !F(a, "%s/backups", lg) && !lstat(a, &st) &&
-	          S_ISDIR(st.st_mode) && mak4_backups_dir(0, b, PM),
-	  sd(a, b, 1));
+		  sd(a, b));
 	mak4_remove_tree(lg, 1);
 	D(!*ds && (F(a, "%s/build/.install-prefix", rt) || F(b, "%s\n", pf) ||
 	           mak4_write_text(a, b) < 0),

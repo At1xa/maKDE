@@ -1,17 +1,23 @@
+#include <CommonCrypto/CommonDigest.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "../objc-hook.h"
 #include "../objc.h"
+#include "asset-stamp.h"
 #include "dock-objc.h"
 #include "floor.h"
 #include "frame.h"
@@ -45,9 +51,45 @@ static struct {
 static const char *const sides[3] = { "south", "west", "east" };
 static struct mak4_frame_assets *assets;
 static char *asset_path, last_error[256];
+static struct mak4_asset_stamp asset_stamp;
 static dispatch_source_t settle_timer;
 static int disp_chg = 1, disp_reg, unload_pend;
 static struct mak4_hook hooks[11];
+static int
+bg_stamp_read(const char *dir, struct mak4_asset_stamp *out)
+{
+	struct stat lsb, sb;
+	mak4_stamp_ctx ctx;
+	char mf[PATH_MAX], png[PATH_MAX], tok[256], arg[256];
+	FILE *fp;
+	mak4_stamp_init(&ctx, out);
+	if (!dir || !*dir || lstat(dir, &lsb) < 0 || stat(dir, &sb) < 0 ||
+	    !S_ISDIR(sb.st_mode) ||
+	    snprintf(mf, sizeof(mf), "%s/pieces.tsv", dir) >= (int)sizeof(mf))
+		return -1;
+	mak4_stamp_hash_stat(&ctx, &lsb, &sb);
+	if (mak4_stamp_hash_file(&ctx, "pieces.tsv", mf, 0, 0, 0) < 0 ||
+	    !(fp = fopen(mf, "r")))
+		return -1;
+	while (fscanf(fp, "%255s", tok) == 1) {
+		int fl = -1;
+		double m[4];
+		if (!strcmp(tok, "tile") || !strcmp(tok, "frame")) {
+			if (fscanf(fp, "%255s %d", arg, &fl) != 2)
+				return fclose(fp), -1;
+		} else if (!strcmp(tok, "insets") || !strcmp(tok, "margins")) {
+			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, m, m + 1,
+			           m + 2, m + 3) != 5)
+				return fclose(fp), -1;
+		} else if (fscanf(fp, "%lf %lf", m, m + 1) != 2 ||
+		           strchr(tok, '/') ||
+		           snprintf(png, sizeof(png), "%s/%s.png", dir, tok) >=
+		                   (int)sizeof(png) ||
+		           mak4_stamp_hash_file(&ctx, tok, png, 0, 0, 0) < 0)
+			return fclose(fp), -1;
+	}
+	return fclose(fp), mak4_stamp_final(&ctx, out), 0;
+}
 static void
 disp_cb(CGDirectDisplayID i UN, CGDisplayChangeSummaryFlags f UN, void *c UN)
 {
@@ -291,7 +333,8 @@ restore_all(void)
 	state.frame = CGRectNull, state.orientation = -1, state.scale = 0;
 	state.exact = 1, state.display = 0;
 	mak4_frame_assets_close(assets), assets = 0, free(asset_path);
-	asset_path = 0, Z(!rc, last_error[0] = 0);
+	asset_path = 0, memset(&asset_stamp, 0, sizeof(asset_stamp));
+	Z(!rc, last_error[0] = 0);
 	return MV(CLS("CATransaction"), "flush"), rc;
 }
 static int
@@ -381,38 +424,64 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 		         s.min_alpha, s.windows);
 	if (CMD("set")) {
 		struct mak4_frame_assets *prep;
+		struct mak4_asset_stamp stamp;
+		char *np;
 		id bar;
 		Class cls;
 		Method ms[11];
-		if (assets && asset_path && !strcmp(asset_path, argv[1]) &&
-		    mak4_floor_producer_gated() && hooks_active(1) &&
-		    (!state.floor || (!update_bg() && !verify_state())))
-			return R(0, "PASS: Dock panel background already "
-			            "applied.\n");
-		if (!(prep = mak4_frame_assets_open(argv[1], ln, 256)))
-			return R(1, "ERROR: %s\n", ln);
-		if (!(bar = dock_bar_retain()))
-			return mak4_frame_assets_close(prep),
-			       R(1, "ERROR: Cannot locate live DockBar\n");
-		restore_all(), last_error[0] = 0, assets = prep;
-		asset_path = strdup(argv[1]), state.dock = bar;
-		cls = object_getClass(bar);
-		if (!asset_path ||
-		    CGDisplayRegisterReconfigurationCallback(disp_cb, 0) ||
-		    !(disp_reg = 1) ||
-		    !mak4_method(cls, "floorFrame", ERECT "16@0:8", 0) ||
-		    dock_methods(cls, hspecs, 11, ms)) {
-			E("Dock setup failed");
-			goto fail;
+		int have_stamp = !bg_stamp_read(argv[1], &stamp);
+		if (assets && mak4_floor_producer_gated() && hooks_active(1) &&
+		    (!state.floor || (!update_bg() && !verify_state()))) {
+			if (asset_path && !strcmp(asset_path, argv[1]) &&
+			    have_stamp && mak4_stamp_eq(&asset_stamp, &stamp))
+				return R(0, "PASS: Dock panel background "
+				            "already applied.\n");
+			if (!(prep = mak4_frame_assets_open(argv[1], ln, 256)))
+				return R(1, "ERROR: %s\n", ln);
+			if (!(np = strdup(argv[1])))
+				return mak4_frame_assets_close(prep),
+				       R(1, "ERROR: Out of memory\n");
+			mak4_frame_assets_close(assets), assets = prep;
+			free(asset_path), asset_path = np;
+			asset_stamp = stamp;
+			if (state.floor) {
+				Class tx = dock_tx(Nil, 0);
+				rc = paint();
+				Z(tx, dock_tx(tx, 0));
+				if (rc || (MV(CLS("CATransaction"), "flush"),
+				           verify_state()))
+					goto fail;
+			}
+		} else {
+			if (!(prep = mak4_frame_assets_open(argv[1], ln, 256)))
+				return R(1, "ERROR: %s\n", ln);
+			if (!(bar = dock_bar_retain()))
+				return mak4_frame_assets_close(prep),
+				       R(1, "ERROR: Cannot locate live "
+				            "DockBar\n");
+			restore_all(), last_error[0] = 0, assets = prep;
+			asset_path = strdup(argv[1]), asset_stamp = stamp;
+			state.dock = bar;
+			cls = object_getClass(bar);
+			if (!asset_path ||
+			    CGDisplayRegisterReconfigurationCallback(disp_cb,
+			                                             0) ||
+			    !(disp_reg = 1) ||
+			    !mak4_method(cls, "floorFrame", ERECT "16@0:8",
+			                 0) ||
+			    dock_methods(cls, hspecs, 11, ms)) {
+				E("Dock setup failed");
+				goto fail;
+			}
+			if (mak4_floor_producer_gate_dock(last_error, 256))
+				goto fail;
+			dock_hooks_set(hooks, ms, hspecs, 11, 1);
+			if (attach_floor(state.dock, &ready) ||
+			    (ready && (update_bg() ||
+			               (MV(CLS("CATransaction"), "flush"),
+			                verify_state()))))
+				goto fail;
 		}
-		if (mak4_floor_producer_gate_dock(last_error, 256))
-			goto fail;
-		dock_hooks_set(hooks, ms, hspecs, 11, 1);
-		if (attach_floor(state.dock, &ready) ||
-		    (ready &&
-		     (update_bg() ||
-		      (MV(CLS("CATransaction"), "flush"), verify_state()))))
-			goto fail;
 	} else if (CMD("restore"))
 		return assets ? RRES(restore_all(),
 		                     "original Dock background restored; "

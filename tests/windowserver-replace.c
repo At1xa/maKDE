@@ -4,6 +4,7 @@
 static char directory[PATH_MAX];
 static char transcript[4096];
 static size_t used;
+static int spawn_calls;
 
 static const char *
 mapped(const char *path, char buffer[PATH_MAX])
@@ -159,9 +160,11 @@ fixture_spawn(char *const arguments[], int out_fd, int err_fd,
 {
 	char *child[] = { "/usr/bin/true", NULL };
 
+	spawn_calls++;
 	CHECK(!strcmp(arguments[0], "/fixture-injector"));
 	CHECK(atoi(arguments[1]) == getpid());
-	CHECK(strstr(arguments[2], "/runtime-new.dylib") ||
+	CHECK(strstr(arguments[2],
+	             "/Library/GPUBundles/poc-menubar/runtime-") ||
 	      strstr(arguments[2], "/Library/Apple/usr/lib/mak4/overview-"));
 	CHECK(!arguments[3]);
 	return mak4_spawn(child, out_fd, err_fd, chdir_to);
@@ -216,7 +219,9 @@ main(void)
 	const char *retirement = "outputs-retire 41 46 51 48";
 	const char *old = DEST "/runtime-old.dylib";
 	const char *current = DEST "/runtime-new.dylib";
-	char assets[PATH_MAX], result[PATH_MAX], *saved, stale[128];
+	char assets[PATH_MAX], missing[PATH_MAX], srcdir[PATH_MAX],
+		runtime[PATH_MAX], result[PATH_MAX], *saved, *rep, stale[128];
+	int before;
 	static const struct {
 		const char *cmd, *from, *want;
 	} cases[] = {
@@ -277,8 +282,118 @@ main(void)
 	CHECK(replace("kawase-status", assets, current, old) == 0);
 	expect("runtime-old.request\tretire\n"
 	       "runtime-new.request\tkawase-status\n");
+
+	/* style-set / style-status / style-restore validation and replay */
+	CHECK(valid_cmd("style-status"));
+	CHECK(valid_cmd("style-restore"));
+	CHECK(valid_cmd(
+		"style-set {\"bg\":\"#292e33\",\"blur\":12,\"dark\":true}"));
+	CHECK(!valid_cmd("style-set"));
+	CHECK(!valid_cmd("style-set notjson"));
+	CHECK(!valid_cmd("style-set {\"bg\":\"#000\"}\nextra"));
+	CHECK(!valid_cmd("style-set {\"bg\":\"#000\"} trailing"));
+
+	record("style-set {\"bg\":\"#292e33\",\"dark\":true}");
+	CHECK(replace("style-status", assets, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tstyle-set "
+	       "{\"bg\":\"#292e33\",\"dark\":true}\n"
+	       "runtime-new.request\tstyle-status\n");
+	saved = record_for_pid(DEST "/style", ws);
+	CHECK(saved &&
+	      !strcmp(saved, "style-set {\"bg\":\"#292e33\",\"dark\":true}"));
+	free(saved);
+
+	CHECK(replace("style-set {\"bg\":\"#ffffff\"}", assets, current,
+	              old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tstyle-set {\"bg\":\"#ffffff\"}\n");
+	saved = record_for_pid(DEST "/style", ws);
+	CHECK(saved && !strcmp(saved, "style-set {\"bg\":\"#ffffff\"}"));
+	free(saved);
+
+	CHECK(replace("style-restore", assets, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tstyle-restore\n");
+	CHECK(!record_for_pid(DEST "/style", ws));
+
+	snprintf(stale, sizeof(stale), "%d style-set {\"bg\":\"#000\"}\n",
+	         (int)ws + 1);
+	write_text(DEST "/style", stale);
+	CHECK(replace("style-status", assets, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tstyle-status\n");
+
+	/* Missing assets directory: replace() and run_one() for status/restore
+	 */
+	snprintf(missing, sizeof(missing), "%s/no-such-panel", directory);
+	CHECK(replace("outputs-status", missing, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\toutputs-status\n");
+	CHECK(replace("kawase-status", missing, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tkawase-status\n");
+	CHECK(replace("outputs-restore", missing, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\toutputs-restore\n");
+
+	snprintf(srcdir, sizeof(srcdir), "%s/src", directory);
+	CHECK(mkdir(srcdir, 0700) == 0);
+	snprintf(runtime, sizeof(runtime), "%s/menubar.dylib", srcdir);
+	write_text(runtime, "fixture-runtime\n");
+	(void)fixture_unlink(DEST "/loaded");
+	before = spawn_calls;
+	CHECK(run_one("outputs-restore", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before);
+	expect("");
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
+	free(rep);
+
+	CHECK(run_one("kawase-off", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before);
+	expect("");
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
+	free(rep);
+
+	CHECK(run_one("style-restore", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before);
+	expect("");
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
+	free(rep);
+
+	CHECK(run_one("outputs-status", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before + 1);
+	CHECK(strstr(transcript, ".request\toutputs-status\n") != NULL);
+	used = 0;
+	transcript[0] = 0;
+
+	before = spawn_calls;
+	CHECK(run_one("outputs-restore", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before);
+	CHECK(strstr(transcript, ".request\toutputs-restore\n") != NULL);
+	used = 0;
+	transcript[0] = 0;
+
+	{
+		int saved_err = dup(STDERR_FILENO);
+		int devnull = open("/dev/null", O_WRONLY);
+		int rc;
+
+		CHECK(saved_err >= 0 && devnull >= 0);
+		CHECK(dup2(devnull, STDERR_FILENO) >= 0);
+		close(devnull);
+		rc = run_one("kawase-on", runtime, missing, 0);
+		CHECK(dup2(saved_err, STDERR_FILENO) >= 0);
+		close(saved_err);
+		CHECK(rc == 1);
+	}
+
 	mak4_remove_tree(directory, 0);
-	puts("PASS: replacement replays exact retirement; restore and "
+	puts("PASS: replacement replays exact retirement and style; restore "
+	     "and "
 	     "a new server do not");
 	return 0;
 }

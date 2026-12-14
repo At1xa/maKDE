@@ -34,7 +34,9 @@
 #define SP(b, ...) snprintf((b), PM, __VA_ARGS__)
 #define PF(b, ...) (SP((b), __VA_ARGS__), (b))
 #define SIB(b, n, o) SP(o, "%.*s/%s", (int)(strrchr(b, '/') - (b)), b, n)
-#define RES(c) (S(c, "restore") || S(c, OU "-restore") || S(c, KW "-off"))
+#define RES(c)                                                        \
+        (S(c, "restore") || S(c, OU "-restore") || S(c, KW "-off") || \
+         S(c, STY "-restore"))
 #define MKR(p)                                                             \
         D((mkdir(p, 0755) < 0 && errno != EEXIST) || chown(p, 0, 0) < 0 || \
                   chmod(p, 0755) < 0,                                      \
@@ -51,6 +53,7 @@
 #define WS "WindowServer"
 #define KW "kawase"
 #define OU "outputs"
+#define STY "style"
 #define FD mak4_file_digest
 #define RM mak4_remove_tree
 #define LDF(i, t)                                               \
@@ -169,7 +172,7 @@ static int
 sreq(const char *dy, const char *cmd)
 {
 	static unsigned seq;
-	char req[PM], ack[PM], dir[PM], txt[PM + 256];
+	char req[PM], ack[PM], dir[PM], txt[PM + 1280];
 	const char *sl = strrchr(RP, '/');
 	struct kevent ev;
 	struct timespec ts;
@@ -252,14 +255,18 @@ record_for_pid(const char *p, pid_t t)
 static void
 record(const char *c)
 {
-	char t[256];
-	SN(t, 256, "%d %s\n", (int)ws, c);
+	char t[1024];
+	SN(t, sizeof(t), "%d %s\n", (int)ws, c);
 	P(c, KW "-on") || P(c, KW "-passive") ?
 		WT(DEST "/" KW, t) :
 		W(S(c, KW "-off"), UL(DEST "/" KW));
 	P(c, OU "-retire") ?
 		WT(DEST "/" OU, t) :
 		W(S(c, OU "-restore") || S(c, "restore"), UL(DEST "/" OU));
+	P(c, STY "-set ") ? WT(DEST "/" STY, t) :
+			    W(S(c, STY "-restore") || S(c, "restore") ||
+			              P(c, OU "-retire "),
+			      UL(DEST "/" STY));
 }
 static void
 sdy(int oi, pid_t p0, const char *kp)
@@ -290,11 +297,13 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 	CC_SHA256_CTX ctx;
 	unsigned char dg[32];
 	char h[65], stp[80], *bl = record_for_pid(DEST "/" KW, ws),
-			     *ou = record_for_pid(DEST "/" OU, ws);
+			     *ou = record_for_pid(DEST "/" OU, ws),
+			     *sy = record_for_pid(DEST "/" STY, ws);
 	int st;
 	RM(DEST "/oxygen", 1);
-	if (stat(as, &sa) || stat(DP, &sb) || sa.st_dev != sb.st_dev ||
-	    sa.st_ino != sb.st_ino) {
+	if (as && *as && !stat(as, &sa) && S_ISDIR(sa.st_mode) &&
+	    (stat(DP, &sb) || sa.st_dev != sb.st_dev ||
+	     sa.st_ino != sb.st_ino)) {
 		CC_SHA256_Init(&ctx), walk(as, 0, "", &ctx);
 		CC_SHA256_Final(dg, &ctx), mak4_digest_hex(dg, 32, h);
 		if (AX(DP) || rhead(DEST "/panel.stamp", stp, 80) < 64 ||
@@ -305,15 +314,19 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 	if (ld && !S(ld, cur)) {
 		if (run_ws(ld, "retire", ld))
 			run_ws(ld, "restore", ld), run_ws(ld, KW "-off", ld),
-				run_ws(ld, OU "-restore", ld);
+				run_ws(ld, OU "-restore", ld),
+				run_ws(ld, STY "-restore", ld);
 		W(bl && !P(cmd, KW "-on") && !P(cmd, KW "-passive") &&
 		          !run_ws(cur, bl, ld),
 		  ld = cur);
 		W(ou && !P(cmd, OU "-retire ") && !RES(cmd) &&
 		          !run_ws(cur, ou, ld),
 		  ld = cur);
+		W(sy && !P(cmd, STY "-set ") && !P(cmd, OU "-retire ") &&
+		          !RES(cmd) && !run_ws(cur, sy, ld),
+		  ld = cur);
 	}
-	free(bl), free(ou), st = run_ws(cur, cmd, ld);
+	free(bl), free(ou), free(sy), st = run_ws(cur, cmd, ld);
 	return W(!st, record(cmd)), sdy(0, st ? 0 : ws, cur), st;
 }
 static int
@@ -409,13 +422,59 @@ cn(const char *s, const char *m)
 	return !*s;
 }
 static int
+valid_json_obj(const char *s)
+{
+	const char *p = s;
+	int depth = 0, ins = 0, esc = 0, closed = 0;
+	size_t n = 0;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p != '{')
+		return 0;
+	for (; *p; p++, n++) {
+		unsigned char c = (unsigned char)*p;
+		if (n >= 900u || (c < 0x20u && c != '\t'))
+			return 0;
+		if (closed) {
+			if (c != ' ' && c != '\t')
+				return 0;
+			continue;
+		}
+		if (ins) {
+			if (esc)
+				esc = 0;
+			else if (c == '\\')
+				esc = 1;
+			else if (c == '"')
+				ins = 0;
+			continue;
+		}
+		if (c == '"')
+			ins = 1;
+		else if (c == '{' || c == '[') {
+			if (++depth > 16)
+				return 0;
+		} else if (c == '}' || c == ']') {
+			if (--depth < 0)
+				return 0;
+			if (!depth) {
+				if (c != '}')
+					return 0;
+				closed = 1;
+			}
+		}
+	}
+	return closed && !ins && !esc && !depth;
+}
+static int
 valid_cmd(const char *c)
 {
 	static const char vb[] =
 		" overview-load overview-unload overview-status "
 		"overview-tiling-status retire outputs-restore outputs-status "
 		"outputs-trace track-status kawase-on kawase-passive "
-		"kawase-off kawase-status kawase-trace ";
+		"kawase-off kawase-status kawase-trace "
+		"style-restore style-status ";
 	char q[64];
 	const char *a;
 	return (!strchr(c, ' ') && SN(q, 64, " %s ", c) < 64 && SS(vb, q)) ||
@@ -425,6 +484,7 @@ valid_cmd(const char *c)
 	       (P(c, OU "-retire ") &&
 	        (cn(c + 15, "131313131315151:") ||
 	         cn(c + 15, "13131313131515") || cn(c + 15, "13131313"))) ||
+	       (P(c, STY "-set ") && valid_json_obj(c + 10)) ||
 	       (P(c, "overview-tiling ") &&
 	        (cn(c + 16, "131311") || cn(c + 16, "1313")));
 }
@@ -463,13 +523,17 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		              "loaded).\n"),
 		       0;
 	}
-	I(AX(rt) < 0 || AX(PF(pc, "%s/pieces.tsv", as)) < 0,
+	I(AX(rt) < 0 ||
+	          (!(RES(c) || S(c, "retire") || mak4_ends(c, "-status", 0) ||
+	             mak4_ends(c, "-trace", 0)) &&
+	           AX(PF(pc, "%s/pieces.tsv", as)) < 0),
 	  return fputs("Runtime or panel pieces missing.\n", stderr), 1);
 	I(!ws && !(ws = PN(WS)), return fputs(WS " is not running.\n", stderr),
 	  1);
 	stg(0, rt, cur), MKR(DP), ld = LDF(0, ws);
-	if ((P(c, OU "-") || P(c, "track-") ||
-	     (P(c, KW "-") && !S(c, KW "-off"))) &&
+	if (((P(c, OU "-") && !S(c, OU "-restore")) || P(c, "track-") ||
+	     (P(c, KW "-") && !S(c, KW "-off")) ||
+	     (P(c, STY "-") && !S(c, STY "-restore"))) &&
 	    (!ld || !S(ld, cur)))
 		st = replace(c, as, cur, ld), free(ld);
 	else if (!ld)

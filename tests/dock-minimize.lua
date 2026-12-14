@@ -3,12 +3,6 @@ local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.'
 local proc = dofile(dir .. '/../scripts/proc.lua')
 
 local root = assert(proc.getcwd())
-local prefix = os.getenv('MAK4_PREFIX')
-if not prefix or prefix == '' then
-	local bin = assert(proc.which('mak4'), 'mak4 not found in PATH')
-	prefix = assert(proc.realpath(proc.dirname(bin) .. '/..'))
-end
-local installed = prefix .. '/libexec/mak4'
 local out = 'build/probe/dock-minimize'
 proc.mkdir_p(out)
 
@@ -17,9 +11,15 @@ assert(pg.ok, 'The installed panel must be on.')
 io.write(pg.out)
 
 local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
+local loaded = assert(proc.read_file(state .. '/dock-background.loaded'), 'dock-background.loaded not found')
+local port = assert(loaded:match('^%s*%d+%s+(%S+)'), 'invalid dock-background.loaded')
+local st = proc.run({ './build/dock-call', port, 'server-status' }, { capture_err = true })
+assert(st.ok, 'dock-call server-status failed: ' .. (st.err or ''))
+assert(st.out:find('PASS: Dock serves com.apple.dock.server, handoffs=0', 1, true)
+	and st.out:find('receive=1 ', 1, true),
+	'unexpected server-status: ' .. st.out)
 local rt = proc.run({
-	installed .. '/build/mak4-runtime', installed, state,
-	'run', 'dock-background', '0', 'frames-status', installed .. '/assets/panel',
+	'./build/dock-call', port, 'frames-status', '',
 }, { capture_err = true })
 assert(rt.ok)
 proc.write_file(out .. '/before', rt.out)

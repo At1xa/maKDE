@@ -1114,7 +1114,7 @@ bg_update_with_config(id self, SEL cmd, id cfg, const SPT *tgts, size_t count,
 		id scr = tgts[i].screen, pnl = AT(wcopy, i), art;
 		PC scfg = bcfg;
 		SF sf, dsf, fsf;
-		CGRect sfr, fr;
+		CGRect sfr, fr, cur, wfr;
 		CGFloat sc;
 		int flt_d, is_anim, gap, wf, stretch;
 		double pose;
@@ -1153,8 +1153,14 @@ bg_update_with_config(id self, SEL cmd, id cfg, const SPT *tgts, size_t count,
 			DIE("Unsupported panel material contract");
 		if (!mak4_space_bind(pnl, &tgts[i]))
 			DIE("Native menu-Space assignment unavailable");
-		if (!CGRectEqualToRect(mak4_frame(pnl), fr))
-			MV2(pnl, "setFrame:display:", CGRect, fr, BOOL, NO);
+		cur = mak4_frame(pnl);
+		wfr = fr;
+		if (tgts[i].fullscreen && mak4_visible(pnl) &&
+		    CGSizeEqualToSize(cur.size, fr.size) &&
+		    fabs(cur.origin.x - fr.origin.x) < 1e-6)
+			wfr.origin.y = cur.origin.y;
+		if (!CGRectEqualToRect(cur, wfr))
+			MV2(pnl, "setFrame:display:", CGRect, wfr, BOOL, NO);
 		SFRAME(art, mak4_bounds(MID(pnl, "contentView")));
 		mak4_add(nregs, mak4_rectval(PBG(coverage_region)(
 					cfg, scr, tgts[i].fullscreen != 0)));

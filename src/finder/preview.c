@@ -1238,8 +1238,8 @@ handle_work(void *raw)
 	if (!inst || !mak4_folder_factory_active())
 		HE("Folder preview hook is not installed in this Finder");
 	if (EQ(cmd, "set")) {
-		const char *root = c->argv[1], *hm = HOME();
-		char p[PATH_MAX], d[PATH_MAX], *nr;
+		const char *root = c->argv[1];
+		char cfg[PATH_MAX], p[PATH_MAX], d[PATH_MAX], *nr;
 		int chg;
 		if (c->argc != 2 || !root || root[0] != '/' ||
 		    strlen(root) >= PATH_MAX)
@@ -1251,9 +1251,8 @@ handle_work(void *raw)
 			art_trim(0), free(aroot), aroot = nr;
 			LK(lk), MR(phold), phold = nil, ULK(lk);
 		}
-		if (!LD(art_ready) && hm &&
-		    SN(p, "%s/Library/Application Support/mak4/on/icon-theme",
-		       hm) < (int)sizeof(p) &&
+		if (!LD(art_ready) && mak4_config_dir(cfg, sizeof(cfg)) &&
+		    SN(p, "%s/on/icon-theme", cfg) < (int)sizeof(p) &&
 		    !access(p, F_OK) &&
 		    mak4_asset_dir(aroot, "icons", d, sizeof(d))) {
 			for (i = 0; i < NB; i++)

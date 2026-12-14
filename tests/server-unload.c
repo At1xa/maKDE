@@ -15,24 +15,48 @@ reject_styling(int (*run)(const char *, const char *, const char *))
 		"set", "set-over", "refresh", "toggle", "restore", "verify", "dump", "titles-hide", "titles-show"
 	};
 	char actual[256], expected[256];
+	size_t i;
 
-	for (size_t i = 0; i < TEST_LEN(commands); i++) {
-		CHECKF(run(commands[i], ".", report) == 1, "FAIL: runtime accepted native styling command %s", commands[i]);
-		snprintf(expected, sizeof(expected), "ERROR: Unknown command: %s\n", commands[i]);
+	for (i = 0; i < TEST_LEN(commands); i++) {
+		CHECKF(run(commands[i], ".", report) == 1,
+		       "FAIL: runtime accepted native styling command %s",
+		       commands[i]);
+		snprintf(expected, sizeof(expected),
+		         "ERROR: Unknown command: %s\n", commands[i]);
 		test_read_buf(report, actual, sizeof(actual));
-		CHECKF(!strcmp(actual, expected), "FAIL: styling command %s: %s", commands[i], actual);
+		CHECKF(!strcmp(actual, expected),
+		       "FAIL: styling command %s: %s", commands[i], actual);
 	}
+	CHECKF(!run("style-status", ".", report), "FAIL: style-status failed");
+	test_read_buf(report, actual, sizeof(actual));
+	CHECKF(strstr(actual, "PASS: native menu-bar style native (0/5 hooks"),
+	       "FAIL: unexpected style-status: %s", actual);
+	CHECKF(!run("style-restore", ".", report),
+	       "FAIL: style-restore failed");
+	test_read_buf(report, actual, sizeof(actual));
+	CHECKF(strstr(actual, "PASS: native menu-bar style native (0/5 hooks"),
+	       "FAIL: unexpected style-restore: %s", actual);
+	CHECKF(run("style-set bad", ".", report) == 1,
+	       "FAIL: accepted invalid style-set");
+	test_read_buf(report, actual, sizeof(actual));
+	CHECKF(!strncmp(actual, "ERROR:", 6),
+	       "FAIL: unexpected invalid style-set report: %s", actual);
 }
 
 static void
 load(void)
 {
 	void *handle = dlopen(image, RTLD_NOW | RTLD_LOCAL);
-	int (*run)(const char *, const char *, const char *) = handle ? dlsym(handle, "menubar_run") : NULL;
+	int (*run)(const char *, const char *, const char *) =
+		handle ? dlsym(handle, "menubar_run") : NULL;
+	int i;
 
-	if (!run) { fprintf(stderr, "load: %s\n", dlerror()); exit(1); }
+	if (!run) {
+		fprintf(stderr, "load: %s\n", dlerror());
+		exit(1);
+	}
 	if (resident && !cycles)
-		for (int i = 0; i < 8; i++)
+		for (i = 0; i < 8; i++)
 			CHECK(dlopen(image, RTLD_NOW | RTLD_NOLOAD));
 	if (resident && cycles > 0) {
 		const char *(*rearm)(const char *, const char *) = dlsym(handle, "mak4_menubar_rearm");

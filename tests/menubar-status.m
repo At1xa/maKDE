@@ -130,7 +130,14 @@ static int itemRegistered(NSStatusItem *item) {
 }
 @end
 
-static void pumpUntil(BOOL (^done)(void)) { require(test_pump_app_until(done, 5.0), "timed out waiting for run loop work"); }
+static void pumpUntil(const char *phase, BOOL (^done)(void)) {
+	if (!test_pump_app_until(done, 5.0)) {
+		char msg[1024];
+		snprintf(msg, sizeof(msg), "timed out waiting for %s: %s",
+		    phase ? phase : "run loop work", invoke("verify", ""));
+		require(0, msg);
+	}
+}
 static void settle(void) { test_pump_app_for(0.25); }
 static unsigned long counter(const char *name) {
 	const char *reply = invoke("verify", ""), *p; char key[64];
@@ -140,22 +147,17 @@ static unsigned long counter(const char *name) {
 }
 static IOSurfaceRef recvFrame(mach_port_t receiver, pid_t *owner, uint64_t *identity, const char *ctx, uint64_t matchId, size_t width) {
 	__block IOSurfaceRef got = NULL;
-	@try {
-		pumpUntil(^BOOL {
-			IOSurfaceRef next = NULL;
-			while (mak4_status_receive_pixels(receiver, 0, owner, identity, &next, NULL) == KERN_SUCCESS) {
-				if (!width || ((!matchId || *identity == matchId) && IOSurfaceGetWidth(next) == width)) {
-					if (got) CFRelease(got);
-					got = next;
-					if (!width) break;
-				} else CFRelease(next);
-			}
-			return got != NULL;
-		});
-	} @catch (NSException *ex) {
-		if (ctx) fprintf(stderr, "%s: %s", ctx, invoke("verify", ""));
-		@throw;
-	}
+	pumpUntil(ctx ? ctx : "pixel frame", ^BOOL {
+		IOSurfaceRef next = NULL;
+		while (mak4_status_receive_pixels(receiver, 0, owner, identity, &next, NULL) == KERN_SUCCESS) {
+			if (!width || ((!matchId || *identity == matchId) && IOSurfaceGetWidth(next) == width)) {
+				if (got) CFRelease(got);
+				got = next;
+				if (!width) break;
+			} else CFRelease(next);
+		}
+		return got != NULL;
+	});
 	return got;
 }
 static NSString *slotPayload(uint64_t wid, NSRect frame, BOOL visible, CGFloat scale, id cell, BOOL drawn) {
@@ -251,7 +253,7 @@ static void testWindowlessTrayOnly(void) {
 		CGFloat customWidth, customCell, customScale, plainWidth, scale, wider, plainCell;
 		__block CGFloat expectedPlainWidth;
 		NSString *(^cellSlot)(id), *(^plainSlot)(CGFloat);
-		IOSurfaceRef (^plainFrame)(void);
+		IOSurfaceRef (^plainFrame)(const char *);
 		NSEvent *previousEvent;
 		static const unsigned types[] = {3u, 8u, 9u, 22u};
 		StatusAction *target; NSButton *button; NSView *wrapper, *wrapperParent; NSWindow *plainNative;
@@ -265,7 +267,7 @@ static void testWindowlessTrayOnly(void) {
 		invoke("remote-status-layout", layout.UTF8String);
 		invoke("remote-layout", slotPayload(ownedIdentity, NSZeroRect, NO, native.backingScaleFactor, nil, NO).UTF8String);
 		@try {
-			surface = recvFrame(fix.receiver, &owner, &identity, NULL, 0, 0);
+			surface = recvFrame(fix.receiver, &owner, &identity, "initial owned tray frame", 0, 0);
 		} @catch (NSException *ex) {
 			fprintf(stderr, "first frame: view=%s frame=%s window=%p\n%s", object_getClassName(view),
 			    NSStringFromRect(view.frame).UTF8String, (__bridge void *)view.window, invoke("verify", ""));
@@ -291,7 +293,7 @@ static void testWindowlessTrayOnly(void) {
 		require(mak4_status_receive_pixels(fix.receiver, 0, &owner, &identity, &surface, NULL) == MACH_RCV_TIMED_OUT,
 		    "unchanged pixels were republished");
 		view.alternate = YES; [view setNeedsDisplay:YES];
-		surface = recvFrame(fix.receiver, &owner, &identity, "changed frame", 0, 0);
+		surface = recvFrame(fix.receiver, &owner, &identity, "changed owned tray frame", 0, 0);
 		require(surface && IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess, "changed view did not publish/lock");
 		bytes = (const unsigned char *)IOSurfaceGetBaseAddress(surface);
 		require(bytes[0] == 255 && bytes[2] == 0 && bytes[3] == 255, "changed surface does not contain blue pixels");
@@ -300,19 +302,19 @@ static void testWindowlessTrayOnly(void) {
 		view.failUpdate = YES; view.alternate = NO; [view setNeedsDisplay:YES]; settle();
 		require(counter("pixelFailures") > failed, "throwing updateLayer did not reach the failure path");
 		view.failUpdate = NO; [view setNeedsDisplay:YES];
-		surface = recvFrame(fix.receiver, &owner, &identity, NULL, 0, 0);
+		surface = recvFrame(fix.receiver, &owner, &identity, "recovery frame after updateLayer failure", 0, 0);
 		require(surface != NULL, "content change after render failure did not recover"); CFRelease(surface);
 		view.alternate = YES; [view setNeedsDisplay:YES];
-		CFRelease(recvFrame(fix.receiver, &owner, &identity, NULL, 0, 0));
+		CFRelease(recvFrame(fix.receiver, &owner, &identity, "pre-pressure alternate frame", 0, 0));
 		test_mach_set_qlimit(fix.receiver, 1);
 		view.alternate = NO; [view setNeedsDisplay:YES]; settle();
 		failures = (unsigned)counter("pixelFailures");
 		view.alternate = YES; [view setNeedsDisplay:YES];
-		pumpUntil(^BOOL { return counter("pixelFailures") > failures; });
+		pumpUntil("queue-pressure pixel failure counter", ^BOOL { return counter("pixelFailures") > failures; });
 		require(mak4_status_receive_pixels(fix.receiver, 0, &owner, &identity, &surface, NULL) == KERN_SUCCESS,
 		    "queued frame missing during pressure test");
 		CFRelease(surface);
-		surface = recvFrame(fix.receiver, &owner, &identity, NULL, 0, 0);
+		surface = recvFrame(fix.receiver, &owner, &identity, "queue-pressure retry frame", 0, 0);
 		require(surface != NULL, "queue-pressure retry did not publish the latest frame"); CFRelease(surface);
 		idleRenders = (unsigned)counter("pixelRenders"); settle();
 		require(counter("pixelRenders") == idleRenders && [[NSSet setWithArray:NSApp.windows] isSubsetOfSet:before] &&
@@ -347,7 +349,7 @@ static void testWindowlessTrayOnly(void) {
 		view.failDraw = YES; view.alternate = NO; [view setNeedsDisplay:YES]; settle();
 		require(counter("pixelFailures") > failed, "throwing render did not reach the failure path");
 		view.failDraw = NO; [view setNeedsDisplay:YES];
-		surface = recvFrame(fix.receiver, &owner, &identity, NULL, 0, 0);
+		surface = recvFrame(fix.receiver, &owner, &identity, "recovery frame after drawRect failure", 0, 0);
 		require(surface != NULL, "content change after drawing exception did not recover"); CFRelease(surface);
 		view.alternate = NO;
 
@@ -405,8 +407,8 @@ static void testWindowlessTrayOnly(void) {
 			return slotPayload(plainIdentity, NSMakeRect(900, 800, width, 48), YES, scale, NSStringFromSize(NSMakeSize(width, 48)), NO);
 		};
 		invoke("remote-layout", plainSlot(plainWidth).UTF8String);
-		plainFrame = ^IOSurfaceRef { return recvFrame(fix.receiver, &owner, &identity, "plain frame", plainIdentity, (size_t)ceil(expectedPlainWidth * scale)); };
-		frame = plainFrame();
+		plainFrame = ^IOSurfaceRef(const char *phase) { return recvFrame(fix.receiver, &owner, &identity, phase, plainIdentity, (size_t)ceil(expectedPlainWidth * scale)); };
+		frame = plainFrame("initial plain button frame");
 		require(!wrapper.superview && !button.window && [[NSSet setWithArray:NSApp.windows] isSubsetOfSet:plainBefore] &&
 		    IOSurfaceGetWidth(frame) == (size_t)ceil(plainWidth * scale) && IOSurfaceGetHeight(frame) == (size_t)ceil(48 * scale),
 		    "plain button kept parent/window or cell size differs");
@@ -421,13 +423,13 @@ static void testWindowlessTrayOnly(void) {
 		axReply = invoke("remote-ax", accessibleIdentity.UTF8String);
 		if (strncmp(axReply, "PASS:", 5)) fprintf(stderr, "accessibility reply: %s", axReply);
 		require(!strncmp(axReply, "PASS:", 5), "accessibility press was refused after enabling");
-		pumpUntil(^BOOL { return actions == accessibleActions + 1; });
+		pumpUntil("accessibility press action after enable", ^BOOL { return actions == accessibleActions + 1; });
 		require(!strncmp(invoke("remote-ax", "0 invalid"), "ERROR:", 6) && actions == accessibleActions + 1, "malformed accessibility identity acted");
 		plain.visible = NO; settle();
 		require(!strncmp(invoke("remote-ax", accessibleIdentity.UTF8String), "ERROR:", 6), "hidden item accepted accessibility action");
 		plain.visible = YES; settle();
 		require(!strncmp(invoke("remote-ax", accessibleIdentity.UTF8String), "PASS:", 5), "accessibility press was refused after showing");
-		pumpUntil(^BOOL { return actions == accessibleActions + 2; });
+		pumpUntil("accessibility press action after show", ^BOOL { return actions == accessibleActions + 2; });
 
 		acted = actions;
 		down = [NSString stringWithFormat:@"%ld 1 10 24 1 0", (long)plainIdentity];
@@ -449,9 +451,9 @@ static void testWindowlessTrayOnly(void) {
 		    wrapper.layer.sublayers.count <= 1 &&
 		    (!wrapper.layer.sublayers.count || wrapper.layer.sublayers[0] == button.layer),
 		    "plain button created duplicate native or CALayer active state");
-		frame = plainFrame(); require(surfaceInk(frame, &top) > plainInk, "a held plain button is not drawn with Icon.active"); CFRelease(frame);
+		frame = plainFrame("plain button active press frame"); require(surfaceInk(frame, &top) > plainInk, "a held plain button is not drawn with Icon.active"); CFRelease(frame);
 		require(!strncmp(invoke("remote-input", up.UTF8String), "PASS:", 5) && actions == acted + 1, "plain button release did not send its action once");
-		frame = plainFrame(); require(surfaceInk(frame, &top) == plainInk, "Icon.active stayed on after release"); CFRelease(frame);
+		frame = plainFrame("plain button release frame"); require(surfaceInk(frame, &top) == plainInk, "Icon.active stayed on after release"); CFRelease(frame);
 
 		rightDown = [NSString stringWithFormat:@"%ld 3 10 24 2 0", (long)plainIdentity];
 		rightUp = [NSString stringWithFormat:@"%ld 4 10 24 2.1 0", (long)plainIdentity];
@@ -465,12 +467,12 @@ static void testWindowlessTrayOnly(void) {
 		plain.button.title = @"Plain and longer"; settle();
 		wider = NSWidth(wrapper.frame); require(wider > plainWidth, "a windowless plain button did not follow its title's length");
 		invoke("remote-layout", plainSlot(wider).UTF8String);
-		frame = plainFrame(); require(IOSurfaceGetWidth(frame) == (size_t)ceil(wider * scale), "a wider plain button kept its old cell"); CFRelease(frame);
+		frame = plainFrame("wider plain button frame"); require(IOSurfaceGetWidth(frame) == (size_t)ceil(wider * scale), "a wider plain button kept its old cell"); CFRelease(frame);
 
 		plainCell = ceil(wider) + 16; expectedPlainWidth = plainCell;
 		invoke("remote-layout", slotPayload(plainIdentity, NSMakeRect(900, 800, plainCell, 48), YES, scale,
 		    NSStringFromSize(NSMakeSize(plainCell, 48)), NO).UTF8String);
-		frame = plainFrame(); frameWidth = IOSurfaceGetWidth(frame); first = SIZE_MAX; last = 0;
+		frame = plainFrame("centered plain button host cell frame"); frameWidth = IOSurfaceGetWidth(frame); first = SIZE_MAX; last = 0;
 		IOSurfaceLock(frame, kIOSurfaceLockReadOnly, NULL);
 		cellPixels = (const unsigned char *)IOSurfaceGetBaseAddress(frame);
 		for (y = 0; y < IOSurfaceGetHeight(frame); y++)
@@ -488,7 +490,7 @@ static void testWindowlessTrayOnly(void) {
 		    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { trayMessage = note.object; }];
 		objc_setAssociatedObject(button, sel_registerName("mak4TrayApplet"), @"keyboard", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		[button setNeedsDisplay:YES];
-		pumpUntil(^BOOL { return [trayMessage containsString:@"\"applet\":\"keyboard\""]; });
+		pumpUntil("tray-surfaces keyboard applet announcement", ^BOOL { return [trayMessage containsString:@"\"applet\":\"keyboard\""]; });
 		[NSDistributedNotificationCenter.defaultCenter removeObserver:trayObserver];
 		invoke("remote-layout", slotPayload(plainIdentity, NSMakeRect(900, 800, wider, 48), YES, scale, nil, YES).UTF8String); settle();
 		panelRenders = (unsigned)counter("pixelRenders");
@@ -542,18 +544,22 @@ static int countHostedPanelClasses(void) {
 static void testBottomPopups(BOOL livePopups) {
 	struct StatusFixture fix;
 	Class modCls = objc_getClass("ControlCenterApp.ModuleWindow");
-	NSStatusItem *item = nil;
-	CustomStatusView *view = nil;
+	NSStatusItem *item = nil, *item2 = nil;
+	CustomStatusView *view = nil, *view2 = nil;
 	NSWindow *native = nil, *modWin = nil, *modWin2 = nil, *modWin3 = nil;
 	NSView *card = nil, *card2 = nil, *card3 = nil;
 	NSPopover *popover = nil;
 	NSViewController *vc = nil;
-	uint64_t identity = 0;
+	__block uint64_t identity = 0;
+	uint64_t identity2 = 0;
 	CGRect scr = NSScreen.mainScreen.frame;
 	CGRect slot = CGRectMake(CGRectGetMinX(scr) + 900, CGRectGetMinY(scr) + 8, 52, 40);
+	CGRect slot2 = CGRectMake(CGRectGetMinX(scr) + 840, CGRectGetMinY(scr) + 8, 52, 40);
 	CGFloat pedge = CGRectGetMinY(scr) + 56;
 	NSString *payload, *down, *up;
 	NSWindow *anchor = nil;
+	id popObs = nil;
+	__block unsigned popOpens = 0, popCloses = 0;
 
 	if (!modCls) {
 		modCls = objc_allocateClassPair(NSWindow.class, "ControlCenterApp.ModuleWindow", 0);
@@ -563,29 +569,75 @@ static void testBottomPopups(BOOL livePopups) {
 	setupFixture(&fix, 1, 1);
 	test_write_bar_json(fix.directory, @{@"location": @"bottom", @"thickness": @48, @"integrated": @YES, @"customViews": @YES});
 	item = [NSStatusBar.systemStatusBar statusItemWithLength:30];
+	item.visible = YES;
 	view = [[CustomStatusView alloc] initWithFrame:NSMakeRect(0, 0, 30, 22)];
 	test_status_set_view(item, view);
+	if (livePopups) {
+		item2 = [NSStatusBar.systemStatusBar statusItemWithLength:30];
+		item2.visible = YES;
+		view2 = [[CustomStatusView alloc] initWithFrame:NSMakeRect(0, 0, 30, 22)];
+		test_status_set_view(item2, view2);
+	}
 	settle();
 	native = view.window;
 	require(native && native.windowNumber > 0, "bottom fixture native window missing");
+	popObs = [NSDistributedNotificationCenter.defaultCenter
+	    addObserverForName:mak4_remote_channel("org.mak4.panel.popup-state") object:nil
+	    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+		    id d = [note.object isKindOfClass:NSString.class] ? mak4_remote_decode(note.object) : nil;
+		    if ([d isKindOfClass:NSDictionary.class] && [d[@"pid"] intValue] == getpid() &&
+			[d[@"kind"] isEqual:@"tray"] && [d[@"id"] unsignedLongLongValue] == identity) {
+			    if ([d[@"open"] intValue]) ++popOpens;
+			    else ++popCloses;
+		    }
+	    }];
 	@try {
 		require(strncmp(invoke("set", fix.directory.UTF8String), "ERROR", 5), "bottom fixture set failed");
 		identity = [itemState(item)[@"identity"] unsignedLongLongValue];
 		require(identity > 0, "bottom fixture item identity missing");
-		payload = mak4_remote_encode(@[@{
-			@"window": @(identity),
-			@"frame": NSStringFromRect(slot),
-			@"visible": @YES,
-			@"scale": @1,
-			@"cell": @"{52, 40}",
-			@"popup": @(pedge),
-			@"popupSpacing": @8
-		}]);
+		if (livePopups) {
+			identity2 = [itemState(item2)[@"identity"] unsignedLongLongValue];
+			require(identity2 > 0 && identity2 != identity, "bottom fixture second item identity missing");
+			payload = mak4_remote_encode(@[
+				@{
+					@"window": @(identity),
+					@"frame": NSStringFromRect(slot),
+					@"visible": @YES,
+					@"scale": @1,
+					@"cell": @"{52, 40}",
+					@"popup": @(pedge),
+					@"popupSpacing": @8
+				},
+				@{
+					@"window": @(identity2),
+					@"frame": NSStringFromRect(slot2),
+					@"visible": @YES,
+					@"scale": @1,
+					@"cell": @"{52, 40}",
+					@"popup": @(pedge),
+					@"popupSpacing": @8
+				}
+			]);
+		} else {
+			payload = mak4_remote_encode(@[@{
+				@"window": @(identity),
+				@"frame": NSStringFromRect(slot),
+				@"visible": @YES,
+				@"scale": @1,
+				@"cell": @"{52, 40}",
+				@"popup": @(pedge),
+				@"popupSpacing": @8
+			}]);
+		}
 		invoke("remote-layout", payload.UTF8String);
 
 		down = [NSString stringWithFormat:@"%llu 1 26 20 1 0", identity];
 		up = [NSString stringWithFormat:@"%llu 2 26 20 1.1 0", identity];
-		require(!strncmp(invoke("remote-input", down.UTF8String), "PASS:", 5), "bottom press failed");
+		{
+			const char *rep = invoke("remote-input", down.UTF8String);
+			if (strncmp(rep, "PASS:", 5)) fprintf(stderr, "bottom press reply: %s", rep);
+			require(!strncmp(rep, "PASS:", 5), "bottom press failed");
+		}
 		require(!strncmp(invoke("remote-input", up.UTF8String), "PASS:", 5), "bottom release failed");
 
 		modWin = [[modCls alloc] initWithContentRect:NSMakeRect(0, 0, 300, 300)
@@ -596,12 +648,12 @@ static void testBottomPopups(BOOL livePopups) {
 		card = [[NSView alloc] initWithFrame:NSMakeRect(20, 40, 260, 240)];
 		[modWin.contentView addSubview:card];
 		[modWin setFrameTopLeftPoint:NSMakePoint(CGRectGetMinX(slot), CGRectGetMaxY(slot) + 300)];
-		require(fabs(NSMaxY(modWin.frame) - (pedge + 300 - 40)) < 1.0,
+		require(fabs(NSMaxY(modWin.frame) - (pedge + 8 + 300 - 40)) < 1.0,
 		    "bottom ModuleWindow initial placement missed pedge");
 
 		[card setFrame:NSMakeRect(20, 40, 260, 360)];
 		[modWin setFrame:NSMakeRect(NSMinX(modWin.frame), 100, 300, 420) display:NO];
-		require(fabs(NSMaxY(modWin.frame) - (pedge + 420 - 40)) < 1.0,
+		require(fabs(NSMaxY(modWin.frame) - (pedge + 8 + 420 - 40)) < 1.0,
 		    "bottom ModuleWindow setFrame:display: resize did not stay pinned to pedge");
 
 		require(!strncmp(invoke("remote-input", down.UTF8String), "PASS:", 5), "second bottom press failed");
@@ -616,7 +668,7 @@ static void testBottomPopups(BOOL livePopups) {
 		[modWin2.contentView addSubview:card2];
 		[modWin2 setFrameTopLeftPoint:NSMakePoint(NSMinX(native.frame), NSMinY(native.frame))];
 		[view removeFromSuperview];
-		require(fabs(NSMaxY(modWin2.frame) - (pedge + 260 - 30)) < 1.0,
+		require(fabs(NSMaxY(modWin2.frame) - (pedge + 8 + 260 - 30)) < 1.0,
 		    "bottom ModuleWindow native frame translation missed pedge");
 
 		require(!strncmp(invoke("remote-input", down.UTF8String), "PASS:", 5), "third bottom press failed");
@@ -629,20 +681,20 @@ static void testBottomPopups(BOOL livePopups) {
 		card3 = [[NSView alloc] initWithFrame:NSMakeRect(166.5, 434.5, 304, 496)];
 		[modWin3.contentView addSubview:card3];
 		[modWin3 orderFront:nil];
-		require(modWin3.alphaValue > 0.5 && fabs(NSMinY(modWin3.frame) + 434.5 - pedge) < 1.0,
+		require(modWin3.alphaValue > 0.5 && fabs(NSMinY(modWin3.frame) + 434.5 - (pedge + 8)) < 1.0,
 		    "full-height bottom ModuleWindow orderWindow did not pin card bottom or held alpha");
 
 		[modWin3 setFrameOrigin:NSMakePoint(200, 100)];
-		require(fabs(NSMinY(modWin3.frame) + 434.5 - pedge) < 1.0,
+		require(fabs(NSMinY(modWin3.frame) + 434.5 - (pedge + 8)) < 1.0,
 		    "full-height bottom ModuleWindow setFrameOrigin: did not stay pinned to pedge");
 
 		[card3 setFrame:NSMakeRect(166.5, 610.5, 304, 320)];
-		require(fabs(NSMinY(modWin3.frame) + 610.5 - pedge) < 1.0,
+		require(fabs(NSMinY(modWin3.frame) + 610.5 - (pedge + 8)) < 1.0,
 		    "full-height bottom ModuleWindow content subview resize did not stay pinned to pedge");
 
 		[card3 setHidden:YES];
 		[modWin3 setFrameTopLeftPoint:NSMakePoint(0, 900)];
-		require(fabs(NSMinY(modWin3.frame) + 610.5 - pedge) < 1.0,
+		require(fabs(NSMinY(modWin3.frame) + 610.5 - (pedge + 8)) < 1.0,
 		    "full-height bottom ModuleWindow jumped on transient unsettled layout");
 
 		if (livePopups) {
@@ -672,26 +724,38 @@ static void testBottomPopups(BOOL livePopups) {
 		}
 		[modWin3 orderOut:nil];
 		require(!modWin3.visible, "ModuleWindow orderOut did not hide");
+		pumpUntil("popup-state fallback open/close notifications", ^BOOL { return popOpens >= 1 && popCloses >= 1; });
 		require(strncmp(invoke("set", fix.directory.UTF8String), "ERROR", 5) &&
 		    [itemState(item)[@"identity"] unsignedLongLongValue] == identity,
 		    "in-place re-set failed or changed status item identity");
 		if (livePopups) {
 			NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pop"];
 			NSTimer *tmr;
+			unsigned before2 = view2.clicks;
+			double clickTs = NSProcessInfo.processInfo.systemUptime + 1.0;
+			NSString *down2 = [NSString stringWithFormat:@"%llu 1 26 20 %.6f 0", identity2, clickTs];
+			NSString *up2 = [NSString stringWithFormat:@"%llu 2 26 20 %.6f 0", identity2, clickTs + 0.02];
 			[menu addItemWithTitle:@"One" action:nil keyEquivalent:@""];
 			tmr = [NSTimer timerWithTimeInterval:0.05 repeats:NO block:^(NSTimer *t) {
 				(void)t;
-				[menu cancelTrackingWithoutAnimation];
+				invoke("remote-input", down2.UTF8String);
+				invoke("remote-input", up2.UTF8String);
 			}];
 			[NSRunLoop.currentRunLoop addTimer:tmr forMode:NSRunLoopCommonModes];
 			[menu popUpMenuPositioningItem:menu.itemArray.firstObject atLocation:NSMakePoint(0, 0) inView:view];
+			pumpUntil("non-menu tray item click replay after popup cancel", ^BOOL { return view2.clicks == before2 + 1; });
+			invoke("remote-input", down2.UTF8String);
+			invoke("remote-input", up2.UTF8String);
+			require(view2.clicks == before2 + 1, "replayed tray click double-fired on duplicate remote-input");
 		}
 	} @finally {
+		if (popObs) [NSDistributedNotificationCenter.defaultCenter removeObserver:popObs];
 		if (popover) [popover close];
 		if (modWin) [modWin close];
 		if (modWin2) [modWin2 close];
 		if (modWin3) [modWin3 close];
 		cleanupFixture(&fix);
+		if (item2) [NSStatusBar.systemStatusBar removeStatusItem:item2];
 		if (item) [NSStatusBar.systemStatusBar removeStatusItem:item];
 	}
 	puts("PASS: bottom panel ModuleWindow placement, resize pinning and NSPopover anchoring");
@@ -709,6 +773,7 @@ static void testTrackingOnly(void) {
 
 	setupFixture(&fix, 1, 1);
 	item = [NSStatusBar.systemStatusBar statusItemWithLength:30];
+	item.visible = YES;
 	view = [[CustomStatusView alloc] initWithFrame:NSMakeRect(0, 0, 30, 22)];
 	view.trackRelease = YES;
 	test_status_set_view(item, view);
@@ -776,7 +841,7 @@ static void testSceneOnly(void) {
 		for (i = 0; i < 6; i++) require(!scenes[i].visible, "scene replica stayed visible");
 		require(late.visible, "unresolved scene retired early");
 		lateView.sceneIdentifier = @"com.apple.menuextra.bluetooth";
-		pumpUntil(^BOOL { return !late.visible; });
+		pumpUntil("late-resolved scene retirement", ^BOOL { return !late.visible; });
 		test_pump_app_for(0.05);
 		beforeLayouts = counter("layouts");
 		test_pump_app_for(1.15);

@@ -1,13 +1,14 @@
 #!/usr/bin/env luajit
--- windowserver COMMAND: one request to mak4's WindowServer runtime, for probes
--- and research (outputs-status, outputs-trace, outputs-retire R G B ...,
--- kawase-on STRENGTH SATURATION NOISE, kawase-status, ...; src/windowserver.c).
+-- windowserver.lua COMMAND: one request to mak4's WindowServer runtime, for
+-- probes and research (outputs-status, outputs-trace, outputs-retire R G B ...,
+-- style-set JSON, style-restore, style-status, kawase-on STRENGTH SATURATION
+-- NOISE, kawase-status, ...; src/windowserver.c).
 local dir = arg[0]:match('^(.*)/') or '.'
 local proc = dofile(dir .. '/proc.lua')
 
-local cmd_arg = assert(arg[1], 'usage: windowserver COMMAND')
+local cmd_arg = assert(arg[1], 'usage: windowserver.lua COMMAND')
 local root = assert(proc.realpath(dir .. '/..'), 'cannot locate repo root')
-local sock = '/var/run/mak4/' .. proc.getuid() .. '-' .. proc.sha256(root):sub(1, 32) .. '.sock'
+local sock = '/var/run/mak4/' .. proc.getuid() .. '.sock'
 local tmpdir = proc.mkdtemp('/private/tmp/mak4-menubar')
 
 local ok, rc = pcall(function()
@@ -25,9 +26,6 @@ local ok, rc = pcall(function()
 		local run_cmd = { root_bin, 'run', sock }
 		for _, v in ipairs(cmd) do run_cmd[#run_cmd + 1] = v end
 		proc.run(run_cmd, { quiet = true })
-	elseif os.getenv('MAK4_NO_PROMPT') and os.getenv('MAK4_NO_PROMPT') ~= '' then
-		io.stderr:write('windowserver: mak4-root broker unavailable and MAK4_NO_PROMPT is set\n')
-		return 1
 	else
 		local sudo_cmd = { 'sudo' }
 		for _, v in ipairs(cmd) do sudo_cmd[#sudo_cmd + 1] = v end

@@ -149,11 +149,17 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		CFRunLoopAddSource(CFRunLoopGetMain(), fwd_src,
 		                   kCFRunLoopCommonModes);
 	}
-	if (srv == MPN && (kr = bootstrap_look_up(bootstrap_port, dksrv, &nm)))
-		ER("look up %s: 0x%x.\n", dksrv, kr);
-	if (srv == MPN)
+	if (srv == MPN) {
+		if ((kr = bootstrap_look_up(bootstrap_port, dksrv, &nm)))
+			ER("look up %s: 0x%x.\n", dksrv, kr);
+		if (mach_port_type(MTS, nm, &ty) ||
+		    !(ty & MACH_PORT_TYPE_RECEIVE)) {
+			mach_port_deallocate(MTS, nm);
+			ER("Dock does not hold %s.\n", dksrv);
+		}
 		srv = nm;
-	if (mach_port_type(MTS, srv, &ty) || !(ty & MACH_PORT_TYPE_RECEIVE))
+	} else if (mach_port_type(MTS, srv, &ty) ||
+	           !(ty & MACH_PORT_TYPE_RECEIVE))
 		ER("Dock does not hold %s.\n", dksrv);
 	{
 		mach_port_name_array_t nms, mb;
@@ -240,18 +246,25 @@ mak4_dock_server_status(char *out, size_t size)
 	mach_port_status_t st = { 0 };
 	mach_msg_type_number_t cnt = MACH_PORT_RECEIVE_STATUS_COUNT;
 	mach_port_type_t ty = 0;
-	if (!bootstrap_look_up(bootstrap_port, dksrv, &nm)) {
-		if (!mach_port_type(MTS, nm, &ty) &&
+	kern_return_t lkr, tkr = KERN_FAILURE, akr = KERN_FAILURE;
+	int recv, dead, ok;
+	if (!(lkr = bootstrap_look_up(bootstrap_port, dksrv, &nm))) {
+		if (!(tkr = mach_port_type(MTS, nm, &ty)) &&
 		    (ty & MACH_PORT_TYPE_RECEIVE))
-			mach_port_get_attributes(MTS, nm, 2,
-			                         (mach_port_info_t)&st, &cnt);
+			akr = mach_port_get_attributes(
+				MTS, nm, 2, (mach_port_info_t)&st, &cnt);
 		mach_port_deallocate(MTS, nm);
 	}
+	recv = !lkr && !tkr && !!(ty & MACH_PORT_TYPE_RECEIVE);
+	dead = !lkr && !tkr && !!(ty & MACH_PORT_TYPE_DEAD_NAME);
+	ok = away ? (!lkr && !tkr && !dead && !recv) :
+	            (recv && !dead && !akr && st.mps_pset > 0);
 	snprintf(out, size,
-	         "PASS: Dock %s %s, handoffs=%u, returns=%u; name 0x%x "
-	         "receive=%d sets=%u queued=%u seqno=%u.\n",
-	         away ? "server with" : "serves", away ? holder : dksrv,
-	         handoffs, returned, nm, !!(ty & MACH_PORT_TYPE_RECEIVE),
+	         "%s: Dock %s %s, handoffs=%u, returns=%u; name 0x%x "
+	         "receive=%d dead=%d sets=%u queued=%u seqno=%u.\n",
+	         ok ? "PASS" : "ERROR",
+	         away ? "server with" : (ok ? "serves" : "lost"),
+	         away ? holder : dksrv, handoffs, returned, nm, recv, dead,
 	         st.mps_pset, st.mps_msgcount, st.mps_seqno);
 }
 int

@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <ApplicationServices/ApplicationServices.h>
 #include <CommonCrypto/CommonDigest.h>
+#include <ctype.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -26,7 +27,7 @@
 #include "menubar/skylight-build.h"
 #include "util.h"
 #include "command.h"
-#include "icons.h"
+#include "kde-core.h"
 #include "panel/process.h"
 #include "process.h"
 #include "report.h"
@@ -96,7 +97,6 @@
 #define DS dock_state
 #define PS panel_state
 #define PC panel_config
-#define MS menu_bar_state
 #define M modules
 #define PN "panel"
 #define WB "window-buttons"
@@ -109,13 +109,12 @@
 #define ST "status"
 #define AL state_alive_in
 #define panel_alive(n) AL(PS, (n))
-#define menu_bar_cmd(v) bc(1, (v))
 #define st0(d, n) stx((d), 0, (n), -1, 0, 0)
 #define RREQ(a) EX(PF(rb, "%s/restart-%s", DS, (a)))
 #define PH(s) W(ENV("MAK4_TIMING"), E("%6llu ms %s\n", (ULL)(NOW() - p0), (s)))
 #define IN(n, o) \
         (!(o) || !*(o) || S(n, o) || (P(n, o) && (n)[strlen(o)] == '/'))
-#define PV(s) (S(s, "1") ? "on" : S(s, "0") ? "off" : S(s, "-s") ? ST : 0)
+#define PV(s) parse_verb(s)
 #define VC(v)                      \
         (S(v, "on")  ? "set" :     \
          S(v, "off") ? "restore" : \
@@ -124,10 +123,7 @@
 #define LIVE()                                              \
         (DS && !SS(DS, "/tmp/") && !SS(DS, "/mak4-cli-") && \
          !SS(DS, "/mak4-lifecycle-"))
-#define BDIR(b) ((b)->wd ? PS : MS ? MS : (MS = pathf("%s/menu-bar-host", DS)))
-#define CFP kCFPreferencesCurrentUser, kCFPreferencesAnyHost
 #define CU kCFStringEncodingUTF8
-#define CFS(s) CFStringCreateWithCString(0, (s), CU)
 #define CFR(x) W(x, CFRelease(x))
 #define SKS(n) mak4_skylight_sym("SLS" n)
 #define wr(c, o) wrv(1, (const char *const[]){ (c) }, (o))
@@ -137,9 +133,9 @@
          mak4_root_socket(s, PM) < 0 ?                           \
                  PF(s, "/var/run/mak4/%d.sock", (int)getuid()) : \
                  (s))
-#define BCFG(pc, cd)                               \
-        (e = GE("MAK4_MENU_CONFIG"),               \
-         W((!e || !*e) && (pc) && EX(PC), e = PC), \
+#define BCFG(pc, cd)                                            \
+        (e = GE("MAK4_MENU_CONFIG"),                            \
+         W((!e || !*e) && (pc) && PC && *PC && EX(PC), e = PC), \
          e && *e ? CS(e) : pathf("%s/config/%s", root, (cd)))
 #define FL(l, t, v) \
         for (l = t ? strtok_r(t, "\n", &v) : 0; l; l = strtok_r(0, "\n", &v))
@@ -166,19 +162,25 @@ struct ev_drain {
 	int (*nevt)(int, void *, size_t);
 };
 char *argv0;
-static char *root, *self, *dock_state, *panel_state, *menu_bar_state,
-	*panel_config, *settings, *rtm;
+static char *root, *self, *dock_state, *panel_state, *panel_config, *settings,
+	*rtm;
 static int verb;
 static uint64_t p0, pm, sa;
-static int is_on(const char *), window_buttons(const char *, int, char **),
-	ra(unsigned, int), poll_native_menubar(int, int, int);
+static int is_on(const char *), dm(const char *, const char *, int, char **),
+	window_buttons(const char *, int, char **), ra(unsigned, int),
+	poll_native_menubar(int, int, int), ensure_default_theme(void);
+static void rfd(const char *, int, int, int[2]),
+	set_mark(const char *, const char *);
 static pid_t (*spawn_proc)(char *const *, int, int, const char *) = mak4_spawn;
 static int (*menubar_poll_fn)(int, int, int) = poll_native_menubar;
-static const struct bar_spec bars[2] = {
-	{ PN, PN, "panel.json", "Panel window",
-	  "panel update incomplete; replacement retired", 1, 1 },
-	{ MB, "menubar", "menubar.json", "Bar window",
-	  "menu-bar update incomplete; standalone bar retired", 0, 0 },
+static const struct bar_spec panel_spec = {
+	PN,
+	PN,
+	"panel.json",
+	"Panel window",
+	"panel update incomplete; replacement retired",
+	1,
+	1
 };
 /* fl: 1=skip_all 2=persist 4=svc 8=halt_by_panel 16=computed_mark */
 static const struct module {
@@ -187,7 +189,7 @@ static const struct module {
 	int sp;
 } modules[] = {
 	{ PN, "Panel", "Panel", "-p", 20, 0 },
-	{ MB, "Menu bar", "Menu bar", "-m", 25, 0 },
+	{ MB, "Menu bar", "Menu bar", "-m", 9, 0 },
 	{ "dock/background", "Background", "Dock background", "-d", 9, 1 },
 	{ "dock/finder-icon", "Finder icon", "Dock Finder icon", "-d", 9, 1 },
 	{ "dock/trash-icon", "Trash icon", "Dock trash icon", "-d", 9, 1 },
@@ -198,28 +200,29 @@ static const struct module {
 };
 static const char u_top[] =
 	"usage: mak4 [-v] [-h [<opt>]] <command> [<args>]\n\n"
-	"Desktop lifecycle:\n"
-	"   1                Start panel, Finder, and window buttons\n"
-	"   0                Restore modified modules to native macOS\n"
-	"   -s               Show module and native surface state\n"
-	"   -t               Switch, list or inspect the active KDE theme and"
-	" icons\n\nModules (default verb is -s):\n"
-	"   -p               KDE panel replacing Apple's menu bar and Dock\n"
-	"   -m               Standalone KDE top bar replacing Apple's menu"
-	" bar\n   -d               Theme look for Apple's Dock (without"
-	" panel)\n   -f               Finder preferences and live folder"
-	" previews\n   -b               KDE close, minimize and maximize"
-	" buttons\n\nOptions:\n   -v               Verbose output\n"
-	"   -h [<opt>]       Show help for mak4 or an option\n\n"
-	"States: OK active, NATV native, HALT stopped/disabled by panel,"
-	" FAIL error.\nSee 'mak4 <opt> -h' or 'man mak4' for details.\n";
+	"Desktop:\n"
+	"   1                Start saved modules\n"
+	"   0                Stop modules and restore native macOS\n"
+	"   -s               Status of modules and native surfaces\n"
+	"   -t               Theme: show, list or switch the KDE theme\n\n"
+	"Modules (1, 0 or -s; default -s):\n"
+	"   -p               Panel: KDE panel in place of menu bar and Dock\n"
+	"   -m               Menu bar: theme Apple's menu bar\n"
+	"   -d               Dock: theme Apple's Dock\n"
+	"   -f               Finder: preferences and folder previews\n"
+	"   -b               Buttons: KDE window buttons\n\n"
+	"Options:\n"
+	"   -v               Verbose output\n"
+	"   -h [<opt>]       Help for mak4 or <opt>\n\n"
+	"States: OK active, NATV native, HALT stopped by panel, FAIL error.\n"
+	"See 'mak4 <opt> -h' or 'man mak4'.\n";
 static const char u_ic[] =
-	"usage: mak4 -t --icons [1 | 0 | -s] [NAME...]\n\nThemes application "
-	"and folder icons in IconServices (default: -s).\nOptional NAME "
-	"filters targets by substring (e.g. Finder).\n   1        Apply theme "
-	"icons, save backups, restart Dock and Finder\n   0        Restore "
-	"original icons, restart Dock and Finder\n   -s       Compare live "
-	"cache bytes against saved theme backups\n";
+	"usage: mak4 -t --icons [1 | 0 | -s] [NAME...]\n\n"
+	"Themes app and folder icons (default -s).\n"
+	"NAME limits targets to paths containing NAME.\n"
+	"   1        Apply icons, restart Dock and Finder\n"
+	"   0        Restore native icons, restart Dock and Finder\n"
+	"   -s       Check whether live icons match the theme\n";
 static const char osa_s[] =
 	"on run a\nset c to \"\"\nrepeat with w in a\nset c to c & quoted "
 	"form of w & \" \"\nend repeat\ndo shell script c with prompt \"mak4 "
@@ -227,17 +230,30 @@ static const char osa_s[] =
 	"Dock.\" with administrator privileges\nend run";
 static const char *const u_cmd[9][2] = {
 	{ "", u_top },
-	{ "1", "[-v] 1\n\nStarts KDE panel, Finder, and window buttons.\n" },
-	{ "0", "[-v] 0\n\nStops active modules and restores native macOS.\n" },
+	{ "1", "[-v] 1\n\nStarts the saved module selection.\n" },
+	{ "0", "[-v] 0\n\nStops active modules and restores native macOS.\n"
+	       "The saved selection stays.\n" },
 	{ "-s", "[-v] -s\n\nReports OK, NATV, HALT or FAIL.\n" },
-	{ "-p", "[-v] -p [1 | 0 | -s]\n   or: mak4 -p size [POINTS] | opacity "
-	        "| blur | noise | contrast | floating | location\n" },
-	{ "-m", "-m [1 | 0 | -s]\n\nStandalone 24 pt KDE top bar.\n" },
-	{ "-d", "-d [background | finder-icon | trash-icon] [1 | 0 | -s]\n" },
+	{ "-p",
+	  "[-v] -p [1 | 0 | -s]\n   or: mak4 -p size | opacity | blur "
+	  "| noise | contrast | floating | location [VALUE]\n\n"
+	  "Runs the KDE panel in place of Apple's menu bar and Dock.\n" },
+	{ "-m",
+	  "-m [1 | 0 | -s]\n\nApplies the theme to Apple's menu bar.\n" },
+	{ "-d", "-d [background | finder-icon | trash-icon] [1 | 0 | -s]\n\n"
+	        "Applies the theme to Apple's Dock.\n" },
 	{ "-f", "-f [preferences | folder-previews] [1 | 0 | -s]\n" },
-	{ "-b", "-b [1 | 0 | -s] [--pid PID | APP...]\nThemes buttons and "
-	        "starts a session watcher.\n" },
+	{ "-b", "-b [1 | 0 | -s] [--pid PID | APP...]\n\n"
+	        "KDE window buttons until logout.\n" },
 };
+static const char *
+parse_verb(const char *s)
+{
+	int v;
+	return mak4_parse_toggle(s, &v) ? (v ? "on" : "off") :
+	       s && S(s, "-s")          ? ST :
+	                                  0;
+}
 static int
 hw(const char *ls, const char *s)
 {
@@ -286,11 +302,11 @@ dc(const char *sub, const char *k, const char *vb, const char *arg)
 	int ld = hw(" set toggle fade-on ", c), i, ok;
 	if ((!k || S(c, "set")) && !*u) {
 		i = !k ? 0 : S(k, "finder") ? 1 : 2, u = d;
-		ok = mak4_asset_dir(root, ak[i], ic, PM) &&
-		     (i == 1 ? F(d, "%s/256.png", ic) < PM && EX(d) :
-		               (F(d, "%s", ic), DE(d)));
-		W(!ok && (i || !mak4_asset_dir(root, PN, d, PM)),
-		  F(d, "%s/assets/%s", root, fb[i]));
+		ok = mak4_asset_dir(root, ak[i], ic, PM);
+		if (!i && (!ok || !DE(ic)))
+			ok = mak4_asset_dir(root, PN, ic, PM);
+		IF(ok, F(d, i == 1 ? "%s/256.png" : "%s", ic),
+		   F(d, "%s/build/assets/%s", root, fb[i]));
 	}
 	return av[2] = (char *)u, RT(sub, ld, k ? 3 : 2, k ? av : av + 1);
 }
@@ -304,11 +320,10 @@ elevate_once(void)
 	RSK(sk), F(bn, "%s/build/mak4-root", root), F(u, "%d", (int)getuid());
 	r = R0(bn, "run", sk) &&
 	    R0("/usr/bin/sudo", "-n", bn, "serve", sk, u, root);
-	W(r && !ENV("MAK4_NO_PROMPT"),
-	  (t0 = NOW(),
-	   r = R0("/usr/bin/osascript", "-e", (char *)osa_s, bn, "serve", sk,
-	          u, root),
-	   pm += NOW() - t0));
+	W(r, (t0 = NOW(),
+	      r = R0("/usr/bin/osascript", "-e", (char *)osa_s, bn, "serve",
+	             sk, u, root),
+	      pm += NOW() - t0));
 	return !r ? 0 :
 	            (SE("MAK4_ADMIN_REFUSED", "1"),
 	             E("mak4: administrator password not given.\n"), 1);
@@ -336,7 +351,8 @@ wrv(int n, const char *const *cmds, char **out)
 	W(out, *out = 0);
 	I(n <= 0, return 0);
 	D(!mkdtemp(tmp), "mkdtemp:"), chmod(tmp, 0777);
-	W(!mak4_asset_dir(root, PN, as, PM), F(as, "%s/assets/panel", root));
+	W(!mak4_asset_dir(root, PN, as, PM),
+	  F(as, "%s/build/assets/panel", root));
 	VP(&a, BP(wb, "mak4-windowserver"), (char *)lbl,
 	   BP(dy, "menubar.dylib"), as, PF(rep, "%s/report", tmp));
 	I(n > 1, LP(i, n, VA(cmds[i])));
@@ -392,6 +408,8 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 	}
 	W(h && gm, (VBP(&a, "panel-session"), VF("--guard=%s", gm))),
 		vpushv(&a, ac, av);
+	unsetenv("MAK4_RESTART_DIR"), unsetenv("MAK4_RUN"),
+		unsetenv("MAK4_NO_PROFILE");
 	_exit(mak4_panel_spawn(p, PF(l, "%s/%s.log", d, n), vargv(&a), 10000,
 	                       srv) < 0);
 }
@@ -483,9 +501,11 @@ drain_sky_ev(void *ctx)
 	while (!d->nevt(d->conn, eb, sizeof(eb)))
 		;
 }
-#define MBM()                                                           \
-        (smb(&s, 1, 0) && (want ? s.ws > 0 && (s.ap <= 0 || s.ag > 0) : \
-                                  !s.ws && !s.ub && !s.ag))
+static struct mb_scan last_mb;
+#define MBM()                                                       \
+        (smb(&s, 1, 0) &&                                           \
+         (last_mb = s, want ? s.ws > 0 && (s.ap <= 0 || s.ag > 0) : \
+                              !s.ws && !s.ub && !s.ag))
 static int
 poll_native_menubar(int want, int wms, int sms)
 {
@@ -579,95 +599,51 @@ dock_retired(void)
 	return free(t), ok;
 }
 static char *
-pref_rd(const char *dom, const char *key, int lv)
+pref_rd(const char *dom, const char *key)
 {
-	CFStringRef d, k;
-	CFPropertyListRef v;
-	CFTypeID t;
-	char buf[256], *o = 0;
-	long long n = 0;
-	if (!lv)
-		return mak4_capture(AV("defaults", "read", (char *)dom,
-		                       (char *)key),
-		                    0, 1, &o) ?
-		               (free(o), (char *)0) :
-		               (mak4_chomp(o), o);
-	d = dom ? CFS(dom) : kCFPreferencesAnyApplication, k = CFS(key);
-	if (d && k && (v = CFPreferencesCopyValue(k, d, CFP)))
-		t = CFGetTypeID(v),
-		o = t == CFBooleanGetTypeID() ?
-		            CS(CFBooleanGetValue(v) ? "1" : "0") :
-		    t == CFStringGetTypeID() ?
-		            CS(CFStringGetCString(v, buf, 256, CU) ? buf :
-		                                                     "") :
-		    t == CFNumberGetTypeID() ?
-		            (CFNumberGetValue(v, kCFNumberLongLongType, &n),
-		             pathf("%lld", n)) :
-		            CS(""),
-		CFRelease(v);
-	return CFR(k), W(dom, CFR(d)), o;
+	const char *dm = dom ? dom : "-g";
+	char *o = 0;
+	return mak4_capture(AV("defaults", "read", (char *)dm, (char *)key), 0,
+	                    1, &o) ?
+	               (free(o), (char *)0) :
+	               (mak4_chomp(o), o);
 }
 static int
-pref_wr(const char *dom, const char *key, const char *tp, const char *val,
-        int lv)
+pref_wr(const char *dom, const char *key, const char *tp, const char *val)
 {
-	CFStringRef d, k;
-	CFPropertyListRef v = 0;
-	int rel = 0, ok = 0;
-	if (!lv) {
-		if (!val)
-			return R0("defaults", "read", (char *)dom,
-			          (char *)key) ?
-			               0 :
-			               DF("delete", (char *)dom, (char *)key);
-		if (S(tp, "-bool") && (S(val, "1") || S(val, "0")))
-			val = *val == '1' ? "true" : "false";
-		return DF("write", (char *)dom, (char *)key, (char *)tp,
-		          (char *)val);
-	}
-	d = dom ? CFS(dom) : kCFPreferencesAnyApplication, k = CFS(key);
-	W(d && k,
-	  (W(val, IF(tp && S(tp, "-bool"),
-	             v = S(val, "true") || S(val, "1") ? kCFBooleanTrue :
-	                                                 kCFBooleanFalse,
-	             (v = CFS(val), rel = 1))),
-	   CFPreferencesSetValue(k, v, d, CFP),
-	   ok = CFPreferencesSynchronize(d, CFP) != 0));
-	return W(rel, CFR(v)), CFR(k), W(dom, CFR(d)), !ok;
+	const char *dm = dom ? dom : "-g";
+	if (!val)
+		return R0("defaults", "read", (char *)dm, (char *)key) ?
+		               0 :
+		               DF("delete", (char *)dm, (char *)key);
+	if (S(tp, "-bool") && (S(val, "1") || S(val, "0")))
+		val = *val == '1' ? "true" : "false";
+	return DF("write", (char *)dm, (char *)key, (char *)tp, (char *)val);
 }
 static void
 menubar_autohide(int mode)
 {
-	char bd[PM], p[PM], *s;
-	I(!LIVE(), return);
-	W(!mak4_backups_dir(root, bd, PM), F(bd, "%s/backups", root));
-	F(p, "%s/menubar-autohide", bd);
+	char p[PM], *s;
+	I(!LIVE() || !settings || !*settings, return);
+	F(p, "%s/menubar-autohide", settings);
 	I(mode < 0, I(!EX(p), return); s = RD(p);
 	  pref_wr(0, "_HIHideMenuBar", "-bool",
-	          !s || P(s, "missing") ? 0 : (*s == '1' ? "1" : "0"), 1);
+	          !s || P(s, "missing") ? 0 : (*s == '1' ? "1" : "0"));
 	  return free(s), (void)unlink(p));
-	I(!EX(p), mkdir_p(bd); s = pref_rd(0, "_HIHideMenuBar", 1);
+	I(!EX(p), mkdir_p(settings); s = pref_rd(0, "_HIHideMenuBar");
 	  WT(p, !s ? "missing\n" : (S(s, "1") ? "1\n" : "0\n")); free(s));
-	pref_wr(0, "_HIHideMenuBar", "-bool", mode ? "1" : "0", 1);
-}
-static void
-menubar_autohide_sync(int mode)
-{
-	pid_t p;
-	I(!LIVE(), return);
-	I(!(p = FK()), menubar_autohide(mode), _exit(0));
-	(void)WS(p);
+	pref_wr(0, "_HIHideMenuBar", "-bool", mode ? "1" : "0");
 }
 static int
 bo(const struct bar_spec *b, const char *c)
 {
 	static const char *const woff[2] = { "kawase-off", "outputs-restore" };
-	const char *d = BDIR(b);
+	const char *d = PS;
 	char p[PM], q[PM];
-	int r, ms, hs, po, p1, p2, p3 = 0;
+	int r, ms, hs, po, p1, p2, sv[2];
 	mkdir_p(d), TCH(PF(p, "%s/restore.pending", d));
 	ms = st0(d, "menus"), hs = st0(d, "host");
-	menubar_autohide_sync(-1);
+	menubar_autohide(-1);
 	r = WS(ms) != 0;
 	W(WS(hs), r = 1), W(wrb(2, woff), r = 1);
 	W(!(po = FK()), (SF(1), _exit(wr("overview-unload", 0) != 0)));
@@ -675,13 +651,16 @@ bo(const struct bar_spec *b, const char *c)
 	  (r = bm(c, "off", 0, 0) != 0,
 	   W(r, E(ER "native app menu restoration failed\n")), _exit(r)));
 	W(!(p2 = FK()), (SF(1), _exit(bs(d, "restore", c, 0) != 0)));
-	W(b->wd && !(p3 = FK()),
-	  (SF(1), SF(2), r = dc(DB, 0, "frames-restore", 0) != 0,
-	   W(dc(DB, 0, "fade-off", 0), r = 1), _exit(r)));
-	r = (r + !!WS(p1) + !!WS(p2) + !!WS(po) + (p3 > 0 && WS(p3))) != 0;
+	if (b->wd)
+		rfd("/dev/null", O_WRONLY, 1, sv),
+			W(dc(DB, 0, "frames-restore", 0), r = 1),
+			W(dc(DB, 0, "fade-off", 0), r = 1), rfd(0, 0, 0, sv);
+	r = (r + !!WS(p1) + !!WS(p2) + !!WS(po)) != 0;
 	notify_tiling();
 	W(!r && !MPF(1, 2000, 10),
-	  (E(ER "native menu bar did not return\n"), r = 1));
+	  (E(ER "native menu bar did not return (ws=%d ub=%d ag=%d)\n",
+	     last_mb.ws, last_mb.ub, last_mb.ag),
+	   r = 1));
 	I(r,
 	  return E(ER "%s processes stopped, but native runtime "
 	              "restoration failed (see %s/status.log).\n",
@@ -739,35 +718,301 @@ status_runtime_changed(const char *d)
 	return free(t), chg;
 }
 static int
-bc(int bi, const char *vb)
+jrgb(const char *v, struct kde_rgb *o)
 {
-	const struct bar_spec *b = &bars[bi];
-	const char *d = BDIR(b), *x = GE("MAK4_PANEL_EXCLUDE"), *e;
+	const char *p;
+	char *e, h[32];
+	double c[3];
+	int i;
+	if (*v == '"') {
+		for (p = ++v; *p && *p != '"' && *p != '\\'; p++)
+			;
+		return *p == '"' && (size_t)(p - v) < sizeof(h) &&
+		       (memcpy(h, v, (size_t)(p - v)), h[p - v] = 0,
+		        kde_parse_color(h, o));
+	}
+	if (*v != '[')
+		return 0;
+	for (p = v + 1, i = 0; i < 3; i++) {
+		p += strspn(p, " \t\r\n");
+		errno = 0, c[i] = strtod(p, &e);
+		if (errno || e == p || !(c[i] >= 0.0 && c[i] <= 1.0))
+			return 0;
+		p = e + strspn(e, " \t\r\n");
+		if (i < 2 && *p++ != ',')
+			return 0;
+	}
+	return *p == ']' && (o->r = (int)(c[0] * 255.0 + 0.5),
+	                     o->g = (int)(c[1] * 255.0 + 0.5),
+	                     o->b = (int)(c[2] * 255.0 + 0.5), 1);
+}
+static int
+milli_clamp(double v)
+{
+	return v >= 10.0 ? 10000 : (v > 0.0 ? (int)(v * 1000.0 + 0.5) : 0);
+}
+struct mb_style_vals {
+	struct kde_rgb col[4]; /* bg, fg, accent, border */
+	int iv[5];             /* blur, noise, bgc, height, radius */
+	double dv[5];          /* opacity, con, inten, csat, sat */
+	unsigned has; /* 1=border 2=radius 4=con 8=inten 16=csat 32=sat */
+};
+static void
+apply_json_style(const char *path, int allow_metrics, struct mb_style_vals *s)
+{
+	/* ty: 0=rgb 1=clamp-int 2=dbl 3=bool 4=opacityMode 5=metric-int */
+	static const struct {
+		const char *k;
+		unsigned char ty, idx, pr, fl;
+		short lo, hi;
+	} fs[] = {
+		{ "background", 0, 0, 9, 0, 0, 0 },
+		{ "bg", 0, 0, 1, 0, 0, 0 },
+		{ "text", 0, 1, 10, 0, 0, 0 },
+		{ "fg", 0, 1, 2, 0, 0, 0 },
+		{ "selection", 0, 2, 11, 0, 0, 0 },
+		{ "accent", 0, 2, 3, 0, 0, 0 },
+		{ "border", 0, 3, 0, 1, 0, 0 },
+		{ "blurStrength", 1, 0, 4, 0, 0, 15 },
+		{ "blur", 1, 0, 12, 0, 0, 15 },
+		{ "noiseStrength", 1, 1, 0, 0, 0, 14 },
+		{ "opacityMode", 4, 0, 13, 0, 0, 0 },
+		{ "opacity", 2, 0, 5, 0, 0, 1 },
+		{ "backgroundContrast", 3, 2, 0, 0, 0, 0 },
+		{ "contrast", 2, 1, 0, 4, 0, 10 },
+		{ "intensity", 2, 2, 0, 8, 0, 10 },
+		{ "contrastSaturation", 2, 3, 0, 16, 0, 10 },
+		{ "saturation", 2, 4, 0, 32, 100, 500 },
+		{ "height", 5, 3, 6, 0, 20, 64 },
+		{ "thickness", 5, 3, 14, 0, 20, 64 },
+		{ "radius", 5, 4, 0, 2, 0, 32 },
+	};
+	char *raw = path && EX(path) ? RD(path) : 0, *e;
+	const char *p, *ks, *v;
+	unsigned seen = 0;
+	int depth = 0, iv;
+	double x;
+	size_t i, kl;
+	I(!raw, return);
+	for (p = raw; *p; p++) {
+		I(*p == '{' || *p == '[', depth++; continue);
+		I(*p == '}' || *p == ']', W(depth > 0, depth--); continue);
+		I(*p != '"', continue);
+		for (ks = ++p; *p && *p != '"'; p++)
+			W(*p == '\\' && p[1], p++);
+		I(*p != '"', break);
+		v = p + 1 + strspn(p + 1, " \t\r\n");
+		I(depth != 1 || *v != ':', continue);
+		v += 1 + strspn(v + 1, " \t\r\n"), kl = (size_t)(p - ks);
+		for (i = 0; i < LEN(fs); i++)
+			I(strlen(fs[i].k) == kl && !memcmp(fs[i].k, ks, kl),
+			  break);
+		I(i == LEN(fs) || (fs[i].ty == 5 && !allow_metrics) ||
+		          (fs[i].pr >= 9 && (seen & (1U << (fs[i].pr - 8)))),
+		  continue);
+		if (!fs[i].ty) {
+			I(jrgb(v, &s->col[fs[i].idx]), s->has |= fs[i].fl,
+			  W(fs[i].pr && fs[i].pr < 9, seen |= 1U << fs[i].pr));
+		} else if (fs[i].ty == 3) {
+			W(P(v, "true") ||
+			          (*v == '1' && !isdigit((unsigned char)v[1])),
+			  s->iv[fs[i].idx] = 1);
+			W(P(v, "false") ||
+			          (*v == '0' && !isdigit((unsigned char)v[1])),
+			  s->iv[fs[i].idx] = 0);
+		} else if (fs[i].ty == 4) {
+			W(P(v, "\"opaque\""), s->dv[0] = 1.0);
+			W(P(v, "\"translucent\""), s->dv[0] = 0.70);
+			W(P(v, "\"adaptive\""), s->dv[0] = 0.85);
+		} else if (*v == '-' || (*v >= '0' && *v <= '9')) {
+			errno = 0, x = strtod(v, &e);
+			I(errno || e == v, continue);
+			W(fs[i].ty != 2 && fs[i].pr && fs[i].pr < 9,
+			  seen |= 1U << fs[i].pr);
+			iv = (int)(x + 0.5);
+			if (fs[i].ty == 1)
+				s->iv[fs[i].idx] = iv < fs[i].lo ? fs[i].lo :
+				                   iv > fs[i].hi ? fs[i].hi :
+				                                   iv;
+			else if (fs[i].ty == 2 && x >= fs[i].lo &&
+			         x <= fs[i].hi)
+				s->dv[fs[i].idx] = x, s->has |= fs[i].fl,
+				W(fs[i].pr && fs[i].pr < 9,
+				  seen |= 1U << fs[i].pr);
+			else if (fs[i].ty == 5 &&
+			         ((fs[i].idx == 3 && !iv) ||
+			          (iv >= fs[i].lo && iv <= fs[i].hi)))
+				s->iv[fs[i].idx] = iv, s->has |= fs[i].fl;
+		}
+	}
+	free(raw);
+}
+static int
+parse_ini_flag(const char *v)
+{
+	return v && (!strcasecmp(v, "true") || !strcasecmp(v, "on") ||
+	             !strcasecmp(v, "yes") || (v[0] >= '1' && v[0] <= '9'));
+}
+static void
+menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
+{
+	static const char *const cs[5][2] = {
+		{ "Colors:Window", "BackgroundNormal" },
+		{ "Colors:Window", "ForegroundNormal" },
+		{ "Colors:Selection", "BackgroundNormal" },
+		{ "Colors:Window", "DecorationFocus" },
+		{ "WM", "activeBackground" },
+	};
+	static const char *const pk[3] = { "contrast", "intensity",
+	                                   "saturation" };
+	static const double ddk[3] = { 0.45, 0.60, 1.70 },
+			    dlt[3] = { 0.30, 1.40, 1.70 };
+	struct mb_style_vals s;
+	const char *mc = GE("MAK4_MENU_CONFIG");
+	char dd[PM], p[PM], as[PM], val[PM], *raw, *ln, *sv = 0;
+	int th_blur = 1, th_ce = 0, dk, cv[3] = { 1000, 1000, 1000 }, i;
+	double thc[3] = { -1.0, -1.0, -1.0 };
+	memset(&s, 0, sizeof(s));
+	s.col[0] = (struct kde_rgb){ 41, 46, 51 };
+	s.col[1] = (struct kde_rgb){ 230, 231, 232 };
+	s.col[2] = (struct kde_rgb){ 56, 102, 153 };
+	s.iv[0] = 15, s.iv[1] = 5, s.iv[2] = 1, s.dv[0] = 0.85;
+	apply_json_style(PF(p, "%s/config/menubar.json", root), 0, &s);
+	if (mak4_kde_data_dir(dd, sizeof(dd)) && EX(PF(p, "%s/theme", dd))) {
+		if (kde_ini_get(p, "Theme", "color_file", val, sizeof(val)) &&
+		    EX(val) && (raw = RD(val))) {
+			LP(i, 5,
+			   I(kde_ini_get_buf(raw, cs[i][0], cs[i][1], val,
+			                     sizeof(val)) &&
+			             kde_parse_color(val,
+			                             &s.col[i < 2 ? i : 2]) &&
+			             i >= 2,
+			     break));
+			free(raw);
+		}
+		W(kde_ini_get(p, "Theme", "accent", val, sizeof(val)),
+		  kde_parse_color(val, &s.col[2]));
+	}
+	W(PC && *PC, apply_json_style(PC, 0, &s));
+	W(settings && *settings,
+	  apply_json_style(PF(p, "%s/menubar.json", settings), 1, &s));
+	W(mc && *mc, apply_json_style(mc, 1, &s));
+	W(!mak4_asset_dir(root, PN, as, PM),
+	  F(as, "%s/build/assets/panel", root));
+	if (EX(PF(p, "%s/plasmarc", as)) && (raw = RD(p))) {
+		W(kde_ini_get_buf(raw, "BlurBehindEffect", "enabled", val,
+		                  sizeof(val)),
+		  th_blur = parse_ini_flag(val));
+		W(kde_ini_get_buf(raw, "ContrastEffect", "enabled", val,
+		                  sizeof(val)),
+		  th_ce = parse_ini_flag(val));
+		LP(i, 3,
+		   W(kde_ini_get_buf(raw, "ContrastEffect", pk[i], val,
+		                     sizeof(val)),
+		     thc[i] = strtod(val, 0)));
+		free(raw);
+	}
+	W(!th_blur, s.iv[0] = 0);
+	if (!(s.has & 2) && EX(PF(p, "%s/pieces.tsv", as)) && (raw = RD(p))) {
+		FL(ln, raw, sv)
+		{
+			int m0 = 0;
+			I((P(ln, "margins\tnorth\t") ||
+			   P(ln, "margins\tsouth\t")) &&
+			          sscanf(ln + 14, "%d", &m0) == 1 && m0 >= 0 &&
+			          m0 <= 32,
+			  s.iv[4] = m0;
+			  s.has |= 2; break);
+		}
+		free(raw);
+	}
+	W(!(s.has & 1), (s.col[3].r = (s.col[0].r * 4 + s.col[1].r) / 5,
+	                 s.col[3].g = (s.col[0].g * 4 + s.col[1].g) / 5,
+	                 s.col[3].b = (s.col[0].b * 4 + s.col[1].b) / 5));
+	dk = (0.2126 * s.col[0].r + 0.7152 * s.col[0].g +
+	      0.0722 * s.col[0].b) < 127.5;
+	if ((s.has & 28) || (s.iv[2] && th_ce))
+		for (i = 0; i < 3; i++)
+			cv[i] = milli_clamp((s.has & (4U << i)) ? s.dv[i + 1] :
+			                    thc[i] >= 0.0       ? thc[i] :
+			                    dk                  ? ddk[i] :
+			                                          dlt[i]);
+	else if (s.has & 32)
+		cv[2] = milli_clamp(s.dv[4] / 100.0);
+	IF(s.iv[0] > 0,
+	   snprintf(kawase, ksz, "kawase-on %d %d %d %d %d", s.iv[0], cv[2],
+	            s.iv[1], cv[0], cv[1]),
+	   snprintf(kawase, ksz, "kawase-off"));
+	snprintf(style, ssz,
+	         "style-set {\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
+	         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%02x%02x\","
+	         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":%.2f}",
+	         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r, s.col[1].g,
+	         s.col[1].b, s.col[2].r, s.col[2].g, s.col[2].b, s.col[3].r,
+	         s.col[3].g, s.col[3].b, s.iv[3], s.iv[4], s.iv[0], s.dv[0]);
+}
+static int
+menu_bar_cmd(const char *vb)
+{
+	static const char *const woff[2] = { "style-restore", "kawase-off" };
+	char kw[96], st[512], *o = 0;
+	const char *cmds[2];
+	int r = 0, an = !S(vb, "off-quiet");
+	D(!hw(" on off status ", vb) && an, "-m takes 1, 0 or -s" H(" -m"));
+	if (S(vb, "off") || !an) {
+		I(!IS(MB) && IS(PN), return W(an, O(MBH)), 0);
+		r = wrb(2, woff) != 0;
+		I(!r, SM(MB, "off");
+		  W(an, O(IS(PN) ? MBH : "NATV: Menu bar off.")));
+		return r;
+	}
+	if (!S(vb, "on")) {
+		I(IS(PN), return O(MBH), 0);
+		I(!IS(MB),
+		  return MPF(1, 1500, 50) ?
+		                 (O("NATV: Menu bar is native."), 0) :
+		                 (O(ER "native menu bar is missing."), 1));
+		r = wr("style-status", &o) != 0 || !o || !SS(o, PA) ||
+		    SS(o, "style native") != 0;
+		IF(o && *o, fputs(o, stdout),
+		   O(ER "native menu-bar style status unavailable."));
+		W(o && SS(o, "style native"),
+		  O(ER "native menu-bar style is not active."));
+		free(o);
+		W(wr("kawase-status", 0), r = 1);
+		return r;
+	}
+	I(IS(PN),
+	  return E(ER "panel is active; run mak4 -p 0 before mak4 -m 1\n"), 1);
+	menu_bar_style_build(kw, sizeof(kw), st, sizeof(st));
+	cmds[0] = kw, cmds[1] = st;
+	if (wrb(2, cmds)) {
+		(void)wrb(2, woff);
+		return E(ER "native menu-bar styling failed\n"), 1;
+	}
+	return SM(MB, "on"), O(PA "Menu bar on."), 0;
+}
+static int
+panel_bc(const char *vb)
+{
+	const struct bar_spec *b = &panel_spec;
+	const char *d = PS, *x = GE("MAK4_PANEL_EXCLUDE"), *e;
 	char *c, p[PM], tp[PM], *o = 0, y, s[64], n[128], se[96], *ws = 0,
 				*tln;
 	uint64_t wt, mt, ht, st;
 	int r = 0, an = !S(vb, "off-quiet"), h, m, sr, tr, tf, v = 0, sv[2],
-	    om, oh, mj, hs, hj, oj, sj = -1, tj = -1, ah = -1, cf, top;
+	    om, oh, mj, hs, hj, oj, tj = -1, ah = -1, cf, top;
+	size_t i;
 	ssize_t ak;
 	struct vec a = { 0 };
-	D(bi && !hw(" on off status ", vb) && an,
-	  "-m takes 1, 0 or -s" H(" -m"));
 	c = BCFG(b->pc, b->cd);
-	I(S(vb, "off") || !an,
-	  I(bi && !IS(MB) && IS(PN), return W(an, O(MBH)), free(c), 0);
-	  r = bo(b, c) != 0;
-	  W(!r && an, O(bi ? (IS(PN) ? MBH : "NATV: Menu bar off.") :
-	                     "HALT: KDE panel off; Global Menu and status "
-	                     "runtimes retired."));
+	I(S(vb, "off") || !an, r = bo(b, c) != 0;
+	  W(!r && an, O("HALT: KDE panel off; Global Menu and status "
+	                "runtimes retired."));
 	  return free(c), r);
-	I(!S(vb, "on"),
-	  I(bi && !IS(MB), free(c);
-	    return IS(PN)        ? (O(MBH), 0) :
-	           MPF(1, 0, 50) ? (O("NATV: Menu bar is native."), 0) :
-	                           (O(ER "native menu bar is missing."), 1));
-	  IF(!AL(d, "host"),
-	     r |= rcm(AV(BP(p, "panel-items"), ST), FI, FI) != 0,
-	     (PR(ER "%s host not running.\n", b->nm), r = 1));
+	I(!S(vb, "on"), IF(!AL(d, "host"),
+	                   r |= rcm(AV(BP(p, "panel-items"), ST), FI, FI) != 0,
+	                   (PR(ER "%s host not running.\n", b->nm), r = 1));
 	  W(wr("outputs-status", 0) | wr("kawase-status", 0), r = 1);
 	  W(b->wd, (r |= wr("overview-status", &o) || !o || !SS(o, PA),
 	            IF(o && *o, fputs(o, stdout),
@@ -775,11 +1020,15 @@ bc(int bi, const char *vb)
 	            free(o)));
 	  IF(!AL(d, "menus"), O(PA "Global Menu watcher running."),
 	     (O(ER "Global Menu watcher not running."), r = 1));
-	  return W(bi, r |= bs(d, ST, c, 0) != 0), free(c), r);
-	I(bi && IS(PN),
-	  return E(ER "panel is active; run mak4 -p 0 before mak4 -m 1\n"),
-	  free(c), 1);
-	I(!bi && IS(MB) && bc(1, "off-quiet"), return free(c), 1);
+	  return free(c), r);
+	I(IS(MB) && menu_bar_cmd("off-quiet"), return free(c), 1);
+	for (i = 0; i < LEN(M); i++)
+		if (M[i].sp == 1 && IS(M[i].name)) {
+			I(dm(M[i].name, "off", 0, 0),
+			  return E(ER "stopping %s failed\n", M[i].name),
+			  free(c), 1);
+			SM(M[i].name, "off");
+		}
 	mkdir_p(d), TCH(PF(p, "%s/restore.pending", d));
 	om = st0(d, "menus"), oh = st0(d, "host");
 	D(WS(om), "previous Global Menu watcher did not stop");
@@ -809,7 +1058,6 @@ bc(int bi, const char *vb)
 	W(!cf && (tln = SS(ws, "outputs-retire ")) &&
 	          sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1,
 	  ah = top == 0);
-	W(!cf && ah >= 0, menubar_autohide_sync(ah));
 	hj = ws_child(0, b->wd, cf, ws, b->nm, wt),
 	oj = ws_child(1, b->wd, cf, ws, b->nm, wt), free(ws);
 	while ((ak = read(sv[0], &y, 1)) < 0 && errno == EINTR)
@@ -817,11 +1065,12 @@ bc(int bi, const char *vb)
 	close(sv[0]), ptm(b->nm, "transport", ht), tr = tj > 0 ? WS(tj) : 1,
 						   st = NOW(),
 						   sr = !(ak == 1 && y == 'S');
-	W(!sr && !cf && !(sj = FK()),
-	  _exit(bs(d, "apply", c, tr ? 0 : tp) != 0));
-	r = WS(hj) | WS(oj), W(!r, notify_tiling()),
-	W(sj > 0, sr = WS(sj) != 0), unlink(tp),
-	W(ak == 1 && y == 'S' && notify_post(n), sr = 1), ptm(b->nm, ST, st);
+	r = WS(hj) | WS(oj);
+	W(!r && !cf && ah >= 0, menubar_autohide(ah));
+	W(!r, notify_tiling());
+	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp) != 0);
+	unlink(tp), W(ak == 1 && y == 'S' && notify_post(n), sr = 1),
+		ptm(b->nm, ST, st);
 	h = WS(hs), ptm(b->nm, "window", ht), m = WS(mj);
 	if (!h && !r && !sr && !m) {
 		if (!LIVE())
@@ -837,17 +1086,18 @@ bc(int bi, const char *vb)
 			CFR(rep);
 			W(mp, (CFMessagePortInvalidate(mp), CFRelease(mp)));
 		}
-		W(!MPF(0, 1000, 25),
-		  (E(ER "native menu bar did not retire\n"), v = 1));
+		W(!MPF(0, 1000, 25), (E(ER "native menu bar did not retire "
+		                           "(ws=%d ub=%d ag=%d)\n",
+		                        last_mb.ws, last_mb.ub, last_mb.ag),
+		                      v = 1));
 	}
 	W(h || r || sr || m || v,
 	  (E("%s setup: host exit %d, " WSN " exit %d, status exit %d, menus "
 	     "exit %d, verify exit %d\n",
 	     b->nm, h, r, sr, m, v),
 	   bo(b, c), die("%s", b->fm)));
-	IF(!bi && x && *x,
-	   PR(PA "KDE panel on (excluded from injection: %s).\n", x),
-	   O(bi ? PA "Menu bar on." : PA "KDE panel on."));
+	IF(x && *x, PR(PA "KDE panel on (excluded from injection: %s).\n", x),
+	   O(PA "KDE panel on."));
 	return free(c), 0;
 }
 static int
@@ -860,20 +1110,18 @@ panel_cmd(int ac, char **av)
 		{ "size", "must be an integer from 20 to 256", 0, 20, 256 },
 		{ "opacity", "must be adaptive, translucent or opaque",
 		  " adaptive translucent opaque ", -1, 0 },
-		{ "blur", "must be 0 to 15 or off", " off ", 0, 15 },
+		{ "blur", "must be an integer from 0 to 15", 0, 0, 15 },
 		{ "noise", "must be an integer from 0 to 14", 0, 0, 14 },
 		{ "contrast",
-		  "takes 1, 0, reset or CONTRAST INTENSITY SATURATION",
-		  " 1 0 reset ", -1, 0 },
-		{ "floating", "must be 1, 0, true or false",
-		  " 1 0 true false ", -1, 0 },
+		  "takes 1, 0, reset or CONTRAST INTENSITY SATURATION", 0, -1,
+		  0 },
+		{ "floating", "must be 1 or 0", 0, -1, 0 },
 		{ "location", "must be top or bottom", " top bottom ", -1, 0 },
 	};
 	const char *k = av[0], *v, *e;
 	char *c, dir[PM];
 	struct vec a = { 0 };
-	int i, r, ok;
-	I(hw(" on off status ", k), return bc(0, k));
+	int i, r, ok, tv = 0;
 	for (i = 0; i < 7 && !S(k, ps[i].k); i++)
 		;
 	D(i == 7,
@@ -883,19 +1131,24 @@ panel_cmd(int ac, char **av)
 	I(ac == 1, PVV(&a, c, 0, "get", k); r = vr(&a, FI, FI);
 	  return free(c), r);
 	v = av[1], D(!i && ac > 2, "-p size [20..256]" H(" -p"));
-	ok = ac == 2 && ((ps[i].lo >= 0 && inm(v, ps[i].lo, ps[i].hi, 0)) ||
+	ok = ac == 2 && ((i == 5 ? mak4_parse_toggle(v, &tv) :
+	                  i == 4 ? mak4_parse_toggle(v, &tv) || S(v, "reset") :
+	                           0) ||
+	                 (ps[i].lo >= 0 && inm(v, ps[i].lo, ps[i].hi, 0)) ||
 	                 (ps[i].vs && hw(ps[i].vs, v)));
 	I(i == 4 && ac == 4, ok = 1;
 	  D(!inm(av[1], 0, 10, 1) || !inm(av[2], 0, 10, 1) ||
 	            !inm(av[3], 0, 10, 1),
 	    "panel contrast values must be numbers from 0 to 10"));
-	D(!ok, "panel %s %s", k, ps[i].e), F(dir, "%s", PC),
-		mak4_parent_dir(dir), mkdir_p(dir);
-	PVV(&a, c, 0, "set", PC), VA(k),
-		IF(i == 2 && S(v, "off"), VA("0"), vpushv(&a, ac - 1, av + 1));
+	D(!ok, "panel %s %s", k, ps[i].e);
+	D(!settings || !*settings || !PC || !*PC,
+	  "cannot locate configuration directory");
+	F(dir, "%s", PC), mak4_parent_dir(dir), mkdir_p(dir);
+	PVV(&a, c, 0, "set", PC), VA(k), vpushv(&a, ac - 1, av + 1);
 	D(vr(&a, FI, FI), "cannot save panel %s", k);
 	W(!panel_alive("host") || !panel_alive("menus"),
-	  (SE("MAK4_MENU_CONFIG", PC), bc(0, "on")));
+	  (D(ensure_default_theme(), "default theme installation failed"),
+	   SE("MAK4_MENU_CONFIG", PC), panel_bc("on")));
 	ac == 4 ? PR(PA "panel %s %s %s %s (saved in %s).\n", k, av[1], av[2],
 	             av[3], PC) :
 		  PR(PA "panel %s %s%s (saved in %s).\n", k, v,
@@ -932,35 +1185,27 @@ finder_tweaks(const char *vb)
 	                                   "FXDefaultSearchScope",
 	                                   "DSDontWriteNetworkStores",
 	                                   "DSDontWriteUSBStores" };
-	char bd[PM], dir[PM], p0b[PM], lg[PM], *cur, *t, *ln, *sv = 0, *f[4],
-							      *q;
-	const char *src, *dm, *tp, *vl, *rd;
+	char rb[PM], p0b[PM], *cur, *t, *ln, *sv = 0, *f[4], *q;
+	const char *dm, *tp, *vl, *rd;
 	FILE *fp = 0;
-	int i, n, ok = 1, hl, r = 0, on = S(vb, "on"), md = on - S(vb, "off"),
-		  lv = LIVE(), sv2[2];
+	int i, n, ok = 1, r = 0, on = S(vb, "on"), md = on - S(vb, "off"),
+		  sv2[2];
 	unsigned was;
-	pid_t ch = -1;
 	D(!hw(" on off status ", vb),
 	  "-f preferences takes 1, 0 or -s" H(" -f"));
-	W(!mak4_backups_dir(root, bd, PM), F(bd, "%s/backups", root));
-	F(dir, "%s/finder-tweaks", bd), F(p0b, "%s/previous", dir);
-	F(lg, "%s/backups/finder-tweaks/previous", root);
-	hl = !S(lg, p0b) && EX(lg);
-	src = md >= 0 ? p0b : EX(p0b) ? p0b : hl ? lg : 0;
-	I(!src, return O(PA "Finder tweaks were not on."), 0);
-	W(on, mkdir_p(dir));
-	if (lv && (ch = FK()) > 0)
-		r = WS(ch) != 0;
-	else if (md >= 0) {
-		W(on && !EX(p0b) && !hl,
-		  D(!(fp = fopen(p0b, "w")), "open %s:", p0b));
+	D(!settings || !*settings, "cannot locate configuration directory");
+	F(p0b, "%s/finder-preferences", settings);
+	I(md < 0 && !EX(p0b), return O(PA "Finder tweaks were not on."), 0);
+	W(on, mkdir_p(settings));
+	if (md >= 0) {
+		W(on && !EX(p0b), D(!(fp = fopen(p0b, "w")), "open %s:", p0b));
 		for (i = 0; i < 4; i++) {
 			dm = i < 2 ? "com.apple.finder" :
 			             "com.apple.desktopservices",
 			tp = i == 1 ? "-string" : "-bool",
 			vl = i == 1 ? "SCcf" : "true";
 			if (!on || fp) {
-				cur = pref_rd(dm, tk[i], lv);
+				cur = pref_rd(dm, tk[i]);
 				if (on)
 					fprintf(fp, "%s\t%s\t%s\t%s\n", dm,
 					        tk[i], tp,
@@ -972,35 +1217,35 @@ finder_tweaks(const char *vb)
 						ok = 0;
 				free(cur);
 			}
-			W(on, r |= pref_wr(dm, tk[i], tp, vl, lv) != 0);
+			W(on, r |= pref_wr(dm, tk[i], tp, vl) != 0);
 		}
 		W(!on && ok, O(PA "Finder tweaks on."));
 		I(!on, r = !ok);
 		D(fp && (ferror(fp) || fclose(fp)),
-		  "write Finder preferences backup:");
+		  "write Finder preferences state:");
 	} else {
-		D(!(t = RD(src)), "read %s:", src);
+		D(!(t = RD(p0b)), "read %s:", p0b);
 		FL(ln, t, sv)
 		{
 			for (f[0] = ln, n = 1; n < 4; n++)
 				D(!(q = strchr(f[n - 1], '\t')),
-				  "malformed Finder preferences backup"),
+				  "malformed Finder preferences state"),
 					*q = 0, f[n] = q + 1;
 			W(pref_wr(f[0], f[1], f[2],
-			          S(f[3], "<unset>") ? 0 : f[3], lv),
+			          S(f[3], "<unset>") ? 0 : f[3]),
 			  (E(ER "restoring Finder preference %s %s failed\n",
 			     f[0], f[1]),
 			   r = 1));
 		}
 		free(t);
 	}
-	I(!ch, fflush(0); _exit(r != 0));
 	I(!md, return r);
-	D(r, on ? "Finder preferences could not be applied; backup retained" :
-	          "Finder settings restoration failed; backup retained");
-	if ((rd = GE("MAK4_RESTART_DIR")) && *rd)
-		TCH(PF(bd, "%s/restart-Finder", rd)),
-			TCH(PF(bd, "%s/restart-Finder", DS));
+	D(r, on ? "Finder preferences could not be applied; state retained" :
+	          "Finder settings restoration failed; state retained");
+	if ((rd = GE("MAK4_RESTART_DIR")) && *rd && DE(rd) &&
+	    !access(rd, W_OK))
+		mkdir_p(DS), TCH(PF(rb, "%s/restart-Finder", rd)),
+			TCH(PF(rb, "%s/restart-Finder", DS));
 	else {
 		was = finder_features_on(),
 		r = was & FF_PREVIEW ? dock_load("force", 1, AV(FR)) :
@@ -1014,12 +1259,12 @@ finder_tweaks(const char *vb)
 				  window_buttons("on", 1, AV("Finder")) != 0),
 				rfd(0, 0, 0, sv2);
 		D(r, on ? "Finder preferences could not be applied; "
-		          "backup retained" :
-		          "Finder relaunch failed; preferences backup "
+		          "state retained" :
+		          "Finder relaunch failed; preferences state "
 		          "retained");
-		unlink(PF(bd, "%s/restart-Finder", DS));
+		unlink(PF(rb, "%s/restart-Finder", DS));
 	}
-	return W(!on, unlink(src)),
+	return W(!on, unlink(p0b)),
 	       O(on ? PA "Finder tweaks on: no animations, searches the "
 	                 "current folder, no .DS_Store on network/USB "
 	                 "volumes." :
@@ -1079,35 +1324,70 @@ job_file(const char *n)
 	return f;
 }
 static int
+assets_complete(const char *base)
+{
+	char p[PM];
+	return base && *base && EX(PF(p, "%s/panel/pieces.tsv", base)) &&
+	       EX(PF(p, "%s/tasks/pieces.tsv", base)) &&
+	       EX(PF(p, "%s/buttons/close_active@2x.png", base)) &&
+	       EX(PF(p, "%s/tray/colors", base)) &&
+	       DE(PF(p, "%s/icons", base));
+}
+static int
+has_theme_assets(void)
+{
+	char dd[PM], p[PM];
+	if (mak4_kde_data_dir(dd, sizeof(dd)) &&
+	    assets_complete(PF(p, "%s/assets", dd)))
+		return 1;
+	return root && *root &&
+	       (assets_complete(PF(p, "%s/build/assets", root)) ||
+	        assets_complete(PF(p, "%s/assets", root)));
+}
+static int
+ensure_default_theme(void)
+{
+	int r;
+	if (ENV("MAK4_THEME_NO_AUTO") || has_theme_assets())
+		return 0;
+	r = mak4_theme_switch(root, self, settings, 2,
+	                      AV("oxygen", "--no-reload"));
+	if (r)
+		E(ER "default theme installation failed\n");
+	return r != 0;
+}
+static int
 is_on(const char *n)
 {
-	char p[PM], bd[PM], *f;
-	const char *ms;
-	if (S(n, PN) || S(n, MB)) {
-		int ip = S(n, PN);
-		ms = ip ? PS : BDIR(&bars[1]);
-		return EX(PF(p, "%s/restore.pending", ms)) ||
-		       !AL(ms, "host") || !AL(ms, "menus") ||
-		       (ip && LIVE() &&
+	char p[PM], *f;
+	if (S(n, PN))
+		return EX(PF(p, "%s/restore.pending", PS)) ||
+		       !AL(PS, "host") || !AL(PS, "menus") ||
+		       (LIVE() &&
 		        mak4_mach_service_alive("org.mak4.panel.host"));
-	}
 	I(S(n, WB) && be(), return 1);
-	I(S(n, FP),
-	  return (mak4_backups_dir(root, bd, PM) &&
-	          EX(PF(p, "%s/finder-tweaks/previous", bd))) ||
-	         EX(PF(p, "%s/backups/finder-tweaks/previous", root)));
-	I(S(n, IT), return EX(PF(p, "%s/on/icon-theme", settings)));
+	I(S(n, FP), return settings && *settings &&
+	                   EX(PF(p, "%s/finder-preferences", settings)));
+	I(S(n, IT), return settings && *settings &&
+	                   EX(PF(p, "%s/on/icon-theme", settings)) &&
+	                   theme_active());
 	return f = job_file(n), F(p, "%s/on/%s", DS, f), free(f), EX(p);
 }
 static void
 set_mark(const char *n, const char *st)
 {
 	const struct module *m = fm(n);
-	char p[PM], *f;
+	char p[PM], dir[PM], *f;
 	I(m && (m->fl & 16), return);
+	I(S(n, IT) && (!settings || !*settings), return);
 	IF(S(n, IT), F(p, "%s/on/icon-theme", settings),
 	   (f = job_file(n), F(p, "%s/on/%s", DS, f), free(f)));
-	IF(S(st, "on"), TCH(p), unlink(p));
+	if (S(st, "on")) {
+		F(dir, "%s", p);
+		W(mak4_parent_dir(dir), mkdir_p(dir));
+		TCH(p);
+	} else
+		unlink(p);
 }
 static int
 dm(const char *n, const char *v, int ac, char **av)
@@ -1115,11 +1395,15 @@ dm(const char *n, const char *v, int ac, char **av)
 	const struct module *m = fm(n);
 	const char *c, *x, *k;
 	int r;
-	I(S(n, PN), return bc(0, v));
+	I(S(n, PN), return panel_bc(v));
 	I(S(n, MB), return menu_bar_cmd(v));
-	I(m && m->sp == 1, k = n[5] == 'f' ? "finder" :
-	                       n[5] == 't' ? "trash" :
-	                                     0;
+	I(m && m->sp == 1,
+	  I(S(v, "on") && IS(PN),
+	    return E(ER "panel is active; run mak4 -p 0 before mak4 -d 1\n"),
+	    1);
+	  k = n[5] == 'f' ? "finder" :
+	      n[5] == 't' ? "trash" :
+	                    0;
 	  return dc(k ? "dock-tile" : DB, k, v, ac ? av[0] : 0));
 	I(S(n, FP), return finder_tweaks(v));
 	I(S(n, FV), c = VC(v);
@@ -1132,8 +1416,11 @@ dm(const char *n, const char *v, int ac, char **av)
 	I(!S(n, IT), return 0);
 	x = S(v, "on") ? "apply" : S(v, "off") ? "restore" : v;
 	I((r = theme_run(root, x, ac, av)) || S(x, ST), return r);
-	return W(!ac, SM(IT, S(x, "restore") ? "off" : "on")),
-	       restart_dock_finder();
+	SM(IT, (!ac && S(x, "restore")) || !theme_active() ||
+	                       (S(x, "restore") && !IS(IT)) ?
+	               "off" :
+	               "on");
+	return restart_dock_finder();
 }
 static int
 ra(unsigned mk, int wt)
@@ -1166,8 +1453,8 @@ restart_dock_finder(void)
 	const char *d = GE("MAK4_RESTART_DIR");
 	char p[PM];
 	int i, r = 0;
-	I(d && *d, return TCH(PF(p, "%s/restart-Dock", d)),
-	  TCH(PF(p, "%s/restart-Dock", DS)),
+	I(d && *d && DE(d) && !access(d, W_OK), return mkdir_p(DS),
+	  TCH(PF(p, "%s/restart-Dock", d)), TCH(PF(p, "%s/restart-Dock", DS)),
 	  TCH(PF(p, "%s/restart-Finder", d)),
 	  TCH(PF(p, "%s/restart-Finder", DS)), 0);
 	I(ra(3, 1), return 1);
@@ -1181,11 +1468,8 @@ restart_dock_finder(void)
 static void
 mr(void)
 {
-	char p[PM], bd[PM], lg[PM], c[PM];
-	const char *bs[2];
-	struct vec v, t;
-	size_t i, j, k;
-	int f = 0;
+	char p[PM];
+	size_t i;
 	I(!DE(PF(p, "%s/on", DS)), mkdir_p(p);
 	  I(EX(PF(p, "%s/applied", DS)),
 	    LP(i, LEN(M),
@@ -1193,21 +1477,9 @@ mr(void)
 	                 !dm(M[i].name, ST, 0, 0),
 	         SM(M[i].name, "on")));
 	    unlink(p)));
-	I(DE(PF(p, "%s/on", settings)), return);
-	mkdir_p(p), bd[0] = 0, mak4_backups_dir(root, bd, PM),
-		    F(lg, "%s/backups", root), bs[0] = *bd ? bd : 0,
-		    bs[1] = !S(lg, bd) ? lg : 0;
-	for (k = 0; k < 2 && !f; k++) {
-		I(!bs[k] || mak4_list_entries(bs[k], &v, 0), continue);
-		for (j = 0; j < v.n && !f; j++)
-			if (strlen(v.v[j]) > 6 &&
-			    mak4_ends(v.v[j], "-theme", 0) &&
-			    !mak4_list_entries(PF(c, "%s/%s", bs[k], v.v[j]),
-			                       &t, 0))
-				f = t.n > 0, vfree(&t);
-		vfree(&v);
-	}
-	W(f, SM(IT, "on"));
+	I(!settings || !*settings || DE(PF(p, "%s/on", settings)), return);
+	mkdir_p(p);
+	W(theme_active(), SM(IT, "on"));
 }
 static int
 module_run(const char *n, const char *v, int ac, char **av)
@@ -1223,15 +1495,17 @@ module_run(const char *n, const char *v, int ac, char **av)
 	mr();
 	I(S(v, "on"), I(!ac && (fl & 2) && IS(n),
 	                return PR(PA "%s is already on (unchanged).\n", w), 0);
+	  I(!S(n, FP) && ensure_default_theme(), return 1);
 	  return W(!(r = dm(n, "on", ac, av)),
-	           (W(!ac || P(n, "dock/"), SM(n, "on")),
+	           (W(!S(n, IT) && (!ac || P(n, "dock/")), SM(n, "on")),
 	            PR(PA "%s on.\n", w))),
 	         r);
 	if (S(v, "off")) {
 		rec = !ac && !IS(n) &&
 		      ((S(n, PN) && dock_retired()) ||
 		       (S(n, MB) && !IS(PN) && !MPF(1, 0, 50)) ||
-		       (S(n, WB) && (!AL(DS, WB) || be())));
+		       (S(n, WB) && (!AL(DS, WB) || be())) ||
+		       (S(n, IT) && theme_active()));
 		W(!ac && S(n, WB), clb());
 		I(!ac && !IS(n) && !rec, return PR(u, w), 0);
 		if (!(r = dm(n, "off", ac, av)) && !ac)
@@ -1242,8 +1516,9 @@ module_run(const char *n, const char *v, int ac, char **av)
 				   w);
 		return r;
 	}
-	I(S(v, ST), I(!ac && !IS(n),
-	              return S(n, MB) && !IS(PN) ? bc(1, ST) : (PR(u, w), 0));
+	I(S(v, ST),
+	  I(!ac && !IS(n),
+	    return S(n, MB) && !IS(PN) ? menu_bar_cmd(ST) : (PR(u, w), 0));
 	  return W(!(r = dm(n, ST, ac, av)), PR(PA "%s on.\n", w)), r);
 	return dm(n, v, ac, av);
 }
@@ -1305,6 +1580,116 @@ root_helper_exe(const char *sk, char *rb, size_t cap)
 		return 0;
 	return snprintf(rb, cap, "%s", ex), (pid_t)v;
 }
+static unsigned
+mod_mask(const char *tok)
+{
+	unsigned mk = 0;
+	size_t i, n;
+	if (!tok || !*tok)
+		return 0;
+	n = strlen(tok);
+	for (i = 0; i < LEN(M); i++)
+		if (!S(M[i].name, IT) &&
+		    (S(M[i].name, tok) || S(M[i].c1, tok) ||
+		     S(M[i].c1 + 1, tok) ||
+		     (P(M[i].name, tok) && M[i].name[n] == '/')))
+			mk |= 1U << i;
+	return mk;
+}
+static unsigned
+default_profile_mask(void)
+{
+	return mod_mask(PN) | mod_mask("finder") | mod_mask(WB);
+}
+static unsigned
+profile_normalize(unsigned mk)
+{
+	return (mk & mod_mask(PN)) ?
+	               (mk & ~(mod_mask(MB) | mod_mask("dock"))) :
+	               mk;
+}
+static int
+profile_path(char *out, size_t cap)
+{
+	int n;
+	if (!settings || !*settings || S(settings, "/.config/mak4"))
+		return 0;
+	return (n = snprintf(out, cap, "%s/modules", settings)) > 0 &&
+	       (size_t)n < cap;
+}
+static int
+profile_load(unsigned *out)
+{
+	char p[PM], *t, *ln, *sv = 0, tok[64];
+	const char *s;
+	struct stat sb;
+	size_t len;
+	unsigned mk = 0, b;
+	if (!profile_path(p, sizeof(p)))
+		return W(out, *out = default_profile_mask()), 0;
+	if (!(t = RD(p))) {
+		int er = errno;
+		if (er == ENOENT && lstat(p, &sb) < 0 && errno == ENOENT)
+			return W(out, *out = default_profile_mask()), 0;
+		return E(ER "cannot read %s: %s\n", p, strerror(er)), -1;
+	}
+	if (!stat(p, &sb) && S_ISREG(sb.st_mode) &&
+	    (off_t)strlen(t) != sb.st_size)
+		return free(t), E(ER "malformed profile %s\n", p), -1;
+	FL(ln, t, sv)
+	{
+		len = mak4_trim_span(ln, strlen(ln), &s);
+		if (!len || *s == '#')
+			continue;
+		if (len >= sizeof(tok) ||
+		    (memcpy(tok, s, len), tok[len] = '\0',
+		     !(b = mod_mask(tok))))
+			return free(t), E(ER "invalid module in %s\n", p), -1;
+		mk |= b;
+	}
+	return free(t), W(out, *out = profile_normalize(mk)), 1;
+}
+static int
+profile_save(unsigned mk)
+{
+	char p[PM];
+	struct mak4_sb sb = { 0 };
+	size_t i;
+	int rc = 0;
+	if (ENV("MAK4_NO_PROFILE") || !profile_path(p, sizeof(p)))
+		return 0;
+	mk = profile_normalize(mk);
+	for (i = 0; i < LEN(M); i++)
+		if (!S(M[i].name, IT) && (mk & (1U << i)))
+			mak4_sb_addf(&sb, "%s\n", M[i].name);
+	if (mak4_mkdir_p(settings) < 0 ||
+	    mak4_write_atomic(p, sb.data ? sb.data : "", sb.len, 0644) < 0)
+		E(ER "cannot save %s: %s\n", p, strerror(errno)), rc = -1;
+	return mak4_sb_free(&sb), rc;
+}
+static int
+profile_persist(const char *target, const char *vb)
+{
+	unsigned cur = 0, mk;
+	size_t i;
+	int on, had;
+	if (ENV("MAK4_RUN") || ENV("MAK4_NO_PROFILE") || !vb ||
+	    (!(on = S(vb, "on")) && !S(vb, "off")) || !(mk = mod_mask(target)))
+		return 0;
+	if ((had = profile_load(&cur)) < 0)
+		return 1;
+	if (!had) {
+		for (cur = 0, i = 0; i < LEN(M); i++)
+			W(!S(M[i].name, IT) && IS(M[i].name), cur |= 1U << i);
+		if (!(cur = profile_normalize(cur)) && !on)
+			return 0;
+	}
+	cur = on ? (cur | mk) : (cur & ~mk);
+	W(on, cur &= ~(mk & mod_mask(PN) ? (mod_mask(MB) | mod_mask("dock")) :
+	               mk & (mod_mask(MB) | mod_mask("dock")) ? mod_mask(PN) :
+	                                                        0));
+	return profile_save(cur) < 0;
+}
 static int
 run_all(const char *vb, const char *only)
 {
@@ -1320,12 +1705,14 @@ run_all(const char *vb, const char *only)
 	};
 	static const char *const vs[3] = { "Check", "Start", "Stopp" };
 	struct mak4_report rep;
-	int jb[32], er = 0, nj = 0, pe = 0, dl = 0, any = 0, dr, fail = 0,
-		    onv = S(vb, "on"), offv = S(vb, "off"), stv = S(vb, ST),
-		    all = !only || !*only,
+	int jb[32], er = 0, nj = 0, pe = 0, dl = 0, fr_pend = 0, any = 0, dr,
+		    fail = 0, onv = S(vb, "on"), offv = S(vb, "off"),
+		    stv = S(vb, ST), all = !only || !*only,
 		    vi = onv  ? 1 :
 		         offv ? 2 :
 		                0;
+	unsigned want = 0;
+	int wp = 0, wm = 0, wd = 0, wfp = 0, wfv = 0, wwb = 0;
 	pid_t pp = 0;
 	const char *rd = GE("MAK4_REPORT_DIR"), *rm = 0, *rg = 0, *am = "-";
 	uint64_t t0;
@@ -1334,9 +1721,22 @@ run_all(const char *vb, const char *only)
 	size_t i, g;
 	PR("%sing mak4%s%s...\n", vs[vi], all ? "" : " ", all ? "" : only);
 	fflush(stdout), t0 = p0 = NOW(), pm = 0, mr();
+	if (onv && all) {
+		I(profile_load(&want) < 0, return 1);
+		wp = (want & mod_mask(PN)) != 0,
+		wm = (want & mod_mask(MB)) != 0,
+		wd = (want & mod_mask("dock")) != 0,
+		wfp = (want & mod_mask(FP)) != 0,
+		wfv = (want & mod_mask(FV)) != 0,
+		wwb = (want & mod_mask(WB)) != 0;
+	}
+	I(onv && (all ? (want & ~mod_mask(FP)) : !S(only, FP)) &&
+	          ensure_default_theme(),
+	  return 1);
 	LP(i, LEN(M), any |= IN(M[i].name, only) && IS(M[i].name));
 	dr = offv && IN(PN, only) && !IS(PN) && dock_retired(), any |= dr;
-	I(onv || (offv && any), PR("Requesting administrator rights...");
+	I((onv && (!all || want != 0)) || (offv && any),
+	  PR("Requesting administrator rights...");
 	  fflush(stdout); sa = NOW();
 	  I(elevate_once() && !offv, return putchar('\n'), 1);
 	  W(verb, PR(" %llu ms", (ULL)(NOW() - sa))); putchar('\n');
@@ -1344,9 +1744,10 @@ run_all(const char *vb, const char *only)
 	W(pm && ENV("MAK4_TIMING"), E("%6llu ms password\n", (ULL)pm));
 	PH("administrator rights");
 	I(!(rtm = mak4_mktemp(0, "mak4-all", 1)), return 1);
-	W(all && !stv, (mak4_rt_tidy(root, DS), SE("MAK4_RESTART_DIR", rtm)));
+	W(all && !stv, mak4_rt_tidy(root, DS));
 	PH("tidy");
 	if (offv) {
+		W(all, SE("MAK4_RESTART_DIR", rtm));
 		I(IN(PN, only) && (IS(PN) || dr), pp = JS(PN, "off"); pe = 1);
 		W(IN(WB, only), jb[nj++] = JS(WB, "off"));
 		W(IN(FP, only) && !(jb[nj++] = FK()),
@@ -1354,53 +1755,94 @@ run_all(const char *vb, const char *only)
 		   _exit(0)));
 		W(pp > 0, (WS(pp), PH("panel off")));
 	} else if (onv && all) {
-		int ff, mbs = 0, lrc, sv0[2];
+		int ff = 0, mbs = 0, mbf = 0, pof = 0, lrc, sv0[2];
 		char *t, *l, *sv = 0;
-		W(IS(MB), (WS(JS(MB, "off")), mbs = 1, PH("menu-bar off")));
-		er = JS(PN, "on"), pe = 1, WS(JS(FP, "on")),
-		PH("Finder preferences"), unsetenv("MAK4_RESTART_DIR"),
-		ff = RREQ("Finder"), dl = RREQ("Dock"), sa = NOW(),
-		PR("Loading Finder runtime..."), fflush(stdout),
-		rfd(PF(fl, "%s/finder-load", rtm), OWT, 1, sv0),
-		lrc = PRELOAD_F(ff ? "force" : "1"), rfd(0, 0, 0, sv0);
-		I(lrc, E("WARNING: Finder preload failed; retrying with "
-		         "folder previews\n");
-		  W((t = RD(fl)), (fputs(t, stderr), free(t))));
-		jb[nj++] = JS(FV, "on"), jb[nj++] = JS(WB, "on"),
-		PH("Finder runtime loaded"),
-		W(verb, PR(" %llu ms", (ULL)(NOW() - sa))), putchar('\n'),
-		fflush(stdout), t = RD(fl);
-		FL(l, t, sv)
-		{
-			char *n = l + 9, *c, *ds, *og, *cl;
-			I(!P(l, "relaunch ") || !(c = SS(n, ": ")), continue);
-			for (*c = 0, ds = c + 2; (og = SS(ds, " (org.mak4")) &&
-			                         (cl = strchr(og + 1, ')'));)
-				memmove(og, cl + 1, strlen(cl + 1) + 1);
-			PR("Relaunched %s (%s).\n", n, ds);
+		if (wp) {
+			I(IS(MB), mbf = WS(JS(MB, "off")) != 0; mbs = 1;
+			  PH("menu-bar off"));
+			I(!mbf, er = JS(PN, "on"); pe = 1);
+		} else if ((wm || wd) && (IS(PN) || dock_retired())) {
+			pof = WS(JS(PN, "off")) != 0;
+			pe = 1, PH("panel off");
 		}
-		free(t), WS(er), er = 0, PH("early panel");
-		LP(i, LEN(M),
-		   W((M[i].fl & 1) && (!S(M[i].name, MB) || !mbs),
-		     jb[nj++] = JS(M[i].name, "off")));
+		if (wfp) {
+			SE("MAK4_RESTART_DIR", rtm);
+			WS(JS(FP, "on")), PH("Finder preferences");
+			unsetenv("MAK4_RESTART_DIR");
+		}
+		ff = RREQ("Finder"), dl = RREQ("Dock");
+		if (wfv) {
+			sa = NOW(), PR("Loading Finder runtime..."),
+			fflush(stdout),
+			rfd(PF(fl, "%s/finder-load", rtm), OWT, 1, sv0),
+			lrc = PRELOAD_F(ff ? "force" : "1"), rfd(0, 0, 0, sv0);
+			I(lrc, E("WARNING: Finder preload failed; retrying "
+			         "with folder previews\n");
+			  W((t = RD(fl)), (fputs(t, stderr), free(t))));
+			jb[nj++] = JS(FV, "on"), PH("Finder runtime loaded"),
+			W(verb, PR(" %llu ms", (ULL)(NOW() - sa))),
+			putchar('\n'), fflush(stdout), t = RD(fl);
+			FL(l, t, sv)
+			{
+				char *n = l + 9, *c, *ds, *og, *cl;
+				I(!P(l, "relaunch ") || !(c = SS(n, ": ")),
+				  continue);
+				for (*c = 0, ds = c + 2;
+				     (og = SS(ds, " (org.mak4")) &&
+				     (cl = strchr(og + 1, ')'));)
+					memmove(og, cl + 1,
+					        strlen(cl + 1) + 1);
+				PR("Relaunched %s (%s).\n", n, ds);
+			}
+			free(t);
+		} else if (ff)
+			fr_pend = 1;
+		W(wwb, jb[nj++] = JS(WB, "on"));
+		W(wm && !pof, jb[nj++] = JS(MB, "on"));
+		if (wd && !pof && !(jb[nj++] = FK())) {
+			for (i = 0; i < LEN(M); i++)
+				if (M[i].sp == 1 && (want & (1U << i)))
+					(void)WS(JS(M[i].name, "on"));
+			_exit(0);
+		}
+		if (wp) {
+			int pnf = er ? WS(er) != 0 : 1;
+			er = 0, W(!mbf, PH("early panel"));
+			LP(i, LEN(M),
+			   W((M[i].fl & 1) && (!S(M[i].name, MB) || !mbs),
+			     jb[nj++] = JS(M[i].name, pnf ? ST : "off")));
+		}
+		W(!pe, jb[nj++] = JS(PN, ST));
+		W(!wp && (!wm || pof), jb[nj++] = JS(MB, ST));
+		if (!wp)
+			for (i = 0; i < LEN(M); i++)
+				if (M[i].sp == 1 &&
+				    (!(want & (1U << i)) || pof))
+					jb[nj++] = JS(M[i].name, ST);
+		W(!wfp, jb[nj++] = JS(FP, ST));
+		W(!wfv, jb[nj++] = JS(FV, ST));
+		W(!wwb, jb[nj++] = JS(WB, ST));
 	}
-	for (i = 0; i < LEN(M); i++) {
-		const char *n = M[i].name;
-		if (IN(n, only) && !(S(n, PN) && pe) && !(S(n, IT) && !stv) &&
-		    (offv ? ((M[i].fl & 8) || S(n, PN)) :
-		            !(onv && all &&
-		              ((M[i].fl & 1) || S(n, FV) || S(n, WB))) &&
-		                     !(onv && S(n, FP))))
-			jb[nj++] = JS(n, !offv && S(n, FP) ? ST : vb);
-	}
+	if (!(onv && all))
+		for (i = 0; i < LEN(M); i++) {
+			const char *n = M[i].name;
+			if (IN(n, only) && !(S(n, PN) && pe) &&
+			    !(S(n, IT) && !stv) &&
+			    (offv ? ((M[i].fl & 8) || S(n, PN)) :
+			            !(onv && S(n, FP))))
+				jb[nj++] = JS(n, !offv && S(n, FP) ? ST : vb);
+		}
 	while (nj > 0)
 		WS(jb[--nj]);
 	W(er, WS(er)), PH("module jobs");
 	W(offv && !all && IN(IT, only),
 	  (WS(JS(IT, "off")), PH("icon theme off")));
-	if (dl || (all && offv)) {
-		unsigned mk = dl ? 1 : RREQ("Dock") | (RREQ("Finder") << 1);
-		W(!dl, unsetenv("MAK4_RESTART_DIR"));
+	if (dl || fr_pend || (all && offv)) {
+		unsigned mk = all && offv ? (unsigned)(RREQ("Dock") |
+		                                       (RREQ("Finder") << 1)) :
+		                            (unsigned)((dl ? 1U : 0U) |
+		                                       (fr_pend ? 2U : 0U));
+		W(all && offv, unsetenv("MAK4_RESTART_DIR"));
 		W(mk && ra(mk, 0),
 		  (rm = mk & 1 ? IT : FP,
 		   rg = dl ? "Dock restart after theme application failed" :
@@ -1419,18 +1861,10 @@ run_all(const char *vb, const char *only)
 	mak4_report_init(&rep);
 	for (g = 0; g < 6; g++) {
 		struct vec a = { 0 };
-		const struct bar_spec *b =
-			!g ? &bars[0] :
-			g == 1 && (IS(MB) ||
-			           EX(PF(fl, "%s/menu-bar-window.time",
-			                 rtm)) ||
-			           EX(PF(fl, "%s/menu-bar-windowserver.time",
-			                 rtm))) ?
-			     &bars[1] :
-			     0;
 		VA(gls[g]);
-		if (b) {
-			const char *d = BDIR(b);
+		if (!g) {
+			const struct bar_spec *b = &panel_spec;
+			const char *d = PS;
 			VA(b->nm);
 			LP(i, 4, VP(&a, "--", br[i][0] ? br[i][0] : b->wl);
 			   VF("%s-%s", b->nm, br[i][1]); VA(br[i][2]);
@@ -1438,6 +1872,8 @@ run_all(const char *vb, const char *only)
 			   W(!i, VP(&a, "menubar-bar", "output"));
 			   W(i == 2, (VA("panel-items"),
 			              W(b->wd, VP(&a, "app", "Dock")))));
+		} else if (g == 1) {
+			VA(grp[g]), VP(&a, "app", WSN);
 		} else if (g == 2 || g == 3) {
 			VA("-");
 			LP(i, LEN(M),
@@ -1468,6 +1904,8 @@ run_all(const char *vb, const char *only)
 	  fail++);
 	mak4_report_realtime(&rep, t0 + pm),
 		W(pm, PR("%-8s %-24s %5llu ms\n", "", "password", (ULL)pm));
+	if (!fail && only && *only && profile_persist(only, vb))
+		fail++;
 	W(rd && *rd, mak4_copy_tree(rtm, rd, 0)),
 		PR("%sed%s", vs[vi], fail ? "" : ".\n"),
 		W(fail, PR("; %d failed.\n", fail));
@@ -1507,6 +1945,9 @@ main(int ac, char **av)
 	int na = 0, i, r0 = 0, nr, help = 0, p, ret = -1;
 	size_t m;
 	argv0 = "mak4", setvbuf(stdout, 0, _IOLBF, 0);
+	I(!ENV("MAK4_RUN") || ((e = GE("MAK4_RESTART_DIR")) &&
+	                       (!*e || !DE(e) || access(e, W_OK))),
+	  unsetenv("MAK4_RESTART_DIR"));
 	self = ENV("MAK4_SELF") ? CS(GE("MAK4_SELF")) :
 	                          (D(_NSGetExecutablePath(b, &sz),
 	                             "cannot locate the mak4 executable"),
@@ -1516,6 +1957,7 @@ main(int ac, char **av)
 	else if ((r0 = mak4_bundle_extract(rb, PM))) {
 		D(r0 < 0, "failed to extract embedded runtime bundle");
 		root = CS(rb);
+		r0 = 0;
 	} else if (e && *e && EX(PF(b, "%s/.ready", e)) &&
 	           EX(PF(re, "%s/build/panel-items", e)))
 		root = CS(e);
@@ -1540,20 +1982,16 @@ main(int ac, char **av)
 	}
 	SE("MAK4_ROOT_SOCKET", sk),
 		DS = pathf("%s/mak4", mak4_tmpdir(b, sizeof(b))),
-		PS = pathf("%s/panel", DS), MS = pathf("%s/menu-bar-host", DS),
-		settings = (e = GE("MAK4_CONFIG_DIR")) && *e ?
-		                   CS(e) :
-		                   pathf("%s/Library/Application Support/mak4",
-		                         (e = GE("HOME")) ? e : ""),
-		PC = pathf("%s/panel.json", settings),
+		PS = pathf("%s/panel", DS),
+		settings = mak4_config_dir(b, sizeof(b)) ? CS(b) : CS(""),
+		PC = *settings ? pathf("%s/panel.json", settings) : CS(""),
 		args = ecalloc((size_t)(ac > 0 ? ac : 1) + 1, sizeof(*args)),
 		W(ac > 0, args[na++] = av[0]);
 	for (i = 1; i < ac; i++) {
 		I(S(av[i], "--"), while (i < ac) args[na++] = av[i++]; break);
 		I(S(av[i], "-v"), verb = 1; SE("MAK4_VERBOSE", "1"); continue);
 		args[na++] = av[i];
-		W(i + 1 < ac && hw(" --accent --decoration --fit --for --pid ",
-		                   av[i]),
+		W(i + 1 < ac && hw(" --accent --decoration --pid ", av[i]),
 		  args[na++] = av[++i]);
 	}
 	for (i = 1; i < na && S(args[i], "-h"); i++)
@@ -1565,9 +2003,6 @@ main(int ac, char **av)
 		r0 = na - i == 2 && S(args[i], "-t") &&
 		                     S(args[i + 1], "--icons") ?
 		             (fputs(u_ic, stdout), 0) :
-		     na - i == 2 && S(args[i], "-t") &&
-		                     S(args[i + 1], "--folder") ?
-		             folder_icon(root, 1, AV("-h")) :
 		             (D(na - i > 1,
 		                "-h takes at most one option" H("")),
 		              hc(args[i]));
@@ -1581,10 +2016,7 @@ main(int ac, char **av)
 				  goto fin);
 			r0 = rvm(IT, "-t --icons", 0, nr - 1, r + 1);
 		} else
-			r0 = nr && S(r[0], "--folder") ?
-			             folder_icon(root, nr - 1, r + 1) :
-			             mak4_theme_switch(root, self, settings,
-			                               nr, r);
+			r0 = mak4_theme_switch(root, self, settings, nr, r);
 		goto fin;
 	}
 	for (i = 0; i < nr && !S(r[i], "--"); i++)
@@ -1598,26 +2030,44 @@ main(int ac, char **av)
 	if (S(cmd, "-d") || S(cmd, "-f")) {
 		grp = cmd[1] == 'd' ? "dock" : "finder", pt = nr ? r[0] : "",
 		F(full, "%s/%s", grp, pt);
-		I(fm(full), r0 = rvm(full, full, cmd, nr - 1, r + 1);
-		  goto fin);
+		if (fm(full)) {
+			r0 = rvm(full, full, cmd, nr - 1, r + 1);
+			if (!r0 && nr > 1)
+				r0 = profile_persist(full, PV(r[1]));
+			goto fin;
+		}
 		D(nr && !(v = PV(r[0])),
 		  "unknown %s part '%s' (see 'mak4 %s -h')", cmd, pt, cmd);
 		D(nr > 1, "mak4 %s %s takes no arguments (see 'mak4 %s -h')",
 		  cmd, r[0], cmd);
-		I(cmd[1] == 'f' && nr && S(v, "on"),
-		  W((td = mak4_mktemp(0, "mak4-f", 1)),
-		    SE("MAK4_RESTART_DIR", td));
-		  r0 = MR(FP, "on", 0, 0); unsetenv("MAK4_RESTART_DIR");
-		  W(td, (mak4_remove_tree(td, 0), free(td))); I(r0, goto fin);
-		  (void)PRELOAD_F("force"); r0 = MR(FV, "on", 0, 0);
-		  unsetenv("MAK4_NO_RELAUNCH"); goto fin);
-		LP(m, LEN(M),
-		   W(P(M[m].name, grp) && M[m].name[strlen(grp)] == '/' &&
-		             MR(M[m].name, nr ? v : ST, 0, 0),
-		     r0 = 1));
+		if (cmd[1] == 'f' && nr && S(v, "on")) {
+			I(ensure_default_theme(), r0 = 1; goto fin);
+			W((td = mak4_mktemp(0, "mak4-f", 1)),
+			  SE("MAK4_RESTART_DIR", td));
+			r0 = MR(FP, "on", 0, 0), unsetenv("MAK4_RESTART_DIR");
+			W(td, (mak4_remove_tree(td, 0), free(td)));
+			if (!r0)
+				(void)PRELOAD_F("force"),
+					r0 = MR(FV, "on", 0, 0),
+					unsetenv("MAK4_NO_RELAUNCH");
+		} else {
+			r0 = 0;
+			LP(m, LEN(M),
+			   W(P(M[m].name, grp) &&
+			             M[m].name[strlen(grp)] == '/' &&
+			             MR(M[m].name, nr ? v : ST, 0, 0),
+			     r0 = 1));
+		}
+		if (!r0 && nr)
+			r0 = profile_persist(grp, v);
 		goto fin;
 	}
-	I(S(cmd, "-b"), r0 = rvm(WB, "-b", 0, nr, r); goto fin);
+	if (S(cmd, "-b")) {
+		r0 = rvm(WB, "-b", 0, nr, r);
+		if (!r0 && nr == 1)
+			r0 = profile_persist(WB, PV(r[0]));
+		goto fin;
+	}
 	D(!S(cmd, "-p") && !S(cmd, "-m"), "unknown option '%s'" H(""), cmd);
 	a = nr ? r[0] : "-s", p = cmd[1] == 'p', n = p ? PN : MB;
 	I(p && nr && !PV(a), r0 = panel_cmd(nr, r); goto fin);
@@ -1627,7 +2077,8 @@ main(int ac, char **av)
 	      "mak4 -m %s takes no arguments" H(" -m"),
 	  r[0]);
 	r0 = ENV("MAK4_RUN") ? MR(n, v, 0, 0) : run_all(v, n);
-	I(!(p && verb && S(v, ST) && !ENV("MAK4_RUN")), goto fin);
+	I(!(verb && S(v, ST) && !ENV("MAK4_RUN")), goto fin);
+	I(!p, W(IS(MB), (void)wr("style-status", 0)); goto fin);
 	I(!smb(&sc, 0, 1), O(ER "cannot inspect " WSN " window list."); r0 = 1;
 	  goto fin);
 	I(sc.cp > 0, W(!mak4_capture(AV(BP(re, "menubar-status"), root, ST,

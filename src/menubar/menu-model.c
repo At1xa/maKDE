@@ -13,6 +13,7 @@
 #include "panel-geometry.h"
 #include "popup-hold.h"
 #include "popup-menu.h"
+#include "popup-session.h"
 #include "weak-ivar.h"
 #define SET(f, v) mak4_assign((id *)&(f), (v))
 #define WK(p) mak4_ar(objc_loadWeakRetained(p))
@@ -31,7 +32,6 @@
 #define UNQ() (gen++, objc_storeWeak(&qd, 0))
 #define IVO(t, n) ivar_getOffset(class_getInstanceVariable((t), (n)))
 #define CP CGRectContainsPoint
-#define SC mak4_menu_session_cancel
 #define S_ mak4_menu_session
 #define CLRP() (SET(S_.pendingView, 0), S_.pending = -1)
 #define NXM() \
@@ -39,8 +39,6 @@
 #define AXB(e, v, i)                                         \
         (mak4_weak_ivar_store((e), avo, (v)), *AXI(e) = (i), \
          (!(v) || (i) < 0) && WK(&qd) == (e) ? (void)UNQ() : (void)0)
-typedef id (*FEv)(id, SEL, size_t, CGPoint, size_t, double, long, id, short,
-                  long, long);
 typedef void (*FObs)(struct objc_super *, SEL, id, id, id, void *);
 extern id NSApp, NSAccessibilityGroupRole, NSAccessibilityMenuBarItemRole,
 	NSAccessibilityLayoutChangedNotification, NSMallocException;
@@ -50,6 +48,13 @@ struct Mak4MenuSession mak4_menu_session = {
 	.index = -1, .pending = -1, .closedIndex = -1, .closedAt = -1
 };
 void (*mak4_menu_input_read)(struct Mak4MenuInput *s);
+struct menu_target {
+	id view;
+	long index;
+};
+static struct mak4_popup_session ps;
+static void (*state_cb)(int, size_t, void *);
+static void *state_ctx;
 static Class mc, vc, ic;
 static ptrdiff_t avo, aio;
 static size_t ml, vl, al, gen;
@@ -336,91 +341,209 @@ mak4_menu_model_clear(void)
 	       mak4_menu_model_offset = mak4_menu_view_offset = avo = aio = 0,
 	       1;
 }
+static void
+ps_present(const void *target, void *ctx)
+{
+	const struct menu_target *t = target;
+	(void)ctx;
+	if (S_.calls && S_.calls->publish)
+		S_.calls->publish();
+	if (S_.calls && S_.calls->track)
+		S_.calls->track(t->view, t->index);
+}
+static id
+ps_active_menu(const void *target, void *ctx)
+{
+	(void)target;
+	(void)ctx;
+	return S_.menu;
+}
+static int
+ps_owns_menu(id m, void *ctx)
+{
+	(void)ctx;
+	if (!m || !S_.menu)
+		return 0;
+	return m == S_.menu || m == NXM() || m == MID(NSApp, "mainMenu") ||
+	       mak4_popup_menu_owns(S_.popup, m);
+}
+static int
+ps_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
+             void *next_out, void *ctx)
+{
+	struct Mak4MenuInput st = { 0 };
+	const struct mak4_menu_source *src = 0, *v0;
+	CGPoint lp = CGPointZero;
+	CGRect f, r;
+	double band;
+	id v = 0, sc, c;
+	long idx = -1;
+	size_t i;
+	int dn = down > 0;
+	(void)btn;
+	(void)next_out;
+	(void)ctx;
+	if (!S_.view || !S_.menu)
+		return MAK4_POPUP_HIT_PASS;
+	if (dn && ts < S_.openedAt)
+		return MAK4_POPUP_HIT_CONSUME;
+	if (!mak4_menu_input_read)
+		return MAK4_POPUP_HIT_PASS;
+	mak4_menu_input_read(&st);
+	if (st.sources) {
+		for (v0 = st.sources->v, i = 0; !src && i < st.sources->n; i++)
+			if (!CGRectIsEmpty(v0[i].slot) && CP(v0[i].slot, pt))
+				src = &v0[i],
+				lp = CGPointMake(pt.x - src->slot.origin.x,
+				                 pt.y - src->slot.origin.y);
+	}
+	for (i = 0; src && !v && i < CNT(st.views); i++)
+		v = VD((c = AT(st.views, i)))->source == src->id ? c : 0;
+	for (i = 0; v && lp.y >= 0 && lp.y < st.height && idx < 0 &&
+	            i < MMC(st.model);
+	     i++)
+		if (r = MME(st.model, i)->rect,
+		    lp.x >= r.origin.x && lp.x < r.origin.x + r.size.width)
+			idx = (long)i;
+	if (EN(VE(v, idx))) {
+		if (dn)
+			VD(v)->calls->press(v, idx, ts);
+		return MAK4_POPUP_HIT_CONSUME;
+	}
+	band = st.height + (st.floating ? 2 * MAK4_PANEL_FLOATING_GAP : 0) + 1;
+	for (sc = dn ? mak4_screens() : 0, i = 0; i < CNT(sc); i++)
+		if (f = mak4_frame(AT(sc, i)),
+		    CP(f, pt) && (st.bottom ? pt.y <= CGRectGetMinY(f) + band :
+		                              pt.y >= CGRectGetMaxY(f) - band))
+			return CLRP(), MAK4_POPUP_HIT_CANCEL_REPOST;
+	return MAK4_POPUP_HIT_PASS;
+}
+static int
+ps_key_event(id ev, void *next_out, void *ctx)
+{
+	unsigned short cd = MSG(unsigned short, ev, "keyCode");
+	id sel, m, nxm;
+	long tot, stp, nx, k;
+	int rt = cd == 124;
+	(void)next_out;
+	(void)ctx;
+	if (!S_.view || !S_.menu || (cd != 123 && cd != 124) ||
+	    mak4_kind(MID(MID(NSApp, "keyWindow"), "firstResponder"),
+	              "NSText"))
+		return MAK4_POPUP_HIT_PASS;
+	nxm = NXM(), sel = MID(S_.menu, "highlightedItem"),
+	sel = sel ? sel : MID(nxm, "highlightedItem");
+	if (MID(sel, "view") || (rt && MID(sel, "submenu")) ||
+	    (!rt &&
+	     (MID(S_.menu, "attachedMenu") || MID(nxm, "attachedMenu"))) ||
+	    !(tot = (long)MMC((m = VD(S_.view)->entries))))
+		return MAK4_POPUP_HIT_PASS;
+	stp = (ML(NSApp, "userInterfaceLayoutDirection") == 1) ^ rt ? 1 : -1;
+	for (nx = S_.index, k = 0; k < tot; k++)
+		if (nx = (nx + stp + tot) % tot, EN(MME(m, (size_t)nx))) {
+			if (nx != S_.index)
+				MV1(S_.view, "openIndex:", long, nx);
+			return MAK4_POPUP_HIT_CONSUME;
+		}
+	return MAK4_POPUP_HIT_PASS;
+}
+static void
+ps_on_state(int open, const void *target, void *ctx)
+{
+	const struct menu_target *t = target;
+	(void)ctx;
+	if (open) {
+		SET(S_.view, t->view), S_.index = t->index, CLRP(),
+				       S_.openedAt = ps.opened_at;
+		if (state_cb)
+			state_cb(1, (size_t)t->index, state_ctx);
+		return;
+	}
+	objc_storeWeak((id *)&S_.closedView, t->view);
+	S_.closedIndex = t->index, S_.closedAt = ps.closed_at;
+	mak4_menu_session_present(0, 0, 0), SET(S_.view, 0), S_.index = -1;
+	if (!(ps.has_pend && VAL(S_.pendingView, S_.pending))) {
+		CLRP(), ps.has_pend = 0, ps.active = 0, mak4_popup_hold_end(1);
+		if (S_.calls && S_.calls->publish)
+			S_.calls->publish();
+		if (state_cb)
+			state_cb(0, (size_t)t->index, state_ctx);
+	}
+}
+static const struct mak4_popup_session_ops menu_ps_ops = {
+	ps_present,  ps_active_menu, ps_hit_panel, ps_key_event,
+	ps_on_state, ps_owns_menu,   NULL
+};
+static void
+cancel_hook(void)
+{
+	if (S_.menu && S_.calls && S_.calls->cancel &&
+	    S_.calls->cancel != mak4_native_events_cancel)
+		S_.calls->cancel(S_.menu);
+}
+void
+mak4_menu_session_set_state(void (*cb)(int, size_t, void *), void *ctx)
+{
+	state_cb = cb, state_ctx = ctx;
+}
+void
+mak4_menu_session_teardown(void)
+{
+	CLRP(), mak4_popup_session_teardown(&ps);
+	state_cb = NULL, state_ctx = NULL, mak4_menu_input_configure(NULL);
+	if (!ps.active) {
+		mak4_menu_session_present(0, 0, 0), SET(S_.view, 0);
+		objc_storeWeak((id *)&S_.closedView, 0);
+		S_.index = S_.closedIndex = -1, S_.closedAt = -1;
+	}
+}
+int
+mak4_menu_session_ready(void)
+{
+	return !S_.view && mak4_popup_session_ready(&ps);
+}
 void
 mak4_menu_session_cancel(int w)
 {
-	static const char es[] =
-		"otherEventWithType:location:modifierFlags:timestamp:"
-		"windowNumber:context:subtype:data1:data2:";
-	id ev;
+	int hp = ps.has_pend;
 	if (w)
 		CLRP();
-	if (!S_.menu || (S_.calls->cancel(S_.menu), S_.woken))
-		return;
-	ev = ((FEv)objc_msgSend)(CLS("NSEvent"), SL(es), 15, CGPointZero, 0, 0,
-	                         0, 0, 0x4d35, (long)&S_, 0);
-	S_.woken = 1, MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
+	cancel_hook();
+	mak4_popup_session_cancel(&ps, 1);
+	if (!w && hp)
+		ps.has_pend = 1;
 }
 void
 mak4_menu_session_present(id p, id s, id m)
 {
 	SET(S_.popup, p), SET(S_.sourceMenu, s), SET(S_.menu, m);
 	if (!m)
-		SET(S_.tracker, 0);
-}
-void
-mak4_menu_session_track(id t)
-{
-	SET(S_.tracker, t);
-}
-struct Op {
-	id v;
-	long i;
-	int ok;
-};
-static void
-fin(struct Op *o)
-{
-	static const char ns[] =
-		"nextEventMatchingMask:untilDate:inMode:dequeue:";
-	id oth, ev;
-	size_t i;
-	objc_storeWeak((id *)&S_.closedView, o->v),
-		S_.closedIndex = o->i, S_.closedAt = mak4_uptime();
-	if (S_.woken) {
-		for (S_.woken = 0, oth = mak4_arr();
-		     (ev = MSG4(id, NSApp, ns, unsigned long long, 1ULL << 15,
-		                id, 0, id, (id)kCFRunLoopDefaultMode, BOOL,
-		                YES));)
-			if (MSG(short, ev, "subtype") != 0x4d35 ||
-			    ML(ev, "data1") != (long)&S_)
-				mak4_add(oth, ev);
-		for (i = CNT(oth); i--;)
-			MV2(NSApp, "postEvent:atStart:", id, AT(oth, i), BOOL,
-			    YES);
-	}
-	mak4_menu_session_present(0, 0, 0), SET(S_.view, 0), S_.index = -1;
-	if (!o->ok)
-		CLRP();
-	if (!VAL(S_.pendingView, S_.pending))
-		mak4_popup_hold_end(1), S_.calls->publish();
-	CFRelease(o->v);
-}
-static void
-trk1(id v, long i, const struct Mak4MenuSessionCalls *c)
-{
-	struct Op o __attribute__((cleanup(fin))) = { (id)CFRetain(v), i, 0 };
-	c->publish(), c->track(v, i), o.ok = 1;
+		mak4_assign(&ps.tracker, 0);
 }
 void
 mak4_menu_session_open(id v, long i, const struct Mak4MenuSessionCalls *c)
 {
-	id nx, cur __attribute__((cleanup(mak4_releasing))) = 0;
+	struct menu_target tgt = { v, i };
 	if (!VAL(v, i))
 		return;
-	if (S_.view)
-		return S_.view != v || S_.index != i ?
-		               (SET(S_.pendingView, v), S_.pending = i,
-		                mak4_popup_hold_begin(OC("NSPopupMenuWindow")),
-		                SC(0)) :
-		               (void)0;
-	for (S_.calls = c, cur = (id)CFRetain(v); VAL(cur, i);)
-		SET(S_.view, cur),
-			S_.index = i, CLRP(), S_.openedAt = mak4_uptime(),
-			trk1(cur, i, c), nx = S_.pendingView,
-			S_.pendingView = 0, i = S_.pending, S_.pending = -1,
-			CFRelease(cur), cur = nx;
-	CLRP(), mak4_popup_hold_end(1);
+	if (ps.active) {
+		if (S_.view == v && S_.index == i && !ps.has_pend)
+			return;
+		SET(S_.pendingView, v), S_.pending = i;
+		cancel_hook();
+		mak4_popup_session_open(&ps, &tgt);
+		return;
+	}
+	{
+		id hold __attribute__((cleanup(mak4_releasing))) =
+			(id)CFRetain(v);
+		(void)hold;
+		S_.calls = c;
+		if (!ps.ops)
+			mak4_popup_session_init(&ps, &menu_ps_ops, sizeof(tgt),
+			                        NULL);
+		mak4_popup_session_open(&ps, &tgt);
+	}
 }
 int
 mak4_menu_session_selected(id v, long i)
@@ -433,127 +556,3 @@ mak4_menu_session_closed(id v, long i, double ts)
 	return !S_.view && v && WK((id *)&S_.closedView) == v &&
 	       S_.closedIndex == i && ts <= S_.closedAt;
 }
-static int
-owns(id tr)
-{
-	Ivar rt;
-	id im;
-	if (!S_.view || !S_.menu || !tr)
-		return 0;
-	return tr == S_.tracker ||
-	       ((rt = class_getInstanceVariable(object_getClass(tr),
-	                                        "_rootMenu")) &&
-	        ivar_getTypeEncoding(rt)[0] == '@' &&
-	        object_getIvar(tr, rt) == S_.menu) ||
-	       (mak4_responds(tr, "_firstContextualImpl") &&
-	        mak4_responds((im = MID(tr, "_firstContextualImpl")),
-	                      "menu") &&
-	        MID(im, "menu") == S_.menu);
-}
-static void
-in_beg(id tr)
-{
-	if (owns(tr))
-		SET(S_.tracker, tr);
-}
-static int
-in_can(id m)
-{
-	if (m != S_.menu &&
-	    !(S_.menu && (m == NXM() || m == MID(NSApp, "mainMenu"))) &&
-	    !mak4_popup_menu_owns(S_.popup, m))
-		return 0;
-	return SC(0), 1;
-}
-static int
-pe(id tr, id ev, int dn)
-{
-	struct Mak4MenuInput st = { 0 };
-	const struct mak4_menu_source *src = 0, *v0;
-	CGPoint pt, lp, g;
-	CGEventRef cg;
-	CGRect f, r;
-	double band;
-	id v = 0, w, sc, c;
-	long idx = -1;
-	size_t i;
-	if (!owns(tr))
-		return 0;
-	if (dn && MD(ev, "timestamp") < S_.openedAt)
-		return 1;
-	mak4_menu_input_read(&st);
-	pt = (w = MID(ev, "window")) ?
-	             MSG1(CGPoint, w, "convertPointToScreen:", CGPoint,
-	                  MSG(CGPoint, ev, "locationInWindow")) :
-	     !dn && (cg = MSG(CGEventRef, ev, "CGEvent")) ?
-	             (g = CGEventGetLocation(cg),
-	              CGPointMake(g.x,
-	                          CGRectGetMaxY(mak4_frame(MID(
-					  mak4_screens(), "firstObject"))) -
-	                                  g.y)) :
-	             MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
-	for (v0 = st.sources->v, i = 0; !src && i < st.sources->n; i++)
-		if (!CGRectIsEmpty(v0[i].slot) && CP(v0[i].slot, pt))
-			src = &v0[i],
-			lp = CGPointMake(pt.x - src->slot.origin.x,
-			                 pt.y - src->slot.origin.y);
-	for (i = 0; src && !v && i < CNT(st.views); i++)
-		v = VD((c = AT(st.views, i)))->source == src->id ? c : 0;
-	for (i = 0; v && lp.y >= 0 && lp.y < st.height && idx < 0 &&
-	            i < MMC(st.model);
-	     i++)
-		if (r = MME(st.model, i)->rect,
-		    lp.x >= r.origin.x && lp.x < r.origin.x + r.size.width)
-			idx = (long)i;
-	if (EN(VE(v, idx)))
-		return dn ? (VD(v)->calls->press(v, idx, MD(ev, "timestamp")),
-		             1) :
-		            1;
-	band = st.height + (st.floating ? 2 * MAK4_PANEL_FLOATING_GAP : 0) + 1;
-	for (sc = dn ? mak4_screens() : 0, i = 0; i < CNT(sc); i++)
-		if (f = mak4_frame(AT(sc, i)),
-		    CP(f, pt) && (st.bottom ? pt.y <= CGRectGetMinY(f) + band :
-		                              pt.y >= CGRectGetMaxY(f) - band))
-			return SC(1), 1;
-	return 0;
-}
-static int
-in_dn(id tr, id ev)
-{
-	return pe(tr, ev, 1);
-}
-static int
-in_mv(id tr, id ev)
-{
-	return pe(tr, ev, 0);
-}
-static int
-in_key(id tr, id ev)
-{
-	unsigned short cd = MSG(unsigned short, ev, "keyCode");
-	id sel, m, nxm;
-	long tot, stp, nx, k;
-	int rt = cd == 124;
-	if (!owns(tr) || (cd != 123 && cd != 124) ||
-	    mak4_kind(MID(MID(NSApp, "keyWindow"), "firstResponder"),
-	              "NSText"))
-		return 0;
-	nxm = NXM(), sel = MID(S_.menu, "highlightedItem"),
-	sel = sel ? sel : MID(nxm, "highlightedItem");
-	if (MID(sel, "view") || (rt && MID(sel, "submenu")) ||
-	    (!rt &&
-	     (MID(S_.menu, "attachedMenu") || MID(nxm, "attachedMenu"))) ||
-	    !(tot = (long)MMC((m = VD(S_.view)->entries))))
-		return 0;
-	stp = (ML(NSApp, "userInterfaceLayoutDirection") == 1) ^ rt ? 1 : -1;
-	for (nx = S_.index, k = 0; k < tot; k++)
-		if (nx = (nx + stp + tot) % tot, EN(MME(m, (size_t)nx)))
-			return nx != S_.index ?
-			               (MV1(S_.view, "openIndex:", long, nx),
-			                1) :
-			               1;
-	return 0;
-}
-const struct Mak4NativeEventCalls mak4_menu_input_events = { in_mv, in_key,
-                                                             in_beg, in_can,
-                                                             in_dn };

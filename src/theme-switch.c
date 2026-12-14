@@ -19,6 +19,7 @@
 #include "kde-core.h"
 #include "panel/process.h"
 #include "theme-switch.h"
+#include "theme.h"
 #include "util.h"
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 #define CACHE_TAG "v6.8.4-16b"
@@ -108,7 +109,8 @@ struct pkg_walk {
 	char *sl[5];
 };
 struct ctx {
-	char *rt, *sf, *da, *kd, *as, *ca, *st, *cg, *pj, *mj, *ds, hex[8];
+	char *rt, *sf, *da, *kd, *as, *ca, *st, *cg, *pj, *mj, *ds, *vd,
+		hex[8];
 	struct vec dirs;
 	const char *deco;
 	int ha, rgb[3], vb, nr, rb;
@@ -160,8 +162,7 @@ static const char *const lk_ini[8] = { "plasmarc][Theme",
 static const char usg[] =
 	"usage: mak4 -t [-v] [-s | --list | <name>] [--accent <spec>]\n"
 	"               [--decoration <name>] [--no-reload] [--rebuild]\n"
-	"   or: mak4 -t --icons [1 | 0 | -s] [NAME...]\n"
-	"   or: mak4 -t --folder [set | restore | -s] [<args>]\n";
+	"   or: mak4 -t --icons [1 | 0 | -s] [NAME...]\n";
 static int
 errf(const char *f, ...)
 {
@@ -598,13 +599,20 @@ canon_entry(const char *cd)
 static char *
 scan_kde(const struct ctx *c, int k, const char *nm, struct vec *out)
 {
+	static const char *const vs[5][2] = {
+		{ "oxygen/lookandfeel", "breeze/lookandfeel" },
+		{ "oxygen/desktoptheme", "libplasma/src/desktoptheme" },
+		{ "oxygen/color-schemes", "breeze/colors" },
+		{ 0, 0 },
+		{ 0, 0 },
+	};
 	int fl = kk[k].fl, drf = (fl & 2) != 0, oxy = 0, ps, mt;
 	const char *fmt = drf ? "%s/%s/%s" : "%s/%s/%s.colors", *tg = 0, *su,
 		   *bs, *sk, *e;
 	char cd[PM], dr[PM], tb[PM], sb[PM], o[256], od[256], dk[256],
 		*hit = 0;
 	struct vec es;
-	size_t i, m;
+	size_t i, m, n = c->dirs.n * 2 + (c->vd ? 2 : 0);
 	RV(!out && !NE(nm), 0);
 	RV(!out && (fl & 1) &&
 	           (*nm == '/' ? SN(cd, PM, "%s", nm) : J2(cd, c->rt, nm)) &&
@@ -615,9 +623,23 @@ scan_kde(const struct ctx *c, int k, const char *nm, struct vec *out)
 		oxy = (fl & 4) &&
 		      (NEQ(nm, "oxygen") || NEQ(nm, "oxygen-icons"));
 	for (ps = !!out; ps < 2 && !hit; ps++)
-		for (i = 0; i < c->dirs.n * 2 && !hit; i++) {
-			su = kk[k].s[i & 1], bs = c->dirs.v[i >> 1],
-			sk = (i & 1) ? kk[k].sk : 0;
+		for (i = 0; i < n && !hit; i++) {
+			if (i >= c->dirs.n * 2) {
+				if (k == 3) {
+					CT((i & 1) ||
+					   !J2(cd, c->vd, "oxygen-icons") ||
+					   !item_ok(3, cd));
+					if (out)
+						VA(out, "oxygen");
+					else if (oxy)
+						hit = ps ? CS(cd) :
+						           canon_entry(cd);
+					continue;
+				}
+				bs = c->vd, su = vs[k][i & 1], sk = 0;
+			} else
+				bs = c->dirs.v[i >> 1], su = kk[k].s[i & 1],
+				sk = (i & 1) ? kk[k].sk : 0;
 			CT(!su);
 			if (!ps) {
 				for (m = 0; m < (size_t)(1 + oxy) && !hit; m++)
@@ -1015,7 +1037,10 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		return frv(f, 11), free(s), 1;
 	for (i = 0; i < 3 && !id; i++)
 		id = FK(c, fb[i], 3);
-	return I(id, (f[4] = CS(pb(id)), f[9] = id)), *out = s, 0;
+	return I(id,
+	         (f[4] = CS(EQ(pb(id), "oxygen-icons") ? "oxygen" : pb(id)),
+	          f[9] = id)),
+	       *out = s, 0;
 }
 static int
 ens_c(const struct ctx *c, const char *nm, const char *ct, int k, char **o,
@@ -1073,8 +1098,10 @@ res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
 		I(!f[10] && f[2], f[10] = FK(c, f[2], 4));
 	I(f[5] && hc(f[5], "colors", 0), f[8] = PF("%s/colors", f[5])),
 		I(dl, *dl = got),
-		I(ft && !got, STEPF("Loading %s sources from %s...\n", nm,
-		                    dpath(c->kd, db)));
+		I(ft && !got,
+		  STEPF("Loading %s sources from %s...\n", nm,
+		        dpath(c->vd && f[5] && ST(f[5], c->vd) ? c->vd : c->kd,
+		              db)));
 	return *out = s, 0;
 fail:
 	return frv(f, 11), free(s), -1;
@@ -1165,7 +1192,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	}
 	vpushf(&env, "MAK4_ROOT=%s", c->rt),
 		vpushf(&env, "MAK4_DATA_DIR=%s", c->da),
-		vpush(&env, "MAK4_VENDOR_DIR="),
+		vpushf(&env, "MAK4_VENDOR_DIR=%s", NV(c->vd)),
 		x.ep = vargv(&env), mkdir_p(c->da), RM(st), mkdir_p(st);
 	for (i = 0; i < 3; i++) {
 		I(fr[i].m, STEP(fr[i].m)), vpush(&a, bn[fr[i].b]),
@@ -1225,6 +1252,11 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 			ok = J2(src, c->dirs.v[i],
 			        "plasma/desktoptheme/breeze/plasmarc") &&
 			     FE(src) && !CP(src, pc);
+		I(!ok && c->vd &&
+		          J2(src, c->vd,
+		             "libplasma/src/desktoptheme/breeze/plasmarc") &&
+		          FE(src),
+		  ok = !CP(src, pc));
 		I(!ok,
 		  ok = !watomic(pc, "[BlurBehindEffect]\nenabled=true\n"));
 	}
@@ -1332,16 +1364,15 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	struct mak4_sb nm = { 0 };
 	struct vec ls = { 0 };
 	struct spec *sp = 0, *lsp = 0;
-	const char *ar = 0, *e, *sb, *hm = getenv("HOME"), *a, *tmp,
-		   *am[7][2] = { { 0 } }, *lnf, *pl, *sc, *ic, *cp, *ev,
-		   *use_nm, *ck = 0, *hf;
+	const char *ar = 0, *e, *sb, *a, *tmp, *am[7][2] = { { 0 } }, *lnf,
+		   *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0, *hf;
 	char dd[PM], dr[1024], p[PM], mt[PM], db[PM], td[PM],
 		lg[PM] = "", ck_buf[PM], ax[32] = "";
 	char *st[7], *lr[3] = { 0 }, *ld, *raw, *cdir = 0, *cc = 0, *bd, **f;
 	CFTypeRef cfg;
 	double rgb[3];
 	uint64_t t0;
-	int md = 0, eo = 0, i, rc = 2, hu[6], any = 0, all = 1, oxy, ch, bh,
+	int md = 0, eo = 0, i, rc = 2, hu[6], any = 0, all = 1, oxy, ch,
 	    dl = 0, rel = 0, rrc;
 	size_t ix, j, n = 0, v;
 	c.nr = mak4_env_on("MAK4_THEME_NO_RELOAD"),
@@ -1380,22 +1411,23 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	I(mak4_kde_data_dir(dd, PM),
 	  (c.da = CS(dd), c.kd = PF("%s/kde", dd), c.as = PF("%s/assets", dd),
 	   c.ca = PF("%s/cache", dd), c.st = PF("%s/theme", dd))),
-	e = NE(settings) ? settings : getenv("MAK4_CONFIG_DIR"),
-	c.cg = NE(e)  ? CS(e) :
-	       NE(hm) ? PF("%s/Library/Application Support/mak4", hm) :
-	                0,
+	c.cg = NE(settings)                  ? CS(settings) :
+	       mak4_config_dir(p, sizeof(p)) ? CS(p) :
+	                                       0,
 	I(NE(e = getenv("MAK4_MENU_CONFIG")), c.pj = CS(e)),
 	I(c.cg, (c.pj = c.pj ? c.pj : PF("%s/panel.json", c.cg),
 	         c.mj = PF("%s/menubar.json", c.cg))),
 	tmp = mak4_tmpdir(td, PM), c.ds = PF("%s/mak4", tmp),
+	e = getenv("MAK4_VENDOR_DIR"),
+	c.vd = e ? (NE(e) && DE(e) ? CS(e) : 0) :
+	           (J2(p, c.rt, "vendor") && DE(p) ? CS(p) : 0),
 	I(NE(c.da),
 	  (I(J2(p, c.da, "kde"), VA(&c.dirs, p)), VA(&c.dirs, c.da)));
 	for (ix = 0; (rc = mak4_kde_search_dir(ix, dr, 1024)) >= 0; ix++)
 		I(rc, VA(&c.dirs, dr));
 	I(J2(p, c.rt, "../../share/mak4") && DE(p), VA(&c.dirs, p));
 	if (md == 2) {
-		puts(c.vb ? "Default:\n  oxygen (bundled)" :
-		            "Default: oxygen (bundled)");
+		puts(c.vb ? "Default:\n  oxygen" : "Default: oxygen");
 		for (ix = 0; ix < 5; ix++) {
 			scan_kde(&c, (int)ix, 0, &ls),
 				I(ls.n > 1, qsort(ls.v, ls.n, sizeof(*ls.v),
@@ -1431,18 +1463,18 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		       NE(st[0]) ? st[0] : pl, lnf, pl, sc, ic),
 			I(NE(st[5]), printf("Decoration: %s\n", st[5])),
 			I(NE(st[6]), printf("Accent: %s\n", st[6])),
-			any ? printf("Assets: %s (%s)\n", c.as,
-			             all ? "user" : "user, mixed") :
-			      printf("Assets: %s/assets (bundled)\n", c.rt);
+			printf("Assets: %s (%s)\n", NV(c.as),
+			       all ? "installed" :
+			       any ? "partial" :
+			             "not installed");
 		if (c.vb) {
 			J2(p, c.rt, "config/panel.json"),
 				cp = FE(c.pj) ? c.pj : p, raw = RT(cp),
 				cfg = raw ? json_decode(raw) : 0;
 			for (ix = 0; ix < 6; ix++)
-				printf("  %s: %s%s/%s (%s)\n", rl[ix],
-				       hu[ix] ? c.as : c.rt,
-				       hu[ix] ? "" : "/assets", rl[ix],
-				       hu[ix] ? "user" : "bundled");
+				printf("  %s: %s/%s (%s)\n", rl[ix], NV(c.as),
+				       rl[ix],
+				       hu[ix] ? "installed" : "missing");
 			printf("Panel config: %s\n", cp);
 			for (ix = 0; ix < 4; ix++)
 				copy_json_color(cfg, cks[ix], rgb) ?
@@ -1456,12 +1488,8 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		goto done;
 	}
 	t0 = mak4_now_ms(), rc = 1, use_nm = nm.data,
-	oxy = NEQ(use_nm, "oxygen") || NEQ(use_nm, "org.kde.oxygen"),
-	bh = !c.rb && oxy && !c.ha && !NE(c.deco) &&
-	     hc(c.rt, "assets/panel/pieces.tsv", 0) &&
-	     hc(c.rt, "assets/tasks/pieces.tsv", 0) &&
-	     hc(c.rt, "assets/icons", 1);
-	if (!bh && !res_loc(nm.data, &c, &lsp))
+	oxy = NEQ(use_nm, "oxygen") || NEQ(use_nm, "org.kde.oxygen");
+	if (!res_loc(nm.data, &c, &lsp))
 		ck = NE(lsp->f[1]) ? lsp->f[1] :
 		     NE(lsp->f[2]) ? lsp->f[2] :
 		                     lsp->f[3],
@@ -1473,19 +1501,13 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		  cache_ready(cc) ? (free(cdir), cdir = cc) : (void)free(cc));
 	else
 		cdir = theme_cdir(&c, use_nm);
-	I((ch = !c.rb && cache_ready(cdir)), bh = 0);
-	if (ch || bh) {
-		if (ch) {
-			STEPF("Loading theme %s from %s...\n", use_nm,
-			      dpath(c.da, db));
-			EG(swap_as(&c, cdir) < 0, sw_out,
-			   "load cached assets");
-		} else
-			STEP("Loading theme oxygen from bundled assets..."),
-				I(c.as, RM(c.as));
+	ch = !c.rb && cache_ready(cdir);
+	if (ch) {
+		STEPF("Loading theme %s from %s...\n", use_nm,
+		      dpath(c.da, db));
+		EG(swap_as(&c, cdir) < 0, sw_out, "load cached assets");
 		if (res_spec(use_nm, &c, 0, &dl, &lsp, &sp))
-			sp = ecalloc(1, sizeof(*sp)),
-			sp->f[0] = CS(bh ? "oxygen" : use_nm),
+			sp = ecalloc(1, sizeof(*sp)), sp->f[0] = CS(use_nm),
 			I(oxy, (sp->f[1] = CS("org.kde.oxygen"),
 			        sp->f[2] = CS("oxygen"),
 			        sp->f[3] = CS("OxygenDark"),
@@ -1515,12 +1537,18 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		            !strstr(c.ds, "/mak4-cli-") &&
 		            !strstr(c.ds, "/mak4-lifecycle-") &&
 		            !strstr(c.ds, "/mak4-theme-");
-		for (ix = 0; ix < 2 && !n; ix++)
-			I(J2(p, c.ds, ix ? "menu-bar-host" : "panel") &&
-			          (hc(p, "restore.pending", 0) ||
-			           (J2(mt, p, "host.pid") && ALV(mt)) ||
-			           (J2(mt, p, "menus.pid") && ALV(mt))),
-			  am[n++][0] = ix ? "-m" : "-p");
+		if (J2(p, c.ds, "panel") &&
+		    (hc(p, "restore.pending", 0) ||
+		     (J2(mt, p, "host.pid") && ALV(mt)) ||
+		     (J2(mt, p, "menus.pid") && ALV(mt))))
+			am[n++][0] = "-p";
+		else if (hc(c.ds, "on/menu-bar", 0) ||
+		         hc(c.ds, "menu-bar/restore.pending", 0) ||
+		         (J2(p, c.ds, "menu-bar-host") &&
+		          (hc(p, "restore.pending", 0) ||
+		           (J2(mt, p, "host.pid") && ALV(mt)) ||
+		           (J2(mt, p, "menus.pid") && ALV(mt)))))
+			am[n++][0] = "-m";
 		if (!n && ls_on &&
 		    mak4_mach_service_alive("org.mak4.panel.host")) {
 			CFMessagePortRef mp = CFMessagePortCreateRemote(
@@ -1557,6 +1585,14 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		           mak4_mach_service_alive(p)),
 		  am[n++][0] = "-b");
 		if (n) {
+			struct vec renv = { 0 };
+			char *const *ep;
+			size_t ei;
+			for (ei = 0; environ && environ[ei]; ei++)
+				I(!ST(environ[ei], "MAK4_NO_PROFILE="),
+				  vpush(&renv, environ[ei]));
+			vpush(&renv, "MAK4_NO_PROFILE=1");
+			ep = vargv(&renv);
 			STEP("[5/5] Reloading active modules..."),
 				S(lg, PM, "%s/mak4-theme-reload-%d.log", tmp,
 				  (int)getpid());
@@ -1568,10 +1604,14 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 					                (char *)am[ix][0],
 					                a2 ? a2 : vl,
 					                a2 ? vl : 0, 0 };
-					EG(run_cmd_logged(av, 0, lg, c.vb),
-					   sw_out, "reload %s %d failed",
-					   av[1], (int)v);
+					if (run_cmd_logged(av, ep, lg, c.vb)) {
+						vfree(&renv);
+						EG(1, sw_out,
+						   "reload %s %d failed",
+						   av[1], (int)v);
+					}
 				}
+			vfree(&renv);
 			rel = 1;
 		}
 	}
@@ -1584,7 +1624,7 @@ sw_out:
 	I(*lg, unlink(lg)), I(lsp, (frv(lsp->f, 11), free(lsp))),
 		I(sp, (frv(sp->f, 11), free(sp))), free(cdir);
 done:
-	for (i = 0; i < 11; i++)
+	for (i = 0; i < 12; i++)
 		free((&c.rt)[i]);
 	vfree(&c.dirs);
 bad:

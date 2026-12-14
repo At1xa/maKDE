@@ -5,14 +5,18 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include "../dock/frame.h"
 #include "../menubar/panel-geometry.h"
 #include "../menubar/surface.h"
 #include "../objc.h"
+#include "../util.h"
 #include "dock-items.h"
 #include "preview.h"
 #include "server-settings.h"
@@ -85,7 +89,7 @@ static const struct setting_spec specs[] = {
 	{ "size", "thickness", 0, 0, SET_INT, -1, 20, 256 },
 	{ "opacity", "opacityMode", "adaptive", "adaptive|translucent|opaque",
 	  SET_STR, 0, 0, 0 },
-	{ "blur", "blurStrength", "off", 0, SET_INT, 15, 0, 15 },
+	{ "blur", "blurStrength", 0, 0, SET_INT, 15, 0, 15 },
 	{ "noise", "noiseStrength", 0, 0, SET_INT, 5, 0, 14 },
 	{ "floating", "floating", 0, 0, SET_BOOL, 1, 0, 1 },
 	{ "location", "location", "top", "top|bottom", SET_STR, 0, 0, 0 },
@@ -147,29 +151,27 @@ set_setting(const char *root, const char *dest, const char *key, int nval,
 	const char *err;
 	long iv = 0;
 	double cv[3] = { 0 };
-	int mode = -1, i;
+	int mode = -1, b = 0, i;
 	id parsed, data;
 	if (!sp || (sp->kind != SET_CONTRAST && nval != 1))
 		return 2;
 	if (sp->kind == SET_INT) {
-		if (!(sp->def_s && !strcmp(vals[0], sp->def_s)) &&
-		    !parse_int_range(vals[0], sp->lo, sp->hi, &iv))
+		if (!parse_int_range(vals[0], sp->lo, sp->hi, &iv))
 			return 2;
 	} else if (sp->kind == SET_STR) {
 		if (!in_choices(sp->choices, vals[0]))
 			return 2;
 	} else if (sp->kind == SET_BOOL) {
-		if (in_choices("1|true", vals[0]))
-			iv = 1;
-		else if (!in_choices("0|false", vals[0]))
+		if (!mak4_parse_toggle(vals[0], &b))
 			return 2;
+		iv = b;
 	} else if (nval == 1) {
-		mode = in_choices("0|off", vals[0]) ? 0 :
-		       in_choices("1|on", vals[0])  ? 1 :
-		       !strcmp(vals[0], "reset")    ? 2 :
-		                                      -1;
-		if (mode < 0)
-			return 2;
+		if (!mak4_parse_toggle(vals[0], &mode)) {
+			if (!strcmp(vals[0], "reset"))
+				mode = 2;
+			else
+				return 2;
+		}
 	} else if (nval == 3) {
 		for (i = 0; i < 3; i++)
 			if (!parse_double_range(vals[i], 0.0, 10.0, 0, &cv[i]))

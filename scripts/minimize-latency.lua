@@ -1,12 +1,14 @@
 #!/usr/bin/env luajit
 local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
 local ffi = require('ffi')
-local installed = os.getenv('MAK4_INSTALLED') or '/opt/homebrew/libexec/mak4'
 local out = R.absolute('build/probe/minimize-latency-live')
 local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
 local function dock(command)
-	return R.capture({installed .. '/build/mak4-runtime', installed, state,
-	    'run', 'dock-background', '0', command, installed .. '/assets/panel'})
+	local loaded = assert(R.read(state .. '/dock-background.loaded'),
+	    'dock-background.loaded not found')
+	local port = assert(loaded:match('^%s*%d+%s+(%S+)'),
+	    'invalid dock-background.loaded')
+	return R.capture({'./build/dock-call', port, command, ''})
 end
 local function waitfor(test, seconds)
 	local deadline = R.now() + seconds
@@ -30,6 +32,11 @@ R.main(function()
 ]])
 	R.run({'codesign', '--force', '--sign', '-', out .. '/Fixture.app'})
 	local foreground = R.trim(R.capture({'build/dock-retirement-client', '--foreground'}))
+	local fixture_bin = out .. '/Fixture.app/Contents/MacOS/fixture'
+	local function fixture_running()
+		local _, code = R.run({'pgrep', '-f', fixture_bin}, {capture = true, check = false})
+		return code == 0
+	end
 	local gate
 	local samples = {}
 	local ok, err = pcall(function()
@@ -37,7 +44,7 @@ R.main(function()
 			local name = existing and 'existing' or 'new'
 			local report = out .. '/' .. name .. '.log'
 			os.remove(report)
-			local command = {'open', '-n', out .. '/Fixture.app', '--args', report, foreground}
+			local command = {'open', '-n', out .. '/Fixture.app', '--args', report, '0'}
 			if existing then
 				gate = out .. '/gate'
 				os.remove(gate)
@@ -57,6 +64,7 @@ R.main(function()
 				assert(not text:find('FAIL', 1, true), text)
 				return text:find('cycle=6 restored_ms=', 1, true)
 			end, 20)
+			waitfor(function() return not fixture_running() end, 5)
 			local text, count = R.read(report), 0
 			for value in text:gmatch('hidden_ms=([%d.]+)') do
 				count = count + 1
@@ -72,12 +80,18 @@ R.main(function()
 		    'minimize completion varied by at least 100 ms')
 	end)
 	if not ok then
-		local status = dock('frames-status')
-		R.write(out .. '/failure-status.log', status)
-		io.stderr:write(status)
+		pcall(function()
+			local status = dock('frames-status')
+			R.write(out .. '/failure-status.log', status)
+			io.stderr:write(status)
+		end)
 	end
-	if gate then R.write(gate, 'go\n') end
+	if gate then pcall(R.write, gate, 'go\n') end
+	pcall(waitfor, function() return not fixture_running() end, 2)
 	local restored, why = pcall(dock, 'frames-retire')
+	if foreground ~= '' then
+		pcall(R.run, {'./build/minimize-latency-fixture', '--activate', foreground}, {check = false})
+	end
 	assert(restored, why)
 	assert(ok, err)
 	assert(dock('frames-status'):find('PASS: Dock production retired', 1, true))

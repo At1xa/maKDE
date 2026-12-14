@@ -19,8 +19,7 @@ call_install(void *arg)
 int
 main(void)
 {
-	char root_tmp[PATH_MAX], dest_tmp[PATH_MAX], data_tmp[PATH_MAX];
-	char noman_tmp[PATH_MAX];
+	char root_tmp[PATH_MAX], dest_tmp[PATH_MAX], noman_tmp[PATH_MAX];
 	char buf[1024];
 	char *path, *tree_sub;
 	const char *bad_prefixes[] = { "", "relative/prefix", "/",
@@ -53,12 +52,13 @@ main(void)
 	CHECK(setenv("MAK4_ROOT", root_tmp, 1) == 0);
 
 	/* Reject missing build/mak4 binary. */
-	test_write_textf(root_tmp, "man/man1/mak4.1", ".TH MAK4 1\n");
-	test_write_textf(root_tmp, "man/man3/mak4-code-page.3",
+	test_write_textf(root_tmp, "build/man/man1/mak4.1", ".TH MAK4 1\n");
+	test_write_textf(root_tmp, "build/man/man3/mak4-code-page.3",
 	                 ".TH CODE-PAGE 3\n");
-	test_write_textf(root_tmp, "man/man7/mak4-dock.7",
+	test_write_textf(root_tmp, "build/man/man7/mak4-dock.7",
 	                 ".TH MAK4-DOCK 7\n");
-	test_write_textf(root_tmp, "man/man8/mak4-tests.8", ".TH TESTS 8\n");
+	test_write_textf(root_tmp, "build/man/man8/mak4-tests.8",
+	                 ".TH TESTS 8\n");
 	ta.argc = 3;
 	ta.argv = (char *[]){ "install", "/opt/mak4", dest_tmp, NULL };
 	CHECK(test_run_fn(call_install, &ta, 1) != 0);
@@ -121,43 +121,22 @@ main(void)
 	CHECK(!strcmp(buf, "standalone-mak4-v2\n"));
 	free(path);
 
-	/* Empty DESTDIR migrates legacy libexec backups and writes
+	/* Empty DESTDIR removes legacy libexec tree and writes
 	 * build/.install-prefix. */
-	test_mkdtemp(data_tmp, sizeof(data_tmp), "mak4-inst-data");
-	test_write_textf(dest_tmp, "libexec/mak4/backups/oxygen-theme/map.tsv",
-	                 "migrated\n");
-	test_write_textf(dest_tmp,
-	                 "libexec/mak4/backups/finder-tweaks/previous",
-	                 "domain\tA\t-bool\t1\n");
-	test_write_textf(dest_tmp, "libexec/mak4/backups/existing/item",
-	                 "old\n");
-	test_write_textf(data_tmp, "backups/existing/item", "keep-existing\n");
-	CHECK(setenv("MAK4_DATA_DIR", data_tmp, 1) == 0);
+	test_write_textf(dest_tmp, "libexec/mak4/stale", "old\n");
 	ta.argc = 2;
 	ta.argv = (char *[]){ "install", dest_tmp, NULL };
 	CHECK(test_run_fn(call_install, &ta, 1) == 0);
 	CHECK(test_absentf(dest_tmp, "libexec/mak4"));
-	CHECK(test_is_filef(data_tmp, "backups/oxygen-theme/map.tsv"));
-	CHECK(test_is_filef(data_tmp, "backups/finder-tweaks/previous"));
-	path = pathf("%s/backups/oxygen-theme/map.tsv", data_tmp);
-	test_read_buf(path, buf, sizeof(buf));
-	CHECK(!strcmp(buf, "migrated\n"));
-	free(path);
-	path = pathf("%s/backups/existing/item", data_tmp);
-	test_read_buf(path, buf, sizeof(buf));
-	CHECK(!strcmp(buf, "keep-existing\n"));
-	free(path);
-	unsetenv("MAK4_DATA_DIR");
-	mak4_remove_tree(data_tmp, 1);
 	path = pathf("%s/build/.install-prefix", root_tmp);
 	CHECK(test_is_file(path));
 	test_read_buf(path, buf, sizeof(buf));
 	CHECK(strstr(buf, dest_tmp) != NULL);
 	free(path);
 
-	/* Install without generated man/ directory succeeds and creates no
-	 * share/man. */
-	path = pathf("%s/man", root_tmp);
+	/* Install without generated build/man/ directory succeeds and creates
+	 * no share/man. */
+	path = pathf("%s/build/man", root_tmp);
 	mak4_remove_tree(path, 1);
 	free(path);
 	test_mkdtemp(noman_tmp, sizeof(noman_tmp), "mak4-inst-noman");

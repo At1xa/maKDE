@@ -372,9 +372,9 @@ local function run_interactive_probes(mak4_active)
 		and mak4_active
 		and proc.is_exec(root .. '/build/minimize-latency-fixture')
 		and proc.is_exec(root .. '/build/dock-retirement-client')
-		and proc.exists(dir .. '/minimize-latency') then
+		and proc.exists(dir .. '/minimize-latency.lua') then
 		local t0 = proc.now_ms()
-		local r = proc.run({ 'luajit', dir .. '/minimize-latency' }, {
+		local r = proc.run({ 'luajit', dir .. '/minimize-latency.lua' }, {
 			cwd = root, capture_err = true, timeout_ms = 45000,
 		})
 		local wall = proc.now_ms() - t0
