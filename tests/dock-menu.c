@@ -560,9 +560,11 @@ mk_app(pid_t pid, const char *lbl, const char *bid, id url, int act, int hid)
 }
 
 static id
-sample_tiff(void)
+sample_bitmap_rep(long w, long h)
 {
-	id rep, tiff;
+	id rep;
+	unsigned char *px;
+	long i, n = w * h;
 
 	rep = ((id (*)(id, SEL, unsigned char **, long, long, long, long, BOOL,
 	               BOOL, id, long, long))objc_msgSend)(
@@ -571,11 +573,68 @@ sample_tiff(void)
 		                 "pixelsHigh:bitsPerSample:samplesPerPixel:"
 		                 "hasAlpha:isPlanar:colorSpaceName:"
 		                 "bytesPerRow:bitsPerPixel:"),
-		NULL, 8L, 8L, 8L, 4L, YES, NO, STR("NSDeviceRGBColorSpace"),
-		32L, 32L);
+		NULL, w, h, 8L, 4L, YES, NO, STR("NSDeviceRGBColorSpace"),
+		w * 4L, 32L);
+	px = MSG(unsigned char *, rep, "bitmapData");
+	for (i = 0; px && i < n; i++) {
+		px[i * 4 + 0] = 200;
+		px[i * 4 + 1] = 80;
+		px[i * 4 + 2] = 40;
+		px[i * 4 + 3] = 255;
+	}
+	return rep;
+}
+
+static id
+sample_tiff_sized(long w, long h)
+{
+	id rep = sample_bitmap_rep(w, h), tiff;
+
 	tiff = MSG(id, rep, "TIFFRepresentation");
 	CFRelease(rep);
 	return tiff;
+}
+
+static id
+sample_tiff(void)
+{
+	return sample_tiff_sized(8L, 8L);
+}
+
+static int
+write_sample_png(const char *path, long w, long h)
+{
+	id rep = sample_bitmap_rep(w, h), png;
+	BOOL ok;
+
+	png = MSG2(id, rep,
+	           "representationUsingType:properties:", unsigned long, 4UL,
+	           id, MSG(id, CLS("NSDictionary"), "dictionary"));
+	CFRelease(rep);
+	ok = png && MSG2(BOOL, png, "writeToFile:atomically:", id, STR(path),
+	                 BOOL, YES);
+	return ok != 0;
+}
+
+static int
+is_single_rep_menu_icon(id img)
+{
+	CGSize sz;
+	id reps, rep;
+	long pw, ph;
+
+	if (!img)
+		return 0;
+	sz = MSG(CGSize, img, "size");
+	if (sz.width != 16.0 || sz.height != 16.0)
+		return 0;
+	reps = MSG(id, img, "representations");
+	if (mak4_count(reps) != 1)
+		return 0;
+	rep = mak4_at(reps, 0);
+	pw = MSG(long, rep, "pixelsWide");
+	ph = MSG(long, rep, "pixelsHigh");
+	return pw > 0 && pw <= 32 && ph > 0 && ph <= 32;
 }
 
 static CFStringRef
@@ -834,12 +893,16 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	id m = dm_create();
 	struct dm_data *d = dm_state(m);
 	id entries, menu, opts, sub, it, d1, d2, app_url, img;
+	char png_path[128];
 	CGSize sz;
 	size_t i;
-	int has_hdr;
+	int has_hdr, png_ok;
 
+	snprintf(png_path, sizeof(png_path), "/tmp/mak4-dock-menu-icon-%d.png",
+	         (int)getpid());
+	png_ok = write_sample_png(png_path, 256L, 256L);
 	entries = arr_of(
-		17, dict_of(1, STR("separator"), mak4_boolean(1)),
+		20, dict_of(1, STR("separator"), mak4_boolean(1)),
 		dict_of(3, STR("header"), mak4_boolean(1), STR("name"),
 		        STR("SectionHdr"), STR("indent"), num_i(1)),
 		dict_of(4, STR("name"), STR("DashItem"), STR("command"),
@@ -892,7 +955,17 @@ test_copy_app_menu_decoding_and_dispatch(void)
 		        sample_tiff()),
 		dict_of(4, STR("name"), STR("SysIconItem"), STR("command"),
 		        num_i(2), STR("tag"), num_i(26), STR("system-icon"),
-		        num_u(0x6777696e)));
+		        num_u(0x6777696e)),
+		dict_of(4, STR("name"), STR("LargeFlatIcon"), STR("command"),
+		        num_i(2), STR("tag"), num_i(27), STR("flat-icon"),
+		        sample_tiff_sized(256L, 256L)),
+		dict_of(4, STR("name"), STR("LargePathIcon"), STR("command"),
+		        num_i(2), STR("tag"), num_i(28), STR("icon-path"),
+		        STR(png_path)),
+		dict_of(4, STR("name"), STR("AppBundlePathIcon"),
+		        STR("command"), num_i(2), STR("tag"), num_i(29),
+		        STR("icon-path"),
+		        STR("/System/Applications/TextEdit.app")));
 
 	d1 = file_url("/tmp/DocOne.txt");
 	d2 = file_url("/tmp/DocTwo.txt");
@@ -979,13 +1052,26 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	it = mi(menu, "FlatIconItem");
 	img = MSG(id, it, "image");
 	sz = img ? MSG(CGSize, img, "size") : CGSizeZero;
-	check_that(img && sz.width == 16.0 && sz.height == 16.0,
-	           "flat-icon scaled to 16x16");
+	check_that(img && sz.width == 16.0 && sz.height == 16.0 &&
+	                   is_single_rep_menu_icon(img),
+	           "flat-icon scaled to single-rep 16x16 (<=32px)");
 	it = mi(menu, "SysIconItem");
 	img = MSG(id, it, "image");
 	sz = img ? MSG(CGSize, img, "size") : CGSizeZero;
-	check_that(img && sz.width == 16.0 && sz.height == 16.0,
-	           "system-icon scaled to 16x16");
+	check_that(img && sz.width == 16.0 && sz.height == 16.0 &&
+	                   is_single_rep_menu_icon(img),
+	           "system-icon scaled to single-rep 16x16 (<=32px)");
+	check_that(is_single_rep_menu_icon(
+			   MSG(id, mi(menu, "LargeFlatIcon"), "image")),
+	           "256x256 flat-icon thumbnails to single-rep <=32x32 px");
+	check_that(
+		png_ok && is_single_rep_menu_icon(
+				  MSG(id, mi(menu, "LargePathIcon"), "image")),
+		"256x256 icon-path PNG thumbnails to single-rep <=32x32 px");
+	check_that(is_single_rep_menu_icon(
+			   MSG(id, mi(menu, "AppBundlePathIcon"), "image")),
+	           "app bundle icon-path uses single-rep <=32x32 px");
+	unlink(png_path);
 
 	d->mod_flags = MOD_OPTION | MOD_SHIFT;
 	invoke(mi(sub, "SubLeaf"));
@@ -1000,10 +1086,10 @@ test_copy_app_menu_decoding_and_dispatch(void)
 
 	it = MSG1(id, menu, "itemWithTitle:", id,
 	          MSG(id, d1, "lastPathComponent"));
-	check_that(it && MSG(id, it, "image") &&
+	check_that(it && is_single_rep_menu_icon(MSG(id, it, "image")) &&
 	                   MSG1(id, menu, "itemWithTitle:", id,
 	                        MSG(id, d2, "lastPathComponent")),
-	           "recent documents added with icons");
+	           "recent documents added with single-rep <=32x32 px icons");
 	opts = MSG(id, mi(menu, "Options"), "submenu");
 	check_that(opts != nil, "Options submenu exists");
 	it = mi(opts, "Keep in Panel");
@@ -1100,8 +1186,10 @@ test_fallback_windows_and_hidden_and_unresponsive(void)
 	menu = MSG1(id, m, "contextMenuForItem:", id,
 	            STR("bundle:com.example.fallback"));
 	it = mi(menu, "Active Win");
-	check_that(it && MSG(long, it, "state") == 1 && MSG(id, it, "image"),
-	           "fallback active window has checkmark and window icon");
+	check_that(it && MSG(long, it, "state") == 1 &&
+	                   is_single_rep_menu_icon(MSG(id, it, "image")),
+	           "fallback active window has checkmark and single-rep "
+	           "<=32x32 px window icon");
 	invoke(it);
 	check_that(d->last_focused_pid == me && d->last_focused_wid == 71,
 	           "clicking fallback window dispatches focusWindowPID:wid:");

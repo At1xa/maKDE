@@ -329,9 +329,8 @@ pv_set_chrome(id o, int want)
 static id
 pinit(id o, SEL c, id root, id mod)
 {
-	static id fpc, fic;
 	struct pvd *s;
-	id t, fp, im;
+	id t;
 	void (^af)(id) = ^(id err) {
 	  const char *ld =
 		  err ? mak4_cstr(MID(err, "localizedDescription")) : 0;
@@ -346,24 +345,13 @@ pinit(id o, SEL c, id root, id mod)
 	pmar(mak4_utf8(s->ast), "top", &s->mar);
 	A(&s->mar_dir, s->ast), s->mar_bot = 0;
 	if (mod) {
-		static const char *const fs[3] = {
-			"places/start-here-kde/128.png",
-			"places/start-here-kde/256.png",
-			"places/start-here-kde/64.png"
-		};
-		id idir = asub(root, "icons", "build/assets/icons");
-		fp = mak4_path_join(idir, fs[0]);
-		if (!fic || !mak4_eq(fpc, fp)) {
-			int fi;
-			for (im = 0, fi = 0; fi < 3 && !im; fi++)
-				im = MSG1(id, MID(CLS("NSImage"), "alloc"),
-				          "initWithContentsOfFile:", id,
-				          mak4_path_join(idir, fs[fi]));
-			A(&fic, im), mak4_rel(im), C(&fpc, fp);
-		}
+		id fdir = mak4_path_join(
+			asub(root, "icons", "build/assets/icons"),
+			"places/start-here-kde");
 		t = MSG2(id, MID((id)mak4_task_applet_class(), "alloc"),
 		         "initWithAssets:model:", id, s->dt, id, mod);
-		A(&s->tsk, t), mak4_rel(t), S1(t, "setFinderIcon:", fic);
+		A(&s->tsk, t), mak4_rel(t);
+		S1(t, "setFinderIconDirectory:", fdir);
 		S1(t, "setColorsFile:",
 		   mak4_path_join(asub(root, "tray", "build/assets/tray"),
 		                  "colors"));

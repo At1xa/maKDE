@@ -245,6 +245,14 @@ find_subview_of_class(id root, Class cls)
 	return nil;
 }
 
+static CGImageRef
+as_cgimage(id obj)
+{
+	if (!obj || CFGetTypeID((CFTypeRef)obj) != CGImageGetTypeID())
+		return NULL;
+	return (CGImageRef)obj;
+}
+
 static id
 task_item(const char *identity, BOOL running, BOOL active, const char *badge,
           const char *bundle_id)
@@ -477,6 +485,214 @@ run_gpu_tests(void *arg)
 	MV(applet_win, "close");
 	CFRelease(applet_win);
 	CFRelease(applet);
+
+	check_section("Exact-size task icon GPU layers");
+	{
+		static const CGFloat hs[3] = { 24.0, 48.0, 80.0 };
+		static const CGFloat scs[2] = { 1.0, 2.0 };
+		id ex_items[3], ex_model, ex_app, ex_win, fdir;
+		size_t hi, si, bi;
+		int saw_over_128 = 0, all_exact = 1, hover_exact = 1;
+
+		fdir = MSG1(id, root, "stringByAppendingPathComponent:", id,
+		            STR("build/assets/icons/places/start-here-kde"));
+		ex_model = MID(MID((id)ensure_gpu_fixture(), "alloc"), "init");
+		ex_items[0] = task_item("file:///System/Library/CoreServices/"
+		                        "Finder.app",
+		                        YES, NO, NULL, "com.apple.finder");
+		ex_items[1] = task_item("file:///System/Applications/"
+		                        "TextEdit.app",
+		                        YES, YES, NULL, "com.apple.TextEdit");
+		ex_items[2] =
+			task_item("https://example.org/", NO, NO, NULL, NULL);
+		mak4_assign(&gpu_fix_state(ex_model)->fixture,
+		            arr_of(ex_items, 3));
+		MV(ex_model, "refresh");
+
+		ex_app = MSG2(id, MID((id)task_app_cls, "alloc"),
+		              "initWithAssets:model:", id, task_assets, id,
+		              ex_model);
+		MV1(ex_app, "setFinderIconDirectory:", id, fdir);
+		MV1(ex_app, "setFrame:", CGRect, CGRectMake(0, 0, 480, 24));
+		MV1(ex_app, "setItems:", id, MID(ex_model, "items"));
+		ex_win = offscreen_window(ex_app);
+
+		for (si = 0; si < 2; si++) {
+			CGFloat sc = scs[si];
+
+			MV1(ex_app, "setRenderingScale:", CGFloat, sc);
+			for (hi = 0; hi < 3; hi++) {
+				id btns;
+
+				MV1(ex_win, "setContentSize:", CGSize,
+				    CGSizeMake(480, hs[hi]));
+				MV1(ex_app, "setFrame:", CGRect,
+				    CGRectMake(0, 0, 480, hs[hi]));
+				flush_view(ex_app);
+				btns = MID(ex_app, "taskButtons");
+				if (mak4_count(btns) != 3) {
+					all_exact = 0;
+					continue;
+				}
+				for (bi = 0; bi < 3; bi++) {
+					id b = mak4_at(btns, bi);
+					CGRect ir = MSG(
+						CGRect,
+						MSG1(id, b, "valueForKey:", id,
+						     STR("iconRect")),
+						"rectValue");
+					id subl = MID(MID(b, "layer"),
+					              "sublayers");
+					id il = mak4_count(subl) >= 2 ?
+					                mak4_at(subl, 1) :
+					                nil;
+					id contents =
+						il ? MID(il, "contents") : nil;
+					CGImageRef cg = as_cgimage(contents);
+					size_t exp_w = (size_t)lround(
+						ir.size.width * sc);
+					size_t exp_h = (size_t)lround(
+						ir.size.height * sc);
+					size_t alpha = 0;
+					unsigned char *px;
+
+					if (!cg ||
+					    CGImageGetWidth(cg) != exp_w ||
+					    CGImageGetHeight(cg) != exp_h)
+						all_exact = 0;
+					if (hs[hi] == 80.0 && sc == 2.0 &&
+					    cg && CGImageGetWidth(cg) > 128)
+						saw_over_128++;
+					px = il ? render_layer_pixels(
+							  il, exp_w, exp_h, sc,
+							  &alpha) :
+					          NULL;
+					if (!px || alpha == 0)
+						all_exact = 0;
+					free(px);
+				}
+				if (sc == 2.0 &&
+				    (hs[hi] == 24.0 || hs[hi] == 80.0)) {
+					id b = mak4_at(btns, 1);
+					CGRect ir = MSG(
+						CGRect,
+						MSG1(id, b, "valueForKey:", id,
+						     STR("iconRect")),
+						"rectValue");
+					size_t exp_w = (size_t)lround(
+						ir.size.width * sc);
+					size_t exp_h = (size_t)lround(
+						ir.size.height * sc);
+					id ev = ((id (*)(
+						id, SEL, unsigned long,
+						CGPoint, unsigned long, double,
+						long, id, long, long,
+						void *))objc_msgSend)(
+						CLS("NSEvent"),
+						sel_registerName(
+							"enterExitEventWithTyp"
+							"e:location:modifierFl"
+							"ags:timestamp:windowN"
+							"umber:context:eventNu"
+							"mber:trackingNumber:u"
+							"serData:"),
+						EVENT_MOUSE_ENTERED,
+						CGPointZero, 0, 0.0,
+						MSG(long, ex_win,
+						    "windowNumber"),
+						nil, 2, 0, NULL);
+					id il, contents;
+					CGImageRef cg;
+
+					MV1(b, "mouseEntered:", id, ev);
+					flush_view(ex_app);
+					il = mak4_at(MID(MID(b, "layer"),
+					                 "sublayers"),
+					             1);
+					contents = MID(il, "contents");
+					cg = as_cgimage(contents);
+					if (!cg ||
+					    CGImageGetWidth(cg) != exp_w ||
+					    CGImageGetHeight(cg) != exp_h)
+						hover_exact = 0;
+					MV1(b, "mouseExited:", id, ev);
+				}
+			}
+		}
+		check_that(all_exact,
+		           "Finder dir, app bundle, and webloc task icons "
+		           "decode at exact iconRect * scale pixels across "
+		           "24/48/80 pt and 1x/2x");
+		check_that(saw_over_128 == 3,
+		           "Large 80 pt @ 2x task icons exceed 128 px with no "
+		           "hardcoded 128 px cap");
+		check_that(hover_exact,
+		           "Hovered task icons render at exact iconRect * "
+		           "scale pixels across heights");
+		{
+			id fb = mak4_at(MID(ex_app, "taskButtons"), 0);
+			id fl = mak4_at(MID(MID(fb, "layer"), "sublayers"), 1);
+			CGRect fir = MSG(CGRect,
+			                 MSG1(id, fb, "valueForKey:", id,
+			                      STR("iconRect")),
+			                 "rectValue");
+			CGRect fb_b = MSG(CGRect, fb, "bounds");
+			size_t fw = (size_t)lround(fir.size.width * 2.0);
+			size_t fh = (size_t)lround(fir.size.height * 2.0);
+			size_t fbw = (size_t)lround(fb_b.size.width * 2.0);
+			size_t fbh = (size_t)lround(fb_b.size.height * 2.0);
+			size_t fx = (size_t)lround(CGRectGetMidX(fir) * 2.0);
+			size_t fy_t =
+				(size_t)lround((CGRectGetMinY(fir) +
+				                CGRectGetHeight(fir) * 0.25) *
+				               2.0);
+			size_t fy_b =
+				(size_t)lround((CGRectGetMinY(fir) +
+				                CGRectGetHeight(fir) * 0.75) *
+				               2.0);
+			size_t a_dir = 0, a_app = 0, a_ovr = 0;
+			unsigned char *p_dir, *p_app, *p_ovr;
+			unsigned char ot[4] = { 0 }, ob[4] = { 0 };
+			CGImageRef cg_ovr;
+
+			p_dir = render_layer_pixels(MID(fb, "layer"), fbw, fbh,
+			                            2.0, &a_dir);
+			MV1(ex_app, "setFinderIconDirectory:", id, nil);
+			flush_view(ex_app);
+			p_app = render_layer_pixels(MID(fb, "layer"), fbw, fbh,
+			                            2.0, &a_app);
+			MV1(ex_app, "setFinderIcon:", id,
+			    split_red_blue_icon());
+			flush_view(ex_app);
+			cg_ovr = as_cgimage(MID(fl, "contents"));
+			p_ovr = render_layer_pixels(MID(fb, "layer"), fbw, fbh,
+			                            2.0, &a_ovr);
+			if (p_ovr && fx < fbw && fy_t < fbh && fy_b < fbh) {
+				pixel_at(p_ovr, fbw * 4, fx, fy_t, ot);
+				pixel_at(p_ovr, fbw * 4, fx, fy_b, ob);
+			}
+			check_that(
+				p_dir && p_app && a_dir > 0 && a_app > 0 &&
+					memcmp(p_dir, p_app, fbw * fbh * 4) !=
+						0,
+				"setFinderIconDirectory: renders "
+				"places/start-here-kde instead of Finder.app");
+			check_that(cg_ovr && CGImageGetWidth(cg_ovr) == fw &&
+			                   CGImageGetHeight(cg_ovr) == fh &&
+			                   p_ovr && a_ovr > 0 &&
+			                   ot[0] > ot[2] + 60 &&
+			                   ob[2] > ob[0] + 60,
+			           "setFinderIcon: remains supported at exact "
+			           "pixel square size");
+			free(p_dir);
+			free(p_app);
+			free(p_ovr);
+		}
+		MV(ex_win, "close");
+		CFRelease(ex_win);
+		CFRelease(ex_app);
+		CFRelease(ex_model);
+	}
 
 	check_section("MAK4AXMenuView GPU layers");
 	menu_view = MSG1(id, MID((id)ax_cls, "alloc"),

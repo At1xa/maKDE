@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../dock/frame.h"
 #include "../image.h"
@@ -61,8 +62,8 @@ struct fkey {
 };
 struct btn_data {
 	struct fkey fk;
-	id owner, ident, icon, btxt, track, bstr, layer[3];
-	CGRect irect, ibox, icont, bframe;
+	id owner, ident, icon, iurl, idir, btxt, track, bstr, layer[3];
+	CGRect irect, ibox, bframe;
 	struct bcolors bcol;
 	struct badge bd;
 	CFStringRef b_lbl, b_txt;
@@ -75,7 +76,7 @@ struct btn_data {
 };
 struct app_data {
 	struct bcolors bcol;
-	id model, btns, sub, tbtns, adir, cfile, items, apid, ficon;
+	id model, btns, sub, tbtns, adir, cfile, items, apid, ficon, fdir;
 	struct task_art *theme;
 	mak4_wbox weak;
 	uint64_t trev;
@@ -90,7 +91,6 @@ struct app_data {
 static struct task_art *themes;
 static Class btn_cls, app_cls;
 static ptrdiff_t btn_off, app_off;
-static const char icon_content_key;
 
 #define BS(o) ((struct btn_data *)((char *)(o) + btn_off))
 #define AS(o) ((struct app_data *)((char *)(o) + app_off))
@@ -429,12 +429,23 @@ clear:
 	return BCLR(&s->bd), s->bd = nx, ASC(&s->bstr, (id)txt), DROP(s, 0),
 	                     &s->bd;
 }
+static int
+opt_eq(id a, id b)
+{
+	return a == b || (a && b && mak4_eq(a, b));
+}
 static CGRect
 square_bounds(CGRect b, double w, double h)
 {
-	double s = fmin(fmax(b.size.width, b.size.height), fmin(w, h));
-	return RM(fmin(fmax(CGRectGetMidX(b) - s / 2, 0), w - s),
-	          fmin(fmax(CGRectGetMidY(b) - s / 2, 0), h - s), s, s);
+	double s = fmax(b.size.width, b.size.height);
+	double x = CGRectGetMidX(b) - s / 2;
+	double y = CGRectGetMidY(b) - s / 2;
+
+	if (s <= w)
+		x = fmin(fmax(x, 0), w - s);
+	if (s <= h)
+		y = fmin(fmax(y, 0), h - s);
+	return RM(x, y, s, s);
 }
 static id
 nsgc_push(CGContextRef ctx)
@@ -446,113 +457,272 @@ nsgc_push(CGContextRef ctx)
 	MV(gc, "saveGraphicsState"), S(gc, "setCurrentContext:", cur);
 	return cur;
 }
-static CGRect
-icon_content(id img)
+static size_t
+source_best_index(CGImageSourceRef src, size_t want)
 {
-	id c;
-	CGSize sz;
-	CGRect prop = RM(0, 0, 64, 64), res = CGRectZero, b, sq;
-	CGImageRef bm;
-	double pw, ph, sx, sy;
-	size_t w, h;
-	unsigned char *px;
-	if (!img || (sz = MSG(CGSize, img, "size")).width <= 0 ||
-	    sz.height <= 0)
-		return CGRectZero;
-	if ((c = mak4_assoc(img, &icon_content_key)))
-		return MRECT(c, "rectValue");
-	bm = MSG3(CGImageRef, img,
-	          "CGImageForProposedRect:context:hints:", CGRect *, &prop, id,
-	          0, id, 0);
-	if (!bm || !(px = mak4_image_pixels_limit(bm, &w, &h, 8192)))
-		return CGRectZero;
-	pw = (double)CGImageGetWidth(bm), ph = (double)CGImageGetHeight(bm);
-	b = mak4_image_alpha_bounds(px, (int)w, (int)h, 96), free(px);
-	if (!CGRectIsEmpty(b))
-		sq = square_bounds(b, pw, ph), sx = sz.width / pw,
-		sy = sz.height / ph,
-		res = RM(sq.origin.x * sx,
-		         (ph - sq.origin.y - sq.size.height) * sy,
-		         sq.size.width * sx, sq.size.height * sy);
-	return mak4_setassoc(img, &icon_content_key, mak4_rectval(res)), res;
-}
-static id
-compact_icon(id src)
-{
-	CGRect prop, dst;
-	CGSize sz;
-	CGContextRef ctx;
-	CGImageRef bm, cg;
-	double pt = 64.0, sc, dw, dh, bw, bh;
-	id cur, res = 0;
-	if (!src || (sz = MSG(CGSize, src, "size")).width <= 0 ||
-	    sz.height <= 0)
+	size_t n = CGImageSourceGetCount(src), i, best = 0;
+	size_t best_ge = SIZE_MAX, best_lt = 0, best_ge_i = 0, best_lt_i = 0;
+
+	if (n <= 1)
 		return 0;
-	if (!(ctx = mak4_frame_context(128, 128)))
-		return (id)CFRetain(src);
-	sc = pt / fmax(sz.width, sz.height), dw = sz.width * sc,
-	dh = sz.height * sc, prop = RM(0, 0, dw, dh), CGS(ctx, 2, 2);
-	cur = nsgc_push(ctx);
-	if ((bm = MSG3(CGImageRef, src,
-	               "CGImageForProposedRect:context:hints:", CGRect *,
-	               &prop, id, cur, id, 0))) {
-		bw = (double)CGImageGetWidth(bm),
-		bh = (double)CGImageGetHeight(bm);
-		if (bw > 0 && bh > 0)
-			sc = pt / fmax(bw, bh), dw = bw * sc, dh = bh * sc;
+	for (i = 0; i < n; i++) {
+		CFDictionaryRef p =
+			CGImageSourceCopyPropertiesAtIndex(src, i, 0);
+		CFNumberRef nw, nh;
+		int iw = 0, ih = 0;
+		size_t side;
+
+		if (!p)
+			continue;
+		nw = CFDictionaryGetValue(p, kCGImagePropertyPixelWidth);
+		nh = CFDictionaryGetValue(p, kCGImagePropertyPixelHeight);
+		if (nw)
+			CFNumberGetValue(nw, kCFNumberIntType, &iw);
+		if (nh)
+			CFNumberGetValue(nh, kCFNumberIntType, &ih);
+		CFRelease(p);
+		if (iw <= 0 || ih <= 0)
+			continue;
+		side = (size_t)(iw > ih ? iw : ih);
+		if (side >= want && side < best_ge)
+			best_ge = side, best_ge_i = i;
+		else if (side < want && side > best_lt)
+			best_lt = side, best_lt_i = i;
 	}
-	dst = RM((pt - dw) / 2.0, (pt - dh) / 2.0, dw, dh);
-	if (bm)
-		CGContextDrawImage(ctx, dst, bm);
-	else
-		MSG4(void, src,
-		     "drawInRect:fromRect:operation:fraction:", CGRect, dst,
-		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
-	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
-	cg = CGBitmapContextCreateImage(ctx), CGContextRelease(ctx);
-	if (cg) {
-		res = MSG2(id, MID(CLS("NSImage"), "alloc"),
-		           "initWithCGImage:size:", CGImageRef, cg, CGSize,
-		           CGSizeMake(pt, pt));
-		CGImageRelease(cg);
-	}
-	return res ? res : (id)CFRetain(src);
+	if (best_ge != SIZE_MAX)
+		best = best_ge_i;
+	else if (best_lt > 0)
+		best = best_lt_i;
+	return best;
 }
-static id
-shared_icon(id ustr)
+static CGImageRef
+decode_thumb_url(CFURLRef url, size_t max_px)
 {
-	struct si_entry {
-		id key, img;
-	};
-	static struct si_entry lru[32];
-	static size_t cnt;
-	struct si_entry tmp;
-	id k = ustr ? ustr : STR(""), ic, u, ws, out;
-	size_t i;
-	void *pool;
-	for (i = cnt; i-- > 0;)
-		if (mak4_eq(lru[i].key, k)) {
-			id img = lru[i].img;
-			mak4_lru_promote(lru, sizeof(tmp), cnt, i, &tmp);
-			return img;
+	CGImageSourceRef src;
+	CFNumberRef num;
+	CFDictionaryRef opts;
+	CGImageRef cg = 0;
+	int px;
+	const void *ks[4], *vs[4];
+
+	if (!url || !max_px || !(src = CGImageSourceCreateWithURL(url, 0)))
+		return 0;
+	px = max_px > INT_MAX ? INT_MAX : (int)max_px;
+	if ((num = CFNumberCreate(0, kCFNumberIntType, &px))) {
+		ks[0] = kCGImageSourceCreateThumbnailFromImageAlways;
+		vs[0] = kCFBooleanTrue;
+		ks[1] = kCGImageSourceThumbnailMaxPixelSize;
+		vs[1] = num;
+		ks[2] = kCGImageSourceShouldCache;
+		vs[2] = kCFBooleanFalse;
+		ks[3] = kCGImageSourceCreateThumbnailWithTransform;
+		vs[3] = kCFBooleanTrue;
+		opts = CFDictionaryCreate(0, ks, vs, 4,
+		                          &kCFTypeDictionaryKeyCallBacks,
+		                          &kCFTypeDictionaryValueCallBacks);
+		CFRelease(num);
+		if (opts) {
+			cg = CGImageSourceCreateThumbnailAtIndex(
+				src, source_best_index(src, max_px), opts);
+			CFRelease(opts);
 		}
-	pool = objc_autoreleasePoolPush();
-	u = M1(CLS("NSURL"), "URLWithString:", k), ws = mak4_ws();
-	ic = u && MB(u, "isFileURL") ?
-	             M1(ws, "iconForFile:", MID(u, "path")) :
-	             M1(ws, "iconForContentType:",
-	                M1(CLS("UTType"),
-	                   "typeWithFilenameExtension:", STR("webloc")));
-	out = compact_icon(ic);
-	objc_autoreleasePoolPop(pool);
-	if (out) {
-		if (cnt == 32)
-			mak4_rel(lru[0].key), mak4_rel(lru[0].img),
-				mak4_lru_shift(lru, sizeof(*lru), 32), cnt--;
-		lru[cnt++] = (struct si_entry){ mak4_copy(k), out };
-		return out;
 	}
-	return 0;
+	CFRelease(src);
+	return cg;
+}
+static CGImageRef
+load_dir_icon_cg(id dir, size_t w, size_t h)
+{
+	static const int szs[] = { 16, 22, 32, 48, 64, 128, 256, 512 };
+	const char *base = mak4_fsrep(dir);
+	char path[PATH_MAX], best[PATH_MAX];
+	size_t want = w > h ? w : h, i;
+	CFURLRef url;
+	CGImageRef cg;
+
+	if (!base || !*base || !want)
+		return 0;
+	best[0] = 0;
+	for (i = 0; i < sizeof(szs) / sizeof(*szs); i++) {
+		if (snprintf(path, sizeof(path), "%s/%d.png", base, szs[i]) >=
+		    (int)sizeof(path))
+			continue;
+		if (access(path, R_OK) != 0)
+			continue;
+		strcpy(best, path);
+		if ((size_t)szs[i] >= want)
+			break;
+	}
+	if (!best[0])
+		return 0;
+	url = CFURLCreateFromFileSystemRepresentation(
+		0, (const UInt8 *)best, (CFIndex)strlen(best), 0);
+	if (!url)
+		return 0;
+	cg = decode_thumb_url(url, want);
+	CFRelease(url);
+	return cg;
+}
+static CGImageRef
+nsimage_to_cg(id nsimg, size_t w, size_t h, double sc)
+{
+	CGRect prop;
+	CGContextRef ctx;
+	CGImageRef raw, out = 0;
+	id cur;
+	double scale = sc > 0 ? sc : 2.0;
+
+	if (!nsimg || !w || !h || !(ctx = mak4_frame_context(w, h)))
+		return 0;
+	prop = RM(0, 0, (double)w / scale, (double)h / scale);
+	CGS(ctx, scale, scale);
+	cur = nsgc_push(ctx);
+	raw = MSG3(CGImageRef, nsimg,
+	           "CGImageForProposedRect:context:hints:", CGRect *, &prop,
+	           id, cur, id, 0);
+	if (raw && CGImageGetWidth(raw) && CGImageGetHeight(raw)) {
+		size_t rw = CGImageGetWidth(raw), rh = CGImageGetHeight(raw);
+		size_t lim = (w > h ? w : h) * 2;
+		if (lim < 256)
+			lim = 256;
+		if (rw <= lim && rh <= lim) {
+			out = CGImageRetain(raw);
+		} else {
+			double fit = fmin(prop.size.width / (double)rw,
+			                  prop.size.height / (double)rh);
+			double dw = (double)rw * fit, dh = (double)rh * fit;
+			CGContextSetInterpolationQuality(ctx,
+			                                 kCGInterpolationHigh);
+			CGContextDrawImage(ctx,
+			                   RM((prop.size.width - dw) / 2,
+			                      (prop.size.height - dh) / 2, dw,
+			                      dh),
+			                   raw);
+			out = CGBitmapContextCreateImage(ctx);
+		}
+	} else {
+		CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+		MSG4(void, nsimg,
+		     "drawInRect:fromRect:operation:fraction:", CGRect, prop,
+		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
+		out = CGBitmapContextCreateImage(ctx);
+	}
+	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
+	CGContextRelease(ctx);
+	return out;
+}
+static CGImageRef
+fetch_url_icon_cg(id ustr, size_t w, size_t h, double sc)
+{
+	Class ic_cls = objc_getClass("ISIcon"),
+	      dc_cls = objc_getClass("ISImageDescriptor");
+	double scale = sc > 0 ? sc : 2.0;
+	double pt = (double)(w > h ? w : h) / scale;
+	id u = ustr && mak4_length(ustr) ?
+	               M1(CLS("NSURL"), "URLWithString:", ustr) :
+	               0;
+	int is_file = u && MB(u, "isFileURL");
+	CGImageRef cg = 0;
+
+	if (ic_cls && dc_cls) {
+		id alloc_ic = MID((id)ic_cls, "alloc"), icon = 0;
+		if (alloc_ic) {
+			if (is_file && mak4_responds(alloc_ic, "initWithURL:"))
+				icon = M1(alloc_ic, "initWithURL:", u);
+			else if (!is_file &&
+			         mak4_responds(alloc_ic, "initWithType:"))
+				icon = M1(alloc_ic, "initWithType:",
+				          STR("com.apple.web-internet-"
+				              "location"));
+			else
+				CFRelease(alloc_ic);
+		}
+		if (icon) {
+			id alloc_dc = MID((id)dc_cls, "alloc"), desc = 0;
+			if (alloc_dc) {
+				if (mak4_responds(alloc_dc,
+				                  "initWithSize:scale:"))
+					desc = MSG2(id, alloc_dc,
+					            "initWithSize:scale:",
+					            CGSize, CGSizeMake(pt, pt),
+					            double, scale);
+				else
+					CFRelease(alloc_dc);
+			}
+			if (desc &&
+			    mak4_responds(icon,
+			                  "prepareImageForDescriptor:")) {
+				id isimg =
+					M1(icon,
+					   "prepareImageForDescriptor:", desc);
+				if (isimg && mak4_responds(isimg, "CGImage")) {
+					CGImageRef raw = MSG(CGImageRef, isimg,
+					                     "CGImage");
+					if (raw && CGImageGetWidth(raw) &&
+					    CGImageGetHeight(raw))
+						cg = CGImageRetain(raw);
+				}
+			}
+			if (desc)
+				CFRelease(desc);
+			CFRelease(icon);
+		}
+	}
+	if (!cg) {
+		id ws = mak4_ws(), nsimg = 0;
+		if (is_file) {
+			id p = MID(u, "path");
+			if (p)
+				nsimg = M1(ws, "iconForFile:", p);
+		}
+		if (!nsimg) {
+			id ut = CLS("UTType") ?
+			                M1(CLS("UTType"),
+			                   "typeWithFilenameExtension:",
+			                   STR("webloc")) :
+			                0;
+			if (ut)
+				nsimg = M1(ws, "iconForContentType:", ut);
+		}
+		if (nsimg)
+			cg = nsimage_to_cg(nsimg, w, h, scale);
+	}
+	return cg;
+}
+static CGImageRef
+render_icon_cg(CGImageRef src, size_t w, size_t h, int hi)
+{
+	size_t pw = 0, ph = 0;
+	unsigned char *px;
+	CGRect b, sq, dst;
+	CGContextRef ctx;
+	CGImageRef out;
+
+	if (!src || !w || !h || !(ctx = mak4_frame_context(w, h)))
+		return 0;
+	CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+	dst = RM(0, 0, (CGFloat)w, (CGFloat)h);
+	if ((px = mak4_image_pixels_limit(src, &pw, &ph, 8192))) {
+		b = mak4_image_alpha_bounds(px, (int)pw, (int)ph, 96);
+		free(px);
+		if (!CGRectIsEmpty(b) && pw > 0 && ph > 0) {
+			sq = square_bounds(b, (double)pw, (double)ph);
+			if (sq.size.width > 0 && sq.size.height > 0) {
+				double fx = (double)w / sq.size.width;
+				double fy = (double)h / sq.size.height;
+				double y0 = (double)ph - sq.origin.y -
+				            sq.size.height;
+				dst = RM(-sq.origin.x * fx, -y0 * fy,
+				         (double)pw * fx, (double)ph * fy);
+			}
+		}
+	}
+	CGContextDrawImage(ctx, dst, src);
+	IF(hi, mak4_icon_highlight((void *)CGBitmapContextGetData(ctx), w * h,
+	                           0.7));
+	out = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	return out;
 }
 FN(static id, btn_init, (id self, SEL cmd, CGRect f), id cell;
    if (!(self = MSUPER1(id, self, NSB, cmd, CGRect, f))) return 0;
@@ -567,12 +737,13 @@ static void
 btn_dealloc(id self, SEL cmd)
 {
 	struct btn_data *s = BS(self);
-	id *p[7] = { &s->ident,    &s->icon,     &s->btxt,    &s->track,
+	id *p[9] = { &s->ident,    &s->icon,     &s->iurl,
+	             &s->idir,     &s->btxt,     &s->track,
 	             &s->layer[0], &s->layer[1], &s->layer[2] };
 	int i;
 	objc_destroyWeak(&s->owner), RIMG(&s->fcg[0]), RIMG(&s->fcg[1]),
 		DROP(s, 1);
-	for (B_LOC_CLR(s), i = 0; i < 7; i++)
+	for (B_LOC_CLR(s), i = 0; i < 9; i++)
 		ASN(p[i], 0);
 	MSUPER(void, self, NSB, cmd);
 }
@@ -607,49 +778,94 @@ icon_uid(id img)
 	return next_id;
 }
 static CGImageRef
-shared_icon_cg(struct btn_data *s, size_t w, size_t h, int hi)
+shared_icon_cg(struct btn_data *s, size_t w, size_t h, CGFloat sc, int hi)
 {
+	enum {
+		ICON_LRU_CAP = 32,
+		ICON_LRU_BYTES = 2 * 1024 * 1024
+	};
 	struct icon_cg_entry {
+		int kind, sc, hi;
 		uint64_t uid;
-		size_t w, h;
-		int hi;
+		id key;
+		size_t w, h, bytes;
 		CGImageRef cg;
 	};
-	static struct icon_cg_entry lru[32];
-	static size_t count;
-	uint64_t uid;
-	CGImageRef base = 0;
-	CGContextRef ctx;
+	static struct icon_cg_entry lru[ICON_LRU_CAP];
+	static size_t count, total_bytes;
+	int kind = s->icon ? 0 : s->idir ? 1 : 2;
+	int sc_i = (int)lround(sc > 0 ? sc : 2);
+	uint64_t uid = kind == 0 ? icon_uid(s->icon) : 0;
+	id key = kind == 1 ? s->idir : kind == 2 ? s->iurl : 0;
+	CGImageRef raw = 0, base = 0;
 	struct icon_cg_entry hit;
-	size_t i;
+	size_t i, eb;
+	void *pool;
 
-	uid = icon_uid(s->icon);
-	if (uid) {
+	if (kind == 0 ? uid != 0 : key != 0) {
 		for (i = count; i-- > 0;)
-			if (lru[i].uid == uid && lru[i].w == w &&
-			    lru[i].h == h && lru[i].hi == !!hi) {
-				CGImageRef cg = lru[i].cg;
+			if (lru[i].kind == kind && lru[i].w == w &&
+			    lru[i].h == h && lru[i].sc == sc_i &&
+			    lru[i].hi == !!hi &&
+			    (kind == 0 ? lru[i].uid == uid :
+			                 opt_eq(lru[i].key, key))) {
+				CGImageRef cg = CGImageRetain(lru[i].cg);
 				mak4_lru_promote(lru, sizeof(hit), count, i,
 				                 &hit);
 				return cg;
 			}
 	}
-	if (!(ctx = mak4_frame_context(w, h)))
-		return 0;
-	CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-	nsgc_push(ctx);
-	MSG4(void, s->icon, "drawInRect:fromRect:operation:fraction:", CGRect,
-	     RM(0, 0, (CGFloat)w, (CGFloat)h), CGRect, s->icont, size_t, 1,
-	     CGFloat, 1.0);
-	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
-	IF(hi, mak4_icon_highlight((void *)CGBitmapContextGetData(ctx), w * h,
-	                           0.7));
-	base = CGBitmapContextCreateImage(ctx), CGContextRelease(ctx);
-	if (base && uid) {
-		if (count == 32)
-			CGImageRelease(lru[0].cg),
-				mak4_lru_shift(lru, sizeof(*lru), 32), count--;
-		lru[count++] = (struct icon_cg_entry){ uid, w, h, !!hi, base };
+	pool = objc_autoreleasePoolPush();
+	if (kind == 0)
+		raw = nsimage_to_cg(s->icon, w, h, (double)sc);
+	else if (kind == 1) {
+		raw = load_dir_icon_cg(s->idir, w, h);
+		if (!raw && s->iurl)
+			raw = fetch_url_icon_cg(s->iurl, w, h, (double)sc);
+	} else
+		raw = fetch_url_icon_cg(s->iurl, w, h, (double)sc);
+	if (raw) {
+		base = render_icon_cg(raw, w, h, hi);
+		CGImageRelease(raw);
+	}
+	objc_autoreleasePoolPop(pool);
+	eb = w * h * 4;
+	if (base && (kind == 0 ? uid != 0 : key != 0) &&
+	    eb <= ICON_LRU_BYTES) {
+		for (i = 0; i < count;) {
+			int same = lru[i].kind == kind &&
+			           (kind == 0 ? lru[i].uid == uid :
+			                        opt_eq(lru[i].key, key));
+			if (same && (lru[i].w != w || lru[i].h != h ||
+			             lru[i].sc != sc_i)) {
+				total_bytes -= lru[i].bytes;
+				mak4_rel(lru[i].key);
+				CGImageRelease(lru[i].cg);
+				mak4_lru_shift(&lru[i], sizeof(*lru),
+				               count - i);
+				count--;
+			} else
+				i++;
+		}
+		while (count && (count == ICON_LRU_CAP ||
+		                 total_bytes + eb > ICON_LRU_BYTES)) {
+			total_bytes -= lru[0].bytes;
+			mak4_rel(lru[0].key);
+			CGImageRelease(lru[0].cg);
+			mak4_lru_shift(lru, sizeof(*lru), count);
+			count--;
+		}
+		lru[count++] =
+			(struct icon_cg_entry){ kind,
+			                        sc_i,
+			                        !!hi,
+			                        uid,
+			                        key ? mak4_copy(key) : 0,
+			                        w,
+			                        h,
+			                        eb,
+			                        CGImageRetain(base) };
+		total_bytes += eb;
 	}
 	return base;
 }
@@ -662,18 +878,26 @@ btn_icon_cg(struct btn_data *s, int hi)
 	CGContextRef ctx;
 	const struct badge *b;
 	CGImageRef base;
-	if (s->icg[slot])
-		return s->icg[slot];
-	if (!s->icon || s->irect.size.width <= 0 || s->irect.size.height <= 0)
+	if ((!s->icon && !s->idir && !s->iurl) || s->irect.size.width <= 0 ||
+	    s->irect.size.height <= 0)
 		return 0;
 	w = (size_t)lround(s->irect.size.width * sc),
 	h = (size_t)lround(s->irect.size.height * sc);
-	if (!w || !h || !(base = shared_icon_cg(s, w, h, hi)))
+	if (!w || !h)
+		return 0;
+	if (s->icg[slot]) {
+		if (CGImageGetWidth(s->icg[slot]) == w &&
+		    CGImageGetHeight(s->icg[slot]) == h)
+			return s->icg[slot];
+		RIMG(&s->icg[slot]);
+	}
+	if (!(base = shared_icon_cg(s, w, h, sc, hi)))
 		return 0;
 	b = btn_badge(s);
 	if (!b->line || !(ctx = mak4_frame_context(w, h)))
-		return s->icg[slot] = CGImageRetain(base);
+		return s->icg[slot] = base;
 	CGContextDrawImage(ctx, RM(0, 0, (CGFloat)w, (CGFloat)h), base);
+	CGImageRelease(base);
 	CGContextSaveGState(ctx), CGT(ctx, 0, (CGFloat)h), CGS(ctx, sc, -sc),
 		CGT(ctx, -s->irect.origin.x, -s->irect.origin.y),
 		CGContextSetBlendMode(ctx, kCGBlendModeDestinationOut),
@@ -890,13 +1114,18 @@ FN(static void, btn_layout, (id s, SEL c), (void)c, btn_layers(s), ND(s))
 FN(static void, btn_detach, (id b), B(b, "setEnabled:", NO),
    S(b, "setTarget:", 0), MV1(b, "setAction:", SEL, 0))
 static void
-set_btn_icon(id b, id img)
+set_btn_icon_src(id b, id img, id dir, id url)
 {
 	struct btn_data *bs = BS(b);
-	if (bs->icon != img)
-		ASN(&bs->icon, img), bs->icont = icon_content(img),
-				     RIMG(&bs->icg[0]), RIMG(&bs->icg[1]),
-				     ND(b);
+	if (bs->icon != img || !opt_eq(bs->idir, dir) ||
+	    !opt_eq(bs->iurl, url))
+		ASN(&bs->icon, img), ASC(&bs->idir, dir), ASC(&bs->iurl, url),
+			RIMG(&bs->icg[0]), RIMG(&bs->icg[1]), ND(b);
+}
+static void
+set_btn_icon(id b, id img)
+{
+	set_btn_icon_src(b, img, 0, 0);
 }
 static void
 btn_obj(id self, SEL cmd, id v)
@@ -989,9 +1218,17 @@ app_init(id self, SEL cmd, id dir, id model)
 }
 FN(static id, btn_for_item, (struct app_data * s, id it), id k = G(it, "id");
    return k ? K(s->btns, k) : 0)
-FN(static void, sync_btn_icon, (id b, id it, id ficon),
-   id ic = ISF(it) ? ficon : 0;
-   set_btn_icon(b, ic ? ic : shared_icon(G(it, "url"))))
+static void
+sync_btn_icon(id b, id it, id ficon, id fdir)
+{
+	id u = G(it, "url");
+	if (ISF(it) && ficon)
+		set_btn_icon_src(b, ficon, 0, 0);
+	else if (ISF(it) && fdir)
+		set_btn_icon_src(b, 0, fdir, u ? u : STR(""));
+	else
+		set_btn_icon_src(b, 0, 0, u ? u : STR(""));
+}
 FN(static id, app_get, (id self, SEL cmd), struct app_data *d = AS(self);
    return Q("assetsDirectory") ? d->adir :
           Q("items")           ? d->items :
@@ -1055,7 +1292,7 @@ app_set_items(id self, SEL cmd, id items)
 		set_str_if(b, "accessibilityLabel",
 		           "setAccessibilityLabel:", lbl);
 		set_str_if(b, "toolTip", "setToolTip:", lbl);
-		sync_btn_icon(b, it, s->ficon);
+		sync_btn_icon(b, it, s->ficon, s->fdir);
 	}
 	for (ks = mak4_copy(MID(s->btns, "allKeys")), i = 0, n = MC_(ks);
 	     i < n; i++)
@@ -1094,8 +1331,18 @@ app_set_obj(id self, SEL cmd, id val)
 		for (ASN(&s->ficon, val), i = 0, n = MC_(s->items); i < n; i++)
 			if (ISF((it = MA_(s->items, i))) &&
 			    (b = btn_for_item(s, it)))
-				sync_btn_icon(b, it, val);
+				sync_btn_icon(b, it, s->ficon, s->fdir);
 		ND(self);
+	} else if (Q("setFinderIconDirectory:")) {
+		if (!opt_eq(s->fdir, val)) {
+			for (ASC(&s->fdir, val), i = 0, n = MC_(s->items);
+			     i < n; i++)
+				if (ISF((it = MA_(s->items, i))) &&
+				    (b = btn_for_item(s, it)))
+					sync_btn_icon(b, it, s->ficon,
+					              s->fdir);
+			ND(self);
+		}
 	} else
 		for (ASC(&s->cfile, val),
 		     s->bcol = load_bcolors(mak4_fsrep(val)),
@@ -1253,13 +1500,14 @@ app_v0(id self, SEL cmd)
 		            ASN(&s->sub, 0)));
 	} else {
 		id vals = s->btns ? MID(s->btns, "allValues") : 0;
-		id *p[8] = { &s->model, &s->btns,  &s->tbtns, &s->adir,
-		             &s->cfile, &s->items, &s->apid,  &s->ficon };
+		id *p[9] = { &s->model, &s->btns,  &s->tbtns,
+		             &s->adir,  &s->cfile, &s->items,
+		             &s->apid,  &s->ficon, &s->fdir };
 		size_t i, n = MC_(vals);
 		art_close(s->theme), s->theme = 0, app_v0(self, SRN("stop"));
 		for (i = 0; i < n; i++)
 			btn_detach(MA_(vals, i));
-		for (i = 0; i < 8; i++)
+		for (i = 0; i < 9; i++)
 			ASN(p[i], 0);
 		mak4_assign_block(&s->failed, 0);
 		mak4_assign_block(&s->pop_open, 0);
@@ -1282,7 +1530,7 @@ init_app_class(void *stub, uintptr_t arg)
 		  "items"),
 		E(app_set_obj,
 		  "v@:@|setAssetsDirectory: setActivePID: setFinderIcon: "
-		  "setColorsFile:"),
+		  "setFinderIconDirectory: setColorsFile:"),
 		E(app_set_obj,
 		  "v@:@?|setActivationFailed: setPopupOpen: setPopupPrepare:"),
 		E(app_set_items, "v@:@|setItems:"),

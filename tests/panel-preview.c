@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stddef.h>
@@ -181,6 +182,133 @@ items_equal_fixture(void *ctx)
 
 	return items && MSG1(BOOL, items, "isEqual:", id,
 	                     fixture_state(c->model)->fixture);
+}
+
+static CGImageRef
+as_cgimage(id obj)
+{
+	if (!obj || CFGetTypeID((CFTypeRef)obj) != CGImageGetTypeID())
+		return NULL;
+	return (CGImageRef)obj;
+}
+
+static id
+make_finder_item(void)
+{
+	id d = make_item("file:///System/Library/CoreServices/Finder.app");
+
+	mak4_put(d, "label", STR("Finder"));
+	mak4_put(d, "bundleIdentifier", STR("com.apple.finder"));
+	mak4_put(d, "active", mak4_boolean(0));
+	return d;
+}
+
+static void
+display_view_tree(id view)
+{
+	id subs = MSG(id, view, "subviews");
+	unsigned long i, n = mak4_count(subs);
+	id layer = MSG(id, view, "layer");
+
+	MSG(void, view, "displayIfNeeded");
+	if (layer)
+		MSG(void, layer, "displayIfNeeded");
+	for (i = 0; i < n; i++)
+		display_view_tree(mak4_at(subs, i));
+}
+
+static void
+check_preview_exact_icons(id root)
+{
+	static const CGFloat hs[3] = { 24.0, 48.0, 80.0 };
+	static const CGFloat scs[2] = { 1.0, 2.0 };
+	void *pool = objc_autoreleasePoolPush();
+	Class fix_cls = ensure_fixture_class();
+	Class pv_cls = mak4_panel_preview_class();
+	id items_arr[2], model, view, window, ta;
+	size_t si, hi, bi;
+	int all_exact = 1, finder_over_128 = 0, app_over_128 = 0;
+
+	model = MSG(id, (id)fix_cls, "new");
+	items_arr[0] = make_finder_item();
+	items_arr[1] = make_item("file:///System/Applications/TextEdit.app");
+	mak4_assign(&fixture_state(model)->fixture,
+	            MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *,
+	                 items_arr, unsigned long, 2));
+	MSG(void, model, "refresh");
+
+	view = MSG2(id, MSG(id, (id)pv_cls, "alloc"),
+	            "initWithRoot:model:", id, root, id, model);
+	window = MSG4(id, MSG(id, CLS("NSWindow"), "alloc"),
+	              "initWithContentRect:styleMask:backing:defer:", CGRect,
+	              CGRectMake(0, 0, 800, 24), unsigned long,
+	              STYLE_BORDERLESS, unsigned long, BACKING_BUFFERED, BOOL,
+	              YES);
+	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
+	MSG1(void, window, "setContentView:", id, view);
+	ta = MSG(id, view, "taskApplet");
+
+	for (si = 0; si < 2; si++) {
+		CGFloat sc = scs[si];
+
+		MSG1(void, view, "setRenderingScale:", CGFloat, sc);
+		for (hi = 0; hi < 3; hi++) {
+			id btns;
+
+			resize_layout(window, view, 800, hs[hi]);
+			display_view_tree(view);
+			MSG(void, CLS("CATransaction"), "flush");
+			btns = MSG(id, ta, "taskButtons");
+			if (mak4_count(btns) != 2) {
+				all_exact = 0;
+				continue;
+			}
+			for (bi = 0; bi < 2; bi++) {
+				id b = mak4_at(btns, bi);
+				CGRect ir = MSG(CGRect,
+				                MSG1(id, b, "valueForKey:", id,
+				                     STR("iconRect")),
+				                "rectValue");
+				id subl = MSG(id, MSG(id, b, "layer"),
+				              "sublayers");
+				id il = mak4_count(subl) >= 2 ?
+				                mak4_at(subl, 1) :
+				                nil;
+				id contents =
+					il ? MSG(id, il, "contents") : nil;
+				CGImageRef cg = as_cgimage(contents);
+				size_t exp_w =
+					(size_t)lround(ir.size.width * sc);
+				size_t exp_h =
+					(size_t)lround(ir.size.height * sc);
+
+				if (!cg || CGImageGetWidth(cg) != exp_w ||
+				    CGImageGetHeight(cg) != exp_h)
+					all_exact = 0;
+				if (hs[hi] == 80.0 && sc == 2.0 && cg &&
+				    CGImageGetWidth(cg) > 128) {
+					if (bi == 0)
+						finder_over_128 = 1;
+					else
+						app_over_128 = 1;
+				}
+			}
+		}
+	}
+	check_that(all_exact,
+	           "Panel preview loads Finder start-here-kde directory and "
+	           "app icons at exact iconRect * scale pixels across "
+	           "24/48/80 pt and 1x/2x");
+	check_that(finder_over_128 && app_over_128,
+	           "Panel preview 80 pt @ 2x Finder and app icons exceed "
+	           "128 px after resize");
+
+	MSG1(void, window, "setContentView:", id, nil);
+	CFRelease(view);
+	MSG(void, window, "close");
+	CFRelease(window);
+	CFRelease(model);
+	objc_autoreleasePoolPop(pool);
 }
 
 struct run_ctx {
@@ -581,6 +709,7 @@ run_body(void *ctx)
 	if (held)
 		CFRelease(held);
 	objc_destroyWeak(&weak);
+	check_preview_exact_icons(STR(rc->root));
 	rc->status = check_finish("Panel content view");
 }
 
