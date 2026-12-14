@@ -538,7 +538,8 @@ run_gpu_tests(void *arg)
 
 	check_section("Exact-size task icon GPU layers");
 	{
-		static const CGFloat hs[3] = { 24.0, 48.0, 80.0 };
+		static const CGFloat hs[] = { 24, 28, 48, 56, 80 };
+		static const CGFloat sizes[] = { 16, 22, 32, 48, 75 };
 		static const CGFloat scs[2] = { 1.0, 2.0 };
 		id ex_items[3], ex_model, ex_app, ex_win, fdir;
 		size_t hi, si, bi;
@@ -572,7 +573,7 @@ run_gpu_tests(void *arg)
 			CGFloat sc = scs[si];
 
 			MV1(ex_app, "setRenderingScale:", CGFloat, sc);
-			for (hi = 0; hi < 3; hi++) {
+			for (hi = 0; hi < TEST_LEN(hs); hi++) {
 				id btns;
 
 				MV1(ex_win, "setContentSize:", CGSize,
@@ -626,14 +627,12 @@ run_gpu_tests(void *arg)
 					                     "Filter"),
 					             STR("lanczos")))
 						lanczos = 0;
+					if (ir.size.width != sizes[hi] ||
+					    ir.size.height != sizes[hi])
+						all_exact = 0;
 					if (bi == 1)
-						dock_same &=
-							ir.size.width ==
-								hs[hi] &&
-							same_as_dock(
-								cg,
-								ir.size.width,
-								sc);
+						dock_same &= same_as_dock(
+							cg, ir.size.width, sc);
 				}
 				if (sc == 2.0 &&
 				    (hs[hi] == 24.0 || hs[hi] == 80.0)) {
@@ -686,7 +685,7 @@ run_gpu_tests(void *arg)
 		check_that(all_exact,
 		           "Finder dir, app bundle, and webloc task icons "
 		           "decode at exact iconRect * scale pixels across "
-		           "24/48/80 pt and 1x/2x");
+		           "24/28/48/56/80 pt and 1x/2x");
 		check_that(saw_over_128 == 3,
 		           "Large 80 pt @ 2x task icons exceed 128 px with no "
 		           "hardcoded 128 px cap");
@@ -696,7 +695,7 @@ run_gpu_tests(void *arg)
 		check_that(dock_same,
 		           "App task icon pixels equal the Dock's ISIcon "
 		           "render at iconRect size and scale (no crop, no "
-		           "rescale) across 24/48/80 pt and 1x/2x");
+		           "rescale) across 24/28/48/56/80 pt and 1x/2x");
 		check_that(lanczos,
 		           "Task icon layers use Lanczos minification like "
 		           "DOCKTileLayer");

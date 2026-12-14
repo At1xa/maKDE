@@ -489,9 +489,9 @@ run_body(void *ctx)
 	check_that(
 		MSG(CGRect, view, "tasksFrame").size.height == 44 &&
 			CGRectGetMinY(MSG(CGRect, view, "tasksFrame")) == 0 &&
-			task_icon.size.width == 44,
+			task_icon.size.width == 32,
 		"CanFillArea gives a 44 pt panel full-height task hitboxes, "
-		"edge glows and 44 pt icons");
+		"edge glows and 32 pt icons");
 
 	cfg = MSG(id, CLS("NSMutableDictionary"), "dictionary");
 	mak4_put(cfg, "floating", mak4_boolean(1));
@@ -505,8 +505,8 @@ run_body(void *ctx)
 	check_that(MSG(CGRect, view, "tasksFrame").size.height == 56 &&
 	                   CGRectGetMinY(MSG(CGRect, view, "tasksFrame")) ==
 	                           8 &&
-	                   task_icon.size.width == 56,
-	           "Floating 56 pt body keeps 8 pt gaps and paints 56 pt "
+	                   task_icon.size.width == 48,
+	           "Floating 56 pt body keeps 8 pt gaps and paints 48 pt "
 	           "application icons");
 
 	floating_req = MSG(CGSize, view, "intrinsicContentSize");
@@ -550,11 +550,9 @@ run_body(void *ctx)
 	check_that(
 		MSG(BOOL, view, "contentFits") &&
 			MSG(id, ta, "superview") != nil &&
-			task_icon.size.width ==
-				floor(MSG(CGRect, first_btn, "frame")
-				              .size.width),
+			task_icon.size.width == 48,
 		"Task Manager uses its upstream flexible width before hiding "
-		"controls, fitting the icon to the narrower button");
+		"controls, retaining a 48 pt icon");
 
 	cfg = MSG(id, CLS("NSMutableDictionary"), "dictionary");
 	mak4_put(cfg, "floating", mak4_boolean(0));

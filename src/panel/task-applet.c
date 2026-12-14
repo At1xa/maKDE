@@ -1200,7 +1200,7 @@ app_layout(id self, SEL cmd)
 	struct app_data *s = AS(self);
 	struct insets m;
 	CGRect b = mak4_bounds(self), box;
-	double h = b.size.height, w, x = 0, ls, sc, sw, off;
+	double h = b.size.height, w, x = 0, ls, sc, sw, off, isz;
 	size_t i, n;
 	MSUPER(void, self, NSV, cmd);
 	if (!s->theme || h <= 0)
@@ -1209,6 +1209,10 @@ app_layout(id self, SEL cmd)
 	IF(s->tcnt, w = fmin(w, fmax(0, b.size.width - ls) / (double)s->tcnt));
 	sc = mak4_backing_scale(self, s->rsc), IF(sc != 1 && sc != 2, sc = 2);
 	box = icon_box(w, h, w, m);
+	/* Kirigami IconSizes::roundedIconSize after Plasma task margins. */
+	isz = floor(fmin(box.size.width, box.size.height));
+	if (isz >= 16 && isz < 64)
+		isz = isz < 22 ? 16 : isz < 32 ? 22 : isz < 48 ? 32 : 48;
 	for (i = 0, n = MC_(s->items); i < n; i++) {
 		id it = MA_(s->items, i), btn = btn_for_item(s, it);
 		int l = ISF(it);
@@ -1219,12 +1223,10 @@ app_layout(id self, SEL cmd)
 			              bs->active ? 2 :
 			                           mak4_flag(G(it, "running"));
 			struct fkey fk = { s->trev, st, s->top, 1, sw, h, sc };
-			/* Dock artwork already includes its optical margins.
-			 */
-			double isz = floor(fmin(sw, h) * sc) / sc;
 			CGRect nr =
-				RM(round((sw - isz) * sc / 2) / sc,
-				   round((h - isz) * sc / 2) / sc, isz, isz);
+				RM((sw - isz) / 2,
+				   box.origin.y + (box.size.height - isz) / 2,
+				   isz, isz);
 			CGRect nb = CGRectOffset(box, off, 0);
 			mak4_set_frame_if(btn, RM(x, 0, sw, h));
 			if (!bs->fk.ok || memcmp(&bs->fk, &fk, sizeof(fk))) {
