@@ -73,7 +73,8 @@
 
 struct lc {
 	struct lc *next;
-	id item, pub, root, view, retired, restore, csts, model, dw, dv;
+	id raw_item, item, pub, root, view, retired, restore, csts, model, dw,
+		dv;
 	CGRect frame, slot;
 	uint64_t identity, sequence;
 	unsigned flags;
@@ -127,36 +128,67 @@ ltry(const char *msg, void (^fn)(void))
 		fprintf(stderr, "Status %s failed\n", msg);
 	return t;
 }
+static void
+lc_free_node(struct lc *n)
+{
+	objc_destroyWeak(&n->item);
+	mak4_rel(n->pub);
+	mak4_rel(n->root);
+	mak4_rel(n->view);
+	mak4_rel(n->retired);
+	mak4_rel(n->restore);
+	mak4_rel(n->csts);
+	mak4_rel(n->model);
+	mak4_rel(n->dw);
+	mak4_rel(n->dv);
+	free(n);
+}
+
 static struct lc *
 lwalk(id match, int cr, unsigned req, unsigned den, int prune, id out)
 {
 	struct lc **p = &head, *n;
-	id c, *f;
-	int i;
-	while ((n = *p)) {
-		c = objc_loadWeakRetained(&n->item);
-		if (!c || (prune && !n->flags)) {
-			mak4_rel(c);
-			*p = n->next;
-			objc_destroyWeak(&n->item);
-			for (f = &n->pub, i = 0; i < 9; i++)
-				mak4_rel(f[i]);
-			free(n);
-			continue;
-		}
-		if (match && c == match) {
+	id c;
+	if (match && !prune && !out) {
+		while ((n = *p)) {
+			if (n->raw_item != match) {
+				p = &n->next;
+				continue;
+			}
+			c = objc_loadWeakRetained(&n->item);
+			if (!c) {
+				*p = n->next;
+				lc_free_node(n);
+				continue;
+			}
 			CFRelease(c);
 			return n;
 		}
-		if (out && (n->flags & req) == req && !(n->flags & den))
-			mak4_add(out, c);
-		CFRelease(c);
-		p = &n->next;
+	} else {
+		while ((n = *p)) {
+			c = objc_loadWeakRetained(&n->item);
+			if (!c || (prune && !n->flags)) {
+				mak4_rel(c);
+				*p = n->next;
+				lc_free_node(n);
+				continue;
+			}
+			if (match && c == match) {
+				CFRelease(c);
+				return n;
+			}
+			if (out && (n->flags & req) == req &&
+			    !(n->flags & den))
+				mak4_add(out, c);
+			CFRelease(c);
+			p = &n->next;
+		}
 	}
 	if (!cr || !match)
 		return NULL;
 	if (!(n = calloc(1, sizeof(*n))))
 		abort();
+	n->raw_item = match;
 	objc_initWeak(&n->item, match);
 	n->next = head;
 	return head = n;
@@ -172,16 +204,18 @@ lhas(id it, unsigned req, unsigned den)
 static void
 lclr(struct lc *n, unsigned extra)
 {
-	id *p;
-	int i;
 	if (!n)
 		return;
 	n->flags &=
 		~((n->flags & F_FB ? (F_TALL & ~(F_REM | F_CTX)) :
 		                     (mak4_assign((&n->model), 0), F_TALL)) |
 		  extra);
-	for (p = &n->pub, i = 0; i < 6; i++)
-		mak4_assign((&p[i]), 0);
+	mak4_assign(&n->pub, 0);
+	mak4_assign(&n->root, 0);
+	mak4_assign(&n->view, 0);
+	mak4_assign(&n->retired, 0);
+	mak4_assign(&n->restore, 0);
+	mak4_assign(&n->csts, 0);
 }
 #define CLR_DET(n)                                         \
         ((n)->flags &= ~F_DET, mak4_assign((&(n)->dw), 0), \
@@ -733,7 +767,7 @@ mak4_status_lifecycle_retire(id it)
 static int
 inert_set(id it, int on)
 {
-	struct lc *n = it ? lfind(it, on) : NULL;
+	struct lc *n = it ? lfind(it, on && active) : NULL;
 	id w, v;
 	BOOL sh, rel;
 	CGRect f;

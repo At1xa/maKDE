@@ -3051,6 +3051,8 @@ sync_lc(void)
 		     "postNotificationName:object:userInfo:", id,
 		     STR("org.mak4.status-items.changed"), id, 0, id, 0);
 }
+static double sc_poll_last;
+
 static void
 stopsw(void)
 {
@@ -3060,6 +3062,7 @@ stopsw(void)
 		CFRelease(scobs);
 		scobs = NULL;
 	}
+	sc_poll_last = 0.0;
 }
 static uint64_t
 scene_id(const char *s)
@@ -3073,11 +3076,17 @@ scene_id(const char *s)
 static void
 sc_poll_cb(CFRunLoopObserverRef ob, CFRunLoopActivity ac, void *info)
 {
-	id ws = MID(NSApp, "windows"), w, v, k;
+	id ws, w, v, k;
 	unsigned long i, n;
+	double now;
 	(void)ob, (void)ac, (void)info;
 	if (!inst || lpend)
 		return;
+	now = mak4_uptime();
+	if (sc_poll_last > 0.0 && now - sc_poll_last < 0.25)
+		return;
+	sc_poll_last = now;
+	ws = MID(NSApp, "windows");
 	for (i = 0, n = mak4_count(ws); i < n; i++) {
 		if (!SCU((w = mak4_at(ws, i))))
 			continue;
@@ -3167,14 +3176,10 @@ syncsc(void)
 	if (!un)
 		return;
 	nc = mak4_nc();
-	for (i = 0; i < 2; i++)
-		addobs(&sobs, nc,
-		       i ? NSWindowDidUpdateNotification :
-		           NSWindowDidExposeNotification,
-		       0, 0, ^(id note) {
-			 if (inst && SCU(MID(note, "object")))
-				 sdirty_cb();
-		       });
+	addobs(&sobs, nc, NSWindowDidExposeNotification, 0, 0, ^(id note) {
+	  if (inst && SCU(MID(note, "object")))
+		  sdirty_cb();
+	});
 	if ((scobs = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting,
 	                                     true, 0, sc_poll_cb, NULL)))
 		CFRunLoopAddObserver(CFRunLoopGetMain(), scobs,
