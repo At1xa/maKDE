@@ -14,6 +14,7 @@
 
 #include "../objc-hook.h"
 #include "../objc.h"
+#include "image-uuid.h"
 #include "status-model.h"
 
 #define S(x) sel_registerName(x)
@@ -77,25 +78,30 @@ ntree(id v, SEL s)
 }
 
 static Method
-admit(Class cls, const char *nm, const char *enc, int meta, const char *sym)
+admit(Class cls, const char *name, const char *encoding, int meta,
+      const char *symbol)
 {
-	Class app = C("NSApplication");
-	const char *p = app ? class_getImageName(app) : NULL;
-	Method m;
-	const void *cd;
-	Dl_info im;
-	if (!cls || !p)
+	Method method;
+	IMP implementation;
+	const void *address;
+	Dl_info image;
+
+	if (meta)
+		cls = object_getClass((id)cls);
+	method = mak4_method(cls, name, encoding, 0);
+	if (!method)
 		return NULL;
-	m = meta ? class_getClassMethod(cls, S(nm)) :
-	           class_getInstanceMethod(cls, S(nm));
-	if (!m || strcmp(method_getTypeEncoding(m), enc))
+	/* Check the current implementation even after a previous lookup. */
+	implementation = method_getImplementation(method);
+	if (!mak4_appkit_implementation(implementation))
 		return NULL;
-	cd = STRIP(method_getImplementation(m));
-	if (!dladdr(cd, &im) || strcmp(im.dli_fname, p) ||
-	    (sym && (im.dli_saddr != cd || !im.dli_sname ||
-	             strcmp(im.dli_sname, sym))))
+	if (!symbol)
+		return method;
+	address = STRIP(implementation);
+	if (!dladdr(address, &image) || image.dli_saddr != address ||
+	    !image.dli_sname || strcmp(image.dli_sname, symbol))
 		return NULL;
-	return m;
+	return method;
 }
 
 static id

@@ -342,6 +342,30 @@ static void existingbuttonsubclass(void) {
 	puts("PASS: initialized button subclasses dispose native backing, keep actions and restore without rerunning their initializer");
 }
 
+static int foreign_calls;
+
+static id
+foreign_getter(id owner, SEL selector)
+{
+	(void)owner;
+	(void)selector;
+	foreign_calls++;
+	return nil;
+}
+
+static void
+check_native_getter(Method getter)
+{
+	IMP original;
+	void *items;
+
+	CHECK(getter && mak4_status_native_items());
+	original = method_setImplementation(getter, (IMP)foreign_getter);
+	items = mak4_status_native_items();
+	method_setImplementation(getter, original);
+	CHECK(!items && !foreign_calls && mak4_status_native_items());
+}
+
 int main(void) {
 	@autoreleasepool {
 		NSStatusItem *existing, *item, *custom, *next, *owned; NSStatusBarButton *button, *nextbutton;
@@ -351,6 +375,8 @@ int main(void) {
 
 		test_app_init(0); constructionthreads();
 		existing = [NSStatusBar.systemStatusBar statusItemWithLength:30]; original = object_getIvar(existing, window); CHECK(original);
+		check_native_getter(class_getClassMethod(NSStatusBar.class, @selector(systemStatusBar)));
+		check_native_getter(class_getInstanceMethod(NSStatusBar.class, sel_registerName("_statusItems")));
 		@autoreleasepool {
 			owned = init_item(LifecycleWindowSubclass.class, NSStatusBar.systemStatusBar, NSVariableStatusItemLength, 1000, 0);
 			ownedview = [[LifecycleOwnedView alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];

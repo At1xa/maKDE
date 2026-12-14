@@ -222,7 +222,7 @@ build/menubar.dylib: $(SERVER_OBJECTS) | build
 
 # Status item models.
 STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-ax.o
-build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/objc.h src/objc-hook.h | build
+build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/image-uuid.h src/objc.h src/objc-hook.h | build
 	$(C99S) -fexceptions -c src/menubar/status-model.c -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
@@ -638,8 +638,8 @@ test-status-launch: build/status-launch-test build/exit-wait-test
 build/panel-items: src/menubar/status-pixels.h src/panel/remote-view.h $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
 build/menubar-status.dylib build/menubar-status-test.dylib: build/status-render.o build/status-lifecycle.o src/menubar/popup-place.h src/menubar/status-render.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h src/menubar/status-model.h src/menubar/status-order.h src/menubar/status-ax.h build/status-windows.o src/menubar/status-windows.h
 build/status-lifecycle.o: src/menubar/status-lifecycle.c src/objc.h src/menubar/status-lifecycle.h src/menubar/status-model.h
-build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS)
-	$(OBJC) -fobjc-arc-exceptions tests/status-lifecycle.m $(STATUS_MODELS) -framework AppKit -o $@
+build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS) build/image-uuid.o
+	$(OBJC) -fobjc-arc-exceptions tests/status-lifecycle.m $(STATUS_MODELS) build/image-uuid.o -framework AppKit -o $@
 
 .PHONY: test-status-lifecycle
 test-status-lifecycle: build/status-lifecycle-test

@@ -107,8 +107,8 @@ cache_appkit_text(void)
 	pthread_mutex_unlock(&appkit_lk);
 }
 
-static int
-matching_appkit(IMP implementation)
+int
+mak4_appkit_implementation(IMP implementation)
 {
 	uintptr_t address, start;
 	unsigned long size;
@@ -137,7 +137,7 @@ mak4_appkit_method(Class type, const char *name, const char *encoding,
 	if (meta)
 		type = object_getClass((id)type);
 	entry = mak4_method(type, name, encoding, 1);
-	if (!entry || !matching_appkit(method_getImplementation(entry)))
+	if (!entry || !mak4_appkit_implementation(method_getImplementation(entry)))
 		return NULL;
 	return entry;
 }
