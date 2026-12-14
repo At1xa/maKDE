@@ -48,6 +48,28 @@ extern const double NSFontWeightBold;
 
 typedef void (^chg_blk)(id, unsigned long);
 typedef void (^err_blk)(id);
+
+/* Context-menu item tags, read back by run_context_action. */
+enum {
+	ACTION_OPEN = 1,
+	ACTION_SHOW_IN_FINDER = 2,
+	ACTION_KEEP_IN_PANEL = 3,
+	ACTION_REMOVE_FROM_DOCK = 4,
+	ACTION_OPEN_AT_LOGIN = 5,
+	ACTION_ASSIGN_SPACE = 6,
+	ACTION_SET_OTHER_OPTION = 7,
+	ACTION_REMOVE_OTHER = 8,
+	ACTION_FOCUS_WINDOW = 9,
+	ACTION_OPEN_RECENT = 10,
+	ACTION_SHOW_ALL_WINDOWS = 11,
+	ACTION_SHOW = 12,
+	ACTION_HIDE = 13,
+	ACTION_HIDE_OTHERS = 14,
+	ACTION_RELAUNCH = 15,
+	ACTION_QUIT = 16,
+	ACTION_FORCE_QUIT = 17
+};
+
 struct di_state {
 	id items, ws_obs, app_obs, pref_obs, ppath, pdir_path, subs, bms,
 		cprefs, badges;
@@ -2779,11 +2801,13 @@ static void
 add_opts_tail(id self, id opts, id ident, id u)
 {
 	if (u && MB(u, "isFileURL"))
-		add_entry(self, opts, ident, STR("Open at Login"), 5,
+		add_entry(self, opts, ident, STR("Open at Login"),
+		          ACTION_OPEN_AT_LOGIN,
 		          ((MSG1(BOOL, self, "opensAtLoginForURL:", id, u) !=
 		            0)),
 		          0);
-	add_entry(self, opts, ident, STR("Show in Finder"), 2, 0, 0);
+	add_entry(self, opts, ident, STR("Show in Finder"),
+	          ACTION_SHOW_IN_FINDER, 0, 0);
 }
 static id
 menu_for_other(id self, id item, id role)
@@ -2803,9 +2827,10 @@ menu_for_other(id self, id item, id role)
 	int g, isdir = string_is(role, CFSTR("directory"));
 	long cur, val;
 	if (!isdir && !string_is(role, CFSTR("file"))) {
-		add_entry(self, menu, ident, STR("Remove from Dock"), 8, 0, 0);
+		add_entry(self, menu, ident, STR("Remove from Dock"),
+		          ACTION_REMOVE_OTHER, 0, 0);
 		add_sep(menu);
-		add_entry(self, menu, ident, STR("Open"), 1, 0, 0);
+		add_entry(self, menu, ident, STR("Open"), ACTION_OPEN, 0, 0);
 		return menu;
 	}
 	if (isdir) {
@@ -2822,14 +2847,16 @@ menu_for_other(id self, id item, id role)
 				d = mak4_dict();
 				mak4_put(d, "key", STR(gk[g]));
 				mak4_put(d, "value", mak4_integer(val));
-				add_entry(self, menu, ident, STR(buf), 7,
+				add_entry(self, menu, ident, STR(buf),
+				          ACTION_SET_OTHER_OPTION,
 				          ((val == cur)), d);
 			}
 		}
 		add_sep(menu);
 	}
 	opts = new_menu(STR("Options"));
-	add_entry(self, opts, ident, STR("Remove from Dock"), 8, 0, 0);
+	add_entry(self, opts, ident, STR("Remove from Dock"),
+	          ACTION_REMOVE_OTHER, 0, 0);
 	add_opts_tail(self, opts, ident,
 	              isdir ? 0 : url_str(mak4_get(item, "url")));
 	add_submenu(menu, "Options", opts);
@@ -2839,7 +2866,7 @@ menu_for_other(id self, id item, id role)
 	                   fmt_cf(CFSTR("Open \xe2\x80\x9c%@\xe2\x80\x9d"),
 	                          lbl, 0) :
 	                   STR("Open")),
-	          1, 0, 0);
+	          ACTION_OPEN, 0, 0);
 	return menu;
 }
 static void
@@ -3018,7 +3045,7 @@ build_context_menu(id self, id ident, CGDirectDisplayID disp)
 					                  mak4_integer(0)));
 					e = add_entry(self, menu, ident,
 					              (t ? t : STR("Window")),
-					              9,
+					              ACTION_FOCUS_WINDOW,
 					              mak4_flag(mak4_get(
 							      w, "active")),
 					              ex);
@@ -3058,7 +3085,7 @@ build_context_menu(id self, id ident, CGDirectDisplayID disp)
 					         MSG1(id, fm,
 					              "displayNameAtPath:", id,
 					              dp)),
-					10, 0, doc);
+					ACTION_OPEN_RECENT, 0, doc);
 				set_mi_img(e, cached_icon(1, 0, dp));
 			}
 		}
@@ -3067,7 +3094,8 @@ build_context_menu(id self, id ident, CGDirectDisplayID disp)
 		int p = mak4_flag(mak4_get(item, "persistent"));
 		add_entry(self, opts, ident,
 		          STR(p ? "Remove from Dock" : "Keep in Panel"),
-		          ((p ? 4 : 3)), 0, 0);
+		          p ? ACTION_REMOVE_FROM_DOCK : ACTION_KEEP_IN_PANEL,
+		          0, 0);
 		add_opts_tail(self, opts, ident, app);
 	}
 	if (mak4_length(bid)) {
@@ -3083,7 +3111,8 @@ build_context_menu(id self, id ident, CGDirectDisplayID disp)
 			add_label(opts, "Assign To");
 			for (i = 0; i < cn && i < 16; i++)
 				MV1(add_entry(self, opts, ident,
-				              STR(ch[i].title), 6,
+				              STR(ch[i].title),
+				              ACTION_ASSIGN_SPACE,
 				              ch[i].checked,
 				              STR(ch[i].space_uuid)),
 				    "setIndentationLevel:", long, 1L);
@@ -3095,13 +3124,14 @@ build_context_menu(id self, id ident, CGDirectDisplayID disp)
 	}
 	add_sep(menu);
 	if (run) {
-		add_entry(self, menu, ident, STR("Show All Windows"), 11, 0,
-		          0);
+		add_entry(self, menu, ident, STR("Show All Windows"),
+		          ACTION_SHOW_ALL_WINDOWS, 0, 0);
 		if (mak4_flag(mak4_get(item, "hidden")))
-			add_entry(self, menu, ident, STR("Show"), 12, 0, 0);
+			add_entry(self, menu, ident, STR("Show"), ACTION_SHOW,
+			          0, 0);
 		else
-			add_alt(self, menu, ident, "Hide", 13, "Hide Others",
-			        14,
+			add_alt(self, menu, ident, "Hide", ACTION_HIDE,
+			        "Hide Others", ACTION_HIDE_OTHERS,
 			        MSG1(size_t, self,
 			             "visibleOtherApplicationCountForItem:",
 			             id, item) > 0);
@@ -3110,15 +3140,15 @@ build_context_menu(id self, id ident, CGDirectDisplayID disp)
 			    (MSG(size_t, self, "currentModifierFlags") &
 			     (1UL << 19)))
 				add_entry(self, menu, ident, STR("Relaunch"),
-				          15, 0, 0);
+				          ACTION_RELAUNCH, 0, 0);
 		} else if (unresp)
-			add_entry(self, menu, ident, STR("Force Quit"), 17, 0,
-			          0);
+			add_entry(self, menu, ident, STR("Force Quit"),
+			          ACTION_FORCE_QUIT, 0, 0);
 		else
-			add_alt(self, menu, ident, "Quit", 16, "Force Quit",
-			        17, 1);
+			add_alt(self, menu, ident, "Quit", ACTION_QUIT,
+			        "Force Quit", ACTION_FORCE_QUIT, 1);
 	} else
-		add_entry(self, menu, ident, STR("Open"), 1, 0, 0);
+		add_entry(self, menu, ident, STR("Open"), ACTION_OPEN, 0, 0);
 	return menu;
 }
 
@@ -3147,12 +3177,12 @@ run_context_action(id self, id sender)
 	bid = mak4_get(item, "bundleIdentifier");
 	tu = item_url(s, item);
 	app = tu && MB(tu, "isFileURL") ? tu : 0;
-	if (act == 9)
+	if (act == ACTION_FOCUS_WINDOW)
 		MV2(self, "focusWindowPID:wid:", pid_t,
 		    MSG(int, mak4_get(extra, "pid"), "intValue"), uint32_t,
 		    MSG(unsigned int, mak4_get(extra, "wid"),
 		        "unsignedIntValue"));
-	else if (act == 10) {
+	else if (act == ACTION_OPEN_RECENT) {
 		if (app && mak4_kind(extra, "NSURL"))
 			MSG4(void, mak4_ws(),
 			     "openURLs:withApplicationAtURL:configuration:"
@@ -3164,27 +3194,30 @@ run_context_action(id self, id sender)
 			     MC("NSWorkspaceOpenConfiguration",
 			        "configuration"),
 			     id, 0);
-	} else if (act == 3 || act == 4)
+	} else if (act == ACTION_KEEP_IN_PANEL ||
+	           act == ACTION_REMOVE_FROM_DOCK)
 		MSG4(void, self, "setKept:forURL:bundle:label:", BOOL,
-		     act == 3, id, app, id, bid, id, mak4_get(item, "label"));
-	else if (act == 5)
+		     act == ACTION_KEEP_IN_PANEL, id, app, id, bid, id,
+		     mak4_get(item, "label"));
+	else if (act == ACTION_OPEN_AT_LOGIN)
 		MV2(self, "setOpensAtLogin:forURL:", BOOL,
 		    ML(sender, "state") != 1L, id, app);
-	else if (act == 6)
+	else if (act == ACTION_ASSIGN_SPACE)
 		MSG3(void, self, "setSpaceBinding:forBundle:pids:", id,
 		     mak4_length(extra) ? extra : 0, id, bid, id,
 		     arr_val(mak4_get(item, "pids")));
-	else if (act == 7)
+	else if (act == ACTION_SET_OTHER_OPTION)
 		MSG3(void, self, "setOtherOption:value:forURL:", id,
 		     str_val(mak4_get(extra, "key")), id,
 		     mak4_get(extra, "value"), id, tu);
-	else if (act == 8)
+	else if (act == ACTION_REMOVE_OTHER)
 		MV1(self, "removeOtherURL:", id, tu);
-	else if (act == 14)
+	else if (act == ACTION_HIDE_OTHERS)
 		MV1(self, "hideOthersKeepingPIDs:", id,
 		    arr_val(mak4_get(item, "pids")));
-	else if (act == 1 || act == 2)
-		items_perform_action(self, 0, act == 2 ? 1UL : 0UL,
+	else if (act == ACTION_OPEN || act == ACTION_SHOW_IN_FINDER)
+		items_perform_action(self, 0,
+		                     act == ACTION_SHOW_IN_FINDER ? 1UL : 0UL,
 		                     mak4_get(item, "id"), 0);
 	else
 		for (finder = string_is(bid, CFSTR("com.apple.finder")),
@@ -3196,26 +3229,26 @@ run_context_action(id self, id sender)
 				id, CLS("NSRunningApplication"),
 				"runningApplicationWithProcessIdentifier:",
 				pid_t, pid);
-			if (act == 15 && finder) {
+			if (act == ACTION_RELAUNCH && finder) {
 				MV1(self, "relaunchFinderPID:", pid_t, pid);
 				i = n;
-			} else if (act == 17 && !finder)
+			} else if (act == ACTION_FORCE_QUIT && !finder)
 				MV1(self, "forceQuitPID:", pid_t, pid);
 			else if (!proc || MB(proc, "isTerminated") ||
 			         (mak4_get(item, "url") &&
 			          !mak4_eq(norm_url(MID(proc, "bundleURL")),
 			                   norm_s(mak4_get(item, "url")))))
 				continue;
-			else if (act == 11) {
+			else if (act == ACTION_SHOW_ALL_WINDOWS) {
 				MV1(self, "showAllWindowsForApp:", id, proc);
 				i = n;
-			} else if (act == 13)
+			} else if (act == ACTION_HIDE)
 				MB(proc, "hide");
-			else if (act == 12) {
+			else if (act == ACTION_SHOW) {
 				MB(proc, "unhide");
 				MSG1(BOOL, proc,
 				     "activateWithOptions:", size_t, 2UL);
-			} else if (act == 16 &&
+			} else if (act == ACTION_QUIT &&
 			           !string_is(MID(proc, "bundleIdentifier"),
 			                      CFSTR("com.apple.finder")))
 				MB(proc, "terminate");
