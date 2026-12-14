@@ -990,12 +990,18 @@ btn_with_pmods(struct btn_data *s, size_t next, size_t rest, void (^fn)(void))
 	});
 }
 static BOOL
-btn_ax_act(id self, SEL cmd)
+btn_ax_show_menu(id self, SEL cmd)
+{
+	(void)cmd;
+	return btn_show_menu(self, 0, "task accessibilityPerformShowMenu");
+}
+
+static BOOL
+btn_ax_press(id self, SEL cmd)
 {
 	__block BOOL ok = NO;
-	if (sel_isEqual(cmd, sel_registerName("accessibilityPerformShowMenu")))
-		return btn_show_menu(self, 0,
-		                     "task accessibilityPerformShowMenu");
+
+	(void)cmd;
 	if (!MB(self, "isEnabled"))
 		return NO;
 	btn_run_prepare(self);
@@ -1007,13 +1013,34 @@ btn_ax_act(id self, SEL cmd)
 }
 
 static BOOL
-ret_bool(id self, SEL cmd)
+btn_is_flipped(id self, SEL cmd)
 {
-	return sel_isEqual(cmd, sel_registerName("isOpaque")) ?
-	               NO :
-	       sel_isEqual(cmd, sel_registerName("isAccessibilitySelected")) ?
-	               BS(self)->active != 0 :
-	               YES;
+	(void)self;
+	(void)cmd;
+	return YES;
+}
+
+static BOOL
+btn_wants_update_layer(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return YES;
+}
+
+static BOOL
+btn_is_opaque(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return NO;
+}
+
+static BOOL
+btn_is_accessibility_selected(id self, SEL cmd)
+{
+	(void)cmd;
+	return BS(self)->active != 0;
 }
 
 static BOOL
@@ -1065,52 +1092,88 @@ set_btn_icon(id b, id img)
 	set_btn_icon_src(b, img, 0, 0);
 }
 static void
-btn_obj(id self, SEL cmd, id v)
+btn_set_icon_image(id self, SEL cmd, id v)
+{
+	(void)cmd;
+	set_btn_icon(self, v);
+}
+
+static void
+btn_set_badge_text(id self, SEL cmd, id v)
 {
 	struct btn_data *bs = BS(self);
-	if (sel_isEqual(cmd, sel_registerName("setIconImage:")))
-		set_btn_icon(self, v);
-	else if (!cmd || sel_isEqual(cmd, sel_registerName("setBadgeText:"))) {
-		if (v != bs->btxt && (!v || !mak4_eq(v, bs->btxt))) {
-			mak4_assign_copy(&bs->btxt, v);
-			DROP(bs, 0);
-			MV1(self, "setNeedsDisplay:", BOOL, YES);
-		}
-	} else if (sel_isEqual(cmd, sel_registerName("rightMouseDown:")))
-		btn_show_menu(self, v, "task rightMouseDown");
-	else if (sel_isEqual(cmd, sel_registerName("mouseEntered:")) ||
-	         sel_isEqual(cmd, sel_registerName("mouseExited:"))) {
-		int ent = sel_isEqual(cmd, sel_registerName("mouseEntered:"));
-		bs->hover = ent;
-		if (ent) {
-			if (!bs->fcg[1] && bs->fk.ok && bs->fk.st < 5) {
-				id o = objc_loadWeakRetained(&bs->owner);
-				IF(o, (bs->fcg[1] = art_image(
-					       AS(o)->theme, bs->fk.top,
-					       bs->fk.st, 1, bs->fk.w,
-					       bs->fk.h, bs->fk.sc),
-				       CFRelease(o)));
-			}
-		} else {
-			RIMG(&bs->fcg[1]);
-			RIMG(&bs->icg[1]);
-		}
+
+	(void)cmd;
+	if (v != bs->btxt && (!v || !mak4_eq(v, bs->btxt))) {
+		mak4_assign_copy(&bs->btxt, v);
+		DROP(bs, 0);
 		MV1(self, "setNeedsDisplay:", BOOL, YES);
-	} else {
-		size_t mods = 0, rest = bs->pmods;
-		if (sel_isEqual(cmd, sel_registerName("mouseDown:"))) {
-			if ((mods = MSG(size_t, v, "modifierFlags")) &
-			    (1UL << 18)) {
-				btn_show_menu(self, v, "task rightMouseDown");
-				return;
-			}
-			btn_run_prepare(self);
-			rest = 0;
-		}
-		btn_with_pmods(bs, mods, rest, ^{
-		  MSUPER1(void, self, objc_getClass("NSButton"), cmd, id, v);
-		});
 	}
+}
+
+static void
+btn_right_mouse_down(id self, SEL cmd, id v)
+{
+	(void)cmd;
+	btn_show_menu(self, v, "task rightMouseDown");
+}
+
+static void
+btn_mouse_entered(id self, SEL cmd, id v)
+{
+	struct btn_data *bs = BS(self);
+
+	(void)cmd;
+	(void)v;
+	bs->hover = 1;
+	if (!bs->fcg[1] && bs->fk.ok && bs->fk.st < 5) {
+		id o = objc_loadWeakRetained(&bs->owner);
+		IF(o,
+		   (bs->fcg[1] = art_image(AS(o)->theme, bs->fk.top, bs->fk.st,
+		                           1, bs->fk.w, bs->fk.h, bs->fk.sc),
+		    CFRelease(o)));
+	}
+	MV1(self, "setNeedsDisplay:", BOOL, YES);
+}
+
+static void
+btn_mouse_exited(id self, SEL cmd, id v)
+{
+	struct btn_data *bs = BS(self);
+
+	(void)cmd;
+	(void)v;
+	bs->hover = 0;
+	RIMG(&bs->fcg[1]);
+	RIMG(&bs->icg[1]);
+	MV1(self, "setNeedsDisplay:", BOOL, YES);
+}
+
+static void
+btn_super_with_pmods(id self, SEL cmd, id v, size_t mods, size_t rest)
+{
+	btn_with_pmods(BS(self), mods, rest, ^{
+	  MSUPER1(void, self, objc_getClass("NSButton"), cmd, id, v);
+	});
+}
+
+static void
+btn_mouse_down(id self, SEL cmd, id v)
+{
+	size_t mods;
+
+	if ((mods = MSG(size_t, v, "modifierFlags")) & (1UL << 18)) {
+		btn_show_menu(self, v, "task rightMouseDown");
+		return;
+	}
+	btn_run_prepare(self);
+	btn_super_with_pmods(self, cmd, v, mods, 0);
+}
+
+static void
+btn_perform_click(id self, SEL cmd, id v)
+{
+	btn_super_with_pmods(self, cmd, v, 0, BS(self)->pmods);
 }
 
 static void
@@ -1130,28 +1193,52 @@ set_str_if(id b, const char *g, const char *s, id v)
 Class
 mak4_task_button_class(void)
 {
-	static const struct mak4_method_spec m[] = {
-		E(btn_init, "initWithFrame:"),
-		E(btn_dealloc, "dealloc"),
-		E(btn_irect, "{CGRect={CGPoint=dd}{CGSize=dd}}@:|iconRect"),
-		E(btn_obj, "v@:@|setIconImage: setBadgeText: mouseEntered: "
-		           "mouseExited: mouseDown: performClick: "
-		           "rightMouseDown:"),
-		E(btn_tracking, "updateTrackingAreas"),
-		E(ret_bool, "B@:|isFlipped wantsUpdateLayer isOpaque "
-		            "isAccessibilitySelected"),
-		E(btn_layout, "layout"),
-		E(btn_update_layer, "updateLayer"),
-		E(ret_1st, "acceptsFirstMouse:"),
-		E(btn_ax_act, "B@:|accessibilityPerformShowMenu "
-		              "accessibilityPerformPress")
+	static const struct mak4_method_desc m[] = {
+		{ "initWithFrame:", (IMP)btn_init, NULL },
+		{ "dealloc", (IMP)btn_dealloc, NULL },
+		{ "iconRect", (IMP)btn_irect, MAK4_ENC_RECT "@:" },
+		{ "setIconImage:", (IMP)btn_set_icon_image, "v@:@" },
+		{ "setBadgeText:", (IMP)btn_set_badge_text, "v@:@" },
+		{ "mouseEntered:", (IMP)btn_mouse_entered, "v@:@" },
+		{ "mouseExited:", (IMP)btn_mouse_exited, "v@:@" },
+		{ "mouseDown:", (IMP)btn_mouse_down, "v@:@" },
+		{ "performClick:", (IMP)btn_perform_click, "v@:@" },
+		{ "rightMouseDown:", (IMP)btn_right_mouse_down, "v@:@" },
+		{ "updateTrackingAreas", (IMP)btn_tracking, NULL },
+		{ "isFlipped", (IMP)btn_is_flipped, "B@:" },
+		{ "wantsUpdateLayer", (IMP)btn_wants_update_layer, "B@:" },
+		{ "isOpaque", (IMP)btn_is_opaque, "B@:" },
+		{ "isAccessibilitySelected",
+		  (IMP)btn_is_accessibility_selected, "B@:" },
+		{ "layout", (IMP)btn_layout, NULL },
+		{ "updateLayer", (IMP)btn_update_layer, NULL },
+		{ "acceptsFirstMouse:", (IMP)ret_1st, NULL },
+		{ "accessibilityPerformShowMenu", (IMP)btn_ax_show_menu,
+		  "B@:" },
+		{ "accessibilityPerformPress", (IMP)btn_ax_press, "B@:" }
 	};
 	if (!btn_cls)
-		btn_cls = mak4_define_class_spec(
-			"NSButton", "MAK4TaskButton", sizeof(struct btn_data),
-			m, sizeof(m) / sizeof(*m), &btn_off);
+		btn_cls = mak4_define_class("NSButton", "MAK4TaskButton",
+		                            sizeof(struct btn_data), m,
+		                            sizeof(m) / sizeof(*m), &btn_off);
 	return btn_cls;
 }
+static BOOL
+app_is_opaque(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return NO;
+}
+
+static BOOL
+app_wants_update_layer(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return YES;
+}
+
 static id
 app_init(id self, SEL cmd, id dir, id model)
 {
@@ -1195,27 +1282,47 @@ sync_btn_icon(id b, id it, id ficon, id fdir)
 }
 
 static id
-app_get(id self, SEL cmd)
+app_assets_directory(id self, SEL cmd)
+{
+	(void)cmd;
+	return AS(self)->adir;
+}
+
+static id
+app_items(id self, SEL cmd)
+{
+	(void)cmd;
+	return AS(self)->items;
+}
+
+static id
+app_task_buttons(id self, SEL cmd)
 {
 	struct app_data *d = AS(self);
-	return sel_isEqual(cmd, sel_registerName("assetsDirectory")) ?
-	               d->adir :
-	       sel_isEqual(cmd, sel_registerName("items")) ? d->items :
-	       d->tbtns ? d->tbtns :
-	                  MC("NSArray", "array");
+
+	(void)cmd;
+	return d->tbtns ? d->tbtns : MC("NSArray", "array");
 }
 
 static void
-app_set_f(id self, SEL cmd, CGFloat v)
+app_set_launcher_inset(id self, SEL cmd, CGFloat v)
 {
 	struct app_data *d = AS(self);
-	if (sel_isEqual(cmd, sel_registerName("setLauncherInset:")))
-		IF(d->linset != v,
-		   (d->linset = v, MV(self, "invalidateIntrinsicContentSize"),
-		    MV1(self, "setNeedsLayout:", BOOL, YES)));
-	else
-		IF((v == 0 || v == 1 || v == 2) && d->rsc != v,
-		   (d->rsc = v, MV1(self, "setNeedsLayout:", BOOL, YES)));
+
+	(void)cmd;
+	IF(d->linset != v,
+	   (d->linset = v, MV(self, "invalidateIntrinsicContentSize"),
+	    MV1(self, "setNeedsLayout:", BOOL, YES)));
+}
+
+static void
+app_set_rendering_scale(id self, SEL cmd, CGFloat v)
+{
+	struct app_data *d = AS(self);
+
+	(void)cmd;
+	IF((v == 0 || v == 1 || v == 2) && d->rsc != v,
+	   (d->rsc = v, MV1(self, "setNeedsLayout:", BOOL, YES)));
 }
 static void
 app_reload_theme(id self, id dir, int top)
@@ -1279,7 +1386,7 @@ app_set_items(id self, SEL cmd, id items)
 			MV1(self, "addSubview:", id, b);
 			CFRelease(b);
 		}
-		btn_obj(b, 0, mak4_get(it, "badge"));
+		btn_set_badge_text(b, 0, mak4_get(it, "badge"));
 		btn_sync_bcol(b, &s->bcol);
 		BS(b)->active = ACT(s, it);
 		lbl = mak4_get(it, "label");
@@ -1307,56 +1414,102 @@ app_set_items(id self, SEL cmd, id items)
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
 static void
-app_set_obj(id self, SEL cmd, id val)
+app_set_activation_failed(id self, SEL cmd, id val)
+{
+	(void)cmd;
+	mak4_assign_block(&AS(self)->failed, val);
+}
+
+static void
+app_set_popup_open(id self, SEL cmd, id val)
+{
+	(void)cmd;
+	mak4_assign_block(&AS(self)->pop_open, val);
+}
+
+static void
+app_set_popup_prepare(id self, SEL cmd, id val)
+{
+	(void)cmd;
+	mak4_assign_block(&AS(self)->pop_prepare, val);
+}
+
+static void
+app_set_assets_directory(id self, SEL cmd, id val)
+{
+	struct app_data *s = AS(self);
+
+	(void)cmd;
+	if (!s->adir || !mak4_eq(s->adir, val))
+		app_reload_theme(self, val, s->top);
+}
+
+static void
+app_set_active_pid(id self, SEL cmd, id val)
 {
 	struct app_data *s = AS(self);
 	size_t i, n;
-	id it, b, vals;
-	if (sel_isEqual(cmd, sel_registerName("setActivationFailed:")))
-		mak4_assign_block(&s->failed, val);
-	else if (sel_isEqual(cmd, sel_registerName("setPopupOpen:")))
-		mak4_assign_block(&s->pop_open, val);
-	else if (sel_isEqual(cmd, sel_registerName("setPopupPrepare:")))
-		mak4_assign_block(&s->pop_prepare, val);
-	else if (sel_isEqual(cmd, sel_registerName("setAssetsDirectory:"))) {
-		if (!s->adir || !mak4_eq(s->adir, val))
-			app_reload_theme(self, val, s->top);
-	} else if (sel_isEqual(cmd, sel_registerName("setActivePID:"))) {
-		if (s->apid == val || (s->apid && mak4_eq(s->apid, val)))
-			return;
-		for (mak4_assign_copy(&s->apid, val), i = 0,
-		                                      n = mak4_count(s->items);
-		     i < n; i++)
-			if ((b = btn_for_item(s, (it = mak4_at(s->items, i)))))
-				BS(b)->active = ACT(s, it);
-		MV1(self, "setNeedsLayout:", BOOL, YES);
-	} else if (sel_isEqual(cmd, sel_registerName("setFinderIcon:"))) {
-		for (mak4_assign(&s->ficon, val), i = 0,
-		                                  n = mak4_count(s->items);
-		     i < n; i++)
-			if (ISF((it = mak4_at(s->items, i))) &&
-			    (b = btn_for_item(s, it)))
-				sync_btn_icon(b, it, s->ficon, s->fdir);
+	id it, b;
+
+	(void)cmd;
+	if (s->apid == val || (s->apid && mak4_eq(s->apid, val)))
+		return;
+	for (mak4_assign_copy(&s->apid, val), i = 0, n = mak4_count(s->items);
+	     i < n; i++)
+		if ((b = btn_for_item(s, (it = mak4_at(s->items, i)))))
+			BS(b)->active = ACT(s, it);
+	MV1(self, "setNeedsLayout:", BOOL, YES);
+}
+
+static void
+app_sync_finder_icons(struct app_data *s)
+{
+	size_t i, n;
+	id it, b;
+
+	for (i = 0, n = mak4_count(s->items); i < n; i++)
+		if (ISF((it = mak4_at(s->items, i))) &&
+		    (b = btn_for_item(s, it)))
+			sync_btn_icon(b, it, s->ficon, s->fdir);
+}
+
+static void
+app_set_finder_icon(id self, SEL cmd, id val)
+{
+	struct app_data *s = AS(self);
+
+	(void)cmd;
+	mak4_assign(&s->ficon, val);
+	app_sync_finder_icons(s);
+	MV1(self, "setNeedsDisplay:", BOOL, YES);
+}
+
+static void
+app_set_finder_icon_directory(id self, SEL cmd, id val)
+{
+	struct app_data *s = AS(self);
+
+	(void)cmd;
+	if (!opt_eq(s->fdir, val)) {
+		mak4_assign_copy(&s->fdir, val);
+		app_sync_finder_icons(s);
 		MV1(self, "setNeedsDisplay:", BOOL, YES);
-	} else if (sel_isEqual(cmd,
-	                       sel_registerName("setFinderIconDirectory:"))) {
-		if (!opt_eq(s->fdir, val)) {
-			for (mak4_assign_copy(&s->fdir, val),
-			     i = 0, n = mak4_count(s->items);
-			     i < n; i++)
-				if (ISF((it = mak4_at(s->items, i))) &&
-				    (b = btn_for_item(s, it)))
-					sync_btn_icon(b, it, s->ficon,
-					              s->fdir);
-			MV1(self, "setNeedsDisplay:", BOOL, YES);
-		}
-	} else
-		for (mak4_assign_copy(&s->cfile, val),
-		     s->bcol = load_bcolors(mak4_fsrep(val)),
-		     vals = MID(s->btns, "allValues"), i = 0,
-		     n = mak4_count(vals);
-		     i < n; i++)
-			btn_sync_bcol(mak4_at(vals, i), &s->bcol);
+	}
+}
+
+static void
+app_set_colors_file(id self, SEL cmd, id val)
+{
+	struct app_data *s = AS(self);
+	size_t i, n;
+	id vals;
+
+	(void)cmd;
+	for (mak4_assign_copy(&s->cfile, val),
+	     s->bcol = load_bcolors(mak4_fsrep(val)),
+	     vals = MID(s->btns, "allValues"), i = 0, n = mak4_count(vals);
+	     i < n; i++)
+		btn_sync_bcol(mak4_at(vals, i), &s->bcol);
 }
 
 static double
@@ -1391,12 +1544,19 @@ app_intrinsic(id s, SEL c)
 		h);
 }
 static CGFloat
-app_get_f(id self, SEL cmd)
+app_rendering_scale(id self, SEL cmd)
+{
+	(void)cmd;
+	return AS(self)->rsc;
+}
+
+static CGFloat
+app_minimum_content_width(id self, SEL cmd)
 {
 	double h, b, a;
 	struct insets m;
-	if (sel_isEqual(cmd, sel_registerName("renderingScale")))
-		return AS(self)->rsc;
+
+	(void)cmd;
 	h = mak4_bounds(self).size.height;
 	b = fmin(h, 48);
 	if (!AS(self)->theme || b <= 0)
@@ -1515,86 +1675,117 @@ mak4_task_button_activate(id btn, unsigned long mods)
 	CFRelease(o);
 }
 static void
-app_v0(id self, SEL cmd)
+app_update_layer(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+}
+
+static void
+app_view_did_change_backing_properties(id self, SEL cmd)
+{
+	MSUPER(void, self, objc_getClass("NSView"), cmd);
+	MV1(self, "setNeedsLayout:", BOOL, YES);
+}
+
+static void
+app_start(id self, SEL cmd)
 {
 	struct app_data *s = AS(self);
-	if (sel_isEqual(cmd, sel_registerName("updateLayer")))
-		return;
-	if (sel_isEqual(cmd,
-	                sel_registerName("viewDidChangeBackingProperties"))) {
-		MSUPER(void, self, objc_getClass("NSView"), cmd);
-		MV1(self, "setNeedsLayout:", BOOL, YES);
-		return;
-	}
-	if (sel_isEqual(cmd, sel_registerName("start"))) {
-		mak4_wbox w = s->weak;
-		void (^sub)(id, size_t) = ^(id items, size_t rev) {
-		  id o = mak4_wbox_load(w);
-		  (void)rev;
-		  if (o)
-			  mak4_try_log("task applet items",
-				       ^{
-					 app_set_items(o, 0, items);
-				       }),
-				  mak4_rel(o);
-		};
-		IF(!s->sub && s->model,
-		   mak4_assign(&s->sub, MSG1(id, s->model, "subscribe:",
-		                             void (^)(id, size_t), sub)));
-	} else if (sel_isEqual(cmd, sel_registerName("stop"))) {
-		IF(s->sub,
-		   (IF(s->model, MV1(s->model, "unsubscribe:", id, s->sub)),
-		    mak4_assign(&s->sub, 0)));
-	} else {
-		id vals = s->btns ? MID(s->btns, "allValues") : 0;
-		id *p[9] = { &s->model, &s->btns,  &s->tbtns,
-		             &s->adir,  &s->cfile, &s->items,
-		             &s->apid,  &s->ficon, &s->fdir };
-		size_t i, n = mak4_count(vals);
-		art_close(s->theme);
-		s->theme = 0;
-		app_v0(self, sel_registerName("stop"));
-		for (i = 0; i < n; i++)
-			btn_detach(mak4_at(vals, i));
-		for (i = 0; i < 9; i++)
-			mak4_assign(p[i], 0);
-		mak4_assign_block(&s->failed, 0);
-		mak4_assign_block(&s->pop_open, 0);
-		mak4_assign_block(&s->pop_prepare, 0);
-		IF(s->weak, (mak4_rel((id)s->weak), s->weak = 0));
-		MSUPER(void, self, objc_getClass("NSView"), cmd);
-	}
+	mak4_wbox w = s->weak;
+	void (^sub)(id, size_t) = ^(id items, size_t rev) {
+	  id o = mak4_wbox_load(w);
+	  (void)rev;
+	  if (o)
+		  mak4_try_log("task applet items",
+			       ^{
+				 app_set_items(o, 0, items);
+			       }),
+			  mak4_rel(o);
+	};
+
+	(void)cmd;
+	IF(!s->sub && s->model,
+	   mak4_assign(&s->sub, MSG1(id, s->model, "subscribe:",
+	                             void (^)(id, size_t), sub)));
+}
+
+static void
+app_stop(id self, SEL cmd)
+{
+	struct app_data *s = AS(self);
+
+	(void)cmd;
+	IF(s->sub, (IF(s->model, MV1(s->model, "unsubscribe:", id, s->sub)),
+	            mak4_assign(&s->sub, 0)));
+}
+
+static void
+app_dealloc(id self, SEL cmd)
+{
+	struct app_data *s = AS(self);
+	id vals = s->btns ? MID(s->btns, "allValues") : 0;
+	id *p[9] = { &s->model, &s->btns, &s->tbtns, &s->adir, &s->cfile,
+	             &s->items, &s->apid, &s->ficon, &s->fdir };
+	size_t i, n = mak4_count(vals);
+
+	art_close(s->theme);
+	s->theme = 0;
+	app_stop(self, sel_registerName("stop"));
+	for (i = 0; i < n; i++)
+		btn_detach(mak4_at(vals, i));
+	for (i = 0; i < 9; i++)
+		mak4_assign(p[i], 0);
+	mak4_assign_block(&s->failed, 0);
+	mak4_assign_block(&s->pop_open, 0);
+	mak4_assign_block(&s->pop_prepare, 0);
+	IF(s->weak, (mak4_rel((id)s->weak), s->weak = 0));
+	MSUPER(void, self, objc_getClass("NSView"), cmd);
 }
 static Class
 init_app_class(void)
 {
-	static const struct mak4_method_spec m[] = {
-		E(app_init, "@@:@@|initWithAssets:model:"),
-		E(ret_bool, "B@:|isOpaque wantsUpdateLayer"),
-		E(app_v0,
-		  "v@:|dealloc updateLayer viewDidChangeBackingProperties "
-		  "start stop"),
-		E(app_get,
-		  "@@:|accessibilityChildren taskButtons assetsDirectory "
-		  "items"),
-		E(app_set_obj,
-		  "v@:@|setAssetsDirectory: setActivePID: setFinderIcon: "
-		  "setFinderIconDirectory: setColorsFile:"),
-		E(app_set_obj,
-		  "v@:@?|setActivationFailed: setPopupOpen: setPopupPrepare:"),
-		E(app_set_items, "v@:@|setItems:"),
-		E(app_get_f, "d@:|renderingScale minimumContentWidth"),
-		E(app_set_f, "v@:d|setRenderingScale: setLauncherInset:"),
-		E(app_set_top, "v@:B|setTopEdge:"),
-		E(app_intrinsic, "intrinsicContentSize"),
-		E(app_set_fsize, "setFrameSize:"),
-		E(app_layout, "layout"),
-		E(app_open_task, "v@:@|openTask:")
+	static const struct mak4_method_desc m[] = {
+		{ "initWithAssets:model:", (IMP)app_init, "@@:@@" },
+		{ "isOpaque", (IMP)app_is_opaque, "B@:" },
+		{ "wantsUpdateLayer", (IMP)app_wants_update_layer, "B@:" },
+		{ "dealloc", (IMP)app_dealloc, "v@:" },
+		{ "updateLayer", (IMP)app_update_layer, "v@:" },
+		{ "viewDidChangeBackingProperties",
+		  (IMP)app_view_did_change_backing_properties, "v@:" },
+		{ "start", (IMP)app_start, "v@:" },
+		{ "stop", (IMP)app_stop, "v@:" },
+		{ "accessibilityChildren", (IMP)app_task_buttons, "@@:" },
+		{ "taskButtons", (IMP)app_task_buttons, "@@:" },
+		{ "assetsDirectory", (IMP)app_assets_directory, "@@:" },
+		{ "items", (IMP)app_items, "@@:" },
+		{ "setAssetsDirectory:", (IMP)app_set_assets_directory,
+		  "v@:@" },
+		{ "setActivePID:", (IMP)app_set_active_pid, "v@:@" },
+		{ "setFinderIcon:", (IMP)app_set_finder_icon, "v@:@" },
+		{ "setFinderIconDirectory:",
+		  (IMP)app_set_finder_icon_directory, "v@:@" },
+		{ "setColorsFile:", (IMP)app_set_colors_file, "v@:@" },
+		{ "setActivationFailed:", (IMP)app_set_activation_failed,
+		  "v@:@?" },
+		{ "setPopupOpen:", (IMP)app_set_popup_open, "v@:@?" },
+		{ "setPopupPrepare:", (IMP)app_set_popup_prepare, "v@:@?" },
+		{ "setItems:", (IMP)app_set_items, "v@:@" },
+		{ "renderingScale", (IMP)app_rendering_scale, "d@:" },
+		{ "minimumContentWidth", (IMP)app_minimum_content_width,
+		  "d@:" },
+		{ "setRenderingScale:", (IMP)app_set_rendering_scale, "v@:d" },
+		{ "setLauncherInset:", (IMP)app_set_launcher_inset, "v@:d" },
+		{ "setTopEdge:", (IMP)app_set_top, "v@:B" },
+		{ "intrinsicContentSize", (IMP)app_intrinsic, NULL },
+		{ "setFrameSize:", (IMP)app_set_fsize, NULL },
+		{ "layout", (IMP)app_layout, NULL },
+		{ "openTask:", (IMP)app_open_task, "v@:@" }
 	};
 	if (!app_cls)
-		app_cls = mak4_define_class_spec(
-			"NSView", "MAK4TaskApplet", sizeof(struct app_data), m,
-			sizeof(m) / sizeof(*m), &app_off);
+		app_cls = mak4_define_class("NSView", "MAK4TaskApplet",
+		                            sizeof(struct app_data), m,
+		                            sizeof(m) / sizeof(*m), &app_off);
 	return app_cls;
 }
 
