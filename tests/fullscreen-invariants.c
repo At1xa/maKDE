@@ -352,7 +352,8 @@ static void
 test_panel_host_invariants(const char *root)
 {
 	id screen = MID(CLS("NSScreen"), "mainScreen");
-	id cfg, host, bg, wins, scrs, w_desk, w_fs, link, cur, err = nil;
+	id cfg, host, wins, scrs, w_desk, w_fs, link, cur, err = nil;
+	struct mak4_panel_bg *bg;
 	struct mak4_space_target *targets;
 	struct mak4_panel_motion *anim;
 	double *reveals, fs_thick;
@@ -400,8 +401,8 @@ test_panel_host_invariants(const char *root)
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
 	rcnt_ptr = host_field(host, "panel_reveal_count");
-	bg = *(id *)host_field(host, "background");
-	REQUIRE(bg != nil, "Host background missing");
+	bg = *(struct mak4_panel_bg **)host_field(host, "background");
+	REQUIRE(bg != NULL, "Host background missing");
 
 	/* 1. adoptDesktop:"" must force docked=YES, floatingness=0.0, paused
 	 * link */
@@ -459,11 +460,7 @@ test_panel_host_invariants(const char *root)
 	*tcnt_ptr = 2;
 	*running_ptr = YES;
 
-	REQUIRE(MSG6(BOOL, bg,
-	             "updateWithConfig:targets:count:hosts:"
-	             "updateAppearance:error:",
-	             id, cfg, const struct mak4_space_target *, targets,
-	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "background updateWithConfig succeeded");
 
 	/* 2a. Out-of-range panel_reveal_count == 0 on active fullscreen space
@@ -478,7 +475,7 @@ test_panel_host_invariants(const char *root)
 	           "hidden");
 
 	/* Verify fullscreen frame has zero horizontal floating inset */
-	pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
+	pf = mak4_panel_bg_panel_frame(bg, 1);
 	check_that(fabs(pf.origin.x) < 1e-6 &&
 	                   fabs(pf.size.width - sf.size.width) < 1e-6,
 	           "fullscreen panelFrame spans full display width under "
@@ -519,7 +516,7 @@ test_panel_host_invariants(const char *root)
 	/* 2e. Desktop partial/zero/NaN reveal poison keeps desktop pinned
 	 * at baseFrame and visible */
 	mak4_assign(topo_ptr, make_topology(1001));
-	base_desk = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, 0);
+	base_desk = mak4_panel_bg_base_frame(bg, 0);
 	for (pi = 0; pi < 3; pi++) {
 		reveals[0] = poisons[pi];
 		MV(host, "layoutPanels");
@@ -535,7 +532,7 @@ test_panel_host_invariants(const char *root)
 	 * updateWithConfig, and re-parks + hides on desktop switch via
 	 * revealSpace:0 */
 	mak4_assign(topo_ptr, make_topology(2001));
-	base_fs = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, 1);
+	base_fs = mak4_panel_bg_base_frame(bg, 1);
 	fs_thick = mak4_panel_bg_surface(cfg, screen, YES).thickness;
 	reveals[1] = 0.5;
 	MV(host, "layoutPanels");
@@ -546,11 +543,7 @@ test_panel_host_invariants(const char *root)
 	           "fullscreen partial reveal shifts w_fs origin.y by "
 	           "+round(0.5 * thickness) and shows w_fs");
 
-	REQUIRE(MSG6(BOOL, bg,
-	             "updateWithConfig:targets:count:hosts:"
-	             "updateAppearance:error:",
-	             id, cfg, const struct mak4_space_target *, targets,
-	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "background updateWithConfig succeeded during fullscreen "
 	        "reveal");
 	wf = mak4_frame(w_fs);
@@ -609,7 +602,7 @@ test_panel_host_invariants(const char *root)
 	MV(w_desk, "close");
 	MV(w_fs, "close");
 	MV(wins, "removeAllObjects");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	mak4_assign(cur_ptr, nil);
 	CFRelease(host);
 }
@@ -618,7 +611,8 @@ static void
 test_bottom_fullscreen_invariants(const char *root)
 {
 	id screen = MID(CLS("NSScreen"), "mainScreen");
-	id cfg, host, bg, wins, scrs, cur, err = nil, w_desk, w_fs;
+	id cfg, host, wins, scrs, cur, err = nil, w_desk, w_fs;
+	struct mak4_panel_bg *bg;
 	struct mak4_space_target *targets;
 	struct mak4_panel_motion *bot_anim;
 	double *reveals;
@@ -681,8 +675,8 @@ test_bottom_fullscreen_invariants(const char *root)
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
 	rcnt_ptr = host_field(host, "panel_reveal_count");
-	bg = *(id *)host_field(host, "background");
-	REQUIRE(bg != nil, "Bottom host background missing");
+	bg = *(struct mak4_panel_bg **)host_field(host, "background");
+	REQUIRE(bg != NULL, "Bottom host background missing");
 
 	targets = calloc(2, sizeof(*targets));
 	REQUIRE(targets != NULL, "OOM");
@@ -707,11 +701,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	*tcnt_ptr = 2;
 	*running_ptr = YES;
 
-	REQUIRE(MSG6(BOOL, bg,
-	             "updateWithConfig:targets:count:hosts:"
-	             "updateAppearance:error:",
-	             id, cfg, const struct mak4_space_target *, targets,
-	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "bottom background updateWithConfig succeeded");
 
 	mak4_assign(topo_ptr, make_topology(2001));
@@ -735,7 +725,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	*bot_anim = (struct mak4_panel_motion){ 1.0, 1.0, 0.0 };
 	MV1(host, "bottomRevealFrame:", id, nil);
 	MV(host, "measure");
-	pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
+	pf = mak4_panel_bg_panel_frame(bg, 1);
 	wf = mak4_frame(w_fs);
 	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 1.0 &&
 	                   fabs(pf.origin.x) < 1e-6 &&
@@ -755,7 +745,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	 * measure */
 	*running_ptr = NO;
 	MV(wins, "removeAllObjects");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	mak4_assign(cur_ptr, nil);
 	CFRelease(host);
 
@@ -774,8 +764,8 @@ test_bottom_fullscreen_invariants(const char *root)
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
 	rcnt_ptr = host_field(host, "panel_reveal_count");
-	bg = *(id *)host_field(host, "background");
-	REQUIRE(bg != nil, "Bottom host 2 background missing");
+	bg = *(struct mak4_panel_bg **)host_field(host, "background");
+	REQUIRE(bg != NULL, "Bottom host 2 background missing");
 
 	targets = calloc(2, sizeof(*targets));
 	REQUIRE(targets != NULL, "OOM");
@@ -795,11 +785,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	*tg_ptr = targets;
 	*tcnt_ptr = 2;
 	*running_ptr = YES;
-	REQUIRE(MSG6(BOOL, bg,
-	             "updateWithConfig:targets:count:hosts:"
-	             "updateAppearance:error:",
-	             id, cfg, const struct mak4_space_target *, targets,
-	             size_t, 2, id, wins, BOOL, NO, id *, &err),
+	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "bottom background 2 updateWithConfig succeeded");
 	mak4_assign(topo_ptr, make_topology(2001));
 	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
@@ -828,7 +814,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	MV(w_desk, "close");
 	MV(w_fs, "close");
 	MV(wins, "removeAllObjects");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	mak4_assign(cur_ptr, nil);
 	CFRelease(host);
 	mak4_panel_host_ax_copy = ax_orig;

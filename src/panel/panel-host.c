@@ -152,7 +152,7 @@ struct host_state {
 	id windows, screens;
 	struct mak4_space_target *space_targets;
 	size_t space_target_count, panel_reveal_count, panel_reveal_cap;
-	id background;
+	struct mak4_panel_bg *background;
 	struct mak4_host_state host_state;
 	id space_topology, fallback_items, tray_layout, current_panels,
 		fs_pool;
@@ -230,8 +230,7 @@ typedef struct mak4_weak MW;
 static const uint16_t host_slot_offs[] = {
 	offsetof(HS, root),           offsetof(HS, configuration),
 	offsetof(HS, model),          offsetof(HS, windows),
-	offsetof(HS, screens),        offsetof(HS, background),
-	offsetof(HS, space_topology), offsetof(HS, fallback_items),
+	offsetof(HS, screens),        offsetof(HS, space_topology), offsetof(HS, fallback_items),
 	offsetof(HS, tray_layout),    offsetof(HS, current_panels),
 	offsetof(HS, fs_pool),        offsetof(HS, status_pending),
 	offsetof(HS, observers),      offsetof(HS, space_coverage),
@@ -672,14 +671,11 @@ host_bg_update(HS *s, const double *poses, const char *ctx_msg)
 {
 	id bg_err = nil;
 	if (poses)
-		MV2(s->background, "setPoses:count:", const double *, poses,
-		    size_t, s->space_target_count);
-	if (MSG6(BOOL, s->background,
-	         "updateWithConfig:targets:count:hosts:"
-	         "updateAppearance:error:",
-	         id, s->configuration, const SPT *, s->space_targets, size_t,
-	         s->space_target_count, id, s->windows, BOOL, NO, id *,
-	         &bg_err))
+		mak4_panel_bg_set_poses(s->background, poses,
+		                        s->space_target_count);
+	if (mak4_panel_bg_update(s->background, s->configuration,
+	                         s->space_targets, s->space_target_count,
+	                         s->windows, NO, &bg_err))
 		return YES;
 	fprintf(stderr, "Panel: %s failed: %s\n", ctx_msg,
 	        mak4_cstr(bg_err) ? mak4_cstr(bg_err) : "unknown error");
@@ -1032,6 +1028,8 @@ host_dealloc(id self, SEL cmd)
 	free(s->panel_reveals);
 	free(s->last_layouts);
 	free(s->presented_poses);
+	mak4_panel_bg_free(s->background);
+	s->background = NULL;
 	for (i = 0; i < LEN(host_slot_offs); i++)
 		mak4_assign((char *)s + host_slot_offs[i], nil);
 	MSUPER(void, self, objc_getClass("NSObject"), cmd);
@@ -1088,7 +1086,7 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	if (!menubar_only)
 		mak4_assign(&s->model, mak4_dock_items_create());
 	assign_owned(&s->windows, MC("NSMutableArray", "new"));
-	mak4_assign(&s->background, mak4_panel_bg_create());
+	s->background = mak4_panel_bg_new();
 	s->coordinates_status = YES;
 	mak4_assign(&s->fade_sources, mak4_fade_sources_create());
 	assign_owned(&s->source_layouts, create_source_layouts());
@@ -2095,7 +2093,7 @@ host_position_reveal_window(id self, size_t i, id win, SPT target,
 	struct mak4_surface surface = mak4_panel_bg_surface(
 		s->configuration, target.screen, (target.fullscreen != 0));
 	CGRect frame =
-		MSG1(CGRect, s->background, "baseFrameAtIndex:", size_t, i);
+		mak4_panel_bg_base_frame(s->background, i);
 	if (!target.fullscreen)
 		amount = 1.0;
 	host_update_popup_edge(self, win, target, surface, amount);
@@ -2200,9 +2198,8 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 	mak4_tx_begin();
 	if (anim_only ||
 	    !host_poses_presented(s, poses, s->space_target_count)) {
-		if (!MSG2(BOOL, s->background,
-		          "updatePoses:count:", const double *, poses, size_t,
-		          s->space_target_count)) {
+		if (!mak4_panel_bg_update_poses(s->background, poses,
+		                                s->space_target_count)) {
 			if (anim_only) {
 				free(poses);
 				mak4_tx_commit();
@@ -2257,8 +2254,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		if (!(comp = host_composition_in(window)))
 			goto apply_vis;
 		t0 = CACurrentMediaTime();
-		body = MSG1(CGRect, s->background,
-		            "panelFrameAtIndex:", size_t, i);
+		body = mak4_panel_bg_panel_frame(s->background, i);
 		if (CGRectIsEmpty(body)) {
 			struct mak4_surface sf;
 			CGRect bf;
@@ -2267,8 +2263,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 			sf = mak4_panel_bg_surface(s->configuration,
 			                           mak4_at(s->screens, i),
 			                           (target.fullscreen != 0));
-			bf = MSG1(CGRect, s->background,
-			          "baseFrameAtIndex:", size_t, i);
+			bf = mak4_panel_bg_base_frame(s->background, i);
 			body = CGRectMake(sf.frame.origin.x - bf.origin.x,
 			                  sf.frame.origin.y - bf.origin.y,
 			                  sf.frame.size.width, sf.thickness);
@@ -2542,7 +2537,7 @@ host_update_touching(id self, struct mak4_coverage_pass *pass)
 	}
 	windows.ids = windows.local;
 	windows.capacity = sizeof(windows.local) / sizeof(*windows.local);
-	regions = s->background ? MID(s->background, "regions") : nil;
+	regions = mak4_panel_bg_regions(s->background);
 	nreg = mak4_count(regions);
 	if (s->move_measure)
 		mak4_space_active_init(&act, s->space_topology,
@@ -2583,7 +2578,7 @@ host_update_touching(id self, struct mak4_coverage_pass *pass)
 static BOOL
 host_apply_appearance(HS *s, struct mak4_coverage_pass *pass, BOOL move_only)
 {
-	double previous = MD(s->background, "panelOpacity");
+	double previous = mak4_panel_bg_panel_opacity(s->background);
 	BOOL adaptive = s->config.coverage_needed;
 	BOOL changed;
 	__block uint64_t mask = 0;
@@ -2601,17 +2596,16 @@ host_apply_appearance(HS *s, struct mak4_coverage_pass *pass, BOOL move_only)
 		  return hit;
 		};
 	void (^apply)(id, BOOL) = ^(id indices, BOOL animate) {
-	  MSG5(void, s->background,
-	       "applyAppearance:coverage:indices:covered:animate:", id,
-	       s->configuration, id, nil, id, indices,
-	       BOOL (^)(CGRect, uint64_t), covered, BOOL, animate);
+	  mak4_panel_bg_apply_appearance_full(s->background, s->configuration,
+	                                      nil, indices, covered, animate);
 	};
 
 	/* Only current panels contribute to the visible coverage mask. */
 	apply(s->current_panels, !s->appearance_switch);
 	changed = s->appearance_switch || !s->cov_mask_valid ||
 	          mask != s->cov_mask ||
-	          fabs(MD(s->background, "panelOpacity") - previous) > 1e-6;
+	          fabs(mak4_panel_bg_panel_opacity(s->background) - previous) >
+	                  1e-6;
 	s->cov_mask = mask;
 	s->cov_mask_valid = YES;
 	if (!move_only &&
@@ -4837,7 +4831,7 @@ host_stop(id self, SEL cmd)
 	mak4_assign(&s->space_coverage, nil);
 	host_publish_fade_windows(self, NULL);
 	if (s->background)
-		MV(s->background, "clear");
+		mak4_panel_bg_clear(s->background);
 }
 Class
 mak4_panel_host_class(void)
@@ -4966,11 +4960,14 @@ host_status_reply(CFMessagePortRef local, SInt32 message, CFDataRef request,
 	if (!mak4_try_log(label, ^{
 	      if (message == 1)
 		      text = host_status(host, NULL);
-	      else if (message == 8 && !host_state(host)->menubar_only)
+	      else if (message == 8 && !host_state(host)->menubar_only) {
+		      size_t nbf = 0;
+		      const CGRect *bf = mak4_panel_bg_base_frames(
+			      host_state(host)->background, &nbf);
 		      raw = mak4_minimize_targets_query(
-			      host, host_state(host)->windows,
-			      host_state(host)->background,
+			      host, host_state(host)->windows, bf, nbf,
 			      host_state(host)->current_panels, request);
+	      }
 	      else if (message == 6 && arg)
 		      host_menu_changed(host, arg);
 	      else if (message == 9 && arg)

@@ -125,40 +125,31 @@ make_panel(CGRect r, BOOL defer)
 }
 
 static BOOL
-bg_update(id bg, id cfg, const struct mak4_space_target *targets, size_t count,
-          id hosts, BOOL update_app, id *err)
+bg_update(struct mak4_panel_bg *bg, id cfg,
+          const struct mak4_space_target *targets, size_t count, id hosts,
+          BOOL update_app, id *err)
 {
-	return ((BOOL (*)(id, SEL, id, const struct mak4_space_target *,
-	                  size_t, id, BOOL, id *))objc_msgSend)(
-		bg,
-		sel_registerName("updateWithConfig:targets:count:hosts:"
-		                 "updateAppearance:error:"),
-		cfg, targets, count, hosts, update_app, err);
+	return mak4_panel_bg_update(bg, cfg, targets, count, hosts, update_app,
+	                            err);
 }
 
 static BOOL
-bg_poses(id bg, const double *poses, size_t count)
+bg_poses(struct mak4_panel_bg *bg, const double *poses, size_t count)
 {
-	return MSG2(BOOL, bg, "updatePoses:count:", const double *, poses,
-	            size_t, count);
+	return mak4_panel_bg_update_poses(bg, poses, count);
 }
 
 static void
-bg_apply(id bg, id cfg, id cov, id idx, BOOL (^covered)(CGRect, uint64_t),
-         BOOL anim)
+bg_apply(struct mak4_panel_bg *bg, id cfg, id cov, id idx,
+         BOOL (^covered)(CGRect, uint64_t), BOOL anim)
 {
-	((void (*)(id, SEL, id, id, id, BOOL (^)(CGRect, uint64_t),
-	           BOOL))objc_msgSend)(
-		bg,
-		sel_registerName(
-			"applyAppearance:coverage:indices:covered:animate:"),
-		cfg, cov, idx, covered, anim);
+	mak4_panel_bg_apply_appearance_full(bg, cfg, cov, idx, covered, anim);
 }
 
 static id
-layers_of(id bg, id host)
+layers_of(struct mak4_panel_bg *bg, id host)
 {
-	id art = MSG1(id, bg, "contentInPanel:", id, host), subs;
+	id art = mak4_panel_bg_content_in_panel(bg, host), subs;
 	unsigned long n;
 
 	if (!art || !(n = mak4_count((subs = MID(art, "subviews")))))
@@ -253,8 +244,8 @@ space_opacity(void)
 {
 	id translucent = MID(CLS("CALayer"), "layer");
 	id opaque = MID(CLS("CALayer"), "layer");
-	id bg = mak4_panel_bg_create(),
-	   config = dict1("opacityMode", STR("adaptive"));
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id config = dict1("opacityMode", STR("adaptive"));
 	id first, second, idx;
 	uint64_t spaces[2] = { 41, 42 };
 	__block unsigned long calls = 0;
@@ -296,12 +287,12 @@ space_opacity(void)
 		MV1(cv, "addSubview:", id, art);
 		CFRelease(ov);
 		CFRelease(art);
-		MV1(MID(bg, "windows"), "addObject:", id, panel);
-		MV1(MID(bg, "regions"), "addObject:", id,
+		MV1(mak4_panel_bg_windows(bg), "addObject:", id, panel);
+		MV1(mak4_panel_bg_regions(bg), "addObject:", id,
 		    MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
 		         MSG(CGRect, art, "bounds")));
 		t.space = spaces[si];
-		MV1(bg, "addTarget:", const struct mak4_space_target *, &t);
+		mak4_panel_bg_add_target(bg, &t);
 	}
 	bg_apply(
 		bg, config, nil, nil,
@@ -311,9 +302,9 @@ space_opacity(void)
 		  return s == 41;
 		},
 		NO);
-	first = mak4_at(layers_of(bg, mak4_at(MID(bg, "windows"), 0)),
+	first = mak4_at(layers_of(bg, mak4_at(mak4_panel_bg_windows(bg), 0)),
 	                MAK4_PANEL_BG_SHADOW_LAYERS + 1);
-	second = mak4_at(layers_of(bg, mak4_at(MID(bg, "windows"), 1)),
+	second = mak4_at(layers_of(bg, mak4_at(mak4_panel_bg_windows(bg), 1)),
 	                 MAK4_PANEL_BG_SHADOW_LAYERS + 1);
 	check_that(calls == 2 && get_op(first) == 1.0f &&
 	                   get_op(second) == 0.0f,
@@ -334,7 +325,7 @@ space_opacity(void)
 	                   get_op(second) == 1.0f,
 	           "Updating the destination preserves the inactive Space's "
 	           "opacity");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 }
 
 static void
@@ -512,7 +503,8 @@ nine_slice_and_tiling(const char *panel_dir,
 		      yellow[4] = { 255, 255, 0, 255 };
 	unsigned char white[4] = { 255, 255, 255, 255 },
 		      dark[4] = { 20, 40, 80, 180 };
-	id bg = mak4_panel_bg_create(), screen = targets[0].screen;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id screen = targets[0].screen;
 	id tile_cfg, comp_cfg, t_frame, mask_root, host2, f0, f1, verr, bcfg;
 	id csubs, first_sub;
 	struct mak4_surface ts, cs;
@@ -669,7 +661,7 @@ nine_slice_and_tiling(const char *panel_dir,
 	                   MID(f0, "contents") == MID(f1, "contents"),
 	           "Multiple Spaces share the exact same cached piece "
 	           "CGImageRef textures");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	MV(host2, "close");
 
 	/* Broken manifest validation without allocating full-width rasters. */
@@ -702,7 +694,8 @@ static void
 composition(id docked, const struct mak4_space_target *targets,
             size_t ntargets, id host, id root, id tasks)
 {
-	id bg = mak4_panel_bg_create(), screen = targets[0].screen;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id screen = targets[0].screen;
 	struct mak4_surface s = mak4_panel_bg_surface(docked, screen, NO);
 	id artwork, layers, frame, opaque, bottom = nil, subs, fallback_cfg;
 	unsigned long t, tiles = 0;
@@ -716,9 +709,9 @@ composition(id docked, const struct mak4_space_target *targets,
 		scale = 1.0;
 	check_section("Composition inside the host window (48 pt docked)");
 	bg_update(bg, docked, targets, ntargets, arr1(host), YES, NULL);
-	artwork = MSG1(id, bg, "contentInPanel:", id, host);
-	check_that(mak4_count(MID(bg, "windows")) == 1 &&
-	                   mak4_at(MID(bg, "windows"), 0) == host,
+	artwork = mak4_panel_bg_content_in_panel(bg, host);
+	check_that(mak4_count(mak4_panel_bg_windows(bg)) == 1 &&
+	                   mak4_at(mak4_panel_bg_windows(bg), 0) == host,
 	           "no window other than the host is allocated");
 	check_that(MID(host, "contentView") == root &&
 	                   MID(tasks, "superview") == root &&
@@ -807,10 +800,10 @@ composition(id docked, const struct mak4_space_target *targets,
 	                   !mak4_count(subs_of(opaque)),
 	           "without panel assets the frame is the configured colour "
 	           "with no piece sublayers");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	check_that(MID(tasks, "superview") == root &&
 	                   mak4_count(MID(root, "subviews")) == 1 &&
-	                   !mak4_count(MID(bg, "windows")),
+	                   !mak4_count(mak4_panel_bg_windows(bg)),
 	           "clear() removes only the artwork");
 }
 
@@ -819,7 +812,8 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
           id host)
 {
 	static const double poses[5] = { 0.85, 0.63, 0.5, 0.37, 0.15 };
-	id bg = mak4_panel_bg_create(), config = dict_copy(docked);
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id config = dict_copy(docked);
 	id screen = targets[0].screen, blur_cfg, fx, backdrop, frame_layer;
 	id subs, center_sub, tl_sub, tr_sub, bl_sub, br_sub, bottom_contents;
 	id empty_arr = MID(CLS("NSArray"), "array"), err = nil, reg0;
@@ -930,7 +924,7 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	mak4_panel_bg_set_floatingness(0.0);
 	rd = mak4_panel_bg_coverage_region(config, screen, NO);
 	rfs = mak4_panel_bg_coverage_region(config, screen, YES);
-	reg0 = mak4_at(MID(bg, "regions"), 0);
+	reg0 = mak4_at(mak4_panel_bg_regions(bg), 0);
 	check_that(CGRectEqualToRect(rf, rd) &&
 	                   CGRectGetMaxY(sf) - CGRectGetMinY(rd) == 65.0 &&
 	                   MSG(CGRect, reg0, "rectValue").size.height ==
@@ -941,10 +935,10 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	           "Coverage region stays canonical 65 pt across desktop "
 	           "poses and 49 pt in fullscreen");
 	mak4_panel_bg_set_floatingness(1.0);
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	bg_update(bg, blur_cfg, targets, ntargets, arr1(host), NO, NULL);
-	fx = mak4_at(
-		MID(MSG1(id, bg, "contentInPanel:", id, host), "subviews"), 0);
+	fx = mak4_at(MID(mak4_panel_bg_content_in_panel(bg, host), "subviews"),
+	             0);
 	check_that(MSG(BOOL, fx, "wantsLayer") && MID(fx, "layer") != nil,
 	           "Panel effect view becomes layer-backed immediately on "
 	           "installation");
@@ -973,7 +967,7 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 		           "with continuous panel poses");
 	}
 	mak4_panel_bg_set_floatingness(1.0);
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 	{
 		id nonflt = dict_copy(docked);
 		struct mak4_surface ns;
@@ -1010,9 +1004,9 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 }
 
 static float
-opaque_opacity(id bg, id base, const char *k1, id v1, const char *k2, id v2,
-               const struct mak4_space_target *targets, size_t ntargets,
-               id host)
+opaque_opacity(struct mak4_panel_bg *bg, id base, const char *k1, id v1,
+               const char *k2, id v2, const struct mak4_space_target *targets,
+               size_t ntargets, id host)
 {
 	id cfg = dict_copy(base);
 
@@ -1029,7 +1023,8 @@ static void
 opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
         id host)
 {
-	id bg = mak4_panel_bg_create(), layers, translucent, solid;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id layers, translucent, solid;
 	id hold, fade, cfg_yes, cfg_no, empty_idx;
 	__block uint64_t evaluated = 0;
 
@@ -1059,7 +1054,7 @@ opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	fade = anim_key(solid, "panelOpacity");
 	cfg_yes = dict_copy(docked);
 	mak4_put(cfg_yes, "panelCovered", (id)kCFBooleanTrue);
-	MV1(bg, "applyAppearance:", id, cfg_yes);
+	mak4_panel_bg_apply_appearance(bg, cfg_yes);
 	check_that(fade && anim_key(solid, "panelOpacity") == fade &&
 	                   anim_key(translucent, "translucentVisibility") ==
 	                           hold,
@@ -1102,7 +1097,7 @@ opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	                          (id)kCFBooleanTrue, targets, ntargets,
 	                          host) == 0.0f,
 	           "translucent mode ignores covering");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 }
 
 static void
@@ -1191,7 +1186,8 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 		{ "Breeze Dark (0.2, 0.6, 10.0)", 0.2, 0.6, 10.0 },
 	};
 	char root[PATH_MAX], plasmarc[PATH_MAX];
-	id bg = mak4_panel_bg_create(), cfg, fx, backdrop, flist, f0, ftype;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id cfg, fx, backdrop, flist, f0, ftype;
 	id ident1, ident2, ccfg;
 	struct mak4_blur blur;
 	struct mak4_color_matrix got, want;
@@ -1221,8 +1217,8 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 	check_that(bg_update(bg, cfg, targets, ntargets, arr1(host), NO, NULL),
 	           "panel background configures with blurStrength 0 and "
 	           "active contrast");
-	fx = mak4_at(
-		MID(MSG1(id, bg, "contentInPanel:", id, host), "subviews"), 0);
+	fx = mak4_at(MID(mak4_panel_bg_content_in_panel(bg, host), "subviews"),
+	             0);
 	ident1 = MID(fx, "identifier");
 	if (mak4_panel_material_owned(fx) &&
 	    mak4_count(subs_of(MID(fx, "layer"))) == 1) {
@@ -1260,7 +1256,7 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 	                   !MSG1(BOOL, ident1, "isEqual:", id, ident2),
 	           "changing contrast changes effect.identifier for "
 	           "reconfiguration");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 
 	test_mkdtemp(root, sizeof(root), "mak4-bg-contrast");
 	snprintf(plasmarc, sizeof(plasmarc), "%s/plasmarc", root);
@@ -1396,7 +1392,8 @@ static void
 snapshot_ordering(id docked, const struct mak4_space_target *targets,
                   size_t ntargets, id host)
 {
-	id bg = mak4_panel_bg_create(), cfg;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id cfg;
 
 	cfg = dict_copy(docked);
 	mak4_put(cfg, "opacityMode", STR("opaque"));
@@ -1425,13 +1422,14 @@ snapshot_ordering(id docked, const struct mak4_space_target *targets,
 	check_that(coverage_queries == 0,
 	           "Pinned coverage acquires no snapshot");
 	query_window = nil;
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 }
 
 static void
 backdrop_gating(id docked, const struct mak4_space_target *targets, id host)
 {
-	id bg = mak4_panel_bg_create(), cfg, art, fx, bd, layers, opaque;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id cfg, art, fx, bd, layers, opaque;
 
 	check_section("Backdrop and mask compaction gating");
 	cfg = dict_copy(docked);
@@ -1446,7 +1444,7 @@ backdrop_gating(id docked, const struct mak4_space_target *targets, id host)
 	mak4_put(cfg, "opacityMode", STR("adaptive"));
 	mak4_put(cfg, "panelCovered", (id)kCFBooleanFalse);
 	bg_update(bg, cfg, targets, 1, arr1(host), YES, NULL);
-	art = MSG1(id, bg, "contentInPanel:", id, host);
+	art = mak4_panel_bg_content_in_panel(bg, host);
 	fx = mak4_at(MID(art, "subviews"), 0);
 	bd = mak4_at(MID(MID(fx, "layer"), "sublayers"), 0);
 	check_that(mak4_kind(bd, "CABackdropLayer") &&
@@ -1480,7 +1478,7 @@ backdrop_gating(id docked, const struct mak4_space_target *targets, id host)
 	check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
 	           "Returning to visible space re-enables translucent "
 	           "backdrop");
-	MV(bg, "clear");
+	mak4_panel_bg_clear(bg);
 }
 
 static void
@@ -1548,7 +1546,8 @@ static void
 fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
                         id host)
 {
-	id bg = mak4_panel_bg_create(), screen = targets[0].screen;
+	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	id screen = targets[0].screen;
 	id host2 = make_panel(CGRectMake(0, 0, 400, 48), YES);
 	struct mak4_space_target two[2], alt[2];
 	CGRect sf = get_frame(screen);
@@ -1607,19 +1606,19 @@ fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
 		                   "Non-integrated fullscreen surface and "
 		                   "presentation config stay docked");
 
-		MV2(bg, "setPoses:count:", const double *, hostile, size_t, 2);
+		mak4_panel_bg_set_poses(bg, hostile, 2);
 		check_that(bg_update(bg, cfg, two, 2, arr2(host, host2), NO,
 		                     NULL),
 		           "Background updates desktop + fullscreen pair with "
 		           "hostile poses");
 		bg_poses(bg, mid, 2);
 		bg_poses(bg, high, 2);
-		pf = MSG1(CGRect, bg, "panelFrameAtIndex:", size_t, 1);
-		bf = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, 1);
+		pf = mak4_panel_bg_panel_frame(bg, 1);
+		bf = mak4_panel_bg_base_frame(bg, 1);
 		fl = mak4_at(layers_of(bg, host2),
 		             MAK4_PANEL_BG_SHADOW_LAYERS);
 		subs = subs_of(fl);
-		slot = &bg_state(bg)->slots[1];
+		slot = &bg->slots[1];
 		check_that(
 			slot->fullscreen == 1 && slot->floating == 0 &&
 				slot->pose == 0.0 &&
@@ -1644,7 +1643,7 @@ fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
 				"Non-integrated fullscreen slot keeps full "
 				"width, x == 0, pose == 0 and no floating "
 				"borders");
-		MV(bg, "clear");
+		mak4_panel_bg_clear(bg);
 	}
 	MV(host2, "close");
 }

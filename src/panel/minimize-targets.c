@@ -41,7 +41,8 @@ pick_best(const struct Mak4MinimizeQuery *qp,
 }
 
 CFDataRef
-mak4_minimize_targets_query(id host, id wins, id bg, id cur, CFDataRef req)
+mak4_minimize_targets_query(id host, id wins, const CGRect *base_frames,
+                            size_t base_frame_count, id cur, CFDataRef req)
 {
 	CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
 	id scrs, w, ap, its, btns, it, pids, btn;
@@ -86,10 +87,10 @@ mak4_minimize_targets_query(id host, id wins, id bg, id cur, CFDataRef req)
 			continue;
 		off = CGPointZero;
 		s = mak4_frame(MID(w, "screen"));
-		if (bg && mak4_responds(w, "isVisible") && !mak4_visible(w) &&
-		    mak4_responds(bg, "baseFrameAtIndex:")) {
+		if (base_frames && i < base_frame_count &&
+		    mak4_responds(w, "isVisible") && !mak4_visible(w)) {
 			wf = mak4_frame(w);
-			bf = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, i);
+			bf = base_frames[i];
 			if (valid_rect(bf))
 				off = CGPointMake(bf.origin.x - wf.origin.x,
 				                  bf.origin.y - wf.origin.y);

@@ -72,7 +72,7 @@ struct panel_bg_slot {
 	id frame_layer, opaque_layer,
 		shadow_layers[MAK4_PANEL_BG_SHADOW_LAYERS];
 };
-struct bg_data {
+struct mak4_panel_bg {
 	id windows, regions;
 	SPT *targets;
 	size_t target_count, target_cap, base_frame_count, pose_count,
@@ -86,18 +86,11 @@ struct bg_data {
 	char *theme_assets;
 };
 typedef struct panel_bg_slot Slot;
-typedef struct bg_data BG;
+typedef struct mak4_panel_bg BG;
 static BOOL bg_docked = NO;
 static double bg_floatingness = 1.0;
-static Class bg_class;
-static ptrdiff_t bg_offset;
 static char fx_gate_key, fx_noise_want_key, op_gen_key, fx_key, noise_key;
 static unsigned long op_seq;
-static BG *
-bg_state(id self)
-{
-	return (BG *)((char *)self + bg_offset);
-}
 static id
 mk_layer(const char *cls)
 {
@@ -1001,20 +994,22 @@ slot_mask(const Slot *slots, size_t count, id wcopy, const char *dir,
 	}
 	return img;
 }
-static id
-bg_init(id self, SEL cmd)
+struct mak4_panel_bg *
+mak4_panel_bg_new(void)
 {
-	BG *s;
-	return (self = MSUPER(id, self, objc_getClass("NSObject"), cmd)) ?
-	               (s = bg_state(self),
-	                s->windows = MC("NSMutableArray", "new"),
-	                s->regions = MC("NSMutableArray", "new"), self) :
-	               nil;
+	BG *s = calloc(1, sizeof(*s));
+	if (!s)
+		return NULL;
+	s->windows = MC("NSMutableArray", "new");
+	s->regions = MC("NSMutableArray", "new");
+	return s;
 }
-static void
-bg_dealloc(id self, SEL cmd)
+
+void
+mak4_panel_bg_free(struct mak4_panel_bg *s)
 {
-	BG *s = bg_state(self);
+	if (!s)
+		return;
 	reset_bg(s);
 	free(s->targets);
 	free(s->base_frames);
@@ -1022,43 +1017,48 @@ bg_dealloc(id self, SEL cmd)
 	free(s->theme_assets);
 	mak4_assign(&s->windows, nil);
 	mak4_assign(&s->regions, nil);
-	MSUPER(void, self, objc_getClass("NSObject"), cmd);
+	free(s);
 }
-static id
-bg_obj_prop(id self, SEL cmd)
+
+id
+mak4_panel_bg_windows(struct mak4_panel_bg *s)
 {
-	BG *s = bg_state(self);
-	return sel_getName(cmd)[0] == 'w' ? s->windows : s->regions;
+	return s ? s->windows : nil;
 }
-static size_t
-bg_target_count(id self, SEL cmd)
+
+id
+mak4_panel_bg_regions(struct mak4_panel_bg *s)
 {
-	(void)cmd;
-	return bg_state(self)->target_count;
+	return s ? s->regions : nil;
 }
-static const SPT *
-bg_space_targets(id self, SEL cmd)
+
+CGRect
+mak4_panel_bg_base_frame(struct mak4_panel_bg *s, size_t i)
 {
-	(void)cmd;
-	return bg_state(self)->targets;
+	return s && i < s->base_frame_count ? s->base_frames[i] : CGRectZero;
 }
-static CGRect
-bg_rect_at(id self, SEL cmd, size_t i)
+
+const CGRect *
+mak4_panel_bg_base_frames(struct mak4_panel_bg *s, size_t *count_out)
 {
-	BG *s = bg_state(self);
-	return sel_getName(cmd)[0] == 'p' ?
-	               (i < s->slot_count ? s->slots[i].current_panel_rect :
-	                                    CGRectZero) :
-	               (i < s->base_frame_count ? s->base_frames[i] :
-	                                          CGRectZero);
+	if (count_out)
+		*count_out = s ? s->base_frame_count : 0;
+	return s ? s->base_frames : NULL;
 }
-static void
-bg_add_target(id self, SEL cmd, const SPT *tgt)
+
+CGRect
+mak4_panel_bg_panel_frame(struct mak4_panel_bg *s, size_t i)
 {
-	BG *s = bg_state(self);
+	return s && i < s->slot_count ? s->slots[i].current_panel_rect :
+	                                CGRectZero;
+}
+
+void
+mak4_panel_bg_add_target(struct mak4_panel_bg *s, const SPT *tgt)
+{
 	size_t nx;
 	SPT *g;
-	if ((void)cmd, !tgt)
+	if (!s || !tgt)
 		return;
 	if (s->target_count == s->target_cap) {
 		nx = s->target_cap ? s->target_cap * 2 : 4;
@@ -1069,35 +1069,38 @@ bg_add_target(id self, SEL cmd, const SPT *tgt)
 	}
 	s->targets[s->target_count++] = *tgt;
 }
-static void
-bg_set_poses(id self, SEL cmd, const double *poses, size_t count)
+
+void
+mak4_panel_bg_set_poses(struct mak4_panel_bg *s, const double *poses,
+                        size_t count)
 {
-	BG *s = bg_state(self);
 	double *g;
-	if ((void)cmd,
-	    !poses || !count ||
-	            (count > s->pose_cap &&
-	             (!(g = realloc(s->poses, count * sizeof(*g))) ?
-	                      1 :
-	                      (s->poses = g, s->pose_cap = count, 0)))) {
+	if (!s)
+		return;
+	if (!poses || !count ||
+	    (count > s->pose_cap &&
+	     (!(g = realloc(s->poses, count * sizeof(*g))) ?
+	              1 :
+	              (s->poses = g, s->pose_cap = count, 0)))) {
 		s->pose_count = 0;
 		return;
 	}
 	memcpy(s->poses, poses, count * sizeof(*poses));
 	s->pose_count = count;
 }
-static id
-bg_content_in_panel(id self, SEL cmd, id panel)
+
+id
+mak4_panel_bg_content_in_panel(struct mak4_panel_bg *s, id panel)
 {
-	(void)self;
-	(void)cmd;
+	(void)s;
 	return content_in_panel(panel);
 }
+
 static id
-bg_coverage(id self, SEL cmd, id cfg)
+bg_coverage(id cfg)
 {
 	CFArrayRef a = mak4_background_coverage((CFDictionaryRef)cfg);
-	return (void)self, (void)cmd, a ? mak4_ar((id)a) : nil;
+	return a ? mak4_ar((id)a) : nil;
 }
 static int
 bg_opacity_mode(BG *s, id cfg, const char *assets)
@@ -1116,18 +1119,17 @@ bg_opacity_mode(BG *s, id cfg, const char *assets)
 		mak4_kind(mode, "NSString") ? mak4_utf8(mode) : 0,
 		s->theme_adaptive);
 }
-static void
-bg_apply_appearance_full(id self, SEL cmd, id cfg, id cov, id idx,
-                         BOOL (^covered)(CGRect, uint64_t), BOOL anim)
+void
+mak4_panel_bg_apply_appearance_full(struct mak4_panel_bg *s, id cfg, id cov,
+                                    id idx, BOOL (^covered)(CGRect, uint64_t),
+                                    BOOL anim)
 {
-	BG *s = bg_state(self);
 	struct mak4_panel_appearance app = { MAK4_PANEL_ADAPTIVE, 0, 0, 1, 0 };
 	id layers, frl, opl, pc;
 	int pcov, cflt;
 	double ref, opt;
 	unsigned long i, n;
-	if ((void)cmd,
-	    !cfg || mak4_count(s->windows) != mak4_count(s->regions))
+	if (!s || !cfg || mak4_count(s->windows) != mak4_count(s->regions))
 		return;
 	app.mode = bg_opacity_mode(s, cfg, assets_cstr(cfg));
 	cflt = mak4_flag(mak4_get(cfg, "floating"));
@@ -1173,19 +1175,18 @@ bg_apply_appearance_full(id self, SEL cmd, id cfg, id cov, id idx,
 		mak4_panel_bg_animate_opacity(frl, opl, opt, anim);
 	}
 }
-static void
-bg_apply_appearance(id self, SEL cmd, id cfg)
+void
+mak4_panel_bg_apply_appearance(struct mak4_panel_bg *s, id cfg)
 {
-	(void)cmd, bg_apply_appearance_full(self, NULL, cfg,
-	                                    bg_coverage(self, NULL, cfg), nil,
+	mak4_panel_bg_apply_appearance_full(s, cfg, bg_coverage(cfg), nil,
 	                                    NULL, YES);
 }
-static BOOL
-bg_update_with_config(id self, SEL cmd, id cfg, const SPT *tgts, size_t count,
-                      id hosts, BOOL upd_app, id *error)
+
+BOOL
+mak4_panel_bg_update(struct mak4_panel_bg *s, id cfg, const SPT *tgts,
+                     size_t count, id hosts, BOOL upd_app, id *error)
 {
-	BG *s = bg_state(self);
-	id cov = upd_app ? bg_coverage(self, NULL, cfg) : nil,
+	id cov = upd_app ? bg_coverage(cfg) : nil,
 	   sval = mak4_get(cfg, "shadow"), err_msg = nil, wcopy = nil,
 	   nregs = nil;
 	CGColorRef fb = CGColorRetain(
@@ -1204,7 +1205,10 @@ bg_update_with_config(id self, SEL cmd, id cfg, const SPT *tgts, size_t count,
 	int have_sh, have_op = 0, str,
 		     integ = mak4_flag(mak4_get(cfg, "integrated"));
 	size_t i;
-	(void)cmd;
+	if (!s) {
+		CGColorRelease(fb);
+		return NO;
+	}
 	have_sh = (sval ? mak4_flag(sval) : 1) && assets &&
 	          mak4_panel_shadow(assets, &tiles, eb, 256);
 	s->have_theme = 0;
@@ -1346,7 +1350,8 @@ bg_update_with_config(id self, SEL cmd, id cfg, const SPT *tgts, size_t count,
 	s->fallback_color = fb;
 	bg_floatingness = shared;
 	if (upd_app)
-		bg_apply_appearance_full(self, NULL, cfg, cov, nil, NULL, YES);
+		mak4_panel_bg_apply_appearance_full(s, cfg, cov, nil, NULL,
+		                                    YES);
 	return YES;
 fail:
 	release_slots(nslots, count), free(ntgts), free(nbfr), mak4_rel(wcopy),
@@ -1354,16 +1359,18 @@ fail:
 		bg_floatingness = shared, mak4_panel_shadow_release(&tiles);
 	return error ? (*error = err_msg) : 0, NO;
 }
-static BOOL
-bg_update_poses(id self, SEL cmd, const double *poses, size_t count)
+
+BOOL
+mak4_panel_bg_update_poses(struct mak4_panel_bg *s, const double *poses,
+                           size_t count)
 {
-	BG *s = bg_state(self);
 	size_t i;
 	int began = 0;
-	if ((void)cmd, !poses || count != s->slot_count ||
-	                       count != mak4_count(s->windows))
+	if (!s || !poses || count != s->slot_count ||
+	    count != mak4_count(s->windows))
 		return NO;
-	for (bg_set_poses(self, NULL, poses, count), i = 0; i < count; i++) {
+	mak4_panel_bg_set_poses(s, poses, count);
+	for (i = 0; i < count; i++) {
 		double pose = s->slots[i].fullscreen ? 0.0 : CLAMP01(poses[i]);
 		if (fabs(s->slots[i].pose - pose) < 1e-6 &&
 		    s->slots[i].endpoint_kind >= 0)
@@ -1376,28 +1383,33 @@ bg_update_poses(id self, SEL cmd, const double *poses, size_t count)
 		                &s->shadow_tiles, s->have_shadow,
 		                s->fallback_color, 0);
 	}
-	return began ? mak4_tx_commit() : (void)0, YES;
+	if (began)
+		mak4_tx_commit();
+	return YES;
 }
-static void
-bg_clear(id self, SEL cmd)
+
+void
+mak4_panel_bg_clear(struct mak4_panel_bg *s)
 {
-	BG *s = bg_state(self);
-	unsigned long i, n = mak4_count(s->windows);
+	unsigned long i, n;
 	id view;
-	for ((void)cmd, reset_bg(s), i = 0; i < n; i++)
+	if (!s)
+		return;
+	n = mak4_count(s->windows);
+	reset_bg(s);
+	for (i = 0; i < n; i++)
 		if ((view = content_in_panel(mak4_at(s->windows, i))))
 			MV(view, "removeFromSuperview");
 	MV(s->windows, "removeAllObjects");
 	MV(s->regions, "removeAllObjects");
 	s->target_count = s->base_frame_count = 0;
 }
-static double
-bg_panel_opacity(id self, SEL cmd)
+
+double
+mak4_panel_bg_panel_opacity(struct mak4_panel_bg *s)
 {
-	BG *s = bg_state(self);
 	id l;
-	return (void)cmd,
-	       mak4_count(s->windows) &&
+	return s && mak4_count(s->windows) &&
 	                       mak4_count(s->windows) ==
 	                               mak4_count(s->regions) &&
 	                       mak4_count((l = panel_layers(
@@ -1406,47 +1418,4 @@ bg_panel_opacity(id self, SEL cmd)
 	               MSG(float, mak4_at(l, MAK4_PANEL_BG_SHADOW_LAYERS + 1),
 	                   "opacity") :
 	               0.0;
-}
-static Class
-init_bg_class(void)
-{
-	static const struct mak4_method_desc specs[] = {
-		{ "init", (IMP)bg_init, NULL },
-		{ "dealloc", (IMP)bg_dealloc, NULL },
-		{ "windows", (IMP)bg_obj_prop, "@@:" },
-		{ "regions", (IMP)bg_obj_prop, "@@:" },
-		{ "targetCount", (IMP)bg_target_count, "Q@:" },
-		{ "spaceTargets", (IMP)bg_space_targets, "^v@:" },
-		{ "addTarget:", (IMP)bg_add_target, "v@:^v" },
-		{ "baseFrameAtIndex:", (IMP)bg_rect_at,
-		  "{CGRect={CGPoint=dd}{CGSize=dd}}@:Q" },
-		{ "panelFrameAtIndex:", (IMP)bg_rect_at,
-		  "{CGRect={CGPoint=dd}{CGSize=dd}}@:Q" },
-		{ "setPoses:count:", (IMP)bg_set_poses, "v@:^dQ" },
-		{ "updatePoses:count:", (IMP)bg_update_poses, "B@:^dQ" },
-		{ "contentInPanel:", (IMP)bg_content_in_panel, "@@:@" },
-		{ "updateWithConfig:targets:count:hosts:updateAppearance:"
-		  "error:",
-		  (IMP)bg_update_with_config, "B@:@^vQ@B^@" },
-		{ "applyAppearance:", (IMP)bg_apply_appearance, "v@:@" },
-		{ "applyAppearance:coverage:indices:covered:animate:",
-		  (IMP)bg_apply_appearance_full, "v@:@@@?B" },
-		{ "clear", (IMP)bg_clear, "v@:" },
-		{ "panelOpacity", (IMP)bg_panel_opacity, "d@:" },
-	};
-	Class type;
-	if (bg_class)
-		return bg_class;
-	if ((type = mak4_define_class("NSObject", "MAK4PanelBackground",
-	                              sizeof(BG), specs, LEN(specs),
-	                              &bg_offset)))
-		mak4_class_method(object_getClass((id)type),
-		                  "coverage:", (IMP)bg_coverage, "@@:@");
-	return bg_class = type;
-}
-id
-mak4_panel_bg_create(void)
-{
-	Class cls = init_bg_class();
-	return cls ? mak4_ar(MID(MID((id)cls, "alloc"), "init")) : nil;
 }
