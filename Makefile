@@ -514,7 +514,7 @@ build/preview-test: tests/preview.c src/finder/preview.c src/finder/preview.h sr
 TRAY_APPLETS := build/tray-applets.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework CoreWLAN -framework Foundation -framework ImageIO -framework IOBluetooth -framework IOKit -framework QuartzCore -lobjc
 PANEL_TRAY := $(TRAY_APPLETS) build/status-launch.o build/tray-grid.o build/tray-layout.o build/tray-accessibility.o build/update-schedule.o build/window-events.o
-PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/native-overview.o build/remote-view.o
+PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/native-overview.o build/remote-view.o build/fade-sources.o build/source-layout.o build/menu-query.o
 PANEL_TRAY += build/notification-owner.o build/status-discovery.o build/compat-server.o build/dock-protocol.o build/dock-native-state.o
 build/space-state.o: src/panel/space-state.c src/panel/space-state.h src/panel/docking.h src/panel/space-fronts.h src/panel/space-reveal.h src/panel/reveal-events.h src/panel/window-query.h src/menubar/spaces.h src/menubar/skylight-build.h src/objc.h
 build/panel-items: src/panel/space-state.h
@@ -544,8 +544,11 @@ test-suite: test-native-overview
 
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/popup-session.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/native-overview.o build/panel-background.o
 build/panel-background.o: src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/objc.h src/objc-hook.h
-build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/ax-menu-view.h src/panel/menu-query.h src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h src/panel/composition-cache.h src/panel/fade-sources.h src/menubar/remote.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
-build/panel-items: src/panel/remote-view.h build/remote-view.o
+build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/ax-menu-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
+build/fade-sources.o: src/panel/fade-sources.c src/panel/fade-sources.h src/objc.h src/objc-hook.h
+build/source-layout.o: src/panel/source-layout.c src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h src/panel/composition-cache.h src/menubar/remote.h src/objc.h src/objc-hook.h
+build/menu-query.o: src/panel/menu-query.c src/panel/menu-query.h
+build/panel-items: src/panel/remote-view.h build/remote-view.o build/fade-sources.o build/source-layout.o build/menu-query.o
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/native-titles.o \
     build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/menubar-ipc.o build/image-uuid.o \
@@ -857,7 +860,7 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/dock-objc.h src/objc.h src/objc-hook.h src/inject/calls.h
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/remote-view.o build/task-applet.o build/panel-host.o
-OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o
+OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/fade-sources.o build/source-layout.o build/menu-query.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(filter %.c,$^) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build
