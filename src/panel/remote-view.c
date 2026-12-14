@@ -795,12 +795,12 @@ source_layouts_publish(id self, SEL cmd, id layouts, BOOL (^send)(id, id))
 	if ((retired = retired_keys((CFDictionaryRef)s->sent,
 	                            (CFDictionaryRef)layouts, 0))) {
 		rc = CFArrayGetCount(retired);
-		for (ri = 0; ri < rc; ri++)
+		for (ri = 0; ri < rc; ri++) {
+			port = (id)CFArrayGetValueAtIndex(retired, ri);
 			if (!layouts ||
-			    !MSG1(id, layouts, "objectForKey:", id,
-			          (port = (id)CFArrayGetValueAtIndex(retired,
-			                                             ri))))
+			    !MSG1(id, layouts, "objectForKey:", id, port))
 				source_layouts_forget_port(self, 0, port);
+		}
 		CFRelease(retired);
 	}
 	generation = ++s->generation;
