@@ -418,7 +418,7 @@ build/menubar-ipc.o: src/menubar/menubar-ipc.c src/objc.h src/menubar/menubar-ip
 MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/popup.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
-build/panel-background-test: tests/panel-background.c src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
+build/panel-background-test: tests/panel-background.c src/panel/window-query.h src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
 	$(C99) -fblocks -fexceptions tests/panel-background.c build/menu-panel.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
 
 # Fast checks: no foreground app, safe to run while working.
@@ -730,7 +730,7 @@ build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/host
 build/panel-items: src/panel/items-cli.c src/panel/server-settings.h build/server-settings.o build/panel-host.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/objc-try.o | build
 	$(C99S) -fblocks -fexceptions -Wl,-dead_strip src/panel/items-cli.c build/server-settings.o build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/fullscreen-invariants-test: tests/fullscreen-invariants.c tests/helpers.h build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(TASK_APPLET_OBJECTS) build/objc-try.o | build
+build/fullscreen-invariants-test: tests/fullscreen-invariants.c tests/helpers.h src/panel/space-fronts.h build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(TASK_APPLET_OBJECTS) build/objc-try.o | build
 	$(C99S) -fblocks -fexceptions -Wl,-dead_strip tests/fullscreen-invariants.c build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(TASK_APPLET_OBJECTS) build/objc-try.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(CACHE_LIBS) $(TRAY_APPLET_LIBS) -lbsm -o $@
 .PHONY: test-fullscreen-invariants
 test-fullscreen-invariants: build/fullscreen-invariants-test assets

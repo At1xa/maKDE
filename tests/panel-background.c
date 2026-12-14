@@ -1,6 +1,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 
 static CFArrayRef observe_coverage(CFDictionaryRef config);
@@ -12,6 +13,7 @@ static CFArrayRef observe_coverage(CFDictionaryRef config);
 CFArrayRef mak4_background_coverage(CFDictionaryRef config);
 
 #include "../src/image.h"
+#include "../src/panel/window-query.h"
 #include "helpers.h"
 
 static id query_window;
@@ -1315,6 +1317,31 @@ cov_window(CGRect frame, int level, double alpha)
 }
 
 static void
+concurrent_window_queries(void)
+{
+	id panel = make_panel(CGRectMake(-1000, -1000, 320, 200), NO);
+	uint32_t window = MSG(long, panel, "windowNumber");
+	CGRect bounds[32], reference;
+	CGRect *results = bounds;
+	size_t i;
+	int valid;
+
+	dispatch_apply(TEST_LEN(bounds), DISPATCH_APPLY_AUTO, ^(size_t index) {
+	  if (!mak4_window_bounds(window, &results[index]))
+		  results[index] = CGRectNull;
+	});
+	/* An unordered panel can legitimately have zero layout bounds. */
+	valid = mak4_window_bounds(window, &reference);
+	for (i = 0; valid && i < TEST_LEN(bounds); i++)
+		if (CGRectIsNull(bounds[i]) ||
+		    !CGRectEqualToRect(reference, bounds[i]))
+			valid = 0;
+	check_that(valid, "Concurrent first queries return the same offscreen "
+	                  "window bounds");
+	MV(panel, "close");
+}
+
+static void
 coverage(void)
 {
 	CGRect screen = CGRectMake(0, 0, 1440, 900);
@@ -1643,6 +1670,7 @@ main(void)
 
 	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
 	     "setActivationPolicy:", long, 2);
+	concurrent_window_queries();
 	screens = MID(CLS("NSScreen"), "screens");
 	first_screen = mak4_count(screens) ? mak4_at(screens, 0) : nil;
 	check_that(mak4_coverage_primary_height() ==

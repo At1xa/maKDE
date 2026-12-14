@@ -2,37 +2,46 @@ Seed unvisited Space owners from native window order.
 
 ## Synopsis
 
-`mak4_space_seed_fronts(state, topology)`
+```
+#include "space-fronts.h"
+
+void mak4_space_seed_fronts(struct mak4_space_state *state, id topology,
+    const struct mak4_space_target *targets, size_t count);
+pid_t mak4_space_window_owner(id topology,
+    const struct mak4_space_target *target, pid_t candidate, int *present);
+```
 
 ## Description
 
-The Space fronts module fills missing front-app entries in *state*.
-The caller runs on the main thread and supplies managed display topology;
-a null topology queries the current displays.
+The host reads screens and managed display topology on the main thread.
+**mak4_space_copy_targets** gathers desktop and fullscreen targets in one traversal.
+An active-only request keeps all targets if no current Space matches.
+A fullscreen target uses the parent ID for activation and the WallSpace ID for placement.
 
-Desktop and fullscreen WallSpace targets come from the Space topology module.
-The window list is read in front-to-back order. Only ordinary, nontransparent
-windows belonging to regular applications can seed a front.
-Space membership comes from the UUID-admitted native window assignment query.
+The host records front applications on active Spaces first.
+At startup a worker receives unresolved targets and a retained topology snapshot.
+The worker writes to a separate state. The main thread merges only missing fronts.
 
-A fullscreen target accepts membership in its WallSpace or parent Space;
-applications can retain the parent assignment while fullscreen. This seeds
-the destination Global Menu before the desktop switch.
+**mak4_space_seed_fronts** preserves existing fronts and checks fullscreen owners in the supplied topology.
+If any targets remain unresolved, the function scans windows in front-to-back order.
+Only ordinary, nontransparent windows belonging to regular applications qualify.
+A fullscreen window can belong to the WallSpace or its parent.
 
-Each target keeps the first eligible owner. Existing fronts remain unchanged.
-Application policy is read once per PID during a scan. Target keys are built
-once, and scanning stops when every target has a front.
-If every target already has a front, no window snapshot is taken.
+The scan reads application policy once per PID and removes each resolved target from consideration.
+The scan stops when every target has a front.
 
-The host separately records the current frontmost application for active Spaces.
+**mak4_space_window_owner** checks the fullscreen owner first.
+Otherwise the function searches the target's windows, using the parent Space for fullscreen targets.
+The search can continue past the top window to check a candidate.
 
-## Files
+## Return Values
 
-- `src/panel/space-fronts.h`, `src/panel/panel-host.c`: Discovery and owner-policy cache.
+**mak4_space_window_owner** returns the first eligible PID or zero.
+When *present* is non-null, the function records whether the candidate qualifies.
 
-- `src/panel/space-state.c`: Stored front-app entries.
+## Tests
 
-- `src/menubar/spaces.h`, `src/menubar/surface.c`: Desktop and WallSpace target discovery.
+**make test-fullscreen-invariants** checks target selection, fullscreen parent matching, missing current Spaces and owner merging.
 
 ## See Also
 

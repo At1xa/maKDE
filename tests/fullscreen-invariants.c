@@ -21,6 +21,7 @@
 #include "../src/panel/docking.h"
 #include "../src/panel/host-state.h"
 #include "../src/panel/panel-host.h"
+#include "../src/panel/space-fronts.h"
 #include "../src/panel/space-state.h"
 
 extern double CACurrentMediaTime(void);
@@ -216,6 +217,81 @@ test_host_poses_invariant(void)
 	           "0.0");
 
 	mak4_docking_clear(&dock);
+}
+
+static void
+test_target_selection(void)
+{
+	id topology = make_topology(12), display = mak4_at(topology, 0);
+	id spaces = mak4_arr(), wall = mak4_dict();
+	struct mak4_space_target bounded[2] = { 0 }, *targets;
+	size_t i, total, count;
+	BOOL deferred = NO;
+
+	mak4_put(display, "Spaces", spaces);
+	mak4_put(wall, "type", mak4_integer(6));
+	mak4_put(wall, "id64", mak4_u64(1012));
+	for (i = 1; i <= 17; i++) {
+		id space = mak4_dict();
+
+		mak4_put(space, "id64", mak4_u64(i));
+		if (i == 12) {
+			mak4_put(space, "type", mak4_integer(4));
+			mak4_put(space, "WallSpace", wall);
+		}
+		mak4_add(spaces, space);
+	}
+	bounded[1].space = UINT64_MAX;
+	total = mak4_space_targets(topology, bounded, 1);
+	CHECK(total >= 17 && total % 17 == 0);
+	CHECK(bounded[0].space == 1 && bounded[1].space == UINT64_MAX);
+	targets = mak4_space_copy_targets(topology, &count, NO, &deferred);
+	CHECK(targets && !deferred && count == total);
+	for (i = 0; i < count; i++)
+		CHECK(targets[i].parent == i % 17 + 1);
+	free(targets);
+
+	targets = mak4_space_copy_targets(topology, &count, YES, &deferred);
+	CHECK(targets && deferred && count == total / 17);
+	for (i = 0; i < count; i++) {
+		CHECK(targets[i].fullscreen && targets[i].space == 1012);
+		CHECK(targets[i].parent == 12 &&
+		      mak4_space_current(&targets[i], topology));
+	}
+	free(targets);
+	mak4_del(display, STR("Current Space"));
+	targets = mak4_space_copy_targets(topology, &count, YES, &deferred);
+	CHECK(targets && !deferred && count == total);
+	free(targets);
+	MV(spaces, "removeAllObjects");
+	CHECK(!mak4_space_copy_targets(topology, &count, YES, &deferred));
+	CHECK(!count && !deferred);
+}
+
+static void
+test_space_fronts(void)
+{
+	struct mak4_space_state state = { 0 }, seeded = { 0 };
+	struct mak4_space_target target = { .display = 9,
+	                                    .parent = 7,
+	                                    .space = 7 };
+
+	mak4_space_set_front(&state, "9:7", 101);
+	mak4_space_seed_fronts(&state, nil, &target, 1);
+	CHECK(mak4_space_front(&state, "9:7") == 101);
+	mak4_space_set_front(&seeded, "9:7", 102);
+	mak4_space_set_front(&seeded, "9:8", 103);
+	CHECK(mak4_space_merge_fronts(&state, &seeded));
+	CHECK(!mak4_space_merge_fronts(&state, &seeded));
+	CHECK(mak4_space_select_owner(&state, "9:7", 104) == 101);
+	CHECK(mak4_space_select_owner(&state, "9:8", 104) == 103);
+	mak4_space_forget_pid(&state, 101);
+	CHECK(!mak4_space_owner(&state, "9:7") &&
+	      !mak4_space_front(&state, "9:7"));
+	CHECK(mak4_space_select_owner(&state, "9:7", 104) == 104);
+	CHECK(mak4_space_owner(&state, "9:8") == 103);
+	mak4_space_clear(&state);
+	mak4_space_clear(&seeded);
 }
 
 static void
@@ -842,6 +918,8 @@ main(int argc, char **argv)
 	test_host_owners();
 	test_coverage_pass();
 	test_host_poses_invariant();
+	test_target_selection();
+	test_space_fronts();
 	test_space_targets_equal_invariant();
 	test_space_reveal_default_error_reset();
 	test_panel_host_invariants(root);
