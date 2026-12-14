@@ -168,9 +168,9 @@ theme_frame_image(const struct mak4_style_cfg *c, double w, double h,
 		    fabs(theme.cache[i].h - h) < 0.5 &&
 		    fabs(theme.cache[i].sc - sc) < 0.01)
 			return theme.cache[i].img;
-	img = mak4_frame_assets_render_frame(theme.fa, theme.side, w, h, sc,
-	                                     MAK4_BORDER_BOTTOM, err,
-	                                     sizeof(err));
+	img = mak4_frame_assets_render_borders(theme.fa, theme.side, w, h, sc,
+	                                       MAK4_BORDER_BOTTOM, err,
+	                                       sizeof(err));
 	if (!img)
 		return NULL;
 	i = theme.next++ % 4;

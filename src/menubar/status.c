@@ -2163,7 +2163,7 @@ modord(id s, SEL c, long place, long other)
 				((void (*)(id, SEL, CGPoint))fimp)(
 					s, sel_registerName(FTL), np),
 				mod_in--;
-		if (!settled && !mak4_assoc(s, (&phkey)))
+		if (!reused && !settled && !mak4_assoc(s, (&phkey)))
 			a = MD(s, "alphaValue"),
 			mak4_setassoc(s, (&phkey),
 			              mak4_number(a > 0.0 ? a : 1.0)),
