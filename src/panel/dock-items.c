@@ -3182,10 +3182,6 @@ items_set_other_option(id self, SEL cmd, id key, id value, id url)
 {
 	(void)self;
 	(void)cmd;
-	load_skylight();
-	/* Kept from the implementation shared with setSpaceBinding:, which
-	 * counted its third argument first; NSURL does not answer count. */
-	mak4_count(url);
 	update_other_tile(url, key, value, 0);
 }
 
