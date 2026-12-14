@@ -5,14 +5,14 @@
 #include <unistd.h>
 #include "api.h"
 #define USE()                                                               \
-        (fputs("usage: mak4-inject PID DYLIB...\n"                          \
-               "       mak4-inject --launch NAME OLDPID DYLIB...\n"         \
-               "       mak4-inject --call [--existing] PID DYLIB ENTRY CMD" \
+        (fputs("usage: mkd-inject PID DYLIB...\n"                          \
+               "       mkd-inject --launch NAME OLDPID DYLIB...\n"         \
+               "       mkd-inject --call [--existing] PID DYLIB ENTRY CMD" \
                " [ARG]\n",                                                  \
                stderr),                                                     \
          2)
-#define BADPID() (fputs("mak4-inject: invalid target PID\n", stderr), 2)
-#define ERR(s) (fprintf(stderr, "mak4-inject: %s\n", (s)), 1)
+#define BADPID() (fputs("mkd-inject: invalid target PID\n", stderr), 2)
+#define ERR(s) (fprintf(stderr, "mkd-inject: %s\n", (s)), 1)
 static int
 parse_pid(const char *s, pid_t *out)
 {
@@ -32,8 +32,8 @@ load_all(pid_t pid, char **ds, int n)
 	char err[512];
 	int i;
 	for (i = 0; i < n; i++)
-		if (mak4_inject_run(pid, ds[i], "", "", "", "",
-		                    "mak4_buttons_call", 0, 0, 0, err, 512))
+		if (mkd_inject_run(pid, ds[i], "", "", "", "",
+		                    "mkd_buttons_call", 0, 0, 0, err, 512))
 			return ERR(err);
 	return 0;
 }
@@ -49,7 +49,7 @@ main(int ac, char **av)
 	if (!strcmp(av[1], "--launch")) {
 		if (ac < 5)
 			return USE();
-		pid = mak4_launch_wait(av[2], (pid_t)atoi(av[3]), 10000, &er);
+		pid = mkd_launch_wait(av[2], (pid_t)atoi(av[3]), 10000, &er);
 		if (pid < 0)
 			return ERR(er);
 		return load_all(pid, av + 4, ac - 4) ?
@@ -68,7 +68,7 @@ main(int ac, char **av)
 		cm = av[ix + 3];
 		if (!*d || !*en || !*cm)
 			return USE();
-		if (mak4_inject_run(pid, d, cm, ac - ix == 5 ? av[ix + 4] : "",
+		if (mkd_inject_run(pid, d, cm, ac - ix == 5 ? av[ix + 4] : "",
 		                    "", "", en, ex, rep, 4096, err, 512))
 			return ERR(err);
 		return rep[0] ? fputs(rep, stdout), 0 : 0;

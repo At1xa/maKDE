@@ -29,7 +29,7 @@ static ptrdiff_t fade_sources_off;
 static inline struct fade_sources *
 fade_sources_data(id sources)
 {
-	return mak4_class_data(sources, fade_sources_off);
+	return mkd_class_data(sources, fade_sources_off);
 }
 
 static void
@@ -47,9 +47,9 @@ positive_id(id value, uint32_t limit)
 {
 	double number;
 
-	if (!mak4_kind(value, "NSNumber"))
+	if (!mkd_kind(value, "NSNumber"))
 		return 0;
-	number = mak4_double(value);
+	number = mkd_double(value);
 	if (!(number > 0 && number <= limit) || floor(number) != number)
 		return 0;
 	return (uint32_t)number;
@@ -68,14 +68,14 @@ hosted_window(id item)
 {
 	id raster;
 
-	if (!mak4_kind(item, "NSDictionary"))
+	if (!mkd_kind(item, "NSDictionary"))
 		return 0;
-	raster = mak4_get(item, "raster");
-	if (raster && (!mak4_kind(raster, "NSNumber") || mak4_flag(raster)))
+	raster = mkd_get(item, "raster");
+	if (raster && (!mkd_kind(raster, "NSNumber") || mkd_flag(raster)))
 		return 0;
-	if (!positive_id(mak4_get(item, "context"), UINT32_MAX))
+	if (!positive_id(mkd_get(item, "context"), UINT32_MAX))
 		return 0;
-	return positive_id(mak4_get(item, "window"), UINT32_MAX);
+	return positive_id(mkd_get(item, "window"), UINT32_MAX);
 }
 
 static size_t
@@ -104,19 +104,19 @@ static int
 collect_windows(id groups, struct fade_window **items, size_t *count)
 {
 	id keys = MID(groups, "allKeys");
-	size_t i, j, capacity = 0, used = 0, n = mak4_count(keys);
+	size_t i, j, capacity = 0, used = 0, n = mkd_count(keys);
 
 	for (i = 0; i < n; i++) {
-		id key = mak4_at(keys, i),
+		id key = mkd_at(keys, i),
 		   group = MSG1(id, groups, "objectForKey:", id, key);
 		pid_t pid = (pid_t)positive_id(key, INT_MAX);
 		size_t length;
 
-		if (!pid || !mak4_kind(group, "NSArray"))
+		if (!pid || !mkd_kind(group, "NSArray"))
 			continue;
-		length = mak4_count(group);
+		length = mkd_count(group);
 		for (j = 0; j < length; j++) {
-			uint32_t window = hosted_window(mak4_at(group, j));
+			uint32_t window = hosted_window(mkd_at(group, j));
 
 			if (!window)
 				continue;
@@ -169,13 +169,13 @@ verify_owners(struct fade_window *items, size_t count, CFArrayRef snapshot,
 		struct fade_window key, *match;
 		pid_t pid;
 
-		key.window = positive_id(mak4_get_key(info, kCGWindowNumber),
+		key.window = positive_id(mkd_get_key(info, kCGWindowNumber),
 		                         UINT32_MAX);
 		match = bsearch(&key, items, count, sizeof(*items),
 		                compare_window);
 		if (!match)
 			continue;
-		pid = (pid_t)positive_id(mak4_get_key(info, kCGWindowOwnerPID),
+		pid = (pid_t)positive_id(mkd_get_key(info, kCGWindowOwnerPID),
 		                         INT_MAX);
 		if (pid)
 			accepted[match - items] =
@@ -210,26 +210,26 @@ retain_verified(const struct fade_sources *state, struct fade_window *items,
 }
 
 id
-mak4_fade_sources_create(void)
+mkd_fade_sources_create(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "dealloc", (IMP)fade_sources_dealloc, NULL }
 	};
 	Class type =
-		fade_sources_cls ? fade_sources_cls : (fade_sources_cls = mak4_define_class("NSObject", "MAK4FadeSources", sizeof(struct fade_sources), methods, 1, &fade_sources_off));
+		fade_sources_cls ? fade_sources_cls : (fade_sources_cls = mkd_define_class("NSObject", "MKDFadeSources", sizeof(struct fade_sources), methods, 1, &fade_sources_off));
 
-	return type ? mak4_ar(MID(MID((id)type, "alloc"), "init")) : nil;
+	return type ? mkd_ar(MID(MID((id)type, "alloc"), "init")) : nil;
 }
 
 void
-mak4_fade_sources_set_pending(id sources, int pending)
+mkd_fade_sources_set_pending(id sources, int pending)
 {
 	if (sources)
 		fade_sources_data(sources)->pending = pending != 0;
 }
 
 int
-mak4_fade_sources_update(id sources, id groups)
+mkd_fade_sources_update(id sources, id groups)
 {
 	struct fade_sources *state;
 	struct fade_window *items = NULL, *accepted = NULL;
@@ -283,7 +283,7 @@ failed:
 }
 
 id
-mak4_fade_sources_windows(id sources, uint64_t space)
+mkd_fade_sources_windows(id sources, uint64_t space)
 {
 	struct fade_sources *state;
 	CFMutableStringRef message;
@@ -296,5 +296,5 @@ mak4_fade_sources_windows(id sources, uint64_t space)
 		CFStringAppendFormat(message, NULL, CFSTR("%u %llu\n"),
 		                     state->accepted[i].window,
 		                     (unsigned long long)space);
-	return mak4_ar((id)message);
+	return mkd_ar((id)message);
 }

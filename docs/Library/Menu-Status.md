@@ -2,11 +2,11 @@ Update status assignment after a retired menu-output rebuild.
 
 ## Synopsis
 
-`const char *mak4_menu_status_hook(uint32_t *site, const uint32_t original[4], struct mak4_menu_status *state, Mak4ServerPatch patch);`
+`const char *mkd_menu_status_hook(uint32_t *site, const uint32_t original[4], struct mkd_menu_status *state, MkdServerPatch patch);`
 
-`int mak4_menu_status_hook_owns(const uint32_t *site);`
+`int mkd_menu_status_hook_owns(const uint32_t *site);`
 
-`int mak4_menu_status_hooked(const uint32_t *site);`
+`int mkd_menu_status_hooked(const uint32_t *site);`
 
 ## Description
 

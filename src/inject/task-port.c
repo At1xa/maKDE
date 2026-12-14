@@ -26,25 +26,25 @@ fullio(int fd, void *buf, size_t n, int out)
 	return 0;
 }
 int
-mak4_root_socket_path(char *out, size_t sz)
+mkd_root_socket_path(char *out, size_t sz)
 {
 	const char *ev;
 	int n;
 	if (!out || !sz)
 		return -1;
-	if ((ev = getenv("MAK4_ROOT_SOCKET")) && *ev)
+	if ((ev = getenv("MKD_ROOT_SOCKET")) && *ev)
 		n = snprintf(out, sz, "%s", ev);
 	else
-		n = snprintf(out, sz, "/var/run/mak4/%d.sock", (int)getuid());
+		n = snprintf(out, sz, "/var/run/makde/%d.sock", (int)getuid());
 	return n > 0 && (size_t)n < sz ? 0 : -1;
 }
 kern_return_t
-mak4_task_for_pid_at(const char *sp, pid_t pid, task_t *out)
+mkd_task_for_pid_at(const char *sp, pid_t pid, task_t *out)
 {
 	struct sockaddr_un sa = { 0 };
 	struct timeval tv = { 2, 0 };
-	struct mak4_task_req rq = { MAK4_ROOT_TASK_MAGIC, (int32_t)pid };
-	struct mak4_task_rep rp;
+	struct mkd_task_req rq = { MKD_ROOT_TASK_MAGIC, (int32_t)pid };
+	struct mkd_task_rep rp;
 	int s = -1, one = 1;
 	if (pid <= 0 || !out)
 		return KERN_INVALID_ARGUMENT;
@@ -72,13 +72,13 @@ direct:
 	return s >= 0 ? close(s) : 0, task_for_pid(mach_task_self(), pid, out);
 }
 kern_return_t
-mak4_task_for_pid(pid_t pid, task_t *out)
+mkd_task_for_pid(pid_t pid, task_t *out)
 {
 	char sp[PATH_MAX];
 	if (pid <= 0 || !out)
 		return KERN_INVALID_ARGUMENT;
 	if (pid == getpid() || !geteuid())
 		return task_for_pid(mach_task_self(), pid, out);
-	return mak4_task_for_pid_at(
-		mak4_root_socket_path(sp, sizeof(sp)) ? 0 : sp, pid, out);
+	return mkd_task_for_pid_at(
+		mkd_root_socket_path(sp, sizeof(sp)) ? 0 : sp, pid, out);
 }

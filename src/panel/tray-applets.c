@@ -54,7 +54,7 @@ extern id const kCAMediaTimingFunctionLinear,
 	IOBluetoothHostControllerPoweredOnNotification,
 	IOBluetoothHostControllerPoweredOffNotification;
 
-#define EXP_K (id) CFSTR("mak4.expander.expanded")
+#define EXP_K (id) CFSTR("mkd.expander.expanded")
 #define IF(c, e) ((c) ? ((e), 0) : 0)
 #define AGET(d, a, v) \
         (sz = sizeof(v), AudioObjectGetPropertyData((d), (a), 0, 0, &sz, &(v)))
@@ -192,10 +192,10 @@ tray_art(const char *nm, int ret, int act)
 	}
 	if (act && (pl = tray_art(nm, ret, 0))) {
 		size_t w = CGImageGetWidth(pl), h = CGImageGetHeight(pl);
-		CGContextRef cx = mak4_bitmap_ctx(w, h, 0, 0);
+		CGContextRef cx = mkd_bitmap_ctx(w, h, 0, 0);
 		if (cx) {
 			CGContextDrawImage(cx, CGRectMake(0, 0, w, h), pl);
-			mak4_icon_highlight(CGBitmapContextGetData(cx), w * h);
+			mkd_icon_highlight(CGBitmapContextGetData(cx), w * h);
 			img = CGBitmapContextCreateImage(cx);
 			CGContextRelease(cx);
 		}
@@ -207,7 +207,7 @@ tray_art(const char *nm, int ret, int act)
 		for (i = 0; i < 2 && !img; i++)
 			if (snprintf(p, PATH_MAX, "%s/%s/%d.png", art_root, nm,
 			             sz[i]) < PATH_MAX)
-				img = mak4_image_load(p);
+				img = mkd_image_load(p);
 	IF(img,
 	   (CFDictionarySetValue(art_cache, k, img), CGImageRelease(img)));
 	CFRelease(k);
@@ -226,13 +226,13 @@ tray_art_create_cell(double w, double h, double sc, CGImageRef ic,
 	CFStringRef s;
 	if (!isfinite(w) || !isfinite(h) || !isfinite(sc) || w <= 0 ||
 	    h <= 0 || sc <= 0 ||
-	    !(cx = mak4_bitmap_ctx((size_t)ceil(w * sc), (size_t)ceil(h * sc),
+	    !(cx = mkd_bitmap_ctx((size_t)ceil(w * sc), (size_t)ceil(h * sc),
 	                           0, 0)))
 		return 0;
 	CGContextScaleCTM(cx, sc, sc);
 	if (lb && *lb && col) {
 		s = CFStringCreateWithCString(0, lb, 0x8000100);
-		IF((ln = mak4_text_line(s, 0, col, 13)),
+		IF((ln = mkd_text_line(s, 0, col, 13)),
 		   tw = CTLineGetTypographicBounds(ln, &a, &d, 0));
 		IF(s, CFRelease(s));
 	}
@@ -254,11 +254,11 @@ static id
 exp_glyph(id l, const char *nm, int mk)
 {
 	id subs = MID(l, "sublayers"), g, gn;
-	size_t i, n = mak4_count(subs);
+	size_t i, n = mkd_count(subs);
 	for (i = 0; i < n; i++)
-		if (mak4_kind((gn = MID((g = mak4_at(subs, i)), "name")),
+		if (mkd_kind((gn = MID((g = mkd_at(subs, i)), "name")),
 		              "NSString") &&
-		    !strcmp(mak4_utf8(gn), nm))
+		    !strcmp(mkd_utf8(gn), nm))
 			return g;
 	return mk ? (g = MC("CALayer", "layer"),
 	             MV1(g, "setName:", id, STR(nm)),
@@ -290,7 +290,7 @@ exp_up(id g, const char *ic, int up, double w, double h, double sc, int hov,
 	   MV1(g, "setPosition:", CGPoint, c));
 	if (!chg)
 		return;
-	MV2(g, "setValue:forKeyPath:", id, mak4_number(b[0]), id,
+	MV2(g, "setValue:forKeyPath:", id, mkd_number(b[0]), id,
 	    STR(pk[0][0]));
 	MV1(g, "setOpacity:", float, (float)b[1]);
 	if (dur <= 0) {
@@ -302,8 +302,8 @@ exp_up(id g, const char *ic, int up, double w, double h, double sc, int hov,
 	for (i = 0; i < 2; i++) {
 		an = MSG1(id, CLS("CABasicAnimation"),
 		          "animationWithKeyPath:", id, STR(pk[i][0]));
-		MV1(an, "setFromValue:", id, mak4_number(a[i]));
-		MV1(an, "setToValue:", id, mak4_number(b[i]));
+		MV1(an, "setFromValue:", id, mkd_number(a[i]));
+		MV1(an, "setToValue:", id, mkd_number(b[i]));
 		MV1(an, "setDuration:", double, dur);
 		MV1(an, "setTimingFunction:", id, lin);
 		MV2(g, "addAnimation:forKey:", id, an, id, STR(pk[i][1]));
@@ -320,11 +320,11 @@ tray_expander_show(void *t, double w, double h, double sc, int ex, int hov)
 	       fr = was ? 1.0 - (double)MSG(float, sh ? sh : dn, "opacity") :
 	                  to;
 	double dur = fabs(to - fr) * 0.1;
-	mak4_tx_begin();
+	mkd_tx_begin();
 	exp_up(dn, "arrow-down", 0, w, h, sc, hov, chg, fr, to, dur);
 	exp_up(up, "arrow-up", 1, w, h, sc, hov, chg, fr, to, dur);
-	IF(chg, MV2(l, "setValue:forKey:", id, mak4_integer(wnt), id, EXP_K));
-	mak4_tx_commit();
+	IF(chg, MV2(l, "setValue:forKey:", id, mkd_integer(wnt), id, EXP_K));
+	mkd_tx_commit();
 }
 
 void
@@ -334,11 +334,11 @@ tray_expander_clear(void *t)
 	id g;
 	if (!l || !MSG1(id, l, "valueForKey:", id, EXP_K))
 		return;
-	mak4_tx_begin();
+	mkd_tx_begin();
 	IF((g = exp_glyph(l, "down", 0)), MV(g, "removeFromSuperlayer"));
 	IF((g = exp_glyph(l, "up", 0)), MV(g, "removeFromSuperlayer"));
 	MV2(l, "setValue:forKey:", id, 0, id, EXP_K);
-	mak4_tx_commit();
+	mkd_tx_commit();
 }
 void
 tray_battery_read(char *ic, size_t isz, char *lb, size_t lsz)
@@ -615,7 +615,7 @@ tray_sound_start(TrayStateChanged cb, void *ctx)
 {
 	tray_sound_stop();
 	if (!snd_q) {
-		snd_q = dispatch_queue_create("org.mak4.tray-sound", 0);
+		snd_q = dispatch_queue_create("org.makde.tray-sound", 0);
 		snd_lcb = ^(uint32_t n, const AAddr *w) {
 		  int m = 0, o = 0;
 		  uint32_t i;
@@ -658,13 +658,13 @@ report_wifi(id self)
 	id ifc = r->client ? MID(r->client, "interface") : 0,
 	   inm = ifc ? MID(ifc, "interfaceName") : 0;
 	int on = ifc && MB(ifc, "powerOn"),
-	    lvl = on ? mak4_wifi_level(ML(ifc, "rssiValue")) : -2;
+	    lvl = on ? mkd_wifi_level(ML(ifc, "rssiValue")) : -2;
 	pthread_mutex_lock(&wifi_lk);
-	strlcpy(r->wifi_if, inm ? mak4_utf8(inm) : "", sizeof(r->wifi_if));
+	strlcpy(r->wifi_if, inm ? mkd_utf8(inm) : "", sizeof(r->wifi_if));
 	r->wifi_on = on;
 	r->wifi_lvl = lvl;
 	pthread_mutex_unlock(&wifi_lk);
-	set_app(mak4_wifi_icon(lvl), "", &applets[6]);
+	set_app(mkd_wifi_icon(lvl), "", &applets[6]);
 }
 
 static void
@@ -672,7 +672,7 @@ report_bt(id s)
 {
 	id c = MC("IOBluetoothHostController", "defaultController");
 	int on = c && MSG(int, c, "powerState") == 1;
-	set_app(on ? (mak4_count(ST(s)->links) ?
+	set_app(on ? (mkd_count(ST(s)->links) ?
 	                      "network-bluetooth-activated" :
 	                      "network-bluetooth") :
 	             "network-bluetooth-inactive",
@@ -689,7 +689,7 @@ watch_dev(id self, id dev)
 	    (l = MSG2(id, dev,
 	              "registerForDisconnectNotification:selector:", id, self,
 	              SEL, sel_registerName("disconnected:device:"))))
-		mak4_set(r->links, a, l);
+		mkd_set(r->links, a, l);
 }
 static void
 r_wifi(id self, SEL cmd, id nm)
@@ -703,7 +703,7 @@ r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 {
 	struct radios *r = ST(self);
 	char nbuf[32];
-	int lvl = mak4_wifi_level(rssi), wake = 0;
+	int lvl = mkd_wifi_level(rssi), wake = 0;
 	(void)cmd, (void)rate;
 	if (!nm || !CFStringGetCString((CFStringRef)nm, nbuf, sizeof(nbuf),
 	                               kCFStringEncodingUTF8))
@@ -722,7 +722,7 @@ r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 			  pthread_mutex_lock(&wifi_lk);
 			  cur = ST(self)->wifi_on ? ST(self)->wifi_lvl : -2;
 			  pthread_mutex_unlock(&wifi_lk);
-			  set_app(mak4_wifi_icon(cur), "", &applets[6]);
+			  set_app(mkd_wifi_icon(cur), "", &applets[6]);
 		  }
 		});
 }
@@ -740,7 +740,7 @@ r_bt(id self, SEL cmd, id note, id dev)
 		  if (!disc ||
 		      (dev && (a = MID(dev, "addressString")) &&
 		       MSG1(id, r->links, "objectForKey:", id, a) == note &&
-		       (MV(note, "unregister"), mak4_del(r->links, a), 1)))
+		       (MV(note, "unregister"), mkd_del(r->links, a), 1)))
 			  watch_dev(self, dev), report_bt(self);
 	  }
 	  IF(disc, IF(note, CFRelease(note))), IF(dev, CFRelease(dev));
@@ -750,7 +750,7 @@ static void
 r_stop_obj(id self)
 {
 	struct radios *r = ST(self);
-	id vals, nc = mak4_nc();
+	id vals, nc = mkd_nc();
 	size_t i, n;
 	pthread_mutex_lock(&wifi_lk);
 	r->active = r->wifi_on = 0;
@@ -758,21 +758,21 @@ r_stop_obj(id self)
 	pthread_mutex_unlock(&wifi_lk);
 	for (i = 0; i < 2; i++)
 		IF(r->bobs[i], (MV1(nc, "removeObserver:", id, r->bobs[i]),
-		                mak4_assign(&r->bobs[i], 0)));
+		                mkd_assign(&r->bobs[i], 0)));
 	IF(r->connect,
-	   (MV(r->connect, "unregister"), mak4_assign(&r->connect, 0)));
+	   (MV(r->connect, "unregister"), mkd_assign(&r->connect, 0)));
 	if (r->links) {
 		for (vals = MID(r->links, "allValues"), i = 0,
-		    n = mak4_count(vals);
+		    n = mkd_count(vals);
 		     i < n; i++)
-			MV(mak4_at(vals, i), "unregister");
+			MV(mkd_at(vals, i), "unregister");
 		MV(r->links, "removeAllObjects");
-		mak4_assign(&r->links, 0);
+		mkd_assign(&r->links, 0);
 	}
 	IF(r->client, (MV1(r->client, "setDelegate:", id, 0),
 	               MSG1(BOOL, r->client,
 	                    "stopMonitoringAllEventsAndReturnError:", id *, 0),
-	               mak4_assign(&r->client, 0)));
+	               mkd_assign(&r->client, 0)));
 }
 
 static void
@@ -797,7 +797,7 @@ tray_applets_active(const char *nm)
 void
 tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 {
-	static const struct mak4_method_desc m[] = {
+	static const struct mkd_method_desc m[] = {
 		{ "dealloc", (IMP)r_dealloc, NULL },
 		{ "powerStateDidChangeForWiFiInterfaceWithName:", (IMP)r_wifi,
 		  "v@:@" },
@@ -812,7 +812,7 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 	static const long ev[3] = { 1, 5, 6 };
 	id bn[2] = { IOBluetoothHostControllerPoweredOnNotification,
 	             IOBluetoothHostControllerPoweredOffNotification };
-	id nc = mak4_nc(), mq = MC("NSOperationQueue", "mainQueue"), paired, o;
+	id nc = mkd_nc(), mq = MC("NSOperationQueue", "mainQueue"), paired, o;
 	struct radios *r;
 	Protocol *pr;
 	size_t i, n;
@@ -837,7 +837,7 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 	tray_playing_start(set_app, &applets[4]);
 	tray_sound_start(set_app, &applets[5]);
 	if (!r_cls &&
-	    (r_cls = mak4_define_class("NSObject", "MAK4TrayRadios_",
+	    (r_cls = mkd_define_class("NSObject", "MKDTrayRadios_",
 	                               sizeof(struct radios), m, LEN(m),
 	                               &r_off)) &&
 	    (pr = objc_getProtocol("CWEventDelegate")))
@@ -857,17 +857,17 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 			     ev[i], id *, 0);
 	report_wifi(o);
 	r->links = MC("NSMutableDictionary", "new");
-	mak4_assign(&r->connect,
+	mkd_assign(&r->connect,
 	            MSG2(id, CLS("IOBluetoothDevice"),
 	                 "registerForConnectNotifications:selector:", id, o,
 	                 SEL, sel_registerName("connected:device:")));
 	for (paired = MC("IOBluetoothDevice", "pairedDevices"), i = 0,
-	    n = mak4_count(paired);
+	    n = mkd_count(paired);
 	     i < n; i++)
-		watch_dev(o, mak4_at(paired, i));
+		watch_dev(o, mkd_at(paired, i));
 	for (i = 0; i < 2; i++)
-		mak4_assign(
-			&r->bobs[i], mak4_addobs(nc, bn[i], 0, mq, ^(id note) {
+		mkd_assign(
+			&r->bobs[i], mkd_addobs(nc, bn[i], 0, mq, ^(id note) {
 			  (void)note,
 				  IF(radios == o && r->active, report_bt(o));
 			}));
@@ -933,7 +933,7 @@ tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
 	for (i = cell_cache_n; i-- > 0;)
 		if (cell_eq(&cell_cache[i].k, &k)) {
 			img = CGImageRetain(cell_cache[i].img);
-			mak4_lru_promote(cell_cache, sizeof(tmp), cell_cache_n,
+			mkd_lru_promote(cell_cache, sizeof(tmp), cell_cache_n,
 			                 i, &tmp);
 			break;
 		}
@@ -945,7 +945,7 @@ tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
 			IF(cell_cache[0].k.color,
 			   CFRelease(cell_cache[0].k.color));
 			CGImageRelease(cell_cache[0].img);
-			mak4_lru_shift(cell_cache, sizeof(e), 32);
+			mkd_lru_shift(cell_cache, sizeof(e), 32);
 			cell_cache_n--;
 		}
 		e = (struct tray_cell_cache_entry){ k, CGImageRetain(img) };

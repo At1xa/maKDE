@@ -2,8 +2,8 @@ The panel host.
 
 The panel host replaces Apple's menu bar and Dock task strip with one KDE
 Plasma panel window in each Space.
-Control the panel with **mak4 -p 1**, **mak4 -p 0** and **mak4 -p -s**, and
-configure appearance in `config/panel.json` or with **mak4 -p** options.
+Control the panel with **mkd -p 1**, **mkd -p 0** and **mkd -p -s**, and
+configure appearance in `config/panel.json` or with **mkd -p** options.
 Only the panel host changes the geometry and the animation of the panel.
 
 ### Startup
@@ -25,7 +25,7 @@ WindowManager, giving un-injected AppKit applications exact
 WindowServer handles menu height, autohide, Dock rect, broadcast hooks and
 drag exclusion in `src/menubar/server-sky.c` ([Window Drag](../Internals/Window-Drag.md)).
 
-`src/mak4.c` backs up and restores `NSGlobalDomain _HIHideMenuBar`.
+`src/mkd.c` backs up and restores `NSGlobalDomain _HIHideMenuBar`.
 WindowManager applies layout reserves in [Window Tiling](../Internals/Window-Tiling.md).
 WindowManager tiling covers maximize, half and quarter snaps, and preview outlines.
 Mission Control fades the whole panel and hosted tray windows together in the native transaction.
@@ -64,7 +64,7 @@ A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
 
 For an owner without a runtime, `src/panel/remote-view.c` displays authoritative AX
-titles through `MAK4AXMenuView` and queues background AX presses and
+titles through `MKDAXMenuView` and queues background AX presses and
 cancellations without blocking the host.
 
 ### Messages
@@ -115,7 +115,7 @@ Each desktop keeps a docked state and a window pose.
 
 Adaptive opacity and floating docking follow [Window Coverage](../Library/Window-Coverage.md).
 The host counts only regular, non-hidden windows on each evaluated Space
-(`mak4_space_coverage_windows` and `mak4_coverage_owner_eligible`).
+(`mkd_space_coverage_windows` and `mkd_coverage_owner_eligible`).
 
 - Window event: Marks the coverage as changed. The next measure makes a new query and applies the touching state without a timed debounce.
 
@@ -151,10 +151,10 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 ## Environment
 
-- `MAK4_MENU_CONFIG`: The panel configuration path, defaulting to `config/panel.json`.
+- `MKD_MENU_CONFIG`: The panel configuration path, defaulting to `config/panel.json`.
   Relative paths resolve against the runtime root; absolute paths are read directly.
 
-- `MAK4_PANEL_CHANNEL`: A suffix for the host port and for the notification names of an owner.
+- `MKD_PANEL_CHANNEL`: A suffix for the host port and for the notification names of an owner.
   A test owner sets the variable. The host of the session then does not adopt the test owner.
 
 ## Files
@@ -182,9 +182,9 @@ An animation step makes no coverage query and does not rebuild the list of Space
 Start, inspect and stop the panel:
 
 ```sh
-mak4 -p 1
-mak4 -v -p -s
-mak4 -p 0
+mkd -p 1
+mkd -v -p -s
+mkd -p 0
 ```
 
 ## See Also
@@ -193,7 +193,7 @@ mak4 -p 0
 - [Fade Sources](../Library/Fade-Sources.md)
 - [Getting Started](Getting-Started.md)
 - [Implementation](Implementation.md)
-- [Mak4](../Commands/Mak4.md)
+- [Mkd](../Commands/Mkd.md)
 - [Owner Watch](../Library/Owner-Watch.md)
 - [Retired Keys](../Library/Retired-Keys.md)
 - [Source Layout](../Library/Source-Layout.md)

@@ -1,4 +1,4 @@
-/* Unit tests for mak4 -s / -v -s read-only diagnostic helpers. */
+/* Unit tests for mkd -s / -v -s read-only diagnostic helpers. */
 #define _DARWIN_C_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -28,7 +28,7 @@ write_bytes(const char *path, const void *buf, size_t len)
 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 
 	CHECK(fd >= 0);
-	CHECK(mak4_write_all(fd, buf, len) == 0);
+	CHECK(mkd_write_all(fd, buf, len) == 0);
 	CHECK(close(fd) == 0);
 }
 
@@ -40,19 +40,19 @@ test_bootargs_and_uuid_fmt(void)
 	                                    0x2e, 0x6a, 0x60, 0x2c };
 	char out[37];
 
-	CHECK(mak4_diag_bootarg_has("-arm64e_preview_abi",
+	CHECK(mkd_diag_bootarg_has("-arm64e_preview_abi",
 	                            "-arm64e_preview_abi"));
-	CHECK(mak4_diag_bootarg_has("debug=0x100\t-arm64e_preview_abi "
+	CHECK(mkd_diag_bootarg_has("debug=0x100\t-arm64e_preview_abi "
 	                            "keepsyms=1\n",
 	                            "-arm64e_preview_abi"));
-	CHECK(!mak4_diag_bootarg_has("-arm64e_preview_abi2",
+	CHECK(!mkd_diag_bootarg_has("-arm64e_preview_abi2",
 	                             "-arm64e_preview_abi"));
-	CHECK(!mak4_diag_bootarg_has("x-arm64e_preview_abi",
+	CHECK(!mkd_diag_bootarg_has("x-arm64e_preview_abi",
 	                             "-arm64e_preview_abi"));
-	CHECK(!mak4_diag_bootarg_has("", "-arm64e_preview_abi"));
-	CHECK(!mak4_diag_bootarg_has(NULL, "-arm64e_preview_abi"));
+	CHECK(!mkd_diag_bootarg_has("", "-arm64e_preview_abi"));
+	CHECK(!mkd_diag_bootarg_has(NULL, "-arm64e_preview_abi"));
 
-	mak4_diag_format_uuid(sample, out);
+	mkd_diag_format_uuid(sample, out);
 	CHECK(!strcmp(out, "C53975B1-2956-3ED4-B699-D4CE2E6A602C"));
 }
 
@@ -84,22 +84,22 @@ test_macho_and_file_uuid(const char *tmp)
 	img.uuid.cmdsize = sizeof(img.uuid);
 	memcpy(img.uuid.uuid, u1, sizeof(u1));
 
-	CHECK(mak4_diag_macho_uuid(&img, sz, got));
+	CHECK(mkd_diag_macho_uuid(&img, sz, got));
 	CHECK(memcmp(got, u1, sizeof(u1)) == 0);
 	for (i = 0; i < sz; i++)
-		CHECK(!mak4_diag_macho_uuid(&img, i, got));
+		CHECK(!mkd_diag_macho_uuid(&img, i, got));
 
 	img.hdr.ncmds = 2;
 	img.dup = img.uuid;
 	img.hdr.sizeofcmds += sizeof(img.dup);
-	CHECK(!mak4_diag_macho_uuid(&img, sizeof(img), got));
+	CHECK(!mkd_diag_macho_uuid(&img, sizeof(img), got));
 
 	img.hdr.ncmds = 1;
 	img.hdr.sizeofcmds = sizeof(img.uuid);
 	snprintf(p_thin, sizeof(p_thin), "%s/thin.macho", tmp);
 	write_bytes(p_thin, &img, sz);
 	memset(got, 0, sizeof(got));
-	CHECK(mak4_diag_file_uuid(p_thin, got));
+	CHECK(mkd_diag_file_uuid(p_thin, got));
 	CHECK(memcmp(got, u1, sizeof(u1)) == 0);
 
 	/* Fat binary with arm64e.x1 slice first and arm64e slice second. */
@@ -125,13 +125,13 @@ test_macho_and_file_uuid(const char *tmp)
 	snprintf(p_fat, sizeof(p_fat), "%s/fat.macho", tmp);
 	write_bytes(p_fat, fatbuf, sizeof(fatbuf));
 	memset(got, 0, sizeof(got));
-	CHECK(mak4_diag_file_uuid(p_fat, got));
+	CHECK(mkd_diag_file_uuid(p_fat, got));
 	CHECK(memcmp(got, u2, sizeof(u2)) == 0);
 
 	snprintf(p_bad, sizeof(p_bad), "%s/not.macho", tmp);
 	write_bytes(p_bad, "not-a-macho", 11);
-	CHECK(!mak4_diag_file_uuid(p_bad, got));
-	CHECK(!mak4_diag_file_uuid("/nonexistent/mak4-diag", got));
+	CHECK(!mkd_diag_file_uuid(p_bad, got));
+	CHECK(!mkd_diag_file_uuid("/nonexistent/mkd-diag", got));
 }
 
 static void
@@ -155,12 +155,12 @@ test_binary_drift(const char *tmp)
 	write_bytes(pc, buf, n);
 	free(buf);
 
-	CHECK(mak4_diag_binary_drift(pa, pm) == MAK4_DRIFT_NONE);
-	CHECK(mak4_diag_binary_drift(pa, pa) == MAK4_DRIFT_MATCH);
-	CHECK(mak4_diag_binary_drift(pa, pb) == MAK4_DRIFT_MATCH);
-	CHECK(mak4_diag_binary_drift(pa, pc) == MAK4_DRIFT_DIFF);
+	CHECK(mkd_diag_binary_drift(pa, pm) == MKD_DRIFT_NONE);
+	CHECK(mkd_diag_binary_drift(pa, pa) == MKD_DRIFT_MATCH);
+	CHECK(mkd_diag_binary_drift(pa, pb) == MKD_DRIFT_MATCH);
+	CHECK(mkd_diag_binary_drift(pa, pc) == MKD_DRIFT_DIFF);
 	write_bytes(pc, "short", 5);
-	CHECK(mak4_diag_binary_drift(pa, pc) == MAK4_DRIFT_DIFF);
+	CHECK(mkd_diag_binary_drift(pa, pc) == MKD_DRIFT_DIFF);
 }
 
 static void
@@ -169,31 +169,31 @@ test_libval_plist(const char *tmp)
 	char p[PATH_MAX];
 
 	snprintf(p, sizeof(p), "%s/lv.plist", tmp);
-	CHECK(mak4_diag_libval_disabled(p) == 0);
+	CHECK(mkd_diag_libval_disabled(p) == 0);
 
-	CHECK(mak4_write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	CHECK(mkd_write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 	                         "<plist version=\"1.0\"><dict>"
 	                         "<key>DisableLibraryValidation</key><true/>"
 	                         "</dict></plist>\n") == 0);
-	CHECK(mak4_diag_libval_disabled(p) == 1);
+	CHECK(mkd_diag_libval_disabled(p) == 1);
 
-	CHECK(mak4_write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	CHECK(mkd_write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 	                         "<plist version=\"1.0\"><dict>"
 	                         "<key>DisableLibraryValidation</key><false/>"
 	                         "</dict></plist>\n") == 0);
-	CHECK(mak4_diag_libval_disabled(p) == 0);
+	CHECK(mkd_diag_libval_disabled(p) == 0);
 
-	CHECK(mak4_write_text(p,
+	CHECK(mkd_write_text(p,
 	                      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 	                      "<plist version=\"1.0\"><dict>"
 	                      "<key>DisableLibraryValidation</key>"
 	                      "<integer>1</integer></dict></plist>\n") == 0);
-	CHECK(mak4_diag_libval_disabled(p) == 1);
+	CHECK(mkd_diag_libval_disabled(p) == 1);
 
-	CHECK(mak4_write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	CHECK(mkd_write_text(p, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 	                         "<plist version=\"1.0\"><dict/></plist>\n") ==
 	      0);
-	CHECK(mak4_diag_libval_disabled(p) == 0);
+	CHECK(mkd_diag_libval_disabled(p) == 0);
 }
 
 static void
@@ -216,7 +216,7 @@ run_mock_root_case(const char *sock, int mode, int want_rc, const char *needle)
 	if (mode == 0) {
 		/* Bound socket with no listener: stale/refused. */
 		close(srv);
-		rc = mak4_diag_ping_root(sock, err, sizeof(err));
+		rc = mkd_diag_ping_root(sock, err, sizeof(err));
 		CHECK(rc < 0 && strstr(err, needle));
 		unlink(sock);
 		return;
@@ -249,7 +249,7 @@ run_mock_root_case(const char *sock, int mode, int want_rc, const char *needle)
 		_exit(0);
 	}
 	close(srv);
-	rc = mak4_diag_ping_root(sock, err, sizeof(err));
+	rc = mkd_diag_ping_root(sock, err, sizeof(err));
 	CHECK(test_wait_pid(pid) == 0);
 	unlink(sock);
 	if (want_rc == 0)
@@ -264,7 +264,7 @@ test_root_socket_ping(const char *tmp)
 	char sock[PATH_MAX], err[256];
 
 	snprintf(sock, sizeof(sock), "%s/missing.sock", tmp);
-	CHECK(mak4_diag_ping_root(sock, err, sizeof(err)) < 0);
+	CHECK(mkd_diag_ping_root(sock, err, sizeof(err)) < 0);
 	CHECK(strstr(err, "No such file"));
 
 	snprintf(sock, sizeof(sock), "%s/test.sock", tmp);
@@ -280,10 +280,10 @@ test_exe_pid(void)
 	char me[4096];
 	pid_t pid;
 
-	CHECK(mak4_proc_path(getpid(), me, sizeof(me)));
-	pid = mak4_diag_exe_pid(me);
+	CHECK(mkd_proc_path(getpid(), me, sizeof(me)));
+	pid = mkd_diag_exe_pid(me);
 	CHECK(pid > 0 && pid <= getpid());
-	CHECK(mak4_diag_exe_pid("/nonexistent/mak4-diag-exe") == 0);
+	CHECK(mkd_diag_exe_pid("/nonexistent/mkd-diag-exe") == 0);
 }
 
 static char *
@@ -301,7 +301,7 @@ capture_verbose(const char *self_path, const char *build_path)
 		close(p[0]);
 		CHECK(dup2(p[1], STDOUT_FILENO) >= 0);
 		close(p[1]);
-		mak4_diag_print_verbose(self_path, build_path);
+		mkd_diag_print_verbose(self_path, build_path);
 		fflush(NULL);
 		_exit(0);
 	}
@@ -349,7 +349,7 @@ main(void)
 {
 	char tmp[PATH_MAX];
 
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-diag");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-diag");
 	test_bootargs_and_uuid_fmt();
 	test_macho_and_file_uuid(tmp);
 	test_binary_drift(tmp);
@@ -357,7 +357,7 @@ main(void)
 	test_root_socket_ping(tmp);
 	test_exe_pid();
 	test_verbose_footer(tmp);
-	mak4_remove_tree(tmp, 1);
+	mkd_remove_tree(tmp, 1);
 	puts("PASS: diagnostics helpers (socket ping, binary drift, Mach-O "
 	     "UUID, boot-args, library validation)");
 	return 0;

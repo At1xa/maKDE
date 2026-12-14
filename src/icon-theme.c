@@ -64,10 +64,10 @@ icon_theme_add(IT *st, const char *dir, int par)
 	if (!dir || !*dir)
 		return;
 	c = copy_string(dir);
-	mak4_strip_slashes(c);
+	mkd_strip_slashes(c);
 	I((!par || ((s = strrchr(c, '/')) && s > c && (*s = 0, 1))) &&
-	          mak4_dir_exists(c),
-	  mak4_vec_add_unique(&st->b, c));
+	          mkd_dir_exists(c),
+	  mkd_vec_add_unique(&st->b, c));
 	free(c);
 }
 static int
@@ -115,7 +115,7 @@ parse_cb(const char *g, const char *k, const char *v, void *raw)
 	R0(!EQ(k, "Directories") && !EQ(k, "ScaledDirectories"));
 	for (p = v; p && *p; p = cm ? cm + 1 : 0) {
 		l = (cm = strchr(p, ',')) ? (size_t)(cm - p) : strlen(p);
-		CT(!(n = mak4_trim_span(p, l, &s)));
+		CT(!(n = mkd_trim_span(p, l, &s)));
 		I(t->n >= t->cap,
 		  (t->cap = t->cap ? t->cap * 2 : 64,
 		   t->d = erealloc(t->d, (size_t)t->cap * sizeof(*t->d))));
@@ -136,7 +136,7 @@ icon_theme_load(IT *st, const char *nm)
 	for (i = -1; i < (int)st->b.n && !tx; i++) {
 		CT(i < 0 && !strchr(nm, '/'));
 		SN(r, "%s%s%s", i < 0 ? "" : st->b.v[i], i < 0 ? "" : "/", nm);
-		mak4_strip_slashes(r);
+		mkd_strip_slashes(r);
 		if (has_ld(st, r, 0))
 			return 1;
 		SN(p, "%s/index.theme", r);
@@ -153,7 +153,7 @@ icon_theme_load(IT *st, const char *nm)
 	st->inh = 0;
 	for (q = inh; q && *q; q = cm ? cm + 1 : 0) {
 		l = (cm = strchr(q, ',')) ? (size_t)(cm - q) : strlen(q);
-		I((n = mak4_trim_span(q, l, &s)),
+		I((n = mkd_trim_span(q, l, &s)),
 		  (SN(p, "%.*s", (int)n, s), icon_theme_load(st, p)));
 	}
 	free(inh);

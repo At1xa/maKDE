@@ -22,12 +22,12 @@ static struct {
 static void
 resolve_queries(void)
 {
-	sky.connection = mak4_skylight_sym("SLSMainConnectionID");
-	sky.spaces = mak4_skylight_sym("SLSCopySpacesForWindows");
-	sky.windows = mak4_skylight_sym("SLSCopyWindowsWithOptionsAndTags");
-	sky.bounds = mak4_skylight_sym("SLSGetWindowBounds");
+	sky.connection = mkd_skylight_sym("SLSMainConnectionID");
+	sky.spaces = mkd_skylight_sym("SLSCopySpacesForWindows");
+	sky.windows = mkd_skylight_sym("SLSCopyWindowsWithOptionsAndTags");
+	sky.bounds = mkd_skylight_sym("SLSGetWindowBounds");
 	sky.create_region = dlsym(RTLD_DEFAULT, "CGSNewRegionWithRect");
-	sky.set_shape = mak4_skylight_sym("SLSSetWindowEventShape");
+	sky.set_shape = mkd_skylight_sym("SLSSetWindowEventShape");
 }
 
 static int
@@ -53,7 +53,7 @@ single_number(CFNumberType type, const void *value)
 }
 
 CFArrayRef
-mak4_window_descriptions(CFArrayRef numbers)
+mkd_window_descriptions(CFArrayRef numbers)
 {
 	CFMutableArrayRef ids;
 	CFArrayRef result;
@@ -87,7 +87,7 @@ mak4_window_descriptions(CFArrayRef numbers)
 }
 
 CFArrayRef
-mak4_window_spaces(uint32_t window)
+mkd_window_spaces(uint32_t window)
 {
 	int client = connection();
 	CFArrayRef ids, spaces;
@@ -109,7 +109,7 @@ mak4_window_spaces(uint32_t window)
 }
 
 CFArrayRef
-mak4_space_window_ids(uint64_t space)
+mkd_space_window_ids(uint64_t space)
 {
 	int client = connection();
 	uint64_t set = 0, clear = 0;
@@ -131,7 +131,7 @@ mak4_space_window_ids(uint64_t space)
 }
 
 int
-mak4_panel_input_region(uint32_t window, CGRect bounds)
+mkd_panel_input_region(uint32_t window, CGRect bounds)
 {
 	CFTypeRef region = NULL;
 	int client = connection();
@@ -145,7 +145,7 @@ mak4_panel_input_region(uint32_t window, CGRect bounds)
 }
 
 int
-mak4_window_bounds(uint32_t window, CGRect *bounds)
+mkd_window_bounds(uint32_t window, CGRect *bounds)
 {
 	int client = connection();
 

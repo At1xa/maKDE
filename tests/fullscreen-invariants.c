@@ -62,7 +62,7 @@ ivar_ptr(id obj, const char *name)
 static void *
 host_field(id host, const char *name)
 {
-	void *field = mak4_panel_host_field(host, name);
+	void *field = mkd_panel_host_field(host, name);
 
 	CHECK(field != NULL);
 	return field;
@@ -71,13 +71,13 @@ host_field(id host, const char *name)
 static id
 make_topology(uint64_t current_parent)
 {
-	id cur = mak4_dict();
-	id disp = mak4_dict();
+	id cur = mkd_dict();
+	id disp = mkd_dict();
 	id arr;
 
-	mak4_put(cur, "id64", mak4_u64(current_parent));
-	mak4_put(disp, "Display Identifier", STR("Main"));
-	mak4_put(disp, "Current Space", cur);
+	mkd_put(cur, "id64", mkd_u64(current_parent));
+	mkd_put(disp, "Display Identifier", STR("Main"));
+	mkd_put(disp, "Current Space", cur);
 	arr = MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *, &disp,
 	           unsigned long, 1UL);
 	return arr;
@@ -134,7 +134,7 @@ offscreen_panel_class(void)
 		while (((size_t)1 << align) < al)
 			align++;
 		cls = objc_allocateClassPair((Class)CLS("NSPanel"),
-		                             "MAK4OffscreenHostPanel", 0);
+		                             "MKDOffscreenHostPanel", 0);
 		CHECK(cls != Nil);
 		CHECK(class_addIvar(cls, "_mockVisible", sizeof(BOOL), align,
 		                    "c"));
@@ -175,7 +175,7 @@ make_panel_window(CGRect frame)
 	MV1(win, "setReleasedWhenClosed:", BOOL, NO);
 	MV1(win, "setHidesOnDeactivate:", BOOL, NO);
 	MV1(clip, "setWantsLayer:", BOOL, YES);
-	MV1(comp, "setIdentifier:", id, STR("mak4.panel-body"));
+	MV1(comp, "setIdentifier:", id, STR("makde.panel-body"));
 	MV1(comp, "setWantsLayer:", BOOL, YES);
 	MV1(clip, "addSubview:", id, comp);
 	MV1(win, "setContentView:", id, clip);
@@ -187,14 +187,14 @@ make_panel_window(CGRect frame)
 static void
 test_host_poses_invariant(void)
 {
-	struct mak4_docking dock = { 0 };
-	struct mak4_space_target targets[2];
-	struct mak4_panel_motion settled = { 1.0, 1.0, 0.0 };
-	struct mak4_panel_motion animating = { 0.5, 1.0, 100.0 };
+	struct mkd_docking dock = { 0 };
+	struct mkd_space_target targets[2];
+	struct mkd_panel_motion settled = { 1.0, 1.0, 0.0 };
+	struct mkd_panel_motion animating = { 0.5, 1.0, 100.0 };
 	double out[2] = { -1.0, -1.0 };
 	char key0[48];
 
-	check_section("mak4_host_poses fullscreen invariant");
+	check_section("mkd_host_poses fullscreen invariant");
 	memset(targets, 0, sizeof(targets));
 	targets[0].display = 1;
 	targets[0].parent = 1001;
@@ -205,147 +205,147 @@ test_host_poses_invariant(void)
 	targets[1].space = 2002;
 	targets[1].fullscreen = 1;
 
-	mak4_host_poses(&dock, targets, 2, settled, 100.0, 1, out);
+	mkd_host_poses(&dock, targets, 2, settled, 100.0, 1, out);
 	check_that(out[0] == 1.0 && out[1] == 0.0,
 	           "floating=1 settled emits 1.0 for desktop and 0.0 for "
 	           "fullscreen");
 
-	mak4_docking_adopt(&dock, "");
-	mak4_host_poses(&dock, targets, 2, animating, 100.05, 1, out);
+	mkd_docking_adopt(&dock, "");
+	mkd_host_poses(&dock, targets, 2, animating, 100.05, 1, out);
 	check_that(out[1] == 0.0,
 	           "floating=1 animating with desktop=\"\" emits 0.0 for "
 	           "fullscreen");
 
-	mak4_space_key(&targets[0], key0);
-	mak4_docking_adopt(&dock, key0);
-	mak4_host_poses(&dock, targets, 2, animating, 100.05, 1, out);
-	check_that(fabs(out[0] - mak4_panel_motion_value(animating, 100.05)) <
+	mkd_space_key(&targets[0], key0);
+	mkd_docking_adopt(&dock, key0);
+	mkd_host_poses(&dock, targets, 2, animating, 100.05, 1, out);
+	check_that(fabs(out[0] - mkd_panel_motion_value(animating, 100.05)) <
 	                           1e-9 &&
 	                   out[1] == 0.0,
 	           "active desktop animates while fullscreen stays strictly "
 	           "0.0");
 
-	mak4_docking_clear(&dock);
+	mkd_docking_clear(&dock);
 }
 
 static void
 test_target_selection(void)
 {
-	id topology = make_topology(12), display = mak4_at(topology, 0);
-	id spaces = mak4_arr(), wall = mak4_dict();
-	struct mak4_space_target bounded[2] = { 0 }, *targets;
+	id topology = make_topology(12), display = mkd_at(topology, 0);
+	id spaces = mkd_arr(), wall = mkd_dict();
+	struct mkd_space_target bounded[2] = { 0 }, *targets;
 	size_t i, total, count;
 	BOOL deferred = NO;
 
-	mak4_put(display, "Spaces", spaces);
-	mak4_put(wall, "type", mak4_integer(6));
-	mak4_put(wall, "id64", mak4_u64(1012));
+	mkd_put(display, "Spaces", spaces);
+	mkd_put(wall, "type", mkd_integer(6));
+	mkd_put(wall, "id64", mkd_u64(1012));
 	for (i = 1; i <= 17; i++) {
-		id space = mak4_dict();
+		id space = mkd_dict();
 
-		mak4_put(space, "id64", mak4_u64(i));
+		mkd_put(space, "id64", mkd_u64(i));
 		if (i == 12) {
-			mak4_put(space, "type", mak4_integer(4));
-			mak4_put(space, "WallSpace", wall);
+			mkd_put(space, "type", mkd_integer(4));
+			mkd_put(space, "WallSpace", wall);
 		}
-		mak4_add(spaces, space);
+		mkd_add(spaces, space);
 	}
 	bounded[1].space = UINT64_MAX;
-	total = mak4_space_targets(topology, bounded, 1);
+	total = mkd_space_targets(topology, bounded, 1);
 	CHECK(total >= 17 && total % 17 == 0);
 	CHECK(bounded[0].space == 1 && bounded[1].space == UINT64_MAX);
-	targets = mak4_space_copy_targets(topology, &count, NO, &deferred);
+	targets = mkd_space_copy_targets(topology, &count, NO, &deferred);
 	CHECK(targets && !deferred && count == total);
 	for (i = 0; i < count; i++)
 		CHECK(targets[i].parent == i % 17 + 1);
 	free(targets);
 
-	targets = mak4_space_copy_targets(topology, &count, YES, &deferred);
+	targets = mkd_space_copy_targets(topology, &count, YES, &deferred);
 	CHECK(targets && deferred && count == total / 17);
 	for (i = 0; i < count; i++) {
 		CHECK(targets[i].fullscreen && targets[i].space == 1012);
 		CHECK(targets[i].parent == 12 &&
-		      mak4_space_current(&targets[i], topology));
+		      mkd_space_current(&targets[i], topology));
 	}
 	free(targets);
-	mak4_del(display, STR("Current Space"));
-	targets = mak4_space_copy_targets(topology, &count, YES, &deferred);
+	mkd_del(display, STR("Current Space"));
+	targets = mkd_space_copy_targets(topology, &count, YES, &deferred);
 	CHECK(targets && !deferred && count == total);
 	free(targets);
 	MV(spaces, "removeAllObjects");
-	CHECK(!mak4_space_copy_targets(topology, &count, YES, &deferred));
+	CHECK(!mkd_space_copy_targets(topology, &count, YES, &deferred));
 	CHECK(!count && !deferred);
 }
 
 static void
 test_space_fronts(void)
 {
-	struct mak4_space_state state = { 0 }, seeded = { 0 };
-	struct mak4_space_target target = { .display = 9,
+	struct mkd_space_state state = { 0 }, seeded = { 0 };
+	struct mkd_space_target target = { .display = 9,
 	                                    .parent = 7,
 	                                    .space = 7 };
 
-	mak4_space_set_front(&state, "9:7", 101);
-	mak4_space_seed_fronts(&state, nil, &target, 1);
-	CHECK(mak4_space_front(&state, "9:7") == 101);
-	mak4_space_set_front(&seeded, "9:7", 102);
-	mak4_space_set_front(&seeded, "9:8", 103);
-	CHECK(mak4_space_merge_fronts(&state, &seeded));
-	CHECK(!mak4_space_merge_fronts(&state, &seeded));
-	CHECK(mak4_space_select_owner(&state, "9:7", 104) == 101);
-	CHECK(mak4_space_select_owner(&state, "9:8", 104) == 103);
-	mak4_space_forget_pid(&state, 101);
-	CHECK(!mak4_space_owner(&state, "9:7") &&
-	      !mak4_space_front(&state, "9:7"));
-	CHECK(mak4_space_select_owner(&state, "9:7", 104) == 104);
-	CHECK(mak4_space_owner(&state, "9:8") == 103);
-	mak4_space_clear(&state);
-	mak4_space_clear(&seeded);
+	mkd_space_set_front(&state, "9:7", 101);
+	mkd_space_seed_fronts(&state, nil, &target, 1);
+	CHECK(mkd_space_front(&state, "9:7") == 101);
+	mkd_space_set_front(&seeded, "9:7", 102);
+	mkd_space_set_front(&seeded, "9:8", 103);
+	CHECK(mkd_space_merge_fronts(&state, &seeded));
+	CHECK(!mkd_space_merge_fronts(&state, &seeded));
+	CHECK(mkd_space_select_owner(&state, "9:7", 104) == 101);
+	CHECK(mkd_space_select_owner(&state, "9:8", 104) == 103);
+	mkd_space_forget_pid(&state, 101);
+	CHECK(!mkd_space_owner(&state, "9:7") &&
+	      !mkd_space_front(&state, "9:7"));
+	CHECK(mkd_space_select_owner(&state, "9:7", 104) == 104);
+	CHECK(mkd_space_owner(&state, "9:8") == 103);
+	mkd_space_clear(&state);
+	mkd_space_clear(&seeded);
 }
 
 static void
 test_space_targets_equal_invariant(void)
 {
-	struct mak4_space_target a, b;
+	struct mkd_space_target a, b;
 
-	check_section("mak4_space_targets_equal fullscreen & parent checks");
+	check_section("mkd_space_targets_equal fullscreen & parent checks");
 	memset(&a, 0, sizeof(a));
 	a.display = 1;
 	a.parent = 1001;
 	a.space = 1001;
 	a.fullscreen = 0;
 	b = a;
-	check_that(mak4_space_targets_equal(&a, 1, &b, 1) == 1,
+	check_that(mkd_space_targets_equal(&a, 1, &b, 1) == 1,
 	           "identical targets compare equal");
 
 	b.fullscreen = 1;
-	check_that(mak4_space_targets_equal(&a, 1, &b, 1) == 0,
+	check_that(mkd_space_targets_equal(&a, 1, &b, 1) == 0,
 	           "flipping fullscreen with same (display, space) returns 0");
 
 	b = a;
 	b.parent = 1002;
-	check_that(mak4_space_targets_equal(&a, 1, &b, 1) == 0,
+	check_that(mkd_space_targets_equal(&a, 1, &b, 1) == 0,
 	           "changing parent with same (display, space) returns 0");
 }
 
 static void
 test_space_reveal_default_error_reset(void)
 {
-	struct mak4_space_state st = { 0 };
+	struct mkd_space_state st = { 0 };
 	double r1, r2, r3;
 
-	check_section("mak4_space_reveal_default error reset on failed ref=1");
-	r1 = mak4_space_reveal_default(&st, "1:0", 0, 0, 1.0);
+	check_section("mkd_space_reveal_default error reset on failed ref=1");
+	r1 = mkd_space_reveal_default(&st, "1:0", 0, 0, 1.0);
 	check_that(r1 == 1.0,
 	           "initial call with unreadable space uses fallback 1.0");
-	r2 = mak4_space_reveal_default(&st, "1:0", 0, 1, 0.0);
+	r2 = mkd_space_reveal_default(&st, "1:0", 0, 1, 0.0);
 	check_that(r2 == 0.0,
 	           "failed ref=1 resets reveal to def=0.0 instead of keeping "
 	           "1.0");
-	r3 = mak4_space_reveal_default(&st, "1:0", 0, 0, 0.25);
+	r3 = mkd_space_reveal_default(&st, "1:0", 0, 0, 0.25);
 	check_that(r3 == 0.25,
 	           "failed ref=1 cleared rev_ok so next ref=0 uses new def");
-	mak4_space_clear(&st);
+	mkd_space_clear(&st);
 }
 
 static void
@@ -353,41 +353,41 @@ test_panel_host_invariants(const char *root)
 {
 	id screen = MID(CLS("NSScreen"), "mainScreen");
 	id cfg, host, wins, scrs, w_desk, w_fs, link, cur, err = nil;
-	struct mak4_panel_bg *bg;
-	struct mak4_space_target *targets;
-	struct mak4_panel_motion *anim;
+	struct mkd_panel_bg *bg;
+	struct mkd_space_target *targets;
+	struct mkd_panel_motion *anim;
 	double *reveals, fs_thick;
 	CGRect sf, pf, base_desk, base_fs, wf;
 	uint32_t display;
 	BOOL *docked_ptr, *running_ptr;
 	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
-	struct mak4_space_target **tg_ptr;
+	struct mkd_space_target **tg_ptr;
 	size_t *tcnt_ptr, *rcnt_ptr, pi;
 	double **rev_ptr;
 	const double poisons[3] = { 0.5, 0.0, NAN };
 
-	check_section("MAK4PanelHost adoptDesktop & layoutPanels invariants");
+	check_section("MKDPanelHost adoptDesktop & layoutPanels invariants");
 	if (!screen) {
-		id list = mak4_screens();
-		screen = mak4_count(list) ? mak4_at(list, 0) : nil;
+		id list = mkd_screens();
+		screen = mkd_count(list) ? mkd_at(list, 0) : nil;
 	}
 	REQUIRE(screen != nil, "No NSScreen available for host test");
-	sf = mak4_frame(screen);
-	display = mak4_screen_display(screen);
+	sf = mkd_frame(screen);
+	display = mkd_screen_display(screen);
 
-	cfg = mak4_dict();
-	mak4_put(cfg, "thickness", mak4_integer(28));
-	mak4_put(cfg, "location", STR("top"));
-	mak4_put(cfg, "floating", mak4_boolean(1));
-	mak4_put(cfg, "integrated", mak4_boolean(1));
-	mak4_put(cfg, "opacityMode", STR("translucent"));
-	mak4_put(cfg, "blurStrength", mak4_integer(0));
-	mak4_put(cfg, "clock", mak4_boolean(0));
+	cfg = mkd_dict();
+	mkd_put(cfg, "thickness", mkd_integer(28));
+	mkd_put(cfg, "location", STR("top"));
+	mkd_put(cfg, "floating", mkd_boolean(1));
+	mkd_put(cfg, "integrated", mkd_boolean(1));
+	mkd_put(cfg, "opacityMode", STR("translucent"));
+	mkd_put(cfg, "blurStrength", mkd_integer(0));
+	mkd_put(cfg, "clock", mkd_boolean(0));
 
-	host = MSG3(id, MID((id)mak4_panel_host_class(), "alloc"),
+	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
 	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
 	            id, cfg, BOOL, YES);
-	REQUIRE(host != nil, "Failed to allocate MAK4PanelHost");
+	REQUIRE(host != nil, "Failed to allocate MKDPanelHost");
 
 	docked_ptr = host_field(host, "docked");
 	running_ptr = host_field(host, "running");
@@ -401,24 +401,24 @@ test_panel_host_invariants(const char *root)
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
 	rcnt_ptr = host_field(host, "panel_reveal_count");
-	bg = *(struct mak4_panel_bg **)host_field(host, "background");
+	bg = *(struct mkd_panel_bg **)host_field(host, "background");
 	REQUIRE(bg != NULL, "Host background missing");
 
 	/* 1. adoptDesktop:"" must force docked=YES, floatingness=0.0, paused
 	 * link */
 	*docked_ptr = NO;
-	*anim = (struct mak4_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
-	mak4_panel_bg_set_docked(NO);
-	mak4_panel_bg_set_floatingness(1.0);
+	*anim = (struct mkd_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
+	mkd_panel_bg_set_docked(NO);
+	mkd_panel_bg_set_floatingness(1.0);
 	link = MSG2(id, screen, "displayLinkWithTarget:selector:", id, host,
 	            SEL, sel_registerName("floatingFrame:"));
-	mak4_assign(link_ptr, link);
+	mkd_assign(link_ptr, link);
 	MV2(*link_ptr, "addToRunLoop:forMode:", id,
 	    MID(CLS("NSRunLoop"), "mainRunLoop"), id, NSRunLoopCommonModes);
 	MV1(*link_ptr, "setPaused:", BOOL, NO);
 
 	MV1(host, "adoptDesktop:", id, STR(""));
-	check_that(*docked_ptr == YES && mak4_panel_bg_floatingness() == 0.0 &&
+	check_that(*docked_ptr == YES && mkd_panel_bg_floatingness() == 0.0 &&
 	                   anim->from == 0.0 && anim->target == 0.0 &&
 	                   anim->started == 0.0 &&
 	                   MSG(BOOL, *link_ptr, "isPaused") == YES,
@@ -428,44 +428,44 @@ test_panel_host_invariants(const char *root)
 	/* Calling adoptDesktop:"" a second time still enforces the invariant
 	 */
 	*docked_ptr = NO;
-	mak4_panel_bg_set_floatingness(1.0);
+	mkd_panel_bg_set_floatingness(1.0);
 	MV1(host, "adoptDesktop:", id, STR(""));
-	check_that(*docked_ptr == YES && mak4_panel_bg_floatingness() == 0.0,
+	check_that(*docked_ptr == YES && mkd_panel_bg_floatingness() == 0.0,
 	           "repeat adoptDesktop:\"\" still forces docked=YES and "
 	           "floatingness=0.0");
 	MV(*link_ptr, "invalidate");
-	mak4_assign(link_ptr, nil);
+	mkd_assign(link_ptr, nil);
 
 	/* 2. Build 2-target layout: [0]=desktop, [1]=fullscreen */
 	targets = calloc(2, sizeof(*targets));
 	REQUIRE(targets != NULL, "OOM");
-	targets[0] = (struct mak4_space_target){ screen, sf,   display,
+	targets[0] = (struct mkd_space_target){ screen, sf,   display,
 	                                         1001,   1001, 0 };
-	targets[1] = (struct mak4_space_target){ screen, sf,   display,
+	targets[1] = (struct mkd_space_target){ screen, sf,   display,
 	                                         2001,   2002, 1 };
 	w_desk = make_panel_window(
-		mak4_panel_bg_surface(cfg, screen, NO).window);
+		mkd_panel_bg_surface(cfg, screen, NO).window);
 	w_fs = make_panel_window(
-		mak4_panel_bg_surface(cfg, screen, YES).window);
+		mkd_panel_bg_surface(cfg, screen, YES).window);
 	wins = *wins_ptr;
 	MV(wins, "removeAllObjects");
 	MV1(wins, "addObject:", id, w_desk);
 	MV1(wins, "addObject:", id, w_fs);
-	scrs = mak4_arr();
-	mak4_add(scrs, screen);
-	mak4_add(scrs, screen);
-	mak4_assign(scrs_ptr, scrs);
+	scrs = mkd_arr();
+	mkd_add(scrs, screen);
+	mkd_add(scrs, screen);
+	mkd_assign(scrs_ptr, scrs);
 	free(*tg_ptr);
 	*tg_ptr = targets;
 	*tcnt_ptr = 2;
 	*running_ptr = YES;
 
-	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
+	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "background updateWithConfig succeeded");
 
 	/* 2a. Out-of-range panel_reveal_count == 0 on active fullscreen space
 	 */
-	mak4_assign(topo_ptr, make_topology(2001));
+	mkd_assign(topo_ptr, make_topology(2001));
 	free(*rev_ptr);
 	*rev_ptr = NULL;
 	*rcnt_ptr = 0;
@@ -475,7 +475,7 @@ test_panel_host_invariants(const char *root)
 	           "hidden");
 
 	/* Verify fullscreen frame has zero horizontal floating inset */
-	pf = mak4_panel_bg_panel_frame(bg, 1);
+	pf = mkd_panel_bg_panel_frame(bg, 1);
 	check_that(fabs(pf.origin.x) < 1e-6 &&
 	                   fabs(pf.size.width - sf.size.width) < 1e-6,
 	           "fullscreen panelFrame spans full display width under "
@@ -497,7 +497,7 @@ test_panel_host_invariants(const char *root)
 	           "layoutPanels orders out fullscreen window when reveal==0");
 
 	/* 2c. Fullscreen with reveal==1.0 while OFF-SPACE must hide */
-	mak4_assign(topo_ptr, make_topology(1001));
+	mkd_assign(topo_ptr, make_topology(1001));
 	reveals[1] = 1.0;
 	MV(w_fs, "orderFrontRegardless");
 	MV(host, "layoutPanels");
@@ -506,7 +506,7 @@ test_panel_host_invariants(const char *root)
 	           "and zeroes its reveal");
 
 	/* 2d. Fullscreen with NaN reveal on-space must hide */
-	mak4_assign(topo_ptr, make_topology(2001));
+	mkd_assign(topo_ptr, make_topology(2001));
 	reveals[1] = NAN;
 	MV(w_fs, "orderFrontRegardless");
 	MV(host, "layoutPanels");
@@ -515,12 +515,12 @@ test_panel_host_invariants(const char *root)
 
 	/* 2e. Desktop partial/zero/NaN reveal poison keeps desktop pinned
 	 * at baseFrame and visible */
-	mak4_assign(topo_ptr, make_topology(1001));
-	base_desk = mak4_panel_bg_base_frame(bg, 0);
+	mkd_assign(topo_ptr, make_topology(1001));
+	base_desk = mkd_panel_bg_base_frame(bg, 0);
 	for (pi = 0; pi < 3; pi++) {
 		reveals[0] = poisons[pi];
 		MV(host, "layoutPanels");
-		wf = mak4_frame(w_desk);
+		wf = mkd_frame(w_desk);
 		check_that(CGRectEqualToRect(wf, base_desk) &&
 		                   MSG(BOOL, w_desk, "isVisible") == YES &&
 		                   reveals[0] == 1.0,
@@ -531,60 +531,60 @@ test_panel_host_invariants(const char *root)
 	/* 2f. Fullscreen partial (0.5) reveal shifts w_fs, survives bg
 	 * updateWithConfig, and re-parks + hides on desktop switch via
 	 * revealSpace:0 */
-	mak4_assign(topo_ptr, make_topology(2001));
-	base_fs = mak4_panel_bg_base_frame(bg, 1);
-	fs_thick = mak4_panel_bg_surface(cfg, screen, YES).thickness;
+	mkd_assign(topo_ptr, make_topology(2001));
+	base_fs = mkd_panel_bg_base_frame(bg, 1);
+	fs_thick = mkd_panel_bg_surface(cfg, screen, YES).thickness;
 	reveals[1] = 0.5;
 	MV(host, "layoutPanels");
-	wf = mak4_frame(w_fs);
+	wf = mkd_frame(w_fs);
 	check_that(MSG(BOOL, w_fs, "isVisible") == YES &&
 	                   fabs((wf.origin.y - base_fs.origin.y) -
 	                        round(0.5 * fs_thick)) < 1e-6,
 	           "fullscreen partial reveal shifts w_fs origin.y by "
 	           "+round(0.5 * thickness) and shows w_fs");
 
-	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
+	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "background updateWithConfig succeeded during fullscreen "
 	        "reveal");
-	wf = mak4_frame(w_fs);
+	wf = mkd_frame(w_fs);
 	check_that(fabs((wf.origin.y - base_fs.origin.y) -
 	                round(0.5 * fs_thick)) < 1e-6,
 	           "bg updateWithConfig preserves visible fullscreen "
 	           "origin.y");
 
-	mak4_assign(topo_ptr, make_topology(1001));
+	mkd_assign(topo_ptr, make_topology(1001));
 	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
 	           0UL);
-	mak4_assign(cur_ptr, cur);
+	mkd_assign(cur_ptr, cur);
 	reveals[0] = 0.5;
 	MV1(host, "revealSpace:", uint64_t, 0ULL);
-	wf = mak4_frame(w_fs);
+	wf = mkd_frame(w_fs);
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0 &&
 	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
 	                           1e-6 &&
-	                   CGRectEqualToRect(mak4_frame(w_desk), base_desk) &&
+	                   CGRectEqualToRect(mkd_frame(w_desk), base_desk) &&
 	                   reveals[0] == 1.0,
 	           "revealSpace:0 on desktop hides off-space w_fs, re-parks "
 	           "at base+thickness, and keeps w_desk at baseFrame");
 
 	/* 2g. Stale current_panels pointing at fullscreen while topology is
 	 * already desktop still hides and re-parks w_fs on revealSpace:0 */
-	mak4_assign(topo_ptr, make_topology(2001));
+	mkd_assign(topo_ptr, make_topology(2001));
 	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
 	           1UL);
-	mak4_assign(cur_ptr, cur);
+	mkd_assign(cur_ptr, cur);
 	reveals[1] = 0.5;
 	MV(host, "layoutPanels");
 	REQUIRE(MSG(BOOL, w_fs, "isVisible") == YES,
 	        "precondition: w_fs visible at partial reveal");
-	mak4_assign(topo_ptr, make_topology(1001));
+	mkd_assign(topo_ptr, make_topology(1001));
 	reveals[0] = 0.0;
 	MV1(host, "revealSpace:", uint64_t, 0ULL);
-	wf = mak4_frame(w_fs);
+	wf = mkd_frame(w_fs);
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0 &&
 	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
 	                           1e-6 &&
-	                   CGRectEqualToRect(mak4_frame(w_desk), base_desk) &&
+	                   CGRectEqualToRect(mkd_frame(w_desk), base_desk) &&
 	                   reveals[0] == 1.0,
 	           "revealSpace:0 with stale fullscreen current_panels hides "
 	           "and re-parks w_fs and keeps w_desk at baseFrame");
@@ -602,8 +602,8 @@ test_panel_host_invariants(const char *root)
 	MV(w_desk, "close");
 	MV(w_fs, "close");
 	MV(wins, "removeAllObjects");
-	mak4_panel_bg_clear(bg);
-	mak4_assign(cur_ptr, nil);
+	mkd_panel_bg_clear(bg);
+	mkd_assign(cur_ptr, nil);
 	CFRelease(host);
 }
 
@@ -612,9 +612,9 @@ test_bottom_fullscreen_invariants(const char *root)
 {
 	id screen = MID(CLS("NSScreen"), "mainScreen");
 	id cfg, host, wins, scrs, cur, err = nil, w_desk, w_fs;
-	struct mak4_panel_bg *bg;
-	struct mak4_space_target *targets;
-	struct mak4_panel_motion *bot_anim;
+	struct mkd_panel_bg *bg;
+	struct mkd_space_target *targets;
+	struct mkd_panel_motion *bot_anim;
 	double *reveals;
 	CGRect sf, pf, wf;
 	uint32_t display;
@@ -623,28 +623,28 @@ test_bottom_fullscreen_invariants(const char *root)
 	AXError (*ax_orig)(AXUIElementRef, CFStringRef, CFTypeRef *);
 	BOOL *running_ptr;
 	id *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
-	struct mak4_space_target **tg_ptr;
+	struct mkd_space_target **tg_ptr;
 	size_t *tcnt_ptr, *rcnt_ptr;
 	double **rev_ptr;
 
-	check_section("MAK4PanelHost bottom fullscreen reveal invariants");
+	check_section("MKDPanelHost bottom fullscreen reveal invariants");
 	if (!screen) {
-		id list = mak4_screens();
-		screen = mak4_count(list) ? mak4_at(list, 0) : nil;
+		id list = mkd_screens();
+		screen = mkd_count(list) ? mkd_at(list, 0) : nil;
 	}
 	REQUIRE(screen != nil, "No NSScreen available for bottom test");
-	sf = mak4_frame(screen);
-	display = mak4_screen_display(screen);
+	sf = mkd_frame(screen);
+	display = mkd_screen_display(screen);
 
-	cfg = mak4_dict();
-	mak4_put(cfg, "thickness", mak4_integer(48));
-	mak4_put(cfg, "location", STR("bottom"));
-	mak4_put(cfg, "floating", mak4_boolean(1));
-	mak4_put(cfg, "integrated", mak4_boolean(1));
-	mak4_put(cfg, "opacityMode", STR("translucent"));
-	mak4_put(cfg, "blurStrength", mak4_integer(0));
-	mak4_put(cfg, "clock", mak4_boolean(0));
-	mak4_put(cfg, "fullscreenReveal", mak4_boolean(1));
+	cfg = mkd_dict();
+	mkd_put(cfg, "thickness", mkd_integer(48));
+	mkd_put(cfg, "location", STR("bottom"));
+	mkd_put(cfg, "floating", mkd_boolean(1));
+	mkd_put(cfg, "integrated", mkd_boolean(1));
+	mkd_put(cfg, "opacityMode", STR("translucent"));
+	mkd_put(cfg, "blurStrength", mkd_integer(0));
+	mkd_put(cfg, "clock", mkd_boolean(0));
+	mkd_put(cfg, "fullscreenReveal", mkd_boolean(1));
 
 	stub_mouse_pt = CGPointMake(sf.origin.x + 10.0, sf.origin.y + 1.0);
 	ml_m = class_getClassMethod((Class)CLS("NSEvent"),
@@ -657,13 +657,13 @@ test_bottom_fullscreen_invariants(const char *root)
 	if (pb_m)
 		pb_orig = method_setImplementation(pb_m,
 		                                   (IMP)stub_pressed_buttons);
-	ax_orig = mak4_panel_host_ax_copy,
-	mak4_panel_host_ax_copy = stub_ax_copy;
+	ax_orig = mkd_panel_host_ax_copy,
+	mkd_panel_host_ax_copy = stub_ax_copy;
 
-	host = MSG3(id, MID((id)mak4_panel_host_class(), "alloc"),
+	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
 	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
 	            id, cfg, BOOL, YES);
-	REQUIRE(host != nil, "Failed to allocate bottom MAK4PanelHost");
+	REQUIRE(host != nil, "Failed to allocate bottom MKDPanelHost");
 
 	running_ptr = host_field(host, "running");
 	bot_anim = host_field(host, "bottom_reveal_motion");
@@ -675,39 +675,39 @@ test_bottom_fullscreen_invariants(const char *root)
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
 	rcnt_ptr = host_field(host, "panel_reveal_count");
-	bg = *(struct mak4_panel_bg **)host_field(host, "background");
+	bg = *(struct mkd_panel_bg **)host_field(host, "background");
 	REQUIRE(bg != NULL, "Bottom host background missing");
 
 	targets = calloc(2, sizeof(*targets));
 	REQUIRE(targets != NULL, "OOM");
-	targets[0] = (struct mak4_space_target){ screen, sf,   display,
+	targets[0] = (struct mkd_space_target){ screen, sf,   display,
 	                                         1001,   1001, 0 };
-	targets[1] = (struct mak4_space_target){ screen, sf,   display,
+	targets[1] = (struct mkd_space_target){ screen, sf,   display,
 	                                         2001,   2002, 1 };
 	w_desk = make_panel_window(
-		mak4_panel_bg_surface(cfg, screen, NO).window);
+		mkd_panel_bg_surface(cfg, screen, NO).window);
 	w_fs = make_panel_window(
-		mak4_panel_bg_surface(cfg, screen, YES).window);
+		mkd_panel_bg_surface(cfg, screen, YES).window);
 	wins = *wins_ptr;
 	MV(wins, "removeAllObjects");
 	MV1(wins, "addObject:", id, w_desk);
 	MV1(wins, "addObject:", id, w_fs);
-	scrs = mak4_arr();
-	mak4_add(scrs, screen);
-	mak4_add(scrs, screen);
-	mak4_assign(scrs_ptr, scrs);
+	scrs = mkd_arr();
+	mkd_add(scrs, screen);
+	mkd_add(scrs, screen);
+	mkd_assign(scrs_ptr, scrs);
 	free(*tg_ptr);
 	*tg_ptr = targets;
 	*tcnt_ptr = 2;
 	*running_ptr = YES;
 
-	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
+	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "bottom background updateWithConfig succeeded");
 
-	mak4_assign(topo_ptr, make_topology(2001));
+	mkd_assign(topo_ptr, make_topology(2001));
 	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
 	           1UL);
-	mak4_assign(cur_ptr, cur);
+	mkd_assign(cur_ptr, cur);
 	reveals = calloc(2, sizeof(*reveals));
 	REQUIRE(reveals != NULL, "OOM");
 	*rev_ptr = reveals;
@@ -715,18 +715,18 @@ test_bottom_fullscreen_invariants(const char *root)
 
 	/* Frame 0 of bottom slide-in: reveal > 0 keeps fullscreen visible */
 	*bot_anim =
-		(struct mak4_panel_motion){ 0.0, 1.0, CACurrentMediaTime() };
+		(struct mkd_panel_motion){ 0.0, 1.0, CACurrentMediaTime() };
 	MV1(host, "bottomRevealFrame:", id, nil);
 	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] > 0.0,
 	           "bottomRevealFrame frame 0 shows fullscreen panel and sets "
 	           "reveal > 0");
 
 	/* Active bottom reveal survives non-move measure + layoutPanels */
-	*bot_anim = (struct mak4_panel_motion){ 1.0, 1.0, 0.0 };
+	*bot_anim = (struct mkd_panel_motion){ 1.0, 1.0, 0.0 };
 	MV1(host, "bottomRevealFrame:", id, nil);
 	MV(host, "measure");
-	pf = mak4_panel_bg_panel_frame(bg, 1);
-	wf = mak4_frame(w_fs);
+	pf = mkd_panel_bg_panel_frame(bg, 1);
+	wf = mkd_frame(w_fs);
 	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 1.0 &&
 	                   fabs(pf.origin.x) < 1e-6 &&
 	                   fabs(pf.size.width - sf.size.width) < 1e-6 &&
@@ -735,7 +735,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	           "pose=0 full-width docked frame");
 
 	/* Target == 0 hides fullscreen cleanly and keeps it out on layout */
-	*bot_anim = (struct mak4_panel_motion){ 0.0, 0.0, 0.0 };
+	*bot_anim = (struct mkd_panel_motion){ 0.0, 0.0, 0.0 };
 	MV1(host, "bottomRevealFrame:", id, nil);
 	MV(host, "layoutPanels");
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
@@ -745,15 +745,15 @@ test_bottom_fullscreen_invariants(const char *root)
 	 * measure */
 	*running_ptr = NO;
 	MV(wins, "removeAllObjects");
-	mak4_panel_bg_clear(bg);
-	mak4_assign(cur_ptr, nil);
+	mkd_panel_bg_clear(bg);
+	mkd_assign(cur_ptr, nil);
 	CFRelease(host);
 
-	mak4_put(cfg, "fullscreenReveal", mak4_boolean(0));
-	host = MSG3(id, MID((id)mak4_panel_host_class(), "alloc"),
+	mkd_put(cfg, "fullscreenReveal", mkd_boolean(0));
+	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
 	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
 	            id, cfg, BOOL, YES);
-	REQUIRE(host != nil, "Failed to allocate bottom MAK4PanelHost 2");
+	REQUIRE(host != nil, "Failed to allocate bottom MKDPanelHost 2");
 	running_ptr = host_field(host, "running");
 	bot_anim = host_field(host, "bottom_reveal_motion");
 	topo_ptr = host_field(host, "space_topology");
@@ -764,38 +764,38 @@ test_bottom_fullscreen_invariants(const char *root)
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
 	rcnt_ptr = host_field(host, "panel_reveal_count");
-	bg = *(struct mak4_panel_bg **)host_field(host, "background");
+	bg = *(struct mkd_panel_bg **)host_field(host, "background");
 	REQUIRE(bg != NULL, "Bottom host 2 background missing");
 
 	targets = calloc(2, sizeof(*targets));
 	REQUIRE(targets != NULL, "OOM");
-	targets[0] = (struct mak4_space_target){ screen, sf,   display,
+	targets[0] = (struct mkd_space_target){ screen, sf,   display,
 	                                         1001,   1001, 0 };
-	targets[1] = (struct mak4_space_target){ screen, sf,   display,
+	targets[1] = (struct mkd_space_target){ screen, sf,   display,
 	                                         2001,   2002, 1 };
 	wins = *wins_ptr;
 	MV(wins, "removeAllObjects");
 	MV1(wins, "addObject:", id, w_desk);
 	MV1(wins, "addObject:", id, w_fs);
-	scrs = mak4_arr();
-	mak4_add(scrs, screen);
-	mak4_add(scrs, screen);
-	mak4_assign(scrs_ptr, scrs);
+	scrs = mkd_arr();
+	mkd_add(scrs, screen);
+	mkd_add(scrs, screen);
+	mkd_assign(scrs_ptr, scrs);
 	free(*tg_ptr);
 	*tg_ptr = targets;
 	*tcnt_ptr = 2;
 	*running_ptr = YES;
-	REQUIRE(mak4_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
+	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "bottom background 2 updateWithConfig succeeded");
-	mak4_assign(topo_ptr, make_topology(2001));
+	mkd_assign(topo_ptr, make_topology(2001));
 	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
 	           1UL);
-	mak4_assign(cur_ptr, cur);
+	mkd_assign(cur_ptr, cur);
 	reveals = calloc(2, sizeof(*reveals));
 	REQUIRE(reveals != NULL, "OOM");
 	*rev_ptr = reveals;
 	*rcnt_ptr = 2;
-	*bot_anim = (struct mak4_panel_motion){ 1.0, 1.0, 0.0 };
+	*bot_anim = (struct mkd_panel_motion){ 1.0, 1.0, 0.0 };
 	MV1(host, "bottomRevealFrame:", id, nil);
 	MV(host, "measure");
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
@@ -814,10 +814,10 @@ test_bottom_fullscreen_invariants(const char *root)
 	MV(w_desk, "close");
 	MV(w_fs, "close");
 	MV(wins, "removeAllObjects");
-	mak4_panel_bg_clear(bg);
-	mak4_assign(cur_ptr, nil);
+	mkd_panel_bg_clear(bg);
+	mkd_assign(cur_ptr, nil);
 	CFRelease(host);
-	mak4_panel_host_ax_copy = ax_orig;
+	mkd_panel_host_ax_copy = ax_orig;
 	if (ml_m && ml_orig)
 		method_setImplementation(ml_m, ml_orig);
 	if (pb_m && pb_orig)
@@ -827,77 +827,77 @@ test_bottom_fullscreen_invariants(const char *root)
 static void
 test_coverage_pass(void)
 {
-	struct mak4_coverage_pass pass = { 0 };
-	const struct mak4_coverage_result *result;
+	struct mkd_coverage_pass pass = { 0 };
+	const struct mkd_coverage_result *result;
 	CGRect top = CGRectMake(0, 876, 1440, 24);
 	CGRect shifted = CGRectOffset(top, 0, -1);
-	id list = mak4_arr(), replacement = mak4_arr();
+	id list = mkd_arr(), replacement = mkd_arr();
 	size_t capacity = sizeof(pass.results) / sizeof(*pass.results), i;
 
-	mak4_host_record_coverage(&pass, 1, top, list, 0);
-	result = mak4_host_find_coverage(&pass, 1, top, list);
+	mkd_host_record_coverage(&pass, 1, top, list, 0);
+	result = mkd_host_find_coverage(&pass, 1, top, list);
 	CHECK(result && !result->covered);
-	CHECK(!mak4_host_find_coverage(&pass, 2, top, list));
-	CHECK(!mak4_host_find_coverage(&pass, 1, shifted, list));
-	CHECK(!mak4_host_find_coverage(&pass, 1, top, replacement));
+	CHECK(!mkd_host_find_coverage(&pass, 2, top, list));
+	CHECK(!mkd_host_find_coverage(&pass, 1, shifted, list));
+	CHECK(!mkd_host_find_coverage(&pass, 1, top, replacement));
 	for (i = 2; i <= capacity + 1; i++)
-		mak4_host_record_coverage(&pass, i, top, list, 1);
+		mkd_host_record_coverage(&pass, i, top, list, 1);
 	CHECK(pass.count == capacity);
-	result = mak4_host_find_coverage(&pass, capacity, top, list);
+	result = mkd_host_find_coverage(&pass, capacity, top, list);
 	CHECK(result && result->covered);
-	CHECK(!mak4_host_find_coverage(&pass, capacity + 1, top, list));
+	CHECK(!mkd_host_find_coverage(&pass, capacity + 1, top, list));
 	pass.count = 0;
-	CHECK(!mak4_host_find_coverage(&pass, 1, top, list));
+	CHECK(!mkd_host_find_coverage(&pass, 1, top, list));
 }
 
 static void
 test_host_owners(void)
 {
-	struct mak4_host_state state = { 0 };
-	struct mak4_status_layout layout = { UINT64_MAX, 30, 1, 0 };
-	struct mak4_host_status_entry *entry;
+	struct mkd_host_state state = { 0 };
+	struct mkd_status_layout layout = { UINT64_MAX, 30, 1, 0 };
+	struct mkd_host_status_entry *entry;
 	char msg[160];
 	double end;
 	int i;
 
 	for (i = 1; i <= 32; i++) {
-		mak4_host_status_register(&state, i);
-		CHECK(mak4_host_menu_end_set(&state, i, i + 0.5));
+		mkd_host_status_register(&state, i);
+		CHECK(mkd_host_menu_end_set(&state, i, i + 0.5));
 	}
 	CHECK(state.status_count == 32 && state.menu_count == 32);
 	entry = &state.statuses[0];
-	CHECK(!mak4_host_status_message(entry, layout, msg, 4));
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(!mkd_host_status_message(entry, layout, msg, 4));
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
 	CHECK(!strcmp(msg, "1 0.00 0.00 30.00 1 18446744073709551615 0"));
 	/* Until delivery succeeds, the same layout must be retried. */
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
-	mak4_host_status_mark_sent(&state, 0, 1, layout);
-	CHECK(!mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
+	mkd_host_status_mark_sent(&state, 0, 1, layout);
+	CHECK(!mkd_host_status_message(entry, layout, msg, sizeof(msg)));
 	layout.visible = 0;
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
 	layout.visible = 1;
 	layout.overview = 1;
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
 	layout.overview = 0;
 	layout.thickness++;
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
 	layout.thickness--;
 	layout.parent--;
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
 	layout.parent++;
-	mak4_host_status_invalidate(&state, 1);
-	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
-	mak4_host_status_mark_sent(&state, 0, 1, layout);
-	mak4_host_status_register(&state, 1);
+	mkd_host_status_invalidate(&state, 1);
+	CHECK(mkd_host_status_message(entry, layout, msg, sizeof(msg)));
+	mkd_host_status_mark_sent(&state, 0, 1, layout);
+	mkd_host_status_register(&state, 1);
 	CHECK(state.status_count == 32 && !entry->valid);
-	mak4_host_status_remove(&state, 1);
-	mak4_host_status_mark_sent(&state, 0, 1, layout);
+	mkd_host_status_remove(&state, 1);
+	mkd_host_status_mark_sent(&state, 0, 1, layout);
 	CHECK(entry->pid == 2 && !entry->valid);
-	CHECK(!mak4_host_menu_end_set(&state, 1, 1.5));
-	CHECK(mak4_host_menu_end_erase(&state, 1));
-	CHECK(!mak4_host_menu_end_erase(&state, 1));
-	CHECK(mak4_host_menu_end_get(&state, 32, &end) && end == 32.5);
-	mak4_host_state_clear(&state);
+	CHECK(!mkd_host_menu_end_set(&state, 1, 1.5));
+	CHECK(mkd_host_menu_end_erase(&state, 1));
+	CHECK(!mkd_host_menu_end_erase(&state, 1));
+	CHECK(mkd_host_menu_end_get(&state, 32, &end) && end == 32.5);
+	mkd_host_state_clear(&state);
 	CHECK(!state.menu_count && !state.status_count);
 }
 

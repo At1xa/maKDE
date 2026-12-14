@@ -56,7 +56,7 @@ check_hidden_titlebar_cycle(void)
 	if (access("build/window-buttons.dylib", R_OK) ||
 	    access("build/assets/buttons/close_active@2x.png", R_OK))
 		return;
-	test_mkdtemp(dir, sizeof(dir), "mak4-btn-contract");
+	test_mkdtemp(dir, sizeof(dir), "mkd-btn-contract");
 	CHECK(snprintf(path, sizeof(path),
 	               "%s/window-buttons-contract-%d.dylib", dir,
 	               (int)getpid()) < (int)sizeof(path));
@@ -64,7 +64,7 @@ check_hidden_titlebar_cycle(void)
 	               COPYFILE_ALL) == 0);
 	dl = dlopen(path, RTLD_LOCAL | RTLD_NOW);
 	CHECK(dl);
-	call = (btn_call_fn)dlsym(dl, "mak4_buttons_call");
+	call = (btn_call_fn)dlsym(dl, "mkd_buttons_call");
 	CHECK(call &&
 	      !strncmp(call("set", "build/assets/buttons"), "PASS", 4));
 
@@ -129,42 +129,42 @@ main(void)
 	Class cls;
 	SEL selector;
 	Method method;
-	struct mak4_buttons_vp_contract vp;
+	struct mkd_buttons_vp_contract vp;
 	unsigned i;
 
 	pool = objc_autoreleasePoolPush();
 	MSG(id, CLS("NSApplication"), "sharedApplication");
-	CHECK(mak4_buttons_update_method());
-	CHECK(!mak4_buttons_update_matches(NULL));
-	CHECK(!mak4_buttons_vp_contract(NULL));
-	CHECK(!mak4_buttons_vp_named_contract("NoSuchButtonProvider", &vp));
-	CHECK(mak4_buttons_vp_named_contract(
+	CHECK(mkd_buttons_update_method());
+	CHECK(!mkd_buttons_update_matches(NULL));
+	CHECK(!mkd_buttons_vp_contract(NULL));
+	CHECK(!mkd_buttons_vp_named_contract("NoSuchButtonProvider", &vp));
+	CHECK(mkd_buttons_vp_named_contract(
 		"NSThemeWidgetAppearanceBasedVisualProvider", &vp));
 	if (objc_getClass("NSThemeWidgetAquaduckVisualProvider")) {
-		CHECK(mak4_buttons_vp_contract(&vp));
+		CHECK(mkd_buttons_vp_contract(&vp));
 		CHECK(vp.layout && vp.layout_anim && vp.update_layer &&
 		      vp.update_subviews && vp.update_subviews_anim &&
 		      vp.remove_subviews && vp.has_subviews && vp.button_cell);
 	}
-	CHECK(fabs(mak4_button_contents_scale(44.0, 14.0, 14.0, 2.0) - 2.0) <
+	CHECK(fabs(mkd_button_contents_scale(44.0, 14.0, 14.0, 2.0) - 2.0) <
 	      1e-6);
-	CHECK(fabs(mak4_button_contents_scale(22.0, 14.0, 14.0, 1.0) - 1.0) <
+	CHECK(fabs(mkd_button_contents_scale(22.0, 14.0, 14.0, 1.0) - 1.0) <
 	      1e-6);
-	CHECK(fabs(mak4_button_contents_scale(40.0, 14.0, 14.0, 2.0) -
+	CHECK(fabs(mkd_button_contents_scale(40.0, 14.0, 14.0, 2.0) -
 	           (40.0 / 22.0)) < 1e-6);
 	cls = objc_allocateClassPair(objc_getClass("NSObject"),
-	                             "MAK4ButtonContractFixture", 0);
+	                             "MKDButtonContractFixture", 0);
 	CHECK(cls);
 	selector = sel_registerName("updateLayerWithFrame:inView:");
 	CHECK(class_addMethod(cls, selector, (IMP)fixture,
 	                      "v56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48"));
 	objc_registerClassPair(cls);
 	method = class_getInstanceMethod(cls, selector);
-	CHECK(mak4_buttons_update_matches(method));
+	CHECK(mkd_buttons_update_matches(method));
 	selector = sel_registerName("withoutOffsets:inView:");
 	CHECK(class_addMethod(cls, selector, (IMP)fixture,
 	                      "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@"));
-	CHECK(mak4_buttons_update_matches(
+	CHECK(mkd_buttons_update_matches(
 		class_getInstanceMethod(cls, selector)));
 	for (i = 0; i < TEST_LEN(invalid); i++) {
 		char name[32];
@@ -173,7 +173,7 @@ main(void)
 		selector = sel_registerName(name);
 		CHECK(class_addMethod(cls, selector, (IMP)fixture,
 		                      invalid[i]));
-		CHECK(!mak4_buttons_update_matches(
+		CHECK(!mkd_buttons_update_matches(
 			class_getInstanceMethod(cls, selector)));
 	}
 	check_hidden_titlebar_cycle();

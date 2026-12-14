@@ -19,9 +19,9 @@ elevate_once(void)
 {
 	char bn[PATH_MAX];
 
-	snprintf(bn, sizeof(bn), "%s/build/mak4-root", test_root);
-	return mak4_run((char *[]){ bn, "run", "test-sock", NULL },
-	                MAK4_FD_NULL, MAK4_FD_NULL);
+	snprintf(bn, sizeof(bn), "%s/build/mkd-root", test_root);
+	return mkd_run((char *[]){ bn, "run", "test-sock", NULL },
+	                MKD_FD_NULL, MKD_FD_NULL);
 }
 
 int
@@ -32,17 +32,17 @@ elevate_run(char *const av[], int quiet_stdout)
 	int i, rc;
 
 	if (!geteuid())
-		return mak4_run(av,
-		                quiet_stdout ? MAK4_FD_NULL : MAK4_FD_INHERIT,
-		                MAK4_FD_INHERIT);
+		return mkd_run(av,
+		                quiet_stdout ? MKD_FD_NULL : MKD_FD_INHERIT,
+		                MKD_FD_INHERIT);
 	if (elevate_once())
 		return 1;
-	snprintf(bn, sizeof(bn), "%s/build/mak4-root", test_root);
-	mak4_vpushm(&a, bn, "run", "test-sock", (char *)0);
+	snprintf(bn, sizeof(bn), "%s/build/mkd-root", test_root);
+	mkd_vpushm(&a, bn, "run", "test-sock", (char *)0);
 	for (i = 0; av[i]; i++)
 		vpush(&a, av[i]);
-	rc = mak4_run(vargv(&a), quiet_stdout ? MAK4_FD_NULL : MAK4_FD_INHERIT,
-	              MAK4_FD_INHERIT);
+	rc = mkd_run(vargv(&a), quiet_stdout ? MKD_FD_NULL : MKD_FD_INHERIT,
+	              MKD_FD_INHERIT);
 	return vfree(&a), rc;
 }
 
@@ -99,9 +99,9 @@ static int
 fixture(int argc, char **argv)
 {
 	const char *name = strrchr(argv[0], '/');
-	const char *trace = getenv("MAK4_THEME_TRACE");
-	const char *fstate = getenv("MAK4_THEME_FSTATE");
-	const char *last_stage = getenv("MAK4_THEME_LAST_STAGE");
+	const char *trace = getenv("MKD_THEME_TRACE");
+	const char *fstate = getenv("MKD_THEME_FSTATE");
+	const char *last_stage = getenv("MKD_THEME_LAST_STAGE");
 	FILE *file = fopen(trace, "a");
 	char slug[PATH_MAX], *path, *body;
 	int i;
@@ -114,7 +114,7 @@ fixture(int argc, char **argv)
 	fputc('\n', file);
 	CHECK(fclose(file) == 0);
 
-	if (!strcmp(name, "mak4-root")) {
+	if (!strcmp(name, "mkd-root")) {
 		if (argc == 3)
 			return 0;
 		CHECK(argc > 3);
@@ -161,7 +161,7 @@ fixture(int argc, char **argv)
 		CHECK(argc == 6 && !strcmp(argv[is_app ? 5 : 4], "match"));
 		if (last_stage && *last_stage) {
 			snprintf(parent, sizeof(parent), "%s", dir);
-			if (mak4_parent_dir(parent))
+			if (mkd_parent_dir(parent))
 				test_write_text(last_stage, parent);
 		}
 		body = is_app ? pathf("app:%s", target) : copy_string(target);
@@ -212,7 +212,7 @@ fixture(int argc, char **argv)
 			char *tg = read_text(tpath), *p2;
 
 			CHECK(tg && *tg);
-			mak4_chomp(tg);
+			mkd_chomp(tg);
 			slug_for(tg, slug, sizeof(slug));
 			p2 = pathf("%s/%s.partial", fstate, slug);
 			unlink(p2);
@@ -250,7 +250,7 @@ fixture(int argc, char **argv)
 			char *sl = read_text(mp), *p2;
 
 			if (sl) {
-				mak4_chomp(sl);
+				mkd_chomp(sl);
 				p2 = pathf("%s/%s.applied", fstate, sl);
 				unlink(p2);
 				free(p2);
@@ -279,7 +279,7 @@ check_stage_cleaned(const char *last_stage, const char *tmp,
 	char *stage = read_text(last_stage), *b1, *b2;
 
 	CHECK(stage && *stage);
-	mak4_chomp(stage);
+	mkd_chomp(stage);
 	CHECK(!test_exists(stage));
 	free(stage);
 	b1 = pathf("%s/backups", data_dir);
@@ -304,22 +304,22 @@ test_theme_active(const char *tmp)
 	tag65[65] = '\0';
 
 	mkdir_p(store);
-	CHECK(setenv("MAK4_ICON_STORE", missing, 1) == 0);
+	CHECK(setenv("MKD_ICON_STORE", missing, 1) == 0);
 	CHECK(theme_active() == 0);
 
-	CHECK(setenv("MAK4_ICON_STORE", store, 1) == 0);
+	CHECK(setenv("MKD_ICON_STORE", store, 1) == 0);
 	CHECK(theme_active() == 0);
 
 	/* Invalid filename with valid 64-byte xattr must not count. */
 	bad_nm = pathf("%s/not-a-uuid.isdata", store);
 	test_write_text(bad_nm, "bytes");
-	CHECK(setxattr(bad_nm, "org.mak4.icon-theme", tag64, 64, 0,
+	CHECK(setxattr(bad_nm, "org.makde.icon-theme", tag64, 64, 0,
 	               XATTR_NOFOLLOW) == 0);
 	CHECK(theme_active() == 0);
 
 	/* Symlink with valid UUID pointing to tagged file must not count. */
 	test_write_text(outside, "bytes");
-	CHECK(setxattr(outside, "org.mak4.icon-theme", tag64, 64, 0,
+	CHECK(setxattr(outside, "org.makde.icon-theme", tag64, 64, 0,
 	               XATTR_NOFOLLOW) == 0);
 	link_nm =
 		pathf("%s/11111111-2222-3333-4444-555555555555.isdata", store);
@@ -330,7 +330,7 @@ test_theme_active(const char *tmp)
 	dir_nm =
 		pathf("%s/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.isdata", store);
 	mkdir_p(dir_nm);
-	CHECK(setxattr(dir_nm, "org.mak4.icon-theme", tag64, 64, 0,
+	CHECK(setxattr(dir_nm, "org.makde.icon-theme", tag64, 64, 0,
 	               XATTR_NOFOLLOW) == 0);
 	CHECK(theme_active() == 0);
 
@@ -340,20 +340,20 @@ test_theme_active(const char *tmp)
 		pathf("%s/01234567-89AB-CDEF-0123-456789ABCDEF.isdata", store);
 	test_write_text(good_nm, "icon");
 	CHECK(theme_active() == 0);
-	CHECK(setxattr(good_nm, "org.mak4.icon-theme", tag64, 16, 0,
+	CHECK(setxattr(good_nm, "org.makde.icon-theme", tag64, 16, 0,
 	               XATTR_NOFOLLOW) == 0);
 	CHECK(theme_active() == 0);
-	CHECK(setxattr(good_nm, "org.mak4.icon-theme", tag65, 65, 0,
+	CHECK(setxattr(good_nm, "org.makde.icon-theme", tag65, 65, 0,
 	               XATTR_NOFOLLOW) == 0);
 	CHECK(theme_active() == 0);
-	CHECK(setxattr(good_nm, "org.mak4.icon-theme", tag64, 64, 0,
+	CHECK(setxattr(good_nm, "org.makde.icon-theme", tag64, 64, 0,
 	               XATTR_NOFOLLOW) == 0);
 	CHECK(theme_active() == 1);
-	CHECK(removexattr(good_nm, "org.mak4.icon-theme", XATTR_NOFOLLOW) ==
+	CHECK(removexattr(good_nm, "org.makde.icon-theme", XATTR_NOFOLLOW) ==
 	      0);
 	CHECK(theme_active() == 0);
 
-	unsetenv("MAK4_ICON_STORE");
+	unsetenv("MKD_ICON_STORE");
 	free(bad_nm);
 	free(good_nm);
 	free(link_nm);
@@ -371,17 +371,17 @@ test_icon_table_resolution(const char *tmp)
 
 	sdirs[0] = sdir;
 	CHECK(setenv("THEME", "/custom/theme.tsv", 1) == 0);
-	res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
 	CHECK(res && !strcmp(res, "/custom/theme.tsv"));
 	free(res);
 	unsetenv("THEME");
 
 	/* Default fallback is config/icons.tsv. */
-	res = mak4_resolve_icon_table(tmp, NULL, sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, NULL, sdirs, 1);
 	path = pathf("%s/config/icons.tsv", tmp);
 	CHECK(res && !strcmp(res, path));
 	free(res);
-	res = mak4_resolve_icon_table(tmp, "missing", sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, "missing", sdirs, 1);
 	CHECK(res && !strcmp(res, path));
 	free(res);
 	free(path);
@@ -389,28 +389,28 @@ test_icon_table_resolution(const char *tmp)
 	/* Precedence: root/config > root/themes > search/config >
 	 * search/themes. */
 	test_write_textf(sdir, "themes/breeze.tsv", "place\tfolder\tred\n");
-	res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
 	path = pathf("%s/themes/breeze.tsv", sdir);
 	CHECK(res && !strcmp(res, path));
 	free(res);
 	free(path);
 
 	test_write_textf(sdir, "config/breeze.tsv", "place\tfolder\tred\n");
-	res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
 	path = pathf("%s/config/breeze.tsv", sdir);
 	CHECK(res && !strcmp(res, path));
 	free(res);
 	free(path);
 
 	test_write_textf(tmp, "themes/breeze.tsv", "place\tfolder\tred\n");
-	res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
 	path = pathf("%s/themes/breeze.tsv", tmp);
 	CHECK(res && !strcmp(res, path));
 	free(res);
 	free(path);
 
 	test_write_textf(tmp, "config/breeze.tsv", "place\tfolder\tred\n");
-	res = mak4_resolve_icon_table(tmp, "breeze", sdirs, 1);
+	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
 	path = pathf("%s/config/breeze.tsv", tmp);
 	CHECK(res && !strcmp(res, path));
 	free(res);
@@ -436,11 +436,11 @@ write_bytes(const char *path, const void *buf, size_t len)
 	int fd;
 
 	snprintf(parent, sizeof(parent), "%s", path);
-	if (mak4_parent_dir(parent))
+	if (mkd_parent_dir(parent))
 		mkdir_p(parent);
 	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	CHECK(fd >= 0);
-	CHECK(mak4_write_all(fd, buf, len) == 0);
+	CHECK(mkd_write_all(fd, buf, len) == 0);
 	CHECK(close(fd) == 0);
 }
 
@@ -487,13 +487,13 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	struct dirent *de;
 
 	snprintf(bdir, sizeof(bdir), "%s", binary);
-	CHECK(mak4_parent_dir(bdir));
+	CHECK(mkd_parent_dir(bdir));
 	core = pathf("%s/foldericon-core", bdir);
 	CHECK(file_exists(core));
 
 	store = pathf("%s/real-icon-store", tmp);
 	mkdir_p(store);
-	CHECK(setenv("MAK4_ICON_STORE", store, 1) == 0);
+	CHECK(setenv("MKD_ICON_STORE", store, 1) == 0);
 
 	hex64("real-tagged", tag64);
 	memset(nonhex, 'z', sizeof(nonhex));
@@ -507,35 +507,35 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	 * preserves untagged or malformed-xattr stock entries. */
 	test_write_text(p_stock, "stock-orig");
 	test_write_text(p_tagged, "themed-entry");
-	CHECK(setxattr(p_tagged, MAK4_ICON_XATTR, tag64, 64, 0,
+	CHECK(setxattr(p_tagged, MKD_ICON_XATTR, tag64, 64, 0,
 	               XATTR_NOFOLLOW) == 0);
 	test_write_text(p_badtag, "short-xattr");
-	CHECK(setxattr(p_badtag, MAK4_ICON_XATTR, tag64, 16, 0,
+	CHECK(setxattr(p_badtag, MKD_ICON_XATTR, tag64, 16, 0,
 	               XATTR_NOFOLLOW) == 0);
 	test_write_text(p_nonhex, "nonhex-xattr");
-	CHECK(setxattr(p_nonhex, MAK4_ICON_XATTR, nonhex, 64, 0,
+	CHECK(setxattr(p_nonhex, MKD_ICON_XATTR, nonhex, 64, 0,
 	               XATTR_NOFOLLOW) == 0);
 
-	CHECK(mak4_run((char *[]){ core, "reset-delete", (char *)u_stock,
+	CHECK(mkd_run((char *[]){ core, "reset-delete", (char *)u_stock,
 	                           (char *)u_tagged, (char *)u_badtag,
 	                           (char *)u_nonhex, NULL },
-	               MAK4_FD_NULL, MAK4_FD_NULL) == 0);
+	               MKD_FD_NULL, MKD_FD_NULL) == 0);
 	CHECK(!file_exists(p_tagged));
 	CHECK(file_eq_bytes(p_stock, "stock-orig", 10));
 	CHECK(file_eq_bytes(p_badtag, "short-xattr", 11));
 	CHECK(file_eq_bytes(p_nonhex, "nonhex-xattr", 12));
-	CHECK(mak4_run((char *[]){ core, "reset-delete", "../escape.isdata",
+	CHECK(mkd_run((char *[]){ core, "reset-delete", "../escape.isdata",
 	                           NULL },
-	               MAK4_FD_NULL, MAK4_FD_NULL) != 0);
+	               MKD_FD_NULL, MKD_FD_NULL) != 0);
 
 	/* Atomic apply: invalid/missing staged replacements fail BEFORE
 	 * replacing STORE/<nm>, leaving the existing entry intact. */
 	make_isdata(orig_bm, 0x11);
 	make_isdata(new_bm, 0x22);
 	make_isdata(wrong_bm, 0x33);
-	mak4_sha256_bytes(orig_bm, sizeof(orig_bm), orig_sha);
-	mak4_sha256_bytes(new_bm, sizeof(new_bm), new_sha);
-	mak4_sha256_bytes(junk, sizeof(junk) - 1, junk_sha);
+	mkd_sha256_bytes(orig_bm, sizeof(orig_bm), orig_sha);
+	mkd_sha256_bytes(new_bm, sizeof(new_bm), new_sha);
+	mkd_sha256_bytes(junk, sizeof(junk) - 1, junk_sha);
 	write_bytes(p_apply, orig_bm, sizeof(orig_bm));
 
 	/* 1. SHA mismatch */
@@ -546,8 +546,8 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	mf = pathf("%s\t%s\t%s\n", u_apply, orig_sha, new_sha);
 	test_write_textf(st_sha, "manifest.tsv", mf);
 	free(mf);
-	CHECK(mak4_run((char *[]){ core, "apply", st_sha, NULL }, MAK4_FD_NULL,
-	               MAK4_FD_NULL) != 0);
+	CHECK(mkd_run((char *[]){ core, "apply", st_sha, NULL }, MKD_FD_NULL,
+	               MKD_FD_NULL) != 0);
 	CHECK(file_eq_bytes(p_apply, orig_bm, sizeof(orig_bm)));
 
 	/* 2. Bad icon bitmap header even with matching SHA */
@@ -558,8 +558,8 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	mf = pathf("%s\t%s\t%s\n", u_apply, orig_sha, junk_sha);
 	test_write_textf(st_hdr, "manifest.tsv", mf);
 	free(mf);
-	CHECK(mak4_run((char *[]){ core, "apply", st_hdr, NULL }, MAK4_FD_NULL,
-	               MAK4_FD_NULL) != 0);
+	CHECK(mkd_run((char *[]){ core, "apply", st_hdr, NULL }, MKD_FD_NULL,
+	               MKD_FD_NULL) != 0);
 	CHECK(file_eq_bytes(p_apply, orig_bm, sizeof(orig_bm)));
 
 	/* 3. Missing replacement file */
@@ -567,8 +567,8 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	mf = pathf("%s\t%s\t%s\n", u_apply, orig_sha, new_sha);
 	test_write_textf(st_miss, "manifest.tsv", mf);
 	free(mf);
-	CHECK(mak4_run((char *[]){ core, "apply", st_miss, NULL },
-	               MAK4_FD_NULL, MAK4_FD_NULL) != 0);
+	CHECK(mkd_run((char *[]){ core, "apply", st_miss, NULL },
+	               MKD_FD_NULL, MKD_FD_NULL) != 0);
 	CHECK(file_eq_bytes(p_apply, orig_bm, sizeof(orig_bm)));
 
 	/* 4. Valid staged replacement atomically replaces and tags entry */
@@ -579,25 +579,25 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	mf = pathf("%s\t%s\t%s\n", u_apply, orig_sha, new_sha);
 	test_write_textf(st_ok, "manifest.tsv", mf);
 	free(mf);
-	CHECK(mak4_run((char *[]){ core, "apply", st_ok, NULL }, MAK4_FD_NULL,
-	               MAK4_FD_NULL) == 0);
+	CHECK(mkd_run((char *[]){ core, "apply", st_ok, NULL }, MKD_FD_NULL,
+	               MKD_FD_NULL) == 0);
 	CHECK(file_eq_bytes(p_apply, new_bm, sizeof(new_bm)));
-	CHECK(mak4_icon_has_xattr(p_apply, new_sha) == 1);
+	CHECK(mkd_icon_has_xattr(p_apply, new_sha) == 1);
 
 	/* Ensure no temp staging files remain in store. */
 	dp = opendir(store);
 	CHECK(dp != NULL);
 	while ((de = readdir(dp)))
-		CHECK(strncmp(de->d_name, ".mak4-", 6) != 0);
+		CHECK(strncmp(de->d_name, ".mkd-", 6) != 0);
 	closedir(dp);
 
 	/* reset-themed removes the newly tagged entry and preserves stock. */
-	CHECK(mak4_run((char *[]){ core, "reset-themed", NULL }, MAK4_FD_NULL,
-	               MAK4_FD_NULL) == 0);
+	CHECK(mkd_run((char *[]){ core, "reset-themed", NULL }, MKD_FD_NULL,
+	               MKD_FD_NULL) == 0);
 	CHECK(!file_exists(p_apply));
 	CHECK(file_eq_bytes(p_stock, "stock-orig", 10));
 
-	unsetenv("MAK4_ICON_STORE");
+	unsetenv("MKD_ICON_STORE");
 	free(core);
 	free(store);
 	free(p_stock);
@@ -618,10 +618,10 @@ main(int argc, char **argv)
 	char *table, *fstate, *last_stage, *data_dir, *trace, *app, *body;
 	char *path, *home, *xdg_cfg;
 	const char *tools[] = { "build/foldericon-core", "build/appicon-core",
-	                        "build/mak4-root", "bin/sysctl" };
+	                        "build/mkd-root", "bin/sysctl" };
 
-	if (getenv("MAK4_THEME_TRACE") &&
-	    strcmp(argv[0], getenv("MAK4_THEME_BINARY")))
+	if (getenv("MKD_THEME_TRACE") &&
+	    strcmp(argv[0], getenv("MKD_THEME_BINARY")))
 		return fixture(argc, argv);
 	argv0 = "theme-test";
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -630,7 +630,7 @@ main(int argc, char **argv)
 		return theme_run(test_root, argv[3], argc - 4, argv + 4);
 	}
 	CHECK(realpath(argv[0], binary));
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-theme");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-theme");
 	test_root = tmp;
 	data_dir = pathf("%s/data", tmp);
 	home = pathf("%s/home", tmp);
@@ -657,61 +657,61 @@ main(int argc, char **argv)
 	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp);
 	unsetenv("XDG_DATA_HOME");
 	unsetenv("XDG_CONFIG_HOME");
-	unsetenv("MAK4_CONFIG_DIR");
-	unsetenv("MAK4_THEME");
-	unsetenv("MAK4_ICON_THEME");
+	unsetenv("MKD_CONFIG_DIR");
+	unsetenv("MKD_THEME");
+	unsetenv("MKD_ICON_THEME");
 	unsetenv("THEME");
-	CHECK(!setenv("MAK4_THEME_TRACE", trace, 1) &&
-	      !setenv("MAK4_THEME_FSTATE", fstate, 1) &&
-	      !setenv("MAK4_THEME_LAST_STAGE", last_stage, 1) &&
-	      !setenv("MAK4_THEME_BINARY", binary, 1) &&
-	      !setenv("MAK4_ROOT", tmp, 1) &&
-	      !setenv("MAK4_DATA_DIR", data_dir, 1) &&
+	CHECK(!setenv("MKD_THEME_TRACE", trace, 1) &&
+	      !setenv("MKD_THEME_FSTATE", fstate, 1) &&
+	      !setenv("MKD_THEME_LAST_STAGE", last_stage, 1) &&
+	      !setenv("MKD_THEME_BINARY", binary, 1) &&
+	      !setenv("MKD_ROOT", tmp, 1) &&
+	      !setenv("MKD_DATA_DIR", data_dir, 1) &&
 	      !setenv("HOME", home, 1) && !setenv("PATH", path, 1));
 	free(path);
 
 	/* DRY_RUN=1: prepares, deduplicates shared bitmaps via forget,
-	 * runs check-size, skips apply/mak4-root, cleans up stage dir. */
+	 * runs check-size, skips apply/mkd-root, cleans up stage dir. */
 	CHECK(setenv("DRY_RUN", "1", 1) == 0);
 	CHECK(theme_run(test_root, "apply", 0, NULL) == 0);
 	TEST_EXPECT_TRACE(trace, "\tprepare\t");
 	TEST_EXPECT_TRACE(trace, "\tforget\t");
 	TEST_EXPECT_TRACE(trace, "\tcheck-size\t");
 	TEST_REJECT_TRACE(trace, "\tapply\t");
-	TEST_REJECT_TRACE(trace, "mak4-root");
+	TEST_REJECT_TRACE(trace, "mkd-root");
 	check_stage_cleaned(last_stage, tmp, data_dir);
 	unsetenv("DRY_RUN");
 
 	/* Real backup-free apply: prepares, deduplicates via forget, applies
-	 * via mak4-root, cleans up stage dir, leaves zero backups/. */
+	 * via mkd-root, cleans up stage dir, leaves zero backups/. */
 	test_write_text(trace, "");
 	CHECK(theme_run(test_root, "apply", 0, NULL) == 0);
 	TEST_EXPECT_TRACE(trace, "\tprepare\t");
 	TEST_EXPECT_TRACE(trace, "\tforget\t");
-	TEST_EXPECT_TRACE(trace, "mak4-root\t");
+	TEST_EXPECT_TRACE(trace, "mkd-root\t");
 	TEST_EXPECT_TRACE(trace, "\tapply\t");
 	TEST_REJECT_TRACE(trace, "\texpand\t");
 	TEST_REJECT_TRACE(trace, "\tupdate-cached\t");
 	check_stage_cleaned(last_stage, tmp, data_dir);
 
-	/* verify, status, and list query live status without mak4-root. */
+	/* verify, status, and list query live status without mkd-root. */
 	test_write_text(trace, "");
 	CHECK(theme_run(test_root, "verify", 0, NULL) == 0);
 	TEST_EXPECT_TRACE(trace, "\tstatus\t");
 	TEST_REJECT_TRACE(trace, "\tverify-size\t");
-	TEST_REJECT_TRACE(trace, "mak4-root");
+	TEST_REJECT_TRACE(trace, "mkd-root");
 	test_write_text(trace, "");
 	CHECK(theme_run(test_root, "status", 0, NULL) == 0);
 	TEST_EXPECT_TRACE(trace, "\tstatus\t");
-	TEST_REJECT_TRACE(trace, "mak4-root");
+	TEST_REJECT_TRACE(trace, "mkd-root");
 	CHECK(theme_run(test_root, "list", 1, (char *[]){ "type:test" }) == 0);
 
-	/* Filtered restore uses reset-list + reset-delete via mak4-root. */
+	/* Filtered restore uses reset-list + reset-delete via mkd-root. */
 	test_write_text(trace, "");
 	CHECK(theme_run(test_root, "restore", 1, (char *[]){ "type:test" }) ==
 	      0);
 	TEST_EXPECT_TRACE(trace, "foldericon-core\treset-list\ttype:test");
-	TEST_EXPECT_TRACE(trace, "mak4-root\t");
+	TEST_EXPECT_TRACE(trace, "mkd-root\t");
 	TEST_EXPECT_TRACE(trace, "foldericon-core\treset-delete\t");
 	TEST_REJECT_TRACE(trace, "reset-themed");
 	CHECK(theme_run(test_root, "status", 1, (char *[]){ "type:test" }) !=
@@ -735,26 +735,26 @@ main(int argc, char **argv)
 	check_stage_cleaned(last_stage, tmp, data_dir);
 	CHECK(theme_run(test_root, "status", 0, NULL) == 0);
 
-	/* Full restore (no filters) calls reset-themed via mak4-root. */
+	/* Full restore (no filters) calls reset-themed via mkd-root. */
 	test_write_text(trace, "");
 	CHECK(theme_run(test_root, "restore", 0, NULL) == 0);
-	TEST_EXPECT_TRACE(trace, "mak4-root\t");
+	TEST_EXPECT_TRACE(trace, "mkd-root\t");
 	TEST_EXPECT_TRACE(trace, "foldericon-core\treset-themed");
 	TEST_REJECT_TRACE(trace, "reset-list");
 	TEST_REJECT_TRACE(trace, "reset-delete");
 	CHECK(theme_run(test_root, "status", 0, NULL) != 0);
 	CHECK(theme_run(test_root, "verify", 0, NULL) != 0);
 
-	/* theme_active() real xattr checks against MAK4_ICON_STORE. */
+	/* theme_active() real xattr checks against MKD_ICON_STORE. */
 	test_theme_active(tmp);
 
 	/* Real foldericon-core reset-delete and atomic apply guarantees. */
 	test_icon_cache_real(tmp, binary);
 
-	/* mak4_resolve_icon_table() config/icons.tsv + per-theme lookup. */
+	/* mkd_resolve_icon_table() config/icons.tsv + per-theme lookup. */
 	test_icon_table_resolution(tmp);
 
-	/* Dynamic place host auto + ~/.config/mak4/icons.tsv user overlay. */
+	/* Dynamic place host auto + ~/.config/makde/icons.tsv user overlay. */
 	{
 		char *host_tbl = pathf("%s/host.tsv", tmp);
 		char *lap =
@@ -765,7 +765,7 @@ main(int argc, char **argv)
 		mkdir_p(lap);
 		mkdir_p(desk);
 		test_write_text(host_tbl, "place\thost\tauto\tthis-Mac\n");
-		test_write_textf(home, ".config/mak4/icons.tsv",
+		test_write_textf(home, ".config/makde/icons.tsv",
 		                 "place\t/\tplaces/red\troot-overlay\n");
 		CHECK(setenv("THEME", host_tbl, 1) == 0);
 		test_write_text(trace, "");
@@ -779,9 +779,9 @@ main(int argc, char **argv)
 		      strstr(tr, "\t/\n"));
 		free(tr);
 
-		/* XDG_CONFIG_HOME/mak4/icons.tsv overrides HOME/.config/mak4.
+		/* XDG_CONFIG_HOME/makde/icons.tsv overrides HOME/.config/mkd.
 		 */
-		test_write_textf(xdg_cfg, "mak4/icons.tsv",
+		test_write_textf(xdg_cfg, "makde/icons.tsv",
 		                 "place\tfolder\tplaces/blue\txdg-overlay\n");
 		CHECK(setenv("XDG_CONFIG_HOME", xdg_cfg, 1) == 0);
 		test_write_text(trace, "");
@@ -798,7 +798,7 @@ main(int argc, char **argv)
 		free(desk);
 	}
 
-	unsetenv("MAK4_THEME_TRACE");
+	unsetenv("MKD_THEME_TRACE");
 	remove_tree(tmp);
 	free(data_dir);
 	free(home);

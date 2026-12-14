@@ -36,7 +36,7 @@ h_th(id s, SEL c)
 }
 
 int
-mak4_work_area_notifications(double top)
+mkd_work_area_notifications(double top)
 {
 	const uint32_t *tx;
 	unsigned long nb;
@@ -46,14 +46,14 @@ mak4_work_area_notifications(double top)
 			(const struct mach_header_64 *)_dyld_get_image_header(
 				0),
 			"__TEXT", "__text", &nb);
-		if (!(ix = tx ? mak4_notification_padding(tx, nb / 4) : 0))
+		if (!(ix = tx ? mkd_notification_padding(tx, nb / 4) : 0))
 			return 1;
 		rrev = tx + ix;
 		rth = rrev - 5;
-		mrev = mak4_appkit_method(objc_getClass("NSScreen"),
+		mrev = mkd_appkit_method(objc_getClass("NSScreen"),
 		                          "_revealedMenuBarHeight", "d16@0:8",
 		                          0);
-		mth = mak4_appkit_method(
+		mth = mkd_appkit_method(
 			object_getClass(MC("NSStatusBar", "systemStatusBar")),
 			"thickness", "d16@0:8", 0);
 		if (!mrev || !mth)
@@ -62,13 +62,13 @@ mak4_work_area_notifications(double top)
 		oth = method_setImplementation(mth, (IMP)h_th);
 	}
 	ntop = top > 0 ? top : 0;
-	MV2(mak4_nc(), "postNotificationName:object:", id,
+	MV2(mkd_nc(), "postNotificationName:object:", id,
 	    NSApplicationDidChangeScreenParametersNotification, id, NSApp);
 	return 1;
 }
 
 void
-mak4_work_area_notifications_restore(void)
+mkd_work_area_notifications_restore(void)
 {
 	if (!orev)
 		return;
@@ -77,6 +77,6 @@ mak4_work_area_notifications_restore(void)
 	orev = oth = NULL;
 	rrev = rth = NULL;
 	ntop = 0;
-	MV2(mak4_nc(), "postNotificationName:object:", id,
+	MV2(mkd_nc(), "postNotificationName:object:", id,
 	    NSApplicationDidChangeScreenParametersNotification, id, NSApp);
 }

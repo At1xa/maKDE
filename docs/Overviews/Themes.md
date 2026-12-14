@@ -2,12 +2,12 @@ Plasma themes, icon themes, folder artwork and panel configuration.
 
 ## Description
 
-**mak4** uses Oxygen as the default theme and can switch to any KDE Plasma
+**mkd** uses Oxygen as the default theme and can switch to any KDE Plasma
 theme, icon theme or colour scheme without recompiling.
 The repository carries no generated assets: on first run with no theme assets,
-**mak4** installs `oxygen` into `~/.local/share/mak4/`.
-Theme switching exports SVG and colour assets into `~/.local/share/mak4/assets/`,
-updates colour arrays in `~/.config/mak4/panel.json`,
+**mkd** installs `oxygen` into `~/.local/share/makde/`.
+Theme switching exports SVG and colour assets into `~/.local/share/makde/assets/`,
+updates colour arrays in `~/.config/makde/panel.json`,
 preserves non-colour settings and reloads active modules.
 Offline tests render their rasters into `build/assets/` instead.
 
@@ -17,12 +17,12 @@ Switch to an installed Plasma theme or fetch one from KDE sources
 (`invent.kde.org` and the KDE Store):
 
 ```sh
-mak4 -t --list
-mak4 -t breeze
-mak4 -t -s
+mkd -t --list
+mkd -t breeze
+mkd -t -s
 ```
 
-When a requested name is missing locally, **mak4 -t** installs an exact or
+When a requested name is missing locally, **mkd -t** installs an exact or
 unique remote match automatically.
 Ambiguous queries print close matches instead of guessing.
 Pass **--accent** *COLOR* to override the colour accent or **--decoration** *DECO*
@@ -34,14 +34,14 @@ re-export.
 
 Application and folder icons are toggled separately from the panel and persist
 across restarts.
-**mak4 -t --icons 0** clears the themed IconServices entries so macOS
+**mkd -t --icons 0** clears the themed IconServices entries so macOS
 regenerates its stock icons; no copies of the original icons are kept.
 
 ```sh
-mak4 -t --icons 1
-mak4 -t --icons -s
-mak4 -t --icons 1 Finder
-mak4 -t --icons 0
+mkd -t --icons 1
+mkd -t --icons -s
+mkd -t --icons 1 Finder
+mkd -t --icons 0
 ```
 
 `config/icons.tsv` maps macOS targets to KDE/freedesktop icon names using four
@@ -59,23 +59,23 @@ Lines starting with `#` are comments.
   or `apps/konqueror`, or `auto` for `place host`.
 
 To map extra apps or places without editing the shipped table, add rows to
-the optional user overlay at `~/.config/mak4/icons.tsv`.
+the optional user overlay at `~/.config/makde/icons.tsv`.
 
 ## Panel and Menu Bar Configuration
 
 Default JSON templates live in `config/panel.json` (the 48 pt full panel) and
-`config/menubar.json` (native menu-bar styling for **mak4 -m**).
-Runtime edits are saved to `~/.config/mak4/panel.json`.
+`config/menubar.json` (native menu-bar styling for **mkd -m**).
+Runtime edits are saved to `~/.config/makde/panel.json`.
 Adjust common settings from the CLI without editing JSON by hand:
 
 ```sh
-mak4 -p size 48
-mak4 -p opacity adaptive
-mak4 -p blur 15
-mak4 -p noise 5
-mak4 -p contrast 1
-mak4 -p floating 1
-mak4 -p location top
+mkd -p size 48
+mkd -p opacity adaptive
+mkd -p blur 15
+mkd -p noise 5
+mkd -p contrast 1
+mkd -p floating 1
+mkd -p location top
 ```
 
 Key fields in `config/panel.json`:
@@ -98,35 +98,35 @@ Key fields in `config/panel.json`:
 
 - `fontSize`: Menu and label size in points (default `14`).
 
-- `text`, `selectionText`, `background`, `selection`: Normalized RGB colour arrays updated by **mak4 -t**.
+- `text`, `selectionText`, `background`, `selection`: Normalized RGB colour arrays updated by **mkd -t**.
 
 - `fullscreenReveal`: Reveals the panel on fullscreen spaces (`true` or `false`).
 
 - `customViews`: Enables hosted custom status views (`true` or `false`).
 
-Override paths with `MAK4_THEME`, `MAK4_ICON_THEME`, `MAK4_COLOR_SCHEME`,
-`MAK4_CONFIG_DIR` or `MAK4_MENU_CONFIG`.
-See [Mak4](../Commands/Mak4.md) for the complete environment variable list.
+Override paths with `MKD_THEME`, `MKD_ICON_THEME`, `MKD_COLOR_SCHEME`,
+`MKD_CONFIG_DIR` or `MKD_MENU_CONFIG`.
+See [Mkd](../Commands/Mkd.md) for the complete environment variable list.
 
 ## Files
 
 - `config/panel.json`: Default full-panel configuration template.
 
-- `config/menubar.json`: Default **mak4 -m** menu-bar styling.
+- `config/menubar.json`: Default **mkd -m** menu-bar styling.
 
 - `config/icons.tsv`: Tab-separated macOS-to-KDE/freedesktop icon mapping table for places and apps.
 
-- `~/.config/mak4/icons.tsv`: Optional user icon mapping overlay loaded after the base table.
+- `~/.config/makde/icons.tsv`: Optional user icon mapping overlay loaded after the base table.
 
-- `~/.config/mak4/panel.json`: Active user panel settings.
+- `~/.config/makde/panel.json`: Active user panel settings.
 
-- `~/.local/share/mak4/`: Installed KDE themes, icon themes, colour schemes and exported `assets/`.
+- `~/.local/share/makde/`: Installed KDE themes, icon themes, colour schemes and exported `assets/`.
 
 - `build/assets/`: Rasters rendered for offline tests.
 
 ## See Also
 
-- [Mak4](../Commands/Mak4.md)
+- [Mkd](../Commands/Mkd.md)
 - [Getting Started](Getting-Started.md)
 - [Panel](Panel.md)
 - [Window Buttons](Window-Buttons.md)

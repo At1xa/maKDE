@@ -7,8 +7,8 @@ Validate and count published ordinary desktops.
 #include <stdint.h>
 #include "native-state.h"
 
-int mak4_dock_workspace_count(CFArrayRef displays, int32_t *count);
-int mak4_dock_workspace_read(int32_t *count);
+int mkd_dock_workspace_count(CFArrayRef displays, int32_t *count);
+int mkd_dock_workspace_read(int32_t *count);
 ```
 
 ## Description

@@ -1,13 +1,13 @@
-What mak4 retires from Apple's menu bar and what remains native.
+What mkd retires from Apple's menu bar and what remains native.
 
-When the panel runs, **mak4** stops Apple from producing native menu-bar outputs
+When the panel runs, **mkd** stops Apple from producing native menu-bar outputs
 and title windows while keeping WindowServer and Cocoa services running.
-Run **mak4 -v -p -s** or **make test-panel-retirement** to inspect live
+Run **mkd -v -p -s** or **make test-panel-retirement** to inspect live
 retirement state.
 
 The panel has one composed window for each menu Space.
 WindowServer composites those client windows through the general window and Space services.
-That connection gives mak4 no control of the native menu-bar producer.
+That connection gives mkd no control of the native menu-bar producer.
 
 To retire a part of the bar is to stop the native production, registration and recreation of that part.
 
@@ -15,9 +15,9 @@ To retire a part of the bar is to stop the native production, registration and r
 
 - Not retirement: A stopped WindowServer, ControlCenter or agent. Those processes also supply other system services.
 
-mak4 can keep `NSMenu` and `NSStatusItem` as the interfaces of an application.
-mak4 can keep the system providers of state and actions.
-mak4 must retire or redirect the bar windows, the registration, the publication and the recreation.
+mkd can keep `NSMenu` and `NSStatusItem` as the interfaces of an application.
+mkd can keep the system providers of state and actions.
+mkd must retire or redirect the bar windows, the registration, the publication and the recreation.
 
 State on the admitted builds:
 
@@ -67,7 +67,7 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   `src/menubar/menu-model.c` tracks `_nextMenu` during cancellation and keeps native keyboard handling while `NSText` has focus.
   Closing the Help menu posts `NSMenuDidEndTrackingNotification` and restores `NSApp.helpMenu`.
 
-- `src/panel/remote-view.c`: Reads the native AX menu bar of an app without a runtime through `MAK4AXMenuView`.
+- `src/panel/remote-view.c`: Reads the native AX menu bar of an app without a runtime through `MKDAXMenuView`.
   Starts AX actions.
 
 - `src/panel/panel-host.c`: Records the front app of each Space from Workspace, AX and window data.
@@ -107,12 +107,12 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 - `src/menubar/work-area.c`: Supplies only the configured top panel thickness to
   the matched notification-padding caller.
   `NSScreen.visibleFrame` stays unhooked.
-  `src/mak4.c` backs up and restores `_HIHideMenuBar` alongside WindowServer work-area state.
+  `src/mkd.c` backs up and restores `_HIHideMenuBar` alongside WindowServer work-area state.
 
 - `src/menubar/status.c`, `src/menubar/status-windows.c`: Adopts native item views and roots and leaves native placeholders and windows.
   Uses the original status windows for native event delivery and for the order of hosted items.
   Retires drawn status items, scene replicas (`AppKit.NSHostedViewSceneWindow`), and the native clock while suspending `ClockController` minute timers.
-  `mak4_status_agent_retire()` retires `MenuBarAgent` display windows while keeping scene providers active.
+  `mkd_status_agent_retire()` retires `MenuBarAgent` display windows while keeping scene providers active.
   Empty metrics and update replay run only during restore on **off**.
 
   Extends `BentoBackdrop` and normalizes `ModuleWindow` `shadowInsets.top` on bottom panels.

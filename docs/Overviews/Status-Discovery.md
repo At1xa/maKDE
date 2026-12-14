@@ -1,13 +1,13 @@
 Logical status-item identity and server-window ownership.
 
 macOS status items can live in a real WindowServer window or a synthetic AppKit
-scene window, so **mak4** tracks logical items separately from window IDs.
+scene window, so **mkd** tracks logical items separately from window IDs.
 Run **make test-status-lifecycle** to inspect retirement and restoration in
 an isolated process.
 
 Status discovery must distinguish logical items from server windows.
 On build `26B131`, local and scene items have different ownership paths.
-The own-process census runs while mak4 keeps native menu outputs retired.
+The own-process census runs while mkd keeps native menu outputs retired.
 
 A local item has a real server window owned by the app PID at layer 25.
 Its `_cgsItem` field has no registration object in this state.

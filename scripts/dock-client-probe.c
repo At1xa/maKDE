@@ -42,10 +42,10 @@ spring_compat(const char *delay_arg, const char *enabled_arg)
 	set = (int32_t (*)(float, unsigned char))dlsym(
 		RTLD_DEFAULT, "CoreDockSetSpringLoadingTime");
 	count = (uint32_t (*)(void))dlsym(RTLD_DEFAULT,
-	                                  "mak4_dock_float_count");
+	                                  "mkd_dock_float_count");
 	expected = strtof(delay_arg, NULL);
 	expected_enabled = atoi(enabled_arg) != 0;
-	if (!getenv("MAK4_DOCK_TEST_SERVICE") || !get || !enabled || !set ||
+	if (!getenv("MKD_DOCK_TEST_SERVICE") || !get || !enabled || !set ||
 	    !count)
 		return 2;
 	before = count();
@@ -84,8 +84,8 @@ set_compat_booleans(void)
 	get_dashboard = (unsigned char (*)(void))dlsym(
 		RTLD_DEFAULT, "CoreDockGetDashboardInDock");
 	redirected = (uint32_t (*)(void))dlsym(RTLD_DEFAULT,
-	                                       "mak4_dock_boolean_set_count");
-	if (!getenv("MAK4_DOCK_TEST_SERVICE") || !minimize || !dashboard ||
+	                                       "mkd_dock_boolean_set_count");
+	if (!getenv("MKD_DOCK_TEST_SERVICE") || !minimize || !dashboard ||
 	    !get_minimize || !get_dashboard || !redirected)
 		return 2;
 	before = redirected();
@@ -119,12 +119,12 @@ register_compat_client(void)
 	kern_return_t result, received;
 	_Alignas(8) unsigned char bytes[1024] = { 0 };
 	mach_msg_header_t *header = (mach_msg_header_t *)bytes;
-	struct mak4_dock_client_geometry geometry = { 0 };
+	struct mkd_dock_client_geometry geometry = { 0 };
 	int valid;
 	_Static_assert(sizeof(serial) == sizeof(psn), "native PSN");
 
 	send_fn = (kern_return_t (*)(mach_port_t, uint64_t))dlsym(
-		RTLD_DEFAULT, "mak4_dock_register_probe");
+		RTLD_DEFAULT, "mkd_dock_register_probe");
 	if (!send_fn || current_psn(&psn))
 		return 2;
 	memcpy(&serial, &psn, sizeof(serial));
@@ -143,7 +143,7 @@ register_compat_client(void)
 	                             0, sizeof(bytes), callback, 3000,
 	                             MACH_PORT_NULL);
 	valid = received == MACH_MSG_SUCCESS &&
-	        mak4_dock_client_geometry_decode(header, sizeof(bytes),
+	        mkd_dock_client_geometry_decode(header, sizeof(bytes),
 	                                         &geometry) != 0;
 	if (received == MACH_MSG_SUCCESS)
 		mach_msg_destroy(header);
@@ -202,12 +202,12 @@ main(int argc, char **argv)
 	}
 	if (argc == 2 && !strcmp(argv[1], "--get-compat-orientation")) {
 		int32_t (*get)(int32_t *, int32_t *);
-		struct mak4_dock_geometry native_geom;
+		struct mkd_dock_geometry native_geom;
 		int32_t orientation = -1, pinning = -1;
 
 		get = (int32_t (*)(int32_t *, int32_t *))dlsym(
 			RTLD_DEFAULT, "CoreDockGetOrientationAndPinning");
-		if (!get || !mak4_dock_geometry_read(&native_geom)) {
+		if (!get || !mkd_dock_geometry_read(&native_geom)) {
 			rc = 2;
 			goto out;
 		}
@@ -263,7 +263,7 @@ main(int argc, char **argv)
 		rc = 2;
 		goto out;
 	}
-	label = argc >= 3 ? STR(argv[2]) : STR("mak4-contract-probe");
+	label = argc >= 3 ? STR(argv[2]) : STR("mkd-contract-probe");
 	if (encoded && label) {
 		data = MSG2(id, MSG(id, CLS("NSData"), "alloc"),
 		            "initWithBase64EncodedString:options:", id, label,

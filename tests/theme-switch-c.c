@@ -98,11 +98,11 @@ run_switch_captured(const struct test_env *e, const char *extra_key,
 	if (!pid) {
 		static const char *const unset_vars[] = {
 			"XDG_DATA_HOME",   "XDG_CONFIG_HOME",
-			"MAK4_VENDOR_DIR", "MAK4_THEME_NO_RELOAD",
-			"MAK4_VERBOSE",    "MAK4_LOOK_AND_FEEL",
-			"MAK4_THEME",      "MAK4_COLOR_SCHEME",
-			"MAK4_ICON_THEME", "MAK4_KDE_STORE_URL",
-			"MAK4_NO_PROFILE",
+			"MKD_VENDOR_DIR", "MKD_THEME_NO_RELOAD",
+			"MKD_VERBOSE",    "MKD_LOOK_AND_FEEL",
+			"MKD_THEME",      "MKD_COLOR_SCHEME",
+			"MKD_ICON_THEME", "MKD_KDE_STORE_URL",
+			"MKD_NO_PROFILE",
 		};
 		size_t i;
 		int rc;
@@ -115,15 +115,15 @@ run_switch_captured(const struct test_env *e, const char *extra_key,
 		close(p_err[1]);
 		CHECK(setenv("HOME", e->home, 1) == 0);
 		CHECK(setenv("TMPDIR", e->tmpdir, 1) == 0);
-		CHECK(setenv("MAK4_TEST_NO_MACH", "1", 1) == 0);
+		CHECK(setenv("MKD_TEST_NO_MACH", "1", 1) == 0);
 		CHECK(setenv("PATH", e->path, 1) == 0);
-		CHECK(setenv("MAK4_DATA_DIR", e->data, 1) == 0);
-		CHECK(setenv("MAK4_CONFIG_DIR", e->cfg, 1) == 0);
+		CHECK(setenv("MKD_DATA_DIR", e->data, 1) == 0);
+		CHECK(setenv("MKD_CONFIG_DIR", e->cfg, 1) == 0);
 		for (i = 0; i < LEN(unset_vars); i++)
 			unsetenv(unset_vars[i]);
 		if (extra_key && extra_val)
 			CHECK(setenv(extra_key, extra_val, 1) == 0);
-		rc = mak4_theme_switch(e->root, e->self, e->cfg, argc, argv);
+		rc = mkd_theme_switch(e->root, e->self, e->cfg, argc, argv);
 		fflush(NULL);
 		_exit(rc);
 	}
@@ -374,7 +374,7 @@ env_init(struct test_env *e, const char *tmp, const char *tag,
 	e->calls_log = pathf("%s/%s/calls.log", tmp, tag);
 	e->curl_log = pathf("%s/%s/curl.log", tmp, tag);
 	e->reload_log = pathf("%s/%s/reload.log", tmp, tag);
-	e->self = copy_string("mak4");
+	e->self = copy_string("mkd");
 	e->path = pathf("%s:%s", e->bin,
 	                getenv("PATH") ? getenv("PATH") : "/usr/bin");
 	mkdir_p(e->data);
@@ -515,7 +515,7 @@ test_status_list_and_vendor(const char *tmp)
 	CHECK(!strstr(out, "--folder") && !strstr(out, "BACKUP_DIR") &&
 	      !strstr(out, "--search") && !*err);
 
-	/* Default status matches explicit -s; verbose matches MAK4_VERBOSE */
+	/* Default status matches explicit -s; verbose matches MKD_VERBOSE */
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, NULL) == 0);
 	CHECK(run_sw(&e, NULL, NULL, &out2, &err2, "-s", NULL) == 0);
 	CHECK(!strcmp(out, out2) && strstr(out, "(not installed)") &&
@@ -526,7 +526,7 @@ test_status_list_and_vendor(const char *tmp)
 	CHECK(has_all(out, "  panel: ", "(missing)",
 	              "Panel config: ", "  selectionText: ", NULL));
 	CHECK(!strstr(out, "(bundled)"));
-	CHECK(run_sw(&e, "MAK4_VERBOSE", "1", &out2, &err2, NULL) == 0);
+	CHECK(run_sw(&e, "MKD_VERBOSE", "1", &out2, &err2, NULL) == 0);
 	CHECK(!strcmp(out2, out));
 
 	/* Custom themes discovered across KDE search directories */
@@ -579,10 +579,10 @@ test_status_list_and_vendor(const char *tmp)
 	CHECK(strstr(out, "Loading theme oxygen from ") != NULL &&
 	      !strstr(out, "[1/5]") && file_eq(e.calls_log, ""));
 
-	/* Default config dir falls back to ~/.config/mak4 when unset. */
+	/* Default config dir falls back to ~/.config/makde when unset. */
 	{
 		pid_t pid;
-		char *cfg_pj = pathf("%s/.config/mak4/panel.json", e.home);
+		char *cfg_pj = pathf("%s/.config/makde/panel.json", e.home);
 
 		fflush(NULL);
 		pid = fork();
@@ -594,15 +594,15 @@ test_status_list_and_vendor(const char *tmp)
 				dup2(fd, STDERR_FILENO);
 				close(fd);
 			}
-			unsetenv("MAK4_CONFIG_DIR");
+			unsetenv("MKD_CONFIG_DIR");
 			unsetenv("XDG_CONFIG_HOME");
-			unsetenv("MAK4_MENU_CONFIG");
-			unsetenv("MAK4_VENDOR_DIR");
+			unsetenv("MKD_MENU_CONFIG");
+			unsetenv("MKD_VENDOR_DIR");
 			CHECK(setenv("HOME", e.home, 1) == 0);
-			CHECK(setenv("MAK4_DATA_DIR", e.data, 1) == 0);
+			CHECK(setenv("MKD_DATA_DIR", e.data, 1) == 0);
 			CHECK(setenv("TMPDIR", e.tmpdir, 1) == 0);
 			CHECK(setenv("PATH", e.path, 1) == 0);
-			_exit(mak4_theme_switch(
+			_exit(mkd_theme_switch(
 				e.root, e.self, NULL, 2,
 				(char *[]){ "oxygen", "--no-reload" }));
 		}
@@ -701,7 +701,7 @@ test_export_cache_and_reload(const char *tmp)
 
 	env_init(&e, tmp, "e", 1);
 	free(e.self);
-	e.self = pathf("%s/e/fake-mak4", tmp);
+	e.self = pathf("%s/e/fake-mkd", tmp);
 	kde = pathf("%s/kde", e.data);
 	test_write_textf(
 		e.cfg, "panel.json",
@@ -779,15 +779,15 @@ test_export_cache_and_reload(const char *tmp)
 	CHECK(file_has(e.calls_log, NULL, "panel-export", NULL));
 
 	/* Selective reload: nothing active -> skip; active -> reload only it
-	 * with MAK4_NO_PROFILE=1 so saved module profile is never mutated. */
+	 * with MKD_NO_PROFILE=1 so saved module profile is never mutated. */
 	body = pathf("#!/usr/bin/env luajit\n"
-	             "if os.getenv('MAK4_NO_PROFILE') ~= '1' then\n"
+	             "if os.getenv('MKD_NO_PROFILE') ~= '1' then\n"
 	             "  io.stderr:write('MISSING_NO_PROFILE\\n')\n"
 	             "  os.exit(98)\n"
 	             "end\n"
 	             "local f = assert(io.open('%s', 'ab'))\n"
 	             "f:write(table.concat(arg, ' ') .. '\\n')\nf:close()\n"
-	             "if os.getenv('MAK4_FAIL_RELOAD_ON') == '1' and "
+	             "if os.getenv('MKD_FAIL_RELOAD_ON') == '1' and "
 	             "arg[#arg] == '1' then\n"
 	             "  io.stderr:write('FAIL_PHASE_1\\n')\n"
 	             "  os.exit(1)\n"
@@ -795,7 +795,7 @@ test_export_cache_and_reload(const char *tmp)
 	             e.reload_log);
 	test_write_exec(e.self, body);
 	free(body);
-	tmp_state = pathf("%s/mak4", e.tmpdir);
+	tmp_state = pathf("%s/makde", e.tmpdir);
 	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "", NULL, NULL);
 	check_reload(&e, tmp_state, NULL, NULL, &out, &err,
 	             "-p 0\n-d background 0\n-p 1\n-d background 1\n", NULL,
@@ -814,13 +814,13 @@ test_export_cache_and_reload(const char *tmp)
 	             NULL, "panel/restore.pending", "on/menu-bar", NULL);
 	test_write_textf(e.cfg, "modules",
 	                 "menu-bar\ndock/background\nwindow-buttons\n");
-	check_reload(&e, tmp_state, "MAK4_FAIL_RELOAD_ON", "1", &out, &err,
+	check_reload(&e, tmp_state, "MKD_FAIL_RELOAD_ON", "1", &out, &err,
 	             "-m 0\n-d background 0\n-b 0\n-m 1\n",
 	             "reload -m 1 failed", "on/menu-bar", "on/dock-background",
 	             "on/window-buttons", NULL);
 	CHECK(file_has(e.cfg, "modules",
 	               "menu-bar\ndock/background\nwindow-buttons\n", NULL) &&
-	      getenv("MAK4_NO_PROFILE") == NULL);
+	      getenv("MKD_NO_PROFILE") == NULL);
 
 	/* Multi-word unquoted name, metadata.desktop, R,G,B,A, icon fallback
 	 */
@@ -1103,9 +1103,9 @@ test_kde_store_install(const char *tmp)
 	CHECK(jnum(pj, "thickness") == 44);
 	jfree(pj);
 
-	/* Single unambiguous non-exact match + MAK4_KDE_STORE_URL override */
+	/* Single unambiguous non-exact match + MKD_KDE_STORE_URL override */
 	test_write_text(e.curl_log, "");
-	CHECK(run_sw(&e, "MAK4_KDE_STORE_URL",
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL",
 	             "https://store.example.test/ocs/v1/content/data", &out,
 	             &err, "darker", "--no-reload", NULL) == 0);
 	CHECK(has_all(out, "Downloading Nordic-Darker from KDE Store...",
@@ -1132,7 +1132,7 @@ main(void)
 {
 	char tmp[PATH_MAX];
 
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-theme-c-test");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-theme-c-test");
 	test_accent_and_tarballs();
 	test_status_list_and_vendor(tmp);
 	test_export_cache_and_reload(tmp);

@@ -40,7 +40,7 @@ main(int argc, char **argv)
 		struct mach_header_64 header;
 		struct { struct dylib_command cmd; char path[80]; } dylib;
 	} fat_image = {0};
-	char path[] = "/tmp/mak4-notification-owner-XXXXXX", fat_path[] = "/tmp/mak4-client-owner-XXXXXX";
+	char path[] = "/tmp/mkd-notification-owner-XXXXXX", fat_path[] = "/tmp/mkd-client-owner-XXXXXX";
 
 	image.header.magic = MH_MAGIC_64; image.header.cputype = CPU_TYPE_ARM64;
 	image.header.filetype = MH_EXECUTE; image.header.ncmds = 1;
@@ -53,9 +53,9 @@ main(int argc, char **argv)
 	strcpy(image.selector, "_revealedMenuBarHeight");
 	memcpy(image.code, sequence, sizeof(sequence));
 	write_tmp(path, &image, sizeof(image));
-	CHECK(mak4_notification_owner_image(path) && mak4_notification_owner_image(path) &&
-	    !mak4_notification_owner_image(argv[0]) && !unlink(path) && !mak4_notification_owner_image(path));
-	if (argc == 2) CHECK(mak4_notification_owner_image(argv[1]));
+	CHECK(mkd_notification_owner_image(path) && mkd_notification_owner_image(path) &&
+	    !mkd_notification_owner_image(argv[0]) && !unlink(path) && !mkd_notification_owner_image(path));
+	if (argc == 2) CHECK(mkd_notification_owner_image(argv[1]));
 
 	fat_image.fat.magic = FAT_CIGAM; fat_image.fat.nfat_arch = OSSwapHostToBigInt32(1);
 	fat_image.arch.cputype = OSSwapHostToBigInt32(CPU_TYPE_ARM64);
@@ -68,7 +68,7 @@ main(int argc, char **argv)
 	fat_image.dylib.cmd.dylib.name.offset = sizeof(fat_image.dylib.cmd);
 	strcpy(fat_image.dylib.path, "/System/Library/PrivateFrameworks/MenuBarClient.framework/MenuBarClient");
 	write_tmp(fat_path, &fat_image, sizeof(fat_image));
-	CHECK(!mak4_notification_owner_image(fat_path) && mak4_status_client_image(fat_path) && !unlink(fat_path));
+	CHECK(!mkd_notification_owner_image(fat_path) && mkd_status_client_image(fat_path) && !unlink(fat_path));
 	puts("PASS: executable padding contract admission and cached image identity");
 	return 0;
 }

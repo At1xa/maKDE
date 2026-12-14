@@ -17,23 +17,23 @@
 #include "host-state.h"
 
 void
-mak4_host_record_coverage(struct mak4_coverage_pass *pass, uint64_t space,
+mkd_host_record_coverage(struct mkd_coverage_pass *pass, uint64_t space,
                           CGRect region, const void *list, int covered)
 {
 	if (pass->count < sizeof(pass->results) / sizeof(*pass->results))
 		pass->results[pass->count++] =
-			(struct mak4_coverage_result){ space, region, list,
+			(struct mkd_coverage_result){ space, region, list,
 			                               covered };
 }
 
-const struct mak4_coverage_result *
-mak4_host_find_coverage(const struct mak4_coverage_pass *pass, uint64_t space,
+const struct mkd_coverage_result *
+mkd_host_find_coverage(const struct mkd_coverage_pass *pass, uint64_t space,
                         CGRect region, const void *list)
 {
 	size_t i;
 
 	for (i = 0; i < pass->count; i++) {
-		const struct mak4_coverage_result *result = &pass->results[i];
+		const struct mkd_coverage_result *result = &pass->results[i];
 
 		if (result->space == space && result->list == list &&
 		    CGRectEqualToRect(result->region, region))
@@ -43,7 +43,7 @@ mak4_host_find_coverage(const struct mak4_coverage_pass *pass, uint64_t space,
 }
 
 static ssize_t
-menu_index(const struct mak4_host_state *s, pid_t pid)
+menu_index(const struct mkd_host_state *s, pid_t pid)
 {
 	size_t i;
 
@@ -54,7 +54,7 @@ menu_index(const struct mak4_host_state *s, pid_t pid)
 }
 
 static ssize_t
-status_index(const struct mak4_host_state *s, pid_t pid)
+status_index(const struct mkd_host_state *s, pid_t pid)
 {
 	size_t i;
 
@@ -78,23 +78,23 @@ grow_array(void *items, size_t *capacity, size_t size)
 }
 
 void
-mak4_host_state_clear(struct mak4_host_state *s)
+mkd_host_state_clear(struct mkd_host_state *s)
 {
 	if (!s)
 		return;
 	free(s->menus);
 	free(s->statuses);
-	*s = (struct mak4_host_state){ 0 };
+	*s = (struct mkd_host_state){ 0 };
 }
 
 int
-mak4_host_menu_end_has(const struct mak4_host_state *s, pid_t pid)
+mkd_host_menu_end_has(const struct mkd_host_state *s, pid_t pid)
 {
 	return menu_index(s, pid) >= 0;
 }
 
 int
-mak4_host_menu_end_get(const struct mak4_host_state *s, pid_t pid, double *end)
+mkd_host_menu_end_get(const struct mkd_host_state *s, pid_t pid, double *end)
 {
 	ssize_t i = menu_index(s, pid);
 
@@ -106,9 +106,9 @@ mak4_host_menu_end_get(const struct mak4_host_state *s, pid_t pid, double *end)
 }
 
 int
-mak4_host_menu_end_set(struct mak4_host_state *s, pid_t pid, double end)
+mkd_host_menu_end_set(struct mkd_host_state *s, pid_t pid, double end)
 {
-	struct mak4_host_menu_end *menus;
+	struct mkd_host_menu_end *menus;
 	ssize_t i = menu_index(s, pid);
 
 	if (!s)
@@ -125,12 +125,12 @@ mak4_host_menu_end_set(struct mak4_host_state *s, pid_t pid, double end)
 			return 0;
 		s->menus = menus;
 	}
-	s->menus[s->menu_count++] = (struct mak4_host_menu_end){ pid, end };
+	s->menus[s->menu_count++] = (struct mkd_host_menu_end){ pid, end };
 	return 1;
 }
 
 int
-mak4_host_menu_end_erase(struct mak4_host_state *s, pid_t pid)
+mkd_host_menu_end_erase(struct mkd_host_state *s, pid_t pid)
 {
 	ssize_t i = menu_index(s, pid);
 
@@ -143,15 +143,15 @@ mak4_host_menu_end_erase(struct mak4_host_state *s, pid_t pid)
 }
 
 int
-mak4_host_status_has(const struct mak4_host_state *s, pid_t pid)
+mkd_host_status_has(const struct mkd_host_state *s, pid_t pid)
 {
 	return status_index(s, pid) >= 0;
 }
 
 void
-mak4_host_status_register(struct mak4_host_state *s, pid_t pid)
+mkd_host_status_register(struct mkd_host_state *s, pid_t pid)
 {
-	struct mak4_host_status_entry *entries;
+	struct mkd_host_status_entry *entries;
 	ssize_t i = status_index(s, pid);
 
 	if (!s)
@@ -168,11 +168,11 @@ mak4_host_status_register(struct mak4_host_state *s, pid_t pid)
 		s->statuses = entries;
 	}
 	s->statuses[s->status_count++] =
-		(struct mak4_host_status_entry){ .pid = pid };
+		(struct mkd_host_status_entry){ .pid = pid };
 }
 
 void
-mak4_host_status_remove(struct mak4_host_state *s, pid_t pid)
+mkd_host_status_remove(struct mkd_host_state *s, pid_t pid)
 {
 	ssize_t i = status_index(s, pid);
 
@@ -184,7 +184,7 @@ mak4_host_status_remove(struct mak4_host_state *s, pid_t pid)
 }
 
 void
-mak4_host_status_invalidate(struct mak4_host_state *s, pid_t pid)
+mkd_host_status_invalidate(struct mkd_host_state *s, pid_t pid)
 {
 	ssize_t i = status_index(s, pid);
 
@@ -193,11 +193,11 @@ mak4_host_status_invalidate(struct mak4_host_state *s, pid_t pid)
 }
 
 int
-mak4_host_status_message(const struct mak4_host_status_entry *entry,
-                         struct mak4_status_layout layout, char *msg,
+mkd_host_status_message(const struct mkd_host_status_entry *entry,
+                         struct mkd_status_layout layout, char *msg,
                          size_t cap)
 {
-	const struct mak4_status_layout *sent = &entry->sent;
+	const struct mkd_status_layout *sent = &entry->sent;
 	int n;
 
 	if (entry->valid && sent->parent == layout.parent &&
@@ -212,8 +212,8 @@ mak4_host_status_message(const struct mak4_host_status_entry *entry,
 }
 
 void
-mak4_host_status_mark_sent(struct mak4_host_state *s, size_t index, pid_t pid,
-                           struct mak4_status_layout layout)
+mkd_host_status_mark_sent(struct mkd_host_state *s, size_t index, pid_t pid,
+                           struct mkd_status_layout layout)
 {
 	/* Delivery can reenter the host and change the owner list. */
 	if (index >= s->status_count || s->statuses[index].pid != pid)
@@ -223,17 +223,17 @@ mak4_host_status_mark_sent(struct mak4_host_state *s, size_t index, pid_t pid,
 }
 
 void
-mak4_host_status_state_dir_for(const char *name, char *out, size_t cap)
+mkd_host_status_state_dir_for(const char *name, char *out, size_t cap)
 {
 	char tmp[PATH_MAX];
 	if (out && cap)
-		snprintf(out, cap, "%s/mak4/%s", mak4_tmpdir(tmp, sizeof(tmp)),
+		snprintf(out, cap, "%s/makde/%s", mkd_tmpdir(tmp, sizeof(tmp)),
 		         (name && *name) ? name : "panel");
 }
 int
-mak4_host_disposable_owner(pid_t pid)
+mkd_host_disposable_owner(pid_t pid)
 {
-	static const char needle[] = "\0MAK4_PANEL_CHANNEL=";
+	static const char needle[] = "\0MKD_PANEL_CHANNEL=";
 	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid }, found = 0;
 	size_t size = 0, i;
 	char *args;
@@ -252,12 +252,12 @@ mak4_host_disposable_owner(pid_t pid)
 	return found;
 }
 void
-mak4_host_poses(const struct mak4_docking *docking,
-                const struct mak4_space_target *targets, size_t count,
-                struct mak4_panel_motion motion, double now, int floating,
+mkd_host_poses(const struct mkd_docking *docking,
+                const struct mkd_space_target *targets, size_t count,
+                struct mkd_panel_motion motion, double now, int floating,
                 double *out)
 {
-	double val = mak4_panel_motion_value(motion, now);
+	double val = mkd_panel_motion_value(motion, now);
 	size_t i;
 
 	for (i = 0; i < count; i++) {
@@ -266,9 +266,9 @@ mak4_host_poses(const struct mak4_docking *docking,
 			out[i] = 0.0;
 			continue;
 		}
-		mak4_space_key(&targets[i], key);
-		out[i] = mak4_docking_current(docking, key) ? val :
-		         mak4_docking_saved(docking, key)   ? 0.0 :
+		mkd_space_key(&targets[i], key);
+		out[i] = mkd_docking_current(docking, key) ? val :
+		         mkd_docking_saved(docking, key)   ? 0.0 :
 		                                              1.0;
 	}
 }

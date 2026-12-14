@@ -53,13 +53,13 @@ struct insets {
 
 /* Frame pieces of one artwork directory and edge, shared by reference. */
 struct task_artwork {
-	struct mak4_frame_assets *assets[ARTWORK_PIECES];
+	struct mkd_frame_assets *assets[ARTWORK_PIECES];
 	char *dir, names[ARTWORK_PIECES][PIECE_NAME_MAX];
 	int piece_for_slot[2 * ARTWORK_PIECES], open_failed[ARTWORK_PIECES],
 		has_margins[2], top;
 	size_t count;
 	struct insets margins[2];
-	struct mak4_raster_cache rasters;
+	struct mkd_raster_cache rasters;
 	struct task_artwork *next;
 	unsigned refs;
 };
@@ -115,7 +115,7 @@ struct task_applet {
 	id model, buttons, subscription, ordered_buttons, assets_dir,
 		colors_file, items, active_pid, finder_icon, finder_icon_dir;
 	struct task_artwork *artwork;
-	mak4_wbox weak;
+	mkd_wbox weak;
 	uint64_t artwork_revision;
 	size_t task_count;
 	int has_launcher, top;
@@ -162,13 +162,13 @@ static size_t icon_cache_count, icon_cache_bytes;
 static inline struct task_button *
 button_data(id button)
 {
-	return mak4_class_data(button, task_button_offset);
+	return mkd_class_data(button, task_button_offset);
 }
 
 static inline struct task_applet *
 applet_data(id applet)
 {
-	return mak4_class_data(applet, task_applet_offset);
+	return mkd_class_data(applet, task_applet_offset);
 }
 
 static void
@@ -230,7 +230,7 @@ frame_width(double height, struct insets m)
 static int
 is_finder(id item)
 {
-	return mak4_eq(mak4_get(item, "bundleIdentifier"),
+	return mkd_eq(mkd_get(item, "bundleIdentifier"),
 	               (id)CFSTR("com.apple.finder"));
 }
 
@@ -238,9 +238,9 @@ static int
 is_item_active(const struct task_applet *s, id item)
 {
 	if (!s->active_pid)
-		return mak4_flag(mak4_get(item, "active"));
+		return mkd_flag(mkd_get(item, "active"));
 	return MSG(int, s->active_pid, "intValue") > 0 &&
-	       mak4_has(mak4_get(item, "pids"), s->active_pid);
+	       mkd_has(mkd_get(item, "pids"), s->active_pid);
 }
 
 static void
@@ -277,7 +277,7 @@ drop_rendered(struct task_button *b, int badge)
 	b->badge_rendered = 0;
 	if (badge) {
 		badge_clear(&b->badge);
-		mak4_assign(&b->badge_drawn_text, 0);
+		mkd_assign(&b->badge_drawn_text, 0);
 	}
 }
 
@@ -438,10 +438,10 @@ artwork_close(struct task_artwork *a)
 		p = &(*p)->next;
 	if (*p == a)
 		*p = a->next;
-	mak4_raster_clear(&a->rasters);
+	mkd_raster_clear(&a->rasters);
 	for (i = 0; i < a->count; i++)
 		if (a->assets[i])
-			mak4_frame_assets_close(a->assets[i]);
+			mkd_frame_assets_close(a->assets[i]);
 	free(a->dir);
 	free(a);
 }
@@ -452,12 +452,12 @@ artwork_image(struct task_artwork *a, int top, unsigned state, int hover,
 {
 	static const char *const edges[4] = { "top", "bottom", "left",
 	                                      "right" };
-	static const unsigned borders[4] = { MAK4_BORDER_TOP,
-	                                     MAK4_BORDER_BOTTOM,
-	                                     MAK4_BORDER_LEFT,
-	                                     MAK4_BORDER_RIGHT };
+	static const unsigned borders[4] = { MKD_BORDER_TOP,
+	                                     MKD_BORDER_BOTTOM,
+	                                     MKD_BORDER_LEFT,
+	                                     MKD_BORDER_RIGHT };
 	int piece, i;
-	struct mak4_raster_key key;
+	struct mkd_raster_key key;
 	CGImageRef img;
 	char name[160], err[256];
 	const char *prefix;
@@ -466,14 +466,14 @@ artwork_image(struct task_artwork *a, int top, unsigned state, int hover,
 	if (!a || state >= ARTWORK_STATES ||
 	    (piece = a->piece_for_slot[artwork_slot(top, state, hover)]) < 0)
 		return 0;
-	key = (struct mak4_raster_key){ "", piece, 0, 0, w, h, scale };
-	if ((img = mak4_raster_get(&a->rasters, &key)))
+	key = (struct mkd_raster_key){ "", piece, 0, 0, w, h, scale };
+	if ((img = mkd_raster_get(&a->rasters, &key)))
 		return img;
 	if (!a->assets[piece]) {
 		prefix = a->names[piece];
 		if (a->open_failed[piece])
 			return 0;
-		if (!(a->assets[piece] = mak4_frame_assets_open_prefixes(
+		if (!(a->assets[piece] = mkd_frame_assets_open_prefixes(
 			      a->dir, &prefix, 1, err, sizeof(err)))) {
 			a->open_failed[piece] = 1;
 			fprintf(stderr, "Task artwork (%s): %s\n", a->dir,
@@ -484,12 +484,12 @@ artwork_image(struct task_artwork *a, int top, unsigned state, int hover,
 	for (i = 0; i < 4; i++)
 		if (snprintf(name, 160, "%s-%s", a->names[piece], edges[i]) <
 		            160 &&
-		    mak4_frame_assets_find(a->assets[piece], name))
+		    mkd_frame_assets_find(a->assets[piece], name))
 			found |= borders[i];
-	if ((img = mak4_frame_assets_render_frame(a->assets[piece],
+	if ((img = mkd_frame_assets_render_frame(a->assets[piece],
 	                                          a->names[piece], w, h, scale,
 	                                          found, err, 256)))
-		mak4_raster_put(&a->rasters, &key, img, 4 * 1024 * 1024, 16);
+		mkd_raster_put(&a->rasters, &key, img, 4 * 1024 * 1024, 16);
 	return img;
 }
 
@@ -554,7 +554,7 @@ badge_line(CFStringRef text, double px, const double rgb[3],
 
 	if (!color)
 		return 0;
-	line = mak4_text_line(text, 0, color, px);
+	line = mkd_text_line(text, 0, color, px);
 	CGColorRelease(color);
 	if (line) {
 		badge->width =
@@ -659,7 +659,7 @@ static const struct badge *
 badge_reset(struct task_button *b, CFStringRef text)
 {
 	badge_clear(&b->badge);
-	mak4_assign_copy(&b->badge_drawn_text, (id)text);
+	mkd_assign_copy(&b->badge_drawn_text, (id)text);
 	drop_rendered(b, 0);
 	return &b->badge;
 }
@@ -673,7 +673,7 @@ button_badge(struct task_button *b)
 	double w, offset, right, px;
 
 	if ((id)text == b->badge_drawn_text ||
-	    (text && mak4_eq((id)text, b->badge_drawn_text)))
+	    (text && mkd_eq((id)text, b->badge_drawn_text)))
 		return &b->badge;
 	if (!text || !CFStringGetLength(text) ||
 	    b->icon_box.size.height < 16 || h <= 0)
@@ -704,7 +704,7 @@ button_badge(struct task_button *b)
 	}
 	badge_clear(&b->badge);
 	b->badge = next;
-	mak4_assign_copy(&b->badge_drawn_text, (id)text);
+	mkd_assign_copy(&b->badge_drawn_text, (id)text);
 	drop_rendered(b, 0);
 	return &b->badge;
 }
@@ -712,7 +712,7 @@ button_badge(struct task_button *b)
 static int
 objects_equal(id a, id b)
 {
-	return a == b || (a && b && mak4_eq(a, b));
+	return a == b || (a && b && mkd_eq(a, b));
 }
 
 static id
@@ -732,7 +732,7 @@ static CGImageRef
 directory_icon_image(id dir, size_t px)
 {
 	static const int sizes[] = { 16, 22, 32, 48, 64, 128, 256, 512 };
-	const char *base = mak4_fsrep(dir);
+	const char *base = mkd_fsrep(dir);
 	char path[PATH_MAX], best[PATH_MAX];
 	size_t i;
 
@@ -748,7 +748,7 @@ directory_icon_image(id dir, size_t px)
 		if ((size_t)sizes[i] >= px)
 			break;
 	}
-	return best[0] ? mak4_image_load(best) : 0;
+	return best[0] ? mkd_image_load(best) : 0;
 }
 
 /* Dock block 0x10000da48 on a (pt * scale)-pixel square bitmap: copy
@@ -763,7 +763,7 @@ render_dock_icon(CGImageRef cg, id ns, double pt, double scale,
 	CGContextRef ctx;
 	CGImageRef out;
 
-	if ((!cg && !ns) || !px || !(ctx = mak4_image_rgba_ctx(0, px, px)))
+	if ((!cg && !ns) || !px || !(ctx = mkd_image_rgba_ctx(0, px, px)))
 		return 0;
 	CGContextSaveGState(ctx);
 	CGContextSetBlendMode(ctx, kCGBlendModeCopy);
@@ -780,7 +780,7 @@ render_dock_icon(CGImageRef cg, id ns, double pt, double scale,
 	}
 	CGContextRestoreGState(ctx);
 	if (highlighted)
-		mak4_icon_highlight(CGBitmapContextGetData(ctx), px * px);
+		mkd_icon_highlight(CGBitmapContextGetData(ctx), px * px);
 	out = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	return out;
@@ -794,9 +794,9 @@ url_icon_image(id url_string, double pt, double scale, int highlighted)
 	int file;
 	CGImageRef cg = 0, out;
 
-	if (url_string && mak4_length(url_string))
+	if (url_string && mkd_length(url_string))
 		url = MSG1(id, CLS("NSURL"), "URLWithString:", id, url_string);
-	ws = mak4_ws();
+	ws = mkd_ws();
 	file = url && MB(url, "isFileURL");
 	/* Rebuild file URLs from the path so a bundle gets its directory
 	 * URL: "file:///X.app" without the slash yields other 1x art. */
@@ -811,7 +811,7 @@ url_icon_image(id url_string, double pt, double scale, int highlighted)
 		            "initWithType:", id,
 		            STR("com.apple.web-internet-location"));
 	if (icon) {
-		cg = mak4_isicon_image(icon, pt, scale);
+		cg = mkd_isicon_image(icon, pt, scale);
 		CFRelease(icon);
 	}
 	if (cg) {
@@ -862,7 +862,7 @@ button_dealloc(id self, SEL cmd)
 	drop_rendered(b, 1);
 	badge_locale_clear(b);
 	for (i = 0; i < 9; i++)
-		mak4_assign(fields[i], 0);
+		mkd_assign(fields[i], 0);
 	MSUPER(void, self, objc_getClass("NSButton"), cmd);
 }
 
@@ -880,11 +880,11 @@ button_ensure_layers(id self)
 		if (b->layers[i])
 			continue;
 		layer = MC("CALayer", "layer");
-		MV1(layer, "setActions:", id, mak4_no_layer_actions());
+		MV1(layer, "setActions:", id, mkd_no_layer_actions());
 		MV1(layer, "setContentsGravity:", id, kCAGravityResize);
 		MV1(layer, "setMinificationFilter:", id, kCAFilterLanczos);
 		MV1(root, "addSublayer:", id, layer);
-		mak4_assign(&b->layers[i], layer);
+		mkd_assign(&b->layers[i], layer);
 	}
 }
 
@@ -898,7 +898,7 @@ button_update_tracking_areas(id self, SEL cmd)
 		area = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
 		            "initWithRect:options:owner:userInfo:", CGRect,
 		            CGRectZero, size_t, 0x281UL, id, self, id, 0);
-		mak4_assign(&b->tracking_area, area);
+		mkd_assign(&b->tracking_area, area);
 		CFRelease(area);
 		MV1(self, "addTrackingArea:", id, b->tracking_area);
 	}
@@ -914,9 +914,9 @@ image_uid(id img)
 
 	if (!img)
 		return 0;
-	if ((v = mak4_assoc(img, &uid_key)))
+	if ((v = mkd_assoc(img, &uid_key)))
 		return MSG(uint64_t, v, "unsignedLongLongValue");
-	mak4_setassoc(img, &uid_key,
+	mkd_setassoc(img, &uid_key,
 	              MSG1(id, CLS("NSNumber"), "numberWithUnsignedLongLong:",
 	                   uint64_t, ++next_uid));
 	return next_uid;
@@ -936,9 +936,9 @@ static void
 icon_cache_remove(size_t i)
 {
 	icon_cache_bytes -= icon_cache[i].bytes;
-	mak4_rel(icon_cache[i].key);
+	mkd_rel(icon_cache[i].key);
 	CGImageRelease(icon_cache[i].image);
-	mak4_lru_shift(&icon_cache[i], sizeof(*icon_cache),
+	mkd_lru_shift(&icon_cache[i], sizeof(*icon_cache),
 	               icon_cache_count - i);
 	icon_cache_count--;
 }
@@ -963,7 +963,7 @@ icon_cache_insert(struct icon_entry entry)
 	       icon_cache_bytes + entry.bytes > ICON_LRU_BYTES)
 		icon_cache_remove(0);
 	if (entry.key)
-		entry.key = mak4_copy(entry.key);
+		entry.key = mkd_copy(entry.key);
 	entry.image = CGImageRetain(entry.image);
 	icon_cache[icon_cache_count++] = entry;
 	icon_cache_bytes += entry.bytes;
@@ -1019,7 +1019,7 @@ shared_icon_image(struct task_button *b, double pt, CGFloat scale,
 			continue;
 		if (icon_cache[i].highlighted == entry.highlighted) {
 			image = CGImageRetain(icon_cache[i].image);
-			mak4_lru_promote(icon_cache, sizeof(hit),
+			mkd_lru_promote(icon_cache, sizeof(hit),
 			                 icon_cache_count, i, &hit);
 			return image;
 		}
@@ -1067,7 +1067,7 @@ button_icon_image(struct task_button *b, int highlighted)
 	if (!(base = shared_icon_image(b, pt, scale, highlighted)))
 		return 0;
 	badge = button_badge(b);
-	if (!badge->line || !(ctx = mak4_frame_context(px, px))) {
+	if (!badge->line || !(ctx = mkd_frame_context(px, px))) {
 		b->icon_images[slot] = base;
 		return base;
 	}
@@ -1108,7 +1108,7 @@ button_badge_image(struct task_button *b)
 	frame = CGRectIntegral(CGRectInset(badge->rect, -1, -1));
 	pw = (size_t)lround(frame.size.width * scale);
 	ph = (size_t)lround(frame.size.height * scale);
-	if (!pw || !ph || !(ctx = mak4_frame_context(pw, ph)))
+	if (!pw || !ph || !(ctx = mkd_frame_context(pw, ph)))
 		return 0;
 	CGContextTranslateCTM(ctx, 0, (CGFloat)ph);
 	CGContextScaleCTM(ctx, scale, -scale);
@@ -1153,11 +1153,11 @@ button_update_layer(id self, SEL cmd)
 	images[0] = b->frame_images[!!b->hovered];
 	images[1] = button_icon_image(b, b->hovered);
 	images[2] = button_badge(b)->line ? button_badge_image(b) : 0;
-	frames[0] = mak4_bounds(self);
+	frames[0] = mkd_bounds(self);
 	frames[1] = b->icon_rect;
 	frames[2] = b->badge_frame;
 	button_ensure_layers(self);
-	mak4_tx_begin();
+	mkd_tx_begin();
 	for (i = 0; i < 3; i++) {
 		if (!b->layers[i])
 			continue;
@@ -1166,7 +1166,7 @@ button_update_layer(id self, SEL cmd)
 		MV1(b->layers[i], "setContentsScale:", CGFloat, scale);
 		MV1(b->layers[i], "setHidden:", BOOL, (!images[i]));
 	}
-	mak4_tx_commit();
+	mkd_tx_commit();
 }
 
 static int
@@ -1177,7 +1177,7 @@ is_task_button(id button)
 }
 
 id
-mak4_task_button_popup(id btn, struct mak4_popup_anchor *anchor_out)
+mkd_task_button_popup(id btn, struct mkd_popup_anchor *anchor_out)
 {
 	struct task_button *b;
 	id owner, win, screen = nil, number, model, menu = nil;
@@ -1192,18 +1192,18 @@ mak4_task_button_popup(id btn, struct mak4_popup_anchor *anchor_out)
 	win = MID(btn, "window");
 	if (win)
 		screen = MID(win, "screen");
-	if (screen && (number = mak4_get(MID(screen, "deviceDescription"),
+	if (screen && (number = mkd_get(MID(screen, "deviceDescription"),
 	                                 "NSScreenNumber")))
 		display = MSG(unsigned int, number, "unsignedIntValue");
 	if (model && display &&
-	    mak4_responds(model, "contextMenuForItem:displayID:"))
+	    mkd_responds(model, "contextMenuForItem:displayID:"))
 		menu = MSG2(id, model, "contextMenuForItem:displayID:", id,
 		            b->item_id, uint32_t, display);
 	else if (model)
 		menu = MSG1(id, model, "contextMenuForItem:", id, b->item_id);
 	if (menu &&
 	    (!ML(menu, "numberOfItems") ||
-	     (anchor_out && !mak4_popup_view_anchor(btn, NAN, 0, anchor_out))))
+	     (anchor_out && !mkd_popup_view_anchor(btn, NAN, 0, anchor_out))))
 		menu = nil;
 	CFRelease(owner);
 	return menu;
@@ -1232,9 +1232,9 @@ button_show_menu(id self, id event, const char *tag)
 {
 	__block BOOL ok = NO;
 
-	mak4_try_log(tag, ^{
+	mkd_try_log(tag, ^{
 	  struct task_button *b = button_data(self);
-	  struct mak4_popup_anchor anchor;
+	  struct mkd_popup_anchor anchor;
 	  id owner, menu;
 	  BOOL (^open_popup)(id, double) = NULL;
 
@@ -1252,9 +1252,9 @@ button_show_menu(id self, id event, const char *tag)
 		  return;
 	  }
 	  memset(&anchor, 0, sizeof(anchor));
-	  if (!(menu = mak4_task_button_popup(self, &anchor)))
+	  if (!(menu = mkd_task_button_popup(self, &anchor)))
 		  return;
-	  ok = mak4_popup_menu_present_anchored(menu, &anchor) != 0;
+	  ok = mkd_popup_menu_present_anchored(menu, &anchor) != 0;
 	});
 	return ok;
 }
@@ -1265,7 +1265,7 @@ button_with_modifiers(struct task_button *b, size_t next, size_t rest,
                       void (^fn)(void))
 {
 	b->pending_modifiers = next;
-	mak4_try_rethrow(fn, ^{
+	mkd_try_rethrow(fn, ^{
 	  b->pending_modifiers = rest;
 	});
 }
@@ -1365,9 +1365,9 @@ button_set_icon_source(id button, id img, id dir, id url)
 	if (b->icon_image == img && objects_equal(b->icon_dir, dir) &&
 	    objects_equal(b->icon_url, url))
 		return;
-	mak4_assign(&b->icon_image, img);
-	mak4_assign_copy(&b->icon_dir, dir);
-	mak4_assign_copy(&b->icon_url, url);
+	mkd_assign(&b->icon_image, img);
+	mkd_assign_copy(&b->icon_dir, dir);
+	mkd_assign_copy(&b->icon_url, url);
 	clear_image(&b->icon_images[0]);
 	clear_image(&b->icon_images[1]);
 	MV1(button, "setNeedsDisplay:", BOOL, YES);
@@ -1379,9 +1379,9 @@ button_set_badge_value(id button, id value)
 	struct task_button *b = button_data(button);
 
 	if (value == b->badge_value ||
-	    (value && mak4_eq(value, b->badge_value)))
+	    (value && mkd_eq(value, b->badge_value)))
 		return;
-	mak4_assign_copy(&b->badge_value, value);
+	mkd_assign_copy(&b->badge_value, value);
 	drop_rendered(b, 0);
 	MV1(button, "setNeedsDisplay:", BOOL, YES);
 }
@@ -1487,17 +1487,17 @@ button_set_string_if_changed(id button, const char *getter, const char *setter,
 {
 	id current = MSG_SEL(id, button, sel_registerName(getter));
 
-	if (current != value && !mak4_eq(current, value))
+	if (current != value && !mkd_eq(current, value))
 		MSG1_SEL(void, button, sel_registerName(setter), id, value);
 }
 
 Class
-mak4_task_button_class(void)
+mkd_task_button_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)button_init_with_frame, NULL },
 		{ "dealloc", (IMP)button_dealloc, NULL },
-		{ "iconRect", (IMP)button_icon_rect, MAK4_ENC_RECT "@:" },
+		{ "iconRect", (IMP)button_icon_rect, MKD_ENC_RECT "@:" },
 		{ "setIconImage:", (IMP)button_set_icon_image, "v@:@" },
 		{ "setBadgeText:", (IMP)button_set_badge_text, "v@:@" },
 		{ "mouseEntered:", (IMP)button_mouse_entered, "v@:@" },
@@ -1524,7 +1524,7 @@ mak4_task_button_class(void)
 
 	if (!task_button_type)
 		task_button_type =
-			mak4_define_class("NSButton", "MAK4TaskButton",
+			mkd_define_class("NSButton", "MKDTaskButton",
 			                  sizeof(struct task_button), methods,
 			                  sizeof(methods) / sizeof(*methods),
 			                  &task_button_offset);
@@ -1560,14 +1560,14 @@ applet_init_with_assets(id self, SEL cmd, id dir, id model)
 	MV1(self, "setWantsLayer:", BOOL, YES);
 	MV1(self, "setLayerContentsRedrawPolicy:", long, 1);
 	s = applet_data(self);
-	s->weak = mak4_wbox_new(self);
+	s->weak = mkd_wbox_new(self);
 	s->colors = load_badge_colors(0);
 	s->top = 1;
-	s->artwork = artwork_open(mak4_fsrep(dir), s->top);
-	mak4_assign_copy(&s->assets_dir, dir);
-	mak4_assign(&s->model, model);
+	s->artwork = artwork_open(mkd_fsrep(dir), s->top);
+	mkd_assign_copy(&s->assets_dir, dir);
+	mkd_assign(&s->model, model);
 	s->buttons = MC("NSMutableDictionary", "new");
-	mak4_assign(&s->items, MC("NSArray", "array"));
+	mkd_assign(&s->items, MC("NSArray", "array"));
 	MV1(self, "setAccessibilityRole:", id, NSAccessibilityGroupRole);
 	MV1(self, "setAccessibilityLabel:", id, STR("Applications"));
 	return self;
@@ -1576,7 +1576,7 @@ applet_init_with_assets(id self, SEL cmd, id dir, id model)
 static id
 applet_button_for_item(struct task_applet *s, id item)
 {
-	id key = mak4_get(item, "id");
+	id key = mkd_get(item, "id");
 
 	return key ? MSG1(id, s->buttons, "objectForKey:", id, key) : 0;
 }
@@ -1584,7 +1584,7 @@ applet_button_for_item(struct task_applet *s, id item)
 static void
 button_sync_icon(id button, id item, id finder_icon, id finder_icon_dir)
 {
-	id url = mak4_get(item, "url");
+	id url = mkd_get(item, "url");
 	int finder = is_finder(item);
 
 	if (!url)
@@ -1600,11 +1600,11 @@ button_sync_icon(id button, id item, id finder_icon, id finder_icon_dir)
 static void
 applet_sync_finder_icons(struct task_applet *s)
 {
-	size_t i, n = mak4_count(s->items);
+	size_t i, n = mkd_count(s->items);
 	id item, button;
 
 	for (i = 0; i < n; i++) {
-		item = mak4_at(s->items, i);
+		item = mkd_at(s->items, i);
 		if (is_finder(item) &&
 		    (button = applet_button_for_item(s, item)))
 			button_sync_icon(button, item, s->finder_icon,
@@ -1666,11 +1666,11 @@ static void
 applet_reload_artwork(id self, id dir, int top)
 {
 	struct task_applet *s = applet_data(self);
-	struct task_artwork *artwork = artwork_open(mak4_fsrep(dir), top);
+	struct task_artwork *artwork = artwork_open(mkd_fsrep(dir), top);
 
 	s->top = top;
 	if (dir != s->assets_dir)
-		mak4_assign_copy(&s->assets_dir, dir);
+		mkd_assign_copy(&s->assets_dir, dir);
 	artwork_close(s->artwork);
 	s->artwork = artwork;
 	s->artwork_revision++;
@@ -1701,18 +1701,18 @@ static id
 applet_create_button(id self, id item_id)
 {
 	struct task_applet *s = applet_data(self);
-	Class type = mak4_task_button_class();
+	Class type = mkd_task_button_class();
 	id button;
 
 	if (!type)
 		return 0;
 	button = MSG1(id, MID((id)type, "alloc"), "initWithFrame:", CGRect,
 	              CGRectZero);
-	mak4_assign_copy(&button_data(button)->item_id, item_id);
+	mkd_assign_copy(&button_data(button)->item_id, item_id);
 	objc_initWeak(&button_data(button)->owner, self);
 	MV1(button, "setTarget:", id, self);
 	MV1(button, "setAction:", SEL, sel_registerName("openTask:"));
-	mak4_set(s->buttons, item_id, button);
+	mkd_set(s->buttons, item_id, button);
 	MV1(self, "addSubview:", id, button);
 	CFRelease(button);
 	return button;
@@ -1726,32 +1726,32 @@ applet_set_items(id self, SEL cmd, id items)
 	size_t i, n;
 
 	(void)cmd;
-	if (s->items && mak4_eq(s->items, items))
+	if (s->items && mkd_eq(s->items, items))
 		return;
-	mak4_assign_copy(&s->items, items);
+	mkd_assign_copy(&s->items, items);
 	s->has_launcher = 0;
 	s->task_count = 0;
 	keep = MC("NSMutableSet", "new");
-	n = mak4_count(s->items);
+	n = mkd_count(s->items);
 	for (i = 0; i < n; i++) {
-		item = mak4_at(s->items, i);
+		item = mkd_at(s->items, i);
 		if (is_finder(item))
 			s->has_launcher = 1;
 		else
 			s->task_count++;
-		if ((role = mak4_get(item, "role")) &&
-		    mak4_eq(role, (id)CFSTR("spacer")))
+		if ((role = mkd_get(item, "role")) &&
+		    mkd_eq(role, (id)CFSTR("spacer")))
 			continue;
-		item_id = mak4_get(item, "id");
-		mak4_add(keep, item_id);
+		item_id = mkd_get(item, "id");
+		mkd_add(keep, item_id);
 		if (!(button = MSG1(id, s->buttons, "objectForKey:", id,
 		                    item_id)) &&
 		    !(button = applet_create_button(self, item_id)))
 			continue;
-		button_set_badge_value(button, mak4_get(item, "badge"));
+		button_set_badge_value(button, mkd_get(item, "badge"));
 		button_sync_colors(button, &s->colors);
 		button_data(button)->active = is_item_active(s, item);
-		label = mak4_get(item, "label");
+		label = mkd_get(item, "label");
 		button_set_string_if_changed(button, "accessibilityLabel",
 		                             "setAccessibilityLabel:", label);
 		button_set_string_if_changed(button, "toolTip",
@@ -1759,25 +1759,25 @@ applet_set_items(id self, SEL cmd, id items)
 		button_sync_icon(button, item, s->finder_icon,
 		                 s->finder_icon_dir);
 	}
-	keys = mak4_copy(MID(s->buttons, "allKeys"));
-	n = mak4_count(keys);
+	keys = mkd_copy(MID(s->buttons, "allKeys"));
+	n = mkd_count(keys);
 	for (i = 0; i < n; i++) {
-		item_id = mak4_at(keys, i);
-		if (mak4_has(keep, item_id))
+		item_id = mkd_at(keys, i);
+		if (mkd_has(keep, item_id))
 			continue;
 		button = MSG1(id, s->buttons, "objectForKey:", id, item_id);
 		button_detach(button);
 		MV(button, "removeFromSuperview");
-		mak4_del(s->buttons, item_id);
+		mkd_del(s->buttons, item_id);
 	}
 	CFRelease(keys);
 	CFRelease(keep);
-	ordered = mak4_arr();
-	n = mak4_count(s->items);
+	ordered = mkd_arr();
+	n = mkd_count(s->items);
 	for (i = 0; i < n; i++)
-		if ((button = applet_button_for_item(s, mak4_at(s->items, i))))
-			mak4_add(ordered, button);
-	mak4_assign_copy(&s->ordered_buttons, ordered);
+		if ((button = applet_button_for_item(s, mkd_at(s->items, i))))
+			mkd_add(ordered, button);
+	mkd_assign_copy(&s->ordered_buttons, ordered);
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
@@ -1786,21 +1786,21 @@ static void
 applet_set_activation_failed(id self, SEL cmd, id handler)
 {
 	(void)cmd;
-	mak4_assign_block(&applet_data(self)->activation_failed, handler);
+	mkd_assign_block(&applet_data(self)->activation_failed, handler);
 }
 
 static void
 applet_set_popup_open(id self, SEL cmd, id handler)
 {
 	(void)cmd;
-	mak4_assign_block(&applet_data(self)->popup_open, handler);
+	mkd_assign_block(&applet_data(self)->popup_open, handler);
 }
 
 static void
 applet_set_popup_prepare(id self, SEL cmd, id handler)
 {
 	(void)cmd;
-	mak4_assign_block(&applet_data(self)->popup_prepare, handler);
+	mkd_assign_block(&applet_data(self)->popup_prepare, handler);
 }
 
 static void
@@ -1809,7 +1809,7 @@ applet_set_assets_directory(id self, SEL cmd, id dir)
 	struct task_applet *s = applet_data(self);
 
 	(void)cmd;
-	if (!s->assets_dir || !mak4_eq(s->assets_dir, dir))
+	if (!s->assets_dir || !mkd_eq(s->assets_dir, dir))
 		applet_reload_artwork(self, dir, s->top);
 }
 
@@ -1822,12 +1822,12 @@ applet_set_active_pid(id self, SEL cmd, id pid)
 
 	(void)cmd;
 	if (s->active_pid == pid ||
-	    (s->active_pid && mak4_eq(s->active_pid, pid)))
+	    (s->active_pid && mkd_eq(s->active_pid, pid)))
 		return;
-	mak4_assign_copy(&s->active_pid, pid);
-	n = mak4_count(s->items);
+	mkd_assign_copy(&s->active_pid, pid);
+	n = mkd_count(s->items);
 	for (i = 0; i < n; i++) {
-		item = mak4_at(s->items, i);
+		item = mkd_at(s->items, i);
 		if ((button = applet_button_for_item(s, item)))
 			button_data(button)->active = is_item_active(s, item);
 	}
@@ -1840,7 +1840,7 @@ applet_set_finder_icon(id self, SEL cmd, id icon)
 	struct task_applet *s = applet_data(self);
 
 	(void)cmd;
-	mak4_assign(&s->finder_icon, icon);
+	mkd_assign(&s->finder_icon, icon);
 	applet_sync_finder_icons(s);
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
 }
@@ -1853,7 +1853,7 @@ applet_set_finder_icon_directory(id self, SEL cmd, id dir)
 	(void)cmd;
 	if (objects_equal(s->finder_icon_dir, dir))
 		return;
-	mak4_assign_copy(&s->finder_icon_dir, dir);
+	mkd_assign_copy(&s->finder_icon_dir, dir);
 	applet_sync_finder_icons(s);
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
 }
@@ -1866,12 +1866,12 @@ applet_set_colors_file(id self, SEL cmd, id path)
 	id buttons;
 
 	(void)cmd;
-	mak4_assign_copy(&s->colors_file, path);
-	s->colors = load_badge_colors(mak4_fsrep(path));
+	mkd_assign_copy(&s->colors_file, path);
+	s->colors = load_badge_colors(mkd_fsrep(path));
 	buttons = MID(s->buttons, "allValues");
-	n = mak4_count(buttons);
+	n = mkd_count(buttons);
 	for (i = 0; i < n; i++)
-		button_sync_colors(mak4_at(buttons, i), &s->colors);
+		button_sync_colors(mkd_at(buttons, i), &s->colors);
 }
 
 /* Width of the launcher slot plus its gap, or 0 without a launcher. */
@@ -1879,7 +1879,7 @@ static double
 applet_launcher_width(id self)
 {
 	struct task_applet *s = applet_data(self);
-	double h = mak4_bounds(self).size.height;
+	double h = mkd_bounds(self).size.height;
 	double slot;
 	double width;
 	struct insets m;
@@ -1899,7 +1899,7 @@ static CGSize
 applet_intrinsic_content_size(id self, SEL cmd)
 {
 	struct task_applet *s = applet_data(self);
-	double h = mak4_bounds(self).size.height;
+	double h = mkd_bounds(self).size.height;
 	double width = 0;
 
 	(void)cmd;
@@ -1925,7 +1925,7 @@ applet_minimum_content_width(id self, SEL cmd)
 	struct insets m;
 
 	(void)cmd;
-	h = mak4_bounds(self).size.height;
+	h = mkd_bounds(self).size.height;
 	height = fmin(h, 48);
 	if (!s->artwork || height <= 0)
 		return 0;
@@ -1945,7 +1945,7 @@ button_frame_state(const struct task_button *b, id item, int finder)
 		return UINT_MAX;
 	if (b->active)
 		return 2;
-	return mak4_flag(mak4_get(item, "running"));
+	return mkd_flag(mkd_get(item, "running"));
 }
 
 static void
@@ -1970,7 +1970,7 @@ applet_layout_button(struct task_applet *s, const struct layout_metrics *lm,
 		           side, side);
 	CGRect box = CGRectOffset(lm->icon_box, offset, 0);
 
-	mak4_set_frame_if(button, CGRectMake(x, 0, slot, h));
+	mkd_set_frame_if(button, CGRectMake(x, 0, slot, h));
 	if (!frame_key_equal(&b->frame_key, &key)) {
 		clear_image(&b->frame_images[0]);
 		clear_image(&b->frame_images[1]);
@@ -2006,7 +2006,7 @@ applet_layout(id self, SEL cmd)
 	struct task_applet *s = applet_data(self);
 	struct layout_metrics lm;
 	struct insets m;
-	CGRect bounds = mak4_bounds(self);
+	CGRect bounds = mkd_bounds(self);
 	double x = 0, launcher, slot;
 	size_t i, n;
 	id item, button;
@@ -2023,14 +2023,14 @@ applet_layout(id self, SEL cmd)
 		lm.width =
 			fmin(lm.width, fmax(0, bounds.size.width - launcher) /
 			                       (double)s->task_count);
-	lm.scale = mak4_backing_scale(self, s->rendering_scale);
+	lm.scale = mkd_backing_scale(self, s->rendering_scale);
 	if (lm.scale != 1 && lm.scale != 2)
 		lm.scale = 2;
 	lm.icon_box = icon_box(lm.width, lm.height, lm.width, m);
 	lm.icon_size = task_icon_size(lm.icon_box);
-	n = mak4_count(s->items);
+	n = mkd_count(s->items);
 	for (i = 0; i < n; i++) {
-		item = mak4_at(s->items, i);
+		item = mkd_at(s->items, i);
 		button = applet_button_for_item(s, item);
 		finder = is_finder(item);
 		slot = finder ? launcher - 4 : lm.width;
@@ -2046,13 +2046,13 @@ applet_open_task(id self, SEL cmd, id button)
 {
 	struct task_applet *s = applet_data(self);
 	id item_id = button_data(button)->item_id;
-	mak4_wbox weak = s->weak;
+	mkd_wbox weak = s->weak;
 	ErrorHandler completion = ^(id err) {
-	  id owner = mak4_wbox_load(weak);
+	  id owner = mkd_wbox_load(weak);
 
 	  if (err && owner && applet_data(owner)->activation_failed)
 		  applet_data(owner)->activation_failed(err);
-	  mak4_rel(owner);
+	  mkd_rel(owner);
 	};
 
 	(void)cmd;
@@ -2067,7 +2067,7 @@ applet_open_task(id self, SEL cmd, id button)
 }
 
 void
-mak4_task_button_activate(id btn, unsigned long mods)
+mkd_task_button_activate(id btn, unsigned long mods)
 {
 	struct task_button *b;
 	id owner;
@@ -2101,23 +2101,23 @@ static void
 applet_start(id self, SEL cmd)
 {
 	struct task_applet *s = applet_data(self);
-	mak4_wbox weak = s->weak;
+	mkd_wbox weak = s->weak;
 	void (^subscriber)(id, size_t) = ^(id items, size_t revision) {
-	  id owner = mak4_wbox_load(weak);
+	  id owner = mkd_wbox_load(weak);
 
 	  (void)revision;
 	  if (!owner)
 		  return;
-	  mak4_try_log("task applet items", ^{
+	  mkd_try_log("task applet items", ^{
 	    applet_set_items(owner, 0, items);
 	  });
-	  mak4_rel(owner);
+	  mkd_rel(owner);
 	};
 
 	(void)cmd;
 	if (s->subscription || !s->model)
 		return;
-	mak4_assign(&s->subscription, MSG1(id, s->model, "subscribe:",
+	mkd_assign(&s->subscription, MSG1(id, s->model, "subscribe:",
 	                                   void (^)(id, size_t), subscriber));
 }
 
@@ -2131,7 +2131,7 @@ applet_stop(id self, SEL cmd)
 		return;
 	if (s->model)
 		MV1(s->model, "unsubscribe:", id, s->subscription);
-	mak4_assign(&s->subscription, 0);
+	mkd_assign(&s->subscription, 0);
 }
 
 static void
@@ -2144,29 +2144,29 @@ applet_dealloc(id self, SEL cmd)
 		&s->assets_dir, &s->colors_file, &s->items,
 		&s->active_pid, &s->finder_icon, &s->finder_icon_dir
 	};
-	size_t i, n = mak4_count(buttons);
+	size_t i, n = mkd_count(buttons);
 
 	artwork_close(s->artwork);
 	s->artwork = 0;
 	applet_stop(self, sel_registerName("stop"));
 	for (i = 0; i < n; i++)
-		button_detach(mak4_at(buttons, i));
+		button_detach(mkd_at(buttons, i));
 	for (i = 0; i < 9; i++)
-		mak4_assign(fields[i], 0);
-	mak4_assign_block(&s->activation_failed, 0);
-	mak4_assign_block(&s->popup_open, 0);
-	mak4_assign_block(&s->popup_prepare, 0);
+		mkd_assign(fields[i], 0);
+	mkd_assign_block(&s->activation_failed, 0);
+	mkd_assign_block(&s->popup_open, 0);
+	mkd_assign_block(&s->popup_prepare, 0);
 	if (s->weak) {
-		mak4_rel((id)s->weak);
+		mkd_rel((id)s->weak);
 		s->weak = 0;
 	}
 	MSUPER(void, self, objc_getClass("NSView"), cmd);
 }
 
 Class
-mak4_task_applet_class(void)
+mkd_task_applet_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "initWithAssets:model:", (IMP)applet_init_with_assets,
 		  "@@:@@" },
 		{ "isOpaque", (IMP)applet_is_opaque, "B@:" },
@@ -2209,8 +2209,8 @@ mak4_task_applet_class(void)
 	};
 
 	if (!task_applet_type)
-		task_applet_type = mak4_define_class(
-			"NSView", "MAK4TaskApplet", sizeof(struct task_applet),
+		task_applet_type = mkd_define_class(
+			"NSView", "MKDTaskApplet", sizeof(struct task_applet),
 			methods, sizeof(methods) / sizeof(*methods),
 			&task_applet_offset);
 	return task_applet_type;

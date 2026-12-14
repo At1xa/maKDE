@@ -14,11 +14,11 @@
 #define NEAR(a, b) (fabs((a) - (b)) < 1e-4)
 #define HID(m, i) (MB((m)->l[i], "isHidden") != 0)
 #define OP(l) MSG(float, (l), "opacity")
-#define SUB(p, s) fsub((p), "mak4.menubar." s, NULL)
+#define SUB(p, s) fsub((p), "makde.menubar." s, NULL)
 #define WR(p, o, v) memcpy((p) + (o), &(v), sizeof(v))
-#define PJ(s) mak4_style_parse_json((s), &c, &err)
-#define EA mak4_style_effective_alpha(&c)
-#define RESP(o, s, e) (!mak4_responds((o), (s)) || (e))
+#define PJ(s) mkd_style_parse_json((s), &c, &err)
+#define EA mkd_style_effective_alpha(&c)
+#define RESP(o, s, e) (!mkd_responds((o), (s)) || (e))
 #define INC(i) __atomic_add_fetch(&T.n[i], 1u, __ATOMIC_RELAXED)
 #define FORK(m, k)                    \
         for ((k) = 0; (k) < 2; (k)++) \
@@ -47,7 +47,7 @@ struct mock {
 	id root, l[6];
 };
 struct wjob {
-	const struct mak4_style_test_env *env;
+	const struct mkd_style_test_env *env;
 	int kind, op; /* 0=upd, 1=rsh, 2=pkt */
 };
 static struct mock ms[3]; /* [0]=QFA, [1]=Solarium, [2]=other */
@@ -86,13 +86,13 @@ static id
 fsub(id p, const char *nm, unsigned *cnt)
 {
 	id ss = MID(p, "sublayers"), hit = NULL, sub;
-	unsigned long i, n = mak4_count(ss);
+	unsigned long i, n = mkd_count(ss);
 	const char *s;
 	if (cnt)
 		*cnt = 0;
 	for (i = 0; i < n; i++)
-		if ((sub = mak4_at(ss, i)) &&
-		    (s = mak4_cstr(MID(sub, "name"))) && !strcmp(s, nm))
+		if ((sub = mkd_at(ss, i)) &&
+		    (s = mkd_cstr(MID(sub, "name"))) && !strcmp(s, nm))
 			hit = hit ? hit : sub, cnt ? (*cnt)++ : 0;
 	return hit;
 }
@@ -226,7 +226,7 @@ cmd_run(const char *cmd, char *b, size_t cap)
 {
 	const char *err = NULL;
 	FILE *fp = b ? tmpfile() : NULL;
-	CHECK((!b || fp) && mak4_style_cmd(cmd, fp, &err) == 1 && !err);
+	CHECK((!b || fp) && mkd_style_cmd(cmd, fp, &err) == 1 && !err);
 	if (fp)
 		rewind(fp), memset(b, 0, cap),
 			CHECK(fread(b, 1, cap - 1, fp) > 0), fclose(fp);
@@ -262,7 +262,7 @@ race_worker(void *arg)
 	return objc_autoreleasePoolPop(pool), NULL;
 }
 static void
-race_run(const struct mak4_style_test_env *env, int mode, int n, int k0,
+race_run(const struct mkd_style_test_env *env, int mode, int n, int k0,
          int o0, int k1, int o1)
 {
 	struct wjob j[2] = { { env, k0, o0 }, { env, k1, o1 } };
@@ -289,7 +289,7 @@ race_run(const struct mak4_style_test_env *env, int mode, int n, int k0,
 	}
 	for (i = 0; i < n; i++)
 		CHECK(!pthread_join(th[i], NULL));
-	CHECK(!mak4_style_installed()), chk_restored(3u, H0, OP0);
+	CHECK(!mkd_style_installed()), chk_restored(3u, H0, OP0);
 }
 static void
 run_cycle(unsigned mask)
@@ -299,7 +299,7 @@ run_cycle(unsigned mask)
 		(const void *)i_u1, (const void *)i_r1, (const void *)i_p,
 		(const void *)i_d,  (const void *)i_k
 	};
-	struct mak4_style_test_env env = { { 0 }, { { 0 } }, f_walk, f_sr,
+	struct mkd_style_test_env env = { { 0 }, { { 0 } }, f_walk, f_sr,
 	                                   f_rb,  f_sh,      f_op };
 	const char *err = NULL;
 	char rep[512], exp[128];
@@ -318,37 +318,37 @@ run_cycle(unsigned mask)
 			env.sites[i] = stub(impl[i], env.orig[i]);
 	for (i = 0; i < 2; i++)
 		mk_ctx(&ms[i], env.sites[i * 3], i, H0[i], OP0[i]);
-	mk_ctx(&ms[2], NULL, 0, H0[0], OP0[0]), mak4_style_test_bind(&env);
+	mk_ctx(&ms[2], NULL, 0, H0[0], OP0[0]), mkd_style_test_bind(&env);
 	for (k = 0; k < 2; k++)
-		CHECK(mak4_style_ctx_kind(ms[k].ctx) ==
+		CHECK(mkd_style_ctx_kind(ms[k].ctx) ==
 		      ((mask & (1u << k)) ? k : -1));
-	CHECK(mak4_style_ctx_kind(ms[2].ctx) < 0);
+	CHECK(mkd_style_ctx_kind(ms[2].ctx) < 0);
 	cmd_run("style-status", rep, sizeof(rep));
 	snprintf(exp, sizeof(exp), "style native (0/%u hooks", nh);
-	CHECK(!mak4_style_installed() && strstr(rep, exp));
+	CHECK(!mkd_style_installed() && strstr(rep, exp));
 	cmd_run("style-set {\"bg\":\"#1e2228\",\"blur\":12,\"radius\":4,"
 	        "\"border\":\"#ffffff33\"}",
 	        rep, sizeof(rep));
 	snprintf(exp, sizeof(exp),
 	         "style active (%u/%u hooks, %u context(s), dark=1", nh, nh,
 	         nk);
-	CHECK(strstr(rep, exp) && mak4_style_installed() &&
+	CHECK(strstr(rep, exp) && mkd_style_installed() &&
 	      T.n[7] == nk + 1u && T.rfl == 0x41u && T.n[8] == 1 && !T.n[9] &&
 	      !T.n[10] && T.n[5] == nk && T.n[6] == nk &&
 	      !SUB(ms[2].root, "style"));
 	FORK(mask, k)
 	{
-		stl[k] = fsub(ms[k].root, "mak4.menubar.style", &cnt);
+		stl[k] = fsub(ms[k].root, "makde.menubar.style", &cnt);
 		bl = SUB(stl[k], "blur");
 		for (i = 0; i < 5; i++)
 			CHECK(HID(&ms[k], i));
 		CHECK(NEAR(OP(ms[k].l[2]), 0) && stl[k] && cnt == 1 &&
-		      mak4_at(MID(ms[k].root, "sublayers"), 0) == stl[k] &&
+		      mkd_at(MID(ms[k].root, "sublayers"), 0) == stl[k] &&
 		      NEAR(MD(stl[k], "contentsScale"), 2) &&
 		      NEAR(MD(stl[k], "cornerRadius"), 4) &&
 		      MB(stl[k], "masksToBounds") && bl &&
 		      SUB(stl[k], "fill") && SUB(stl[k], "border") &&
-		      mak4_count(MID(bl, "filters")) == 1 &&
+		      mkd_count(MID(bl, "filters")) == 1 &&
 		      RESP(bl, "isWindowServerAware",
 		           MB(bl, "isWindowServerAware")) &&
 		      RESP(bl, "scale", NEAR(MD(bl, "scale"), 1.0)));
@@ -358,7 +358,7 @@ run_cycle(unsigned mask)
 		                           ms[k].sp);
 		MV1(ms[k].l[2], "setHidden:", BOOL, NO);
 		FN(&env, PktFn, k * 3 + 2)(ms[k].ctx, 1);
-		sf = mak4_frame(stl[k]);
+		sf = mkd_frame(stl[k]);
 		CHECK(T.n[0] == ++cu && T.ub5 && !T.ub6 && T.ur1 == &r1 &&
 		      T.ur2 == &r2 && T.n[1] == ++cr && T.rnt == 180u &&
 		      NEAR(T.rd, 1.5) && T.rsp == ms[k].sp &&
@@ -372,12 +372,12 @@ run_cycle(unsigned mask)
 	        "{\"bg\":\"#f5f5f5\",\"blur\":0,\"border\":\"none\"}",
 	        rep, sizeof(rep));
 	FORK(mask, k)
-	CHECK(fsub(ms[k].root, "mak4.menubar.style", &cnt) == stl[k] &&
+	CHECK(fsub(ms[k].root, "makde.menubar.style", &cnt) == stl[k] &&
 	      cnt == 1 && !SUB(stl[k], "blur") && !SUB(stl[k], "border"));
 	CHECK(FN(&env, DrkFn, 7)(ms[0].sp, dr) == 0 && !T.n[4]);
 	cmd_run("style-restore", rep, sizeof(rep));
 	snprintf(exp, sizeof(exp), "style native (0/%u hooks", nh);
-	CHECK(strstr(rep, exp) && !mak4_style_installed() && !T.n[9] &&
+	CHECK(strstr(rep, exp) && !mkd_style_installed() && !T.n[9] &&
 	      !T.n[10]);
 	chk_restored(mask, H0, OP0);
 	for (i = 0; i < 8; i++)
@@ -400,9 +400,9 @@ run_cycle(unsigned mask)
 	FORK(mask, k)
 	set_layers(&ms[k], H1[k], OP1[k]);
 	cmd_run("style-set {\"bg\":\"#111\"}", NULL, 0);
-	CHECK(!mak4_style_retire(&err) && !err && !mak4_style_installed());
+	CHECK(!mkd_style_retire(&err) && !err && !mkd_style_installed());
 	chk_restored(mask, H1, OP1);
-	mak4_style_test_reset();
+	mkd_style_test_reset();
 	for (i = 0; i < 8; i++)
 		if (env.sites[i])
 			CHECK(!munmap(env.sites[i], vm_page_size));
@@ -421,7 +421,7 @@ main(void)
 		"{\"assets\":\"relative/path\"}\0{\"assets\":\"/tmp/../"
 		"etc\"}\0"
 		"{\"bg\":\"#000\"} trailing\0\1";
-	struct mak4_style_cfg c;
+	struct mkd_style_cfg c;
 	const char *err = NULL, *p;
 	CHECK(PJ("{}") && !err && c.dark == 1 && NEAR(c.bg[0], 0.16) &&
 	      NEAR(EA, 1));
@@ -437,17 +437,17 @@ main(void)
 	      NEAR(c.border[3], 0));
 	CHECK(PJ("{\"background\":[0.1,0.2,0.3,0.9],\"opacity\":0.65,"
 	         "\"border\":\"#abcdef\",\"borderWidth\":2,\"dark\":1,"
-	         "\"assets\":\"/tmp/mak4-menubar-assets-501\"}") &&
+	         "\"assets\":\"/tmp/mkd-menubar-assets-501\"}") &&
 	      c.dark && NEAR(EA, 0.65) && NEAR(c.border_width, 2) &&
 	      NEAR(c.border[0], 0xab / 255.0) &&
-	      !strcmp(c.assets, "/tmp/mak4-menubar-assets-501") &&
+	      !strcmp(c.assets, "/tmp/mkd-menubar-assets-501") &&
 	      NEAR(c.radius, 0));
 	for (p = bad; *p != 1; p += strlen(p) + 1) {
 		err = NULL;
 		CHECKF(!PJ(p) && err, "FAIL: bad JSON: %s", p);
 	}
 	err = NULL;
-	CHECKF(mak4_style_verify_skylight(&err), "FAIL: SkyLight: %s",
+	CHECKF(mkd_style_verify_skylight(&err), "FAIL: SkyLight: %s",
 	       err ? err : "unknown");
 	run_cycle(1u), run_cycle(2u), run_cycle(3u);
 	puts("PASS: menu-bar style JSON, SkyLight QFA/Solarium contract, "

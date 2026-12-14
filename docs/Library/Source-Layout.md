@@ -6,7 +6,7 @@ Send each owner the frames of its sources once.
 #import <Foundation/Foundation.h>
 #include "source-layout.h"
 
-@interface MAK4SourceLayouts : NSObject
+@interface MKDSourceLayouts : NSObject
 - (void)publish:(NSDictionary *)layouts
     sender:(BOOL (^)(NSString *port, NSArray *frames))sender;
 - (void)forgetPort:(NSString *)port;
@@ -17,17 +17,17 @@ Send each owner the frames of its sources once.
 #include "source-layout-state.h"
 
 CFDictionaryRef
-mak4_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
+mkd_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
     CFTypeRef spacing, CFTypeRef popup, CFTypeRef cell, int visible,
     int drawn);
 
 int
-mak4_layout_has_window(CFArrayRef placements, CFTypeRef window);
+mkd_layout_has_window(CFArrayRef placements, CFTypeRef window);
 ```
 
 ## Description
 
-A `MAK4SourceLayouts` object remembers the frames last delivered to each owner port.
+A `MKDSourceLayouts` object remembers the frames last delivered to each owner port.
 Use the object on the main thread.
 
 `publish:sender:` takes the frames for each port and does three things:
@@ -45,7 +45,7 @@ So does a nested call of `publish:sender:`.
 
 ### Placements
 
-`mak4_layout_placement()` returns the dictionary for one source.
+`mkd_layout_placement()` returns the dictionary for one source.
 
 | Argument | Required |
 | --- | --- |
@@ -53,20 +53,20 @@ So does a nested call of `publish:sender:`.
 | *spacing*, *popup*, *cell* | no, NULL is valid |
 | *visible*, *drawn* | yes, as flags |
 
-`mak4_layout_has_window()` tells whether *placements* has an entry for *window*.
+`mkd_layout_has_window()` tells whether *placements* has an entry for *window*.
 
 ## Return Values
 
-`mak4_layout_placement()` returns a new dictionary.
+`mkd_layout_placement()` returns a new dictionary.
 The caller releases the dictionary.
 
-`mak4_layout_has_window()` returns 1 for yes and 0 for no.
+`mkd_layout_has_window()` returns 1 for yes and 0 for no.
 
 ## Files
 
 - `src/panel/source-layout-state.h`: Placement helper declarations.
 
-- `src/panel/remote-view.c`: `MAK4SourceLayouts`, placement dictionary construction and key helpers.
+- `src/panel/remote-view.c`: `MKDSourceLayouts`, placement dictionary construction and key helpers.
 
 ## See Also
 

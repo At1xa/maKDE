@@ -22,13 +22,13 @@ main(void)
 		pause();
 		_exit(0);
 	}
-	CHECK(mak4_exit_wait(pid, 20) == 0);
+	CHECK(mkd_exit_wait(pid, 20) == 0);
 	CHECK(kill(pid, SIGTERM) == 0);
-	CHECK(mak4_exit_wait(pid, -1) == 1);
+	CHECK(mkd_exit_wait(pid, -1) == 1);
 	/* Exited but not reaped. */
-	CHECK(mak4_exit_wait(pid, 1000) == 1);
+	CHECK(mkd_exit_wait(pid, 1000) == 1);
 	CHECK(waitpid(pid, NULL, 0) == pid);
-	CHECK(mak4_exit_wait(pid, 1000) == 1);
+	CHECK(mkd_exit_wait(pid, 1000) == 1);
 	puts("PASS: exit wait times out, sees exit, zombie and reaped pid");
 	return 0;
 }

@@ -6,11 +6,11 @@
 
 static CFArrayRef observe_coverage(CFDictionaryRef config);
 
-#define mak4_background_coverage observe_coverage
+#define mkd_background_coverage observe_coverage
 #include "../src/menubar/panel-background.c"
-#undef mak4_background_coverage
+#undef mkd_background_coverage
 
-CFArrayRef mak4_background_coverage(CFDictionaryRef config);
+CFArrayRef mkd_background_coverage(CFDictionaryRef config);
 
 #include "../src/image.h"
 #include "../src/panel/window-query.h"
@@ -24,12 +24,12 @@ static int query_ordered = 1;
 static CFArrayRef
 observe_coverage(CFDictionaryRef config)
 {
-	if (query_window && mak4_coverage_needed(config)) {
+	if (query_window && mkd_coverage_needed(config)) {
 		coverage_queries++;
 		query_ordered &= CGRectEqualToRect(
 			MSG(CGRect, query_window, "frame"), query_before);
 	}
-	return mak4_background_coverage(config);
+	return mkd_background_coverage(config);
 }
 
 static CGRect
@@ -79,7 +79,7 @@ dict1(const char *k, id v)
 {
 	id d = dict_new();
 
-	mak4_put(d, k, v);
+	mkd_put(d, k, v);
 	return d;
 }
 
@@ -125,44 +125,44 @@ make_panel(CGRect r, BOOL defer)
 }
 
 static BOOL
-bg_update(struct mak4_panel_bg *bg, id cfg,
-          const struct mak4_space_target *targets, size_t count, id hosts,
+bg_update(struct mkd_panel_bg *bg, id cfg,
+          const struct mkd_space_target *targets, size_t count, id hosts,
           BOOL update_app, id *err)
 {
-	return mak4_panel_bg_update(bg, cfg, targets, count, hosts, update_app,
+	return mkd_panel_bg_update(bg, cfg, targets, count, hosts, update_app,
 	                            err);
 }
 
 static BOOL
-bg_poses(struct mak4_panel_bg *bg, const double *poses, size_t count)
+bg_poses(struct mkd_panel_bg *bg, const double *poses, size_t count)
 {
-	return mak4_panel_bg_update_poses(bg, poses, count);
+	return mkd_panel_bg_update_poses(bg, poses, count);
 }
 
 static void
-bg_apply(struct mak4_panel_bg *bg, id cfg, id cov, id idx,
+bg_apply(struct mkd_panel_bg *bg, id cfg, id cov, id idx,
          BOOL (^covered)(CGRect, uint64_t), BOOL anim)
 {
-	mak4_panel_bg_apply_appearance_full(bg, cfg, cov, idx, covered, anim);
+	mkd_panel_bg_apply_appearance_full(bg, cfg, cov, idx, covered, anim);
 }
 
 static id
-layers_of(struct mak4_panel_bg *bg, id host)
+layers_of(struct mkd_panel_bg *bg, id host)
 {
-	id art = mak4_panel_bg_content_in_panel(bg, host), subs;
+	id art = mkd_panel_bg_content_in_panel(bg, host), subs;
 	unsigned long n;
 
-	if (!art || !(n = mak4_count((subs = MID(art, "subviews")))))
+	if (!art || !(n = mkd_count((subs = MID(art, "subviews")))))
 		return nil;
-	return subs_of(MID(mak4_at(subs, n - 1), "layer"));
+	return subs_of(MID(mkd_at(subs, n - 1), "layer"));
 }
 
 static void
 mask_storage(const char *directory)
 {
 	char err[512] = "";
-	struct mak4_frame_assets *assets =
-		mak4_frame_assets_open(directory, err, sizeof(err));
+	struct mkd_frame_assets *assets =
+		mkd_frame_assets_open(directory, err, sizeof(err));
 	const char *sides[2] = { "north", "south" };
 	double scales[2] = { 1.0, 2.0 };
 	int coverage = 1, frames = 1, compact = 1;
@@ -185,23 +185,23 @@ mask_storage(const char *directory)
 				size_t ew = 0, eh = 0, aw = 0, ah = 0;
 				unsigned char *expected, *actual, *epx, *apx;
 
-				ref_mask = mak4_frame_assets_render_mask(
+				ref_mask = mkd_frame_assets_render_mask(
 					assets, side, 128, 48, scale, borders,
 					err, sizeof(err));
-				mask = mak4_panel_mask(directory, loc, borders,
+				mask = mkd_panel_mask(directory, loc, borders,
 				                       128, 48, scale, err,
 				                       sizeof(err));
 				expected =
-					mak4_image_pixels(ref_mask, &rw, &rh);
-				actual = mak4_image_pixels(mask, &mw, &mh);
-				ref_frame = mak4_frame_assets_render_borders(
+					mkd_image_pixels(ref_mask, &rw, &rh);
+				actual = mkd_image_pixels(mask, &mw, &mh);
+				ref_frame = mkd_frame_assets_render_borders(
 					assets, side, 128, 48, scale, borders,
 					err, sizeof(err));
-				image = mak4_panel_image(
+				image = mkd_panel_image(
 					directory, loc, borders, 128, 48,
 					scale, err, sizeof(err));
-				epx = mak4_image_pixels(ref_frame, &ew, &eh);
-				apx = mak4_image_pixels(image, &aw, &ah);
+				epx = mkd_image_pixels(ref_frame, &ew, &eh);
+				apx = mkd_image_pixels(image, &aw, &ah);
 				if (expected && actual && rw == mw &&
 				    rh == mh) {
 					for (i = 3; i < rw * rh * 4; i += 4)
@@ -228,7 +228,7 @@ mask_storage(const char *directory)
 			}
 		}
 	}
-	mak4_frame_assets_close(assets);
+	mkd_frame_assets_close(assets);
 	check_that(compact,
 	           "Panel masks use one byte per pixel instead of four");
 	check_that(coverage,
@@ -244,7 +244,7 @@ space_opacity(void)
 {
 	id translucent = MID(CLS("CALayer"), "layer");
 	id opaque = MID(CLS("CALayer"), "layer");
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id config = dict1("opacityMode", STR("adaptive"));
 	id first, second, idx;
 	uint64_t spaces[2] = { 41, 42 };
@@ -252,13 +252,13 @@ space_opacity(void)
 	size_t si;
 	unsigned i;
 
-	mak4_put(config, "floating", (id)kCFBooleanTrue);
+	mkd_put(config, "floating", (id)kCFBooleanTrue);
 	MV1(opaque, "setOpacity:", float, 0.0f);
-	mak4_panel_bg_animate_opacity(translucent, opaque, 1, YES);
+	mkd_panel_bg_animate_opacity(translucent, opaque, 1, YES);
 	check_that(anim_key(opaque, "panelOpacity") != nil &&
 	                   !anim_key(translucent, "translucentVisibility"),
 	           "Coverage changes animate opacity within a Space");
-	mak4_panel_bg_animate_opacity(translucent, opaque, 0, NO);
+	mkd_panel_bg_animate_opacity(translucent, opaque, 0, NO);
 	check_that(get_op(opaque) == 0.0f && get_op(translucent) == 1.0f &&
 	                   !anim_key(opaque, "panelOpacity") &&
 	                   !anim_key(translucent, "translucentVisibility"),
@@ -274,11 +274,11 @@ space_opacity(void)
 		             "initWithFrame:", CGRect,
 		             MSG(CGRect, art, "bounds"));
 		id layers = MID(CLS("NSMutableArray"), "new");
-		struct mak4_space_target t = { 0 };
+		struct mkd_space_target t = { 0 };
 
-		MV1(art, "setIdentifier:", id, STR("mak4.panel-artwork"));
+		MV1(art, "setIdentifier:", id, STR("makde.panel-artwork"));
 		MV1(ov, "setWantsLayer:", BOOL, YES);
-		for (i = 0; i < MAK4_PANEL_BG_SHADOW_LAYERS + 2; i++)
+		for (i = 0; i < MKD_PANEL_BG_SHADOW_LAYERS + 2; i++)
 			MV1(layers, "addObject:", id,
 			    MID(CLS("CALayer"), "layer"));
 		MV1(MID(ov, "layer"), "setSublayers:", id, layers);
@@ -287,12 +287,12 @@ space_opacity(void)
 		MV1(cv, "addSubview:", id, art);
 		CFRelease(ov);
 		CFRelease(art);
-		MV1(mak4_panel_bg_windows(bg), "addObject:", id, panel);
-		MV1(mak4_panel_bg_regions(bg), "addObject:", id,
+		MV1(mkd_panel_bg_windows(bg), "addObject:", id, panel);
+		MV1(mkd_panel_bg_regions(bg), "addObject:", id,
 		    MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
 		         MSG(CGRect, art, "bounds")));
 		t.space = spaces[si];
-		mak4_panel_bg_add_target(bg, &t);
+		mkd_panel_bg_add_target(bg, &t);
 	}
 	bg_apply(
 		bg, config, nil, nil,
@@ -302,10 +302,10 @@ space_opacity(void)
 		  return s == 41;
 		},
 		NO);
-	first = mak4_at(layers_of(bg, mak4_at(mak4_panel_bg_windows(bg), 0)),
-	                MAK4_PANEL_BG_SHADOW_LAYERS + 1);
-	second = mak4_at(layers_of(bg, mak4_at(mak4_panel_bg_windows(bg), 1)),
-	                 MAK4_PANEL_BG_SHADOW_LAYERS + 1);
+	first = mkd_at(layers_of(bg, mkd_at(mkd_panel_bg_windows(bg), 0)),
+	                MKD_PANEL_BG_SHADOW_LAYERS + 1);
+	second = mkd_at(layers_of(bg, mkd_at(mkd_panel_bg_windows(bg), 1)),
+	                 MKD_PANEL_BG_SHADOW_LAYERS + 1);
 	check_that(calls == 2 && get_op(first) == 1.0f &&
 	                   get_op(second) == 0.0f,
 	           "Each Space resolves opacity from its own coverage");
@@ -325,7 +325,7 @@ space_opacity(void)
 	                   get_op(second) == 1.0f,
 	           "Updating the destination preserves the inactive Space's "
 	           "opacity");
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 }
 
 static void
@@ -339,29 +339,29 @@ validation(id docked)
 
 	empty_arr = MID(CLS("NSArray"), "array");
 	invalids[0] = dict1("edge", STR("top"));
-	invalids[1] = dict1("height", mak4_integer(24));
+	invalids[1] = dict1("height", mkd_integer(24));
 	invalids[2] = dict1("panelStyle", STR("frame"));
 	invalids[3] = dict1("location", STR("left"));
-	invalids[4] = dict1("floating", mak4_integer(1));
-	invalids[5] = dict1("blurStrength", mak4_integer(-1));
-	invalids[6] = dict1("blurStrength", mak4_integer(16));
+	invalids[4] = dict1("floating", mkd_integer(1));
+	invalids[5] = dict1("blurStrength", mkd_integer(-1));
+	invalids[6] = dict1("blurStrength", mkd_integer(16));
 	invalids[7] = dict1("contrast", (id)kCFBooleanTrue);
-	invalids[8] = dict1("saturation", mak4_integer(99));
-	invalids[9] = dict1("noiseStrength", mak4_integer(15));
-	invalids[10] = dict1("thickness", mak4_integer(-1));
-	invalids[11] = dict1("panelAssets", STR("/nonexistent/mak4-panel"));
+	invalids[8] = dict1("saturation", mkd_integer(99));
+	invalids[9] = dict1("noiseStrength", mkd_integer(15));
+	invalids[10] = dict1("thickness", mkd_integer(-1));
+	invalids[11] = dict1("panelAssets", STR("/nonexistent/mkd-panel"));
 	invalids[12] = dict1("opacityMode", STR("opacity"));
 	invalids[13] = dict1("panelCovered", STR("yes"));
 	check_section("Configuration");
-	check_that(mak4_panel_bg_validate(docked) == nil,
+	check_that(mkd_panel_bg_validate(docked) == nil,
 	           "the docked panel configuration is accepted");
 	for (i = 0; i < TEST_LEN(invalids); i++)
 		refused &=
-			(mak4_length(mak4_panel_bg_validate(invalids[i])) > 0);
+			(mkd_length(mkd_panel_bg_validate(invalids[i])) > 0);
 	check_that(refused,
 	           "legacy keys, wrong types, out-of-range values and missing "
 	           "assets are refused");
-	bad_vals[0] = mak4_integer(1);
+	bad_vals[0] = mkd_integer(1);
 	bad_vals[1] = empty_arr;
 	bad_vals[2] = STR("");
 	for (ki = 0; ki < 2; ki++) {
@@ -371,13 +371,13 @@ validation(id docked)
 		         keys[ki]);
 		for (vi = 0; vi < 3; vi++) {
 			cfg = dict1("integrated", (id)kCFBooleanTrue);
-			mak4_put(cfg, keys[ki], bad_vals[vi]);
-			error = mak4_surface_validate(cfg);
+			mkd_put(cfg, keys[ki], bad_vals[vi]);
+			error = mkd_surface_validate(cfg);
 			check_that(error && !strcmp(error, expected),
 			           "shared validation rejects a malformed "
 			           "artwork field");
 			for (menu = 0; menu < 2; menu++) {
-				error = mak4_surface_validate_owner(cfg, menu);
+				error = mkd_surface_validate_owner(cfg, menu);
 				check_that(error && !strcmp(error, expected),
 				           "both owners preserve artwork "
 				           "diagnostics");
@@ -385,23 +385,23 @@ validation(id docked)
 		}
 	}
 	cfg = dict1("integrated", (id)kCFBooleanTrue);
-	check_that(!mak4_surface_validate_owner(cfg, 0),
+	check_that(!mkd_surface_validate_owner(cfg, 0),
 	           "a status owner can start without artwork");
-	check_that(!mak4_surface_validate_owner(cfg, 1),
+	check_that(!mkd_surface_validate_owner(cfg, 1),
 	           "a menu owner can start without artwork");
-	mak4_put(cfg, "font", mak4_integer(1));
-	check_that(!mak4_surface_validate_owner(cfg, 0),
+	mkd_put(cfg, "font", mkd_integer(1));
+	check_that(!mkd_surface_validate_owner(cfg, 0),
 	           "status owners do not require menu fonts");
-	font_error = mak4_surface_validate_owner(cfg, 1);
+	font_error = mkd_surface_validate_owner(cfg, 1);
 	check_that(font_error && !strcmp(font_error, "ERROR: invalid font.\n"),
 	           "menu owners preserve the font check");
 	for (menu = 0; menu < 2; menu++) {
-		error = mak4_surface_validate_owner(empty_arr, menu);
+		error = mkd_surface_validate_owner(empty_arr, menu);
 		check_that(error && !strcmp(error, "ERROR: missing or invalid "
 		                                   "bar.json.\n"),
 		           "invalid JSON containers are refused");
-		error = mak4_surface_validate_owner(
-			dict1("panelAssets", STR("/nonexistent/mak4-panel")),
+		error = mkd_surface_validate_owner(
+			dict1("panelAssets", STR("/nonexistent/mkd-panel")),
 			menu);
 		check_that(error && !strcmp(error,
 		                            "ERROR: panel: unreadable panel "
@@ -414,7 +414,7 @@ validation(id docked)
 static unsigned char *
 render_layer_pixels(id layer, size_t pw, size_t ph, double scale)
 {
-	CGContextRef ctx = mak4_frame_context(pw, ph);
+	CGContextRef ctx = mkd_frame_context(pw, ph);
 	unsigned char *out;
 
 	if (!ctx)
@@ -432,7 +432,7 @@ static int
 pixels_match(CGImageRef ref, id layer, double scale, int tol)
 {
 	size_t rw = 0, rh = 0, i;
-	unsigned char *rpx = mak4_image_pixels(ref, &rw, &rh), *lpx;
+	unsigned char *rpx = mkd_image_pixels(ref, &rw, &rh), *lpx;
 	int ok = 1;
 
 	if (!rpx)
@@ -456,7 +456,7 @@ static void
 write_png_rgba(const char *path, size_t w, size_t h, unsigned char top[4],
                unsigned char bot[4], int split)
 {
-	CGContextRef ctx = mak4_frame_context(w, h);
+	CGContextRef ctx = mkd_frame_context(w, h);
 	char err[256] = "";
 	CGImageRef img;
 
@@ -476,13 +476,13 @@ write_png_rgba(const char *path, size_t w, size_t h, unsigned char top[4],
 	}
 	img = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
-	CHECK(mak4_frame_save_png(img, path, err, sizeof(err)));
+	CHECK(mkd_frame_save_png(img, path, err, sizeof(err)));
 	CGImageRelease(img);
 }
 
 static void
 nine_slice_and_tiling(const char *panel_dir,
-                      const struct mak4_space_target *targets, id host)
+                      const struct mkd_space_target *targets, id host)
 {
 	static const char *const prefixes[3] = { "north-normal", "north",
 	                                         "mask-north" };
@@ -493,9 +493,9 @@ nine_slice_and_tiling(const char *panel_dir,
 	char root[PATH_MAX], tile_dir[512], comp_dir[512], broken_dir[512];
 	char p[512], err[256] = "";
 	FILE *fp;
-	struct mak4_frame_assets *ta, *ca;
-	const struct mak4_frame_piece *tp;
-	struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS];
+	struct mkd_frame_assets *ta, *ca;
+	const struct mkd_frame_piece *tp;
+	struct mkd_frame_piece_rect parts[MKD_FRAME_PARTS];
 	int composed = -1;
 	unsigned char red[4] = { 255, 0, 0, 255 },
 		      blue[4] = { 0, 0, 255, 255 };
@@ -503,12 +503,12 @@ nine_slice_and_tiling(const char *panel_dir,
 		      yellow[4] = { 255, 255, 0, 255 };
 	unsigned char white[4] = { 255, 255, 255, 255 },
 		      dark[4] = { 20, 40, 80, 180 };
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id screen = targets[0].screen;
 	id tile_cfg, comp_cfg, t_frame, mask_root, host2, f0, f1, verr, bcfg;
 	id csubs, first_sub;
-	struct mak4_surface ts, cs;
-	struct mak4_space_target two[2];
+	struct mkd_surface ts, cs;
+	struct mkd_space_target two[2];
 	CGImageRef t_ref, c_ref;
 	CGFloat scale = MSG(CGFloat, screen, "backingScaleFactor");
 	size_t pi, ni, vb = 0, ve = 0;
@@ -517,7 +517,7 @@ nine_slice_and_tiling(const char *panel_dir,
 		scale = 1.0;
 	check_section(
 		"GPU 9-slice, multi-hyphen tiling, and Y-axis orientation");
-	test_mkdtemp(root, sizeof(root), "mak4-bg-9slice");
+	test_mkdtemp(root, sizeof(root), "mkd-bg-9slice");
 	snprintf(tile_dir, sizeof(tile_dir), "%s/tiled", root);
 	test_mkdir_p(tile_dir);
 	snprintf(p, sizeof(p), "%s/pieces.tsv", tile_dir);
@@ -548,43 +548,43 @@ nine_slice_and_tiling(const char *panel_dir,
 	}
 	fclose(fp);
 
-	ta = mak4_frame_assets_open(tile_dir, err, sizeof(err));
+	ta = mkd_frame_assets_open(tile_dir, err, sizeof(err));
 	CHECK(ta != NULL);
-	tp = mak4_frame_assets_find(ta, "north-normal-center");
+	tp = mkd_frame_assets_find(ta, "north-normal-center");
 	check_that(tp && tp->tile == 1,
 	           "piece_is_tiled matches multi-hyphen prefixes like "
 	           "north-normal-center");
-	check_that(mak4_frame_assets_layout(ta, "north", 200, 48,
-	                                    MAK4_BORDER_ALL, parts, &composed,
+	check_that(mkd_frame_assets_layout(ta, "north", 200, 48,
+	                                    MKD_BORDER_ALL, parts, &composed,
 	                                    NULL, err, sizeof(err)) &&
-	                   composed == 0 && parts[MAK4_FRAME_CENTER].x == 4 &&
-	                   parts[MAK4_FRAME_TOP].y == 0 &&
-	                   parts[MAK4_FRAME_BOTTOM].y == 44,
-	           "mak4_frame_assets_layout resolves uncomposed 9-slice "
+	                   composed == 0 && parts[MKD_FRAME_CENTER].x == 4 &&
+	                   parts[MKD_FRAME_TOP].y == 0 &&
+	                   parts[MKD_FRAME_BOTTOM].y == 44,
+	           "mkd_frame_assets_layout resolves uncomposed 9-slice "
 	           "rects");
 
 	tile_cfg = dict1("panelAssets", STR(tile_dir));
-	mak4_put(tile_cfg, "location", STR("top"));
-	mak4_put(tile_cfg, "thickness", mak4_integer(48));
-	mak4_put(tile_cfg, "floating", (id)kCFBooleanTrue);
-	mak4_put(tile_cfg, "integrated", (id)kCFBooleanTrue);
-	mak4_panel_bg_set_floatingness(1.0);
+	mkd_put(tile_cfg, "location", STR("top"));
+	mkd_put(tile_cfg, "thickness", mkd_integer(48));
+	mkd_put(tile_cfg, "floating", (id)kCFBooleanTrue);
+	mkd_put(tile_cfg, "integrated", (id)kCFBooleanTrue);
+	mkd_panel_bg_set_floatingness(1.0);
 	check_that(bg_update(bg, tile_cfg, targets, 1, arr1(host), NO, NULL),
 	           "tiled uncomposed theme mounts GPU 9-slice layers");
-	t_frame = mak4_at(layers_of(bg, host), MAK4_PANEL_BG_SHADOW_LAYERS);
-	ts = mak4_panel_bg_surface(tile_cfg, screen, NO);
-	t_ref = mak4_frame_assets_render_borders(
+	t_frame = mkd_at(layers_of(bg, host), MKD_PANEL_BG_SHADOW_LAYERS);
+	ts = mkd_panel_bg_surface(tile_cfg, screen, NO);
+	t_ref = mkd_frame_assets_render_borders(
 		ta, "north", ts.frame.size.width, 48, scale, ts.borders, err,
 		sizeof(err));
-	csubs = subs_of(mak4_at(subs_of(t_frame), MAK4_FRAME_CENTER));
-	first_sub = mak4_count(csubs) ? mak4_at(csubs, 0) : nil;
+	csubs = subs_of(mkd_at(subs_of(t_frame), MKD_FRAME_CENTER));
+	first_sub = mkd_count(csubs) ? mkd_at(csubs, 0) : nil;
 	check_that(MID(t_frame, "contents") == nil &&
-	                   mak4_kind(first_sub, "CAReplicatorLayer") &&
+	                   mkd_kind(first_sub, "CAReplicatorLayer") &&
 	                   pixels_match(t_ref, t_frame, scale, 2),
 	           "GPU CAReplicatorLayer tiling + uncomposed borders match "
 	           "CPU reference pixel-for-pixel");
 	CGImageRelease(t_ref);
-	mak4_frame_assets_close(ta);
+	mkd_frame_assets_close(ta);
 
 	/* Composed theme with asymmetric top (green) vs bottom (white) borders
 	 * to verify Y-axis orientation and maskRoot.contentsScale. */
@@ -623,23 +623,23 @@ nine_slice_and_tiling(const char *panel_dir,
 	}
 	fclose(fp);
 	comp_cfg = dict_copy(tile_cfg);
-	mak4_put(comp_cfg, "panelAssets", STR(comp_dir));
+	mkd_put(comp_cfg, "panelAssets", STR(comp_dir));
 	check_that(bg_update(bg, comp_cfg, targets, 1, arr1(host), NO, NULL),
 	           "composed theme mounts GPU 9-slice layers");
-	t_frame = mak4_at(layers_of(bg, host), MAK4_PANEL_BG_SHADOW_LAYERS);
-	ca = mak4_frame_assets_open_side(comp_dir, "north", err, sizeof(err));
-	cs = mak4_panel_bg_surface(comp_cfg, screen, NO);
-	c_ref = mak4_frame_assets_render_borders(
+	t_frame = mkd_at(layers_of(bg, host), MKD_PANEL_BG_SHADOW_LAYERS);
+	ca = mkd_frame_assets_open_side(comp_dir, "north", err, sizeof(err));
+	cs = mkd_panel_bg_surface(comp_cfg, screen, NO);
+	c_ref = mkd_frame_assets_render_borders(
 		ca, "north", cs.frame.size.width, 48, scale, cs.borders, err,
 		sizeof(err));
-	mask_root = MID(mak4_at(subs_of(t_frame), MAK4_FRAME_CENTER), "mask");
+	mask_root = MID(mkd_at(subs_of(t_frame), MKD_FRAME_CENTER), "mask");
 	check_that(mask_root != nil &&
 	                   MSG(CGFloat, mask_root, "contentsScale") == scale &&
 	                   pixels_match(c_ref, t_frame, scale, 2),
 	           "composed GPU 9-slice places top and bottom borders on the "
 	           "exact right edges");
 	CGImageRelease(c_ref);
-	mak4_frame_assets_close(ca);
+	mkd_frame_assets_close(ca);
 
 	/* Multi-Space asset texture sharing. */
 	host2 = make_panel(CGRectMake(0, 0, 400, 48), YES);
@@ -648,20 +648,20 @@ nine_slice_and_tiling(const char *panel_dir,
 	two[1].space += 1;
 	two[1].parent += 1;
 	bcfg = dict1("panelAssets", STR(panel_dir));
-	mak4_put(bcfg, "location", STR("top"));
-	mak4_put(bcfg, "thickness", mak4_integer(48));
+	mkd_put(bcfg, "location", STR("top"));
+	mkd_put(bcfg, "thickness", mkd_integer(48));
 	bg_update(bg, bcfg, two, 2, arr2(host, host2), NO, NULL);
-	f0 = mak4_at(subs_of(mak4_at(layers_of(bg, host),
-	                             MAK4_PANEL_BG_SHADOW_LAYERS)),
-	             MAK4_FRAME_BOTTOM);
-	f1 = mak4_at(subs_of(mak4_at(layers_of(bg, host2),
-	                             MAK4_PANEL_BG_SHADOW_LAYERS)),
-	             MAK4_FRAME_BOTTOM);
+	f0 = mkd_at(subs_of(mkd_at(layers_of(bg, host),
+	                             MKD_PANEL_BG_SHADOW_LAYERS)),
+	             MKD_FRAME_BOTTOM);
+	f1 = mkd_at(subs_of(mkd_at(layers_of(bg, host2),
+	                             MKD_PANEL_BG_SHADOW_LAYERS)),
+	             MKD_FRAME_BOTTOM);
 	check_that(MID(f0, "contents") != nil &&
 	                   MID(f0, "contents") == MID(f1, "contents"),
 	           "Multiple Spaces share the exact same cached piece "
 	           "CGImageRef textures");
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 	MV(host2, "close");
 
 	/* Broken manifest validation without allocating full-width rasters. */
@@ -675,32 +675,32 @@ nine_slice_and_tiling(const char *panel_dir,
 	fclose(fp);
 	snprintf(p, sizeof(p), "%s/north-center.png", broken_dir);
 	write_png_rgba(p, 10, 10, dark, dark, 0);
-	mak4_panel_cache_clear();
+	mkd_panel_cache_clear();
 	bcfg = dict1("panelAssets", STR(broken_dir));
-	mak4_put(bcfg, "location", STR("top"));
-	mak4_put(bcfg, "thickness", mak4_integer(48));
-	verr = mak4_panel_bg_validate(bcfg);
-	mak4_panel_cache_usage(&vb, &ve);
+	mkd_put(bcfg, "location", STR("top"));
+	mkd_put(bcfg, "thickness", mkd_integer(48));
+	verr = mkd_panel_bg_validate(bcfg);
+	mkd_panel_cache_usage(&vb, &ve);
 	check_that(verr &&
 	                   strstr(MSG(const char *, verr, "UTF8String"),
 	                          "north-bottom") != NULL &&
 	                   vb == 0 && ve == 0,
-	           "mak4_panel_bg_validate catches missing pieces with zero "
+	           "mkd_panel_bg_validate catches missing pieces with zero "
 	           "CPU frame raster allocation");
 	test_rmtree(root);
 }
 
 static void
-composition(id docked, const struct mak4_space_target *targets,
+composition(id docked, const struct mkd_space_target *targets,
             size_t ntargets, id host, id root, id tasks)
 {
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id screen = targets[0].screen;
-	struct mak4_surface s = mak4_panel_bg_surface(docked, screen, NO);
+	struct mkd_surface s = mkd_panel_bg_surface(docked, screen, NO);
 	id artwork, layers, frame, opaque, bottom = nil, subs, fallback_cfg;
 	unsigned long t, tiles = 0;
 	char err[256] = "";
-	struct mak4_frame_assets *fa;
+	struct mkd_frame_assets *fa;
 	CGImageRef ref;
 	CGFloat scale = MSG(CGFloat, screen, "backingScaleFactor");
 	float saved_opacity;
@@ -709,15 +709,15 @@ composition(id docked, const struct mak4_space_target *targets,
 		scale = 1.0;
 	check_section("Composition inside the host window (48 pt docked)");
 	bg_update(bg, docked, targets, ntargets, arr1(host), YES, NULL);
-	artwork = mak4_panel_bg_content_in_panel(bg, host);
-	check_that(mak4_count(mak4_panel_bg_windows(bg)) == 1 &&
-	                   mak4_at(mak4_panel_bg_windows(bg), 0) == host,
+	artwork = mkd_panel_bg_content_in_panel(bg, host);
+	check_that(mkd_count(mkd_panel_bg_windows(bg)) == 1 &&
+	                   mkd_at(mkd_panel_bg_windows(bg), 0) == host,
 	           "no window other than the host is allocated");
 	check_that(MID(host, "contentView") == root &&
 	                   MID(tasks, "superview") == root &&
 	                   MID(artwork, "superview") == root,
 	           "artwork joins the host's content view");
-	check_that(mak4_at(MID(root, "subviews"), 0) == artwork,
+	check_that(mkd_at(MID(root, "subviews"), 0) == artwork,
 	           "artwork is below the task content");
 	check_that(CGRectEqualToRect(get_frame(host),
 	                             CGRectMake(CGRectGetMinX(s.window),
@@ -727,24 +727,24 @@ composition(id docked, const struct mak4_space_target *targets,
 	           "host frame is the panel plus the 8 pt shadow margin below "
 	           "it");
 	check_equal_ull(
-		s.borders, MAK4_PANEL_BOTTOM,
+		s.borders, MKD_PANEL_BOTTOM,
 		"docked full-width panel draws only its bottom border");
 	layers = layers_of(bg, host);
-	frame = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS);
-	opaque = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS + 1);
+	frame = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS);
+	opaque = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS + 1);
 	check_that(
 		CGRectEqualToRect(get_frame(frame),
 		                  CGRectMake(0, 8, s.window.size.width, 48)),
 		"frame layer sits above the shadow band");
 	check_that(CGRectEqualToRect(get_frame(opaque), get_frame(frame)) &&
 	                   MID(opaque, "contents") == nil &&
-	                   mak4_count(subs_of(opaque)) == MAK4_FRAME_PARTS,
+	                   mkd_count(subs_of(opaque)) == MKD_FRAME_PARTS,
 	           "the opaque panel frame is stacked over it using GPU "
 	           "9-slice sublayers");
-	for (t = 0; t < MAK4_PANEL_BG_SHADOW_LAYERS; t++) {
-		if (!is_hid(mak4_at(layers, t))) {
+	for (t = 0; t < MKD_PANEL_BG_SHADOW_LAYERS; t++) {
+		if (!is_hid(mkd_at(layers, t))) {
 			tiles++;
-			bottom = mak4_at(layers, t);
+			bottom = mkd_at(layers, t);
 		}
 	}
 	check_that(
@@ -756,63 +756,63 @@ composition(id docked, const struct mak4_space_target *targets,
 		"the shadow is one 16 pt bottom tile, half under the panel");
 	subs = subs_of(frame);
 	check_that(MID(frame, "contents") == nil &&
-	                   mak4_count(subs) == MAK4_FRAME_PARTS &&
-	                   !is_hid(mak4_at(subs, MAK4_FRAME_CENTER)) &&
-	                   !is_hid(mak4_at(subs, MAK4_FRAME_BOTTOM)) &&
-	                   is_hid(mak4_at(subs, MAK4_FRAME_TOP)) &&
-	                   is_hid(mak4_at(subs, MAK4_FRAME_TOPLEFT)) &&
+	                   mkd_count(subs) == MKD_FRAME_PARTS &&
+	                   !is_hid(mkd_at(subs, MKD_FRAME_CENTER)) &&
+	                   !is_hid(mkd_at(subs, MKD_FRAME_BOTTOM)) &&
+	                   is_hid(mkd_at(subs, MKD_FRAME_TOP)) &&
+	                   is_hid(mkd_at(subs, MKD_FRAME_TOPLEFT)) &&
 	                   CGRectEqualToRect(
-				   get_frame(mak4_at(subs, MAK4_FRAME_BOTTOM)),
+				   get_frame(mkd_at(subs, MKD_FRAME_BOTTOM)),
 				   CGRectMake(0, 0, s.frame.size.width, 7)),
 	           "the frame layer composes GPU piece sublayers with only "
 	           "bottom border visible when docked");
-	fa = mak4_frame_assets_open_side(MSG(const char *,
-	                                     mak4_get(docked, "panelAssets"),
+	fa = mkd_frame_assets_open_side(MSG(const char *,
+	                                     mkd_get(docked, "panelAssets"),
 	                                     "UTF8String"),
 	                                 "north", err, sizeof(err));
-	ref = fa ? mak4_frame_assets_render_borders(
+	ref = fa ? mkd_frame_assets_render_borders(
 			   fa, "north", s.frame.size.width, 48, scale,
 			   s.borders, err, sizeof(err)) :
 	           NULL;
 	saved_opacity = get_op(frame);
-	mak4_tx_begin();
+	mkd_tx_begin();
 	MV1(frame, "setOpacity:", float, 1.0f);
-	mak4_tx_commit();
+	mkd_tx_commit();
 	check_that(ref && pixels_match(ref, frame, scale, 2),
 	           "GPU 9-slice composition matches Oxygen CPU render "
 	           "pixel-for-pixel including bottom glint");
-	mak4_tx_begin();
+	mkd_tx_begin();
 	MV1(frame, "setOpacity:", float, saved_opacity);
-	mak4_tx_commit();
+	mkd_tx_commit();
 	CGImageRelease(ref);
-	mak4_frame_assets_close(fa);
+	mkd_frame_assets_close(fa);
 
 	fallback_cfg = dict1("location", STR("top"));
-	mak4_put(fallback_cfg, "thickness", mak4_integer(48));
-	mak4_put(fallback_cfg, "background",
-	         arr3(mak4_integer(1), mak4_integer(0), mak4_integer(0)));
+	mkd_put(fallback_cfg, "thickness", mkd_integer(48));
+	mkd_put(fallback_cfg, "background",
+	         arr3(mkd_integer(1), mkd_integer(0), mkd_integer(0)));
 	bg_update(bg, fallback_cfg, targets, ntargets, arr1(host), YES, NULL);
 	layers = layers_of(bg, host);
-	frame = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS);
-	opaque = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS + 1);
-	check_that(!MID(frame, "contents") && !mak4_count(subs_of(frame)) &&
+	frame = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS);
+	opaque = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS + 1);
+	check_that(!MID(frame, "contents") && !mkd_count(subs_of(frame)) &&
 	                   MSG(CGColorRef, frame, "backgroundColor") &&
-	                   !mak4_count(subs_of(opaque)),
+	                   !mkd_count(subs_of(opaque)),
 	           "without panel assets the frame is the configured colour "
 	           "with no piece sublayers");
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 	check_that(MID(tasks, "superview") == root &&
-	                   mak4_count(MID(root, "subviews")) == 1 &&
-	                   !mak4_count(mak4_panel_bg_windows(bg)),
+	                   mkd_count(MID(root, "subviews")) == 1 &&
+	                   !mkd_count(mkd_panel_bg_windows(bg)),
 	           "clear() removes only the artwork");
 }
 
 static void
-animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
+animation(id docked, const struct mkd_space_target *targets, size_t ntargets,
           id host)
 {
 	static const double poses[5] = { 0.85, 0.63, 0.5, 0.37, 0.15 };
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id config = dict_copy(docked);
 	id screen = targets[0].screen, blur_cfg, fx, backdrop, frame_layer;
 	id subs, center_sub, tl_sub, tr_sub, bl_sub, br_sub, bottom_contents;
@@ -825,30 +825,30 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	size_t bytes_mid = 0, entries_mid = 0, pi;
 	double zero = 0.0;
 
-	mak4_put(config, "integrated", (id)kCFBooleanTrue);
-	mak4_put(config, "floating", (id)kCFBooleanTrue);
+	mkd_put(config, "integrated", (id)kCFBooleanTrue);
+	mkd_put(config, "floating", (id)kCFBooleanTrue);
 	blur_cfg = dict_copy(config);
-	mak4_put(blur_cfg, "blurStrength", mak4_integer(5));
+	mkd_put(blur_cfg, "blurStrength", mkd_integer(5));
 
 	check_section("Floating animation (continuous GPU 9-slice poses 1.0 "
 	              "-> 0.0)");
-	mak4_panel_cache_clear();
-	mak4_panel_bg_set_floatingness(1.0);
+	mkd_panel_cache_clear();
+	mkd_panel_bg_set_floatingness(1.0);
 	bg_update(bg, config, targets, ntargets, arr1(host), YES, NULL);
 	envelope = get_frame(host);
 	frame_layer =
-		mak4_at(layers_of(bg, host), MAK4_PANEL_BG_SHADOW_LAYERS);
+		mkd_at(layers_of(bg, host), MKD_PANEL_BG_SHADOW_LAYERS);
 	subs = subs_of(frame_layer);
 	check_that(MID(frame_layer, "contents") == nil &&
-	                   mak4_count(subs) == MAK4_FRAME_PARTS,
+	                   mkd_count(subs) == MKD_FRAME_PARTS,
 	           "Floating endpoint uses GPU 9-slice sublayers with zero "
 	           "full-width frame bitmap");
-	center_sub = mak4_at(subs, MAK4_FRAME_CENTER);
-	tl_sub = mak4_at(subs, MAK4_FRAME_TOPLEFT);
-	tr_sub = mak4_at(subs, MAK4_FRAME_TOPRIGHT);
-	bl_sub = mak4_at(subs, MAK4_FRAME_BOTTOMLEFT);
-	br_sub = mak4_at(subs, MAK4_FRAME_BOTTOMRIGHT);
-	bottom_contents = MID(mak4_at(subs, MAK4_FRAME_BOTTOM), "contents");
+	center_sub = mkd_at(subs, MKD_FRAME_CENTER);
+	tl_sub = mkd_at(subs, MKD_FRAME_TOPLEFT);
+	tr_sub = mkd_at(subs, MKD_FRAME_TOPRIGHT);
+	bl_sub = mkd_at(subs, MKD_FRAME_BOTTOMLEFT);
+	br_sub = mkd_at(subs, MKD_FRAME_BOTTOMRIGHT);
+	bottom_contents = MID(mkd_at(subs, MKD_FRAME_BOTTOM), "contents");
 	check_that(!is_hid(tl_sub) && !is_hid(tr_sub) && !is_hid(bl_sub) &&
 	                   !is_hid(br_sub) &&
 	                   CGSizeEqualToSize(get_frame(tl_sub).size, sz7) &&
@@ -856,14 +856,14 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	                   CGSizeEqualToSize(get_frame(bl_sub).size, sz7) &&
 	                   CGSizeEqualToSize(get_frame(br_sub).size, sz7),
 	           "Floating endpoint renders 1:1 7x7 corner piece layers");
-	mak4_panel_cache_usage(&bytes_before, &entries_before);
+	mkd_panel_cache_usage(&bytes_before, &entries_before);
 	check_that(bytes_before < 32768,
 	           "Panel cache holds only compact backdrop masks, no "
 	           "full-width frame rasters");
 
 	for (pi = 0; pi < TEST_LEN(poses); pi++) {
 		double p = poses[pi];
-		double ew = sf.size.width - 2.0 * MAK4_PANEL_FLOATING_GAP * p;
+		double ew = sf.size.width - 2.0 * MKD_PANEL_FLOATING_GAP * p;
 		CGRect ff, trf, brf, bf;
 
 		check_that(bg_poses(bg, &p, 1),
@@ -872,7 +872,7 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 		trf = get_frame(tr_sub);
 		brf = get_frame(br_sub);
 		subs = subs_of(frame_layer);
-		bf = get_frame(mak4_at(subs, MAK4_FRAME_BOTTOM));
+		bf = get_frame(mkd_at(subs, MKD_FRAME_BOTTOM));
 		fixed &= CGRectEqualToRect(get_frame(host), envelope);
 		thickness &= (ff.size.height == 48);
 		smooth &= fabs(ff.size.width - ew) < 1e-6;
@@ -884,11 +884,11 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 		           fabs(CGRectGetMinX(brf) - (ew - 7.0)) < 1e-6 &&
 		           fabs(bf.size.width - (ew - 14.0)) < 1e-6;
 		cached &= (MID(frame_layer, "contents") == nil) &&
-		          (mak4_at(subs, MAK4_FRAME_CENTER) == center_sub) &&
-		          (MID(mak4_at(subs, MAK4_FRAME_BOTTOM), "contents") ==
+		          (mkd_at(subs, MKD_FRAME_CENTER) == center_sub) &&
+		          (MID(mkd_at(subs, MKD_FRAME_BOTTOM), "contents") ==
 		           bottom_contents);
 	}
-	mak4_panel_cache_usage(&bytes_mid, &entries_mid);
+	mkd_panel_cache_usage(&bytes_mid, &entries_mid);
 	check_that(fixed, "the host window frame stays fixed while docking");
 	check_that(thickness,
 	           "the body stays 48 pt for every continuous pose");
@@ -908,23 +908,23 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	check_that(MID(frame_layer, "contents") == nil && is_hid(tl_sub) &&
 	                   is_hid(tr_sub) && is_hid(bl_sub) &&
 	                   is_hid(br_sub) &&
-	                   is_hid(mak4_at(subs, MAK4_FRAME_TOP)) &&
-	                   !is_hid(mak4_at(subs, MAK4_FRAME_BOTTOM)) &&
+	                   is_hid(mkd_at(subs, MKD_FRAME_TOP)) &&
+	                   !is_hid(mkd_at(subs, MKD_FRAME_BOTTOM)) &&
 	                   CGRectEqualToRect(
-				   get_frame(mak4_at(subs, MAK4_FRAME_BOTTOM)),
+				   get_frame(mkd_at(subs, MKD_FRAME_BOTTOM)),
 				   CGRectMake(0, 0, sf.size.width, 7)),
 	           "Docked endpoint hides side/corner pieces and expands "
 	           "bottom border to full width");
 	check_that(!bg_update(bg, config, targets, 1, empty_arr, NO, &err) &&
-	                   mak4_length(err) > 0,
+	                   mkd_length(err) > 0,
 	           "Mismatched host/target counts fail cleanly without "
 	           "NSCAssert");
-	mak4_panel_bg_set_floatingness(1.0);
-	rf = mak4_panel_bg_coverage_region(config, screen, NO);
-	mak4_panel_bg_set_floatingness(0.0);
-	rd = mak4_panel_bg_coverage_region(config, screen, NO);
-	rfs = mak4_panel_bg_coverage_region(config, screen, YES);
-	reg0 = mak4_at(mak4_panel_bg_regions(bg), 0);
+	mkd_panel_bg_set_floatingness(1.0);
+	rf = mkd_panel_bg_coverage_region(config, screen, NO);
+	mkd_panel_bg_set_floatingness(0.0);
+	rd = mkd_panel_bg_coverage_region(config, screen, NO);
+	rfs = mkd_panel_bg_coverage_region(config, screen, YES);
+	reg0 = mkd_at(mkd_panel_bg_regions(bg), 0);
 	check_that(CGRectEqualToRect(rf, rd) &&
 	                   CGRectGetMaxY(sf) - CGRectGetMinY(rd) == 65.0 &&
 	                   MSG(CGRect, reg0, "rectValue").size.height ==
@@ -934,20 +934,20 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	                   CGRectGetMaxY(sf) - CGRectGetMinY(rfs) == 49.0,
 	           "Coverage region stays canonical 65 pt across desktop "
 	           "poses and 49 pt in fullscreen");
-	mak4_panel_bg_set_floatingness(1.0);
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_set_floatingness(1.0);
+	mkd_panel_bg_clear(bg);
 	bg_update(bg, blur_cfg, targets, ntargets, arr1(host), NO, NULL);
-	fx = mak4_at(MID(mak4_panel_bg_content_in_panel(bg, host), "subviews"),
+	fx = mkd_at(MID(mkd_panel_bg_content_in_panel(bg, host), "subviews"),
 	             0);
 	check_that(MSG(BOOL, fx, "wantsLayer") && MID(fx, "layer") != nil,
 	           "Panel effect view becomes layer-backed immediately on "
 	           "installation");
-	if (mak4_panel_material_owned(fx) &&
-	    mak4_count(subs_of(MID(fx, "layer"))) == 1) {
+	if (mkd_panel_material_owned(fx) &&
+	    mkd_count(subs_of(MID(fx, "layer"))) == 1) {
 		double mid = 0.5;
 		id mask;
 
-		backdrop = mak4_at(subs_of(MID(fx, "layer")), 0);
+		backdrop = mkd_at(subs_of(MID(fx, "layer")), 0);
 		immediate &= CGSizeEqualToSize(get_frame(backdrop).size,
 		                               get_frame(fx).size);
 		bg_poses(bg, &mid, 1);
@@ -966,35 +966,35 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 		           "Backdrop and mask layers resize synchronously "
 		           "with continuous panel poses");
 	}
-	mak4_panel_bg_set_floatingness(1.0);
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_set_floatingness(1.0);
+	mkd_panel_bg_clear(bg);
 	{
 		id nonflt = dict_copy(docked);
-		struct mak4_surface ns;
-		struct mak4_panel_config nc;
+		struct mkd_surface ns;
+		struct mkd_panel_config nc;
 		id pcfg;
 		CGRect sf = get_frame(targets[0].screen);
 
-		mak4_put(nonflt, "floating", (id)kCFBooleanFalse);
-		nc = mak4_surface_config(nonflt);
-		ns = mak4_panel_bg_surface(nonflt, targets[0].screen, NO);
-		pcfg = mak4_panel_bg_presentation_config(nonflt, NO);
+		mkd_put(nonflt, "floating", (id)kCFBooleanFalse);
+		nc = mkd_surface_config(nonflt);
+		ns = mkd_panel_bg_surface(nonflt, targets[0].screen, NO);
+		pcfg = mkd_panel_bg_presentation_config(nonflt, NO);
 		check_that(
 			nc.floating == 0 && ns.geometry.frame.y == 0 &&
 				ns.geometry.frame.w ==
 					(int)lround(sf.size.width) &&
-				!mak4_flag(mak4_get(pcfg, "floating")),
+				!mkd_flag(mkd_get(pcfg, "floating")),
 			"Non-floating configuration keeps zero floating gap "
 			"and docked pose");
 	}
 	{
 		id bot = dict_copy(docked);
-		struct mak4_surface bs;
+		struct mkd_surface bs;
 		CGRect sf = get_frame(targets[0].screen);
 
-		mak4_put(bot, "location", STR("bottom"));
-		mak4_put(bot, "floating", (id)kCFBooleanFalse);
-		bs = mak4_panel_bg_surface(bot, targets[0].screen, NO);
+		mkd_put(bot, "location", STR("bottom"));
+		mkd_put(bot, "floating", (id)kCFBooleanFalse);
+		bs = mkd_panel_bg_surface(bot, targets[0].screen, NO);
 		check_that(bs.geometry.window.y ==
 		                           (int)lround(sf.size.height) - 48 &&
 		                   bs.borders == 1u,
@@ -1004,26 +1004,26 @@ animation(id docked, const struct mak4_space_target *targets, size_t ntargets,
 }
 
 static float
-opaque_opacity(struct mak4_panel_bg *bg, id base, const char *k1, id v1,
-               const char *k2, id v2, const struct mak4_space_target *targets,
+opaque_opacity(struct mkd_panel_bg *bg, id base, const char *k1, id v1,
+               const char *k2, id v2, const struct mkd_space_target *targets,
                size_t ntargets, id host)
 {
 	id cfg = dict_copy(base);
 
 	if (k1)
-		mak4_put(cfg, k1, v1);
+		mkd_put(cfg, k1, v1);
 	if (k2)
-		mak4_put(cfg, k2, v2);
+		mkd_put(cfg, k2, v2);
 	bg_update(bg, cfg, targets, ntargets, arr1(host), YES, NULL);
 	return get_op(
-		mak4_at(layers_of(bg, host), MAK4_PANEL_BG_SHADOW_LAYERS + 1));
+		mkd_at(layers_of(bg, host), MKD_PANEL_BG_SHADOW_LAYERS + 1));
 }
 
 static void
-opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
+opacity(id docked, const struct mkd_space_target *targets, size_t ntargets,
         id host)
 {
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id layers, translucent, solid;
 	id hold, fade, cfg_yes, cfg_no, empty_idx;
 	__block uint64_t evaluated = 0;
@@ -1039,22 +1039,22 @@ opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	                          ntargets, host) == 1.0f,
 	           "adaptive, covered: opaque");
 	layers = layers_of(bg, host);
-	translucent = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS);
-	solid = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS + 1);
+	translucent = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS);
+	solid = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS + 1);
 	check_that(get_op(translucent) == 0.0f,
 	           "settled opaque stops painting the translucent frame");
 	hold = anim_key(translucent, "translucentVisibility");
 	check_that(MSG1(BOOL, MID(hold, "calculationMode"), "isEqual:", id,
 	                kCAAnimationDiscrete) &&
 	                   MSG1(BOOL, MID(hold, "values"), "isEqual:", id,
-	                        arr2(mak4_integer(1), mak4_integer(0))) &&
+	                        arr2(mkd_integer(1), mkd_integer(0))) &&
 	                   fabs(MSG(double, hold, "duration") - 0.2) < 1e-9,
 	           "the translucent frame is held visible until the 200 ms "
 	           "fade ends");
 	fade = anim_key(solid, "panelOpacity");
 	cfg_yes = dict_copy(docked);
-	mak4_put(cfg_yes, "panelCovered", (id)kCFBooleanTrue);
-	mak4_panel_bg_apply_appearance(bg, cfg_yes);
+	mkd_put(cfg_yes, "panelCovered", (id)kCFBooleanTrue);
+	mkd_panel_bg_apply_appearance(bg, cfg_yes);
 	check_that(fade && anim_key(solid, "panelOpacity") == fade &&
 	                   anim_key(translucent, "translucentVisibility") ==
 	                           hold,
@@ -1072,7 +1072,7 @@ opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	           "Space changes settle both frame layers without a "
 	           "cross-Space fade");
 	cfg_no = dict_copy(docked);
-	mak4_put(cfg_no, "panelCovered", (id)kCFBooleanFalse);
+	mkd_put(cfg_no, "panelCovered", (id)kCFBooleanFalse);
 	empty_idx = MID(CLS("NSIndexSet"), "indexSet");
 	bg_apply(bg, cfg_no, nil, empty_idx, NULL, NO);
 	check_that(get_op(solid) == 1.0f,
@@ -1097,7 +1097,7 @@ opacity(id docked, const struct mak4_space_target *targets, size_t ntargets,
 	                          (id)kCFBooleanTrue, targets, ntargets,
 	                          host) == 0.0f,
 	           "translucent mode ignores covering");
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 }
 
 static void
@@ -1133,7 +1133,7 @@ contrast_matches_kwin(double c, double inten, double sat)
 	                      { 0, 0, inten, 0 },
 	                      { 0, 0, 0, 1.0 } };
 	double cs[4][4], prod[4][4];
-	struct mak4_color_matrix m;
+	struct mkd_color_matrix m;
 	int row, col;
 
 	for (row = 0; row < 3; row++)
@@ -1143,7 +1143,7 @@ contrast_matches_kwin(double c, double inten, double sat)
 	satm[3][3] = 1.0;
 	mat4_mul(cont, satm, cs);
 	mat4_mul(cs, intm, prod);
-	m = mak4_panel_contrast_matrix(c, inten, sat);
+	m = mkd_panel_contrast_matrix(c, inten, sat);
 	for (row = 0; row < 4; row++) {
 		for (col = 0; col < 4; col++)
 			if (fabs((double)m.m[row * 5 + col] - prod[col][row]) >
@@ -1158,7 +1158,7 @@ contrast_matches_kwin(double c, double inten, double sat)
 static void
 saturation(void)
 {
-	struct mak4_color_matrix m = mak4_panel_saturation_matrix(1.5);
+	struct mkd_color_matrix m = mkd_panel_saturation_matrix(1.5);
 
 	check_section("KWin blur colorTransformMatrix(Saturation / 100, 1.0), "
 	              "default Saturation 150");
@@ -1172,7 +1172,7 @@ saturation(void)
 }
 
 static void
-contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
+contrast_and_zero_blur(id docked, const struct mkd_space_target *targets,
                        size_t ntargets, id host)
 {
 	static const struct {
@@ -1186,11 +1186,11 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 		{ "Breeze Dark (0.2, 0.6, 10.0)", 0.2, 0.6, 10.0 },
 	};
 	char root[PATH_MAX], plasmarc[PATH_MAX];
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id cfg, fx, backdrop, flist, f0, ftype;
 	id ident1, ident2, ccfg;
-	struct mak4_blur blur;
-	struct mak4_color_matrix got, want;
+	struct mkd_blur blur;
+	struct mkd_color_matrix got, want;
 	size_t ci;
 	int match = 1, k;
 
@@ -1201,13 +1201,13 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 		           cases[ci].name);
 
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "blurStrength", mak4_integer(0));
-	mak4_put(cfg, "contrast", mak4_number(0.9));
-	mak4_put(cfg, "intensity", mak4_number(1.1));
-	mak4_put(cfg, "contrastSaturation", mak4_number(1.4));
-	blur = mak4_surface_blur(cfg);
-	check_that(mak4_panel_bg_validate(cfg) == nil && blur.strength == 0 &&
-	                   mak4_panel_blur_sigma(blur.strength) == 0.0 &&
+	mkd_put(cfg, "blurStrength", mkd_integer(0));
+	mkd_put(cfg, "contrast", mkd_number(0.9));
+	mkd_put(cfg, "intensity", mkd_number(1.1));
+	mkd_put(cfg, "contrastSaturation", mkd_number(1.4));
+	blur = mkd_surface_blur(cfg);
+	check_that(mkd_panel_bg_validate(cfg) == nil && blur.strength == 0 &&
+	                   mkd_panel_blur_sigma(blur.strength) == 0.0 &&
 	                   blur.contrast.enabled &&
 	                   fabs(blur.contrast.contrast - 0.9) < 1e-9 &&
 	                   fabs(blur.contrast.intensity - 1.1) < 1e-9 &&
@@ -1217,18 +1217,18 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 	check_that(bg_update(bg, cfg, targets, ntargets, arr1(host), NO, NULL),
 	           "panel background configures with blurStrength 0 and "
 	           "active contrast");
-	fx = mak4_at(MID(mak4_panel_bg_content_in_panel(bg, host), "subviews"),
+	fx = mkd_at(MID(mkd_panel_bg_content_in_panel(bg, host), "subviews"),
 	             0);
 	ident1 = MID(fx, "identifier");
-	if (mak4_panel_material_owned(fx) &&
-	    mak4_count(subs_of(MID(fx, "layer"))) == 1) {
-		backdrop = mak4_at(subs_of(MID(fx, "layer")), 0);
+	if (mkd_panel_material_owned(fx) &&
+	    mkd_count(subs_of(MID(fx, "layer"))) == 1) {
+		backdrop = mkd_at(subs_of(MID(fx, "layer")), 0);
 		flist = MID(backdrop, "filters");
-		f0 = mak4_count(flist) == 1 ? mak4_at(flist, 0) : nil;
+		f0 = mkd_count(flist) == 1 ? mkd_at(flist, 0) : nil;
 		ftype = f0 ? MID(f0, "type") : nil;
-		want = mak4_panel_contrast_matrix(0.9, 1.1, 1.4);
+		want = mkd_panel_contrast_matrix(0.9, 1.1, 1.4);
 		if (f0) {
-			got = MSG(struct mak4_color_matrix,
+			got = MSG(struct mkd_color_matrix,
 			          MSG1(id, f0, "valueForKey:", id,
 			               STR("inputColorMatrix")),
 			          "CAColorMatrixValue");
@@ -1239,50 +1239,50 @@ contrast_and_zero_blur(id docked, const struct mak4_space_target *targets,
 			match = 0;
 		}
 		check_that(
-			mak4_count(flist) == 1 &&
-				mak4_kind(ftype, "NSString") &&
+			mkd_count(flist) == 1 &&
+				mkd_kind(ftype, "NSString") &&
 				!strcmp(MSG(const char *, ftype, "UTF8String"),
 				        "colorMatrix") &&
 				match,
 			"blurStrength 0 omits gaussianBlur while keeping "
 			"colorMatrix active");
 	}
-	mak4_put(cfg, "contrast", mak4_number(0.3));
-	mak4_put(cfg, "intensity", mak4_number(0.5));
-	mak4_put(cfg, "contrastSaturation", mak4_number(1.9));
+	mkd_put(cfg, "contrast", mkd_number(0.3));
+	mkd_put(cfg, "intensity", mkd_number(0.5));
+	mkd_put(cfg, "contrastSaturation", mkd_number(1.9));
 	bg_update(bg, cfg, targets, ntargets, arr1(host), NO, NULL);
 	ident2 = MID(fx, "identifier");
 	check_that(ident1 && ident2 &&
 	                   !MSG1(BOOL, ident1, "isEqual:", id, ident2),
 	           "changing contrast changes effect.identifier for "
 	           "reconfiguration");
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 
-	test_mkdtemp(root, sizeof(root), "mak4-bg-contrast");
+	test_mkdtemp(root, sizeof(root), "mkd-bg-contrast");
 	snprintf(plasmarc, sizeof(plasmarc), "%s/plasmarc", root);
 	test_write_text(
 		plasmarc,
 		"[ContrastEffect]\nenabled=true\ncontrast=0.3\nintensity=0.5\n"
 		"saturation=1.9\n");
 	ccfg = dict1("panelAssets", STR(root));
-	blur = mak4_surface_blur(ccfg);
+	blur = mkd_surface_blur(ccfg);
 	check_that(blur.contrast.enabled &&
-	                   !mak4_panel_contrast_is_identity(blur.contrast),
+	                   !mkd_panel_contrast_is_identity(blur.contrast),
 	           "plasmarc [ContrastEffect] enables contrast by default");
-	mak4_put(ccfg, "backgroundContrast", (id)kCFBooleanFalse);
-	blur = mak4_surface_blur(ccfg);
+	mkd_put(ccfg, "backgroundContrast", (id)kCFBooleanFalse);
+	blur = mkd_surface_blur(ccfg);
 	check_that(!blur.contrast.enabled &&
-	                   mak4_panel_contrast_is_identity(blur.contrast),
+	                   mkd_panel_contrast_is_identity(blur.contrast),
 	           "backgroundContrast: false disables [ContrastEffect] and "
 	           "yields identity when saturation is unset");
-	mak4_put(ccfg, "contrast", (id)kCFBooleanTrue);
-	check_that(mak4_length(mak4_panel_bg_validate(ccfg)) > 0,
+	mkd_put(ccfg, "contrast", (id)kCFBooleanTrue);
+	check_that(mkd_length(mkd_panel_bg_validate(ccfg)) > 0,
 	           "boolean contrast: true is still rejected");
-	mak4_put(ccfg, "contrast", mak4_number(0.9));
-	mak4_put(ccfg, "intensity", mak4_number(1.1));
-	mak4_put(ccfg, "contrastSaturation", mak4_number(1.4));
-	blur = mak4_surface_blur(ccfg);
-	check_that(mak4_surface_validate(ccfg) == NULL &&
+	mkd_put(ccfg, "contrast", mkd_number(0.9));
+	mkd_put(ccfg, "intensity", mkd_number(1.1));
+	mkd_put(ccfg, "contrastSaturation", mkd_number(1.4));
+	blur = mkd_surface_blur(ccfg);
+	check_that(mkd_surface_validate(ccfg) == NULL &&
 	                   blur.contrast.enabled &&
 	                   fabs(blur.contrast.contrast - 0.9) < 1e-9 &&
 	                   fabs(blur.contrast.intensity - 1.1) < 1e-9 &&
@@ -1303,11 +1303,11 @@ cov_window(CGRect frame, int level, double alpha)
 
 	MV2(d, "setObject:forKey:", id, (id)bounds, id, (id)kCGWindowBounds);
 	CFRelease(bounds);
-	MV2(d, "setObject:forKey:", id, mak4_integer(level), id,
+	MV2(d, "setObject:forKey:", id, mkd_integer(level), id,
 	    (id)kCGWindowLayer);
-	MV2(d, "setObject:forKey:", id, mak4_number(alpha), id,
+	MV2(d, "setObject:forKey:", id, mkd_number(alpha), id,
 	    (id)kCGWindowAlpha);
-	MV2(d, "setObject:forKey:", id, mak4_integer(getpid()), id,
+	MV2(d, "setObject:forKey:", id, mkd_integer(getpid()), id,
 	    (id)kCGWindowOwnerPID);
 	return d;
 }
@@ -1323,11 +1323,11 @@ concurrent_window_queries(void)
 	int valid;
 
 	dispatch_apply(TEST_LEN(bounds), DISPATCH_APPLY_AUTO, ^(size_t index) {
-	  if (!mak4_window_bounds(window, &results[index]))
+	  if (!mkd_window_bounds(window, &results[index]))
 		  results[index] = CGRectNull;
 	});
 	/* An unordered panel can legitimately have zero layout bounds. */
-	valid = mak4_window_bounds(window, &reference);
+	valid = mkd_window_bounds(window, &reference);
 	for (i = 0; valid && i < TEST_LEN(bounds); i++)
 		if (CGRectIsNull(bounds[i]) ||
 		    !CGRectEqualToRect(reference, bounds[i]))
@@ -1349,62 +1349,62 @@ coverage(void)
 	check_section("Coverage: the panel moved 1 pt in from its edge "
 	              "(panelview.cpp:812-830, Panel.qml:120)");
 	check_that(CGRectEqualToRect(
-			   mak4_coverage_region(CGRectMake(0, 876, 1440, 24),
+			   mkd_coverage_region(CGRectMake(0, 876, 1440, 24),
 			                        screen, "top", 1),
 			   region),
 	           "a top panel's region is 1 pt lower");
 	check_that(CGRectEqualToRect(
-			   mak4_coverage_region(CGRectMake(0, 0, 1440, 24),
+			   mkd_coverage_region(CGRectMake(0, 0, 1440, 24),
 			                        screen, "bottom", 1),
 			   CGRectMake(0, 1, 1440, 24)),
 	           "a bottom panel's region is 1 pt higher");
-	check_that(mak4_windows_cover((CFArrayRef)arr1(ordinary), region, 900),
+	check_that(mkd_windows_cover((CFArrayRef)arr1(ordinary), region, 900),
 	           "an ordinary window reaching the region covers the panel, "
 	           "even our own");
 	MV2(tile, "setObject:forKey:", id,
-	    mak4_integer(MSG(long, panel, "windowNumber")), id,
+	    mkd_integer(MSG(long, panel, "windowNumber")), id,
 	    (id)kCGWindowNumber);
-	check_that(!mak4_window_covers((CFDictionaryRef)tile, region, 900),
+	check_that(!mkd_window_covers((CFDictionaryRef)tile, region, 900),
 	           "A minimize tile over the panel does not move the layout "
 	           "frame");
 	MV(panel, "close");
 	check_that(
-		!mak4_windows_cover((CFArrayRef)arr1(cov_window(
-					    region, MAK4_PANEL_BG_LEVEL, 1)),
+		!mkd_windows_cover((CFArrayRef)arr1(cov_window(
+					    region, MKD_PANEL_BG_LEVEL, 1)),
 		                    region, 900),
 		"windows above layer 0 do not count");
 	check_that(
-		!mak4_windows_cover((CFArrayRef)arr1(cov_window(region, 0, 0)),
+		!mkd_windows_cover((CFArrayRef)arr1(cov_window(region, 0, 0)),
 		                    region, 900),
 		"transparent windows do not count");
-	check_that(!mak4_windows_cover(
+	check_that(!mkd_windows_cover(
 			   (CFArrayRef)arr1(cov_window(
 				   CGRectMake(0, 20, 600, 400), 0, 1)),
 			   region, 900),
 	           "distant windows do not count");
-	check_that(!mak4_windows_cover(NULL, region, 900) &&
-	                   !mak4_windows_cover((CFArrayRef)arr1(ordinary),
+	check_that(!mkd_windows_cover(NULL, region, 900) &&
+	                   !mkd_windows_cover((CFArrayRef)arr1(ordinary),
 	                                       CGRectZero, 900),
 	           "no snapshot or an empty region never covers");
 }
 
 static void
-snapshot_ordering(id docked, const struct mak4_space_target *targets,
+snapshot_ordering(id docked, const struct mkd_space_target *targets,
                   size_t ntargets, id host)
 {
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id cfg;
 
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("opaque"));
+	mkd_put(cfg, "opacityMode", STR("opaque"));
 	bg_update(bg, cfg, targets, ntargets, arr1(host), YES, NULL);
 	query_window = host;
 	query_before = get_frame(host);
 	coverage_queries = 0;
 	query_ordered = 1;
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("adaptive"));
-	mak4_put(cfg, "thickness", mak4_integer(32));
+	mkd_put(cfg, "opacityMode", STR("adaptive"));
+	mkd_put(cfg, "thickness", mkd_integer(32));
 	bg_update(bg, cfg, targets, ntargets, arr1(host), YES, NULL);
 	check_that(coverage_queries == 1 && query_ordered &&
 	                   !CGRectEqualToRect(get_frame(host), query_before),
@@ -1413,72 +1413,72 @@ snapshot_ordering(id docked, const struct mak4_space_target *targets,
 	query_before = get_frame(host);
 	coverage_queries = 0;
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("adaptive"));
+	mkd_put(cfg, "opacityMode", STR("adaptive"));
 	bg_update(bg, cfg, targets, ntargets, arr1(host), NO, NULL);
 	check_that(coverage_queries == 0,
 	           "Host animation updates acquire no background snapshot");
-	mak4_put(cfg, "panelCovered", (id)kCFBooleanFalse);
+	mkd_put(cfg, "panelCovered", (id)kCFBooleanFalse);
 	bg_update(bg, cfg, targets, ntargets, arr1(host), YES, NULL);
 	check_that(coverage_queries == 0,
 	           "Pinned coverage acquires no snapshot");
 	query_window = nil;
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 }
 
 static void
-backdrop_gating(id docked, const struct mak4_space_target *targets, id host)
+backdrop_gating(id docked, const struct mkd_space_target *targets, id host)
 {
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id cfg, art, fx, bd, layers, opaque;
 
 	check_section("Backdrop and mask compaction gating");
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("translucent"));
+	mkd_put(cfg, "opacityMode", STR("translucent"));
 	bg_update(bg, cfg, targets, 1, arr1(host), YES, NULL);
 	layers = layers_of(bg, host);
-	opaque = mak4_at(layers, MAK4_PANEL_BG_SHADOW_LAYERS + 1);
-	check_that(!mak4_count(subs_of(opaque)),
+	opaque = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS + 1);
+	check_that(!mkd_count(subs_of(opaque)),
 	           "Translucent mode skips loading opaque frame sublayers");
 
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("adaptive"));
-	mak4_put(cfg, "panelCovered", (id)kCFBooleanFalse);
+	mkd_put(cfg, "opacityMode", STR("adaptive"));
+	mkd_put(cfg, "panelCovered", (id)kCFBooleanFalse);
 	bg_update(bg, cfg, targets, 1, arr1(host), YES, NULL);
-	art = mak4_panel_bg_content_in_panel(bg, host);
-	fx = mak4_at(MID(art, "subviews"), 0);
-	bd = mak4_at(MID(MID(fx, "layer"), "sublayers"), 0);
-	check_that(mak4_kind(bd, "CABackdropLayer") &&
+	art = mkd_panel_bg_content_in_panel(bg, host);
+	fx = mkd_at(MID(art, "subviews"), 0);
+	bd = mkd_at(MID(MID(fx, "layer"), "sublayers"), 0);
+	check_that(mkd_kind(bd, "CABackdropLayer") &&
 	                   MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
 	           "Adaptive uncovered mode enables backdrop layer and view");
 
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("opaque"));
+	mkd_put(cfg, "opacityMode", STR("opaque"));
 	bg_apply(bg, cfg, nil, nil, NULL, NO);
 	check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
 	           "Immediate opaque mode disables backdrop layer and hides "
 	           "effect view");
 
-	mak4_panel_bg_set_visible(host, YES);
+	mkd_panel_bg_set_visible(host, YES);
 	check_that(
 		!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
 		"Visible notification keeps backdrop disabled while opaque");
 
 	cfg = dict_copy(docked);
-	mak4_put(cfg, "opacityMode", STR("translucent"));
+	mkd_put(cfg, "opacityMode", STR("translucent"));
 	bg_apply(bg, cfg, nil, nil, NULL, NO);
 	check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
 	           "Switching back to translucent re-enables backdrop "
 	           "immediately");
 
-	mak4_panel_bg_set_visible(host, NO);
+	mkd_panel_bg_set_visible(host, NO);
 	check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
 	           "Off-space or hidden panel disables backdrop layer");
 
-	mak4_panel_bg_set_visible(host, YES);
+	mkd_panel_bg_set_visible(host, YES);
 	check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
 	           "Returning to visible space re-enables translucent "
 	           "backdrop");
-	mak4_panel_bg_clear(bg);
+	mkd_panel_bg_clear(bg);
 }
 
 static void
@@ -1487,8 +1487,8 @@ mask_compaction_1d(const char *directory)
 	char root[PATH_MAX], p[PATH_MAX], err[256] = "";
 	unsigned char white[4] = { 255, 255, 255, 255 };
 	FILE *fp;
-	struct mak4_frame_assets *fa;
-	const struct mak4_frame_piece *mp;
+	struct mkd_frame_assets *fa;
+	const struct mkd_frame_piece *mp;
 	CGImageRef sm;
 	static const char *const parts[18] = {
 		"south-center",          "south-top",
@@ -1503,7 +1503,7 @@ mask_compaction_1d(const char *directory)
 	};
 	size_t i;
 
-	test_mkdtemp(root, sizeof(root), "mak4-1dmask");
+	test_mkdtemp(root, sizeof(root), "mkd-1dmask");
 	snprintf(p, sizeof(p), "%s/pieces.tsv", root);
 	CHECK((fp = fopen(p, "w")) != NULL);
 	fprintf(fp, "frame\tsouth\t1\nmargins\tsouth\t6\t6\t6\t6\n");
@@ -1514,9 +1514,9 @@ mask_compaction_1d(const char *directory)
 		snprintf(p, sizeof(p), "%s/%s.png", root, parts[i]);
 		write_png_rgba(p, 8, 8, white, white, 0);
 	}
-	fa = mak4_frame_assets_open_side(root, "south", err, sizeof(err));
-	mp = fa ? mak4_frame_assets_find(fa, "mask-south-bottom") : NULL;
-	sm = mak4_panel_stretch_mask(root, "bottom", MAK4_PANEL_BOTTOM, 400,
+	fa = mkd_frame_assets_open_side(root, "south", err, sizeof(err));
+	mp = fa ? mkd_frame_assets_find(fa, "mask-south-bottom") : NULL;
+	sm = mkd_panel_stretch_mask(root, "bottom", MKD_PANEL_BOTTOM, 400,
 	                             48, 2.0, err, sizeof(err));
 	check_that(mp && mp->image && CGImageGetBitsPerPixel(mp->image) == 8 &&
 	                   CGImageGetWidth(mp->image) == 1 &&
@@ -1528,28 +1528,28 @@ mask_compaction_1d(const char *directory)
 	if (sm)
 		CGImageRelease(sm);
 	if (fa)
-		mak4_frame_assets_close(fa);
+		mkd_frame_assets_close(fa);
 	test_rmtree(root);
 
-	fa = mak4_frame_assets_open_side(directory, "north", err, sizeof(err));
-	mp = fa ? mak4_frame_assets_find(fa, "mask-north-bottom") : NULL;
+	fa = mkd_frame_assets_open_side(directory, "north", err, sizeof(err));
+	mp = fa ? mkd_frame_assets_find(fa, "mask-north-bottom") : NULL;
 	check_that(mp && mp->image && CGImageGetBitsPerPixel(mp->image) == 8 &&
 	                   CGImageGetWidth(mp->image) == 2048 &&
 	                   CGImageGetHeight(mp->image) == 2,
 	           "Oxygen 16-bit mask-north-bottom compacts to 2048x2 8-bit "
 	           "alpha");
 	if (fa)
-		mak4_frame_assets_close(fa);
+		mkd_frame_assets_close(fa);
 }
 
 static void
-fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
+fullscreen_never_floats(id docked, const struct mkd_space_target *targets,
                         id host)
 {
-	struct mak4_panel_bg *bg = mak4_panel_bg_new();
+	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id screen = targets[0].screen;
 	id host2 = make_panel(CGRectMake(0, 0, 400, 48), YES);
-	struct mak4_space_target two[2], alt[2];
+	struct mkd_space_target two[2], alt[2];
 	CGRect sf = get_frame(screen);
 	double hostile[2] = { 1.0, 1.0 };
 	double mid[2] = { 0.5, 1.0 };
@@ -1567,56 +1567,56 @@ fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
 	alt[0] = two[0];
 	alt[1] = two[1];
 	alt[1].fullscreen = 0;
-	check_that(!mak4_space_targets_equal(two, 2, alt, 2),
-	           "mak4_space_targets_equal distinguishes fullscreen flag");
+	check_that(!mkd_space_targets_equal(two, 2, alt, 2),
+	           "mkd_space_targets_equal distinguishes fullscreen flag");
 	alt[1] = two[1];
 	alt[1].parent += 1;
-	check_that(!mak4_space_targets_equal(two, 2, alt, 2),
-	           "mak4_space_targets_equal distinguishes parent Space");
+	check_that(!mkd_space_targets_equal(two, 2, alt, 2),
+	           "mkd_space_targets_equal distinguishes parent Space");
 
 	for (integ = 0; integ <= 1; integ++) {
 		id cfg = dict_copy(docked), pcfg, fl, subs;
-		struct mak4_surface sfor, sbg;
+		struct mkd_surface sfor, sbg;
 		CGRect pf, bf;
 		struct panel_bg_slot *slot;
 
-		mak4_put(cfg, "floating", (id)kCFBooleanTrue);
-		mak4_put(cfg, "integrated",
+		mkd_put(cfg, "floating", (id)kCFBooleanTrue);
+		mkd_put(cfg, "integrated",
 		         integ ? (id)kCFBooleanTrue : (id)kCFBooleanFalse);
-		mak4_put(cfg, "floatingness", mak4_number(1.0));
-		mak4_panel_bg_set_floatingness(1.0);
-		sfor = mak4_surface_for(cfg, sf, 1, 1.0);
-		sbg = mak4_panel_bg_surface(cfg, screen, YES);
-		pcfg = mak4_panel_bg_presentation_config(cfg, YES);
+		mkd_put(cfg, "floatingness", mkd_number(1.0));
+		mkd_panel_bg_set_floatingness(1.0);
+		sfor = mkd_surface_for(cfg, sf, 1, 1.0);
+		sbg = mkd_panel_bg_surface(cfg, screen, YES);
+		pcfg = mkd_panel_bg_presentation_config(cfg, YES);
 		check_that(sfor.geometry.frame.x == 0 &&
 		                   sfor.geometry.frame.y == 0 &&
 		                   sfor.geometry.frame.w ==
 		                           (int)lround(sf.size.width) &&
-		                   sfor.borders == MAK4_PANEL_BOTTOM &&
+		                   sfor.borders == MKD_PANEL_BOTTOM &&
 		                   sbg.geometry.frame.x == 0 &&
 		                   sbg.geometry.frame.y == 0 &&
 		                   sbg.geometry.frame.w ==
 		                           (int)lround(sf.size.width) &&
-		                   sbg.borders == MAK4_PANEL_BOTTOM &&
-		                   !mak4_flag(mak4_get(pcfg, "floating")) &&
-		                   mak4_double(mak4_get(
+		                   sbg.borders == MKD_PANEL_BOTTOM &&
+		                   !mkd_flag(mkd_get(pcfg, "floating")) &&
+		                   mkd_double(mkd_get(
 					   pcfg, "floatingness")) == 0.0,
 		           integ ? "Integrated fullscreen surface and "
 		                   "presentation config stay docked" :
 		                   "Non-integrated fullscreen surface and "
 		                   "presentation config stay docked");
 
-		mak4_panel_bg_set_poses(bg, hostile, 2);
+		mkd_panel_bg_set_poses(bg, hostile, 2);
 		check_that(bg_update(bg, cfg, two, 2, arr2(host, host2), NO,
 		                     NULL),
 		           "Background updates desktop + fullscreen pair with "
 		           "hostile poses");
 		bg_poses(bg, mid, 2);
 		bg_poses(bg, high, 2);
-		pf = mak4_panel_bg_panel_frame(bg, 1);
-		bf = mak4_panel_bg_base_frame(bg, 1);
-		fl = mak4_at(layers_of(bg, host2),
-		             MAK4_PANEL_BG_SHADOW_LAYERS);
+		pf = mkd_panel_bg_panel_frame(bg, 1);
+		bf = mkd_panel_bg_base_frame(bg, 1);
+		fl = mkd_at(layers_of(bg, host2),
+		             MKD_PANEL_BG_SHADOW_LAYERS);
 		subs = subs_of(fl);
 		slot = &bg->slots[1];
 		check_that(
@@ -1627,23 +1627,23 @@ fullscreen_never_floats(id docked, const struct mak4_space_target *targets,
 				pf.origin.x == 0.0 &&
 				pf.size.width == sf.size.width &&
 				bf.size.height == 48.0 + 8.0 &&
-				is_hid(mak4_at(subs, MAK4_FRAME_TOP)) &&
-				is_hid(mak4_at(subs, MAK4_FRAME_LEFT)) &&
-				is_hid(mak4_at(subs, MAK4_FRAME_RIGHT)) &&
-				is_hid(mak4_at(subs, MAK4_FRAME_TOPLEFT)) &&
-				is_hid(mak4_at(subs, MAK4_FRAME_TOPRIGHT)) &&
-				is_hid(mak4_at(subs, MAK4_FRAME_BOTTOMLEFT)) &&
-				is_hid(mak4_at(subs,
-				               MAK4_FRAME_BOTTOMRIGHT)) &&
-				!is_hid(mak4_at(subs, MAK4_FRAME_BOTTOM)) &&
-				get_frame(mak4_at(subs, MAK4_FRAME_BOTTOM))
+				is_hid(mkd_at(subs, MKD_FRAME_TOP)) &&
+				is_hid(mkd_at(subs, MKD_FRAME_LEFT)) &&
+				is_hid(mkd_at(subs, MKD_FRAME_RIGHT)) &&
+				is_hid(mkd_at(subs, MKD_FRAME_TOPLEFT)) &&
+				is_hid(mkd_at(subs, MKD_FRAME_TOPRIGHT)) &&
+				is_hid(mkd_at(subs, MKD_FRAME_BOTTOMLEFT)) &&
+				is_hid(mkd_at(subs,
+				               MKD_FRAME_BOTTOMRIGHT)) &&
+				!is_hid(mkd_at(subs, MKD_FRAME_BOTTOM)) &&
+				get_frame(mkd_at(subs, MKD_FRAME_BOTTOM))
 						.size.width == sf.size.width,
 			integ ? "Integrated fullscreen slot keeps full width, "
 				"x == 0, pose == 0 and no floating borders" :
 				"Non-integrated fullscreen slot keeps full "
 				"width, x == 0, pose == 0 and no floating "
 				"borders");
-		mak4_panel_bg_clear(bg);
+		mkd_panel_bg_clear(bg);
 	}
 	MV(host2, "close");
 }
@@ -1653,7 +1653,7 @@ main(void)
 {
 	void *pool = objc_autoreleasePoolPush();
 	char cwd[PATH_MAX], assets_path[PATH_MAX];
-	struct mak4_space_target targets[64] = { { 0 } };
+	struct mkd_space_target targets[64] = { { 0 } };
 	size_t ntargets;
 	id docked, screens, first_screen, host, root, tasks;
 	int status;
@@ -1663,21 +1663,21 @@ main(void)
 	               "%s/build/assets/panel",
 	               cwd) < (int)sizeof(assets_path));
 	docked = dict1("panelAssets", STR(assets_path));
-	mak4_put(docked, "location", STR("top"));
-	mak4_put(docked, "thickness", mak4_integer(48));
-	mak4_put(docked, "blurStrength", mak4_integer(5));
+	mkd_put(docked, "location", STR("top"));
+	mkd_put(docked, "thickness", mkd_integer(48));
+	mkd_put(docked, "blurStrength", mkd_integer(5));
 
 	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
 	     "setActivationPolicy:", long, 2);
 	concurrent_window_queries();
 	screens = MID(CLS("NSScreen"), "screens");
-	first_screen = mak4_count(screens) ? mak4_at(screens, 0) : nil;
-	check_that(mak4_coverage_primary_height() ==
+	first_screen = mkd_count(screens) ? mkd_at(screens, 0) : nil;
+	check_that(mkd_coverage_primary_height() ==
 	                   CGRectGetMaxY(get_frame(first_screen)),
 	           "C coverage reference matches the primary Cocoa screen");
 	space_opacity();
 	mask_storage(assets_path);
-	ntargets = mak4_space_targets(nil, targets, TEST_LEN(targets));
+	ntargets = mkd_space_targets(nil, targets, TEST_LEN(targets));
 	if (!ntargets) {
 		puts("SKIP: no native menu Space");
 		objc_autoreleasePoolPop(pool);
@@ -1685,7 +1685,7 @@ main(void)
 	}
 	targets[0].fullscreen = 0;
 	host = make_panel(CGRectMake(0, 0, 400, 48), YES);
-	MV1(host, "setIdentifier:", id, STR("mak4.panel"));
+	MV1(host, "setIdentifier:", id, STR("makde.panel"));
 	root = MID(host, "contentView");
 	tasks = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
 	             MSG(CGRect, root, "bounds"));
@@ -1706,7 +1706,7 @@ main(void)
 	coverage();
 
 	MV(host, "close");
-	mak4_panel_cache_clear();
+	mkd_panel_cache_clear();
 	status = check_finish("Panel background");
 	objc_autoreleasePoolPop(pool);
 	return status;

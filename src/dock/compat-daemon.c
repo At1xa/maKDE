@@ -10,7 +10,7 @@
 #include "compat-server.h"
 struct _malloc_zone_t;
 extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
-static struct mak4_dock_server *srv;
+static struct mkd_dock_server *srv;
 static const char *svc_name;
 static int stopg;
 static dispatch_source_t srcs[3];
@@ -26,7 +26,7 @@ stop_cli(int st)
 			dispatch_release(srcs[i]);
 			srcs[i] = 0;
 		}
-	mak4_dock_server_stop(srv);
+	mkd_dock_server_stop(srv);
 	srv = 0;
 	fflush(stdout);
 	_exit(st);
@@ -43,7 +43,7 @@ on_ev(const char *ev, void *ctx)
 {
 	(void)ctx;
 	if (!strcmp(ev, "listening")) {
-		fprintf(stderr, "mak4-dockd: listening on %s\n", svc_name);
+		fprintf(stderr, "mkd-dockd: listening on %s\n", svc_name);
 		fflush(stderr);
 	}
 	if (printf("{\"event\":\"%s\"}\n", ev) < 0 || fflush(stdout))
@@ -91,11 +91,11 @@ main(int argc, char **argv)
 							    stop_cli(0);
 							  }),
 			dispatch_resume(srcs[i]);
-	if (!(srv = mak4_dock_server_start(svc_name, on_ev, on_badge, 0,
+	if (!(srv = mkd_dock_server_start(svc_name, on_ev, on_badge, 0,
 	                                   &err)))
-		return fprintf(stderr, "mak4-dockd: start failed (%d)\n", err),
+		return fprintf(stderr, "mkd-dockd: start failed (%d)\n", err),
 		       err == EINVAL ? 2 : 1;
-	if ((pe = getenv("MAK4_DOCK_PARENT_PID"))) {
+	if ((pe = getenv("MKD_DOCK_PARENT_PID"))) {
 		char *end = 0;
 		long pr = strtol(pe, &end, 10);
 		if (!end || *end || pr <= 1 || pr > INT32_MAX ||
@@ -104,7 +104,7 @@ main(int argc, char **argv)
 			      DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pr,
 			      DISPATCH_PROC_EXIT,
 			      dispatch_get_main_queue()))) {
-			fprintf(stderr, "mak4-dockd: invalid parent\n");
+			fprintf(stderr, "mkd-dockd: invalid parent\n");
 			stop_cli(1);
 		}
 		dispatch_source_set_event_handler(srcs[2], ^{

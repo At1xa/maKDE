@@ -25,8 +25,8 @@
 #include "icon-cache.h"
 #include "image.h"
 #include "objc.h"
-#define has_xtag mak4_icon_has_xattr
-#define valid_nm mak4_icon_valid_name
+#define has_xtag mkd_icon_has_xattr
+#define valid_nm mkd_icon_valid_name
 #define EQ(a, b) (!strcmp((a), (b)))
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define RP(o, d, n) \
@@ -38,7 +38,7 @@
 #define R4(r) RX(r), RY(r), RW(r), RH(r)
 #define I(c, x) ((c) ? (void)(x) : (void)0)
 #define OEXCL (O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC)
-#define DTXT(o) ((o) ? mak4_utf8(MID((o), "description")) : "")
+#define DTXT(o) ((o) ? mkd_utf8(MID((o), "description")) : "")
 #define DIE(x, ...) I((x), die(__VA_ARGS__))
 #define GR(p, n, c)                                                   \
         ((p) = (n) < (c) ? (p) :                                      \
@@ -63,8 +63,8 @@
         }
 #define SFIND "findStoreUnitForIcon:descriptor:UUID:validationToken:"
 #define SGEN "generateImageWithDescriptor:"
-typedef struct mak4_icon_bytes Bytes;
-typedef struct mak4_icon_bitmap Hdr;
+typedef struct mkd_icon_bytes Bytes;
+typedef struct mkd_icon_bitmap Hdr;
 struct rec {
 	char nm[44], bef[65], aft[65];
 	Bytes rep;
@@ -95,10 +95,10 @@ static int errf(char *, size_t, const char *, ...)
 static int
 errf(char *e, size_t c, const char *f, ...)
 {
-	char b[MAK4_ICON_ERRSZ];
+	char b[MKD_ICON_ERRSZ];
 	va_list ap;
 	va_start(ap, f);
-	vsnprintf(e && c ? e : b, e && c ? c : MAK4_ICON_ERRSZ, f, ap);
+	vsnprintf(e && c ? e : b, e && c ? c : MKD_ICON_ERRSZ, f, ap);
 	return va_end(ap), e ? -1 : (die("%s", b), -1);
 }
 static void
@@ -126,7 +126,7 @@ add_v(struct vec *d, const struct vec *s)
 {
 	size_t i;
 	for (i = 0; s && i < s->n; i++)
-		mak4_vec_add_unique(d, s->v[i]);
+		mkd_vec_add_unique(d, s->v[i]);
 }
 static int
 rcmp(const void *a, const void *b)
@@ -170,14 +170,14 @@ norm_path(const char *p, char *o, size_t c)
 	o[pos] = 0;
 }
 void
-mak4_icon_bytes_free(Bytes *b)
+mkd_icon_bytes_free(Bytes *b)
 {
 	free(b->data);
 	b->data = 0;
 	b->len = 0;
 }
 int
-mak4_icon_read(const char *p, Bytes *o, char *e, size_t c)
+mkd_icon_read(const char *p, Bytes *o, char *e, size_t c)
 {
 	int fd;
 	size_t pos = 0, sz;
@@ -207,16 +207,16 @@ mak4_icon_read(const char *p, Bytes *o, char *e, size_t c)
 	return 0;
 }
 int
-mak4_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
+mkd_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
                 size_t c)
 {
 	char t[PATH_MAX], sum[65];
 	int fd, ok;
 	RET((unsigned)SN(t, "%s.XXXXXX", p) >= PATH_MAX, "path too long");
 	RET((fd = mkstemp(t)) < 0, "mkstemp %s", p);
-	mak4_sha256_bytes(d, n, sum);
-	ok = !mak4_write_all(fd, d, n) && !fchmod(fd, 0644) &&
-	     !fsetxattr(fd, MAK4_ICON_XATTR, sum, 64, 0, 0);
+	mkd_sha256_bytes(d, n, sum);
+	ok = !mkd_write_all(fd, d, n) && !fchmod(fd, 0644) &&
+	     !fsetxattr(fd, MKD_ICON_XATTR, sum, 64, 0, 0);
 	ok = !close(fd) && ok;
 	if (!ok || rename(t, p)) {
 		unlink(t);
@@ -230,15 +230,15 @@ cache_px(const Bytes *b, Hdr *ho, CGRect *bo, int ma)
 	Hdr h = { 0 };
 	size_t w, ht, n;
 	unsigned char *px;
-	DIE(!mak4_icon_bitmap_read(b->data, b->len, &h), "bad cache header");
+	DIE(!mkd_icon_bitmap_read(b->data, b->len, &h), "bad cache header");
 	I(ho, *ho = h);
 	w = h.width * h.scale;
 	ht = h.height * h.scale;
 	n = w * ht * 4;
 	px = emalloc(n);
-	DIE(!mak4_icon_bitmap_rgba8(b->data, b->len, px, n), "bad pixels");
+	DIE(!mkd_icon_bitmap_rgba8(b->data, b->len, px, n), "bad pixels");
 	return !bo ? px :
-	             (*bo = mak4_image_alpha_bounds(px, (int)w, (int)ht, ma),
+	             (*bo = mkd_image_alpha_bounds(px, (int)w, (int)ht, ma),
 	              free(px), (void *)0);
 }
 static Bytes
@@ -253,7 +253,7 @@ repaint(const Bytes *old, CGImageRef img, const CGRect *tgt, const CGRect *bd,
 	double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img), k, px,
 	       py;
 	CGRect s = bd ? *bd : CGRectMake(0, 0, iw, ih), d;
-	DIE(!mak4_icon_bitmap_read(old->data, old->len, &h),
+	DIE(!mkd_icon_bitmap_read(old->data, old->len, &h),
 	    "bad cache header");
 	o = (Bytes){ ecalloc(old->len, 1), old->len },
 	w = (int)(h.width * h.scale), ht = (int)(h.height * h.scale),
@@ -264,8 +264,8 @@ repaint(const Bytes *old, CGImageRef img, const CGRect *tgt, const CGRect *bd,
 	I(rnd, (px = round(px), py = round(py)));
 	I(pl, *pl = CGRectMake(px, py, RW(s) * k, RH(s) * k));
 	memcpy(o.data, old->data, h.offset);
-	if (h.format != MAK4_ICON_RGBA16F)
-		cx = mak4_bitmap_ctx((size_t)w, (size_t)ht, 0,
+	if (h.format != MKD_ICON_RGBA16F)
+		cx = mkd_bitmap_ctx((size_t)w, (size_t)ht, 0,
 		                     o.data + h.offset);
 	else {
 		cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
@@ -320,14 +320,14 @@ idx_rw(struct cidx *o, int fr)
 		nl = strchr(p, '\n'), l = nl ? (size_t)(nl - p) : strlen(p),
 		l -= l && p[l - 1] == '\r', l = l < 1024 ? l : 1023,
 		memcpy(ln, p, l), ln[l] = 0, p = nl ? nl + 1 : p + strlen(p);
-		if (mak4_starts(ln, "Item ["))
+		if (mkd_starts(ln, "Item ["))
 			*dig = 0;
 		else if ((ld = ln + strspn(ln, " \t")),
-		         mak4_starts(ld, "UUID: "))
+		         mkd_starts(ld, "UUID: "))
 			SN(dig, "%s", ld + 6);
 		else
 			I(*dig && (bm = strstr(ln, "Bitmap filename: ")),
-			  mak4_vec_add_unique(idx_get(o, dig, 1), bm + 17));
+			  mkd_vec_add_unique(idx_get(o, dig, 1), bm + 17));
 	}
 	objc_autoreleasePoolPop(pl);
 }
@@ -350,7 +350,7 @@ recs_free(struct recs *rs)
 {
 	size_t i;
 	for (i = 0; i < rs->n; i++)
-		mak4_icon_bytes_free(&rs->v[i].rep);
+		mkd_icon_bytes_free(&rs->v[i].rep);
 	free(rs->v);
 	memset(rs, 0, sizeof(*rs));
 }
@@ -362,7 +362,7 @@ recs_put(struct recs *l, const char *nm, const char *bef, unsigned char *d,
 	DIE(strlen(nm) >= 44 || strlen(bef) != 64, "bad stage entry");
 	GR(l->v, l->n, l->cap),
 		r = &l->v[l->n++], SN(r->nm, "%s", nm), SN(r->bef, "%s", bef),
-		mak4_sha256_bytes(d, n, r->aft), r->rep = (Bytes){ d, n };
+		mkd_sha256_bytes(d, n, r->aft), r->rep = (Bytes){ d, n };
 }
 static int
 read_recs(const char *d, struct recs *o, char *e, size_t c)
@@ -405,7 +405,7 @@ save_stage(const char *out, struct recs *l)
 	chmod(out, 0700);
 	for (i = 0; i < l->n; i++) {
 		jpath(p, sizeof(p), rd, l->v[i].nm);
-		mak4_icon_write(p, l->v[i].rep.data, l->v[i].rep.len, 0, 0);
+		mkd_icon_write(p, l->v[i].rep.data, l->v[i].rep.len, 0, 0);
 	}
 	jpath(p, sizeof(p), out, "manifest.tsv");
 	DIE(!(f = fopen(p, "w")), "open %s:", p);
@@ -422,30 +422,30 @@ app_path(const char *arg, int req, char *o, size_t c)
 	size_t n;
 	id f;
 	*o = 0;
-	if (!mak4_stat_is(arg, 0)) {
+	if (!mkd_stat_is(arg, 0)) {
 		if (!*arg || *arg == '/' ||
 		    (load_fw(1),
-		     !(f = MSG1(id, mak4_ws(),
+		     !(f = MSG1(id, mkd_ws(),
 		                "URLForApplicationWithBundleIdentifier:", id,
 		                STR(arg)))))
 			return DIE(req, "app not found: %s", arg);
 		SN(cd, "%s", DTXT(MID(f, "path")));
 		p = cd;
 	}
-	if (!mak4_stat_is(p, 0))
+	if (!mkd_stat_is(p, 0))
 		return;
 	if (!realpath(p, rs) || (n = strlen(rs)) >= c)
 		return DIE(req, "resolve %s", p);
 	memcpy(o, rs, n + 1);
 	jpath(pl, sizeof(pl), o, "Contents/Info.plist");
-	I(n < 4 || !EQ(o + n - 4, ".app") || !mak4_stat_is(pl, 0),
+	I(n < 4 || !EQ(o + n - 4, ".app") || !mkd_stat_is(pl, 0),
 	  (*o = 0, DIE(req, "not a .app: %s", p)));
 }
 static const char *
 norm_tgt(const char *t, int is_app, char *buf, size_t cap)
 {
-	if (!is_app || EQ(t, "folder") || mak4_starts(t, "type:") ||
-	    mak4_starts(t, "app:") || mak4_ends(t, ".app", 0) || *t == '/')
+	if (!is_app || EQ(t, "folder") || mkd_starts(t, "type:") ||
+	    mkd_starts(t, "app:") || mkd_ends(t, ".app", 0) || *t == '/')
 		return t;
 	DIE((unsigned)snprintf(buf, cap, "app:%s", t) >= cap, "path too long");
 	return buf;
@@ -460,9 +460,9 @@ target_icon(const char *t, int st)
 		          "initWithType:", id, STR("public.folder"));
 		if (st) {
 			char sub[PATH_MAX];
-			DIE(!ic || !mak4_responds(ic, "digest"),
+			DIE(!ic || !mkd_responds(ic, "digest"),
 			    "missing API: %s", "digest");
-			DIE(!(td = mak4_mktemp(0, "foldericon-probe", 1)),
+			DIE(!(td = mkd_mktemp(0, "foldericon-probe", 1)),
 			    "mkdtemp:");
 			/* Probe a dot-free child dir: a ".XXXXXX" basename
 			 * makes IconServices return ISTagIcon instead of
@@ -481,11 +481,11 @@ target_icon(const char *t, int st)
 			DIE(!*a || !EQ(a, b), "folder mismatch");
 			MV(pr, "release");
 		}
-	} else if (mak4_starts(t, "type:"))
+	} else if (mkd_starts(t, "type:"))
 		ic = MSG1(id, MID(icls("ISIcon"), "alloc"),
 		          "initWithType:", id, STR(t + 5));
-	else if (mak4_starts(t, "app:") || mak4_ends(t, ".app", 0)) {
-		RV((app_path(mak4_starts(t, "app:") ? t + 4 : t, st, a,
+	else if (mkd_starts(t, "app:") || mkd_ends(t, ".app", 0)) {
+		RV((app_path(mkd_starts(t, "app:") ? t + 4 : t, st, a,
 		             PATH_MAX),
 		    !*a),
 		   nil);
@@ -493,7 +493,7 @@ target_icon(const char *t, int st)
 		          MSG1(id, icls("NSURL"), "fileURLWithPath:", id,
 		               STR(a)));
 	} else {
-		RV(!mak4_stat_is(t, 0), (DIE(st, "not found: %s", t), nil));
+		RV(!mkd_stat_is(t, 0), (DIE(st, "not found: %s", t), nil));
 		ic = MSG1(id, MID(icls("ISIcon"), "alloc"), "initWithURL:", id,
 		          MSG1(id, icls("NSURL"), "fileURLWithPath:", id,
 		               STR(t)));
@@ -501,10 +501,10 @@ target_icon(const char *t, int st)
 		            EQ(object_getClassName(ic), "ISGenericFolderIcon"),
 		    "%s generic folder", t);
 	}
-	return st ? (DIE(!ic || !mak4_responds(ic, "digest"),
+	return st ? (DIE(!ic || !mkd_responds(ic, "digest"),
 	                 "missing API: %s", "digest"),
 	             ic) :
-	       ic && mak4_responds(ic, "digest") ?
+	       ic && mkd_responds(ic, "digest") ?
 	            ic :
 	            (I(ic, MV(ic, "release")), nil);
 }
@@ -522,8 +522,8 @@ target_names(const char *t, int w, struct vec *o)
 	memset(o, 0, sizeof(*o));
 	ic = target_icon(t, 1);
 	ca = MID(icls("ISIconCache"), "defaultIconCache");
-	DIE(!ic || !mak4_responds(ic, SGEN), "missing API: %s", SGEN);
-	DIE(!ca || !mak4_responds(ca, SFIND), "missing API: %s", SFIND);
+	DIE(!ic || !mkd_responds(ic, SGEN), "missing API: %s", SGEN);
+	DIE(!ca || !mkd_responds(ca, SFIND), "missing API: %s", SFIND);
 	for (k = 0; w > 0 && k < nb * 120; k++) {
 		pl = objc_autoreleasePoolPush();
 		d = u = tk = nil;
@@ -533,14 +533,14 @@ target_names(const char *t, int w, struct vec *o)
 		DIE(!im || MB(im, "placeholder"), "placeholder icon refused");
 		I(MSG4(BOOL, ca, SFIND, id, ic, id, d, id *, &u, id *, &tk) &&
 		          u,
-		  (SN(nm, "%s.isdata", DTXT(u)), mak4_vec_add_unique(o, nm)));
+		  (SN(nm, "%s.isdata", DTXT(u)), mkd_vec_add_unique(o, nm)));
 		MV(d, "release");
 		objc_autoreleasePoolPop(pl);
 	}
 	idx_rw(&idx, 0);
 	add_v(o, idx_get(&idx, DTXT(MID(ic, "digest")), 0));
 	idx_rw(&idx, 1);
-	I(o->n > 1, qsort(o->v, o->n, sizeof(*o->v), mak4_name_cmp));
+	I(o->n > 1, qsort(o->v, o->n, sizeof(*o->v), mkd_name_cmp));
 	MV(ic, "release");
 }
 static void
@@ -554,7 +554,7 @@ layout_rw(const char *d, const struct vec *fl, int kp, struct vec *ll, int wr,
 	jpath(p, sizeof(p), d, "layout.tsv");
 	if (wr) {
 		I(so, I(ll->n > 1,
-		        qsort(ll->v, ll->n, sizeof(*ll->v), mak4_name_cmp)));
+		        qsort(ll->v, ll->n, sizeof(*ll->v), mkd_name_cmp)));
 		DIE(!(f = fopen(p, "w")), "open %s:", p);
 		fputs("# name\tpoints@scale\treference x y w h\t"
 		      "placed x y w h\tsource\n",
@@ -566,11 +566,11 @@ layout_rw(const char *d, const struct vec *fl, int kp, struct vec *ll, int wr,
 	if (memset(ll, 0, sizeof(*ll)), !(f = fopen(p, "r")))
 		return;
 	while (fgets(ln, sizeof(ln), f)) {
-		CT((mak4_chomp(ln), !*ln || *ln == '#'));
+		CT((mkd_chomp(ln), !*ln || *ln == '#'));
 		tb = strchr(ln, '\t'),
 		kl = tb ? (size_t)(tb - ln) : strlen(ln),
 		kl = kl < 128 ? kl : 127, memcpy(k, ln, kl), k[kl] = 0,
-		I((mak4_vec_has(fl, k) != 0) == kp, vpush(ll, ln));
+		I((mkd_vec_has(fl, k) != 0) == kp, vpush(ll, ln));
 	}
 	fclose(f);
 }
@@ -586,22 +586,22 @@ write_plan(const char *out, const struct fit *in, const struct vec *nms,
 	size_t i, j, pln = 0, sw, sh, bi, li;
 	int mt = EQ(in->mode, "match"), lg = EQ(in->mode, "large");
 	char fp[PATH_MAX], sum[65];
-	const char *st_dir = (mak4_icon_store()), *dt, *nm;
+	const char *st_dir = (mkd_icon_store()), *dt, *nm;
 	unsigned char *px;
 	Bytes og, nx;
 	Hdr h;
 	CGRect rf, pl;
 	double bk, lk, k;
-	if (!lg && mak4_dir_exists(in->img)) {
+	if (!lg && mkd_dir_exists(in->img)) {
 		static const char *const ex[6] = { ".png",  ".tif", ".tiff",
 		                                   ".webp", ".jpg", ".jpeg" };
-		DIE(mak4_list_entries(in->img, &es, 0) < 0, "no images");
+		DIE(mkd_list_entries(in->img, &es, 0) < 0, "no images");
 		for (i = 0; i < es.n; i++) {
 			CT(!(dt = strrchr(es.v[i], '.')) || dt == es.v[i]);
-			for (j = 0; j < 6 && !mak4_ends(dt, ex[j], 1); j++)
+			for (j = 0; j < 6 && !mkd_ends(dt, ex[j], 1); j++)
 				;
 			I(j < 6 && (jpath(fp, sizeof(fp), in->img, es.v[i]),
-			            mak4_file_exists(fp)),
+			            mkd_file_exists(fp)),
 			  vpush(&fls, fp));
 		}
 		vfree(&es);
@@ -610,12 +610,12 @@ write_plan(const char *out, const struct fit *in, const struct vec *nms,
 	DIE(!fls.n, "no images: %s", in->img);
 	all = ecalloc(fls.n, sizeof(*all));
 	for (i = 0; i < fls.n; i++) {
-		DIE(!(all[i].img = mak4_image_load(fls.v[i])), "decode");
+		DIE(!(all[i].img = mkd_image_load(fls.v[i])), "decode");
 		if (mt) {
-			DIE(!(px = mak4_image_pixels_limit(all[i].img, &sw,
+			DIE(!(px = mkd_image_pixels_limit(all[i].img, &sw,
 			                                   &sh, 8192)),
 			    "measure");
-			all[i].bd = mak4_image_alpha_bounds(px, (int)sw,
+			all[i].bd = mkd_image_alpha_bounds(px, (int)sw,
 			                                    (int)sh, 128);
 			free(px);
 			DIE(CGRectIsEmpty(all[i].bd), "no artwork");
@@ -630,17 +630,17 @@ write_plan(const char *out, const struct fit *in, const struct vec *nms,
 		li = 0;
 		bk = lk = 0;
 		DIE(!valid_nm(nm), "bad cache name");
-		CT((jpath(fp, sizeof(fp), st_dir, nm), !mak4_stat_is(fp, 0)));
-		mak4_icon_read(fp, (&og), 0, 0);
-		mak4_sha256_bytes(og.data, og.len, sum);
+		CT((jpath(fp, sizeof(fp), st_dir, nm), !mkd_stat_is(fp, 0)));
+		mkd_icon_read(fp, (&og), 0, 0);
+		mkd_sha256_bytes(og.data, og.len, sum);
 		if (lg) {
 			nx = repaint(&og, all[0].img, 0, 0, 0, 0);
-			mak4_icon_bytes_free(&og);
+			mkd_icon_bytes_free(&og);
 			recs_put(ls, nm, sum, nx.data, nx.len);
 			continue;
 		}
 		mt ? (void)cache_px(&og, &h, &rf, 128) :
-		     (DIE(!mak4_icon_bitmap_read(og.data, og.len, &h),
+		     (DIE(!mkd_icon_bitmap_read(og.data, og.len, &h),
 		          "bad header"),
 		      rf = CGRectMake(0, 0, h.width * h.scale,
 		                      h.height * h.scale));
@@ -655,7 +655,7 @@ write_plan(const char *out, const struct fit *in, const struct vec *nms,
 		j = bi < fls.n ? bi : li,
 		nx = repaint(&og, all[j].img, &rf, mt ? &all[j].bd : 0, 1,
 		             &pl),
-		mak4_icon_bytes_free(&og),
+		mkd_icon_bytes_free(&og),
 		recs_put(ls, nm, sum, nx.data, nx.len), pln++,
 		vpushf(ll, "%s\t%g@%u\t%g %g %g %g\t%g %g %g %g\t%s", nm,
 		       (double)h.width, h.scale, R4(rf), R4(pl), fls.v[j]);
@@ -687,13 +687,13 @@ forget_stage(const char *d, const struct vec *drop)
 	for (i = 0; i < drop->n; i++)
 		I(!RP(p, d, drop->v[i]), unlink(p));
 	jpath(p, sizeof(p), d, "layout.tsv");
-	has_ly = mak4_stat_is(p, 0);
+	has_ly = mkd_stat_is(p, 0);
 	I(has_ly, (layout_rw(d, drop, 0, &ll, 0, 0),
 	           layout_rw(d, 0, 0, &ll, 1, 0), vfree(&ll)));
 	jpath(p, sizeof(p), d, "manifest.tsv");
 	DIE(!(f = fopen(p, "w")), "open %s:", p);
 	for (i = 0; i < rs.n; i++)
-		I(!mak4_vec_has(drop, rs.v[i].nm),
+		I(!mkd_vec_has(drop, rs.v[i].nm),
 		  fprintf(f, "%s\t%s\t%s\n", rs.v[i].nm, rs.v[i].bef,
 		          rs.v[i].aft));
 	DIE(ferror(f) || fclose(f), "write %s", p);
@@ -739,7 +739,7 @@ check_size(const char *d)
 	jpath(p, sizeof(p), d, "layout.tsv");
 	DIE(!(f = fopen(p, "r")), "missing layout");
 	while (fgets(ln, sizeof(ln), f)) {
-		mak4_chomp(ln);
+		mkd_chomp(ln);
 		CT(!*ln || *ln == '#');
 		f1 = strchr(ln, '\t'), f2 = f1 ? strchr(f1 + 1, '\t') : 0,
 		f3 = f2 ? strchr(f2 + 1, '\t') : 0,
@@ -761,9 +761,9 @@ check_size(const char *d)
 	for (read_recs(d, &rs, 0, 0), i = 0; i < rs.n; i++) {
 		const struct rec *r = &rs.v[i];
 		DIE(RP(p, d, r->nm), "path too long");
-		mak4_icon_read(p, (&nw), 0, 0);
+		mkd_icon_read(p, (&nw), 0, 0);
 		px = cache_px(&nw, &h, 0, 0);
-		mak4_icon_bytes_free(&nw);
+		mkd_icon_bytes_free(&nw);
 		w = (int)(h.width * h.scale);
 		ht = (int)(h.height * h.scale);
 		for (pi = 0; pi < np && !EQ(pl[pi].nm, r->nm); pi++)
@@ -779,14 +779,14 @@ check_size(const char *d)
 		for (ci = 0; ci < nc && !EQ(cs[ci].nm, pl[pi].src); ci++)
 			;
 		I(ci == nc,
-		  (DIE(!(cg = mak4_image_load(pl[pi].src)), "decode %s",
+		  (DIE(!(cg = mkd_image_load(pl[pi].src)), "decode %s",
 		       pl[pi].src),
-		   DIE(!(spx = mak4_image_pixels_limit(cg, &sw, &sh, 8192)),
+		   DIE(!(spx = mkd_image_pixels_limit(cg, &sw, &sh, 8192)),
 		       "measure %s", pl[pi].src),
 		   CGImageRelease(cg), GR(cs, nc, cc), ci = nc++,
 		   SN(cs[ci].nm, "%s", pl[pi].src),
 		   cs[ci].bd =
-		           mak4_image_alpha_bounds(spx, (int)sw, (int)sh, 128),
+		           mkd_image_alpha_bounds(spx, (int)sw, (int)sh, 128),
 		   DIE(CGRectIsEmpty(cs[ci].bd), "no artwork: %s", pl[pi].src),
 		   calc_mom(spx, (int)sw, (int)sh, cs[ci].m), free(spx)));
 		k = RW(pr) / RW(cs[ci].bd);
@@ -800,7 +800,7 @@ check_size(const char *d)
 		     l >= -.5 && t >= -.5 && rr >= -.5 && bb >= -.5 &&
 		     fabs(l - rr) <= 1. && fabs(t - bb) <= 1. && off <= .5 &&
 		     fabs(ms - 1.) <= .05;
-		b = mak4_image_alpha_bounds(px, w, ht, 128);
+		b = mkd_image_alpha_bounds(px, w, ht, 128);
 		free(px);
 		gd += (size_t)ok;
 		printf("%dpt@%ux %.8s: ref (%g,%g) %gx%g plan (%g,%g) %gx%g "
@@ -817,7 +817,7 @@ check_size(const char *d)
 static int
 batch_apply(int i, struct bctx *b, char *e, size_t c)
 {
-	const char *st_dir = (mak4_icon_store()), *nm;
+	const char *st_dir = (mkd_icon_store()), *nm;
 	char d[PATH_MAX], p[PATH_MAX], q[PATH_MAX], tmpnm[64], sum[65];
 	struct recs rs = { 0 };
 	struct stat own, st;
@@ -827,7 +827,7 @@ batch_apply(int i, struct bctx *b, char *e, size_t c)
 	size_t k, cnt = 0;
 	int fd, sfd = -1, pr, fr, ok, has_tmp = 0;
 	b->cnt[i] = 0;
-	RET(EQ(st_dir, MAK4_ICON_STORE_DEFAULT) && geteuid() != 0,
+	RET(EQ(st_dir, MKD_ICON_STORE_DEFAULT) && geteuid() != 0,
 	    "root required");
 	norm_path(b->av[i + 2], d, sizeof(d));
 	RV(read_recs(d, &rs, e, c) < 0, -1);
@@ -838,7 +838,7 @@ batch_apply(int i, struct bctx *b, char *e, size_t c)
 		r = &rs.v[k];
 		nm = r->nm;
 		pthread_mutex_lock(&clk);
-		I((fr = !mak4_vec_has(&clm, nm)), vpush(&clm, nm));
+		I((fr = !mkd_vec_has(&clm, nm)), vpush(&clm, nm));
 		pthread_mutex_unlock(&clk);
 		CT(!fr);
 		pr = !fstatat(sfd, nm, &st, AT_SYMLINK_NOFOLLOW);
@@ -847,21 +847,21 @@ batch_apply(int i, struct bctx *b, char *e, size_t c)
 		FG(pr && (!S_ISREG(st.st_mode) || st.st_nlink != 1), ef,
 		   "bad %s", nm);
 		FG(RP(p, d, nm), ef, "path too long");
-		GT(mak4_icon_read(p, &by, e, c) < 0, ef);
-		mak4_sha256_bytes(by.data, by.len, sum);
+		GT(mkd_icon_read(p, &by, e, c) < 0, ef);
+		mkd_sha256_bytes(by.data, by.len, sum);
 		FG(!EQ(sum, r->aft) ||
-		           !mak4_icon_bitmap_read(by.data, by.len, &h),
+		           !mkd_icon_bitmap_read(by.data, by.len, &h),
 		   ef, "bad staged file: %s", nm);
-		SN(tmpnm, ".mak4-%d-%d-%zu.tmp", (int)getpid(), i, k);
+		SN(tmpnm, ".mkd-%d-%d-%zu.tmp", (int)getpid(), i, k);
 		jpath(q, sizeof(q), st_dir, tmpnm);
 		if (clonefileat(AT_FDCWD, p, sfd, tmpnm, CLONE_NOFOLLOW)) {
 			FG((fd = openat(sfd, tmpnm, OEXCL, 0644)) < 0, ef,
 			   "open %s", nm);
 			has_tmp = 1;
-			ok = !mak4_write_all(fd, by.data, by.len) &&
-			     !fsetxattr(fd, MAK4_ICON_XATTR, r->aft, 64, 0, 0);
+			ok = !mkd_write_all(fd, by.data, by.len) &&
+			     !fsetxattr(fd, MKD_ICON_XATTR, r->aft, 64, 0, 0);
 			ok = !close(fd) && ok;
-			mak4_icon_bytes_free(&by);
+			mkd_icon_bytes_free(&by);
 			FG(!ok, ef, "write %s", nm);
 		} else {
 			has_tmp = 1;
@@ -869,9 +869,9 @@ batch_apply(int i, struct bctx *b, char *e, size_t c)
 			           !S_ISREG(st.st_mode) ||
 			           st.st_size != (off_t)by.len,
 			   ef, "bad staged file: %s", nm);
-			mak4_icon_bytes_free(&by);
+			mkd_icon_bytes_free(&by);
 			FG(!has_xtag(q, r->aft) &&
-			           setxattr(q, MAK4_ICON_XATTR, r->aft, 64, 0,
+			           setxattr(q, MKD_ICON_XATTR, r->aft, 64, 0,
 			                    XATTR_NOFOLLOW),
 			   ef, "xattr %s", nm);
 		}
@@ -889,7 +889,7 @@ batch_apply(int i, struct bctx *b, char *e, size_t c)
 	return 0;
 ef:
 	I(sfd >= 0 && has_tmp, unlinkat(sfd, tmpnm, 0));
-	mak4_icon_bytes_free(&by);
+	mkd_icon_bytes_free(&by);
 	recs_free(&rs);
 	I(sfd >= 0, close(sfd));
 	return -1;
@@ -898,29 +898,29 @@ static void
 par_w(void *raw, size_t x)
 {
 	struct bctx *b = raw;
-	char *eb = b->errs + x * MAK4_ICON_ERRSZ;
-	I(batch_apply((int)x, b, eb, MAK4_ICON_ERRSZ) < 0 && !*eb,
-	  errf(eb, MAK4_ICON_ERRSZ, "failed"));
+	char *eb = b->errs + x * MKD_ICON_ERRSZ;
+	I(batch_apply((int)x, b, eb, MKD_ICON_ERRSZ) < 0 && !*eb,
+	  errf(eb, MKD_ICON_ERRSZ, "failed"));
 }
 static void
 run_batch(struct bctx *b, int n, int par)
 {
 	int i;
-	char e[MAK4_ICON_ERRSZ] = "";
+	char e[MKD_ICON_ERRSZ] = "";
 	if (n <= 0)
 		return;
 	if (!par) {
 		for (i = 0; i < n; i++)
-			DIE(batch_apply(i, b, e, MAK4_ICON_ERRSZ) < 0, "%s",
+			DIE(batch_apply(i, b, e, MKD_ICON_ERRSZ) < 0, "%s",
 			    e);
 		return;
 	}
-	b->errs = ecalloc((size_t)n, MAK4_ICON_ERRSZ);
+	b->errs = ecalloc((size_t)n, MKD_ICON_ERRSZ);
 	dispatch_apply_f((size_t)n, dispatch_get_global_queue(25, 0), b,
 	                 par_w);
 	for (i = 0; i < n; i++)
-		DIE(b->errs[i * MAK4_ICON_ERRSZ], "%s",
-		    b->errs + i * MAK4_ICON_ERRSZ);
+		DIE(b->errs[i * MKD_ICON_ERRSZ], "%s",
+		    b->errs + i * MKD_ICON_ERRSZ);
 	free(b->errs);
 }
 static int
@@ -954,7 +954,7 @@ unlink_tagged_entry(int sfd, const char *dir_path, const char *nm, char *err,
 static void
 reset_themed(void)
 {
-	const char *st_dir = (mak4_icon_store());
+	const char *st_dir = (mkd_icon_store());
 	struct vec nms = { 0 };
 	struct stat sb;
 	struct dirent *de;
@@ -962,7 +962,7 @@ reset_themed(void)
 	char p[PATH_MAX];
 	size_t i, rm = 0;
 	int dfd, fr;
-	DIE(EQ(st_dir, MAK4_ICON_STORE_DEFAULT) && geteuid() != 0,
+	DIE(EQ(st_dir, MKD_ICON_STORE_DEFAULT) && geteuid() != 0,
 	    "root required");
 	if (!(dp = opendir(st_dir))) {
 		DIE(errno != ENOENT, "open store");
@@ -975,7 +975,7 @@ reset_themed(void)
 		CT(fstatat(dfd, de->d_name, &sb, AT_SYMLINK_NOFOLLOW) ||
 		   !S_ISREG(sb.st_mode));
 		jpath(p, sizeof(p), st_dir, de->d_name);
-		I(has_xtag(p, 0), mak4_vec_add_unique(&nms, de->d_name));
+		I(has_xtag(p, 0), mkd_vec_add_unique(&nms, de->d_name));
 	}
 	closedir(dp);
 	if (nms.n) {
@@ -991,14 +991,14 @@ reset_themed(void)
 	printf("Removed %zu cache bitmaps.\n", rm);
 }
 int
-mak4_icon_main(int argc, char **argv, int is_app)
+mkd_icon_main(int argc, char **argv, int is_app)
 {
 	struct {
 		char *t, dig[256];
 	} *dg = 0;
 	void *pl = objc_autoreleasePoolPush();
 	const char *cmd = argc > 1 ? argv[1] : "", *sz,
-		   *st_dir = (mak4_icon_store()), *tg;
+		   *st_dir = (mkd_icon_store()), *tg;
 	char p[PATH_MAX], p2[PATH_MAX], out[PATH_MAX], *end = 0;
 	struct vec nms = { 0 }, ll = { 0 }, *lv;
 	struct recs ls = { 0 };
@@ -1037,7 +1037,7 @@ mak4_icon_main(int argc, char **argv, int is_app)
 		DIE(as ? !EQ(sz, "large") :
 		         (!EQ(in.mode, "match") && !EQ(in.mode, "canvas")),
 		    "invalid fit/size mode"),
-		DIE(mak4_stat_is(out, 0), "stage dir exists: %s", out),
+		DIE(mkd_stat_is(out, 0), "stage dir exists: %s", out),
 		target_names(as ? (SN(p2, "app:%s", p), p2) : in.tgt,
 		             as ? 1 : 2, &nms),
 		DIE(!nms.n, "no icon cache entries for %s", in.tgt),
@@ -1051,10 +1051,10 @@ mak4_icon_main(int argc, char **argv, int is_app)
 			is_app ? (void)printf("%s/%s\n", st_dir, nms.v[i]) :
 				 (jpath(p, sizeof(p), st_dir, nms.v[i]),
 				  printf("%s", p),
-				  I(mak4_stat_is(p, 0),
-				    (mak4_icon_read(p, (&b), 0, 0),
+				  I(mkd_stat_is(p, 0),
+				    (mkd_icon_read(p, (&b), 0, 0),
 				     cache_px(&b, &h, &r, 128),
-				     mak4_icon_bytes_free(&b),
+				     mkd_icon_bytes_free(&b),
 				     printf("\t%dpt@%ux\tbody %g,%g %gx%g",
 				            (int)h.width, h.scale, R4(r)))),
 				  (void)putchar('\n'));
@@ -1073,7 +1073,7 @@ mak4_icon_main(int argc, char **argv, int is_app)
 		for (idx_rw(&idx, 1),
 		     I((&nms)->n > 1,
 		       qsort((&nms)->v, (&nms)->n, sizeof(*(&nms)->v),
-		             mak4_name_cmp)),
+		             mkd_name_cmp)),
 		     i = 0;
 		     i < nms.n; i++) {
 			CT(!valid_nm(nms.v[i]));
@@ -1084,8 +1084,8 @@ mak4_icon_main(int argc, char **argv, int is_app)
 		}
 	} else if (EQ(cmd, "reset-delete") && argc >= 3) {
 		for (k = 2; k < argc; k++)
-			mak4_vec_add_unique(&nms, argv[k]);
-		DIE(EQ(st_dir, MAK4_ICON_STORE_DEFAULT) && geteuid() != 0,
+			mkd_vec_add_unique(&nms, argv[k]);
+		DIE(EQ(st_dir, MKD_ICON_STORE_DEFAULT) && geteuid() != 0,
 		    "root required");
 		DIE((dfd = open(st_dir, O_DIRECTORY | O_CLOEXEC)) < 0,
 		    "open store");
@@ -1108,16 +1108,16 @@ mak4_icon_main(int argc, char **argv, int is_app)
 				  (void)SN(p, "%s",
 				           argc == 5 ? argv[4] : "folder")),
 			ic = target_icon(p, 1),
-			DIE(!ic || !mak4_responds(ic, SGEN), "missing API: %s",
+			DIE(!ic || !mkd_responds(ic, SGEN), "missing API: %s",
 			    SGEN),
 			im = gen_img(ic, (int)rsz, 1., 0, 0, 0, 0),
 			DIE(!(cg = im ? MSG(CGImageRef, im, "CGImage") : 0),
 			    "render"),
-			ok = !mak4_image_write_png(cg, out), MV(ic, "release"),
+			ok = !mkd_image_write_png(cg, out), MV(ic, "release"),
 			DIE(!ok, "PNG failed"), printf("Rendered: %s\n", out);
 	else if (EQ(cmd, "forget") && argc >= 4) {
 		for (norm_path(argv[2], p, sizeof(p)), k = 3; k < argc; k++)
-			mak4_vec_add_unique(&nms, argv[k]);
+			mkd_vec_add_unique(&nms, argv[k]);
 		forget_stage(p, &nms);
 	} else if (EQ(cmd, "status") && argc >= 3) {
 		for (idx_rw(&idx, 0), k = 2; k < argc; k++) {

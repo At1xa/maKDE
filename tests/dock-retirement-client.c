@@ -211,11 +211,11 @@ find_launched_textedit(void *ctx)
 	id running = MSG1(id, CLS("NSRunningApplication"),
 	                  "runningApplicationsWithBundleIdentifier:", id,
 	                  STR("com.apple.TextEdit"));
-	unsigned long i, n = mak4_count(running);
+	unsigned long i, n = mkd_count(running);
 
 	if (*w->pid <= 0) {
 		for (i = 0; i < n; i++) {
-			id candidate = mak4_at(running, i);
+			id candidate = mkd_at(running, i);
 			pid_t pid = MSG(int, candidate, "processIdentifier");
 
 			if (pid > 0 &&
@@ -436,18 +436,18 @@ main(int argc, char **argv)
 	running = MSG1(id, CLS("NSRunningApplication"),
 	               "runningApplicationsWithBundleIdentifier:", id,
 	               STR("com.apple.TextEdit"));
-	n = mak4_count(running);
+	n = mkd_count(running);
 	if (n > 0) {
 		prior = malloc(n * sizeof(*prior));
 		if (!prior)
 			goto cleanup;
 		for (i = 0; i < n; i++) {
-			prior[prior_count++] = MSG(int, mak4_at(running, i),
+			prior[prior_count++] = MSG(int, mkd_at(running, i),
 			                           "processIdentifier");
 		}
 	}
 
-	test_mkdtemp(dir, sizeof(dir), "mak4-dock-client");
+	test_mkdtemp(dir, sizeof(dir), "mkd-dock-client");
 	snprintf(probe_path, sizeof(probe_path), "%s/probe.txt", dir);
 	test_write_text(probe_path, "");
 	if (!realpath(probe_path, probe_real))

@@ -19,26 +19,26 @@
 #include "../inject/unload.h"
 #include "../objc-hook.h"
 #include "../objc.h"
-#define MAK4_STAMP_IMAGE
+#define MKD_STAMP_IMAGE
 #include "asset-stamp.h"
 #include "dock-objc.h"
 #include "port.h"
-#define EF(...) mak4_port_reply(out, 1, "ERROR: " __VA_ARGS__)
-#define OK(...) mak4_port_reply(out, 0, "PASS: " __VA_ARGS__)
+#define EF(...) mkd_port_reply(out, 1, "ERROR: " __VA_ARGS__)
+#define OK(...) mkd_port_reply(out, 0, "PASS: " __VA_ARGS__)
 #define RSEL "setReplacementAppImage:usesIconServices:glassCompositingFilter:"
 #define ISF(t)                              \
-        (mak4_kind(t, "DOCKDesktopTile") && \
+        (mkd_kind(t, "DOCKDesktopTile") && \
          ceq(MID(t, "bundleIdentifier"), "com.apple.finder"))
 static CGImageRef f_exp, t_img[2];
 static id f_tile, t_tile;
 static CGRect f_ref;
 static char *f_path, *t_path, t_err[256];
-static struct mak4_asset_stamp f_stamp, t_stamp[2];
+static struct mkd_asset_stamp f_stamp, t_stamp[2];
 static int f_ours, t_ours;
 static unsigned long f_reapp;
-static struct mak4_hook thooks[4], thook;
-static int trash_full(id t, BOOL *v, struct mak4_port_buf *out);
-static int trash_apply(struct mak4_port_buf *out);
+static struct mkd_hook thooks[4], thook;
+static int trash_full(id t, BOOL *v, struct mkd_port_buf *out);
+static int trash_apply(struct mkd_port_buf *out);
 static int
 ceq(id o, const char *lit)
 {
@@ -49,7 +49,7 @@ ceq(id o, const char *lit)
 	       !strcmp(b, lit);
 }
 static id
-tile_of(const char *ty, id rcls, struct mak4_port_buf *out)
+tile_of(const char *ty, id rcls, struct mkd_port_buf *out)
 {
 	id tx = MC("DOCKInstallTransaction", "new"), rows, res = nil;
 	unsigned long i, n;
@@ -59,10 +59,10 @@ tile_of(const char *ty, id rcls, struct mak4_port_buf *out)
 		EF("Unsupported Dock tx\n");
 		return nil;
 	}
-	for (rows = MID(tx, "dockContents"), i = 0, n = mak4_count(rows);
+	for (rows = MID(tx, "dockContents"), i = 0, n = mkd_count(rows);
 	     i < n; i++) {
-		id r = mak4_at(rows, i);
-		if (!ceq(mak4_get(r, "type"), ty))
+		id r = mkd_at(rows, i);
+		if (!ceq(mkd_get(r, "type"), ty))
 			continue;
 		if (res) {
 			MR(tx);
@@ -70,7 +70,7 @@ tile_of(const char *ty, id rcls, struct mak4_port_buf *out)
 			return nil;
 		}
 		res = MSG1(id, tx, "tileForIdentifer:", int,
-		           MSG(int, mak4_get(r, "id"), "intValue"));
+		           MSG(int, mkd_get(r, "id"), "intValue"));
 	}
 	if (MR(tx),
 	    !res || (rcls && !MSG1(BOOL, res, "isKindOfClass:", id, rcls))) {
@@ -80,9 +80,9 @@ tile_of(const char *ty, id rcls, struct mak4_port_buf *out)
 	return res;
 }
 static CGImageRef
-cur_img(id t, struct mak4_port_buf *out)
+cur_img(id t, struct mkd_port_buf *out)
 {
-	id ly = mak4_ivar_obj(t, "_layer"), im;
+	id ly = mkd_ivar_obj(t, "_layer"), im;
 	if (!ly || !RESP(ly, "imageLayer") ||
 	    !(im = MID(MID(ly, "imageLayer"), "contents")) ||
 	    CFGetTypeID(im) != CGImageGetTypeID()) {
@@ -92,15 +92,15 @@ cur_img(id t, struct mak4_port_buf *out)
 	return (CGImageRef)im;
 }
 static CGImageRef
-saved_orig(id t, struct mak4_port_buf *out)
+saved_orig(id t, struct mkd_port_buf *out)
 {
-	id ly = mak4_ivar_obj(t, "_layer"), sv;
+	id ly = mkd_ivar_obj(t, "_layer"), sv;
 	Ivar iv = ly ? GIV(object_getClass(ly), "_savedImageInfo") : 0;
 	if (!iv) {
 		EF("Missing saved-image slot\n");
 		return (CGImageRef)0;
 	}
-	sv = mak4_ivar_obj(object_getIvar(ly, iv), "_image");
+	sv = mkd_ivar_obj(object_getIvar(ly, iv), "_image");
 	return sv && CFGetTypeID(sv) == CGImageGetTypeID() ? (CGImageRef)sv :
 	                                                     cur_img(t, out);
 }
@@ -108,23 +108,23 @@ static CGRect
 body_of(CGImageRef im)
 {
 	size_t w = 0, h = 0;
-	unsigned char *px = mak4_image_pixels(im, &w, &h);
-	CGRect b = px ? mak4_image_alpha_bounds(px, (int)w, (int)h, 128) :
+	unsigned char *px = mkd_image_pixels(im, &w, &h);
+	CGRect b = px ? mkd_image_alpha_bounds(px, (int)w, (int)h, 128) :
 	                CGRectNull;
 	free(px);
 	return b;
 }
 static CGImageRef
 fit_img(const char *p, CGImageRef ref, const char *ms,
-        struct mak4_port_buf *out, struct mak4_asset_stamp *st)
+        struct mkd_port_buf *out, struct mkd_asset_stamp *st)
 {
-	CGImageRef src = mak4_stamp_load_image(p, st), fit;
+	CGImageRef src = mkd_stamp_load_image(p, st), fit;
 	const char *er = 0;
 	if (!src) {
 		EF("%s\n", ms);
 		return (CGImageRef)0;
 	}
-	fit = mak4_image_fitted(src, ref, &er);
+	fit = mkd_image_fitted(src, ref, &er);
 	CGImageRelease(src);
 	Z(!fit, EF("%s\n", er ? er : "Cannot fit image"));
 	return fit;
@@ -138,7 +138,7 @@ apply_img(id t, CGImageRef im, int *ours)
 	MV(CLS("CATransaction"), "flush");
 }
 static int
-rest_px(id t, int *ours, struct mak4_port_buf *out)
+rest_px(id t, int *ours, struct mkd_port_buf *out)
 {
 	CGImageRef orig = saved_orig(t, out), cur;
 	int same;
@@ -150,7 +150,7 @@ rest_px(id t, int *ours, struct mak4_port_buf *out)
 	*ours = 0;
 	MV(CLS("CATransaction"), "flush");
 	cur = cur_img(t, out);
-	same = cur && mak4_image_equal(cur, orig);
+	same = cur && mkd_image_equal(cur, orig);
 	CGImageRelease(orig);
 	return same;
 }
@@ -159,13 +159,13 @@ sync_tile(id s, int frc)
 {
 	if (!f_ours && f_exp && ISF(s))
 		Z(frc || s != f_tile ||
-		          !mak4_image_equal(cur_img(s, 0), f_exp),
+		          !mkd_image_equal(cur_img(s, 0), f_exp),
 		  (apply_img(s, f_exp, &f_ours), f_tile = s, f_reapp++));
 	if (!t_ours && t_tile && s == t_tile) {
 		BOOL fl = NO;
 		Z((frc ||
 		   (!trash_full(s, &fl, 0) &&
-		    !mak4_image_equal(cur_img(s, 0), t_img[fl != 0]))) &&
+		    !mkd_image_equal(cur_img(s, 0), t_img[fl != 0]))) &&
 		          trash_apply(0),
 		  snprintf(t_err, 256, "Trash re-apply failed"));
 	}
@@ -199,7 +199,7 @@ static const struct dock_method_hook th_specs[4] = {
 	  "v48@0:8@16q24@32@40", (IMP)th_set }
 };
 static int
-th_inst(id t, struct mak4_port_buf *out)
+th_inst(id t, struct mkd_port_buf *out)
 {
 	Method ms[4];
 	const char *msel;
@@ -211,7 +211,7 @@ th_inst(id t, struct mak4_port_buf *out)
 	return 0;
 }
 static int
-th_rm_last(int rf, int rt, struct mak4_port_buf *out)
+th_rm_last(int rf, int rt, struct mkd_port_buf *out)
 {
 	size_t i;
 	if ((f_exp && !rf) || (t_tile && !rt))
@@ -219,23 +219,23 @@ th_rm_last(int rf, int rt, struct mak4_port_buf *out)
 	for (i = 0; i < 4; i++)
 		if (thooks[i].method && !dock_hook_active(&thooks[i]))
 			return EF("Another plug-in changed tile handling\n");
-	mak4_hook_table_remove(thooks, 4);
+	mkd_hook_table_remove(thooks, 4);
 	return 0;
 }
 static int
-finder_chk(id t, struct mak4_port_buf *out)
+finder_chk(id t, struct mkd_port_buf *out)
 {
 	CGImageRef c;
 	if (!f_exp || f_tile != t)
 		return EF("No active Finder tile theme\n");
-	if (!(c = cur_img(t, out)) || !mak4_image_equal(c, f_exp))
+	if (!(c = cur_img(t, out)) || !mkd_image_equal(c, f_exp))
 		return EF("Finder Dock layer diverged\n");
 	return dock_hooks_state(thooks, 4, 1) ?
 	               0 :
 	               EF("Finder tile hook inactive\n");
 }
 static int
-finder_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
+finder_exec(const char *cmd, const char *path, struct mkd_port_buf *out)
 {
 	id t = tile_of("finder", nil, out);
 	if (!t || (!ISF(t) && EF("Finder identity mismatch\n")))
@@ -243,10 +243,10 @@ finder_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 	if (!strcmp(cmd, "set")) {
 		CGImageRef ref, rep, cur;
 		CGRect rb;
-		struct mak4_asset_stamp st;
+		struct mkd_asset_stamp st;
 		if (f_exp && f_path && !strcmp(f_path, path) &&
-		    !mak4_stamp_file(path, MAK4_STAMP_IMG_MAX, 0, 0, &st) &&
-		    mak4_stamp_eq(&f_stamp, &st) && !finder_chk(t, 0))
+		    !mkd_stamp_file(path, MKD_STAMP_IMG_MAX, 0, 0, &st) &&
+		    mkd_stamp_eq(&f_stamp, &st) && !finder_chk(t, 0))
 			return OK("Finder Dock layer already matches.\n");
 		if (!(ref = saved_orig(t, out)) ||
 		    !(rep = fit_img(path, ref, "Cannot read image", out, &st)))
@@ -262,7 +262,7 @@ finder_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 		f_ref = body_of(ref);
 		apply_img(t, f_exp, &f_ours);
 		f_tile = t;
-		if (!(cur = cur_img(t, out)) || !mak4_image_equal(cur, rep))
+		if (!(cur = cur_img(t, out)) || !mkd_image_equal(cur, rep))
 			return EF("Live layer differs from replacement\n");
 		rb = body_of(cur);
 		return OK("Finder Dock layer matches replacement pixels.\n"
@@ -296,14 +296,14 @@ finder_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 	return EF("Unknown command: %s\n", cmd);
 }
 static int
-trash_full(id t, BOOL *val, struct mak4_port_buf *out)
+trash_full(id t, BOOL *val, struct mkd_port_buf *out)
 {
 	return rd_iv(t, "_trashFull", val, sizeof(*val), "!B") ?
 	               EF("Unsupported Trash state field\n") :
 	               0;
 }
 static int
-trash_apply(struct mak4_port_buf *out)
+trash_apply(struct mkd_port_buf *out)
 {
 	BOOL fl = NO;
 	if (!t_tile || !t_img[0] || !t_img[1])
@@ -322,7 +322,7 @@ trash_chg(id s, SEL c, BOOL v)
 	LV;
 }
 static int
-trash_verify(struct mak4_port_buf *out)
+trash_verify(struct mkd_port_buf *out)
 {
 	BOOL fl = NO;
 	CGImageRef c;
@@ -333,21 +333,21 @@ trash_verify(struct mak4_port_buf *out)
 	if (trash_full(t_tile, &fl, out))
 		return 1;
 	if (!(c = cur_img(t_tile, out)) ||
-	    !mak4_image_equal(c, t_img[fl != 0]))
+	    !mkd_image_equal(c, t_img[fl != 0]))
 		return EF("Trash pixels diverged\n");
 	return dock_hook_active(&thook) && dock_hooks_state(thooks, 4, 1) ?
 	               0 :
 	               EF("Trash state hook inactive\n");
 }
 static int
-trash_restore(struct mak4_port_buf *out)
+trash_restore(struct mkd_port_buf *out)
 {
 	int i, rc = 0;
 	if (thook.method && !dock_hook_active(&thook))
 		return EF("Another plug-in changed Trash\n");
 	if (th_rm_last(0, 1, out))
 		return 1;
-	mak4_hook_remove(&thook);
+	mkd_hook_remove(&thook);
 	if (t_tile) {
 		int same = rest_px(t_tile, &t_ours, out);
 		MR(t_tile);
@@ -365,20 +365,20 @@ trash_restore(struct mak4_port_buf *out)
 	return rc;
 }
 static int
-trash_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
+trash_exec(const char *cmd, const char *path, struct mkd_port_buf *out)
 {
 	BOOL fl = NO;
 	if (!strcmp(cmd, "set") && t_tile && t_path && !strcmp(t_path, path) &&
 	    !trash_verify(0)) {
 		char src0[1024], src1[1024];
-		struct mak4_asset_stamp st0, st1;
+		struct mkd_asset_stamp st0, st1;
 		snprintf(src0, sizeof(src0), "%s/user-trash/256.png", path);
 		snprintf(src1, sizeof(src1), "%s/user-trash-full/256.png",
 		         path);
-		if (!mak4_stamp_file(src0, MAK4_STAMP_IMG_MAX, 0, 0, &st0) &&
-		    !mak4_stamp_file(src1, MAK4_STAMP_IMG_MAX, 0, 0, &st1) &&
-		    mak4_stamp_eq(&t_stamp[0], &st0) &&
-		    mak4_stamp_eq(&t_stamp[1], &st1))
+		if (!mkd_stamp_file(src0, MKD_STAMP_IMG_MAX, 0, 0, &st0) &&
+		    !mkd_stamp_file(src1, MKD_STAMP_IMG_MAX, 0, 0, &st1) &&
+		    mkd_stamp_eq(&t_stamp[0], &st0) &&
+		    mkd_stamp_eq(&t_stamp[1], &st1))
 			cmd = "verify";
 	}
 	if (!strcmp(cmd, "set")) {
@@ -386,7 +386,7 @@ trash_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 		Method m;
 		char *arg;
 		CGImageRef pr[2] = { 0, 0 };
-		struct mak4_asset_stamp st[2];
+		struct mkd_asset_stamp st[2];
 		int i;
 		if (!t)
 			return 1;
@@ -407,7 +407,7 @@ trash_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 			         "/System/Library/CoreServices/Dock.app/"
 			         "Contents/Resources/trash%s@2x.png",
 			         i ? "full" : "empty");
-			ref = mak4_image_load(rp);
+			ref = mkd_image_load(rp);
 			pr[i] = ref ? fit_img(src, ref, "Cannot read Trash",
 			                      out, &st[i]) :
 			              0;
@@ -442,7 +442,7 @@ trash_exec(const char *cmd, const char *path, struct mak4_port_buf *out)
 			t_path = strdup(path);
 			t_stamp[0] = st[0];
 			t_stamp[1] = st[1];
-			mak4_hook_install(&thook, m, (IMP)trash_chg);
+			mkd_hook_install(&thook, m, (IMP)trash_chg);
 		}
 		if (trash_apply(out) || trash_verify(out)) {
 			trash_restore(0);
@@ -483,15 +483,15 @@ ready_to_unload(void)
 static void
 runtime_release(void)
 {
-	struct mak4_port_buf ign = { 0, 0, 0 };
+	struct mkd_port_buf ign = { 0, 0, 0 };
 	Z(f_exp, finder_exec("restore", "", &ign));
 	Z(t_tile, trash_restore(0));
 	th_rm_last(1, 1, 0);
 	free(ign.data);
-	Z(ready_to_unload(), mak4_port_unload(mak4_calls(), ready_to_unload));
+	Z(ready_to_unload(), mkd_port_unload(mkd_calls(), ready_to_unload));
 }
 static int
-runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
+runtime_handle(int ac, const char *const *av, struct mkd_port_buf *out)
 {
 	return ac != 3                  ? EF("usage: KIND COMMAND PATH\n") :
 	       !strcmp(av[0], "finder") ? finder_exec(av[1], av[2], out) :

@@ -6,7 +6,7 @@ Decode forwarded status-item input.
 
 ## Description
 
-`mak4_status_input_parse()` (`src/menubar/status-ax.c`) decodes one text packet into a `mak4_status_input`.
+`mkd_status_input_parse()` (`src/menubar/status-ax.c`) decodes one text packet into a `mkd_status_input`.
 The parser returns 1 on success and 0 on malformed input; failure leaves the
 output unchanged. Parsing allocates no storage.
 

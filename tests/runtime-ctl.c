@@ -11,14 +11,14 @@ static const char *g_mock_calls = NULL;
 static int g_mock_tidy_mode = 0;
 
 CFMessagePortRef
-mak4_dock_port(const char *name)
+mkd_dock_port(const char *name)
 {
 	return (CFMessagePortRef)CFStringCreateWithCString(
 		NULL, name, kCFStringEncodingUTF8);
 }
 
 int
-mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out)
+mkd_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out)
 {
 	char name[256];
 	FILE *fp;
@@ -31,7 +31,7 @@ mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out)
 			fprintf(fp, "%s %s\n", name, argc > 0 ? argv[0] : "");
 			fclose(fp);
 		}
-		return !strcmp(name, "org.mak4.dock-tile-live") ? 0 : 1;
+		return !strcmp(name, "org.makde.dock-tile-live") ? 0 : 1;
 	}
 	if (!g_mock_flag || access(g_mock_flag, F_OK) != 0)
 		return 3;
@@ -57,7 +57,7 @@ mock_proc_path(pid_t pid, char *buf, size_t cap)
 		         "MacOS/Dock");
 		return 1;
 	}
-	return mak4_proc_path(pid, buf, cap);
+	return mkd_proc_path(pid, buf, cap);
 }
 
 static int
@@ -81,14 +81,14 @@ run_rt_fn_captured(const char *root, const char *state, int argc, char **argv,
 		close(p_out[1]);
 		close(p_err[1]);
 		if (root)
-			CHECK(setenv("MAK4_ROOT", root, 1) == 0);
+			CHECK(setenv("MKD_ROOT", root, 1) == 0);
 		else
-			unsetenv("MAK4_ROOT");
+			unsetenv("MKD_ROOT");
 		if (state)
-			CHECK(setenv("MAK4_STATE_DIR", state, 1) == 0);
+			CHECK(setenv("MKD_STATE_DIR", state, 1) == 0);
 		else
-			unsetenv("MAK4_STATE_DIR");
-		rc = mak4_rt_cli(argc, argv);
+			unsetenv("MKD_STATE_DIR");
+		rc = mkd_rt_cli(argc, argv);
 		fflush(NULL);
 		_exit(rc);
 	}
@@ -107,29 +107,29 @@ test_mapping_and_digest(const char *tmp)
 	struct rt_ctx ctx;
 	char *dy, *sample, md5[33], pid_buf[32], port[256];
 
-	ctx_init(&ctx, "/nonexistent/mak4", tmp);
+	ctx_init(&ctx, "/nonexistent/makde", tmp);
 	CHECK(!strcmp(runtime_app("finder-preview"), "Finder"));
 	CHECK(!strcmp(runtime_app("dock-tile"), "Dock"));
 	CHECK(!strcmp(runtime_app("dock-background"), "Dock"));
 	CHECK(!strcmp(runtime_app("dock-services"), "Dock"));
 
 	dy = runtime_dylib(&ctx, "finder-preview");
-	CHECK(!strcmp(dy, "/nonexistent/mak4/build/finder-preview.dylib"));
+	CHECK(!strcmp(dy, "/nonexistent/makde/build/finder-preview.dylib"));
 	free(dy);
 	dy = runtime_dylib(&ctx, "dock-tile");
-	CHECK(!strcmp(dy, "/nonexistent/mak4/build/dock-tile.dylib"));
+	CHECK(!strcmp(dy, "/nonexistent/makde/build/dock-tile.dylib"));
 	free(dy);
 
 	sample = pathf("%s/sample.bin", tmp);
 	test_write_text(sample, "abc");
-	CHECK(mak4_file_digest(sample, MAK4_MD5, md5) == 0);
+	CHECK(mkd_file_digest(sample, MKD_MD5, md5) == 0);
 	CHECK(!strcmp(md5, "900150983cd24fb0d6963f7d28e17f72"));
 	free(sample);
 
-	CHECK(runtime_mark(tmp, "dock-tile", 4242, "org.mak4.dock-tile-abc") ==
+	CHECK(runtime_mark(tmp, "dock-tile", 4242, "org.makde.dock-tile-abc") ==
 	      0);
 	CHECK(runtime_loaded(&ctx, "dock-tile", "4242", port, sizeof(port)));
-	CHECK(!strcmp(port, "org.mak4.dock-tile-abc"));
+	CHECK(!strcmp(port, "org.makde.dock-tile-abc"));
 	CHECK(!runtime_loaded(&ctx, "dock-tile", "4243", port, sizeof(port)));
 	snprintf(pid_buf, sizeof(pid_buf), "%d", 4242);
 	CHECK(runtime_loaded(&ctx, "dock-tile", pid_buf, port, sizeof(port)));
@@ -147,17 +147,17 @@ test_proc_helpers(void)
 	CHECK(proc_info(getpid(), &info));
 	CHECK(info.pbi_uid == getuid());
 	CHECK(proc_find(info.pbi_name[0] ? info.pbi_name : info.pbi_comm) > 0);
-	CHECK(proc_find("__mak4_nonexistent_proc__") == 0);
-	CHECK(mak4_proc_path(getpid(), pbuf, sizeof(pbuf)));
+	CHECK(proc_find("__mkd_nonexistent_proc__") == 0);
+	CHECK(mkd_proc_path(getpid(), pbuf, sizeof(pbuf)));
 	CHECK(strstr(pbuf, "runtime-ctl") != NULL);
 
-	child = mak4_spawn(sleep_argv, MAK4_FD_NULL, MAK4_FD_NULL, NULL);
+	child = mkd_spawn(sleep_argv, MKD_FD_NULL, MKD_FD_NULL, NULL);
 	CHECK(child > 0);
-	CHECK(mak4_exit_wait(child, 10) == 0);
-	CHECK(mak4_exit_wait(child, 5000) == 1);
-	CHECK(mak4_exit_wait(child, 10) == 1);
-	CHECK(mak4_wait(child, NULL) == 0);
-	CHECK(mak4_exit_wait(child, 10) == 1);
+	CHECK(mkd_exit_wait(child, 10) == 0);
+	CHECK(mkd_exit_wait(child, 5000) == 1);
+	CHECK(mkd_exit_wait(child, 10) == 1);
+	CHECK(mkd_wait(child, NULL) == 0);
+	CHECK(mkd_exit_wait(child, 10) == 1);
 }
 
 static void
@@ -177,7 +177,7 @@ test_tidy_and_unloaded_run(const char *tmp)
 	g_mock_calls = calls;
 	g_mock_tidy_mode = 1;
 
-	dock = mak4_spawn(sleep_argv, MAK4_FD_NULL, MAK4_FD_NULL, NULL);
+	dock = mkd_spawn(sleep_argv, MKD_FD_NULL, MKD_FD_NULL, NULL);
 	CHECK(dock > 0);
 	g_mock_dock_pid = dock;
 
@@ -186,30 +186,30 @@ test_tidy_and_unloaded_run(const char *tmp)
 	ctx.proc_path = mock_proc_path;
 
 	p = pathf("%s/dock-tile.loaded", state);
-	body = pathf("%d org.mak4.dock-tile-live\n", (int)dock);
+	body = pathf("%d org.makde.dock-tile-live\n", (int)dock);
 	test_write_text(p, body);
 	free(p);
 	free(body);
 	p = pathf("%s/dock-background.loaded", state);
-	body = pathf("%d org.mak4.dock-background-gone\n", (int)dock);
+	body = pathf("%d org.makde.dock-background-gone\n", (int)dock);
 	test_write_text(p, body);
 	free(p);
 	free(body);
 	p = pathf("%s/finder-preview.loaded", state);
-	test_write_text(p, "bad org.mak4.finder-preview-old\n");
+	test_write_text(p, "bad org.makde.finder-preview-old\n");
 	free(p);
 	p = pathf("%s/dock-services.loaded", state);
-	body = pathf("%d org.mak4.dock-services-old\n", (int)getpid());
+	body = pathf("%d org.makde.dock-services-old\n", (int)getpid());
 	test_write_text(p, body);
 	free(p);
 	free(body);
 	p = pathf("%s/menubar-icons-cc.loaded", state);
-	body = pathf("%d org.mak4.other-name\n", (int)dock);
+	body = pathf("%d org.makde.other-name\n", (int)dock);
 	test_write_text(p, body);
 	free(p);
 	free(body);
 	p = pathf("%s/removed.loaded", state);
-	body = pathf("%d org.mak4.removed-old\n", (int)dock);
+	body = pathf("%d org.makde.removed-old\n", (int)dock);
 	test_write_text(p, body);
 	free(p);
 	free(body);
@@ -231,7 +231,7 @@ test_tidy_and_unloaded_run(const char *tmp)
 	CHECK(test_absentf(state, "dock-background-gone.dylib"));
 
 	log = test_read_alloc(calls, NULL);
-	CHECK(strstr(log, "org.mak4.removed-old release") != NULL);
+	CHECK(strstr(log, "org.makde.removed-old release") != NULL);
 	CHECK(strstr(log, "dock-services") == NULL);
 	CHECK(strstr(log, "finder-preview") == NULL);
 	free(log);
@@ -242,7 +242,7 @@ test_tidy_and_unloaded_run(const char *tmp)
 		snprintf(pid_s, sizeof(pid_s), "%d", (int)dock);
 		CHECK(runtime_loaded(&ctx, "dock-tile", pid_s, port,
 		                     sizeof(port)) &&
-		      !strcmp(port, "org.mak4.dock-tile-live"));
+		      !strcmp(port, "org.makde.dock-tile-live"));
 		snprintf(pid_s, sizeof(pid_s), "%d", (int)dock + 1);
 		CHECK(!runtime_loaded(&ctx, "dock-tile", pid_s, port,
 		                      sizeof(port)));
@@ -278,7 +278,7 @@ test_tidy_and_unloaded_run(const char *tmp)
 	free(body);
 
 	kill(dock, SIGTERM);
-	mak4_wait(dock, NULL);
+	mkd_wait(dock, NULL);
 	g_mock_dock_pid = 0;
 	g_mock_tidy_mode = 0;
 	g_mock_calls = NULL;
@@ -318,11 +318,11 @@ test_load_without_make_and_cli(const char *tmp)
 	free(body);
 	CHECK(setenv("PATH", new_path, 1) == 0);
 
-	dock = mak4_spawn(sleep_argv, MAK4_FD_NULL, MAK4_FD_NULL, NULL);
+	dock = mkd_spawn(sleep_argv, MKD_FD_NULL, MKD_FD_NULL, NULL);
 	CHECK(dock > 0);
 	g_mock_dock_pid = dock;
 
-	inj_bin = pathf("%s/build/mak4-inject", root);
+	inj_bin = pathf("%s/build/mkd-inject", root);
 	dy_path = pathf("%s/build/dock-tile.dylib", root);
 
 	body = pathf(
@@ -338,13 +338,13 @@ test_load_without_make_and_cli(const char *tmp)
 	CHECK(runtime_load(&ctx, 1, load_names, "0", NULL, 0) == 0);
 
 	test_write_text(dy_path, "fake-dock-tile-dylib-v2");
-	CHECK(mak4_file_digest(dy_path, MAK4_MD5, md5) == 0);
+	CHECK(mkd_file_digest(dy_path, MKD_MD5, md5) == 0);
 	test_write_textf(state, "dock-tile-olddeadbeef.dylib", "old");
 	CHECK(runtime_load(&ctx, 1, load_names, "0", NULL, 0) == 1);
 
 	snprintf(pid_s, sizeof(pid_s), "%d", (int)dock);
 	CHECK(runtime_loaded(&ctx, "dock-tile", pid_s, port, sizeof(port)));
-	body = pathf("org.mak4.dock-tile-%s", md5);
+	body = pathf("org.makde.dock-tile-%s", md5);
 	CHECK(!strcmp(port, body));
 	free(body);
 	body = pathf("dock-tile-%s.dylib", md5);
@@ -353,12 +353,12 @@ test_load_without_make_and_cli(const char *tmp)
 	CHECK(test_absentf(state, "dock-tile-olddeadbeef.dylib"));
 
 	{
-		char *a1[5] = { "mak4-runtime", root, state, "app",
+		char *a1[5] = { "mkd-runtime", root, state, "app",
 		                "finder-preview" };
-		char *a2[3] = { "mak4-runtime", "app", "dock-tile" };
-		char *a3[6] = { "mak4-runtime", root,        state,
+		char *a2[3] = { "mkd-runtime", "app", "dock-tile" };
+		char *a3[6] = { "mkd-runtime", root,        state,
 		                "loaded",       "dock-tile", pid_s };
-		char *a4[9] = { "mak4-runtime", root,    state,
+		char *a4[9] = { "mkd-runtime", root,    state,
 		                "load",         "--pid", pid_s,
 		                "--dylib",      dy_path, "native-test" };
 
@@ -414,7 +414,7 @@ test_load_without_make_and_cli(const char *tmp)
 	}
 
 	kill(dock, SIGTERM);
-	mak4_wait(dock, NULL);
+	mkd_wait(dock, NULL);
 	g_mock_dock_pid = 0;
 	g_mock_flag = NULL;
 	CHECK(setenv("PATH", old_path, 1) == 0);
@@ -434,7 +434,7 @@ main(void)
 {
 	char tmp[PATH_MAX];
 
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-rt-test");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-rt-test");
 	test_mapping_and_digest(tmp);
 	test_proc_helpers();
 	test_tidy_and_unloaded_run(tmp);

@@ -2,18 +2,18 @@ Discover the native notification padding owner.
 
 ## Synopsis
 
-`mak4_notification_owners(owners)`
+`mkd_notification_owners(owners)`
 
-`mak4_notification_owner_image(path)`
+`mkd_notification_owner_image(path)`
 
 ## Description
 
-`mak4_notification_owners()` adds same-user processes whose executable owns
+`mkd_notification_owners()` adds same-user processes whose executable owns
 native notification padding to the mutable Core Foundation PID set *owners*.
 The discovery runs beside status-item discovery because the notification
 service does not need a status item.
 
-`mak4_notification_owner_image()` returns one when *path* contains the revealed
+`mkd_notification_owner_image()` returns one when *path* contains the revealed
 menu-height selector and a unique notification-padding calculation in an arm64
 text section. The detector checks each architecture of a fat image separately.
 No process or application name selects the owner.

@@ -1,18 +1,18 @@
-Build, test and navigate mak4.
+Build, test and navigate mkd.
 
 ## Description
 
-**mak4** replaces the macOS menu bar and Dock task strip with a KDE Plasma
+**mkd** replaces the macOS menu bar and Dock task strip with a KDE Plasma
 panel while keeping WindowServer, Cocoa, Dock services and Mission Control
 running.
-See [Mak4](../Commands/Mak4.md) for supported macOS builds, commands and options.
+See [Mkd](../Commands/Mkd.md) for supported macOS builds, commands and options.
 
 ## Core Ideas
 
 - **Modules and toggles**: Each desktop surface toggles independently.
-  Run **mak4 1** to start the desktop modules, **mak4 -s** to inspect live
-  state, and **mak4 0** to restore native macOS surfaces.
-  See [Mak4](../Commands/Mak4.md).
+  Run **mkd 1** to start the desktop modules, **mkd -s** to inspect live
+  state, and **mkd 0** to restore native macOS surfaces.
+  See [Mkd](../Commands/Mkd.md).
 
 - **Panel host and runtimes**: One host process draws a KDE panel on each
   Space.
@@ -28,10 +28,10 @@ See [Mak4](../Commands/Mak4.md) for supported macOS builds, commands and options
   the panel.
   See [Menu Ownership](Menu-Ownership.md) and [Terms](Terms.md).
 
-- **Themes and configuration**: Oxygen is the default theme, installed into `~/.local/share/mak4/` on first run.
-  **mak4 -t** switches Plasma themes, icon themes and colour schemes without
-  recompiling, and updates `~/.config/mak4/panel.json`.
-  See [Themes](Themes.md) and [Mak4](../Commands/Mak4.md).
+- **Themes and configuration**: Oxygen is the default theme, installed into `~/.local/share/makde/` on first run.
+  **mkd -t** switches Plasma themes, icon themes and colour schemes without
+  recompiling, and updates `~/.config/makde/panel.json`.
+  See [Themes](Themes.md) and [Mkd](../Commands/Mkd.md).
 
 - **Offline core and exporters**: Pure-C layout, hashing and icon models build
   and test on stock macOS with SIP enabled.
@@ -40,9 +40,9 @@ See [Mak4](../Commands/Mak4.md) for supported macOS builds, commands and options
 
 ## Use Cases
 
-- **Saved desktop**: Run **mak4 1** to start the modules saved in
-  `~/.config/mak4/modules`.
-  Run **mak4 0** to stop active modules and restore native macOS; the selection stays.
+- **Saved desktop**: Run **mkd 1** to start the modules saved in
+  `~/.config/makde/modules`.
+  Run **mkd 0** to stop active modules and restore native macOS; the selection stays.
 
 - **Single-surface toggles**: Enable individual modules with `-p`, `-m`, `-d`,
   `-b`, `-f` or `-t --icons`.
@@ -64,19 +64,19 @@ make test
 Inspect the live desktop without changing state:
 
 ```sh
-mak4 -s
+mkd -s
 ```
 
 Start the desktop modules or restore native macOS surfaces:
 
 ```sh
-mak4 1
-mak4 0
+mkd 1
+mkd 0
 ```
 
 ## Where to Go Next
 
-- **Run commands, change themes or tune panel settings**: [Mak4](../Commands/Mak4.md) and [Themes](Themes.md).
+- **Run commands, change themes or tune panel settings**: [Mkd](../Commands/Mkd.md) and [Themes](Themes.md).
 
 - **Read the codebase map and file ownership**: [Implementation](Implementation.md).
 
@@ -99,7 +99,7 @@ mak4 0
 ## See Also
 
 - [Implementation](Implementation.md)
-- [Mak4](../Commands/Mak4.md)
+- [Mkd](../Commands/Mkd.md)
 - [Research Index](Research-Index.md)
 - [Terms](Terms.md)
 - [Tests](../Tools/Tests.md)

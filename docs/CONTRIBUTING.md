@@ -1,7 +1,7 @@
-# Contributing to mak4
+# Contributing to mkd
 
 Welcome. You do not need SIP disabled or reverse-engineering experience to
-contribute to `mak4`. Most unit tests, theme changes, config improvements and
+contribute to `mkd`. Most unit tests, theme changes, config improvements and
 documentation updates run locally on a stock macOS machine.
 
 Before submitting a patch, read [AI_POLICY.md](AI_POLICY.md) and
@@ -59,27 +59,27 @@ The icon mapping table (`config/icons.tsv`) and panel configuration
 [Themes](Overviews/Themes.md)):
 
 1. Edit `config/panel.json` or `config/icons.tsv` (or test a KDE theme
-   with `mak4 -t NAME`).
+   with `mkd -t NAME`).
 2. Run local config and rendering checks with `make test`.
-3. If you have `mak4` installed on a test machine, check live state before and
+3. If you have `mkd` installed on a test machine, check live state before and
    after:
    ```sh
    pgrep -fl 'panel-items panel'
-   mak4 -s
+   mkd -s
    ```
 4. Restore your test settings when done so the working tree stays clean.
 
-### 3. Verify or port `mak4` to a new macOS build
+### 3. Verify or port `mkd` to a new macOS build
 
-`mak4` is fail-closed: injected modules validate the target binary's
+`mkd` is fail-closed: injected modules validate the target binary's
 `Image UUID` before patching any address. Porting to a new macOS build means
 verifying each private contract on that exact build rather than guessing
 offsets.
 
 1. Run `scripts/reverse.lua setup`, `scripts/reverse.lua extract` and `scripts/reverse.lua ipsw`
    or `scripts/reverse.lua analyze` against the target system binary to inspect symbols,
-   sections and exact-build addresses (tools and projects live under `$MAK4_RESEARCH`,
-   default `~/Library/mak4-re`).
+   sections and exact-build addresses (tools and projects live under `$MKD_RESEARCH`,
+   default `~/Library/mkd-re`).
 2. Confirm the `Image UUID` admission entry and offset/pattern resolution in
    `src/inject/` and the target module.
 3. Validate with the smallest own-process or live probe before changing

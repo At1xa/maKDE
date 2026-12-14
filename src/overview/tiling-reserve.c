@@ -85,14 +85,14 @@ TR_CHK(hu_hits, 0x74);
 TR_CHK(sd_hits, 0x78);
 TR_CHK(last_dhas, 0x7c);
 static struct tr_state tr __attribute__((used));
-extern void mak4_tr_reconfig(void);
-extern void mak4_tr_reconfig_dock(void);
-extern void mak4_tr_hiding(void);
-extern void mak4_tr_setdock(void);
+extern void mkd_tr_reconfig(void);
+extern void mkd_tr_reconfig_dock(void);
+extern void mkd_tr_hiding(void);
+extern void mkd_tr_setdock(void);
 __asm__(".text\n"
         ".p2align 2\n"
-        ".private_extern _mak4_tr_reconfig\n"
-        "_mak4_tr_reconfig:\n"
+        ".private_extern _mkd_tr_reconfig\n"
+        "_mkd_tr_reconfig:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
         "str x19, [x16, #0x00]\n"
@@ -114,8 +114,8 @@ __asm__(".text\n"
         "ldr x16, [x16, #0x10]\n"
         "br x16\n"
         ".p2align 2\n"
-        ".private_extern _mak4_tr_reconfig_dock\n"
-        "_mak4_tr_reconfig_dock:\n"
+        ".private_extern _mkd_tr_reconfig_dock\n"
+        "_mkd_tr_reconfig_dock:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
         "ldr w8, [sp, #0x34]\n"
@@ -151,8 +151,8 @@ __asm__(".text\n"
         "ldr x16, [x16, #0x18]\n"
         "br x16\n"
         ".p2align 2\n"
-        ".private_extern _mak4_tr_hiding\n"
-        "_mak4_tr_hiding:\n"
+        ".private_extern _mkd_tr_hiding\n"
+        "_mkd_tr_hiding:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
         "ldr x17, [sp, #0x50]\n"
@@ -201,8 +201,8 @@ __asm__(".text\n"
         "ldr x16, [x16, #0x20]\n"
         "br x16\n"
         ".p2align 2\n"
-        ".private_extern _mak4_tr_setdock\n"
-        "_mak4_tr_setdock:\n"
+        ".private_extern _mkd_tr_setdock\n"
+        "_mkd_tr_setdock:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
         "str x0, [x16, #0x00]\n"
@@ -243,7 +243,7 @@ h_mbar(uint32_t display, uint32_t *height)
 {
 	int32_t r = 0;
 	uint32_t t;
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	__atomic_add_fetch(&tr.mb_hits, 1u, __ATOMIC_RELAXED);
 	if (__atomic_load_n(&tr.active, __ATOMIC_ACQUIRE) &&
 	    (t = __atomic_load_n(&tr.cur_top, __ATOMIC_ACQUIRE)) > 0) {
@@ -251,14 +251,14 @@ h_mbar(uint32_t display, uint32_t *height)
 			*height = t;
 	} else if (tr.orig_mbar)
 		r = tr.orig_mbar(display, height);
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 	return r;
 }
 static int32_t
 h_ah(uint32_t cid, uint8_t *enabled)
 {
 	int32_t r = 0;
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	__atomic_add_fetch(&tr.ah_hits, 1u, __ATOMIC_RELAXED);
 	if (__atomic_load_n(&tr.active, __ATOMIC_ACQUIRE)) {
 		if (enabled)
@@ -268,7 +268,7 @@ h_ah(uint32_t cid, uint8_t *enabled)
 			                   0u;
 	} else if (tr.orig_ah)
 		r = tr.orig_ah(cid, enabled);
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 	return r;
 }
 static int
@@ -286,7 +286,7 @@ parse_u32(const char **sp, uint32_t max, uint32_t *out)
 	return 1;
 }
 int
-mak4_tiling_reserve_parse(const char *arg, uint32_t *top, uint32_t *bottom,
+mkd_tiling_reserve_parse(const char *arg, uint32_t *top, uint32_t *bottom,
                           int *no_dock)
 {
 	const char *p = arg;
@@ -305,14 +305,14 @@ mak4_tiling_reserve_parse(const char *arg, uint32_t *top, uint32_t *bottom,
 	return 1;
 }
 int
-mak4_tiling_reserve_admit(const uint32_t *text, size_t count,
-                          struct mak4_tiling_sites *out)
+mkd_tiling_reserve_admit(const uint32_t *text, size_t count,
+                          struct mkd_tiling_sites *out)
 {
 	size_t pos[6], i;
 	if (!text || !count || !out)
 		return 0;
 	for (i = 0; i < 6; i++) {
-		const uint32_t *m = mak4_arm64_find_unique(
+		const uint32_t *m = mkd_arm64_find_unique(
 			text, count, pats[i].pat, NULL, pats[i].len);
 		if (!m)
 			return 0;
@@ -329,7 +329,7 @@ mak4_tiling_reserve_admit(const uint32_t *text, size_t count,
 	return 1;
 }
 void
-mak4_tiling_reserve_restore(void)
+mkd_tiling_reserve_restore(void)
 {
 	uint8_t real_ah = 0;
 	int ke = 0, i;
@@ -339,7 +339,7 @@ mak4_tiling_reserve_restore(void)
 	__atomic_store_n(&tr.nd, 0u, __ATOMIC_RELEASE);
 	for (i = 5; i >= 0; i--)
 		if (tr.patched[i] && tr.p[i]) {
-			mak4_code_page_patch(tr.p[i],
+			mkd_code_page_patch(tr.p[i],
 			                     pats[i].pat + pats[i].delta,
 			                     (i == 0 || i == 5) ? 1 : 4, &ke);
 			tr.patched[i] = 0;
@@ -366,14 +366,14 @@ mak4_tiling_reserve_restore(void)
 	memset(&tr, 0, sizeof(tr));
 }
 int
-mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
+mkd_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 {
-	static const void *const stubs[4] = { mak4_tr_reconfig,
-	                                      mak4_tr_reconfig_dock,
-	                                      mak4_tr_hiding,
-	                                      mak4_tr_setdock };
+	static const void *const stubs[4] = { mkd_tr_reconfig,
+	                                      mkd_tr_reconfig_dock,
+	                                      mkd_tr_hiding,
+	                                      mkd_tr_setdock };
 	const struct mach_header_64 *hdr;
-	struct mak4_tiling_sites sites;
+	struct mkd_tiling_sites sites;
 	uint8_t *txt;
 	unsigned long sz = 0;
 	void *sym_mbar, *sym_ah, *sym_cid;
@@ -381,7 +381,7 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	size_t offs[6], i;
 	int ke = 0;
 	if (!top && !bottom && !no_dock) {
-		mak4_tiling_reserve_restore();
+		mkd_tiling_reserve_restore();
 		return 1;
 	}
 	if (tr.active) {
@@ -392,10 +392,10 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	}
 	hdr = (const struct mach_header_64 *)_dyld_get_image_header(0);
 	if (!hdr ||
-	    !mak4_image_uuid(hdr, sizeof(*hdr) + hdr->sizeofcmds, wm_uuid) ||
+	    !mkd_image_uuid(hdr, sizeof(*hdr) + hdr->sizeofcmds, wm_uuid) ||
 	    !(txt = getsectiondata(hdr, "__TEXT", "__text", &sz)) ||
 	    sz < sizeof(uint32_t) ||
-	    !mak4_tiling_reserve_admit((words = (uint32_t *)txt),
+	    !mkd_tiling_reserve_admit((words = (uint32_t *)txt),
 	                               sz / sizeof(uint32_t), &sites))
 		return 0;
 	sym_mbar = dlsym(RTLD_DEFAULT, "SLSGetDisplayMenubarHeight");
@@ -429,31 +429,31 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	    import_page_redirect(tr.ah_slot, (void *)h_ah, &tr.ah_saved))
 		goto fail;
 	w = ARM64_NOP;
-	if (mak4_code_page_patch(tr.p[0], &w, 1, &ke))
+	if (mkd_code_page_patch(tr.p[0], &w, 1, &ke))
 		goto fail;
 	tr.patched[0] = 1;
 	for (i = 0; i < 4; i++) {
-		mak4_code_jump_words(jw, stubs[i]);
-		if (mak4_code_page_patch(tr.p[i + 1], jw, 4, &ke))
+		mkd_code_jump_words(jw, stubs[i]);
+		if (mkd_code_page_patch(tr.p[i + 1], jw, 4, &ke))
 			goto fail;
 		tr.patched[i + 1] = 1;
 	}
 	w = ARM64_MOV_W3_1;
-	if (mak4_code_page_patch(tr.p[5], &w, 1, &ke))
+	if (mkd_code_page_patch(tr.p[5], &w, 1, &ke))
 		goto fail;
 	tr.patched[5] = 1;
 	__atomic_store_n(&tr.active, 1, __ATOMIC_RELEASE);
 	return 1;
 fail:
-	return mak4_tiling_reserve_restore(), 0;
+	return mkd_tiling_reserve_restore(), 0;
 }
 int
-mak4_tiling_reserve_active(void)
+mkd_tiling_reserve_active(void)
 {
 	return tr.active;
 }
 size_t
-mak4_tiling_reserve_status(char *buf, size_t len)
+mkd_tiling_reserve_status(char *buf, size_t len)
 {
 	int n;
 	if (!buf || !len)

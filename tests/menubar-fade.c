@@ -9,7 +9,7 @@ static int
 fixture_user(uid_t uid, struct passwd *entry, char *buffer, size_t size, struct passwd **result)
 {
 	(void)uid; (void)buffer; (void)size;
-	entry->pw_dir = "/private/tmp/mak4-account-home";
+	entry->pw_dir = "/private/tmp/mkd-account-home";
 	*result = entry;
 	return 0;
 }
@@ -80,24 +80,24 @@ main(void)
 	char dir[PATH_MAX], buf[256], status_path[PATH_MAX];
 	size_t length = 0, base;
 	uint64_t transition_state;
-	struct mak4_menubar_fade_stats stats;
+	struct mkd_menubar_fade_stats stats;
 	void *tx = (void *)(uintptr_t)0x1234;
 
-	CHECK(!unsetenv("MAK4_PANEL_FADE_DIR"));
-	CHECK(!setenv("TMPDIR", "/private/tmp/mak4-shared///", 1));
-	CHECK(mak4_fade_channel_path(status_path, sizeof(status_path), "panel-fade.txt"));
+	CHECK(!unsetenv("MKD_PANEL_FADE_DIR"));
+	CHECK(!setenv("TMPDIR", "/private/tmp/mkd-shared///", 1));
+	CHECK(mkd_fade_channel_path(status_path, sizeof(status_path), "panel-fade.txt"));
 	CHECK(!strcmp(status_path,
-	    "/private/tmp/mak4-account-home/Library/Application Support/"
-	    "com.apple.windowmanager/mak4/panel-fade.txt"));
-	test_mkdtemp(dir, sizeof(dir), "mak4-menubar-fade-test");
-	CHECK(setenv("MAK4_PANEL_FADE_DIR", dir, 1) == 0);
+	    "/private/tmp/mkd-account-home/Library/Application Support/"
+	    "com.apple.windowmanager/makde/panel-fade.txt"));
+	test_mkdtemp(dir, sizeof(dir), "mkd-menubar-fade-test");
+	CHECK(setenv("MKD_PANEL_FADE_DIR", dir, 1) == 0);
 
 	/* Test binary lacks SkyLight auth_got slots: install fails cleanly. */
-	CHECK(!mak4_menubar_fade_install() && !mak4_menubar_fade_active());
-	CHECK(notify_token == -1 && mak4_menubar_fade_error()[0] != '\0');
-	CHECK(mak4_fade_channel_path(status_path, sizeof(status_path), "panel-fade.status"));
+	CHECK(!mkd_menubar_fade_install() && !mkd_menubar_fade_active());
+	CHECK(notify_token == -1 && mkd_menubar_fade_error()[0] != '\0');
+	CHECK(mkd_fade_channel_path(status_path, sizeof(status_path), "panel-fade.status"));
 	test_read_buf(status_path, buf, sizeof(buf));
-	CHECK(strstr(buf, "active=0") && strstr(buf, mak4_menubar_fade_error()));
+	CHECK(strstr(buf, "active=0") && strstr(buf, mkd_menubar_fade_error()));
 
 	/* Channel publish + libnotify delivery updates windows[] and status file. */
 	original_set = fake_original_set;
@@ -107,11 +107,11 @@ main(void)
 	tx_create = fake_tx_create;
 	tx_commit = fake_tx_commit;
 	status_enabled = 1;
-	mak4_menubar_fade_set_observer(record_observer);
-	CHECK(listen_notify() && mak4_fade_channel_publish("101 10\n202 20\n0 30\n303 0\n", 24));
+	mkd_menubar_fade_set_observer(record_observer);
+	CHECK(listen_notify() && mkd_fade_channel_publish("101 10\n202 20\n0 30\n303 0\n", 24));
 	pump();
-	mak4_menubar_fade_stats(&stats);
-	CHECK(stats.windows == 2 && mak4_fade_channel_read(buf, sizeof(buf), &length) && length == 24);
+	mkd_menubar_fade_stats(&stats);
+	CHECK(stats.windows == 2 && mkd_fade_channel_read(buf, sizeof(buf), &length) && length == 24);
 
 	/* Fade on space 10 only touches window 101. */
 	wrapped_set(tx, 10, 0.4f);
@@ -122,14 +122,14 @@ main(void)
 	CHECK(observer_count == 1 && observer_states[0] == 1);
 	CHECK(!notify_get_state(overview_token, &transition_state) &&
 	    transition_state == ((uint64_t)(uint32_t)getpid() << 32 | 1));
-	mak4_menubar_fade_stats(&stats);
+	mkd_menubar_fade_stats(&stats);
 	CHECK(stats.fades == 1 && stats.clears == 0 && stats.applied == 1);
 	CHECK(fabsf(stats.last_alpha - 0.4f) < 1e-6f && fabsf(stats.min_alpha - 0.4f) < 1e-6f);
 
 	/* Full fade to 0.0 on space 10. */
 	wrapped_set(tx, 10, 0.0f);
 	CHECK(alpha_call_count == 2 && alpha_calls[1].window == 101 && alpha_calls[1].alpha == 0.0f);
-	mak4_menubar_fade_stats(&stats);
+	mkd_menubar_fade_stats(&stats);
 	CHECK(stats.fades == 2 && stats.min_alpha == 0.0f && observer_count == 1);
 
 	/* WindowManager clear: negative alpha (-1.0f) restores panel to 1.0f. */
@@ -139,7 +139,7 @@ main(void)
 	CHECK(observer_count == 2 && observer_states[1] == 0);
 	CHECK(!notify_get_state(overview_token, &transition_state) &&
 	    transition_state == (uint64_t)(uint32_t)getpid() << 32);
-	mak4_menubar_fade_stats(&stats);
+	mkd_menubar_fade_stats(&stats);
 	CHECK(stats.fades == 2 && stats.clears == 1 && stats.applied == 2);
 	CHECK(stats.last_alpha == 1.0f && stats.min_alpha == 0.0f);
 
@@ -149,31 +149,31 @@ main(void)
 	CHECK(alpha_calls[3].window == 101 && alpha_calls[3].alpha == 1.0f);
 	CHECK(alpha_calls[4].window == 202 && alpha_calls[4].alpha == 1.0f);
 	CHECK(observer_count == 2 && observer_states[1] == 0);
-	mak4_menubar_fade_stats(&stats);
+	mkd_menubar_fade_stats(&stats);
 	CHECK(stats.clears == 2 && stats.last_alpha == 1.0f);
 
 	/* Async status write lands in panel-fade.status. */
 	pump();
-	CHECK(mak4_fade_channel_path(status_path, sizeof(status_path), "panel-fade.status"));
+	CHECK(mkd_fade_channel_path(status_path, sizeof(status_path), "panel-fade.status"));
 	test_read_buf(status_path, buf, sizeof(buf));
 	CHECK(strstr(buf, "fades=2 clears=2 applied=2") != NULL);
 
 	/* Empty publish clears tracked windows. */
-	CHECK(mak4_fade_channel_publish("", 0));
+	CHECK(mkd_fade_channel_publish("", 0));
 	pump();
-	mak4_menubar_fade_stats(&stats);
+	mkd_menubar_fade_stats(&stats);
 	CHECK(stats.windows == 0);
 
 	/* Dropped window (fs_pool) during overview restores on negative-alpha
 	 * clear. */
-	CHECK(mak4_fade_channel_publish("101 10\n202 20\n", 14));
+	CHECK(mkd_fade_channel_publish("101 10\n202 20\n", 14));
 	pump();
 	base = alpha_call_count;
 	wrapped_set(tx, 10, 0.25f);
 	CHECK(alpha_call_count == base + 1 &&
 	      alpha_calls[base].window == 101 &&
 	      fabsf(alpha_calls[base].alpha - 0.25f) < 1e-6f);
-	CHECK(mak4_fade_channel_publish("202 20\n", 7));
+	CHECK(mkd_fade_channel_publish("202 20\n", 7));
 	pump();
 	CHECK(alpha_call_count == base + 1);
 	wrapped_set(tx, 10, -1.0f);
@@ -183,11 +183,11 @@ main(void)
 
 	/* Dropped window (fs_pool) during overview restores on wrapped_clear.
 	 */
-	CHECK(mak4_fade_channel_publish("101 10\n202 20\n", 14));
+	CHECK(mkd_fade_channel_publish("101 10\n202 20\n", 14));
 	pump();
 	base = alpha_call_count;
 	wrapped_set(tx, 10, 0.3f);
-	CHECK(mak4_fade_channel_publish("202 20\n", 7));
+	CHECK(mkd_fade_channel_publish("202 20\n", 7));
 	pump();
 	wrapped_clear(tx);
 	CHECK(alpha_call_count == base + 3 &&
@@ -198,11 +198,11 @@ main(void)
 
 	/* Space-reassigned window (fs_cand) still restores on old space clear.
 	 */
-	CHECK(mak4_fade_channel_publish("101 10\n202 20\n", 14));
+	CHECK(mkd_fade_channel_publish("101 10\n202 20\n", 14));
 	pump();
 	base = alpha_call_count;
 	wrapped_set(tx, 10, 0.2f);
-	CHECK(mak4_fade_channel_publish("101 30\n202 20\n", 14));
+	CHECK(mkd_fade_channel_publish("101 30\n202 20\n", 14));
 	pump();
 	wrapped_set(tx, 10, -1.0f);
 	CHECK(alpha_call_count == base + 2 &&
@@ -211,7 +211,7 @@ main(void)
 
 	/* Non-overview drop restores immediately via standalone transaction.
 	 */
-	CHECK(mak4_fade_channel_publish("101 10\n202 20\n", 14));
+	CHECK(mkd_fade_channel_publish("101 10\n202 20\n", 14));
 	pump();
 	base = alpha_call_count;
 	wrapped_set(tx, 10, 0.2f);
@@ -227,7 +227,7 @@ main(void)
 	base = alpha_call_count;
 	wrapped_set(tx, 10, 0.2f);
 	CHECK(fcnt == 1);
-	mak4_menubar_fade_restore();
+	mkd_menubar_fade_restore();
 	CHECK(tx_commit_calls == 2 && alpha_call_count == base + 2 &&
 	      alpha_calls[base + 1].window == 101 &&
 	      alpha_calls[base + 1].alpha == 1.0f && fcnt == 0);

@@ -61,30 +61,30 @@ test_parse(void)
 	uint32_t top = 99, bot = 99;
 	int nd = 99;
 
-	CHECK(mak4_tiling_reserve_parse("36 0 1", &top, &bot, &nd) == 1);
+	CHECK(mkd_tiling_reserve_parse("36 0 1", &top, &bot, &nd) == 1);
 	CHECK(top == 36 && bot == 0 && nd == 1);
 
-	CHECK(mak4_tiling_reserve_parse("0 48 0", &top, &bot, &nd) == 1);
+	CHECK(mkd_tiling_reserve_parse("0 48 0", &top, &bot, &nd) == 1);
 	CHECK(top == 0 && bot == 48 && nd == 0);
 
-	CHECK(mak4_tiling_reserve_parse("256 256 1", &top, &bot, &nd) == 1);
+	CHECK(mkd_tiling_reserve_parse("256 256 1", &top, &bot, &nd) == 1);
 	CHECK(top == 256 && bot == 256 && nd == 1);
 
-	CHECK(mak4_tiling_reserve_parse("36 0", &top, &bot, &nd) == 1);
+	CHECK(mkd_tiling_reserve_parse("36 0", &top, &bot, &nd) == 1);
 	CHECK(top == 36 && bot == 0 && nd == 0);
 
-	CHECK(mak4_tiling_reserve_parse(NULL, &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("36", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("36 0 2", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("257 0 0", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("0 257 0", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("-1 0 0", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("36  0", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("36 0 ", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse(" 36 0", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("36 0 1 0", &top, &bot, &nd) == 0);
-	CHECK(mak4_tiling_reserve_parse("abc 0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse(NULL, &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("36", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("36 0 2", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("257 0 0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("0 257 0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("-1 0 0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("36  0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("36 0 ", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse(" 36 0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("36 0 1 0", &top, &bot, &nd) == 0);
+	CHECK(mkd_tiling_reserve_parse("abc 0", &top, &bot, &nd) == 0);
 	return 0;
 }
 
@@ -92,7 +92,7 @@ static int
 test_admit_synthetic(void)
 {
 	uint32_t buf[96];
-	struct mak4_tiling_sites s;
+	struct mkd_tiling_sites s;
 
 	memset(buf, 0, sizeof(buf));
 	memcpy(buf + 4, pat_guard, sizeof(pat_guard));
@@ -103,7 +103,7 @@ test_admit_synthetic(void)
 	memcpy(buf + 60, pat_setdock, sizeof(pat_setdock));
 	memcpy(buf + 74, pat_dsc, sizeof(pat_dsc));
 
-	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 1);
+	CHECK(mkd_tiling_reserve_admit(buf, 96, &s) == 1);
 	CHECK(s.guard == 7);
 	CHECK(s.reconfig == 17);
 	CHECK(s.reconfig_dock == 29);
@@ -115,22 +115,22 @@ test_admit_synthetic(void)
 
 	/* Missing pacibsp prologue at setdock - 12 must fail closed. */
 	buf[50] = 0;
-	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
+	CHECK(mkd_tiling_reserve_admit(buf, 96, &s) == 0);
 	buf[50] = 0xd503237fu;
 
 	/* Duplicate pattern must fail closed. */
 	memcpy(buf + 84, pat_guard, sizeof(pat_guard));
-	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
+	CHECK(mkd_tiling_reserve_admit(buf, 96, &s) == 0);
 
 	/* Missing guard pattern must fail closed. */
 	memset(buf + 84, 0, sizeof(pat_guard));
 	memset(buf + 4, 0, sizeof(pat_guard));
-	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
+	CHECK(mkd_tiling_reserve_admit(buf, 96, &s) == 0);
 	memcpy(buf + 4, pat_guard, sizeof(pat_guard));
 
 	/* Missing dsc pattern must fail closed. */
 	memset(buf + 74, 0, sizeof(pat_dsc));
-	CHECK(mak4_tiling_reserve_admit(buf, 96, &s) == 0);
+	CHECK(mkd_tiling_reserve_admit(buf, 96, &s) == 0);
 	return 0;
 }
 
@@ -167,7 +167,7 @@ test_guard_nop_patch(void)
 		pat_hiding + 4, pat_setdock + 2,  pat_dsc + 1
 	};
 	uint32_t *page, *sites_ptr[6], jw[4], w;
-	struct mak4_tiling_sites s, s2;
+	struct mkd_tiling_sites s, s2;
 	uint8_t dc[0x80];
 	int (*fn)(int, int, uint8_t *);
 	int ke = 0, i;
@@ -183,7 +183,7 @@ test_guard_nop_patch(void)
 	page[60] = 0xd503237fu;
 	memcpy(page + 70, pat_setdock, sizeof(pat_setdock));
 	memcpy(page + 84, pat_dsc, sizeof(pat_dsc));
-	CHECK(mak4_tiling_reserve_admit(page, 128, &s) == 1);
+	CHECK(mkd_tiling_reserve_admit(page, 128, &s) == 1);
 	CHECK(s.guard == 6 && s.reconfig == 25 && s.reconfig_dock == 37 &&
 	      s.hiding == 52 && s.setdock == 72 && s.dsc == 85);
 	sys_icache_invalidate(page, vm_page_size);
@@ -205,14 +205,14 @@ test_guard_nop_patch(void)
 	sites_ptr[4] = page + s.setdock;
 	sites_ptr[5] = page + s.dsc;
 	w = ARM64_NOP;
-	CHECK(!mak4_code_page_patch(sites_ptr[0], &w, 1, &ke) && !ke);
-	mak4_code_jump_words(jw, (const void *)dummy_stub);
+	CHECK(!mkd_code_page_patch(sites_ptr[0], &w, 1, &ke) && !ke);
+	mkd_code_jump_words(jw, (const void *)dummy_stub);
 	for (i = 1; i <= 4; i++) {
-		CHECK(!mak4_code_page_patch(sites_ptr[i], jw, 4, &ke) && !ke);
-		CHECK(mak4_code_is_jump(sites_ptr[i]));
+		CHECK(!mkd_code_page_patch(sites_ptr[i], jw, 4, &ke) && !ke);
+		CHECK(mkd_code_is_jump(sites_ptr[i]));
 	}
 	w = ARM64_MOV_W3_1;
-	CHECK(!mak4_code_page_patch(sites_ptr[5], &w, 1, &ke) && !ke);
+	CHECK(!mkd_code_page_patch(sites_ptr[5], &w, 1, &ke) && !ke);
 	CHECK(page[s.guard] == ARM64_NOP && page[s.dsc] == ARM64_MOV_W3_1);
 
 	/* NOP'd guard falls through even when old_ah == new_ah. */
@@ -221,10 +221,10 @@ test_guard_nop_patch(void)
 
 	/* Restore all 6 sites in reverse order (5 down to 0). */
 	for (i = 5; i >= 0; i--)
-		CHECK(!mak4_code_page_patch(sites_ptr[i], orig_pats[i],
+		CHECK(!mkd_code_page_patch(sites_ptr[i], orig_pats[i],
 		                            (i == 0 || i == 5) ? 1 : 4, &ke) &&
 		      !ke);
-	CHECK(mak4_tiling_reserve_admit(page, 128, &s2) == 1 &&
+	CHECK(mkd_tiling_reserve_admit(page, 128, &s2) == 1 &&
 	      memcmp(&s, &s2, sizeof(s)) == 0);
 	CHECK(fn(1, 1, dc) == 0 && fn(0, 0, dc) == 0);
 
@@ -250,7 +250,7 @@ check_macho_slice(const uint8_t *img, size_t len)
 	hdr = (const struct mach_header_64 *)img;
 	if (hdr->magic != MH_MAGIC_64)
 		return 0;
-	if (!mak4_image_uuid(img, len, wm_uuid))
+	if (!mkd_image_uuid(img, len, wm_uuid))
 		return 0;
 	p = img + sizeof(*hdr);
 	end = p + hdr->sizeofcmds;
@@ -268,13 +268,13 @@ check_macho_slice(const uint8_t *img, size_t len)
 			for (j = 0; j < seg->nsects; j++) {
 				if (!strcmp(sec[j].segname, "__TEXT") &&
 				    !strcmp(sec[j].sectname, "__text")) {
-					struct mak4_tiling_sites sites;
+					struct mkd_tiling_sites sites;
 					size_t off = sec[j].offset;
 					size_t sz = sec[j].size;
 					const uint32_t *words =
 						(const uint32_t *)(img + off);
 					CHECK(off + sz <= len);
-					CHECK(mak4_tiling_reserve_admit(
+					CHECK(mkd_tiling_reserve_admit(
 						      words,
 						      sz / sizeof(uint32_t),
 						      &sites) == 1);
@@ -362,12 +362,12 @@ main(void)
 	CHECK(test_real_wm() == 0);
 
 	/* Fail closed outside WindowManager. */
-	CHECK(mak4_tiling_reserve_apply(36, 0, 1) == 0);
-	CHECK(mak4_tiling_reserve_active() == 0);
-	CHECK(mak4_tiling_reserve_status(status, sizeof(status)) > 0);
+	CHECK(mkd_tiling_reserve_apply(36, 0, 1) == 0);
+	CHECK(mkd_tiling_reserve_active() == 0);
+	CHECK(mkd_tiling_reserve_status(status, sizeof(status)) > 0);
 	CHECK(strncmp(status, "tiling=0 ", 9) == 0);
-	CHECK(mak4_tiling_reserve_apply(0, 0, 0) == 1);
-	CHECK(mak4_tiling_reserve_active() == 0);
+	CHECK(mkd_tiling_reserve_apply(0, 0, 0) == 1);
+	CHECK(mkd_tiling_reserve_active() == 0);
 
 	puts("PASS: tiling-reserve");
 	return 0;

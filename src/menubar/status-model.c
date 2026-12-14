@@ -21,17 +21,17 @@ static void
 at_term(int d)
 {
 	CFStringRef r = CFStringCreateWithCString(
-		0, "mak4 custom status models", kCFStringEncodingUTF8);
+		0, "mkd custom status models", kCFStringEncodingUTF8);
 	if (r) {
 		MSG1_SEL(void, MC("NSProcessInfo", "processInfo"),
-		         d ? MAK4_SEL("disableAutomaticTermination:") :
-		             MAK4_SEL("enableAutomaticTermination:"),
+		         d ? MKD_SEL("disableAutomaticTermination:") :
+		             MKD_SEL("enableAutomaticTermination:"),
 		         id, (id)r);
 		CFRelease(r);
 	}
 }
 
-static struct mak4_hook awh, vsh, lyh;
+static struct mkd_hook awh, vsh, lyh;
 static int term;
 struct snap {
 	id v;
@@ -78,12 +78,12 @@ admit(Class cls, const char *name, const char *encoding, int meta,
 
 	if (meta)
 		cls = object_getClass((id)cls);
-	method = mak4_method(cls, name, encoding, 0);
+	method = mkd_method(cls, name, encoding, 0);
 	if (!method)
 		return NULL;
 	/* Check the current implementation even after a previous lookup. */
 	implementation = method_getImplementation(method);
-	if (!mak4_appkit_implementation(implementation))
+	if (!mkd_appkit_implementation(implementation))
 		return NULL;
 	if (!symbol)
 		return method;
@@ -110,7 +110,7 @@ dwin(id it, id w)
 {
 	Method m;
 	SEL tm = sel_registerName("_termWindowIfOwner");
-	if (!mak4_kind(w, "NSStatusBarWindow") ||
+	if (!mkd_kind(w, "NSStatusBarWindow") ||
 	    geto(w, "statusItem") != it || MB(w, "isVisible"))
 		return 0;
 	if (ML(w, "windowNumber") < 0)
@@ -139,27 +139,27 @@ sweep(id it, id ret, int hold)
 		w = (id)CFArrayGetValueAtIndex(ws, i);
 		if (w == ret || geto(w, "statusItem") != it)
 			continue;
-		if (hold ? (!mak4_status_model_hold(w) || !dwin(it, w)) :
-		           (mak4_kind(w, "NSStatusBarWindow") && !dwin(it, w)))
+		if (hold ? (!mkd_status_model_hold(w) || !dwin(it, w)) :
+		           (mkd_kind(w, "NSStatusBarWindow") && !dwin(it, w)))
 			r = 0;
 	}
 	return r;
 }
 
 int
-mak4_status_contract(void)
+mkd_status_contract(void)
 {
 	Class cls = objc_getClass("NSStatusItem");
 	Method m =
 		admit(cls, "_window", "@16@0:8", 0, "-[NSStatusItem _window]");
 	const uint32_t *cd;
 	ptrdiff_t off;
-	struct mak4_ivar_desc iv[2] = {
+	struct mkd_ivar_desc iv[2] = {
 		{ 0, "_fWindow", "@\"NSStatusBarWindow\"", 0, NULL, &off },
 		{ 0, "_fView", "@\"NSView\"", 0, NULL, NULL },
 	};
 	if (!m || class_getInstanceVariable(cls, "_cgsItem") ||
-	    !mak4_bind_ivars(&cls, iv, 2))
+	    !mkd_bind_ivars(&cls, iv, 2))
 		return 0;
 	cd = ptrauth_strip((void *)method_getImplementation(m),
 	                   ptrauth_key_function_pointer);
@@ -169,7 +169,7 @@ mak4_status_contract(void)
 }
 
 void *
-mak4_status_native_items(void)
+mkd_status_native_items(void)
 {
 	Class bar = objc_getClass("NSStatusBar");
 	Ivar iv;
@@ -182,30 +182,30 @@ mak4_status_native_items(void)
 	    strcmp(ivar_getTypeEncoding(iv), "@\"NSPointerArray\""))
 		return NULL;
 	ow = MID((id)bar, "systemStatusBar");
-	if (!mak4_kind(ow, "NSStatusBar") ||
+	if (!mkd_kind(ow, "NSStatusBar") ||
 	    !admit(object_getClass(ow), "_statusItems", "@16@0:8", 0, NULL))
 		return NULL;
 	its = MID(ow, "_statusItems");
-	if (!mak4_kind(its, "NSPointerArray") ||
+	if (!mkd_kind(its, "NSPointerArray") ||
 	    its != object_getIvar(ow, iv) ||
-	    !mak4_kind(((ls = MID(its, "allObjects"))), "NSArray"))
+	    !mkd_kind(((ls = MID(its, "allObjects"))), "NSArray"))
 		return NULL;
-	for (i = 0, n = mak4_count(ls); i < n; i++)
-		if (!mak4_kind(mak4_at(ls, i), "NSStatusItem"))
+	for (i = 0, n = mkd_count(ls); i < n; i++)
+		if (!mkd_kind(mkd_at(ls, i), "NSStatusItem"))
 			return NULL;
 	return ls;
 }
 
 int
-mak4_status_dispose_backings(void *val, void *ret)
+mkd_status_dispose_backings(void *val, void *ret)
 {
 	id it = val;
 	Class b = objc_getClass("NSStatusItem");
 	int r = 1;
-	if (!pthread_main_np() || !mak4_kind(it, "NSStatusItem") ||
-	    !mak4_status_contract())
+	if (!pthread_main_np() || !mkd_kind(it, "NSStatusItem") ||
+	    !mkd_status_contract())
 		return 0;
-	if (!mak4_kind(
+	if (!mkd_kind(
 		    object_getIvar(it, class_getInstanceVariable(b, "_fView")),
 		    "NSView"))
 		return -1;
@@ -217,20 +217,20 @@ mak4_status_dispose_backings(void *val, void *ret)
 }
 
 int
-mak4_status_window_term(void *it, void *w)
+mkd_status_window_term(void *it, void *w)
 {
-	return pthread_main_np() && mak4_status_contract() && dwin(it, w);
+	return pthread_main_np() && mkd_status_contract() && dwin(it, w);
 }
 
 double
-mak4_status_preferred_position(void *it)
+mkd_status_preferred_position(void *it)
 {
 	static int ad = -1;
 	float p;
 	if (ad < 0)
-		ad = mak4_method(objc_getClass("NSStatusItem"),
+		ad = mkd_method(objc_getClass("NSStatusItem"),
 		                 "_savedPreferredPosition", "f16@0:8", 0) &&
-		     mak4_status_contract();
+		     mkd_status_contract();
 	if (!ad || !it)
 		return HUGE_VAL;
 	p = MSG(float, it, "_savedPreferredPosition");
@@ -240,14 +240,14 @@ mak4_status_preferred_position(void *it)
 static void
 h_ly(id s, SEL c)
 {
-	if (!mak4_status_model_context(s))
+	if (!mkd_status_model_context(s))
 		((void (*)(id, SEL))lyh.original)(s, c);
 }
 
 static BOOL
 h_vs(id s, SEL c)
 {
-	id v = mak4_assoc(s, sel_registerName("mak4SM_"
+	id v = mkd_assoc(s, sel_registerName("mkdSM_"
 	                                      "ctx"));
 	return v ? v == (id)kCFBooleanTrue :
 	           ((BOOL (*)(id, SEL))vsh.original)(s, c);
@@ -256,7 +256,7 @@ h_vs(id s, SEL c)
 static void
 h_aw(id s, SEL c)
 {
-	if (mak4_assoc(s, sel_registerName("mak4StatusModelPaused")) !=
+	if (mkd_assoc(s, sel_registerName("mkdStatusModelPaused")) !=
 	    (id)kCFBooleanTrue)
 		((void (*)(id, SEL))awh.original)(s, c);
 }
@@ -295,7 +295,7 @@ ctx_win_del(void *w)
 }
 
 int
-mak4_status_model_context(void *w)
+mkd_status_model_context(void *w)
 {
 	size_t i;
 
@@ -304,41 +304,41 @@ mak4_status_model_context(void *w)
 	for (i = 0; i < ctx_win_n; i++)
 		if (ctx_wins[i] == w)
 			return 1;
-	return ctx_win_ovf && mak4_assoc(w, MAK4_SEL("mak4SM_ctx")) != nil;
+	return ctx_win_ovf && mkd_assoc(w, MKD_SEL("mkdSM_ctx")) != nil;
 }
 
 void
-mak4_status_model_detach(void *w)
+mkd_status_model_detach(void *w)
 {
 	id rt, ct;
 	CGRect *sv, f;
 	if (!w)
 		return;
-	rt = mak4_assoc(w, sel_registerName("mak4SM_"
+	rt = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                    "root"));
-	ct = mak4_assoc(w, sel_registerName("mak4SM_"
+	ct = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                    "cont"));
-	mak4_setassoc(w, MAK4_SEL("mak4SM_ctx"), nil);
+	mkd_setassoc(w, MKD_SEL("mkdSM_ctx"), nil);
 	ctx_win_del(w);
 	if (rt)
 		MV(rt, "removeFromSuperview");
 	if (ct)
 		MV(ct, "removeFromSuperview");
-	mak4_setassoc(w,
-	              sel_registerName("mak4SM_"
+	mkd_setassoc(w,
+	              sel_registerName("mkdSM_"
 	                               "root"),
 	              nil);
-	mak4_setassoc(w,
-	              sel_registerName("mak4SM_"
+	mkd_setassoc(w,
+	              sel_registerName("mkdSM_"
 	                               "cont"),
 	              nil);
-	if ((sv = mak4_assoc_pod(w,
-	                         sel_registerName("mak4SM_"
+	if ((sv = mkd_assoc_pod(w,
+	                         sel_registerName("mkdSM_"
 	                                          "frame"),
 	                         sizeof(*sv), 0))) {
 		f = *sv;
-		mak4_setassoc(w,
-		              sel_registerName("mak4SM_"
+		mkd_setassoc(w,
+		              sel_registerName("mkdSM_"
 		                               "frame"),
 		              nil);
 		MV2(w, "setFrame:display:", CGRect, f, BOOL, NO);
@@ -346,7 +346,7 @@ mak4_status_model_detach(void *w)
 }
 
 int
-mak4_status_model_attach(void *w, void *v)
+mkd_status_model_attach(void *w, void *v)
 {
 	static const char *const an[4] = { "widthAnchor", "heightAnchor",
 	                                   "centerXAnchor", "centerYAnchor" };
@@ -359,11 +359,11 @@ mak4_status_model_attach(void *w, void *v)
 	CGRect f, *sv;
 	size_t i;
 	if (!w || !v || !pthread_main_np() ||
-	    mak4_assoc(w, sel_registerName("mak4StatusModelPaused")) !=
+	    mkd_assoc(w, sel_registerName("mkdStatusModelPaused")) !=
 	            (id)kCFBooleanTrue ||
 	    ML(w, "windowNumber") != -1)
 		return 0;
-	if (!vsh.method && !mak4_hook_admit(&vsh, "NSWindow", "isVisible",
+	if (!vsh.method && !mkd_hook_admit(&vsh, "NSWindow", "isVisible",
 	                                    "B16@0:8", 0, 0, (IMP)h_vs))
 		return 0;
 	if (lyh.method) {
@@ -374,33 +374,33 @@ mak4_status_model_attach(void *w, void *v)
 	                        "v16@0:8", 0, ls))) {
 		return 0;
 	} else {
-		mak4_hook_install(&lyh, lm, (IMP)h_ly);
+		mkd_hook_install(&lyh, lm, (IMP)h_ly);
 	}
 	if (!(cnt = MID(w, "contentView")))
 		return 0;
-	if (mak4_assoc(w, sel_registerName("mak4SM_"
+	if (mkd_assoc(w, sel_registerName("mkdSM_"
 	                                   "root")) == v)
 		return MID(v, "window") == w;
-	mak4_status_model_detach(w);
-	f = mak4_frame(v);
+	mkd_status_model_detach(w);
+	f = mkd_frame(v);
 	f.origin = CGPointZero;
-	ct = mak4_ar(
+	ct = mkd_ar(
 		MSG1(id, MC("NSView", "alloc"), "initWithFrame:", CGRect, f));
-	if (!ct || !(sv = mak4_assoc_pod(w,
-	                                 sel_registerName("mak4SM_"
+	if (!ct || !(sv = mkd_assoc_pod(w,
+	                                 sel_registerName("mkdSM_"
 	                                                  "frame"),
 	                                 sizeof(*sv), 1)))
 		return 0;
-	*sv = mak4_frame(w);
-	mak4_setassoc(w,
-	              sel_registerName("mak4SM_"
+	*sv = mkd_frame(w);
+	mkd_setassoc(w,
+	              sel_registerName("mkdSM_"
 	                               "cont"),
 	              ct);
-	mak4_setassoc(w,
-	              sel_registerName("mak4SM_"
+	mkd_setassoc(w,
+	              sel_registerName("mkdSM_"
 	                               "root"),
 	              v);
-	mak4_setassoc(w, MAK4_SEL("mak4SM_ctx"), ((id)kCFBooleanTrue));
+	mkd_setassoc(w, MKD_SEL("mkdSM_ctx"), ((id)kCFBooleanTrue));
 	ctx_win_add(w);
 	MV1(cnt, "addSubview:", id, ct);
 	MV1(ct, "addSubview:", id, v);
@@ -411,52 +411,52 @@ mak4_status_model_attach(void *w, void *v)
 		            MSG_SEL(id, ct, sel_registerName(an[i])));
 	if (!(act = CFArrayCreate(NULL, (const void **)c, 4,
 	                          &kCFTypeArrayCallBacks))) {
-		mak4_status_model_detach(w);
+		mkd_status_model_detach(w);
 		return 0;
 	}
 	CFAutorelease(act);
 	MV1(CLS("NSLayoutConstraint"), "activateConstraints:", id, (id)act);
 	return MID(v, "window") == w && ML(w, "windowNumber") == -1 ?
 	               1 :
-	               (mak4_status_model_detach(w), 0);
+	               (mkd_status_model_detach(w), 0);
 }
 
 void
-mak4_status_model_place(void *w, double x, double y, double wd, double ht)
+mkd_status_model_place(void *w, double x, double y, double wd, double ht)
 {
 	id rt, ct, scr, pv, cur;
 	CGRect f, t = CGRectMake(x, y, wd, ht);
 	double sc;
-	if (!mak4_status_model_context(w))
+	if (!mkd_status_model_context(w))
 		return;
-	rt = mak4_assoc(w, sel_registerName("mak4SM_"
+	rt = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                    "root"));
-	ct = mak4_assoc(w, sel_registerName("mak4SM_"
+	ct = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                    "cont"));
-	if (!CGRectEqualToRect(mak4_frame(w), t))
+	if (!CGRectEqualToRect(mkd_frame(w), t))
 		MV2(w, "setFrame:display:", CGRect, t, BOOL, NO);
-	f = mak4_frame(rt);
+	f = mkd_frame(rt);
 	f.origin =
 		CGPointMake((wd - f.size.width) / 2, (ht - f.size.height) / 2);
-	mak4_set_frame_if(ct, f);
-	if ((scr = mak4_screen_for_rect(t)) &&
+	mkd_set_frame_if(ct, f);
+	if ((scr = mkd_screen_for_rect(t)) &&
 	    (sc = MD(scr, "backingScaleFactor")) > 0 &&
-	    (!(pv = mak4_assoc(w, sel_registerName("mak4SM_"
+	    (!(pv = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                           "scale"))) ||
-	     mak4_double(pv) != sc)) {
-		mak4_setassoc(w,
-		              sel_registerName("mak4SM_"
+	     mkd_double(pv) != sc)) {
+		mkd_setassoc(w,
+		              sel_registerName("mkdSM_"
 		                               "scale"),
-		              mak4_number(sc));
+		              mkd_number(sc));
 		if (pv)
 			ntree(rt, sel_registerName(
 					  "viewDidChangeBackingProperties"));
 	}
 	if ((cur = MID(w, "effectiveAppearance")) &&
-	    (pv = mak4_assoc(w, sel_registerName("mak4SM_"
+	    (pv = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                         "app"))) != cur) {
-		mak4_setassoc(w,
-		              sel_registerName("mak4SM_"
+		mkd_setassoc(w,
+		              sel_registerName("mkdSM_"
 		                               "app"),
 		              cur);
 		if (pv)
@@ -466,13 +466,13 @@ mak4_status_model_place(void *w, double x, double y, double wd, double ht)
 }
 
 int
-mak4_status_model_input(void *v, double *x, double *y)
+mkd_status_model_input(void *v, double *x, double *y)
 {
 	id w = MID(v, "window");
 	CGPoint p;
-	if (!mak4_status_model_context(w))
+	if (!mkd_status_model_context(w))
 		return 1;
-	if (mak4_assoc(w, sel_registerName("mak4SM_"
+	if (mkd_assoc(w, sel_registerName("mkdSM_"
 	                                   "ctx")) != (id)kCFBooleanTrue)
 		return 0;
 	p = MSG2(CGPoint, v, "convertPoint:toView:", CGPoint,
@@ -483,55 +483,55 @@ mak4_status_model_input(void *v, double *x, double *y)
 }
 
 void
-mak4_status_model_show(void *v, int sh)
+mkd_status_model_show(void *v, int sh)
 {
 	id w = MID(v, "window"), fl;
-	if (!mak4_status_model_context(w))
+	if (!mkd_status_model_context(w))
 		return;
-	fl = (id)(sh && mak4_visible(MID(w, "statusItem")) ? kCFBooleanTrue :
+	fl = (id)(sh && mkd_visible(MID(w, "statusItem")) ? kCFBooleanTrue :
 	                                                     kCFBooleanFalse);
-	if (mak4_assoc(w, sel_registerName("mak4SM_"
+	if (mkd_assoc(w, sel_registerName("mkdSM_"
 	                                   "ctx")) != fl)
-		mak4_setassoc(w,
-		              sel_registerName("mak4SM_"
+		mkd_setassoc(w,
+		              sel_registerName("mkdSM_"
 		                               "ctx"),
 		              fl);
 }
 
 void *
-mak4_status_model_hit(void *v, double x, double y)
+mkd_status_model_hit(void *v, double x, double y)
 {
 	id h;
 	CGPoint p = CGPointMake(x, y);
-	if (mak4_status_model_context(MID(v, "window")))
+	if (mkd_status_model_context(MID(v, "window")))
 		p = MSG2(CGPoint, v, "convertPoint:toView:", CGPoint, p, id,
 		         MID(v, "superview"));
 	return (h = MSG1(id, v, "hitTest:", CGPoint, p)) ? h : v;
 }
 
 void
-mak4_status_model_align(void *v, double x, double y)
+mkd_status_model_align(void *v, double x, double y)
 {
 	id w = MID(v, "window"), ct;
 	CGRect nx;
-	if (!mak4_status_model_context(w))
+	if (!mkd_status_model_context(w))
 		return;
-	ct = mak4_assoc(w, sel_registerName("mak4SM_"
+	ct = mkd_assoc(w, sel_registerName("mkdSM_"
 	                                    "cont"));
-	nx = mak4_frame(ct);
+	nx = mkd_frame(ct);
 	nx.origin = CGPointMake(x, y);
-	mak4_set_frame_if(ct, nx);
+	mkd_set_frame_if(ct, nx);
 }
 
 int
-mak4_status_model_hold(void *val)
+mkd_status_model_hold(void *val)
 {
 	id w = val;
 	Method m, b;
 	IMP imp;
-	if (!w || !pthread_main_np() || !mak4_status_contract() ||
-	    !mak4_kind(w, "NSStatusBarWindow") ||
-	    !(m = mak4_method(object_getClass(w), "_commonAwake", "v16@0:8",
+	if (!w || !pthread_main_np() || !mkd_status_contract() ||
+	    !mkd_kind(w, "NSStatusBarWindow") ||
+	    !(m = mkd_method(object_getClass(w), "_commonAwake", "v16@0:8",
 	                      0)))
 		return 0;
 	imp = method_getImplementation(m);
@@ -540,7 +540,7 @@ mak4_status_model_hold(void *val)
 		          0, "-[NSWindow _commonAwake]");
 		if (!b || method_getImplementation(b) != imp)
 			return 0;
-		mak4_hook_install(&awh, b, (IMP)h_aw);
+		mkd_hook_install(&awh, b, (IMP)h_aw);
 	} else if (imp != (IMP)h_aw) {
 		return 0;
 	}
@@ -548,35 +548,35 @@ mak4_status_model_hold(void *val)
 		at_term(1);
 		term = 1;
 	}
-	mak4_status_model_pause(w);
+	mkd_status_model_pause(w);
 	return 1;
 }
 
 void *
-mak4_status_model_create(void *it)
+mkd_status_model_create(void *it)
 {
 	id w;
-	if (!it || !pthread_main_np() || !mak4_status_contract() ||
+	if (!it || !pthread_main_np() || !mkd_status_contract() ||
 	    !(w = MC("NSStatusBarWindow", "alloc")))
 		return NULL;
-	if (!mak4_status_model_hold(w)) {
+	if (!mkd_status_model_hold(w)) {
 		MV(w, "release");
 		return NULL;
 	}
-	if (!(w = mak4_ar(MSG1(id, w, "initForStatusItem:", id, (id)it))))
+	if (!(w = mkd_ar(MSG1(id, w, "initForStatusItem:", id, (id)it))))
 		return NULL;
 	if (ML(w, "windowNumber") != -1 &&
-	    (mak4_status_model_dispose(it, w), ML(w, "windowNumber") != -1)) {
-		mak4_status_model_forget(w);
+	    (mkd_status_model_dispose(it, w), ML(w, "windowNumber") != -1)) {
+		mkd_status_model_forget(w);
 		return NULL;
 	}
 	return w;
 }
 
 int
-mak4_status_model_dispose(void *it, void *ret)
+mkd_status_model_dispose(void *it, void *ret)
 {
-	if (!it || !ret || !pthread_main_np() || !mak4_status_contract() ||
+	if (!it || !ret || !pthread_main_np() || !mkd_status_contract() ||
 	    object_getIvar(
 		    it, class_getInstanceVariable(
 				objc_getClass("NSStatusItem"), "_fWindow")) ||
@@ -586,12 +586,12 @@ mak4_status_model_dispose(void *it, void *ret)
 }
 
 void
-mak4_status_model_awake(void *w)
+mkd_status_model_awake(void *w)
 {
-	if (!w || !mak4_assoc(w, sel_registerName("mak4StatusModelPaused")))
+	if (!w || !mkd_assoc(w, sel_registerName("mkdStatusModelPaused")))
 		return;
-	mak4_status_model_detach(w);
-	mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"),
+	mkd_status_model_detach(w);
+	mkd_setassoc(w, sel_registerName("mkdStatusModelPaused"),
 	              (id)kCFBooleanFalse);
 	if (awh.original)
 		((void (*)(id, SEL))awh.original)(
@@ -601,25 +601,25 @@ mak4_status_model_awake(void *w)
 }
 
 void
-mak4_status_model_pause(void *w)
+mkd_status_model_pause(void *w)
 {
-	mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"),
+	mkd_setassoc(w, sel_registerName("mkdStatusModelPaused"),
 	              (id)kCFBooleanTrue);
 }
 
 void
-mak4_status_model_forget(void *w)
+mkd_status_model_forget(void *w)
 {
-	mak4_status_model_detach(w);
-	mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"), nil);
+	mkd_status_model_detach(w);
+	mkd_setassoc(w, sel_registerName("mkdStatusModelPaused"), nil);
 }
 
 void
-mak4_status_model_unhook(void)
+mkd_status_model_unhook(void)
 {
-	mak4_hook_remove(&lyh);
-	mak4_hook_remove(&vsh);
-	mak4_hook_remove(&awh);
+	mkd_hook_remove(&lyh);
+	mkd_hook_remove(&vsh);
+	mkd_hook_remove(&awh);
 	if (term) {
 		at_term(0);
 		term = 0;
@@ -627,13 +627,13 @@ mak4_status_model_unhook(void)
 }
 
 int
-mak4_status_model_ready(void)
+mkd_status_model_ready(void)
 {
 	return !awh.method && !vsh.method && !term;
 }
 
 int
-mak4_status_view_requires_window(void *val)
+mkd_status_view_requires_window(void *val)
 {
 	static const char *const sn[6] = { "NSView",      "NSControl",
 	                                   "NSButton",    "NSStatusBarButton",
@@ -653,7 +653,7 @@ mak4_status_view_requires_window(void *val)
 	size_t i, k;
 	if (!v)
 		return 0;
-	s = sel_registerName("mak4WindowlessTrayView");
+	s = sel_registerName("mkdWindowlessTrayView");
 	m = class_getInstanceMethod(object_getClass(v), s);
 	if (m && !strcmp(method_getTypeEncoding(m), "B16@0:8") &&
 	    ((BOOL (*)(id, SEL))objc_msgSend)(v, s))
@@ -683,7 +683,7 @@ sub:
 			return 1;
 	ks = (CFArrayRef)MID(v, "subviews");
 	for (j = 0; ks && j < CFArrayGetCount(ks); j++)
-		if (mak4_status_view_requires_window(
+		if (mkd_status_view_requires_window(
 			    (void *)CFArrayGetValueAtIndex(ks, j)))
 			return 1;
 	return 0;

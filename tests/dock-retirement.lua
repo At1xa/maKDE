@@ -5,11 +5,11 @@ local proc = dofile(dir .. '/../scripts/proc.lua')
 local R = dofile(dir .. '/../scripts/research.lua')
 
 local root = assert(proc.getcwd())
-local state = (os.getenv('TMPDIR') or '/tmp'):gsub('/+$', '') .. '/mak4'
+local state = (os.getenv('TMPDIR') or '/tmp'):gsub('/+$', '') .. '/mkd'
 proc.mkdir_p(root .. '/build/probe/dock-retirement')
 local out = proc.mkdtemp(root .. '/build/probe/dock-retirement/live')
 local stem = 'dock-retirement-' .. out:match('[^/]+$')
-local port = 'org.mak4.' .. stem
+local port = 'org.makde.' .. stem
 local client_proc, fixture_pid, restore, autohide, ah_changed = nil, nil, false, nil, false
 
 local function dock_port()
@@ -56,7 +56,7 @@ local ok, err = pcall(function()
 	proc.write_file(out .. '/' .. stem .. '.dylib', proc.read_file(root .. '/build/dock-retirement-probe.dylib'))
 
 	local dock_pid = assert(tonumber(must(proc.run({ 'pgrep', '-x', 'Dock' }), 'pgrep Dock'):match('%d+')))
-	must(proc.run({ root .. '/build/mak4-inject', tostring(dock_pid), out .. '/' .. stem .. '.dylib' }), 'mak4-inject')
+	must(proc.run({ root .. '/build/mkd-inject', tostring(dock_pid), out .. '/' .. stem .. '.dylib' }), 'mkd-inject')
 
 	local ready
 	for _ = 1, 50 do

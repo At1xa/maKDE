@@ -1,22 +1,22 @@
 /* Requires CoreGraphics, IOSurfaceRef, status-pixels.h. */
-struct Mak4StatusCanvas {
+struct MkdStatusCanvas {
 	CGContextRef context;
 	int drawing;
 	IOSurfaceRef spare;
 	void *bitmap;
 };
 
-CGContextRef mak4_status_canvas_begin(struct Mak4StatusCanvas *, size_t,
+CGContextRef mkd_status_canvas_begin(struct MkdStatusCanvas *, size_t,
                                       size_t);
-IOSurfaceRef mak4_status_canvas_finish(struct Mak4StatusCanvas *,
+IOSurfaceRef mkd_status_canvas_finish(struct MkdStatusCanvas *,
                                        IOSurfaceRef) CF_RETURNS_RETAINED;
-void mak4_status_canvas_clear(struct Mak4StatusCanvas *);
-void mak4_status_canvas_recycle(struct Mak4StatusCanvas *, IOSurfaceRef);
+void mkd_status_canvas_clear(struct MkdStatusCanvas *);
+void mkd_status_canvas_recycle(struct MkdStatusCanvas *, IOSurfaceRef);
 #if defined(_OBJC_RUNTIME_H) || defined(__OBJC__)
-int mak4_status_content_place(id, CGSize, CGSize, int);
-CGPoint mak4_status_content_origin(id, id, CGSize, CGFloat);
-void mak4_status_render_appearance(id, double, double, double);
-IOSurfaceRef mak4_status_render_cached(struct Mak4StatusCanvas *, id, id,
+int mkd_status_content_place(id, CGSize, CGSize, int);
+CGPoint mkd_status_content_origin(id, id, CGSize, CGFloat);
+void mkd_status_render_appearance(id, double, double, double);
+IOSurfaceRef mkd_status_render_cached(struct MkdStatusCanvas *, id, id,
                                        CGFloat, CGFloat, CGFloat, int,
                                        IOSurfaceRef) CF_RETURNS_RETAINED;
 #endif

@@ -1,14 +1,14 @@
 /*
  * Objective-C runtime hooking, dynamic class creation, and table binding.
  * Requires objc/runtime.h, stddef.h and string.h; ptrauth.h for
- * MAK4_CLASS_STUB.
+ * MKD_CLASS_STUB.
  *
  * A later wrapper may retain our implementation as its predecessor, so
  * removal must leave its chain intact. Dynamic classes remain owned by their
  * runtime, which disposes them after the last instance is destroyed.
  */
 
-#define MAK4_CLASS_STUB(sym, cls_name, init_fn)                            \
+#define MKD_CLASS_STUB(sym, cls_name, init_fn)                            \
         const struct {                                                     \
                 uintptr_t isa;                                             \
                 Class (*__ptrauth(ptrauth_key_function_pointer, 1, 0xc671) \
@@ -16,31 +16,31 @@
         } sym __asm("_OBJC_CLASS_$_" cls_name) = { 1, (init_fn) }
 
 /* Type encodings of the common method shapes. */
-#define MAK4_ENC_VOID "v16@0:8"
-#define MAK4_ENC_ID "@16@0:8"
-#define MAK4_ENC_BOOL "B16@0:8"
-#define MAK4_ENC_VOID_ID "v24@0:8@16"
-#define MAK4_ENC_VOID_BOOL "v20@0:8B16"
-#define MAK4_ENC_RECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
+#define MKD_ENC_VOID "v16@0:8"
+#define MKD_ENC_ID "@16@0:8"
+#define MKD_ENC_BOOL "B16@0:8"
+#define MKD_ENC_VOID_ID "v24@0:8@16"
+#define MKD_ENC_VOID_BOOL "v20@0:8B16"
+#define MKD_ENC_RECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
 
-struct mak4_hook {
+struct mkd_hook {
 	Method method;
 	IMP original, replacement;
 };
 
-struct mak4_method_desc {
+struct mkd_method_desc {
 	const char *name;
 	IMP imp;
 	const char *encoding;
 };
 
-struct mak4_hook_desc {
+struct mkd_hook_desc {
 	const char *cls, *name, *encoding;
 	int cls_method, own;
 	IMP imp;
 };
 
-struct mak4_ivar_desc {
+struct mkd_ivar_desc {
 	unsigned cls_idx;
 	const char *name, *encoding;
 	size_t prefix;
@@ -49,7 +49,7 @@ struct mak4_ivar_desc {
 };
 
 static inline Method
-mak4_method(Class type, const char *name, const char *encoding, int own)
+mkd_method(Class type, const char *name, const char *encoding, int own)
 {
 	Method method;
 	Class parent;
@@ -67,7 +67,7 @@ mak4_method(Class type, const char *name, const char *encoding, int own)
 }
 
 static inline void
-mak4_hook_install(struct mak4_hook *hook, Method method, IMP replacement)
+mkd_hook_install(struct mkd_hook *hook, Method method, IMP replacement)
 {
 	if (hook->method)
 		return;
@@ -77,7 +77,7 @@ mak4_hook_install(struct mak4_hook *hook, Method method, IMP replacement)
 }
 
 static inline int
-mak4_hook_remove(struct mak4_hook *hook)
+mkd_hook_remove(struct mkd_hook *hook)
 {
 	if (!hook->method)
 		return 1;
@@ -90,7 +90,7 @@ mak4_hook_remove(struct mak4_hook *hook)
 }
 
 static inline int
-mak4_hook_admit(struct mak4_hook *hook, const char *cls, const char *name,
+mkd_hook_admit(struct mkd_hook *hook, const char *cls, const char *name,
                 const char *enc, int cls_method, int own, IMP imp)
 {
 	Class type;
@@ -104,25 +104,25 @@ mak4_hook_admit(struct mak4_hook *hook, const char *cls, const char *name,
 		m = class_getClassMethod(type, sel_registerName(name));
 		if (!m || strcmp(method_getTypeEncoding(m), enc))
 			return 0;
-	} else if (!(m = mak4_method(type, name, enc, own))) {
+	} else if (!(m = mkd_method(type, name, enc, own))) {
 		return 0;
 	}
-	mak4_hook_install(hook, m, imp);
+	mkd_hook_install(hook, m, imp);
 	return 1;
 }
 
 static inline int
-mak4_hook_table_install(struct mak4_hook *hooks,
-                        const struct mak4_hook_desc *desc, size_t n)
+mkd_hook_table_install(struct mkd_hook *hooks,
+                        const struct mkd_hook_desc *desc, size_t n)
 {
 	size_t i;
 
 	for (i = 0; i < n; i++) {
-		if (!mak4_hook_admit(&hooks[i], desc[i].cls, desc[i].name,
+		if (!mkd_hook_admit(&hooks[i], desc[i].cls, desc[i].name,
 		                     desc[i].encoding, desc[i].cls_method,
 		                     desc[i].own, desc[i].imp)) {
 			while (i--)
-				mak4_hook_remove(&hooks[i]);
+				mkd_hook_remove(&hooks[i]);
 			return 0;
 		}
 	}
@@ -130,19 +130,19 @@ mak4_hook_table_install(struct mak4_hook *hooks,
 }
 
 static inline int
-mak4_hook_table_remove(struct mak4_hook *hooks, size_t n)
+mkd_hook_table_remove(struct mkd_hook *hooks, size_t n)
 {
 	size_t i;
 	int ok = 1;
 
 	for (i = 0; i < n; i++)
-		if (!mak4_hook_remove(&hooks[i]))
+		if (!mkd_hook_remove(&hooks[i]))
 			ok = 0;
 	return ok;
 }
 
 static inline Class
-mak4_class_allocate(Class parent, const char *prefix, const void *identity)
+mkd_class_allocate(Class parent, const char *prefix, const void *identity)
 {
 	static const char hex[] = "0123456789abcdef";
 	char name[96], digits[12];
@@ -174,7 +174,7 @@ mak4_class_allocate(Class parent, const char *prefix, const void *identity)
 }
 
 static inline int
-mak4_class_ivar(Class type, const char *name, size_t size,
+mkd_class_ivar(Class type, const char *name, size_t size,
                 const char *encoding)
 {
 	unsigned char alignment = 0;
@@ -185,7 +185,7 @@ mak4_class_ivar(Class type, const char *name, size_t size,
 }
 
 static inline int
-mak4_class_method(Class type, const char *name, IMP implementation,
+mkd_class_method(Class type, const char *name, IMP implementation,
                   const char *encoding)
 {
 	SEL selector = sel_registerName(name);
@@ -202,8 +202,8 @@ mak4_class_method(Class type, const char *name, IMP implementation,
 }
 
 static inline Class
-mak4_define_class(const char *super_name, const char *name, size_t data_size,
-                  const struct mak4_method_desc *methods, size_t count,
+mkd_define_class(const char *super_name, const char *name, size_t data_size,
+                  const struct mkd_method_desc *methods, size_t count,
                   ptrdiff_t *offset)
 {
 	Class super_cls, type;
@@ -219,12 +219,12 @@ mak4_define_class(const char *super_name, const char *name, size_t data_size,
 	if (!(super_cls = objc_getClass(super_name)) ||
 	    !(type = objc_allocateClassPair(super_cls, name, 0)))
 		return Nil;
-	if (data_size && !mak4_class_ivar(type, "data", data_size, "?")) {
+	if (data_size && !mkd_class_ivar(type, "data", data_size, "?")) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}
 	for (i = 0; i < count; i++) {
-		if (!mak4_class_method(type, methods[i].name, methods[i].imp,
+		if (!mkd_class_method(type, methods[i].name, methods[i].imp,
 		                       methods[i].encoding)) {
 			objc_disposeClassPair(type);
 			return Nil;
@@ -238,7 +238,7 @@ mak4_define_class(const char *super_name, const char *name, size_t data_size,
 }
 
 static inline int
-mak4_bind_ivars(Class const *classes, const struct mak4_ivar_desc *desc,
+mkd_bind_ivars(Class const *classes, const struct mkd_ivar_desc *desc,
                 size_t n)
 {
 	size_t i;
@@ -268,21 +268,21 @@ mak4_bind_ivars(Class const *classes, const struct mak4_ivar_desc *desc,
 }
 
 static inline id
-mak4_weak_ivar_get(id object, ptrdiff_t offset)
+mkd_weak_ivar_get(id object, ptrdiff_t offset)
 {
 	return object ? objc_loadWeak((id *)((char *)object + offset)) : 0;
 }
 
 static inline void
-mak4_weak_ivar_set(id object, ptrdiff_t offset, id value)
+mkd_weak_ivar_set(id object, ptrdiff_t offset, id value)
 {
 	if (object)
 		objc_storeWeak((id *)((char *)object + offset), value);
 }
 
-/* The data ivar of an object made by mak4_define_class at offset. */
+/* The data ivar of an object made by mkd_define_class at offset. */
 static inline void *
-mak4_class_data(id object, ptrdiff_t offset)
+mkd_class_data(id object, ptrdiff_t offset)
 {
 	return object ? (char *)(void *)object + offset : NULL;
 }

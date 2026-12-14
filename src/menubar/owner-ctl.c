@@ -44,15 +44,15 @@ struct tgt {
 	int ok;
 };
 struct watch_ctx {
-	mak4_owner_eligible_fn elig;
-	void (^on_app)(const struct mak4_owner_app *, int);
+	mkd_owner_eligible_fn elig;
+	void (^on_app)(const struct mkd_owner_app *, int);
 	void (^on_exit)(pid_t);
 };
 struct jhit {
 	const char *ms, *me, *vs, *ve, *pcom, *ncom, *end;
 	int found, total;
 };
-char *argv0 = "mak4";
+char *argv0 = "mkd";
 static const char *const pdirs[3] = { NULL, "solid", "menu" };
 static struct {
 	CFArrayRef (*apps)(int);
@@ -113,7 +113,7 @@ static int
 cpat(const char *s, const char *d, unsigned m)
 {
 	char *t = pathf("%s.tmp.%d", d, (int)getpid());
-	int r = mak4_copy_file(s, t, m) || rename(t, d);
+	int r = mkd_copy_file(s, t, m) || rename(t, d);
 	return r ? (unlink(t), free(t), -1) : (free(t), 0);
 }
 static void
@@ -130,7 +130,7 @@ relief_run(void *ctx)
 	malloc_zone_pressure_relief(NULL, 0);
 }
 void
-mak4_owner_relief_sched(void)
+mkd_owner_relief_sched(void)
 {
 	dispatch_async(dispatch_get_main_queue(), ^{
 	  int fresh = !relief_tm;
@@ -211,7 +211,7 @@ cf_str_buf(CFTypeRef v, char *dst, size_t cap, const char *fb)
 		snprintf(dst, cap, "%s", fb ? fb : "");
 }
 static int
-ls_fill_app(CFDictionaryRef a, CFDictionaryRef b, struct mak4_owner_app *out)
+ls_fill_app(CFDictionaryRef a, CFDictionaryRef b, struct mkd_owner_app *out)
 {
 	CFTypeRef pn = LV(a, b, ls.k_pid), ty;
 	char path[PATH_MAX];
@@ -244,8 +244,8 @@ ls_info(CFTypeRef asn, CFArrayRef keys)
 	return d ? d : (asn && keys ? ls.info(-2, asn, NULL) : NULL);
 }
 static int
-ls_query_app(CFTypeRef asn, CFDictionaryRef data, mak4_owner_eligible_fn elig,
-             struct mak4_owner_app *out)
+ls_query_app(CFTypeRef asn, CFDictionaryRef data, mkd_owner_eligible_fn elig,
+             struct mkd_owner_app *out)
 {
 	CFDictionaryRef d = ls_info(asn, ls.fk);
 	int ok = ls_fill_app(d, data, out) && (!elig || elig(out));
@@ -262,7 +262,7 @@ ls_watch_cb(uint32_t code, double ts, CFDictionaryRef data, CFTypeRef asn,
             void *ctx, int sid, const void *nid)
 {
 	struct watch_ctx *w = ctx;
-	struct mak4_owner_app app;
+	struct mkd_owner_app app;
 	(void)ts, (void)sid, (void)nid;
 	if (code == 0x102 || code == 0x103) {
 		CFDictionaryRef info = NULL;
@@ -274,39 +274,39 @@ ls_watch_cb(uint32_t code, double ts, CFDictionaryRef data, CFTypeRef asn,
 	} else if (ls_query_app(asn, data, w->elig, &app) && w->on_app) {
 		w->on_app(&app, 0);
 	}
-	mak4_owner_relief_sched();
+	mkd_owner_relief_sched();
 }
 dispatch_queue_t
-mak4_owner_workq(const char *nm)
+mkd_owner_workq(const char *nm)
 {
 	return dispatch_queue_create(
 		nm, dispatch_queue_attr_make_with_qos_class(
 			    DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
 }
 int
-mak4_owner_stage_dylib(const char *rt, const char *sub, const char *lib,
+mkd_owner_stage_dylib(const char *rt, const char *sub, const char *lib,
                        const char *pfx, char *sd, size_t sc, char *so,
                        size_t soc, char *dst, size_t dc, char *st, size_t stc,
                        char *err, size_t ec)
 {
 	char src[PATH_MAX], hex[65], sb[256], tb[PATH_MAX];
-	if (!SOK(sd, sc, "%s/mak4/%s", mak4_tmpdir(tb, sizeof(tb)), sub))
+	if (!SOK(sd, sc, "%s/makde/%s", mkd_tmpdir(tb, sizeof(tb)), sub))
 		FAIL("cannot create state directory");
 	mkdir_p(sd);
 	if (!SOK(src, sizeof(src), "%s/build/%s.dylib", rt, lib) ||
-	    mak4_file_digest(src, MAK4_SHA256, hex))
+	    mkd_file_digest(src, MKD_SHA256, hex))
 		FAIL("%s.dylib is missing; run make", lib);
 	if ((so && soc && !SOK(so, soc, "%s", src)) ||
 	    !SOK(sb, sizeof(sb), "%s-%s", pfx, hex) ||
 	    (st && stc && !SOK(st, stc, "%s", sb)) ||
 	    !SOK(dst, dc, "%s/%s.dylib", sd, sb))
 		FAIL("runtime path too long");
-	if (!mak4_stat_is(dst, S_IFREG) && cpat(src, dst, 0755))
+	if (!mkd_stat_is(dst, S_IFREG) && cpat(src, dst, 0755))
 		FAIL("cannot stage %s: %s", dst, strerror(errno));
 	return 0;
 }
 char *
-mak4_owner_sandbox_read(const char *p, char *err, size_t ec)
+mkd_owner_sandbox_read(const char *p, char *err, size_t ec)
 {
 	char *t = sandbox_extension_issue_file("com.apple.app-sandbox.read", p,
 	                                       0);
@@ -315,14 +315,14 @@ mak4_owner_sandbox_read(const char *p, char *err, size_t ec)
 	            (char *)NULL);
 }
 unsigned
-mak4_owner_run_apps(mak4_owner_eligible_fn elig, const char *const *ns,
+mkd_owner_run_apps(mkd_owner_eligible_fn elig, const char *const *ns,
                     size_t nn, int (^fn)(pid_t, const char *, char **),
                     size_t *cnt, char **rep)
 {
 	CFArrayRef apps;
 	CFIndex i, tot;
 	struct tgt *v;
-	struct mak4_sb sb = { 0 };
+	struct mkd_sb sb = { 0 };
 	size_t n = 0, j;
 	unsigned fail = 0;
 	if (!ls_init() || !(apps = ls.apps(-2)))
@@ -330,7 +330,7 @@ mak4_owner_run_apps(mak4_owner_eligible_fn elig, const char *const *ns,
 	tot = CFArrayGetCount(apps);
 	v = tot ? ecalloc((size_t)tot, sizeof(*v)) : NULL;
 	for (i = 0; i < tot; i++) {
-		struct mak4_owner_app a;
+		struct mkd_owner_app a;
 		int m = !nn;
 		if (!ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL, elig,
 		                  &a))
@@ -352,7 +352,7 @@ mak4_owner_run_apps(mak4_owner_eligible_fn elig, const char *const *ns,
 	for (j = 0; j < n; j++) {
 		fail += !v[j].ok;
 		if (v[j].rep)
-			rep ? (void)mak4_sb_adds(&sb, v[j].rep) :
+			rep ? (void)mkd_sb_adds(&sb, v[j].rep) :
 			      (void)fputs(v[j].rep, v[j].ok ? stdout : stderr),
 				free(v[j].rep);
 		free(v[j].nm);
@@ -361,8 +361,8 @@ mak4_owner_run_apps(mak4_owner_eligible_fn elig, const char *const *ns,
 	       rep ? (*rep = sb.data, fail) : (n ? fflush(stdout) : 0, fail);
 }
 int
-mak4_owner_watch(mak4_owner_eligible_fn elig, int scan_existing,
-                 void (^on_app)(const struct mak4_owner_app *, int),
+mkd_owner_watch(mkd_owner_eligible_fn elig, int scan_existing,
+                 void (^on_app)(const struct mkd_owner_app *, int),
                  void (^on_exit)(pid_t))
 {
 	static const uint32_t codes[6] = { 0x100, 0x102, 0x103,
@@ -389,19 +389,19 @@ mak4_owner_watch(mak4_owner_eligible_fn elig, int scan_existing,
 	}
 	if (scan_existing && (apps = ls.apps(-2))) {
 		for (i = 0, tot = CFArrayGetCount(apps); i < tot; i++) {
-			struct mak4_owner_app a;
+			struct mkd_owner_app a;
 			if (ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL,
 			                 elig, &a) &&
 			    w->on_app)
 				w->on_app(&a, 1);
 		}
 		CFRelease(apps);
-		mak4_owner_relief_sched();
+		mkd_owner_relief_sched();
 	}
 	return 0;
 }
 int
-mak4_owner_wait_exit(int pid)
+mkd_owner_wait_exit(int pid)
 {
 	struct kevent chg, ev;
 	struct timespec to = { 1, 0 };
@@ -419,7 +419,7 @@ mak4_owner_wait_exit(int pid)
 	                                  (ev.fflags & NOTE_EXIT) != 0);
 }
 int
-mak4_owner_write(const char *d, const struct mak4_owner *o, const char *lib)
+mkd_owner_write(const char *d, const struct mkd_owner *o, const char *lib)
 {
 	char p[PATH_MAX], b[PATH_MAX + 64];
 	int n;
@@ -438,10 +438,10 @@ mak4_owner_write(const char *d, const struct mak4_owner *o, const char *lib)
 	             (unsigned long long)(o->birth % 1000000), lib);
 	return n < 0 || (size_t)n >= sizeof(b) ?
 	               ((errno = ENAMETOOLONG), -1) :
-	               mak4_write_atomic(p, b, (size_t)n, 0644);
+	               mkd_write_atomic(p, b, (size_t)n, 0644);
 }
 int
-mak4_owner_read(const char *d, const char *nm, int pid, struct mak4_owner *o)
+mkd_owner_read(const char *d, const char *nm, int pid, struct mkd_owner *o)
 {
 	char p[PATH_MAX], r[128], ln[PATH_MAX + 2], *e;
 	unsigned long long s, u;
@@ -451,16 +451,16 @@ mak4_owner_read(const char *d, const char *nm, int pid, struct mak4_owner *o)
 	size_t dl, nl, l;
 	const char *bs;
 	o->pid = pid;
-	o->state = MAK4_OWNER_INVALID;
+	o->state = MKD_OWNER_INVALID;
 	o->runtime[0] = '\0';
-	if (!(o->birth = mak4_process_birth(pid, 1)))
+	if (!(o->birth = mkd_process_birth(pid, 1)))
 		return (!kill(pid, 0) || errno == ESRCH) ?
-		               (o->state = MAK4_OWNER_EXITED) :
+		               (o->state = MKD_OWNER_EXITED) :
 		               o->state;
 	if (!SOK(p, sizeof(p), "%s/%d.loaded", d, pid))
 		return o->state;
 	if (!(fp = fopen(p, "r")))
-		return errno == ENOENT ? (o->state = MAK4_OWNER_UNRECORDED) :
+		return errno == ENOENT ? (o->state = MKD_OWNER_UNRECORDED) :
 		                         o->state;
 	ok = fgets(r, sizeof(r), fp) != NULL;
 	if (!ok || !fgets(ln, sizeof(ln), fp))
@@ -473,8 +473,8 @@ mak4_owner_read(const char *d, const char *nm, int pid, struct mak4_owner *o)
 	     errno || strcmp(e, "\n") || u >= 1000000 ||
 	             s > (UINT64_MAX - u) / 1000000 || !(b = s * 1000000 + u)))
 		return o->state;
-	o->state = b == o->birth ? MAK4_OWNER_LOADED : MAK4_OWNER_STALE;
-	if (o->state != MAK4_OWNER_LOADED)
+	o->state = b == o->birth ? MKD_OWNER_LOADED : MKD_OWNER_STALE;
+	if (o->state != MKD_OWNER_LOADED)
 		return o->state;
 	dl = strlen(d);
 	nl = strlen(nm);
@@ -485,7 +485,7 @@ mak4_owner_read(const char *d, const char *nm, int pid, struct mak4_owner *o)
 	    !strncmp(bs, nm, nl) && bs[nl] == '-') {
 		memcpy(o->runtime, ln, l);
 		o->runtime[l] = '\0';
-		if (!mak4_stat_is(o->runtime, S_IFREG))
+		if (!mkd_stat_is(o->runtime, S_IFREG))
 			o->runtime[0] = '\0';
 	}
 	return o->state;
@@ -510,7 +510,7 @@ ax_init(void)
 	return ax.ok = 1;
 }
 void
-mak4_owner_ax_poke(pid_t pid)
+mkd_owner_ax_poke(pid_t pid)
 {
 	AxEl ap;
 	CFTypeRef kd = NULL;
@@ -529,22 +529,22 @@ axat(AxEl el, CFStringRef a, CFTypeID t)
 		return NULL;
 	return CFGetTypeID(v) == t ? v : (CFRelease(v), (CFTypeRef)NULL);
 }
-enum mak4_owner_verdict
-mak4_owner_unsent(struct mak4_owner *o, const char *cmd, int unl, int axok)
+enum mkd_owner_verdict
+mkd_owner_unsent(struct mkd_owner *o, const char *cmd, int unl, int axok)
 {
 	AxEl ap;
 	CFTypeRef bar, kd = NULL, t;
 	CFIndex i, n;
 	int un, fd = 0;
-	if (o->state == MAK4_OWNER_EXITED)
-		return MAK4_OWNER_GONE;
-	un = o->state == MAK4_OWNER_UNRECORDED ||
-	     o->state == MAK4_OWNER_STALE || o->state == MAK4_OWNER_ACCESSIBLE;
+	if (o->state == MKD_OWNER_EXITED)
+		return MKD_OWNER_GONE;
+	un = o->state == MKD_OWNER_UNRECORDED ||
+	     o->state == MKD_OWNER_STALE || o->state == MKD_OWNER_ACCESSIBLE;
 	if (!strcmp(cmd, "restore"))
-		return un || unl ? MAK4_OWNER_NATIVE : MAK4_OWNER_FAIL;
+		return un || unl ? MKD_OWNER_NATIVE : MKD_OWNER_FAIL;
 	if (strcmp(cmd, "set") || !axok || !un)
-		return MAK4_OWNER_FAIL;
-	if (o->state != MAK4_OWNER_ACCESSIBLE && ax_init() &&
+		return MKD_OWNER_FAIL;
+	if (o->state != MKD_OWNER_ACCESSIBLE && ax_init() &&
 	    (ap = ax.app(o->pid))) {
 		ax.to(ap, .5f);
 		if ((bar = axat(ap, kAXMenuBarAttribute, ax.tid()))) {
@@ -564,13 +564,13 @@ mak4_owner_unsent(struct mak4_owner *o, const char *cmd, int unl, int axok)
 		CFR(bar);
 		CFRelease(ap);
 		if (fd)
-			o->state = MAK4_OWNER_ACCESSIBLE;
+			o->state = MKD_OWNER_ACCESSIBLE;
 	}
-	return o->state == MAK4_OWNER_ACCESSIBLE ? MAK4_OWNER_AX :
-	                                           MAK4_OWNER_FAIL;
+	return o->state == MKD_OWNER_ACCESSIBLE ? MKD_OWNER_AX :
+	                                           MKD_OWNER_FAIL;
 }
 int
-mak4_owner_set_seen(struct mak4_owner_set *s, int pid)
+mkd_owner_set_seen(struct mkd_owner_set *s, int pid)
 {
 	size_t i;
 	for (i = 0; i < s->count; i++)
@@ -583,7 +583,7 @@ mak4_owner_set_seen(struct mak4_owner_set *s, int pid)
 	return 1;
 }
 int
-mak4_owner_set_remove(struct mak4_owner_set *s, int pid)
+mkd_owner_set_remove(struct mkd_owner_set *s, int pid)
 {
 	size_t i;
 	for (i = 0; i < s->count; i++)
@@ -594,7 +594,7 @@ mak4_owner_set_remove(struct mak4_owner_set *s, int pid)
 	return 0;
 }
 int
-mak4_owner_batch(int ac, const char *const *av, int (^fn)(int))
+mkd_owner_batch(int ac, const char *const *av, int (^fn)(int))
 {
 	int *ps, *rs, i, j, fl = 0;
 	long v;
@@ -682,7 +682,7 @@ fright(task_t t, mach_port_t h, int add, mach_port_t *rem)
 	return kr;
 }
 int
-mak4_status_has_host_right(pid_t pid, const char *svc)
+mkd_status_has_host_right(pid_t pid, const char *svc)
 {
 	mach_port_t h = 0, t = 0;
 	kern_return_t kr;
@@ -691,7 +691,7 @@ mak4_status_has_host_right(pid_t pid, const char *svc)
 		return 0;
 	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != KERN_SUCCESS)
 		return kr == BOOTSTRAP_UNKNOWN_SERVICE ? -1 : 0;
-	if (mak4_task_for_pid(pid, &t) == KERN_SUCCESS) {
+	if (mkd_task_for_pid(pid, &t) == KERN_SUCCESS) {
 		fd = fright(t, h, 0, NULL) == KERN_SUCCESS;
 		mach_port_deallocate(mach_task_self(), t);
 	}
@@ -699,7 +699,7 @@ mak4_status_has_host_right(pid_t pid, const char *svc)
 	return fd;
 }
 kern_return_t
-mak4_status_offer(pid_t pid, const char *svc,
+mkd_status_offer(pid_t pid, const char *svc,
                   int (^bind)(mach_port_t, mach_port_t, int *))
 {
 	mach_port_t t = 0, h = 0, rem;
@@ -710,7 +710,7 @@ mak4_status_offer(pid_t pid, const char *svc,
 		return KERN_INVALID_ARGUMENT;
 	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != KERN_SUCCESS)
 		return kr;
-	if ((kr = mak4_task_for_pid(pid, &t)) != KERN_SUCCESS)
+	if ((kr = mkd_task_for_pid(pid, &t)) != KERN_SUCCESS)
 		goto done;
 	for (i = 0; i < 128; i++) {
 		if ((kr = mach_port_allocate(t, MACH_PORT_RIGHT_DEAD_NAME,
@@ -743,7 +743,7 @@ done:
 }
 /* Minimal JSON object scanner for bar.json panelAssets rewriting. */
 static const char *
-jstr(const char *p, struct mak4_sb *out)
+jstr(const char *p, struct mkd_sb *out)
 {
 	static const char ek[] = "nrtbf", ev[] = "\n\r\t\b\f";
 	if (*p++ != '"')
@@ -776,7 +776,7 @@ jstr(const char *p, struct mak4_sb *out)
 			}
 		}
 		if (out)
-			mak4_sb_addc(out, (char)ch);
+			mkd_sb_addc(out, (char)ch);
 	}
 	return *p == '"' ? p + 1 : NULL;
 }
@@ -825,15 +825,15 @@ jfind_key(const char *src, const char *key, struct jhit *h)
 		return !*JWS(p + 1);
 	}
 	for (;;) {
-		struct mak4_sb kb = { 0 };
+		struct mkd_sb kb = { 0 };
 		const char *ms = p, *vs, *ve, *nx;
 		int match;
 		if (!(p = jstr(p, &kb))) {
-			mak4_sb_free(&kb);
+			mkd_sb_free(&kb);
 			return 0;
 		}
 		match = kb.data && !strcmp(kb.data, key);
-		mak4_sb_free(&kb);
+		mkd_sb_free(&kb);
 		if (*(p = JWS(p)) != ':' || !(ve = jval(vs = JWS(p + 1), 1)))
 			return 0;
 		nx = JWS(ve);
@@ -971,7 +971,7 @@ stamp_hit(const char *dir, const char *od, const char *cand)
 	    strncmp(cand + odlen, "/panel-", 7) ||
 	    !SOK(sp, sizeof(sp), "%s/.stamp", cand) || !(fp = fopen(sp, "r")))
 		return 0;
-	if (!fgets(ln, sizeof(ln), fp) || (mak4_chomp(ln), strcmp(ln, dir))) {
+	if (!fgets(ln, sizeof(ln), fp) || (mkd_chomp(ln), strcmp(ln, dir))) {
 		fclose(fp);
 		return 0;
 	}
@@ -993,20 +993,20 @@ stamp_hit(const char *dir, const char *od, const char *cand)
 static void
 write_stamp(const char *dir, const char *stg, const struct vec *ks)
 {
-	struct mak4_sb sb = { 0 };
+	struct mkd_sb sb = { 0 };
 	char dp[PATH_MAX];
 	long long v[9];
 	size_t i;
-	mak4_sb_addf(&sb, "%s\n", dir);
+	mkd_sb_addf(&sb, "%s\n", dir);
 	for (i = 0; i < ks->n; i++) {
 		if (!stat_pair(dir, stg, ks->v[i], v))
-			return mak4_sb_free(&sb);
-		mak4_sb_addf(&sb, SFMT "%s\n", v[0], v[1], v[2], v[3], v[4],
+			return mkd_sb_free(&sb);
+		mkd_sb_addf(&sb, SFMT "%s\n", v[0], v[1], v[2], v[3], v[4],
 		             v[5], v[6], v[7], v[8], ks->v[i]);
 	}
 	if (SOK(dp, sizeof(dp), "%s/.stamp", stg))
-		(void)mak4_write_atomic(dp, sb.data, sb.len, 0644);
-	mak4_sb_free(&sb);
+		(void)mkd_write_atomic(dp, sb.data, sb.len, 0644);
+	mkd_sb_free(&sb);
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -1023,17 +1023,17 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 	size_t i;
 	int di, j, cnt, hm = 0, ok = 1, rc = -1, sr;
 	if (cfg) {
-		const char *m = mak4_asset_path(cfg, leg, sizeof(leg));
+		const char *m = mkd_asset_path(cfg, leg, sizeof(leg));
 		snprintf(dir, sizeof(dir), m[0] == '/' ? "%s" : "%s/%s",
 		         m[0] == '/' ? m : rt, m);
 	} else {
-		if (!mak4_asset_dir(rt, "panel", dir, sizeof(dir)))
+		if (!mkd_asset_dir(rt, "panel", dir, sizeof(dir)))
 			snprintf(dir, sizeof(dir), "%s/build/assets/panel",
 			         rt);
 		p = pathf("%s/pieces.tsv", dir);
-		if (!mak4_stat_is(p, S_IFREG) && slib && realpath(slib, tmp)) {
+		if (!mkd_stat_is(p, S_IFREG) && slib && realpath(slib, tmp)) {
 			const char *sr = dirname(dirname(tmp));
-			if (!mak4_asset_dir(sr, "panel", dir, sizeof(dir)))
+			if (!mkd_asset_dir(sr, "panel", dir, sizeof(dir)))
 				snprintf(dir, sizeof(dir),
 				         "%s/build/assets/panel", sr);
 		}
@@ -1044,7 +1044,7 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 	CC_SHA256_Init(&fp);
 	for (di = 0; di < 3; di++) {
 		p = subpath(dir, pdirs[di]);
-		if (di == 2 && !mak4_dir_exists(p)) {
+		if (di == 2 && !mkd_dir_exists(p)) {
 			free(p);
 			continue;
 		}
@@ -1073,7 +1073,7 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 	if (!hm)
 		CFAIL("missing panel assets; run make assets");
 	CC_SHA256_Final(dig, &fp);
-	mak4_digest_hex(dig, 32, hex);
+	mkd_digest_hex(dig, 32, hex);
 	if (!SOK(out, oc, "%s/panel-%s", od, hex))
 		CFAIL("cached artwork path too long");
 	for (i = 0; i < ks.n && ok; i++) {
@@ -1111,19 +1111,19 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 out:
 	vfree(&ks);
 	if (stg)
-		mak4_remove_tree(stg, 0);
+		mkd_remove_tree(stg, 0);
 	return rc;
 }
 #pragma clang diagnostic pop
 int
-mak4_title_copy_style(const char *rt, const char *slib, const char *od,
+mkd_title_copy_style(const char *rt, const char *slib, const char *od,
                       const char *st, const char *sf, char *err, size_t ec)
 {
-	const char *sel = getenv("MAK4_MENU_CONFIG"), *rel, *sl, *cp;
+	const char *sel = getenv("MKD_MENU_CONFIG"), *rel, *sl, *cp;
 	char src[PATH_MAX], dst[PATH_MAX], cac[PATH_MAX], ad[PATH_MAX], rn[64];
 	char *raw = NULL, *prev_raw;
 	struct jhit h, ph;
-	struct mak4_sb out = { 0 }, cfgv = { 0 }, prevv = { 0 };
+	struct mkd_sb out = { 0 }, cfgv = { 0 }, prevv = { 0 };
 	int n, rc = 0, isbar = !strcmp(sf, "bar.json");
 	size_t rl;
 	if (sel && *sel)
@@ -1137,7 +1137,7 @@ mak4_title_copy_style(const char *rt, const char *slib, const char *od,
 		    (rl = (size_t)(sl - (rel + 7))) < sizeof(rn)) {
 			memcpy(rn, rel + 7, rl);
 			rn[rl] = '\0';
-			if (mak4_asset_dir(rt, rn, ad, sizeof(ad)))
+			if (mkd_asset_dir(rt, rn, ad, sizeof(ad)))
 				n = snprintf(src, sizeof(src), "%s%s", ad, sl);
 		}
 	}
@@ -1162,31 +1162,31 @@ mak4_title_copy_style(const char *rt, const char *slib, const char *od,
 	if (h.found && h.ve - h.vs == 5 && !strncmp(h.vs, "false", 5)) {
 		const char *ds0 = h.pcom ? h.pcom : h.ms;
 		const char *de0 = h.pcom ? h.me : (h.ncom ? h.ncom + 1 : h.me);
-		mak4_sb_add(&out, raw, (size_t)(ds0 - raw));
-		mak4_sb_adds(&out, de0);
+		mkd_sb_add(&out, raw, (size_t)(ds0 - raw));
+		mkd_sb_adds(&out, de0);
 	} else if (h.found && (*h.vs != '"' || !jstr(h.vs, &cfgv)))
 		rc = ferr(err, ec, "panelAssets must be a path");
 	else if (!(rc = cpanel(rt, slib, od,
 	                       h.found ? (cfgv.data ? cfgv.data : "") : NULL,
 	                       prevv.data, cac, sizeof(cac), err, ec))) {
-		mak4_sb_add(&out, raw,
+		mkd_sb_add(&out, raw,
 		            (size_t)((h.found ? h.vs : h.end) - raw));
 		if (!h.found)
-			h.total ? mak4_sb_addc(&out, ',') : (void)0,
-				mak4_sb_adds(&out, "\"panelAssets\":");
-		for (mak4_sb_addc(&out, '"'), cp = cac; *cp; cp++) {
+			h.total ? mkd_sb_addc(&out, ',') : (void)0,
+				mkd_sb_adds(&out, "\"panelAssets\":");
+		for (mkd_sb_addc(&out, '"'), cp = cac; *cp; cp++) {
 			if (*cp == '"' || *cp == '\\')
-				mak4_sb_addc(&out, '\\');
-			mak4_sb_addc(&out, *cp);
+				mkd_sb_addc(&out, '\\');
+			mkd_sb_addc(&out, *cp);
 		}
-		mak4_sb_addc(&out, '"');
-		mak4_sb_adds(&out, h.found ? h.ve : h.end);
+		mkd_sb_addc(&out, '"');
+		mkd_sb_adds(&out, h.found ? h.ve : h.end);
 	}
-	if (!rc && mak4_write_atomic(dst, out.data, out.len, 0644))
+	if (!rc && mkd_write_atomic(dst, out.data, out.len, 0644))
 		rc = ferr(err, ec, "cannot write bar configuration");
 	free(raw);
-	mak4_sb_free(&out);
-	mak4_sb_free(&cfgv);
-	mak4_sb_free(&prevv);
+	mkd_sb_free(&out);
+	mkd_sb_free(&cfgv);
+	mkd_sb_free(&prevv);
 	return rc;
 }

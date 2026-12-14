@@ -14,15 +14,15 @@ struct TestResume {
 };
 extern struct TestResume s_cp(void *sp, void *out_t, double reveal);
 extern int s_va(uint8_t *sp);
-extern void mak4_sky_rhead_clear(void);
-extern void mak4_sky_rhead_prune(void *const *live, size_t cnt);
-extern int mak4_sky_rhead_get(void *sp, double *amt);
-extern size_t mak4_sky_rhead_len(void);
-extern void mak4_sky_test_bind(double (*h)(void *), CGRect (*b)(void *),
+extern void mkd_sky_rhead_clear(void);
+extern void mkd_sky_rhead_prune(void *const *live, size_t cnt);
+extern int mkd_sky_rhead_get(void *sp, double *amt);
+extern size_t mkd_sky_rhead_len(void);
+extern void mkd_sky_test_bind(double (*h)(void *), CGRect (*b)(void *),
                                float (*o)(void *), int (*s)(void *),
                                void (*w)(void *, void (^)(void *, void *)),
                                void **vs, void **cs);
-extern unsigned long mak4_sky_rpost(void);
+extern unsigned long mkd_sky_rpost(void);
 
 #define CHECK(x)                                                        \
         do {                                                            \
@@ -103,8 +103,8 @@ check_reveal_and_rhead(void)
 	memcpy(sess2 + 0x240, &p3, sizeof(p3));
 	vsess_root = sess0;
 
-	mak4_sky_rhead_clear();
-	mak4_sky_test_bind(fake_h, fake_b, fake_o, fake_s, fake_w, &vsess_root,
+	mkd_sky_rhead_clear();
+	mkd_sky_test_bind(fake_h, fake_b, fake_o, fake_s, fake_w, &vsess_root,
 	                   NULL);
 
 	/* c_s == 0: unclamped reveal stored in rhead, deduplicated on repeat.
@@ -113,42 +113,42 @@ check_reveal_and_rhead(void)
 	set_reveal_lim(0.25);
 	set_space_reveal(spaces[0], 0.75);
 	s_cp(spaces[0], NULL, 0.0);
-	p0 = mak4_sky_rpost();
-	CHECK(p0 == 1 && mak4_sky_rhead_len() == 1);
-	CHECK(mak4_sky_rhead_get(spaces[0], &amt) && amt == 0.75);
+	p0 = mkd_sky_rpost();
+	CHECK(p0 == 1 && mkd_sky_rhead_len() == 1);
+	CHECK(mkd_sky_rhead_get(spaces[0], &amt) && amt == 0.75);
 	CHECK(s_va(spaces[0]) == 1);
 	s_cp(spaces[0], NULL, 0.0);
-	CHECK(mak4_sky_rpost() == p0);
+	CHECK(mkd_sky_rpost() == p0);
 
 	/* c_s == 1: clamped to min(sp + 0x80, lim). */
 	fake_stat = 1;
 	set_reveal_lim(0.40);
 	set_space_reveal(spaces[0], 0.90);
 	s_cp(spaces[0], NULL, 0.0);
-	CHECK(mak4_sky_rpost() == p0 + 1);
-	CHECK(mak4_sky_rhead_get(spaces[0], &amt) && amt == 0.40);
+	CHECK(mkd_sky_rpost() == p0 + 1);
+	CHECK(mkd_sky_rhead_get(spaces[0], &amt) && amt == 0.40);
 	CHECK(s_va(spaces[0]) == 1);
 
 	/* Raw increases above lim: clamped value unchanged, no duplicate post.
 	 */
-	p0 = mak4_sky_rpost();
+	p0 = mkd_sky_rpost();
 	set_space_reveal(spaces[0], 1.00);
 	s_cp(spaces[0], NULL, 0.0);
-	CHECK(mak4_sky_rpost() == p0);
-	CHECK(mak4_sky_rhead_get(spaces[0], &amt) && amt == 0.40);
+	CHECK(mkd_sky_rpost() == p0);
+	CHECK(mkd_sky_rhead_get(spaces[0], &amt) && amt == 0.40);
 
 	/* lim drops to 0.0: clamped to 0.0 and s_va reports hidden. */
 	set_reveal_lim(0.0);
 	s_cp(spaces[0], NULL, 0.0);
-	CHECK(mak4_sky_rpost() == p0 + 1);
-	CHECK(mak4_sky_rhead_get(spaces[0], &amt) && amt == 0.0);
+	CHECK(mkd_sky_rpost() == p0 + 1);
+	CHECK(mkd_sky_rhead_get(spaces[0], &amt) && amt == 0.0);
 	CHECK(s_va(spaces[0]) == 0);
 
 	/* NULL session chain when c_s == 1 clamps cleanly to 0.0. */
 	vsess_root = NULL;
 	set_space_reveal(spaces[1], 0.80);
 	s_cp(spaces[1], NULL, 0.0);
-	CHECK(mak4_sky_rhead_get(spaces[1], &amt) && amt == 0.0);
+	CHECK(mkd_sky_rhead_get(spaces[1], &amt) && amt == 0.0);
 	CHECK(s_va(spaces[1]) == 0);
 
 	/* Populate 3 spaces, prune dead pointers, preserve surviving space. */
@@ -158,25 +158,25 @@ check_reveal_and_rhead(void)
 	set_space_reveal(spaces[2], 1.00);
 	s_cp(spaces[1], NULL, 0.0);
 	s_cp(spaces[2], NULL, 0.0);
-	CHECK(mak4_sky_rhead_len() == 3);
+	CHECK(mkd_sky_rhead_len() == 3);
 	live[0] = spaces[1];
-	mak4_sky_rhead_prune(live, 1);
-	CHECK(mak4_sky_rhead_len() == 1);
-	CHECK(!mak4_sky_rhead_get(spaces[0], NULL));
-	CHECK(mak4_sky_rhead_get(spaces[1], &amt) && amt == 0.50);
-	CHECK(!mak4_sky_rhead_get(spaces[2], NULL));
+	mkd_sky_rhead_prune(live, 1);
+	CHECK(mkd_sky_rhead_len() == 1);
+	CHECK(!mkd_sky_rhead_get(spaces[0], NULL));
+	CHECK(mkd_sky_rhead_get(spaces[1], &amt) && amt == 0.50);
+	CHECK(!mkd_sky_rhead_get(spaces[2], NULL));
 
 	/* Reload clear empties rhead so next s_cp posts again for same amount.
 	 */
-	p0 = mak4_sky_rpost();
-	mak4_sky_rhead_clear();
-	CHECK(mak4_sky_rhead_len() == 0);
-	CHECK(!mak4_sky_rhead_get(spaces[1], NULL));
+	p0 = mkd_sky_rpost();
+	mkd_sky_rhead_clear();
+	CHECK(mkd_sky_rhead_len() == 0);
+	CHECK(!mkd_sky_rhead_get(spaces[1], NULL));
 	s_cp(spaces[1], NULL, 0.0);
-	CHECK(mak4_sky_rpost() == p0 + 1);
-	CHECK(mak4_sky_rhead_len() == 1);
-	CHECK(mak4_sky_rhead_get(spaces[1], &amt) && amt == 0.50);
-	mak4_sky_rhead_clear();
+	CHECK(mkd_sky_rpost() == p0 + 1);
+	CHECK(mkd_sky_rhead_len() == 1);
+	CHECK(mkd_sky_rhead_get(spaces[1], &amt) && amt == 0.50);
+	mkd_sky_rhead_clear();
 }
 
 static void
@@ -237,35 +237,35 @@ main(void)
 {
 	unsigned char expected[sizeof(spaces[0])];
 	void *vtable[2], **ctx_mem, *output = spaces;
-	struct mak4_menu_context_ops ops = {
+	struct mkd_menu_context_ops ops = {
 		&fake_queue,
 		fake_debounce,
 		fake_deschedule,
 	};
 	unsigned i;
 
-	CHECK(mak4_menu_context_count(walk) == 0);
+	CHECK(mkd_menu_context_count(walk) == 0);
 	ctx_mem = make_ctx(vtable);
 	ops_expected = ctx_mem;
 	memcpy(spaces[0] + 0xc8, &ctx_mem, sizeof(ctx_mem));
-	CHECK(mak4_menu_context_count(walk) == 1);
+	CHECK(mkd_menu_context_count(walk) == 1);
 
 	memcpy(spaces[0] + 0x58, &output, sizeof(output));
 	memcpy(expected, spaces[0], sizeof(expected));
-	CHECK(!mak4_menu_context_clear_ops(spaces[0], &ops));
+	CHECK(!mkd_menu_context_clear_ops(spaces[0], &ops));
 	CHECK(!memcmp(expected, spaces[0], sizeof(expected)) &&
 	      !ops_destroyed && !descheduled);
 
 	memset(spaces[0] + 0x58, 0, sizeof(output));
 	spaces[0][0xb3] = 1;
 	memcpy(expected, spaces[0], sizeof(expected));
-	CHECK(!mak4_menu_context_clear_ops(spaces[0], &ops));
+	CHECK(!mkd_menu_context_clear_ops(spaces[0], &ops));
 	CHECK(!memcmp(expected, spaces[0], sizeof(expected)) &&
 	      !ops_destroyed && !descheduled);
 
 	spaces[0][0xb3] = 0;
-	CHECK(!mak4_menu_context_clear_ops(spaces[0], NULL));
-	CHECK(!mak4_menu_context_clear_ops(NULL, &ops));
+	CHECK(!mkd_menu_context_clear_ops(spaces[0], NULL));
+	CHECK(!mkd_menu_context_clear_ops(NULL, &ops));
 
 	for (i = 0; i < 3; i++) {
 		if (i) {
@@ -275,12 +275,12 @@ main(void)
 		}
 		spaces[0][0xb7] = 1;
 		desched_space = NULL;
-		CHECK(mak4_menu_context_clear_ops(spaces[0], &ops));
+		CHECK(mkd_menu_context_clear_ops(spaces[0], &ops));
 		CHECK(descheduled == i + 1 && desched_space == spaces[0] &&
 		      spaces[0][0xb7] == 0);
 		CHECK(ops_destroyed == i + 1);
-		CHECK(!mak4_menu_context_count(walk));
-		CHECK(!mak4_menu_context_clear_ops(spaces[0], &ops));
+		CHECK(!mkd_menu_context_count(walk));
+		CHECK(!mkd_menu_context_clear_ops(spaces[0], &ops));
 	}
 	check_reveal_and_rhead();
 	puts("PASS: context release skips outputs and busy Spaces; "

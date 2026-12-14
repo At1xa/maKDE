@@ -36,7 +36,7 @@ Oxygen is the default and fallback. Pins are defined in the
 Pinned archive URLs and SHA-256 digests live in pure LuaJIT in
 [research-tools.lua](../../scripts/research-tools.lua), orchestrated via
 [proc.lua](../../scripts/proc.lua) and [reverse.lua](../../scripts/reverse.lua). Tools and
-extracted binaries stay under `$MAK4_RESEARCH` (default `~/Library/mak4-re`).
+extracted binaries stay under `$MKD_RESEARCH` (default `~/Library/mkd-re`).
 `.quire/config.lua` separates compile dependencies (`upstream`) from research
 tools (`tools`, upgraded via `quire deps upgrade --tools`).
 

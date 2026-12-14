@@ -17,9 +17,9 @@ local function run_items(args, cfg, cwd)
 	for _, a in ipairs(args) do argv[#argv + 1] = a end
 	local env = {}
 	if cfg == false then
-		env.MAK4_MENU_CONFIG = false
+		env.MKD_MENU_CONFIG = false
 	else
-		env.MAK4_MENU_CONFIG = cfg or cfg_path
+		env.MKD_MENU_CONFIG = cfg or cfg_path
 	end
 	return proc.run(argv, { env = env, cwd = cwd, capture_err = true })
 end

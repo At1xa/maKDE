@@ -19,7 +19,7 @@ static double field(const char *text, const char *name) {
 static int status(char *text, size_t size) {
 	char path[PATH_MAX];
 	FILE *file;
-	if (!mak4_fade_channel_path(path, sizeof(path), "panel-fade.status") || !(file = fopen(path, "r"))) return 0;
+	if (!mkd_fade_channel_path(path, sizeof(path), "panel-fade.status") || !(file = fopen(path, "r"))) return 0;
 	int ok = fgets(text, (int)size, file) != NULL;
 	fclose(file);
 	return ok;

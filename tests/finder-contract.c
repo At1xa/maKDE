@@ -24,7 +24,7 @@ main(void)
 	CGImageRef image, decoded = NULL;
 	id native, data, icon, url;
 	void *pool;
-	struct mak4_icon_bitmap h;
+	struct mkd_icon_bitmap h;
 	unsigned char *bytes = NULL;
 	size_t length, i;
 	uint32_t version;
@@ -33,21 +33,21 @@ main(void)
 
 	CHECK(dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_NOW));
 	pool = objc_autoreleasePoolPush();
-	test_mkdtemp(path, sizeof(path), "mak4-folder-contract");
+	test_mkdtemp(path, sizeof(path), "mkd-folder-contract");
 	url = MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, STR(path));
-	CHECK(mak4_folder_factory_install(replace, group) && mak4_folder_factory_active());
+	CHECK(mkd_folder_factory_install(replace, group) && mkd_folder_factory_active());
 	icon = MSG1(id, MSG(id, CLS("ISIcon"), "alloc"), "initWithURL:", id, url);
 	CHECK(icon && replaced == 1); MSG(void, icon, "release");
 	icon = MSG2(id, MSG(id, CLS("ISIcon"), "alloc"), "initWithURL:options:", id, url, unsigned long long, 0);
 	CHECK(icon && replaced == 2); MSG(void, icon, "release");
 	icon = MSG2(id, MSG(id, CLS("ISIcon"), "alloc"), "initWithURL:iconConfiguration:", id, url, id, nil);
 	CHECK(icon && replaced == 3); MSG(void, icon, "release");
-	mak4_folder_factory_restore();
-	CHECK(!mak4_folder_factory_active());
+	mkd_folder_factory_restore();
+	CHECK(!mkd_folder_factory_active());
 	icon = MSG1(id, MSG(id, CLS("ISTypeIcon"), "alloc"), "initWithType:", id, STR("public.folder"));
-	CHECK(mak4_folder_factory_generic(icon)); MSG(void, icon, "release");
+	CHECK(mkd_folder_factory_generic(icon)); MSG(void, icon, "release");
 	icon = MSG1(id, MSG(id, CLS("ISTypeIcon"), "alloc"), "initWithType:", id, STR("public.png"));
-	CHECK(!mak4_folder_factory_generic(icon)); MSG(void, icon, "release");
+	CHECK(!mkd_folder_factory_generic(icon)); MSG(void, icon, "release");
 	icon = MSG1(id, MSG(id, CLS("ISIcon"), "alloc"), "initWithURL:", id, url);
 	CHECK(icon && replaced == 3); MSG(void, icon, "release");
 	test_rmtree(path);
@@ -68,7 +68,7 @@ main(void)
 	length = (version == 9 ? 48 : 36) + sizeof(pixels);
 	CHECK(MSG(size_t, data, "length") >= length && (bytes = malloc(length)));
 	memcpy(bytes, MSG(const void *, data, "bytes"), length);
-	CHECK(mak4_icon_bitmap_read(bytes, length, &h));
+	CHECK(mkd_icon_bitmap_read(bytes, length, &h));
 	/* Prove channel order and premultiplied alpha survive an opaque
 	 * native header repainted with transparent and translucent pixels. */
 	for (i = 0; i < sizeof(pixels); i += 4) {

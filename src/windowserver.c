@@ -1,4 +1,4 @@
-/* mak4-windowserver: stage and run commands in WindowServer/WindowManager. */
+/* mkd-windowserver: stage and run commands in WindowServer/WindowManager. */
 #include <sys/event.h>
 #include <sys/stat.h>
 #include <CommonCrypto/CommonDigest.h>
@@ -26,7 +26,7 @@
                 __VA_ARGS__; \
         }
 #define DEST "/Library/GPUBundles/poc-menubar"
-#define WD "/Library/Apple/usr/lib/mak4"
+#define WD "/Library/Apple/usr/lib/makde"
 #define DP DEST "/panel"
 #define SP(b, ...) snprintf((b), PATH_MAX, __VA_ARGS__)
 #define PF(b, ...) (SP((b), __VA_ARGS__), (b))
@@ -55,14 +55,14 @@ static const char lls[] =
 	"const char*))(void*)dlsym((void*)dlopen(\"%s\",2),\"menubar_run\"))"
 	"(\"%s\",\"%s\",\"%s\")', o))\nprocess detach\nquit\n";
 static const char *sd[2][2] = { { DEST, "runtime" }, { WD, "overview" } };
-char *argv0 = "mak4-windowserver";
+char *argv0 = "mkd-windowserver";
 static pid_t ws;
 static const char *report;
 static char injector[PATH_MAX];
 static void
 write_text(const char *p, const char *t)
 {
-	D(mak4_write_text(p, t) < 0, "write %s:", p);
+	D(mkd_write_text(p, t) < 0, "write %s:", p);
 }
 static void
 awt(const char *p, const char *t)
@@ -90,7 +90,7 @@ static int
 herr(const char *p)
 {
 	char *t = read_text(p);
-	int bad = !t || mak4_starts(t, "ERROR:") || strstr(t, "\nERROR:");
+	int bad = !t || mkd_starts(t, "ERROR:") || strstr(t, "\nERROR:");
 	free(t);
 	return bad;
 }
@@ -115,7 +115,7 @@ stg(int oi, const char *s, char o[PATH_MAX])
 	D((mkdir(sd[oi][0], 0755) < 0 && errno != EEXIST) ||
 	          chown(sd[oi][0], 0, 0) < 0 || chmod(sd[oi][0], 0755) < 0,
 	  "install %s:", sd[oi][0]);
-	D(mak4_file_digest(s, MAK4_SHA256, h) < 0, "hash %s:", s);
+	D(mkd_file_digest(s, MKD_SHA256, h) < 0, "hash %s:", s);
 	W(access(PF(o, "%s/%s-%.16s.dylib", sd[oi][0], sd[oi][1], h), F_OK) <
 	          0,
 	  cpr(s, o, 0755));
@@ -140,7 +140,7 @@ walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)
 		  vpush(&v, nm));
 	}
 	closedir(dr);
-	W(c && v.n > 1, qsort(v.v, v.n, sizeof(*v.v), mak4_name_cmp));
+	W(c && v.n > 1, qsort(v.v, v.n, sizeof(*v.v), mkd_name_cmp));
 	for (i = 0; i < v.n; i++) {
 		D(stat(PF(ps, "%s/%s", s, v.v[i]), &st) < 0, "stat %s:", ps);
 		id = S_ISDIR(st.st_mode);
@@ -150,7 +150,7 @@ walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)
 		CC_SHA256_Update(c, pd, (CC_LONG)strlen(pd) + 1);
 		CC_SHA256_Update(c, id ? "D" : "F", 1);
 		I(id, walk(ps, 0, pd, c); continue);
-		D(mak4_file_digest(ps, MAK4_SHA256, fh) < 0, "read %s:", ps);
+		D(mkd_file_digest(ps, MKD_SHA256, fh) < 0, "read %s:", ps);
 		CC_SHA256_Update(c, fh, 64);
 	}
 	vfree(&v);
@@ -158,14 +158,14 @@ walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)
 static int
 spio(char *const av[], const char *o, const char *e)
 {
-	int f = O_WRONLY | O_CREAT | O_TRUNC, of = MAK4_FD_INHERIT, ef = of, r,
+	int f = O_WRONLY | O_CREAT | O_TRUNC, of = MKD_FD_INHERIT, ef = of, r,
 	    p;
 	I(o && (of = open(o, f, 0644)) < 0, return 127);
 	I(o && (ef = e ? open(e, f, 0644) : of) < 0, return close(of), 127);
-	p = mak4_spawn(av, of, ef, 0);
+	p = mkd_spawn(av, of, ef, 0);
 	W(of >= 0, close(of));
 	W(ef >= 0 && ef != of, close(ef));
-	return p < 0 || (r = mak4_wait(p, 0)) < 0 ? 127 : r;
+	return p < 0 || (r = mkd_wait(p, 0)) < 0 ? 127 : r;
 }
 static int
 sreq(const char *dy, const char *cmd)
@@ -175,7 +175,7 @@ sreq(const char *dy, const char *cmd)
 	const char *sl = strrchr(report, '/');
 	struct kevent ev;
 	struct timespec ts;
-	uint64_t t0 = mak4_now_ms(), ps, lim, rem;
+	uint64_t t0 = mkd_now_ms(), ps, lim, rem;
 	int ok = 0, acked = 0, kq = -1, dfd;
 	SP(req, "%.*s.request", (int)(strlen(dy) - 6), dy);
 	SP(ack, "%s.ack", report);
@@ -197,7 +197,7 @@ sreq(const char *dy, const char *cmd)
 	for (;;) {
 		I(!access(report, F_OK), ok = 1; break);
 		W(!acked && !access(ack, F_OK), acked = 1);
-		ps = mak4_now_ms() - t0, lim = acked ? 60000 : 1000;
+		ps = mkd_now_ms() - t0, lim = acked ? 60000 : 1000;
 		I(ps >= lim || kq < 0, break);
 		rem = lim - ps;
 		ts = (struct timespec){ (time_t)(rem / 1000),
@@ -211,7 +211,7 @@ sreq(const char *dy, const char *cmd)
 static int
 run_ws(const char *dy, const char *cmd, const char *ld)
 {
-	const char *m = getenv("MAK4_INJECTOR");
+	const char *m = getenv("MKD_INJECTOR");
 	char pid[16], log[PATH_MAX], lb[256], msg[320],
 		tmp[] = "/tmp/poc-menubar-lldb.XXXXXX";
 	FILE *fp;
@@ -228,7 +228,7 @@ run_ws(const char *dy, const char *cmd, const char *ld)
 		}
 		if (sreq(dy, cmd) < 0 &&
 		    (spio(AV(injector, "--call", "--existing", pid, (char *)dy,
-		             "mak4_menubar_rearm", "rearm"),
+		             "mkd_menubar_rearm", "rearm"),
 		          log, 0) ||
 		     sreq(dy, cmd) < 0))
 			return fail1(WS
@@ -244,7 +244,7 @@ run_ws(const char *dy, const char *cmd, const char *ld)
 		unlink(tmp);
 		chmod(log, 0644);
 	} else {
-		fail1("MAK4_INJECTOR must be native or lldb.");
+		fail1("MKD_INJECTOR must be native or lldb.");
 		return 2;
 	}
 	return access(report, F_OK) < 0 ?
@@ -254,7 +254,7 @@ run_ws(const char *dy, const char *cmd, const char *ld)
 static char *
 record_for_pid(const char *p, pid_t t)
 {
-	char *l = t ? mak4_read_line(p, 1) : 0, *e, *r = 0;
+	char *l = t ? mkd_read_line(p, 1) : 0, *e, *r = 0;
 	I(!l, return 0);
 	W(strtol(l, &e, 10) == t && e != l && *e == ' ',
 	  r = copy_string(e + 1));
@@ -266,16 +266,16 @@ record(const char *c)
 {
 	char t[1024];
 	snprintf(t, sizeof(t), "%d %s\n", (int)ws, c);
-	mak4_starts(c, KW "-on") || mak4_starts(c, KW "-passive") ?
+	mkd_starts(c, KW "-on") || mkd_starts(c, KW "-passive") ?
 		write_text(DEST "/" KW, t) :
 		W(S(c, KW "-off"), unlink(DEST "/" KW));
-	mak4_starts(c, OU "-retire") ?
+	mkd_starts(c, OU "-retire") ?
 		write_text(DEST "/" OU, t) :
 		W(S(c, OU "-restore") || S(c, "restore"), unlink(DEST "/" OU));
-	mak4_starts(c, STY "-set ") ?
+	mkd_starts(c, STY "-set ") ?
 		write_text(DEST "/" STY, t) :
 		W(S(c, STY "-restore") || S(c, "restore") ||
-		          mak4_starts(c, OU "-retire "),
+		          mkd_starts(c, OU "-retire "),
 		  unlink(DEST "/" STY));
 }
 static void
@@ -294,7 +294,7 @@ sdy(int oi, pid_t p0, const char *kp)
 	while ((e = readdir(d))) {
 		n = e->d_name;
 		q = strrchr(n, '.');
-		W(*n != '.' && q && (!oi || mak4_starts(n, "overview-")) &&
+		W(*n != '.' && q && (!oi || mkd_starts(n, "overview-")) &&
 		          (S(q, ".dylib") || (!oi && S(q, ".request"))) &&
 		          (!b || (size_t)(q - n) != st || strncmp(n, b, st)),
 		  unlink(PF(p, "%s/%s", dr, n)));
@@ -311,18 +311,18 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 			     *ou = record_for_pid(DEST "/" OU, ws),
 			     *sy = record_for_pid(DEST "/" STY, ws);
 	int st;
-	mak4_remove_tree(DEST "/oxygen", 1);
+	mkd_remove_tree(DEST "/oxygen", 1);
 	if (as && *as && !stat(as, &sa) && S_ISDIR(sa.st_mode) &&
 	    (stat(DP, &sb) || sa.st_dev != sb.st_dev ||
 	     sa.st_ino != sb.st_ino)) {
 		CC_SHA256_Init(&ctx);
 		walk(as, 0, "", &ctx);
 		CC_SHA256_Final(dg, &ctx);
-		mak4_digest_hex(dg, 32, h);
+		mkd_digest_hex(dg, 32, h);
 		if (access(DP, F_OK) ||
 		    rhead(DEST "/panel.stamp", stp, 80) < 64 ||
 		    strncmp(stp, h, 64)) {
-			mak4_remove_tree(DP, 1);
+			mkd_remove_tree(DP, 1);
 			walk(as, DP, "", 0);
 			write_text(DEST "/panel.stamp", h);
 		}
@@ -334,15 +334,15 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 			run_ws(ld, OU "-restore", ld);
 			run_ws(ld, STY "-restore", ld);
 		}
-		W(bl && !mak4_starts(cmd, KW "-on") &&
-		          !mak4_starts(cmd, KW "-passive") &&
+		W(bl && !mkd_starts(cmd, KW "-on") &&
+		          !mkd_starts(cmd, KW "-passive") &&
 		          !run_ws(cur, bl, ld),
 		  ld = cur);
-		W(ou && !mak4_starts(cmd, OU "-retire ") && !RES(cmd) &&
+		W(ou && !mkd_starts(cmd, OU "-retire ") && !RES(cmd) &&
 		          !run_ws(cur, ou, ld),
 		  ld = cur);
-		W(sy && !mak4_starts(cmd, STY "-set ") &&
-		          !mak4_starts(cmd, OU "-retire ") && !RES(cmd) &&
+		W(sy && !mkd_starts(cmd, STY "-set ") &&
+		          !mkd_starts(cmd, OU "-retire ") && !RES(cmd) &&
 		          !run_ws(cur, sy, ld),
 		  ld = cur);
 	}
@@ -362,10 +362,10 @@ ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
 	int st, k;
 	if (!vb) {
 		I((st = ovc(t, dy, "status", 0, r, n, allow_s2)) ||
-		          mak4_starts(r, "PASS:"),
+		          mkd_starts(r, "PASS:"),
 		  return st);
 		return (st = ovc(t, dy, "activate", 0, r, n, allow_s2)) ? st :
-		       mak4_starts(r, "PASS:")                          ? 0 :
+		       mkd_starts(r, "PASS:")                          ? 0 :
 		                                                          -3;
 	}
 	W(r && n, r[0] = 0);
@@ -374,7 +374,7 @@ ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
 	SP(log, "%s.overview.log", report);
 	unlink(out);
 	if (!spio(AV(injector, "--call", "--existing", pid, (char *)dy,
-	             "mak4_overview_call", (char *)vb, (char *)arg),
+	             "mkd_overview_call", (char *)vb, (char *)arg),
 	          out, log)) {
 		k = rhead(out, r, n);
 		unlink(out);
@@ -383,7 +383,7 @@ ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
 		  (r[k] = '\n', r[k + 1] = 0));
 		return 0;
 	}
-	unlink(out), e = mak4_read_line(log, 1),
+	unlink(out), e = mkd_read_line(log, 1),
 		     st = e && strstr(e, "runtime unavailable:") ? -1 : 1;
 	W(allow_s2 && st == 1 && e &&
 	          strstr(e, "native worker failed at stage 2"),
@@ -407,7 +407,7 @@ static int
 load_wallpaper_into(const char *s, char *o, size_t n)
 {
 	char c[PATH_MAX], r[4096], pid[32], log[PATH_MAX], pc[PATH_MAX], *ld;
-	int rc, tr, sm, t = mak4_process_named("WindowManager");
+	int rc, tr, sm, t = mkd_process_named("WindowManager");
 	I(!t, return fail1("the wallpaper owner is not running"));
 	I(access(s, R_OK), return fail1("the wallpaper runtime is missing"));
 	stg(1, s, c);
@@ -419,7 +419,7 @@ load_wallpaper_into(const char *s, char *o, size_t n)
 		free(ld);
 		I(sm && !rc, sdy(1, t, c); W(o && n, snprintf(o, n, "%s", r));
 		  return 0);
-		I((rc == -3 || mak4_starts(r, "ERROR:")) &&
+		I((rc == -3 || mkd_starts(r, "ERROR:")) &&
 		          !strstr(r, "Overview runtime unloading"),
 		  return write_text(report, r), 1);
 		I(rc > 0, return 1);
@@ -513,15 +513,15 @@ valid_cmd(const char *c)
 	const char *a;
 	return (!strchr(c, ' ') && snprintf(q, 64, " %s ", c) < 64 &&
 	        strstr(vb, q)) ||
-	       ((mak4_starts(c, KW "-on ") ||
-	         mak4_starts(c, KW "-passive ")) &&
+	       ((mkd_starts(c, KW "-on ") ||
+	         mkd_starts(c, KW "-passive ")) &&
 	        (a = strchr(c, ' ') + 1,
 	         cn(a, "1215121515") || cn(a, "123312"))) ||
-	       (mak4_starts(c, OU "-retire ") &&
+	       (mkd_starts(c, OU "-retire ") &&
 	        (cn(c + 15, "131313131315151:") ||
 	         cn(c + 15, "13131313131515") || cn(c + 15, "13131313"))) ||
-	       (mak4_starts(c, STY "-set ") && valid_json_obj(c + 10)) ||
-	       (mak4_starts(c, "overview-tiling ") &&
+	       (mkd_starts(c, STY "-set ") && valid_json_obj(c + 10)) ||
+	       (mkd_starts(c, "overview-tiling ") &&
 	        (cn(c + 16, "131311") || cn(c + 16, "1313")));
 }
 static int
@@ -529,7 +529,7 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 {
 	char cur[PATH_MAX], pc[PATH_MAX], r[4096], *ld;
 	int st = 1, u, t, tl;
-	if (mak4_starts(c, "overview-")) {
+	if (mkd_starts(c, "overview-")) {
 		if (S(c, "overview-load")) {
 			r[0] = 0;
 			I(load_wallpaper_into(OVD(rt, cur), r, 4096),
@@ -539,10 +539,10 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 			                        "runtime loaded.\n");
 			return herr(report);
 		}
-		tl = mak4_starts(c, "overview-tiling ");
+		tl = mkd_starts(c, "overview-tiling ");
 		u = c[9] == 'u';
 		I(tl && load_wallpaper_into(OVD(rt, cur), 0, 0), return 1);
-		t = mak4_process_named("WindowManager");
+		t = mkd_process_named("WindowManager");
 		if ((ld = LDF(1, t))) {
 			const char *ov = tl          ? "tiling" :
 			                 u           ? "restore" :
@@ -563,21 +563,21 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		return 0;
 	}
 	I(access(rt, F_OK) < 0 ||
-	          (!(RES(c) || S(c, "retire") || mak4_ends(c, "-status", 0) ||
-	             mak4_ends(c, "-trace", 0)) &&
+	          (!(RES(c) || S(c, "retire") || mkd_ends(c, "-status", 0) ||
+	             mkd_ends(c, "-trace", 0)) &&
 	           access(PF(pc, "%s/pieces.tsv", as), F_OK) < 0),
 	  return fputs("Runtime or panel pieces missing.\n", stderr), 1);
-	I(!ws && !(ws = mak4_process_named(WS)),
+	I(!ws && !(ws = mkd_process_named(WS)),
 	  return fputs(WS " is not running.\n", stderr), 1);
 	stg(0, rt, cur);
 	D((mkdir(DP, 0755) < 0 && errno != EEXIST) || chown(DP, 0, 0) < 0 ||
 	          chmod(DP, 0755) < 0,
 	  "install %s:", DP);
 	ld = LDF(0, ws);
-	if (((mak4_starts(c, OU "-") && !S(c, OU "-restore")) ||
-	     mak4_starts(c, "track-") ||
-	     (mak4_starts(c, KW "-") && !S(c, KW "-off")) ||
-	     (mak4_starts(c, STY "-") && !S(c, STY "-restore"))) &&
+	if (((mkd_starts(c, OU "-") && !S(c, OU "-restore")) ||
+	     mkd_starts(c, "track-") ||
+	     (mkd_starts(c, KW "-") && !S(c, KW "-off")) ||
+	     (mkd_starts(c, STY "-") && !S(c, STY "-restore"))) &&
 	    (!ld || !S(ld, cur))) {
 		st = replace(c, as, cur, ld);
 		free(ld);
@@ -594,7 +594,7 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		W(!(st = run_ws(ld, c, ld)), record(c));
 		free(ld);
 	}
-	return !st && !skip_ov && mak4_starts(c, OU "-retire ") ?
+	return !st && !skip_ov && mkd_starts(c, OU "-retire ") ?
 	               load_wallpaper_into(OVD(rt, cur), 0, 0) :
 	               st;
 }
@@ -605,9 +605,9 @@ main(int ac, char *av[])
 	int i, ok, batch = ac >= 6 && S(av[1], "batch"), skip_ov = 0, st = 0,
 		   s0 = batch ? 5 : 1, s1 = batch ? ac : 2;
 	I(geteuid(),
-	  return fputs("mak4-windowserver must run as root.\n", stderr), 1);
+	  return fputs("mkd-windowserver must run as root.\n", stderr), 1);
 	I(ac != 5 && !batch,
-	  return fputs("usage: mak4-windowserver COMMAND|batch RUNTIME.dylib "
+	  return fputs("usage: mkd-windowserver COMMAND|batch RUNTIME.dylib "
 	               "ASSET_DIR REPORT [CMD ...]\n",
 	               stderr),
 	  2);
@@ -619,7 +619,7 @@ main(int ac, char *av[])
 	}
 	report = av[4];
 	SP(injector, "%.*s/%s", (int)(strrchr(av[2], '/') - av[2]), av[2],
-	   "mak4-inject");
+	   "mkd-inject");
 	for (i = s0; i < s1; i++) {
 		if (batch && S(av[i], "no-overview")) {
 			skip_ov = 1;
@@ -627,7 +627,7 @@ main(int ac, char *av[])
 		}
 		I(!valid_cmd(av[i]),
 		  return fprintf(stderr, "Unknown command: %s\n", av[i]), 2);
-		skip_ov |= batch && (mak4_starts(av[i], "overview-tiling ") ||
+		skip_ov |= batch && (mkd_starts(av[i], "overview-tiling ") ||
 		                     S(av[i], "overview-load"));
 	}
 	for (i = s0; i < s1; i++) {

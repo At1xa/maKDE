@@ -56,8 +56,8 @@ check_restored(id w, id const before[3], const unsigned long tracking[3],
 		MSG(void, b, "layoutSubtreeIfNeeded");
 		MSG(void, b, "updateLayer");
 		p = pixels(MSG(id, b, "layer"));
-		CHECK(mak4_count(MSG(id, b, "trackingAreas")) == tracking[i] &&
-		      mak4_count(MSG(id, b, "subviews")) == subviews[i] &&
+		CHECK(mkd_count(MSG(id, b, "trackingAreas")) == tracking[i] &&
+		      mkd_count(MSG(id, b, "subviews")) == subviews[i] &&
 		      MSG1(BOOL, p, "isEqual:", id, before[i]));
 	}
 }
@@ -109,15 +109,15 @@ main(int argc, char **argv)
 		MSG(void, button, "layoutSubtreeIfNeeded");
 		MSG(void, button, "updateLayer");
 		before[i] = pixels(layer);
-		tracking[i] = mak4_count(MSG(id, button, "trackingAreas"));
-		subviews[i] = mak4_count(MSG(id, button, "subviews"));
+		tracking[i] = mkd_count(MSG(id, button, "trackingAreas"));
+		subviews[i] = mkd_count(MSG(id, button, "subviews"));
 		actions[i] = MSG(SEL, button, "action");
 		targets[i] = MSG(id, button, "target");
 		frames[i] = MSG(CGRect, button, "frame");
 	}
 	library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 	CHECK(library);
-	call = dlsym(library, "mak4_buttons_call");
+	call = dlsym(library, "mkd_buttons_call");
 	CHECK(call);
 	mask = MSG(unsigned long, window, "styleMask");
 	for (cycle = 0; cycle < 8; cycle++) {
@@ -131,7 +131,7 @@ main(int argc, char **argv)
 			MSG(void, button, "layoutSubtreeIfNeeded");
 			MSG(void, button, "updateLayer");
 			layer = MSG(id, button, "layer");
-			CHECK(mak4_count(MSG(id, button, "subviews")) == 0 &&
+			CHECK(mkd_count(MSG(id, button, "subviews")) == 0 &&
 			      !MSG1(BOOL, pixels(layer), "isEqual:", id,
 			            before[i]) &&
 			      MSG(SEL, button, "action") == actions[i] &&
@@ -139,7 +139,7 @@ main(int argc, char **argv)
 			      CGRectEqualToRect(MSG(CGRect, button, "frame"),
 			                        frames[i]) &&
 			      !MSG(BOOL, button, "isHidden") &&
-			      mak4_count(MSG(id, button, "trackingAreas")) ==
+			      mkd_count(MSG(id, button, "trackingAreas")) ==
 			              tracking[i] + 1);
 			styled = MSG(id, layer, "contents");
 			MSG1(void, layer, "setContents:", id, nil);
@@ -175,7 +175,7 @@ main(int argc, char **argv)
 			              i);
 			MSG(void, button, "layoutSubtreeIfNeeded");
 			MSG(void, button, "updateLayer");
-			CHECK(mak4_count(MSG(id, button, "subviews")) == 0 &&
+			CHECK(mkd_count(MSG(id, button, "subviews")) == 0 &&
 			      MSG(id, MSG(id, button, "layer"), "contents") ==
 			              MSG(id, MSG(id, wb, "layer"),
 			                  "contents"));
@@ -194,7 +194,7 @@ main(int argc, char **argv)
 	for (cycle = 0; cycle < 4; cycle++) {
 		library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 		CHECK(library);
-		call = dlsym(library, "mak4_buttons_call");
+		call = dlsym(library, "mkd_buttons_call");
 		CHECK(call);
 		CHECK(!strncmp(call("set", argv[2]), "PASS:", 5));
 		for (i = 0; i < 3; i++) {
@@ -204,8 +204,8 @@ main(int argc, char **argv)
 			MSG(void, button, "layoutSubtreeIfNeeded");
 			MSG(void, button, "updateLayer");
 			CHECK(MSG(id, MSG(id, button, "layer"), "contents") &&
-			      mak4_count(MSG(id, button, "subviews")) == 0 &&
-			      mak4_count(MSG(id, button, "trackingAreas")) ==
+			      mkd_count(MSG(id, button, "subviews")) == 0 &&
+			      mkd_count(MSG(id, button, "trackingAreas")) ==
 			              tracking[i] + 1);
 		}
 		CHECK(!strncmp(call("restore", ""), "PASS:", 5) &&

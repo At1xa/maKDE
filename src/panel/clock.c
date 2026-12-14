@@ -13,9 +13,9 @@
 #include "presentation-cache.h"
 #include "row-geometry.h"
 
-typedef struct mak4_clock_renderer CR;
-typedef struct mak4_row_slot RS;
-typedef struct mak4_row_widths RW;
+typedef struct mkd_clock_renderer CR;
+typedef struct mkd_row_slot RS;
+typedef struct mkd_row_widths RW;
 #define R(p) (*(p) ? (CFRelease(*(p)), *(p) = 0, 0) : 0)
 #define EQ(a, b) ((a) == (b) || ((a) && (b) && CFEqual((a), (b))))
 #define SET(p, v) ((p) ? (*(p) = (v), 0) : 0)
@@ -34,10 +34,10 @@ dl(CGContextRef cx, CTLineRef l, double x, double y, double h, double a,
 	}
 }
 static CTLineRef
-line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
+line_prep(struct mkd_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
           double px, double band, double *w, double *asc, double *desc)
 {
-	struct mak4_clock_line nx = { 0 };
+	struct mkd_clock_line nx = { 0 };
 	CGFloat a, b;
 	CFLocaleRef loc;
 	CGColorRef fg;
@@ -51,7 +51,7 @@ line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 	    !EQ(c->locale, loc) || !EQ(c->text, t) || !EQ(c->font, f) ||
 	    !EQ(c->color, cl)) {
 		fg = cl ? CGColorRetain(cl) : CGColorCreateGenericGray(0, 1);
-		if (!(nx.line = fg ? mak4_text_line(t, f, fg, px) : 0)) {
+		if (!(nx.line = fg ? mkd_text_line(t, f, fg, px) : 0)) {
 			R(&fg);
 			CFRelease(loc);
 			return (CTLineRef)0;
@@ -59,7 +59,7 @@ line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 		nx.width = CTLineGetTypographicBounds(nx.line, (&a), (&b), 0);
 		if (band > 0 && a + b > band) {
 			CFRelease(nx.line);
-			if (!(nx.line = mak4_text_line(t, f, fg,
+			if (!(nx.line = mkd_text_line(t, f, fg,
 			                               px * band / (a + b)))) {
 				R(&fg);
 				CFRelease(loc);
@@ -86,7 +86,7 @@ line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 }
 
 void
-mak4_clock_formats_clear(struct mak4_clock_formats *f)
+mkd_clock_formats_clear(struct mkd_clock_formats *f)
 {
 	R(&f->formatters[0]);
 	R(&f->formatters[1]);
@@ -94,13 +94,13 @@ mak4_clock_formats_clear(struct mak4_clock_formats *f)
 	R(&f->timezone);
 }
 static CFStringRef
-fmt_time(struct mak4_clock_formats *f, CFAbsoluteTime w, int d,
+fmt_time(struct mkd_clock_formats *f, CFAbsoluteTime w, int d,
          CFLocaleRef loc, CFTimeZoneRef tz)
 {
 	CFDateFormatterRef *fmt = &f->formatters[d != 0];
 	if (!f->locale || !f->timezone || !CFEqual(f->locale, loc) ||
 	    !CFEqual(f->timezone, tz))
-		mak4_clock_formats_clear(f),
+		mkd_clock_formats_clear(f),
 			f->locale = loc ? (void *)CFRetain(loc) : 0,
 			f->timezone = tz ? (void *)CFRetain(tz) : 0;
 	if (!*fmt) {
@@ -113,7 +113,7 @@ fmt_time(struct mak4_clock_formats *f, CFAbsoluteTime w, int d,
 }
 
 void
-mak4_clock_init(CR *c)
+mkd_clock_init(CR *c)
 {
 	memset(c, 0, sizeof(*c));
 	c->smallFont = 11;
@@ -122,7 +122,7 @@ mak4_clock_init(CR *c)
 }
 
 void
-mak4_clock_set_font(CR *c, CTFontRef f)
+mkd_clock_set_font(CR *c, CTFontRef f)
 {
 	if (f)
 		CFRetain(f);
@@ -131,7 +131,7 @@ mak4_clock_set_font(CR *c, CTFontRef f)
 }
 
 void
-mak4_clock_set_foreground(CR *c, CGColorRef cl)
+mkd_clock_set_foreground(CR *c, CGColorRef cl)
 {
 	if (cl)
 		CGColorRetain(cl);
@@ -151,17 +151,17 @@ clrt(CR *c)
 }
 
 void
-mak4_clock_destroy(CR *c)
+mkd_clock_destroy(CR *c)
 {
 	unsigned i;
 	for (clrt(c), i = 0; i < 3; i++)
 		LCLR(&c->lines[i]);
-	mak4_clock_formats_clear(&c->formats);
-	mak4_clock_set_font(c, 0);
-	mak4_clock_set_foreground(c, 0);
+	mkd_clock_formats_clear(&c->formats);
+	mkd_clock_set_font(c, 0);
+	mkd_clock_set_foreground(c, 0);
 }
 void
-mak4_clock_build(CR *c, double ut)
+mkd_clock_build(CR *c, double ut)
 {
 	CFAbsoluteTime now;
 	CFLocaleRef loc;
@@ -174,7 +174,7 @@ mak4_clock_build(CR *c, double ut)
 	    c->contentHeight <= 0) {
 		for (i = 0; i < 3; i++)
 			LCLR(&c->lines[i]);
-		mak4_clock_formats_clear(&c->formats);
+		mkd_clock_formats_clear(&c->formats);
 		return;
 	}
 	now = isfinite(ut) ? ut - kCFAbsoluteTimeIntervalSince1970 :
@@ -215,14 +215,14 @@ mak4_clock_build(CR *c, double ut)
 }
 
 CGRect
-mak4_clock_content_frame(const CR *c, CGRect b, double e)
+mkd_clock_content_frame(const CR *c, CGRect b, double e)
 {
 	return CGRectMake(b.size.width - e - c->content.width,
 	                  c->contentBottom, c->content.width,
 	                  c->contentHeight);
 }
 void
-mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
+mkd_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
                 double end)
 {
 	CGAffineTransform text;
@@ -232,7 +232,7 @@ mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
 	       h = c->content.height, sw, sh, sr, ox;
 	if (!c->enabled || (!c->time && !c->date) || w <= 0)
 		return;
-	blk = mak4_clock_content_frame(c, b, end);
+	blk = mkd_clock_content_frame(c, b, end);
 	blk.size.height = h;
 	if (!CGRectIntersectsRect(blk, dirty))
 		return;
@@ -274,7 +274,7 @@ mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
 }
 
 void
-mak4_panel_clock_label_clear(struct mak4_clock_label *c)
+mkd_panel_clock_label_clear(struct mkd_clock_label *c)
 {
 	R(&c->date);
 	R(&c->time);
@@ -282,7 +282,7 @@ mak4_panel_clock_label_clear(struct mak4_clock_label *c)
 	memset(c, 0, sizeof(*c));
 }
 id
-mak4_panel_clock_label(struct mak4_clock_label *c, CFStringRef d,
+mkd_panel_clock_label(struct mkd_clock_label *c, CFStringRef d,
                        CFStringRef t)
 {
 	CFStringRef l;
@@ -293,7 +293,7 @@ mak4_panel_clock_label(struct mak4_clock_label *c, CFStringRef d,
 			return 0;
 		CFRetain(d);
 		CFRetain(t);
-		mak4_panel_clock_label_clear(c);
+		mkd_panel_clock_label_clear(c);
 		c->date = d;
 		c->time = t;
 		c->label = l;
@@ -301,10 +301,10 @@ mak4_panel_clock_label(struct mak4_clock_label *c, CFStringRef d,
 	return ((id (*)(id, SEL))objc_msgSend)(
 		(id)CFRetain(c->label), sel_registerName("autorelease"));
 }
-struct mak4_row_layout
-mak4_row_layout(double w, RW q)
+struct mkd_row_layout
+mkd_row_layout(double w, RW q)
 {
-	struct mak4_row_layout r = { 0 };
+	struct mkd_row_layout r = { 0 };
 	double v[4] = { q.menu, q.tasks, q.status, q.clock }, l = 0, rt = w,
 	       s = 0;
 	unsigned i, n = 0;
@@ -331,10 +331,10 @@ mak4_row_layout(double w, RW q)
 		r.status = (RS){ rt - q.status, q.status };
 	return r;
 }
-const struct mak4_row_cache *
-mak4_row_get(struct mak4_row_cache *c, double av, RW q, double mt)
+const struct mkd_row_cache *
+mkd_row_get(struct mkd_row_cache *c, double av, RW q, double mt)
 {
-	struct mak4_row_layout l;
+	struct mkd_row_layout l;
 	RW fx;
 	double rm;
 	if (!c)
@@ -345,23 +345,23 @@ mak4_row_get(struct mak4_row_cache *c, double av, RW q, double mt)
 	c->requested = q;
 	c->available = av;
 	c->minimum_tasks = mt;
-	l = mak4_row_layout(av, q);
+	l = mkd_row_layout(av, q);
 	c->required = isfinite(av) && av >= 0 ?
 	                      l.required :
-	                      mak4_row_layout(1e9, q).required;
+	                      mkd_row_layout(1e9, q).required;
 	if (!l.fits && q.tasks > 0) {
 		fx = q;
 		fx.tasks = 0;
-		rm = av - mak4_row_layout(1e9, fx).required -
+		rm = av - mkd_row_layout(1e9, fx).required -
 		     (fx.menu > 0 || fx.status > 0 || fx.clock > 0 ? 4 : 0);
 		if (rm > 0 && rm >= mt) {
 			q.tasks = fmin(q.tasks, rm);
-			l = mak4_row_layout(av, q);
+			l = mkd_row_layout(av, q);
 		}
 	}
 	c->layout = l;
 	c->valid = 1;
 	return c->clock_fits =
-	               mak4_row_layout(av, (RW){ 0, 0, 0, q.clock }).fits,
+	               mkd_row_layout(av, (RW){ 0, 0, 0, q.clock }).fits,
 	       c;
 }

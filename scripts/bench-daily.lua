@@ -15,13 +15,13 @@ local SYSTEM_PROCS = {
 	'distnoted',
 }
 
-local MAK4_PROCS = {
+local MKD_PROCS = {
 	'panel-items',
 	'window-buttons',
 	'menubar-bar',
-	'mak4-dockd',
+	'mkd-dockd',
 	'panel-session',
-	'mak4-root',
+	'mkd-root',
 }
 
 local function usage()
@@ -32,7 +32,7 @@ local function usage()
 		'',
 		'options:',
 		'  --seconds N        idle measurement window in seconds (default: 20)',
-		'  --label NAME       snapshot label (default: auto-detect "mak4" or "native")',
+		'  --label NAME       snapshot label (default: auto-detect "mkd" or "native")',
 		'  --out PATH         save JSON snapshot to PATH',
 		'  --interactive      run available non-destructive latency probes in ./build',
 		'  --compare A B      compare two saved JSON snapshots side-by-side',
@@ -135,7 +135,7 @@ local function list_pids()
 	return by_pid, by_name
 end
 
-local function is_mak4_active()
+local function is_mkd_active()
 	local r = proc.run({ '/bin/ps', '-ax', '-o', 'pid=,args=' }, { capture_err = true })
 	if not r.ok then return false end
 	local self_pid = proc.getpid()
@@ -346,7 +346,7 @@ local function extract_probe_metrics(prefix, text, wall_ms)
 	return out
 end
 
-local function run_interactive_probes(mak4_active)
+local function run_interactive_probes(mkd_active)
 	local results = {}
 	local candidates = {
 		{ name = 'minimize-latency', path = root .. '/build/minimize-latency' },
@@ -369,7 +369,7 @@ local function run_interactive_probes(mak4_active)
 		end
 	end
 	if not proc.is_exec(root .. '/build/minimize-latency')
-		and mak4_active
+		and mkd_active
 		and proc.is_exec(root .. '/build/minimize-latency-fixture')
 		and proc.is_exec(root .. '/build/dock-retirement-client')
 		and proc.exists(dir .. '/minimize-latency.lua') then
@@ -425,7 +425,7 @@ local function fmt_delta_pct(a, b, fmt)
 end
 
 local function print_snapshot(snap)
-	print(string.format('=== mak4 daily benchmark: %s (%ds idle window, wall %.2fs, %s) ===',
+	print(string.format('=== mkd daily benchmark: %s (%ds idle window, wall %.2fs, %s) ===',
 		snap.label, snap.seconds, snap.wall_s, snap.timestamp))
 	print('')
 	local hdr = string.format('%-16s %-4s %4s %14s %9s %5s %6s %7s %8s %9s',
@@ -437,14 +437,14 @@ local function print_snapshot(snap)
 	local function print_rows(rows)
 		for _, r in ipairs(rows) do
 			print(string.format('%-16s %-4s %4d %14s %9.1f %5d %6.1f %7.2f %8.1f %9.1f',
-				r.name, r.group == 'system' and 'sys' or 'mak4', r.pids,
+				r.name, r.group == 'system' and 'sys' or 'mkd', r.pids,
 				fmt_foot(r), r.rss_mib, r.threads, r.cpu_pct, r.cpu_delta_s, r.idlew_s, r.csw_s))
 		end
 	end
 
 	print_rows(snap.system_procs)
 	print(sep)
-	print_rows(snap.mak4_procs)
+	print_rows(snap.mkd_procs)
 	print(sep)
 
 	local function print_tot(label, t)
@@ -454,7 +454,7 @@ local function print_snapshot(snap)
 	end
 
 	print_tot('System UI total', snap.totals.system)
-	print_tot('mak4 subtotal', snap.totals.mak4)
+	print_tot('mkd subtotal', snap.totals.mkd)
 	print_tot('Combined total', snap.totals.combined)
 
 	local comb = snap.totals.combined
@@ -490,7 +490,7 @@ end
 local function load_snapshot(path)
 	assert(proc.exists(path), 'snapshot not found: ' .. path)
 	local ok, data = pcall(R.decode, proc.read_file(path))
-	assert(ok and type(data) == 'table' and data.totals and data.system_procs and data.mak4_procs,
+	assert(ok and type(data) == 'table' and data.totals and data.system_procs and data.mkd_procs,
 		'invalid benchmark snapshot JSON: ' .. path)
 	return data
 end
@@ -508,7 +508,7 @@ local function compare_snapshots(path_a, path_b)
 	local a = load_snapshot(path_a)
 	local b = load_snapshot(path_b)
 
-	print(string.format('=== mak4 daily comparison: %s (%ds) -> %s (%ds) ===',
+	print(string.format('=== mkd daily comparison: %s (%ds) -> %s (%ds) ===',
 		a.label, a.seconds, b.label, b.seconds))
 	print(string.format('  A: %s (%s)', path_a, a.timestamp or '?'))
 	print(string.format('  B: %s (%s)', path_b, b.timestamp or '?'))
@@ -522,16 +522,16 @@ local function compare_snapshots(path_a, path_b)
 	local metrics = {
 		{ 'Total UI dirty footprint (MiB)', a.totals.combined.footprint_mib, b.totals.combined.footprint_mib, '.1f' },
 		{ 'System UI dirty foot (MiB)', a.totals.system.footprint_mib, b.totals.system.footprint_mib, '.1f' },
-		{ 'Additive mak4 footprint (MiB)', a.totals.mak4.footprint_mib, b.totals.mak4.footprint_mib, '.1f' },
+		{ 'Additive mkd footprint (MiB)', a.totals.mkd.footprint_mib, b.totals.mkd.footprint_mib, '.1f' },
 		{ 'Total UI RSS (MiB)', a.totals.combined.rss_mib, b.totals.combined.rss_mib, '.1f' },
 		{ 'System UI RSS (MiB)', a.totals.system.rss_mib, b.totals.system.rss_mib, '.1f' },
-		{ 'Additive mak4 RSS (MiB)', a.totals.mak4.rss_mib, b.totals.mak4.rss_mib, '.1f' },
+		{ 'Additive mkd RSS (MiB)', a.totals.mkd.rss_mib, b.totals.mkd.rss_mib, '.1f' },
 		{ 'Total PIDs', a.totals.combined.pids, b.totals.combined.pids, '.0f' },
 		{ 'Total threads', a.totals.combined.threads, b.totals.combined.threads, '.0f' },
 		{ 'Idle CPU (%)', a.totals.combined.cpu_pct, b.totals.combined.cpu_pct, '.1f' },
-		{ 'mak4 idle CPU (%)', a.totals.mak4.cpu_pct, b.totals.mak4.cpu_pct, '.1f' },
+		{ 'mkd idle CPU (%)', a.totals.mkd.cpu_pct, b.totals.mkd.cpu_pct, '.1f' },
 		{ 'Idle wakeups (/s)', a.totals.combined.idlew_s, b.totals.combined.idlew_s, '.1f' },
-		{ 'mak4 idle wakeups (/s)', a.totals.mak4.idlew_s, b.totals.mak4.idlew_s, '.1f' },
+		{ 'mkd idle wakeups (/s)', a.totals.mkd.idlew_s, b.totals.mkd.idlew_s, '.1f' },
 		{ 'Context switches (/s)', a.totals.combined.csw_s, b.totals.combined.csw_s, '.1f' },
 	}
 
@@ -575,7 +575,7 @@ local function compare_snapshots(path_a, path_b)
 
 	compare_group('system_procs', 'sys')
 	print(string.rep('-', #ph))
-	compare_group('mak4_procs', 'mak4')
+	compare_group('mkd_procs', 'mkd')
 
 	local ia = type(a.interactive) == 'table' and a.interactive or {}
 	local ib = type(b.interactive) == 'table' and b.interactive or {}
@@ -610,8 +610,8 @@ local function main()
 		return
 	end
 
-	local mak4_active = is_mak4_active()
-	local label = opts.label or (mak4_active and 'mak4' or 'native')
+	local mkd_active = is_mkd_active()
+	local label = opts.label or (mkd_active and 'mkd' or 'native')
 	local my_uid = proc.getuid()
 
 	local t0 = proc.now_ms()
@@ -622,11 +622,11 @@ local function main()
 
 	local sys_rows, sys_tot = collect_group(
 		SYSTEM_PROCS, 'system', ps_before, ps_after_by_name, top1, top2, opts.seconds, my_uid)
-	local mak4_rows, mak4_tot = collect_group(
-		MAK4_PROCS, 'mak4', ps_before, ps_after_by_name, top1, top2, opts.seconds, my_uid)
-	local comb_tot = sum_totals(sys_tot, mak4_tot)
+	local mkd_rows, mkd_tot = collect_group(
+		MKD_PROCS, 'mkd', ps_before, ps_after_by_name, top1, top2, opts.seconds, my_uid)
+	local comb_tot = sum_totals(sys_tot, mkd_tot)
 
-	local interactive = opts.interactive and run_interactive_probes(mak4_active) or R.null
+	local interactive = opts.interactive and run_interactive_probes(mkd_active) or R.null
 
 	local snap = {
 		version = 1,
@@ -636,12 +636,12 @@ local function main()
 		wall_s = wall_s,
 		uid = my_uid,
 		privileged = (my_uid == 0),
-		mak4_active = mak4_active,
+		mkd_active = mkd_active,
 		system_procs = R.array(sys_rows),
-		mak4_procs = R.array(mak4_rows),
+		mkd_procs = R.array(mkd_rows),
 		totals = {
 			system = sys_tot,
-			mak4 = mak4_tot,
+			mkd = mkd_tot,
 			combined = comb_tot,
 		},
 		interactive = interactive,

@@ -128,7 +128,7 @@ stop_one(const struct target *target, int drain_ms)
 			ERR("cannot signal %d: %s", pid, strerror(errno));
 			return -1;
 		}
-		if (mak4_exit_wait(pid, drain_ms > 0 ? drain_ms : 1000) < 0)
+		if (mkd_exit_wait(pid, drain_ms > 0 ? drain_ms : 1000) < 0)
 			return -1;
 	}
 	if (!alive(target))
@@ -138,7 +138,7 @@ stop_one(const struct target *target, int drain_ms)
 }
 
 int
-mak4_panel_alive(const char *path)
+mkd_panel_alive(const char *path)
 {
 	struct target target;
 
@@ -146,7 +146,7 @@ mak4_panel_alive(const char *path)
 }
 
 int
-mak4_panel_stop(const char *path, int drain_ms)
+mkd_panel_stop(const char *path, int drain_ms)
 {
 	struct target target;
 	int result = recorded_target(path, &target);
@@ -163,7 +163,7 @@ mak4_panel_stop(const char *path, int drain_ms)
 }
 
 int
-mak4_mach_service_alive(const char *name)
+mkd_mach_service_alive(const char *name)
 {
 	mach_port_t port = MACH_PORT_NULL;
 
@@ -227,11 +227,11 @@ named_process(pid_t pid, const char *name, struct proc_bsdinfo *info)
 	base = strrchr(path, '/');
 	return !strcmp(base ? base + 1 : path, name) &&
 	       strncmp(path, "/tmp/", 5) &&
-	       strncmp(path, "/private/tmp/", 13) && !strstr(path, "/T/mak4-");
+	       strncmp(path, "/private/tmp/", 13) && !strstr(path, "/T/mkd-");
 }
 
 int
-mak4_panel_stop_matching(const char *exe, const char *arg, int drain_ms)
+mkd_panel_stop_matching(const char *exe, const char *arg, int drain_ms)
 {
 	pid_t self = getpid(), *pids;
 	struct target *targets;
@@ -284,8 +284,8 @@ mak4_panel_stop_matching(const char *exe, const char *arg, int drain_ms)
 static char **
 child_environment(void)
 {
-	static const char ready[] = "MAK4_PANEL_READY_FD=";
-	static const char serving[] = "MAK4_PANEL_SERVING_FD=";
+	static const char ready[] = "MKD_PANEL_READY_FD=";
+	static const char serving[] = "MKD_PANEL_SERVING_FD=";
 	size_t i, n = 0;
 	char **env;
 
@@ -294,7 +294,7 @@ child_environment(void)
 	env = calloc(n + 2, sizeof(*env));
 	if (!env)
 		return NULL;
-	env[0] = "MAK4_PANEL_READY_FD=3";
+	env[0] = "MKD_PANEL_READY_FD=3";
 	n = 1;
 	for (i = 0; environ[i]; i++)
 		if (strncmp(environ[i], ready, sizeof(ready) - 1) &&
@@ -351,12 +351,12 @@ done:
 static const char *
 await_ready(int fd, int *serving, int timeout_ms)
 {
-	uint64_t deadline = mak4_now_ms() + (timeout_ms > 0 ? timeout_ms : 0);
+	uint64_t deadline = mkd_now_ms() + (timeout_ms > 0 ? timeout_ms : 0);
 	struct pollfd pipe = { fd, POLLIN, 0 };
 	int announced = 0;
 
 	for (;;) {
-		uint64_t now = mak4_now_ms();
+		uint64_t now = mkd_now_ms();
 		char message;
 		int result;
 
@@ -378,7 +378,7 @@ await_ready(int fd, int *serving, int timeout_ms)
 			return "invalid readiness acknowledgement";
 		if (*serving >= 0) {
 			if (fcntl(*serving, F_SETNOSIGPIPE, 1) < 0 ||
-			    mak4_write_all(*serving, "S", 1) < 0)
+			    mkd_write_all(*serving, "S", 1) < 0)
 				return "cannot acknowledge transport";
 			close(*serving);
 			*serving = -1;
@@ -402,7 +402,7 @@ publish_pid(const char *path, pid_t pid)
 	length = snprintf(line, sizeof(line), "%d %s\n", pid, start);
 	if (length < 0 || (size_t)length >= sizeof(line))
 		return -1;
-	return mak4_write_atomic(path, line, length, 0600);
+	return mkd_write_atomic(path, line, length, 0600);
 }
 
 static void
@@ -416,16 +416,16 @@ stop_failed_child(pid_t pid, int timeout_ms)
 	if (result)
 		return;
 	kill(pid, SIGTERM);
-	if (mak4_exit_wait(pid, timeout_ms) != 1 && kill(-pid, SIGKILL) < 0)
+	if (mkd_exit_wait(pid, timeout_ms) != 1 && kill(-pid, SIGKILL) < 0)
 		kill(pid, SIGKILL);
-	mak4_wait(pid, NULL);
+	mkd_wait(pid, NULL);
 }
 
 pid_t
-mak4_panel_spawn(const char *path, const char *log, char *const argv[],
+mkd_panel_spawn(const char *path, const char *log, char *const argv[],
                  int timeout_ms, int serving)
 {
-	int fd[2], running = mak4_panel_alive(path);
+	int fd[2], running = mkd_panel_alive(path);
 	pid_t pid = -1;
 	const char *error;
 

@@ -18,8 +18,8 @@
 #include "../src/menubar/skylight-build.h"
 #include "universal-owner.h"
 
-#define ENT(s, b) { "com.apple." s, MAK4_OWNERSHIP_ENTITLED_##b }
-#define COFF(f) offsetof(struct mak4_dock_ownership_contract, f)
+#define ENT(s, b) { "com.apple." s, MKD_OWNERSHIP_ENTITLED_##b }
+#define COFF(f) offsetof(struct mkd_dock_ownership_contract, f)
 
 typedef struct __SecTask *SecTaskRef;
 extern char **environ;
@@ -27,7 +27,7 @@ extern SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef);
 extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef, CFStringRef,
                                                 CFErrorRef *);
 
-const uint8_t mak4_skylight_26b131_uuid[16] = { 0x1a, 0xd2, 0x6a, 0xfb,
+const uint8_t mkd_skylight_26b131_uuid[16] = { 0x1a, 0xd2, 0x6a, 0xfb,
                                                 0xb3, 0x13, 0x30, 0x86,
                                                 0x95, 0xf0, 0x43, 0xfc,
                                                 0x18, 0xb8, 0xfb, 0xca };
@@ -63,7 +63,7 @@ task_ent(SecTaskRef t, const char *k)
 }
 
 uint32_t
-mak4_dock_ownership_entitlements(void)
+mkd_dock_ownership_entitlements(void)
 {
 	SecTaskRef t = SecTaskCreateFromSelf(NULL);
 	uint32_t m = 0;
@@ -111,7 +111,7 @@ img_uuid(const void *sym, uint8_t out[16])
 }
 
 int
-mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out)
+mkd_dock_ownership_probe(struct mkd_dock_ownership_contract *out)
 {
 	static const struct {
 		const char *n;
@@ -132,11 +132,11 @@ mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out)
 
 	if (!out)
 		return -1;
-	*out = (struct mak4_dock_ownership_contract){
+	*out = (struct mkd_dock_ownership_contract){
 		.universal_owner_rc = kCGErrorCannotComplete,
 		.amfi_plain_exit = -1,
 		.amfi_entitled_exit = -1,
-		.entitlements = mak4_dock_ownership_entitlements()
+		.entitlements = mkd_dock_ownership_entitlements()
 	};
 	for (i = 0; i < 4; i++) {
 		mach_port_t p = 0;
@@ -153,7 +153,7 @@ mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out)
 	                  RTLD_LAZY | RTLD_LOCAL)))
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (!mak4_skylight_build(sym[i] = dlsym(sl, sn[i])))
+		if (!mkd_skylight_build(sym[i] = dlsym(sl, sn[i])))
 			return dlclose(sl), 0;
 	out->skylight_admitted = 1;
 	out->skylight_uuid_valid = img_uuid(sym[0], out->skylight_uuid);
@@ -255,7 +255,7 @@ sign_run(const char *bin, const char *pl, int *sig, int *code)
 }
 
 int
-mak4_dock_ownership_amfi_probe(const char *helper, int *p_exit, int *e_sig,
+mkd_dock_ownership_amfi_probe(const char *helper, int *p_exit, int *e_sig,
                                int *e_exit)
 {
 	static const char xml[] =
@@ -265,7 +265,7 @@ mak4_dock_ownership_amfi_probe(const char *helper, int *p_exit, int *e_sig,
 		"<plist version=\"1.0\"><dict>"
 		"<key>com.apple.private.skylight.universal-owner</key>"
 		"<true/></dict></plist>\n";
-	char dir[] = "/tmp/mak4-amfi-XXXXXX", pl[64], en[64], xp[64];
+	char dir[] = "/tmp/mkd-amfi-XXXXXX", pl[64], en[64], xp[64];
 	int rc = -1, s = 0, c = -1;
 
 	if (!helper || !*helper || !p_exit || !e_sig || !e_exit)
@@ -297,12 +297,12 @@ out:
 }
 
 int
-mak4_dock_ownership_transferable(const struct mak4_dock_ownership_contract *c)
+mkd_dock_ownership_transferable(const struct mkd_dock_ownership_contract *c)
 {
-	static const uint32_t req = MAK4_OWNERSHIP_ENTITLED_UNIVERSAL |
-	                            MAK4_OWNERSHIP_ENTITLED_SYSTEM_GESTURES |
-	                            MAK4_OWNERSHIP_ENTITLED_WALLPAPER |
-	                            MAK4_OWNERSHIP_ENTITLED_WM_CLIENT;
+	static const uint32_t req = MKD_OWNERSHIP_ENTITLED_UNIVERSAL |
+	                            MKD_OWNERSHIP_ENTITLED_SYSTEM_GESTURES |
+	                            MKD_OWNERSHIP_ENTITLED_WALLPAPER |
+	                            MKD_OWNERSHIP_ENTITLED_WM_CLIENT;
 
 	return c && c->skylight_admitted && (c->entitlements & req) == req &&
 	       !c->universal_owner_rc && c->managed_space_id &&
@@ -314,7 +314,7 @@ mak4_dock_ownership_transferable(const struct mak4_dock_ownership_contract *c)
 }
 
 void
-mak4_dock_ownership_format_uuid(const uint8_t u[16], char out[37])
+mkd_dock_ownership_format_uuid(const uint8_t u[16], char out[37])
 {
 	if (!out)
 		return;

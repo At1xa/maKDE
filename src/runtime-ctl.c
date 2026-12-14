@@ -28,13 +28,13 @@
                 __VA_ARGS__;              \
         }
 #define E(...) fprintf(stderr, __VA_ARGS__)
-#define EN(s, x) (strlen(s) > strlen(x) && mak4_ends((s), (x), 0))
+#define EN(s, x) (strlen(s) > strlen(x) && mkd_ends((s), (x), 0))
 #define DIG(s) ((s) && *(s) && !(s)[strspn((s), "0123456789")])
 #define proc_info(p, o)                                         \
         ((p) > 0 && proc_pidinfo((p), PROC_PIDTBSDINFO, 0, (o), \
                                  (int)sizeof(*(o))) == (int)sizeof(*(o)))
-#define proc_find mak4_user_process_named
-#define runtime_app(n) (mak4_starts((n), "finder-") ? "Finder" : "Dock")
+#define proc_find mkd_user_process_named
+#define runtime_app(n) (mkd_starts((n), "finder-") ? "Finder" : "Dock")
 #define runtime_dylib(c, n) pathf("%s/build/%s.dylib", (c)->root, (n))
 #define PG(c, p) (!((c)->call_port((p), 1, (char *[]){ "ping" }, 0)))
 #define GE(k, d) ((e = getenv(k)) && *e ? e : (d))
@@ -57,10 +57,10 @@ hw(const char *ls, const char *s)
 static int
 def_call(const char *pt, int ac, char *const *av, FILE *out)
 {
-	CFMessagePortRef mp = mak4_dock_port(pt);
+	CFMessagePortRef mp = mkd_dock_port(pt);
 	int r;
 	I(!mp, return 3);
-	r = mak4_dock_send(mp, ac, av, out);
+	r = mkd_dock_send(mp, ac, av, out);
 	(CFGetTypeID(mp) == CFMessagePortGetTypeID() ?
 	         CFMessagePortInvalidate(mp) :
 	         (void)0);
@@ -75,7 +75,7 @@ find_cb(const char *a, void *ctx)
 static pid_t
 wa(const struct rt_ctx *c, const char *a, int n)
 {
-	pid_t p = mak4_wait_proc_launch(a, 0, n > 1 ? n * 10 : 0, find_cb,
+	pid_t p = mkd_wait_proc_launch(a, 0, n > 1 ? n * 10 : 0, find_cb,
 	                                (void *)c);
 	return p > 0 ? p : (E("%s is not running.\n", a), 0);
 }
@@ -115,7 +115,7 @@ runtime_mark(const char *st, const char *nm, pid_t pid, const char *pt)
 	char *p = pathf("%s/%s.loaded", st, nm),
 	     *b = pid > 0 ? pathf("%d %s\n", (int)pid, pt) :
 	                    pathf(" %s\n", pt);
-	int r = mak4_write_atomic(p, b, strlen(b), 0644);
+	int r = mkd_write_atomic(p, b, strlen(b), 0644);
 	free(b);
 	free(p);
 	return r;
@@ -131,12 +131,12 @@ inj(const char *tl, int np, char *const *px, int nd, char *const *dy,
 		vpush(&a, tl);
 		vpushv(&a, np, (char **)px);
 		vpushv(&a, nd, (char **)dy);
-		p = mak4_spawn(vargv(&a), fd, fd, 0);
+		p = mkd_spawn(vargv(&a), fd, fd, 0);
 		vfree(&a);
 		close(fd);
 	}
 	I(ap, return *ap = p, p < 0 ? -1 : 0);
-	return p < 0 ? 127 : mak4_wait(p, 0);
+	return p < 0 ? 127 : mkd_wait(p, 0);
 }
 static int
 lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
@@ -147,7 +147,7 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 		"set symbols.enable-external-lookup false\nsettings set "
 		"target.preload-symbols false\nsettings set "
 		"target.memory-module-load-level minimal\n";
-	char *cp = mak4_mktemp(0, "mak4-lldb", 0), pb[32], buf[512];
+	char *cp = mkd_mktemp(0, "mkd-lldb", 0), pb[32], buf[512];
 	const char *v;
 	struct pollfd pf;
 	uint64_t end, now;
@@ -181,13 +181,13 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 		ok = !inj("/usr/bin/xcrun", 5,
 		          (char *[]){ "lldb", "-x", "-b", "-s", cp }, 0, 0, lg,
 		          &lp);
-		W(ok, mak4_wait(lp, 0));
+		W(ok, mkd_wait(lp, 0));
 		goto dn;
 	}
 	if (pipe(pfd) < 0 ||
 	    (lfd = open(lg, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644)) <
 	            0 ||
-	    (lp = mak4_spawn(
+	    (lp = mkd_spawn(
 		     AV("/usr/bin/xcrun", "lldb", "-x", "-b", "-s", cp),
 		     pfd[1], pfd[1], 0)) < 0) {
 		ok = 0;
@@ -197,8 +197,8 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 	pfd[1] = -1;
 	pf.fd = pfd[0];
 	pf.events = POLLIN;
-	for (end = mak4_now_ms() + 5000;
-	     !eof && (now = mak4_now_ms()) < end;) {
+	for (end = mkd_now_ms() + 5000;
+	     !eof && (now = mkd_now_ms()) < end;) {
 		int pr = poll(&pf, 1, seen ? 150 : (int)(end - now));
 		if (pr < 0 && errno == EINTR)
 			continue;
@@ -208,13 +208,13 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 			eof = 1;
 			break;
 		}
-		(void)mak4_write_all(lfd, buf, (size_t)nr);
+		(void)mkd_write_all(lfd, buf, (size_t)nr);
 		buf[nr] = 0;
 		seen |= strstr(buf, "attach") != 0;
 	}
 	kill(pid, SIGTERM);
-	for (end = mak4_now_ms() + 30000;
-	     !eof && (now = mak4_now_ms()) < end;) {
+	for (end = mkd_now_ms() + 30000;
+	     !eof && (now = mkd_now_ms()) < end;) {
 		int pr = poll(&pf, 1, (int)(end - now));
 		if (pr < 0 && errno == EINTR)
 			continue;
@@ -224,16 +224,16 @@ lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
 			eof = 1;
 			break;
 		}
-		(void)mak4_write_all(lfd, buf, (size_t)nr);
+		(void)mkd_write_all(lfd, buf, (size_t)nr);
 	}
-	if (eof || mak4_exit_wait(lp, 0) > 0) {
-		mak4_wait(lp, 0);
+	if (eof || mkd_exit_wait(lp, 0) > 0) {
+		mkd_wait(lp, 0);
 		goto dn;
 	}
 	kill(lp, SIGTERM);
-	mak4_wait(lp, 0);
-	mak4_run(AV("/usr/bin/open", "-b", "com.apple.finder"), MAK4_FD_NULL,
-	         MAK4_FD_NULL);
+	mkd_wait(lp, 0);
+	mkd_run(AV("/usr/bin/open", "-b", "com.apple.finder"), MKD_FD_NULL,
+	         MKD_FD_NULL);
 	if ((np = wa(c, app, 1000)) > 0)
 		snprintf(pb, 32, "%d", (int)np),
 			inj(c->inject_tool, 1, (char *[]){ pb }, nd, dy, lg,
@@ -251,7 +251,7 @@ static int
 runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
              const char *dov, pid_t pov)
 {
-	const char *md = mi && *mi ? mi : "0", *ij = getenv("MAK4_INJECTOR"),
+	const char *md = mi && *mi ? mi : "0", *ij = getenv("MKD_INJECTOR"),
 		   *app = nn > 0 ? runtime_app(ns[0]) : "";
 	char **mn, **mp, **mdy, **pt, **sr, (*sm)[33], *lg = 0, *t, *d, *tm;
 	char pfx[128], pb[32], op[256];
@@ -261,7 +261,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	I(nn <= 0, return 0);
 	W(!ij || !*ij, ij = "native");
 	I(!S(ij, "native") && !S(ij, "lldb"),
-	  return E("MAK4_INJECTOR must be native or lldb.\n"), 0);
+	  return E("MKD_INJECTOR must be native or lldb.\n"), 0);
 	I(!S(md, "wait"), pid = pov > 0 ? pov : c->find_proc(app);
 	  W(pid <= 0 && (S(md, "1") || S(md, "force")), md = "wait");
 	  I(pid <= 0 && !S(md, "wait"), return E("%s is not running.\n", app),
@@ -279,10 +279,10 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	for (i = 0; i < nn; i++) {
 		sr[i] = dov ? copy_string(dov) : runtime_dylib(c, ns[i]);
 		I(access(sr[i], R_OK) ||
-		          mak4_file_digest(sr[i], MAK4_MD5, sm[i]) < 0,
+		          mkd_file_digest(sr[i], MKD_MD5, sm[i]) < 0,
 		  E("Cannot read %s\n", sr[i]);
 		  goto out);
-		pt[i] = pathf("org.mak4.%s-%s", ns[i], sm[i]);
+		pt[i] = pathf("org.makde.%s-%s", ns[i], sm[i]);
 		W(S(md, "1") && !PG(c, pt[i]),
 		  (all = 1, E("relaunch %s: %s runtime not answering (%s)\n",
 		              app, ns[i], pt[i])));
@@ -295,9 +295,9 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 		   W(runtime_loaded(c, ns[i], pb, op, 256),
 		     CP(op, 1, (char *[]){ "release" }, 0))));
 		d = pathf("%s/%s-%s.dylib", ST, ns[i], sm[i]);
-		if (!mak4_file_exists(d)) {
+		if (!mkd_file_exists(d)) {
 			tm = pathf("%s.tmp.%d", d, (int)getpid());
-			I(mak4_copy_file(sr[i], tm, 0) < 0 ||
+			I(mkd_copy_file(sr[i], tm, 0) < 0 ||
 			          rename(tm, d) < 0,
 			  unlink(tm);
 			  free(tm); free(d); E("Cannot stage %s\n", ns[i]);
@@ -309,7 +309,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 		mdy[nm++] = d;
 	}
 	I(!nm, ok = 1; goto out);
-	I(!(lg = mak4_mktemp(0, "mak4-runtime-log", 0)), goto out);
+	I(!(lg = mkd_mktemp(0, "mkd-runtime-log", 0)), goto out);
 	rel = S(md, "1") || S(md, "wait") || S(md, "force");
 	old = rel && S(md, "wait") ? 0 : pid, rok = 0;
 	if (!S(ij, "native"))
@@ -325,14 +325,14 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 		         mdy, lg, &ch)) {
 			if (old > 0) {
 				kill(old, SIGTERM);
-				W(mak4_exit_wait(old, 2000) != 1,
+				W(mkd_exit_wait(old, 2000) != 1,
 				  kill(old, SIGKILL));
 			} else
 				W(S(app, "Finder"),
-				  mak4_run(AV("/usr/bin/open", "-b",
+				  mkd_run(AV("/usr/bin/open", "-b",
 				              "com.apple.finder"),
-				           MAK4_FD_NULL, MAK4_FD_NULL));
-			rok = !mak4_wait(ch, 0);
+				           MKD_FD_NULL, MKD_FD_NULL));
+			rok = !mkd_wait(ch, 0);
 		}
 	}
 	I(rel && !rok, W((t = read_text(lg)), (fputs(t, stderr), free(t)));
@@ -348,9 +348,9 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 		  goto out);
 		runtime_mark(ST, mn[j], pid, mp[j]);
 		snprintf(pfx, 128, "%s-", mn[j]);
-		I(!mak4_list_entries(ST, &fl, 0),
+		I(!mkd_list_entries(ST, &fl, 0),
 		  LP(k, fl.n,
-		     W(mak4_starts(fl.v[k], pfx) && EN(fl.v[k], ".dylib"),
+		     W(mkd_starts(fl.v[k], pfx) && EN(fl.v[k], ".dylib"),
 		       (d = pathf("%s/%s", ST, fl.v[k]),
 		        W(!S(d, mdy[j]), unlink(d)), free(d))));
 		  vfree(&fl));
@@ -375,15 +375,15 @@ runtime_run(const struct rt_ctx *c, const char *nm, int ld, int ac,
 	W(S(nm, "finder-preview") && ac == 1 && S(av[0], "set"),
 	  (ac = 2, av = fp));
 	I(ld && !runtime_load(c, 1, (char *[]){ (char *)nm },
-	                      getenv("MAK4_RELAUNCH"), 0, 0),
+	                      getenv("MKD_RELAUNCH"), 0, 0),
 	  return 1);
 	I((pid = wa(c, app, 1)) <= 0, return 1);
 	snprintf(pb, 32, "%d", (int)pid);
 	W(runtime_loaded(c, nm, pb, pt, 256),
 	  (fflush(stdout), r = CP(pt, ac, av, stdout)));
 	if (r == 3 && (dy = runtime_dylib(c, nm))) {
-		if (!mak4_file_digest(dy, MAK4_MD5, md5)) {
-			snprintf(pt, 256, "org.mak4.%s-%s", nm, md5);
+		if (!mkd_file_digest(dy, MKD_MD5, md5)) {
+			snprintf(pt, 256, "org.makde.%s-%s", nm, md5);
 			fflush(stdout);
 			r = CP(pt, ac, av, stdout);
 		}
@@ -412,7 +412,7 @@ runtime_tidy(const struct rt_ctx *c)
 	long num;
 	int rel, st;
 	mkdir_p(ST);
-	I(mak4_list_entries(ST, &fl, 0) < 0, return);
+	I(mkd_list_entries(ST, &fl, 0) < 0, return);
 	for (i = 0; i < fl.n; i++) {
 		f = fl.v[i];
 		I(!EN(f, ".loaded"), continue);
@@ -423,11 +423,11 @@ runtime_tidy(const struct rt_ctx *c)
 		          "finder-preview ",
 		          nm);
 		st = 0;
-		snprintf(pfx, 128, "org.mak4.%s-", nm);
+		snprintf(pfx, 128, "org.makde.%s-", nm);
 		snprintf(sfx, 64, "/%s", runtime_app(nm));
 		if (!rel) {
 			num = strtol(pb, 0, 10);
-			st = !DIG(pb) || !mak4_starts(pt, pfx) || num <= 0 ||
+			st = !DIG(pb) || !mkd_starts(pt, pfx) || num <= 0 ||
 			     num > INT_MAX ||
 			     !c->proc_path((pid_t)num, pp, PATH_MAX) ||
 			     !proc_info((pid_t)num, &bi) ||
@@ -441,8 +441,8 @@ runtime_tidy(const struct rt_ctx *c)
 	}
 	LP(i, fl.n, f = fl.v[i];
 	   I(EN(f, ".dylib"),
-	     snprintf(nm, 128, "org.mak4.%.*s", (int)(strlen(f) - 6), f);
-	     W(!mak4_vec_has(&kp, nm),
+	     snprintf(nm, 128, "org.makde.%.*s", (int)(strlen(f) - 6), f);
+	     W(!mkd_vec_has(&kp, nm),
 	       (snprintf(p, PATH_MAX, "%s/%s", ST, f), unlink(p)))));
 	vfree(&fl);
 	vfree(&kp);
@@ -452,13 +452,13 @@ ctx_init(struct rt_ctx *c, const char *r, const char *s)
 {
 	c->root = r;
 	ST = s;
-	c->inject_tool = pathf("%s/build/mak4-inject", r);
+	c->inject_tool = pathf("%s/build/mkd-inject", r);
 	c->find_proc = proc_find;
-	c->proc_path = mak4_proc_path;
+	c->proc_path = mkd_proc_path;
 	CP = def_call;
 }
 int
-mak4_rt_load(const char *r, const char *s, int n, char *const *nm,
+mkd_rt_load(const char *r, const char *s, int n, char *const *nm,
              const char *m, const char *dy, pid_t pid)
 {
 	struct rt_ctx c;
@@ -469,7 +469,7 @@ mak4_rt_load(const char *r, const char *s, int n, char *const *nm,
 	return ok;
 }
 int
-mak4_rt_run(const char *r, const char *s, const char *nm, int ld, int ac,
+mkd_rt_run(const char *r, const char *s, const char *nm, int ld, int ac,
             char *const *av)
 {
 	struct rt_ctx c;
@@ -480,7 +480,7 @@ mak4_rt_run(const char *r, const char *s, const char *nm, int ld, int ac,
 	return rc;
 }
 void
-mak4_rt_tidy(const char *r, const char *s)
+mkd_rt_tidy(const char *r, const char *s)
 {
 	struct rt_ctx c;
 	ctx_init(&c, r, s);
@@ -488,7 +488,7 @@ mak4_rt_tidy(const char *r, const char *s)
 	free(c.inject_tool);
 }
 int
-mak4_rt_cli(int ac, char **av)
+mkd_rt_cli(int ac, char **av)
 {
 	static const char cm[] = " tidy load run loaded pid launched app ";
 	const char *r, *s, *cmd, *md, *dy = 0, *e;
@@ -496,11 +496,11 @@ mak4_rt_cli(int ac, char **av)
 	int nr, rc = 2, cnt, sh, pid = 0;
 	struct rt_ctx c;
 	if (ac >= 2 && hw(cm, av[1]) && !(ac >= 4 && hw(cm, av[3]))) {
-		r = GE("MAK4_ROOT", ".");
-		e = getenv("MAK4_STATE_DIR");
+		r = GE("MKD_ROOT", ".");
+		e = getenv("MKD_STATE_DIR");
 		s = e && *e ? e :
-		              (as = pathf("%s/mak4",
-		                          mak4_tmpdir(tb, sizeof(tb))));
+		              (as = pathf("%s/makde",
+		                          mkd_tmpdir(tb, sizeof(tb))));
 		cmd = av[1];
 		rs = av + 2;
 		nr = ac - 2;
@@ -517,7 +517,7 @@ mak4_rt_cli(int ac, char **av)
 		runtime_tidy(&c);
 		rc = 0;
 	} else if (S(cmd, "load") && nr >= 1) {
-		for (md = getenv("MAK4_RELAUNCH"); nr >= 2; rs += 2, nr -= 2)
+		for (md = getenv("MKD_RELAUNCH"); nr >= 2; rs += 2, nr -= 2)
 			if (S(rs[0], "--pid") && DIG(rs[1]))
 				pid = (pid_t)strtol(rs[1], 0, 10);
 			else if (S(rs[0], "--dylib"))

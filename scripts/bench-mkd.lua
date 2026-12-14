@@ -2,7 +2,7 @@
 local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.'
 local proc = dofile(dir .. '/proc.lua')
 
-local mak4_bin = proc.which('mak4') or '/opt/homebrew/bin/mak4'
+local mkd_bin = proc.which('mkd') or '/opt/homebrew/bin/mkd'
 
 local tracked_native = {
 	'WindowServer',
@@ -15,13 +15,13 @@ local tracked_native = {
 	'TextInputMenuAgent',
 }
 
-local tracked_mak4 = {
+local tracked_mkd = {
 	'panel-items',
 	'menubar-bar',
 	'window-buttons',
-	'mak4-dockd',
+	'mkd-dockd',
 	'panel-session',
-	'mak4-root',
+	'mkd-root',
 }
 
 local function parse_mem_mb(s)
@@ -141,7 +141,7 @@ local function fmt_mb(v, known)
 end
 
 local function main()
-	local sudo_file = os.getenv('MAK4_SUDO_FILE')
+	local sudo_file = os.getenv('MKD_SUDO_FILE')
 	if sudo_file and sudo_file ~= '' and proc.exists(sudo_file) then
 		local r = proc.run({ 'sudo', '-S', '-v' }, {
 			stdin = proc.read_file(sudo_file),
@@ -150,35 +150,35 @@ local function main()
 		assert(r.ok, 'sudo -S -v failed: ' .. r.err)
 	end
 	local have_sudo = proc.run({ 'sudo', '-n', 'true' }, { quiet = true }).ok
-	assert(have_sudo, 'cached sudo required for mak4 0 / mak4 1 benchmark; run sudo -v or set MAK4_SUDO_FILE')
+	assert(have_sudo, 'cached sudo required for mkd 0 / mkd 1 benchmark; run sudo -v or set MKD_SUDO_FILE')
 
 	local timings = {}
-	timings[#timings + 1] = { 'mak4 0 (restore native)', time_cmd({ mak4_bin, '0' }) }
+	timings[#timings + 1] = { 'mkd 0 (restore native)', time_cmd({ mkd_bin, '0' }) }
 	proc.sleep_ms(2500)
 	local native_rows, native_tot = collect_snapshot(tracked_native, have_sudo, 3, 3)
 
-	timings[#timings + 1] = { 'mak4 1 (start bottom panel)', time_cmd({ mak4_bin, '1' }) }
+	timings[#timings + 1] = { 'mkd 1 (start bottom panel)', time_cmd({ mkd_bin, '1' }) }
 	proc.sleep_ms(2500)
 
-	local all_mak4 = {}
-	for _, n in ipairs(tracked_native) do all_mak4[#all_mak4 + 1] = n end
-	for _, n in ipairs(tracked_mak4) do all_mak4[#all_mak4 + 1] = n end
-	local combined_rows, _, ps_map = collect_snapshot(all_mak4, have_sudo, 3, 3)
+	local all_mkd = {}
+	for _, n in ipairs(tracked_native) do all_mkd[#all_mkd + 1] = n end
+	for _, n in ipairs(tracked_mkd) do all_mkd[#all_mkd + 1] = n end
+	local combined_rows, _, ps_map = collect_snapshot(all_mkd, have_sudo, 3, 3)
 
-	timings[#timings + 1] = { 'mak4 -p location top', time_cmd({ mak4_bin, '-p', 'location', 'top' }) }
+	timings[#timings + 1] = { 'mkd -p location top', time_cmd({ mkd_bin, '-p', 'location', 'top' }) }
 	proc.sleep_ms(1000)
-	timings[#timings + 1] = { 'mak4 -p location bottom', time_cmd({ mak4_bin, '-p', 'location', 'bottom' }) }
+	timings[#timings + 1] = { 'mkd -p location bottom', time_cmd({ mkd_bin, '-p', 'location', 'bottom' }) }
 	proc.sleep_ms(1500)
 
-	local mak4_nat_rows, mak4_own_rows = {}, {}
-	local mak4_nat_tot = { procs = 0, rss = 0, foot = 0, cpu = 0, idlew = 0 }
-	local mak4_own_tot = { procs = 0, rss = 0, foot = 0, cpu = 0, idlew = 0 }
+	local mkd_nat_rows, mkd_own_rows = {}, {}
+	local mkd_nat_tot = { procs = 0, rss = 0, foot = 0, cpu = 0, idlew = 0 }
+	local mkd_own_tot = { procs = 0, rss = 0, foot = 0, cpu = 0, idlew = 0 }
 	local native_set = {}
 	for _, n in ipairs(tracked_native) do native_set[n] = true end
 
 	for _, r in ipairs(combined_rows) do
-		local dest, dst_tot = native_set[r.name] and mak4_nat_rows or mak4_own_rows,
-			native_set[r.name] and mak4_nat_tot or mak4_own_tot
+		local dest, dst_tot = native_set[r.name] and mkd_nat_rows or mkd_own_rows,
+			native_set[r.name] and mkd_nat_tot or mkd_own_tot
 		dest[#dest + 1] = r
 		dst_tot.procs = dst_tot.procs + r.count
 		dst_tot.rss = dst_tot.rss + r.rss
@@ -198,40 +198,40 @@ local function main()
 
 	print('### 2. Per-Process Overhead (3 s idle sample window after 2.5 s settle)')
 	print('')
-	print('| Process | Group | Native Foot (MB) | Native %CPU | Native IDLEW | mak4 Foot (MB) | mak4 %CPU | mak4 IDLEW | Count |')
+	print('| Process | Group | Native Foot (MB) | Native %CPU | Native IDLEW | mkd Foot (MB) | mkd %CPU | mkd IDLEW | Count |')
 	print('|---|---|---:|---:|---:|---:|---:|---:|---:|')
 	local nat_map = {}
 	for _, r in ipairs(native_rows) do nat_map[r.name] = r end
-	for _, r in ipairs(mak4_nat_rows) do
+	for _, r in ipairs(mkd_nat_rows) do
 		local b = nat_map[r.name]
 		print(string.format('| %s | Native system | %s | %.1f | %d | %s | %.1f | %d | %d |',
 			r.name,
 			fmt_mb(b.has_foot and b.foot or b.rss, true), b.cpu, b.idlew,
 			fmt_mb(r.has_foot and r.foot or r.rss, true), r.cpu, r.idlew, r.count))
 	end
-	for _, r in ipairs(mak4_own_rows) do
-		print(string.format('| %s | mak4 runtime | — | — | — | %s | %.1f | %d | %d |',
+	for _, r in ipairs(mkd_own_rows) do
+		print(string.format('| %s | mkd runtime | — | — | — | %s | %.1f | %d | %d |',
 			r.name, fmt_mb(r.has_foot and r.foot or r.rss, true), r.cpu, r.idlew, r.count))
 	end
 	print('')
 
-	local grand_foot = mak4_nat_tot.foot + mak4_own_tot.foot
-	local grand_rss = mak4_nat_tot.rss + mak4_own_tot.rss
-	local grand_cpu = mak4_nat_tot.cpu + mak4_own_tot.cpu
-	local grand_idlew = mak4_nat_tot.idlew + mak4_own_tot.idlew
+	local grand_foot = mkd_nat_tot.foot + mkd_own_tot.foot
+	local grand_rss = mkd_nat_tot.rss + mkd_own_tot.rss
+	local grand_cpu = mkd_nat_tot.cpu + mkd_own_tot.cpu
+	local grand_idlew = mkd_nat_tot.idlew + mkd_own_tot.idlew
 	print('### 3. Aggregate Resource Summary')
 	print('')
-	print('| Metric | Native (`mak4 0`) | Active (`mak4 1` total) | `mak4`-only | Native under `mak4` | Delta vs Native |')
+	print('| Metric | Native (`mkd 0`) | Active (`mkd 1` total) | `mkd`-only | Native under `mkd` | Delta vs Native |')
 	print('|---|---:|---:|---:|---:|---:|')
 	print(string.format('| Footprint (MB) | %.1f | %.1f | %.1f | %.1f | %+.1f |',
-		native_tot.foot, grand_foot, mak4_own_tot.foot, mak4_nat_tot.foot, grand_foot - native_tot.foot))
+		native_tot.foot, grand_foot, mkd_own_tot.foot, mkd_nat_tot.foot, grand_foot - native_tot.foot))
 	print(string.format('| RSS (MB) | %.1f | %.1f | %.1f | %.1f | %+.1f |',
-		native_tot.rss, grand_rss, mak4_own_tot.rss, mak4_nat_tot.rss, grand_rss - native_tot.rss))
+		native_tot.rss, grand_rss, mkd_own_tot.rss, mkd_nat_tot.rss, grand_rss - native_tot.rss))
 	print(string.format('| Idle CPU (%%) | %.1f | %.1f | %.1f | %.1f | %+.1f |',
-		native_tot.cpu, grand_cpu, mak4_own_tot.cpu, mak4_nat_tot.cpu, grand_cpu - native_tot.cpu))
+		native_tot.cpu, grand_cpu, mkd_own_tot.cpu, mkd_nat_tot.cpu, grand_cpu - native_tot.cpu))
 	print(string.format('| Idle wakeups (3s IDLEW) | %d | %d | %d | %d | %+d |',
-		native_tot.idlew, grand_idlew, mak4_own_tot.idlew, mak4_nat_tot.idlew, grand_idlew - native_tot.idlew))
-	print(string.format('\nmak4-root daemon count: %d', #(ps_map['mak4-root'] or {})))
+		native_tot.idlew, grand_idlew, mkd_own_tot.idlew, mkd_nat_tot.idlew, grand_idlew - native_tot.idlew))
+	print(string.format('\nmkd-root daemon count: %d', #(ps_map['mkd-root'] or {})))
 end
 
 main()

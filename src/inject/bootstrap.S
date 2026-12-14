@@ -1,8 +1,8 @@
 // Position-independent remote code; offsets checked by inject.c static_asserts.
 .text
 .p2align 2
-.globl _mak4_bootstrap, _mak4_worker, _mak4_bootstrap_end
-_mak4_bootstrap:
+.globl _mkd_bootstrap, _mkd_worker, _mkd_bootstrap_end
+_mkd_bootstrap:
     mov x19, x0
     add x0, x19, #40
     mov x1, #0
@@ -17,7 +17,7 @@ _mak4_bootstrap:
     stlr w1, [x2]
 1:  wfe
     b 1b
-_mak4_worker:
+_mkd_worker:
     stp x29, x30, [sp, #-48]!
     mov x29, sp
     stp x19, x20, [sp, #16]
@@ -113,4 +113,4 @@ _mak4_worker:
     b.ne 13b
     strb wzr, [x1]
     b 7b
-_mak4_bootstrap_end:
+_mkd_bootstrap_end:

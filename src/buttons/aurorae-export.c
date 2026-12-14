@@ -37,27 +37,27 @@ main(int argc, char **argv)
 	struct kde_rect t;
 	char *css = 0, *sl, rc[PATH_MAX], p[PATH_MAX], l[PATH_MAX],
 	     d[PATH_MAX], v[128];
-	double bs[2] = { MAK4_BUTTON_LOGICAL_SIZE, MAK4_BUTTON_LOGICAL_SIZE },
+	double bs[2] = { MKD_BUTTON_LOGICAL_SIZE, MKD_BUTTON_LOGICAL_SIZE },
 	       f;
 	size_t i, n;
 	int k, s, ei, st, r, ci, sd, hrc;
 	if (kde_svg_cli(argc, argv, 0, usg, &c))
 		return 2;
 	if ((c.colors && *c.colors) || (c.scheme_colors && *c.scheme_colors) ||
-	    (c.accent && *c.accent) || mak4_env_on("MAK4_COLOR_SCHEME") ||
-	    mak4_env_on("MAK4_ACCENT_COLOR"))
+	    (c.accent && *c.accent) || mkd_env_on("MKD_COLOR_SCHEME") ||
+	    mkd_env_on("MKD_ACCENT_COLOR"))
 		css = kde_stylesheet(c.colors, c.scheme_colors, c.accent, 0,
 		                     0);
 	SN(p, "%s", c.pos[0]);
-	mak4_strip_slashes(p);
+	mkd_strip_slashes(p);
 	SN(rc, "%s/%src", c.pos[0], (sl = strrchr(p, '/')) ? sl + 1 : p);
-	if (!(hrc = mak4_file_exists(rc)) &&
-	    !mak4_list_entries(c.pos[0], &es, 0)) {
+	if (!(hrc = mkd_file_exists(rc)) &&
+	    !mkd_list_entries(c.pos[0], &es, 0)) {
 		for (i = 0; i < es.n && !hrc; i++)
 			hrc = (n = strlen(es.v[i])) >= 2 &&
 			      !strcmp(es.v[i] + n - 2, "rc") &&
 			      (SN(rc, "%s/%s", c.pos[0], es.v[i]),
-			       mak4_file_exists(rc));
+			       mkd_file_exists(rc));
 		vfree(&es);
 	}
 	for (k = 0; hrc && k < 2; k++)
@@ -82,7 +82,7 @@ main(int argc, char **argv)
 		for (s = 0; s < 10; s++) {
 			st = s / 2;
 			r = 1 + (s & 1);
-			sd = MAK4_BUTTON_LOGICAL_SIZE * r;
+			sd = MKD_BUTTON_LOGICAL_SIZE * r;
 			f = fmin(sd / bs[0], sd / bs[1]);
 			t = (struct kde_rect){ (sd - bs[0] * f) / 2,
 			                       (sd - bs[1] * f) / 2, bs[0] * f,
@@ -97,7 +97,7 @@ main(int argc, char **argv)
 			   r);
 			if (!kde_svg_render_png(svg, ch[st][ci], sd, sd, l, 0,
 			                        &t) ||
-			    mak4_copy_file(l, d, 0644) < 0)
+			    mkd_copy_file(l, d, 0644) < 0)
 				die("cannot write %s", l);
 		}
 		kde_svg_close(svg);

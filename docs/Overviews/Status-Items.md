@@ -1,6 +1,6 @@
 Remaining status-item retirement stages and verification gates.
 
-**mak4** hosts system tray icons in the Plasma panel while retiring Apple's
+**mkd** hosts system tray icons in the Plasma panel while retiring Apple's
 native status windows one owner class at a time.
 Retire native production and lifecycle while keeping WindowServer and system
 services running.
@@ -18,7 +18,7 @@ Unfinished work follows implementation order.
    Keep hosted items working until windowless replacement covers restart and
    recovery.
 
-   `mak4_status_publish_pixels_to` publishes through a supplied host capability
+   `mkd_status_publish_pixels_to` publishes through a supplied host capability
    and carries the owner's optional control send right without named
    registration.
    The publisher caches successful frames, suppresses unchanged frames,
@@ -71,7 +71,7 @@ accessibility opens one popup.
    must roll back.
 
    Covered base buttons (including KVO subclasses), inherited subclass
-   constructors and views declaring `mak4WindowlessTrayView` release their
+   constructors and views declaring `mkdWindowlessTrayView` release their
    native model windows.
    Subclasses with declared initializers retain native construction until their
    window reads are replaced.
@@ -117,15 +117,15 @@ accessibility opens one popup.
 ### Validation requirements
 
 Admit new private contracts with exact-build analysis (Ghidra and `ipsw`) and a minimal probe first.
-KDE geometry must come from `$MAK4_RESEARCH/local/plasma-6.8.2`.
+KDE geometry must come from `$MKD_RESEARCH/local/plasma-6.8.2`.
 Never call CG or SLS client display APIs from WindowServer.
 
 Before live changes, run `pgrep -fl 'panel-items panel'` and clear inherited
-`MAK4_PEAK`, `MAK4_MENU_CONFIG`, `MAK4_MENUBAR_RC`, `MAK4_ICONS_RC` and
-`MAK4_NO_RELAUNCH`.
+`MKD_PEAK`, `MKD_MENU_CONFIG`, `MKD_MENUBAR_RC`, `MKD_ICONS_RC` and
+`MKD_NO_RELAUNCH`.
 For each runtime change run focused regressions, `make test`,
-`make install`, installed `mak4 -p 0` and `mak4 -p 1`, and
-`/opt/homebrew/libexec/mak4/build/panel-items status`.
+`make install`, installed `mkd -p 0` and `mkd -p 1`, and
+`/opt/homebrew/libexec/makde/build/panel-items status`.
 See [runtime failure contracts](Runtime-Failures.md).
 
 ## See Also

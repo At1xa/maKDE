@@ -12,21 +12,21 @@
 
 CGRect NSRectFromString(id);
 
-struct mak4_popup_anchor
-mak4_popup_slot(CGRect slot, CGRect screen, double edge, double spacing)
+struct mkd_popup_anchor
+mkd_popup_slot(CGRect slot, CGRect screen, double edge, double spacing)
 {
 	int top = CGRectGetMidY(slot) >= CGRectGetMidY(screen);
 
 	if (!isfinite(edge))
 		edge = top ? CGRectGetMinY(slot) : CGRectGetMaxY(slot);
-	return (struct mak4_popup_anchor){ slot, screen,
+	return (struct mkd_popup_anchor){ slot, screen,
 	                                   edge, popup_spacing_clamp(spacing),
-	                                   top,  MAK4_POPUP_ALIGN_LEFT };
+	                                   top,  MKD_POPUP_ALIGN_LEFT };
 }
 
 int
-mak4_popup_view_anchor(id view, double edge, double spacing,
-                       struct mak4_popup_anchor *out)
+mkd_popup_view_anchor(id view, double edge, double spacing,
+                       struct mkd_popup_anchor *out)
 {
 	id win = MID(view, "window"), screen;
 	CGRect slot;
@@ -34,19 +34,19 @@ mak4_popup_view_anchor(id view, double edge, double spacing,
 	if (!win || !out)
 		return 0;
 	slot = MSG2(CGRect, view, "convertRect:toView:", CGRect,
-	            mak4_bounds(view), id, nil);
+	            mkd_bounds(view), id, nil);
 	slot = MSG1(CGRect, win, "convertRectToScreen:", CGRect, slot);
 	if (CGRectIsEmpty(slot))
 		return 0;
-	if (!(screen = mak4_screen_for_rect(slot)) &&
+	if (!(screen = mkd_screen_for_rect(slot)) &&
 	    !(screen = MID(win, "screen")))
 		return 0;
-	*out = mak4_popup_slot(slot, mak4_frame(screen), edge, spacing);
+	*out = mkd_popup_slot(slot, mkd_frame(screen), edge, spacing);
 	return 1;
 }
 
 CGPoint
-mak4_popup_place(const struct mak4_popup_anchor *a, CGSize sz,
+mkd_popup_place(const struct mkd_popup_anchor *a, CGSize sz,
                  struct PopupMargin m)
 {
 	double w, x, y, ed, sp, mn_x, mx_x, mn_y, mx_y;
@@ -58,7 +58,7 @@ mak4_popup_place(const struct mak4_popup_anchor *a, CGSize sz,
 	                         (a->top ? CGRectGetMinY(a->slot) :
 	                                   CGRectGetMaxY(a->slot));
 	w = fmax(0.0, sz.width - m.left - m.right);
-	x = a->align == MAK4_POPUP_ALIGN_CENTER ?
+	x = a->align == MKD_POPUP_ALIGN_CENTER ?
 	            round(CGRectGetMidX(a->slot) - w / 2.0) :
 	            round(CGRectGetMinX(a->slot));
 	y = popup_edge_top(ed, a->top, sz.height, a->top ? m.top : m.bottom,
@@ -78,36 +78,36 @@ CGPoint
 popup_place(CGRect sl, double edge, CGRect scr, CGSize sz,
             struct PopupMargin m, double sp)
 {
-	struct mak4_popup_anchor a = mak4_popup_slot(sl, scr, edge, sp);
+	struct mkd_popup_anchor a = mkd_popup_slot(sl, scr, edge, sp);
 
 	/* Passive system banners remain centered on their source. */
-	a.align = MAK4_POPUP_ALIGN_CENTER;
-	return mak4_popup_place(&a, sz, m);
+	a.align = MKD_POPUP_ALIGN_CENTER;
+	return mkd_popup_place(&a, sz, m);
 }
 
 void
-mak4_popup_layout_decode(id d, struct mak4_popup_layout *out)
+mkd_popup_layout_decode(id d, struct mkd_popup_layout *out)
 {
 	id r, p, sp;
 
-	*out = (struct mak4_popup_layout){ CGRectNull, NAN, 0.0, 0 };
+	*out = (struct mkd_popup_layout){ CGRectNull, NAN, 0.0, 0 };
 	if (!d)
 		return;
-	r = mak4_get(d, "frame");
-	p = mak4_get(d, "popup");
-	sp = mak4_get(d, "popupSpacing");
-	if (mak4_kind(r, "NSString")) {
+	r = mkd_get(d, "frame");
+	p = mkd_get(d, "popup");
+	sp = mkd_get(d, "popupSpacing");
+	if (mkd_kind(r, "NSString")) {
 		out->frame = NSRectFromString(r);
 		out->has_frame = 1;
 	}
-	if (mak4_kind(p, "NSNumber"))
-		out->edge = mak4_double(p);
-	if (mak4_kind(sp, "NSNumber"))
-		out->spacing = popup_spacing_clamp(mak4_double(sp));
+	if (mkd_kind(p, "NSNumber"))
+		out->edge = mkd_double(p);
+	if (mkd_kind(sp, "NSNumber"))
+		out->spacing = popup_spacing_clamp(mkd_double(sp));
 }
 
 struct PopupMargin
-mak4_popup_content(id win, int *rdy)
+mkd_popup_content(id win, int *rdy)
 {
 	id rt, ss, v;
 	CGRect b, c = CGRectZero, f;
@@ -123,14 +123,14 @@ mak4_popup_content(id win, int *rdy)
 	rt = MID(win, "contentView");
 	MV(rt, "layoutSubtreeIfNeeded");
 	ss = MID(rt, "subviews");
-	n = mak4_count(ss);
-	b = mak4_bounds(rt);
+	n = mkd_count(ss);
+	b = mkd_bounds(rt);
 	*rdy = 1;
 	for (i = 0; i < n; i++) {
-		v = mak4_at(ss, i);
-		f = mak4_frame(v);
+		v = mkd_at(ss, i);
+		f = mkd_frame(v);
 		if (MB(v, "isHidden") || MD(v, "alphaValue") <= 0 ||
-		    mak4_empty_rect(f) || CGRectEqualToRect(f, b))
+		    mkd_empty_rect(f) || CGRectEqualToRect(f, b))
 			continue;
 		if (!CGRectContainsRect(b, f)) {
 			*rdy = 0;
@@ -139,7 +139,7 @@ mak4_popup_content(id win, int *rdy)
 			best = a;
 		}
 	}
-	if (mak4_empty_rect(c)) {
+	if (mkd_empty_rect(c)) {
 		c = b;
 		*rdy = 0;
 	}

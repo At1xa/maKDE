@@ -9,7 +9,7 @@ Decode native process-label messages.
 #include <stdint.h>
 #include "protocol.h"
 
-const char *mak4_dock_label_decode(const struct mak4_label_request *request,
+const char *mkd_dock_label_decode(const struct mkd_label_request *request,
     CFStringRef *text);
 ```
 

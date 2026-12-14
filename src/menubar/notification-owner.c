@@ -171,7 +171,7 @@ slice_flags(int fd, off_t base, size_t sz, const unsigned char *pre,
 		             read_buf(fd, base + (off_t)toff, tsz, NULL, 0,
 		                      &tdyn);
 		if (tb)
-			pad = mak4_notification_padding((const void *)tb,
+			pad = mkd_notification_padding((const void *)tb,
 			                                tsz / 4);
 		free(tdyn);
 	}
@@ -256,12 +256,12 @@ out:
 	return res;
 }
 int
-mak4_notification_owner_image(const char *p)
+mkd_notification_owner_image(const char *p)
 {
 	return (image_flags(p) & 1) != 0;
 }
 int
-mak4_status_client_image(const char *p)
+mkd_status_client_image(const char *p)
 {
 	return (image_flags(p) & 2) != 0;
 }
@@ -293,17 +293,17 @@ collect(CFMutableSetRef owners, int mask)
 	free(pids);
 }
 void
-mak4_notification_owners(CFMutableSetRef o)
+mkd_notification_owners(CFMutableSetRef o)
 {
 	collect(o, 1);
 }
 void
-mak4_status_client_owners(CFMutableSetRef o)
+mkd_status_client_owners(CFMutableSetRef o)
 {
 	collect(o, 2);
 }
 void
-mak4_status_image_owners(CFMutableSetRef o)
+mkd_status_image_owners(CFMutableSetRef o)
 {
 	collect(o, 3);
 }

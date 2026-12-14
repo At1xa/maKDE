@@ -1,6 +1,6 @@
 package.path = 'tests/?.lua;' .. package.path
 local proc = require('proc')
-local record = (os.getenv('TMPDIR') or '/tmp/') .. 'mak4/panel/menus.pid'
+local record = (os.getenv('TMPDIR') or '/tmp/') .. 'mkd/panel/menus.pid'
 local file = assert(io.open(record), 'Installed Global Menu watcher is not running')
 local watcher = assert(tonumber(file:read('*l'):match('^(%d+) ')))
 file:close()

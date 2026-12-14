@@ -22,11 +22,11 @@
 #define HACT(h)         \
         ((h)->method && \
          method_getImplementation((h)->method) == (h)->replacement)
-#define R(c, ...) mak4_port_reply(out, (c), __VA_ARGS__)
+#define R(c, ...) mkd_port_reply(out, (c), __VA_ARGS__)
 struct prov {
 	const char *n;
 	Class c;
-	struct mak4_hook h[5];
+	struct mkd_hook h[5];
 };
 struct btn_st {
 	int kind;
@@ -47,14 +47,14 @@ static struct prov pv[2] = {
 	{ "NSThemeWidgetAquaduckVisualProvider", 0, { { 0 } } },
 	{ "NSThemeWidgetAppearanceBasedVisualProvider", 0, { { 0 } } },
 };
-static struct mak4_hook uh;
+static struct mkd_hook uh;
 static Class trk;
 static id trk_own;
 static const char kst;
 static struct btn_st *
 get_btn_st(id v, id w, int create)
 {
-	struct btn_st *bs = mak4_assoc_pod(v, &kst, sizeof(*bs), create && w);
+	struct btn_st *bs = mkd_assoc_pod(v, &kst, sizeof(*bs), create && w);
 	long j;
 
 	if (!bs || bs->inited)
@@ -91,7 +91,7 @@ load_img(unsigned k, unsigned s, int d, int r)
 		return 0;
 	snprintf(p, sizeof(p), "%s/%s_%s%s@%dx.png", assets, k_n[k], s_n[s],
 	         d ? "_dark" : "", r ? 2 : 1);
-	return imgs[ix] = mak4_image_load(p);
+	return imgs[ix] = mkd_image_load(p);
 }
 static void
 redraw(id b)
@@ -113,7 +113,7 @@ hover_ev(id s, SEL c, id ev)
 	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
 		return;
 	u = MID(MID(ev, "trackingArea"), "userInfo");
-	b = MID(mak4_get(u, "button"), "nonretainedObjectValue");
+	b = MID(mkd_get(u, "button"), "nonretainedObjectValue");
 	if (!b || !(bs = get_btn_st(b, nil, 0)))
 		return;
 	bs->hover = (unsigned char)sel_isEqual(
@@ -191,13 +191,13 @@ render_btn(id cl, id v, id vp)
 		if (!(l = MID(v, "layer")))
 			return 1;
 	}
-	b = mak4_bounds(v);
+	b = mkd_bounds(v);
 	ix = IDX(ik, st, dk, sc > 1.0);
 	if (bs->has_draw && bs->drawn == ix && MID(l, "contents") == (id)g) {
 		if (bs->last_size.width == b.size.width &&
 		    bs->last_size.height == b.size.height && bs->last_sc == sc)
 			return 1;
-		cs = mak4_button_contents_scale((double)CGImageGetWidth(g),
+		cs = mkd_button_contents_scale((double)CGImageGetWidth(g),
 		                                b.size.width, b.size.height,
 		                                sc);
 		if (fabs(MD(l, "contentsScale") - cs) < 1e-6) {
@@ -206,7 +206,7 @@ render_btn(id cl, id v, id vp)
 			return 1;
 		}
 	} else {
-		cs = mak4_button_contents_scale((double)CGImageGetWidth(g),
+		cs = mkd_button_contents_scale((double)CGImageGetWidth(g),
 		                                b.size.width, b.size.height,
 		                                sc);
 	}
@@ -254,7 +254,7 @@ static const IMP vp_imps[2][5] = {
 static void
 btn_upd(id s, SEL c, CGRect f, id v)
 {
-	id vp = use_vp && mak4_responds(s, "_visualProvider") ?
+	id vp = use_vp && mkd_responds(s, "_visualProvider") ?
 	                MID(s, "_visualProvider") :
 	                nil;
 
@@ -271,18 +271,18 @@ redraw_all(void)
 	double sc;
 
 	ws = MID(MC("NSApplication", "sharedApplication"), "windows");
-	n = mak4_count(ws);
+	n = mkd_count(ws);
 	for (i = 0; i < n; i++)
-		for (w = mak4_at(ws, i), j = 0; j < 3; j++) {
+		for (w = mkd_at(ws, i), j = 0; j < 3; j++) {
 			if (!(b = MSG1(id, w, "standardWindowButton:", long,
 			               j)))
 				continue;
 			if (!on) {
 				if (trk_own) {
 					tas = MID(b, "trackingAreas");
-					tn = mak4_count(tas);
+					tn = mkd_count(tas);
 					for (ti = tn; ti-- > 0;) {
-						ta = mak4_at(tas, ti);
+						ta = mkd_at(tas, ti);
 						if (MID(ta, "owner") ==
 						    trk_own)
 							MV1(b,
@@ -291,7 +291,7 @@ redraw_all(void)
 							    id, ta);
 					}
 				}
-				mak4_setassoc(b, &kst, nil);
+				mkd_setassoc(b, &kst, nil);
 				if ((l = MID(b, "layer"))) {
 					sc = MD(w, "backingScaleFactor");
 					MV1(l, "setContents:", id, nil);
@@ -325,19 +325,19 @@ hooks_state(int all)
 static int
 hooks_unhook(void)
 {
-	return mak4_hook_remove(&uh) & mak4_hook_table_remove(pv[0].h, 5) &
-	       mak4_hook_table_remove(pv[1].h, 5);
+	return mkd_hook_remove(&uh) & mkd_hook_table_remove(pv[0].h, 5) &
+	       mkd_hook_table_remove(pv[1].h, 5);
 }
 static int
 release_prior(void)
 {
-	struct mak4_buttons_vp_contract vp;
+	struct mkd_buttons_vp_contract vp;
 	Method rm[3];
 	int i, j;
 
-	rm[0] = mak4_buttons_update_method();
+	rm[0] = mkd_buttons_update_method();
 	for (i = 0; i < 2; i++)
-		rm[i + 1] = mak4_buttons_vp_named_contract(pv[i].n, &vp) ?
+		rm[i + 1] = mkd_buttons_vp_named_contract(pv[i].n, &vp) ?
 		                    vp.layout :
 		                    0;
 	for (j = 0; j < 3; j++)
@@ -358,7 +358,7 @@ release_prior(void)
 			                 RTLD_NOW | RTLD_NOLOAD)))
 				return 0;
 			fn = (const char *(*)(const char *, const char *))
-				dlsym(o, "mak4_buttons_call");
+				dlsym(o, "mkd_buttons_call");
 			if (fn)
 				fn("release", "");
 			dlclose(o);
@@ -370,20 +370,20 @@ release_prior(void)
 static int
 btn_install(void)
 {
-	static const struct mak4_method_desc trk_ms[] = {
+	static const struct mkd_method_desc trk_ms[] = {
 		{ "mouseEntered:", (IMP)hover_ev, "v@:@" },
 		{ "mouseExited:", (IMP)hover_ev, "v@:@" },
 	};
 	char nm[64];
-	struct mak4_buttons_vp_contract vp;
-	Method um = mak4_buttons_update_method(), vm[2][5];
+	struct mkd_buttons_vp_contract vp;
+	Method um = mkd_buttons_update_method(), vm[2][5];
 	int i, j;
 
 	use_vp = 0;
 	memset(vm, 0, sizeof(vm));
 	for (i = 0; i < 2; i++) {
 		pv[i].c = 0;
-		if (mak4_buttons_vp_named_contract(pv[i].n, &vp)) {
+		if (mkd_buttons_vp_named_contract(pv[i].n, &vp)) {
 			pv[i].c = objc_getClass(pv[i].n);
 			memcpy(vm[i], &vp, sizeof(vm[i]));
 			use_vp = 1;
@@ -391,9 +391,9 @@ btn_install(void)
 	}
 	if (!use_vp && !um)
 		return 0;
-	snprintf(nm, sizeof(nm), "MAK4ButtonTracker_%lx",
+	snprintf(nm, sizeof(nm), "MKDButtonTracker_%lx",
 	         (unsigned long)(uintptr_t)&btn_install);
-	if (!trk && !(trk = mak4_define_class("NSObject", nm, 0, trk_ms,
+	if (!trk && !(trk = mkd_define_class("NSObject", nm, 0, trk_ms,
 	                                      LEN(trk_ms), NULL)))
 		return 0;
 	class_replaceMethod(trk, sel_registerName("mouseEntered:"),
@@ -404,10 +404,10 @@ btn_install(void)
 		return 0;
 	for (i = 0; i < 2; i++)
 		for (j = 0; pv[i].c && j < 5; j++)
-			mak4_hook_install(&pv[i].h[j], vm[i][j],
+			mkd_hook_install(&pv[i].h[j], vm[i][j],
 			                  vp_imps[i][j]);
 	if (um)
-		mak4_hook_install(&uh, um, (IMP)btn_upd);
+		mkd_hook_install(&uh, um, (IMP)btn_upd);
 	return 1;
 }
 static int
@@ -442,13 +442,13 @@ runtime_release(void)
 	}
 	redraw_all();
 	clr_imgs();
-	mak4_rel(trk_own);
+	mkd_rel(trk_own);
 	trk_own = nil;
 	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
-		mak4_port_unload(0, ready_to_unload);
+		mkd_port_unload(0, ready_to_unload);
 }
 static int
-runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
+runtime_handle(int ac, const char *const *av, struct mkd_port_buf *out)
 {
 	if (ac < 1)
 		return R(1, "ERROR: usage: set ASSETDIR | restore | verify\n");
@@ -483,4 +483,4 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 		                 assets ? assets : "");
 	return R(1, "ERROR: Unknown command: %s\n", av[0]);
 }
-MAK4_PORT_EXPORT_CALL(mak4_buttons_call, "PASS: released window buttons.\n")
+MKD_PORT_EXPORT_CALL(mkd_buttons_call, "PASS: released window buttons.\n")

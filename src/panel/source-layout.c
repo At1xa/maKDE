@@ -23,7 +23,7 @@ extern id NSStringFromSize(CGSize);
 static inline int
 is_geometry_value(id value)
 {
-	return mak4_kind(value, "NSValue") && !mak4_kind(value, "NSNumber");
+	return mkd_kind(value, "NSValue") && !mkd_kind(value, "NSNumber");
 }
 
 struct runtime_class {
@@ -47,10 +47,10 @@ static struct runtime_class source_layouts_type, composition_cache_type;
 static Class
 define_class(struct runtime_class *rc, const char *super_name,
              const char *name, size_t size,
-             const struct mak4_method_desc *methods, size_t count)
+             const struct mkd_method_desc *methods, size_t count)
 {
 	if (!rc->type)
-		rc->type = mak4_define_class(super_name, name, size, methods,
+		rc->type = mkd_define_class(super_name, name, size, methods,
 		                             count, &rc->offset);
 	return rc->type;
 }
@@ -58,13 +58,13 @@ define_class(struct runtime_class *rc, const char *super_name,
 static inline struct source_layouts *
 source_layouts_data(id layouts)
 {
-	return mak4_class_data(layouts, source_layouts_type.offset);
+	return mkd_class_data(layouts, source_layouts_type.offset);
 }
 
 static inline struct composition_cache *
 composition_cache_data(id cache)
 {
-	return mak4_class_data(cache, composition_cache_type.offset);
+	return mkd_class_data(cache, composition_cache_type.offset);
 }
 
 /* The keys of retired missing from current, a set or a dictionary. */
@@ -99,13 +99,13 @@ retired_keys(CFDictionaryRef retired, CFTypeRef current, int set)
 }
 
 CFArrayRef
-mak4_retired_set_keys(CFDictionaryRef retired, CFSetRef current)
+mkd_retired_set_keys(CFDictionaryRef retired, CFSetRef current)
 {
 	return retired_keys(retired, current, 1);
 }
 
 CFDictionaryRef
-mak4_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
+mkd_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
                       CFTypeRef spacing, CFTypeRef popup, CFTypeRef cell,
                       int visible, int drawn)
 {
@@ -142,7 +142,7 @@ mak4_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
 }
 
 int
-mak4_layout_has_window(CFArrayRef placements, CFTypeRef window)
+mkd_layout_has_window(CFArrayRef placements, CFTypeRef window)
 {
 	CFIndex i, n = CFArrayGetCount(placements);
 	CFTypeRef w;
@@ -170,7 +170,7 @@ source_layouts_clear(id self, SEL cmd)
 static void
 source_layouts_dealloc(id self, SEL cmd)
 {
-	mak4_assign(&source_layouts_data(self)->sent, 0);
+	mkd_assign(&source_layouts_data(self)->sent, 0);
 	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 
@@ -183,7 +183,7 @@ source_layouts_forget_port(id self, SEL cmd, id port)
 	if (!port)
 		return;
 	if (s->sent)
-		mak4_del(s->sent, port);
+		mkd_del(s->sent, port);
 	s->generation++;
 }
 
@@ -192,21 +192,21 @@ static id
 source_layout_wire(id frames)
 {
 	id wire = MC("NSMutableArray", "new"), frame, encoded, v;
-	unsigned long j, n = mak4_count(frames);
+	unsigned long j, n = mkd_count(frames);
 
 	for (j = 0; j < n; j++) {
-		frame = mak4_at(frames, j);
+		frame = mkd_at(frames, j);
 		encoded = MID(frame, "mutableCopy");
-		v = mak4_get(frame, "frame");
+		v = mkd_get(frame, "frame");
 		if (is_geometry_value(v))
-			mak4_put(encoded, "frame",
+			mkd_put(encoded, "frame",
 			         NSStringFromRect(MRECT(v, "rectValue")));
-		v = mak4_get(frame, "cell");
+		v = mkd_get(frame, "cell");
 		if (is_geometry_value(v))
-			mak4_put(
+			mkd_put(
 				encoded, "cell",
 				NSStringFromSize(MSG(CGSize, v, "sizeValue")));
-		mak4_add(wire, encoded);
+		mkd_add(wire, encoded);
 		CFRelease(encoded);
 	}
 	return wire;
@@ -238,11 +238,11 @@ source_layouts_publish(id self, SEL cmd, id layouts, BOOL (^send)(id, id))
 	}
 	generation = ++s->generation;
 	keys = layouts ? MID(layouts, "allKeys") : 0;
-	n = mak4_count(keys);
+	n = mkd_count(keys);
 	for (i = 0; i < n && generation == s->generation; i++) {
-		port = mak4_at(keys, i);
+		port = mkd_at(keys, i);
 		frames = MSG1(id, layouts, "objectForKey:", id, port);
-		if (mak4_eq(MSG1(id, s->sent, "objectForKey:", id, port),
+		if (mkd_eq(MSG1(id, s->sent, "objectForKey:", id, port),
 		            frames))
 			continue;
 		copy = MSG2(id, MID(CLS("NSArray"), "alloc"),
@@ -250,16 +250,16 @@ source_layouts_publish(id self, SEL cmd, id layouts, BOOL (^send)(id, id))
 		wire = source_layout_wire(frames);
 		if (send && send(port, wire) && generation == s->generation &&
 		    copy)
-			mak4_set(s->sent, port, copy);
+			mkd_set(s->sent, port, copy);
 		CFRelease(wire);
-		mak4_rel(copy);
+		mkd_rel(copy);
 	}
 }
 
 Class
-mak4_source_layouts_class(void)
+mkd_source_layouts_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "dealloc", (IMP)source_layouts_dealloc, "v@:" },
 		{ "clear", (IMP)source_layouts_clear, "v@:" },
 		{ "forgetPort:", (IMP)source_layouts_forget_port, "v@:@" },
@@ -267,7 +267,7 @@ mak4_source_layouts_class(void)
 	};
 
 	return define_class(&source_layouts_type, "NSObject",
-	                    "MAK4SourceLayouts", sizeof(struct source_layouts),
+	                    "MKDSourceLayouts", sizeof(struct source_layouts),
 	                    methods, sizeof(methods) / sizeof(*methods));
 }
 
@@ -276,57 +276,57 @@ composition_cache_dealloc(id self, SEL cmd)
 {
 	struct composition_cache *s = composition_cache_data(self);
 
-	mak4_assign(&s->children, 0);
-	mak4_assign(&s->tray, 0);
-	mak4_assign(&s->color, 0);
+	mkd_assign(&s->children, 0);
+	mkd_assign(&s->tray, 0);
+	mkd_assign(&s->color, 0);
 	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 
 static struct composition_cache *
 composition_cache_get(id panel, int create)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "dealloc", (IMP)composition_cache_dealloc, NULL }
 	};
-	SEL key = sel_registerName("mak4CompositionCache");
+	SEL key = sel_registerName("mkdCompositionCache");
 	id box;
 	Class type;
 
 	if (!panel)
 		return 0;
-	if (!(box = mak4_assoc(panel, key)) && create) {
+	if (!(box = mkd_assoc(panel, key)) && create) {
 		type = define_class(&composition_cache_type, "NSObject",
-		                    "MAK4CompositionCache_",
+		                    "MKDCompositionCache_",
 		                    sizeof(struct composition_cache), methods,
 		                    1);
 		if (!type || !(box = MID(MID((id)type, "alloc"), "init")))
 			return 0;
 		composition_cache_data(box)->edge = NAN;
-		mak4_setassoc(panel, key, box);
+		mkd_setassoc(panel, key, box);
 		CFRelease(box);
 	}
 	return composition_cache_data(box);
 }
 
 int
-mak4_panel_tray_changed(id panel, id tray, CGRect area, id color)
+mkd_panel_tray_changed(id panel, id tray, CGRect area, id color)
 {
 	struct composition_cache *s = composition_cache_get(panel, 1);
 
 	if (!s)
 		return 1;
-	if (s->tray && (s->tray == tray || mak4_eq(s->tray, tray)) &&
+	if (s->tray && (s->tray == tray || mkd_eq(s->tray, tray)) &&
 	    CGRectEqualToRect(s->area, area) &&
-	    (s->color == color || mak4_eq(s->color, color)))
+	    (s->color == color || mkd_eq(s->color, color)))
 		return 0;
-	mak4_assign(&s->tray, tray);
+	mkd_assign(&s->tray, tray);
 	s->area = area;
-	mak4_assign(&s->color, color);
+	mkd_assign(&s->color, color);
 	return 1;
 }
 
 id
-mak4_panel_child(id panel, id key, id (^create)(void))
+mkd_panel_child(id panel, id key, id (^create)(void))
 {
 	struct composition_cache *s = composition_cache_get(panel, 0);
 	id child = s && s->children ?
@@ -334,23 +334,23 @@ mak4_panel_child(id panel, id key, id (^create)(void))
 	                   0;
 
 	if (child && MID(child, "superview") == panel &&
-	    mak4_eq(MID(child, "identifier"), key))
+	    mkd_eq(MID(child, "identifier"), key))
 		return child;
 	if (s && s->children)
-		mak4_del(s->children, key);
+		mkd_del(s->children, key);
 	if (create && (child = create()) &&
 	    (s = composition_cache_get(panel, 1))) {
 		if (!s->children)
 			s->children = MC("NSMutableDictionary", "new");
 		MV1(child, "setIdentifier:", id, key);
 		MV1(panel, "addSubview:", id, child);
-		mak4_set(s->children, key, child);
+		mkd_set(s->children, key, child);
 	}
 	return child;
 }
 
 void
-mak4_panel_remove_children(id panel, id want)
+mkd_panel_remove_children(id panel, id want)
 {
 	struct composition_cache *s = composition_cache_get(panel, 0);
 	CFArrayRef retired;
@@ -365,21 +365,21 @@ mak4_panel_remove_children(id panel, id want)
 	n = CFArrayGetCount(retired);
 	for (i = 0; i < n; i++) {
 		key = (id)CFArrayGetValueAtIndex(retired, i);
-		if (mak4_has(want, key) ||
+		if (mkd_has(want, key) ||
 		    !(child = MSG1(id, s->children, "objectForKey:", id, key)))
 			continue;
 		CFRetain(child);
 		if (MID(child, "superview") == panel)
 			MV(child, "removeFromSuperview");
 		if (MSG1(id, s->children, "objectForKey:", id, key) == child)
-			mak4_del(s->children, key);
+			mkd_del(s->children, key);
 		CFRelease(child);
 	}
 	CFRelease(retired);
 }
 
 void
-mak4_panel_popup_set(id window, CGFloat edge, CGFloat spacing)
+mkd_panel_popup_set(id window, CGFloat edge, CGFloat spacing)
 {
 	struct composition_cache *s = composition_cache_get(window, 1);
 
@@ -390,7 +390,7 @@ mak4_panel_popup_set(id window, CGFloat edge, CGFloat spacing)
 }
 
 CGFloat
-mak4_panel_popup_edge(id window)
+mkd_panel_popup_edge(id window)
 {
 	struct composition_cache *s = composition_cache_get(window, 0);
 
@@ -398,7 +398,7 @@ mak4_panel_popup_edge(id window)
 }
 
 CGFloat
-mak4_panel_popup_spacing(id window)
+mkd_panel_popup_spacing(id window)
 {
 	struct composition_cache *s = composition_cache_get(window, 0);
 

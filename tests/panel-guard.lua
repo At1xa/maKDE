@@ -1,6 +1,6 @@
 -- The panel supervisor (session.c) never leaves the desktop without both the
 -- panel and the native menu bar and Dock: a host that dies unasked has
--- "mak4 -p 0" run; a stopped host restores nothing there.
+-- "mkd -p 0" run; a stopped host restores nothing there.
 local proc = dofile((debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.') .. '/../scripts/proc.lua')
 local root = assert(os.getenv('PWD'))
 local helper = root .. '/build/panel-session'
@@ -27,7 +27,7 @@ end
 local function supervise(dir, restore)
 	local child = proc.spawn({helper, '--guard', '/bin/sleep', '30'}, {
 		cwd = dir,
-		env = {MAK4_PANEL_STARTUP = '0', MAK4_PANEL_RESTORE = restore},
+		env = {MKD_PANEL_STARTUP = '0', MKD_PANEL_RESTORE = restore},
 		quiet = true,
 	})
 	local host
@@ -43,7 +43,7 @@ local function alive(pid)
 	return proc.kill(pid, 0)
 end
 
-local dir = proc.mkdtemp('/tmp/mak4-guard')
+local dir = proc.mkdtemp('/tmp/mkd-guard')
 local ok, err = pcall(function()
 	local restore = write_restore_script(dir)
 	-- Killed unasked: the native menu bar and Dock come back.

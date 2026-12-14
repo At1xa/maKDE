@@ -16,7 +16,7 @@ mock_path_fn(pid_t pid, char *buf, size_t cap)
 		         "SkyLight.framework/WindowServer");
 	else if (pid == 103)
 		snprintf(buf, cap,
-		         "/opt/homebrew/libexec/mak4/build/panel-items");
+		         "/opt/homebrew/libexec/makde/build/panel-items");
 	else if (pid == 104)
 		snprintf(buf, cap,
 		         "/Applications/Foo.app/Contents/PlugIns/Ext.appex/"
@@ -69,11 +69,11 @@ run_api_call(void *arg)
 	char *argv[1] = { c->cmd };
 
 	if (!strcmp(c->verb, "apply"))
-		return mak4_status_owners_apply(c->tool, c->cached, c->rec,
+		return mkd_status_owners_apply(c->tool, c->cached, c->rec,
 		                                c->log, 1, argv);
 	if (!strcmp(c->verb, "restore"))
-		return mak4_status_owners_restore(c->rec, c->log, 1, argv);
-	return mak4_status_owners_status(c->rec, c->log, 1, argv);
+		return mkd_status_owners_restore(c->rec, c->log, 1, argv);
+	return mkd_status_owners_status(c->rec, c->log, 1, argv);
 }
 
 static void
@@ -102,7 +102,7 @@ test_parse_and_exclude(const char *tmp)
 	owners_path_fn = mock_path_fn;
 
 	test_write_text(owners_file, "105\n104\n103\n102\n101\n106\n101\n");
-	CHECK(mak4_status_owners_apply("/nonexistent/tool", owners_file, rec,
+	CHECK(mkd_status_owners_apply("/nonexistent/tool", owners_file, rec,
 	                               log, 1, av) == 0);
 	body = test_read_alloc(log, NULL);
 	CHECK(!strcmp(body, "on --pids 101 105\n"));
@@ -112,13 +112,13 @@ test_parse_and_exclude(const char *tmp)
 	free(body);
 	unlink(rec), unlink(log);
 
-	CHECK(setenv("MAK4_STATUS_OWNERS_FILE", owners_file, 1) == 0);
-	CHECK(mak4_status_owners_apply("/nonexistent/tool", NULL, rec, log, 1,
+	CHECK(setenv("MKD_STATUS_OWNERS_FILE", owners_file, 1) == 0);
+	CHECK(mkd_status_owners_apply("/nonexistent/tool", NULL, rec, log, 1,
 	                               av) == 0);
 	body = test_read_alloc(log, NULL);
 	CHECK(!strcmp(body, "on --pids 101 105\n"));
 	free(body);
-	unsetenv("MAK4_STATUS_OWNERS_FILE");
+	unsetenv("MKD_STATUS_OWNERS_FILE");
 	unlink(rec), unlink(log);
 
 	tool = pathf("%s/mock-top-windows", tmp);
@@ -126,11 +126,11 @@ test_parse_and_exclude(const char *tmp)
 	                "#!/usr/bin/env luajit\n"
 	                "if arg[1] ~= '--status-owners' then os.exit(2) end\n"
 	                "io.write('105\\n102\\n101\\n103\\n104\\n')\n");
-	CHECK(mak4_status_owners_apply(tool, NULL, rec, log, 1, av) == 0);
+	CHECK(mkd_status_owners_apply(tool, NULL, rec, log, 1, av) == 0);
 	body = test_read_alloc(log, NULL);
 	CHECK(!strcmp(body, "on --pids 101 105\n"));
 	free(body);
-	owners_path_fn = mak4_proc_path;
+	owners_path_fn = mkd_proc_path;
 	free(owners_file), free(tool), free(rec), free(log), free(echo_cmd);
 }
 
@@ -171,7 +171,7 @@ test_api(const char *tmp)
 	{
 		char *empty_tool = pathf("%s/empty-tool", tmp);
 		test_write_exec(empty_tool, "#!/usr/bin/env luajit\n");
-		CHECK(mak4_write_text(log, "") == 0);
+		CHECK(mkd_write_text(log, "") == 0);
 		c.tool = empty_tool;
 		CHECK(capture_fn(run_api_call, &c, &out, &err) == 0 && !*out &&
 		      !*err);
@@ -217,7 +217,7 @@ main(void)
 {
 	char tmp[PATH_MAX];
 
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-owners-test");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-owners-test");
 	test_parse_and_exclude(tmp);
 	test_api(tmp);
 	test_rmtree(tmp);

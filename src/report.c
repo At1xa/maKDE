@@ -1,4 +1,4 @@
-/* Boot-log row formatter and process/RSS reporter for mak4 1, 0 and -s. */
+/* Boot-log row formatter and process/RSS reporter for mkd 1, 0 and -s. */
 #define _DARWIN_C_SOURCE
 #include <sys/sysctl.h>
 #include <errno.h>
@@ -42,7 +42,7 @@ psrss(pid_t p)
 	ULL k = 0;
 	int bad;
 	F(b, "%d", (int)p);
-	bad = mak4_capture(av, 0, 1, &o) || !o || sscanf(o, "%llu", &k) != 1;
+	bad = mkd_capture(av, 0, 1, &o) || !o || sscanf(o, "%llu", &k) != 1;
 	return free(o), bad || k > UINT64_MAX / 1024 ? 0 : (uint64_t)k << 10;
 }
 static uint64_t
@@ -102,7 +102,7 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 			}
 		else if (S(a, "app") && i + 1 < ns) {
 			t = sp[++i];
-			add_proc(e, mak4_process_named(t), t, 0);
+			add_proc(e, mkd_process_named(t), t, 0);
 		} else if (S(a, "pidlist") && i + 1 < ns) {
 			for (t = p = read_text(sp[++i]); p && *p; p = q) {
 				id = (pid_t)strtol(p, &q, 10);
@@ -134,7 +134,7 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 			  bp = ch[0]);
 			W(ok, add_proc(e, bp, sp[i], 1));
 		} else if (S(a, "exe") && i + 2 < ns) {
-			add_proc(e, mak4_exe_pid(sp[i + 1]), sp[i + 2], 1);
+			add_proc(e, mkd_exe_pid(sp[i + 1]), sp[i + 2], 1);
 			i += 2;
 		}
 	}
@@ -151,7 +151,7 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 	free(t);
 }
 static void
-print_entry(const struct mak4_report *r, const struct rent *e, int ix, int np)
+print_entry(const struct mkd_report *r, const struct rent *e, int ix, int np)
 {
 	static const char *st[] = { "OK", "FAIL", "HALT", "NATV" };
 	static const char *px[] = { "", "├ ", "└ " };
@@ -182,22 +182,22 @@ print_entry(const struct mak4_report *r, const struct rent *e, int ix, int np)
 		nx = NL(l);
 		W(nx > l, ls = l);
 		W(((h = strstr(l, "ERROR:")) && h < nx) ||
-		          mak4_starts(l, "mak4:"),
+		          mkd_starts(l, "mkd:"),
 		  er = l);
 		LP(i, 6, W(!wd && (h = strstr(l, kw[i])) && h < nx, wd = l));
 	}
 	l = er ? er : wd ? wd : ls;
-	i = mak4_starts(l, "ERROR: ") ? 7 : mak4_starts(l, "mak4: ") ? 6 : 0;
+	i = mkd_starts(l, "ERROR: ") ? 7 : mkd_starts(l, "mkd: ") ? 6 : 0;
 	printf("%-8s %.*s\n", "", (int)strcspn(l, "\n") - i, l + i);
 }
 void
-mak4_report_init(struct mak4_report *r)
+mkd_report_init(struct mkd_report *r)
 {
 	memset(r, 0, sizeof(*r));
 	r->colour = isatty(1) && !getenv("NO_COLOR");
 }
 int
-mak4_report_row(struct mak4_report *r, const char *d, int ac, char *const av[])
+mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 {
 	struct rent p[9], *q;
 	int i, j, n, np = 0, dup, nj;
@@ -235,13 +235,13 @@ mak4_report_row(struct mak4_report *r, const char *d, int ac, char *const av[])
 	return p->s == 1;
 }
 int
-mak4_report_realtime(struct mak4_report *r, uint64_t t0)
+mkd_report_realtime(struct mkd_report *r, uint64_t t0)
 {
 	uint64_t tot = 0;
 	char mm[32], tp[32], el[32];
 	int i;
 	LP(i, r->nseen, tot += rss(r->seen[i]));
-	F(el, "%llu ms", (ULL)(mak4_now_ms() - t0));
+	F(el, "%llu ms", (ULL)(mkd_now_ms() - t0));
 	megabytes(r->peak, tp, 32);
 	megabytes(tot, mm, 32);
 	printf("%-8s %-24s %8s %9s %9s\n", "", "realtime", el, tp, mm);

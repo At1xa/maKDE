@@ -2,26 +2,26 @@
  * Requires stddef.h; inline store helpers also require stdlib.h, string.h and
  * sys/xattr.h. */
 
-#define MAK4_ICON_ERRSZ 256
-#define MAK4_ICON_STORE_DEFAULT "/Library/Caches/com.apple.iconservices.store"
-#define MAK4_ICON_XATTR "org.mak4.icon-theme"
+#define MKD_ICON_ERRSZ 256
+#define MKD_ICON_STORE_DEFAULT "/Library/Caches/com.apple.iconservices.store"
+#define MKD_ICON_XATTR "org.makde.icon-theme"
 
-struct mak4_icon_bytes {
+struct mkd_icon_bytes {
 	unsigned char *data;
 	size_t len;
 };
 
 #ifdef XATTR_NOFOLLOW
 static inline const char *
-mak4_icon_store(void)
+mkd_icon_store(void)
 {
-	const char *s = getenv("MAK4_ICON_STORE");
+	const char *s = getenv("MKD_ICON_STORE");
 
-	return s && *s ? s : MAK4_ICON_STORE_DEFAULT;
+	return s && *s ? s : MKD_ICON_STORE_DEFAULT;
 }
 
 static inline int
-mak4_icon_valid_name(const char *s)
+mkd_icon_valid_name(const char *s)
 {
 	size_t i;
 
@@ -39,13 +39,13 @@ mak4_icon_valid_name(const char *s)
 }
 
 static inline int
-mak4_icon_has_xattr(const char *path, const char *expect)
+mkd_icon_has_xattr(const char *path, const char *expect)
 {
 	char xt[64];
 	ssize_t n;
 	size_t i;
 
-	n = getxattr(path, MAK4_ICON_XATTR, xt, sizeof(xt), 0, XATTR_NOFOLLOW);
+	n = getxattr(path, MKD_ICON_XATTR, xt, sizeof(xt), 0, XATTR_NOFOLLOW);
 	if (n != 64)
 		return 0;
 	if (expect)
@@ -59,9 +59,9 @@ mak4_icon_has_xattr(const char *path, const char *expect)
 }
 #endif
 
-void mak4_icon_bytes_free(struct mak4_icon_bytes *b);
-int mak4_icon_read(const char *p, struct mak4_icon_bytes *o, char *e,
+void mkd_icon_bytes_free(struct mkd_icon_bytes *b);
+int mkd_icon_read(const char *p, struct mkd_icon_bytes *o, char *e,
                    size_t c);
-int mak4_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
+int mkd_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
                     size_t c);
-int mak4_icon_main(int argc, char **argv, int is_app);
+int mkd_icon_main(int argc, char **argv, int is_app);

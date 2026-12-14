@@ -40,14 +40,14 @@ static const char *invoke(const char *command, const char *argument) {
 	Call entry; const char *reply;
 	if (!lib && dlopen(path, RTLD_NOW | RTLD_LOCAL)) lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
 	if (!lib) return "ERROR: fixture runtime load failed.";
-	entry = (Call)dlsym(lib, "mak4_menubar_status_call");
+	entry = (Call)dlsym(lib, "mkd_menubar_status_call");
 	reply = entry ? entry(command, argument) : "ERROR: fixture entry missing.";
 	dlclose(lib);
 	return reply;
 }
 static NSDictionary *itemState(NSStatusItem *item) {
 	void *lib = dlopen(resolvedRuntime(), RTLD_NOW | RTLD_LOCAL);
-	NSDictionary *(*state)(NSStatusItem *) = (NSDictionary *(*)(NSStatusItem *))dlsym(lib, "mak4_status_lifecycle_state");
+	NSDictionary *(*state)(NSStatusItem *) = (NSDictionary *(*)(NSStatusItem *))dlsym(lib, "mkd_status_lifecycle_state");
 	NSDictionary *result = state ? state(item) : nil;
 	if (lib) dlclose(lib);
 	return result;
@@ -101,8 +101,8 @@ static int itemRegistered(NSStatusItem *item) {
 - (void)mouseEntered:(NSEvent *)e { ++self.enters; self.inputWasCurrent = NSApp.currentEvent == e; }
 - (void)mouseExited:(NSEvent *)e { ++self.exits; self.inputWasCurrent = NSApp.currentEvent == e; }
 - (void)scrollWheel:(NSEvent *)e { ++self.scrolls; self.lastDelta = e.scrollingDeltaY; self.inputWasCurrent = NSApp.currentEvent == e; }
-- (BOOL)mak4OwnTrayView { return self.ownedTray; }
-- (BOOL)mak4WindowlessTrayView { return self.windowlessTray; }
+- (BOOL)mkdOwnTrayView { return self.ownedTray; }
+- (BOOL)mkdWindowlessTrayView { return self.windowlessTray; }
 - (BOOL)wantsUpdateLayer { return self.windowlessTray; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (void)updateLayer {
@@ -149,7 +149,7 @@ static IOSurfaceRef recvFrame(mach_port_t receiver, pid_t *owner, uint64_t *iden
 	__block IOSurfaceRef got = NULL;
 	pumpUntil(ctx ? ctx : "pixel frame", ^BOOL {
 		IOSurfaceRef next = NULL;
-		while (mak4_status_receive_pixels(receiver, 0, owner, identity, &next, NULL) == KERN_SUCCESS) {
+		while (mkd_status_receive_pixels(receiver, 0, owner, identity, &next, NULL) == KERN_SUCCESS) {
 			if (!width || ((!matchId || *identity == matchId) && IOSurfaceGetWidth(next) == width)) {
 				if (got) CFRelease(got);
 				got = next;
@@ -164,14 +164,14 @@ static NSString *slotPayload(uint64_t wid, NSRect frame, BOOL visible, CGFloat s
 	NSMutableDictionary *d = [@{@"window": @(wid), @"frame": NSStringFromRect(frame), @"visible": @(visible), @"scale": @(scale)} mutableCopy];
 	if (cell) d[@"cell"] = cell;
 	if (drawn) d[@"drawn"] = @YES;
-	return mak4_remote_encode(@[d]);
+	return mkd_remote_encode(@[d]);
 }
 
 struct StatusFixture { mach_port_t receiver; void *library; NSString *directory; int closeLib; };
 static void setupFixture(struct StatusFixture *fix, int withRecv, int closeOnExit) {
 	fix->receiver = MACH_PORT_NULL; fix->library = NULL; fix->directory = nil; fix->closeLib = closeOnExit;
 	if (withRecv)
-		require(mak4_status_pixels_listen([mak4_remote_channel("org.mak4.panel.status-pixels") UTF8String],
+		require(mkd_status_pixels_listen([mkd_remote_channel("org.makde.panel.status-pixels") UTF8String],
 		    &fix->receiver) == KERN_SUCCESS, "fixture receiver registration failed");
 	fix->library = dlopen(resolvedRuntime(), RTLD_NOW | RTLD_LOCAL);
 	require(fix->library != NULL, "status runtime load failed");
@@ -180,7 +180,7 @@ static void setupFixture(struct StatusFixture *fix, int withRecv, int closeOnExi
 }
 static void cleanupFixture(struct StatusFixture *fix) {
 	invoke("restore", "");
-	if (fix->receiver != MACH_PORT_NULL) { mak4_status_pixels_close(fix->receiver); fix->receiver = MACH_PORT_NULL; }
+	if (fix->receiver != MACH_PORT_NULL) { mkd_status_pixels_close(fix->receiver); fix->receiver = MACH_PORT_NULL; }
 	if (fix->closeLib && fix->library) { dlclose(fix->library); fix->library = NULL; }
 	if (fix->directory) { [NSFileManager.defaultManager removeItemAtPath:fix->directory error:nil]; fix->directory = nil; }
 }
@@ -203,7 +203,7 @@ static void testHiddenItemOnly(void) {
 	NSStatusItem *item; CustomStatusView *view; NSWindow *window;
 	setupFixture(&fix, 1, 0);
 	item = [NSStatusBar.systemStatusBar statusItemWithLength:22];
-	item.autosaveName = [NSString stringWithFormat:@"mak4-hidden-test-%d", getpid()];
+	item.autosaveName = [NSString stringWithFormat:@"mkd-hidden-test-%d", getpid()];
 	view = [[CustomStatusView alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];
 	view.ownedTray = YES; view.windowlessTray = YES;
 	test_status_set_view(item, view);
@@ -290,7 +290,7 @@ static void testWindowlessTrayOnly(void) {
 		CFRelease(surface);
 		invoke("remote-layout", slotPayload(ownedIdentity, NSMakeRect(970, 800, 30, 48), YES, native.backingScaleFactor, nil, NO).UTF8String);
 		[view setNeedsDisplay:YES]; settle();
-		require(mak4_status_receive_pixels(fix.receiver, 0, &owner, &identity, &surface, NULL) == MACH_RCV_TIMED_OUT,
+		require(mkd_status_receive_pixels(fix.receiver, 0, &owner, &identity, &surface, NULL) == MACH_RCV_TIMED_OUT,
 		    "unchanged pixels were republished");
 		view.alternate = YES; [view setNeedsDisplay:YES];
 		surface = recvFrame(fix.receiver, &owner, &identity, "changed owned tray frame", 0, 0);
@@ -311,7 +311,7 @@ static void testWindowlessTrayOnly(void) {
 		failures = (unsigned)counter("pixelFailures");
 		view.alternate = YES; [view setNeedsDisplay:YES];
 		pumpUntil("queue-pressure pixel failure counter", ^BOOL { return counter("pixelFailures") > failures; });
-		require(mak4_status_receive_pixels(fix.receiver, 0, &owner, &identity, &surface, NULL) == KERN_SUCCESS,
+		require(mkd_status_receive_pixels(fix.receiver, 0, &owner, &identity, &surface, NULL) == KERN_SUCCESS,
 		    "queued frame missing during pressure test");
 		CFRelease(surface);
 		surface = recvFrame(fix.receiver, &owner, &identity, "queue-pressure retry frame", 0, 0);
@@ -462,7 +462,7 @@ static void testWindowlessTrayOnly(void) {
 		[button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
 		invoke("remote-input", rightDown.UTF8String); invoke("remote-input", rightUp.UTF8String);
 		require(actions == acted + 2, "a right release did not act with a right-mouse mask");
-		while (mak4_status_receive_pixels(fix.receiver, 0, &owner, &identity, &frame, NULL) == KERN_SUCCESS) CFRelease(frame);
+		while (mkd_status_receive_pixels(fix.receiver, 0, &owner, &identity, &frame, NULL) == KERN_SUCCESS) CFRelease(frame);
 
 		plain.button.title = @"Plain and longer"; settle();
 		wider = NSWidth(wrapper.frame); require(wider > plainWidth, "a windowless plain button did not follow its title's length");
@@ -486,9 +486,9 @@ static void testWindowlessTrayOnly(void) {
 		    labs((long)first - (long)(frameWidth - 1 - last)) <= (long)ceil(scale) + 1, "plain button ignored or not centred in its host cell");
 
 		trayObserver = [NSDistributedNotificationCenter.defaultCenter
-		    addObserverForName:mak4_remote_channel("org.mak4.panel.tray-surfaces") object:nil
+		    addObserverForName:mkd_remote_channel("org.makde.panel.tray-surfaces") object:nil
 		    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { trayMessage = note.object; }];
-		objc_setAssociatedObject(button, sel_registerName("mak4TrayApplet"), @"keyboard", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(button, sel_registerName("mkdTrayApplet"), @"keyboard", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		[button setNeedsDisplay:YES];
 		pumpUntil("tray-surfaces keyboard applet announcement", ^BOOL { return [trayMessage containsString:@"\"applet\":\"keyboard\""]; });
 		[NSDistributedNotificationCenter.defaultCenter removeObserver:trayObserver];
@@ -496,7 +496,7 @@ static void testWindowlessTrayOnly(void) {
 		panelRenders = (unsigned)counter("pixelRenders");
 		plain.button.title = @"Plain"; settle();
 		require(counter("pixelRenders") == panelRenders && strstr(invoke("verify", ""), "=panel") != NULL, "a panel-drawn plain button still renders");
-		objc_setAssociatedObject(button, sel_registerName("mak4TrayApplet"), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(button, sel_registerName("mkdTrayApplet"), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		{
 			NSPopover *pop = [NSPopover new];
 			NSViewController *pvc = [NSViewController new];
@@ -536,7 +536,7 @@ static int countHostedPanelClasses(void) {
 	if (!classes) return 0;
 	total = objc_getClassList(classes, total);
 	for (i = 0; i < total; i++)
-		if (!strncmp(class_getName(classes[i]), "MAK4HostedPanel", 15)) ++found;
+		if (!strncmp(class_getName(classes[i]), "MKDHostedPanel", 15)) ++found;
 	free(classes);
 	return found;
 }
@@ -582,9 +582,9 @@ static void testBottomPopups(BOOL livePopups) {
 	native = view.window;
 	require(native && native.windowNumber > 0, "bottom fixture native window missing");
 	popObs = [NSDistributedNotificationCenter.defaultCenter
-	    addObserverForName:mak4_remote_channel("org.mak4.panel.popup-state") object:nil
+	    addObserverForName:mkd_remote_channel("org.makde.panel.popup-state") object:nil
 	    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-		    id d = [note.object isKindOfClass:NSString.class] ? mak4_remote_decode(note.object) : nil;
+		    id d = [note.object isKindOfClass:NSString.class] ? mkd_remote_decode(note.object) : nil;
 		    if ([d isKindOfClass:NSDictionary.class] && [d[@"pid"] intValue] == getpid() &&
 			[d[@"kind"] isEqual:@"tray"] && [d[@"id"] unsignedLongLongValue] == identity) {
 			    if ([d[@"open"] intValue]) ++popOpens;
@@ -598,7 +598,7 @@ static void testBottomPopups(BOOL livePopups) {
 		if (livePopups) {
 			identity2 = [itemState(item2)[@"identity"] unsignedLongLongValue];
 			require(identity2 > 0 && identity2 != identity, "bottom fixture second item identity missing");
-			payload = mak4_remote_encode(@[
+			payload = mkd_remote_encode(@[
 				@{
 					@"window": @(identity),
 					@"frame": NSStringFromRect(slot),
@@ -619,7 +619,7 @@ static void testBottomPopups(BOOL livePopups) {
 				}
 			]);
 		} else {
-			payload = mak4_remote_encode(@[@{
+			payload = mkd_remote_encode(@[@{
 				@"window": @(identity),
 				@"frame": NSStringFromRect(slot),
 				@"visible": @YES,
@@ -710,7 +710,7 @@ static void testBottomPopups(BOOL livePopups) {
 			popover.contentViewController = vc;
 			[popover showRelativeToRect:view.bounds ofView:view preferredEdge:NSRectEdgeMinY];
 			for (NSWindow *w in NSApp.windows)
-				if (!strncmp(class_getName(w.class), "MAK4StatusAnchor_", 17))
+				if (!strncmp(class_getName(w.class), "MKDStatusAnchor_", 17))
 					anchor = w;
 			require(anchor != nil && fabs(NSMaxY(anchor.frame) - pedge) < 1.0 &&
 			    anchor.level == kCGStatusWindowLevel + 2,
@@ -867,7 +867,7 @@ static void testSceneOnly(void) {
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		setvbuf(stdout, NULL, _IONBF, 0);
-		setenv("MAK4_PANEL_CHANNEL", [NSString stringWithFormat:@"test-%d", getpid()].UTF8String, 1);
+		setenv("MKD_PANEL_CHANNEL", [NSString stringWithFormat:@"test-%d", getpid()].UTF8String, 1);
 		if (argc != 3) { fputs("usage: menubar-status-test STATUS.dylib MODE\n", stderr); return 2; }
 		runtimePath = argv[1]; test_app_init(0);
 		@try {

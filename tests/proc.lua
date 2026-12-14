@@ -30,9 +30,9 @@ int posix_spawnattr_init(void **);
 int posix_spawnattr_setflags(void **, short);
 int posix_spawnattr_destroy(void **);
 int posix_spawnp(int *, const char *, void **, void *, char **, char **);
-struct mak4_kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags; intptr_t data; void *udata; };
+struct mkd_kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags; intptr_t data; void *udata; };
 int kqueue(void);
-int kevent(int, const struct mak4_kevent *, int, struct mak4_kevent *, int, const long *);
+int kevent(int, const struct mkd_kevent *, int, struct mkd_kevent *, int, const long *);
 ]]
 local M, libproc = {}, ffi.load('proc')
 local uid = ffi.C.getuid()
@@ -152,7 +152,7 @@ end
 function M.exited(pid, seconds)
 	local queue = ffi.C.kqueue()
 	assert(queue >= 0, 'Cannot create kqueue')
-	local change, event = ffi.new('struct mak4_kevent'), ffi.new('struct mak4_kevent')
+	local change, event = ffi.new('struct mkd_kevent'), ffi.new('struct mkd_kevent')
 	change.ident, change.filter, change.flags, change.fflags = pid, -5, 0x11, 0x80000000
 	local limit = ffi.new('long[2]', math.floor(seconds), math.floor(seconds % 1 * 1e9))
 	local count

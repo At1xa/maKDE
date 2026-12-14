@@ -1,4 +1,4 @@
-/* mak4-root: root broker for allowlisted mak4 commands and task ports. */
+/* mkd-root: root broker for allowlisted mkd commands and task ports. */
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -27,10 +27,10 @@
         }
 #define SC(a, b) (!strcmp((a), (b)))
 #define permitted(c) path_in(root, al, 3, (c), NULL)
-#define mak4_root_task_permitted(r, c) path_in((r), al + 3, 6, (c), NULL)
-static const char *al[9] = { "build/mak4-windowserver", "build/appicon-core",
-                             "build/foldericon-core",   "build/mak4-inject",
-                             "build/mak4-reclaim",      "build/window-buttons",
+#define mkd_root_task_permitted(r, c) path_in((r), al + 3, 6, (c), NULL)
+static const char *al[9] = { "build/mkd-windowserver", "build/appicon-core",
+                             "build/foldericon-core",   "build/mkd-inject",
+                             "build/mkd-reclaim",      "build/window-buttons",
                              "build/menubar-bar",       "build/menubar-status",
                              "build/panel-items" };
 static const char *root;
@@ -106,7 +106,7 @@ runtime_path_in(const char *const *ls, size_t n, const char *r)
 	const char *p, *h, *tail;
 	size_t rl, i;
 	I(!pw || !pw->pw_dir || !*pw->pw_dir ||
-	          snprintf(cf, PATH_MAX, "%s/Library/Caches/mak4",
+	          snprintf(cf, PATH_MAX, "%s/Library/Caches/makde",
 	                   pw->pw_dir) >= PATH_MAX ||
 	          !realpath(cf, rcd) || !owned_safe(rcd, S_IFDIR),
 	  return 0);
@@ -153,7 +153,7 @@ dev_path_in(const char *const *ls, size_t n, const char *r)
 			            PATH_MAX ||
 			    snprintf(mk, PATH_MAX, "%s/Makefile", dir) >=
 			            PATH_MAX ||
-			    snprintf(mc, PATH_MAX, "%s/src/mak4.c", dir) >=
+			    snprintf(mc, PATH_MAX, "%s/src/mkd.c", dir) >=
 			            PATH_MAX)
 				return 0;
 			return owned_safe(dir, S_IFDIR) &&
@@ -190,7 +190,7 @@ handle(int c)
 	char b[MX + 1], *av[MX / 2 + 1], *p, *e, cp[4096], resolved[PATH_MAX];
 	struct rusage ru;
 	struct proc_bsdinfo bi;
-	struct mak4_task_rep rp;
+	struct mkd_task_rep rp;
 	ipc_info_space_t in;
 	ipc_info_name_array_t nm;
 	ipc_info_tree_name_array_t tr;
@@ -202,7 +202,7 @@ handle(int c)
 	setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &o, sizeof(o));
 	W(getpeereid(c, &u, &gd) < 0 || u != owner || fx(c, 0, &ln, f, &g) < 0,
 	  _exit(1));
-	if (ln != MAK4_ROOT_TASK_MAGIC) {
+	if (ln != MKD_ROOT_TASK_MAGIC) {
 		W(ln > MX || !g || fullio(c, b, ln, 0) < 0, _exit(1));
 		for (b[ln] = 0, e = b + ln, p = b + strlen(b) + 1; p < e;
 		     p += strlen(p) + 1)
@@ -212,7 +212,7 @@ handle(int c)
 			cd = 0;
 		else if (!path_in(root, al, 3, av[0], resolved)) {
 			dprintf(f[2],
-			        "mak4-root: not a mak4 root command: %s\n",
+			        "mkd-root: not a mkd root command: %s\n",
 			        av[0]);
 			cd = 126;
 		} else if (!(pid = fork())) {
@@ -221,7 +221,7 @@ handle(int c)
 			dup2(f[2], 2);
 			W(chdir(b) < 0, chdir("/"));
 			execv(resolved, av);
-			dprintf(2, "mak4-root: %s: %s\n", resolved,
+			dprintf(2, "mkd-root: %s: %s\n", resolved,
 			        strerror(errno));
 			_exit(127);
 		} else if (pid > 0 && wait4(pid, &st, 0, &ru) == pid)
@@ -236,7 +236,7 @@ handle(int c)
 	I(!tp, goto rep);
 	if (getsockopt(c, SOL_LOCAL, LOCAL_PEERPID, &cp0, &(socklen_t){ 4 }) ||
 	    cp0 <= 0 || proc_pidpath(cp0, cp, 4096) <= 0 ||
-	    !mak4_root_task_permitted(root, cp))
+	    !mkd_root_task_permitted(root, cp))
 		kr = KERN_NO_ACCESS;
 	else if (tp < 0 ||
 	         proc_pidinfo(tp, PROC_PIDTBSDINFO, 0, &bi, sizeof(bi)) !=
@@ -293,8 +293,8 @@ rep:
 static int
 ping_task_broker(const char *p)
 {
-	struct mak4_task_req q = { MAK4_ROOT_TASK_MAGIC, 0 };
-	struct mak4_task_rep r;
+	struct mkd_task_req q = { MKD_ROOT_TASK_MAGIC, 0 };
+	struct mkd_task_rep r;
 	int s = uc(p, 2), ok;
 	return s < 0 ? 1 :
 	               (ok = !fullio(s, &q, 8, 1) && !fullio(s, &r, 8, 0) &&
@@ -324,7 +324,7 @@ run(const char *p, int ac, char **av)
 		close(s);
 		return 1;
 	}
-	W(!fullio(s, &pk, 8, 0) && (f = getenv("MAK4_PEAK")) &&
+	W(!fullio(s, &pk, 8, 0) && (f = getenv("MKD_PEAK")) &&
 	          (fp = fopen(f, "a")),
 	  (fprintf(fp, "%lld\n", (long long)pk), fclose(fp)));
 	return close(s), !ac && !cd ? ping_task_broker(p) : cd;
@@ -345,11 +345,12 @@ reap_pidfile(const char *pp, const char *sk, const char *self_pp)
 		old = (pid_t)v;
 		if (i == 1 && v > 1 && v <= INT32_MAX && old != getpid() &&
 		    proc_pidpath(old, ex, 4096) > 0 &&
-		    (l = strlen(ex)) >= 10 && SC(ex + l - 10, "/mak4-root") &&
+		    (l = strlen(ex)) >= sizeof("/mkd-root") - 1 &&
+		    SC(ex + l - (sizeof("/mkd-root") - 1), "/mkd-root") &&
 		    (!kill(old, SIGTERM) || errno == ESRCH)) {
-			if (mak4_exit_wait(old, 500) != 1 &&
+			if (mkd_exit_wait(old, 500) != 1 &&
 			    !kill(old, SIGKILL))
-				mak4_exit_wait(old, 250);
+				mkd_exit_wait(old, 250);
 		}
 	}
 	if (strcmp(pp, self_pp)) {
@@ -416,8 +417,8 @@ main(int ac, char *av[])
 	FILE *fp;
 	I(ac >= 3 && SC(av[1], "run"), return run(av[2], ac - 3, av + 3));
 	if (ac < 5 || !SC(av[1], "serve")) {
-		fputs("usage: mak4-root serve SOCKET UID ROOT\n"
-		      "       mak4-root run SOCKET [COMMAND "
+		fputs("usage: mkd-root serve SOCKET UID ROOT\n"
+		      "       mkd-root run SOCKET [COMMAND "
 		      "[ARG...]]\n",
 		      stderr);
 		return 2;
@@ -439,7 +440,7 @@ main(int ac, char *av[])
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
 	    chown(sk, owner, (gid_t)-1) < 0 || chmod(sk, 0600) < 0 ||
 	    listen(s, 16) < 0) {
-		perror("mak4-root");
+		perror("mkd-root");
 		close(s);
 		return 1;
 	}

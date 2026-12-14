@@ -1,32 +1,32 @@
 /* Shared file metadata + SHA-256 stamping and uncached image decoding.
- * Define MAK4_STAMP_IMAGE (after ImageIO/ImageIO.h) for image loading. */
-#define MAK4_STAMP_IMG_MAX (64U * 1024U * 1024U)
+ * Define MKD_STAMP_IMAGE (after ImageIO/ImageIO.h) for image loading. */
+#define MKD_STAMP_IMG_MAX (64U * 1024U * 1024U)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-typedef CC_SHA256_CTX mak4_stamp_ctx;
-struct mak4_asset_stamp {
+typedef CC_SHA256_CTX mkd_stamp_ctx;
+struct mkd_asset_stamp {
 	unsigned char digest[CC_SHA256_DIGEST_LENGTH];
 	int valid;
 };
 static inline int
-mak4_stamp_eq(const struct mak4_asset_stamp *a,
-              const struct mak4_asset_stamp *b)
+mkd_stamp_eq(const struct mkd_asset_stamp *a,
+              const struct mkd_asset_stamp *b)
 {
 	return a->valid && b->valid &&
 	       !memcmp(a->digest, b->digest, CC_SHA256_DIGEST_LENGTH);
 }
 static inline void
-mak4_stamp_init(mak4_stamp_ctx *c, struct mak4_asset_stamp *o)
+mkd_stamp_init(mkd_stamp_ctx *c, struct mkd_asset_stamp *o)
 {
 	memset(o, 0, sizeof(*o)), CC_SHA256_Init(c);
 }
 static inline void
-mak4_stamp_final(mak4_stamp_ctx *c, struct mak4_asset_stamp *o)
+mkd_stamp_final(mkd_stamp_ctx *c, struct mkd_asset_stamp *o)
 {
 	CC_SHA256_Final(o->digest, c), o->valid = 1;
 }
 static inline void
-mak4_stamp_hash_stat(mak4_stamp_ctx *c, const struct stat *lsb,
+mkd_stamp_hash_stat(mkd_stamp_ctx *c, const struct stat *lsb,
                      const struct stat *sb)
 {
 	uint64_t m[10];
@@ -42,7 +42,7 @@ mak4_stamp_hash_stat(mak4_stamp_ctx *c, const struct stat *lsb,
 	CC_SHA256_Update(c, m, (CC_LONG)sizeof(m));
 }
 static inline int
-mak4_stamp_hash_file(mak4_stamp_ctx *c, const char *tag, const char *path,
+mkd_stamp_hash_file(mkd_stamp_ctx *c, const char *tag, const char *path,
                      size_t maxb, unsigned char **bo, size_t *lo)
 {
 	struct stat lsb, sb;
@@ -81,24 +81,24 @@ mak4_stamp_hash_file(mak4_stamp_ctx *c, const char *tag, const char *path,
 	}
 	if (close(fd), maxb && !n)
 		return free(buf), -1;
-	sb.st_size = (off_t)n, mak4_stamp_hash_stat(c, &lsb, &sb);
+	sb.st_size = (off_t)n, mkd_stamp_hash_stat(c, &lsb, &sb);
 	return bo ? (*bo = buf, (void)0) : (void)0,
 	       lo ? (*lo = n, (void)0) : (void)0, 0;
 }
 static inline int
-mak4_stamp_file(const char *path, size_t maxb, unsigned char **bo, size_t *lo,
-                struct mak4_asset_stamp *o)
+mkd_stamp_file(const char *path, size_t maxb, unsigned char **bo, size_t *lo,
+                struct mkd_asset_stamp *o)
 {
-	mak4_stamp_ctx c;
-	mak4_stamp_init(&c, o);
-	return mak4_stamp_hash_file(&c, 0, path, maxb, bo, lo) < 0 ?
+	mkd_stamp_ctx c;
+	mkd_stamp_init(&c, o);
+	return mkd_stamp_hash_file(&c, 0, path, maxb, bo, lo) < 0 ?
 	               -1 :
-	               (mak4_stamp_final(&c, o), 0);
+	               (mkd_stamp_final(&c, o), 0);
 }
 #pragma clang diagnostic pop
-#ifdef MAK4_STAMP_IMAGE
+#ifdef MKD_STAMP_IMAGE
 static inline CGImageRef
-mak4_stamp_load_image(const char *path, struct mak4_asset_stamp *st)
+mkd_stamp_load_image(const char *path, struct mkd_asset_stamp *st)
 {
 	const void *k = kCGImageSourceShouldCache, *v = kCFBooleanFalse;
 	unsigned char *buf = 0;
@@ -107,7 +107,7 @@ mak4_stamp_load_image(const char *path, struct mak4_asset_stamp *st)
 	CGImageSourceRef s;
 	CFDictionaryRef opt;
 	CGImageRef img = 0;
-	if (mak4_stamp_file(path, MAK4_STAMP_IMG_MAX, &buf, &len, st) < 0)
+	if (mkd_stamp_file(path, MKD_STAMP_IMG_MAX, &buf, &len, st) < 0)
 		return 0;
 	if ((d = CFDataCreate(0, buf, (CFIndex)len)), free(buf),
 	    (s = d ? CGImageSourceCreateWithData(d, 0) : 0)) {

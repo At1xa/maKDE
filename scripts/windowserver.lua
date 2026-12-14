@@ -1,5 +1,5 @@
 #!/usr/bin/env luajit
--- windowserver.lua COMMAND: one request to mak4's WindowServer runtime, for
+-- windowserver.lua COMMAND: one request to mkd's WindowServer runtime, for
 -- probes and research (outputs-status, outputs-trace, outputs-retire R G B ...,
 -- style-set JSON, style-restore, style-status, kawase-on STRENGTH SATURATION
 -- NOISE, kawase-status, ...; src/windowserver.c).
@@ -8,19 +8,19 @@ local proc = dofile(dir .. '/proc.lua')
 
 local cmd_arg = assert(arg[1], 'usage: windowserver.lua COMMAND')
 local root = assert(proc.realpath(dir .. '/..'), 'cannot locate repo root')
-local sock = '/var/run/mak4/' .. proc.getuid() .. '.sock'
-local tmpdir = proc.mkdtemp('/private/tmp/mak4-menubar')
+local sock = '/var/run/makde/' .. proc.getuid() .. '.sock'
+local tmpdir = proc.mkdtemp('/private/tmp/mkd-menubar')
 
 local ok, rc = pcall(function()
 	proc.chmod(tmpdir, 511)
 	local cmd = {
-		root .. '/build/mak4-windowserver',
+		root .. '/build/mkd-windowserver',
 		cmd_arg,
 		root .. '/build/menubar.dylib',
 		root .. '/assets/panel',
 		tmpdir .. '/report',
 	}
-	local root_bin = root .. '/build/mak4-root'
+	local root_bin = root .. '/build/mkd-root'
 	local probe = proc.exists(sock) and proc.run({ root_bin, 'run', sock }, { quiet = true }).ok
 	if probe then
 		local run_cmd = { root_bin, 'run', sock }

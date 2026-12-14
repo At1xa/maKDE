@@ -1,5 +1,5 @@
 /* Requires CoreText and CoreGraphics. */
-struct mak4_clock_line {
+struct mkd_clock_line {
 	CFStringRef text;
 	CFLocaleRef locale;
 	CTFontRef font;

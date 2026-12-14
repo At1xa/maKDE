@@ -21,11 +21,11 @@ Validate private contracts with exact-build analysis (`scripts/reverse.lua`: Ghi
 and `ipsw`) and the smallest own-process or live probe before implementing. Keep
 CG/SLS client display APIs out of WindowServer, and keep rules app-agnostic.
 
-Before live state changes, check `mak4 -s` (or `mak4 -v -s` for host, admitted
+Before live state changes, check `mkd -s` (or `mkd -v -s` for host, admitted
 UUID and install diagnostics) alongside `pgrep -fl 'panel-items panel'`.
 Preserve the user's windows and settings and restore test state. A WindowServer
 crash or logout is recoverable; proceed with WindowServer injection as needed.
-Use the installed `mak4`.
+Use the installed `mkd`.
 
 For runtime changes: `make test` (does not auto-install, and
 includes all LuaJIT checks and `test-manuals` when `quire` is installed), the

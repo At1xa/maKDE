@@ -22,7 +22,7 @@
         if (c) {             \
                 __VA_ARGS__; \
         }
-char *argv0 = "mak4-pack";
+char *argv0 = "mkd-pack";
 static void
 putbe(unsigned char *p, int n, uint64_t v)
 {
@@ -49,7 +49,7 @@ collect(struct vec *out, const char *p)
 	I(S(b, ".DS_Store"), return);
 	D(lstat(r, &st) < 0, "lstat %s:", r);
 	I(!S_ISDIR(st.st_mode), W(S_ISREG(st.st_mode), vpush(out, r)); return);
-	D(mak4_list_entries(r, &k, 0) < 0, "opendir %s:", r);
+	D(mkd_list_entries(r, &k, 0) < 0, "opendir %s:", r);
 	for (i = 0; i < k.n; i++) {
 		D(snprintf(ch, PATH_MAX, "%s/%s", r, k.v[i]) >= PATH_MAX,
 		  "path too long: %s/%s", r, k.v[i]);
@@ -61,7 +61,7 @@ int
 main(int ac, char **av)
 {
 	struct vec v = { 0 };
-	struct mak4_sb raw = { 0 };
+	struct mkd_sb raw = { 0 };
 	struct stat st;
 	unsigned char eh[MK4B_ENT], *out, *buf;
 	char h[65];
@@ -69,11 +69,11 @@ main(int ac, char **av)
 	uLong cl;
 	size_t i, kp = 0, pl, sz;
 	FILE *f;
-	I(ac < 3, return fputs("usage: mak4-pack OUTPUT PATH...\n", stderr),
+	I(ac < 3, return fputs("usage: mkd-pack OUTPUT PATH...\n", stderr),
 	  2);
 	for (i = 2; (int)i < ac; i++)
 		collect(&v, av[i]);
-	qsort(v.v, v.n, sizeof(*v.v), mak4_name_cmp);
+	qsort(v.v, v.n, sizeof(*v.v), mkd_name_cmp);
 	for (i = 0; i < v.n; i++)
 		W(!kp || !S(v.v[kp - 1], v.v[i]), v.v[kp++] = v.v[i]);
 	D(!(v.n = kp) || v.n > UINT32_MAX,
@@ -92,14 +92,14 @@ main(int ac, char **av)
 		          ferror(f),
 		  "read %s:", p);
 		fclose(f);
-		mak4_sb_add(&raw, eh, MK4B_ENT);
-		mak4_sb_add(&raw, p, pl);
-		mak4_sb_add(&raw, buf, sz);
+		mkd_sb_add(&raw, eh, MK4B_ENT);
+		mkd_sb_add(&raw, p, pl);
+		mkd_sb_add(&raw, buf, sz);
 		free(buf);
 	}
 	D(!raw.len || raw.len > (uint64_t)ULONG_MAX,
 	  "invalid bundle payload size");
-	mak4_sha256_bytes(raw.data, raw.len, h);
+	mkd_sha256_bytes(raw.data, raw.len, h);
 	cl = compressBound((uLong)raw.len);
 	out = emalloc(52 + (size_t)cl);
 	D(compress2(out + 52, &cl, (const Bytef *)raw.data, (uLong)raw.len,
@@ -112,7 +112,7 @@ main(int ac, char **av)
 		                             HV(h[2 * i + 1]));
 	putbe(out + 40, 8, raw.len);
 	putbe(out + 48, 4, v.n);
-	D(mak4_write_atomic(av[1], out, 52 + (size_t)cl, 0644) < 0,
+	D(mkd_write_atomic(av[1], out, 52 + (size_t)cl, 0644) < 0,
 	  "write %s:", av[1]);
 	return 0;
 }

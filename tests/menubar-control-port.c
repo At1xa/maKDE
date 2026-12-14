@@ -48,7 +48,7 @@ check_reply(CFDataRef reply, const char *expected)
 static void
 malformed(const char *path, int pid, const char *bytes, size_t length)
 {
-	CFStringRef name = mak4_control_name(path, pid);
+	CFStringRef name = mkd_control_name(path, pid);
 	CFMessagePortRef port = CFMessagePortCreateRemote(NULL, name);
 	CFDataRef request, reply = NULL;
 
@@ -64,7 +64,7 @@ malformed(const char *path, int pid, const char *bytes, size_t length)
 static void
 checkname(const char *path, const char *expected)
 {
-	CFStringRef name = mak4_control_name(path, 123);
+	CFStringRef name = mkd_control_name(path, 123);
 	char text[256];
 
 	CHECK(name && CFStringGetCString(name, text, sizeof(text), kCFStringEncodingUTF8) &&
@@ -86,7 +86,7 @@ main(int argc, char **argv)
 
 	if (argc == 2 && !strcmp(argv[1], "serve")) {
 		srv_port =
-			mak4_menu_control_listen((const void *)&main, command);
+			mkd_menu_control_listen((const void *)&main, command);
 		CHECK(srv_port && write(STDOUT_FILENO, "R", 1) == 1);
 		CFRunLoopRun();
 		CFMessagePortInvalidate(srv_port);
@@ -95,12 +95,12 @@ main(int argc, char **argv)
 		return 0;
 	}
 	CHECK(argc == 1);
-	checkname("/tmp/runtime.dylib", "org.mak4.menu.runtime.123");
-	checkname("runtime", "org.mak4.menu.runtime.123");
-	checkname("/tmp/ş runtime.dylib", "org.mak4.menu.ş runtime.123");
-	checkname("/tmp/runtime.dylib.extra", "org.mak4.menu.runtime.dylib.extra.123");
-	CHECK(!mak4_control_name("/tmp/", 123) && !mak4_control_name("runtime", 0) &&
-	    !mak4_control_name(NULL, 123) && !mak4_control_name("\xff", 123));
+	checkname("/tmp/runtime.dylib", "org.makde.menu.runtime.123");
+	checkname("runtime", "org.makde.menu.runtime.123");
+	checkname("/tmp/ş runtime.dylib", "org.makde.menu.ş runtime.123");
+	checkname("/tmp/runtime.dylib.extra", "org.makde.menu.runtime.dylib.extra.123");
+	CHECK(!mkd_control_name("/tmp/", 123) && !mkd_control_name("runtime", 0) &&
+	    !mkd_control_name(NULL, 123) && !mkd_control_name("\xff", 123));
 	CHECK(pipe(pipes) == 0 && posix_spawn_file_actions_init(&actions) == 0 &&
 	    posix_spawn_file_actions_adddup2(&actions, pipes[1], STDOUT_FILENO) == 0 &&
 	    posix_spawn_file_actions_addclose(&actions, pipes[0]) == 0 &&
@@ -116,19 +116,19 @@ main(int argc, char **argv)
 	malformed(argv[0], owner, "set", 3);
 	malformed(argv[0], owner, "set\0arg\0extra", 13);
 	for (i = 0; i < 3; i++) {
-		CHECK(mak4_control_send_image(argv[0], owner, verbs[i], arguments[i], &reply) == 1);
+		CHECK(mkd_control_send_image(argv[0], owner, verbs[i], arguments[i], &reply) == 1);
 		snprintf(expected, sizeof(expected), "main %d %s %s", i + 1, verbs[i], arguments[i]);
 		check_reply(reply, expected);
 	}
-	CHECK(mak4_control_send_image(argv[0], owner, "null", "", &reply) ==
+	CHECK(mkd_control_send_image(argv[0], owner, "null", "", &reply) ==
 	      1);
 	check_reply(reply, "ERROR: menu runtime returned no reply.\n");
-	CHECK(mak4_control_send_image(argv[0], owner, "close", "", &reply) ==
+	CHECK(mkd_control_send_image(argv[0], owner, "close", "", &reply) ==
 	      1);
 	check_reply(reply, "PASS: closed.\n");
 	i = owner;
 	cleanup();
-	CHECK(!mak4_control_send_image(argv[0], i, "verify", "", &reply) && !reply);
+	CHECK(!mkd_control_send_image(argv[0], i, "verify", "", &reply) && !reply);
 	puts("PASS: UTF-8 names, framing rejection, null replies, main-thread delivery and endpoint removal with owner exit");
 	return 0;
 }

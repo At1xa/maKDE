@@ -58,31 +58,31 @@
 static void
 check_appearance(void)
 {
-	struct Mak4StatusCanvas canvas = {0};
+	struct MkdStatusCanvas canvas = {0};
 	AppearanceIcon *view = [[AppearanceIcon alloc] initWithFrame:NSMakeRect(0, 0, 12, 12)];
 	for (int light = 0; light < 2; light++) {
-		mak4_status_render_appearance(view, light, light, light);
-		IOSurfaceRef s = mak4_status_render_cached(&canvas, view, view, 12, 12, 1, 0, NULL);
+		mkd_status_render_appearance(view, light, light, light);
+		IOSurfaceRef s = mkd_status_render_cached(&canvas, view, view, 12, 12, 1, 0, NULL);
 		CHECK(s && !IOSurfaceLock(s, kIOSurfaceLockReadOnly, NULL));
 		const unsigned char *px = IOSurfaceGetBaseAddress(s);
 		CHECK(px[3] == 255 && (light ? px[0] > 240 : px[0] < 15));
 		CHECK(!IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL));
 		CFRelease(s);
 	}
-	mak4_status_canvas_clear(&canvas);
+	mkd_status_canvas_clear(&canvas);
 }
 
 static void
 check_layer(void)
 {
-	struct Mak4StatusCanvas canvas = {0};
+	struct MkdStatusCanvas canvas = {0};
 	BitmapRoot *root = [[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
 	CALayer *layer = [CALayer layer];
 	root.layer = layer; root.wantsLayer = YES;
 	[root addSubview:[[NSView alloc] initWithFrame:NSZeroRect]];
 	layer.frame = root.bounds; layer.backgroundColor = NSColor.redColor.CGColor;
 	root.failing = YES;
-	IOSurfaceRef s = mak4_status_render_cached(&canvas, nil, root, 12, 12, 2, 0, NULL);
+	IOSurfaceRef s = mkd_status_render_cached(&canvas, nil, root, 12, 12, 2, 0, NULL);
 	CHECK(s && !canvas.bitmap && !root.captures &&
 	    IOSurfaceLock(s, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	const unsigned char *px = (const unsigned char *)IOSurfaceGetBaseAddress(s) +
@@ -90,13 +90,13 @@ check_layer(void)
 	CHECK(px[2] > 200 && px[3] == 255 &&
 	    IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	CFRelease(s);
-	mak4_status_canvas_clear(&canvas);
+	mkd_status_canvas_clear(&canvas);
 }
 
 static void
 check(int flipped, double scale)
 {
-	struct Mak4StatusCanvas canvas = {0};
+	struct MkdStatusCanvas canvas = {0};
 	BitmapRoot *root = [[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
 	BitmapChild *child = [[BitmapChild alloc] initWithFrame:root.bounds];
 	NSWindow *window = [[NSWindow alloc] initWithContentRect:root.bounds
@@ -109,7 +109,7 @@ check(int flipped, double scale)
 	root.captureScale = scale;
 	[root addSubview:child];
 	window.contentView = root;
-	surface = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
+	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
 	CHECK(surface && IOSurfaceGetWidth(surface) == (size_t)(12 * scale) &&
 	    window.windowNumber == -1 && IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	bytes = IOSurfaceGetBaseAddress(surface);
@@ -119,18 +119,18 @@ check(int flipped, double scale)
 	CHECK(bytes[red + 2] > 200 && bytes[red] < 10 && bytes[blue] > 200 &&
 	    bytes[blue + 2] < 10 && bytes[3] == 0);
 	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same == surface && root.captures.count == 1);
 	CFRelease(same);
 	root.failing = YES;
-	CHECK(!mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface) &&
+	CHECK(!mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface) &&
 	    !canvas.drawing && !canvas.bitmap);
 	root.failing = NO;
-	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same == surface);
 	CFRelease(same);
 	child.translucent = YES; child.needsDisplay = YES;
-	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same && same != surface);
 	CFRelease(surface); surface = same;
 	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
@@ -139,7 +139,7 @@ check(int flipped, double scale)
 	    bytes[red + 2] >= 126 && bytes[red + 2] <= 129);
 	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	child.empty = YES; child.needsDisplay = YES;
-	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same && same != surface && IOSurfaceLock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	bytes = IOSurfaceGetBaseAddress(same);
 	for (y = 0; y < IOSurfaceGetHeight(same); y++)
@@ -148,12 +148,12 @@ check(int flipped, double scale)
 	CHECK(IOSurfaceUnlock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	CFRelease(same); CFRelease(surface);
 	[child removeFromSuperview];
-	surface = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
+	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
 	CHECK(surface && !canvas.bitmap); CFRelease(surface);
 	[root addSubview:child];
-	surface = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
+	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
 	CHECK(surface && canvas.bitmap); CFRelease(surface);
-	mak4_status_canvas_clear(&canvas);
+	mkd_status_canvas_clear(&canvas);
 }
 
 int
@@ -168,10 +168,10 @@ main(void)
 			check(cases[i].flipped, cases[i].scale);
 		check_layer();
 		check_appearance();
-		CHECK(mak4_status_scene_builtin("com.apple.menuextra.clock") &&
-		    !mak4_status_scene_applet("com.apple.menuextra.clock") &&
-		    !mak4_status_scene_builtin("org.example.TrayItem") &&
-		    !strcmp(mak4_status_scene_applet("com.apple.menuextra.now-playing"), "nowplaying"));
+		CHECK(mkd_status_scene_builtin("com.apple.menuextra.clock") &&
+		    !mkd_status_scene_applet("com.apple.menuextra.clock") &&
+		    !mkd_status_scene_builtin("org.example.TrayItem") &&
+		    !strcmp(mkd_status_scene_applet("com.apple.menuextra.now-playing"), "nowplaying"));
 	}
 	puts("PASS: bitmap child capture, orientation, transparency and exceptions");
 	return 0;

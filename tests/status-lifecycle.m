@@ -133,12 +133,12 @@ static void constructionthreads(void) {
 	CHECK(allocm && initm);
 	oldalloc = method_setImplementation(allocm, (IMP)backingfixture);
 	oldinit = method_setImplementation(initm, (IMP)constructfixture);
-	CHECK(mak4_status_lifecycle_hook(changed, 1) && !init_item(NSStatusItem.class, nil, 22, 0, 0) && workerallocations == 1);
+	CHECK(mkd_status_lifecycle_hook(changed, 1) && !init_item(NSStatusItem.class, nil, 22, 0, 0) && workerallocations == 1);
 	constructionthrows = 1;
 	@try { (void)init_item(NSStatusItem.class, nil, 22, 0, 0); }
 	@catch (NSException *exception) { CHECK([exception.name isEqual:@"ConstructionFixture"]); caught = 1; }
 	CHECK(caught && workerallocations == 2 && [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil] &&
-	    mak4_status_lifecycle_unhook() && method_getImplementation(allocm) == (IMP)backingfixture &&
+	    mkd_status_lifecycle_unhook() && method_getImplementation(allocm) == (IMP)backingfixture &&
 	    method_getImplementation(initm) == (IMP)constructfixture);
 	method_setImplementation(allocm, oldalloc); method_setImplementation(initm, oldinit);
 }
@@ -146,7 +146,7 @@ static void constructionthreads(void) {
 static void unsupporteddispose(id self, SEL selector) { (void)self; (void)selector; ++unexpecteddispose; }
 static void rejectnumber(id self, SEL selector, NSInteger number) {
 	(void)self; (void)selector;
-	CHECK(number == -1 && mak4_status_lifecycle_state(disposalitem)[@"retiredWindow"]);
+	CHECK(number == -1 && mkd_status_lifecycle_state(disposalitem)[@"retiredWindow"]);
 	@throw [NSException exceptionWithName:@"FixtureDisposal" reason:@"Backing disposal failed" userInfo:nil];
 }
 
@@ -161,7 +161,7 @@ static void retainedmodels(void) {
 		orphanid = orphan.windowNumber;
 	}
 	CHECK(originalid > 0 && orphanid > 0 && originalid != orphanid &&
-	    !mak4_status_dispose_backings((__bridge void *)item, (__bridge void *)original) && original.windowNumber == originalid);
+	    !mkd_status_dispose_backings((__bridge void *)item, (__bridge void *)original) && original.windowNumber == originalid);
 	base = object_getClass(original);
 	unsupported = objc_allocateClassPair(base, "LifecycleUnsupportedBacking", 0);
 	rejecting = objc_allocateClassPair(base, "LifecycleRejectBacking", 0);
@@ -170,18 +170,18 @@ static void retainedmodels(void) {
 	    class_addMethod(rejecting, sel_registerName("_setWindowNumber:"), (IMP)rejectnumber, "v24@0:8q16"));
 	objc_registerClassPair(unsupported); objc_registerClassPair(rejecting);
 	object_setClass(original, unsupported);
-	CHECK(mak4_status_lifecycle_hook(changed, 1));
-	@autoreleasepool { CHECK(mak4_status_lifecycle_retire(item) && mak4_status_lifecycle_state(item)[@"retiredWindow"] == original); }
+	CHECK(mkd_status_lifecycle_hook(changed, 1));
+	@autoreleasepool { CHECK(mkd_status_lifecycle_retire(item) && mkd_status_lifecycle_state(item)[@"retiredWindow"] == original); }
 	CHECK(!unexpecteddispose && original.windowNumber == originalid);
 	object_setClass(original, rejecting); disposalitem = item;
-	@autoreleasepool { CHECK(mak4_status_lifecycle_state(item)[@"retiredWindow"] == original); }
+	@autoreleasepool { CHECK(mkd_status_lifecycle_state(item)[@"retiredWindow"] == original); }
 	CHECK(original.windowNumber == originalid);
 	disposalitem = nil; object_setClass(original, base);
-	@autoreleasepool { CHECK(!mak4_status_lifecycle_state(item)[@"retiredWindow"]); }
+	@autoreleasepool { CHECK(!mkd_status_lifecycle_state(item)[@"retiredWindow"]); }
 	wait_window_gone(originalid, orphanid);
 	CHECK(original.windowNumber == -1 && orphan.windowNumber == -1 && !test_server_has_window(originalid) &&
-	    !test_server_has_window(orphanid) && mak4_status_dispose_backings((__bridge void *)item, (__bridge void *)original) &&
-	    mak4_status_lifecycle_unhook() && object_getIvar(item, status_fwindow()) == button.window &&
+	    !test_server_has_window(orphanid) && mkd_status_dispose_backings((__bridge void *)item, (__bridge void *)original) &&
+	    mkd_status_lifecycle_unhook() && object_getIvar(item, status_fwindow()) == button.window &&
 	    item.button == button && button.window != original && button.window.windowNumber > 0);
 	[NSStatusBar.systemStatusBar removeStatusItem:item];
 }
@@ -190,16 +190,16 @@ static void inertitems(void) {
 	NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:24], *removed = [NSStatusBar.systemStatusBar statusItemWithLength:24];
 	NSStatusBarButton *button = item.button; Method method;
 	Ivar window = status_fwindow(), scene = class_getInstanceVariable(object_getClass(item), "_sceneIdentifier");
-	CHECK(scene && mak4_status_lifecycle_hook(changed, 1));
-	mak4_status_lifecycle_inert(item); mak4_status_lifecycle_inert(removed);
+	CHECK(scene && mkd_status_lifecycle_hook(changed, 1));
+	mkd_status_lifecycle_inert(item); mkd_status_lifecycle_inert(removed);
 	CHECK(!object_getIvar(item, window) && !button.window);
 	item.visible = YES;
 	CHECK(!object_getIvar(item, scene) && !object_getIvar(removed, window));
 	[NSStatusBar.systemStatusBar removeStatusItem:removed];
 	method = backing_alloc_method(); allocation = method_setImplementation(method, (IMP)allocate); failallocation = 1;
-	CHECK(!mak4_status_lifecycle_unhook() && !mak4_status_lifecycle_active(item) && !object_getIvar(item, window) && !button.window);
+	CHECK(!mkd_status_lifecycle_unhook() && !mkd_status_lifecycle_active(item) && !object_getIvar(item, window) && !button.window);
 	failallocation = 0; method_setImplementation(method, allocation);
-	CHECK(mak4_status_lifecycle_unhook() && object_getIvar(item, window) &&
+	CHECK(mkd_status_lifecycle_unhook() && object_getIvar(item, window) &&
 	    button.window == object_getIvar(item, window) && !object_getIvar(removed, window));
 	[NSStatusBar.systemStatusBar removeStatusItem:item];
 }
@@ -207,10 +207,10 @@ static void inertitems(void) {
 static void localitem(void) {
 	Class local = objc_getClass("NSLocalStatusItem"); Ivar registration = class_getInstanceVariable(local, "_cgsItem");
 	NSStatusItem *item; NSStatusBarButton *button;
-	CHECK(local && registration && mak4_status_lifecycle_hook(changed, 1));
+	CHECK(local && registration && mkd_status_lifecycle_hook(changed, 1));
 	item = init_item(local, NSStatusBar.systemStatusBar, 24, 1000, 0); button = item.button;
-	CHECK(button && !button.window && !object_getIvar(item, registration) && mak4_status_lifecycle_state(item) &&
-	    mak4_status_lifecycle_unhook() && item.button == button && button.window && object_getIvar(item, registration));
+	CHECK(button && !button.window && !object_getIvar(item, registration) && mkd_status_lifecycle_state(item) &&
+	    mkd_status_lifecycle_unhook() && item.button == button && button.window && object_getIvar(item, registration));
 	[NSStatusBar.systemStatusBar removeStatusItem:item];
 	puts("PASS: local item suppresses window and registration until restore");
 }
@@ -218,27 +218,27 @@ static void localitem(void) {
 static void creationpressure(void) {
 	NSMutableArray *items = [NSMutableArray new], *views = [NSMutableArray new];
 	Ivar window = status_fwindow(); uint64_t previous = 0;
-	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	CHECK(mkd_status_lifecycle_hook(changed, 1));
 	for (unsigned i = 0; i < 128; i++) {
 		@autoreleasepool {
 			NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:24];
 			NSView *view = [[LifecycleOwnedView alloc] initWithFrame:NSMakeRect(0, 0, 24, 22)];
 			uint64_t identity;
 			test_status_set_view(item, view); item.visible = i % 2 == 0;
-			identity = [mak4_status_lifecycle_state(item)[@"identity"] unsignedLongLongValue];
+			identity = [mkd_status_lifecycle_state(item)[@"identity"] unsignedLongLongValue];
 			CHECK(identity > previous && !object_getIvar(item, window) && !view.window);
 			previous = identity; [items addObject:item]; [views addObject:view];
 		}
 	}
 	for (unsigned i = 0; i < 128; i += 2) [NSStatusBar.systemStatusBar removeStatusItem:items[i]];
-	CHECK([mak4_status_lifecycle_items() count] == 64 && mak4_status_lifecycle_unhook());
+	CHECK([mkd_status_lifecycle_items() count] == 64 && mkd_status_lifecycle_unhook());
 	for (unsigned i = 0; i < 128; i++) {
 		NSStatusItem *item = items[i]; NSView *view = views[i];
 		if (i % 2 == 0) { CHECK(!object_getIvar(item, window) && !view.window); continue; }
 		CHECK(test_status_get_view(item) == view && object_getIvar(item, window) && !item.visible);
 		[NSStatusBar.systemStatusBar removeStatusItem:item];
 	}
-	mak4_status_lifecycle_clear();
+	mkd_status_lifecycle_clear();
 }
 
 static void replacecustom(BOOL translates) {
@@ -248,9 +248,9 @@ static void replacecustom(BOOL translates) {
 	Method method;
 	firstwidth.active = secondwidth.active = YES; test_status_set_view(item, first);
 	first.translatesAutoresizingMaskIntoConstraints = NO; second.translatesAutoresizingMaskIntoConstraints = translates;
-	CHECK(mak4_status_lifecycle_hook(changed, 1) && mak4_status_lifecycle_retire(item) && !firstwidth.active && !first.window);
+	CHECK(mkd_status_lifecycle_hook(changed, 1) && mkd_status_lifecycle_retire(item) && !firstwidth.active && !first.window);
 	test_status_set_view(item, second);
-	CHECK(mak4_status_lifecycle_state(item)[@"root"] == second && firstwidth.active &&
+	CHECK(mkd_status_lifecycle_state(item)[@"root"] == second && firstwidth.active &&
 	    !first.translatesAutoresizingMaskIntoConstraints && !secondwidth.active && !second.window);
 	test_status_set_view(item, first);
 	CHECK(secondwidth.active && !firstwidth.active && second.translatesAutoresizingMaskIntoConstraints == translates && !first.window && !second.window);
@@ -260,12 +260,12 @@ static void replacecustom(BOOL translates) {
 	test_status_set_view(item, second); CHECK(!secondwidth.active && !second.window);
 	method = class_getInstanceMethod(objc_getClass("NSStatusBarWindow"), sel_registerName("setStatusBarView:"));
 	attachment = method_setImplementation(method, (IMP)attach); attachments = 1; failattachment = 1;
-	CHECK(!mak4_status_lifecycle_unhook() && !secondwidth.active && !second.window && second.translatesAutoresizingMaskIntoConstraints);
+	CHECK(!mkd_status_lifecycle_unhook() && !secondwidth.active && !second.window && second.translatesAutoresizingMaskIntoConstraints);
 	failattachment = 0; method_setImplementation(method, attachment);
-	CHECK(mak4_status_lifecycle_unhook() && test_status_get_view(item) == second && second.window &&
+	CHECK(mkd_status_lifecycle_unhook() && test_status_get_view(item) == second && second.window &&
 	    firstwidth.active && secondwidth.active && !first.translatesAutoresizingMaskIntoConstraints &&
 	    second.translatesAutoresizingMaskIntoConstraints == translates);
-	[NSStatusBar.systemStatusBar removeStatusItem:item]; mak4_status_lifecycle_clear();
+	[NSStatusBar.systemStatusBar removeStatusItem:item]; mkd_status_lifecycle_clear();
 	puts("PASS: custom-view replacement and restoration retry preserve constraints and autoresizing translation");
 }
 
@@ -274,8 +274,8 @@ static void arbitrarycustompressure(void) {
 	NSStatusItem *item, *preexisting = init_item(LifecycleSubclass.class, NSStatusBar.systemStatusBar, 26, 1000, 0);
 	LifecycleWindowAwareView *aware; LifecycleKVOView *kvo; NSView *plain; NSWindow *model;
 	Ivar window = status_fwindow();
-	CHECK(object_getIvar(preexisting, window) && mak4_status_lifecycle_hook(changed, 1) &&
-	    mak4_status_lifecycle_retire(preexisting) && !object_getIvar(preexisting, window));
+	CHECK(object_getIvar(preexisting, window) && mkd_status_lifecycle_hook(changed, 1) &&
+	    mkd_status_lifecycle_retire(preexisting) && !object_getIvar(preexisting, window));
 	for (unsigned i = 0; i < 64; i++) {
 		@autoreleasepool {
 			item = i % 4 == 3 ? init_item(LifecycleSubclass.class, NSStatusBar.systemStatusBar, 28, 1000, 0) : [NSStatusBar.systemStatusBar statusItemWithLength:28];
@@ -284,7 +284,7 @@ static void arbitrarycustompressure(void) {
 				aware = [[LifecycleWindowAwareView alloc] initWithFrame:NSMakeRect(0, 0, 28, 22)];
 				test_status_set_view(item, aware);
 				CHECK(aware.window && aware.window.windowNumber == -1 && aware.movedToWindow > 0 && aware.lastWindowNumber == -1 && !object_getIvar(item, window));
-				mak4_status_lifecycle_place(item, NSMakeRect(100 + i * 2, 500, 28, 48));
+				mkd_status_lifecycle_place(item, NSMakeRect(100 + i * 2, 500, 28, 48));
 				CHECK(NSEqualRects(aware.window.frame, NSMakeRect(100 + i * 2, 500, 28, 48)));
 				[views addObject:aware]; [models addObject:aware.window];
 			} else if (i % 3 == 1) {
@@ -306,9 +306,9 @@ static void arbitrarycustompressure(void) {
 	test_status_set_view(item, aware); CHECK(aware.window == model && model.windowNumber == -1 && !object_getIvar(item, window));
 	for (unsigned i = 1; i < 64; i += 2) {
 		[NSStatusBar.systemStatusBar removeStatusItem:items[i]];
-		if (mak4_status_lifecycle_state(items[i])) ((void (*)(id, SEL))objc_msgSend)(items[i], sel_registerName("_uninstall"));
+		if (mkd_status_lifecycle_state(items[i])) ((void (*)(id, SEL))objc_msgSend)(items[i], sel_registerName("_uninstall"));
 	}
-	CHECK([mak4_status_lifecycle_items() count] == 33 && mak4_status_lifecycle_unhook() && object_getIvar(preexisting, window));
+	CHECK([mkd_status_lifecycle_items() count] == 33 && mkd_status_lifecycle_unhook() && object_getIvar(preexisting, window));
 	[NSStatusBar.systemStatusBar removeStatusItem:preexisting];
 	for (unsigned i = 0; i < 64; i++) {
 		item = items[i];
@@ -318,7 +318,7 @@ static void arbitrarycustompressure(void) {
 		if (models[i] != NSNull.null) CHECK([views[i] window] == models[i]);
 		[NSStatusBar.systemStatusBar removeStatusItem:item];
 	}
-	mak4_status_lifecycle_clear();
+	mkd_status_lifecycle_clear();
 	puts("PASS: arbitrary window-aware/KVO/subclass custom views stay unbacked under creation pressure and restore cleanly");
 }
 
@@ -329,16 +329,16 @@ static void existingbuttonsubclass(void) {
 		button = item.button; button.target = item; button.action = @selector(activate:);
 		button.title = @"Fixture"; window = button.window; number = window.windowNumber;
 	}
-	CHECK(number > 0 && mak4_status_lifecycle_hook(changed, 1));
-	@autoreleasepool { CHECK(mak4_status_lifecycle_retire(item)); }
+	CHECK(number > 0 && mkd_status_lifecycle_hook(changed, 1));
+	@autoreleasepool { CHECK(mkd_status_lifecycle_retire(item)); }
 	CHECK(!object_getIvar(item, field) && !button.window); wait_window_gone(number, -1);
 	CHECK(window.windowNumber == -1 && !test_server_has_window(number) && item.button == button &&
 	    button.target == item && button.action == @selector(activate:) &&
 	    [button sendAction:button.action to:button.target] && item.activations == 1 && item.initializedWithWindow &&
-	    mak4_status_lifecycle_unhook() && item.button == button && button.window != window &&
+	    mkd_status_lifecycle_unhook() && item.button == button && button.window != window &&
 	    button.window.windowNumber > 0 && object_getIvar(item, field) == button.window &&
 	    [button sendAction:button.action to:button.target] && item.activations == 2 && item.initializedWithWindow);
-	[NSStatusBar.systemStatusBar removeStatusItem:item]; mak4_status_lifecycle_clear();
+	[NSStatusBar.systemStatusBar removeStatusItem:item]; mkd_status_lifecycle_clear();
 	puts("PASS: initialized button subclasses dispose native backing, keep actions and restore without rerunning their initializer");
 }
 
@@ -359,11 +359,11 @@ check_native_getter(Method getter)
 	IMP original;
 	void *items;
 
-	CHECK(getter && mak4_status_native_items());
+	CHECK(getter && mkd_status_native_items());
 	original = method_setImplementation(getter, (IMP)foreign_getter);
-	items = mak4_status_native_items();
+	items = mkd_status_native_items();
 	method_setImplementation(getter, original);
-	CHECK(!items && !foreign_calls && mak4_status_native_items());
+	CHECK(!items && !foreign_calls && mkd_status_native_items());
 }
 
 int main(void) {
@@ -384,41 +384,41 @@ int main(void) {
 			fixed = [ownedview.heightAnchor constraintEqualToConstant:22]; fixed.active = YES;
 			ownedframe = ownedwindow.frame; viewframe = ownedview.frame;
 		}
-		CHECK(mak4_status_lifecycle_hook(changed, 1) && !*mak4_status_lifecycle_error());
+		CHECK(mkd_status_lifecycle_hook(changed, 1) && !*mkd_status_lifecycle_error());
 		@autoreleasepool {
-			CHECK(mak4_status_lifecycle_retire(owned) && !*mak4_status_lifecycle_error() &&
-			    !mak4_status_lifecycle_retire(owned) && !strcmp(mak4_status_lifecycle_error(), "item already retired"));
+			CHECK(mkd_status_lifecycle_retire(owned) && !*mkd_status_lifecycle_error() &&
+			    !mkd_status_lifecycle_retire(owned) && !strcmp(mkd_status_lifecycle_error(), "item already retired"));
 		}
 		CHECK(ownedwindow && ownedwindow.windowNumber == -1 && !ownedview.window && !object_getIvar(owned, window) &&
-		    !fixed.active && mak4_status_lifecycle_state(owned)[@"root"] == ownedview &&
-		    mak4_status_lifecycle_unhook() && ownedview.window == ownedwindow && fixed.active);
+		    !fixed.active && mkd_status_lifecycle_state(owned)[@"root"] == ownedview &&
+		    mkd_status_lifecycle_unhook() && ownedview.window == ownedwindow && fixed.active);
 		[ownedview.window layoutIfNeeded];
 		CHECK(NSWidth(ownedview.window.frame) == NSWidth(ownedframe) && NSHeight(ownedview.window.frame) == NSHeight(original.frame) &&
 		    NSEqualRects(ownedview.frame, viewframe) && object_getIvar(owned, window) == ownedview.window);
 		[NSStatusBar.systemStatusBar removeStatusItem:owned];
-		CHECK(mak4_status_lifecycle_hook(changed, 1) && [existing screen] == original.screen);
+		CHECK(mkd_status_lifecycle_hook(changed, 1) && [existing screen] == original.screen);
 		@autoreleasepool {
 			NSStatusItem *subclass = init_item(LifecycleSubclass.class, NSStatusBar.systemStatusBar, 22, 1000, 0);
-			CHECK(!object_getIvar(subclass, window) && mak4_status_lifecycle_state(subclass));
+			CHECK(!object_getIvar(subclass, window) && mkd_status_lifecycle_state(subclass));
 			[NSStatusBar.systemStatusBar removeStatusItem:subclass];
 		}
 		@autoreleasepool {
 			LifecycleWindowSubclass *subclass = init_item(LifecycleWindowSubclass.class, NSStatusBar.systemStatusBar, 22, 1000, 0);
-			CHECK(subclass.initializedWithWindow && object_getIvar(subclass, window) && !mak4_status_lifecycle_state(subclass));
+			CHECK(subclass.initializedWithWindow && object_getIvar(subclass, window) && !mkd_status_lifecycle_state(subclass));
 			[NSStatusBar.systemStatusBar removeStatusItem:subclass];
 		}
 		windows = [NSSet setWithArray:NSApp.windows];
 		item = [NSStatusBar.systemStatusBar statusItemWithLength:48]; CHECK(item && !object_getIvar(item, window));
-		button = item.button; button.title = @"Windowless"; record = mak4_status_lifecycle_state(item);
+		button = item.button; button.title = @"Windowless"; record = mkd_status_lifecycle_state(item);
 		CHECK(record && [record[@"root"] frame].size.width == 48);
 		identity = [record[@"identity"] unsignedLongLongValue];
 		CHECK(identity > UINT32_MAX && !button.window && [item screen] == nil && NSEqualRects([item _approximatedWindowFrame], NSZeroRect));
-		mak4_status_lifecycle_place(item, NSMakeRect(800, 600, 48, 48));
+		mkd_status_lifecycle_place(item, NSMakeRect(800, 600, 48, 48));
 		CHECK(NSEqualRects([item _approximatedWindowFrame], NSMakeRect(800, 600, 48, 48)));
-		mak4_status_lifecycle_place(item, NSZeroRect); mak4_status_lifecycle_place(item, NSMakeRect(NAN, 0, 1, 1));
+		mkd_status_lifecycle_place(item, NSZeroRect); mkd_status_lifecycle_place(item, NSMakeRect(NAN, 0, 1, 1));
 		CHECK(NSEqualRects([item _approximatedWindowFrame], NSMakeRect(800, 600, 48, 48)));
 		for (NSScreen *screen in NSScreen.screens) {
-			mak4_status_lifecycle_place(item, NSMakeRect(NSMidX(screen.frame) - 24, NSMidY(screen.frame) - 24, 48, 48));
+			mkd_status_lifecycle_place(item, NSMakeRect(NSMidX(screen.frame) - 24, NSMidY(screen.frame) - 24, 48, 48));
 			CHECK([item screen] == screen);
 		}
 		CHECK(item.button == button && object_getIvar(existing, window) == original);
@@ -428,42 +428,42 @@ int main(void) {
 		item.visible = NO; CHECK(!item.visible); item.visible = YES; CHECK(item.visible && changes > 0);
 		key = [@"NSStatusItem Preferred Position " stringByAppendingString:item.autosaveName];
 		[NSUserDefaults.standardUserDefaults removeObjectForKey:key];
-		CHECK(isinf(mak4_status_preferred_position((__bridge void *)item)));
+		CHECK(isinf(mkd_status_preferred_position((__bridge void *)item)));
 		[NSUserDefaults.standardUserDefaults setFloat:123 forKey:key];
-		CHECK(mak4_status_preferred_position((__bridge void *)item) == 123);
+		CHECK(mkd_status_preferred_position((__bridge void *)item) == 123);
 		[NSUserDefaults.standardUserDefaults removeObjectForKey:key];
-		CHECK(isinf(mak4_status_preferred_position((__bridge void *)item)) && isinf(mak4_status_preferred_position(NULL)));
+		CHECK(isinf(mkd_status_preferred_position((__bridge void *)item)) && isinf(mkd_status_preferred_position(NULL)));
 		menu = [NSMenu new]; [menu addItemWithTitle:@"Fixture" action:nil keyEquivalent:@""]; item.menu = menu;
 		custom = [NSStatusBar.systemStatusBar statusItemWithLength:24];
 		view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 24, 22)]; test_status_set_view(custom, view);
-		CHECK(mak4_status_lifecycle_state(custom)[@"root"] == view && !custom.button && !view.window);
+		CHECK(mkd_status_lifecycle_state(custom)[@"root"] == view && !custom.button && !view.window);
 		[NSStatusBar.systemStatusBar removeStatusItem:custom];
-		CHECK([mak4_status_lifecycle_items() count] == 1 && [[NSSet setWithArray:NSApp.windows] isEqual:windows]);
+		CHECK([mkd_status_lifecycle_items() count] == 1 && [[NSSet setWithArray:NSApp.windows] isEqual:windows]);
 		method = backing_alloc_method(); allocation = method_setImplementation(method, (IMP)allocate); failallocation = 1;
-		CHECK(!mak4_status_lifecycle_unhook() && mak4_status_lifecycle_state(item) == record && !object_getIvar(item, window) && item.button == button);
+		CHECK(!mkd_status_lifecycle_unhook() && mkd_status_lifecycle_state(item) == record && !object_getIvar(item, window) && item.button == button);
 		failallocation = 0;
 		next = [NSStatusBar.systemStatusBar statusItemWithLength:30]; nextbutton = next.button; nextbutton.title = @"Second item";
-		CHECK(mak4_status_lifecycle_state(next));
+		CHECK(mkd_status_lifecycle_state(next));
 		attachmethod = class_getInstanceMethod(objc_getClass("NSStatusBarWindow"), sel_registerName("setStatusBarView:"));
 		attachment = method_setImplementation(attachmethod, (IMP)attach); failattachment = 1;
-		@autoreleasepool { CHECK(!mak4_status_lifecycle_unhook()); }
+		@autoreleasepool { CHECK(!mkd_status_lifecycle_unhook()); }
 		CHECK(attachments == 2 && !object_getIvar(item, window) && !object_getIvar(next, window) &&
-		    button.superview == record[@"root"] && nextbutton.superview == mak4_status_lifecycle_state(next)[@"root"] &&
+		    button.superview == record[@"root"] && nextbutton.superview == mkd_status_lifecycle_state(next)[@"root"] &&
 		    button.translatesAutoresizingMaskIntoConstraints && nextbutton.translatesAutoresizingMaskIntoConstraints &&
 		    [[NSSet setWithArray:NSApp.windows] isEqual:windows]);
 		next.length = 60; CHECK(NSWidth(nextbutton.frame) == 60);
 		failattachment = 0; method_setImplementation(attachmethod, attachment);
-		CHECK(mak4_status_lifecycle_unhook() && object_getIvar(item, window) && button.window && item.button == button &&
+		CHECK(mkd_status_lifecycle_unhook() && object_getIvar(item, window) && button.window && item.button == button &&
 		    [item screen] == button.window.screen && item.menu == menu && item.visible &&
 		    !object_getIvar(custom, window) && next.button == nextbutton && nextbutton.window);
 		[nextbutton.window layoutIfNeeded];
 		CHECK(NSWidth(nextbutton.window.frame) >= 60 && NSHeight(nextbutton.window.frame) == NSHeight(original.frame) && NSWidth(nextbutton.frame) == 60);
 		[NSStatusBar.systemStatusBar removeStatusItem:next];
-		CHECK(mak4_status_lifecycle_hook(changed, 1) && method_getImplementation(method) == (IMP)allocate);
+		CHECK(mkd_status_lifecycle_hook(changed, 1) && method_getImplementation(method) == (IMP)allocate);
 		next = [NSStatusBar.systemStatusBar statusItemWithLength:22];
-		CHECK(!object_getIvar(next, window) && [mak4_status_lifecycle_state(next)[@"identity"] unsignedLongLongValue] > identity);
-		[NSStatusBar.systemStatusBar removeStatusItem:next]; CHECK(mak4_status_lifecycle_unhook());
-		method_setImplementation(method, allocation); CHECK(mak4_status_lifecycle_unhook());
+		CHECK(!object_getIvar(next, window) && [mkd_status_lifecycle_state(next)[@"identity"] unsignedLongLongValue] > identity);
+		[NSStatusBar.systemStatusBar removeStatusItem:next]; CHECK(mkd_status_lifecycle_unhook());
+		method_setImplementation(method, allocation); CHECK(mkd_status_lifecycle_unhook());
 		[NSStatusBar.systemStatusBar removeStatusItem:item]; [NSStatusBar.systemStatusBar removeStatusItem:existing];
 		puts("PASS: windowless creation, content/length/visibility, removal, failed restoration recovery and chained rehook");
 	}

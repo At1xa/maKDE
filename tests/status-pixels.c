@@ -16,7 +16,7 @@ main(void)
 		mach_msg_header_t header;
 		unsigned char bytes[256];
 	} message;
-	struct Mak4StatusPixels *frame;
+	struct MkdStatusPixels *frame;
 	unsigned i;
 	pid_t owner;
 	uint64_t identity;
@@ -30,16 +30,16 @@ main(void)
 	unsigned char *base;
 
 	/* Icon.active is icon.frag's pow per component; alpha stays. */
-	mak4_status_pixels_highlight(px, sizeof(px), 3, 1);
+	mkd_status_pixels_highlight(px, sizeof(px), 3, 1);
 	CHECK(px[3] == 255 && px[7] == 40 && px[8] == 9 && px[11] == 0);
 	e = 1 / (2 * fmax(0.25, 0.7 * 40 / 255.0) + 0.5);
 	CHECK(px[4] == (unsigned char)lround(pow(10 / 255.0, e) * 255));
 	e = 1 / (2 * 0.7 + 0.5);
 	CHECK(px[0] == (unsigned char)lround(pow(64 / 255.0, e) * 255));
 	CHECK(px[2] == 255);
-	CHECK(!mak4_status_pixels_create(0, 7) && !mak4_status_pixels_create(7, 0));
-	a = mak4_status_pixels_create(11, 7);
-	b = mak4_status_pixels_create(11, 7);
+	CHECK(!mkd_status_pixels_create(0, 7) && !mkd_status_pixels_create(7, 0));
+	a = mkd_status_pixels_create(11, 7);
+	b = mkd_status_pixels_create(11, 7);
 	CHECK(a && b);
 	CHECK(IOSurfaceGetWidth(a) == 11 && IOSurfaceGetHeight(a) == 7);
 	CHECK(IOSurfaceGetPixelFormat(a) == 0x42475241);
@@ -52,13 +52,13 @@ main(void)
 			base[y * stride + x * 4] = base[y * stride + x * 4 + 3] = 255;
 	CHECK(IOSurfaceUnlock(b, 0, NULL) == kIOReturnSuccess);
 	port = test_mach_alloc_recv(1);
-	CHECK(mak4_status_send_pixels(port, 987, b, MACH_PORT_NULL) ==
+	CHECK(mkd_status_send_pixels(port, 987, b, MACH_PORT_NULL) ==
 	    MACH_MSG_SUCCESS);
 	CFRelease(b);
 	CHECK(mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
 	    sizeof(message), port, 1000, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
-	frame = (struct Mak4StatusPixels *)&message;
-	CHECK(message.header.msgh_id == MAK4_STATUS_PIXELS &&
+	frame = (struct MkdStatusPixels *)&message;
+	CHECK(message.header.msgh_id == MKD_STATUS_PIXELS &&
 	    message.header.msgh_size == sizeof(*frame) &&
 	    (message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
 	    frame->body.msgh_descriptor_count == 1 &&
@@ -75,53 +75,53 @@ main(void)
 	CHECK(IOSurfaceUnlock(received, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess);
 	CFRelease(received);
 	mach_msg_destroy(&message.header);
-	CHECK(mak4_status_send_pixels(port, 1128, a, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
+	CHECK(mkd_status_send_pixels(port, 1128, a, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
 	    KERN_SUCCESS && owner == getpid() && identity == 1128 &&
 	    received && IOSurfaceGetID(received) == IOSurfaceGetID(a));
 	CFRelease(received);
 	control = test_mach_alloc_recv(0);
-	CHECK(mak4_status_send_pixels(port, 1129, a, control) == KERN_SUCCESS);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity,
+	CHECK(mkd_status_send_pixels(port, 1129, a, control) == KERN_SUCCESS);
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity,
 	    &received, &returned) == KERN_SUCCESS &&
 	    owner == getpid() && identity == 1129 && returned == control);
 	CHECK(mach_port_get_refs(mach_task_self(), control, MACH_PORT_RIGHT_SEND, &after) ==
 	    KERN_SUCCESS && after == 1);
 	CHECK(mach_port_deallocate(mach_task_self(), returned) == KERN_SUCCESS);
 	CFRelease(received);
-	CHECK(mak4_status_send_pixels(port, 1130, a, control) == KERN_SUCCESS);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
+	CHECK(mkd_status_send_pixels(port, 1130, a, control) == KERN_SUCCESS);
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
 	    KERN_SUCCESS);
 	CHECK(mach_port_type(mach_task_self(), control, &type) == KERN_SUCCESS &&
 	    type == MACH_PORT_TYPE_RECEIVE);
-	CHECK(mak4_status_send_pixels(MACH_PORT_NULL, 2, a, control) == MACH_SEND_INVALID_DEST);
+	CHECK(mkd_status_send_pixels(MACH_PORT_NULL, 2, a, control) == MACH_SEND_INVALID_DEST);
 	CHECK(mach_port_type(mach_task_self(), control, &type) == KERN_SUCCESS &&
 	    type == MACH_PORT_TYPE_RECEIVE);
-	CHECK(mak4_status_send_pixels(port, 2, a, MACH_PORT_DEAD) == KERN_INVALID_RIGHT);
+	CHECK(mkd_status_send_pixels(port, 2, a, MACH_PORT_DEAD) == KERN_INVALID_RIGHT);
 	CFRelease(received);
-	CHECK(mak4_status_receive_pixels(port, 0, &owner, &identity, &received, NULL) ==
+	CHECK(mkd_status_receive_pixels(port, 0, &owner, &identity, &received, NULL) ==
 	    MACH_RCV_TIMED_OUT);
 	CHECK(mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1) ==
 	    KERN_SUCCESS);
 	cached = port;
-	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a, &current, &published) ==
+	CHECK(mkd_status_publish_pixels("unused", &cached, 1128, a, &current, &published) ==
 	    KERN_SUCCESS && published == 1 && current == a);
-	CHECK(mak4_status_publish_pixels_to(MACH_PORT_NULL, control, 1128, a, &current,
+	CHECK(mkd_status_publish_pixels_to(MACH_PORT_NULL, control, 1128, a, &current,
 	    &published) == MACH_SEND_INVALID_DEST && !published && current == a);
-	CHECK(mak4_status_publish_pixels_to(port, MACH_PORT_DEAD, 1128, a, &current,
+	CHECK(mkd_status_publish_pixels_to(port, MACH_PORT_DEAD, 1128, a, &current,
 	    &published) == KERN_INVALID_RIGHT && !published && current == a);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
 	    KERN_SUCCESS);
 	CFRelease(received);
 	/* The canvas returns the current frame for unchanged pixels. */
-	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a, &current, &published) ==
+	CHECK(mkd_status_publish_pixels("unused", &cached, 1128, a, &current, &published) ==
 	    KERN_SUCCESS && published == 0 && current == a);
-	candidate = mak4_status_pixels_create(11, 7);
-	CHECK(candidate && mak4_status_receive_pixels(port, 0, &owner, &identity,
+	candidate = mkd_status_pixels_create(11, 7);
+	CHECK(candidate && mkd_status_receive_pixels(port, 0, &owner, &identity,
 	    &received, NULL) == MACH_RCV_TIMED_OUT);
-	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, candidate, &current,
+	CHECK(mkd_status_publish_pixels("unused", &cached, 1128, candidate, &current,
 	    &published) == KERN_SUCCESS && published == 1 && current == candidate);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
 	    KERN_SUCCESS);
 	CFRelease(received);
 	test_mach_set_qlimit(port, 1);
@@ -131,29 +131,29 @@ main(void)
 	    KERN_SUCCESS);
 	CHECK(mach_port_get_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, &host_before) ==
 	    KERN_SUCCESS);
-	CHECK(mak4_status_send_pixels(port, 1, a, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
-	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a, &current, &published) ==
+	CHECK(mkd_status_send_pixels(port, 1, a, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
+	CHECK(mkd_status_publish_pixels("unused", &cached, 1128, a, &current, &published) ==
 	    MACH_SEND_TIMED_OUT && published == 0 && current == candidate);
-	CHECK(mak4_status_publish_pixels_to(port, control, 1128, a, &current, &published) ==
+	CHECK(mkd_status_publish_pixels_to(port, control, 1128, a, &current, &published) ==
 	    MACH_SEND_TIMED_OUT && !published && current == candidate);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity, &received, NULL) ==
 	    KERN_SUCCESS);
 	CFRelease(received);
-	CHECK(mak4_status_publish_pixels_to(port, control, 1128, a, &current, &published) ==
+	CHECK(mkd_status_publish_pixels_to(port, control, 1128, a, &current, &published) ==
 	    KERN_SUCCESS && published && current == a);
-	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity, &received, &returned) ==
+	CHECK(mkd_status_receive_pixels(port, 1000, &owner, &identity, &received, &returned) ==
 	    KERN_SUCCESS && returned == control && identity == 1128);
 	CFRelease(received);
 	CHECK(mach_port_deallocate(mach_task_self(), returned) == KERN_SUCCESS);
-	CHECK(mak4_status_send_pixels(port, 1, a, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
+	CHECK(mkd_status_send_pixels(port, 1, a, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
 	for (i = 0; i < 8; i++)
-		CHECK(mak4_status_send_pixels(port, 2, a, control) == MACH_SEND_TIMED_OUT);
+		CHECK(mkd_status_send_pixels(port, 2, a, control) == MACH_SEND_TIMED_OUT);
 	CHECK(mach_port_type(mach_task_self(), control, &type) == KERN_SUCCESS &&
 	    type == MACH_PORT_TYPE_RECEIVE);
-	CHECK(mak4_status_receive_pixels(MACH_PORT_NULL, 0, &owner, &identity,
+	CHECK(mkd_status_receive_pixels(MACH_PORT_NULL, 0, &owner, &identity,
 	    &received, &returned) != KERN_SUCCESS);
 	CHECK(!owner && !identity && !received && returned == MACH_PORT_NULL);
-	CHECK(mak4_status_send_pixels(MACH_PORT_NULL, 2, a, MACH_PORT_NULL) ==
+	CHECK(mkd_status_send_pixels(MACH_PORT_NULL, 2, a, MACH_PORT_NULL) ==
 	    MACH_SEND_INVALID_DEST);
 	CHECK(mach_port_get_refs(mach_task_self(), exported, MACH_PORT_RIGHT_SEND, &after) ==
 	    KERN_SUCCESS);
@@ -164,7 +164,7 @@ main(void)
 	CFRelease(current);
 	CFRelease(candidate);
 	CFRelease(a);
-	CHECK(mak4_status_pixels_close(port) == KERN_SUCCESS);
+	CHECK(mkd_status_pixels_close(port) == KERN_SUCCESS);
 	CHECK(mach_port_mod_refs(mach_task_self(), control, MACH_PORT_RIGHT_RECEIVE, -1) ==
 	    KERN_SUCCESS);
 	puts("PASS: C IOSurface pixels, return capabilities, legacy packets, "

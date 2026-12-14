@@ -217,7 +217,7 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 	Q ab = s->c[k != 0], at = s->c[2 + (k != 0)], bs = ab, col = at;
 	Q gl = { 0 }, lt, dk, sh, c9[9], lc[2], it, ic;
 	CGFloat ls[9], ll[2] = { 0, 1 }, cp[4];
-	int sz = MAK4_BUTTON_LOGICAL_SIZE, ssz = 21 * sz / 22;
+	int sz = MKD_BUTTON_LOGICAL_SIZE, ssz = 21 * sz / 22;
 	int px = sz * sc, spx = ssz * sc, i;
 	double off = .5 * (sz - ssz), kk = s->k, tg, lo, hi, a, r;
 	long ox = lround(off * sc);
@@ -243,8 +243,8 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 		col = fx(s, 1, at, ab, 1);
 	}
 	I(st == 2 || st == 3, col = gl = s->c[k ? 4 : 5]);
-	DIE(!(sl = mak4_bitmap_ctx(((size_t)spx), ((size_t)spx), 0, 0)) ||
-	            !(cx = mak4_bitmap_ctx(((size_t)px), ((size_t)px), 0, 0)),
+	DIE(!(sl = mkd_bitmap_ctx(((size_t)spx), ((size_t)spx), 0, 0)) ||
+	            !(cx = mkd_bitmap_ctx(((size_t)px), ((size_t)px), 0, 0)),
 	    "bitmap context failed");
 	CG(TranslateCTM, sl, 0, spx);
 	CG(ScaleCTM, sl, spx / 21., -spx / 21.);
@@ -319,7 +319,7 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 	}
 	DIE(!(oi = CGBitmapContextCreateImage(cx)), "create image failed");
 	CGContextRelease(cx);
-	DIE(mak4_image_write_png(oi, out) < 0, "cannot write %s", out);
+	DIE(mkd_image_write_png(oi, out) < 0, "cannot write %s", out);
 	CGImageRelease(oi);
 }
 int

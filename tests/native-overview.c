@@ -61,7 +61,7 @@ test_cf_release(CFTypeRef obj)
 	if (!obj)
 		return;
 	if (CFGetTypeID(obj) == CFStringGetTypeID() &&
-	    CFStringHasPrefix((CFStringRef)obj, CFSTR("mak4.test.observer.")))
+	    CFStringHasPrefix((CFStringRef)obj, CFSTR("mkd.test.observer.")))
 		__atomic_sub_fetch(&live_observers, 1, __ATOMIC_RELEASE);
 	else if (CFGetTypeID(obj) == CFNumberGetTypeID())
 		__atomic_sub_fetch(&live_apps, 1, __ATOMIC_RELEASE);
@@ -74,7 +74,7 @@ test_observer_create(pid_t pid, AXObserverCallback fn, AXObserverRef *out)
 	__atomic_add_fetch(&live_observers, 1, __ATOMIC_RELAXED);
 	last_callback = fn;
 	*out = (AXObserverRef)CFStringCreateWithFormat(
-		NULL, NULL, CFSTR("mak4.test.observer.%d"), pid);
+		NULL, NULL, CFSTR("mkd.test.observer.%d"), pid);
 	return kAXErrorSuccess;
 }
 
@@ -132,7 +132,7 @@ test_copy_attr(AXUIElementRef el, CFStringRef attr, CFTypeRef *out)
 			*out = NULL;
 			return kAXErrorFailure;
 		}
-		kids[0] = CFSTR("mak4.test.child");
+		kids[0] = CFSTR("mkd.test.child");
 		*out = CFArrayCreate(NULL, kids, 1, &kCFTypeArrayCallBacks);
 		return kAXErrorSuccess;
 	}
@@ -221,18 +221,18 @@ main(void)
 {
 	void *pool = objc_autoreleasePoolPush();
 	CFRunLoopSourceContext ctx = { 0 };
-	struct mak4_overview ov = { 0 };
+	struct mkd_overview ov = { 0 };
 	__block int changed_calls = 0, last_active = -1, saw_one = 0;
 	Class meta;
 
-	fake_app_cls = mak4_class_allocate(objc_getClass("NSObject"),
+	fake_app_cls = mkd_class_allocate(objc_getClass("NSObject"),
 	                                   "FakeRunningApp_", &fake_app_cls);
 	CHECK(fake_app_cls != Nil);
 	meta = object_getClass((id)fake_app_cls);
-	CHECK(mak4_class_method(meta,
+	CHECK(mkd_class_method(meta,
 	                        "runningApplicationsWithBundleIdentifier:",
 	                        (IMP)fake_running_apps, "@@:@") &&
-	      mak4_class_method(fake_app_cls, "processIdentifier",
+	      mkd_class_method(fake_app_cls, "processIdentifier",
 	                        (IMP)fake_process_id, "i@:"));
 	objc_registerClassPair(fake_app_cls);
 
@@ -245,7 +245,7 @@ main(void)
 	fake_dock_pid = 100;
 	fail_add_at = 3;
 	add_calls = 0;
-	mak4_overview_start(&ov, 0, ^(int active) {
+	mkd_overview_start(&ov, 0, ^(int active) {
 	  changed_calls++;
 	  last_active = active;
 	  if (active)
@@ -253,7 +253,7 @@ main(void)
 	});
 	wait_pending();
 	check_that(ov.observer == NULL && ov.application == NULL &&
-	                   ov.pid == 0 && !mak4_overview_active(&ov) &&
+	                   ov.pid == 0 && !mkd_overview_active(&ov) &&
 	                   !CFRunLoopContainsSource(CFRunLoopGetMain(),
 	                                            fake_source,
 	                                            kCFRunLoopCommonModes) &&
@@ -265,7 +265,7 @@ main(void)
 	fail_add_at = 0;
 	add_calls = 0;
 	already_at = 2;
-	mak4_overview_refresh(&ov, 0);
+	mkd_overview_refresh(&ov, 0);
 	wait_pending();
 	check_that(ov.observer != NULL && ov.pid == 100 && add_calls == 4 &&
 	                   CFRunLoopContainsSource(CFRunLoopGetMain(),
@@ -281,13 +281,13 @@ main(void)
 	probe_result = 1;
 	changed_calls = 0;
 	saw_one = 0;
-	mak4_overview_refresh(&ov, 0);
+	mkd_overview_refresh(&ov, 0);
 	wait_sem(probe_entered);
 	last_callback(ov.observer, ov.application, CFSTR("AXExposeExit"), &ov);
 	probe_blocks = 0;
 	dispatch_semaphore_signal(probe_proceed);
 	wait_pending();
-	check_that(!mak4_overview_active(&ov) && !saw_one &&
+	check_that(!mkd_overview_active(&ov) && !saw_one &&
 	                   changed_calls == 0,
 	           "Live AXExposeExit bumps generation so in-flight probe "
 	           "cannot latch showing = 1");
@@ -297,17 +297,17 @@ main(void)
 	probe_blocks = 1;
 	probe_result = 1;
 	changed_calls = 0;
-	mak4_overview_refresh(&ov, 0);
+	mkd_overview_refresh(&ov, 0);
 	wait_sem(probe_entered);
 	last_callback(ov.observer, ov.application,
 	              CFSTR("AXExposeShowAllWindows"), &ov);
-	check_that(mak4_overview_active(&ov) == 1,
+	check_that(mkd_overview_active(&ov) == 1,
 	           "Live AXExposeShowAllWindows marks overview active");
 	last_callback(ov.observer, ov.application, CFSTR("AXExposeExit"), &ov);
 	probe_blocks = 0;
 	dispatch_semaphore_signal(probe_proceed);
 	wait_pending();
-	check_that(!mak4_overview_active(&ov) && last_active == 0 &&
+	check_that(!mkd_overview_active(&ov) && last_active == 0 &&
 	                   changed_calls == 2,
 	           "Show then Exit invalidates in-flight probe cleanly");
 
@@ -316,20 +316,20 @@ main(void)
 	fake_dock_pid = 103;
 	probe_result = 1;
 	changed_calls = 0;
-	mak4_overview_refresh(&ov, 0);
+	mkd_overview_refresh(&ov, 0);
 	wait_pending();
-	check_that(mak4_overview_active(&ov) == 1 && changed_calls == 1,
+	check_that(mkd_overview_active(&ov) == 1 && changed_calls == 1,
 	           "Uninterrupted async probe seeds active Mission Control");
 
 	/* Dock exit clears showing = 1 and tears down the dead observer. */
 	fake_dock_pid = 0;
-	mak4_overview_refresh(&ov, 0);
-	check_that(!mak4_overview_active(&ov) && ov.observer == NULL &&
+	mkd_overview_refresh(&ov, 0);
+	check_that(!mkd_overview_active(&ov) && ov.observer == NULL &&
 	                   ov.pid == 0 && last_active == 0 &&
 	                   !live_observers && !live_apps,
 	           "Dock exit refresh resets active overview and observer");
 
-	mak4_overview_stop(&ov);
+	mkd_overview_stop(&ov);
 	CFRelease(fake_source);
 	dispatch_release(probe_entered);
 	dispatch_release(probe_proceed);

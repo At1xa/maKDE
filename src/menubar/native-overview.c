@@ -10,7 +10,7 @@
                                    (o)->changed) ?                          \
                  (o)->changed((o)->showing) :                               \
                  (void)0)
-typedef struct mak4_overview Ov;
+typedef struct mkd_overview Ov;
 struct ov_pend {
 	struct ov_pend *next;
 	Ov *o;
@@ -125,7 +125,7 @@ ov_probe_async(Ov *o, unsigned int g)
 		       });
 }
 void
-mak4_overview_refresh(Ov *o, int sync)
+mkd_overview_refresh(Ov *o, int sync)
 {
 	id a;
 	pid_t cur;
@@ -183,11 +183,11 @@ mak4_overview_refresh(Ov *o, int sync)
 		});
 }
 void
-mak4_overview_stop(Ov *o)
+mkd_overview_stop(Ov *o)
 {
 	if (o) {
 		stop_src(o);
-		mak4_assign_block(&o->changed, 0);
+		mkd_assign_block(&o->changed, 0);
 		o->showing = 0;
 	}
 }

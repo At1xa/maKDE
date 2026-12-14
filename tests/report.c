@@ -6,7 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-int mak4_capture(char *const argv[], int merge_err, int null_err, char **out);
+int mkd_capture(char *const argv[], int merge_err, int null_err, char **out);
 
 char *argv0 = "report-test";
 static unsigned launches;
@@ -15,12 +15,12 @@ static int
 counted_capture(char *const argv[], int merge_err, int null_err, char **out)
 {
 	launches++;
-	return mak4_capture(argv, merge_err, null_err, out);
+	return mkd_capture(argv, merge_err, null_err, out);
 }
 
-#define mak4_capture counted_capture
+#define mkd_capture counted_capture
 #include "../src/report.c"
-#undef mak4_capture
+#undef mkd_capture
 
 #include "helpers.h"
 
@@ -35,15 +35,15 @@ capture_row(const char *dir, int argc, char *const argv[], char **out)
 	pid = fork();
 	CHECK(pid >= 0);
 	if (!pid) {
-		struct mak4_report rep;
+		struct mkd_report rep;
 		int rc;
 
 		close(p[0]);
 		CHECK(dup2(p[1], STDOUT_FILENO) >= 0);
 		close(p[1]);
-		mak4_report_init(&rep);
+		mkd_report_init(&rep);
 		rep.colour = 0;
-		rc = mak4_report_row(&rep, dir, argc, argv);
+		rc = mkd_report_row(&rep, dir, argc, argv);
 		fflush(NULL);
 		_exit(rc);
 	}
@@ -59,7 +59,7 @@ run_single(const char *tmp, const char *body, int rc_val, char **out)
 	char *dir = pathf("%s/rows", tmp), *rc_s = pathf("%d\n", rc_val);
 	int rc;
 
-	mak4_remove_tree(dir, 0);
+	mkd_remove_tree(dir, 0);
 	mkdir_p(dir);
 	test_write_textf(dir, "job", body);
 	test_write_textf(dir, "job.rc", rc_s);
@@ -77,7 +77,7 @@ run_dock(const char *tmp, const char *b1, int r1, const char *b2, int r2,
 	char s1[16], s2[16], s3[16];
 	int rc;
 
-	mak4_remove_tree(dir, 0);
+	mkd_remove_tree(dir, 0);
 	mkdir_p(dir);
 	snprintf(s1, sizeof(s1), "%d\n", r1);
 	snprintf(s2, sizeof(s2), "%d\n", r2);
@@ -103,7 +103,7 @@ test_classification(void)
 {
 	char tmp[PATH_MAX], *dir, *out, *missing;
 
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-report");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-report");
 	CHECK(run_single(tmp, "PASS: ready\n", 0, &out) == 0 &&
 	      strstr(out, "\n[  OK  ] job "));
 	free(out);
@@ -145,7 +145,7 @@ test_classification(void)
 	free(out);
 
 	dir = pathf("%s/rows", tmp);
-	mak4_remove_tree(dir, 0);
+	mkd_remove_tree(dir, 0);
 	mkdir_p(dir);
 	test_write_textf(dir, "menu-bar", "PASS: native menu bar retired\n");
 	test_write_textf(dir, "menu-bar.rc", "0\n");
@@ -170,10 +170,10 @@ test_classification(void)
 	      strstr(out, "\n[ FAIL ] Menu bar "));
 	free(out);
 
-	missing = pathf("%s/no-such-mak4-root", tmp);
+	missing = pathf("%s/no-such-mkd-root", tmp);
 	CHECK(capture_row(dir, 5,
 	                  (char *[]){ "Admin helper", "-", "exe", missing,
-	                              "mak4-root" },
+	                              "mkd-root" },
 	                  &out) == 0 &&
 	      strstr(out, "\n[ HALT ] Admin helper "));
 	free(out);
@@ -214,7 +214,7 @@ test_classification(void)
 	      strstr(out, "\n[ FAIL ] Dock "));
 	free(out);
 
-	mak4_remove_tree(dir, 0);
+	mkd_remove_tree(dir, 0);
 	mkdir_p(dir);
 	test_write_textf(dir, "panel", "NATV: panel native\n");
 	test_write_textf(dir, "panel.rc", "0\n");
@@ -240,7 +240,7 @@ test_classification(void)
 	      strstr(out, "\n[ FAIL ] Panel "));
 	free(out);
 	free(dir);
-	mak4_remove_tree(tmp, 1);
+	mkd_remove_tree(tmp, 1);
 }
 
 int
@@ -256,17 +256,17 @@ main(void)
 	int found = 0;
 	char name[2 * MAXCOMLEN + 1];
 
-	snapshot = mak4_processes(&count);
+	snapshot = mkd_processes(&count);
 	for (index = 0; index < count; index++)
 		found |= snapshot[index].kp_proc.p_pid == getpid();
 	free(snapshot);
 	CHECK(found);
 	CHECK(proc_name(getpid(), name, sizeof(name)) > 0);
-	CHECK(mak4_process_named(name) > 0);
-	CHECK(mak4_process_named(name) <= getpid());
-	CHECK(mak4_user_process_named(name) > 0);
-	CHECK(mak4_user_process_named(name) <= getpid());
-	CHECK(!mak4_user_process_named("mak4-no-such-process"));
+	CHECK(mkd_process_named(name) > 0);
+	CHECK(mkd_process_named(name) <= getpid());
+	CHECK(mkd_user_process_named(name) > 0);
+	CHECK(mkd_user_process_named(name) <= getpid());
+	CHECK(!mkd_user_process_named("mkd-no-such-process"));
 
 	CHECK(rss(getpid()) > 0);
 	CHECK(launches == 0);

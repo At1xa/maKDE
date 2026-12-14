@@ -43,18 +43,18 @@ displays(void)
 {
 	id out = MSG(id, CLS("NSMutableArray"), "array");
 	id screens = MSG(id, CLS("NSScreen"), "screens");
-	unsigned long i, n = mak4_count(screens);
+	unsigned long i, n = mkd_count(screens);
 
 	for (i = 0; i < n; i++) {
-		id s = mak4_at(screens, i);
+		id s = mkd_at(screens, i);
 		id desc = MSG(id, s, "deviceDescription");
-		id num = mak4_get(desc, "NSScreenNumber");
+		id num = mkd_get(desc, "NSScreenNumber");
 		id entry = MSG(id, CLS("NSMutableDictionary"), "dictionary");
 
-		mak4_put(entry, "id", num ? num : mak4_integer(0));
-		mak4_put(entry, "frame",
+		mkd_put(entry, "id", num ? num : mkd_integer(0));
+		mkd_put(entry, "frame",
 		         NSStringFromRect(MSG(CGRect, s, "frame")));
-		mak4_put(entry, "visibleFrame",
+		mkd_put(entry, "visibleFrame",
 		         NSStringFromRect(MSG(CGRect, s, "visibleFrame")));
 		MSG1(void, out, "addObject:", id, entry);
 	}
@@ -117,23 +117,23 @@ main(void)
 	}
 	after = displays();
 	rect_dict = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(rect_dict, "x", mak4_number(rect.origin.x));
-	mak4_put(rect_dict, "y", mak4_number(rect.origin.y));
-	mak4_put(rect_dict, "width", mak4_number(rect.size.width));
-	mak4_put(rect_dict, "height", mak4_number(rect.size.height));
+	mkd_put(rect_dict, "x", mkd_number(rect.origin.x));
+	mkd_put(rect_dict, "y", mkd_number(rect.origin.y));
+	mkd_put(rect_dict, "width", mkd_number(rect.size.width));
+	mkd_put(rect_dict, "height", mkd_number(rect.size.height));
 	root_dict = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(root_dict, "image_uuid", STR(hex));
-	mak4_put(root_dict, "operation", STR("SLSGetDockRectWithOrientation"));
-	mak4_put(root_dict, "rectangle", rect_dict);
-	mak4_put(root_dict, "reason",
+	mkd_put(root_dict, "image_uuid", STR(hex));
+	mkd_put(root_dict, "operation", STR("SLSGetDockRectWithOrientation"));
+	mkd_put(root_dict, "rectangle", rect_dict);
+	mkd_put(root_dict, "reason",
 	         MSG1(id, CLS("NSNumber"), "numberWithUnsignedInt:", unsigned,
 	              reason));
-	mak4_put(root_dict, "orientation",
+	mkd_put(root_dict, "orientation",
 	         MSG1(id, CLS("NSNumber"), "numberWithUnsignedInt:", unsigned,
 	              orientation));
-	mak4_put(root_dict, "displays", after);
-	mak4_put(root_dict, "visible_frames_unchanged",
-	         mak4_boolean(MSG1(BOOL, before, "isEqual:", id, after)));
+	mkd_put(root_dict, "displays", after);
+	mkd_put(root_dict, "visible_frames_unchanged",
+	         mkd_boolean(MSG1(BOOL, before, "isEqual:", id, after)));
 	json = MSG3(id, CLS("NSJSONSerialization"),
 	            "dataWithJSONObject:options:error:", id, root_dict,
 	            unsigned long, JSON_WRITE_PRETTY, id *, NULL);

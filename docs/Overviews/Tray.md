@@ -2,7 +2,7 @@ Tray rendering and interaction.
 
 The panel system tray draws macOS status items and Control Center icons in a
 KDE grid next to the clock, keeping clicks and popups working.
-Run **mak4 -v -p -s** to inspect retired status windows and
+Run **mkd -v -p -s** to inspect retired status windows and
 **make test-suite** (including `tests/tray-grid.c` and
 `tests/tray-expander.c`) to check tray layout.
 
@@ -20,7 +20,7 @@ brightness, music recognition, screen mirroring, Stage Manager and user
 switcher.
 The tray uses neither plain application nor mimetype icons.
 
-`mak4_status_render_appearance()` selects Dark Aqua for a light panel
+`mkd_status_render_appearance()` selects Dark Aqua for a light panel
 foreground and Aqua for a dark foreground, keeping custom views legible.
 Restoration returns each view's saved appearance; coloured artwork keeps its
 own pixels.
@@ -35,7 +35,7 @@ delivery; the host compares layer-25 owners against `status.pids`.
 
 Each unhosted owner receives **menubar-status on --pid** (logging to
 `status.log`) and enters `status.pids` so **panel off** restores that owner.
-Disposable fixtures launched with `MAK4_PANEL_CHANNEL` remain untouched.
+Disposable fixtures launched with `MKD_PANEL_CHANNEL` remain untouched.
 
 ## KDE geometry
 
@@ -95,7 +95,7 @@ Tray lifetime is independent of foreground menu and task width allocation.
 The composition cache skips tray layout when items, cell area and theme colour
 are unchanged.
 
-Global menus, task menus and tray popups use `mak4_popup_slot()` to align
+Global menus, task menus and tray popups use `mkd_popup_slot()` to align
 the left edge of the visible content with the clicked cell. Near the right
 edge of the display, the popup shifts left just enough to fit. Module
 windows use the largest visible content child to exclude transparent margins.

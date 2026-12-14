@@ -1,4 +1,4 @@
-/* End-to-end verification of the standalone self-extracting mak4 binary. */
+/* End-to-end verification of the standalone self-extracting mkd binary. */
 #define _DARWIN_C_SOURCE
 
 #include <dirent.h>
@@ -23,11 +23,11 @@ run_isolated(const char *bin, const char *home, const char *tmp_dir,
              const char *work, char *const argv[], char **out, char **err)
 {
 	static const char *const drop[] = {
-		"MAK4_ROOT",        "MAK4_DATA_DIR",    "XDG_DATA_HOME",
-		"MAK4_VENDOR_DIR",  "MAK4_RUNTIME_DIR", "MAK4_SELF",
-		"MAK4_CONFIG_DIR",  "XDG_CONFIG_HOME",  "MAK4_MENU_CONFIG",
-		"MAK4_ROOT_SOCKET", "MAK4_PEAK",        "MAK4_PARTS",
-		"MAK4_RUN",         "MAK4_VERBOSE",     "MAK4_ADMIN_REFUSED",
+		"MKD_ROOT",        "MKD_DATA_DIR",    "XDG_DATA_HOME",
+		"MKD_VENDOR_DIR",  "MKD_RUNTIME_DIR", "MKD_SELF",
+		"MKD_CONFIG_DIR",  "XDG_CONFIG_HOME",  "MKD_MENU_CONFIG",
+		"MKD_ROOT_SOCKET", "MKD_PEAK",        "MKD_PARTS",
+		"MKD_RUN",         "MKD_VERBOSE",     "MKD_ADMIN_REFUSED",
 	};
 	int p_out[2], p_err[2];
 	size_t i;
@@ -94,17 +94,17 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
                       const char *tmp_dir, const char *work)
 {
 	static const char *const bins[] = {
-		"build/mak4-root",         "build/appicon-core",
+		"build/mkd-root",         "build/appicon-core",
 		"build/foldericon-core",   "build/dock-call",
-		"build/mak4-inject",       "build/mak4-reclaim",
-		"build/mak4-windowserver", "build/window-buttons",
-		"build/mak4-thumbnail",    "build/panel-session",
+		"build/mkd-inject",       "build/mkd-reclaim",
+		"build/mkd-windowserver", "build/window-buttons",
+		"build/mkd-thumbnail",    "build/panel-session",
 		"build/panel-items",       "build/menubar-bar",
 		"build/menubar-status",    "build/top-windows",
 		"build/panel-export",      "build/tasks-export",
 		"build/buttons-export",    "build/aurorae-export",
 		"build/icon-export",       "build/icon-lookup",
-		"build/svg-filter",        "build/mak4-dockd",
+		"build/svg-filter",        "build/mkd-dockd",
 	};
 	static const char *const dylibs[] = {
 		"build/overview-wallpaper.dylib",
@@ -123,13 +123,13 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 		"config/icons.tsv",
 	};
 	static const char *const excluded[] = {
-		"build/mak4",
+		"build/mkd",
 		"assets",
 		"themes",
 		"profiles",
 	};
 	static const char *const signed_bins[] = {
-		"build/mak4-root",
+		"build/mkd-root",
 		"build/panel-items",
 	};
 	char path[PATH_MAX], *out, *err;
@@ -175,12 +175,12 @@ main(int argc, char **argv)
 	int rc;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s MAK4_BIN\n", argv[0]);
+		fprintf(stderr, "usage: %s MKD_BIN\n", argv[0]);
 		return 1;
 	}
 	CHECK(access(argv[1], X_OK) == 0);
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-standalone");
-	CHECK(snprintf(bin, sizeof(bin), "%s/bin/mak4", tmp) <
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-standalone");
+	CHECK(snprintf(bin, sizeof(bin), "%s/bin/mkd", tmp) <
 	      (int)sizeof(bin));
 	CHECK(snprintf(home, sizeof(home), "%s/home", tmp) <
 	      (int)sizeof(home));
@@ -200,18 +200,18 @@ main(int argc, char **argv)
 		mkdir_p(bindir);
 		free(bindir);
 	}
-	CHECK(mak4_copy_file(argv[1], bin, 0755) == 0);
+	CHECK(mkd_copy_file(argv[1], bin, 0755) == 0);
 
 	/* 1. Initial invocation extracts embedded bundle into cache. */
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "-h", NULL }, &out, &err);
+	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
 	CHECK(rc == 0 && !*err);
-	CHECK(strstr(out, "usage: mak4 ") &&
+	CHECK(strstr(out, "usage: mkd ") &&
 	      !strstr(out, "   build            "));
 	free(out);
 	free(err);
 
-	CHECK(snprintf(cache, sizeof(cache), "%s/Library/Caches/mak4", home) <
+	CHECK(snprintf(cache, sizeof(cache), "%s/Library/Caches/makde", home) <
 	      (int)sizeof(cache));
 	find_single_runtime(cache, rname, sizeof(rname), rdir, sizeof(rdir));
 	CHECK(snprintf(ready, sizeof(ready), "%s/.ready", rdir) <
@@ -222,14 +222,14 @@ main(int argc, char **argv)
 
 	/* 2. Status, theme list, theme status and removed build command. */
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "-s", NULL }, &out, &err);
+	                  (char *[]){ "./makde", "-s", NULL }, &out, &err);
 	CHECK(strstr(out, "Panel") && strstr(out, "Admin helper"));
 	CHECK(rc == 0 || strstr(out, "native menu bar is missing") != NULL);
 	free(out);
 	free(err);
 
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "-t", "--list", NULL }, &out,
+	                  (char *[]){ "./makde", "-t", "--list", NULL }, &out,
 	                  &err);
 	CHECK(rc == 0 && !*err && strstr(out, "Default: oxygen") &&
 	      !strstr(out, "(bundled)") && !strstr(out, "Presets:"));
@@ -237,16 +237,16 @@ main(int argc, char **argv)
 	free(err);
 
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "-t", "-s", NULL }, &out,
+	                  (char *[]){ "./makde", "-t", "-s", NULL }, &out,
 	                  &err);
 	CHECK(rc == 0 && !*err && strstr(out, "Theme: oxygen") &&
-	      strstr(out, "/.local/share/mak4/assets (not installed)") &&
+	      strstr(out, "/.local/share/makde/assets (not installed)") &&
 	      !strstr(out, "(bundled)"));
 	free(out);
 	free(err);
 
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "build", NULL }, &out, &err);
+	                  (char *[]){ "./makde", "build", NULL }, &out, &err);
 	CHECK(rc != 0 && !*out && strstr(err, "unknown option 'build'"));
 	free(out);
 	free(err);
@@ -263,12 +263,12 @@ main(int argc, char **argv)
 	              ready_after.st_mtimespec.tv_nsec);
 
 	/* 4. Stale unreferenced sibling runtime-* is pruned on extraction. */
-	CHECK(snprintf(cache2, sizeof(cache2), "%s/Library/Caches/mak4",
+	CHECK(snprintf(cache2, sizeof(cache2), "%s/Library/Caches/makde",
 	               home2) < (int)sizeof(cache2));
 	test_write_textf(cache2, "runtime-0000000000000000/stale.txt",
 	                 "stale\n");
 	rc = run_isolated(bin, home2, tmp_dir, work,
-	                  (char *[]){ "./mak4", "-h", NULL }, &out, &err);
+	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
 	CHECK(rc == 0 && !*err);
 	free(out);
 	free(err);
@@ -278,8 +278,8 @@ main(int argc, char **argv)
 	CHECK(!strcmp(rname, rname2));
 
 	CHECK(chdir("/") == 0);
-	mak4_remove_tree(tmp, 1);
-	puts("PASS: standalone mak4 binary self-extracts, validates "
+	mkd_remove_tree(tmp, 1);
+	puts("PASS: standalone mkd binary self-extracts, validates "
 	     "signatures and reuses cache");
 	return 0;
 }

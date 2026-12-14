@@ -1,7 +1,7 @@
 -- Freedesktop icon lookup over disposable fixture themes.
 local proc = dofile((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".") .. "/../scripts/proc.lua")
 local tool = arg[1] or "build/icon-lookup"
-local root = proc.mkdtemp("/tmp/mak4-iconlookup")
+local root = proc.mkdtemp("/tmp/mkd-iconlookup")
 
 local function write(path, text)
 	proc.mkdir_p((root .. "/" .. path):match("(.*)/"))
@@ -92,7 +92,7 @@ if proc.is_exec("build/svg-filter") then
 end
 
 local function find_vendor()
-	local env = os.getenv("MAK4_VENDOR_DIR")
+	local env = os.getenv("MKD_VENDOR_DIR")
 	if env ~= nil then
 		if env ~= "" and env ~= "none" and proc.is_dir(env .. "/oxygen-icons") then
 			return env
@@ -221,7 +221,7 @@ if proc.is_exec("build/icon-export") then
 	local r = proc.run({
 		"./build/icon-export", "icons", "--icons", data .. "/icons/partial",
 		"--out", root .. "/out-partial", "places/custom-place", "places/folder",
-	}, {env = {MAK4_DATA_DIR = data, MAK4_VENDOR_DIR = vendor_val}, out_path = "/dev/null"})
+	}, {env = {MKD_DATA_DIR = data, MKD_VENDOR_DIR = vendor_val}, out_path = "/dev/null"})
 	check(r.ok and io.open(root .. "/out-partial/places/folder/256.png", "rb") ~= nil,
 		"icon-export partial scalable/ falls back to oxygen")
 
@@ -231,14 +231,14 @@ if proc.is_exec("build/icon-export") then
 		{nil, {"--icons", oxy_icons, "--scheme-colors", data .. "/color-schemes/CustomRed.colors"}, "out-cs", "text=221,34,51", nil, "icon-export --scheme-colors sets theme text color"},
 		{nil, {"--icons", oxy_icons, "--plasma", oxy_plasma, "--colors", data .. "/color-schemes/CustomRed.colors"}, "out-cf", "text=221,34,51", nil, "icon-export --colors overrides plasma colors"},
 		{nil, {"--icons", oxy_icons, "--plasma", oxy_plasma}, "out-env-pl", "text=230,231,232", "background=0,0,0", "icon-export --plasma reads plasma/colors"},
-		{"CustomRed", {"--icons", oxy_icons}, "out-mak4cs", "text=221,34,51", nil, "MAK4_COLOR_SCHEME applies when plasma theme has no colors"},
+		{"CustomRed", {"--icons", oxy_icons}, "out-mkdcs", "text=221,34,51", nil, "MKD_COLOR_SCHEME applies when plasma theme has no colors"},
 	}) do
 		local argv = {"./build/icon-export", "tray"}
 		for _, a in ipairs(c[2]) do argv[#argv + 1] = a end
 		argv[#argv + 1] = "--out"
 		argv[#argv + 1] = root .. "/" .. c[3]
-		local env = {MAK4_DATA_DIR = data, MAK4_VENDOR_DIR = vendor_val}
-		if c[1] then env.MAK4_COLOR_SCHEME = c[1] end
+		local env = {MKD_DATA_DIR = data, MKD_VENDOR_DIR = vendor_val}
+		if c[1] then env.MKD_COLOR_SCHEME = c[1] end
 		assert(proc.run(argv, {env = env, out_path = "/dev/null"}).ok)
 		local txt = readall(root .. "/" .. c[3] .. "/colors")
 		check(txt:match(c[4]) ~= nil and (not c[5] or txt:match(c[5]) ~= nil), c[6])
@@ -256,8 +256,8 @@ if proc.is_exec("build/panel-export") and proc.is_exec("build/tasks-export") the
 	write("xdg-data/color-schemes/BrightRed.colors", "[Colors:Window]\nForegroundNormal=255,0,0\nBackgroundNormal=254,1,2\n[Colors:Selection]\nBackgroundNormal=0,255,0\n")
 	write("bad-style.svg", '<svg xmlns="http://www.w3.org/2000/svg"><style id="current-color-scheme">.ColorScheme-Text{color:#000;}<rect id="north-center" width="10" height="10"/></svg>')
 
-	local vendor_env = vendor and {MAK4_VENDOR_DIR = vendor, MAK4_DATA_DIR = empty} or {MAK4_VENDOR_DIR = "", MAK4_DATA_DIR = data}
-	local comma_env = {MAK4_VENDOR_DIR = vendor or "", MAK4_DATA_DIR = data, MAK4_COLOR_SCHEME = "BrightRed"}
+	local vendor_env = vendor and {MKD_VENDOR_DIR = vendor, MKD_DATA_DIR = empty} or {MKD_VENDOR_DIR = "", MKD_DATA_DIR = data}
+	local comma_env = {MKD_VENDOR_DIR = vendor or "", MKD_DATA_DIR = data, MKD_COLOR_SCHEME = "BrightRed"}
 	for _, tool in ipairs({"panel-export", "tasks-export"}) do
 		check(proc.run({"./build/" .. tool, "oxygen", root .. "/out-ox-" .. tool}, {env = vendor_env, quiet = true}).ok,
 			tool .. " oxygen succeeds without being shadowed by empty data dir")
@@ -265,7 +265,7 @@ if proc.is_exec("build/panel-export") and proc.is_exec("build/tasks-export") the
 			tool .. " resolves comma-separated X-Plasma-FallbackTheme")
 		if tool == "panel-export" and proc.is_exec("build/theme-frames-test") then
 			check(proc.run({"./build/theme-frames-test", root .. "/out-comma-panel-export=254,1,2"}, {quiet = true}).ok,
-				"MAK4_COLOR_SCHEME overrides fallback colors when child theme has no colors")
+				"MKD_COLOR_SCHEME overrides fallback colors when child theme has no colors")
 		end
 		check(not proc.run({"./build/" .. tool, root .. "/bad-style.svg", root .. "/out-bad-" .. tool, data .. "/color-schemes/BrightRed.colors"}, {quiet = true}).ok,
 			tool .. " rejects unclosed current-color-scheme style without hanging")

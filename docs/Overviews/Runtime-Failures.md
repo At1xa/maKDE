@@ -1,13 +1,13 @@
 Panel and menu-bar failure recovery contracts.
 
-When startup, transport, rendering or hook replacement fails, **mak4** keeps
+When startup, transport, rendering or hook replacement fails, **mkd** keeps
 working state intact and rolls back partial changes.
 Run **make test** to check these contracts offline.
 Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 
 ## Panel and startup
 
-- **`src/mak4.c` (startup failure)**: Global Menu setup runs independently of
+- **`src/mkd.c` (startup failure)**: Global Menu setup runs independently of
   status adoption.
   Startup joins every job before rollback so a delayed watcher cannot start
   after restoration.

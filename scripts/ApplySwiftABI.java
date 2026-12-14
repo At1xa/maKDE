@@ -1,5 +1,5 @@
 // Demangle Swift symbols and apply __swiftcall / 4-double return ABI fixes.
-// @category mak4
+// @category mkd
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.InputStreamReader;

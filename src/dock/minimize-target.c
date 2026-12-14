@@ -18,9 +18,9 @@
         (isfinite((r).origin.x) && isfinite((r).origin.y) &&         \
          isfinite(CGRectGetMaxX(r)) && isfinite(CGRectGetMaxY(r)) && \
          (r).size.width > 0 && (r).size.height > 0)
-#define CLRT(t) (mak4_setassoc(t, &kt, nil), mak4_setassoc(t, &kd, nil))
+#define CLRT(t) (mkd_setassoc(t, &kt, nil), mkd_setassoc(t, &kd, nil))
 #define PCLOSE(p) (CFMessagePortInvalidate(p), CFRelease(p), (p) = 0)
-#define M_T struct Mak4MinimizeTarget
+#define M_T struct MkdMinimizeTarget
 #define RV(c, v) \
         if (c)   \
         return (v)
@@ -71,7 +71,7 @@ static unsigned pend;
 static int (*wbounds)(U32, U32, CGRect *), (*wowner)(U32, Psn *),
 	(*worder)(U32, U32, int, U32);
 static U32 (*conn)(void);
-static struct mak4_hook hs[11];
+static struct mkd_hook hs[11];
 static void
 atile_put(id s, id prop, int64_t dir)
 {
@@ -86,7 +86,7 @@ atile_put(id s, id prop, int64_t dir)
 		}
 		Z(!atiles[i].tile && fr == 8, fr = i);
 	}
-	Z(LOAD(at_ovf) && mak4_assoc(s, &kt),
+	Z(LOAD(at_ovf) && mkd_assoc(s, &kt),
 	  (CLRT(s), __atomic_sub_fetch(&at_ovf, 1, __ATOMIC_ACQ_REL)));
 	if (!prop)
 		return;
@@ -97,8 +97,8 @@ atile_put(id s, id prop, int64_t dir)
 		return;
 	}
 	__atomic_add_fetch(&at_ovf, 1, __ATOMIC_ACQ_REL);
-	mak4_setassoc(s, &kt, prop);
-	mak4_setassoc(s, &kd,
+	mkd_setassoc(s, &kt, prop);
+	mkd_setassoc(s, &kd,
 	              MSG1(id, CLS("NSNumber"),
 	                   "numberWithLongLong:", long long, dir));
 	CFRelease(prop);
@@ -107,14 +107,14 @@ static void
 live_set(id t, int add)
 {
 	id s;
-	Z(add ? !mak4_assoc(t, &ka) : mak4_assoc(t, &ka) != nil,
-	  (mak4_setassoc(t, &ka, add ? MC("NSNull", "null") : nil),
+	Z(add ? !mkd_assoc(t, &ka) : mkd_assoc(t, &ka) != nil,
+	  (mkd_setassoc(t, &ka, add ? MC("NSNull", "null") : nil),
 	   add ? (MV1(live, "addObject:", id, t),
 	          __atomic_add_fetch(&pend, 1, __ATOMIC_RELEASE)) :
 	         (__atomic_sub_fetch(&pend, 1, __ATOMIC_RELEASE),
 	          MV1(live, "removeObject:", id, t)),
 	   s = MT(MID(live, "allObjects")), MR(snap), snap = s));
-	Z(!add, (mak4_setassoc(t, &ks, nil), mak4_setassoc(t, &ko, nil),
+	Z(!add, (mkd_setassoc(t, &ks, nil), mkd_setassoc(t, &ko, nil),
 	         atile_put(t, nil, 0)));
 }
 static int
@@ -184,7 +184,7 @@ port_op(CFMessagePortRef drop)
 static int
 query_tgt(Psn psn, CGRect b, M_T *out)
 {
-	struct Mak4MinimizeQuery q = { { psn.high, psn.low }, b };
+	struct MkdMinimizeQuery q = { { psn.high, psn.low }, b };
 	const M_T *cs;
 	CFMessagePortRef mp;
 	CFDataRef req, rep = 0;
@@ -340,7 +340,7 @@ set_anim(id s, SEL c, U8 anim)
 	int sup;
 	ENT;
 	LK(lk);
-	sup = mak4_assoc(s, &ks) != nil && !mak4_assoc(s, &ko);
+	sup = mkd_assoc(s, &ks) != nil && !mkd_assoc(s, &ko);
 	UL(lk);
 	if (sup)
 		anim = 0;
@@ -368,10 +368,10 @@ upd_f(id s, SEL c)
 	int sup, ord;
 	ENT;
 	LK(lk);
-	sup = mak4_assoc(s, &ks) != nil;
-	ord = sup && mak4_assoc(s, &ko) != nil;
+	sup = mkd_assoc(s, &ks) != nil;
+	ord = sup && mkd_assoc(s, &ko) != nil;
 	if (ord)
-		mak4_setassoc(s, &ko, nil);
+		mkd_setassoc(s, &ko, nil);
 	if (!sup) {
 		for (i = 0; i < 8; i++) {
 			if (atiles[i].tile == s) {
@@ -380,8 +380,8 @@ upd_f(id s, SEL c)
 				break;
 			}
 		}
-		if (!tg && at_ovf && (tg = mak4_assoc(s, &kt)))
-			dir = MSG(long long, mak4_assoc(s, &kd),
+		if (!tg && at_ovf && (tg = mkd_assoc(s, &kt)))
+			dir = MSG(long long, mkd_assoc(s, &kd),
 			          "longLongValue");
 		if (tg)
 			CFRetain(tg);
@@ -452,8 +452,8 @@ on_beg(id s, SEL c, double dur, U8 min, U8 anim)
 		atile_put(s, prop, tgt_dir(ic, tgt.screen)), st.licon = ic,
 		st.lwin = win, st.rtd++, st.trt++, ok = 1;
 	anim = (U8)(ok && anim);
-	mak4_setassoc(s, &ks, anim ? nil : MC("NSNull", "null"));
-	mak4_setassoc(s, &ko, (!anim && !min) ? MC("NSNull", "null") : nil);
+	mkd_setassoc(s, &ks, anim ? nil : MC("NSNull", "null"));
+	mkd_setassoc(s, &ko, (!anim && !min) ? MC("NSNull", "null") : nil);
 	live_set(s, 1);
 	UL(lk);
 	if (!anim && min)
@@ -463,7 +463,7 @@ on_beg(id s, SEL c, double dur, U8 min, U8 anim)
 	LV;
 }
 const char *
-mak4_minimize_status(void)
+mkd_minimize_status(void)
 {
 	static char txt[320];
 	uint64_t f0 = __atomic_load_n(&lfrm_raw[0], __ATOMIC_RELAXED);
@@ -482,12 +482,12 @@ mak4_minimize_status(void)
 	         st.licon.size.height, dock_hook_active(&hs[0]),
 	         dock_hook_active(&hs[8]),
 	         __atomic_load_n(&st.frms, __ATOMIC_RELAXED), lf.left, lf.top,
-	         lf.right, lf.bottom, mak4_minimize_pending());
+	         lf.right, lf.bottom, mkd_minimize_pending());
 	UL(lk);
 	return txt;
 }
 int
-mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
+mkd_minimize_start_for(id bar, CFStringRef host, const char **err)
 {
 	static const char hsp[] =
 		"1beginMinMax:minimizing:animate:\0v32@0:8d16B24B28\0"
@@ -508,7 +508,7 @@ mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 		"3order:otherWindow:\0v24@0:8i16I20\0";
 	static const char breq[] = "4tiles\0" EO "\0004miniWindowTiles\0" EO
 				   "\0004setNeedUpdate:\0" EVB "\0";
-	static const struct mak4_ivar_desc ivs[8] = {
+	static const struct mkd_ivar_desc ivs[8] = {
 		{ 0, "_rect", "@\"DockFloatRectAnimatedProperty\"", 0, &riv,
 		  0 },
 		{ 0, "_globalBounds", "{CGRect=", 8, 0, &gbo },
@@ -542,12 +542,12 @@ mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 	wowner = dlsym(RTLD_DEFAULT, "CPSGetWindowOwner");
 	worder = dlsym(RTLD_DEFAULT, "CGSOrderWindow");
 	if (!c[0] || !c[1] || !c[2] || !c[3] || !conn || !wbounds ||
-	    !mak4_bind_ivars(c, ivs, 8) || !dock_chk_methods(c, mreq) ||
+	    !mkd_bind_ivars(c, ivs, 8) || !dock_chk_methods(c, mreq) ||
 	    (bar && !dock_chk_methods(c, breq)))
 		F("Dock minimize target contract unavailable");
 	for (i = 0; i < 11; i++, p = e + strlen(e) + 1)
 		if (e = p + strlen(p) + 1,
-		    !(ms[i] = mak4_method(c[(unsigned char)*p - '0'], p + 1, e,
+		    !(ms[i] = mkd_method(c[(unsigned char)*p - '0'], p + 1, e,
 		                          0)))
 			F("Dock minimize method unavailable");
 	if (!(live = MC("NSMutableSet", "new")))
@@ -558,13 +558,13 @@ mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 		memset(atiles, 0, sizeof(atiles)), STORE(at_ovf, 0),
 		lfrm_raw[0] = lfrm_raw[1] = 0, memset(&st, 0, sizeof(st));
 	for (i = 0; i < 11; i++)
-		mak4_hook_install(&hs[i], ms[i], ims[i]);
+		mkd_hook_install(&hs[i], ms[i], ims[i]);
 	if (act = 1, UL(lk), dbar) {
 		id ls[2] = { MID(dbar, "tiles"),
 		             MID(dbar, "miniWindowTiles") };
 		for (j = 0; j < 2; j++)
-			for (i = 0; i < mak4_count(ls[j]); i++) {
-				id t = mak4_at(ls[j], i);
+			for (i = 0; i < mkd_count(ls[j]); i++) {
+				id t = mkd_at(ls[j], i);
 				Z(ISK(t, tcls),
 				  (memcpy((char *)t + gbo, &z, sizeof(z)),
 				   LK(lk), st.clrd++, UL(lk)));
@@ -573,22 +573,22 @@ mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 	return 0;
 }
 int
-mak4_minimize_start(id bar, const char **err)
+mkd_minimize_start(id bar, const char **err)
 {
-	return mak4_minimize_start_for(bar, CFSTR("org.mak4.panel.host"), err);
+	return mkd_minimize_start_for(bar, CFSTR("org.makde.panel.host"), err);
 }
 int
-mak4_minimize_active(void)
+mkd_minimize_active(void)
 {
 	return LOAD(act);
 }
 unsigned
-mak4_minimize_pending(void)
+mkd_minimize_pending(void)
 {
 	return LOAD(pend);
 }
 unsigned
-mak4_minimize_service(void)
+mkd_minimize_service(void)
 {
 	id s, t;
 	unsigned long i, n;
@@ -596,8 +596,8 @@ mak4_minimize_service(void)
 	LK(lk);
 	s = MT(snap);
 	UL(lk);
-	for (i = 0, n = mak4_count(s); i < n; i++) {
-		t = mak4_at(s, i);
+	for (i = 0, n = mkd_count(s); i < n; i++) {
+		t = mkd_at(s, i);
 		MV(t, "updateTransing");
 		if (!MSG(U8, t, "minimizingOrMaximizing")) {
 			LK(lk);
@@ -612,13 +612,13 @@ mak4_minimize_service(void)
 	return (unsigned)n;
 }
 int
-mak4_minimize_stop(void)
+mkd_minimize_stop(void)
 {
 	id ts, upd, t;
 	unsigned long i, n;
 	RV(!act, 0);
 	LK(lk);
-	mak4_hook_table_remove(hs, 11);
+	mkd_hook_table_remove(hs, 11);
 	ts = MID(live, "allObjects");
 	for (i = 0; i < 8; i++)
 		Z(atiles[i].tile, atile_put(atiles[i].tile, nil, 0));
@@ -626,11 +626,11 @@ mak4_minimize_stop(void)
 	memset(tcache, 0, sizeof(tcache));
 	tcache_idx = 0;
 	lfrm_raw[0] = lfrm_raw[1] = 0;
-	for (i = 0, n = mak4_count(ts); i < n; i++) {
-		t = mak4_at(ts, i);
-		mak4_setassoc(t, &ka, nil);
-		mak4_setassoc(t, &ks, nil);
-		mak4_setassoc(t, &ko, nil);
+	for (i = 0, n = mkd_count(ts); i < n; i++) {
+		t = mkd_at(ts, i);
+		mkd_setassoc(t, &ka, nil);
+		mkd_setassoc(t, &ks, nil);
+		mkd_setassoc(t, &ko, nil);
 		CLRT(t);
 	}
 	MR(live);

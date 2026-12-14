@@ -141,15 +141,15 @@ struct dock_items {
 	size_t revision;
 	/* Bumped by start and stop so stale callbacks do nothing. */
 	size_t epoch;
-	struct mak4_task_model_state model;
+	struct mkd_task_model_state model;
 	ChangeHandler changed;
-	mak4_wbox weak;
+	mkd_wbox weak;
 };
 
 static void publish_items(id self);
 static void schedule_publish(id self);
 static void login_refresh_async(void);
-static void items_perform_action(id self, SEL cmd, MAK4DockAction action,
+static void items_perform_action(id self, SEL cmd, MKDDockAction action,
                                  id ident, ErrorHandler done);
 
 static Class dock_items_type;
@@ -160,7 +160,7 @@ static int skylight_loaded;
 static inline struct dock_items *
 dock_items_data(id items)
 {
-	return mak4_class_data(items, dock_items_offset);
+	return mkd_class_data(items, dock_items_offset);
 }
 
 static inline int
@@ -206,13 +206,13 @@ cf_true(CFTypeRef v)
 static inline int
 string_is(id a, CFStringRef s)
 {
-	return a && mak4_eq(a, (id)s);
+	return a && mkd_eq(a, (id)s);
 }
 
 static inline id
 array_or_empty(id v)
 {
-	if (mak4_kind(v, "NSArray"))
+	if (mkd_kind(v, "NSArray"))
 		return v;
 	return MC("NSArray", "array");
 }
@@ -220,7 +220,7 @@ array_or_empty(id v)
 static inline id
 dictionary_or_empty(id v)
 {
-	if (mak4_kind(v, "NSDictionary"))
+	if (mkd_kind(v, "NSDictionary"))
 		return v;
 	return MC("NSDictionary", "dictionary");
 }
@@ -228,8 +228,8 @@ dictionary_or_empty(id v)
 static inline id
 string_or_nil(id v)
 {
-	if (mak4_kind(v, "NSString"))
-		return mak4_ar(mak4_copy(v));
+	if (mkd_kind(v, "NSString"))
+		return mkd_ar(mkd_copy(v));
 	return nil;
 }
 
@@ -242,9 +242,9 @@ url_from_string(id s)
 static inline id
 resolve_bookmark(id data)
 {
-	if (!mak4_kind(data, "NSData"))
+	if (!mkd_kind(data, "NSData"))
 		return 0;
-	return mak4_ar((id)CFURLCreateByResolvingBookmarkData(
+	return mkd_ar((id)CFURLCreateByResolvingBookmarkData(
 		0, (CFDataRef)data, 0x300UL, 0, 0, 0, 0));
 }
 
@@ -260,7 +260,7 @@ static inline id
 read_pref(CFStringRef app, CFStringRef key)
 {
 	CFPreferencesAppSynchronize(app);
-	return mak4_ar((id)CFPreferencesCopyAppValue(key, app));
+	return mkd_ar((id)CFPreferencesCopyAppValue(key, app));
 }
 
 static inline void
@@ -269,7 +269,7 @@ write_pref(CFStringRef app, CFStringRef key, id value, int notify)
 	CFPreferencesSetAppValue(key, (CFPropertyListRef)value, app);
 	CFPreferencesAppSynchronize(app);
 	if (notify)
-		mak4_dnc_post(STR("com.apple.dock.prefchanged"), 0, 0);
+		mkd_dnc_post(STR("com.apple.dock.prefchanged"), 0, 0);
 }
 
 static void
@@ -288,7 +288,7 @@ load_skylight(void)
 		return;
 	skylight_loaded = 1;
 	for (i = 0; i < SLS_COUNT; i++) {
-		skylight[i] = mak4_skylight_sym(name);
+		skylight[i] = mkd_skylight_sym(name);
 		name += strlen(name) + 1;
 	}
 }
@@ -414,7 +414,7 @@ window_space(uint32_t wid, void *ctx)
 	uint64_t sid = 0;
 
 	(void)ctx;
-	spaces = wid ? mak4_window_spaces(wid) : 0;
+	spaces = wid ? mkd_window_spaces(wid) : 0;
 	if (!spaces)
 		return 0;
 	if (CFArrayGetCount(spaces) > 0 &&
@@ -464,7 +464,7 @@ static size_t
 app_windows_from_cg_skip(pid_t pid, CFArrayRef cg_windows,
                          CFStringRef (*copy_title)(uint32_t, void *),
                          uint64_t (*space_of)(uint32_t, void *), void *ctx,
-                         struct mak4_app_window *out, size_t cap,
+                         struct mkd_app_window *out, size_t cap,
                          const uint32_t *skip, size_t nskip)
 {
 	CFIndex i;
@@ -475,7 +475,7 @@ app_windows_from_cg_skip(pid_t pid, CFArrayRef cg_windows,
 	for (i = 0; i < CFArrayGetCount(cg_windows); i++) {
 		CFDictionaryRef info =
 			(void *)CFArrayGetValueAtIndex(cg_windows, i);
-		struct mak4_app_window e = { 0 };
+		struct mkd_app_window e = { 0 };
 		CFStringRef alt;
 		int onscreen = 0;
 
@@ -505,10 +505,10 @@ app_windows_from_cg_skip(pid_t pid, CFArrayRef cg_windows,
 }
 
 size_t
-mak4_app_windows_from_cg(pid_t pid, CFArrayRef cgw,
+mkd_app_windows_from_cg(pid_t pid, CFArrayRef cgw,
                          CFStringRef (*ct)(uint32_t, void *),
                          uint64_t (*sf)(uint32_t, void *), void *ctx,
-                         struct mak4_app_window *out, size_t cap)
+                         struct mkd_app_window *out, size_t cap)
 {
 	return app_windows_from_cg_skip(pid, cgw, ct, sf, ctx, out, cap, 0, 0);
 }
@@ -561,7 +561,7 @@ display_spaces(CFArrayRef displays, CFIndex i, CFDictionaryRef *display_out)
 
 /* Fill e from AX window w; 0 when the window is not listed. */
 static int
-ax_window_entry(AXUIElementRef w, int *cid, struct mak4_app_window *e)
+ax_window_entry(AXUIElementRef w, int *cid, struct mkd_app_window *e)
 {
 	CFArrayRef vals = 0;
 	CFTypeRef subrole = 0, title = 0;
@@ -623,11 +623,11 @@ ax_window_entry(AXUIElementRef w, int *cid, struct mak4_app_window *e)
 
 /* AX windows first, then CG windows AX did not report; one stays active. */
 static size_t
-app_window_list(pid_t pid, struct mak4_app_window *out, size_t cap)
+app_window_list(pid_t pid, struct mkd_app_window *out, size_t cap)
 {
-	int cid = mak4_skylight_conn(), any_active = 0;
+	int cid = mkd_skylight_conn(), any_active = 0;
 	CFArrayRef windows, cg;
-	struct mak4_app_window buf[MAX_WINDOWS], cg_buf[MAX_WINDOWS];
+	struct mkd_app_window buf[MAX_WINDOWS], cg_buf[MAX_WINDOWS];
 	uint32_t seen[MAX_WINDOWS];
 	size_t n = 0, cg_n, nseen = 0, i;
 	CFIndex j;
@@ -639,7 +639,7 @@ app_window_list(pid_t pid, struct mak4_app_window *out, size_t cap)
 		     j++) {
 			AXUIElementRef w =
 				(void *)CFArrayGetValueAtIndex(windows, j);
-			struct mak4_app_window e = { 0 };
+			struct mkd_app_window e = { 0 };
 
 			if (!ax_window_entry(w, &cid, &e))
 				continue;
@@ -678,7 +678,7 @@ app_window_list(pid_t pid, struct mak4_app_window *out, size_t cap)
 static CFArrayRef
 copy_display_spaces(void)
 {
-	int cid = mak4_skylight_conn();
+	int cid = mkd_skylight_conn();
 	CFArrayRef (*copy_spaces)(int);
 
 	load_skylight();
@@ -765,7 +765,7 @@ is_app_unresponsive(pid_t pid)
 
 	load_skylight();
 	is_unresponsive = skylight[SLS_EVENT_IS_APP_UNRESPONSIVE];
-	cid = mak4_skylight_conn();
+	cid = mkd_skylight_conn();
 	if (pid <= 0 || !cid || !is_unresponsive)
 		return 0;
 	if (GetProcessForPID(pid, &psn))
@@ -783,7 +783,7 @@ focus_window(pid_t pid, uint32_t wid)
 	CFArrayRef windows;
 	CFIndex i;
 	uint64_t space;
-	int cid = mak4_skylight_conn();
+	int cid = mkd_skylight_conn();
 
 	if (pid <= 0)
 		return;
@@ -866,7 +866,7 @@ app_window_state_in(CFArrayRef windows, pid_t pid)
 			continue;
 		if (onscreen)
 			return WINDOWS_ON_SCREEN;
-		if (!elsewhere && (spaces = mak4_window_spaces(wid))) {
+		if (!elsewhere && (spaces = mkd_window_spaces(wid))) {
 			elsewhere = CFArrayGetCount(spaces) > 0;
 			CFRelease(spaces);
 		}
@@ -1006,7 +1006,7 @@ space_id_for_uuid(CFArrayRef displays, CFStringRef uuid)
 }
 
 static void
-push_space_choice(struct mak4_space_choice *out, size_t cap, size_t *count,
+push_space_choice(struct mkd_space_choice *out, size_t cap, size_t *count,
                   int kind, int checked, int display, int desktop,
                   uint64_t space, CFStringRef uuid)
 {
@@ -1016,21 +1016,21 @@ push_space_choice(struct mak4_space_choice *out, size_t cap, size_t *count,
 	                                        "Desktop %d on Display %d",
 	                                        "None",
 	                                        "Desktop %d" };
-	struct mak4_space_choice it = { kind,  checked, display, desktop,
+	struct mkd_space_choice it = { kind,  checked, display, desktop,
 	                                space, "",      "" };
 	size_t format;
 
 	if (uuid)
 		cf_utf8(uuid, it.space_uuid, sizeof(it.space_uuid));
-	if (kind == MAK4_SPACE_CHOICE_OTHER_DESKTOP && display <= 0)
+	if (kind == MKD_SPACE_CHOICE_OTHER_DESKTOP && display <= 0)
 		format = 5;
-	else if (kind >= MAK4_SPACE_CHOICE_ALL &&
-	         kind <= MAK4_SPACE_CHOICE_NONE)
+	else if (kind >= MKD_SPACE_CHOICE_ALL &&
+	         kind <= MKD_SPACE_CHOICE_NONE)
 		format = (size_t)(kind - 1);
 	else
 		format = 4;
 	snprintf(it.title, sizeof(it.title), formats[format],
-	         kind == MAK4_SPACE_CHOICE_DISPLAY_DESKTOP ? display : desktop,
+	         kind == MKD_SPACE_CHOICE_DISPLAY_DESKTOP ? display : desktop,
 	         display);
 	if (*count < cap && out)
 		out[*count] = it;
@@ -1038,8 +1038,8 @@ push_space_choice(struct mak4_space_choice *out, size_t cap, size_t *count,
 }
 
 size_t
-mak4_dock_space_menu_build(CFArrayRef ds, CFStringRef bu,
-                           struct mak4_space_choice *out, size_t cap, int *vo)
+mkd_dock_space_menu_build(CFArrayRef ds, CFStringRef bu,
+                           struct mkd_space_choice *out, size_t cap, int *vo)
 {
 	CFIndex i, j;
 	size_t displays = 0, user_spaces = 0, count = 0;
@@ -1064,7 +1064,7 @@ mak4_dock_space_menu_build(CFArrayRef ds, CFStringRef bu,
 	if (vo)
 		*vo = 1;
 	any = same_string(bu, CFSTR("AllSpaces"));
-	push_space_choice(out, cap, &count, MAK4_SPACE_CHOICE_ALL, any, 0, 0,
+	push_space_choice(out, cap, &count, MKD_SPACE_CHOICE_ALL, any, 0, 0,
 	                  0, CFSTR("AllSpaces"));
 	for (i = 0; i < CFArrayGetCount(ds); i++) {
 		CFDictionaryRef d;
@@ -1083,8 +1083,8 @@ mak4_dock_space_menu_build(CFArrayRef ds, CFStringRef bu,
 			push_space_choice(
 				out, cap, &count,
 				displays == 1 ?
-					MAK4_SPACE_CHOICE_THIS_DESKTOP :
-					MAK4_SPACE_CHOICE_DISPLAY_DESKTOP,
+					MKD_SPACE_CHOICE_THIS_DESKTOP :
+					MKD_SPACE_CHOICE_DISPLAY_DESKTOP,
 				checked, display, 0, space_id64(current),
 				current_uuid);
 		}
@@ -1100,7 +1100,7 @@ mak4_dock_space_menu_build(CFArrayRef ds, CFStringRef bu,
 				continue;
 			push_space_choice(
 				out, cap, &count,
-				MAK4_SPACE_CHOICE_OTHER_DESKTOP, 1,
+				MKD_SPACE_CHOICE_OTHER_DESKTOP, 1,
 				displays == 1 ? 0 : display, index,
 				space_id64(CFArrayGetValueAtIndex(spaces, j)),
 				uuid);
@@ -1109,13 +1109,13 @@ mak4_dock_space_menu_build(CFArrayRef ds, CFStringRef bu,
 		}
 		base = index;
 	}
-	push_space_choice(out, cap, &count, MAK4_SPACE_CHOICE_NONE, !any, 0, 0,
+	push_space_choice(out, cap, &count, MKD_SPACE_CHOICE_NONE, !any, 0, 0,
 	                  0, 0);
 	return count;
 }
 
 CFDictionaryRef
-mak4_dock_ws_bindings_build(CFDictionaryRef ab, CFArrayRef ds)
+mkd_dock_ws_bindings_build(CFDictionaryRef ab, CFArrayRef ds)
 {
 	CFMutableDictionaryRef out =
 		CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -1179,45 +1179,45 @@ normalized_url_string(id v)
 	id s = string_or_nil(v);
 	id url;
 
-	if (!mak4_length(s))
+	if (!mkd_length(s))
 		return 0;
 	if (!(url = url_from_string(s)))
 		return 0;
-	if (!mak4_length(MID(url, "scheme")))
+	if (!mkd_length(MID(url, "scheme")))
 		return 0;
 	return normalized_url(url);
 }
 
 void
-mak4_task_model_changed(struct mak4_task_model_state *s)
+mkd_task_model_changed(struct mkd_task_model_state *s)
 {
 	s->generation++;
 	s->structural = 1;
 }
 
 void
-mak4_task_model_notice(struct mak4_task_model_state *s, id n)
+mkd_task_model_notice(struct mkd_task_model_state *s, id n)
 {
 	if (!n ||
-	    (!mak4_eq(n, NSWorkspaceDidActivateApplicationNotification) &&
-	     !mak4_eq(n, NSWorkspaceDidDeactivateApplicationNotification)))
-		mak4_task_model_changed(s);
+	    (!mkd_eq(n, NSWorkspaceDidActivateApplicationNotification) &&
+	     !mkd_eq(n, NSWorkspaceDidDeactivateApplicationNotification)))
+		mkd_task_model_changed(s);
 }
 
 /* Whether some item of prev with pid in "pids" has the app at path. */
 static int
 is_known_app(id prev, id pid, id path)
 {
-	size_t i, n = mak4_count(prev);
+	size_t i, n = mkd_count(prev);
 	id it, url;
 
 	for (i = 0; i < n; i++) {
-		it = mak4_at(prev, i);
-		if (!mak4_has(mak4_get(it, "pids"), pid))
+		it = mkd_at(prev, i);
+		if (!mkd_has(mkd_get(it, "pids"), pid))
 			continue;
-		url = url_from_string(mak4_get(it, "url"));
+		url = url_from_string(mkd_get(it, "url"));
 		return url &&
-		       mak4_eq(MID(MID(url, "URLByStandardizingPath"), "path"),
+		       mkd_eq(MID(MID(url, "URLByStandardizingPath"), "path"),
 		               path);
 	}
 	return 0;
@@ -1228,22 +1228,22 @@ is_known_app(id prev, id pid, id path)
 static id
 copy_with_active(id prev, pid_t active_pid)
 {
-	id next = 0, pid = mak4_integer(active_pid), it, copy;
-	size_t i, n = mak4_count(prev);
+	id next = 0, pid = mkd_integer(active_pid), it, copy;
+	size_t i, n = mkd_count(prev);
 	int active, selected;
 
 	for (i = 0; i < n; i++) {
-		if (!(it = mak4_at(prev, i)))
+		if (!(it = mkd_at(prev, i)))
 			continue;
-		active = mak4_flag(mak4_get(it, "active"));
+		active = mkd_flag(mkd_get(it, "active"));
 		selected =
-			active_pid > 0 && mak4_has(mak4_get(it, "pids"), pid);
+			active_pid > 0 && mkd_has(mkd_get(it, "pids"), pid);
 		if (active == selected)
 			continue;
 		if (!next)
 			next = MID(prev, "mutableCopy");
 		copy = MID(it, "mutableCopy");
-		mak4_put(copy, "active", mak4_boolean(selected));
+		mkd_put(copy, "active", mkd_boolean(selected));
 		replace_owned(next, i, copy);
 	}
 	return next;
@@ -1252,7 +1252,7 @@ copy_with_active(id prev, pid_t active_pid)
 /* An activation alone only moves "active"; a structural change or an
  * unknown active app takes a full snapshot. */
 static int
-prepare_model(struct mak4_task_model_state *s, id src, id prev,
+prepare_model(struct mkd_task_model_state *s, id src, id prev,
               size_t revision, id *out)
 {
 	id app, next, pid, url, path, copy;
@@ -1264,13 +1264,13 @@ prepare_model(struct mak4_task_model_state *s, id src, id prev,
 		app = MID(src, "activeApplication");
 		if (app && ML(app, "activationPolicy") == 0) {
 			active_pid = MSG(pid_t, app, "processIdentifier");
-			pid = mak4_integer(active_pid);
+			pid = mkd_integer(active_pid);
 			url = MID(app, "bundleURL");
 			path = url ? MID(MID(url, "URLByStandardizingPath"),
 			                 "path") :
 			             0;
 			if (!path || !is_known_app(prev, pid, path))
-				mak4_task_model_changed(s);
+				mkd_task_model_changed(s);
 		}
 	}
 	structural = s->structural;
@@ -1278,9 +1278,9 @@ prepare_model(struct mak4_task_model_state *s, id src, id prev,
 	if (structural) {
 		next = MID(src, "snapshot");
 	} else if ((next = copy_with_active(prev, active_pid))) {
-		copy = mak4_copy(next);
+		copy = mkd_copy(next);
 		CFRelease(next);
-		next = mak4_ar(copy);
+		next = mkd_ar(copy);
 	} else {
 		next = prev;
 	}
@@ -1290,25 +1290,25 @@ prepare_model(struct mak4_task_model_state *s, id src, id prev,
 		s->structural = 0;
 	if (next == prev)
 		return 0;
-	if (structural && mak4_eq(next, prev))
+	if (structural && mkd_eq(next, prev))
 		return 0;
 	*out = next;
 	return 1;
 }
 
 int
-mak4_task_model_prepare(struct mak4_task_model_state *s, id src, id *out)
+mkd_task_model_prepare(struct mkd_task_model_state *s, id src, id *out)
 {
 	id prev = MID(src, "items");
 	size_t revision = MSG(size_t, src, "revision");
 	__block int ok = 0;
 
-	if (mak4_try_block(
+	if (mkd_try_block(
 		    ^{
 		      ok = prepare_model(s, src, prev, revision, out);
 		    },
 		    0)) {
-		mak4_task_model_changed(s);
+		mkd_task_model_changed(s);
 		return 0;
 	}
 	return ok;
@@ -1320,15 +1320,15 @@ tile_url(id tile)
 {
 	static const CFStringRef keys[2] = { CFSTR("file-data"),
 	                                     CFSTR("url") };
-	id url = resolve_bookmark(mak4_get(tile, "book")), sub, s;
+	id url = resolve_bookmark(mkd_get(tile, "book")), sub, s;
 	int j;
 
 	for (j = 0; j < 2 && !url; j++) {
-		sub = mak4_get_key(tile, keys[j]);
-		if (!mak4_kind(sub, "NSDictionary"))
+		sub = mkd_get_key(tile, keys[j]);
+		if (!mkd_kind(sub, "NSDictionary"))
 			continue;
-		s = mak4_get(sub, "_CFURLString");
-		if (mak4_kind(s, "NSString"))
+		s = mkd_get(sub, "_CFURLString");
+		if (mkd_kind(s, "NSString"))
 			url = url_from_string(s);
 	}
 	return url;
@@ -1338,64 +1338,64 @@ static long
 find_tile_row(id rows, id target, id bundle)
 {
 	id want = normalized_url(target), row, tile;
-	size_t i, n = mak4_count(rows);
+	size_t i, n = mkd_count(rows);
 
 	for (i = 0; i < n; i++) {
-		row = mak4_at(rows, i);
-		if (!mak4_kind(row, "NSDictionary"))
+		row = mkd_at(rows, i);
+		if (!mkd_kind(row, "NSDictionary"))
 			continue;
-		tile = mak4_get(row, "tile-data");
-		if (!mak4_kind(tile, "NSDictionary"))
+		tile = mkd_get(row, "tile-data");
+		if (!mkd_kind(tile, "NSDictionary"))
 			continue;
-		if (mak4_length(bundle) &&
-		    mak4_eq(mak4_get(tile, "bundle-identifier"), bundle))
+		if (mkd_length(bundle) &&
+		    mkd_eq(mkd_get(tile, "bundle-identifier"), bundle))
 			return (long)i;
 		if (!want)
 			continue;
-		if (mak4_eq(normalized_url(tile_url(tile)), want))
+		if (mkd_eq(normalized_url(tile_url(tile)), want))
 			return (long)i;
 	}
 	return -1;
 }
 
 id
-mak4_dock_update_other_rows(id rows, id target, id k, id val, int rem)
+mkd_dock_update_other_rows(id rows, id target, id k, id val, int rem)
 {
 	id next, row, tile, tile_copy, res;
 	long found;
 
-	if (!target || !mak4_kind(rows, "NSArray"))
+	if (!target || !mkd_kind(rows, "NSArray"))
 		return 0;
 	next = MID(rows, "mutableCopy");
 	found = find_tile_row(next, target, 0);
-	if (found < 0 || (!rem && (!mak4_length(k) || !val))) {
+	if (found < 0 || (!rem && (!mkd_length(k) || !val))) {
 		CFRelease(next);
 		return 0;
 	}
 	if (rem) {
 		MV1(next, "removeObjectAtIndex:", size_t, (size_t)found);
 	} else {
-		row = MID(mak4_at(next, (size_t)found), "mutableCopy");
-		tile = mak4_get(row, "tile-data");
-		if (mak4_kind(tile, "NSDictionary"))
+		row = MID(mkd_at(next, (size_t)found), "mutableCopy");
+		tile = mkd_get(row, "tile-data");
+		if (mkd_kind(tile, "NSDictionary"))
 			tile_copy = MID(tile, "mutableCopy");
 		else
 			tile_copy = MC("NSMutableDictionary", "new");
-		mak4_set(tile_copy, k, val);
-		mak4_put(row, "tile-data", tile_copy);
+		mkd_set(tile_copy, k, val);
+		mkd_put(row, "tile-data", tile_copy);
 		CFRelease(tile_copy);
 		replace_owned(next, (size_t)found, row);
 	}
-	res = mak4_copy(next);
+	res = mkd_copy(next);
 	CFRelease(next);
-	return mak4_ar(res);
+	return mkd_ar(res);
 }
 
 static void
-on_main(mak4_wbox w, void (^fn)(id))
+on_main(mkd_wbox w, void (^fn)(id))
 {
 	dispatch_async(dispatch_get_main_queue(), ^{
-	  id o = mak4_wbox_load(w);
+	  id o = mkd_wbox_load(w);
 
 	  if (!o)
 		  return;
@@ -1405,13 +1405,13 @@ on_main(mak4_wbox w, void (^fn)(id))
 }
 
 static void
-fire_observer(mak4_wbox w, const char *tag, void (^fn)(id))
+fire_observer(mkd_wbox w, const char *tag, void (^fn)(id))
 {
-	id o = mak4_wbox_load(w);
+	id o = mkd_wbox_load(w);
 
 	if (!o)
 		return;
-	mak4_try_log(tag, ^{
+	mkd_try_log(tag, ^{
 	  fn(o);
 	});
 	CFRelease(o);
@@ -1492,7 +1492,7 @@ menu_bitmap_context(size_t w, size_t h)
 /* Dock sub_10003dfc8: set size and scale on a descriptor, prepare it,
  * take imageForImageDescriptor:'s CGImage, and skip placeholders. */
 CGImageRef
-mak4_isicon_image(id icon, double pt, double sc)
+mkd_isicon_image(id icon, double pt, double sc)
 {
 	Class dc = objc_getClass("ISImageDescriptor");
 	id desc, img;
@@ -1569,7 +1569,7 @@ menu_image(id icon, CGImageRef cg, id ns)
 
 	for (i = 0; i < 2; i++) {
 		if (icon)
-			src = mak4_isicon_image(icon, MENU_ICON_PT, scs[i]);
+			src = mkd_isicon_image(icon, MENU_ICON_PT, scs[i]);
 		else if (cg)
 			src = CGImageRetain(cg);
 		else
@@ -1603,7 +1603,7 @@ menu_file_image(id path)
 	id img = menu_image(
 		icon, 0,
 		icon || !path ? 0 :
-				MSG1(id, mak4_ws(), "iconForFile:", id, path));
+				MSG1(id, mkd_ws(), "iconForFile:", id, path));
 
 	if (icon)
 		CFRelease(icon);
@@ -1637,7 +1637,7 @@ menu_hfs_image(uint32_t hfs)
 	}
 	fallback = 0;
 	if (!icon && (type = NSFileTypeForHFSTypeCode(hfs)))
-		fallback = MSG1(id, mak4_ws(), "iconForFileType:", id, type);
+		fallback = MSG1(id, mkd_ws(), "iconForFileType:", id, type);
 	img = menu_image(icon, 0, fallback);
 	if (icon)
 		CFRelease(icon);
@@ -1677,7 +1677,7 @@ menu_data_image(id data)
 static id
 menu_path_image(id path)
 {
-	const char *p = mak4_fsrep(path);
+	const char *p = mkd_fsrep(path);
 	CFURLRef url =
 		p && *p ? CFURLCreateFromFileSystemRepresentation(
 				  0, (const UInt8 *)p, (CFIndex)strlen(p), 0) :
@@ -1715,7 +1715,7 @@ icon_entry_matches(const struct icon_entry *e, int kind, uint32_t hfs,
 		return e->hfs == hfs;
 	if (kind == ICON_DATA)
 		return e->hash == hash && e->len == len;
-	return mak4_eq(e->path, obj);
+	return mkd_eq(e->path, obj);
 }
 
 static id
@@ -1746,7 +1746,7 @@ cached_icon(int kind, uint32_t hfs, id obj)
 
 	if (kind == ICON_DATA) {
 		bytes = MSG(const unsigned char *, obj, "bytes");
-		if (!bytes || !(len = mak4_length(obj)))
+		if (!bytes || !(len = mkd_length(obj)))
 			return 0;
 		for (i = 0; i < len; i++)
 			hash = (hash ^ bytes[i]) * 1099511628211ULL;
@@ -1757,7 +1757,7 @@ cached_icon(int kind, uint32_t hfs, id obj)
 		if (!icon_entry_matches(&lru[i], kind, hfs, hash, len, obj))
 			continue;
 		img = lru[i].img;
-		mak4_lru_promote(lru, sizeof(tmp), count, i, &tmp);
+		mkd_lru_promote(lru, sizeof(tmp), count, i, &tmp);
 		return img;
 	}
 	pool = objc_autoreleasePoolPush();
@@ -1766,14 +1766,14 @@ cached_icon(int kind, uint32_t hfs, id obj)
 	if (!img)
 		return 0;
 	if (count == ICON_CACHE_CAP) {
-		mak4_rel(lru[0].path);
-		mak4_rel(lru[0].img);
-		mak4_lru_shift(lru, sizeof(*lru), ICON_CACHE_CAP);
+		mkd_rel(lru[0].path);
+		mkd_rel(lru[0].img);
+		mkd_lru_shift(lru, sizeof(*lru), ICON_CACHE_CAP);
 		count--;
 	}
 	path = 0;
 	if (kind < ICON_HFS_TYPE)
-		path = mak4_copy(obj);
+		path = mkd_copy(obj);
 	tmp = (struct icon_entry){ kind, hfs, hash, len, path, img };
 	lru[count++] = tmp;
 	return img;
@@ -1790,7 +1790,7 @@ set_item_image(id item, id img)
 	if (!checked) {
 		checked = 1;
 		has_visibility =
-			mak4_responds(item, "setPreferredImageVisibility:");
+			mkd_responds(item, "setPreferredImageVisibility:");
 	}
 	if (has_visibility)
 		MV1(item, "setPreferredImageVisibility:", long, 1);
@@ -1802,7 +1802,7 @@ remove_observer(id center, id *slot)
 	if (!*slot)
 		return;
 	MV1(center, "removeObserver:", id, *slot);
-	mak4_assign(slot, 0);
+	mkd_assign(slot, 0);
 }
 
 static void
@@ -1816,10 +1816,10 @@ add_submenu(id menu, const char *title, id sub)
 static void
 open_url_ws(int is_app, id url, id cfg, void (^cb)(id, id))
 {
-	MSG3_SEL(void, mak4_ws(),
-	         is_app ? MAK4_SEL("openApplicationAtURL:configuration:"
+	MSG3_SEL(void, mkd_ws(),
+	         is_app ? MKD_SEL("openApplicationAtURL:configuration:"
 	                           "completionHandler:") :
-	                  MAK4_SEL("openURL:configuration:completionHandler:"),
+	                  MKD_SEL("openURL:configuration:completionHandler:"),
 	         id, url, id, cfg, void (^)(id, id), cb);
 }
 
@@ -1845,7 +1845,7 @@ mark_image(int edited)
 		img = sized;
 	if (!img)
 		return 0;
-	mak4_assign(&cache[edited], img);
+	mkd_assign(&cache[edited], img);
 	return cache[edited];
 }
 
@@ -1859,7 +1859,7 @@ set_mixed_mark(id item, int edited)
 static id
 new_menu_item(id title, const char *action)
 {
-	return mak4_ar(MSG3(id, MID(CLS("NSMenuItem"), "alloc"),
+	return mkd_ar(MSG3(id, MID(CLS("NSMenuItem"), "alloc"),
 	                    "initWithTitle:action:keyEquivalent:", id,
 	                    (title ? title : STR("")), SEL,
 	                    (action ? sel_registerName(action) : 0), id,
@@ -1873,7 +1873,7 @@ new_menu(id title)
 	               (title ? title : STR("")));
 
 	MV1(menu, "setAutoenablesItems:", BOOL, NO);
-	return mak4_ar(menu);
+	return mkd_ar(menu);
 }
 
 static id
@@ -1882,7 +1882,7 @@ section_header(id title)
 	id s = title ? title : STR("");
 	id item;
 
-	if (mak4_responds(CLS("NSMenuItem"), "sectionHeaderWithTitle:"))
+	if (mkd_responds(CLS("NSMenuItem"), "sectionHeaderWithTitle:"))
 		return MSG1(id, CLS("NSMenuItem"),
 		            "sectionHeaderWithTitle:", id, s);
 	item = new_menu_item(s, 0);
@@ -1897,7 +1897,7 @@ format_string(CFStringRef fmt, id a, id b)
 
 	if (!s)
 		return STR("");
-	return mak4_ar((id)s);
+	return mkd_ar((id)s);
 }
 
 /* The item for url, made with these fields when new; fallback_id names
@@ -1912,25 +1912,25 @@ insert_item(id items, id by_url, id url, const char *role, id label, id bundle,
 	int i;
 
 	if (!it) {
-		it = mak4_dict();
-		mak4_put(it, "id", (url ? url : fallback_id));
-		mak4_put(it, "role", STR(role));
-		mak4_put(it, "label", (label ? label : STR("")));
-		mak4_put(it, "pids", mak4_arr());
+		it = mkd_dict();
+		mkd_put(it, "id", (url ? url : fallback_id));
+		mkd_put(it, "role", STR(role));
+		mkd_put(it, "label", (label ? label : STR("")));
+		mkd_put(it, "pids", mkd_arr());
 		for (i = 0; i < 5; i++)
-			mak4_put(it, flags[i], mak4_boolean(0));
+			mkd_put(it, flags[i], mkd_boolean(0));
 		if (url) {
-			mak4_put(it, "url", url);
-			mak4_set(by_url, url, it);
+			mkd_put(it, "url", url);
+			mkd_set(by_url, url, it);
 		}
-		if (mak4_length(bundle))
-			mak4_put(it, "bundleIdentifier", bundle);
-		mak4_add(items, it);
+		if (mkd_length(bundle))
+			mkd_put(it, "bundleIdentifier", bundle);
+		mkd_add(items, it);
 	}
 	if (persistent)
-		mak4_put(it, "persistent", mak4_boolean(1));
+		mkd_put(it, "persistent", mkd_boolean(1));
 	if (recent)
-		mak4_put(it, "recent", mak4_boolean(1));
+		mkd_put(it, "recent", mkd_boolean(1));
 	return it;
 }
 
@@ -1953,46 +1953,46 @@ merge_tile_rows(id items, id by_url, id bookmarks, id src, int other,
 	static const char *const options[4] = { "arrangement", "displayas",
 	                                        "showas",
 	                                        "preferreditemsize" };
-	size_t i, j, n = mak4_count(src);
+	size_t i, j, n = mkd_count(src);
 	id row, tile, type, book, url, bundle, label, it, v;
 
 	for (i = 0; i < n; i++) {
-		row = dictionary_or_empty(mak4_at(src, i));
-		tile = dictionary_or_empty(mak4_get(row, "tile-data"));
-		type = string_or_nil(mak4_get(row, "tile-type"));
+		row = dictionary_or_empty(mkd_at(src, i));
+		tile = dictionary_or_empty(mkd_get(row, "tile-data"));
+		type = string_or_nil(mkd_get(row, "tile-type"));
 		if (string_is(type, CFSTR("trash-tile")))
 			continue;
-		book = mak4_get(tile, "book");
+		book = mkd_get(tile, "book");
 		url = normalized_url(resolve_bookmark(book));
-		if (url && bookmarks && mak4_kind(book, "NSData"))
-			mak4_set(bookmarks, url, book);
+		if (url && bookmarks && mkd_kind(book, "NSData"))
+			mkd_set(bookmarks, url, book);
 		if (!url)
 			url = normalized_url_string(
-				mak4_get(dictionary_or_empty(
-						 mak4_get(tile, "file-data")),
+				mkd_get(dictionary_or_empty(
+						 mkd_get(tile, "file-data")),
 				         "_CFURLString"));
 		if (!url)
-			url = normalized_url_string(mak4_get(
-				dictionary_or_empty(mak4_get(tile, "url")),
+			url = normalized_url_string(mkd_get(
+				dictionary_or_empty(mkd_get(tile, "url")),
 				"_CFURLString"));
 		if (string_is(type, CFSTR("spacer-tile")) ||
 		    string_is(type, CFSTR("small-spacer-tile"))) {
-			v = mak4_get(row, "GUID");
+			v = mkd_get(row, "GUID");
 			insert_item(items, by_url, 0, "spacer", STR(""), 0,
 			            persistent, 0,
 			            format_string(CFSTR("%@:spacer:%@"),
 			                          prefix,
-			                          v ? v : mak4_num_u(i)));
+			                          v ? v : mkd_num_u(i)));
 			continue;
 		}
 		if (!other) {
 			bundle = string_or_nil(
-				mak4_get(tile, "bundle-identifier"));
-			if (!url && !mak4_length(bundle))
+				mkd_get(tile, "bundle-identifier"));
+			if (!url && !mkd_length(bundle))
 				continue;
 			insert_item(
 				items, by_url, url, "application",
-				string_or_nil(mak4_get(tile, "file-label")),
+				string_or_nil(mkd_get(tile, "file-label")),
 				bundle, persistent, recent,
 				format_string(CFSTR("bundle:%@"),
 				              bundle ? bundle : STR(""), 0));
@@ -2000,15 +2000,15 @@ merge_tile_rows(id items, id by_url, id bookmarks, id src, int other,
 		}
 		if (!url)
 			continue;
-		label = string_or_nil(mak4_get(tile, "file-label"));
+		label = string_or_nil(mkd_get(tile, "file-label"));
 		if (!label)
-			label = string_or_nil(mak4_get(tile, "label"));
+			label = string_or_nil(mkd_get(tile, "label"));
 		it = insert_item(items, by_url, url, other_tile_role(type),
 		                 label, 0, 1, 0, STR(""));
 		for (j = 0; j < 4; j++) {
-			v = mak4_get_string(tile, options[j]);
-			if (mak4_kind(v, "NSNumber"))
-				mak4_put(it, options[j], v);
+			v = mkd_get_string(tile, options[j]);
+			if (mkd_kind(v, "NSNumber"))
+				mkd_put(it, options[j], v);
 		}
 	}
 }
@@ -2037,48 +2037,48 @@ items_read_preferences(id self, SEL cmd)
 		CFRelease(keys);
 	if (!prefs)
 		return MC("NSDictionary", "dictionary");
-	return mak4_ar((id)prefs);
+	return mkd_ar((id)prefs);
 }
 
 static long
 compare_pids(id a, id b, void *ctx)
 {
 	(void)ctx;
-	return (MSG(int, mak4_get(a, "pid"), "intValue") >
-	        MSG(int, mak4_get(b, "pid"), "intValue")) -
-	       (MSG(int, mak4_get(a, "pid"), "intValue") <
-	        MSG(int, mak4_get(b, "pid"), "intValue"));
+	return (MSG(int, mkd_get(a, "pid"), "intValue") >
+	        MSG(int, mkd_get(b, "pid"), "intValue")) -
+	       (MSG(int, mkd_get(a, "pid"), "intValue") <
+	        MSG(int, mkd_get(b, "pid"), "intValue"));
 }
 
 /* Regular running applications as dictionaries, sorted by pid. */
 static id
 items_running_applications(id self, SEL cmd)
 {
-	id apps = mak4_arr(), front = MID(mak4_ws(), "frontmostApplication");
-	id running = MID(mak4_ws(), "runningApplications"), app, rec, name,
+	id apps = mkd_arr(), front = MID(mkd_ws(), "frontmostApplication");
+	id running = MID(mkd_ws(), "runningApplications"), app, rec, name,
 	   url, bundle;
 	pid_t active = front ? MSG(pid_t, front, "processIdentifier") : 0, pid;
-	size_t i, n = mak4_count(running);
+	size_t i, n = mkd_count(running);
 
 	(void)self;
 	(void)cmd;
 	for (i = 0; i < n; i++) {
-		app = mak4_at(running, i);
+		app = mkd_at(running, i);
 		if (ML(app, "activationPolicy") != 0 ||
 		    MB(app, "isTerminated"))
 			continue;
 		pid = MSG(pid_t, app, "processIdentifier");
 		name = MID(app, "localizedName");
-		rec = mak4_dict();
-		mak4_put(rec, "pid", mak4_integer(pid));
-		mak4_put(rec, "label", (name ? name : STR("")));
-		mak4_put(rec, "active", mak4_boolean(pid == active));
-		mak4_put(rec, "hidden", mak4_boolean(MB(app, "isHidden")));
+		rec = mkd_dict();
+		mkd_put(rec, "pid", mkd_integer(pid));
+		mkd_put(rec, "label", (name ? name : STR("")));
+		mkd_put(rec, "active", mkd_boolean(pid == active));
+		mkd_put(rec, "hidden", mkd_boolean(MB(app, "isHidden")));
 		if ((url = MID(app, "bundleURL")))
-			mak4_put(rec, "url", MID(url, "absoluteString"));
+			mkd_put(rec, "url", MID(url, "absoluteString"));
 		if ((bundle = MID(app, "bundleIdentifier")))
-			mak4_put(rec, "bundleIdentifier", bundle);
-		mak4_add(apps, rec);
+			mkd_put(rec, "bundleIdentifier", bundle);
+		mkd_add(apps, rec);
 	}
 	MV2(apps, "sortUsingFunction:context:", long (*)(id, id, void *),
 	    compare_pids, void *, 0);
@@ -2089,11 +2089,11 @@ static id
 item_by_id(id self, id ident)
 {
 	id items = dock_items_data(self)->items, it;
-	size_t i, n = ident ? mak4_count(items) : 0;
+	size_t i, n = ident ? mkd_count(items) : 0;
 
 	for (i = 0; i < n; i++) {
-		it = mak4_at(items, i);
-		if (mak4_eq(mak4_get(it, "id"), ident))
+		it = mkd_at(items, i);
+		if (mkd_eq(mkd_get(it, "id"), ident))
 			return it;
 	}
 	return 0;
@@ -2105,28 +2105,28 @@ publish_items(id self)
 	struct dock_items *s = dock_items_data(self);
 	id next = 0;
 
-	if (!mak4_mainthread()) {
+	if (!mkd_mainthread()) {
 		on_main(s->weak, ^(id o) {
 		  publish_items(o);
 		});
 		return;
 	}
-	if (!mak4_task_model_prepare(&s->model, self, &next))
+	if (!mkd_task_model_prepare(&s->model, self, &next))
 		return;
-	mak4_assign(&s->items, next);
+	mkd_assign(&s->items, next);
 	s->revision++;
-	mak4_try_log("dock-items publish", ^{
-	  id tokens = mak4_copy(MID(s->subscribers, "allKeys"));
+	mkd_try_log("dock-items publish", ^{
+	  id tokens = mkd_copy(MID(s->subscribers, "allKeys"));
 	  ChangeHandler handler;
 	  size_t i, n;
 
 	  if (s->changed)
 		  s->changed(s->items, s->revision);
-	  n = mak4_count(tokens);
+	  n = mkd_count(tokens);
 	  for (i = 0; i < n; i++) {
 		  handler = (ChangeHandler)MSG1(id, s->subscribers,
 			                        "objectForKey:", id,
-			                        mak4_at(tokens, i));
+			                        mkd_at(tokens, i));
 		  if (handler)
 			  handler(s->items, s->revision);
 	  }
@@ -2149,7 +2149,7 @@ schedule_publish(id self)
 	  if (dock_items_data(o)->epoch != epoch)
 		  return;
 	  dock_items_data(o)->pending = 0;
-	  mak4_try_log("dock-items schedule", ^{
+	  mkd_try_log("dock-items schedule", ^{
 	    if (dock_items_data(o)->started)
 		    publish_items(o);
 	  });
@@ -2162,7 +2162,7 @@ mark_prefs_changed(id self)
 	struct dock_items *s = dock_items_data(self);
 
 	s->prefs_dirty = 1;
-	mak4_task_model_changed(&s->model);
+	mkd_task_model_changed(&s->model);
 	schedule_publish(self);
 }
 
@@ -2172,15 +2172,15 @@ static void
 watch_prefs_vnode(id self)
 {
 	struct dock_items *s = dock_items_data(self);
-	mak4_wbox w = s->weak;
+	mkd_wbox w = s->weak;
 	size_t epoch = s->epoch;
-	const char *file = mak4_fsrep(s->pref_path),
-		   *dir = mak4_fsrep(s->pref_dir_path);
+	const char *file = mkd_fsrep(s->pref_path),
+		   *dir = mkd_fsrep(s->pref_dir_path);
 	int fd = -1, is_file = 0;
 	unsigned long mask;
 	dispatch_source_t src;
 
-	mak4_cancel_source(&s->pref_source);
+	mkd_cancel_source(&s->pref_source);
 	if (!s->started)
 		return;
 	if (file && (fd = open(file, O_EVTONLY | O_CLOEXEC)) >= 0)
@@ -2205,7 +2205,7 @@ watch_prefs_vnode(id self)
 	  fire_observer(w, is_file ? "dock pref vnode" : "dock pref dir",
 		        ^(id o) {
 			  struct dock_items *os = dock_items_data(o);
-			  const char *path = mak4_fsrep(os->pref_path);
+			  const char *path = mkd_fsrep(os->pref_path);
 
 			  if (os->epoch != epoch || !os->started)
 				  return;
@@ -2231,7 +2231,7 @@ stop_observing(id self, int full)
 	id center;
 	size_t i, n;
 
-	if (full && !mak4_mainthread()) {
+	if (full && !mkd_mainthread()) {
 		on_main(s->weak, ^(id o) {
 		  stop_observing(o, 1);
 		});
@@ -2240,23 +2240,23 @@ stop_observing(id self, int full)
 	if (full) {
 		s->started = s->pending = 0;
 		s->epoch++;
-		mak4_assign(&s->prefs, 0);
-		mak4_assign(&s->bookmarks, 0);
+		mkd_assign(&s->prefs, 0);
+		mkd_assign(&s->bookmarks, 0);
 	}
 	if (s->workspace_observers) {
-		center = mak4_ws_nc();
-		n = mak4_count(s->workspace_observers);
+		center = mkd_ws_nc();
+		n = mkd_count(s->workspace_observers);
 		for (i = 0; i < n; i++)
 			MV1(center, "removeObserver:", id,
-			    mak4_at(s->workspace_observers, i));
-		mak4_assign(&s->workspace_observers, 0);
+			    mkd_at(s->workspace_observers, i));
+		mkd_assign(&s->workspace_observers, 0);
 	}
-	remove_observer(mak4_nc(), &s->screen_observer);
-	remove_observer(mak4_dnc(), &s->pref_observer);
+	remove_observer(mkd_nc(), &s->screen_observer);
+	remove_observer(mkd_dnc(), &s->pref_observer);
 	if (s->cached_spaces)
 		CFRelease(s->cached_spaces);
 	s->cached_spaces = 0;
-	mak4_cancel_source(&s->pref_source);
+	mkd_cancel_source(&s->pref_source);
 }
 
 static void
@@ -2270,15 +2270,15 @@ start_observing(id self)
 	                NSWorkspaceDidHideApplicationNotification,
 	                NSWorkspaceDidUnhideApplicationNotification,
 	                NSWorkspaceActiveSpaceDidChangeNotification };
-	id queue = MC("NSOperationQueue", "mainQueue"), center = mak4_ws_nc(),
+	id queue = MC("NSOperationQueue", "mainQueue"), center = mkd_ws_nc(),
 	   dir, token;
-	mak4_wbox w = s->weak;
+	mkd_wbox w = s->weak;
 	int i;
 	void (^workspace_changed)(id) = ^(id note) {
 	  id name = note ? MID(note, "name") : 0;
 
 	  fire_observer(w, "workspace observer", ^(id o) {
-	    mak4_task_model_notice(&dock_items_data(o)->model, name);
+	    mkd_task_model_notice(&dock_items_data(o)->model, name);
 	    schedule_publish(o);
 	  });
 	};
@@ -2291,26 +2291,26 @@ start_observing(id self)
 	  });
 	};
 
-	if (!mak4_mainthread() || s->started)
+	if (!mkd_mainthread() || s->started)
 		return;
 	s->started = 1;
 	s->epoch++;
-	mak4_assign(&s->workspace_observers, mak4_arr());
+	mkd_assign(&s->workspace_observers, mkd_arr());
 	/* The active Space change only invalidates the Spaces cache. */
 	for (i = 0; i < 7; i++) {
-		token = mak4_addobs(center, names[i], 0, queue,
+		token = mkd_addobs(center, names[i], 0, queue,
 		                    i < 6 ? workspace_changed :
 		                            spaces_changed);
 		if (token)
-			mak4_add(s->workspace_observers, token);
+			mkd_add(s->workspace_observers, token);
 	}
-	mak4_assign(
+	mkd_assign(
 		&s->screen_observer,
-		mak4_addobs(mak4_nc(),
+		mkd_addobs(mkd_nc(),
 		            NSApplicationDidChangeScreenParametersNotification,
 		            0, queue, spaces_changed));
-	mak4_assign(&s->pref_observer,
-	            mak4_addobs(mak4_dnc(), STR("com.apple.dock.prefchanged"),
+	mkd_assign(&s->pref_observer,
+	            mkd_addobs(mkd_dnc(), STR("com.apple.dock.prefchanged"),
 	                        0, queue, ^(id note) {
 				  (void)note;
 				  fire_observer(w, "dock pref observer",
@@ -2318,10 +2318,10 @@ start_observing(id self)
 						  mark_prefs_changed(o);
 						});
 				}));
-	dir = mak4_path_join(NSHomeDirectory(), "Library/Preferences");
-	mak4_assign(&s->pref_dir_path, dir);
-	mak4_assign(&s->pref_path,
-	            mak4_path_join(dir, "com.apple.dock.plist"));
+	dir = mkd_path_join(NSHomeDirectory(), "Library/Preferences");
+	mkd_assign(&s->pref_dir_path, dir);
+	mkd_assign(&s->pref_path,
+	            mkd_path_join(dir, "com.apple.dock.plist"));
 	watch_prefs_vnode(self);
 	login_refresh_async();
 	MV(self, "refresh");
@@ -2336,9 +2336,9 @@ items_init(id self, SEL cmd)
 	if (!(self = MSUPER(id, self, objc_getClass("NSObject"), cmd)))
 		return 0;
 	s = dock_items_data(self);
-	mak4_assign(&s->items, MC("NSArray", "array"));
+	mkd_assign(&s->items, MC("NSArray", "array"));
 	s->subscribers = MC("NSMutableDictionary", "new");
-	s->weak = mak4_wbox_new(self);
+	s->weak = mkd_wbox_new(self);
 	if (!login_loaded) {
 		login_loaded = 1;
 		login_refresh_async();
@@ -2358,7 +2358,7 @@ items_active_application(id self, SEL cmd)
 {
 	(void)self;
 	(void)cmd;
-	return MID(mak4_ws(), "frontmostApplication");
+	return MID(mkd_ws(), "frontmostApplication");
 }
 
 static size_t
@@ -2383,7 +2383,7 @@ items_refresh(id self, SEL cmd)
 
 	(void)cmd;
 	s->prefs_dirty = 1;
-	mak4_task_model_changed(&s->model);
+	mkd_task_model_changed(&s->model);
 	publish_items(self);
 }
 
@@ -2404,7 +2404,7 @@ items_stop(id self, SEL cmd)
 
 	(void)cmd;
 	s->manual = 0;
-	if (!mak4_count(s->subscribers))
+	if (!mkd_count(s->subscribers))
 		stop_observing(self, 1);
 }
 
@@ -2419,13 +2419,13 @@ items_dealloc(id self, SEL cmd)
 
 	stop_observing(self, 0);
 	for (i = 0; i < 7; i++)
-		mak4_assign(fields[i], 0);
+		mkd_assign(fields[i], 0);
 	if (s->cached_spaces)
 		CFRelease(s->cached_spaces);
 	s->cached_spaces = 0;
-	mak4_assign_block(&s->changed, 0);
+	mkd_assign_block(&s->changed, 0);
 	if (s->weak) {
-		mak4_rel((id)s->weak);
+		mkd_rel((id)s->weak);
 		s->weak = 0;
 	}
 	MSUPER(void, self, objc_getClass("NSObject"), cmd);
@@ -2437,11 +2437,11 @@ static id
 unique_item_with_bundle(id items, id bundle)
 {
 	id found = 0, it;
-	size_t i, n = mak4_count(items);
+	size_t i, n = mkd_count(items);
 
 	for (i = 0; i < n; i++) {
-		it = mak4_at(items, i);
-		if (!mak4_eq(mak4_get(it, "bundleIdentifier"), bundle))
+		it = mkd_at(items, i);
+		if (!mkd_eq(mkd_get(it, "bundleIdentifier"), bundle))
 			continue;
 		if (found)
 			return 0;
@@ -2457,11 +2457,11 @@ merge_running_app(struct dock_items *s, id items, id by_url, id app)
 	id url, bundle, pid, it, pids, badge;
 	int was_running;
 
-	url = normalized_url_string(mak4_get(app, "url"));
-	bundle = string_or_nil(mak4_get(app, "bundleIdentifier"));
-	pid = mak4_get(app, "pid");
-	if (!mak4_kind(pid, "NSNumber") || MSG(int, pid, "intValue") <= 0 ||
-	    (!url && !mak4_length(bundle)))
+	url = normalized_url_string(mkd_get(app, "url"));
+	bundle = string_or_nil(mkd_get(app, "bundleIdentifier"));
+	pid = mkd_get(app, "pid");
+	if (!mkd_kind(pid, "NSNumber") || MSG(int, pid, "intValue") <= 0 ||
+	    (!url && !mkd_length(bundle)))
 		return;
 	if (url)
 		it = MSG1(id, by_url, "objectForKey:", id, url);
@@ -2469,29 +2469,29 @@ merge_running_app(struct dock_items *s, id items, id by_url, id app)
 		it = unique_item_with_bundle(items, bundle);
 	if (!it)
 		it = insert_item(items, by_url, url, "application",
-		                 string_or_nil(mak4_get(app, "label")), bundle,
+		                 string_or_nil(mkd_get(app, "label")), bundle,
 		                 0, 0,
 		                 format_string(CFSTR("bundle:%@"),
 		                               bundle ? bundle : STR(""), 0));
-	pids = mak4_get(it, "pids");
-	if (!mak4_has(pids, pid))
-		mak4_add(pids, pid);
-	was_running = mak4_flag(mak4_get(it, "running"));
-	mak4_put(it, "running", mak4_boolean(1));
-	mak4_put(it, "active",
-	         mak4_boolean(mak4_flag(mak4_get(it, "active")) ||
-	                      mak4_flag(mak4_get(app, "active"))));
-	mak4_put(it, "hidden",
-	         mak4_boolean(
-			 (!was_running || mak4_flag(mak4_get(it, "hidden"))) &&
-			 mak4_flag(mak4_get(app, "hidden"))));
+	pids = mkd_get(it, "pids");
+	if (!mkd_has(pids, pid))
+		mkd_add(pids, pid);
+	was_running = mkd_flag(mkd_get(it, "running"));
+	mkd_put(it, "running", mkd_boolean(1));
+	mkd_put(it, "active",
+	         mkd_boolean(mkd_flag(mkd_get(it, "active")) ||
+	                      mkd_flag(mkd_get(app, "active"))));
+	mkd_put(it, "hidden",
+	         mkd_boolean(
+			 (!was_running || mkd_flag(mkd_get(it, "hidden"))) &&
+			 mkd_flag(mkd_get(app, "hidden"))));
 	badge = 0;
 	if (s->badges)
 		badge = MSG1(id, s->badges, "objectForKey:", id, pid);
-	if (!mak4_length(badge))
-		badge = string_or_nil(mak4_get(app, "badge"));
-	if (mak4_length(badge) && !mak4_get(it, "badge"))
-		mak4_put(it, "badge", badge);
+	if (!mkd_length(badge))
+		badge = string_or_nil(mkd_get(app, "badge"));
+	if (mkd_length(badge) && !mkd_get(it, "badge"))
+		mkd_put(it, "badge", badge);
 }
 
 /* Finder, the kept and recent applications, running applications, then
@@ -2505,15 +2505,15 @@ items_snapshot(id self, SEL cmd)
 
 	(void)cmd;
 	if (s->prefs_dirty || !s->prefs) {
-		mak4_assign(&s->prefs, MID(self, "readPreferences"));
+		mkd_assign(&s->prefs, MID(self, "readPreferences"));
 		s->prefs_dirty = 0;
 	}
 	if (!s->bookmarks)
 		s->bookmarks = MC("NSMutableDictionary", "new");
 	MV(s->bookmarks, "removeAllObjects");
 	apps = MID(self, "runningApplications");
-	items = mak4_arr();
-	by_url = mak4_dict();
+	items = mkd_arr();
+	by_url = mkd_dict();
 	insert_item(
 		items, by_url,
 		normalized_url_string(STR(
@@ -2521,21 +2521,21 @@ items_snapshot(id self, SEL cmd)
 		"application", STR("Finder"), STR("com.apple.finder"), 1, 0,
 		STR("finder"));
 	merge_tile_rows(items, by_url, s->bookmarks,
-	                array_or_empty(mak4_get(s->prefs, "persistent-apps")),
+	                array_or_empty(mkd_get(s->prefs, "persistent-apps")),
 	                0, 1, 0, STR("persistent-apps"));
-	v = mak4_get(s->prefs, "show-recents");
-	if (!mak4_kind(v, "NSNumber") || mak4_flag(v))
+	v = mkd_get(s->prefs, "show-recents");
+	if (!mkd_kind(v, "NSNumber") || mkd_flag(v))
 		merge_tile_rows(
 			items, by_url, s->bookmarks,
-			array_or_empty(mak4_get(s->prefs, "recent-apps")), 0,
+			array_or_empty(mkd_get(s->prefs, "recent-apps")), 0,
 			0, 1, STR("recent-apps"));
-	n = mak4_count(apps);
+	n = mkd_count(apps);
 	for (i = 0; i < n; i++)
 		merge_running_app(s, items, by_url,
-		                  dictionary_or_empty(mak4_at(apps, i)));
+		                  dictionary_or_empty(mkd_at(apps, i)));
 	merge_tile_rows(
 		items, by_url, s->bookmarks,
-		array_or_empty(mak4_get(s->prefs, "persistent-others")), 1, 1,
+		array_or_empty(mkd_get(s->prefs, "persistent-others")), 1, 1,
 		0, STR("other"));
 	return items;
 }
@@ -2548,13 +2548,13 @@ items_subscribe(id self, SEL cmd, ChangeHandler handler)
 	ChangeHandler copy;
 
 	(void)cmd;
-	if (!mak4_mainthread())
+	if (!mkd_mainthread())
 		return 0;
 	start_observing(self);
 	token = MID(MC("NSUUID", "UUID"), "UUIDString");
 	if (handler) {
 		copy = Block_copy(handler);
-		mak4_set(s->subscribers, token, (id)copy);
+		mkd_set(s->subscribers, token, (id)copy);
 		Block_release(copy);
 		handler(s->items, s->revision);
 	}
@@ -2566,7 +2566,7 @@ items_subscribe(id self, SEL cmd, ChangeHandler handler)
 static id
 items_app_menu_entries(id self, SEL cmd, pid_t pid)
 {
-	mach_port_t port = mak4_app_menu_port_for_pid(pid);
+	mach_port_t port = mkd_app_menu_port_for_pid(pid);
 	CFAbsoluteTime start;
 	CFArrayRef entries;
 
@@ -2575,34 +2575,34 @@ items_app_menu_entries(id self, SEL cmd, pid_t pid)
 	if (!port)
 		return 0;
 	start = CFAbsoluteTimeGetCurrent();
-	entries = mak4_app_menu_copy(port, 80);
+	entries = mkd_app_menu_copy(port, 80);
 	if (entries || CFAbsoluteTimeGetCurrent() - start >= 0.05)
-		return mak4_ar((id)entries);
-	mak4_app_menu_invalidate_pid(pid);
-	port = mak4_app_menu_port_for_pid(pid);
+		return mkd_ar((id)entries);
+	mkd_app_menu_invalidate_pid(pid);
+	port = mkd_app_menu_port_for_pid(pid);
 	if (!port)
-		return mak4_ar(0);
-	return mak4_ar((id)mak4_app_menu_copy(port, 80));
+		return mkd_ar(0);
+	return mkd_ar((id)mkd_app_menu_copy(port, 80));
 }
 
 static id
 items_fallback_windows(id self, SEL cmd, pid_t pid, BOOL active)
 {
-	struct mak4_app_window windows[MAX_WINDOWS];
+	struct mkd_app_window windows[MAX_WINDOWS];
 	size_t n = app_window_list(pid, windows, MAX_WINDOWS), i;
-	id list = mak4_arr(), e;
+	id list = mkd_arr(), e;
 
 	(void)self;
 	(void)cmd;
 	(void)active;
 	for (i = 0; i < n && i < MAX_WINDOWS; i++) {
-		e = mak4_dict();
-		mak4_put(e, "wid", mak4_num_u(windows[i].wid));
-		mak4_put(e, "space", mak4_u64(windows[i].space_id));
-		mak4_put(e, "minimized", mak4_boolean(windows[i].minimized));
-		mak4_put(e, "active", mak4_boolean(windows[i].active));
-		mak4_put(e, "title", STR(windows[i].title));
-		mak4_add(list, e);
+		e = mkd_dict();
+		mkd_put(e, "wid", mkd_num_u(windows[i].wid));
+		mkd_put(e, "space", mkd_u64(windows[i].space_id));
+		mkd_put(e, "minimized", mkd_boolean(windows[i].minimized));
+		mkd_put(e, "active", mkd_boolean(windows[i].active));
+		mkd_put(e, "title", STR(windows[i].title));
+		mkd_add(list, e);
 	}
 	return list;
 }
@@ -2623,10 +2623,10 @@ static size_t recent_cache_count;
 static void
 recent_cache_drop(size_t i)
 {
-	mak4_rel(recent_cache[i].bundle);
-	mak4_rel(recent_cache[i].urls);
-	mak4_rel(recent_cache[i].names);
-	mak4_lru_shift(&recent_cache[i], sizeof(*recent_cache),
+	mkd_rel(recent_cache[i].bundle);
+	mkd_rel(recent_cache[i].urls);
+	mkd_rel(recent_cache[i].names);
+	mkd_lru_shift(&recent_cache[i], sizeof(*recent_cache),
 	               recent_cache_count - i);
 	recent_cache_count--;
 }
@@ -2656,7 +2656,7 @@ recent_documents_file(id bundle, char *path, size_t size, struct stat *st)
 		             "com.apple.sharedfilelist/"
 		             "com.apple.LSSharedFileList."
 		             "ApplicationRecentDocuments/%s.sfl%d",
-		             mak4_fsrep(NSHomeDirectory()), mak4_utf8(bundle),
+		             mkd_fsrep(NSHomeDirectory()), mkd_utf8(bundle),
 		             version) < (int)size &&
 		    !stat(path, st))
 			return version;
@@ -2672,7 +2672,7 @@ recent_entry_is_current(const struct recent_entry *e, int version,
 	       e->size == st->st_size &&
 	       e->mtime.tv_sec == st->st_mtimespec.tv_sec &&
 	       e->mtime.tv_nsec == st->st_mtimespec.tv_nsec &&
-	       mak4_eq(e->bundle, bundle);
+	       mkd_eq(e->bundle, bundle);
 }
 
 static id
@@ -2688,7 +2688,7 @@ recent_archive_classes(void)
 	classes = MC("NSMutableSet", "new");
 	for (i = 0; i < 6; i++) {
 		if (CLS(name))
-			mak4_add(classes, CLS(name));
+			mkd_add(classes, CLS(name));
 		name += strlen(name) + 1;
 	}
 	return classes;
@@ -2701,23 +2701,23 @@ read_recent_items(id items, id urls, id names)
 {
 	id fm = MC("NSFileManager", "defaultManager"), it, visibility, url,
 	   path;
-	size_t i, n = mak4_count(items);
+	size_t i, n = mkd_count(items);
 
-	for (i = 0; i < n && mak4_count(urls) < 10; i++) {
-		it = mak4_at(items, i);
-		if (!mak4_kind(it, "NSDictionary"))
+	for (i = 0; i < n && mkd_count(urls) < 10; i++) {
+		it = mkd_at(items, i);
+		if (!mkd_kind(it, "NSDictionary"))
 			continue;
-		visibility = mak4_get(it, "visibility");
+		visibility = mkd_get(it, "visibility");
 		if (visibility && MSG(int, visibility, "intValue"))
 			continue;
-		url = resolve_bookmark(mak4_get(it, "Bookmark"));
+		url = resolve_bookmark(mkd_get(it, "Bookmark"));
 		if (!url || !MB(url, "isFileURL"))
 			continue;
 		path = MID(url, "path");
 		if (!path || !MSG1(BOOL, fm, "fileExistsAtPath:", id, path))
 			continue;
-		mak4_add(urls, url);
-		mak4_add(names, MSG1(id, fm, "displayNameAtPath:", id, path));
+		mkd_add(urls, url);
+		mkd_add(names, MSG1(id, fm, "displayNameAtPath:", id, path));
 	}
 }
 
@@ -2733,7 +2733,7 @@ items_recent_documents(id self, SEL cmd, id bundle)
 
 	(void)self;
 	(void)cmd;
-	if (!mak4_length(bundle))
+	if (!mkd_length(bundle))
 		return MC("NSArray", "array");
 	lower = MID(bundle, "lowercaseString");
 	version = recent_documents_file(lower, path, sizeof(path), &st);
@@ -2744,7 +2744,7 @@ items_recent_documents(id self, SEL cmd, id bundle)
 		if (!recent_entry_is_current(e, version, &st, lower))
 			continue;
 		out = e->urls;
-		mak4_lru_promote(recent_cache, sizeof(tmp), recent_cache_count,
+		mkd_lru_promote(recent_cache, sizeof(tmp), recent_cache_count,
 		                 i, &tmp);
 		return out;
 	}
@@ -2754,16 +2754,16 @@ items_recent_documents(id self, SEL cmd, id bundle)
 	root = MSG3(id, CLS("NSKeyedUnarchiver"),
 	            "unarchivedObjectOfClasses:fromData:error:", id,
 	            recent_archive_classes(), id, data, id *, 0);
-	if (!mak4_kind(root, "NSDictionary"))
+	if (!mkd_kind(root, "NSDictionary"))
 		return MC("NSArray", "array");
-	items = mak4_get(root, "items");
-	if (!mak4_kind(items, "NSArray"))
+	items = mkd_get(root, "items");
+	if (!mkd_kind(items, "NSArray"))
 		return MC("NSArray", "array");
-	urls = mak4_arr();
-	names = mak4_arr();
+	urls = mkd_arr();
+	names = mkd_arr();
 	read_recent_items(items, urls, names);
 	for (i = 0; i < recent_cache_count; i++) {
-		if (mak4_eq(recent_cache[i].bundle, lower)) {
+		if (mkd_eq(recent_cache[i].bundle, lower)) {
 			recent_cache_drop(i);
 			break;
 		}
@@ -2771,8 +2771,8 @@ items_recent_documents(id self, SEL cmd, id bundle)
 	if (recent_cache_count == RECENT_CACHE_CAP)
 		recent_cache_drop(0);
 	recent_cache[recent_cache_count++] = (struct recent_entry){
-		mak4_copy(lower), version,         st.st_ino,       st.st_size,
-		st.st_mtimespec,  mak4_copy(urls), mak4_copy(names)
+		mkd_copy(lower), version,         st.st_ino,       st.st_size,
+		st.st_mtimespec,  mkd_copy(urls), mkd_copy(names)
 	};
 	return recent_cache[recent_cache_count - 1].urls;
 }
@@ -2828,13 +2828,13 @@ load_plugin_items(CFMutableDictionaryRef plugins, id bundle, id app, id name,
 		CFRelease(plugin);
 	}
 	menu = 0;
-	if (mak4_responds(plugin, "dockMenu"))
+	if (mkd_responds(plugin, "dockMenu"))
 		menu = MID(plugin, "dockMenu");
 	list = menu ? MID(menu, "itemArray") : 0;
-	n = mak4_count(list);
+	n = mkd_count(list);
 	for (i = 0; i < n; i++) {
-		copy = mak4_copy(mak4_at(list, i));
-		mak4_add(items, copy);
+		copy = mkd_copy(mkd_at(list, i));
+		mkd_add(items, copy);
 		CFRelease(copy);
 	}
 }
@@ -2846,19 +2846,19 @@ items_plugin_items(id self, SEL cmd, id app)
 	id bundle =
 		app ? MSG1(id, CLS("NSBundle"), "bundleWithURL:", id, app) : 0;
 	id info = bundle ? MID(bundle, "infoDictionary") : 0;
-	id name = info ? mak4_get(info, "NSDockTilePlugIn") : 0;
+	id name = info ? mkd_get(info, "NSDockTilePlugIn") : 0;
 	id items;
 
 	(void)self;
 	(void)cmd;
-	if (!mak4_kind(name, "NSString") || !mak4_length(name))
+	if (!mkd_kind(name, "NSString") || !mkd_length(name))
 		return MC("NSArray", "array");
 	if (!plugins)
 		plugins = CFDictionaryCreateMutable(
 			0, 0, &kCFTypeDictionaryKeyCallBacks,
 			&kCFTypeDictionaryValueCallBacks);
-	items = mak4_arr();
-	if (mak4_try_block(
+	items = mkd_arr();
+	if (mkd_try_block(
 		    ^{
 		      load_plugin_items(plugins, bundle, app, name, items);
 		    },
@@ -2926,7 +2926,7 @@ login_scan(LSSharedFileListRef list, CFMutableSetRef dst, id want,
 		standard = MID((id)url, "URLByStandardizingPath");
 		if (dst && standard)
 			CFSetAddValue(dst, (const void *)standard);
-		if (want && mak4_eq(standard, want))
+		if (want && mkd_eq(standard, want))
 			found = it;
 		CFRelease(url);
 	}
@@ -3082,13 +3082,13 @@ items_space_binding(id self, SEL cmd, id bundle)
 
 	(void)self;
 	(void)cmd;
-	if (mak4_length(bundle))
-		bindings = mak4_ar((id)CFPreferencesCopyAppValue(
+	if (mkd_length(bundle))
+		bindings = mkd_ar((id)CFPreferencesCopyAppValue(
 			CFSTR("app-bindings"), CFSTR("com.apple.spaces")));
-	if (mak4_kind(bindings, "NSDictionary"))
+	if (mkd_kind(bindings, "NSDictionary"))
 		binding = MSG1(id, bindings, "objectForKey:", id,
 		               MID(bundle, "lowercaseString"));
-	if (!mak4_kind(binding, "NSString"))
+	if (!mkd_kind(binding, "NSString"))
 		return 0;
 	return binding;
 }
@@ -3098,25 +3098,25 @@ items_space_binding(id self, SEL cmd, id bundle)
 static size_t
 other_visible_apps(id keep_pids, int hide)
 {
-	size_t nkeep = mak4_count(keep_pids), i, n;
+	size_t nkeep = mkd_count(keep_pids), i, n;
 	pid_t only = 0, pid;
 	id keep = 0, apps, app;
 
 	if (nkeep == 1)
-		only = MSG(int, mak4_at(keep_pids, 0), "intValue");
+		only = MSG(int, mkd_at(keep_pids, 0), "intValue");
 	if (nkeep > 1)
 		keep = MSG1(id, CLS("NSSet"), "setWithArray:", id, keep_pids);
-	apps = MID(mak4_ws(), "runningApplications");
-	n = mak4_count(apps);
+	apps = MID(mkd_ws(), "runningApplications");
+	n = mkd_count(apps);
 	for (i = 0; i < n; i++) {
-		app = mak4_at(apps, i);
+		app = mkd_at(apps, i);
 		if (ML(app, "activationPolicy") != 0 ||
 		    MB(app, "isTerminated") || MB(app, "isHidden"))
 			continue;
 		pid = MSG(pid_t, app, "processIdentifier");
 		if (nkeep == 1 && pid == only)
 			continue;
-		if (keep && mak4_has(keep, mak4_integer(pid)))
+		if (keep && mkd_has(keep, mkd_integer(pid)))
 			continue;
 		if (!hide)
 			return 1;
@@ -3130,7 +3130,7 @@ items_visible_other_count(id self, SEL cmd, id item)
 {
 	(void)self;
 	(void)cmd;
-	return other_visible_apps(array_or_empty(mak4_get(item, "pids")), 0);
+	return other_visible_apps(array_or_empty(mkd_get(item, "pids")), 0);
 }
 
 /* Run an app menu command, retrying once on a fresh port; a window item
@@ -3139,8 +3139,8 @@ static void
 items_perform_app_menu(id self, SEL cmd, pid_t pid, uint32_t command,
                        uint64_t tag, uint32_t mods, int32_t display, id title)
 {
-	mach_port_t port = mak4_app_menu_port_for_pid(pid);
-	struct mak4_app_window windows[MAX_WINDOWS];
+	mach_port_t port = mkd_app_menu_port_for_pid(pid);
+	struct mkd_app_window windows[MAX_WINDOWS];
 	const char *name;
 	size_t n, i;
 	int attempt;
@@ -3148,24 +3148,24 @@ items_perform_app_menu(id self, SEL cmd, pid_t pid, uint32_t command,
 	(void)self;
 	(void)cmd;
 	for (attempt = 0; attempt < 2 && port; attempt++) {
-		if (!mak4_app_menu_perform_with_display(port, command, tag,
+		if (!mkd_app_menu_perform_with_display(port, command, tag,
 		                                        mods, display))
 			break;
 		if (!attempt) {
-			mak4_app_menu_invalidate_pid(pid);
-			port = mak4_app_menu_port_for_pid(pid);
+			mkd_app_menu_invalidate_pid(pid);
+			port = mkd_app_menu_port_for_pid(pid);
 		}
 	}
-	if (command != 1 || !mak4_length(title))
+	if (command != 1 || !mkd_length(title))
 		return;
-	if (!(name = mak4_utf8(title)) || !*name)
+	if (!(name = mkd_utf8(title)) || !*name)
 		return;
 	n = app_window_list(pid, windows, MAX_WINDOWS);
 	for (i = 0; i < n && i < MAX_WINDOWS; i++) {
 		if (strcmp(windows[i].title, name))
 			continue;
 		if (windows[i].space_id)
-			switch_to_space(mak4_skylight_conn(),
+			switch_to_space(mkd_skylight_conn(),
 			                windows[i].space_id);
 		activate_window(pid, windows[i].wid);
 		break;
@@ -3178,9 +3178,9 @@ update_other_tile(id url, id key, id value, int remove)
 {
 	id rows;
 
-	if (!url || (!remove && (!mak4_length(key) || !value)))
+	if (!url || (!remove && (!mkd_length(key) || !value)))
 		return;
-	rows = mak4_dock_update_other_rows(
+	rows = mkd_dock_update_other_rows(
 		read_pref(CFSTR("com.apple.dock"), CFSTR("persistent-others")),
 		url, key, value, remove);
 	if (rows)
@@ -3218,37 +3218,37 @@ items_set_space_binding(id self, SEL cmd, id value, id bundle, id pids)
 	set_bindings = skylight[SLS_SET_APP_BINDINGS];
 	assign = skylight[SLS_ASSIGN_TO_SPACE];
 	assign_all = skylight[SLS_ASSIGN_TO_ALL_SPACES];
-	count = mak4_count(pids);
-	if (!mak4_length(bundle))
+	count = mkd_count(pids);
+	if (!mkd_length(bundle))
 		return;
 	key = MID(bundle, "lowercaseString");
 	old = read_pref(CFSTR("com.apple.spaces"), CFSTR("app-bindings"));
-	if (mak4_kind(old, "NSDictionary"))
+	if (mkd_kind(old, "NSDictionary"))
 		bindings = MID(old, "mutableCopy");
 	else
 		bindings = MC("NSMutableDictionary", "new");
-	if (mak4_length(value))
-		mak4_set(bindings, key, value);
+	if (mkd_length(value))
+		mkd_set(bindings, key, value);
 	else
-		mak4_del(bindings, key);
+		mkd_del(bindings, key);
 	write_pref(CFSTR("com.apple.spaces"), CFSTR("app-bindings"), bindings,
 	           0);
-	if ((cid = mak4_skylight_conn()) &&
+	if ((cid = mkd_skylight_conn()) &&
 	    (displays = copy_display_spaces())) {
-		all = mak4_length(value) &&
+		all = mkd_length(value) &&
 		      same_string((CFStringRef)value, CFSTR("AllSpaces"));
 		space = 0;
-		if (!all && mak4_length(value))
+		if (!all && mkd_length(value))
 			space = space_id_for_uuid(displays,
 			                          (CFStringRef)value);
 		if (set_bindings &&
-		    (session_bindings = mak4_dock_ws_bindings_build(
+		    (session_bindings = mkd_dock_ws_bindings_build(
 			     (CFDictionaryRef)bindings, displays))) {
 			set_bindings(cid, session_bindings);
 			CFRelease(session_bindings);
 		}
 		for (i = 0; i < count && i < 64; i++) {
-			pid = MSG(int, mak4_at(pids, i), "intValue");
+			pid = MSG(int, mkd_at(pids, i), "intValue");
 			if (pid <= 0)
 				continue;
 			if (all && assign_all)
@@ -3268,27 +3268,27 @@ new_app_tile(id app, id bundle, id label)
 	id file, tile, row, name;
 	CFDataRef book;
 
-	file = mak4_dict();
-	mak4_put(file, "_CFURLString", MID(app, "absoluteString"));
-	mak4_put(file, "_CFURLStringType", mak4_integer(15));
-	tile = mak4_dict();
-	mak4_put(tile, "file-data", file);
+	file = mkd_dict();
+	mkd_put(file, "_CFURLString", MID(app, "absoluteString"));
+	mkd_put(file, "_CFURLStringType", mkd_integer(15));
+	tile = mkd_dict();
+	mkd_put(tile, "file-data", file);
 	name = label;
 	if (!name)
 		name = MID(MID(app, "URLByDeletingPathExtension"),
 		           "lastPathComponent");
-	mak4_put(tile, "file-label", (name ? name : STR("")));
-	mak4_put(tile, "file-type", mak4_integer(41));
-	if (mak4_length(bundle))
-		mak4_put(tile, "bundle-identifier", bundle);
+	mkd_put(tile, "file-label", (name ? name : STR("")));
+	mkd_put(tile, "file-type", mkd_integer(41));
+	if (mkd_length(bundle))
+		mkd_put(tile, "bundle-identifier", bundle);
 	if ((book = CFURLCreateBookmarkData(0, (CFURLRef)app, 0, 0, 0, 0))) {
-		mak4_put(tile, "book", (id)book);
+		mkd_put(tile, "book", (id)book);
 		CFRelease(book);
 	}
-	row = mak4_dict();
-	mak4_put(row, "GUID", mak4_num_u(arc4random()));
-	mak4_put(row, "tile-data", tile);
-	mak4_put(row, "tile-type", STR("file-tile"));
+	row = mkd_dict();
+	mkd_put(row, "GUID", mkd_num_u(arc4random()));
+	mkd_put(row, "tile-data", tile);
+	mkd_put(row, "tile-type", STR("file-tile"));
 	return row;
 }
 
@@ -3303,13 +3303,13 @@ items_set_kept(id self, SEL cmd, BOOL keep, id app, id bundle, id label)
 	if (!app)
 		return;
 	old = read_pref(CFSTR("com.apple.dock"), CFSTR("persistent-apps"));
-	if (mak4_kind(old, "NSArray"))
+	if (mkd_kind(old, "NSArray"))
 		rows = MID(old, "mutableCopy");
 	else
 		rows = MC("NSMutableArray", "new");
 	found = find_tile_row(rows, app, bundle);
 	if (keep && found < 0) {
-		mak4_add(rows, new_app_tile(app, bundle, label));
+		mkd_add(rows, new_app_tile(app, bundle, label));
 	} else if (!keep && found >= 0) {
 		MV1(rows, "removeObjectAtIndex:", size_t, (size_t)found);
 	} else {
@@ -3369,10 +3369,10 @@ items_relaunch_finder(id self, SEL cmd, pid_t pid)
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
 	               ^{
 			 if (!MB(finder, "isTerminated") &&
-			     !mak4_exit_wait(finder_pid, 500) &&
+			     !mkd_exit_wait(finder_pid, 500) &&
 			     !MB(finder, "isTerminated")) {
 				 MB(finder, "forceTerminate");
-				 mak4_exit_wait(finder_pid, 500);
+				 mkd_exit_wait(finder_pid, 500);
 			 }
 			 dispatch_async(dispatch_get_main_queue(), ^{
 			   open_finder(url);
@@ -3403,15 +3403,15 @@ items_show_all_windows(id self, SEL cmd, id app)
 		expose_or_focus(pid);
 		return;
 	}
-	center = (id)CFRetain(mak4_ws_nc());
+	center = (id)CFRetain(mkd_ws_nc());
 	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
 	                               dispatch_get_main_queue());
 	finish = ^{
 	  fired = 1;
 	  remove_observer(center, &token);
-	  mak4_cancel_source(&timer);
+	  mkd_cancel_source(&timer);
 	};
-	token = mak4_addobs(
+	token = mkd_addobs(
 		center, NSWorkspaceDidActivateApplicationNotification, 0,
 		MC("NSOperationQueue", "mainQueue"), ^(id note) {
 		  id info = MID(note, "userInfo");
@@ -3469,13 +3469,13 @@ items_set_opens_at_login(id self, SEL cmd, BOOL on, id app)
 static id
 item_url(struct dock_items *s, id item)
 {
-	id ident = mak4_get(item, "id"), bookmarked = 0;
+	id ident = mkd_get(item, "id"), bookmarked = 0;
 
 	if (s->bookmarks && ident)
 		bookmarked = normalized_url(resolve_bookmark(
 			MSG1(id, s->bookmarks, "objectForKey:", id, ident)));
 	return url_from_string(bookmarked ? bookmarked :
-	                                    mak4_get(item, "url"));
+	                                    mkd_get(item, "url"));
 }
 
 static void
@@ -3490,10 +3490,10 @@ add_label(id menu, const char *title)
 static void
 set_indent(id item, id entry)
 {
-	id v = mak4_get(entry, "indent");
+	id v = mkd_get(entry, "indent");
 	long indent;
 
-	if (mak4_kind(v, "NSNumber") && (indent = mak4_int(v)) > 0)
+	if (mkd_kind(v, "NSNumber") && (indent = mkd_int(v)) > 0)
 		MV1(item, "setIndentationLevel:", long, indent);
 }
 
@@ -3575,9 +3575,9 @@ add_option_group(id self, id menu, id ident, const char *key,
 		value = *choices++ - '0';
 		end = strchr(choices, '|');
 		snprintf(title, 32, "%.*s", (int)(end - choices), choices);
-		choice = mak4_dict();
-		mak4_put(choice, "key", STR(key));
-		mak4_put(choice, "value", mak4_integer(value));
+		choice = mkd_dict();
+		mkd_put(choice, "key", STR(key));
+		mkd_put(choice, "value", mkd_integer(value));
 		add_entry(self, menu, ident, STR(title),
 		          ACTION_SET_OTHER_OPTION, value == current, choice);
 		choices = end + 1;
@@ -3596,8 +3596,8 @@ other_tile_menu(id self, id item, id role)
 	const char *choices =
 		"1Name|2Date Added|3Date Modified|4Date Created|5Kind||"
 		"1Folder|0Stack||1Fan|2Grid|3List|0Automatic|";
-	id ident = mak4_get(item, "id");
-	id label = string_or_nil(mak4_get(item, "label"));
+	id ident = mkd_get(item, "id");
+	id label = string_or_nil(mkd_get(item, "label"));
 	id menu = new_menu(label), options, v, title;
 	int group, is_dir = string_is(role, CFSTR("directory"));
 	long current;
@@ -3611,9 +3611,9 @@ other_tile_menu(id self, id item, id role)
 	}
 	if (is_dir) {
 		for (group = 0; group < 3; group++) {
-			v = mak4_get_string(item, keys[group]);
+			v = mkd_get_string(item, keys[group]);
 			/* Unset: sort by name, display as stack, automatic. */
-			current = mak4_kind(v, "NSNumber") ? mak4_int(v) :
+			current = mkd_kind(v, "NSNumber") ? mkd_int(v) :
 			                                     !group;
 			if (group)
 				add_separator(menu);
@@ -3629,10 +3629,10 @@ other_tile_menu(id self, id item, id role)
 	add_entry(self, options, ident, STR("Remove from Dock"),
 	          ACTION_REMOVE_OTHER, 0, 0);
 	add_options_tail(self, options, ident,
-	                 is_dir ? 0 : url_from_string(mak4_get(item, "url")));
+	                 is_dir ? 0 : url_from_string(mkd_get(item, "url")));
 	add_submenu(menu, "Options", options);
 	add_separator(menu);
-	if (mak4_length(label))
+	if (mkd_length(label))
 		title = format_string(CFSTR("Open \xe2\x80\x9c%@\xe2\x80\x9d"),
 		                      label, 0);
 	else
@@ -3647,17 +3647,17 @@ static id
 app_entry_target(id entry, id command, id pid, id ident,
                  CGDirectDisplayID display, id name)
 {
-	id rep = mak4_dict(), tag;
+	id rep = mkd_dict(), tag;
 
-	mak4_put(rep, "id", (ident ? ident : STR("")));
-	mak4_put(rep, "pid", pid);
-	mak4_put(rep, "command",
-	         mak4_num_u(MSG(unsigned int, command, "unsignedIntValue")));
-	tag = mak4_get(entry, "tag");
-	mak4_put(rep, "tag",
-	         (mak4_kind(tag, "NSNumber") ? tag : mak4_integer(0)));
-	mak4_put(rep, "display", mak4_num_u(display));
-	mak4_put(rep, "title", name);
+	mkd_put(rep, "id", (ident ? ident : STR("")));
+	mkd_put(rep, "pid", pid);
+	mkd_put(rep, "command",
+	         mkd_num_u(MSG(unsigned int, command, "unsignedIntValue")));
+	tag = mkd_get(entry, "tag");
+	mkd_put(rep, "tag",
+	         (mkd_kind(tag, "NSNumber") ? tag : mkd_integer(0)));
+	mkd_put(rep, "display", mkd_num_u(display));
+	mkd_put(rep, "title", name);
 	return rep;
 }
 
@@ -3666,16 +3666,16 @@ app_entry_target(id entry, id command, id pid, id ident,
 static void
 set_app_entry_mark(id item, id entry)
 {
-	id mark = mak4_get(entry, "mark");
+	id mark = mkd_get(entry, "mark");
 	int kind;
 
-	if (mak4_kind(mark, "NSNumber")) {
+	if (mkd_kind(mark, "NSNumber")) {
 		kind = MSG(int, mark, "intValue");
 		if (kind == 1 || kind == 2)
 			MV1(item, "setState:", long, (kind == 2 ? 1L : -1L));
 		if (kind == 3 || kind == 4)
 			set_mixed_mark(item, kind - 3);
-	} else if (mak4_kind(mark, "NSString") && mak4_length(mark)) {
+	} else if (mkd_kind(mark, "NSString") && mkd_length(mark)) {
 		MV1(item, "setState:", long,
 		    (string_is(mark, CFSTR("\xe2\x9c\x93")) ? 1L : -1L));
 	}
@@ -3684,17 +3684,17 @@ set_app_entry_mark(id item, id entry)
 static id
 app_entry_icon(id entry)
 {
-	id v = mak4_get(entry, "icon-path");
+	id v = mkd_get(entry, "icon-path");
 
-	if (mak4_kind(v, "NSString") && mak4_length(v))
+	if (mkd_kind(v, "NSString") && mkd_length(v))
 		return cached_icon(ICON_PATH, 0, v);
-	v = mak4_get(entry, "system-icon");
-	if (mak4_kind(v, "NSNumber"))
+	v = mkd_get(entry, "system-icon");
+	if (mkd_kind(v, "NSNumber"))
 		return cached_icon(ICON_HFS_TYPE,
 		                   MSG(unsigned int, v, "unsignedIntValue"),
 		                   0);
-	v = mak4_get(entry, "flat-icon");
-	if (mak4_kind(v, "NSData"))
+	v = mkd_get(entry, "flat-icon");
+	if (mkd_kind(v, "NSData"))
 		return cached_icon(ICON_DATA, 0, v);
 	return 0;
 }
@@ -3706,43 +3706,43 @@ add_app_items(id self, id entries, id menu, id pid, id ident,
               CGDirectDisplayID display)
 {
 	int dynamic = 0, has_sub;
-	size_t i, n = mak4_count(entries);
+	size_t i, n = mkd_count(entries);
 	id entry, name, item, sub, submenu, command, v;
 	uint32_t mask;
 
 	for (i = 0; i < n; i++) {
-		entry = mak4_at(entries, i);
-		if (!mak4_kind(entry, "NSDictionary"))
+		entry = mkd_at(entries, i);
+		if (!mkd_kind(entry, "NSDictionary"))
 			continue;
-		if (mak4_flag(mak4_get(entry, "separator"))) {
+		if (mkd_flag(mkd_get(entry, "separator"))) {
 			MV1(menu, "addItem:", id,
 			    MC("NSMenuItem", "separatorItem"));
 			dynamic = 0;
 			continue;
 		}
-		name = string_or_nil(mak4_get(entry, "name"));
+		name = string_or_nil(mkd_get(entry, "name"));
 		if (!name)
 			name = STR("");
-		if (mak4_flag(mak4_get(entry, "header"))) {
+		if (mkd_flag(mkd_get(entry, "header"))) {
 			item = section_header(name);
 			dynamic = 0;
 			set_indent(item, entry);
 			MV1(menu, "addItem:", id, item);
 			continue;
 		}
-		if (mak4_flag(mak4_get(entry, "dynamic-break")))
+		if (mkd_flag(mkd_get(entry, "dynamic-break")))
 			dynamic = 0;
 		item = new_menu_item(name, 0);
-		sub = mak4_get(entry, "sub");
-		if ((has_sub = mak4_kind(sub, "NSArray"))) {
+		sub = mkd_get(entry, "sub");
+		if ((has_sub = mkd_kind(sub, "NSArray"))) {
 			submenu = new_menu(name);
 			add_app_items(self, sub, submenu, pid, ident, display);
 			MV1(item, "setSubmenu:", id, submenu);
 		}
-		command = mak4_get(entry, "command");
-		if (mak4_kind(command, "NSNumber") &&
+		command = mkd_get(entry, "command");
+		if (mkd_kind(command, "NSNumber") &&
 		    (!has_sub ||
-		     mak4_flag(mak4_get(entry, "parent-selectable")))) {
+		     mkd_flag(mkd_get(entry, "parent-selectable")))) {
 			MV1(item, "setTarget:", id, self);
 			MV1(item, "setAction:", SEL,
 			    sel_registerName("appMenuAction:"));
@@ -3750,18 +3750,18 @@ add_app_items(id self, id entries, id menu, id pid, id ident,
 			    app_entry_target(entry, command, pid, ident,
 			                     display, name));
 		}
-		v = mak4_get(entry, "enabled");
-		MV1(item, "setEnabled:", BOOL, (!v || mak4_flag(v)));
+		v = mkd_get(entry, "enabled");
+		MV1(item, "setEnabled:", BOOL, (!v || mkd_flag(v)));
 		set_indent(item, entry);
 		set_app_entry_mark(item, entry);
-		v = mak4_get(entry, "icon-enabled");
-		if (!v || mak4_flag(v))
+		v = mkd_get(entry, "icon-enabled");
+		if (!v || mkd_flag(v))
 			set_item_image(item, app_entry_icon(entry));
-		v = mak4_get(entry, "dynamic");
-		if (!mak4_kind(v, "NSNumber")) {
+		v = mkd_get(entry, "dynamic");
+		if (!mkd_kind(v, "NSNumber")) {
 			dynamic = 0;
 		} else {
-			mask = mak4_app_menu_decode_dynamic_modifiers(
+			mask = mkd_app_menu_decode_dynamic_modifiers(
 				MSG(unsigned int, v, "unsignedIntValue"));
 			if (mask && dynamic) {
 				MV1(item, "setAlternate:", BOOL, YES);
@@ -3786,19 +3786,19 @@ display_under_mouse(void)
 {
 	CGPoint loc = MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
 	CGDirectDisplayID display = 0;
-	id screens = mak4_screens(), screen, number;
-	size_t i, n = mak4_count(screens);
+	id screens = mkd_screens(), screen, number;
+	size_t i, n = mkd_count(screens);
 
 	for (i = 0; i <= n && !display; i++) {
 		if (i < n)
-			screen = mak4_at(screens, i);
+			screen = mkd_at(screens, i);
 		else
 			screen = MC("NSScreen", "mainScreen");
 		if (!screen)
 			continue;
-		if (i < n && !CGRectContainsPoint(mak4_frame(screen), loc))
+		if (i < n && !CGRectContainsPoint(mkd_frame(screen), loc))
 			continue;
-		number = mak4_get(MID(screen, "deviceDescription"),
+		number = mkd_get(MID(screen, "deviceDescription"),
 		                  "NSScreenNumber");
 		if (number)
 			display =
@@ -3811,15 +3811,15 @@ display_under_mouse(void)
 static int
 has_window_entries(id entries)
 {
-	size_t i, n = mak4_count(entries);
+	size_t i, n = mkd_count(entries);
 	id entry, command;
 
 	for (i = 0; i < n; i++) {
-		entry = mak4_at(entries, i);
+		entry = mkd_at(entries, i);
 		command = 0;
-		if (mak4_kind(entry, "NSDictionary"))
-			command = mak4_get(entry, "command");
-		if (mak4_kind(command, "NSNumber") &&
+		if (mkd_kind(entry, "NSDictionary"))
+			command = mkd_get(entry, "command");
+		if (mkd_kind(command, "NSNumber") &&
 		    MSG(unsigned int, command, "unsignedIntValue") == 1)
 			return 1;
 	}
@@ -3835,25 +3835,25 @@ add_fallback_windows(id self, id menu, id ident, id item, id pid)
 
 	windows = MSG2(id, self, "fallbackWindowsForPID:active:", pid_t,
 	               MSG(int, pid, "intValue"), BOOL,
-	               mak4_flag(mak4_get(item, "active")));
-	n = mak4_count(windows);
+	               mkd_flag(mkd_get(item, "active")));
+	n = mkd_count(windows);
 	for (i = 0; i < n; i++) {
-		w = mak4_at(windows, i);
-		title = string_or_nil(mak4_get(w, "title"));
-		if (!mak4_length(title))
-			title = string_or_nil(mak4_get(item, "label"));
-		target = mak4_dict();
-		mak4_put(target, "pid", pid);
-		wid = mak4_get(w, "wid");
-		mak4_put(target, "wid", (wid ? wid : mak4_integer(0)));
+		w = mkd_at(windows, i);
+		title = string_or_nil(mkd_get(w, "title"));
+		if (!mkd_length(title))
+			title = string_or_nil(mkd_get(item, "label"));
+		target = mkd_dict();
+		mkd_put(target, "pid", pid);
+		wid = mkd_get(w, "wid");
+		mkd_put(target, "wid", (wid ? wid : mkd_integer(0)));
 		entry = add_entry(self, menu, ident,
 		                  (title ? title : STR("Window")),
 		                  ACTION_FOCUS_WINDOW,
-		                  mak4_flag(mak4_get(w, "active")), target);
+		                  mkd_flag(mkd_get(w, "active")), target);
 		/* 'gwin', the generic window icon. */
 		set_item_image(entry,
 		               cached_icon(ICON_HFS_TYPE, 0x6777696e, 0));
-		if (mak4_flag(mak4_get(w, "minimized")))
+		if (mkd_flag(mkd_get(w, "minimized")))
 			set_mixed_mark(entry, 0);
 	}
 	return n;
@@ -3865,28 +3865,28 @@ static int
 add_running_entries(id self, id menu, id item, id ident,
                     CGDirectDisplayID display)
 {
-	id pids = array_or_empty(mak4_get(item, "pids")), pid, own;
-	size_t i, n = mak4_count(pids), windows;
+	id pids = array_or_empty(mkd_get(item, "pids")), pid, own;
+	size_t i, n = mkd_count(pids), windows;
 	int unresponsive = 0;
 
 	for (i = 0; i < n && !unresponsive; i++)
 		unresponsive = MSG1(BOOL, self, "isPIDUnresponsive:", pid_t,
-		                    MSG(int, mak4_at(pids, i), "intValue"));
+		                    MSG(int, mkd_at(pids, i), "intValue"));
 	if (unresponsive) {
 		add_label(menu, "Application Not Responding");
 		return 1;
 	}
 	for (i = 0; i < n; i++) {
-		pid = mak4_at(pids, i);
+		pid = mkd_at(pids, i);
 		own = MSG1(id, self, "appMenuEntriesForPID:", pid_t,
 		           MSG(int, pid, "intValue"));
 		if (!has_window_entries(own)) {
 			windows = add_fallback_windows(self, menu, ident, item,
 			                               pid);
-			if (windows && mak4_count(own))
+			if (windows && mkd_count(own))
 				add_separator(menu);
 		}
-		if (mak4_count(own))
+		if (mkd_count(own))
 			add_app_items(self, own, menu, pid, ident, display);
 	}
 	return 0;
@@ -3899,18 +3899,18 @@ add_recent_documents(id self, id menu, id ident, id bundle)
 	size_t i, n;
 
 	docs = MSG1(id, self, "recentDocumentsForBundle:", id, bundle);
-	if (!(n = mak4_count(docs)))
+	if (!(n = mkd_count(docs)))
 		return;
 	add_separator(menu);
 	names = recent_cached_names(docs);
 	fm = MC("NSFileManager", "defaultManager");
 	for (i = 0; i < n; i++) {
-		doc = mak4_at(docs, i);
+		doc = mkd_at(docs, i);
 		path = MID(doc, "path");
-		if (!mak4_length(path))
+		if (!mkd_length(path))
 			continue;
-		if (names && i < mak4_count(names))
-			title = mak4_at(names, i);
+		if (names && i < mkd_count(names))
+			title = mkd_at(names, i);
 		else
 			title = MSG1(id, fm, "displayNameAtPath:", id, path);
 		entry = add_entry(self, menu, ident, title, ACTION_OPEN_RECENT,
@@ -3923,7 +3923,7 @@ add_recent_documents(id self, id menu, id ident, id bundle)
 static void
 add_space_choices(id self, id options, id ident, id bundle)
 {
-	struct mak4_space_choice choices[MAX_SPACE_CHOICES];
+	struct mkd_space_choice choices[MAX_SPACE_CHOICES];
 	CFArrayRef spaces;
 	id binding;
 	size_t i, n = 0;
@@ -3932,7 +3932,7 @@ add_space_choices(id self, id options, id ident, id bundle)
 	spaces = MSG(CFArrayRef, self, "copyManagedDisplaySpaces");
 	binding = MSG1(id, self, "spaceBindingForBundle:", id, bundle);
 	if (spaces) {
-		n = mak4_dock_space_menu_build(spaces, (CFStringRef)binding,
+		n = mkd_dock_space_menu_build(spaces, (CFStringRef)binding,
 		                               choices, MAX_SPACE_CHOICES,
 		                               &visible);
 		CFRelease(spaces);
@@ -3954,7 +3954,7 @@ add_running_tail(id self, id menu, id item, id ident, int finder,
 {
 	add_entry(self, menu, ident, STR("Show All Windows"),
 	          ACTION_SHOW_ALL_WINDOWS, 0, 0);
-	if (mak4_flag(mak4_get(item, "hidden")))
+	if (mkd_flag(mkd_get(item, "hidden")))
 		add_entry(self, menu, ident, STR("Show"), ACTION_SHOW, 0, 0);
 	else
 		add_alternate_pair(self, menu, ident, "Hide", ACTION_HIDE,
@@ -3986,20 +3986,20 @@ build_context_menu(id self, id ident, CGDirectDisplayID display)
 	int running, finder, unresponsive = 0, persistent;
 	size_t i, n;
 
-	if (!item || string_is(mak4_get(item, "role"), CFSTR("spacer")))
+	if (!item || string_is(mkd_get(item, "role"), CFSTR("spacer")))
 		return 0;
-	role = string_or_nil(mak4_get(item, "role"));
+	role = string_or_nil(mkd_get(item, "role"));
 	if (!role)
 		role = STR("application");
 	if (string_is(role, CFSTR("directory")) ||
 	    string_is(role, CFSTR("file")) || string_is(role, CFSTR("url")))
 		return other_tile_menu(self, item, role);
-	menu = new_menu(mak4_get(item, "label"));
-	app = url_from_string(mak4_get(item, "url"));
+	menu = new_menu(mkd_get(item, "label"));
+	app = url_from_string(mkd_get(item, "url"));
 	if (app && !MB(app, "isFileURL"))
 		app = 0;
-	bundle = string_or_nil(mak4_get(item, "bundleIdentifier"));
-	running = mak4_flag(mak4_get(item, "running"));
+	bundle = string_or_nil(mkd_get(item, "bundleIdentifier"));
+	running = mkd_flag(mkd_get(item, "running"));
 	finder = string_is(bundle, CFSTR("com.apple.finder"));
 	if (!display)
 		display = display_under_mouse();
@@ -4008,15 +4008,15 @@ build_context_menu(id self, id ident, CGDirectDisplayID display)
 			add_running_entries(self, menu, item, ident, display);
 	} else {
 		own = MSG1(id, self, "pluginItemsForURL:", id, app);
-		n = mak4_count(own);
+		n = mkd_count(own);
 		for (i = 0; i < n; i++)
-			MV1(menu, "addItem:", id, mak4_at(own, i));
+			MV1(menu, "addItem:", id, mkd_at(own, i));
 	}
-	if (!finder && mak4_length(bundle))
+	if (!finder && mkd_length(bundle))
 		add_recent_documents(self, menu, ident, bundle);
 	options = new_menu(STR("Options"));
 	if (!finder && app) {
-		persistent = mak4_flag(mak4_get(item, "persistent"));
+		persistent = mkd_flag(mkd_get(item, "persistent"));
 		add_entry(
 			self, options, ident,
 			STR(persistent ? "Remove from Dock" : "Keep in Panel"),
@@ -4025,7 +4025,7 @@ build_context_menu(id self, id ident, CGDirectDisplayID display)
 			0, 0);
 		add_options_tail(self, options, ident, app);
 	}
-	if (mak4_length(bundle))
+	if (mkd_length(bundle))
 		add_space_choices(self, options, ident, bundle);
 	if (ML(options, "numberOfItems")) {
 		add_separator(menu);
@@ -4046,7 +4046,7 @@ items_context_menu(id self, SEL cmd, id ident, CGDirectDisplayID display)
 	__block id menu = 0;
 
 	(void)cmd;
-	mak4_try_log("contextMenuForItem", ^{
+	mkd_try_log("contextMenuForItem", ^{
 	  menu = build_context_menu(self, ident, display);
 	});
 	return menu;
@@ -4058,12 +4058,12 @@ static void
 run_process_action(id self, id item, id bundle, long action)
 {
 	int finder = string_is(bundle, CFSTR("com.apple.finder"));
-	id pids = array_or_empty(mak4_get(item, "pids")), proc;
-	size_t i, n = mak4_count(pids);
+	id pids = array_or_empty(mkd_get(item, "pids")), proc;
+	size_t i, n = mkd_count(pids);
 	pid_t pid;
 
 	for (i = 0; i < n; i++) {
-		pid = MSG(int, mak4_at(pids, i), "intValue");
+		pid = MSG(int, mkd_at(pids, i), "intValue");
 		proc = MSG1(id, CLS("NSRunningApplication"),
 		            "runningApplicationWithProcessIdentifier:", pid_t,
 		            pid);
@@ -4077,9 +4077,9 @@ run_process_action(id self, id item, id bundle, long action)
 		}
 		if (!proc || MB(proc, "isTerminated"))
 			continue;
-		if (mak4_get(item, "url") &&
-		    !mak4_eq(normalized_url(MID(proc, "bundleURL")),
-		             normalized_url_string(mak4_get(item, "url"))))
+		if (mkd_get(item, "url") &&
+		    !mkd_eq(normalized_url(MID(proc, "bundleURL")),
+		             normalized_url_string(mkd_get(item, "url"))))
 			continue;
 		if (action == ACTION_SHOW_ALL_WINDOWS) {
 			MV1(self, "showAllWindowsForApp:", id, proc);
@@ -4101,9 +4101,9 @@ run_process_action(id self, id item, id bundle, long action)
 static void
 open_recent_document(id app, id doc)
 {
-	if (!app || !mak4_kind(doc, "NSURL"))
+	if (!app || !mkd_kind(doc, "NSURL"))
 		return;
-	MSG4(void, mak4_ws(),
+	MSG4(void, mkd_ws(),
 	     "openURLs:withApplicationAtURL:configuration:completionHandler:",
 	     id, MSG1(id, CLS("NSArray"), "arrayWithObject:", id, doc), id,
 	     app, id, MC("NSWorkspaceOpenConfiguration", "configuration"), id,
@@ -4115,21 +4115,21 @@ run_context_action(id self, id sender)
 {
 	struct dock_items *s = dock_items_data(self);
 	id rep = MID(sender, "representedObject");
-	id ident = mak4_kind(rep, "NSArray") ? mak4_at(rep, 0) : rep;
-	id extra = mak4_kind(rep, "NSArray") ? mak4_at(rep, 1) : 0;
+	id ident = mkd_kind(rep, "NSArray") ? mkd_at(rep, 0) : rep;
+	id extra = mkd_kind(rep, "NSArray") ? mkd_at(rep, 1) : 0;
 	id item = item_by_id(self, ident), bundle, url, app;
 	long action = ML(sender, "tag");
 
 	if (!item)
 		return;
-	bundle = mak4_get(item, "bundleIdentifier");
+	bundle = mkd_get(item, "bundleIdentifier");
 	url = item_url(s, item);
 	app = url && MB(url, "isFileURL") ? url : 0;
 	switch (action) {
 	case ACTION_FOCUS_WINDOW:
 		MV2(self, "focusWindowPID:wid:", pid_t,
-		    MSG(int, mak4_get(extra, "pid"), "intValue"), uint32_t,
-		    MSG(unsigned int, mak4_get(extra, "wid"),
+		    MSG(int, mkd_get(extra, "pid"), "intValue"), uint32_t,
+		    MSG(unsigned int, mkd_get(extra, "wid"),
 		        "unsignedIntValue"));
 		break;
 	case ACTION_OPEN_RECENT:
@@ -4139,7 +4139,7 @@ run_context_action(id self, id sender)
 	case ACTION_REMOVE_FROM_DOCK:
 		MSG4(void, self, "setKept:forURL:bundle:label:", BOOL,
 		     action == ACTION_KEEP_IN_PANEL, id, app, id, bundle, id,
-		     mak4_get(item, "label"));
+		     mkd_get(item, "label"));
 		break;
 	case ACTION_OPEN_AT_LOGIN:
 		MV2(self, "setOpensAtLogin:forURL:", BOOL,
@@ -4147,28 +4147,28 @@ run_context_action(id self, id sender)
 		break;
 	case ACTION_ASSIGN_SPACE:
 		MSG3(void, self, "setSpaceBinding:forBundle:pids:", id,
-		     mak4_length(extra) ? extra : 0, id, bundle, id,
-		     array_or_empty(mak4_get(item, "pids")));
+		     mkd_length(extra) ? extra : 0, id, bundle, id,
+		     array_or_empty(mkd_get(item, "pids")));
 		break;
 	case ACTION_SET_OTHER_OPTION:
 		MSG3(void, self, "setOtherOption:value:forURL:", id,
-		     string_or_nil(mak4_get(extra, "key")), id,
-		     mak4_get(extra, "value"), id, url);
+		     string_or_nil(mkd_get(extra, "key")), id,
+		     mkd_get(extra, "value"), id, url);
 		break;
 	case ACTION_REMOVE_OTHER:
 		MV1(self, "removeOtherURL:", id, url);
 		break;
 	case ACTION_HIDE_OTHERS:
 		MV1(self, "hideOthersKeepingPIDs:", id,
-		    array_or_empty(mak4_get(item, "pids")));
+		    array_or_empty(mkd_get(item, "pids")));
 		break;
 	case ACTION_OPEN: /* FALLTHROUGH */
 	case ACTION_SHOW_IN_FINDER:
 		items_perform_action(self, 0,
 		                     action == ACTION_SHOW_IN_FINDER ?
-		                             MAK4DockActionReveal :
-		                             MAK4DockActionOpen,
-		                     mak4_get(item, "id"), 0);
+		                             MKDDockActionReveal :
+		                             MKDDockActionOpen,
+		                     mkd_get(item, "id"), 0);
 		break;
 	default:
 		run_process_action(self, item, bundle, action);
@@ -4182,28 +4182,28 @@ items_set_changed(id self, SEL cmd, id handler)
 	struct dock_items *s = dock_items_data(self);
 
 	(void)cmd;
-	mak4_assign_block(&s->changed, handler);
+	mkd_assign_block(&s->changed, handler);
 }
 
 static void
 items_set_badges(id self, SEL cmd, id badges)
 {
 	struct dock_items *s = dock_items_data(self);
-	mak4_wbox copy;
+	mkd_wbox copy;
 
 	(void)cmd;
-	if (!mak4_mainthread()) {
-		copy = (mak4_wbox)mak4_copy(badges);
+	if (!mkd_mainthread()) {
+		copy = (mkd_wbox)mkd_copy(badges);
 		on_main(s->weak, ^(id o) {
 		  MV1(o, "setBadges:", id, (id)copy);
 		});
-		mak4_rel((id)copy);
+		mkd_rel((id)copy);
 		return;
 	}
-	if (badges && s->badges && mak4_eq(badges, s->badges))
+	if (badges && s->badges && mkd_eq(badges, s->badges))
 		return;
-	mak4_assign_copy(&s->badges, badges);
-	mak4_task_model_changed(&s->model);
+	mkd_assign_copy(&s->badges, badges);
+	mkd_task_model_changed(&s->model);
 	schedule_publish(self);
 }
 
@@ -4211,19 +4211,19 @@ static void
 items_unsubscribe(id self, SEL cmd, id token)
 {
 	struct dock_items *s = dock_items_data(self);
-	mak4_wbox pending;
+	mkd_wbox pending;
 
 	(void)cmd;
-	if (!mak4_mainthread()) {
-		pending = (mak4_wbox)token;
+	if (!mkd_mainthread()) {
+		pending = (mkd_wbox)token;
 		on_main(s->weak, ^(id o) {
 		  MV1(o, "unsubscribe:", id, (id)pending);
 		});
 		return;
 	}
 	if (token)
-		mak4_del(s->subscribers, token);
-	if (!s->manual && !mak4_count(s->subscribers))
+		mkd_del(s->subscribers, token);
+	if (!s->manual && !mkd_count(s->subscribers))
 		stop_observing(self, 1);
 }
 
@@ -4248,7 +4248,7 @@ items_reveal_url(id self, SEL cmd, id url)
 {
 	(void)self;
 	(void)cmd;
-	MV1(mak4_ws(), "activateFileViewerSelectingURLs:", id,
+	MV1(mkd_ws(), "activateFileViewerSelectingURLs:", id,
 	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, url));
 }
 
@@ -4256,7 +4256,7 @@ static void
 items_context_action(id self, SEL cmd, id sender)
 {
 	(void)cmd;
-	mak4_try_log("contextAction", ^{
+	mkd_try_log("contextAction", ^{
 	  run_context_action(self, sender);
 	});
 }
@@ -4282,37 +4282,37 @@ static void
 items_app_menu_action(id self, SEL cmd, id sender)
 {
 	(void)cmd;
-	mak4_try_log("appMenuAction", ^{
+	mkd_try_log("appMenuAction", ^{
 	  id target = MID(sender, "representedObject");
-	  id ident = mak4_get(target, "id");
+	  id ident = mkd_get(target, "id");
 	  uint32_t mods;
 
-	  if (mak4_length(ident) && !item_by_id(self, ident))
+	  if (mkd_length(ident) && !item_by_id(self, ident))
 		  return;
 	  mods = carbon_modifiers(MSG(size_t, self, "currentModifierFlags"));
 	  MSG6(void, self,
 	       "performAppMenuPID:command:tag:modifiers:display:title:", pid_t,
-	       MSG(int, mak4_get(target, "pid"), "intValue"), uint32_t,
-	       MSG(unsigned int, mak4_get(target, "command"),
+	       MSG(int, mkd_get(target, "pid"), "intValue"), uint32_t,
+	       MSG(unsigned int, mkd_get(target, "command"),
 		   "unsignedIntValue"),
-	       uint64_t, mak4_u64v(mak4_get(target, "tag")), uint32_t, mods,
-	       int32_t, MSG(int, mak4_get(target, "display"), "intValue"), id,
-	       string_or_nil(mak4_get(target, "title")));
+	       uint64_t, mkd_u64v(mkd_get(target, "tag")), uint32_t, mods,
+	       int32_t, MSG(int, mkd_get(target, "display"), "intValue"), id,
+	       string_or_nil(mkd_get(target, "title")));
 	});
 }
 
 /* Why item cannot be opened or revealed, or 0 with its URL in url. */
 static int
-perform_error(struct dock_items *s, MAK4DockAction action, id item, id role,
+perform_error(struct dock_items *s, MKDDockAction action, id item, id role,
               id *url)
 {
-	if (action != MAK4DockActionOpen && action != MAK4DockActionReveal)
+	if (action != MKDDockActionOpen && action != MKDDockActionReveal)
 		return PERFORM_UNSUPPORTED;
 	if (!item || string_is(role, CFSTR("spacer")))
 		return PERFORM_UNAVAILABLE;
 	if (!(*url = item_url(s, item)))
 		return PERFORM_NO_URL;
-	if (action == MAK4DockActionReveal && !MB(*url, "isFileURL"))
+	if (action == MKDDockActionReveal && !MB(*url, "isFileURL"))
 		return PERFORM_NOT_FILE;
 	return 0;
 }
@@ -4329,13 +4329,13 @@ report_perform_error(ErrorHandler done, int code)
 
 	if (!done)
 		return;
-	info = mak4_dict();
-	mak4_set(info, NSLocalizedDescriptionKey, STR(messages[code - 1]));
+	info = mkd_dict();
+	mkd_set(info, NSLocalizedDescriptionKey, STR(messages[code - 1]));
 	done(MSG3(id, CLS("NSError"), "errorWithDomain:code:userInfo:", id,
-	          STR("mak4.panel"), long, (long)code, id, info));
+	          STR("makde.panel"), long, (long)code, id, info));
 }
 
-/* The panel's environment for launched apps, without MAK4_ variables and
+/* The panel's environment for launched apps, without MKD_ variables and
  * with ELECTRON_RUN_AS_NODE emptied. */
 static void
 set_launch_environment(id cfg)
@@ -4350,15 +4350,15 @@ set_launch_environment(id cfg)
 	else
 		copy = MC("NSMutableDictionary", "new");
 	if ((keys = env ? MID(copy, "allKeys") : 0)) {
-		n = mak4_count(keys);
+		n = mkd_count(keys);
 		for (i = 0; i < n; i++) {
-			if ((key = mak4_at(keys, i)) &&
-			    (name = mak4_cstr(key)) &&
-			    !strncmp(name, "MAK4_", 5))
+			if ((key = mkd_at(keys, i)) &&
+			    (name = mkd_cstr(key)) &&
+			    !strncmp(name, "MKD_", 5))
 				MV1(copy, "removeObjectForKey:", id, key);
 		}
 	}
-	mak4_put(copy, "ELECTRON_RUN_AS_NODE", STR(""));
+	mkd_put(copy, "ELECTRON_RUN_AS_NODE", STR(""));
 	MV1(cfg, "setEnvironment:", id, copy);
 	CFRelease(copy);
 }
@@ -4374,18 +4374,18 @@ window_fallback_pid(id item)
 	pid_t pid, fallback = 0;
 
 	dock_running =
-		mak4_count(MSG1(id, CLS("NSRunningApplication"),
+		mkd_count(MSG1(id, CLS("NSRunningApplication"),
 		                "runningApplicationsWithBundleIdentifier:", id,
 		                STR("com.apple.dock"))) > 0;
-	pids = array_or_empty(mak4_get(item, "pids"));
-	n = mak4_count(pids);
+	pids = array_or_empty(mkd_get(item, "pids"));
+	n = mkd_count(pids);
 	CFArrayRef windows;
 	if (dock_running || !n)
 		return 0;
 	if (!(windows = copy_cg_windows()))
 		return 0;
 	for (i = 0; i < n; i++) {
-		pid = MSG(int, mak4_at(pids, i), "intValue");
+		pid = MSG(int, mkd_at(pids, i), "intValue");
 		if (pid <= 0)
 			continue;
 		state = app_window_state_in(windows, pid);
@@ -4401,7 +4401,7 @@ window_fallback_pid(id item)
 }
 
 static void
-items_perform_action(id self, SEL cmd, MAK4DockAction action, id ident,
+items_perform_action(id self, SEL cmd, MKDDockAction action, id ident,
                      ErrorHandler done)
 {
 	struct dock_items *s = dock_items_data(self);
@@ -4412,13 +4412,13 @@ items_perform_action(id self, SEL cmd, MAK4DockAction action, id ident,
 	void (^finished)(id, id);
 
 	(void)cmd;
-	if (!mak4_mainthread()) {
-		id ident_copy = mak4_copy(ident);
+	if (!mkd_mainthread()) {
+		id ident_copy = mkd_copy(ident);
 		ErrorHandler pending = done ? Block_copy(done) : 0;
-		mak4_wbox w = s->weak;
+		mkd_wbox w = s->weak;
 
 		dispatch_async(dispatch_get_main_queue(), ^{
-		  id o = mak4_wbox_load(w);
+		  id o = mkd_wbox_load(w);
 
 		  if (o) {
 			  items_perform_action(o, 0, action, ident_copy,
@@ -4429,17 +4429,17 @@ items_perform_action(id self, SEL cmd, MAK4DockAction action, id ident,
 		  }
 		  if (pending)
 			  Block_release(pending);
-		  mak4_rel(ident_copy);
+		  mkd_rel(ident_copy);
 		});
 		return;
 	}
 	item = item_by_id(self, ident);
-	role = item ? mak4_get(item, "role") : 0;
+	role = item ? mkd_get(item, "role") : 0;
 	if ((error = perform_error(s, action, item, role, &url))) {
 		report_perform_error(done, error);
 		return;
 	}
-	if (action == MAK4DockActionReveal) {
+	if (action == MKDDockActionReveal) {
 		MV1(self, "revealURL:", id, url);
 		if (done)
 			done(0);
@@ -4452,8 +4452,8 @@ items_perform_action(id self, SEL cmd, MAK4DockAction action, id ident,
 	is_app = string_is(role, CFSTR("application"));
 	if (is_app) {
 		MV1(cfg, "setAllowsRunningApplicationSubstitution:", BOOL, NO);
-		if (mak4_flag(mak4_get(item, "running")) &&
-		    !mak4_flag(mak4_get(item, "hidden")))
+		if (mkd_flag(mkd_get(item, "running")) &&
+		    !mkd_flag(mkd_get(item, "hidden")))
 			fallback = window_fallback_pid(item);
 	}
 	finished = ^(id app, id err) {
@@ -4472,16 +4472,16 @@ items_perform_action(id self, SEL cmd, MAK4DockAction action, id ident,
 		    done_copy(err);
 		    Block_release(done_copy);
 	    }
-	    mak4_rel(err);
+	    mkd_rel(err);
 	  });
 	};
 	open_url_ws(is_app, url, cfg, finished);
 }
 
 Class
-mak4_dock_items_class(void)
+mkd_dock_items_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "init", (IMP)items_init, "@@:" },
 		{ "items", (IMP)items_items, "@@:" },
 		{ "activeApplication", (IMP)items_active_application, "@@:" },
@@ -4544,15 +4544,15 @@ mak4_dock_items_class(void)
 	};
 
 	if (!dock_items_type)
-		dock_items_type = mak4_define_class(
-			"NSObject", "MAK4DockItems", sizeof(struct dock_items),
+		dock_items_type = mkd_define_class(
+			"NSObject", "MKDDockItems", sizeof(struct dock_items),
 			methods, sizeof(methods) / sizeof(*methods),
 			&dock_items_offset);
 	return dock_items_type;
 }
 
 id
-mak4_dock_items_create(void)
+mkd_dock_items_create(void)
 {
-	return mak4_ar(MID(MID((id)mak4_dock_items_class(), "alloc"), "init"));
+	return mkd_ar(MID(MID((id)mkd_dock_items_class(), "alloc"), "init"));
 }

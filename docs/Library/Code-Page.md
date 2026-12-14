@@ -2,7 +2,7 @@ Replace one executable code page while preserving its neighbours.
 
 ## Synopsis
 
-`const char *mak4_code_page_patch(uint32_t *target, const uint32_t *words, size_t count, int *kernel_error);`
+`const char *mkd_code_page_patch(uint32_t *target, const uint32_t *words, size_t count, int *kernel_error);`
 
 ## Description
 

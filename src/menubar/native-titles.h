@@ -1,16 +1,16 @@
 /* Requires objc/runtime.h. Main thread only. */
-struct Mak4NativeTitles {
+struct MkdNativeTitles {
 	int act;
 	unsigned long blk, ret, pub;
 };
-extern struct Mak4NativeTitles mak4_nt;
-int mak4_native_titles_admitted(int hok);
-int mak4_native_titles_start(void);
-void mak4_native_titles_retire(id h);
-void mak4_native_titles_restore(void);
-int mak4_native_titles_clear(void);
-unsigned long mak4_native_titles_windows(void);
-#define mak4_native_titles_active() (mak4_nt.act)
-#define mak4_native_titles_blocked() (mak4_nt.blk)
-#define mak4_native_titles_publications() (mak4_nt.pub)
-#define mak4_native_titles_retired() (mak4_nt.ret)
+extern struct MkdNativeTitles mkd_nt;
+int mkd_native_titles_admitted(int hok);
+int mkd_native_titles_start(void);
+void mkd_native_titles_retire(id h);
+void mkd_native_titles_restore(void);
+int mkd_native_titles_clear(void);
+unsigned long mkd_native_titles_windows(void);
+#define mkd_native_titles_active() (mkd_nt.act)
+#define mkd_native_titles_blocked() (mkd_nt.blk)
+#define mkd_native_titles_publications() (mkd_nt.pub)
+#define mkd_native_titles_retired() (mkd_nt.ret)

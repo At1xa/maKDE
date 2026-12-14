@@ -31,10 +31,10 @@
 #define FAIL(e, m) ((e) ? (*(e) = (m)) : 0, 0)
 #define ISB(o) ((o) && CFGetTypeID((CFTypeRef)(o)) == CFBooleanGetTypeID())
 #define SETR(o, s, y, v) \
-        (mak4_responds((o), s) ? MV1((o), s, y, (v)) : (void)0)
+        (mkd_responds((o), s) ? MV1((o), s, y, (v)) : (void)0)
 #define C8(x) ((unsigned)lround((x) * 255))
 #define CALL(i, T) ((T)SFN(S.hc[i]))
-#define LKEY ((const void *)sel_registerName("mak4.menubar.style.layerState"))
+#define LKEY ((const void *)sel_registerName("makde.menubar.style.layerState"))
 
 typedef uint8_t U8;
 typedef uint32_t U32;
@@ -101,11 +101,11 @@ static CU32 ORIG[8][4] = {
 };
 /* Lock order: SkyLight locks (outer) -> slk (inner, layer/state only). */
 static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER;
-static struct mak4_style_cfg scfg;
+static struct mkd_style_cfg scfg;
 static int sstate; /* bit 0 = active, bit 1 = dark (mutated under slk) */
 static struct {
 	char dir[512], side[8];
-	struct mak4_frame_assets *fa;
+	struct mkd_frame_assets *fa;
 	int failed;
 	struct {
 		double w, h, sc;
@@ -119,7 +119,7 @@ theme_cache_clear(void)
 {
 	size_t i;
 	if (theme.fa) {
-		mak4_frame_assets_close(theme.fa);
+		mkd_frame_assets_close(theme.fa);
 		theme.fa = NULL;
 	}
 	for (i = 0; i < 4; i++) {
@@ -135,10 +135,10 @@ theme_cache_clear(void)
 }
 
 /* Render the Plasma theme panel-background for a docked top menubar:
- * north prefix (or unprefixed fallback) with ONLY MAK4_BORDER_BOTTOM so
+ * north prefix (or unprefixed fallback) with ONLY MKD_BORDER_BOTTOM so
  * the themed outline appears strictly along the wallpaper-facing edge. */
 static CGImageRef
-theme_frame_image(const struct mak4_style_cfg *c, double w, double h,
+theme_frame_image(const struct mkd_style_cfg *c, double w, double h,
                   double sc)
 {
 	char err[256];
@@ -152,10 +152,10 @@ theme_frame_image(const struct mak4_style_cfg *c, double w, double h,
 		if (theme.failed)
 			return NULL;
 		snprintf(theme.dir, sizeof(theme.dir), "%s", c->assets);
-		if ((theme.fa = mak4_frame_assets_open_side(c->assets, "north",
+		if ((theme.fa = mkd_frame_assets_open_side(c->assets, "north",
 		                                            err, sizeof(err))))
 			snprintf(theme.side, sizeof(theme.side), "north");
-		else if ((theme.fa = mak4_frame_assets_open_side(
+		else if ((theme.fa = mkd_frame_assets_open_side(
 				  c->assets, "south", err, sizeof(err))))
 			snprintf(theme.side, sizeof(theme.side), "south");
 		else {
@@ -168,8 +168,8 @@ theme_frame_image(const struct mak4_style_cfg *c, double w, double h,
 		    fabs(theme.cache[i].h - h) < 0.5 &&
 		    fabs(theme.cache[i].sc - sc) < 0.01)
 			return theme.cache[i].img;
-	img = mak4_frame_assets_render_borders(theme.fa, theme.side, w, h, sc,
-	                                       MAK4_BORDER_BOTTOM, err,
+	img = mkd_frame_assets_render_borders(theme.fa, theme.side, w, h, sc,
+	                                       MKD_BORDER_BOTTOM, err,
 	                                       sizeof(err));
 	if (!img)
 		return NULL;
@@ -192,7 +192,7 @@ static struct {
 } S;
 
 static int
-style_state(struct mak4_style_cfg *c, int st)
+style_state(struct mkd_style_cfg *c, int st)
 {
 	int prev;
 	pthread_mutex_lock(&slk);
@@ -211,11 +211,11 @@ style_state(struct mak4_style_cfg *c, int st)
 static int
 nv(id v, double *x)
 {
-	return mak4_kind(v, "NSNumber") && !ISB(v) &&
+	return mkd_kind(v, "NSNumber") && !ISB(v) &&
 	       isfinite(*x = MD(v, "doubleValue"));
 }
 void
-mak4_style_defaults(struct mak4_style_cfg *c)
+mkd_style_defaults(struct mkd_style_cfg *c)
 {
 	memset(c, 0, sizeof(*c));
 	c->bg[0] = 0.16;
@@ -234,7 +234,7 @@ mak4_style_defaults(struct mak4_style_cfg *c)
 	c->dark = 1;
 }
 double
-mak4_style_effective_alpha(const struct mak4_style_cfg *c)
+mkd_style_effective_alpha(const struct mkd_style_cfg *c)
 {
 	double a = !c              ? 1 :
 	           c->opacity >= 0 ? c->opacity :
@@ -250,7 +250,7 @@ parse_color(id val, double o[4], int *ha)
 	double v[4];
 	size_t n, i, st;
 	int s255 = 0;
-	if (mak4_kind(val, "NSString") && (s = mak4_cstr(val))) {
+	if (mkd_kind(val, "NSString") && (s = mkd_cstr(val))) {
 		if (!strcmp(s, "none") || !strcmp(s, "transparent"))
 			return memset(o, 0, 32), ha ? (*ha = 1) : 1, 1;
 		if (s[0] != '#' ||
@@ -268,11 +268,11 @@ parse_color(id val, double o[4], int *ha)
 		}
 		return o[3] = n == 8 ? o[3] : 1, ha ? (*ha = n == 8) : 0, 1;
 	}
-	if (!mak4_kind(val, "NSArray") ||
-	    ((n = mak4_count(val)) != 3 && n != 4))
+	if (!mkd_kind(val, "NSArray") ||
+	    ((n = mkd_count(val)) != 3 && n != 4))
 		return 0;
 	for (i = 0; i < n; i++) {
-		if (!nv(mak4_at(val, i), &v[i]) || v[i] < 0 || v[i] > 255)
+		if (!nv(mkd_at(val, i), &v[i]) || v[i] < 0 || v[i] > 255)
 			return 0;
 		s255 |= i < 3 && v[i] > 1.0;
 	}
@@ -283,32 +283,32 @@ parse_color(id val, double o[4], int *ha)
 	       (ha ? (*ha = n == 4) : 0, 1);
 }
 int
-mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
+mkd_style_parse_json(const char *json, struct mkd_style_cfg *out,
                       const char **err)
 {
 	static const struct {
 		const char *a, *b;
 		uint8_t off, lo, hi;
 	} K[10] = {
-		{ "bg", "background", offsetof(struct mak4_style_cfg, bg), 0,
+		{ "bg", "background", offsetof(struct mkd_style_cfg, bg), 0,
 		  0 },
-		{ "fg", "text", offsetof(struct mak4_style_cfg, fg), 0, 0 },
+		{ "fg", "text", offsetof(struct mkd_style_cfg, fg), 0, 0 },
 		{ "accent", "selection",
-		  offsetof(struct mak4_style_cfg, accent), 0, 0 },
-		{ "border", "", offsetof(struct mak4_style_cfg, border), 0,
+		  offsetof(struct mkd_style_cfg, accent), 0, 0 },
+		{ "border", "", offsetof(struct mkd_style_cfg, border), 0,
 		  0 },
 		{ "borderWidth", "border_width",
-		  offsetof(struct mak4_style_cfg, border_width), 0, 8 },
-		{ "height", "", offsetof(struct mak4_style_cfg, height), 20,
+		  offsetof(struct mkd_style_cfg, border_width), 0, 8 },
+		{ "height", "", offsetof(struct mkd_style_cfg, height), 20,
 		  64 },
-		{ "radius", "", offsetof(struct mak4_style_cfg, radius), 0,
+		{ "radius", "", offsetof(struct mkd_style_cfg, radius), 0,
 		  32 },
-		{ "opacity", "", offsetof(struct mak4_style_cfg, opacity), 0,
+		{ "opacity", "", offsetof(struct mkd_style_cfg, opacity), 0,
 		  1 },
-		{ "blur", "", offsetof(struct mak4_style_cfg, blur), 0, 100 },
+		{ "blur", "", offsetof(struct mkd_style_cfg, blur), 0, 100 },
 		{ "dark", "", 0, 0, 1 },
 	};
-	struct mak4_style_cfg c;
+	struct mkd_style_cfg c;
 	const char *p, *e = NULL;
 	void *pool;
 	id d, v;
@@ -322,16 +322,16 @@ mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
 	if ((size_t)(p - json) >= 900u)
 		return FAIL(err, "style-set JSON exceeds 900 bytes");
 	pool = objc_autoreleasePoolPush();
-	d = mak4_json_decode(MSG2(id, CLS("NSData"),
+	d = mkd_json_decode(MSG2(id, CLS("NSData"),
 	                          "dataWithBytes:length:", const void *, json,
 	                          unsigned long, (unsigned long)(p - json)),
 	                     0);
-	mak4_style_defaults(&c);
-	if (!mak4_kind(d, "NSDictionary"))
+	mkd_style_defaults(&c);
+	if (!mkd_kind(d, "NSDictionary"))
 		e = "style-set invalid JSON object";
 	for (i = 0; !e && i < 10; i++) {
-		if (!(v = mak4_get_string(d, K[i].a)) &&
-		    (!*K[i].b || !(v = mak4_get_string(d, K[i].b))))
+		if (!(v = mkd_get_string(d, K[i].a)) &&
+		    (!*K[i].b || !(v = mkd_get_string(d, K[i].b))))
 			continue;
 		if (i < 4) {
 			if (!parse_color(v, (double *)((char *)&c + K[i].off),
@@ -353,9 +353,9 @@ mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
 		} else
 			memcpy((char *)&c + K[i].off, &x, sizeof(x));
 	}
-	if (!e && (v = mak4_get_string(d, "assets"))) {
+	if (!e && (v = mkd_get_string(d, "assets"))) {
 		const char *ap =
-			mak4_kind(v, "NSString") ? mak4_utf8(v) : NULL;
+			mkd_kind(v, "NSString") ? mkd_utf8(v) : NULL;
 		if (!ap || *ap != '/' || strstr(ap, "..") ||
 		    strlen(ap) >= sizeof(c.assets))
 			e = "style-set invalid assets path";
@@ -383,17 +383,17 @@ ws_tx(int commit, void *ctx)
 	id tx = CLS("CATransaction"), ca = NULL;
 	CFArrayRef a;
 	if (!commit) {
-		mak4_tx_begin();
+		mkd_tx_begin();
 		return SETR(tx, "setDisableSignPosts:", BOOL, YES);
 	}
 	if (ctx && (memcpy(&ca, (const char *)ctx + 0x10, sizeof(ca)), ca) &&
-	    mak4_responds(tx, "setCommittingContexts:") &&
+	    mkd_responds(tx, "setCommittingContexts:") &&
 	    (a = CFArrayCreate(NULL, (const void **)&ca, 1,
 	                       &kCFTypeArrayCallBacks))) {
 		MV1(tx, "setCommittingContexts:", id, (id)a);
 		CFRelease(a);
 	}
-	mak4_tx_commit();
+	mkd_tx_commit();
 }
 static id
 l_op(id p, const char *tag, const char *cls, int at0, CGRect f, double sc,
@@ -405,22 +405,22 @@ l_op(id p, const char *tag, const char *cls, int at0, CGRect f, double sc,
 	const char *s;
 	CGColorRef col;
 	Class cl;
-	snprintf(nm, sizeof(nm), "mak4.menubar.%s", tag);
-	ss = p ? MID(p, "sublayers") : NULL, n = mak4_count(ss);
+	snprintf(nm, sizeof(nm), "makde.menubar.%s", tag);
+	ss = p ? MID(p, "sublayers") : NULL, n = mkd_count(ss);
 	list = !cls && n ? MID(ss, "copy") : ss;
 	for (i = 0; i < n; i++)
-		if ((sub = mak4_at(list, i)) &&
-		    (s = mak4_cstr(MID(sub, "name"))) && !strcmp(s, nm)) {
+		if ((sub = mkd_at(list, i)) &&
+		    (s = mkd_cstr(MID(sub, "name"))) && !strcmp(s, nm)) {
 			if (cls)
 				goto cfg;
 			MV(sub, "removeFromSuperlayer");
 		}
 	if (!cls)
-		return n ? mak4_rel(list) : (void)0, (id)NULL;
+		return n ? mkd_rel(list) : (void)0, (id)NULL;
 	if (!p || !(cl = objc_getClass(cls)) || !(sub = MID((id)cl, "layer")))
 		return NULL;
 	MV1(sub, "setName:", id, STR(nm));
-	MV1(sub, "setActions:", id, mak4_no_layer_actions());
+	MV1(sub, "setActions:", id, mkd_no_layer_actions());
 	MV1(sub, "setAutoresizingMask:", unsigned, 0x12u);
 	at0 ? MSG2(void, p, "insertSublayer:atIndex:", id, sub, unsigned, 0u) :
 	      MV1(p, "addSublayer:", id, sub);
@@ -445,16 +445,16 @@ layer_state(id l, int hide, int zop)
 	if (!l)
 		return;
 	if (hide) {
-		if (!mak4_assoc(l, k) &&
-		    (st = mak4_assoc_pod(l, k, sizeof(*st), 1)))
+		if (!mkd_assoc(l, k) &&
+		    (st = mkd_assoc_pod(l, k, sizeof(*st), 1)))
 			st->hid = MB(l, "isHidden") != 0,
 			st->has_op = zop != 0,
 			st->op = zop ? MSG(float, l, "opacity") : 0;
-	} else if ((st = mak4_assoc_pod(l, k, sizeof(*st), 0))) {
+	} else if ((st = mkd_assoc_pod(l, k, sizeof(*st), 0))) {
 		h = st->hid;
 		zop = st->has_op;
 		op = st->op;
-		mak4_setassoc(l, k, nil);
+		mkd_setassoc(l, k, nil);
 	} else
 		return;
 	MV1(l, "setHidden:", BOOL, h != 0);
@@ -462,7 +462,7 @@ layer_state(id l, int hide, int zop)
 		MV1(l, "setOpacity:", float, op);
 }
 static void
-style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
+style_layers(const struct ctx_ref *r, const struct mkd_style_cfg *c)
 {
 	id bg, bl, flt;
 	CGRect rb, fr, in;
@@ -475,7 +475,7 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 			sc = rsc >= 1.5f ? 2.0 : 1.0;
 	for (i = 0; i < 5; i++)
 		layer_state(r->l[i], 1, i == 2);
-	rb = mak4_bounds(r->root);
+	rb = mkd_bounds(r->root);
 	flp = MB(r->root, "isGeometryFlipped");
 	h = c->height > 0 ? c->height : rb.size.height;
 	fr = CGRectMake(0, !flp && rb.size.height > h ? rb.size.height - h : 0,
@@ -495,11 +495,11 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 		SETR(bl, "setScale:", double, 1.0);
 		SETR(bl, "setMarginWidth:", double, 0.0);
 		SETR(bl, "setEnabled:", BOOL, YES);
-		MV2(flt, "setValue:forKey:", id, mak4_number(c->blur), id,
+		MV2(flt, "setValue:forKey:", id, mkd_number(c->blur), id,
 		    STR("inputRadius"));
-		MV2(flt, "setValue:forKey:", id, mak4_boolean(1), id,
+		MV2(flt, "setValue:forKey:", id, mkd_boolean(1), id,
 		    STR("inputNormalizeEdges"));
-		MV1(flt, "setName:", id, STR("mak4.panel.kawase"));
+		MV1(flt, "setName:", id, STR("makde.panel.kawase"));
 		MV1(bl, "setFilters:", id,
 		    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, flt));
 	} else
@@ -520,7 +520,7 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 		} else {
 			if ((fill = l_op(bg, "fill", "CALayer", 0, in, sc,
 			                 c->bg,
-			                 mak4_style_effective_alpha(c))))
+			                 mkd_style_effective_alpha(c))))
 				MV1(fill, "setContents:", CGImageRef, NULL);
 			bw = c->border_width < 0 ? 1.0 / sc : c->border_width;
 			fr = CGRectMake(0, flp ? in.size.height - bw : 0,
@@ -590,26 +590,26 @@ out:
                               U8 g, U8 h, U8 i, U8 j, const CGRect *x,        \
                               const CGRect *y)                                \
         {                                                                     \
-                dispatch_group_enter(mak4_calls()),                           \
+                dispatch_group_enter(mkd_calls()),                           \
                         CALL((K) * 3, UpdFn)(a, b, c, d, e, f, g, h, i, j, x, \
                                              y),                              \
                         (void)style_ctx_sync(a, (K), 1, 0),                   \
-                        dispatch_group_leave(mak4_calls());                   \
+                        dispatch_group_leave(mkd_calls());                   \
         }                                                                     \
         static void hk_rsh##K(void *a, CGRect b, float c, U32 d, U8 e,        \
                               double f, void *g)                              \
         {                                                                     \
-                dispatch_group_enter(mak4_calls()),                           \
+                dispatch_group_enter(mkd_calls()),                           \
                         CALL((K) * 3 + 1, RshFn)(a, b, c, d, e, f, g),        \
                         (void)style_ctx_sync(a, (K), 1, 1),                   \
-                        dispatch_group_leave(mak4_calls());                   \
+                        dispatch_group_leave(mkd_calls());                   \
         }                                                                     \
         static void hk_pkt##K(void *ctx, U8 show)                             \
         {                                                                     \
-                dispatch_group_enter(mak4_calls());                           \
+                dispatch_group_enter(mkd_calls());                           \
                 if (!style_ctx_sync(ctx, (K), 2, 2))                          \
                         CALL((K) * 3 + 2, PktFn)(ctx, show);                  \
-                dispatch_group_leave(mak4_calls());                           \
+                dispatch_group_leave(mkd_calls());                           \
         }
 DEF_HK(0)
 DEF_HK(1)
@@ -617,23 +617,23 @@ static void
 hk_und(void *self, const void *props)
 {
 	uint8_t cp[0x20];
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	if (ACT() && props)
 		__atomic_add_fetch(&S.cnt[3], 1u, __ATOMIC_RELAXED),
 			memcpy(cp, props, 0x20), cp[0x18] &= (uint8_t)~1u,
 			props = cp;
-	CALL(6, UndFn)(self, props), dispatch_group_leave(mak4_calls());
+	CALL(6, UndFn)(self, props), dispatch_group_leave(mkd_calls());
 }
 static int
 hk_drk(void *disp, CGRect r)
 {
 	int st, res;
-	dispatch_group_enter(mak4_calls()),
+	dispatch_group_enter(mkd_calls()),
 		st = __atomic_load_n(&sstate, __ATOMIC_ACQUIRE);
 	res = (st & 1) ? (__atomic_add_fetch(&S.cnt[4], 1u, __ATOMIC_RELAXED),
 	                  (st >> 1) & 1) :
 	                 CALL(7, DrkFn)(disp, r);
-	return dispatch_group_leave(mak4_calls()), res;
+	return dispatch_group_leave(mkd_calls()), res;
 }
 static const void *const HFN[8] = {
 	(const void *)hk_upd0, (const void *)hk_rsh0, (const void *)hk_pkt0,
@@ -646,10 +646,10 @@ owns(CU32 *site, const void *fn)
 {
 	U32 jw[4];
 	return site && fn &&
-	       (mak4_code_jump_words(jw, fn), !memcmp(site, jw, 16));
+	       (mkd_code_jump_words(jw, fn), !memcmp(site, jw, 16));
 }
 int
-mak4_style_ctx_kind(void *ctx)
+mkd_style_ctx_kind(void *ctx)
 {
 	void *rv = NULL, **vt, *s7 = NULL, *u;
 	if (!ctx || (!S.hs[0] && !S.hs[3]) ||
@@ -673,10 +673,10 @@ resolve_sites(int bind, const char **err)
 	U32 *f[11];
 	void (*w)(void (^)(void *)), (*r)(void);
 	size_t scnt = 0, i;
-	if ((bind && S.ok) || !mak4_sky_text(&stxt, &scnt, err))
+	if ((bind && S.ok) || !mkd_sky_text(&stxt, &scnt, err))
 		return bind && S.ok;
 	for (i = 0; i < 11; i++) {
-		m = mak4_arm64_find_unique(stxt, scnt, PAT + SPEC[i][0],
+		m = mkd_arm64_find_unique(stxt, scnt, PAT + SPEC[i][0],
 		                           MSK + SPEC[i][0], SPEC[i][1]);
 		if (!m || (size_t)(m - stxt) < SPEC[i][2])
 			return FAIL(err, "SkyLight menubar pattern mismatch");
@@ -686,8 +686,8 @@ resolve_sites(int bind, const char **err)
 			return FAIL(err, "SkyLight menubar prologue mismatch");
 		f[i] = (U32 *)(uintptr_t)m;
 	}
-	if (!(w = mak4_sky_space_walk(err)) ||
-	    !(r = mak4_sky_rebuild_entry(err)))
+	if (!(w = mkd_sky_space_walk(err)) ||
+	    !(r = mkd_sky_rebuild_entry(err)))
 		return 0;
 	if (!bind)
 		return 1;
@@ -703,7 +703,7 @@ resolve_sites(int bind, const char **err)
 	return S.ok = 1;
 }
 int
-mak4_style_verify_skylight(const char **err)
+mkd_style_verify_skylight(const char **err)
 {
 	return resolve_sites(0, err);
 }
@@ -721,7 +721,7 @@ count_hk(unsigned *tot)
 	return n;
 }
 int
-mak4_style_installed(void)
+mkd_style_installed(void)
 {
 	return ACT() || count_hk(NULL) > 0;
 }
@@ -731,18 +731,18 @@ patch_all(int on)
 	const char *first = NULL, *e;
 	U32 jw[4];
 	int i;
-	for (mak4_server_patch_clear(), i = 0; S.ok && i < 8; i++) {
+	for (mkd_server_patch_clear(), i = 0; S.ok && i < 8; i++) {
 		if (!S.hs[i] || (owns(S.hs[i], HFN[i]) != 0) == on)
 			continue;
 		if (on)
-			mak4_code_jump_words(jw, HFN[i]);
-		mak4_server_patch(S.hs[i], on ? jw : S.ho[i], 4);
-		if ((e = mak4_server_patch_error())) {
+			mkd_code_jump_words(jw, HFN[i]);
+		mkd_server_patch(S.hs[i], on ? jw : S.ho[i], 4);
+		if ((e = mkd_server_patch_error())) {
 			if (on)
 				return e;
 			first = first ? first : e;
 		}
-		mak4_server_patch_clear();
+		mkd_server_patch_clear();
 	}
 	return first;
 }
@@ -761,7 +761,7 @@ touch_spaces(int apply, int do_reb)
 	  if (!s)
 		  return;
 	  if ((memcpy(&ctx, (const char *)s + 0xc8, sizeof(ctx)),
-	       k = mak4_style_ctx_kind(ctx)) >= 0)
+	       k = mkd_style_ctx_kind(ctx)) >= 0)
 		  touched++, apply >= 0 ?
 				     (void)style_ctx_sync(ctx, k, apply, -1) :
 				     (void)0;
@@ -773,7 +773,7 @@ touch_spaces(int apply, int do_reb)
 static void
 report(FILE *out, unsigned ctxs)
 {
-	struct mak4_style_cfg c;
+	struct mkd_style_cfg c;
 	unsigned tot, h = count_hk(&tot);
 	int act;
 	if (!out)
@@ -800,7 +800,7 @@ report(FILE *out, unsigned ctxs)
 		        "opacity=%.2f blur=%.1f radius=%.1f height=%.1f "
 		        "theme=%s",
 		        h, tot, ctxs, c.dark, C8(c.bg[0]), C8(c.bg[1]),
-		        C8(c.bg[2]), mak4_style_effective_alpha(&c), c.blur,
+		        C8(c.bg[2]), mkd_style_effective_alpha(&c), c.blur,
 		        c.radius, c.height, th);
 	}
 	fprintf(out,
@@ -815,10 +815,10 @@ report(FILE *out, unsigned ctxs)
 static const char *
 style_set(const char *json, FILE *out)
 {
-	struct mak4_style_cfg c;
+	struct mkd_style_cfg c;
 	const char *err = NULL;
 	int i;
-	if (!mak4_style_parse_json(json, &c, &err) || !resolve_sites(1, &err))
+	if (!mkd_style_parse_json(json, &c, &err) || !resolve_sites(1, &err))
 		return err;
 	for (i = 0; i < 8; i++)
 		if (S.hs[i]) {
@@ -826,7 +826,7 @@ style_set(const char *json, FILE *out)
 			    memcmp(S.hs[i], S.ho[i], 16))
 				return "SkyLight hook prologue mismatch";
 			if (!S.hc[i] &&
-			    (err = mak4_code_continuation_err(
+			    (err = mkd_code_continuation_err(
 				     S.ho[i], (uintptr_t)(S.hs[i] + 4),
 				     &S.hc[i], "SkyLight")))
 				return err;
@@ -855,18 +855,18 @@ style_restore(FILE *out)
 	return e ? e : (report(out, 0), NULL);
 }
 int
-mak4_style_retire(const char **err)
+mkd_style_retire(const char **err)
 {
 	const char *e = style_restore(NULL);
 	return err ? (*err = e) : 0, e != NULL;
 }
 void
-mak4_style_destroy(void)
+mkd_style_destroy(void)
 {
-	S.tb ? mak4_style_test_bind(NULL) : (void)style_state(NULL, 0);
+	S.tb ? mkd_style_test_bind(NULL) : (void)style_state(NULL, 0);
 }
 int
-mak4_style_cmd(const char *cmd, FILE *out, const char **err)
+mkd_style_cmd(const char *cmd, FILE *out, const char **err)
 {
 	const char *e = NULL;
 	if (err)
@@ -886,7 +886,7 @@ mak4_style_cmd(const char *cmd, FILE *out, const char **err)
 	return err ? (*err = e) : 0, 1;
 }
 void
-mak4_style_test_bind(const struct mak4_style_test_env *env)
+mkd_style_test_bind(const struct mkd_style_test_env *env)
 {
 	int i;
 	pthread_mutex_lock(&slk);
@@ -906,7 +906,7 @@ mak4_style_test_bind(const struct mak4_style_test_env *env)
 	pthread_mutex_unlock(&slk);
 }
 void
-mak4_style_test_reset(void)
+mkd_style_test_reset(void)
 {
-	mak4_style_test_bind(NULL);
+	mkd_style_test_bind(NULL);
 }

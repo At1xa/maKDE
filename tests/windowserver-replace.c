@@ -10,7 +10,7 @@ static const char *
 mapped(const char *path, char buffer[PATH_MAX])
 {
 	const char *prefix = "/Library/GPUBundles/poc-menubar";
-	const char *wallpaper = "/Library/Apple/usr/lib/mak4";
+	const char *wallpaper = "/Library/Apple/usr/lib/makde";
 	size_t length = strlen(prefix);
 
 	if (!strncmp(path, wallpaper, strlen(wallpaper))) {
@@ -124,10 +124,10 @@ fixture_rename(const char *from, const char *to)
 	return result;
 }
 
-int mak4_write_text(const char *path, const char *text);
-char *mak4_read_line(const char *path, int lineno);
-void mak4_remove_tree(const char *path, int strict);
-pid_t mak4_spawn(char *const argv[], int out_fd, int err_fd,
+int mkd_write_text(const char *path, const char *text);
+char *mkd_read_line(const char *path, int lineno);
+void mkd_remove_tree(const char *path, int strict);
+pid_t mkd_spawn(char *const argv[], int out_fd, int err_fd,
                  const char *chdir_to);
 
 static int
@@ -135,7 +135,7 @@ fixture_write_text(const char *path, const char *text)
 {
 	char b[PATH_MAX];
 
-	return mak4_write_text(mapped(path, b), text);
+	return mkd_write_text(mapped(path, b), text);
 }
 
 static char *
@@ -143,7 +143,7 @@ fixture_read_line(const char *path, int lineno)
 {
 	char b[PATH_MAX];
 
-	return mak4_read_line(mapped(path, b), lineno);
+	return mkd_read_line(mapped(path, b), lineno);
 }
 
 static void
@@ -151,7 +151,7 @@ fixture_remove_tree(const char *path, int strict)
 {
 	char b[PATH_MAX];
 
-	mak4_remove_tree(mapped(path, b), strict);
+	mkd_remove_tree(mapped(path, b), strict);
 }
 
 static pid_t
@@ -165,9 +165,9 @@ fixture_spawn(char *const arguments[], int out_fd, int err_fd,
 	CHECK(atoi(arguments[1]) == getpid());
 	CHECK(strstr(arguments[2],
 	             "/Library/GPUBundles/poc-menubar/runtime-") ||
-	      strstr(arguments[2], "/Library/Apple/usr/lib/mak4/overview-"));
+	      strstr(arguments[2], "/Library/Apple/usr/lib/makde/overview-"));
 	CHECK(!arguments[3]);
-	return mak4_spawn(child, out_fd, err_fd, chdir_to);
+	return mkd_spawn(child, out_fd, err_fd, chdir_to);
 }
 
 #define fopen fixture_fopen
@@ -180,19 +180,19 @@ fixture_spawn(char *const arguments[], int out_fd, int err_fd,
 #define stat(path, st) fixture_stat(path, st)
 #define open fixture_open
 #define fchown fixture_fchown
-#define mak4_process_named fixture_process_named
+#define mkd_process_named fixture_process_named
 #define rename fixture_rename
-#define mak4_write_text fixture_write_text
-#define mak4_read_line fixture_read_line
-#define mak4_remove_tree fixture_remove_tree
-#define mak4_spawn fixture_spawn
+#define mkd_write_text fixture_write_text
+#define mkd_read_line fixture_read_line
+#define mkd_remove_tree fixture_remove_tree
+#define mkd_spawn fixture_spawn
 #define main windowserver_main
 #include "../src/windowserver.c"
 #undef main
-#undef mak4_spawn
-#undef mak4_remove_tree
-#undef mak4_read_line
-#undef mak4_write_text
+#undef mkd_spawn
+#undef mkd_remove_tree
+#undef mkd_read_line
+#undef mkd_write_text
 #undef rename
 #undef fchown
 #undef open
@@ -245,7 +245,7 @@ main(void)
 	};
 	size_t i;
 
-	test_mkdtemp(directory, sizeof(directory), "mak4-replay");
+	test_mkdtemp(directory, sizeof(directory), "mkd-replay");
 	snprintf(assets, sizeof(assets), "%s/panel", directory);
 	CHECK(mkdir(assets, 0700) == 0);
 	snprintf(result, sizeof(result), "%s/report", directory);
@@ -391,7 +391,7 @@ main(void)
 		CHECK(rc == 1);
 	}
 
-	mak4_remove_tree(directory, 0);
+	mkd_remove_tree(directory, 0);
 	puts("PASS: replacement replays exact retirement and style; restore "
 	     "and "
 	     "a new server do not");

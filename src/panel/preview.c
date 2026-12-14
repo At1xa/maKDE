@@ -42,9 +42,9 @@ extern id NSApp, NSAccessibilityGroupRole, NSAccessibilityStaticTextRole,
 	NSApplicationDidChangeScreenParametersNotification;
 extern const id kCAGravityResize;
 
-/* MAK4PanelClockView: draws the preview's clock renderer into its layer. */
+/* MKDPanelClockView: draws the preview's clock renderer into its layer. */
 struct clock_view {
-	struct mak4_clock_renderer *renderer;
+	struct mkd_clock_renderer *renderer;
 	double rendering_scale, cached_scale, cached_content_height,
 		cached_content_bottom;
 	unsigned long generation, cached_generation;
@@ -53,18 +53,18 @@ struct clock_view {
 	CGSize cached_size;
 };
 
-/* MAK4PanelPreview: the panel artwork, task applet and clock in one row. */
+/* MKDPanelPreview: the panel artwork, task applet and clock in one row. */
 struct panel_preview {
-	mak4_wbox weak_self;
+	mkd_wbox weak_self;
 	id model, task_applet, assets, default_panel_assets,
 		default_task_assets, artwork_error, clock_view,
 		background_layer, config, clock_element, subscription,
 		margins_assets;
-	struct mak4_panel_insets margins;
-	struct mak4_clock_renderer clock_renderer;
-	struct mak4_clock_label clock_label;
-	struct mak4_row_cache row;
-	struct mak4_panel_geometry geometry;
+	struct mkd_panel_insets margins;
+	struct mkd_clock_renderer clock_renderer;
+	struct mkd_clock_label clock_label;
+	struct mkd_row_cache row;
+	struct mkd_panel_geometry geometry;
 	double geometry_width, geometry_height, background_scale,
 		content_right, menu_start, menu_end, status_start,
 		status_width, tray_right, rendering_scale;
@@ -91,7 +91,7 @@ struct clock_image_entry {
 struct clock_subscriber {
 	struct clock_subscriber *next;
 	id view;
-	mak4_wbox weak_view;
+	mkd_wbox weak_view;
 };
 
 static void clock_hub_add(id view);
@@ -111,13 +111,13 @@ static struct {
 static inline struct clock_view *
 clock_view_data(id view)
 {
-	return mak4_class_data(view, clock_view_offset);
+	return mkd_class_data(view, clock_view_offset);
 }
 
 static inline struct panel_preview *
 preview_data(id view)
 {
-	return mak4_class_data(view, preview_offset);
+	return mkd_class_data(view, preview_offset);
 }
 
 static void
@@ -223,7 +223,7 @@ clock_image_cache_clear(void)
 
 static int
 clock_image_matches(const struct clock_image_entry *e,
-                    const struct mak4_clock_renderer *r, CGSize size,
+                    const struct mkd_clock_renderer *r, CGSize size,
                     double scale, id time_text, id date_text)
 {
 	if (!CGSizeEqualToSize(e->size, size) || e->scale != scale)
@@ -231,8 +231,8 @@ clock_image_matches(const struct clock_image_entry *e,
 	if (e->content_height != r->contentHeight ||
 	    e->content_bottom != r->contentBottom)
 		return 0;
-	if (!mak4_eq(e->time_text, time_text) ||
-	    !mak4_eq(e->date_text, date_text))
+	if (!mkd_eq(e->time_text, time_text) ||
+	    !mkd_eq(e->date_text, date_text))
 		return 0;
 	if (e->font != r->font &&
 	    !(e->font && r->font && CFEqual(e->font, r->font)))
@@ -244,7 +244,7 @@ clock_image_matches(const struct clock_image_entry *e,
 
 /* A retained cached image for these inputs, or NULL. */
 static CGImageRef
-clock_image_lookup(const struct mak4_clock_renderer *r, CGSize size,
+clock_image_lookup(const struct mkd_clock_renderer *r, CGSize size,
                    double scale, id time_text, id date_text)
 {
 	struct clock_image_entry tmp;
@@ -256,7 +256,7 @@ clock_image_lookup(const struct mak4_clock_renderer *r, CGSize size,
 		                         time_text, date_text))
 			continue;
 		image = CGImageRetain(clock_images[i].image);
-		mak4_lru_promote(clock_images, sizeof(tmp), clock_image_count,
+		mkd_lru_promote(clock_images, sizeof(tmp), clock_image_count,
 		                 i, &tmp);
 		return image;
 	}
@@ -264,7 +264,7 @@ clock_image_lookup(const struct mak4_clock_renderer *r, CGSize size,
 }
 
 static void
-clock_image_store(const struct mak4_clock_renderer *r, CGSize size,
+clock_image_store(const struct mkd_clock_renderer *r, CGSize size,
                   double scale, id time_text, id date_text, CGImageRef image)
 {
 	struct clock_image_entry *e;
@@ -273,7 +273,7 @@ clock_image_store(const struct mak4_clock_renderer *r, CGSize size,
 		return;
 	if (clock_image_count == CLOCK_IMAGE_SLOTS) {
 		clock_image_free(&clock_images[0]);
-		mak4_lru_shift(clock_images, sizeof(*e), CLOCK_IMAGE_SLOTS);
+		mkd_lru_shift(clock_images, sizeof(*e), CLOCK_IMAGE_SLOTS);
 		clock_image_count--;
 	}
 	e = &clock_images[clock_image_count];
@@ -306,8 +306,8 @@ clock_view_forget_image(struct clock_view *v)
 		CGImageRelease(v->image);
 		v->image = 0;
 	}
-	mak4_assign(&v->cached_time, 0);
-	mak4_assign(&v->cached_date, 0);
+	mkd_assign(&v->cached_time, 0);
+	mkd_assign(&v->cached_date, 0);
 }
 
 static void
@@ -328,20 +328,20 @@ static int
 clock_view_image_is_current(const struct clock_view *v, CGSize size,
                             double scale, id time_text, id date_text)
 {
-	const struct mak4_clock_renderer *r = v->renderer;
+	const struct mkd_clock_renderer *r = v->renderer;
 
 	return v->image && CGSizeEqualToSize(v->cached_size, size) &&
 	       v->cached_scale == scale &&
 	       v->cached_generation == v->generation &&
 	       v->cached_content_height == r->contentHeight &&
 	       v->cached_content_bottom == r->contentBottom &&
-	       mak4_eq(v->cached_time, time_text) &&
-	       mak4_eq(v->cached_date, date_text);
+	       mkd_eq(v->cached_time, time_text) &&
+	       mkd_eq(v->cached_date, date_text);
 }
 
 /* Draws the clock into a new bitmap of bounds at scale, or returns NULL. */
 static CGImageRef
-render_clock_image(const struct mak4_clock_renderer *r, CGRect bounds,
+render_clock_image(const struct mkd_clock_renderer *r, CGRect bounds,
                    double scale)
 {
 	CGContextRef ctx;
@@ -352,10 +352,10 @@ render_clock_image(const struct mak4_clock_renderer *r, CGRect bounds,
 	height = (size_t)ceil(bounds.size.height * scale);
 	if (!width || !height)
 		return 0;
-	if (!(ctx = mak4_frame_context(width, height)))
+	if (!(ctx = mkd_frame_context(width, height)))
 		return 0;
 	CGContextScaleCTM(ctx, scale, scale);
-	mak4_clock_draw(r, ctx, bounds, bounds, 0);
+	mkd_clock_draw(r, ctx, bounds, bounds, 0);
 	image = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	return image;
@@ -365,7 +365,7 @@ static void
 clock_view_refresh_image(struct clock_view *v, CGRect bounds, double scale,
                          id time_text, id date_text)
 {
-	const struct mak4_clock_renderer *r = v->renderer;
+	const struct mkd_clock_renderer *r = v->renderer;
 
 	if (v->image) {
 		CGImageRelease(v->image);
@@ -378,8 +378,8 @@ clock_view_refresh_image(struct clock_view *v, CGRect bounds, double scale,
 		clock_image_store(r, bounds.size, scale, time_text, date_text,
 		                  v->image);
 	}
-	mak4_assign_copy(&v->cached_time, time_text);
-	mak4_assign_copy(&v->cached_date, date_text);
+	mkd_assign_copy(&v->cached_time, time_text);
+	mkd_assign_copy(&v->cached_date, date_text);
 	v->cached_size = bounds.size;
 	v->cached_scale = scale;
 	v->cached_generation = v->generation;
@@ -398,15 +398,15 @@ clock_view_update_layer(id self, SEL cmd)
 	(void)cmd;
 	if (!(layer = MID(self, "layer")))
 		return;
-	bounds = mak4_bounds(self);
-	if (!v->renderer || !v->renderer->enabled || mak4_empty_rect(bounds)) {
+	bounds = mkd_bounds(self);
+	if (!v->renderer || !v->renderer->enabled || mkd_empty_rect(bounds)) {
 		clock_view_forget_image(v);
-		mak4_tx_begin();
+		mkd_tx_begin();
 		MV1(layer, "setContents:", id, 0);
-		mak4_tx_commit();
+		mkd_tx_commit();
 		return;
 	}
-	scale = mak4_backing_scale(self, v->rendering_scale);
+	scale = mkd_backing_scale(self, v->rendering_scale);
 	if (v->renderer->timeText)
 		time_text = (id)v->renderer->timeText;
 	else
@@ -419,16 +419,16 @@ clock_view_update_layer(id self, SEL cmd)
 	                                 date_text))
 		clock_view_refresh_image(v, bounds, scale, time_text,
 		                         date_text);
-	mak4_tx_begin();
-	MV1(layer, "setActions:", id, mak4_no_layer_actions());
+	mkd_tx_begin();
+	MV1(layer, "setActions:", id, mkd_no_layer_actions());
 	set_layer_image(layer, v->image, scale);
-	mak4_tx_commit();
+	mkd_tx_commit();
 }
 
 Class
-mak4_panel_clock_view_class(void)
+mkd_panel_clock_view_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)layer_view_init_with_frame, NULL },
 		{ "hitTest:", (IMP)clock_view_hit_test, NULL },
 		{ "isAccessibilityElement",
@@ -445,7 +445,7 @@ mak4_panel_clock_view_class(void)
 
 	if (!clock_view_type)
 		clock_view_type =
-			mak4_define_class("NSView", "MAK4PanelClockView",
+			mkd_define_class("NSView", "MKDPanelClockView",
 			                  sizeof(struct clock_view), methods,
 			                  sizeof(methods) / sizeof(*methods),
 			                  &clock_view_offset);
@@ -454,13 +454,13 @@ mak4_panel_clock_view_class(void)
 
 static void
 load_panel_margins(const char *dir, const char *location,
-                   struct mak4_panel_insets *out)
+                   struct mkd_panel_insets *out)
 {
 	char err[1024] = { 0 };
 	double f[4];
 
-	if (!mak4_panel_margins_err(dir, location, f, err, sizeof(err)))
-		mak4_raise(NSInvalidArgumentException,
+	if (!mkd_panel_margins_err(dir, location, f, err, sizeof(err)))
+		mkd_raise(NSInvalidArgumentException,
 		           err[0] ? err : "Panel margins error");
 	out->left = (int)lround(f[0]);
 	out->top = (int)lround(f[1]);
@@ -473,9 +473,9 @@ asset_subdirectory(id root, const char *role, const char *fallback)
 {
 	char dir[PATH_MAX];
 
-	if (mak4_asset_dir(mak4_fsrep(root), role, dir, sizeof(dir)))
+	if (mkd_asset_dir(mkd_fsrep(root), role, dir, sizeof(dir)))
 		return STR(dir);
-	return mak4_path_join(root, fallback);
+	return mkd_path_join(root, fallback);
 }
 
 static void
@@ -490,20 +490,20 @@ preview_release_background(struct panel_preview *p)
 static void
 preview_apply_clock_style(struct panel_preview *p)
 {
-	id size = p->config ? mak4_get(p->config, "fontSize") : 0;
+	id size = p->config ? mkd_get(p->config, "fontSize") : 0;
 	id foreground;
 
 	if (p->config)
-		foreground = mak4_surface_color(mak4_get(p->config, "text"),
+		foreground = mkd_surface_color(mkd_get(p->config, "text"),
 		                                MC("NSColor", "whiteColor"));
 	else
 		foreground = MC("NSColor", "whiteColor");
-	mak4_clock_set_font(
+	mkd_clock_set_font(
 		&p->clock_renderer,
 		(CTFontRef)MSG1(
 			id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat,
-			fmin(fmax(size ? mak4_double(size) : 14, 8), 32)));
-	mak4_clock_set_foreground(&p->clock_renderer,
+			fmin(fmax(size ? mkd_double(size) : 14, 8), 32)));
+	mkd_clock_set_foreground(&p->clock_renderer,
 	                          MSG(CGColorRef, foreground, "CGColor"));
 }
 
@@ -517,26 +517,26 @@ preview_ensure_clock(id self)
 	if (!p->draws_chrome || p->clock_view)
 		return;
 	if (!p->clock_ready) {
-		mak4_clock_init(&p->clock_renderer);
+		mkd_clock_init(&p->clock_renderer);
 		p->clock_ready = 1;
 	}
 	p->clock_renderer.enabled = 1;
 	preview_apply_clock_style(p);
 	element = MC("NSAccessibilityElement", "new");
-	mak4_assign(&p->clock_element, element);
+	mkd_assign(&p->clock_element, element);
 	CFRelease(element);
 	MV1(element, "setAccessibilityRole:", id,
 	    NSAccessibilityStaticTextRole);
 	MV1(element, "setAccessibilityLabel:", id, STR("Clock"));
 	MV1(element, "setAccessibilityParent:", id, self);
-	clock = MID((id)mak4_panel_clock_view_class(), "new");
-	mak4_assign(&p->clock_view, clock);
+	clock = MID((id)mkd_panel_clock_view_class(), "new");
+	mkd_assign(&p->clock_view, clock);
 	CFRelease(clock);
 	v = clock_view_data(clock);
 	v->renderer = &p->clock_renderer;
 	v->rendering_scale = p->rendering_scale;
 	MV1(self, "addSubview:", id, clock);
-	mak4_clock_build(&p->clock_renderer, NAN);
+	mkd_clock_build(&p->clock_renderer, NAN);
 	v->generation++;
 	MV1(clock, "setNeedsDisplay:", BOOL, YES);
 	p->accessible_clock = -1;
@@ -551,14 +551,14 @@ preview_teardown_clock(id self)
 	if (p->clock_view) {
 		clock_view_data(p->clock_view)->renderer = 0;
 		MV(p->clock_view, "removeFromSuperview");
-		mak4_assign(&p->clock_view, 0);
+		mkd_assign(&p->clock_view, 0);
 	}
-	mak4_assign(&p->clock_element, 0);
+	mkd_assign(&p->clock_element, 0);
 	if (p->clock_ready) {
-		mak4_clock_destroy(&p->clock_renderer);
+		mkd_clock_destroy(&p->clock_renderer);
 		p->clock_ready = 0;
 	}
-	mak4_panel_clock_label_clear(&p->clock_label);
+	mkd_panel_clock_label_clear(&p->clock_label);
 	p->clock_fits = 0;
 	p->accessible_clock = -1;
 }
@@ -585,17 +585,17 @@ preview_make_task_applet(id self, id root, id model, void (^failed)(id))
 	struct panel_preview *p = preview_data(self);
 	id finder_icons, applet;
 
-	finder_icons = mak4_path_join(
+	finder_icons = mkd_path_join(
 		asset_subdirectory(root, "icons", "build/assets/icons"),
 		"places/start-here-kde");
-	applet = MSG2(id, MID((id)mak4_task_applet_class(), "alloc"),
+	applet = MSG2(id, MID((id)mkd_task_applet_class(), "alloc"),
 	              "initWithAssets:model:", id, p->default_task_assets, id,
 	              model);
-	mak4_assign(&p->task_applet, applet);
-	mak4_rel(applet);
+	mkd_assign(&p->task_applet, applet);
+	mkd_rel(applet);
 	MV1(applet, "setFinderIconDirectory:", id, finder_icons);
 	MV1(applet, "setColorsFile:", id,
-	    mak4_path_join(
+	    mkd_path_join(
 		    asset_subdirectory(root, "tray", "build/assets/tray"),
 		    "colors"));
 	MV1(applet, "setActivationFailed:", void (^)(id), failed);
@@ -611,7 +611,7 @@ preview_init_with_root(id self, SEL cmd, id root, id model)
 	  const char *description = 0;
 
 	  if (error)
-		  description = mak4_cstr(MID(error, "localizedDescription"));
+		  description = mkd_cstr(MID(error, "localizedDescription"));
 	  fprintf(stderr, "Panel action: %s\n",
 		  description ? description : "unknown");
 	};
@@ -623,15 +623,15 @@ preview_init_with_root(id self, SEL cmd, id root, id model)
 	if (!self)
 		return 0;
 	p = preview_data(self);
-	p->weak_self = mak4_wbox_new(self);
-	mak4_assign(&p->model, model);
-	mak4_assign(&p->default_panel_assets,
+	p->weak_self = mkd_wbox_new(self);
+	mkd_assign(&p->model, model);
+	mkd_assign(&p->default_panel_assets,
 	            asset_subdirectory(root, "panel", "build/assets/panel"));
-	mak4_assign(&p->assets, p->default_panel_assets);
-	mak4_assign(&p->default_task_assets,
+	mkd_assign(&p->assets, p->default_panel_assets);
+	mkd_assign(&p->default_task_assets,
 	            asset_subdirectory(root, "tasks", "build/assets/tasks"));
-	load_panel_margins(mak4_utf8(p->assets), "top", &p->margins);
-	mak4_assign(&p->margins_assets, p->assets);
+	load_panel_margins(mkd_utf8(p->assets), "top", &p->margins);
+	mkd_assign(&p->margins_assets, p->assets);
 	p->margins_bottom = 0;
 	if (model)
 		preview_make_task_applet(self, root, model, activation_failed);
@@ -708,11 +708,11 @@ preview_surface_configuration(id self, SEL cmd)
 static id
 preview_accessibility_children(id self, SEL cmd)
 {
-	struct mak4_space_target target = { 0 };
+	struct mkd_space_target target = { 0 };
 	id window;
 
 	window = MID(self, "window");
-	mak4_space_binding(window, &target);
+	mkd_space_binding(window, &target);
 	if (target.space && (!window || !MB(window, "isOnActiveSpace")))
 		return MC("NSArray", "array");
 	return MSUPER(id, self, CLS("NSView"), cmd);
@@ -739,7 +739,7 @@ preview_tasks_frame(id self, SEL cmd)
 
 	(void)cmd;
 	if (applet && MID(applet, "superview"))
-		return mak4_frame(applet);
+		return mkd_frame(applet);
 	return CGRectZero;
 }
 
@@ -750,7 +750,7 @@ preview_set_rendering_scale(id self, SEL cmd, CGFloat scale)
 
 	(void)cmd;
 	if (scale != 0 && scale != 1 && scale != 2)
-		mak4_raise(NSInvalidArgumentException,
+		mkd_raise(NSInvalidArgumentException,
 		           "Invalid rendering scale");
 	if (p->rendering_scale == scale)
 		return;
@@ -832,7 +832,7 @@ static void
 preview_set_tray_changed(id self, SEL cmd, id block)
 {
 	(void)cmd;
-	mak4_assign_block(&preview_data(self)->tray_changed, block);
+	mkd_assign_block(&preview_data(self)->tray_changed, block);
 }
 
 static void
@@ -841,8 +841,8 @@ preview_rebuild_clock(struct panel_preview *p)
 	if (!p->clock_view)
 		return;
 	preview_apply_clock_style(p);
-	mak4_clock_formats_clear(&p->clock_renderer.formats);
-	mak4_clock_build(&p->clock_renderer, NAN);
+	mkd_clock_formats_clear(&p->clock_renderer.formats);
+	mkd_clock_build(&p->clock_renderer, NAN);
 	clock_view_data(p->clock_view)->generation++;
 	MV1(p->clock_view, "setNeedsDisplay:", BOOL, YES);
 }
@@ -855,28 +855,28 @@ preview_set_surface_configuration(id self, SEL cmd, id config)
 	int bottom;
 
 	(void)cmd;
-	if (mak4_eq(p->config, config))
+	if (mkd_eq(p->config, config))
 		return;
-	bottom = mak4_eqs(mak4_get(config, "location"), "bottom");
-	assets = mak4_get(config, "panelAssets");
+	bottom = mkd_eqs(mkd_get(config, "location"), "bottom");
+	assets = mkd_get(config, "panelAssets");
 	if (!assets)
 		assets = p->default_panel_assets;
-	if (!mak4_eq(p->margins_assets, assets) ||
+	if (!mkd_eq(p->margins_assets, assets) ||
 	    p->margins_bottom != bottom) {
-		load_panel_margins(mak4_utf8(assets),
+		load_panel_margins(mkd_utf8(assets),
 		                   bottom ? "bottom" : "top", &p->margins);
-		mak4_assign(&p->margins_assets, assets);
+		mkd_assign(&p->margins_assets, assets);
 		p->margins_bottom = bottom;
 	}
-	task_assets = mak4_get(config, "taskAssets");
+	task_assets = mkd_get(config, "taskAssets");
 	if (p->task_applet) {
 		if (!task_assets)
 			task_assets = p->default_task_assets;
 		MV1(p->task_applet, "setAssetsDirectory:", id, task_assets);
 		MV1(p->task_applet, "setTopEdge:", BOOL, !bottom);
 	}
-	mak4_assign(&p->assets, assets);
-	mak4_assign_copy(&p->config, config);
+	mkd_assign(&p->assets, assets);
+	mkd_assign_copy(&p->config, config);
 	preview_rebuild_clock(p);
 	p->geometry_valid = 0;
 	preview_release_background(p);
@@ -895,21 +895,21 @@ preview_set_frame_size(id self, SEL cmd, CGSize size)
 static void
 preview_update_geometry(struct panel_preview *p, double width, double height)
 {
-	struct mak4_panel_config config;
-	struct mak4_panel_rect display;
+	struct mkd_panel_config config;
+	struct mkd_panel_rect display;
 	int gap;
 
 	if (p->geometry_valid && p->geometry_width == width &&
 	    p->geometry_height == height)
 		return;
-	config = mak4_surface_config(
+	config = mkd_surface_config(
 		p->config ? p->config : MC("NSDictionary", "dictionary"));
-	display = (struct mak4_panel_rect){ 0, 0, (int)lround(width),
+	display = (struct mkd_panel_rect){ 0, 0, (int)lround(width),
 	                                    (int)fmax(900, (int)height * 2) };
-	gap = (int)round(MAK4_PANEL_FLOATING_GAP * config.floatingness);
+	gap = (int)round(MKD_PANEL_FLOATING_GAP * config.floatingness);
 	config.thickness =
 		(int)lround(height) - (config.floating ? 2 * gap : 0);
-	p->geometry = mak4_panel_layout(config, display, 0, p->margins, 0);
+	p->geometry = mkd_panel_layout(config, display, 0, p->margins, 0);
 	p->geometry_width = width;
 	p->geometry_height = height;
 	p->geometry_valid = 1;
@@ -918,8 +918,8 @@ preview_update_geometry(struct panel_preview *p, double width, double height)
 static void
 preview_fit_clock(id self, struct panel_preview *p, double height)
 {
-	struct mak4_clock_renderer *r = &p->clock_renderer;
-	const struct mak4_panel_geometry *g = &p->geometry;
+	struct mkd_clock_renderer *r = &p->clock_renderer;
+	const struct mkd_panel_geometry *g = &p->geometry;
 	double content_height;
 
 	preview_ensure_clock(self);
@@ -932,7 +932,7 @@ preview_fit_clock(id self, struct panel_preview *p, double height)
 	r->contentBottom = g->content.bottom;
 	if (r->contentHeight != content_height) {
 		r->contentHeight = content_height;
-		mak4_clock_build(r, NAN);
+		mkd_clock_build(r, NAN);
 	}
 	MV1(p->clock_view, "setNeedsDisplay:", BOOL, YES);
 }
@@ -940,10 +940,10 @@ preview_fit_clock(id self, struct panel_preview *p, double height)
 static void
 preview_fit_task_applet(struct panel_preview *p)
 {
-	const struct mak4_panel_geometry *g = &p->geometry;
+	const struct mkd_panel_geometry *g = &p->geometry;
 	CGSize size;
 
-	size = mak4_frame(p->task_applet).size;
+	size = mkd_frame(p->task_applet).size;
 	MV1(p->task_applet, "setLauncherInset:", CGFloat,
 	    g->content.top - g->frame.y);
 	if (size.height != g->frame.h)
@@ -961,13 +961,13 @@ preview_status_width(const struct panel_preview *p, double right)
 	return 0;
 }
 
-static const struct mak4_row_cache *
-preview_measure_row(id self, struct mak4_panel_geometry *out)
+static const struct mkd_row_cache *
+preview_measure_row(id self, struct mkd_panel_geometry *out)
 {
 	struct panel_preview *p = preview_data(self);
-	const struct mak4_panel_geometry *g = &p->geometry;
-	struct mak4_row_widths widths = { 0 };
-	CGRect bounds = mak4_bounds(self);
+	const struct mkd_panel_geometry *g = &p->geometry;
+	struct mkd_row_widths widths = { 0 };
+	CGRect bounds = mkd_bounds(self);
 	double width = bounds.size.width, height = bounds.size.height;
 	double left, right, minimum;
 
@@ -992,20 +992,20 @@ preview_measure_row(id self, struct mak4_panel_geometry *out)
 	minimum = 0;
 	if (p->task_applet)
 		minimum = MD(p->task_applet, "minimumContentWidth");
-	return mak4_row_get(&p->row, width - left - g->content.right, widths,
+	return mkd_row_get(&p->row, width - left - g->content.right, widths,
 	                    minimum);
 }
 
 static CGSize
 preview_intrinsic_content_size(id self, SEL cmd)
 {
-	struct mak4_panel_geometry g;
-	const struct mak4_row_cache *row = preview_measure_row(self, &g);
+	struct mkd_panel_geometry g;
+	const struct mkd_row_cache *row = preview_measure_row(self, &g);
 
 	(void)cmd;
 	return CGSizeMake(ceil(row->required) + g.content.left +
 	                          g.content.right,
-	                  mak4_bounds(self).size.height);
+	                  mkd_bounds(self).size.height);
 }
 
 static void
@@ -1015,7 +1015,7 @@ preview_tick_clock(id self)
 
 	if (!p->draws_chrome || !p->clock_view)
 		return;
-	mak4_clock_build(&p->clock_renderer, NAN);
+	mkd_clock_build(&p->clock_renderer, NAN);
 	MV1(p->clock_view, "setNeedsDisplay:", BOOL, YES);
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
@@ -1025,8 +1025,8 @@ static id
 clock_hub_center(int observer)
 {
 	if (observer < CLOCK_HUB_WORKSPACE_OBSERVER)
-		return mak4_nc();
-	return mak4_ws_nc();
+		return mkd_nc();
+	return mkd_ws_nc();
 }
 
 static void
@@ -1035,7 +1035,7 @@ clock_hub_stop_timer(void)
 	if (!clock_hub.minute_timer)
 		return;
 	MV(clock_hub.minute_timer, "invalidate");
-	mak4_assign(&clock_hub.minute_timer, 0);
+	mkd_assign(&clock_hub.minute_timer, 0);
 }
 
 /* Fires at the start of the next minute. */
@@ -1050,7 +1050,7 @@ clock_hub_arm(void)
 	delay = fmax(0.05, 60 - fmod(MD(MC("NSDate", "date"),
 	                                "timeIntervalSince1970"),
 	                             60));
-	mak4_assign(&clock_hub.minute_timer, add_timer(delay, ^(id timer) {
+	mkd_assign(&clock_hub.minute_timer, add_timer(delay, ^(id timer) {
 	  (void)timer;
 	  clock_hub_tick(0);
 	}));
@@ -1064,12 +1064,12 @@ clock_hub_tick(int reset_formats)
 	id view;
 
 	for (it = clock_hub.subscribers; it; it = it->next) {
-		if (!(view = mak4_wbox_load(it->weak_view)))
+		if (!(view = mkd_wbox_load(it->weak_view)))
 			continue;
 		p = preview_data(view);
 		if (p->started && p->draws_chrome && p->clock_view) {
 			if (reset_formats)
-				mak4_clock_formats_clear(
+				mkd_clock_formats_clear(
 					&p->clock_renderer.formats);
 			preview_tick_clock(view);
 		}
@@ -1105,8 +1105,8 @@ clock_hub_observe(void)
 	int i;
 
 	for (i = 0; i < CLOCK_HUB_OBSERVERS; i++)
-		mak4_assign(&clock_hub.observers[i],
-		            mak4_addobs(clock_hub_center(i), names[i], 0,
+		mkd_assign(&clock_hub.observers[i],
+		            mkd_addobs(clock_hub_center(i), names[i], 0,
 		                        queue, changed));
 }
 
@@ -1122,7 +1122,7 @@ clock_hub_add(id self)
 		return;
 	sub->view = self;
 	sub->weak_view =
-		(mak4_wbox)CFRetain((CFTypeRef)preview_data(self)->weak_self);
+		(mkd_wbox)CFRetain((CFTypeRef)preview_data(self)->weak_self);
 	sub->next = clock_hub.subscribers;
 	clock_hub.subscribers = sub;
 	if (!clock_hub.observers[0])
@@ -1156,15 +1156,15 @@ clock_hub_remove(id self)
 			continue;
 		MV1(clock_hub_center(i), "removeObserver:", id,
 		    clock_hub.observers[i]);
-		mak4_assign(&clock_hub.observers[i], 0);
+		mkd_assign(&clock_hub.observers[i], 0);
 	}
 	clock_image_cache_clear();
 }
 
 static void
 preview_place_task_applet(id self, struct panel_preview *p,
-                          const struct mak4_panel_geometry *g,
-                          const struct mak4_row_layout *layout, double height)
+                          const struct mkd_panel_geometry *g,
+                          const struct mkd_row_layout *layout, double height)
 {
 	CGRect frame;
 
@@ -1179,14 +1179,14 @@ preview_place_task_applet(id self, struct panel_preview *p,
 	                   layout->tasks.width, g->frame.h);
 	if (!MID(p->task_applet, "superview"))
 		MV1(self, "addSubview:", id, p->task_applet);
-	mak4_set_frame_if(p->task_applet, frame);
+	mkd_set_frame_if(p->task_applet, frame);
 }
 
 /* Publishes where the menu starts and the tray ends. */
 static void
 preview_update_edges(struct panel_preview *p,
-                     const struct mak4_panel_geometry *g,
-                     const struct mak4_row_layout *layout, double width)
+                     const struct mkd_panel_geometry *g,
+                     const struct mkd_row_layout *layout, double width)
 {
 	double offset, menu_start, tray_right;
 
@@ -1212,15 +1212,15 @@ preview_update_edges(struct panel_preview *p,
 static void
 preview_place_clock(id self, struct panel_preview *p, CGRect bounds)
 {
-	const struct mak4_clock_renderer *r = &p->clock_renderer;
+	const struct mkd_clock_renderer *r = &p->clock_renderer;
 
 	if (!p->draws_chrome || !p->clock_view)
 		return;
 	MV1(p->clock_element, "setAccessibilityValue:", id,
-	    mak4_panel_clock_label(&p->clock_label, r->dateText, r->timeText));
+	    mkd_panel_clock_label(&p->clock_label, r->dateText, r->timeText));
 	MV1(p->clock_element, "setAccessibilityFrameInParentSpace:", CGRect,
-	    mak4_clock_content_frame(r, bounds, p->content_right));
-	mak4_set_frame_if(p->clock_view,
+	    mkd_clock_content_frame(r, bounds, p->content_right));
+	mkd_set_frame_if(p->clock_view,
 	                  CGRectMake(bounds.size.width - p->content_right -
 	                                     r->content.width,
 	                             0, r->content.width, bounds.size.height));
@@ -1235,14 +1235,14 @@ preview_place_clock(id self, struct panel_preview *p, CGRect bounds)
 /* Reloads the artwork when needed; returns whether to redisplay. */
 static int
 preview_refresh_background(id self, struct panel_preview *p,
-                           const struct mak4_panel_geometry *g, CGRect bounds)
+                           const struct mkd_panel_geometry *g, CGRect bounds)
 {
 	char err[1024];
 	CGImageRef image;
 	double scale;
 	id message;
 
-	scale = mak4_backing_scale(self, p->rendering_scale);
+	scale = mkd_backing_scale(self, p->rendering_scale);
 	if (scale != 1 && scale != 2)
 		scale = 2;
 	if (!p->draws_background)
@@ -1251,14 +1251,14 @@ preview_refresh_background(id self, struct panel_preview *p,
 	    CGSizeEqualToSize(p->background_size, bounds.size) &&
 	    p->background_scale == scale)
 		return 0;
-	image = mak4_panel_image(
-		mak4_utf8(p->assets), p->margins_bottom ? "bottom" : "top",
+	image = mkd_panel_image(
+		mkd_utf8(p->assets), p->margins_bottom ? "bottom" : "top",
 		g->borders, g->frame.w, g->frame.h, scale, err, sizeof(err));
 	if (!image) {
 		message = STR(err);
-		if (!mak4_eq(p->artwork_error, message))
+		if (!mkd_eq(p->artwork_error, message))
 			fprintf(stderr, "Panel artwork: %s\n", err);
-		mak4_assign(&p->artwork_error, message);
+		mkd_assign(&p->artwork_error, message);
 		preview_release_background(p);
 		if (p->task_applet)
 			MV(p->task_applet, "removeFromSuperview");
@@ -1270,7 +1270,7 @@ preview_refresh_background(id self, struct panel_preview *p,
 		p->accessible_tasks = -1;
 		return 1;
 	}
-	mak4_assign(&p->artwork_error, 0);
+	mkd_assign(&p->artwork_error, 0);
 	preview_release_background(p);
 	p->background = image;
 	p->background_size = bounds.size;
@@ -1308,10 +1308,10 @@ static void
 preview_layout(id self, SEL cmd)
 {
 	struct panel_preview *p = preview_data(self);
-	const struct mak4_row_cache *row;
-	struct mak4_panel_geometry g;
-	struct mak4_row_layout layout;
-	CGRect bounds = mak4_bounds(self), background_rect;
+	const struct mkd_row_cache *row;
+	struct mkd_panel_geometry g;
+	struct mkd_row_layout layout;
+	CGRect bounds = mkd_bounds(self), background_rect;
 	double width = bounds.size.width, height = bounds.size.height;
 	int redisplay;
 
@@ -1358,12 +1358,12 @@ preview_show_background_sublayer(struct panel_preview *p, id layer,
 	MV1(layer, "setContents:", id, 0);
 	if (!p->background_layer) {
 		sublayer = MC("CALayer", "layer");
-		MV1(sublayer, "setActions:", id, mak4_no_layer_actions());
+		MV1(sublayer, "setActions:", id, mkd_no_layer_actions());
 		MV2(layer, "insertSublayer:atIndex:", id, sublayer, unsigned,
 		    0);
-		mak4_assign(&p->background_layer, sublayer);
+		mkd_assign(&p->background_layer, sublayer);
 	}
-	mak4_setframe(p->background_layer, p->background_rect);
+	mkd_setframe(p->background_layer, p->background_rect);
 	set_layer_image(p->background_layer, p->background, scale);
 	MV1(p->background_layer, "setHidden:", BOOL, NO);
 }
@@ -1379,11 +1379,11 @@ preview_update_layer(id self, SEL cmd)
 	if (!(layer = MID(self, "layer")))
 		return;
 	scale = p->background_scale > 0 ? p->background_scale : 1;
-	mak4_tx_begin();
+	mkd_tx_begin();
 	if (MSG(CGColorRef, layer, "backgroundColor"))
 		MV1(layer, "setBackgroundColor:", CGColorRef, 0);
 	if (!p->draws_background || !p->background ||
-	    CGRectEqualToRect(p->background_rect, mak4_bounds(self))) {
+	    CGRectEqualToRect(p->background_rect, mkd_bounds(self))) {
 		if (p->background_layer) {
 			MV1(p->background_layer, "setHidden:", BOOL, YES);
 			MV1(p->background_layer, "setContents:", id, 0);
@@ -1393,20 +1393,20 @@ preview_update_layer(id self, SEL cmd)
 	} else {
 		preview_show_background_sublayer(p, layer, scale);
 	}
-	mak4_tx_commit();
+	mkd_tx_commit();
 }
 
 static void
 preview_start(id self, SEL cmd)
 {
 	struct panel_preview *p = preview_data(self);
-	mak4_wbox weak = p->weak_self;
+	mkd_wbox weak = p->weak_self;
 	void (^items_changed)(id, unsigned long) =
 		^(id items, unsigned long generation) {
 		  id view, applet;
 
 		  (void)generation;
-		  if (!(view = mak4_wbox_load(weak)))
+		  if (!(view = mkd_wbox_load(weak)))
 			  return;
 		  applet = preview_data(view)->task_applet;
 		  if (applet)
@@ -1420,7 +1420,7 @@ preview_start(id self, SEL cmd)
 		return;
 	p->started = 1;
 	if (p->model)
-		mak4_assign(&p->subscription,
+		mkd_assign(&p->subscription,
 		            MSG1(id, p->model, "subscribe:",
 		                 void (^)(id, unsigned long), items_changed));
 	if (p->draws_chrome) {
@@ -1439,7 +1439,7 @@ preview_stop(id self, SEL cmd)
 	if (p->subscription) {
 		if (p->model)
 			MV1(p->model, "unsubscribe:", id, p->subscription);
-		mak4_assign(&p->subscription, 0);
+		mkd_assign(&p->subscription, 0);
 	}
 	clock_hub_remove(self);
 }
@@ -1460,20 +1460,20 @@ preview_dealloc(id self, SEL cmd)
 	size_t i;
 
 	preview_stop(self, sel_registerName("stop"));
-	mak4_rel((id)p->weak_self);
+	mkd_rel((id)p->weak_self);
 	p->weak_self = NULL;
 	preview_teardown_clock(self);
 	preview_release_background(p);
 	for (i = 0; i < sizeof(objects) / sizeof(*objects); i++)
-		mak4_assign(objects[i], 0);
-	mak4_assign_block(&p->tray_changed, 0);
+		mkd_assign(objects[i], 0);
+	mkd_assign_block(&p->tray_changed, 0);
 	MSUPER(void, self, CLS("NSView"), cmd);
 }
 
 static Class
 preview_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "initWithRoot:model:", (IMP)preview_init_with_root,
 		  "@@:@@" },
 		{ "taskApplet", (IMP)preview_task_applet, "@@:" },
@@ -1499,7 +1499,7 @@ preview_class(void)
 		{ "setSurfaceConfiguration:",
 		  (IMP)preview_set_surface_configuration, "v@:@" },
 		{ "setTrayChanged:", (IMP)preview_set_tray_changed, "v@:@?" },
-		{ "tasksFrame", (IMP)preview_tasks_frame, MAK4_ENC_RECT "@:" },
+		{ "tasksFrame", (IMP)preview_tasks_frame, MKD_ENC_RECT "@:" },
 		{ "setFrameSize:", (IMP)preview_set_frame_size, NULL },
 		{ "intrinsicContentSize", (IMP)preview_intrinsic_content_size,
 		  NULL },
@@ -1515,15 +1515,15 @@ preview_class(void)
 	};
 
 	if (!preview_type)
-		preview_type = mak4_define_class(
-			"NSView", "MAK4PanelPreview",
+		preview_type = mkd_define_class(
+			"NSView", "MKDPanelPreview",
 			sizeof(struct panel_preview), methods,
 			sizeof(methods) / sizeof(*methods), &preview_offset);
 	return preview_type;
 }
 
 Class
-mak4_panel_preview_class(void)
+mkd_panel_preview_class(void)
 {
 	return preview_class();
 }
@@ -1533,7 +1533,7 @@ register_preview_classes(void)
 {
 	if (!objc_getClass("NSView"))
 		return;
-	mak4_panel_clock_view_class();
+	mkd_panel_clock_view_class();
 	preview_class();
 }
 
@@ -1582,7 +1582,7 @@ runUntilStopped(double dur)
 	if (expiry)
 		MV(expiry, "invalidate");
 	for (i = 0; i < STOP_SIGNALS; i++) {
-		mak4_cancel_source(&sources[i]);
+		mkd_cancel_source(&sources[i]);
 		signal(stop_signals[i], old[i]);
 	}
 }
@@ -1611,19 +1611,19 @@ runPanelPreview(id root, int h, double dur)
 	int i, bottom, rc = 1;
 
 	if (h < 20 || h > 256)
-		mak4_raise(NSInvalidArgumentException,
+		mkd_raise(NSInvalidArgumentException,
 		           "Preview height must be 20..256 points");
 	MC("NSApplication", "sharedApplication");
 	MSG1(BOOL, NSApp, "setActivationPolicy:", long, 2);
 	if (!(screen = MC("NSScreen", "mainScreen")))
-		mak4_raise(NSInvalidArgumentException, "No display available");
+		mkd_raise(NSInvalidArgumentException, "No display available");
 	visible = MRECT(screen, "visibleFrame");
-	config = mak4_surface_configuration(root, 0);
-	if (!mak4_kind(config, "NSDictionary"))
+	config = mkd_surface_configuration(root, 0);
+	if (!mkd_kind(config, "NSDictionary"))
 		config = 0;
-	bottom = config && mak4_surface_config(config).location ==
-	                           MAK4_PANEL_LOCATION_BOTTOM;
-	model = MID((id)mak4_dock_items_class(), "new");
+	bottom = config && mkd_surface_config(config).location ==
+	                           MKD_PANEL_LOCATION_BOTTOM;
+	model = MID((id)mkd_dock_items_class(), "new");
 	view = MSG2(id, MID((id)preview_class(), "alloc"),
 	            "initWithRoot:model:", id, root, id, model);
 	if (config)
@@ -1647,15 +1647,15 @@ runPanelPreview(id root, int h, double dur)
 		      stderr);
 		goto close_window;
 	}
-	display = mak4_screen_display(screen);
+	display = mkd_screen_display(screen);
 	screens_changed = ^(id note) {
-	  id screens = mak4_screens(), target = 0, candidate;
-	  unsigned long j, n = mak4_count(screens);
+	  id screens = mkd_screens(), target = 0, candidate;
+	  unsigned long j, n = mkd_count(screens);
 
 	  (void)note;
 	  for (j = 0; j < n && !target; j++) {
-		  candidate = mak4_at(screens, j);
-		  if (mak4_screen_display(candidate) == display)
+		  candidate = mkd_at(screens, j);
+		  if (mkd_screen_display(candidate) == display)
 			  target = candidate;
 	  }
 	  if (!target)
@@ -1667,8 +1667,8 @@ runPanelPreview(id root, int h, double dur)
 	      BOOL, YES);
 	  MV1(view, "setNeedsLayout:", BOOL, YES);
 	};
-	observer = mak4_addobs(
-		mak4_nc(), NSApplicationDidChangeScreenParametersNotification,
+	observer = mkd_addobs(
+		mkd_nc(), NSApplicationDidChangeScreenParametersNotification,
 		0, MC("NSOperationQueue", "mainQueue"), screens_changed);
 	MV(window, "orderFrontRegardless");
 	fputs("KDE task/clock preview is running below the native menu bar.\n"
@@ -1678,15 +1678,15 @@ runPanelPreview(id root, int h, double dur)
 	      "services remain active.\n",
 	      stderr);
 	runUntilStopped(dur);
-	MV1(mak4_nc(), "removeObserver:", id, observer);
+	MV1(mkd_nc(), "removeObserver:", id, observer);
 	MV1(window, "orderOut:", id, 0);
-	mak4_panel_cache_clear();
+	mkd_panel_cache_clear();
 	rc = 0;
 close_window:
 	MV(view, "stop");
 	MV(window, "close");
 	CFRelease(window);
 	CFRelease(view);
-	mak4_rel(model);
+	mkd_rel(model);
 	return rc;
 }

@@ -1,5 +1,5 @@
-void mak4_panel_serving(void);
-void mak4_panel_ready(void);
-void mak4_panel_ready_dock(int);
-void mak4_panel_ready_hold(void);
-void mak4_panel_ready_release(void);
+void mkd_panel_serving(void);
+void mkd_panel_ready(void);
+void mkd_panel_ready_dock(int);
+void mkd_panel_ready_hold(void);
+void mkd_panel_ready_release(void);

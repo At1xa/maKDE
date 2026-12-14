@@ -18,7 +18,7 @@
 #define CFR(p) ((p) ? (CFRelease(p), 0) : 0)
 
 void
-mak4_status_canvas_clear(struct Mak4StatusCanvas *c)
+mkd_status_canvas_clear(struct MkdStatusCanvas *c)
 {
 	if (c->context)
 		CGContextRelease(c->context);
@@ -28,7 +28,7 @@ mak4_status_canvas_clear(struct Mak4StatusCanvas *c)
 }
 
 void
-mak4_status_canvas_recycle(struct Mak4StatusCanvas *c, IOSurfaceRef s)
+mkd_status_canvas_recycle(struct MkdStatusCanvas *c, IOSurfaceRef s)
 {
 	if (s)
 		CFRetain(s);
@@ -37,11 +37,11 @@ mak4_status_canvas_recycle(struct Mak4StatusCanvas *c, IOSurfaceRef s)
 }
 
 CGContextRef
-mak4_status_canvas_begin(struct Mak4StatusCanvas *c, size_t w, size_t h)
+mkd_status_canvas_begin(struct MkdStatusCanvas *c, size_t w, size_t h)
 {
 	CGColorSpaceRef sp;
 	CGContextRef ctx;
-	size_t r = mak4_status_pixels_row(w, h);
+	size_t r = mkd_status_pixels_row(w, h);
 	int fresh = 0;
 	if (!r || c->drawing)
 		return NULL;
@@ -74,7 +74,7 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *c, size_t w, size_t h)
 }
 
 IOSurfaceRef
-mak4_status_canvas_finish(struct Mak4StatusCanvas *c, IOSurfaceRef cur)
+mkd_status_canvas_finish(struct MkdStatusCanvas *c, IOSurfaceRef cur)
 {
 	CGContextRef ctx = c->context;
 	IOSurfaceRef s;
@@ -105,7 +105,7 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *c, IOSurfaceRef cur)
 		CFRelease(s);
 		s = NULL;
 	}
-	if (!s && !(s = mak4_status_pixels_create(w, h)))
+	if (!s && !(s = mkd_status_pixels_create(w, h)))
 		return NULL;
 	if (!SOK(s, w, h, r) || IOSurfaceLock(s, 0, NULL)) {
 		CFRelease(s);
@@ -118,7 +118,7 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *c, IOSurfaceRef cur)
 }
 
 void
-mak4_status_render_appearance(id rt, double r, double g, double b)
+mkd_status_render_appearance(id rt, double r, double g, double b)
 {
 	id ap = MSG1(id, CLS("NSAppearance"), "appearanceNamed:", id,
 	             .2126 * r + .7152 * g + .0722 * b > .5 ?
@@ -129,17 +129,17 @@ mak4_status_render_appearance(id rt, double r, double g, double b)
 }
 
 int
-mak4_status_content_place(id v, CGSize nat, CGSize cell, int fills)
+mkd_status_content_place(id v, CGSize nat, CGSize cell, int fills)
 {
 	CGRect f = { CGPointZero, fills ? cell : nat };
-	return CGRectEqualToRect(mak4_frame(v), f) ? 0 :
-	                                             (mak4_setframe(v, f), 1);
+	return CGRectEqualToRect(mkd_frame(v), f) ? 0 :
+	                                             (mkd_setframe(v, f), 1);
 }
 
 CGPoint
-mak4_status_content_origin(id rt, id v, CGSize cell, CGFloat sc)
+mkd_status_content_origin(id rt, id v, CGSize cell, CGFloat sc)
 {
-	CGRect b = mak4_bounds(v);
+	CGRect b = mkd_bounds(v);
 	CGPoint o = tray_content_rect(cell, b.size, sc).origin;
 	CGPoint in = v != rt ? MSG2(CGRect, v, "convertRect:toView:", CGRect,
 	                            b, id, rt)
@@ -166,14 +166,14 @@ dims_ok(CGFloat w, CGFloat h, CGFloat sc, size_t *ow, size_t *oh)
 }
 
 static id
-bmprep(struct Mak4StatusCanvas *c, CGSize sz, CGFloat sc)
+bmprep(struct MkdStatusCanvas *c, CGSize sz, CGFloat sc)
 {
 	id r = c->bitmap;
 	size_t sw, sh;
 	long w, h;
 	unsigned char *b;
 	if (!dims_ok(sz.width, sz.height, sc, &sw, &sh) ||
-	    !mak4_status_pixels_row(sw, sh))
+	    !mkd_status_pixels_row(sw, sh))
 		return 0;
 	w = (long)sw;
 	h = (long)sh;
@@ -199,7 +199,7 @@ bmprep(struct Mak4StatusCanvas *c, CGSize sz, CGFloat sc)
 }
 
 struct draw_ctx {
-	struct Mak4StatusCanvas *c;
+	struct MkdStatusCanvas *c;
 	id rt, v;
 	CGFloat w, h, sc;
 	int hl;
@@ -222,18 +222,18 @@ draw_view(void *raw)
 		if (MB(d->rt, "wantsUpdateLayer"))
 			MV(d->rt, "updateLayer");
 	}
-	b = mak4_bounds(d->v);
+	b = mkd_bounds(d->v);
 	sz = b.size;
 	if (!isfinite(sz.width) || !isfinite(sz.height) ||
 	    !dims_ok(d->w, d->h, d->sc, &pw, &ph))
 		return;
 	ly = !d->rt || MB(d->v, "wantsUpdateLayer");
-	ca = ly && d->rt && mak4_count(MID(d->v, "subviews"));
+	ca = ly && d->rt && mkd_count(MID(d->v, "subviews"));
 	if (!ca && d->c->bitmap) {
 		CFRelease(d->c->bitmap);
 		d->c->bitmap = NULL;
 	}
-	if (!(cg = mak4_status_canvas_begin(d->c, pw, ph)))
+	if (!(cg = mkd_status_canvas_begin(d->c, pw, ph)))
 		return;
 	pl = tray_content_rect(CGSizeMake(d->w, d->h), sz, d->sc);
 	CGContextScaleCTM(cg, d->sc, d->sc);
@@ -267,16 +267,16 @@ draw_view(void *raw)
 	}
 	if (d->hl) {
 		CGContextFlush(cg);
-		mak4_status_pixels_highlight(CGBitmapContextGetData(cg),
+		mkd_status_pixels_highlight(CGBitmapContextGetData(cg),
 		                             CGBitmapContextGetBytesPerRow(cg),
 		                             CGBitmapContextGetWidth(cg),
 		                             CGBitmapContextGetHeight(cg));
 	}
-	d->res = mak4_status_canvas_finish(d->c, d->cur);
+	d->res = mkd_status_canvas_finish(d->c, d->cur);
 }
 
 IOSurfaceRef
-mak4_status_render_cached(struct Mak4StatusCanvas *c, id rt, id v, CGFloat w,
+mkd_status_render_cached(struct MkdStatusCanvas *c, id rt, id v, CGFloat w,
                           CGFloat h, CGFloat sc, int hl, IOSurfaceRef cur)
 {
 	struct draw_ctx d = { c, rt, v, w, h, sc, hl, cur, NULL };
@@ -284,8 +284,8 @@ mak4_status_render_cached(struct Mak4StatusCanvas *c, id rt, id v, CGFloat w,
 		return NULL;
 	if (cur)
 		CFRetain(cur);
-	if (mak4_try(draw_view, &d))
-		mak4_status_canvas_clear(c);
+	if (mkd_try(draw_view, &d))
+		mkd_status_canvas_clear(c);
 	CFR(cur);
 	return d.res;
 }

@@ -54,7 +54,7 @@ tilecount(id bar, int pid)
 	if (!getpsn || getpsn(pid, &psn))
 		return -1;
 	contents = bar ? MSG(id, bar, "tiles") : nil;
-	n = contents ? mak4_count(contents) : 0;
+	n = contents ? mkd_count(contents) : 0;
 	for (i = 0; i < n; i++) {
 		id tile = ((id (*)(id, SEL, unsigned long))objc_msgSend)(
 			contents, sel_registerName("objectAtIndex:"), i);
@@ -140,7 +140,7 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *info)
 	copy = bar ? MSG(id, bar, "windowCopy") : nil;
 	floor = read_floor(bar);
 	tiles = bar ? MSG(id, bar, "tiles") : nil;
-	tcount = tiles ? mak4_count(tiles) : 0;
+	tcount = tiles ? mkd_count(tiles) : 0;
 	if (window)
 		current = ((uint32_t (*)(id, SEL))objc_msgSend)(
 			window, sel_registerName("wid"));
@@ -199,7 +199,7 @@ listen(void *unused)
 	length = strlen(base);
 	if (length <= 6 || strcmp(base + length - 6, ".dylib"))
 		return;
-	snprintf(name, sizeof(name), "org.mak4.%.*s", (int)length - 6, base);
+	snprintf(name, sizeof(name), "org.makde.%.*s", (int)length - 6, base);
 	portname =
 		CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
 	port = CFMessagePortCreateLocal(NULL, portname, receive, NULL, NULL);

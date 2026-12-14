@@ -5,16 +5,16 @@ Watch and coalesce status registration notices.
 ```
 #include "status-notice.h"
 
-struct mak4_status_notice *
-mak4_status_notice_start(void (^changed)(void));
+struct mkd_status_notice *
+mkd_status_notice_start(void (^changed)(void));
 
 void
-mak4_status_notice_stop(struct mak4_status_notice *notice);
+mkd_status_notice_stop(struct mkd_status_notice *notice);
 ```
 
 ## Description
 
-`mak4_status_notice_start()` admits the SkyLight image and registers for
+`mkd_status_notice_start()` admits the SkyLight image and registers for
 connection notification `0x335`, saving the *changed* block.
 Start and stop a notice on the main queue.
 The notification has no payload and reports changes to the native status list.
@@ -30,7 +30,7 @@ Each registration has a unique callback token, resolved under a lock before
 accessing its notice.
 A late callback for a stopped registration cannot reach a replacement notice.
 
-`mak4_status_notice_stop()` retires the token, unregisters the native callback,
+`mkd_status_notice_stop()` retires the token, unregisters the native callback,
 cancels pending delivery and releases the block.
 Queued work retains its notice until the queued work finishes.
 The block can stop its own notice.
@@ -40,9 +40,9 @@ A new notice has its own pending delivery state.
 
 ## Return Values
 
-`mak4_status_notice_start()` returns the notice, or NULL if admission,
+`mkd_status_notice_start()` returns the notice, or NULL if admission,
 registration or allocation fails, or the block is NULL.
-`mak4_status_notice_stop()` accepts NULL.
+`mkd_status_notice_stop()` accepts NULL.
 
 ## Tests
 

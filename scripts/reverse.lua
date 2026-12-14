@@ -4,7 +4,7 @@ local R = dofile(dir .. '/research.lua')
 local proc = dofile(dir .. '/proc.lua')
 local tools = dofile(dir .. '/research-tools.lua')
 local localdir = R.localdir
-local scripts = os.getenv('MAK4_GHIDRA_SCRIPTS') or ((os.getenv('HOME') or '') .. '/ghidra_scripts')
+local scripts = os.getenv('MKD_GHIDRA_SCRIPTS') or ((os.getenv('HOME') or '') .. '/ghidra_scripts')
 local repo_scripts = R.root .. '/scripts'
 local dsc_path = '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e'
 local index_order = {'WindowServer', 'WindowManager', 'Dock', 'ControlCenter', 'SkyLight', 'QuartzCore', 'HIToolbox', 'AppKit'}
@@ -44,7 +44,7 @@ local function script_path()
 end
 local function require_script(name)
 	assert(R.exists(repo_scripts .. '/' .. name) or R.exists(scripts .. '/' .. name),
-		'Missing Ghidra script ' .. name .. ' in ' .. repo_scripts .. ' or ' .. scripts .. ' (override with MAK4_GHIDRA_SCRIPTS)')
+		'Missing Ghidra script ' .. name .. ' in ' .. repo_scripts .. ' or ' .. scripts .. ' (override with MKD_GHIDRA_SCRIPTS)')
 end
 local function ipsw_run(args, opts)
 	toolchain()
@@ -228,7 +228,7 @@ local function labelRunning(target, needles, pid)
 	local flags = {'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra'}
 	if not R.exists(library) then R.run(R.args(flags, '-dynamiclib', sources[1], '-lobjc', '-o', library)) end
 	if not R.exists(controller) then
-		R.run(R.args({'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra', '-DMAK4_INJECT_LIBRARY', '-c', sources[3], '-o', directory .. '/inject-main.o'}))
+		R.run(R.args({'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra', '-DMKD_INJECT_LIBRARY', '-c', sources[3], '-o', directory .. '/inject-main.o'}))
 		R.run(R.args({'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra', '-c', sources[7], '-o', directory .. '/inject-reclaim.o'}))
 		R.run(R.args(flags, {sources[2], directory .. '/inject-main.o', directory .. '/inject-reclaim.o', sources[4]}, '-o', controller))
 		R.run({'codesign', '--force', '--sign', '-', '--entitlements', sources[6], controller})
@@ -301,7 +301,7 @@ local function mcp(argv)
 		end
 		i = i + 1
 	end
-	name = name or ('mak4_' .. os_build())
+	name = name or ('mkd_' .. os_build())
 	R.mkdir(project)
 	local props = localdir .. '/reva.properties'
 	R.write(props, table.concat({
@@ -339,7 +339,7 @@ local function index(targets, seconds, overwrite)
 	require_script('DisableSlowAnalyzers.java')
 	require_script('ApplySwiftABI.java')
 	R.mkdir(project)
-	local proj_name = 'mak4_' .. os_build()
+	local proj_name = 'mkd_' .. os_build()
 	for _, target in ipairs(list) do
 		if not overwrite and project_has_target(proj_name, target) then
 			print('Skipping ' .. target .. ' (already imported in ' .. proj_name .. '; pass --overwrite to re-index)')

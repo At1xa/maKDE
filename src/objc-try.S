@@ -7,17 +7,17 @@
  */
 	.linker_option "-lobjc"
 	.section	__TEXT,__text,regular,pure_instructions
-	.private_extern	_mak4_try
-	.globl	_mak4_try
+	.private_extern	_mkd_try
+	.globl	_mkd_try
 	.p2align	2
-_mak4_try:
+_mkd_try:
 	mov	x2, #0
-	b	_mak4_try_catch
+	b	_mkd_try_catch
 
-	.private_extern	_mak4_try_catch
-	.globl	_mak4_try_catch
+	.private_extern	_mkd_try_catch
+	.globl	_mkd_try_catch
 	.p2align	2
-_mak4_try_catch:
+_mkd_try_catch:
 Lfunc_begin1:
 	.cfi_startproc
 	.cfi_personality 155, ___objc_personality_v0

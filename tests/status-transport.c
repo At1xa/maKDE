@@ -15,8 +15,8 @@
 
 extern char **environ;
 
-static struct mak4_status_owner *owner;
-static struct mak4_status_host *host;
+static struct mkd_status_owner *owner;
+static struct mkd_status_host *host;
 static IOSurfaceRef surface, current[2];
 static pid_t child;
 static int inputfd, outputfd, rejected, restarting;
@@ -28,7 +28,7 @@ static char ownername[128], service[128];
 static dispatch_source_t pixelsource;
 static dispatch_block_t pixelhandler;
 static const char *program;
-static struct mak4_status_retry pixelretry;
+static struct mkd_status_retry pixelretry;
 
 #define transfer test_fd_transfer
 
@@ -77,23 +77,23 @@ static void command(const char *verb, const char *argument) {
 	unsigned i, refused = 0;
 	kern_return_t result;
 
-	require(mak4_status_owner_receiving(owner), "capability scope");
+	require(mkd_status_owner_receiving(owner), "capability scope");
 	if (!strcmp(verb, "block")) { usleep(100000); return; }
 	if (!strcmp(verb, "remote-status-layout")) {
 		char count[48];
 		if (!strcmp(argument, "queue-layout")) { ++layoutreceived; return; }
 		require(!strcmp(argument, "geometry-retry"), "layout retry");
 		snprintf(count, sizeof(count), "geometry/%u", layoutreceived);
-		require(mak4_status_owner_message(owner, "tray", count) == KERN_SUCCESS, "layout recovery acknowledgement");
+		require(mkd_status_owner_message(owner, "tray", count) == KERN_SUCCESS, "layout recovery acknowledgement");
 		return;
 	}
 	if (!strcmp(verb, "remote-pixels-retry-all")) {
-		require(mak4_status_owner_message(owner, "tray", "frame-retry") == KERN_SUCCESS, "frame retry acknowledgement");
+		require(mkd_status_owner_message(owner, "tray", "frame-retry") == KERN_SUCCESS, "frame retry acknowledgement");
 		return;
 	}
 	if (!strcmp(verb, "pressure")) {
 		for (i = 0; i < 32; i++) {
-			result = mak4_status_owner_message(owner, "tray", "pressure");
+			result = mkd_status_owner_message(owner, "tray", "pressure");
 			if (result == MACH_SEND_TIMED_OUT) ++refused;
 			else require(result == KERN_SUCCESS, "send");
 		}
@@ -101,12 +101,12 @@ static void command(const char *verb, const char *argument) {
 		return;
 	}
 	if (!strcmp(verb, "remote-transport-retry")) {
-		result = mak4_status_owner_message(owner, "tray", "recovered");
+		result = mkd_status_owner_message(owner, "tray", "recovered");
 		require(result == KERN_SUCCESS || result == MACH_SEND_TIMED_OUT, "retry owner publication after queue pressure");
 		return;
 	}
 	if (!strcmp(verb, "rebind")) {
-		require(!mak4_status_owner_bind(offeredhost, "invalid.0", ^(const char *a, const char *b) { command(a, b); }),
+		require(!mkd_status_owner_bind(offeredhost, "invalid.0", ^(const char *a, const char *b) { command(a, b); }),
 		    "failed handshake does not replace the live session");
 		bindowner();
 		return;
@@ -115,7 +115,7 @@ static void command(const char *verb, const char *argument) {
 		_exit(0);
 	}
 	if (!strcmp(verb, "finish")) {
-		mak4_status_owner_stop(owner);
+		mkd_status_owner_stop(owner);
 		owner = NULL;
 		dispatch_async(dispatch_get_main_queue(), ^{
 		  exit(0);
@@ -131,36 +131,36 @@ static void command(const char *verb, const char *argument) {
 	index = !strcmp(verb, "remote-layout") ? 0 : 1;
 	require((index ? !strcmp(verb, "remote-input") : 1) && !strcmp(argument, index ? "77 1 3 4 5 0" : "[]"),
 	    "layout/input command and payload preserved");
-	require(mak4_status_owner_publish(owner, 11 + index, surface, &current[index], &published) == KERN_SUCCESS && published,
+	require(mkd_status_owner_publish(owner, 11 + index, surface, &current[index], &published) == KERN_SUCCESS && published,
 	    "capability publication after control");
-	require(mak4_status_owner_publish(owner, 11 + index, surface, &current[index], &published) == KERN_SUCCESS && !published,
+	require(mkd_status_owner_publish(owner, 11 + index, surface, &current[index], &published) == KERN_SUCCESS && !published,
 	    "unchanged session frame suppressed");
 }
 
 static void bindowner(void) {
-	struct mak4_status_owner *next;
+	struct mkd_status_owner *next;
 	mach_port_t offered;
 	int result, i, published;
 
 	transfer(inputfd, &offered, sizeof(offered), 0);
 	if (ownerbindings == 2) {
-		require(!mak4_status_owner_live(owner) &&
-		    mak4_status_owner_publish(owner, 11, surface, &current[0], &published) == MACH_SEND_INVALID_DEST &&
+		require(!mkd_status_owner_live(owner) &&
+		    mkd_status_owner_publish(owner, 11, surface, &current[0], &published) == MACH_SEND_INVALID_DEST &&
 		    !published && current[0] == surface, "unchanged pixels cannot suppress a dead-host failure");
-		require(mak4_status_owner_message(owner, "status", "width") == MACH_SEND_INVALID_DEST, "dead host refuses metadata");
+		require(mkd_status_owner_message(owner, "status", "width") == MACH_SEND_INVALID_DEST, "dead host refuses metadata");
 	}
-	next = mak4_status_owner_bind(offered, ownername, ^(const char *verb, const char *argument) { command(verb, argument); });
+	next = mkd_status_owner_bind(offered, ownername, ^(const char *verb, const char *argument) { command(verb, argument); });
 	result = next != NULL;
 	if (next) {
 		++ownerbindings;
-		mak4_status_owner_stop(owner); owner = next; offeredhost = offered;
+		mkd_status_owner_stop(owner); owner = next; offeredhost = offered;
 		for (i = 0; i < 2; i++) { if (current[i]) CFRelease(current[i]); current[i] = NULL; }
-		require(mak4_status_owner_message(owner, "status", "width") ==
+		require(mkd_status_owner_message(owner, "status", "width") ==
 		                        KERN_SUCCESS &&
-		                mak4_status_owner_message(owner, "tray",
+		                mkd_status_owner_message(owner, "tray",
 		                                          "metadata") ==
 		                        KERN_SUCCESS &&
-		                mak4_status_owner_message(owner, "popup",
+		                mkd_status_owner_message(owner, "popup",
 		                                          "open") ==
 		                        KERN_SUCCESS,
 		        "direct owner width/metadata/popup");
@@ -180,8 +180,8 @@ static int runowner(int argc, char **argv) {
 	inputfd = atoi(argv[2]); outputfd = atoi(argv[3]);
 	for (i = 0; i < 512; i++)
 		require(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reserved) == KERN_SUCCESS, "occupied low port names");
-	snprintf(ownername, sizeof(ownername), "org.mak4.fixture.%d", getpid());
-	surface = mak4_status_pixels_create(4, 4);
+	snprintf(ownername, sizeof(ownername), "org.makde.fixture.%d", getpid());
+	surface = mkd_status_pixels_create(4, 4);
 	require(surface != NULL && IOSurfaceLock(surface, 0, NULL) == kIOReturnSuccess, "owner surface");
 	memset(IOSurfaceGetBaseAddress(surface), 0xff, IOSurfaceGetBytesPerRow(surface) * IOSurfaceGetHeight(surface));
 	require(IOSurfaceUnlock(surface, 0, NULL) == kIOReturnSuccess, "owner surface unlock");
@@ -193,8 +193,8 @@ static int runowner(int argc, char **argv) {
 	result = sandbox_init(profile, 0, &error);
 	if (error) { fprintf(stderr, "sandbox profile: %s\n", error); sandbox_free_error(error); }
 #pragma clang diagnostic pop
-	require(!result && !mak4_status_pixels_available(argv[4]) &&
-	    mak4_status_pixels_listen(argv[4], &reserved) == BOOTSTRAP_NOT_PRIVILEGED && !reserved,
+	require(!result && !mkd_status_pixels_available(argv[4]) &&
+	    mkd_status_pixels_listen(argv[4], &reserved) == BOOTSTRAP_NOT_PRIVILEGED && !reserved,
 	    "sandbox profile applied and lookup/registration denied");
 	transfer(outputfd, &ready, sizeof(ready), 1);
 	bindowner();
@@ -214,7 +214,7 @@ static void poll_main(uint64_t delay_ms, int (^ready)(void), void (^done)(void))
 static void offer(void) {
 	++offers;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-		kern_return_t result = mak4_status_offer(child, service, ^int(mach_port_t port, task_t task, int *owned) {
+		kern_return_t result = mkd_status_offer(child, service, ^int(mach_port_t port, task_t task, int *owned) {
 			int accepted;
 			(void)owned; (void)task;
 			transfer(outputfd, &port, sizeof(port), 1);
@@ -229,7 +229,7 @@ static void offer(void) {
 
 static void rebindwhenready(void) {
 	poll_main(10, ^int { return hostrecoveries && framerecoveries; }, ^{
-		require(mak4_status_host_command(host, ownername, "rebind", "") == 1, "rebind after control recovery");
+		require(mkd_status_host_command(host, ownername, "rebind", "") == 1, "rebind after control recovery");
 		offer();
 	});
 }
@@ -237,12 +237,12 @@ static void rebindwhenready(void) {
 static void pressurehost(void) {
 	poll_main(10, ^int { return recoveries != 0; }, ^{
 		unsigned i, failed = 0;
-		require(mak4_status_host_command(host, ownername, "block", "") == 1, "block receiver");
+		require(mkd_status_host_command(host, ownername, "block", "") == 1, "block receiver");
 		for (i = 0; i < 32; i++) {
-			if (mak4_status_host_command_pid(host, child, "remote-status-layout", "queue-layout") == 1) ++layoutsent;
+			if (mkd_status_host_command_pid(host, child, "remote-status-layout", "queue-layout") == 1) ++layoutsent;
 			else ++failed;
 		}
-		require(failed > 0 && !mak4_status_host_retry(host, child, returnedcontrol, 11),
+		require(failed > 0 && !mkd_status_host_retry(host, child, returnedcontrol, 11),
 		    "full host-to-owner queue and defer frame rejection");
 		rebindwhenready();
 	});
@@ -260,25 +260,25 @@ ownerfinished(void)
 		  require(metadata == 6 && popupmsgs == 3,
 		          "owner metadata and popup stream");
 		  if (ownerstarts == 2) {
-			  require(!mak4_status_host_accepts(host, child,
+			  require(!mkd_status_host_accepts(host, child,
 			                                    returnedcontrol),
 			          "exited owner rejected by accepts");
-			  require(!mak4_status_host_has_pid(host, child) &&
-			                  !mak4_status_host_has(host,
+			  require(!mkd_status_host_has_pid(host, child) &&
+			                  !mkd_status_host_has(host,
 			                                        ownername),
 			          "exited owner rejected by liveness");
-			  require(!mak4_status_host_retry(host, child,
+			  require(!mkd_status_host_retry(host, child,
 			                                  returnedcontrol, 11),
 			          "exited owner rejected by retry");
-			  require(mak4_status_host_command(host, ownername,
+			  require(mkd_status_host_command(host, ownername,
 			                                   "remote-input",
 			                                   "") == 0,
 			          "exited owner rejected by command");
 		  }
 		  mach_port_deallocate(mach_task_self(), returnedcontrol);
 		  returnedcontrol = MACH_PORT_NULL;
-		  mak4_status_host_forget(host, child);
-		  require(mak4_status_host_command(host, ownername,
+		  mkd_status_host_forget(host, child);
+		  require(mkd_status_host_command(host, ownername,
 		                                   "remote-input", "") == -1,
 		          "endpoint absent");
 		  close(inputfd);
@@ -288,7 +288,7 @@ ownerfinished(void)
 			  offer();
 			  return;
 		  }
-		  mak4_status_host_stop(host);
+		  mkd_status_host_stop(host);
 		  dispatch_source_cancel(pixelsource);
 		  Block_release(pixelhandler);
 		  dispatch_after(
@@ -307,7 +307,7 @@ ownerfinished(void)
 static void
 finish(void)
 {
-	require(mak4_status_host_command(
+	require(mkd_status_host_command(
 			host, ownername,
 			ownerstarts == 2 ? "abrupt" : "finish", "") == 1,
 	        "finish fixture owner");
@@ -317,21 +317,21 @@ finish(void)
 	});
 }
 
-static struct mak4_status_host *starthost(mach_port_t pixel_port) {
+static struct mkd_status_host *starthost(mach_port_t pixel_port) {
 	unsigned epoch = ++hostepoch;
 
-	return mak4_status_host_start(service, pixel_port, ^(pid_t pid, const char *name) {
+	return mkd_status_host_start(service, pixel_port, ^(pid_t pid, const char *name) {
 		require(epoch == hostepoch && pid == child, "authenticated owner PID");
 		snprintf(ownername, sizeof(ownername), "%s", name);
 		++bindings;
-		require(mak4_status_host_command_pid(host, pid, "remote-layout", "[]") == 1 &&
-		    mak4_status_host_command(host, name, "remote-input", "77 1 3 4 5 0") == 1,
+		require(mkd_status_host_command_pid(host, pid, "remote-layout", "[]") == 1 &&
+		    mkd_status_host_command(host, name, "remote-input", "77 1 3 4 5 0") == 1,
 		    "direct layout and input delivery");
 	}, ^(pid_t pid, const char *verb, const char *argument) {
 		require(epoch == hostepoch && pid == child, "authenticated metadata owner");
 		if (!strcmp(verb, "retry")) {
 			require(!strcmp(argument, ownername), "endpoint");
-			mak4_status_host_command_pid(host, pid, "remote-status-layout", "geometry-retry");
+			mkd_status_host_command_pid(host, pid, "remote-status-layout", "geometry-retry");
 			return;
 		}
 		if (!strcmp(verb, "tray") && !strncmp(argument, "geometry/", 9)) {
@@ -362,7 +362,7 @@ static void startpixels(void) {
 	pixels = port; pixelsource = source;
 	dispatch_source_set_event_handler(source, pixelhandler);
 	dispatch_source_set_cancel_handler(source, ^{
-		require(mak4_status_pixels_close(port) == KERN_SUCCESS, "retire pixel receive and send rights");
+		require(mkd_status_pixels_close(port) == KERN_SUCCESS, "retire pixel receive and send rights");
 		dispatch_release(source);
 		if (restarting) { restarting = 0; restartwhenready(); }
 	});
@@ -393,19 +393,19 @@ static void offerlifetime(void) {
 
 	require(bootstrap_look_up(bootstrap_port, service, &capability) == KERN_SUCCESS &&
 	    mach_port_get_refs(mach_task_self(), capability, MACH_PORT_RIGHT_SEND, &before) == KERN_SUCCESS, "inspect offer lifetime");
-	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
+	require(mkd_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
 		(void)owned; (void)task; delayed = port; return -1;
 	}) == KERN_FAILURE, "unconfirmed offer fails");
 	require(delayed == capability &&
 	    mach_port_get_refs(mach_task_self(), delayed, MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
 	    after == before + 1, "delayed target retains its offered name");
 	mach_port_deallocate(mach_task_self(), delayed);
-	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
+	require(mkd_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
 		(void)port; (void)owned; (void)task; return 0;
 	}) == KERN_FAILURE, "completed rejection fails");
 	require(mach_port_get_refs(mach_task_self(), capability, MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
 	    after == before, "completed rejection releases its offered reference");
-	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
+	require(mkd_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
 		pid_t target = 0;
 		require(pid_for_task(task, &target) == KERN_SUCCESS && target == getpid(), "callback borrows the original task");
 		*owned = 1; delayed = port; return 1;
@@ -413,14 +413,14 @@ static void offerlifetime(void) {
 	require(mach_port_get_refs(mach_task_self(), capability, MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
 	    after == before + 1, "completion owner retains exactly one offered reference");
 	mach_port_deallocate(mach_task_self(), delayed);
-	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
+	require(mkd_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
 		(void)task; *owned = 1; mach_port_deallocate(mach_task_self(), port); return 0;
 	}) == KERN_FAILURE, "completed owner can reject the offer");
 	require(mach_port_get_refs(mach_task_self(), capability, MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
 	    after == before, "controller does not release a completion-owned reference twice");
 	mach_port_deallocate(mach_task_self(), capability);
 	require(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_DEAD_NAME, &dead) == KERN_SUCCESS &&
-	    !mak4_status_owner_bind(dead, "invalid.dead", ^(const char *v, const char *a) { (void)v; (void)a; }),
+	    !mkd_status_owner_bind(dead, "invalid.dead", ^(const char *v, const char *a) { (void)v; (void)a; }),
 	    "dead capability is rejected before retaining it");
 	mach_port_deallocate(mach_task_self(), dead);
 }
@@ -429,10 +429,10 @@ int main(int argc, char **argv) {
 	unsigned i;
 
 	if (argc > 1 && !strcmp(argv[1], "--owner")) return runowner(argc, argv);
-	for (i = 0; i < 1000; i++) mak4_status_retry_schedule(&pixelretry, retrycancelled);
-	mak4_status_retry_cancel(&pixelretry);
-	for (i = 0; i < 1000; i++) mak4_status_retry_schedule(&pixelretry, retrychanged);
-	snprintf(service, sizeof(service), "org.mak4.transport.%d", getpid());
+	for (i = 0; i < 1000; i++) mkd_status_retry_schedule(&pixelretry, retrycancelled);
+	mkd_status_retry_cancel(&pixelretry);
+	for (i = 0; i < 1000; i++) mkd_status_retry_schedule(&pixelretry, retrychanged);
+	snprintf(service, sizeof(service), "org.makde.transport.%d", getpid());
 	program = argv[0];
 	startowner();
 	pixelhandler = Block_copy(^{
@@ -440,33 +440,33 @@ int main(int argc, char **argv) {
 		uint64_t identity;
 		IOSurfaceRef frame;
 		mach_port_t control;
-		kern_return_t result = mak4_status_receive_pixels(pixels, 0, &pid, &identity, &frame, &control);
+		kern_return_t result = mkd_status_receive_pixels(pixels, 0, &pid, &identity, &frame, &control);
 
 		if (result == MACH_RCV_TIMED_OUT) return;
 		require(result == KERN_SUCCESS && pid == child && (identity == 11 || identity == 12) &&
-		    mak4_status_host_accepts(host, pid, control), "controlled pixels");
+		    mkd_status_host_accepts(host, pid, control), "controlled pixels");
 		if (returnedcontrol) mach_port_deallocate(mach_task_self(), returnedcontrol);
 		returnedcontrol = control;
 		require(mach_port_mod_refs(mach_task_self(), control, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS, "hold control");
 		if (!rejected && identity == 11) {
 			rejected = 1;
-			require(mak4_status_host_retry(host, pid, control, identity), "retry before metadata");
+			require(mkd_status_host_retry(host, pid, control, identity), "retry before metadata");
 			mach_port_deallocate(mach_task_self(), control); CFRelease(frame);
 			return;
 		}
 		mach_port_deallocate(mach_task_self(), control); CFRelease(frame);
 		if (++frames == 2) {
-			require(mak4_status_host_command(host, ownername, "pressure", "") == 1, "request queue pressure");
+			require(mkd_status_host_command(host, ownername, "pressure", "") == 1, "request queue pressure");
 			usleep(100000);
 			pressurehost();
 		} else if (frames == 4) {
 			unsigned j, failed = 0;
-			require(mak4_status_host_command(host, ownername, "rebind", "") == 1, "request runtime replacement");
+			require(mkd_status_host_command(host, ownername, "rebind", "") == 1, "request runtime replacement");
 			for (j = 0; j < 32; j++)
-				if (!mak4_status_host_command_pid(host, child, "remote-status-layout", "queue-layout")) ++failed;
+				if (!mkd_status_host_command_pid(host, child, "remote-status-layout", "queue-layout")) ++failed;
 			require(failed > 0 && bootstrap_look_up(bootstrap_port, service, &retiredhost) == KERN_SUCCESS,
 			    "pending retired retry and hold old host");
-			mak4_status_host_stop(host); host = NULL; restarting = 1;
+			mkd_status_host_stop(host); host = NULL; restarting = 1;
 			dispatch_source_cancel(pixelsource);
 		} else if (frames == 6) {
 			require(bindings == 3, "runtime and host replacement");

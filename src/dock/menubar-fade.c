@@ -46,7 +46,7 @@ static set_alpha_fn set_system_alpha;
 static main_conn_fn main_conn;
 static tx_create_fn tx_create;
 static tx_commit_fn tx_commit;
-static mak4_menubar_fade_observer ov_obs;
+static mkd_menubar_fade_observer ov_obs;
 static struct went wins[256], faded[256];
 static size_t wcnt, fcnt;
 static int notify_token = -1, status_enabled, ov_act, st_faded,
@@ -63,7 +63,7 @@ other_owner_alive(void)
 	int pid = 0, a = 0;
 	if (!img || !(sl = strrchr(img, '/')) || strcmp(sl + 1, "Dock"))
 		return 0;
-	if (!mak4_fade_channel_path(p, sizeof(p), "panel-fade.status") ||
+	if (!mkd_fade_channel_path(p, sizeof(p), "panel-fade.status") ||
 	    !(f = fopen(p, "r")))
 		return 0;
 	if (!fgets(buf, (int)sizeof(buf), f))
@@ -76,11 +76,11 @@ other_owner_alive(void)
 static void
 write_st(void)
 {
-	struct mak4_menubar_fade_stats s;
+	struct mkd_menubar_fade_stats s;
 	char ln[256];
 	if (!status_enabled)
 		return;
-	mak4_menubar_fade_stats(&s);
+	mkd_menubar_fade_stats(&s);
 	if (!s.fades && !s.clears && other_owner_alive())
 		return;
 	snprintf(ln, 256,
@@ -88,7 +88,7 @@ write_st(void)
 	         "alpha=%.4f minAlpha=%.4f windows=%zu error=%s\n",
 	         (int)getpid(), s.active, s.fades, s.clears, s.applied,
 	         s.last_alpha, s.min_alpha, s.windows, ierr);
-	mak4_fade_channel_write_status(ln);
+	mkd_fade_channel_write_status(ln);
 }
 static int
 wins_has(const struct went *w, size_t cnt, uint32_t id, uint64_t sp)
@@ -181,7 +181,7 @@ read_wfile(void)
 {
 	char buf[8192];
 	size_t len = 0;
-	if (mak4_fade_channel_read(buf, sizeof(buf), &len)) {
+	if (mkd_fade_channel_read(buf, sizeof(buf), &len)) {
 		register_windows_bytes(buf, len);
 		write_st();
 	}
@@ -190,11 +190,11 @@ static int
 listen_notify(void)
 {
 	char nm[128];
-	mak4_fade_channel_name(nm, 128);
+	mkd_fade_channel_name(nm, 128);
 	if (notify_register_dispatch(
 		    nm, &notify_token, dispatch_get_main_queue(), ^(int tok) {
-		      (void)tok, dispatch_group_enter(mak4_calls()),
-			      read_wfile(), dispatch_group_leave(mak4_calls());
+		      (void)tok, dispatch_group_enter(mkd_calls()),
+			      read_wfile(), dispatch_group_leave(mkd_calls());
 		    })) {
 		notify_token = -1;
 		snprintf(ierr, 128, "Cannot watch panel fade notifications");
@@ -208,7 +208,7 @@ pub_ov(int act)
 	char nm[128];
 	uint64_t v = ((uint64_t)(uint32_t)getpid() << 32) | !!act;
 	if (overview_token >= 0 && !notify_set_state(overview_token, v)) {
-		snprintf(nm, 128, MAK4_FADE_OVERVIEW_NAME, getuid());
+		snprintf(nm, 128, MKD_FADE_OVERVIEW_NAME, getuid());
 		notify_post(nm);
 	}
 }
@@ -219,7 +219,7 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 	size_t i, n = 0;
 	int want = !clr && al < 0.99f, chg, pub_st;
 	float out_al = want ? al : 1.0f;
-	mak4_menubar_fade_observer obs;
+	mkd_menubar_fade_observer obs;
 	pthread_mutex_lock(&slk), clr ? clears++ : fades++;
 	chg = want != ov_act;
 	ov_act = want;
@@ -261,26 +261,26 @@ apply_fade(void *tx, uint64_t sp, float al, int clr)
 			obs(want);
 	}
 	if (status_enabled && pub_st)
-		dispatch_group_enter(mak4_calls()),
+		dispatch_group_enter(mkd_calls()),
 			dispatch_async(dispatch_get_main_queue(), ^{
-			  write_st(), dispatch_group_leave(mak4_calls());
+			  write_st(), dispatch_group_leave(mkd_calls());
 			});
 }
 static void
 wrapped_set(void *tx, uint64_t sp, float al)
 {
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	original_set(tx, sp, al);
 	apply_fade(tx, sp, al < 0 ? 1 : (al > 1 ? 1 : al), al < 0);
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 }
 static void
 wrapped_clear(void *tx)
 {
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	original_clear(tx);
 	apply_fade(tx, 0, 1, 1);
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 }
 static int
 rep_slot(struct slot *s, void *tgt, void *rep)
@@ -298,27 +298,27 @@ rep_slot(struct slot *s, void *tgt, void *rep)
 	return 1;
 }
 int
-mak4_menubar_fade_active(void)
+mkd_menubar_fade_active(void)
 {
 	return s_slot.addr && c_slot.addr;
 }
 const char *
-mak4_menubar_fade_error(void)
+mkd_menubar_fade_error(void)
 {
 	return ierr;
 }
 int
-mak4_menubar_fade_install(void)
+mkd_menubar_fade_install(void)
 {
 	char nm[128];
 	void *set, *clr;
 	int ok = 0;
 	if (overview_token < 0) {
-		snprintf(nm, 128, MAK4_FADE_OVERVIEW_NAME, getuid());
+		snprintf(nm, 128, MKD_FADE_OVERVIEW_NAME, getuid());
 		if (notify_register_check(nm, &overview_token))
 			overview_token = -1;
 	}
-	if (status_enabled = 1, mak4_menubar_fade_active())
+	if (status_enabled = 1, mkd_menubar_fade_active())
 		ok = 1;
 	else {
 		ierr[0] = 0;
@@ -351,8 +351,8 @@ mak4_menubar_fade_install(void)
 		}
 	}
 	if (ok) {
-		struct mak4_menubar_fade_stats s;
-		mak4_menubar_fade_stats(&s);
+		struct mkd_menubar_fade_stats s;
+		mkd_menubar_fade_stats(&s);
 		if (s.fades || s.clears || !other_owner_alive())
 			pub_ov(ov_act);
 	}
@@ -360,14 +360,14 @@ mak4_menubar_fade_install(void)
 	return ok;
 }
 void
-mak4_menubar_fade_set_observer(mak4_menubar_fade_observer obs)
+mkd_menubar_fade_set_observer(mkd_menubar_fade_observer obs)
 {
 	pthread_mutex_lock(&slk);
 	ov_obs = obs;
 	pthread_mutex_unlock(&slk);
 }
 void
-mak4_menubar_fade_restore(void)
+mkd_menubar_fade_restore(void)
 {
 	uint32_t rem[256];
 	size_t i, nrem = 0;
@@ -402,10 +402,10 @@ mak4_menubar_fade_restore(void)
 	status_enabled = 0;
 }
 void
-mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
+mkd_menubar_fade_stats(struct mkd_menubar_fade_stats *o)
 {
 	pthread_mutex_lock(&slk);
-	*o = (struct mak4_menubar_fade_stats){ mak4_menubar_fade_active(),
+	*o = (struct mkd_menubar_fade_stats){ mkd_menubar_fade_active(),
 	                                       fades,
 	                                       clears,
 	                                       applied,

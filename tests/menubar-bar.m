@@ -59,7 +59,7 @@ drain(void)
 static Call
 variant(NSString *source, const char *dir, const char *tag)
 {
-	const char prefix[] = "MAK4MenuView_";
+	const char prefix[] = "MKDMenuView_";
 	NSMutableData *bytes = [[NSData dataWithContentsOfFile:source] mutableCopy];
 	unsigned char *text = bytes.mutableBytes;
 	NSUInteger i, patched = 0;
@@ -84,13 +84,13 @@ variant(NSString *source, const char *dir, const char *tag)
 	CHECK(sign.terminationStatus == 0);
 	image = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
 	CHECK(image);
-	return (Call)dlsym(image, "mak4_menubar_bar_call");
+	return (Call)dlsym(image, "mkd_menubar_bar_call");
 }
 
 static void
 set(Call call, const char *dir, NSString *stem)
 {
-	NSString *port = [NSString stringWithFormat:@"org.mak4.menu.%@.%d", stem, getpid()];
+	NSString *port = [NSString stringWithFormat:@"org.makde.menu.%@.%d", stem, getpid()];
 	const char *reply;
 
 	CHECK(call);
@@ -112,8 +112,8 @@ layer_has_popup_material(CALayer *layer)
 {
 	if (!layer)
 		return NO;
-	if ([layer.name isEqualToString:@"mak4.popup.backdrop"] ||
-	    [layer.name isEqualToString:@"mak4.popup.fill"])
+	if ([layer.name isEqualToString:@"mkd.popup.backdrop"] ||
+	    [layer.name isEqualToString:@"mkd.popup.fill"])
 		return YES;
 	for (CALayer *sub in layer.sublayers)
 		if (layer_has_popup_material(sub))
@@ -253,7 +253,7 @@ main(int argc, char **argv)
 		if (argc != 2) return 2;
 		test_app_init(0);
 		channel = [NSString stringWithFormat:@"menu-owner-%d", getpid()];
-		setenv("MAK4_PANEL_CHANNEL", channel.UTF8String, 1);
+		setenv("MKD_PANEL_CHANNEL", channel.UTF8String, 1);
 		menu = [NSMenu new];
 		menu.autoenablesItems = NO;
 		target = [MenuAction new];
@@ -272,7 +272,7 @@ main(int argc, char **argv)
 		    addObserverForName:NSMenuDidSendActionNotification object:nil queue:nil
 		    usingBlock:^(NSNotification *n) { (void)n; delivered++; }];
 		published = [NSDistributedNotificationCenter.defaultCenter
-		    addObserverForName:[@"org.mak4.panel.menu-surfaces." stringByAppendingString:channel]
+		    addObserverForName:[@"org.makde.panel.menu-surfaces." stringByAppendingString:channel]
 		    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
 			publications++;
 			publication = [NSJSONSerialization JSONObjectWithData:
@@ -280,14 +280,14 @@ main(int argc, char **argv)
 		}];
 		@try {
 			host = CFMessagePortCreateLocal(NULL, (__bridge CFStringRef)
-			    [@"org.mak4.panel.host." stringByAppendingString:channel], receive, NULL, NULL);
+			    [@"org.makde.panel.host." stringByAppendingString:channel], receive, NULL, NULL);
 			CHECK(host);
 			source = CFMessagePortCreateRunLoopSource(NULL, host, 0);
 			CHECK(source);
 			CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
-			test_mkdtemp(dir, sizeof(dir), "mak4-mbar");
+			test_mkdtemp(dir, sizeof(dir), "mkd-mbar");
 			test_write_bar_json(@(dir), @{@"integrated": @YES, @"thickness": @48, @"clock": @NO});
-			first = (Call)dlsym(dlopen(argv[1], RTLD_NOW | RTLD_LOCAL), "mak4_menubar_bar_call");
+			first = (Call)dlsym(dlopen(argv[1], RTLD_NOW | RTLD_LOCAL), "mkd_menubar_bar_call");
 			set(first, dir, @"menubar-bar");
 			CHECK([publication[@"pid"] intValue] == getpid());
 			surface = [publication[@"surfaces"] firstObject];
@@ -325,13 +325,13 @@ main(int argc, char **argv)
 			CHECK(publications == 1);
 			CHECK([[[publication[@"surfaces"] firstObject] objectForKey:@"window"] isEqual:identity]);
 			[NSDistributedNotificationCenter.defaultCenter
-			    postNotificationName:@"org.mak4.panel.overview"
+			    postNotificationName:@"org.makde.panel.overview"
 			    object:@"1" userInfo:nil deliverImmediately:YES];
 			CHECK(test_pump_runloop_until(^BOOL {
 				return strstr(first("verify", ""), "overview=1") != NULL;
 			}, 2));
 			[NSDistributedNotificationCenter.defaultCenter
-			    postNotificationName:@"org.mak4.panel.overview"
+			    postNotificationName:@"org.makde.panel.overview"
 			    object:@"0" userInfo:nil deliverImmediately:YES];
 			CHECK(test_pump_runloop_until(^BOOL {
 				return strstr(first("verify", ""), "overview=0") != NULL;
@@ -360,7 +360,7 @@ main(int argc, char **argv)
 				CGFloat appMaxY = NAN, fileMaxY = NAN;
 				BOOL appNativeGlass = NO, fileNativeGlass = NO;
 				NSString *port = [NSString
-				    stringWithFormat:@"org.mak4.menu._vC.%d",
+				    stringWithFormat:@"org.makde.menu._vC.%d",
 				    getpid()];
 
 				[appSub addItemWithTitle:@"About" action:nil keyEquivalent:@""];

@@ -8,7 +8,7 @@ Check fullscreen reveal delivery outside a tile.
 
 ## Description
 
-The C recipient registers for `org.mak4.panel.reveal`, starts the command
+The C recipient registers for `org.makde.panel.reveal`, starts the command
 and waits for the command to exit. The recipient creates no AppKit windows
 or fullscreen tile connection. A successful run requires a successful command,
 at least one reveal wake-up and no native menu-bar output before or afterward.

@@ -2,7 +2,7 @@
 
 | Page | Description |
 | --- | --- |
-| [Mak4](Commands/Mak4.md) | Turn a macOS desktop into KDE with the selected Plasma theme |
+| [Mkd](Commands/Mkd.md) | Turn a macOS desktop into KDE with the selected Plasma theme |
 | [Code Page](Library/Code-Page.md) | Replace one executable code page while preserving its neighbours |
 | [Composition Cache](Library/Composition-Cache.md) | Child views, tray state and popup geometry kept on the panel's views |
 | [Dock Geometry](Library/Dock-Geometry.md) | Read the native published Dock rectangle |
@@ -41,9 +41,9 @@
 | [Window Events](Library/Window-Events.md) | Observe coverage windows without native menu outputs |
 | [Blur](Overviews/Blur.md) | KWin backdrop rendering and validation |
 | [Dock](Overviews/Dock.md) | Dock production and service compatibility |
-| [Getting Started](Overviews/Getting-Started.md) | Build, test and navigate mak4 |
+| [Getting Started](Overviews/Getting-Started.md) | Build, test and navigate mkd |
 | [Implementation](Overviews/Implementation.md) | Implementation map and ownership |
-| [Menu Ownership](Overviews/Menu-Ownership.md) | What mak4 retires from Apple's menu bar and what remains native |
+| [Menu Ownership](Overviews/Menu-Ownership.md) | What mkd retires from Apple's menu bar and what remains native |
 | [Panel](Overviews/Panel.md) | The panel host |
 | [Panel Rasters](Overviews/Panel-Rasters.md) | Compact blur masks, GPU nine-slice composition and raster bounds |
 | [Performance](Overviews/Performance.md) | Performance constraints and measurement commands |
@@ -54,7 +54,7 @@
 | [Spaces](Overviews/Spaces.md) | Native menu-Space ownership, publication, reveal and fade contracts |
 | [Status Discovery](Overviews/Status-Discovery.md) | Logical status-item identity and server-window ownership |
 | [Status Items](Overviews/Status-Items.md) | Remaining status-item retirement stages and verification gates |
-| [Terms](Overviews/Terms.md) | Words the mak4 manuals use |
+| [Terms](Overviews/Terms.md) | Words the mkd manuals use |
 | [Themes](Overviews/Themes.md) | Plasma themes, icon themes, folder artwork and panel configuration |
 | [Tray](Overviews/Tray.md) | Tray rendering and interaction |
 | [Window Buttons](Overviews/Window-Buttons.md) | Oxygen close, minimize and zoom buttons in AppKit windows |

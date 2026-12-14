@@ -11,8 +11,8 @@
 #include <unistd.h>
 #include "../inject/unload.h"
 #include "port.h"
-#define PF(...) mak4_port_buf_printf(out, __VA_ARGS__)
-#define PR(c, ...) mak4_port_reply(out, c, __VA_ARGS__)
+#define PF(...) mkd_port_buf_printf(out, __VA_ARGS__)
+#define PR(c, ...) mkd_port_reply(out, c, __VA_ARGS__)
 struct sample {
 	char name[BOOTSTRAP_MAX_NAME_LEN];
 	mach_port_seqno_t seq;
@@ -26,7 +26,7 @@ cmps(const void *a, const void *b)
 	return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 static int
-census(int rst, int adv, struct mak4_port_buf *out)
+census(int rst, int adv, struct mkd_port_buf *out)
 {
 	FILE *fp = fopen("/System/Library/LaunchAgents/com.apple.Dock.plist",
 	                 "rb");
@@ -157,10 +157,10 @@ runtime_release(void)
 	free(base);
 	base = 0;
 	bcnt = 0;
-	mak4_port_unload(0, 0);
+	mkd_port_unload(0, 0);
 }
 static int
-runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
+runtime_handle(int ac, const char *const *av, struct mkd_port_buf *out)
 {
 	if (ac != 1)
 		return PR(1, "ERROR: dock-services takes snapshot, diff, "

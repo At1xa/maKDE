@@ -20,7 +20,7 @@
         for ((i) = 0; (i) < (n); (i)++) { \
                 __VA_ARGS__;              \
         }
-static int (*owners_path_fn)(pid_t, char *, size_t) = mak4_proc_path;
+static int (*owners_path_fn)(pid_t, char *, size_t) = mkd_proc_path;
 static void
 owners_add(pid_t **p, size_t *n, size_t *c, pid_t x)
 {
@@ -43,7 +43,7 @@ owners_parse(const char *t, int al, pid_t **out)
 	long v;
 	for (; t && *t; t = *e ? e + 1 : e) {
 		e = t + strcspn(t, "\n");
-		if (!mak4_trim_span(t, (size_t)(e - t), &s) || *s < '0' ||
+		if (!mkd_trim_span(t, (size_t)(e - t), &s) || *s < '0' ||
 		    *s > '9')
 			continue;
 		for (errno = 0, v = strtol(s, &q, 10);
@@ -69,26 +69,26 @@ sp(const char *lp, int ac, char *const *av, const char *vb, const char *fl,
 	pid_t p;
 	I(f == -1, return -1);
 	vpushv(&a, ac, (char **)av);
-	mak4_vpushm(&a, vb, fl, NULL);
+	mkd_vpushm(&a, vb, fl, NULL);
 	LP(i, np, vpushf(&a, "%d", (int)ps[i]));
-	p = mak4_spawn(vargv(&a), f < 0 ? MAK4_FD_INHERIT : f, f < 0 ? 1 : f,
+	p = mkd_spawn(vargv(&a), f < 0 ? MKD_FD_INHERIT : f, f < 0 ? 1 : f,
 	               0);
 	vfree(&a);
 	W(f >= 0, close(f));
 	return p;
 }
 int
-mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
+mkd_status_owners_apply(const char *tl, const char *cf, const char *rec,
                          const char *log, int ac, char *const *av)
 {
-	const char *c = cf && *cf ? cf : getenv("MAK4_STATUS_OWNERS_FILE");
+	const char *c = cf && *cf ? cf : getenv("MKD_STATUS_OWNERS_FILE");
 	char *t = c && *c ? read_text(c) : 0, *old = read_text(rec),
 	     p[PATH_MAX], *ta[3] = { (char *)tl, "--status-owners", 0 };
 	pid_t *ps = 0, *op = 0, ch;
 	size_t n, no, cap, i, k = 0, l;
 	FILE *f;
 	int st, rc;
-	if (!t && (st = mak4_capture(ta, 0, 0, &t))) {
+	if (!t && (st = mkd_capture(ta, 0, 0, &t))) {
 		E("status-owners: %s could not list status owners "
 		  "(status %d)\n",
 		  tl, st);
@@ -120,7 +120,7 @@ mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
 		return 1;
 	}
 	ch = sp(log, ac, av, "on", "--pids", k, ps);
-	rc = !(ch > 0 && !mak4_wait(ch, 0));
+	rc = !(ch > 0 && !mkd_wait(ch, 0));
 	W(rc, E("ERROR: status owner batch failed (see %s)\n", log));
 	free(ps);
 	return rc;
@@ -141,22 +141,22 @@ each(const char *rec, const char *log, const char *vb, int d, int batch,
 	if (batch) {
 		one = sp(log, ac, av, vb, n == 1 ? "--pid" : "--pids", n, p);
 		free(p);
-		return !(one > 0 && !mak4_wait(one, 0));
+		return !(one > 0 && !mkd_wait(one, 0));
 	}
 	ch = ecalloc(n, sizeof(*ch));
 	LP(i, n, ch[i] = sp(log, ac, av, vb, "--pid", 1, &p[i]));
-	LP(i, n, nf += !(ch[i] > 0 && !mak4_wait(ch[i], 0)));
+	LP(i, n, nf += !(ch[i] > 0 && !mkd_wait(ch[i], 0)));
 	free(ch);
 	free(p);
 	return nf != 0;
 }
 int
-mak4_status_owners_restore(const char *r, const char *l, int c, char *const *v)
+mkd_status_owners_restore(const char *r, const char *l, int c, char *const *v)
 {
 	return each(r, l, "off", 0, 1, c, v);
 }
 int
-mak4_status_owners_status(const char *r, const char *l, int c, char *const *v)
+mkd_status_owners_status(const char *r, const char *l, int c, char *const *v)
 {
 	return each(r, l, "status", 1, 0, c, v);
 }

@@ -3,7 +3,7 @@
  * NULL color omits the foreground color attribute. */
 
 static inline CTLineRef
-mak4_text_line(CFStringRef text, CTFontRef source, CGColorRef color,
+mkd_text_line(CFStringRef text, CTFontRef source, CGColorRef color,
                double pixel)
 {
 	const void *keys[2] = { kCTFontAttributeName,

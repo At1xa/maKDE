@@ -1,5 +1,5 @@
 static inline int
-mak4_wifi_level(long rssi)
+mkd_wifi_level(long rssi)
 {
 	return rssi >= 0   ? -1 :
 	       rssi <= -94 ? 0 :
@@ -10,7 +10,7 @@ mak4_wifi_level(long rssi)
 }
 
 static inline const char *
-mak4_wifi_icon(int level)
+mkd_wifi_icon(int level)
 {
 	static const char *const ic[5] = {
 		"network-wireless-connected-00",

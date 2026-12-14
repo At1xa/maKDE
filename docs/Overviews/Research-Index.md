@@ -1,11 +1,11 @@
 Current architecture, native contracts and analysis tools.
 
-New to mak4? Start with [Getting Started](Getting-Started.md) for core concepts,
+New to mkd? Start with [Getting Started](Getting-Started.md) for core concepts,
 safe local builds and a quick tour of the manuals.
 
 ## Reading Guide
 
-- **Use mak4 or switch themes**: [Mak4](../Commands/Mak4.md) and [Themes](Themes.md).
+- **Use mkd or switch themes**: [Mkd](../Commands/Mkd.md) and [Themes](Themes.md).
 
 - **Build and run tests safely**: [Tests](../Tools/Tests.md).
 
@@ -23,17 +23,17 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - Commands: Commands a user runs.
 
-- Library: The functions and classes of one module of mak4.
+- Library: The functions and classes of one module of mkd.
 
-- Overviews: How mak4 is built: architecture and rules.
+- Overviews: How mkd is built: architecture and rules.
 
-- Tools: Work on mak4 itself: tests and tools.
+- Tools: Work on mkd itself: tests and tools.
 
-- Internals: The Apple side: native routines with addresses, and the mak4 patches to those routines.
+- Internals: The Apple side: native routines with addresses, and the mkd patches to those routines.
 
 ### Commands
 
-- [Mak4](../Commands/Mak4.md) — The command.
+- [Mkd](../Commands/Mkd.md) — The command.
 
 ### Library
 
@@ -87,7 +87,7 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 ### Overviews
 
-- [Getting Started](Getting-Started.md) — Build, test and navigate mak4.
+- [Getting Started](Getting-Started.md) — Build, test and navigate mkd.
 
 - [Themes](Themes.md) — Plasma themes, icon themes, folder artwork and panel configuration.
 
@@ -97,7 +97,7 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - [Implementation](Implementation.md) — Implementation map and ownership.
 
-- [Menu Ownership](Menu-Ownership.md) — What mak4 still takes from Apple's menu bar.
+- [Menu Ownership](Menu-Ownership.md) — What mkd still takes from Apple's menu bar.
 
 - [Status Items](Status-Items.md) — Status-item retirement stages.
 

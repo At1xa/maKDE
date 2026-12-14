@@ -12,7 +12,7 @@
 
 struct watch_ctx {
 	id window;
-	struct mak4_window_events *events;
+	struct mkd_window_events *events;
 	uint32_t identifier;
 	CGFloat outside;
 };
@@ -44,26 +44,26 @@ run_watch(void *arg)
 	  if (type == 0x326 && wid == ident)
 		  ++moves;
 	};
-	ctx->events = mak4_window_events_start(cb);
+	ctx->events = mkd_window_events_start(cb);
 	CHECK(ctx->events &&
-	      mak4_window_events_watch(ctx->events, &ident, 1) == 1);
+	      mkd_window_events_watch(ctx->events, &ident, 1) == 1);
 	MSG1(void, ctx->window, "setFrameOrigin:", CGPoint,
 	     CGPointMake(ctx->outside + 10, 0));
 	wait.moves = &moves;
 	wait.target = 0;
 	test_pump_app_until(moves_above, &wait, .5);
 	CHECK(moves > 0 &&
-	      mak4_window_events_watch(ctx->events, NULL, 0) == 1);
+	      mkd_window_events_watch(ctx->events, NULL, 0) == 1);
 	test_pump_app_for(.15);
 	before = moves;
 	MSG1(void, ctx->window, "setFrameOrigin:", CGPoint,
 	     CGPointMake(ctx->outside + 20, 0));
 	test_pump_app_for(.15);
 	CHECK(moves == before);
-	mak4_window_events_stop(ctx->events);
-	ctx->events = mak4_window_events_start(cb);
+	mkd_window_events_stop(ctx->events);
+	ctx->events = mkd_window_events_start(cb);
 	CHECK(ctx->events &&
-	      mak4_window_events_watch(ctx->events, &ident, 1) == 1);
+	      mkd_window_events_watch(ctx->events, &ident, 1) == 1);
 	MSG1(void, ctx->window, "setFrameOrigin:", CGPoint,
 	     CGPointMake(ctx->outside + 30, 0));
 	wait.target = before;
@@ -86,9 +86,9 @@ main(void)
 	pool = objc_autoreleasePoolPush();
 	test_app_init(1);
 	screens = MSG(id, CLS("NSScreen"), "screens");
-	n = mak4_count(screens);
+	n = mkd_count(screens);
 	for (i = 0; i < n; i++) {
-		CGRect frame = MSG(CGRect, mak4_at(screens, i), "frame");
+		CGRect frame = MSG(CGRect, mkd_at(screens, i), "frame");
 
 		if (CGRectGetMaxX(frame) > outside)
 			outside = CGRectGetMaxX(frame);
@@ -106,8 +106,8 @@ main(void)
 	MSG(void, ctx.window, "orderFrontRegardless");
 	ctx.identifier = (uint32_t)MSG(long, ctx.window, "windowNumber");
 
-	threw = mak4_try(run_watch, &ctx);
-	mak4_window_events_stop(ctx.events);
+	threw = mkd_try(run_watch, &ctx);
+	mkd_window_events_stop(ctx.events);
 	MSG(void, ctx.window, "close");
 	MSG(void, ctx.window, "release");
 	CHECK(!threw);

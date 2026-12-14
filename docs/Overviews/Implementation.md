@@ -1,8 +1,8 @@
 Implementation map and ownership.
 
-mak4 has three layers: the **mak4** CLI controller, the panel host process, and
+mkd has three layers: the **mkd** CLI controller, the panel host process, and
 small runtimes loaded into WindowServer, Dock, Finder and regular applications.
-mak4 targets macOS 27.2.1 build 26B131 on Apple silicon.
+mkd targets macOS 27.2.1 build 26B131 on Apple silicon.
 Private runtime hooks admit the running image UUID, instruction signatures
 and selector encodings before interception.
 [Native ownership](Menu-Ownership.md) separates replacement components
@@ -12,7 +12,7 @@ from native services retained for compatibility.
 
 ### CLI and assets
 
-- `src/mak4.c`: Command dispatch, aggregate toggles and the window-buttons service.
+- `src/mkd.c`: Command dispatch, aggregate toggles and the window-buttons service.
   Aggregate toggles finish cache and preference writes before restarting owners.
   Startup runs Dock restart alongside Finder's launch-time runtime load.
   Shutdown restores caches and preferences before restarting Dock and Finder together.
@@ -29,9 +29,9 @@ from native services retained for compatibility.
 
 ### Injection and process control
 
-- `src/windowserver.c`: Runs the admitted controller through **mak4-root**.
+- `src/windowserver.c`: Runs the admitted controller through **mkd-root**.
   The controller finds WindowServer, stages content-hashed artwork and runtime,
-  loads through **mak4-inject**, and controls the runtime through a request file.
+  loads through **mkd-inject**, and controls the runtime through a request file.
   Runtime and height records identify the WindowServer PID.
   Replacement restores the previous runtime and reapplies recorded height.
 
@@ -63,7 +63,7 @@ from native services retained for compatibility.
   A responding runtime is reused; relaunch policy selects restart, forced restart or next-launch loading.
   Cleanup removes dead records and unrecorded copies.
 
-**mak4-install** (`src/install.c`) installs the explicit production manifest and
+**mkd-install** (`src/install.c`) installs the explicit production manifest and
 runtime assets by replacement.
 The broker socket includes the user ID and a SHA-256 prefix of the root path.
 The runtime layout and recovery rules are in

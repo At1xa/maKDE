@@ -15,7 +15,7 @@
 #include "../menubar/arm64-match.h"
 #include "app-menu.h"
 #pragma pack(push, 4)
-struct mak4_app_menu_cmd {
+struct mkd_app_menu_cmd {
 	mach_msg_header_t hdr;
 	NDR_record_t ndr;
 	uint32_t cmd;
@@ -24,7 +24,7 @@ struct mak4_app_menu_cmd {
 	int32_t disp;
 };
 #pragma pack(pop)
-_Static_assert(sizeof(struct mak4_app_menu_cmd) == 56, "56B");
+_Static_assert(sizeof(struct mkd_app_menu_cmd) == 56, "56B");
 static struct {
 	pid_t pid;
 	mach_port_t port;
@@ -42,7 +42,7 @@ hisvc(const char *n)
 	return img ? dlsym(img, n) : 0;
 }
 const mach_port_t *
-mak4_app_menu_client_port_slot(void)
+mkd_app_menu_client_port_slot(void)
 {
 	static int done;
 	static const mach_port_t *cached;
@@ -60,9 +60,9 @@ mak4_app_menu_client_port_slot(void)
 		unsigned reg = 0;
 		uintptr_t b;
 		uint32_t ins;
-		if ((const void *)mak4_arm64_bl(&c[i]) != get)
+		if ((const void *)mkd_arm64_bl(&c[i]) != get)
 			continue;
-		if (!(b = mak4_arm64_adrp(&c[i + 1], &reg)))
+		if (!(b = mkd_arm64_adrp(&c[i + 1], &reg)))
 			return 0;
 		ins = c[i + 2];
 		if ((ins & 0xFF800000u) == 0x91000000u &&
@@ -82,12 +82,12 @@ mak4_app_menu_client_port_slot(void)
 	return 0;
 }
 uint64_t
-mak4_app_menu_adjust_slot(uint64_t s, uint64_t ss, uint64_t ts)
+mkd_app_menu_adjust_slot(uint64_t s, uint64_t ss, uint64_t ts)
 {
 	return s ? s - ss + ts : 0;
 }
 uint32_t
-mak4_app_menu_decode_dynamic_modifiers(uint32_t d)
+mkd_app_menu_decode_dynamic_modifiers(uint32_t d)
 {
 	static const uint32_t m[4] = { 0x80000u, 0x100000u, 0x40000u,
 	                               0x20000u };
@@ -123,19 +123,19 @@ dyld_cache(mach_port_t t, uint64_t *sl, uint8_t u[16])
 	return 1;
 }
 mach_port_t
-mak4_app_menu_take_port(pid_t pid)
+mkd_app_menu_take_port(pid_t pid)
 {
 	static int chk, ok;
 	static uint64_t ss;
 	static uint8_t su[16];
-	const mach_port_t *slot = mak4_app_menu_client_port_slot();
+	const mach_port_t *slot = mkd_app_menu_client_port_slot();
 	mach_port_t t = 0, send = 0, nm = 0;
 	uint64_t addr, ts = 0;
 	uint8_t tu[16];
 	mach_vm_size_t rd = 0;
 	mach_port_type_t ty = 0;
 	mach_msg_type_name_t acq = 0;
-	if (!slot || pid <= 0 || mak4_task_for_pid(pid, &t))
+	if (!slot || pid <= 0 || mkd_task_for_pid(pid, &t))
 		return 0;
 	if (!chk) {
 		chk = 1;
@@ -143,7 +143,7 @@ mak4_app_menu_take_port(pid_t pid)
 	}
 	addr = (uint64_t)(uintptr_t)slot;
 	if (ok && dyld_cache(t, &ts, tu) && !memcmp(su, tu, 16))
-		addr = mak4_app_menu_adjust_slot(addr, ss, ts);
+		addr = mkd_app_menu_adjust_slot(addr, ss, ts);
 	if (!mach_vm_read_overwrite(t, addr, 4, (uintptr_t)(&nm), &rd) &&
 	    rd == 4 && MACH_PORT_VALID(nm) && !mach_port_type(t, nm, &ty) &&
 	    (ty & MACH_PORT_TYPE_RECEIVE))
@@ -179,7 +179,7 @@ rep_get(void)
 	return p;
 }
 CFArrayRef
-mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
+mkd_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 {
 	static int (*uns)(const void *, uint64_t, CFTypeRef *);
 	static int uns_done;
@@ -202,14 +202,14 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 	                             .msgh_size = sizeof(m.hdr),
 	                             .msgh_remote_port = port,
 	                             .msgh_local_port = rep,
-	                             .msgh_id = MAK4_APP_MENU_COPY_MSG };
+	                             .msgh_id = MKD_APP_MENU_COPY_MSG };
 	rc = mach_msg(&m.hdr, 0x113, sizeof(m.hdr), sizeof(m), rep, to, 0);
 	if (rc) {
 		mach_port_mod_refs(mach_task_self(), rep, 1, -1);
 		pthread_setspecific(rep_key, 0);
 		return 0;
 	}
-	if (m.hdr.msgh_id == MAK4_APP_MENU_COPY_MSG + 100 &&
+	if (m.hdr.msgh_id == MKD_APP_MENU_COPY_MSG + 100 &&
 	    (m.hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
 	    m.hdr.msgh_size == 64) {
 		mach_msg_body_t bd;
@@ -234,17 +234,17 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 	return arr;
 }
 int
-mak4_app_menu_perform_with_display(mach_port_t port, uint32_t cmd,
+mkd_app_menu_perform_with_display(mach_port_t port, uint32_t cmd,
                                    uint64_t tag, uint32_t mod, int32_t disp)
 {
-	struct mak4_app_menu_cmd m;
+	struct mkd_app_menu_cmd m;
 	if (!port)
 		return 0;
-	m = (struct mak4_app_menu_cmd){
+	m = (struct mkd_app_menu_cmd){
 		.hdr = { .msgh_bits = MACH_MSGH_BITS(19, 0),
 		         .msgh_size = sizeof(m),
 		         .msgh_remote_port = port,
-		         .msgh_id = MAK4_APP_MENU_DO_COMMAND_MSG },
+		         .msgh_id = MKD_APP_MENU_DO_COMMAND_MSG },
 		.ndr = NDR_record,
 		.cmd = cmd,
 		.tag = tag,
@@ -254,7 +254,7 @@ mak4_app_menu_perform_with_display(mach_port_t port, uint32_t cmd,
 	return !mach_msg(&m.hdr, 0x11, sizeof(m), 0, 0, 200, 0);
 }
 mach_port_t
-mak4_app_menu_port_for_pid(pid_t pid)
+mkd_app_menu_port_for_pid(pid_t pid)
 {
 	mach_port_t tk;
 	size_t i;
@@ -269,7 +269,7 @@ mak4_app_menu_port_for_pid(pid_t pid)
 		ents[i] = ents[--nents];
 		break;
 	}
-	if (!(tk = mak4_app_menu_take_port(pid)))
+	if (!(tk = mkd_app_menu_take_port(pid)))
 		return 0;
 	if (nents == cap) {
 		size_t nx = cap ? cap * 2 : 16;
@@ -286,7 +286,7 @@ mak4_app_menu_port_for_pid(pid_t pid)
 	return tk;
 }
 void
-mak4_app_menu_invalidate_pid(pid_t pid)
+mkd_app_menu_invalidate_pid(pid_t pid)
 {
 	size_t i;
 	for (i = 0; i < nents; i++)
@@ -298,7 +298,7 @@ mak4_app_menu_invalidate_pid(pid_t pid)
 		}
 }
 size_t
-mak4_app_menu_port_count(void)
+mkd_app_menu_port_count(void)
 {
 	return nents;
 }

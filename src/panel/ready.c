@@ -11,7 +11,7 @@ static int pending, holds, dock_pending;
 static void
 acknowledge(char message)
 {
-	const char *value = getenv("MAK4_PANEL_READY_FD");
+	const char *value = getenv("MKD_PANEL_READY_FD");
 	ssize_t written;
 
 	if (!value)
@@ -24,7 +24,7 @@ acknowledge(char message)
 		written = write(3, &message, 1);
 	} while (written < 0 && errno == EINTR);
 	if (message == 'R') {
-		unsetenv("MAK4_PANEL_READY_FD");
+		unsetenv("MKD_PANEL_READY_FD");
 		close(3);
 	}
 	if (written != 1) {
@@ -43,26 +43,26 @@ finish_if_ready(void)
 }
 
 void
-mak4_panel_serving(void)
+mkd_panel_serving(void)
 {
 	acknowledge('S');
 }
 
 void
-mak4_panel_ready_hold(void)
+mkd_panel_ready_hold(void)
 {
 	holds++;
 }
 
 void
-mak4_panel_ready_dock(int waiting)
+mkd_panel_ready_dock(int waiting)
 {
 	dock_pending = waiting;
 	finish_if_ready();
 }
 
 void
-mak4_panel_ready_release(void)
+mkd_panel_ready_release(void)
 {
 	if (holds)
 		holds--;
@@ -70,7 +70,7 @@ mak4_panel_ready_release(void)
 }
 
 void
-mak4_panel_ready(void)
+mkd_panel_ready(void)
 {
 	pending = 1;
 	finish_if_ready();

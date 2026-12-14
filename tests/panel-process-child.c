@@ -30,24 +30,24 @@ main(int argc, char *argv[])
 			pause();
 	}
 	if (!strcmp(argv[1], "holds")) {
-		mak4_panel_ready_hold();
-		mak4_panel_ready_hold();
-		mak4_panel_ready_dock(1);
-		mak4_panel_ready();
-		mak4_panel_ready_release();
-		mak4_panel_ready_release();
-		if (!getenv("MAK4_PANEL_READY_FD") || fcntl(3, F_GETFD) < 0)
+		mkd_panel_ready_hold();
+		mkd_panel_ready_hold();
+		mkd_panel_ready_dock(1);
+		mkd_panel_ready();
+		mkd_panel_ready_release();
+		mkd_panel_ready_release();
+		if (!getenv("MKD_PANEL_READY_FD") || fcntl(3, F_GETFD) < 0)
 			return 1;
-		mak4_panel_ready_dock(0);
-		if (getenv("MAK4_PANEL_READY_FD") || fcntl(3, F_GETFD) >= 0)
+		mkd_panel_ready_dock(0);
+		if (getenv("MKD_PANEL_READY_FD") || fcntl(3, F_GETFD) >= 0)
 			return 1;
 	}
 	if (!strncmp(argv[1], "serving", 7)) {
-		mak4_panel_serving();
+		mkd_panel_serving();
 		if (!strcmp(argv[1], "serving-exit"))
 			return 23;
 		if (!strcmp(argv[1], "serving-duplicate"))
-			mak4_panel_serving();
+			mkd_panel_serving();
 		if (!strcmp(argv[1], "serving-silent"))
 			for (;;)
 				pause();
@@ -68,7 +68,7 @@ main(int argc, char *argv[])
 		if (write(3, "X", 1) != 1)
 			return 1;
 	} else if (strcmp(argv[1], "silent")) {
-		mak4_panel_ready();
+		mkd_panel_ready();
 	}
 	for (;;)
 		pause();

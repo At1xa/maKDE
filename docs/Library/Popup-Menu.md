@@ -2,23 +2,23 @@ Independent popup menus with original actions and delegates.
 
 ## Synopsis
 
-`NSObject *mak4_popup_menu_create(NSMenu *source, NSMenu *snapshot);`
+`NSObject *mkd_popup_menu_create(NSMenu *source, NSMenu *snapshot);`
 
-`NSMenu *mak4_popup_menu_display(NSObject *popup);`
+`NSMenu *mkd_popup_menu_display(NSObject *popup);`
 
-`int mak4_popup_menu_owns(NSObject *popup, NSMenu *source);`
+`int mkd_popup_menu_owns(NSObject *popup, NSMenu *source);`
 
-`int mak4_popup_menu_clear(void);`
+`int mkd_popup_menu_clear(void);`
 
-`CGFloat mak4_popup_menu_top_padding(id menu);`
+`CGFloat mkd_popup_menu_top_padding(id menu);`
 
-`void mak4_popup_menu_prepare(id menu);`
+`void mkd_popup_menu_prepare(id menu);`
 
-`CGPoint mak4_popup_menu_location(id menu, CGFloat x, CGFloat edge, int toppanel);`
+`CGPoint mkd_popup_menu_location(id menu, CGFloat x, CGFloat edge, int toppanel);`
 
-`int mak4_popup_menu_present(id menu, CGFloat x, CGFloat edge, int toppanel);`
+`int mkd_popup_menu_present(id menu, CGFloat x, CGFloat edge, int toppanel);`
 
-`int mak4_popup_anchor_clear(void);`
+`int mkd_popup_anchor_clear(void);`
 
 ## Description
 
@@ -26,11 +26,11 @@ The module creates an independent popup presentation of an owner's menu tree.
 The original menu retains action, validation and delegate responsibility.
 All calls run on the main thread.
 
-`mak4_popup_menu_create()` takes the original *source* and an independent copied
+`mkd_popup_menu_create()` takes the original *source* and an independent copied
 *snapshot*.
 The factory moves the snapshot's items into its presentation menu.
 The source and snapshot must be different objects.
-`mak4_popup_menu_display()` returns that presentation menu.
+`mkd_popup_menu_display()` returns that presentation menu.
 
 ### Actions and attributes
 
@@ -49,7 +49,7 @@ settings come from the snapshot.
 Submenus have their own delegate and presentation pairs.
 Removed child delegates remain alive until the root popup finishes because
 AppKit can still be dismissing their windows.
-`mak4_popup_menu_owns()` includes those retained source menus.
+`mkd_popup_menu_owns()` includes those retained source menus.
 
 ### Delegate forwarding
 
@@ -68,34 +68,34 @@ A retained presentation remains inert after its popup owner disappears.
 
 ### Anchoring and presentation
 
-`mak4_popup_menu_top_padding()` measures the top padding of *menu*.
-`mak4_popup_menu_prepare()` updates *menu* layout before presentation.
-`mak4_popup_menu_location()` computes the popup origin from *x*, *edge* and *toppanel*.
-`mak4_popup_menu_present()` prepares *menu* and opens the popup at that origin.
+`mkd_popup_menu_top_padding()` measures the top padding of *menu*.
+`mkd_popup_menu_prepare()` updates *menu* layout before presentation.
+`mkd_popup_menu_location()` computes the popup origin from *x*, *edge* and *toppanel*.
+`mkd_popup_menu_present()` prepares *menu* and opens the popup at that origin.
 
-For bottom panels, `mak4_popup_menu_present()` installs scoped `NSPopupMenuWindow` hooks (`_safePositioningRectForScreen:`, `setFrame:display:animate:` and `updateWindowFrameTo:offset:animated:completion:`) to keep the popup anchored above the panel edge.
-`mak4_popup_anchor_clear()` removes those `NSPopupMenuWindow` hooks during runtime teardown.
+For bottom panels, `mkd_popup_menu_present()` installs scoped `NSPopupMenuWindow` hooks (`_safePositioningRectForScreen:`, `setFrame:display:animate:` and `updateWindowFrameTo:offset:animated:completion:`) to keep the popup anchored above the panel edge.
+`mkd_popup_anchor_clear()` removes those `NSPopupMenuWindow` hooks during runtime teardown.
 
 ### Class lifetime
 
 The delegate and presentation classes register dynamically for each loaded
 runtime.
 Allocation hooks count instances of both dynamic classes.
-`mak4_popup_menu_clear()` disposes both classes after their objects have gone.
+`mkd_popup_menu_clear()` disposes both classes after their objects have gone.
 Call after callbacks and autorelease pools have drained.
 Retained objects delay disposal until a later call.
 
 ## Return Values
 
-`mak4_popup_menu_create()` returns a popup owner, or nil if an argument is nil or
+`mkd_popup_menu_create()` returns a popup owner, or nil if an argument is nil or
 class or root object allocation fails.
 Nested Cocoa construction can raise an exception.
 
-`mak4_popup_menu_display()` returns the shown menu, or nil for a nil popup.
+`mkd_popup_menu_display()` returns the shown menu, or nil for a nil popup.
 
-`mak4_popup_menu_owns()` returns one for a retained source menu and zero otherwise.
+`mkd_popup_menu_owns()` returns one for a retained source menu and zero otherwise.
 
-`mak4_popup_menu_clear()` returns zero while objects remain and one after
+`mkd_popup_menu_clear()` returns zero while objects remain and one after
 disposal, including repeated calls without registered classes.
 
 ## Files

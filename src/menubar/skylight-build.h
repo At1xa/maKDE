@@ -1,6 +1,6 @@
 /* Requires dlfcn.h, mach-o/loader.h and string.h. */
 static inline int
-mak4_skylight_build(const void *symbol)
+mkd_skylight_build(const void *symbol)
 {
 	const char path[] =
 		"/System/Library/PrivateFrameworks/SkyLight.framework";
@@ -21,21 +21,21 @@ mak4_skylight_build(const void *symbol)
 }
 
 static inline void *
-mak4_skylight_sym(const char *name)
+mkd_skylight_sym(const char *name)
 {
 	void *sym = dlsym(RTLD_DEFAULT, name);
 
-	return mak4_skylight_build(sym) ? sym : NULL;
+	return mkd_skylight_build(sym) ? sym : NULL;
 }
 
 static inline int
-mak4_skylight_conn(void)
+mkd_skylight_conn(void)
 {
 	static int (*fn)(void);
 	static int looked;
 
 	if (!looked) {
-		fn = (int (*)(void))mak4_skylight_sym("SLSMainConnectionID");
+		fn = (int (*)(void))mkd_skylight_sym("SLSMainConnectionID");
 		looked = 1;
 	}
 	return fn ? fn() : 0;

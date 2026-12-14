@@ -40,7 +40,7 @@ init_highlight(void)
 }
 
 void
-mak4_icon_highlight(unsigned char *pixel, size_t count)
+mkd_icon_highlight(unsigned char *pixel, size_t count)
 {
 	size_t i;
 
@@ -66,7 +66,7 @@ hover_channel(double value, double alpha, double gamma)
 }
 
 id
-mak4_applet_hover_foreground(id color)
+mkd_applet_hover_foreground(id color)
 {
 	id rgb = MSG1(id, color, "colorUsingColorSpace:", id,
 	              MC("NSColorSpace", "sRGBColorSpace"));

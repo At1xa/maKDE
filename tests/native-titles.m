@@ -78,20 +78,20 @@ test_remote(void)
 	impl = object(objc_getClass("NSMenuBarPresentationInstance"), "menuBarImpl");
 	require(impl != nil && [impl isKindOfClass:objc_getClass("NSRemoteMenuBarImpl")],
 	    "expected NSRemoteMenuBarImpl under -NSMenuEnableOutOfProcessMenus");
-	require(mak4_native_titles_admitted(0), "unsupported remote AppKit");
+	require(mkd_native_titles_admitted(0), "unsupported remote AppKit");
 	/* Prime AppKit's out-of-process key-equivalent lookup once before retirement. */
 	[menu performKeyEquivalent:cmd_a()];
 	actions = 0;
 	for (cycle = 0; cycle < 2; ++cycle) {
-		base_blocked = mak4_native_titles_blocked();
-		base_pubs = mak4_native_titles_publications();
-		require(mak4_native_titles_start(), "remote title retirement failed");
+		base_blocked = mkd_native_titles_blocked();
+		base_pubs = mkd_native_titles_publications();
+		require(mkd_native_titles_start(), "remote title retirement failed");
 		@try {
-			require(mak4_native_titles_admitted(1), "remote hooks not retained");
-			require(mak4_native_titles_active(), "remote titles not active");
-			require(mak4_native_titles_blocked() > base_blocked && mak4_native_titles_publications() > base_pubs,
+			require(mkd_native_titles_admitted(1), "remote hooks not retained");
+			require(mkd_native_titles_active(), "remote titles not active");
+			require(mkd_native_titles_blocked() > base_blocked && mkd_native_titles_publications() > base_pubs,
 			    "remote menu items were not cleared");
-			require(!mak4_native_titles_windows(), "remote mode reported native windows");
+			require(!mkd_native_titles_windows(), "remote mode reported native windows");
 			for (i = 0; i < 2; ++i) {
 				item.title = [NSString stringWithFormat:@"File %u/%u", cycle, i];
 				[menu update];
@@ -101,9 +101,9 @@ test_remote(void)
 				require([menu performKeyEquivalent:cmd_a()], "remote shortcut failed");
 			}
 		} @finally {
-			mak4_native_titles_restore();
+			mkd_native_titles_restore();
 		}
-		require(!mak4_native_titles_active(), "remote titles stayed active after restore");
+		require(!mkd_native_titles_active(), "remote titles stayed active after restore");
 	}
 	require(actions == 8, "remote actions or shortcuts lost");
 	puts("PASS: NSRemoteMenuBarImpl retirement/restoration and menu actions preserved");
@@ -131,13 +131,13 @@ main(int argc, char **argv)
 
 			[NSApplication sharedApplication];
 			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-			require(mak4_native_titles_admitted(0), "unsupported AppKit");
+			require(mkd_native_titles_admitted(0), "unsupported AppKit");
 			menu = build_menu(&item, &action, &keep);
 			impl = object(objc_getClass("NSMenuBarPresentationInstance"), "menuBarImpl");
 			require(impl != nil, "no native menu implementation");
 			display = objc_getClass("NSMenuBarLocalDisplayWindow");
 			initializer = sel_registerName("initWithImpl:display:frame:aperture:isRTL:");
-			require(mak4_appkit_method(display, sel_getName(initializer),
+			require(mkd_appkit_method(display, sel_getName(initializer),
 			    "@96@0:8@16I24{CGRect={CGPoint=dd}{CGSize=dd}}28{CGRect={CGPoint=dd}{CGSize=dd}}60B92", 0) != NULL,
 			    "unsupported native display ABI");
 			screen = NSScreen.mainScreen;
@@ -148,10 +148,10 @@ main(int argc, char **argv)
 			require([object(host, "replicantWindows") count] == 4, "missing baseline title windows");
 			checkdisplay(host, displayid, frame);
 			for (cycle = 0; cycle < 2; ++cycle) {
-				require(mak4_native_titles_start(), "title retirement failed");
+				require(mkd_native_titles_start(), "title retirement failed");
 				@try {
-					mak4_native_titles_retire(host);
-					require(!mak4_native_titles_windows(), "title windows survived");
+					mkd_native_titles_retire(host);
+					require(!mkd_native_titles_windows(), "title windows survived");
 					for (i = 0; i < 2; ++i) {
 						item.title = [NSString stringWithFormat:@"File %u/%u", cycle, i];
 						[menu update];
@@ -163,7 +163,7 @@ main(int argc, char **argv)
 						checkdisplay(host, displayid, frame);
 					}
 				} @finally {
-					mak4_native_titles_restore();
+					mkd_native_titles_restore();
 				}
 				require([object(host, "replicantWindows") count] == 4, "title windows not restored");
 				checkdisplay(host, displayid, frame);
@@ -181,7 +181,7 @@ main(int argc, char **argv)
 			puts("PASS: repeated title retirement/restoration and menu changes; display configuration and menu actions preserved");
 			return 0;
 		} @catch (NSException *error) {
-			mak4_native_titles_restore();
+			mkd_native_titles_restore();
 			fprintf(stderr, "FAIL: %s\n", error.reason.UTF8String);
 			return 1;
 		}

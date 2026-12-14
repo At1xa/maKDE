@@ -1,6 +1,6 @@
 /* Requires math.h. SkyLight 26B131 FCMP/FCSEL/FRINTA (not fmin). */
 static inline double
-mak4_reveal_travel(double a, double h, double c, float m, int s)
+mkd_reveal_travel(double a, double h, double c, float m, int s)
 {
 	a = s ? 1 : a;
 	return a >= 0 && a <= 1 ?

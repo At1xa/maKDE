@@ -1,10 +1,10 @@
 #include <sys/xattr.h>
 #include "helpers.h"
 int fixture_kill(pid_t pid, int signal);
-struct mak4_report;
-int fixture_report_row(struct mak4_report *r, const char *dir, int argc,
+struct mkd_report;
+int fixture_report_row(struct mkd_report *r, const char *dir, int argc,
                        char *const argv[]);
-int fixture_report_realtime(struct mak4_report *r, uint64_t start_ms);
+int fixture_report_realtime(struct mkd_report *r, uint64_t start_ms);
 int fixture_status_apply(const char *tool, const char *cached, const char *rec,
                          const char *log, int argc, char *const *argv);
 int fixture_status_restore(const char *rec, const char *log, int argc,
@@ -19,51 +19,51 @@ int fixture_rt_run(const char *rt_root, const char *state, const char *name,
 void fixture_rt_tidy(const char *rt_root, const char *state);
 int fixture_bundle_extract(char *out, size_t cap);
 #define kill fixture_kill
-#define mak4_user_process_named fixture_process_named
-#define mak4_panel_alive fixture_panel_alive
-#define mak4_panel_stop fixture_panel_stop
-#define mak4_panel_spawn fixture_panel_spawn
-#define mak4_report_row fixture_report_row
-#define mak4_report_realtime fixture_report_realtime
-#define mak4_status_owners_apply fixture_status_apply
-#define mak4_status_owners_restore fixture_status_restore
-#define mak4_status_owners_status fixture_status_status
-#define mak4_rt_load fixture_rt_load
-#define mak4_rt_run fixture_rt_run
-#define mak4_rt_tidy fixture_rt_tidy
-#define mak4_bundle_extract fixture_bundle_extract
-#define main mak4_main
-#include "../src/mak4.c"
+#define mkd_user_process_named fixture_process_named
+#define mkd_panel_alive fixture_panel_alive
+#define mkd_panel_stop fixture_panel_stop
+#define mkd_panel_spawn fixture_panel_spawn
+#define mkd_report_row fixture_report_row
+#define mkd_report_realtime fixture_report_realtime
+#define mkd_status_owners_apply fixture_status_apply
+#define mkd_status_owners_restore fixture_status_restore
+#define mkd_status_owners_status fixture_status_status
+#define mkd_rt_load fixture_rt_load
+#define mkd_rt_run fixture_rt_run
+#define mkd_rt_tidy fixture_rt_tidy
+#define mkd_bundle_extract fixture_bundle_extract
+#define main mkd_main
+#include "../src/mkd.c"
 #undef main
 #undef kill
-#undef mak4_user_process_named
-#undef mak4_panel_alive
-#undef mak4_panel_stop
-#undef mak4_panel_spawn
-#undef mak4_report_row
-int mak4_report_row(struct mak4_report *r, const char *dir, int argc,
+#undef mkd_user_process_named
+#undef mkd_panel_alive
+#undef mkd_panel_stop
+#undef mkd_panel_spawn
+#undef mkd_report_row
+int mkd_report_row(struct mkd_report *r, const char *dir, int argc,
                     char *const argv[]);
-#undef mak4_report_realtime
-#undef mak4_status_owners_apply
-#undef mak4_status_owners_restore
-#undef mak4_status_owners_status
-#undef mak4_rt_load
-#undef mak4_rt_run
-#undef mak4_rt_tidy
-#undef mak4_bundle_extract
-int mak4_bundle_extract(char *out, size_t cap);
+#undef mkd_report_realtime
+#undef mkd_status_owners_apply
+#undef mkd_status_owners_restore
+#undef mkd_status_owners_status
+#undef mkd_rt_load
+#undef mkd_rt_run
+#undef mkd_rt_tidy
+#undef mkd_bundle_extract
+int mkd_bundle_extract(char *out, size_t cap);
 
 static int last_poll_wait = -1;
 
 int
 fixture_bundle_extract(char *out, size_t cap)
 {
-	const char *b = getenv("MAK4_FIXTURE_BUNDLE_ROOT");
+	const char *b = getenv("MKD_FIXTURE_BUNDLE_ROOT");
 	if (b && *b) {
 		CHECK((size_t)snprintf(out, cap, "%s", b) < cap);
 		return 1;
 	}
-	return mak4_bundle_extract(out, cap);
+	return mkd_bundle_extract(out, cap);
 }
 
 static int
@@ -78,7 +78,7 @@ fixture_menubar_poll(int want_present, int wait_ms, int step_ms)
 static pid_t
 fixture_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
 {
-	const char *tool = getenv("MAK4_FIXTURE_LAUNCHCTL");
+	const char *tool = getenv("MKD_FIXTURE_LAUNCHCTL");
 	struct vec a = { 0 };
 	pid_t pid;
 	int i;
@@ -87,11 +87,11 @@ fixture_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
 		vpush(&a, tool);
 		for (i = 1; argv[i]; i++)
 			vpush(&a, argv[i]);
-		pid = mak4_spawn(vargv(&a), out_fd, err_fd, chdir_to);
+		pid = mkd_spawn(vargv(&a), out_fd, err_fd, chdir_to);
 		vfree(&a);
 		return pid;
 	}
-	return mak4_spawn(argv, out_fd, err_fd, chdir_to);
+	return mkd_spawn(argv, out_fd, err_fd, chdir_to);
 }
 
 int
@@ -104,12 +104,12 @@ fixture_process_named(const char *name)
 int
 fixture_kill(pid_t pid, int signal)
 {
-	FILE *trace = fopen(getenv("MAK4_FIXTURE_TRACE"), "a");
+	FILE *trace = fopen(getenv("MKD_FIXTURE_TRACE"), "a");
 	CHECK(trace && pid == 12345);
 	fprintf(trace, "signal\t%d\t%d\n", pid, signal);
 	CHECK(fclose(trace) == 0);
-	if (signal && getenv("MAK4_FIXTURE_FAIL") &&
-	    !strcmp(getenv("MAK4_FIXTURE_FAIL"), "restart")) {
+	if (signal && getenv("MKD_FIXTURE_FAIL") &&
+	    !strcmp(getenv("MKD_FIXTURE_FAIL"), "restart")) {
 		errno = EPERM;
 		return -1;
 	}
@@ -129,7 +129,7 @@ fixture_panel_alive(const char *path)
 int
 fixture_panel_stop(const char *path, int drain_ms)
 {
-	const char *fail = getenv("MAK4_FIXTURE_FAIL");
+	const char *fail = getenv("MKD_FIXTURE_FAIL");
 	char *serving = pathf("%s.serving", path);
 	CHECK(!drain_ms == !strstr(path, "/host.pid"));
 	unlink(path);
@@ -155,16 +155,16 @@ pid_t
 fixture_panel_spawn(const char *path, const char *log, char *const argv[],
                     int timeout_ms, int serving)
 {
-	const char *fail = getenv("MAK4_FIXTURE_FAIL"),
-		   *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER"),
-		   *cfg_log = getenv("MAK4_FIXTURE_CFG_LOG");
+	const char *fail = getenv("MKD_FIXTURE_FAIL"),
+		   *barrier = getenv("MKD_FIXTURE_MENU_BARRIER"),
+		   *cfg_log = getenv("MKD_FIXTURE_CFG_LOG");
 	int i;
 	CHECK(log && argv[0] && timeout_ms > 0);
-	CHECK(!getenv("MAK4_NO_PROFILE") && !getenv("MAK4_PEAK") &&
-	      !getenv("MAK4_PARTS"));
+	CHECK(!getenv("MKD_NO_PROFILE") && !getenv("MKD_PEAK") &&
+	      !getenv("MKD_PARTS"));
 	if (cfg_log && *cfg_log) {
 		for (i = 0; argv[i]; i++)
-			if (!strncmp(argv[i], "MAK4_MENU_CONFIG=", 17)) {
+			if (!strncmp(argv[i], "MKD_MENU_CONFIG=", 17)) {
 				FILE *cf = fopen(cfg_log, "a");
 				CHECK(cf);
 				fprintf(cf, "%s\t%s\n",
@@ -182,39 +182,39 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 		CHECK(i == 8 && strstr(argv[0], "/panel-session") &&
 		      !strcmp(argv[1], "--guard=panel") &&
 		      !strcmp(argv[2], "env") &&
-		      !strncmp(argv[3], "MAK4_MENU_CONFIG=", 17) &&
-		      !strncmp(argv[4], "MAK4_STATUS_SETUP=", 18) &&
+		      !strncmp(argv[3], "MKD_MENU_CONFIG=", 17) &&
+		      !strncmp(argv[4], "MKD_STATUS_SETUP=", 18) &&
 		      strstr(argv[5], "/panel-items") &&
 		      !strcmp(argv[6], "panel"));
 		if (fail && !strcmp(fail, "host-start")) {
-			if (getenv("MAK4_FIXTURE_HOST_LOG"))
-				CHECK(mak4_write_text(
-					      log, getenv("MAK4_FIXTURE_HOST_"
+			if (getenv("MKD_FIXTURE_HOST_LOG"))
+				CHECK(mkd_write_text(
+					      log, getenv("MKD_FIXTURE_HOST_"
 					                  "LOG")) == 0);
 			return -1;
 		}
 		file = pathf("%s.serving", path);
-		CHECK(mak4_write_text(file, "ready\n") == 0);
+		CHECK(mkd_write_text(file, "ready\n") == 0);
 		free(file);
 		if (serving >= 0) {
 			CHECK(write(serving, "S", 1) == 1);
 			close(serving);
 		}
-		if (getenv("MAK4_FIXTURE_HOST_DELAY") && barrier)
+		if (getenv("MKD_FIXTURE_HOST_DELAY") && barrier)
 			wait_for_file(barrier, "status");
 		if (fail && !strcmp(fail, "host-ready"))
 			return -1;
 	}
 	if (barrier && strstr(path, "/menus.pid"))
 		usleep(200000);
-	CHECK(mak4_write_text(path, "12345 fixture\n") == 0);
+	CHECK(mkd_write_text(path, "12345 fixture\n") == 0);
 	return 12345;
 }
 
 static void
 trace_argv(const char *tag, int argc, char *const argv[])
 {
-	FILE *trace = fopen(getenv("MAK4_FIXTURE_TRACE"), "a");
+	FILE *trace = fopen(getenv("MKD_FIXTURE_TRACE"), "a");
 	int i;
 
 	CHECK(trace);
@@ -226,17 +226,17 @@ trace_argv(const char *tag, int argc, char *const argv[])
 }
 
 int
-fixture_report_row(struct mak4_report *r, const char *dir, int argc,
+fixture_report_row(struct mkd_report *r, const char *dir, int argc,
                    char *const argv[])
 {
-	const char *fail = getenv("MAK4_FIXTURE_FAIL");
+	const char *fail = getenv("MKD_FIXTURE_FAIL");
 	int status = 0;
 	(void)r;
 	{
 		struct vec a = { 0 };
-		mak4_vpushm(&a, "row", dir, NULL);
+		mkd_vpushm(&a, "row", dir, NULL);
 		vpushv(&a, argc, (char **)argv);
-		trace_argv("mak4-report", (int)a.n, a.v);
+		trace_argv("mkd-report", (int)a.n, a.v);
 		vfree(&a);
 	}
 	if (fail && !strcmp(fail, "icon-theme-row") && argc >= 1 &&
@@ -253,12 +253,12 @@ fixture_report_row(struct mak4_report *r, const char *dir, int argc,
 }
 
 int
-fixture_report_realtime(struct mak4_report *r, uint64_t start_ms)
+fixture_report_realtime(struct mkd_report *r, uint64_t start_ms)
 {
 	char s[32];
 	(void)r;
 	snprintf(s, sizeof(s), "%llu", (unsigned long long)start_ms);
-	trace_argv("mak4-report", 2, (char *[]){ "realtime", s });
+	trace_argv("mkd-report", 2, (char *[]){ "realtime", s });
 	puts("PASS: fixture report");
 	return 0;
 }
@@ -266,17 +266,17 @@ fixture_report_realtime(struct mak4_report *r, uint64_t start_ms)
 static int
 fixture_status_common(const char *verb, const char *rec, const char *log)
 {
-	const char *fail = getenv("MAK4_FIXTURE_FAIL");
+	const char *fail = getenv("MKD_FIXTURE_FAIL");
 
-	trace_argv("mak4-status-owners", 3,
+	trace_argv("mkd-status-owners", 3,
 	           (char *[]){ (char *)verb, (char *)rec, (char *)log });
 	if (!strcmp(verb, "apply")) {
-		const char *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER");
+		const char *barrier = getenv("MKD_FIXTURE_MENU_BARRIER");
 		char *host =
-			pathf("%s/mak4/panel/host.pid", getenv("MAK4_ROOT"));
-		char *serving = pathf("%s/mak4/panel/host.pid.serving",
-		                      getenv("MAK4_ROOT"));
-		if (getenv("MAK4_FIXTURE_HOST_DELAY"))
+			pathf("%s/makde/panel/host.pid", getenv("MKD_ROOT"));
+		char *serving = pathf("%s/makde/panel/host.pid.serving",
+		                      getenv("MKD_ROOT"));
+		if (getenv("MKD_FIXTURE_HOST_DELAY"))
 			CHECK(!file_exists(host));
 		CHECK(file_exists(serving));
 		free(host);
@@ -328,15 +328,15 @@ fixture_rt_load(const char *rt_root, const char *state, int nnames,
 	(void)dylib;
 	(void)pid;
 
-	mak4_vpushm(&a, rt_root, state, "load", NULL);
+	mkd_vpushm(&a, rt_root, state, "load", NULL);
 	vpushv(&a, nnames, (char **)names);
-	trace_argv("mak4-runtime", (int)a.n, a.v);
+	trace_argv("mkd-runtime", (int)a.n, a.v);
 	vfree(&a);
 	CHECK(mode != NULL);
 	if (!strcmp(mode, "0"))
 		CHECK(nnames == 1 && !strcmp(names[0], "finder-preview"));
-	else if (getenv("MAK4_FIXTURE_AGGREGATE")) {
-		char *p = pathf("%s/mak4/restart-Finder", getenv("MAK4_ROOT"));
+	else if (getenv("MKD_FIXTURE_AGGREGATE")) {
+		char *p = pathf("%s/makde/restart-Finder", getenv("MKD_ROOT"));
 
 		CHECK(!strcmp(mode, file_exists(p) ? "force" : "1"));
 		free(p);
@@ -348,13 +348,13 @@ int
 fixture_rt_run(const char *rt_root, const char *state, const char *name,
                int do_load, int argc, char *const *argv)
 {
-	const char *fail = getenv("MAK4_FIXTURE_FAIL");
+	const char *fail = getenv("MKD_FIXTURE_FAIL");
 	struct vec a = { 0 };
 
-	mak4_vpushm(&a, rt_root, state, "run", name, do_load ? "1" : "0",
+	mkd_vpushm(&a, rt_root, state, "run", name, do_load ? "1" : "0",
 	            NULL);
 	vpushv(&a, argc, (char **)argv);
-	trace_argv("mak4-runtime", (int)a.n, a.v);
+	trace_argv("mkd-runtime", (int)a.n, a.v);
 	vfree(&a);
 	if (fail && !strcmp(fail, "frames-restore") &&
 	    !strcmp(name, "dock-background") && argc >= 1 &&
@@ -383,7 +383,7 @@ fixture_rt_run(const char *rt_root, const char *state, const char *name,
 void
 fixture_rt_tidy(const char *rt_root, const char *state)
 {
-	trace_argv("mak4-runtime", 3,
+	trace_argv("mkd-runtime", 3,
 	           (char *[]){ (char *)rt_root, (char *)state, "tidy" });
 }
 
@@ -391,8 +391,8 @@ static int
 fixture(int argc, char **argv)
 {
 	const char *name = strrchr(argv[0], '/'),
-		   *fail = getenv("MAK4_FIXTURE_FAIL");
-	FILE *trace = fopen(getenv("MAK4_FIXTURE_TRACE"), "a");
+		   *fail = getenv("MKD_FIXTURE_FAIL");
+	FILE *trace = fopen(getenv("MKD_FIXTURE_TRACE"), "a");
 	int i;
 	name = name ? name + 1 : argv[0];
 	CHECK(trace);
@@ -401,23 +401,23 @@ fixture(int argc, char **argv)
 		fprintf(trace, "\t%s", argv[i]);
 	fputc('\n', trace);
 	CHECK(fclose(trace) == 0);
-	if (!strcmp(name, "mak4-root")) {
+	if (!strcmp(name, "mkd-root")) {
 		if (argc == 3)
 			return 0;
 		CHECK(argc > 3);
 		execv(argv[3], argv + 3);
 		return 127;
 	}
-	if (!strcmp(name, "mak4-windowserver")) {
-		const char *ov = getenv("MAK4_ROOT"),
+	if (!strcmp(name, "mkd-windowserver")) {
+		const char *ov = getenv("MKD_ROOT"),
 			   *msg = "PASS: fixture server\n";
 		char *loaded =
 			(ov && *ov) ?
-				pathf("%s/mak4/fixture-overview-loaded", ov) :
+				pathf("%s/makde/fixture-overview-loaded", ov) :
 				NULL;
 		char *styled =
 			(ov && *ov) ?
-				pathf("%s/mak4/fixture-style-loaded", ov) :
+				pathf("%s/makde/fixture-style-loaded", ov) :
 				NULL;
 		int rc = 0, batch = argc >= 6 && !strcmp(argv[1], "batch");
 		int s0 = batch ? 5 : 1, s1 = batch ? argc : 2;
@@ -428,7 +428,7 @@ fixture(int argc, char **argv)
 			if (batch && !strcmp(c, "no-overview"))
 				continue;
 			if (batch)
-				trace_argv("mak4-windowserver", 4,
+				trace_argv("mkd-windowserver", 4,
 				           (char *[]){ (char *)c, argv[2],
 				                       argv[3], argv[4] });
 			hit_fail = fail && (!strcmp(fail, c) ||
@@ -455,7 +455,7 @@ fixture(int argc, char **argv)
 				      "(0/5 hooks).\n";
 			} else if (!strcmp(c, "style-status")) {
 				msg = (styled && file_exists(styled) &&
-				       !getenv("MAK4_FIXTURE_STYLE_NATIVE")) ?
+				       !getenv("MKD_FIXTURE_STYLE_NATIVE")) ?
 				              "PASS: native menu-bar style "
 				              "active (5/5 hooks, 1 "
 				              "context(s)).\n" :
@@ -471,7 +471,7 @@ fixture(int argc, char **argv)
 				msg = "HALT: wallpaper runtime unloaded.\n";
 			} else if (!strcmp(c, "overview-status"))
 				msg = (loaded && file_exists(loaded) &&
-				       !getenv("MAK4_FIXTURE_OVERVIEW_HALT")) ?
+				       !getenv("MKD_FIXTURE_OVERVIEW_HALT")) ?
 				              "PASS: wallpaper runtime "
 				              "loaded.\n" :
 				              "HALT: wallpaper runtime is not "
@@ -484,7 +484,7 @@ fixture(int argc, char **argv)
 		}
 		free(loaded);
 		free(styled);
-		CHECK(mak4_write_text(argv[4], msg) == 0);
+		CHECK(mkd_write_text(argv[4], msg) == 0);
 		return rc;
 	}
 	if (!strcmp(name, "defaults")) {
@@ -507,7 +507,7 @@ fixture(int argc, char **argv)
 		static const char is_tag[65] =
 			"0123456789abcdef0123456789abcdef"
 			"0123456789abcdef0123456789abcdef";
-		const char *istore = getenv("MAK4_ICON_STORE");
+		const char *istore = getenv("MKD_ICON_STORE");
 		CHECK(argc >= 2);
 		if (!strcmp(argv[1], "prepare")) {
 			char *body;
@@ -522,7 +522,7 @@ fixture(int argc, char **argv)
 			if (istore && *istore) {
 				char *p = pathf("%s/%s", istore, is_uuid);
 				test_write_text(p, "icon");
-				CHECK(setxattr(p, "org.mak4.icon-theme",
+				CHECK(setxattr(p, "org.makde.icon-theme",
 				               is_tag, 64, 0,
 				               XATTR_NOFOLLOW) == 0);
 				free(p);
@@ -584,10 +584,10 @@ fixture(int argc, char **argv)
 		return 0;
 	}
 	if (!strcmp(name, "panel-items")) {
-		const char *cfg_log = getenv("MAK4_FIXTURE_CFG_LOG");
+		const char *cfg_log = getenv("MKD_FIXTURE_CFG_LOG");
 		CHECK(argc >= 2);
 		if (cfg_log && *cfg_log) {
-			const char *mc = getenv("MAK4_MENU_CONFIG");
+			const char *mc = getenv("MKD_MENU_CONFIG");
 			FILE *cf = fopen(cfg_log, "a");
 			CHECK(cf);
 			fprintf(cf, "panel-items:%s\t%s\n", argv[1],
@@ -608,7 +608,7 @@ fixture(int argc, char **argv)
 	}
 	if (!strcmp(name, "dock-call")) {
 		if (argc >= 3 && !strcmp(argv[2], "frames-status")) {
-			puts(getenv("MAK4_FIXTURE_DOCK_RETIRED") ?
+			puts(getenv("MKD_FIXTURE_DOCK_RETIRED") ?
 			             "PASS: Dock production retired" :
 			             "ERROR: Dock production active");
 			return 0;
@@ -624,7 +624,7 @@ fixture(int argc, char **argv)
 	}
 	if (!strcmp(name, "menubar-bar") && argc >= 3 &&
 	    !strcmp(argv[2], "on")) {
-		const char *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER");
+		const char *barrier = getenv("MKD_FIXTURE_MENU_BARRIER");
 		if (barrier)
 			wait_for_file(barrier, "status");
 		if (fail && !strcmp(fail, "menus"))
@@ -690,12 +690,12 @@ expect_panel_on_fail(const char *tmp, const char *trace,
 	pid_t child;
 	if (barrier) {
 		mkdir_p(barrier);
-		CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", barrier, 1) == 0);
+		CHECK(setenv("MKD_FIXTURE_MENU_BARRIER", barrier, 1) == 0);
 	}
 	if (delay)
-		CHECK(setenv("MAK4_FIXTURE_HOST_DELAY", "1", 1) == 0);
-	CHECK(mak4_write_text(trace, "") == 0 &&
-	      setenv("MAK4_FIXTURE_FAIL", fail_val, 1) == 0);
+		CHECK(setenv("MKD_FIXTURE_HOST_DELAY", "1", 1) == 0);
+	CHECK(mkd_write_text(trace, "") == 0 &&
+	      setenv("MKD_FIXTURE_FAIL", fail_val, 1) == 0);
 	if (!(child = fork_checked()))
 		_exit(panel_bc("on"));
 	CHECK(wait_status(child) != 0 && panel_alive("host") != 0 &&
@@ -706,9 +706,9 @@ expect_panel_on_fail(const char *tmp, const char *trace,
 		      (strstr(text, "\tapply\t") != NULL) == want_apply);
 		free(text);
 	}
-	unsetenv("MAK4_FIXTURE_FAIL");
-	unsetenv("MAK4_FIXTURE_HOST_DELAY");
-	unsetenv("MAK4_FIXTURE_MENU_BARRIER");
+	unsetenv("MKD_FIXTURE_FAIL");
+	unsetenv("MKD_FIXTURE_HOST_DELAY");
+	unsetenv("MKD_FIXTURE_MENU_BARRIER");
 	if (barrier) {
 		remove_tree(barrier);
 		free(barrier);
@@ -723,7 +723,7 @@ run_cli(int quiet, ...)
 	pid_t pid;
 	va_list ap;
 
-	av[ac++] = "mak4";
+	av[ac++] = "mkd";
 	va_start(ap, quiet);
 	while (ac < 7 && (a = va_arg(ap, char *)))
 		av[ac++] = a;
@@ -732,7 +732,7 @@ run_cli(int quiet, ...)
 	if (!(pid = fork_checked())) {
 		if (quiet)
 			silence_fd(STDOUT_FILENO), silence_fd(STDERR_FILENO);
-		_exit(mak4_main(ac, av));
+		_exit(mkd_main(ac, av));
 	}
 	return wait_status(pid);
 }
@@ -745,7 +745,7 @@ run_cli_out(char **out, ...)
 	pid_t pid;
 	va_list ap;
 
-	av[ac++] = "mak4";
+	av[ac++] = "mkd";
 	va_start(ap, out);
 	while (ac < 7 && (a = va_arg(ap, char *)))
 		av[ac++] = a;
@@ -757,7 +757,7 @@ run_cli_out(char **out, ...)
 		dup2(p[1], STDOUT_FILENO);
 		close(p[1]);
 		silence_fd(STDERR_FILENO);
-		_exit(mak4_main(ac, av));
+		_exit(mkd_main(ac, av));
 	}
 	close(p[1]);
 	*out = read_descriptor(p[0], 1);
@@ -791,13 +791,13 @@ check_panel_start_aborted(const char *trace, const char *fail_val,
                           const char *only, const char *prof,
                           const char *saved_prof)
 {
-	CHECK(mak4_write_text(trace, "") == 0 &&
-	      setenv("MAK4_FIXTURE_FAIL", fail_val, 1) == 0 &&
+	CHECK(mkd_write_text(trace, "") == 0 &&
+	      setenv("MKD_FIXTURE_FAIL", fail_val, 1) == 0 &&
 	      run_all("on", only) != 0);
-	unsetenv("MAK4_FIXTURE_FAIL");
+	unsetenv("MKD_FIXTURE_FAIL");
 	CHECK(!is_on("panel"));
 	TEST_REJECT_TRACE(trace, "panel-items\tserver-settings");
-	TEST_REJECT_TRACE(trace, "mak4-status-owners\tapply");
+	TEST_REJECT_TRACE(trace, "mkd-status-owners\tapply");
 	TEST_REJECT_TRACE(trace, "outputs-retire ");
 	TEST_REJECT_TRACE(trace, "overview-load");
 	if (prof && saved_prof)
@@ -811,7 +811,7 @@ check_icon_step(const char *trace, const char *mark, const char *verb,
 {
 	char *av[1] = { arg };
 
-	CHECK(mak4_write_text(trace, "") == 0 &&
+	CHECK(mkd_write_text(trace, "") == 0 &&
 	      module_run("icon-theme", verb, arg ? 1 : 0, arg ? av : NULL) ==
 	              0 &&
 	      theme_active() == want_act && is_on("icon-theme") == want_on &&
@@ -839,12 +839,12 @@ main(int argc, char **argv)
 {
 	char tmp[PATH_MAX], binary[PATH_MAX];
 	const char *tools[] = {
-		"bin/defaults",           "build/mak4-root",
+		"bin/defaults",           "build/mkd-root",
 		"build/menubar-bar",      "build/menubar-status",
 		"build/panel-items",      "build/dock-call",
 		"build/window-buttons",   "build/foldericon-core",
 		"build/appicon-core",     "build/launchctl",
-		"build/mak4-windowserver"
+		"build/mkd-windowserver"
 	};
 	char *path, *trace, *text, *backup, *mb, *db, *pr, *istore;
 	size_t i;
@@ -852,14 +852,14 @@ main(int argc, char **argv)
 
 	spawn_proc = fixture_spawn;
 	menubar_poll_fn = fixture_menubar_poll;
-	if (getenv("MAK4_FIXTURE_TRACE"))
-		return !strcmp(argv[0], getenv("MAK4_FIXTURE_BINARY")) ?
-		               mak4_main(argc, argv) :
+	if (getenv("MKD_FIXTURE_TRACE"))
+		return !strcmp(argv[0], getenv("MKD_FIXTURE_BINARY")) ?
+		               mkd_main(argc, argv) :
 		               fixture(argc, argv);
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	argv0 = "mak4-lifecycle-test";
+	argv0 = "mkd-lifecycle-test";
 	CHECK(realpath(argv[0], binary));
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-lifecycle");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-lifecycle");
 	test_write_textf(tmp, "job",
 	                 "5 apps checked, 0 unavailable.\nERROR: actual "
 	                 "restoration failure\n");
@@ -868,14 +868,14 @@ main(int argc, char **argv)
 		int p[2];
 		CHECK(pipe(p) == 0);
 		if (!(child = fork_checked())) {
-			struct mak4_report rep;
+			struct mkd_report rep;
 			int r;
 			close(p[0]);
 			dup2(p[1], STDOUT_FILENO);
 			close(p[1]);
-			mak4_report_init(&rep);
+			mkd_report_init(&rep);
 			rep.colour = 0;
-			r = mak4_report_row(&rep, tmp, 2,
+			r = mkd_report_row(&rep, tmp, 2,
 			                    (char *[]){ "Panel", "job" });
 			fflush(NULL);
 			_exit(r);
@@ -890,15 +890,15 @@ main(int argc, char **argv)
 	}
 
 	root = tmp;
-	dock_state = pathf("%s/mak4", tmp);
+	dock_state = pathf("%s/makde", tmp);
 	panel_state = pathf("%s/panel", dock_state);
-	settings = pathf("%s/home/.config/mak4", tmp);
+	settings = pathf("%s/home/.config/makde", tmp);
 	panel_config = pathf("%s/panel.json", settings);
 	trace = pathf("%s/trace", tmp);
 	istore = pathf("%s/icon-store", tmp);
 	mkdir_p(istore);
 	path = pathf("%s/data", tmp);
-	CHECK(setenv("MAK4_DATA_DIR", path, 1) == 0);
+	CHECK(setenv("MKD_DATA_DIR", path, 1) == 0);
 	test_write_textf(path, "assets/panel/pieces.tsv", "frame\tsouth\t0\n");
 	test_write_textf(path, "assets/tasks/pieces.tsv",
 	                 "frame\tnormal\t0\n");
@@ -908,12 +908,12 @@ main(int argc, char **argv)
 	free(path);
 	unsetenv("XDG_DATA_HOME");
 	unsetenv("XDG_CONFIG_HOME");
-	unsetenv("MAK4_VENDOR_DIR");
-	CHECK(setenv("MAK4_ICON_STORE", istore, 1) == 0 &&
-	      setenv("MAK4_FIXTURE_TRACE", trace, 1) == 0 &&
-	      setenv("MAK4_FIXTURE_BINARY", binary, 1) == 0 &&
-	      setenv("MAK4_ROOT", tmp, 1) == 0 &&
-	      setenv("MAK4_CONFIG_DIR", settings, 1) == 0 &&
+	unsetenv("MKD_VENDOR_DIR");
+	CHECK(setenv("MKD_ICON_STORE", istore, 1) == 0 &&
+	      setenv("MKD_FIXTURE_TRACE", trace, 1) == 0 &&
+	      setenv("MKD_FIXTURE_BINARY", binary, 1) == 0 &&
+	      setenv("MKD_ROOT", tmp, 1) == 0 &&
+	      setenv("MKD_CONFIG_DIR", settings, 1) == 0 &&
 	      setenv("TMPDIR", tmp, 1) == 0);
 	path = pathf("%s/home", tmp);
 	CHECK(setenv("HOME", path, 1) == 0);
@@ -923,46 +923,46 @@ main(int argc, char **argv)
 	free(path);
 	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	path = pathf("%s/build/launchctl", tmp);
-	CHECK(setenv("MAK4_FIXTURE_LAUNCHCTL", path, 1) == 0);
+	CHECK(setenv("MKD_FIXTURE_LAUNCHCTL", path, 1) == 0);
 	free(path);
 
 	path = pathf("%s/menu-barrier", tmp);
 	mkdir_p(path);
-	CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", path, 1) == 0 &&
-	      setenv("MAK4_FIXTURE_HOST_DELAY", "1", 1) == 0 &&
+	CHECK(setenv("MKD_FIXTURE_MENU_BARRIER", path, 1) == 0 &&
+	      setenv("MKD_FIXTURE_HOST_DELAY", "1", 1) == 0 &&
 	      panel_bc("on") == 0);
-	unsetenv("MAK4_FIXTURE_HOST_DELAY");
-	unsetenv("MAK4_FIXTURE_MENU_BARRIER");
+	unsetenv("MKD_FIXTURE_HOST_DELAY");
+	unsetenv("MKD_FIXTURE_MENU_BARRIER");
 	remove_tree(path);
 	free(path);
 	CHECK(panel_alive("host") == 0 && panel_alive("menus") == 0 &&
-	      mak4_write_text(trace, "") == 0 && panel_bc("off") == 0);
+	      mkd_write_text(trace, "") == 0 && panel_bc("off") == 0);
 	path = pathf("menubar-bar\t%s\toff\n", root);
 	TEST_REJECT_TRACE(trace, "height");
 	check_trace_order(
 		trace,
-		(const char *[]){ "mak4-windowserver\tkawase-off\t",
-		                  "mak4-windowserver\toutputs-restore\t",
+		(const char *[]){ "mkd-windowserver\tkawase-off\t",
+		                  "mkd-windowserver\toutputs-restore\t",
 		                  path },
 		3);
 	check_trace_order(
 		trace,
-		(const char *[]){ "mak4-windowserver\toutputs-restore\t",
+		(const char *[]){ "mkd-windowserver\toutputs-restore\t",
 		                  "\trestore\t" },
 		2);
 	free(path);
 	CHECK(panel_alive("host") != 0 && panel_alive("menus") != 0 &&
 	      !is_on("panel") && panel_bc("off") == 0);
 	CHECK(finder_features_on() == (FF_PREVIEW | 2));
-	CHECK(setenv("MAK4_FIXTURE_FAIL", "finder-preview", 1) == 0 &&
+	CHECK(setenv("MKD_FIXTURE_FAIL", "finder-preview", 1) == 0 &&
 	      finder_features_on() == 2);
-	CHECK(setenv("MAK4_FIXTURE_FAIL", "finder-buttons", 1) == 0 &&
+	CHECK(setenv("MKD_FIXTURE_FAIL", "finder-buttons", 1) == 0 &&
 	      finder_features_on() == FF_PREVIEW);
-	CHECK(setenv("MAK4_FIXTURE_FAIL", "finder-both", 1) == 0 &&
+	CHECK(setenv("MKD_FIXTURE_FAIL", "finder-both", 1) == 0 &&
 	      finder_features_on() == 0);
-	unsetenv("MAK4_FIXTURE_FAIL");
+	unsetenv("MKD_FIXTURE_FAIL");
 	CHECK(dock_load("force", 1, (char *[]){ "finder-preview" }) == 0 &&
-	      getenv("MAK4_RELAUNCH") == NULL);
+	      getenv("MKD_RELAUNCH") == NULL);
 
 	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "menus", -1);
 	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "status", -1);
@@ -973,7 +973,7 @@ main(int argc, char **argv)
 	CHECK(panel_bc("on") == 0 && panel_bc("off") == 0);
 
 	backup = pathf("%s/finder-preferences", settings);
-	CHECK(mak4_write_text(trace, "") == 0);
+	CHECK(mkd_write_text(trace, "") == 0);
 	test_write_text(
 		backup,
 		"domain\tAbsent\t-bool\t<unset>\ndomain\tEmpty\t-string\t\n"
@@ -988,19 +988,19 @@ main(int argc, char **argv)
 	TEST_EXPECT_TRACE(trace,
 	                  "defaults\twrite\tdomain\tEnabled\t-bool\ttrue\n");
 
-	CHECK(mak4_write_text(backup, "domain\tExisting\t-bool\t0\n") == 0 &&
-	      setenv("MAK4_FIXTURE_FAIL", "defaults", 1) == 0);
+	CHECK(mkd_write_text(backup, "domain\tExisting\t-bool\t0\n") == 0 &&
+	      setenv("MKD_FIXTURE_FAIL", "defaults", 1) == 0);
 	if (!(child = fork_checked()))
 		_exit(finder_tweaks("off"));
 	CHECK(wait_status(child) != 0 && file_exists(backup) &&
-	      setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
+	      setenv("MKD_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
 	      panel_bc("off") != 0 && is_on("panel"));
-	unsetenv("MAK4_FIXTURE_FAIL");
+	unsetenv("MKD_FIXTURE_FAIL");
 	CHECK(panel_bc("off") == 0 && !is_on("panel") && !is_on("menu-bar") &&
-	      mak4_write_text(trace, "") == 0 && menu_bar_cmd("on") == 0 &&
+	      mkd_write_text(trace, "") == 0 && menu_bar_cmd("on") == 0 &&
 	      is_on("menu-bar"));
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\tkawase-on ");
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\tstyle-set {");
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\tkawase-on ");
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\tstyle-set {");
 	{
 		char *st_json = pathf("%s/fixture-style-loaded", dock_state),
 		     *js = read_text(st_json),
@@ -1020,9 +1020,9 @@ main(int argc, char **argv)
 			"\"opacity\":0.65,\"opacityMode\":\"opaque\","
 			"\"backgroundContrast\":false,\"saturation\":150,"
 			"\"height\":28,\"thickness\":40,\"radius\":6}\n");
-		CHECK(setenv("MAK4_MENU_CONFIG", mcfg, 1) == 0);
+		CHECK(setenv("MKD_MENU_CONFIG", mcfg, 1) == 0);
 		menu_bar_style_build(kw, sizeof(kw), st, sizeof(st));
-		unsetenv("MAK4_MENU_CONFIG");
+		unsetenv("MKD_MENU_CONFIG");
 		CHECK(!strcmp(kw, "kawase-on 9 1500 7 1000 1000") &&
 		      strstr(st, "\"bg\":\"#112233\"") &&
 		      strstr(st, "\"fg\":\"#cccccc\"") &&
@@ -1036,39 +1036,39 @@ main(int argc, char **argv)
 	TEST_REJECT_TRACE(trace, "menubar-status");
 	TEST_REJECT_TRACE(trace, "dock-call");
 	TEST_REJECT_TRACE(trace, "dock-background");
-	CHECK(mak4_write_text(trace, "") == 0 && menu_bar_cmd("status") == 0);
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\tstyle-status\t");
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\tkawase-status\t");
-	CHECK(setenv("MAK4_FIXTURE_STYLE_NATIVE", "1", 1) == 0 &&
+	CHECK(mkd_write_text(trace, "") == 0 && menu_bar_cmd("status") == 0);
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\tstyle-status\t");
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\tkawase-status\t");
+	CHECK(setenv("MKD_FIXTURE_STYLE_NATIVE", "1", 1) == 0 &&
 	      menu_bar_cmd("status") != 0);
-	unsetenv("MAK4_FIXTURE_STYLE_NATIVE");
-	CHECK(mak4_write_text(trace, "") == 0 && panel_bc("on") == 0 &&
+	unsetenv("MKD_FIXTURE_STYLE_NATIVE");
+	CHECK(mkd_write_text(trace, "") == 0 && panel_bc("on") == 0 &&
 	      !is_on("menu-bar") && is_on("panel"));
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\tstyle-restore\t");
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\tstyle-restore\t");
 	CHECK(menu_bar_cmd("on") != 0 && !is_on("menu-bar") &&
 	      module_run("dock/background", "on", 0, NULL) != 0 &&
 	      panel_bc("off") == 0 && !is_on("panel") &&
 	      menu_bar_cmd("on") == 0 &&
-	      setenv("MAK4_FIXTURE_FAIL", "style-restore", 1) == 0 &&
+	      setenv("MKD_FIXTURE_FAIL", "style-restore", 1) == 0 &&
 	      menu_bar_cmd("off") != 0 && is_on("menu-bar"));
-	unsetenv("MAK4_FIXTURE_FAIL");
-	CHECK(mak4_write_text(trace, "") == 0 && menu_bar_cmd("off") == 0 &&
+	unsetenv("MKD_FIXTURE_FAIL");
+	CHECK(mkd_write_text(trace, "") == 0 && menu_bar_cmd("off") == 0 &&
 	      !is_on("menu-bar"));
 	check_trace_order(
 		trace,
-		(const char *[]){ "mak4-windowserver\tstyle-restore\t",
-		                  "mak4-windowserver\tkawase-off\t" },
+		(const char *[]){ "mkd-windowserver\tstyle-restore\t",
+		                  "mkd-windowserver\tkawase-off\t" },
 		2);
 
 	test_write_textf(tmp, "config/icons.tsv",
 	                 "place\tfolder\tplaces/folder\n");
 	unlink(backup);
 	self = binary;
-	CHECK(setenv("MAK4_FIXTURE_AGGREGATE", "1", 1) == 0);
+	CHECK(setenv("MKD_FIXTURE_AGGREGATE", "1", 1) == 0);
 
 	path = pathf("%s/reports-on", tmp);
-	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 &&
-	      mak4_write_text(trace, "") == 0 && run_all("on", NULL) == 0);
+	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
+	      mkd_write_text(trace, "") == 0 && run_all("on", NULL) == 0);
 	check_reports(path);
 	pr = read_rel(path, "panel");
 	mb = read_rel(path, "menu-bar");
@@ -1083,21 +1083,21 @@ main(int argc, char **argv)
 	free(db);
 	free(path);
 	CHECK(state_alive_in(dock_state, "window-buttons") == 0);
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-load\t");
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\toverview-load\t");
 	TEST_EXPECT_TRACE(trace,
-	                  "mak4-windowserver\toverview-tiling 48 0 1\t");
+	                  "mkd-windowserver\toverview-tiling 48 0 1\t");
 	TEST_EXPECT_TRACE(trace, "window-buttons.pid");
 	TEST_REJECT_TRACE(trace, "foldericon-core\tapply\t");
 	TEST_REJECT_TRACE(trace, "launchctl\tbootstrap\t");
 	check_trace_order(
 		trace,
 		(const char *[]){ "\tload\tfinder-preview\n",
-		                  "dock-call\torg.mak4.windowbuttons." },
+		                  "dock-call\torg.makde.windowbuttons." },
 		2);
 
 	path = pathf("%s/reports-off", tmp);
-	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 &&
-	      mak4_write_text(trace, "") == 0 && run_all("off", NULL) == 0);
+	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
+	      mkd_write_text(trace, "") == 0 && run_all("off", NULL) == 0);
 	check_reports(path);
 	CHECK(state_alive_in(dock_state, "window-buttons") != 0);
 	pr = read_rel(path, "panel");
@@ -1107,12 +1107,12 @@ main(int argc, char **argv)
 	free(pr);
 	free(mb);
 	free(path);
-	TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-unload\t");
+	TEST_EXPECT_TRACE(trace, "mkd-windowserver\toverview-unload\t");
 	TEST_REJECT_TRACE(trace, "foldericon-core\trestore\t");
 
 	path = pathf("%s/reports-panel-off", tmp);
-	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 &&
-	      mak4_write_text(trace, "") == 0 && run_all("off", "panel") == 0);
+	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
+	      mkd_write_text(trace, "") == 0 && run_all("off", "panel") == 0);
 	check_reports(path);
 	for (i = 0; i < LEN(modules); i++) {
 		char *file = job_file(modules[i].name),
@@ -1127,27 +1127,27 @@ main(int argc, char **argv)
 	TEST_REJECT_TRACE(trace, "\tapply\t");
 	TEST_REJECT_TRACE(trace, "\trestore\t");
 	TEST_REJECT_TRACE(trace, "defaults\twrite\t");
-	TEST_EXPECT_TRACE(trace, "mak4-report\trow\t");
+	TEST_EXPECT_TRACE(trace, "mkd-report\trow\t");
 	TEST_EXPECT_TRACE(trace, "\tMenu bar\t");
 	TEST_EXPECT_TRACE(trace, "\tDock\t");
 	TEST_EXPECT_TRACE(trace, "\tFinder\t");
 	TEST_EXPECT_TRACE(trace, "\tIcon theme\t");
 
-	CHECK(setenv("MAK4_FIXTURE_FAIL", "icon-theme-row", 1) == 0 &&
+	CHECK(setenv("MKD_FIXTURE_FAIL", "icon-theme-row", 1) == 0 &&
 	      run_all("off", "panel") == 0 && run_all("status", NULL) != 0);
-	unsetenv("MAK4_FIXTURE_FAIL");
+	unsetenv("MKD_FIXTURE_FAIL");
 
 	CHECK(run_all("on", NULL) == 0 &&
-	      setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
-	      mak4_write_text(trace, "") == 0 && run_all("off", NULL) != 0 &&
+	      setenv("MKD_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
+	      mkd_write_text(trace, "") == 0 && run_all("off", NULL) != 0 &&
 	      panel_alive("host") != 0 && panel_alive("menus") != 0);
 	TEST_REJECT_TRACE(trace, "\tspawn\t");
-	unsetenv("MAK4_FIXTURE_FAIL");
+	unsetenv("MKD_FIXTURE_FAIL");
 	CHECK(run_all("off", NULL) == 0);
 
 	path = pathf("%s/reports-menu-bar-on", tmp);
-	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 &&
-	      mak4_write_text(trace, "") == 0 &&
+	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
+	      mkd_write_text(trace, "") == 0 &&
 	      run_all("on", "menu-bar") == 0);
 	check_reports(path);
 	CHECK(is_on("menu-bar") && !is_on("panel"));
@@ -1171,7 +1171,7 @@ main(int argc, char **argv)
 	free(mb);
 	free(path);
 	CHECK(run_all("status", "menu-bar") == 0);
-	/* Saved module profile: -m -d -f -b persists across mak4 0 -> mak4 1
+	/* Saved module profile: -m -d -f -b persists across mkd 0 -> mkd 1
 	 * and lives under settings, NEVER inside source repo root. */
 	{
 		char *prof = pathf("%s/modules", settings),
@@ -1191,9 +1191,9 @@ main(int argc, char **argv)
 		CHECK(run_all("off", NULL) == 0 && !is_on("menu-bar") &&
 		      !is_on("dock/background") && !is_on("window-buttons") &&
 		      !is_on("panel"));
-		/* mak4 0 must NOT clear or overwrite saved profile. */
+		/* mkd 0 must NOT clear or overwrite saved profile. */
 		check_file_eq(prof, saved_prof);
-		/* mak4 1 starts saved profile (-m -d -f -b), NOT panel! */
+		/* mkd 1 starts saved profile (-m -d -f -b), NOT panel! */
 		CHECK(run_all("on", NULL) == 0 && !is_on("panel") &&
 		      is_on("menu-bar") && is_on("dock/background") &&
 		      is_on("dock/finder-icon") && is_on("dock/trash-icon") &&
@@ -1208,7 +1208,7 @@ main(int argc, char **argv)
 		check_panel_start_aborted(trace, "style-restore", "panel",
 		                          prof, saved_prof);
 		CHECK(is_on("menu-bar") && is_on("dock/background"));
-		/* P1-4: theme reload passes MAK4_NO_PROFILE=1 so even a failed
+		/* P1-4: theme reload passes MKD_NO_PROFILE=1 so even a failed
 		 * second-phase reload leaves saved modules intact. */
 		test_write_textf(tmp,
 		                 "data/cache/oxygen-default-v6.8.4-16b/panel/"
@@ -1236,30 +1236,30 @@ main(int argc, char **argv)
 		                 "name=oxygen\nversion=v6.8.4-16b\n");
 		test_write_textf(tmp, "config/panel.json", "{}\n");
 		test_write_textf(tmp, "config/menubar.json", "{}\n");
-		CHECK(setenv("MAK4_FIXTURE_FAIL", "style-set", 1) == 0);
+		CHECK(setenv("MKD_FIXTURE_FAIL", "style-set", 1) == 0);
 		if (!(child = fork_checked())) {
 			silence_fd(STDOUT_FILENO), silence_fd(STDERR_FILENO);
-			_exit(mak4_theme_switch(root, self, settings, 1,
+			_exit(mkd_theme_switch(root, self, settings, 1,
 			                        (char *[]){ "oxygen" }));
 		}
 		CHECK(wait_status(child) != 0);
-		unsetenv("MAK4_FIXTURE_FAIL");
+		unsetenv("MKD_FIXTURE_FAIL");
 		CHECK(!is_on("menu-bar") && !is_on("dock/background") &&
 		      !is_on("finder/folder-previews") &&
 		      !is_on("window-buttons"));
 		check_file_eq(prof, saved_prof);
-		/* mak4 1 recovers all saved modules cleanly. */
+		/* mkd 1 recovers all saved modules cleanly. */
 		CHECK(run_all("on", NULL) == 0 && !is_on("panel") &&
 		      is_on("menu-bar") && is_on("dock/background") &&
 		      is_on("dock/finder-icon") && is_on("dock/trash-icon") &&
 		      is_on("window-buttons"));
-		/* Direct MAK4_NO_PROFILE=1 suppresses profile writes. */
-		CHECK(setenv("MAK4_NO_PROFILE", "1", 1) == 0 &&
+		/* Direct MKD_NO_PROFILE=1 suppresses profile writes. */
+		CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
 		      !run_cli(0, "-b", "0", NULL) &&
 		      !is_on("window-buttons") &&
 		      !run_cli(0, "-p", "1", NULL) && is_on("panel") &&
 		      !is_on("menu-bar") && !is_on("dock/background"));
-		unsetenv("MAK4_NO_PROFILE");
+		unsetenv("MKD_NO_PROFILE");
 		check_file_eq(prof, saved_prof);
 		free(saved_prof);
 		CHECK(run_all("off", NULL) == 0 && !is_on("panel") &&
@@ -1274,7 +1274,7 @@ main(int argc, char **argv)
 		      !strstr(ptxt, "menu-bar\n") &&
 		      !strstr(ptxt, "dock/background\n"));
 		free(ptxt);
-		/* P1-2 via mak4 1 when saved profile wants panel but an
+		/* P1-2 via mkd 1 when saved profile wants panel but an
 		 * active Dock module fails to stop. */
 		CHECK(run_all("off", NULL) == 0 && !is_on("panel"));
 		set_mark("dock/background", "on");
@@ -1326,8 +1326,8 @@ main(int argc, char **argv)
 		unlink(prof);
 		/* Bundled extract returning 1 must reset r0 so -d/-f exit 0
 		 * and persist dock modules cleanly. */
-		unsetenv("MAK4_ROOT");
-		CHECK(setenv("MAK4_FIXTURE_BUNDLE_ROOT", tmp, 1) == 0 &&
+		unsetenv("MKD_ROOT");
+		CHECK(setenv("MKD_FIXTURE_BUNDLE_ROOT", tmp, 1) == 0 &&
 		      !run_cli(1, "-d", "1", NULL));
 		ptxt = read_text(prof);
 		CHECK(ptxt && strstr(ptxt, "dock/background\n") &&
@@ -1343,8 +1343,8 @@ main(int argc, char **argv)
 		      !strstr(ptxt, "dock/finder-icon\n") &&
 		      !strstr(ptxt, "dock/trash-icon\n"));
 		free(ptxt);
-		unsetenv("MAK4_FIXTURE_BUNDLE_ROOT");
-		CHECK(setenv("MAK4_ROOT", tmp, 1) == 0);
+		unsetenv("MKD_FIXTURE_BUNDLE_ROOT");
+		CHECK(setenv("MKD_ROOT", tmp, 1) == 0);
 		/* Native menu bar status waits up to 1500 ms for MenuBarAgent,
 		 * and -v -m -s / -m -v -s prints raw style-status when on. */
 		last_poll_wait = -1;
@@ -1375,32 +1375,32 @@ main(int argc, char **argv)
 	}
 
 	{
-		CHECK(mak4_write_text(trace, "") == 0 && panel_bc("on") == 0 &&
+		CHECK(mkd_write_text(trace, "") == 0 && panel_bc("on") == 0 &&
 		      is_on("panel"));
-		TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-load\t");
-		CHECK(mak4_write_text(trace, "") == 0 &&
+		TEST_EXPECT_TRACE(trace, "mkd-windowserver\toverview-load\t");
+		CHECK(mkd_write_text(trace, "") == 0 &&
 		      panel_bc("status") == 0);
 		TEST_EXPECT_TRACE(trace,
-		                  "mak4-windowserver\toverview-status\t");
-		CHECK(setenv("MAK4_FIXTURE_OVERVIEW_HALT", "1", 1) == 0 &&
+		                  "mkd-windowserver\toverview-status\t");
+		CHECK(setenv("MKD_FIXTURE_OVERVIEW_HALT", "1", 1) == 0 &&
 		      run_panel_quiet("status") != 0);
-		unsetenv("MAK4_FIXTURE_OVERVIEW_HALT");
-		CHECK(setenv("MAK4_FIXTURE_FAIL", "overview-unload", 1) == 0 &&
+		unsetenv("MKD_FIXTURE_OVERVIEW_HALT");
+		CHECK(setenv("MKD_FIXTURE_FAIL", "overview-unload", 1) == 0 &&
 		      run_panel_quiet("off") != 0 &&
-		      setenv("MAK4_FIXTURE_FAIL", "frames-restore", 1) == 0 &&
+		      setenv("MKD_FIXTURE_FAIL", "frames-restore", 1) == 0 &&
 		      run_panel_quiet("off") != 0);
 		path = pathf("%s/restore.pending", panel_state);
 		CHECK(file_exists(path));
 		free(path);
-		unsetenv("MAK4_FIXTURE_FAIL");
-		CHECK(mak4_write_text(trace, "") == 0 &&
+		unsetenv("MKD_FIXTURE_FAIL");
+		CHECK(mkd_write_text(trace, "") == 0 &&
 		      panel_bc("off") == 0 && !is_on("panel"));
 		TEST_EXPECT_TRACE(trace,
-		                  "mak4-windowserver\toverview-unload\t");
-		CHECK(panel_bc("on") == 0 && mak4_write_text(trace, "") == 0 &&
-		      setenv("MAK4_FIXTURE_FAIL", "menus-stop", 1) == 0 &&
+		                  "mkd-windowserver\toverview-unload\t");
+		CHECK(panel_bc("on") == 0 && mkd_write_text(trace, "") == 0 &&
+		      setenv("MKD_FIXTURE_FAIL", "menus-stop", 1) == 0 &&
 		      run_panel_quiet("off") != 0);
-		unsetenv("MAK4_FIXTURE_FAIL");
+		unsetenv("MKD_FIXTURE_FAIL");
 		path = pathf("menubar-bar\t%s\toff\n", root);
 		TEST_EXPECT_TRACE(trace, path);
 		free(path);
@@ -1410,22 +1410,22 @@ main(int argc, char **argv)
 		char *loaded = pathf("%s/dock-background.loaded", dock_state);
 		CHECK(!dock_retired());
 		test_write_text(loaded,
-		                "12345 org.mak4.dock-background-test\n");
+		                "12345 org.makde.dock-background-test\n");
 		CHECK(!dock_retired());
-		CHECK(setenv("MAK4_FIXTURE_DOCK_RETIRED", "1", 1) == 0 &&
+		CHECK(setenv("MKD_FIXTURE_DOCK_RETIRED", "1", 1) == 0 &&
 		      dock_retired());
 		path = pathf("%s/reports-orphan-dock-off", tmp);
-		CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 &&
-		      mak4_write_text(trace, "") == 0 && !is_on("panel") &&
+		CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
+		      mkd_write_text(trace, "") == 0 && !is_on("panel") &&
 		      run_all("off", "panel") == 0);
 		check_reports(path);
 		free(path);
 		if (geteuid())
-			TEST_EXPECT_TRACE(trace, "mak4-root\trun\t");
+			TEST_EXPECT_TRACE(trace, "mkd-root\trun\t");
 		TEST_EXPECT_TRACE(trace,
-		                  "mak4-windowserver\toutputs-restore\t");
+		                  "mkd-windowserver\toutputs-restore\t");
 		TEST_EXPECT_TRACE(trace, "\tframes-restore\t");
-		unsetenv("MAK4_FIXTURE_DOCK_RETIRED");
+		unsetenv("MKD_FIXTURE_DOCK_RETIRED");
 		unlink(loaded);
 		free(loaded);
 	}
@@ -1433,10 +1433,10 @@ main(int argc, char **argv)
 		char *finder_arg[] = { "Finder" },
 		     *panel_arg[] = { "build/assets/panel" };
 		char *legacy_plist = pathf("%s/home/Library/LaunchAgents/"
-		                           "org.mak4.windowbuttons.plist",
+		                           "org.makde.windowbuttons.plist",
 		                           tmp);
 		test_write_text(legacy_plist, "<plist/>\n");
-		CHECK(mak4_write_text(trace, "") == 0 &&
+		CHECK(mkd_write_text(trace, "") == 0 &&
 		      window_buttons("on", 0, NULL) == 0);
 		CHECK(state_alive_in(dock_state, "window-buttons") == 0 &&
 		      !file_exists(legacy_plist));
@@ -1447,10 +1447,10 @@ main(int argc, char **argv)
 		      state_alive_in(dock_state, "window-buttons") != 0 &&
 		      window_buttons("status", 0, NULL) != 0);
 		free(legacy_plist);
-		CHECK(mak4_write_text(trace, "") == 0 &&
-		      setenv("MAK4_FIXTURE_FAIL", "dock-call-off", 1) == 0 &&
+		CHECK(mkd_write_text(trace, "") == 0 &&
+		      setenv("MKD_FIXTURE_FAIL", "dock-call-off", 1) == 0 &&
 		      window_buttons("off", 1, finder_arg) == 0);
-		unsetenv("MAK4_FIXTURE_FAIL");
+		unsetenv("MKD_FIXTURE_FAIL");
 		path = pathf("window-buttons\t%s\toff\tFinder\n", root);
 		TEST_EXPECT_TRACE(trace, path);
 		free(path);
@@ -1459,19 +1459,19 @@ main(int argc, char **argv)
 		      is_on("dock/background") &&
 		      module_run("dock/background", "off", 0, NULL) == 0 &&
 		      !is_on("dock/background"));
-		/* Stale MAK4_RESTART_DIR must never fail restart_dock_finder
+		/* Stale MKD_RESTART_DIR must never fail restart_dock_finder
 		 * or finder_tweaks with ENOENT. */
-		CHECK(setenv("MAK4_RESTART_DIR", "/nonexistent/mak4-all.dead",
+		CHECK(setenv("MKD_RESTART_DIR", "/nonexistent/mkd-all.dead",
 		             1) == 0);
 		CHECK(restart_dock_finder() == 0);
 		if (!(child = fork_checked())) {
 			silence_fd(STDOUT_FILENO);
-			CHECK(mak4_main(2, (char *[]){ "mak4", "-h", NULL }) ==
+			CHECK(mkd_main(2, (char *[]){ "mkd", "-h", NULL }) ==
 			      0);
-			_exit(getenv("MAK4_RESTART_DIR") != NULL);
+			_exit(getenv("MKD_RESTART_DIR") != NULL);
 		}
 		CHECK(wait_status(child) == 0);
-		unsetenv("MAK4_RESTART_DIR");
+		unsetenv("MKD_RESTART_DIR");
 		/* is_on("icon-theme") must verify themed IconServices xattrs
 		 * instead of trusting a stale marker alone. */
 		set_mark("icon-theme", "on");
@@ -1505,7 +1505,7 @@ main(int argc, char **argv)
 			check_icon_step(trace, mark, "on", "folder", 1, 1, 1,
 			                "foldericon-core\tapply\t", NULL);
 			test_write_text(extra, "icon");
-			CHECK(setxattr(extra, "org.mak4.icon-theme", is_tag,
+			CHECK(setxattr(extra, "org.makde.icon-theme", is_tag,
 			               64, 0, XATTR_NOFOLLOW) == 0);
 			check_icon_step(trace, mark, "off", "folder", 1, 1, 1,
 			                "foldericon-core\treset-delete\t",
@@ -1513,7 +1513,7 @@ main(int argc, char **argv)
 			/* Markerless recovery via unfiltered restore. */
 			CHECK(unlink(mark) == 0 && theme_active() &&
 			      !is_on("icon-theme") &&
-			      mak4_write_text(trace, "") == 0 &&
+			      mkd_write_text(trace, "") == 0 &&
 			      !run_cli(0, "-t", "--icons", "0", NULL) &&
 			      !theme_active() && !is_on("icon-theme"));
 			TEST_EXPECT_TRACE(trace,
@@ -1521,14 +1521,14 @@ main(int argc, char **argv)
 			free(mark);
 			free(extra);
 		}
-		/* Default config dir resolves to $HOME/.config/mak4 when
-		 * MAK4_CONFIG_DIR and XDG_CONFIG_HOME are unset. */
+		/* Default config dir resolves to $HOME/.config/makde when
+		 * MKD_CONFIG_DIR and XDG_CONFIG_HOME are unset. */
 		{
-			char *def_fp = pathf("%s/home/.config/mak4/"
+			char *def_fp = pathf("%s/home/.config/makde/"
 			                     "finder-preferences",
 			                     tmp);
-			unsetenv("MAK4_FIXTURE_AGGREGATE");
-			unsetenv("MAK4_CONFIG_DIR");
+			unsetenv("MKD_FIXTURE_AGGREGATE");
+			unsetenv("MKD_CONFIG_DIR");
 			unsetenv("XDG_CONFIG_HOME");
 			CHECK(run_cli(1, "-f", "preferences", "1", NULL) ==
 			              0 &&
@@ -1536,12 +1536,12 @@ main(int argc, char **argv)
 			      run_cli(1, "-f", "preferences", "0", NULL) ==
 			              0 &&
 			      !file_exists(def_fp));
-			CHECK(setenv("MAK4_CONFIG_DIR", settings, 1) == 0);
+			CHECK(setenv("MKD_CONFIG_DIR", settings, 1) == 0);
 			free(def_fp);
 		}
 		/* First-run ensure_default_theme(): read-only / stop commands
 		 * do not auto-install; starting a module installs default
-		 * oxygen into MAK4_DATA_DIR/assets via local vendor. */
+		 * oxygen into MKD_DATA_DIR/assets via local vendor. */
 		{
 			const char *exp_tools[] = { "build/panel-export",
 			                            "build/tasks-export",
@@ -1552,7 +1552,7 @@ main(int argc, char **argv)
 			char *old_path = copy_string(getenv("PATH"));
 			char *no_curl_path = pathf("%s/bin", tmp);
 
-			CHECK(setenv("MAK4_DATA_DIR", auto_data, 1) == 0);
+			CHECK(setenv("MKD_DATA_DIR", auto_data, 1) == 0);
 			CHECK(setenv("PATH", no_curl_path, 1) == 0);
 			/* Read-only and stop commands must NOT auto-install.
 			 */
@@ -1620,7 +1620,7 @@ main(int argc, char **argv)
 				auto_vendor,
 				"libplasma/src/desktoptheme/breeze/plasmarc",
 				"[BlurBehindEffect]\nenabled=true\n");
-			CHECK(setenv("MAK4_VENDOR_DIR", auto_vendor, 1) == 0);
+			CHECK(setenv("MKD_VENDOR_DIR", auto_vendor, 1) == 0);
 			CHECK(run_cli(1, "-b", "1", NULL) == 0 &&
 			      is_on("window-buttons") && has_theme_assets() &&
 			      test_is_filef(auto_data,
@@ -1641,9 +1641,9 @@ main(int argc, char **argv)
 			remove_tree(path);
 			free(path);
 			CHECK(setenv("PATH", old_path, 1) == 0);
-			unsetenv("MAK4_VENDOR_DIR");
+			unsetenv("MKD_VENDOR_DIR");
 			path = pathf("%s/data", tmp);
-			CHECK(setenv("MAK4_DATA_DIR", path, 1) == 0);
+			CHECK(setenv("MKD_DATA_DIR", path, 1) == 0);
 			free(path);
 			free(old_path);
 			free(no_curl_path);
@@ -1656,7 +1656,7 @@ main(int argc, char **argv)
 			char *old_home = copy_string(getenv("HOME")), *err_out;
 			int ep[2];
 
-			unsetenv("MAK4_CONFIG_DIR");
+			unsetenv("MKD_CONFIG_DIR");
 			unsetenv("XDG_CONFIG_HOME");
 			unsetenv("HOME");
 			CHECK(pipe(ep) == 0);
@@ -1665,7 +1665,7 @@ main(int argc, char **argv)
 				silence_fd(STDOUT_FILENO);
 				dup2(ep[1], STDERR_FILENO);
 				close(ep[1]);
-				_exit(mak4_main(4, (char *[]){ "mak4", "-p",
+				_exit(mkd_main(4, (char *[]){ "mkd", "-p",
 				                               "size", "48",
 				                               NULL }));
 			}
@@ -1677,11 +1677,11 @@ main(int argc, char **argv)
 			                      "directory") != NULL);
 			free(err_out);
 			CHECK(setenv("HOME", old_home, 1) == 0 &&
-			      setenv("MAK4_CONFIG_DIR", settings, 1) == 0);
+			      setenv("MKD_CONFIG_DIR", settings, 1) == 0);
 			free(old_home);
 		}
-		/* Regression: mak4 0 -> mak4 1 lifecycle with saved panel
-		 * profile, stale/empty/relative/custom MAK4_MENU_CONFIG, and
+		/* Regression: mkd 0 -> mkd 1 lifecycle with saved panel
+		 * profile, stale/empty/relative/custom MKD_MENU_CONFIG, and
 		 * host.log error surfacing. */
 		{
 			char *prof = pathf("%s/modules", settings);
@@ -1710,26 +1710,26 @@ main(int argc, char **argv)
 			CHECK(realpath(rel_file, rel_real) != NULL);
 
 			/* Direct bar_config_path resolution checks. */
-			unsetenv("MAK4_MENU_CONFIG");
+			unsetenv("MKD_MENU_CONFIG");
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, panel_config));
 			free(resolved);
 
-			CHECK(setenv("MAK4_MENU_CONFIG", "", 1) == 0);
+			CHECK(setenv("MKD_MENU_CONFIG", "", 1) == 0);
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, panel_config));
 			free(resolved);
 
-			CHECK(setenv("MAK4_MENU_CONFIG",
+			CHECK(setenv("MKD_MENU_CONFIG",
 			             "/Users/stale/Library/Application "
-			             "Support/mak4/panel.json",
+			             "Support/makde/panel.json",
 			             1) == 0);
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, panel_config));
 			free(resolved);
 
-			CHECK(setenv("MAK4_MENU_CONFIG",
-			             "/Users/stale/Library/Caches/mak4/"
+			CHECK(setenv("MKD_MENU_CONFIG",
+			             "/Users/stale/Library/Caches/makde/"
 			             "runtime-deadbeef01234567/config/"
 			             "panel.json",
 			             1) == 0);
@@ -1737,19 +1737,19 @@ main(int argc, char **argv)
 			CHECK(!strcmp(resolved, panel_config));
 			free(resolved);
 
-			CHECK(setenv("MAK4_MENU_CONFIG", custom, 1) == 0);
+			CHECK(setenv("MKD_MENU_CONFIG", custom, 1) == 0);
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, custom));
 			free(resolved);
 
 			CHECK(getcwd(cwd, sizeof(cwd)) != NULL &&
 			      chdir(rel_dir) == 0 &&
-			      setenv("MAK4_MENU_CONFIG", "local-panel.json",
+			      setenv("MKD_MENU_CONFIG", "local-panel.json",
 			             1) == 0);
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, rel_real));
 			free(resolved);
-			CHECK(setenv("MAK4_MENU_CONFIG", "config/panel.json",
+			CHECK(setenv("MKD_MENU_CONFIG", "config/panel.json",
 			             1) == 0);
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, "config/panel.json"));
@@ -1759,7 +1759,7 @@ main(int argc, char **argv)
 			/* Directory at PC falls back to
 			 * root/config/panel.json.
 			 */
-			unsetenv("MAK4_MENU_CONFIG");
+			unsetenv("MKD_MENU_CONFIG");
 			CHECK(unlink(panel_config) == 0);
 			mkdir_p(panel_config);
 			resolved = bar_config_path(1, "panel.json");
@@ -1768,11 +1768,11 @@ main(int argc, char **argv)
 			remove_tree(panel_config);
 			test_write_text(panel_config, "{\"thickness\":48}\n");
 
-			/* Full mak4 1 -> mak4 0 -> mak4 1 cycles under empty,
+			/* Full mkd 1 -> mkd 0 -> mkd 1 cycles under empty,
 			 * stale legacy, stale runtime-bundle, and custom
-			 * MAK4_MENU_CONFIG. */
-			CHECK(setenv("MAK4_FIXTURE_CFG_LOG", cfg_log, 1) == 0);
-			CHECK(mak4_write_text(cfg_log, "") == 0 &&
+			 * MKD_MENU_CONFIG. */
+			CHECK(setenv("MKD_FIXTURE_CFG_LOG", cfg_log, 1) == 0);
+			CHECK(mkd_write_text(cfg_log, "") == 0 &&
 			      run_cli(1, "1", NULL) == 0 && is_on("panel") &&
 			      is_on("finder/preferences") &&
 			      is_on("finder/folder-previews") &&
@@ -1782,8 +1782,8 @@ main(int argc, char **argv)
 			      !is_on("finder/folder-previews") &&
 			      !is_on("window-buttons"));
 
-			CHECK(setenv("MAK4_MENU_CONFIG", "", 1) == 0 &&
-			      mak4_write_text(cfg_log, "") == 0 &&
+			CHECK(setenv("MKD_MENU_CONFIG", "", 1) == 0 &&
+			      mkd_write_text(cfg_log, "") == 0 &&
 			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
 			log_txt = read_text(cfg_log);
 			CHECK(log_txt && strstr(log_txt, want_host) &&
@@ -1791,11 +1791,11 @@ main(int argc, char **argv)
 			free(log_txt);
 			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
 
-			CHECK(setenv("MAK4_MENU_CONFIG",
+			CHECK(setenv("MKD_MENU_CONFIG",
 			             "/Users/stale/Library/Application "
-			             "Support/mak4/panel.json",
+			             "Support/makde/panel.json",
 			             1) == 0 &&
-			      mak4_write_text(cfg_log, "") == 0 &&
+			      mkd_write_text(cfg_log, "") == 0 &&
 			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
 			log_txt = read_text(cfg_log);
 			CHECK(log_txt && strstr(log_txt, want_host) &&
@@ -1803,12 +1803,12 @@ main(int argc, char **argv)
 			free(log_txt);
 			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
 
-			CHECK(setenv("MAK4_MENU_CONFIG",
-			             "/Users/stale/Library/Caches/mak4/"
+			CHECK(setenv("MKD_MENU_CONFIG",
+			             "/Users/stale/Library/Caches/makde/"
 			             "runtime-c61f255c8ace2ed6/config/"
 			             "panel.json",
 			             1) == 0 &&
-			      mak4_write_text(cfg_log, "") == 0 &&
+			      mkd_write_text(cfg_log, "") == 0 &&
 			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
 			log_txt = read_text(cfg_log);
 			CHECK(log_txt && strstr(log_txt, want_host) &&
@@ -1822,9 +1822,9 @@ main(int argc, char **argv)
 				char *want_custom_ss = pathf(
 					"panel-items:server-settings\t%s\n",
 					custom);
-				CHECK(setenv("MAK4_MENU_CONFIG", custom, 1) ==
+				CHECK(setenv("MKD_MENU_CONFIG", custom, 1) ==
 				              0 &&
-				      mak4_write_text(cfg_log, "") == 0 &&
+				      mkd_write_text(cfg_log, "") == 0 &&
 				      run_cli(1, "1", NULL) == 0 &&
 				      is_on("panel"));
 				log_txt = read_text(cfg_log);
@@ -1837,15 +1837,15 @@ main(int argc, char **argv)
 				CHECK(run_cli(1, "0", NULL) == 0 &&
 				      !is_on("panel"));
 			}
-			unsetenv("MAK4_MENU_CONFIG");
-			unsetenv("MAK4_FIXTURE_CFG_LOG");
+			unsetenv("MKD_MENU_CONFIG");
+			unsetenv("MKD_FIXTURE_CFG_LOG");
 
 			/* Surface host.log first line on panel host startup
 			 * failure. */
 			CHECK(pipe(ep) == 0);
-			CHECK(setenv("MAK4_FIXTURE_FAIL", "host-start", 1) ==
+			CHECK(setenv("MKD_FIXTURE_FAIL", "host-start", 1) ==
 			              0 &&
-			      setenv("MAK4_FIXTURE_HOST_LOG",
+			      setenv("MKD_FIXTURE_HOST_LOG",
 			             "/bad/cfg.json is missing or invalid\n",
 			             1) == 0);
 			if (!(child = fork_checked())) {
@@ -1863,10 +1863,10 @@ main(int argc, char **argv)
 			             "ERROR: panel host: /bad/cfg.json is "
 			             "missing or invalid") != NULL);
 			free(err_out);
-			unsetenv("MAK4_FIXTURE_HOST_LOG");
-			unsetenv("MAK4_FIXTURE_FAIL");
+			unsetenv("MKD_FIXTURE_HOST_LOG");
+			unsetenv("MKD_FIXTURE_FAIL");
 
-			/* Real build/panel-items: empty MAK4_MENU_CONFIG=""
+			/* Real build/panel-items: empty MKD_MENU_CONFIG=""
 			 * must fall back to root/config/panel.json instead of
 			 * failing on directory read. */
 			snprintf(real_items, sizeof(real_items), "%s", binary);
@@ -1877,25 +1877,25 @@ main(int argc, char **argv)
 				         "panel-items");
 				if (file_exists(real_items)) {
 					char *out = NULL;
-					CHECK(setenv("MAK4_MENU_CONFIG", "",
+					CHECK(setenv("MKD_MENU_CONFIG", "",
 					             1) == 0);
-					CHECK(mak4_capture(
+					CHECK(mkd_capture(
 						      (char *[]){ real_items,
 						                  "size", tmp,
 						                  NULL },
 						      0, 1, &out) == 0 &&
 					      out && !strcmp(out, "36\n"));
 					free(out);
-					CHECK(setenv("MAK4_MENU_CONFIG",
+					CHECK(setenv("MKD_MENU_CONFIG",
 					             custom, 1) == 0);
-					CHECK(mak4_capture(
+					CHECK(mkd_capture(
 						      (char *[]){ real_items,
 						                  "size", tmp,
 						                  NULL },
 						      0, 1, &out) == 0 &&
 					      out && !strcmp(out, "52\n"));
 					free(out);
-					unsetenv("MAK4_MENU_CONFIG");
+					unsetenv("MKD_MENU_CONFIG");
 				}
 			}
 
@@ -1914,8 +1914,8 @@ main(int argc, char **argv)
 			free(want_root);
 		}
 	}
-	unsetenv("MAK4_FIXTURE_TRACE");
-	unsetenv("MAK4_ICON_STORE");
+	unsetenv("MKD_FIXTURE_TRACE");
+	unsetenv("MKD_ICON_STORE");
 	remove_tree(tmp);
 	free(istore);
 	free(backup);

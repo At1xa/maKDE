@@ -30,7 +30,7 @@ appendf(char *buf, size_t cap, size_t *len, const char *fmt, ...)
 }
 
 const char *
-mak4_runtime_labels_call(const char *filter, const char *imageName)
+mkd_runtime_labels_call(const char *filter, const char *imageName)
 {
 	static char replies[4][4096];
 	static unsigned next_slot;

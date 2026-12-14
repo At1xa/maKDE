@@ -27,7 +27,7 @@
 #include "retire.h"
 #include "server-handoff.h"
 #define E(...) (snprintf(last_error, 256, __VA_ARGS__), -1)
-#define R(rc, ...) mak4_port_reply(out, rc, __VA_ARGS__)
+#define R(rc, ...) mkd_port_reply(out, rc, __VA_ARGS__)
 #define RRES(f, ok, er) \
         ((f) ? R(1, "ERROR: %s\n", er) : R(0, "PASS: %s\n", ok))
 #define CMD(s) (!strcmp(cmd, s))
@@ -36,8 +36,8 @@
          isfinite((f).size.width) && isfinite((f).size.height) && \
          (f).size.width > 0 && (f).size.height > 0)
 #define CHK_RET(g, r)                                                       \
-        (!mak4_floor_producer_gated() ? E("Floor producer gate inactive") : \
-         mak4_floor_controller_disposed(g, r, 0, last_error, 256) ? -1 :    \
+        (!mkd_floor_producer_gated() ? E("Floor producer gate inactive") : \
+         mkd_floor_controller_disposed(g, r, 0, last_error, 256) ? -1 :    \
                                                                     0)
 static struct {
 	id dock, floor, layer, glass_root;
@@ -49,26 +49,26 @@ static struct {
 	CGDirectDisplayID display;
 } state = { nil, nil, nil, nil, 0, 0, { { 0, 0 }, { 0, 0 } }, -1, 1, 0, 0, 0 };
 static const char *const sides[3] = { "south", "west", "east" };
-static struct mak4_frame_assets *assets;
+static struct mkd_frame_assets *assets;
 static char *asset_path, last_error[256];
-static struct mak4_asset_stamp asset_stamp;
+static struct mkd_asset_stamp asset_stamp;
 static dispatch_source_t settle_timer;
 static int disp_chg = 1, disp_reg, unload_pend;
-static struct mak4_hook hooks[11];
+static struct mkd_hook hooks[11];
 static int
-bg_stamp_read(const char *dir, struct mak4_asset_stamp *out)
+bg_stamp_read(const char *dir, struct mkd_asset_stamp *out)
 {
 	struct stat lsb, sb;
-	mak4_stamp_ctx ctx;
+	mkd_stamp_ctx ctx;
 	char mf[PATH_MAX], png[PATH_MAX], tok[256], arg[256];
 	FILE *fp;
-	mak4_stamp_init(&ctx, out);
+	mkd_stamp_init(&ctx, out);
 	if (!dir || !*dir || lstat(dir, &lsb) < 0 || stat(dir, &sb) < 0 ||
 	    !S_ISDIR(sb.st_mode) ||
 	    snprintf(mf, sizeof(mf), "%s/pieces.tsv", dir) >= (int)sizeof(mf))
 		return -1;
-	mak4_stamp_hash_stat(&ctx, &lsb, &sb);
-	if (mak4_stamp_hash_file(&ctx, "pieces.tsv", mf, 0, 0, 0) < 0 ||
+	mkd_stamp_hash_stat(&ctx, &lsb, &sb);
+	if (mkd_stamp_hash_file(&ctx, "pieces.tsv", mf, 0, 0, 0) < 0 ||
 	    !(fp = fopen(mf, "r")))
 		return -1;
 	while (fscanf(fp, "%255s", tok) == 1) {
@@ -89,13 +89,13 @@ bg_stamp_read(const char *dir, struct mak4_asset_stamp *out)
 		           strchr(tok, '/') ||
 		           snprintf(png, sizeof(png), "%s/%s.png", dir, tok) >=
 		                   (int)sizeof(png) ||
-		           mak4_stamp_hash_file(&ctx, tok, png, 0, 0, 0) < 0) {
+		           mkd_stamp_hash_file(&ctx, tok, png, 0, 0, 0) < 0) {
 			fclose(fp);
 			return -1;
 		}
 	}
 	fclose(fp);
-	mak4_stamp_final(&ctx, out);
+	mkd_stamp_final(&ctx, out);
 	return 0;
 }
 static void
@@ -108,7 +108,7 @@ layer_bottom(void)
 {
 	id subs = MID(state.floor, "sublayers");
 	return MID(state.layer, "superlayer") == state.floor &&
-	       mak4_count(subs) && mak4_at(subs, 0) == state.layer;
+	       mkd_count(subs) && mkd_at(subs, 0) == state.layer;
 }
 static int
 find_floor(id bar, int req, id *out)
@@ -165,7 +165,7 @@ paint(void)
 {
 	double w = state.frame.size.width, h = state.frame.size.height, xp = 0,
 	       yp = 0;
-	CGImageRef img = mak4_frame_assets_render(
+	CGImageRef img = mkd_frame_assets_render(
 		assets, sides[state.orientation], w, h, state.scale, &xp, &yp,
 		last_error, 256);
 	if (!img)
@@ -187,13 +187,13 @@ unhook_restore(int chk)
 	char ge[128];
 	Z(!dock_hooks_set(hooks, 0, 0, 11, 0) && chk,
 	  rc = E("Another plug-in replaced a Dock hook"));
-	Z(mak4_floor_producer_restore_gate(ge, 128) && chk, rc = E("%s", ge));
+	Z(mkd_floor_producer_restore_gate(ge, 128) && chk, rc = E("%s", ge));
 	Z(state.layer, MV(state.layer, "removeFromSuperlayer"));
 	state.disposed = 0;
 	state.disposed_gc = 0;
 	tx = dock_tx(Nil, 0);
-	mak4_background_restore();
-	Z(was && state.dock && !mak4_floor_producer_gated(),
+	mkd_background_restore();
+	Z(was && state.dock && !mkd_floor_producer_gated(),
 	  MV(state.dock, "activateFloor"));
 	Z(tx, dock_tx(tx, 0));
 	return rc;
@@ -218,7 +218,7 @@ settle_work(void *c UN)
 static void
 settle_cb(void *c UN)
 {
-	Z((ENT, mak4_try(settle_work, 0)),
+	Z((ENT, mkd_try(settle_work, 0)),
 	  ((void)E("Dock background settle exception"), unhook_restore(0)));
 	LV;
 }
@@ -270,12 +270,12 @@ update_bg(void)
 	if (!rc) {
 		if (!state.disposed || state.disposed_gc != (void *)gc ||
 		    state.glass_root != rt) {
-			if (!(rc = mak4_floor_controller_dispose(
+			if (!(rc = mkd_floor_controller_dispose(
 				      gc, rt, 0, last_error, 256))) {
-				mak4_assign(&state.glass_root, rt);
+				mkd_assign(&state.glass_root, rt);
 				state.disposed_gc = (void *)gc;
 				state.disposed = 1;
-				mak4_background_detach(0, rt);
+				mkd_background_detach(0, rt);
 			}
 		} else
 			rc = CHK_RET(gc, rt);
@@ -301,7 +301,7 @@ attach_floor(id bar, int *ready)
 	}
 	state.floor = MT(fl);
 	state.layer = MT(MID(CLS("CALayer"), "layer"));
-	MV1(state.layer, "setName:", id, STR("mak4-panel-background"));
+	MV1(state.layer, "setName:", id, STR("mkd-panel-background"));
 	return 0;
 }
 struct sync_ctx {
@@ -322,7 +322,7 @@ after_ev(id s, int mark)
 	Z(mark, STORE(disp_chg, 1));
 	if (!assets || !state.dock || s != state.dock || last_error[0])
 		return;
-	Z(mak4_try(sync_work, &c) ? E("Dock background update exception") :
+	Z(mkd_try(sync_work, &c) ? E("Dock background update exception") :
 	                            c.rc,
 	  unhook_restore(0));
 }
@@ -356,17 +356,17 @@ restore_all(void)
 	  (CGDisplayRemoveReconfigurationCallback(disp_cb, 0), disp_reg = 0));
 	STORE(disp_chg, 1);
 	rc = unhook_restore(1);
-	mak4_assign(&state.layer, nil);
-	mak4_assign(&state.glass_root, nil);
-	mak4_assign(&state.floor, nil);
-	mak4_assign(&state.dock, nil);
+	mkd_assign(&state.layer, nil);
+	mkd_assign(&state.glass_root, nil);
+	mkd_assign(&state.floor, nil);
+	mkd_assign(&state.dock, nil);
 	Z(state.image, (CGImageRelease(state.image), state.image = 0));
 	state.frame = CGRectNull;
 	state.orientation = -1;
 	state.scale = 0;
 	state.exact = 1;
 	state.display = 0;
-	mak4_frame_assets_close(assets);
+	mkd_frame_assets_close(assets);
 	assets = 0;
 	free(asset_path);
 	asset_path = 0;
@@ -396,7 +396,7 @@ verify_state(void)
 	    MID(hit, "superlayer") != state.floor ||
 	    !EQ(MSG(CGRect, hit, "frame"), hexp) || !state.disposed ||
 	    state.disposed_gc != (void *)gc || MID(rt, "superlayer") != nil ||
-	    !mak4_background_detached())
+	    !mkd_background_detached())
 		return E("Dock background state diverged");
 	return CHK_RET(gc, rt) ? -1 :
 	       hooks_active(1) ? 0 :
@@ -409,12 +409,12 @@ apply_floor_rect(CGRect r)
 	MV(state.dock, "forceFloorLayout");
 }
 static int
-dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
+dispatch_cmd(int argc, const char *const *argv, struct mkd_port_buf *out)
 {
 	const char *cmd, *fe = 0;
 	char ln[256] = "";
 	int rc, ready, ori, ok;
-	struct mak4_menubar_fade_stats s;
+	struct mkd_menubar_fade_stats s;
 	if (argc != 2 && !(argc == 1 && !strcmp(argv[0], "server-status")))
 		return R(1, "ERROR: usage: COMMAND ASSET_DIR\n");
 	unload_pend = 0;
@@ -426,7 +426,7 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 		            fe ? fe : "Dock retirement failed");
 	if (CMD("frames-restore")) {
 		dock_frames_restore();
-		return RRES(dock_frames_retired() || mak4_minimize_active(),
+		return RRES(dock_frames_retired() || mkd_minimize_active(),
 		            "Dock production restored.",
 		            "Cannot restore Dock hooks");
 	}
@@ -438,23 +438,23 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 		         dock_frames_retired() ? "retired" : "active",
 		         dock_frames_held(), dock_frames_tiles(),
 		         dock_frames_regions(), dock_frames_rectangles(),
-		         mak4_minimize_status());
+		         mkd_minimize_status());
 	if (CMD("server-handoff") || CMD("server-status"))
 		return rc = cmd[7] == 'h' ?
-		                    mak4_dock_server_handoff(argv[1], ln,
+		                    mkd_dock_server_handoff(argv[1], ln,
 		                                             256) :
-		                    (mak4_dock_server_status(ln, 256), 0),
+		                    (mkd_dock_server_status(ln, 256), 0),
 		       R(rc != 0, "%s", ln);
 	if (CMD("fade-on"))
-		return RRES(!mak4_menubar_fade_install(),
+		return RRES(!mkd_menubar_fade_install(),
 		            "panel follows the Dock's menu-bar fade.",
-		            mak4_menubar_fade_error());
+		            mkd_menubar_fade_error());
 	if (CMD("fade-off")) {
-		mak4_menubar_fade_restore();
+		mkd_menubar_fade_restore();
 		return RRES(0, "panel fade released.", "");
 	}
 	if (CMD("fade-status")) {
-		mak4_menubar_fade_stats(&s);
+		mkd_menubar_fade_stats(&s);
 		return R(0,
 		         "%s, fades=%lu, clears=%lu, applied=%lu, alpha=%g, "
 		         "minAlpha=%g, windows=%zu.\n",
@@ -464,26 +464,26 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 		         s.min_alpha, s.windows);
 	}
 	if (CMD("set")) {
-		struct mak4_frame_assets *prep;
-		struct mak4_asset_stamp stamp;
+		struct mkd_frame_assets *prep;
+		struct mkd_asset_stamp stamp;
 		char *np;
 		id bar;
 		Class cls;
 		Method ms[11];
 		int have_stamp = !bg_stamp_read(argv[1], &stamp);
-		if (assets && mak4_floor_producer_gated() && hooks_active(1) &&
+		if (assets && mkd_floor_producer_gated() && hooks_active(1) &&
 		    (!state.floor || (!update_bg() && !verify_state()))) {
 			if (asset_path && !strcmp(asset_path, argv[1]) &&
-			    have_stamp && mak4_stamp_eq(&asset_stamp, &stamp))
+			    have_stamp && mkd_stamp_eq(&asset_stamp, &stamp))
 				return R(0, "PASS: Dock panel background "
 				            "already applied.\n");
-			if (!(prep = mak4_frame_assets_open(argv[1], ln, 256)))
+			if (!(prep = mkd_frame_assets_open(argv[1], ln, 256)))
 				return R(1, "ERROR: %s\n", ln);
 			if (!(np = strdup(argv[1]))) {
-				mak4_frame_assets_close(prep);
+				mkd_frame_assets_close(prep);
 				return R(1, "ERROR: Out of memory\n");
 			}
-			mak4_frame_assets_close(assets);
+			mkd_frame_assets_close(assets);
 			assets = prep;
 			free(asset_path);
 			asset_path = np;
@@ -497,10 +497,10 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 					goto fail;
 			}
 		} else {
-			if (!(prep = mak4_frame_assets_open(argv[1], ln, 256)))
+			if (!(prep = mkd_frame_assets_open(argv[1], ln, 256)))
 				return R(1, "ERROR: %s\n", ln);
 			if (!(bar = dock_bar_retain())) {
-				mak4_frame_assets_close(prep);
+				mkd_frame_assets_close(prep);
 				return R(1, "ERROR: Cannot locate live "
 				            "DockBar\n");
 			}
@@ -515,13 +515,13 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 			    CGDisplayRegisterReconfigurationCallback(disp_cb,
 			                                             0) ||
 			    !(disp_reg = 1) ||
-			    !mak4_method(cls, "floorFrame", ERECT "16@0:8",
+			    !mkd_method(cls, "floorFrame", ERECT "16@0:8",
 			                 0) ||
 			    dock_methods(cls, hspecs, 11, ms)) {
 				E("Dock setup failed");
 				goto fail;
 			}
-			if (mak4_floor_producer_gate_dock(last_error, 256))
+			if (mkd_floor_producer_gate_dock(last_error, 256))
 				goto fail;
 			dock_hooks_set(hooks, ms, hspecs, 11, 1);
 			if (attach_floor(state.dock, &ready) ||
@@ -572,7 +572,7 @@ dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
 	} else if (CMD("verify")) {
 		if (!assets ||
 		    (state.layer ? verify_state() :
-		     !mak4_floor_producer_gated() ?
+		     !mkd_floor_producer_gated() ?
 		                   E("Floor producer gate inactive") :
 		     !hooks_active(1) ? E("Layout hooks inactive") :
 		                        0))
@@ -594,7 +594,7 @@ fail:
 struct dctx {
 	int argc, rc;
 	const char *const *argv;
-	struct mak4_port_buf *out;
+	struct mkd_port_buf *out;
 };
 static void
 dispatch_work(void *r)
@@ -603,44 +603,44 @@ dispatch_work(void *r)
 	c->rc = dispatch_cmd(c->argc, c->argv, c->out);
 }
 static int
-runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
+runtime_handle(int argc, const char *const *argv, struct mkd_port_buf *out)
 {
 	struct dctx c = { argc, 1, argv, out };
-	return mak4_try(dispatch_work, &c) ?
+	return mkd_try(dispatch_work, &c) ?
 	               R(1, "ERROR: Dock command threw an exception\n") :
 	               c.rc;
 }
 static int
 ready_to_unload(void)
 {
-	return !assets && !hooks_active(0) && !mak4_floor_producer_gated() &&
+	return !assets && !hooks_active(0) && !mkd_floor_producer_gated() &&
 	       !state.disposed && !state.disposed_gc && !settle_timer &&
 	       !disp_reg && !state.dock && !state.floor && !state.layer &&
 	       !state.glass_root && !state.image &&
-	       !mak4_menubar_fade_active() && !dock_frames_retired() &&
-	       !mak4_minimize_active() && !mak4_dock_server_away();
+	       !mkd_menubar_fade_active() && !dock_frames_retired() &&
+	       !mkd_minimize_active() && !mkd_dock_server_away();
 }
 static void
 retry_unload(void)
 {
 	Z(unload_pend && ready_to_unload(),
-	  (unload_pend = 0, mak4_dock_server_release(),
-	   mak4_port_unload(mak4_calls(), ready_to_unload)));
+	  (unload_pend = 0, mkd_dock_server_release(),
+	   mkd_port_unload(mkd_calls(), ready_to_unload)));
 }
 static void
 release_work(void *c UN)
 {
 	dock_frames_restore();
-	mak4_menubar_fade_restore();
-	Z(assets || hooks_active(0) || mak4_floor_producer_gated() ||
+	mkd_menubar_fade_restore();
+	Z(assets || hooks_active(0) || mkd_floor_producer_gated() ||
 	          state.dock || state.floor || state.layer || state.disposed,
 	  restore_all());
 }
 static void
 runtime_release(void)
 {
-	mak4_try(release_work, 0);
+	mkd_try(release_work, 0);
 	unload_pend = 1;
-	mak4_dock_server_on_return(retry_unload);
+	mkd_dock_server_on_return(retry_unload);
 	retry_unload();
 }

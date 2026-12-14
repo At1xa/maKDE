@@ -45,7 +45,7 @@ static void
 render_need(int cond, const char *reason)
 {
 	if (!cond)
-		mak4_raise(NSGenericException, reason);
+		mkd_raise(NSGenericException, reason);
 }
 
 static int
@@ -127,21 +127,21 @@ get_setting(const char *root, const char *key)
 	id parsed, v;
 	if (!sp)
 		return 2;
-	parsed = mak4_surface_configuration(STR(root), 0);
-	if (!mak4_kind(parsed, "NSDictionary"))
+	parsed = mkd_surface_configuration(STR(root), 0);
+	if (!mkd_kind(parsed, "NSDictionary"))
 		return 1;
-	if ((err = mak4_surface_validate(parsed))) {
+	if ((err = mkd_surface_validate(parsed))) {
 		fputs(err, stderr);
 		return 1;
 	}
-	v = mak4_get_string(parsed, sp->json);
+	v = mkd_get_string(parsed, sp->json);
 	if (sp->kind == SET_STR)
-		puts(mak4_kind(v, "NSString") ? mak4_utf8(v) : sp->def_s);
+		puts(mkd_kind(v, "NSString") ? mkd_utf8(v) : sp->def_s);
 	else
 		printf("%d\n",
-		       sp->kind != SET_INT ? (v ? mak4_flag(v) : sp->def_i) :
-		       sp->def_i < 0 ? mak4_surface_config(parsed).thickness :
-		       v             ? (int)lround(mak4_double(v)) :
+		       sp->kind != SET_INT ? (v ? mkd_flag(v) : sp->def_i) :
+		       sp->def_i < 0 ? mkd_surface_config(parsed).thickness :
+		       v             ? (int)lround(mkd_double(v)) :
 		                       sp->def_i);
 	return ferror(stdout) ? 1 : 0;
 }
@@ -166,11 +166,11 @@ set_setting(const char *root, const char *dest, const char *key, int nval,
 		if (!in_choices(sp->choices, vals[0]))
 			return 2;
 	} else if (sp->kind == SET_BOOL) {
-		if (!mak4_parse_toggle(vals[0], &b))
+		if (!mkd_parse_toggle(vals[0], &b))
 			return 2;
 		iv = b;
 	} else if (nval == 1) {
-		if (!mak4_parse_toggle(vals[0], &mode)) {
+		if (!mkd_parse_toggle(vals[0], &mode)) {
 			if (!strcmp(vals[0], "reset"))
 				mode = 2;
 			else
@@ -183,27 +183,27 @@ set_setting(const char *root, const char *dest, const char *key, int nval,
 		mode = 3;
 	} else
 		return 2;
-	parsed = mak4_surface_configuration(STR(root), JSON_READ_MUTABLE);
-	if (!mak4_kind(parsed, "NSMutableDictionary"))
+	parsed = mkd_surface_configuration(STR(root), JSON_READ_MUTABLE);
+	if (!mkd_kind(parsed, "NSMutableDictionary"))
 		return 1;
 	if (sp->kind != SET_CONTRAST)
-		mak4_set(parsed, STR(sp->json),
-		         sp->kind == SET_INT ? mak4_integer(iv) :
+		mkd_set(parsed, STR(sp->json),
+		         sp->kind == SET_INT ? mkd_integer(iv) :
 		         sp->kind == SET_STR ? STR(vals[0]) :
-		                               mak4_boolean((int)iv));
+		                               mkd_boolean((int)iv));
 	else {
-		mak4_put(parsed, "backgroundContrast",
-		         mak4_boolean(mode != 0));
+		mkd_put(parsed, "backgroundContrast",
+		         mkd_boolean(mode != 0));
 		for (i = 0; mode >= 2 && i < 3; i++)
-			mode == 2 ? mak4_del(parsed, STR(ck[i])) :
-				    mak4_set(parsed, STR(ck[i]),
-				             mak4_number(cv[i]));
+			mode == 2 ? mkd_del(parsed, STR(ck[i])) :
+				    mkd_set(parsed, STR(ck[i]),
+				             mkd_number(cv[i]));
 	}
-	if ((err = mak4_surface_validate(parsed))) {
+	if ((err = mkd_surface_validate(parsed))) {
 		fputs(err, stderr);
 		return 1;
 	}
-	data = mak4_json_encode(parsed, JSON_WRITE_PRETTY);
+	data = mkd_json_encode(parsed, JSON_WRITE_PRETTY);
 	return data && MSG2(BOOL, data, "writeToFile:atomically:", id,
 	                    STR(dest), BOOL, YES) ?
 	               0 :
@@ -221,15 +221,15 @@ render_task_applet(id root, id output, int height)
 	            "Task render height must be 20..256 points");
 	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
 	     "setActivationPolicy:", long, POLICY_PROHIBITED);
-	model = mak4_ar(MID((id)mak4_dock_items_class(), "new"));
+	model = mkd_ar(MID((id)mkd_dock_items_class(), "new"));
 	MV(model, "refresh");
-	view = mak4_ar(MSG2(id, MID((id)mak4_panel_preview_class(), "alloc"),
+	view = mkd_ar(MSG2(id, MID((id)mkd_panel_preview_class(), "alloc"),
 	                    "initWithRoot:model:", id, root, id, model));
 	MV1(view, "setRenderingScale:", CGFloat, 2.0);
-	mak4_setframe(view, CGRectMake(0, 0, 800, height));
+	mkd_setframe(view, CGRectMake(0, 0, 800, height));
 	width = (int)ceil(MSG(CGSize, view, "intrinsicContentSize").width);
 	render_need(width > 0 && width <= 8192, "Task snapshot is too wide");
-	window = mak4_ar(MSG4(
+	window = mkd_ar(MSG4(
 		id, MID(CLS("NSWindow"), "alloc"),
 		"initWithContentRect:styleMask:backing:defer:", CGRect,
 		CGRectMake(0, 0, width, height), unsigned long,
@@ -242,7 +242,7 @@ render_task_applet(id root, id output, int height)
 	            "Task and clock allocation overflow");
 	MV(view, "displayIfNeeded");
 	MV(CLS("CATransaction"), "flush");
-	ctx = mak4_frame_context((size_t)(width * scale),
+	ctx = mkd_frame_context((size_t)(width * scale),
 	                         (size_t)(height * scale));
 	render_need(ctx != NULL, "Cannot allocate panel image");
 	CGContextScaleCTM(ctx, scale, scale);
@@ -250,19 +250,19 @@ render_task_applet(id root, id output, int height)
 	img = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	render_need(img != NULL, "Cannot create task snapshot image");
-	if (!mak4_frame_save_png(img, mak4_fsrep(output), err, sizeof(err))) {
+	if (!mkd_frame_save_png(img, mkd_fsrep(output), err, sizeof(err))) {
 		CGImageRelease(img);
 		render_need(0, err[0] ? err : "PNG export failed");
 	}
 	CGImageRelease(img);
 	MV(window, "close");
-	mak4_panel_cache_clear();
+	mkd_panel_cache_clear();
 }
 static void
 uncaught_handler(id exc)
 {
-	const char *ns = exc ? mak4_cstr(MID(exc, "name")) : NULL;
-	const char *rs = exc ? mak4_cstr(MID(exc, "reason")) : NULL;
+	const char *ns = exc ? mkd_cstr(MID(exc, "name")) : NULL;
+	const char *rs = exc ? mkd_cstr(MID(exc, "reason")) : NULL;
 	fprintf(stderr, "Panel uncaught exception (%s): %s\n",
 	        ns ? ns : "NSException", rs ? rs : "unknown");
 }
@@ -292,7 +292,7 @@ run_cli(void *arg)
 		ctx->rc = panelHostStatus(2, STR(argv[2]));
 		return;
 	}
-	if (argc == 3 && (r = mak4_panel_server_settings(cmd, argv[2])) >= 0) {
+	if (argc == 3 && (r = mkd_panel_server_settings(cmd, argv[2])) >= 0) {
 		ctx->rc = r;
 		return;
 	}
@@ -357,14 +357,14 @@ run_cli(void *arg)
 			"preview ROOT [HEIGHT] [SECONDS] | "
 			"panel ROOT [SECONDS] | menubar ROOT [SECONDS] | "
 			"get ROOT KEY | set ROOT DEST KEY VALUE [I S]\n");
-	model = mak4_ar(MID((id)mak4_dock_items_class(), "new"));
+	model = mkd_ar(MID((id)mkd_dock_items_class(), "new"));
 	output = ^(id items, unsigned long rev) {
-	  id dict = mak4_dict(), data;
-	  mak4_put(dict, "revision", mak4_num_u(rev)),
-		  mak4_put(dict, "items", items);
-	  if ((data = mak4_json_encode(dict, JSON_WRITE_SORTED)))
+	  id dict = mkd_dict(), data;
+	  mkd_put(dict, "revision", mkd_num_u(rev)),
+		  mkd_put(dict, "items", items);
+	  if ((data = mkd_json_encode(dict, JSON_WRITE_SORTED)))
 		  fwrite(MSG(const void *, data, "bytes"), 1,
-			 mak4_length(data), stdout),
+			 mkd_length(data), stdout),
 			  fputc('\n', stdout), fflush(stdout);
 	};
 	if (!strcmp(cmd, "watch")) {
@@ -380,7 +380,7 @@ run_cli(void *arg)
 		void (^cb)(id) = ^(id err) {
 		  if (err) {
 			  const char *d =
-				  mak4_cstr(MID(err, "localizedDescription"));
+				  mkd_cstr(MID(err, "localizedDescription"));
 			  fprintf(stderr, "%s\n", d ? d : "error");
 			  res = 1;
 		  }
@@ -404,7 +404,7 @@ static void
 catch_cli(id exc, void *arg)
 {
 	struct cli_context *ctx = arg;
-	const char *rs = exc ? mak4_cstr(MID(exc, "reason")) : NULL;
+	const char *rs = exc ? mkd_cstr(MID(exc, "reason")) : NULL;
 	fprintf(stderr, "%s\n", rs ? rs : "Panel error");
 	ctx->rc = 1;
 }
@@ -416,7 +416,7 @@ main(int argc, char **argv)
 	struct cli_context ctx = { argc, argv, 0 };
 
 	NSSetUncaughtExceptionHandler(uncaught_handler);
-	mak4_try_catch(run_cli, &ctx, catch_cli);
+	mkd_try_catch(run_cli, &ctx, catch_cli);
 	objc_autoreleasePoolPop(pool);
 	return ctx.rc;
 }

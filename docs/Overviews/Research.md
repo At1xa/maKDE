@@ -20,7 +20,7 @@ Exact-build native analysis with Ghidra, ipsw and LuaJIT wrappers.
 
 ## Description
 
-Before patching any private macOS routine, **mak4** verifies the running binary
+Before patching any private macOS routine, **mkd** verifies the running binary
 UUID, method encodings and instruction bytes with local `ipsw` and Ghidra
 wrappers. Normal builds and tests do not require these tools.
 
@@ -31,8 +31,8 @@ native computations can be isolated. Keep Apple bytes out of shipped code.
 
 The wrappers and tool installer are pure LuaJIT with no shell or Ruby
 dependencies. Research tools (`java`, `ghidra`, `reva` and `ipsw`), binaries
-and Ghidra projects live under `$MAK4_RESEARCH` (default
-`~/Library/mak4-re`). `scripts/proc.lua` provides LuaJIT FFI
+and Ghidra projects live under `$MKD_RESEARCH` (default
+`~/Library/mkd-re`). `scripts/proc.lua` provides LuaJIT FFI
 `posix_spawnp` supervision and filesystem helpers. `scripts/research-tools.lua`
 verifies and extracts the pinned archives (`java`, `ghidra` 12.2, `reva` and
 `ipsw`), and patches `__swiftcall` into `AARCH64_apple.cspec` during setup.
@@ -44,7 +44,7 @@ verifies and extracts the pinned archives (`java`, `ghidra` 12.2, `reva` and
   `ExportDyld.java` fallback) and thins universal binaries via `xcrun lipo`.
 
 - `scripts/reverse.lua index`: Imports and analyzes targets into
-  `mak4_<OSBUILD>.gpr`, skipping targets already imported unless `--overwrite`
+  `mkd_<OSBUILD>.gpr`, skipping targets already imported unless `--overwrite`
   is given. Runs `DisableSlowAnalyzers.java` before analysis and
   `ApplySwiftABI.java` afterward.
 
@@ -59,7 +59,7 @@ verifies and extracts the pinned archives (`java`, `ghidra` 12.2, `reva` and
   invoking the selected method. `build/appkit-selectors` reports runtime
   encodings.
 
-Tool downloads, extracted images and projects live under `$MAK4_RESEARCH`:
+Tool downloads, extracted images and projects live under `$MKD_RESEARCH`:
 `downloads`, `tools`, `binaries`, `cache`, `projects` and `decompiled`. Save
 current probe artifacts under a descriptive topic directory there. Do not add
 dated status reports, agent transcripts, benchmark snapshots or duplicate
@@ -91,21 +91,21 @@ selects the live Control Center owner, and `--classes CLASS ...` adds AppKit
 class filters.
 
 `reverse mcp` serves ReVa headless on `127.0.0.1:8765` (override with `--port N`)
-and defaults to project `mak4_<OSBUILD>`. Analysis groups stay enabled while
+and defaults to project `mkd_<OSBUILD>`. Analysis groups stay enabled while
 scripting stays disabled unless `--allow-scripting` is passed. Resolve Mach-O
 symbols and imports via `scripts/reverse.lua sym` and pass raw hex addresses to
 ReVa.
 
 ## Files
 
-`$MAK4_RESEARCH` (default `~/Library/mak4-re`) holds downloads, research
+`$MKD_RESEARCH` (default `~/Library/mkd-re`) holds downloads, research
 tools, extracted binaries, caches, saved projects and evidence outside the
 repository.
 
 `scripts/` holds `DisableSlowAnalyzers.java` and `ApplySwiftABI.java` alongside
 the LuaJIT wrappers. `~/ghidra_scripts/` holds `DecompileSelected.java`,
 `ExportDyld.java`, `ImportObjC.java` and `ListSymbols.java`; override the
-directory with `MAK4_GHIDRA_SCRIPTS`.
+directory with `MKD_GHIDRA_SCRIPTS`.
 
 `scripts/research-tools.lua` defines and installs the pinned research tools.
 `scripts/research.lua` provides JSON, Mach-O UUID checks and process helpers

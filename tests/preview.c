@@ -148,7 +148,7 @@ check_ffmpeg_fixtures(const char *tmp)
 	CFDictionaryRef metadata;
 	size_t i;
 
-	check_section("Media helper (mak4-thumbnail) on ffmpeg-made fixtures");
+	check_section("Media helper (mkd-thumbnail) on ffmpeg-made fixtures");
 	CHECK(make_ffmpeg_fixture(
 		tmp, "clip.webm",
 		"-f lavfi -i testsrc2=size=640x360:rate=25:duration=2 -c:v "
@@ -251,7 +251,7 @@ check_ffmpeg_fixtures(const char *tmp)
 	value = CFNumberCreate(NULL, kCFNumberIntType, &orientation);
 	okey = kCGImagePropertyOrientation, oval = value;
 	metadata = make_dict(&okey, &oval, 1);
-	rectangular = mak4_image_load(front);
+	rectangular = mkd_image_load(front);
 	CHECK(jpeg && value && metadata && rectangular);
 	CGImageDestinationAddImage(jpeg, rectangular, metadata);
 	check_that(CGImageDestinationFinalize(jpeg),
@@ -309,7 +309,7 @@ test_watch_cb(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 static void
 check_changed_keeps_reps(CGImageRef folder, const char *pic)
 {
-	static const char cdir[] = "/mak4-changed-regression";
+	static const char cdir[] = "/mkd-changed-regression";
 	char *paths[1] = { (char *)cdir };
 	struct entry *e;
 	uint64_t gen_before;
@@ -357,14 +357,14 @@ check_folder_watch_exclusions(void)
 {
 	char tmpl[PATH_MAX], wroot[PATH_MAX];
 	char excl_file[PATH_MAX], seen_file[PATH_MAX];
-	struct mak4_folder_watch w = { 0 };
+	struct mkd_folder_watch w = { 0 };
 	CFStringRef root_s, excl_s;
 	CFArrayRef ex;
 	dispatch_group_t dg;
 	int started;
 
 	check_section("folder_watch_start with fl=0 and exclusion paths");
-	snprintf(tmpl, sizeof(tmpl), "/private/tmp/mak4-fswatch-XXXXXX");
+	snprintf(tmpl, sizeof(tmpl), "/private/tmp/mkd-fswatch-XXXXXX");
 	CHECK(mkdtemp(tmpl) != NULL);
 	CHECK(realpath(tmpl, wroot) != NULL);
 	snprintf(watch_excl, sizeof(watch_excl), "%s/excluded", wroot);
@@ -395,11 +395,11 @@ check_folder_watch_exclusions(void)
 			dispatch_time(DISPATCH_TIME_NOW, 5LL * NSEC_PER_SEC));
 		FSEventStreamFlushSync(w.stream);
 		dg = dispatch_group_create();
-		mak4_folder_watch_stop(&w, dg);
+		mkd_folder_watch_stop(&w, dg);
 		dispatch_group_wait(dg, DISPATCH_TIME_FOREVER);
 		dispatch_release(dg);
 	}
-	mak4_rel((id)ex), mak4_rel((id)excl_s), mak4_rel((id)root_s);
+	mkd_rel((id)ex), mkd_rel((id)excl_s), mkd_rel((id)root_s);
 	dispatch_release(watch_sem), watch_sem = NULL;
 	test_rmtree(wroot);
 
@@ -432,15 +432,15 @@ check_bag_class_tracking(void)
 	free(src);
 
 	base = objc_getClass("NSObject");
-	bag = objc_allocateClassPair(base, "MAK4TestBagBase", 0);
+	bag = objc_allocateClassPair(base, "MKDTestBagBase", 0);
 	CHECK(bag != Nil);
 	for (i = 0; i < 2; i++)
 		CHECK(class_addMethod(bag, sel_registerName(psels[i]),
 		                      (IMP)test_bag_imp, "@24@0:8@16"));
 	objc_registerClassPair(bag);
 
-	c1 = objc_allocateClassPair(bag, "MAK4FolderPreviewIcon_test1", 0);
-	c2 = objc_allocateClassPair(bag, "MAK4FolderPreviewIcon_test2", 0);
+	c1 = objc_allocateClassPair(bag, "MKDFolderPreviewIcon_test1", 0);
+	c2 = objc_allocateClassPair(bag, "MKDFolderPreviewIcon_test2", 0);
 	CHECK(c1 != Nil && c2 != Nil);
 	objc_registerClassPair(c1);
 	objc_registerClassPair(c2);
@@ -448,8 +448,8 @@ check_bag_class_tracking(void)
 	bag_reg(bag, c1);
 	bag_reg(bag, c2);
 	set = objc_getAssociatedObject(
-		(id)bag, sel_registerName("mak4.folderPreview.classes"));
-	check_that(set && mak4_has(set, (id)c1) && mak4_has(set, (id)c2),
+		(id)bag, sel_registerName("mkd.folderPreview.classes"));
+	check_that(set && mkd_has(set, (id)c1) && mkd_has(set, (id)c2),
 	           "registered subclasses are tracked on the bag class");
 
 	CHECK(bag_upd(c1, bag, (IMP)preview_image, 0));
@@ -482,7 +482,7 @@ check_bag_class_tracking(void)
 	check_that(ok_rst, "restore reverts both migrated and active "
 	                   "subclasses to the bag IMP");
 	objc_setAssociatedObject(
-		(id)bag, sel_registerName("mak4.folderPreview.classes"), nil,
+		(id)bag, sel_registerName("mkd.folderPreview.classes"), nil,
 		OBJC_ASSOCIATION_RETAIN);
 }
 
@@ -497,7 +497,7 @@ check_corners_opaque(CGImageRef folder)
 	check_that(!corners_opaque(folder),
 	           "transparent-corner folder PNG is not opaque");
 	memset(px, 255, sizeof(px));
-	ctx = mak4_image_rgba_ctx(px, 4, 4);
+	ctx = mkd_image_rgba_ctx(px, 4, 4);
 	CHECK(ctx != NULL);
 	solid = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
@@ -528,7 +528,7 @@ main(void)
 	             RTLD_NOW));
 	CHECK(dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",
 	             RTLD_NOW));
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-preview");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-preview");
 	CHECK(setenv("HOME", tmp, 1) == 0);
 	snprintf(tree, sizeof(tree), "%s/tree", tmp);
 	snprintf(outside, sizeof(outside), "%s/outside", tmp);
@@ -544,11 +544,11 @@ main(void)
 	copy_artwork(real_pic);
 	CHECK(symlink(real_pic, link) == 0);
 	test_write_text(note, "not a picture\n");
-	folder = mak4_image_load("build/assets/icons/places/folder/256.png");
+	folder = mkd_image_load("build/assets/icons/places/folder/256.png");
 	CHECK(folder != NULL);
 
 	snprintf(cache_dir, sizeof(cache_dir),
-	         "%s/Library/Caches/mak4/thumbnails", tmp);
+	         "%s/Library/Caches/makde/thumbnails", tmp);
 	check_section("Picking (pic.png, big.png > 5 MiB, link.png -> "
 	              "outside, note.txt)");
 	pick = choose_files(tree, 0, &names);
@@ -575,7 +575,7 @@ main(void)
 	pick_free(&pick);
 
 	check_section("Thumbnail disk cache under "
-	              "HOME/Library/Caches/mak4/thumbnails");
+	              "HOME/Library/Caches/makde/thumbnails");
 	first = thumbnail(pic, 128);
 	check_that(first && count_regular_files(cache_dir) > 0,
 	           "the first thumbnail() writes a cache file");
@@ -595,7 +595,7 @@ main(void)
 	for (u = 0; u < 256; u++) {
 		char ext[32];
 		CFStringRef cur;
-		snprintf(ext, sizeof(ext), ".mak4-extension-%u", u);
+		snprintf(ext, sizeof(ext), ".mkd-extension-%u", u);
 		cur = uti_for_ext(ext);
 		if (cur)
 			CFRelease(cur);

@@ -2,7 +2,7 @@
  * Requires stddef.h, stdint.h and string.h. */
 
 static inline void
-mak4_lru_promote(void *base, size_t elem_size, size_t count, size_t idx,
+mkd_lru_promote(void *base, size_t elem_size, size_t count, size_t idx,
                  void *tmp)
 {
 	char *p = (char *)base;
@@ -16,7 +16,7 @@ mak4_lru_promote(void *base, size_t elem_size, size_t count, size_t idx,
 }
 
 static inline void
-mak4_lru_shift(void *base, size_t elem_size, size_t count)
+mkd_lru_shift(void *base, size_t elem_size, size_t count)
 {
 	char *p = (char *)base;
 

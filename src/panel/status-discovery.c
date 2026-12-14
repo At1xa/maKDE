@@ -9,7 +9,7 @@
 #include "../menubar/notification-owner.h"
 #include "status-discovery.h"
 
-extern void mak4_status_image_owners(CFMutableSetRef owners);
+extern void mkd_status_image_owners(CFMutableSetRef owners);
 
 #define GI(n, o) ((n) && CFNumberGetValue((n), kCFNumberIntType, &(o)))
 #define DS(h, f, s)                   \
@@ -171,17 +171,17 @@ pid_set(CFMutableSetRef ow, CFSetRef hosted, int pid, int add)
 	return r;
 }
 int
-mak4_status_probe_pid(pid_t pid)
+mkd_status_probe_pid(pid_t pid)
 {
 	char p[PROC_PIDPATHINFO_MAXSIZE];
 	if (!elig(pid, p, sizeof(p)))
 		return 0;
-	return mak4_notification_owner_image(p) ||
-	       mak4_status_client_image(p) || scan_wins(pid, NULL) ||
+	return mkd_notification_owner_image(p) ||
+	       mkd_status_client_image(p) || scan_wins(pid, NULL) ||
 	       (ax_init() && ax.trusted() && extras(pid));
 }
 CFSetRef
-mak4_status_discover(CFSetRef hosted)
+mkd_status_discover(CFSetRef hosted)
 {
 	CFMutableSetRef ow = CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks);
 	CFArrayRef apps;
@@ -189,7 +189,7 @@ mak4_status_discover(CFSetRef hosted)
 	const void **vs;
 	if (!ow)
 		return NULL;
-	mak4_status_image_owners(ow);
+	mkd_status_image_owners(ow);
 	if ((n = CFSetGetCount(ow)) > 0 &&
 	    (vs = calloc((size_t)n, sizeof(*vs)))) {
 		CFSetGetValues(ow, vs);

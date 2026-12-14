@@ -1,2 +1,2 @@
-uint64_t mak4_status_owner_birth(pid_t);
-int mak4_status_record_forget(const char *, pid_t);
+uint64_t mkd_status_owner_birth(pid_t);
+int mkd_status_record_forget(const char *, pid_t);

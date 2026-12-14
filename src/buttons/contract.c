@@ -12,21 +12,21 @@ mchk(Method m, const char *e)
 	return p && !*e;
 }
 int
-mak4_buttons_update_matches(Method m)
+mkd_buttons_update_matches(Method m)
 {
 	return mchk(m, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@");
 }
 Method
-mak4_buttons_update_method(void)
+mkd_buttons_update_method(void)
 {
 	Method m = class_getInstanceMethod(
 		objc_getClass("_NSThemeWidgetCell"),
 		sel_registerName("updateLayerWithFrame:inView:"));
-	return mak4_buttons_update_matches(m) ? m : 0;
+	return mkd_buttons_update_matches(m) ? m : 0;
 }
 int
-mak4_buttons_vp_named_contract(const char *n,
-                               struct mak4_buttons_vp_contract *o)
+mkd_buttons_vp_named_contract(const char *n,
+                               struct mkd_buttons_vp_contract *o)
 {
 	static const char sp[] =
 		"layout\0v@:\0layoutWithAnimation\0v@:\0updateLayer\0v@:\0"
@@ -49,8 +49,8 @@ mak4_buttons_vp_named_contract(const char *n,
 	return 1;
 }
 int
-mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *o)
+mkd_buttons_vp_contract(struct mkd_buttons_vp_contract *o)
 {
-	return mak4_buttons_vp_named_contract(
+	return mkd_buttons_vp_named_contract(
 		"NSThemeWidgetAquaduckVisualProvider", o);
 }

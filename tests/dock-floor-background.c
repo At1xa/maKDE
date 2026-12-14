@@ -30,13 +30,13 @@
         {             \
         }
 
-struct mak4_floor_swift_ops;
+struct mkd_floor_swift_ops;
 static int test_gate_dock(char *, size_t);
 static int test_ctrl_dispose(void *, void *,
-                             const struct mak4_floor_swift_ops *, char *,
+                             const struct mkd_floor_swift_ops *, char *,
                              size_t);
 static int test_ctrl_disposed(void *, void *,
-                              const struct mak4_floor_swift_ops *, char *,
+                              const struct mkd_floor_swift_ops *, char *,
                               size_t);
 
 static id mock_bar, mock_floor, mock_root, mock_gc, mock_view;
@@ -50,23 +50,23 @@ static uint32_t empty_sent, *tramp;
 static void (*tramp_fn)(id, uintptr_t);
 static uintptr_t prod_tgt;
 
-#define mak4_floor_producer_gate_dock test_gate_dock
-#define mak4_floor_controller_dispose test_ctrl_dispose
-#define mak4_floor_controller_disposed test_ctrl_disposed
+#define mkd_floor_producer_gate_dock test_gate_dock
+#define mkd_floor_controller_dispose test_ctrl_dispose
+#define mkd_floor_controller_disposed test_ctrl_disposed
 #include "../src/dock/background.c"
-#undef mak4_floor_producer_gate_dock
-#undef mak4_floor_controller_dispose
-#undef mak4_floor_controller_disposed
+#undef mkd_floor_producer_gate_dock
+#undef mkd_floor_controller_dispose
+#undef mkd_floor_controller_disposed
 
-int mak4_floor_producer_gate_dock(char *, size_t);
-int mak4_floor_controller_dispose(void *, void *,
-                                  const struct mak4_floor_swift_ops *, char *,
+int mkd_floor_producer_gate_dock(char *, size_t);
+int mkd_floor_controller_dispose(void *, void *,
+                                  const struct mkd_floor_swift_ops *, char *,
                                   size_t);
-int mak4_floor_controller_disposed(void *, void *,
-                                   const struct mak4_floor_swift_ops *, char *,
+int mkd_floor_controller_disposed(void *, void *,
+                                   const struct mkd_floor_swift_ops *, char *,
                                    size_t);
 
-static struct mak4_floor_swift_ops sw_ops;
+static struct mkd_floor_swift_ops sw_ops;
 struct ivspec {
 	const char *n;
 	size_t sz;
@@ -82,19 +82,19 @@ struct mspec {
 static int
 test_gate_dock(char *err, size_t sz)
 {
-	return mak4_floor_producer_gate_site(tramp + 2, 0x94000003u, err, sz);
+	return mkd_floor_producer_gate_site(tramp + 2, 0x94000003u, err, sz);
 }
 static int
-test_ctrl_dispose(void *c, void *rl, const struct mak4_floor_swift_ops *o UN,
+test_ctrl_dispose(void *c, void *rl, const struct mkd_floor_swift_ops *o UN,
                   char *err, size_t sz)
 {
-	return mak4_floor_controller_dispose(c, rl, &sw_ops, err, sz);
+	return mkd_floor_controller_dispose(c, rl, &sw_ops, err, sz);
 }
 static int
-test_ctrl_disposed(void *c, void *rl, const struct mak4_floor_swift_ops *o UN,
+test_ctrl_disposed(void *c, void *rl, const struct mkd_floor_swift_ops *o UN,
                    char *err, size_t sz)
 {
-	return mak4_floor_controller_disposed(c, rl, &sw_ops, err, sz);
+	return mkd_floor_controller_disposed(c, rl, &sw_ops, err, sz);
 }
 static void
 test_bridge_rel(void *o)
@@ -124,42 +124,42 @@ Z0(unsigned long, dock_frames_serviced)
 Z0(unsigned long, dock_frames_tiles)
 Z0(unsigned long, dock_frames_regions)
 Z0(unsigned long, dock_frames_rectangles)
-Z0(int, mak4_dock_server_away)
-Z0(int, mak4_menubar_fade_active)
-Z0(int, mak4_menubar_fade_install)
-Z0(const char *, mak4_menubar_fade_error)
+Z0(int, mkd_dock_server_away)
+Z0(int, mkd_menubar_fade_active)
+Z0(int, mkd_menubar_fade_install)
+Z0(const char *, mkd_menubar_fade_error)
 V0(dock_frames_restore)
-V0(mak4_dock_server_release)
-V0(mak4_menubar_fade_restore)
+V0(mkd_dock_server_release)
+V0(mkd_menubar_fade_restore)
 int
 dock_frames_retire(const char **e UN)
 {
 	return 0;
 }
 void
-mak4_dock_server_on_return(void (*h)(void) UN)
+mkd_dock_server_on_return(void (*h)(void) UN)
 {
 }
 void
-mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
+mkd_menubar_fade_stats(struct mkd_menubar_fade_stats *o)
 {
 	memset(o, 0, sizeof(*o));
 }
 int
-mak4_dock_server_handoff(const char *s UN, char *o UN, size_t sz UN)
+mkd_dock_server_handoff(const char *s UN, char *o UN, size_t sz UN)
 {
 	return 0;
 }
 void
-mak4_dock_server_status(char *o, size_t sz)
+mkd_dock_server_status(char *o, size_t sz)
 {
 	if (o && sz)
 		o[0] = '\0';
 }
 
-Z0(int, mak4_minimize_active)
+Z0(int, mkd_minimize_active)
 const char *
-mak4_minimize_status(void)
+mkd_minimize_status(void)
 {
 	return "inactive";
 }
@@ -216,8 +216,8 @@ native_glass_produce(id fl)
 	MV1(mock_root, "setFrame:", CGRect, b);
 	MV1(mock_root, "setSublayers:", id, nil);
 	for (i = 0; i < 4; i++) {
-		ch = NEW(CLS("MAK4NativeFloorSublayer"));
-		el = NEW(CLS("MAK4NativeFloorSublayer"));
+		ch = NEW(CLS("MKDNativeFloorSublayer"));
+		el = NEW(CLS("MKDNativeFloorSublayer"));
 		sub_live += 2;
 		MV1(ch, "setName:", id, STR(kinds[i]));
 		MV1(ch, "setFrame:", CGRect, b);
@@ -233,7 +233,7 @@ native_glass_produce(id fl)
 	MV(darr, "release");
 	swap_slot((void **)((char *)mock_view + iv_off(mock_view, "subviews")),
 	          (void *)varr, test_bridge_rel);
-	mobj = NEW(CLS("MAK4NativeFloorSublayer"));
+	mobj = NEW(CLS("MKDNativeFloorSublayer"));
 	sub_live++;
 	MV1(mobj, "setName:", id, STR("dlview-mask"));
 	swap_slot((void **)((char *)mock_view + iv_off(mock_view, "mask")),
@@ -277,7 +277,7 @@ tx_contents(id s UN, SEL c UN)
 	id a = NEW(CLS("NSMutableArray")), d = NEW(CLS("NSMutableDictionary"));
 
 	MV2(d, "setObject:forKey:", id, STR("finder"), id, STR("type"));
-	MV2(d, "setObject:forKey:", id, mak4_integer(1), id, STR("id"));
+	MV2(d, "setObject:forKey:", id, mkd_integer(1), id, STR("id"));
 	MV1(a, "addObject:", id, d);
 	MV(d, "release");
 	return MID(a, "autorelease");
@@ -408,9 +408,9 @@ register_mock_classes(void)
 	void *ep = &empty_sent;
 	uintptr_t one = 1;
 
-	reg_class(lc, "MAK4NativeFloorSublayer", NULL, 0, s_m, 1);
-	vc = reg_class(ns, "MAK4TestDLView", v_iv, 2, NULL, 0);
-	gc = reg_class(ns, "MAK4TestGlassController", g_iv, 5, NULL, 0);
+	reg_class(lc, "MKDNativeFloorSublayer", NULL, 0, s_m, 1);
+	vc = reg_class(ns, "MKDTestDLView", v_iv, 2, NULL, 0);
+	gc = reg_class(ns, "MKDTestGlassController", g_iv, 5, NULL, 0);
 	fc = reg_class(lc, "_TtC8DockCore16ModernFloorLayer", f_iv, 5, NULL,
 	               0);
 	tc = reg_class(ns, "DOCKDesktopTile", t_iv, 1, t_m, 1);
@@ -450,7 +450,7 @@ register_mock_classes(void)
 static void
 run_ok(const char *cmd, const char *arg, const char *needle)
 {
-	struct mak4_port_buf buf = { NULL, 0, 0 };
+	struct mkd_port_buf buf = { NULL, 0, 0 };
 	const char *av[2] = { cmd, arg };
 
 	CHECK(!dispatch_cmd(arg ? 2 : 1, av, &buf));
@@ -510,7 +510,7 @@ struct MockXform {
 	U8 tinyWindow;
 };
 static int mt_reply_hit;
-static struct Mak4MinimizeTarget mt_reply_tgt;
+static struct MkdMinimizeTarget mt_reply_tgt;
 static CFRunLoopRef mt_rl;
 static pthread_mutex_t mt_lk = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mt_cv = PTHREAD_COND_INITIALIZER;
@@ -731,7 +731,7 @@ check_minimize_target(void)
 
 	CHECKF(!access("build/dock-background.dylib", R_OK),
 	       "build/dock-background.dylib missing");
-	test_mkdtemp(dir, sizeof(dir), "mak4-min");
+	test_mkdtemp(dir, sizeof(dir), "mkd-min");
 	CHECK(snprintf(path, sizeof(path), "%s/dock-background-min-%d.dylib",
 	               dir, (int)getpid()) < (int)sizeof(path));
 	CHECK(copyfile("build/dock-background.dylib", path, NULL,
@@ -739,12 +739,12 @@ check_minimize_target(void)
 	dl = dlopen(path, RTLD_LOCAL | RTLD_NOW);
 	CHECK(dl);
 	min_start = (int (*)(id, CFStringRef, const char **))dlsym(
-		dl, "mak4_minimize_start_for");
-	min_act = (int (*)(void))dlsym(dl, "mak4_minimize_active");
-	min_pend = (unsigned (*)(void))dlsym(dl, "mak4_minimize_pending");
-	min_svc = (unsigned (*)(void))dlsym(dl, "mak4_minimize_service");
-	min_stat = (const char *(*)(void))dlsym(dl, "mak4_minimize_status");
-	min_stop = (int (*)(void))dlsym(dl, "mak4_minimize_stop");
+		dl, "mkd_minimize_start_for");
+	min_act = (int (*)(void))dlsym(dl, "mkd_minimize_active");
+	min_pend = (unsigned (*)(void))dlsym(dl, "mkd_minimize_pending");
+	min_svc = (unsigned (*)(void))dlsym(dl, "mkd_minimize_service");
+	min_stat = (const char *(*)(void))dlsym(dl, "mkd_minimize_status");
+	min_stop = (int (*)(void))dlsym(dl, "mkd_minimize_stop");
 	CHECK(min_start && min_act && min_pend && min_svc && min_stat &&
 	      min_stop);
 
@@ -757,11 +757,11 @@ check_minimize_target(void)
 	CHECK(rc && tic && wtc && wac && mlc);
 
 	mt_tile_psn = mt_hit_psn;
-	mt_reply_tgt = (struct Mak4MinimizeTarget){
+	mt_reply_tgt = (struct MkdMinimizeTarget){
 		{ mt_hit_psn.high, mt_hit_psn.low }, icon, scr
 	};
 	__atomic_store_n(&mt_reply_hit, 1, __ATOMIC_RELEASE);
-	snprintf(pname, sizeof(pname), "org.mak4.test.min.%d", (int)getpid());
+	snprintf(pname, sizeof(pname), "org.makde.test.min.%d", (int)getpid());
 	host = CFStringCreateWithCString(NULL, pname, kCFStringEncodingUTF8);
 	CHECK(host);
 	CHECK(!pthread_create(&th, NULL, mt_srv_thread, (void *)host));
@@ -880,7 +880,7 @@ check_minimize_target(void)
 	CHECK(min_pend() == 0);
 
 	/* DOCKWindowTile maximize miss: keeps animateWindow=1 for endMinMax,
-	 * skips updateTransition, and mak4_minimize_service reaps pending
+	 * skips updateTransition, and mkd_minimize_service reaps pending
 	 * even if endMinMax is skipped. */
 	mt_tile_anim = 0;
 	MV1(tile, "setAnimateWindow:", U8, 1);
@@ -934,7 +934,7 @@ main(void)
 	id subs;
 	size_t i;
 
-	sw_ops = (struct mak4_floor_swift_ops){ &empty_sent, test_bridge_rel,
+	sw_ops = (struct mkd_floor_swift_ops){ &empty_sent, test_bridge_rel,
 	                                        test_objc_rel };
 	tramp = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
 	             MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -948,13 +948,13 @@ main(void)
 	                                    ptrauth_key_function_pointer);
 	register_mock_classes();
 
-	CHECK(mak4_floor_producer_gate_dock(err, sizeof(err)) && err[0] &&
-	      !mak4_floor_producer_gated());
+	CHECK(mkd_floor_producer_gate_dock(err, sizeof(err)) && err[0] &&
+	      !mkd_floor_producer_gated());
 	in = objc_autoreleasePoolPush();
 	MV1(mock_bar, "setFloorFrame:", CGRect, bar_frame);
 	MV(CLS("CATransaction"), "flush");
 	CHECK(p_calls == 1 && sub_live == 9 &&
-	      mak4_count(MID(mock_root, "sublayers")) == 4 &&
+	      mkd_count(MID(mock_root, "sublayers")) == 4 &&
 	      CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
 	                        CGRectMake(0.0, -10.0, 520.0, 69.0)));
 	objc_autoreleasePoolPop(in);
@@ -962,13 +962,13 @@ main(void)
 	in = objc_autoreleasePoolPush();
 	run_ok("set", "build/assets/panel", "native floor production retired");
 	objc_autoreleasePoolPop(in);
-	CHECK(mak4_floor_producer_gated() && tramp[2] == 0xd503201fu &&
+	CHECK(mkd_floor_producer_gated() && tramp[2] == 0xd503201fu &&
 	      p_calls == 1 && !sub_live && sub_deal == 9 && b_rels >= 2 &&
-	      o_rels >= 2 && !mak4_count(MID(mock_root, "sublayers")) &&
+	      o_rels >= 2 && !mkd_count(MID(mock_root, "sublayers")) &&
 	      !MID(mock_root, "superlayer"));
 	subs = MID(mock_floor, "sublayers");
-	CHECK(mak4_count(subs) == 3 && mak4_at(subs, 0) == state.layer &&
-	      mak4_at(subs, 1) == mock_hit && mak4_at(subs, 2) == mock_sep);
+	CHECK(mkd_count(subs) == 3 && mkd_at(subs, 0) == state.layer &&
+	      mkd_at(subs, 1) == mock_hit && mkd_at(subs, 2) == mock_sep);
 
 	MV1(mock_bar, "setFloorFrame:", CGRect,
 	    CGRectMake(80.0, 0.0, 600.0, 64.0));
@@ -1000,12 +1000,12 @@ main(void)
 	run_ok("verify", "build/assets/panel", NULL);
 	run_ok("restore", "build/assets/panel",
 	       "original Dock background restored");
-	CHECK(!mak4_floor_producer_gated() && !hooks_active(0) &&
+	CHECK(!mkd_floor_producer_gated() && !hooks_active(0) &&
 	      tramp[2] == 0x94000003u && p_calls == 2 && sub_live == 9);
 	subs = MID(mock_floor, "sublayers");
-	CHECK(mak4_count(subs) == 3 && mak4_at(subs, 0) == mock_hit &&
-	      mak4_at(subs, 1) == mock_root && mak4_at(subs, 2) == mock_sep &&
-	      mak4_count(MID(mock_root, "sublayers")) == 4);
+	CHECK(mkd_count(subs) == 3 && mkd_at(subs, 0) == mock_hit &&
+	      mkd_at(subs, 1) == mock_root && mkd_at(subs, 2) == mock_sep &&
+	      mkd_count(MID(mock_root, "sublayers")) == 4);
 
 	MV1(mock_bar, "setFloorFrame:", CGRect,
 	    CGRectMake(60.0, 0.0, 540.0, 64.0));

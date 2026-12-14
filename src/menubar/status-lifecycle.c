@@ -81,7 +81,7 @@ struct lc {
 };
 typedef id (*init_fn)(id, SEL, id, double, long, long, id);
 extern id NSApp;
-static struct mak4_hook hooks[H_CNT], regh;
+static struct mkd_hook hooks[H_CNT], regh;
 static Ivar win_iv, view_iv, sc_inv, sc_id, r_cgs, r_win, r_rep;
 static ptrdiff_t r_wo, r_po;
 static CFMutableSetRef r_ret;
@@ -92,14 +92,14 @@ static int active, sizing, cviews, constr;
 static char lerr[192];
 
 const char *
-mak4_status_lifecycle_error(void)
+mkd_status_lifecycle_error(void)
 {
 	return lerr;
 }
 int
-mak4_status_requires_window(id v)
+mkd_status_requires_window(id v)
 {
-	return mak4_status_view_requires_window(v);
+	return mkd_status_view_requires_window(v);
 }
 static int
 rej(const char *r)
@@ -123,7 +123,7 @@ unstop(id *p)
 static int
 ltry(const char *msg, void (^fn)(void))
 {
-	int t = mak4_try_block(fn, NULL);
+	int t = mkd_try_block(fn, NULL);
 	if (t && msg)
 		fprintf(stderr, "Status %s failed\n", msg);
 	return t;
@@ -132,15 +132,15 @@ static void
 lc_free_node(struct lc *n)
 {
 	objc_destroyWeak(&n->item);
-	mak4_rel(n->pub);
-	mak4_rel(n->root);
-	mak4_rel(n->view);
-	mak4_rel(n->retired);
-	mak4_rel(n->restore);
-	mak4_rel(n->csts);
-	mak4_rel(n->model);
-	mak4_rel(n->dw);
-	mak4_rel(n->dv);
+	mkd_rel(n->pub);
+	mkd_rel(n->root);
+	mkd_rel(n->view);
+	mkd_rel(n->retired);
+	mkd_rel(n->restore);
+	mkd_rel(n->csts);
+	mkd_rel(n->model);
+	mkd_rel(n->dw);
+	mkd_rel(n->dv);
 	free(n);
 }
 
@@ -168,7 +168,7 @@ lwalk(id match, int cr, unsigned req, unsigned den, int prune, id out)
 		while ((n = *p)) {
 			c = objc_loadWeakRetained(&n->item);
 			if (!c || (prune && !n->flags)) {
-				mak4_rel(c);
+				mkd_rel(c);
 				*p = n->next;
 				lc_free_node(n);
 				continue;
@@ -179,7 +179,7 @@ lwalk(id match, int cr, unsigned req, unsigned den, int prune, id out)
 			}
 			if (out && (n->flags & req) == req &&
 			    !(n->flags & den))
-				mak4_add(out, c);
+				mkd_add(out, c);
 			CFRelease(c);
 			p = &n->next;
 		}
@@ -208,42 +208,42 @@ lclr(struct lc *n, unsigned extra)
 		return;
 	n->flags &=
 		~((n->flags & F_FB ? (F_TALL & ~(F_REM | F_CTX)) :
-		                     (mak4_assign((&n->model), 0), F_TALL)) |
+		                     (mkd_assign((&n->model), 0), F_TALL)) |
 		  extra);
-	mak4_assign(&n->pub, 0);
-	mak4_assign(&n->root, 0);
-	mak4_assign(&n->view, 0);
-	mak4_assign(&n->retired, 0);
-	mak4_assign(&n->restore, 0);
-	mak4_assign(&n->csts, 0);
+	mkd_assign(&n->pub, 0);
+	mkd_assign(&n->root, 0);
+	mkd_assign(&n->view, 0);
+	mkd_assign(&n->retired, 0);
+	mkd_assign(&n->restore, 0);
+	mkd_assign(&n->csts, 0);
 }
 #define CLR_DET(n)                                         \
-        ((n)->flags &= ~F_DET, mak4_assign((&(n)->dw), 0), \
-         mak4_assign((&(n)->dv), 0),                       \
+        ((n)->flags &= ~F_DET, mkd_assign((&(n)->dw), 0), \
+         mkd_assign((&(n)->dv), 0),                       \
          MV1(MC("NSProcessInfo", "processInfo"),           \
-             "enableAutomaticTermination:", id, STR("mak4 status window")))
+             "enableAutomaticTermination:", id, STR("mkd status window")))
 static void
 pset(struct lc *n, id *sl, const char *k, id v)
 {
 	if (sl)
-		mak4_assign(sl, v);
+		mkd_assign(sl, v);
 	if (n->pub)
-		v ? mak4_set(n->pub, STR(k), v) :
+		v ? mkd_set(n->pub, STR(k), v) :
 		    MV1(n->pub, "removeObjectForKey:", id, STR(k));
 }
 static void
 dcell(id v)
 {
 	id c;
-	if (cells && mak4_kind(v, "NSButton") && (c = MID(v, "cell")))
-		mak4_del(cells, c);
+	if (cells && mkd_kind(v, "NSButton") && (c = MID(v, "cell")))
+		mkd_del(cells, c);
 }
 static void
 stopnat(id it)
 {
 	id pv __attribute__((cleanup(unstop))) = stopping;
-	int sc = mak4_kind(it, SC);
-	if (!sc && !mak4_kind(it, LC))
+	int sc = mkd_kind(it, SC);
+	if (!sc && !mkd_kind(it, LC))
 		return;
 	stopping = it;
 	MV(it, "_uninstall");
@@ -265,15 +265,15 @@ detach_win(id it, id w, int clear_bv, int order_out)
 	MV(w, "close");
 }
 uint64_t
-mak4_status_order_key(void *it, uint64_t w, uint64_t fb)
+mkd_status_order_key(void *it, uint64_t w, uint64_t fb)
 {
 	static uint64_t last;
-	const void *k = sel_registerName("mak4StatusOrderSequence");
+	const void *k = sel_registerName("mkdStatusOrderSequence");
 	CFNumberRef s;
 	uint64_t sq = w ? w : fb;
 	if (!it)
 		return sq;
-	if ((s = (CFNumberRef)mak4_assoc(it, k)))
+	if ((s = (CFNumberRef)mkd_assoc(it, k)))
 		return CFNumberGetValue(s, kCFNumberSInt64Type, &sq),
 		       sq > last ? (last = sq) : sq;
 	if (!sq)
@@ -284,20 +284,20 @@ mak4_status_order_key(void *it, uint64_t w, uint64_t fb)
 		last = sq;
 	if (!(s = CFNumberCreate(NULL, kCFNumberSInt64Type, &sq)))
 		abort();
-	mak4_setassoc(it, k, (id)s);
+	mkd_setassoc(it, k, (id)s);
 	CFRelease(s);
 	return sq;
 }
 static uint64_t
 nextid(void)
 {
-	const void *k = sel_registerName("mak4StatusLifecycleNextIdentity");
-	uint64_t v = mak4_u64v(mak4_assoc(NSApp, k));
+	const void *k = sel_registerName("mkdStatusLifecycleNextIdentity");
+	uint64_t v = mkd_u64v(mkd_assoc(NSApp, k));
 	if (v < UINT64_C(0x100000000))
 		v = UINT64_C(0x100000000);
 	if (v == INT64_MAX)
 		abort();
-	mak4_setassoc(NSApp, k, mak4_u64(v + 1));
+	mkd_setassoc(NSApp, k, mkd_u64(v + 1));
 	return v;
 }
 static struct lc *
@@ -311,22 +311,22 @@ track(id it)
 	n = lfind(it, 1);
 	n->identity = nextid();
 	w = object_getIvar(it, win_iv), num = w ? ML(w, "windowNumber") : 0;
-	n->sequence = mak4_status_order_key(it, num > 0 ? (uint64_t)num : 0,
+	n->sequence = mkd_status_order_key(it, num > 0 ? (uint64_t)num : 0,
 	                                    n->identity);
 	n->flags = (n->flags & ~F_TALL) | F_TRK;
-	mak4_assign((&n->pub), mak4_dict());
-	pset(n, NULL, "identity", mak4_u64(n->identity));
+	mkd_assign((&n->pub), mkd_dict());
+	pset(n, NULL, "identity", mkd_u64(n->identity));
 	return n;
 }
 static id
 scsts(id v)
 {
-	id sv = mak4_arr(), cs = MID(v, "constraints"), c;
-	unsigned long i, n = mak4_count(cs);
+	id sv = mkd_arr(), cs = MID(v, "constraints"), c;
+	unsigned long i, n = mkd_count(cs);
 	for (i = 0; i < n; i++)
-		if (MB((c = mak4_at(cs, i)), "isActive") &&
+		if (MB((c = mkd_at(cs, i)), "isActive") &&
 		    MID(c, "firstItem") == v && !MID(c, "secondItem"))
-			mak4_add(sv, c);
+			mkd_add(sv, c);
 	return sv;
 }
 static void
@@ -336,7 +336,7 @@ rlayout(id v, struct lc *n, id cs, const CGRect *f)
 		MV1(v, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL,
 		    ((n->flags & F_TR) != 0));
 	if (f)
-		mak4_setframe(v, *f);
+		mkd_setframe(v, *f);
 	MV1(CLS("NSLayoutConstraint"), "activateConstraints:", id, cs);
 }
 static void
@@ -350,14 +350,14 @@ dispback(id it)
 	CFRetain(w);
 	if (ltry("backing disposal",
 	         ^{
-		   if ((n->model ? mak4_status_model_dispose(it, w) :
-		                   mak4_status_dispose_backings(it, w)) &&
+		   if ((n->model ? mkd_status_model_dispose(it, w) :
+		                   mkd_status_dispose_backings(it, w)) &&
 		       (!(n->flags & F_CTX) ||
-		        mak4_status_model_attach(w, n->root)))
+		        mkd_status_model_attach(w, n->root)))
 			   pset(n, &n->retired, "retiredWindow", 0);
 		 }) &&
 	    (n->flags & F_CTX))
-		mak4_status_model_detach(w);
+		mkd_status_model_detach(w);
 	CFRelease(w);
 	n->flags &= ~F_DSP;
 }
@@ -383,17 +383,17 @@ syncitem(id it)
 	g.p = &sizing;
 	sizing = 1;
 	if (n->view != cnt) {
-		ctx = mak4_status_requires_window(cnt);
+		ctx = mkd_status_requires_window(cnt);
 		if (n->view) {
 			rlayout(n->view, n, n->csts, NULL);
-			mak4_assign((&n->csts), scsts(ctx ? 0 : cnt));
+			mkd_assign((&n->csts), scsts(ctx ? 0 : cnt));
 			MV1(CLS("NSLayoutConstraint"),
 			    "deactivateConstraints:", id, n->csts);
 		}
 		dcell(n->view);
 		MV(n->root, "removeFromSuperview");
-		mak4_assign((&n->view), cnt);
-		n->frame = mak4_frame(cnt);
+		mkd_assign((&n->view), cnt);
+		n->frame = mkd_frame(cnt);
 		n->flags = (n->flags & ~(F_HTR | F_TR)) | F_FRM |
 		           (btn ? 0 :
 		                  F_HTR | (MB(cnt, "translatesAutoresizingMask"
@@ -409,7 +409,7 @@ syncitem(id it)
 			          "initWithFrame:", CGRect,
 			          CGRectMake(0, 0, 22, 22));
 			MV1(rt, "addSubview:", id, btn);
-			mak4_set(cells, MID(btn, "cell"), it);
+			mkd_set(cells, MID(btn, "cell"), it);
 			pset(n, &n->root, "root", rt);
 			CFRelease(rt);
 		} else
@@ -426,20 +426,20 @@ syncitem(id it)
 	            th :
 	    w == -1.0 ?
 	            (btn ? MSG(CGSize, MID(btn, "cell"), "cellSize").width :
-	                   mak4_frame(cnt).size.width) :
+	                   mkd_frame(cnt).size.width) :
 	            w;
 	f = CGRectMake(0, 0, w > 0 ? w : 1,
-	               btn ? th : mak4_frame(cnt).size.height);
-	if (!CGSizeEqualToSize(mak4_frame(rt).size, f.size))
+	               btn ? th : mkd_frame(cnt).size.height);
+	if (!CGSizeEqualToSize(mkd_frame(rt).size, f.size))
 		MV1(rt, "setFrameSize:", CGSize, f.size);
 	if (btn)
-		mak4_set_frame_if(btn, f);
+		mkd_set_frame_if(btn, f);
 }
 static int restoreitems(id);
 static id
 h_win(id s, SEL c, id it)
 {
-	return mak4_mainthread() && constr && active ?
+	return mkd_mainthread() && constr && active ?
 	               (MV(s, "release"), (id)0) :
 	               ((id (*)(id, SEL, id))hooks[H_WIN].original)(s, c, it);
 }
@@ -473,7 +473,7 @@ h_init(id s, SEL c, id bar, double l, long p, long o, id act)
 {
 	id it;
 	int tk;
-	if (!mak4_mainthread())
+	if (!mkd_mainthread())
 		return ((init_fn)hooks[H_INIT].original)(s, c, bar, l, p, o,
 		                                         act);
 	tk = active && !act && inh_init(object_getClass(s));
@@ -489,7 +489,7 @@ h_init(id s, SEL c, id bar, double l, long p, long o, id act)
 	return it;
 }
 #define SCRET(i)                                                       \
-        ((mak4_mainthread() && (i) == stopping) || TR(i) || ISFB(i) || \
+        ((mkd_mainthread() && (i) == stopping) || TR(i) || ISFB(i) || \
          INERT(i))
 #define WKH(f, h)                                                    \
         static void f(id a, SEL s)                                   \
@@ -545,25 +545,25 @@ h_setv(id s, SEL c, id v)
 	C1(H_VIEW, id, s, c, v);
 	if (!(n = TR(s)))
 		return;
-	if (v && (!cviews || (mak4_status_requires_window(v) && !n->model &&
-	                      !(md = mak4_status_model_create(s))))) {
+	if (v && (!cviews || (mkd_status_requires_window(v) && !n->model &&
+	                      !(md = mkd_status_model_create(s))))) {
 		syncitem(s);
 		return RONE(s);
 	}
-	if (v && mak4_status_requires_window(v) && !n->model) {
-		mak4_assign((&n->model), md);
+	if (v && mkd_status_requires_window(v) && !n->model) {
+		mkd_assign((&n->model), md);
 		n->flags |= F_OWN;
 	}
 	syncitem(s);
 	if ((n = TR(s)) && n->model) {
 		n->flags = (n->flags & ~F_CTX) |
-		           (mak4_status_requires_window(v) ? F_CTX : 0);
-		mak4_status_model_detach(n->model);
+		           (mkd_status_requires_window(v) ? F_CTX : 0);
+		mkd_status_model_detach(n->model);
 		if (n->flags & F_CTX) {
-			if (!mak4_status_model_attach(n->model, n->root))
+			if (!mkd_status_model_attach(n->model, n->root))
 				return RONE(s);
-			if (!mak4_empty_rect(n->slot))
-				mak4_status_model_place(
+			if (!mkd_empty_rect(n->slot))
+				mkd_status_model_place(
 					n->model, n->slot.origin.x,
 					n->slot.origin.y, n->slot.size.width,
 					n->slot.size.height);
@@ -575,17 +575,17 @@ static void
 h_unin(id s, SEL c)
 {
 	struct lc *n;
-	if (mak4_mainthread() && s == stopping)
+	if (mkd_mainthread() && s == stopping)
 		return C0(H_UNIN, s, c);
 	if ((n = TR(s))) {
-		mak4_status_model_detach(n->model);
-		mak4_assign((&n->model), 0);
+		mkd_status_model_detach(n->model);
+		mkd_assign((&n->model), 0);
 		pset(n, &n->retired, "retiredWindow", 0);
 		n->flags |= F_REM;
 		NF();
 	} else if ((n = lhas(s, F_FB, 0))) {
-		mak4_status_model_detach(n->model);
-		mak4_status_model_forget(n->model);
+		mkd_status_model_detach(n->model);
+		mkd_status_model_forget(n->model);
 		n->flags |= F_REM;
 		NF();
 	}
@@ -613,29 +613,29 @@ static id
 h_scr(id s, SEL c)
 {
 	struct lc *n = TRFB(s);
-	return n ? mak4_screen_for_rect(n->slot) :
+	return n ? mkd_screen_for_rect(n->slot) :
 	           ((id (*)(id, SEL))hooks[H_SCR].original)(s, c);
 }
 static int
 resf(void)
 {
 	Class cs[2] = { objc_getClass(SI), objc_getClass(SC) };
-	struct mak4_ivar_desc iv[4] = {
+	struct mkd_ivar_desc iv[4] = {
 		{ 0, "_fWindow", NULL, 0, &win_iv, NULL },
 		{ 0, "_fView", NULL, 0, &view_iv, NULL },
 		{ 1, "_invalid", "B", 0, &sc_inv, NULL },
 		{ 1, "_sceneIdentifier", "@\"NSString\"", 0, &sc_id, NULL },
 	};
-	if (!mak4_status_contract())
+	if (!mkd_status_contract())
 		return rej("native item fields or window accessor contract");
-	return mak4_bind_ivars(cs, iv, 4) ?
+	return mkd_bind_ivars(cs, iv, 4) ?
 	               1 :
 	               rej("native scene fields contract");
 }
 int
-mak4_status_lifecycle_hook(void (*cb)(void), int custom)
+mkd_status_lifecycle_hook(void (*cb)(void), int custom)
 {
-	static const struct mak4_hook_desc tab[H_CNT] = {
+	static const struct mkd_hook_desc tab[H_CNT] = {
 		HK(SBW, "initForStatusItem:", "@24@0:8@16", 1, h_win),
 		HK(SI,
 		   "_initWithStatusBar:length:priority:systemInsertOrder:"
@@ -664,7 +664,7 @@ mak4_status_lifecycle_hook(void (*cb)(void), int custom)
 	lerr[0] = 0;
 	if (!resf())
 		return 0;
-	if (!mak4_hook_table_install(hooks, tab, H_CNT))
+	if (!mkd_hook_table_install(hooks, tab, H_CNT))
 		return rej("native status item hooks contract");
 	if (!cells)
 		cells = MID(MC("NSMapTable", "weakToWeakObjectsMapTable"),
@@ -674,21 +674,21 @@ mak4_status_lifecycle_hook(void (*cb)(void), int custom)
 	return active = 1;
 }
 id
-mak4_status_lifecycle_items(void)
+mkd_status_lifecycle_items(void)
 {
-	id out = mak4_arr();
+	id out = mkd_arr();
 	lwalk(0, 0, F_TRK, F_REM, 0, out);
 	return out;
 }
 void
-mak4_status_lifecycle_place(id it, CGRect f)
+mkd_status_lifecycle_place(id it, CGRect f)
 {
 	struct lc *n = TRFB(it);
 	if (n && isfinite(f.origin.x) && isfinite(f.origin.y) &&
 	    isfinite(f.size.width) && isfinite(f.size.height) &&
-	    !mak4_empty_rect(f)) {
+	    !mkd_empty_rect(f)) {
 		n->slot = f;
-		mak4_status_model_place(n->model, f.origin.x, f.origin.y,
+		mkd_status_model_place(n->model, f.origin.x, f.origin.y,
 		                        f.size.width, f.size.height);
 	}
 }
@@ -696,20 +696,20 @@ static void
 rb_model(id it, id w, int mod, int det)
 {
 	if (det)
-		mak4_status_model_detach(w);
+		mkd_status_model_detach(w);
 	object_setIvarWithStrongDefault(it, win_iv, w);
 	if (mod)
-		mak4_status_model_awake(w);
+		mkd_status_model_awake(w);
 }
 int
-mak4_status_lifecycle_retire(id it)
+mkd_status_lifecycle_retire(id it)
 {
 	id w, cnt, btn, cs;
 	int cust, ctx;
 	struct lc *n;
 	if (!active)
 		return 0;
-	if (!mak4_mainthread())
+	if (!mkd_mainthread())
 		return rej("retirement outside main thread");
 	if (TR(it))
 		return rej("item already retired");
@@ -720,21 +720,21 @@ mak4_status_lifecycle_retire(id it)
 		return rej("custom view retirement disabled");
 	if (!w || !cnt)
 		return rej("missing native window or content");
-	if (((ctx = mak4_status_requires_window(cnt)) || cust) &&
-	    !mak4_status_model_hold(w))
+	if (((ctx = mkd_status_requires_window(cnt)) || cust) &&
+	    !mkd_status_model_hold(w))
 		return rej("native window model hold contract");
 	cs = scsts(ctx ? 0 : cnt);
-	mak4_ar((id)CFRetain(w));
+	mkd_ar((id)CFRetain(w));
 	if (ltry("retirement", ^{
 	      struct lc *r;
 	      stopnat(it),
 		      MV1(CLS("NSLayoutConstraint"),
 		          "deactivateConstraints:", id, cs),
 		      MV1(w, "setStatusBarView:", id, 0);
-	      r = track(it), mak4_assign((&r->csts), cs);
+	      r = track(it), mkd_assign((&r->csts), cs);
 	      r->flags |= (cust ? F_OWN : 0) | (ctx ? F_CTX : 0);
 	      if (cust || ctx)
-		      mak4_assign((&r->model), w);
+		      mkd_assign((&r->model), w);
 	      syncitem(it), MV(it, "_removeAllReplicants");
 	      object_setIvarWithStrongDefault(it, win_iv, 0), MV(w, "close");
 	    })) {
@@ -751,12 +751,12 @@ mak4_status_lifecycle_retire(id it)
 			lprune();
 		}
 		if (cust || ctx)
-			mak4_status_model_forget(w);
+			mkd_status_model_forget(w);
 		return rej("exception retiring native item");
 	}
 	pset(TR(it), &TR(it)->retired, "retiredWindow", w);
 	dispback(it);
-	if (ctx && !mak4_status_model_context(w)) {
+	if (ctx && !mkd_status_model_context(w)) {
 		RONE(it);
 		return rej("windowless model context attachment");
 	}
@@ -780,22 +780,22 @@ inert_set(id it, int on)
 		MV(it, "_removeAllReplicants");
 		w = object_getIvar(it, win_iv);
 		if (!w || (n->flags & F_DET) || !(v = item_cnt(it, NULL)) ||
-		    !mak4_responds(w, "setStatusBarView:"))
+		    !mkd_responds(w, "setStatusBarView:"))
 			return 1;
 		sh = MB(w, "isVisible");
 		rel = MB(w, "isReleasedWhenClosed");
-		mak4_ar((id)CFRetain(w));
+		mkd_ar((id)CFRetain(w));
 		ltry("inert window", ^{
 		  struct lc *rc;
 		  MV1(w, "setReleasedWhenClosed:", BOOL, NO),
 			  detach_win(it, w, 1, 0);
-		  if (mak4_status_window_term(it, w) != 1)
+		  if (mkd_status_window_term(it, w) != 1)
 			  return;
 		  MV1(MC("NSProcessInfo", "processInfo"),
 		      "disableAutomaticTermination:", id,
-		      STR("mak4 status window")),
-			  rc = lfind(it, 1), mak4_assign((&rc->dw), w),
-			  mak4_assign((&rc->dv), v);
+		      STR("mkd status window")),
+			  rc = lfind(it, 1), mkd_assign((&rc->dw), w),
+			  mkd_assign((&rc->dv), v);
 		  rc->flags |= F_DET, done = 1;
 		});
 		if (!done) {
@@ -814,18 +814,18 @@ inert_set(id it, int on)
 		return (done && object_getIvar(it, win_iv)) ?
 		               (MV(it, "_wakeStatusItem"), 1) :
 		               1;
-	w = mak4_ar((id)CFRetain(n->dw));
-	v = mak4_ar((id)CFRetain(n->dv));
-	f = mak4_frame(v);
+	w = mkd_ar((id)CFRetain(n->dw));
+	v = mkd_ar((id)CFRetain(n->dv));
+	f = mkd_frame(v);
 	ltry("inert window", ^{
-	  if (!(fr = mak4_ar(MSG1(id, MC(SBW, "alloc"),
+	  if (!(fr = mkd_ar(MSG1(id, MC(SBW, "alloc"),
 		                  "initForStatusItem:", id, it))))
 		  return;
 	  MV1(fr, "setTitle:", id, MID(w, "title"));
 	  object_setIvarWithStrongDefault(it, win_iv, fr),
 		  MV1(fr, "setStatusBarView:", id, v);
 	  if (MSG(CGFloat, it, "length") == -1.0)
-		  mak4_setframe(v, f);
+		  mkd_setframe(v, f);
 	  MV(it, "_adjustLength"), MV(it, "_wakeStatusItem");
 	});
 	if (fr && MID(fr, "statusItem") == it && ML(fr, "windowNumber") > 0) {
@@ -843,23 +843,23 @@ inert_set(id it, int on)
 	return 0;
 }
 int
-mak4_status_lifecycle_inert(id it)
+mkd_status_lifecycle_inert(id it)
 {
 	return inert_set(it, 1);
 }
 int
-mak4_status_lifecycle_active(id it)
+mkd_status_lifecycle_active(id it)
 {
 	return inert_set(it, 0);
 }
 id
-mak4_status_lifecycle_state(id it)
+mkd_status_lifecycle_state(id it)
 {
 	struct lc *n = LSYNC(it);
 	return n ? n->pub : 0;
 }
 int
-mak4_status_lifecycle_info(id it, id *rt, id *vw, uint64_t *io, uint64_t *so)
+mkd_status_lifecycle_info(id it, id *rt, id *vw, uint64_t *io, uint64_t *so)
 {
 	struct lc *n = LSYNC(it);
 	if (!n || !n->root)
@@ -872,22 +872,22 @@ static void
 rwork(void *ctx)
 {
 	id ls = ctx, it, w, v;
-	unsigned long j, cnt = mak4_count(ls);
+	unsigned long j, cnt = mkd_count(ls);
 	struct lc *n;
 	CGRect f;
 	for (j = 0; j < cnt; j++) {
-		it = mak4_at(ls, j);
+		it = mkd_at(ls, j);
 		n = lfind(it, 0);
 		if (!(w = n->model ?
 		                  n->model :
-		                  mak4_ar(MSG1(id, MC(SBW, "alloc"),
+		                  mkd_ar(MSG1(id, MC(SBW, "alloc"),
 		                               "initForStatusItem:", id, it))))
-			mak4_raise(STR("Mak4StatusRestore"),
+			mkd_raise(STR("MkdStatusRestore"),
 			           "Cannot allocate native status window");
-		mak4_assign((&n->restore), w);
+		mkd_assign((&n->restore), w);
 	}
 	for (j = 0; j < cnt; j++) {
-		it = mak4_at(ls, j);
+		it = mkd_at(ls, j);
 		n = lfind(it, 0);
 		f = n->frame;
 		n->flags |= F_RST;
@@ -897,8 +897,8 @@ rwork(void *ctx)
 		MV(v, "removeFromSuperview");
 		if (n->flags & F_FRM) {
 			if (!(n->flags & F_OWN))
-				f.size.width = mak4_frame(v).size.width;
-			mak4_setframe(v, f);
+				f.size.width = mkd_frame(v).size.width;
+			mkd_setframe(v, f);
 		}
 		MV1(w, "setStatusBarView:", id, v);
 		rlayout(v, n, n->csts,
@@ -908,18 +908,18 @@ rwork(void *ctx)
 		                NULL);
 	}
 	for (j = 0; j < cnt; j++)
-		mak4_status_lifecycle_wake_fallback(mak4_at(ls, j));
+		mkd_status_lifecycle_wake_fallback(mkd_at(ls, j));
 }
 static int
 restoreitems(id ls)
 {
-	unsigned long i, cnt = mak4_count(ls);
+	unsigned long i, cnt = mkd_count(ls);
 	id it, w, v;
 	struct lc *n;
-	if (!mak4_try(rwork, ls)) {
+	if (!mkd_try(rwork, ls)) {
 		for (i = 0; i < cnt; i++)
-			if ((n = lfind(mak4_at(ls, i), 0))) {
-				mak4_status_model_forget(n->model);
+			if ((n = lfind(mkd_at(ls, i), 0))) {
+				mkd_status_model_forget(n->model);
 				dcell(n->view);
 				lclr(n, 0);
 			}
@@ -927,7 +927,7 @@ restoreitems(id ls)
 		return 1;
 	}
 	for (i = 0; i < cnt; i++) {
-		it = mak4_at(ls, i);
+		it = mkd_at(ls, i);
 		if (!(n = lfind(it, 0)) || !(w = n->restore))
 			continue;
 		v = n->view ? n->view : object_getIvar(it, view_iv);
@@ -941,13 +941,13 @@ restoreitems(id ls)
 			    BOOL, YES);
 		MV(v, "removeFromSuperview");
 		if (n->model)
-			mak4_status_model_pause(w);
+			mkd_status_model_pause(w);
 		MV(w, "close");
 		object_setIvarWithStrongDefault(it, win_iv, 0);
 		n->flags &= ~F_RST;
 		pset(n, &n->retired, "retiredWindow", w);
 		dispback(it);
-		mak4_assign((&n->restore), 0);
+		mkd_assign((&n->restore), 0);
 		syncitem(it);
 	}
 	fprintf(stderr, "Status restoration failed\n");
@@ -966,31 +966,31 @@ clr_all_inert(void)
 	return hfb;
 }
 int
-mak4_status_lifecycle_unhook(void)
+mkd_status_lifecycle_unhook(void)
 {
-	id det = mak4_arr();
+	id det = mkd_arr();
 	unsigned long k, nd;
 	int ok = 1;
-	if (!restoreitems(mak4_status_lifecycle_items()))
+	if (!restoreitems(mkd_status_lifecycle_items()))
 		return 0;
 	lwalk(0, 0, F_DET, 0, 0, det);
-	for (k = 0, nd = mak4_count(det); k < nd; k++)
-		ok &= mak4_status_lifecycle_active(mak4_at(det, k));
+	for (k = 0, nd = mkd_count(det); k < nd; k++)
+		ok &= mkd_status_lifecycle_active(mkd_at(det, k));
 	if (!ok)
 		return 0;
 	if (!clr_all_inert())
-		mak4_status_model_unhook();
+		mkd_status_model_unhook();
 	active = 0;
 	changed = NULL;
 	if (cells)
 		MV(cells, "removeAllObjects");
-	mak4_hook_table_remove(hooks, H_CNT);
+	mkd_hook_table_remove(hooks, H_CNT);
 	return 1;
 }
 void
-mak4_status_lifecycle_clear(void)
+mkd_status_lifecycle_clear(void)
 {
-	mak4_assign((&cells), 0);
+	mkd_assign((&cells), 0);
 	clr_all_inert();
 	if (!regh.method && r_ret) {
 		CFRelease(r_ret);
@@ -998,70 +998,70 @@ mak4_status_lifecycle_clear(void)
 	}
 }
 int
-mak4_status_lifecycle_retire_fallback(id it, id w, id rt, int ctx,
+mkd_status_lifecycle_retire_fallback(id it, id w, id rt, int ctx,
                                       uint64_t *io)
 {
 	struct lc *n;
 	BOOL sv;
 	__block int done = 0;
-	if (!mak4_mainthread() || !resf() || !mak4_kind(it, SI) ||
-	    !mak4_kind(w, SBW))
+	if (!mkd_mainthread() || !resf() || !mkd_kind(it, SI) ||
+	    !mkd_kind(w, SBW))
 		return 0;
 	if ((n = lhas(it, F_FB, 0)))
 		return io ? (*io = n->identity, 1) : 1;
-	if (!mak4_status_model_hold(w))
+	if (!mkd_status_model_hold(w))
 		return 0;
 	sv = MB(w, "isReleasedWhenClosed");
-	mak4_ar((id)CFRetain(w));
+	mkd_ar((id)CFRetain(w));
 	if (ltry(NULL,
 	         ^{
 		   MV1(w, "setReleasedWhenClosed:", BOOL, NO),
 			   detach_win(it, w, 0, 1);
-		   if (mak4_status_model_dispose(it, w) &&
-		       (!ctx || mak4_status_model_attach(w, rt)))
+		   if (mkd_status_model_dispose(it, w) &&
+		       (!ctx || mkd_status_model_attach(w, rt)))
 			   done = 1;
 		 }) ||
 	    !done || ML(w, "windowNumber") != -1 ||
-	    (ctx && !mak4_status_model_context(w))) {
+	    (ctx && !mkd_status_model_context(w))) {
 		rb_model(it, w, 1, 1);
 		MV1(w, "setReleasedWhenClosed:", BOOL, sv);
-		mak4_status_model_forget(w);
+		mkd_status_model_forget(w);
 		return 0;
 	}
 	n = lfind(it, 1);
-	mak4_assign((&n->model), w);
+	mkd_assign((&n->model), w);
 	n->identity = nextid();
 	n->flags = (n->flags & ~(F_REM | F_REL | F_CTX)) | F_FB |
 	           (sv ? F_REL : 0) | (ctx ? F_CTX : 0);
 	return io ? (*io = n->identity, 1) : 1;
 }
 int
-mak4_status_lifecycle_restore_fallback(id it, id w, int rem)
+mkd_status_lifecycle_restore_fallback(id it, id w, int rem)
 {
 	struct lc *n = lhas(it, F_FB, 0);
 	int gone = !it || rem || (n && (n->flags & F_REM));
 	int had = n != NULL, rel = n && (n->flags & F_REL);
-	id win = w ? w : (n ? mak4_ar((id)CFRetain(n->model)) : 0);
+	id win = w ? w : (n ? mkd_ar((id)CFRetain(n->model)) : 0);
 	if (n) {
 		n->flags &= ~(F_FB | F_REM | F_REL | F_CTX);
-		mak4_assign((&n->model), 0);
+		mkd_assign((&n->model), 0);
 		lprune();
 	}
 	if (!win)
 		return 0;
-	mak4_status_model_detach(win);
+	mkd_status_model_detach(win);
 	if (gone || !resf()) {
-		mak4_status_model_forget(win);
+		mkd_status_model_forget(win);
 		return 0;
 	}
 	rb_model(it, win, 1, 0);
 	if (had)
 		MV1(win, "setReleasedWhenClosed:", BOOL, rel);
-	mak4_status_model_forget(win);
+	mkd_status_model_forget(win);
 	return 1;
 }
 void
-mak4_status_lifecycle_wake_fallback(id it)
+mkd_status_lifecycle_wake_fallback(id it)
 {
 	if (!it)
 		return;
@@ -1071,7 +1071,7 @@ mak4_status_lifecycle_wake_fallback(id it)
 	MV(it, "_wakeStatusItem");
 }
 int
-mak4_status_lifecycle_fallback_removed(id it)
+mkd_status_lifecycle_fallback_removed(id it)
 {
 	return lhas(it, F_FB | F_REM, 0) != NULL;
 }
@@ -1089,69 +1089,69 @@ r_setinst(id s, SEL c, BOOL v)
 	((void (*)(id, SEL, BOOL))regh.original)(s, c, v);
 }
 int
-mak4_status_registration_hook(void)
+mkd_status_registration_hook(void)
 {
 	Class cs[2] = { objc_getClass("NSCGSStatusItem"), objc_getClass(LC) };
-	struct mak4_ivar_desc iv[5] = {
+	struct mkd_ivar_desc iv[5] = {
 		{ 0, "_windowID", "I", 0, NULL, &r_wo },
 		{ 0, "_parentWindowID", "I", 0, NULL, &r_po },
 		{ 1, "_cgsItem", "@\"NSCGSStatusItem\"", 0, &r_cgs, NULL },
 		{ 1, "_fWindow", "@\"" SBW "\"", 0, &r_win, NULL },
 		{ 1, "_replicants", "@\"NSSet\"", 0, &r_rep, NULL },
 	};
-	if (!mak4_bind_ivars(cs, iv, 5))
+	if (!mkd_bind_ivars(cs, iv, 5))
 		return 0;
 	if (!r_ret)
 		r_ret = CFSetCreateMutable(NULL, 0, NULL);
-	return mak4_hook_admit(&regh, "NSCGSStatusItem",
+	return mkd_hook_admit(&regh, "NSCGSStatusItem",
 	                       "setInstalled:", "v20@0:8B16", 0, 0,
 	                       (IMP)r_setinst);
 }
 void
-mak4_status_registration_unhook(void)
+mkd_status_registration_unhook(void)
 {
-	mak4_hook_remove(&regh);
+	mkd_hook_remove(&regh);
 }
 static void
 r_inst(id it, BOOL v)
 {
 	id rs = MID(object_getIvar(it, r_rep), "allObjects"), cgs, r;
-	unsigned long i, n = mak4_count(rs);
+	unsigned long i, n = mkd_count(rs);
 	for (i = 0; i <= n; i++)
-		if (mak4_kind(((r = i ? mak4_at(rs, (i - 1)) : it)), LC) &&
+		if (mkd_kind(((r = i ? mkd_at(rs, (i - 1)) : it)), LC) &&
 		    (cgs = object_getIvar(r, r_cgs)))
 			((void (*)(id, SEL, BOOL))regh.original)(
 				cgs, sel_registerName("setInstalled:"), v);
 }
 void
-mak4_status_registration_closed(id w, id it)
+mkd_status_registration_closed(id w, id it)
 {
-	const void *k = sel_registerName("mak4MenubarStatusClosedItems");
-	id cl = mak4_assoc(w, k);
+	const void *k = sel_registerName("mkdMenubarStatusClosedItems");
+	id cl = mkd_assoc(w, k);
 	if (!cl) {
-		cl = mak4_weakset();
-		mak4_setassoc(w, k, cl);
+		cl = mkd_weakset();
+		mkd_setassoc(w, k, cl);
 	}
 	if (it)
-		mak4_add(cl, it);
+		mkd_add(cl, it);
 }
 static long
 r_wn(id it)
 {
 	id w;
-	return regh.method && r_ret && mak4_kind(it, LC) &&
+	return regh.method && r_ret && mkd_kind(it, LC) &&
 	                       (w = object_getIvar(it, r_win)) ?
 	               ML(w, "windowNumber") :
 	               0;
 }
 int
-mak4_status_registration_retire(id it)
+mkd_status_registration_retire(id it)
 {
 	long w = r_wn(it);
 	return w > 0 ? (CFSetAddValue(r_ret, RKEY(w)), r_inst(it, NO), 1) : 0;
 }
 void
-mak4_status_registration_restore(id it)
+mkd_status_registration_restore(id it)
 {
 	long w = r_wn(it);
 	if (w > 0 && CFSetContainsValue(r_ret, RKEY(w))) {

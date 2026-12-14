@@ -138,7 +138,7 @@ request(const char *path, const char *command, const char *argument)
 	menu = !strncmp(stem, "menubar-bar-", 12) ||
 	       !strncmp(stem, "menubar-status-", 15);
 	snprintf(name, sizeof(name),
-	         menu ? "org.mak4.menu.%s.%d" : "org.mak4.%s", stem, getpid());
+	         menu ? "org.makde.menu.%s.%d" : "org.makde.%s", stem, getpid());
 	length = strlen(wire) + 1;
 	memcpy(body, wire, length);
 	if (argument && (*argument || menu)) {
@@ -177,9 +177,9 @@ main(int argc, char **argv)
 
 	pool = objc_autoreleasePoolPush();
 	argument = argc == 5 ? argv[4] : "";
-	resident = getenv("MAK4_TEST_RESIDENT") != NULL;
+	resident = getenv("MKD_TEST_RESIDENT") != NULL;
 	CHECK((argc == 4 || argc == 5) && realpath(argv[1], source));
-	test_mkdtemp(fixture, sizeof(fixture), "mak4-unload");
+	test_mkdtemp(fixture, sizeof(fixture), "mkd-unload");
 	owned = 1;
 	CHECK(atexit(cleanup) == 0);
 	snprintf(basecopy, sizeof(basecopy), "%s", source);
@@ -197,7 +197,7 @@ main(int argc, char **argv)
 	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
 	close_btn =
 		MSG1(id, window, "standardWindowButton:", unsigned long, 0UL);
-	if (!strcmp(argv[2], "mak4_menubar_status_call")) {
+	if (!strcmp(argv[2], "mkd_menubar_status_call")) {
 		bar = MSG(id, CLS("NSStatusBar"), "systemStatusBar");
 		statusItem =
 			MSG1(id, bar, "statusItemWithLength:", double, 22.0);
@@ -254,10 +254,10 @@ main(int argc, char **argv)
 
 				CHECK(call);
 				if (!cycle &&
-				    !strcmp(argv[2], "mak4_menubar_bar_call"))
+				    !strcmp(argv[2], "mkd_menubar_bar_call"))
 					CHECK(request(path, "verify-off", ""));
 				if (!cycle &&
-				    !strcmp(argv[2], "mak4_buttons_call"))
+				    !strcmp(argv[2], "mkd_buttons_call"))
 					CHECK(request(path, "ping", ""));
 				CHECK(!strncmp(call("set", argument), "PASS",
 				               4) &&
@@ -321,7 +321,7 @@ main(int argc, char **argv)
 	if (statusItem) {
 		id btn = MSG(id, statusItem, "button");
 
-		CHECK(!leftover("MAK4StatusView_"));
+		CHECK(!leftover("MKDStatusView_"));
 		MSG1(void, btn, "setNeedsDisplay:", BOOL, YES);
 		draw(btn);
 		MSG1(void, bar, "removeStatusItem:", id, statusItem);
@@ -329,7 +329,7 @@ main(int argc, char **argv)
 	}
 	MSG1(void, close_btn, "setNeedsDisplay:", BOOL, YES);
 	draw(close_btn);
-	if ((tracker = leftover("MAK4ButtonTracker_"))) {
+	if ((tracker = leftover("MKDButtonTracker_"))) {
 		id owner = MSG(id, MSG(id, (id)tracker, "alloc"), "init");
 
 		MSG1(void, owner, "mouseEntered:", id, nil);

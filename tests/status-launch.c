@@ -52,7 +52,7 @@ count_ready(void *ctx)
 }
 
 struct stop_state {
-	struct mak4_status_launches *current;
+	struct mkd_status_launches *current;
 };
 
 static int
@@ -104,7 +104,7 @@ test_watch(void)
 {
 	struct call_state state = { 0 }, *observed = &state;
 	struct count_wait wait = { &state, 1 };
-	struct mak4_owner_watch *watch;
+	struct mkd_owner_watch *watch;
 	int gate[2], status;
 	pid_t child;
 
@@ -118,46 +118,46 @@ test_watch(void)
 		_exit(read(gate[0], &byte, 1) != 0);
 	}
 	close(gate[0]);
-	watch = mak4_owner_watch_update(
-		NULL, child, ^(const struct mak4_owner_watch *current) {
+	watch = mkd_owner_watch_update(
+		NULL, child, ^(const struct mkd_owner_watch *current) {
 		  observed->calls++;
 		  observed->success = current != NULL;
 		});
 	CHECK(watch);
-	CHECK(mak4_owner_watch_update(
-		      watch, child, ^(const struct mak4_owner_watch *current) {
+	CHECK(mkd_owner_watch_update(
+		      watch, child, ^(const struct mkd_owner_watch *current) {
 			(void)current;
 			CHECK(0);
 		      }) == watch);
 	close(gate[1]);
 	CHECK(test_pump_runloop_until(count_ready, &wait, 5) && state.success);
-	mak4_owner_watch_stop(watch);
+	mkd_owner_watch_stop(watch);
 	CHECK(waitpid(child, &status, 0) == child && status == 0);
 }
 
 static void
 test_startup(void)
 {
-	struct mak4_status_startup startup;
+	struct mkd_status_startup startup;
 	char token[96];
-	uint64_t birth = mak4_status_owner_birth(getpid());
+	uint64_t birth = mkd_status_owner_birth(getpid());
 
 	CHECK(birth);
-	CHECK(mak4_status_startup_begin(&startup, NULL) && !startup.pending);
-	CHECK(!mak4_status_startup_begin(&startup, "0.123"));
-	CHECK(!mak4_status_startup_begin(&startup, "3.1x"));
-	CHECK(!mak4_status_startup_begin(&startup, "3.+2"));
-	CHECK(!mak4_status_startup_begin(&startup, "3.18446744073709551616"));
+	CHECK(mkd_status_startup_begin(&startup, NULL) && !startup.pending);
+	CHECK(!mkd_status_startup_begin(&startup, "0.123"));
+	CHECK(!mkd_status_startup_begin(&startup, "3.1x"));
+	CHECK(!mkd_status_startup_begin(&startup, "3.+2"));
+	CHECK(!mkd_status_startup_begin(&startup, "3.18446744073709551616"));
 	snprintf(token, sizeof(token), "%d.%llu", getpid(),
 	         (unsigned long long)birth + 1);
-	CHECK(mak4_status_startup_begin(&startup, token) && !startup.pending);
+	CHECK(mkd_status_startup_begin(&startup, token) && !startup.pending);
 	snprintf(token, sizeof(token), "%d.%llu", getpid(),
 	         (unsigned long long)birth);
-	CHECK(mak4_status_startup_begin(&startup, token));
-	CHECK(mak4_status_startup_pending(&startup) &&
+	CHECK(mkd_status_startup_begin(&startup, token));
+	CHECK(mkd_status_startup_pending(&startup) &&
 	      startup.controller == getpid());
-	CHECK(mak4_status_startup_finish(&startup) &&
-	      !mak4_status_startup_finish(&startup));
+	CHECK(mkd_status_startup_finish(&startup) &&
+	      !mkd_status_startup_finish(&startup));
 }
 
 static void
@@ -165,12 +165,12 @@ test_records(const char *path)
 {
 	char data[128];
 
-	CHECK(!mak4_status_record_forget(path, 42));
+	CHECK(!mkd_status_record_forget(path, 42));
 	test_write_text(path, "42\n420\n42 invalid\n42\n3\n42");
-	CHECK(!mak4_status_record_forget(path, 42));
+	CHECK(!mkd_status_record_forget(path, 42));
 	test_read_buf(path, data, sizeof(data));
 	CHECK(!strcmp(data, "420\n42 invalid\n3\n"));
-	CHECK(!mak4_status_record_forget(path, 42));
+	CHECK(!mkd_status_record_forget(path, 42));
 	test_read_buf(path, data, sizeof(data));
 	CHECK(!strcmp(data, "420\n42 invalid\n3\n"));
 	CHECK(!unlink(path));
@@ -181,7 +181,7 @@ main(void)
 {
 	char root[PATH_MAX], cwd[PATH_MAX];
 	char *state, *record, *executable, *tool, *absent;
-	struct mak4_status_launches *launches;
+	struct mkd_status_launches *launches;
 	struct call_state st = { 0, -1 };
 	struct file_wait fw;
 	struct count_wait cw;
@@ -195,11 +195,11 @@ main(void)
 	};
 	void (^shutdown)(int) = ^(int success) {
 	  CHECK(success && stop->current);
-	  mak4_status_launches_stop(stop->current);
+	  mkd_status_launches_stop(stop->current);
 	  stop->current = NULL;
 	};
 
-	test_mkdtemp(root, sizeof(root), "mak4-status-launch");
+	test_mkdtemp(root, sizeof(root), "mkd-status-launch");
 	CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
 	state = test_aprintf("%s/state", root);
 	record = test_aprintf("%s/status.pids", state);
@@ -215,59 +215,59 @@ main(void)
 	records = STR(state);
 	test_symlink_tool(executable, tool);
 
-	launches = mak4_status_launches_create();
+	launches = mkd_status_launches_create();
 	make_gate(root);
 	CHECK(launches &&
-	      mak4_status_launch(launches, directory, records, getpid(),
+	      mkd_status_launch(launches, directory, records, getpid(),
 	                         finished) &&
 	      exists(state, "status.pids"));
 	fw = (struct file_wait){ root, "status.started" };
 	CHECK(test_pump_runloop_until(file_ready, &fw, 5));
 	release_gate(root);
-	mak4_status_launches_stop(launches);
+	mkd_status_launches_stop(launches);
 	CHECK(!st.calls && exists(root, "status.done"));
 	clear_files(root);
 
-	launches = mak4_status_launches_create();
-	CHECK(mak4_status_launch(launches, directory, records, getpid(),
+	launches = mkd_status_launches_create();
+	CHECK(mkd_status_launch(launches, directory, records, getpid(),
 	                         finished));
 	cw = (struct count_wait){ &st, 1 };
 	CHECK(test_pump_runloop_until(count_ready, &cw, 5));
 	CHECK(st.success == 1 && exists(state, "status.pids"));
-	mak4_status_launches_stop(launches);
+	mkd_status_launches_stop(launches);
 	clear_files(root);
 
 	test_write_textf(root, "fail", "fail");
-	launches = mak4_status_launches_create();
-	CHECK(mak4_status_launch(launches, directory, records, getpid(),
+	launches = mkd_status_launches_create();
+	CHECK(mkd_status_launch(launches, directory, records, getpid(),
 	                         finished));
 	cw = (struct count_wait){ &st, 2 };
 	CHECK(test_pump_runloop_until(count_ready, &cw, 5));
 	CHECK(st.success == 0);
-	mak4_status_launches_stop(launches);
+	mkd_status_launches_stop(launches);
 	clear_files(root);
 
-	launches = mak4_status_launches_create();
-	CHECK(mak4_status_launch(launches, directory, records, getpid(),
+	launches = mkd_status_launches_create();
+	CHECK(mkd_status_launch(launches, directory, records, getpid(),
 	                         finished));
 	cw = (struct count_wait){ &st, 3 };
 	CHECK(test_pump_runloop_until(count_ready, &cw, 5));
 	CHECK(st.success == 1 && exists(root, "status.done"));
-	mak4_status_launches_stop(launches);
+	mkd_status_launches_stop(launches);
 	clear_files(root);
 
-	sst.current = mak4_status_launches_create();
-	CHECK(mak4_status_launch(sst.current, directory, records, getpid(),
+	sst.current = mkd_status_launches_create();
+	CHECK(mkd_status_launch(sst.current, directory, records, getpid(),
 	                         shutdown));
-	CHECK(mak4_status_launch(sst.current, directory, records, getpid(),
+	CHECK(mkd_status_launch(sst.current, directory, records, getpid(),
 	                         shutdown));
 	CHECK(test_pump_runloop_until(stopped_ready, &sst, 5));
 	clear_files(root);
 
-	launches = mak4_status_launches_create();
-	CHECK(!mak4_status_launch(launches, directory, STR(absent), getpid(),
+	launches = mkd_status_launches_create();
+	CHECK(!mkd_status_launch(launches, directory, STR(absent), getpid(),
 	                          finished));
-	mak4_status_launches_stop(launches);
+	mkd_status_launches_stop(launches);
 	CHECK(!exists(root, "status.started") && !test_exists(record));
 
 	test_rmtree(root);

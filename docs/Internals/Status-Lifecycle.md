@@ -11,7 +11,7 @@ retaining their item and registration until retirement clears both native
 fields.
 Items on the hosted path keep their original status window, clipped to 0x0.
 
-`mak4_status_dispose_backings()` releases backing resources of closed, detached
+`mkd_status_dispose_backings()` releases backing resources of closed, detached
 base status-button models and earlier orphan models after clearing both native
 fields and verifying the disposal instruction hash.
 Initialized button subclasses retain their button and actions during retirement
@@ -25,27 +25,27 @@ and restore a native window without rerunning subclass initializers.
   while other windows use the native method.
   Automatic termination stays disabled so removing an owner's last server
   window never terminates that owner.
-- **Custom views**: Views declaring `mak4WindowlessTrayView` stay windowless;
+- **Custom views**: Views declaring `mkdWindowlessTrayView` stay windowless;
   `NSHostingView` trees retain their unbacked window model as a layout and
   event context with public layout anchors.
 - **Layout gate**: Native constraint-driven window resizing stays inactive
   while a retired model has an attached context; child-view layout continues.
   Hidden slots reject input and visible slots translate cell coordinates to
   model window coordinates.
-- **Disposal and restoration**: `mak4_status_model_dispose()` terminates orphan
+- **Disposal and restoration**: `mkd_status_model_dispose()` terminates orphan
   backings for the same item and keeps failed disposals pending for retry.
   Restoration removes the container, restores geometry, rebuilds backing on the
   same model, attaches the original custom view and wakes the item.
 
 ### Inert items
 
-`mak4_status_lifecycle_inert()` retires inert items such as the native clock:
+`mkd_status_lifecycle_inert()` retires inert items such as the native clock:
 clears both native fields, detaches the view, closes the window and calls
-`mak4_status_window_term()` via `_termWindowIfOwner`.
+`mkd_status_window_term()` via `_termWindowIfOwner`.
 Detaching the view avoids Control Centre locking focus on a resized dead
 window; `src/menubar/status-render.c` focuses windowless views on a scratch pixel.
 
-`mak4_status_lifecycle_active()` restores the clock with a fresh status window
+`mkd_status_lifecycle_active()` restores the clock with a fresh status window
 holding the same view, registered on wake.
 Failed restoration keeps the item inert and keeps hooks installed for retry.
 `src/menubar/status-lifecycle.c` retries failed disposals on state reads and blocks

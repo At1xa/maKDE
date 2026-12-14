@@ -105,7 +105,7 @@ main(int argc, char **argv)
 		id proxy;
 		NSWindow *native, *host;
 		NSView *parent;
-		MAK4TrayAccessibleView *slot;
+		MKDTrayAccessibleView *slot;
 		NSDictionary *record, *description;
 		char dir[PATH_MAX];
 		NSString *channel, *service, *identity, *stale;
@@ -115,17 +115,17 @@ main(int argc, char **argv)
 
 		CHECK(argc == 2);
 		channel = [NSString stringWithFormat:@"controls-%d", getpid()];
-		setenv("MAK4_PANEL_CHANNEL", channel.UTF8String, 1);
+		setenv("MKD_PANEL_CHANNEL", channel.UTF8String, 1);
 		test_app_init(0);
-		service = [@"org.mak4.panel.status-pixels." stringByAppendingString:channel];
-		CHECK(mak4_status_pixels_listen(service.UTF8String, &receiver) == KERN_SUCCESS);
+		service = [@"org.makde.panel.status-pixels." stringByAppendingString:channel];
+		CHECK(mkd_status_pixels_listen(service.UTF8String, &receiver) == KERN_SUCCESS);
 		library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 		CHECK(library);
-		call = dlsym(library, "mak4_menubar_status_call");
-		state = dlsym(library, "mak4_status_lifecycle_state");
-		metadata = dlsym(library, "mak4_status_accessibility");
+		call = dlsym(library, "mkd_menubar_status_call");
+		state = dlsym(library, "mkd_status_lifecycle_state");
+		metadata = dlsym(library, "mkd_status_accessibility");
 		CHECK(call && state && metadata);
-		test_mkdtemp(dir, sizeof(dir), "mak4-ctrl-ax");
+		test_mkdtemp(dir, sizeof(dir), "mkd-ctrl-ax");
 		test_write_bar_json(@(dir), @{
 			@"location": @"top", @"thickness": @48,
 			@"integrated": @YES, @"customViews": @YES
@@ -160,7 +160,7 @@ main(int argc, char **argv)
 		description = metadata(group, 0);
 		CHECK(group.labelReads == 1 && [description[@"axLabel"] isEqual:@"Controls"]);
 		CHECK([description[@"axControls"] count] == 2 && !sources());
-		slot = [[MAK4TrayAccessibleView alloc] initWithFrame:NSMakeRect(0, 0, 100, 48)];
+		slot = [[MKDTrayAccessibleView alloc] initWithFrame:NSMakeRect(0, 0, 100, 48)];
 		slot.trayControlRequest = ^BOOL(NSString *control) {
 			const char *response = call("remote-ax",
 			    [NSString stringWithFormat:@"%@ %@", identity, control].UTF8String);
@@ -171,7 +171,7 @@ main(int argc, char **argv)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
 		host.releasedWhenClosed = NO;
 		host.contentView = slot;
-		mak4_tray_accessibility_metadata(slot, description);
+		mkd_tray_accessibility_metadata(slot, description);
 		children = slot.accessibilityChildren;
 		CHECK(children.count == 2);
 		previous = NSApp.currentEvent;
@@ -190,7 +190,7 @@ main(int argc, char **argv)
 		group.controls = @[adjustable];
 		description = metadata(group, 0);
 		CHECK([description[@"axControls"] count] == 1);
-		mak4_tray_accessibility_metadata(slot, description);
+		mkd_tray_accessibility_metadata(slot, description);
 		proxy = slot.accessibilityChildren[0];
 		CHECK([[proxy accessibilityRole] isEqual:NSAccessibilitySliderRole] &&
 		    [proxy isAccessibilitySelectorAllowed:@selector(accessibilityPerformIncrement)] &&
@@ -207,7 +207,7 @@ main(int argc, char **argv)
 		CHECK(group.window == native && group.superview == parent);
 		[NSStatusBar.systemStatusBar removeStatusItem:item];
 		[host close];
-		CHECK(mak4_status_pixels_close(receiver) == KERN_SUCCESS);
+		CHECK(mkd_status_pixels_close(receiver) == KERN_SUCCESS);
 		test_rmtree(dir);
 		puts("PASS: runtime multi-control actions, disabled/stale rejection, "
 		    "zero status backings and original model restoration");

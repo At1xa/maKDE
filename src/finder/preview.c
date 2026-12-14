@@ -55,7 +55,7 @@ extern CGImageRef QLThumbnailImageCreate(CFAllocatorRef, CFURLRef, CGSize,
 #define FO(i)                \
         (fhooks[i].method && \
          method_getImplementation(fhooks[i].method) == fhooks[i].replacement)
-#define HE(m) return (void)mak4_port_buf_printf(c->out, "ERROR: " m "\n")
+#define HE(m) return (void)mkd_port_buf_printf(c->out, "ERROR: " m "\n")
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
 #define EQ(a, b) (!strcmp((a), (b)))
 #define RV(c, v) \
@@ -88,7 +88,7 @@ struct uti_ent {
 struct hctx {
 	int argc, rc;
 	const char *const *argv;
-	struct mak4_port_buf *out;
+	struct mkd_port_buf *out;
 };
 struct entry {
 	char *path, *sig;
@@ -121,12 +121,12 @@ static struct {
 	dev_t dev;
 	int local, valid;
 } dev_cache[DEV_CAP];
-static struct mak4_folder_watch fwatch;
+static struct mkd_folder_watch fwatch;
 static const char pkey;
 static char ttool[PATH_MAX], art_dir[PATH_MAX], home_buf[PATH_MAX], *aroot;
 static pthread_once_t env_once = PTHREAD_ONCE_INIT;
 static CGImageRef art[NB];
-static struct mak4_hook fhooks[3];
+static struct mkd_hook fhooks[3];
 static void
 init_env(void)
 {
@@ -142,12 +142,12 @@ init_env(void)
 	}
 	Z(dladdr((void *)&init_env, &di) && di.dli_fname &&
 	          (sl = strrchr(di.dli_fname, '/')),
-	  SN(ttool, "%.*s/mak4-thumbnail", (int)(sl - di.dli_fname),
+	  SN(ttool, "%.*s/mkd-thumbnail", (int)(sl - di.dli_fname),
 	     di.dli_fname));
 	Z(access(ttool, X_OK),
-	  SN(ttool, "/opt/homebrew/libexec/mak4/build/mak4-thumbnail"));
+	  SN(ttool, "/opt/homebrew/libexec/makde/build/mkd-thumbnail"));
 	Z(access(ttool, X_OK),
-	  SN(ttool, "/usr/local/libexec/mak4/build/mak4-thumbnail"));
+	  SN(ttool, "/usr/local/libexec/makde/build/mkd-thumbnail"));
 	Z(access(ttool, X_OK), (ttool[0] = 1, ttool[1] = 0));
 }
 static uint64_t
@@ -159,12 +159,12 @@ fnv1a(const char *s)
 	return h;
 }
 int
-mak4_folder_watch_active(const struct mak4_folder_watch *w)
+mkd_folder_watch_active(const struct mkd_folder_watch *w)
 {
 	return __atomic_load_n(&w->stream, __ATOMIC_ACQUIRE) != 0;
 }
 static int
-folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
+folder_watch_start(struct mkd_folder_watch *w, CFStringRef p,
                    FSEventStreamCallback cb, CFTimeInterval lat,
                    FSEventStreamCreateFlags fl, CFArrayRef excl)
 {
@@ -177,7 +177,7 @@ folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
 	s = FS(Create, 0, cb, 0, a, kFSEventStreamEventIdSinceNow, lat, fl);
 	RV((CFRelease(a), !s), 0);
 	Z(excl, FS(SetExclusionPaths, s, excl));
-	q = dispatch_queue_create("org.mak4.folderpreview.watch", 0);
+	q = dispatch_queue_create("org.makde.folderpreview.watch", 0);
 	FS(SetDispatchQueue, s, q);
 	RV(!FS(Start, s),
 	   (FS(Invalidate, s), FS(Release, s), dispatch_release(q), 0));
@@ -186,13 +186,13 @@ folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
 	return 1;
 }
 int
-mak4_folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
+mkd_folder_watch_start(struct mkd_folder_watch *w, CFStringRef p,
                         FSEventStreamCallback cb)
 {
 	return folder_watch_start(w, p, cb, 0.3, 0, 0);
 }
 void
-mak4_folder_watch_stop(struct mak4_folder_watch *w, dispatch_group_t d)
+mkd_folder_watch_stop(struct mkd_folder_watch *w, dispatch_group_t d)
 {
 	FSEventStreamRef s = __atomic_load_n(&w->stream, __ATOMIC_ACQUIRE);
 	Z(s, (__atomic_store_n(&w->stream, 0, __ATOMIC_RELEASE), FS(Stop, s),
@@ -202,14 +202,14 @@ mak4_folder_watch_stop(struct mak4_folder_watch *w, dispatch_group_t d)
 	             dispatch_release(w->queue), w->queue = 0));
 }
 int
-mak4_folder_factory_generic(id ic)
+mkd_folder_factory_generic(id ic)
 {
 	Class g = objc_getClass("ISGenericFolderIcon"),
 	      t = objc_getClass("ISTypeIcon");
 	const char *n;
 	return ic && ((g && MSG1(BOOL, ic, "isKindOfClass:", Class, g)) ||
 	              (t && object_getClass(ic) == t &&
-	               (n = mak4_cstr(MID(ic, "type"))) &&
+	               (n = mkd_cstr(MID(ic, "type"))) &&
 	               !strcmp(n, "public.folder")));
 }
 #define FH(nm, dl, fn, i, ...)                                      \
@@ -219,7 +219,7 @@ mak4_folder_factory_generic(id ic)
                 dispatch_group_enter(fgrp),                         \
                         ic = ((fn)fhooks[i].original)(__VA_ARGS__); \
                 if (u && MB(u, "isFileURL") &&                      \
-                    mak4_folder_factory_generic(ic))                \
+                    mkd_folder_factory_generic(ic))                \
                         ic = fcb(ic, u);                            \
                 return dispatch_group_leave(fgrp), ic;              \
         }
@@ -228,19 +228,19 @@ FH(f_o, (id s, SEL c, id u, uint64_t f), id (*)(id, SEL, id, uint64_t), 1, s,
    c, u, f)
 FH(f_c, (id s, SEL c, id u, id g), id (*)(id, SEL, id, id), 2, s, c, u, g)
 int
-mak4_folder_factory_active(void)
+mkd_folder_factory_active(void)
 {
 	return FO(0) && FO(1) && FO(2);
 }
 int
-mak4_folder_factory_attached(void)
+mkd_folder_factory_attached(void)
 {
 	return FO(0) || FO(1) || FO(2);
 }
 int
-mak4_folder_factory_install(id (*cb)(id, id), dispatch_group_t g)
+mkd_folder_factory_install(id (*cb)(id, id), dispatch_group_t g)
 {
-	static const struct mak4_hook_desc d[3] = {
+	static const struct mkd_hook_desc d[3] = {
 		{ "ISIconFactory", "initWithURL:", "@24@0:8@16", 0, 0,
 		  (IMP)f_p },
 		{ "ISIconFactory", "initWithURL:options:", "@32@0:8@16Q24", 0,
@@ -249,16 +249,16 @@ mak4_folder_factory_install(id (*cb)(id, id), dispatch_group_t g)
 		  "@32@0:8@16@24", 0, 0, (IMP)f_c }
 	};
 	return cb && g &&
-	                       mak4_method(objc_getClass("ISTypeIcon"), "type",
+	                       mkd_method(objc_getClass("ISTypeIcon"), "type",
 	                                   "@16@0:8", 0) ?
 	               (fcb = cb, fgrp = g,
-	                mak4_hook_table_install(fhooks, d, 3)) :
+	                mkd_hook_table_install(fhooks, d, 3)) :
 	               0;
 }
 void
-mak4_folder_factory_restore(void)
+mkd_folder_factory_restore(void)
 {
-	mak4_hook_table_remove(fhooks, 3);
+	mkd_hook_table_remove(fhooks, 3);
 }
 static CGImageRef
 art_get(int bi)
@@ -272,7 +272,7 @@ art_get(int bi)
 	Z(!art[bi] && art_dir[0] &&
 	          SN(p, "%s/places/folder/%u.png", art_dir, bkts[bi]) <
 	                  (int)sizeof(p),
-	  art[bi] = mak4_image_load(p));
+	  art[bi] = mkd_image_load(p));
 	return im = art[bi] ? CGImageRetain(art[bi]) : 0,
 	       pthread_mutex_unlock(&art_lk), im;
 }
@@ -283,7 +283,7 @@ art_trim(int from)
 	Z(!from, __atomic_store_n(&art_ready, 0, __ATOMIC_RELEASE));
 	pthread_mutex_lock(&art_lk);
 	for (j = from; j < NB; j++) {
-		mak4_rel((id)art[j]);
+		mkd_rel((id)art[j]);
 		art[j] = 0;
 	}
 	Z(!from, art_dir[0] = 0);
@@ -296,7 +296,7 @@ mk_ifimg(CGImageRef cg, double sc)
 	                 "initWithCGImage:scale:", CGImageRef, cg, double,
 	                 sc) :
 	            nil;
-	mak4_rel((id)cg);
+	mkd_rel((id)cg);
 	return o;
 }
 static CGImageRef
@@ -337,10 +337,10 @@ render_folder(const CGImageRef *im, id s, id d)
 		b = owned = art_get((int)i);
 	}
 	if (!b) {
-		Z(!im, n = mak4_count((a = MID(s, "images"))));
+		Z(!im, n = mkd_count((a = MID(s, "images"))));
 		for (i = 0; i < n; i++)
 			Z((g = im ? im[i] :
-			            MSG(CGImageRef, mak4_at(a, i),
+			            MSG(CGImageRef, mkd_at(a, i),
 			                "CGImage")) &&
 			          CGImageGetWidth(g) && CGImageGetHeight(g) &&
 			          (r = fmin((double)CGImageGetWidth(g) / w,
@@ -349,17 +349,17 @@ render_folder(const CGImageRef *im, id s, id d)
 			                           r > br)),
 			  (b = g, br = r));
 	}
-	RV(!b, (mak4_rel((id)owned), nil));
+	RV(!b, (mkd_rel((id)owned), nil));
 	if (CGImageGetWidth(b) == w && CGImageGetHeight(b) == h)
 		res = CGImageRetain(b);
-	else if ((c = mak4_bitmap_ctx(w, h, 0, 0))) {
+	else if ((c = mkd_bitmap_ctx(w, h, 0, 0))) {
 		CG(SetInterpolationQuality, kCGInterpolationHigh);
 		CG(DrawImage, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), b);
 		res = CGBitmapContextCreateImage(c);
 		CGContextRelease(c);
 	}
-	mak4_rel((id)owned);
-	return mak4_ar(mk_ifimg(res, sc));
+	mkd_rel((id)owned);
+	return mkd_ar(mk_ifimg(res, sc));
 }
 static id
 migrated(id s, SEL c, id d)
@@ -374,18 +374,18 @@ migrated(id s, SEL c, id d)
 static void
 bag_reg(Class bag, Class cls)
 {
-	const void *k = sel_registerName("mak4.folderPreview.classes");
+	const void *k = sel_registerName("mkd.folderPreview.classes");
 	void *pl;
 	id s;
 	if (!bag || !cls)
 		return;
 	pl = objc_autoreleasePoolPush();
-	if (!(s = mak4_assoc((id)bag, k))) {
+	if (!(s = mkd_assoc((id)bag, k))) {
 		s = MC("NSMutableSet", "set");
 		objc_setAssociatedObject((id)bag, k, s,
 		                         OBJC_ASSOCIATION_RETAIN);
 	}
-	Z(s, mak4_add(s, (id)cls));
+	Z(s, mkd_add(s, (id)cls));
 	objc_autoreleasePoolPop(pl);
 }
 static int
@@ -398,16 +398,16 @@ bag_upd(Class cls, Class bag, IMP imp, int sc)
 	RV(!bag, 0);
 	pl = objc_autoreleasePoolPush();
 	if (sc)
-		s = mak4_assoc((id)bag,
-		               sel_registerName("mak4.folderPreview.classes")),
-		arr = s ? MID(s, "allObjects") : nil, n = mak4_count(arr);
+		s = mkd_assoc((id)bag,
+		               sel_registerName("mkd.folderPreview.classes")),
+		arr = s ? MID(s, "allObjects") : nil, n = mkd_count(arr);
 	for (i = 0; i < n; i++) {
-		Class c = sc ? (Class)mak4_at(arr, i) : cls;
+		Class c = sc ? (Class)mkd_at(arr, i) : cls;
 		CT(!c ||
 		   (sc && (class_getSuperclass(c) != bag ||
 		           (imp && (c == cls ||
 		                    strncmp(class_getName(c),
-		                            "MAK4FolderPreviewIcon_", 22))))));
+		                            "MKDFolderPreviewIcon_", 22))))));
 		for (j = 0; j < 2; j++) {
 			SEL sl = sel_registerName(psels[j]);
 			Method o = class_getInstanceMethod(bag, sl),
@@ -470,8 +470,8 @@ uti_for_ext(const char *e)
 	u = tag ? UTTypeCreatePreferredIdentifierForTag(
 			  kUTTagClassFilenameExtension, tag, 0) :
 	          0;
-	mak4_rel((id)tag);
-	Z(uti_cache[s].occupied, mak4_rel((id)uti_cache[s].uti));
+	mkd_rel((id)tag);
+	Z(uti_cache[s].occupied, mkd_rel((id)uti_cache[s].uti));
 	SN(uti_cache[s].ext, "%s", e);
 	uti_cache[s].uti = u;
 	uti_cache[s].occupied = 1, r = u ? CFRetain(u) : 0;
@@ -571,7 +571,7 @@ media_thumbnail(const char *file, int mx, int cov)
 	RV(fl || !d || !WIFEXITED(st) || WEXITSTATUS(st),
 	   (free(d), (CGImageRef)0));
 	d[len] = 0;
-	RV(sscanf((char *)d, "mak4-thumbnail %u %u\n%n", &w, &h, &hd) != 2 ||
+	RV(sscanf((char *)d, "mkd-thumbnail %u %u\n%n", &w, &h, &hd) != 2 ||
 	           !hd || !w || !h || w > 16384 || h > 16384 ||
 	           len != (size_t)hd + (size_t)w * h * 4 ||
 	           !(pr = CGDataProviderCreateWithData(
@@ -581,8 +581,8 @@ media_thumbnail(const char *file, int mx, int cov)
 	im = cs ? CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, 0x2002u, pr, 0,
 	                        0, 0) :
 	          0;
-	mak4_rel((id)cs);
-	mak4_rel((id)pr);
+	mkd_rel((id)cs);
+	mkd_rel((id)pr);
 	return im;
 }
 static CGImageRef
@@ -596,13 +596,13 @@ thumbnail(const char *file, int sz)
 	unsigned ek;
 	struct timespec ts[2];
 	RV(stat(file, &src), 0);
-	mak4_sha256_bytes(file, strlen(file), hex);
+	mkd_sha256_bytes(file, strlen(file), hex);
 	hex[32] = 0;
-	SN(cd, "%s/Library/Caches/mak4/thumbnails/v2/%d/%s.png",
+	SN(cd, "%s/Library/Caches/makde/thumbnails/v2/%d/%s.png",
 	   hm ? hm : "/tmp", sz, hex);
 	RV(!stat(cd, &hit) && !memcmp(&hit.st_mtimespec, &src.st_mtimespec,
 	                              sizeof(ts[0])),
-	   hit.st_size ? mak4_image_load(cd) : 0);
+	   hit.st_size ? mkd_image_load(cd) : 0);
 	ek = ext_kind(file_ext(file));
 	if ((ek & EK_AUD) && !(ek & EK_MOV))
 		im = media_thumbnail(file, sz, 1);
@@ -620,9 +620,9 @@ thumbnail(const char *file, int sz)
 			CFDictionaryRef o = lm ? make_dict(ks, vs, 3) : 0;
 			im = o ? CGImageSourceCreateThumbnailAtIndex(s, 0, o) :
 			         0;
-			mak4_rel((id)o);
-			mak4_rel((id)lm);
-			mak4_rel((id)s);
+			mkd_rel((id)o);
+			mkd_rel((id)lm);
+			mkd_rel((id)s);
 		}
 		if (fu && !im) {
 			const void *k = kQLThumbnailOptionIconModeKey,
@@ -630,16 +630,16 @@ thumbnail(const char *file, int sz)
 			CFDictionaryRef o = make_dict(&k, &v, 1);
 			Z(o, (im = QLThumbnailImageCreate(
 				      0, fu, CGSizeMake(sz, sz), o),
-			      mak4_rel((id)o)));
+			      mkd_rel((id)o)));
 		}
-		Z((mak4_rel((id)fu), !im && (ek & (EK_MOV | EK_VLIST))),
+		Z((mkd_rel((id)fu), !im && (ek & (EK_MOV | EK_VLIST))),
 		  im = media_thumbnail(file, sz, 0));
 	}
 	if (SN(tmp, "%s.%d.%lx", cd, (int)getpid(),
 	       (unsigned long)(uintptr_t)pthread_self()) < (int)sizeof(tmp)) {
 		int fd = -1, ok = 0, tr;
 		for (tr = 0; tr < 2; tr++) {
-			ok = im ? !mak4_image_write_png(im, tmp) :
+			ok = im ? !mkd_image_write_png(im, tmp) :
 			          (fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC,
 			                     0600)) >= 0;
 			if (ok || tr || errno != ENOENT ||
@@ -734,7 +734,7 @@ corners_opaque(CGImageRef t)
 	RV(ai == kCGImageAlphaNone || ai == kCGImageAlphaNoneSkipLast ||
 	           ai == kCGImageAlphaNoneSkipFirst,
 	   1);
-	RV(!(c = mak4_bitmap_ctx(2, 2, 0, px)), 0);
+	RV(!(c = mkd_bitmap_ctx(2, 2, 0, px)), 0);
 	for (i = 0; i < 4; i++) {
 		CGImageRef cr = CGImageCreateWithImageInRect(
 			t, CGRectMake((i & 1) ? w - 1 : 0, (i & 2) ? h - 1 : 0,
@@ -752,7 +752,7 @@ render_preview(const struct pick *pk, CGImageRef fld, int sz)
 	    bdr = (int)lround(sz / 85.0), sw = (sz - 2 * lft + 1) / 2 - 1,
 	    sh = (sz - top - bot + 1) / 2 - 1, drew = 0, one, tw, th, x, y,
 	    tsz, rad = bdr > 1 ? bdr : 1;
-	CGContextRef c = mak4_bitmap_ctx((size_t)sz, (size_t)sz, 0, 0);
+	CGContextRef c = mkd_bitmap_ctx((size_t)sz, (size_t)sz, 0, 0);
 	CGImageRef out = 0;
 	CGColorRef cl;
 	size_t i;
@@ -850,7 +850,7 @@ eforget(struct entry *e)
 {
 	int i;
 	for (i = 0; i < NB; i++) {
-		mak4_rel((id)e->reps[i]);
+		mkd_rel((id)e->reps[i]);
 		e->reps[i] = 0;
 	}
 	cbytes -= e->bytes;
@@ -968,11 +968,11 @@ reload_tree(id v, id seen)
 {
 	id r = MID(v, "nextResponder"), s;
 	unsigned long i, n;
-	if (mak4_responds(r, "reloadIconsInView"))
-		return Z(!mak4_has(seen, r),
-		         (mak4_add(seen, r), MV(r, "reloadIconsInView")));
-	for (s = MID(v, "subviews"), i = 0, n = mak4_count(s); i < n; i++)
-		reload_tree(mak4_at(s, i), seen);
+	if (mkd_responds(r, "reloadIconsInView"))
+		return Z(!mkd_has(seen, r),
+		         (mkd_add(seen, r), MV(r, "reloadIconsInView")));
+	for (s = MID(v, "subviews"), i = 0, n = mkd_count(s); i < n; i++)
+		reload_tree(mkd_at(s, i), seen);
 }
 static void
 reload_views(void *ctx)
@@ -988,8 +988,8 @@ reload_views(void *ctx)
 	pl = objc_autoreleasePoolPush();
 	seen = MC("NSMutableSet", "set");
 	ws = MID(MC("NSApplication", "sharedApplication"), "windows");
-	for (i = 0, n = mak4_count(ws); i < n; i++)
-		Z((c = MID(mak4_at(ws, i), "contentView")),
+	for (i = 0, n = mkd_count(ws); i < n; i++)
+		Z((c = MID(mkd_at(ws, i), "contentView")),
 		  reload_tree(c, seen));
 	objc_autoreleasePoolPop(pl);
 	Z(ctx, dispatch_group_leave(wg));
@@ -1037,7 +1037,7 @@ job_work(void *raw)
 	  (im = render_preview(&pk, fld, (int)bkts[bi]), CGImageRelease(fld)));
 	if (MV(base, "release"), pthread_mutex_lock(&lk),
 	    !(e = efind(j->path, 0)) || e->gen != g) {
-		mak4_rel((id)im);
+		mkd_rel((id)im);
 		pthread_mutex_unlock(&lk);
 		pick_free(&pk);
 		return free(sig);
@@ -1058,7 +1058,7 @@ job_work(void *raw)
 	}
 	cbytes += RBY(im) - RBY(e->reps[bi]);
 	e->bytes += RBY(im) - RBY(e->reps[bi]);
-	mak4_rel((id)e->reps[bi]);
+	mkd_rel((id)e->reps[bi]);
 	e->reps[bi] = im;
 	e->rmask = im ? (e->rmask | bit) : (e->rmask & ~bit);
 	e->done |= bit;
@@ -1080,7 +1080,7 @@ job_run(void *raw)
 	if (__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) {
 		void *pl = objc_autoreleasePoolPush();
 		__atomic_add_fetch(&wbusy, 1, __ATOMIC_RELAXED);
-		if (mak4_try(job_work, j)) {
+		if (mkd_try(job_work, j)) {
 			struct entry *e;
 			pthread_mutex_lock(&lk);
 			e = efind(j->path, 0);
@@ -1162,7 +1162,7 @@ start_root_watch_async(void *ctx)
 	(void)ctx, pthread_mutex_lock(&watch_lk),
 		__atomic_store_n(&wstart, 0, __ATOMIC_RELEASE);
 	if (__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) &&
-	    !mak4_folder_watch_active(&fwatch)) {
+	    !mkd_folder_watch_active(&fwatch)) {
 		Z((hm = HOME()) &&
 		          SN(lp, "%s/Library", home_len > 1 ? hm : "") <
 		                  (int)sizeof(lp) &&
@@ -1173,7 +1173,7 @@ start_root_watch_async(void *ctx)
 		  (folder_watch_start(&fwatch, CFSTR("/"), changed, 1.5, 0,
 		                      ex),
 		   CFRelease(ex)));
-		mak4_rel((id)ls);
+		mkd_rel((id)ls);
 	}
 	pthread_mutex_unlock(&watch_lk);
 }
@@ -1187,7 +1187,7 @@ start_root_watch_async(void *ctx)
 static id
 preview_image(id self, SEL cmd, id desc)
 {
-	const char *p = mak4_cstr(mak4_assoc(self, &pkey));
+	const char *p = mkd_cstr(mkd_assoc(self, &pkey));
 	CGSize sz = MSG(CGSize, desc, "size");
 	double sc = MD(desc, "scale"), px = fmax(sz.width, sz.height) * sc;
 	CGImageRef sn[NB] = { 0 };
@@ -1239,14 +1239,14 @@ preview_image(id self, SEL cmd, id desc)
 	}
 	im = render_folder(any ? sn : 0, any ? nil : self, desc);
 	for (i = 0; any && i < NB; i++)
-		mak4_rel((id)sn[i]);
+		mkd_rel((id)sn[i]);
 	dispatch_group_leave(wg);
 	return im;
 }
 static id
 icon_for_url(id icon, id u)
 {
-	const char *p = u ? mak4_utf8(MID(u, "path")) : "";
+	const char *p = u ? mkd_utf8(MID(u, "path")) : "";
 	struct entry *e;
 	struct stat st;
 	struct statfs fs;
@@ -1282,9 +1282,9 @@ icon_for_url(id icon, id u)
 	RV(!loc, (pthread_mutex_unlock(&lk), icon));
 	if (!(e = efind(p, 0))) {
 		if (!phold) {
-			id imgs = mak4_arr(),
+			id imgs = mkd_arr(),
 			   im = mk_ifimg(base_icon(icon, 2), 2);
-			Z(im, (mak4_add(imgs, im), MV(im, "release")));
+			Z(im, (mkd_add(imgs, im), MV(im, "release")));
 			phold = MID(imgs, "copy");
 		}
 		ic = MSG1(id, MC("ISIcon", "alloc"), "initWithImages:", id,
@@ -1307,7 +1307,7 @@ icon_for_url(id icon, id u)
 static int
 install_hooks(void)
 {
-	static const struct mak4_method_desc sp[] = {
+	static const struct mkd_method_desc sp[] = {
 		{ "imageForDescriptor:", (IMP)preview_image, NULL },
 		{ "imageForImageDescriptor:", (IMP)preview_image, NULL },
 	};
@@ -1317,15 +1317,15 @@ install_hooks(void)
 	   0);
 	if (!icls) {
 		char nm[64];
-		SN(nm, "MAK4FolderPreviewIcon_%lx",
+		SN(nm, "MKDFolderPreviewIcon_%lx",
 		   (unsigned long)(uintptr_t)&install_hooks);
-		RV(!(icls = mak4_define_class("ISImageBagIcon", nm, 0, sp,
+		RV(!(icls = mkd_define_class("ISImageBagIcon", nm, 0, sp,
 		                              LEN(sp), 0)),
 		   0);
 	}
 	bag_reg(bag, icls);
 	bag_upd(icls, bag, (IMP)preview_image, 0);
-	return mak4_folder_factory_install(icon_for_url, wg);
+	return mkd_folder_factory_install(icon_for_url, wg);
 }
 __attribute__((constructor)) static void
 init_preview(void)
@@ -1346,22 +1346,22 @@ fini_preview(void)
 			efree(e);
 		}
 	for (j = 0; j < UTI_CAP; j++)
-		Z(uti_cache[j].occupied, mak4_rel((id)uti_cache[j].uti));
+		Z(uti_cache[j].occupied, mkd_rel((id)uti_cache[j].uti));
 	MV(phold, "release");
 	MV(gbase, "release");
 	free(aroot);
 	art_trim(0);
 	Z(wsem, dispatch_release(wsem));
 	live = (mpsrc != 0) + (idlesrc != 0);
-	mak4_cancel_source(&mpsrc);
-	mak4_cancel_source(&idlesrc);
+	mkd_cancel_source(&mpsrc);
+	mkd_cancel_source(&idlesrc);
 	Z(!live && wg, dispatch_release(wg));
 }
 static int
 ready_to_unload(void)
 {
 	return !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) &&
-	       !mak4_folder_factory_attached() &&
+	       !mkd_folder_factory_attached() &&
 	       (!icls || bag_upd(icls, class_getSuperclass(icls), 0, 0));
 }
 static void
@@ -1371,14 +1371,14 @@ runtime_release(void)
 	struct entry *e;
 	__atomic_store_n(&enabled, 0, __ATOMIC_RELEASE);
 	__atomic_add_fetch(&idle_gen, 1, __ATOMIC_RELAXED);
-	mak4_cancel_source(&mpsrc);
+	mkd_cancel_source(&mpsrc);
 	bag_upd(0, objc_getClass("ISImageBagIcon"), 0, 1);
 	pthread_mutex_lock(&watch_lk);
-	mak4_folder_watch_stop(&fwatch, wg);
+	mkd_folder_watch_stop(&fwatch, wg);
 	pthread_mutex_unlock(&watch_lk);
 	art_trim(0);
 	pthread_mutex_lock(&lk);
-	mak4_cancel_source(&idlesrc);
+	mkd_cancel_source(&idlesrc);
 	FOR_E(i, e)
 	{
 		eforget(e);
@@ -1391,10 +1391,10 @@ runtime_release(void)
 	gbase = nil;
 	memset(dev_cache, 0, sizeof(dev_cache));
 	pthread_mutex_unlock(&lk);
-	mak4_folder_factory_restore();
+	mkd_folder_factory_restore();
 	reload_views(0);
-	Z(!mak4_folder_factory_attached(),
-	  mak4_port_unload(wg, ready_to_unload));
+	Z(!mkd_folder_factory_attached(),
+	  mkd_port_unload(wg, ready_to_unload));
 }
 static void
 handle_work(void *raw)
@@ -1408,14 +1408,14 @@ handle_work(void *raw)
 	if (EQ(cmd, "restore")) {
 		runtime_release();
 		c->rc = 0;
-		mak4_port_buf_printf(c->out,
+		mkd_port_buf_printf(c->out,
 		                     "PASS: Finder folder previews off; "
 		                     "folders show their own icons.\n");
 		return;
 	}
-	Z(EQ(cmd, "set") && !mak4_folder_factory_active(),
+	Z(EQ(cmd, "set") && !mkd_folder_factory_active(),
 	  inst = install_hooks());
-	if (!inst || !mak4_folder_factory_active())
+	if (!inst || !mkd_folder_factory_active())
 		HE("Folder preview hook is not installed in this Finder");
 	if (EQ(cmd, "set")) {
 		const char *root = c->argv[1];
@@ -1437,10 +1437,10 @@ handle_work(void *raw)
 			pthread_mutex_unlock(&lk);
 		}
 		if (!__atomic_load_n(&art_ready, __ATOMIC_ACQUIRE) &&
-		    mak4_config_dir(cfg, sizeof(cfg)) &&
+		    mkd_config_dir(cfg, sizeof(cfg)) &&
 		    SN(p, "%s/on/icon-theme", cfg) < (int)sizeof(p) &&
 		    !access(p, F_OK) &&
-		    mak4_asset_dir(aroot, "icons", d, sizeof(d))) {
+		    mkd_asset_dir(aroot, "icons", d, sizeof(d))) {
 			for (i = 0; i < NB; i++)
 				if (SN(p, "%s/places/folder/%u.png", d,
 				       bkts[i]) >= (int)sizeof(p) ||
@@ -1471,7 +1471,7 @@ handle_work(void *raw)
 		if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE))
 			HE("Folder previews are off in this Finder");
 	} else {
-		mak4_port_buf_printf(c->out, "ERROR: Unknown command: %s\n",
+		mkd_port_buf_printf(c->out, "ERROR: Unknown command: %s\n",
 		                     cmd);
 		return;
 	}
@@ -1481,7 +1481,7 @@ handle_work(void *raw)
 	by = cbytes;
 	pthread_mutex_unlock(&lk);
 	c->rc = 0;
-	mak4_port_buf_printf(c->out,
+	mkd_port_buf_printf(c->out,
 	                     "PASS: Finder draws folder previews (%zu folders "
 	                     "seen, %zu with previews, %zu MiB cached, %lu "
 	                     "renders, %zu waiting, %u workers).\n",
@@ -1491,11 +1491,11 @@ handle_work(void *raw)
 	                     __atomic_load_n(&wbusy, __ATOMIC_ACQUIRE));
 }
 static int
-runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
+runtime_handle(int argc, const char *const *argv, struct mkd_port_buf *out)
 {
 	struct hctx c = { argc, 1, argv, out };
-	return mak4_try(handle_work, &c) ?
-	               mak4_port_reply(out, 1,
+	return mkd_try(handle_work, &c) ?
+	               mkd_port_reply(out, 1,
 	                               "ERROR: unexpected exception\n") :
 	               c.rc;
 }

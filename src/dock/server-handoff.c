@@ -26,7 +26,7 @@
 typedef CFRunLoopSourceRef (*CreateFn)(CFAllocatorRef, CFIndex, const void *,
                                        uint32_t, mach_port_t, void *);
 typedef mach_port_t (*PortOfFn)(CFRunLoopSourceRef);
-static const char dksrv[] = "com.apple.dock.server", pfx[] = "org.mak4.dockd";
+static const char dksrv[] = "com.apple.dock.server", pfx[] = "org.makde.dockd";
 static const void *subsys;
 static CFRunLoopSourceRef fwd_src;
 static void (*ret_hook)(void);
@@ -56,14 +56,14 @@ static void
 comeback(void)
 {
 	union {
-		struct mak4_dock_return r;
-		uint8_t b[sizeof(struct mak4_dock_return) + MAX_TRAILER_SIZE];
+		struct mkd_dock_return r;
+		uint8_t b[sizeof(struct mkd_dock_return) + MAX_TRAILER_SIZE];
 	} m;
 	mach_port_t r;
 	memset(&m, 0, sizeof(m));
 	if (mach_msg(&m.r.header, 0x102, 0, sizeof(m), ntfy, 0, 0))
 		return;
-	if (m.r.header.msgh_id != MAK4_DOCK_RETURN_MSG ||
+	if (m.r.header.msgh_id != MKD_DOCK_RETURN_MSG ||
 	    !(m.r.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
 	    m.r.body.msgh_descriptor_count != 1 || m.r.server.type ||
 	    m.r.server.disposition != 16) {
@@ -96,9 +96,9 @@ unwatch(void)
 	ntfy = MACH_PORT_NULL;
 }
 int
-mak4_dock_server_handoff(const char *svc, char *out, size_t size)
+mkd_dock_server_handoff(const char *svc, char *out, size_t size)
 {
-	struct mak4_dock_handoff m;
+	struct mkd_dock_handoff m;
 	mach_port_t dmn, nm;
 	mach_port_type_t ty = 0;
 	mach_port_status_t st;
@@ -140,9 +140,9 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 			memcpy(&c, d + i + 16, 4);
 			memcpy(&sr, d + i, 8);
 			memcpy(&rs, d + i + 24, 8);
-			if (a != MAK4_DOCK_SERVER_START ||
-			    b != MAK4_DOCK_SERVER_END ||
-			    c != MAK4_DOCK_SERVER_MAXSIZE || !sr || rs)
+			if (a != MKD_DOCK_SERVER_START ||
+			    b != MKD_DOCK_SERVER_END ||
+			    c != MKD_DOCK_SERVER_MAXSIZE || !sr || rs)
 				continue;
 			if (fd)
 				ER("Dock server subsystem ambiguous.\n");
@@ -240,7 +240,7 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 	                                dmn,
 	                                0,
 	                                0,
-	                                MAK4_DOCK_HANDOFF_MSG };
+	                                MKD_DOCK_HANDOFF_MSG };
 	m.body.msgh_descriptor_count = 3;
 	IDESC(m.server, srv, 16);
 	IDESC(m.forward, portof(fwd_src), 20);
@@ -270,7 +270,7 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 	return 0;
 }
 void
-mak4_dock_server_status(char *out, size_t size)
+mkd_dock_server_status(char *out, size_t size)
 {
 	mach_port_t nm = MACH_PORT_NULL;
 	mach_port_status_t st = { 0 };
@@ -299,17 +299,17 @@ mak4_dock_server_status(char *out, size_t size)
 	         st.mps_pset, st.mps_msgcount, st.mps_seqno);
 }
 int
-mak4_dock_server_away(void)
+mkd_dock_server_away(void)
 {
 	return away;
 }
 void
-mak4_dock_server_on_return(void (*hook)(void))
+mkd_dock_server_on_return(void (*hook)(void))
 {
 	ret_hook = hook;
 }
 void
-mak4_dock_server_release(void)
+mkd_dock_server_release(void)
 {
 	if (away)
 		return;

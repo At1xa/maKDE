@@ -51,8 +51,8 @@ main(int argc, char **argv)
 	}
 	if (!outputless())
 		return 1;
-	queue = dispatch_queue_create("mak4.reveal-recipient-probe", NULL);
-	error = notify_register_dispatch("org.mak4.panel.reveal", &token,
+	queue = dispatch_queue_create("mkd.reveal-recipient-probe", NULL);
+	error = notify_register_dispatch("org.makde.panel.reveal", &token,
 	    queue, ^(int value) {
 		(void)value;
 		received++;

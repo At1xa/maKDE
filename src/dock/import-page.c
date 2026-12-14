@@ -43,16 +43,16 @@ patch_stub(uint32_t *st, const uint32_t w[4])
 {
 	size_t f = (vm_page_size - ((uintptr_t)st & (vm_page_size - 1))) / 4;
 	int ke = 0, bad;
-	bad = f >= 4 ? !!mak4_code_page_patch(st, w, 4, &ke) :
-	               mak4_code_page_patch(st, w, f, &ke) ||
-	                       mak4_code_page_patch(st + f, w + f, 4 - f, &ke);
+	bad = f >= 4 ? !!mkd_code_page_patch(st, w, 4, &ke) :
+	               mkd_code_page_patch(st, w, f, &ke) ||
+	                       mkd_code_page_patch(st + f, w + f, 4 - f, &ke);
 	return bad ? (ke ? (kern_return_t)ke : KERN_PROTECTION_FAILURE) : 0;
 }
 static kern_return_t
 write_jmp(uint32_t *st, void *v)
 {
 	uint32_t j[4];
-	mak4_code_jump_words(j, ptrauth_strip(v, ptrauth_key_asia));
+	mkd_code_jump_words(j, ptrauth_strip(v, ptrauth_key_asia));
 	return patch_stub(st, j);
 }
 kern_return_t
@@ -82,7 +82,7 @@ import_page_write(void **slot, void *val)
 		if ((s[0] & 0x9f00001fU) == 0x90000011U &&
 		    (s[1] & 0xffc003ffU) == 0x91000231U &&
 		    s[2] == 0xf9400230U && s[3] == 0xd71f0a11U &&
-		    mak4_arm64_adrp_add(s) == (uintptr_t)slot)
+		    mkd_arm64_adrp_add(s) == (uintptr_t)slot)
 			st = s;
 	}
 	if (!st)

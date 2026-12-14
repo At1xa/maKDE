@@ -1,9 +1,9 @@
-typedef void (*Mak4DockServerEventFn)(const char *event, void *ctx);
-typedef void (*Mak4DockServerBadgeFn)(int pid, const char *label, int ver,
+typedef void (*MkdDockServerEventFn)(const char *event, void *ctx);
+typedef void (*MkdDockServerBadgeFn)(int pid, const char *label, int ver,
                                       void *ctx);
-struct mak4_dock_server;
-struct mak4_dock_server *mak4_dock_server_start(const char *service_name,
-                                                Mak4DockServerEventFn event_cb,
-                                                Mak4DockServerBadgeFn badge_cb,
+struct mkd_dock_server;
+struct mkd_dock_server *mkd_dock_server_start(const char *service_name,
+                                                MkdDockServerEventFn event_cb,
+                                                MkdDockServerBadgeFn badge_cb,
                                                 void *ctx, int *out_errno);
-void mak4_dock_server_stop(struct mak4_dock_server *srv);
+void mkd_dock_server_stop(struct mkd_dock_server *srv);

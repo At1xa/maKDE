@@ -27,7 +27,7 @@ struct log_entry {
 	int kind, id, active;
 };
 struct session_ctx {
-	struct mak4_popup_session *sess;
+	struct mkd_popup_session *sess;
 	int mode;
 	struct log_entry log[32];
 	size_t nlog;
@@ -82,18 +82,18 @@ test_present_anchored(void)
 		{ 300, 844, 40, 48, NAN, 8, 200, 120, 220, 836, 1, 1, 1 },
 	};
 	CGRect scr = CGRectMake(0, 0, 1440, 900);
-	struct mak4_popup_anchor a = { 0 };
+	struct mkd_popup_anchor a = { 0 };
 	Class mcls;
 	id m;
 	CGFloat pad;
 	size_t i;
 
 	mcls = objc_allocateClassPair(objc_getClass("NSMenu"),
-	                              "MAK4PopupPlaceMockMenu", 0);
+	                              "MKDPopupPlaceMockMenu", 0);
 	CHECK(mcls != Nil &&
-	      mak4_class_method(mcls, "update", (IMP)mock_menu_update, NULL) &&
-	      mak4_class_method(mcls, "size", (IMP)mock_menu_size, NULL) &&
-	      mak4_class_method(mcls,
+	      mkd_class_method(mcls, "update", (IMP)mock_menu_update, NULL) &&
+	      mkd_class_method(mcls, "size", (IMP)mock_menu_size, NULL) &&
+	      mkd_class_method(mcls,
 	                        "popUpMenuPositioningItem:atLocation:inView:",
 	                        (IMP)mock_menu_pop, NULL));
 	objc_registerClassPair(mcls);
@@ -101,14 +101,14 @@ test_present_anchored(void)
 	CHECK(m != 0);
 	MSG3(id, m, "addItemWithTitle:action:keyEquivalent:", id, STR("Item"),
 	     SEL, NULL, id, STR(""));
-	pad = mak4_popup_menu_top_padding(m);
+	pad = mkd_popup_menu_top_padding(m);
 
 	for (i = 0; i < LEN(cs); i++) {
 		const double *r = cs[i];
 		memset(&mock_menu_st, 0, sizeof(mock_menu_st));
 		mock_menu_st.pre_sz = CGSizeMake(10, 10);
 		mock_menu_st.post_sz = CGSizeMake(r[6], r[7]);
-		a = (struct mak4_popup_anchor){
+		a = (struct mkd_popup_anchor){
 			CGRectMake(r[0], r[1], r[2], r[3]),
 			scr,
 			r[4],
@@ -116,21 +116,21 @@ test_present_anchored(void)
 			(int)r[10],
 			(int)r[11]
 		};
-		CHECK(mak4_popup_menu_present_anchored(m, &a) == 1 &&
+		CHECK(mkd_popup_menu_present_anchored(m, &a) == 1 &&
 		      mock_menu_st.prepared == 1 && mock_menu_st.popped == 1 &&
 		      (!r[12] || NEAR(mock_menu_st.loc.x, r[8])) &&
 		      NEAR(mock_menu_st.loc.y, r[9] - pad));
 	}
 	memset(&mock_menu_st, 0, sizeof(mock_menu_st));
 	mock_menu_st.post_sz = CGSizeMake(200, 100);
-	CHECK(mak4_popup_menu_present(m, 300.0, 852.0, 1) == 1 &&
+	CHECK(mkd_popup_menu_present(m, 300.0, 852.0, 1) == 1 &&
 	      mock_menu_st.prepared == 1 && mock_menu_st.popped == 1 &&
 	      NEAR(mock_menu_st.loc.x, 300.0) &&
 	      NEAR(mock_menu_st.loc.y, 852.0 - pad));
-	CHECK(mak4_popup_menu_present_anchored(0, &a) == 0 &&
-	      mak4_popup_menu_present_anchored(m, NULL) == 0);
+	CHECK(mkd_popup_menu_present_anchored(0, &a) == 0 &&
+	      mkd_popup_menu_present_anchored(m, NULL) == 0);
 	CFRelease(m), objc_disposeClassPair(mcls);
-	CHECK(mak4_popup_anchor_clear());
+	CHECK(mkd_popup_anchor_clear());
 }
 
 static void
@@ -238,18 +238,18 @@ test_place_tables(void)
 			for (hi = 0; hi < 4; hi++)
 				for (mi = 0; mi < 3; mi++) {
 					int top = (int)bands[bi][4];
-					struct mak4_popup_anchor a = {
+					struct mkd_popup_anchor a = {
 						CGRectMake(xs[i], bands[bi][0],
 						           40, 48),
 						scrs[0],
 						bands[bi][1],
 						bands[bi][2],
 						top,
-						i ? MAK4_POPUP_ALIGN_CENTER :
-						    MAK4_POPUP_ALIGN_LEFT
+						i ? MKD_POPUP_ALIGN_CENTER :
+						    MKD_POPUP_ALIGN_LEFT
 					};
 					double vis;
-					pt = mak4_popup_place(
+					pt = mkd_popup_place(
 						&a,
 						CGSizeMake(260, heights[hi]),
 						ms[mi]);
@@ -264,16 +264,16 @@ test_place_tables(void)
 		       sc = scrs[(int)r[4]];
 		CGSize sz = CGSizeMake(r[9], r[10]);
 		struct PopupMargin m = ms[(int)r[11]];
-		struct mak4_popup_anchor a = { sl,   sc,        r[5],
+		struct mkd_popup_anchor a = { sl,   sc,        r[5],
 		                               r[6], (int)r[7], (int)r[8] };
-		pt = mak4_popup_place(&a, sz, m);
+		pt = mkd_popup_place(&a, sz, m);
 		CHECK((!r[14] || NEAR(pt.x, r[12])) && NEAR(pt.y, r[13]));
 		if (r[15]) {
 			wp = popup_place(sl, r[5], sc, sz, m, r[6]);
 			CHECK(NEAR(pt.x, wp.x) && NEAR(pt.y, wp.y));
 		}
 	}
-	pt = mak4_popup_place(NULL, CGSizeMake(100, 100), ms[0]);
+	pt = mkd_popup_place(NULL, CGSizeMake(100, 100), ms[0]);
 	CHECK(NEAR(pt.x, 0.0) && NEAR(pt.y, 0.0));
 }
 
@@ -283,7 +283,7 @@ log_push(struct session_ctx *c, int kind, int idv)
 	CHECK(c->nlog < LEN(c->log));
 	c->log[c->nlog++] =
 		(struct log_entry){ kind, idv,
-		                    mak4_popup_session_active(c->sess) };
+		                    mkd_popup_session_active(c->sess) };
 }
 static void
 sess_on_state(int open, const void *target, void *ctx)
@@ -304,7 +304,7 @@ sess_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
 	struct test_target *nx = next_out;
 	c->hit_calls++, c->last_pt = pt, c->last_down = down,
 			c->last_btn = btn, c->last_ts = ts;
-	if (c->next_hit_ret == MAK4_POPUP_HIT_SWITCH)
+	if (c->next_hit_ret == MKD_POPUP_HIT_SWITCH)
 		*nx = (struct test_target){ c->next_hit_target, 99 };
 	return c->next_hit_ret;
 }
@@ -314,7 +314,7 @@ sess_key_event(id ev, void *next_out, void *ctx)
 	struct session_ctx *c = ctx;
 	struct test_target *nx = next_out;
 	(void)ev, c->key_calls++;
-	if (c->next_key_ret == MAK4_POPUP_HIT_SWITCH)
+	if (c->next_key_ret == MKD_POPUP_HIT_SWITCH)
 		*nx = (struct test_target){ c->next_key_target, 77 };
 	return c->next_key_ret;
 }
@@ -323,7 +323,7 @@ sess_repost(CGPoint pt, unsigned long btn, unsigned long mods, double ts,
             void *ctx)
 {
 	struct session_ctx *c = ctx;
-	CHECK(!mak4_popup_session_active(c->sess));
+	CHECK(!mkd_popup_session_active(c->sess));
 	c->repost_calls++, c->repost_pt = pt, c->repost_btn = btn,
 			   c->repost_mods = mods, c->repost_ts = ts;
 }
@@ -396,21 +396,21 @@ dispatch_native_session_events(struct session_ctx *c)
 	           CGRectMake(100, 200, 300, 40), unsigned long, 0UL,
 	           unsigned long, 2UL, BOOL, NO);
 	MV1(win, "setReleasedWhenClosed:", BOOL, NO);
-	wn = mak4_winnum(win), tr = MID((id)mock_tracker_cls, "new");
+	wn = mkd_winnum(win), tr = MID((id)mock_tracker_cls, "new");
 	*(id *)((char *)tr + mock_root_off) = c->menu;
 
 	if (c->mode == 5) {
-		c->next_hit_ret = MAK4_POPUP_HIT_CANCEL_REPOST;
+		c->next_hit_ret = MKD_POPUP_HIT_CANCEL_REPOST;
 		CHECK(send_track_mouse(m_dn, tr, 1UL, CGPointMake(12, 8), 0UL,
 		                       200.5, wn) == YES &&
 		      c->sess->has_repost == 1 && c->sess->repost_ev != 0);
 	} else if (c->mode == 6) {
-		c->next_hit_ret = MAK4_POPUP_HIT_CANCEL_REPOST;
+		c->next_hit_ret = MKD_POPUP_HIT_CANCEL_REPOST;
 		CHECK(send_track_mouse(m_dn, tr, 3UL, CGPointMake(320, 880),
 		                       0x40000UL, 222.5, 0L) == YES &&
 		      c->sess->has_repost == 1 && !c->sess->repost_ev);
 	} else {
-		c->next_hit_ret = MAK4_POPUP_HIT_CONSUME;
+		c->next_hit_ret = MKD_POPUP_HIT_CONSUME;
 		CHECK(send_track_mouse(m_dn, tr, 1UL, CGPointMake(15, 10), 0UL,
 		                       123.5, wn) == YES &&
 		      c->hit_calls == 1 && c->last_down == 1 &&
@@ -420,20 +420,20 @@ dispatch_native_session_events(struct session_ctx *c)
 		                       124.0, wn) == YES &&
 		      c->hit_calls == 2 && c->last_down == 0 &&
 		      c->last_btn == 0UL && NEAR(c->last_pt.x, 120.0));
-		c->next_hit_ret = MAK4_POPUP_HIT_SWITCH,
+		c->next_hit_ret = MKD_POPUP_HIT_SWITCH,
 		c->next_hit_target = 2;
 		CHECK(send_track_mouse(m_dn, tr, 3UL, CGPointMake(25, 14), 0UL,
 		                       125.0, wn) == YES &&
 		      c->hit_calls == 3 && c->last_down == 1 &&
 		      c->last_btn == 1UL && c->sess->has_pend == 1 &&
 		      c->sess->woken == 1);
-		c->next_key_ret = MAK4_POPUP_HIT_CONSUME;
+		c->next_key_ret = MKD_POPUP_HIT_CONSUME;
 		CHECK(send_track_key(m_key, tr, 124) == YES &&
 		      c->key_calls == 1);
-		c->next_key_ret = MAK4_POPUP_HIT_CANCEL;
+		c->next_key_ret = MKD_POPUP_HIT_CANCEL;
 		CHECK(send_track_key(m_key, tr, 124) == YES &&
 		      c->key_calls == 2 && c->sess->has_pend == 0);
-		c->next_hit_ret = MAK4_POPUP_HIT_SWITCH,
+		c->next_hit_ret = MKD_POPUP_HIT_SWITCH,
 		c->next_hit_target = 2;
 		CHECK(send_track_mouse(m_dn, tr, 1UL, CGPointMake(30, 14), 0UL,
 		                       126.0, wn) == YES &&
@@ -447,33 +447,33 @@ sess_present(const void *target, void *ctx)
 {
 	struct session_ctx *c = ctx;
 	const struct test_target *t = target,
-				 *cur = mak4_popup_session_current(c->sess);
+				 *cur = mkd_popup_session_current(c->sess);
 	struct test_target nx;
-	CHECK(mak4_popup_session_active(c->sess) && cur && cur->id == t->id &&
-	      mak4_popup_session_opened_at(c->sess) > 0.0);
+	CHECK(mkd_popup_session_active(c->sess) && cur && cur->id == t->id &&
+	      mkd_popup_session_opened_at(c->sess) > 0.0);
 	log_push(c, 2, t->id);
 	if (c->mode == 1 && t->id < 3)
 		nx = (struct test_target){ t->id + 1, (t->id + 1) * 10L },
-		mak4_popup_session_open(c->sess, &nx);
+		mkd_popup_session_open(c->sess, &nx);
 	else if (c->mode == 2)
-		mak4_popup_session_open(c->sess, t);
+		mkd_popup_session_open(c->sess, t);
 	else if (c->mode == 3)
 		nx = (struct test_target){ 2, 20 },
-		mak4_popup_session_open(c->sess, &nx),
-		mak4_popup_session_cancel(c->sess, 1);
+		mkd_popup_session_open(c->sess, &nx),
+		mkd_popup_session_cancel(c->sess, 1);
 	else if ((c->mode >= 4 && c->mode <= 6) && t->id == 1)
 		dispatch_native_session_events(c);
 }
 
 static void
-run_mode(struct mak4_popup_session *s, struct session_ctx *c,
-         const struct mak4_popup_session_ops *ops, int mode, id menu)
+run_mode(struct mkd_popup_session *s, struct session_ctx *c,
+         const struct mkd_popup_session_ops *ops, int mode, id menu)
 {
 	struct test_target t1 = { 1, 10 };
 	memset(c, 0, sizeof(*c)), c->sess = s, c->mode = mode, c->menu = menu;
-	mak4_popup_session_init(s, ops, sizeof(t1), c);
-	mak4_popup_session_open(s, &t1);
-	CHECK(!mak4_popup_session_active(s) && !mak4_popup_session_current(s));
+	mkd_popup_session_init(s, ops, sizeof(t1), c);
+	mkd_popup_session_open(s, &t1);
+	CHECK(!mkd_popup_session_active(s) && !mkd_popup_session_current(s));
 }
 static void
 check_log(const struct session_ctx *c, const struct log_entry *exp, size_t n)
@@ -490,7 +490,7 @@ check_log(const struct session_ctx *c, const struct log_entry *exp, size_t n)
 static void
 test_session_lifecycle(void)
 {
-	static const struct mak4_popup_session_ops ops = {
+	static const struct mkd_popup_session_ops ops = {
 		sess_present,   sess_active_menu, sess_hit_panel,
 		sess_key_event, sess_on_state,    NULL,
 		sess_repost
@@ -503,42 +503,42 @@ test_session_lifecycle(void)
 		{ 1, 2, 1 }, { 2, 2, -1 }, { 0, 2, 1 },
 		{ 1, 3, 1 }, { 2, 3, -1 }, { 0, 3, 0 },
 	};
-	struct mak4_popup_session zero = { 0 }, s;
+	struct mkd_popup_session zero = { 0 }, s;
 	struct session_ctx c;
 	struct test_target t1 = { 1, 10 };
 	id app, menu, keep_ev, got_ev;
 	int saw_keep = 0, saw_wake = 0;
 
-	CHECK(!mak4_popup_session_active(&zero) &&
-	      !mak4_popup_session_current(&zero) &&
-	      mak4_popup_session_ready(&zero));
-	mak4_popup_session_teardown(&zero);
-	CHECK(mak4_popup_session_ready(&zero));
-	mak4_popup_session_init(&s, &ops, 0, NULL);
-	mak4_popup_session_open(&s, &t1);
-	CHECK(!mak4_popup_session_active(&s) && mak4_popup_session_ready(&s));
-	mak4_popup_session_init(&s, &ops, MAK4_POPUP_SESSION_TARGET_MAX + 1,
+	CHECK(!mkd_popup_session_active(&zero) &&
+	      !mkd_popup_session_current(&zero) &&
+	      mkd_popup_session_ready(&zero));
+	mkd_popup_session_teardown(&zero);
+	CHECK(mkd_popup_session_ready(&zero));
+	mkd_popup_session_init(&s, &ops, 0, NULL);
+	mkd_popup_session_open(&s, &t1);
+	CHECK(!mkd_popup_session_active(&s) && mkd_popup_session_ready(&s));
+	mkd_popup_session_init(&s, &ops, MKD_POPUP_SESSION_TARGET_MAX + 1,
 	                        NULL);
-	mak4_popup_session_open(&s, &t1);
-	CHECK(!mak4_popup_session_active(&s) && mak4_popup_session_ready(&s));
+	mkd_popup_session_open(&s, &t1);
+	CHECK(!mkd_popup_session_active(&s) && mkd_popup_session_ready(&s));
 
-	mak4_popup_session_init(&s, &ops, sizeof(t1), &c);
-	CHECK(mak4_popup_session_opened_at(&s) < 0.0 &&
-	      mak4_popup_session_closed_at(&s) < 0.0 &&
-	      mak4_popup_session_ready(&s));
+	mkd_popup_session_init(&s, &ops, sizeof(t1), &c);
+	CHECK(mkd_popup_session_opened_at(&s) < 0.0 &&
+	      mkd_popup_session_closed_at(&s) < 0.0 &&
+	      mkd_popup_session_ready(&s));
 	run_mode(&s, &c, &ops, 0, 0);
-	CHECK(mak4_popup_session_closed_at(&s) >=
-	              mak4_popup_session_opened_at(&s) &&
-	      mak4_popup_session_ready(&s));
+	CHECK(mkd_popup_session_closed_at(&s) >=
+	              mkd_popup_session_opened_at(&s) &&
+	      mkd_popup_session_ready(&s));
 	check_log(&c, exp0, LEN(exp0));
 	run_mode(&s, &c, &ops, 1, 0);
 	check_log(&c, exp1, LEN(exp1));
-	CHECK(mak4_popup_session_ready(&s));
+	CHECK(mkd_popup_session_ready(&s));
 	run_mode(&s, &c, &ops, 2, 0), check_log(&c, exp0, LEN(exp0));
 	run_mode(&s, &c, &ops, 3, 0), check_log(&c, exp0, LEN(exp0));
 
 	mock_tracker_cls = objc_allocateClassPair(
-		objc_getClass("NSObject"), "MAK4PopupSessionTestTracker", 0);
+		objc_getClass("NSObject"), "MKDPopupSessionTestTracker", 0);
 	CHECK(mock_tracker_cls != Nil &&
 	      class_addIvar(mock_tracker_cls, "_rootMenu", sizeof(id), 3,
 	                    "@"));
@@ -582,8 +582,8 @@ test_session_lifecycle(void)
 
 	CFRelease(menu), objc_disposeClassPair(mock_tracker_cls),
 		mock_tracker_cls = Nil;
-	mak4_popup_session_teardown(&s);
-	CHECK(mak4_popup_session_ready(&s));
+	mkd_popup_session_teardown(&s);
+	CHECK(mkd_popup_session_ready(&s));
 }
 
 static void
@@ -592,24 +592,24 @@ test_panel_slots(void)
 	CGRect screen = CGRectMake(-1440, 100, 1440, 900);
 	CGRect task = CGRectMake(-526, 944, 52, 48);
 	CGRect tray = CGRectMake(-526, 952, 30, 32);
-	struct mak4_popup_anchor a = mak4_popup_slot(task, screen, 944, 8);
-	struct mak4_popup_anchor b = mak4_popup_slot(tray, screen, 944, 8);
+	struct mkd_popup_anchor a = mkd_popup_slot(task, screen, 944, 8);
+	struct mkd_popup_anchor b = mkd_popup_slot(tray, screen, 944, 8);
 	struct PopupMargin none = { 0 }, inset = { 16, 32, 80, 10 };
 	CGPoint app, card;
 
-	app = mak4_popup_place(&a, CGSizeMake(260, 200), none);
-	card = mak4_popup_place(&b, CGSizeMake(302, 296), inset);
+	app = mkd_popup_place(&a, CGSizeMake(260, 200), none);
+	card = mkd_popup_place(&b, CGSizeMake(302, 296), inset);
 	CHECK(a.top && b.top && NEAR(app.x, -526) && NEAR(app.y, 936));
 	CHECK(NEAR(card.x + inset.left, app.x) &&
 	      NEAR(card.y - inset.top, app.y));
 	tray.origin.y = 112;
-	b = mak4_popup_slot(tray, screen, NAN, INFINITY);
+	b = mkd_popup_slot(tray, screen, NAN, INFINITY);
 	CHECK(!b.top && NEAR(b.edge, 144) && !b.spacing);
-	card = mak4_popup_place(&b, CGSizeMake(302, 296), inset);
+	card = mkd_popup_place(&b, CGSizeMake(302, 296), inset);
 	CHECK(NEAR(card.y - 296 + inset.bottom, 144));
 	tray = CGRectMake(-194, 944, 30, 48);
-	b = mak4_popup_slot(tray, screen, 944, 8);
-	card = mak4_popup_place(&b, CGSizeMake(350, 296), inset);
+	b = mkd_popup_slot(tray, screen, 944, 8);
+	card = mkd_popup_place(&b, CGSizeMake(350, 296), inset);
 	CHECK(NEAR(card.x + 350 - inset.right, -8));
 	CHECK(NEAR(card.y - inset.top, 936));
 }
@@ -624,7 +624,7 @@ main(void)
 	test_panel_slots();
 	test_session_lifecycle();
 	objc_autoreleasePoolPop(pool);
-	puts("PASS: mak4_popup_place alignment, margins, clamping, and "
-	     "Mak4PopupSession lifecycle");
+	puts("PASS: mkd_popup_place alignment, margins, clamping, and "
+	     "MkdPopupSession lifecycle");
 	return 0;
 }

@@ -29,9 +29,9 @@ res_sls(void)
 	dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
 	       RTLD_LAZY | RTLD_GLOBAL);
 	cg_main_disp = dlsym(RTLD_DEFAULT, "CGMainDisplayID");
-	sls_conn = mak4_skylight_sym("SLSMainConnectionID");
-	sls_rect = mak4_skylight_sym("SLSGetDockRectWithOrientation");
-	sls_spaces = mak4_skylight_sym("SLSCopyManagedDisplaySpaces");
+	sls_conn = mkd_skylight_sym("SLSMainConnectionID");
+	sls_rect = mkd_skylight_sym("SLSGetDockRectWithOrientation");
+	sls_spaces = mkd_skylight_sym("SLSCopyManagedDisplaySpaces");
 }
 static uint32_t
 cid_get(void)
@@ -41,9 +41,9 @@ cid_get(void)
 	                  0;
 }
 int
-mak4_dock_geometry_read(struct mak4_dock_geometry *g)
+mkd_dock_geometry_read(struct mkd_dock_geometry *g)
 {
-	struct mak4_dock_geometry r = { { { INFINITY, INFINITY }, { 0, 0 } },
+	struct mkd_dock_geometry r = { { { INFINITY, INFINITY }, { 0, 0 } },
 	                                INT32_MIN,
 	                                INT32_MIN };
 	uint32_t c = cid_get();
@@ -59,7 +59,7 @@ mak4_dock_geometry_read(struct mak4_dock_geometry *g)
 	return 1;
 }
 int
-mak4_dock_workspace_count(CFArrayRef ds, int32_t *cnt)
+mkd_dock_workspace_count(CFArrayRef ds, int32_t *cnt)
 {
 	CFMutableSetRef ids;
 	CFIndex i, j, nd, ns;
@@ -99,7 +99,7 @@ done:
 	return CFRelease(ids), ok;
 }
 int
-mak4_dock_workspace_read(int32_t *cnt)
+mkd_dock_workspace_read(int32_t *cnt)
 {
 	CFArrayRef ds;
 	uint32_t c = cid_get();
@@ -107,19 +107,19 @@ mak4_dock_workspace_read(int32_t *cnt)
 	if (*cnt = 0, !c || !sls_spaces)
 		return 0;
 	ds = sls_spaces(c);
-	ok = mak4_dock_workspace_count(ds, cnt);
+	ok = mkd_dock_workspace_count(ds, cnt);
 	Z(ds, CFRelease(ds));
 	return ok;
 }
 void
-mak4_spring_init(struct mak4_spring_preferences *s)
+mkd_spring_init(struct mkd_spring_preferences *s)
 {
 	memset(s, 0, sizeof(*s));
 	s->enabled = 1;
 	s->delay = 0.668f;
 }
 void
-mak4_spring_update(struct mak4_spring_preferences *s, CFTypeRef en,
+mkd_spring_update(struct mkd_spring_preferences *s, CFTypeRef en,
                    CFTypeRef dl)
 {
 	float v = 0;
@@ -130,7 +130,7 @@ mak4_spring_update(struct mak4_spring_preferences *s, CFTypeRef en,
 			s->delay = (double)(v + v) < 0.2 ? 0.2f : v + v;
 }
 int
-mak4_spring_refresh(struct mak4_spring_preferences *s)
+mkd_spring_refresh(struct mkd_spring_preferences *s)
 {
 	CFTypeRef en, dl;
 	if (!CFPreferencesSynchronize(CFPD)) {
@@ -140,7 +140,7 @@ mak4_spring_refresh(struct mak4_spring_preferences *s)
 	en = CFPreferencesCopyValue(CFSTR("com.apple.springing.enabled"),
 	                            CFPD);
 	dl = CFPreferencesCopyValue(CFSTR("com.apple.springing.delay"), CFPD);
-	mak4_spring_update(s, en, dl);
+	mkd_spring_update(s, en, dl);
 	Z(en, CFRelease(en));
 	Z(dl, CFRelease(dl));
 	s->available = 1;
@@ -150,12 +150,12 @@ static void
 spr_chg(CFNotificationCenterRef c, void *o, CFStringRef n, const void *ob,
         CFDictionaryRef i)
 {
-	(void)c, (void)n, (void)ob, (void)i, mak4_spring_refresh(o);
+	(void)c, (void)n, (void)ob, (void)i, mkd_spring_refresh(o);
 }
 int
-mak4_spring_start(struct mak4_spring_preferences *s, CFStringRef note)
+mkd_spring_start(struct mkd_spring_preferences *s, CFStringRef note)
 {
-	mak4_spring_stop(s);
+	mkd_spring_stop(s);
 	if (!(s->center = CFNotificationCenterGetDistributedCenter()) ||
 	    !(s->notification = CFStringCreateCopy(0, note))) {
 		s->center = 0;
@@ -163,10 +163,10 @@ mak4_spring_start(struct mak4_spring_preferences *s, CFStringRef note)
 	}
 	CFNotificationCenterAddObserver(s->center, s, spr_chg, s->notification,
 	                                0, 4);
-	return mak4_spring_refresh(s);
+	return mkd_spring_refresh(s);
 }
 void
-mak4_spring_stop(struct mak4_spring_preferences *s)
+mkd_spring_stop(struct mkd_spring_preferences *s)
 {
 	Z(s->center && s->notification,
 	  CFNotificationCenterRemoveObserver(s->center, s, s->notification,

@@ -129,7 +129,7 @@ port_cache_fini(void)
 }
 
 CFStringRef
-mak4_control_name(const char *p, int pid)
+mkd_control_name(const char *p, int pid)
 {
 	const char *s;
 	CFStringRef t, nm;
@@ -143,7 +143,7 @@ mak4_control_name(const char *p, int pid)
 	    !(t = CFStringCreateWithBytes(NULL, (const UInt8 *)s, (CFIndex)n,
 	                                  kCFStringEncodingUTF8, 0)))
 		return NULL;
-	nm = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.mak4.menu.%@.%d"),
+	nm = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.makde.menu.%@.%d"),
 	                              t, pid);
 	CFRelease(t);
 	return nm;
@@ -154,7 +154,7 @@ img_port(const void *img)
 {
 	Dl_info di;
 	return dladdr(img, &di) && di.dli_fname ?
-	               mak4_control_name(di.dli_fname, (int)getpid()) :
+	               mkd_control_name(di.dli_fname, (int)getpid()) :
 	               NULL;
 }
 
@@ -230,10 +230,10 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 }
 
 int
-mak4_control_send_image(const char *p, int pid, const char *c, const char *a,
+mkd_control_send_image(const char *p, int pid, const char *c, const char *a,
                         CFDataRef *r)
 {
-	return scmd(mak4_control_name(p, pid), c, a, r, 1);
+	return scmd(mkd_control_name(p, pid), c, a, r, 1);
 }
 
 static CFDataRef
@@ -261,7 +261,7 @@ recv_cb(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 }
 
 CFMessagePortRef
-mak4_menu_control_listen(const void *img,
+mkd_menu_control_listen(const void *img,
                          const char *(*fn)(const char *, const char *))
 {
 	static const char *const extra[2] = { "NSEventTrackingRunLoopMode",
@@ -292,11 +292,11 @@ mak4_menu_control_listen(const void *img,
 }
 
 const char *
-mak4_command_reply(const char *nm, const char *txt)
+mkd_command_reply(const char *nm, const char *txt)
 {
 	CFMutableDictionaryRef td;
 	CFStringRef k = CFStringCreateWithFormat(
-		NULL, NULL, CFSTR("org.mak4.reply.%s"), nm);
+		NULL, NULL, CFSTR("org.makde.reply.%s"), nm);
 	CFDataRef d = CFDataCreate(NULL, (const UInt8 *)txt,
 	                           (CFIndex)strlen(txt) + 1);
 	if (!k || !d)
@@ -310,31 +310,31 @@ mak4_command_reply(const char *nm, const char *txt)
 }
 
 id
-mak4_remote_channel(const char *nm)
+mkd_remote_channel(const char *nm)
 {
-	const char *sfx = getenv("MAK4_PANEL_CHANNEL");
+	const char *sfx = getenv("MKD_PANEL_CHANNEL");
 	CFStringRef ch;
 	if (!sfx || !*sfx)
 		return STR(nm);
 	ch = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s.%s"), nm, sfx);
-	return ch ? mak4_ar((id)ch) : STR(nm);
+	return ch ? mkd_ar((id)ch) : STR(nm);
 }
 
 id
-mak4_remote_encode(id v)
+mkd_remote_encode(id v)
 {
-	id d = mak4_json_encode(v, 0);
-	return d ? mak4_ar(MSG2(id, MC("NSString", "alloc"),
+	id d = mkd_json_encode(v, 0);
+	return d ? mkd_ar(MSG2(id, MC("NSString", "alloc"),
 	                        "initWithData:encoding:", id, d, unsigned long,
 	                        4)) :
 	           0;
 }
 
 id
-mak4_remote_decode(id t)
+mkd_remote_decode(id t)
 {
-	return mak4_kind(t, "NSString") ?
-	               mak4_json_decode(mak4_ns_utf8(t), 0) :
+	return mkd_kind(t, "NSString") ?
+	               mkd_json_decode(mkd_ns_utf8(t), 0) :
 	               0;
 }
 
@@ -343,58 +343,58 @@ shost_or_dnc(int kind, id d, const char *ch, id obj)
 {
 	int found;
 	if (!d ||
-	    port_send((CFStringRef)mak4_remote_channel("org.mak4.panel.host"),
+	    port_send((CFStringRef)mkd_remote_channel("org.makde.panel.host"),
 	              kind, (CFDataRef)d, .01, 0, NULL, NULL,
 	              &found) != kCFMessagePortSuccess ||
 	    !found)
-		mak4_dnc_post(mak4_remote_channel(ch), obj, 0);
+		mkd_dnc_post(mkd_remote_channel(ch), obj, 0);
 }
 
 void
-mak4_remote_publish(const char *k, id m)
+mkd_remote_publish(const char *k, id m)
 {
 	id ks[2] = { STR("kind"), STR("message") }, vs[2] = { STR(k), m };
 	id b = MSG3(id, CLS("NSDictionary"),
 	            "dictionaryWithObjects:forKeys:count:", id *, vs, id *, ks,
 	            unsigned long, 2);
-	shost_or_dnc(4, mak4_ns_utf8(mak4_remote_encode(b)),
-	             !strcmp(k, "tray") ? "org.mak4.panel.tray-surfaces" :
-	                                  "org.mak4.panel.menu-surfaces",
+	shost_or_dnc(4, mkd_ns_utf8(mkd_remote_encode(b)),
+	             !strcmp(k, "tray") ? "org.makde.panel.tray-surfaces" :
+	                                  "org.makde.panel.menu-surfaces",
 	             m);
 }
 
 void
-mak4_remote_announce(id o)
+mkd_remote_announce(id o)
 {
-	shost_or_dnc(6, mak4_ns_utf8(o), "org.mak4.panel.menu", o);
+	shost_or_dnc(6, mkd_ns_utf8(o), "org.makde.panel.menu", o);
 }
 
 void
-mak4_remote_popup(id message)
+mkd_remote_popup(id message)
 {
 	if (message)
-		shost_or_dnc(9, mak4_ns_utf8(message),
-		             "org.mak4.panel.popup-state", message);
+		shost_or_dnc(9, mkd_ns_utf8(message),
+		             "org.makde.panel.popup-state", message);
 }
 
 id
-mak4_remote_own_port(void)
+mkd_remote_own_port(void)
 {
 	pid_t pid = getpid();
 	if (!own_pt || own_pid != pid) {
 		if (own_pt)
 			CFRelease(own_pt);
-		own_pt = img_port((void *)&mak4_remote_own_port);
+		own_pt = img_port((void *)&mkd_remote_own_port);
 		own_pid = pid;
 	}
 	return own_pt ? (id)own_pt : STR("");
 }
 
 int
-mak4_remote_command(id nm, const char *v, id a)
+mkd_remote_command(id nm, const char *v, id a)
 {
-	const char *s = a ? mak4_cstr(a) : NULL;
-	return mak4_length(nm) ?
+	const char *s = a ? mkd_cstr(a) : NULL;
+	return mkd_length(nm) ?
 	               scmd((CFStringRef)nm, v, s ? s : "", NULL, 0) :
 	               0;
 }

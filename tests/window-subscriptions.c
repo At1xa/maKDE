@@ -50,7 +50,7 @@ new_events(void)
 	  deliveries++;
 	  last_window = window;
 	  if (type == WINDOW_REFRESH)
-		  mak4_window_events_stop(current_events);
+		  mkd_window_events_stop(current_events);
 	});
 	current_events = events;
 	return events;
@@ -64,16 +64,16 @@ test_windows(void)
 	void *token = (void *)events->token;
 
 	sky.req = subscribe;
-	CHECK(mak4_window_events_watch(events, NULL, 1) == -1);
-	CHECK(mak4_window_events_watch(events, ids, 4) == 1);
+	CHECK(mkd_window_events_watch(events, NULL, 1) == -1);
+	CHECK(mkd_window_events_watch(events, ids, 4) == 1);
 	CHECK(ids[0] == 9 && ids[1] == 0 && ids[2] == 2 && ids[3] == 9);
-	CHECK(mak4_window_events_watch(events, sorted, 2) == 0);
-	CHECK(mak4_window_events_watch(events, ids, 4) == 0 && requests == 1);
-	CHECK(mak4_window_events_watch(events, ids, 4) == 0 && requests == 1);
+	CHECK(mkd_window_events_watch(events, sorted, 2) == 0);
+	CHECK(mkd_window_events_watch(events, ids, 4) == 0 && requests == 1);
+	CHECK(mkd_window_events_watch(events, ids, 4) == 0 && requests == 1);
 	reject = 1;
-	CHECK(mak4_window_events_watch(events, &other, 1) == -1);
-	CHECK(mak4_window_events_watch(events, &other, 1) == -1);
-	CHECK(mak4_window_events_watch(events, sorted, 2) == 0 &&
+	CHECK(mkd_window_events_watch(events, &other, 1) == -1);
+	CHECK(mkd_window_events_watch(events, &other, 1) == -1);
+	CHECK(mkd_window_events_watch(events, sorted, 2) == 0 &&
 	      requests == 3);
 	receive_event(WINDOW_MOVED, &sorted[0], 4, token);
 	receive_event(WINDOW_MOVED, &sorted[1], 4, token);
@@ -82,15 +82,15 @@ test_windows(void)
 	CHECK(deliveries == 1 && last_window == 9);
 	reject = 0;
 	receive_event(WINDOW_MOVED, &sorted[0], 4, token);
-	CHECK(mak4_window_events_watch(events, &other, 1) == 1);
+	CHECK(mkd_window_events_watch(events, &other, 1) == 1);
 	drain();
 	CHECK(deliveries == 1);
-	CHECK(mak4_window_events_watch(events, sorted, 2) == 1);
-	CHECK(mak4_window_events_watch(events, NULL, 0) == 1);
-	CHECK(mak4_window_events_watch(events, NULL, 0) == 0);
-	CHECK(mak4_window_events_watch(events, &other, 1) == 1);
+	CHECK(mkd_window_events_watch(events, sorted, 2) == 1);
+	CHECK(mkd_window_events_watch(events, NULL, 0) == 1);
+	CHECK(mkd_window_events_watch(events, NULL, 0) == 0);
+	CHECK(mkd_window_events_watch(events, &other, 1) == 1);
 	receive_event(WINDOW_OFFSCREEN, &other, 4, token);
-	mak4_window_events_stop(events);
+	mkd_window_events_stop(events);
 	events = new_events();
 	receive_event(WINDOW_REFRESH, &other, 4, token);
 	drain();
@@ -111,7 +111,7 @@ new_notice(void)
 	notice->callback = Block_copy(^{
 	  changes++;
 	  if (changes == 2)
-		  mak4_status_notice_stop(notices);
+		  mkd_status_notice_stop(notices);
 	});
 	notices = notice;
 	return (void *)notice->token;
@@ -127,7 +127,7 @@ test_notices(void)
 	drain();
 	CHECK(changes == 1);
 	receive_notice(STATUS_CHANGED, NULL, 0, old);
-	mak4_status_notice_stop(notices);
+	mkd_status_notice_stop(notices);
 	current = new_notice();
 	receive_notice(STATUS_CHANGED, NULL, 0, old);
 	drain();

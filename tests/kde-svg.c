@@ -62,7 +62,7 @@ write_rel(const char *dir, const char *rel, const char *txt)
 		*sl = '\0';
 		mkdir_p(s);
 	}
-	mak4_write_text(p, txt);
+	mkd_write_text(p, txt);
 	free(s);
 	free(p);
 }
@@ -268,11 +268,11 @@ main(void)
 	char data_dir[PATH_MAX], plasma_c[PATH_MAX], scheme_c[PATH_MAX];
 	char light_c[PATH_MAX], env_c[PATH_MAX];
 
-	unsetenv("MAK4_COLOR_SCHEME");
-	unsetenv("MAK4_ACCENT_COLOR");
+	unsetenv("MKD_COLOR_SCHEME");
+	unsetenv("MKD_ACCENT_COLOR");
 	if (!base_tmp || !*base_tmp)
 		base_tmp = "/tmp";
-	snprintf(tmpl, sizeof(tmpl), "%s/mak4-kde-svg-XXXXXX", base_tmp);
+	snprintf(tmpl, sizeof(tmpl), "%s/mkd-kde-svg-XXXXXX", base_tmp);
 	if (!(root = mkdtemp(tmpl)))
 		die("mkdtemp:");
 	snprintf(data_dir, sizeof(data_dir), "%s/data", root);
@@ -281,9 +281,9 @@ main(void)
 	snprintf(light_c, sizeof(light_c), "%s/plasma-light.colors", root);
 	snprintf(env_c, sizeof(env_c), "%s/color-schemes/EnvScheme.colors",
 	         data_dir);
-	setenv("MAK4_DATA_DIR", data_dir, 1);
+	setenv("MKD_DATA_DIR", data_dir, 1);
 
-	mak4_write_text(plasma_c, "[Colors:Window]\n"
+	mkd_write_text(plasma_c, "[Colors:Window]\n"
 	                          "BackgroundNormal=32,35,38\n"
 	                          "ForegroundNormal=252,252,252\n"
 	                          "[Colors:Button]\n"
@@ -291,7 +291,7 @@ main(void)
 	                          "ForegroundNormal=252,252,252\n"
 	                          "[Colors:Selection]\n"
 	                          "ForegroundNormal=252,252,252\n");
-	mak4_write_text(scheme_c, "[Colors:Button]\n"
+	mkd_write_text(scheme_c, "[Colors:Button]\n"
 	                          "BackgroundNormal=41,44,48\n"
 	                          "DecorationFocus=61,174,233\n"
 	                          "DecorationHover=61,174,233\n"
@@ -311,7 +311,7 @@ main(void)
 	                          "DecorationHover=61,174,233\n"
 	                          "ForegroundActive=61,174,233\n"
 	                          "ForegroundNormal=252,252,252\n");
-	mak4_write_text(light_c, "[Colors:Window]\n"
+	mkd_write_text(light_c, "[Colors:Window]\n"
 	                         "BackgroundNormal=239,240,241\n"
 	                         "ForegroundNormal=35,38,41\n");
 	write_rel(data_dir, "color-schemes/EnvScheme.colors",
@@ -371,16 +371,16 @@ main(void)
 					NULL,
 			"NULL layers produce full KDE Breeze defaults");
 
-		setenv("MAK4_COLOR_SCHEME", "EnvScheme", 1);
+		setenv("MKD_COLOR_SCHEME", "EnvScheme", 1);
 		env_css = kde_stylesheet(plasma_c, NULL, NULL, NULL, NULL);
-		unsetenv("MAK4_COLOR_SCHEME");
+		unsetenv("MKD_COLOR_SCHEME");
 		check_that(strstr(env_css,
 		                  ".ColorScheme-Focus{color:#11bb66;}") !=
 		                           NULL &&
 		                   strstr(env_css,
 		                          ".ColorScheme-Background{color:"
 		                          "#202326;}") != NULL,
-		           "MAK4_COLOR_SCHEME supplies missing focus under "
+		           "MKD_COLOR_SCHEME supplies missing focus under "
 		           "plasma layer");
 		free(css);
 		free(def_css);
@@ -431,13 +431,13 @@ main(void)
 		c2 = kde_stylesheet(plasma_c, scheme_c, "e93d58", NULL, NULL);
 		c3 = kde_stylesheet(plasma_c, scheme_c, "233,61,88", NULL,
 		                    NULL);
-		setenv("MAK4_ACCENT_COLOR", "#e93d58", 1);
+		setenv("MKD_ACCENT_COLOR", "#e93d58", 1);
 		c4 = kde_stylesheet(plasma_c, scheme_c, NULL, NULL, NULL);
-		unsetenv("MAK4_ACCENT_COLOR");
+		unsetenv("MKD_ACCENT_COLOR");
 
 		check_that(strcmp(c1, c2) == 0 && strcmp(c1, c3) == 0 &&
 		                   strcmp(c1, c4) == 0,
-		           "#RRGGBB, RRGGBB, R,G,B, and MAK4_ACCENT_COLOR "
+		           "#RRGGBB, RRGGBB, R,G,B, and MKD_ACCENT_COLOR "
 		           "match");
 		for (k = 0; k < 9; k++)
 			check_that(strstr(c1, wants[k]) != NULL,
@@ -456,7 +456,7 @@ main(void)
 		struct kde_svg *svg;
 
 		snprintf(svg_path, sizeof(svg_path), "%s/seam.svg", root);
-		mak4_write_text(
+		mkd_write_text(
 			svg_path,
 			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
 			"viewBox=\"0 0 144 126\">\n"
@@ -513,7 +513,7 @@ main(void)
 		snprintf(cpng, sizeof(cpng), "%s/crop.png", root);
 		snprintf(mpng, sizeof(mpng), "%s/mirror.png", root);
 		snprintf(kpng, sizeof(kpng), "%s/mask.png", root);
-		mak4_write_text(
+		mkd_write_text(
 			cp,
 			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
 			"width=\"100\" height=\"40\" viewBox=\"0 0 100 40\">"
@@ -737,10 +737,10 @@ main(void)
 		snprintf(icon_svgz, sizeof(icon_svgz), "%s/icon.svgz", root);
 		snprintf(icon_nostyle, sizeof(icon_nostyle), "%s/nostyle.svg",
 		         root);
-		mak4_write_text(icon_svg, svg_body);
+		mkd_write_text(icon_svg, svg_body);
 		check_that(write_gz(icon_svgz, svg_body),
 		           "writes compressed .svgz fixture");
-		mak4_write_text(
+		mkd_write_text(
 			icon_nostyle,
 			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
 			"viewBox=\"0 0 64 64\">\n"
@@ -793,22 +793,22 @@ main(void)
 		static const char *const tasks_cands[2] = {
 			"vendor/libplasma/src/desktoptheme/breeze/widgets/"
 			"tasks.svg",
-			"/Users/a1/Documents/Source/mak4/vendor/libplasma/src/"
+			"/Users/a1/Documents/Source/makde/vendor/libplasma/src/"
 			"desktoptheme/breeze/widgets/tasks.svg"
 		};
 		static const char *const dark_cands[2] = {
 			"vendor/libplasma/src/desktoptheme/breeze-dark/colors",
-			"/Users/a1/Documents/Source/mak4/vendor/libplasma/src/"
+			"/Users/a1/Documents/Source/makde/vendor/libplasma/src/"
 			"desktoptheme/breeze-dark/colors"
 		};
 		static const char *const scheme_cands[1] = {
-			"/Users/a1/.local/share/mak4/kde/color-schemes/"
+			"/Users/a1/.local/share/makde/kde/color-schemes/"
 			"BreezeDark.colors"
 		};
 		static const char *const start_cands[2] = {
 			"vendor/breeze-icons-src/icons/places/64/"
 			"start-here-kde.svg",
-			"/Users/a1/Documents/Source/mak4/vendor/"
+			"/Users/a1/Documents/Source/makde/vendor/"
 			"breeze-icons-src/icons/places/64/start-here-kde.svg"
 		};
 		const char *real_tasks = first_readable(tasks_cands, 2);
@@ -891,6 +891,6 @@ main(void)
 		}
 	}
 
-	mak4_remove_tree(root, 0);
+	mkd_remove_tree(root, 0);
 	return check_finish("KDE SVG");
 }

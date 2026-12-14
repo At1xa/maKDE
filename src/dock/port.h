@@ -1,23 +1,23 @@
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
-struct mak4_port_buf {
+struct mkd_port_buf {
 	char *data;
 	size_t len, cap;
 };
-static int runtime_handle(int, const char *const *, struct mak4_port_buf *);
+static int runtime_handle(int, const char *const *, struct mkd_port_buf *);
 static void runtime_release(void);
-static CFMessagePortRef mak4_control_port;
-static int mak4_port_unloading;
-static void mak4_port_listen(void);
-#define mak4_port_rearm()                                                \
-        mak4_unload_rearm_port(&mak4_port_unloading, &mak4_control_port, \
-                               mak4_port_listen)
-#define mak4_port_unload(g, r)                              \
-        mak4_unload_later((const void *)&mak4_control_port, \
-                          mak4_control_port, g, r, &mak4_port_unloading)
-#define mak4_port_buf_printf(b, ...) (void)mak4_port_reply((b), 0, __VA_ARGS__)
+static CFMessagePortRef mkd_control_port;
+static int mkd_port_unloading;
+static void mkd_port_listen(void);
+#define mkd_port_rearm()                                                \
+        mkd_unload_rearm_port(&mkd_port_unloading, &mkd_control_port, \
+                               mkd_port_listen)
+#define mkd_port_unload(g, r)                              \
+        mkd_unload_later((const void *)&mkd_control_port, \
+                          mkd_control_port, g, r, &mkd_port_unloading)
+#define mkd_port_buf_printf(b, ...) (void)mkd_port_reply((b), 0, __VA_ARGS__)
 static inline int
-mak4_port_reply(struct mak4_port_buf *b, int rc, const char *fmt, ...)
+mkd_port_reply(struct mkd_port_buf *b, int rc, const char *fmt, ...)
 {
 	char *s = 0, *g;
 	va_list ap;
@@ -42,16 +42,16 @@ mak4_port_reply(struct mak4_port_buf *b, int rc, const char *fmt, ...)
 	return free(s), rc;
 }
 static CFDataRef
-mak4_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
+mkd_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 {
 	const char *p = (const char *)CFDataGetBytePtr(data);
 	const char *end = p + CFDataGetLength(data), *av[32];
-	struct mak4_port_buf out = { 0, 0, 0 };
+	struct mkd_port_buf out = { 0, 0, 0 };
 	int ac = 0;
 	char st = 1;
 	void *pl;
 	CFDataRef rep;
-	(void)pt, (void)id, (void)info, mak4_port_reply(&out, 0, "\1");
+	(void)pt, (void)id, (void)info, mkd_port_reply(&out, 0, "\1");
 	while (p < end && ac < 32) {
 		size_t l = strnlen(p, (size_t)(end - p));
 		if (p + l >= end)
@@ -59,14 +59,14 @@ mak4_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 		av[ac++] = p, p += l + 1;
 	}
 	pl = objc_autoreleasePoolPush();
-	if (!mak4_port_rearm()) {
+	if (!mkd_port_rearm()) {
 		if (ac == 1 &&
 		    (!strcmp(av[0], "restore") || !strcmp(av[0], "release")))
-			mak4_port_buf_printf(&out,
+			mkd_port_buf_printf(&out,
 			                     "PASS: runtime unloading\n"),
 				st = 0;
 		else
-			mak4_port_buf_printf(&out,
+			mkd_port_buf_printf(&out,
 			                     "ERROR: runtime unloading\n");
 	} else if (ac == 1 && !strcmp(av[0], "ping"))
 		st = 0;
@@ -81,7 +81,7 @@ mak4_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 	return free(out.data), rep;
 }
 __attribute__((constructor)) static void
-mak4_port_listen(void)
+mkd_port_listen(void)
 {
 	Dl_info di;
 	const char *b, *dot;
@@ -90,33 +90,33 @@ mak4_port_listen(void)
 	CFStringRef nm;
 	CFMessagePortRef pt;
 	CFRunLoopSourceRef src;
-	if (!dladdr((void *)&mak4_port_listen, &di) || !di.dli_fname)
+	if (!dladdr((void *)&mkd_port_listen, &di) || !di.dli_fname)
 		return;
 	b = (b = strrchr(di.dli_fname, '/')) ? b + 1 : di.dli_fname;
 	dot = strrchr(b, '.'), sl = dot ? (size_t)(dot - b) : strlen(b);
 	sl = sl >= 255 ? 255 : sl, memcpy(stm, b, sl), stm[sl] = 0;
 	snprintf(nb, 300,
 	         !strncmp(stm, "window-buttons-global-", 22) ?
-	                 "org.mak4.%s.%d" :
-	                 "org.mak4.%s",
+	                 "org.makde.%s.%d" :
+	                 "org.makde.%s",
 	         stm, (int)getpid());
 	if (!(nm = CFStringCreateWithCString(0, nb, kCFStringEncodingUTF8)))
 		return;
-	pt = CFMessagePortCreateLocal(0, nm, mak4_port_receive, 0, 0);
+	pt = CFMessagePortCreateLocal(0, nm, mkd_port_receive, 0, 0);
 	if (CFRelease(nm), !pt)
 		return;
 	src = CFMessagePortCreateRunLoopSource(0, pt, 0);
 	CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
-	CFRelease(src), mak4_control_port = pt;
+	CFRelease(src), mkd_control_port = pt;
 }
-#define MAK4_PORT_EXPORT_CALL(fn, rmsg)                                      \
+#define MKD_PORT_EXPORT_CALL(fn, rmsg)                                      \
         static void fn##_m_(void *ctx)                                       \
         {                                                                    \
                 const char **c = (const char **)ctx;                         \
-                struct mak4_port_buf out = { 0, 0, 0 };                      \
+                struct mkd_port_buf out = { 0, 0, 0 };                      \
                 void *pl = objc_autoreleasePoolPush();                       \
-                if (!mak4_port_rearm())                                      \
-                        mak4_port_buf_printf(                                \
+                if (!mkd_port_rearm())                                      \
+                        mkd_port_buf_printf(                                \
                                 &out,                                        \
                                 !strcmp(c[0], "restore") ||                  \
                                                 !strcmp(c[0], "release") ?   \
@@ -124,7 +124,7 @@ mak4_port_listen(void)
                                         "ERROR: runtime unloading\n");       \
                 else if (!strcmp(c[0], "release"))                           \
                         runtime_release(),                                   \
-                                mak4_port_buf_printf(&out, "%s", (rmsg));    \
+                                mkd_port_buf_printf(&out, "%s", (rmsg));    \
                 else                                                         \
                         runtime_handle(c[1] && *c[1] ? 2 : 1, c, &out);      \
                 objc_autoreleasePoolPop(pl);                                 \

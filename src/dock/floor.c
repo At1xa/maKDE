@@ -12,12 +12,12 @@
 #include "floor.h"
 #define NOP 0xd503201fu
 #define F(...) (e && z ? (snprintf(e, z, __VA_ARGS__), -1) : -1)
-#define SV_REL(s) (mak4_rel((s)->l), mak4_rel((s)->p), *(s) = (struct sv){ 0 })
+#define SV_REL(s) (mkd_rel((s)->l), mkd_rel((s)->p), *(s) = (struct sv){ 0 })
 #define RO(r, p)                                                 \
         ((p) ? ((r)->objc_release_fn ? (r)->objc_release_fn(p) : \
                                        MV((id)(p), "release")) : \
                (void)0)
-#define OPS struct mak4_floor_swift_ops
+#define OPS struct mkd_floor_swift_ops
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
 static const uint8_t uuid[16] = { 0xc5, 0x39, 0x75, 0xb1, 0x29, 0x56,
                                   0x3e, 0xd4, 0xb6, 0x99, 0xd4, 0xce,
@@ -50,7 +50,7 @@ inb(Class c, const char *n, size_t sz, size_t isz, size_t *out)
 	               0;
 }
 int
-mak4_background_detached(void)
+mkd_background_detached(void)
 {
 	int i;
 	for (i = 0; i < 5; i++)
@@ -59,7 +59,7 @@ mak4_background_detached(void)
 	return 1;
 }
 void
-mak4_background_detach(unsigned slot, void *obj)
+mkd_background_detach(unsigned slot, void *obj)
 {
 	struct sv *s;
 	id l = obj, p;
@@ -76,7 +76,7 @@ mak4_background_detach(unsigned slot, void *obj)
 	MV(l, "removeFromSuperlayer");
 }
 void
-mak4_background_restore(void)
+mkd_background_restore(void)
 {
 	unsigned i, n;
 	struct sv *last;
@@ -87,7 +87,7 @@ mak4_background_restore(void)
 		if (!last)
 			break;
 		if (!MID(last->l, "superlayer")) {
-			n = (unsigned)mak4_count(MID(last->p, "sublayers"));
+			n = (unsigned)mkd_count(MID(last->p, "sublayers"));
 			MV2(last->p, "insertSublayer:atIndex:", id, last->l,
 			    unsigned, last->idx < n ? last->idx : n);
 		}
@@ -104,8 +104,8 @@ strip_layer(id l, int del)
 		return;
 	s = MID(l, "sublayers"), cp = s ? MID(s, "copy") : nil;
 	MV1(l, "setSublayers:", id, nil);
-	for (i = 0, n = mak4_count(cp); i < n; i++)
-		strip_layer(mak4_at(cp, i), 1);
+	for (i = 0, n = mkd_count(cp); i < n; i++)
+		strip_layer(mkd_at(cp, i), 1);
 	MV(cp, "release");
 	if ((m = MID(l, "mask"))) {
 		strip_layer(m, 1);
@@ -116,14 +116,14 @@ strip_layer(id l, int del)
 	Z(del, MV1(l, "setDelegate:", id, nil));
 }
 void
-mak4_background_dispose_sublayers(void *o)
+mkd_background_dispose_sublayers(void *o)
 {
 	Z(o, (strip_layer(o, 0), MV1((id)o, "setFrame:", CGRect, CGRectZero)));
 }
 int
-mak4_background_sublayers_empty(void *o)
+mkd_background_sublayers_empty(void *o)
 {
-	return o && !mak4_count(MID((id)o, "sublayers")) &&
+	return o && !mkd_count(MID((id)o, "sublayers")) &&
 	       !MID((id)o, "mask") &&
 	       CGRectEqualToRect(MSG(CGRect, (id)o, "frame"), CGRectZero);
 }
@@ -166,7 +166,7 @@ prep(id gc, const OPS *in, OPS *op, struct cf *f, char *e, size_t z)
 	               0;
 }
 int
-mak4_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)
+mkd_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)
 {
 	uint32_t nop = NOP;
 	const char *pe;
@@ -178,7 +178,7 @@ mak4_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)
 		                                 F("Gate active elsewhere");
 	if (*s != exp)
 		return F("Unexpected insn 0x%08x != 0x%08x", *s, exp);
-	if ((pe = mak4_code_page_patch(s, &nop, 1, &ke)))
+	if ((pe = mkd_code_page_patch(s, &nop, 1, &ke)))
 		return F("Cannot gate: %s (%d)", pe, ke);
 	gsite = s;
 	gorig = exp;
@@ -186,7 +186,7 @@ mak4_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)
 	return 0;
 }
 int
-mak4_floor_producer_gate_dock(char *e, size_t z)
+mkd_floor_producer_gate_dock(char *e, size_t z)
 {
 	Class fc = objc_getClass("_TtC8DockCore16ModernFloorLayer");
 	Method ic = fc ? class_getInstanceMethod(
@@ -200,17 +200,17 @@ mak4_floor_producer_gate_dock(char *e, size_t z)
 	raw = ptrauth_strip((void *)method_getImplementation(ic),
 	                    ptrauth_key_function_pointer);
 	if (!raw || !dladdr(raw, &di) || !di.dli_fbase ||
-	    !mak4_symbol_uuid(raw, uuid) ||
+	    !mkd_symbol_uuid(raw, uuid) ||
 	    (uintptr_t)raw - (uintptr_t)di.dli_fbase != 0x000ea1b4u)
 		return F("Unsupported Dock build");
 	s = (uint32_t *)((uintptr_t)di.dli_fbase + 0x000ea4a4u);
 	if (s[-3] != 0x910183e0u || s[-2] != 0x910283e1u ||
 	    s[-1] != 0xd2800002u || s[1] != 0xaa1603e0u || s[2] != 0x94053b5cu)
 		return F("Prologue signature mismatch");
-	return mak4_floor_producer_gate_site(s, 0x97ff42a3u, e, z);
+	return mkd_floor_producer_gate_site(s, 0x97ff42a3u, e, z);
 }
 int
-mak4_floor_producer_restore_gate(char *e, size_t z)
+mkd_floor_producer_restore_gate(char *e, size_t z)
 {
 	const char *pe;
 	int ke = 0;
@@ -218,7 +218,7 @@ mak4_floor_producer_restore_gate(char *e, size_t z)
 		return 0;
 	if (!gsite || *gsite != NOP)
 		return F("Floor gate modified externally");
-	if ((pe = mak4_code_page_patch(gsite, &gorig, 1, &ke)))
+	if ((pe = mkd_code_page_patch(gsite, &gorig, 1, &ke)))
 		return F("Cannot restore gate: %s (%d)", pe, ke);
 	gsite = 0;
 	gorig = 0;
@@ -226,12 +226,12 @@ mak4_floor_producer_restore_gate(char *e, size_t z)
 	return 0;
 }
 int
-mak4_floor_producer_gated(void)
+mkd_floor_producer_gated(void)
 {
 	return gact && gsite && *gsite == NOP;
 }
 int
-mak4_floor_controller_dispose(void *ctrl, void *rl, const OPS *op, char *e,
+mkd_floor_controller_dispose(void *ctrl, void *rl, const OPS *op, char *e,
                               size_t z)
 {
 	OPS r;
@@ -240,7 +240,7 @@ mak4_floor_controller_dispose(void *ctrl, void *rl, const OPS *op, char *e,
 	void *os, *om, *oe, *og, *oo, *one = (void *)(uintptr_t)1, *np = 0;
 	if (!rl || prep((id)ctrl, op, &r, &f, e, z))
 		return rl ? -1 : F("Missing rootLayer");
-	if (mak4_background_dispose_sublayers(rl), (vb = (char *)f.view)) {
+	if (mkd_background_dispose_sublayers(rl), (vb = (char *)f.view)) {
 		os = ldp(vb + f.sub);
 		memcpy(vb + f.sub, &r.empty_array, 8);
 		Z(os && os != r.empty_array, r.bridge_release(os));
@@ -263,13 +263,13 @@ mak4_floor_controller_dispose(void *ctrl, void *rl, const OPS *op, char *e,
 	return 0;
 }
 int
-mak4_floor_controller_disposed(void *ctrl, void *rl, const OPS *op, char *e,
+mkd_floor_controller_disposed(void *ctrl, void *rl, const OPS *op, char *e,
                                size_t z)
 {
 	OPS r;
 	struct cf f;
 	char *b = ctrl, *vb;
-	if (!mak4_background_sublayers_empty(rl))
+	if (!mkd_background_sublayers_empty(rl))
 		return F("Native sublayers still present");
 	if (prep((id)ctrl, op, &r, &f, e, z))
 		return -1;

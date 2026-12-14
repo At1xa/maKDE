@@ -1,10 +1,10 @@
 /* Requires stdint.h and sys/types.h. */
-#define MAK4_REP_MAXPROCS 256
-struct mak4_report {
+#define MKD_REP_MAXPROCS 256
+struct mkd_report {
 	unsigned long long peak;
-	pid_t seen[MAK4_REP_MAXPROCS];
+	pid_t seen[MKD_REP_MAXPROCS];
 	int nseen, header_printed, colour;
 };
-void mak4_report_init(struct mak4_report *);
-int mak4_report_row(struct mak4_report *, const char *, int, char *const[]);
-int mak4_report_realtime(struct mak4_report *, uint64_t);
+void mkd_report_init(struct mkd_report *);
+int mkd_report_row(struct mkd_report *, const char *, int, char *const[]);
+int mkd_report_realtime(struct mkd_report *, uint64_t);

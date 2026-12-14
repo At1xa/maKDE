@@ -77,31 +77,31 @@ dm_state(id self)
 static void
 dm_dealloc(id self, SEL cmd)
 {
-	struct objc_super super = { self, mak4_dock_items_class() };
+	struct objc_super super = { self, mkd_dock_items_class() };
 	struct dm_data *d = dm_state(self);
 
-	mak4_assign(&d->prefs, nil);
-	mak4_assign(&d->app_menus, nil);
-	mak4_assign(&d->windows, nil);
-	mak4_assign(&d->recents, nil);
-	mak4_assign(&d->plugins, nil);
-	mak4_assign(&d->space_bindings, nil);
-	mak4_assign(&d->apps, nil);
-	mak4_assign(&d->last_space_pids, nil);
-	mak4_assign(&d->last_hide_keep, nil);
-	mak4_assign(&d->unresp_pids, nil);
-	mak4_assign(&d->login_paths, nil);
-	mak4_assign(&d->managed_spaces, nil);
-	mak4_assign(&d->last_app_menu_title, nil);
-	mak4_assign(&d->last_other_key, nil);
-	mak4_assign(&d->last_space_uuid, nil);
-	mak4_assign(&d->last_space_bundle, nil);
-	mak4_assign(&d->last_other_val, nil);
-	mak4_assign(&d->last_other_url, nil);
-	mak4_assign(&d->last_removed_other_url, nil);
-	mak4_assign(&d->last_kept_url, nil);
-	mak4_assign(&d->last_login_url, nil);
-	mak4_assign(&d->last_revealed_url, nil);
+	mkd_assign(&d->prefs, nil);
+	mkd_assign(&d->app_menus, nil);
+	mkd_assign(&d->windows, nil);
+	mkd_assign(&d->recents, nil);
+	mkd_assign(&d->plugins, nil);
+	mkd_assign(&d->space_bindings, nil);
+	mkd_assign(&d->apps, nil);
+	mkd_assign(&d->last_space_pids, nil);
+	mkd_assign(&d->last_hide_keep, nil);
+	mkd_assign(&d->unresp_pids, nil);
+	mkd_assign(&d->login_paths, nil);
+	mkd_assign(&d->managed_spaces, nil);
+	mkd_assign(&d->last_app_menu_title, nil);
+	mkd_assign(&d->last_other_key, nil);
+	mkd_assign(&d->last_space_uuid, nil);
+	mkd_assign(&d->last_space_bundle, nil);
+	mkd_assign(&d->last_other_val, nil);
+	mkd_assign(&d->last_other_url, nil);
+	mkd_assign(&d->last_removed_other_url, nil);
+	mkd_assign(&d->last_kept_url, nil);
+	mkd_assign(&d->last_login_url, nil);
+	mkd_assign(&d->last_revealed_url, nil);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
 }
 
@@ -233,7 +233,7 @@ dm_perform_app_menu(id self, SEL cmd, pid_t p, uint32_t c, uint64_t t,
 	d->last_app_menu_tag = t;
 	d->last_app_menu_mods = m;
 	d->last_app_menu_display = disp;
-	mak4_assign(&d->last_app_menu_title, ti);
+	mkd_assign(&d->last_app_menu_title, ti);
 }
 
 static void
@@ -252,16 +252,16 @@ dm_set_other_opt(id self, SEL cmd, id k, id v, id u)
 	struct dm_data *d = dm_state(self);
 
 	(void)cmd;
-	mak4_assign(&d->last_other_key, k);
-	mak4_assign(&d->last_other_val, v);
-	mak4_assign(&d->last_other_url, u);
+	mkd_assign(&d->last_other_key, k);
+	mkd_assign(&d->last_other_val, v);
+	mkd_assign(&d->last_other_url, u);
 }
 
 static void
 dm_remove_other(id self, SEL cmd, id u)
 {
 	(void)cmd;
-	mak4_assign(&dm_state(self)->last_removed_other_url, u);
+	mkd_assign(&dm_state(self)->last_removed_other_url, u);
 }
 
 static void
@@ -270,9 +270,9 @@ dm_set_space_bind(id self, SEL cmd, id u, id b, id p)
 	struct dm_data *d = dm_state(self);
 
 	(void)cmd;
-	mak4_assign(&d->last_space_uuid, u);
-	mak4_assign(&d->last_space_bundle, b);
-	mak4_assign(&d->last_space_pids, p);
+	mkd_assign(&d->last_space_uuid, u);
+	mkd_assign(&d->last_space_bundle, b);
+	mkd_assign(&d->last_space_pids, p);
 }
 
 static void
@@ -284,7 +284,7 @@ dm_set_kept(id self, SEL cmd, BOOL k, id a, id b, id l)
 	(void)b;
 	(void)l;
 	d->last_kept_flag = k != 0;
-	mak4_assign(&d->last_kept_url, a);
+	mkd_assign(&d->last_kept_url, a);
 }
 
 static void
@@ -294,14 +294,14 @@ dm_set_login(id self, SEL cmd, BOOL on, id a)
 
 	(void)cmd;
 	d->last_login_flag = on != 0;
-	mak4_assign(&d->last_login_url, a);
+	mkd_assign(&d->last_login_url, a);
 }
 
 static void
 dm_hide_others(id self, SEL cmd, id p)
 {
 	(void)cmd;
-	mak4_assign(&dm_state(self)->last_hide_keep, p);
+	mkd_assign(&dm_state(self)->last_hide_keep, p);
 }
 
 static void
@@ -330,7 +330,7 @@ static void
 dm_reveal(id self, SEL cmd, id u)
 {
 	(void)cmd;
-	mak4_assign(&dm_state(self)->last_revealed_url, u);
+	mkd_assign(&dm_state(self)->last_revealed_url, u);
 }
 
 static id
@@ -340,91 +340,91 @@ dm_create(void)
 	id obj;
 
 	if (!dm_class) {
-		type = mak4_class_allocate(mak4_dock_items_class(),
+		type = mkd_class_allocate(mkd_dock_items_class(),
 		                           "DockMenuTestModel_", &dm_class);
 		REQUIRE(type != Nil, "allocate DockMenuTestModel");
-		REQUIRE(mak4_class_ivar(type, "dmdata", sizeof(struct dm_data),
+		REQUIRE(mkd_class_ivar(type, "dmdata", sizeof(struct dm_data),
 		                        "{DockMenuTestData=}"),
 		        "add dmdata ivar");
-		REQUIRE(mak4_class_method(type, "dealloc", (IMP)dm_dealloc,
+		REQUIRE(mkd_class_method(type, "dealloc", (IMP)dm_dealloc,
 		                          NULL),
 		        "add dealloc");
-		REQUIRE(mak4_class_method(type, "readPreferences",
+		REQUIRE(mkd_class_method(type, "readPreferences",
 		                          (IMP)dm_read_prefs, NULL),
 		        "add readPreferences");
-		REQUIRE(mak4_class_method(type, "runningApplications",
+		REQUIRE(mkd_class_method(type, "runningApplications",
 		                          (IMP)dm_running_apps, NULL),
 		        "add runningApplications");
-		REQUIRE(mak4_class_method(type, "appMenuEntriesForPID:",
+		REQUIRE(mkd_class_method(type, "appMenuEntriesForPID:",
 		                          (IMP)dm_app_menu_entries, NULL),
 		        "add appMenuEntriesForPID");
-		REQUIRE(mak4_class_method(type,
+		REQUIRE(mkd_class_method(type,
 		                          "fallbackWindowsForPID:active:",
 		                          (IMP)dm_fallback_windows, NULL),
 		        "add fallbackWindowsForPID");
-		REQUIRE(mak4_class_method(type, "isPIDUnresponsive:",
+		REQUIRE(mkd_class_method(type, "isPIDUnresponsive:",
 		                          (IMP)dm_is_unresp, NULL),
 		        "add isPIDUnresponsive");
-		REQUIRE(mak4_class_method(type, "recentDocumentsForBundle:",
+		REQUIRE(mkd_class_method(type, "recentDocumentsForBundle:",
 		                          (IMP)dm_recents, NULL),
 		        "add recentDocumentsForBundle");
-		REQUIRE(mak4_class_method(type, "pluginItemsForURL:",
+		REQUIRE(mkd_class_method(type, "pluginItemsForURL:",
 		                          (IMP)dm_plugins, NULL),
 		        "add pluginItemsForURL");
-		REQUIRE(mak4_class_method(type, "opensAtLoginForURL:",
+		REQUIRE(mkd_class_method(type, "opensAtLoginForURL:",
 		                          (IMP)dm_opens_login, NULL),
 		        "add opensAtLoginForURL");
-		REQUIRE(mak4_class_method(type, "copyManagedDisplaySpaces",
+		REQUIRE(mkd_class_method(type, "copyManagedDisplaySpaces",
 		                          (IMP)dm_copy_spaces, NULL),
 		        "add copyManagedDisplaySpaces");
-		REQUIRE(mak4_class_method(type, "spaceBindingForBundle:",
+		REQUIRE(mkd_class_method(type, "spaceBindingForBundle:",
 		                          (IMP)dm_space_binding, NULL),
 		        "add spaceBindingForBundle");
-		REQUIRE(mak4_class_method(type, "currentModifierFlags",
+		REQUIRE(mkd_class_method(type, "currentModifierFlags",
 		                          (IMP)dm_mod_flags, NULL),
 		        "add currentModifierFlags");
-		REQUIRE(mak4_class_method(
+		REQUIRE(mkd_class_method(
 				type, "visibleOtherApplicationCountForItem:",
 				(IMP)dm_vis_others, NULL),
 		        "add visibleOtherApplicationCountForItem");
-		REQUIRE(mak4_class_method(
+		REQUIRE(mkd_class_method(
 				type,
 				"performAppMenuPID:command:tag:modifiers:"
 				"display:title:",
 				(IMP)dm_perform_app_menu, NULL),
 		        "add performAppMenuPID");
-		REQUIRE(mak4_class_method(type, "focusWindowPID:wid:",
+		REQUIRE(mkd_class_method(type, "focusWindowPID:wid:",
 		                          (IMP)dm_focus_window, NULL),
 		        "add focusWindowPID");
-		REQUIRE(mak4_class_method(type, "setOtherOption:value:forURL:",
+		REQUIRE(mkd_class_method(type, "setOtherOption:value:forURL:",
 		                          (IMP)dm_set_other_opt, NULL),
 		        "add setOtherOption");
-		REQUIRE(mak4_class_method(type, "removeOtherURL:",
+		REQUIRE(mkd_class_method(type, "removeOtherURL:",
 		                          (IMP)dm_remove_other, NULL),
 		        "add removeOtherURL");
-		REQUIRE(mak4_class_method(type,
+		REQUIRE(mkd_class_method(type,
 		                          "setSpaceBinding:forBundle:pids:",
 		                          (IMP)dm_set_space_bind, NULL),
 		        "add setSpaceBinding");
-		REQUIRE(mak4_class_method(type, "setKept:forURL:bundle:label:",
+		REQUIRE(mkd_class_method(type, "setKept:forURL:bundle:label:",
 		                          (IMP)dm_set_kept, NULL),
 		        "add setKept");
-		REQUIRE(mak4_class_method(type, "setOpensAtLogin:forURL:",
+		REQUIRE(mkd_class_method(type, "setOpensAtLogin:forURL:",
 		                          (IMP)dm_set_login, NULL),
 		        "add setOpensAtLogin");
-		REQUIRE(mak4_class_method(type, "hideOthersKeepingPIDs:",
+		REQUIRE(mkd_class_method(type, "hideOthersKeepingPIDs:",
 		                          (IMP)dm_hide_others, NULL),
 		        "add hideOthersKeepingPIDs");
-		REQUIRE(mak4_class_method(type, "relaunchFinderPID:",
+		REQUIRE(mkd_class_method(type, "relaunchFinderPID:",
 		                          (IMP)dm_relaunch, NULL),
 		        "add relaunchFinderPID");
-		REQUIRE(mak4_class_method(type, "forceQuitPID:",
+		REQUIRE(mkd_class_method(type, "forceQuitPID:",
 		                          (IMP)dm_force_quit, NULL),
 		        "add forceQuitPID");
-		REQUIRE(mak4_class_method(type, "showAllWindowsForApp:",
+		REQUIRE(mkd_class_method(type, "showAllWindowsForApp:",
 		                          (IMP)dm_show_all, NULL),
 		        "add showAllWindowsForApp");
-		REQUIRE(mak4_class_method(type, "revealURL:", (IMP)dm_reveal,
+		REQUIRE(mkd_class_method(type, "revealURL:", (IMP)dm_reveal,
 		                          NULL),
 		        "add revealURL");
 		objc_registerClassPair(type);
@@ -549,13 +549,13 @@ mk_app(pid_t pid, const char *lbl, const char *bid, id url, int act, int hid)
 {
 	id d = MSG(id, CLS("NSMutableDictionary"), "new");
 
-	mak4_put(d, "pid", num_i((int)pid));
-	mak4_put(d, "label", STR(lbl));
-	mak4_put(d, "bundleIdentifier", STR(bid));
-	mak4_put(d, "active", mak4_boolean(act));
-	mak4_put(d, "hidden", mak4_boolean(hid));
+	mkd_put(d, "pid", num_i((int)pid));
+	mkd_put(d, "label", STR(lbl));
+	mkd_put(d, "bundleIdentifier", STR(bid));
+	mkd_put(d, "active", mkd_boolean(act));
+	mkd_put(d, "hidden", mkd_boolean(hid));
 	if (url)
-		mak4_put(d, "url", url);
+		mkd_put(d, "url", url);
 	return MSG(id, d, "autorelease");
 }
 
@@ -632,10 +632,10 @@ is_exact_menu_icon(id img)
 	if (sz.width != 16.0 || sz.height != 16.0)
 		return 0;
 	reps = MSG(id, img, "representations");
-	if (mak4_count(reps) != 2)
+	if (mkd_count(reps) != 2)
 		return 0;
 	for (i = 0; i < 2; i++) {
-		rep = mak4_at(reps, i);
+		rep = mkd_at(reps, i);
 		sz = MSG(CGSize, rep, "size");
 		pw[i] = MSG(long, rep, "pixelsWide");
 		ph[i] = MSG(long, rep, "pixelsHigh");
@@ -649,7 +649,7 @@ is_exact_menu_icon(id img)
 static int
 menu_icon_alpha(id img, long x, long y)
 {
-	id rep = mak4_at(MSG(id, img, "representations"), 1);
+	id rep = mkd_at(MSG(id, img, "representations"), 1);
 	CGImageRef cg = MSG(CGImageRef, rep, "CGImage");
 	unsigned char px[4] = { 0 };
 	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -674,7 +674,7 @@ menu_icon_is_dock_render(id img, const char *path)
 	id icon = MSG1(id, MSG(id, CLS("ISIcon"), "alloc"), "initWithURL:", id,
 	               u);
 	id desc = MSG(id, MSG(id, CLS("ISImageDescriptor"), "alloc"), "init");
-	id is, rep = mak4_at(MSG(id, img, "representations"), 1);
+	id is, rep = mkd_at(MSG(id, img, "representations"), 1);
 	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	unsigned char a[32 * 32 * 4] = { 0 }, b[32 * 32 * 4] = { 0 };
 	CGContextRef ca = CGBitmapContextCreate(
@@ -732,7 +732,7 @@ cg_w(pid_t pid, int lyr, int wid, const char *name, int on, int w, int h)
 	     (id)kCGWindowLayer);
 	MSG2(void, d, "setObject:forKey:", id, num_i(wid), id,
 	     (id)kCGWindowNumber);
-	MSG2(void, d, "setObject:forKey:", id, mak4_boolean(on), id,
+	MSG2(void, d, "setObject:forKey:", id, mkd_boolean(on), id,
 	     (id)kCGWindowIsOnscreen);
 	MSG2(void, d, "setObject:forKey:", id, bounds, id,
 	     (id)kCGWindowBounds);
@@ -773,11 +773,11 @@ test_app_menu_c_helpers(void)
 	check_section("app-menu C99 helpers");
 	for (i = 0; i < 4; i++)
 		check_equal_ull(
-			mak4_app_menu_adjust_slot(sl[i].s, sl[i].a, sl[i].b),
+			mkd_app_menu_adjust_slot(sl[i].s, sl[i].a, sl[i].b),
 			sl[i].exp, sl[i].m);
 	for (i = 0; i < 7; i++)
 		check_equal_ull(
-			mak4_app_menu_decode_dynamic_modifiers(md[i].d),
+			mkd_app_menu_decode_dynamic_modifiers(md[i].d),
 			md[i].f, md[i].m);
 }
 
@@ -786,8 +786,8 @@ test_window_and_space_c_helpers(void)
 {
 	id cg, spaces, ws, one_sp, two_sp, two_d, dir_a, dir_b, rows, upd, rem;
 	id titles, binds;
-	struct mak4_app_window out[8];
-	struct mak4_space_choice ch[16];
+	struct mkd_app_window out[8];
+	struct mkd_space_choice ch[16];
 	int vis = 1;
 	size_t n, m;
 	CFDictionaryRef ws_ref;
@@ -830,11 +830,11 @@ test_window_and_space_c_helpers(void)
 		                STR("displayas"), num_i(0))));
 
 	check_section("app-windows & dock-spaces C99 helpers");
-	n = mak4_app_windows_from_cg(100, (CFArrayRef)cg, test_title, NULL,
+	n = mkd_app_windows_from_cg(100, (CFArrayRef)cg, test_title, NULL,
 	                             (void *)titles, out, 8);
 	check_equal_ull(n, 3,
 	                "only PID 100, layer 0, sized, titled windows kept");
-	n = mak4_app_windows_from_cg(
+	n = mkd_app_windows_from_cg(
 		100,
 		(CFArrayRef)arr_of(
 			3, cg_w(100, 0, 13, "ActiveDoc", 1, 800, 600),
@@ -849,7 +849,7 @@ test_window_and_space_c_helpers(void)
 	check_that(out[1].wid == 14 && !out[1].active && !out[1].minimized &&
 	                   out[1].space_id == 102,
 	           "offscreen window with space ID is not marked minimized");
-	n = mak4_app_windows_from_cg(
+	n = mkd_app_windows_from_cg(
 		100,
 		(CFArrayRef)arr_of(
 			1, cg_w(100, 0, 15, "MinimizedDoc", 0, 800, 600)),
@@ -857,34 +857,34 @@ test_window_and_space_c_helpers(void)
 	check_that(n == 1 && out[0].minimized == 1 && !out[0].active,
 	           "offscreen window with space 0 is marked minimized");
 
-	m = mak4_dock_space_menu_build((CFArrayRef)one_sp, NULL, ch, 16, &vis);
+	m = mkd_dock_space_menu_build((CFArrayRef)one_sp, NULL, ch, 16, &vis);
 	check_that(
 		!vis && !m,
 		"single display with 1 user space (+ fullscreen tile) hides "
 		"Assign To");
-	m = mak4_dock_space_menu_build((CFArrayRef)two_sp, CFSTR("S1"), ch, 16,
+	m = mkd_dock_space_menu_build((CFArrayRef)two_sp, CFSTR("S1"), ch, 16,
 	                               &vis);
 	check_that(vis == 1 && m == 3,
 	           "1 display with 2 user spaces builds All/This/None");
-	check_that(ch[0].kind == MAK4_SPACE_CHOICE_ALL &&
+	check_that(ch[0].kind == MKD_SPACE_CHOICE_ALL &&
 	                   !strcmp(ch[0].title, "All Desktops") &&
 	                   !ch[0].checked,
 	           "All Desktops unchecked when S1 bound");
-	check_that(ch[1].kind == MAK4_SPACE_CHOICE_THIS_DESKTOP &&
+	check_that(ch[1].kind == MKD_SPACE_CHOICE_THIS_DESKTOP &&
 	                   !strcmp(ch[1].title, "This Desktop") &&
 	                   ch[1].checked,
 	           "This Desktop checked for S1");
-	check_that(ch[2].kind == MAK4_SPACE_CHOICE_NONE &&
+	check_that(ch[2].kind == MKD_SPACE_CHOICE_NONE &&
 	                   !strcmp(ch[2].title, "None") && !ch[2].checked,
 	           "None unchecked when S1 bound");
-	m = mak4_dock_space_menu_build((CFArrayRef)two_sp, CFSTR("S2"), ch, 16,
+	m = mkd_dock_space_menu_build((CFArrayRef)two_sp, CFSTR("S2"), ch, 16,
 	                               &vis);
-	check_that(m == 4 && ch[2].kind == MAK4_SPACE_CHOICE_OTHER_DESKTOP &&
+	check_that(m == 4 && ch[2].kind == MKD_SPACE_CHOICE_OTHER_DESKTOP &&
 	                   !strcmp(ch[2].title, "Desktop 2") && ch[2].checked,
 	           "non-current bound user space adds checked Desktop 2");
-	m = mak4_dock_space_menu_build((CFArrayRef)two_sp, NULL, ch, 16, &vis);
+	m = mkd_dock_space_menu_build((CFArrayRef)two_sp, NULL, ch, 16, &vis);
 	check_that(m == 3 && ch[2].checked == 1, "NULL binding checks None");
-	m = mak4_dock_space_menu_build((CFArrayRef)two_d, CFSTR("D2S1"), ch,
+	m = mkd_dock_space_menu_build((CFArrayRef)two_d, CFSTR("D2S1"), ch,
 	                               16, &vis);
 	check_that(vis == 1 && m == 4 &&
 	                   !strcmp(ch[1].title, "Desktop on Display 1") &&
@@ -893,36 +893,36 @@ test_window_and_space_c_helpers(void)
 	           "multi-display uses Desktop on Display N labels");
 	binds = dict_of(3, STR("com.a"), STR("AllSpaces"), STR("com.b"),
 	                STR("S2"), STR("com.c"), STR("MISSING"));
-	ws_ref = mak4_dock_ws_bindings_build((CFDictionaryRef)binds,
+	ws_ref = mkd_dock_ws_bindings_build((CFDictionaryRef)binds,
 	                                     (CFArrayRef)two_sp);
 	ws = ws_ref ? MSG(id, (id)ws_ref, "autorelease") : nil;
-	check_that(eq_str(mak4_get(ws, "com.a"), "Sticky") &&
-	                   eq(mak4_get(ws, "com.b"), num_i(12)) &&
-	                   !mak4_get(ws, "com.c"),
+	check_that(eq_str(mkd_get(ws, "com.a"), "Sticky") &&
+	                   eq(mkd_get(ws, "com.b"), num_i(12)) &&
+	                   !mkd_get(ws, "com.c"),
 	           "WS bindings map AllSpaces->Sticky, UUID->id64, skip "
 	           "unknown");
 
-	upd = mak4_dock_update_other_rows(rows, dir_a, STR("showas"), num_i(3),
+	upd = mkd_dock_update_other_rows(rows, dir_a, STR("showas"), num_i(3),
 	                                  0);
-	rem = mak4_dock_update_other_rows(rows, dir_a, nil, nil, 1);
-	check_that(mak4_count(upd) == 2 &&
-	                   eq(mak4_get(mak4_get(mak4_at(upd, 0), "tile-data"),
+	rem = mkd_dock_update_other_rows(rows, dir_a, nil, nil, 1);
+	check_that(mkd_count(upd) == 2 &&
+	                   eq(mkd_get(mkd_get(mkd_at(upd, 0), "tile-data"),
 	                               "showas"),
 	                      num_i(3)) &&
-	                   eq(mak4_get(mak4_get(mak4_at(upd, 0), "tile-data"),
+	                   eq(mkd_get(mkd_get(mkd_at(upd, 0), "tile-data"),
 	                               "arrangement"),
 	                      num_i(1)) &&
-	                   eq(mak4_get(mak4_get(mak4_at(upd, 1), "tile-data"),
+	                   eq(mkd_get(mkd_get(mkd_at(upd, 1), "tile-data"),
 	                               "displayas"),
 	                      num_i(0)),
-	           "mak4_dock_update_other_rows updates matching row only");
-	check_that(mak4_count(rem) == 1 &&
-	                   eq(mak4_get(mak4_get(mak4_get(mak4_at(rem, 0),
+	           "mkd_dock_update_other_rows updates matching row only");
+	check_that(mkd_count(rem) == 1 &&
+	                   eq(mkd_get(mkd_get(mkd_get(mkd_at(rem, 0),
 	                                                 "tile-data"),
 	                                        "file-data"),
 	                               "_CFURLString"),
 	                      MSG(id, dir_b, "absoluteString")),
-	           "mak4_dock_update_other_rows removes matching row");
+	           "mkd_dock_update_other_rows removes matching row");
 }
 
 static void
@@ -964,12 +964,12 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	size_t i;
 	int has_hdr, png_ok;
 
-	snprintf(png_path, sizeof(png_path), "/tmp/mak4-dock-menu-icon-%d.png",
+	snprintf(png_path, sizeof(png_path), "/tmp/mkd-dock-menu-icon-%d.png",
 	         (int)getpid());
 	png_ok = write_sample_png(png_path, 256L, 256L);
 	entries = arr_of(
-		21, dict_of(1, STR("separator"), mak4_boolean(1)),
-		dict_of(3, STR("header"), mak4_boolean(1), STR("name"),
+		21, dict_of(1, STR("separator"), mkd_boolean(1)),
+		dict_of(3, STR("header"), mkd_boolean(1), STR("name"),
 		        STR("SectionHdr"), STR("indent"), num_i(1)),
 		dict_of(4, STR("name"), STR("DashItem"), STR("command"),
 		        num_i(2), STR("tag"), num_i(10), STR("mark"),
@@ -988,7 +988,7 @@ test_copy_app_menu_decoding_and_dispatch(void)
 		        STR("\xe2\x9c\x93")),
 		dict_of(5, STR("name"), STR("DisabledItem"), STR("command"),
 		        num_i(2), STR("tag"), num_i(15), STR("enabled"),
-		        mak4_boolean(0), STR("indent"), num_i(2)),
+		        mkd_boolean(0), STR("indent"), num_i(2)),
 		dict_of(4, STR("name"), STR("ParentNoClick"), STR("command"),
 		        num_i(2), STR("tag"), num_i(16), STR("sub"),
 		        arr_of(1, dict_of(3, STR("name"), STR("SubLeaf"),
@@ -996,13 +996,13 @@ test_copy_app_menu_decoding_and_dispatch(void)
 		                          num_i(17)))),
 		dict_of(5, STR("name"), STR("ParentClickable"), STR("command"),
 		        num_i(2), STR("tag"), num_i(18),
-		        STR("parent-selectable"), mak4_boolean(1), STR("sub"),
+		        STR("parent-selectable"), mkd_boolean(1), STR("sub"),
 		        arr_of(1, dict_of(3, STR("name"), STR("SubLeaf2"),
 		                          STR("command"), num_i(2), STR("tag"),
 		                          num_i(19)))),
 		dict_of(5, STR("name"), STR("DynBase"), STR("command"),
 		        num_i(2), STR("tag"), num_i(20), STR("dynamic"),
-		        num_i(0), STR("dynamic-break"), mak4_boolean(1)),
+		        num_i(0), STR("dynamic-break"), mkd_boolean(1)),
 		dict_of(4, STR("name"), STR("DynOpt"), STR("command"),
 		        num_i(2), STR("tag"), num_i(21), STR("dynamic"),
 		        num_i(1)),
@@ -1011,11 +1011,11 @@ test_copy_app_menu_decoding_and_dispatch(void)
 		        num_i(2)),
 		dict_of(5, STR("name"), STR("AfterBreak"), STR("command"),
 		        num_i(2), STR("tag"), num_i(23), STR("dynamic"),
-		        num_i(1), STR("dynamic-break"), mak4_boolean(1)),
+		        num_i(1), STR("dynamic-break"), mkd_boolean(1)),
 		dict_of(5, STR("name"), STR("SuppressedIcon"), STR("command"),
 		        num_i(2), STR("tag"), num_i(24), STR("system-icon"),
 		        num_u(0x6777696e), STR("icon-enabled"),
-		        mak4_boolean(0)),
+		        mkd_boolean(0)),
 		dict_of(4, STR("name"), STR("FlatIconItem"), STR("command"),
 		        num_i(2), STR("tag"), num_i(25), STR("flat-icon"),
 		        sample_tiff()),
@@ -1041,25 +1041,25 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	app_url = file_url("/Applications/TestApp.app");
 
 	check_section("Running app full CopyAppMenu decoding & standard menu");
-	mak4_assign(
+	mkd_assign(
 		&d->apps,
 		arr_of(1, mk_app(555, "TestApp", "com.example.testapp",
 		                 MSG(id, app_url, "absoluteString"), 1, 0)));
-	mak4_assign(&d->app_menus, dict_of(1, num_i(555), entries));
-	mak4_assign(&d->windows,
+	mkd_assign(&d->app_menus, dict_of(1, num_i(555), entries));
+	mkd_assign(&d->windows,
 	            dict_of(1, num_i(555),
 	                    arr_of(1, dict_of(2, STR("wid"), num_i(999),
 	                                      STR("title"),
 	                                      STR("ShouldNotAppear")))));
-	mak4_assign(&d->recents,
+	mkd_assign(&d->recents,
 	            dict_of(1, STR("com.example.testapp"), arr_of(2, d1, d2)));
-	mak4_assign(&d->login_paths, MSG1(id, CLS("NSSet"), "setWithObject:",
+	mkd_assign(&d->login_paths, MSG1(id, CLS("NSSet"), "setWithObject:",
 	                                  id, MSG(id, app_url, "path")));
-	mak4_assign(&d->managed_spaces,
+	mkd_assign(&d->managed_spaces,
 	            arr_of(1, mk_disp(mk_sp("SP-CUR", 0, 10),
 	                              arr_of(2, mk_sp("SP-CUR", 0, 10),
 	                                     mk_sp("SP-2", 0, 11)))));
-	mak4_assign(&d->space_bindings,
+	mkd_assign(&d->space_bindings,
 	            dict_of(1, STR("com.example.testapp"), STR("AllSpaces")));
 	d->visible_other_apps = 2;
 	MSG(void, m, "refresh");
@@ -1105,7 +1105,7 @@ test_copy_app_menu_decoding_and_dispatch(void)
 		MSG(id, it, "submenu") &&
 			MSG(SEL, it, "action") ==
 				sel_registerName("appMenuAction:") &&
-			eq(mak4_get(MSG(id, it, "representedObject"), "tag"),
+			eq(mkd_get(MSG(id, it, "representedObject"), "tag"),
 			   num_i(18)),
 		"parent-selectable submenu parent retains action and tag");
 	for (i = 0; i < 4; i++) {
@@ -1249,21 +1249,21 @@ test_fallback_windows_and_hidden_and_unresponsive(void)
 
 	check_section("Fallback windows, hidden app, unresponsive app, "
 	              "Hide Others disabled");
-	mak4_assign(&d->apps,
+	mkd_assign(&d->apps,
 	            arr_of(1, mk_app(me, "FallbackApp", "com.example.fallback",
 	                             nil, 1, 0)));
-	mak4_assign(
+	mkd_assign(
 		&d->windows,
 		dict_of(1, num_i((int)me),
 		        arr_of(2,
 		               dict_of(4, STR("wid"), num_i(71), STR("title"),
 		                       STR("Active Win"), STR("active"),
-		                       mak4_boolean(1), STR("minimized"),
-		                       mak4_boolean(0)),
+		                       mkd_boolean(1), STR("minimized"),
+		                       mkd_boolean(0)),
 		               dict_of(4, STR("wid"), num_i(72), STR("title"),
 		                       STR("Min Win"), STR("active"),
-		                       mak4_boolean(0), STR("minimized"),
-		                       mak4_boolean(1)))));
+		                       mkd_boolean(0), STR("minimized"),
+		                       mkd_boolean(1)))));
 	MSG(void, m, "refresh");
 	menu = MSG1(id, m, "contextMenuForItem:", id,
 	            STR("bundle:com.example.fallback"));
@@ -1285,7 +1285,7 @@ test_fallback_windows_and_hidden_and_unresponsive(void)
 	check_that(d->last_expose_pid == me,
 	           "Show All Windows invokes showAllWindowsForApp:");
 
-	mak4_assign(&d->apps,
+	mkd_assign(&d->apps,
 	            arr_of(1, mk_app(888, "HiddenApp", "com.example.hidden",
 	                             STR("file:///Applications/Hidden.app"), 0,
 	                             1)));
@@ -1296,18 +1296,18 @@ test_fallback_windows_and_hidden_and_unresponsive(void)
 	                   !mi(menu, "Hide Others"),
 	           "hidden app replaces Hide/Hide Others with Show");
 
-	mak4_assign(
+	mkd_assign(
 		&d->apps,
 		arr_of(1, mk_app(777, "HungApp", "com.example.hung",
 		                 STR("file:///Applications/Hung.app"), 0, 0)));
-	mak4_assign(&d->unresp_pids,
+	mkd_assign(&d->unresp_pids,
 	            MSG1(id, CLS("NSSet"), "setWithObject:", id, num_i(777)));
-	mak4_assign(
+	mkd_assign(
 		&d->app_menus,
 		dict_of(1, num_i(777),
 		        arr_of(1, dict_of(2, STR("name"), STR("ShouldSkip"),
 		                          STR("command"), num_i(2)))));
-	mak4_assign(&d->windows,
+	mkd_assign(&d->windows,
 	            dict_of(1, num_i(777),
 	                    arr_of(1, dict_of(2, STR("wid"), num_i(77),
 	                                      STR("title"), STR("SkipWin")))));
@@ -1338,10 +1338,10 @@ test_finder_options_and_relaunch(void)
 
 	check_section("Finder menu parity (Assign To only, no Quit, "
 	              "conditional Relaunch)");
-	mak4_assign(&d->apps,
+	mkd_assign(&d->apps,
 	            arr_of(1, mk_app(101, "Finder", "com.apple.finder", fid, 0,
 	                             0)));
-	mak4_assign(&d->managed_spaces,
+	mkd_assign(&d->managed_spaces,
 	            arr_of(1, mk_disp(mk_sp("SP1", 0, 1),
 	                              arr_of(1, mk_sp("SP1", 0, 1)))));
 	MSG(void, m, "refresh");
@@ -1350,7 +1350,7 @@ test_finder_options_and_relaunch(void)
 	                   !mi(menu, "Relaunch"),
 	           "Finder hides Options on 1 space, omits Quit, hides "
 	           "Relaunch without Option");
-	mak4_assign(&d->managed_spaces,
+	mkd_assign(&d->managed_spaces,
 	            arr_of(1, mk_disp(mk_sp("SP1", 0, 1),
 	                              arr_of(2, mk_sp("SP1", 0, 1),
 	                                     mk_sp("SP2", 0, 2)))));
@@ -1385,7 +1385,7 @@ test_non_running_and_other_items(void)
 	id menu, opts, it, plug;
 
 	check_section("Non-running app & directory/file/url/spacer tiles");
-	mak4_assign(
+	mkd_assign(
 		&d->prefs,
 		dict_of(2, STR("persistent-apps"),
 		        arr_of(2,
@@ -1433,13 +1433,13 @@ test_non_running_and_other_items(void)
 	plug = MSG3(id, MSG(id, CLS("NSMenuItem"), "alloc"),
 	            "initWithTitle:action:keyEquivalent:", id,
 	            STR("PluginAction"), SEL, NULL, id, STR(""));
-	mak4_assign(&d->plugins,
+	mkd_assign(&d->plugins,
 	            dict_of(1, MSG(id, pinned_url, "path"), arr_of(1, plug)));
 	CFRelease(plug);
-	mak4_assign(&d->recents,
+	mkd_assign(&d->recents,
 	            dict_of(1, STR("com.example.pinned"),
 	                    arr_of(1, file_url("/tmp/RecentPinned.txt"))));
-	mak4_assign(&d->managed_spaces,
+	mkd_assign(&d->managed_spaces,
 	            arr_of(1, mk_disp(mk_sp("S1", 0, 1),
 	                              arr_of(2, mk_sp("S1", 0, 1),
 	                                     mk_sp("S2", 0, 2)))));

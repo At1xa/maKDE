@@ -71,7 +71,7 @@ object.
   WindowServer work-area reserves in points.
   Rolls back and errors if any output remains.
 - **outputs-restore**: Removes the gate and work-area hooks, rebuilds outputs, then removes visibility answer and companion placement.
-  `mak4_unload_rearm` in `src/inject/unload.h` cancels pending unload timers cleanly across reload and location switches.
+  `mkd_unload_rearm` in `src/inject/unload.h` cancels pending unload timers cleanly across reload and location switches.
 - **outputs-status**: Reports gate state, remaining outputs, remaining and
   released contexts, stub placements, visibility answers, drag exclusion and work-area state.
 - **outputs-trace**: Appends per-placement details to **outputs-status**.

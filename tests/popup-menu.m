@@ -128,7 +128,7 @@ presentAndCapture(NSMenu *m, CGFloat x, CGFloat edge, int top, void (^whileOpen)
 			    [m cancelTrackingWithoutAnimation];
 		    }
 	    });
-	(void)mak4_popup_menu_present(m, x, edge, top);
+	(void)mkd_popup_menu_present(m, x, edge, top);
 	return shown;
 }
 
@@ -151,12 +151,12 @@ mapping(void)
 	child = [NSMenu new];
 	[child addItemWithTitle:@"Nested" action:NULL keyEquivalent:@""];
 	parent.submenu = child;
-	popup = mak4_popup_menu_create(source, [source copy]);
+	popup = mkd_popup_menu_create(source, [source copy]);
 	CHECK(popup);
-	shown = mak4_popup_menu_display(popup);
+	shown = mkd_popup_menu_display(popup);
 	CHECK(shown && shown != source && shown.numberOfItems == 2);
-	CHECK(mak4_popup_menu_owns(popup, source) && mak4_popup_menu_owns(popup, child) &&
-	    !mak4_popup_menu_owns(popup, [NSMenu new]));
+	CHECK(mkd_popup_menu_owns(popup, source) && mkd_popup_menu_owns(popup, child) &&
+	    !mkd_popup_menu_owns(popup, [NSMenu new]));
 	CHECK([shown itemAtIndex:1].submenu != child);
 	will = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuWillSendActionNotification
 	    object:source queue:nil usingBlock:^(NSNotification *n) { (void)n; willsend++; }];
@@ -178,10 +178,10 @@ mapping(void)
 	[NSApp sendAction:stale.action to:stale.target from:stale];
 	CHECK(actions == 1);
 	copy = [shown copy];
-	CHECK(copy && copy.numberOfItems == shown.numberOfItems && !mak4_popup_menu_clear());
+	CHECK(copy && copy.numberOfItems == shown.numberOfItems && !mkd_popup_menu_clear());
 	{
-		CGPoint botPt = mak4_popup_menu_location(shown, 20, 48, 0);
-		CGFloat expected = 48 + shown.size.height - mak4_popup_menu_top_padding(shown);
+		CGPoint botPt = mkd_popup_menu_location(shown, 20, 48, 0);
+		CGFloat expected = 48 + shown.size.height - mkd_popup_menu_top_padding(shown);
 		CHECK(fabs(botPt.x - 20) < 1e-6 && fabs(botPt.y - expected) < 1e-6);
 	}
 	{
@@ -194,14 +194,14 @@ mapping(void)
 		head.forcedSize = NSMakeSize(220, 34);
 		tail.forcedSize = NSMakeSize(220, 120);
 		head.nextMenu = tail;
-		pad = mak4_popup_menu_top_padding(head);
-		pt = mak4_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
+		pad = mkd_popup_menu_top_padding(head);
+		pt = mkd_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
 		exp = CGRectGetMinY(scr) + 48 + 34 - pad;
 		CHECK(fabs(pt.y - exp) < 1e-6);
 
 		head.forcedSize = NSMakeSize(220, CGRectGetHeight(scr) + 200);
 		head.nextMenu = nil;
-		pt = mak4_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
+		pt = mkd_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
 		CHECK(fabs(pt.y - (CGRectGetMaxY(scr) - pad)) < 1e-6);
 	}
 	{
@@ -225,10 +225,10 @@ cleanup(void)
 
 	[source addItemWithTitle:@"Kept" action:NULL keyEquivalent:@""];
 	@autoreleasepool {
-		NSObject *popup = mak4_popup_menu_create(source, [source copy]);
+		NSObject *popup = mkd_popup_menu_create(source, [source copy]);
 		CHECK(popup);
 		released = popup;
-		shown = mak4_popup_menu_display(popup);
+		shown = mkd_popup_menu_display(popup);
 	}
 	CHECK(!released && !shown.delegate);
 	[source addItemWithTitle:@"Later" action:NULL keyEquivalent:@""];
@@ -252,8 +252,8 @@ forwarding(void)
 	[source addItemWithTitle:@"Kept" action:NULL keyEquivalent:@""];
 	target.expected = source;
 	source.delegate = target;
-	popup = mak4_popup_menu_create(source, [source copy]);
-	shown = mak4_popup_menu_display(popup);
+	popup = mkd_popup_menu_create(source, [source copy]);
+	shown = mkd_popup_menu_display(popup);
 	delegate = shown.delegate;
 	CHECK(![delegate respondsToSelector:@selector(numberOfItemsInMenu:)]);
 	[delegate menuWillOpen:shown];
@@ -314,9 +314,9 @@ lazy_count_submenu(void)
 	itB = [source addItemWithTitle:@"LazyB" action:NULL keyEquivalent:@""];
 	itB.submenu = childB;
 
-	popup = mak4_popup_menu_create(source, [source copy]);
+	popup = mkd_popup_menu_create(source, [source copy]);
 	CHECK(popup);
-	shown = mak4_popup_menu_display(popup);
+	shown = mkd_popup_menu_display(popup);
 	subA = [shown itemAtIndex:0].submenu;
 	subB = [shown itemAtIndex:1].submenu;
 	CHECK(subA && subA != childA && subB && subB != childB);
@@ -370,10 +370,10 @@ reentrant(void)
 	target.expected = source;
 	source.delegate = target;
 	@autoreleasepool {
-		kept = mak4_popup_menu_create(source, [source copy]);
+		kept = mkd_popup_menu_create(source, [source copy]);
 		released = kept;
 		proxy = (id<NSMenuDelegate>)kept;
-		shown = mak4_popup_menu_display(kept);
+		shown = mkd_popup_menu_display(kept);
 	}
 	target.onupdate = ^{ kept = nil; CHECK(released); };
 	[proxy menuNeedsUpdate:shown];
@@ -438,7 +438,7 @@ bottom_present(void)
 		prev = [hm respondsToSelector:sel_registerName("_previousMenu")] ?
 		    ((id (*)(id, SEL))objc_msgSend)(hm, sel_registerName("_previousMenu")) : nil;
 		if (prev && prev != hm) {
-			mak4_popup_menu_prepare(hm);
+			mkd_popup_menu_prepare(hm);
 			f = presentAndCapture(prev, x + 80, e48, 0, nil);
 			CHECK(!CGRectIsEmpty(f) && fabs(NSMinY(f) - e48) < 0.5);
 		}
@@ -468,12 +468,12 @@ main(void)
 		cleanup();
 		bottom_present();
 	}
-	CHECK(mak4_popup_menu_clear() && mak4_popup_menu_clear());
+	CHECK(mkd_popup_menu_clear() && mkd_popup_menu_clear());
 	@autoreleasepool {
 		NSMenu *source = [NSMenu new];
-		CHECK(mak4_popup_menu_create(source, [source copy]));
+		CHECK(mkd_popup_menu_create(source, [source copy]));
 	}
-	CHECK(mak4_popup_menu_clear());
+	CHECK(mkd_popup_menu_clear());
 	puts("PASS: original action identity, notifications, live attributes, "
 	    "submenus, stale items, menu copying and complete observer cleanup");
 	return 0;

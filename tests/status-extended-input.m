@@ -130,22 +130,22 @@ main(int argc, char **argv)
 			return 2;
 		}
 		test_app_init(0);
-		ch = getenv("MAK4_PANEL_CHANNEL");
+		ch = getenv("MKD_PANEL_CHANNEL");
 		service = ch && *ch ?
-		    [@"org.mak4.panel.status-pixels." stringByAppendingString:@(ch)] :
-		    @"org.mak4.panel.status-pixels";
-		CHECK(mak4_status_pixels_listen(service.UTF8String, &receiver) ==
+		    [@"org.makde.panel.status-pixels." stringByAppendingString:@(ch)] :
+		    @"org.makde.panel.status-pixels";
+		CHECK(mkd_status_pixels_listen(service.UTF8String, &receiver) ==
 		    KERN_SUCCESS);
-		test_mkdtemp(dir, sizeof(dir), "mak4-extinput");
+		test_mkdtemp(dir, sizeof(dir), "mkd-extinput");
 		test_write_bar_json(@(dir), @{
 			@"location": @"top", @"integrated": @YES,
 			@"thickness": @48, @"customViews": @YES
 		});
 		handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 		CHECK(handle);
-		call_fn = (Call)dlsym(handle, "mak4_menubar_status_call");
-		state_fn = (StateFn)dlsym(handle, "mak4_status_lifecycle_state");
-		ax_fn = (AxFn)dlsym(handle, "mak4_status_accessibility");
+		call_fn = (Call)dlsym(handle, "mkd_menubar_status_call");
+		state_fn = (StateFn)dlsym(handle, "mkd_status_lifecycle_state");
+		ax_fn = (AxFn)dlsym(handle, "mkd_status_accessibility");
 		CHECK(call_fn && state_fn && ax_fn);
 		reply = call_fn("set", dir);
 		CHECK(reply && !strncmp(reply, "PASS:", 5));
@@ -251,7 +251,7 @@ main(int argc, char **argv)
 		[NSStatusBar.systemStatusBar removeStatusItem:evitem];
 		[NSStatusBar.systemStatusBar removeStatusItem:multiitem];
 		test_rmtree(dir);
-		mak4_status_pixels_close(receiver);
+		mkd_status_pixels_close(receiver);
 		puts("PASS: extended mouse/drag/move/2D-scroll/key/modifier "
 		    "input and multi-control AX + keyboard navigation");
 	}

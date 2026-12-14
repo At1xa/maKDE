@@ -1,6 +1,6 @@
-typedef AXError (*mak4_menu_attribute)(AXUIElementRef, CFStringRef,
+typedef AXError (*mkd_menu_attribute)(AXUIElementRef, CFStringRef,
                                        CFTypeRef *);
-struct mak4_menu_query;
-struct mak4_menu_query *mak4_menu_query_start(pid_t, mak4_menu_attribute,
+struct mkd_menu_query;
+struct mkd_menu_query *mkd_menu_query_start(pid_t, mkd_menu_attribute,
                                               void (^)(CFArrayRef));
-void mak4_menu_query_stop(struct mak4_menu_query *);
+void mkd_menu_query_stop(struct mkd_menu_query *);

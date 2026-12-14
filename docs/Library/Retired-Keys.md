@@ -7,12 +7,12 @@ List the keys of a cache that are not current.
 #include "retired-keys.h"
 
 CFArrayRef
-mak4_retired_set_keys(CFDictionaryRef retained, CFSetRef current);
+mkd_retired_set_keys(CFDictionaryRef retained, CFSetRef current);
 ```
 
 ## Description
 
-`mak4_retired_set_keys()` reads the dictionary *retained* and collects every key that the set *current* lacks.
+`mkd_retired_set_keys()` reads the dictionary *retained* and collects every key that the set *current* lacks.
 The caller (`src/panel/panel-host.c`, implemented in `src/panel/remote-view.c`) removes those keys from the cache.
 
 A null *current* makes every key of *retained* obsolete.

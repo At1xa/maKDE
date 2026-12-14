@@ -11,9 +11,9 @@
 #include "../src/menubar/work-area.h"
 #include "../src/menubar/notification-padding.h"
 
-SEL mak4_test_thickness_selector, mak4_test_revealed_selector;
-extern double mak4_test_notification_padding(id screen, id bar);
-extern const uint32_t mak4_test_padding_sequence[];
+SEL mkd_test_thickness_selector, mkd_test_revealed_selector;
+extern double mkd_test_notification_padding(id screen, id bar);
+extern const uint32_t mkd_test_padding_sequence[];
 
 enum {
 	PAT_F = 0xffffffffu,
@@ -149,12 +149,12 @@ verify_text_patterns(const uint32_t *text, size_t count)
 
 		CHECKF(count_pattern_hits(text, count, p) == 1,
 		       "pattern %s did not match uniquely", p->name);
-		hit = mak4_arm64_find_unique(text, count, p->words, p->masks,
+		hit = mkd_arm64_find_unique(text, count, p->words, p->masks,
 		                             p->len);
-		CHECKF(hit != NULL, "mak4_arm64_find_unique failed for %s",
+		CHECKF(hit != NULL, "mkd_arm64_find_unique failed for %s",
 		       p->name);
 		if (p->is_bl) {
-			const uint32_t *tgt = mak4_arm64_branch_target(hit);
+			const uint32_t *tgt = mkd_arm64_branch_target(hit);
 
 			CHECK(tgt >= text && tgt < text + count);
 		} else {
@@ -179,18 +179,18 @@ check_synthetic_patterns(void)
 		memcpy(buf + 4, p->words, p->len * sizeof(uint32_t));
 		if (p->is_bl)
 			buf[4] = 0x94000008u;
-		hit = mak4_arm64_find_unique(buf, TEST_LEN(buf), p->words,
+		hit = mkd_arm64_find_unique(buf, TEST_LEN(buf), p->words,
 		                             p->masks, p->len);
 		CHECK(hit == buf + 4);
 		if (p->is_bl)
-			CHECK(mak4_arm64_branch_target(hit) == hit + 8);
+			CHECK(mkd_arm64_branch_target(hit) == hit + 8);
 		k = p->len;
 		while (k > 0 && p->masks && p->masks[k - 1] != PAT_F)
 			k--;
 		CHECK(k > 0);
 		k--;
 		buf[4 + k] ^= 1u;
-		CHECK(!mak4_arm64_find_unique(buf, TEST_LEN(buf), p->words,
+		CHECK(!mkd_arm64_find_unique(buf, TEST_LEN(buf), p->words,
 		                              p->masks, p->len));
 		buf[4 + k] ^= 1u;
 		if (p->masks) {
@@ -201,7 +201,7 @@ check_synthetic_patterns(void)
 				}
 			}
 			if (has_zero)
-				CHECK(mak4_arm64_find_unique(
+				CHECK(mkd_arm64_find_unique(
 					      buf, TEST_LEN(buf), p->words,
 					      p->masks, p->len) == buf + 4);
 			memcpy(buf + 4, p->words, p->len * sizeof(uint32_t));
@@ -209,7 +209,7 @@ check_synthetic_patterns(void)
 				buf[4] = 0x94000008u;
 		}
 		memcpy(buf + 24, buf + 4, p->len * sizeof(uint32_t));
-		CHECK(!mak4_arm64_find_unique(buf, TEST_LEN(buf), p->words,
+		CHECK(!mkd_arm64_find_unique(buf, TEST_LEN(buf), p->words,
 		                              p->masks, p->len));
 	}
 	CHECK((0x52800016u | ((uint32_t)(48u & 0xffffu) << 5)) == 0x52800616u);
@@ -229,7 +229,7 @@ check_inproc_skylight(void)
 	size_t scnt = 0;
 	uint32_t i, j;
 
-	CHECK(sym && mak4_skylight_build(sym) && dladdr(sym, &di));
+	CHECK(sym && mkd_skylight_build(sym) && dladdr(sym, &di));
 	h = (const struct mach_header_64 *)di.dli_fbase;
 	CHECK(h && h->magic == MH_MAGIC_64);
 	cur = (const uint8_t *)(h + 1);
@@ -278,7 +278,7 @@ check_re_skylight(void)
 
 	if (!home || !*home)
 		return;
-	snprintf(path, sizeof(path), "%s/Library/mak4-re/binaries/SkyLight",
+	snprintf(path, sizeof(path), "%s/Library/mkd-re/binaries/SkyLight",
 	         home);
 	fp = fopen(path, "rb");
 	if (!fp)
@@ -454,37 +454,37 @@ main(void)
 	                                    sel_registerName("thickness"));
 	orig_rev = method_getImplementation(revealed);
 	orig_thick = method_getImplementation(thickness);
-	mak4_test_thickness_selector = sel_registerName("thickness");
-	mak4_test_revealed_selector =
+	mkd_test_thickness_selector = sel_registerName("thickness");
+	mkd_test_revealed_selector =
 		sel_registerName("_revealedMenuBarHeight");
-	memcpy(cand, mak4_test_padding_sequence, 17 * sizeof(*cand));
-	CHECK(mak4_notification_padding(cand, 17) == 5 &&
-	      !mak4_notification_padding(cand, 16));
+	memcpy(cand, mkd_test_padding_sequence, 17 * sizeof(*cand));
+	CHECK(mkd_notification_padding(cand, 17) == 5 &&
+	      !mkd_notification_padding(cand, 16));
 	memcpy(cand + 17, cand, 17 * sizeof(*cand));
-	CHECK(!mak4_notification_padding(cand, 34));
+	CHECK(!mkd_notification_padding(cand, 34));
 	cand[9] ^= 1;
-	CHECK(!mak4_notification_padding(cand, 17));
-	orig_pad = mak4_test_notification_padding(screen, bar);
+	CHECK(!mkd_notification_padding(cand, 17));
+	orig_pad = mkd_test_notification_padding(screen, bar);
 	nat_rev = MSG(double, screen, "_revealedMenuBarHeight");
 	nat_thick = MSG(double, bar, "thickness");
 	native = MSG(CGRect, screen, "visibleFrame");
 	for (i = 0; i < 3; i++) {
-		CHECK(mak4_work_area_notifications(48) &&
-		      mak4_test_notification_padding(screen, bar) == 48);
+		CHECK(mkd_work_area_notifications(48) &&
+		      mkd_test_notification_padding(screen, bar) == 48);
 		CHECK(MSG(double, bar, "thickness") == nat_thick &&
 		      MSG(double, screen, "_revealedMenuBarHeight") ==
 		              nat_rev);
-		CHECK(mak4_work_area_notifications(24) &&
-		      mak4_test_notification_padding(screen, bar) == 24);
-		CHECK(mak4_work_area_notifications(0) &&
-		      mak4_test_notification_padding(screen, bar) == 0);
+		CHECK(mkd_work_area_notifications(24) &&
+		      mkd_test_notification_padding(screen, bar) == 24);
+		CHECK(mkd_work_area_notifications(0) &&
+		      mkd_test_notification_padding(screen, bar) == 0);
 		CHECK(CGRectEqualToRect(native,
 		                        MSG(CGRect, screen, "visibleFrame")));
-		mak4_work_area_notifications_restore();
-		mak4_work_area_notifications_restore();
+		mkd_work_area_notifications_restore();
+		mkd_work_area_notifications_restore();
 		CHECK(method_getImplementation(revealed) == orig_rev &&
 		      method_getImplementation(thickness) == orig_thick &&
-		      mak4_test_notification_padding(screen, bar) == orig_pad);
+		      mkd_test_notification_padding(screen, bar) == orig_pad);
 	}
 	MSG(void, pool, "drain");
 	puts("PASS: notification padding, SkyLight patterns, work-area "

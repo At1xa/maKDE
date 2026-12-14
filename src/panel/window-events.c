@@ -13,15 +13,15 @@
 #include "window-events.h"
 #include "window-moves.h"
 
-typedef struct mak4_window_events WindowEvents;
-typedef struct mak4_status_notice StatusNotice;
-typedef struct mak4_window_moves WindowMoves;
+typedef struct mkd_window_events WindowEvents;
+typedef struct mkd_status_notice StatusNotice;
+typedef struct mkd_window_moves WindowMoves;
 typedef void (*Notify)(uint32_t, void *, uint32_t, void *);
 struct window_set {
 	uint32_t *ids;
 	size_t count, capacity;
 };
-struct mak4_window_events {
+struct mkd_window_events {
 	struct window_set active, scratch;
 	size_t registered;
 	uintptr_t token;
@@ -30,7 +30,7 @@ struct mak4_window_events {
 	uint32_t move_type, move_window;
 	void (^callback)(uint32_t, uint32_t);
 };
-struct mak4_status_notice {
+struct mkd_status_notice {
 	StatusNotice *next;
 	uintptr_t token;
 	unsigned refs;
@@ -45,7 +45,7 @@ struct move_observer {
 	pid_t pid;
 	int registering;
 };
-struct mak4_window_moves {
+struct mkd_window_moves {
 	struct move_observer *head;
 	void (^callback)(void);
 	size_t count;
@@ -85,14 +85,14 @@ event_connection(int needs_windows)
 {
 	if (!sky.initialized) {
 		sky.initialized = 1;
-		sky.add = mak4_skylight_sym("SLSRegisterConnectionNotifyProc");
-		sky.rem = mak4_skylight_sym("SLSRemoveConnectionNotifyProc");
+		sky.add = mkd_skylight_sym("SLSRegisterConnectionNotifyProc");
+		sky.rem = mkd_skylight_sym("SLSRemoveConnectionNotifyProc");
 		sky.req =
-			mak4_skylight_sym("SLSRequestNotificationsForWindows");
+			mkd_skylight_sym("SLSRequestNotificationsForWindows");
 	}
 	if (!sky.add || !sky.rem || (needs_windows && !sky.req))
 		return 0;
-	return mak4_skylight_conn();
+	return mkd_skylight_conn();
 }
 
 static int
@@ -177,7 +177,7 @@ receive_event(uint32_t type, void *data, uint32_t size, void *context)
 }
 
 WindowEvents *
-mak4_window_events_start(void (^callback)(uint32_t, uint32_t))
+mkd_window_events_start(void (^callback)(uint32_t, uint32_t))
 {
 	WindowEvents *events;
 	int connection;
@@ -208,7 +208,7 @@ mak4_window_events_start(void (^callback)(uint32_t, uint32_t))
 		if (sky.add(connection, receive_event,
 		            event_types[events->registered],
 		            (void *)events->token)) {
-			mak4_window_events_stop(events);
+			mkd_window_events_stop(events);
 			return NULL;
 		}
 		events->registered++;
@@ -251,7 +251,7 @@ prepare_windows(struct window_set *set, const uint32_t *ids, size_t count)
 }
 
 int
-mak4_window_events_watch(WindowEvents *events, const uint32_t *ids,
+mkd_window_events_watch(WindowEvents *events, const uint32_t *ids,
                          size_t count)
 {
 	struct window_set previous, *next;
@@ -287,7 +287,7 @@ mak4_window_events_watch(WindowEvents *events, const uint32_t *ids,
 }
 
 void
-mak4_window_events_stop(WindowEvents *events)
+mkd_window_events_stop(WindowEvents *events)
 {
 	size_t i;
 
@@ -350,7 +350,7 @@ receive_notice(uint32_t type, void *data, uint32_t size, void *context)
 }
 
 StatusNotice *
-mak4_status_notice_start(void (^callback)(void))
+mkd_status_notice_start(void (^callback)(void))
 {
 	StatusNotice *notice;
 	int connection;
@@ -377,7 +377,7 @@ mak4_status_notice_start(void (^callback)(void))
 	pthread_mutex_unlock(&lock);
 	if (sky.add(connection, receive_notice, STATUS_CHANGED,
 	            (void *)notice->token)) {
-		mak4_status_notice_stop(notice);
+		mkd_status_notice_stop(notice);
 		return NULL;
 	}
 	notice->registered = 1;
@@ -385,7 +385,7 @@ mak4_status_notice_start(void (^callback)(void))
 }
 
 void
-mak4_status_notice_stop(StatusNotice *notice)
+mkd_status_notice_stop(StatusNotice *notice)
 {
 	StatusNotice **link;
 
@@ -442,7 +442,7 @@ receive_move(AXObserverRef observer, AXUIElementRef element, CFStringRef name,
 }
 
 WindowMoves *
-mak4_window_moves_create(void (^callback)(void))
+mkd_window_moves_create(void (^callback)(void))
 {
 	WindowMoves *moves = calloc(1, sizeof(*moves));
 
@@ -453,7 +453,7 @@ mak4_window_moves_create(void (^callback)(void))
 }
 
 size_t
-mak4_window_moves_count(const WindowMoves *moves)
+mkd_window_moves_count(const WindowMoves *moves)
 {
 	return moves ? moves->count : 0;
 }
@@ -479,7 +479,7 @@ register_moves(struct move_observer *watch)
 }
 
 void
-mak4_window_moves_watch(WindowMoves *moves, pid_t pid)
+mkd_window_moves_watch(WindowMoves *moves, pid_t pid)
 {
 	struct move_observer *watch;
 
@@ -518,7 +518,7 @@ mak4_window_moves_watch(WindowMoves *moves, pid_t pid)
 		    if (!watch->owner)
 			    free_observer(watch);
 		    else if (!ok)
-			    mak4_window_moves_forget(watch->owner, watch->pid);
+			    mkd_window_moves_forget(watch->owner, watch->pid);
 		    else
 			    run_callback(watch->owner->callback);
 		  });
@@ -526,7 +526,7 @@ mak4_window_moves_watch(WindowMoves *moves, pid_t pid)
 }
 
 void
-mak4_window_moves_forget(WindowMoves *moves, pid_t pid)
+mkd_window_moves_forget(WindowMoves *moves, pid_t pid)
 {
 	struct move_observer **link, *watch;
 
@@ -543,7 +543,7 @@ mak4_window_moves_forget(WindowMoves *moves, pid_t pid)
 }
 
 void
-mak4_window_moves_destroy(WindowMoves *moves)
+mkd_window_moves_destroy(WindowMoves *moves)
 {
 	struct move_observer *watch;
 

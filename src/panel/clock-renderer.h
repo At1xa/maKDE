@@ -1,9 +1,9 @@
-struct mak4_clock_formats {
+struct mkd_clock_formats {
 	CFLocaleRef locale;
 	CFTimeZoneRef timezone;
 	CFDateFormatterRef formatters[2];
 };
-struct mak4_clock_renderer {
+struct mkd_clock_renderer {
 	int enabled, oneLine;
 	double smallFont, defaultFont, contentHeight, contentBottom;
 	CTLineRef time, date;
@@ -14,16 +14,16 @@ struct mak4_clock_renderer {
 	double lastMinute;
 	CTFontRef font;
 	CGColorRef foreground;
-	struct mak4_clock_line lines[3];
-	struct mak4_clock_formats formats;
+	struct mkd_clock_line lines[3];
+	struct mkd_clock_formats formats;
 };
-void mak4_clock_formats_clear(struct mak4_clock_formats *);
-void mak4_clock_init(struct mak4_clock_renderer *);
-void mak4_clock_destroy(struct mak4_clock_renderer *);
-void mak4_clock_set_font(struct mak4_clock_renderer *, CTFontRef);
-void mak4_clock_set_foreground(struct mak4_clock_renderer *, CGColorRef);
-void mak4_clock_build(struct mak4_clock_renderer *, double);
-CGRect mak4_clock_content_frame(const struct mak4_clock_renderer *, CGRect,
+void mkd_clock_formats_clear(struct mkd_clock_formats *);
+void mkd_clock_init(struct mkd_clock_renderer *);
+void mkd_clock_destroy(struct mkd_clock_renderer *);
+void mkd_clock_set_font(struct mkd_clock_renderer *, CTFontRef);
+void mkd_clock_set_foreground(struct mkd_clock_renderer *, CGColorRef);
+void mkd_clock_build(struct mkd_clock_renderer *, double);
+CGRect mkd_clock_content_frame(const struct mkd_clock_renderer *, CGRect,
                                 double);
-void mak4_clock_draw(const struct mak4_clock_renderer *, CGContextRef, CGRect,
+void mkd_clock_draw(const struct mkd_clock_renderer *, CGContextRef, CGRect,
                      CGRect, double);

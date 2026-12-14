@@ -1,7 +1,7 @@
 /* Requires libproc.h, stdint.h and sys/proc.h. */
 
 static inline uint64_t
-mak4_process_birth(pid_t pid, int living)
+mkd_process_birth(pid_t pid, int living)
 {
 	struct proc_bsdinfo info;
 

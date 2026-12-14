@@ -2,9 +2,9 @@ Menu drawing, tracking and accessibility view lifecycle.
 
 ## Synopsis
 
-`NSView *mak4_menu_view_create(NSRect frame, const struct Mak4MenuViewCalls *calls);`
+`NSView *mkd_menu_view_create(NSRect frame, const struct MkdMenuViewCalls *calls);`
 
-`struct Mak4MenuView *mak4_menu_view_data(NSView *view);`
+`struct MkdMenuView *mkd_menu_view_data(NSView *view);`
 
 ## Description
 
@@ -13,7 +13,7 @@ The view retains its immutable menu model and accessibility elements.
 Creation, mutation and class disposal run on the main thread.
 Callback tables remain valid until the view is destroyed.
 
-`mak4_menu_view_data()` gives borrowed state for a view created by this module.
+`mkd_menu_view_data()` gives borrowed state for a view created by this module.
 The inline accessor supports the remaining popup-session integration without
 message dispatch for every field read.
 The state includes source identity, remote placement, screen frame, elements
@@ -58,13 +58,13 @@ accessibility owners and releases the model and elements.
 Repeated detach is harmless.
 Destruction performs the same cleanup.
 
-`mak4_menu_model_clear()` disposes the dynamic model, view and accessibility element classes after all instances have gone.
+`mkd_menu_model_clear()` disposes the dynamic model, view and accessibility element classes after all instances have gone.
 Call after callbacks and autorelease pools have drained.
 Retained instances delay disposal until a later call.
 
 ## Return Values
 
-`mak4_menu_view_create()` returns a new view, or nil on class or object allocation
+`mkd_menu_view_create()` returns a new view, or nil on class or object allocation
 failure.
 Cocoa setup and callbacks can raise exceptions.
 

@@ -1,4 +1,4 @@
--- Pure LuaJIT installer and locator for mak4 binary research tools
+-- Pure LuaJIT installer and locator for mkd binary research tools
 -- (Java, Ghidra, ReVa and ipsw).
 local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.'
 local proc = dofile(dir .. '/proc.lua')
@@ -66,7 +66,7 @@ end
 function M.ready(localdir, name)
 	local spec = assert(M.specs[name], 'unknown research tool: ' .. tostring(name))
 	local dst = M.tool_dir(localdir, name)
-	local marker = dst .. '/.mak4-version'
+	local marker = dst .. '/.mkd-version'
 	if not proc.exists(marker) or not proc.exists(dst .. '/' .. spec.check) then
 		return false
 	end
@@ -127,7 +127,7 @@ function M.ensure(localdir, name)
 		proc.rm_rf(dst)
 		proc.mkdir_p(proc.dirname(dst))
 		run_checked({ '/bin/mv', src_root, dst })
-		proc.write_file(dst .. '/.mak4-version', spec.version .. ' ' .. spec.sha256 .. '\n')
+		proc.write_file(dst .. '/.mkd-version', spec.version .. ' ' .. spec.sha256 .. '\n')
 	end)
 	proc.rm_rf(stage)
 	if not ok then error(err, 0) end
@@ -138,7 +138,7 @@ function M.locate(localdir, name)
 	local spec = assert(M.specs[name], 'unknown research tool: ' .. tostring(name))
 	local dst = M.tool_dir(localdir, name)
 	if proc.exists(dst .. '/' .. spec.check) then return dst end
-	local home = os.getenv('MAK4_RESEARCH_TOOLS')
+	local home = os.getenv('MKD_RESEARCH_TOOLS')
 	if home and proc.exists(home .. '/' .. name .. '/' .. spec.check) then
 		return home .. '/' .. name
 	end
@@ -149,7 +149,7 @@ function M.locate(localdir, name)
 	return dst
 end
 
-local SWIFTCALL_BLOCK = [[  <!-- mak4-swiftcall -->
+local SWIFTCALL_BLOCK = [[  <!-- mkd-swiftcall -->
   <prototype name="__swiftcall" extrapop="0" stackshift="0">
     <input>
       <pentry minsize="8" maxsize="8" storage="hiddenret">
@@ -354,16 +354,16 @@ local SWIFTCALL_BLOCK = [[  <!-- mak4-swiftcall -->
       <register name="d31"/>
     </killedbycall>
   </prototype>
-  <!-- /mak4-swiftcall -->]]
+  <!-- /mkd-swiftcall -->]]
 
 function M.patch_swift_cspec(localdir)
 	local ghidra = M.locate(localdir, 'ghidra')
 	local cspec = ghidra .. '/Ghidra/Processors/AARCH64/data/languages/AARCH64_apple.cspec'
 	assert(proc.exists(cspec), 'Missing AARCH64_apple.cspec: ' .. cspec)
 	local text = proc.read_file(cspec)
-	local s, e = text:find('  <!-- mak4-swiftcall -->', 1, true), nil
+	local s, e = text:find('  <!-- mkd-swiftcall -->', 1, true), nil
 	if s then
-		local _, end_e = text:find('  <!-- /mak4-swiftcall -->', s, true)
+		local _, end_e = text:find('  <!-- /mkd-swiftcall -->', s, true)
 		if end_e then
 			local updated = text:sub(1, s - 1) .. SWIFTCALL_BLOCK .. text:sub(end_e + 1)
 			if updated ~= text then proc.write_file(cspec, updated) end
@@ -390,8 +390,8 @@ function M.install_reva(localdir)
 	assert(proc.exists(reva .. '/' .. M.specs.reva.check), 'ReVa is missing; run scripts/reverse.lua setup')
 	assert(proc.exists(src), 'Missing ReVa launcher source: ' .. src)
 	local ext = ghidra .. '/Ghidra/Extensions/reverse-engineering-assistant'
-	local jar = ext .. '/lib/mak4-reva-launcher.jar'
-	local marker = ext .. '/.mak4-reva'
+	local jar = ext .. '/lib/mkd-reva-launcher.jar'
+	local marker = ext .. '/.mkd-reva'
 	local stamp = M.specs.reva.version .. ' ' .. M.specs.reva.sha256 .. ' ' .. proc.sha256(proc.read_file(src))
 	if proc.exists(jar) and proc.exists(marker)
 		and proc.read_file(marker):match('^%s*(.-)%s*$') == stamp then

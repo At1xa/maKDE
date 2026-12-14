@@ -5,13 +5,13 @@ Forward public status-item accessibility actions.
 ```c
 #include "status-ax.h"
 
-id mak4_status_accessibility(id view, int menu);
-id mak4_status_accessibility_request(const char *request);
-int mak4_status_accessibility_request_context(id view, int menu, id request,
+id mkd_status_accessibility(id view, int menu);
+id mkd_status_accessibility_request(const char *request);
+int mkd_status_accessibility_request_context(id view, int menu, id request,
                                               long window,
                                               void (^set_event)(NSEvent *),
                                               BOOL (^present)(void));
-int mak4_status_navigate(id root, unsigned long type, unsigned keycode,
+int mkd_status_navigate(id root, unsigned long type, unsigned keycode,
                          unsigned long flags, long window,
                          void (^set_event)(NSEvent *));
 ```
@@ -22,9 +22,9 @@ Call on the main thread with own-process Cocoa accessibility objects.
 `src/menubar/status-ax.c` traverses the view's accessibility tree up to
 16 descendant levels to select action targets, build owner metadata, forward
 control actions and handle keyboard navigation.
-`mak4_status_accessibility()` prefers an explicit root label and otherwise uses
+`mkd_status_accessibility()` prefers an explicit root label and otherwise uses
 the unique target's label.
-`mak4_status_accessibility_request_context()` and `mak4_status_navigate()` retain
+`mkd_status_accessibility_request_context()` and `mkd_status_navigate()` retain
 a scoped mouse or keyboard event on the active slot.
 
 ### Owner metadata and action identity
@@ -50,7 +50,7 @@ Application exceptions reject the action and restore the prior event.
 
 ### Keyboard navigation
 
-`mak4_status_navigate()` in `src/menubar/status-ax.c` cycles published control identities with
+`mkd_status_navigate()` in `src/menubar/status-ax.c` cycles published control identities with
 Tab, Shift-Tab and Left or Right. Space and Return activate the focused
 identity through the same owner action context. Reordering preserves focus;
 removal or replacement invalidates activation until navigation selects a new
@@ -73,11 +73,11 @@ previous behavior. Neither path creates a native status backing.
 
 ## Return Values
 
-`mak4_status_accessibility()` returns an action-metadata dictionary or `nil`.
+`mkd_status_accessibility()` returns an action-metadata dictionary or `nil`.
 
-`mak4_status_accessibility_request()` decodes `remote-ax` tokens into an array or `nil`.
+`mkd_status_accessibility_request()` decodes `remote-ax` tokens into an array or `nil`.
 
-`mak4_status_accessibility_request_context()` and `mak4_status_navigate()` return 1 when handled and 0 otherwise.
+`mkd_status_accessibility_request_context()` and `mkd_status_navigate()` return 1 when handled and 0 otherwise.
 
 ## Tests
 

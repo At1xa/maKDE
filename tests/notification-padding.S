@@ -1,7 +1,7 @@
 .text
 .p2align 2
-.globl _mak4_test_notification_padding
-_mak4_test_notification_padding:
+.globl _mkd_test_notification_padding
+_mkd_test_notification_padding:
 	pacibsp
 	stp x29, x30, [sp, #-64]!
 	stp x19, x23, [sp, #16]
@@ -12,8 +12,8 @@ _mak4_test_notification_padding:
 	mov x19, x1
 	mov x0, x19
 	bl thickness
-.globl _mak4_test_padding_sequence
-_mak4_test_padding_sequence:
+.globl _mkd_test_padding_sequence
+_mkd_test_padding_sequence:
 	mov.16b v11, v0
 	mov x0, x19
 	bl release
@@ -38,12 +38,12 @@ _mak4_test_padding_sequence:
 	ldp x29, x30, [sp], #64
 	retab
 thickness:
-	adrp x1, _mak4_test_thickness_selector@PAGE
-	ldr x1, [x1, _mak4_test_thickness_selector@PAGEOFF]
+	adrp x1, _mkd_test_thickness_selector@PAGE
+	ldr x1, [x1, _mkd_test_thickness_selector@PAGEOFF]
 	b _objc_msgSend
 revealed:
-	adrp x1, _mak4_test_revealed_selector@PAGE
-	ldr x1, [x1, _mak4_test_revealed_selector@PAGEOFF]
+	adrp x1, _mkd_test_revealed_selector@PAGE
+	ldr x1, [x1, _mkd_test_revealed_selector@PAGEOFF]
 	b _objc_msgSend
 release:
 	ret

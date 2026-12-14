@@ -111,7 +111,7 @@ request(int message)
 	char *text = NULL;
 	CFIndex len;
 
-	host = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
+	host = CFMessagePortCreateRemote(NULL, CFSTR("org.makde.panel.host"));
 	if (!host)
 		return NULL;
 	if (CFMessagePortSendRequest(host, message, NULL, .2, .2,
@@ -357,9 +357,9 @@ fullscreen_app(CGPoint *toolbar, pid_t owner)
 
 	if (front && candidate_is_fullscreen(front, toolbar, owner))
 		return front;
-	n = mak4_count(apps);
+	n = mkd_count(apps);
 	for (i = 0; i < n; i++) {
-		id candidate = mak4_at(apps, i);
+		id candidate = mkd_at(apps, i);
 
 		if (candidate == front)
 			continue;
@@ -496,7 +496,7 @@ window_found_on_space(void *ctx)
 	struct window_wait *w = ctx;
 	char text[65536], *line, *save = NULL;
 
-	if (!mak4_fade_channel_read(text, sizeof(text), NULL))
+	if (!mkd_fade_channel_read(text, sizeof(text), NULL))
 		return 0;
 	for (line = strtok_r(text, "\n", &save); line;
 	     line = strtok_r(NULL, "\n", &save)) {
@@ -566,9 +566,9 @@ textedit_app_found(void *ctx)
 	                  STR("com.apple.TextEdit"));
 	id first;
 
-	if (!running || mak4_count(running) == 0)
+	if (!running || mkd_count(running) == 0)
 		return 0;
-	first = mak4_at(running, 0);
+	first = mkd_at(running, 0);
 	CFRetain(first);
 	*w->app = first;
 	return 1;
@@ -604,13 +604,13 @@ probe_window_found(void *ctx)
 	id running = MSG1(id, CLS("NSRunningApplication"),
 	                  "runningApplicationsWithBundleIdentifier:", id,
 	                  STR("com.apple.TextEdit"));
-	unsigned long i, n = mak4_count(running);
+	unsigned long i, n = mkd_count(running);
 	AXUIElementRef best = NULL;
 	id best_app = nil;
 	int best_score = 0;
 
 	for (i = 0; i < n; i++) {
-		id candidate = mak4_at(running, i);
+		id candidate = mkd_at(running, i);
 		pid_t pid = MSG(int, candidate, "processIdentifier");
 		AXUIElementRef app_el = AXUIElementCreateApplication(pid);
 		CFTypeRef windows = NULL;
@@ -837,14 +837,14 @@ main(int argc, char **argv)
 		struct textedit_app_wait taw;
 		struct probe_window_wait pww;
 
-		if (running && mak4_count(running) > 0) {
-			te_app = mak4_at(running, 0);
+		if (running && mkd_count(running) > 0) {
+			te_app = mkd_at(running, 0);
 			CFRetain(te_app);
 			launched_textedit = 0;
 		} else {
 			launched_textedit = 1;
 		}
-		test_mkdtemp(directory, sizeof(directory), "mak4-reveal");
+		test_mkdtemp(directory, sizeof(directory), "mkd-reveal");
 		snprintf(probe_path, sizeof(probe_path), "%s/probe.txt",
 		         directory);
 		test_write_text(probe_path, "");
@@ -963,7 +963,7 @@ main(int argc, char **argv)
 		move_ptr(toolbar_point);
 		printf("toolbarRevealStart=%.6f "
 		       "wall=%llu\ntoolbarPoint={%.3f,%.3f}\n",
-		       mak4_space_reveal_read(wall), wall, toolbar_point.x,
+		       mkd_space_reveal_read(wall), wall, toolbar_point.x,
 		       toolbar_point.y);
 		held = 1;
 		deadline = CFAbsoluteTimeGetCurrent() + hold;
@@ -979,7 +979,7 @@ main(int argc, char **argv)
 					       "remaining=%.3f "
 					       "nativeReveal=%.6f\n",
 					       y, rem,
-					       mak4_space_reveal_read(wall));
+					       mkd_space_reveal_read(wall));
 				}
 				held = 0;
 			}

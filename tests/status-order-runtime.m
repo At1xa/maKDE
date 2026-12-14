@@ -15,8 +15,8 @@ static uint64_t ids[3], identities[3];
 @interface OrderHostedView : NSView
 @end
 @implementation OrderHostedView
-- (BOOL)mak4OwnTrayView { return YES; }
-- (BOOL)mak4WindowlessTrayView { return NO; }
+- (BOOL)mkdOwnTrayView { return YES; }
+- (BOOL)mkdWindowlessTrayView { return NO; }
 @end
 
 static CFDataRef
@@ -53,16 +53,16 @@ verify_mixed_layout(void)
 	    @"sequence": @2, @"raster": @YES};
 	NSMutableArray *groups = [@[@{@"pid": @17, @"surfaces": @[raster, NSNull.null, hosted]}] mutableCopy];
 	double width;
-	NSArray *layout = mak4_tray_layout(groups, 48, &width);
+	NSArray *layout = mkd_tray_layout(groups, 48, &width);
 
 	CHECK(layout.count == 2 && width == 64);
 	CHECK([layout[0][@"key"] isEqual:@"tray/17/8"] && !layout[0][@"raster"]);
 	CHECK([layout[1][@"key"] isEqual:@"tray/17/18446744073709551615"]);
 	CHECK(!hosted[@"pid"] && !raster[@"x"]);
-	mak4_tray_add_keyboard(groups, 1);
-	mak4_tray_add_keyboard(groups, 1);
+	mkd_tray_add_keyboard(groups, 1);
+	mkd_tray_add_keyboard(groups, 1);
 	CHECK(groups.count == 2);
-	layout = mak4_tray_layout(groups, 48, &width);
+	layout = mkd_tray_layout(groups, 48, &width);
 	CHECK(layout.count == 3 && [layout[0][@"applet"] isEqual:@"keyboard"]);
 }
 
@@ -75,7 +75,7 @@ ordered(NSString *expected)
 
 	if ([group[@"surfaces"] count] != expected.length)
 		return NO;
-	layout = mak4_tray_layout(@[group], 48, &width);
+	layout = mkd_tray_layout(@[group], 48, &width);
 	if (layout.count != expected.length)
 		return NO;
 	for (i = 0; i < expected.length; i++) {
@@ -128,15 +128,15 @@ main(int argc, char **argv)
 			return 2;
 		}
 		suffix = [NSString stringWithFormat:@"order-fixture-%d", getpid()];
-		setenv("MAK4_PANEL_CHANNEL", suffix.UTF8String, 1);
+		setenv("MKD_PANEL_CHANNEL", suffix.UTF8String, 1);
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-		portname = [@"org.mak4.panel.host." stringByAppendingString:suffix];
+		portname = [@"org.makde.panel.host." stringByAppendingString:suffix];
 		port = CFMessagePortCreateLocal(NULL, (__bridge CFStringRef)portname, receive, &context, NULL);
 		if (!port) return 2;
 		source = CFMessagePortCreateRunLoopSource(NULL, port, 0);
 		CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-		if (mak4_status_pixels_listen([@"org.mak4.panel.status-pixels."
+		if (mkd_status_pixels_listen([@"org.makde.panel.status-pixels."
 		    stringByAppendingString:suffix].UTF8String, &pixels) != KERN_SUCCESS)
 			return 2;
 		forget();
@@ -151,10 +151,10 @@ main(int argc, char **argv)
 		last.button.title = @"C";
 		ids[2] = last.button.window.windowNumber;
 		library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-		call = library ? dlsym(library, "mak4_menubar_status_call") : NULL;
-		state = library ? dlsym(library, "mak4_status_lifecycle_state") : NULL;
+		call = library ? dlsym(library, "mkd_menubar_status_call") : NULL;
+		state = library ? dlsym(library, "mkd_status_lifecycle_state") : NULL;
 		if (!call || !state) return 2;
-		test_mkdtemp(dir, sizeof(dir), "mak4-order");
+		test_mkdtemp(dir, sizeof(dir), "mkd-order");
 		test_write_bar_json(@(dir), @{
 			@"location": @"top", @"thickness": @48,
 			@"integrated": @YES, @"customViews": @YES
@@ -221,7 +221,7 @@ main(int argc, char **argv)
 			CFRelease(source);
 			CFMessagePortInvalidate(port);
 			CFRelease(port);
-			mak4_status_pixels_close(pixels);
+			mkd_status_pixels_close(pixels);
 		}
 		return result;
 	}

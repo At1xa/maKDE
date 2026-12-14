@@ -21,13 +21,13 @@ struct owner {
 
 struct badges {
 	char *svc;
-	struct mak4_dock_server *srv;
-	struct mak4_weak *weak;
+	struct mkd_dock_server *srv;
+	struct mkd_weak *weak;
 	struct owner *owns;
 	size_t nown, ocap, gen;
 	int serving;
-	Mak4DockBadgesChangedFn changed;
-	Mak4DockBadgesDiedFn died;
+	MkdDockBadgesChangedFn changed;
+	MkdDockBadgesDiedFn died;
 	void *changed_ctx, *died_ctx;
 };
 
@@ -43,8 +43,8 @@ badges_data(id o)
 static void
 main_only(void)
 {
-	if (!mak4_mainthread())
-		mak4_raise(STR("NSInternalInconsistencyException"),
+	if (!mkd_mainthread())
+		mkd_raise(STR("NSInternalInconsistencyException"),
 		           "Badges run on the main thread");
 }
 
@@ -63,9 +63,9 @@ publish(struct badges *s, int clear)
 	}
 	if (!s->changed)
 		return;
-	dict = mak4_dict();
+	dict = mkd_dict();
 	for (i = 0; i < s->nown; i++)
-		mak4_set(dict, mak4_integer(s->owns[i].pid),
+		mkd_set(dict, mkd_integer(s->owns[i].pid),
 		         (id)s->owns[i].label);
 	s->changed(dict, s->changed_ctx);
 }
@@ -73,17 +73,17 @@ publish(struct badges *s, int clear)
 static void
 badges_async(struct badges *s, size_t gen, void (^fn)(struct badges *))
 {
-	struct mak4_weak *w = mak4_weak_retain(s->weak);
+	struct mkd_weak *w = mkd_weak_retain(s->weak);
 
 	dispatch_async(dispatch_get_main_queue(), ^{
-	  id o = mak4_weak_load(w);
+	  id o = mkd_weak_load(w);
 	  struct badges *b = o && __atomic_load_n(&badges_data(o)->gen,
 		                                  __ATOMIC_ACQUIRE) == gen ?
 		                     badges_data(o) :
 		                     NULL;
 	  fn(b);
-	  mak4_rel(o);
-	  mak4_weak_release(w);
+	  mkd_rel(o);
+	  mkd_weak_release(w);
 	});
 }
 
@@ -171,12 +171,12 @@ on_srv_badge(int pid, const char *lbl, int ver, void *ctx)
 static void
 stop_run(struct badges *s, int sync)
 {
-	struct mak4_dock_server *srv = s->srv;
+	struct mkd_dock_server *srv = s->srv;
 
 	__atomic_add_fetch(&s->gen, 1, __ATOMIC_RELEASE);
 	s->srv = NULL;
 	if (srv)
-		mak4_dock_server_stop(srv);
+		mkd_dock_server_stop(srv);
 	s->serving = 0;
 	if (sync)
 		publish(s, 1);
@@ -191,33 +191,33 @@ b_dealloc(id self, SEL cmd)
 	stop_run(s, 0);
 	for (i = 0; i < s->nown; i++)
 		CFRelease(s->owns[i].label);
-	mak4_weak_release(s->weak);
+	mkd_weak_release(s->weak);
 	free(s->owns);
 	free(s->svc);
 	MSUPER(void, self, objc_getClass("NSObject"), cmd);
 }
 
 id
-mak4_dock_badges_create(const char *daemon, const char *service)
+mkd_dock_badges_create(const char *daemon, const char *service)
 {
-	static const struct mak4_method_desc m = { "dealloc", (IMP)b_dealloc,
+	static const struct mkd_method_desc m = { "dealloc", (IMP)b_dealloc,
 	                                           0 };
 	id o;
 
 	(void)daemon;
 	if (!b_cls)
-		b_cls = mak4_define_class("NSObject", "MAK4DockBadges_",
+		b_cls = mkd_define_class("NSObject", "MKDDockBadges_",
 		                          sizeof(struct badges), &m, 1,
 		                          &b_off);
 	if (!b_cls || !(o = MID(MID((id)b_cls, "alloc"), "init")))
 		return 0;
-	badges_data(o)->weak = mak4_weak_new(o);
+	badges_data(o)->weak = mkd_weak_new(o);
 	badges_data(o)->svc = service ? strdup(service) : NULL;
-	return mak4_ar(o);
+	return mkd_ar(o);
 }
 
 void
-mak4_dock_badges_set_changed(id o, Mak4DockBadgesChangedFn fn, void *ctx)
+mkd_dock_badges_set_changed(id o, MkdDockBadgesChangedFn fn, void *ctx)
 {
 	if (!o)
 		return;
@@ -226,7 +226,7 @@ mak4_dock_badges_set_changed(id o, Mak4DockBadgesChangedFn fn, void *ctx)
 }
 
 void
-mak4_dock_badges_set_died(id o, Mak4DockBadgesDiedFn fn, void *ctx)
+mkd_dock_badges_set_died(id o, MkdDockBadgesDiedFn fn, void *ctx)
 {
 	if (!o)
 		return;
@@ -235,13 +235,13 @@ mak4_dock_badges_set_died(id o, Mak4DockBadgesDiedFn fn, void *ctx)
 }
 
 int
-mak4_dock_badges_running(id o)
+mkd_dock_badges_running(id o)
 {
 	return o && badges_data(o)->srv != NULL;
 }
 
 void
-mak4_dock_badges_stop(id o)
+mkd_dock_badges_stop(id o)
 {
 	if (!o)
 		return;
@@ -250,7 +250,7 @@ mak4_dock_badges_stop(id o)
 }
 
 int
-mak4_dock_badges_start(id o, id *error)
+mkd_dock_badges_start(id o, id *error)
 {
 	struct badges *s;
 	int err = EINVAL;
@@ -265,7 +265,7 @@ mak4_dock_badges_start(id o, id *error)
 		goto err_out;
 	s->serving = 0;
 	__atomic_add_fetch(&s->gen, 1, __ATOMIC_RELEASE);
-	if ((s->srv = mak4_dock_server_start(s->svc, on_srv_event,
+	if ((s->srv = mkd_dock_server_start(s->svc, on_srv_event,
 	                                     on_srv_badge, s, &err)))
 		return 1;
 err_out:

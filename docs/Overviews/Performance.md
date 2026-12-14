@@ -1,6 +1,6 @@
 Performance constraints and measurement commands.
 
-**mak4** keeps **mak4 1** and **mak4 0** within a 500 ms budget.
+**mkd** keeps **mkd 1** and **mkd 0** within a 500 ms budget.
 Drawing and reveal frames avoid file reads, window enumeration and surface
 rebuilds.
 Run **make test** for offline safeguards, or
@@ -16,10 +16,10 @@ and the Plasma touch debounce drive docking without polling.
 
 ### Panel rendering and assets
 
-Background opacity uses Core Animation, lazy opaque assets (skipped in translucent mode), and dual-gated `CABackdropLayer` disabling via `mak4_panel_bg_set_visible`.
+Background opacity uses Core Animation, lazy opaque assets (skipped in translucent mode), and dual-gated `CABackdropLayer` disabling via `mkd_panel_bg_set_visible`.
 Unchanged targets preserve the existing animation. Docking animation must reuse
 background windows and stretch artwork instead of rebuilding surfaces per frame.
-`MAK4AXMenuView` (`fallback`) views allocate lazily per Space window only when a
+`MKDAXMenuView` (`fallback`) views allocate lazily per Space window only when a
 remote menu target or AX fallback owner requires a title view.
 
 Task views share immutable artwork and icon caches. Workspace/preference events
@@ -54,7 +54,7 @@ Exact pixel reconstruction, padded rows and row-dependent cap widths are checked
 [frame-piece classifier](../Library/Frame-Piece.md).
 
 `cpanel()` in `src/menubar/owner-ctl.c` streams theme hashes and cache verification with 16 KB stack buffers instead of loading whole files.
-`src/mak4.c` passes `MAK4_MENU_INITIALIZED=1` to skip redundant initial injections
+`src/mkd.c` passes `MKD_MENU_INITIALIZED=1` to skip redundant initial injections
 in `menubar-bar`.
 
 The WindowServer runtime retires native outputs and drops capture scale to `0.5x` on HiDPI displays when `NoiseStrength` is 0.
@@ -66,7 +66,7 @@ Runtime replacement replays the recorded retirement settings.
 The controller records job peak RSS through wait4, without a measurement
 subprocess. Root commands also contribute their peak through the broker.
 
-`MAK4_PROFILE_PANEL=1` logs background, content, remote, display and commit durations;
+`MKD_PROFILE_PANEL=1` logs background, content, remote, display and commit durations;
 `panel -s` reports animationFrames and animationMaxMs. These are own-process
 timings, not whole-desktop measurements.
 
@@ -74,12 +74,12 @@ Run `make test` for functional safeguards. Record the machine, scenario and
 sample count with a measurement. A short idle observation or synthetic click
 fixture does not establish whole-desktop performance.
 
-`MAK4_TIMING=1` also records capability preparation and binding durations in
-the status-owner log. Module jobs with `MAK4_PARTS` set write separate
+`MKD_TIMING=1` also records capability preparation and binding durations in
+the status-owner log. Module jobs with `MKD_PARTS` set write separate
 `panel-icons.time`, `panel-transport.time` and `panel-status.time` records.
 These isolate icon setup, host transport readiness and status adoption.
 
-Both **mak4 0** and **mak4 1** have a 500 ms budget.
+Both **mkd 0** and **mkd 1** have a 500 ms budget.
 
 ### File fingerprints
 
@@ -134,7 +134,7 @@ for both owners before recording the selected icons and reporting success.
 lifetime, preview and status-launch execution budgets.
 **make test-performance-live** verifies live fullscreen reveal
 and live menu and injection tests within their time budgets.
-**luajit scripts/bench-mak4.lua** benchmarks native **mak4 0** against active **mak4 1** footprint, CPU, wakeups, and toggle latency.
+**luajit scripts/bench-mkd.lua** benchmarks native **mkd 0** against active **mkd 1** footprint, CPU, wakeups, and toggle latency.
 The benchmark tracks `MenuBarAgent`, `DockHelper`, and `TextInputMenuAgent` alongside core system processes.
 
 ## See Also

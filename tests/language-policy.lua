@@ -31,7 +31,7 @@ for rel in res.out:gmatch('[^\n]+') do
 		if proc.exists(full) and not proc.is_dir(full) and not proc.is_link(full) then
 			checked = checked + 1
 			local ext = rel:match('%.([^./]+)$')
-			if ext and banned_ext[ext:lower()] then
+			if ext and banned_ext[ext:lower()] and not rel:match('^Casks/[^/]+%.rb$') then
 				fail(rel, 'disallowed file extension .' .. ext)
 			end
 			local data = proc.read_file(full)

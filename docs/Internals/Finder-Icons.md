@@ -38,7 +38,7 @@ The parser matches two version 9 formats: 8-bit sRGB RGBA (`0x00200000`, 4
 bytes per pixel) and 16-bit half-float RGBA (`0x00400201`, 8 bytes per pixel).
 Extended sRGB half-float records preserve HDR headroom in the header.
 Repainting preserves the matched header and writes from the pixel offset.
-`mak4_icon_bitmap_rgba8` converts half-float or 8-bit records to premultiplied
+`mkd_icon_bitmap_rgba8` converts half-float or 8-bit records to premultiplied
 8-bit RGBA for sizing audits.
 
 IconFoundation on 26B131 has arm64e UUID

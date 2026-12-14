@@ -48,7 +48,7 @@ When `no_dock` is set in panel mode:
   `-[_TtC8DockCore8WVExpose setDockInfoWithDisplayID:currentInset:maximumInset:orientation:]`
   during Dock retirement and replays the saved values during `lc_restore()`.
 
-In menu-bar-only mode (**mak4 -m 1**, `no_dock` cleared), `src/overview/tiling-reserve.c`
+In menu-bar-only mode (**mkd -m 1**, `no_dock` cleared), `src/overview/tiling-reserve.c`
 leaves or restores native Dock insets intact.
 When WindowManager teardown runs, saved `ScreenDisplayProvider` Dock insets, code
 pages and imports are restored before unloading `overview-wallpaper.dylib`.
@@ -64,17 +64,17 @@ both top and bottom panels.
 1. **panel-items server-settings** emits `outputs-retire`, `kawase-*` and
    `overview-tiling <top> <bottom>` (and **panel-items tiling** prints
    `<top> <bottom>`).
-2. **mak4** forwards `<top> <bottom> <no_dock>` to
-   **mak4-windowserver overview-tiling**, which invokes
-   `mak4_overview_call("tiling", ...)` in WindowManager.
+2. **mkd** forwards `<top> <bottom> <no_dock>` to
+   **mkd-windowserver overview-tiling**, which invokes
+   `mkd_overview_call("tiling", ...)` in WindowManager.
 3. Because `com.apple.WindowManager.sb` lacks `distributed-notification-post`,
-   the unsandboxed **mak4** process posts the distributed
+   the unsandboxed **mkd** process posts the distributed
    `AppleInterfaceMenuBarHidingChangedNotification` to trigger an immediate
    `Display.Storage` rebuild.
 
-**mak4-windowserver overview-tiling-status** queries `mak4_overview_call("tiling-status", ...)`
+**mkd-windowserver overview-tiling-status** queries `mkd_overview_call("tiling-status", ...)`
 to inspect active reserves, hook hit counts, layout height and Dock inset state.
-**mak4-windowserver overview-unload** and **restore** restore the original
+**mkd-windowserver overview-unload** and **restore** restore the original
 imports, code pages and Dock insets synchronously before unloading
 `overview-wallpaper.dylib`.
 
@@ -99,7 +99,7 @@ imports, code pages and Dock insets synchronously before unloading
 - `src/panel/server-settings.c`: Top and bottom reserve calculation.
 - `src/windowserver.c`: `overview-tiling` and `overview-tiling-status` command
   handling.
-- `src/mak4.c`: `no_dock` forwarding and distributed notification refresh.
+- `src/mkd.c`: `no_dock` forwarding and distributed notification refresh.
 - `tests/tiling-reserve.c`: Reserve parsing, admission and fail-closed checks.
 
 ## See Also

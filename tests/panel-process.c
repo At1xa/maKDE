@@ -2,7 +2,7 @@
 #include <signal.h>
 #include "../src/panel/process.h"
 
-static char path[] = "/tmp/mak4-panel-process.XXXXXX";
+static char path[] = "/tmp/mkd-panel-process.XXXXXX";
 static char log_path[64], gate[64];
 static pid_t child, listener, owner_pid;
 
@@ -28,7 +28,7 @@ logged_pid(void)
 }
 
 static pid_t spawn(char **argv, int timeout, int serving) {
-	return mak4_panel_spawn(path, log_path, argv, timeout, serving);
+	return mkd_panel_spawn(path, log_path, argv, timeout, serving);
 }
 
 int
@@ -60,13 +60,13 @@ main(void)
 	CHECK(read(pipefd[0], &c, 1) == 1);
 	close(pipefd[0]);
 	test_write_text(path, "malformed\n");
-	CHECK(!mak4_panel_alive(path) && mak4_panel_stop(path, 0) == 0 &&
-	    access(path, F_OK) < 0 && !mak4_panel_alive(path));
+	CHECK(!mkd_panel_alive(path) && mkd_panel_stop(path, 0) == 0 &&
+	    access(path, F_OK) < 0 && !mkd_panel_alive(path));
 	test_write_text(path, "0 invalid\n");
-	CHECK(!mak4_panel_alive(path));
+	CHECK(!mkd_panel_alive(path));
 	snprintf(text, sizeof(text), "%d wrong start time\n", (int)child);
 	test_write_text(path, text);
-	CHECK(!mak4_panel_alive(path) && mak4_panel_stop(path, 0) == 0 && kill(child, 0) == 0);
+	CHECK(!mkd_panel_alive(path) && mkd_panel_stop(path, 0) == 0 && kill(child, 0) == 0);
 	puts("PASS: malformed records, absent files and mismatched birth "
 	    "time do not signal the process");
 
@@ -80,11 +80,11 @@ main(void)
 	unlink(path);
 	kill(child, SIGKILL);
 	waitpid(child, NULL, 0);
-	child = spawn((char *[]){(char *)helper, "/usr/bin/env", "MAK4_PROCESS_TEST=1",
+	child = spawn((char *[]){(char *)helper, "/usr/bin/env", "MKD_PROCESS_TEST=1",
 	    (char *)fixture, "delayed", (char *)literal, inherit, NULL}, 10000, -1);
-	CHECK(child > 0 && mak4_panel_alive(path) == 1 && kill(child, SIGHUP) == 0);
+	CHECK(child > 0 && mkd_panel_alive(path) == 1 && kill(child, SIGHUP) == 0);
 	usleep(10000);
-	CHECK(mak4_panel_alive(path) == 1);
+	CHECK(mkd_panel_alive(path) == 1);
 	test_read_buf(path, buf, sizeof(buf));
 	sp = strchr(buf, ' ');
 	CHECK(sp && atoi(buf) == child && !strstr(sp, "  "));
@@ -95,18 +95,18 @@ main(void)
 	CHECK(strstr(buf, text) && strstr(buf, "inherited=-1"));
 	CHECK(spawn((char *[]){(char *)helper, (char *)fixture, "ready", NULL}, 10000, -1) < 0);
 	close(fd);
-	CHECK(mak4_panel_stop(path, 0) == 0 && waitpid(child, NULL, 0) == child);
+	CHECK(mkd_panel_stop(path, 0) == 0 && waitpid(child, NULL, 0) == child);
 	child = 0;
 	puts("PASS: readiness, detached session, ignored HUP, literal "
 	    "arguments and descriptor isolation");
 
 	/* A TERM-resistant record is killed, a drain keeps it. */
 	child = spawn((char *[]){(char *)fixture, "stubborn", NULL}, 10000, -1);
-	CHECK(child > 0 && mak4_panel_stop(path, 20) < 0);
-	CHECK(mak4_panel_alive(path) == 1 && kill(child, 0) == 0);
-	CHECK(mak4_panel_stop(path, 0) == 0 && waitpid(child, &status, 0) == child);
+	CHECK(child > 0 && mkd_panel_stop(path, 20) < 0);
+	CHECK(mkd_panel_alive(path) == 1 && kill(child, 0) == 0);
+	CHECK(mkd_panel_stop(path, 0) == 0 && waitpid(child, &status, 0) == child);
 	child = 0;
-	CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL && !mak4_panel_alive(path));
+	CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL && !mkd_panel_alive(path));
 	puts("PASS: drain timeout keeps the child and its record; stop "
 	    "kills a TERM-resistant child before removing the record");
 
@@ -124,7 +124,7 @@ main(void)
 	close(serving[0]);
 	CHECK(child > 0 && waitpid(listener, &status, 0) == listener && status == 0);
 	listener = 0;
-	CHECK(mak4_panel_alive(path) == 1 && mak4_panel_stop(path, 0) == 0 &&
+	CHECK(mkd_panel_alive(path) == 1 && mkd_panel_stop(path, 0) == 0 &&
 	    waitpid(child, NULL, 0) == child);
 	child = 0;
 	unlink(gate);
@@ -132,18 +132,18 @@ main(void)
 	    "readiness and PID publication");
 
 	child = spawn((char *[]){(char *)helper, (char *)fixture, "holds", NULL}, 1000, -1);
-	CHECK(child > 0 && mak4_panel_alive(path) == 1);
-	CHECK(mak4_panel_stop(path, 0) == 0 && waitpid(child, NULL, 0) == child);
+	CHECK(child > 0 && mkd_panel_alive(path) == 1);
+	CHECK(mkd_panel_stop(path, 0) == 0 && waitpid(child, NULL, 0) == child);
 	child = 0;
 	CHECK(pipe(serving) == 0 && close(serving[0]) == 0);
 	CHECK(spawn((char *[]){(char *)helper, (char *)fixture, "ready", NULL},
 	    1000, serving[1]) < 0);
-	CHECK(!mak4_panel_alive(path));
+	CHECK(!mkd_panel_alive(path));
 	CHECK(spawn((char *[]){(char *)helper, (char *)fixture, "closed", NULL},
 	    1000, -1) < 0);
-	CHECK(!mak4_panel_alive(path));
-	CHECK(mkdir(path, 0700) == 0 && mak4_panel_alive(path) < 0);
-	CHECK(mak4_panel_stop(path, 0) < 0 && rmdir(path) == 0);
+	CHECK(!mkd_panel_alive(path));
+	CHECK(mkdir(path, 0700) == 0 && mkd_panel_alive(path) < 0);
+	CHECK(mkd_panel_stop(path, 0) < 0 && rmdir(path) == 0);
 	puts("PASS: nested holds, closed readiness pipes, disconnected listeners and unreadable records");
 
 	for (i = 0; i < TEST_LEN(modes); i++) {
@@ -158,21 +158,21 @@ main(void)
 		CHECK(read(serving[0], &c, 1) == 0);
 		close(serving[0]);
 		pid = logged_pid();
-		CHECK(pid > 0 && kill(pid, 0) < 0 && !mak4_panel_alive(path));
+		CHECK(pid > 0 && kill(pid, 0) < 0 && !mkd_panel_alive(path));
 	}
 	CHECK(spawn((char *[]){(char *)fixture, "wrong-stubborn", NULL}, 100, -1) < 0);
 	{
 		pid_t pid = logged_pid();
-		CHECK(pid > 0 && kill(pid, 0) < 0 && !mak4_panel_alive(path));
+		CHECK(pid > 0 && kill(pid, 0) < 0 && !mkd_panel_alive(path));
 	}
-	CHECK(spawn((char *[]){(char *)helper, "/nonexistent/mak4", NULL}, 1000, -1) < 0);
-	CHECK(spawn((char *[]){"/nonexistent/mak4", NULL}, 1000, -1) < 0);
-	CHECK(!mak4_panel_alive(path));
+	CHECK(spawn((char *[]){(char *)helper, "/nonexistent/makde", NULL}, 1000, -1) < 0);
+	CHECK(spawn((char *[]){"/nonexistent/makde", NULL}, 1000, -1) < 0);
+	CHECK(!mkd_panel_alive(path));
 	puts("PASS: early exit, invalid acknowledgement, timeout and exec "
 	    "failures leave no child or PID record");
-	CHECK(mak4_mach_service_alive("org.mak4.nonexistent.test.service") ==
+	CHECK(mkd_mach_service_alive("org.makde.nonexistent.test.service") ==
 	      0);
-	CHECK(mak4_panel_stop_matching("mak4-nonexistent-exe-test", NULL, 0) ==
+	CHECK(mkd_panel_stop_matching("mkd-nonexistent-exe-test", NULL, 0) ==
 	      0);
 	puts("PASS: mach service probe and matching stop ignore nonexistent "
 	     "targets");

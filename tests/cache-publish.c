@@ -21,7 +21,7 @@ main(void)
 	int i, j, ready[2], fd;
 	char token;
 
-	test_mkdtemp(root, sizeof(root), "mak4-cache");
+	test_mkdtemp(root, sizeof(root), "mkd-cache");
 	snprintf(cached, sizeof(cached), "%s/cached", root);
 	snprintf(temporary, sizeof(temporary), "%s/temporary", root);
 	test_write_textf(temporary, "pieces.tsv", "complete");

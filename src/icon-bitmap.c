@@ -7,11 +7,11 @@
         if (c) \
         return 0
 int
-mak4_icon_bitmap_read(const void *data, size_t size,
-                      struct mak4_icon_bitmap *bm)
+mkd_icon_bitmap_read(const void *data, size_t size,
+                      struct mkd_icon_bitmap *bm)
 {
 	const unsigned char *b = data;
-	struct mak4_icon_bitmap h = { 0 };
+	struct mkd_icon_bitmap h = { 0 };
 	uint32_t lay = 0;
 	size_t px;
 	R0(!b || !bm || size < 36);
@@ -25,8 +25,8 @@ mak4_icon_bitmap_read(const void *data, size_t size,
 		memcpy(&h.scale, b + 12, 28);
 		memcpy(&h.format, b + 40, 4);
 		h.offset = 48;
-		R0(lay || (h.format != MAK4_ICON_RGBA8 &&
-		           h.format != MAK4_ICON_RGBA16F));
+		R0(lay || (h.format != MKD_ICON_RGBA8 &&
+		           h.format != MKD_ICON_RGBA16F));
 	} else
 		return 0;
 	R0(!isfinite(h.width) || !isfinite(h.height) || h.width < 1 ||
@@ -34,25 +34,25 @@ mak4_icon_bitmap_read(const void *data, size_t size,
 	   h.width != floorf(h.width) || h.height != floorf(h.height) ||
 	   (h.scale != 1 && h.scale != 2));
 	px = (size_t)h.width * h.scale * (size_t)h.height * h.scale *
-	     (h.format == MAK4_ICON_RGBA16F ? 8 : 4);
+	     (h.format == MKD_ICON_RGBA16F ? 8 : 4);
 	return h.length == px && size - h.offset == px ? (*bm = h, 1) : 0;
 }
 int
-mak4_icon_bitmap_rgba8(const void *data, size_t size, unsigned char *out,
+mkd_icon_bitmap_rgba8(const void *data, size_t size, unsigned char *out,
                        size_t osz)
 {
 	const unsigned char *src;
-	struct mak4_icon_bitmap h;
+	struct mkd_icon_bitmap h;
 	size_t i, ch;
 	uint16_t hf;
 	uint32_t s, e, m, bits;
 	int sh;
 	float v;
-	R0(!out || !mak4_icon_bitmap_read(data, size, &h));
+	R0(!out || !mkd_icon_bitmap_read(data, size, &h));
 	ch = (size_t)h.width * h.scale * (size_t)h.height * h.scale * 4;
 	R0(osz < ch);
 	src = (const unsigned char *)data + h.offset;
-	if (h.format != MAK4_ICON_RGBA16F) {
+	if (h.format != MKD_ICON_RGBA16F) {
 		memcpy(out, src, ch);
 		return 1;
 	}

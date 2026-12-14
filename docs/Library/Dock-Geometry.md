@@ -7,7 +7,7 @@ Read the native published Dock rectangle.
 #include <stdint.h>
 #include "native-state.h"
 
-int mak4_dock_geometry_read(struct mak4_dock_geometry *geometry);
+int mkd_dock_geometry_read(struct mkd_dock_geometry *geometry);
 ```
 
 ## Description

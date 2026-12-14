@@ -1,5 +1,5 @@
 // Disable slow Objective-C type metadata analysis on large Mach-O targets.
-// @category mak4
+// @category mkd
 import java.util.Map;
 import ghidra.app.script.GhidraScript;
 

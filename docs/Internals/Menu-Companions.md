@@ -44,7 +44,7 @@ teardown.
 
 Canonical reveal comes from `PKGManagedMenuSpaceGetMenuBarReveal`
 (`0x185e078d8`, minimum of Space `+0x80` and session limit).
-`mak4_reveal_travel()` (`src/menubar/reveal-state.h`) matches `0x185cf9564..0x185cf95b4` bit for bit.
+`mkd_reveal_travel()` (`src/menubar/reveal-state.h`) matches `0x185cf9564..0x185cf95b4` bit for bit.
 `invoke` moves each fullscreen tile companion to bar top plus height minus
 travel, placing revealed title bars directly below the panel.
 
@@ -52,7 +52,7 @@ travel, placing revealed title bars directly below the panel.
 
 Every reveal step reaches the stub.
 The stub compares canonical reveal amounts and posts
-`org.mak4.panel.reveal` so the panel host updates fullscreen targets without an
+`org.makde.panel.reveal` so the panel host updates fullscreen targets without an
 injected app runtime.
 **outputs-status** counts posts and refusals.
 
@@ -96,4 +96,4 @@ scripts/windowserver.lua outputs-trace
 
 Coordinated fullscreen reveal (`0x185e07918`) notifies only fullscreen tile
 connections (`0x185e0827c` and `0x185d1a2c8`).
-The non-tile panel host instead receives `org.mak4.panel.reveal`.
+The non-tile panel host instead receives `org.makde.panel.reveal`.

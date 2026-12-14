@@ -6,11 +6,11 @@ Own status-injection subprocesses through panel shutdown.
 
 `#include "src/panel/status-launch.h"`
 
-`struct mak4_status_launches *mak4_status_launches_create(void);`
+`struct mkd_status_launches *mkd_status_launches_create(void);`
 
-`int mak4_status_launch(struct mak4_status_launches *launches, NSString *root, NSString *state, pid_t pid, void (^finished)(int success));`
+`int mkd_status_launch(struct mkd_status_launches *launches, NSString *root, NSString *state, pid_t pid, void (^finished)(int success));`
 
-`void mak4_status_launches_stop(struct mak4_status_launches *launches);`
+`void mkd_status_launches_stop(struct mkd_status_launches *launches);`
 
 ## Description
 
@@ -28,7 +28,7 @@ succeeded and the target's birth time still matches.
 The host clears its pending launch and allows a failed rebind to retry on
 a later owner notice.
 
-`mak4_status_launches_stop()` cancels pending exit notifications and waits
+`mkd_status_launches_stop()` cancels pending exit notifications and waits
 synchronously for each child. The main run loop does not run during this wait.
 The session removes a finished child before calling its completion block,
 so the block can stop the session without waiting for the same child twice.
@@ -37,12 +37,12 @@ The remaining children receive no completion callbacks.
 Stop accepts NULL. Each dispatch source retains the session until cancellation
 finishes.
 
-mak4 drains the host's process supervisor on shutdown (`src/panel/process.c`).
+mkd drains the host's process supervisor on shutdown (`src/panel/process.c`).
 Drain sends TERM and waits up to 30 seconds without sending KILL.
 If the host remains alive, drain returns failure and retains its PID record.
 Other supervised processes keep the ordinary TERM-then-KILL stop policy.
 
-`mak4 -p 0` waits for host shutdown before restoring recorded status
+`mkd -p 0` waits for host shutdown before restoring recorded status
 owners, so a pending subprocess cannot publish a new status record after
 restoration starts.
 If a native injection times out with a worker still running, its controller

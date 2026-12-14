@@ -1,10 +1,10 @@
 #include "helpers.h"
-#define main mak4_main
-#include "../src/mak4.c"
+#define main mkd_main
+#include "../src/mkd.c"
 #undef main
 
 static int
-run_cli_captured(const char *mak4_root, int argc, char **argv, char **out,
+run_cli_captured(const char *mkd_root, int argc, char **argv, char **out,
                  char **err)
 {
 	int p_out[2], p_err[2], rc;
@@ -19,23 +19,23 @@ run_cli_captured(const char *mak4_root, int argc, char **argv, char **out,
 		      dup2(p_err[1], STDERR_FILENO) >= 0);
 		close(p_out[1]);
 		close(p_err[1]);
-		if (mak4_root) {
+		if (mkd_root) {
 			char data_dir[PATH_MAX], icon_store[PATH_MAX];
 
 			snprintf(data_dir, sizeof(data_dir), "%s/data",
-			         mak4_root);
+			         mkd_root);
 			snprintf(icon_store, sizeof(icon_store),
-			         "%s/icon-store", mak4_root);
-			CHECK(setenv("MAK4_ROOT", mak4_root, 1) == 0);
-			CHECK(setenv("MAK4_CONFIG_DIR", mak4_root, 1) == 0);
-			CHECK(setenv("MAK4_DATA_DIR", data_dir, 1) == 0);
-			CHECK(setenv("MAK4_ICON_STORE", icon_store, 1) == 0);
-			CHECK(setenv("TMPDIR", mak4_root, 1) == 0);
+			         "%s/icon-store", mkd_root);
+			CHECK(setenv("MKD_ROOT", mkd_root, 1) == 0);
+			CHECK(setenv("MKD_CONFIG_DIR", mkd_root, 1) == 0);
+			CHECK(setenv("MKD_DATA_DIR", data_dir, 1) == 0);
+			CHECK(setenv("MKD_ICON_STORE", icon_store, 1) == 0);
+			CHECK(setenv("TMPDIR", mkd_root, 1) == 0);
 			unsetenv("XDG_DATA_HOME");
 			unsetenv("XDG_CONFIG_HOME");
-			unsetenv("MAK4_VENDOR_DIR");
+			unsetenv("MKD_VENDOR_DIR");
 		}
-		rc = mak4_main(argc, argv);
+		rc = mkd_main(argc, argv);
 		fflush(NULL);
 		_exit(rc);
 	}
@@ -65,8 +65,8 @@ static void
 check_subcommand_help(const char *tmp, const char *cmd, const char *needle)
 {
 	char *cases[2][4] = {
-		{ "mak4", (char *)cmd, "-h", NULL },
-		{ "mak4", "-h", (char *)cmd, NULL },
+		{ "mkd", (char *)cmd, "-h", NULL },
+		{ "mkd", "-h", (char *)cmd, NULL },
 	};
 	int i;
 
@@ -78,7 +78,7 @@ int
 main(int argc, char **argv)
 {
 	static const char top_usage[] =
-		"usage: mak4 [-v] [-h [<opt>]] <command> [<args>]\n"
+		"usage: mkd [-v] [-h [<opt>]] <command> [<args>]\n"
 		"\n"
 		"Desktop:\n"
 		"   1                Start saved modules\n"
@@ -98,17 +98,17 @@ main(int argc, char **argv)
 		"\n"
 		"Options:\n"
 		"   -v               Verbose output\n"
-		"   -h [<opt>]       Help for mak4 or <opt>\n"
+		"   -h [<opt>]       Help for mkd or <opt>\n"
 		"\n"
 		"States: OK active, NATV native, HALT stopped by panel, FAIL "
 		"error.\n"
-		"See 'mak4 <opt> -h' or 'man mak4'.\n";
+		"See 'mkd <opt> -h' or 'man mkd'.\n";
 	static const struct {
 		const char *cmd, *needle;
 	} help_cmds[] = {
-		{ "1", "usage: mak4 [-v] 1\n" },
-		{ "0", "usage: mak4 [-v] 0\n" },
-		{ "-s", "usage: mak4 [-v] -s\n" },
+		{ "1", "usage: mkd [-v] 1\n" },
+		{ "0", "usage: mkd [-v] 0\n" },
+		{ "-s", "usage: mkd [-v] -s\n" },
 		{ "-p", "location [VALUE]" },
 		{ "-m", "Applies the theme to Apple's menu bar." },
 		{ "-d", "trash-icon" },
@@ -139,11 +139,11 @@ main(int argc, char **argv)
 	} bad_vals[] = {
 		{ { "-m", NULL },
 		  { "background", "on", "off", "true", "false", NULL },
-		  "takes 1, 0 or -s (see 'mak4 -m -h')" },
+		  "takes 1, 0 or -s (see 'mkd -m -h')" },
 		{ { "-p", NULL },
 		  { "bogus", "on", "off", "status", "true", "verify", NULL },
 		  "takes 1, 0, -s, size, opacity, blur, noise, contrast, "
-		  "floating or location (see 'mak4 -p -h')" },
+		  "floating or location (see 'mkd -p -h')" },
 		{ { "-p", "size" },
 		  { "19", "257", NULL },
 		  "panel size must be an integer from 20 to 256" },
@@ -168,27 +168,27 @@ main(int argc, char **argv)
 		  "panel location must be top or bottom" },
 		{ { "-t", "--icons" },
 		  { "bogus", "on", "true", NULL },
-		  "takes 1, 0 or -s (see 'mak4 -t --icons -h')" },
+		  "takes 1, 0 or -s (see 'mkd -t --icons -h')" },
 		{ { "-d", NULL },
 		  { "bogus", "on", "true", "verify", "test-layout",
 		    "frames-retire", "frames-restore", NULL },
-		  "unknown -d part '%s' (see 'mak4 -d -h')" },
+		  "unknown -d part '%s' (see 'mkd -d -h')" },
 		{ { "-d", "trash-icon" },
 		  { "on", "false", "yes", NULL },
-		  "dock/trash-icon takes 1, 0 or -s (see 'mak4 -d -h')" },
+		  "dock/trash-icon takes 1, 0 or -s (see 'mkd -d -h')" },
 		{ { "-f", "preferences" },
 		  { "off", NULL },
-		  "finder/preferences takes 1, 0 or -s (see 'mak4 -f -h')" },
+		  "finder/preferences takes 1, 0 or -s (see 'mkd -f -h')" },
 		{ { "-b", NULL },
 		  { "on", "false", NULL },
-		  "-b takes 1, 0 or -s (see 'mak4 -b -h')" },
+		  "-b takes 1, 0 or -s (see 'mkd -b -h')" },
 		{ { NULL, NULL },
 		  { "on", "off", "true", "-o", "--bogus", "-V", "--version",
 		    "--help", "--verbose", "app-icon", "build", NULL },
-		  "unknown option '%s' (see 'mak4 -h')" },
+		  "unknown option '%s' (see 'mkd -h')" },
 		{ { "-h", NULL },
 		  { "-o", "--icons", "--folder", "build", "bogus", NULL },
-		  "unknown option '%s' (see 'mak4 -h')" },
+		  "unknown option '%s' (see 'mkd -h')" },
 	};
 	struct {
 		int argc;
@@ -196,30 +196,30 @@ main(int argc, char **argv)
 		const char *err;
 	} bad[] = {
 		{ 5,
-		  { "mak4", "-p", "contrast", "0.3", "0.5", NULL },
+		  { "mkd", "-p", "contrast", "0.3", "0.5", NULL },
 		  "panel contrast takes 1, 0, reset or CONTRAST INTENSITY "
 		  "SATURATION" },
 		{ 6,
-		  { "mak4", "-p", "contrast", "0.3", "0.5", "11", NULL },
+		  { "mkd", "-p", "contrast", "0.3", "0.5", "11", NULL },
 		  "panel contrast values must be numbers from 0 to 10" },
 		{ 6,
-		  { "mak4", "-p", "contrast", "0.3", "-1", "1.0", NULL },
+		  { "mkd", "-p", "contrast", "0.3", "-1", "1.0", NULL },
 		  "panel contrast values must be numbers from 0 to 10" },
 		{ 6,
-		  { "mak4", "-p", "contrast", "0.3", "0.5", "nan", NULL },
+		  { "mkd", "-p", "contrast", "0.3", "0.5", "nan", NULL },
 		  "panel contrast values must be numbers from 0 to 10" },
 		{ 3,
-		  { "mak4", "-o", "-h", NULL },
-		  "unknown option '-o' (see 'mak4 -h')" },
+		  { "mkd", "-o", "-h", NULL },
+		  "unknown option '-o' (see 'mkd -h')" },
 		{ 4,
-		  { "mak4", "-h", "-t", "--folder", NULL },
-		  "-h takes at most one option (see 'mak4 -h')" },
+		  { "mkd", "-h", "-t", "--folder", NULL },
+		  "-h takes at most one option (see 'mkd -h')" },
 		{ 3,
-		  { "mak4", "build", "-h", NULL },
-		  "unknown option 'build' (see 'mak4 -h')" },
+		  { "mkd", "build", "-h", NULL },
+		  "unknown option 'build' (see 'mkd -h')" },
 		{ 3,
-		  { "mak4", "bogus", "-h", NULL },
-		  "unknown option 'bogus' (see 'mak4 -h')" },
+		  { "mkd", "bogus", "-h", NULL },
+		  "unknown option 'bogus' (see 'mkd -h')" },
 	};
 	static const struct {
 		const char *in, *want;
@@ -229,85 +229,85 @@ main(int argc, char **argv)
 		{ "menu-bar", "Menu bar" },
 	};
 	char *top_args[3][4] = {
-		{ "mak4", "-h", NULL },
-		{ "mak4", "-v", "-h", NULL },
-		{ "mak4", "-h", "-v", NULL },
+		{ "mkd", "-h", NULL },
+		{ "mkd", "-v", "-h", NULL },
+		{ "mkd", "-h", "-v", NULL },
 	};
 	struct {
 		int want, argc;
 		char *argv[6];
 		const char *out, *err;
 	} misc[] = {
-		{ 1, 1, { "mak4", NULL }, NULL, "usage: mak4 " },
-		{ 1, 2, { "mak4", "-v", NULL }, NULL, "usage: mak4 " },
+		{ 1, 1, { "mkd", NULL }, NULL, "usage: mkd " },
+		{ 1, 2, { "mkd", "-v", NULL }, NULL, "usage: mkd " },
 		{ 0,
 		  3,
-		  { "mak4", "-t", "-h", NULL },
-		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  { "mkd", "-t", "-h", NULL },
+		  "usage: mkd -t [-v] [-s | --list | <name>]",
 		  NULL },
 		{ 0,
 		  3,
-		  { "mak4", "-h", "-t", NULL },
-		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  { "mkd", "-h", "-t", NULL },
+		  "usage: mkd -t [-v] [-s | --list | <name>]",
 		  NULL },
 		{ 0,
 		  4,
-		  { "mak4", "-v", "-t", "-h", NULL },
-		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  { "mkd", "-v", "-t", "-h", NULL },
+		  "usage: mkd -t [-v] [-s | --list | <name>]",
 		  NULL },
 		{ 0,
 		  4,
-		  { "mak4", "-t", "-v", "-h", NULL },
-		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  { "mkd", "-t", "-v", "-h", NULL },
+		  "usage: mkd -t [-v] [-s | --list | <name>]",
 		  NULL },
 		{ 0,
 		  4,
-		  { "mak4", "-p", "-v", "-h", NULL },
-		  "usage: mak4 [-v] -p [1 | 0 | -s]",
+		  { "mkd", "-p", "-v", "-h", NULL },
+		  "usage: mkd [-v] -p [1 | 0 | -s]",
 		  NULL },
 		{ 0,
 		  4,
-		  { "mak4", "-h", "-t", "--icons", NULL },
-		  "usage: mak4 -t --icons [1 | 0 | -s] [NAME...]",
+		  { "mkd", "-h", "-t", "--icons", NULL },
+		  "usage: mkd -t --icons [1 | 0 | -s] [NAME...]",
 		  NULL },
 		{ 0,
 		  4,
-		  { "mak4", "-t", "--icons", "-h", NULL },
-		  "usage: mak4 -t --icons [1 | 0 | -s] [NAME...]",
+		  { "mkd", "-t", "--icons", "-h", NULL },
+		  "usage: mkd -t --icons [1 | 0 | -s] [NAME...]",
 		  NULL },
 		{ 0,
 		  5,
-		  { "mak4", "-t", "--icons", "-v", "-h", NULL },
-		  "usage: mak4 -t --icons [1 | 0 | -s] [NAME...]",
+		  { "mkd", "-t", "--icons", "-v", "-h", NULL },
+		  "usage: mkd -t --icons [1 | 0 | -s] [NAME...]",
 		  NULL },
 		{ 2,
 		  4,
-		  { "mak4", "-t", "--folder", "-h", NULL },
+		  { "mkd", "-t", "--folder", "-h", NULL },
 		  NULL,
 		  "unknown option '--folder'" },
 		{ 2,
 		  4,
-		  { "mak4", "-t", "--folder", "bogus", NULL },
+		  { "mkd", "-t", "--folder", "bogus", NULL },
 		  NULL,
 		  "unknown option '--folder'" },
 		{ 2,
 		  4,
-		  { "mak4", "-t", "-s", "extra", NULL },
+		  { "mkd", "-t", "-s", "extra", NULL },
 		  NULL,
 		  "unexpected argument 'extra'" },
 		{ 2,
 		  4,
-		  { "mak4", "-t", "--list", "extra", NULL },
+		  { "mkd", "-t", "--list", "extra", NULL },
 		  NULL,
 		  "unexpected argument 'extra'" },
 		{ 2,
 		  5,
-		  { "mak4", "-t", "Foo", "Bar", "-s", NULL },
+		  { "mkd", "-t", "Foo", "Bar", "-s", NULL },
 		  NULL,
 		  "unexpected argument '-s'" },
 		{ 2,
 		  5,
-		  { "mak4", "-t", "Foo", "Bar", "--bogus", NULL },
+		  { "mkd", "-t", "Foo", "Bar", "--bogus", NULL },
 		  NULL,
 		  "unknown option '--bogus'" },
 	};
@@ -330,7 +330,7 @@ main(int argc, char **argv)
 		return 7;
 	}
 
-	test_mkdtemp(tmp, sizeof(tmp), "mak4-cli");
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-cli");
 	for (j = 0; j < 2; j++) {
 		pid_t pid = spawn_exec((char *[]){ argv[0],
 		                                   j ? "--usage-descendant" :
@@ -338,28 +338,28 @@ main(int argc, char **argv)
 		                                   NULL },
 		                       -1, -1);
 
-		CHECK(mak4_wait(pid, &maxrss) == 23 &&
+		CHECK(mkd_wait(pid, &maxrss) == 23 &&
 		      maxrss >= 48 * 1024 * 1024);
 	}
 	root = dock_state = panel_state = panel_config = settings = tmp;
-	argv0 = "mak4-cli-test";
+	argv0 = "mkd-cli-test";
 
 	{
 		static const char *const bad_toggles[] = {
 			NULL,  "",   "true", "false", "on", "off",
 			"yes", "no", "2",    "01",    " 1"
 		};
-		CHECK(mak4_parse_toggle("0", &tv) == 1 && tv == 0);
-		CHECK(mak4_parse_toggle("1", &tv) == 1 && tv == 1);
-		CHECK(mak4_parse_toggle("0", NULL) == 1 &&
-		      mak4_parse_toggle("1", NULL) == 1);
+		CHECK(mkd_parse_toggle("0", &tv) == 1 && tv == 0);
+		CHECK(mkd_parse_toggle("1", &tv) == 1 && tv == 1);
+		CHECK(mkd_parse_toggle("0", NULL) == 1 &&
+		      mkd_parse_toggle("1", NULL) == 1);
 		for (i = 0; i < LEN(bad_toggles); i++)
-			CHECK(!mak4_parse_toggle(bad_toggles[i], &tv));
+			CHECK(!mkd_parse_toggle(bad_toggles[i], &tv));
 	}
 
 	for (i = 0; i < LEN(bad_vals); i++)
 		for (j = 0; bad_vals[i].vals[j]; j++) {
-			char *av[5] = { "mak4", NULL, NULL, NULL, NULL };
+			char *av[5] = { "mkd", NULL, NULL, NULL, NULL };
 			char em[128];
 			int ac = 1;
 			if (bad_vals[i].p[0])
@@ -432,7 +432,7 @@ main(int argc, char **argv)
 		check_subcommand_help(tmp, help_cmds[i].cmd,
 		                      help_cmds[i].needle);
 
-	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-t", "-h", NULL },
+	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mkd", "-t", "-h", NULL },
 	                       &out, &err) == 0 &&
 	      !*err);
 	CHECK(strstr(out, "--icons") && !strstr(out, "--folder") &&
@@ -440,7 +440,7 @@ main(int argc, char **argv)
 	free(out);
 	free(err);
 
-	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-p", "-h", NULL },
+	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mkd", "-p", "-h", NULL },
 	                       &out, &err) == 0 &&
 	      !*err);
 	CHECK(!strstr(out, "verify") && strstr(out, "opacity") &&
@@ -473,7 +473,7 @@ main(int argc, char **argv)
 		snprintf(bdir, sizeof(bdir), "%s/build", tmp);
 		mkdir_p(bdir);
 		snprintf(stub, sizeof(stub), "%s/panel-items", bdir);
-		CHECK(mak4_write_text(stub,
+		CHECK(mkd_write_text(stub,
 		                      "#!/usr/bin/env luajit\n"
 		                      "local cmd = arg[1]\n"
 		                      "local start = cmd == 'set' and 4 or 3\n"
@@ -486,7 +486,7 @@ main(int argc, char **argv)
 		for (i = 0; i < LEN(psets); i++) {
 			const char *k = psets[i][0], *v1 = psets[i][1],
 				   *v2 = psets[i][2], *v3 = psets[i][3];
-			char *av[7] = { "mak4",     "-p",       (char *)k,
+			char *av[7] = { "mkd",     "-p",       (char *)k,
 			                (char *)v1, (char *)v2, (char *)v3,
 			                NULL };
 			int ac = !v1 ? 3 : (!v2 ? 4 : 6);
@@ -508,7 +508,7 @@ main(int argc, char **argv)
 		}
 	}
 
-	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-d", "-h", NULL },
+	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mkd", "-d", "-h", NULL },
 	                       &out, &err) == 0 &&
 	      !*err);
 	CHECK(!strstr(out, "verify") && !strstr(out, "test-layout") &&
@@ -517,7 +517,7 @@ main(int argc, char **argv)
 	free(err);
 
 	/* Icon theme restore with no themed icons reports native unchanged. */
-	check_cli(tmp, 0, 4, (char *[]){ "mak4", "-t", "--icons", "0", NULL },
+	check_cli(tmp, 0, 4, (char *[]){ "mkd", "-t", "--icons", "0", NULL },
 	          "NATV: Icon theme is already native (unchanged).", NULL);
 
 	remove_tree(tmp);

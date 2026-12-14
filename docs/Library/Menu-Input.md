@@ -2,9 +2,9 @@ Route popup events to replacement menu titles.
 
 ## Synopsis
 
-`void mak4_menu_input_configure(void (*read)(struct Mak4MenuInput *state));`
+`void mkd_menu_input_configure(void (*read)(struct MkdMenuInput *state));`
 
-`extern const struct Mak4NativeEventCalls mak4_menu_input_events;`
+`extern const struct MkdNativeEventCalls mkd_menu_input_events;`
 
 ## Description
 
@@ -62,7 +62,7 @@ Handled cancellation uses the session's cancellation and wake-event lifecycle.
 
 - `src/menubar/menu-model.c`: Tracking ownership, pointer routing, title lookup and keyboard navigation.
 
-- `src/menubar/menu-model.h`: Input snapshot (`struct Mak4MenuInput`) and source lookup declarations.
+- `src/menubar/menu-model.h`: Input snapshot (`struct MkdMenuInput`) and source lookup declarations.
 
 - `src/menubar/bar.c`: Current layout reader and native popup presentation.
 

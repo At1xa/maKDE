@@ -16,7 +16,7 @@ static uintptr_t appkit_start;
 static unsigned long appkit_size;
 
 int
-mak4_image_uuid(const void *image, size_t size, const uint8_t expected[16])
+mkd_image_uuid(const void *image, size_t size, const uint8_t expected[16])
 {
 	struct mach_header_64 header;
 	struct load_command command;
@@ -56,7 +56,7 @@ mak4_image_uuid(const void *image, size_t size, const uint8_t expected[16])
 }
 
 int
-mak4_symbol_uuid(const void *symbol, const uint8_t expected[16])
+mkd_symbol_uuid(const void *symbol, const uint8_t expected[16])
 {
 	Dl_info info;
 	const struct mach_header_64 *header;
@@ -64,7 +64,7 @@ mak4_symbol_uuid(const void *symbol, const uint8_t expected[16])
 	if (!symbol || !dladdr(symbol, &info) || !info.dli_fbase)
 		return 0;
 	header = info.dli_fbase;
-	return mak4_image_uuid(header,
+	return mkd_image_uuid(header,
 	                       sizeof(*header) + (size_t)header->sizeofcmds,
 	                       expected);
 }
@@ -108,7 +108,7 @@ cache_appkit_text(void)
 }
 
 int
-mak4_appkit_implementation(IMP implementation)
+mkd_appkit_implementation(IMP implementation)
 {
 	uintptr_t address, start;
 	unsigned long size;
@@ -127,7 +127,7 @@ mak4_appkit_implementation(IMP implementation)
 }
 
 Method
-mak4_appkit_method(Class type, const char *name, const char *encoding,
+mkd_appkit_method(Class type, const char *name, const char *encoding,
                    int meta)
 {
 	Method entry;
@@ -136,8 +136,8 @@ mak4_appkit_method(Class type, const char *name, const char *encoding,
 		return NULL;
 	if (meta)
 		type = object_getClass((id)type);
-	entry = mak4_method(type, name, encoding, 1);
-	if (!entry || !mak4_appkit_implementation(method_getImplementation(entry)))
+	entry = mkd_method(type, name, encoding, 1);
+	if (!entry || !mkd_appkit_implementation(method_getImplementation(entry)))
 		return NULL;
 	return entry;
 }

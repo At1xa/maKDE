@@ -12,7 +12,7 @@ Is readability the priority when it costs lines?
 
 ## Startup order against WindowServer injection
 
-At `mak4 -p 1` the panel's first SkyLight topology query
+At `mkd -p 1` the panel's first SkyLight topology query
 (`SLSCopyManagedDisplaySpaces`) waits about 200 ms while the concurrent
 WindowServer job injects its runtime; the same call takes under 1 ms on an
 idle WindowServer. Starting the WindowServer job after the panel windows are

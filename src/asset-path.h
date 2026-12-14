@@ -1,9 +1,9 @@
 /* Requires stdio.h, stdlib.h, string.h and sys/stat.h.
  * Legacy configurations name assets/oxygen-ROLE or assets/oxygen;
- * mak4_asset_path rewrites them into OUT, or returns PATH unchanged. */
+ * mkd_asset_path rewrites them into OUT, or returns PATH unchanged. */
 
 static inline const char *
-mak4_asset_path(const char *path, char *out, size_t size)
+mkd_asset_path(const char *path, char *out, size_t size)
 {
 	static const char *const roles[5] = { "panel", "dock", "tasks", "tray",
 	                                      "buttons" };
@@ -32,7 +32,7 @@ mak4_asset_path(const char *path, char *out, size_t size)
 }
 
 static inline int
-mak4_asset_dir_exists(const char *path)
+mkd_asset_dir_exists(const char *path)
 {
 	struct stat st;
 
@@ -40,7 +40,7 @@ mak4_asset_dir_exists(const char *path)
 }
 
 static inline int
-mak4_asset_file_exists(const char *path)
+mkd_asset_file_exists(const char *path)
 {
 	struct stat st;
 
@@ -48,7 +48,7 @@ mak4_asset_file_exists(const char *path)
 }
 
 static inline int
-mak4_xdg_dir(const char *env, const char *xdg_env, const char *home_sfx,
+mkd_xdg_dir(const char *env, const char *xdg_env, const char *home_sfx,
              char *out, size_t size)
 {
 	const char *envs[3], *sfxs[3], *v;
@@ -61,7 +61,7 @@ mak4_xdg_dir(const char *env, const char *xdg_env, const char *home_sfx,
 	envs[1] = xdg_env;
 	envs[2] = "HOME";
 	sfxs[0] = "";
-	sfxs[1] = "/mak4";
+	sfxs[1] = "/makde";
 	sfxs[2] = home_sfx;
 	for (i = 0; i < 3; i++) {
 		if (envs[i] && (v = getenv(envs[i])) && *v) {
@@ -73,32 +73,32 @@ mak4_xdg_dir(const char *env, const char *xdg_env, const char *home_sfx,
 }
 
 static inline int
-mak4_kde_data_dir(char *out, size_t size)
+mkd_kde_data_dir(char *out, size_t size)
 {
-	return mak4_xdg_dir("MAK4_DATA_DIR", "XDG_DATA_HOME",
-	                    "/.local/share/mak4", out, size);
+	return mkd_xdg_dir("MKD_DATA_DIR", "XDG_DATA_HOME",
+	                    "/.local/share/makde", out, size);
 }
 
 static inline int
-mak4_config_dir(char *out, size_t size)
+mkd_config_dir(char *out, size_t size)
 {
-	return mak4_xdg_dir("MAK4_CONFIG_DIR", "XDG_CONFIG_HOME",
-	                    "/.config/mak4", out, size);
+	return mkd_xdg_dir("MKD_CONFIG_DIR", "XDG_CONFIG_HOME",
+	                    "/.config/makde", out, size);
 }
 
 static inline int
-mak4_asset_dir(const char *root, const char *role, char *out, size_t size)
+mkd_asset_dir(const char *root, const char *role, char *out, size_t size)
 {
 	char base[1024], cand[1024];
 	int has_data, n;
 
 	if (!role || !*role || !out || !size)
 		return 0;
-	has_data = mak4_kde_data_dir(base, sizeof(base));
+	has_data = mkd_kde_data_dir(base, sizeof(base));
 	if (has_data) {
 		n = snprintf(cand, sizeof(cand), "%s/assets/%s", base, role);
 		if (n > 0 && (size_t)n < sizeof(cand) &&
-		    mak4_asset_dir_exists(cand)) {
+		    mkd_asset_dir_exists(cand)) {
 			n = snprintf(out, size, "%s", cand);
 			return n > 0 && (size_t)n < size;
 		}
@@ -107,13 +107,13 @@ mak4_asset_dir(const char *root, const char *role, char *out, size_t size)
 		n = snprintf(cand, sizeof(cand), "%s/build/assets/%s", root,
 		             role);
 		if (n > 0 && (size_t)n < sizeof(cand) &&
-		    mak4_asset_dir_exists(cand)) {
+		    mkd_asset_dir_exists(cand)) {
 			n = snprintf(out, size, "%s", cand);
 			return n > 0 && (size_t)n < size;
 		}
 		n = snprintf(cand, sizeof(cand), "%s/assets/%s", root, role);
 		if (n > 0 && (size_t)n < sizeof(cand) &&
-		    mak4_asset_dir_exists(cand)) {
+		    mkd_asset_dir_exists(cand)) {
 			n = snprintf(out, size, "%s", cand);
 			return n > 0 && (size_t)n < size;
 		}
@@ -130,9 +130,9 @@ mak4_asset_dir(const char *root, const char *role, char *out, size_t size)
 }
 
 static inline int
-mak4_kde_search_dir(size_t idx, char *out, size_t size)
+mkd_kde_search_dir(size_t idx, char *out, size_t size)
 {
-	static const char *const xdg_s[3] = { "/mak4/kde", "/mak4", "" };
+	static const char *const xdg_s[3] = { "/makde/kde", "/makde", "" };
 	static const char *const sys_d[2] = { "/opt/homebrew/share",
 	                                      "/usr/local/share" };
 	const char *v;
@@ -143,7 +143,7 @@ mak4_kde_search_dir(size_t idx, char *out, size_t size)
 		return -1;
 	out[0] = '\0';
 	if (idx < 2) {
-		if (!(v = getenv("MAK4_DATA_DIR")) || !*v)
+		if (!(v = getenv("MKD_DATA_DIR")) || !*v)
 			return 0;
 		n = snprintf(out, size, "%s%s", v, idx ? "" : "/kde");
 	} else if (idx < 5) {
@@ -157,20 +157,20 @@ mak4_kde_search_dir(size_t idx, char *out, size_t size)
 	} else if (idx < 7) {
 		n = snprintf(out, size, "%s", sys_d[idx - 5]);
 	} else {
-		if (!(v = getenv("MAK4_ROOT")) || !*v)
+		if (!(v = getenv("MKD_ROOT")) || !*v)
 			return 0;
 		len = strlen(v);
-		if (len > 13 && !strcmp(v + len - 13, "/libexec/mak4"))
-			n = snprintf(out, size, "%.*s/share/mak4",
+		if (len > 13 && !strcmp(v + len - 13, "/libexec/makde"))
+			n = snprintf(out, size, "%.*s/share/makde",
 			             (int)(len - 13), v);
 		else
-			n = snprintf(out, size, "%s/../../share/mak4", v);
+			n = snprintf(out, size, "%s/../../share/makde", v);
 	}
 	return n > 0 && (size_t)n < size;
 }
 
 static inline int
-mak4_kde_find(const char *rel, int is_dir, char *out, size_t size)
+mkd_kde_find(const char *rel, int is_dir, char *out, size_t size)
 {
 	char dir[1024], cand[1024];
 	size_t idx;
@@ -178,14 +178,14 @@ mak4_kde_find(const char *rel, int is_dir, char *out, size_t size)
 
 	if (!rel || !*rel || !out || !size)
 		return 0;
-	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	for (idx = 0; (rc = mkd_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
 	     idx++) {
 		if (!rc)
 			continue;
 		n = snprintf(cand, sizeof(cand), "%s/%s", dir, rel);
 		if (n > 0 && (size_t)n < sizeof(cand) &&
-		    (is_dir ? mak4_asset_dir_exists(cand) :
-		              mak4_asset_file_exists(cand))) {
+		    (is_dir ? mkd_asset_dir_exists(cand) :
+		              mkd_asset_file_exists(cand))) {
 			n = snprintf(out, size, "%s", cand);
 			return n > 0 && (size_t)n < size;
 		}
@@ -194,7 +194,7 @@ mak4_kde_find(const char *rel, int is_dir, char *out, size_t size)
 }
 
 static inline int
-mak4_kde_ini_value(const char *path, const char *section, const char *key,
+mkd_kde_ini_value(const char *path, const char *section, const char *key,
                    char *out, size_t size)
 {
 	char line[512], group[128] = "", *eq, *ke, *end;
@@ -234,7 +234,7 @@ mak4_kde_ini_value(const char *path, const char *section, const char *key,
 }
 
 static inline int
-mak4_kde_lnf_default(const char *data_dir, const char *lnf,
+mkd_kde_lnf_default(const char *data_dir, const char *lnf,
                      const char *section, const char *key, char *out,
                      size_t size)
 {
@@ -245,11 +245,11 @@ mak4_kde_lnf_default(const char *data_dir, const char *lnf,
 	             "%s/plasma/look-and-feel/%s/contents/defaults", data_dir,
 	             lnf) >= (int)sizeof(path))
 		return 0;
-	return mak4_kde_ini_value(path, section, key, out, size);
+	return mkd_kde_ini_value(path, section, key, out, size);
 }
 
 static inline int
-mak4_kde_lnf_lookup(const char *lnf, const char *section, const char *key,
+mkd_kde_lnf_lookup(const char *lnf, const char *section, const char *key,
                     char *out, size_t size)
 {
 	char dir[1024], path[1024];
@@ -259,20 +259,20 @@ mak4_kde_lnf_lookup(const char *lnf, const char *section, const char *key,
 
 	if (!lnf || !*lnf)
 		return 0;
-	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	for (idx = 0; (rc = mkd_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
 	     idx++)
 		if (rc &&
-		    mak4_kde_lnf_default(dir, lnf, section, key, out, size))
+		    mkd_kde_lnf_default(dir, lnf, section, key, out, size))
 			return 1;
-	return (root = getenv("MAK4_ROOT")) && *root &&
+	return (root = getenv("MKD_ROOT")) && *root &&
 	       snprintf(path, sizeof(path),
 	                "%s/vendor/oxygen/lookandfeel/%s/contents/defaults",
 	                root, lnf) < (int)sizeof(path) &&
-	       mak4_kde_ini_value(path, section, key, out, size);
+	       mkd_kde_ini_value(path, section, key, out, size);
 }
 
 static inline int
-mak4_kde_resolve_setting(const char *env_name, const char *lnf_section,
+mkd_kde_resolve_setting(const char *env_name, const char *lnf_section,
                          const char *lnf_key, const char *default_value,
                          char *out, size_t size)
 {
@@ -294,21 +294,21 @@ mak4_kde_resolve_setting(const char *env_name, const char *lnf_section,
 		n = snprintf(out, size, "%s", v);
 		return n > 0 && (size_t)n < size;
 	}
-	if ((v = getenv("MAK4_LOOK_AND_FEEL")) && *v &&
-	    mak4_kde_lnf_lookup(v, lnf_section, lnf_key, out, size))
+	if ((v = getenv("MKD_LOOK_AND_FEEL")) && *v &&
+	    mkd_kde_lnf_lookup(v, lnf_section, lnf_key, out, size))
 		return 1;
-	if (mak4_kde_data_dir(data_dir, sizeof(data_dir)) &&
+	if (mkd_kde_data_dir(data_dir, sizeof(data_dir)) &&
 	    snprintf(state, sizeof(state), "%s/theme", data_dir) <
 	            (int)sizeof(state)) {
 		for (i = 0; lnf_section && lnf_key && i < 3; i++)
 			if (!strcmp(lnf_section, map[i].sec) &&
 			    !strcmp(lnf_key, map[i].key) &&
-			    mak4_kde_ini_value(state, "Theme", map[i].skey,
+			    mkd_kde_ini_value(state, "Theme", map[i].skey,
 			                       out, size))
 				return 1;
-		if (mak4_kde_ini_value(state, "Theme", "look_and_feel", lnf,
+		if (mkd_kde_ini_value(state, "Theme", "look_and_feel", lnf,
 		                       sizeof(lnf)) &&
-		    mak4_kde_lnf_lookup(lnf, lnf_section, lnf_key, out, size))
+		    mkd_kde_lnf_lookup(lnf, lnf_section, lnf_key, out, size))
 			return 1;
 	}
 	n = snprintf(out, size, "%s", default_value);

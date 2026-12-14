@@ -21,7 +21,7 @@ Native menu-bar retirement remains the priority.
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
 See [preview](../../src/finder/preview.c), [icon-cache](../../src/icon-cache.c),
-[mak4](../../src/mak4.c) and [installer](../../src/install.c).
+[mkd](../../src/mkd.c) and [installer](../../src/install.c).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
 been fully audited. Host-provided portable tools are listed by upstream name;
@@ -134,7 +134,7 @@ the reduced-library helper below obtains duration in-process.
 
 ### Smaller media backend
 
-Evaluated 2026-11-28 and adopted: `build/mak4-thumbnail` (`src/thumbnail.c`,
+Evaluated 2026-11-28 and adopted: `build/mkd-thumbnail` (`src/thumbnail.c`,
 about 36 KB) replaces the ffprobe call and the ffmpeg PNG pipeline. It links
 FFmpeg's libavformat, libavcodec, libavutil and libswscale, runs out of the
 Finder process and returns BGRA with dimensions instead of a PNG.
@@ -155,7 +155,7 @@ now yields a frame where the old command yielded none.
 The decoding libraries stay: minimp4, libvpx or dav1d each cover one
 container or codec family and would need their own demuxing, seeking,
 scaling and cover handling to reach the same coverage. A reduced FFmpeg
-build would shrink the dependency only if mak4 vendored FFmpeg instead of
+build would shrink the dependency only if mkd vendored FFmpeg instead of
 using Homebrew's.
 
 ### Lilu and injection
@@ -167,7 +167,7 @@ user-process injection library. The inspected upstream
 selects `ARCHS = x86_64` and x86-specific disassembler settings, with x86/ACID32
 valid architectures; it does not establish an Apple-silicon arm64e target.
 
-Mak4's [loader](../../src/inject/inject.c) uses Mach task access, remote memory,
+Mkd's [loader](../../src/inject/inject.c) uses Mach task access, remote memory,
 an arm64e bootstrap and authenticated target-process calls. Its restoration and
 generation lifetime contracts are part of that user-process architecture.
 The inference from the architecture mismatch is that Lilu cannot replace this

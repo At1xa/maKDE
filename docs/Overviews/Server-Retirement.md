@@ -1,6 +1,6 @@
 Draining and unloading rebuilt WindowServer runtimes.
 
-When a developer rebuilds the WindowServer dylib, **mak4** drains active
+When a developer rebuilds the WindowServer dylib, **mkd** drains active
 requests, releases GPU resources and unloads the old image without restarting
 WindowServer.
 Run **make test-server-unload** to verify the unload cycle in an
@@ -24,7 +24,7 @@ The shared unload sequence waits a grace second and drains the call group.
 GPU timing and cache-eviction callbacks enter that group. The final main-queue
 check refuses retirement while blur hooks or drag hooks remain.
 
-After the group drains, `mak4_kawase_destroy` releases cached textures, shader
+After the group drains, `mkd_kawase_destroy` releases cached textures, shader
 pipelines, timestamp buffers, noise textures and render-thread records. The
 runtime deletes its pthread key. The continuation pages remain mapped because
 the tail continuations can still be executing native instructions; those pages

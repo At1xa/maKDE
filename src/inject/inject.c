@@ -32,8 +32,8 @@
         (MACH_PORT_TYPE_SEND | MACH_PORT_TYPE_SEND_ONCE | \
          MACH_PORT_TYPE_DEAD_NAME)
 extern char **environ;
-extern const unsigned char mak4_bootstrap[], mak4_worker[],
-	mak4_bootstrap_end[];
+extern const unsigned char mkd_bootstrap[], mkd_worker[],
+	mkd_bootstrap_end[];
 typedef struct {
 	uint64_t create, worker, open, path, handle, pthread;
 	uint32_t error, started, done, padding;
@@ -389,23 +389,23 @@ wait:
 	return rel(mach_task_self(), w), ok && !bad ? 0 : 1;
 }
 int
-mak4_inject_reclaim(pid_t pid, uint64_t id, uint64_t c, uint64_t cn,
+mkd_inject_reclaim(pid_t pid, uint64_t id, uint64_t c, uint64_t cn,
                     uint64_t d, uint64_t dn, uint32_t o, uint64_t b,
                     uint64_t s, uint64_t sn)
 {
 	struct mem m = { 0, 0, c, d, s, cn, dn, sn, o };
 	int r;
-	if (!id || mak4_process_birth(pid, 0) != id)
+	if (!id || mkd_process_birth(pid, 0) != id)
 		return 0;
-	if (mak4_task_for_pid(pid, &m.t) != KERN_SUCCESS)
+	if (mkd_task_for_pid(pid, &m.t) != KERN_SUCCESS)
 		return 1;
-	if (mak4_process_birth(pid, 0) != id) {
+	if (mkd_process_birth(pid, 0) != id) {
 		rel(mach_task_self(), m.t);
 		return 0;
 	}
 	r = reclaim_task(&m, b, 0);
 	rel(mach_task_self(), m.t);
-	return !r || mak4_process_birth(pid, 0) != id ? 0 : 1;
+	return !r || mkd_process_birth(pid, 0) != id ? 0 : 1;
 }
 static int
 defer_reclaim(const struct mem *m)
@@ -423,7 +423,7 @@ defer_reclaim(const struct mem *m)
 	unsigned i;
 	if (pid_for_task(m->t, &tgt) || tgt <= 0)
 		return 0;
-	if ((ov = getenv("MAK4_RECLAIMER")) && *ov) {
+	if ((ov = getenv("MKD_RECLAIMER")) && *ov) {
 		if (strlen(ov) >= sizeof(res))
 			return ENAMETOOLONG;
 		strcpy(res, ov);
@@ -433,10 +433,10 @@ defer_reclaim(const struct mem *m)
 			return ENOENT;
 		if ((size_t)(sl - res) + 14 > sizeof(res))
 			return ENAMETOOLONG;
-		strcpy(sl + 1, "mak4-reclaim");
+		strcpy(sl + 1, "mkd-reclaim");
 	}
 	num[0] = (uint64_t)tgt;
-	num[1] = mak4_process_birth(tgt, 0);
+	num[1] = mkd_process_birth(tgt, 0);
 	num[2] = m->c;
 	num[3] = m->cn;
 	num[4] = m->d;
@@ -668,11 +668,11 @@ wait_main_ready(task_t task, uint64_t dl)
 	return rdy;
 }
 pid_t
-mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
+mkd_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 {
 	uint64_t dl =
 		now_ns() + (timeout > 0 ? (uint64_t)timeout * 1000000ULL : 0);
-	pid_t pid = mak4_wait_proc_launch(name, old, timeout, find_pid_excl_cb,
+	pid_t pid = mkd_wait_proc_launch(name, old, timeout, find_pid_excl_cb,
 	                                  &old);
 	task_t task = 0;
 	int rdy = 0;
@@ -680,7 +680,7 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 		*err = "the process did not start";
 		return -1;
 	}
-	if (mak4_task_for_pid(pid, &task)) {
+	if (mkd_task_for_pid(pid, &task)) {
 		*err = "task_for_pid failed for the new process";
 		return -1;
 	}
@@ -752,7 +752,7 @@ init_local(void)
 	                 sizeof(loc_err)) == 0;
 }
 void
-mak4_inject_forget(pid_t pid)
+mkd_inject_forget(pid_t pid)
 {
 	size_t i;
 	pthread_mutex_lock(&tlock);
@@ -809,7 +809,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	thread_t th = 0;
 	mach_port_t rx = 0, done_rem = 0;
 	int launched = 0, safe = 0, unconf = 1, rc = -1, pend, r;
-	size_t csz = (size_t)(mak4_bootstrap_end - mak4_bootstrap),
+	size_t csz = (size_t)(mkd_bootstrap_end - mkd_bootstrap),
 	       ssz = 65536;
 	size_t offs[6], dsz = sizeof(Req), pos = sizeof(Req), i, nsym = 9, n;
 	char *pay = 0;
@@ -857,7 +857,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			break;
 		}
 		if (!task) {
-			if (chk_kr(mak4_task_for_pid(pid, &task),
+			if (chk_kr(mkd_task_for_pid(pid, &task),
 			           "task_for_pid", err, ecap)) {
 				pthread_mutex_unlock(&tlock);
 				return -1;
@@ -919,7 +919,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	           "alloc req", err, ecap) ||
 	    chk_kr(mach_vm_allocate(task, &stk, ssz, VM_FLAGS_ANYWHERE),
 	           "alloc stack", err, ecap) ||
-	    chk_kr(mach_vm_write(task, code, (vm_offset_t)mak4_bootstrap,
+	    chk_kr(mach_vm_write(task, code, (vm_offset_t)mkd_bootstrap,
 	                         (unsigned)csz),
 	           "write code", err, ecap) ||
 	    chk_kr(mach_vm_protect(task, code, csz, 0, 5), "protect code", err,
@@ -943,7 +943,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 		               delta);
 		memcpy((char *)&rq + soffs[i], &v, 8);
 	}
-	rq.worker = code + (uint64_t)(mak4_worker - mak4_bootstrap);
+	rq.worker = code + (uint64_t)(mkd_worker - mkd_bootstrap);
 	rq.path = data + offs[0], rq.command = *strs[1] ? data + offs[1] : 0;
 	rq.argument = data + offs[2];
 	rq.entry = data + offs[5];
@@ -1054,10 +1054,10 @@ out:
 		r = 1;
 		if (unconf && (r = reclaim_task(&m, 0, 5000)) &&
 		    (pid_for_task(m.t, &act) || act <= 0 ||
-		     !mak4_process_birth(act, 0)))
+		     !mkd_process_birth(act, 0)))
 			r = 0;
 		if (r && (r = defer_reclaim(&m)))
-			fprintf(stderr, "mak4-inject: cleanup failed: %s\n",
+			fprintf(stderr, "mkd-inject: cleanup failed: %s\n",
 			        strerror(r));
 		rel(mach_task_self(), m.b);
 	} else {
@@ -1073,12 +1073,12 @@ out:
 	rc = unconf ? -1 : 0;
 done:
 	if (!prov)
-		(rc ? mak4_inject_forget(pid) : (void)0),
+		(rc ? mkd_inject_forget(pid) : (void)0),
 			rel(mach_task_self(), task);
 	return rc;
 }
 int
-mak4_inject_run(pid_t pid, const char *path, const char *cmd, const char *arg,
+mkd_inject_run(pid_t pid, const char *path, const char *cmd, const char *arg,
                 const char *t1, const char *t2, const char *entry,
                 int existing, char *rep, size_t rcap, char *err, size_t ecap)
 {
@@ -1086,7 +1086,7 @@ mak4_inject_run(pid_t pid, const char *path, const char *cmd, const char *arg,
 	               rep, rcap, err, ecap);
 }
 int
-mak4_inject_run_with_right(pid_t pid, const char *path, const char *cmd,
+mkd_inject_run_with_right(pid_t pid, const char *path, const char *cmd,
                            const char *arg, const char *tok, const char *entry,
                            uint32_t task, uint32_t right, int *owned,
                            char *rep, size_t rcap, char *err, size_t ecap)

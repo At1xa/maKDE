@@ -89,7 +89,7 @@ struct ax_menu {
 
 struct remote_view {
 	TrayCell *cell;
-	mak4_wbox weak;
+	mkd_wbox weak;
 	pid_t owner;
 	long window;
 	id port, pixels, applet, icon, label, color;
@@ -121,10 +121,10 @@ static size_t ax_title_cache_count;
 static Class
 define_class(struct runtime_class *rc, const char *super_name,
              const char *name, size_t size,
-             const struct mak4_method_desc *methods, size_t count)
+             const struct mkd_method_desc *methods, size_t count)
 {
 	if (!rc->type)
-		rc->type = mak4_define_class(super_name, name, size, methods,
+		rc->type = mkd_define_class(super_name, name, size, methods,
 		                             count, &rc->offset);
 	return rc->type;
 }
@@ -132,19 +132,19 @@ define_class(struct runtime_class *rc, const char *super_name,
 static inline struct ax_menu *
 ax_menu_data(id view)
 {
-	return mak4_class_data(view, ax_menu_view_type.offset);
+	return mkd_class_data(view, ax_menu_view_type.offset);
 }
 
 static inline struct remote_view *
 remote_view_data(id view)
 {
-	return mak4_class_data(view, remote_view_type.offset);
+	return mkd_class_data(view, remote_view_type.offset);
 }
 
 static inline id
 string_or_nil(id value)
 {
-	return mak4_kind(value, "NSString") ? value : 0;
+	return mkd_kind(value, "NSString") ? value : 0;
 }
 
 static inline int
@@ -156,13 +156,13 @@ remote_view_takes_input(const struct remote_view *s)
 static inline int
 remote_view_is_keyboard(const struct remote_view *s)
 {
-	return !mak4_length(s->port) && mak4_eqs(s->applet, "keyboard");
+	return !mkd_length(s->port) && mkd_eqs(s->applet, "keyboard");
 }
 
 static inline int
 remote_view_arrow_up(const struct remote_view *s)
 {
-	return s->icon ? mak4_eqs(s->icon, "arrow-up") : s->bottom;
+	return s->icon ? mkd_eqs(s->icon, "arrow-up") : s->bottom;
 }
 
 static id
@@ -180,7 +180,7 @@ menu_action_queue(void)
 	static dispatch_once_t once;
 
 	dispatch_once(&once, ^{
-	  q = dispatch_queue_create("org.mak4.menu-actions",
+	  q = dispatch_queue_create("org.makde.menu-actions",
 		                    dispatch_queue_attr_make_with_qos_class(
 					    DISPATCH_QUEUE_SERIAL,
 					    QOS_CLASS_USER_INTERACTIVE, 0));
@@ -297,10 +297,10 @@ static void
 remove_own_tracking_areas(id view)
 {
 	id areas = MID(view, "trackingAreas"), area;
-	unsigned long i, n = mak4_count(areas);
+	unsigned long i, n = mkd_count(areas);
 
 	for (i = 0; i < n; i++) {
-		area = mak4_at(areas, i);
+		area = mkd_at(areas, i);
 		if (MID(area, "owner") == view)
 			MV1(view, "removeTrackingArea:", id, area);
 	}
@@ -509,7 +509,7 @@ ax_menu_view_set_content_left(id self, SEL cmd, CGFloat left)
 static void
 ax_menu_view_set_frame_size(id self, SEL cmd, CGSize size)
 {
-	double previous = mak4_bounds(self).size.height;
+	double previous = mkd_bounds(self).size.height;
 
 	MSUPER1(void, self, CLS("NSView"), cmd, CGSize, size);
 	if (size.height == previous)
@@ -554,7 +554,7 @@ ax_title_cache_add(CFStringRef title, size_t pixel_width, double scale,
 			CGImageRelease(e->image);
 			e->image = 0;
 		}
-		mak4_lru_shift(ax_title_cache, sizeof(tmp),
+		mkd_lru_shift(ax_title_cache, sizeof(tmp),
 		               AX_TITLE_CACHE_SIZE);
 		ax_title_cache_count--;
 	}
@@ -606,7 +606,7 @@ ax_menu_render_title(struct ax_menu *s, struct ax_menu_item *it, int hi,
 			continue;
 		it->text_height = e->text_height;
 		it->images[hi] = CGImageRetain(e->image);
-		mak4_lru_promote(ax_title_cache, sizeof(tmp),
+		mkd_lru_promote(ax_title_cache, sizeof(tmp),
 		                 ax_title_cache_count, i, &tmp);
 		return it->images[hi];
 	}
@@ -631,7 +631,7 @@ ax_menu_render_title(struct ax_menu *s, struct ax_menu_item *it, int hi,
 	CTLineGetTypographicBounds(line, &ascent, &descent, 0);
 	th = fmin(h, ceil(ascent + descent) + 4.0);
 	ph = (size_t)ceil(th * scale);
-	if (!ph || !(ctx = mak4_bitmap_ctx(pw, ph, 0, 0))) {
+	if (!ph || !(ctx = mkd_bitmap_ctx(pw, ph, 0, 0))) {
 		CFRelease(line);
 		return (CGImageRef)0;
 	}
@@ -687,8 +687,8 @@ ax_menu_view_clear(id self, SEL cmd)
 	s->has_owner = 0;
 	s->owner = 0;
 	s->open = -1;
-	mak4_assign(&s->owner_titles, 0);
-	mak4_assign(&s->port, 0);
+	mkd_assign(&s->owner_titles, 0);
+	mkd_assign(&s->port, 0);
 	if (s->count) {
 		ax_menu_drop_items(s, 1);
 		s->hover = -1;
@@ -706,7 +706,7 @@ ax_menu_view_dealloc(id self, SEL cmd)
 	                 &s->owner_titles, &s->port };
 	size_t i;
 
-	mak4_assign_block(&s->popup_prepare, 0);
+	mkd_assign_block(&s->popup_prepare, 0);
 	s->actions = 0;
 	if (a) {
 		menu_actions_cancel(a);
@@ -718,7 +718,7 @@ ax_menu_view_dealloc(id self, SEL cmd)
 	}
 	ax_menu_drop_items(s, 1);
 	for (i = 0; i < 5; i++)
-		mak4_assign(fields[i], 0);
+		mkd_assign(fields[i], 0);
 	MSUPER(void, self, CLS("NSView"), cmd);
 }
 
@@ -732,7 +732,7 @@ ax_menu_view_update_tracking_areas(id self, SEL cmd)
 	remove_own_tracking_areas(self);
 	for (i = 0; i < s->count; i++) {
 		info = MC("NSMutableDictionary", "new");
-		mak4_put(info, "index", mak4_num_u(i));
+		mkd_put(info, "index", mkd_num_u(i));
 		area = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
 		            "initWithRect:options:owner:userInfo:", CGRect,
 		            s->items[i].rect, unsigned long, 0x81, id, self,
@@ -755,12 +755,12 @@ ax_menu_view_update_layer(id self, SEL cmd)
 	(void)cmd;
 	if (!(root = MID(self, "layer")))
 		return;
-	scale = mak4_backing_scale(self, 0);
+	scale = mkd_backing_scale(self, 0);
 	if (s->scale != scale) {
 		ax_menu_drop_items(s, 0);
 		s->scale = scale;
 	}
-	mak4_tx_begin();
+	mkd_tx_begin();
 	for (i = 0; i < s->count; i++) {
 		struct ax_menu_item *it = &s->items[i];
 		int hi = it->enabled &&
@@ -776,16 +776,16 @@ ax_menu_view_update_layer(id self, SEL cmd)
 
 		if (!it->layer) {
 			layer = MC("CALayer", "layer");
-			MV1(layer, "setActions:", id, mak4_no_layer_actions());
+			MV1(layer, "setActions:", id, mkd_no_layer_actions());
 			MV1(root, "addSublayer:", id, layer);
 			it->layer = (id)CFRetain(layer);
 		}
-		mak4_set_frame_if(it->layer, frame);
+		mkd_set_frame_if(it->layer, frame);
 		set_layer_image(it->layer, (id)image, kCAGravityResize, scale);
 		MV1(it->layer, "setOpacity:", float,
 		    it->enabled ? 1.0f : 0.45f);
 	}
-	mak4_tx_commit();
+	mkd_tx_commit();
 }
 
 static void
@@ -832,33 +832,33 @@ ax_menu_view_fill(id view, id titles, int own, double offset, double height)
 	s->has_owner = 0;
 	s->hover = -1;
 	s->open = -1;
-	mak4_assign(&s->owner_titles, 0);
-	mak4_assign(&s->port, 0);
+	mkd_assign(&s->owner_titles, 0);
+	mkd_assign(&s->port, 0);
 	s->items = 0;
 	s->count = 0;
-	n = mak4_count(titles);
+	n = mkd_count(titles);
 	if (n && (s->items = calloc(n, sizeof(*s->items)))) {
 		s->count = n;
 		for (i = 0; i < n; i++) {
-			id t = mak4_at(titles, i);
-			id title = mak4_get(t, "title");
-			id enabled = mak4_get(t, "enabled");
-			id element = own ? 0 : mak4_get(t, "element");
+			id t = mkd_at(titles, i);
+			id title = mkd_get(t, "title");
+			id enabled = mkd_get(t, "enabled");
+			id element = own ? 0 : mkd_get(t, "element");
 			struct ax_menu_item *it = &s->items[i];
 
 			it->title = CFRetain(title ? title : STR(""));
 			it->element =
 				element ? (AXUIElementRef)CFRetain(element) :
 					  0;
-			it->enabled = enabled ? mak4_flag(enabled) : 1;
+			it->enabled = enabled ? mkd_flag(enabled) : 1;
 			if (i < old_count && old[i].layer) {
 				it->layer = old[i].layer;
 				old[i].layer = 0;
 			}
 			if (own) {
 				it->rect = CGRectMake(
-					mak4_double(mak4_get(t, "x")) + offset,
-					0, mak4_double(mak4_get(t, "width")),
+					mkd_double(mkd_get(t, "x")) + offset,
+					0, mkd_double(mkd_get(t, "width")),
 					height);
 				it->index = (long)i;
 			} else {
@@ -882,14 +882,14 @@ ax_menu_view_show_owner_titles(id self, SEL cmd, id titles, id port,
 {
 	struct ax_menu *s = ax_menu_data(self);
 	id superview = MID(self, "superview"), w;
-	double h = superview ? mak4_bounds(superview).size.height : 0;
+	double h = superview ? mkd_bounds(superview).size.height : 0;
 	unsigned long i;
 	CGPoint pointer;
 
 	(void)cmd;
 	if (s->has_owner &&
-	    (s->owner_titles == titles || mak4_eq(s->owner_titles, titles)) &&
-	    (s->port == port || mak4_eq(s->port, port)) &&
+	    (s->owner_titles == titles || mkd_eq(s->owner_titles, titles)) &&
+	    (s->port == port || mkd_eq(s->port, port)) &&
 	    s->window == window && s->offset == offset &&
 	    s->owner_height == h) {
 		if (s->open != open) {
@@ -899,8 +899,8 @@ ax_menu_view_show_owner_titles(id self, SEL cmd, id titles, id port,
 		return;
 	}
 	ax_menu_view_fill(self, titles, 1, offset, h);
-	mak4_assign_copy(&s->owner_titles, titles);
-	mak4_assign_copy(&s->port, port);
+	mkd_assign_copy(&s->owner_titles, titles);
+	mkd_assign_copy(&s->port, port);
 	s->has_owner = 1;
 	s->window = window;
 	s->open = open;
@@ -933,15 +933,15 @@ static void
 ax_menu_view_set_popup_prepare(id self, SEL cmd, id block)
 {
 	(void)cmd;
-	mak4_assign_block(&ax_menu_data(self)->popup_prepare, block);
+	mkd_assign_block(&ax_menu_data(self)->popup_prepare, block);
 }
 
 static void
 ax_menu_view_set_style(id view, id *field, id value)
 {
-	if (*field == value || mak4_eq(*field, value))
+	if (*field == value || mkd_eq(*field, value))
 		return;
-	mak4_assign(field, value);
+	mkd_assign(field, value);
 	ax_menu_drop_items(ax_menu_data(view), 0);
 	ax_menu_view_refresh(view);
 }
@@ -972,7 +972,7 @@ ax_menu_tracking_index(id event)
 {
 	id area = MID(event, "trackingArea");
 
-	return mak4_int(mak4_get(area ? MID(area, "userInfo") : 0, "index"));
+	return mkd_int(mkd_get(area ? MID(area, "userInfo") : 0, "index"));
 }
 
 static void
@@ -1026,7 +1026,7 @@ ax_menu_view_mouse_down(id self, SEL cmd, id event)
 		if (it->index >= 0) {
 			snprintf(buf, sizeof(buf), "%ld %ld %.6f", s->window,
 			         it->index, MD(event, "timestamp"));
-			mak4_remote_command(s->port, "remote-open", STR(buf));
+			mkd_remote_command(s->port, "remote-open", STR(buf));
 		} else if (s->actions && it->element) {
 			menu_actions_press(s->actions, it->element);
 		}
@@ -1038,7 +1038,7 @@ static void
 ax_menu_view_show_items(id self, SEL cmd, id items)
 {
 	(void)cmd;
-	ax_menu_view_fill(self, items, 0, 0, mak4_bounds(self).size.height);
+	ax_menu_view_fill(self, items, 0, 0, mkd_bounds(self).size.height);
 	MV(self, "updateTrackingAreas");
 	ax_menu_view_refresh(self);
 }
@@ -1058,9 +1058,9 @@ ax_menu_view_set_owner(id self, SEL cmd, pid_t owner)
 }
 
 Class
-mak4_ax_menu_view_class(void)
+mkd_ax_menu_view_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)ax_menu_view_init, NULL },
 		{ "hitTest:", (IMP)ax_menu_view_hit_test, NULL },
 		{ "acceptsFirstMouse:", (IMP)view_accepts_first_mouse, NULL },
@@ -1103,20 +1103,20 @@ mak4_ax_menu_view_class(void)
 		  (IMP)ax_menu_view_show_owner_titles, "v@:@@qqd" }
 	};
 
-	return define_class(&ax_menu_view_type, "NSView", "MAK4AXMenuView",
+	return define_class(&ax_menu_view_type, "NSView", "MKDAXMenuView",
 	                    sizeof(struct ax_menu), methods,
 	                    sizeof(methods) / sizeof(*methods));
 }
 
 id
-mak4_panel_tray_applet(id item)
+mkd_panel_tray_applet(id item)
 {
-	id applet = mak4_get(item, "applet");
+	id applet = mkd_get(item, "applet");
 
-	if (!mak4_kind(applet, "NSString"))
+	if (!mkd_kind(applet, "NSString"))
 		return 0;
-	if (tray_applets_known(mak4_cstr(applet)) ||
-	    mak4_kind(mak4_get(item, "icon"), "NSString"))
+	if (tray_applets_known(mkd_cstr(applet)) ||
+	    mkd_kind(mkd_get(item, "icon"), "NSString"))
 		return applet;
 	return 0;
 }
@@ -1124,12 +1124,12 @@ mak4_panel_tray_applet(id item)
 static id
 remote_view_init(id self, SEL cmd, CGRect frame)
 {
-	self = MSUPER1(id, self, mak4_tray_accessible_view_class(), cmd,
+	self = MSUPER1(id, self, mkd_tray_accessible_view_class(), cmd,
 	               CGRect, frame);
 	if (!self)
 		return 0;
 	view_enable_layer(self);
-	remote_view_data(self)->weak = mak4_wbox_new(self);
+	remote_view_data(self)->weak = mkd_wbox_new(self);
 	return self;
 }
 
@@ -1164,8 +1164,8 @@ remote_view_has_applet_layer(id self, SEL cmd)
 	if (!s->applet || !(layer = MID(self, "layer")))
 		return NO;
 	return MID(layer, "contents") != 0 ||
-	       (mak4_eqs(s->applet, "controlcenter") &&
-	        mak4_count(MID(layer, "sublayers")) > 0);
+	       (mkd_eqs(s->applet, "controlcenter") &&
+	        mkd_count(MID(layer, "sublayers")) > 0);
 }
 
 static id
@@ -1215,7 +1215,7 @@ remote_view_hit_test(id self, SEL cmd, CGPoint point)
 {
 	(void)cmd;
 	if (remote_view_takes_input(remote_view_data(self)) &&
-	    CGRectContainsPoint(mak4_frame(self), point))
+	    CGRectContainsPoint(mkd_frame(self), point))
 		return self;
 	return 0;
 }
@@ -1254,12 +1254,12 @@ remote_view_applet_shown(id self, SEL cmd)
 	struct remote_view *s = remote_view_data(self);
 
 	(void)cmd;
-	if (mak4_eqs(s->applet, "controlcenter"))
+	if (mkd_eqs(s->applet, "controlcenter"))
 		return remote_view_arrow_up(s) ? "arrow-up" : "arrow-down";
 	if (s->cell)
 		return tray_cell_icon(s->cell);
 	if (s->icon)
-		return mak4_cstr(s->icon);
+		return mkd_cstr(s->icon);
 	return "";
 }
 
@@ -1270,7 +1270,7 @@ remote_view_send(id view, const char *verb, id arg)
 
 	if (s->status_command)
 		return s->status_command(verb, arg);
-	return mak4_remote_command(s->port, verb, arg) != 0;
+	return mkd_remote_command(s->port, verb, arg) != 0;
 }
 
 static void
@@ -1286,7 +1286,7 @@ remote_view_prepare_popup(const struct remote_view *s)
 }
 
 int
-mak4_remote_view_is_local_keyboard(id view)
+mkd_remote_view_is_local_keyboard(id view)
 {
 	if (!view || !remote_view_type.type ||
 	    !MSG1(BOOL, view, "isKindOfClass:", id, (id)remote_view_type.type))
@@ -1295,28 +1295,28 @@ mak4_remote_view_is_local_keyboard(id view)
 }
 
 id
-mak4_remote_view_keyboard_popup(id view, struct mak4_popup_anchor *anchor_out)
+mkd_remote_view_keyboard_popup(id view, struct mkd_popup_anchor *anchor_out)
 {
 	id sources, window, res;
-	id __attribute__((cleanup(mak4_releasing))) current = 0;
-	id __attribute__((cleanup(mak4_releasing))) menu = 0;
+	id __attribute__((cleanup(mkd_releasing))) current = 0;
+	id __attribute__((cleanup(mkd_releasing))) menu = 0;
 	unsigned long i, n;
 
-	if (!mak4_remote_view_is_local_keyboard(view))
+	if (!mkd_remote_view_is_local_keyboard(view))
 		return 0;
 	sources = (id)input_sources();
 	window = MID(view, "window");
-	if (!mak4_count(sources) || !window)
+	if (!mkd_count(sources) || !window)
 		return 0;
 	current = (id)TISCopyCurrentKeyboardInputSource();
 	menu = MC("NSMenu", "new");
-	n = mak4_count(sources);
+	n = mkd_count(sources);
 	for (i = 0; i < n; i++) {
-		id source = mak4_at(sources, i), item;
+		id source = mkd_at(sources, i), item;
 		id title = (id)TISGetInputSourceProperty(
 			(TISInputSourceRef)source, kTISPropertyLocalizedName);
 
-		if (!mak4_length(title))
+		if (!mkd_length(title))
 			continue;
 		item = MSG3(id, menu,
 		            "addItemWithTitle:action:keyEquivalent:", id,
@@ -1324,16 +1324,16 @@ mak4_remote_view_keyboard_popup(id view, struct mak4_popup_anchor *anchor_out)
 		            id, STR(""));
 		MV1(item, "setTarget:", id, view);
 		MV1(item, "setRepresentedObject:", id, source);
-		MV1(item, "setState:", long, mak4_eq(source, current) ? 1 : 0);
+		MV1(item, "setState:", long, mkd_eq(source, current) ? 1 : 0);
 	}
 	if (!ML(menu, "numberOfItems"))
 		return 0;
 	if (anchor_out &&
-	    !mak4_popup_view_anchor(view, mak4_panel_popup_edge(window),
-	                            mak4_panel_popup_spacing(window),
+	    !mkd_popup_view_anchor(view, mkd_panel_popup_edge(window),
+	                            mkd_panel_popup_spacing(window),
 	                            anchor_out))
 		return 0;
-	res = mak4_ar(menu);
+	res = mkd_ar(menu);
 	menu = 0;
 	return res;
 }
@@ -1343,9 +1343,9 @@ remote_view_show_input_sources(id view, double timestamp)
 {
 	__block BOOL res = NO;
 
-	mak4_try_log("showInputSources", ^{
+	mkd_try_log("showInputSources", ^{
 	  struct remote_view *s = remote_view_data(view);
-	  struct mak4_popup_anchor anchor;
+	  struct mkd_popup_anchor anchor;
 	  id menu;
 
 	  if (s->popup_open) {
@@ -1356,18 +1356,18 @@ remote_view_show_input_sources(id view, double timestamp)
 		  return;
 	  }
 	  memset(&anchor, 0, sizeof(anchor));
-	  if (!(menu = mak4_remote_view_keyboard_popup(view, &anchor)))
+	  if (!(menu = mkd_remote_view_keyboard_popup(view, &anchor)))
 		  return;
-	  res = mak4_popup_menu_present_anchored(menu, &anchor) != 0;
+	  res = mkd_popup_menu_present_anchored(menu, &anchor) != 0;
 	});
 	return res;
 }
 
 /* The tray's press (control nil) or accessibility control request. */
 static BOOL
-remote_view_accessibility_press(mak4_wbox weak, id control)
+remote_view_accessibility_press(mkd_wbox weak, id control)
 {
-	id view = mak4_wbox_load(weak), cmd;
+	id view = mkd_wbox_load(weak), cmd;
 	struct remote_view *s;
 	BOOL r;
 
@@ -1375,9 +1375,9 @@ remote_view_accessibility_press(mak4_wbox weak, id control)
 		return NO;
 	s = remote_view_data(view);
 	if (control)
-		cmd = mak4_tray_accessibility_command(s->window, control);
+		cmd = mkd_tray_accessibility_command(s->window, control);
 	else
-		cmd = MID(mak4_integer(s->window), "stringValue");
+		cmd = MID(mkd_integer(s->window), "stringValue");
 	if (!control && remote_view_is_keyboard(s)) {
 		r = remote_view_show_input_sources(view, 0.0);
 	} else {
@@ -1405,15 +1405,15 @@ remote_view_dealloc(id self, SEL cmd)
 
 	MV1(self, "setTrayPress:", void *, 0);
 	MV1(self, "setTrayControlRequest:", void *, 0);
-	mak4_rel((id)s->weak);
+	mkd_rel((id)s->weak);
 	s->weak = NULL;
 	tray_cell_free(s->cell);
-	mak4_assign_block(&s->status_command, 0);
-	mak4_assign_block(&s->popup_prepare, 0);
-	mak4_assign_block(&s->popup_open, 0);
+	mkd_assign_block(&s->status_command, 0);
+	mkd_assign_block(&s->popup_prepare, 0);
+	mkd_assign_block(&s->popup_open, 0);
 	for (i = 0; i < 6; i++)
-		mak4_assign(fields[i], 0);
-	MSUPER(void, self, mak4_tray_accessible_view_class(), cmd);
+		mkd_assign(fields[i], 0);
+	MSUPER(void, self, mkd_tray_accessible_view_class(), cmd);
 }
 
 static void
@@ -1429,7 +1429,7 @@ remote_view_update_tracking_areas(id self, SEL cmd)
 		MV1(self, "addTrackingArea:", id, area);
 		CFRelease(area);
 	}
-	MSUPER(void, self, mak4_tray_accessible_view_class(), cmd);
+	MSUPER(void, self, mkd_tray_accessible_view_class(), cmd);
 }
 
 static void
@@ -1443,12 +1443,12 @@ remote_view_draw(id view)
 
 	if (!s->applet)
 		return;
-	b = mak4_bounds(view);
+	b = mkd_bounds(view);
 	if (CGRectIsEmpty(b))
 		return;
 	wscale = window_scale(view);
 	scale = wscale > 0 ? wscale : (s->scale > 0 ? s->scale : 1);
-	if (mak4_eqs(s->applet, "controlcenter")) {
+	if (mkd_eqs(s->applet, "controlcenter")) {
 		MV1(view, "setWantsLayer:", BOOL, YES);
 		layer = MID(view, "layer");
 		if (layer && MID(layer, "contents"))
@@ -1462,8 +1462,8 @@ remote_view_draw(id view)
 	if (!s->cell)
 		return;
 	image = tray_cell_draw(
-		s->cell, mak4_cstr(s->applet), mak4_cstr(s->icon),
-		mak4_cstr(s->label), b.size.width, b.size.height, scale,
+		s->cell, mkd_cstr(s->applet), mkd_cstr(s->icon),
+		mkd_cstr(s->label), b.size.width, b.size.height, scale,
 		s->hover, s->color ? MSG(CGColorRef, s->color, "CGColor") : 0);
 	if (!image)
 		return;
@@ -1484,10 +1484,10 @@ remote_view_draw_applet(id self, SEL cmd)
 static void
 event_characters_hex(id event, char hex[129])
 {
-	id data = mak4_ns_utf8(MID(event, "characters"));
+	id data = mkd_ns_utf8(MID(event, "characters"));
 	const unsigned char *bytes =
 		data ? MSG(const unsigned char *, data, "bytes") : 0;
-	unsigned long i, n = mak4_length(data);
+	unsigned long i, n = mkd_length(data);
 
 	if (n > 64)
 		n = 64;
@@ -1505,7 +1505,7 @@ remote_view_send_async(struct remote_view *s, const char *arg)
 		!s->status_command && s->port ?
 			CFStringCreateCopy(0, (CFStringRef)s->port) :
 			0;
-	mak4_wbox weak =
+	mkd_wbox weak =
 		s->status_command && s->weak ? (void *)CFRetain(s->weak) : 0;
 
 	if (!message || (!weak && !port)) {
@@ -1519,7 +1519,7 @@ remote_view_send_async(struct remote_view *s, const char *arg)
 	}
 	dispatch_async(weak ? dispatch_get_main_queue() : menu_action_queue(),
 	               ^{
-			 id view = weak ? mak4_wbox_load(weak) : 0;
+			 id view = weak ? mkd_wbox_load(weak) : 0;
 
 			 if (weak) {
 				 if (view) {
@@ -1529,7 +1529,7 @@ remote_view_send_async(struct remote_view *s, const char *arg)
 				 }
 				 CFRelease(weak);
 			 } else {
-				 mak4_remote_command((id)port, "remote-input",
+				 mkd_remote_command((id)port, "remote-input",
 				                     (id)message);
 				 CFRelease(port);
 			 }
@@ -1542,10 +1542,10 @@ static void
 remote_view_keyboard_event(id view, struct remote_view *s, id event,
                            unsigned long type, CGPoint pt)
 {
-	if (type == 1 && CGRectContainsPoint(mak4_bounds(view), pt))
+	if (type == 1 && CGRectContainsPoint(mkd_bounds(view), pt))
 		remote_view_show_input_sources(view, MD(event, "timestamp"));
 	else if ((type == 3 || type == 25) &&
-	         CGRectContainsPoint(mak4_bounds(view), pt))
+	         CGRectContainsPoint(mkd_bounds(view), pt))
 		remote_view_prepare_popup(s);
 }
 
@@ -1584,11 +1584,11 @@ remote_view_forward_event(id view, id event)
 	if (type == 22) {
 		precise = MB(event, "hasPreciseScrollingDeltas");
 		dy = MSG_SEL(double, event,
-		             precise ? MAK4_SEL("scrollingDeltaY") :
-		                       MAK4_SEL("deltaY"));
+		             precise ? MKD_SEL("scrollingDeltaY") :
+		                       MKD_SEL("deltaY"));
 		dx = MSG_SEL(double, event,
-		             precise ? MAK4_SEL("scrollingDeltaX") :
-		                       MAK4_SEL("deltaX"));
+		             precise ? MKD_SEL("scrollingDeltaX") :
+		                       MKD_SEL("deltaX"));
 	} else if (mask & 0x600001eULL) {
 		clicks = ML(event, "clickCount");
 		button = ML(event, "buttonNumber");
@@ -1629,7 +1629,7 @@ remote_view_set_top_edge(id self, SEL cmd, BOOL top)
 	if (s->bottom == bottom)
 		return;
 	s->bottom = bottom;
-	if (s->applet && mak4_eqs(s->applet, "controlcenter"))
+	if (s->applet && mkd_eqs(s->applet, "controlcenter"))
 		remote_view_draw(self);
 }
 
@@ -1637,43 +1637,43 @@ static void
 remote_view_set_port(id self, SEL cmd, id port)
 {
 	(void)cmd;
-	mak4_assign_copy(&remote_view_data(self)->port, port);
+	mkd_assign_copy(&remote_view_data(self)->port, port);
 }
 
 static void
 remote_view_set_applet_color(id self, SEL cmd, id color)
 {
 	(void)cmd;
-	mak4_assign(&remote_view_data(self)->color, color);
+	mkd_assign(&remote_view_data(self)->color, color);
 }
 
 static void
 remote_view_set_status_command(id self, SEL cmd, id block)
 {
 	(void)cmd;
-	mak4_assign_block(&remote_view_data(self)->status_command, block);
+	mkd_assign_block(&remote_view_data(self)->status_command, block);
 }
 
 static void
 remote_view_set_popup_prepare(id self, SEL cmd, id block)
 {
 	(void)cmd;
-	mak4_assign_block(&remote_view_data(self)->popup_prepare, block);
+	mkd_assign_block(&remote_view_data(self)->popup_prepare, block);
 }
 
 static void
 remote_view_set_popup_open(id self, SEL cmd, id block)
 {
 	(void)cmd;
-	mak4_assign_block(&remote_view_data(self)->popup_open, block);
+	mkd_assign_block(&remote_view_data(self)->popup_open, block);
 }
 
 static int
 surface_fills_bounds(id view, id surface, double scale)
 {
-	CGRect b = mak4_bounds(view);
+	CGRect b = mkd_bounds(view);
 
-	if (mak4_empty_rect(b))
+	if (mkd_empty_rect(b))
 		return 0;
 	return IOSurfaceGetWidth((IOSurfaceRef)surface) ==
 	               (size_t)ceil(b.size.width * scale) &&
@@ -1691,7 +1691,7 @@ remote_view_set_pixels(id self, SEL cmd, id pixels)
 	(void)cmd;
 	if (s->pixels == pixels)
 		return;
-	mak4_assign(&s->pixels, pixels);
+	mkd_assign(&s->pixels, pixels);
 	remote_view_clear_applet(self, s);
 	if (pixels) {
 		MV1(self, "setWantsLayer:", BOOL, YES);
@@ -1719,7 +1719,7 @@ static void
 remote_view_forward(id self, SEL cmd, id event)
 {
 	(void)cmd;
-	mak4_try_log("remote forward", ^{
+	mkd_try_log("remote forward", ^{
 	  remote_view_forward_event(self, event);
 	});
 }
@@ -1756,24 +1756,24 @@ static void
 remote_view_configure(id self, SEL cmd, id item, id pixels)
 {
 	struct remote_view *s = remote_view_data(self);
-	mak4_wbox weak = s->weak;
+	mkd_wbox weak = s->weak;
 	int had = remote_view_takes_input(s);
 	id pid, applet, icon, layer;
-	double scale = mak4_double(mak4_get(item, "scale"));
+	double scale = mkd_double(mkd_get(item, "scale"));
 
 	(void)cmd;
-	pid = mak4_get(item, "pid");
+	pid = mkd_get(item, "pid");
 	s->owner = pid ? MSG(int, pid, "intValue") : 0;
-	s->window = mak4_int(mak4_get(item, "window"));
-	mak4_assign_copy(&s->port, string_or_nil(mak4_get(item, "port")));
+	s->window = mkd_int(mkd_get(item, "window"));
+	mkd_assign_copy(&s->port, string_or_nil(mkd_get(item, "port")));
 	if (s->scale != scale) {
 		s->scale = scale;
 		if (s->pixels && !s->applet && (layer = MID(self, "layer")))
 			MV1(layer, "setContentsScale:", CGFloat,
 			    scale > 0 ? scale : 1);
 	}
-	s->raster = mak4_flag(mak4_get(item, "raster"));
-	s->interactive = mak4_flag(mak4_get(item, "interactive"));
+	s->raster = mkd_flag(mkd_get(item, "raster"));
+	s->interactive = mkd_flag(mkd_get(item, "interactive"));
 	if (had != remote_view_takes_input(s)) {
 		MV(self, "updateTrackingAreas");
 		MV1(self, "setTrayPress:", BOOL(^)(void),
@@ -1790,29 +1790,29 @@ remote_view_configure(id self, SEL cmd, id item, id pixels)
 			    } :
 		            0);
 	}
-	applet = mak4_panel_tray_applet(item);
-	if (s->applet != applet && !mak4_eq(s->applet, applet)) {
-		mak4_assign_copy(&s->applet, applet);
+	applet = mkd_panel_tray_applet(item);
+	if (s->applet != applet && !mkd_eq(s->applet, applet)) {
+		mkd_assign_copy(&s->applet, applet);
 		remote_view_clear_applet(self, s);
 		if (!s->pixels && (layer = MID(self, "layer")))
 			MV1(layer, "setContents:", id, 0);
 	}
 	icon = 0;
-	if (s->applet && (!tray_applets_known(mak4_cstr(s->applet)) ||
-	                  mak4_eqs(s->applet, "controlcenter")))
-		icon = string_or_nil(mak4_get(item, "icon"));
-	mak4_assign_copy(&s->icon, icon);
-	mak4_assign_copy(&s->label,
-	                 s->icon ? string_or_nil(mak4_get(item, "label")) : 0);
+	if (s->applet && (!tray_applets_known(mkd_cstr(s->applet)) ||
+	                  mkd_eqs(s->applet, "controlcenter")))
+		icon = string_or_nil(mkd_get(item, "icon"));
+	mkd_assign_copy(&s->icon, icon);
+	mkd_assign_copy(&s->label,
+	                 s->icon ? string_or_nil(mkd_get(item, "label")) : 0);
 	remote_view_set_pixels(self, sel_registerName("setPixels:"),
 	                       s->raster && !s->applet ? pixels : 0);
-	mak4_tray_accessibility_metadata(self, item);
+	mkd_tray_accessibility_metadata(self, item);
 }
 
 Class
-mak4_remote_surface_view_class(void)
+mkd_remote_surface_view_class(void)
 {
-	static const struct mak4_method_desc methods[] = {
+	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)remote_view_init, NULL },
 		{ "hitTest:", (IMP)remote_view_hit_test, NULL },
 		{ "acceptsFirstMouse:", (IMP)view_accepts_first_mouse, NULL },
@@ -1875,10 +1875,10 @@ mak4_remote_surface_view_class(void)
 
 	if (remote_view_type.type)
 		return remote_view_type.type;
-	if (!(parent = mak4_tray_accessible_view_class()))
+	if (!(parent = mkd_tray_accessible_view_class()))
 		return 0;
 	return define_class(&remote_view_type, class_getName(parent),
-	                    "MAK4RemoteSurfaceView",
+	                    "MKDRemoteSurfaceView",
 	                    sizeof(struct remote_view), methods,
 	                    sizeof(methods) / sizeof(*methods));
 }

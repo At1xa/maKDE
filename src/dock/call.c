@@ -2,7 +2,7 @@
 #include <string.h>
 #include "call.h"
 CFMessagePortRef
-mak4_dock_port(const char *nm)
+mkd_dock_port(const char *nm)
 {
 	CFStringRef s =
 		CFStringCreateWithCString(0, nm, kCFStringEncodingUTF8);
@@ -12,7 +12,7 @@ mak4_dock_port(const char *nm)
 	return s ? (CFRelease(s), p) : p;
 }
 int
-mak4_dock_send(CFMessagePortRef pt, int ac, char *const *av, FILE *out)
+mkd_dock_send(CFMessagePortRef pt, int ac, char *const *av, FILE *out)
 {
 	CFMutableDataRef rq;
 	CFDataRef rep = 0;

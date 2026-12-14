@@ -39,22 +39,22 @@ main(void)
 {
 	char directory[PATH_MAX];
 	CFStringRef path;
-	struct mak4_folder_watch watch = { 0 };
+	struct mkd_folder_watch watch = { 0 };
 	int delivered = 1, stopped = 1;
 	unsigned cycle, before;
 	char rel[64], text[16];
 	double deadline;
 
-	test_mkdtemp(directory, sizeof(directory), "mak4-folder-watch");
+	test_mkdtemp(directory, sizeof(directory), "mkd-folder-watch");
 	path = CFStringCreateWithCString(NULL, directory,
 	                                 kCFStringEncodingUTF8);
 	for (cycle = 0; cycle < 3; cycle++) {
-		if (!mak4_folder_watch_start(&watch, path, changed)) {
+		if (!mkd_folder_watch_start(&watch, path, changed)) {
 			delivered = 0;
 			break;
 		}
-		if (!mak4_folder_watch_active(&watch) ||
-		    !mak4_folder_watch_start(&watch, path, changed))
+		if (!mkd_folder_watch_active(&watch) ||
+		    !mkd_folder_watch_start(&watch, path, changed))
 			delivered = 0;
 		before = __atomic_load_n(&events, __ATOMIC_ACQUIRE);
 		snprintf(rel, sizeof(rel), "active-%u", cycle);
@@ -66,9 +66,9 @@ main(void)
 			usleep(10000);
 		if (__atomic_load_n(&events, __ATOMIC_ACQUIRE) <= before)
 			delivered = 0;
-		mak4_folder_watch_stop(&watch, NULL);
-		mak4_folder_watch_stop(&watch, NULL);
-		if (mak4_folder_watch_active(&watch))
+		mkd_folder_watch_stop(&watch, NULL);
+		mkd_folder_watch_stop(&watch, NULL);
+		if (mkd_folder_watch_active(&watch))
 			stopped = 0;
 		usleep(350000);
 		before = __atomic_load_n(&events, __ATOMIC_ACQUIRE);
@@ -78,7 +78,7 @@ main(void)
 		if (__atomic_load_n(&events, __ATOMIC_ACQUIRE) != before)
 			stopped = 0;
 	}
-	mak4_folder_watch_stop(&watch, NULL);
+	mkd_folder_watch_stop(&watch, NULL);
 	CFRelease(path);
 	test_rmtree(directory);
 	check_that(delivered, "Folder event watching starts, delivers changes "

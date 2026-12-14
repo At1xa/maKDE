@@ -1,4 +1,4 @@
-/* Read-only host, socket, Mach-O UUID and install diagnostics for mak4 -s. */
+/* Read-only host, socket, Mach-O UUID and install diagnostics for mkd -s. */
 #define _DARWIN_C_SOURCE
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
@@ -143,7 +143,7 @@ static int
 loaded_image_uuid(const char *path, const char *sym, uint8_t out[16])
 {
 	void *handle, *addr = !strcmp(sym, "SLSMainConnectionID") ?
-	                              mak4_skylight_sym(sym) :
+	                              mkd_skylight_sym(sym) :
 	                              NULL;
 	Dl_info info;
 	const struct mach_header_64 *hdr;
@@ -152,16 +152,16 @@ loaded_image_uuid(const char *path, const char *sym, uint8_t out[16])
 	if (!addr || !dladdr(addr, &info) || !info.dli_fbase)
 		return 0;
 	hdr = info.dli_fbase;
-	return mak4_diag_macho_uuid(
+	return mkd_diag_macho_uuid(
 		hdr, sizeof(*hdr) + (size_t)hdr->sizeofcmds, out);
 }
 pid_t
-mak4_diag_exe_pid(const char *path)
+mkd_diag_exe_pid(const char *path)
 {
-	return mak4_exe_pid(path);
+	return mkd_exe_pid(path);
 }
 int
-mak4_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
+mkd_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
 {
 	struct sockaddr_un sa;
 	struct timeval tv = { 2, 0 };
@@ -188,7 +188,7 @@ mak4_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
 	while (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0)
 		if (errno != EINTR)
 			goto fail_errno;
-	if (mak4_write_all(s, req, sizeof(req)) < 0 ||
+	if (mkd_write_all(s, req, sizeof(req)) < 0 ||
 	    read_io(s, rep, sizeof(rep), -1) != (ssize_t)sizeof(rep)) {
 		why = errno ? strerror(errno) : "closed connection";
 		goto fail;
@@ -211,33 +211,33 @@ fail:
 	return -1;
 }
 int
-mak4_diag_binary_drift(const char *self_path, const char *build_path)
+mkd_diag_binary_drift(const char *self_path, const char *build_path)
 {
 	struct stat sa, sb;
 	unsigned char *buf = NULL;
-	int fa = -1, fb = -1, res = MAK4_DRIFT_NONE;
+	int fa = -1, fb = -1, res = MKD_DRIFT_NONE;
 	ssize_t na, nb;
 	if (!self_path || !*self_path || !build_path || !*build_path ||
 	    stat(build_path, &sb) < 0 || !S_ISREG(sb.st_mode) ||
 	    stat(self_path, &sa) < 0 || !S_ISREG(sa.st_mode))
-		return MAK4_DRIFT_NONE;
+		return MKD_DRIFT_NONE;
 	if (sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino)
-		return MAK4_DRIFT_MATCH;
+		return MKD_DRIFT_MATCH;
 	if (sa.st_size != sb.st_size)
-		return MAK4_DRIFT_DIFF;
+		return MKD_DRIFT_DIFF;
 	if ((fa = open(self_path, O_RDONLY | O_CLOEXEC)) >= 0 &&
 	    (fb = open(build_path, O_RDONLY | O_CLOEXEC)) >= 0 &&
 	    (buf = malloc(CMP_CHUNK * 2))) {
-		res = MAK4_DRIFT_MATCH;
+		res = MKD_DRIFT_MATCH;
 		for (;;) {
 			na = read_io(fa, buf, CMP_CHUNK, -1);
 			nb = read_io(fb, buf + CMP_CHUNK, CMP_CHUNK, -1);
 			if (na < 0 || nb < 0)
-				res = MAK4_DRIFT_NONE;
+				res = MKD_DRIFT_NONE;
 			else if (na != nb ||
 			         (na > 0 &&
 			          memcmp(buf, buf + CMP_CHUNK, (size_t)na)))
-				res = MAK4_DRIFT_DIFF;
+				res = MKD_DRIFT_DIFF;
 			else if (na > 0)
 				continue;
 			break;
@@ -251,7 +251,7 @@ mak4_diag_binary_drift(const char *self_path, const char *build_path)
 	return res;
 }
 int
-mak4_diag_bootarg_has(const char *args, const char *token)
+mkd_diag_bootarg_has(const char *args, const char *token)
 {
 	static const char ws[] = " \t\n\r";
 	size_t tlen, n;
@@ -267,7 +267,7 @@ mak4_diag_bootarg_has(const char *args, const char *token)
 	return 0;
 }
 void
-mak4_diag_format_uuid(const uint8_t u[16], char out[37])
+mkd_diag_format_uuid(const uint8_t u[16], char out[37])
 {
 	snprintf(out, 37,
 	         "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-"
@@ -276,7 +276,7 @@ mak4_diag_format_uuid(const uint8_t u[16], char out[37])
 	         u[10], u[11], u[12], u[13], u[14], u[15]);
 }
 int
-mak4_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
+mkd_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
 {
 	struct mach_header_64 header;
 	struct load_command cmd;
@@ -311,7 +311,7 @@ mak4_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
 	return found && !rem ? (memcpy(out, tmp, sizeof(tmp)), 1) : 0;
 }
 int
-mak4_diag_file_uuid(const char *path, uint8_t out[16])
+mkd_diag_file_uuid(const char *path, uint8_t out[16])
 {
 	struct mach_header_64 hdr;
 	unsigned char *buf = NULL;
@@ -328,14 +328,14 @@ mak4_diag_file_uuid(const char *path, uint8_t out[16])
 		total = sizeof(hdr) + (size_t)hdr.sizeofcmds;
 		if ((buf = malloc(total)) &&
 		    read_io(fd, buf, total, (off_t)off) == (ssize_t)total)
-			ok = mak4_diag_macho_uuid(buf, total, out);
+			ok = mkd_diag_macho_uuid(buf, total, out);
 	}
 	free(buf);
 	close(fd);
 	return ok;
 }
 int
-mak4_diag_libval_disabled(const char *plist_path)
+mkd_diag_libval_disabled(const char *plist_path)
 {
 	unsigned char *buf = NULL;
 	CFDataRef data = NULL;
@@ -372,7 +372,7 @@ mak4_diag_libval_disabled(const char *plist_path)
 	return res;
 }
 void
-mak4_diag_print_verbose(const char *self_path, const char *build_path)
+mkd_diag_print_verbose(const char *self_path, const char *build_path)
 {
 	static const char *const ds[3] = { "", " (matches ./build)",
 	                                   " (differs from ./build)" };
@@ -390,8 +390,8 @@ mak4_diag_print_verbose(const char *self_path, const char *build_path)
 	            "disabled" :
 	            (snprintf(sip, sizeof(sip), "custom(0x%x)", csr), sip);
 	sysctl_str("kern.bootargs", bootargs, sizeof(bootargs), "");
-	arm64e_abi = mak4_diag_bootarg_has(bootargs, "-arm64e_preview_abi");
-	libval = mak4_diag_libval_disabled(
+	arm64e_abi = mkd_diag_bootarg_has(bootargs, "-arm64e_preview_abi");
+	libval = mkd_diag_libval_disabled(
 		"/Library/Preferences/com.apple.security.libraryvalidation."
 		"plist");
 	printf("host: macOS %s (%s), SIP %s, -arm64e_preview_abi %s, "
@@ -401,16 +401,16 @@ mak4_diag_print_verbose(const char *self_path, const char *build_path)
 	     i++) {
 		const struct admitted_image *im = &admitted_images[i];
 		ok = im->sym ? loaded_image_uuid(im->path, im->sym, actual) :
-		               mak4_diag_file_uuid(im->path, actual);
+		               mkd_diag_file_uuid(im->path, actual);
 		if (ok)
-			mak4_diag_format_uuid(actual, ustr);
+			mkd_diag_format_uuid(actual, ustr);
 		printf("%s%s %s%s", i ? ", " : "", im->name,
 		       !ok                     ? "MISMATCH unavailable" :
 		       !strcmp(ustr, im->uuid) ? "OK" :
 		                                 "MISMATCH ",
 		       ok && strcmp(ustr, im->uuid) ? ustr : "");
 	}
-	drift = mak4_diag_binary_drift(self_path, build_path);
+	drift = mkd_diag_binary_drift(self_path, build_path);
 	printf("\ninstall: %s%s\n", self_path ? self_path : "unknown",
 	       ds[drift >= 0 && drift < 3 ? drift : 0]);
 }

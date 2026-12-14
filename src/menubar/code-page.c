@@ -11,7 +11,7 @@
 #include "code-page.h"
 
 const char *
-mak4_code_page_patch(uint32_t *target, const uint32_t *words, size_t count,
+mkd_code_page_patch(uint32_t *target, const uint32_t *words, size_t count,
                      int *kernel_error)
 {
 	uintptr_t page, offset;
@@ -66,10 +66,10 @@ mak4_code_page_patch(uint32_t *target, const uint32_t *words, size_t count,
 
 /*
  * Four original instructions, then a jump to next, on a fresh executable
- * page. Returns 0 or a MAK4_CONTINUATION_ error; callers word it.
+ * page. Returns 0 or a MKD_CONTINUATION_ error; callers word it.
  */
 int
-mak4_code_page_continuation(const uint32_t original[4], uintptr_t next,
+mkd_code_page_continuation(const uint32_t original[4], uintptr_t next,
                             void **page)
 {
 	uint32_t *words;
@@ -78,14 +78,14 @@ mak4_code_page_continuation(const uint32_t original[4], uintptr_t next,
 	copy = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
 	            MAP_PRIVATE | MAP_ANON, -1, 0);
 	if (copy == MAP_FAILED)
-		return MAK4_CONTINUATION_ALLOC;
+		return MKD_CONTINUATION_ALLOC;
 	words = copy;
 	memcpy(words, original, 4 * sizeof(*words));
-	memcpy(words + 4, mak4_code_jump, sizeof(mak4_code_jump));
+	memcpy(words + 4, mkd_code_jump, sizeof(mkd_code_jump));
 	memcpy(words + 6, &next, sizeof(next));
 	if (mprotect(copy, vm_page_size, PROT_READ | PROT_EXEC)) {
 		munmap(copy, vm_page_size);
-		return MAK4_CONTINUATION_EXEC;
+		return MKD_CONTINUATION_EXEC;
 	}
 	sys_icache_invalidate(copy, vm_page_size);
 	*page = copy;
@@ -93,35 +93,35 @@ mak4_code_page_continuation(const uint32_t original[4], uintptr_t next,
 }
 
 void
-mak4_code_jump_words(uint32_t out[4], const void *fn)
+mkd_code_jump_words(uint32_t out[4], const void *fn)
 {
 	uintptr_t addr = (uintptr_t)ptrauth_strip(
 		(void *)fn, ptrauth_key_function_pointer);
 
-	out[0] = mak4_code_jump[0];
-	out[1] = mak4_code_jump[1];
+	out[0] = mkd_code_jump[0];
+	out[1] = mkd_code_jump[1];
 	memcpy(out + 2, &addr, sizeof(addr));
 }
 
 int
-mak4_code_is_jump(const uint32_t *site)
+mkd_code_is_jump(const uint32_t *site)
 {
-	return site && !memcmp(site, mak4_code_jump, sizeof(mak4_code_jump));
+	return site && !memcmp(site, mkd_code_jump, sizeof(mkd_code_jump));
 }
 
 const char *
-mak4_code_continuation_err(const uint32_t orig[4], uintptr_t next, void **page,
+mkd_code_continuation_err(const uint32_t orig[4], uintptr_t next, void **page,
                            const char *who)
 {
 	static char buf[96];
-	int err = mak4_code_page_continuation(orig, next, page);
+	int err = mkd_code_page_continuation(orig, next, page);
 
 	if (!err)
 		return NULL;
 	if (!who || !*who)
 		who = "code";
 	snprintf(buf, sizeof(buf),
-	         err == MAK4_CONTINUATION_ALLOC ?
+	         err == MKD_CONTINUATION_ALLOC ?
 	                 "Cannot allocate a %s continuation" :
 	                 "%s continuation cannot be executable",
 	         who);

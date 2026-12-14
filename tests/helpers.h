@@ -1,5 +1,5 @@
-#ifndef MAK4_TESTS_HELPERS_H
-#define MAK4_TESTS_HELPERS_H
+#ifndef MKD_TESTS_HELPERS_H
+#define MKD_TESTS_HELPERS_H
 
 #include <dirent.h>
 #include <errno.h>

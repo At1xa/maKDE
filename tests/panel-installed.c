@@ -8,7 +8,7 @@ struct output { unsigned window; unsigned long long space; CGRect frame; int fou
 static char *
 request(int message)
 {
-	CFMessagePortRef host = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
+	CFMessagePortRef host = CFMessagePortCreateRemote(NULL, CFSTR("org.makde.panel.host"));
 	CFDataRef reply = NULL;
 	char *text;
 	CFIndex length;
@@ -55,7 +55,7 @@ main(int argc, char **argv)
 
 	CHECK(argc == 1 || fallback);
 	status = request(1);
-	CHECK(mak4_fade_channel_read(windows, sizeof(windows), NULL));
+	CHECK(mkd_fade_channel_read(windows, sizeof(windows), NULL));
 	CHECK(sscanf(status, "PASS: panel host replies; pid=%d space=%llu front=%d overview=%d",
 	    &pid, &space, &front, &overview) == 4 && pid > 0 && front > 0 && !overview);
 	for (at = windows; *at; at++)

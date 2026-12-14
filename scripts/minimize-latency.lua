@@ -2,7 +2,7 @@
 local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
 local ffi = require('ffi')
 local out = R.absolute('build/probe/minimize-latency-live')
-local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
+local state = (os.getenv('TMPDIR') or '/tmp') .. '/mkd'
 local function dock(command)
 	local loaded = assert(R.read(state .. '/dock-background.loaded'),
 	    'dock-background.loaded not found')
@@ -25,7 +25,7 @@ R.main(function()
 	R.run({'cp', 'build/minimize-latency-fixture', out .. '/Fixture.app/Contents/MacOS/fixture'})
 	R.write(out .. '/Fixture.app/Contents/Info.plist', [[<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>org.mak4.test.minimize-latency</string>
+<key>CFBundleIdentifier</key><string>org.makde.test.minimize-latency</string>
 <key>CFBundleExecutable</key><string>fixture</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>

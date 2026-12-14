@@ -42,15 +42,15 @@
 #define WS(p) ((p) += strspn((p), " \t\n\r"))
 #define JDG(p) \
         (isdigit((unsigned char)*(p)) && ((p) += strspn((p), "0123456789"), 1))
-#define sfx mak4_ends
+#define sfx mkd_ends
 #define CLCP(s, d) \
-        (!clonefile((s), (d), 0) || !mak4_copy_tree(((s)), ((d)), 1))
+        (!clonefile((s), (d), 0) || !mkd_copy_tree(((s)), ((d)), 1))
 #define NV(s) ((s) ? (s) : "")
-#define ALV(p) (mak4_panel_alive(p) > 0)
+#define ALV(p) (mkd_panel_alive(p) > 0)
 #define PCF(a, c, p, s)                                                     \
-        (I(NE(p), mak4_vpushm(((a)), "--colors", ((p)), (char *)0)),        \
-         I(NE(s), mak4_vpushm(((a)), "--scheme-colors", ((s)), (char *)0)), \
-         I((c)->ha, mak4_vpushm(((a)), "--accent", ((c)->hex), (char *)0)))
+        (I(NE(p), mkd_vpushm(((a)), "--colors", ((p)), (char *)0)),        \
+         I(NE(s), mkd_vpushm(((a)), "--scheme-colors", ((s)), (char *)0)), \
+         I((c)->ha, mkd_vpushm(((a)), "--accent", ((c)->hex), (char *)0)))
 #define CT(c)  \
         if (c) \
         continue
@@ -156,14 +156,14 @@ static const char *const lk_ini[8] = { "plasmarc][Theme",
                                        "kwinrc][org.kde.kdecoration2",
                                        "theme" };
 static const char usg[] =
-	"usage: mak4 -t [-v] [-s | --list | <name>] [--accent <spec>]\n"
+	"usage: mkd -t [-v] [-s | --list | <name>] [--accent <spec>]\n"
 	"               [--decoration <name>] [--no-reload] [--rebuild]\n"
-	"   or: mak4 -t --icons [1 | 0 | -s] [NAME...]\n";
+	"   or: mkd -t --icons [1 | 0 | -s] [NAME...]\n";
 static int
 errf(const char *f, ...)
 {
 	va_list ap;
-	fputs("mak4 -t: ", stderr);
+	fputs("mkd -t: ", stderr);
 	va_start(ap, f);
 	vfprintf(stderr, f, ap);
 	va_end(ap);
@@ -181,7 +181,7 @@ hc(const char *d, const char *r, int w)
 {
 	char b[PATH_MAX];
 	return NE(d) && NE(r) && SN(b, PATH_MAX, "%s/%s", d, r) &&
-	       (w ? mak4_dir_exists(b) : mak4_stat_is(b, S_IFREG));
+	       (w ? mkd_dir_exists(b) : mkd_stat_is(b, S_IFREG));
 }
 static int
 nmatch(const char *a, const char *b, int md)
@@ -222,8 +222,8 @@ static int
 watomic(const char *p, const char *t)
 {
 	char d[PATH_MAX];
-	I(SN(d, PATH_MAX, "%s", p) && mak4_parent_dir(d), mkdir_p(d));
-	return mak4_write_atomic(p, t, strlen(t), 0644);
+	I(SN(d, PATH_MAX, "%s", p) && mkd_parent_dir(d), mkdir_p(d));
+	return mkd_write_atomic(p, t, strlen(t), 0644);
 }
 static int
 ign(const char *n)
@@ -242,7 +242,7 @@ copy_pkg(const char *s, const char *d)
 	struct stat st;
 	size_t i;
 	int rc = 0;
-	RV(!mak4_dir_exists(s) || (mkdir_p(d), mak4_list_entries(s, &es, 0)),
+	RV(!mkd_dir_exists(s) || (mkdir_p(d), mkd_list_entries(s, &es, 0)),
 	   -1);
 	for (i = 0; i < es.n && !rc; i++) {
 		CT(ign(e = es.v[i]));
@@ -251,7 +251,7 @@ copy_pkg(const char *s, const char *d)
 		                     lstat(sp, &st) < 0 ||
 		                     (S_ISDIR(st.st_mode) ?
 		                              copy_pkg(sp, dp) :
-		                              mak4_copy_tree(sp, dp, 1)) < 0 ?
+		                              mkd_copy_tree(sp, dp, 1)) < 0 ?
 		             -1 :
 		             0;
 	}
@@ -275,11 +275,11 @@ in_path(const char *nm)
 static int
 spawn_p(char *const av[], char *const ep[], const char *lg, int vb, pid_t *pid)
 {
-	int q = !vb && lg, fd = MAK4_FD_INHERIT, er;
+	int q = !vb && lg, fd = MKD_FD_INHERIT, er;
 	RV(q && (fd = open(lg, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
 	                   0644)) < 0,
 	   (er = errno, fprintf(stderr, "%s: %s\n", av[0], strerror(er)), er));
-	*pid = mak4_spawn_env(av, ep, MAK4_FD_NULL, fd, fd, 0),
+	*pid = mkd_spawn_env(av, ep, MKD_FD_NULL, fd, fd, 0),
 	er = *pid < 0 ? errno : 0;
 	I(q, close(fd));
 	I(er && q, fprintf(stderr, "%s: %s\n", av[0], strerror(er)));
@@ -306,7 +306,7 @@ run_cmd_logged(char *const av[], char *const ep[], const char *lg, int vb)
 	pid_t pid = -1;
 	int rc;
 	RV(spawn_p(av, ep, lg, vb, &pid), 127);
-	I((rc = mak4_wait(pid, 0)) && !vb, dump_log(lg, 0));
+	I((rc = mkd_wait(pid, 0)) && !vb, dump_log(lg, 0));
 	return rc;
 }
 static int
@@ -347,7 +347,7 @@ jstr(const char **pp)
 	static const char es[] = "\"\\/bfnrt", ev[] = "\"\\/\b\f\n\r\t";
 	static const unsigned char uh[5] = { 0, 0, 0xC0, 0xE0, 0xF0 };
 	const char *p = *pp, *e;
-	struct mak4_sb b = { 0 };
+	struct mkd_sb b = { 0 };
 	CFStringRef s = 0;
 	unsigned u, u2;
 	char utf[4];
@@ -355,9 +355,9 @@ jstr(const char **pp)
 	RV(*p++ != '"', 0);
 	while (*p && *p != '"') {
 		G((unsigned char)*p < 0x20, fail);
-		CT(*p != '\\' && (mak4_sb_addc(&b, *p++), 1));
+		CT(*p != '\\' && (mkd_sb_addc(&b, *p++), 1));
 		CT(*++p && (e = strchr(es, *p)) &&
-		   (mak4_sb_addc(&b, ev[e - es]), p++, 1));
+		   (mkd_sb_addc(&b, ev[e - es]), p++, 1));
 		G(*p++ != 'u' || (u = jhex4(p)) > 0xFFFF ||
 		          (u & 0xFC00) == 0xDC00,
 		  fail);
@@ -374,14 +374,14 @@ jstr(const char **pp)
 		for (k = n; --k; u >>= 6)
 			utf[k] = (char)(0x80 | (u & 63));
 		utf[0] = (char)(uh[n] | u);
-		mak4_sb_add(&b, utf, (size_t)n);
+		mkd_sb_add(&b, utf, (size_t)n);
 	}
 	G(*p != '"', fail);
 	s = CFStringCreateWithBytes(0, (const UInt8 *)NV(b.data),
 	                            (CFIndex)b.len, kCFStringEncodingUTF8, 0);
 	*pp = p + 1;
 fail:
-	return mak4_sb_free(&b), s;
+	return mkd_sb_free(&b), s;
 }
 static CFTypeRef
 jval(const char **pp, int dep)
@@ -450,7 +450,7 @@ cfstr_cmp(const void *a, const void *b)
 	                            *(const CFStringRef *)b, 0);
 }
 static void
-jenc_str(CFStringRef s, struct mak4_sb *o)
+jenc_str(CFStringRef s, struct mkd_sb *o)
 {
 	static const char ec[] = "\"\\\b\f\n\r\t", ev[] = "\"\\bfnrt";
 	CFIndex n = CFStringGetLength(s) * 4 + 1;
@@ -459,30 +459,30 @@ jenc_str(CFStringRef s, struct mak4_sb *o)
 	I(!CFStringGetCString((CFStringRef)s, b, (CFIndex)n,
 	                      kCFStringEncodingUTF8),
 	  *b = 0);
-	for (mak4_sb_addc(o, '"'), p = b; *p; p++)
+	for (mkd_sb_addc(o, '"'), p = b; *p; p++)
 		(e = strchr(ec, *p)) ?
-			mak4_sb_addf(o, "\\%c", ev[e - ec]) :
+			mkd_sb_addf(o, "\\%c", ev[e - ec]) :
 		(unsigned char)*p < 0x20 ?
-			mak4_sb_addf(o, "\\u%04x", (unsigned char)*p) :
-			mak4_sb_addc(o, *p);
-	mak4_sb_addc(o, '"');
+			mkd_sb_addf(o, "\\u%04x", (unsigned char)*p) :
+			mkd_sb_addc(o, *p);
+	mkd_sb_addc(o, '"');
 	free(b);
 }
 static void
-json_encode_cf(CFTypeRef v, struct mak4_sb *o, int ind)
+json_encode_cf(CFTypeRef v, struct mkd_sb *o, int ind)
 {
 	CFIndex i, n;
 	CFStringRef *ks = 0;
 	double num = 0;
 	int ob;
 	if (!v || IS_T(v, Null) || IS_T(v, Boolean))
-		return mak4_sb_adds(o, !v || IS_T(v, Null) ? "null" :
+		return mkd_sb_adds(o, !v || IS_T(v, Null) ? "null" :
 		                       CFBooleanGetValue((CFBooleanRef)v) ?
 		                                             "true" :
 		                                             "false");
 	if (IS_T(v, Number)) {
 		CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, (&num));
-		return mak4_sb_addf(o, "%.16g", num);
+		return mkd_sb_addf(o, "%.16g", num);
 	}
 	if (IS_T(v, String))
 		return jenc_str((CFStringRef)v, o);
@@ -492,21 +492,21 @@ json_encode_cf(CFTypeRef v, struct mak4_sb *o, int ind)
 	n = ob ? CFDictionaryGetCount((CFDictionaryRef)v) :
 	         CFArrayGetCount((CFArrayRef)v);
 	if (!n)
-		return mak4_sb_adds(o, ob ? "{}" : "[]");
+		return mkd_sb_adds(o, ob ? "{}" : "[]");
 	I(ob, (ks = emalloc((size_t)n * sizeof(*ks)),
 	       CFDictionaryGetKeysAndValues((CFDictionaryRef)v,
 	                                    (const void **)ks, 0),
 	       qsort(ks, (size_t)n, sizeof(*ks), cfstr_cmp)));
-	for (mak4_sb_adds(o, ob ? "{\n" : "[\n"), i = 0; i < n; i++) {
-		mak4_sb_addf(o, "%*s", ind + 2, "");
-		I(ob, (jenc_str(ks[i], o), mak4_sb_adds(o, " : ")));
+	for (mkd_sb_adds(o, ob ? "{\n" : "[\n"), i = 0; i < n; i++) {
+		mkd_sb_addf(o, "%*s", ind + 2, "");
+		I(ob, (jenc_str(ks[i], o), mkd_sb_adds(o, " : ")));
 		json_encode_cf(
 			ob ? CFDictionaryGetValue((CFDictionaryRef)v, ks[i]) :
 			     CFArrayGetValueAtIndex((CFArrayRef)v, i),
 			o, ind + 2);
-		mak4_sb_adds(o, i + 1 < n ? ",\n" : "\n");
+		mkd_sb_adds(o, i + 1 < n ? ",\n" : "\n");
 	}
-	mak4_sb_addf(o, "%*s%c", ind, "", ob ? '}' : ']');
+	mkd_sb_addf(o, "%*s%c", ind, "", ob ? '}' : ']');
 	free(ks);
 }
 static CFTypeRef
@@ -590,8 +590,8 @@ item_ok(int k, const char *p)
 		"close.svg\0close.svgz\0"
 	};
 	const char *q;
-	RV(k == 2, mak4_stat_is(p, S_IFREG));
-	for (q = mak4_dir_exists(p) && (unsigned)k < 5 ? tb[k] : ""; *q;
+	RV(k == 2, mkd_stat_is(p, S_IFREG));
+	for (q = mkd_dir_exists(p) && (unsigned)k < 5 ? tb[k] : ""; *q;
 	     q += strlen(q) + 1)
 		RV(hc(p, q + (*q == '/'), *q == '/'), 1);
 	return 0;
@@ -684,7 +684,7 @@ scan_kde(const struct ctx *c, int k, const char *nm, struct vec *out)
 					       "oxygen-icons") ||
 					   !item_ok(3, cd));
 					if (out)
-						mak4_vec_add_unique(out,
+						mkd_vec_add_unique(out,
 						                    "oxygen");
 					else if (oxy)
 						hit = ps ? copy_string(cd) :
@@ -707,8 +707,8 @@ scan_kde(const struct ctx *c, int k, const char *nm, struct vec *out)
 				continue;
 			}
 			CT(!SN(dr, PATH_MAX, "%s/%s", bs, su) ||
-			   !mak4_dir_exists(dr) ||
-			   mak4_list_entries(dr, &es, drf) < 0);
+			   !mkd_dir_exists(dr) ||
+			   mkd_list_entries(dr, &es, drf) < 0);
 			for (m = 0; m < es.n && !hit; m++) {
 				e = es.v[m];
 				CT((sk && EQ(e, sk)) ||
@@ -716,7 +716,7 @@ scan_kde(const struct ctx *c, int k, const char *nm, struct vec *out)
 				   !item_ok(k, cd));
 				if (out) {
 					I(k != 2 || sfx(e, ".colors", 1),
-					  mak4_vec_add_unique(
+					  mkd_vec_add_unique(
 						  out,
 						  k == 2 ? scol(e, sb) : e));
 					continue;
@@ -768,7 +768,7 @@ theme_cdir(const struct ctx *c, const char *nm)
 	                     pathf("%s/%s-%s-%s", c->ca, sl, ac, CACHE_TAG);
 }
 #define cache_ready(d)                                                  \
-        ((d) && mak4_dir_exists(d) && hc((d), "panel/pieces.tsv", 0) && \
+        ((d) && mkd_dir_exists(d) && hc((d), "panel/pieces.tsv", 0) && \
          hc((d), "tasks/pieces.tsv", 0) &&                              \
          hc((d), "buttons/close_active@2x.png", 0) &&                   \
          hc((d), "theme.meta", 0))
@@ -795,14 +795,14 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 	int hm = 0, bin = 0, sl = -1, ok = 1, pdt, cdt;
 	struct vec es;
 	size_t i, j;
-	if (mak4_list_entries(dir, &es, 0))
+	if (mkd_list_entries(dir, &es, 0))
 		return;
 	for (i = 0; i < es.n && !hm; i++)
-		hm = mak4_starts(es.v[i], "metadata.") && hc(dir, es.v[i], 0);
+		hm = mkd_starts(es.v[i], "metadata.") && hc(dir, es.v[i], 0);
 	pdt = hc(dir, "widgets", 1) || hc(dir, "solid", 1) ||
 	      (hc(dir, "colors", 0) && (hm || hc(dir, "plasmarc", 0) || idt));
 	if (hc(dir, "contents/defaults", 0)) {
-		I(mak4_starts(dn, "org.kde.breeze") && !sfx(dn, ".desktop", 0),
+		I(mkd_starts(dn, "org.kde.breeze") && !sfx(dn, ".desktop", 0),
 		  (snprintf(ln, 256, "%s.desktop", dn), nm = ln));
 		su = "plasma/look-and-feel";
 		sl = 0;
@@ -822,15 +822,15 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 		for (i = 0; i < es.n; i++)
 			I(sfx(es.v[i], ".colors", 1) &&
 			          SN(sp, PATH_MAX, "%s/%s", dir, es.v[i]) &&
-			          mak4_stat_is(sp, S_IFREG) &&
+			          mkd_stat_is(sp, S_IFREG) &&
 			          SN(dp, PATH_MAX, "%s/%s", cr, es.v[i]) &&
-			          (mkdir_p(cr), !mak4_copy_tree(sp, dp, 1)) &&
+			          (mkdir_p(cr), !mkd_copy_tree(sp, dp, 1)) &&
 			          !w->sl[2],
 			  w->sl[2] = copy_string(scol(es.v[i], sb)));
 	if (su) {
 		I(SN(sp, PATH_MAX, "%s/%s", w->kd, su) &&
 		          SN(dp, PATH_MAX, "%s/%s", sp, nm) &&
-		          (mkdir_p(sp), mak4_remove_tree(dp, 0),
+		          (mkdir_p(sp), mkd_remove_tree(dp, 0),
 		           !copy_pkg(dir, dp)) &&
 		          !w->sl[sl],
 		  w->sl[sl] = copy_string(nm));
@@ -841,7 +841,7 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 		     dep < 3 && i < es.n; i++)
 			I(!ign(es.v[i]) &&
 			          SN(sp, PATH_MAX, "%s/%s", dir, es.v[i]) &&
-			          mak4_dir_exists(sp),
+			          mkd_dir_exists(sp),
 			  walk_pkg(sp, dep + 1, cdt, w));
 		return vfree(&es);
 	}
@@ -849,9 +849,9 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 	          !SN(ds[0], PATH_MAX, "%s/%s", w->kd, "icons/breeze") ||
 	          !SN(ds[1], PATH_MAX, "%s/%s", w->kd, "icons/breeze-dark"),
 	  done);
-	I(!mak4_parent_dir(dp), snprintf(dp, PATH_MAX, "."));
+	I(!mkd_parent_dir(dp), snprintf(dp, PATH_MAX, "."));
 	s = SN(sp, PATH_MAX, "%s/%s", dp, "icons-dark") &&
-	                    mak4_dir_exists(sp) ?
+	                    mkd_dir_exists(sp) ?
 	            sp :
 	            0;
 	cm = SN(sb, PATH_MAX, "%s/%s", dir, "commonthemeinfo.theme.in") ?
@@ -869,22 +869,22 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 			free(hd);
 		} else if (ok && fb &&
 		           SN(sb, PATH_MAX, "%s/%s", fb, "index.theme") &&
-		           mak4_stat_is(sb, S_IFREG))
-			ok = !mak4_copy_tree(sb, cr, 1);
+		           mkd_stat_is(sb, S_IFREG))
+			ok = !mkd_copy_tree(sb, cr, 1);
 		for (i = 0; i < 8; i++)
 			I(SN(sb, PATH_MAX, "%s/%s", ((i & 1) ? dir : dp),
 			     lc[i >> 1]) &&
-			          mak4_stat_is(sb, S_IFREG) &&
+			          mkd_stat_is(sb, S_IFREG) &&
 			          SN(cr, PATH_MAX, "%s/%s", ds[j], lc[i >> 1]),
-			  mak4_copy_tree(sb, cr, 1));
+			  mkd_copy_tree(sb, cr, 1));
 	}
 	free(cm);
 	for (i = 0; i < es.n && ok; i++)
 		I(!ign(es.v[i]) && SN(sb, PATH_MAX, "%s/%s", dir, es.v[i]) &&
-		          mak4_dir_exists(sb),
+		          mkd_dir_exists(sb),
 		  ok = SN(cr, PATH_MAX, "%s/%s", ds[0], es.v[i]) &&
 		       !copy_pkg(sb, cr));
-	I(ok && (!s || !mak4_dir_exists(s) || copy_pkg(s, ds[1]) >= 0) &&
+	I(ok && (!s || !mkd_dir_exists(s) || copy_pkg(s, ds[1]) >= 0) &&
 	          !w->sl[4],
 	  w->sl[4] = copy_string("breeze"));
 done:
@@ -903,7 +903,7 @@ dl_inst(const char *url, const char *file, const char *fn, const char *kd,
 	size_t i, nr = 0, bl, el;
 	ssize_t n;
 	I(inst, *inst = 0);
-	RV(!(dl = mak4_mktemp(0, "mak4-dl", 1)), -errf("mktemp failed"));
+	RV(!(dl = mkd_mktemp(0, "mkd-dl", 1)), -errf("mktemp failed"));
 	pkg = pathf("%s/%s", dl, file);
 	STEPF("Downloading %s...\n", msg);
 	EG(run_cmd_logged((char *[]){ "curl", tty ? "-fSL" : "-fsSL", "-o",
@@ -929,22 +929,22 @@ dl_inst(const char *url, const char *file, const char *fn, const char *kd,
 		     bs) &&
 		          SN(cr, PATH_MAX, "%s/%s", kd, "color-schemes") &&
 		          SN(dp, PATH_MAX, "%s/%s", cr, fm) &&
-		          (mkdir_p(cr), !mak4_copy_tree(pkg, dp, 1)),
+		          (mkdir_p(cr), !mkd_copy_tree(pkg, dp, 1)),
 		  (I(inst, *inst = copy_string(scol(fm, sb))), rc = 0));
 		goto done;
 	}
-	G(!(ex = mak4_mktemp(0, "mak4-pkg", 1)), done);
+	G(!(ex = mkd_mktemp(0, "mkd-pkg", 1)), done);
 	uz = kind == 1 && in_path("unzip");
 	G(run_cmd_logged((char *[]){ uz ? "unzip" : "tar", uz ? "-q" : "-xf",
 	                             pkg, uz ? "-d" : "-C", ex, 0 },
 	                 0, 0, 0),
 	  done);
 	snprintf(st, PATH_MAX, "%s", ex);
-	if (!mak4_list_entries(ex, &es, 0)) {
+	if (!mkd_list_entries(ex, &es, 0)) {
 		for (i = 0; i < es.n; i++)
 			I(!ign(es.v[i]), (on = es.v[i], nr++));
 		I(nr == 1 && on && SN(st, PATH_MAX, "%s/%s", ex, on) &&
-		          !mak4_dir_exists(st),
+		          !mkd_dir_exists(st),
 		  snprintf(st, PATH_MAX, "%s", ex));
 		vfree(&es);
 	}
@@ -962,8 +962,8 @@ dl_inst(const char *url, const char *file, const char *fn, const char *kd,
 done:
 	I(rc, errf("install %s failed", fn));
 out:
-	return free(fb), I(ex, (mak4_remove_tree(ex, 0), free(ex))),
-	       mak4_remove_tree(dl, 0), free(pkg), free(dl), rc;
+	return free(fb), I(ex, (mkd_remove_tree(ex, 0), free(ex))),
+	       mkd_remove_tree(dl, 0), free(pkg), free(dl), rc;
 }
 static int
 fetch_tars(const struct ctx *c, const char *const *pk, size_t n, int *dl)
@@ -990,9 +990,9 @@ static int
 fetch_kde(const struct ctx *c, const char *nm, const char *ct, int strict,
           int *dl, char **inst)
 {
-	const char *su = getenv("MAK4_KDE_STORE_URL"), *bs, *q, *nd2[3],
+	const char *su = getenv("MKD_KDE_STORE_URL"), *bs, *q, *nd2[3],
 		   *onm = 0, *cn, *sn, *pv, *cv;
-	struct mak4_sb enc = { 0 };
+	struct mkd_sb enc = { 0 };
 	CFTypeRef rt = 0, dt, best = 0, it;
 	char lk[2048], in[256], dln[512], fm[256], tp[128], vr[64], dls[64],
 		qn[160], msg[300], *u, *raw = 0, *cp, *hkp;
@@ -1037,17 +1037,17 @@ fetch_kde(const struct ctx *c, const char *nm, const char *ct, int strict,
 		                (I(inst, *inst = copy_string(onm)), 0));
 	}
 	RV(!c->kd || !in_path("curl"), -errf("curl and data dir required"));
-	for (mak4_sb_adds(&enc, ""), up = (const unsigned char *)nm; *up; up++)
+	for (mkd_sb_adds(&enc, ""), up = (const unsigned char *)nm; *up; up++)
 		isalnum(*up) || strchr("-_.~", *up) ?
-			mak4_sb_addc(&enc, (char)*up) :
-			mak4_sb_addf(&enc, "%%%02X", *up);
+			mkd_sb_addc(&enc, (char)*up) :
+			mkd_sb_addf(&enc, "%%%02X", *up);
 	u = pathf(
 		"%s?categories=%s&search=%s&sortmode=high&pagesize=20&format="
 		"json",
 		NE(su) ? su : "https://api.kde-look.org/ocs/v1/content/data",
 		ct, enc.data);
-	mak4_sb_free(&enc);
-	RV(mak4_capture((char *[]){ "curl", "-fsSL", u, 0 }, 0, 0, &raw) ||
+	mkd_sb_free(&enc);
+	RV(mkd_capture((char *[]){ "curl", "-fsSL", u, 0 }, 0, 0, &raw) ||
 	           !raw,
 	   (free(u), free(raw), -errf("KDE Store query failed")));
 	free(u);
@@ -1134,7 +1134,7 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		  ini_r(df, 0, lk_ini, v, 4));
 		pt = v[0];
 		I(pt && EQ(pt, "default") &&
-		          mak4_starts(lb, "org.kde.breeze") &&
+		          mkd_starts(lb, "org.kde.breeze") &&
 		          !H("default", 1),
 		  pt = "breeze");
 		s->plasma_name = copy_string(pt ? pt : nm);
@@ -1145,7 +1145,7 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		s->icon_dir = scan_kde(c, 3, s->icon_name, 0);
 		I(v[3],
 		  s->deco_dir = fk2(c, v[3],
-		                    mak4_starts(v[3], "__aurorae__svg__") ?
+		                    mkd_starts(v[3], "__aurorae__svg__") ?
 		                            v[3] + 16 :
 		                            0,
 		                    4));
@@ -1262,7 +1262,7 @@ res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
 	I(ft && !got,
 	  STEPF("Loading %s sources from %s...\n", nm,
 	        dpath(c->vd && s->plasma_dir &&
-	                              mak4_starts(s->plasma_dir, c->vd) ?
+	                              mkd_starts(s->plasma_dir, c->vd) ?
 	                      c->vd :
 	                      c->kd,
 	              db)));
@@ -1279,10 +1279,10 @@ swap_as(const struct ctx *c, const char *src)
 	int rc;
 	RV(!SN(st, PATH_MAX, "%s/.assets-stage.%d", c->da, (int)getpid()), -1);
 	mkdir_p(c->da);
-	mak4_remove_tree(st, 0);
+	mkd_remove_tree(st, 0);
 	return !CLCP(src, st) || (rc = cache_publish(st, c->as)) < 0 ?
-	               (mak4_remove_tree(st, 0), -1) :
-	               (I(rc > 0, mak4_remove_tree(st, 0)), 0);
+	               (mkd_remove_tree(st, 0), -1) :
+	               (I(rc > 0, mkd_remove_tree(st, 0)), 0);
 }
 static int
 start_j(struct ex *x, struct vec *a, const char *lg, const char *lb,
@@ -1305,7 +1305,7 @@ wait_ex(struct ex *x)
 	int fl = 0;
 	for (i = 0; i < x->n; i++) {
 		CT(x->j[i].pid <= 0);
-		I(mak4_wait(x->j[i].pid, 0),
+		I(mkd_wait(x->j[i].pid, 0),
 		  (I(!x->vb, dump_log(x->j[i].log, 1)),
 		   errf("%s failed for %s", x->j[i].lb, x->j[i].tg), fl = 1));
 		x->j[i].pid = 0;
@@ -1321,10 +1321,10 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	                               "icons", "theme.meta" },
 			  *bns[4] = { "panel-export", "tasks-export",
 			              "buttons-export", "icon-export" },
-			  drp[] = "MAK4_LOOK_AND_FEEL=\0MAK4_THEME=\0"
-				  "MAK4_COLOR_SCHEME=\0MAK4_ICON_THEME=\0"
-				  "MAK4_ROOT=\0MAK4_DATA_DIR=\0"
-				  "MAK4_VENDOR_DIR=\0";
+			  drp[] = "MKD_LOOK_AND_FEEL=\0MKD_THEME=\0"
+				  "MKD_COLOR_SCHEME=\0MKD_ICON_THEME=\0"
+				  "MKD_ROOT=\0MKD_DATA_DIR=\0"
+				  "MKD_VENDOR_DIR=\0";
 	static const struct {
 		int b, so, oi;
 		const char *m, *l, *lb;
@@ -1359,25 +1359,25 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	for (i = 0; i < 8; i++)
 		RV(!SN(out[i], PATH_MAX, "%s/%s", st, subs[i]), -1);
 	for (i = 0; environ[i]; i++) {
-		for (dp = drp; *dp && !mak4_starts(environ[i], dp);
+		for (dp = drp; *dp && !mkd_starts(environ[i], dp);
 		     dp += strlen(dp) + 1)
 			;
 		I(!*dp, vpush(&env, environ[i]));
 	}
-	vpushf(&env, "MAK4_ROOT=%s", c->rt);
-	vpushf(&env, "MAK4_DATA_DIR=%s", c->da);
-	vpushf(&env, "MAK4_VENDOR_DIR=%s", NV(c->vd));
+	vpushf(&env, "MKD_ROOT=%s", c->rt);
+	vpushf(&env, "MKD_DATA_DIR=%s", c->da);
+	vpushf(&env, "MKD_VENDOR_DIR=%s", NV(c->vd));
 	x.ep = vargv(&env);
 	mkdir_p(c->da);
-	mak4_remove_tree(st, 0);
+	mkd_remove_tree(st, 0);
 	mkdir_p(st);
 	for (i = 0; i < 3; i++) {
 		I(fr[i].m, STEP(fr[i].m));
 		vpush(&a, bn[fr[i].b]);
 		I(fr[i].so, vpush(&a, "--solid"));
-		mak4_vpushm((&a), "--data-dir", c->da, (char *)0);
+		mkd_vpushm((&a), "--data-dir", c->da, (char *)0);
 		PCF(&a, c, pcol, scol);
-		mak4_vpushm((&a), pin, out[fr[i].oi], (char *)0);
+		mkd_vpushm((&a), pin, out[fr[i].oi], (char *)0);
 		G(start_j(&x, &a, fr[i].l, fr[i].lb, s->name) < 0, fail);
 	}
 	STEP("[3/5] Exporting window buttons...");
@@ -1393,15 +1393,15 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	  fail);
 	STEP("[4/5] Exporting tray and app icons...");
 	if (s->icon_dir) {
-		tb = mak4_resolve_icon_table(c->rt, s->icon_name,
+		tb = mkd_resolve_icon_table(c->rt, s->icon_name,
 		                             (const char *const *)c->dirs.v,
 		                             c->dirs.n);
-		I(tb && !mak4_stat_is(tb, S_IFREG), (free(tb), tb = 0));
+		I(tb && !mkd_stat_is(tb, S_IFREG), (free(tb), tb = 0));
 		for (i = 0; i < 4; i++)
 			fb[i] = scan_kde(c, (i < 2 ? 1 : 3),
 			                 (i & 1 ? "oxygen" : "breeze"), 0);
 		for (m = irc = 0; m < 2 && !irc; m++) {
-			mak4_vpushm((&a), bn[3], (m ? "icons" : "tray"),
+			mkd_vpushm((&a), bn[3], (m ? "icons" : "tray"),
 			            (char *)0);
 			for (k = m; k < 2; k++) {
 				const char *tg = k ? s->icon_dir : pin,
@@ -1409,18 +1409,18 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 					             "--fallback-plasma",
 					   *f0 = fb[k * 2],
 					   *f1 = fb[k * 2 + 1];
-				mak4_vpushm((&a), (k ? "--icons" : "--plasma"),
+				mkd_vpushm((&a), (k ? "--icons" : "--plasma"),
 				            tg, (char *)0);
 				I(f0 && !EQ(f0, tg),
-				  mak4_vpushm((&a), ff, f0, (char *)0));
+				  mkd_vpushm((&a), ff, f0, (char *)0));
 				I(f1 && !EQ(f1, tg) && (!f0 || !EQ(f1, f0)),
-				  mak4_vpushm((&a), ff, f1, (char *)0));
+				  mkd_vpushm((&a), ff, f1, (char *)0));
 			}
-			I(m, (mak4_vpushm((&a), "--plasma", pin, (char *)0),
+			I(m, (mkd_vpushm((&a), "--plasma", pin, (char *)0),
 			      I(tb,
-			        mak4_vpushm((&a), "--table", tb, (char *)0))));
+			        mkd_vpushm((&a), "--table", tb, (char *)0))));
 			PCF(&a, c, pcol, scol);
-			mak4_vpushm((&a), "--out", out[5 + m], (char *)0);
+			mkd_vpushm((&a), "--out", out[5 + m], (char *)0);
 			irc = start_j(&x, &a, m ? ".icons.log" : ".tray.log",
 			              m ? "icon-export icons" :
 			                  "icon-export tray",
@@ -1434,17 +1434,17 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	if (SN(pc, PATH_MAX, "%s/%s", out[0], "plasmarc")) {
 		ok = s->plasma_dir &&
 		     SN(src, PATH_MAX, "%s/%s", s->plasma_dir, "plasmarc") &&
-		     mak4_stat_is(src, S_IFREG) && !mak4_copy_tree(src, pc, 1);
+		     mkd_stat_is(src, S_IFREG) && !mkd_copy_tree(src, pc, 1);
 		for (i = 0; !ok && i < c->dirs.n; i++)
 			ok = SN(src, PATH_MAX, "%s/%s", c->dirs.v[i],
 			        "plasma/desktoptheme/breeze/plasmarc") &&
-			     mak4_stat_is(src, S_IFREG) &&
-			     !mak4_copy_tree(src, pc, 1);
+			     mkd_stat_is(src, S_IFREG) &&
+			     !mkd_copy_tree(src, pc, 1);
 		I(!ok && c->vd &&
 		          SN(src, PATH_MAX, "%s/%s", c->vd,
 		             "libplasma/src/desktoptheme/breeze/plasmarc") &&
-		          mak4_stat_is(src, S_IFREG),
-		  ok = !mak4_copy_tree(src, pc, 1));
+		          mkd_stat_is(src, S_IFREG),
+		  ok = !mkd_copy_tree(src, pc, 1));
 		I(!ok,
 		  ok = !watomic(pc, "[BlurBehindEffect]\nenabled=true\n"));
 	}
@@ -1454,12 +1454,12 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	ok = !watomic(out[7], bd);
 	free(bd);
 	EG(!ok, fail, "write theme.meta failed");
-	I(cdir && (mkdir_p(c->ca), mak4_remove_tree(cdir, 0),
+	I(cdir && (mkdir_p(c->ca), mkd_remove_tree(cdir, 0),
 	           !rename(st, cdir)),
 	  fin = cdir);
 	I((rc = swap_as(c, fin)) < 0, errf("install assets failed"));
 fail:
-	return I(rc < 0, wait_ex(&x)), mak4_remove_tree(st, 0), vfree(&env),
+	return I(rc < 0, wait_ex(&x)), mkd_remove_tree(st, 0), vfree(&env),
 	       rc;
 }
 static int
@@ -1474,15 +1474,15 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 			  mp[31] = "\0\0\0\0\1\0\1\0\1\1\1\1\2\2\0\2\2\2\2\0\3"
 				   "\2\3\4\2\0\5\3\2\1";
 	static const double dk[3] = { 35. / 255, 38. / 255, 41. / 255 };
-	const char *sp = mak4_stat_is(dst, S_IFREG) ? dst : tpl, *srcs[2];
+	const char *sp = mkd_stat_is(dst, S_IFREG) ? dst : tpl, *srcs[2];
 	char *raw, *tx[2] = { 0 }, val[128];
-	struct mak4_sb sb = { 0 };
+	struct mkd_sb sb = { 0 };
 	CFTypeRef cfg, tc;
 	struct kde_rgb cr;
 	double cols[4][3], lum;
 	int have[4] = { 0 }, any = 0, rc, k;
 	size_t i, j;
-	RV(!NE(dst) || (!mak4_stat_is(dst, S_IFREG) && !seed), 0);
+	RV(!NE(dst) || (!mkd_stat_is(dst, S_IFREG) && !seed), 0);
 	RV(!(raw = read_text(sp)), errf("missing %s", sp));
 	cfg = json_decode(raw);
 	free(raw);
@@ -1513,7 +1513,7 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 		I(!have[3] && have[1],
 		  (memcpy(cols[3], cols[1], 24), have[3] = 1));
 	else if ((NEQ(s->name, "oxygen") || NEQ(s->name, "org.kde.oxygen")) &&
-	         mak4_stat_is(tpl, S_IFREG)) {
+	         mkd_stat_is(tpl, S_IFREG)) {
 		raw = read_text(tpl), tc = raw ? json_decode(raw) : 0,
 		free(raw);
 		for (i = 0; IS_T(tc, Dictionary) && i < 4; i++)
@@ -1547,13 +1547,13 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 			CFRelease(ns[j]);
 	}
 	json_encode_cf(cfg, &sb, 0);
-	mak4_sb_addc(&sb, '\n');
+	mkd_sb_addc(&sb, '\n');
 	jfree(cfg);
-	rc = sb.data ? watomic(dst, sb.data) : -1, mak4_sb_free(&sb);
+	rc = sb.data ? watomic(dst, sb.data) : -1, mkd_sb_free(&sb);
 	return rc < 0 ? errf("write %s", dst) : 0;
 }
 int
-mak4_theme_switch(const char *root, const char *self, const char *settings,
+mkd_theme_switch(const char *root, const char *self, const char *settings,
                   int argc, char **argv)
 {
 	static const char *rl[6] = { "panel",   "dock", "tasks",
@@ -1565,7 +1565,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 			  *mk4[4] = { "background", "finder-icon",
 			              "trash-icon", "folder-previews" };
 	struct ctx c = { 0 };
-	struct mak4_sb nm = { 0 };
+	struct mkd_sb nm = { 0 };
 	struct vec ls = { 0 };
 	struct spec *sp = 0, *lsp = 0;
 	const char *ar = 0, *e, *sb, *a, *tmp, *am[7][2] = { { 0 } }, *lnf,
@@ -1579,23 +1579,23 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	int md = 0, eo = 0, i, rc = 2, hu[6], any = 0, all = 1, oxy, ch,
 	    dl = 0, rel = 0, rrc;
 	size_t ix, j, n = 0, v;
-	c.nr = mak4_env_on("MAK4_THEME_NO_RELOAD");
-	c.vb = mak4_env_on("MAK4_VERBOSE");
+	c.nr = mkd_env_on("MKD_THEME_NO_RELOAD");
+	c.vb = mkd_env_on("MKD_VERBOSE");
 	for (i = 0; i < argc; i++) {
 		a = argv[i];
 		if (eo || *a != '-' || !a[1]) {
 			EG(md, bad, "unexpected argument '%s'", a);
-			I(nm.len, mak4_sb_addc(&nm, ' '));
-			mak4_sb_adds(&nm, a);
+			I(nm.len, mkd_sb_addc(&nm, ' '));
+			mkd_sb_adds(&nm, a);
 			continue;
 		}
 		CT(EQ(a, "--") && (eo = 1));
-		RV(EQ(a, "-h"), (mak4_sb_free(&nm), fputs(usg, stdout), 0));
+		RV(EQ(a, "-h"), (mkd_sb_free(&nm), fputs(usg, stdout), 0));
 		CT((EQ(a, "-v") && (c.vb = 1)) ||
 		   (EQ(a, "--no-reload") && (c.nr = 1)) ||
 		   (EQ(a, "--rebuild") && (c.rb = 1)) ||
-		   (mak4_starts(a, "--accent=") && (ar = a + 9)) ||
-		   (mak4_starts(a, "--decoration=") && (c.deco = a + 13)));
+		   (mkd_starts(a, "--accent=") && (ar = a + 9)) ||
+		   (mkd_starts(a, "--decoration=") && (c.deco = a + 13)));
 		if (EQ(a, "--decoration") || EQ(a, "--accent")) {
 			EG(i + 1 >= argc, bad, "missing value: '%s'", a);
 			*(a[2] == 'd' ? &c.deco : &ar) = argv[++i];
@@ -1607,46 +1607,46 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	}
 	EG(ar && parse_accent_spec(ar, &c.ha, c.hex, c.rgb) < 0, bad,
 	   "invalid --accent '%s'", ar);
-	e = NE(root) ? root : getenv("MAK4_ROOT"),
+	e = NE(root) ? root : getenv("MKD_ROOT"),
 	c.rt = copy_string(NE(e) ? e : "."),
-	sb = NE(self) ? self : getenv("MAK4_SELF"),
-	I(!NE(sb) && ((SN(p, PATH_MAX, "%s/%s", c.rt, "mak4") &&
+	sb = NE(self) ? self : getenv("MKD_SELF"),
+	I(!NE(sb) && ((SN(p, PATH_MAX, "%s/%s", c.rt, "mkd") &&
 	               !access(p, X_OK)) ||
-	              (SN(p, PATH_MAX, "%s/%s", c.rt, "build/mak4") &&
+	              (SN(p, PATH_MAX, "%s/%s", c.rt, "build/mkd") &&
 	               !access(p, X_OK))),
 	  sb = p),
-	c.sf = copy_string(NE(sb) ? sb : "mak4"),
-	I(mak4_kde_data_dir(dd, PATH_MAX),
+	c.sf = copy_string(NE(sb) ? sb : "mkd"),
+	I(mkd_kde_data_dir(dd, PATH_MAX),
 	  (c.da = copy_string(dd), c.kd = pathf("%s/kde", dd),
 	   c.as = pathf("%s/assets", dd), c.ca = pathf("%s/cache", dd),
 	   c.st = pathf("%s/theme", dd))),
 	c.cg = NE(settings)                  ? copy_string(settings) :
-	       mak4_config_dir(p, sizeof(p)) ? copy_string(p) :
+	       mkd_config_dir(p, sizeof(p)) ? copy_string(p) :
 	                                       0,
-	I(NE(e = getenv("MAK4_MENU_CONFIG")), c.pj = copy_string(e)),
+	I(NE(e = getenv("MKD_MENU_CONFIG")), c.pj = copy_string(e)),
 	I(c.cg, (c.pj = c.pj ? c.pj : pathf("%s/panel.json", c.cg),
 	         c.mj = pathf("%s/menubar.json", c.cg))),
-	tmp = mak4_tmpdir(td, PATH_MAX), c.ds = pathf("%s/mak4", tmp),
-	e = getenv("MAK4_VENDOR_DIR"),
-	c.vd = e ? (NE(e) && mak4_dir_exists(e) ? copy_string(e) : 0) :
+	tmp = mkd_tmpdir(td, PATH_MAX), c.ds = pathf("%s/makde", tmp),
+	e = getenv("MKD_VENDOR_DIR"),
+	c.vd = e ? (NE(e) && mkd_dir_exists(e) ? copy_string(e) : 0) :
 	           (SN(p, PATH_MAX, "%s/%s", c.rt, "vendor") &&
-	                            mak4_dir_exists(p) ?
+	                            mkd_dir_exists(p) ?
 	                    copy_string(p) :
 	                    0),
 	I(NE(c.da), (I(SN(p, PATH_MAX, "%s/%s", c.da, "kde"),
-	               mak4_vec_add_unique(&c.dirs, p)),
-	             mak4_vec_add_unique(&c.dirs, c.da)));
-	for (ix = 0; (rc = mak4_kde_search_dir(ix, dr, 1024)) >= 0; ix++)
-		I(rc, mak4_vec_add_unique(&c.dirs, dr));
-	I(SN(p, PATH_MAX, "%s/%s", c.rt, "../../share/mak4") &&
-	          mak4_dir_exists(p),
-	  mak4_vec_add_unique(&c.dirs, p));
+	               mkd_vec_add_unique(&c.dirs, p)),
+	             mkd_vec_add_unique(&c.dirs, c.da)));
+	for (ix = 0; (rc = mkd_kde_search_dir(ix, dr, 1024)) >= 0; ix++)
+		I(rc, mkd_vec_add_unique(&c.dirs, dr));
+	I(SN(p, PATH_MAX, "%s/%s", c.rt, "../../share/makde") &&
+	          mkd_dir_exists(p),
+	  mkd_vec_add_unique(&c.dirs, p));
 	if (md == 2) {
 		puts(c.vb ? "Default:\n  oxygen" : "Default: oxygen");
 		for (ix = 0; ix < 5; ix++) {
 			scan_kde(&c, (int)ix, 0, &ls);
 			I(ls.n > 1,
-			  qsort(ls.v, ls.n, sizeof(*ls.v), mak4_name_cmp));
+			  qsort(ls.v, ls.n, sizeof(*ls.v), mkd_name_cmp));
 			I(c.vb || ls.n,
 			  printf(c.vb ? "%s:\n" : "%s: ", kk[ix].t));
 			I(c.vb && !ls.n, puts("  (none)"));
@@ -1661,14 +1661,14 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	}
 	if (md == 1 || !nm.len) {
 		ini_r(c.st, "Theme", sk, st, 7);
-		lnf = PK("MAK4_LOOK_AND_FEEL", st[1], "", "org.kde.oxygen");
+		lnf = PK("MKD_LOOK_AND_FEEL", st[1], "", "org.kde.oxygen");
 		I((ld = scan_kde((&c), 0, lnf, 0)),
 		  (I(SN(p, PATH_MAX, "%s/%s", ld, "contents/defaults"),
 		     ini_r(p, 0, lk_ini, lr, 3)),
 		   free(ld)));
-		pl = PK("MAK4_THEME", st[2], lr[0], "oxygen");
-		sc = PK("MAK4_COLOR_SCHEME", st[3], lr[1], "OxygenDark");
-		ic = PK("MAK4_ICON_THEME", st[4], lr[2], "oxygen");
+		pl = PK("MKD_THEME", st[2], lr[0], "oxygen");
+		sc = PK("MKD_COLOR_SCHEME", st[3], lr[1], "OxygenDark");
+		ic = PK("MKD_ICON_THEME", st[4], lr[2], "oxygen");
 		for (ix = 0; ix < 6; ix++) {
 			hu[ix] = hc(c.as, rl[ix], 1);
 			any |= hu[ix];
@@ -1685,7 +1685,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		             "not installed");
 		if (c.vb) {
 			SN(p, PATH_MAX, "%s/%s", c.rt, "config/panel.json"),
-				cp = mak4_stat_is(c.pj, S_IFREG) ? c.pj : p,
+				cp = mkd_stat_is(c.pj, S_IFREG) ? c.pj : p,
 				raw = read_text(cp),
 				cfg = raw ? json_decode(raw) : 0;
 			for (ix = 0; ix < 6; ix++)
@@ -1707,7 +1707,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		rc = 0;
 		goto done;
 	}
-	t0 = mak4_now_ms();
+	t0 = mkd_now_ms();
 	rc = 1;
 	use_nm = nm.data;
 	oxy = NEQ(use_nm, "oxygen") || NEQ(use_nm, "org.kde.oxygen");
@@ -1749,7 +1749,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	G(!SN(p, PATH_MAX, "%s/%s", c.rt, "config/panel.json") ||
 	          !SN(mt, PATH_MAX, "%s/%s", c.rt, "config/menubar.json") ||
 	          upd_json(&c, c.pj, p, sp, 1) ||
-	          (NE(c.mj) && mak4_stat_is(c.mj, S_IFREG) &&
+	          (NE(c.mj) && mkd_stat_is(c.mj, S_IFREG) &&
 	           upd_json(&c, c.mj, mt, sp, 0)),
 	  sw_out);
 	bd = pathf(
@@ -1765,12 +1765,12 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	EG(rrc < 0, sw_out, "write %s", c.st);
 	if (!c.nr) {
 		int reload_icons = 0,
-		    ls_on = c.ds && !NE(getenv("MAK4_TEST_NO_MACH")) &&
-		            !mak4_starts(c.ds, "/tmp/") &&
-		            !mak4_starts(c.ds, "/private/tmp/") &&
-		            !strstr(c.ds, "/mak4-cli-") &&
-		            !strstr(c.ds, "/mak4-lifecycle-") &&
-		            !strstr(c.ds, "/mak4-theme-");
+		    ls_on = c.ds && !NE(getenv("MKD_TEST_NO_MACH")) &&
+		            !mkd_starts(c.ds, "/tmp/") &&
+		            !mkd_starts(c.ds, "/private/tmp/") &&
+		            !strstr(c.ds, "/mkd-cli-") &&
+		            !strstr(c.ds, "/mkd-lifecycle-") &&
+		            !strstr(c.ds, "/mkd-theme-");
 		if (SN(p, PATH_MAX, "%s/%s", c.ds, "panel") &&
 		    (hc(p, "restore.pending", 0) ||
 		     (SN(mt, PATH_MAX, "%s/%s", p, "host.pid") && ALV(mt)) ||
@@ -1786,9 +1786,9 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		            ALV(mt)))))
 			am[n++][0] = "-m";
 		if (!n && ls_on &&
-		    mak4_mach_service_alive("org.mak4.panel.host")) {
+		    mkd_mach_service_alive("org.makde.panel.host")) {
 			CFMessagePortRef mp = CFMessagePortCreateRemote(
-				0, CFSTR("org.mak4.panel.host"));
+				0, CFSTR("org.makde.panel.host"));
 			CFDataRef rep = 0;
 			hf = "-p";
 			if (mp) {
@@ -1818,9 +1818,9 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		              "window-buttons.pid") &&
 		           ALV(p)) ||
 		          (ls_on &&
-		           SN(p, PATH_MAX, "org.mak4.windowbuttons.%u",
+		           SN(p, PATH_MAX, "org.makde.windowbuttons.%u",
 		              (unsigned)getuid()) &&
-		           mak4_mach_service_alive(p)),
+		           mkd_mach_service_alive(p)),
 		  am[n++][0] = "-b");
 		reload_icons =
 			!sp->scheme_only && hc(c.cg, "on/icon-theme", 0);
@@ -1829,13 +1829,13 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 			char *const *ep;
 			size_t ei;
 			for (ei = 0; environ && environ[ei]; ei++)
-				I(!mak4_starts(environ[ei],
-				               "MAK4_NO_PROFILE="),
+				I(!mkd_starts(environ[ei],
+				               "MKD_NO_PROFILE="),
 				  vpush(&renv, environ[ei]));
-			vpush(&renv, "MAK4_NO_PROFILE=1");
+			vpush(&renv, "MKD_NO_PROFILE=1");
 			ep = vargv(&renv);
 			STEP("[5/5] Reloading active modules...");
-			snprintf(lg, PATH_MAX, "%s/mak4-theme-reload-%d.log",
+			snprintf(lg, PATH_MAX, "%s/mkd-theme-reload-%d.log",
 			         tmp, (int)getpid());
 			for (v = 0; v < 2; v++)
 				for (ix = 0; ix < n; ix++) {
@@ -1867,7 +1867,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	}
 	I(c.ha, snprintf(ax, 32, " (accent %s)", c.hex));
 	STEPF("Theme: %s%s%s (%.2fs)\n", sp->name, ax,
-	      rel ? " (reloaded)" : "", (double)(mak4_now_ms() - t0) / 1000.);
+	      rel ? " (reloaded)" : "", (double)(mkd_now_ms() - t0) / 1000.);
 	rc = 0;
 sw_out:
 	if (*lg)
@@ -1880,5 +1880,5 @@ done:
 		free((&c.rt)[i]);
 	vfree(&c.dirs);
 bad:
-	return mak4_sb_free(&nm), rc;
+	return mkd_sb_free(&nm), rc;
 }

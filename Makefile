@@ -1,4 +1,4 @@
-# One build tree for every mak4 component. Outputs go to build/.
+# One build tree for every mkd component. Outputs go to build/.
 .DEFAULT_GOAL := all
 JOBS ?= 8
 JOBS_FLAG_0 := -j$(JOBS)
@@ -19,36 +19,50 @@ OBJCS := $(C99S) -fobjc-arc
 build:
 	@mkdir -p $@
 
-CORE_HELPERS := build/mak4-root build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons build/mak4-thumbnail
-CORES := build/mak4 $(CORE_HELPERS)
+CORE_HELPERS := build/mkd-root build/appicon-core build/foldericon-core build/dock-call build/mkd-inject build/mkd-reclaim build/mkd-windowserver build/window-buttons build/mkd-thumbnail
+CORES := build/mkd $(CORE_HELPERS)
 build/runtime-ctl.o build/runtime-ctl-test \
-    build/mak4-windowserver build/windowserver-replace-test: src/digest.h
+    build/mkd-windowserver build/windowserver-replace-test: src/digest.h
 
 # Media thumbnails for files Quick Look cannot open, from FFmpeg's libraries
 # (the host architecture: Homebrew builds them without arm64e).
-build/mak4-thumbnail: src/thumbnail.c | build
+build/mkd-thumbnail: src/thumbnail.c | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/thumbnail.c $$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o $@
 DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/finder-preview.dylib build/window-buttons.dylib
 
-.PHONY: all production install cores dylibs test clean
+.PHONY: all production install cores dylibs test clean release
 
 .PHONY: test-suite test-lifetimes-run
-test: production assets build/mak4-install
+test: production assets build/mkd-install
 	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
 	$(MAKE) test-suite AUTO_INSTALL=0
 PREFIX ?=
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/top-windows
 EXPORTERS = build/panel-export build/tasks-export build/buttons-export build/aurorae-export build/icon-export build/icon-lookup build/svg-filter
 # Installed artifacts only. Probes, benchmarks and test dylibs stay in build/.
-PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
-production: cores dylibs $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
+PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
+production: cores dylibs $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
 .PHONY: manuals
 manuals:
 	@if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null && quire man build/man; fi
-all: production build/mak4-install
-	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null && quire man build/man; fi; build/mak4-install "$$(cat build/.install-prefix)"; fi
-install: production build/mak4-install manuals
-	prefix="$(PREFIX)"; [ -n "$$prefix" ] || prefix="$(HOMEBREW_PREFIX)"; [ -n "$$prefix" ] || prefix="$$(cat build/.install-prefix 2>/dev/null || true)"; [ -n "$$prefix" ] || prefix="/usr/local"; build/mak4-install "$$prefix" "$(DESTDIR)"
+all: production build/mkd-install
+	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null && quire man build/man; fi; build/mkd-install "$$(cat build/.install-prefix)"; fi
+install: production build/mkd-install manuals
+	prefix="$(PREFIX)"; [ -n "$$prefix" ] || prefix="$(HOMEBREW_PREFIX)"; [ -n "$$prefix" ] || prefix="$$(cat build/.install-prefix 2>/dev/null || true)"; [ -n "$$prefix" ] || prefix="/usr/local"; build/mkd-install "$$prefix" "$(DESTDIR)"
+VERSION ?= 27.2.1v1
+release: production manuals
+	@rm -rf dist/stage && mkdir -p dist/stage/bin dist/stage/share/man
+	@cp build/mkd dist/stage/bin/mkd
+	@chmod 755 dist/stage/bin/mkd
+	@cp LICENSE README.md dist/stage/
+	@if test -d build/man; then cp -R build/man/. dist/stage/share/man/; fi
+	@tar -C dist/stage -czf "dist/makde-$(VERSION)-macos-arm64e.tar.gz" .
+	@rm -rf dist/stage
+	@(cd dist && shasum -a 256 "makde-$(VERSION)-macos-arm64e.tar.gz" > SHA256SUMS.txt)
+	@sha="$$(awk '{print $$1}' dist/SHA256SUMS.txt)"; \
+	VER="$(VERSION)" SHA="$$sha" luajit -e 'local v,s=os.getenv("VER"),os.getenv("SHA"); local f=assert(io.open("Casks/makde.rb","rb")); local d=f:read("*a"); f:close(); d=d:gsub("version \"[^\"]+\"", "version \""..v.."\""):gsub("sha256 [^\n]+", "sha256 \""..s.."\""); f=assert(io.open("Casks/makde.rb","wb")); f:write(d); f:close()'
+	@echo "Release ready: dist/makde-$(VERSION)-macos-arm64e.tar.gz"
+	@cat dist/SHA256SUMS.txt
 cores: $(CORES)
 dylibs: $(DYLIBS)
 
@@ -108,7 +122,7 @@ build/dock-autohide-probe: scripts/dock-autohide-probe.c | build
 	$(C99) scripts/dock-autohide-probe.c -o $@
 
 .PHONY: test-dock-retirement-live
-test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe build/dock-call build/mak4-inject build/panel-items
+test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe build/dock-call build/mkd-inject build/panel-items
 	luajit tests/dock-retirement.lua
 
 .PHONY: test-dock-minimize-live
@@ -122,14 +136,14 @@ build/dock-label-redirect.dylib: scripts/dock-label-redirect.c scripts/probe-hel
 	$(C99) -dynamiclib scripts/dock-label-redirect.c -o $@
 build/compat-server.o: src/dock/compat-server.c src/dock/compat-server.h src/dock/protocol.h src/dock/native-state.h src/menubar/skylight-build.h | build
 	$(C99S) -fblocks -c src/dock/compat-server.c -o $@
-build/mak4-dockd: src/dock/compat-daemon.c src/dock/compat-server.h src/dock/protocol.h src/dock/native-state.h build/compat-server.o build/dock-protocol.o build/dock-native-state.o src/menubar/skylight-build.h | build
+build/mkd-dockd: src/dock/compat-daemon.c src/dock/compat-server.h src/dock/protocol.h src/dock/native-state.h build/compat-server.o build/dock-protocol.o build/dock-native-state.o src/menubar/skylight-build.h | build
 	$(C99S) -fblocks src/dock/compat-daemon.c build/compat-server.o build/dock-protocol.o build/dock-native-state.o -framework CoreFoundation -lbsm -o $@
 build/dock-daemon-contract: tests/dock-daemon.c src/dock/protocol.h src/dock/native-state.h build/dock-protocol.o build/dock-native-state.o src/menubar/skylight-build.h | build
 	$(C99S) -Wno-deprecated-declarations tests/dock-daemon.c build/dock-protocol.o build/dock-native-state.o -framework Foundation -framework ApplicationServices -lobjc -o $@
 
 .PHONY: test-dock-daemon
-test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
-	./build/dock-daemon-contract "$(CURDIR)/build/mak4-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
+test-dock-daemon: build/mkd-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
+	./build/dock-daemon-contract "$(CURDIR)/build/mkd-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
 build/dock-badges.o: src/panel/dock-badges.c src/panel/dock-badges.h src/dock/compat-server.h src/objc.h src/objc-hook.h | build
 build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h src/asset-path.h src/digest.h src/dock/call.h | build
 build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h src/objc.h | build
@@ -162,21 +176,21 @@ test-runtime-unload: build/runtime-unload-test build/menubar-bar.dylib build/men
 
 .PHONY: $(UNLOAD_TESTS)
 test-unload-bar: build/runtime-unload-test build/menubar-bar.dylib
-	MAK4_PANEL_CHANNEL=unload-bar ./build/runtime-unload-test build/menubar-bar.dylib mak4_menubar_bar_call restore tests/bar-unload
+	MKD_PANEL_CHANNEL=unload-bar ./build/runtime-unload-test build/menubar-bar.dylib mkd_menubar_bar_call restore tests/bar-unload
 test-unload-status: build/runtime-unload-test build/menubar-status.dylib
-	MAK4_PANEL_CHANNEL=unload-status ./build/runtime-unload-test build/menubar-status.dylib mak4_menubar_status_call restore tests/status-unload
+	MKD_PANEL_CHANNEL=unload-status ./build/runtime-unload-test build/menubar-status.dylib mkd_menubar_status_call restore tests/status-unload
 test-unload-buttons: test-unload-buttons-restore test-unload-buttons-release
 test-unload-buttons-restore: build/runtime-unload-test build/window-buttons.dylib build/assets/buttons/close_active@2x.png
-	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore build/assets/buttons
+	./build/runtime-unload-test build/window-buttons.dylib mkd_buttons_call restore build/assets/buttons
 test-unload-buttons-release: build/runtime-unload-test build/window-buttons.dylib build/assets/buttons/close_active@2x.png
-	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call release build/assets/buttons
+	./build/runtime-unload-test build/window-buttons.dylib mkd_buttons_call release build/assets/buttons
 
 .PHONY: test-resident-unload
 build/unload-fence-test: tests/unload-fence.c src/inject/unload.h | build
 	$(C99) $< -framework CoreFoundation -o $@
 test-resident-unload: build/unload-fence-test build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib $(DYLIBS)
 	./build/unload-fence-test
-	+MAK4_TEST_RESIDENT=1 $(MAKE) $(UNLOAD_TESTS) AUTO_INSTALL=0
+	+MKD_TEST_RESIDENT=1 $(MAKE) $(UNLOAD_TESTS) AUTO_INSTALL=0
 test-suite: test-resident-unload
 test-unload-preview: test-unload-preview-restore test-unload-preview-release
 test-unload-preview-restore: build/runtime-unload-test build/finder-preview.dylib
@@ -223,7 +237,7 @@ test-suite: test-menubar-style
 build/menu-status-code-test: tests/menu-status-code.c src/menubar/server-sky.h build/server-sky.o build/code-page.o
 	$(C99) tests/menu-status-code.c build/server-sky.o build/code-page.o -o $@
 build/menubar.dylib: $(SERVER_OBJECTS) | build
-	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework IOSurface -Wl,-exported_symbol,_menubar_run -Wl,-exported_symbol,_mak4_menubar_rearm -framework Metal -framework Foundation -o $@
+	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework IOSurface -Wl,-exported_symbol,_menubar_run -Wl,-exported_symbol,_mkd_menubar_rearm -framework Metal -framework Foundation -o $@
 
 # Status item models.
 STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-ax.o
@@ -231,8 +245,8 @@ build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/
 	$(C99S) -fexceptions -c src/menubar/status-model.c -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/diag.h src/digest.h build/diag.o src/report.h build/report.o src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/status-owners.h build/status-owners.o build/theme-host.o src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h build/util-host.o src/util.h src/menubar/skylight-build.h build/process-host.o src/panel/process.h
-MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
+MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h build/bundle.o src/diag.h src/digest.h build/diag.o src/report.h build/report.o src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/status-owners.h build/status-owners.o build/theme-host.o src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h build/util-host.o src/util.h src/menubar/skylight-build.h build/process-host.o src/panel/process.h
+MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
 build/util-host.o: src/util.c src/util.h | build
 	$(HOST_C99) -c src/util.c -o $@
 build/theme-host.o: src/theme.c src/theme.h src/asset-path.h src/command.h src/util.h | build
@@ -257,32 +271,32 @@ build/status-owners.o: src/status-owners.c src/status-owners.h src/util.h | buil
 	$(HOST_C99) -c src/status-owners.c -o $@
 build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h src/panel/process.h src/util.h | build
 	$(HOST_C99) -c src/theme-switch.c -o $@
-build/mak4-runtime: tests/runtime-ctl-main.c src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o build/util-host.o src/util.h | build
+build/mkd-runtime: tests/runtime-ctl-main.c src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o build/util-host.o src/util.h | build
 	$(HOST_C99) tests/runtime-ctl-main.c build/runtime-ctl.o build/dock-call-host.o build/util-host.o -framework CoreFoundation -o $@
-build/mak4: $(MAK4_DEPS) build/mak4.bundle | build
-	$(HOST_C99) src/mak4.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o -Wl,-sectcreate,__DATA,__mak4bundle,build/mak4.bundle $(MAK4_LIBS) -o $@
+build/mkd: $(MKD_DEPS) build/mkd.bundle | build
+	$(HOST_C99) src/mkd.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o -Wl,-sectcreate,__DATA,__mkdbundle,build/mkd.bundle $(MKD_LIBS) -o $@
 	codesign --force --sign - $@
-build/mak4-cli-test: tests/mak4-cli.c $(MAK4_DEPS) | build
-	$(HOST_C99) tests/mak4-cli.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MAK4_LIBS) -o $@
-build/mak4-lifecycle-test: tests/mak4-lifecycle.c $(MAK4_DEPS) | build
-	$(HOST_C99) tests/mak4-lifecycle.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MAK4_LIBS) -o $@
-build/mak4-elevation-test: tests/mak4-elevation.c $(MAK4_DEPS) | build
-	$(HOST_C99) tests/mak4-elevation.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MAK4_LIBS) -o $@
+build/mkd-cli-test: tests/mkd-cli.c $(MKD_DEPS) | build
+	$(HOST_C99) tests/mkd-cli.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+build/mkd-lifecycle-test: tests/mkd-lifecycle.c $(MKD_DEPS) | build
+	$(HOST_C99) tests/mkd-lifecycle.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+build/mkd-elevation-test: tests/mkd-elevation.c $(MKD_DEPS) | build
+	$(HOST_C99) tests/mkd-elevation.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
 build/theme-test: tests/theme.c build/theme-host.o src/theme.h src/asset-path.h src/command.h build/util-host.o src/util.h build/kde-core.o | build
 	$(HOST_C99) tests/theme.c build/theme-host.o build/kde-core.o build/util-host.o -framework CoreServices -framework CoreFoundation -lz -o $@
 .PHONY: test-cli test-install test-standalone-binary
-test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test
-	./build/mak4-cli-test
-	./build/mak4-lifecycle-test
+test-cli: build/mkd-cli-test build/mkd-lifecycle-test build/theme-test
+	./build/mkd-cli-test
+	./build/mkd-lifecycle-test
 	./build/theme-test
-build/mak4-install-test: tests/mak4-install.c src/install.c build/util-host.o src/util.h | build
-	$(HOST_C99) tests/mak4-install.c build/util-host.o -o $@
-test-install: build/mak4-install-test
-	./build/mak4-install-test
+build/mkd-install-test: tests/mkd-install.c src/install.c build/util-host.o src/util.h | build
+	$(HOST_C99) tests/mkd-install.c build/util-host.o -o $@
+test-install: build/mkd-install-test
+	./build/mkd-install-test
 build/standalone-binary-test: tests/standalone-binary.c tests/helpers.h build/util-host.o src/util.h | build
 	$(HOST_C99) tests/standalone-binary.c build/util-host.o -o $@
-test-standalone-binary: build/standalone-binary-test build/mak4
-	./build/standalone-binary-test "$(CURDIR)/build/mak4"
+test-standalone-binary: build/standalone-binary-test build/mkd
+	./build/standalone-binary-test "$(CURDIR)/build/mkd"
 build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h build/util-host.o src/util.h | build
 	$(HOST_C99) tests/asset-path.c build/util-host.o -o $@
 build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h build/process.o src/panel/process.h src/panel/exit-wait.h build/util.o src/util.h build/kde-core.o build/cache-publish.o | build
@@ -291,22 +305,22 @@ build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-swit
 test-theme-switch-c: build/theme-switch-c-test
 	./build/theme-switch-c-test
 test-suite: test-cli test-install test-standalone-binary test-asset-path test-theme-switch-c
-build/mak4-root: src/root.c src/inject/task-port.h src/util.h build/util.o src/inject/entitlements.plist | build
+build/mkd-root: src/root.c src/inject/task-port.h src/util.h build/util.o src/inject/entitlements.plist | build
 	$(C99S) -Wl,-dead_strip src/root.c build/util.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/root-task-port-test: tests/root-task-port.c src/root.c src/inject/task-port.h src/util.h build/task-port.o build/util.o tests/inject-reclaim-probe.plist | build
 	$(C99S) -Wl,-dead_strip tests/root-task-port.c build/task-port.o build/util.o -o $@
 	codesign --force --sign - --entitlements tests/inject-reclaim-probe.plist $@
 .PHONY: test-root-task-port
-test-root-task-port: build/root-task-port-test build/mak4-root
-	./build/root-task-port-test "$(CURDIR)/build/mak4-root"
+test-root-task-port: build/root-task-port-test build/mkd-root
+	./build/root-task-port-test "$(CURDIR)/build/mkd-root"
 test-suite: test-root-task-port
 .PHONY: test-elevation
-test-elevation: build/mak4-elevation-test
-	./build/mak4-elevation-test
-build/mak4-install: src/install.c build/util-host.o src/util.h | build
+test-elevation: build/mkd-elevation-test
+	./build/mkd-elevation-test
+build/mkd-install: src/install.c build/util-host.o src/util.h | build
 	$(HOST_C99) src/install.c build/util-host.o -o $@
-build/mak4-windowserver: src/windowserver.c build/util-host.o src/util.h | build
+build/mkd-windowserver: src/windowserver.c build/util-host.o src/util.h | build
 	$(HOST_C99) src/windowserver.c build/util-host.o -o $@
 build/report-test: tests/report.c src/report.c src/report.h tests/helpers.h build/util-host.o src/util.h | build
 	$(HOST_C99) tests/report.c build/util-host.o -o $@
@@ -353,7 +367,7 @@ COLOR_SCHEME ?= Oxygen
 DECORATION ?=
 PLASMA_DIR := $(THEME_SOURCE)/desktoptheme/$(PLASMA_THEME)
 COLOR_FILE := $(THEME_SOURCE)/color-schemes/$(COLOR_SCHEME).colors
-THEME_ENV := PLASMA_DIR="$(PLASMA_DIR)" ICON_DIR="$(ICON_THEME)" COLOR_FILE="$(COLOR_FILE)" MAK4_VENDOR_DIR="$(VENDOR_DIR)"
+THEME_ENV := PLASMA_DIR="$(PLASMA_DIR)" ICON_DIR="$(ICON_THEME)" COLOR_FILE="$(COLOR_FILE)" MKD_VENDOR_DIR="$(VENDOR_DIR)"
 THEME_KEY := $(PLASMA_DIR) $(ICON_THEME) $(COLOR_FILE) $(DECORATION)
 # KSvg falls back to Breeze for artwork a theme does not ship (Breeze Light and Dark
 # carry only colours), and recolours stylesheets with the theme's colours, or the
@@ -370,12 +384,12 @@ ASSETS := build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv \
           build/assets/buttons/close_active@2x.png \
           build/assets/tray/colors build/assets/icons/places/folder/256.png build/assets/tasks/pieces.tsv
 assets: $(ASSETS)
-BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
-build/mak4-pack: src/pack.c src/bundle.h src/digest.h build/util-host.o src/util.h | build
+BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
+build/mkd-pack: src/pack.c src/bundle.h src/digest.h build/util-host.o src/util.h | build
 	$(HOST_C99) src/pack.c build/util-host.o -lz -o $@
 CONFIG_FILES := config/icons.tsv config/menubar.json config/panel.json
-build/mak4.bundle: build/mak4-pack $(BUNDLE_ARTIFACTS) $(CONFIG_FILES) | build
-	./build/mak4-pack $@ $(BUNDLE_ARTIFACTS) config
+build/mkd.bundle: build/mkd-pack $(BUNDLE_ARTIFACTS) $(CONFIG_FILES) | build
+	./build/mkd-pack $@ $(BUNDLE_ARTIFACTS) config
 # Moves every checkout to upstream's latest commit and regenerates the artwork;
 # copy the printed commits into KDE_SOURCES to keep them.
 update-kde-sources: kde-sources
@@ -423,9 +437,9 @@ build/icon-lookup: src/icon-lookup.c src/icon-theme.h src/util.h build/util-host
 build/svg-filter: src/svg-filter.c src/kde-core.h src/util.h build/util-host.o build/kde-core.o | build
 	$(HOST_C99) src/svg-filter.c build/util-host.o build/kde-core.o -lz -o $@
 build/assets/tray/colors: build/icon-export build/theme.stamp | kde-sources
-	$(TS_SH); PLASMA_DIR="$$pd" ICON_DIR="$$it" COLOR_FILE="$$cf" MAK4_VENDOR_DIR="$$vd" ./build/icon-export tray --plasma "$$pd" --fallback-plasma "$$fb" --icons "$$it" $${colors:+--colors "$$colors"} --out build/assets/tray
+	$(TS_SH); PLASMA_DIR="$$pd" ICON_DIR="$$it" COLOR_FILE="$$cf" MKD_VENDOR_DIR="$$vd" ./build/icon-export tray --plasma "$$pd" --fallback-plasma "$$fb" --icons "$$it" $${colors:+--colors "$$colors"} --out build/assets/tray
 build/assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | kde-sources
-	$(TS_SH); PLASMA_DIR="$$pd" ICON_DIR="$$it" COLOR_FILE="$$cf" MAK4_VENDOR_DIR="$$vd" ./build/icon-export icons --icons "$$it" --plasma "$$pd" $${colors:+--colors "$$colors"} --out build/assets/icons places/folder places/start-here-kde places/user-trash places/user-trash-full
+	$(TS_SH); PLASMA_DIR="$$pd" ICON_DIR="$$it" COLOR_FILE="$$cf" MKD_VENDOR_DIR="$$vd" ./build/icon-export icons --icons "$$it" --plasma "$$pd" $${colors:+--colors "$$colors"} --out build/assets/icons places/folder places/start-here-kde places/user-trash places/user-trash-full
 
 # --- tests (no privileged writes) ---
 build/surface.o: src/menubar/surface.c src/objc.h src/objc-hook.h src/dock/frame.h src/dock/frame-piece.h src/menubar/image-uuid.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/spaces.h
@@ -443,14 +457,14 @@ build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h buil
 
 .PHONY: test-status-tracking
 test-status-tracking: build/menubar-status-test build/menubar-status-test.dylib
-	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --tracking-only
+	MKD_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --tracking-only
 test-suite: test-status-tracking
-test-suite: production build/mak4-install build/mak4 build/panel-background-test build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv
+test-suite: production build/mkd-install build/mkd build/panel-background-test build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv
 	./build/panel-background-test
 
 # Live checks: menus are serial; the unrelated signed injection child runs alongside them.
 .PHONY: test-live test-live-menus test-live-inject
-LIVE_FIXTURES = build/mak4-inject build/menubar-bar.dylib build/menubar-bar build/menubar-bar-test build/menubar-status.dylib build/menubar-status build/menubar-status-test build/menubar-status-test.dylib build/menubar-events-test build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/dock-call build/dock-background.dylib build/menubar.dylib
+LIVE_FIXTURES = build/mkd-inject build/menubar-bar.dylib build/menubar-bar build/menubar-bar-test build/menubar-status.dylib build/menubar-status build/menubar-status-test build/menubar-status-test.dylib build/menubar-events-test build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/dock-call build/dock-background.dylib build/menubar.dylib
 test-live: $(LIVE_FIXTURES)
 	pgrep -fl 'panel-items panel'
 	+luajit tests/time-budget.lua 20 test-live -- $(MAKE) test-live-inject test-live-menus AUTO_INSTALL=0
@@ -458,7 +472,7 @@ test-live-menus: build/menubar-status-test build/menubar-status-test.dylib build
 	$(MAKE) test-status-drawing AUTO_INSTALL=0
 	./build/menubar-events-test
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
-test-live-inject: build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/mak4-inject build/mak4-runtime build/dock-call build/dock-background.dylib build/menubar.dylib
+test-live-inject: build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/mkd-inject build/mkd-runtime build/dock-call build/dock-background.dylib build/menubar.dylib
 	luajit tests/inject-smoke.lua
 build/inject-smoke-target: tests/inject-smoke-target.c tests/inject-smoke-target.plist
 	$(C99) $< -framework CoreFoundation -o $@
@@ -495,19 +509,19 @@ clean:
 
 # arm64e enables Apple's authenticated thread-state setters and pthread pointers.
 build/task-port.o: src/inject/task-port.c src/inject/task-port.h src/digest.h
-build/mak4-inject: src/inject/cli.c build/inject.o build/bootstrap.o src/inject/api.h build/task-port.o build/util.o src/inject/entitlements.plist | build
+build/mkd-inject: src/inject/cli.c build/inject.o build/bootstrap.o src/inject/api.h build/task-port.o build/util.o src/inject/entitlements.plist | build
 	$(C99S) -Wl,-dead_strip src/inject/cli.c build/inject.o build/bootstrap.o build/task-port.o build/util.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/mak4-reclaim: src/inject/reclaim-main.c build/inject.o build/bootstrap.o src/inject/api.h build/task-port.o build/util.o src/inject/entitlements.plist | build
+build/mkd-reclaim: src/inject/reclaim-main.c build/inject.o build/bootstrap.o src/inject/api.h build/task-port.o build/util.o src/inject/entitlements.plist | build
 	$(C99S) -Wl,-dead_strip src/inject/reclaim-main.c build/inject.o build/bootstrap.o build/task-port.o build/util.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/mak4-inject build/window-buttons build/style-cache-test build/menubar-bar build/menubar-status: build/inject.o build/task-port.o build/mak4-reclaim
+build/mkd-inject build/window-buttons build/style-cache-test build/menubar-bar build/menubar-status: build/inject.o build/task-port.o build/mkd-reclaim
 build/util.o: src/util.c src/util.h | build
 	$(C99S) -c src/util.c -o $@
 build/window-buttons: src/buttons/controller.c build/inject.o build/bootstrap.o src/inject/api.h src/inject/entitlements.plist build/owner-ctl.o src/menubar/owner-ctl.h build/cache-publish.o build/util.o src/panel/ready.h build/panel-ready.o | build
 	$(C99S) -fblocks -Wl,-dead_strip src/buttons/controller.c build/inject.o build/bootstrap.o build/task-port.o build/owner-ctl.o build/cache-publish.o build/util.o build/panel-ready.o -framework CoreFoundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/preview-test: tests/preview.c src/finder/preview.c src/finder/preview.h src/asset-path.h src/digest.h src/dock/port.h src/inject/unload.h src/image.h src/objc.h src/objc-hook.h build/objc-try.o | build build/mak4-thumbnail
+build/preview-test: tests/preview.c src/finder/preview.c src/finder/preview.h src/asset-path.h src/digest.h src/dock/port.h src/inject/unload.h src/image.h src/objc.h src/objc-hook.h build/objc-try.o | build build/mkd-thumbnail
 	$(C99) -fexceptions tests/preview.c build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 
 # System applets and expander the panel draws from state (src/panel/tray-applets.c).
@@ -556,7 +570,7 @@ BAR_OBJECTS := build/bar.o build/native-titles.o \
     build/calls.o \
     build/window-query.o
 build/menubar-bar.dylib: $(BAR_OBJECTS) | build
-	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S -Wl,-dead_strip -Wl,-dead_strip_dylibs -Wl,-exported_symbol,_mak4_menubar_bar_call $(BAR_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework CoreText -framework ColorSync -o $@
+	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S -Wl,-dead_strip -Wl,-dead_strip_dylibs -Wl,-exported_symbol,_mkd_menubar_bar_call $(BAR_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework CoreText -framework ColorSync -o $@
 build/bar.o: src/menubar/bar.c src/objc.h src/objc-hook.h src/inject/calls.h src/inject/unload.h src/menubar/command-reply.h src/menubar/menu-control.h src/menubar/menu-model.h src/menubar/native-events.h src/menubar/native-titles.h src/menubar/panel-geometry.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/popup-place.h src/menubar/popup-session.h src/menubar/remote.h src/menubar/spaces.h src/menubar/surface.h
 build/popup.o: src/menubar/popup.c src/objc.h src/objc-hook.h src/menubar/popup-anchor.h src/menubar/popup-menu.h src/menubar/popup-place.h
 build/popup-hold.o: src/menubar/popup-hold.c src/objc.h src/objc-hook.h src/menubar/popup-hold.h
@@ -590,7 +604,7 @@ test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
 build/menubar-bar: src/menubar/title-controller.c src/menubar/owner-ctl.h build/owner-ctl.o build/cache-publish.o build/util.o build/inject.o build/bootstrap.o src/inject/api.h src/inject/entitlements.plist | build
-	$(C99S) -fblocks -Wl,-dead_strip -DMAK4_TITLE_MODE=0 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -o $@
+	$(C99S) -fblocks -Wl,-dead_strip -DMKD_TITLE_MODE=0 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # The status runtime: C only, so its image can unload from the owner. Each
@@ -616,12 +630,12 @@ STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menuba
     src/inject/calls.h src/inject/unload.h src/menubar/surface.h src/menubar/spaces.h
 build/status.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
-	    -DMAK4_STATUS_CLASS=$$(luajit scripts/status-class.lua MAK4StatusView $(STATUS_SOURCES)) \
+	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusView $(STATUS_SOURCES)) \
 	    -c src/menubar/status.c -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 build/status-test.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
-	    -DMAK4_STATUS_CLASS=$$(luajit scripts/status-class.lua MAK4StatusTest $(STATUS_SOURCES)) \
+	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusTest $(STATUS_SOURCES)) \
 	    -c src/menubar/status.c -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
@@ -629,7 +643,7 @@ build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
 build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status-test.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 build/menubar-status: src/menubar/title-controller.c src/menubar/owner-ctl.h build/owner-ctl.o build/cache-publish.o build/util.o build/inject.o build/bootstrap.o src/inject/api.h src/inject/task-port.h src/inject/entitlements.plist | build
-	$(C99S) -fblocks -Wl,-dead_strip -DMAK4_TITLE_MODE=1 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -framework ApplicationServices -o $@
+	$(C99S) -fblocks -Wl,-dead_strip -DMKD_TITLE_MODE=1 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -framework ApplicationServices -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/menubar-bar-test: tests/menubar-bar.m | build
 	$(OBJC) tests/menubar-bar.m -framework AppKit -o $@
@@ -666,7 +680,7 @@ build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS) build/ima
 
 .PHONY: test-status-lifecycle
 test-status-lifecycle: build/status-lifecycle-test
-	MAK4_PANEL_CHANNEL=lifecycle ./build/status-lifecycle-test
+	MKD_PANEL_CHANNEL=lifecycle ./build/status-lifecycle-test
 build/menubar-status.dylib build/menubar-status-test.dylib: $(STATUS_MODELS)
 build/tray-applets.o: src/panel/tray-applets.c src/panel/tray-applets.h src/panel/tray-placement.h src/panel/icon-highlight.h src/image.h src/text-line.h src/menubar/battery-icon.h src/menubar/wifi-level.h src/objc.h src/objc-hook.h
 build/tray-battery-test: tests/tray-battery.c src/panel/tray-applets.h $(TRAY_APPLETS) build/icon-highlight.o
@@ -700,14 +714,14 @@ build/status-banner-test: tests/status-banner.m build/status-transport.o | build
 
 .PHONY: test-status-banner
 test-status-banner: build/status-banner-test build/menubar-status-test.dylib
-	MAK4_PANEL_CHANNEL=status-banner ./build/status-banner-test "$(CURDIR)/build/menubar-status-test.dylib"
+	MKD_PANEL_CHANNEL=status-banner ./build/status-banner-test "$(CURDIR)/build/menubar-status-test.dylib"
 test-suite: test-status-banner
 build/status-extended-input-test: tests/status-extended-input.m build/status-transport.o | build
 	$(OBJC) tests/status-extended-input.m build/status-transport.o -framework AppKit -framework IOSurface -lbsm -o $@
 
 .PHONY: test-status-extended-input
 test-status-extended-input: build/status-extended-input-test build/menubar-status-test.dylib
-	MAK4_PANEL_CHANNEL=extended-input ./build/status-extended-input-test "$(CURDIR)/build/menubar-status-test.dylib"
+	MKD_PANEL_CHANNEL=extended-input ./build/status-extended-input-test "$(CURDIR)/build/menubar-status-test.dylib"
 
 build/status-pixels-test: tests/status-pixels.c src/menubar/status-pixels.h build/status-transport.o
 	$(C99) tests/status-pixels.c build/status-transport.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
@@ -725,8 +739,8 @@ build/menubar-status-test: tests/menubar-status.m build/menubar-ipc.o build/stat
 .PHONY: test-status-drawing
 test-status-drawing: build/menubar-status-test build/menubar-status-test.dylib
 	./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --hidden-item-only
-	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --windowless-tray-only
-	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --bottom-popups-live
+	MKD_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --windowless-tray-only
+	MKD_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --bottom-popups-live
 build/menubar-control-port-test: tests/menubar-control-port.c build/menubar-ipc.o src/menubar/menubar-ipc.h | build
 	$(C99) tests/menubar-control-port.c build/menubar-ipc.o -framework Foundation -lobjc -o $@
 
@@ -760,7 +774,7 @@ build/fullscreen-invariants-test: tests/fullscreen-invariants.c tests/helpers.h 
 	$(C99S) -fblocks -fexceptions -Wl,-dead_strip tests/fullscreen-invariants.c build/panel-host.o build/panel-popup.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(TASK_APPLET_OBJECTS) build/objc-try.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(CACHE_LIBS) $(TRAY_APPLET_LIBS) -lbsm -o $@
 .PHONY: test-fullscreen-invariants
 test-fullscreen-invariants: build/fullscreen-invariants-test assets
-	MAK4_DATA_DIR=/nonexistent ./build/fullscreen-invariants-test "$(CURDIR)"
+	MKD_DATA_DIR=/nonexistent ./build/fullscreen-invariants-test "$(CURDIR)"
 test-suite: test-fullscreen-invariants
 
 .PHONY: test-panel-host
@@ -799,7 +813,7 @@ build/menubar-bar build/menubar-status build/window-buttons build/style-cache-te
 build/panel-items: src/panel/ready.h build/panel-ready.o
 build/panel-ready.o: src/panel/ready.c src/panel/ready.h
 build/panel-items: src/panel/status-startup.h
-build/mak4 build/mak4-cli-test build/mak4-lifecycle-test build/mak4-elevation-test: src/process.h
+build/mkd build/mkd-cli-test build/mkd-lifecycle-test build/mkd-elevation-test: src/process.h
 
 .PHONY: test-panel-fallback
 test-panel-fallback: build/panel-installed-test
@@ -815,11 +829,11 @@ build/panel-session: src/panel/session.c | build
 
 .PHONY: test-panel-preview test-panel-gpu
 test-panel-preview: build/panel-preview-test assets
-	MAK4_DATA_DIR=/nonexistent ./build/panel-preview-test "$(CURDIR)"
+	MKD_DATA_DIR=/nonexistent ./build/panel-preview-test "$(CURDIR)"
 build/panel-gpu-test: tests/panel-gpu.c src/panel/fade-sources.h build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) $(TASK_APPLET_DEPS) build/objc-try.o | build
 	$(C99S) -fexceptions -fblocks -Wl,-dead_strip tests/panel-gpu.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(CACHE_LIBS) $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 test-panel-gpu: build/panel-gpu-test assets
-	MAK4_DATA_DIR=/nonexistent ./build/panel-gpu-test "$(CURDIR)"
+	MKD_DATA_DIR=/nonexistent ./build/panel-gpu-test "$(CURDIR)"
 test-suite: test-panel-gpu
 
 .PHONY: test-menu-layout
@@ -842,7 +856,7 @@ build/panel-reveal-live-test: tests/panel-reveal-live.c build/space-state.o buil
 .PHONY: test-panel-reveal test-panel-fullscreen
 test-panel-reveal: build/panel-reveal-live-test
 	pgrep -fl 'panel-items panel'
-	luajit tests/time-budget.lua 10 test-panel-reveal -- env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua
+	luajit tests/time-budget.lua 10 test-panel-reveal -- env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH luajit tests/panel-reveal-live.lua
 test-panel-fullscreen: test-panel-reveal
 build/server-unload-test: tests/server-unload.c | build
 	$(C99) tests/server-unload.c -framework CoreFoundation -o $@
@@ -853,7 +867,7 @@ test-server-unload: build/server-unload-test build/menubar.dylib
 
 .PHONY: test-resident-server-unload
 test-resident-server-unload: build/server-unload-test build/menubar.dylib
-	MAK4_TEST_RESIDENT=1 ./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
+	MKD_TEST_RESIDENT=1 ./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
 build/minimize-latency-fixture: scripts/minimize-latency.c | build
 	$(C99S) scripts/minimize-latency.c -framework AppKit -framework QuartzCore -lobjc -o $@
 
@@ -894,7 +908,7 @@ build/status-notice-live-test: tests/status-notice-live.c build/window-events.o
 	$(C99S) -fblocks tests/status-notice-live.c build/window-events.o -framework AppKit -framework ApplicationServices -lobjc -o $@
 .PHONY: test-status-notice-live
 test-status-notice-live: build/status-notice-live-test
-	MAK4_PANEL_CHANNEL=notice-fixture ./build/status-notice-live-test
+	MKD_PANEL_CHANNEL=notice-fixture ./build/status-notice-live-test
 build/native-titles.o: src/menubar/native-titles.c src/objc.h src/objc-hook.h src/menubar/native-titles.h src/menubar/image-uuid.h
 build/menubar.dylib: src/menubar/server-sky.h src/menubar/server-style.h
 build/menu-context-test: tests/menu-context.c build/server-sky.o build/code-page.o
@@ -910,32 +924,32 @@ build/image-uuid-test: tests/image-uuid.c build/image-uuid.o
 
 .PHONY: test-panel-source-reveal
 test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test
-	MAK4_PANEL_CHANNEL=titles-fixture ./build/native-titles-test
+	MKD_PANEL_CHANNEL=titles-fixture ./build/native-titles-test
 	pgrep -fl 'panel-items panel'
-	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua
+	env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH luajit tests/panel-reveal-live.lua
 
 .PHONY: test-panel-toolbar-hold
 test-panel-toolbar-hold: build/panel-reveal-live-test
 	pgrep -fl 'panel-items panel'
-	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3
+	env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3
 
 .PHONY: test-panel-new-space
 build/reveal-recipient-probe: scripts/reveal-recipient-probe.c | build
 	$(C99S) -fblocks $< -framework CoreGraphics -framework CoreFoundation -o $@
 test-panel-new-space: build/panel-reveal-live-test build/reveal-recipient-probe
 	pgrep -fl 'panel-items panel'
-	./build/reveal-recipient-probe env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3 --new-space
+	./build/reveal-recipient-probe env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3 --new-space
 build/status-order-runtime-test: tests/status-order-runtime.m build/tray-layout.o build/tray-grid.o build/status-transport.o | build
 	$(OBJCS) tests/status-order-runtime.m build/tray-layout.o build/tray-grid.o build/status-transport.o -framework AppKit -framework IOSurface -lbsm -o $@
 .PHONY: test-status-order-runtime
 test-status-order-runtime: build/status-order-runtime-test build/menubar-status.dylib
-	MAK4_PANEL_CHANNEL=order-fixture ./build/status-order-runtime-test "$(CURDIR)/build/menubar-status.dylib"
+	MKD_PANEL_CHANNEL=order-fixture ./build/status-order-runtime-test "$(CURDIR)/build/menubar-status.dylib"
 test-status-order-window-events: build/status-order-runtime-test build/menubar-status.dylib build/window-events-live-test
 	+luajit tests/time-budget.lua 2 "test-status-order-runtime test-window-events" -- $(MAKE) test-status-order-runtime test-window-events AUTO_INSTALL=0
 
 .PHONY: test-icon-lookup
 test-icon-lookup: build/icon-lookup build/icon-export
-	$(VD_SH); MAK4_VENDOR_DIR="$$vd" luajit tests/icon-lookup.lua build/icon-lookup
+	$(VD_SH); MKD_VENDOR_DIR="$$vd" luajit tests/icon-lookup.lua build/icon-lookup
 test-suite: test-icon-lookup
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
@@ -1023,7 +1037,7 @@ build/dock-ownership-test: tests/dock-ownership.c build/universal-owner.o tests/
 test-suite: test-dock-ownership
 
 # --- Shared header prerequisites and grouped compilation rules ---
-HELPER_TEST_BINS := build/asset-path-test build/background-layers-test build/cache-publish-test build/dock-daemon-contract build/dock-floor-background-test build/dock-menu-test build/finder-contract-test build/folder-watch-test build/fullscreen-invariants-test build/kde-svg-test build/mak4-cli-test build/mak4-install-test build/mak4-lifecycle-test build/menu-session-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/menubar-style-test build/native-overview-test build/notification-owner-test build/owner-record-test build/panel-background-test build/panel-gpu-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-retirement-test build/panel-reveal-live-test build/popup-hold-test build/popup-menu-test build/popup-place-test build/preview-test build/root-task-port-test build/runtime-ctl-test build/runtime-unload-test build/server-unload-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-order-runtime-test build/status-owners-c-test build/status-pixels-test build/status-transport-app-test build/status-transport-test build/style-cache-test build/theme-switch-c-test build/theme-test build/windowserver-replace-test
+HELPER_TEST_BINS := build/asset-path-test build/background-layers-test build/cache-publish-test build/dock-daemon-contract build/dock-floor-background-test build/dock-menu-test build/finder-contract-test build/folder-watch-test build/fullscreen-invariants-test build/kde-svg-test build/mkd-cli-test build/mkd-install-test build/mkd-lifecycle-test build/menu-session-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/menubar-style-test build/native-overview-test build/notification-owner-test build/owner-record-test build/panel-background-test build/panel-gpu-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-retirement-test build/panel-reveal-live-test build/popup-hold-test build/popup-menu-test build/popup-place-test build/preview-test build/root-task-port-test build/runtime-ctl-test build/runtime-unload-test build/server-unload-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-order-runtime-test build/status-owners-c-test build/status-pixels-test build/status-transport-app-test build/status-transport-test build/style-cache-test build/theme-switch-c-test build/theme-test build/windowserver-replace-test
 $(HELPER_TEST_BINS): tests/helpers.h
 
 C99_OBJS := build/app-menu.o build/calls.o build/fade-channel.o build/import-page.o build/menubar-fade.o build/minimize-target.o build/notification-owner.o build/tray-grid.o
@@ -1109,5 +1123,5 @@ build/background-layers-test build/buttons-restore-old-sdk-probe build/code-page
 .PHONY: test-smoke
 test-smoke: build/dock-retirement-client
 	pgrep -fl 'panel-items panel'
-	mak4 -p -s
+	mkd -p -s
 	luajit tests/dock-minimize.lua

@@ -24,7 +24,7 @@ mouseevent(id owner, id event)
 	if (event && MSG(long, event, "eventNumber") == 17317)
 		mice++;
 	if (retire)
-		CHECK(mak4_native_events_remove());
+		CHECK(mkd_native_events_remove());
 	return consume;
 }
 
@@ -59,7 +59,7 @@ cancelevent(id owner)
 	return 0;
 }
 
-static const struct Mak4NativeEventCalls calls = { .mouse = mouseevent,
+static const struct MkdNativeEventCalls calls = { .mouse = mouseevent,
                                                    .key = keyevent,
                                                    .begin = began,
                                                    .cancel = cancelevent,
@@ -89,22 +89,22 @@ retirement(Method method)
 	SEL selector = method_getName(method);
 	unsigned before;
 
-	CHECK(mak4_native_events_install(&calls));
+	CHECK(mkd_native_events_install(&calls));
 	predecessor = method_setImplementation(method, (IMP)foreign);
-	CHECK(!mak4_native_events_remove() &&
+	CHECK(!mkd_native_events_remove() &&
 	      method_getImplementation(method) == (IMP)foreign);
 	CHECK(foreign(app, selector, nil) && originals == 1 &&
-	      mak4_native_events_install(&calls));
+	      mkd_native_events_install(&calls));
 	consume = 1;
 	before = originals;
 	CHECK(foreign(app, selector, nil) && originals == before &&
-	      !mak4_native_events_remove());
+	      !mkd_native_events_remove());
 	method_setImplementation(method, predecessor);
-	CHECK(mak4_native_events_remove() &&
+	CHECK(mkd_native_events_remove() &&
 	      method_getImplementation(method) == (IMP)stock);
 	consume = 0;
 	retire = 1;
-	CHECK(mak4_native_events_install(&calls));
+	CHECK(mkd_native_events_install(&calls));
 	CHECK(((BOOL (*)(id, SEL, id))method_getImplementation(method))(
 		app, selector, nil));
 	CHECK(originals == before + 1 &&
@@ -166,7 +166,7 @@ dispatching(Method keymethod, Method mousemethod, Method downmethod,
 		before = originals;
 		beforekeys = keys;
 		beforemice = mice;
-		CHECK(mak4_native_events_install(&calls));
+		CHECK(mkd_native_events_install(&calls));
 		begunMode = 0;
 		begunOwner = nil;
 		((void (*)(id, SEL, long))method_getImplementation(
@@ -177,7 +177,7 @@ dispatching(Method keymethod, Method mousemethod, Method downmethod,
 		check_dispatch(owner, downmethod, trackingEvent, before + 3);
 		CHECK(keys == beforekeys + 1 && mice == beforemice + 2);
 		CHECK(originals == (consume ? before : before + 3));
-		CHECK(mak4_native_events_remove());
+		CHECK(mkd_native_events_remove());
 		CHECK(method_getImplementation(keymethod) == (IMP)stock &&
 		      method_getImplementation(mousemethod) == (IMP)stock &&
 		      method_getImplementation(downmethod) == (IMP)stock &&

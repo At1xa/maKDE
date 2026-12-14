@@ -6,10 +6,10 @@
 #include <string.h>
 #include "../image.h"
 #include "frame.h"
-#define FP struct mak4_frame_piece
-#define FR struct mak4_frame_piece_rect
-#define FA struct mak4_frame_assets
-#define FM struct mak4_frame_margins
+#define FP struct mkd_frame_piece
+#define FR struct mkd_frame_piece_rect
+#define FA struct mkd_frame_assets
+#define FM struct mkd_frame_margins
 #define E(...) (e && z ? (snprintf(e, z, __VA_ARGS__), 0) : 0)
 #define CG(f, ...) CGContext##f(c, __VA_ARGS__)
 #define VOK(w, h)                                                           \
@@ -24,7 +24,7 @@ struct vec {
 	void *d;
 	size_t n, cap;
 };
-struct mak4_frame_assets {
+struct mkd_frame_assets {
 	struct vec pieces, margins, composed;
 };
 static const char *const pn[9] = { "center",   "top",        "bottom",
@@ -78,7 +78,7 @@ piece_ctx(size_t w, size_t h, int is_mask, int bpc16)
 		return CGBitmapContextCreate(0, w, h, 8, w, 0,
 		                             (CGBitmapInfo)kCGImageAlphaOnly);
 	if (!bpc16)
-		return mak4_bitmap_ctx(w, h, 0, 0);
+		return mkd_bitmap_ctx(w, h, 0, 0);
 	if (!(sp = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)))
 		return 0;
 	c = CGBitmapContextCreate(
@@ -114,7 +114,7 @@ load_piece_image(const char *path)
 	return img;
 }
 int
-mak4_frame_piece(CGImageRef im, double rgba[4])
+mkd_frame_piece(CGImageRef im, double rgba[4])
 {
 	CGContextRef c;
 	const unsigned char *px;
@@ -346,38 +346,38 @@ bad:
 	E("Malformed or missing frame asset");
 fail:
 	return fclose(fp), vfree(&td, sizeof(char *)),
-	       mak4_frame_assets_close(a), (FA *)0;
+	       mkd_frame_assets_close(a), (FA *)0;
 }
 FA *
-mak4_frame_assets_open_side(const char *dir, const char *only, char *e,
+mkd_frame_assets_open_side(const char *dir, const char *only, char *e,
                             size_t z)
 {
 	return open_impl(dir, only, 0, 0, e, z);
 }
 FA *
-mak4_frame_assets_open_prefixes(const char *dir, const char *const *prefixes,
+mkd_frame_assets_open_prefixes(const char *dir, const char *const *prefixes,
                                 size_t n, char *e, size_t z)
 {
 	return open_impl(dir, 0, prefixes, n, e, z);
 }
 FA *
-mak4_frame_assets_open(const char *d, char *e, size_t z)
+mkd_frame_assets_open(const char *d, char *e, size_t z)
 {
 	return open_impl(d, 0, 0, 0, e, z);
 }
 int
-mak4_frame_assets_margins(const FA *a, const char *p, FM *o)
+mkd_frame_assets_margins(const FA *a, const char *p, FM *o)
 {
 	const struct nm *n = a ? vfind(&a->margins, sizeof(*n), p) : 0;
 	return n ? (Z(o, *o = n->m), 1) : 0;
 }
 int
-mak4_frame_assets_composed(const FA *a, const char *s)
+mkd_frame_assets_composed(const FA *a, const char *s)
 {
 	return a && vfind(&a->composed, sizeof(char *), s) != 0;
 }
 void
-mak4_frame_assets_close(FA *a)
+mkd_frame_assets_close(FA *a)
 {
 	FP *ps;
 	size_t i;
@@ -391,7 +391,7 @@ mak4_frame_assets_close(FA *a)
 	free(a);
 }
 const FP *
-mak4_frame_assets_find(const FA *a, const char *n)
+mkd_frame_assets_find(const FA *a, const char *n)
 {
 	return a ? vfind(&a->pieces, sizeof(FP), n) : 0;
 }
@@ -401,18 +401,18 @@ need_p(const FA *a, const char *pfx, const char *pt, char *e, size_t z)
 	char nm[256];
 	const FP *p;
 	snprintf(nm, 256, "%s-%s", pfx, pt);
-	return (p = mak4_frame_assets_find(a, nm)) ? p :
+	return (p = mkd_frame_assets_find(a, nm)) ? p :
 	                                             (E("Missing %s", nm), p);
 }
 CGContextRef
-mak4_frame_context(size_t w, size_t h)
+mkd_frame_context(size_t w, size_t h)
 {
-	CGContextRef c = mak4_image_rgba_ctx(0, w, h);
+	CGContextRef c = mkd_image_rgba_ctx(0, w, h);
 	Z(c, CG(SetInterpolationQuality, kCGInterpolationHigh));
 	return c;
 }
 void
-mak4_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
+mkd_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
                       double sc)
 {
 	CGRect d = CGRectMake(t.origin.x * sc,
@@ -479,7 +479,7 @@ res_parts(const FA *a, const char *pfx, double w, double h, unsigned bdr,
 			if (!ok[i])
 				continue;
 			snprintf(nm, 256, "%s-%s", pfx, pn[i]);
-			p = i >= 5 ? mak4_frame_assets_find(a, nm) :
+			p = i >= 5 ? mkd_frame_assets_find(a, nm) :
 			             need_p(a, pfx, pn[i], e, z);
 			if (!p && i < 5)
 				return 0;
@@ -490,7 +490,7 @@ res_parts(const FA *a, const char *pfx, double w, double h, unsigned bdr,
 	return 1;
 }
 int
-mak4_frame_assets_layout(const FA *a, const char *s, double w, double h,
+mkd_frame_assets_layout(const FA *a, const char *s, double w, double h,
                          unsigned bdr, FR out[9], int *co, FR mask[9], char *e,
                          size_t z)
 {
@@ -500,7 +500,7 @@ mak4_frame_assets_layout(const FA *a, const char *s, double w, double h,
 		return E("Invalid frame layout args");
 	if (!res_parts(a, s, w, h, bdr, out, e, z))
 		return 0;
-	comp = mak4_frame_assets_composed(a, s);
+	comp = mkd_frame_assets_composed(a, s);
 	Z(co, *co = comp);
 	if (comp) {
 		char pfx[256];
@@ -528,7 +528,7 @@ draw_ps(CGContextRef c, const FR ps[9], int st, int sn, double h, double sc)
 		                               round(r.origin.y * sc) / sc,
 		                               ceil(r.size.width * sc) / sc,
 		                               ceil(r.size.height * sc) / sc));
-		mak4_frame_draw_piece(c, ps[i].piece, r, h, sc);
+		mkd_frame_draw_piece(c, ps[i].piece, r, h, sc);
 	}
 }
 static CGImageRef
@@ -544,7 +544,7 @@ render_impl(const FA *a, const char *s, double w, double h, double sc,
 		E("Invalid panel geometry");
 		return (CGImageRef)0;
 	}
-	Z(md == 2 && !mak4_frame_assets_composed(a, s), md = 1);
+	Z(md == 2 && !mkd_frame_assets_composed(a, s), md = 1);
 	if (md == 2 && !(msk = render_impl(a, s, w, h, sc, bdr, 0, e, z)))
 		return 0;
 	Z(!md, snprintf(pfx, 256, "mask-%s", s));
@@ -555,7 +555,7 @@ render_impl(const FA *a, const char *s, double w, double h, double sc,
 	pw = (size_t)lround(w * sc);
 	ph = (size_t)lround(h * sc);
 	if (!(c = !md ? piece_ctx(pw, ph, 1, 0) :
-	                mak4_frame_context(pw, ph))) {
+	                mkd_frame_context(pw, ph))) {
 		Z(msk, CGImageRelease(msk));
 		E("Cannot alloc panel image");
 		return (CGImageRef)0;
@@ -567,7 +567,7 @@ render_impl(const FA *a, const char *s, double w, double h, double sc,
 	} else {
 		CGContextSaveGState(c);
 		CG(ClipToMask, CGRectMake(0, 0, pw, ph), msk);
-		mak4_frame_draw_piece(c, ps[0].piece, CGRectMake(0, 0, w, h),
+		mkd_frame_draw_piece(c, ps[0].piece, CGRectMake(0, 0, w, h),
 		                      h, sc);
 		CGContextRestoreGState(c);
 		CGImageRelease(msk);
@@ -584,11 +584,11 @@ render_impl(const FA *a, const char *s, double w, double h, double sc,
         {                                                             \
                 return render_impl(a, s, w, h, sc, b, md, e, z);      \
         }
-RFN(mak4_frame_assets_render_mask, 0)
-RFN(mak4_frame_assets_render_frame, 1)
-RFN(mak4_frame_assets_render_borders, 2)
+RFN(mkd_frame_assets_render_mask, 0)
+RFN(mkd_frame_assets_render_frame, 1)
+RFN(mkd_frame_assets_render_borders, 2)
 CGImageRef
-mak4_frame_assets_render(const FA *a, const char *s, double w, double h,
+mkd_frame_assets_render(const FA *a, const char *s, double w, double h,
                          double sc, double *xp, double *yp, char *e, size_t z)
 {
 	const FP *pl, *pr, *pt, *pb;
@@ -606,9 +606,9 @@ mak4_frame_assets_render(const FA *a, const char *s, double w, double h,
 	return render_impl(a, s, w, h, sc, 15, 2, e, z);
 }
 int
-mak4_frame_save_png(CGImageRef im, const char *p, char *e, size_t z)
+mkd_frame_save_png(CGImageRef im, const char *p, char *e, size_t z)
 {
-	return !im || !p || !*p || mak4_image_write_png(im, p) < 0 ?
+	return !im || !p || !*p || mkd_image_write_png(im, p) < 0 ?
 	               E("PNG export failed") :
 	               1;
 }

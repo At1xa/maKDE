@@ -27,28 +27,28 @@ main(void)
 	image.uuid.cmd = LC_UUID;
 	image.uuid.cmdsize = sizeof(image.uuid);
 	memcpy(image.uuid.uuid, expected, sizeof(expected));
-	CHECK(mak4_image_uuid(&image, size, expected));
+	CHECK(mkd_image_uuid(&image, size, expected));
 	for (i = 0; i < size; i++)
-		CHECK(!mak4_image_uuid(&image, i, expected));
+		CHECK(!mkd_image_uuid(&image, i, expected));
 	image.uuid.uuid[15] = 1;
-	CHECK(!mak4_image_uuid(&image, size, expected));
+	CHECK(!mkd_image_uuid(&image, size, expected));
 	image.uuid.uuid[15] = 0;
 	image.uuid.cmdsize = 0;
-	CHECK(!mak4_image_uuid(&image, size, expected));
+	CHECK(!mkd_image_uuid(&image, size, expected));
 	image.uuid.cmdsize = UINT32_MAX;
-	CHECK(!mak4_image_uuid(&image, size, expected));
+	CHECK(!mkd_image_uuid(&image, size, expected));
 	image.uuid.cmdsize = sizeof(image.uuid);
 	image.header.ncmds = 2;
-	CHECK(!mak4_image_uuid(&image, size, expected));
+	CHECK(!mkd_image_uuid(&image, size, expected));
 	image.duplicate = image.uuid;
 	image.header.sizeofcmds += sizeof(image.duplicate);
-	CHECK(!mak4_image_uuid(&image, sizeof(image), expected));
+	CHECK(!mkd_image_uuid(&image, sizeof(image), expected));
 	image.duplicate.cmd = LC_SOURCE_VERSION;
 	image.duplicate.cmdsize = 0;
-	CHECK(!mak4_image_uuid(&image, sizeof(image), expected));
+	CHECK(!mkd_image_uuid(&image, sizeof(image), expected));
 	image.header.ncmds = 0;
-	CHECK(!mak4_image_uuid(&image, sizeof(image), expected));
-	CHECK(!mak4_symbol_uuid(NULL, expected));
+	CHECK(!mkd_image_uuid(&image, sizeof(image), expected));
+	CHECK(!mkd_symbol_uuid(NULL, expected));
 	puts("PASS: image UUID admission "
 	    "and malformed load-command rejection");
 	return 0;

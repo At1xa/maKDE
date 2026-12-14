@@ -2,11 +2,11 @@ KWin backdrop rendering and validation.
 
 ## Synopsis
 
-**mak4 -p** **blur** [*STRENGTH* | **off**]
+**mkd -p** **blur** [*STRENGTH* | **off**]
 
-**mak4 -p** **noise** [*STRENGTH*]
+**mkd -p** **noise** [*STRENGTH*]
 
-**mak4 -p** **contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]
+**mkd -p** **contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]
 
 `scripts/windowserver.lua kawase-on` [*STRENGTH SATURATION NOISE*]
 
@@ -16,14 +16,14 @@ KWin backdrop rendering and validation.
 
 The panel uses KWin 6.8's dual Kawase backdrop blur behind translucent panel
 artwork.
-Tune blur, noise and contrast with **mak4 -p blur**, **mak4 -p noise** and
-**mak4 -p contrast**, or disable blur with **mak4 -p blur off**.
+Tune blur, noise and contrast with **mkd -p blur**, **mkd -p noise** and
+**mkd -p contrast**, or disable blur with **mkd -p blur off**.
 
 - **BlurStrength**: 1 to 15 (default 15, JSON `blurStrength`).
 - **Saturation**: 100 to 500 (default 150, JSON `saturation`).
 - **NoiseStrength**: 0 to 14 (default 5, JSON `noiseStrength`).
 
-The hook replaces admitted Gaussian backdrop chains headed by `mak4.panel.kawase`.
+The hook replaces admitted Gaussian backdrop chains headed by `makde.panel.kawase`.
 HiDPI captures use scale 1 by default, or scale 0.5 when `NoiseStrength` is 0.
 Trailing colour filters on that chain are skipped only after replacement
 succeeds, because KWin's final pass supplies contrast, saturation, intensity
@@ -46,11 +46,11 @@ Mission Control's KDE Overview desktop blur is tracked separately in
 
 `src/menubar/surface.c` owns one WindowServer-aware backdrop layer
 through a replacement provider installed before the visual-effect view updates.
-`mak4_panel_material_install()` admits AppKit UUID
+`mkd_panel_material_install()` admits AppKit UUID
 `84d3429a-075d-366d-95d1-36b2d44e8b5d`, QuartzCore UUID
 `6564b206-0813-35d3-bdb4-91a27b734190`, the implementation ivar and method
 encodings before installing.
-`mak4_panel_material_configure()` updates filters and the compact mask layer;
+`mkd_panel_material_configure()` updates filters and the compact mask layer;
 native material and tint layers are never constructed.
 
 Run **make test-suite** (`tests/panel-material.c`) to check provider, backdrop and
@@ -62,7 +62,7 @@ The admitted QuartzCore UUID is `5b8ceda1-6957-3595-9775-333dde684699`.
 Installation validates exact instructions and call sites in
 `src/menubar/kawase.c`:
 
-- **`CA::OGL::emit_filter`**: Matches `mak4.panel.kawase` Gaussian nodes from
+- **`CA::OGL::emit_filter`**: Matches `makde.panel.kawase` Gaussian nodes from
   admitted backdrop visitors and `filter_backdrop` callers.
 - **`GaussianBlurFilter::render`**: Pairs the pending surface and radius with
   `CA::OGL::Context::blur_surface`.
@@ -114,7 +114,7 @@ Validation checks:
 
 ## See Also
 
-- [Mak4](../Commands/Mak4.md)
+- [Mkd](../Commands/Mkd.md)
 - [Overview tasks](../todo/overview.md)
 - [Panel](Panel.md)
 - [implementation map](Implementation.md)

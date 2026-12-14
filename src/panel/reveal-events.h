@@ -1,4 +1,4 @@
-struct mak4_reveal_events;
-struct mak4_reveal_events *mak4_reveal_events_start(const char *,
+struct mkd_reveal_events;
+struct mkd_reveal_events *mkd_reveal_events_start(const char *,
                                                     void (^)(void));
-void mak4_reveal_events_stop(struct mak4_reveal_events *);
+void mkd_reveal_events_stop(struct mkd_reveal_events *);

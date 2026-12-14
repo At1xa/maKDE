@@ -17,7 +17,7 @@ slow_thread_cleanup(void *context)
 	/* Completion must not wait for slow native pthread teardown. */
 	usleep(2000000);
 	snprintf(path, sizeof(path), "%s.teardown",
-	    getenv("MAK4_INJECT_TEST_MARKER"));
+	    getenv("MKD_INJECT_TEST_MARKER"));
 	if ((file = fopen(path, "w"))) {
 		fputs("finished\n", file);
 		fclose(file);
@@ -32,7 +32,7 @@ loaded(void)
 	usleep(25000);
 	if (!pthread_self())
 		abort();
-	file = fopen(getenv("MAK4_INJECT_TEST_MARKER"), "w");
+	file = fopen(getenv("MKD_INJECT_TEST_MARKER"), "w");
 	if (!file)
 		abort();
 	fputs("loaded\n", file);
@@ -43,7 +43,7 @@ loaded(void)
 }
 
 const char *
-mak4_offer_probe(const char *command, const char *argument)
+mkd_offer_probe(const char *command, const char *argument)
 {
 	mach_port_t port = (mach_port_t)strtoul(argument, NULL, 10);
 	char path[4096];
@@ -56,7 +56,7 @@ mak4_offer_probe(const char *command, const char *argument)
 	if (!strcmp(command, "timeout")) {
 		usleep(11000000);
 		snprintf(path, sizeof(path), "%s.effect",
-		    getenv("MAK4_INJECT_TEST_MARKER"));
+		    getenv("MKD_INJECT_TEST_MARKER"));
 		file = fopen(path, "w");
 		if (!file)
 			abort();

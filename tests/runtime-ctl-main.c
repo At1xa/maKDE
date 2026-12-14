@@ -7,5 +7,5 @@ char *argv0 = "runtime";
 int
 main(int argc, char **argv)
 {
-	return mak4_rt_cli(argc, argv);
+	return mkd_rt_cli(argc, argv);
 }

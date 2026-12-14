@@ -39,11 +39,11 @@
         (((d) < 0 || (e)->pending == (d)) && (!(p) || (e)->pid == (p)) && \
          (!(c) || (e)->ctl == (c)) && (!(n) || EQ((e)->name, (n))))
 #define ALIVE(e, s)                                         \
-        ((e)->birth == mak4_process_birth(((e)->pid), 1) && \
+        ((e)->birth == mkd_process_birth(((e)->pid), 1) && \
          (!(s) || hright((e)->ctl, MACH_PORT_TYPE_SEND)))
 
-typedef struct mak4_status_host Host;
-typedef struct mak4_status_owner Owner;
+typedef struct mkd_status_host Host;
+typedef struct mkd_status_owner Owner;
 typedef mach_msg_header_t Mhdr;
 typedef mach_send_possible_notification_t Mspn;
 struct packet {
@@ -60,7 +60,7 @@ struct endpoint {
 	mach_port_t ctl;
 	int pending, retry, refresh;
 };
-struct mak4_status_host {
+struct mkd_status_host {
 	mach_port_t rcv, pixels;
 	dispatch_source_t src, bsrc;
 	dispatch_queue_t bq;
@@ -72,7 +72,7 @@ struct mak4_status_host {
 	int stopped;
 	unsigned refs;
 };
-struct mak4_status_owner {
+struct mkd_status_owner {
 	mach_port_t rcv, host, pixels;
 	pid_t pid;
 	CFRunLoopSourceRef src;
@@ -164,7 +164,7 @@ audit_ok(Mhdr *h, pid_t *pid, int *pidver)
 	return 1;
 }
 size_t
-mak4_status_pixels_row(size_t w, size_t h)
+mkd_status_pixels_row(size_t w, size_t h)
 {
 	size_t r;
 	if (!w || !h || w > UINT32_MAX / 4 || h > UINT32_MAX)
@@ -173,14 +173,14 @@ mak4_status_pixels_row(size_t w, size_t h)
 	return !r || h > INT64_MAX / r || h > SIZE_MAX / r ? 0 : r;
 }
 IOSurfaceRef
-mak4_status_pixels_create(size_t w, size_t h)
+mkd_status_pixels_create(size_t w, size_t h)
 {
 	const void *k[6] = {
 		kIOSurfaceWidth,           kIOSurfaceHeight,
 		kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow,
 		kIOSurfaceAllocSize,       kIOSurfacePixelFormat
 	};
-	size_t r = mak4_status_pixels_row(w, h), i;
+	size_t r = mkd_status_pixels_row(w, h), i;
 	int64_t v[6] = { (int64_t)w, (int64_t)h,       4,
 	                 (int64_t)r, (int64_t)(r * h), BGRA };
 	CFNumberRef num[6];
@@ -200,21 +200,21 @@ mak4_status_pixels_create(size_t w, size_t h)
 	return s;
 }
 kern_return_t
-mak4_status_send_pixels(mach_port_t h, uint64_t id, IOSurfaceRef surf,
+mkd_status_send_pixels(mach_port_t h, uint64_t id, IOSurfaceRef surf,
                         mach_port_t ctl)
 {
 	mach_port_t p;
-	struct Mak4StatusPixels m;
+	struct MkdStatusPixels m;
 	kern_return_t kr;
 	if (ctl && !MACH_PORT_VALID(ctl))
 		return KERN_INVALID_RIGHT;
 	if (!MACH_PORT_VALID(p = IOSurfaceCreateMachPort(surf)))
 		return KERN_RESOURCE_SHORTAGE;
-	m = (struct Mak4StatusPixels){
+	m = (struct MkdStatusPixels){
 		{ MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
 		                 ctl ? MACH_MSG_TYPE_MAKE_SEND : 0) |
 		          MACH_MSGH_BITS_COMPLEX,
-		  sizeof(m), h, ctl, 0, MAK4_STATUS_PIXELS },
+		  sizeof(m), h, ctl, 0, MKD_STATUS_PIXELS },
 		{ 1 },
 		{ p, 0, 0, MACH_MSG_TYPE_COPY_SEND, MACH_MSG_PORT_DESCRIPTOR },
 		id,
@@ -240,7 +240,7 @@ pub_px(const char *svc, mach_port_t *h, mach_port_t ctl, uint64_t id,
 	if (svc && !MACH_PORT_VALID(*h) &&
 	    (kr = bootstrap_look_up(bootstrap_port, svc, h)))
 		return kr;
-	if (!(kr = mak4_status_send_pixels(*h, id, cand, ctl))) {
+	if (!(kr = mkd_status_send_pixels(*h, id, cand, ctl))) {
 		CFRetain(cand);
 		if (*cur)
 			CFRelease(*cur);
@@ -253,27 +253,27 @@ pub_px(const char *svc, mach_port_t *h, mach_port_t ctl, uint64_t id,
 	return kr;
 }
 kern_return_t
-mak4_status_publish_pixels_to(mach_port_t h, mach_port_t c, uint64_t id,
+mkd_status_publish_pixels_to(mach_port_t h, mach_port_t c, uint64_t id,
                               IOSurfaceRef cd, IOSurfaceRef *cu, int *pb)
 {
 	return pub_px(NULL, &h, c, id, cd, cu, pb);
 }
 kern_return_t
-mak4_status_publish_pixels(const char *s, mach_port_t *h, uint64_t id,
+mkd_status_publish_pixels(const char *s, mach_port_t *h, uint64_t id,
                            IOSurfaceRef cd, IOSurfaceRef *cu, int *pb)
 {
 	return pub_px(s, h, 0, id, cd, cu, pb);
 }
 kern_return_t
-mak4_status_receive_pixels(mach_port_t pt, mach_msg_timeout_t to, pid_t *ow,
+mkd_status_receive_pixels(mach_port_t pt, mach_msg_timeout_t to, pid_t *ow,
                            uint64_t *id, IOSurfaceRef *sf, mach_port_t *ctl)
 {
 	union {
 		Mhdr hdr;
 		unsigned char
-			b[sizeof(struct Mak4StatusPixels) + MAX_TRAILER_SIZE];
+			b[sizeof(struct MkdStatusPixels) + MAX_TRAILER_SIZE];
 	} m;
-	struct Mak4StatusPixels *f = (void *)&m;
+	struct MkdStatusPixels *f = (void *)&m;
 	kern_return_t kr;
 	pid_t pid;
 	*sf = NULL;
@@ -284,7 +284,7 @@ mak4_status_receive_pixels(mach_port_t pt, mach_msg_timeout_t to, pid_t *ow,
 	if ((kr = mach_msg(&m.hdr, RCVO, 0, sizeof(m), pt, to, 0)))
 		return kr;
 	kr = KERN_INVALID_ARGUMENT;
-	if (m.hdr.msgh_id == MAK4_STATUS_PIXELS &&
+	if (m.hdr.msgh_id == MKD_STATUS_PIXELS &&
 	    m.hdr.msgh_size == sizeof(*f) &&
 	    (m.hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
 	    f->body.msgh_descriptor_count == 1 &&
@@ -309,13 +309,13 @@ mak4_status_receive_pixels(mach_port_t pt, mach_msg_timeout_t to, pid_t *ow,
 	return kr;
 }
 int
-mak4_status_pixels_available(const char *svc)
+mkd_status_pixels_available(const char *svc)
 {
 	mach_port_t p = 0;
 	return !bootstrap_look_up(bootstrap_port, svc, &p) ? (REL(p), 1) : 0;
 }
 kern_return_t
-mak4_status_pixels_listen(const char *nm, mach_port_t *pt)
+mkd_status_pixels_listen(const char *nm, mach_port_t *pt)
 {
 	name_t svc;
 	kern_return_t kr;
@@ -332,10 +332,10 @@ mak4_status_pixels_listen(const char *nm, mach_port_t *pt)
 	if (!kr)
 		kr = bootstrap_register(bootstrap_port, svc, *pt);
 #pragma clang diagnostic pop
-	return kr ? (mak4_status_pixels_close(*pt), *pt = 0, kr) : kr;
+	return kr ? (mkd_status_pixels_close(*pt), *pt = 0, kr) : kr;
 }
 kern_return_t
-mak4_status_pixels_close(mach_port_t p)
+mkd_status_pixels_close(mach_port_t p)
 {
 	kern_return_t kr = mach_port_mod_refs(mach_task_self(), p,
 	                                      MACH_PORT_RIGHT_RECEIVE, (-1));
@@ -343,7 +343,7 @@ mak4_status_pixels_close(mach_port_t p)
 }
 #define HLPX(v, e) ((uint8_t)lround(fmin(1, pow((v) / 255., (e))) * 255))
 void
-mak4_status_pixels_highlight(unsigned char *px, size_t st, size_t w, size_t h)
+mkd_status_pixels_highlight(unsigned char *px, size_t st, size_t w, size_t h)
 {
 	int c;
 	size_t y;
@@ -364,13 +364,13 @@ mak4_status_pixels_highlight(unsigned char *px, size_t st, size_t w, size_t h)
 	}
 }
 void
-mak4_status_retry_cancel(struct mak4_status_retry *r)
+mkd_status_retry_cancel(struct mkd_status_retry *r)
 {
 	++r->generation;
 	r->pending = 0;
 }
 void
-mak4_status_retry_schedule(struct mak4_status_retry *r, void (*ch)(void))
+mkd_status_retry_schedule(struct mkd_status_retry *r, void (*ch)(void))
 {
 	unsigned long g = r->generation;
 	if (r->pending)
@@ -583,7 +583,7 @@ drainh(Host *h, int async)
 			if (pd < 64 && (ep = calloc(1, sizeof(*ep)))) {
 				ep->name = strdup(r.arg);
 				ep->pidver = r.pidver;
-				ep->birth = mak4_process_birth(r.pid, 1);
+				ep->birth = mkd_process_birth(r.pid, 1);
 				if (ep->name && ep->birth &&
 				    !spkt(r.ctl, h->pixels, "ready", r.arg)) {
 					ep->ctl = r.ctl;
@@ -617,7 +617,7 @@ cn_host(void *p)
 		dispatch_semaphore_signal(h->bdone);
 		return;
 	}
-	mak4_status_pixels_close(h->rcv);
+	mkd_status_pixels_close(h->rcv);
 	dispatch_release(h->src);
 	h->src = NULL;
 	relh(h);
@@ -651,7 +651,7 @@ finboot(Host *h)
 	h->bdone = NULL;
 }
 Host *
-mak4_status_host_start(const char *svc, mach_port_t px,
+mkd_status_host_start(const char *svc, mach_port_t px,
                        void (^conn)(pid_t, const char *),
                        void (^msg)(pid_t, const char *, const char *))
 {
@@ -665,11 +665,11 @@ mak4_status_host_start(const char *svc, mach_port_t px,
 		return (Host *)NULL;
 	}
 	h->bq = dispatch_queue_create(
-		"org.mak4.status-host",
+		"org.makde.status-host",
 		dispatch_queue_attr_make_with_qos_class(
 			DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
 	h->bdone = dispatch_semaphore_create(0);
-	if (!h->bq || !h->bdone || mak4_status_pixels_listen(svc, &h->rcv))
+	if (!h->bq || !h->bdone || mkd_status_pixels_listen(svc, &h->rcv))
 		goto fail;
 	h->pixels = px;
 	h->conn = Block_copy(conn);
@@ -686,7 +686,7 @@ mak4_status_host_start(const char *svc, mach_port_t px,
 	return h;
 fail:
 	if (MACH_PORT_VALID(h->rcv))
-		mak4_status_pixels_close(h->rcv);
+		mkd_status_pixels_close(h->rcv);
 	if (h->bq)
 		dispatch_release(h->bq);
 	if (h->bdone)
@@ -696,7 +696,7 @@ fail:
 	return (Host *)NULL;
 }
 void
-mak4_status_host_stop(Host *h)
+mkd_status_host_stop(Host *h)
 {
 	if (!h)
 		return;
@@ -710,13 +710,13 @@ mak4_status_host_stop(Host *h)
 	pthread_mutex_unlock(&h->lock);
 	if (h->bsrc) {
 		finboot(h);
-		mak4_status_pixels_close(h->rcv);
+		mkd_status_pixels_close(h->rcv);
 		relh(h);
 	} else if (h->src)
 		dispatch_source_cancel(h->src);
 }
 void
-mak4_status_host_forget(Host *h, pid_t pid)
+mkd_status_host_forget(Host *h, pid_t pid)
 {
 	if (h) {
 		pthread_mutex_lock(&h->lock);
@@ -759,32 +759,32 @@ out:
 	return pthread_mutex_unlock(&h->lock), r;
 }
 int
-mak4_status_host_has(Host *h, const char *nm)
+mkd_status_host_has(Host *h, const char *nm)
 {
 	return nm && nm[0] ? hq(h, 0, 0, nm, NULL, NULL, 0) : 0;
 }
 int
-mak4_status_host_has_pid(Host *h, pid_t p)
+mkd_status_host_has_pid(Host *h, pid_t p)
 {
 	return p > 0 ? hq(h, p, 0, NULL, NULL, NULL, 0) : 0;
 }
 int
-mak4_status_host_accepts(Host *h, pid_t p, mach_port_t c)
+mkd_status_host_accepts(Host *h, pid_t p, mach_port_t c)
 {
 	return p > 0 && c ? hq(h, p, c, NULL, NULL, NULL, 0) : 0;
 }
 int
-mak4_status_host_command(Host *h, const char *nm, const char *c, const char *a)
+mkd_status_host_command(Host *h, const char *nm, const char *c, const char *a)
 {
 	return nm && nm[0] && c && c[0] ? hq(h, 0, 0, nm, c, a, 0) : -1;
 }
 int
-mak4_status_host_command_pid(Host *h, pid_t p, const char *c, const char *a)
+mkd_status_host_command_pid(Host *h, pid_t p, const char *c, const char *a)
 {
 	return p > 0 && c && c[0] ? hq(h, p, 0, NULL, c, a, 0) : -1;
 }
 int
-mak4_status_host_retry(Host *h, pid_t pid, mach_port_t ctl, uint64_t id)
+mkd_status_host_retry(Host *h, pid_t pid, mach_port_t ctl, uint64_t id)
 {
 	char arg[32];
 	snprintf(arg, sizeof(arg), "%llu", (unsigned long long)id);
@@ -847,7 +847,7 @@ oxch(Owner *o, const char *req, const char *exp, const char *nm,
 	               (REL(r->ctl), 0);
 }
 Owner *
-mak4_status_owner_bind(mach_port_t off, const char *nm,
+mkd_status_owner_bind(mach_port_t off, const char *nm,
                        void (^cmd)(const char *, const char *))
 {
 	Owner *o;
@@ -897,7 +897,7 @@ fail:
 	return (Owner *)NULL;
 }
 void
-mak4_status_owner_stop(Owner *o)
+mkd_status_owner_stop(Owner *o)
 {
 	if (!o || o->stopped)
 		return;
@@ -912,31 +912,31 @@ mak4_status_owner_stop(Owner *o)
 	relow(o);
 }
 int
-mak4_status_owner_live(Owner *o)
+mkd_status_owner_live(Owner *o)
 {
 	return o && !o->stopped && hright(o->host, MACH_PORT_TYPE_SEND) &&
 	       hright(o->pixels, MACH_PORT_TYPE_SEND);
 }
 int
-mak4_status_transport_available(Owner *o, const char *loc, const char *svc)
+mkd_status_transport_available(Owner *o, const char *loc, const char *svc)
 {
 	CFStringRef n;
 	CFMessagePortRef p;
-	if (mak4_status_owner_live(o))
+	if (mkd_status_owner_live(o))
 		return 1;
 	if (!(n = CFStringCreateWithCString(NULL, loc, kCFStringEncodingUTF8)))
 		return 0;
 	p = CFMessagePortCreateRemote(NULL, n);
 	CFRelease(n);
-	return p ? (CFRelease(p), mak4_status_pixels_available(svc)) : 0;
+	return p ? (CFRelease(p), mkd_status_pixels_available(svc)) : 0;
 }
 int
-mak4_status_owner_receiving(Owner *o)
+mkd_status_owner_receiving(Owner *o)
 {
 	return o && o->delivering;
 }
 int
-mak4_status_owner_replace(Owner **o, const char *off, const char *nm,
+mkd_status_owner_replace(Owner **o, const char *off, const char *nm,
                           void (^cmd)(const char *, const char *))
 {
 	Owner *nx;
@@ -945,14 +945,14 @@ mak4_status_owner_replace(Owner **o, const char *off, const char *nm,
 	errno = 0;
 	pt = strtoul(off, &e, 10);
 	if (!*off || *e || errno || pt > UINT32_MAX ||
-	    !(nx = mak4_status_owner_bind((mach_port_t)pt, nm, cmd)))
+	    !(nx = mkd_status_owner_bind((mach_port_t)pt, nm, cmd)))
 		return 0;
-	mak4_status_owner_stop(*o);
+	mkd_status_owner_stop(*o);
 	*o = nx;
 	return 1;
 }
 kern_return_t
-mak4_status_owner_message(Owner *o, const char *c, const char *a)
+mkd_status_owner_message(Owner *o, const char *c, const char *a)
 {
 	kern_return_t kr;
 	if (!o || o->stopped)
@@ -962,7 +962,7 @@ mak4_status_owner_message(Owner *o, const char *c, const char *a)
 	return kr;
 }
 kern_return_t
-mak4_status_owner_publish(Owner *o, uint64_t id, IOSurfaceRef cd,
+mkd_status_owner_publish(Owner *o, uint64_t id, IOSurfaceRef cd,
                           IOSurfaceRef *cu, int *pb)
 {
 	return *pb = 0, !o || o->stopped ? MACH_SEND_INVALID_DEST :

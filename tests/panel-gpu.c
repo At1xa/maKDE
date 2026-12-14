@@ -49,9 +49,9 @@ gpu_fix_state(id self)
 static void
 gpu_fix_dealloc(id self, SEL cmd)
 {
-	struct objc_super super = { self, mak4_dock_items_class() };
+	struct objc_super super = { self, mkd_dock_items_class() };
 
-	mak4_assign(&gpu_fix_state(self)->fixture, nil);
+	mkd_assign(&gpu_fix_state(self)->fixture, nil);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
 }
 
@@ -69,13 +69,13 @@ ensure_gpu_fixture(void)
 
 	if (gpu_fix_cls)
 		return gpu_fix_cls;
-	type = mak4_class_allocate(mak4_dock_items_class(), "GPUDockFixture_",
+	type = mkd_class_allocate(mkd_dock_items_class(), "GPUDockFixture_",
 	                           &gpu_fix_cls);
 	if (!type ||
-	    !mak4_class_ivar(type, "data", sizeof(struct gpu_fix_data),
+	    !mkd_class_ivar(type, "data", sizeof(struct gpu_fix_data),
 	                     "{GPUDockFixture=}") ||
-	    !mak4_class_method(type, "dealloc", (IMP)gpu_fix_dealloc, NULL) ||
-	    !mak4_class_method(type, "snapshot", (IMP)gpu_fix_snapshot, "@@:"))
+	    !mkd_class_method(type, "dealloc", (IMP)gpu_fix_dealloc, NULL) ||
+	    !mkd_class_method(type, "snapshot", (IMP)gpu_fix_snapshot, "@@:"))
 		return Nil;
 	objc_registerClassPair(type);
 	gpu_fix_off = ivar_getOffset(class_getInstanceVariable(type, "data"));
@@ -117,14 +117,14 @@ static void
 display_subtree(id view)
 {
 	id subs = MID(view, "subviews");
-	unsigned long i, n = mak4_count(subs);
+	unsigned long i, n = mkd_count(subs);
 	id layer = MID(view, "layer");
 
 	MV(view, "displayIfNeeded");
 	if (layer)
 		MV(layer, "displayIfNeeded");
 	for (i = 0; i < n; i++)
-		display_subtree(mak4_at(subs, i));
+		display_subtree(mkd_at(subs, i));
 }
 
 static void
@@ -171,7 +171,7 @@ static unsigned char *
 render_layer_pixels(id layer, size_t pw, size_t ph, CGFloat scale,
                     size_t *non_zero_alpha)
 {
-	CGContextRef ctx = mak4_frame_context(pw, ph);
+	CGContextRef ctx = mkd_frame_context(pw, ph);
 	unsigned char *copy = NULL;
 	const unsigned char *src;
 	size_t bytes = pw * ph * 4;
@@ -235,11 +235,11 @@ static id
 find_subview_of_class(id root, Class cls)
 {
 	id subs = MID(root, "subviews");
-	unsigned long i, n = mak4_count(subs);
+	unsigned long i, n = mkd_count(subs);
 	id sub, nested;
 
 	for (i = 0; i < n; i++) {
-		sub = mak4_at(subs, i);
+		sub = mkd_at(subs, i);
 		if (MSG1(BOOL, sub, "isKindOfClass:", id, (id)cls))
 			return sub;
 		nested = find_subview_of_class(sub, cls);
@@ -277,7 +277,7 @@ dock_icon(const char *path, double pt, double sc)
 	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, desc));
 	img = MSG1(id, icon, "imageForImageDescriptor:", id, desc);
 	cg = img ? MSG(CGImageRef, img, "CGImage") : NULL;
-	if (cg && (ctx = mak4_image_rgba_ctx(NULL, px, px))) {
+	if (cg && (ctx = mkd_image_rgba_ctx(NULL, px, px))) {
 		CGContextSetBlendMode(ctx, kCGBlendModeCopy);
 		CGContextScaleCTM(ctx, sc, sc);
 		CGContextDrawImage(ctx, CGRectMake(0, 0, pt, pt), cg);
@@ -295,7 +295,7 @@ same_as_dock(CGImageRef cg, double pt, double sc)
 {
 	CGImageRef ref =
 		dock_icon("/System/Applications/TextEdit.app", pt, sc);
-	int same = mak4_image_equal(cg, ref);
+	int same = mkd_image_equal(cg, ref);
 
 	if (!same)
 		fprintf(stderr, "    TextEdit differs at %g pt @%gx\n", pt,
@@ -311,12 +311,12 @@ same_as_highlighted_dock(CGImageRef image, double pt, double scale)
 	CGImageRef plain =
 		dock_icon("/System/Applications/TextEdit.app", pt, scale);
 	size_t w, h, width, height;
-	unsigned char *expected = mak4_image_pixels(plain, &w, &h);
-	unsigned char *actual = mak4_image_pixels(image, &width, &height);
+	unsigned char *expected = mkd_image_pixels(plain, &w, &h);
+	unsigned char *actual = mkd_image_pixels(image, &width, &height);
 	int same = expected && actual && w == width && h == height;
 
 	if (same) {
-		mak4_icon_highlight(expected, w * h);
+		mkd_icon_highlight(expected, w * h);
 		same = !memcmp(expected, actual, w * h * 4);
 	}
 	if (plain)
@@ -333,16 +333,16 @@ task_item(const char *identity, BOOL running, BOOL active, const char *badge,
 	id d = MID(CLS("NSMutableDictionary"), "dictionary");
 	id ident = STR(identity);
 
-	mak4_put(d, "id", ident);
-	mak4_put(d, "url", ident);
-	mak4_put(d, "label", ident);
-	mak4_put(d, "role", STR("application"));
-	mak4_put(d, "running", mak4_boolean(running));
-	mak4_put(d, "active", mak4_boolean(active));
+	mkd_put(d, "id", ident);
+	mkd_put(d, "url", ident);
+	mkd_put(d, "label", ident);
+	mkd_put(d, "role", STR("application"));
+	mkd_put(d, "running", mkd_boolean(running));
+	mkd_put(d, "active", mkd_boolean(active));
 	if (badge)
-		mak4_put(d, "badge", STR(badge));
+		mkd_put(d, "badge", STR(badge));
 	if (bundle_id)
-		mak4_put(d, "bundleIdentifier", STR(bundle_id));
+		mkd_put(d, "bundleIdentifier", STR(bundle_id));
 	return d;
 }
 
@@ -361,44 +361,44 @@ test_fade_sources(void)
 		CGRectMake(-1000, -1000, 32, 32), unsigned long,
 		STYLE_BORDERLESS, unsigned long, BACKING_BUFFERED, BOOL, NO);
 	long number = MSG(long, window, "windowNumber");
-	id sources = mak4_fade_sources_create(), groups = mak4_dict();
-	id owner = mak4_integer(getpid()), other = mak4_integer(getpid() + 1);
-	id items = mak4_arr(), item = mak4_dict();
+	id sources = mkd_fade_sources_create(), groups = mkd_dict();
+	id owner = mkd_integer(getpid()), other = mkd_integer(getpid() + 1);
+	id items = mkd_arr(), item = mkd_dict();
 	char expected[64];
 
 	MV1(window, "setReleasedWhenClosed:", BOOL, NO);
 	CHECK(number > 0 && sources);
 	snprintf(expected, sizeof(expected), "%ld 27\n", number);
-	mak4_put(item, "window", mak4_integer(number));
-	mak4_put(item, "context", mak4_integer(1));
-	mak4_add(items, item);
-	mak4_add(items, item);
-	mak4_set(groups, owner, items);
+	mkd_put(item, "window", mkd_integer(number));
+	mkd_put(item, "context", mkd_integer(1));
+	mkd_add(items, item);
+	mkd_add(items, item);
+	mkd_set(groups, owner, items);
 	check_that(
-		mak4_fade_sources_update(sources, groups) &&
-			mak4_eq_cstr(mak4_fade_sources_windows(sources, 27),
+		mkd_fade_sources_update(sources, groups) &&
+			mkd_eq_cstr(mkd_fade_sources_windows(sources, 27),
 			         expected) &&
-			mak4_eqs(mak4_fade_sources_windows(sources, 0), ""),
+			mkd_eqs(mkd_fade_sources_windows(sources, 0), ""),
 		"duplicate declarations publish one owned offscreen window");
-	mak4_fade_sources_set_pending(sources, 0);
-	CHECK(!mak4_fade_sources_update(sources, groups));
-	mak4_set(groups, other, items);
+	mkd_fade_sources_set_pending(sources, 0);
+	CHECK(!mkd_fade_sources_update(sources, groups));
+	mkd_set(groups, other, items);
 	check_that(
-		mak4_fade_sources_update(sources, groups) &&
-			mak4_eqs(mak4_fade_sources_windows(sources, 27), ""),
+		mkd_fade_sources_update(sources, groups) &&
+			mkd_eqs(mkd_fade_sources_windows(sources, 27), ""),
 		"conflicting owners withdraw the window");
-	mak4_fade_sources_set_pending(sources, 0);
-	mak4_del(groups, owner);
-	CHECK(!mak4_fade_sources_update(sources, groups));
-	mak4_del(groups, other);
-	mak4_set(groups, owner, items);
-	CHECK(mak4_fade_sources_update(sources, groups));
-	mak4_fade_sources_set_pending(sources, 0);
-	mak4_put(item, "raster", mak4_boolean(1));
-	mak4_add(items, MC("NSNull", "null"));
+	mkd_fade_sources_set_pending(sources, 0);
+	mkd_del(groups, owner);
+	CHECK(!mkd_fade_sources_update(sources, groups));
+	mkd_del(groups, other);
+	mkd_set(groups, owner, items);
+	CHECK(mkd_fade_sources_update(sources, groups));
+	mkd_fade_sources_set_pending(sources, 0);
+	mkd_put(item, "raster", mkd_boolean(1));
+	mkd_add(items, MC("NSNull", "null"));
 	check_that(
-		mak4_fade_sources_update(sources, groups) &&
-			mak4_eqs(mak4_fade_sources_windows(sources, 27), ""),
+		mkd_fade_sources_update(sources, groups) &&
+			mkd_eqs(mkd_fade_sources_windows(sources, 27), ""),
 		"raster and malformed entries cannot claim a fade window");
 	MV(window, "close");
 	CFRelease(window);
@@ -438,35 +438,35 @@ run_gpu_tests(void *arg)
 	root = STR(ctx->argv[1]);
 	task_assets = MSG1(id, root, "stringByAppendingPathComponent:", id,
 	                   STR("build/assets/tasks"));
-	task_app_cls = mak4_task_applet_class();
-	task_btn_cls = mak4_task_button_class();
-	ax_cls = mak4_ax_menu_view_class();
-	pv_cls = mak4_panel_preview_class();
-	clock_cls = mak4_panel_clock_view_class();
-	rv_cls = mak4_remote_surface_view_class();
+	task_app_cls = mkd_task_applet_class();
+	task_btn_cls = mkd_task_button_class();
+	ax_cls = mkd_ax_menu_view_class();
+	pv_cls = mkd_panel_preview_class();
+	clock_cls = mkd_panel_clock_view_class();
+	rv_cls = mkd_remote_surface_view_class();
 
 	check_section("GPU layer contracts (no -drawRect: overrides)");
 	check_that(task_btn_cls != Nil && !has_own_draw_rect(task_btn_cls),
-	           "MAK4TaskButton has no -drawRect: override");
+	           "MKDTaskButton has no -drawRect: override");
 	check_that(!has_own_draw_rect(task_app_cls),
-	           "MAK4TaskApplet has no -drawRect: override");
+	           "MKDTaskApplet has no -drawRect: override");
 	check_that(!has_own_draw_rect(ax_cls),
-	           "MAK4AXMenuView has no -drawRect: override");
+	           "MKDAXMenuView has no -drawRect: override");
 	check_that(clock_cls != Nil && !has_own_draw_rect(clock_cls),
-	           "MAK4PanelClockView has no -drawRect: override");
+	           "MKDPanelClockView has no -drawRect: override");
 	check_that(!has_own_draw_rect(pv_cls),
-	           "MAK4PanelPreview has no -drawRect: override");
+	           "MKDPanelPreview has no -drawRect: override");
 	check_that(!has_own_draw_rect(rv_cls),
-	           "MAK4RemoteSurfaceView has no -drawRect: override");
+	           "MKDRemoteSurfaceView has no -drawRect: override");
 
-	check_section("MAK4TaskButton and MAK4TaskApplet GPU layers");
+	check_section("MKDTaskButton and MKDTaskApplet GPU layers");
 	model = MID(MID((id)ensure_gpu_fixture(), "alloc"), "init");
 	items_arr[0] = task_item("file:///System/Library/CoreServices/"
 	                         "Finder.app",
 	                         YES, NO, NULL, "com.apple.finder");
 	items_arr[1] = task_item("file:///Applications/AppOne.app", YES, YES,
 	                         "3", NULL);
-	mak4_assign(&gpu_fix_state(model)->fixture, arr_of(items_arr, 2));
+	mkd_assign(&gpu_fix_state(model)->fixture, arr_of(items_arr, 2));
 	MV(model, "refresh");
 
 	applet = MSG2(id, MID((id)task_app_cls, "alloc"),
@@ -479,16 +479,16 @@ run_gpu_tests(void *arg)
 
 	check_that(MSG(BOOL, applet, "wantsLayer") &&
 	                   MSG(BOOL, applet, "wantsUpdateLayer"),
-	           "MAK4TaskApplet opts into layer-backed updateLayer");
-	check_that(mak4_count(MID(applet, "taskButtons")) == 2,
-	           "MAK4TaskApplet creates task button subviews");
+	           "MKDTaskApplet opts into layer-backed updateLayer");
+	check_that(mkd_count(MID(applet, "taskButtons")) == 2,
+	           "MKDTaskApplet creates task button subviews");
 
-	btn = mak4_at(MID(applet, "taskButtons"), 1);
+	btn = mkd_at(MID(applet, "taskButtons"), 1);
 	check_that(MSG(BOOL, btn, "wantsLayer") &&
 	                   MSG(BOOL, btn, "wantsUpdateLayer"),
-	           "MAK4TaskButton opts into layer-backed updateLayer");
-	check_that(mak4_count(MID(MID(btn, "layer"), "sublayers")) >= 3,
-	           "MAK4TaskButton builds frame, icon, and badge sublayers");
+	           "MKDTaskButton opts into layer-backed updateLayer");
+	check_that(mkd_count(MID(MID(btn, "layer"), "sublayers")) >= 3,
+	           "MKDTaskButton builds frame, icon, and badge sublayers");
 
 	abounds = MSG(CGRect, applet, "bounds");
 	aw = (size_t)lround(CGRectGetWidth(abounds) * 2);
@@ -496,7 +496,7 @@ run_gpu_tests(void *arg)
 	applet_px = render_layer_pixels(MID(applet, "layer"), aw, ah, 2.0,
 	                                &applet_alpha);
 	check_that(applet_px != NULL && applet_alpha > 0,
-	           "MAK4TaskApplet CALayer tree renders non-empty pixels via "
+	           "MKDTaskApplet CALayer tree renders non-empty pixels via "
 	           "renderInContext:");
 	free(applet_px);
 
@@ -554,7 +554,7 @@ run_gpu_tests(void *arg)
 	                   bot_px[2] > bot_px[0] + 60 &&
 	                   app_top_px[0] > app_top_px[2] + 60 &&
 	                   app_bot_px[2] > app_bot_px[0] + 60,
-	           "MAK4TaskButton icon layer renders right-side-up (red "
+	           "MKDTaskButton icon layer renders right-side-up (red "
 	           "top, blue bottom)");
 
 	enter_ev = ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
@@ -576,7 +576,7 @@ run_gpu_tests(void *arg)
 	check_that(hover_alpha > 0 && normal_px != NULL && hover_px != NULL &&
 	                   hover_top_px[0] > top_px[0] &&
 	                   memcmp(normal_px, hover_px, bw * bh * 4) != 0,
-	           "MAK4TaskButton hover swaps highlighted GPU layers "
+	           "MKDTaskButton hover swaps highlighted GPU layers "
 	           "cleanly");
 	free(normal_px);
 	free(hover_px);
@@ -586,7 +586,7 @@ run_gpu_tests(void *arg)
 	{
 		id subl = MID(MID(btn, "layer"), "sublayers");
 
-		badge_layer = mak4_count(subl) >= 3 ? mak4_at(subl, 2) : nil;
+		badge_layer = mkd_count(subl) >= 3 ? mkd_at(subl, 2) : nil;
 	}
 	bframe_l =
 		badge_layer ? MSG(CGRect, badge_layer, "frame") : CGRectZero;
@@ -605,7 +605,7 @@ run_gpu_tests(void *arg)
 	check_that(badge_layer != nil && !MSG(BOOL, badge_layer, "isHidden") &&
 	                   MID(badge_layer, "contents") != nil &&
 	                   badge_px != NULL && badge_alpha > 0,
-	           "MAK4TaskButton badge layer becomes visible with GPU "
+	           "MKDTaskButton badge layer becomes visible with GPU "
 	           "texture contents");
 	free(badge_px);
 	MV(applet_win, "close");
@@ -635,7 +635,7 @@ run_gpu_tests(void *arg)
 		                        YES, YES, NULL, "com.apple.TextEdit");
 		ex_items[2] =
 			task_item("https://example.org/", NO, NO, NULL, NULL);
-		mak4_assign(&gpu_fix_state(ex_model)->fixture,
+		mkd_assign(&gpu_fix_state(ex_model)->fixture,
 		            arr_of(ex_items, 3));
 		MV(ex_model, "refresh");
 
@@ -660,12 +660,12 @@ run_gpu_tests(void *arg)
 				    CGRectMake(0, 0, 480, hs[hi]));
 				flush_view(ex_app);
 				btns = MID(ex_app, "taskButtons");
-				if (mak4_count(btns) != 3) {
+				if (mkd_count(btns) != 3) {
 					all_exact = 0;
 					continue;
 				}
 				for (bi = 0; bi < 3; bi++) {
-					id b = mak4_at(btns, bi);
+					id b = mkd_at(btns, bi);
 					CGRect ir = MSG(
 						CGRect,
 						MSG1(id, b, "valueForKey:", id,
@@ -673,8 +673,8 @@ run_gpu_tests(void *arg)
 						"rectValue");
 					id subl = MID(MID(b, "layer"),
 					              "sublayers");
-					id il = mak4_count(subl) >= 2 ?
-					                mak4_at(subl, 1) :
+					id il = mkd_count(subl) >= 2 ?
+					                mkd_at(subl, 1) :
 					                nil;
 					id contents =
 						il ? MID(il, "contents") : nil;
@@ -721,7 +721,7 @@ run_gpu_tests(void *arg)
 					}
 					free(px);
 					if (!il ||
-					    !mak4_eq(MID(il, "minification"
+					    !mkd_eq(MID(il, "minification"
 					                     "Filter"),
 					             STR("lanczos")))
 						lanczos = 0;
@@ -736,7 +736,7 @@ run_gpu_tests(void *arg)
 				}
 				if (sc == 2.0 &&
 				    (hs[hi] == 24.0 || hs[hi] == 80.0)) {
-					id b = mak4_at(btns, 1);
+					id b = mkd_at(btns, 1);
 					CGRect ir = MSG(
 						CGRect,
 						MSG1(id, b, "valueForKey:", id,
@@ -769,7 +769,7 @@ run_gpu_tests(void *arg)
 
 					MV1(b, "mouseEntered:", id, ev);
 					flush_view(ex_app);
-					il = mak4_at(MID(MID(b, "layer"),
+					il = mkd_at(MID(MID(b, "layer"),
 					                 "sublayers"),
 					             1);
 					contents = MID(il, "contents");
@@ -808,8 +808,8 @@ run_gpu_tests(void *arg)
 		           "Task icon layers use Lanczos minification like "
 		           "DOCKTileLayer");
 		{
-			id fb = mak4_at(MID(ex_app, "taskButtons"), 0);
-			id fl = mak4_at(MID(MID(fb, "layer"), "sublayers"), 1);
+			id fb = mkd_at(MID(ex_app, "taskButtons"), 0);
+			id fl = mkd_at(MID(MID(fb, "layer"), "sublayers"), 1);
 			CGRect fir = MSG(CGRect,
 			                 MSG1(id, fb, "valueForKey:", id,
 			                      STR("iconRect")),
@@ -872,7 +872,7 @@ run_gpu_tests(void *arg)
 		CFRelease(ex_model);
 	}
 
-	check_section("MAK4AXMenuView GPU layers");
+	check_section("MKDAXMenuView GPU layers");
 	menu_view = MSG1(id, MID((id)ax_cls, "alloc"),
 	                 "initWithFrame:", CGRect, CGRectMake(0, 0, 300, 32));
 	MV1(menu_view, "setForeground:", id,
@@ -883,34 +883,34 @@ run_gpu_tests(void *arg)
 	         CGFloat, 0.1, CGFloat, 0.5, CGFloat, 1.0, CGFloat, 1.0));
 	menu_win = offscreen_window(menu_view);
 	t0 = MID(CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(t0, "x", mak4_integer(0));
-	mak4_put(t0, "width", mak4_integer(60));
-	mak4_put(t0, "title", STR("File"));
-	mak4_put(t0, "enabled", mak4_boolean(1));
+	mkd_put(t0, "x", mkd_integer(0));
+	mkd_put(t0, "width", mkd_integer(60));
+	mkd_put(t0, "title", STR("File"));
+	mkd_put(t0, "enabled", mkd_boolean(1));
 	t1 = MID(CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(t1, "x", mak4_integer(60));
-	mak4_put(t1, "width", mak4_integer(60));
-	mak4_put(t1, "title", STR("Edit"));
-	mak4_put(t1, "enabled", mak4_boolean(0));
+	mkd_put(t1, "x", mkd_integer(60));
+	mkd_put(t1, "width", mkd_integer(60));
+	mkd_put(t1, "title", STR("Edit"));
+	mkd_put(t1, "enabled", mkd_boolean(0));
 	titles_arr[0] = t0;
 	titles_arr[1] = t1;
 	titles = arr_of(titles_arr, 2);
 	MSG5(void, menu_view, "showOwnerTitles:port:window:open:offset:", id,
 	     titles, id, STR("test.port"), long, 1, long, -1, CGFloat, 0.0);
-	check_that(mak4_count(MID(MID(menu_view, "layer"), "sublayers")) == 2,
-	           "MAK4AXMenuView populates menu CALayers synchronously");
+	check_that(mkd_count(MID(MID(menu_view, "layer"), "sublayers")) == 2,
+	           "MKDAXMenuView populates menu CALayers synchronously");
 	flush_view(menu_view);
 
 	check_that(MSG(BOOL, menu_view, "wantsLayer") &&
 	                   MSG(BOOL, menu_view, "wantsUpdateLayer"),
-	           "MAK4AXMenuView opts into layer-backed updateLayer");
-	check_that(mak4_count(MID(MID(menu_view, "layer"), "sublayers")) == 2,
-	           "MAK4AXMenuView maintains one CALayer per menu item");
+	           "MKDAXMenuView opts into layer-backed updateLayer");
+	check_that(mkd_count(MID(MID(menu_view, "layer"), "sublayers")) == 2,
+	           "MKDAXMenuView maintains one CALayer per menu item");
 	{
 		id subl = MID(MID(menu_view, "layer"), "sublayers");
 
-		file_layer = mak4_count(subl) >= 1 ? mak4_at(subl, 0) : nil;
-		edit_layer = mak4_count(subl) >= 2 ? mak4_at(subl, 1) : nil;
+		file_layer = mkd_count(subl) >= 1 ? mkd_at(subl, 0) : nil;
+		edit_layer = mkd_count(subl) >= 2 ? mkd_at(subl, 1) : nil;
 	}
 	normal_menu_contents = file_layer ? MID(file_layer, "contents") : nil;
 	if (normal_menu_contents)
@@ -920,13 +920,13 @@ run_gpu_tests(void *arg)
 	                   fabsf(MSG(float, edit_layer, "opacity") - 0.45f) <
 	                           0.01f &&
 	                   normal_menu_contents != nil,
-	           "MAK4AXMenuView sets disabled item opacity and builds "
+	           "MKDAXMenuView sets disabled item opacity and builds "
 	           "normal glyph layer");
 
 	menu_px = render_layer_pixels(MID(menu_view, "layer"), 600, 64, 2.0,
 	                              &menu_alpha);
 	check_that(menu_px != NULL && menu_alpha > 0,
-	           "MAK4AXMenuView CALayer renders non-empty text pixels");
+	           "MKDAXMenuView CALayer renders non-empty text pixels");
 
 	MSG5(void, menu_view, "showOwnerTitles:port:window:open:offset:", id,
 	     titles, id, STR("test.port"), long, 1, long, 0, CGFloat, 0.0);
@@ -938,7 +938,7 @@ run_gpu_tests(void *arg)
 	                           normal_menu_contents &&
 	                   menu_open_px != NULL && menu_px != NULL &&
 	                   memcmp(menu_px, menu_open_px, 600 * 64 * 4) != 0,
-	           "MAK4AXMenuView swaps highlighted glyph texture when menu "
+	           "MKDAXMenuView swaps highlighted glyph texture when menu "
 	           "item opens");
 	if (normal_menu_contents)
 		CFRelease(normal_menu_contents);
@@ -978,7 +978,7 @@ run_gpu_tests(void *arg)
 		                   null_font_alpha > 0 &&
 		                   custom_font_px != NULL &&
 		                   custom_font_alpha > 0,
-		           "MAK4AXMenuView renders cleanly across NULL and "
+		           "MKDAXMenuView renders cleanly across NULL and "
 		           "non-NULL fonts in the title LRU cache");
 		free(null_font_px);
 		free(custom_font_px);
@@ -987,7 +987,7 @@ run_gpu_tests(void *arg)
 	CFRelease(menu_win);
 	CFRelease(menu_view);
 
-	check_section("MAK4PanelPreview and MAK4PanelClockView GPU layers");
+	check_section("MKDPanelPreview and MKDPanelClockView GPU layers");
 	preview = MSG2(id, MID((id)pv_cls, "alloc"), "initWithRoot:model:", id,
 	               root, id, model);
 	MV1(preview, "setRenderingScale:", CGFloat, 2.0);
@@ -998,35 +998,35 @@ run_gpu_tests(void *arg)
 	clock_view = find_subview_of_class(preview, clock_cls);
 	check_that(clock_view != nil && MSG(BOOL, clock_view, "wantsLayer") &&
 	                   MSG(BOOL, clock_view, "wantsUpdateLayer"),
-	           "MAK4PanelClockView exists and opts into layer-backed "
+	           "MKDPanelClockView exists and opts into layer-backed "
 	           "updateLayer");
 	check_that(MID(MID(clock_view, "layer"), "contents") != nil,
-	           "MAK4PanelClockView populates CALayer contents");
+	           "MKDPanelClockView populates CALayer contents");
 	cbounds = MSG(CGRect, clock_view, "bounds");
 	clock_w = (size_t)lround(fmax(1.0, CGRectGetWidth(cbounds)) * 2);
 	clock_h = (size_t)lround(fmax(1.0, CGRectGetHeight(cbounds)) * 2);
 	clock_px = render_layer_pixels(MID(clock_view, "layer"), clock_w,
 	                               clock_h, 2.0, &clock_alpha);
 	check_that(clock_px != NULL && clock_alpha > 0,
-	           "MAK4PanelClockView CALayer renders non-empty clock "
+	           "MKDPanelClockView CALayer renders non-empty clock "
 	           "pixels");
 	free(clock_px);
 
 	check_that(MSG(BOOL, preview, "wantsLayer") &&
 	                   MSG(BOOL, preview, "wantsUpdateLayer") &&
 	                   MID(MID(preview, "layer"), "contents") != nil,
-	           "Attached MAK4PanelPreview populates root layer "
+	           "Attached MKDPanelPreview populates root layer "
 	           "background texture");
 	attached_px = render_layer_pixels(MID(preview, "layer"), 1600, 96, 2.0,
 	                                  &attached_alpha);
 	check_that(attached_px != NULL && attached_alpha > 0,
-	           "Attached MAK4PanelPreview CALayer renders non-empty "
+	           "Attached MKDPanelPreview CALayer renders non-empty "
 	           "pixels");
 	free(attached_px);
 
 	fcfg = MID(CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(fcfg, "floating", mak4_boolean(1));
-	mak4_put(fcfg, "floatingness", mak4_number(1.0));
+	mkd_put(fcfg, "floating", mkd_boolean(1));
+	mkd_put(fcfg, "floatingness", mkd_number(1.0));
 	MV1(preview, "setSurfaceConfiguration:", id, fcfg);
 	flush_view(preview);
 	bg_sub = MID(MID(MID(preview, "layer"), "sublayers"), "firstObject");
@@ -1036,7 +1036,7 @@ run_gpu_tests(void *arg)
 	                   bg_sub != nil && !MSG(BOOL, bg_sub, "isHidden") &&
 	                   MID(bg_sub, "contents") != nil &&
 	                   floating_px != NULL && floating_alpha > 0,
-	           "Floating MAK4PanelPreview uses inset background sublayer "
+	           "Floating MKDPanelPreview uses inset background sublayer "
 	           "with GPU texture");
 	free(floating_px);
 
@@ -1045,15 +1045,15 @@ run_gpu_tests(void *arg)
 	check_that(MID(MID(preview, "layer"), "contents") == nil &&
 	                   (bg_sub == nil || MSG(BOOL, bg_sub, "isHidden")) &&
 	                   MID(MID(clock_view, "layer"), "contents") != nil,
-	           "MAK4PanelPreview clears background layer when "
+	           "MKDPanelPreview clears background layer when "
 	           "drawsBackground=NO while keeping clock");
 	MV(preview_win, "close");
 	CFRelease(preview_win);
 	CFRelease(preview);
 	CFRelease(model);
 
-	check_section("MAK4RemoteSurfaceView GPU layers");
-	surf = mak4_status_pixels_create(44, 48);
+	check_section("MKDRemoteSurfaceView GPU layers");
+	surf = mkd_status_pixels_create(44, 48);
 	check_that(surf != NULL, "IOSurface allocation succeeds");
 	if (surf) {
 		IOSurfaceLock(surf, 0, NULL);
@@ -1065,10 +1065,10 @@ run_gpu_tests(void *arg)
 	remote = MSG1(id, MID((id)rv_cls, "alloc"), "initWithFrame:", CGRect,
 	              CGRectMake(0, 0, 22, 24));
 	tcfg = MID(CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(tcfg, "raster", mak4_boolean(1));
-	mak4_put(tcfg, "scale", mak4_integer(2));
-	mak4_put(tcfg, "pid", mak4_integer(1));
-	mak4_put(tcfg, "window", mak4_integer(1));
+	mkd_put(tcfg, "raster", mkd_boolean(1));
+	mkd_put(tcfg, "scale", mkd_integer(2));
+	mkd_put(tcfg, "pid", mkd_integer(1));
+	mkd_put(tcfg, "window", mkd_integer(1));
 	MV2(remote, "configureTrayItem:pixels:", id, tcfg, id, (id)surf);
 	if (surf)
 		CFRelease(surf);
@@ -1083,7 +1083,7 @@ run_gpu_tests(void *arg)
 	                   MSG(BOOL, MID(remote, "layer"), "masksToBounds") &&
 	                   MID(MID(remote, "layer"), "contents") != nil &&
 	                   remote_px != NULL && remote_alpha > 0,
-	           "MAK4RemoteSurfaceView renders IOSurface contents cleanly "
+	           "MKDRemoteSurfaceView renders IOSurface contents cleanly "
 	           "at 2x scale with clipping through CALayer");
 	free(remote_px);
 	MV(remote_win, "close");
@@ -1114,7 +1114,7 @@ main(int argc, char **argv)
 	void *pool = objc_autoreleasePoolPush();
 	struct gpu_ctx ctx = { argc, argv, 0 };
 
-	mak4_try_catch(run_gpu_tests, &ctx, catch_gpu_tests);
+	mkd_try_catch(run_gpu_tests, &ctx, catch_gpu_tests);
 	objc_autoreleasePoolPop(pool);
 	return ctx.rc;
 }

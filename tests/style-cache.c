@@ -62,7 +62,7 @@ main(int argc, char **argv)
 		REQUIRE(snprintf(lib, sizeof(lib), "%s/runtime.dylib",
 		                 argv[2]) < (int)sizeof(lib),
 		        "lib path too long");
-		if (mak4_title_copy_style(argv[2], lib, argv[3],
+		if (mkd_title_copy_style(argv[2], lib, argv[3],
 		                          "/config/panel.json", "bar.json",
 		                          err, sizeof(err)) != 0) {
 			fprintf(stderr, "%s\n", err[0] ? err : "copy failed");
@@ -74,7 +74,7 @@ main(int argc, char **argv)
 	}
 
 	pool = objc_autoreleasePoolPush();
-	test_mkdtemp(root, sizeof(root), "mak4-style");
+	test_mkdtemp(root, sizeof(root), "mkd-style");
 	REQUIRE(snprintf(assets, sizeof(assets), "%s/build/assets/panel",
 	                 root) < (int)sizeof(assets),
 	        "assets path too long");
@@ -95,12 +95,12 @@ main(int argc, char **argv)
 	for (i = 0; i < TEST_LEN(art_names); i++)
 		test_write_textf(assets, art_names[i], "pixels");
 	test_write_textf(root, "config/panel.json", "{}");
-	REQUIRE(setenv("MAK4_MENU_CONFIG", cfg_path, 1) == 0,
+	REQUIRE(setenv("MKD_MENU_CONFIG", cfg_path, 1) == 0,
 	        "fixture config failed");
-	REQUIRE(setenv("MAK4_DATA_DIR", "/nonexistent", 1) == 0,
+	REQUIRE(setenv("MKD_DATA_DIR", "/nonexistent", 1) == 0,
 	        "fixture data dir failed");
 
-	REQUIRE(mak4_title_copy_style(root, lib, state, "/config/panel.json",
+	REQUIRE(mkd_title_copy_style(root, lib, state, "/config/panel.json",
 	                              "bar.json", err, sizeof(err)) == 0,
 	        err[0] ? err : "copyStyle failed");
 	data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id,
@@ -109,8 +109,8 @@ main(int argc, char **argv)
 	                     "JSONObjectWithData:options:error:", id, data,
 	                     unsigned long, 0UL, id *, NULL) :
 	                nil;
-	cached_obj = mak4_get(config, "panelAssets");
-	REQUIRE(mak4_kind(cached_obj, "NSString"),
+	cached_obj = mkd_get(config, "panelAssets");
+	REQUIRE(mkd_kind(cached_obj, "NSString"),
 	        "cached asset path missing");
 	REQUIRE(snprintf(cached, sizeof(cached), "%s",
 	                 MSG(const char *, cached_obj, "UTF8String")) <
@@ -126,7 +126,7 @@ main(int argc, char **argv)
 		                 cached) < (int)sizeof(piece_p) &&
 		                stat(piece_p, &before_st) == 0,
 		        "cached pieces.tsv stat failed");
-		REQUIRE(mak4_title_copy_style(root, lib, state,
+		REQUIRE(mkd_title_copy_style(root, lib, state,
 		                              "/config/panel.json", "bar.json",
 		                              err, sizeof(err)) == 0,
 		        err[0] ? err : "hit copyStyle failed");
@@ -139,8 +139,8 @@ main(int argc, char **argv)
 		                     "JSONObjectWithData:options:error:", id,
 		                     data, unsigned long, 0UL, id *, NULL) :
 		                nil;
-		cached_obj = mak4_get(config, "panelAssets");
-		REQUIRE(mak4_kind(cached_obj, "NSString") &&
+		cached_obj = mkd_get(config, "panelAssets");
+		REQUIRE(mkd_kind(cached_obj, "NSString") &&
 		                !strcmp(MSG(const char *, cached_obj,
 		                            "UTF8String"),
 		                        cached),
@@ -152,7 +152,7 @@ main(int argc, char **argv)
 	snprintf(item_path, sizeof(item_path), "%s/solid", cached);
 	test_rmtree(item_path);
 	test_write_textf(cached, "orphan.png", "old");
-	REQUIRE(mak4_title_copy_style(root, lib, state, "/config/panel.json",
+	REQUIRE(mkd_title_copy_style(root, lib, state, "/config/panel.json",
 	                              "bar.json", err, sizeof(err)) == 0,
 	        err[0] ? err : "repair copyStyle failed");
 	complete(cached);
@@ -160,7 +160,7 @@ main(int argc, char **argv)
 	        "incomplete cache was retained");
 
 	test_write_textf(cached, "piece.png", "broken");
-	REQUIRE(mak4_title_copy_style(root, lib, state, "/config/panel.json",
+	REQUIRE(mkd_title_copy_style(root, lib, state, "/config/panel.json",
 	                              "bar.json", err, sizeof(err)) == 0,
 	        err[0] ? err : "repair broken failed");
 	complete(cached);

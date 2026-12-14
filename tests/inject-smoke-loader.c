@@ -37,8 +37,8 @@ static int run_offer(char **argv) {
 	REQ(mach_port_extract_right(task, offered, MACH_MSG_TYPE_MAKE_SEND, &local, &disposition) == KERN_SUCCESS);
 	REQ(mach_port_insert_right(task, offered, local, MACH_MSG_TYPE_COPY_SEND) == KERN_SUCCESS);
 	snprintf(arg, sizeof(arg), "%u", offered);
-	if (mak4_inject_run_with_right(target_pid + 1, argv[2], "bind", arg, "",
-	    "mak4_offer_probe", task, offered, &owned, NULL, 0, err, sizeof(err)) != 0)
+	if (mkd_inject_run_with_right(target_pid + 1, argv[2], "bind", arg, "",
+	    "mkd_offer_probe", task, offered, &owned, NULL, 0, err, sizeof(err)) != 0)
 		rejected = 1;
 	REQ(rejected && !owned);
 	REQ(mach_port_get_refs(task, offered, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs == 1);
@@ -49,8 +49,8 @@ static int run_offer(char **argv) {
 		joined = 1;
 	}
 	err[0] = '\0';
-	if (mak4_inject_run_with_right(target_pid, argv[2], timeout ? "timeout" : "bind", arg, "",
-	    "mak4_offer_probe", task, offered, &owned, rbuf, sizeof(rbuf), err, sizeof(err)) != 0) {
+	if (mkd_inject_run_with_right(target_pid, argv[2], timeout ? "timeout" : "bind", arg, "",
+	    "mkd_offer_probe", task, offered, &owned, rbuf, sizeof(rbuf), err, sizeof(err)) != 0) {
 		if (joined) { pthread_join(killer, NULL); joined = 0; }
 		if (!timeout) test_failf(__FILE__, __LINE__, "%s", err[0] ? err : "runWithRight failed");
 		timedout = exiting || strstr(err, "load timed out") != NULL;
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
 		return run_offer(argv);
 	for (int i = 0; i < 64; i++) {
 		char err[512] = "";
-		if (mak4_inject_run(atoi(argv[1]), argv[2], "", "", "", "", "mak4_buttons_call", 0, NULL, 0, err, sizeof(err)) != 0)
+		if (mkd_inject_run(atoi(argv[1]), argv[2], "", "", "", "", "mkd_buttons_call", 0, NULL, 0, err, sizeof(err)) != 0)
 			test_failf(__FILE__, __LINE__, "%s", err[0] ? err : "injection failed");
 	}
 	return 0;

@@ -24,4 +24,4 @@ mk4b_relpath_ok(const char *r, size_t n)
 		}
 	return 1;
 }
-int mak4_bundle_extract(char *, size_t);
+int mkd_bundle_extract(char *, size_t);

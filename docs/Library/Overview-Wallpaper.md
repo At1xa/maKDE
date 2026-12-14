@@ -21,19 +21,19 @@ The panel host publishes window IDs through a per-user file and libnotify.
 WindowManager's sandbox denies the panel fade Mach service names.
 
 After retiring menu outputs, the privileged WindowServer helper stages
-`overview-wallpaper.dylib` under `/Library/Apple/usr/lib/mak4` and loads the
+`overview-wallpaper.dylib` under `/Library/Apple/usr/lib/makde` and loads the
 runtime into WindowManager. The imported sandbox profile permits executable
 mappings under `/Library/Apple/usr/lib`. The helper's **overview-load** command accepts only the wallpaper runtime and
 performs that load alone.
 **overview-tiling** forwards `tiling <top> <bottom> <no_dock>` to
-`mak4_overview_call("tiling", ...)` in WindowManager to update tiling reserves,
-and **overview-tiling-status** queries `mak4_overview_call("tiling-status", ...)`
+`mkd_overview_call("tiling", ...)` in WindowManager to update tiling reserves,
+and **overview-tiling-status** queries `mkd_overview_call("tiling-status", ...)`
 for active reserve geometry and hook counters.
 
 ### Fade channel
 
 The panel and WindowManager share
-`Library/Application Support/com.apple.windowmanager/mak4/panel-fade.txt`
+`Library/Application Support/com.apple.windowmanager/makde/panel-fade.txt`
 under the current account home directory resolved by `getpwuid_r()`.
 WindowManager's sandbox grants read and write access to that service directory.
 The runtime writes `panel-fade.status` beside the registry, including

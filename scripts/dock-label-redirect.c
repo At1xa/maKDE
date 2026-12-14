@@ -42,7 +42,7 @@ redirected(mach_msg_header_t *msg, mach_msg_option_t opts,
            mach_port_name_t rcv_name, mach_msg_timeout_t timeout,
            mach_port_name_t notify)
 {
-	const char *target = getenv("MAK4_DOCK_TEST_SERVICE");
+	const char *target = getenv("MKD_DOCK_TEST_SERVICE");
 	mach_msg_id_t id = msg ? msg->msgh_id : 0;
 	mach_port_t port, original;
 	mach_msg_return_t res;
@@ -57,8 +57,8 @@ redirected(mach_msg_header_t *msg, mach_msg_option_t opts,
 	    !(opts & MACH_SEND_MSG) || !recovered)
 		return mach_msg(msg, opts, send_sz, rcv_sz, rcv_name, timeout,
 		                notify);
-	if ((strncmp(target, "org.mak4.dock-contract.", 23) &&
-	     strncmp(target, "org.mak4.dockd.", 15)) ||
+	if ((strncmp(target, "org.makde.dock-contract.", 23) &&
+	     strncmp(target, "org.makde.dockd.", 15)) ||
 	    !build() ||
 	    bootstrap_look_up(bootstrap_port, target, &port) != KERN_SUCCESS)
 		return MACH_SEND_INVALID_DEST;
@@ -80,23 +80,23 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 } interpose = { (const void *)&redirected, (const void *)&mach_msg };
 
 uint32_t
-mak4_dock_boolean_set_count(void)
+mkd_dock_boolean_set_count(void)
 {
 	return boolean_set_requests;
 }
 
 uint32_t
-mak4_dock_float_count(void)
+mkd_dock_float_count(void)
 {
 	return float_requests;
 }
 
 kern_return_t
-mak4_dock_register_probe(mach_port_t callback, uint64_t serial)
+mkd_dock_register_probe(mach_port_t callback, uint64_t serial)
 {
 	static const uint32_t prologue[] = { 0xd503237f, 0xd10183ff,
 	                                     0xa9044ff4, 0xa9057bfd };
-	const char *target = getenv("MAK4_DOCK_TEST_SERVICE");
+	const char *target = getenv("MKD_DOCK_TEST_SERVICE");
 	Dl_info info;
 	unsigned version = build();
 	void *entry;
@@ -104,7 +104,7 @@ mak4_dock_register_probe(mach_port_t callback, uint64_t serial)
 	kern_return_t res;
 
 	if (strcmp(getprogname(), "dock-client-probe") || !target ||
-	    strncmp(target, "org.mak4.dockd.", 15) || !version ||
+	    strncmp(target, "org.makde.dockd.", 15) || !version ||
 	    !dladdr(dlsym(RTLD_DEFAULT, "CoreDockSetProcessLabel"), &info))
 		return KERN_NOT_SUPPORTED;
 	entry = (char *)info.dli_fbase + (version == 1 ? 0x8d8c : 0x2a00);

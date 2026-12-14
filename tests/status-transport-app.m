@@ -37,7 +37,7 @@ static Ivar windowfield;
 static __weak NSWindow *retiredwindow;
 static NSInteger retirednumber;
 static double checktime;
-static struct mak4_status_host *host;
+static struct mkd_status_host *host;
 static dispatch_queue_t commands;
 static mach_port_t pixels;
 static dispatch_source_t pixelsource;
@@ -175,26 +175,26 @@ static int runowner(int argc, char **argv) {
 
 	require(argc == 5, "owner arguments");
 	inputfd = atoi(argv[2]); outputfd = atoi(argv[3]);
-	config = getenv("MAK4_TEST_STATUS_CONFIG"); require(config != NULL, "fixture configuration path");
+	config = getenv("MKD_TEST_STATUS_CONFIG"); require(config != NULL, "fixture configuration path");
 	directory = @(config); atexit(cleanup); test_app_init(1);
 	(void)NSWorkspace.sharedWorkspace.runningApplications;
 	center = NSDistributedNotificationCenter.defaultCenter;
-	observer = [center addObserverForName:@"org.mak4.fixture.warm" object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; }];
+	observer = [center addObserverForName:@"org.makde.fixture.warm" object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; }];
 	[center removeObserver:observer];
 	warm = [NSStatusBar.systemStatusBar statusItemWithLength:80]; warm.button.title = @"Direct";
 	bitmap = [warm.button bitmapImageRepForCachingDisplayInRect:warm.button.bounds];
 	[warm.button cacheDisplayInRect:warm.button.bounds toBitmapImageRep:bitmap];
 	[NSStatusBar.systemStatusBar removeStatusItem:warm];
-	prepared = mak4_status_pixels_create(1, 1); require(prepared != NULL, "pre-sandbox graphics services"); CFRelease(prepared);
+	prepared = mkd_status_pixels_create(1, 1); require(prepared != NULL, "pre-sandbox graphics services"); CFRelease(prepared);
 	test_mkdir_p(directory.UTF8String);
 	test_write_bar_json(directory, @{@"location":@"top", @"thickness":@48, @"integrated":@YES, @"customViews":@YES});
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 	result = sandbox_init("(version 1)(allow default)(deny mach-lookup)(deny mach-register)", 0, NULL);
 #pragma clang diagnostic pop
-	require(!result && !mak4_status_pixels_available(service), "owner sandbox");
+	require(!result && !mkd_status_pixels_available(service), "owner sandbox");
 	library = dlopen(argv[4], RTLD_NOW | RTLD_LOCAL); require(library != NULL, "runtime load after sandbox");
-	runtime = (Call)dlsym(library, "mak4_menubar_status_call");
+	runtime = (Call)dlsym(library, "mkd_menubar_status_call");
 	require(runtime != NULL && !strncmp(runtime("set", directory.UTF8String), "PASS:", 5), "unbound configuration");
 	@autoreleasepool {
 		action = [TransportAction new];
@@ -227,13 +227,13 @@ static void sendinput(NSEventType down, NSEventType up) {
 	for (unsigned i = 0; i < 2; i++) {
 		NSString *m1 = [NSString stringWithFormat:@"%llu %lu 10 24 1 0", identities[i], (unsigned long)down];
 		NSString *m2 = [NSString stringWithFormat:@"%llu %lu 10 24 1.1 0", identities[i], (unsigned long)up];
-		require(mak4_status_host_command(host, ownername, "remote-input", m1.UTF8String) == 1 &&
-		    mak4_status_host_command(host, ownername, "remote-input", m2.UTF8String) == 1, "input");
+		require(mkd_status_host_command(host, ownername, "remote-input", m1.UTF8String) == 1 &&
+		    mkd_status_host_command(host, ownername, "remote-input", m2.UTF8String) == 1, "input");
 	}
 }
 static void sendax(void) {
 	for (unsigned i = 0; i < 2; i++)
-		require(mak4_status_host_command(host, ownername, "remote-ax", @(identities[i]).stringValue.UTF8String) == 1, "accessibility delivery");
+		require(mkd_status_host_command(host, ownername, "remote-ax", @(identities[i]).stringValue.UTF8String) == 1, "accessibility delivery");
 }
 static struct reply run_step(unsigned prep, unsigned check_kind, void (^main_work)(void)) {
 	if (prep) instruct(prep, MACH_PORT_NULL);
@@ -292,7 +292,7 @@ static void checkcontroller(void) {
 	NSMutableArray *envList = [NSMutableArray new];
 	__block unsigned ctrlbindings = 0;
 	__block mach_port_t ctrlpixels = MACH_PORT_NULL;
-	__block struct mak4_status_host *ctrlhost = NULL;
+	__block struct mkd_status_host *ctrlhost = NULL;
 
 	if (!root.length) root = NSFileManager.defaultManager.currentDirectoryPath;
 	require([NSFileManager.defaultManager isExecutableFileAtPath:statusbin], "menubar-status executable present");
@@ -303,12 +303,12 @@ static void checkcontroller(void) {
 	test_write_textf(ctrldir.UTF8String, "cfg.json",
 	    "{\"location\":\"top\",\"thickness\":48,\"integrated\":true,\"customViews\":true,\"panelAssets\":false}");
 	ctrlchannel = [NSString stringWithFormat:@"ctrl-audit-%d", getpid()];
-	ctrlservice = [@"org.mak4.panel.status-control." stringByAppendingString:ctrlchannel];
-	ctrlpixservice = [@"org.mak4.panel.status-pixels." stringByAppendingString:ctrlchannel];
+	ctrlservice = [@"org.makde.panel.status-control." stringByAppendingString:ctrlchannel];
+	ctrlpixservice = [@"org.makde.panel.status-pixels." stringByAppendingString:ctrlchannel];
 	env = [NSProcessInfo.processInfo.environment mutableCopy];
 	env[@"TMPDIR"] = [ctrltmp stringByAppendingString:@"/"];
-	env[@"MAK4_PANEL_CHANNEL"] = ctrlchannel;
-	env[@"MAK4_MENU_CONFIG"] = ctrlcfg;
+	env[@"MKD_PANEL_CHANNEL"] = ctrlchannel;
+	env[@"MKD_MENU_CONFIG"] = ctrlcfg;
 	for (NSString *k in env)
 		[envList addObject:[NSString stringWithFormat:@"%@=%@", k, env[k]]];
 	char **envp = calloc(envList.count + 1, sizeof(*envp));
@@ -329,9 +329,9 @@ static void checkcontroller(void) {
 	close(readyPipe[0]);
 
 	dispatch_sync(dispatch_get_main_queue(), ^{
-		require(mak4_status_pixels_listen(ctrlpixservice.UTF8String, &ctrlpixels) == KERN_SUCCESS,
+		require(mkd_status_pixels_listen(ctrlpixservice.UTF8String, &ctrlpixels) == KERN_SUCCESS,
 		    "controller pixel service");
-		ctrlhost = mak4_status_host_start(ctrlservice.UTF8String, ctrlpixels,
+		ctrlhost = mkd_status_host_start(ctrlservice.UTF8String, ctrlpixels,
 		    ^(pid_t pid, const char *name) {
 			(void)name;
 			if (pid == ctrlchild) ++ctrlbindings;
@@ -355,7 +355,7 @@ static void checkcontroller(void) {
 	dispatch_sync(dispatch_get_main_queue(), ^{
 		require(bootstrap_look_up(bootstrap_port, ctrlservice.UTF8String, &oldhost) == KERN_SUCCESS,
 		    "retain old controller host");
-		mak4_status_host_stop(ctrlhost);
+		mkd_status_host_stop(ctrlhost);
 		ctrlhost = NULL;
 	});
 	{
@@ -371,7 +371,7 @@ static void checkcontroller(void) {
 		mach_port_deallocate(mach_task_self(), oldhost);
 	}
 	dispatch_sync(dispatch_get_main_queue(), ^{
-		ctrlhost = mak4_status_host_start(ctrlservice.UTF8String, ctrlpixels,
+		ctrlhost = mkd_status_host_start(ctrlservice.UTF8String, ctrlpixels,
 		    ^(pid_t pid, const char *name) {
 			(void)name;
 			if (pid == ctrlchild) ++ctrlbindings;
@@ -395,9 +395,9 @@ static void checkcontroller(void) {
 	require([out containsString:@"PASS:"], "menubar-status off restores controller owner");
 
 	dispatch_sync(dispatch_get_main_queue(), ^{
-		mak4_status_host_stop(ctrlhost);
+		mkd_status_host_stop(ctrlhost);
 		ctrlhost = NULL;
-		mak4_status_pixels_close(ctrlpixels);
+		mkd_status_pixels_close(ctrlpixels);
 		ctrlpixels = MACH_PORT_NULL;
 	});
 	kill(ctrlchild, SIGKILL);
@@ -426,13 +426,13 @@ static void checkactions(void) {
 		require(response.presses[0] == 3 && response.presses[1] == 3 && response.flags == (WINDOWLESS | NO_SOURCE) &&
 		    !test_server_has_window(retirednumber), "accessibility action without source windows");
 		response = run_step(MENU, CHECK_MENU, ^{
-			require(mak4_status_host_command(host, ownername, "remote-ax", @(identities[1]).stringValue.UTF8String) == 1, "menu accessibility delivery");
+			require(mkd_status_host_command(host, ownername, "remote-ax", @(identities[1]).stringValue.UTF8String) == 1, "menu accessibility delivery");
 		});
 		require(response.presses[0] == 3 && response.presses[1] == 3 && (response.flags & WINDOWLESS), "menu opens and cancels without invoking button action");
 		dispatch_sync(dispatch_get_main_queue(), ^{
 			withdrawing = 1; dispatch_source_cancel(pixelsource); pixelsource = nil;
 			require(bootstrap_look_up(bootstrap_port, service, &retiredhost) == KERN_SUCCESS, "retain old host");
-			mak4_status_host_stop(host); host = NULL;
+			mkd_status_host_stop(host); host = NULL;
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ dispatch_semaphore_signal(retired); });
 		});
 		require(!dispatch_semaphore_wait(retired, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) &&
@@ -446,7 +446,7 @@ static void checkactions(void) {
 		child = 0;
 		checkcontroller();
 		dispatch_async(dispatch_get_main_queue(), ^{
-			mak4_status_host_stop(host);
+			mkd_status_host_stop(host);
 			puts("PASS: AppKit fallback, pixels, action masks, AX/menu, native restoration in a sandbox, and controller dedup/re-offer"); exit(0);
 		});
 	});
@@ -461,7 +461,7 @@ static void parentmetadata(pid_t pid, const char *verb, const char *argument) {
 			require(sscanf(argument, "%d %lf", &reported, &width) == 2 && reported == pid, "owner width payload");
 			if (width >= 0) {
 				NSString *geometry = [NSString stringWithFormat:@"%d 0 0 48 1 0 0", pid];
-				require(mak4_status_host_command_pid(host, pid, "remote-status-layout", geometry.UTF8String) == 1, "initial layout before metadata");
+				require(mkd_status_host_command_pid(host, pid, "remote-status-layout", geometry.UTF8String) == 1, "initial layout before metadata");
 			}
 			return;
 		}
@@ -480,7 +480,7 @@ static void parentmetadata(pid_t pid, const char *verb, const char *argument) {
 		}
 		require(identities[0] && identities[1] > UINT32_MAX && identities[0] != identities[1], "distinct identities");
 		placed = 1;
-		require(mak4_status_host_command(host, ownername, "remote-layout", test_json_str(layout).UTF8String) == 1, "direct cell layout");
+		require(mkd_status_host_command(host, ownername, "remote-layout", test_json_str(layout).UTF8String) == 1, "direct cell layout");
 	}
 }
 
@@ -497,9 +497,9 @@ static void checkpaint(IOSurfaceRef surface) {
 static void parentpixels(void) {
 	@autoreleasepool {
 		pid_t pid; uint64_t identity; IOSurfaceRef surface; mach_port_t control;
-		kern_return_t result = mak4_status_receive_pixels(pixels, 0, &pid, &identity, &surface, &control);
+		kern_return_t result = mkd_status_receive_pixels(pixels, 0, &pid, &identity, &surface, &control);
 		if (result == MACH_RCV_TIMED_OUT) return;
-		require(result == KERN_SUCCESS && pid == child && mak4_status_host_accepts(host, pid, control), "authenticated AppKit frame");
+		require(result == KERN_SUCCESS && pid == child && mkd_status_host_accepts(host, pid, control), "authenticated AppKit frame");
 		mach_port_deallocate(mach_task_self(), control);
 		require(IOSurfaceGetWidth(surface) == 80 && IOSurfaceGetHeight(surface) == 48, "rendered cell size");
 		checkpaint(surface); CFRelease(surface);
@@ -518,19 +518,19 @@ int main(int argc, char **argv) {
 		if (argc == 3)
 			return runcontrollerowner(atoi(argv[2]));
 		if (argc == 5) {
-			snprintf(service, sizeof(service), "org.mak4.panel.status-control.%s", getenv("MAK4_PANEL_CHANNEL"));
+			snprintf(service, sizeof(service), "org.makde.panel.status-control.%s", getenv("MKD_PANEL_CHANNEL"));
 			return runowner(argc, argv);
 		}
 		selfpath = argv[0];
 		dylibpath = argv[1];
 		snprintf(channel, sizeof(channel), "transport-app-%d", getpid());
-		require(!setenv("MAK4_PANEL_CHANNEL", channel, 1), "channel");
+		require(!setenv("MKD_PANEL_CHANNEL", channel, 1), "channel");
 		directory = test_mkdtemp_ns();
-		require(!setenv("MAK4_TEST_STATUS_CONFIG", directory.UTF8String, 1), "configuration environment");
+		require(!setenv("MKD_TEST_STATUS_CONFIG", directory.UTF8String, 1), "configuration environment");
 		atexit(cleanup);
-		snprintf(service, sizeof(service), "org.mak4.panel.status-control.%s", channel);
+		snprintf(service, sizeof(service), "org.makde.panel.status-control.%s", channel);
 		pixels = test_mach_alloc_recv(0);
-		host = mak4_status_host_start(service, pixels, ^(pid_t pid, const char *name) {
+		host = mkd_status_host_start(service, pixels, ^(pid_t pid, const char *name) {
 			require(pid == child, "authenticated app owner"); snprintf(ownername, sizeof(ownername), "%s", name);
 		}, ^(pid_t pid, const char *verb, const char *argument) { parentmetadata(pid, verb, argument); });
 		require(host != NULL && !pipe(tochild) && !pipe(fromchild), "app host endpoint");
@@ -544,13 +544,13 @@ int main(int argc, char **argv) {
 		transfer(inputfd, &response, sizeof(response), 0);
 		require(response.kind == READY && response.flags == NATIVE && response.window > 0, "native fallback before binding");
 		retirednumber = (NSInteger)response.window;
-		commands = dispatch_queue_create("org.mak4.fixture.commands", NULL);
+		commands = dispatch_queue_create("org.makde.fixture.commands", NULL);
 		pixelsource = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, pixels, 0, dispatch_get_main_queue());
 		dispatch_source_set_event_handler(pixelsource, ^{ parentpixels(); });
-		dispatch_source_set_cancel_handler(pixelsource, ^{ mak4_status_pixels_close(pixels); pixels = MACH_PORT_NULL; });
+		dispatch_source_set_cancel_handler(pixelsource, ^{ mkd_status_pixels_close(pixels); pixels = MACH_PORT_NULL; });
 		dispatch_resume(pixelsource);
 		dispatch_async(commands, ^{
-			kern_return_t r = mak4_status_offer(child, service, ^int(mach_port_t port, task_t task, int *owned) {
+			kern_return_t r = mkd_status_offer(child, service, ^int(mach_port_t port, task_t task, int *owned) {
 				(void)owned; (void)task; return instruct(BIND, port).flags == WINDOWLESS;
 			});
 			require(r == KERN_SUCCESS, "AppKit offer");

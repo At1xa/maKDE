@@ -1,6 +1,6 @@
 todo = "docs/todo"
-os = "mak4"
-prefix = "mak4-"
+os = "mkd"
+prefix = "mkd-"
 sections = {
 	Commands = 1,
 	Library = 3,

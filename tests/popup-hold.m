@@ -39,51 +39,51 @@ verify(void)
 	Method close = class_getInstanceMethod(HoldPopup.class, @selector(close)),
 	    visible = class_getInstanceMethod(HoldPopup.class, @selector(_setVisible:));
 	IMP nativeclose = method_getImplementation(close), nativevisible = method_getImplementation(visible);
-	struct Mak4PopupHold before;
+	struct MkdPopupHold before;
 	__weak HoldPopup *released;
 
-	CHECK(!mak4_popup_hold_begin(HoldWrong.class) && !mak4_popup_hold_begin(Nil));
-	before = mak4_popup_hold_status();
-	CHECK(mak4_popup_hold_begin(HoldPopup.class) && mak4_popup_hold_begin(HoldPopup.class) &&
-	    mak4_popup_hold_status().switches == before.switches + 1);
-	[old close]; CHECK(!old.closes && mak4_popup_hold_status().count == 1);
+	CHECK(!mkd_popup_hold_begin(HoldWrong.class) && !mkd_popup_hold_begin(Nil));
+	before = mkd_popup_hold_status();
+	CHECK(mkd_popup_hold_begin(HoldPopup.class) && mkd_popup_hold_begin(HoldPopup.class) &&
+	    mkd_popup_hold_status().switches == before.switches + 1);
+	[old close]; CHECK(!old.closes && mkd_popup_hold_status().count == 1);
 	[other close]; CHECK(other.closes == 1);
 	[old _setVisible:YES]; CHECK(!old.closes && old.shows == 1);
 	[next _setVisible:NO]; CHECK(!old.closes);
 	[next _setVisible:YES];
-	CHECK(old.closes == 1 && next.shows == 1 && !mak4_popup_hold_status().holding &&
-	    mak4_popup_hold_status().shown == before.shown + 1);
-	CHECK(mak4_popup_hold_begin(HoldPopup.class));
-	[old close]; mak4_popup_hold_end(1);
-	CHECK(old.closes == 2 && mak4_popup_hold_status().early == before.early + 1);
-	mak4_popup_hold_end(1);
-	CHECK(old.closes == 2 && mak4_popup_hold_status().early == before.early + 1);
-	CHECK(mak4_popup_hold_begin(HoldPopup.class));
+	CHECK(old.closes == 1 && next.shows == 1 && !mkd_popup_hold_status().holding &&
+	    mkd_popup_hold_status().shown == before.shown + 1);
+	CHECK(mkd_popup_hold_begin(HoldPopup.class));
+	[old close]; mkd_popup_hold_end(1);
+	CHECK(old.closes == 2 && mkd_popup_hold_status().early == before.early + 1);
+	mkd_popup_hold_end(1);
+	CHECK(old.closes == 2 && mkd_popup_hold_status().early == before.early + 1);
+	CHECK(mkd_popup_hold_begin(HoldPopup.class));
 	[old close];
 	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, false);
-	CHECK(old.closes == 2 && mak4_popup_hold_status().holding);
-	mak4_popup_hold_end(1);
-	CHECK(old.closes == 3 && !mak4_popup_hold_status().holding && mak4_popup_hold_status().early == before.early + 2);
-	CHECK(mak4_popup_hold_begin(HoldPopup.class));
+	CHECK(old.closes == 2 && mkd_popup_hold_status().holding);
+	mkd_popup_hold_end(1);
+	CHECK(old.closes == 3 && !mkd_popup_hold_status().holding && mkd_popup_hold_status().early == before.early + 2);
+	CHECK(mkd_popup_hold_begin(HoldPopup.class));
 	@autoreleasepool {
 		HoldPopup *temporary = [HoldPopup new];
 		released = temporary;
 		[temporary close];
 	}
 	CHECK(released);
-	CHECK(mak4_popup_hold_remove());
-	CHECK(!released && !mak4_popup_hold_status().holding);
+	CHECK(mkd_popup_hold_remove());
+	CHECK(!released && !mkd_popup_hold_status().holding);
 	CHECK(method_getImplementation(class_getInstanceMethod(HoldPopup.class, @selector(close))) == nativeclose &&
 	    method_getImplementation(visible) == nativevisible);
-	CHECK(mak4_popup_hold_begin(HoldPopup.class));
+	CHECK(mkd_popup_hold_begin(HoldPopup.class));
 	close = class_getInstanceMethod(HoldPopup.class, @selector(close));
 	predecessor = method_setImplementation(close, (IMP)foreignclose);
-	CHECK(!mak4_popup_hold_remove() && method_getImplementation(close) == (IMP)foreignclose);
-	[old close]; CHECK(old.closes == 4 && foreigncalls == 1 && mak4_popup_hold_begin(HoldPopup.class));
+	CHECK(!mkd_popup_hold_remove() && method_getImplementation(close) == (IMP)foreignclose);
+	[old close]; CHECK(old.closes == 4 && foreigncalls == 1 && mkd_popup_hold_begin(HoldPopup.class));
 	[old close]; CHECK(old.closes == 4 && foreigncalls == 2);
-	[next _setVisible:YES]; CHECK(old.closes == 5 && !mak4_popup_hold_remove());
+	[next _setVisible:YES]; CHECK(old.closes == 5 && !mkd_popup_hold_remove());
 	method_setImplementation(close, predecessor);
-	CHECK(mak4_popup_hold_remove() && method_getImplementation(close) == nativeclose && mak4_popup_hold_remove());
+	CHECK(mkd_popup_hold_remove() && method_getImplementation(close) == nativeclose && mkd_popup_hold_remove());
 }
 
 int

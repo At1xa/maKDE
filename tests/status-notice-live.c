@@ -23,15 +23,15 @@ int
 main(void)
 {
 	void *pool, *inner;
-	struct mak4_status_notice *notice;
+	struct mkd_status_notice *notice;
 	id bar, item, window;
 	__block unsigned calls = 0;
 	unsigned before, ordinary, added, removed;
 
 	pool = objc_autoreleasePoolPush();
-	CHECK(getenv("MAK4_PANEL_CHANNEL"));
+	CHECK(getenv("MKD_PANEL_CHANNEL"));
 	test_app_init(0);
-	notice = mak4_status_notice_start(^{
+	notice = mkd_status_notice_start(^{
 	  ++calls;
 	});
 	CHECK(notice);
@@ -56,7 +56,7 @@ main(void)
 	objc_autoreleasePoolPop(inner);
 	drain();
 	removed = calls - before - ordinary - added;
-	mak4_status_notice_stop(notice);
+	mkd_status_notice_stop(notice);
 	printf("ordinary=%u added=%u removed=%u\n", ordinary, added, removed);
 	CHECK(!ordinary && added && removed);
 	puts("PASS: native status registration and removal notices");

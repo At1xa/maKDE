@@ -56,21 +56,21 @@ main(void)
 	call = ptrauth_sign_unauthenticated((void *)entry,
 	    ptrauth_key_function_pointer, 0);
 	CHECK(call() == 42);
-	CHECK(!mak4_code_page_patch(entry, &replacement, 1, &code));
+	CHECK(!mkd_code_page_patch(entry, &replacement, 1, &code));
 	CHECK(!code && call() == 7);
 	memcpy(expected + 0x40, &replacement, sizeof(replacement));
 	CHECK(!memcmp(page, expected, vm_page_size));
 	executable(page);
-	CHECK(!mak4_code_page_patch(entry, &replacement, 1, &code));
-	CHECK(mak4_code_page_patch((uint32_t *)(page + vm_page_size - 4),
+	CHECK(!mkd_code_page_patch(entry, &replacement, 1, &code));
+	CHECK(mkd_code_page_patch((uint32_t *)(page + vm_page_size - 4),
 	    original, 2, &code));
-	CHECK(mak4_code_page_patch(entry, original, SIZE_MAX, &code));
-	CHECK(mak4_code_page_patch((uint32_t *)(page + 1), original, 1,
+	CHECK(mkd_code_page_patch(entry, original, SIZE_MAX, &code));
+	CHECK(mkd_code_page_patch((uint32_t *)(page + 1), original, 1,
 	    &code));
 	CHECK(!memcmp(page, expected, vm_page_size) && !code);
-	CHECK(!mak4_code_page_patch(NULL, NULL, 0, &code));
-	CHECK(mak4_code_page_patch(NULL, original, 1, &code));
-	CHECK(!mak4_code_page_patch(entry, original, 2, &code));
+	CHECK(!mkd_code_page_patch(NULL, NULL, 0, &code));
+	CHECK(mkd_code_page_patch(NULL, original, 1, &code));
+	CHECK(!mkd_code_page_patch(entry, original, 2, &code));
 	CHECK(call() == 42);
 	memcpy(expected + 0x40, original, sizeof(original));
 	CHECK(!memcmp(page, expected, vm_page_size));

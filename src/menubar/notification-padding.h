@@ -1,6 +1,6 @@
 /* Requires stdint.h and stddef.h. */
 static inline size_t
-mak4_notification_padding(const uint32_t *text, size_t count)
+mkd_notification_padding(const uint32_t *text, size_t count)
 {
 	static const uint32_t op[12] = {
 		0x4ea01c09, 0x1e6b3800, 0x1e6c1001, 0x1e610800,

@@ -127,8 +127,8 @@ int main(int argc, char **argv) { @autoreleasepool {
 	const char *st;
 	int rc = 1;
 
-	if (argc != 2 || !getenv("MAK4_PANEL_CHANNEL")) return 2;
-	test_app_init(0); registerClasses(); test_mkdtemp(dir, sizeof(dir), "mak4-banner");
+	if (argc != 2 || !getenv("MKD_PANEL_CHANNEL")) return 2;
+	test_app_init(0); registerClasses(); test_mkdtemp(dir, sizeof(dir), "mkd-banner");
 	screen = NSScreen.mainScreen ? NSScreen.mainScreen : NSScreen.screens.firstObject;
 	REQUIRE(screen != nil, "no NSScreen");
 	scr = screen.frame; topEdge = NSMaxY(scr) - panelH; botEdge = NSMinY(scr) + panelH;
@@ -138,12 +138,12 @@ int main(int argc, char **argv) { @autoreleasepool {
 
 	@try {
 		lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-		REQUIRE(lib && (call = (Call)dlsym(lib, "mak4_menubar_status_call")), "runtime load failed");
-		ch = @(getenv("MAK4_PANEL_CHANNEL"));
-		REQUIRE(mak4_status_pixels_listen([NSString stringWithFormat:@"org.mak4.panel.status-pixels.%@", ch].UTF8String,
+		REQUIRE(lib && (call = (Call)dlsym(lib, "mkd_menubar_status_call")), "runtime load failed");
+		ch = @(getenv("MKD_PANEL_CHANNEL"));
+		REQUIRE(mkd_status_pixels_listen([NSString stringWithFormat:@"org.makde.panel.status-pixels.%@", ch].UTF8String,
 		    &recv) == KERN_SUCCESS, "pixel receiver unavailable");
-		slotsNotif = [@"org.mak4.panel.banner-slots." stringByAppendingString:ch];
-		trayNotif = [@"org.mak4.panel.tray-surfaces." stringByAppendingString:ch];
+		slotsNotif = [@"org.makde.panel.banner-slots." stringByAppendingString:ch];
+		trayNotif = [@"org.makde.panel.tray-surfaces." stringByAppendingString:ch];
 		slotsObs = [dnc addObserverForName:slotsNotif object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
 			NSDictionary *o = jsonObj(n);
 			if ([o isKindOfClass:[NSDictionary class]]) latestSlots = o[@"slots"];
@@ -343,7 +343,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 
 		soundItem = [NSStatusBar.systemStatusBar statusItemWithLength:28];
 		soundItem.button.title = @"Vol";
-		objc_setAssociatedObject(soundItem.button, sel_registerName("mak4TrayApplet"), @"sound", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(soundItem.button, sel_registerName("mkdTrayApplet"), @"sound", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		soundItem.visible = YES;
 		bentoItem = [NSStatusBar.systemStatusBar statusItemWithLength:28];
 		bentoItem.autosaveName = @"BentoBox"; bentoItem.button.title = @"CC"; bentoItem.visible = YES;
@@ -425,7 +425,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 		if (bentoItem) [NSStatusBar.systemStatusBar removeStatusItem:bentoItem];
 		if (slotsObs) [dnc removeObserver:slotsObs];
 		if (trayObs) [dnc removeObserver:trayObs];
-		if (MACH_PORT_VALID(recv)) mak4_status_pixels_close(recv);
+		if (MACH_PORT_VALID(recv)) mkd_status_pixels_close(recv);
 		if (dir[0]) test_rmtree(dir);
 	}
 	return rc;

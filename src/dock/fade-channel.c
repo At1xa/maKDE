@@ -12,14 +12,14 @@
 #include "fade-channel.h"
 #define MK(d) (mkdir(d, 0700) && errno != EEXIST)
 void
-mak4_fade_channel_name(char *n, size_t z)
+mkd_fade_channel_name(char *n, size_t z)
 {
-	snprintf(n, z, "user.%u.org.mak4.panel.fade", getuid());
+	snprintf(n, z, "user.%u.org.makde.panel.fade", getuid());
 }
 static int
 fade_dir(char *d, size_t z)
 {
-	const char *ov = getenv("MAK4_PANEL_FADE_DIR");
+	const char *ov = getenv("MKD_PANEL_FADE_DIR");
 	struct passwd ent, *u;
 	char b[16384];
 	if (ov && *ov)
@@ -29,11 +29,11 @@ fade_dir(char *d, size_t z)
 		return 0;
 	return (size_t)snprintf(d, z,
 	                        "%s/Library/Application Support/"
-	                        "com.apple.windowmanager/mak4",
+	                        "com.apple.windowmanager/makde",
 	                        u->pw_dir) < z;
 }
 int
-mak4_fade_channel_path(char *p, size_t z, const char *leaf)
+mkd_fade_channel_path(char *p, size_t z, const char *leaf)
 {
 	char d[PATH_MAX];
 	return leaf && *leaf && fade_dir(d, sizeof(d)) &&
@@ -48,7 +48,7 @@ write_atomic(const char *leaf, const char *data, size_t len)
 	if (!fade_dir(d, sizeof(d)))
 		return 0;
 	if (MK(d)) {
-		if (errno != ENOENT || getenv("MAK4_PANEL_FADE_DIR") ||
+		if (errno != ENOENT || getenv("MKD_PANEL_FADE_DIR") ||
 		    (size_t)snprintf(par, sizeof(par), "%s", d) >=
 		            sizeof(par) ||
 		    !(sl = strrchr(par, '/')))
@@ -75,16 +75,16 @@ write_atomic(const char *leaf, const char *data, size_t len)
 	return close(fd) || rename(t, p) ? (unlink(t), 0) : 1;
 }
 int
-mak4_fade_channel_publish(const char *d, size_t l)
+mkd_fade_channel_publish(const char *d, size_t l)
 {
 	char nm[128];
 	if (!write_atomic("panel-fade.txt", d ? d : "", d ? l : 0))
 		return 0;
-	mak4_fade_channel_name(nm, 128);
+	mkd_fade_channel_name(nm, 128);
 	return !notify_post(nm);
 }
 int
-mak4_fade_channel_read(char *buf, size_t z, size_t *len)
+mkd_fade_channel_read(char *buf, size_t z, size_t *len)
 {
 	char p[PATH_MAX];
 	size_t tot = 0;
@@ -92,7 +92,7 @@ mak4_fade_channel_read(char *buf, size_t z, size_t *len)
 	if (len)
 		*len = 0;
 	if (!buf || !z ||
-	    !mak4_fade_channel_path(p, sizeof(p), "panel-fade.txt") ||
+	    !mkd_fade_channel_path(p, sizeof(p), "panel-fade.txt") ||
 	    (fd = open(p, O_RDONLY)) < 0)
 		return 0;
 	while (tot + 1 < z) {
@@ -113,7 +113,7 @@ mak4_fade_channel_read(char *buf, size_t z, size_t *len)
 	return 1;
 }
 int
-mak4_fade_channel_write_status(const char *t)
+mkd_fade_channel_write_status(const char *t)
 {
 	return t && write_atomic("panel-fade.status", t, strlen(t));
 }

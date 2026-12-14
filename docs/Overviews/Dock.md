@@ -1,8 +1,8 @@
 Dock production and service compatibility.
 
-**mak4 -p 1** retires Apple's Dock strip; the panel supplies the task strip.
+**mkd -p 1** retires Apple's Dock strip; the panel supplies the task strip.
 Apple's Dock still serves Spaces, Mission Control, Launchpad and wallpaper.
-**mak4 -p 0** restores the strip.
+**mkd -p 0** restores the strip.
 `src/dock/compat-daemon.c` implements a partial service without bootstrap
 registrations.
 
@@ -14,7 +14,7 @@ through `MSHCreateMIGServerSource` (queue limit 1024, startup notification
 
 `com.apple.dock.server` stays in Dock while the panel runs so caller Mach audit
 tokens remain intact.
-`src/dock/server-handoff.c` retains the handoff control verb for `mak4-dockd`.
+`src/dock/server-handoff.c` retains the handoff control verb for `mkd-dockd`.
 When handed off, the daemon handles registration and labels directly and
 forwards other requests to a private Dock source.
 Run `dock-call PORT server-status` to inspect the current holder.
@@ -82,14 +82,14 @@ right click; System Settings uses
 
 ## Dock production
 
-**mak4 -p 1** calls `dock_frames_retire()`; **mak4 -p 0** calls
+**mkd -p 1** calls `dock_frames_retire()`; **mkd -p 0** calls
 `dock_frames_restore()`.
 `src/panel/dock-session.h` (`src/panel/panel-host.c`) reapplies retirement and Mission Control fade when
 Dock restarts, advancing on process-exit events without polling.
 
 Before retiring Dock, `src/panel/dock-badges.c` records `dock-background.loaded` so teardown knows a runtime was loaded.
 `src/runtime-ctl.c` falls back to a digest-derived port name when a stored port is unavailable.
-`src/mak4.c` resolves the temporary state directory with a `confstr(_CS_DARWIN_USER_TEMP_DIR)` fallback and retains `restore.pending` when restore fails so a later run retries.
+`src/mkd.c` resolves the temporary state directory with a `confstr(_CS_DARWIN_USER_TEMP_DIR)` fallback and retains `restore.pending` when restore fails so a later run retries.
 During `lc_restore()`, `src/dock/retire.c` checks `com.apple.dock` `autohide` before ordering bar windows back on screen.
 The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 
@@ -154,6 +154,6 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 ## See Also
 
 - [Getting Started](Getting-Started.md)
-- [Mak4](../Commands/Mak4.md)
+- [Mkd](../Commands/Mkd.md)
 - [Panel](Panel.md)
 - [Spaces](Spaces.md)

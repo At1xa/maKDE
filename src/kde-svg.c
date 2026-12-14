@@ -100,7 +100,7 @@ kde_svg_open_theme_layered(const char *in, const char *rel, const char *dd_ov,
 {
 	char *dd = kde_data_dir(dd_ov), *sp = 0, *pp = 0, *sg = 0, *css;
 	char p[PATH_MAX];
-	const char *es = scol && *scol ? scol : getenv("MAK4_COLOR_SCHEME"),
+	const char *es = scol && *scol ? scol : getenv("MKD_COLOR_SCHEME"),
 		   *r;
 	struct vec ch = { 0 };
 	KS *svg;
@@ -108,17 +108,17 @@ kde_svg_open_theme_layered(const char *in, const char *rel, const char *dd_ov,
 	I(es && *es && !(sp = kde_find_color_scheme(es, dd)) && scol && *scol,
 	  sp = copy_string(scol));
 	I(pcol && *pcol, pp = kde_resolve_color_path(pcol, dd));
-	if (mak4_stat_is(in, S_IFREG))
+	if (mkd_stat_is(in, S_IFREG))
 		sg = copy_string(in);
 	else {
 		kde_theme_chain(in, dd_ov, &ch);
 		for (i = 0; i < ch.n * 4 && !sg; i++)
-			r = i & 2 ? (mak4_starts(rel, "solid/") ? rel + 6 :
+			r = i & 2 ? (mkd_starts(rel, "solid/") ? rel + 6 :
 			                                          0) :
 			            rel,
 			I(r && (SN(p, "%s/%s.%s", ch.v[i / 4], r,
 			           i & 1 ? "svg" : "svgz"),
-			        mak4_stat_is(p, S_IFREG)),
+			        mkd_stat_is(p, S_IFREG)),
 			  sg = copy_string(p));
 		I(!sg, die("missing %s.svg[z] in theme chain", rel));
 		I(!pp, pp = kde_pick_theme_colors(&ch, sp != 0));

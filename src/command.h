@@ -3,31 +3,31 @@
 static inline int
 file_exists(const char *path)
 {
-	return mak4_file_exists(path);
+	return mkd_file_exists(path);
 }
 
 static inline int
 dir_exists(const char *path)
 {
-	return mak4_dir_exists(path);
+	return mkd_dir_exists(path);
 }
 
 static inline void
 remove_tree(const char *path)
 {
-	mak4_remove_tree(path, 0);
+	mkd_remove_tree(path, 0);
 }
 
 static inline pid_t
 spawn_exec(char *const argv[], int out, int err)
 {
-	return mak4_spawn(argv, out, err, NULL);
+	return mkd_spawn(argv, out, err, NULL);
 }
 
 static inline int
 wait_status(pid_t pid)
 {
-	int rc = mak4_wait(pid, NULL);
+	int rc = mkd_wait(pid, NULL);
 
 	return rc < 0 ? 1 : rc;
 }
@@ -35,19 +35,19 @@ wait_status(pid_t pid)
 static inline int
 run_inherit(char *const argv[])
 {
-	return mak4_run(argv, MAK4_FD_INHERIT, MAK4_FD_INHERIT);
+	return mkd_run(argv, MKD_FD_INHERIT, MKD_FD_INHERIT);
 }
 
 static inline int
 run_null(char *const argv[])
 {
-	return mak4_run(argv, MAK4_FD_NULL, MAK4_FD_NULL);
+	return mkd_run(argv, MKD_FD_NULL, MKD_FD_NULL);
 }
 
 static inline int
 capture3(char *const argv[], int merge_err, int null_err, char **out)
 {
-	return mak4_capture(argv, merge_err, null_err, out);
+	return mkd_capture(argv, merge_err, null_err, out);
 }
 
 int elevate_once(void);

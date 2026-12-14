@@ -10,7 +10,7 @@ local pg = proc.run({ 'pgrep', '-fl', 'panel-items panel' }, { capture_err = tru
 assert(pg.ok, 'The installed panel must be on.')
 io.write(pg.out)
 
-local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
+local state = (os.getenv('TMPDIR') or '/tmp') .. '/mkd'
 local loaded = assert(proc.read_file(state .. '/dock-background.loaded'), 'dock-background.loaded not found')
 local port = assert(loaded:match('^%s*%d+%s+(%S+)'), 'invalid dock-background.loaded')
 local st = proc.run({ './build/dock-call', port, 'server-status' }, { capture_err = true })

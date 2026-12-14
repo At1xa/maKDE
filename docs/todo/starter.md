@@ -20,7 +20,7 @@ test setup (`make test` and `make test-manuals`).
   hints.
 - Verify high-DPI (2x Retina) SVG rasterization sharpness for panel widgets and
   window buttons.
-- Test and document theme switching edge cases with `mak4 -t NAME` when
+- Test and document theme switching edge cases with `mkd -t NAME` when
   multiple KDE themes match a query.
 
 ## Config ergonomics

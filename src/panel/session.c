@@ -33,7 +33,7 @@ now(void)
 static long
 startup_seconds(void)
 {
-	const char *value = getenv("MAK4_PANEL_STARTUP");
+	const char *value = getenv("MKD_PANEL_STARTUP");
 	char *end;
 	long seconds;
 
@@ -61,7 +61,7 @@ valid_module(const char *name)
 static void
 restore(const char *module, const char *program)
 {
-	const char *command = getenv("MAK4_PANEL_RESTORE");
+	const char *command = getenv("MKD_PANEL_RESTORE");
 	const char *option = module, *verb = "off";
 	char path[PATH_MAX], fallback[PATH_MAX + 8];
 
@@ -75,7 +75,7 @@ restore(const char *module, const char *program)
 	if (!command || !*command) {
 		if (!realpath(program, path))
 			return;
-		snprintf(fallback, sizeof(fallback), "%s/mak4", dirname(path));
+		snprintf(fallback, sizeof(fallback), "%s/makde", dirname(path));
 		command = fallback;
 	}
 	/* Restoration must outlive the supervised session. */
@@ -119,10 +119,10 @@ supervise(char **command)
 	}
 	/* Only the host writes readiness. Its close must reach the launcher.
 	 */
-	ready = getenv("MAK4_PANEL_READY_FD");
+	ready = getenv("MKD_PANEL_READY_FD");
 	if (ready && !strcmp(ready, "3")) {
 		close(3);
-		unsetenv("MAK4_PANEL_READY_FD");
+		unsetenv("MKD_PANEL_READY_FD");
 	}
 	sigprocmask(SIG_SETMASK, &old, NULL);
 	while (waitpid(host, &status, 0) < 0)

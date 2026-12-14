@@ -129,7 +129,7 @@ display_spaces(const id *entries, unsigned long count)
 static int
 spring_delay_ready(void *ctx)
 {
-	struct mak4_spring_preferences *state = ctx;
+	struct mkd_spring_preferences *state = ctx;
 
 	return state->delay >= 0;
 }
@@ -138,30 +138,30 @@ static void
 spring_snapshots(void)
 {
 	static const double delays[] = { -3, 0, 0.05, 0.1, 0.25, 1.5 };
-	struct mak4_spring_preferences state;
+	struct mkd_spring_preferences state;
 	char name_buf[128];
 	CFStringRef name;
 	float expected;
 	size_t i;
 
-	mak4_spring_init(&state);
-	mak4_spring_update(&state, NULL, NULL);
+	mkd_spring_init(&state);
+	mkd_spring_update(&state, NULL, NULL);
 	need(state.enabled && state.delay == 0.668f,
 	     "absent global spring preferences use native initializer "
 	     "defaults");
-	mak4_spring_update(&state, kCFBooleanFalse,
-	                   (CFTypeRef)mak4_number(0.5));
+	mkd_spring_update(&state, kCFBooleanFalse,
+	                   (CFTypeRef)mkd_number(0.5));
 	need(!state.enabled && state.delay == 1,
 	     "global spring delay is doubled, not copied verbatim");
-	mak4_spring_update(&state, (CFTypeRef)STR("true"),
+	mkd_spring_update(&state, (CFTypeRef)STR("true"),
 	                   (CFTypeRef)STR("0.8"));
 	need(!state.enabled && state.delay == 0.668f,
 	     "invalid enabled retains previous state; invalid delay restores "
 	     "native fallback");
 	for (i = 0; i < TEST_LEN(delays); i++) {
-		id num = mak4_number(delays[i]);
+		id num = mkd_number(delays[i]);
 
-		mak4_spring_update(&state, kCFBooleanTrue, (CFTypeRef)num);
+		mkd_spring_update(&state, kCFBooleanTrue, (CFTypeRef)num);
 		need(state.enabled &&
 		             state.delay == fmaxf(0.2f, (float)delays[i] * 2),
 		     "spring delay uses native minimum and single-precision "
@@ -169,11 +169,11 @@ spring_snapshots(void)
 	}
 	puts("PASS: spring settings defaults, shared-source conversion, clamp "
 	     "and invalid-type refresh behavior.");
-	snprintf(name_buf, sizeof(name_buf), "org.mak4.dockd.test.spring.%d",
+	snprintf(name_buf, sizeof(name_buf), "org.makde.dockd.test.spring.%d",
 	         getpid());
 	name = CFStringCreateWithCString(NULL, name_buf,
 	                                 kCFStringEncodingUTF8);
-	need(mak4_spring_start(&state, name),
+	need(mkd_spring_start(&state, name),
 	     "start spring observer on an isolated notification name");
 	expected = state.delay;
 	state.delay = -1;
@@ -184,7 +184,7 @@ spring_snapshots(void)
 	need(state.available && state.delay == expected,
 	     "real distributed notification refreshes shared settings without "
 	     "writing user preferences");
-	mak4_spring_stop(&state);
+	mkd_spring_stop(&state);
 	state.delay = -1;
 	CFNotificationCenterPostNotification(
 		CFNotificationCenterGetDistributedCenter(), name, NULL, NULL,
@@ -205,23 +205,23 @@ workspace_snapshots(void)
 	id bad_list[8], tmp[2], d_tmp[1];
 	size_t i;
 
-	d1s[0] = space_entry(mak4_integer(0), mak4_integer(1), nil);
+	d1s[0] = space_entry(mkd_integer(0), mkd_integer(1), nil);
 	d1s[1] = space_entry(
-		mak4_integer(4), mak4_integer(2),
-		space_entry(mak4_integer(6), mak4_integer(3), nil));
-	d2s[0] = space_entry(mak4_integer(0), mak4_integer(4), nil);
-	d2s[1] = space_entry(mak4_integer(0), mak4_integer(5), nil);
+		mkd_integer(4), mkd_integer(2),
+		space_entry(mkd_integer(6), mkd_integer(3), nil));
+	d2s[0] = space_entry(mkd_integer(0), mkd_integer(4), nil);
+	d2s[1] = space_entry(mkd_integer(0), mkd_integer(5), nil);
 	mixed_arr[0] = display_spaces(d1s, 2);
 	mixed_arr[1] = display_spaces(d2s, 2);
-	need(mak4_dock_workspace_count((CFArrayRef)arr_of(mixed_arr, 2),
+	need(mkd_dock_workspace_count((CFArrayRef)arr_of(mixed_arr, 2),
 	                               &count) != 0 &&
 	             count == 3,
 	     "workspace count spans displays and excludes fullscreen/wall "
 	     "spaces");
 
-	single_s[0] = space_entry(mak4_integer(0), mak4_integer(6), nil);
+	single_s[0] = space_entry(mkd_integer(0), mkd_integer(6), nil);
 	single_d[0] = display_spaces(single_s, 1);
-	need(mak4_dock_workspace_count((CFArrayRef)arr_of(single_d, 1),
+	need(mkd_dock_workspace_count((CFArrayRef)arr_of(single_d, 1),
 	                               &count) != 0 &&
 	             count == 1,
 	     "fresh snapshot removes departed workspaces without a stale "
@@ -235,22 +235,22 @@ workspace_snapshots(void)
 	tmp[0] = dict_of(NULL, NULL, 0);
 	d_tmp[0] = display_spaces(tmp, 1);
 	bad_list[3] = arr_of(d_tmp, 1);
-	tmp[0] = space_entry(STR("0"), mak4_integer(1), nil);
+	tmp[0] = space_entry(STR("0"), mkd_integer(1), nil);
 	d_tmp[0] = display_spaces(tmp, 1);
 	bad_list[4] = arr_of(d_tmp, 1);
-	tmp[0] = space_entry(mak4_integer(0), mak4_integer(0), nil);
+	tmp[0] = space_entry(mkd_integer(0), mkd_integer(0), nil);
 	d_tmp[0] = display_spaces(tmp, 1);
 	bad_list[5] = arr_of(d_tmp, 1);
-	tmp[0] = space_entry(mak4_integer(0), mak4_integer(1), nil);
-	tmp[1] = space_entry(mak4_integer(0), mak4_integer(1), nil);
+	tmp[0] = space_entry(mkd_integer(0), mkd_integer(1), nil);
+	tmp[1] = space_entry(mkd_integer(0), mkd_integer(1), nil);
 	d_tmp[0] = display_spaces(tmp, 2);
 	bad_list[6] = arr_of(d_tmp, 1);
-	tmp[0] = space_entry(mak4_integer(4), mak4_integer(2), nil);
+	tmp[0] = space_entry(mkd_integer(4), mkd_integer(2), nil);
 	d_tmp[0] = display_spaces(tmp, 1);
 	bad_list[7] = arr_of(d_tmp, 1);
 
 	for (i = 0; i < TEST_LEN(bad_list); i++)
-		need(mak4_dock_workspace_count((CFArrayRef)bad_list[i],
+		need(mkd_dock_workspace_count((CFArrayRef)bad_list[i],
 		                               &count) == 0 &&
 		             count == 0,
 		     "malformed, duplicate or unavailable workspace state "
@@ -298,15 +298,15 @@ workspace_contract(mach_port_t service, int32_t enabled, int32_t count)
 	for (v = 0; v < 4; ++v) {
 		_Alignas(8) unsigned char bytes[1024] = { 0 };
 		mach_msg_header_t *h = (mach_msg_header_t *)bytes;
-		struct mak4_dock_workspace_count_reply *r =
-			(struct mak4_dock_workspace_count_reply *)bytes;
+		struct mkd_dock_workspace_count_reply *r =
+			(struct mkd_dock_workspace_count_reply *)bytes;
 
-		h->msgh_id = MAK4_DOCK_WORKSPACE_COUNT_MSG;
+		h->msgh_id = MKD_DOCK_WORKSPACE_COUNT_MSG;
 		if (v == 3)
 			h->msgh_bits = MACH_MSGH_BITS_COMPLEX;
 		need(test_mach_rpc(service, bytes, sizes[v], bytes,
 		                   sizeof(bytes), 2000) == MACH_MSG_SUCCESS &&
-		             h->msgh_id == MAK4_DOCK_WORKSPACE_COUNT_MSG + 100,
+		             h->msgh_id == MKD_DOCK_WORKSPACE_COUNT_MSG + 100,
 		     "workspace RPC replies promptly with native id");
 		if (v == 0)
 			need(h->msgh_size == 44 && !r->result &&
@@ -331,14 +331,14 @@ registration(mach_port_t service, mach_port_t callback, uint64_t serial,
              unsigned v, kern_return_t want)
 {
 	_Alignas(8) unsigned char bytes[1024] = { 0 };
-	struct mak4_dock_client_registration *req =
-		(struct mak4_dock_client_registration *)bytes;
+	struct mkd_dock_client_registration *req =
+		(struct mkd_dock_client_registration *)bytes;
 	mach_msg_size_t size = (mach_msg_size_t)(sizeof(*req) + (v == 1 ? -4 :
 	                                                         v == 2 ? 4 :
 	                                                                  0));
 	mig_reply_error_t *r = (mig_reply_error_t *)bytes;
 
-	mak4_dock_client_registration_init(req, service, callback, serial);
+	mkd_dock_client_registration_init(req, service, callback, serial);
 	if (v == 3)
 		req->header.msgh_bits &= ~MACH_MSGH_BITS_COMPLEX;
 	if (v == 4)
@@ -351,32 +351,32 @@ registration(mach_port_t service, mach_port_t callback, uint64_t serial,
 		req->callback.name = MACH_PORT_NULL;
 	need(test_mach_rpc(service, bytes, size, bytes, sizeof(bytes), 3000) ==
 	                     MACH_MSG_SUCCESS &&
-	             r->Head.msgh_id == MAK4_DOCK_REGISTER_CLIENT_MSG + 100 &&
+	             r->Head.msgh_id == MKD_DOCK_REGISTER_CLIENT_MSG + 100 &&
 	             r->Head.msgh_size == sizeof(*r) && r->RetCode == want,
 	     "registration acknowledgment or rejection matches native MIG "
 	     "shape");
 }
 
-static struct mak4_dock_client_geometry
+static struct mkd_dock_client_geometry
 geometry(mach_port_t callback)
 {
 	_Alignas(8) unsigned char bytes[1024] = { 0 };
 	mach_msg_header_t *h = (mach_msg_header_t *)bytes;
-	struct mak4_dock_client_geometry out = { 0 };
+	struct mkd_dock_client_geometry out = { 0 };
 	int ok;
 
 	need(mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(bytes),
 	              callback, 3000, MACH_PORT_NULL) == MACH_MSG_SUCCESS,
 	     "initial geometry callback arrives");
-	ok = mak4_dock_client_geometry_decode(h, sizeof(bytes), &out) != 0;
+	ok = mkd_dock_client_geometry_decode(h, sizeof(bytes), &out) != 0;
 	mach_msg_destroy(h);
 	need(ok, "initial geometry uses the native 76-byte callback and NDR");
 	return out;
 }
 
 static int
-same_geometry(const struct mak4_dock_client_geometry *a,
-              const struct mak4_dock_client_geometry *b)
+same_geometry(const struct mkd_dock_client_geometry *a,
+              const struct mkd_dock_client_geometry *b)
 {
 	return fabs(a->x - b->x) < 0.001 && fabs(a->y - b->y) < 0.001 &&
 	       fabs(a->width - b->width) < 0.001 &&
@@ -392,8 +392,8 @@ registration_contract(mach_port_t service, mach_port_t persistent,
 	ProcessSerialNumber psn = { 0 }, foreign = { 0 };
 	pid_t fpid = 0;
 	uint64_t serial, fserial;
-	struct mak4_dock_client_registration req;
-	struct mak4_dock_client_geometry expected, got;
+	struct mkd_dock_client_registration req;
+	struct mkd_dock_client_geometry expected, got;
 	unsigned v;
 	size_t i;
 
@@ -413,7 +413,7 @@ registration_contract(mach_port_t service, mach_port_t persistent,
 	need(bootstrap_look_up(bootstrap_port, "com.apple.dock.server",
 	                       &active_native) == KERN_SUCCESS,
 	     "find native Dock for independent reference");
-	mak4_dock_client_registration_init(&req, active_native, active_ref,
+	mkd_dock_client_registration_init(&req, active_native, active_ref,
 	                                   serial);
 	need(mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
 	              sizeof(req), 0, MACH_PORT_NULL, 2000,
@@ -442,14 +442,14 @@ registration_contract(mach_port_t service, mach_port_t persistent,
 	for (i = 0; i < TEST_LEN(sizes); ++i) {
 		_Alignas(8) unsigned char bytes[1024] = { 0 };
 		mach_msg_header_t *h = (mach_msg_header_t *)bytes;
-		struct mak4_dock_orientation_pref_reply *r =
-			(struct mak4_dock_orientation_pref_reply *)bytes;
+		struct mkd_dock_orientation_pref_reply *r =
+			(struct mkd_dock_orientation_pref_reply *)bytes;
 
-		h->msgh_id = MAK4_DOCK_ORIENTATION_PREF_MSG;
+		h->msgh_id = MKD_DOCK_ORIENTATION_PREF_MSG;
 		need(test_mach_rpc(service, bytes, sizes[i], bytes,
 		                   sizeof(bytes), 3000) == MACH_MSG_SUCCESS &&
 		             h->msgh_id ==
-		                     MAK4_DOCK_ORIENTATION_PREF_MSG + 100,
+		                     MKD_DOCK_ORIENTATION_PREF_MSG + 100,
 		     "orientation RPC replies with native id");
 		if (sizes[i] == 24)
 			need(h->msgh_size == sizeof(*r) && !r->result &&
@@ -489,8 +489,8 @@ malformed_ndr_rpc(mach_port_t service, mach_msg_id_t op,
 
 	for (v = 0; v < nvariants; ++v) {
 		_Alignas(8) unsigned char bytes[1024] = { 0 };
-		struct mak4_dock_set_float_pref_req *req =
-			(struct mak4_dock_set_float_pref_req *)bytes;
+		struct mkd_dock_set_float_pref_req *req =
+			(struct mkd_dock_set_float_pref_req *)bytes;
 		mach_msg_size_t size =
 			(mach_msg_size_t)(base_size + (v == 0 ? -4 :
 			                               v == 1 ? 4 :
@@ -523,9 +523,9 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 	static const uint32_t bkeys[] = { 1u,         5u, 6u, 7u, 8u,
 	                                  UINT32_MAX, 0u, 2u, 3u, 4u };
 	static const int32_t bvals[] = { 0, 1, -1, INT32_MAX };
-	static const mach_msg_id_t sops[] = { MAK4_DOCK_FLOAT_PREF_MSG,
-	                                      MAK4_DOCK_SET_FLOAT_PREF_MSG,
-	                                      MAK4_DOCK_BOOL_PREF_MSG };
+	static const mach_msg_id_t sops[] = { MKD_DOCK_FLOAT_PREF_MSG,
+	                                      MKD_DOCK_SET_FLOAT_PREF_MSG,
+	                                      MKD_DOCK_BOOL_PREF_MSG };
 	static const uint32_t fkeys[] = { 2u, 3u, UINT32_MAX, 0u, 1u };
 	static const uint32_t b6keys[] = { 6u };
 	size_t ik, iv, io;
@@ -535,12 +535,12 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 
 		for (iv = 0; iv < TEST_LEN(bvals); ++iv) {
 			_Alignas(8) unsigned char bytes[1024] = { 0 };
-			struct mak4_dock_set_bool_pref_req *req =
-				(struct mak4_dock_set_bool_pref_req *)bytes;
-			struct mak4_dock_set_bool_pref_reply *r =
-				(struct mak4_dock_set_bool_pref_reply *)bytes;
+			struct mkd_dock_set_bool_pref_req *req =
+				(struct mkd_dock_set_bool_pref_req *)bytes;
+			struct mkd_dock_set_bool_pref_reply *r =
+				(struct mkd_dock_set_bool_pref_reply *)bytes;
 
-			req->header.msgh_id = MAK4_DOCK_SET_BOOL_PREF_MSG;
+			req->header.msgh_id = MKD_DOCK_SET_BOOL_PREF_MSG;
 			req->ndr = NDR_record;
 			req->key = key;
 			req->value = bvals[iv];
@@ -548,7 +548,7 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 			                   sizeof(bytes),
 			                   2000) == MACH_MSG_SUCCESS &&
 			             r->header.msgh_id ==
-			                     MAK4_DOCK_SET_BOOL_PREF_MSG + 100,
+			                     MKD_DOCK_SET_BOOL_PREF_MSG + 100,
 			     "setter replies promptly using native message "
 			     "id");
 			if (key == 0 || key == 2 || key == 3 || key == 4)
@@ -565,8 +565,8 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 				     "OSStatus and field order");
 		}
 	}
-	malformed_ndr_rpc(service, MAK4_DOCK_SET_BOOL_PREF_MSG,
-	                  sizeof(struct mak4_dock_set_bool_pref_req), 4,
+	malformed_ndr_rpc(service, MKD_DOCK_SET_BOOL_PREF_MSG,
+	                  sizeof(struct mkd_dock_set_bool_pref_req), 4,
 	                  "setter rejects short, long, foreign-byte-order and "
 	                  "complex requests");
 	puts("PASS: native no-op boolean setters, arbitrary values, invalid "
@@ -575,18 +575,18 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 	for (io = 0; io < TEST_LEN(sops); ++io) {
 		mach_msg_id_t op = sops[io];
 		const uint32_t *keys =
-			op == MAK4_DOCK_BOOL_PREF_MSG ? b6keys : fkeys;
-		size_t nkeys = op == MAK4_DOCK_BOOL_PREF_MSG ?
+			op == MKD_DOCK_BOOL_PREF_MSG ? b6keys : fkeys;
+		size_t nkeys = op == MKD_DOCK_BOOL_PREF_MSG ?
 		                       TEST_LEN(b6keys) :
 		                       TEST_LEN(fkeys);
 
 		for (ik = 0; ik < nkeys; ++ik) {
 			uint32_t key = keys[ik];
 			_Alignas(8) unsigned char bytes[1024] = { 0 };
-			struct mak4_dock_set_float_pref_req *req =
-				(struct mak4_dock_set_float_pref_req *)bytes;
+			struct mkd_dock_set_float_pref_req *req =
+				(struct mkd_dock_set_float_pref_req *)bytes;
 			mach_msg_size_t size =
-				op == MAK4_DOCK_SET_FLOAT_PREF_MSG ? 44 : 36;
+				op == MKD_DOCK_SET_FLOAT_PREF_MSG ? 44 : 36;
 			mach_msg_header_t *h = (mach_msg_header_t *)bytes;
 			mig_reply_error_t *err = (mig_reply_error_t *)bytes;
 
@@ -611,22 +611,22 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 			}
 			need(!err->RetCode,
 			     "spring RPC has successful native MIG result");
-			if (op == MAK4_DOCK_SET_FLOAT_PREF_MSG)
+			if (op == MKD_DOCK_SET_FLOAT_PREF_MSG)
 				need(h->msgh_size == 40 &&
 				             !((struct
-				                mak4_dock_set_bool_pref_reply
+				                mkd_dock_set_bool_pref_reply
 				                        *)bytes)
 				                      ->status,
 				     "native float no-op setter and "
 				     "out-of-range keys reply noErr");
-			else if (op == MAK4_DOCK_BOOL_PREF_MSG)
+			else if (op == MKD_DOCK_BOOL_PREF_MSG)
 				need(h->msgh_size == 44 &&
-				             ((struct mak4_dock_bool_pref_reply
+				             ((struct mkd_dock_bool_pref_reply
 				                       *)bytes)
 				                             ->value ==
 				                     enabled &&
 				             !((struct
-				                mak4_dock_bool_pref_reply *)
+				                mkd_dock_bool_pref_reply *)
 				                       bytes)
 				                      ->status,
 				     "boolean key 6 reports native shared "
@@ -634,23 +634,23 @@ boolean_and_spring_contracts(mach_port_t service, float expected, int enabled)
 			else
 				need(h->msgh_size == 44 &&
 				             ((struct
-				               mak4_dock_float_pref_reply *)
+				               mkd_dock_float_pref_reply *)
 				                      bytes)
 				                             ->value ==
 				                     (key == 2 ? expected :
 				                                 0) &&
 				             !((struct
-				                mak4_dock_float_pref_reply *)
+				                mkd_dock_float_pref_reply *)
 				                       bytes)
 				                      ->status,
 				     "float getter matches native delay; "
 				     "out-of-range returns zero without "
 				     "paramErr");
 		}
-		if (op != MAK4_DOCK_BOOL_PREF_MSG)
+		if (op != MKD_DOCK_BOOL_PREF_MSG)
 			malformed_ndr_rpc(
 				service, op,
-				op == MAK4_DOCK_SET_FLOAT_PREF_MSG ? 44 : 36,
+				op == MKD_DOCK_SET_FLOAT_PREF_MSG ? 44 : 36,
 				4,
 				"float getter/setter reject malformed sizes, "
 				"NDR and complex envelopes");
@@ -708,7 +708,7 @@ read_event(int fd)
 	v = MSG3(id, CLS("NSJSONSerialization"),
 	         "JSONObjectWithData:options:error:", id, data, unsigned long,
 	         0UL, id *, NULL);
-	need(mak4_kind(v, "NSDictionary"), "valid daemon JSON event");
+	need(mkd_kind(v, "NSDictionary"), "valid daemon JSON event");
 	return v;
 }
 
@@ -851,7 +851,7 @@ run_daemon_suite(char **argv)
 	CFAbsoluteTime deadline;
 	size_t ig;
 
-	snprintf(name, sizeof(name), "org.mak4.dockd.test.%d", getpid());
+	snprintf(name, sizeof(name), "org.makde.dockd.test.%d", getpid());
 	native_spring = (float (*)(void))dlsym(RTLD_DEFAULT,
 	                                       "CoreDockGetSpringLoadingTime");
 	native_spring_enabled = (unsigned char (*)(void))dlsym(
@@ -873,7 +873,7 @@ run_daemon_suite(char **argv)
 	need(pipe(out_pipe) == 0 && pipe(err_pipe) == 0,
 	     "create daemon pipes");
 	snprintf(pid_str, sizeof(pid_str), "%d", getpid());
-	skeys[0] = "MAK4_DOCK_PARENT_PID";
+	skeys[0] = "MKD_DOCK_PARENT_PID";
 	svals[0] = pid_str;
 	server_env = make_env(skeys, svals, 1);
 	sargs[0] = argv[1];
@@ -893,7 +893,7 @@ run_daemon_suite(char **argv)
 	need(strstr(diag_line, "listening on") != NULL,
 	     "start and find isolated daemon");
 	free(diag_line);
-	need(MSG1(BOOL, mak4_get(read_event(out_pipe[0]), "event"),
+	need(MSG1(BOOL, mkd_get(read_event(out_pipe[0]), "event"),
 	          "isEqual:", id, STR("listening")) &&
 	             bootstrap_look_up(bootstrap_port, name,
 	                               &active_service) == KERN_SUCCESS,
@@ -913,10 +913,10 @@ run_daemon_suite(char **argv)
 		for (ig = 0; ig < TEST_LEN(gkeys); ++ig) {
 			uint32_t key = gkeys[ig];
 			_Alignas(8) unsigned char gbytes[1024] = { 0 };
-			struct mak4_dock_bool_pref_req *greq =
-				(struct mak4_dock_bool_pref_req *)gbytes;
-			struct mak4_dock_bool_pref_reply *r =
-				(struct mak4_dock_bool_pref_reply *)gbytes;
+			struct mkd_dock_bool_pref_req *greq =
+				(struct mkd_dock_bool_pref_req *)gbytes;
+			struct mkd_dock_bool_pref_reply *r =
+				(struct mkd_dock_bool_pref_reply *)gbytes;
 
 			greq->header.msgh_id = 0x17908;
 			greq->ndr = NDR_record;
@@ -944,7 +944,7 @@ run_daemon_suite(char **argv)
 		puts("PASS: isolated native boolean RPC sizes, reply ids, "
 		     "values, invalid keys and unsupported state.");
 		malformed_ndr_rpc(active_service, 0x17908,
-		                  sizeof(struct mak4_dock_bool_pref_req), 3,
+		                  sizeof(struct mkd_dock_bool_pref_req), 3,
 		                  "short, long and foreign-byte-order getters "
 		                  "rejected without stale success");
 		req->Head.msgh_id = INT32_MAX;
@@ -958,7 +958,7 @@ run_daemon_suite(char **argv)
 	active_service = MACH_PORT_NULL;
 
 	ckeys[0] = "DYLD_INSERT_LIBRARIES";
-	ckeys[1] = "MAK4_DOCK_TEST_SERVICE";
+	ckeys[1] = "MKD_DOCK_TEST_SERVICE";
 	cvals[0] = argv[3];
 	cvals[1] = name;
 	client_env = make_env(ckeys, cvals, 2);
@@ -1030,11 +1030,11 @@ run_daemon_suite(char **argv)
 		free(b64);
 		need(active_client > 0, "launch native badge client");
 		set_ev = read_event(out_pipe[0]);
-		need(MSG1(BOOL, mak4_get(set_ev, "event"), "isEqual:", id,
+		need(MSG1(BOOL, mkd_get(set_ev, "event"), "isEqual:", id,
 		          STR("set")) &&
-		             MSG(int, mak4_get(set_ev, "pid"), "intValue") ==
+		             MSG(int, mkd_get(set_ev, "pid"), "intValue") ==
 		                     active_client &&
-		             MSG1(BOOL, mak4_get(set_ev, "label"),
+		             MSG1(BOOL, mkd_get(set_ev, "label"),
 		                  "isEqual:", id, STR(label_utf8)),
 		     "daemon stores exact label under audited sender");
 		if (without_clear) {
@@ -1045,14 +1045,14 @@ run_daemon_suite(char **argv)
 		}
 		rem_ev = read_event(out_pipe[0]);
 		nsnull = MSG(id, CLS("NSNull"), "null");
-		need(MSG1(BOOL, mak4_get(rem_ev, "event"), "isEqual:", id,
+		need(MSG1(BOOL, mkd_get(rem_ev, "event"), "isEqual:", id,
 		          STR(without_clear ? "exit" : "clear")) &&
-		             MSG1(BOOL, mak4_get(rem_ev, "pid"),
-		                  "isEqual:", id, mak4_get(set_ev, "pid")) &&
-		             MSG1(BOOL, mak4_get(rem_ev, "pidVersion"),
+		             MSG1(BOOL, mkd_get(rem_ev, "pid"),
+		                  "isEqual:", id, mkd_get(set_ev, "pid")) &&
+		             MSG1(BOOL, mkd_get(rem_ev, "pidVersion"),
 		                  "isEqual:", id,
-		                  mak4_get(set_ev, "pidVersion")) &&
-		             mak4_get(rem_ev, "label") == nsnull,
+		                  mkd_get(set_ev, "pidVersion")) &&
+		             mkd_get(rem_ev, "label") == nsnull,
 		     "badge removed by native clear or owner exit, retaining "
 		     "incarnation identity");
 		if (!without_clear)
@@ -1127,7 +1127,7 @@ main(int argc, char **argv)
 		devnull = open("/dev/null", O_WRONLY);
 		need(devnull >= 0, "parent-exit daemon ready");
 		snprintf(pid_str, sizeof(pid_str), "%d", getpid());
-		ek[0] = "MAK4_DOCK_PARENT_PID";
+		ek[0] = "MKD_DOCK_PARENT_PID";
 		ev[0] = pid_str;
 		env = make_env(ek, ev, 1);
 		args[0] = argv[2];

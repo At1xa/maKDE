@@ -19,7 +19,7 @@ can't explain a change without asking the tool that wrote it, it isn't ready.
   manual checks). For runtime changes, run the relevant live checks too. "Should
   work" means you didn't check. A fixed bug comes with a test.
 - **Read the code around it first.** AI tools love writing a second version of
-  something `mak4` already has, or introducing abstractions that fight the C99
+  something `mkd` already has, or introducing abstractions that fight the C99
   + LuaJIT codebase. Use what exists.
 - **Keep it small.** If the diff is too big for you to read carefully, it's too
   big to review as well. Keep each patch focused on one change.

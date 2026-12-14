@@ -41,8 +41,8 @@ main(int argc, char **argv)
 		      stderr);
 		return 1;
 	}
-	rc = mak4_inject_run((pid_t)pid, argv[2], argv[3], argv[4], issued, "",
-	                     "mak4_runtime_labels_call", 0, resp, sizeof(resp),
+	rc = mkd_inject_run((pid_t)pid, argv[2], argv[3], argv[4], issued, "",
+	                     "mkd_runtime_labels_call", 0, resp, sizeof(resp),
 	                     err, sizeof(err));
 	free(issued);
 	if (rc != 0) {

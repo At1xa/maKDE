@@ -139,7 +139,7 @@ function M.absolute(path)
 	return '/' .. table.concat(parts, '/')
 end
 M.root = M.absolute(M.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/..')
-M.localdir = os.getenv('MAK4_RESEARCH') or M.absolute((os.getenv('HOME') or M.root) .. '/Library/mak4-re')
+M.localdir = os.getenv('MKD_RESEARCH') or M.absolute((os.getenv('HOME') or M.root) .. '/Library/mkd-re')
 function M.setenv(key, value) assert(C.setenv(key, value, 1) == 0, 'cannot set ' .. key) end
 function M.defaultenv(key, value) if not os.getenv(key) then M.setenv(key, value) end end
 function M.now() local t = ffi.new('struct timespec[1]'); assert(C.clock_gettime(6, t) == 0); return tonumber(t[0].tv_sec) + tonumber(t[0].tv_nsec) / 1e9 end

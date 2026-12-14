@@ -1,4 +1,4 @@
-/* Self-extracting runtime bundle stored in __DATA,__mak4bundle. */
+/* Self-extracting runtime bundle stored in __DATA,__mkdbundle. */
 #define _DARWIN_C_SOURCE
 #include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
@@ -49,7 +49,7 @@ mkdir_p_local(const char *path)
 static int
 rok(const char *d, const char *r, const char *h)
 {
-	char *t = mak4_dir_exists(d) ? read_text(r) : 0;
+	char *t = mkd_dir_exists(d) ? read_text(r) : 0;
 	int ok = t && !strncmp(t, h, 64) &&
 	         (!t[64] || (t[64] == '\n' && !t[65]));
 	free(t);
@@ -79,14 +79,14 @@ walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
 				return -1;
 			*sl = '/';
 		}
-		I(mak4_write_atomic(p, r + o + pl, (size_t)ds, m ? m : 0644) <
+		I(mkd_write_atomic(p, r + o + pl, (size_t)ds, m ? m : 0644) <
 		          0,
 		  return -1);
 	}
 	return !st && o != rl ? -1 : 0;
 }
 int
-mak4_bundle_extract(char *out, size_t size)
+mkd_bundle_extract(char *out, size_t size)
 {
 	const unsigned char *s;
 	unsigned char *raw;
@@ -100,26 +100,26 @@ mak4_bundle_extract(char *out, size_t size)
 	struct vec v;
 	int pr = 0, rc, er, u, hr;
 	I(!out || !size, return -1);
-	s = getsectiondata(&_mh_execute_header, "__DATA", "__mak4bundle", &sz);
+	s = getsectiondata(&_mh_execute_header, "__DATA", "__mkdbundle", &sz);
 	I(!s || !sz, return 0);
 	I(sz < 52 || memcmp(s, "MK4B", 4) || MK4B_G32(s + 4) != 1, return -1);
-	mak4_digest_hex(s + 8, 32, h);
+	mkd_digest_hex(s + 8, 32, h);
 	rl = MK4B_G64(s + 40);
 	c = MK4B_G32(s + 48);
 	I(!rl || rl > MK4B_MAX || !c, return -1);
-	if ((e = getenv("MAK4_RUNTIME_DIR")) && *e) {
+	if ((e = getenv("MKD_RUNTIME_DIR")) && *e) {
 		I(F(tg, "%s", e), return -1);
-		mak4_strip_slashes(tg);
+		mkd_strip_slashes(tg);
 		I(S(tg, "/") || F(ca, "%s", tg), return -1);
 		sl = strrchr(ca, '/');
 		sl ? (void)(sl[sl == ca ? 1 : 0] = 0) : (void)F(ca, ".");
 	} else {
 		rc = (e = getenv("HOME")) && *e ?
-		             F(ca, "%s/Library/Caches/mak4", e) :
+		             F(ca, "%s/Library/Caches/makde", e) :
 		     (e = getenv("TMPDIR")) && *e ?
-		             (F(st, "%s", e) || (mak4_strip_slashes(st),
-		                                 F(ca, "%s/mak4-cache", st))) :
-		             F(ca, "/tmp/mak4-cache");
+		             (F(st, "%s", e) || (mkd_strip_slashes(st),
+		                                 F(ca, "%s/mkd-cache", st))) :
+		             F(ca, "/tmp/mkd-cache");
 		I(rc || F(rn, "runtime-%.16s", h) || F(tg, "%s/%s", ca, rn),
 		  return -1);
 		pr = 1;
@@ -131,34 +131,34 @@ mak4_bundle_extract(char *out, size_t size)
 	  return -1);
 	dl = rl;
 	rc = uncompress(raw, &dl, s + 52, sz - 52) != Z_OK || dl != rl;
-	W(!rc, mak4_sha256_bytes(raw, rl, g));
+	W(!rc, mkd_sha256_bytes(raw, rl, g));
 	rc = rc || !S(g, h) || walk(raw, rl, c, 0) ? -1 : 0;
 	W(!rc,
 	  (rc = mkdir_p_local(ca) < 0 ?
 	                -1 :
-	                (mak4_remove_tree(st, 0),
+	                (mkd_remove_tree(st, 0),
 	                 mkdir(st, 0755) < 0 ? -1 : walk(raw, rl, c, st))));
 	free(raw);
 	snprintf(bd, 66, "%s\n", h);
-	I(rc < 0 || mak4_write_atomic(sr, bd, 65, 0644) < 0,
-	  return mak4_remove_tree(st, 0), -1);
-	I(rename(st, tg) < 0, er = errno; mak4_remove_tree(st, 0);
+	I(rc < 0 || mkd_write_atomic(sr, bd, 65, 0644) < 0,
+	  return mkd_remove_tree(st, 0), -1);
+	I(rename(st, tg) < 0, er = errno; mkd_remove_tree(st, 0);
 	  I((er != EEXIST && er != ENOTEMPTY && er != ENOTDIR) ||
 	            !rok(tg, rd, h),
 	    return -1);
 	  goto done);
-	if (pr && !mak4_list_entries(ca, &v, 0)) {
-		for (pl = mak4_processes(&np), i = 0; i < v.n; i++) {
-			I(!mak4_starts(v.v[i], "runtime-") || S(v.v[i], rn) ||
+	if (pr && !mkd_list_entries(ca, &v, 0)) {
+		for (pl = mkd_processes(&np), i = 0; i < v.n; i++) {
+			I(!mkd_starts(v.v[i], "runtime-") || S(v.v[i], rn) ||
 			          F(ch, "%s/%s", ca, v.v[i]),
 			  continue);
 			cl = strlen(ch), hr = realpath(ch, re) != 0,
 			l = hr ? strlen(re) : 0;
 			for (u = j = 0; j < np && !u; j++)
-				u = mak4_proc_path(pl[j].kp_proc.p_pid, pb,
+				u = mkd_proc_path(pl[j].kp_proc.p_pid, pb,
 				                   4096) &&
 				    (UN(pb, ch, cl) || (hr && UN(pb, re, l)));
-			W(!u, mak4_remove_tree(ch, 0));
+			W(!u, mkd_remove_tree(ch, 0));
 		}
 		free(pl);
 		vfree(&v);

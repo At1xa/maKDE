@@ -8,8 +8,8 @@ assert(r.ok and r.code == 0, 'scripts/proc.lua /usr/bin/true failed')
 r = sp.run({ '/usr/bin/false' })
 assert(not r.ok and r.code == 1, 'scripts/proc.lua /usr/bin/false failed')
 
-r = sp.run({ '/bin/echo', 'mak4-proc-ok' }, { capture_out = true })
-assert(r.ok and r.code == 0 and r.out == 'mak4-proc-ok\n',
+r = sp.run({ '/bin/echo', 'mkd-proc-ok' }, { capture_out = true })
+assert(r.ok and r.code == 0 and r.out == 'mkd-proc-ok\n',
 	'scripts/proc.lua capture_out failed')
 
 r = sp.run({ '/bin/sleep', '5' }, { timeout_ms = 100 })

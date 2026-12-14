@@ -24,7 +24,7 @@
 #include "status-startup.h"
 
 struct launch {
-	struct mak4_status_launches *session;
+	struct mkd_status_launches *session;
 	struct launch *next;
 	dispatch_source_t source;
 	pid_t child, target;
@@ -32,13 +32,13 @@ struct launch {
 	void (^finished)(int);
 };
 
-struct mak4_status_launches {
+struct mkd_status_launches {
 	struct launch *pending;
 	unsigned refs;
 	int stopped;
 };
 
-struct mak4_owner_watch {
+struct mkd_owner_watch {
 	dispatch_source_t source;
 	pid_t pid;
 	uint64_t birth;
@@ -46,13 +46,13 @@ struct mak4_owner_watch {
 };
 
 uint64_t
-mak4_status_owner_birth(pid_t pid)
+mkd_status_owner_birth(pid_t pid)
 {
-	return mak4_process_birth(pid, 1);
+	return mkd_process_birth(pid, 1);
 }
 
 int
-mak4_status_startup_begin(struct mak4_status_startup *startup,
+mkd_status_startup_begin(struct mkd_status_startup *startup,
                           const char *token)
 {
 	char *end;
@@ -60,7 +60,7 @@ mak4_status_startup_begin(struct mak4_status_startup *startup,
 	unsigned long long birth;
 	int length;
 
-	*startup = (struct mak4_status_startup){ 0 };
+	*startup = (struct mkd_status_startup){ 0 };
 	if (!token || !*token)
 		return 1;
 	if (*token < '1' || *token > '9')
@@ -73,10 +73,10 @@ mak4_status_startup_begin(struct mak4_status_startup *startup,
 	birth = strtoull(end + 1, &end, 10);
 	if (errno || *end || !birth)
 		return 0;
-	if (mak4_status_owner_birth(pid) != birth)
+	if (mkd_status_owner_birth(pid) != birth)
 		return 1;
 	length = snprintf(startup->notice, sizeof(startup->notice),
-	                  "org.mak4.panel.status-setup.%s", token);
+	                  "org.makde.panel.status-setup.%s", token);
 	if (length < 0 || (size_t)length >= sizeof(startup->notice)) {
 		startup->notice[0] = 0;
 		return 0;
@@ -87,13 +87,13 @@ mak4_status_startup_begin(struct mak4_status_startup *startup,
 }
 
 int
-mak4_status_startup_pending(const struct mak4_status_startup *startup)
+mkd_status_startup_pending(const struct mkd_status_startup *startup)
 {
 	return startup->pending;
 }
 
 int
-mak4_status_startup_finish(struct mak4_status_startup *startup)
+mkd_status_startup_finish(struct mkd_status_startup *startup)
 {
 	int pending = startup->pending;
 
@@ -110,7 +110,7 @@ exit_source(pid_t pid)
 }
 
 void
-mak4_owner_watch_stop(struct mak4_owner_watch *watch)
+mkd_owner_watch_stop(struct mkd_owner_watch *watch)
 {
 	if (!watch || watch->cancelled)
 		return;
@@ -118,22 +118,22 @@ mak4_owner_watch_stop(struct mak4_owner_watch *watch)
 	dispatch_source_cancel(watch->source);
 }
 
-struct mak4_owner_watch *
-mak4_owner_watch_update(struct mak4_owner_watch *old, pid_t pid,
-                        void (^exited)(const struct mak4_owner_watch *))
+struct mkd_owner_watch *
+mkd_owner_watch_update(struct mkd_owner_watch *old, pid_t pid,
+                        void (^exited)(const struct mkd_owner_watch *))
 {
-	struct mak4_owner_watch *watch;
+	struct mkd_owner_watch *watch;
 	uint64_t birth;
 
 	if (pid <= 0 || !exited) {
-		mak4_owner_watch_stop(old);
+		mkd_owner_watch_stop(old);
 		return NULL;
 	}
-	birth = mak4_status_owner_birth(pid);
+	birth = mkd_status_owner_birth(pid);
 	if (old && !old->cancelled && old->pid == pid && birth &&
 	    old->birth == birth)
 		return old;
-	mak4_owner_watch_stop(old);
+	mkd_owner_watch_stop(old);
 	watch = calloc(1, sizeof(*watch));
 	if (!watch)
 		return NULL;
@@ -168,12 +168,12 @@ record_owner(const char *path, pid_t pid)
 	length = snprintf(line, sizeof(line), "%d\n", pid);
 	result = flock(fd, LOCK_EX);
 	if (!result)
-		result = mak4_write_all(fd, line, length);
+		result = mkd_write_all(fd, line, length);
 	return close(fd) < 0 ? -1 : result;
 }
 
 int
-mak4_status_record_forget(const char *path, pid_t pid)
+mkd_status_record_forget(const char *path, pid_t pid)
 {
 	struct stat st;
 	char *data = NULL, *line, *next, *end, *out;
@@ -214,17 +214,17 @@ mak4_status_record_forget(const char *path, pid_t pid)
 	if (out == data + size)
 		result = 0;
 	else if (lseek(fd, 0, SEEK_SET) == 0 &&
-	         !mak4_write_all(fd, data, out - data))
+	         !mkd_write_all(fd, data, out - data))
 		result = ftruncate(fd, out - data);
 done:
 	free(data);
 	return close(fd) < 0 ? -1 : result;
 }
 
-struct mak4_status_launches *
-mak4_status_launches_create(void)
+struct mkd_status_launches *
+mkd_status_launches_create(void)
 {
-	struct mak4_status_launches *session = calloc(1, sizeof(*session));
+	struct mkd_status_launches *session = calloc(1, sizeof(*session));
 
 	if (session)
 		session->refs = 1;
@@ -232,7 +232,7 @@ mak4_status_launches_create(void)
 }
 
 static void
-release_session(struct mak4_status_launches *session)
+release_session(struct mkd_status_launches *session)
 {
 	if (!--session->refs)
 		free(session);
@@ -253,7 +253,7 @@ static void
 on_exit(void *context)
 {
 	struct launch *job = context, **link;
-	struct mak4_status_launches *session = job->session;
+	struct mkd_status_launches *session = job->session;
 	int code;
 
 	if (session->stopped)
@@ -262,17 +262,17 @@ on_exit(void *context)
 	for (link = &session->pending; *link != job; link = &(*link)->next)
 		;
 	*link = job->next;
-	code = mak4_wait(job->child, NULL);
+	code = mkd_wait(job->child, NULL);
 	dispatch_source_cancel(job->source);
 	if (code)
 		fprintf(stderr, "Panel: pid %d status update failed\n",
 		        job->target);
 	job->finished(!code &&
-	              mak4_status_owner_birth(job->target) == job->birth);
+	              mkd_status_owner_birth(job->target) == job->birth);
 }
 
 void
-mak4_status_launches_stop(struct mak4_status_launches *session)
+mkd_status_launches_stop(struct mkd_status_launches *session)
 {
 	struct launch *job;
 
@@ -282,7 +282,7 @@ mak4_status_launches_stop(struct mak4_status_launches *session)
 	while ((job = session->pending)) {
 		session->pending = job->next;
 		dispatch_source_cancel(job->source);
-		mak4_wait(job->child, NULL);
+		mkd_wait(job->child, NULL);
 	}
 	release_session(session);
 }
@@ -308,9 +308,9 @@ spawn_status(const char *root, const char *state, pid_t pid)
 	snprintf(number, sizeof(number), "%d", pid);
 	fd = open(log, O_WRONLY | O_APPEND | O_CLOEXEC);
 	if (fd < 0)
-		return mak4_spawn_env(argv, NULL, MAK4_FD_NULL,
-		                      MAK4_FD_INHERIT, MAK4_FD_INHERIT, NULL);
-	child = mak4_spawn_env(argv, NULL, MAK4_FD_NULL, fd, fd, NULL);
+		return mkd_spawn_env(argv, NULL, MKD_FD_NULL,
+		                      MKD_FD_INHERIT, MKD_FD_INHERIT, NULL);
+	child = mkd_spawn_env(argv, NULL, MKD_FD_NULL, fd, fd, NULL);
 	saved = errno;
 	close(fd);
 	errno = saved;
@@ -318,17 +318,17 @@ spawn_status(const char *root, const char *state, pid_t pid)
 }
 
 int
-mak4_status_launch(struct mak4_status_launches *session, id root, id state,
+mkd_status_launch(struct mkd_status_launches *session, id root, id state,
                    pid_t pid, void (^finished)(int))
 {
 	struct launch *job;
-	const char *dir = mak4_cstr(root), *records = mak4_cstr(state);
+	const char *dir = mkd_cstr(root), *records = mkd_cstr(state);
 	uint64_t birth;
 
 	if (!session || session->stopped || !finished || !dir || !records ||
 	    pid <= 0)
 		return 0;
-	birth = mak4_status_owner_birth(pid);
+	birth = mkd_status_owner_birth(pid);
 	if (!birth || !(job = calloc(1, sizeof(*job))))
 		return 0;
 	job->finished = Block_copy(finished);
@@ -344,7 +344,7 @@ mak4_status_launch(struct mak4_status_launches *session, id root, id state,
 	}
 	job->source = exit_source(job->child);
 	if (!job->source) {
-		mak4_wait(job->child, NULL);
+		mkd_wait(job->child, NULL);
 		goto fail;
 	}
 	job->session = session;

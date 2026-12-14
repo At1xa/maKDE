@@ -14,7 +14,7 @@ Run **make test-suite** (`tests/panel-background.c`) to verify
 floating, non-floating and bottom panel geometry and mask compaction offline.
 
 Host panel backgrounds (`src/menubar/panel-background.c`) compose panels directly on the
-GPU from retained exported piece textures (`mak4_panel_assets_retain`).
+GPU from retained exported piece textures (`mkd_panel_assets_retain`).
 Nine-slice `CALayer` groups (`frameLayer` and `opaqueLayer`) lay out pieces
 with a `mask-*` group for `compose` frames and `CAReplicatorLayer` for tiled
 centers. Continuous floating geometry updates reposition the nine pieces with

@@ -7,9 +7,9 @@
 #include "image-uuid.h"
 #include "native-titles.h"
 extern id NSApp;
-struct Mak4NativeTitles mak4_nt;
+struct MkdNativeTitles mkd_nt;
 static int rem;
-static struct mak4_hook hk[3];
+static struct mkd_hook hk[3];
 static id hs;
 #define LDW "NSMenuBarLocalDisplayWindow"
 #define RMB "NSRemoteMenuBarImpl"
@@ -20,13 +20,13 @@ static id hs;
          method_getImplementation(hk[i].method) == hk[i].replacement)
 #define PBI "NSMenuBarPresentationInstance"
 #define IMPL()                                                            \
-        (mak4_appkit_method(objc_getClass(PBI), "menuBarImpl", "@16@0:8", \
+        (mkd_appkit_method(objc_getClass(PBI), "menuBarImpl", "@16@0:8", \
                             1) ?                                          \
                  MC(PBI, "menuBarImpl") :                                 \
                  0)
 #define PUSH()                                                           \
         (NSApp && MID(NSApp, "mainMenu") &&                              \
-                         mak4_appkit_method(objc_getClass("NSMenu"),     \
+                         mkd_appkit_method(objc_getClass("NSMenu"),     \
                                             "_agent_pushMenuBarItems",   \
                                             "v16@0:8", 0) ?              \
                  MV(MID(NSApp, "mainMenu"), "_agent_pushMenuBarItems") : \
@@ -39,26 +39,26 @@ allhosts(void)
 	Ivar f;
 	hs ? MV1(r, "addObjectsFromArray:", id, MID(hs, "allObjects")) :
 	     (void)0;
-	if (!mak4_appkit_method(g, "shared", "@16@0:8", 1))
+	if (!mkd_appkit_method(g, "shared", "@16@0:8", 1))
 		return MID(r, "allObjects");
-	if (!mak4_kind((o = MID(g, "shared")), "NSMenuBarWindowManager"))
+	if (!mkd_kind((o = MID(g, "shared")), "NSMenuBarWindowManager"))
 		return 0;
 	if ((f = class_getInstanceVariable(g, "_windowsByDisplay")) &&
 	    !strcmp(ivar_getTypeEncoding(f), "@\"NSMutableDictionary\"") &&
-	    mak4_kind((v = object_getIvar(o, f)), "NSDictionary"))
+	    mkd_kind((v = object_getIvar(o, f)), "NSDictionary"))
 		MV1(r, "addObjectsFromArray:", id, MID(v, "allValues"));
 	if ((f = class_getInstanceVariable(g, "_mainWindow")) &&
 	    !strcmp(ivar_getTypeEncoding(f), "@\"NSMenuBarDisplayWindow\"") &&
 	    (v = object_getIvar(o, f)))
-		mak4_add(r, v);
+		mkd_add(r, v);
 	return MID(r, "allObjects");
 }
 static void
 on_void(id o, SEL s)
 {
 	int m = s == sel_registerName("setAsMainMenuBar");
-	if (mak4_nt.act)
-		!m ? mak4_add(hs, o) : (void)0, mak4_nt.blk++;
+	if (mkd_nt.act)
+		!m ? mkd_add(hs, o) : (void)0, mkd_nt.blk++;
 	else if (hk[m * 2].original)
 		((void (*)(id, SEL))hk[m * 2].original)(o, s);
 }
@@ -82,7 +82,7 @@ agentm(void)
 static void
 setritems(id o, SEL s, id it, id h)
 {
-	mak4_nt.act ? (mak4_nt.pub += mak4_count(it) != 0, mak4_nt.blk++,
+	mkd_nt.act ? (mkd_nt.pub += mkd_count(it) != 0, mkd_nt.blk++,
 	               it = MC("NSArray", "array")) :
 		      0;
 	hk[1].original ?
@@ -90,23 +90,23 @@ setritems(id o, SEL s, id it, id h)
 		(void)0;
 }
 void
-mak4_native_titles_retire(id h)
+mkd_native_titles_retire(id h)
 {
 	id w;
-	if (mak4_kind(h, RMB)) {
+	if (mkd_kind(h, RMB)) {
 		MV(h, "clearAsMainMenuBar");
 		return PUSH();
 	}
-	if (!mak4_kind(h, LDW))
+	if (!mkd_kind(h, LDW))
 		return;
-	hs ? mak4_add(hs, h) : (void)0;
-	mak4_kind((w = MID(h, RW)), "NSArray") ?
-		(mak4_nt.ret += mak4_count(w)) :
+	hs ? mkd_add(hs, h) : (void)0;
+	mkd_kind((w = MID(h, RW)), "NSArray") ?
+		(mkd_nt.ret += mkd_count(w)) :
 		0;
 	MV(h, "_removeAllReplicants");
 }
 int
-mak4_native_titles_admitted(int hok)
+mkd_native_titles_admitted(int hok)
 {
 	static const char *const cs[5] = { RMB, "NSMenu", LDW, PBI,
 	                                   "NSMenuBarWindowManager" };
@@ -120,8 +120,8 @@ mak4_native_titles_admitted(int hok)
 		"menuBarImpl\0shared\0";
 	const char *ci = "000122222234", *ei = "001000002222", *p = ss;
 	id im = IMPL(), ls;
-	size_t i, isr = mak4_kind(im, RMB);
-	if (mak4_nt.act && hok) {
+	size_t i, isr = mkd_kind(im, RMB);
+	if (mkd_nt.act && hok) {
 		if (isr || !HK(0))
 			return isr && HK(1) && HK(2);
 	} else {
@@ -129,17 +129,17 @@ mak4_native_titles_admitted(int hok)
 			return 0;
 		for (i = 0; i < (isr ? 4UL : 12UL); i++, p += strlen(p) + 1)
 			if ((isr || i >= 4) &&
-			    !mak4_appkit_method(objc_getClass(cs[ci[i] - '0']),
+			    !mkd_appkit_method(objc_getClass(cs[ci[i] - '0']),
 			                        p, es[ei[i] - '0'], i >= 10))
 				return 0;
 		if (isr)
 			return 1;
 	}
 	if (!(ls = allhosts()) ||
-	    (im && !mak4_appkit_method(object_getClass(im), LMB, es[1], 0)))
+	    (im && !mkd_appkit_method(object_getClass(im), LMB, es[1], 0)))
 		return 0;
-	for (i = 0; i < mak4_count(ls); i++)
-		if (!mak4_kind(mak4_at(ls, i), LDW))
+	for (i = 0; i < mkd_count(ls); i++)
+		if (!mkd_kind(mkd_at(ls, i), LDW))
 			return 0;
 	return 1;
 }
@@ -149,91 +149,91 @@ start_remote(id im)
 	Method a = agentm(), m = 0;
 	if (!a ||
 	    (!hk[2].method &&
-	     !(m = mak4_appkit_method(objc_getClass(RMB), "setAsMainMenuBar",
+	     !(m = mkd_appkit_method(objc_getClass(RMB), "setAsMainMenuBar",
 	                              "v16@0:8", 0))))
 		return 0;
-	!hk[2].method ? mak4_hook_install(&hk[2], m, (IMP)on_void) : (void)0;
-	rem = mak4_nt.act = 1;
-	mak4_hook_install(&hk[1], a, (IMP)setritems);
+	!hk[2].method ? mkd_hook_install(&hk[2], m, (IMP)on_void) : (void)0;
+	rem = mkd_nt.act = 1;
+	mkd_hook_install(&hk[1], a, (IMP)setritems);
 	MV(im, "clearAsMainMenuBar");
 	PUSH();
 	return 1;
 }
 int
-mak4_native_titles_start(void)
+mkd_native_titles_start(void)
 {
 	Method m;
 	id im, ls, h, w;
 	size_t i;
-	int was = mak4_nt.act;
+	int was = mkd_nt.act;
 	if (was && rem && HK(1) && HK(2))
 		return 1;
 	im = IMPL();
-	if (!was && !mak4_native_titles_admitted(0))
+	if (!was && !mkd_native_titles_admitted(0))
 		return 0;
-	if ((!was || !rem) && mak4_kind(im, RMB))
+	if ((!was || !rem) && mkd_kind(im, RMB))
 		return start_remote(im) || was;
 	if (!was) {
-		m = mak4_appkit_method(objc_getClass(LDW),
+		m = mkd_appkit_method(objc_getClass(LDW),
 		                       "_ensureReplicantWindows", "v16@0:8",
 		                       0);
-		hs = (id)CFRetain(mak4_weakset());
+		hs = (id)CFRetain(mkd_weakset());
 		rem = 0;
-		mak4_nt.act = 1;
-		mak4_hook_install(&hk[0], m, (IMP)on_void);
+		mkd_nt.act = 1;
+		mkd_hook_install(&hk[0], m, (IMP)on_void);
 	}
 	if (!HK(1) && (m = agentm()))
-		mak4_hook_install(&hk[1], m, (IMP)setritems);
+		mkd_hook_install(&hk[1], m, (IMP)setritems);
 	if (rem)
 		return 1;
-	for (ls = allhosts(), i = 0; i < mak4_count(ls); i++)
+	for (ls = allhosts(), i = 0; i < mkd_count(ls); i++)
 		if (!was ||
-		    (mak4_kind((h = mak4_at(ls, i)), LDW) &&
-		     mak4_kind((w = MID(h, RW)), "NSArray") && mak4_count(w)))
-			mak4_native_titles_retire(mak4_at(ls, i));
+		    (mkd_kind((h = mkd_at(ls, i)), LDW) &&
+		     mkd_kind((w = MID(h, RW)), "NSArray") && mkd_count(w)))
+			mkd_native_titles_retire(mkd_at(ls, i));
 	return !was ? PUSH() : (void)0, 1;
 }
 unsigned long
-mak4_native_titles_windows(void)
+mkd_native_titles_windows(void)
 {
 	size_t n = 0, i;
 	id ls, h, w;
-	for (ls = rem ? 0 : allhosts(), i = 0; i < mak4_count(ls); i++)
-		if (mak4_kind((h = mak4_at(ls, i)), LDW) &&
-		    mak4_kind((w = MID(h, RW)), "NSArray"))
-			n += mak4_count(w);
+	for (ls = rem ? 0 : allhosts(), i = 0; i < mkd_count(ls); i++)
+		if (mkd_kind((h = mkd_at(ls, i)), LDW) &&
+		    mkd_kind((w = MID(h, RW)), "NSArray"))
+			n += mkd_count(w);
 	return n;
 }
 void
-mak4_native_titles_restore(void)
+mkd_native_titles_restore(void)
 {
 	id im, ls, h;
 	size_t i;
 	int wr = rem;
-	if (!mak4_nt.act)
+	if (!mkd_nt.act)
 		return;
-	mak4_nt.act = rem = 0;
-	mak4_hook_table_remove(hk, 3);
-	for (ls = wr ? 0 : allhosts(), i = 0; i < mak4_count(ls); i++)
-		if (mak4_kind((h = mak4_at(ls, i)), LDW)) {
+	mkd_nt.act = rem = 0;
+	mkd_hook_table_remove(hk, 3);
+	for (ls = wr ? 0 : allhosts(), i = 0; i < mkd_count(ls); i++)
+		if (mkd_kind((h = mkd_at(ls, i)), LDW)) {
 			MV(h, "_reconfigDisplay");
 			MV(h, "_ensureReplicantWindows");
 			MV(h, "_applyFrameToReplicants");
 		}
 	PUSH();
 	im = IMPL();
-	if (wr && NSApp && MB(NSApp, "isActive") && mak4_kind(im, RMB)) {
+	if (wr && NSApp && MB(NSApp, "isActive") && mkd_kind(im, RMB)) {
 		MV(im, "setAsMainMenuBar");
 		MV1(im, LMB, BOOL, YES);
-	} else if (!wr && mak4_appkit_method(object_getClass(im), LMB,
+	} else if (!wr && mkd_appkit_method(object_getClass(im), LMB,
 	                                     "v20@0:8B16", 0))
 		MV1(im, LMB, BOOL, YES);
-	mak4_assign(&hs, 0);
+	mkd_assign(&hs, 0);
 }
 int
-mak4_native_titles_clear(void)
+mkd_native_titles_clear(void)
 {
-	if (mak4_nt.act)
+	if (mkd_nt.act)
 		return 0;
-	return mak4_hook_table_remove(hk, 3) && !hs;
+	return mkd_hook_table_remove(hk, 3) && !hs;
 }

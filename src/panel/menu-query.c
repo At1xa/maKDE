@@ -6,13 +6,13 @@
 
 #include "menu-query.h"
 
-struct mak4_menu_query {
+struct mkd_menu_query {
 	int stop, refs;
 	void (^done)(CFArrayRef);
 };
 
 static CFArrayRef
-ax_copy_children(AXUIElementRef element, mak4_menu_attribute attr)
+ax_copy_children(AXUIElementRef element, mkd_menu_attribute attr)
 {
 	CFTypeRef children = 0;
 
@@ -25,7 +25,7 @@ ax_copy_children(AXUIElementRef element, mak4_menu_attribute attr)
 }
 
 static void
-menu_query_release(struct mak4_menu_query *q)
+menu_query_release(struct mkd_menu_query *q)
 {
 	if (__atomic_sub_fetch(&q->refs, 1, __ATOMIC_ACQ_REL))
 		return;
@@ -63,7 +63,7 @@ menu_query_add(CFMutableArrayRef items, AXUIElementRef element,
 }
 
 static CFMutableArrayRef
-menu_query_collect(pid_t pid, mak4_menu_attribute attr)
+menu_query_collect(pid_t pid, mkd_menu_attribute attr)
 {
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	CFMutableArrayRef items =
@@ -121,11 +121,11 @@ menu_query_collect(pid_t pid, mak4_menu_attribute attr)
 	return items;
 }
 
-struct mak4_menu_query *
-mak4_menu_query_start(pid_t pid, mak4_menu_attribute attr,
+struct mkd_menu_query *
+mkd_menu_query_start(pid_t pid, mkd_menu_attribute attr,
                       void (^done)(CFArrayRef))
 {
-	struct mak4_menu_query *q = calloc(1, sizeof(*q));
+	struct mkd_menu_query *q = calloc(1, sizeof(*q));
 	dispatch_queue_t queue =
 		dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
 
@@ -147,7 +147,7 @@ mak4_menu_query_start(pid_t pid, mak4_menu_attribute attr,
 }
 
 void
-mak4_menu_query_stop(struct mak4_menu_query *q)
+mkd_menu_query_stop(struct mkd_menu_query *q)
 {
 	if (q && !__atomic_exchange_n(&q->stop, 1, __ATOMIC_ACQ_REL))
 		menu_query_release(q);

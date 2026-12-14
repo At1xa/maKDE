@@ -2,9 +2,9 @@ Release injection mappings after native worker exit.
 
 ## Synopsis
 
-**mak4-reclaim --detach** *pid birth code code-size data data-size* [*offered-right*]
+**mkd-reclaim --detach** *pid birth code code-size data data-size* [*offered-right*]
 
-**mak4-reclaim --foreground** *pid birth code code-size data data-size* [*offered-right*]
+**mkd-reclaim --foreground** *pid birth code code-size data data-size* [*offered-right*]
 
 Either form also accepts *bootstrap-id stack stack-size* after *offered-right*.
 
@@ -65,8 +65,8 @@ The probe uses this mode to check the result.
 
 ## Environment
 
-- **MAK4_RECLAIMER**: Loader-side override of the helper executable path.
-  Without the variable, the loader uses `mak4-reclaim` beside its executable.
+- **MKD_RECLAIMER**: Loader-side override of the helper executable path.
+  Without the variable, the loader uses `mkd-reclaim` beside its executable.
   Temporary injection test controllers use the override.
 
 ## Files

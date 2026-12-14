@@ -2,7 +2,7 @@
 
 ### Commands
 
-- [Mak4](Commands/Mak4.md)
+- [Mkd](Commands/Mkd.md)
 
 ### Library
 

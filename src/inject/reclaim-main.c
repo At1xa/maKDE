@@ -32,9 +32,9 @@ main(int ac, char **av)
 		return 1;
 	if (det && ch)
 		return 0;
-	r = mak4_inject_reclaim((pid_t)v[0], v[1], v[2], v[3], v[4], v[5],
+	r = mkd_inject_reclaim((pid_t)v[0], v[1], v[2], v[3], v[4], v[5],
 	                        (uint32_t)v[6], v[7], v[8], v[9]);
 	if (r)
-		syslog(LOG_ERR, "mak4-reclaim: pid %d failed", (int)v[0]);
+		syslog(LOG_ERR, "mkd-reclaim: pid %d failed", (int)v[0]);
 	return r;
 }

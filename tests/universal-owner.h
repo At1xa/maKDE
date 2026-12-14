@@ -2,18 +2,18 @@
 /* Requires CoreGraphics, mach/mach.h, stddef.h and stdint.h. */
 
 enum {
-	MAK4_OWNERSHIP_ENTITLED_UNIVERSAL = 1 << 0,
-	MAK4_OWNERSHIP_ENTITLED_WINDOWMANAGER = 1 << 1,
-	MAK4_OWNERSHIP_ENTITLED_SYSTEM_GESTURES = 1 << 2,
-	MAK4_OWNERSHIP_ENTITLED_DESKTOP_EFFECTS = 1 << 3,
-	MAK4_OWNERSHIP_ENTITLED_WALLPAPER = 1 << 4,
-	MAK4_OWNERSHIP_ENTITLED_WM_CLIENT = 1 << 5,
-	MAK4_OWNERSHIP_ENTITLED_DOCK_SPACES = 1 << 6
+	MKD_OWNERSHIP_ENTITLED_UNIVERSAL = 1 << 0,
+	MKD_OWNERSHIP_ENTITLED_WINDOWMANAGER = 1 << 1,
+	MKD_OWNERSHIP_ENTITLED_SYSTEM_GESTURES = 1 << 2,
+	MKD_OWNERSHIP_ENTITLED_DESKTOP_EFFECTS = 1 << 3,
+	MKD_OWNERSHIP_ENTITLED_WALLPAPER = 1 << 4,
+	MKD_OWNERSHIP_ENTITLED_WM_CLIENT = 1 << 5,
+	MKD_OWNERSHIP_ENTITLED_DOCK_SPACES = 1 << 6
 };
 
-extern const uint8_t mak4_skylight_26b131_uuid[16];
+extern const uint8_t mkd_skylight_26b131_uuid[16];
 
-struct mak4_dock_ownership_contract {
+struct mkd_dock_ownership_contract {
 	int skylight_admitted;
 	int skylight_uuid_valid;
 	uint8_t skylight_uuid[16];
@@ -30,10 +30,10 @@ struct mak4_dock_ownership_contract {
 	int amfi_entitled_exit;
 };
 
-uint32_t mak4_dock_ownership_entitlements(void);
-int mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out);
-int mak4_dock_ownership_amfi_probe(const char *helper, int *plain_exit,
+uint32_t mkd_dock_ownership_entitlements(void);
+int mkd_dock_ownership_probe(struct mkd_dock_ownership_contract *out);
+int mkd_dock_ownership_amfi_probe(const char *helper, int *plain_exit,
                                    int *entitled_sig, int *entitled_exit);
-int mak4_dock_ownership_transferable(
-	const struct mak4_dock_ownership_contract *contract);
-void mak4_dock_ownership_format_uuid(const uint8_t uuid[16], char out[37]);
+int mkd_dock_ownership_transferable(
+	const struct mkd_dock_ownership_contract *contract);
+void mkd_dock_ownership_format_uuid(const uint8_t uuid[16], char out[37]);

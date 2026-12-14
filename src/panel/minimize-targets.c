@@ -24,8 +24,8 @@ valid_rect(CGRect r)
 }
 
 static void
-pick_best(const struct Mak4MinimizeQuery *qp,
-          const struct Mak4MinimizeTarget *t, struct Mak4MinimizeTarget *best,
+pick_best(const struct MkdMinimizeQuery *qp,
+          const struct MkdMinimizeTarget *t, struct MkdMinimizeTarget *best,
           double *best_area, int *hit)
 {
 	CGRect ov = valid_rect(qp->bounds) ?
@@ -41,14 +41,14 @@ pick_best(const struct Mak4MinimizeQuery *qp,
 }
 
 CFDataRef
-mak4_minimize_targets_query(id host, id wins, const CGRect *base_frames,
+mkd_minimize_targets_query(id host, id wins, const CGRect *base_frames,
                             size_t base_frame_count, id cur, CFDataRef req)
 {
 	CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
 	id scrs, w, ap, its, btns, it, pids, btn;
-	struct Mak4MinimizeQuery q;
-	struct Mak4MinimizeTarget t, best = { 0 };
-	const struct Mak4MinimizeQuery *qp = NULL;
+	struct MkdMinimizeQuery q;
+	struct MkdMinimizeTarget t, best = { 0 };
+	const struct MkdMinimizeQuery *qp = NULL;
 	size_t i, j, m, k, nw, ni, nb;
 	double top, best_area = -1, qarea = 0;
 	int hit = 0, have_target = 0, use_cur = 0;
@@ -72,24 +72,24 @@ mak4_minimize_targets_query(id host, id wins, const CGRect *base_frames,
 		pidforpsn = dlsym(RTLD_DEFAULT, "GetProcessPID");
 	have_target = qp && pidforpsn && !pidforpsn(qp->psn, &target_pid) &&
 	              target_pid > 0;
-	scrs = mak4_screens();
-	if ((!have_target && !psnforpid) || !mak4_count(scrs) ||
-	    !(nw = mak4_count(wins)))
+	scrs = mkd_screens();
+	if ((!have_target && !psnforpid) || !mkd_count(scrs) ||
+	    !(nw = mkd_count(wins)))
 		return out;
-	top = CGRectGetMaxY(mak4_frame(mak4_at(scrs, 0)));
-	use_cur = cur && mak4_count(cur) > 0;
+	top = CGRectGetMaxY(mkd_frame(mkd_at(scrs, 0)));
+	use_cur = cur && mkd_count(cur) > 0;
 	for (i = use_cur ? MSG(size_t, cur, "firstIndex") : 0; i < nw;
 	     i = use_cur ? MSG1(size_t, cur, "indexGreaterThanIndex:", size_t,
 	                        i) :
 	                   i + 1) {
-		w = mak4_at(wins, i);
+		w = mkd_at(wins, i);
 		if (!use_cur && !MB(w, "isOnActiveSpace"))
 			continue;
 		off = CGPointZero;
-		s = mak4_frame(MID(w, "screen"));
+		s = mkd_frame(MID(w, "screen"));
 		if (base_frames && i < base_frame_count &&
-		    mak4_responds(w, "isVisible") && !mak4_visible(w)) {
-			wf = mak4_frame(w);
+		    mkd_responds(w, "isVisible") && !mkd_visible(w)) {
+			wf = mkd_frame(w);
 			bf = base_frames[i];
 			if (valid_rect(bf))
 				off = CGPointMake(bf.origin.x - wf.origin.x,
@@ -100,27 +100,27 @@ mak4_minimize_targets_query(id host, id wins, const CGRect *base_frames,
 			MV(ap, "layoutSubtreeIfNeeded");
 		its = MID(ap, "items");
 		btns = MID(ap, "taskButtons");
-		ni = mak4_count(its);
-		nb = mak4_count(btns);
+		ni = mkd_count(its);
+		nb = mkd_count(btns);
 		for (j = 0, m = 0; j < nb && m < ni; j++, m++) {
 			while (m < ni &&
-			       mak4_eq(mak4_get((it = mak4_at(its, m)),
+			       mkd_eq(mkd_get((it = mkd_at(its, m)),
 			                        "role"),
 			               (id)CFSTR("spacer")))
 				m++;
 			if (m >= ni ||
-			    !mak4_count((pids = mak4_get(it, "pids"))))
+			    !mkd_count((pids = mkd_get(it, "pids"))))
 				continue;
 			if (have_target) {
-				size_t np = mak4_count(pids);
+				size_t np = mkd_count(pids);
 				for (k = 0; k < np; k++)
-					if (MSG(int, mak4_at(pids, k),
+					if (MSG(int, mkd_at(pids, k),
 					        "intValue") == target_pid)
 						break;
 				if (k == np)
 					continue;
 			}
-			btn = mak4_at(btns, j);
+			btn = mkd_at(btns, j);
 			*ic = MSG1(CGRect, w, "convertRectToScreen:", CGRect,
 			           MSG2(CGRect, btn,
 			                "convertRect:toView:", CGRect,
@@ -147,8 +147,8 @@ mak4_minimize_targets_query(id host, id wins, const CGRect *base_frames,
 				pick_best(qp, &t, &best, &best_area, &hit);
 				break;
 			}
-			for (k = 0; k < mak4_count(pids); k++) {
-				if (psnforpid(MSG(int, mak4_at(pids, k),
+			for (k = 0; k < mkd_count(pids); k++) {
+				if (psnforpid(MSG(int, mkd_at(pids, k),
 				                  "intValue"),
 				              t.psn))
 					continue;

@@ -59,7 +59,7 @@ load(void)
 		for (i = 0; i < 8; i++)
 			CHECK(dlopen(image, RTLD_NOW | RTLD_NOLOAD));
 	if (resident && cycles > 0) {
-		const char *(*rearm)(const char *, const char *) = dlsym(handle, "mak4_menubar_rearm");
+		const char *(*rearm)(const char *, const char *) = dlsym(handle, "mkd_menubar_rearm");
 		CHECK(rearm && !strcmp(rearm("rearm", ""), "PASS\n"));
 	}
 	if (!cycles || resident) reject_styling(run);
@@ -108,8 +108,8 @@ int
 main(int argc, char **argv)
 {
 	if (argc != 2 || !realpath(argv[1], image)) return 2;
-	resident = getenv("MAK4_TEST_RESIDENT") != NULL;
-	snprintf(report, sizeof(report), "/private/tmp/mak4-server-unload-%d", getpid());
+	resident = getenv("MKD_TEST_RESIDENT") != NULL;
+	snprintf(report, sizeof(report), "/private/tmp/mkd-server-unload-%d", getpid());
 	load();
 	CFRunLoopRun();
 	return 1;

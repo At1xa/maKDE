@@ -2,7 +2,7 @@
 -- state fallbacks and the button size fitted into the 22 pt square.
 local proc = dofile((debug.getinfo(1, "S").source:sub(2):match("^(.*)/") or ".") .. "/../scripts/proc.lua")
 local tool = arg[1] or "build/aurorae-export"
-local root = proc.mkdtemp("/tmp/mak4-aurorae")
+local root = proc.mkdtemp("/tmp/mkd-aurorae")
 local theme, out = root .. "/fixture", root .. "/out"
 proc.mkdir_p(theme)
 

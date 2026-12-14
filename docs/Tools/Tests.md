@@ -111,7 +111,7 @@ that policy across the repository.
 
 - **make test-suite**: Runs all pure-C, LuaJIT and manual contract tests,
   including `tests/windowserver-replace.c`, `tests/panel-background.c`,
-  `tests/mak4-cli.c`, `tests/server-settings.lua`, `tests/aurorae-export.lua`,
+  `tests/mkd-cli.c`, `tests/server-settings.lua`, `tests/aurorae-export.lua`,
   `tests/icon-lookup.lua`, `tests/proc.lua`, `tests/work-area.c`,
   `tests/language-policy.lua`, `tests/tray-expander.c`, `tests/code-page.c`
   and `test-manuals`. Live Dock retirement and minimize checks use

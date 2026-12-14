@@ -20,15 +20,15 @@
 #include "space-state.h"
 #include "window-query.h"
 
-struct mak4_space_entry {
-	struct mak4_space_entry *next;
+struct mkd_space_entry {
+	struct mkd_space_entry *next;
 	char *key;
 	pid_t front, owner;
 	uint64_t rev_sp;
 	double rev;
 	int rev_ok, docked;
 };
-struct mak4_reveal_events {
+struct mkd_reveal_events {
 	CFRunLoopSourceRef src;
 	mach_port_t port;
 	int tok, stop;
@@ -36,18 +36,18 @@ struct mak4_reveal_events {
 	void (^cb)(void);
 };
 
-static struct mak4_space_entry *
-entry_find(struct mak4_space_entry *e, const char *key)
+static struct mkd_space_entry *
+entry_find(struct mkd_space_entry *e, const char *key)
 {
 	for (; e && strcmp(e->key, key); e = e->next)
 		;
 	return e;
 }
 
-static struct mak4_space_entry *
-entry_get(struct mak4_space_entry **link, const char *key)
+static struct mkd_space_entry *
+entry_get(struct mkd_space_entry **link, const char *key)
 {
-	struct mak4_space_entry *e;
+	struct mkd_space_entry *e;
 
 	for (; *link && strcmp((*link)->key, key) < 0; link = &(*link)->next)
 		;
@@ -61,9 +61,9 @@ entry_get(struct mak4_space_entry **link, const char *key)
 }
 
 static void
-entry_prune(struct mak4_space_entry **link, CFSetRef keep)
+entry_prune(struct mkd_space_entry **link, CFSetRef keep)
 {
-	struct mak4_space_entry *e;
+	struct mkd_space_entry *e;
 	CFStringRef s;
 	int kept;
 
@@ -85,9 +85,9 @@ entry_prune(struct mak4_space_entry **link, CFSetRef keep)
 }
 
 static void
-entry_clear(struct mak4_space_entry **head)
+entry_clear(struct mkd_space_entry **head)
 {
-	struct mak4_space_entry *e, *next;
+	struct mkd_space_entry *e, *next;
 
 	for (e = *head; e; e = next) {
 		next = e->next;
@@ -103,11 +103,11 @@ static double (*reveal_fn)(uint64_t);
 static void
 resolve_reveal(void)
 {
-	reveal_fn = mak4_skylight_sym("SLSGetSpaceMenuBarReveal");
+	reveal_fn = mkd_skylight_sym("SLSGetSpaceMenuBarReveal");
 }
 
 double
-mak4_space_reveal_read(uint64_t space)
+mkd_space_reveal_read(uint64_t space)
 {
 	double v;
 
@@ -121,10 +121,10 @@ mak4_space_reveal_read(uint64_t space)
 }
 
 double
-mak4_space_reveal_default(struct mak4_space_state *state, const char *key,
+mkd_space_reveal_default(struct mkd_space_state *state, const char *key,
                           uint64_t space, int refresh, double fallback)
 {
-	struct mak4_space_entry *e = entry_get(&state->entries, key);
+	struct mkd_space_entry *e = entry_get(&state->entries, key);
 	double v;
 
 	if (e->rev_sp != space) {
@@ -135,7 +135,7 @@ mak4_space_reveal_default(struct mak4_space_state *state, const char *key,
 	if (!e->rev_ok)
 		e->rev = fallback;
 	if (refresh || !e->rev_ok) {
-		if ((v = mak4_space_reveal_read(space)) >= 0) {
+		if ((v = mkd_space_reveal_read(space)) >= 0) {
 			e->rev = v;
 			e->rev_ok = 1;
 		} else {
@@ -147,18 +147,18 @@ mak4_space_reveal_default(struct mak4_space_state *state, const char *key,
 }
 
 void
-mak4_space_reveals_invalidate(struct mak4_space_state *state)
+mkd_space_reveals_invalidate(struct mkd_space_state *state)
 {
-	struct mak4_space_entry *e;
+	struct mkd_space_entry *e;
 
 	for (e = state->entries; e; e = e->next)
 		e->rev_ok = 0;
 }
 
 void
-mak4_space_reveals_reset(struct mak4_space_state *state)
+mkd_space_reveals_reset(struct mkd_space_state *state)
 {
-	struct mak4_space_entry *e;
+	struct mkd_space_entry *e;
 
 	for (e = state->entries; e; e = e->next) {
 		e->rev = 0;
@@ -167,42 +167,42 @@ mak4_space_reveals_reset(struct mak4_space_state *state)
 }
 
 pid_t
-mak4_space_owner(const struct mak4_space_state *state, const char *key)
+mkd_space_owner(const struct mkd_space_state *state, const char *key)
 {
-	struct mak4_space_entry *e = entry_find(state->entries, key);
+	struct mkd_space_entry *e = entry_find(state->entries, key);
 
 	return e ? e->owner : 0;
 }
 
 pid_t
-mak4_space_front(const struct mak4_space_state *state, const char *key)
+mkd_space_front(const struct mkd_space_state *state, const char *key)
 {
-	struct mak4_space_entry *e = entry_find(state->entries, key);
+	struct mkd_space_entry *e = entry_find(state->entries, key);
 
 	return e ? e->front : 0;
 }
 
 void
-mak4_space_set_front(struct mak4_space_state *state, const char *key,
+mkd_space_set_front(struct mkd_space_state *state, const char *key,
                      pid_t pid)
 {
 	entry_get(&state->entries, key)->front = pid;
 }
 
 pid_t
-mak4_space_select_owner(struct mak4_space_state *state, const char *key,
+mkd_space_select_owner(struct mkd_space_state *state, const char *key,
                         pid_t fallback)
 {
-	struct mak4_space_entry *e = entry_get(&state->entries, key);
+	struct mkd_space_entry *e = entry_get(&state->entries, key);
 
 	e->owner = e->front > 0 ? e->front : fallback;
 	return e->owner;
 }
 
 void
-mak4_space_forget_pid(struct mak4_space_state *state, pid_t pid)
+mkd_space_forget_pid(struct mkd_space_state *state, pid_t pid)
 {
-	struct mak4_space_entry *e;
+	struct mkd_space_entry *e;
 
 	for (e = state->entries; e; e = e->next) {
 		if (e->front == pid)
@@ -213,33 +213,33 @@ mak4_space_forget_pid(struct mak4_space_state *state, pid_t pid)
 }
 
 void
-mak4_space_clear(struct mak4_space_state *state)
+mkd_space_clear(struct mkd_space_state *state)
 {
 	entry_clear(&state->entries);
 }
 
 int
-mak4_docking_saved(const struct mak4_docking *state, const char *key)
+mkd_docking_saved(const struct mkd_docking *state, const char *key)
 {
-	struct mak4_space_entry *e = entry_find(state->entries, key);
+	struct mkd_space_entry *e = entry_find(state->entries, key);
 
 	return e ? e->docked : 0;
 }
 
 int
-mak4_docking_current(const struct mak4_docking *state, const char *key)
+mkd_docking_current(const struct mkd_docking *state, const char *key)
 {
 	return state && key && state->desktop && !strcmp(state->desktop, key);
 }
 
 int
-mak4_docking_touch(struct mak4_docking *state, int docked)
+mkd_docking_touch(struct mkd_docking *state, int docked)
 {
-	return mak4_docking_set(state, state ? state->desktop : NULL, docked);
+	return mkd_docking_set(state, state ? state->desktop : NULL, docked);
 }
 
 void
-mak4_docking_clear(struct mak4_docking *state)
+mkd_docking_clear(struct mkd_docking *state)
 {
 	entry_clear(&state->entries);
 	free(state->desktop);
@@ -247,7 +247,7 @@ mak4_docking_clear(struct mak4_docking *state)
 }
 
 void
-mak4_space_retain(struct mak4_space_state *state, struct mak4_docking *docking,
+mkd_space_retain(struct mkd_space_state *state, struct mkd_docking *docking,
                   CFSetRef keep)
 {
 	CFStringRef dk;
@@ -271,10 +271,10 @@ mak4_space_retain(struct mak4_space_state *state, struct mak4_docking *docking,
 }
 
 int
-mak4_space_merge_fronts(struct mak4_space_state *dst,
-                        const struct mak4_space_state *src)
+mkd_space_merge_fronts(struct mkd_space_state *dst,
+                        const struct mkd_space_state *src)
 {
-	struct mak4_space_entry *e, *d;
+	struct mkd_space_entry *e, *d;
 	int changed = 0;
 
 	for (e = src->entries; e; e = e->next) {
@@ -290,26 +290,26 @@ mak4_space_merge_fronts(struct mak4_space_state *dst,
 }
 
 int
-mak4_docking_adopt(struct mak4_docking *state, const char *key)
+mkd_docking_adopt(struct mkd_docking *state, const char *key)
 {
 	char *copy;
 
-	if (!state || !key || mak4_docking_current(state, key))
+	if (!state || !key || mkd_docking_current(state, key))
 		return 0;
 	if (!(copy = strdup(key)))
 		abort();
 	free(state->desktop);
 	state->desktop = copy;
-	state->docked = mak4_docking_saved(state, key);
+	state->docked = mkd_docking_saved(state, key);
 	return 1;
 }
 
 int
-mak4_docking_set(struct mak4_docking *state, const char *key, int docked)
+mkd_docking_set(struct mkd_docking *state, const char *key, int docked)
 {
-	struct mak4_space_entry *e;
+	struct mkd_space_entry *e;
 	int next = !!docked;
-	int current = mak4_docking_current(state, key);
+	int current = mkd_docking_current(state, key);
 
 	if (!state || !key || !*key)
 		return 0;
@@ -355,33 +355,33 @@ topo_space_pid(id topo, uint64_t sp)
 	pid_t p;
 	if (!topo || !sp)
 		return 0;
-	nd = mak4_count(topo);
+	nd = mkd_count(topo);
 	for (i = 0; i < nd; i++) {
-		d = mak4_at(topo, i);
-		if (!mak4_kind(d, "NSDictionary"))
+		d = mkd_at(topo, i);
+		if (!mkd_kind(d, "NSDictionary"))
 			continue;
-		sps = mak4_get(d, "Spaces");
-		ns = mak4_count(sps);
+		sps = mkd_get(d, "Spaces");
+		ns = mkd_count(sps);
 		for (j = 0; j < ns; j++) {
-			s = mak4_at(sps, j);
-			if (!mak4_kind(s, "NSDictionary"))
+			s = mkd_at(sps, j);
+			if (!mkd_kind(s, "NSDictionary"))
 				continue;
-			a = mak4_u64v(mak4_get(s, "ManagedSpaceID"));
-			b = mak4_u64v(mak4_get(s, "id64"));
-			ws = mak4_get(s, "WallSpace");
-			c = mak4_kind(ws, "NSDictionary") ?
-			            mak4_u64v(mak4_get(ws, "id64")) :
+			a = mkd_u64v(mkd_get(s, "ManagedSpaceID"));
+			b = mkd_u64v(mkd_get(s, "id64"));
+			ws = mkd_get(s, "WallSpace");
+			c = mkd_kind(ws, "NSDictionary") ?
+			            mkd_u64v(mkd_get(ws, "id64")) :
 			            0;
 			if (a != sp && b != sp && c != sp)
 				continue;
-			p = (pid_t)mak4_int(mak4_get(s, "pid"));
+			p = (pid_t)mkd_int(mkd_get(s, "pid"));
 			return is_reg_app(p) ? p : 0;
 		}
 	}
 	return 0;
 }
 pid_t
-mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
+mkd_space_window_owner(id topo, const struct mkd_space_target *tg,
                         pid_t cand, int *cand_on)
 {
 	CFArrayRef ids, ws;
@@ -394,7 +394,7 @@ mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
 		return 0;
 	if (tg->fullscreen) {
 		p = topo_space_pid(topo ? topo :
-		                          mak4_native_managed_displays(),
+		                          mkd_native_managed_displays(),
 		                   tg->space);
 		if (p > 0) {
 			if (cand_on)
@@ -402,9 +402,9 @@ mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
 			return p;
 		}
 	}
-	ids = mak4_space_window_ids(tg->fullscreen && tg->parent ? tg->parent :
+	ids = mkd_space_window_ids(tg->fullscreen && tg->parent ? tg->parent :
 	                                                           tg->space);
-	ws = ids ? mak4_window_descriptions(ids) : 0;
+	ws = ids ? mkd_window_descriptions(ids) : 0;
 	n = ws ? CFArrayGetCount(ws) : 0;
 	for (i = 0; i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
@@ -455,8 +455,8 @@ space_front_pid(uint64_t space, CFMutableDictionaryRef owners)
 
 	if (!space)
 		return 0;
-	ids = mak4_space_window_ids(space);
-	ws = ids ? mak4_window_descriptions(ids) : NULL;
+	ids = mkd_space_window_ids(space);
+	ws = ids ? mkd_window_descriptions(ids) : NULL;
 	n = ws ? CFArrayGetCount(ws) : 0;
 	for (i = 0; i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
@@ -480,7 +480,7 @@ space_front_pid(uint64_t space, CFMutableDictionaryRef owners)
 /* Query each pending Space directly rather than probing every window on the
  * system with SLSCopySpacesForWindows. */
 static void
-seed_windows(struct mak4_space_state *state, struct pending_front *pending,
+seed_windows(struct mkd_space_state *state, struct pending_front *pending,
              size_t remaining)
 {
 	CFMutableDictionaryRef owners =
@@ -496,14 +496,14 @@ seed_windows(struct mak4_space_state *state, struct pending_front *pending,
 		    pending[i].parent != pending[i].space)
 			pid = space_front_pid(pending[i].parent, owners);
 		if (pid > 0)
-			mak4_space_set_front(state, pending[i].key, pid);
+			mkd_space_set_front(state, pending[i].key, pid);
 	}
 	CFRelease(owners);
 }
 
 void
-mak4_space_seed_fronts(struct mak4_space_state *state, id topology,
-                       const struct mak4_space_target *targets, size_t count)
+mkd_space_seed_fronts(struct mkd_space_state *state, id topology,
+                       const struct mkd_space_target *targets, size_t count)
 {
 	struct pending_front *pending;
 	size_t i, remaining = 0;
@@ -511,18 +511,18 @@ mak4_space_seed_fronts(struct mak4_space_state *state, id topology,
 	if (!count || !(pending = calloc(count, sizeof(*pending))))
 		return;
 	for (i = 0; i < count; i++) {
-		const struct mak4_space_target *target = &targets[i];
+		const struct mkd_space_target *target = &targets[i];
 		struct pending_front *entry = &pending[remaining];
 		pid_t pid;
 
-		mak4_space_key(target, entry->key);
-		if (mak4_space_front(state, entry->key))
+		mkd_space_key(target, entry->key);
+		if (mkd_space_front(state, entry->key))
 			continue;
 		pid = target->fullscreen ?
 		              topo_space_pid(topology, target->space) :
 		              0;
 		if (pid > 0) {
-			mak4_space_set_front(state, entry->key, pid);
+			mkd_space_set_front(state, entry->key, pid);
 			continue;
 		}
 		entry->space = target->space;
@@ -537,13 +537,13 @@ mak4_space_seed_fronts(struct mak4_space_state *state, id topology,
 static mach_port_t
 rev_port(void *ctx)
 {
-	return ((struct mak4_reveal_events *)ctx)->port;
+	return ((struct mkd_reveal_events *)ctx)->port;
 }
 
 static void *
 rev_rx(void *bytes, CFIndex sz, CFAllocatorRef a, void *ctx)
 {
-	struct mak4_reveal_events *ev = ctx;
+	struct mkd_reveal_events *ev = ctx;
 	mach_msg_header_t *m = bytes;
 
 	(void)a;
@@ -560,10 +560,10 @@ rev_rx(void *bytes, CFIndex sz, CFAllocatorRef a, void *ctx)
 	return NULL;
 }
 
-struct mak4_reveal_events *
-mak4_reveal_events_start(const char *name, void (^cb)(void))
+struct mkd_reveal_events *
+mkd_reveal_events_start(const char *name, void (^cb)(void))
 {
-	struct mak4_reveal_events *ev;
+	struct mkd_reveal_events *ev;
 	CFRunLoopSourceContext1 ctx = {
 		1, 0, 0, 0, 0, 0, 0, rev_port, rev_rx
 	};
@@ -597,7 +597,7 @@ mak4_reveal_events_start(const char *name, void (^cb)(void))
 }
 
 void
-mak4_reveal_events_stop(struct mak4_reveal_events *ev)
+mkd_reveal_events_stop(struct mkd_reveal_events *ev)
 {
 	if (!ev || ev->stop)
 		return;

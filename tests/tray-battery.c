@@ -25,7 +25,7 @@ check_highlight(void)
 			memset(pixels[value], value, 3);
 			pixels[value][3] = alpha;
 		}
-		mak4_icon_highlight(&pixels[0][0], 256);
+		mkd_icon_highlight(&pixels[0][0], 256);
 		for (value = 0; value < 256; value++) {
 			int expected = lround(pow(value / 255.0, gamma) * 255);
 
@@ -83,11 +83,11 @@ main(int argc, char **argv)
 	CGColorRelease(color);
 	/* Icon.active brightens colour, keeps alpha, skips transparent. */
 	CHECK(!check_highlight());
-	mak4_icon_highlight(px, 2);
+	mkd_icon_highlight(px, 2);
 	CHECK(px[0] > 64 && px[1] > 128 && px[2] == 255 && px[3] == 255);
 	CHECK(!px[4] && !px[7]);
 	CGImageRetain(plain);
-	tray_art_root("/nonexistent/mak4-artwork");
+	tray_art_root("/nonexistent/mkd-artwork");
 	CHECK(!tray_art(icon, 1, 0) && CGImageGetWidth(plain) == 44);
 	CGImageRelease(plain);
 	tray_art_root(argv[1]);

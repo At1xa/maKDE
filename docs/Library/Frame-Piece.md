@@ -2,7 +2,7 @@ Classify a frame center as a uniform sRGB colour.
 
 ## Synopsis
 
-`mak4_frame_piece(image, rgba)`
+`mkd_frame_piece(image, rgba)`
 
 ## Description
 

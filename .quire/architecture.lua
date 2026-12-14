@@ -1,5 +1,5 @@
 return {
-	title = "mak4 Architecture",
+	title = "mkd Architecture",
 	header = false,
 	output = "docs/images/architecture.png",
 	width = 1960,
@@ -34,9 +34,9 @@ return {
 			tone = "blue",
 			cards = {
 				{
-					title = "mak4 CLI",
+					title = "mkd CLI",
 					lines = {
-						{ text = "src/mak4.c", mono = true },
+						{ text = "src/mkd.c", mono = true },
 						"Toggles & supervision",
 					},
 				},
@@ -78,7 +78,7 @@ return {
 					},
 				},
 				{
-					title = "mak4-dockd",
+					title = "mkd-dockd",
 					weight = 1,
 					lines = {
 						{ text = "compat-daemon.c", mono = true },

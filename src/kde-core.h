@@ -30,5 +30,5 @@ char *kde_svg_strip_qt4(const char *, size_t, size_t *);
 char *kde_svg_normalize_images(const char *, size_t, size_t *);
 char *kde_svg_patch_viewport(const char *, size_t, struct kde_rect,
                              struct kde_rect, size_t *);
-char *mak4_resolve_icon_table(const char *, const char *, const char *const *,
+char *mkd_resolve_icon_table(const char *, const char *, const char *const *,
                               size_t);

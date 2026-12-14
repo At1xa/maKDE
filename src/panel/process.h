@@ -1,5 +1,5 @@
-int mak4_panel_alive(const char *);
-int mak4_panel_stop(const char *, int);
-int mak4_mach_service_alive(const char *);
-int mak4_panel_stop_matching(const char *, const char *, int);
-pid_t mak4_panel_spawn(const char *, const char *, char *const[], int, int);
+int mkd_panel_alive(const char *);
+int mkd_panel_stop(const char *, int);
+int mkd_mach_service_alive(const char *);
+int mkd_panel_stop_matching(const char *, const char *, int);
+pid_t mkd_panel_spawn(const char *, const char *, char *const[], int, int);

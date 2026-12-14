@@ -3,7 +3,7 @@
  * ImageIO/ImageIO.h, math.h, stdlib.h and string.h. */
 
 static inline CGContextRef
-mak4_bitmap_ctx(size_t w, size_t h, int gray, unsigned char *buf)
+mkd_bitmap_ctx(size_t w, size_t h, int gray, unsigned char *buf)
 {
 	CGColorSpaceRef cs =
 		gray ? CGColorSpaceCreateDeviceGray() :
@@ -18,13 +18,13 @@ mak4_bitmap_ctx(size_t w, size_t h, int gray, unsigned char *buf)
 }
 
 static inline CGContextRef
-mak4_image_rgba_ctx(void *pixels, size_t w, size_t h)
+mkd_image_rgba_ctx(void *pixels, size_t w, size_t h)
 {
-	return mak4_bitmap_ctx(w, h, 0, (unsigned char *)pixels);
+	return mkd_bitmap_ctx(w, h, 0, (unsigned char *)pixels);
 }
 
 static inline unsigned char *
-mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
+mkd_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
                         size_t maximum)
 {
 	size_t w, h;
@@ -38,7 +38,7 @@ mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
 	if (!w || !h || w > maximum || h > maximum ||
 	    !(buf = calloc(w * h, 4)))
 		return NULL;
-	if (!(ctx = mak4_image_rgba_ctx(buf, w, h))) {
+	if (!(ctx = mkd_image_rgba_ctx(buf, w, h))) {
 		free(buf);
 		return NULL;
 	}
@@ -53,13 +53,13 @@ mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
 }
 
 static inline unsigned char *
-mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
+mkd_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
 {
-	return mak4_image_pixels_limit(image, out_w, out_h, 4096);
+	return mkd_image_pixels_limit(image, out_w, out_h, 4096);
 }
 
 static inline CGRect
-mak4_image_alpha_bounds(const unsigned char *rgba, int w, int h, int threshold)
+mkd_image_alpha_bounds(const unsigned char *rgba, int w, int h, int threshold)
 {
 	int minx = w, miny = h, maxx = -1, maxy = -1, x, y;
 
@@ -84,7 +84,7 @@ mak4_image_alpha_bounds(const unsigned char *rgba, int w, int h, int threshold)
 }
 
 static inline int
-mak4_image_equal(CGImageRef a, CGImageRef b)
+mkd_image_equal(CGImageRef a, CGImageRef b)
 {
 	size_t wa, ha, wb, hb;
 	unsigned char *pa, *pb;
@@ -93,8 +93,8 @@ mak4_image_equal(CGImageRef a, CGImageRef b)
 	if (!a || !b || CGImageGetWidth(a) != CGImageGetWidth(b) ||
 	    CGImageGetHeight(a) != CGImageGetHeight(b))
 		return 0;
-	pa = mak4_image_pixels(a, &wa, &ha);
-	pb = mak4_image_pixels(b, &wb, &hb);
+	pa = mkd_image_pixels(a, &wa, &ha);
+	pb = mkd_image_pixels(b, &wb, &hb);
 	same = pa && pb && wa == wb && ha == hb &&
 	       !memcmp(pa, pb, wa * ha * 4);
 	free(pa);
@@ -103,7 +103,7 @@ mak4_image_equal(CGImageRef a, CGImageRef b)
 }
 
 static inline CGImageRef
-mak4_image_load(const char *path)
+mkd_image_load(const char *path)
 {
 	CFURLRef url;
 	CGImageSourceRef src;
@@ -123,7 +123,7 @@ mak4_image_load(const char *path)
 }
 
 static inline int
-mak4_image_write_png(CGImageRef image, const char *path)
+mkd_image_write_png(CGImageRef image, const char *path)
 {
 	CFURLRef url;
 	CGImageDestinationRef dst;
@@ -145,11 +145,11 @@ mak4_image_write_png(CGImageRef image, const char *path)
 }
 
 static inline CGImageRef
-mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
+mkd_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 {
 	size_t sw, sh, w, h;
-	unsigned char *src = mak4_image_pixels(input, &sw, &sh);
-	unsigned char *ref = mak4_image_pixels(original, &w, &h);
+	unsigned char *src = mkd_image_pixels(input, &sw, &sh);
+	unsigned char *ref = mkd_image_pixels(original, &w, &h);
 	CGRect sb, rb;
 	double sx, sy, scale, x, top;
 	CGContextRef ctx;
@@ -162,8 +162,8 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 			*err = "Unsupported image dimensions";
 		return NULL;
 	}
-	sb = mak4_image_alpha_bounds(src, (int)sw, (int)sh, 128);
-	rb = mak4_image_alpha_bounds(ref, (int)w, (int)h, 128);
+	sb = mkd_image_alpha_bounds(src, (int)sw, (int)sh, 128);
+	rb = mkd_image_alpha_bounds(ref, (int)w, (int)h, 128);
 	free(src);
 	free(ref);
 	if (CGRectIsNull(sb) || CGRectIsNull(rb)) {
@@ -180,7 +180,7 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 	top = round(rb.origin.y +
 	            (rb.size.height - sb.size.height * scale) / 2.0) -
 	      sb.origin.y * scale;
-	if (!(ctx = mak4_image_rgba_ctx(NULL, w, h))) {
+	if (!(ctx = mkd_image_rgba_ctx(NULL, w, h))) {
 		if (err)
 			*err = "Cannot fit image";
 		return NULL;

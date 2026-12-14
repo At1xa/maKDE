@@ -35,47 +35,47 @@ settings_values(id cfg, const char *root, long rgb[3], long *bar, long *bot,
 {
 	char assets[1024];
 	id resolved, docked, screens, first, desc, num, fallback, bg;
-	struct mak4_blur blur;
+	struct mkd_blur blur;
 	double sat, con, inten;
 	unsigned long dv;
 	int loc;
 	CGRect screen, frame;
 
-	if (!mak4_kind(cfg, "NSDictionary") || mak4_surface_validate(cfg))
+	if (!mkd_kind(cfg, "NSDictionary") || mkd_surface_validate(cfg))
 		return 1;
 	resolved = MSG(id, MSG(id, cfg, "mutableCopy"), "autorelease");
 	if (!resolved)
 		return 1;
-	if (!mak4_get(resolved, "panelAssets") &&
-	    mak4_asset_dir(root, "panel", assets, sizeof(assets)))
-		mak4_put(resolved, "panelAssets", STR(assets));
+	if (!mkd_get(resolved, "panelAssets") &&
+	    mkd_asset_dir(root, "panel", assets, sizeof(assets)))
+		mkd_put(resolved, "panelAssets", STR(assets));
 	*bar = 0;
 	*bot = 0;
 	*sw = 0;
 	*sh = 0;
 	*did = 1;
-	loc = mak4_surface_config(resolved).location;
-	if (loc == MAK4_PANEL_LOCATION_TOP ||
-	    loc == MAK4_PANEL_LOCATION_BOTTOM) {
+	loc = mkd_surface_config(resolved).location;
+	if (loc == MKD_PANEL_LOCATION_TOP ||
+	    loc == MKD_PANEL_LOCATION_BOTTOM) {
 		screens = MSG(id, CLS("NSScreen"), "screens");
-		first = mak4_count(screens) ? mak4_at(screens, 0) : nil;
+		first = mkd_count(screens) ? mkd_at(screens, 0) : nil;
 		if (!first)
 			return 1;
 		docked = MSG(id, MSG(id, resolved, "mutableCopy"),
 		             "autorelease");
 		if (!docked)
 			return 1;
-		mak4_put(docked, "floating", mak4_boolean(0));
+		mkd_put(docked, "floating", mkd_boolean(0));
 		screen = MSG(CGRect, first, "frame");
 		*sw = lround(screen.size.width);
 		*sh = lround(screen.size.height);
 		desc = MSG(id, first, "deviceDescription");
-		num = desc ? mak4_get(desc, "NSScreenNumber") : nil;
+		num = desc ? mkd_get(desc, "NSScreenNumber") : nil;
 		dv = num ? MSG(unsigned long, num, "unsignedLongValue") : 0;
 		if (dv)
 			*did = dv;
-		frame = mak4_surface_for(docked, screen, 0, 0).frame;
-		if (loc == MAK4_PANEL_LOCATION_TOP)
+		frame = mkd_surface_for(docked, screen, 0, 0).frame;
+		if (loc == MKD_PANEL_LOCATION_TOP)
 			*bar = lround(CGRectGetMaxY(screen) -
 			              CGRectGetMinY(frame));
 		else
@@ -86,11 +86,11 @@ settings_values(id cfg, const char *root, long rgb[3], long *bar, long *bot,
 	                "colorWithSRGBRed:green:blue:alpha:", CGFloat,
 	                41.0 / 255.0, CGFloat, 46.0 / 255.0, CGFloat,
 	                51.0 / 255.0, CGFloat, 1.0);
-	bg = mak4_surface_color(mak4_get(resolved, "background"), fallback);
+	bg = mkd_surface_color(mkd_get(resolved, "background"), fallback);
 	rgb[0] = lround(MSG(CGFloat, bg, "redComponent") * 255.0);
 	rgb[1] = lround(MSG(CGFloat, bg, "greenComponent") * 255.0);
 	rgb[2] = lround(MSG(CGFloat, bg, "blueComponent") * 255.0);
-	blur = mak4_surface_blur(resolved);
+	blur = mkd_surface_blur(resolved);
 	sat = blur.contrast.enabled ? blur.contrast.saturation : 1.0;
 	con = blur.contrast.enabled ? blur.contrast.contrast : 1.0;
 	inten = blur.contrast.enabled ? blur.contrast.intensity : 1.0;
@@ -103,7 +103,7 @@ settings_values(id cfg, const char *root, long rgb[3], long *bar, long *bot,
 }
 
 int
-mak4_panel_server_settings(const char *cmd, const char *root)
+mkd_panel_server_settings(const char *cmd, const char *root)
 {
 	long rgb[3], bar, bot, sw, sh;
 	unsigned long did;
@@ -116,7 +116,7 @@ mak4_panel_server_settings(const char *cmd, const char *root)
 	    strcmp(cmd, "screen"))
 		return -1;
 	pool = objc_autoreleasePoolPush();
-	res = settings_values(mak4_surface_configuration(STR(root), 0), root,
+	res = settings_values(mkd_surface_configuration(STR(root), 0), root,
 	                      rgb, &bar, &bot, &sw, &sh, &did, blur);
 	objc_autoreleasePoolPop(pool);
 	if (res)

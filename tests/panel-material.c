@@ -39,13 +39,13 @@ destroy_resource(id self, SEL cmd)
 static void
 watch_resource(id object)
 {
-	Class sentinel = objc_getClass("MAK4MaterialResourceSentinel");
+	Class sentinel = objc_getClass("MKDMaterialResourceSentinel");
 	id value;
 
 	if (!sentinel) {
 		sentinel = objc_allocateClassPair(
 			objc_getClass("NSObject"),
-			"MAK4MaterialResourceSentinel", 0);
+			"MKDMaterialResourceSentinel", 0);
 		CHECK(sentinel &&
 		      class_addMethod(sentinel, sel_registerName("dealloc"),
 		                      (IMP)destroy_resource, "v16@0:8"));
@@ -96,11 +96,11 @@ main(void)
 		"NSVisualEffectViewColorMatrixImpl",
 		"NSVisualEffectViewDesignLibraryImpl"
 	};
-	struct mak4_contrast sat150 = { 1, 1.0, 1.0, 1.5 };
-	struct mak4_contrast oxygen = { 1, 0.3, 0.5, 1.9 };
-	struct mak4_contrast off = { 0, 1.0, 1.0, 1.0 };
-	struct mak4_contrast ident = { 1, 1.0, 1.0, 1.0 };
-	struct mak4_color_matrix cm, sm;
+	struct mkd_contrast sat150 = { 1, 1.0, 1.0, 1.5 };
+	struct mkd_contrast oxygen = { 1, 0.3, 0.5, 1.9 };
+	struct mkd_contrast off = { 0, 1.0, 1.0, 1.0 };
+	struct mkd_contrast ident = { 1, 1.0, 1.0, 1.0 };
+	struct mkd_color_matrix cm, sm;
 	void *pool = objc_autoreleasePoolPush();
 	id view, stock, backdrop, list, appearance, image, owner, flt;
 	Method methods[3];
@@ -111,26 +111,26 @@ main(void)
 	CGRect frame;
 	unsigned i;
 
-	CHECK(mak4_panel_contrast_is_identity(off) &&
-	      mak4_panel_contrast_is_identity(ident) &&
-	      !mak4_panel_contrast_is_identity(sat150) &&
-	      !mak4_panel_contrast_is_identity(oxygen));
-	cm = mak4_panel_contrast_matrix(0.3, 0.5, 1.9);
+	CHECK(mkd_panel_contrast_is_identity(off) &&
+	      mkd_panel_contrast_is_identity(ident) &&
+	      !mkd_panel_contrast_is_identity(sat150) &&
+	      !mkd_panel_contrast_is_identity(oxygen));
+	cm = mkd_panel_contrast_matrix(0.3, 0.5, 1.9);
 	CHECK(fabsf(cm.m[0] - (float)(0.5 * 0.3 * (-0.9 * 0.2126 + 1.9))) <
 	              1e-6f &&
 	      fabsf(cm.m[3] - 0.175f) < 1e-6f && cm.m[4] == 0.0f &&
 	      fabsf(cm.m[8] - 0.175f) < 1e-6f &&
 	      fabsf(cm.m[13] - 0.175f) < 1e-6f && cm.m[18] == 1.0f &&
 	      cm.m[19] == 0.0f);
-	sm = mak4_panel_saturation_matrix(1.5);
-	cm = mak4_panel_contrast_matrix(1.0, 1.0, 1.5);
+	sm = mkd_panel_saturation_matrix(1.5);
+	cm = mkd_panel_contrast_matrix(1.0, 1.0, 1.5);
 	CHECK(memcmp(&sm, &cm, sizeof(sm)) == 0);
 
 	MSG(id, CLS("NSApplication"), "sharedApplication");
 	stock = MSG(id, CLS("NSVisualEffectView"), "new");
 	MSG1(void, stock, "setWantsLayer:", BOOL, YES);
 	MSG(void, stock, "updateLayer");
-	CHECK(!mak4_panel_material_install(stock));
+	CHECK(!mkd_panel_material_install(stock));
 	MSG(void, stock, "release");
 	for (i = 0; i < 3; i++) {
 		methods[i] = class_getInstanceMethod(
@@ -142,9 +142,9 @@ main(void)
 			method_setImplementation(methods[i], (IMP)native_make);
 	}
 	view = MSG(id, CLS("NSVisualEffectView"), "new");
-	CHECK(mak4_panel_material_install(view) &&
-	      mak4_panel_material_install(view) &&
-	      mak4_panel_material_owned(view));
+	CHECK(mkd_panel_material_install(view) &&
+	      mkd_panel_material_install(view) &&
+	      mkd_panel_material_owned(view));
 	owner = object_getIvar(
 		view, class_getInstanceVariable(
 			      objc_getClass("NSVisualEffectView"), "_impl"));
@@ -152,7 +152,7 @@ main(void)
 	                      sel_registerName("dealloc"),
 	                      (IMP)destroy_provider, "v16@0:8"));
 	MSG1(void, view, "setWantsLayer:", BOOL, YES);
-	CHECK(mak4_panel_material_configure(view, 5, sat150, NULL,
+	CHECK(mkd_panel_material_configure(view, 5, sat150, NULL,
 	                                    CGSizeMake(120, 48), 1));
 	MSG(void, view, "updateLayer");
 	backdrop = only_backdrop(view);
@@ -163,8 +163,8 @@ main(void)
 	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
 	              "gaussianBlur") &&
 	      !strcmp(MSG(const char *, MSG(id, flt, "name"), "UTF8String"),
-	              "mak4.panel.kawase"));
-	CHECK(mak4_panel_material_configure(view, 5, sat150, NULL,
+	              "makde.panel.kawase"));
+	CHECK(mkd_panel_material_configure(view, 5, sat150, NULL,
 	                                    CGSizeMake(120, 48), 1) &&
 	      MSG(id, backdrop, "filters") == list);
 	colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -192,10 +192,10 @@ main(void)
 			                 "NSAppearanceNameAqua"));
 		MSG1(void, view, "setAppearance:", id, appearance);
 		MSG(void, view, "_resetImplIfNeeded");
-		CHECK(mak4_panel_material_configure(view, 5, sat150, mask,
+		CHECK(mkd_panel_material_configure(view, 5, sat150, mask,
 		                                    frame.size, 1));
 		MSG(void, view, "updateLayer");
-		CHECK(mak4_panel_material_owned(view) &&
+		CHECK(mkd_panel_material_owned(view) &&
 		      only_backdrop(view) == backdrop &&
 		      MSG(id, backdrop, "filters") == list &&
 		      CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
@@ -203,14 +203,14 @@ main(void)
 		      MSG(id, backdrop, "mask"));
 	}
 	watch_resource(MSG(id, backdrop, "mask"));
-	CHECK(mak4_panel_material_configure(view, 0, oxygen, NULL,
+	CHECK(mkd_panel_material_configure(view, 0, oxygen, NULL,
 	                                    CGSizeMake(120, 48), 1));
 	list = MSG(id, backdrop, "filters");
 	CHECK(MSG(unsigned long, list, "count") == 1);
 	flt = MSG1(id, list, "objectAtIndex:", unsigned long, 0);
 	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
 	              "colorMatrix"));
-	CHECK(mak4_panel_material_configure(view, 5, off, NULL,
+	CHECK(mkd_panel_material_configure(view, 5, off, NULL,
 	                                    CGSizeMake(120, 48), 1));
 	list = MSG(id, backdrop, "filters");
 	CHECK(MSG(unsigned long, list, "count") == 1);
@@ -218,9 +218,9 @@ main(void)
 	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
 	              "gaussianBlur") &&
 	      !strcmp(MSG(const char *, MSG(id, flt, "name"), "UTF8String"),
-	              "mak4.panel.kawase"));
+	              "makde.panel.kawase"));
 	CHECK(!native_materials &&
-	      mak4_panel_material_configure(view, 0, off, NULL,
+	      mkd_panel_material_configure(view, 0, off, NULL,
 	                                    CGSizeMake(120, 48), 1) &&
 	      !MSG(unsigned long, MSG(id, backdrop, "filters"), "count"));
 	MSG(void, view, "release");
@@ -240,21 +240,21 @@ main(void)
 
 	pool = objc_autoreleasePoolPush();
 	view = MSG(id, CLS("NSVisualEffectView"), "new");
-	CHECK(mak4_panel_material_install(view));
-	CHECK(mak4_panel_material_configure(view, 5, sat150, mask,
+	CHECK(mkd_panel_material_install(view));
+	CHECK(mkd_panel_material_configure(view, 5, sat150, mask,
 	                                    CGSizeMake(140, 48), 1));
 	CHECK(MSG(id, view, "layer") != nil);
 	backdrop = only_backdrop(view);
 	CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
 	                        CGRectMake(0, 0, 140, 48)));
-	CHECK(mak4_panel_material_configure(view, 5, sat150, mask,
+	CHECK(mkd_panel_material_configure(view, 5, sat150, mask,
 	                                    CGSizeMake(220, 56), 1));
 	CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
 	                        CGRectMake(0, 0, 220, 56)));
 	CHECK(CGRectEqualToRect(
 		MSG(CGRect, MSG(id, backdrop, "mask"), "frame"),
 		CGRectMake(0, 0, 220, 56)));
-	CHECK(mak4_panel_material_configure(view, 5, sat150, NULL,
+	CHECK(mkd_panel_material_configure(view, 5, sat150, NULL,
 	                                    CGSizeMake(180, 48), 1));
 	CHECK(!MSG(id, backdrop, "mask") &&
 	      CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),

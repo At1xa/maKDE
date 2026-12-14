@@ -4,30 +4,30 @@
 #include <string.h>
 #include "protocol.h"
 #define NDROK(x) (!memcmp(&(x), &NDR_record, sizeof(NDR_record)))
-_Static_assert(sizeof(struct mak4_label_request) == 116 &&
-                       offsetof(struct mak4_label_request, data) == 28 &&
-                       offsetof(struct mak4_label_request, processSerial) ==
+_Static_assert(sizeof(struct mkd_label_request) == 116 &&
+                       offsetof(struct mkd_label_request, data) == 28 &&
+                       offsetof(struct mkd_label_request, processSerial) ==
                                52 &&
-                       offsetof(struct mak4_label_request, flags) == 112,
+                       offsetof(struct mkd_label_request, flags) == 112,
                "label layout");
 int
-mak4_dock_bool_preference(uint32_t k, int32_t *v, int32_t *st)
+mkd_dock_bool_preference(uint32_t k, int32_t *v, int32_t *st)
 {
 	return *v = k == 7, *st = k >= 8 ? -50 : 0, k == 1 || k == 5 || k >= 7;
 }
 int
-mak4_dock_set_bool_preference(uint32_t k, int32_t *st)
+mkd_dock_set_bool_preference(uint32_t k, int32_t *st)
 {
 	return *st = k >= 8 ? -50 : 0, k == 1 || k >= 5;
 }
 void
-mak4_dock_client_registration_init(struct mak4_dock_client_registration *r,
+mkd_dock_client_registration_init(struct mkd_dock_client_registration *r,
                                    mach_port_t svc, mach_port_t cb, uint64_t s)
 {
-	*r = (struct mak4_dock_client_registration){
+	*r = (struct mkd_dock_client_registration){
 		.header = { MACH_MSGH_BITS(19, 0) | MACH_MSGH_BITS_COMPLEX,
 		            sizeof(*r), svc, 0, 0,
-		            MAK4_DOCK_REGISTER_CLIENT_MSG },
+		            MKD_DOCK_REGISTER_CLIENT_MSG },
 		.body = { 1 },
 		.callback = { .name = cb,
 		              .disposition = 19,
@@ -37,10 +37,10 @@ mak4_dock_client_registration_init(struct mak4_dock_client_registration *r,
 	};
 }
 int
-mak4_dock_client_registration_valid(
-	const struct mak4_dock_client_registration *r)
+mkd_dock_client_registration_valid(
+	const struct mkd_dock_client_registration *r)
 {
-	return r->header.msgh_id == MAK4_DOCK_REGISTER_CLIENT_MSG &&
+	return r->header.msgh_id == MKD_DOCK_REGISTER_CLIENT_MSG &&
 	       r->header.msgh_size == sizeof(*r) &&
 	       (r->header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
 	       r->body.msgh_descriptor_count == 1 &&
@@ -49,24 +49,24 @@ mak4_dock_client_registration_valid(
 	       MACH_PORT_VALID(r->callback.name) && NDROK(r->ndr);
 }
 int
-mak4_dock_client_geometry_decode(const mach_msg_header_t *m, size_t cap,
-                                 struct mak4_dock_client_geometry *out)
+mkd_dock_client_geometry_decode(const mach_msg_header_t *m, size_t cap,
+                                 struct mkd_dock_client_geometry *out)
 {
 	if (cap < sizeof(*out) || m->msgh_size != sizeof(*out) ||
-	    m->msgh_id != MAK4_DOCK_CLIENT_GEOMETRY_MSG ||
+	    m->msgh_id != MKD_DOCK_CLIENT_GEOMETRY_MSG ||
 	    (m->msgh_bits & MACH_MSGH_BITS_COMPLEX))
 		return 0;
 	memcpy(out, m, sizeof(*out));
 	return NDROK(out->ndr);
 }
 const char *
-mak4_dock_label_decode(const struct mak4_label_request *r, CFStringRef *text)
+mkd_dock_label_decode(const struct mkd_label_request *r, CFStringRef *text)
 {
 	const unsigned char *b;
 	uint32_t magic, kind;
 	uint64_t chars;
 	*text = 0;
-	if (r->header.msgh_id != MAK4_PROCESS_LABEL_MESSAGE ||
+	if (r->header.msgh_id != MKD_PROCESS_LABEL_MESSAGE ||
 	    r->header.msgh_size != sizeof(*r) ||
 	    !(r->header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
 	    r->body.msgh_descriptor_count != 1 ||
@@ -89,7 +89,7 @@ mak4_dock_label_decode(const struct mak4_label_request *r, CFStringRef *text)
 	return *text ? 0 : "invalid label text";
 }
 int
-mak4_dock_forward_rewrite(mach_msg_header_t *m, mach_port_t fwd,
+mkd_dock_forward_rewrite(mach_msg_header_t *m, mach_port_t fwd,
                           mach_port_t *vch)
 {
 	mach_msg_bits_t rep = MACH_MSGH_BITS_REMOTE(m->msgh_bits);

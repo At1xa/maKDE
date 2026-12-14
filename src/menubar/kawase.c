@@ -39,14 +39,14 @@
 #define TD(t, o) ((o)[0] = (int)H0(U, (t), 3), (o)[1] = (int)H0(U, (t), 4))
 #define QRDY (dispatch_once_f(&qonce, 0, qinit), resolved)
 #define HKD(i)                                         \
-        (mak4_code_jump_words(w, (const void *)se[i]), \
+        (mkd_code_jump_words(w, (const void *)se[i]), \
          !memcmp(AT(qa[i]), w, 16))
 #define GAUSS(n)                                             \
         ((n) && FLD(n, 16) && FLD(FLD(n, 16), 64) &&         \
          (uint64_t)ptrauth_strip(FP(FLD(FLD(n, 16), 64), 0), \
                                  ptrauth_key_asda) == qa[11])
 #define FAIL(o, e) (fprintf((o), "ERROR: %s\n", (e)), 1)
-#define FP_(o, e) (((e) || ((e) = mak4_server_patch_error())) ? FAIL(o, e) : 0)
+#define FP_(o, e) (((e) || ((e) = mkd_server_patch_error())) ? FAIL(o, e) : 0)
 #define RL(f, s) (fgets((s), (int)sizeof(s), (f)) && strchr((s), '\n'))
 #define EQ(a, b) (!strcmp((a), (b)))
 typedef unsigned long U;
@@ -151,7 +151,7 @@ static SEL hs[20];
 static dispatch_once_t qonce;
 static uintptr_t qa[17], rsite[5];
 static int resolved, mode, keyok, dfd = -1, rstop, pend, trace_enabled;
-static struct Mak4KawaseSettings cfg = { 15, 1000, 5, 1000, 1000 };
+static struct MkdKawaseSettings cfg = { 15, 1000, 5, 1000, 1000 };
 static struct {
 	unsigned rn, sf, mk, bl, drd, fb, lv, gr, dr, dir_rej[9];
 } st;
@@ -292,7 +292,7 @@ qinit(void *u)
 		t = rc[k * 2 + 1] ? qs[rc[k * 2 + 1]] : 0;
 		for (r = 0, p = qs[rc[k * 2]] + (t ? 0 : 4); p < qe[rc[k * 2]];
 		     p += 4)
-			if (t ? (uintptr_t)mak4_arm64_bl(AT(p)) == t :
+			if (t ? (uintptr_t)mkd_arm64_bl(AT(p)) == t :
 			        AT(p)[-1] == 0xf2e67f10u &&
 			                    *AT(p) == 0xd73f0910u)
 				r = r ? (uintptr_t)-1 : p + 4;
@@ -338,12 +338,12 @@ static void
 cleantex(struct Lvl *s, int n)
 {
 	while (n-- > 0) {
-		mak4_rel(s->tex[n]);
-		mak4_rel(s->rp_att[n]);
-		mak4_rel(s->rp[n]);
+		mkd_rel(s->tex[n]);
+		mkd_rel(s->rp_att[n]);
+		mkd_rel(s->rp[n]);
 	}
-	mak4_rel(s->drp_att);
-	mak4_rel(s->drp);
+	mkd_rel(s->drp_att);
+	mkd_rel(s->drp);
 }
 static void
 purge_lc(void)
@@ -360,14 +360,14 @@ purge_lc(void)
 	pthread_mutex_unlock(&llk);
 	if (!ev)
 		return;
-	dispatch_group_enter(mak4_calls()),
+	dispatch_group_enter(mkd_calls()),
 		dispatch_after(
 			dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
 			dispatch_get_main_queue(), ^{
 			  size_t i;
 			  for (i = 0; i < n; i++)
 				  cleantex(&ev[i], ev[i].it);
-			  free(ev), dispatch_group_leave(mak4_calls());
+			  free(ev), dispatch_group_leave(mkd_calls());
 			});
 }
 static int
@@ -424,9 +424,9 @@ defer_free(id buf, struct Lvl *ev)
 {
 	id blk = (id) ^ (id d) {
 		(void)d, cleantex(ev, ev->it), free(ev),
-			dispatch_group_leave(mak4_calls());
+			dispatch_group_leave(mkd_calls());
 	};
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	MV1(buf, "addCompletedHandler:", id, blk);
 }
 static id *
@@ -460,11 +460,11 @@ get_pso(id dv, U fmt, int lim)
 		MV1(H1(id, H0(id, pd, 1), 2, U, 0), "setPixelFormat:", U, fmt);
 		pl[ix].pso[k] = MSG2_SEL(id, dv, sel_registerName(np), id, pd,
 		                         id *, 0);
-		mak4_rel(ff);
-		mak4_rel(pd);
+		mkd_rel(ff);
+		mkd_rel(pd);
 		pl[ix].fail |= !pl[ix].pso[k];
 	}
-	return mak4_rel(vf), mak4_rel(lib), pl[ix].fail ? 0 : pl[ix].pso;
+	return mkd_rel(vf), mkd_rel(lib), pl[ix].fail ? 0 : pl[ix].pso;
 }
 static void
 pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
@@ -790,12 +790,12 @@ out_err:
 	       out ? rel_fn(cx, out) : (void)0, (void *)0;
 }
 __attribute__((used, visibility("hidden"))) void
-mak4_kawase_render(uint64_t *r)
+mkd_kawase_render(uint64_t *r)
 {
 	struct Local *l = local();
 	void *f, *k, *s = r[4] ? FP(r[4], 0) : 0;
 	int bd = l->bb && r[27] == rsite[4];
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	l->ps = 0;
 	l->bb = 0;
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) && s &&
@@ -803,10 +803,10 @@ mak4_kawase_render(uint64_t *r)
 	    (f = (void *)r[1]))
 		k = FP(f, 0x38), l->ps = s,
 		l->pr = k ? float_fn(k, 0x1aa, 0) : 0, l->ph = l->bh;
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 }
 __attribute__((used, visibility("hidden"))) int
-mak4_kawase_blur(uint64_t *r)
+mkd_kawase_blur(uint64_t *r)
 {
 	static const char bf[] =
 		"  %s: texture %dx%d, radius %g,%g, %g px/pt, device %g, "
@@ -819,7 +819,7 @@ mak4_kawase_blur(uint64_t *r)
 	    half_res, can_dir = 0, did_dir = 0, ok, rj;
 	uint32_t ex, fmt, fl;
 	uint64_t ph = l->ph, gs, gt;
-	dispatch_group_enter(mak4_calls()),
+	dispatch_group_enter(mkd_calls()),
 		l->ps = 0,
 		m ? __atomic_add_fetch(&st.sf, 1, __ATOMIC_RELAXED) : 0;
 	if (!ps || ps != (void *)r[1] || !r[2] ||
@@ -882,7 +882,7 @@ mak4_kawase_blur(uint64_t *r)
 	l->cr |= l->ch == ph;
 	if (did_dir) {
 		__atomic_add_fetch(&st.drd, 1, __ATOMIC_RELAXED);
-		dispatch_group_leave(mak4_calls());
+		dispatch_group_leave(mkd_calls());
 		return 1;
 	}
 	l->rc = cx;
@@ -896,19 +896,19 @@ mak4_kawase_blur(uint64_t *r)
 	return 0;
 }
 __attribute__((used, visibility("hidden"))) void
-mak4_kawase_blur_done(uint64_t *r)
+mkd_kawase_blur_done(uint64_t *r)
 {
 	struct Local *l = local();
 	(void)r, l->rs ? (rel_fn(l->rc, l->rs), l->rc = l->rs = 0) : 0,
-		dispatch_group_leave(mak4_calls());
+		dispatch_group_leave(mkd_calls());
 }
 __attribute__((used, visibility("hidden"))) void
-mak4_kawase_dod(uint64_t *r)
+mkd_kawase_dod(uint64_t *r)
 {
 	struct Local *l = local();
 	double *d = (double *)r[3];
 	size_t i;
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	l->gr = 0;
 	for (i = 0;
 	     i < 32 && __atomic_load_n(&bdf[i], __ATOMIC_RELAXED) != r[1]; i++)
@@ -921,7 +921,7 @@ mak4_kawase_dod(uint64_t *r)
 	}
 }
 __attribute__((used, visibility("hidden"))) void
-mak4_kawase_dod_done(uint64_t *r)
+mkd_kawase_dod_done(uint64_t *r)
 {
 	static const double ex[4] = { 10, 20, 50, 150 };
 	struct Local *l = local();
@@ -939,21 +939,21 @@ mak4_kawase_dod_done(uint64_t *r)
 		__atomic_add_fetch(&st.gr, 1, __ATOMIC_RELAXED);
 	}
 	l->gr = 0;
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 }
 __attribute__((used, visibility("hidden"))) int
-mak4_kawase_emit(uint64_t *r)
+mkd_kawase_emit(uint64_t *r)
 {
 	struct Local *l = local();
 	uint64_t site = r[29], h, f, s;
 	const unsigned char *ps;
 	uint32_t plen;
 	int m = __atomic_load_n(&mode, __ATOMIC_RELAXED), skip = 0;
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	l->bb = 0;
 	if (!m || (site != rsite[0] && site != rsite[2] &&
 	           !(site == rsite[1] && r[2] && FLD(r[2], 0x38)))) {
-		dispatch_group_leave(mak4_calls());
+		dispatch_group_leave(mkd_calls());
 		return 0;
 	}
 	h = site == rsite[0] ? r[11] :
@@ -963,14 +963,14 @@ mak4_kawase_emit(uint64_t *r)
 	ps = (const unsigned char *)(uintptr_t)s;
 	if (!GAUSS(h) || !ps || ps[12] != 0x37 ||
 	    (memcpy(&plen, ps + 24, 4), plen != 17) ||
-	    memcmp(ps + 28, "mak4.panel.kawase", 17)) {
-		dispatch_group_leave(mak4_calls());
+	    memcmp(ps + 28, "makde.panel.kawase", 17)) {
+		dispatch_group_leave(mkd_calls());
 		return 0;
 	}
 	if (m == 1) {
 		l->bb = GAUSS(r[1]);
 		l->bh = h;
-		dispatch_group_leave(mak4_calls());
+		dispatch_group_leave(mkd_calls());
 		return 0;
 	}
 	if (r[1] == h) {
@@ -998,7 +998,7 @@ mak4_kawase_emit(uint64_t *r)
 			skip = 1;
 		}
 	}
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_leave(mkd_calls());
 	return skip;
 }
 __attribute__((used, visibility("hidden"))) void *krr, *kbr, *ker, *kdr;
@@ -1008,24 +1008,24 @@ __asm__(".macro M o,x,q\n\\o x0,x1,[sp]\n\\o x2,x3,[sp,#16]\n\\o x4,x5,[sp,"
         "\n.endm\n.macro P n,k\n.text\n.p2align 2\n.private_extern _\\n\n_\\"
         "n:\nstp x29,x30,[sp,#-16]!\nmov x29,sp\nsub sp,sp,#\\k\n.endm\n.mac"
         "ro J r\nadrp x16,_\\r@PAGE\nldr x16,[x16,_\\r@PAGEOFF]\n.endm\n.mac"
-        "ro W n,f\nP \\n\\()e,208\nM stp,str,80\nmov x0,sp\nbl _mak4_kawase_"
+        "ro W n,f\nP \\n\\()e,208\nM stp,str,80\nmov x0,sp\nbl _mkd_kawase_"
         "\\f\nM ldp,ldr,80\nJ \\n\\()r\nblr x16\nstp x0,x1,[sp]\nstp q0,q1,["
-        "sp,#80]\nmov x0,sp\nbl _mak4_kawase_\\f\\()_done\nldp x0,x1,[sp]\nl"
+        "sp,#80]\nmov x0,sp\nbl _mkd_kawase_\\f\\()_done\nldp x0,x1,[sp]\nl"
         "dp q0,q1,[sp,#80]\nadd sp,sp,#208\nldp x29,x30,[sp],#16\nret\n.endm"
-        "\nP kre,208\nM stp,str,80\nmov x0,sp\nbl _mak4_kawase_render\nM ldp"
+        "\nP kre,208\nM stp,str,80\nmov x0,sp\nbl _mkd_kawase_render\nM ldp"
         ",ldr,80\nadd sp,sp,#208\nldp x29,x30,[sp],#16\nJ krr\nbr x16\nP kee"
         ",224\nM stp,str,96\nadd x16,sp,#240\nstp x16,x26,[sp,#80]\nmov x0,s"
-        "p\nbl _mak4_kawase_emit\nmov w16,w0\nM ldp,ldr,96\nadd sp,sp,#224\n"
+        "p\nbl _mkd_kawase_emit\nmov w16,w0\nM ldp,ldr,96\nadd sp,sp,#224\n"
         "ldp x29,x30,[sp],#16\ncbz w16,1f\nret\n1:\nJ ker\nbr x16\nP kbe,208"
-        "\nM stp,str,80\nmov x0,sp\nbl _mak4_kawase_blur\ncbnz w0,1f\nM ldp,"
+        "\nM stp,str,80\nmov x0,sp\nbl _mkd_kawase_blur\ncbnz w0,1f\nM ldp,"
         "ldr,80\nJ kbr\nblr x16\nstp x0,x1,[sp]\nstp q0,q1,[sp,#80]\nmov x0,"
-        "sp\nbl _mak4_kawase_blur_done\nldp x0,x1,[sp]\nldp q0,q1,[sp,#80]\n"
+        "sp\nbl _mkd_kawase_blur_done\nldp x0,x1,[sp]\nldp q0,q1,[sp,#80]\n"
         "1:\nadd sp,sp,#208\nldp x29,x30,[sp],#16\nret\nW kd,dod\n");
 void kre(void), kbe(void), kee(void), kde(void);
 static void (*const se[4])(void) = { kre, kbe, kee, kde };
 static void **const sr[4] = { &krr, &kbr, &ker, &kdr };
 static void
-mak4_kawase_report(FILE *out)
+mkd_kawase_report(FILE *out)
 {
 	static const char *ms[3] = { "off", "passive (counting only)",
 	                             "active" };
@@ -1077,12 +1077,12 @@ krem(FILE *out)
 	size_t i;
 	for (i = 0; QRDY && i < 4; i++)
 		if (HKD(i))
-			mak4_server_patch(AT(qa[i]), pro + i * 4, 4);
+			mkd_server_patch(AT(qa[i]), pro + i * 4, 4);
 	__atomic_store_n(&mode, 0, __ATOMIC_RELAXED);
-	__atomic_store_n(&trace_enabled, env_flag("MAK4_KAWASE_TRACE"),
+	__atomic_store_n(&trace_enabled, env_flag("MKD_KAWASE_TRACE"),
 	                 __ATOMIC_RELAXED);
 	purge_lc();
-	mak4_kawase_report(out);
+	mkd_kawase_report(out);
 }
 static void
 serve_req(void *ctx)
@@ -1106,10 +1106,10 @@ serve_req(void *ctx)
 	snprintf(ack, sizeof(ack), "%s.ack", rep);
 	if ((f = fopen(ack, "w")))
 		fclose(f);
-	dispatch_group_enter(mak4_calls()),
+	dispatch_group_enter(mkd_calls()),
 		dispatch_async(dispatch_get_main_queue(), ^{
 		  menubar_run(rc, assets, rr), free(rc), free(rr),
-			  dispatch_group_leave(mak4_calls());
+			  dispatch_group_leave(mkd_calls());
 		});
 }
 __attribute__((constructor)) static void
@@ -1118,7 +1118,7 @@ chan_listen(void)
 	Dl_info di;
 	char p[PATH_MAX], *s;
 	FILE *f;
-	__atomic_store_n(&trace_enabled, env_flag("MAK4_KAWASE_TRACE"),
+	__atomic_store_n(&trace_enabled, env_flag("MKD_KAWASE_TRACE"),
 	                 __ATOMIC_RELAXED);
 	if (!dladdr((void *)chan_listen, &di) || !di.dli_fname ||
 	    (strlcpy(p, di.dli_fname, PATH_MAX), !(s = strrchr(p, '.'))))
@@ -1131,16 +1131,16 @@ chan_listen(void)
 	    (*s = 0, snprintf(assets, PATH_MAX, "%s/panel", p),
 	     (dfd = open(p, O_EVTONLY)) < 0))
 		return;
-	rque = dispatch_queue_create("org.mak4.menubar", 0);
+	rque = dispatch_queue_create("org.makde.menubar", 0);
 	if (!(rsrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, dfd,
 	                                    DISPATCH_VNODE_WRITE, rque)))
 		abort();
 	dispatch_source_set_event_handler_f(rsrc, serve_req);
 	dispatch_source_set_cancel_handler(rsrc, ^{
 	  close(dfd), dfd = -1, dispatch_release(rsrc), dispatch_release(rque),
-		      rsrc = 0, rque = 0, dispatch_group_leave(mak4_calls());
+		      rsrc = 0, rque = 0, dispatch_group_leave(mkd_calls());
 	});
-	dispatch_group_enter(mak4_calls());
+	dispatch_group_enter(mkd_calls());
 	dispatch_resume(rsrc);
 }
 static int
@@ -1148,7 +1148,7 @@ rearm(void)
 {
 	__block int cl;
 	void (^b)(void) = ^{
-	  if ((pend && mak4_unload_rearm(&pend)) || (!pend && !rsrc))
+	  if ((pend && mkd_unload_rearm(&pend)) || (!pend && !rsrc))
 		  __atomic_store_n(&rstop, 0, __ATOMIC_RELAXED), chan_listen();
 	  cl = pend;
 	};
@@ -1162,7 +1162,7 @@ retired(void)
 	struct Local *nx;
 	uint32_t w[4];
 	size_t i;
-	if (mak4_window_drag_installed() || mak4_style_installed())
+	if (mkd_window_drag_installed() || mkd_style_installed())
 		return 0;
 	for (i = 0; QRDY && i < 4; i++)
 		if (HKD(i))
@@ -1170,14 +1170,14 @@ retired(void)
 	for (i = 0; i < nlc; i++)
 		cleantex(&lc[i], lc[i].it);
 	for (i = 0; i < npl * 3; i++)
-		mak4_rel(pl[i / 3].pso[i % 3]);
+		mkd_rel(pl[i / 3].pso[i % 3]);
 	for (i = 0; i < nns; i++)
-		mak4_rel(ns[i].tex);
+		mkd_rel(ns[i].tex);
 	if (nlc = npl = nns = 0, memset(pl, 0, sizeof(pl)), keyok)
 		pthread_key_delete(lockey);
 	for (; locs; nx = locs->next, free(locs), locs = nx)
 		;
-	mak4_style_destroy();
+	mkd_style_destroy();
 	return 1;
 }
 static int
@@ -1196,15 +1196,15 @@ execute(const char *cmd, FILE *out)
 	if (rearm())
 		return FAIL(out, "WindowServer runtime is retiring");
 	if (EQ(cmd, "retire")) {
-		if ((mak4_server_cmd(cmd, out, &e), e) ||
-		    (mak4_style_retire(&e), e) ||
-		    (mak4_server_patch_clear(), krem(out), FP_(out, e)))
+		if ((mkd_server_cmd(cmd, out, &e), e) ||
+		    (mkd_style_retire(&e), e) ||
+		    (mkd_server_patch_clear(), krem(out), FP_(out, e)))
 			return e ? FAIL(out, e) : 1;
 		if (!pend && rsrc) {
 			__atomic_store_n(&rstop, 1, __ATOMIC_RELAXED);
 			dispatch_source_cancel(rsrc);
 		}
-		return mak4_unload_later((void *)chan_listen, 0, mak4_calls(),
+		return mkd_unload_later((void *)chan_listen, 0, mkd_calls(),
 		                         retired, &pend) ?
 		               (fputs("PASS: WindowServer runtime retiring "
 		                      "after outstanding calls.\n",
@@ -1213,21 +1213,21 @@ execute(const char *cmd, FILE *out)
 		               FAIL(out, "Cannot schedule WindowServer "
 		                         "runtime retirement");
 	}
-	if (!strncmp(cmd, "outputs-retire ", 15) && mak4_style_installed() &&
-	    mak4_style_retire(&e))
+	if (!strncmp(cmd, "outputs-retire ", 15) && mkd_style_installed() &&
+	    mkd_style_retire(&e))
 		return FAIL(out,
 		            e ? e : "Cannot restore native menu-bar style");
-	if (mak4_server_cmd(cmd, out, &e))
+	if (mkd_server_cmd(cmd, out, &e))
 		return e ? FAIL(out, e) : 0;
-	if (mak4_style_cmd(cmd, out, &e))
+	if (mkd_style_cmd(cmd, out, &e))
 		return e ? FAIL(out, e) : 0;
 	if (EQ(cmd, "kawase-off")) {
-		mak4_server_patch_clear();
+		mkd_server_patch_clear();
 		krem(out);
 		return FP_(out, e);
 	}
 	if (EQ(cmd, "kawase-status")) {
-		mak4_kawase_report(out);
+		mkd_kawase_report(out);
 		return 0;
 	}
 	if (EQ(cmd, "kawase-trace")) {
@@ -1270,7 +1270,7 @@ execute(const char *cmd, FILE *out)
 		if (!HKD(i) && memcmp(AT(qa[i]), pro + i * 4, 16))
 			return FAIL(out, "QuartzCore hook instructions "
 			                 "changed after resolution");
-		else if (!*sr[i] && (e = mak4_code_continuation_err(
+		else if (!*sr[i] && (e = mkd_code_continuation_err(
 					     pro + i * 4, qa[i] + 16, sr[i],
 					     "QuartzCore")))
 			return FAIL(out, e);
@@ -1286,7 +1286,7 @@ execute(const char *cmd, FILE *out)
 	                                      ptrauth_key_function_pointer, 0);
 	bnds_fn = ptrauth_sign_unauthenticated(
 		(void *)qa[9], ptrauth_key_function_pointer, 0);
-	__atomic_store_n(&trace_enabled, env_flag("MAK4_KAWASE_TRACE"),
+	__atomic_store_n(&trace_enabled, env_flag("MKD_KAWASE_TRACE"),
 	                 __ATOMIC_RELAXED);
 	if (!__atomic_load_n(&mode, __ATOMIC_RELAXED)) {
 		memset(&st, 0, sizeof(st));
@@ -1296,13 +1296,13 @@ execute(const char *cmd, FILE *out)
 		cn = nc = 0;
 		pthread_mutex_unlock(&slk);
 	}
-	m = vb[7] == 'o' ? MAK4_KAWASE_ACTIVE : MAK4_KAWASE_PASSIVE;
-	for (mak4_server_patch_clear(),
+	m = vb[7] == 'o' ? MKD_KAWASE_ACTIVE : MKD_KAWASE_PASSIVE;
+	for (mkd_server_patch_clear(),
 	     __atomic_store_n(&mode, m, __ATOMIC_RELAXED), i = 0;
 	     i < 4; i++)
 		if (!HKD(i))
-			mak4_server_patch(AT(qa[i]), w, 4);
-	return FP_(out, e) ? 1 : (mak4_kawase_report(out), 0);
+			mkd_server_patch(AT(qa[i]), w, 4);
+	return FP_(out, e) ? 1 : (mkd_kawase_report(out), 0);
 }
 int
 menubar_run(const char *cmd, const char *path, const char *rep)
@@ -1322,7 +1322,7 @@ menubar_run(const char *cmd, const char *path, const char *rep)
 	return rc;
 }
 const char *
-mak4_menubar_rearm(const char *cmd, const char *arg)
+mkd_menubar_rearm(const char *cmd, const char *arg)
 {
 	return (void)cmd, (void)arg,
 	       rearm() ? "ERROR: WindowServer runtime is retiring\n" :
