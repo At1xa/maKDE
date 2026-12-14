@@ -5,6 +5,7 @@
 #include <mach/mach.h>
 #include <notify.h>
 #include <objc/message.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -19,12 +20,8 @@
 #include "space-state.h"
 #include "window-query.h"
 
-typedef struct mak4_space_entry E;
-typedef struct mak4_space_state S;
-typedef struct mak4_docking D;
-typedef struct mak4_reveal_events R;
 struct mak4_space_entry {
-	E *next;
+	struct mak4_space_entry *next;
 	char *key;
 	pid_t front, owner;
 	uint64_t rev_sp;
@@ -38,91 +35,111 @@ struct mak4_reveal_events {
 	unsigned refs;
 	void (^cb)(void);
 };
-#define IF(c, a) ((c) ? (void)(a) : (void)0)
-#define RETV(c) \
-        if (c)  \
-        return
-#define RET(c, v) \
-        if (c)    \
-        return (v)
-#define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
-#define FOR(h) for (e = (h); e; e = e->next)
-#define WOPT (kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements)
 
-static E *
-ef(E *e, const char *k)
+static struct mak4_space_entry *
+entry_find(struct mak4_space_entry *e, const char *key)
 {
-	for (; e && strcmp(e->key, k); e = e->next)
+	for (; e && strcmp(e->key, key); e = e->next)
 		;
 	return e;
 }
 
-static E *
-eg(E **lk, const char *k)
+static struct mak4_space_entry *
+entry_get(struct mak4_space_entry **link, const char *key)
 {
-	E *e;
-	for (; *lk && strcmp((*lk)->key, k) < 0; lk = &(*lk)->next)
+	struct mak4_space_entry *e;
+
+	for (; *link && strcmp((*link)->key, key) < 0; link = &(*link)->next)
 		;
-	RET(*lk && !strcmp((*lk)->key, k), *lk);
-	IF(!(e = calloc(1, sizeof(*e))) || !(e->key = strdup(k)), abort());
-	e->next = *lk;
-	return *lk = e;
+	if (*link && !strcmp((*link)->key, key))
+		return *link;
+	if (!(e = calloc(1, sizeof(*e))) || !(e->key = strdup(key)))
+		abort();
+	e->next = *link;
+	*link = e;
+	return e;
 }
 
 static void
-eprune(E **lk, CFSetRef ks)
+entry_prune(struct mak4_space_entry **link, CFSetRef keep)
 {
-	E *e;
+	struct mak4_space_entry *e;
 	CFStringRef s;
-	int k;
-	while ((e = *lk)) {
-		IF(!(s = CFStringCreateWithCString(0, e->key,
-		                                   kCFStringEncodingUTF8)),
-		   abort());
-		k = CFSetContainsValue(ks, s);
+	int kept;
+
+	while ((e = *link)) {
+		s = CFStringCreateWithCString(NULL, e->key,
+		                              kCFStringEncodingUTF8);
+		if (!s)
+			abort();
+		kept = CFSetContainsValue(keep, s);
 		CFRelease(s);
-		k ? (void)(lk = &e->next) :
-		    (*lk = e->next, free(e->key), free(e));
+		if (kept) {
+			link = &e->next;
+		} else {
+			*link = e->next;
+			free(e->key);
+			free(e);
+		}
 	}
 }
 
 static void
-eclr(E **h)
+entry_clear(struct mak4_space_entry **head)
 {
-	E *e, *nx;
-	for (e = *h; e; e = nx) {
-		nx = e->next;
+	struct mak4_space_entry *e, *next;
+
+	for (e = *head; e; e = next) {
+		next = e->next;
 		free(e->key);
 		free(e);
 	}
-	*h = 0;
+	*head = NULL;
+}
+
+static pthread_once_t reveal_once = PTHREAD_ONCE_INIT;
+static double (*reveal_fn)(uint64_t);
+
+static void
+resolve_reveal(void)
+{
+	reveal_fn = mak4_skylight_sym("SLSGetSpaceMenuBarReveal");
 }
 
 double
-mak4_space_reveal_read(uint64_t sp)
+mak4_space_reveal_read(uint64_t space)
 {
-	static double (*fn)(uint64_t);
-	static int in;
 	double v;
-	RET(!sp, -1);
-	IF(!in, (in = 1, fn = mak4_skylight_sym("SLSGetSpaceMenuBarReveal")));
-	return fn && (v = fn(sp)) >= 0 && v <= 1 ? v : -1;
+
+	if (!space)
+		return -1;
+	pthread_once(&reveal_once, resolve_reveal);
+	if (!reveal_fn)
+		return -1;
+	v = reveal_fn(space);
+	return v >= 0 && v <= 1 ? v : -1;
 }
 
 double
-mak4_space_reveal_default(S *s, const char *k, uint64_t sp, int ref,
-                          double def)
+mak4_space_reveal_default(struct mak4_space_state *state, const char *key,
+                          uint64_t space, int refresh, double fallback)
 {
-	E *e = eg(&s->entries, k);
+	struct mak4_space_entry *e = entry_get(&state->entries, key);
 	double v;
-	IF(e->rev_sp != sp, (e->rev_sp = sp, e->rev = def, e->rev_ok = 0));
-	IF(!e->rev_ok, e->rev = def);
-	if (ref || !e->rev_ok) {
-		if ((v = mak4_space_reveal_read(sp)) >= 0) {
+
+	if (e->rev_sp != space) {
+		e->rev_sp = space;
+		e->rev = fallback;
+		e->rev_ok = 0;
+	}
+	if (!e->rev_ok)
+		e->rev = fallback;
+	if (refresh || !e->rev_ok) {
+		if ((v = mak4_space_reveal_read(space)) >= 0) {
 			e->rev = v;
 			e->rev_ok = 1;
 		} else {
-			e->rev = def;
+			e->rev = fallback;
 			e->rev_ok = 0;
 		}
 	}
@@ -130,136 +147,186 @@ mak4_space_reveal_default(S *s, const char *k, uint64_t sp, int ref,
 }
 
 void
-mak4_space_reveals_invalidate(S *s)
+mak4_space_reveals_invalidate(struct mak4_space_state *state)
 {
-	E *e;
-	FOR(s->entries) e->rev_ok = 0;
+	struct mak4_space_entry *e;
+
+	for (e = state->entries; e; e = e->next)
+		e->rev_ok = 0;
 }
 
 void
-mak4_space_reveals_reset(S *s)
+mak4_space_reveals_reset(struct mak4_space_state *state)
 {
-	E *e;
-	FOR(s->entries) e->rev = e->rev_ok = 0;
+	struct mak4_space_entry *e;
+
+	for (e = state->entries; e; e = e->next) {
+		e->rev = 0;
+		e->rev_ok = 0;
+	}
 }
 
 pid_t
-mak4_space_owner(const S *s, const char *k)
+mak4_space_owner(const struct mak4_space_state *state, const char *key)
 {
-	E *e = ef(s->entries, k);
+	struct mak4_space_entry *e = entry_find(state->entries, key);
+
 	return e ? e->owner : 0;
 }
 
 pid_t
-mak4_space_front(const S *s, const char *k)
+mak4_space_front(const struct mak4_space_state *state, const char *key)
 {
-	E *e = ef(s->entries, k);
+	struct mak4_space_entry *e = entry_find(state->entries, key);
+
 	return e ? e->front : 0;
 }
 
 void
-mak4_space_set_front(S *s, const char *k, pid_t p)
+mak4_space_set_front(struct mak4_space_state *state, const char *key,
+                     pid_t pid)
 {
-	eg(&s->entries, k)->front = p;
+	entry_get(&state->entries, key)->front = pid;
 }
 
 pid_t
-mak4_space_select_owner(S *s, const char *k, pid_t f)
+mak4_space_select_owner(struct mak4_space_state *state, const char *key,
+                        pid_t fallback)
 {
-	E *e = eg(&s->entries, k);
-	return e->owner = e->front > 0 ? e->front : f;
+	struct mak4_space_entry *e = entry_get(&state->entries, key);
+
+	e->owner = e->front > 0 ? e->front : fallback;
+	return e->owner;
 }
 
 void
-mak4_space_forget_pid(S *s, pid_t p)
+mak4_space_forget_pid(struct mak4_space_state *state, pid_t pid)
 {
-	E *e;
-	FOR(s->entries)
-	e->front = e->front == p ? 0 : e->front,
-	e->owner = e->owner == p ? 0 : e->owner;
+	struct mak4_space_entry *e;
+
+	for (e = state->entries; e; e = e->next) {
+		if (e->front == pid)
+			e->front = 0;
+		if (e->owner == pid)
+			e->owner = 0;
+	}
 }
 
 void
-mak4_space_clear(S *s)
+mak4_space_clear(struct mak4_space_state *state)
 {
-	eclr(&s->entries);
+	entry_clear(&state->entries);
 }
 
 int
-mak4_docking_saved(const D *s, const char *k)
+mak4_docking_saved(const struct mak4_docking *state, const char *key)
 {
-	E *e = ef(s->entries, k);
+	struct mak4_space_entry *e = entry_find(state->entries, key);
+
 	return e ? e->docked : 0;
 }
 
 int
-mak4_docking_current(const D *s, const char *k)
+mak4_docking_current(const struct mak4_docking *state, const char *key)
 {
-	return s && k && s->desktop && !strcmp(s->desktop, k);
+	return state && key && state->desktop && !strcmp(state->desktop, key);
 }
 
 int
-mak4_docking_touch(D *s, int t)
+mak4_docking_touch(struct mak4_docking *state, int docked)
 {
-	return mak4_docking_set(s, s ? s->desktop : 0, t);
+	return mak4_docking_set(state, state ? state->desktop : NULL, docked);
 }
 
 void
-mak4_docking_clear(D *s)
+mak4_docking_clear(struct mak4_docking *state)
 {
-	eclr(&s->entries);
-	free(s->desktop);
-	memset(s, 0, sizeof(*s));
+	entry_clear(&state->entries);
+	free(state->desktop);
+	memset(state, 0, sizeof(*state));
 }
 
 void
-mak4_space_retain(S *s, D *d, CFSetRef ks)
+mak4_space_retain(struct mak4_space_state *state, struct mak4_docking *docking,
+                  CFSetRef keep)
 {
 	CFStringRef dk;
-	RETV(!ks || !CFSetGetCount(ks));
-	eprune(&s->entries, ks);
-	eprune(&d->entries, ks);
-	RETV(!d->desktop);
-	IF(!(dk = CFStringCreateWithCString(0, d->desktop,
-	                                    kCFStringEncodingUTF8)),
-	   abort());
-	IF(!CFSetContainsValue(ks, dk),
-	   (free(d->desktop), d->desktop = 0, d->docked = 0));
+
+	if (!keep || !CFSetGetCount(keep))
+		return;
+	entry_prune(&state->entries, keep);
+	entry_prune(&docking->entries, keep);
+	if (!docking->desktop)
+		return;
+	dk = CFStringCreateWithCString(NULL, docking->desktop,
+	                               kCFStringEncodingUTF8);
+	if (!dk)
+		abort();
+	if (!CFSetContainsValue(keep, dk)) {
+		free(docking->desktop);
+		docking->desktop = NULL;
+		docking->docked = 0;
+	}
 	CFRelease(dk);
 }
 
 int
-mak4_space_merge_fronts(S *dst, const S *src)
+mak4_space_merge_fronts(struct mak4_space_state *dst,
+                        const struct mak4_space_state *src)
 {
-	E *e, *d;
-	int ch = 0;
-	FOR(src->entries)
-	IF(e->front > 0 && (!(d = ef(dst->entries, e->key)) || !d->front),
-	   (eg(&dst->entries, e->key)->front = e->front, ch = 1));
-	return ch;
+	struct mak4_space_entry *e, *d;
+	int changed = 0;
+
+	for (e = src->entries; e; e = e->next) {
+		if (e->front <= 0)
+			continue;
+		d = entry_find(dst->entries, e->key);
+		if (!d || !d->front) {
+			entry_get(&dst->entries, e->key)->front = e->front;
+			changed = 1;
+		}
+	}
+	return changed;
 }
 
 int
-mak4_docking_adopt(D *s, const char *k)
+mak4_docking_adopt(struct mak4_docking *state, const char *key)
 {
-	char *cp;
-	RET(!s || !k || mak4_docking_current(s, k), 0);
-	IF(!(cp = strdup(k)), abort());
-	free(s->desktop);
-	s->desktop = cp;
-	s->docked = mak4_docking_saved(s, k);
+	char *copy;
+
+	if (!state || !key || mak4_docking_current(state, key))
+		return 0;
+	if (!(copy = strdup(key)))
+		abort();
+	free(state->desktop);
+	state->desktop = copy;
+	state->docked = mak4_docking_saved(state, key);
 	return 1;
 }
 
 int
-mak4_docking_set(D *s, const char *k, int t)
+mak4_docking_set(struct mak4_docking *state, const char *key, int docked)
 {
-	E *e;
-	int nx = !!t, cur = mak4_docking_current(s, k);
-	RET(!s || !k || !*k || (!(e = ef(s->entries, k)) && !nx), 0);
-	e = e ? e : eg(&s->entries, k);
-	RET(e->docked == nx, cur ? (s->docked = nx, 0) : 0);
-	return e->docked = nx, s->docked = cur ? nx : s->docked, 1;
+	struct mak4_space_entry *e;
+	int next = !!docked;
+	int current = mak4_docking_current(state, key);
+
+	if (!state || !key || !*key)
+		return 0;
+	e = entry_find(state->entries, key);
+	if (!e && !next)
+		return 0;
+	if (!e)
+		e = entry_get(&state->entries, key);
+	if (e->docked == next) {
+		if (current)
+			state->docked = next;
+		return 0;
+	}
+	e->docked = next;
+	if (current)
+		state->docked = next;
+	return 1;
 }
 
 static double
@@ -353,8 +420,10 @@ mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
 		if (top && (!cand || hit))
 			break;
 	}
-	IF(ws, CFRelease(ws));
-	IF(ids, CFRelease(ids));
+	if (ws)
+		CFRelease(ws);
+	if (ids)
+		CFRelease(ids);
 	if (cand_on)
 		*cand_on = hit;
 	return top;
@@ -377,66 +446,63 @@ regular_owner(CFMutableDictionaryRef owners, pid_t pid)
 	return value == kCFBooleanTrue;
 }
 
-/* Walk windows front to back. Remove a target as soon as its owner is known.
- */
+static pid_t
+space_front_pid(uint64_t space, CFMutableDictionaryRef owners)
+{
+	CFArrayRef ids, ws;
+	CFIndex i, n;
+	pid_t top = 0;
+
+	if (!space)
+		return 0;
+	ids = mak4_space_window_ids(space);
+	ws = ids ? mak4_window_descriptions(ids) : NULL;
+	n = ws ? CFArrayGetCount(ws) : 0;
+	for (i = 0; i < n; i++) {
+		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
+		pid_t pid;
+
+		if (wn(w, kCGWindowLayer) != 0 || wn(w, kCGWindowAlpha) <= 0)
+			continue;
+		pid = (pid_t)wn(w, kCGWindowOwnerPID);
+		if (pid > 0 && regular_owner(owners, pid)) {
+			top = pid;
+			break;
+		}
+	}
+	if (ws)
+		CFRelease(ws);
+	if (ids)
+		CFRelease(ids);
+	return top;
+}
+
+/* Query each pending Space directly rather than probing every window on the
+ * system with SLSCopySpacesForWindows. */
 static void
-seed_windows(S *state, struct pending_front *pending, size_t remaining)
+seed_windows(struct mak4_space_state *state, struct pending_front *pending,
+             size_t remaining)
 {
 	CFMutableDictionaryRef owners =
 		CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
-	CFArrayRef windows;
-	CFIndex i, j, count;
+	size_t i;
 
 	if (!owners)
 		return;
-	windows = CGWindowListCopyWindowInfo(WOPT, 0);
-	count = windows ? CFArrayGetCount(windows) : 0;
-	for (i = 0; i < count && remaining; i++) {
-		CFDictionaryRef info = CFArrayGetValueAtIndex(windows, i);
-		CFArrayRef spaces;
-		double window;
-		pid_t pid;
+	for (i = 0; i < remaining; i++) {
+		pid_t pid = space_front_pid(pending[i].space, owners);
 
-		if (wn(info, kCGWindowLayer) || wn(info, kCGWindowAlpha) <= 0)
-			continue;
-		pid = (pid_t)wn(info, kCGWindowOwnerPID);
-		window = wn(info, kCGWindowNumber);
-		if (pid <= 0 || !(window > 0 && window <= UINT32_MAX) ||
-		    !regular_owner(owners, pid))
-			continue;
-		spaces = mak4_window_spaces((uint32_t)window);
-		if (!spaces)
-			continue;
-		for (j = 0; remaining && j < CFArrayGetCount(spaces); j++) {
-			uint64_t space = 0;
-			size_t k = 0;
-
-			if (!CFNumberGetValue(
-				    CFArrayGetValueAtIndex(spaces, j),
-				    kCFNumberSInt64Type, &space) ||
-			    !space)
-				continue;
-			while (k < remaining) {
-				struct pending_front *target = &pending[k];
-
-				if (target->space != space &&
-				    target->parent != space) {
-					k++;
-					continue;
-				}
-				mak4_space_set_front(state, target->key, pid);
-				*target = pending[--remaining];
-			}
-		}
-		CFRelease(spaces);
+		if (!pid && pending[i].parent &&
+		    pending[i].parent != pending[i].space)
+			pid = space_front_pid(pending[i].parent, owners);
+		if (pid > 0)
+			mak4_space_set_front(state, pending[i].key, pid);
 	}
-	if (windows)
-		CFRelease(windows);
 	CFRelease(owners);
 }
 
 void
-mak4_space_seed_fronts(S *state, id topology,
+mak4_space_seed_fronts(struct mak4_space_state *state, id topology,
                        const struct mak4_space_target *targets, size_t count)
 {
 	struct pending_front *pending;
@@ -471,54 +537,76 @@ mak4_space_seed_fronts(S *state, id topology,
 static mach_port_t
 rev_port(void *ctx)
 {
-	return ((R *)ctx)->port;
+	return ((struct mak4_reveal_events *)ctx)->port;
 }
 
 static void *
 rev_rx(void *bytes, CFIndex sz, CFAllocatorRef a, void *ctx)
 {
-	R *ev = ctx;
+	struct mak4_reveal_events *ev = ctx;
 	mach_msg_header_t *m = bytes;
+
 	(void)a;
 	ev->refs++;
-	IF(!ev->stop && sz == sizeof(*m) && m->msgh_size == sizeof(*m) &&
-	           !(m->msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
-	           m->msgh_id == ev->tok,
-	   ev->cb());
+	if (!ev->stop && sz == (CFIndex)sizeof(*m) &&
+	    m->msgh_size == sizeof(*m) &&
+	    !(m->msgh_bits & MACH_MSGH_BITS_COMPLEX) && m->msgh_id == ev->tok)
+		ev->cb();
 	mach_msg_destroy(m);
-	IF(!--ev->refs, (Block_release(ev->cb), free(ev)));
-	return 0;
+	if (!--ev->refs) {
+		Block_release(ev->cb);
+		free(ev);
+	}
+	return NULL;
 }
-R *
-mak4_reveal_events_start(const char *nm, void (^cb)(void))
+
+struct mak4_reveal_events *
+mak4_reveal_events_start(const char *name, void (^cb)(void))
 {
-	R *ev;
+	struct mak4_reveal_events *ev;
 	CFRunLoopSourceContext1 ctx = {
 		1, 0, 0, 0, 0, 0, 0, rev_port, rev_rx
 	};
-	CFStringRef ms[3] = { kCFRunLoopCommonModes,
-	                      CFSTR("NSEventTrackingRunLoopMode"),
-	                      CFSTR("NSModalPanelRunLoopMode") };
+	CFStringRef modes[3] = { kCFRunLoopCommonModes,
+	                         CFSTR("NSEventTrackingRunLoopMode"),
+	                         CFSTR("NSModalPanelRunLoopMode") };
 	size_t i;
-	RET(!nm || !*nm || !cb || !(ev = calloc(1, sizeof(*ev))), 0);
+
+	if (!name || !*name || !cb || !(ev = calloc(1, sizeof(*ev))))
+		return NULL;
 	ev->refs = 1;
 	ev->cb = Block_copy(cb);
 	ctx.info = ev;
-	RET(!ev->cb || notify_register_mach_port(nm, &ev->port, 0, &ev->tok),
-	    (Block_release(ev->cb), free(ev), (R *)0));
-	RET(!(ev->src = CFRunLoopSourceCreate(0, 0, (void *)&ctx)),
-	    (notify_cancel(ev->tok), Block_release(ev->cb), free(ev), (R *)0));
-	REP(i, 3) CFRunLoopAddSource(CFRunLoopGetMain(), ev->src, ms[i]);
+	if (!ev->cb ||
+	    notify_register_mach_port(name, &ev->port, 0, &ev->tok)) {
+		if (ev->cb)
+			Block_release(ev->cb);
+		free(ev);
+		return NULL;
+	}
+	ev->src = CFRunLoopSourceCreate(NULL, 0, (void *)&ctx);
+	if (!ev->src) {
+		notify_cancel(ev->tok);
+		Block_release(ev->cb);
+		free(ev);
+		return NULL;
+	}
+	for (i = 0; i < 3; i++)
+		CFRunLoopAddSource(CFRunLoopGetMain(), ev->src, modes[i]);
 	return ev;
 }
 
 void
-mak4_reveal_events_stop(R *ev)
+mak4_reveal_events_stop(struct mak4_reveal_events *ev)
 {
-	RETV(!ev || ev->stop);
+	if (!ev || ev->stop)
+		return;
 	ev->stop = 1;
 	CFRunLoopSourceInvalidate(ev->src);
 	CFRelease(ev->src);
 	notify_cancel(ev->tok);
-	IF(!--ev->refs, (Block_release(ev->cb), free(ev)));
+	if (!--ev->refs) {
+		Block_release(ev->cb);
+		free(ev);
+	}
 }
