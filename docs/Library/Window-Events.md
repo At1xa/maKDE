@@ -36,11 +36,15 @@ on the admitted SkyLight build.
 
 - `0x32b`: A refresh notice. The watcher forwards this notice without a membership test.
 
-`mak4_window_events_watch()` sorts *ids*, removes duplicates and zero IDs, and
-replaces the subscribed set only after a successful native request.
-An unchanged set makes no native request. Allocation and request failures leave
-the previous set active. An empty set withdraws the window subscriptions.
-The caller's array is never modified.
+`mak4_window_events_watch()` compares *ids* with the active sorted set and a
+saved input order for that set.
+If neither matches, the watcher sorts a copy and removes duplicates and zero IDs.
+The caller's array stays unchanged.
+
+The watcher skips the native request when the sets match.
+A successful request replaces the subscribed set.
+Allocation and request failures leave the previous set active.
+An empty set withdraws the window subscriptions.
 
 Callbacks run asynchronously on the main queue. Movement, destruction and
 screen-exit callbacks are delivered only for IDs still in the subscribed set.
@@ -65,8 +69,9 @@ record until delivery or cancellation completes.
 
 ## Verification
 
-**make test-window-events** checks subscription failure and recovery, queued
-cancellation, stale native tokens and stop inside a callback. The live fixture
+**make test-window-subscriptions** checks subscription failure and recovery,
+queued cancellation, stale native tokens and stop inside a callback.
+**make test-window-events** also runs a live fixture. The fixture
 moves its own window, withdraws the subscription and restarts the watcher.
 The fixture uses no native menu window.
 

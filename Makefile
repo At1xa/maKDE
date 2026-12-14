@@ -67,8 +67,13 @@ build/panel-items: src/panel/window-moves.h src/menubar/spaces.h src/menubar/sky
 build/panel-items: src/menubar/reveal-state.h
 build/window-events-live-test: tests/window-events-live.c src/panel/window-events.h build/window-events.o build/objc-try.o
 	$(C99S) -fblocks -fexceptions tests/window-events-live.c build/window-events.o build/objc-try.o -framework AppKit -framework ApplicationServices -lobjc -o $@
-.PHONY: test-window-events test-native-menu-frames
-test-window-events: build/window-events-live-test
+build/window-subscriptions-test: tests/window-subscriptions.c tests/helpers.h src/panel/window-events.c src/panel/window-events.h src/panel/status-notice.h src/panel/window-moves.h src/menubar/skylight-build.h | build
+	$(C99S) -fblocks tests/window-subscriptions.c -framework ApplicationServices -framework CoreFoundation -o $@
+.PHONY: test-window-events test-native-menu-frames test-window-subscriptions
+test-window-subscriptions: build/window-subscriptions-test
+	./build/window-subscriptions-test
+test-suite: test-window-subscriptions
+test-window-events: build/window-events-live-test test-window-subscriptions
 	./build/window-events-live-test
 test-native-menu-frames: test-window-events
 build/dock-tile.dylib: src/dock/tile.c src/dock/dock-objc.h src/image.h src/dock/port.h src/objc.h src/objc-hook.h src/inject/unload.h src/inject/calls.h build/calls.o | build
@@ -499,7 +504,7 @@ build/space-state.o: src/panel/space-state.c src/panel/space-state.h src/panel/d
 build/panel-items: src/panel/space-state.h
 build/panel-items: src/panel/ax-menu-view.h src/panel/menu-query.h
 build/panel-items: src/panel/docking.h src/panel/dock-session.h
-build/window-events.o: src/panel/window-events.c src/panel/window-events.h src/menubar/skylight-build.h
+build/window-events.o: src/panel/window-events.c src/panel/window-events.h src/panel/status-notice.h src/panel/window-moves.h src/menubar/skylight-build.h
 build/update-schedule.o: src/panel/update-schedule.c src/panel/update-schedule.h
 build/window-query.o: src/panel/window-query.c src/panel/window-query.h src/menubar/skylight-build.h
 build/status-ax.o: src/menubar/status-ax.c src/objc.h src/menubar/status-ax.h

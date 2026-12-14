@@ -24,9 +24,8 @@ On SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`,
 (`0x185e9b4b8`) post the notification without reading a menu output window.
 General status registration remains available when menu outputs are retired.
 
-Concurrent notices coalesce before dispatch, with two main-queue blocks
-per pending burst.
-Delivery waits two queue turns so an already queued stop cancels delivery.
+Concurrent notices coalesce into one pending main-queue callback.
+Stopping before that callback runs cancels delivery.
 Each registration has a unique callback token, resolved under a lock before
 accessing its notice.
 A late callback for a stopped registration cannot reach a replacement notice.
@@ -50,8 +49,10 @@ registration or allocation fails, or the block is NULL.
 **make test-status-notice-live** creates and removes an
 own-process status item and receives native list notifications.
 An ordinary own-process window produces no status notification.
-The fixture checks burst coalescing, cancellation, restart and callback lifetime.
 The fixture has no autosave name and does not activate.
+
+**make test-window-subscriptions** checks burst coalescing, cancellation,
+restart and callback lifetime without native registrations.
 
 ## Files
 

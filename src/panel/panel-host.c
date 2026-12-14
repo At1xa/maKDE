@@ -1080,19 +1080,24 @@ host_window_moves(id owner)
 	s->measure_throttle_pending = YES;
 }
 static void
-host_sync_moves(id self, HS *s)
+host_sync_moves(HS *s, BOOL refresh)
 {
 	MW *w = s->weak_self;
-	(void)self;
-	if (!s->running || !host_needs_moves(s))
+	if (!s->running || !host_needs_moves(s)) {
 		STOP_PTR(mak4_window_moves_destroy, s->moves);
-	else if (!s->moves)
-		s->moves = mak4_window_moves_create(^{
-		  host_weak_try(w, "windowMoves", ^(id o) {
-		    host_window_moves(o);
-		  });
-		}),
-		host_watch_running_apps(s);
+		return;
+	}
+	if (s->moves) {
+		if (refresh)
+			host_watch_running_apps(s);
+		return;
+	}
+	s->moves = mak4_window_moves_create(^{
+	  host_weak_try(w, "windowMoves", ^(id o) {
+	    host_window_moves(o);
+	  });
+	});
+	host_watch_running_apps(s);
 }
 
 static void
@@ -2365,55 +2370,110 @@ host_windows_for_space(id self, uint64_t space)
 		DSET(s->space_coverage, key, (list = mak4_ar((id)arr)));
 	return list;
 }
-static BOOL
-host_covers_touching(id self, id list, CGRect region, uint64_t space,
-                     uint32_t **touching, size_t *count, size_t *cap)
+struct touching_windows {
+	uint32_t local[16], *ids;
+	size_t count, capacity;
+	int failed;
+};
+
+static void
+remember_window(struct touching_windows *windows, uint32_t window)
 {
-	HS *s = host_state(self);
+	if (windows->failed || !window)
+		return;
+	if (windows->count == windows->capacity) {
+		size_t size = windows->capacity * 2 * sizeof(*windows->ids);
+		uint32_t *ids;
+
+		if (windows->ids == windows->local) {
+			ids = malloc(size);
+			if (ids)
+				memcpy(ids, windows->local,
+				       sizeof(windows->local));
+		} else {
+			ids = realloc(windows->ids, size);
+		}
+		if (!ids) {
+			windows->failed = 1;
+			return;
+		}
+		windows->ids = ids;
+		windows->capacity *= 2;
+	}
+	windows->ids[windows->count++] = window;
+}
+
+static BOOL
+host_window_in_space(HS *s, id window, uint64_t space)
+{
+	id spaces;
+	unsigned long i, n;
+
+	if (!space)
+		return YES;
+	if (!window)
+		return NO;
+	spaces = DGET(s->coverage_spaces, window);
+	if (!spaces) {
+		CFArrayRef list = mak4_window_spaces(
+			MSG(uint32_t, window, "unsignedIntValue"));
+
+		if (!list)
+			return NO;
+		spaces = mak4_ar((id)list);
+		DSET(s->coverage_spaces, window, spaces);
+	}
+	for (i = 0, n = CNT(spaces); i < n; i++)
+		if (mak4_u64v(AT(spaces, i)) == space)
+			return YES;
+	return NO;
+}
+
+/* Watch eligible owners even when none of their windows touch the panel yet.
+ */
+static BOOL
+host_covers_touching(HS *s, id list, CGRect region, uint64_t space,
+                     struct touching_windows *windows)
+{
 	double reference = mak4_coverage_primary_height();
 	BOOL covered = NO;
 	unsigned long i, n = CNT(list);
+
 	for (i = 0; i < n; i++) {
-		id info = AT(list, i),
-		   owner_pid = mak4_get_key(info, kCGWindowOwnerPID), window;
-		BOOL here = !space;
-		if (!mak4_window_covers((CFDictionaryRef)info, region,
-		                        reference) ||
-		    (owner_pid &&
-		     !host_coverage_eligible(s, NSINT(owner_pid))))
+		id info = AT(list, i);
+		id window, owner;
+		pid_t pid;
+		BOOL watch = NO;
+		BOOL covers = mak4_window_covers((CFDictionaryRef)info, region,
+		                                 reference);
+
+		if (windows && s->moves) {
+			id layer = mak4_get_key(info, kCGWindowLayer);
+
+			watch = layer && NSINT(layer) == 0;
+		}
+		if (!covers && !watch)
+			continue;
+		owner = mak4_get_key(info, kCGWindowOwnerPID);
+		pid = NSINT(owner);
+		if (owner && !host_coverage_eligible(s, pid))
+			continue;
+		if (watch && owner)
+			mak4_window_moves_watch(s->moves, pid);
+		if (!covers)
 			continue;
 		window = mak4_get_key(info, kCGWindowNumber);
-		if (!here) {
-			id spaces = DGET(s->coverage_spaces, window);
-			unsigned long j, ns;
-			if (!spaces) {
-				CFArrayRef ws = mak4_window_spaces(MSG(
-					uint32_t, window, "unsignedIntValue"));
-				if (!ws)
-					continue;
-				DSET(s->coverage_spaces, window,
-				     (spaces = mak4_ar((id)ws)));
-			}
-			for (j = 0, ns = CNT(spaces); j < ns && !here; j++)
-				here = mak4_u64v(AT(spaces, j)) == space;
-		}
-		if (!here)
+		if (!host_window_in_space(s, window, space))
 			continue;
-		if ((covered = YES, !touching))
+		if (!windows)
 			return YES;
-		if (*count >= *cap) {
-			size_t next = *cap ? *cap * 2 : 16;
-			uint32_t *grown =
-				realloc(*touching, next * sizeof(**touching));
-			if (!grown)
-				continue;
-			*touching = grown, *cap = next;
-		}
-		(*touching)[(*count)++] =
-			MSG(uint32_t, window, "unsignedIntValue");
+		covered = YES;
+		remember_window(windows,
+		                MSG(uint32_t, window, "unsignedIntValue"));
 	}
 	return covered;
 }
+
 static void
 host_measure(id self, SEL cmd)
 {
@@ -2425,7 +2485,8 @@ host_measure(id self, SEL cmd)
 	mak4_update_begin(&s->updates, MAK4_UPDATE_MEASURE, 0);
 	if (!s->running || HOST_OV(s))
 		return;
-	move_only = s->move_measure, host_sync_moves(self, s);
+	move_only = s->move_measure;
+	host_sync_moves(s, NO);
 	if ((!move_only || !s->space_targets || !s->space_target_count) &&
 	    host_targets_changed(s, NULL, NULL))
 		host_build_windows_impl(self, NO, YES), move_only = NO;
@@ -2467,10 +2528,10 @@ host_measure(id self, SEL cmd)
 		  if (!mak4_coverage_needed((CFDictionaryRef)s->configuration))
 			  return NO;
 		  cov = host_covers_touching(
-			  self,
+			  s,
 			  s->coverage ? s->coverage :
 					host_windows_for_space(self, space),
-			  region, s->coverage ? space : 0, NULL, NULL, NULL);
+			  region, s->coverage ? space : 0, NULL);
 		  if (cov && cov_bit < 64)
 			  cov_mask |= 1ULL << cov_bit;
 		  return cov_bit++, cov;
@@ -2507,19 +2568,21 @@ host_update_touching_impl(id self, id coverage)
 	BOOL need_op =
 		mak4_coverage_needed((CFDictionaryRef)s->configuration) != 0;
 	BOOL changed = NO;
-	uint32_t *windows = NULL;
-	size_t count = 0, cap = 0, i;
+	struct touching_windows windows = { 0 };
+	size_t i;
 	id regions;
 	unsigned long nreg;
-	host_sync_moves(self, s);
-	if (!need_dock && !need_op)
-		return mak4_window_events_watch(s->window_events, NULL, 0), NO;
+	if (!need_dock && !need_op) {
+		mak4_window_events_watch(s->window_events, NULL, 0);
+		return NO;
+	}
+	windows.ids = windows.local;
+	windows.capacity = sizeof(windows.local) / sizeof(*windows.local);
 	regions = s->background ? MID(s->background, "regions") : nil;
 	nreg = CNT(regions);
 	for (i = 0; i < s->space_target_count; i++) {
 		SPT target = s->space_targets[i];
 		id list;
-		unsigned long j, nl;
 		CGRect region;
 		BOOL touching;
 		char key[48];
@@ -2528,22 +2591,12 @@ host_update_touching_impl(id self, id coverage)
 			continue;
 		list = coverage ? coverage :
 		                  host_windows_for_space(self, target.space);
-		for (j = 0, nl = CNT(list); j < nl && s->moves; j++) {
-			id win = AT(list, j),
-			   layer = mak4_get_key(win, kCGWindowLayer);
-			pid_t pid;
-			if (layer && NSINT(layer) == 0 &&
-			    host_coverage_eligible(
-				    s, (pid = NSINT(mak4_get_key(
-						win, kCGWindowOwnerPID)))))
-				mak4_window_moves_watch(s->moves, pid);
-		}
 		region = i < nreg ? MRECT(AT(regions, i), "rectValue") :
 		                    PBG(coverage_region)(s->configuration,
 		                                         target.screen, NO);
-		touching = host_covers_touching(self, list, region,
+		touching = host_covers_touching(s, list, region,
 		                                coverage ? target.space : 0,
-		                                &windows, &count, &cap);
+		                                &windows);
 		if (!need_dock)
 			continue;
 		SP(key)(&target, key);
@@ -2553,14 +2606,19 @@ host_update_touching_impl(id self, id coverage)
 				host_apply_docking(self, touching);
 		}
 	}
-	return mak4_window_events_watch(s->window_events, windows, count),
-	       free(windows), changed;
+	if (!windows.failed)
+		mak4_window_events_watch(s->window_events, windows.ids,
+		                         windows.count);
+	if (windows.ids != windows.local)
+		free(windows.ids);
+	return changed;
 }
 
 static void
 host_update_touching(id self, SEL cmd, id coverage)
 {
 	(void)cmd;
+	host_sync_moves(host_state(self), NO);
 	host_update_touching_impl(self, coverage);
 }
 static void
@@ -4726,7 +4784,7 @@ host_handle_wake(id self)
 		return;
 	host_dismiss_active_popup(self);
 	host_clear_links(s), mak4_overview_refresh(&s->overview, 0);
-	host_sync_moves(self, s), host_watch_running_apps(s);
+	host_sync_moves(s, YES);
 	s->front_dirty = YES, host_schedule_frame_refresh(self);
 }
 
@@ -4872,7 +4930,7 @@ host_start(id self, SEL cmd)
 	sync_bottom_reveal_timer(self);
 	milestone("observers");
 	STOP_PTR(mak4_window_moves_destroy, s->moves);
-	host_sync_moves(self, s);
+	host_sync_moves(s, NO);
 	milestone("moves");
 	host_seed_fronts(self);
 	milestone("fronts");
