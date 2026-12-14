@@ -355,31 +355,13 @@ entry_anchor(id e)
 	return mak4_popup_slot(sl, scr, d->pedge, d->psp);
 }
 static void
-pub_popup_fb(id msg)
-{
-	id d = mak4_ns_utf8(msg);
-	CFStringRef ch =
-		(CFStringRef)mak4_remote_channel("org.mak4.panel.host");
-	CFMessagePortRef pt;
-	SInt32 sr = kCFMessagePortTransportError;
-	if (d && ch && (pt = CFMessagePortCreateRemote(NULL, ch))) {
-		sr = CFMessagePortSendRequest(pt, 9, (CFDataRef)d, .01, 0,
-		                              NULL, NULL);
-		CFRelease(pt);
-	}
-	if (sr != kCFMessagePortSuccess)
-		mak4_dnc_post(
-			mak4_remote_channel("org.mak4.panel.popup-state"), msg,
-			0);
-}
-static void
 send_popup_msg(id msg, int save, int force_fb)
 {
 	if (!msg)
 		return;
 	CFRetain(msg);
 	if ((pubmsg("popup", msg, 1) ||
-	     ((!save || force_fb || !inst) && (pub_popup_fb(msg), 1))) &&
+	     ((!save || force_fb || !inst) && (mak4_remote_popup(msg), 1))) &&
 	    save && ppop_msg == msg)
 		mak4_assign((&ppop_msg), 0);
 	CFRelease(msg);
@@ -2812,7 +2794,7 @@ pubmsg(const char *v, id msg, int fb)
 		if (EQ(v, "tray"))
 			mak4_remote_publish("tray", msg);
 		else if (EQ(v, "popup"))
-			pub_popup_fb(msg);
+			mak4_remote_popup(msg);
 		else
 			mak4_dnc_post(
 				mak4_remote_channel("org.mak4.panel.status"),

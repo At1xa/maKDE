@@ -74,22 +74,7 @@ mkd(const char *k, ...)
 static void
 send_popup_dict(id b)
 {
-	id msg = mak4_remote_encode(b), d = msg ? mak4_ns_utf8(msg) : 0;
-	CFStringRef ch =
-		(CFStringRef)mak4_remote_channel("org.mak4.panel.host");
-	CFMessagePortRef pt;
-	SInt32 r = kCFMessagePortTransportError;
-	if (!msg)
-		return;
-	if (d && ch && (pt = CFMessagePortCreateRemote(NULL, ch))) {
-		r = CFMessagePortSendRequest(pt, 9, (CFDataRef)d, .01, 0, NULL,
-		                             NULL);
-		CFRelease(pt);
-	}
-	if (r != kCFMessagePortSuccess)
-		mak4_dnc_post(
-			mak4_remote_channel("org.mak4.panel.popup-state"), msg,
-			0);
+	mak4_remote_popup(mak4_remote_encode(b));
 }
 static void
 send_popup_state(int open, unsigned long long idv)

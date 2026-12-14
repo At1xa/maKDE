@@ -369,6 +369,14 @@ mak4_remote_announce(id o)
 	shost_or_dnc(6, mak4_ns_utf8(o), "org.mak4.panel.menu", o);
 }
 
+void
+mak4_remote_popup(id message)
+{
+	if (message)
+		shost_or_dnc(9, mak4_ns_utf8(message),
+		             "org.mak4.panel.popup-state", message);
+}
+
 id
 mak4_remote_own_port(void)
 {
