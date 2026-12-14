@@ -148,6 +148,8 @@ const char *mak4_menubar_status_call(const char *, const char *);
 
 struct entry {
 	id orig, root, scene, reps, np, ncs, btn, obs, bh, sap;
+	id ax_dict, ax_view;
+	int ax_menu;
 	void *item;
 	struct mak4_weak *wk;
 	const char *ap;
@@ -455,6 +457,7 @@ e_dealloc(id e, SEL s)
 	mak4_weak_release(d->wk);
 	for (i = 0; i < 10; i++)
 		mak4_assign((&f[i]), 0);
+	mak4_assign(&d->ax_dict, 0);
 	*d = (struct entry){ 0 },
 	MSUPER(void, e, objc_getClass("NSObject"), s), e_live--;
 }
@@ -478,26 +481,56 @@ eby(int m, id o, uint64_t idv)
 	unsigned long i, n;
 	if (m != EB_ID && !o)
 		return 0;
-	for (i = 0, n = mak4_count(ents); i < n; i++) {
+	n = mak4_count(ents);
+	for (i = 0; i < n; i++) {
 		id e = mak4_at(ents, i);
 		struct entry *d = DT(e);
-		if ((m == EB_BTN && d->btn == o && d->rast) ||
-		    (m == EB_RT && d->root == o && d->rast) ||
-		    (m == EB_IT && mak4_ar(objc_loadWeakRetained(
-					   (id *)&DT(e)->item)) == o) ||
-		    (m == EB_WN && d->orig == o) ||
-		    (m == EB_ID && IDV(e) == idv) ||
-		    (m == EB_CELL && d->btn && MID(d->btn, "cell") == o))
-			return e;
+		switch (m) {
+		case EB_BTN:
+			if (d->btn == o && d->rast)
+				return e;
+			break;
+		case EB_RT:
+			if (d->root == o && d->rast)
+				return e;
+			break;
+		case EB_IT: {
+			id it = objc_loadWeakRetained((id *)&d->item);
+			int hit = it == o;
+			mak4_rel(it);
+			if (hit)
+				return e;
+			break;
+		}
+		case EB_WN:
+			if (d->orig == o)
+				return e;
+			break;
+		case EB_ID:
+			if (IDV(e) == idv)
+				return e;
+			break;
+		case EB_CELL:
+			if (d->btn && MID(d->btn, "cell") == o)
+				return e;
+			break;
+		}
 	}
 	return 0;
 }
 static void
 setcev(id ev)
 {
-	SEL s = sel_registerName("_setCurrentEvent:");
-	Method m = class_getInstanceMethod(objc_getClass("NSApplication"), s);
-	if (m && EQ(method_getTypeEncoding(m), "v24@0:8@16"))
+	static int checked, ok;
+	SEL s = MAK4_SEL("_setCurrentEvent:");
+
+	if (!checked) {
+		Method m = class_getInstanceMethod(
+			objc_getClass("NSApplication"), s);
+		ok = m && EQ(method_getTypeEncoding(m), "v24@0:8@16");
+		checked = 1;
+	}
+	if (ok)
 		((void (*)(id, SEL, id))objc_msgSend)(NSApp, s, ev);
 }
 static Ivar aiv_iv;
@@ -2832,16 +2865,11 @@ pubframe(const struct Mak4StatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 	mak4_put(s, "y", mak4_number(y - py_));
 	mak4_put(s, "width", mak4_number(sz.width));
 	mak4_put(s, "height", mak4_number(ch));
-	mak4_put(
-		s, "length",
-		mak4_number(
-			d->ap || flag_or(mak4_obj_getter(
-						 mak4_ar(objc_loadWeakRetained(
-							 (id *)&DT(e)->item)),
-						 "view"),
-			                 "mak4OwnTrayView", 0) ?
-				22 :
-				sz.width));
+	mak4_put(s, "length",
+	         mak4_number(d->ap || flag_or(mak4_obj_getter(it, "view"),
+	                                      "mak4OwnTrayView", 0) ?
+	                             22 :
+	                             sz.width));
 	mak4_put(s, "sequence", mak4_u64(slot->sequence));
 	mak4_put(s, "raster", mak4_boolean(d->rast));
 	mak4_put(s, "scale", mak4_number(sc));
@@ -2869,8 +2897,18 @@ pubframe(const struct Mak4StatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 		return s;
 	}
 	v = CTRL(d);
-	MV1(s, "addEntriesFromDictionary:", id,
-	    mak4_status_accessibility(v, it && MID(it, "menu")));
+	{
+		int has_menu = it && MID(it, "menu") != 0;
+		if (d->dirty || !d->ax_dict || d->ax_view != v ||
+		    d->ax_menu != has_menu) {
+			mak4_assign(&d->ax_dict,
+			            mak4_status_accessibility(v, has_menu));
+			d->ax_view = v;
+			d->ax_menu = has_menu;
+		}
+		if (d->ax_dict)
+			MV1(s, "addEntriesFromDictionary:", id, d->ax_dict);
+	}
 	for (k = 0; k < 3 && (av = vstr(v, ak[k][0])); k++)
 		mak4_set(s, STR(ak[k][1]), av);
 	return s;
