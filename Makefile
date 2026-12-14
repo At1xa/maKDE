@@ -130,7 +130,9 @@ build/dock-daemon-contract: tests/dock-daemon.c src/dock/protocol.h src/dock/nat
 .PHONY: test-dock-daemon
 test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
 	./build/dock-daemon-contract "$(CURDIR)/build/mak4-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
-build/dock-badges.o: src/panel/dock-badges.c src/panel/dock-badges.h src/panel/dock-session.h src/panel/minimize-targets.h src/panel/exit-wait.h src/asset-path.h src/digest.h src/dock/call.h src/dock/compat-server.h src/dock/minimize-target.h src/objc.h | build
+build/dock-badges.o: src/panel/dock-badges.c src/panel/dock-badges.h src/dock/compat-server.h src/objc.h src/objc-hook.h | build
+build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h src/asset-path.h src/digest.h src/dock/call.h | build
+build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h src/objc.h | build
 build/dock-menu-test: tests/dock-menu.c build/dock-items.o build/app-menu.o build/task-port.o src/panel/dock-items.h src/panel/dock-options.h src/dock/app-menu.h src/panel/app-windows.h build/window-query.o build/util.o | build
 	$(C99S) -Wl,-dead_strip tests/dock-menu.c build/dock-items.o build/app-menu.o build/task-port.o build/window-query.o build/util.o -framework AppKit -framework ApplicationServices -lobjc -o $@
 
@@ -512,7 +514,7 @@ build/preview-test: tests/preview.c src/finder/preview.c src/finder/preview.h sr
 TRAY_APPLETS := build/tray-applets.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework CoreWLAN -framework Foundation -framework ImageIO -framework IOBluetooth -framework IOKit -framework QuartzCore -lobjc
 PANEL_TRAY := $(TRAY_APPLETS) build/status-launch.o build/tray-grid.o build/tray-layout.o build/tray-accessibility.o build/update-schedule.o build/window-events.o
-PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/native-overview.o build/remote-view.o
+PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/native-overview.o build/remote-view.o
 PANEL_TRAY += build/notification-owner.o build/status-discovery.o build/compat-server.o build/dock-protocol.o build/dock-native-state.o
 build/space-state.o: src/panel/space-state.c src/panel/space-state.h src/panel/docking.h src/panel/space-fronts.h src/panel/space-reveal.h src/panel/reveal-events.h src/panel/window-query.h src/menubar/spaces.h src/menubar/skylight-build.h src/objc.h
 build/panel-items: src/panel/space-state.h
@@ -939,7 +941,7 @@ OBJC_FREE := build/image-uuid.o build/code-page.o \
     build/server-sky.o build/server-style.o build/import-page.o build/util.o build/tiling-reserve.o \
     build/dock-retire.o build/dock-background.o build/dock-frame.o build/compat-server.o build/native-overview.o build/finder-preview.o build/dock-floor.o build/minimize-target.o \
     $(OBJC_C) $(OBJC_C_TRY) build/objc-try.o build/popup-session.o build/status.o build/status-test.o \
-    build/server-settings.o build/status-discovery.o build/tray-layout.o build/status-launch.o build/dock-badges.o build/window-query.o build/window-events.o
+    build/server-settings.o build/status-discovery.o build/tray-layout.o build/status-launch.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/window-query.o build/window-events.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
@@ -1034,9 +1036,9 @@ build/notification-owner.o:
 	$(C99) -c src/menubar/notification-owner.c -o $@
 build/tray-grid.o:
 	$(C99) -c src/panel/tray-grid.c -o $@
-C99S_OBJS := build/clock.o build/code-page.o build/dock-call.o build/host-state.o build/image-uuid.o build/server-settings.o build/status-discovery.o build/task-port.o build/tray-layout.o build/universal-owner.o build/update-schedule.o build/window-query.o
+C99S_OBJS := build/clock.o build/code-page.o build/dock-call.o build/host-state.o build/image-uuid.o build/minimize-targets.o build/server-settings.o build/status-discovery.o build/task-port.o build/tray-layout.o build/universal-owner.o build/update-schedule.o build/window-query.o
 $(C99S_OBJS): | build
-C99S_BLOCKS_OBJS := build/dock-badges.o build/native-overview.o build/owner-ctl.o build/panel-ready.o build/server-handoff.o build/status-windows.o build/status-launch.o build/status-transport.o build/window-events.o
+C99S_BLOCKS_OBJS := build/dock-badges.o build/dock-session.o build/native-overview.o build/owner-ctl.o build/panel-ready.o build/server-handoff.o build/status-windows.o build/status-launch.o build/status-transport.o build/window-events.o
 $(C99S_BLOCKS_OBJS): | build
 C99_NOVEC_VIS_OBJS := build/dock-frame.o
 $(C99_NOVEC_VIS_OBJS): | build
@@ -1064,8 +1066,12 @@ build/update-schedule.o:
 	$(C99S) -c src/panel/update-schedule.c -o $@
 build/window-query.o:
 	$(C99S) -c src/panel/window-query.c -o $@
+build/minimize-targets.o:
+	$(C99S) -c src/panel/minimize-targets.c -o $@
 build/dock-badges.o:
-	$(C99S) -Wno-deprecated-declarations -fblocks -c src/panel/dock-badges.c -o $@
+	$(C99S) -fblocks -c src/panel/dock-badges.c -o $@
+build/dock-session.o:
+	$(C99S) -Wno-deprecated-declarations -fblocks -c src/panel/dock-session.c -o $@
 build/native-overview.o:
 	$(C99S) -fblocks -c src/menubar/native-overview.c -o $@
 build/owner-ctl.o:
