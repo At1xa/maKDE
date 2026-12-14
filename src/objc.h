@@ -1,5 +1,6 @@
 /*
- * Requires CoreFoundation/CoreFoundation.h, objc/message.h, objc/runtime.h;
+ * Requires CoreFoundation/CoreFoundation.h, objc/message.h, objc/runtime.h,
+ * string.h;
  * CoreGraphics/CGGeometry.h for rect helpers.
  *
  * Objective-C from C. A runtime image that uses Objective-C syntax carries
@@ -162,7 +163,14 @@ mak4_get_key(id d, CFStringRef k)
 static inline id
 mak4_get_string(id d, const char *k)
 {
-	return d ? mak4_get_key(d, (CFStringRef)STR(k)) : 0;
+	CFStringRef key;
+	id value;
+
+	if (!d || !(key = CFStringCreateWithCString(NULL, k, kCFStringEncodingUTF8)))
+		return 0;
+	value = mak4_get_key(d, key);
+	CFRelease(key);
+	return value;
 }
 #define mak4_put(d, k, v) MV2((d), "setObject:forKey:", id, (v), id, STR(k))
 #define mak4_set(m, k, v) MV2((m), "setObject:forKey:", id, (v), id, (k))
@@ -190,7 +198,27 @@ mak4_eq(id a, id b)
 {
 	return a && MSG1(BOOL, a, "isEqual:", id, b);
 }
-#define mak4_eqs(a, s) mak4_eq((a), STR(s))
+/* Like a lookup, a comparison keeps no reference to the literal. */
+#define mak4_eqs(a, s) mak4_eq((a), (id)CFSTR(s))
+/* Compare a string object with UTF-8 text without creating an object. */
+static inline int
+mak4_eq_cstr(id a, const char *s)
+{
+	char buf[256];
+	const char *p;
+	size_t n;
+
+	if (!a || !s || CFGetTypeID((CFTypeRef)a) != CFStringGetTypeID())
+		return 0;
+	if ((p = CFStringGetCStringPtr((CFStringRef)a, kCFStringEncodingUTF8)))
+		return !strcmp(p, s);
+	n = strlen(s);
+	if (n >= sizeof(buf))
+		return mak4_eq(a, mak4_string(s));
+	return CFStringGetCString((CFStringRef)a, buf, (CFIndex)n + 1,
+	                          kCFStringEncodingUTF8) &&
+	       !strcmp(buf, s);
+}
 static inline id
 mak4_copy(id o)
 {

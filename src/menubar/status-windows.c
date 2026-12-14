@@ -1366,7 +1366,7 @@ ag_post(id s, SEL c, id nm, id obj, id inf)
 	IMP orig;
 	if (__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) && aglnc &&
 	    s == aglnc() &&
-	    (agnf ? mak4_eq(nm, (id)agnf) : mak4_eqs(nm, ag_nf_name)))
+	    (agnf ? mak4_eq(nm, (id)agnf) : mak4_eq_cstr(nm, ag_nf_name)))
 		return;
 	if ((orig = __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE) ?
 	                    __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE) :

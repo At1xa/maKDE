@@ -3459,7 +3459,7 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 	unsigned long i, n = mak4_count(list);
 	mak4_space_key(&target, target_key);
 	for (i = 0; i < n && !selected; i++)
-		if (mak4_eqs(mak4_get(mak4_at(list, i), "target"), target_key))
+		if (mak4_eq_cstr(mak4_get(mak4_at(list, i), "target"), target_key))
 			selected = mak4_at(list, i);
 	if (!selected)
 		selected = first_obj(list);

@@ -376,7 +376,7 @@ test_fade_sources(void)
 	mak4_set(groups, owner, items);
 	check_that(
 		mak4_fade_sources_update(sources, groups) &&
-			mak4_eqs(mak4_fade_sources_windows(sources, 27),
+			mak4_eq_cstr(mak4_fade_sources_windows(sources, 27),
 			         expected) &&
 			mak4_eqs(mak4_fade_sources_windows(sources, 0), ""),
 		"duplicate declarations publish one owned offscreen window");

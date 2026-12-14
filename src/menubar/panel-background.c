@@ -892,7 +892,7 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		         lround((ce ? sl->contrast.intensity : 1) * 1e3),
 		         lround((ce ? sl->contrast.saturation : 1) * 1e3), wk,
 		         (const void *)mimg);
-		if (!mak4_eqs(MID(sl->effect, "identifier"), ident))
+		if (!mak4_eq_cstr(MID(sl->effect, "identifier"), ident))
 			MV1(sl->effect, "setIdentifier:", id, STR(ident));
 		if (!mak4_panel_material_configure(sl->effect, sl->strength,
 		                                   sl->contrast, mimg, pr.size,
