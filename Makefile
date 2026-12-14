@@ -431,7 +431,7 @@ build/assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | 
 build/surface.o: src/menubar/surface.c src/objc.h src/objc-hook.h src/dock/frame.h src/dock/frame-piece.h src/menubar/image-uuid.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/spaces.h
 build/spaces.o: src/menubar/spaces.c src/objc.h src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-query.h src/panel/window-spaces.h
 build/menubar-ipc.o: src/menubar/menubar-ipc.c src/objc.h src/menubar/menubar-ipc.h src/menubar/remote.h
-MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
+MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 build/panel-background-test: tests/panel-background.c src/panel/window-query.h src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
@@ -548,14 +548,16 @@ build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/a
 build/panel-items: src/panel/remote-view.h build/remote-view.o
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/native-titles.o \
-    build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-session.o build/menubar-ipc.o build/image-uuid.o \
+    build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/menubar-ipc.o build/image-uuid.o \
     build/menu-model.o build/native-events.o \
     build/calls.o \
     build/window-query.o
 build/menubar-bar.dylib: $(BAR_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S -Wl,-dead_strip -Wl,-dead_strip_dylibs -Wl,-exported_symbol,_mak4_menubar_bar_call $(BAR_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework CoreText -framework ColorSync -o $@
 build/bar.o: src/menubar/bar.c src/objc.h src/objc-hook.h src/inject/calls.h src/inject/unload.h src/menubar/command-reply.h src/menubar/menu-control.h src/menubar/menu-model.h src/menubar/native-events.h src/menubar/native-titles.h src/menubar/panel-geometry.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/popup-place.h src/menubar/popup-session.h src/menubar/remote.h src/menubar/spaces.h src/menubar/surface.h
-build/popup.o: src/menubar/popup.c src/objc.h src/objc-hook.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/popup-place.h
+build/popup.o: src/menubar/popup.c src/objc.h src/objc-hook.h src/menubar/popup-anchor.h src/menubar/popup-menu.h src/menubar/popup-place.h
+build/popup-hold.o: src/menubar/popup-hold.c src/objc.h src/objc-hook.h src/menubar/popup-hold.h
+build/popup-place.o: src/menubar/popup-place.c src/objc.h src/menubar/popup-anchor.h src/menubar/popup-place.h
 build/popup-session.o: src/menubar/popup-session.c src/menubar/popup-session.h src/menubar/native-events.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-place.h src/objc.h | build
 	$(C99S) -fexceptions -c src/menubar/popup-session.c -o $@
 build/work-area.o: src/menubar/work-area.c src/objc.h src/menubar/work-area.h src/menubar/image-uuid.h src/menubar/notification-padding.h
@@ -855,7 +857,7 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/dock-objc.h src/objc.h src/objc-hook.h src/inject/calls.h
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/remote-view.o build/task-applet.o build/panel-host.o
-OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o
+OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(filter %.c,$^) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build
@@ -866,19 +868,19 @@ build/objc-try.o: src/objc-try.S | build
 	$(CC) -arch $(ARCH) -c src/objc-try.S -o $@
 build/clock.o: src/panel/clock.c src/panel/clock-renderer.h src/panel/clock-line.h src/panel/presentation-cache.h src/panel/row-geometry.h src/text-line.h
 build/menu-model.o build/native-titles.o: src/objc-hook.h
-build/popup-menu-test: tests/popup-menu.m build/popup.o
-	$(OBJCS) -fobjc-arc-exceptions tests/popup-menu.m build/popup.o -framework AppKit -o $@
+build/popup-menu-test: tests/popup-menu.m build/popup.o build/popup-place.o
+	$(OBJCS) -fobjc-arc-exceptions tests/popup-menu.m build/popup.o build/popup-place.o -framework AppKit -o $@
 build/status-canvas-test: tests/status-canvas.c build/status-render.o build/status-transport.o
 	$(C99) tests/status-canvas.c build/status-render.o build/status-transport.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lobjc -lbsm -o $@
 build/menubar-bar.dylib: build/menu-model.o
 build/menu-model.o: src/menubar/menu-model.c src/objc.h src/inject/calls.h src/menubar/menu-model.h src/menubar/native-events.h src/menubar/panel-geometry.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/popup-session.h src/menubar/weak-ivar.h
-build/popup-hold-test: tests/popup-hold.m build/popup.o
-	$(OBJCS) -fobjc-arc-exceptions tests/popup-hold.m build/popup.o -framework AppKit -o $@
-build/popup-place-test: tests/popup-place.c src/objc.h src/objc-hook.h src/menubar/popup-place.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-session.h src/menubar/native-events.h build/popup.o build/popup-session.o build/native-events.o | build
-	$(C99S) -fexceptions tests/popup-place.c build/popup.o build/popup-session.o build/native-events.o -framework AppKit -lobjc -o $@
+build/popup-hold-test: tests/popup-hold.m build/popup-hold.o
+	$(OBJCS) -fobjc-arc-exceptions tests/popup-hold.m build/popup-hold.o -framework AppKit -o $@
+build/popup-place-test: tests/popup-place.c src/objc.h src/objc-hook.h src/menubar/popup-place.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-session.h src/menubar/native-events.h build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o | build
+	$(C99S) -fexceptions tests/popup-place.c build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o -framework AppKit -lobjc -o $@
 test-suite: test-popup-place
-build/menu-session-test: tests/menu-session.m src/menubar/menu-model.h build/native-events.o build/popup.o build/popup-session.o build/menu-model.o build/calls.o
-	$(OBJCS) -fobjc-arc-exceptions tests/menu-session.m build/native-events.o build/popup.o build/popup-session.o build/menu-model.o build/calls.o -framework AppKit -framework CoreText -o $@
+build/menu-session-test: tests/menu-session.m src/menubar/menu-model.h build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/menu-model.o build/calls.o
+	$(OBJCS) -fobjc-arc-exceptions tests/menu-session.m build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/menu-model.o build/calls.o -framework AppKit -framework CoreText -o $@
 build/native-events.o: src/menubar/native-events.c src/objc.h src/menubar/native-events.h
 
 # Own-process registration, with the installed panel's discovery left alone.
@@ -955,8 +957,8 @@ test-performance: production assets build/runtime-unload-test build/server-unloa
 test-performance-live: production build/panel-reveal-live-test $(LIVE_FIXTURES)
 	pgrep -fl 'panel-items panel'
 	luajit tests/test-budgets.lua live
-build/status-bitmap-test: tests/status-bitmap.m build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/menubar-ipc.o
-	$(OBJC) tests/status-bitmap.m build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/menubar-ipc.o -framework AppKit -framework QuartzCore -framework IOSurface -lbsm -o $@
+build/status-bitmap-test: tests/status-bitmap.m build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/popup-hold.o build/popup-place.o build/menubar-ipc.o
+	$(OBJC) tests/status-bitmap.m build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/popup-hold.o build/popup-place.o build/menubar-ipc.o -framework AppKit -framework QuartzCore -framework IOSurface -lbsm -o $@
 build/dock-native-state.o: src/dock/native-state.c src/dock/native-state.h src/menubar/skylight-build.h | build
 	$(C99S) -c src/dock/native-state.c -o $@
 build/dock-protocol.o: src/dock/protocol.c src/dock/protocol.h | build
