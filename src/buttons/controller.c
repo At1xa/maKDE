@@ -53,7 +53,8 @@ mk_port(const char *nm, CFMessagePortCallBack cb)
 		return NULL;
 	pt = cb ? CFMessagePortCreateLocal(NULL, n, cb, NULL, NULL) :
 	          CFMessagePortCreateRemote(NULL, n);
-	return CFRelease(n), pt;
+	CFRelease(n);
+	return pt;
 }
 static int
 pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
@@ -70,15 +71,20 @@ pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
 	memcpy(req, c, rl);
 	if (EQ(c, "set")) {
 		al = strlen(assets) + 1;
-		if (rl + al > sizeof(req))
-			return CFRelease(pt),
-			       snprintf(eb, ec, "asset path too long"), -1;
-		memcpy(req + rl, assets, al), rl += al;
+		if (rl + al > sizeof(req)) {
+			CFRelease(pt);
+			snprintf(eb, ec, "asset path too long");
+			return -1;
+		}
+		memcpy(req + rl, assets, al);
+		rl += al;
 	}
 	d = CFDataCreate(NULL, (const UInt8 *)req, (CFIndex)rl);
 	r = CFMessagePortSendRequest(pt, 0, d, .5, 2.0, kCFRunLoopDefaultMode,
 	                             &rd);
-	CFRelease(d), CFMessagePortInvalidate(pt), CFRelease(pt);
+	CFRelease(d);
+	CFMessagePortInvalidate(pt);
+	CFRelease(pt);
 	if (r != kCFMessagePortSuccess || !rd ||
 	    (g = CFDataGetLength(rd)) < 1) {
 		if (rd)
@@ -92,7 +98,9 @@ pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
 	}
 	cp = (size_t)(g - 1) >= rc ? rc - 1 : (size_t)(g - 1);
 	memcpy(rep, (const char *)CFDataGetBytePtr(rd) + 1, cp);
-	return rep[cp] = '\0', CFRelease(rd), 0;
+	rep[cp] = '\0';
+	CFRelease(rd);
+	return 0;
 }
 static int
 apply(pid_t pid, const char *nm, const char *c, char **ro)
@@ -135,13 +143,13 @@ fail:
 		             "%s [%d]: PASS: already using macOS buttons.\n",
 		             nm, (int)pid),
 			ok = 1;
-	else if (mak4_owner_wait_exit(pid))
+	else if (mak4_owner_wait_exit(pid)) {
 		mak4_sb_addf(&sb,
 		             "%s [%d]: PASS: exited before the runtime "
 		             "command.\n",
-		             nm, (int)pid),
-			ok = 1;
-	else
+		             nm, (int)pid);
+		ok = 1;
+	} else
 		mak4_sb_addf(&sb, "%s [%d]: %s\n", nm, (int)pid, eb);
 done:
 	if (ro)
@@ -171,8 +179,10 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 	(void)pt, (void)mid, (void)info;
 	if (!len || len > 32768 || b[len - 1] != '\0')
 		return NULL;
-	while (off < len && na < 256)
-		args[na++] = b + off, off += strnlen(b + off, len - off) + 1;
+	while (off < len && na < 256) {
+		args[na++] = b + off;
+		off += strnlen(b + off, len - off) + 1;
+	}
 	if (na == 1 && EQ(args[0], "ping"))
 		return CFDataCreate(NULL, (const UInt8 *)"", 1);
 	if (!na || (!EQ(args[0], "on") && !EQ(args[0], "off") &&
@@ -194,11 +204,14 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 	});
 	st = fail || (!cnt && !EQ(args[0], "off")) ? 1 : 0;
 	mak4_sb_add(&r, &st, 1);
-	if (body)
-		mak4_sb_adds(&r, body), free(body);
+	if (body) {
+		mak4_sb_adds(&r, body);
+		free(body);
+	}
 	mak4_sb_addf(&r, "%zu apps checked, %u unavailable.\n", cnt, fail);
 	out = CFDataCreate(NULL, (const UInt8 *)r.data, (CFIndex)r.len);
-	mak4_sb_free(&r), mak4_owner_relief_sched();
+	mak4_sb_free(&r);
+	mak4_owner_relief_sched();
 	return out;
 }
 static void
@@ -222,11 +235,12 @@ main(int argc, char **argv)
 	char eb[256], svc[128], rdy[160];
 	const char *v, *cmd;
 	int st = 1, tok;
-	if (argc < 3)
-		return fputs("usage: window-buttons ROOT on|off|status|watch "
-		             "[--pid PID | APP...]\n",
-		             stderr),
-		       2;
+	if (argc < 3) {
+		fputs("usage: window-buttons ROOT on|off|status|watch "
+		      "[--pid PID | APP...]\n",
+		      stderr);
+		return 2;
+	}
 	if (!mak4_asset_dir(argv[1], "buttons", assets, sizeof(assets)))
 		FAIL("root path too long");
 	if (mak4_owner_stage_dylib(argv[1], "global-buttons", "window-buttons",
@@ -234,7 +248,8 @@ main(int argc, char **argv)
 	                           NULL, 0, lib, sizeof(lib), stem,
 	                           sizeof(stem), eb, sizeof(eb)))
 		goto fail;
-	v = argv[2], cmd = RT(v);
+	v = argv[2];
+	cmd = RT(v);
 	if (EQ(v, "watch")) {
 		CFMessagePortRef mp;
 		CFRunLoopSourceRef rs;
@@ -267,10 +282,13 @@ main(int argc, char **argv)
 		snprintf(rdy, sizeof(rdy), "%s.ready", svc);
 		if (notify_register_check(rdy, &tok) == NOTIFY_STATUS_OK)
 			notify_set_state(tok, (uint64_t)getpid());
-		notify_post(rdy), mak4_panel_ready();
+		notify_post(rdy);
+		mak4_panel_ready();
 		puts("Watching GUI app launches; idle work is event driven.");
 		mak4_owner_relief_sched();
-		fflush(stdout), CFRunLoopRun(), st = 0;
+		fflush(stdout);
+		CFRunLoopRun();
+		st = 0;
 	} else if (!EQ(v, "on") && !EQ(v, "off") && !EQ(v, "status")) {
 		FAIL("unknown windowbuttons command");
 	} else if (argc == 5 && EQ(argv[3], "--pid")) {
@@ -288,10 +306,10 @@ main(int argc, char **argv)
 			  return apply(p, nm, cmd, r);
 			},
 			&n, NULL);
-		if (!n && !EQ(v, "off"))
-			return fputs("No matching GUI apps are running.\n",
-			             stderr),
-			       1;
+		if (!n && !EQ(v, "off")) {
+			fputs("No matching GUI apps are running.\n", stderr);
+			return 1;
+		}
 		printf("%zu apps checked, %u unavailable.\n", n, fail);
 		st = fail ? 1 : 0;
 	}

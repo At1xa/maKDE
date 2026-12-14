@@ -21,10 +21,15 @@ stop_cli(int st)
 	if (stopg)
 		return;
 	for (stopg = 1, i = 0; i < 3; i++)
-		if (srcs[i])
-			dispatch_source_cancel(srcs[i]),
-				dispatch_release(srcs[i]), srcs[i] = 0;
-	mak4_dock_server_stop(srv), srv = 0, fflush(stdout), _exit(st);
+		if (srcs[i]) {
+			dispatch_source_cancel(srcs[i]);
+			dispatch_release(srcs[i]);
+			srcs[i] = 0;
+		}
+	mak4_dock_server_stop(srv);
+	srv = 0;
+	fflush(stdout);
+	_exit(st);
 }
 static void
 fail_out(void)
@@ -37,9 +42,10 @@ static void
 on_ev(const char *ev, void *ctx)
 {
 	(void)ctx;
-	if (!strcmp(ev, "listening"))
-		fprintf(stderr, "mak4-dockd: listening on %s\n", svc_name),
-			fflush(stderr);
+	if (!strcmp(ev, "listening")) {
+		fprintf(stderr, "mak4-dockd: listening on %s\n", svc_name);
+		fflush(stderr);
+	}
 	if (printf("{\"event\":\"%s\"}\n", ev) < 0 || fflush(stdout))
 		fail_out();
 }
@@ -68,9 +74,12 @@ main(int argc, char **argv)
 	static const int sn[2] = { SIGTERM, SIGINT };
 	const char *pe;
 	int err = 0, i;
-	if (argc != 2)
-		return fprintf(stderr, "usage: %s SERVICE_NAME\n", argv[0]), 2;
-	svc_name = argv[1], signal(SIGPIPE, SIG_IGN);
+	if (argc != 2) {
+		fprintf(stderr, "usage: %s SERVICE_NAME\n", argv[0]);
+		return 2;
+	}
+	svc_name = argv[1];
+	signal(SIGPIPE, SIG_IGN);
 	setvbuf(stdout, 0, _IOLBF, 0);
 	for (i = 0; i < 2; i++)
 		signal(sn[i], SIG_IGN),
@@ -93,9 +102,11 @@ main(int argc, char **argv)
 		    pr != getppid() ||
 		    !(srcs[2] = dispatch_source_create(
 			      DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pr,
-			      DISPATCH_PROC_EXIT, dispatch_get_main_queue())))
-			fprintf(stderr, "mak4-dockd: invalid parent\n"),
-				stop_cli(1);
+			      DISPATCH_PROC_EXIT,
+			      dispatch_get_main_queue()))) {
+			fprintf(stderr, "mak4-dockd: invalid parent\n");
+			stop_cli(1);
+		}
 		dispatch_source_set_event_handler(srcs[2], ^{
 		  stop_cli(0);
 		});
@@ -105,6 +116,8 @@ main(int argc, char **argv)
 		});
 		dispatch_resume(srcs[2]);
 	}
-	malloc_zone_pressure_relief(NULL, 0), CFRunLoopRun(), stop_cli(1);
+	malloc_zone_pressure_relief(NULL, 0);
+	CFRunLoopRun();
+	stop_cli(1);
 	return 1;
 }

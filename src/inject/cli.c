@@ -23,7 +23,8 @@ parse_pid(const char *s, pid_t *out)
 	p = strtol(s, &e, 10);
 	if (*e || p <= 0 || p > INT32_MAX || p == getpid())
 		return -1;
-	return *out = (pid_t)p, 0;
+	*out = (pid_t)p;
+	return 0;
 }
 static int
 load_all(pid_t pid, char **ds, int n)
@@ -56,12 +57,15 @@ main(int ac, char **av)
 		               (printf("%d\n", pid), 0);
 	}
 	if (!strcmp(av[1], "--call")) {
-		ex = ac > 2 && !strcmp(av[2], "--existing"), ix = 2 + ex;
+		ex = ac > 2 && !strcmp(av[2], "--existing");
+		ix = 2 + ex;
 		if (ac - ix < 4 || ac - ix > 5)
 			return USE();
 		if (parse_pid(av[ix], &pid))
 			return BADPID();
-		d = av[ix + 1], en = av[ix + 2], cm = av[ix + 3];
+		d = av[ix + 1];
+		en = av[ix + 2];
+		cm = av[ix + 3];
 		if (!*d || !*en || !*cm)
 			return USE();
 		if (mak4_inject_run(pid, d, cm, ac - ix == 5 ? av[ix + 4] : "",

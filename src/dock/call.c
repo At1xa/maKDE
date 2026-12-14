@@ -28,9 +28,13 @@ mak4_dock_send(CFMessagePortRef pt, int ac, char *const *av, FILE *out)
 			return 1;
 	if (!(rq = CFDataCreateMutable(0, (CFIndex)len)))
 		return 1;
-	CFDataSetLength(rq, (CFIndex)len), nx = CFDataGetMutableBytePtr(rq);
-	for (i = 0; i < ac; i++)
-		n = strlen(av[i]) + 1, memcpy(nx, av[i], n), nx += n;
+	CFDataSetLength(rq, (CFIndex)len);
+	nx = CFDataGetMutableBytePtr(rq);
+	for (i = 0; i < ac; i++) {
+		n = strlen(av[i]) + 1;
+		memcpy(nx, av[i], n);
+		nx += n;
+	}
 	rc = CFMessagePortSendRequest(pt, 0, rq, 5,
 	                              ac == 1 && (!strcmp(av[0], "ping") ||
 	                                          !strcmp(av[0], "release")) ?
@@ -45,10 +49,12 @@ mak4_dock_send(CFMessagePortRef pt, int ac, char *const *av, FILE *out)
 			CFRelease(rep);
 		return rc == kCFMessagePortIsInvalid ? 3 : 1;
 	}
-	by = CFDataGetBytePtr(rep), cnt = CFDataGetLength(rep) - 1;
+	by = CFDataGetBytePtr(rep);
+	cnt = CFDataGetLength(rep) - 1;
 	st = by[0] ? 1 : 0;
 	if (out && (fwrite(by + 1, 1, (size_t)cnt, out) != (size_t)cnt ||
 	            fflush(out) == EOF))
 		st = 1;
-	return CFRelease(rep), st;
+	CFRelease(rep);
+	return st;
 }

@@ -180,8 +180,9 @@ folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
 	FS(SetDispatchQueue, s, q);
 	RV(!FS(Start, s),
 	   (FS(Invalidate, s), FS(Release, s), dispatch_release(q), 0));
-	return w->queue = q, __atomic_store_n(&w->stream, s, __ATOMIC_RELEASE),
-	       1;
+	w->queue = q;
+	__atomic_store_n(&w->stream, s, __ATOMIC_RELEASE);
+	return 1;
 }
 int
 mak4_folder_watch_start(struct mak4_folder_watch *w, CFStringRef p,
@@ -278,11 +279,14 @@ static void
 art_trim(int from)
 {
 	int j;
-	Z(!from, __atomic_store_n(&art_ready, 0, __ATOMIC_RELEASE)),
-		pthread_mutex_lock(&art_lk);
-	for (j = from; j < NB; j++)
-		mak4_rel((id)art[j]), art[j] = 0;
-	Z(!from, art_dir[0] = 0), pthread_mutex_unlock(&art_lk);
+	Z(!from, __atomic_store_n(&art_ready, 0, __ATOMIC_RELEASE));
+	pthread_mutex_lock(&art_lk);
+	for (j = from; j < NB; j++) {
+		mak4_rel((id)art[j]);
+		art[j] = 0;
+	}
+	Z(!from, art_dir[0] = 0);
+	pthread_mutex_unlock(&art_lk);
 }
 static id
 mk_ifimg(CGImageRef cg, double sc)
@@ -291,7 +295,8 @@ mk_ifimg(CGImageRef cg, double sc)
 	                 "initWithCGImage:scale:", CGImageRef, cg, double,
 	                 sc) :
 	            nil;
-	return mak4_rel((id)cg), o;
+	mak4_rel((id)cg);
+	return o;
 }
 static CGImageRef
 render_isicon(id ic, double pt, double sc)
@@ -323,7 +328,8 @@ render_folder(const CGImageRef *im, id s, id d)
 	CGContextRef c;
 	id a = nil;
 	RV(!(sc > 0 && sw > 0 && sh > 0 && sw <= 4096 && sh <= 4096), nil);
-	w = (size_t)ceil(sw), h = (size_t)ceil(sh);
+	w = (size_t)ceil(sw);
+	h = (size_t)ceil(sh);
 	if (!im && __atomic_load_n(&art_ready, __ATOMIC_ACQUIRE)) {
 		for (i = 0; i + 1 < NB && bkts[i] < (w > h ? w : h); i++)
 			;
@@ -345,20 +351,24 @@ render_folder(const CGImageRef *im, id s, id d)
 	RV(!b, (mak4_rel((id)owned), nil));
 	if (CGImageGetWidth(b) == w && CGImageGetHeight(b) == h)
 		res = CGImageRetain(b);
-	else if ((c = mak4_bitmap_ctx(w, h, 0, 0)))
-		CG(SetInterpolationQuality, kCGInterpolationHigh),
-			CG(DrawImage, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h),
-			   b),
-			res = CGBitmapContextCreateImage(c),
-			CGContextRelease(c);
-	return mak4_rel((id)owned), mak4_ar(mk_ifimg(res, sc));
+	else if ((c = mak4_bitmap_ctx(w, h, 0, 0))) {
+		CG(SetInterpolationQuality, kCGInterpolationHigh);
+		CG(DrawImage, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), b);
+		res = CGBitmapContextCreateImage(c);
+		CGContextRelease(c);
+	}
+	mak4_rel((id)owned);
+	return mak4_ar(mk_ifimg(res, sc));
 }
 static id
 migrated(id s, SEL c, id d)
 {
 	id m;
-	return (void)c, dispatch_group_enter(mg), m = render_folder(0, s, d),
-	                                          dispatch_group_leave(mg), m;
+	(void)c;
+	dispatch_group_enter(mg);
+	m = render_folder(0, s, d);
+	dispatch_group_leave(mg);
+	return m;
 }
 static void
 bag_reg(Class bag, Class cls)
@@ -369,11 +379,13 @@ bag_reg(Class bag, Class cls)
 	if (!bag || !cls)
 		return;
 	pl = objc_autoreleasePoolPush();
-	if (!(s = mak4_assoc((id)bag, k)))
-		s = MC("NSMutableSet", "set"),
+	if (!(s = mak4_assoc((id)bag, k))) {
+		s = MC("NSMutableSet", "set");
 		objc_setAssociatedObject((id)bag, k, s,
 		                         OBJC_ASSOCIATION_RETAIN);
-	Z(s, mak4_add(s, (id)cls)), objc_autoreleasePoolPop(pl);
+	}
+	Z(s, mak4_add(s, (id)cls));
+	objc_autoreleasePoolPop(pl);
 }
 static int
 bag_upd(Class cls, Class bag, IMP imp, int sc)
@@ -407,7 +419,8 @@ bag_upd(Class cls, Class bag, IMP imp, int sc)
 			                      method_getTypeEncoding(o)));
 		}
 	}
-	return objc_autoreleasePoolPop(pl), 1;
+	objc_autoreleasePoolPop(pl);
+	return 1;
 }
 static void
 pick_free(struct pick *p)
@@ -421,10 +434,13 @@ static int
 pick_copy(struct pick *d, const struct pick *s)
 {
 	size_t i;
-	memset(d, 0, sizeof(*d)), d->real = s->real;
+	memset(d, 0, sizeof(*d));
+	d->real = s->real;
 	for (i = 0; i < s->count; i++, d->count++)
-		if (!(d->files[i] = strdup(s->files[i])))
-			return pick_free(d), 0;
+		if (!(d->files[i] = strdup(s->files[i]))) {
+			pick_free(d);
+			return 0;
+		}
 	return 1;
 }
 static const char *
@@ -444,7 +460,8 @@ uti_for_ext(const char *e)
 	int s;
 	if (l < 2 || l >= sizeof(uti_cache[0].ext))
 		return 0;
-	s = (int)(fnv1a(e) & (UTI_CAP - 1)), pthread_mutex_lock(&uti_lock);
+	s = (int)(fnv1a(e) & (UTI_CAP - 1));
+	pthread_mutex_lock(&uti_lock);
 	if (uti_cache[s].occupied && !strcmp(uti_cache[s].ext, e))
 		return r = uti_cache[s].uti ? CFRetain(uti_cache[s].uti) : 0,
 		       pthread_mutex_unlock(&uti_lock), r;
@@ -452,11 +469,13 @@ uti_for_ext(const char *e)
 	u = tag ? UTTypeCreatePreferredIdentifierForTag(
 			  kUTTagClassFilenameExtension, tag, 0) :
 	          0;
-	mak4_rel((id)tag),
-		Z(uti_cache[s].occupied, mak4_rel((id)uti_cache[s].uti));
-	SN(uti_cache[s].ext, "%s", e), uti_cache[s].uti = u;
+	mak4_rel((id)tag);
+	Z(uti_cache[s].occupied, mak4_rel((id)uti_cache[s].uti));
+	SN(uti_cache[s].ext, "%s", e);
+	uti_cache[s].uti = u;
 	uti_cache[s].occupied = 1, r = u ? CFRetain(u) : 0;
-	return pthread_mutex_unlock(&uti_lock), r;
+	pthread_mutex_unlock(&uti_lock);
+	return r;
 }
 static unsigned
 ext_kind(const char *e)
@@ -480,7 +499,8 @@ ext_kind(const char *e)
 	if (l && l + 3 <= sizeof(b)) {
 		for (b[0] = ' ', i = 0; i < l; i++)
 			b[i + 1] = (char)tolower((unsigned char)e[i]);
-		b[l + 1] = ' ', b[l + 2] = 0;
+		b[l + 1] = ' ';
+		b[l + 2] = 0;
 		Z(strstr(" .mkv .webm .avi .flv .wmv .ogv .mpg .mpeg .ts "
 		         ".m2ts .3gp .vob ",
 		         b),
@@ -492,7 +512,8 @@ ext_kind(const char *e)
 		Z(m && !UTTypeConformsTo(u, CFSTR("public.text")) &&
 		          !CFStringHasPrefix(u, CFSTR("dyn.")),
 		  k |= EK_PREV);
-		k |= (m & 7u) << 1, CFRelease(u);
+		k |= (m & 7u) << 1;
+		CFRelease(u);
 	}
 	return k;
 }
@@ -518,14 +539,16 @@ media_thumbnail(const char *file, int mx, int cov)
 	void *pr, *cs, *im;
 	pthread_once(&env_once, init_env);
 	RV(ttool[0] != '/' || pipe(p), 0);
-	SN(mb, "%d", mx), posix_spawn_file_actions_init(&fa),
-		posix_spawn_file_actions_adddup2(&fa, p[1], 1),
-		posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", 1, 0),
-		posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", 0, 0),
-		posix_spawnattr_init(&at),
-		posix_spawnattr_setflags(&at, 0x4000);
+	SN(mb, "%d", mx);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, p[1], 1);
+	posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", 1, 0);
+	posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", 0, 0);
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, 0x4000);
 	rc = posix_spawn(&pid, av[0], &fa, &at, av, *_NSGetEnviron());
-	posix_spawnattr_destroy(&at), posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&at);
+	posix_spawn_file_actions_destroy(&fa);
 	RV((close(p[1]), rc), (close(p[0]), (CGImageRef)0));
 	while (!fl) {
 		ssize_t n;
@@ -540,7 +563,8 @@ media_thumbnail(const char *file, int mx, int cov)
 			break;
 		}
 	}
-	close(p[0]), Z(fl, kill(pid, SIGKILL));
+	close(p[0]);
+	Z(fl, kill(pid, SIGKILL));
 	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
 		;
 	RV(fl || !d || !WIFEXITED(st) || WEXITSTATUS(st),
@@ -556,7 +580,9 @@ media_thumbnail(const char *file, int mx, int cov)
 	im = cs ? CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, 0x2002u, pr, 0,
 	                        0, 0) :
 	          0;
-	return mak4_rel((id)cs), mak4_rel((id)pr), im;
+	mak4_rel((id)cs);
+	mak4_rel((id)pr);
+	return im;
 }
 static CGImageRef
 thumbnail(const char *file, int sz)
@@ -569,7 +595,8 @@ thumbnail(const char *file, int sz)
 	unsigned ek;
 	struct timespec ts[2];
 	RV(stat(file, &src), 0);
-	mak4_sha256_bytes(file, strlen(file), hex), hex[32] = 0;
+	mak4_sha256_bytes(file, strlen(file), hex);
+	hex[32] = 0;
 	SN(cd, "%s/Library/Caches/mak4/thumbnails/v2/%d/%s.png",
 	   hm ? hm : "/tmp", sz, hex);
 	RV(!stat(cd, &hit) && !memcmp(&hit.st_mtimespec, &src.st_mtimespec,
@@ -592,7 +619,9 @@ thumbnail(const char *file, int sz)
 			CFDictionaryRef o = lm ? make_dict(ks, vs, 3) : 0;
 			im = o ? CGImageSourceCreateThumbnailAtIndex(s, 0, o) :
 			         0;
-			mak4_rel((id)o), mak4_rel((id)lm), mak4_rel((id)s);
+			mak4_rel((id)o);
+			mak4_rel((id)lm);
+			mak4_rel((id)s);
 		}
 		if (fu && !im) {
 			const void *k = kQLThumbnailOptionIconModeKey,
@@ -619,7 +648,8 @@ thumbnail(const char *file, int sz)
 				Z(*sl == '/',
 				  (*sl = 0, mkdir(d, 0755), *sl = '/'));
 		}
-		Z(fd >= 0, close(fd)), ts[0] = ts[1] = src.st_mtimespec;
+		Z(fd >= 0, close(fd));
+		ts[0] = ts[1] = src.st_mtimespec;
 		Z(!ok || (utimensat(AT_FDCWD, tmp, ts, 0), rename(tmp, cd)),
 		  unlink(tmp));
 	}
@@ -672,8 +702,10 @@ scan_dir(const char *dir, int dep, uint64_t *onm, int hash_only)
 		}
 		pick_free(&in);
 	}
-	for (p.real = p.count, i = 0; i < no && p.count < 4; i++)
-		p.files[p.count++] = oth[i], oth[i] = 0;
+	for (p.real = p.count, i = 0; i < no && p.count < 4; i++) {
+		p.files[p.count++] = oth[i];
+		oth[i] = 0;
+	}
 out:
 	for (i = 0; i < ns; i++)
 		free(sub[i]);
@@ -686,7 +718,8 @@ static uint64_t
 dir_names_hash(const char *dir)
 {
 	uint64_t nm = 0;
-	return scan_dir(dir, 0, &nm, 1), nm;
+	scan_dir(dir, 0, &nm, 1);
+	return nm;
 }
 static int
 corners_opaque(CGImageRef t)
@@ -708,8 +741,8 @@ corners_opaque(CGImageRef t)
 		Z(cr, (CG(DrawImage, CGRectMake(i & 1, i >> 1, 1, 1), cr),
 		       CGImageRelease(cr)));
 	}
-	return CGContextRelease(c),
-	       px[3] == 255 && px[7] == 255 && px[11] == 255 && px[15] == 255;
+	CGContextRelease(c);
+	return px[3] == 255 && px[7] == 255 && px[11] == 255 && px[15] == 255;
 }
 static CGImageRef
 render_preview(const struct pick *pk, CGImageRef fld, int sz)
@@ -724,15 +757,18 @@ render_preview(const struct pick *pk, CGImageRef fld, int sz)
 	size_t i;
 	if (!c)
 		return 0;
-	CG(SetInterpolationQuality, kCGInterpolationHigh),
-		CG(DrawImage, CGRectMake(0, 0, sz, sz), fld);
-	if (sw < 5 || sh < 5 || !pk->count)
-		return CGContextRelease(c), (CGImageRef)0;
+	CG(SetInterpolationQuality, kCGInterpolationHigh);
+	CG(DrawImage, CGRectMake(0, 0, sz, sz), fld);
+	if (sw < 5 || sh < 5 || !pk->count) {
+		CGContextRelease(c);
+		return (CGImageRef)0;
+	}
 	one = pk->count == 1, tw = one ? sz - 2 * lft : sw;
 	th = one ? sz - top - bot : sh, x = lft, y = top;
 	for (tsz = 128; tsz < (tw > th ? tw : th) && tsz < 1024; tsz *= 2)
 		;
-	CG(TranslateCTM, 0, sz), CG(ScaleCTM, 1, -1);
+	CG(TranslateCTM, 0, sz);
+	CG(ScaleCTM, 1, -1);
 	cl = CGColorCreateSRGB(0, 0, 0, 0.5);
 	for (i = 0; i < pk->count; i++) {
 		const char *f = pk->files[i];
@@ -748,36 +784,50 @@ render_preview(const struct pick *pk, CGImageRef fld, int sz)
 			             nil;
 			ds = tsz >= 32 ? 2.0 : 1.0,
 			t = io ? render_isicon(io, tsz / ds, ds) : 0;
-			MV(io, "release"), objc_autoreleasePoolPop(pl);
+			MV(io, "release");
+			objc_autoreleasePoolPop(pl);
 		}
 		CT(!t);
-		iw = (double)CGImageGetWidth(t),
+		iw = (double)CGImageGetWidth(t);
 		ih = (double)CGImageGetHeight(t);
-		sc = fmin(1.0, fmin(tw / iw, th / ih)), fr = bdr / sc;
-		fw = iw + 2 * fr, fh = ih + 2 * fr;
+		sc = fmin(1.0, fmin(tw / iw, th / ih));
+		fr = bdr / sc;
+		fw = iw + 2 * fr;
+		fh = ih + 2 * fr;
 		r = fnv1a(f) * 6364136223846793005ULL + 1442695040888963407ULL;
-		C0(SaveGState), CG(TranslateCTM, x + tw / 2.0, y + th / 2.0);
+		C0(SaveGState);
+		CG(TranslateCTM, x + tw / 2.0, y + th / 2.0);
 		CG(RotateCTM, (-8 + (int)((r >> 33) % 17)) * M_PI / 180.0);
-		CG(ScaleCTM, sc, sc), CG(TranslateCTM, -fw / 2.0, -fh / 2.0);
+		CG(ScaleCTM, sc, sc);
+		CG(TranslateCTM, -fw / 2.0, -fh / 2.0);
 		CG(SetShadowWithColor, CGSizeMake(rad / 2.0, rad / 2.0), rad,
-		   cl),
-			CG(BeginTransparencyLayer, 0);
+		   cl);
+		CG(BeginTransparencyLayer, 0);
 		if (corners_opaque(t)) {
 			CGPathRef pt = CGPathCreateWithRoundedRect(
 				CGRectMake(0, 0, fw, fh), fr / 2, fr / 2, 0);
-			CG(SetRGBFillColor, 1, 1, 1, 1), CG(AddPath, pt),
-				C0(FillPath), CGPathRelease(pt);
+			CG(SetRGBFillColor, 1, 1, 1, 1);
+			CG(AddPath, pt);
+			C0(FillPath);
+			CGPathRelease(pt);
 		}
-		C0(SaveGState), CG(TranslateCTM, fr, fr + ih),
-			CG(ScaleCTM, 1, -1),
-			CG(DrawImage, CGRectMake(0, 0, iw, ih), t),
-			C0(RestoreGState), C0(EndTransparencyLayer),
-			C0(RestoreGState), CGImageRelease(t);
-		if (drew = 1, (x += sw + 1) > sz - lft - sw)
-			x = lft, y += sh + 1;
+		C0(SaveGState);
+		CG(TranslateCTM, fr, fr + ih);
+		CG(ScaleCTM, 1, -1);
+		CG(DrawImage, CGRectMake(0, 0, iw, ih), t);
+		C0(RestoreGState);
+		C0(EndTransparencyLayer);
+		C0(RestoreGState);
+		CGImageRelease(t);
+		if (drew = 1, (x += sw + 1) > sz - lft - sw) {
+			x = lft;
+			y += sh + 1;
+		}
 	}
-	CGColorRelease(cl), Z(drew, out = CGBitmapContextCreateImage(c));
-	return CGContextRelease(c), out;
+	CGColorRelease(cl);
+	Z(drew, out = CGBitmapContextCreateImage(c));
+	CGContextRelease(c);
+	return out;
 }
 static struct entry *
 efind(const char *p, int add)
@@ -789,22 +839,31 @@ efind(const char *p, int add)
 		RV(!strcmp(e->path, p), e);
 	RV(!add || !(e = calloc(1, sizeof(*e))) || !(e->path = strdup(p)),
 	   (free(add ? e : 0), (struct entry *)0));
-	return e->next = ebkts[h], ebkts[h] = e,
-	       __atomic_store_n(&ecnt, (ecnt + 1), __ATOMIC_RELEASE), e;
+	e->next = ebkts[h];
+	ebkts[h] = e;
+	__atomic_store_n(&ecnt, (ecnt + 1), __ATOMIC_RELEASE);
+	return e;
 }
 static void
 eforget(struct entry *e)
 {
 	int i;
-	for (i = 0; i < NB; i++)
-		mak4_rel((id)e->reps[i]), e->reps[i] = 0;
-	cbytes -= e->bytes, e->bytes = e->done = e->rmask = 0;
+	for (i = 0; i < NB; i++) {
+		mak4_rel((id)e->reps[i]);
+		e->reps[i] = 0;
+	}
+	cbytes -= e->bytes;
+	e->bytes = e->done = e->rmask = 0;
 }
 static void
 efree(struct entry *e)
 {
-	eforget(e), pick_free(&e->pick), free(e->sig), free(e->path);
-	MV(e->icon, "release"), free(e);
+	eforget(e);
+	pick_free(&e->pick);
+	free(e->sig);
+	free(e->path);
+	MV(e->icon, "release");
+	free(e);
 }
 static void
 evict(const char *keep, int by)
@@ -884,8 +943,9 @@ mp_evict(void *ctx)
 		return;
 	pthread_mutex_lock(&lk);
 	FOR_E(i, e) eforget(e);
-	pthread_mutex_unlock(&lk), art_trim(4),
-		malloc_zone_pressure_relief(NULL, 0);
+	pthread_mutex_unlock(&lk);
+	art_trim(4);
+	malloc_zone_pressure_relief(NULL, 0);
 }
 static char *
 build_sig(uint64_t nm, const struct pick *pk)
@@ -894,12 +954,11 @@ build_sig(uint64_t nm, const struct pick *pk)
 	size_t i, n = (size_t)SN(b, "%llx", (unsigned long long)nm);
 	for (i = 0; i < pk->count && n + 1 < sizeof(b); i++) {
 		struct stat st = { 0 };
-		stat(pk->files[i], &st),
-			n +=
-			(size_t)snprintf(b + n, sizeof(b) - n, " %lld.%ld.%ld",
-			                 (long long)st.st_size,
-			                 (long)st.st_mtimespec.tv_sec,
-			                 (long)st.st_mtimespec.tv_nsec);
+		stat(pk->files[i], &st);
+		n += (size_t)snprintf(b + n, sizeof(b) - n, " %lld.%ld.%ld",
+		                      (long long)st.st_size,
+		                      (long)st.st_mtimespec.tv_sec,
+		                      (long)st.st_mtimespec.tv_nsec);
 	}
 	return strdup(b);
 }
@@ -921,14 +980,18 @@ reload_views(void *ctx)
 	id seen, ws, c;
 	unsigned long i, n;
 	__atomic_store_n(&rpend, 0, __ATOMIC_RELAXED);
-	if (ctx && !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE))
-		return (void)dispatch_group_leave(wg);
-	pl = objc_autoreleasePoolPush(), seen = MC("NSMutableSet", "set"),
+	if (ctx && !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) {
+		dispatch_group_leave(wg);
+		return;
+	}
+	pl = objc_autoreleasePoolPush();
+	seen = MC("NSMutableSet", "set");
 	ws = MID(MC("NSApplication", "sharedApplication"), "windows");
 	for (i = 0, n = mak4_count(ws); i < n; i++)
 		Z((c = MID(mak4_at(ws, i), "contentView")),
 		  reload_tree(c, seen));
-	objc_autoreleasePoolPop(pl), Z(ctx, dispatch_group_leave(wg));
+	objc_autoreleasePoolPop(pl);
+	Z(ctx, dispatch_group_leave(wg));
 }
 static void
 sched_reload(int now)
@@ -954,60 +1017,85 @@ job_work(void *raw)
 	CGImageRef im = 0, fld;
 	struct entry *e;
 	if (pthread_mutex_lock(&lk),
-	    !(e = efind(j->path, 0)) || e->gen != g || (e->done & bit))
-		return Z(e && e->gen == g, e->queued &= ~bit),
-		       (void)pthread_mutex_unlock(&lk);
+	    !(e = efind(j->path, 0)) || e->gen != g || (e->done & bit)) {
+		Z(e && e->gen == g, e->queued &= ~bit);
+		pthread_mutex_unlock(&lk);
+		return;
+	}
 	if (base = MID(gbase, "retain"),
-	    (pkd = e->picked) && !pick_copy(&pk, &e->pick))
-		return e->queued &= ~bit, pthread_mutex_unlock(&lk),
-		       MV(base, "release");
-	if (pthread_mutex_unlock(&lk), !pkd)
-		pk = choose_files(j->path, 0, &nm), sig = build_sig(nm, &pk);
+	    (pkd = e->picked) && !pick_copy(&pk, &e->pick)) {
+		e->queued &= ~bit;
+		pthread_mutex_unlock(&lk);
+		return MV(base, "release");
+	}
+	if (pthread_mutex_unlock(&lk), !pkd) {
+		pk = choose_files(j->path, 0, &nm);
+		sig = build_sig(nm, &pk);
+	}
 	Z(pk.count > 0 && (fld = base_icon(base, bi)),
 	  (im = render_preview(&pk, fld, (int)bkts[bi]), CGImageRelease(fld)));
 	if (MV(base, "release"), pthread_mutex_lock(&lk),
-	    !(e = efind(j->path, 0)) || e->gen != g)
-		return mak4_rel((id)im), pthread_mutex_unlock(&lk),
-		       pick_free(&pk), free(sig);
+	    !(e = efind(j->path, 0)) || e->gen != g) {
+		mak4_rel((id)im);
+		pthread_mutex_unlock(&lk);
+		pick_free(&pk);
+		return free(sig);
+	}
 	if (!pkd) {
-		if (!e->picked || !e->sig || !sig || strcmp(e->sig, sig))
-			chg = e->rmask != 0, eforget(e);
-		pick_free(&e->pick), e->pick = pk, memset(&pk, 0, sizeof(pk));
-		free(e->sig), e->sig = sig, sig = 0, e->picked = 1;
+		if (!e->picked || !e->sig || !sig || strcmp(e->sig, sig)) {
+			chg = e->rmask != 0;
+			eforget(e);
+		}
+		pick_free(&e->pick);
+		e->pick = pk;
+		memset(&pk, 0, sizeof(pk));
+		free(e->sig);
+		e->sig = sig;
+		sig = 0;
+		e->picked = 1;
 		Z(!e->pick.count && (chg || e->rmask), (eforget(e), chg = 1));
 	}
 	cbytes += RBY(im) - RBY(e->reps[bi]);
 	e->bytes += RBY(im) - RBY(e->reps[bi]);
-	mak4_rel((id)e->reps[bi]), e->reps[bi] = im;
+	mak4_rel((id)e->reps[bi]);
+	e->reps[bi] = im;
 	e->rmask = im ? (e->rmask | bit) : (e->rmask & ~bit);
-	e->done |= bit, e->queued &= ~bit, chg = chg || im != 0;
-	evict(j->path, 1), pthread_mutex_unlock(&lk), pick_free(&pk),
-		free(sig), __atomic_add_fetch(&rcnt, 1, __ATOMIC_RELAXED);
+	e->done |= bit;
+	e->queued &= ~bit;
+	chg = chg || im != 0;
+	evict(j->path, 1);
+	pthread_mutex_unlock(&lk);
+	pick_free(&pk);
+	free(sig);
+	__atomic_add_fetch(&rcnt, 1, __ATOMIC_RELAXED);
 	Z(chg, sched_reload(0));
 }
 static void
 job_run(void *raw)
 {
 	struct job *j = raw;
-	dispatch_semaphore_wait(wsem, DISPATCH_TIME_FOREVER),
-		__atomic_add_fetch(&wjobs, (-1), __ATOMIC_RELAXED);
+	dispatch_semaphore_wait(wsem, DISPATCH_TIME_FOREVER);
+	__atomic_add_fetch(&wjobs, (-1), __ATOMIC_RELAXED);
 	if (__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) {
 		void *pl = objc_autoreleasePoolPush();
 		__atomic_add_fetch(&wbusy, 1, __ATOMIC_RELAXED);
 		if (mak4_try(job_work, j)) {
 			struct entry *e;
-			pthread_mutex_lock(&lk), e = efind(j->path, 0);
+			pthread_mutex_lock(&lk);
+			e = efind(j->path, 0);
 			Z(e && e->gen == j->gen,
 			  e->queued &= ~(1u << j->bidx));
 			pthread_mutex_unlock(&lk);
 		}
-		objc_autoreleasePoolPop(pl),
-			__atomic_add_fetch(&wbusy, (-1), __ATOMIC_RELAXED);
+		objc_autoreleasePoolPop(pl);
+		__atomic_add_fetch(&wbusy, (-1), __ATOMIC_RELAXED);
 		Z(!__atomic_load_n(&wbusy, __ATOMIC_ACQUIRE) &&
 		          !__atomic_load_n(&wjobs, __ATOMIC_ACQUIRE),
 		  idle_arm());
 	}
-	dispatch_semaphore_signal(wsem), free(j->path), free(j);
+	dispatch_semaphore_signal(wsem);
+	free(j->path);
+	free(j);
 }
 static void
 changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
@@ -1036,22 +1124,27 @@ changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 		      (hm && !strncmp(p, hm, home_len) &&
 		       !strncmp(p + home_len, "/Library", 8) &&
 		       (!p[home_len + 8] || p[home_len + 8] == '/'));
-		pthread_mutex_lock(&lk), e = efind(p, 0);
+		pthread_mutex_lock(&lk);
+		e = efind(p, 0);
 		if (!e || ign || !e->picked || !pick_copy(&pk, &e->pick)) {
 			Z(e && !ign && !e->picked && e->queued,
 			  (e->queued = 0, e->gen = ++gen, inv = 1));
 			pthread_mutex_unlock(&lk);
 			continue;
 		}
-		g = e->gen, pthread_mutex_unlock(&lk),
+		g = e->gen;
+		pthread_mutex_unlock(&lk);
 		sig = build_sig(dir_names_hash(p), &pk);
-		pick_free(&pk), pthread_mutex_lock(&lk), e = efind(p, 0);
+		pick_free(&pk);
+		pthread_mutex_lock(&lk);
+		e = efind(p, 0);
 		Z(e && e->picked && e->gen == g &&
 		          (!e->sig || !sig || strcmp(e->sig, sig)),
 		  (pick_free(&e->pick), free(e->sig), e->sig = 0,
 		   e->done = e->picked = e->queued = 0, e->gen = ++gen,
 		   inv = 1));
-		pthread_mutex_unlock(&lk), free(sig);
+		pthread_mutex_unlock(&lk);
+		free(sig);
 	}
 	Z(inv, sched_reload(0));
 }
@@ -1103,10 +1196,14 @@ preview_image(id self, SEL cmd, id desc)
 	    p && __atomic_load_n(&enabled, __ATOMIC_ACQUIRE) && px > 32.0) {
 		struct entry *e;
 		pthread_mutex_lock(&lk);
-		if (!(e = efind(p, 0)) && (e = efind(p, 1)))
-			e->icon = MID(self, "retain"), e->gen = ++gen,
-			e->used = ++uclk, evict(p, 0), e = efind(p, 0),
+		if (!(e = efind(p, 0)) && (e = efind(p, 1))) {
+			e->icon = MID(self, "retain");
+			e->gen = ++gen;
+			e->used = ++uclk;
+			evict(p, 0);
+			e = efind(p, 0);
 			added = e != 0;
+		}
 		if (e) {
 			int bi, rdy;
 			unsigned bit;
@@ -1142,7 +1239,8 @@ preview_image(id self, SEL cmd, id desc)
 	im = render_folder(any ? sn : 0, any ? nil : self, desc);
 	for (i = 0; any && i < NB; i++)
 		mak4_rel((id)sn[i]);
-	return dispatch_group_leave(wg), im;
+	dispatch_group_leave(wg);
+	return im;
 }
 static id
 icon_for_url(id icon, id u)
@@ -1169,13 +1267,15 @@ icon_for_url(id icon, id u)
 	if (loc < 0) {
 		pthread_mutex_unlock(&lk);
 		RV(statfs(p, &fs), icon);
-		loc = (fs.f_flags & MNT_LOCAL) != 0, pthread_mutex_lock(&lk);
+		loc = (fs.f_flags & MNT_LOCAL) != 0;
+		pthread_mutex_lock(&lk);
 		for (i = 0; i < DEV_CAP && (!dev_cache[i].valid ||
 		                            dev_cache[i].dev != st.st_dev);
 		     i++)
 			;
 		Z(i == DEV_CAP, i = (int)(dev_pos++ % DEV_CAP));
-		dev_cache[i].dev = st.st_dev, dev_cache[i].local = loc,
+		dev_cache[i].dev = st.st_dev;
+		dev_cache[i].local = loc;
 		dev_cache[i].valid = 1;
 	}
 	RV(!loc, (pthread_mutex_unlock(&lk), icon));
@@ -1183,8 +1283,8 @@ icon_for_url(id icon, id u)
 		if (!phold) {
 			id imgs = mak4_arr(),
 			   im = mk_ifimg(base_icon(icon, 2), 2);
-			Z(im, (mak4_add(imgs, im), MV(im, "release"))),
-				phold = MID(imgs, "copy");
+			Z(im, (mak4_add(imgs, im), MV(im, "release")));
+			phold = MID(imgs, "copy");
 		}
 		ic = MSG1(id, MC("ISIcon", "alloc"), "initWithImages:", id,
 		          phold);
@@ -1192,11 +1292,14 @@ icon_for_url(id icon, id u)
 		   (MV(ic, "release"), pthread_mutex_unlock(&lk), icon));
 		Z(!gbase, gbase = MID(icon, "retain"));
 		object_setClass(e->icon = ic, icls);
-		objc_setAssociatedObject(ic, &pkey, STR(p), 1), added = 1;
+		objc_setAssociatedObject(ic, &pkey, STR(p), 1);
+		added = 1;
 	}
 	MV(icon, "release"), e->used = ++uclk,
 			     e->gen = e->gen ? e->gen : ++gen;
-	r = MID(e->icon, "retain"), evict(p, 0), pthread_mutex_unlock(&lk),
+	r = MID(e->icon, "retain");
+	evict(p, 0);
+	pthread_mutex_unlock(&lk);
 	Z(added, sched_root_watch());
 	return r;
 }
@@ -1219,13 +1322,15 @@ install_hooks(void)
 		                                   1, 0)),
 		   0);
 	}
-	bag_reg(bag, icls), bag_upd(icls, bag, (IMP)preview_image, 0);
+	bag_reg(bag, icls);
+	bag_upd(icls, bag, (IMP)preview_image, 0);
 	return mak4_folder_factory_install(icon_for_url, wg);
 }
 __attribute__((constructor)) static void
 init_preview(void)
 {
-	wg = dispatch_group_create(), wsem = dispatch_semaphore_create(4);
+	wg = dispatch_group_create();
+	wsem = dispatch_semaphore_create(4);
 	inst = install_hooks();
 }
 __attribute__((destructor)) static void
@@ -1235,14 +1340,20 @@ fini_preview(void)
 	int j, live;
 	struct entry *e, *nx;
 	for (i = 0; i < EB; i++)
-		for (e = ebkts[i]; e; e = nx)
-			nx = e->next, efree(e);
+		for (e = ebkts[i]; e; e = nx) {
+			nx = e->next;
+			efree(e);
+		}
 	for (j = 0; j < UTI_CAP; j++)
 		Z(uti_cache[j].occupied, mak4_rel((id)uti_cache[j].uti));
-	MV(phold, "release"), MV(gbase, "release"), free(aroot), art_trim(0);
+	MV(phold, "release");
+	MV(gbase, "release");
+	free(aroot);
+	art_trim(0);
 	Z(wsem, dispatch_release(wsem));
 	live = (mpsrc != 0) + (idlesrc != 0);
-	mak4_cancel_source(&mpsrc), mak4_cancel_source(&idlesrc);
+	mak4_cancel_source(&mpsrc);
+	mak4_cancel_source(&idlesrc);
 	Z(!live && wg, dispatch_release(wg));
 }
 static int
@@ -1257,17 +1368,30 @@ runtime_release(void)
 {
 	size_t i;
 	struct entry *e;
-	__atomic_store_n(&enabled, 0, __ATOMIC_RELEASE),
-		__atomic_add_fetch(&idle_gen, 1, __ATOMIC_RELAXED),
-		mak4_cancel_source(&mpsrc);
+	__atomic_store_n(&enabled, 0, __ATOMIC_RELEASE);
+	__atomic_add_fetch(&idle_gen, 1, __ATOMIC_RELAXED);
+	mak4_cancel_source(&mpsrc);
 	bag_upd(0, objc_getClass("ISImageBagIcon"), 0, 1);
-	pthread_mutex_lock(&watch_lk), mak4_folder_watch_stop(&fwatch, wg),
-		pthread_mutex_unlock(&watch_lk);
-	art_trim(0), pthread_mutex_lock(&lk), mak4_cancel_source(&idlesrc);
-	FOR_E(i, e) eforget(e), e->picked = e->queued = 0, e->gen = ++gen;
-	MV(phold, "release"), phold = nil, MV(gbase, "release"), gbase = nil;
-	memset(dev_cache, 0, sizeof(dev_cache)), pthread_mutex_unlock(&lk);
-	mak4_folder_factory_restore(), reload_views(0);
+	pthread_mutex_lock(&watch_lk);
+	mak4_folder_watch_stop(&fwatch, wg);
+	pthread_mutex_unlock(&watch_lk);
+	art_trim(0);
+	pthread_mutex_lock(&lk);
+	mak4_cancel_source(&idlesrc);
+	FOR_E(i, e)
+	{
+		eforget(e);
+		e->picked = e->queued = 0;
+		e->gen = ++gen;
+	}
+	MV(phold, "release");
+	phold = nil;
+	MV(gbase, "release");
+	gbase = nil;
+	memset(dev_cache, 0, sizeof(dev_cache));
+	pthread_mutex_unlock(&lk);
+	mak4_folder_factory_restore();
+	reload_views(0);
 	Z(!mak4_folder_factory_attached(),
 	  mak4_port_unload(wg, ready_to_unload));
 }
@@ -1280,12 +1404,14 @@ handle_work(void *raw)
 	struct entry *e;
 	if (c->argc != 1 && !(c->argc == 2 && EQ(cmd, "set")))
 		HE("usage: set ROOT|restore|verify");
-	if (EQ(cmd, "restore"))
-		return runtime_release(),
-		       c->rc = 0,
-		       (void)mak4_port_buf_printf(
-			       c->out, "PASS: Finder folder previews off; "
-				       "folders show their own icons.\n");
+	if (EQ(cmd, "restore")) {
+		runtime_release();
+		c->rc = 0;
+		mak4_port_buf_printf(c->out,
+		                     "PASS: Finder folder previews off; "
+		                     "folders show their own icons.\n");
+		return;
+	}
 	Z(EQ(cmd, "set") && !mak4_folder_factory_active(),
 	  inst = install_hooks());
 	if (!inst || !mak4_folder_factory_active())
@@ -1301,9 +1427,13 @@ handle_work(void *raw)
 		if (chg) {
 			if (!(nr = strdup(root)))
 				HE("Cannot load selected folder artwork");
-			art_trim(0), free(aroot), aroot = nr;
-			pthread_mutex_lock(&lk), MV(phold, "release"),
-				phold = nil, pthread_mutex_unlock(&lk);
+			art_trim(0);
+			free(aroot);
+			aroot = nr;
+			pthread_mutex_lock(&lk);
+			MV(phold, "release");
+			phold = nil;
+			pthread_mutex_unlock(&lk);
 		}
 		if (!__atomic_load_n(&art_ready, __ATOMIC_ACQUIRE) &&
 		    mak4_config_dir(cfg, sizeof(cfg)) &&
@@ -1315,13 +1445,14 @@ handle_work(void *raw)
 				       bkts[i]) >= (int)sizeof(p) ||
 				    access(p, R_OK))
 					HE("Cannot load folder artwork");
-			pthread_mutex_lock(&art_lk), SN(art_dir, "%s", d),
-				pthread_mutex_unlock(&art_lk),
-				__atomic_store_n(&art_ready, 1,
-				                 __ATOMIC_RELEASE);
+			pthread_mutex_lock(&art_lk);
+			SN(art_dir, "%s", d);
+			pthread_mutex_unlock(&art_lk);
+			__atomic_store_n(&art_ready, 1, __ATOMIC_RELEASE);
 		}
-		mg = wg, bag_upd(icls, objc_getClass("ISImageBagIcon"),
-		                 (IMP)migrated, 1);
+		mg = wg;
+		bag_upd(icls, objc_getClass("ISImageBagIcon"), (IMP)migrated,
+		        1);
 		if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) {
 			__atomic_store_n(&enabled, 1, __ATOMIC_RELEASE);
 			Z(!mpsrc,
@@ -1333,16 +1464,22 @@ handle_work(void *raw)
 			Z(__atomic_load_n(&ecnt, __ATOMIC_ACQUIRE),
 			  sched_root_watch());
 		}
-		sched_reload(1), idle_arm();
+		sched_reload(1);
+		idle_arm();
 	} else if (EQ(cmd, "verify")) {
 		if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE))
 			HE("Folder previews are off in this Finder");
-	} else
-		return (void)mak4_port_buf_printf(
-			c->out, "ERROR: Unknown command: %s\n", cmd);
+	} else {
+		mak4_port_buf_printf(c->out, "ERROR: Unknown command: %s\n",
+		                     cmd);
+		return;
+	}
 	pthread_mutex_lock(&lk);
 	FOR_E(i, e) wp += e->rmask != 0;
-	sn = ecnt, by = cbytes, pthread_mutex_unlock(&lk), c->rc = 0;
+	sn = ecnt;
+	by = cbytes;
+	pthread_mutex_unlock(&lk);
+	c->rc = 0;
 	mak4_port_buf_printf(c->out,
 	                     "PASS: Finder draws folder previews (%zu folders "
 	                     "seen, %zu with previews, %zu MiB cached, %lu "

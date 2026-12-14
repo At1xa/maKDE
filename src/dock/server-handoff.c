@@ -66,13 +66,21 @@ comeback(void)
 	if (m.r.header.msgh_id != MAK4_DOCK_RETURN_MSG ||
 	    !(m.r.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
 	    m.r.body.msgh_descriptor_count != 1 || m.r.server.type ||
-	    m.r.server.disposition != 16)
-		return (void)mach_msg_destroy(&m.r.header);
-	if ((r = m.r.server.name) != srv)
+	    m.r.server.disposition != 16) {
+		mach_msg_destroy(&m.r.header);
+		return;
+	}
+	if ((r = m.r.server.name) != srv) {
 		Z(MACH_PORT_VALID(srv),
-		  mach_port_deallocate(mach_task_self(), srv)),
-			srv = r;
-	reserve(r), away = 0, returned++, holder[0] = 0, rereg(), unwatch();
+		  mach_port_deallocate(mach_task_self(), srv));
+		srv = r;
+	}
+	reserve(r);
+	away = 0;
+	returned++;
+	holder[0] = 0;
+	rereg();
+	unwatch();
 	Z(ret_hook, ret_hook());
 }
 static void
@@ -82,7 +90,9 @@ unwatch(void)
 	if (!rets || away)
 		return;
 	DSC(rets, mach_port_mod_refs(mach_task_self(), p, 1, -1));
-	dispatch_source_cancel(rets), dispatch_release(rets), rets = 0;
+	dispatch_source_cancel(rets);
+	dispatch_release(rets);
+	rets = 0;
 	ntfy = MACH_PORT_NULL;
 }
 int
@@ -100,13 +110,14 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 	if (strncmp(svc, pfx, sizeof(pfx) - 1) ||
 	    strlen(svc) >= sizeof(holder))
 		ER("service must start with %s.\n", pfx);
-	if (away)
-		return snprintf(out, size,
-		                strcmp(svc, holder) ?
-		                        "ERROR: Dock server is held by %s.\n" :
-		                        "PASS: Dock server already with %s.\n",
-		                holder),
-		       strcmp(svc, holder) != 0;
+	if (away) {
+		snprintf(out, size,
+		         strcmp(svc, holder) ?
+		                 "ERROR: Dock server is held by %s.\n" :
+		                 "PASS: Dock server already with %s.\n",
+		         holder);
+		return strcmp(svc, holder) != 0;
+	}
 	if (!subsys) {
 		const struct mach_header_64 *img = 0;
 		const uint8_t *d;
@@ -124,8 +135,10 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		for (i = 0; d && i + 32 <= sz; i += 8) {
 			uint32_t a, b, c;
 			uint64_t sr, rs;
-			memcpy(&a, d + i + 8, 4), memcpy(&b, d + i + 12, 4);
-			memcpy(&c, d + i + 16, 4), memcpy(&sr, d + i, 8);
+			memcpy(&a, d + i + 8, 4);
+			memcpy(&b, d + i + 12, 4);
+			memcpy(&c, d + i + 16, 4);
+			memcpy(&sr, d + i, 8);
 			memcpy(&rs, d + i + 24, 8);
 			if (a != MAK4_DOCK_SERVER_START ||
 			    b != MAK4_DOCK_SERVER_END ||
@@ -164,7 +177,9 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		mach_port_type_array_t tys;
 		mach_msg_type_number_t nc, nt, nmb, i, j;
 		mach_port_t *fd = 0;
-		free(nsets), nsets = 0, ncnt = 0;
+		free(nsets);
+		nsets = 0;
+		ncnt = 0;
 		if ((kr = mach_port_names(mach_task_self(), &nms, &nc, &tys,
 		                          &nt)))
 			ER("port names: 0x%x.\n", kr);
@@ -186,12 +201,13 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		              nc * sizeof(*nms));
 		vm_deallocate(mach_task_self(), (uintptr_t)tys,
 		              nt * sizeof(*tys));
-		if (kr || !ncnt)
-			return free(fd),
-			       ncnt = 0,
-			       snprintf(out, size,
-			                "ERROR: Dock server no port set.\n"),
-			       1;
+		if (kr || !ncnt) {
+			free(fd);
+			ncnt = 0;
+			snprintf(out, size,
+			         "ERROR: Dock server no port set.\n");
+			return 1;
+		}
 		nsets = fd;
 	}
 	kr = mach_port_get_attributes(mach_task_self(), srv, 2,
@@ -210,11 +226,12 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 			      dispatch_get_main_queue()))) {
 			Z(MACH_PORT_VALID(ntfy),
 			  mach_port_mod_refs(mach_task_self(), ntfy, 1, -1));
-			ntfy = MACH_PORT_NULL,
+			ntfy = MACH_PORT_NULL;
 			mach_port_deallocate(mach_task_self(), dmn);
 			ER("cannot watch for the return.\n");
 		}
-		DSE(rets, comeback()), dispatch_resume(rets);
+		DSE(rets, comeback());
+		dispatch_resume(rets);
 	}
 	memset(&m, 0, sizeof(m));
 	m.header = (mach_msg_header_t){ MACH_MSGH_BITS(19, 0) |
@@ -224,8 +241,10 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 	                                0,
 	                                0,
 	                                MAK4_DOCK_HANDOFF_MSG };
-	m.body.msgh_descriptor_count = 3, IDESC(m.server, srv, 16);
-	IDESC(m.forward, portof(fwd_src), 20), IDESC(m.back, ntfy, 20);
+	m.body.msgh_descriptor_count = 3;
+	IDESC(m.server, srv, 16);
+	IDESC(m.forward, portof(fwd_src), 20);
+	IDESC(m.back, ntfy, 20);
 	kr = mach_msg(&m.header, 0x11, sizeof(m), 0, 0, 0, 0);
 	mach_port_deallocate(mach_task_self(), dmn);
 	if (kr) {
@@ -236,16 +255,19 @@ mak4_dock_server_handoff(const char *svc, char *out, size_t size)
 		    kr != MACH_SEND_INVALID_MEMORY &&
 		    kr != MACH_SEND_INVALID_DATA &&
 		    kr != MACH_SEND_INVALID_NOTIFY &&
-		    MACH_PORT_VALID(m.forward.name))
-			mach_port_deallocate(mach_task_self(), m.forward.name),
-				reserve(m.server.name);
+		    MACH_PORT_VALID(m.forward.name)) {
+			mach_port_deallocate(mach_task_self(), m.forward.name);
+			reserve(m.server.name);
+		}
 		unwatch();
 		ER("send to %s: 0x%x.\n", svc, kr);
 	}
-	away = 1, handoffs++, snprintf(holder, sizeof(holder), "%s", svc);
-	return rereg(),
-	       snprintf(out, size, "PASS: Dock server handed to %s.\n", svc),
-	       0;
+	away = 1;
+	handoffs++;
+	snprintf(holder, sizeof(holder), "%s", svc);
+	rereg();
+	snprintf(out, size, "PASS: Dock server handed to %s.\n", svc);
+	return 0;
 }
 void
 mak4_dock_server_status(char *out, size_t size)
@@ -291,7 +313,10 @@ mak4_dock_server_release(void)
 {
 	if (away)
 		return;
-	unwatch(), free(nsets), nsets = 0, ncnt = 0;
+	unwatch();
+	free(nsets);
+	nsets = 0;
+	ncnt = 0;
 	Z(fwd_src, (CFRunLoopSourceInvalidate(fwd_src), CFRelease(fwd_src),
 	            fwd_src = 0));
 }

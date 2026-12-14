@@ -56,7 +56,8 @@ mak4_dock_client_geometry_decode(const mach_msg_header_t *m, size_t cap,
 	    m->msgh_id != MAK4_DOCK_CLIENT_GEOMETRY_MSG ||
 	    (m->msgh_bits & MACH_MSGH_BITS_COMPLEX))
 		return 0;
-	return memcpy(out, m, sizeof(*out)), NDROK(out->ndr);
+	memcpy(out, m, sizeof(*out));
+	return NDROK(out->ndr);
 }
 const char *
 mak4_dock_label_decode(const struct mak4_label_request *r, CFStringRef *text)
@@ -77,7 +78,9 @@ mak4_dock_label_decode(const struct mak4_label_request *r, CFStringRef *text)
 		return 0;
 	if (!r->data.address || r->length < 16)
 		return "truncated label string";
-	b = r->data.address, memcpy(&magic, b, 4), memcpy(&kind, b + 4, 4);
+	b = r->data.address;
+	memcpy(&magic, b, 4);
+	memcpy(&kind, b + 4, 4);
 	memcpy(&chars, b + 8, 8);
 	if (magic != 0x61656c61 || kind || chars > (r->length - 16) / 2)
 		return "invalid AX string";
@@ -111,13 +114,13 @@ mak4_dock_forward_rewrite(mach_msg_header_t *m, mach_port_t fwd,
 			if (d->type.type == MACH_MSG_PORT_DESCRIPTOR)
 				step = sizeof(mach_msg_port_descriptor_t);
 			else if (d->type.type == MACH_MSG_OOL_DESCRIPTOR ||
-			         d->type.type == 3)
-				step = sizeof(mach_msg_ool_descriptor_t),
+			         d->type.type == 3) {
+				step = sizeof(mach_msg_ool_descriptor_t);
 				d->out_of_line.deallocate = 1;
-			else if (d->type.type == 2)
-				step = sizeof(mach_msg_ool_ports_descriptor_t),
+			} else if (d->type.type == 2) {
+				step = sizeof(mach_msg_ool_ports_descriptor_t);
 				d->ool_ports.deallocate = 1;
-			else
+			} else
 				return 0;
 			if (p + step > end)
 				return 0;
@@ -127,5 +130,6 @@ mak4_dock_forward_rewrite(mach_msg_header_t *m, mach_port_t fwd,
 	m->msgh_voucher_port = 0;
 	m->msgh_local_port = rep ? m->msgh_remote_port : 0;
 	m->msgh_remote_port = fwd;
-	return m->msgh_bits = MACH_MSGH_BITS(19, rep) | cplx, 1;
+	m->msgh_bits = MACH_MSGH_BITS(19, rep) | cplx;
+	return 1;
 }

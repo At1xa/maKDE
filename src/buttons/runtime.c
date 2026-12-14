@@ -58,7 +58,8 @@ get_btn_st(id v, id w, int create)
 
 	if (!bs || bs->inited)
 		return bs;
-	bs->inited = 1, bs->kind = -1;
+	bs->inited = 1;
+	bs->kind = -1;
 	for (j = 0; j < 3 && bs->kind < 0; j++)
 		if (v == MSG1(id, w, "standardWindowButton:", long, j))
 			bs->kind = (int)j;
@@ -72,7 +73,8 @@ clr_imgs(void)
 	for (i = 0; i < SLOTS; i++) {
 		if (imgs[i])
 			CGImageRelease(imgs[i]);
-		imgs[i] = 0, tried[i] = 0;
+		imgs[i] = 0;
+		tried[i] = 0;
 	}
 }
 static CGImageRef
@@ -144,7 +146,8 @@ render_btn(id cl, id v, id vp)
 		          "initWithRect:options:owner:userInfo:", CGRect,
 		          CGRectZero, unsigned long, 0x281UL, id, trk_own, id,
 		          inf);
-		MV1(v, "addTrackingArea:", id, ta), MV(ta, "release");
+		MV1(v, "addTrackingArea:", id, ta);
+		MV(ta, "release");
 		bs->has_trk = 1;
 	}
 	hi = bs->hover != 0;
@@ -170,7 +173,8 @@ render_btn(id cl, id v, id vp)
 			          "bestMatchFromAppearancesWithNames:", id,
 			          nms);
 			dk = !MSG1(BOOL, bt, "isEqualToString:", id, arr[1]);
-			bs->last_eff = eff, bs->last_dark = (unsigned char)dk,
+			bs->last_eff = eff;
+			bs->last_dark = (unsigned char)dk;
 			bs->has_eff = 1;
 		}
 	}
@@ -186,7 +190,8 @@ render_btn(id cl, id v, id vp)
 		if (!(l = MID(v, "layer")))
 			return 1;
 	}
-	b = mak4_bounds(v), ix = IDX(ik, st, dk, sc > 1.0);
+	b = mak4_bounds(v);
+	ix = IDX(ik, st, dk, sc > 1.0);
 	if (bs->has_draw && bs->drawn == ix && MID(l, "contents") == (id)g) {
 		if (bs->last_size.width == b.size.width &&
 		    bs->last_size.height == b.size.height && bs->last_sc == sc)
@@ -194,14 +199,19 @@ render_btn(id cl, id v, id vp)
 		cs = mak4_button_contents_scale((double)CGImageGetWidth(g),
 		                                b.size.width, b.size.height,
 		                                sc);
-		if (fabs(MD(l, "contentsScale") - cs) < 1e-6)
-			return bs->last_size = b.size, bs->last_sc = sc, 1;
+		if (fabs(MD(l, "contentsScale") - cs) < 1e-6) {
+			bs->last_size = b.size;
+			bs->last_sc = sc;
+			return 1;
+		}
 	} else {
 		cs = mak4_button_contents_scale((double)CGImageGetWidth(g),
 		                                b.size.width, b.size.height,
 		                                sc);
 	}
-	bs->has_draw = 1, bs->drawn = ix, bs->last_size = b.size,
+	bs->has_draw = 1;
+	bs->drawn = ix;
+	bs->last_size = b.size;
 	bs->last_sc = sc;
 	MV1(l, "setContents:", id, (id)g);
 	MV1(l, "setContentsScale:", double, cs);
@@ -367,7 +377,8 @@ btn_install(void)
 	Method um = mak4_buttons_update_method(), vm[2][5];
 	int i, j;
 
-	use_vp = 0, memset(vm, 0, sizeof(vm));
+	use_vp = 0;
+	memset(vm, 0, sizeof(vm));
 	for (i = 0; i < 2; i++) {
 		pv[i].c = 0;
 		if (mak4_buttons_vp_named_contract(pv[i].n, &vp)) {
@@ -427,7 +438,10 @@ runtime_release(void)
 	} else {
 		release_prior();
 	}
-	redraw_all(), clr_imgs(), mak4_rel(trk_own), trk_own = nil;
+	redraw_all();
+	clr_imgs();
+	mak4_rel(trk_own);
+	trk_own = nil;
 	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
 		mak4_port_unload(0, ready_to_unload);
 }
@@ -443,13 +457,16 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 		    !strcmp(assets, av[1]) && hooks_state(1))
 			return R(0, "PASS: window buttons are styled "
 			            "(already applied).\n");
-		clr_imgs(), free(assets), assets = strdup(av[1]);
+		clr_imgs();
+		free(assets);
+		assets = strdup(av[1]);
 		if (!load_img(0, 0, 0, 1))
 			return R(1, "ERROR: No button images in %s\n",
 			         assets ? assets : "");
 		if (!inst && !(inst = btn_install()))
 			return R(1, "ERROR: Unsupported AppKit signature\n");
-		__atomic_store_n(&en, 1, __ATOMIC_RELAXED), redraw_all();
+		__atomic_store_n(&en, 1, __ATOMIC_RELAXED);
+		redraw_all();
 		return R(0, "PASS: window buttons are styled.\n");
 	}
 	if (!strcmp(av[0], "restore")) {

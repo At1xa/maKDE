@@ -31,8 +31,10 @@ ready(void)
 static void
 retire(void)
 {
-	ret = 1, mak4_menubar_fade_set_observer(0),
-	mak4_menubar_fade_restore(), mak4_tiling_reserve_restore();
+	ret = 1;
+	mak4_menubar_fade_set_observer(0);
+	mak4_menubar_fade_restore();
+	mak4_tiling_reserve_restore();
 	if (OURS(mak4_assoc(CLS("CAContext"),
 	                    sel_registerName("mak4OverviewWallpaperOwner"))))
 		mak4_setassoc(CLS("CAContext"),
@@ -66,7 +68,7 @@ ov_ans(void *ctx)
 						0;
 				if (rel && rel != retire)
 					rel();
-				ret = 0,
+				ret = 0;
 				mak4_setassoc(
 					CLS("CAContext"),
 					sel_registerName(
@@ -78,9 +80,10 @@ ov_ans(void *ctx)
 			}
 		} else if (!mak4_menubar_fade_active())
 			mak4_menubar_fade_install();
-		if (!c)
-			return dispatch_group_leave(mak4_calls()),
-			       objc_autoreleasePoolPop(pool);
+		if (!c) {
+			dispatch_group_leave(mak4_calls());
+			return objc_autoreleasePoolPop(pool);
+		}
 		c[2] = !ret && OURS(mak4_assoc(
 				       CLS("CAContext"),
 				       sel_registerName("mak4OverviewWallpaper"
@@ -96,9 +99,10 @@ ov_ans(void *ctx)
 		snprintf(st, sizeof(st), "%s: %s\n",
 		         mak4_tiling_reserve_active() ? "PASS" : "HALT", body);
 		c[2] = st;
-	} else if (!strcmp(c[0], "restore"))
-		retire(), c[2] = "PASS: Overview fade restored.\n";
-	else if (!strcmp(c[0], "tiling")) {
+	} else if (!strcmp(c[0], "restore")) {
+		retire();
+		c[2] = "PASS: Overview fade restored.\n";
+	} else if (!strcmp(c[0], "tiling")) {
 		uint32_t top = 0, bot = 0;
 		int nd = 0;
 		c[2] = !mak4_tiling_reserve_parse(c[1], &top, &bot, &nd) ?
@@ -124,6 +128,6 @@ mak4_overview_call(const char *cmd, const char *arg)
 __attribute__((constructor)) static void
 start(void)
 {
-	dispatch_group_enter(mak4_calls()),
-		dispatch_async_f(dispatch_get_main_queue(), 0, ov_ans);
+	dispatch_group_enter(mak4_calls());
+	dispatch_async_f(dispatch_get_main_queue(), 0, ov_ans);
 }

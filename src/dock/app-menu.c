@@ -66,10 +66,12 @@ mak4_app_menu_client_port_slot(void)
 			return 0;
 		ins = c[i + 2];
 		if ((ins & 0xFF800000u) == 0x91000000u &&
-		    ((ins >> 5) & 31u) == reg)
+		    ((ins >> 5) & 31u) == reg) {
 			b += (uintptr_t)((ins >> 10) & 0xFFFu)
-			     << (((ins >> 22) & 1u) ? 12 : 0),
-				reg = ins & 31u, ins = c[i + 3];
+			     << (((ins >> 22) & 1u) ? 12 : 0);
+			reg = ins & 31u;
+			ins = c[i + 3];
+		}
 		if ((ins & 0xFFC0001Fu) != 0xB9000000u ||
 		    ((ins >> 5) & 31u) != reg)
 			return 0;
@@ -116,8 +118,9 @@ dyld_cache(mach_port_t t, uint64_t *sl, uint8_t u[16])
 	                           (uintptr_t)(&ii), &rd) ||
 	    rd != w || ii.version < 13)
 		return 0;
-	return *sl = (uint64_t)ii.sharedCacheSlide,
-	       memcpy(u, ii.sharedCacheUUID, 16), 1;
+	*sl = (uint64_t)ii.sharedCacheSlide;
+	memcpy(u, ii.sharedCacheUUID, 16);
+	return 1;
 }
 mach_port_t
 mak4_app_menu_take_port(pid_t pid)
@@ -134,8 +137,10 @@ mak4_app_menu_take_port(pid_t pid)
 	mach_msg_type_name_t acq = 0;
 	if (!slot || pid <= 0 || mak4_task_for_pid(pid, &t))
 		return 0;
-	if (!chk)
-		chk = 1, ok = dyld_cache(mach_task_self(), &ss, su);
+	if (!chk) {
+		chk = 1;
+		ok = dyld_cache(mach_task_self(), &ss, su);
+	}
 	addr = (uint64_t)(uintptr_t)slot;
 	if (ok && dyld_cache(t, &ts, tu) && !memcmp(su, tu, 16))
 		addr = mak4_app_menu_adjust_slot(addr, ss, ts);
@@ -143,7 +148,8 @@ mak4_app_menu_take_port(pid_t pid)
 	    rd == 4 && MACH_PORT_VALID(nm) && !mach_port_type(t, nm, &ty) &&
 	    (ty & MACH_PORT_TYPE_RECEIVE))
 		mach_port_extract_right(t, nm, 20, &send, &acq);
-	return mach_port_deallocate(mach_task_self(), t), send;
+	mach_port_deallocate(mach_task_self(), t);
+	return send;
 }
 static pthread_key_t rep_key;
 static pthread_once_t rep_once = PTHREAD_ONCE_INIT;
@@ -184,8 +190,10 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 	} m = { 0 };
 	kern_return_t rc;
 	CFArrayRef arr = 0;
-	if (!uns_done)
-		uns_done = 1, uns = hisvc("UnserializeCFType");
+	if (!uns_done) {
+		uns_done = 1;
+		uns = hisvc("UnserializeCFType");
+	}
 	if (!port || !uns || !(rep = rep_get()))
 		return 0;
 	if (!to || to > 80)
@@ -211,7 +219,8 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 		CFTypeRef dec = 0;
 		memcpy(&bd, m.b + sizeof(m.hdr), sizeof(bd));
 		memcpy(&dt, m.b + 28, sizeof(dt));
-		memcpy(&len, m.b + 0x38, 4), memcpy(&st, m.b + 0x3c, 4);
+		memcpy(&len, m.b + 0x38, 4);
+		memcpy(&st, m.b + 0x3c, 4);
 		if (bd.msgh_descriptor_count == 1 &&
 		    dt.type == MACH_MSG_OOL_DESCRIPTOR && dt.address && !st &&
 		    len <= dt.size && !uns(dt.address, len, &dec) && dec) {
@@ -221,7 +230,8 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 				CFRelease(dec);
 		}
 	}
-	return mach_msg_destroy(&m.hdr), arr;
+	mach_msg_destroy(&m.hdr);
+	return arr;
 }
 int
 mak4_app_menu_perform_with_display(mach_port_t port, uint32_t cmd,
@@ -264,21 +274,28 @@ mak4_app_menu_port_for_pid(pid_t pid)
 	if (nents == cap) {
 		size_t nx = cap ? cap * 2 : 16;
 		void *p = realloc(ents, nx * sizeof(*ents));
-		if (!p)
-			return mach_port_deallocate(mach_task_self(), tk), 0;
-		ents = p, cap = nx;
+		if (!p) {
+			mach_port_deallocate(mach_task_self(), tk);
+			return 0;
+		}
+		ents = p;
+		cap = nx;
 	}
-	return ents[nents].pid = pid, ents[nents++].port = tk, tk;
+	ents[nents].pid = pid;
+	ents[nents++].port = tk;
+	return tk;
 }
 void
 mak4_app_menu_invalidate_pid(pid_t pid)
 {
 	size_t i;
 	for (i = 0; i < nents; i++)
-		if (ents[i].pid == pid)
-			return (void)mach_port_deallocate(mach_task_self(),
-			                                  ents[i].port),
-			       (void)(ents[i] = ents[--nents]);
+		if (ents[i].pid == pid) {
+			(void)mach_port_deallocate(mach_task_self(),
+			                           ents[i].port);
+			ents[i] = ents[--nents];
+			return;
+		}
 }
 size_t
 mak4_app_menu_port_count(void)

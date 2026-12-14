@@ -37,7 +37,8 @@ static void *
 ldp(const void *p)
 {
 	void *v;
-	return memcpy(&v, p, 8), v;
+	memcpy(&v, p, 8);
+	return v;
 }
 static int
 inb(Class c, const char *n, size_t sz, size_t isz, size_t *out)
@@ -66,7 +67,9 @@ mak4_background_detach(unsigned slot, void *obj)
 		abort();
 	if (s = &sv[slot], !(p = MID(l, "superlayer")))
 		return Z(s->l != l, SV_REL(s));
-	SV_REL(s), s->l = (id)CFRetain(l), s->p = (id)CFRetain(p);
+	SV_REL(s);
+	s->l = (id)CFRetain(l);
+	s->p = (id)CFRetain(p);
 	s->ord = ++seq;
 	s->idx = (unsigned)MSG1(unsigned long, MID(p, "sublayers"),
 	                        "indexOfObjectIdenticalTo:", id, l);
@@ -83,10 +86,11 @@ mak4_background_restore(void)
 				last = &sv[i];
 		if (!last)
 			break;
-		if (!MID(last->l, "superlayer"))
-			n = (unsigned)mak4_count(MID(last->p, "sublayers")),
+		if (!MID(last->l, "superlayer")) {
+			n = (unsigned)mak4_count(MID(last->p, "sublayers"));
 			MV2(last->p, "insertSublayer:atIndex:", id, last->l,
 			    unsigned, last->idx < n ? last->idx : n);
+		}
 		SV_REL(last);
 	}
 	seq = 0;
@@ -103,10 +107,12 @@ strip_layer(id l, int del)
 	for (i = 0, n = mak4_count(cp); i < n; i++)
 		strip_layer(mak4_at(cp, i), 1);
 	MV(cp, "release");
-	if ((m = MID(l, "mask")))
-		strip_layer(m, 1), MV1(l, "setMask:", id, nil);
-	MV1(l, "setFilters:", id, nil),
-		MV1(l, "setBackgroundFilters:", id, nil);
+	if ((m = MID(l, "mask"))) {
+		strip_layer(m, 1);
+		MV1(l, "setMask:", id, nil);
+	}
+	MV1(l, "setFilters:", id, nil);
+	MV1(l, "setBackgroundFilters:", id, nil);
 	Z(del, MV1(l, "setDelegate:", id, nil));
 }
 void
@@ -137,7 +143,8 @@ prep(id gc, const OPS *in, OPS *op, struct cf *f, char *e, size_t z)
 	                  0 };
 	if (!op->empty_array || !op->bridge_release || !gc)
 		return F("Missing Swift hooks or glassController");
-	c = object_getClass(gc), isz = class_getInstanceSize(c);
+	c = object_getClass(gc);
+	isz = class_getInstanceSize(c);
 	for (i = 0; i < 5; i++, p += strlen(p) + 1)
 		if (!inb(c, p, cs[i], isz, &f->o[i]))
 			return F("Unsupported DLMaterialLayerController");
@@ -146,10 +153,12 @@ prep(id gc, const OPS *in, OPS *op, struct cf *f, char *e, size_t z)
 			if (f->o[i] < f->o[j] + cs[j] &&
 			    f->o[j] < f->o[i] + cs[i])
 				return F("Overlapping controller fields");
-	f->view = (id)ldp((const char *)gc + f->o[4]), f->sub = f->msk = 0;
+	f->view = (id)ldp((const char *)gc + f->o[4]);
+	f->sub = f->msk = 0;
 	if (!f->view)
 		return 0;
-	vc = object_getClass(f->view), vsz = class_getInstanceSize(vc);
+	vc = object_getClass(f->view);
+	vsz = class_getInstanceSize(vc);
 	return !inb(vc, "subviews", 8, vsz, &f->sub) ||
 	                       !inb(vc, "mask", 8, vsz, &f->msk) ||
 	                       f->sub == f->msk ?
@@ -171,7 +180,10 @@ mak4_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)
 		return F("Unexpected insn 0x%08x != 0x%08x", *s, exp);
 	if ((pe = mak4_code_page_patch(s, &nop, 1, &ke)))
 		return F("Cannot gate: %s (%d)", pe, ke);
-	return gsite = s, gorig = exp, gact = 1, 0;
+	gsite = s;
+	gorig = exp;
+	gact = 1;
+	return 0;
 }
 int
 mak4_floor_producer_gate_dock(char *e, size_t z)
@@ -208,7 +220,10 @@ mak4_floor_producer_restore_gate(char *e, size_t z)
 		return F("Floor gate modified externally");
 	if ((pe = mak4_code_page_patch(gsite, &gorig, 1, &ke)))
 		return F("Cannot restore gate: %s (%d)", pe, ke);
-	return gsite = 0, gorig = 0, gact = 0, 0;
+	gsite = 0;
+	gorig = 0;
+	gact = 0;
+	return 0;
 }
 int
 mak4_floor_producer_gated(void)
@@ -226,15 +241,24 @@ mak4_floor_controller_dispose(void *ctrl, void *rl, const OPS *op, char *e,
 	if (!rl || prep((id)ctrl, op, &r, &f, e, z))
 		return rl ? -1 : F("Missing rootLayer");
 	if (mak4_background_dispose_sublayers(rl), (vb = (char *)f.view)) {
-		os = ldp(vb + f.sub), memcpy(vb + f.sub, &r.empty_array, 8);
+		os = ldp(vb + f.sub);
+		memcpy(vb + f.sub, &r.empty_array, 8);
 		Z(os && os != r.empty_array, r.bridge_release(os));
-		om = ldp(vb + f.msk), memcpy(vb + f.msk, &np, 8), RO(&r, om);
+		om = ldp(vb + f.msk);
+		memcpy(vb + f.msk, &np, 8);
+		RO(&r, om);
 	}
-	memset(b + f.o[1], 0, 4), b[f.o[1] + 4] = 1;
-	la = b + f.o[2], oe = ldp(la + 0x28), memset(la, 0, 0x30);
+	memset(b + f.o[1], 0, 4);
+	b[f.o[1] + 4] = 1;
+	la = b + f.o[2];
+	oe = ldp(la + 0x28);
+	memset(la, 0, 0x30);
 	Z(oe, r.bridge_release(oe));
-	ev = b + f.o[3], og = ldp(ev + 0x18), oo = ldp(ev + 0x28);
-	memset(ev, 0, 0x39), memcpy(ev + 0x18, &one, 8);
+	ev = b + f.o[3];
+	og = ldp(ev + 0x18);
+	oo = ldp(ev + 0x28);
+	memset(ev, 0, 0x39);
+	memcpy(ev + 0x18, &one, 8);
 	Z(og != one, (Z(og, r.bridge_release(og)), RO(&r, oo)));
 	return 0;
 }

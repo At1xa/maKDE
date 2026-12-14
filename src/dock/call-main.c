@@ -5,10 +5,13 @@ main(int ac, char **av)
 {
 	CFMessagePortRef p;
 	int st;
-	if (ac < 3)
-		return fputs("usage: dock-call PORT ARG...\n", stderr), 2;
+	if (ac < 3) {
+		fputs("usage: dock-call PORT ARG...\n", stderr);
+		return 2;
+	}
 	if (!(p = mak4_dock_port(av[1])))
 		return 3;
-	return st = mak4_dock_send(p, ac - 2, av + 2, stdout), CFRelease(p),
-	       st;
+	st = mak4_dock_send(p, ac - 2, av + 2, stdout);
+	CFRelease(p);
+	return st;
 }

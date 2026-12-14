@@ -162,9 +162,10 @@ wait_task_slice(task_t t, mach_msg_timeout_t ms)
 		if (!mach_msg(&m.n.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
 		              0, sizeof(m), rx, ms, 0) &&
 		    m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
-		    m.n.not_port == t)
-			rel(mach_task_self(), t), dead = 1;
-		else {
+		    m.n.not_port == t) {
+			rel(mach_task_self(), t);
+			dead = 1;
+		} else {
 			pv = 0;
 			mach_port_request_notification(
 				mach_task_self(), t, MACH_NOTIFY_DEAD_NAME, 0,
@@ -173,11 +174,12 @@ wait_task_slice(task_t t, mach_msg_timeout_t ms)
 			rel(mach_task_self(), pv);
 			drain_dn(rx, t, 0);
 		}
-	} else
-		rel(mach_task_self(), pv), dead = tdead_task(t);
-	return mach_port_mod_refs(mach_task_self(), rx,
-	                          MACH_PORT_RIGHT_RECEIVE, -1),
-	       dead || tdead_task(t);
+	} else {
+		rel(mach_task_self(), pv);
+		dead = tdead_task(t);
+	}
+	mach_port_mod_refs(mach_task_self(), rx, MACH_PORT_RIGHT_RECEIVE, -1);
+	return dead || tdead_task(t);
 }
 static int
 wait_dead(task_t t, thread_t w, mach_msg_timeout_t ms)
@@ -219,10 +221,13 @@ wait_dead(task_t t, thread_t w, mach_msg_timeout_t ms)
 		             0, sizeof(m), rx, sl, 0);
 		if (r == KERN_SUCCESS &&
 		    m.n.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
-			if (m.n.not_port == w)
-				rel(mach_task_self(), w), ex = 1;
-			else if (m.n.not_port == t)
-				rel(mach_task_self(), t), ex = 1;
+			if (m.n.not_port == w) {
+				rel(mach_task_self(), w);
+				ex = 1;
+			} else if (m.n.not_port == t) {
+				rel(mach_task_self(), t);
+				ex = 1;
+			}
 		} else if (r != MACH_RCV_TIMED_OUT)
 			break;
 	}
@@ -241,9 +246,8 @@ wait_dead(task_t t, thread_t w, mach_msg_timeout_t ms)
 		rel(mach_task_self(), pv);
 	}
 	drain_dn(rx, w, t);
-	return mach_port_mod_refs(mach_task_self(), rx,
-	                          MACH_PORT_RIGHT_RECEIVE, -1),
-	       ex || tdead(w) || tdead_task(t);
+	mach_port_mod_refs(mach_task_self(), rx, MACH_PORT_RIGHT_RECEIVE, -1);
+	return ex || tdead(w) || tdead_task(t);
 }
 static int
 worker_done(task_t t, mach_port_t rem, unsigned ms)
@@ -253,12 +257,14 @@ worker_done(task_t t, mach_port_t rem, unsigned ms)
 	mach_port_type_t ty = 0;
 	kern_return_t r;
 	int ex;
-	if (mach_port_extract_right(t, rem, 19, &w, &d))
-		return r = mach_port_type(t, rem, &ty),
-		       r == KERN_INVALID_NAME ||
-		               (!r && (ty & MACH_PORT_TYPE_DEAD_NAME));
+	if (mach_port_extract_right(t, rem, 19, &w, &d)) {
+		r = mach_port_type(t, rem, &ty);
+		return r == KERN_INVALID_NAME ||
+		       (!r && (ty & MACH_PORT_TYPE_DEAD_NAME));
+	}
 	ex = wait_dead(t, w, ms);
-	return rel(mach_task_self(), w), ex;
+	rel(mach_task_self(), w);
+	return ex;
 }
 static int
 reclaim_task(struct mem *m, uint64_t bid, unsigned ms)
@@ -314,11 +320,15 @@ reclaim_task(struct mem *m, uint64_t bid, unsigned ms)
 					goto wait;
 			}
 			bad |= mach_vm_deallocate(m->t, m->s, m->sn) !=
-			       KERN_SUCCESS,
-				bid = 0;
-			if (lb)
-				rel(mach_task_self(), lb), m->b = 0, lb = 0;
-			m->s = 0, m->sn = 0;
+			       KERN_SUCCESS;
+			bid = 0;
+			if (lb) {
+				rel(mach_task_self(), lb);
+				m->b = 0;
+				lb = 0;
+			}
+			m->s = 0;
+			m->sn = 0;
 		}
 		if (rq.started && rq.error) {
 			ok = 1;
@@ -341,9 +351,10 @@ reclaim_task(struct mem *m, uint64_t bid, unsigned ms)
 				kern_return_t tr =
 					mach_port_type(m->t, rem, &ty);
 				if (tr == KERN_INVALID_NAME ||
-				    (!tr && (ty & MACH_PORT_TYPE_DEAD_NAME)))
-					rel(m->t, rem), ok = 1;
-				else if (tdead_task(m->t))
+				    (!tr && (ty & MACH_PORT_TYPE_DEAD_NAME))) {
+					rel(m->t, rem);
+					ok = 1;
+				} else if (tdead_task(m->t))
 					break;
 				else
 					goto wait;
@@ -388,9 +399,12 @@ mak4_inject_reclaim(pid_t pid, uint64_t id, uint64_t c, uint64_t cn,
 		return 0;
 	if (mak4_task_for_pid(pid, &m.t) != KERN_SUCCESS)
 		return 1;
-	if (mak4_process_birth(pid, 0) != id)
-		return rel(mach_task_self(), m.t), 0;
-	r = reclaim_task(&m, b, 0), rel(mach_task_self(), m.t);
+	if (mak4_process_birth(pid, 0) != id) {
+		rel(mach_task_self(), m.t);
+		return 0;
+	}
+	r = reclaim_task(&m, b, 0);
+	rel(mach_task_self(), m.t);
 	return !r || mak4_process_birth(pid, 0) != id ? 0 : 1;
 }
 static int
@@ -421,21 +435,30 @@ defer_reclaim(const struct mem *m)
 			return ENAMETOOLONG;
 		strcpy(sl + 1, "mak4-reclaim");
 	}
-	num[0] = (uint64_t)tgt, num[1] = mak4_process_birth(tgt, 0);
-	num[2] = m->c, num[3] = m->cn, num[4] = m->d, num[5] = m->dn;
+	num[0] = (uint64_t)tgt;
+	num[1] = mak4_process_birth(tgt, 0);
+	num[2] = m->c;
+	num[3] = m->cn;
+	num[4] = m->d;
+	num[5] = m->dn;
 	num[6] = m->o;
 	if (m->b) {
 		if (thread_info(m->b, THREAD_IDENTIFIER_INFO,
 		                (thread_info_t)(&ti), &cnt))
 			return EIO;
-		num[7] = ti.thread_id, num[8] = m->s, num[9] = m->sn;
+		num[7] = ti.thread_id;
+		num[8] = m->s;
+		num[9] = m->sn;
 	}
 	if (!num[1])
 		return ESRCH;
-	av[0] = res, av[1] = "--detach", av[12] = 0;
-	for (i = 0; i < 10; i++)
-		snprintf(vals[i], 32, "%llu", (unsigned long long)num[i]),
-			av[i + 2] = vals[i];
+	av[0] = res;
+	av[1] = "--detach";
+	av[12] = 0;
+	for (i = 0; i < 10; i++) {
+		snprintf(vals[i], 32, "%llu", (unsigned long long)num[i]);
+		av[i + 2] = vals[i];
+	}
 	if ((r = posix_spawn_file_actions_init(&fa)))
 		return r;
 	for (i = 0; i < 3; i++)
@@ -653,10 +676,14 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 	                                  &old);
 	task_t task = 0;
 	int rdy = 0;
-	if (!pid)
-		return *err = "the process did not start", -1;
-	if (mak4_task_for_pid(pid, &task))
-		return *err = "task_for_pid failed for the new process", -1;
+	if (!pid) {
+		*err = "the process did not start";
+		return -1;
+	}
+	if (mak4_task_for_pid(pid, &task)) {
+		*err = "task_for_pid failed for the new process";
+		return -1;
+	}
 	{
 		uint64_t rdy_dl = now_ns() + 2000000000ULL;
 		if (dl > rdy_dl)
@@ -675,8 +702,11 @@ static int
 set_err(char *err, size_t cap, const char *fmt, ...)
 {
 	va_list ap;
-	if (err && cap)
-		va_start(ap, fmt), vsnprintf(err, cap, fmt, ap), va_end(ap);
+	if (err && cap) {
+		va_start(ap, fmt);
+		vsnprintf(err, cap, fmt, ap);
+		va_end(ap);
+	}
 	return -1;
 }
 static int
@@ -728,8 +758,8 @@ mak4_inject_forget(pid_t pid)
 	pthread_mutex_lock(&tlock);
 	for (i = 0; i < ntasks; i++)
 		if (tlist[i].pid == pid) {
-			rel(mach_task_self(), tlist[i].task),
-				tlist[i] = tlist[--ntasks];
+			rel(mach_task_self(), tlist[i].task);
+			tlist[i] = tlist[--ntasks];
 			break;
 		}
 	pthread_mutex_unlock(&tlock);
@@ -820,21 +850,26 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			                        tlist[i].task,
 			                        MACH_PORT_RIGHT_SEND, 1))
 				task = tlist[i].task;
-			else
-				rel(mach_task_self(), tlist[i].task),
-					tlist[i] = tlist[--ntasks];
+			else {
+				rel(mach_task_self(), tlist[i].task);
+				tlist[i] = tlist[--ntasks];
+			}
 			break;
 		}
 		if (!task) {
 			if (chk_kr(mak4_task_for_pid(pid, &task),
-			           "task_for_pid", err, ecap))
-				return pthread_mutex_unlock(&tlock), -1;
+			           "task_for_pid", err, ecap)) {
+				pthread_mutex_unlock(&tlock);
+				return -1;
+			}
 			if (ntasks == cap_tasks) {
 				size_t nx = cap_tasks ? cap_tasks * 2 : 16;
 				struct tcache *g =
 					realloc(tlist, nx * sizeof(*g));
-				if (g)
-					tlist = g, cap_tasks = nx;
+				if (g) {
+					tlist = g;
+					cap_tasks = nx;
+				}
 			}
 			if (ntasks < cap_tasks &&
 			    !mach_port_mod_refs(mach_task_self(), task,
@@ -872,9 +907,12 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 		dsz += strlen(strs[i]) + 1;
 	if (!(pay = calloc(1, dsz)) && SE("out of memory"))
 		goto out;
-	for (i = 0; i < 6; i++)
-		n = strlen(strs[i]) + 1, offs[i] = pos,
-		memcpy(pay + pos, strs[i], n), pos += n;
+	for (i = 0; i < 6; i++) {
+		n = strlen(strs[i]) + 1;
+		offs[i] = pos;
+		memcpy(pay + pos, strs[i], n);
+		pos += n;
+	}
 	if (chk_kr(mach_vm_allocate(task, &code, csz, VM_FLAGS_ANYWHERE),
 	           "alloc code", err, ecap) ||
 	    chk_kr(mach_vm_allocate(task, &data, dsz, VM_FLAGS_ANYWHERE),
@@ -907,7 +945,8 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	}
 	rq.worker = code + (uint64_t)(mak4_worker - mak4_bootstrap);
 	rq.path = data + offs[0], rq.command = *strs[1] ? data + offs[1] : 0;
-	rq.argument = data + offs[2], rq.entry = data + offs[5];
+	rq.argument = data + offs[2];
+	rq.entry = data + offs[5];
 	rq.mode = existing || !strcmp(strs[1], "verify") ||
 	          !strcmp(strs[1], "restore") || !strcmp(strs[1], "release");
 	rq.msg.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -920,7 +959,8 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	if (chk_kr(mach_vm_write(task, data, (vm_offset_t)pay, (unsigned)dsz),
 	           "write req", err, ecap))
 		goto out;
-	st.__x[0] = data, arm_thread_state64_set_sp(st, stk + ssz - 16);
+	st.__x[0] = data;
+	arm_thread_state64_set_sp(st, stk + ssz - 16);
 	arm_thread_state64_set_pc_fptr(
 		st,
 		ptrauth_sign_unauthenticated((void *)(uintptr_t)code,
@@ -956,7 +996,8 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			           ecap))
 				goto out;
 			if (rq.started && rq.error) {
-				safe = 1, SE("pthread failed: %u", rq.error);
+				safe = 1;
+				SE("pthread failed: %u", rq.error);
 				goto out;
 			}
 			if (!rq.done) {
@@ -1020,7 +1061,8 @@ out:
 			        strerror(r));
 		rel(mach_task_self(), m.b);
 	} else {
-		rel(mach_task_self(), m.b), rel(m.t, m.o);
+		rel(mach_task_self(), m.b);
+		rel(m.t, m.o);
 		if (m.s)
 			mach_vm_deallocate(m.t, m.s, m.sn);
 		if (m.c)

@@ -48,7 +48,8 @@ main(int argc, char **argv)
 	    mak4_env_on("MAK4_ACCENT_COLOR"))
 		css = kde_stylesheet(c.colors, c.scheme_colors, c.accent, 0,
 		                     0);
-	SN(p, "%s", c.pos[0]), mak4_strip_slashes(p);
+	SN(p, "%s", c.pos[0]);
+	mak4_strip_slashes(p);
 	SN(rc, "%s/%src", c.pos[0], (sl = strrchr(p, '/')) ? sl + 1 : p);
 	if (!(hrc = mak4_file_exists(rc)) &&
 	    !mak4_list_entries(c.pos[0], &es, 0)) {
@@ -63,20 +64,24 @@ main(int argc, char **argv)
 		for (s = 0; s < 2; s++)
 			if (kde_ini_get(rc, s ? "Layout" : "General",
 			                k ? "ButtonHeight" : "ButtonWidth", v,
-			                128))
-				bs[k] = strtod(v, 0), s = 2;
+			                128)) {
+				bs[k] = strtod(v, 0);
+				s = 2;
+			}
 	if (bs[0] <= 0 || bs[1] <= 0)
 		die("invalid button size");
 	for (mkdir_p(c.pos[1]), k = 0; k < 4; k++) {
-		for (svg = 0, ei = 0; ei < (k == 3 ? 4 : 2) && !svg; ei++)
+		for (svg = 0, ei = 0; ei < (k == 3 ? 4 : 2) && !svg; ei++) {
 			SN(p, "%s/%s.%s", c.pos[0],
 			   ei < 2 ? ks[k] : "maximize",
-			   ei & 1 ? "svg" : "svgz"),
-				svg = kde_svg_open_css(p, css);
+			   ei & 1 ? "svg" : "svgz");
+			svg = kde_svg_open_css(p, css);
+		}
 		if (!svg)
 			die("no %s button in %s", ks[k], c.pos[0]);
 		for (s = 0; s < 10; s++) {
-			st = s / 2, r = 1 + (s & 1),
+			st = s / 2;
+			r = 1 + (s & 1);
 			sd = MAK4_BUTTON_LOGICAL_SIZE * r;
 			f = fmin(sd / bs[0], sd / bs[1]);
 			t = (struct kde_rect){ (sd - bs[0] * f) / 2,
@@ -97,6 +102,7 @@ main(int argc, char **argv)
 		}
 		kde_svg_close(svg);
 	}
-	return free(css),
-	       printf("Exported Aurorae buttons from %s.\n", c.pos[0]), 0;
+	free(css);
+	printf("Exported Aurorae buttons from %s.\n", c.pos[0]);
+	return 0;
 }

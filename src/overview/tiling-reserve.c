@@ -251,7 +251,8 @@ h_mbar(uint32_t display, uint32_t *height)
 			*height = t;
 	} else if (tr.orig_mbar)
 		r = tr.orig_mbar(display, height);
-	return dispatch_group_leave(mak4_calls()), r;
+	dispatch_group_leave(mak4_calls());
+	return r;
 }
 static int32_t
 h_ah(uint32_t cid, uint8_t *enabled)
@@ -267,7 +268,8 @@ h_ah(uint32_t cid, uint8_t *enabled)
 			                   0u;
 	} else if (tr.orig_ah)
 		r = tr.orig_ah(cid, enabled);
-	return dispatch_group_leave(mak4_calls()), r;
+	dispatch_group_leave(mak4_calls());
+	return r;
 }
 static int
 parse_u32(const char **sp, uint32_t max, uint32_t *out)
@@ -279,7 +281,9 @@ parse_u32(const char **sp, uint32_t max, uint32_t *out)
 	while (*p >= '0' && *p <= '9')
 		if ((v = v * 10u + (uint32_t)(*p++ - '0')) > max)
 			return 0;
-	return *sp = p, *out = v, 1;
+	*sp = p;
+	*out = v;
+	return 1;
 }
 int
 mak4_tiling_reserve_parse(const char *arg, uint32_t *top, uint32_t *bottom,
@@ -295,7 +299,10 @@ mak4_tiling_reserve_parse(const char *arg, uint32_t *top, uint32_t *bottom,
 		return 0;
 	if (*p != '\0')
 		return 0;
-	return *top = t, *bottom = b, *no_dock = (int)nd, 1;
+	*top = t;
+	*bottom = b;
+	*no_dock = (int)nd;
+	return 1;
 }
 int
 mak4_tiling_reserve_admit(const uint32_t *text, size_t count,
@@ -313,9 +320,12 @@ mak4_tiling_reserve_admit(const uint32_t *text, size_t count,
 	}
 	if (pos[4] < 12u || text[pos[4] - 12u] != ARM64_PACIBSP)
 		return 0;
-	out->guard = pos[0], out->reconfig = pos[1];
-	out->reconfig_dock = pos[2], out->hiding = pos[3];
-	out->setdock = pos[4], out->dsc = pos[5];
+	out->guard = pos[0];
+	out->reconfig = pos[1];
+	out->reconfig_dock = pos[2];
+	out->hiding = pos[3];
+	out->setdock = pos[4];
+	out->dsc = pos[5];
 	return 1;
 }
 void
@@ -328,11 +338,12 @@ mak4_tiling_reserve_restore(void)
 	tr.tb = 0.0;
 	__atomic_store_n(&tr.nd, 0u, __ATOMIC_RELEASE);
 	for (i = 5; i >= 0; i--)
-		if (tr.patched[i] && tr.p[i])
+		if (tr.patched[i] && tr.p[i]) {
 			mak4_code_page_patch(tr.p[i],
 			                     pats[i].pat + pats[i].delta,
-			                     (i == 0 || i == 5) ? 1 : 4, &ke),
-				tr.patched[i] = 0;
+			                     (i == 0 || i == 5) ? 1 : 4, &ke);
+			tr.patched[i] = 0;
+		}
 	if (tr.ah_slot && tr.ah_saved)
 		import_page_write(tr.ah_slot, tr.ah_saved);
 	if (tr.mbar_slot && tr.mbar_saved)
@@ -369,8 +380,10 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	uint32_t *words, jw[4], w;
 	size_t offs[6], i;
 	int ke = 0;
-	if (!top && !bottom && !no_dock)
-		return mak4_tiling_reserve_restore(), 1;
+	if (!top && !bottom && !no_dock) {
+		mak4_tiling_reserve_restore();
+		return 1;
+	}
 	if (tr.active) {
 		__atomic_store_n(&tr.nd, no_dock ? 1u : 0u, __ATOMIC_RELEASE);
 		__atomic_store_n(&tr.cur_top, top, __ATOMIC_RELEASE);
@@ -390,14 +403,19 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	sym_cid = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
 	if (!sym_mbar || !sym_ah || !sym_cid ||
 	    !(tr.mbar_slot = import_page_find_slot(sym_mbar)) ||
-	    !(tr.ah_slot = import_page_find_slot(sym_ah)))
-		return tr.mbar_slot = tr.ah_slot = NULL, 0;
+	    !(tr.ah_slot = import_page_find_slot(sym_ah))) {
+		tr.mbar_slot = tr.ah_slot = NULL;
+		return 0;
+	}
 	tr.orig_mbar = (mbar_height_fn)sym_mbar;
 	tr.orig_ah = (autohide_fn)sym_ah;
 	tr.main_cid = (main_cid_fn)sym_cid;
-	offs[0] = sites.guard, offs[1] = sites.reconfig;
-	offs[2] = sites.reconfig_dock, offs[3] = sites.hiding;
-	offs[4] = sites.setdock, offs[5] = sites.dsc;
+	offs[0] = sites.guard;
+	offs[1] = sites.reconfig;
+	offs[2] = sites.reconfig_dock;
+	offs[3] = sites.hiding;
+	offs[4] = sites.setdock;
+	offs[5] = sites.dsc;
 	for (i = 0; i < 6; i++)
 		tr.p[i] = words + offs[i];
 	tr.sdi_entry = tr.p[4] - 12;
@@ -424,7 +442,8 @@ mak4_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	if (mak4_code_page_patch(tr.p[5], &w, 1, &ke))
 		goto fail;
 	tr.patched[5] = 1;
-	return __atomic_store_n(&tr.active, 1, __ATOMIC_RELEASE), 1;
+	__atomic_store_n(&tr.active, 1, __ATOMIC_RELEASE);
+	return 1;
 fail:
 	return mak4_tiling_reserve_restore(), 0;
 }

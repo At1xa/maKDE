@@ -55,7 +55,8 @@ mak4_dock_geometry_read(struct mak4_dock_geometry *g)
 	    r.frame.size.width < 0 || r.frame.size.height < 0 ||
 	    r.reason == INT32_MIN || r.orientation == INT32_MIN)
 		return 0;
-	return *g = r, 1;
+	*g = r;
+	return 1;
 }
 int
 mak4_dock_workspace_count(CFArrayRef ds, int32_t *cnt)
@@ -90,8 +91,10 @@ mak4_dock_workspace_count(CFArrayRef ds, int32_t *cnt)
 				goto done;
 		}
 	}
-	if (CFSetGetCount(ids))
-		*cnt = (int32_t)CFSetGetCount(ids), ok = 1;
+	if (CFSetGetCount(ids)) {
+		*cnt = (int32_t)CFSetGetCount(ids);
+		ok = 1;
+	}
 done:
 	return CFRelease(ids), ok;
 }
@@ -103,13 +106,17 @@ mak4_dock_workspace_read(int32_t *cnt)
 	int ok;
 	if (*cnt = 0, !c || !sls_spaces)
 		return 0;
-	ds = sls_spaces(c), ok = mak4_dock_workspace_count(ds, cnt);
-	return Z(ds, CFRelease(ds)), ok;
+	ds = sls_spaces(c);
+	ok = mak4_dock_workspace_count(ds, cnt);
+	Z(ds, CFRelease(ds));
+	return ok;
 }
 void
 mak4_spring_init(struct mak4_spring_preferences *s)
 {
-	memset(s, 0, sizeof(*s)), s->enabled = 1, s->delay = 0.668f;
+	memset(s, 0, sizeof(*s));
+	s->enabled = 1;
+	s->delay = 0.668f;
 }
 void
 mak4_spring_update(struct mak4_spring_preferences *s, CFTypeRef en,
@@ -126,13 +133,18 @@ int
 mak4_spring_refresh(struct mak4_spring_preferences *s)
 {
 	CFTypeRef en, dl;
-	if (!CFPreferencesSynchronize(CFPD))
-		return s->available = 0, 0;
+	if (!CFPreferencesSynchronize(CFPD)) {
+		s->available = 0;
+		return 0;
+	}
 	en = CFPreferencesCopyValue(CFSTR("com.apple.springing.enabled"),
 	                            CFPD);
 	dl = CFPreferencesCopyValue(CFSTR("com.apple.springing.delay"), CFPD);
-	mak4_spring_update(s, en, dl), Z(en, CFRelease(en));
-	return Z(dl, CFRelease(dl)), s->available = 1, 1;
+	mak4_spring_update(s, en, dl);
+	Z(en, CFRelease(en));
+	Z(dl, CFRelease(dl));
+	s->available = 1;
+	return 1;
 }
 static void
 spr_chg(CFNotificationCenterRef c, void *o, CFStringRef n, const void *ob,
@@ -145,8 +157,10 @@ mak4_spring_start(struct mak4_spring_preferences *s, CFStringRef note)
 {
 	mak4_spring_stop(s);
 	if (!(s->center = CFNotificationCenterGetDistributedCenter()) ||
-	    !(s->notification = CFStringCreateCopy(0, note)))
-		return s->center = 0, 0;
+	    !(s->notification = CFStringCreateCopy(0, note))) {
+		s->center = 0;
+		return 0;
+	}
 	CFNotificationCenterAddObserver(s->center, s, spr_chg, s->notification,
 	                                0, 4);
 	return mak4_spring_refresh(s);
@@ -158,5 +172,7 @@ mak4_spring_stop(struct mak4_spring_preferences *s)
 	  CFNotificationCenterRemoveObserver(s->center, s, s->notification,
 	                                     0));
 	Z(s->notification, CFRelease(s->notification));
-	s->notification = 0, s->center = 0, s->available = 0;
+	s->notification = 0;
+	s->center = 0;
+	s->available = 0;
 }

@@ -52,8 +52,8 @@ static kern_return_t
 write_jmp(uint32_t *st, void *v)
 {
 	uint32_t j[4];
-	return mak4_code_jump_words(j, ptrauth_strip(v, ptrauth_key_asia)),
-	       patch_stub(st, j);
+	mak4_code_jump_words(j, ptrauth_strip(v, ptrauth_key_asia));
+	return patch_stub(st, j);
 }
 kern_return_t
 import_page_write(void **slot, void *val)
@@ -89,7 +89,9 @@ import_page_write(void **slot, void *val)
 		return KERN_INVALID_ADDRESS;
 	if (memcpy(e->saved, st, 16), (kr = write_jmp(st, val)))
 		return kr;
-	return e->slot = slot, e->stub = st, 0;
+	e->slot = slot;
+	e->stub = st;
+	return 0;
 }
 kern_return_t
 import_page_redirect(void **slot, void *rep, void **saved_out)

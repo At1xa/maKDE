@@ -65,8 +65,11 @@ write_atomic(const char *leaf, const char *data, size_t len)
 		ssize_t n = write(fd, data + w, len - w);
 		if (n < 0 && errno == EINTR)
 			continue;
-		if (n < 0)
-			return close(fd), unlink(t), 0;
+		if (n < 0) {
+			close(fd);
+			unlink(t);
+			return 0;
+		}
 		w += (size_t)n;
 	}
 	return close(fd) || rename(t, p) ? (unlink(t), 0) : 1;
@@ -77,7 +80,8 @@ mak4_fade_channel_publish(const char *d, size_t l)
 	char nm[128];
 	if (!write_atomic("panel-fade.txt", d ? d : "", d ? l : 0))
 		return 0;
-	return mak4_fade_channel_name(nm, 128), !notify_post(nm);
+	mak4_fade_channel_name(nm, 128);
+	return !notify_post(nm);
 }
 int
 mak4_fade_channel_read(char *buf, size_t z, size_t *len)
@@ -95,13 +99,18 @@ mak4_fade_channel_read(char *buf, size_t z, size_t *len)
 		ssize_t n = read(fd, buf + tot, z - 1 - tot);
 		if (n < 0 && errno == EINTR)
 			continue;
-		if (n < 0)
-			return close(fd), 0;
+		if (n < 0) {
+			close(fd);
+			return 0;
+		}
 		if (!n)
 			break;
 		tot += (size_t)n;
 	}
-	return close(fd), buf[tot] = 0, (len ? (*len = tot) : 0), 1;
+	close(fd);
+	buf[tot] = 0;
+	(len ? (*len = tot) : 0);
+	return 1;
 }
 int
 mak4_fade_channel_write_status(const char *t)

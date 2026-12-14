@@ -46,10 +46,14 @@ census(int rst, int adv, struct mak4_port_buf *out)
 		return fp ? fclose(fp) : 0,
 		       PR(1, "ERROR: cannot read manifest\n");
 	by = malloc((size_t)fz + 1);
-	if (!by || (fz > 0 && fread(by, 1, (size_t)fz, fp) != (size_t)fz))
-		return free(by), fclose(fp),
-		       PR(1, "ERROR: cannot read manifest\n");
-	fclose(fp), d = CFDataCreate(0, by, fz), free(by);
+	if (!by || (fz > 0 && fread(by, 1, (size_t)fz, fp) != (size_t)fz)) {
+		free(by);
+		fclose(fp);
+		return PR(1, "ERROR: cannot read manifest\n");
+	}
+	fclose(fp);
+	d = CFDataCreate(0, by, fz);
+	free(by);
 	pl = d ? CFPropertyListCreateWithData(0, d, 0, 0, 0) : 0;
 	if (d)
 		CFRelease(d);
@@ -57,14 +61,19 @@ census(int rst, int adv, struct mak4_port_buf *out)
 		return pl ? CFRelease(pl) : (void)0,
 		       PR(1, "ERROR: invalid manifest\n");
 	di = (CFDictionaryRef)CFDictionaryGetValue(pl, CFSTR("MachServices"));
-	if (!di || CFGetTypeID(di) != CFDictionaryGetTypeID())
-		return CFRelease(pl), PR(1, "ERROR: missing MachServices\n");
+	if (!di || CFGetTypeID(di) != CFDictionaryGetTypeID()) {
+		CFRelease(pl);
+		return PR(1, "ERROR: missing MachServices\n");
+	}
 	cnt = CFDictionaryGetCount(di);
 	ks = cnt > 0 ? malloc((size_t)cnt * sizeof(*ks)) : 0;
 	nms = cnt > 0 ? malloc((size_t)cnt * sizeof(*nms)) : 0;
-	if (cnt > 0 && (!ks || !nms))
-		return free(ks), free(nms), CFRelease(pl),
-		       PR(1, "ERROR: out of memory\n");
+	if (cnt > 0 && (!ks || !nms)) {
+		free(ks);
+		free(nms);
+		CFRelease(pl);
+		return PR(1, "ERROR: out of memory\n");
+	}
 	if (cnt > 0)
 		CFDictionaryGetKeysAndValues(di, ks, 0);
 	for (k = 0; k < cnt; k++) {
@@ -75,7 +84,8 @@ census(int rst, int adv, struct mak4_port_buf *out)
 		    (dp = strdup(nm)))
 			nms[n++] = dp;
 	}
-	free(ks), CFRelease(pl);
+	free(ks);
+	CFRelease(pl);
 	if (n > 1)
 		qsort(nms, n, sizeof(*nms), cmps);
 	cur = n ? malloc(n * sizeof(*cur)) : 0;
@@ -108,12 +118,13 @@ census(int rst, int adv, struct mak4_port_buf *out)
 				for (j = 0; !rst && j < bcnt; j++)
 					if (!strcmp(base[j].name, nms[i]))
 						pr = &base[j];
-				if (own++, cur)
+				if (own++, cur) {
 					snprintf(cur[cn].name,
 					         sizeof(cur[cn].name), "%s",
-					         nms[i]),
-						cur[cn].seq = st.mps_seqno,
-						cur[cn++].q = st.mps_msgcount;
+					         nms[i]);
+					cur[cn].seq = st.mps_seqno;
+					cur[cn++].q = st.mps_msgcount;
+				}
 				PF(" receive=owned sequence=%u queued=%u",
 				   st.mps_seqno, st.mps_msgcount);
 				if (pr)
@@ -126,21 +137,27 @@ census(int rst, int adv, struct mak4_port_buf *out)
 		}
 		mach_port_deallocate(mach_task_self(), pt);
 	}
-	if (rst || adv)
-		free(base), base = cur, bcnt = cn;
-	else
+	if (rst || adv) {
+		free(base);
+		base = cur;
+		bcnt = cn;
+	} else
 		free(cur);
 	PF("PASS: %u/%zu declared service receive rights observed in native "
 	   "Dock.\n",
 	   own, n);
 	for (i = 0; i < n; i++)
 		free(nms[i]);
-	return free(nms), 0;
+	free(nms);
+	return 0;
 }
 static void
 runtime_release(void)
 {
-	free(base), base = 0, bcnt = 0, mak4_port_unload(0, 0);
+	free(base);
+	base = 0;
+	bcnt = 0;
+	mak4_port_unload(0, 0);
 }
 static int
 runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
@@ -154,10 +171,11 @@ runtime_handle(int ac, const char *const *av, struct mak4_port_buf *out)
 		return census(0, 1, out);
 	if (!strcmp(av[0], "verify"))
 		return census(0, 0, out);
-	if (!strcmp(av[0], "restore"))
-		return runtime_release(),
-		       PR(0, "PASS: service census baseline cleared; native "
+	if (!strcmp(av[0], "restore")) {
+		runtime_release();
+		return PR(0, "PASS: service census baseline cleared; native "
 		             "endpoints unchanged.\n");
+	}
 	return PR(1, "ERROR: dock-services takes snapshot, diff, status or "
 	             "off\n");
 }

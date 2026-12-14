@@ -133,13 +133,18 @@ static id
 bar_iv(Ivar iv)
 {
 	id v = nil;
-	return memcpy(&v, IVP(iv), 8), v;
+	memcpy(&v, IVP(iv), 8);
+	return v;
 }
 static void
 rel_ereg(void)
 {
 	void *er;
-	LK(mlk), er = ereg, ereg = 0, UL(mlk), Z(er && relreg, relreg(er));
+	LK(mlk);
+	er = ereg;
+	ereg = 0;
+	UL(mlk);
+	Z(er && relreg, relreg(er));
 }
 static id
 fl_get(void)
@@ -151,15 +156,22 @@ static void
 fl_set(id l)
 {
 	FloorEx e;
-	if (!FL_SW)
-		return (void)SIV(fl_iv, l);
-	memcpy(&e, IVP(fl_iv), 16), e.layer = l, Z(fl_wit, e.witness = fl_wit);
+	if (!FL_SW) {
+		SIV(fl_iv, l);
+		return;
+	}
+	memcpy(&e, IVP(fl_iv), 16);
+	e.layer = l;
+	Z(fl_wit, e.witness = fl_wit);
 	memcpy(IVP(fl_iv), &e, 16);
 }
 static id
 refusealloc(id s UN, SEL c UN, void *z UN)
 {
-	return ENT, __atomic_add_fetch(&tiles, 1, __ATOMIC_RELAXED), LV, nil;
+	ENT;
+	__atomic_add_fetch(&tiles, 1, __ATOMIC_RELAXED);
+	LV;
+	return nil;
 }
 #define DH(nm, rt, args, sk, tb, n, fn, call, def)           \
         static rt nm args                                    \
@@ -304,29 +316,36 @@ mreg(U32 cid, U32 m, void *reg)
 	r = cid == mcid && mcap(m, reg, 1, &er) ?
 	            ORIG(0, reg_f)(cid, m & ~SMASK, er) :
 	            ORIG(0, reg_f)(cid, m, reg);
-	return Z(er, CFRelease(er)), LV, r;
+	Z(er, CFRelease(er));
+	LV;
+	return r;
 }
 static int
 monly(U32 cid, U32 m)
 {
 	int r;
-	return ENT,
-	       r = ORIG(1, mon_f)(cid, cid == mcid && mcap(m, 0, 0, 0) ?
-	                                       (m & ~SMASK) :
-	                                       m),
-	       LV, r;
+	ENT;
+	r = ORIG(1, mon_f)(cid,
+	                   cid == mcid && mcap(m, 0, 0, 0) ? (m & ~SMASK) : m);
+	LV;
+	return r;
 }
 static int
 pubrect(U32 cid, CGRect r, int rsn, int ori)
 {
 	int rc = 0;
-	if (ENT, LOAD(act) && cid == mcid)
-		__atomic_add_fetch(&rects, 1, __ATOMIC_RELAXED), LK(mlk),
-			nrect = r, nrsn = rsn, nori = ori, UL(mlk),
-			CACHE(CGRectZero);
-	else
+	if (ENT, LOAD(act) && cid == mcid) {
+		__atomic_add_fetch(&rects, 1, __ATOMIC_RELAXED);
+		LK(mlk);
+		nrect = r;
+		nrsn = rsn;
+		nori = ori;
+		UL(mlk);
+		CACHE(CGRectZero);
+	} else
 		rc = ORIG(2, rct_f)(cid, r, rsn, ori);
-	return LV, rc;
+	LV;
+	return rc;
 }
 static int
 bcast(U32 code, const void *d, U32 sz)
@@ -356,7 +375,7 @@ res_fl_init(Class cls, const U32 *lo, const U32 *hi)
 	unsigned i, j;
 	RV(!m || !lo || (memcpy(&e, IVP(fl_iv), 16), !(fl_wit = e.witness)),
 	   0);
-	str = ptrauth_strip((void *)fl_wit, ptrauth_key_asda),
+	str = ptrauth_strip((void *)fl_wit, ptrauth_key_asda);
 	th = ptrauth_strip((void *)MIMP(m), ptrauth_key_asia);
 	RV(!th || th < lo || th >= hi, 0);
 	for (i = 0; i < 64 && th + i < hi; i++) {
@@ -391,9 +410,17 @@ wv_setdock(id self, SEL s, U32 did, double cur, double max, U32 ori)
 {
 	wv_sd_f o = (wv_sd_f)wv_h.original;
 	int sup;
-	ENT, LK(mlk), wv_did = did, wv_ori = ori, wv_cur = cur, wv_max = max,
-		      wv_has = 1, UL(mlk), sup = LOAD(act);
-	Z(o, o(self, s, did, sup ? 0.0 : cur, sup ? 0.0 : max, ori)), LV;
+	ENT;
+	LK(mlk);
+	wv_did = did;
+	wv_ori = ori;
+	wv_cur = cur;
+	wv_max = max;
+	wv_has = 1;
+	UL(mlk);
+	sup = LOAD(act);
+	Z(o, o(self, s, did, sup ? 0.0 : cur, sup ? 0.0 : max, ori));
+	LV;
 }
 static void
 wv_apply(int zero)
@@ -414,10 +441,11 @@ wv_apply(int zero)
 	        has = 1) :
 	       (did = wv_did, ori = wv_ori, cur = wv_cur, mx = wv_max,
 	        has = wv_has);
-	UL(mlk), Z(has, o(*wv_slot,
-	                  SR("setDockInfoWithDisplayID:currentInset:"
-	                     "maximumInset:orientation:"),
-	                  did, cur, mx, ori));
+	UL(mlk);
+	Z(has, o(*wv_slot,
+	         SR("setDockInfoWithDisplayID:currentInset:"
+	            "maximumInset:orientation:"),
+	         did, cur, mx, ori));
 }
 static void
 dh_reset(int restore)
@@ -426,7 +454,9 @@ dh_reset(int restore)
 	Z(restore && dh_slot && (dh_invalidated || dh_stubbed) && dh_cls &&
 	          (fresh = MID(MID((id)dh_cls, "alloc"), "init")),
 	  (old = *dh_slot, *dh_slot = fresh, Z(old, MR(old))));
-	dh_cls = Nil, dh_slot = 0, dh_invalidated = dh_stubbed = 0;
+	dh_cls = Nil;
+	dh_slot = 0;
+	dh_invalidated = dh_stubbed = 0;
 }
 static void
 dock_compact_mem(void)
@@ -438,7 +468,8 @@ dock_compact_mem(void)
 		ca_blk = dlsym(RTLD_DEFAULT, "CABackingStoreCollectBlocking");
 		Z(!ca_blk, ca_blk = dlsym(RTLD_DEFAULT,
 		                          "_CABackingStoreCollectBlocking"));
-		ca_col = dlsym(RTLD_DEFAULT, "CARenderCollect"), ca_res = 1;
+		ca_col = dlsym(RTLD_DEFAULT, "CARenderCollect");
+		ca_res = 1;
 	}
 	ca_blk ? ca_blk() : Z(ca_col, ca_col(1));
 	vm_purgable_control(mach_task_self(), 0, VM_PURGABLE_PURGE_ALL, &st);
@@ -448,8 +479,8 @@ static void
 dock_compact_cb(void *ctx)
 {
 	Z(LOAD(act) && (uint64_t)(uintptr_t)ctx == LOAD(compact_gen),
-	  dock_compact_mem()),
-		LV;
+	  dock_compact_mem());
+	LV;
 }
 id
 dock_bar_retain(void)
@@ -478,7 +509,8 @@ dock_bar_retain(void)
 		          1,
 		  b = nil);
 	}
-	return MR(sn), b;
+	MR(sn);
+	return b;
 }
 #define SWG(nm, rt, ex)                 \
         static rt nm(id s UN, SEL c UN) \
@@ -720,19 +752,21 @@ rest_prefs(CFStringRef key, int mode, id rsn)
 		         "regionCodeChanged:systemHiddenChanged:",
 		         id, (id)it, U8, 0, U8, 0, U8, 0, U8, 0, U8, 0);
 		CT(!TOK(t));
-		if (mode == 1 && !sep)
-			sp = MID(dock, "recentSeparatorTile"),
+		if (mode == 1 && !sep) {
+			sp = MID(dock, "recentSeparatorTile");
 			Z(!sp && (sp = MSG1(id,
 			                    MSG1(id, (id)sep_cls,
 			                         "allocWithZone:", void *, 0),
 			                    "initWithDock:", id, dock)),
 			  (MV1(dock, "setRecentSeparatorTile:", id, sp),
-			   MR(sp))),
+			   MR(sp)));
 			Z(MID(dock, "recentSeparatorTile") &&
 			          TOK(MID(dock, "recentSeparatorTile")),
 			  MV2(dock, "addTile:forReason:", id,
-			      MID(dock, "recentSeparatorTile"), id, rsn)),
-			MV(dock, "addFloorRecentSeparator"), sep = 1;
+			      MID(dock, "recentSeparatorTile"), id, rsn));
+			MV(dock, "addFloorRecentSeparator");
+			sep = 1;
+		}
 		Z(mode == 1 && RESP(t, "setIsRecent:"),
 		  MV1(t, "setIsRecent:", U8, 1));
 		MV2(dock, "addTile:forReason:", id, t, id, rsn);
@@ -748,8 +782,8 @@ publish(CGRect r, int rsn, int ori)
 	} d = {
 		r.origin.x, r.origin.y, r.size.width, r.size.height, rsn, ori
 	};
-	return ORIG(3, bc_f)(0x4b1, &d, sizeof(d)),
-	       ORIG(2, rct_f)(mcid, r, rsn, ori);
+	ORIG(3, bc_f)(0x4b1, &d, sizeof(d));
+	return ORIG(2, rct_f)(mcid, r, rsn, ori);
 }
 #define LC_RET()                                                     \
         (LOAD(act) && !bar_iv(bw_iv) && !fl_get() &&                 \
@@ -770,14 +804,24 @@ lc_restore(void)
 	if (!act)
 		return;
 	__atomic_add_fetch(&compact_gen, 1, __ATOMIC_ACQ_REL);
-	LK(mlk), r = nrect, rsn = nrsn, ori = nori, bori = bar_ori, UL(mlk);
-	mak4_hook_remove(&wv_h), mak4_hook_table_remove(q_hooks, NQH);
+	LK(mlk);
+	r = nrect;
+	rsn = nrsn;
+	ori = nori;
+	bori = bar_ori;
+	UL(mlk);
+	mak4_hook_remove(&wv_h);
+	mak4_hook_table_remove(q_hooks, NQH);
 	for (i = 0; i < 9; i++)
 		method_setImplementation(hook_s[i].method, hook_s[i].orig);
-	STORE(mta_n, 0), mta_ok = 0, sw_tiles = nil,
-			 mak4_hook_table_remove(sw_h, 4);
-	mak4_hook_table_remove(bar_s + 1, NBH - 1), tx = dock_tx(Nil, 0);
-	d = MID(dock, "display"), did = MSG(U32, d, "identifier");
+	STORE(mta_n, 0);
+	mta_ok = 0;
+	sw_tiles = nil;
+	mak4_hook_table_remove(sw_h, 4);
+	mak4_hook_table_remove(bar_s + 1, NBH - 1);
+	tx = dock_tx(Nil, 0);
+	d = MID(dock, "display");
+	did = MSG(U32, d, "identifier");
 	Z(lbl_ok && lbl_cls && !MID(dock, "labelLayer") && d &&
 	          (lbl = MSG2(
 			   id,
@@ -785,12 +829,15 @@ lc_restore(void)
 			   "initWithOrientation:display:", int64_t,
 			   (int64_t)bori, id, d)),
 	  (MV1(dock, "setLabelLayer:", id, lbl), MR(lbl)));
-	lbl_cls = Nil, lbl_ok = 0;
+	lbl_cls = Nil;
+	lbl_ok = 0;
 	if ((w = MSG5(id, MSG1(id, (id)win_cls, "allocWithZone:", void *, 0),
 	              "initWithFrame:connection:display:tags:level:", CGRect,
 	              MSG(CGRect, d, "screenBoundsIncludingMenuBar"), U32,
 	              mcid, U32, did, U64, 0x20000000000ULL, int, 0x14))) {
-		SIV(bw_iv, w), ly = MID(w, "layer"), wid = MSG(U32, w, "wid");
+		SIV(bw_iv, w);
+		ly = MID(w, "layer");
+		wid = MSG(U32, w, "wid");
 		Z(RESP(ly, "setAllowsGroupBlending:"),
 		  MV1(ly, "setAllowsGroupBlending:", U8, 0));
 		Z(wid && trust, trust(wid, 1));
@@ -823,7 +870,8 @@ lc_restore(void)
 	  MV2(dock, "addTile:forReason:", id, MID(dock, "separatorTile"), id,
 	      rr));
 	rest_prefs(CFSTR("persistent-others"), 2, rr);
-	mini = MID(dock, "miniWindowTiles"), cur = MID(dock, "tiles");
+	mini = MID(dock, "miniWindowTiles");
+	cur = MID(dock, "tiles");
 	for (i = 0, n = mak4_count(mini); i < n; i++)
 		Z(!arr_has(cur, mak4_at(mini, i)),
 		  MV2(dock, "addTile:forReason:", id, mak4_at(mini, i), id,
@@ -831,7 +879,8 @@ lc_restore(void)
 	Z(MID(dock, "trashTile") && TOK(MID(dock, "trashTile")),
 	  MV2(dock, "addTile:forReason:", id, MID(dock, "trashTile"), id, rr));
 	if ((apps = runapps(-2, 1, apptype, fgtype))) {
-		cur = MID(dock, "tiles"), n = mak4_count(cur),
+		cur = MID(dock, "tiles");
+		n = mak4_count(cur);
 		sep = MID(dock, "separatorTile");
 		for (si = 0; si < n && mak4_at(cur, si) != sep; si++)
 			;
@@ -859,24 +908,37 @@ lc_restore(void)
 		id t = mak4_at(mini, i);
 		Z(RESP(t, "render"), MV(t, "render"));
 	}
-	mak4_hook_remove(&bar_s[0]), STORE(bmuted, 0), Z(tx, dock_tx(tx, 1)),
-		CACHE(r), LK(mlk);
+	mak4_hook_remove(&bar_s[0]);
+	STORE(bmuted, 0);
+	Z(tx, dock_tx(tx, 1));
+	CACHE(r);
+	LK(mlk);
 	for (i = 0; i < 4; i++)
 		import_page_write(imp_s[i].slot, imp_s[i].saved);
-	rmask = nmask, rreg = nreg, nreg = nil, cmask = 0, STORE(act, 0),
-	Z(sw_cls, (objc_disposeClassPair(sw_cls), sw_cls = Nil, sw_off = 0)),
-	UL(mlk), rel_ereg();
-	Z(rmask || rreg, ORIG(0, reg_f)(mcid, rmask, rreg)), MR(rreg);
+	rmask = nmask;
+	rreg = nreg;
+	nreg = nil;
+	cmask = 0;
+	STORE(act, 0);
+	Z(sw_cls, (objc_disposeClassPair(sw_cls), sw_cls = Nil, sw_off = 0));
+	UL(mlk);
+	rel_ereg();
+	Z(rmask || rreg, ORIG(0, reg_f)(mcid, rmask, rreg));
+	MR(rreg);
 	Z(rmask && (bg = MID(dock, "backgroundEventsController")) &&
 	          RESP(bg, "setMaskWithCachedShape:"),
 	  MV1(bg, "setMaskWithCachedShape:", U32, rmask));
 	show_win = shown0 ||
 	           !CFPreferencesGetAppBooleanValue(
 			   CFSTR("autohide"), CFSTR("com.apple.dock"), NULL);
-	Z(show_win && (wid = SWID()), ord_w(mcid, wid, 1, 0)),
-		BAR_SHOWN((U8)show_win), MV(dock, "updateDigTrackingRects"),
-		publish(r, rsn, ori), wv_apply(0), wv_slot = 0, wv_has = 0,
-						   dh_reset(1);
+	Z(show_win && (wid = SWID()), ord_w(mcid, wid, 1, 0));
+	BAR_SHOWN((U8)show_win);
+	MV(dock, "updateDigTrackingRects");
+	publish(r, rsn, ori);
+	wv_apply(0);
+	wv_slot = 0;
+	wv_has = 0;
+	dh_reset(1);
 }
 static int
 lc_retire(const char **err)
@@ -975,10 +1037,11 @@ lc_retire(const char **err)
 	  (tlo = (const U32 *)txt, thi = (const U32 *)(txt + (tsz & ~3UL))));
 	for (p = hsp, i = 0; i < 9; i++, p = en + strlen(en) + 1) {
 		Class hc = GC(p);
-		s = p + strlen(p) + 1, en = s + strlen(s) + 1;
+		s = p + strlen(p) + 1;
+		en = s + strlen(s) + 1;
 		if (!mak4_method(hc, s, en, 0))
 			F(s);
-		hook_s[i].meta = object_getClass((id)hc),
+		hook_s[i].meta = object_getClass((id)hc);
 		hook_s[i].method =
 			class_getClassMethod(hc, SR("allocWithZone:"));
 		if (!hook_s[i].method ||
@@ -994,7 +1057,9 @@ lc_retire(const char **err)
 	    !win_cls || !sep_cls || !(fl = fl_get()) ||
 	    (cal && !ISK(fl, cal)) || !ISK(bar_iv(bw_iv), win_cls) || !SWID())
 		F("Dock window contract unavailable");
-	fl_cls = object_getClass(fl), fl_init = 0, fl_wit = 0;
+	fl_cls = object_getClass(fl);
+	fl_init = 0;
+	fl_wit = 0;
 	if (FL_SW && !(fl_init = res_fl_init(cls, tlo, thi)))
 		F("ModernFloorLayer init unavailable");
 	for (i = 0; i < 4; i++) {
@@ -1009,9 +1074,11 @@ lc_retire(const char **err)
 			F("Dock restore symbol unavailable");
 		memcpy(spts[i], &sym, sizeof(sym));
 	}
-	tg[0] = cls, tg[1] = win_cls,
-	tg[2] = object_getClass(MID(dock, "display")),
-	tg[3] = object_getClass(MID(dock, "space")), tg[4] = sep_cls,
+	tg[0] = cls;
+	tg[1] = win_cls;
+	tg[2] = object_getClass(MID(dock, "display"));
+	tg[3] = object_getClass(MID(dock, "space"));
+	tg[4] = sep_cls;
 	tg[5] = GC("BackgroundEventsController");
 	if ((miss = dock_methods(cls, bspecs, NBH, bar_ms)))
 		F(miss);
@@ -1079,12 +1146,13 @@ sw_bad:
 		}
 		Z(sl && *sl && object_getClass(*sl) == wvc, wv_slot = sl);
 	}
-	lbl_cls = GC("DOCKLabelLayer"),
+	lbl_cls = GC("DOCKLabelLayer");
 	lbl_ok = mak4_method(cls, "setLabelLayer:", EVO, 0) && lbl_cls &&
 	         mak4_method(lbl_cls,
 	                     "initWithOrientation:display:", "@32@0:8q16@24",
-	                     0),
-	dh_cls = GC("_TtC8DockCore20DockHelperConnection"), dh_slot = 0,
+	                     0);
+	dh_cls = GC("_TtC8DockCore20DockHelperConnection");
+	dh_slot = 0;
 	dh_invalidated = dh_stubbed = 0;
 	if (dh_cls && tlo && (wvm = mak4_method(dh_cls, "helper", EO, 0))) {
 		const U32 *th =
@@ -1096,16 +1164,18 @@ sw_bad:
 		          (!*sl || object_getClass(*sl) == dh_cls),
 		  dh_slot = sl);
 	}
-	for (p = qsp, i = 0; *p; i++, p = en + strlen(en) + 1)
-		s = p + strlen(p) + 1, en = s + strlen(s) + 1,
+	for (p = qsp, i = 0; *p; i++, p = en + strlen(en) + 1) {
+		s = p + strlen(p) + 1;
+		en = s + strlen(s) + 1;
 		mak4_hook_admit(&q_hooks[i], p[1] ? p + 1 : "DockBar", s, en,
 		                0, 0, qims[(unsigned char)*p - '0']);
-	for (p = qls; *p; i++, p += strlen(p) + 1)
+	}
+	for (p = qls; *p; i++, p += strlen(p) + 1) {
 		snprintf(lsn, sizeof(lsn),
-		         "handle%sNotification:time:data:asn:", p),
-			mak4_hook_admit(&q_hooks[i], "DockBar", lsn,
-			                "v44@0:8i16d20@28@36", 0, 0,
-			                (IMP)q_ls);
+		         "handle%sNotification:time:data:asn:", p);
+		mak4_hook_admit(&q_hooks[i], "DockBar", lsn,
+		                "v44@0:8i16d20@28@36", 0, 0, (IMP)q_ls);
+	}
 	if (mcid = conn(), newereg(&er) || !er)
 		RB("cannot allocate empty Dock region");
 	LK(mlk), ereg = er, UL(mlk), Z((wid = SWID()), ordin(mcid, wid, &sh)),
@@ -1129,11 +1199,13 @@ sw_bad:
 		RB("cannot read Dock edge mask");
 	MV1(MID(dock, "backgroundEventsController"),
 	    "setMaskWithCachedShape:", U32, mask);
-	LK(mlk), mlkd = 1;
+	LK(mlk);
+	mlkd = 1;
 	if (!cmask || ORIG(0, reg_f)(mcid, nmask & ~SMASK, ereg))
 		RB("cannot clear Dock edge region");
 	if (publish(CGRectZero, 0, nori)) {
-		ORIG(0, reg_f)(mcid, nmask, nreg), publish(nrect, nrsn, nori);
+		ORIG(0, reg_f)(mcid, nmask, nreg);
+		publish(nrect, nrsn, nori);
 		RB("cannot clear Dock geometry");
 	}
 	__atomic_store_n(&tiles, 0, __ATOMIC_RELAXED),
@@ -1150,8 +1222,8 @@ sw_bad:
 	for (i = 0, n = mak4_count(snap); i < n; i++) {
 		id t = mak4_at(snap, i);
 		Z(!arr_has(mini, t) && RESP(t, "willBeRemovedFromDock"),
-		  MV(t, "willBeRemovedFromDock")),
-			Z(RESP(t, "removeLayer"), MV(t, "removeLayer"));
+		  MV(t, "willBeRemovedFromDock"));
+		Z(RESP(t, "removeLayer"), MV(t, "removeLayer"));
 	}
 	Z(n && ic &&
 	          class_respondsToSelector(object_getClass((id)ic),
@@ -1165,33 +1237,38 @@ sw_bad:
 		guids = MSG(CFTypeRef, dock, "fTileGUIDS"),
 		Z(guids && CFGetTypeID(guids) == CFSetGetTypeID(),
 		  CFSetRemoveAllValues((CFMutableSetRef)guids));
-	if ((lbl = MID(dock, "labelLayer")))
-		Z(RESP(lbl, "detach"), MV(lbl, "detach")),
-			Z(lbl_ok, (Z(RESP(lbl, "removeFromSuperlayer"),
-			             MV(lbl, "removeFromSuperlayer")),
-			           MV1(dock, "setLabelLayer:", id, nil)));
+	if ((lbl = MID(dock, "labelLayer"))) {
+		Z(RESP(lbl, "detach"), MV(lbl, "detach"));
+		Z(lbl_ok, (Z(RESP(lbl, "removeFromSuperlayer"),
+		             MV(lbl, "removeFromSuperlayer")),
+		           MV1(dock, "setLabelLayer:", id, nil)));
+	}
 	for (p = tsetters; *p; p += strlen(p) + 1)
 		MV1(dock, p, id, nil);
-	dock_hooks_set(bar_s + 1, bar_ms + 1, bspecs + 1, NBH - 1, 1),
-		sw_tiles = nil, dock_hooks_set(sw_h, sw_ms, sw_specs, 4, 1);
+	dock_hooks_set(bar_s + 1, bar_ms + 1, bspecs + 1, NBH - 1, 1);
+	sw_tiles = nil;
+	dock_hooks_set(sw_h, sw_ms, sw_specs, 4, 1);
 	for (i = 0; i < 9; i++) {
 		SEL sl = SR("allocWithZone:");
 		Z(!class_addMethod(hook_s[i].meta, sl, (IMP)refusealloc,
 		                   method_getTypeEncoding(hook_s[i].method)),
 		  method_setImplementation(hook_s[i].method,
-		                           (IMP)refusealloc)),
-			hook_s[i].method =
-				class_getInstanceMethod(hook_s[i].meta, sl);
+		                           (IMP)refusealloc));
+		hook_s[i].method = class_getInstanceMethod(hook_s[i].meta, sl);
 	}
-	STORE(act, 1), tx = dock_tx(Nil, 0);
+	STORE(act, 1);
+	tx = dock_tx(Nil, 0);
 	if (dh_slot && *dh_slot && object_getClass(*dh_slot) == dh_cls) {
 		id old = *dh_slot, co = nil;
 		Z(!rd_iv(old, "connection", &co, sizeof(co), 0) && co &&
 		          RESP(co, "invalidate"),
 		  MV(co, "invalidate"));
-		*dh_slot = nil, dh_invalidated = 1, MR(old);
+		*dh_slot = nil;
+		dh_invalidated = 1;
+		MR(old);
 	}
-	nb = proc_listallpids(0, 0), np = nb + 64;
+	nb = proc_listallpids(0, 0);
+	np = nb + 64;
 	if (nb > 0 && (pids = malloc((size_t)np * sizeof(*pids)))) {
 		nb = proc_listallpids(pids, np * (int)sizeof(*pids));
 		for (Z(nb > np, nb = np), k = 0; k < nb; k++) {
@@ -1209,16 +1286,21 @@ sw_bad:
 	}
 	Z((fl = fl_get()),
 	  (MV(fl, "removeFromSuperlayer"), fl_set(nil), MR(fl)));
-	MV1(dock, "setWindowCopy:", id, nil),
-		MV1(dock, "setTileDragWindow:", id, nil);
+	MV1(dock, "setWindowCopy:", id, nil);
+	MV1(dock, "setTileDragWindow:", id, nil);
 	Z((w = bar_iv(bw_iv)),
 	  (ord_w(mcid, MSG(U32, w, "wid"), 0, 0), SIV(bw_iv, nil), MR(w)));
-	BAR_SHOWN(0), wv_apply(1), CACHE(CGRectZero), Z(tx, dock_tx(tx, 1));
+	BAR_SHOWN(0);
+	wv_apply(1);
+	CACHE(CGRectZero);
+	Z(tx, dock_tx(tx, 1));
 	Z((szc = GC("ECSizedIconImageCache")) &&
 	          mak4_method(object_getClass((id)szc), "removeAllCacheItems",
 	                      EV, 0),
 	  MV((id)szc, "removeAllCacheItems"));
-	objc_autoreleasePoolPop(pool), dock_compact_mem(), ENT;
+	objc_autoreleasePoolPop(pool);
+	dock_compact_mem();
+	ENT;
 	dispatch_after_f(dispatch_time(0, 1500000000LL),
 	                 dispatch_get_main_queue(),
 	                 (void *)(uintptr_t)__atomic_add_fetch(
@@ -1228,14 +1310,21 @@ sw_bad:
 rb:
 	STORE(mta_n, 0), mta_ok = 0, Z(mlkd, UL(mlk)),
 			 mak4_hook_table_remove(q_hooks, NQH), dh_reset(0);
-	lbl_cls = Nil, lbl_ok = 0, mak4_hook_remove(&wv_h);
-	wv_slot = 0, wv_has = 0;
+	lbl_cls = Nil;
+	lbl_ok = 0;
+	mak4_hook_remove(&wv_h);
+	wv_slot = 0;
+	wv_has = 0;
 	for (i = 0; i < imp_n; i++)
 		import_page_write(imp_s[i].slot, imp_s[i].saved);
-	return LK(mlk), MR(nreg), nreg = nil, cmask = 0, UL(mlk), rel_ereg(),
-	                          Z(sw_cls, (objc_disposeClassPair(sw_cls),
-	                                     sw_cls = Nil, sw_off = 0)),
-	                          -1;
+	LK(mlk);
+	MR(nreg);
+	nreg = nil;
+	cmask = 0;
+	UL(mlk);
+	rel_ereg();
+	Z(sw_cls, (objc_disposeClassPair(sw_cls), sw_cls = Nil, sw_off = 0));
+	return -1;
 }
 static U8
 service(id b, SEL s, struct fctx *c, U8 *sh, void *tx)
@@ -1257,21 +1346,26 @@ service(id b, SEL s, struct fctx *c, U8 *sh, void *tx)
 	} else
 		r = ((U8 (*)(id, SEL, void *, U8 *, void *))fh[1].original)(
 			b, s, c, sh, tx);
-	return LV, r;
+	LV;
+	return r;
 }
 static U8
 update(id b, SEL s, double t, void *c)
 {
 	__block int em = 1;
 	U8 r = 0;
-	ENT, LK(flk);
+	ENT;
+	LK(flk);
 	if (LOAD(ret) && b == dock && !mak4_minimize_pending() &&
-	    (EVQ(b, em = MSG(U8, q, "isEmpty") != 0), em))
-		nheld++, MV1(b, "setNeedUpdate:", U8, 0);
-	else
+	    (EVQ(b, em = MSG(U8, q, "isEmpty") != 0), em)) {
+		nheld++;
+		MV1(b, "setNeedUpdate:", U8, 0);
+	} else
 		r = ((U8 (*)(id, SEL, double, void *))fh[0].original)(b, s, t,
 		                                                      c);
-	return UL(flk), LV, r;
+	UL(flk);
+	LV;
+	return r;
 }
 int
 dock_frames_retire(const char **err)
@@ -1301,12 +1395,21 @@ dock_frames_retire(const char **err)
 	if (!mak4_hook_table_install(fh, fd, 2))
 		Z(err, *err = "Dock animation methods unavailable");
 	else if (!lc_retire(err)) {
-		if (LC_RET())
-			return nheld = 0, STORE(ret, 1), UL(flk), 0;
-		lc_restore(), Z(err, *err = "Dock window stayed ordered in");
+		if (LC_RET()) {
+			nheld = 0;
+			STORE(ret, 1);
+			UL(flk);
+			return 0;
+		}
+		lc_restore();
+		Z(err, *err = "Dock window stayed ordered in");
 	}
-	mak4_hook_table_remove(fh, 2), MR(dock), dock = nil, UL(flk);
-	return mak4_minimize_stop(), -1;
+	mak4_hook_table_remove(fh, 2);
+	MR(dock);
+	dock = nil;
+	UL(flk);
+	mak4_minimize_stop();
+	return -1;
 }
 void
 dock_frames_restore(void)
@@ -1314,10 +1417,18 @@ dock_frames_restore(void)
 	id th;
 	if (!ret)
 		return;
-	LK(flk), th = MT(MID(dock, "animationThread"));
-	mak4_minimize_stop(), lc_restore(), STORE(ret, 0);
-	MV1(dock, "setNeedUpdate:", U8, 1), mak4_hook_table_remove(fh, 2);
-	MR(dock), dock = nil, UL(flk), MV(th, "wakeup"), MR(th);
+	LK(flk);
+	th = MT(MID(dock, "animationThread"));
+	mak4_minimize_stop();
+	lc_restore();
+	STORE(ret, 0);
+	MV1(dock, "setNeedUpdate:", U8, 1);
+	mak4_hook_table_remove(fh, 2);
+	MR(dock);
+	dock = nil;
+	UL(flk);
+	MV(th, "wakeup");
+	MR(th);
 }
 int
 dock_frames_retired(void)
@@ -1328,7 +1439,10 @@ unsigned long
 dock_frames_held(void)
 {
 	unsigned long c;
-	return LK(flk), c = nheld, UL(flk), c;
+	LK(flk);
+	c = nheld;
+	UL(flk);
+	return c;
 }
 #define CTR(fn, v)                                              \
         unsigned long fn(void)                                  \

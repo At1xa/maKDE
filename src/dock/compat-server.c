@@ -150,7 +150,8 @@ emit_badge(Srv *sv, Owner o, CFStringRef lbl)
 			return free(dyn);
 		utf8 = dst;
 	}
-	sv->badge_cb((int)o.pid, utf8, o.ver, sv->ctx), free(dyn);
+	sv->badge_cb((int)o.pid, utf8, o.ver, sv->ctx);
+	free(dyn);
 }
 FN(static void, drop_badge, (Srv * sv, Owner o), Badge *f = FB(sv, o);
    Z(f, (mak4_cancel_source(&f->w), Z(f->lbl, CFRelease(f->lbl)),
@@ -176,22 +177,30 @@ store_badge(Srv *sv, Owner o, CFStringRef txt, const audit_token_t *aud)
 		return FB(sv, o) ? drop_badge(sv, o) : emit_badge(sv, o, 0);
 	if (!(f = FB(sv, o))) {
 		if (!alive(aud) || !grow((void **)&sv->badges, &sv->bcap,
-		                         sv->bcnt, sizeof(*sv->badges)))
-			return (void)ERR("ignore/oom pid %d\n", o.pid);
-		f = &sv->badges[sv->bcnt++], memset(f, 0, sizeof(*f));
-		f->ow = o, f->aud = *aud;
+		                         sv->bcnt, sizeof(*sv->badges))) {
+			ERR("ignore/oom pid %d\n", o.pid);
+			return;
+		}
+		f = &sv->badges[sv->bcnt++];
+		memset(f, 0, sizeof(*f));
+		f->ow = o;
+		f->aud = *aud;
 		if (!(f->w = MSRC(sv, PROC, (uintptr_t)o.pid,
 		                  DISPATCH_PROC_EXIT, drop_badge(sv, o),
-		                  (void)0)))
-			return sv->bcnt--, (void)ERR("watch pid %d\n", o.pid);
+		                  (void)0))) {
+			sv->bcnt--;
+			ERR("watch pid %d\n", o.pid);
+			return;
+		}
 		dispatch_source_set_registration_handler(f->w, ^{
 		  Badge *b = FB(sv, o);
 		  Z(b && !alive(&b->aud), drop_badge(sv, o));
 		});
 		dispatch_resume(f->w);
 	}
-	Z(f->lbl, CFRelease(f->lbl)), f->lbl = CFStringCreateCopy(0, txt),
-				      emit_badge(sv, o, f->lbl);
+	Z(f->lbl, CFRelease(f->lbl));
+	f->lbl = CFStringCreateCopy(0, txt);
+	emit_badge(sv, o, f->lbl);
 }
 static void
 send_rep(mach_msg_header_t *req, mach_msg_header_t *rep, mach_msg_size_t sz)
@@ -200,9 +209,10 @@ send_rep(mach_msg_header_t *req, mach_msg_header_t *rep, mach_msg_size_t sz)
 	if (!MACH_PORT_VALID(req->msgh_remote_port) || (d != 18 && d != 17))
 		return;
 	rep->msgh_bits = MACH_MSGH_BITS(d == 18 ? 18 : 17, 0);
-	rep->msgh_size = sz, rep->msgh_remote_port = req->msgh_remote_port;
+	rep->msgh_size = sz;
+	rep->msgh_remote_port = req->msgh_remote_port;
 	rep->msgh_id = (mach_msg_id_t)((uint32_t)req->msgh_id + 100u);
-	req->msgh_remote_port = 0,
+	req->msgh_remote_port = 0;
 	req->msgh_bits &= ~MACH_MSGH_BITS_REMOTE_MASK;
 	Z(mach_msg(rep, 0x11, sz, 0, 0, 0, 0), mach_msg_destroy(rep));
 }
@@ -255,13 +265,18 @@ reg_cli(Srv *sv, struct mak4_dock_client_registration *req, Owner o,
 		return fail_req(&req->header, KERN_NO_ACCESS);
 	if (!mak4_dock_geometry_read(&dg))
 		return fail_req(&req->header, KERN_NOT_SUPPORTED);
-	gm.header.msgh_bits = MACH_MSGH_BITS(19, 0),
-	gm.header.msgh_size = sizeof(gm),
-	gm.header.msgh_id = MAK4_DOCK_CLIENT_GEOMETRY_MSG, gm.ndr = NDR_record,
-	gm.x = dg.frame.origin.x, gm.y = dg.frame.origin.y,
-	gm.width = dg.frame.size.width, gm.height = dg.frame.size.height,
-	gm.reason = dg.reason, gm.orientation = dg.orientation;
-	gn = ++sv->cgen, forget_cli(sv, o);
+	gm.header.msgh_bits = MACH_MSGH_BITS(19, 0);
+	gm.header.msgh_size = sizeof(gm);
+	gm.header.msgh_id = MAK4_DOCK_CLIENT_GEOMETRY_MSG;
+	gm.ndr = NDR_record;
+	gm.x = dg.frame.origin.x;
+	gm.y = dg.frame.origin.y;
+	gm.width = dg.frame.size.width;
+	gm.height = dg.frame.size.height;
+	gm.reason = dg.reason;
+	gm.orientation = dg.orientation;
+	gn = ++sv->cgen;
+	forget_cli(sv, o);
 	if (!grow((void **)&sv->clients, &sv->ccap, sv->ccnt,
 	          sizeof(*sv->clients)) ||
 	    !(dth = MSRC(sv, MACH_SEND, cb, DISPATCH_MACH_SEND_DEAD,
@@ -270,9 +285,10 @@ reg_cli(Srv *sv, struct mak4_dock_client_registration *req, Owner o,
 		return fail_req(&req->header, KERN_RESOURCE_SHORTAGE);
 	sv->clients[sv->ccnt++] = (Client){ o, cb, dth, gn },
 	req->callback.name = 0, dispatch_resume(dth);
-	if (mach_port_mod_refs(mach_task_self(), cb, 0, 1))
-		return forget_cli(sv, o),
-		       fail_req(&req->header, KERN_INVALID_RIGHT);
+	if (mach_port_mod_refs(mach_task_self(), cb, 0, 1)) {
+		forget_cli(sv, o);
+		return fail_req(&req->header, KERN_INVALID_RIGHT);
+	}
 	dispatch_group_enter(sv->grp);
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
 	  struct mak4_dock_client_geometry m = gm;
@@ -290,11 +306,12 @@ reg_cli(Srv *sv, struct mak4_dock_client_registration *req, Owner o,
 	if (MACH_PORT_VALID(sv->dfwd)) {
 		struct mak4_dock_client_registration f = *req;
 		f.header.msgh_bits =
-			MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(19, 0),
-		f.header.msgh_size = sizeof(f),
-		f.header.msgh_remote_port = sv->dfwd,
-		f.header.msgh_local_port = f.header.msgh_voucher_port = 0,
-		f.callback.name = cb, f.callback.disposition = 19;
+			MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(19, 0);
+		f.header.msgh_size = sizeof(f);
+		f.header.msgh_remote_port = sv->dfwd;
+		f.header.msgh_local_port = f.header.msgh_voucher_port = 0;
+		f.callback.name = cb;
+		f.callback.disposition = 19;
 		mach_msg(&f.header, 0x11, sizeof(f), 0, 0, 100, 0);
 	}
 	fail_req(&req->header, KERN_SUCCESS);
@@ -325,10 +342,12 @@ refresh_dock_prefs(Srv *sv)
 	int i;
 	if (sv->pref_ts && t - sv->pref_ts < PREF_TTL_NS)
 		return;
-	sv->pref_ts = t, CFPreferencesAppSynchronize(CFSTR("com.apple.dock"));
-	for (i = 0; i < 4; i++)
-		sv->corners[i] = rd_int(ck[i], 1),
+	sv->pref_ts = t;
+	CFPreferencesAppSynchronize(CFSTR("com.apple.dock"));
+	for (i = 0; i < 4; i++) {
+		sv->corners[i] = rd_int(ck[i], 1);
 		sv->mods[i] = rd_int(ck[i + 4], 0);
+	}
 	sv->mineff = 1;
 	Z((eff = CFPreferencesCopyAppValue(CFSTR("mineffect"),
 	                                   CFSTR("com.apple.dock"))),
@@ -368,29 +387,32 @@ handle_pref(Srv *sv, mach_msg_header_t *h)
 	            memcmp(&q->ndr, &NDR_record, sizeof(NDR_record))),
 	   (fail_req(h, MIG_BAD_ARGUMENTS), 1));
 	u.bl.ndr = NDR_record;
-	if (k <= 1)
-		refresh_dock_prefs(sv),
-			memcpy(k ? u.ecm.corners : u.ec.corners, sv->corners,
-			       16),
-			Z(k, memcpy(u.ecm.modifiers, sv->mods, 16));
-	else if (k == 2)
-		ok = mak4_dock_workspace_read(&u.ws.count), u.ws.enabled = 1;
-	else if (k == 3)
-		ok = mak4_dock_geometry_read(&dg),
-		u.orp.orientation = dg.orientation, u.orp.pinning = 2;
-	else if (k == 4)
-		ok = q->key > 2 || (q->key == 2 && sv->spr.available),
+	if (k <= 1) {
+		refresh_dock_prefs(sv);
+		memcpy(k ? u.ecm.corners : u.ec.corners, sv->corners, 16);
+		Z(k, memcpy(u.ecm.modifiers, sv->mods, 16));
+	} else if (k == 2) {
+		ok = mak4_dock_workspace_read(&u.ws.count);
+		u.ws.enabled = 1;
+	} else if (k == 3) {
+		ok = mak4_dock_geometry_read(&dg);
+		u.orp.orientation = dg.orientation;
+		u.orp.pinning = 2;
+	} else if (k == 4) {
+		ok = q->key > 2 || (q->key == 2 && sv->spr.available);
 		Z(q->key == 2 && sv->spr.available,
 		  u.fl.value = sv->spr.delay);
-	else if (k == 5)
+	} else if (k == 5)
 		ok = q->key >= 2;
 	else if (k == 6)
 		ok = mak4_dock_set_bool_preference(q->key, &u.sb.status);
-	else if (k == 7)
-		refresh_dock_prefs(sv), u.bl.value = sv->mineff;
-	else if (q->key == 6)
-		ok = sv->spr.available, u.bl.value = sv->spr.enabled;
-	else
+	else if (k == 7) {
+		refresh_dock_prefs(sv);
+		u.bl.value = sv->mineff;
+	} else if (q->key == 6) {
+		ok = sv->spr.available;
+		u.bl.value = sv->spr.enabled;
+	} else
 		ok = mak4_dock_bool_preference(q->key, &u.bl.value,
 		                               &u.bl.status);
 	return ok ? send_rep(h, &u.h, tab[k][2]) :
@@ -411,8 +433,8 @@ handle_msg(Srv *sv, mach_msg_header_t *h, size_t cap, int dock)
 	           tr->msgh_trailer_size < sizeof(*tr),
 	   (ERR("msg 0x%x no audit\n", h->msgh_id),
 	    fail_req(h, KERN_NO_ACCESS), 0));
-	o.pid = audit_token_to_pid(tr->msgh_audit),
-	o.ver = audit_token_to_pidversion(tr->msgh_audit),
+	o.pid = audit_token_to_pid(tr->msgh_audit);
+	o.ver = audit_token_to_pidversion(tr->msgh_audit);
 	foreign =
 		audit_token_to_euid(tr->msgh_audit) != geteuid() || o.pid <= 0;
 	RV(dock && (foreign || (h->msgh_id != MAK4_DOCK_REGISTER_CLIENT_MSG &&
@@ -434,8 +456,9 @@ handle_msg(Srv *sv, mach_msg_header_t *h, size_t cap, int dock)
 		    fail_req(h, MIG_BAD_ARGUMENTS), 0));
 		RV((fail = mak4_dock_label_decode((const void *)h, &txt)),
 		   (ERR("label pid %d: %s\n", o.pid, fail), 0));
-		return store_badge(sv, o, txt, &tr->msgh_audit),
-		       Z(txt, CFRelease(txt)), 0;
+		store_badge(sv, o, txt, &tr->msgh_audit);
+		Z(txt, CFRelease(txt));
+		return 0;
 	}
 	Z(!handle_pref(sv, h),
 	  (ERR("unimplemented msg 0x%x pid %d\n", h->msgh_id, o.pid),
@@ -450,11 +473,17 @@ recv_msg(Srv *sv, mach_port_t port, mach_msg_option_t opts,
 	mach_msg_return_t rc;
 	size_t need;
 	void *dyn;
-	*out = 0, *cap = 0, *heap = 0, memset(hdr, 0, sizeof(*hdr));
+	*out = 0;
+	*cap = 0;
+	*heap = 0;
+	memset(hdr, 0, sizeof(*hdr));
 	rc = mach_msg(hdr, opts | MACH_RCV_LARGE, 0, sizeof(sv->msgbuf.bytes),
 	              port, 0, 0);
-	if (rc != MACH_RCV_TOO_LARGE)
-		return *out = hdr, *cap = sizeof(sv->msgbuf.bytes), rc;
+	if (rc != MACH_RCV_TOO_LARGE) {
+		*out = hdr;
+		*cap = sizeof(sv->msgbuf.bytes);
+		return rc;
+	}
 	need = (size_t)round_msg(hdr->msgh_size) + MAX_TRAILER_SIZE;
 	if (need <= MSG_MAX + MAX_TRAILER_SIZE && (dyn = malloc(need))) {
 		memset(dyn, 0, sizeof(*hdr));
@@ -484,11 +513,13 @@ drain(Srv *sv, mach_port_t port)
 			ERR("oversized msg discarded\n");
 			continue;
 		}
-		if (rc)
-			return (void)ERR("receive failed: 0x%x\n", rc);
+		if (rc) {
+			ERR("receive failed: 0x%x\n", rc);
+			return;
+		}
 		Z(!handle_msg(sv, hdr, cap, port == sv->dport),
-		  mach_msg_destroy(hdr)),
-			free(heap);
+		  mach_msg_destroy(hdr));
+		free(heap);
 	}
 }
 static void
@@ -500,15 +531,20 @@ fwd_finish(Srv *sv, Fwd *f, mach_msg_header_t *r, mach_msg_return_t g)
 	mach_msg_id_t id;
 	if (!f || !f->busy)
 		return;
-	cli = f->cli, disp = f->disp, id = f->id;
-	f->busy = 0, f->cli = 0, f->dl = 0;
+	cli = f->cli;
+	disp = f->disp;
+	id = f->id;
+	f->busy = 0;
+	f->cli = 0;
+	f->dl = 0;
 	if (!f->pooled) {
 		for (pp = &sv->fovs; *pp && *pp != f; pp = &(*pp)->next)
 			;
-		Z(*pp, *pp = f->next), mak4_cancel_source(&f->rcv);
+		Z(*pp, *pp = f->next);
+		mak4_cancel_source(&f->rcv);
 	}
 	if (!g && r && r->msgh_id != MACH_NOTIFY_SEND_ONCE) {
-		r->msgh_remote_port = cli,
+		r->msgh_remote_port = cli;
 		r->msgh_local_port = r->msgh_voucher_port = 0;
 		r->msgh_bits = MACH_MSGH_BITS(disp, 0) |
 		               (r->msgh_bits & MACH_MSGH_BITS_COMPLEX);
@@ -537,12 +573,15 @@ fwd_resched(Srv *sv, int disarm)
 	if (best == UINT64_MAX) {
 		if (!disarm)
 			return;
-		sv->ftmr_armed = 0, sv->ftmr_dl = 0;
+		sv->ftmr_armed = 0;
+		sv->ftmr_dl = 0;
 	} else if (sv->ftmr_armed && best >= sv->ftmr_dl)
 		return;
-	else
-		t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW),
-		sv->ftmr_armed = 1, sv->ftmr_dl = best;
+	else {
+		t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		sv->ftmr_armed = 1;
+		sv->ftmr_dl = best;
+	}
 	dispatch_source_set_timer(
 		sv->ftmr,
 		best == UINT64_MAX ?
@@ -627,17 +666,19 @@ fwd_dock(Srv *sv, mach_msg_header_t *h)
 			          MACH_PORT_VALID(sv->fpool[i].rp),
 			  (f = &sv->fpool[i], rp = f->rp));
 		Z(!f && mach_port_allocate(mach_task_self(), 1, &rp), rp = 0);
-		h->msgh_local_port = rp, h->msgh_bits |= MACH_MSGH_BITS(0, 21);
+		h->msgh_local_port = rp;
+		h->msgh_bits |= MACH_MSGH_BITS(0, 21);
 	}
 	if ((sent = mach_msg(h, 0x11, h->msgh_size, 0, 0, 100, 0))) {
 		Z(!f, Z(MACH_PORT_VALID(rp),
-		        mach_port_mod_refs(mach_task_self(), rp, 1, -1))),
-			Z(MACH_PORT_VALID(cli),
-			  mach_port_deallocate(mach_task_self(), cli));
+		        mach_port_mod_refs(mach_task_self(), rp, 1, -1)));
+		Z(MACH_PORT_VALID(cli),
+		  mach_port_deallocate(mach_task_self(), cli));
 		Z(sent == MACH_SEND_INVALID_DEST,
 		  (ERR("Dock gone; releasing com.apple.dock.server\n"),
 		   mak4_cancel_source(&sv->drcv)));
-		return ERR("forward 0x%x to Dock: 0x%x\n", id, sent), 0;
+		ERR("forward 0x%x to Dock: 0x%x\n", id, sent);
+		return 0;
 	}
 	RV(!cli, 1);
 	if (!f) {
@@ -647,12 +688,16 @@ fwd_dock(Srv *sv, mach_msg_header_t *h)
 		    Z(MACH_PORT_VALID(rp),
 		      mach_port_mod_refs(mach_task_self(), rp, 1, -1)),
 		    send_mig_err(cli, disp, id, MIG_SERVER_DIED), 1));
-		f->next = sv->fovs, sv->fovs = f;
+		f->next = sv->fovs;
+		sv->fovs = f;
 	}
-	f->cli = cli, f->disp = disp, f->id = id, f->busy = 1;
-	return f->dl = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) +
-	               FWD_TIMEOUT_NS,
-	       fwd_resched(sv, 0), 1;
+	f->cli = cli;
+	f->disp = disp;
+	f->id = id;
+	f->busy = 1;
+	f->dl = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + FWD_TIMEOUT_NS;
+	fwd_resched(sv, 0);
+	return 1;
 }
 static void
 accept_ho(Srv *sv, mach_msg_header_t *h, const audit_token_t *aud)
@@ -671,9 +716,13 @@ accept_ho(Srv *sv, mach_msg_header_t *h, const audit_token_t *aud)
 	    proc_pidpath_audittoken(&tok, p, sizeof(p)) <= 0 ||
 	    strcmp(p, "/System/Library/CoreServices/Dock.app/Contents/MacOS/"
 	              "Dock") ||
-	    sv->dport)
-		return (void)ERR("Dock handoff rejected\n");
-	port = m->server.name, fwd = m->forward.name, back = m->back.name;
+	    sv->dport) {
+		ERR("Dock handoff rejected\n");
+		return;
+	}
+	port = m->server.name;
+	fwd = m->forward.name;
+	back = m->back.name;
 	if (!(sv->drcv =
 	              MSRC(sv, MACH_RECV, port, 0, drain(sv, sv->dport),
 	                   struct mak4_dock_return
@@ -689,9 +738,12 @@ accept_ho(Srv *sv, mach_msg_header_t *h, const audit_token_t *aud)
 	                         mach_msg_destroy(&r.header)));
 	                   Z(MACH_PORT_VALID(fwd),
 	                     mach_port_deallocate(mach_task_self(), fwd));
-	                   Z(sv->dport == port, sv->dport = sv->dfwd = 0))))
-		return (void)ERR("Dock handoff rejected\n");
-	sv->dport = port, sv->dfwd = fwd,
+	                   Z(sv->dport == port, sv->dport = sv->dfwd = 0)))) {
+		ERR("Dock handoff rejected\n");
+		return;
+	}
+	sv->dport = port;
+	sv->dfwd = fwd;
 	m->server.name = m->forward.name = m->back.name = 0;
 	mach_port_set_attributes(mach_task_self(), sv->dport, 1,
 	                         (mach_port_info_t)&lim, 1);
@@ -720,11 +772,13 @@ mak4_dock_server_start(const char *service_name,
 	if (!(sv = calloc(1, sizeof(*sv))))
 		goto fail_sv;
 	snprintf(sv->sname, sizeof(sv->sname), "%s", service_name);
-	sv->event_cb = event_cb, sv->badge_cb = badge_cb, sv->ctx = ctx,
+	sv->event_cb = event_cb;
+	sv->badge_cb = badge_cb;
+	sv->ctx = ctx;
 	sv->q = dispatch_queue_create(
 		"org.mak4.dockd",
 		dispatch_queue_attr_make_with_qos_class(
-			DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)),
+			DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
 	sv->grp = dispatch_group_create();
 	if (!sv->q || !sv->grp)
 		goto fail_sv;
@@ -732,7 +786,8 @@ mak4_dock_server_start(const char *service_name,
 	    (rc = mach_port_insert_right(mach_task_self(), sv->sport,
 	                                 sv->sport, 20)) ||
 	    (rc = bootstrap_register(bootstrap_port, sv->sname, sv->sport))) {
-		ERR("register %s: 0x%x\n", sv->sname, rc), err = EADDRINUSE;
+		ERR("register %s: 0x%x\n", sv->sname, rc);
+		err = EADDRINUSE;
 		goto fail_sv;
 	}
 	sv->regd = 1;
@@ -745,12 +800,13 @@ mak4_dock_server_start(const char *service_name,
 	                   Z(MACH_PORT_VALID(sp),
 	                     mach_port_deallocate(mach_task_self(), sp)))))
 		goto fail_sv;
-	mak4_spring_init(&sv->spr),
-		Z(!mak4_spring_start(&sv->spr,
-		                     CFSTR("com.apple.springing.prefchanged")),
-		  ERR("spring preferences unavailable\n")),
-		Z(sv->event_cb, sv->event_cb("listening", sv->ctx));
-	return dispatch_resume(sv->rcv), sv;
+	mak4_spring_init(&sv->spr);
+	Z(!mak4_spring_start(&sv->spr,
+	                     CFSTR("com.apple.springing.prefchanged")),
+	  ERR("spring preferences unavailable\n"));
+	Z(sv->event_cb, sv->event_cb("listening", sv->ctx));
+	dispatch_resume(sv->rcv);
+	return sv;
 fail_sv:
 	Z(sv,
 	  (Z(sv->regd, (void)bootstrap_register(bootstrap_port, sv->sname, 0)),
@@ -760,7 +816,8 @@ fail_sv:
 	     mach_port_deallocate(mach_task_self(), sv->sport)),
 	   Z(sv->grp, dispatch_release(sv->grp)),
 	   Z(sv->q, dispatch_release(sv->q)), free(sv)));
-	return Z(out_errno, *out_errno = err), (void *)0;
+	Z(out_errno, *out_errno = err);
+	return (void *)0;
 }
 void
 mak4_dock_server_stop(struct mak4_dock_server *sv)
@@ -791,6 +848,9 @@ mak4_dock_server_stop(struct mak4_dock_server *sv)
 					 mak4_cancel_source(&sv->rcv);
 	});
 	dispatch_group_wait(sv->grp, dispatch_time(0, 3000000000LL));
-	free(sv->badges), free(sv->clients), dispatch_release(sv->grp),
-		dispatch_release(sv->q), free(sv);
+	free(sv->badges);
+	free(sv->clients);
+	dispatch_release(sv->grp);
+	dispatch_release(sv->q);
+	free(sv);
 }

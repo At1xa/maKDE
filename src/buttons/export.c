@@ -53,7 +53,8 @@ hcy(Q in, double ky, double dy, double kc)
 	     r == p ? (g - b) / d :
 	     g == p ? (b - r) / d + 1. / 3 :
 	              (r - g) / d + 2. / 3;
-	rem = fmod(h0, 1), hs = (rem < 0 ? 1 + rem : rem > 0 ? rem : 0) * 6;
+	rem = fmod(h0, 1);
+	hs = (rem < 0 ? 1 + rem : rem > 0 ? rem : 0) * 6;
 	s = hs < 0 ? 0 : hs > 5 ? 5 : (int)hs, q = pm + s * 3;
 	th = (s & 1) ? s + 1 - hs : hs - s;
 	tm = YC[(int)q[0]] + YC[(int)q[1]] * th;
@@ -105,12 +106,16 @@ fx(const struct sc *s, int j, Q c, Q bg, int fg)
 	else if (fg && m[2] == 2 && v[2] >= 1)
 		c = bg;
 	else if (fg && m[2] == 2 && v[2] > 0 && !isnan(v[2])) {
-		by = LM(c), lo = 0, hi = 1, r = c;
+		by = LM(c);
+		lo = 0;
+		hi = 1;
+		r = c;
 		tg = 1 + (CRY(by, LM(bg)) + 1) * v[2] * v[2] * v[2];
-		for (i = 0; i < 12; i++)
-			a = .5 * (lo + hi),
-			r = hcy(mix(c, bg, pow(a, .3)), a, by * (1 - a), 1),
+		for (i = 0; i < 12; i++) {
+			a = .5 * (lo + hi);
+			r = hcy(mix(c, bg, pow(a, .3)), a, by * (1 - a), 1);
 			*(CRY(LM(c), LM(r)) > tg ? &hi : &lo) = a;
+		}
 		c = r;
 	}
 	c = m[0] == 2 ? hcy(c, 1 - v[0], 0, 1) : c;
@@ -170,7 +175,8 @@ load_sc(const char *pa, struct sc *o, int dk)
 			  i < 3 ? (void)(o->m[j][i] = atoi(v)) :
 			          (void)(o->v[j][i - 3] = strtod(v, 0)));
 	}
-	return free(tx), 1;
+	free(tx);
+	return 1;
 }
 static void
 dgrad(CGContextRef cx, CGColorSpaceRef cs, const Q *co, const CGFloat *lc,
@@ -179,18 +185,21 @@ dgrad(CGContextRef cx, CGColorSpaceRef cs, const Q *co, const CGFloat *lc,
 	CGFloat cp[36];
 	CGGradientRef g;
 	size_t i;
-	for (i = 0; i < n; i++)
-		cp[i * 4] = co[i].r, cp[i * 4 + 1] = co[i].g,
-		       cp[i * 4 + 2] = co[i].b, cp[i * 4 + 3] = co[i].a;
+	for (i = 0; i < n; i++) {
+		cp[i * 4] = co[i].r;
+		cp[i * 4 + 1] = co[i].g;
+		cp[i * 4 + 2] = co[i].b;
+		cp[i * 4 + 3] = co[i].a;
+	}
 	g = CGGradientCreateWithColorComponents(cs, cp, lc, n);
-	if (rad)
-		CG(SaveGState, cx),
-			CG(AddEllipseInRect, cx, CGRectMake(0, 0, 21, 21)),
-			CG(Clip, cx),
-			CG(DrawRadialGradient, cx, g, CGPointMake(10.5, y0),
-			   r0, CGPointMake(10.5, y0), r1, 3),
-			CG(RestoreGState, cx);
-	else
+	if (rad) {
+		CG(SaveGState, cx);
+		CG(AddEllipseInRect, cx, CGRectMake(0, 0, 21, 21));
+		CG(Clip, cx);
+		CG(DrawRadialGradient, cx, g, CGPointMake(10.5, y0), r0,
+		   CGPointMake(10.5, y0), r1, 3);
+		CG(RestoreGState, cx);
+	} else
 		CG(DrawLinearGradient, cx, g, CGPointMake(0, r0),
 		   CGPointMake(0, r1), 3);
 	CGGradientRelease(g);
@@ -216,45 +225,57 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 	CGImageRef si, oi;
 	CGColorRef cc;
 	if (st == 1) {
-		it = fx(s, 0, at, ab, 1),
+		it = fx(s, 0, at, ab, 1);
 		tg = fmax(CRY(LM(ab), LM(mix(ab, at, .4))), 2.5);
-		bs = fx(s, 0, ab, ab, 0), col = it, lo = 0, hi = 1;
+		bs = fx(s, 0, ab, ab, 0);
+		col = it;
+		lo = 0;
+		hi = 1;
 		for (i = 0; CRY(LM(bs), LM(it)) >= tg && i < 16; i++) {
-			a = .5 * (lo + hi), col = mix(bs, it, a);
+			a = .5 * (lo + hi);
+			col = mix(bs, it, a);
 			if (fabs((r = CRY(LM(bs), LM(col))) - tg) < .01)
 				break;
 			*(r > tg ? &hi : &lo) = a;
 		}
-	} else if (st == 4)
-		bs = fx(s, 1, ab, ab, 0), col = fx(s, 1, at, ab, 1);
+	} else if (st == 4) {
+		bs = fx(s, 1, ab, ab, 0);
+		col = fx(s, 1, at, ab, 1);
+	}
 	I(st == 2 || st == 3, col = gl = s->c[k ? 4 : 5]);
 	DIE(!(sl = mak4_bitmap_ctx(((size_t)spx), ((size_t)spx), 0, 0)) ||
 	            !(cx = mak4_bitmap_ctx(((size_t)px), ((size_t)px), 0, 0)),
 	    "bitmap context failed");
-	CG(TranslateCTM, sl, 0, spx), CG(ScaleCTM, sl, spx / 21., -spx / 21.);
+	CG(TranslateCTM, sl, 0, spx);
+	CG(ScaleCTM, sl, spx / 21., -spx / 21.);
 	lt = LM(shade(bs, 0, .5)) < LM(bs) ? bs : shade(bs, 0, kk);
 	dk = LM(shade(bs, 1, .5)) > LM(bs) ? mix(lt, bs, .3 + .7 * kk) :
 	                                     shade(bs, 1, kk);
 	sh = mix(R(0, 0, 0, 1), bs, bs.a);
 	I(LM(shade(bs, 1, .5)) <= LM(bs), sh = shade(sh, 2, kk));
-	sh.a = bs.a, CG(SaveGState, sl), CG(TranslateCTM, sl, 0, -1.4);
-	for (i = 0; i < 8; i++)
-		ls[i] = i * .125,
+	sh.a = bs.a;
+	CG(SaveGState, sl);
+	CG(TranslateCTM, sl, 0, -1.4);
+	for (i = 0; i < 8; i++) {
+		ls[i] = i * .125;
 		c9[i] = R(sh.r, sh.g, sh.b,
 		          sh.a * (cos(3.14159265358979323846 * i * .125) + 1) *
 		                  .45);
-	ls[8] = 1, c9[8] = R(sh.r, sh.g, sh.b, 0);
+	}
+	ls[8] = 1;
+	c9[8] = R(sh.r, sh.g, sh.b, 0);
 	dgrad(sl, cs, c9, ls, 9, 1, 11.3, 5.5, 9.5);
 	if (gl.a > 0) {
-		for (i = 0; i < 8; i++)
-			ls[i] = i / 8.,
+		for (i = 0; i < 8; i++) {
+			ls[i] = i / 8.;
 			c9[i] = R(gl.r, gl.g, gl.b, gl.a * (1 - sqrt(i / 8.)));
-		dgrad(sl, cs, c9, ls, 8, 1, 10.5, 7.9, 10), CG(SaveGState, sl),
-			CG(SetBlendMode, sl, kCGBlendModeDestinationOut),
-			CG(SetRGBFillColor, sl, 0, 0, 0, 1),
-			CG(FillEllipseInRect, sl,
-			   CGRectMake(3.5, 3.5, 13.5, 13.5)),
-			CG(RestoreGState, sl);
+		}
+		dgrad(sl, cs, c9, ls, 8, 1, 10.5, 7.9, 10);
+		CG(SaveGState, sl);
+		CG(SetBlendMode, sl, kCGBlendModeDestinationOut);
+		CG(SetRGBFillColor, sl, 0, 0, 0, 1);
+		CG(FillEllipseInRect, sl, CGRectMake(3.5, 3.5, 13.5, 13.5));
+		CG(RestoreGState, sl);
 	}
 	CG(RestoreGState, sl), CG(ScaleCTM, sl, 21. / 18, 21. / 18),
 		CG(TranslateCTM, sl, 0, .5 - .668), CG(SaveGState, sl),
@@ -270,25 +291,30 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 		CG(Clip, sl), lc[0] = lt, lc[1] = dk,
 		dgrad(sl, cs, lc, ll, 2, 0, 0, 1.665, 26.325);
 	DIE(!(si = CGBitmapContextCreateImage(sl)), "create image failed");
-	CGContextRelease(sl),
-		CG(SetInterpolationQuality, cx, kCGInterpolationNone),
-		CG(DrawImage, cx, CGRectMake(ox, px - ox - spx, spx, spx), si),
-		CGImageRelease(si), CG(TranslateCTM, cx, 0, px),
-		CG(ScaleCTM, cx, 1, -1),
-		CG(TranslateCTM, cx, off * sc, off * sc),
-		CG(ScaleCTM, cx, px / 22., px / 22.),
-		CG(SetLineWidth, cx, 1.2), CG(SetLineCap, cx, kCGLineCapRound),
-		CG(SetLineJoin, cx, kCGLineJoinRound);
+	CGContextRelease(sl);
+	CG(SetInterpolationQuality, cx, kCGInterpolationNone);
+	CG(DrawImage, cx, CGRectMake(ox, px - ox - spx, spx, spx), si);
+	CGImageRelease(si);
+	CG(TranslateCTM, cx, 0, px);
+	CG(ScaleCTM, cx, 1, -1);
+	CG(TranslateCTM, cx, off * sc, off * sc);
+	CG(ScaleCTM, cx, px / 22., px / 22.);
+	CG(SetLineWidth, cx, 1.2);
+	CG(SetLineCap, cx, kCGLineCapRound);
+	CG(SetLineJoin, cx, kCGLineJoinRound);
 	for (i = 0; i < 2; i++) {
 		ic = i ? col : lt, cp[0] = ic.r, cp[1] = ic.g, cp[2] = ic.b,
 		cp[3] = ic.a, cc = CGColorCreate(cs, cp),
 		CG(TranslateCTM, cx, 0, i ? -1.5 : 1.5),
 		CG(SetStrokeColorWithColor, cx, cc), CGColorRelease(cc);
-		if (k == 3)
-			CG(AddLines, cx, pts + 12, 4), CG(ClosePath, cx);
-		else
-			CG(AddLines, cx, pts + k * 4, 2), CG(StrokePath, cx),
-				CG(AddLines, cx, pts + k * 4 + 2, 2);
+		if (k == 3) {
+			CG(AddLines, cx, pts + 12, 4);
+			CG(ClosePath, cx);
+		} else {
+			CG(AddLines, cx, pts + k * 4, 2);
+			CG(StrokePath, cx);
+			CG(AddLines, cx, pts + k * 4 + 2, 2);
+		}
 		CG(StrokePath, cx);
 	}
 	DIE(!(oi = CGBitmapContextCreateImage(cx)), "create image failed");
@@ -308,11 +334,13 @@ main(int argc, char **argv)
 	char p[PATH_MAX];
 	const char *sl, *bn;
 	int i;
-	if (argc < 2 || argc > 4)
-		return fputs("usage: buttons-export OUTDIR [COLORS [DARK]]\n",
-		             stderr),
-		       2;
-	load_sc(0, &sc[0], 0), load_sc(0, &sc[1], 1);
+	if (argc < 2 || argc > 4) {
+		fputs("usage: buttons-export OUTDIR [COLORS [DARK]]\n",
+		      stderr);
+		return 2;
+	}
+	load_sc(0, &sc[0], 0);
+	load_sc(0, &sc[1], 1);
 	if (argc >= 3) {
 		sl = strrchr(argv[2], '/'), bn = sl ? sl + 1 : argv[2];
 		DIE(!load_sc(argv[2], &sc[0], 0), "cannot read %s", argv[2]);
@@ -326,12 +354,14 @@ main(int argc, char **argv)
 	}
 	DIE(!(cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
 	    "sRGB failed");
-	for (mkdir_p(argv[1]), i = 0; i < 80; i++)
+	for (mkdir_p(argv[1]), i = 0; i < 80; i++) {
 		snprintf(p, PATH_MAX, "%s/%s_%s%s@%dx.png", argv[1],
 		         ks[i / 20], ss[(i / 4) % 5], (i & 1) ? "_dark" : "",
-		         1 + ((i / 2) & 1)),
-			render(cs, i / 20, (i / 4) % 5, 1 + ((i / 2) & 1),
-			       &sc[i & 1], p);
-	return CGColorSpaceRelease(cs),
-	       printf("Wrote 80 button images to %s\n", argv[1]), 0;
+		         1 + ((i / 2) & 1));
+		render(cs, i / 20, (i / 4) % 5, 1 + ((i / 2) & 1), &sc[i & 1],
+		       p);
+	}
+	CGColorSpaceRelease(cs);
+	printf("Wrote 80 button images to %s\n", argv[1]);
+	return 0;
 }

@@ -20,7 +20,8 @@ fullio(int fd, void *buf, size_t n, int out)
 			continue;
 		if (r <= 0)
 			return -1;
-		p += r, n -= (size_t)r;
+		p += r;
+		n -= (size_t)r;
 	}
 	return 0;
 }
@@ -54,7 +55,8 @@ mak4_task_for_pid_at(const char *sp, pid_t pid, task_t *out)
 	setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, 4);
 	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-	sa.sun_family = AF_UNIX, strcpy(sa.sun_path, sp);
+	sa.sun_family = AF_UNIX;
+	strcpy(sa.sun_path, sp);
 	while (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0)
 		if (errno != EINTR)
 			goto direct;

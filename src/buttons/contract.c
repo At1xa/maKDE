@@ -45,7 +45,8 @@ mak4_buttons_vp_named_contract(const char *n,
 				   c, sel_registerName(p))),
 		          e))
 			return 0;
-	return memcpy(o, ms, sizeof(ms)), 1;
+	memcpy(o, ms, sizeof(ms));
+	return 1;
 }
 int
 mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *o)

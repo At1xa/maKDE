@@ -38,7 +38,8 @@ main(int argc, char **argv)
 		c.solid ? "solid/widgets/panel-background" :
 			  "widgets/panel-background",
 		c.data_dir, c.colors, c.scheme_colors, c.accent);
-	mkdir_p(c.pos[1]), SN(m, "%s/pieces.tsv", c.pos[1]);
+	mkdir_p(c.pos[1]);
+	SN(m, "%s/pieces.tsv", c.pos[1]);
 	if (!(fp = fopen(m, "w")))
 		die("fopen %s:", m);
 	for (i = 0; i < 6; i++) {
@@ -53,13 +54,14 @@ main(int argc, char **argv)
 		kde_svg_write_hints(fp, g, "margins", sd[i], p, "margin", 0);
 		kde_svg_write_hints(fp, g, "insets", sd[i], p, "inset", -1);
 	}
-	for (i = 0; i < 8; i++)
-		SN(id, "shadow-%s", sp[i]),
-			kde_svg_export_piece(g, fp, c.pos[1], id, id, 0, 0, 0);
+	for (i = 0; i < 8; i++) {
+		SN(id, "shadow-%s", sp[i]);
+		kde_svg_export_piece(g, fp, c.pos[1], id, id, 0, 0, 0);
+	}
 	if (ferror(fp) || fclose(fp))
 		die("write pieces.tsv:");
-	return kde_svg_close(g),
-	       puts("Exported four directional frames, their masks and "
-	            "shadows."),
-	       0;
+	kde_svg_close(g);
+	puts("Exported four directional frames, their masks and "
+	     "shadows.");
+	return 0;
 }
