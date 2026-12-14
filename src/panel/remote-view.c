@@ -117,7 +117,6 @@ static CFArrayRef tis_cache;
 static int tis_obs;
 #define D(o, k, T) ((T *)((char *)(o) + off[k]))
 #define CC(o) ((o) ? D(o, 2, struct cc) : 0)
-#define ISAX(o) (object_getClass(o) == cls[3])
 #define IF(c, a) ((c) ? (void)(a) : (void)0)
 #define RETV(c) \
         if (c)  \
@@ -136,14 +135,13 @@ static int tis_obs;
         ((s)->fnt ?         \
                  (s)->fnt : \
                  MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, 14))
-#define E(f, s) { (IMP)(f), s }
 
 static Class
 dcls(int k, const char *sup, const char *nm, size_t sz,
-     const struct mak4_method_spec *m, size_t n)
+     const struct mak4_method_desc *m, size_t n)
 {
 	if (!cls[k])
-		cls[k] = mak4_define_class_spec(sup, nm, sz, m, n, &off[k]);
+		cls[k] = mak4_define_class(sup, nm, sz, m, n, &off[k]);
 	return cls[k];
 }
 static dispatch_queue_t
@@ -216,12 +214,28 @@ ax_children(AXE el, mak4_menu_attribute attr)
 }
 
 static BOOL
-ryes1(id o, SEL c, id e)
+view_accepts_first_mouse(id self, SEL cmd, id event)
 {
-	(void)o;
-	(void)c;
-	(void)e;
+	(void)self;
+	(void)cmd;
+	(void)event;
 	return YES;
+}
+
+static BOOL
+view_wants_update_layer(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return YES;
+}
+
+static BOOL
+view_is_opaque(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return NO;
 }
 
 static void
@@ -235,26 +249,36 @@ tclr(id o)
 }
 
 static void
-ns_v(id o, SEL c)
+fade_sources_dealloc(id self, SEL cmd)
 {
-	Class k = object_getClass(o);
-	if (sel_isEqual(c, sel_registerName("clear"))) {
-		IF(D(o, 1, struct ld)->sent,
-		   MV(D(o, 1, struct ld)->sent, "removeAllObjects"));
-		D(o, 1, struct ld)->gen++;
-		return;
-	}
-	if (k == cls[0]) {
-		free(D(o, 0, struct fade_sources)->declared);
-		free(D(o, 0, struct fade_sources)->accepted);
-	} else if (k == cls[1])
-		mak4_assign(&D(o, 1, struct ld)->sent, 0);
-	else {
-		mak4_assign(&CC(o)->ch, 0);
-		mak4_assign(&CC(o)->tray, 0);
-		mak4_assign(&CC(o)->col, 0);
-	}
-	MSUPER(void, o, CLS("NSObject"), c);
+	free(D(self, 0, struct fade_sources)->declared);
+	free(D(self, 0, struct fade_sources)->accepted);
+	MSUPER(void, self, CLS("NSObject"), cmd);
+}
+
+static void
+source_layouts_clear(id self, SEL cmd)
+{
+	(void)cmd;
+	if (D(self, 1, struct ld)->sent)
+		MV(D(self, 1, struct ld)->sent, "removeAllObjects");
+	D(self, 1, struct ld)->gen++;
+}
+
+static void
+source_layouts_dealloc(id self, SEL cmd)
+{
+	mak4_assign(&D(self, 1, struct ld)->sent, 0);
+	MSUPER(void, self, CLS("NSObject"), cmd);
+}
+
+static void
+composition_cache_dealloc(id self, SEL cmd)
+{
+	mak4_assign(&CC(self)->ch, 0);
+	mak4_assign(&CC(self)->tray, 0);
+	mak4_assign(&CC(self)->col, 0);
+	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 
 static uint32_t
@@ -427,8 +451,9 @@ retain_verified(const struct fade_sources *state, struct fade_window *items,
 id
 mak4_fade_sources_create(void)
 {
-	static const struct mak4_method_spec methods[] = { E(ns_v,
-	                                                     "dealloc") };
+	static const struct mak4_method_desc methods[] = {
+		{ "dealloc", (IMP)fade_sources_dealloc, NULL }
+	};
 	Class type = dcls(0, "NSObject", "MAK4FadeSources",
 	                  sizeof(struct fade_sources), methods, 1);
 
@@ -629,18 +654,22 @@ l_pub(id o, SEL c, id lays, BOOL (^snd)(id, id))
 static Class
 ilay(void)
 {
-	static const struct mak4_method_spec ms[] = {
-		E(ns_v, "v@:|dealloc clear"), E(l_forget, "v@:@|forgetPort:"),
-		E(l_pub, "v@:@@?|publish:sender:")
+	static const struct mak4_method_desc ms[] = {
+		{ "dealloc", (IMP)source_layouts_dealloc, "v@:" },
+		{ "clear", (IMP)source_layouts_clear, "v@:" },
+		{ "forgetPort:", (IMP)l_forget, "v@:@" },
+		{ "publish:sender:", (IMP)l_pub, "v@:@@?" }
 	};
 	return dcls(1, "NSObject", "MAK4SourceLayouts", sizeof(struct ld), ms,
-	            3);
+	            sizeof(ms) / sizeof(*ms));
 }
 
 static struct cc *
 c_get(id p, int cr)
 {
-	static const struct mak4_method_spec ms[] = { E(ns_v, "dealloc") };
+	static const struct mak4_method_desc ms[] = {
+		{ "dealloc", (IMP)composition_cache_dealloc, NULL }
+	};
 	SEL k = sel_registerName("mak4CompositionCache");
 	id b;
 	Class c;
@@ -847,99 +876,196 @@ ax_free_items(struct ax_it *it, size_t n, int all)
         (ax_free_items((s)->it, (s)->n, (all)), \
          IF((all), ((s)->it = 0, (s)->n = 0)))
 
-static id
-vinit(id o, SEL c, CGRect f)
+static void
+view_enable_layer(id view)
 {
-	int ax = ISAX(o);
+	MV1(view, "setWantsLayer:", BOOL, YES);
+	MV1(view, "setLayerContentsRedrawPolicy:", long, 1);
+}
+
+static id
+ax_menu_view_init(id self, SEL cmd, CGRect frame)
+{
+	struct axd *s;
 	struct mact *a;
-	RET(!(o = MSUPER1(id, o,
-	                  ax ? objc_getClass("NSView") :
-	                       mak4_tray_accessible_view_class(),
-	                  c, CGRect, f)),
-	    0);
-	MV1(o, "setWantsLayer:", BOOL, YES);
-	MV1(o, "setLayerContentsRedrawPolicy:", long, 1);
-	RET(!ax, (D(o, 4, struct rvd)->wk = mak4_wbox_new(o), o));
-	D(o, 3, struct axd)->hov = D(o, 3, struct axd)->open = -1;
-	RET(!(a = calloc(1, sizeof(*a))), (CFRelease(o), (id)0));
+
+	self = MSUPER1(id, self, objc_getClass("NSView"), cmd, CGRect, frame);
+	if (!self)
+		return 0;
+	view_enable_layer(self);
+	s = D(self, 3, struct axd);
+	s->open = -1;
+	s->hov = -1;
+	if (!(a = calloc(1, sizeof(*a)))) {
+		CFRelease(self);
+		return 0;
+	}
 	pthread_mutex_init(&a->lk, NULL);
 	a->q = ax_menu_q();
-	return a->grp = dispatch_group_create(), D(o, 3, struct axd)->act = a,
-	       o;
+	a->grp = dispatch_group_create();
+	s->act = a;
+	return self;
+}
+
+static id
+remote_view_init(id self, SEL cmd, CGRect frame)
+{
+	self = MSUPER1(id, self, mak4_tray_accessible_view_class(), cmd,
+	               CGRect, frame);
+	if (!self)
+		return 0;
+	view_enable_layer(self);
+	D(self, 4, struct rvd)->wk = mak4_wbox_new(self);
+	return self;
 }
 
 static BOOL
-vbool(id o, SEL c)
+ax_menu_view_is_accessibility_element(id self, SEL cmd)
 {
-	struct rvd *r;
+	(void)self;
+	(void)cmd;
+	return NO;
+}
+
+static BOOL
+ax_menu_view_shows_owner(id self, SEL cmd)
+{
+	(void)cmd;
+	return D(self, 3, struct axd)->ho != 0;
+}
+
+static BOOL
+remote_view_is_raster(id self, SEL cmd)
+{
+	(void)cmd;
+	return D(self, 4, struct rvd)->rst != 0;
+}
+
+static BOOL
+remote_view_is_interactive(id self, SEL cmd)
+{
+	(void)cmd;
+	return D(self, 4, struct rvd)->itr != 0;
+}
+
+static BOOL
+remote_view_accepts_first_responder(id self, SEL cmd)
+{
+	(void)cmd;
+	return TK(D(self, 4, struct rvd)) != 0;
+}
+
+static BOOL
+remote_view_has_applet_layer(id self, SEL cmd)
+{
+	struct rvd *r = D(self, 4, struct rvd);
 	id l;
-	RET(sel_isEqual(c, sel_registerName("wantsUpdateLayer")) ||
-	            sel_isEqual(c, sel_registerName("isOpaque")) ||
-	            sel_isEqual(c, sel_registerName("isAccessibilityElement")),
-	    sel_isEqual(c, sel_registerName("wantsUpdateLayer")));
-	RET(ISAX(o), D(o, 3, struct axd)->ho != 0);
-	r = D(o, 4, struct rvd);
-	RET(sel_isEqual(c, sel_registerName("raster")) ||
-	            sel_isEqual(c, sel_registerName("interactive")) ||
-	            sel_isEqual(c, sel_registerName("acceptsFirstResponder")),
-	    (sel_isEqual(c, sel_registerName("raster"))      ? r->rst :
-	     sel_isEqual(c, sel_registerName("interactive")) ? r->itr :
-	                                                       TK(r)) != 0);
-	return r->ap && (l = MID(o, "layer")) &&
+
+	(void)cmd;
+	return r->ap && (l = MID(self, "layer")) &&
 	       (MID(l, "contents") != 0 ||
 	        (mak4_eqs(r->ap, "controlcenter") &&
 	         mak4_count(MID(l, "sublayers")) > 0));
 }
 
 static id
-vget(id o, SEL c)
+ax_menu_view_foreground(id self, SEL cmd)
 {
-	struct rvd *r;
-	RET(ISAX(o), D(o, 3, struct axd)->fg);
-	r = D(o, 4, struct rvd);
-	return sel_isEqual(c, sel_registerName("port")) ? r->port :
-	       sel_isEqual(c, sel_registerName("pixels")) ?
-	                                                  r->px :
-	       sel_isEqual(c, sel_registerName("statusCommand")) ?
-	                                                  (id)r->scmd :
-	       sel_isEqual(c, sel_registerName("popupPrepare")) ?
-	                                                  (id)r->pop_prepare :
-	       sel_isEqual(c, sel_registerName("popupOpen")) ?
-	                                                  (id)r->pop_open :
-	                                                  r->ap;
+	(void)cmd;
+	return D(self, 3, struct axd)->fg;
 }
 
 static id
-vhit(id o, SEL c, CGPoint pt)
+remote_view_port(id self, SEL cmd)
 {
-	struct axd *s;
+	(void)cmd;
+	return D(self, 4, struct rvd)->port;
+}
+
+static id
+remote_view_pixels(id self, SEL cmd)
+{
+	(void)cmd;
+	return D(self, 4, struct rvd)->px;
+}
+
+static id
+remote_view_applet(id self, SEL cmd)
+{
+	(void)cmd;
+	return D(self, 4, struct rvd)->ap;
+}
+
+static id
+remote_view_status_command(id self, SEL cmd)
+{
+	(void)cmd;
+	return (id)D(self, 4, struct rvd)->scmd;
+}
+
+static id
+remote_view_popup_prepare(id self, SEL cmd)
+{
+	(void)cmd;
+	return (id)D(self, 4, struct rvd)->pop_prepare;
+}
+
+static id
+remote_view_popup_open(id self, SEL cmd)
+{
+	(void)cmd;
+	return (id)D(self, 4, struct rvd)->pop_open;
+}
+
+static id
+ax_menu_view_hit_test(id self, SEL cmd, CGPoint point)
+{
+	struct axd *s = D(self, 3, struct axd);
 	CGPoint p;
 	size_t i;
-	RET(((void)c, !ISAX(o)),
-	    TK(D(o, 4, struct rvd)) && CGRectContainsPoint(mak4_frame(o), pt) ?
-	            o :
-	            0);
-	s = D(o, 3, struct axd),
-	p = MSG2(CGPoint, o, "convertPoint:fromView:", CGPoint, pt, id,
-	         MID(o, "superview"));
-	REP(i, s->n) RET(CGRectContainsPoint(s->it[i].r, p), o);
+
+	(void)cmd;
+	p = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint, point, id,
+	         MID(self, "superview"));
+	for (i = 0; i < s->n; i++)
+		if (CGRectContainsPoint(s->it[i].r, p))
+			return self;
+	return 0;
+}
+
+static id
+remote_view_hit_test(id self, SEL cmd, CGPoint point)
+{
+	(void)cmd;
+	if (TK(D(self, 4, struct rvd)) &&
+	    CGRectContainsPoint(mak4_frame(self), point))
+		return self;
 	return 0;
 }
 
 static CGFloat
-axgf(id o, SEL c)
+ax_menu_view_content_left(id self, SEL cmd)
 {
-	struct axd *s = D(o, 3, struct axd);
-	return sel_isEqual(c, sel_registerName("contentLeft")) ? s->left :
-	       s->n ? CGRectGetMaxX(s->it[s->n - 1].r) :
-	              0;
+	(void)cmd;
+	return D(self, 3, struct axd)->left;
+}
+
+static CGFloat
+ax_menu_view_menu_end(id self, SEL cmd)
+{
+	struct axd *s = D(self, 3, struct axd);
+
+	(void)cmd;
+	if (!s->n)
+		return 0;
+	return CGRectGetMaxX(s->it[s->n - 1].r);
 }
 
 static void
-axsl(id o, SEL c, CGFloat v)
+ax_menu_view_set_content_left(id self, SEL cmd, CGFloat left)
 {
-	(void)c;
-	D(o, 3, struct axd)->left = v;
+	(void)cmd;
+	D(self, 3, struct axd)->left = left;
 }
 
 static void
@@ -1046,93 +1172,142 @@ axren(struct axd *s, struct ax_it *it, int hi, double sc)
 	return it->img[hi];
 }
 static void
-ax_v(id o, SEL c)
+ax_menu_view_cancel_menu(id self, SEL cmd)
 {
-	struct axd *s = D(o, 3, struct axd);
-	id rt, l, a, inf;
-	double sc;
-	size_t i;
-	if (sel_isEqual(c, sel_registerName("cancelMenu")))
-		acancel(s->act);
-	else if (sel_isEqual(c, sel_registerName("finishMenuWork")))
-		IF(s->act, dispatch_group_wait(s->act->grp,
-		                               dispatch_time(DISPATCH_TIME_NOW,
-		                                             NSEC_PER_SEC)));
-	else if (sel_isEqual(c, sel_registerName(
-					"viewDidChangeBackingProperties"))) {
-		MSUPER(void, o, CLS("NSView"), c);
-		MV1(o, "setNeedsDisplay:", BOOL, YES);
-	} else if (sel_isEqual(c, sel_registerName("clear"))) {
-		acancel(s->act);
-		s->ho = 0;
-		s->own = 0;
-		s->open = -1;
-		mak4_assign(&s->ot, 0);
-		mak4_assign(&s->port, 0);
-		IF(s->n,
-		   (axdrop(s, 1), s->hov = -1, MV(o, "updateTrackingAreas"),
-		    MV1(o, "setNeedsDisplay:", BOOL, YES)));
-	} else if (sel_isEqual(c, sel_registerName("dealloc"))) {
-		struct mact *ma = s->act;
-		id *ps[] = { &s->fnt, &s->fg, &s->hi, &s->ot, &s->port };
-		mak4_assign_block(&s->pop_prepare, 0);
-		if ((s->act = 0, ma))
-			acancel(ma), dispatch_group_notify(ma->grp, ma->q, ^{
-			  pthread_mutex_destroy(&ma->lk),
-				  dispatch_release(ma->grp), free(ma);
-			});
-		for (axdrop(s, 1), i = 0; i < 5; i++)
-			mak4_assign(ps[i], 0);
-		MSUPER(void, o, CLS("NSView"), c);
-	} else if (sel_isEqual(c, sel_registerName("updateTrackingAreas"))) {
-		tclr(o);
-		REP(i, s->n)
-		{
-			inf = MC("NSMutableDictionary", "new");
-			mak4_put(inf, "index", mak4_num_u(i));
-			a = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
-			         "initWithRect:options:owner:userInfo:",
-			         CGRect, s->it[i].r, UL, 0x81, id, o, id, inf);
-			MV1(o, "addTrackingArea:", id, a);
-			CFRelease(a);
-			CFRelease(inf);
-		}
-		MSUPER(void, o, CLS("NSView"), c);
-	} else if ((rt = MID(o, "layer"))) {
-		IF(s->sc != (sc = mak4_backing_scale(o, 0)),
-		   (axdrop(s, 0), s->sc = sc));
-		mak4_tx_begin();
-		for (i = 0; i < s->n; i++) {
-			struct ax_it *it = &s->it[i];
-			int hi = it->en &&
-			         ((long)i == s->hov || (long)i == s->open);
-			CGImageRef img = axren(s, it, hi, sc);
-			double th = it->th > 0 ? it->th : it->r.size.height;
-			CGRect lf = CGRectMake(
-				it->r.origin.x,
-				it->r.origin.y +
-					round((it->r.size.height - th) * 0.5),
-				it->r.size.width, th);
-			if (!it->l) {
-				l = MC("CALayer", "layer");
-				MV1(l, "setActions:", id,
-				    mak4_no_layer_actions());
-				MV1(rt, "addSublayer:", id, l);
-				it->l = RT(l);
-			}
-			mak4_set_frame_if(it->l, lf);
-			set_layer_img(it->l, (id)img, kCAGravityResize, sc);
-			MV1(it->l, "setOpacity:", float,
-			    it->en ? 1.0f : 0.45f);
-		}
-		mak4_tx_commit();
+	(void)cmd;
+	acancel(D(self, 3, struct axd)->act);
+}
+
+static void
+ax_menu_view_finish_menu_work(id self, SEL cmd)
+{
+	struct axd *s = D(self, 3, struct axd);
+
+	(void)cmd;
+	if (s->act)
+		dispatch_group_wait(
+			s->act->grp,
+			dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+}
+
+static void
+ax_menu_view_backing_changed(id self, SEL cmd)
+{
+	MSUPER(void, self, CLS("NSView"), cmd);
+	MV1(self, "setNeedsDisplay:", BOOL, YES);
+}
+
+static void
+ax_menu_view_clear(id self, SEL cmd)
+{
+	struct axd *s = D(self, 3, struct axd);
+
+	(void)cmd;
+	acancel(s->act);
+	s->ho = 0;
+	s->own = 0;
+	s->open = -1;
+	mak4_assign(&s->ot, 0);
+	mak4_assign(&s->port, 0);
+	if (s->n) {
+		axdrop(s, 1);
+		s->hov = -1;
+		MV(self, "updateTrackingAreas");
+		MV1(self, "setNeedsDisplay:", BOOL, YES);
 	}
 }
+
+static void
+ax_menu_view_dealloc(id self, SEL cmd)
+{
+	struct axd *s = D(self, 3, struct axd);
+	struct mact *ma = s->act;
+	id *ps[] = { &s->fnt, &s->fg, &s->hi, &s->ot, &s->port };
+	size_t i;
+
+	mak4_assign_block(&s->pop_prepare, 0);
+	s->act = 0;
+	if (ma) {
+		acancel(ma);
+		dispatch_group_notify(ma->grp, ma->q, ^{
+		  pthread_mutex_destroy(&ma->lk);
+		  dispatch_release(ma->grp);
+		  free(ma);
+		});
+	}
+	axdrop(s, 1);
+	for (i = 0; i < 5; i++)
+		mak4_assign(ps[i], 0);
+	MSUPER(void, self, CLS("NSView"), cmd);
+}
+
+static void
+ax_menu_view_update_tracking_areas(id self, SEL cmd)
+{
+	struct axd *s = D(self, 3, struct axd);
+	id a, inf;
+	size_t i;
+
+	tclr(self);
+	for (i = 0; i < s->n; i++) {
+		inf = MC("NSMutableDictionary", "new");
+		mak4_put(inf, "index", mak4_num_u(i));
+		a = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
+		         "initWithRect:options:owner:userInfo:", CGRect,
+		         s->it[i].r, UL, 0x81, id, self, id, inf);
+		MV1(self, "addTrackingArea:", id, a);
+		CFRelease(a);
+		CFRelease(inf);
+	}
+	MSUPER(void, self, CLS("NSView"), cmd);
+}
+
+static void
+ax_menu_view_update_layer(id self, SEL cmd)
+{
+	struct axd *s = D(self, 3, struct axd);
+	id rt, l;
+	double sc;
+	size_t i;
+
+	(void)cmd;
+	if (!(rt = MID(self, "layer")))
+		return;
+	sc = mak4_backing_scale(self, 0);
+	if (s->sc != sc) {
+		axdrop(s, 0);
+		s->sc = sc;
+	}
+	mak4_tx_begin();
+	for (i = 0; i < s->n; i++) {
+		struct ax_it *it = &s->it[i];
+		int hi = it->en && ((long)i == s->hov || (long)i == s->open);
+		CGImageRef img = axren(s, it, hi, sc);
+		double th = it->th > 0 ? it->th : it->r.size.height;
+		CGRect lf = CGRectMake(
+			it->r.origin.x,
+			it->r.origin.y + round((it->r.size.height - th) * 0.5),
+			it->r.size.width, th);
+
+		if (!it->l) {
+			l = MC("CALayer", "layer");
+			MV1(l, "setActions:", id, mak4_no_layer_actions());
+			MV1(rt, "addSublayer:", id, l);
+			it->l = RT(l);
+		}
+		mak4_set_frame_if(it->l, lf);
+		set_layer_img(it->l, (id)img, kCAGravityResize, sc);
+		MV1(it->l, "setOpacity:", float, it->en ? 1.0f : 0.45f);
+	}
+	mak4_tx_commit();
+}
+
 static void
 ax_sync(id o)
 {
 	MV1(o, "setNeedsDisplay:", BOOL, YES);
-	IF(MID(o, "layer"), ax_v(o, sel_registerName("updateLayer")));
+	if (MID(o, "layer"))
+		ax_menu_view_update_layer(o, sel_registerName("updateLayer"));
 }
 static void
 ax_fill(id o, id arr, int own, double ox, double h)
@@ -1218,91 +1393,156 @@ ax_own(id o, SEL c, id tls, id port, long win, long op, CGFloat ox)
 	ax_sync(o);
 }
 static void
-ax_id1(id o, SEL c, id v)
+ax_menu_view_set_panel_assets(id self, SEL cmd, id assets)
 {
-	struct axd *s = D(o, 3, struct axd);
+	(void)self;
+	(void)cmd;
+	(void)assets;
+}
+
+static void
+ax_menu_view_set_popup_prepare(id self, SEL cmd, id block)
+{
+	(void)cmd;
+	mak4_assign_block(&D(self, 3, struct axd)->pop_prepare, block);
+}
+
+static void
+ax_menu_view_set_style(id self, id *slot, id value)
+{
+	if (*slot == value || mak4_eq(*slot, value))
+		return;
+	mak4_assign(slot, value);
+	axdrop(D(self, 3, struct axd), 0);
+	ax_sync(self);
+}
+
+static void
+ax_menu_view_set_font(id self, SEL cmd, id font)
+{
+	(void)cmd;
+	ax_menu_view_set_style(self, &D(self, 3, struct axd)->fnt, font);
+}
+
+static void
+ax_menu_view_set_foreground(id self, SEL cmd, id color)
+{
+	(void)cmd;
+	ax_menu_view_set_style(self, &D(self, 3, struct axd)->fg, color);
+}
+
+static void
+ax_menu_view_set_highlighted_text(id self, SEL cmd, id color)
+{
+	(void)cmd;
+	ax_menu_view_set_style(self, &D(self, 3, struct axd)->hi, color);
+}
+
+static long
+ax_menu_tracking_index(id event)
+{
+	id a = MID(event, "trackingArea");
+
+	return mak4_int(mak4_get(a ? MID(a, "userInfo") : 0, "index"));
+}
+
+static void
+ax_menu_view_mouse_entered(id self, SEL cmd, id event)
+{
+	struct axd *s = D(self, 3, struct axd);
+
+	(void)cmd;
+	s->hov = ax_menu_tracking_index(event);
+	MV1(self, "setNeedsDisplay:", BOOL, YES);
+}
+
+static void
+ax_menu_view_mouse_exited(id self, SEL cmd, id event)
+{
+	struct axd *s = D(self, 3, struct axd);
+	long ix = ax_menu_tracking_index(event);
+
+	(void)cmd;
+	if (s->hov != ix)
+		return;
+	s->hov = -1;
+	MV1(self, "setNeedsDisplay:", BOOL, YES);
+}
+
+static void
+ax_menu_press(struct mact *a, AXE el)
+{
+	uint64_t gen;
+
+	acancel(a);
+	pthread_mutex_lock(&a->lk);
+	a->pr = RT(el);
+	a->sent = 0;
+	gen = a->gen;
+	pthread_mutex_unlock(&a->lk);
+	CFRetain(el);
+	dispatch_group_async(a->grp, a->q, ^{
+	  AXError err;
+	  int go;
+
+	  pthread_mutex_lock(&a->lk);
+	  go = gen == a->gen;
+	  if (go)
+		  a->sent = 1;
+	  pthread_mutex_unlock(&a->lk);
+	  if (go) {
+		  AXUIElementSetMessagingTimeout(el, 1);
+		  err = AXUIElementPerformAction(el, kAXPressAction);
+		  if (err)
+			  fprintf(stderr,
+				  "Global menu accessibility "
+				  "press failed: %d\n",
+				  err);
+	  }
+	  CFRelease(el);
+	});
+}
+
+static void
+ax_menu_view_mouse_down(id self, SEL cmd, id event)
+{
+	struct axd *s = D(self, 3, struct axd);
+	CGPoint pt;
+	char buf[96];
 	size_t i;
-	RETV(sel_isEqual(c, sel_registerName("setPanelAssets:")));
-	if (sel_isEqual(c, sel_registerName("setPopupPrepare:")))
-		mak4_assign_block(&s->pop_prepare, v);
-	else if (sel_isEqual(c, sel_registerName("setFont:")) ||
-	         sel_isEqual(c, sel_registerName("setForeground:")) ||
-	         sel_isEqual(c, sel_registerName("setHighlightedText:"))) {
-		id *sl = sel_isEqual(c, sel_registerName("setFont:")) ?
-		                 &s->fnt :
-		         sel_isEqual(c, sel_registerName("setForeground:")) ?
-		                 &s->fg :
-		                 &s->hi;
-		IF(*sl != v && !mak4_eq(*sl, v),
-		   (mak4_assign(sl, v), axdrop(s, 0), ax_sync(o)));
-	} else if (sel_isEqual(c, sel_registerName("mouseEntered:")) ||
-	           sel_isEqual(c, sel_registerName("mouseExited:"))) {
-		id a = MID(v, "trackingArea");
-		long ix = mak4_int(
-			mak4_get(a ? MID(a, "userInfo") : 0, "index"));
-		sel_isEqual(c, sel_registerName("mouseEntered:")) ?
-			(s->hov = ix, MV1(o, "setNeedsDisplay:", BOOL, YES)) :
-			IF(s->hov == ix,
-			   (s->hov = -1,
-			    MV1(o, "setNeedsDisplay:", BOOL, YES)));
-	} else if (sel_isEqual(c, sel_registerName("mouseDown:"))) {
-		CGPoint pt =
-			MSG2(CGPoint, o, "convertPoint:fromView:", CGPoint,
-			     MSG(CGPoint, v, "locationInWindow"), id, 0);
-		char buf[96];
-		for (i = 0; i < s->n; i++) {
-			if (!CGRectContainsPoint(s->it[i].r, pt) ||
-			    !s->it[i].en)
-				continue;
-			if (s->pop_prepare) {
-				void (^prep)(pid_t, uint64_t) =
-					Block_copy(s->pop_prepare);
-				prep(s->own, (uint64_t)(s->it[i].idx >= 0 ?
-				                                s->it[i].idx :
-				                                (long)i));
-				Block_release(prep);
-			}
-			if (s->it[i].idx >= 0) {
-				snprintf(buf, sizeof(buf), "%ld %ld %.6f",
-				         s->win, s->it[i].idx,
-				         MD(v, "timestamp"));
-				mak4_remote_command(s->port, "remote-open",
-				                    STR(buf));
-			} else if (s->act && s->it[i].el) {
-				struct mact *a = s->act;
-				AXE el = s->it[i].el;
-				uint64_t gen;
-				acancel(a);
-				pthread_mutex_lock(&a->lk);
-				a->pr = RT(el);
-				a->sent = 0;
-				gen = a->gen;
-				pthread_mutex_unlock(&a->lk);
-				CFRetain(el);
-				dispatch_group_async(a->grp, a->q, ^{
-				  AXError err;
-				  int go;
-				  pthread_mutex_lock(&a->lk);
-				  IF((go = gen == a->gen), a->sent = 1);
-				  pthread_mutex_unlock(&a->lk);
-				  if (go &&
-				      (AXUIElementSetMessagingTimeout(el, 1),
-				       (err = AXUIElementPerformAction(
-						el, kAXPressAction))))
-					  fprintf(stderr,
-						  "Global menu accessibility "
-						  "press failed: %d\n",
-						  err);
-				  CFRelease(el);
-				});
-			}
-			return;
+
+	(void)cmd;
+	pt = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint,
+	          MSG(CGPoint, event, "locationInWindow"), id, 0);
+	for (i = 0; i < s->n; i++) {
+		if (!CGRectContainsPoint(s->it[i].r, pt) || !s->it[i].en)
+			continue;
+		if (s->pop_prepare) {
+			void (^prep)(pid_t, uint64_t) =
+				Block_copy(s->pop_prepare);
+			prep(s->own,
+			     (uint64_t)(s->it[i].idx >= 0 ? s->it[i].idx :
+			                                    (long)i));
+			Block_release(prep);
 		}
-	} else {
-		ax_fill(o, v, 0, 0, mak4_bounds(o).size.height);
-		MV(o, "updateTrackingAreas");
-		ax_sync(o);
+		if (s->it[i].idx >= 0) {
+			snprintf(buf, sizeof(buf), "%ld %ld %.6f", s->win,
+			         s->it[i].idx, MD(event, "timestamp"));
+			mak4_remote_command(s->port, "remote-open", STR(buf));
+		} else if (s->act && s->it[i].el) {
+			ax_menu_press(s->act, s->it[i].el);
+		}
+		return;
 	}
+}
+
+static void
+ax_menu_view_show_items(id self, SEL cmd, id items)
+{
+	(void)cmd;
+	ax_fill(self, items, 0, 0, mak4_bounds(self).size.height);
+	MV(self, "updateTrackingAreas");
+	ax_sync(self);
 }
 
 id
@@ -1317,32 +1557,45 @@ mak4_panel_tray_applet(id it)
 }
 
 static pid_t
-rvgo(id o, SEL c)
+ax_menu_view_owner(id self, SEL cmd)
 {
-	return (void)c,
-	       ISAX(o) ? D(o, 3, struct axd)->own : D(o, 4, struct rvd)->own;
+	(void)cmd;
+	return D(self, 3, struct axd)->own;
 }
 
 static void
-rvso(id o, SEL c, pid_t v)
+ax_menu_view_set_owner(id self, SEL cmd, pid_t owner)
 {
-	(void)c;
-	ISAX(o) ? (D(o, 3, struct axd)->own = v) :
-		  (D(o, 4, struct rvd)->own = v);
+	(void)cmd;
+	D(self, 3, struct axd)->own = owner;
+}
+
+static pid_t
+remote_view_owner(id self, SEL cmd)
+{
+	(void)cmd;
+	return D(self, 4, struct rvd)->own;
+}
+
+static void
+remote_view_set_owner(id self, SEL cmd, pid_t owner)
+{
+	(void)cmd;
+	D(self, 4, struct rvd)->own = owner;
 }
 
 static long
-rvgw(id o, SEL c)
+remote_view_source_window(id self, SEL cmd)
 {
-	(void)c;
-	return D(o, 4, struct rvd)->win;
+	(void)cmd;
+	return D(self, 4, struct rvd)->win;
 }
 
 static void
-rvsw(id o, SEL c, long v)
+remote_view_set_source_window(id self, SEL cmd, long window)
 {
-	(void)c;
-	D(o, 4, struct rvd)->win = v;
+	(void)cmd;
+	D(self, 4, struct rvd)->win = window;
 }
 
 static const char *
@@ -1456,62 +1709,95 @@ rvax(mak4_wbox w, id idn)
 	return r;
 }
 static void
-rv_v(id o, SEL c)
+remote_view_update_layer(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+}
+
+static void
+remote_view_dealloc(id self, SEL cmd)
+{
+	struct rvd *s = D(self, 4, struct rvd);
+	id *ps[] = { &s->port, &s->px, &s->ap, &s->ic, &s->lb, &s->col };
+	size_t i;
+
+	MV1(self, "setTrayPress:", void *, 0);
+	MV1(self, "setTrayControlRequest:", void *, 0);
+	mak4_rel((id)s->wk);
+	s->wk = NULL;
+	tray_cell_free(s->cell);
+	mak4_assign_block(&s->scmd, 0);
+	mak4_assign_block(&s->pop_prepare, 0);
+	mak4_assign_block(&s->pop_open, 0);
+	for (i = 0; i < 6; i++)
+		mak4_assign(ps[i], 0);
+	MSUPER(void, self, mak4_tray_accessible_view_class(), cmd);
+}
+
+static void
+remote_view_update_tracking_areas(id self, SEL cmd)
+{
+	id a;
+
+	tclr(self);
+	if (TK(D(self, 4, struct rvd))) {
+		a = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
+		         "initWithRect:options:owner:userInfo:", CGRect,
+		         CGRectZero, UL, 0x281, id, self, id, 0);
+		MV1(self, "addTrackingArea:", id, a);
+		CFRelease(a);
+	}
+	MSUPER(void, self, mak4_tray_accessible_view_class(), cmd);
+}
+
+static void
+remote_view_draw(id o)
 {
 	struct rvd *s = D(o, 4, struct rvd);
 	CGRect b;
-	id l, a;
+	id l;
 	double wsc, sc;
 	CGImageRef im;
-	UL i;
-	RETV(sel_isEqual(c, sel_registerName("updateLayer")));
-	if (sel_isEqual(c, sel_registerName("dealloc"))) {
-		id *ps[] = {
-			&s->port, &s->px, &s->ap, &s->ic, &s->lb, &s->col
-		};
-		MV1(o, "setTrayPress:", void *, 0);
-		MV1(o, "setTrayControlRequest:", void *, 0);
-		mak4_rel((id)s->wk);
-		s->wk = NULL;
-		tray_cell_free(s->cell);
-		mak4_assign_block(&s->scmd, 0);
-		mak4_assign_block(&s->pop_prepare, 0);
-		mak4_assign_block(&s->pop_open, 0);
-		REP(i, 6) mak4_assign(ps[i], 0);
-		MSUPER(void, o, mak4_tray_accessible_view_class(), c);
-	} else if (sel_isEqual(c, sel_registerName("updateTrackingAreas"))) {
-		tclr(o);
-		IF(TK(s),
-		   (a = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
-		             "initWithRect:options:owner:userInfo:", CGRect,
-		             CGRectZero, UL, 0x281, id, o, id, 0),
-		    MV1(o, "addTrackingArea:", id, a), CFRelease(a)));
-		MSUPER(void, o, mak4_tray_accessible_view_class(), c);
-	} else if (s->ap && !CGRectIsEmpty(b = mak4_bounds(o))) {
-		wsc = win_scale(o),
-		sc = wsc > 0 ? wsc : (s->sc > 0 ? s->sc : 1);
-		if (mak4_eqs(s->ap, "controlcenter")) {
-			MV1(o, "setWantsLayer:", BOOL, YES);
-			IF((l = MID(o, "layer")) && MID(l, "contents"),
-			   MV1(l, "setContents:", id, 0));
-			tray_expander_show(
-				l, b.size.width, b.size.height, sc,
-				s->ic ? mak4_eqs(s->ic, "arrow-up") : s->bot,
-				s->hov);
-		} else if ((s->cell || (s->cell = tray_cell_new())) &&
-		           (im = tray_cell_draw(
-				    s->cell, mak4_cstr(s->ap),
-				    mak4_cstr(s->ic), mak4_cstr(s->lb),
-				    b.size.width, b.size.height, sc, s->hov,
-				    s->col ? MSG(CGColorRef, s->col,
-				                 "CGColor") :
-					     0))) {
-			MV1(o, "setWantsLayer:", BOOL, YES);
-			IF((l = MID(o, "layer")),
-			   set_layer_img(l, (id)im, kCAGravityResize, sc));
-			CGImageRelease(im);
-		}
+
+	if (!s->ap)
+		return;
+	b = mak4_bounds(o);
+	if (CGRectIsEmpty(b))
+		return;
+	wsc = win_scale(o);
+	sc = wsc > 0 ? wsc : (s->sc > 0 ? s->sc : 1);
+	if (mak4_eqs(s->ap, "controlcenter")) {
+		MV1(o, "setWantsLayer:", BOOL, YES);
+		l = MID(o, "layer");
+		if (l && MID(l, "contents"))
+			MV1(l, "setContents:", id, 0);
+		tray_expander_show(
+			l, b.size.width, b.size.height, sc,
+			s->ic ? mak4_eqs(s->ic, "arrow-up") : s->bot, s->hov);
+		return;
 	}
+	if (!s->cell)
+		s->cell = tray_cell_new();
+	if (!s->cell)
+		return;
+	im = tray_cell_draw(s->cell, mak4_cstr(s->ap), mak4_cstr(s->ic),
+	                    mak4_cstr(s->lb), b.size.width, b.size.height, sc,
+	                    s->hov,
+	                    s->col ? MSG(CGColorRef, s->col, "CGColor") : 0);
+	if (!im)
+		return;
+	MV1(o, "setWantsLayer:", BOOL, YES);
+	if ((l = MID(o, "layer")))
+		set_layer_img(l, (id)im, kCAGravityResize, sc);
+	CGImageRelease(im);
+}
+
+static void
+remote_view_draw_applet(id self, SEL cmd)
+{
+	(void)cmd;
+	remote_view_draw(self);
 }
 static void
 rvfwd(id o, id ev)
@@ -1616,67 +1902,135 @@ rv_clear_applet(id o, struct rvd *s)
 }
 
 static void
-rv_b1(id o, SEL c, BOOL v)
+remote_view_set_top_edge(id self, SEL cmd, BOOL top)
 {
-	struct rvd *s = D(o, 4, struct rvd);
-	int bot = !v;
-	IF(((void)c, s->bot != bot),
-	   (s->bot = bot, IF(s->ap && mak4_eqs(s->ap, "controlcenter"),
-	                     rv_v(o, sel_registerName("drawApplet")))));
+	struct rvd *s = D(self, 4, struct rvd);
+	int bot = !top;
+
+	(void)cmd;
+	if (s->bot == bot)
+		return;
+	s->bot = bot;
+	if (s->ap && mak4_eqs(s->ap, "controlcenter"))
+		remote_view_draw(self);
 }
+
 static void
-rv_id1(id o, SEL c, id v)
+remote_view_set_port(id self, SEL cmd, id port)
 {
-	struct rvd *s = D(o, 4, struct rvd);
+	(void)cmd;
+	mak4_assign_copy(&D(self, 4, struct rvd)->port, port);
+}
+
+static void
+remote_view_set_applet_color(id self, SEL cmd, id color)
+{
+	(void)cmd;
+	mak4_assign(&D(self, 4, struct rvd)->col, color);
+}
+
+static void
+remote_view_set_status_command(id self, SEL cmd, id block)
+{
+	(void)cmd;
+	mak4_assign_block(&D(self, 4, struct rvd)->scmd, block);
+}
+
+static void
+remote_view_set_popup_prepare(id self, SEL cmd, id block)
+{
+	(void)cmd;
+	mak4_assign_block(&D(self, 4, struct rvd)->pop_prepare, block);
+}
+
+static void
+remote_view_set_popup_open(id self, SEL cmd, id block)
+{
+	(void)cmd;
+	mak4_assign_block(&D(self, 4, struct rvd)->pop_open, block);
+}
+
+static int
+surface_fills_bounds(id view, id surface, double scale)
+{
+	CGRect b = mak4_bounds(view);
+
+	if (mak4_empty_rect(b))
+		return 0;
+	return IOSurfaceGetWidth((IOSurfaceRef)surface) ==
+	               (size_t)ceil(b.size.width * scale) &&
+	       IOSurfaceGetHeight((IOSurfaceRef)surface) ==
+	               (size_t)ceil(b.size.height * scale);
+}
+
+static void
+remote_view_set_pixels(id self, SEL cmd, id pixels)
+{
+	struct rvd *s = D(self, 4, struct rvd);
+	double sc = s->sc > 0 ? s->sc : 1, wsc;
 	id l;
-	if (sel_isEqual(c, sel_registerName("setPort:")))
-		mak4_assign_copy(&s->port, v);
-	else if (sel_isEqual(c, sel_registerName("setAppletColor:")))
-		mak4_assign(&s->col, v);
-	else if (sel_isEqual(c, sel_registerName("setStatusCommand:")) ||
-	         sel_isEqual(c, sel_registerName("setPopupPrepare:")) ||
-	         sel_isEqual(c, sel_registerName("setPopupOpen:")))
-		mak4_assign_block(
-			sel_isEqual(c, sel_registerName("setStatusCommand:")) ?
-				(void *)&s->scmd :
-			sel_isEqual(c, sel_registerName("setPopupPrepare:")) ?
-				(void *)&s->pop_prepare :
-				(void *)&s->pop_open,
-			v);
-	else if (sel_isEqual(c, sel_registerName("setPixels:"))) {
-		double sc = s->sc > 0 ? s->sc : 1, wsc;
-		CGRect b;
-		RETV(s->px == v);
-		mak4_assign(&s->px, v);
-		rv_clear_applet(o, s);
-		IF(v, MV1(o, "setWantsLayer:", BOOL, YES));
-		if (v && (wsc = win_scale(o)) > 0 &&
-		    (s->sc <= 0 ||
-		     (!mak4_empty_rect(b = mak4_bounds(o)) &&
-		      IOSurfaceGetWidth((IOSurfaceRef)v) ==
-		              (size_t)ceil(b.size.width * wsc) &&
-		      IOSurfaceGetHeight((IOSurfaceRef)v) ==
-		              (size_t)ceil(b.size.height * wsc))))
+
+	(void)cmd;
+	if (s->px == pixels)
+		return;
+	mak4_assign(&s->px, pixels);
+	rv_clear_applet(self, s);
+	if (pixels) {
+		MV1(self, "setWantsLayer:", BOOL, YES);
+		wsc = win_scale(self);
+		if (wsc > 0 &&
+		    (s->sc <= 0 || surface_fills_bounds(self, pixels, wsc)))
 			sc = wsc;
-		IF((l = MID(o, "layer")),
-		   (set_layer_img(l, v, kCAGravityCenter, sc),
-		    MV1(l, "setMasksToBounds:", BOOL, YES)));
-	} else if (sel_isEqual(c, sel_registerName("selectInputSource:")))
-		TISSelectInputSource((TISRef)MID(v, "representedObject"));
-	else {
-		if (s->ap &&
-		    (sel_isEqual(c, sel_registerName("mouseEntered:")) ||
-		     sel_isEqual(c, sel_registerName("mouseExited:")))) {
-			s->hov = sel_isEqual(
-				c, sel_registerName("mouseEntered:"));
-			IF(!s->hov, s->act = 0);
-			rv_v(o, sel_registerName("drawApplet"));
-			RETV(!s->rst);
-		}
-		mak4_try_log("remote forward", ^{
-		  rvfwd(o, v);
-		});
 	}
+	if ((l = MID(self, "layer"))) {
+		set_layer_img(l, pixels, kCAGravityCenter, sc);
+		MV1(l, "setMasksToBounds:", BOOL, YES);
+	}
+}
+
+static void
+remote_view_select_input_source(id self, SEL cmd, id item)
+{
+	(void)self;
+	(void)cmd;
+	TISSelectInputSource((TISRef)MID(item, "representedObject"));
+}
+
+static void
+remote_view_forward(id self, SEL cmd, id event)
+{
+	(void)cmd;
+	mak4_try_log("remote forward", ^{
+	  rvfwd(self, event);
+	});
+}
+
+static void
+remote_view_hover(id self, SEL cmd, id event, int entered)
+{
+	struct rvd *s = D(self, 4, struct rvd);
+
+	if (s->ap) {
+		s->hov = entered;
+		if (!s->hov)
+			s->act = 0;
+		remote_view_draw(self);
+		if (!s->rst)
+			return;
+	}
+	remote_view_forward(self, cmd, event);
+}
+
+static void
+remote_view_mouse_entered(id self, SEL cmd, id event)
+{
+	remote_view_hover(self, cmd, event, 1);
+}
+
+static void
+remote_view_mouse_exited(id self, SEL cmd, id event)
+{
+	remote_view_hover(self, cmd, event, 0);
 }
 static void
 rvcfg(id o, SEL c, id it, id px)
@@ -1723,35 +2077,55 @@ rvcfg(id o, SEL c, id it, id px)
 	                         OSTR(mak4_get(it, "icon")) :
 	                         0);
 	mak4_assign_copy(&s->lb, s->ic ? OSTR(mak4_get(it, "label")) : 0);
-	rv_id1(o, sel_registerName("setPixels:"), s->rst && !s->ap ? px : 0);
+	remote_view_set_pixels(o, sel_registerName("setPixels:"),
+	                       s->rst && !s->ap ? px : 0);
 	mak4_tray_accessibility_metadata(o, it);
 }
 
 static Class
 iax(void)
 {
-	static const struct mak4_method_spec ms[] = {
-		E(vinit, "initWithFrame:"),
-		E(vhit, "hitTest:"),
-		E(ryes1, "acceptsFirstMouse:"),
-		E(axsz, "setFrameSize:"),
-		E(vbool, "B@:|isOpaque wantsUpdateLayer "
-		         "isAccessibilityElement showsOwner"),
-		E(ax_v, "v@:|dealloc viewDidChangeBackingProperties "
-		        "updateTrackingAreas "
-		        "updateLayer cancelMenu finishMenuWork clear"),
-		E(ax_id1,
-		  "v@:@|mouseEntered: mouseExited: mouseDown: setFont: "
-		  "setForeground: setHighlightedText: setPanelAssets: "
-		  "showItems:"),
-		E(ax_id1, "v@:@?|setPopupPrepare:"),
-		E(rvgo, "i@:|owner"),
-		E(rvso, "v@:i|setOwner:"),
-		E(vget, "@@:|foreground"),
-		E(axgf, "d@:|contentLeft menuEnd"),
-		E(axsl, "v@:d|setContentLeft:"),
-		E(ax_own,
-		  "v@:@@qqd|showOwnerTitles:port:window:open:offset:")
+	static const struct mak4_method_desc ms[] = {
+		{ "initWithFrame:", (IMP)ax_menu_view_init, NULL },
+		{ "hitTest:", (IMP)ax_menu_view_hit_test, NULL },
+		{ "acceptsFirstMouse:", (IMP)view_accepts_first_mouse, NULL },
+		{ "setFrameSize:", (IMP)axsz, NULL },
+		{ "isOpaque", (IMP)view_is_opaque, "B@:" },
+		{ "wantsUpdateLayer", (IMP)view_wants_update_layer, "B@:" },
+		{ "isAccessibilityElement",
+		  (IMP)ax_menu_view_is_accessibility_element, "B@:" },
+		{ "showsOwner", (IMP)ax_menu_view_shows_owner, "B@:" },
+		{ "dealloc", (IMP)ax_menu_view_dealloc, "v@:" },
+		{ "viewDidChangeBackingProperties",
+		  (IMP)ax_menu_view_backing_changed, "v@:" },
+		{ "updateTrackingAreas",
+		  (IMP)ax_menu_view_update_tracking_areas, "v@:" },
+		{ "updateLayer", (IMP)ax_menu_view_update_layer, "v@:" },
+		{ "cancelMenu", (IMP)ax_menu_view_cancel_menu, "v@:" },
+		{ "finishMenuWork", (IMP)ax_menu_view_finish_menu_work,
+		  "v@:" },
+		{ "clear", (IMP)ax_menu_view_clear, "v@:" },
+		{ "mouseEntered:", (IMP)ax_menu_view_mouse_entered, "v@:@" },
+		{ "mouseExited:", (IMP)ax_menu_view_mouse_exited, "v@:@" },
+		{ "mouseDown:", (IMP)ax_menu_view_mouse_down, "v@:@" },
+		{ "setFont:", (IMP)ax_menu_view_set_font, "v@:@" },
+		{ "setForeground:", (IMP)ax_menu_view_set_foreground, "v@:@" },
+		{ "setHighlightedText:",
+		  (IMP)ax_menu_view_set_highlighted_text, "v@:@" },
+		{ "setPanelAssets:", (IMP)ax_menu_view_set_panel_assets,
+		  "v@:@" },
+		{ "showItems:", (IMP)ax_menu_view_show_items, "v@:@" },
+		{ "setPopupPrepare:", (IMP)ax_menu_view_set_popup_prepare,
+		  "v@:@?" },
+		{ "owner", (IMP)ax_menu_view_owner, "i@:" },
+		{ "setOwner:", (IMP)ax_menu_view_set_owner, "v@:i" },
+		{ "foreground", (IMP)ax_menu_view_foreground, "@@:" },
+		{ "contentLeft", (IMP)ax_menu_view_content_left, "d@:" },
+		{ "menuEnd", (IMP)ax_menu_view_menu_end, "d@:" },
+		{ "setContentLeft:", (IMP)ax_menu_view_set_content_left,
+		  "v@:d" },
+		{ "showOwnerTitles:port:window:open:offset:", (IMP)ax_own,
+		  "v@:@@qqd" }
 	};
 	return dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms,
 	            sizeof(ms) / sizeof(*ms));
@@ -1760,42 +2134,72 @@ iax(void)
 static Class
 irv(void)
 {
-	static const struct mak4_method_spec ms[] = {
-		E(vinit, "initWithFrame:"),
-		E(vhit, "hitTest:"),
-		E(ryes1, "acceptsFirstMouse:"),
-		E(vbool, "B@:|isOpaque wantsUpdateLayer acceptsFirstResponder "
-		         "raster interactive hasAppletLayer"),
-		E(rv_v,
-		  "v@:|dealloc updateLayer updateTrackingAreas drawApplet"),
-		E(rvgo, "i@:|owner"),
-		E(rvso, "v@:i|setOwner:"),
-		E(rvgw, "q@:|sourceWindow"),
-		E(rvsw, "v@:q|setSourceWindow:"),
-		E(rv_b1, "v@:B|setTopEdge:"),
-		E(vget, "@@:|port pixels applet"),
-		E(vget, "@?@:|statusCommand "
-		        "popupPrepare popupOpen"),
-		E(rv_id1, "v@:@?|setStatusCommand: setPopupPrepare: "
-		          "setPopupOpen:"),
-		E(rv_id1, "v@:@|setPort: setPixels: setAppletColor: "
-		          "selectInputSource: "
-		          "mouseEntered: mouseExited: mouseDown: mouseUp: "
-		          "mouseDragged: "
-		          "mouseMoved: rightMouseDown: rightMouseUp: "
-		          "rightMouseDragged: "
-		          "otherMouseDown: otherMouseUp: otherMouseDragged: "
-		          "scrollWheel: "
-		          "keyDown: keyUp: flagsChanged:"),
-		E(rvsh, "r*@:|appletShown"),
-		E(rvcfg, "v@:@@|configureTrayItem:pixels:")
+	static const struct mak4_method_desc ms[] = {
+		{ "initWithFrame:", (IMP)remote_view_init, NULL },
+		{ "hitTest:", (IMP)remote_view_hit_test, NULL },
+		{ "acceptsFirstMouse:", (IMP)view_accepts_first_mouse, NULL },
+		{ "isOpaque", (IMP)view_is_opaque, "B@:" },
+		{ "wantsUpdateLayer", (IMP)view_wants_update_layer, "B@:" },
+		{ "acceptsFirstResponder",
+		  (IMP)remote_view_accepts_first_responder, "B@:" },
+		{ "raster", (IMP)remote_view_is_raster, "B@:" },
+		{ "interactive", (IMP)remote_view_is_interactive, "B@:" },
+		{ "hasAppletLayer", (IMP)remote_view_has_applet_layer, "B@:" },
+		{ "dealloc", (IMP)remote_view_dealloc, "v@:" },
+		{ "updateLayer", (IMP)remote_view_update_layer, "v@:" },
+		{ "updateTrackingAreas",
+		  (IMP)remote_view_update_tracking_areas, "v@:" },
+		{ "drawApplet", (IMP)remote_view_draw_applet, "v@:" },
+		{ "owner", (IMP)remote_view_owner, "i@:" },
+		{ "setOwner:", (IMP)remote_view_set_owner, "v@:i" },
+		{ "sourceWindow", (IMP)remote_view_source_window, "q@:" },
+		{ "setSourceWindow:", (IMP)remote_view_set_source_window,
+		  "v@:q" },
+		{ "setTopEdge:", (IMP)remote_view_set_top_edge, "v@:B" },
+		{ "port", (IMP)remote_view_port, "@@:" },
+		{ "pixels", (IMP)remote_view_pixels, "@@:" },
+		{ "applet", (IMP)remote_view_applet, "@@:" },
+		{ "statusCommand", (IMP)remote_view_status_command, "@?@:" },
+		{ "popupPrepare", (IMP)remote_view_popup_prepare, "@?@:" },
+		{ "popupOpen", (IMP)remote_view_popup_open, "@?@:" },
+		{ "setStatusCommand:", (IMP)remote_view_set_status_command,
+		  "v@:@?" },
+		{ "setPopupPrepare:", (IMP)remote_view_set_popup_prepare,
+		  "v@:@?" },
+		{ "setPopupOpen:", (IMP)remote_view_set_popup_open, "v@:@?" },
+		{ "setPort:", (IMP)remote_view_set_port, "v@:@" },
+		{ "setPixels:", (IMP)remote_view_set_pixels, "v@:@" },
+		{ "setAppletColor:", (IMP)remote_view_set_applet_color,
+		  "v@:@" },
+		{ "selectInputSource:", (IMP)remote_view_select_input_source,
+		  "v@:@" },
+		{ "mouseEntered:", (IMP)remote_view_mouse_entered, "v@:@" },
+		{ "mouseExited:", (IMP)remote_view_mouse_exited, "v@:@" },
+		{ "mouseDown:", (IMP)remote_view_forward, "v@:@" },
+		{ "mouseUp:", (IMP)remote_view_forward, "v@:@" },
+		{ "mouseDragged:", (IMP)remote_view_forward, "v@:@" },
+		{ "mouseMoved:", (IMP)remote_view_forward, "v@:@" },
+		{ "rightMouseDown:", (IMP)remote_view_forward, "v@:@" },
+		{ "rightMouseUp:", (IMP)remote_view_forward, "v@:@" },
+		{ "rightMouseDragged:", (IMP)remote_view_forward, "v@:@" },
+		{ "otherMouseDown:", (IMP)remote_view_forward, "v@:@" },
+		{ "otherMouseUp:", (IMP)remote_view_forward, "v@:@" },
+		{ "otherMouseDragged:", (IMP)remote_view_forward, "v@:@" },
+		{ "scrollWheel:", (IMP)remote_view_forward, "v@:@" },
+		{ "keyDown:", (IMP)remote_view_forward, "v@:@" },
+		{ "keyUp:", (IMP)remote_view_forward, "v@:@" },
+		{ "flagsChanged:", (IMP)remote_view_forward, "v@:@" },
+		{ "appletShown", (IMP)rvsh, "r*@:" },
+		{ "configureTrayItem:pixels:", (IMP)rvcfg, "v@:@@" }
 	};
 	Class p;
-	return cls[4] ? cls[4] :
-	       (p = mak4_tray_accessible_view_class()) ?
-	                dcls(4, class_getName(p), "MAK4RemoteSurfaceView",
-	                     sizeof(struct rvd), ms, 16) :
-	                0;
+
+	if (cls[4])
+		return cls[4];
+	if (!(p = mak4_tray_accessible_view_class()))
+		return 0;
+	return dcls(4, class_getName(p), "MAK4RemoteSurfaceView",
+	            sizeof(struct rvd), ms, sizeof(ms) / sizeof(*ms));
 }
 
 Class
