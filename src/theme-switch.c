@@ -83,9 +83,38 @@ struct ctx {
 	int ha, rgb[3], vb, nr, rb;
 };
 struct spec {
-	char *f[11];
-	int so;
+	char *name;
+	char *lnf_id;
+	char *plasma_name;
+	char *color_name;
+	char *icon_name;
+	char *plasma_dir;
+	char *color_file;
+	char *scheme_color_file;
+	char *plasma_colors;
+	char *icon_dir;
+	char *deco_dir;
+	int scheme_only;
 };
+
+static void
+spec_free(struct spec *s)
+{
+	if (!s)
+		return;
+	free(s->name);
+	free(s->lnf_id);
+	free(s->plasma_name);
+	free(s->color_name);
+	free(s->icon_name);
+	free(s->plasma_dir);
+	free(s->color_file);
+	free(s->scheme_color_file);
+	free(s->plasma_colors);
+	free(s->icon_dir);
+	free(s->deco_dir);
+	free(s);
+}
 struct ex {
 	struct {
 		pid_t pid;
@@ -1092,15 +1121,15 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 	static const char *fb[3] = { "oxygen", "breeze", "breeze-dark" },
 			  *tk[2] = { "plasma_theme", "icon_theme" };
 	struct spec *s = ecalloc(1, sizeof(*s));
-	char sb[PATH_MAX], df[PATH_MAX], *ld, *pd, *cf,
-		*id = 0, *hkp, *v[4] = { 0 }, **f = s->f;
+	char sb[PATH_MAX], df[PATH_MAX], *ld, *pd, *cf, *id = 0, *hkp,
+							*v[4] = { 0 };
 	const char *lb, *pt;
 	int i;
 	*out = 0;
-	f[0] = copy_string(nm);
+	s->name = copy_string(nm);
 	if ((ld = scan_kde(c, 0, nm, 0))) {
 		lb = pb(ld);
-		f[1] = copy_string(lb);
+		s->lnf_id = copy_string(lb);
 		I(SN(df, PATH_MAX, "%s/%s", ld, "contents/defaults"),
 		  ini_r(df, 0, lk_ini, v, 4));
 		pt = v[0];
@@ -1108,13 +1137,14 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		          mak4_starts(lb, "org.kde.breeze") &&
 		          !H("default", 1),
 		  pt = "breeze");
-		f[2] = copy_string(pt ? pt : nm);
-		f[3] = v[1];
-		f[4] = v[2];
-		f[5] = scan_kde(c, 1, f[2], 0);
-		f[6] = scan_kde(c, 2, f[3], 0);
-		f[9] = scan_kde(c, 3, f[4], 0);
-		I(v[3], f[10] = fk2(c, v[3],
+		s->plasma_name = copy_string(pt ? pt : nm);
+		s->color_name = v[1];
+		s->icon_name = v[2];
+		s->plasma_dir = scan_kde(c, 1, s->plasma_name, 0);
+		s->color_file = scan_kde(c, 2, s->color_name, 0);
+		s->icon_dir = scan_kde(c, 3, s->icon_name, 0);
+		I(v[3],
+		  s->deco_dir = fk2(c, v[3],
 		                    mak4_starts(v[3], "__aurorae__svg__") ?
 		                            v[3] + 16 :
 		                            0,
@@ -1125,30 +1155,36 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		*out = s;
 		return 0;
 	}
-	if ((pd = scan_kde(c, 1, nm, 0)))
-		f[2] = copy_string(pb(pd)), f[5] = pd,
-		f[6] = fk2(c, nm, f[2], 2),
-		f[3] = f[6] ? copy_string(scol(pb(f[6]), sb)) : 0,
-		id = fk2(c, nm, f[2], 3), f[10] = scan_kde(c, 4, nm, 0);
-	else if ((cf = scan_kde(c, 2, nm, 0))) {
+	if ((pd = scan_kde(c, 1, nm, 0))) {
+		s->plasma_name = copy_string(pb(pd));
+		s->plasma_dir = pd;
+		s->color_file = fk2(c, nm, s->plasma_name, 2);
+		s->color_name =
+			s->color_file ?
+				copy_string(scol(pb(s->color_file), sb)) :
+				0;
+		id = fk2(c, nm, s->plasma_name, 3);
+		s->deco_dir = scan_kde(c, 4, nm, 0);
+	} else if ((cf = scan_kde(c, 2, nm, 0))) {
 		ini_r(c->st, "Theme", tk, v, 2);
-		s->so = 1;
-		f[3] = copy_string(scol(pb(cf), sb));
-		f[6] = cf;
-		f[2] = copy_string(v[0] ? v[0] : "oxygen");
-		f[5] = scan_kde(c, 1, f[2], 0);
+		s->scheme_only = 1;
+		s->color_name = copy_string(scol(pb(cf), sb));
+		s->color_file = cf;
+		s->plasma_name = copy_string(v[0] ? v[0] : "oxygen");
+		s->plasma_dir = scan_kde(c, 1, s->plasma_name, 0);
 		id = scan_kde(c, 3, v[1], 0);
 		frv(v, 2);
 	} else {
-		frv(f, 11);
-		free(s);
+		spec_free(s);
 		return 1;
 	}
 	for (i = 0; i < 3 && !id; i++)
 		id = scan_kde(c, 3, fb[i], 0);
-	I(id,
-	  (f[4] = copy_string(EQ(pb(id), "oxygen-icons") ? "oxygen" : pb(id)),
-	   f[9] = id));
+	if (id) {
+		s->icon_name = copy_string(
+			EQ(pb(id), "oxygen-icons") ? "oxygen" : pb(id));
+		s->icon_dir = id;
+	}
 	*out = s;
 	return 0;
 }
@@ -1166,18 +1202,17 @@ static int
 res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
          struct spec **pre, struct spec **out)
 {
-	static const char *cs[3] = { "104", "112", "132" };
 	struct spec *s = 0;
-	char db[PATH_MAX], bn[256], *hkp, *in = 0, *sb, *dc, **f;
+	char db[PATH_MAX], bn[256], *hkp, *in = 0, *sb, *dc;
 	const char *lp = "libplasma";
-	int got = 0, rc, fr, i;
+	int got = 0, rc, fr;
 	*out = 0;
 	I(dl, *dl = 0);
 	if (pre && *pre) {
 		s = *pre;
 		*pre = 0;
-		free(s->f[0]);
-		s->f[0] = copy_string(nm);
+		free(s->name);
+		s->name = copy_string(nm);
 	} else if ((rc = res_loc(nm, c, &s))) {
 		RV(!ft, 1);
 		RV((fr = fetch_kde(c, nm, "722x104x112", 1, &got, &in)),
@@ -1185,44 +1220,57 @@ res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
 		I((rc = res_loc(nm, c, &s)) && NE(in),
 		  rc = res_loc(in, c, &s));
 		RV((free(in), rc), 1);
-		free(s->f[0]);
-		s->f[0] = copy_string(nm);
+		free(s->name);
+		s->name = copy_string(nm);
 	}
-	f = s->f;
 	if (ft) {
-		for (i = 0; i < 3; i++)
-			G(ens_c(c, f[2 + i], cs[i], i + 1,
-			        &f[i == 2 ? 9 : 5 + i], &got) < 0,
-			  fail);
-		G(f[5] && !H("breeze", 1) && fetch_tars(c, &lp, 1, &got),
+		G(ens_c(c, s->plasma_name, "104", 1, &s->plasma_dir, &got) < 0,
+		  fail);
+		G(ens_c(c, s->color_name, "112", 2, &s->color_file, &got) < 0,
+		  fail);
+		G(ens_c(c, s->icon_name, "132", 3, &s->icon_dir, &got) < 0,
+		  fail);
+		G(s->plasma_dir && !H("breeze", 1) &&
+		          fetch_tars(c, &lp, 1, &got),
 		  fail);
 	}
-	I(!f[7] && NE(f[3]) && NE(f[6]) && sfx(f[3], "dark", 1) &&
-	          strlen(f[3]) > 4,
-	  (snprintf(bn, 256, "%.*s", (int)(strlen(f[3]) - 4), f[3]),
-	   (sb = scan_kde(c, 2, bn, 0)) && !EQ(sb, f[6]) ?
-	           (void)(f[7] = f[6], f[6] = sb) :
-	           free(sb)));
+	if (!s->scheme_color_file && NE(s->color_name) && NE(s->color_file) &&
+	    sfx(s->color_name, "dark", 1) && strlen(s->color_name) > 4) {
+		snprintf(bn, 256, "%.*s", (int)(strlen(s->color_name) - 4),
+		         s->color_name);
+		sb = scan_kde(c, 2, bn, 0);
+		if (sb && !EQ(sb, s->color_file)) {
+			s->scheme_color_file = s->color_file;
+			s->color_file = sb;
+		} else {
+			free(sb);
+		}
+	}
 	if (c->deco) {
 		G(!(dc = scan_kde(c, 4, c->deco, 0)) && ft &&
 		          ens_c(c, c->deco, "717x114", 4, &dc, &got) < 0,
 		  fail);
 		EG(!dc, fail, "decoration not found: %s", c->deco);
-		free(f[10]);
-		f[10] = dc;
-	} else
-		I(!f[10] && f[2], f[10] = scan_kde(c, 4, f[2], 0));
-	I(f[5] && hc(f[5], "colors", 0), f[8] = pathf("%s/colors", f[5]));
+		free(s->deco_dir);
+		s->deco_dir = dc;
+	} else if (!s->deco_dir && s->plasma_name) {
+		s->deco_dir = scan_kde(c, 4, s->plasma_name, 0);
+	}
+	if (s->plasma_dir && hc(s->plasma_dir, "colors", 0))
+		s->plasma_colors = pathf("%s/colors", s->plasma_dir);
 	I(dl, *dl = got);
 	I(ft && !got,
 	  STEPF("Loading %s sources from %s...\n", nm,
-	        dpath(c->vd && f[5] && mak4_starts(f[5], c->vd) ? c->vd :
-	                                                          c->kd,
+	        dpath(c->vd && s->plasma_dir &&
+	                              mak4_starts(s->plasma_dir, c->vd) ?
+	                      c->vd :
+	                      c->kd,
 	              db)));
 	*out = s;
 	return 0;
 fail:
-	return frv(f, 11), free(s), -1;
+	spec_free(s);
+	return -1;
 }
 static int
 swap_as(const struct ctx *c, const char *src)
@@ -1285,21 +1333,26 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	            { 0, 1, 1, 0, ".panel-solid.log", "panel-export solid" },
 	            { 1, 0, 3, "[2/5] Exporting task frames...", ".tasks.log",
 		      "tasks-export" } };
-	char *const *f = s->f, bn[4][PATH_MAX], out[8][PATH_MAX], st[PATH_MAX],
-		    pc[PATH_MAX], src[PATH_MAX], *bd, *tb, *fb[4];
+	char bn[4][PATH_MAX], out[8][PATH_MAX], st[PATH_MAX], pc[PATH_MAX],
+		src[PATH_MAX], *bd, *tb, *fb[4];
 	struct ex x = { { { 0 } }, 0, 0, st, c->vb };
 	struct vec env = { 0 }, a = { 0 };
-	const char *fin = st, *pin = f[5] ? f[5] : f[2],
-		   *cf = f[6] ? f[6] : f[8],
-		   *pcol = !s->so && f[8] ? f[8] : cf,
-		   *scol = f[7] ? f[7] : cf, *nm, *dp;
+	const char *fin = st,
+		   *pin = s->plasma_dir ? s->plasma_dir : s->plasma_name,
+		   *cf = s->color_file ? s->color_file : s->plasma_colors,
+		   *pcol = !s->scheme_only && s->plasma_colors ?
+		                   s->plasma_colors :
+		                   cf,
+		   *scol = s->scheme_color_file ? s->scheme_color_file : cf,
+		   *nm, *dp;
 	size_t i;
 	int rc = -1, ok = 0, m, irc, k;
-	RV(!c->as || !NE(pin), -errf("missing data dir or theme: %s", f[0]));
+	RV(!c->as || !NE(pin),
+	   -errf("missing data dir or theme: %s", s->name));
 	for (i = 0; i < 4; i++) {
-		nm = i == 2 && f[10] ? "aurorae-export" : bns[i];
+		nm = i == 2 && s->deco_dir ? "aurorae-export" : bns[i];
 		RV(!SN(bn[i], PATH_MAX, "%s/build/%s", c->rt, nm) ||
-		           ((i < 3 || f[9]) && access(bn[i], X_OK)),
+		           ((i < 3 || s->icon_dir) && access(bn[i], X_OK)),
 		   -errf("missing exporter under %s/build", c->rt));
 	}
 	RV(!SN(st, PATH_MAX, "%s/.stage.%d", c->da, (int)getpid()), -1);
@@ -1325,20 +1378,22 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 		mak4_vpushm((&a), "--data-dir", c->da, (char *)0);
 		PCF(&a, c, pcol, scol);
 		mak4_vpushm((&a), pin, out[fr[i].oi], (char *)0);
-		G(start_j(&x, &a, fr[i].l, fr[i].lb, f[0]) < 0, fail);
+		G(start_j(&x, &a, fr[i].l, fr[i].lb, s->name) < 0, fail);
 	}
 	STEP("[3/5] Exporting window buttons...");
 	vpush(&a, bn[2]);
-	I(f[10], (PCF(&a, c, pcol, scol), vpush(&a, f[10])));
+	I(s->deco_dir, (PCF(&a, c, pcol, scol), vpush(&a, s->deco_dir)));
 	vpush(&a, out[4]);
-	I(!f[10] && NE(cf), (vpush(&a, cf), I(NE(f[7]), vpush(&a, f[7]))));
+	I(!s->deco_dir && NE(cf),
+	  (vpush(&a, cf),
+	   I(NE(s->scheme_color_file), vpush(&a, s->scheme_color_file))));
 	G(start_j(&x, &a, ".buttons.log",
-	          f[10] ? "aurorae-export" : "buttons-export",
-	          f[10] ? f[10] : f[0]) < 0,
+	          s->deco_dir ? "aurorae-export" : "buttons-export",
+	          s->deco_dir ? s->deco_dir : s->name) < 0,
 	  fail);
 	STEP("[4/5] Exporting tray and app icons...");
-	if (f[9]) {
-		tb = mak4_resolve_icon_table(c->rt, f[4],
+	if (s->icon_dir) {
+		tb = mak4_resolve_icon_table(c->rt, s->icon_name,
 		                             (const char *const *)c->dirs.v,
 		                             c->dirs.n);
 		I(tb && !mak4_stat_is(tb, S_IFREG), (free(tb), tb = 0));
@@ -1349,7 +1404,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 			mak4_vpushm((&a), bn[3], (m ? "icons" : "tray"),
 			            (char *)0);
 			for (k = m; k < 2; k++) {
-				const char *tg = k ? f[9] : pin,
+				const char *tg = k ? s->icon_dir : pin,
 					   *ff = k ? "--fallback-icons" :
 					             "--fallback-plasma",
 					   *f0 = fb[k * 2],
@@ -1369,7 +1424,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 			irc = start_j(&x, &a, m ? ".icons.log" : ".tray.log",
 			              m ? "icon-export icons" :
 			                  "icon-export tray",
-			              f[0]);
+			              s->name);
 		}
 		free(tb);
 		frv(fb, 4);
@@ -1377,7 +1432,8 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	}
 	G(wait_ex(&x) < 0, fail);
 	if (SN(pc, PATH_MAX, "%s/%s", out[0], "plasmarc")) {
-		ok = f[5] && SN(src, PATH_MAX, "%s/%s", f[5], "plasmarc") &&
+		ok = s->plasma_dir &&
+		     SN(src, PATH_MAX, "%s/%s", s->plasma_dir, "plasmarc") &&
 		     mak4_stat_is(src, S_IFREG) && !mak4_copy_tree(src, pc, 1);
 		for (i = 0; !ok && i < c->dirs.n; i++)
 			ok = SN(src, PATH_MAX, "%s/%s", c->dirs.v[i],
@@ -1393,8 +1449,8 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 		  ok = !watomic(pc, "[BlurBehindEffect]\nenabled=true\n"));
 	}
 	EG(!ok || !CLCP(out[0], out[2]), fail, "stage dock assets failed");
-	bd = pathf("name=%s\naccent=%s\ndecoration=%s\nversion=%s\n", f[0],
-	           c->ha ? c->hex : "", NV(f[10]), CACHE_TAG);
+	bd = pathf("name=%s\naccent=%s\ndecoration=%s\nversion=%s\n", s->name,
+	           c->ha ? c->hex : "", NV(s->deco_dir), CACHE_TAG);
 	ok = !watomic(out[7], bd);
 	free(bd);
 	EG(!ok, fail, "write theme.meta failed");
@@ -1419,7 +1475,7 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 				   "\2\3\4\2\0\5\3\2\1";
 	static const double dk[3] = { 35. / 255, 38. / 255, 41. / 255 };
 	const char *sp = mak4_stat_is(dst, S_IFREG) ? dst : tpl, *srcs[2];
-	char *const *f = s->f, *raw, *tx[2] = { 0 }, val[128];
+	char *raw, *tx[2] = { 0 }, val[128];
 	struct mak4_sb sb = { 0 };
 	CFTypeRef cfg, tc;
 	struct kde_rgb cr;
@@ -1431,8 +1487,11 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 	cfg = json_decode(raw);
 	free(raw);
 	RV(!IS_T(cfg, Dictionary), (jfree(cfg), errf("invalid JSON: %s", sp)));
-	srcs[0] = s->so ? (f[7] ? f[7] : f[6]) : f[8],
-	srcs[1] = s->so ? f[8] : f[6];
+	srcs[0] = s->scheme_only ?
+	                  (s->scheme_color_file ? s->scheme_color_file :
+	                                          s->color_file) :
+	                  s->plasma_colors;
+	srcs[1] = s->scheme_only ? s->plasma_colors : s->color_file;
 	for (i = 0; i < 2; i++)
 		I((tx[i] = NE(srcs[i]) && !(i && srcs[0] &&
 		                            EQ(srcs[1], srcs[0])) ?
@@ -1453,7 +1512,7 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 	if (any)
 		I(!have[3] && have[1],
 		  (memcpy(cols[3], cols[1], 24), have[3] = 1));
-	else if ((NEQ(f[0], "oxygen") || NEQ(f[0], "org.kde.oxygen")) &&
+	else if ((NEQ(s->name, "oxygen") || NEQ(s->name, "org.kde.oxygen")) &&
 	         mak4_stat_is(tpl, S_IFREG)) {
 		raw = read_text(tpl), tc = raw ? json_decode(raw) : 0,
 		free(raw);
@@ -1513,7 +1572,7 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		   *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0, *hf;
 	char dd[PATH_MAX], dr[1024], p[PATH_MAX], mt[PATH_MAX], db[PATH_MAX],
 		td[PATH_MAX], lg[PATH_MAX] = "", ck_buf[PATH_MAX], ax[32] = "";
-	char *st[7], *lr[3] = { 0 }, *ld, *raw, *cdir = 0, *cc = 0, *bd, **f;
+	char *st[7], *lr[3] = { 0 }, *ld, *raw, *cdir = 0, *cc = 0, *bd;
 	CFTypeRef cfg;
 	double rgb[3];
 	uint64_t t0;
@@ -1653,9 +1712,9 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	use_nm = nm.data;
 	oxy = NEQ(use_nm, "oxygen") || NEQ(use_nm, "org.kde.oxygen");
 	if (!res_loc(nm.data, &c, &lsp))
-		ck = NE(lsp->f[1]) ? lsp->f[1] :
-		     NE(lsp->f[2]) ? lsp->f[2] :
-		                     lsp->f[3],
+		ck = NE(lsp->lnf_id)      ? lsp->lnf_id :
+		     NE(lsp->plasma_name) ? lsp->plasma_name :
+		                            lsp->color_name,
 		I(NE(ck) && NEQ(nm.data, ck),
 		  (snprintf(ck_buf, sizeof(ck_buf), "%s", ck),
 		   use_nm = ck_buf)),
@@ -1672,18 +1731,19 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		EG(swap_as(&c, cdir) < 0, sw_out, "load cached assets");
 		if (res_spec(use_nm, &c, 0, &dl, &lsp, &sp)) {
 			sp = ecalloc(1, sizeof(*sp));
-			sp->f[0] = copy_string(use_nm);
-			I(oxy, (sp->f[1] = copy_string("org.kde.oxygen"),
-			        sp->f[2] = copy_string("oxygen"),
-			        sp->f[3] = copy_string("OxygenDark"),
-			        sp->f[4] = copy_string("oxygen")));
+			sp->name = copy_string(use_nm);
+			if (oxy) {
+				sp->lnf_id = copy_string("org.kde.oxygen");
+				sp->plasma_name = copy_string("oxygen");
+				sp->color_name = copy_string("OxygenDark");
+				sp->icon_name = copy_string("oxygen");
+			}
 		}
 	} else {
 		EG((rrc = res_spec(use_nm, &c, 1, &dl, &lsp, &sp)) > 0, sw_out,
 		   "unknown theme: %s", use_nm);
 		G(rrc < 0 || exp_assets(&c, sp, cdir) < 0, sw_out);
 	}
-	f = sp->f;
 	STEP("[5/5] Applying theme...");
 	EG(!NE(c.pj), sw_out, "no panel.json");
 	G(!SN(p, PATH_MAX, "%s/%s", c.rt, "config/panel.json") ||
@@ -1696,8 +1756,10 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		"[Theme]\nname=%s\nlook_and_feel=%s\nplasma_theme=%s\n"
 		"color_scheme=%s\ncolor_file=%s\nicon_theme=%s\ndecoration=%"
 		"s\naccent=%s\n",
-		NV(f[0]), NV(f[1]), NV(f[2]), NV(f[3]), f[6] ? f[6] : NV(f[8]),
-		NV(f[4]), NV(f[10]), c.ha ? c.hex : "");
+		NV(sp->name), NV(sp->lnf_id), NV(sp->plasma_name),
+		NV(sp->color_name),
+		sp->color_file ? sp->color_file : NV(sp->plasma_colors),
+		NV(sp->icon_name), NV(sp->deco_dir), c.ha ? c.hex : "");
 	rrc = watomic(c.st, bd);
 	free(bd);
 	EG(rrc < 0, sw_out, "write %s", c.st);
@@ -1792,12 +1854,15 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		}
 	}
 	I(c.ha, snprintf(ax, 32, " (accent %s)", c.hex));
-	STEPF("Theme: %s%s%s (%.2fs)\n", f[0], ax, rel ? " (reloaded)" : "",
-	      (double)(mak4_now_ms() - t0) / 1000.);
+	STEPF("Theme: %s%s%s (%.2fs)\n", sp->name, ax,
+	      rel ? " (reloaded)" : "", (double)(mak4_now_ms() - t0) / 1000.);
 	rc = 0;
 sw_out:
-	I(*lg, unlink(lg)), I(lsp, (frv(lsp->f, 11), free(lsp))),
-		I(sp, (frv(sp->f, 11), free(sp))), free(cdir);
+	if (*lg)
+		unlink(lg);
+	spec_free(lsp);
+	spec_free(sp);
+	free(cdir);
 done:
 	for (i = 0; i < 12; i++)
 		free((&c.rt)[i]);
