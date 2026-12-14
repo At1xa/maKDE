@@ -561,6 +561,7 @@ run_body(void *ctx)
 	MSG1(void, view, "setSurfaceConfiguration:", id, cfg);
 	resize_layout(window, view, 800, 48);
 	MSG1(void, view, "setDrawsChrome:", BOOL, NO);
+	MSG1(void, view, "setDrawsBackground:", BOOL, NO);
 	MSG1(void, view, "setMenuEnd:", CGFloat, 180.0);
 	MSG1(void, view, "setStatusStart:", CGFloat, 650.0);
 	MSG(void, view, "layoutSubtreeIfNeeded");

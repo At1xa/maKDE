@@ -816,7 +816,6 @@ preview_set_draws_chrome(id self, SEL cmd, BOOL value)
 
 	(void)cmd;
 	preview_apply_draws_chrome(self, draws);
-	preview_apply_draws_background(self, draws);
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
