@@ -26,6 +26,7 @@
 #include "../objc-hook.h"
 #include "../objc.h"
 #include "../text-line.h"
+#include "dock-items.h"
 #include "icon-highlight.h"
 #include "task-applet.h"
 
@@ -726,30 +727,6 @@ push_graphics_context(CGContextRef ctx)
 	return context;
 }
 
-/* Dock sub_10003dfc8: set size and scale on a descriptor, prepare it,
- * take imageForImageDescriptor:'s CGImage, and skip placeholders. */
-static CGImageRef
-isicon_image(id icon, double pt, double scale)
-{
-	Class descriptor_type = objc_getClass("ISImageDescriptor");
-	id desc, img;
-	CGImageRef raw, cg = 0;
-
-	if (!icon || !descriptor_type ||
-	    !(desc = MID(MID((id)descriptor_type, "alloc"), "init")))
-		return 0;
-	MV1(desc, "setSize:", CGSize, CGSizeMake(pt, pt));
-	MV1(desc, "setScale:", CGFloat, scale);
-	MV1(icon, "prepareImagesForImageDescriptors:", id,
-	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, desc));
-	img = MSG1(id, icon, "imageForImageDescriptor:", id, desc);
-	if (img && !MB(img, "placeholder") &&
-	    (raw = MSG(CGImageRef, img, "CGImage")))
-		cg = CGImageRetain(raw);
-	CFRelease(desc);
-	return cg;
-}
-
 /* Smallest themed PNG covering px, else the largest. */
 static CGImageRef
 directory_icon_image(id dir, size_t px)
@@ -834,7 +811,7 @@ url_icon_image(id url_string, double pt, double scale, int highlighted)
 		            "initWithType:", id,
 		            STR("com.apple.web-internet-location"));
 	if (icon) {
-		cg = isicon_image(icon, pt, scale);
+		cg = mak4_isicon_image(icon, pt, scale);
 		CFRelease(icon);
 	}
 	if (cg) {

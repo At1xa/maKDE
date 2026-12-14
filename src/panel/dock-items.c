@@ -1491,8 +1491,8 @@ menu_bitmap_context(size_t w, size_t h)
 
 /* Dock sub_10003dfc8: set size and scale on a descriptor, prepare it,
  * take imageForImageDescriptor:'s CGImage, and skip placeholders. */
-static CGImageRef
-menu_isicon_image(id icon, double pt, double sc)
+CGImageRef
+mak4_isicon_image(id icon, double pt, double sc)
 {
 	Class dc = objc_getClass("ISImageDescriptor");
 	id desc, img;
@@ -1569,7 +1569,7 @@ menu_image(id icon, CGImageRef cg, id ns)
 
 	for (i = 0; i < 2; i++) {
 		if (icon)
-			src = menu_isicon_image(icon, MENU_ICON_PT, scs[i]);
+			src = mak4_isicon_image(icon, MENU_ICON_PT, scs[i]);
 		else if (cg)
 			src = CGImageRetain(cg);
 		else
