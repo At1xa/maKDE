@@ -16,6 +16,7 @@ struct mak4_space_target {
 #define mak4_space_key(t, k)                               \
         snprintf(k, 48, "%u:%llu", (unsigned)(t)->display, \
                  (unsigned long long)(t)->space)
+void mak4_space_clear_display_cache(void);
 uint64_t mak4_sc(int, uintptr_t, const char *);
 int mak4_native_menubar_height(uint32_t);
 id mak4_native_managed_displays(void);

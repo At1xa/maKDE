@@ -426,9 +426,10 @@ build/assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | 
 	$(TS_SH); PLASMA_DIR="$$pd" ICON_DIR="$$it" COLOR_FILE="$$cf" MAK4_VENDOR_DIR="$$vd" ./build/icon-export icons --icons "$$it" --plasma "$$pd" $${colors:+--colors "$$colors"} --out build/assets/icons places/folder places/start-here-kde places/user-trash places/user-trash-full
 
 # --- tests (no privileged writes) ---
-build/surface.o: src/menubar/surface.c src/objc.h src/objc-hook.h src/dock/frame.h src/dock/frame-piece.h src/menubar/image-uuid.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-query.h src/panel/window-spaces.h
+build/surface.o: src/menubar/surface.c src/objc.h src/objc-hook.h src/dock/frame.h src/dock/frame-piece.h src/menubar/image-uuid.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/spaces.h
+build/spaces.o: src/menubar/spaces.c src/objc.h src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-query.h src/panel/window-spaces.h
 build/menubar-ipc.o: src/menubar/menubar-ipc.c src/objc.h src/menubar/menubar-ipc.h src/menubar/remote.h
-MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/popup.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
+MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 build/panel-background-test: tests/panel-background.c src/panel/window-query.h src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
@@ -545,7 +546,7 @@ build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/a
 build/panel-items: src/panel/remote-view.h build/remote-view.o
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/native-titles.o \
-    build/dock-frame.o build/surface.o build/popup.o build/popup-session.o build/menubar-ipc.o build/image-uuid.o \
+    build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-session.o build/menubar-ipc.o build/image-uuid.o \
     build/menu-model.o build/native-events.o \
     build/calls.o \
     build/window-query.o
@@ -852,7 +853,7 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/dock-objc.h src/objc.h src/objc-hook.h src/inject/calls.h
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/remote-view.o build/task-applet.o build/panel-host.o
-OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/surface.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o
+OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(filter %.c,$^) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build
@@ -1002,8 +1003,8 @@ test-notification-owner: build/notification-owner-test
 	./build/notification-owner-test /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
 build/status-tracking-input-test: tests/status-tracking-input.c build/status-transport.o
 	$(C99S) -fblocks tests/status-tracking-input.c build/status-transport.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
-build/panel-material-test: tests/panel-material.c src/menubar/panel-geometry.h src/menubar/surface.h build/surface.o build/image-uuid.o build/dock-frame.o build/window-query.o
-	$(C99) tests/panel-material.c build/surface.o build/image-uuid.o build/dock-frame.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
+build/panel-material-test: tests/panel-material.c src/menubar/panel-geometry.h src/menubar/surface.h build/surface.o build/spaces.o build/image-uuid.o build/dock-frame.o build/window-query.o
+	$(C99) tests/panel-material.c build/surface.o build/spaces.o build/image-uuid.o build/dock-frame.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
 build/handoff-protocol.o: src/dock/handoff-protocol.c src/dock/handoff-protocol.h
 build/server-handoff.o: src/dock/server-handoff.c src/dock/server-handoff.h src/dock/protocol.h
 build/universal-owner.o: tests/universal-owner.c tests/universal-owner.h src/menubar/skylight-build.h
