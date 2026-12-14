@@ -753,6 +753,57 @@ test_bottom_fullscreen_invariants(const char *root)
 		method_setImplementation(pb_m, pb_orig);
 }
 
+static void
+test_host_owners(void)
+{
+	struct mak4_host_state state = { 0 };
+	struct mak4_status_layout layout = { UINT64_MAX, 30, 1, 0 };
+	struct mak4_host_status_entry *entry;
+	char msg[160];
+	double end;
+	int i;
+
+	for (i = 1; i <= 32; i++) {
+		mak4_host_status_register(&state, i);
+		CHECK(mak4_host_menu_end_set(&state, i, i + 0.5));
+	}
+	CHECK(state.status_count == 32 && state.menu_count == 32);
+	entry = &state.statuses[0];
+	CHECK(!mak4_host_status_message(entry, layout, msg, 4));
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	CHECK(!strcmp(msg, "1 0.00 0.00 30.00 1 18446744073709551615 0"));
+	/* Until delivery succeeds, the same layout must be retried. */
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	mak4_host_status_mark_sent(&state, 0, 1, layout);
+	CHECK(!mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	layout.visible = 0;
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	layout.visible = 1;
+	layout.overview = 1;
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	layout.overview = 0;
+	layout.thickness++;
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	layout.thickness--;
+	layout.parent--;
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	layout.parent++;
+	mak4_host_status_invalidate(&state, 1);
+	CHECK(mak4_host_status_message(entry, layout, msg, sizeof(msg)));
+	mak4_host_status_mark_sent(&state, 0, 1, layout);
+	mak4_host_status_register(&state, 1);
+	CHECK(state.status_count == 32 && !entry->valid);
+	mak4_host_status_remove(&state, 1);
+	mak4_host_status_mark_sent(&state, 0, 1, layout);
+	CHECK(entry->pid == 2 && !entry->valid);
+	CHECK(!mak4_host_menu_end_set(&state, 1, 1.5));
+	CHECK(mak4_host_menu_end_erase(&state, 1));
+	CHECK(!mak4_host_menu_end_erase(&state, 1));
+	CHECK(mak4_host_menu_end_get(&state, 32, &end) && end == 32.5);
+	mak4_host_state_clear(&state);
+	CHECK(!state.menu_count && !state.status_count);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -762,6 +813,7 @@ main(int argc, char **argv)
 	int rc;
 
 	MSG1(BOOL, app, "setActivationPolicy:", long, 2L);
+	test_host_owners();
 	test_host_poses_invariant();
 	test_space_targets_equal_invariant();
 	test_space_reveal_default_error_reset();

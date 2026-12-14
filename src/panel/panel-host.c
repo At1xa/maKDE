@@ -3177,10 +3177,10 @@ host_apply_menu_end(id self, double end, pid_t pid, id surfaces,
 	HS *s = host_state(self);
 	id key = INT(pid);
 	if (end < 0) {
-		BOOL ch = MH(menu_end_has)(&s->host_state, pid) != 0;
+		BOOL changed = MH(menu_end_erase)(&s->host_state, pid) != 0;
 		DDEL(s->menu_surfaces, key);
-		MH(menu_end_erase)(&s->host_state, pid);
-		return host_release_idle_owner(self, pid), ch;
+		host_release_idle_owner(self, pid);
+		return changed;
 	}
 	if (update_menus)
 		DSET(s->menu_surfaces, key, surfaces);
@@ -3513,24 +3513,26 @@ static void
 host_post_status_layout(id self)
 {
 	HS *s = host_state(self);
+	struct mak4_host_state *state = &s->host_state;
+	struct mak4_status_layout layout;
 	SPT target = { 0 };
 	id window;
-	int thickness;
-	BOOL visible;
 	size_t i;
-	if (!s->coordinates_status ||
+
+	if (!s->coordinates_status || !state->status_count ||
 	    !(window = host_current_window(self, &target)))
 		return;
-	thickness = host_tray_thickness(self), visible = mak4_visible(window);
-	for (i = 0; i < s->host_state.status_count; i++) {
-		pid_t pid = s->host_state.statuses[i].pid;
+	layout.parent = target.parent;
+	layout.thickness = host_tray_thickness(self);
+	layout.visible = !!mak4_visible(window);
+	layout.overview = !!HOST_OV(s);
+	for (i = 0; i < state->status_count; i++) {
+		pid_t pid = state->statuses[i].pid;
 		char msg[160];
 		int direct;
-		snprintf(msg, sizeof(msg), "%d %.2f %.2f %.2f %d %llu %d", pid,
-		         0.0, 0.0, (double)thickness, visible ? 1 : 0,
-		         (unsigned long long)target.parent,
-		         HOST_OV(s) ? 1 : 0);
-		if (!strcmp(MH(status_sent)(&s->host_state, pid), msg))
+
+		if (!MH(status_message)(&state->statuses[i], layout, msg,
+		                        sizeof(msg)))
 			continue;
 		direct = ST(host_command_pid)(s->tray_transport, pid,
 		                              "remote-status-layout", msg);
@@ -3540,8 +3542,9 @@ host_post_status_layout(id self)
 			    "remote-status-layout", STR(msg)))
 			DISTPOST(STR("org.mak4.panel.status-layout"),
 			         STR(msg));
+		/* Zero means the direct send failed and needs a retry. */
 		if (direct != 0)
-			MH(status_mark_sent)(&s->host_state, pid, msg);
+			MH(status_mark_sent)(state, i, pid, layout);
 	}
 }
 
@@ -3637,14 +3640,16 @@ host_status_changed(id self, id object)
 	ASN(&s->tray_layout, nil);
 	if (width < 0) {
 		id key = INT(pid);
-		DDEL(s->status_rebinds, key),
-			MH(status_remove)(&s->host_state, pid);
-		DDEL(s->tray_surfaces, key), DDEL(s->tray_pixels, key);
-		host_refresh_fade(self, s), host_release_idle_owner(self, pid);
-	} else
-		MH(status_add)(&s->host_state, pid),
-			MH(status_invalidate)(&s->host_state, pid),
-			host_watch_owner(self, pid);
+		DDEL(s->status_rebinds, key);
+		MH(status_remove)(&s->host_state, pid);
+		DDEL(s->tray_surfaces, key);
+		DDEL(s->tray_pixels, key);
+		host_refresh_fade(self, s);
+		host_release_idle_owner(self, pid);
+	} else {
+		MH(status_register)(&s->host_state, pid);
+		host_watch_owner(self, pid);
+	}
 	host_dirty_measure(self);
 }
 static void

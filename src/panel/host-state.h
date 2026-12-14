@@ -1,13 +1,20 @@
-/* Requires stddef.h, sys/types.h, docking.h, panel-geometry.h and spaces.h. */
+/* Requires stddef.h, stdint.h, sys/types.h, docking.h, panel-geometry.h and
+ * spaces.h. */
 
 struct mak4_host_menu_end {
 	pid_t pid;
 	double end;
 };
 
+struct mak4_status_layout {
+	uint64_t parent;
+	int thickness, visible, overview;
+};
+
 struct mak4_host_status_entry {
 	pid_t pid;
-	char *sent;
+	int valid;
+	struct mak4_status_layout sent;
 };
 
 struct mak4_host_state {
@@ -21,19 +28,20 @@ void mak4_host_state_clear(struct mak4_host_state *state);
 
 int mak4_host_menu_end_has(const struct mak4_host_state *state, pid_t pid);
 int mak4_host_menu_end_get(const struct mak4_host_state *state, pid_t pid,
-    double *end);
+                           double *end);
 int mak4_host_menu_end_set(struct mak4_host_state *state, pid_t pid,
-    double end);
-void mak4_host_menu_end_erase(struct mak4_host_state *state, pid_t pid);
+                           double end);
+int mak4_host_menu_end_erase(struct mak4_host_state *state, pid_t pid);
 
 int mak4_host_status_has(const struct mak4_host_state *state, pid_t pid);
-void mak4_host_status_add(struct mak4_host_state *state, pid_t pid);
+void mak4_host_status_register(struct mak4_host_state *state, pid_t pid);
 void mak4_host_status_remove(struct mak4_host_state *state, pid_t pid);
 void mak4_host_status_invalidate(struct mak4_host_state *state, pid_t pid);
-const char *mak4_host_status_sent(const struct mak4_host_state *state,
-    pid_t pid);
-void mak4_host_status_mark_sent(struct mak4_host_state *state, pid_t pid,
-    const char *message);
+int mak4_host_status_message(const struct mak4_host_status_entry *entry,
+                             struct mak4_status_layout layout, char *msg,
+                             size_t cap);
+void mak4_host_status_mark_sent(struct mak4_host_state *state, size_t index,
+                                pid_t pid, struct mak4_status_layout layout);
 
 int mak4_host_disposable_owner(pid_t pid);
 void mak4_host_status_state_dir_for(const char *name, char *out, size_t cap);
