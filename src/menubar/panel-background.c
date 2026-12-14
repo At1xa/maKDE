@@ -751,8 +751,10 @@ apply_nine_slice(id host, CGRect pr, PA *assets, unsigned borders, CGFloat sc,
 	double w = pr.size.width, h = pr.size.height;
 	id subs, ctr, mr;
 	mak4_set_frame_if(host, pr);
-	SSC(host, sc);
-	SCNT(host, NULL);
+	if (upd) {
+		SSC(host, sc);
+		SCNT(host, NULL);
+	}
 	if (!fa || !side || w <= 0.0 || h <= 0.0 ||
 	    !mak4_frame_assets_layout(fa, side, w, h, borders, parts,
 	                              &composed, mparts, NULL, 0)) {
@@ -760,14 +762,19 @@ apply_nine_slice(id host, CGRect pr, PA *assets, unsigned borders, CGFloat sc,
 			MV1(host, "setSublayers:", id, nil);
 		return SBG(host, with_bg ? fb : NULL);
 	}
-	SBG(host, NULL);
+	if (upd)
+		SBG(host, NULL);
 	subs = apply_pieces(host, parts, h, sc, upd);
 	ctr = mak4_at(subs, MAK4_FRAME_CENTER);
 	if (composed) {
-		if (!(mr = MID(ctr, "mask")))
-			MV1(ctr, "setMask:", id, ((mr = mk_layer("CALayer"))));
+		if (!(mr = MID(ctr, "mask"))) {
+			mr = mk_layer("CALayer");
+			MV1(ctr, "setMask:", id, mr);
+			SSC(mr, sc);
+		} else if (upd) {
+			SSC(mr, sc);
+		}
 		mak4_set_frame_if(mr, CGRectMake(0, 0, w, h));
-		SSC(mr, sc);
 		apply_pieces(mr, mparts, h, sc, upd);
 	} else if (MID(ctr, "mask"))
 		MV1(ctr, "setMask:", id, nil);
@@ -880,8 +887,13 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 	                cg.window.w, cg.window.h);
 	pr = local_rect(wr, sl->base_frame, cg.frame.x, cg.frame.y, cg.frame.w,
 	                cg.frame.h);
-	wk = sl->floating && !sl->fullscreen && pose > 1e-6,
-	swap = force || wk != sl->endpoint_kind,
+	wk = sl->floating && !sl->fullscreen && pose > 1e-6;
+	swap = force || wk != sl->endpoint_kind;
+	if (!force && !swap && CGRectEqualToRect(pr, sl->current_panel_rect) &&
+	    cg.borders == sl->current_borders) {
+		sl->pose = pose;
+		return;
+	}
 	mimg = wk ? sl->floating_mask : sl->docked_mask;
 	mak4_set_frame_if(sl->effect, pr);
 	if (swap) {
@@ -922,12 +934,14 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		crop = CGRectMake(st->crop.x / ts[0],
 		                  1.0 - (st->crop.y + st->crop.h) / ts[1],
 		                  st->crop.w / ts[0], st->crop.h / ts[1]);
-		SHID(tile, NO);
+		if (force || MB(tile, "isHidden")) {
+			SHID(tile, NO);
+			SCNT(tile, tiles->tiles[t]);
+			SSC(tile, sl->scale);
+		}
 		mak4_set_frame_if(tile, local_rect(wr, sl->base_frame,
 		                                   st->dest.x, st->dest.y,
 		                                   st->dest.w, st->dest.h));
-		SCNT(tile, tiles->tiles[t]);
-		SSC(tile, sl->scale);
 		if (!CGRectEqualToRect(MRECT(tile, "contentsRect"), crop))
 			MV1(tile, "setContentsRect:", CGRect, crop);
 	}
@@ -943,7 +957,7 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		SHID(sl->opaque_layer,
 		     MSG(float, sl->opaque_layer, "opacity") == 0.0f &&
 		             !MSG1(id, sl->opaque_layer, "animationForKey:",
-		                   id, STR("panelOpacity")));
+		                   id, (id)CFSTR("panelOpacity")));
 	}
 	sl->pose = pose;
 	sl->endpoint_kind = wk;
