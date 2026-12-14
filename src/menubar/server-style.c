@@ -9,6 +9,7 @@
 #include <ptrauth.h>
 #include <stdio.h>
 #include <string.h>
+#include "../dock/frame.h"
 #include "../inject/calls.h"
 #include "../objc.h"
 #include "arm64-match.h"
@@ -103,6 +104,85 @@ static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER;
 static struct mak4_style_cfg scfg;
 static int sstate; /* bit 0 = active, bit 1 = dark (mutated under slk) */
 static struct {
+	char dir[512], side[8];
+	struct mak4_frame_assets *fa;
+	int failed;
+	struct {
+		double w, h, sc;
+		CGImageRef img;
+	} cache[4];
+	size_t next;
+} theme;
+
+static void
+theme_cache_clear(void)
+{
+	size_t i;
+	if (theme.fa) {
+		mak4_frame_assets_close(theme.fa);
+		theme.fa = NULL;
+	}
+	for (i = 0; i < 4; i++) {
+		if (theme.cache[i].img) {
+			CGImageRelease(theme.cache[i].img);
+			theme.cache[i].img = NULL;
+		}
+		theme.cache[i].w = theme.cache[i].h = theme.cache[i].sc = 0;
+	}
+	theme.dir[0] = theme.side[0] = '\0';
+	theme.failed = 0;
+	theme.next = 0;
+}
+
+/* Render the Plasma theme panel-background for a docked top menubar:
+ * north prefix (or unprefixed fallback) with ONLY MAK4_BORDER_BOTTOM so
+ * the themed outline appears strictly along the wallpaper-facing edge. */
+static CGImageRef
+theme_frame_image(const struct mak4_style_cfg *c, double w, double h,
+                  double sc)
+{
+	char err[256];
+	size_t i;
+	CGImageRef img;
+	if (!c || !c->assets[0] || w <= 0 || h <= 0 || sc <= 0)
+		return NULL;
+	if (strcmp(theme.dir, c->assets) != 0)
+		theme_cache_clear();
+	if (!theme.fa) {
+		if (theme.failed)
+			return NULL;
+		snprintf(theme.dir, sizeof(theme.dir), "%s", c->assets);
+		if ((theme.fa = mak4_frame_assets_open_side(c->assets, "north",
+		                                            err, sizeof(err))))
+			snprintf(theme.side, sizeof(theme.side), "north");
+		else if ((theme.fa = mak4_frame_assets_open_side(
+				  c->assets, "", err, sizeof(err))))
+			theme.side[0] = '\0';
+		else {
+			theme.failed = 1;
+			return NULL;
+		}
+	}
+	for (i = 0; i < 4; i++)
+		if (theme.cache[i].img && fabs(theme.cache[i].w - w) < 0.5 &&
+		    fabs(theme.cache[i].h - h) < 0.5 &&
+		    fabs(theme.cache[i].sc - sc) < 0.01)
+			return theme.cache[i].img;
+	img = mak4_frame_assets_render_frame(theme.fa, theme.side, w, h, sc,
+	                                     MAK4_BORDER_BOTTOM, err,
+	                                     sizeof(err));
+	if (!img)
+		return NULL;
+	i = theme.next++ % 4;
+	if (theme.cache[i].img)
+		CGImageRelease(theme.cache[i].img);
+	theme.cache[i].w = w;
+	theme.cache[i].h = h;
+	theme.cache[i].sc = sc;
+	theme.cache[i].img = img;
+	return img;
+}
+static struct {
 	U32 *hs[8], ho[8][4]; /* QFA 0..2, Solarium 3..5, und 6, drk 7 */
 	void *hc[8];
 	void (*walk)(void (^)(void *)), (*reb)(void);
@@ -120,6 +200,7 @@ style_state(struct mak4_style_cfg *c, int st)
 	if (st < 0)
 		*c = scfg;
 	else {
+		theme_cache_clear();
 		if (c)
 			scfg = *c;
 		__atomic_store_n(&sstate, st, __ATOMIC_RELEASE);
@@ -272,6 +353,15 @@ mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
 		} else
 			memcpy((char *)&c + K[i].off, &x, sizeof(x));
 	}
+	if (!e && (v = mak4_get_string(d, "assets"))) {
+		const char *ap =
+			mak4_kind(v, "NSString") ? mak4_utf8(v) : NULL;
+		if (!ap || *ap != '/' || strstr(ap, "..") ||
+		    strlen(ap) >= sizeof(c.assets))
+			e = "style-set invalid assets path";
+		else
+			snprintf(c.assets, sizeof(c.assets), "%s", ap);
+	}
 	objc_autoreleasePoolPop(pool);
 	if (e)
 		return FAIL(err, e);
@@ -414,14 +504,34 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 		    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, flt));
 	} else
 		l_op(bg, "blur", NULL, 0, CGRectZero, 0, NULL, 0);
-	l_op(bg, "fill", "CALayer", 0, in, sc, c->bg,
-	     mak4_style_effective_alpha(c));
-	bw = c->border_width < 0 ? 1.0 / sc : c->border_width;
-	fr = CGRectMake(0, flp ? in.size.height - bw : 0, in.size.width, bw);
-	l_op(bg, "border",
-	     c->border[3] > 0 && bw > 0 && in.size.height > 0 ? "CALayer" :
-	                                                        NULL,
-	     0, fr, sc, c->border, c->border[3]);
+	{
+		CGImageRef timg = theme_frame_image(c, in.size.width,
+		                                    in.size.height, sc);
+		id fill;
+		if (timg) {
+			if ((fill = l_op(bg, "fill", "CALayer", 0, in, sc,
+			                 NULL, 1.0))) {
+				MV1(fill, "setBackgroundColor:", CGColorRef,
+				    NULL);
+				MV1(fill, "setContents:", CGImageRef, timg);
+				MV1(fill, "setOpacity:", float, 1.0f);
+			}
+			l_op(bg, "border", NULL, 0, CGRectZero, 0, NULL, 0);
+		} else {
+			if ((fill = l_op(bg, "fill", "CALayer", 0, in, sc,
+			                 c->bg,
+			                 mak4_style_effective_alpha(c))))
+				MV1(fill, "setContents:", CGImageRef, NULL);
+			bw = c->border_width < 0 ? 1.0 / sc : c->border_width;
+			fr = CGRectMake(0, flp ? in.size.height - bw : 0,
+			                in.size.width, bw);
+			l_op(bg, "border",
+			     c->border[3] > 0 && bw > 0 && in.size.height > 0 ?
+			             "CALayer" :
+			             NULL,
+			     0, fr, sc, c->border, c->border[3]);
+		}
+	}
 }
 /* mode: 0 = restore, 1 = apply, 2 = pocket-hide; returns 1 if handled. */
 static int

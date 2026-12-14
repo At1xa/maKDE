@@ -913,6 +913,71 @@ parse_ini_flag(const char *v)
 	return v && (!strcasecmp(v, "true") || !strcasecmp(v, "on") ||
 	             !strcasecmp(v, "yes") || (v[0] >= '1' && v[0] <= '9'));
 }
+static int
+stage_menubar_assets(const char *src_dir, char *out_dir, size_t cap)
+{
+	static const char *const files[] = {
+		"pieces.tsv",
+		"north-center.png",
+		"north-bottom.png",
+		"mask-north-center.png",
+		"mask-north-bottom.png",
+		"center.png",
+		"bottom.png",
+		"mask-center.png",
+		"mask-bottom.png",
+	};
+	char src[PATH_MAX], dst[PATH_MAX], tmp[PATH_MAX];
+	size_t i;
+	int have_tsv = 0;
+
+	if (!src_dir || !*src_dir ||
+	    snprintf(out_dir, cap, "/tmp/mak4-menubar-assets-%u",
+	             (unsigned)getuid()) >= (int)cap)
+		return 0;
+	if (!mak4_file_exists(PF(src, "%s/pieces.tsv", src_dir)))
+		return 0;
+	if (mkdir(out_dir, 0755) < 0 && errno != EEXIST)
+		return 0;
+	chmod(out_dir, 0755);
+	for (i = 0; i < LEN(files); i++) {
+		char buf[16384];
+		ssize_t nr;
+		int rfd, wfd, ok;
+
+		PF(src, "%s/%s", src_dir, files[i]);
+		PF(dst, "%s/%s", out_dir, files[i]);
+		if ((rfd = open(src, O_RDONLY | O_CLOEXEC)) < 0) {
+			unlink(dst);
+			continue;
+		}
+		PF(tmp, "%s/.%s.%d.tmp", out_dir, files[i], (int)getpid());
+		wfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+		           0644);
+		ok = wfd >= 0;
+		while (ok && (nr = read(rfd, buf, sizeof(buf))) != 0) {
+			if (nr < 0) {
+				if (errno == EINTR)
+					continue;
+				ok = 0;
+				break;
+			}
+			if (mak4_write_all(wfd, buf, (size_t)nr))
+				ok = 0;
+		}
+		close(rfd);
+		if (wfd >= 0)
+			ok = !close(wfd) && ok;
+		if (ok && !chmod(tmp, 0644) && !rename(tmp, dst)) {
+			if (i == 0)
+				have_tsv = 1;
+		} else if (wfd >= 0) {
+			unlink(tmp);
+		}
+	}
+	return have_tsv;
+}
+
 static void
 menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 {
@@ -928,10 +993,11 @@ menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 	static const double ddk[3] = { 0.45, 0.60, 1.70 },
 			    dlt[3] = { 0.30, 1.40, 1.70 };
 	struct mb_style_vals s;
-	char dd[PATH_MAX], p[PATH_MAX], as[PATH_MAX], val[PATH_MAX],
-		mcb[PATH_MAX], *raw, *ln, *sv = 0;
+	char dd[PATH_MAX], p[PATH_MAX], as[PATH_MAX], staged[PATH_MAX],
+		val[PATH_MAX], mcb[PATH_MAX], *raw;
 	const char *mc = env_menu_config(mcb, sizeof(mcb));
-	int th_blur = 1, th_ce = 0, dk, cv[3] = { 1000, 1000, 1000 }, i;
+	int th_blur = 1, th_ce = 0, dk, cv[3] = { 1000, 1000, 1000 }, i,
+	    has_assets = 0;
 	double thc[3] = { -1.0, -1.0, -1.0 };
 	memset(&s, 0, sizeof(s));
 	s.col[0] = (struct kde_rgb){ 41, 46, 51 };
@@ -980,20 +1046,7 @@ menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 		free(raw);
 	}
 	W(!th_blur, s.iv[0] = 0);
-	if (!(s.has & 2) && mak4_file_exists(PF(p, "%s/pieces.tsv", as)) &&
-	    (raw = read_text(p))) {
-		FL(ln, raw, sv)
-		{
-			int m0 = 0;
-			I((mak4_starts(ln, "margins\tnorth\t") ||
-			   mak4_starts(ln, "margins\tsouth\t")) &&
-			          sscanf(ln + 14, "%d", &m0) == 1 && m0 >= 0 &&
-			          m0 <= 32,
-			  s.iv[4] = m0;
-			  s.has |= 2; break);
-		}
-		free(raw);
-	}
+	has_assets = stage_menubar_assets(as, staged, sizeof(staged));
 	W(!(s.has & 1), (s.col[3].r = (s.col[0].r * 4 + s.col[1].r) / 5,
 	                 s.col[3].g = (s.col[0].g * 4 + s.col[1].g) / 5,
 	                 s.col[3].b = (s.col[0].b * 4 + s.col[1].b) / 5));
@@ -1011,19 +1064,37 @@ menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 	   snprintf(kawase, ksz, "kawase-on %d %d %d %d %d", s.iv[0], cv[2],
 	            s.iv[1], cv[0], cv[1]),
 	   snprintf(kawase, ksz, "kawase-off"));
-	snprintf(style, ssz,
-	         "style-set {\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
-	         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%02x%02x\","
-	         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":%.2f}",
-	         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r, s.col[1].g,
-	         s.col[1].b, s.col[2].r, s.col[2].g, s.col[2].b, s.col[3].r,
-	         s.col[3].g, s.col[3].b, s.iv[3], s.iv[4], s.iv[0], s.dv[0]);
+	if (has_assets)
+		snprintf(style, ssz,
+		         "style-set "
+		         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
+		         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%"
+		         "02x%02x\","
+		         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":"
+		         "%.2f,"
+		         "\"assets\":\"%s\"}",
+		         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r,
+		         s.col[1].g, s.col[1].b, s.col[2].r, s.col[2].g,
+		         s.col[2].b, s.col[3].r, s.col[3].g, s.col[3].b,
+		         s.iv[3], s.iv[4], s.iv[0], s.dv[0], staged);
+	else
+		snprintf(style, ssz,
+		         "style-set "
+		         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
+		         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%"
+		         "02x%02x\","
+		         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":"
+		         "%.2f}",
+		         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r,
+		         s.col[1].g, s.col[1].b, s.col[2].r, s.col[2].g,
+		         s.col[2].b, s.col[3].r, s.col[3].g, s.col[3].b,
+		         s.iv[3], s.iv[4], s.iv[0], s.dv[0]);
 }
 static int
 menu_bar_cmd(const char *vb)
 {
 	static const char *const woff[2] = { "style-restore", "kawase-off" };
-	char kw[96], st[512], *o = 0;
+	char kw[96], st[768], *o = 0;
 	const char *cmds[2];
 	int r = 0, an = !S(vb, "off-quiet");
 	D(!hw(" on off status ", vb) && an, "-m takes 1, 0 or -s" H(" -m"));

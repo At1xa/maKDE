@@ -418,6 +418,8 @@ main(void)
 		"{\"height\":80}\0{\"radius\":-1}\0{\"radius\":40}\0"
 		"{\"blur\":-2}\0{\"blur\":200}\0{\"borderWidth\":12}\0"
 		"{\"dark\":\"yes\"}\0{\"bg\":\"#000\"}\n\0"
+		"{\"assets\":\"relative/path\"}\0{\"assets\":\"/tmp/../"
+		"etc\"}\0"
 		"{\"bg\":\"#000\"} trailing\0\1";
 	struct mak4_style_cfg c;
 	const char *err = NULL, *p;
@@ -434,9 +436,12 @@ main(void)
 	      !c.dark && c.dark_explicit && NEAR(EA, 128.0 / 255.0) &&
 	      NEAR(c.border[3], 0));
 	CHECK(PJ("{\"background\":[0.1,0.2,0.3,0.9],\"opacity\":0.65,"
-	         "\"border\":\"#abcdef\",\"borderWidth\":2,\"dark\":1}") &&
+	         "\"border\":\"#abcdef\",\"borderWidth\":2,\"dark\":1,"
+	         "\"assets\":\"/tmp/mak4-menubar-assets-501\"}") &&
 	      c.dark && NEAR(EA, 0.65) && NEAR(c.border_width, 2) &&
-	      NEAR(c.border[0], 0xab / 255.0));
+	      NEAR(c.border[0], 0xab / 255.0) &&
+	      !strcmp(c.assets, "/tmp/mak4-menubar-assets-501") &&
+	      NEAR(c.radius, 0));
 	for (p = bad; *p != 1; p += strlen(p) + 1) {
 		err = NULL;
 		CHECKF(!PJ(p) && err, "FAIL: bad JSON: %s", p);

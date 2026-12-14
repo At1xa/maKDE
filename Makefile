@@ -210,20 +210,20 @@ probe-buttons-restore: build/buttons-restore-probe build/window-buttons.dylib bu
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/image-uuid.o build/code-page.o build/kawase.o build/calls.o build/server-sky.o build/server-style.o
+SERVER_OBJECTS := build/image-uuid.o build/code-page.o build/kawase.o build/calls.o build/server-sky.o build/server-style.o build/dock-frame.o
 build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.h src/menubar/server-sky.h src/menubar/server-style.h src/menubar/arm64-match.h src/objc.h src/inject/calls.h src/inject/unload.h | build
 	$(C99S) -g -fno-vectorize -fblocks -c src/menubar/kawase.c -o $@
 build/server-sky.o: src/menubar/server-sky.c src/menubar/server-sky.h src/menubar/reveal-state.h src/menubar/arm64-match.h src/menubar/code-page.h src/menubar/skylight-build.h | build
 	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-sky.c -o $@
-build/server-style.o: src/menubar/server-style.c src/menubar/server-style.h src/menubar/server-sky.h src/menubar/arm64-match.h src/menubar/code-page.h src/inject/calls.h src/objc.h | build
+build/server-style.o: src/menubar/server-style.c src/menubar/server-style.h src/menubar/server-sky.h src/menubar/arm64-match.h src/menubar/code-page.h src/dock/frame.h src/inject/calls.h src/objc.h | build
 	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-style.c -o $@
-build/menubar-style-test: tests/menubar-style.c src/menubar/server-style.h src/menubar/server-sky.h src/menubar/code-page.h src/objc.h build/server-style.o build/server-sky.o build/code-page.o build/calls.o | build
-	$(C99S) -fblocks tests/menubar-style.c build/server-style.o build/server-sky.o build/code-page.o build/calls.o -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework Foundation -lobjc -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
+build/menubar-style-test: tests/menubar-style.c src/menubar/server-style.h src/menubar/server-sky.h src/menubar/code-page.h src/objc.h build/server-style.o build/server-sky.o build/code-page.o build/calls.o build/dock-frame.o | build
+	$(C99S) -fblocks tests/menubar-style.c build/server-style.o build/server-sky.o build/code-page.o build/calls.o build/dock-frame.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework Foundation -lobjc -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
 test-suite: test-menubar-style
 build/menu-status-code-test: tests/menu-status-code.c src/menubar/server-sky.h build/server-sky.o build/code-page.o
 	$(C99) tests/menu-status-code.c build/server-sky.o build/code-page.o -o $@
 build/menubar.dylib: $(SERVER_OBJECTS) | build
-	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -Wl,-exported_symbol,_mak4_menubar_rearm -framework Metal -framework Foundation -o $@
+	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework IOSurface -Wl,-exported_symbol,_menubar_run -Wl,-exported_symbol,_mak4_menubar_rearm -framework Metal -framework Foundation -o $@
 
 # Status item models.
 STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-ax.o

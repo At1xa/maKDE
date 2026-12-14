@@ -5,6 +5,7 @@ struct mak4_style_cfg {
 	double bg[4], fg[4], accent[4], border[4];
 	double border_width, height, radius, blur, opacity;
 	int dark, dark_explicit, has_bg_alpha, has_border;
+	char assets[512];
 };
 
 struct mak4_style_test_env {
