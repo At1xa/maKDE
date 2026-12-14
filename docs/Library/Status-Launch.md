@@ -28,15 +28,14 @@ succeeded and the target's birth time still matches.
 The host clears its pending launch and allows a failed rebind to retry on
 a later owner notice.
 
-Stop marks the session stopped, prevents later icon-to-status stages and
-waits for launched subprocesses to exit while servicing the main run loop.
-A timed enclosing run can lose its timeout when a callback drains a nested run.
-Polling pending work directly keeps shutdown and completion-driven stops able to return.
+`mak4_status_launches_stop()` cancels pending exit notifications and waits
+synchronously for each child. The main run loop does not run during this wait.
+The session removes a finished child before calling its completion block,
+so the block can stop the session without waiting for the same child twice.
+The remaining children receive no completion callbacks.
 
-The running status transport remains available during this drain.
-Stopped sessions do not invoke the caller's completion block.
-Stop releases the session, and null is accepted.
-Queued completion blocks retain the session until discarded.
+Stop accepts NULL. Each dispatch source retains the session until cancellation
+finishes.
 
 mak4 drains the host's process supervisor on shutdown (`src/panel/process.c`).
 Drain sends TERM and waits up to 30 seconds without sending KILL.
@@ -52,13 +51,11 @@ The host's drain therefore retains ownership through late target work too.
 
 ## Tests
 
-**make test-status-launch** uses disposable subprocesses to
-check pending records, shutdown during each stage, suppressed callbacks,
+**make test-status-launch** checks startup tokens, owner exit notifications
+and record removal. Disposable children exercise shutdown with pending work,
 failure reporting and a fresh session after stop.
-The test also stops a session from its completion callback.
-The C run-loop fixture runs a longer nested call inside a poll, then checks
-that the poll returns and later queued work runs. A two-second alarm bounds
-the regression: the former timed poll remains asleep in this case.
+The test also stops a session from a completion callback while a second
+child is pending.
 
 **make test-panel-process** checks that a drain timeout
 retains the live child and its ownership record.
@@ -69,7 +66,7 @@ retains the live child and its ownership record.
 
 - `src/panel/status-record.h`: Restoration PID record helpers.
 
-- `tests/status-launch.c`: Disposable icon and status subprocess fixtures.
+- `tests/status-launch.c` checks the launcher with disposable subprocesses.
 
 ## See Also
 

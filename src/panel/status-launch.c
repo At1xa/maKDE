@@ -6,7 +6,6 @@
 #include <libproc.h>
 #include <limits.h>
 #include <objc/message.h>
-#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,309 +13,354 @@
 #include <sys/file.h>
 #include <sys/proc.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../objc.h"
 #include "../process.h"
-#include "exit-wait.h"
+#include "../util.h"
 #include "owner-watch.h"
 #include "status-launch.h"
 #include "status-record.h"
 #include "status-startup.h"
 
-extern char **environ;
-typedef struct mak4_status_launches SL;
-typedef struct mak4_owner_watch OW;
-typedef struct mak4_status_startup SS;
-struct li {
-	SL *own;
-	struct li *next;
-	dispatch_source_t src;
+struct launch {
+	struct mak4_status_launches *session;
+	struct launch *next;
+	dispatch_source_t source;
 	pid_t child, target;
 	uint64_t birth;
-	void (^fin)(int);
-	int reaped;
+	void (^finished)(int);
 };
+
 struct mak4_status_launches {
-	struct li *items;
+	struct launch *pending;
 	unsigned refs;
 	int stopped;
 };
+
 struct mak4_owner_watch {
-	dispatch_source_t src;
-	void (^exited)(const OW *);
+	dispatch_source_t source;
 	pid_t pid;
 	uint64_t birth;
 	int cancelled;
 };
-#define IF(c, a) ((c) ? (void)(a) : (void)0)
-#define RETV(c) \
-        if (c)  \
-        return
-#define RET(c, v) \
-        if (c)    \
-        return (v)
-#define MQ dispatch_get_main_queue()
-#define PSRC(p)                                                           \
-        dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)(p), \
-                               DISPATCH_PROC_EXIT, MQ)
-#define FAD(a, b) posix_spawn_file_actions_adddup2(&act, a, b)
-#define DCAN dispatch_source_cancel
-#define DRES dispatch_resume
-#define DREL dispatch_release
-#define DSE dispatch_source_set_event_handler_f
-#define DSC dispatch_source_set_cancel_handler_f
-#define BCPY Block_copy
-#define BREL Block_release
-#define BIR mak4_status_owner_birth
-#define SN(b, f, ...) \
-        (snprintf(b, sizeof(b), f, __VA_ARGS__) >= (int)sizeof(b))
-#define REAP(p, s)                                                  \
-        for ((s) = 0; waitpid((p), &(s), 0) < 0 && errno == EINTR;) \
-                ;
 
 uint64_t
-mak4_status_owner_birth(pid_t p)
+mak4_status_owner_birth(pid_t pid)
 {
-	return mak4_process_birth(p, 1);
+	return mak4_process_birth(pid, 1);
 }
 
 int
-mak4_status_startup_pending(const SS *s)
-{
-	return s->pending;
-}
-
-int
-mak4_status_startup_finish(SS *s)
-{
-	return s->pending ? (s->pending = 0, 1) : 0;
-}
-
-void
-mak4_owner_watch_stop(OW *w)
-{
-	IF(w && !w->cancelled, (w->cancelled = 1, DCAN(w->src)));
-}
-
-SL *
-mak4_status_launches_create(void)
-{
-	SL *l = calloc(1, sizeof(*l));
-	return IF(l, l->refs = 1), l;
-}
-
-static void
-on_cancel(void *arg)
-{
-	struct li *i = arg;
-	SL *l = i->own;
-	DREL(i->src);
-	BREL(i->fin);
-	free(i);
-	IF(!--l->refs, free(l));
-}
-
-static int
-w_all(int fd, const char *buf, size_t sz, int pw)
-{
-	size_t w = 0;
-	ssize_t n;
-	while (w < sz) {
-		n = pw ? pwrite(fd, buf + w, sz - w, (off_t)w) :
-		         write(fd, buf + w, sz - w);
-		if (n < 0 && errno == EINTR)
-			continue;
-		RET(n <= 0, -1);
-		w += (size_t)n;
-	}
-	return 0;
-}
-int
-mak4_status_record_forget(const char *path, pid_t pid)
-{
-	struct stat st;
-	char *data = 0, *ln, *end, *nx, *out;
-	ssize_t n;
-	size_t sz, r = 0;
-	int fd, res = -1;
-	RET((fd = open(path, O_RDWR | O_CLOEXEC)) < 0,
-	    errno == ENOENT ? 0 : -1);
-	if (flock(fd, LOCK_EX) < 0 || fstat(fd, &st) < 0 || st.st_size < 0 ||
-	    (sz = (size_t)st.st_size) == SIZE_MAX || !(data = malloc(sz + 1)))
-		goto done;
-	while (r < sz) {
-		if ((n = read(fd, data + r, sz - r)) < 0 && errno == EINTR)
-			continue;
-		if (n <= 0)
-			goto done;
-		r += (size_t)n;
-	}
-	for (data[sz] = 0, ln = out = data; ln < data + sz; ln = nx) {
-		nx = memchr(ln, '\n', (size_t)(data + sz - ln));
-		nx = nx ? nx + 1 : data + sz;
-		if (strtol(ln, &end, 10) == pid && end > ln &&
-		    (end == nx || (end + 1 == nx && *end == '\n')))
-			continue;
-		memmove(out, ln, (size_t)(nx - ln)), out += nx - ln;
-	}
-	IF(!w_all(fd, data, (sz = (size_t)(out - data)), 1),
-	   res = ftruncate(fd, (off_t)sz));
-done:
-	return free(data), close(fd), res;
-}
-
-int
-mak4_status_startup_begin(SS *s, const char *tok)
+mak4_status_startup_begin(struct mak4_status_startup *startup,
+                          const char *token)
 {
 	char *end;
 	long pid;
-	unsigned long long b;
-	int len;
-	memset(s, 0, sizeof(*s));
-	RET(!tok || !*tok, 1);
-	RET(tok[0] < '1' || tok[0] > '9', 0);
-	errno = 0, pid = strtol(tok, &end, 10);
-	RET(errno || pid <= 0 || pid > INT_MAX || *end++ != '.' || !*end ||
-	            strspn(end, "0123456789") != strlen(end) ||
-	            (errno = 0, b = strtoull(end, 0, 10), errno || !b),
-	    0);
-	RET(BIR((int)pid) != b, 1);
-	len = snprintf(s->notice, sizeof(s->notice),
-	               "org.mak4.panel.status-setup.%s", tok);
-	RET(len < 0 || (size_t)len >= sizeof(s->notice),
-	    (s->notice[0] = 0, 0));
-	return s->controller = (int)pid, s->pending = 1, 1;
-}
+	unsigned long long birth;
+	int length;
 
-OW *
-mak4_owner_watch_update(OW *old, pid_t pid, void (^exited)(const OW *))
-{
-	OW *w;
-	uint64_t b;
-	RET(pid <= 0 || !exited, (mak4_owner_watch_stop(old), (OW *)0));
-	b = BIR(pid);
-	RET(old && !old->cancelled && old->pid == pid && b && old->birth == b,
-	    old);
-	mak4_owner_watch_stop(old);
-	RET(!(w = calloc(1, sizeof(*w))) || !(w->src = PSRC(pid)),
-	    (free(w), (OW *)0));
-	RET(!(w->exited = BCPY(exited)),
-	    (DCAN(w->src), DRES(w->src), DREL(w->src), free(w), (OW *)0));
-	w->pid = pid, w->birth = b;
-	dispatch_source_set_event_handler(w->src, ^{
-	  w->exited(w);
-	});
-	dispatch_source_set_cancel_handler(w->src, ^{
-	  BREL(w->exited);
-	  DREL(w->src);
-	  free(w);
-	});
-	return DRES(w->src), w;
-}
-
-static void
-on_exit(void *arg)
-{
-	struct li *it = arg, **cur;
-	SL *l = it->own;
-	int st, code;
-	for (cur = &l->items; *cur; cur = &(*cur)->next)
-		if (*cur == it) {
-			*cur = it->next, it->next = 0;
-			break;
-		}
-	RETV(it->reaped);
-	it->reaped = 1;
-	REAP(it->child, st);
-	code = WIFEXITED(st)   ? WEXITSTATUS(st) :
-	       WIFSIGNALED(st) ? 128 + WTERMSIG(st) :
-	                         1;
-	DCAN(it->src);
-	IF(!l->stopped,
-	   (IF(code, fprintf(stderr, "Panel: pid %d status update failed\n",
-	                     it->target)),
-	    it->fin(!code && BIR(it->target) == it->birth)));
-}
-
-void
-mak4_status_launches_stop(SL *l)
-{
-	struct li *it;
-	int st;
-	RETV(!l);
-	for (l->stopped = 1; (it = l->items);) {
-		l->items = it->next, it->next = 0;
-		if (!it->reaped) {
-			it->reaped = 1, mak4_exit_wait(it->child, -1);
-			REAP(it->child, st);
-		}
-		DCAN(it->src);
-	}
-	IF(!--l->refs, free(l));
-}
-static int
-launch_blk(SL *l, const char *root, const char *stdir, pid_t pid,
-           void (^fin)(int))
-{
-	char exe[PATH_MAX], rec[PATH_MAX], logp[PATH_MAX], pstr[32], ln[32];
-	char *argv[6] = { exe, (char *)root, "on", "--pid", pstr, 0 };
-	posix_spawn_file_actions_t act;
-	struct li *it;
-	uint64_t b;
-	pid_t child = 0;
-	int dn, lf, err, st, fd, rok = -1;
-	RET(!l || l->stopped || !fin || !root || !stdir || !(b = BIR(pid)) ||
-	            SN(exe, "%s/build/menubar-status", root) ||
-	            SN(rec, "%s/status.pids", stdir) ||
-	            SN(logp, "%s/status.log", stdir) || SN(pstr, "%d", pid),
-	    0);
-	if (pid > 0 &&
-	    (fd = open(rec, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
-	               0600)) >= 0) {
-		IF(!flock(fd, LOCK_EX),
-		   rok = w_all(fd, ln,
-		               (size_t)snprintf(ln, sizeof(ln), "%d\n", pid),
-		               0));
-		close(fd);
-	}
-	RET(rok,
-	    (fprintf(stderr, "Panel: cannot record status owner %d\n", pid),
-	     0));
-	dn = open("/dev/null", O_RDONLY), lf = open(logp, O_WRONLY | O_APPEND);
-	posix_spawn_file_actions_init(&act);
-	IF(dn >= 0, FAD(dn, 0)), IF(lf >= 0, (FAD(lf, 1), FAD(lf, 2)));
-	err = posix_spawn(&child, exe, &act, 0, argv, environ);
-	posix_spawn_file_actions_destroy(&act);
-	IF(dn >= 0, close(dn)), IF(lf >= 0, close(lf));
-	RET(err, (fprintf(stderr, "Panel: %s\n", strerror(err)), 0));
-	if (!(it = calloc(1, sizeof(*it))) || !(it->fin = BCPY(fin)) ||
-	    !(it->src = PSRC(child))) {
-		IF(it, (BREL(it->fin), free(it)));
-		REAP(child, st);
+	*startup = (struct mak4_status_startup){ 0 };
+	if (!token || !*token)
+		return 1;
+	if (*token < '1' || *token > '9')
+		return 0;
+	errno = 0;
+	pid = strtol(token, &end, 10);
+	if (errno || pid > INT_MAX || *end != '.' || end[1] < '0' ||
+	    end[1] > '9')
+		return 0;
+	birth = strtoull(end + 1, &end, 10);
+	if (errno || *end || !birth)
+		return 0;
+	if (mak4_status_owner_birth(pid) != birth)
+		return 1;
+	length = snprintf(startup->notice, sizeof(startup->notice),
+	                  "org.mak4.panel.status-setup.%s", token);
+	if (length < 0 || (size_t)length >= sizeof(startup->notice)) {
+		startup->notice[0] = 0;
 		return 0;
 	}
-	it->own = l, it->child = child, it->target = pid, it->birth = b;
-	it->next = l->items, l->items = it, l->refs++;
-	dispatch_set_context(it->src, it), DSE(it->src, on_exit);
-	DSC(it->src, on_cancel), DRES(it->src);
+	startup->controller = pid;
+	startup->pending = 1;
 	return 1;
 }
 
 int
-mak4_status_launch_c(SL *l, const char *r, const char *s, pid_t p,
-                     void (*f)(int, void *), void *c)
+mak4_status_startup_pending(const struct mak4_status_startup *startup)
 {
-	return f ? launch_blk(l, r, s, p,
-	                      ^(int ok) {
-				f(ok, c);
-			      }) :
-	           0;
+	return startup->pending;
 }
 
 int
-mak4_status_launch(SL *l, id r, id s, pid_t p, void (^f)(int))
+mak4_status_startup_finish(struct mak4_status_startup *startup)
 {
-	return launch_blk(l, r ? mak4_cstr(r) : 0, s ? mak4_cstr(s) : 0, p, f);
+	int pending = startup->pending;
+
+	startup->pending = 0;
+	return pending;
+}
+
+static dispatch_source_t
+exit_source(pid_t pid)
+{
+	return dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+	                              (uintptr_t)pid, DISPATCH_PROC_EXIT,
+	                              dispatch_get_main_queue());
+}
+
+void
+mak4_owner_watch_stop(struct mak4_owner_watch *watch)
+{
+	if (!watch || watch->cancelled)
+		return;
+	watch->cancelled = 1;
+	dispatch_source_cancel(watch->source);
+}
+
+struct mak4_owner_watch *
+mak4_owner_watch_update(struct mak4_owner_watch *old, pid_t pid,
+                        void (^exited)(const struct mak4_owner_watch *))
+{
+	struct mak4_owner_watch *watch;
+	uint64_t birth;
+
+	if (pid <= 0 || !exited) {
+		mak4_owner_watch_stop(old);
+		return NULL;
+	}
+	birth = mak4_status_owner_birth(pid);
+	if (old && !old->cancelled && old->pid == pid && birth &&
+	    old->birth == birth)
+		return old;
+	mak4_owner_watch_stop(old);
+	watch = calloc(1, sizeof(*watch));
+	if (!watch)
+		return NULL;
+	watch->source = exit_source(pid);
+	if (!watch->source) {
+		free(watch);
+		return NULL;
+	}
+	watch->pid = pid;
+	watch->birth = birth;
+	dispatch_source_set_event_handler(watch->source, ^{
+	  if (!watch->cancelled)
+		  exited(watch);
+	});
+	dispatch_source_set_cancel_handler(watch->source, ^{
+	  dispatch_release(watch->source);
+	  free(watch);
+	});
+	dispatch_resume(watch->source);
+	return watch;
+}
+
+static int
+record_owner(const char *path, pid_t pid)
+{
+	char line[32];
+	int fd, length, result;
+
+	fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	length = snprintf(line, sizeof(line), "%d\n", pid);
+	result = flock(fd, LOCK_EX);
+	if (!result)
+		result = mak4_write_all(fd, line, length);
+	return close(fd) < 0 ? -1 : result;
+}
+
+int
+mak4_status_record_forget(const char *path, pid_t pid)
+{
+	struct stat st;
+	char *data = NULL, *line, *next, *end, *out;
+	size_t size, offset = 0;
+	int fd, result = -1;
+
+	fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return errno == ENOENT ? 0 : -1;
+	if (flock(fd, LOCK_EX) < 0 || fstat(fd, &st) < 0 || st.st_size < 0)
+		goto done;
+	size = (size_t)st.st_size;
+	data = malloc(size + 1);
+	if (!data)
+		goto done;
+	while (offset < size) {
+		ssize_t n = read(fd, data + offset, size - offset);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			goto done;
+		offset += n;
+	}
+	data[size] = 0;
+	out = data;
+	for (line = data; line < data + size; line = next) {
+		next = memchr(line, '\n', data + size - line);
+		next = next ? next + 1 : data + size;
+		if (strtol(line, &end, 10) == pid && end > line &&
+		    (end == next || (*end == '\n' && end + 1 == next)))
+			continue;
+		if (out != line)
+			memmove(out, line, next - line);
+		out += next - line;
+	}
+	/* Keep the locked inode shared with concurrent appenders. */
+	if (out == data + size)
+		result = 0;
+	else if (lseek(fd, 0, SEEK_SET) == 0 &&
+	         !mak4_write_all(fd, data, out - data))
+		result = ftruncate(fd, out - data);
+done:
+	free(data);
+	return close(fd) < 0 ? -1 : result;
+}
+
+struct mak4_status_launches *
+mak4_status_launches_create(void)
+{
+	struct mak4_status_launches *session = calloc(1, sizeof(*session));
+
+	if (session)
+		session->refs = 1;
+	return session;
+}
+
+static void
+release_session(struct mak4_status_launches *session)
+{
+	if (!--session->refs)
+		free(session);
+}
+
+static void
+on_cancel(void *context)
+{
+	struct launch *job = context;
+
+	dispatch_release(job->source);
+	Block_release(job->finished);
+	release_session(job->session);
+	free(job);
+}
+
+static void
+on_exit(void *context)
+{
+	struct launch *job = context, **link;
+	struct mak4_status_launches *session = job->session;
+	int code;
+
+	if (session->stopped)
+		return;
+	/* A completion may stop the session and drain every other job. */
+	for (link = &session->pending; *link != job; link = &(*link)->next)
+		;
+	*link = job->next;
+	code = mak4_wait(job->child, NULL);
+	dispatch_source_cancel(job->source);
+	if (code)
+		fprintf(stderr, "Panel: pid %d status update failed\n",
+		        job->target);
+	job->finished(!code &&
+	              mak4_status_owner_birth(job->target) == job->birth);
+}
+
+void
+mak4_status_launches_stop(struct mak4_status_launches *session)
+{
+	struct launch *job;
+
+	if (!session)
+		return;
+	session->stopped = 1;
+	while ((job = session->pending)) {
+		session->pending = job->next;
+		dispatch_source_cancel(job->source);
+		mak4_wait(job->child, NULL);
+	}
+	release_session(session);
+}
+
+static pid_t
+spawn_status(const char *root, const char *state, pid_t pid)
+{
+	char exe[PATH_MAX], record[PATH_MAX], log[PATH_MAX], number[32];
+	char *argv[] = { exe, (char *)root, "on", "--pid", number, NULL };
+	int fd, saved;
+	pid_t child;
+
+	if (snprintf(exe, sizeof(exe), "%s/build/menubar-status", root) >=
+	            PATH_MAX ||
+	    snprintf(record, sizeof(record), "%s/status.pids", state) >=
+	            PATH_MAX ||
+	    snprintf(log, sizeof(log), "%s/status.log", state) >= PATH_MAX) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if (record_owner(record, pid) < 0)
+		return -1;
+	snprintf(number, sizeof(number), "%d", pid);
+	fd = open(log, O_WRONLY | O_APPEND | O_CLOEXEC);
+	if (fd < 0)
+		return mak4_spawn_env(argv, NULL, MAK4_FD_NULL,
+		                      MAK4_FD_INHERIT, MAK4_FD_INHERIT, NULL);
+	child = mak4_spawn_env(argv, NULL, MAK4_FD_NULL, fd, fd, NULL);
+	saved = errno;
+	close(fd);
+	errno = saved;
+	return child;
+}
+
+int
+mak4_status_launch(struct mak4_status_launches *session, id root, id state,
+                   pid_t pid, void (^finished)(int))
+{
+	struct launch *job;
+	const char *dir = mak4_cstr(root), *records = mak4_cstr(state);
+	uint64_t birth;
+
+	if (!session || session->stopped || !finished || !dir || !records ||
+	    pid <= 0)
+		return 0;
+	birth = mak4_status_owner_birth(pid);
+	if (!birth || !(job = calloc(1, sizeof(*job))))
+		return 0;
+	job->finished = Block_copy(finished);
+	if (!job->finished) {
+		free(job);
+		return 0;
+	}
+	job->child = spawn_status(dir, records, pid);
+	if (job->child < 0) {
+		fprintf(stderr, "Panel: cannot start status for %d: %s\n", pid,
+		        strerror(errno));
+		goto fail;
+	}
+	job->source = exit_source(job->child);
+	if (!job->source) {
+		mak4_wait(job->child, NULL);
+		goto fail;
+	}
+	job->session = session;
+	job->target = pid;
+	job->birth = birth;
+	job->next = session->pending;
+	session->pending = job;
+	session->refs++;
+	dispatch_set_context(job->source, job);
+	dispatch_source_set_event_handler_f(job->source, on_exit);
+	dispatch_source_set_cancel_handler_f(job->source, on_cancel);
+	dispatch_resume(job->source);
+	return 1;
+
+fail:
+	Block_release(job->finished);
+	free(job);
+	return 0;
 }

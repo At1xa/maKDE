@@ -617,13 +617,11 @@ build/status-transport-app-test: tests/status-transport-app.m build/status-trans
 test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib build/menubar-status build/menubar-status.dylib
 	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items: build/status-transport.o src/menubar/status-transport.h
-build/status-launch.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/status-startup.h src/panel/owner-watch.h src/panel/exit-wait.h src/process.h
-build/status-launch-fixture.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/status-startup.h src/panel/owner-watch.h src/panel/exit-wait.h src/process.h
-	$(C99S) -fblocks -Dproc_pidpath=fixture_proc_pidpath -c src/panel/status-launch.c -o $@
+build/status-launch.o: src/panel/status-launch.c src/panel/status-launch.h src/panel/status-record.h src/panel/status-startup.h src/panel/owner-watch.h src/util.h src/process.h src/objc.h
 build/status-launch-child: tests/status-launch-child.c | build
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/status-launch-child.c -o $@
-build/status-launch-test: tests/status-launch.c build/status-launch-fixture.o build/util.o build/status-launch-child
-	$(C99S) -Wl,-dead_strip tests/status-launch.c build/status-launch-fixture.o build/util.o -framework Foundation -lobjc -o $@
+build/status-launch-test: tests/status-launch.c build/status-launch.o build/util.o build/status-launch-child
+	$(C99S) -fblocks -Wl,-dead_strip tests/status-launch.c build/status-launch.o build/util.o -framework Foundation -lobjc -o $@
 PANEL_TRAY += build/util.o
 build/exit-wait-test: tests/exit-wait.c build/util.o
 	$(C99) -Wl,-dead_strip tests/exit-wait.c build/util.o -o $@
@@ -1071,7 +1069,7 @@ SIMPLE_STANDALONE_TESTS := test-folder-watch test-preview
 .PHONY: $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS)
 $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS): test-%: build/%-test
 	./build/$*-test
-build/background-layers-test build/buttons-restore-old-sdk-probe build/code-page-test build/dock-floor-background-test build/exit-wait-test build/finder-contract-test build/folder-watch-test build/icon-bitmap-test build/image-uuid-test build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/menu-context-test build/menu-panel.o build/menu-session-test build/menu-status-code-test build/menubar-fade-import-test build/menubar-fade-test build/notification-owner-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-record-test build/panel-gpu-test build/panel-background-test build/panel-material-test build/popup-hold-test build/popup-menu-test build/popup-place-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-launch-fixture.o build/status-launch-test build/status-lifecycle-test build/status-notice-live-test build/status-pixels-test build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/window-events-live-test build/work-area-test: | build
+build/background-layers-test build/buttons-restore-old-sdk-probe build/code-page-test build/dock-floor-background-test build/exit-wait-test build/finder-contract-test build/folder-watch-test build/icon-bitmap-test build/image-uuid-test build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/menu-context-test build/menu-panel.o build/menu-session-test build/menu-status-code-test build/menubar-fade-import-test build/menubar-fade-test build/notification-owner-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-record-test build/panel-gpu-test build/panel-background-test build/panel-material-test build/popup-hold-test build/popup-menu-test build/popup-place-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-launch-test build/status-lifecycle-test build/status-notice-live-test build/status-pixels-test build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/window-events-live-test build/work-area-test: | build
 
 .PHONY: test-smoke
 test-smoke: build/dock-retirement-client
