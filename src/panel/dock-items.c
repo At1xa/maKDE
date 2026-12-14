@@ -850,31 +850,41 @@ expose_or_focus(pid_t pid)
 }
 
 static int
-app_window_state(pid_t pid)
+app_window_state_in(CFArrayRef windows, pid_t pid)
 {
-	CFArrayRef windows, spaces;
+	CFArrayRef spaces;
 	CFIndex i;
 	uint32_t wid;
 	int onscreen, elsewhere = 0;
 
-	if (pid <= 0 || !(windows = copy_cg_windows()))
+	if (pid <= 0 || !windows)
 		return WINDOWS_NONE;
 	for (i = 0; i < CFArrayGetCount(windows); i++) {
 		if (!cg_is_app_window(
 			    (void *)CFArrayGetValueAtIndex(windows, i), pid, 0,
 			    &wid, &onscreen))
 			continue;
-		if (onscreen) {
-			CFRelease(windows);
+		if (onscreen)
 			return WINDOWS_ON_SCREEN;
-		}
 		if (!elsewhere && (spaces = mak4_window_spaces(wid))) {
 			elsewhere = CFArrayGetCount(spaces) > 0;
 			CFRelease(spaces);
 		}
 	}
-	CFRelease(windows);
 	return elsewhere ? WINDOWS_ON_OTHER_SPACE : WINDOWS_NONE;
+}
+
+static int
+app_window_state(pid_t pid)
+{
+	CFArrayRef windows;
+	int state;
+
+	if (pid <= 0 || !(windows = copy_cg_windows()))
+		return WINDOWS_NONE;
+	state = app_window_state_in(windows, pid);
+	CFRelease(windows);
+	return state;
 }
 
 /* Press the enabled, unmodified ⌘N item depth levels below el; at the
@@ -4369,18 +4379,24 @@ window_fallback_pid(id item)
 		                STR("com.apple.dock"))) > 0;
 	pids = array_or_empty(mak4_get(item, "pids"));
 	n = mak4_count(pids);
-	if (dock_running)
+	CFArrayRef windows;
+	if (dock_running || !n)
+		return 0;
+	if (!(windows = copy_cg_windows()))
 		return 0;
 	for (i = 0; i < n; i++) {
 		pid = MSG(int, mak4_at(pids, i), "intValue");
 		if (pid <= 0)
 			continue;
-		state = app_window_state(pid);
-		if (state == WINDOWS_ON_SCREEN)
+		state = app_window_state_in(windows, pid);
+		if (state == WINDOWS_ON_SCREEN) {
+			CFRelease(windows);
 			return 0;
+		}
 		if (!fallback && state == WINDOWS_ON_OTHER_SPACE)
 			fallback = pid;
 	}
+	CFRelease(windows);
 	return fallback;
 }
 
