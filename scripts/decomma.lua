@@ -111,7 +111,7 @@ local function process(src)
 		end
 	end
 	-- Statement starts: after ; { } or a control header, else or do.
-	local open, header_end = {}, {}
+	local open, header_end, macro_head = {}, {}, {}
 	for i, tk in ipairs(s) do
 		if tk.s == '(' then
 			open[#open + 1] = i
@@ -119,6 +119,15 @@ local function process(src)
 			local o = table.remove(open)
 			if o and s[o - 1] and control[s[o - 1].s] then
 				header_end[i] = true
+			end
+			-- A macro such as REP(i, n) or FOR_EACH(e) that heads a statement:
+			-- NAME(...) at a statement start followed by another statement.
+			local name = o and s[o - 1]
+			local before, after = o and s[o - 2], s[i + 1]
+			if name and name.k == 'id' and not keywords[name.s] and not typewords[name.s] and (not before or before.s == ';' or before.s == '{'
+			   or before.s == '}') and after and (after.k == 'id' or after.s == '{') then
+				header_end[i] = true
+				macro_head[o - 1] = true
 			end
 		end
 	end
@@ -133,7 +142,24 @@ local function process(src)
 		end
 		local start = depth == 0 and tk.s ~= '(' and tk.s ~= ')' and (not prev or prev.s == ';' or prev.s == '{' or prev.s == '}'
 		              or header_end[i - 1] or prev.s == 'else' or prev.s == 'do')
-		if start and tk.s ~= ';' and tk.s ~= '{' and tk.s ~= '}' and not declaration(s, i)
+		local decl = start and declaration(s, i)
+		if decl then
+			-- Skip the whole declaration, initializer braces included.
+			local d = 0
+			while i <= #s and not (d == 0 and s[i].s == ';') do
+				local v = s[i].s
+				-- A function body follows its parameter list.
+				if d == 0 and v == '{' and s[i - 1].s == ')' then
+					break
+				end
+				if v == '(' or v == '[' or v == '{' then
+					d = d + 1
+				elseif v == ')' or v == ']' or v == '}' then
+					d = d - 1
+				end
+				i = i + 1
+			end
+		elseif start and tk.s ~= ';' and tk.s ~= '{' and tk.s ~= '}' and not macro_head[i] 
 		   and not (keywords[tk.s] and tk.s ~= 'return') then
 			local j, d = i, 0
 			while j <= #s do

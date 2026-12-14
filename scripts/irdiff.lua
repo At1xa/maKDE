@@ -37,9 +37,15 @@ end
 -- The compile command make would run for file, reduced to its flags.
 local function command(target, file)
 	local out = proc.capture({ 'make', '-n', '-W', file, 'AUTO_INSTALL=0', target })
-	-- Join continuations; shell substitutions only name things, so a fixed
-	-- token keeps both compilations alike.
-	out = out:gsub('\\\n', ' '):gsub('%$%b()', 'irdiff')
+	-- Join continuations. pkg-config supplies include paths; any other
+	-- substitution only names things, so a fixed token keeps both
+	-- compilations alike.
+	out = out:gsub('\\\n', ' '):gsub('%$(%b())', function(cmd)
+		if cmd:find('pkg-config', 1, true) then
+			return (proc.capture({ 'sh', '-c', cmd:sub(2, -2) }):gsub('%s+', ' '))
+		end
+		return 'irdiff'
+	end)
 	for l in out:gmatch('[^\n]+') do
 		l = l:match('^%s*(.-)$')
 		if l:find(' ' .. file, 1, true) and l:match('^%S*cc ') then
@@ -53,16 +59,20 @@ local function flags(file)
 	if not line then
 		return nil
 	end
-	local w, keep, skip = words(line), {}, false
+	local w, keep, skip, arch = words(line), {}, false, nil
 	for k = 2, #w do
 		local a = w[k]
 		if skip then
 			skip = false
 		elseif a == '-o' or a == '-framework' or a == '-arch' then
 			skip = a ~= '-arch'
+			-- IR comes from one architecture; keep the first.
 			if a == '-arch' then
-				keep[#keep + 1] = a
-				keep[#keep + 1] = w[k + 1]
+				if not arch then
+					arch = w[k + 1]
+					keep[#keep + 1] = a
+					keep[#keep + 1] = arch
+				end
 				skip = true
 			end
 		elseif a:match('^%-[DIUWfsm]') and not a:match('^%-Wl') or a == '-std=c99' then
