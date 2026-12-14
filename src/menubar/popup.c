@@ -14,6 +14,7 @@
 #include "popup-hold.h"
 #include "popup-menu.h"
 #include "popup-place.h"
+#include "../util.h"
 struct BotPop {
 	id menu;
 	struct mak4_popup_anchor anc;
@@ -437,21 +438,21 @@ ensure_cls(void)
 		"invoke:\0menuNeedsUpdate:\0numberOfItemsInMenu:\0"
 		"menu:updateItem:atIndex:shouldCancel:\0menuWillOpen:\0"
 		"menuDidClose:\0";
-	static const struct mak4_method_spec dels[] = {
-		{ (IMP)responds, "respondsToSelector:" },
-		{ (IMP)ddel, "dealloc" },
-		{ (IMP)invoke, "v24@0:8@16|invoke:" },
-		{ (IMP)needsupd, "v24@0:8@16|menuNeedsUpdate:" },
-		{ (IMP)numitems, "q24@0:8@16|numberOfItemsInMenu:" },
-		{ (IMP)upditem, "B44@0:8@16@24q32B40|menu:updateItem:atIndex:"
-		                "shouldCancel:" },
-		{ (IMP)fwdm, "v24@0:8@16|menuWillOpen: menuDidClose:" },
-		{ (IMP)hlight, "v32@0:8@16@24|menu:willHighlightItem:" },
-		{ (IMP)kequiv,
-		  "B48@0:8@16@24^@32^:40|menuHasKeyEquivalent:forEvent:target:"
-		  "action:" },
-		{ (IMP)confine, "{CGRect={CGPoint=dd}{CGSize=dd}}32@0:8@16@24|"
-		                "confinementRectForMenu:onScreen:" },
+	static const struct mak4_method_desc dels[] = {
+		{ "respondsToSelector:", (IMP)responds, NULL },
+		{ "dealloc", (IMP)ddel, NULL },
+		{ "invoke:", (IMP)invoke, "v24@0:8@16" },
+		{ "menuNeedsUpdate:", (IMP)needsupd, "v24@0:8@16" },
+		{ "numberOfItemsInMenu:", (IMP)numitems, "q24@0:8@16" },
+		{ "menu:updateItem:atIndex:shouldCancel:", (IMP)upditem,
+		  "B44@0:8@16@24q32B40" },
+		{ "menuWillOpen:", (IMP)fwdm, "v24@0:8@16" },
+		{ "menuDidClose:", (IMP)fwdm, "v24@0:8@16" },
+		{ "menu:willHighlightItem:", (IMP)hlight, "v32@0:8@16@24" },
+		{ "menuHasKeyEquivalent:forEvent:target:action:", (IMP)kequiv,
+		  "B48@0:8@16@24^@32^:40" },
+		{ "confinementRectForMenu:onScreen:", (IMP)confine,
+		  "{CGRect={CGPoint=dd}{CGSize=dd}}32@0:8@16@24" },
 	};
 	static unsigned seq;
 	Class menu = objc_getClass("NSMenu"), p, d;
@@ -477,8 +478,8 @@ ensure_cls(void)
 		psel[i] = sel_registerName(ap);
 	snprintf(nm, sizeof(nm), "MAK4Popup_%lx_%u",
 	         (unsigned long)(uintptr_t)&delcls, seq++);
-	p = mak4_define_class_spec("NSObject", nm, sizeof(struct State), dels,
-	                           sizeof(dels) / sizeof(*dels), &soff);
+	p = mak4_define_class("NSObject", nm, sizeof(struct State), dels,
+	                      sizeof(dels) / sizeof(*dels), &soff);
 	d = mak4_class_allocate(menu, "MAK4PopupDisplay_", &dispcls);
 	if (!p || !d || !mak4_class_ivar(d, "owner", sizeof(id), "@") ||
 	    !mak4_class_method(d, "performActionForItemAtIndex:", (IMP)perform,

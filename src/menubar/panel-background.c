@@ -1396,35 +1396,36 @@ bg_panel_opacity(id self, SEL cmd)
 static Class
 init_bg_class(void)
 {
-	static const struct mak4_method_spec specs[] = {
-		{ (IMP)bg_init, "init" },
-		{ (IMP)bg_dealloc, "dealloc" },
-		{ (IMP)bg_obj_prop, "@@:|windows regions" },
-		{ (IMP)bg_target_count, "Q@:|targetCount" },
-		{ (IMP)bg_space_targets, "^v@:|spaceTargets" },
-		{ (IMP)bg_add_target, "v@:^v|addTarget:" },
-		{ (IMP)bg_rect_at,
-		  "{CGRect={CGPoint=dd}{CGSize=dd}}@:Q|baseFrameAtIndex: "
-		  "panelFrameAtIndex:" },
-		{ (IMP)bg_set_poses, "v@:^dQ|setPoses:count:" },
-		{ (IMP)bg_update_poses, "B@:^dQ|updatePoses:count:" },
-		{ (IMP)bg_content_in_panel, "@@:@|contentInPanel:" },
-		{ (IMP)bg_update_with_config,
-		  "B@:@^vQ@B^@|updateWithConfig:targets:count:hosts:"
-		  "updateAppearance:error:" },
-		{ (IMP)bg_apply_appearance, "v@:@|applyAppearance:" },
-		{ (IMP)bg_apply_appearance_full,
-		  "v@:@@@?B|applyAppearance:coverage:indices:covered:"
-		  "animate:" },
-		{ (IMP)bg_clear, "v@:|clear" },
-		{ (IMP)bg_panel_opacity, "d@:|panelOpacity" },
+	static const struct mak4_method_desc specs[] = {
+		{ "init", (IMP)bg_init, NULL },
+		{ "dealloc", (IMP)bg_dealloc, NULL },
+		{ "windows", (IMP)bg_obj_prop, "@@:" },
+		{ "regions", (IMP)bg_obj_prop, "@@:" },
+		{ "targetCount", (IMP)bg_target_count, "Q@:" },
+		{ "spaceTargets", (IMP)bg_space_targets, "^v@:" },
+		{ "addTarget:", (IMP)bg_add_target, "v@:^v" },
+		{ "baseFrameAtIndex:", (IMP)bg_rect_at,
+		  "{CGRect={CGPoint=dd}{CGSize=dd}}@:Q" },
+		{ "panelFrameAtIndex:", (IMP)bg_rect_at,
+		  "{CGRect={CGPoint=dd}{CGSize=dd}}@:Q" },
+		{ "setPoses:count:", (IMP)bg_set_poses, "v@:^dQ" },
+		{ "updatePoses:count:", (IMP)bg_update_poses, "B@:^dQ" },
+		{ "contentInPanel:", (IMP)bg_content_in_panel, "@@:@" },
+		{ "updateWithConfig:targets:count:hosts:updateAppearance:"
+		  "error:",
+		  (IMP)bg_update_with_config, "B@:@^vQ@B^@" },
+		{ "applyAppearance:", (IMP)bg_apply_appearance, "v@:@" },
+		{ "applyAppearance:coverage:indices:covered:animate:",
+		  (IMP)bg_apply_appearance_full, "v@:@@@?B" },
+		{ "clear", (IMP)bg_clear, "v@:" },
+		{ "panelOpacity", (IMP)bg_panel_opacity, "d@:" },
 	};
 	Class type;
 	if (bg_class)
 		return bg_class;
-	if ((type = mak4_define_class_spec("NSObject", "MAK4PanelBackground",
-	                                   sizeof(BG), specs, LEN(specs),
-	                                   &bg_offset)))
+	if ((type = mak4_define_class("NSObject", "MAK4PanelBackground",
+	                              sizeof(BG), specs, LEN(specs),
+	                              &bg_offset)))
 		mak4_class_method(object_getClass((id)type),
 		                  "coverage:", (IMP)bg_coverage, "@@:@");
 	return bg_class = type;

@@ -27,6 +27,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../objc.h"
 #include "../dock/port.h"
 #include "preview.h"
+#include "../util.h"
 extern char ***_NSGetEnviron(void);
 extern const CFStringRef kQLThumbnailOptionIconModeKey;
 extern CGImageRef QLThumbnailImageCreate(CFAllocatorRef, CFURLRef, CGSize,
@@ -1306,9 +1307,9 @@ icon_for_url(id icon, id u)
 static int
 install_hooks(void)
 {
-	static const struct mak4_method_spec sp[1] = {
-		{ (IMP)preview_image,
-		  "imageForDescriptor: imageForImageDescriptor:" }
+	static const struct mak4_method_desc sp[] = {
+		{ "imageForDescriptor:", (IMP)preview_image, NULL },
+		{ "imageForImageDescriptor:", (IMP)preview_image, NULL },
 	};
 	Class bag = objc_getClass("ISImageBagIcon");
 	RV(!objc_getClass("ISIconFactory") || !bag ||
@@ -1318,8 +1319,8 @@ install_hooks(void)
 		char nm[64];
 		SN(nm, "MAK4FolderPreviewIcon_%lx",
 		   (unsigned long)(uintptr_t)&install_hooks);
-		RV(!(icls = mak4_define_class_spec("ISImageBagIcon", nm, 0, sp,
-		                                   1, 0)),
+		RV(!(icls = mak4_define_class("ISImageBagIcon", nm, 0, sp,
+		                              LEN(sp), 0)),
 		   0);
 	}
 	bag_reg(bag, icls);

@@ -16,6 +16,7 @@
 #include "../dock/port.h"
 #include "contract.h"
 #include "metrics.h"
+#include "../util.h"
 #define SLOTS 80
 #define IDX(k, s, d, r) ((((k) * 5 + (s)) * 2 + !!(d)) * 2 + !!(r))
 #define HACT(h)         \
@@ -369,8 +370,9 @@ release_prior(void)
 static int
 btn_install(void)
 {
-	static const struct mak4_method_spec trk_ms[1] = {
-		{ (IMP)hover_ev, "v@:@|mouseEntered: mouseExited:" },
+	static const struct mak4_method_desc trk_ms[] = {
+		{ "mouseEntered:", (IMP)hover_ev, "v@:@" },
+		{ "mouseExited:", (IMP)hover_ev, "v@:@" },
 	};
 	char nm[64];
 	struct mak4_buttons_vp_contract vp;
@@ -391,8 +393,8 @@ btn_install(void)
 		return 0;
 	snprintf(nm, sizeof(nm), "MAK4ButtonTracker_%lx",
 	         (unsigned long)(uintptr_t)&btn_install);
-	if (!trk && !(trk = mak4_define_class_spec("NSObject", nm, 0, trk_ms,
-	                                           1, NULL)))
+	if (!trk && !(trk = mak4_define_class("NSObject", nm, 0, trk_ms,
+	                                      LEN(trk_ms), NULL)))
 		return 0;
 	class_replaceMethod(trk, sel_registerName("mouseEntered:"),
 	                    ((IMP)hover_ev), "v@:@");

@@ -48,11 +48,6 @@ struct mak4_ivar_desc {
 	ptrdiff_t *off_out;
 };
 
-struct mak4_method_spec {
-	IMP imp;
-	const char *spec;
-};
-
 static inline Method
 mak4_method(Class type, const char *name, const char *encoding, int own)
 {
@@ -240,42 +235,6 @@ mak4_define_class(const char *super_name, const char *name, size_t data_size,
 	    (iv = class_getInstanceVariable(type, "data")))
 		*offset = ivar_getOffset(iv);
 	return type;
-}
-
-static inline Class
-mak4_define_class_spec(const char *super_name, const char *name,
-                       size_t data_size, const struct mak4_method_spec *specs,
-                       size_t count, ptrdiff_t *offset)
-{
-	Class c = mak4_define_class(super_name, name, data_size, NULL, 0,
-	                            offset);
-	size_t i, n;
-	const char *s, *p, *e;
-	char b[64], enc[64];
-
-	for (i = 0; c && i < count; i++) {
-		s = specs[i].spec;
-		e = strchr(s, '|');
-		if (e) {
-			n = (size_t)(e - s);
-			if (n >= sizeof(enc))
-				n = sizeof(enc) - 1;
-			memcpy(enc, s, n);
-			enc[n] = '\0';
-		}
-		for (s = e ? e + 1 : s; *s; s = *p ? p + 1 : p) {
-			p = strchr(s, ' ');
-			if (!p)
-				p = s + strlen(s);
-			n = (size_t)(p - s);
-			if (n >= sizeof(b))
-				n = sizeof(b) - 1;
-			memcpy(b, s, n);
-			b[n] = '\0';
-			mak4_class_method(c, b, specs[i].imp, e ? enc : NULL);
-		}
-	}
-	return c;
 }
 
 static inline int

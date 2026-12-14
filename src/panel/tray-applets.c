@@ -26,6 +26,7 @@
 #include "icon-highlight.h"
 #include "tray-applets.h"
 #include "tray-placement.h"
+#include "../util.h"
 
 typedef struct {
 	uint32_t s, sc, el;
@@ -796,16 +797,17 @@ tray_applets_active(const char *nm)
 void
 tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 {
-	static const struct mak4_method_spec m[] = {
-		{ (IMP)r_dealloc, "dealloc" },
-		{ (IMP)r_wifi,
-		  "v@:@|powerStateDidChangeForWiFiInterfaceWithName: "
-		  "linkDidChangeForWiFiInterfaceWithName:" },
-		{ (IMP)r_qual,
-		  "v@:@qd|linkQualityDidChangeForWiFiInterfaceWithName:"
-		  "rssi:transmitRate:" },
-		{ (IMP)r_bt,
-		  "v@:@@|connected:device: disconnected:device:" }
+	static const struct mak4_method_desc m[] = {
+		{ "dealloc", (IMP)r_dealloc, NULL },
+		{ "powerStateDidChangeForWiFiInterfaceWithName:", (IMP)r_wifi,
+		  "v@:@" },
+		{ "linkDidChangeForWiFiInterfaceWithName:", (IMP)r_wifi,
+		  "v@:@" },
+		{ "linkQualityDidChangeForWiFiInterfaceWithName:rssi:"
+		  "transmitRate:",
+		  (IMP)r_qual, "v@:@qd" },
+		{ "connected:device:", (IMP)r_bt, "v@:@@" },
+		{ "disconnected:device:", (IMP)r_bt, "v@:@@" },
 	};
 	static const long ev[3] = { 1, 5, 6 };
 	id bn[2] = { IOBluetoothHostControllerPoweredOnNotification,
@@ -835,9 +837,9 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 	tray_playing_start(set_app, &applets[4]);
 	tray_sound_start(set_app, &applets[5]);
 	if (!r_cls &&
-	    (r_cls = mak4_define_class_spec("NSObject", "MAK4TrayRadios_",
-	                                    sizeof(struct radios), m, 4,
-	                                    &r_off)) &&
+	    (r_cls = mak4_define_class("NSObject", "MAK4TrayRadios_",
+	                               sizeof(struct radios), m, LEN(m),
+	                               &r_off)) &&
 	    (pr = objc_getProtocol("CWEventDelegate")))
 		class_addProtocol(r_cls, pr);
 	if (!r_cls || !(radios = o = MID(MID((id)r_cls, "alloc"), "init")))

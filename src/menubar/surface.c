@@ -21,6 +21,7 @@
 #include "skylight-build.h"
 #include "spaces.h"
 #include "surface.h"
+#include "../util.h"
 #define CG(f) CGImageGet##f(img)
 #define IS(v, t) (mak4_kind((v), "NSString") && !strcmp(mak4_utf8(v), (t)))
 #define ISB(v) ((v) == (id)kCFBooleanTrue || (v) == (id)kCFBooleanFalse)
@@ -934,11 +935,11 @@ mak4_panel_material_install(id view)
 		"reactToMaterialChangeDiscardingLayers:\0v20@0:8B16\0"
 		"setWindowServerAware:\0v20@0:8B16\0"
 		"setGroupNamespace:\0v24@0:8@16\0";
-	static const struct mak4_method_spec ms[2] = {
-		{ (IMP)mat_upd, "v56@0:8@16{?=qqdb1b1b1b1b1b1b1b1}24|"
-		                "updateLayer:withParameters:" },
-		{ (IMP)mat_chg,
-		  "v20@0:8B16|reactToMaterialChangeDiscardingLayers:" },
+	static const struct mak4_method_desc ms[] = {
+		{ "updateLayer:withParameters:", (IMP)mat_upd,
+		  "v56@0:8@16{?=qqdb1b1b1b1b1b1b1b1}24" },
+		{ "reactToMaterialChangeDiscardingLayers:", (IMP)mat_chg,
+		  "v20@0:8B16" },
 	};
 	static const struct mak4_ivar_desc ivd = {
 		0, "_impl", "@\"NSObject<NSVisualEffectViewImpl>\"",
@@ -972,9 +973,9 @@ mak4_panel_material_install(id view)
 			return 0;
 	snprintf(nm, 64, "MAK4PanelMaterial2_%lx",
 	         (unsigned long)(uintptr_t)&pcls);
-	if (!(pcls = mak4_define_class_spec("NSVisualEffectViewCoreUIImpl", nm,
-	                                    sizeof(struct mat_st), ms, 2,
-	                                    &soff)))
+	if (!(pcls = mak4_define_class("NSVisualEffectViewCoreUIImpl", nm,
+	                               sizeof(struct mat_st), ms, LEN(ms),
+	                               &soff)))
 		return 0;
 have:
 	if ((o = MP(view)))

@@ -41,6 +41,7 @@
 #include "status-windows.h"
 #include "surface.h"
 #include "work-area.h"
+#include "../util.h"
 
 #define STRINGIFY(a) #a
 #define STRINGIFY_VALUE(a) STRINGIFY(a)
@@ -434,12 +435,12 @@ tray_msg(id sfs)
 }
 static Class
 mk_cls(Class *sl, const char *sup, const char *pfx, size_t iv,
-       const struct mak4_method_spec *sp, size_t n, ptrdiff_t *off)
+       const struct mak4_method_desc *sp, size_t n, ptrdiff_t *off)
 {
 	char nm[64];
 	if (!*sl) {
 		snprintf(nm, sizeof(nm), "%s_%p", pfx, (const void *)sl);
-		*sl = mak4_define_class_spec(sup, nm, iv, sp, n, off);
+		*sl = mak4_define_class(sup, nm, iv, sp, n, off);
 	}
 	return *sl;
 }
@@ -478,11 +479,12 @@ e_dealloc(id e, SEL s)
 static id
 e_new(void)
 {
-	static const struct mak4_method_spec sp[1] = { { (IMP)e_dealloc,
-	                                                 "dealloc" } };
+	static const struct mak4_method_desc sp[] = {
+		{ "dealloc", (IMP)e_dealloc, NULL },
+	};
 	id e;
 	if (!mk_cls(&e_cls, "NSObject", "MAK4StatusEntry",
-	            sizeof(struct entry), sp, 1, &e_off) ||
+	            sizeof(struct entry), sp, LEN(sp), &e_off) ||
 	    !(e = MID((id)e_cls, "alloc")))
 		return 0;
 	return e_live++,
@@ -716,10 +718,10 @@ close_pops(id skip)
 static void
 v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 {
-	static const struct mak4_method_spec asp[3] = {
-		{ (IMP)v_yes, "isVisible" },
-		{ (IMP)v_no, "canBecomeKeyWindow" },
-		{ (IMP)v_agone, "dealloc" },
+	static const struct mak4_method_desc asp[] = {
+		{ "isVisible", (IMP)v_yes, NULL },
+		{ "canBecomeKeyWindow", (IMP)v_no, NULL },
+		{ "dealloc", (IMP)v_agone, NULL },
 	};
 	id rt, an = 0, e = 0, tok, pvc, pv, pw;
 	struct entry *d;
@@ -739,8 +741,8 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 	close_pops(s), close_mods();
 	sl = vslot(rt, sl, &an);
 	if (!an) {
-		if (!mk_cls(&a_cls, "NSWindow", "MAK4StatusAnchor", 0, asp, 3,
-		            NULL) ||
+		if (!mk_cls(&a_cls, "NSWindow", "MAK4StatusAnchor", 0, asp,
+		            LEN(asp), NULL) ||
 		    !(an = MID((id)a_cls, "alloc")))
 			return;
 		a_live++;
@@ -1265,17 +1267,19 @@ PSEND(pcsendact, EB_CELL)
 static Class
 mkproxy(Class t, int cell)
 {
-	static const struct mak4_method_spec bsp[4] = {
-		{ (IMP)pact,
-		  "v24@0:8@16|mouseDown: rightMouseDown: performClick:" },
-		{ (IMP)pcls, "#16@0:8|class" },
-		{ (IMP)phl, "v20@0:8B16|highlight: setHighlighted:" },
-		{ (IMP)psendact, "sendActionOn:" },
-	},
-	                                     csp[3] = {
-		{ (IMP)pchl, "highlight:withFrame:inView:" },
-		{ (IMP)pcls, "#16@0:8|class" },
-		{ (IMP)pcsendact, "sendActionOn:" },
+	static const struct mak4_method_desc bsp[] = {
+		{ "mouseDown:", (IMP)pact, "v24@0:8@16" },
+		{ "rightMouseDown:", (IMP)pact, "v24@0:8@16" },
+		{ "performClick:", (IMP)pact, "v24@0:8@16" },
+		{ "class", (IMP)pcls, "#16@0:8" },
+		{ "highlight:", (IMP)phl, "v20@0:8B16" },
+		{ "setHighlighted:", (IMP)phl, "v20@0:8B16" },
+		{ "sendActionOn:", (IMP)psendact, NULL },
+	};
+	static const struct mak4_method_desc csp[] = {
+		{ "highlight:withFrame:inView:", (IMP)pchl, NULL },
+		{ "class", (IMP)pcls, "#16@0:8" },
+		{ "sendActionOn:", (IMP)pcsendact, NULL },
 	};
 	char nm[256];
 	Class p;
@@ -1284,8 +1288,8 @@ mkproxy(Class t, int cell)
 		    t, sel_registerName("highlight:withFrame:inView:")))
 		return Nil;
 	snprintf(nm, sizeof(nm), "%s_%s", STATUS_CLASS_NAME, class_getName(t));
-	p = mak4_define_class_spec(class_getName(t), nm, 0, cell ? csp : bsp,
-	                           cell ? 3 : 4, NULL);
+	p = mak4_define_class(class_getName(t), nm, 0, cell ? csp : bsp,
+	                      cell ? LEN(csp) : LEN(bsp), NULL);
 	return p && class_getSuperclass(p) == t ? (mak4_add(prxs, (id)p), p) :
 	                                          Nil;
 }
