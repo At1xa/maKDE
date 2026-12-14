@@ -14,8 +14,6 @@
 #include "report.h"
 #include "util.h"
 #define S(a, b) (!strcmp((a), (b)))
-#define P mak4_starts
-#define SS strstr
 #define F(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define W(c, x) ((c) ? (void)(x) : (void)0)
 #define I(c, ...)            \
@@ -30,7 +28,6 @@
 #define NL(s) ((s) + strcspn((s), "\n"))
 #define RF(s) (F(fp, "%s/%s%s", d, m, (s)), read_text(fp))
 #define ULL unsigned long long
-#define AP add_proc
 struct rent {
 	const char *lb;
 	char *o, n[64][33];
@@ -90,20 +87,22 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 		a = sp[i];
 		if (S(a, "output"))
 			for (l = e->o; l && *l; l = *nx ? nx + 1 : nx) {
-				nx = NL(l), op = SS(l, " [");
+				nx = NL(l), op = strstr(l, " [");
 				n = op && op <= nx ? (size_t)(op - l) : 0;
 				I(!n || n >= 33, continue);
 				id = (pid_t)strtol(op + 2, 0, 10);
 				memcpy(nb, l, n), nb[n] = 0;
-				W(id > 0 && !kill(id, 0), AP(e, id, nb, 0));
+				W(id > 0 && !kill(id, 0),
+				  add_proc(e, id, nb, 0));
 			}
 		else if (S(a, "app") && i + 1 < ns)
-			t = sp[++i], AP(e, mak4_process_named(t), t, 0);
+			t = sp[++i], add_proc(e, mak4_process_named(t), t, 0);
 		else if (S(a, "pidlist") && i + 1 < ns) {
 			for (t = p = read_text(sp[++i]); p && *p; p = q)
 				id = (pid_t)strtol(p, &q, 10),
 				sk = q != p && id > 0 && !kill(id, 0),
-				W(q == p, q = p + 1), W(sk, AP(e, id, 0, 0));
+				W(q == p, q = p + 1),
+				W(sk, add_proc(e, id, 0, 0));
 			free(t);
 		} else if (S(a, "pidfile") && i + 2 < ns) {
 			i += 2;
@@ -124,16 +123,17 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 			          S(nb, "panel-session") &&
 			          proc_listchildpids(bp, ch, 16) > 0,
 			  bp = ch[0]);
-			W(ok, AP(e, bp, sp[i], 1));
+			W(ok, add_proc(e, bp, sp[i], 1));
 		} else if (S(a, "exe") && i + 2 < ns) {
-			AP(e, mak4_exe_pid(sp[i + 1]), sp[i + 2], 1), i += 2;
+			add_proc(e, mak4_exe_pid(sp[i + 1]), sp[i + 2], 1),
+				i += 2;
 		}
 	}
-	o = e->o, e->s = !o ? (pr ? pr->s : !e->k * 2) : !SS(o, "PASS:");
-	W(o && SS(o, "NATV:"), e->s = 3);
-	W(o && (SS(o, "HALT:") || SS(o, "OFF:")), e->s = 2);
-	W(o && (rc || SS(o, "ERROR:")), e->s = 1);
-	W((sk = o && SS(o, "(unchanged)")), e->k = 0);
+	o = e->o, e->s = !o ? (pr ? pr->s : !e->k * 2) : !strstr(o, "PASS:");
+	W(o && strstr(o, "NATV:"), e->s = 3);
+	W(o && (strstr(o, "HALT:") || strstr(o, "OFF:")), e->s = 2);
+	W(o && (rc || strstr(o, "ERROR:")), e->s = 1);
+	W((sk = o && strstr(o, "(unchanged)")), e->k = 0);
 	I(S(m, "-") || sk, return);
 	e->m = (t = RF(".time")) && sscanf(t, "%llu %llu", &e->a, &e->b) == 2;
 	for (free(t), t = (char *)(l = RF(".peak"));
@@ -170,11 +170,13 @@ print_entry(const struct mak4_report *r, const struct rent *e, int ix, int np)
 	I(s != 1 || !e->o, return);
 	for (l = ls = e->o; *l && !er; l = *nx ? nx + 1 : nx) {
 		nx = NL(l), W(nx > l, ls = l);
-		W(((h = SS(l, "ERROR:")) && h < nx) || P(l, "mak4:"), er = l);
-		LP(i, 6, W(!wd && (h = SS(l, kw[i])) && h < nx, wd = l));
+		W(((h = strstr(l, "ERROR:")) && h < nx) ||
+		          mak4_starts(l, "mak4:"),
+		  er = l);
+		LP(i, 6, W(!wd && (h = strstr(l, kw[i])) && h < nx, wd = l));
 	}
 	l = er ? er : wd ? wd : ls;
-	i = P(l, "ERROR: ") ? 7 : P(l, "mak4: ") ? 6 : 0;
+	i = mak4_starts(l, "ERROR: ") ? 7 : mak4_starts(l, "mak4: ") ? 6 : 0;
 	printf("%-8s %.*s\n", "", (int)strcspn(l, "\n") - i, l + i);
 }
 void
@@ -203,7 +205,7 @@ mak4_report_row(struct mak4_report *r, const char *d, int ac, char *const av[])
 		  (W(!p->m || q->a < p->a, p->a = q->a),
 		   W(!p->m || q->b > p->b, p->b = q->b), p->m = 1));
 		W(q->pk > p->pk, p->pk = q->pk);
-		LP(j, q->k, AP(p, q->p[j], q->n[j], q->w[j]));
+		LP(j, q->k, add_proc(p, q->p[j], q->n[j], q->w[j]));
 	}
 	W(!r->header_printed,
 	  (r->header_printed = 1,

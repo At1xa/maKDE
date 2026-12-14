@@ -14,7 +14,6 @@
 #include "bundle.h"
 #include "digest.h"
 #include "util.h"
-#define PM PATH_MAX
 #define HV(c) ((c) >= 'a' ? (c) - 'a' + 10 : (c) - '0')
 #define S(a, b) (!strcmp((a), (b)))
 #define W(c, x) ((c) ? (void)(x) : (void)0)
@@ -23,7 +22,6 @@
         if (c) {             \
                 __VA_ARGS__; \
         }
-#define SB(p, n) mak4_sb_add(&raw, (p), (n))
 char *argv0 = "mak4-pack";
 static void
 putbe(unsigned char *p, int n, uint64_t v)
@@ -34,7 +32,7 @@ putbe(unsigned char *p, int n, uint64_t v)
 static void
 collect(struct vec *out, const char *p)
 {
-	char r[PM], ch[PM];
+	char r[PATH_MAX], ch[PATH_MAX];
 	const char *s = p, *sl, *b;
 	struct stat st;
 	struct vec k;
@@ -43,15 +41,15 @@ collect(struct vec *out, const char *p)
 		s += 2;
 	for (l = s ? strlen(s) : 0; l > 0 && s[l - 1] == '/'; l--)
 		;
-	D(!s || l >= PM || !mk4b_relpath_ok(s, l), "invalid bundle path: %s",
-	  p);
+	D(!s || l >= PATH_MAX || !mk4b_relpath_ok(s, l),
+	  "invalid bundle path: %s", p);
 	memcpy(r, s, l), r[l] = 0, sl = strrchr(r, '/'), b = sl ? sl + 1 : r;
 	I(S(b, ".DS_Store"), return);
 	D(lstat(r, &st) < 0, "lstat %s:", r);
 	I(!S_ISDIR(st.st_mode), W(S_ISREG(st.st_mode), vpush(out, r)); return);
 	D(mak4_list_entries(r, &k, 0) < 0, "opendir %s:", r);
 	for (i = 0; i < k.n; i++)
-		D(snprintf(ch, PM, "%s/%s", r, k.v[i]) >= PM,
+		D(snprintf(ch, PATH_MAX, "%s/%s", r, k.v[i]) >= PATH_MAX,
 		  "path too long: %s/%s", r, k.v[i]),
 			collect(out, ch);
 	vfree(&k);
@@ -88,7 +86,9 @@ main(int ac, char **av)
 		D((sz && fread(buf, 1, sz, f) != sz) || fgetc(f) != EOF ||
 		          ferror(f),
 		  "read %s:", p);
-		fclose(f), SB(eh, MK4B_ENT), SB(p, pl), SB(buf, sz), free(buf);
+		fclose(f), mak4_sb_add(&raw, eh, MK4B_ENT),
+			mak4_sb_add(&raw, p, pl), mak4_sb_add(&raw, buf, sz),
+			free(buf);
 	}
 	D(!raw.len || raw.len > (uint64_t)ULONG_MAX,
 	  "invalid bundle payload size");

@@ -17,7 +17,6 @@
 #include "bundle.h"
 #include "digest.h"
 #include "util.h"
-#define PM PATH_MAX
 #define S(a, b) (!strcmp((a), (b)))
 #define F(b, ...) (snprintf((b), sizeof(b), __VA_ARGS__) >= (int)sizeof(b))
 #define UN(p, d, l) ((l) && !strncmp(p, d, l) && (!(p)[l] || (p)[l] == '/'))
@@ -26,13 +25,10 @@
         if (c) {             \
                 __VA_ARGS__; \
         }
-#define RM(p) mak4_remove_tree((p), 0)
-#define WA mak4_write_atomic
-#define GE getenv
 static int
 mkdir_p_local(const char *path)
 {
-	char b[PM], *p;
+	char b[PATH_MAX], *p;
 	struct stat st;
 	I(!path || !*path || F(b, "%s", path), return -1);
 	for (p = b + (b[0] == '/'); *p; p++) {
@@ -61,7 +57,7 @@ rok(const char *d, const char *r, const char *h)
 static int
 walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
 {
-	char p[PM], *sl;
+	char p[PATH_MAX], *sl;
 	uint64_t o = 0, ds;
 	uint32_t i, m;
 	uint16_t pl;
@@ -80,7 +76,9 @@ walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
 				return -1;
 			*sl = '/';
 		}
-		I(WA(p, r + o + pl, (size_t)ds, m ? m : 0644) < 0, return -1);
+		I(mak4_write_atomic(p, r + o + pl, (size_t)ds, m ? m : 0644) <
+		          0,
+		  return -1);
 	}
 	return !st && o != rl ? -1 : 0;
 }
@@ -91,8 +89,9 @@ mak4_bundle_extract(char *out, size_t size)
 	unsigned char *raw;
 	unsigned long sz = 0, dl, rl, i, j, np, cl, l;
 	unsigned c;
-	char h[65], g[65], ca[PM], tg[PM], rd[PM], st[PM], sr[PM], rn[64];
-	char bd[66], ch[PM], re[PM], pb[4096], *sl;
+	char h[65], g[65], ca[PATH_MAX], tg[PATH_MAX], rd[PATH_MAX],
+		st[PATH_MAX], sr[PATH_MAX], rn[64];
+	char bd[66], ch[PATH_MAX], re[PATH_MAX], pb[4096], *sl;
 	const char *e;
 	struct kinfo_proc *pl;
 	struct vec v;
@@ -104,16 +103,16 @@ mak4_bundle_extract(char *out, size_t size)
 	mak4_digest_hex(s + 8, 32, h), rl = MK4B_G64(s + 40);
 	c = MK4B_G32(s + 48);
 	I(!rl || rl > MK4B_MAX || !c, return -1);
-	if ((e = GE("MAK4_RUNTIME_DIR")) && *e) {
+	if ((e = getenv("MAK4_RUNTIME_DIR")) && *e) {
 		I(F(tg, "%s", e), return -1);
 		mak4_strip_slashes(tg);
 		I(S(tg, "/") || F(ca, "%s", tg), return -1);
 		sl = strrchr(ca, '/');
 		sl ? (void)(sl[sl == ca ? 1 : 0] = 0) : (void)F(ca, ".");
 	} else {
-		rc = (e = GE("HOME")) && *e ?
+		rc = (e = getenv("HOME")) && *e ?
 		             F(ca, "%s/Library/Caches/mak4", e) :
-		     (e = GE("TMPDIR")) && *e ?
+		     (e = getenv("TMPDIR")) && *e ?
 		             (F(st, "%s", e) || (mak4_strip_slashes(st),
 		                                 F(ca, "%s/mak4-cache", st))) :
 		             F(ca, "/tmp/mak4-cache");
@@ -133,11 +132,12 @@ mak4_bundle_extract(char *out, size_t size)
 	W(!rc,
 	  (rc = mkdir_p_local(ca) < 0 ?
 	                -1 :
-	                (RM(st),
+	                (mak4_remove_tree(st, 0),
 	                 mkdir(st, 0755) < 0 ? -1 : walk(raw, rl, c, st))));
 	free(raw), snprintf(bd, 66, "%s\n", h);
-	I(rc < 0 || WA(sr, bd, 65, 0644) < 0, return RM(st), -1);
-	I(rename(st, tg) < 0, er = errno; RM(st);
+	I(rc < 0 || mak4_write_atomic(sr, bd, 65, 0644) < 0,
+	  return mak4_remove_tree(st, 0), -1);
+	I(rename(st, tg) < 0, er = errno; mak4_remove_tree(st, 0);
 	  I((er != EEXIST && er != ENOTEMPTY && er != ENOTDIR) ||
 	            !rok(tg, rd, h),
 	    return -1);
@@ -153,7 +153,7 @@ mak4_bundle_extract(char *out, size_t size)
 				u = mak4_proc_path(pl[j].kp_proc.p_pid, pb,
 				                   4096) &&
 				    (UN(pb, ch, cl) || (hr && UN(pb, re, l)));
-			W(!u, RM(ch));
+			W(!u, mak4_remove_tree(ch, 0));
 		}
 		free(pl), vfree(&v);
 	}

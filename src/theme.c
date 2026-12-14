@@ -20,16 +20,10 @@
 #include "theme.h"
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define E(...) fprintf(stderr, __VA_ARGS__)
-#define CS copy_string
-#define FE mak4_file_exists
-#define DE mak4_dir_exists
 #define EQ(a, b) (!strcmp((a), (b)))
 #define I(c, x) ((c) ? (void)(x) : (void)0)
 #define DIE(x, ...) I((x), die(__VA_ARGS__))
 #define SP(o, e, ...) spawn_exec((char *[]){ __VA_ARGS__, 0 }, (o), (e))
-#define VP mak4_vpushm
-#define CF8 kCFStringEncodingUTF8
-#define PM PATH_MAX
 #define GR(p, n, c)                                                   \
         ((p) = (n) < (c) ? (p) :                                      \
                            erealloc((p), ((c) = (c) ? (c) * 2 : 16) * \
@@ -45,7 +39,6 @@
         if (c)   \
         return (v)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#define VA mak4_vec_add_unique
 #define LBL(x)                                                         \
         ((sf = strstr((x), "/assets/icons/")) ? sf + 14 :              \
          mak4_starts((x), rt) && (x)[strlen(rt)] == '/' ?              \
@@ -73,7 +66,7 @@ theme_active(void)
 	DIR *dp;
 	struct dirent *de;
 	struct stat st;
-	char p[PM];
+	char p[PATH_MAX];
 	int dfd, found = 0;
 	if (!(dp = opendir(dir)))
 		return 0;
@@ -82,7 +75,7 @@ theme_active(void)
 		CT(!mak4_icon_valid_name(de->d_name));
 		CT(fstatat(dfd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
 		   !S_ISREG(st.st_mode));
-		CT((unsigned)SN(p, "%s/%s", dir, de->d_name) >= PM);
+		CT((unsigned)SN(p, "%s/%s", dir, de->d_name) >= PATH_MAX);
 		I(mak4_icon_has_xattr(p, 0), found = 1);
 	}
 	return closedir(dp), found;
@@ -100,7 +93,7 @@ static void
 load_tbl(const char *pa, int argc, char **argv)
 {
 	char *tx = read_text(pa), *ln, *nl, *tg, *im, *e, *ip;
-	char rel[PM], buf[PM], ht[300], hi[64], m[128], u[256];
+	char rel[PATH_MAX], buf[PATH_MAX], ht[300], hi[64], m[128], u[256];
 	CFStringRef cm, cu;
 	struct ent *en;
 	size_t j, ml;
@@ -118,10 +111,14 @@ load_tbl(const char *pa, int argc, char **argv)
 			ml = sizeof(m), ok = 0;
 			CT(sysctlbyname("hw.model", m, &ml, 0, 0) || !*m);
 			m[127] = 0;
-			CT(!(cm = CFStringCreateWithCString(0, m, CF8)));
+			CT(!(cm = CFStringCreateWithCString(
+				     0, m, kCFStringEncodingUTF8)));
 			cu = UTTypeCreatePreferredIdentifierForTag(
 				CFSTR("com.apple.device-model-code"), cm, 0);
-			ok = cu && CFStringGetCString(cu, u, 256, CF8) && *u;
+			ok = cu &&
+			     CFStringGetCString(cu, u, 256,
+			                        kCFStringEncodingUTF8) &&
+			     *u;
 			I(ok,
 			  (lp = UTTypeConformsTo(
 					cu, CFSTR("com.apple.mac.laptop")) ||
@@ -137,8 +134,8 @@ load_tbl(const char *pa, int argc, char **argv)
 			;
 		CT(argc && i == argc);
 		SN(rel, "icons/%s", im);
-		ip = mak4_asset_dir(rt, rel, buf, PM) ?
-		             CS(buf) :
+		ip = mak4_asset_dir(rt, rel, buf, PATH_MAX) ?
+		             copy_string(buf) :
 		             pathf("%s/build/assets/icons/%s", rt, im);
 		is_app = *ln == 'a';
 		for (j = 0;
@@ -148,9 +145,10 @@ load_tbl(const char *pa, int argc, char **argv)
 			free(es[j].im), es[j].im = ip;
 			continue;
 		}
-		GR(es, ne, ec),
-			en = &es[ne++],
-			*en = (struct ent){ CS(tg), ip, 0, is_app, 0, 0, 0 };
+		GR(es, ne, ec), en = &es[ne++],
+				*en = (struct ent){
+					copy_string(tg), ip, 0, is_app, 0, 0, 0
+				};
 	}
 	free(tx);
 }
@@ -161,7 +159,7 @@ assign_stage_dirs(const char *stage)
 	const char *sl;
 	size_t i, j, n;
 	for (i = 0; i < ne; i++) {
-		s = CS(EQ(es[i].tg, "/") ? "root" : es[i].tg);
+		s = copy_string(EQ(es[i].tg, "/") ? "root" : es[i].tg);
 		I((p = strstr(s, "/Applications/")),
 		  memmove(p, p + 14, strlen(p + 14) + 1));
 		I((n = strlen(s)) >= 4 && EQ(s + n - 4, ".app"), s[n - 4] = 0);
@@ -191,7 +189,7 @@ rcore(const char *v, const char *f, struct vec *r, int md)
 	struct vec a = { 0 };
 	char **av;
 	int rc;
-	VP(&a, co, v, (char *)0), I(f, vpush(&a, f)),
+	mak4_vpushm(&a, co, v, (char *)0), I(f, vpush(&a, f)),
 		I(r, vpushv(&a, (int)r->n, r->v)), av = vargv(&a);
 	rc = !md     ? run_inherit(av) :
 	     md == 1 ? run_null(av) :
@@ -203,14 +201,14 @@ static void
 query_status(void)
 {
 	struct vec a = { 0 };
-	char tg[PM], *o = 0, *ln, *sv = 0, *tp;
+	char tg[PATH_MAX], *o = 0, *ln, *sv = 0, *tp;
 	size_t i;
 	int s;
-	VP(&a, co, "status", (char *)0);
+	mak4_vpushm(&a, co, "status", (char *)0);
 	for (i = 0; i < ne; i++) {
 		es[i].st = 0;
-		CT(es[i].app && !DE(es[i].tg));
-		VA(&a, tgt_spec(&es[i], tg, PM));
+		CT(es[i].app && !mak4_dir_exists(es[i].tg));
+		mak4_vec_add_unique(&a, tgt_spec(&es[i], tg, PATH_MAX));
 	}
 	if (a.n == 2)
 		return vfree(&a);
@@ -219,16 +217,17 @@ query_status(void)
 		DIE(!(tp = strchr(ln, '\t')), "bad status"), *tp++ = 0;
 		s = EQ(ln, "applied") ? 1 : EQ(ln, "partial") ? 2 : 0;
 		for (i = 0; i < ne; i++)
-			I(EQ(tgt_spec(&es[i], tg, PM), tp), es[i].st = s);
+			I(EQ(tgt_spec(&es[i], tg, PATH_MAX), tp),
+			  es[i].st = s);
 	}
 	free(o);
 }
 static pid_t
 sp_ent(struct ent *e, size_t *cnt)
 {
-	RV(!DE(e->im),
+	RV(!mak4_dir_exists(e->im),
 	   (E("skip %s: missing %s\n", e->tg, e->im), cnt[1]++, 0));
-	RV(e->app && !DE(e->tg),
+	RV(e->app && !mak4_dir_exists(e->tg),
 	   (printf("skip %s: not installed\n", e->tg), cnt[0]++, 0));
 	return e->app ?
 	               SP(-2, -1, ac, "prepare", e->tg, e->im, e->dr,
@@ -266,7 +265,7 @@ res_sh(struct vec *pd)
 {
 	struct vec ns = { 0 }, ows = { 0 };
 	struct tile *tl = 0, *ow = 0;
-	char p[PM], *tx, *ln, *nl, *nm, *af;
+	char p[PATH_MAX], *tx, *ln, *nl, *nm, *af;
 	size_t i, j, nt = 0, tc = 0;
 	int rc = 0;
 	for (i = 0; i < pd->n && !rc; i++) {
@@ -284,7 +283,8 @@ res_sh(struct vec *pd)
 				break;
 			}
 			GR(tl, nt, tc),
-				tl[nt++] = (struct tile){ CS(nm), CS(af),
+				tl[nt++] = (struct tile){ copy_string(nm),
+				                          copy_string(af),
 				                          pd->v[i], 0, i };
 		}
 		free(tx);
@@ -300,8 +300,9 @@ res_sh(struct vec *pd)
 		for (j = 0; j < pd->n && !rc; j++) {
 			for (i = 0; i < nt; i++)
 				I(tl[i].ow && EQ(tl[i].dr, pd->v[j]),
-				  (VA(&ns, tl[i].nm),
-				   VA(&ows, strrchr(tl[i].ow, '/') + 1)));
+				  (mak4_vec_add_unique(&ns, tl[i].nm),
+				   mak4_vec_add_unique(
+					   &ows, strrchr(tl[i].ow, '/') + 1)));
 			CT(!ns.n);
 			if (rcore("forget", pd->v[j], &ns, 0)) {
 				E("forget failed\n"), rc = -1;
@@ -327,7 +328,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 {
 	static const char *const ss[3] = { "-", "applied", "partial" };
 	const char *sf;
-	char tn[256] = "", cd[PM], ov[PM], p[PM], tg[PM], *stage = 0, *o, *q;
+	char tn[256] = "", cd[PATH_MAX], ov[PATH_MAX], p[PATH_MAX],
+	     tg[PATH_MAX], *stage = 0, *o, *q;
 	char *ln, *sv;
 	struct vec ds = { 0 }, a = { 0 };
 	struct ent *e;
@@ -342,9 +344,9 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	DIE(!tb, "cannot resolve icon table");
 	co = pathf("%s/build/foldericon-core", rt),
 	ac = pathf("%s/build/appicon-core", rt), load_tbl(tb, argc, argv);
-	I(mak4_config_dir(cd, PM) &&
-	          (unsigned)SN(ov, "%s/icons.tsv", cd) < PM && !EQ(ov, tb) &&
-	          FE(ov),
+	I(mak4_config_dir(cd, PATH_MAX) &&
+	          (unsigned)SN(ov, "%s/icons.tsv", cd) < PATH_MAX &&
+	          !EQ(ov, tb) && mak4_file_exists(ov),
 	  load_tbl(ov, argc, argv));
 	if (EQ(verb, "apply")) {
 		DIE(!geteuid(), "run as login user, not root");
@@ -399,10 +401,11 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 		if (!argc)
 			rc = rcore("reset-themed", 0, 0, 3);
 		else {
-			VP(&a, co, "reset-list", (char *)0);
+			mak4_vpushm(&a, co, "reset-list", (char *)0);
 			for (i = 0; i < ne; i++) {
-				CT(es[i].app && !DE(es[i].tg));
-				VA(&a, tgt_spec(&es[i], tg, PM));
+				CT(es[i].app && !mak4_dir_exists(es[i].tg));
+				mak4_vec_add_unique(
+					&a, tgt_spec(&es[i], tg, PATH_MAX));
 			}
 			if (a.n == 2)
 				puts("No matching targets to restore.");
@@ -413,7 +416,7 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 				for (ln = strtok_r(o, "\n", &sv); ln;
 				     ln = strtok_r(0, "\n", &sv)) {
 					mak4_chomp(ln);
-					I(*ln, VA(&ds, ln));
+					I(*ln, mak4_vec_add_unique(&ds, ln));
 				}
 				free(o);
 				if (!ds.n)
@@ -426,7 +429,7 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	} else if (EQ(verb, "verify")) {
 		for (query_status(), i = 0; i < ne; i++) {
 			e = &es[i];
-			CT(e->app && !DE(e->tg));
+			CT(e->app && !mak4_dir_exists(e->tg));
 			e->st == 1 ?
 				gd++ :
 				(printf("FAIL %s\n%s\n", e->tg,
@@ -441,7 +444,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			e = &es[i],
 			ls ? (void)printf("%-8s %-60s %s\n", ss[e->st], e->tg,
 			                  LBL(e->im)) :
-			     I((!e->app || DE(e->tg)) && e->st != 1,
+			     I((!e->app || mak4_dir_exists(e->tg)) &&
+			               e->st != 1,
 			       (printf("Cache mismatch: %s\n", e->tg),
 			        rc = 1));
 		I(!ls, puts(rc ? "Icon cache differs from the theme." :

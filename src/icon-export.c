@@ -20,13 +20,8 @@
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define ER(e, ...) (snprintf((e), 512, __VA_ARGS__), 0)
 #define EQ(a, b) (!strcmp((a), (b)))
-#define FE mak4_file_exists
-#define VA mak4_vec_add_unique
 #define I(c, x) ((c) ? (void)(x) : (void)0)
 #define USE(f, r) (fputs(usg, (f)), exit(r))
-#define LK icon_theme_lookup
-#define AD icon_theme_add
-#define PM PATH_MAX
 #define CT(c)  \
         if (c) \
         continue
@@ -51,7 +46,7 @@ bn(const char *p, char *b)
 {
 	const char *s;
 	RV(!p || !*p, "unknown");
-	snprintf(b, PM, "%s", p), mak4_strip_slashes(b);
+	snprintf(b, PATH_MAX, "%s", p), mak4_strip_slashes(b);
 	return (s = strrchr(b, '/')) && s[1] ? s + 1 : b;
 }
 static int
@@ -84,7 +79,7 @@ rsize(const char *s, const char *d, int z, int ex, struct kde_svg **g,
 	if (!*g || (ls && !EQ(ls, s))) {
 		kde_svg_close(*g);
 		RV(!(*g = kde_svg_open_icon(s, css)), ER(er, "open %s", s));
-		I(ls, snprintf(ls, PM, "%s", s));
+		I(ls, snprintf(ls, PATH_MAX, "%s", s));
 	}
 	return kde_svg_render_doc_png(*g, z, d, er, 512);
 }
@@ -94,7 +89,7 @@ tray_w(void *raw, size_t x)
 	static const int sz[2] = { 22, 44 };
 	struct work *w = raw;
 	const char *nm = w->its->v[x], *da = strchr(nm, '-'), *cd[2], *ei, *pv;
-	char dir[PM], seg[128], id[160], p[PM], dst[PM];
+	char dir[PATH_MAX], seg[128], id[160], p[PATH_MAX], dst[PATH_MAX];
 	struct kde_svg *g = 0;
 	struct kde_rect b, t;
 	double s, f, bw, bh;
@@ -107,7 +102,8 @@ tray_w(void *raw, size_t x)
 		for (ci = 0; ci < nc * 2; ci++) {
 			SN(p, "%s/icons/%s.%s", pv, cd[ci / 2],
 			   ci & 1 ? "svg" : "svgz");
-			CT(!FE(p) || !(g = kde_svg_open_css(p, w->css)));
+			CT(!mak4_file_exists(p) ||
+			   !(g = kde_svg_open_css(p, w->css)));
 			ei = kde_svg_bounds(g, id, &b) && b.w > 0 && b.h > 0 ?
 			             id :
 			     kde_svg_bounds(g, nm, &b) && b.w > 0 && b.h > 0 ?
@@ -127,7 +123,7 @@ tray_w(void *raw, size_t x)
 		}
 	}
 	SN(id, "%s-symbolic", nm);
-	if (!LK(w->st, id, 22, 1, p, PM))
+	if (!icon_theme_lookup(w->st, id, 22, 1, p, PATH_MAX))
 		return (void)snprintf(w->er[x], 512, "missing %s in %s", id,
 		                      w->id);
 	for (ok = 1, i = 0; i < 2 && ok; i++)
@@ -141,8 +137,8 @@ icons_w(void *raw, size_t x)
 	static const int szs[9] = { 16, 22, 32, 48, 64, 128, 256, 512, 1024 };
 	struct work *w = raw;
 	const char *it = w->its->v[x], *sl = strchr(it, '/');
-	char cat[256], nm[256], dir[PM], src[PM], sub[2][PM], dst[PM],
-		ls[PM] = "";
+	char cat[256], nm[256], dir[PATH_MAX], src[PATH_MAX], sub[2][PATH_MAX],
+		dst[PATH_MAX], ls[PATH_MAX] = "";
 	struct kde_svg *g = 0;
 	int i, j, z, ex0, ok;
 	SN(cat, "%.*s", sl ? (int)(sl - it) : 0, it);
@@ -151,7 +147,7 @@ icons_w(void *raw, size_t x)
 		z = szs[i], ex0 = ok = 0;
 		if (w->hsc) {
 			SN(src, "%s/%dx%d/%s/%s.png", w->id, z, z, cat, nm);
-			if (!(ok = ex0 = FE(src))) {
+			if (!(ok = ex0 = mak4_file_exists(src))) {
 				sub[0][0] = 0;
 				I(z <= 64,
 				  SN(sub[0], "%s/scalable/%s/small/%dx%d",
@@ -163,10 +159,10 @@ icons_w(void *raw, size_t x)
 					I(sub[j / 2][0],
 					  (SN(src, "%s/%s.%s", sub[j / 2], nm,
 					      j & 1 ? "svg" : "svgz"),
-					   ok = FE(src)));
+					   ok = mak4_file_exists(src)));
 			}
 		}
-		CT(!ok && !LK(w->st, nm, z, 1, src, PM));
+		CT(!ok && !icon_theme_lookup(w->st, nm, z, 1, src, PATH_MAX));
 		SN(dst, "%s/%d.png", dir, z);
 		rsize(src, dst, z, ex0, &g, ls, w->css, w->er[x]) ?
 			(void)w->res[x]++ :
@@ -203,7 +199,7 @@ main(int argc, char **argv)
 	const char *tb = 0, *es, *pc, *p0, *fb[8], *pn[9] = { 0 }, **ds[6];
 	int nf = 0, np = 1, i, j, rc = 0, tr, pos, tot = 0;
 	char *pb = 0, *css, *a, *tx, *q, *nl, *t1, *t2, *e;
-	char ib[PM], bu[PM], stx[512], ctx[256];
+	char ib[PATH_MAX], bu[PATH_MAX], stx[512], ctx[256];
 	struct icon_theme_store *st;
 	struct kde_rgb rgb, tc, bg, hi;
 	struct vec its = { 0 }, pch = { 0 }, ch = { 0 };
@@ -237,7 +233,7 @@ main(int argc, char **argv)
 		CT(!pn[i] || !*pn[i]);
 		kde_theme_chain(pn[i], 0, &ch), I(!ch.n, vpush(&ch, pn[i]));
 		for (k = 0; k < ch.n; k++)
-			VA(&pch, ch.v[k]);
+			mak4_vec_add_unique(&pch, ch.v[k]);
 		vfree(&ch);
 	}
 	es = getenv("MAK4_COLOR_SCHEME"), j = (sc && *sc) || (es && *es);
@@ -262,22 +258,26 @@ main(int argc, char **argv)
 			     e > t2 && isspace((unsigned char)e[-1]); e--)
 				;
 			CT((*e = 0, !*t2));
-			EQ(t2, "auto") ? (VA(&its, "devices/computer-laptop"),
-			                  VA(&its, "devices/computer")) :
-					 VA(&its, t2);
+			EQ(t2, "auto") ?
+				(mak4_vec_add_unique(
+					 &its, "devices/computer-laptop"),
+				 mak4_vec_add_unique(&its,
+				                     "devices/computer")) :
+				mak4_vec_add_unique(&its, t2);
 		}
 		free(tx), I(its.n > 1, qsort(its.v, its.n, sizeof(*its.v),
 		                             mak4_name_cmp));
 	}
 	I(!its.n, die("no icons requested"));
-	st = icon_theme_new(), I(strchr(id, '/'), AD(st, id, 1));
+	st = icon_theme_new(), I(strchr(id, '/'), icon_theme_add(st, id, 1));
 	for (i = 0; i < nf; i++)
-		SN(ib, "%s/index.theme", fb[i]), AD(st, fb[i], FE(ib));
+		SN(ib, "%s/index.theme", fb[i]),
+			icon_theme_add(st, fb[i], mak4_file_exists(ib));
 	for (i = 0; i < 4; i++)
 		I((es = getenv(ev[i])) && *es,
-		  (SN(ib, "%s%s", es, sf[i]), AD(st, ib, 0)));
-	for (k = 0; (j = mak4_kde_search_dir(k, bu, PM)) >= 0; k++)
-		I(j, (SN(ib, "%s/icons", bu), AD(st, ib, 0)));
+		  (SN(ib, "%s%s", es, sf[i]), icon_theme_add(st, ib, 0)));
+	for (k = 0; (j = mak4_kde_search_dir(k, bu, PATH_MAX)) >= 0; k++)
+		I(j, (SN(ib, "%s/icons", bu), icon_theme_add(st, ib, 0)));
 	I(!icon_theme_load(st, id), die("icon theme not found: %s", id));
 	for (i = 0; i < nf; i++)
 		icon_theme_load(st, fb[i]);
@@ -333,7 +333,7 @@ main(int argc, char **argv)
 			printf("Exported %zu icons (%d PNGs) into %s.\n",
 			       its.n, tot, od);
 	for (SN(bu, "%s/COPYING", od), i = 0; i < 4; i++)
-		I((SN(ib, "%s/%s", id, lc[i]), FE(ib)),
+		I((SN(ib, "%s/%s", id, lc[i]), mak4_file_exists(ib)),
 		  (mak4_copy_file(ib, bu, 0644), i = 4));
 	I((SN(ib, "%s/SOURCE.txt", od), mak4_write_text(ib, stx) < 0),
 	  die("write %s:", ib));

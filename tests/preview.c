@@ -1,5 +1,6 @@
-/* Folder-preview picking, rendering and thumbnail cache (src/finder/preview.c),
- * on a temporary tree with HOME redirected so the user's cache is untouched. */
+/* Folder-preview picking, rendering and thumbnail cache
+ * (src/finder/preview.c), on a temporary tree with HOME redirected so the
+ * user's cache is untouched. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
@@ -10,7 +11,9 @@
 #include <string.h>
 #include <unistd.h>
 
-static Class fixture_class(const char *name) {
+static Class
+fixture_class(const char *name)
+{
 	return strcmp(name, "ISIconFactory") ? objc_getClass(name) : Nil;
 }
 
@@ -20,7 +23,9 @@ static Class fixture_class(const char *name) {
 
 #include "helpers.h"
 
-static void copy_artwork(const char *to) {
+static void
+copy_artwork(const char *to)
+{
 	size_t len = 0;
 	char *data = test_read_alloc(
 		"build/assets/icons/places/folder/256.png", &len);
@@ -43,27 +48,37 @@ make_big(const char *path)
 	free(zeros);
 }
 
-static int has_pick(const struct pick *p, const char *name) {
+static int
+has_pick(const struct pick *p, const char *name)
+{
 	for (size_t i = 0; i < p->count; i++) {
 		const char *slash = strrchr(p->files[i], '/');
-		if (!strcmp(slash ? slash + 1 : p->files[i], name)) return 1;
+		if (!strcmp(slash ? slash + 1 : p->files[i], name))
+			return 1;
 	}
 	return 0;
 }
 
-static size_t count_regular_files(const char *dir) {
+static size_t
+count_regular_files(const char *dir)
+{
 	DIR *d = opendir(dir);
 	struct dirent *e;
 	size_t count = 0;
-	if (!d) return 0;
+	if (!d)
+		return 0;
 	while ((e = readdir(d))) {
 		char child[PATH_MAX];
 		struct stat st;
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
 		snprintf(child, sizeof(child), "%s/%s", dir, e->d_name);
-		if (lstat(child, &st) != 0) continue;
-		if (S_ISDIR(st.st_mode)) count += count_regular_files(child);
-		else if (S_ISREG(st.st_mode)) count++;
+		if (lstat(child, &st) != 0)
+			continue;
+		if (S_ISDIR(st.st_mode))
+			count += count_regular_files(child);
+		else if (S_ISREG(st.st_mode))
+			count++;
 	}
 	closedir(d);
 	return count;
@@ -115,7 +130,9 @@ make_ffmpeg_fixture(const char *tmp, const char *name, const char *args,
 	return test_wait_pid(pid) == 0;
 }
 
-static void check_ffmpeg_fixtures(const char *tmp) {
+static void
+check_ffmpeg_fixtures(const char *tmp)
+{
 	static const char *const formats[] = { "mp3", "m4a", "flac" };
 	char webm[PATH_MAX], art[PATH_MAX], cover[PATH_MAX], bare[PATH_MAX],
 		junk[PATH_MAX];
@@ -251,9 +268,11 @@ static void check_ffmpeg_fixtures(const char *tmp) {
 	CHECK(make_ffmpeg_fixture(tmp, "oriented.flac", args, rotated,
 	                          sizeof(rotated)));
 	upright = media_thumbnail(rotated, 128, 1);
-	check_that(upright && CGImageGetWidth(upright) == 24 && CGImageGetHeight(upright) == 64,
-	    "embedded JPEG orientation survives the shared decoder");
-	if (upright) CGImageRelease(upright);
+	check_that(upright && CGImageGetWidth(upright) == 24 &&
+	                   CGImageGetHeight(upright) == 64,
+	           "embedded JPEG orientation survives the shared decoder");
+	if (upright)
+		CGImageRelease(upright);
 	if (frame)
 		CGImageRelease(frame);
 	if (picture)
@@ -297,7 +316,7 @@ check_changed_keeps_reps(CGImageRef folder, const char *pic)
 	int kept, reset;
 
 	check_section("changed() preserves cached reps while resetting state");
-	LK(lk);
+	pthread_mutex_lock(&lk);
 	e = efind(cdir, 1);
 	CHECK(e != NULL);
 	e->reps[0] = CGImageRetain(folder);
@@ -314,19 +333,19 @@ check_changed_keeps_reps(CGImageRef folder, const char *pic)
 	CHECK(e->sig != NULL);
 	e->gen = ++gen;
 	gen_before = e->gen;
-	ULK(lk);
+	pthread_mutex_unlock(&lk);
 
-	ST(enabled, 1);
+	__atomic_store_n(&enabled, 1, __ATOMIC_RELEASE);
 	__atomic_store_n(&rpend, 1, __ATOMIC_RELAXED);
 	changed(NULL, NULL, 1, paths, NULL, NULL);
-	ST(enabled, 0);
+	__atomic_store_n(&enabled, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&rpend, 0, __ATOMIC_RELAXED);
 
-	LK(lk);
+	pthread_mutex_lock(&lk);
 	kept = e->reps[0] == folder && e->rmask == 1u;
 	reset = e->done == 0 && e->picked == 0 && e->queued == 0 &&
 	        e->sig == NULL && e->pick.count == 0 && e->gen > gen_before;
-	ULK(lk);
+	pthread_mutex_unlock(&lk);
 
 	check_that(kept, "changed() keeps existing reps and rmask intact");
 	check_that(reset, "changed() resets done/picked/queued/sig and "
@@ -359,8 +378,9 @@ check_folder_watch_exclusions(void)
 	watch_sem = dispatch_semaphore_create(0);
 	CHECK(watch_sem != NULL);
 
-	root_s = CFS(wroot);
-	excl_s = CFS(watch_excl);
+	root_s = CFStringCreateWithCString(0, wroot, kCFStringEncodingUTF8);
+	excl_s = CFStringCreateWithCString(0, watch_excl,
+	                                   kCFStringEncodingUTF8);
 	CHECK(root_s && excl_s);
 	ex = CFArrayCreate(0, (const void **)&excl_s, 1,
 	                   &kCFTypeArrayCallBacks);
@@ -379,7 +399,7 @@ check_folder_watch_exclusions(void)
 		dispatch_group_wait(dg, DISPATCH_TIME_FOREVER);
 		dispatch_release(dg);
 	}
-	CR(ex), CR(excl_s), CR(root_s);
+	mak4_rel((id)ex), mak4_rel((id)excl_s), mak4_rel((id)root_s);
 	dispatch_release(watch_sem), watch_sem = NULL;
 	test_rmtree(wroot);
 
@@ -415,8 +435,8 @@ check_bag_class_tracking(void)
 	bag = objc_allocateClassPair(base, "MAK4TestBagBase", 0);
 	CHECK(bag != Nil);
 	for (i = 0; i < 2; i++)
-		CHECK(class_addMethod(bag, SR(psels[i]), (IMP)test_bag_imp,
-		                      "@24@0:8@16"));
+		CHECK(class_addMethod(bag, sel_registerName(psels[i]),
+		                      (IMP)test_bag_imp, "@24@0:8@16"));
 	objc_registerClassPair(bag);
 
 	c1 = objc_allocateClassPair(bag, "MAK4FolderPreviewIcon_test1", 0);
@@ -427,8 +447,8 @@ check_bag_class_tracking(void)
 
 	bag_reg(bag, c1);
 	bag_reg(bag, c2);
-	set = objc_getAssociatedObject((id)bag,
-	                               SR("mak4.folderPreview.classes"));
+	set = objc_getAssociatedObject(
+		(id)bag, sel_registerName("mak4.folderPreview.classes"));
 	check_that(set && mak4_has(set, (id)c1) && mak4_has(set, (id)c2),
 	           "registered subclasses are tracked on the bag class");
 
@@ -437,10 +457,12 @@ check_bag_class_tracking(void)
 	CHECK(bag_upd(c2, bag, (IMP)preview_image, 0));
 	CHECK(bag_upd(c2, bag, (IMP)migrated, 1));
 	for (i = 0; i < 2; i++) {
-		Method m1 = class_getInstanceMethod(c1, SR(psels[i]));
-		Method m2 = class_getInstanceMethod(c2, SR(psels[i]));
-		if (!m1 || MI(m1) != (IMP)migrated || !m2 ||
-		    MI(m2) != (IMP)preview_image)
+		Method m1 = class_getInstanceMethod(
+			c1, sel_registerName(psels[i]));
+		Method m2 = class_getInstanceMethod(
+			c2, sel_registerName(psels[i]));
+		if (!m1 || method_getImplementation(m1) != (IMP)migrated ||
+		    !m2 || method_getImplementation(m2) != (IMP)preview_image)
 			ok_mig = 0;
 	}
 	check_that(ok_mig, "reload migrates prior subclasses without "
@@ -449,16 +471,19 @@ check_bag_class_tracking(void)
 	CHECK(bag_upd(0, bag, 0, 1));
 	CHECK(bag_upd(c2, bag, 0, 0));
 	for (i = 0; i < 2; i++) {
-		Method m1 = class_getInstanceMethod(c1, SR(psels[i]));
-		Method m2 = class_getInstanceMethod(c2, SR(psels[i]));
-		if (!m1 || MI(m1) != (IMP)test_bag_imp || !m2 ||
-		    MI(m2) != (IMP)test_bag_imp)
+		Method m1 = class_getInstanceMethod(
+			c1, sel_registerName(psels[i]));
+		Method m2 = class_getInstanceMethod(
+			c2, sel_registerName(psels[i]));
+		if (!m1 || method_getImplementation(m1) != (IMP)test_bag_imp ||
+		    !m2 || method_getImplementation(m2) != (IMP)test_bag_imp)
 			ok_rst = 0;
 	}
 	check_that(ok_rst, "restore reverts both migrated and active "
 	                   "subclasses to the bag IMP");
-	objc_setAssociatedObject((id)bag, SR("mak4.folderPreview.classes"),
-	                         nil, OBJC_ASSOCIATION_RETAIN);
+	objc_setAssociatedObject(
+		(id)bag, sel_registerName("mak4.folderPreview.classes"), nil,
+		OBJC_ASSOCIATION_RETAIN);
 }
 
 static void
@@ -595,7 +620,8 @@ main(void)
 	check_that(occupied > 0 && occupied <= UTI_CAP,
 	           "distinct extensions cannot grow the type cache beyond its "
 	           "bound");
-	check_that(is_previewable(pic) && !is_previewable(note), "pictures yes, text no");
+	check_that(is_previewable(pic) && !is_previewable(note),
+	           "pictures yes, text no");
 	check_that(is_previewable("clip.mkv") &&
 	                   ext_in_video_list(file_ext("clip.mkv")),
 	           "videos without a registered type are previewable");

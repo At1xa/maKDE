@@ -21,12 +21,7 @@
         for ((i) = 0; (i) < (n); (i)++) { \
                 __VA_ARGS__;              \
         }
-#define D(c, m) W(c, (fprintf(stderr, "mak4-thumbnail: %s\n", (m)), exit(1)))
 #define BGRA (kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)
-#define NO AV_NOPTS_VALUE
-#define TV AVMEDIA_TYPE_VIDEO
-#define AVP avcodec_send_packet
-#define CFR CFRelease
 struct cand {
 	uint8_t *px;
 	int w, h, hi[768];
@@ -45,18 +40,21 @@ cover_pic(const AVPacket *pkt, int max)
 	CGColorSpaceRef cs;
 	CGContextRef cx;
 	size_t w, h;
-	W(d, CFR(d));
+	W(d, CFRelease(d));
 	I(!s, return 0);
 	v[1] = sz = CFNumberCreate(0, kCFNumberIntType, &max);
 	o = CFDictionaryCreate(0, k, v, 3, &kCFTypeDictionaryKeyCallBacks,
 	                       &kCFTypeDictionaryValueCallBacks);
-	g = CGImageSourceCreateThumbnailAtIndex(s, 0, o), CFR(o), CFR(sz),
-	CFR(s);
+	g = CGImageSourceCreateThumbnailAtIndex(s, 0, o), CFRelease(o),
+	CFRelease(sz), CFRelease(s);
 	I(!g, return 0);
 	w = CGImageGetWidth(g), h = CGImageGetHeight(g);
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	cx = CGBitmapContextCreate(0, w, h, 8, w * 4, cs, BGRA);
-	CGColorSpaceRelease(cs), D(!cx, "cannot allocate cover image");
+	CGColorSpaceRelease(cs),
+		W(!cx, (fprintf(stderr, "mak4-thumbnail: %s\n",
+		                "cannot allocate cover image"),
+		        exit(1)));
 	CGContextDrawImage(cx, CGRectMake(0, 0, (double)w, (double)h), g);
 	printf("mak4-thumbnail %zu %zu\n", w, h);
 	fwrite(CGBitmapContextGetData(cx), 4, w * h, stdout);
@@ -82,10 +80,15 @@ add_cand(const AVFrame *f, int max, int grow, struct cand *o)
 		w = fw, h = fh;
 	}
 	st[0] = w * 4;
-	n = (size_t)w * h, D(!(b = malloc(n * 4)), "out of memory"), d[0] = b;
+	n = (size_t)w * h,
+	W(!(b = malloc(n * 4)),
+	  (fprintf(stderr, "mak4-thumbnail: %s\n", "out of memory"), exit(1))),
+	d[0] = b;
 	s = sws_getContext(fw, fh, f->format, w, h, AV_PIX_FMT_BGRA,
 	                   SWS_BICUBIC, 0, 0, 0);
-	D(!s, "unsupported pixel format");
+	W(!s,
+	  (fprintf(stderr, "mak4-thumbnail: %s\n", "unsupported pixel format"),
+	   exit(1)));
 	ok = f->colorspace != AVCOL_SPC_UNSPECIFIED &&
 	     !sws_getColorspaceDetails(s, (int **)&iv, &sr, (int **)&t, &dr,
 	                               &br, &co, &sa);
@@ -123,15 +126,18 @@ main(int ac, char *av[])
 		return fputs("usage: mak4-thumbnail [-c] file maxpixels\n",
 		             stderr),
 		       2;
-	D(avformat_open_input(&fm, av[1], 0, 0) < 0 ||
+	W(avformat_open_input(&fm, av[1], 0, 0) < 0 ||
 	          avformat_find_stream_info(fm, 0) < 0,
-	  "cannot read media");
+	  (fprintf(stderr, "mak4-thumbnail: %s\n", "cannot read media"),
+	   exit(1)));
 	if (!v)
-		s = av_find_best_stream(fm, TV, -1, -1, &cd, 0);
+		s = av_find_best_stream(fm, AVMEDIA_TYPE_VIDEO, -1, -1, &cd,
+		                        0);
 	else {
 		for (i = 0; i < (int)fm->nb_streams; i++) {
 			st = fm->streams[i];
-			I(st->codecpar->codec_type != TV, continue);
+			I(st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO,
+			  continue);
 			W(s < 0, s = i),
 				r = av_dict_get(st->metadata, "comment", 0, 0);
 			W(r && !av_strcasecmp(r->value, "Cover (front)"),
@@ -141,12 +147,15 @@ main(int ac, char *av[])
 		             avcodec_find_decoder(
 				     fm->streams[s]->codecpar->codec_id);
 	}
-	D(s < 0, "no picture"), st = fm->streams[s], cp = st->codecpar;
+	W(s < 0,
+	  (fprintf(stderr, "mak4-thumbnail: %s\n", "no picture"), exit(1))),
+		st = fm->streams[s], cp = st->codecpar;
 	att = v && (st->disposition & AV_DISPOSITION_ATTACHED_PIC);
 	I(att && cover_pic(&st->attached_pic, m), goto done);
-	D(!cd || cp->width <= 0 || cp->height <= 0 || cp->width > MX ||
+	W(!cd || cp->width <= 0 || cp->height <= 0 || cp->width > MX ||
 	          cp->height > MX,
-	  "unsupported picture");
+	  (fprintf(stderr, "mak4-thumbnail: %s\n", "unsupported picture"),
+	   exit(1)));
 	if (!v) {
 		at = fm->duration > 0 ? fm->duration / 5 : 0;
 		sd = av_packet_side_data_get(cp->coded_side_data,
@@ -159,41 +168,48 @@ main(int ac, char *av[])
 	}
 	for (p = 0; p < 2; p++) {
 		d = avcodec_alloc_context3(cd), from = INT64_MIN;
-		D(!d || avcodec_parameters_to_context(d, cp) < 0 ||
+		W(!d || avcodec_parameters_to_context(d, cp) < 0 ||
 		          avcodec_open2(d, cd, 0) < 0,
-		  "cannot open decoder");
+		  (fprintf(stderr, "mak4-thumbnail: %s\n",
+		           "cannot open decoder"),
+		   exit(1)));
 		if (att)
-			AVP(d, &st->attached_pic), AVP(d, 0);
+			avcodec_send_packet(d, &st->attached_pic),
+				avcodec_send_packet(d, 0);
 		else if (!v) {
 			av_seek_frame(fm, -1, !p && at > 0 ? at : 0,
 			              AVSEEK_FLAG_BACKWARD);
 			if (!p && at > 0)
 				from = av_rescale_q(at, AV_TIME_BASE_Q,
 				                    st->time_base) +
-				       (st->start_time == NO ? 0 :
-				                               st->start_time);
+				       (st->start_time == AV_NOPTS_VALUE ?
+				                0 :
+				                st->start_time);
 		}
 		q = av_packet_alloc(), f = av_frame_alloc();
-		D(!q || !f, "out of memory");
+		W(!q || !f,
+		  (fprintf(stderr, "mak4-thumbnail: %s\n", "out of memory"),
+		   exit(1)));
 		for (n = eof = 0; n < (v ? 1 : NC);) {
 			if (!avcodec_receive_frame(d, f)) {
 				ts = f->best_effort_timestamp;
-				W(ts == NO || ts >= from,
+				W(ts == AV_NOPTS_VALUE || ts >= from,
 				  add_cand(f, m, !v, &c[n++]));
 				av_frame_unref(f);
 			} else if (eof)
 				break;
 			else if (av_read_frame(fm, q) < 0)
-				eof = 1, AVP(d, 0);
+				eof = 1, avcodec_send_packet(d, 0);
 			else
-				W(q->stream_index == s, AVP(d, q)),
+				W(q->stream_index == s,
+				  avcodec_send_packet(d, q)),
 					av_packet_unref(q);
 		}
 		av_frame_free(&f), av_packet_free(&q),
 			avcodec_free_context(&d);
 		I(n > 0 || v || at <= 0, break);
 	}
-	D(!n, "no frame");
+	W(!n, (fprintf(stderr, "mak4-thumbnail: %s\n", "no frame"), exit(1)));
 	LP(i, v ? 0 : n, LP(j, 768, hm[j] += c[i].hi[j]));
 	LP(i, v ? 0 : n, e = 0;
 	   LP(j, 768, dv = c[i].hi[j] - hm[j] / n; e += dv * dv);
@@ -201,7 +217,9 @@ main(int ac, char *av[])
 	a = (uint32_t *)c[pk].px, w = c[pk].w, h = c[pk].h, c[pk].px = 0;
 	if ((k = ((-tr % 4) + 4) % 4)) {
 		nw = k % 2 ? h : w, nh = k % 2 ? w : h;
-		D(!(b = malloc((size_t)nw * nh * 4)), "out of memory");
+		W(!(b = malloc((size_t)nw * nh * 4)),
+		  (fprintf(stderr, "mak4-thumbnail: %s\n", "out of memory"),
+		   exit(1)));
 		LP(i, w * h, x = i % w; y = i / w;
 		   j = k == 1 ? (w - 1 - x) * h + y : x * h + h - 1 - y;
 		   b[k == 2 ? w * h - 1 - i : j] = a[i]);

@@ -13,21 +13,12 @@
 #include "kde-core.h"
 #include "util.h"
 #define UC (unsigned char)
-#define SP(c) isspace(UC(c))
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define EQ(a, b) (!strcmp((a), (b)))
 #define I(c, x) ((c) ? (void)(x) : (void)0)
-#define CS copy_string
-#define VA mak4_vec_add_unique
-#define SB mak4_sb_add
-#define SBF mak4_sb_addf
-#define SBA(o, a, b) SB(&(o), (a), (size_t)((b) - (a)))
-#define SBS mak4_sb_adds
-#define SBC mak4_sb_addc
-#define FA kde_svg_find_attr
 #define RGB struct kde_rgb
 #define RG(v) ((RGB){ ((v) >> 16) & 255, ((v) >> 8) & 255, (v) & 255 })
-#define AF(v, ...) (SN(b, __VA_ARGS__), VA((v), b))
+#define AF(v, ...) (SN(b, __VA_ARGS__), mak4_vec_add_unique((v), b))
 #define OLEN(o, l) ((l) ? (*(l) = (o).len, (o).data) : (o).data)
 #define SBFAIL(o) (mak4_sb_free(&(o)), (char *)0)
 #define R0(c)  \
@@ -79,7 +70,7 @@ kde_ini_walk(const char *ini,
 	size_t l;
 	if (!ini || !cb)
 		return;
-	for (p = buf = CS(ini); *p; p = nl ? nl + 1 : e) {
+	for (p = buf = copy_string(ini); *p; p = nl ? nl + 1 : e) {
 		nl = strpbrk(p, "\r\n"), e = nl ? nl : p + strlen(p), *e = 0;
 		CT(!(l = mak4_trim_span(p, (size_t)(e - p), &s)) ||
 		   *s == '#' || *s == ';');
@@ -88,9 +79,9 @@ kde_ini_walk(const char *ini,
 			I((rb = strrchr(s, ']')) && rb > s,
 			  (*rb = 0, g = s + 1));
 		else if ((eq = strchr(s, '='))) {
-			for (rb = eq; rb > s && SP(rb[-1]); rb--)
+			for (rb = eq; rb > s && isspace(UC(rb[-1])); rb--)
 				;
-			for (*rb = 0; SP(*++eq);)
+			for (*rb = 0; isspace(UC(*++eq));)
 				;
 			if (cb(g, s, eq, ctx))
 				break;
@@ -151,16 +142,18 @@ kde_read_gz(const char *pa, size_t maxb, size_t *olen)
 	R0(!pa || !*pa || !(f = gzopen(pa, "rb")));
 	while ((n = gzread(f, ch, sizeof(ch))) > 0 &&
 	       (!maxb || b.len + (size_t)n <= maxb))
-		SB(&b, ch, (size_t)n);
+		mak4_sb_add(&b, ch, (size_t)n);
 	eof = gzeof(f), gzerror(f, &err);
 	RV(gzclose(f) != Z_OK || n || !eof || err != Z_OK, SBFAIL(b));
-	return I(!b.data, SB(&b, "", 0)), OLEN(b, olen);
+	return I(!b.data, mak4_sb_add(&b, "", 0)), OLEN(b, olen);
 }
 char *
 kde_data_dir(const char *ov)
 {
 	char b[1024];
-	return ov && *ov ? CS(ov) : mak4_kde_data_dir(b, 1024) ? CS(b) : 0;
+	return ov && *ov                  ? copy_string(ov) :
+	       mak4_kde_data_dir(b, 1024) ? copy_string(b) :
+	                                    0;
 }
 static void
 add_roots(const char *dd, const char *first, const char *sub, const char *vs,
@@ -171,8 +164,9 @@ add_roots(const char *dd, const char *first, const char *sub, const char *vs,
 	const char *vd = getenv("MAK4_VENDOR_DIR"), *mr = getenv("MAK4_ROOT");
 	size_t i;
 	int k, rc;
-	VA(r, first), I(dd && *dd, (AF(r, "%s/kde/%s", dd, sub),
-	                            AF(r, "%s/%s", dd, sub)));
+	mak4_vec_add_unique(r, first),
+		I(dd && *dd,
+		  (AF(r, "%s/kde/%s", dd, sub), AF(r, "%s/%s", dd, sub)));
 	for (i = 0; (rc = mak4_kde_search_dir(i, d, 1024)) >= 0; i++)
 		I(rc, AF(r, "%s/%s", d, sub));
 	for (k = 0; k <= pl; k++)
@@ -188,12 +182,12 @@ kde_find_color_scheme(const char *nm, const char *dd)
 	char p[PATH_MAX], *res = 0;
 	size_t i;
 	R0(!nm || !*nm);
-	RV(mak4_stat_is(nm, S_IFREG), CS(nm));
+	RV(mak4_stat_is(nm, S_IFREG), copy_string(nm));
 	add_roots(dd, 0, "color-schemes", "color-schemes", 0, &r);
 	for (i = 0; i < r.n && !res; i++)
 		I(SN(p, "%s/%s.colors", r.v[i], nm) &&
 		          mak4_stat_is(p, S_IFREG),
-		  res = CS(p));
+		  res = copy_string(p));
 	return vfree(&r), res;
 }
 char *
@@ -202,13 +196,13 @@ kde_resolve_color_path(const char *sp, const char *dd)
 	char *p;
 	return !sp || !*sp                         ? 0 :
 	       (p = kde_find_color_scheme(sp, dd)) ? p :
-	                                             CS(sp);
+	                                             copy_string(sp);
 }
 static char *
 abs_dir(const char *p)
 {
 	char cwd[PATH_MAX], *f = *p == '/' || !getcwd(cwd, PATH_MAX) ?
-	                                 CS(p) :
+	                                 copy_string(p) :
 	                                 pathf("%s/%s", cwd, p);
 	return mak4_strip_slashes(f), f;
 }
@@ -240,7 +234,7 @@ add_csv(struct vec *o, const char *v)
 		                      (c = strchr(p, ',')) ? (size_t)(c - p) :
 		                                             strlen(p),
 		                      &s)),
-		  (SN(it, "%.*s", (int)n, s), VA(o, it)));
+		  (SN(it, "%.*s", (int)n, s), mak4_vec_add_unique(o, it)));
 }
 static void
 visit_ch(const char *dir, const struct vec *r, struct vec *ch)
@@ -280,7 +274,7 @@ visit_ch(const char *dir, const struct vec *r, struct vec *ch)
 					*d++ = *u == '\\' && u[1] ? *++u : *u;
 				if (!*u)
 					break;
-				for (*d = 0, q = u + 1; SP(*q); q++)
+				for (*d = 0, q = u + 1; isspace(UC(*q)); q++)
 					;
 				*q == ':' ? (I(dp == 1 && EQ(st, "KPlugin"),
 				               kp = 2),
@@ -307,7 +301,7 @@ kde_theme_chain(const char *in, const char *dd_ov, struct vec *ch)
 		return;
 	dd = kde_data_dir(dd_ov);
 	I(mak4_dir_exists(in),
-	  (dir = abs_dir(in), par = CS(dir),
+	  (dir = abs_dir(in), par = copy_string(dir),
 	   I((sl = strrchr(par, '/')), *(sl == par ? par + 1 : sl) = 0)));
 	add_roots(dd, par, "plasma/desktoptheme", "desktoptheme", 1, &r);
 	I(!dir, dir = res_theme(&r, in));
@@ -324,7 +318,7 @@ kde_pick_theme_colors(const struct vec *ch, int skip_fb)
 	char p[PATH_MAX];
 	for (i = 0; i < n; i++)
 		RV((SN(p, "%s/colors", ch->v[i]), mak4_stat_is(p, S_IFREG)),
-		   CS(p));
+		   copy_string(p));
 	return 0;
 }
 static int
@@ -414,10 +408,13 @@ kde_stylesheet(const char *pcol, const char *scol, const char *acc,
 		for (p = rn, i = 0; *p; p += strlen(p) + 1, i++)
 			I(!s || ((0x19fb >> i) & 1),
 			  (c = sc.c[i == 2 || i == 3 ? 1 : s][(int)rr[i]],
-			   SBF(&b, ".ColorScheme-%s%s{color:#%02x%02x%02x;}",
-			       s ? sets[s] : "", p, c.r, c.g, c.b)));
-		I(!s, SBF(&b, ".ColorScheme-Accent{color:#%02x%02x%02x;}",
-		          sc.ac.r, sc.ac.g, sc.ac.b));
+			   mak4_sb_addf(
+				   &b,
+				   ".ColorScheme-%s%s{color:#%02x%02x%02x;}",
+				   s ? sets[s] : "", p, c.r, c.g, c.b)));
+		I(!s,
+		  mak4_sb_addf(&b, ".ColorScheme-Accent{color:#%02x%02x%02x;}",
+		               sc.ac.r, sc.ac.g, sc.ac.b));
 	}
 	return b.data;
 }
@@ -447,11 +444,11 @@ kde_svg_find_attr(const char *p, const char *gt, const char *k,
 	size_t kl = strlen(k);
 	const char *c, *m, *q;
 	for (c = p; (m = strstr(c, k)) && m < gt; c = m + 1) {
-		CT(m == p || !SP(m[-1]));
-		for (q = m + kl; q < gt && SP(*q); q++)
+		CT(m == p || !isspace(UC(m[-1])));
+		for (q = m + kl; q < gt && isspace(UC(*q)); q++)
 			;
 		CT(q >= gt || *q++ != '=');
-		for (; q < gt && SP(*q); q++)
+		for (; q < gt && isspace(UC(*q)); q++)
 			;
 		CT(q >= gt || (*q != '"' && *q != '\''));
 		R0(!(*ve = memchr(q + 1, *q, (size_t)(gt - q - 1))));
@@ -486,29 +483,31 @@ kde_svg_apply_css(const char *s, size_t len, const char *css, int req,
 	for (p = strstr(cur, "<style"); p; p = strstr(p + 1, "<style")) {
 		CT(!tag(p + 1, lim, "style"));
 		RV(!(gt = find_gt(p, lim)), SBFAIL(o));
-		CT(!FA(p, gt, "id", &vs, &ve) || ve - vs != 20 ||
-		   memcmp(vs, "current-color-scheme", 20));
-		fd = 1, SBA(o, cur, p);
+		CT(!kde_svg_find_attr(p, gt, "id", &vs, &ve) ||
+		   ve - vs != 20 || memcmp(vs, "current-color-scheme", 20));
+		fd = 1, mak4_sb_add(&o, cur, (size_t)(p - cur));
 		if (gt[-1] == '/')
-			SBA(o, p, gt - 1), SBC(&o, '>'), cur = (p = gt) + 1;
+			mak4_sb_add(&o, p, (size_t)((gt - 1) - p)),
+				mak4_sb_addc(&o, '>'), cur = (p = gt) + 1;
 		else {
 			for (end = strstr(gt + 1, "</style>"), q = gt + 1;
 			     end && q < end; q++)
 				I(*q == '<' && q + 1 < end && isalpha(UC q[1]),
 				  end = 0);
 			RV(!end, SBFAIL(o));
-			SBA(o, p, gt + 1), p = (cur = end + 8) - 1;
+			mak4_sb_add(&o, p, (size_t)((gt + 1) - p)),
+				p = (cur = end + 8) - 1;
 		}
-		SBF(&o, "%s</style>", css);
+		mak4_sb_addf(&o, "%s</style>", css);
 	}
 	RV(!fd && req, SBFAIL(o));
 	I(!fd && strstr(s, "ColorScheme-") && kde_svg_root_tag(s, len, &gt),
-	  (SBA(o, s, gt + 1), cur = gt + 1,
-	   SBF(&o,
-	       "<style id=\"current-color-scheme\" type=\"text/css\">"
-	       "%s</style>",
-	       css)));
-	return SBA(o, cur, lim), OLEN(o, olen);
+	  (mak4_sb_add(&o, s, (size_t)((gt + 1) - s)), cur = gt + 1,
+	   mak4_sb_addf(&o,
+	                "<style id=\"current-color-scheme\" type=\"text/css\">"
+	                "%s</style>",
+	                css)));
+	return mak4_sb_add(&o, cur, (size_t)(lim - cur)), OLEN(o, olen);
 }
 char *
 kde_svg_strip_qt4(const char *s, size_t len, size_t *olen)
@@ -520,7 +519,7 @@ kde_svg_strip_qt4(const char *s, size_t len, size_t *olen)
 	size_t k;
 	for (p = strstr(s, "<pattern"); p; p = strstr(p + 1, "<pattern")) {
 		CT(!tag(p + 1, lim, "pattern") || !(gt = find_gt(p, lim)));
-		I(FA(p, gt, "id", &vs, &ve) && ve > vs,
+		I(kde_svg_find_attr(p, gt, "id", &vs, &ve) && ve > vs,
 		  vpushf(&ids, "url(#%.*s)", (int)(ve - vs), vs)),
 			p = gt;
 	}
@@ -532,9 +531,12 @@ kde_svg_strip_qt4(const char *s, size_t len, size_t *olen)
 		for (k = 0;
 		     k < ids.n && !((u = strstr(p, ids.v[k])) && u < gt); k++)
 			;
-		I(k < ids.n, (SBA(o, cp, p), cp = gt + 1)), p = gt;
+		I(k < ids.n,
+		  (mak4_sb_add(&o, cp, (size_t)(p - cp)), cp = gt + 1)),
+			p = gt;
 	}
-	return SBA(o, cp, lim), vfree(&ids), OLEN(o, olen);
+	return mak4_sb_add(&o, cp, (size_t)(lim - cp)), vfree(&ids),
+	       OLEN(o, olen);
 }
 char *
 kde_svg_normalize_images(const char *s, size_t len, size_t *olen)
@@ -546,21 +548,27 @@ kde_svg_normalize_images(const char *s, size_t len, size_t *olen)
 		CT(!tag(p + 1, lim, "image"));
 		if (!(gt = find_gt(p, lim)))
 			break;
-		at = FA(p, gt, "transform", &vs, &ve),
-		par = !FA(p, gt, "preserveAspectRatio", &te, &cl);
+		at = kde_svg_find_attr(p, gt, "transform", &vs, &ve),
+		par = !kde_svg_find_attr(p, gt, "preserveAspectRatio", &te,
+		                         &cl);
 		CT(!at && !par && (p = gt));
-		sc = gt[-1] == '/', te = sc ? gt - 1 : gt, SBA(o, cur, p);
-		at ? (SBF(&o, "<g transform=\"%.*s\">", (int)(ve - vs), vs),
-		      SBA(o, p, at), I(te > ve + 1, SBA(o, ve + 1, te))) :
-		     SBA(o, p, te);
-		I(par, SBS(&o, " preserveAspectRatio=\"none\"")),
-			SBS(&o, sc ? "/>" : ">"), cur = (p = gt) + 1;
+		sc = gt[-1] == '/', te = sc ? gt - 1 : gt,
+		mak4_sb_add(&o, cur, (size_t)(p - cur));
+		at ? (mak4_sb_addf(&o, "<g transform=\"%.*s\">",
+		                   (int)(ve - vs), vs),
+		      mak4_sb_add(&o, p, (size_t)(at - p)),
+		      I(te > ve + 1,
+		        mak4_sb_add(&o, (ve + 1), (size_t)(te - (ve + 1))))) :
+		     mak4_sb_add(&o, p, (size_t)(te - p));
+		I(par, mak4_sb_adds(&o, " preserveAspectRatio=\"none\"")),
+			mak4_sb_adds(&o, sc ? "/>" : ">"), cur = (p = gt) + 1;
 		CT(!at);
 		I(!sc && (cl = strstr(gt + 1, "</image>")),
-		  (SBA(o, gt + 1, cl + 8), p = (cur = cl + 8) - 1)),
-			SBS(&o, "</g>");
+		  (mak4_sb_add(&o, (gt + 1), (size_t)((cl + 8) - (gt + 1))),
+		   p = (cur = cl + 8) - 1)),
+			mak4_sb_adds(&o, "</g>");
 	}
-	return SBA(o, cur, lim), OLEN(o, olen);
+	return mak4_sb_add(&o, cur, (size_t)(lim - cur)), OLEN(o, olen);
 }
 char *
 kde_svg_patch_viewport(const char *xml, size_t len, struct kde_rect r,
@@ -571,17 +579,17 @@ kde_svg_patch_viewport(const char *xml, size_t len, struct kde_rect r,
 	struct mak4_sb o = { 0 };
 	const char *p, *gt, *m, *vs, *ve, *dn;
 	R0(!xml || !(p = kde_svg_root_tag(xml, len, &gt)));
-	SBA(o, xml, gt);
+	mak4_sb_add(&o, xml, (size_t)(gt - xml));
 	for (dn = dp; *dn; dn += strlen(dn) + 1)
-		while ((m = FA(o.data + (p - xml), o.data + o.len, dn, &vs,
-		               &ve)))
+		while ((m = kde_svg_find_attr(o.data + (p - xml),
+		                              o.data + o.len, dn, &vs, &ve)))
 			memset(o.data + (m - o.data), ' ',
 			       (size_t)(ve + 1 - m));
-	SBF(&o,
-	    " width=\"%.17g\" height=\"%.17g\" viewBox=\"%.17g %.17g "
-	    "%.17g %.17g\" preserveAspectRatio=\"none\"",
-	    r.w, r.h, u.x, u.y, u.w, u.h);
-	return SBA(o, gt, xml + len), OLEN(o, olen);
+	mak4_sb_addf(&o,
+	             " width=\"%.17g\" height=\"%.17g\" viewBox=\"%.17g %.17g "
+	             "%.17g %.17g\" preserveAspectRatio=\"none\"",
+	             r.w, r.h, u.x, u.y, u.w, u.h);
+	return mak4_sb_add(&o, gt, (size_t)((xml + len) - gt)), OLEN(o, olen);
 }
 char *
 mak4_resolve_icon_table(const char *rt, const char *th,
@@ -592,7 +600,7 @@ mak4_resolve_icon_table(const char *rt, const char *th,
 	char dd[1024], p[PATH_MAX];
 	size_t i;
 	int rc, k;
-	RV(env && *env, CS(env));
+	RV(env && *env, copy_string(env));
 	RV(!th || !*th, rt && *rt ? pathf("%s/config/icons.tsv", rt) : 0);
 	for (nm = (b = strrchr(th, '/')) && b[1] ? b + 1 : th, i = 0;
 	     !i || (dirs ? i <= nd :
@@ -603,7 +611,7 @@ mak4_resolve_icon_table(const char *rt, const char *th,
 			RV((unsigned)SN(p, "%s/%s/%s.tsv", d, sub[k], nm) <
 			                   PATH_MAX &&
 			           mak4_stat_is(p, S_IFREG),
-			   CS(p));
+			   copy_string(p));
 	}
 	return rt && *rt ? pathf("%s/config/icons.tsv", rt) : 0;
 }

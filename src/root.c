@@ -19,20 +19,13 @@
 #include "inject/task-port.h"
 #include "util.h"
 #define MX 65536
-#define PM PATH_MAX
-#define S mach_task_self()
-#define CS MACH_MSG_TYPE_COPY_SEND
 #define MP(f, ...) mach_port_##f(__VA_ARGS__)
-#define VF(p, n) vm_deallocate(S, (vm_address_t)(p), (n) * sizeof(*(p)))
 #define W(c, x) ((c) ? (void)(x) : (void)0)
 #define I(c, ...)            \
         if (c) {             \
                 __VA_ARGS__; \
         }
-#define SO(s, o, v) setsockopt((s), SOL_SOCKET, (o), &(v), sizeof(v))
 #define SC(a, b) (!strcmp((a), (b)))
-#define FI fullio
-#define MV MACH_PORT_VALID
 #define permitted(c) path_in(root, al, 3, (c))
 #define mak4_root_task_permitted(r, c) path_in((r), al + 3, 6, (c))
 static const char *al[9] = { "build/mak4-windowserver", "build/appicon-core",
@@ -69,8 +62,9 @@ uc(const char *p, long t)
 	struct timeval tv = { t, 0 };
 	int s = unix_sock(p, &sa), o = 1;
 	I(s < 0, return -1);
-	SO(s, SO_NOSIGPIPE, o);
-	W(t, (SO(s, SO_SNDTIMEO, tv), SO(s, SO_RCVTIMEO, tv)));
+	setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &o, sizeof(o));
+	W(t, (setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)),
+	      setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv))));
 	while (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0)
 		I(errno != EINTR, return close(s), -1);
 	return s;
@@ -106,12 +100,12 @@ static int
 runtime_path_in(const char *const *ls, size_t n, const char *r)
 {
 	struct passwd *pw = getpwuid(owner);
-	char cf[PM], rcd[PM], rdir[PM], rdy[PM];
+	char cf[PATH_MAX], rcd[PATH_MAX], rdir[PATH_MAX], rdy[PATH_MAX];
 	const char *p, *h, *tail;
 	size_t rl, i;
 	I(!pw || !pw->pw_dir || !*pw->pw_dir ||
-	          snprintf(cf, PM, "%s/Library/Caches/mak4", pw->pw_dir) >=
-	                  PM ||
+	          snprintf(cf, PATH_MAX, "%s/Library/Caches/mak4",
+	                   pw->pw_dir) >= PATH_MAX ||
 	          !realpath(cf, rcd) || !owned_safe(rcd, S_IFDIR),
 	  return 0);
 	rl = strlen(rcd);
@@ -123,9 +117,10 @@ runtime_path_in(const char *const *ls, size_t n, const char *r)
 		  return 0);
 	I(h[16] != '/', return 0);
 	p = h + 16, tail = p + 1;
-	I((size_t)(p - r) >= PM ||
-	          snprintf(rdir, PM, "%.*s", (int)(p - r), r) >= PM ||
-	          snprintf(rdy, PM, "%s/.ready", rdir) >= PM ||
+	I((size_t)(p - r) >= PATH_MAX ||
+	          snprintf(rdir, PATH_MAX, "%.*s", (int)(p - r), r) >=
+	                  PATH_MAX ||
+	          snprintf(rdy, PATH_MAX, "%s/.ready", rdir) >= PATH_MAX ||
 	          !owned_safe(rdir, S_IFDIR) || !owned_safe(rdy, S_IFREG) ||
 	          !owned_safe(r, S_IFREG),
 	  return 0);
@@ -138,7 +133,7 @@ static int
 dev_path_in(const char *const *ls, size_t n, const char *r)
 {
 	struct passwd *pw = getpwuid(owner);
-	char hd[PM], dir[PM], mk[PM], mc[PM];
+	char hd[PATH_MAX], dir[PATH_MAX], mk[PATH_MAX], mc[PATH_MAX];
 	size_t hl, rl, i;
 	I(!pw || !pw->pw_dir || !*pw->pw_dir || !realpath(pw->pw_dir, hd),
 	  return 0);
@@ -149,10 +144,13 @@ dev_path_in(const char *const *ls, size_t n, const char *r)
 		if (rl > ll + 1 && r[rl - ll - 1] == '/' &&
 		    SC(r + rl - ll, ls[i])) {
 			int dl = (int)(rl - ll - 1);
-			if (dl <= 0 || dl >= PM ||
-			    snprintf(dir, PM, "%.*s", dl, r) >= PM ||
-			    snprintf(mk, PM, "%s/Makefile", dir) >= PM ||
-			    snprintf(mc, PM, "%s/src/mak4.c", dir) >= PM)
+			if (dl <= 0 || dl >= PATH_MAX ||
+			    snprintf(dir, PATH_MAX, "%.*s", dl, r) >=
+			            PATH_MAX ||
+			    snprintf(mk, PATH_MAX, "%s/Makefile", dir) >=
+			            PATH_MAX ||
+			    snprintf(mc, PATH_MAX, "%s/src/mak4.c", dir) >=
+			            PATH_MAX)
 				return 0;
 			return owned_safe(dir, S_IFDIR) &&
 			       owned_safe(mk, S_IFREG) &&
@@ -165,11 +163,11 @@ dev_path_in(const char *const *ls, size_t n, const char *r)
 static int
 path_in(const char *d, const char *const *ls, size_t n, const char *c)
 {
-	char w[PM], p[PM], r[PM];
+	char w[PATH_MAX], p[PATH_MAX], r[PATH_MAX];
 	size_t i;
 	I(!d || !*d || !c || !*c || !realpath(c, r), return 0);
 	for (i = 0; i < n; i++)
-		if (snprintf(p, PM, "%s/%s", d, ls[i]) < PM &&
+		if (snprintf(p, PATH_MAX, "%s/%s", d, ls[i]) < PATH_MAX &&
 		    realpath(p, w) && SC(w, r))
 			return 1;
 	return d == root &&
@@ -190,11 +188,11 @@ handle(int c)
 	int64_t pk = 0;
 	int f[3], g, ac = 0, st, o = 1, i, ps, cd = 1, pid, cp0 = 0, tp = 0,
 		     kr = 0;
-	SO(c, SO_NOSIGPIPE, o);
+	setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &o, sizeof(o));
 	W(getpeereid(c, &u, &gd) < 0 || u != owner || fx(c, 0, &ln, f, &g) < 0,
 	  _exit(1));
 	if (ln != MAK4_ROOT_TASK_MAGIC) {
-		W(ln > MX || !g || FI(c, b, ln, 0) < 0, _exit(1));
+		W(ln > MX || !g || fullio(c, b, ln, 0) < 0, _exit(1));
 		for (b[ln] = 0, e = b + ln, p = b + strlen(b) + 1; p < e;
 		     p += strlen(p) + 1)
 			av[ac++] = p;
@@ -215,9 +213,9 @@ handle(int c)
 			cd = WIFEXITED(st) ? WEXITSTATUS(st) :
 			                     128 + WTERMSIG(st),
 			pk = ru.ru_maxrss;
-		FI(c, &cd, 4, 1), FI(c, &pk, 8, 1), _exit(0);
+		fullio(c, &cd, 4, 1), fullio(c, &pk, 8, 1), _exit(0);
 	}
-	W(FI(c, &tp, 4, 0) < 0, _exit(0));
+	W(fullio(c, &tp, 4, 0) < 0, _exit(0));
 	I(!tp, goto rep);
 	if (getsockopt(c, SOL_LOCAL, LOCAL_PEERPID, &cp0, &(socklen_t){ 4 }) ||
 	    cp0 <= 0 || proc_pidpath(cp0, cp, 4096) <= 0 ||
@@ -229,42 +227,50 @@ handle(int c)
 	         bi.pbi_uid != owner)
 		kr = KERN_INVALID_ARGUMENT;
 	I(kr, goto rep);
-	I((kr = task_for_pid(S, cp0, &ct)) || (kr = task_for_pid(S, tp, &tt)),
+	I((kr = task_for_pid(mach_task_self(), cp0, &ct)) ||
+	          (kr = task_for_pid(mach_task_self(), tp, &tt)),
 	  goto dun);
 	for (i = 0; i < 128 &&
 	            !(kr = MP(allocate, ct, MACH_PORT_RIGHT_DEAD_NAME, &na));
 	     i++) {
-		MP(deallocate, ct, na), kr = MP(insert_right, ct, na, tt, CS);
+		MP(deallocate, ct, na), kr = MP(insert_right, ct, na, tt,
+		                                MACH_MSG_TYPE_COPY_SEND);
 		I(kr != KERN_NAME_EXISTS && kr != KERN_FAILURE,
 		  W(!kr, rm = na);
 		  break);
 	}
 	I(kr != KERN_RIGHT_EXISTS, goto dun);
 	for (ps = 0; ps < 2; ps++) {
-		I((kr = MP(space_info, ps ? ct : S, &in, &nm, &cn, &tr, &nt)),
+		I((kr = MP(space_info, ps ? ct : mach_task_self(), &in, &nm,
+		           &cn, &tr, &nt)),
 		  break);
-		W(nt, VF(tr, nt)), kr = KERN_INVALID_NAME;
+		W(nt, vm_deallocate(mach_task_self(), (vm_address_t)tr,
+		                    nt * sizeof(*tr))),
+			kr = KERN_INVALID_NAME;
 		for (j = 0; j < cn && (ps ? kr : !ob); j++) {
 			I(!(nm[j].iin_type & MACH_PORT_TYPE_SEND), continue);
 			nn = nm[j].iin_name;
 			I(!ps, W(nn == tt, ob = nm[j].iin_object); continue);
 			if (nm[j].iin_object != ob ||
-			    MP(extract_right, ct, nn, CS, &ex, &dp))
+			    MP(extract_right, ct, nn, MACH_MSG_TYPE_COPY_SEND,
+			       &ex, &dp))
 				continue;
 			W(ex == tt && dp == MACH_MSG_TYPE_PORT_SEND &&
 			          !(kr = MP(mod_refs, ct, nn, 0, 1)),
 			  rm = nn);
-			MP(deallocate, S, ex);
+			MP(deallocate, mach_task_self(), ex);
 		}
-		VF(nm, cn);
+		vm_deallocate(mach_task_self(), (vm_address_t)nm,
+		              cn * sizeof(*nm));
 		I(!ob, kr = KERN_INVALID_NAME; break);
 	}
 dun:
-	W(MV(tt), MP(deallocate, S, tt)), W(MV(ct), MP(deallocate, S, ct));
+	W(MACH_PORT_VALID(tt), MP(deallocate, mach_task_self(), tt)),
+		W(MACH_PORT_VALID(ct), MP(deallocate, mach_task_self(), ct));
 rep:
 	rp.kr = kr == KERN_NOT_SUPPORTED ? KERN_FAILURE : kr,
-	rp.port = !kr && MV(rm) ? rm : 0;
-	FI(c, &rp, sizeof(rp), 1), _exit(0);
+	rp.port = !kr && MACH_PORT_VALID(rm) ? rm : 0;
+	fullio(c, &rp, sizeof(rp), 1), _exit(0);
 }
 static int
 ping_task_broker(const char *p)
@@ -273,30 +279,31 @@ ping_task_broker(const char *p)
 	struct mak4_task_rep r;
 	int s = uc(p, 2), ok;
 	return s < 0 ? 1 :
-	               (ok = !FI(s, &q, 8, 1) && !FI(s, &r, 8, 0) && !r.kr,
+	               (ok = !fullio(s, &q, 8, 1) && !fullio(s, &r, 8, 0) &&
+	                     !r.kr,
 	                close(s), !ok);
 }
 static int
 run(const char *p, int ac, char **av)
 {
-	char cwd[PM], b[MX];
+	char cwd[PATH_MAX], b[MX];
 	const char *f;
 	FILE *fp;
 	uint32_t ln = 0;
 	int64_t pk;
 	int s, cd, fd[3] = { 0, 1, 2 }, i;
 	size_t n;
-	W(!getcwd(cwd, PM), strcpy(cwd, "/"));
+	W(!getcwd(cwd, PATH_MAX), strcpy(cwd, "/"));
 	for (i = -1; i < ac; i++) {
 		n = strlen(i < 0 ? cwd : av[i]) + 1;
 		I(ln + n > MX, return 2);
 		memcpy(b + ln, i < 0 ? cwd : av[i], n), ln += (uint32_t)n;
 	}
 	I((s = uc(p, 0)) < 0, return 1);
-	if (fx(s, 1, &ln, fd, 0) < 0 || FI(s, b, ln, 1) < 0 ||
-	    FI(s, &cd, 4, 0) < 0)
+	if (fx(s, 1, &ln, fd, 0) < 0 || fullio(s, b, ln, 1) < 0 ||
+	    fullio(s, &cd, 4, 0) < 0)
 		return close(s), 1;
-	W(!FI(s, &pk, 8, 0) && (f = getenv("MAK4_PEAK")) &&
+	W(!fullio(s, &pk, 8, 0) && (f = getenv("MAK4_PEAK")) &&
 	          (fp = fopen(f, "a")),
 	  (fprintf(fp, "%lld\n", (long long)pk), fclose(fp)));
 	return close(s), !ac && !cd ? ping_task_broker(p) : cd;
@@ -304,7 +311,7 @@ run(const char *p, int ac, char **av)
 static void
 reap_pidfile(const char *pp, const char *sk, const char *self_pp)
 {
-	char ex[4096], sp[PM];
+	char ex[4096], sp[PATH_MAX];
 	const char *dot;
 	size_t l;
 	int i;
@@ -326,7 +333,8 @@ reap_pidfile(const char *pp, const char *sk, const char *self_pp)
 		unlink(pp);
 		dot = strrchr(pp, '.');
 		if (dot &&
-		    snprintf(sp, PM, "%.*s.sock", (int)(dot - pp), pp) < PM &&
+		    snprintf(sp, PATH_MAX, "%.*s.sock", (int)(dot - pp), pp) <
+		            PATH_MAX &&
 		    strcmp(sp, sk))
 			unlink(sp);
 	}
@@ -335,7 +343,7 @@ static void
 reap_siblings(const char *d, const char *sk, const char *self_pp)
 {
 	const char *base, *p;
-	char ep[PM], pr[PM];
+	char ep[PATH_MAX], pr[PATH_MAX];
 	size_t ulen, nl;
 	DIR *dp;
 	struct dirent *de;
@@ -354,7 +362,7 @@ reap_siblings(const char *d, const char *sk, const char *self_pp)
 			continue;
 		nl = strlen(de->d_name);
 		if (nl > 4 && SC(de->d_name + nl - 4, ".pid") &&
-		    snprintf(ep, PM, "%s/%s", d, de->d_name) < PM)
+		    snprintf(ep, PATH_MAX, "%s/%s", d, de->d_name) < PATH_MAX)
 			reap_pidfile(ep, sk, self_pp);
 	}
 	rewinddir(dp);
@@ -364,10 +372,11 @@ reap_siblings(const char *d, const char *sk, const char *self_pp)
 			continue;
 		nl = strlen(de->d_name);
 		if (nl > 5 && SC(de->d_name + nl - 5, ".sock") &&
-		    snprintf(ep, PM, "%s/%s", d, de->d_name) < PM &&
+		    snprintf(ep, PATH_MAX, "%s/%s", d, de->d_name) <
+		            PATH_MAX &&
 		    strcmp(ep, sk) &&
-		    snprintf(pr, PM, "%s/%.*s.pid", d, (int)(nl - 5),
-		             de->d_name) < PM &&
+		    snprintf(pr, PATH_MAX, "%s/%.*s.pid", d, (int)(nl - 5),
+		             de->d_name) < PATH_MAX &&
 		    access(pr, F_OK) != 0)
 			unlink(ep);
 	}
@@ -377,7 +386,7 @@ int
 main(int ac, char *av[])
 {
 	struct sockaddr_un sa;
-	char d[PM], pp[PM], *sl;
+	char d[PATH_MAX], pp[PATH_MAX], *sl;
 	const char *sk;
 	size_t n;
 	int s, c, i, pid;
@@ -390,13 +399,13 @@ main(int ac, char *av[])
 		             stderr),
 		       2;
 	sk = av[2], owner = (uid_t)strtoul(av[3], 0, 10), root = av[4];
-	n = strlen(sk), snprintf(d, PM, "%s", sk), sl = strrchr(d, '/');
+	n = strlen(sk), snprintf(d, PATH_MAX, "%s", sk), sl = strrchr(d, '/');
 	sl ? (void)(sl[sl == d ? 1 : 0] = 0) : (void)strcpy(d, ".");
 	if ((mkdir(d, 0755) < 0 && errno != EEXIST) ||
 	    (s = unix_sock(sk, &sa)) < 0)
 		return 1;
 	W(n >= 5 && SC(sk + n - 5, ".sock"), n -= 5);
-	W(snprintf(pp, PM, "%.*s.pid", (int)n, sk) >= PM, *pp = 0);
+	W(snprintf(pp, PATH_MAX, "%.*s.pid", (int)n, sk) >= PATH_MAX, *pp = 0);
 	reap_siblings(d, sk, pp);
 	unlink(sk);
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
