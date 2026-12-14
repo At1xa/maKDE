@@ -447,10 +447,10 @@ pick_best(const struct Mak4MinimizeQuery *qp,
 	IF(a > *ba, (*ba = a, *best = *t, *hit = 1));
 }
 CFDataRef
-mak4_minimize_targets_query(void *val, CFDataRef req)
+mak4_minimize_targets_query(id h, id wins, id bg, id cur, CFDataRef req)
 {
 	CFMutableDataRef d = CFDataCreateMutable(0, 0);
-	id h = val, wins, scrs, bg, cur, w, ap, its, btns, it, pids, btn;
+	id scrs, w, ap, its, btns, it, pids, btn;
 	struct Mak4MinimizeQuery q;
 	struct Mak4MinimizeTarget t, best = { 0 };
 	const struct Mak4MinimizeQuery *qp = 0;
@@ -460,7 +460,7 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	pid_t target_pid = 0;
 	CGRect s, wf, bf, *ic = &t.icon, *sc = &t.screen;
 	CGPoint off;
-	if (!val || !d)
+	if (!d)
 		return d;
 	if (req && CFDataGetLength(req)) {
 		if (CFDataGetLength(req) != (CFIndex)sizeof(q))
@@ -476,11 +476,9 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	              target_pid > 0;
 	scrs = mak4_screens();
 	if ((!have_target && !psnforpid) || !mak4_count(scrs) ||
-	    !(wins = mak4_ivar_obj(h, "_windows")) || !(nw = mak4_count(wins)))
+	    !(nw = mak4_count(wins)))
 		return d;
-	bg = mak4_ivar_obj(h, "_background");
 	top = CGRectGetMaxY(mak4_frame(mak4_at(scrs, 0)));
-	cur = mak4_ivar_obj(h, "_currentPanels");
 	use_cur = cur && mak4_count(cur) > 0;
 	for (i = use_cur ? MSG(size_t, cur, "firstIndex") : 0; i < nw;
 	     i = use_cur ? MSG1(size_t, cur, "indexGreaterThanIndex:", size_t,

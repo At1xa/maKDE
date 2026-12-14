@@ -59,6 +59,15 @@ ivar_ptr(id obj, const char *name)
 	return (char *)obj + ivar_getOffset(iv);
 }
 
+static void *
+host_field(id host, const char *name)
+{
+	void *field = mak4_panel_host_field(host, name);
+
+	CHECK(field != NULL);
+	return field;
+}
+
 static id
 make_topology(uint64_t current_parent)
 {
@@ -379,19 +388,19 @@ test_panel_host_invariants(const char *root)
 	            id, cfg, BOOL, YES);
 	REQUIRE(host != nil, "Failed to allocate MAK4PanelHost");
 
-	docked_ptr = ivar_ptr(host, "_docked");
-	running_ptr = ivar_ptr(host, "_running");
-	anim = ivar_ptr(host, "_floatingAnimation");
-	link_ptr = ivar_ptr(host, "_floatingDisplayLink");
-	topo_ptr = ivar_ptr(host, "_spaceTopology");
-	wins_ptr = ivar_ptr(host, "_windows");
-	scrs_ptr = ivar_ptr(host, "_screens");
-	cur_ptr = ivar_ptr(host, "_currentPanels");
-	tg_ptr = ivar_ptr(host, "_spaceTargets");
-	tcnt_ptr = ivar_ptr(host, "_spaceTargetCount");
-	rev_ptr = ivar_ptr(host, "_panelReveals");
-	rcnt_ptr = ivar_ptr(host, "_panelRevealCount");
-	bg = *(id *)ivar_ptr(host, "_background");
+	docked_ptr = host_field(host, "docked");
+	running_ptr = host_field(host, "running");
+	anim = host_field(host, "floating_animation");
+	link_ptr = host_field(host, "floating_display_link");
+	topo_ptr = host_field(host, "space_topology");
+	wins_ptr = host_field(host, "windows");
+	scrs_ptr = host_field(host, "screens");
+	cur_ptr = host_field(host, "current_panels");
+	tg_ptr = host_field(host, "space_targets");
+	tcnt_ptr = host_field(host, "space_target_count");
+	rev_ptr = host_field(host, "panel_reveals");
+	rcnt_ptr = host_field(host, "panel_reveal_count");
+	bg = *(id *)host_field(host, "background");
 	REQUIRE(bg != nil, "Host background missing");
 
 	/* 1. adoptDesktop:"" must force docked=YES, floatingness=0.0, paused
@@ -662,17 +671,17 @@ test_bottom_fullscreen_invariants(const char *root)
 	            id, cfg, BOOL, YES);
 	REQUIRE(host != nil, "Failed to allocate bottom MAK4PanelHost");
 
-	running_ptr = ivar_ptr(host, "_running");
-	bot_anim = ivar_ptr(host, "_bottomRevealMotion");
-	topo_ptr = ivar_ptr(host, "_spaceTopology");
-	wins_ptr = ivar_ptr(host, "_windows");
-	scrs_ptr = ivar_ptr(host, "_screens");
-	cur_ptr = ivar_ptr(host, "_currentPanels");
-	tg_ptr = ivar_ptr(host, "_spaceTargets");
-	tcnt_ptr = ivar_ptr(host, "_spaceTargetCount");
-	rev_ptr = ivar_ptr(host, "_panelReveals");
-	rcnt_ptr = ivar_ptr(host, "_panelRevealCount");
-	bg = *(id *)ivar_ptr(host, "_background");
+	running_ptr = host_field(host, "running");
+	bot_anim = host_field(host, "bottom_reveal_motion");
+	topo_ptr = host_field(host, "space_topology");
+	wins_ptr = host_field(host, "windows");
+	scrs_ptr = host_field(host, "screens");
+	cur_ptr = host_field(host, "current_panels");
+	tg_ptr = host_field(host, "space_targets");
+	tcnt_ptr = host_field(host, "space_target_count");
+	rev_ptr = host_field(host, "panel_reveals");
+	rcnt_ptr = host_field(host, "panel_reveal_count");
+	bg = *(id *)host_field(host, "background");
 	REQUIRE(bg != nil, "Bottom host background missing");
 
 	targets = calloc(2, sizeof(*targets));
@@ -755,17 +764,17 @@ test_bottom_fullscreen_invariants(const char *root)
 	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
 	            id, cfg, BOOL, YES);
 	REQUIRE(host != nil, "Failed to allocate bottom MAK4PanelHost 2");
-	running_ptr = ivar_ptr(host, "_running");
-	bot_anim = ivar_ptr(host, "_bottomRevealMotion");
-	topo_ptr = ivar_ptr(host, "_spaceTopology");
-	wins_ptr = ivar_ptr(host, "_windows");
-	scrs_ptr = ivar_ptr(host, "_screens");
-	cur_ptr = ivar_ptr(host, "_currentPanels");
-	tg_ptr = ivar_ptr(host, "_spaceTargets");
-	tcnt_ptr = ivar_ptr(host, "_spaceTargetCount");
-	rev_ptr = ivar_ptr(host, "_panelReveals");
-	rcnt_ptr = ivar_ptr(host, "_panelRevealCount");
-	bg = *(id *)ivar_ptr(host, "_background");
+	running_ptr = host_field(host, "running");
+	bot_anim = host_field(host, "bottom_reveal_motion");
+	topo_ptr = host_field(host, "space_topology");
+	wins_ptr = host_field(host, "windows");
+	scrs_ptr = host_field(host, "screens");
+	cur_ptr = host_field(host, "current_panels");
+	tg_ptr = host_field(host, "space_targets");
+	tcnt_ptr = host_field(host, "space_target_count");
+	rev_ptr = host_field(host, "panel_reveals");
+	rcnt_ptr = host_field(host, "panel_reveal_count");
+	bg = *(id *)host_field(host, "background");
 	REQUIRE(bg != nil, "Bottom host 2 background missing");
 
 	targets = calloc(2, sizeof(*targets));

@@ -103,9 +103,6 @@ enum {
 	IMG_TYPE_PNG = 4,
 	POLICY_PROHIBITED = 2
 };
-extern char objc_empty_cache __asm("__objc_empty_cache");
-extern char OBJC_CLASS_NSObject __asm("_OBJC_CLASS_$_NSObject");
-extern char OBJC_METACLASS_NSObject __asm("_OBJC_METACLASS_$_NSObject");
 struct objc_class_stub {
 	uintptr_t isa;
 	Class (*__ptrauth(ptrauth_key_function_pointer, 1, 0xc671)
@@ -263,90 +260,14 @@ struct host_state {
 	BOOL poses_presented;
 };
 
-struct c_ivar {
-	int32_t *offset;
-	const char *name, *type;
-	uint32_t alignment_raw, size;
-};
-struct c_class_ro {
-	uint32_t flags, instance_start, instance_size, reserved;
-	const void *ivar_layout;
-	const char *name;
-	const void *base_methods, *base_protocols, *ivars, *weak_ivar_layout,
-		*base_properties;
-};
-struct c_objc_class {
-	void *__ptrauth(ptrauth_key_process_independent_data, 1, 0x6ae1) isa;
-	void *__ptrauth(ptrauth_key_process_independent_data, 1, 0xb5ab) super;
-	void *cache;
-	uintptr_t vtable;
-	const struct c_class_ro *__ptrauth(
-		ptrauth_key_process_independent_data, 1, 0x61f8) ro;
-};
-#define HOST_OFF(field) \
-        (int32_t)(sizeof(void *) + offsetof(struct host_state, field))
-#define IV(i, n, t, a, sz) { &iv_off[i], n, t, a, (uint32_t)(sz) }
-static int32_t iv_off[14] = { HOST_OFF(docked),
-                              HOST_OFF(running),
-                              HOST_OFF(floating_animation),
-                              HOST_OFF(floating_display_link),
-                              HOST_OFF(space_topology),
-                              HOST_OFF(windows),
-                              HOST_OFF(screens),
-                              HOST_OFF(current_panels),
-                              HOST_OFF(space_targets),
-                              HOST_OFF(space_target_count),
-                              HOST_OFF(panel_reveals),
-                              HOST_OFF(panel_reveal_count),
-                              HOST_OFF(background),
-                              HOST_OFF(bottom_reveal_motion) };
-static const struct {
-	uint32_t entsize, count;
-	struct c_ivar ivars[14];
-} panel_host_ivars = {
-	(uint32_t)sizeof(struct c_ivar),
-	14,
-	{ IV(0, "_docked", "B", 0, 1), IV(1, "_running", "B", 0, 1),
-	  IV(2, "_floatingAnimation", "{mak4_panel_motion=ddd}", 3,
-	     sizeof(struct mak4_panel_motion)),
-	  IV(3, "_floatingDisplayLink", "@", 3, 8),
-	  IV(4, "_spaceTopology", "@", 3, 8), IV(5, "_windows", "@", 3, 8),
-	  IV(6, "_screens", "@", 3, 8), IV(7, "_currentPanels", "@", 3, 8),
-	  IV(8, "_spaceTargets", "^v", 3, 8),
-	  IV(9, "_spaceTargetCount", "Q", 3, 8),
-	  IV(10, "_panelReveals", "^d", 3, 8),
-	  IV(11, "_panelRevealCount", "Q", 3, 8),
-	  IV(12, "_background", "@", 3, 8),
-	  IV(13, "_bottomRevealMotion", "{mak4_panel_motion=ddd}", 3,
-	     sizeof(struct mak4_panel_motion)) }
-};
-static const struct c_class_ro panel_host_meta_ro = {
-	1, 40, 40, 0, NULL, "MAK4PanelHost", NULL, NULL, NULL, NULL, NULL
-};
-static const struct c_class_ro panel_host_class_ro = {
-	0,
-	(uint32_t)sizeof(void *),
-	(uint32_t)(sizeof(void *) + sizeof(struct host_state)),
-	0,
-	NULL,
-	"MAK4PanelHost",
-	NULL,
-	NULL,
-	&panel_host_ivars,
-	NULL,
-	NULL
-};
-struct c_objc_class
-	panel_host_metaclass __asm("_OBJC_METACLASS_$_MAK4PanelHost") = {
-		&OBJC_METACLASS_NSObject, &OBJC_METACLASS_NSObject,
-		&objc_empty_cache, 0, &panel_host_meta_ro
-	};
-struct c_objc_class panel_host_class __asm("_OBJC_CLASS_$_MAK4PanelHost") = {
-	&panel_host_metaclass, &OBJC_CLASS_NSObject, &objc_empty_cache, 0,
-	&panel_host_class_ro
-};
-#define host_state(self) \
-        ((struct host_state *)((char *)(self) + sizeof(void *)))
+/* MAK4PanelHost keeps one struct host_state in its data ivar. */
+static ptrdiff_t host_offset;
+
+static struct host_state *
+host_state(id self)
+{
+	return mak4_class_data(self, host_offset);
+}
 
 typedef struct host_state HS;
 typedef struct mak4_space_target SPT;
@@ -5263,66 +5184,91 @@ host_stop(id self, SEL cmd)
 	if (s->background)
 		MV(s->background, "clear");
 }
-__attribute__((constructor)) static void
-register_panel_host_methods(void)
-{
-	static const struct mak4_method_spec specs[] = {
-		{ (IMP)host_dealloc, "v@:|dealloc" },
-		{ (IMP)host_init_root_cfg,
-		  "@@:@@|initWithRoot:configuration:" },
-		{ (IMP)host_init_root_cfg_menubar,
-		  "@@:@@B|initWithRoot:configuration:menubarOnly:" },
-		{ (IMP)host_bool_get,
-		  "B@:|overviewActive menubarOnly "
-		  "coordinatesStatus ownsSessionEndpoint" },
-		{ (IMP)host_bool_set, "v@:B|setCoordinatesStatus: "
-		                      "setOwnsSessionEndpoint: setTouching:" },
-		{ (IMP)host_view_in, "@@:@|viewIn:" },
-		{ (IMP)host_fade_windows, "@@:|fadeWindows" },
-		{ (IMP)host_publish_fade_windows, "v@:|publishFadeWindows" },
-		{ (IMP)host_status, "@@:|status" },
-		{ (IMP)host_snapshot, "@@:@|snapshot:" },
-		{ (IMP)host_build_windows, "v@:|buildWindows" },
-		{ (IMP)host_adopt_desktop, "v@:@|adoptDesktop:" },
-		{ (IMP)host_layout_panels, "v@:|layoutPanels" },
-		{ (IMP)host_measure, "v@:|measure" },
-		{ (IMP)host_link_cb,
-		  "v@:@|floatingFrame: bottomRevealFrame:" },
-		{ (IMP)host_remote_changed, "v@:@@|remoteChanged:kind:" },
-		{ (IMP)host_reveal_space, "v@:Q|revealSpace:" },
-		{ (IMP)host_observe_kvo,
-		  "v@:@@@^v|observeValueForKeyPath:ofObject:change:context:" },
-		{ (IMP)host_repair_dock, "v@:@|repairDock:" },
-		{ (IMP)host_start, "v@:|start" },
-		{ (IMP)host_stop, "v@:|stop" },
-	};
-	static int registered;
-	Class cls = (Class)&panel_host_class;
-	size_t i;
-	if (registered || !(registered = 1))
-		return;
-	((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("self"));
-	for (i = 0; i < LEN(specs); i++) {
-		const char *s = specs[i].spec, *e = strchr(s, '|'), *p;
-		char enc[32], nm[64];
-		if (e)
-			snprintf(enc, sizeof(enc), "%.*s", (int)(e - s), s);
-		for (s = e ? e + 1 : s; *s; s = *p ? p + 1 : p) {
-			p = strchr(s, ' ');
-			if (!p)
-				p = s + strlen(s);
-			snprintf(nm, sizeof(nm), "%.*s", (int)(p - s), s);
-			mak4_class_method(cls, nm, specs[i].imp,
-			                  e ? enc : NULL);
-		}
-	}
-}
-
 Class
 mak4_panel_host_class(void)
 {
-	register_panel_host_methods();
-	return (Class)&panel_host_class;
+	static const struct mak4_method_desc methods[] = {
+		{ "dealloc", (IMP)host_dealloc, "v@:" },
+		{ "initWithRoot:configuration:", (IMP)host_init_root_cfg,
+		  "@@:@@" },
+		{ "initWithRoot:configuration:menubarOnly:",
+		  (IMP)host_init_root_cfg_menubar, "@@:@@B" },
+		{ "overviewActive", (IMP)host_bool_get, "B@:" },
+		{ "menubarOnly", (IMP)host_bool_get, "B@:" },
+		{ "coordinatesStatus", (IMP)host_bool_get, "B@:" },
+		{ "ownsSessionEndpoint", (IMP)host_bool_get, "B@:" },
+		{ "setCoordinatesStatus:", (IMP)host_bool_set, "v@:B" },
+		{ "setOwnsSessionEndpoint:", (IMP)host_bool_set, "v@:B" },
+		{ "setTouching:", (IMP)host_bool_set, "v@:B" },
+		{ "viewIn:", (IMP)host_view_in, "@@:@" },
+		{ "fadeWindows", (IMP)host_fade_windows, "@@:" },
+		{ "publishFadeWindows", (IMP)host_publish_fade_windows,
+		  "v@:" },
+		{ "status", (IMP)host_status, "@@:" },
+		{ "snapshot:", (IMP)host_snapshot, "@@:@" },
+		{ "buildWindows", (IMP)host_build_windows, "v@:" },
+		{ "adoptDesktop:", (IMP)host_adopt_desktop, "v@:@" },
+		{ "layoutPanels", (IMP)host_layout_panels, "v@:" },
+		{ "measure", (IMP)host_measure, "v@:" },
+		{ "floatingFrame:", (IMP)host_link_cb, "v@:@" },
+		{ "bottomRevealFrame:", (IMP)host_link_cb, "v@:@" },
+		{ "remoteChanged:kind:", (IMP)host_remote_changed, "v@:@@" },
+		{ "revealSpace:", (IMP)host_reveal_space, "v@:Q" },
+		{ "observeValueForKeyPath:ofObject:change:context:",
+		  (IMP)host_observe_kvo, "v@:@@@^v" },
+		{ "repairDock:", (IMP)host_repair_dock, "v@:@" },
+		{ "start", (IMP)host_start, "v@:" },
+		{ "stop", (IMP)host_stop, "v@:" },
+	};
+	static dispatch_once_t once;
+	static Class cls;
+
+	dispatch_once(&once, ^{
+	  cls = mak4_define_class("NSObject", "MAK4PanelHost",
+		                  sizeof(struct host_state), methods,
+		                  LEN(methods), &host_offset);
+	});
+	return cls;
+}
+
+/* State fields by name, for tests that set up or inspect a host. */
+void *
+mak4_panel_host_field(id host, const char *name)
+{
+	static const struct {
+		const char *name;
+		size_t offset;
+	} fields[] = {
+		{ "docked", offsetof(struct host_state, docked) },
+		{ "running", offsetof(struct host_state, running) },
+		{ "floating_animation",
+		  offsetof(struct host_state, floating_animation) },
+		{ "floating_display_link",
+		  offsetof(struct host_state, floating_display_link) },
+		{ "space_topology",
+		  offsetof(struct host_state, space_topology) },
+		{ "windows", offsetof(struct host_state, windows) },
+		{ "screens", offsetof(struct host_state, screens) },
+		{ "current_panels",
+		  offsetof(struct host_state, current_panels) },
+		{ "space_targets",
+		  offsetof(struct host_state, space_targets) },
+		{ "space_target_count",
+		  offsetof(struct host_state, space_target_count) },
+		{ "panel_reveals",
+		  offsetof(struct host_state, panel_reveals) },
+		{ "panel_reveal_count",
+		  offsetof(struct host_state, panel_reveal_count) },
+		{ "background", offsetof(struct host_state, background) },
+		{ "bottom_reveal_motion",
+		  offsetof(struct host_state, bottom_reveal_motion) },
+	};
+	size_t i;
+
+	for (i = 0; host && i < LEN(fields); i++)
+		if (!strcmp(fields[i].name, name))
+			return (char *)host_state(host) + fields[i].offset;
+	return NULL;
 }
 static id
 panel_configuration(id root, BOOL menubar_only)
@@ -5366,7 +5312,10 @@ host_status_reply(CFMessagePortRef local, SInt32 message, CFDataRef request,
 	      if (message == 1)
 		      text = host_status(host, NULL);
 	      else if (message == 8 && !host_state(host)->menubar_only)
-		      raw = mak4_minimize_targets_query(host, request);
+		      raw = mak4_minimize_targets_query(
+			      host, host_state(host)->windows,
+			      host_state(host)->background,
+			      host_state(host)->current_panels, request);
 	      else if (message == 6 && arg)
 		      host_menu_changed(host, arg);
 	      else if (message == 9 && arg)
