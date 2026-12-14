@@ -1145,14 +1145,20 @@ host_bool_set(id self, SEL cmd, BOOL v)
 		host_apply_docking(self, v);
 }
 
+static char composition_key, panel_view_key, fallback_left_key;
+
 static id
 host_composition_in(id w)
 {
-	return w ? child_with_id(MID(w, "contentView"),
-	                         STR("mak4.panel-body")) :
-	           nil;
+	id comp;
+
+	if (!w)
+		return nil;
+	if ((comp = mak4_assoc(w, &composition_key)))
+		return comp;
+	return child_with_id(MID(w, "contentView"),
+	                     (id)CFSTR("mak4.panel-body"));
 }
-static char fallback_left_key;
 
 static id
 host_fallback_in(id w)
@@ -1249,11 +1255,21 @@ host_apply_fallback_win(id self, HS *s, id win, const SPT *target, pid_t pid,
 static id
 host_view_in(id self, SEL cmd, id window)
 {
-	id comp = host_composition_in(window),
-	   subs = comp ? MID(comp, "subviews") : nil;
-	Class pv_cls = mak4_panel_preview_class();
-	unsigned long i, n = mak4_count(subs);
-	for ((void)self, (void)cmd, i = 0; i < n; i++)
+	id view, comp, subs;
+	Class pv_cls;
+	unsigned long i, n;
+
+	(void)self;
+	(void)cmd;
+	if (!window)
+		return nil;
+	if ((view = mak4_assoc(window, &panel_view_key)))
+		return view;
+	comp = host_composition_in(window);
+	subs = comp ? MID(comp, "subviews") : nil;
+	pv_cls = mak4_panel_preview_class();
+	n = mak4_count(subs);
+	for (i = 0; i < n; i++)
 		if (MSG1(BOOL, mak4_at(subs, i), "isKindOfClass:", id,
 		         (id)pv_cls))
 			return mak4_at(subs, i);
@@ -1690,7 +1706,7 @@ host_recycle_fs_window(id self, HS *s, id w, BOOL hide)
 	if (fb)
 		MV(fb, "clear");
 	if (comp) {
-		if ((rm = child_with_id(comp, STR("remote-menu"))))
+		if ((rm = child_with_id(comp, (id)CFSTR("remote-menu"))))
 			MV(rm, "removeFromSuperview");
 		mak4_panel_tray_changed(comp, nil, CGRectZero, nil);
 	}
@@ -1807,6 +1823,8 @@ host_make_panel_window(id self, SPT target)
 	                          surface.geometry.frame.x));
 	MV1(comp, "addSubview:", id, view);
 	MV1(window, "setContentView:", id, clip);
+	mak4_setassoc(window, &composition_key, comp);
+	mak4_setassoc(window, &panel_view_key, view);
 	host_update_popup_edge(self, window, target, surface,
 	                       target.fullscreen ? 0.0 : 1.0);
 	if (s->fallback_pid > 0)
@@ -3445,7 +3463,7 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 	if (!selected)
 		selected = first_obj(list);
 	comp = host_composition_in(window);
-	remote = child_with_id(comp, STR("remote-menu"));
+	remote = child_with_id(comp, (id)CFSTR("remote-menu"));
 	titles = host_fallback_in(window);
 	view = host_view_in(self, NULL, window);
 	if (!view || !MB(view, "contentFits") || !selected) {
