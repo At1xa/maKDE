@@ -463,8 +463,10 @@ ps_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
 			mak4_menu_view_data(v)->calls->press(v, idx, ts);
 		return MAK4_POPUP_HIT_CONSUME;
 	}
+	if (!dn)
+		return MAK4_POPUP_HIT_PASS;
 	band = st.height + (st.floating ? 2 * MAK4_PANEL_FLOATING_GAP : 0) + 1;
-	for (sc = dn ? mak4_screens() : 0, i = 0; i < mak4_count(sc); i++)
+	for (sc = mak4_screens(), i = 0; i < mak4_count(sc); i++)
 		if (f = mak4_frame(mak4_at(sc, i)),
 		    CGRectContainsPoint(f, pt) &&
 		            (st.bottom ? pt.y <= CGRectGetMinY(f) + band :

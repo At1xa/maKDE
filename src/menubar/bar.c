@@ -45,10 +45,11 @@ typedef struct mak4_menu_source MSrc;
 extern id NSApp, NSInternalInconsistencyException,
 	NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification;
 static struct mak4_menu_sources sr;
+static struct mak4_panel_config pcfg;
 static id vs, cfg, fnt, mdl, pub, obs;
 static char skey[64 * 48 + 1];
 static double ht, stx;
-static int ins, fp, ov, pend, sp_pend, pop_open;
+static int ins, fp, ov, pend, sp_pend, pop_open, pcfg_ok, track_fs;
 static struct mak4_hook hks[2];
 static size_t rb, ln, obn, att;
 static CFMessagePortRef ctl;
@@ -183,18 +184,13 @@ help_prepare(id mn, struct Trk *tk)
 static void
 readin(struct Mak4MenuInput *s)
 {
-	struct mak4_panel_config c = cfg ? mak4_surface_config(cfg) :
-	                                   (struct mak4_panel_config){ 0 };
 	*s = (struct Mak4MenuInput){
 		vs,
 		mdl,
 		&sr,
 		ht,
-		cfg && !mak4_native_fullscreen(mak4_screen_display(
-			       MC("NSScreen", "mainScreen"))) ?
-			c.floating :
-			0,
-		cfg ? c.location == MAK4_PANEL_LOCATION_BOTTOM : 0
+		pcfg_ok && !track_fs ? pcfg.floating : 0,
+		pcfg_ok ? pcfg.location == MAK4_PANEL_LOCATION_BOTTOM : 0
 	};
 }
 static void
@@ -234,16 +230,24 @@ track(id v, long idx)
 	               (mak4_popup_menu_prepare(mn), help_prepare(mn, &tk)) :
 	               mn,
 	mak4_menu_session_present(sh, sc, disp),
-	ms = MC("NSScreen", "mainScreen"),
-	scr = mak4_menu_view_data(v)->screenFrame,
-	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr,
-	rs = fsrc(mak4_menu_view_data(v)->source),
-	bs = rs ? rs->slot : CGRectZero, eg = rs ? rs->popup : NAN,
+	ms = MC("NSScreen", "mainScreen");
+	track_fs = pcfg_ok && pcfg.floating && ms ?
+	                   mak4_native_fullscreen(mak4_screen_display(ms)) :
+	                   0;
+	scr = mak4_menu_view_data(v)->screenFrame;
+	scr = mak4_empty_rect(scr) ? mak4_frame(ms) : scr;
+	rs = fsrc(mak4_menu_view_data(v)->source);
+	bs = rs ? rs->slot : CGRectZero;
+	eg = rs ? rs->popup : NAN;
 	psp = rs ? popup_spacing_clamp(rs->spacing) : 0.0;
 	if (mak4_empty_rect(bs)) {
-		int fs = ms ? mak4_native_fullscreen(mak4_screen_display(ms)) :
-		              0;
-		struct mak4_panel_config pc = mak4_surface_config(cfg);
+		int fs = pcfg_ok && pcfg.floating ?
+		                 track_fs :
+		                 (ms ? mak4_native_fullscreen(
+					       mak4_screen_display(ms)) :
+		                       0);
+		struct mak4_panel_config pc =
+			pcfg_ok ? pcfg : mak4_surface_config(cfg);
 		struct mak4_surface sf = mak4_surface_for(cfg, scr, fs, 1);
 		bs = sf.frame;
 		if (!isfinite(eg))
@@ -568,7 +572,8 @@ restore(int kc)
 	if (ins)
 		publish(1, 1);
 	mak4_native_titles_restore();
-	ins = ov = skey[0] = 0;
+	ins = ov = skey[0] = pcfg_ok = track_fs = 0;
+	memset(&pcfg, 0, sizeof(pcfg));
 	mak4_native_events_remove();
 	mak4_hook_table_remove(hks, 2);
 	for (i = 0, cn = mak4_count(obs); i + 1 < cn; i += 2)
@@ -765,6 +770,8 @@ run(const char *cmd, const char *arg, char *tx)
 			return "ERROR: native title producer retirement "
 			       "unavailable; native titles left intact.\n";
 		mak4_assign(&cfg, pd);
+		pcfg = mak4_surface_config(cfg);
+		pcfg_ok = 1;
 		mak4_assign(&obs, mak4_arr());
 		ins = 1;
 		mak4_setassoc(NSApp, sel_registerName("mak4MenubarBarRetire"),
