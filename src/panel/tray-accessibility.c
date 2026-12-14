@@ -100,28 +100,34 @@ mak4_tray_accessibility_metadata(id view, id meta)
 			MV(acc, "removeAllObjects");
 			break;
 		}
-		mak4_add(ids, cid), mak4_add(acc, c);
+		mak4_add(ids, cid);
+		mak4_add(acc, c);
 	}
-	MV1(view, "setTrayControls:", id, acc), CFRelease(acc), CFRelease(ids);
+	MV1(view, "setTrayControls:", id, acc);
+	CFRelease(acc);
+	CFRelease(ids);
 }
 
 static void
 c_dealloc(id s, SEL c)
 {
-	objc_destroyWeak(&CS(s)->slot), mak4_assign(&CS(s)->desc, 0),
-		MSUPER(void, s, objc_getClass("NSAccessibilityElement"), c);
+	objc_destroyWeak(&CS(s)->slot);
+	mak4_assign(&CS(s)->desc, 0);
+	MSUPER(void, s, objc_getClass("NSAccessibilityElement"), c);
 }
 
 static id
 c_parent(id s, SEL c)
 {
-	return (void)c, mak4_ar(objc_loadWeakRetained(&CS(s)->slot));
+	(void)c;
+	return mak4_ar(objc_loadWeakRetained(&CS(s)->slot));
 }
 
 static id
 c_label(id s, SEL c)
 {
-	return (void)c, mak4_get(CS(s)->desc, "label");
+	(void)c;
+	return mak4_get(CS(s)->desc, "label");
 }
 
 static id
@@ -144,8 +150,9 @@ static BOOL
 c_enabled(id s, SEL c)
 {
 	WSLOT(CS(s)->slot);
-	return (void)c, slot && MB(slot, "isAccessibilityEnabled") &&
-	                        mak4_flag(mak4_get(CS(s)->desc, "enabled"));
+	(void)c;
+	return slot && MB(slot, "isAccessibilityEnabled") &&
+	       mak4_flag(mak4_get(CS(s)->desc, "enabled"));
 }
 static CGRect
 c_frame(id self, SEL cmd)
@@ -156,7 +163,8 @@ c_frame(id self, SEL cmd)
 	CGRect b, f;
 	if ((void)cmd, !slot)
 		return CGRectZero;
-	r = mak4_get(s->desc, "frame"), sz = mak4_get(s->desc, "size"),
+	r = mak4_get(s->desc, "frame");
+	sz = mak4_get(s->desc, "size");
 	b = mak4_bounds(slot);
 	f = CGRectIntersection(
 		CGRectMake(
@@ -181,12 +189,12 @@ c_is_el(id s, SEL c)
 {
 	WSLOT(CS(s)->slot);
 	id ch;
-	return (void)c,
-	       shown(slot) && VS(slot)->req &&
-	               (ch = MID(slot, "accessibilityChildren")) &&
-	               MSG1(size_t, ch, "indexOfObjectIdenticalTo:", id, s) !=
-	                       (size_t)LONG_MAX &&
-	               !CGRectIsEmpty(c_frame(s, 0));
+	(void)c;
+	return shown(slot) && VS(slot)->req &&
+	       (ch = MID(slot, "accessibilityChildren")) &&
+	       MSG1(size_t, ch, "indexOfObjectIdenticalTo:", id, s) !=
+	               (size_t)LONG_MAX &&
+	       !CGRectIsEmpty(c_frame(s, 0));
 }
 
 static BOOL
@@ -229,15 +237,20 @@ c_act(id self, SEL cmd)
 			return NO;
 		arg = mak4_ar((id)fmt);
 	}
-	return req = Block_copy(req), ok = req(arg), Block_release(req), ok;
+	req = Block_copy(req);
+	ok = req(arg);
+	Block_release(req);
+	return ok;
 }
 
 static void
 v_dealloc(id s, SEL c)
 {
-	mak4_assign_block(&VS(s)->press, 0), mak4_assign_block(&VS(s)->req, 0),
-		mak4_assign(&VS(s)->raw, 0), mak4_assign(&VS(s)->ctrls, 0),
-		MSUPER(void, s, objc_getClass("NSView"), c);
+	mak4_assign_block(&VS(s)->press, 0);
+	mak4_assign_block(&VS(s)->req, 0);
+	mak4_assign(&VS(s)->raw, 0);
+	mak4_assign(&VS(s)->ctrls, 0);
+	MSUPER(void, s, objc_getClass("NSView"), c);
 }
 
 static void
@@ -252,19 +265,22 @@ v_set_blk(id s, SEL c, void *v)
 static press_blk
 v_press_g(id s, SEL c)
 {
-	return (void)c, VS(s)->press;
+	(void)c;
+	return VS(s)->press;
 }
 
 static req_blk
 v_req_g(id s, SEL c)
 {
-	return (void)c, VS(s)->req;
+	(void)c;
+	return VS(s)->req;
 }
 
 static id
 v_ctrls_g(id s, SEL c)
 {
-	return (void)c, VS(s)->raw;
+	(void)c;
+	return VS(s)->raw;
 }
 
 static id
@@ -277,9 +293,9 @@ v_children(id s, SEL c)
 static BOOL
 v_is_el(id s, SEL c)
 {
-	return (void)c,
-	       (VS(s)->press || (mak4_count(VS(s)->ctrls) && VS(s)->req)) &&
-	               mak4_length(MID(s, "accessibilityLabel")) && shown(s);
+	(void)c;
+	return (VS(s)->press || (mak4_count(VS(s)->ctrls) && VS(s)->req)) &&
+	       mak4_length(MID(s, "accessibilityLabel")) && shown(s);
 }
 
 static id
@@ -322,7 +338,9 @@ v_ctrls_s(id self, SEL cmd, id ctrls)
 	next = MC("NSMutableArray", "new");
 	for (i = 0, n = mak4_count(ctrls), on = mak4_count(s->ctrls); i < n;
 	     i++) {
-		d = mak4_at(ctrls, i), did = mak4_get(d, "id"), el = 0;
+		d = mak4_at(ctrls, i);
+		did = mak4_get(d, "id");
+		el = 0;
 		for (j = 0; j < on && !el; j++)
 			if (MSG1(BOOL,
 			         mak4_get(CS((old = mak4_at(s->ctrls, j)))
@@ -338,7 +356,8 @@ v_ctrls_s(id self, SEL cmd, id ctrls)
 				mak4_add(next, el),
 				made ? (CFRelease(el), 0) : 0;
 	}
-	mak4_assign(&s->ctrls, next), CFRelease(next);
+	mak4_assign(&s->ctrls, next);
+	CFRelease(next);
 }
 static BOOL
 v_press(id s, SEL c)
@@ -349,7 +368,10 @@ v_press(id s, SEL c)
 	if ((void)c, mak4_count(d->ctrls) || !v_is_el(s, 0) ||
 	                     !MB(s, "isAccessibilityEnabled") || !d->press)
 		return NO;
-	return p = Block_copy(d->press), ok = p(), Block_release(p), ok;
+	p = Block_copy(d->press);
+	ok = p();
+	Block_release(p);
+	return ok;
 }
 static Class
 init_view(void *stub, uintptr_t arg)

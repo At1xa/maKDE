@@ -164,7 +164,8 @@ tis_changed(CFNotificationCenterRef c, void *obs, CFNotificationName n,
             const void *obj, CFDictionaryRef info)
 {
 	(void)c, (void)obs, (void)n, (void)obj, (void)info;
-	IF(tis_cache, CFRelease(tis_cache)), tis_cache = 0;
+	IF(tis_cache, CFRelease(tis_cache));
+	tis_cache = 0;
 }
 static CFArrayRef
 tis_sources(void)
@@ -182,8 +183,10 @@ tis_sources(void)
 	if (!tis_cache &&
 	    (f = CFDictionaryCreate(0, ks, vs, 2,
 	                            &kCFTypeDictionaryKeyCallBacks,
-	                            &kCFTypeDictionaryValueCallBacks)))
-		tis_cache = TISCreateInputSourceList(f, false), CFRelease(f);
+	                            &kCFTypeDictionaryValueCallBacks))) {
+		tis_cache = TISCreateInputSourceList(f, false);
+		CFRelease(f);
+	}
 	return tis_cache;
 }
 
@@ -215,7 +218,10 @@ ax_children(AXE el, mak4_menu_attribute attr)
 static BOOL
 ryes1(id o, SEL c, id e)
 {
-	return (void)o, (void)c, (void)e, YES;
+	(void)o;
+	(void)c;
+	(void)e;
+	return YES;
 }
 
 static void
@@ -243,9 +249,11 @@ ns_v(id o, SEL c)
 		free(D(o, 0, struct fade_sources)->accepted);
 	} else if (k == cls[1])
 		mak4_assign(&D(o, 1, struct ld)->sent, 0);
-	else
-		mak4_assign(&CC(o)->ch, 0), mak4_assign(&CC(o)->tray, 0),
-			mak4_assign(&CC(o)->col, 0);
+	else {
+		mak4_assign(&CC(o)->ch, 0);
+		mak4_assign(&CC(o)->tray, 0);
+		mak4_assign(&CC(o)->col, 0);
+	}
 	MSUPER(void, o, CLS("NSObject"), c);
 }
 
@@ -521,7 +529,8 @@ retk(CD r, CFTypeRef c, int set)
 			break;
 		CFArrayAppendValue(out, ks[i]);
 	}
-	return free(ks), out;
+	free(ks);
+	return out;
 }
 
 CA
@@ -590,7 +599,7 @@ l_pub(id o, SEL c, id lays, BOOL (^snd)(id, id))
 	gen = ++s->gen, ks = lays ? MID(lays, "allKeys") : 0,
 	n = mak4_count(ks);
 	for (i = 0; i < n && gen == s->gen; i++) {
-		p = mak4_at(ks, i),
+		p = mak4_at(ks, i);
 		fs = MSG1(id, lays, "objectForKey:", id, p);
 		if (mak4_eq(MSG1(id, s->sent, "objectForKey:", id, p), fs))
 			continue;
@@ -598,7 +607,8 @@ l_pub(id o, SEL c, id lays, BOOL (^snd)(id, id))
 		          "initWithArray:copyItems:", id, fs, BOOL, YES);
 		wire = MC("NSMutableArray", "new");
 		for (j = 0, fn = mak4_count(fs); j < fn; j++) {
-			f = mak4_at(fs, j), enc = MID(f, "mutableCopy");
+			f = mak4_at(fs, j);
+			enc = MID(f, "mutableCopy");
 			IF(NSVAL((v = mak4_get(f, "frame"))),
 			   mak4_put(enc, "frame",
 			            NSStringFromRect(MRECT(v, "rectValue"))));
@@ -606,11 +616,13 @@ l_pub(id o, SEL c, id lays, BOOL (^snd)(id, id))
 			   mak4_put(enc, "cell",
 			            NSStringFromSize(
 					    MSG(CGSize, v, "sizeValue"))));
-			mak4_add(wire, enc), CFRelease(enc);
+			mak4_add(wire, enc);
+			CFRelease(enc);
 		}
 		IF(snd && snd(p, wire) && gen == s->gen && ns,
 		   mak4_set(s->sent, p, ns));
-		CFRelease(wire), mak4_rel(ns);
+		CFRelease(wire);
+		mak4_rel(ns);
 	}
 }
 
@@ -621,8 +633,9 @@ ilay(void *st, uintptr_t a)
 		E(ns_v, "v@:|dealloc clear"), E(l_forget, "v@:@|forgetPort:"),
 		E(l_pub, "v@:@@?|publish:sender:")
 	};
-	return (void)st, (void)a,
-	       dcls(1, "NSObject", "MAK4SourceLayouts", sizeof(struct ld), ms,
+	(void)st;
+	(void)a;
+	return dcls(1, "NSObject", "MAK4SourceLayouts", sizeof(struct ld), ms,
 	            3);
 }
 MAK4_CLASS_STUB(mak4_source_layouts_stub, "MAK4SourceLayouts", ilay);
@@ -639,7 +652,9 @@ c_get(id p, int cr)
 		c = dcls(2, "NSObject", "MAK4CompositionCache_",
 		         sizeof(struct cc), ms, 1);
 		RET(!c || !(b = MID(MID((id)c, "alloc"), "init")), 0);
-		CC(b)->edge = NAN, mak4_setassoc(p, k, b), CFRelease(b);
+		CC(b)->edge = NAN;
+		mak4_setassoc(p, k, b);
+		CFRelease(b);
 	}
 	return CC(b);
 }
@@ -653,8 +668,10 @@ mak4_panel_tray_changed(id p, id it, CGRect ar, id col)
 	            CGRectEqualToRect(s->area, ar) &&
 	            (s->col == col || mak4_eq(s->col, col)),
 	    0);
-	return mak4_assign(&s->tray, it), s->area = ar,
-	                                  mak4_assign(&s->col, col), 1;
+	mak4_assign(&s->tray, it);
+	s->area = ar;
+	mak4_assign(&s->col, col);
+	return 1;
 }
 
 id
@@ -666,10 +683,12 @@ mak4_panel_child(id p, id k, id (^cr)(void))
 	            mak4_eq(MID(ch, "identifier"), k),
 	    ch);
 	IF(s && s->ch, mak4_del(s->ch, k));
-	if (cr && (ch = cr()) && (s = c_get(p, 1)))
-		IF(!s->ch, s->ch = MC("NSMutableDictionary", "new")),
-			MV1(ch, "setIdentifier:", id, k),
-			MV1(p, "addSubview:", id, ch), mak4_set(s->ch, k, ch);
+	if (cr && (ch = cr()) && (s = c_get(p, 1))) {
+		IF(!s->ch, s->ch = MC("NSMutableDictionary", "new"));
+		MV1(ch, "setIdentifier:", id, k);
+		MV1(p, "addSubview:", id, ch);
+		mak4_set(s->ch, k, ch);
+	}
 	return ch;
 }
 
@@ -975,7 +994,8 @@ axren(struct axd *s, struct ax_it *it, int hi, double sc)
 		    (e->col == cgcol ||
 		     (e->col && cgcol &&
 		      CGColorEqualToColor(e->col, cgcol)))) {
-			it->th = e->th, it->img[hi] = CGImageRetain(e->img);
+			it->th = e->th;
+			it->img[hi] = CGImageRetain(e->img);
 			mak4_lru_promote(ax_lru, sizeof(tmp), ax_lru_count, i,
 			                 &tmp);
 			return it->img[hi];
@@ -985,33 +1005,37 @@ axren(struct axd *s, struct ax_it *it, int hi, double sc)
 	IF(cgcol,
 	   (ks[nk] = kCTForegroundColorAttributeName, vs[nk++] = cgcol));
 	at = CFDictionaryCreate(0, ks, vs, nk, &kCFTypeDictionaryKeyCallBacks,
-	                        &kCFTypeDictionaryValueCallBacks),
-	as = CFAttributedStringCreate(0, it->ttl, at), IF(at, CFRelease(at));
-	ln = CTLineCreateWithAttributedString(as), CFRelease(as);
+	                        &kCFTypeDictionaryValueCallBacks);
+	as = CFAttributedStringCreate(0, it->ttl, at);
+	IF(at, CFRelease(at));
+	ln = CTLineCreateWithAttributedString(as);
+	CFRelease(as);
 	CTLineGetTypographicBounds(ln, &asc, &dsc, 0);
-	th = fmin(h, ceil(asc + dsc) + 4.0), ph = (size_t)ceil(th * sc);
-	if (!ph || !(ctx = mak4_bitmap_ctx(pw, ph, 0, 0)))
-		return CFRelease(ln), (CGImageRef)0;
+	th = fmin(h, ceil(asc + dsc) + 4.0);
+	ph = (size_t)ceil(th * sc);
+	if (!ph || !(ctx = mak4_bitmap_ctx(pw, ph, 0, 0))) {
+		CFRelease(ln);
+		return (CGImageRef)0;
+	}
 	it->th = th;
-	CGContextScaleCTM(ctx, sc, sc),
-		CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+	CGContextScaleCTM(ctx, sc, sc);
+	CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
 	CGContextSetTextPosition(ctx, 6, round((th - asc - dsc) / 2.0 + dsc));
-	CTLineDraw(ln, ctx), CFRelease(ln),
-		it->img[hi] = CGBitmapContextCreateImage(ctx);
+	CTLineDraw(ln, ctx);
+	CFRelease(ln);
+	it->img[hi] = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	if (it->ttl && it->img[hi] && cgcol &&
 	    (cp = CFStringCreateCopy(0, it->ttl))) {
-		if (ax_lru_count == AX_LRU_CAP)
-			IF(ax_lru[0].ttl, CFRelease(ax_lru[0].ttl)),
-				IF(ax_lru[0].font, CFRelease(ax_lru[0].font)),
-				IF(ax_lru[0].col,
-				   CGColorRelease(ax_lru[0].col)),
-				IF(ax_lru[0].img,
-				   (CGImageRelease(ax_lru[0].img),
-				    ax_lru[0].img = 0)),
-				mak4_lru_shift(ax_lru, sizeof(tmp),
-				               AX_LRU_CAP),
-				ax_lru_count--;
+		if (ax_lru_count == AX_LRU_CAP) {
+			IF(ax_lru[0].ttl, CFRelease(ax_lru[0].ttl));
+			IF(ax_lru[0].font, CFRelease(ax_lru[0].font));
+			IF(ax_lru[0].col, CGColorRelease(ax_lru[0].col));
+			IF(ax_lru[0].img,
+			   (CGImageRelease(ax_lru[0].img), ax_lru[0].img = 0));
+			mak4_lru_shift(ax_lru, sizeof(tmp), AX_LRU_CAP);
+			ax_lru_count--;
+		}
 		ax_lru[ax_lru_count++] =
 			(struct ax_title_entry){ cp,
 			                         pw,
@@ -1038,17 +1062,20 @@ ax_v(id o, SEL c)
 		                               dispatch_time(DISPATCH_TIME_NOW,
 		                                             NSEC_PER_SEC)));
 	else if (sel_isEqual(c, sel_registerName(
-					"viewDidChangeBackingProperties")))
-		MSUPER(void, o, CLS("NSView"), c),
-			MV1(o, "setNeedsDisplay:", BOOL, YES);
-	else if (sel_isEqual(c, sel_registerName("clear")))
-		acancel(s->act),
-			s->ho = 0, s->own = 0, s->open = -1,
-			mak4_assign(&s->ot, 0), mak4_assign(&s->port, 0),
-			IF(s->n, (axdrop(s, 1), s->hov = -1,
-			          MV(o, "updateTrackingAreas"),
-			          MV1(o, "setNeedsDisplay:", BOOL, YES)));
-	else if (sel_isEqual(c, sel_registerName("dealloc"))) {
+					"viewDidChangeBackingProperties"))) {
+		MSUPER(void, o, CLS("NSView"), c);
+		MV1(o, "setNeedsDisplay:", BOOL, YES);
+	} else if (sel_isEqual(c, sel_registerName("clear"))) {
+		acancel(s->act);
+		s->ho = 0;
+		s->own = 0;
+		s->open = -1;
+		mak4_assign(&s->ot, 0);
+		mak4_assign(&s->port, 0);
+		IF(s->n,
+		   (axdrop(s, 1), s->hov = -1, MV(o, "updateTrackingAreas"),
+		    MV1(o, "setNeedsDisplay:", BOOL, YES)));
+	} else if (sel_isEqual(c, sel_registerName("dealloc"))) {
 		struct mact *ma = s->act;
 		id *ps[] = { &s->fnt, &s->fg, &s->hi, &s->ot, &s->port };
 		mak4_assign_block(&s->pop_prepare, 0);
@@ -1063,13 +1090,16 @@ ax_v(id o, SEL c)
 	} else if (sel_isEqual(c, sel_registerName("updateTrackingAreas"))) {
 		tclr(o);
 		REP(i, s->n)
-		inf = MC("NSMutableDictionary", "new"),
-		mak4_put(inf, "index", mak4_num_u(i)),
-		a = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
-		         "initWithRect:options:owner:userInfo:", CGRect,
-		         s->it[i].r, UL, 0x81, id, o, id, inf),
-		MV1(o, "addTrackingArea:", id, a), CFRelease(a),
-		CFRelease(inf);
+		{
+			inf = MC("NSMutableDictionary", "new");
+			mak4_put(inf, "index", mak4_num_u(i));
+			a = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
+			         "initWithRect:options:owner:userInfo:",
+			         CGRect, s->it[i].r, UL, 0x81, id, o, id, inf);
+			MV1(o, "addTrackingArea:", id, a);
+			CFRelease(a);
+			CFRelease(inf);
+		}
 		MSUPER(void, o, CLS("NSView"), c);
 	} else if ((rt = MID(o, "layer"))) {
 		IF(s->sc != (sc = mak4_backing_scale(o, 0)),
@@ -1086,11 +1116,13 @@ ax_v(id o, SEL c)
 				it->r.origin.y +
 					round((it->r.size.height - th) * 0.5),
 				it->r.size.width, th);
-			if (!it->l)
-				l = MC("CALayer", "layer"),
+			if (!it->l) {
+				l = MC("CALayer", "layer");
 				MV1(l, "setActions:", id,
-				    mak4_no_layer_actions()),
-				MV1(rt, "addSublayer:", id, l), it->l = RT(l);
+				    mak4_no_layer_actions());
+				MV1(rt, "addSublayer:", id, l);
+				it->l = RT(l);
+			}
 			mak4_set_frame_if(it->l, lf);
 			set_layer_img(it->l, (id)img, kCAGravityResize, sc);
 			MV1(it->l, "setOpacity:", float,
@@ -1102,8 +1134,8 @@ ax_v(id o, SEL c)
 static void
 ax_sync(id o)
 {
-	MV1(o, "setNeedsDisplay:", BOOL, YES),
-		IF(MID(o, "layer"), ax_v(o, sel_registerName("updateLayer")));
+	MV1(o, "setNeedsDisplay:", BOOL, YES);
+	IF(MID(o, "layer"), ax_v(o, sel_registerName("updateLayer")));
 }
 static void
 ax_fill(id o, id arr, int own, double ox, double h)
@@ -1119,8 +1151,12 @@ ax_fill(id o, id arr, int own, double ox, double h)
 	size_t old_n = s->n;
 	UL i, n;
 	acancel(s->act);
-	s->ho = 0, s->open = s->hov = -1, mak4_assign(&s->ot, 0),
-	mak4_assign(&s->port, 0), s->it = 0, s->n = 0;
+	s->ho = 0;
+	s->open = s->hov = -1;
+	mak4_assign(&s->ot, 0);
+	mak4_assign(&s->port, 0);
+	s->it = 0;
+	s->n = 0;
 	if ((n = mak4_count(arr)) && (s->it = calloc(n, sizeof(*s->it))))
 		for (s->n = n, i = 0; i < n; i++) {
 			id t = mak4_at(arr, i), tl = mak4_get(t, "title"),
@@ -1132,24 +1168,26 @@ ax_fill(id o, id arr, int own, double ox, double h)
 			it->en = en ? mak4_flag(en) : 1;
 			IF(i < old_n && old_it[i].l,
 			   (it->l = old_it[i].l, old_it[i].l = 0));
-			if (own)
+			if (own) {
 				it->r = CGRectMake(
 					mak4_double(mak4_get(t, "x")) + ox, 0,
-					mak4_double(mak4_get(t, "width")), h),
+					mak4_double(mak4_get(t, "width")), h);
 				it->idx = (long)i;
-			else
+			} else {
 				w = ceil(tl ? MSG1(CGSize, tl,
 				                   "sizeWithAttributes:", id,
 				                   (id)at)
 				                         .width :
 				              0) +
-				    12,
-				it->r = CGRectMake(x, 0, w, h), it->idx = -1,
+				    12;
+				it->r = CGRectMake(x, 0, w, h);
+				it->idx = -1;
 				x += w;
+			}
 		}
-	ax_free_items(old_it, old_n, 1),
-		IF(!s->n && old_n, MV1(o, "setNeedsDisplay:", BOOL, YES)),
-		IF(at, CFRelease(at));
+	ax_free_items(old_it, old_n, 1);
+	IF(!s->n && old_n, MV1(o, "setNeedsDisplay:", BOOL, YES));
+	IF(at, CFRelease(at));
 }
 
 static void
@@ -1164,9 +1202,14 @@ ax_own(id o, SEL c, id tls, id port, long win, long op, CGFloat ox)
 	                      (s->port == port || mak4_eq(s->port, port)) &&
 	                      s->win == win && s->off == ox && s->oh == h))
 		return IF(s->open != op, (s->open = op, ax_sync(o)));
-	ax_fill(o, tls, 1, ox, h), mak4_assign_copy(&s->ot, tls),
-		mak4_assign_copy(&s->port, port);
-	s->ho = 1, s->win = win, s->open = op, s->off = ox, s->oh = h;
+	ax_fill(o, tls, 1, ox, h);
+	mak4_assign_copy(&s->ot, tls);
+	mak4_assign_copy(&s->port, port);
+	s->ho = 1;
+	s->win = win;
+	s->open = op;
+	s->off = ox;
+	s->oh = h;
 	w = MID(o, "window");
 	ptr = w ? MSG2(CGPoint, o, "convertPoint:fromView:", CGPoint,
 	               MSG(CGPoint, w, "mouseLocationOutsideOfEventStream"),
@@ -1174,7 +1217,8 @@ ax_own(id o, SEL c, id tls, id port, long win, long op, CGFloat ox)
 	          CGPointMake(-1, -1);
 	REP(i, s->n)
 	IF(CGRectContainsPoint(s->it[i].r, ptr), s->hov = (long)i);
-	MV(o, "updateTrackingAreas"), ax_sync(o);
+	MV(o, "updateTrackingAreas");
+	ax_sync(o);
 }
 static void
 ax_id1(id o, SEL c, id v)
@@ -1233,8 +1277,11 @@ ax_id1(id o, SEL c, id v)
 				uint64_t gen;
 				acancel(a);
 				pthread_mutex_lock(&a->lk);
-				a->pr = RT(el), a->sent = 0, gen = a->gen;
-				pthread_mutex_unlock(&a->lk), CFRetain(el);
+				a->pr = RT(el);
+				a->sent = 0;
+				gen = a->gen;
+				pthread_mutex_unlock(&a->lk);
+				CFRetain(el);
 				dispatch_group_async(a->grp, a->q, ^{
 				  AXError err;
 				  int go;
@@ -1254,9 +1301,11 @@ ax_id1(id o, SEL c, id v)
 			}
 			return;
 		}
-	} else
-		ax_fill(o, v, 0, 0, mak4_bounds(o).size.height),
-			MV(o, "updateTrackingAreas"), ax_sync(o);
+	} else {
+		ax_fill(o, v, 0, 0, mak4_bounds(o).size.height);
+		MV(o, "updateTrackingAreas");
+		ax_sync(o);
+	}
 }
 
 id
@@ -1288,7 +1337,8 @@ rvso(id o, SEL c, pid_t v)
 static long
 rvgw(id o, SEL c)
 {
-	return (void)c, D(o, 4, struct rvd)->win;
+	(void)c;
+	return D(o, 4, struct rvd)->win;
 }
 
 static void
@@ -1405,7 +1455,8 @@ rvax(mak4_wbox w, id idn)
 		}
 		r = rvsend(u, "remote-ax", cmd);
 	}
-	return CFRelease(u), r;
+	CFRelease(u);
+	return r;
 }
 static void
 rv_v(id o, SEL c)
@@ -1421,12 +1472,14 @@ rv_v(id o, SEL c)
 		id *ps[] = {
 			&s->port, &s->px, &s->ap, &s->ic, &s->lb, &s->col
 		};
-		MV1(o, "setTrayPress:", void *, 0),
-			MV1(o, "setTrayControlRequest:", void *, 0);
-		mak4_rel((id)s->wk), s->wk = NULL, tray_cell_free(s->cell);
-		mak4_assign_block(&s->scmd, 0),
-			mak4_assign_block(&s->pop_prepare, 0),
-			mak4_assign_block(&s->pop_open, 0);
+		MV1(o, "setTrayPress:", void *, 0);
+		MV1(o, "setTrayControlRequest:", void *, 0);
+		mak4_rel((id)s->wk);
+		s->wk = NULL;
+		tray_cell_free(s->cell);
+		mak4_assign_block(&s->scmd, 0);
+		mak4_assign_block(&s->pop_prepare, 0);
+		mak4_assign_block(&s->pop_open, 0);
 		REP(i, 6) mak4_assign(ps[i], 0);
 		MSUPER(void, o, mak4_tray_accessible_view_class(), c);
 	} else if (sel_isEqual(c, sel_registerName("updateTrackingAreas"))) {
@@ -1440,27 +1493,27 @@ rv_v(id o, SEL c)
 	} else if (s->ap && !CGRectIsEmpty(b = mak4_bounds(o))) {
 		wsc = win_scale(o),
 		sc = wsc > 0 ? wsc : (s->sc > 0 ? s->sc : 1);
-		if (mak4_eqs(s->ap, "controlcenter"))
-			MV1(o, "setWantsLayer:", BOOL, YES),
-				IF((l = MID(o, "layer")) && MID(l, "contents"),
-				   MV1(l, "setContents:", id, 0)),
-				tray_expander_show(
-					l, b.size.width, b.size.height, sc,
-					s->ic ? mak4_eqs(s->ic, "arrow-up") :
-						s->bot,
-					s->hov);
-		else if ((s->cell || (s->cell = tray_cell_new())) &&
-		         (im = tray_cell_draw(
-				  s->cell, mak4_cstr(s->ap), mak4_cstr(s->ic),
-				  mak4_cstr(s->lb), b.size.width,
-				  b.size.height, sc, s->hov,
-				  s->col ? MSG(CGColorRef, s->col, "CGColor") :
-					   0)))
-			MV1(o, "setWantsLayer:", BOOL, YES),
-				IF((l = MID(o, "layer")),
-				   set_layer_img(l, (id)im, kCAGravityResize,
-				                 sc)),
-				CGImageRelease(im);
+		if (mak4_eqs(s->ap, "controlcenter")) {
+			MV1(o, "setWantsLayer:", BOOL, YES);
+			IF((l = MID(o, "layer")) && MID(l, "contents"),
+			   MV1(l, "setContents:", id, 0));
+			tray_expander_show(
+				l, b.size.width, b.size.height, sc,
+				s->ic ? mak4_eqs(s->ic, "arrow-up") : s->bot,
+				s->hov);
+		} else if ((s->cell || (s->cell = tray_cell_new())) &&
+		           (im = tray_cell_draw(
+				    s->cell, mak4_cstr(s->ap),
+				    mak4_cstr(s->ic), mak4_cstr(s->lb),
+				    b.size.width, b.size.height, sc, s->hov,
+				    s->col ? MSG(CGColorRef, s->col,
+				                 "CGColor") :
+					     0))) {
+			MV1(o, "setWantsLayer:", BOOL, YES);
+			IF((l = MID(o, "layer")),
+			   set_layer_img(l, (id)im, kCAGravityResize, sc));
+			CGImageRelease(im);
+		}
 	}
 }
 static void
@@ -1503,11 +1556,12 @@ rvfwd(id o, id ev)
 	IF(t == 9, s->act = 0);
 	if (t == 22) {
 		int p = MB(ev, "hasPreciseScrollingDeltas");
-		dy = MD(ev, p ? "scrollingDeltaY" : "deltaY"),
+		dy = MD(ev, p ? "scrollingDeltaY" : "deltaY");
 		dx = MD(ev, p ? "scrollingDeltaX" : "deltaX");
-	} else if (m & 0x600001eULL)
-		cl = ML(ev, "clickCount"), btn = ML(ev, "buttonNumber");
-	else if (m & 0x80000c0ULL)
+	} else if (m & 0x600001eULL) {
+		cl = ML(ev, "clickCount");
+		btn = ML(ev, "buttonNumber");
+	} else if (m & 0x80000c0ULL)
 		btn = ML(ev, "buttonNumber");
 	else if (m & 0x1c00ULL)
 		kc = MSG(unsigned short, ev, "keyCode");
@@ -1546,9 +1600,11 @@ rvfwd(id o, id ev)
 						  CFRelease(pn);
 				  CFRelease(sa);
 				});
-		else
-			IF(sa, CFRelease(sa)), IF(w, CFRelease(w)),
-				IF(pn, CFRelease(pn));
+		else {
+			IF(sa, CFRelease(sa));
+			IF(w, CFRelease(w));
+			IF(pn, CFRelease(pn));
+		}
 		return;
 	}
 	rvsend(o, "remote-input", STR(arg));
@@ -1557,8 +1613,9 @@ rvfwd(id o, id ev)
 static void
 rv_clear_applet(id o, struct rvd *s)
 {
-	tray_cell_free(s->cell), s->cell = 0,
-				 tray_expander_clear(MID(o, "layer"));
+	tray_cell_free(s->cell);
+	s->cell = 0;
+	tray_expander_clear(MID(o, "layer"));
 }
 
 static void
@@ -1593,7 +1650,8 @@ rv_id1(id o, SEL c, id v)
 		double sc = s->sc > 0 ? s->sc : 1, wsc;
 		CGRect b;
 		RETV(s->px == v);
-		mak4_assign(&s->px, v), rv_clear_applet(o, s);
+		mak4_assign(&s->px, v);
+		rv_clear_applet(o, s);
 		IF(v, MV1(o, "setWantsLayer:", BOOL, YES));
 		if (v && (wsc = win_scale(o)) > 0 &&
 		    (s->sc <= 0 ||
@@ -1613,8 +1671,8 @@ rv_id1(id o, SEL c, id v)
 		    (sel_isEqual(c, sel_registerName("mouseEntered:")) ||
 		     sel_isEqual(c, sel_registerName("mouseExited:")))) {
 			s->hov = sel_isEqual(
-				c, sel_registerName("mouseEntered:")),
-			IF(!s->hov, s->act = 0),
+				c, sel_registerName("mouseEntered:"));
+			IF(!s->hov, s->act = 0);
 			rv_v(o, sel_registerName("drawApplet"));
 			RETV(!s->rst);
 		}
@@ -1633,12 +1691,12 @@ rvcfg(id o, SEL c, id it, id px)
 	double sc = mak4_double(mak4_get(it, "scale"));
 	(void)c, s->own = (v = mak4_get(it, "pid")) ? MSG(int, v, "intValue") :
 	                                              0;
-	s->win = mak4_int(mak4_get(it, "window")),
+	s->win = mak4_int(mak4_get(it, "window"));
 	mak4_assign_copy(&s->port, OSTR(mak4_get(it, "port")));
 	IF(s->sc != sc &&
 	           ((s->sc = sc), s->px && !s->ap && (l = MID(o, "layer"))),
 	   MV1(l, "setContentsScale:", CGFloat, sc > 0 ? sc : 1));
-	s->rst = mak4_flag(mak4_get(it, "raster")),
+	s->rst = mak4_flag(mak4_get(it, "raster"));
 	s->itr = mak4_flag(mak4_get(it, "interactive"));
 	if (had != TK(s)) {
 		MV(o, "updateTrackingAreas");
@@ -1656,10 +1714,12 @@ rvcfg(id o, SEL c, id it, id px)
 		            0);
 	}
 	if ((ap = mak4_panel_tray_applet(it),
-	     s->ap != ap && !mak4_eq(s->ap, ap)))
-		mak4_assign_copy(&s->ap, ap), rv_clear_applet(o, s),
-			IF(!s->px && (l = MID(o, "layer")),
-			   MV1(l, "setContents:", id, 0));
+	     s->ap != ap && !mak4_eq(s->ap, ap))) {
+		mak4_assign_copy(&s->ap, ap);
+		rv_clear_applet(o, s);
+		IF(!s->px && (l = MID(o, "layer")),
+		   MV1(l, "setContents:", id, 0));
+	}
 	mak4_assign_copy(&s->ic,
 	                 s->ap && (!tray_applets_known(mak4_cstr(s->ap)) ||
 	                           mak4_eqs(s->ap, "controlcenter")) ?
@@ -1696,8 +1756,9 @@ iax(void *st, uintptr_t a)
 		E(ax_own,
 		  "v@:@@qqd|showOwnerTitles:port:window:open:offset:")
 	};
-	return (void)st, (void)a,
-	       dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms,
+	(void)st;
+	(void)a;
+	return dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms,
 	            sizeof(ms) / sizeof(*ms));
 }
 

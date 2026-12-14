@@ -65,7 +65,8 @@ eg(E **lk, const char *k)
 		;
 	RET(*lk && !strcmp((*lk)->key, k), *lk);
 	IF(!(e = calloc(1, sizeof(*e))) || !(e->key = strdup(k)), abort());
-	return e->next = *lk, *lk = e;
+	e->next = *lk;
+	return *lk = e;
 }
 
 static void
@@ -89,8 +90,11 @@ static void
 eclr(E **h)
 {
 	E *e, *nx;
-	for (e = *h; e; e = nx)
-		nx = e->next, free(e->key), free(e);
+	for (e = *h; e; e = nx) {
+		nx = e->next;
+		free(e->key);
+		free(e);
+	}
 	*h = 0;
 }
 
@@ -114,10 +118,13 @@ mak4_space_reveal_default(S *s, const char *k, uint64_t sp, int ref,
 	IF(e->rev_sp != sp, (e->rev_sp = sp, e->rev = def, e->rev_ok = 0));
 	IF(!e->rev_ok, e->rev = def);
 	if (ref || !e->rev_ok) {
-		if ((v = mak4_space_reveal_read(sp)) >= 0)
-			e->rev = v, e->rev_ok = 1;
-		else
-			e->rev = def, e->rev_ok = 0;
+		if ((v = mak4_space_reveal_read(sp)) >= 0) {
+			e->rev = v;
+			e->rev_ok = 1;
+		} else {
+			e->rev = def;
+			e->rev_ok = 0;
+		}
 	}
 	return e->rev;
 }
@@ -240,7 +247,8 @@ mak4_docking_adopt(D *s, const char *k)
 	IF(!(cp = strdup(k)), abort());
 	free(s->desktop);
 	s->desktop = cp;
-	return s->docked = mak4_docking_saved(s, k), 1;
+	s->docked = mak4_docking_saved(s, k);
+	return 1;
 }
 
 int
@@ -493,7 +501,9 @@ mak4_reveal_events_start(const char *nm, void (^cb)(void))
 	                      CFSTR("NSModalPanelRunLoopMode") };
 	size_t i;
 	RET(!nm || !*nm || !cb || !(ev = calloc(1, sizeof(*ev))), 0);
-	ev->refs = 1, ev->cb = Block_copy(cb), ctx.info = ev;
+	ev->refs = 1;
+	ev->cb = Block_copy(cb);
+	ctx.info = ev;
 	RET(!ev->cb || notify_register_mach_port(nm, &ev->port, 0, &ev->tok),
 	    (Block_release(ev->cb), free(ev), (R *)0));
 	RET(!(ev->src = CFRunLoopSourceCreate(0, 0, (void *)&ctx)),

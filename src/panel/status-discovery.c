@@ -63,7 +63,9 @@ ls_init(void)
 	KS(h, ls.k_type, "_kLSApplicationTypeKey");
 	KS(h, ls.k_fg, "_kLSApplicationForegroundTypeKey");
 	KS(h, ls.k_ui, "_kLSApplicationUIElementTypeKey");
-	fk[0] = ls.k_pid, fk[1] = ls.k_type, ik[0] = kCFBundleIdentifierKey;
+	fk[0] = ls.k_pid;
+	fk[1] = ls.k_type;
+	ik[0] = kCFBundleIdentifierKey;
 	ls.fk = CFArrayCreate(NULL, fk, 2, &kCFTypeArrayCallBacks);
 	ls.ik = CFArrayCreate(NULL, ik, 1, &kCFTypeArrayCallBacks);
 	return ls.ok = (ls.fk != NULL && ls.ik != NULL);
@@ -94,8 +96,10 @@ elig(pid_t pid, char *p, size_t sz)
 {
 	char b[PROC_PIDPATHINFO_MAXSIZE];
 	const char *n;
-	if (!p)
-		p = b, sz = sizeof(b);
+	if (!p) {
+		p = b;
+		sz = sizeof(b);
+	}
 	if (pid <= 0 || proc_pidpath(pid, p, (uint32_t)sz) <= 0)
 		return 0;
 	n = (n = strrchr(p, '/')) ? n + 1 : p;
@@ -118,7 +122,8 @@ extras(pid_t pid)
 		ax.cnt((AXUIElementRef)bar, kAXChildrenAttribute, &cnt);
 	if (bar)
 		CFRelease(bar);
-	return CFRelease(ap), cnt > 0;
+	CFRelease(ap);
+	return cnt > 0;
 }
 static void
 extras_work(void *ctx, size_t idx)
@@ -149,7 +154,8 @@ scan_wins(pid_t match, CFMutableSetRef out)
 			break;
 		}
 	}
-	return CFRelease(ws), found;
+	CFRelease(ws);
+	return found;
 }
 static int
 pid_set(CFMutableSetRef ow, CFSetRef hosted, int pid, int add)
@@ -161,7 +167,8 @@ pid_set(CFMutableSetRef ow, CFSetRef hosted, int pid, int add)
 	r = add ? (CFSetAddValue(ow, num), 1) :
 	          !CFSetContainsValue(ow, num) &&
 	                    (!hosted || !CFSetContainsValue(hosted, num));
-	return CFRelease(num), r;
+	CFRelease(num);
+	return r;
 }
 int
 mak4_status_probe_pid(pid_t pid)

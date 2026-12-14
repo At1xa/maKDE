@@ -141,8 +141,10 @@ apply_badge(struct badges *b, int pid, const char *copy, int ver)
 				    (g = realloc(b->owns,
 				                 (cap = b->ocap ? b->ocap * 2 :
 				                                  8) *
-				                         sizeof(*g))))
-					b->owns = g, b->ocap = cap;
+				                         sizeof(*g)))) {
+					b->owns = g;
+					b->ocap = cap;
+				}
 				IF(b->nown < b->ocap,
 				   (cur = &b->owns[b->nown++], cur->pid = pid,
 				    cur->label = 0));
@@ -153,8 +155,11 @@ apply_badge(struct badges *b, int pid, const char *copy, int ver)
 			    cur->label = (CFStringRef)CFRetain(cf), chg = 1));
 		}
 		CFRelease(cf);
-	} else if (cur && cur->ver == ver)
-		CFRelease(cur->label), *cur = b->owns[--b->nown], chg = 1;
+	} else if (cur && cur->ver == ver) {
+		CFRelease(cur->label);
+		*cur = b->owns[--b->nown];
+		chg = 1;
+	}
 	IF(chg, publish(b, 0));
 }
 static void
@@ -173,7 +178,8 @@ static void
 stop_run(struct badges *s, int sync)
 {
 	struct mak4_dock_server *srv = s->srv;
-	s->gen++, s->srv = 0;
+	s->gen++;
+	s->srv = 0;
 	IF(srv, mak4_dock_server_stop(srv));
 	s->serving = 0;
 	IF(sync, publish(s, 1));
@@ -186,8 +192,10 @@ b_dealloc(id self, SEL cmd)
 	size_t i;
 	for (stop_run(s, 0), i = 0; i < s->nown; i++)
 		CFRelease(s->owns[i].label);
-	mak4_weak_release(s->weak), free(s->owns), free(s->svc),
-		MSUPER(void, self, objc_getClass("NSObject"), cmd);
+	mak4_weak_release(s->weak);
+	free(s->owns);
+	free(s->svc);
+	MSUPER(void, self, objc_getClass("NSObject"), cmd);
 }
 id
 mak4_dock_badges_create(const char *daemon, const char *service)
@@ -240,7 +248,8 @@ mak4_dock_badges_start(id o, id *error)
 		return 1;
 	if (!s->svc || !s->weak)
 		goto err_out;
-	s->serving = 0, s->gen++;
+	s->serving = 0;
+	s->gen++;
 	if ((s->srv = mak4_dock_server_start(s->svc, on_srv_event,
 	                                     on_srv_badge, s, &err)))
 		return 1;
@@ -259,7 +268,9 @@ ds_rel(struct mak4_dock_session *s)
 		IF(s->target, CFRelease(s->target));
 		IF(s->done, Block_release(s->done));
 		IF(s->q, dispatch_release(s->q));
-		free(s->root), free(s->state), free(s);
+		free(s->root);
+		free(s->state);
+		free(s);
 	};
 }
 static int
@@ -297,8 +308,10 @@ ds_req(struct mak4_dock_session *s, const char *v, const char *a)
 	int st;
 	if (!s->target && !(s->target = mak4_dock_port(s->port)))
 		return 3;
-	if ((st = mak4_dock_send(s->target, a ? 2 : 1, av, 0)) == 3)
-		CFRelease(s->target), s->target = 0;
+	if ((st = mak4_dock_send(s->target, a ? 2 : 1, av, 0)) == 3) {
+		CFRelease(s->target);
+		s->target = 0;
+	}
 	return st;
 }
 static void
@@ -321,8 +334,8 @@ ds_adv(struct mak4_dock_session *s, int stage)
 		stage = 1;
 	}
 	if (stage == 1 && (!s->reuse || ds_req(s, "ping", 0))) {
-		s->reuse = 0,
-		snprintf(ex, PATH_MAX, "%s/build/mak4-inject", s->root),
+		s->reuse = 0;
+		snprintf(ex, PATH_MAX, "%s/build/mak4-inject", s->root);
 		snprintf(pid, 32, "%d", s->dock);
 		if (posix_spawn(&ch, ex, 0, 0, av, environ))
 			return ds_done(s, 0);
@@ -348,8 +361,8 @@ ds_adv(struct mak4_dock_session *s, int stage)
 		while ((r = waitpid(ch, &st, 0)) < 0 && errno == EINTR)
 			;
 		IF(!s->stopped,
-		   OK_EX(r, ch, st) ? ds_adv(s, 2) : ds_done(s, 0)),
-			ds_rel(s);
+		   OK_EX(r, ch, st) ? ds_adv(s, 2) : ds_done(s, 0));
+		ds_rel(s);
 		return;
 	}
 	if (s->stopped)
@@ -452,7 +465,8 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	if (req && CFDataGetLength(req)) {
 		if (CFDataGetLength(req) != (CFIndex)sizeof(q))
 			return d;
-		memcpy(&q, CFDataGetBytePtr(req), sizeof(q)), qp = &q;
+		memcpy(&q, CFDataGetBytePtr(req), sizeof(q));
+		qp = &q;
 		if (vrect(qp->bounds))
 			qarea = qp->bounds.size.width * qp->bounds.size.height;
 	}
@@ -464,9 +478,9 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 	if ((!have_target && !psnforpid) || !mak4_count(scrs) ||
 	    !(wins = mak4_ivar_obj(h, "_windows")) || !(nw = mak4_count(wins)))
 		return d;
-	bg = mak4_ivar_obj(h, "_background"),
+	bg = mak4_ivar_obj(h, "_background");
 	top = CGRectGetMaxY(mak4_frame(mak4_at(scrs, 0)));
-	cur = mak4_ivar_obj(h, "_currentPanels"),
+	cur = mak4_ivar_obj(h, "_currentPanels");
 	use_cur = cur && mak4_count(cur) > 0;
 	for (i = use_cur ? MSG(size_t, cur, "firstIndex") : 0; i < nw;
 	     i = use_cur ? MSG1(size_t, cur, "indexGreaterThanIndex:", size_t,
@@ -475,10 +489,11 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		w = mak4_at(wins, i);
 		if (!use_cur && !MB(w, "isOnActiveSpace"))
 			continue;
-		off = CGPointZero, s = mak4_frame(MID(w, "screen"));
+		off = CGPointZero;
+		s = mak4_frame(MID(w, "screen"));
 		if (bg && mak4_responds(w, "isVisible") && !mak4_visible(w) &&
 		    mak4_responds(bg, "baseFrameAtIndex:")) {
-			wf = mak4_frame(w),
+			wf = mak4_frame(w);
 			bf = MSG1(CGRect, bg, "baseFrameAtIndex:", size_t, i);
 			IF(vrect(bf),
 			   off = CGPointMake(bf.origin.x - wf.origin.x,
@@ -486,7 +501,8 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		}
 		ap = MID(MSG1(id, h, "viewIn:", id, w), "taskApplet");
 		IF(MB(ap, "needsLayout"), MV(ap, "layoutSubtreeIfNeeded"));
-		its = MID(ap, "items"), btns = MID(ap, "taskButtons");
+		its = MID(ap, "items");
+		btns = MID(ap, "taskButtons");
 		for (j = m = 0, ni = mak4_count(its), nb = mak4_count(btns);
 		     j < nb && m < ni; j++, m++) {
 			while (m < ni &&
@@ -510,10 +526,10 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 			           MSG2(CGRect, btn,
 			                "convertRect:toView:", CGRect,
 			                MRECT(btn, "iconRect"), id, 0));
-			ic->origin.x += off.x,
-				ic->origin.y =
-					top - CGRectGetMaxY(*ic) - off.y;
-			*sc = s, sc->origin.y = top - CGRectGetMaxY(s);
+			ic->origin.x += off.x;
+			ic->origin.y = top - CGRectGetMaxY(*ic) - off.y;
+			*sc = s;
+			sc->origin.y = top - CGRectGetMaxY(s);
 			ic->size.width = fmin(ic->size.width, sc->size.width);
 			ic->size.height =
 				fmin(ic->size.height, sc->size.height);
@@ -547,7 +563,6 @@ mak4_minimize_targets_query(void *val, CFDataRef req)
 		if (have_target && hit && (!qarea || ba >= qarea))
 			break;
 	}
-	return IF(qp && hit,
-	          CFDataAppendBytes(d, (void *)&best, sizeof(best))),
-	       d;
+	IF(qp && hit, CFDataAppendBytes(d, (void *)&best, sizeof(best)));
+	return d;
 }

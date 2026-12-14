@@ -55,7 +55,8 @@ parse_int_range(const char *s, long lo, long hi, long *out)
 	long v;
 	if (!s || !*s || isspace((unsigned char)*s))
 		return 0;
-	errno = 0, v = strtol(s, &end, 10);
+	errno = 0;
+	v = strtol(s, &end, 10);
 	return !errno && end != s && !*end && v >= lo && v <= hi ?
 	               (*out = v, 1) :
 	               0;
@@ -68,7 +69,8 @@ parse_double_range(const char *s, double lo, double hi, int gt_lo, double *out)
 	if (!s || !*s || isspace((unsigned char)*s) ||
 	    (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')))
 		return 0;
-	errno = 0, v = strtod(s, &end);
+	errno = 0;
+	v = strtod(s, &end);
 	return !errno && end != s && !*end && isfinite(v) &&
 	                       (gt_lo ? v > lo : v >= lo) && v <= hi ?
 	               (*out = v, 1) :
@@ -128,8 +130,10 @@ get_setting(const char *root, const char *key)
 	parsed = mak4_surface_configuration(STR(root), 0);
 	if (!mak4_kind(parsed, "NSDictionary"))
 		return 1;
-	if ((err = mak4_surface_validate(parsed)))
-		return fputs(err, stderr), 1;
+	if ((err = mak4_surface_validate(parsed))) {
+		fputs(err, stderr);
+		return 1;
+	}
 	v = mak4_get_string(parsed, sp->json);
 	if (sp->kind == SET_STR)
 		puts(mak4_kind(v, "NSString") ? mak4_utf8(v) : sp->def_s);
@@ -195,8 +199,10 @@ set_setting(const char *root, const char *dest, const char *key, int nval,
 				    mak4_set(parsed, STR(ck[i]),
 				             mak4_number(cv[i]));
 	}
-	if ((err = mak4_surface_validate(parsed)))
-		return fputs(err, stderr), 1;
+	if ((err = mak4_surface_validate(parsed))) {
+		fputs(err, stderr);
+		return 1;
+	}
 	data = mak4_json_encode(parsed, JSON_WRITE_PRETTY);
 	return data && MSG2(BOOL, data, "writeToFile:atomically:", id,
 	                    STR(dest), BOOL, YES) ?
@@ -228,24 +234,29 @@ render_task_applet(id root, id output, int height)
 		"initWithContentRect:styleMask:backing:defer:", CGRect,
 		CGRectMake(0, 0, width, height), unsigned long,
 		STYLE_BORDERLESS, unsigned long, BACKING_BUFFERED, BOOL, YES));
-	MV1(window, "setReleasedWhenClosed:", BOOL, NO),
-		MV1(window, "setContentView:", id, view),
-		MV1(view, "setWantsLayer:", BOOL, YES),
-		MV(view, "layoutSubtreeIfNeeded");
+	MV1(window, "setReleasedWhenClosed:", BOOL, NO);
+	MV1(window, "setContentView:", id, view);
+	MV1(view, "setWantsLayer:", BOOL, YES);
+	MV(view, "layoutSubtreeIfNeeded");
 	render_need(MB(view, "contentFits"),
 	            "Task and clock allocation overflow");
-	MV(view, "displayIfNeeded"), MV(CLS("CATransaction"), "flush");
+	MV(view, "displayIfNeeded");
+	MV(CLS("CATransaction"), "flush");
 	ctx = mak4_frame_context((size_t)(width * scale),
 	                         (size_t)(height * scale));
 	render_need(ctx != NULL, "Cannot allocate panel image");
 	CGContextScaleCTM(ctx, scale, scale);
 	MV1(MID(view, "layer"), "renderInContext:", CGContextRef, ctx);
-	img = CGBitmapContextCreateImage(ctx), CGContextRelease(ctx);
+	img = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
 	render_need(img != NULL, "Cannot create task snapshot image");
-	if (!mak4_frame_save_png(img, mak4_fsrep(output), err, sizeof(err)))
-		CGImageRelease(img),
-			render_need(0, err[0] ? err : "PNG export failed");
-	CGImageRelease(img), MV(window, "close"), mak4_panel_cache_clear();
+	if (!mak4_frame_save_png(img, mak4_fsrep(output), err, sizeof(err))) {
+		CGImageRelease(img);
+		render_need(0, err[0] ? err : "PNG export failed");
+	}
+	CGImageRelease(img);
+	MV(window, "close");
+	mak4_panel_cache_clear();
 }
 static void
 uncaught_handler(id exc)
@@ -258,7 +269,8 @@ uncaught_handler(id exc)
 static void
 cli_err(struct cli_context *ctx, const char *msg)
 {
-	fputs(msg, stderr), ctx->rc = 2;
+	fputs(msg, stderr);
+	ctx->rc = 2;
 }
 static void
 run_cli(void *arg)
@@ -272,16 +284,23 @@ run_cli(void *arg)
 	id model;
 	void (^output)(id, unsigned long);
 
-	if (argc == 2 && !strcmp(cmd, "status"))
-		return (void)(ctx->rc = panelHostStatus(1, nil));
-	if (argc == 3 && !strcmp(cmd, "snapshot"))
-		return (void)(ctx->rc = panelHostStatus(2, STR(argv[2])));
-	if (argc == 3 && (r = mak4_panel_server_settings(cmd, argv[2])) >= 0)
-		return (void)(ctx->rc = r);
+	if (argc == 2 && !strcmp(cmd, "status")) {
+		ctx->rc = panelHostStatus(1, nil);
+		return;
+	}
+	if (argc == 3 && !strcmp(cmd, "snapshot")) {
+		ctx->rc = panelHostStatus(2, STR(argv[2]));
+		return;
+	}
+	if (argc == 3 && (r = mak4_panel_server_settings(cmd, argv[2])) >= 0) {
+		ctx->rc = r;
+		return;
+	}
 	if ((argc == 3 && !strcmp(cmd, "size")) ||
-	    (argc == 4 && !strcmp(cmd, "get")))
-		return (void)(ctx->rc = get_setting(
-				      argv[2], argc == 4 ? argv[3] : "size"));
+	    (argc == 4 && !strcmp(cmd, "get"))) {
+		ctx->rc = get_setting(argv[2], argc == 4 ? argv[3] : "size");
+		return;
+	}
 	if ((argc == 5 && !strcmp(cmd, "configure")) ||
 	    (argc >= 6 && !strcmp(cmd, "set")))
 		return (void)(ctx->rc = argc == 5 ?
@@ -348,23 +367,25 @@ run_cli(void *arg)
 			 mak4_length(data), stdout),
 			  fputc('\n', stdout), fflush(stdout);
 	};
-	if (!strcmp(cmd, "watch"))
-		MV1(model, "setChanged:", void (^)(id, unsigned long), output),
-			MV(model, "start"),
-			MV(MC("NSRunLoop", "mainRunLoop"), "run");
-	else if (!strcmp(cmd, "list"))
-		MV(model, "refresh"),
-			output(MID(model, "items"),
-			       MSG(unsigned long, model, "revision"));
-	else {
+	if (!strcmp(cmd, "watch")) {
+		MV1(model, "setChanged:", void (^)(id, unsigned long), output);
+		MV(model, "start");
+		MV(MC("NSRunLoop", "mainRunLoop"), "run");
+	} else if (!strcmp(cmd, "list")) {
+		MV(model, "refresh");
+		output(MID(model, "items"),
+		       MSG(unsigned long, model, "revision"));
+	} else {
 		__block int done = 0, res = 0;
 		void (^cb)(id) = ^(id err) {
 		  if (err) {
 			  const char *d =
 				  mak4_cstr(MID(err, "localizedDescription"));
-			  fprintf(stderr, "%s\n", d ? d : "error"), res = 1;
+			  fprintf(stderr, "%s\n", d ? d : "error");
+			  res = 1;
 		  }
-		  done = 1, CFRunLoopStop(CFRunLoopGetMain());
+		  done = 1;
+		  CFRunLoopStop(CFRunLoopGetMain());
 		};
 		MV(model, "refresh");
 		MSG3(void, model,

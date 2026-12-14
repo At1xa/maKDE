@@ -248,7 +248,8 @@ mak4_host_disposable_owner(pid_t pid)
 				found = 1;
 				break;
 			}
-	return free(args), found;
+	free(args);
+	return found;
 }
 void
 mak4_host_poses(const struct mak4_docking *docking,

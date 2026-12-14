@@ -34,12 +34,13 @@ main(int argc, char **argv)
 		return 2;
 	g = kde_svg_open_theme_layered(c.pos[0], "widgets/tasks", c.data_dir,
 	                               c.colors, c.scheme_colors, c.accent);
-	mkdir_p(c.pos[1]), SN(m, "%s/pieces.tsv", c.pos[1]);
+	mkdir_p(c.pos[1]);
+	SN(m, "%s/pieces.tsv", c.pos[1]);
 	if (!(fp = fopen(m, "w")))
 		die("fopen %s:", m);
 	for (i = 0; i < 30; i++) {
-		SN(lb, "%s%s", ed[i / 10], st[i % 10]),
-			SN(pr, "%s-center", lb);
+		SN(lb, "%s%s", ed[i / 10], st[i % 10]);
+		SN(pr, "%s-center", lb);
 		if (!kde_svg_has(g, pr))
 			continue;
 		SN(pf, "%s-", lb);
@@ -48,6 +49,7 @@ main(int argc, char **argv)
 	}
 	if (ferror(fp) || fclose(fp))
 		die("write pieces.tsv:");
-	return kde_svg_close(g),
-	       puts("Exported horizontal task frames and fixed margins."), 0;
+	kde_svg_close(g);
+	puts("Exported horizontal task frames and fixed margins.");
+	return 0;
 }
