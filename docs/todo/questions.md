@@ -25,3 +25,12 @@ A Codex session edits and commits to this checkout at the same time as the
 rework (for example `src/panel/window-query.c`). The rework leaves files with
 another session's uncommitted changes alone. Should one session own the tree,
 or should the rework move to its own branch?
+
+## Automatic header dependencies in Makefile
+
+`Makefile` currently lists header prerequisites by hand on each rule, so edits
+to `.c` or `.h` files can miss rebuilds when a manual list drifts. macOS ships
+GNU make, which supports `-MMD -MP` with `-include build/*.d`, but the suckless
+lint rejects `-include` and `$(wildcard ...)` as GNU-make extensions. Should
+`Makefile` stay strictly POSIX with manual dependency lists, or allow `-MMD -MP`
+and `-include` (or a generated dependency file)?
