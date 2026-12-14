@@ -1331,6 +1331,46 @@ mak4_space_current(const SPT *target, id topology)
 	       target->parent ==
 	               current_parent(dentry(topology, target->display));
 }
+void
+mak4_space_active_init(struct mak4_space_active *active, id topology,
+                       const SPT *targets, size_t count)
+{
+	size_t i, j;
+
+	active->count = 0;
+	active->topology =
+		topology ? topology : mak4_native_managed_displays();
+	for (i = 0; i < count && active->count < 16; i++) {
+		uint32_t d = targets[i].display;
+
+		if (!targets[i].space)
+			continue;
+		for (j = 0; j < active->count; j++)
+			if (active->display[j] == d)
+				break;
+		if (j < active->count)
+			continue;
+		active->display[active->count] = d;
+		active->parent[active->count] =
+			current_parent(dentry(active->topology, d));
+		active->count++;
+	}
+}
+int
+mak4_space_target_active(const SPT *target,
+                         const struct mak4_space_active *active)
+{
+	size_t i;
+
+	if (!target->space)
+		return 1;
+	if (!target->parent)
+		return 0;
+	for (i = 0; i < active->count; i++)
+		if (active->display[i] == target->display)
+			return target->parent == active->parent[i];
+	return mak4_space_current(target, active->topology);
+}
 int
 mak4_space_targets_equal(const SPT *a, size_t na, const SPT *b, size_t nb)
 {

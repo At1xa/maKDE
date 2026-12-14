@@ -21,7 +21,17 @@ int mak4_native_menubar_height(uint32_t);
 id mak4_native_managed_displays(void);
 size_t mak4_space_targets(id, struct mak4_space_target *, size_t);
 struct mak4_space_target *mak4_space_copy_targets(id topology, size_t *count, int active_only, BOOL *deferred);
+struct mak4_space_active {
+	id topology;
+	uint32_t display[16];
+	uint64_t parent[16];
+	size_t count;
+};
 int mak4_space_current(const struct mak4_space_target *, id);
+void mak4_space_active_init(struct mak4_space_active *, id,
+                            const struct mak4_space_target *, size_t);
+int mak4_space_target_active(const struct mak4_space_target *,
+                             const struct mak4_space_active *);
 int mak4_space_targets_equal(const struct mak4_space_target *, size_t,
                              const struct mak4_space_target *, size_t);
 void mak4_space_binding(id, struct mak4_space_target *);

@@ -725,10 +725,13 @@ host_targets_changed(HS *s, SPT **out_t, size_t *out_n)
 static id
 desktop_key_in(const SPT *t, size_t n, id topology)
 {
+	struct mak4_space_active act;
 	size_t i;
 	char key[48];
+	mak4_space_active_init(&act, topology, t, n);
 	for (i = 0; i < n; i++)
-		if (!t[i].fullscreen && mak4_space_current(&t[i], topology)) {
+		if (!t[i].fullscreen &&
+		    mak4_space_target_active(&t[i], &act)) {
 			mak4_space_key(&t[i], key);
 			return STR(key);
 		}
@@ -1260,11 +1263,14 @@ static id
 host_current_window(id self, SPT *out)
 {
 	HS *s = host_state(self);
+	struct mak4_space_active act;
 	unsigned long i, n = mak4_count(s->windows);
+	mak4_space_active_init(&act, s->space_topology, s->space_targets,
+	                       s->space_target_count);
 	for (i = 0; i < n; i++) {
 		id w = mak4_at(s->windows, i);
 		SPT t = space_target(w);
-		if (!HOST_CUR(s, &t))
+		if (!mak4_space_target_active(&t, &act))
 			continue;
 		if (out)
 			*out = t;
@@ -1480,15 +1486,18 @@ static id
 host_fade_windows(id self, SEL cmd)
 {
 	HS *s = host_state(self);
+	struct mak4_space_active act;
 	id res = MC("NSMutableString", "string");
 	uint64_t current = 0;
 	unsigned long i, n = mak4_count(s->windows);
+	mak4_space_active_init(&act, s->space_topology, s->space_targets,
+	                       s->space_target_count);
 	for ((void)cmd, i = 0; i < n; i++) {
 		id window = mak4_at(s->windows, i);
 		SPT target = space_target(window);
 		if (s->space_target_count &&
 		    target.display == s->space_targets[0].display &&
-		    HOST_CUR(s, &target))
+		    mak4_space_target_active(&target, &act))
 			current = target.parent;
 		appendf(res, "%u %llu\n", (uint32_t)mak4_winnum(window),
 		        (unsigned long long)target.parent);
@@ -1701,12 +1710,16 @@ static void
 host_sync_current_panels(id self, BOOL apply_vis, pid_t front, pid_t finder)
 {
 	HS *s = host_state(self);
+	struct mak4_space_active act;
 	id cur = MC("NSMutableIndexSet", "new");
 	unsigned long nwin = mak4_count(s->windows);
 	size_t i;
 	ensure_panel_reveals(s, s->space_target_count);
+	mak4_space_active_init(&act, s->space_topology, s->space_targets,
+	                       s->space_target_count);
 	for (i = 0; i < s->space_target_count; i++) {
-		BOOL active = HOST_CUR(s, &s->space_targets[i]);
+		BOOL active =
+			mak4_space_target_active(&s->space_targets[i], &act);
 		double rv = host_effective_reveal(s, i, active, 1);
 		if (active)
 			MV1(cur, "addIndex:", unsigned long, i);
@@ -1920,20 +1933,28 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	ensure_panel_reveals(s, ntargets);
 	cur_panels = MC("NSMutableIndexSet", "new");
 	s->input_regions_deferred = YES;
-	for (i = 0; i < mak4_count(s->windows) && i < s->space_target_count;
-	     i++) {
-		id w = mak4_at(s->windows, i);
-		SPT t = s->space_targets[i];
-		BOOL cur = HOST_CUR(s, &t);
-		double rv = host_effective_reveal(s, i, cur, 1);
-		if (cur)
-			MV1(cur_panels, "addIndex:", unsigned long, i);
-		set_reveal(s, i, rv);
-		if (t.fullscreen) {
-			host_position_reveal_window(self, i, w, t, rv);
-			host_set_vis(self, w, &t, cur, rv);
-		} else
-			mak4_panel_bg_set_visible(w, cur && mak4_visible(w));
+	{
+		struct mak4_space_active act;
+		mak4_space_active_init(&act, s->space_topology,
+		                       s->space_targets,
+		                       s->space_target_count);
+		for (i = 0;
+		     i < mak4_count(s->windows) && i < s->space_target_count;
+		     i++) {
+			id w = mak4_at(s->windows, i);
+			SPT t = s->space_targets[i];
+			BOOL cur = mak4_space_target_active(&t, &act);
+			double rv = host_effective_reveal(s, i, cur, 1);
+			if (cur)
+				MV1(cur_panels, "addIndex:", unsigned long, i);
+			set_reveal(s, i, rv);
+			if (t.fullscreen) {
+				host_position_reveal_window(self, i, w, t, rv);
+				host_set_vis(self, w, &t, cur, rv);
+			} else
+				mak4_panel_bg_set_visible(
+					w, cur && mak4_visible(w));
+		}
 	}
 	assign_owned(&s->current_panels, cur_panels);
 	host_sync_reveal_settle(self);
@@ -2121,6 +2142,7 @@ static void
 host_layout_panels_impl(id self, double now, BOOL anim_only)
 {
 	HS *s = host_state(self);
+	struct mak4_space_active act;
 	double started = now, display_time = 0, content_time = 0,
 	       remote_time = 0;
 	double *poses = host_copy_poses_at(self, started);
@@ -2161,6 +2183,8 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		host_remember_poses(s, poses, s->space_target_count);
 	}
 	bg_end = CACurrentMediaTime();
+	mak4_space_active_init(&act, s->space_topology, s->space_targets,
+	                       s->space_target_count);
 	for (i = 0; i < nwin && i < nscr && i < s->space_target_count; i++) {
 		id window = mak4_at(s->windows, i), comp, view, fb, ta;
 		SPT target = s->space_targets[i];
@@ -2171,7 +2195,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		pid_t owner;
 		if (!target.screen || (anim_only && target.fullscreen))
 			continue;
-		on_space = HOST_CUR(s, &target);
+		on_space = mak4_space_target_active(&target, &act);
 		reveal = !target.fullscreen        ? 1.0 :
 		         !on_space                 ? 0.0 :
 		         i < s->panel_reveal_count ? s->panel_reveals[i] :
@@ -2471,6 +2495,7 @@ host_update_touching(id self, struct mak4_coverage_pass *pass)
 	BOOL need_op = s->config.coverage_needed;
 	BOOL changed = NO;
 	struct touching_windows windows = { 0 };
+	struct mak4_space_active act;
 	size_t i;
 	id regions;
 	unsigned long nreg;
@@ -2482,13 +2507,18 @@ host_update_touching(id self, struct mak4_coverage_pass *pass)
 	windows.capacity = sizeof(windows.local) / sizeof(*windows.local);
 	regions = s->background ? MID(s->background, "regions") : nil;
 	nreg = mak4_count(regions);
+	if (s->move_measure)
+		mak4_space_active_init(&act, s->space_topology,
+			               s->space_targets,
+			               s->space_target_count);
 	for (i = 0; i < s->space_target_count; i++) {
 		SPT target = s->space_targets[i];
 		CGRect region;
 		BOOL touching;
 		char key[48];
 		if (target.fullscreen || !target.screen ||
-		    (s->move_measure && !HOST_CUR(s, &target)))
+		    (s->move_measure &&
+		     !mak4_space_target_active(&target, &act)))
 			continue;
 		region = i < nreg ?
 		                 MRECT(mak4_at(regions, i), "rectValue") :
@@ -2702,8 +2732,10 @@ host_record_front(id self, BOOL seed)
 		return;
 	targets = mak4_space_copy_targets(s->space_topology, &count, !seed,
 	                                  NULL);
+	struct mak4_space_active act;
 	if (!targets)
 		return;
+	mak4_space_active_init(&act, s->space_topology, targets, count);
 	finder = host_finder_pid(s);
 	if (s->moves && host_coverage_eligible(s, pid))
 		mak4_window_moves_watch(s->moves, pid);
@@ -2712,7 +2744,7 @@ host_record_front(id self, BOOL seed)
 		int on_space = 0;
 		pid_t owner;
 
-		if (!HOST_CUR(s, &targets[i]))
+		if (!mak4_space_target_active(&targets[i], &act))
 			continue;
 		mak4_space_key(&targets[i], key);
 		owner = mak4_space_window_owner(s->space_topology, &targets[i],
@@ -3982,6 +4014,7 @@ static void
 host_reveal_space(id self, SEL cmd, uint64_t space)
 {
 	HS *s = host_state(self);
+	struct mak4_space_active act;
 	BOOL changed = NO, vis_changed = NO, partial_fs = NO;
 	int bot = s->config.bottom;
 	size_t i, matched = 0;
@@ -3995,12 +4028,14 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 		host_schedule_reveal_measure(self);
 		return;
 	}
+	mak4_space_active_init(&act, s->space_topology, s->space_targets,
+		               s->space_target_count);
 	for (i = 0; i < s->space_target_count && i < nwin; i++) {
 		SPT target = s->space_targets[i];
 		id win = mak4_at(s->windows, i);
 		BOOL is_cur = s->current_panels &&
-		              MSG1(BOOL, s->current_panels,
-		                   "containsIndex:", unsigned long, i);
+			      MSG1(BOOL, s->current_panels,
+			           "containsIndex:", unsigned long, i);
 		BOOL on_space, want;
 		double amount;
 		if (!target.fullscreen) {
@@ -4011,7 +4046,7 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 			s->panel_reveals[i] = 0.0;
 			if (target.screen)
 				host_position_reveal_window(self, i, win,
-				                            target, 0.0);
+					                    target, 0.0);
 			if (host_set_vis(self, win, &target, NO, 0.0))
 				vis_changed = changed = YES;
 			continue;
@@ -4020,7 +4055,7 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 		    (space && target.space != space && target.parent != space))
 			continue;
 		matched++;
-		on_space = HOST_CUR(s, &target);
+		on_space = mak4_space_target_active(&target, &act);
 		amount = host_effective_reveal(s, i, on_space, 1);
 		if (mak4_overview_active(&s->overview))
 			continue;
@@ -4078,6 +4113,7 @@ static void
 host_step_bottom_reveal(id self, double now)
 {
 	HS *s = host_state(self);
+	struct mak4_space_active act;
 	double amount, show_reveal;
 	size_t i;
 	unsigned long nwin;
@@ -4093,22 +4129,25 @@ host_step_bottom_reveal(id self, double now)
 		     0.0),
 		1.0);
 	show_reveal = s->bottom_reveal_motion.target > 0.0 ?
-	                      fmax(amount, 1e-6) :
-	                      amount;
+		              fmax(amount, 1e-6) :
+		              amount;
 	nwin = mak4_count(s->windows);
+	mak4_space_active_init(&act, s->space_topology, s->space_targets,
+		               s->space_target_count);
 	for (i = 0; i < s->space_target_count && i < nwin; i++) {
 		SPT target = s->space_targets[i];
 		id win;
 		if (!target.screen || !target.fullscreen ||
 		    !MSG1(BOOL, s->current_panels,
-		          "containsIndex:", unsigned long, i))
+			  "containsIndex:", unsigned long, i))
 			continue;
 		s->panel_reveals[i] = show_reveal;
 		win = mak4_at(s->windows, i);
 		if (host_position_reveal_window(self, i, win, target, amount))
 			s->input_regions_deferred = YES;
-		if (host_set_vis(self, win, &target, HOST_CUR(s, &target),
-		                 show_reveal))
+		if (host_set_vis(self, win, &target,
+			         mak4_space_target_active(&target, &act),
+			         show_reveal))
 			vis_changed = YES;
 	}
 	settled = !mak4_panel_motion_active(s->bottom_reveal_motion, now);
@@ -4807,40 +4846,51 @@ host_handle_active_space_changed(id self)
 		free(wanted);
 		host_adopt_desktop(self, NULL, host_current_desktop(self));
 		host_publish_fade_windows(self, NULL);
-		for (i = 0, n = mak4_count(s->windows);
-		     i < n && i < s->space_target_count; i++) {
-			SPT t = space_target(mak4_at(s->windows, i));
-			if (HOST_CUR(s, &t))
-				MV1(cur, "addIndex:", unsigned long, i);
-		}
-		assign_owned(&s->current_panels, cur);
-		for (i = 0, n = mak4_count(s->windows); i < n; i++) {
-			id w = mak4_at(s->windows, i);
-			SPT t = space_target(w);
-			BOOL active = HOST_CUR(s, &t), want_mat;
-			if (t.fullscreen) {
-				double rv = bot ? 0.0 :
-				                  host_effective_reveal(
-							  s, i, active, 1);
-				set_reveal(s, i, rv);
-				host_position_reveal_window(self, i, w, t, rv);
-				host_set_vis(self, w, &t, active, rv);
-				want_mat =
-					active && rv > 0.0 && mak4_visible(w);
-			} else if (active) {
-				set_reveal(s, i, 1.0);
-				host_position_reveal_window(self, i, w, t,
-				                            1.0);
-				host_set_vis(self, w, &t, YES, 1.0);
-				want_mat = mak4_visible(w);
-			} else {
-				set_reveal(s, i, 1.0);
-				want_mat = NO;
-				mak4_panel_bg_set_visible(w, NO);
+		{
+			struct mak4_space_active act;
+			mak4_space_active_init(&act, s->space_topology,
+			                       s->space_targets,
+			                       s->space_target_count);
+			for (i = 0, n = mak4_count(s->windows);
+			     i < n && i < s->space_target_count; i++) {
+				SPT t = space_target(mak4_at(s->windows, i));
+				if (mak4_space_target_active(&t, &act))
+					MV1(cur, "addIndex:", unsigned long,
+					    i);
 			}
-			if (want_mat) {
-				host_refresh_mat(w);
-				refreshed = YES;
+			assign_owned(&s->current_panels, cur);
+			for (i = 0, n = mak4_count(s->windows); i < n; i++) {
+				id w = mak4_at(s->windows, i);
+				SPT t = space_target(w);
+				BOOL active = mak4_space_target_active(&t,
+				                                       &act),
+				     want_mat;
+				if (t.fullscreen) {
+					double rv =
+						bot ? 0.0 :
+						      host_effective_reveal(
+							      s, i, active, 1);
+					set_reveal(s, i, rv);
+					host_position_reveal_window(self, i, w,
+					                            t, rv);
+					host_set_vis(self, w, &t, active, rv);
+					want_mat = active && rv > 0.0 &&
+					           mak4_visible(w);
+				} else if (active) {
+					set_reveal(s, i, 1.0);
+					host_position_reveal_window(self, i, w,
+					                            t, 1.0);
+					host_set_vis(self, w, &t, YES, 1.0);
+					want_mat = mak4_visible(w);
+				} else {
+					set_reveal(s, i, 1.0);
+					want_mat = NO;
+					mak4_panel_bg_set_visible(w, NO);
+				}
+				if (want_mat) {
+					host_refresh_mat(w);
+					refreshed = YES;
+				}
 			}
 		}
 		if (refreshed)
