@@ -692,6 +692,11 @@ static void testBottomPopups(BOOL livePopups) {
 		require(fabs(NSMinY(modWin3.frame) + 610.5 - (pedge + 8)) < 1.0,
 		    "full-height bottom ModuleWindow content subview resize did not stay pinned to pedge");
 
+		[card3 setFrameOrigin:NSMakePoint(150.5, 600.5)];
+		require(fabs(NSMinY(modWin3.frame) + 600.5 - (pedge + 8)) < 1.0,
+		    "moving content without resizing lost the panel anchor");
+		[card3 setFrameOrigin:NSMakePoint(166.5, 610.5)];
+
 		[card3 setHidden:YES];
 		[modWin3 setFrameTopLeftPoint:NSMakePoint(0, 900)];
 		require(fabs(NSMinY(modWin3.frame) + 610.5 - (pedge + 8)) < 1.0,

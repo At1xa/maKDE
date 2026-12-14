@@ -356,7 +356,6 @@ cframe(id w, const struct bcls *c, CGSize sz, CGRect *out)
 	id sc, ls;
 	CGRect scr, sr;
 	CGPoint pt;
-	CGFloat ed;
 	if (!w || sz.width <= 0 || sz.height <= 0 || !rslot(w, &sl))
 		return 0;
 	if (c && c->ag && fabs(sz.width - 367) < 1 &&
@@ -369,11 +368,7 @@ cframe(id w, const struct bcls *c, CGSize sz, CGRect *out)
 	if (!sc)
 		return 0;
 	scr = mak4_frame(sc);
-	ed = !isnan(sl.edge) ? sl.edge :
-	                       (CGRectGetMidY(sr) >= CGRectGetMidY(scr) ?
-	                                CGRectGetMinY(sr) :
-	                                CGRectGetMaxY(sr));
-	pt = popup_place(sr, ed, scr, sz, m, sl.spacing);
+	pt = popup_place(sr, sl.edge, scr, sz, m, sl.spacing);
 	return *out = CGRectMake(pt.x, pt.y - sz.height, sz.width, sz.height),
 	       1;
 }

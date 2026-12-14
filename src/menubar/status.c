@@ -392,15 +392,7 @@ entry_anchor(id e)
 	                    d->pslot :
 	                    (d->orig ? mak4_frame(d->orig) : CGRectZero);
 	CGRect scr = mak4_frame(sscr(e));
-	int top = !EMP(sl) && !EMP(scr) ?
-	                  CGRectGetMidY(sl) >= CGRectGetMidY(scr) :
-	                  ploc == MAK4_PANEL_LOCATION_TOP;
-	double ed = isfinite(d->pedge) ?
-	                    d->pedge :
-	                    (top ? CGRectGetMinY(sl) : CGRectGetMaxY(sl));
-	double sp = popup_spacing_clamp(d->psp);
-	return (struct mak4_popup_anchor){ sl, scr, ed,
-	                                   sp, top, MAK4_POPUP_ALIGN_CENTER };
+	return mak4_popup_slot(sl, scr, d->pedge, d->psp);
 }
 static void
 pub_popup_fb(id msg)
@@ -1505,7 +1497,7 @@ mod_watch_content(id w, int settled)
 	CGFloat area, b_in = 0, b_any = 0;
 	unsigned long i, n;
 	unsigned long long tag;
-	__block CGSize last;
+	__block CGRect last;
 	if (!w || !inst)
 		return;
 	rt = MID(w, "contentView"), ss = rt ? MID(rt, "subviews") : nil;
@@ -1527,18 +1519,17 @@ mod_watch_content(id w, int settled)
 	if ((prev = ASSOC(w, &wkey)) && CNT(prev) >= 1 &&
 	    mak4_u64v(AT(prev, 0)) == tag)
 		return;
-	last = mak4_frame(c).size, mod_clear_watch(w), PF(c);
-	tok = mak4_addobs(mak4_nc(), NSViewFrameDidChangeNotification, c, 0,
-	                  ^(id note) {
-			    id vw = MID(note, "object"),
-			       win = vw ? MID(vw, "window") : nil;
-			    CGSize sz = vw ? mak4_frame(vw).size : CGSizeZero;
-			    if (!win || (!ASSOC(win, &phkey) &&
-			                 fabs(sz.width - last.width) < 0.5 &&
-			                 fabs(sz.height - last.height) < 0.5))
-				    return;
-			    last = sz, mod_repin(win);
-			  });
+	last = mak4_frame(c), mod_clear_watch(w), PF(c);
+	tok = mak4_addobs(
+		mak4_nc(), NSViewFrameDidChangeNotification, c, 0, ^(id note) {
+		  id vw = MID(note, "object"),
+		     win = vw ? MID(vw, "window") : nil;
+		  CGRect frame = vw ? mak4_frame(vw) : CGRectZero;
+		  if (!win ||
+		      (!ASSOC(win, &phkey) && CGRectEqualToRect(frame, last)))
+			  return;
+		  last = frame, mod_repin(win);
+		});
 	if (!settled)
 		wtok = mak4_addobs(mak4_nc(), NSWindowDidResizeNotification, w,
 		                   0, ^(id note) {
@@ -1609,7 +1600,7 @@ mod_sw_close_win(id w, int do_ord, int compact)
 			MV1(w, "orderOut:", id, nil);
 	if (mods)
 		mak4_del(mods, w);
-	expopen(me, NO), clear_pentry(me), mod_reset(w);
+	expopen(me, NO), mod_reset(w);
 	if (do_ord && compact && inst)
 		mak4_status_compact_memory(1);
 }
@@ -1776,7 +1767,7 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 	struct mod_margin *mm;
 	CGFloat lo, hi;
 	double etop;
-	int laid, top, settled = 1, uns, hm, resizing;
+	int laid, settled = 1, uns, hm, resizing;
 	struct entry *d;
 	pre_sz = mak4_frame(w).size;
 	resizing = !CGSizeEqualToSize(sz, pre_sz);
@@ -1787,7 +1778,7 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 		mak4_set(mods, w, pr);
 	kn = pr && fr ? 0 : MGET(mods, w);
 	if (pr && DT(pr)->scene && DT(pr)->svis && (!kn || kn == pr))
-		kn = pr, objc_storeWeak(&pentry, 0), mak4_set(mods, w, kn);
+		kn = pr, mak4_set(mods, w, kn);
 	if (kn && DT(kn)->scene) {
 		if (!DT(kn)->svis)
 			return mod_in--, pt;
@@ -1822,7 +1813,7 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 		return mod_in--, pt;
 	}
 place:
-	d = DT(e), anc = entry_anchor(e), top = anc.top;
+	d = DT(e), anc = entry_anchor(e);
 	m = mak4_popup_content(w, &laid);
 	tp = POD(w, &tpkey, struct mod_top_pad, 0);
 	etop = tp && tp->active ? tp->extra_top : 0.0;
@@ -1839,7 +1830,6 @@ place:
 			m = d->mod_m;
 		else if (uns && hm)
 			m = cm;
-		mod_watch_content(w, 0);
 	} else {
 		if (uns && MB(w, "isVisible") && hm)
 			return mod_in--, RTL(wf);
@@ -1853,9 +1843,8 @@ place:
 			if (hm)
 				m = cm;
 		}
-		top &&settled ? mod_clear_watch(w) :
-				mod_watch_content(w, settled);
 	}
+	mod_watch_content(w, settled);
 	if (!settled) {
 		if (setp)
 			*setp = 0;
@@ -1957,6 +1946,28 @@ modtl(id s, SEL c, CGPoint pt)
 	if (held)
 		mod_finish_hold(s);
 }
+/* One press can show and retire a temporary module before the real one.
+ * Keep the scene anchor until pget expires it or the next press replaces it.
+ */
+static void
+mod_shown(id w)
+{
+	id e = MGET(mods, w), pending = pget();
+
+	if (!e && pending && DT(pending)->scene && DT(pending)->svis) {
+		e = pending;
+		mak4_set(mods, w, e);
+	}
+	if (!e)
+		return;
+	if (!ASSOC(w, &phkey))
+		mod_repin(w);
+	expopen(e, YES);
+	if (!ASSOC(w, &popkey)) {
+		SASSOC(w, &popkey, U(IDV(e)));
+		emit_popup_state(IDV(e), 1);
+	}
+}
 static void
 modord(id s, SEL c, long place, long other)
 {
@@ -1984,7 +1995,7 @@ modord(id s, SEL c, long place, long other)
 		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
 		mod_pop_close(s, 1);
 		mak4_del(mods, s);
-		expopen(me, NO), clear_pentry(me), mod_reset(s);
+		expopen(me, NO), mod_reset(s);
 		return mak4_status_compact_memory(1);
 	}
 	mak4_status_compact_cancel();
@@ -2020,14 +2031,8 @@ modord(id s, SEL c, long place, long other)
 	} else {
 		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
 	}
-	if (MB(s, "isVisible")) {
-		me = MGET(mods, s);
-		expopen(me, YES);
-		if (me && !ASSOC(s, &popkey)) {
-			SASSOC(s, &popkey, U(IDV(me)));
-			emit_popup_state(IDV(me), 1);
-		}
-	}
+	if (MB(s, "isVisible"))
+		mod_shown(s);
 }
 static void
 remmon(id s, SEL c, id tok)
@@ -3659,13 +3664,18 @@ on_win_note(int kind, id w, unsigned long ig)
 		}
 		if (mods)
 			mak4_del(mods, w);
-		expopen(me, NO), clear_pentry(me);
+		expopen(me, NO);
 		if (is_mod)
 			mod_reset(w);
 		return;
 	}
-	if (kind == 1 && IS(w, modhk[MH_TL].type) && !MB(w, "isVisible"))
-		expopen(MGET(mods, w), NO);
+	if (mods && IS(w, modhk[MH_TL].type)) {
+		if (!mod_in && MB(w, "isVisible") && !MGET(mods, w))
+			mod_shown(w);
+		else if (kind == 1 && !MB(w, "isVisible"))
+			expopen(MGET(mods, w), NO);
+		return;
+	}
 	if (mak4_status_scene_window(w))
 		return sdirty_cb();
 	if (!IS(w, C(SBW)) || mak4_has(rej, w))

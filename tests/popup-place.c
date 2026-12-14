@@ -586,6 +586,34 @@ test_session_lifecycle(void)
 	CHECK(mak4_popup_session_ready(&s));
 }
 
+static void
+test_panel_slots(void)
+{
+	CGRect screen = CGRectMake(-1440, 100, 1440, 900);
+	CGRect task = CGRectMake(-526, 944, 52, 48);
+	CGRect tray = CGRectMake(-526, 952, 30, 32);
+	struct mak4_popup_anchor a = mak4_popup_slot(task, screen, 944, 8);
+	struct mak4_popup_anchor b = mak4_popup_slot(tray, screen, 944, 8);
+	struct PopupMargin none = { 0 }, inset = { 16, 32, 80, 10 };
+	CGPoint app, card;
+
+	app = mak4_popup_place(&a, CGSizeMake(260, 200), none);
+	card = mak4_popup_place(&b, CGSizeMake(302, 296), inset);
+	CHECK(a.top && b.top && NEAR(app.x, -526) && NEAR(app.y, 936));
+	CHECK(NEAR(card.x + inset.left, app.x) &&
+	      NEAR(card.y - inset.top, app.y));
+	tray.origin.y = 112;
+	b = mak4_popup_slot(tray, screen, NAN, INFINITY);
+	CHECK(!b.top && NEAR(b.edge, 144) && !b.spacing);
+	card = mak4_popup_place(&b, CGSizeMake(302, 296), inset);
+	CHECK(NEAR(card.y - 296 + inset.bottom, 144));
+	tray = CGRectMake(-194, 944, 30, 48);
+	b = mak4_popup_slot(tray, screen, 944, 8);
+	card = mak4_popup_place(&b, CGSizeMake(350, 296), inset);
+	CHECK(NEAR(card.x + 350 - inset.right, -8));
+	CHECK(NEAR(card.y - inset.top, 936));
+}
+
 int
 main(void)
 {
@@ -593,6 +621,7 @@ main(void)
 	test_app_init(0);
 	test_present_anchored();
 	test_place_tables();
+	test_panel_slots();
 	test_session_lifecycle();
 	objc_autoreleasePoolPop(pool);
 	puts("PASS: mak4_popup_place alignment, margins, clamping, and "

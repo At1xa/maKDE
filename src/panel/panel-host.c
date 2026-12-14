@@ -1840,7 +1840,6 @@ host_update_popup_edge(id self, id window, SPT target,
 	BOOL fl;
 	double shift, sp;
 	CGFloat edge;
-	id view, ta;
 	if (!window || !target.screen)
 		return;
 	cfg = host_popup_cfg(s, &target);
@@ -1854,9 +1853,6 @@ host_update_popup_edge(id self, id window, SPT target,
 	                RMINY(surface.frame)) +
 	       shift;
 	mak4_panel_popup_set(window, edge, sp);
-	if ((view = host_view_in(self, NULL, window)) &&
-	    (ta = MID(view, "taskApplet")))
-		SF(ta, "setPopupEdge:", edge), SF(ta, "setPopupSpacing:", sp);
 }
 static BOOL
 host_position_reveal_window(id self, size_t i, id win, SPT target,
@@ -2058,11 +2054,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		owner = SP(owner)(&s->space_state, target_key);
 		if ((ta = MID(view, "taskApplet"))) {
 			S1(ta, "setActivePID:", INT(owner));
-			if (!anim_only)
-				SF(ta, "setPopupEdge:",
-				   mak4_panel_popup_edge(window)),
-					SF(ta, "setPopupSpacing:",
-					   mak4_panel_popup_spacing(window));
+
 			SB(ta, "setTopEdge:", !HOST_BOT(s));
 		}
 		fb = host_fallback_in(window);
@@ -2821,11 +2813,14 @@ host_popup_present(const void *target, void *ctx)
 	mak4_try_log("panel popup present", ^{
 	  struct mak4_popup_anchor a = { 0 };
 	  id m = t->kind == MAK4_PS_APP ?
-		         mak4_task_button_popup(view, &a) :
+		         mak4_task_button_popup(view, NULL) :
 		 t->kind == MAK4_PS_TRAY_LOCAL ?
-		         mak4_remote_view_keyboard_popup(view, &a) :
+		         mak4_remote_view_keyboard_popup(view, NULL) :
 		         nil;
-	  if (m)
+	  id win = MID(view, "window");
+	  if (m && win &&
+	      mak4_popup_view_anchor(view, mak4_panel_popup_edge(win),
+		                     mak4_panel_popup_spacing(win), &a))
 		  ASN(&s->session_menu, m),
 			  mak4_popup_menu_present_anchored(m, &a);
 	});
@@ -3118,23 +3113,7 @@ host_layout_remote_tray(id self, id window)
 			      return ok;
 			    });
 		}
-		if ((ap = MID(remote, "applet")) &&
-		    !SLEN(MID(remote, "port"))) {
-			id rr = remote;
-			if (!MID(remote, "popupEdge"))
-				MV1(remote, "setPopupEdge:", CGFloat(^)(void),
-				    ^CGFloat {
-				      return mak4_panel_popup_edge(
-					      MID(rr, "window"));
-				    });
-			if (!MID(remote, "popupSpacing"))
-				MV1(remote,
-				    "setPopupSpacing:", CGFloat(^)(void),
-				    ^CGFloat {
-				      return mak4_panel_popup_spacing(
-					      MID(rr, "window"));
-				    });
-		}
+		ap = MID(remote, "applet");
 		if (!MID(remote, "popupPrepare"))
 			host_bind_popup_prepare(remote, w, MAK4_PS_TRAY);
 		if (!MID(remote, "popupOpen"))

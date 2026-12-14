@@ -94,8 +94,12 @@ Current native evidence lives in `build/probe/controlcenter-theme-26B131/`.
 Tray lifetime is independent of foreground menu and task width allocation.
 The composition cache skips tray layout when items, cell area and theme colour
 are unchanged.
-Module popups centre the largest visible content child on the clicked cell,
-ignoring smaller keyboard helper views.
+
+Global menus, task menus and tray popups use `mak4_popup_slot()` to align
+the left edge of the visible content with the clicked cell. Near the right
+edge of the display, the popup shifts left just enough to fit. Module
+windows use the largest visible content child to exclude transparent margins.
+Passive system banners stay centred on their source.
 
 Hosted owners draw at panel slots pushed by the host; `convertRectToScreen:`
 returns the slot frame so Control Center anchors modules to the visible icon.
@@ -121,7 +125,7 @@ Content views set the visible inset: 1 pt inside a module window, 6 pt inside
 Control Center's window.
 Modules placed before SwiftUI layout are placed again on the next main-queue turn.
 
-`src/menubar/status.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin on subview resizes.
+`src/menubar/status.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin when content moves or resizes.
 Unsettled layouts retry on the main queue for up to 6 turns.
 **panel-items status** lists tray layers' screen rects with top-left origins.
 

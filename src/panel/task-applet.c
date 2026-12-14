@@ -82,8 +82,7 @@ struct app_data {
 	uint64_t trev;
 	size_t tcnt;
 	int has_l, top;
-	CGFloat rsc, linset, pedge;
-	double psp;
+	CGFloat rsc, linset;
 	err_blk failed;
 	BOOL (^pop_open)(id, double);
 	void (^pop_prepare)(id);
@@ -780,72 +779,34 @@ btn_update_layer(id self, SEL cmd)
 				B(s->layer[i], "setHidden:", !img[i]);
 	mak4_tx_commit();
 }
-static id
-btn_ctx_menu(struct btn_data *s, CGFloat *eo, int *to)
-{
-	id o = objc_loadWeakRetained(&s->owner), win, scr, num, m = 0;
-	uint32_t did = 0;
-	struct app_data *as;
-	if (!o)
-		return 0;
-	as = AS(o), IF(eo, *eo = as->pedge), IF(to, *to = as->top);
-	win = MID(o, "window"), scr = win ? MID(win, "screen") : 0;
-	IF((num = scr ? G(MID(scr, "deviceDescription"), "NSScreenNumber") :
-	                0),
-	   did = MSG(unsigned int, num, "unsignedIntValue"));
-	if (as->model)
-		m = did && mak4_responds(as->model,
-		                         "contextMenuForItem:displayID:") ?
-		            MSG2(id, as->model,
-		                 "contextMenuForItem:displayID:", id, s->ident,
-		                 uint32_t, did) :
-		            M1(as->model, "contextMenuForItem:", s->ident);
-	return CFRelease(o), m;
-}
 id
 mak4_task_button_popup(id btn, struct mak4_popup_anchor *anchor_out)
 {
 	struct btn_data *bs;
-	struct app_data *as;
-	id o, win, scr, menu;
-	CGRect wf, slot, sframe;
+	id o, win, scr, num, model, menu = nil;
+	uint32_t did = 0;
 	if (!btn || !btn_cls ||
 	    !MSG1(BOOL, btn, "isKindOfClass:", id, (id)btn_cls))
 		return 0;
 	bs = BS(btn);
 	if (!(o = objc_loadWeakRetained(&bs->owner)))
 		return 0;
-	as = AS(o);
+	model = AS(o)->model;
 	win = MID(btn, "window");
-	scr = win ? MID(win, "screen") : 0;
-	menu = btn_ctx_menu(bs, NULL, NULL);
-	if (menu && !ML(menu, "numberOfItems"))
-		menu = 0;
-	if (menu && anchor_out) {
-		wf = MSG2(CGRect, btn, "convertRect:toView:", CGRect,
-		          mak4_bounds(btn), id, 0);
-		slot = win ? MSG1(CGRect, win, "convertRectToScreen:", CGRect,
-		                  wf) :
-		             CGRectZero;
-		if (!scr && !CGRectIsEmpty(slot))
-			scr = mak4_screen_for_rect(slot);
-		if (!scr)
-			scr = MC("NSScreen", "mainScreen");
-		sframe = scr ? mak4_frame(scr) : CGRectZero;
-		anchor_out->slot = slot;
-		anchor_out->screen = sframe;
-		anchor_out->top =
-			!CGRectIsEmpty(slot) && !CGRectIsEmpty(sframe) ?
-				CGRectGetMidY(slot) >= CGRectGetMidY(sframe) :
-				as->top;
-		anchor_out->edge =
-			isfinite(as->pedge) ?
-				as->pedge :
-				(anchor_out->top ? CGRectGetMinY(slot) :
-				                   CGRectGetMaxY(slot));
-		anchor_out->spacing = popup_spacing_clamp(as->psp);
-		anchor_out->align = MAK4_POPUP_ALIGN_CENTER;
-	}
+	scr = win ? MID(win, "screen") : nil;
+	if (scr && (num = G(MID(scr, "deviceDescription"), "NSScreenNumber")))
+		did = MSG(unsigned int, num, "unsignedIntValue");
+	if (model)
+		menu = did && mak4_responds(model,
+		                            "contextMenuForItem:displayID:") ?
+		               MSG2(id, model,
+		                    "contextMenuForItem:displayID:", id,
+		                    bs->ident, uint32_t, did) :
+		               M1(model, "contextMenuForItem:", bs->ident);
+	if (menu &&
+	    (!ML(menu, "numberOfItems") ||
+	     (anchor_out && !mak4_popup_view_anchor(btn, NAN, 0, anchor_out))))
+		menu = nil;
 	CFRelease(o);
 	return menu;
 }
@@ -869,7 +830,7 @@ btn_show_menu(id self, id ev, const char *tag)
 	mak4_try_log(tag, ^{
 	  struct btn_data *bs = BS(self);
 	  struct mak4_popup_anchor anchor;
-	  id o, menu, win;
+	  id o, menu;
 	  BOOL (^open_blk)(id, double) = NULL;
 	  if (!ev && !MB(self, "isEnabled"))
 		  return;
@@ -886,18 +847,7 @@ btn_show_menu(id self, id ev, const char *tag)
 	  memset(&anchor, 0, sizeof(anchor));
 	  if (!(menu = mak4_task_button_popup(self, &anchor)))
 		  return;
-	  if (isfinite(anchor.edge) && (win = MID(self, "window")))
-		  mak4_popup_menu_present_anchored(menu, &anchor);
-	  else if (ev)
-		  MSG3(void, CLS("NSMenu"),
-		       "popUpContextMenu:withEvent:forView:", id, menu, id, ev,
-		       id, self);
-	  else
-		  MSG3(BOOL, menu,
-		       "popUpMenuPositioningItem:atLocation:inView:", id, 0,
-		       CGPoint, CGPointMake(0, mak4_bounds(self).size.height),
-		       id, self);
-	  ok = YES;
+	  ok = mak4_popup_menu_present_anchored(menu, &anchor) != 0;
 	});
 	return ok;
 }
@@ -1034,7 +984,7 @@ app_init(id self, SEL cmd, id dir, id model)
 	s = AS(self), s->weak = mak4_wbox_new(self), s->bcol = load_bcolors(0);
 	s->top = 1, s->theme = art_open(mak4_fsrep(dir), s->top),
 	ASC(&s->adir, dir), ASN(&s->model, model);
-	s->btns = MDIC, s->pedge = NAN, s->psp = 0, ASN(&s->items, EA);
+	s->btns = MDIC, ASN(&s->items, EA);
 	S(self, "setAccessibilityRole:", NSAccessibilityGroupRole);
 	return S(self, "setAccessibilityLabel:", STR("Applications")), self;
 }
@@ -1058,9 +1008,7 @@ FN(static id, app_get, (id self, SEL cmd), struct app_data *d = AS(self);
                                  EA)
 FN(static void, app_set_f, (id self, SEL cmd, CGFloat v),
    struct app_data *d = AS(self);
-   if (Q("setPopupEdge:")) d->pedge = v;
-   else if (Q("setPopupSpacing:")) d->psp = popup_spacing_clamp(v);
-   else if (Q("setLauncherInset:"))
+   if (Q("setLauncherInset:"))
            IF(d->linset != v, (d->linset = v, II(self), NL(self)));
    else IF((v == 0 || v == 1 || v == 2) && d->rsc != v,
            (d->rsc = v, NL(self))))
@@ -1359,8 +1307,7 @@ init_app_class(void *stub, uintptr_t arg)
 		  "v@:@?|setActivationFailed: setPopupOpen: setPopupPrepare:"),
 		E(app_set_items, "v@:@|setItems:"),
 		E(app_get_f, "d@:|renderingScale minimumContentWidth"),
-		E(app_set_f, "v@:d|setRenderingScale: setLauncherInset: "
-		             "setPopupEdge: setPopupSpacing:"),
+		E(app_set_f, "v@:d|setRenderingScale: setLauncherInset:"),
 		E(app_set_top, "v@:B|setTopEdge:"),
 		E(app_intrinsic, "intrinsicContentSize"),
 		E(app_set_fsize, "setFrameSize:"),

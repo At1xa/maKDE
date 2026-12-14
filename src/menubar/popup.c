@@ -938,6 +938,37 @@ mak4_popup_hold_status(void)
 	struct Mak4PopupHold r = hst;
 	return r.count = hwins ? (unsigned long)CFArrayGetCount(hwins) : 0, r;
 }
+struct mak4_popup_anchor
+mak4_popup_slot(CGRect slot, CGRect screen, double edge, double spacing)
+{
+	int top = CGRectGetMidY(slot) >= CGRectGetMidY(screen);
+
+	if (!isfinite(edge))
+		edge = top ? CGRectGetMinY(slot) : CGRectGetMaxY(slot);
+	return (struct mak4_popup_anchor){ slot, screen,
+	                                   edge, popup_spacing_clamp(spacing),
+	                                   top,  MAK4_POPUP_ALIGN_LEFT };
+}
+int
+mak4_popup_view_anchor(id view, double edge, double spacing,
+                       struct mak4_popup_anchor *out)
+{
+	id win = MID(view, "window"), screen;
+	CGRect slot;
+
+	if (!win || !out)
+		return 0;
+	slot = MSG2(CGRect, view, "convertRect:toView:", CGRect,
+	            mak4_bounds(view), id, nil);
+	slot = MSG1(CGRect, win, "convertRectToScreen:", CGRect, slot);
+	if (CGRectIsEmpty(slot))
+		return 0;
+	if (!(screen = mak4_screen_for_rect(slot)) &&
+	    !(screen = MID(win, "screen")))
+		return 0;
+	*out = mak4_popup_slot(slot, mak4_frame(screen), edge, spacing);
+	return 1;
+}
 CGPoint
 mak4_popup_place(const struct mak4_popup_anchor *a, CGSize sz,
                  struct PopupMargin m)
@@ -969,12 +1000,9 @@ CGPoint
 popup_place(CGRect sl, double edge, CGRect scr, CGSize sz,
             struct PopupMargin m, double sp)
 {
-	struct mak4_popup_anchor a = { sl,
-	                               scr,
-	                               edge,
-	                               sp,
-	                               CGRectGetMidY(sl) >= CGRectGetMidY(scr),
-	                               MAK4_POPUP_ALIGN_CENTER };
+	struct mak4_popup_anchor a = mak4_popup_slot(sl, scr, edge, sp);
+	/* Passive system banners remain centered on their source. */
+	a.align = MAK4_POPUP_ALIGN_CENTER;
 	return mak4_popup_place(&a, sz, m);
 }
 CGRect NSRectFromString(id);

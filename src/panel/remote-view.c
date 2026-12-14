@@ -109,8 +109,6 @@ struct rvd {
 	double sc;
 	int rst, itr, hov, bot, act;
 	BOOL (^scmd)(const char *, id);
-	CGFloat (^edge)(void);
-	CGFloat (^spacing)(void);
 	void (^pop_prepare)(pid_t, uint64_t);
 	BOOL (^pop_open)(id, double);
 };
@@ -627,8 +625,6 @@ FN(static id, vget, (id o, SEL c), struct rvd *r; RET(ISAX(o), AX(o)->fg);
    r = RV(o); return Q("port")          ? r->port :
                      Q("pixels")        ? r->px :
                      Q("statusCommand") ? (id)r->scmd :
-                     Q("popupEdge")     ? (id)r->edge :
-                     Q("popupSpacing")  ? (id)r->spacing :
                      Q("popupPrepare")  ? (id)r->pop_prepare :
                      Q("popupOpen")     ? (id)r->pop_open :
                                           r->ap;)
@@ -962,21 +958,15 @@ mak4_remote_view_is_local_keyboard(id o)
 id
 mak4_remote_view_keyboard_popup(id o, struct mak4_popup_anchor *anchor_out)
 {
-	struct rvd *s;
-	id srcs, win, scr, res;
+	id srcs, win, res;
 	id __attribute__((cleanup(mak4_releasing))) cur = 0;
 	id __attribute__((cleanup(mak4_releasing))) mn = 0;
 	UL i, n;
-	CGRect sl, sf;
-	CGFloat ed, sp;
-	int top;
 
 	if (!mak4_remote_view_is_local_keyboard(o))
 		return 0;
-	s = RV(o);
 	srcs = (id)tis_sources();
 	win = MID(o, "window");
-	scr = win ? MID(win, "screen") : 0;
 	if (!mak4_count(srcs) || !win)
 		return 0;
 	cur = (id)TISCopyCurrentKeyboardInputSource();
@@ -995,29 +985,10 @@ mak4_remote_view_keyboard_popup(id o, struct mak4_popup_anchor *anchor_out)
 	}
 	if (!ML(mn, "numberOfItems"))
 		return 0;
-	sl = MSG1(CGRect, win, "convertRectToScreen:", CGRect,
-	          MSG2(CGRect, o, "convertRect:toView:", CGRect,
-	               mak4_bounds(o), id, 0));
-	if (!scr)
-		scr = mak4_screen_for_rect(sl);
-	if (!scr)
-		scr = MC("NSScreen", "mainScreen");
-	if (!scr)
+	if (anchor_out &&
+	    !mak4_popup_view_anchor(o, mak4_panel_popup_edge(win),
+	                            mak4_panel_popup_spacing(win), anchor_out))
 		return 0;
-	sf = mak4_frame(scr);
-	top = CGRectGetMidY(sl) >= CGRectGetMidY(sf);
-	ed = s->edge ? s->edge() : mak4_panel_popup_edge(win);
-	if (!isfinite(ed))
-		ed = top ? CGRectGetMinY(sl) : CGRectGetMaxY(sl);
-	sp = s->spacing ? s->spacing() : mak4_panel_popup_spacing(win);
-	if (anchor_out) {
-		anchor_out->slot = sl;
-		anchor_out->screen = sf;
-		anchor_out->edge = ed;
-		anchor_out->spacing = popup_spacing_clamp(sp);
-		anchor_out->top = top;
-		anchor_out->align = MAK4_POPUP_ALIGN_CENTER;
-	}
 	res = mak4_ar(mn);
 	mn = 0;
 	return res;
@@ -1081,8 +1052,7 @@ rv_v(id o, SEL c)
 		MV1(o, "setTrayPress:", void *, 0),
 			MV1(o, "setTrayControlRequest:", void *, 0);
 		mak4_rel((id)s->wk), s->wk = NULL, tray_cell_free(s->cell);
-		mak4_assign_block(&s->scmd, 0), mak4_assign_block(&s->edge, 0),
-			mak4_assign_block(&s->spacing, 0),
+		mak4_assign_block(&s->scmd, 0),
 			mak4_assign_block(&s->pop_prepare, 0),
 			mak4_assign_block(&s->pop_open, 0);
 		REP(i, 6) A(ps[i], 0);
@@ -1217,13 +1187,10 @@ rv_id1(id o, SEL c, id v)
 		C(&s->port, v);
 	else if (Q("setAppletColor:"))
 		A(&s->col, v);
-	else if (Q("setStatusCommand:") || Q("setPopupEdge:") ||
-	         Q("setPopupSpacing:") || Q("setPopupPrepare:") ||
+	else if (Q("setStatusCommand:") || Q("setPopupPrepare:") ||
 	         Q("setPopupOpen:"))
 		mak4_assign_block(
 			Q("setStatusCommand:") ? (void *)&s->scmd :
-			Q("setPopupEdge:")     ? (void *)&s->edge :
-			Q("setPopupSpacing:")  ? (void *)&s->spacing :
 			Q("setPopupPrepare:")  ? (void *)&s->pop_prepare :
 						 (void *)&s->pop_open,
 			v);
@@ -1333,10 +1300,9 @@ FN(static Class, irv, (void *st, uintptr_t a),
                   E(rvsw, "v@:q|setSourceWindow:"),
                   E(rv_b1, "v@:B|setTopEdge:"),
                   E(vget, "@@:|port pixels applet"),
-                  E(vget, "@?@:|statusCommand popupEdge popupSpacing "
+                  E(vget, "@?@:|statusCommand "
                           "popupPrepare popupOpen"),
-                  E(rv_id1, "v@:@?|setStatusCommand: setPopupEdge: "
-                            "setPopupSpacing: setPopupPrepare: "
+                  E(rv_id1, "v@:@?|setStatusCommand: setPopupPrepare: "
                             "setPopupOpen:"),
                   E(rv_id1, "v@:@|setPort: setPixels: setAppletColor: "
                             "selectInputSource: "

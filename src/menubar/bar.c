@@ -216,7 +216,7 @@ track(id v, long idx)
 	MSrc *rs;
 	CGRect scr, bs, tslot;
 	double eg, psp, now;
-	long pos, top;
+	long pos;
 	DGE(), tk.en = 1, tk.held = VD(v)->entries;
 	tk.held = tk.held ? (id)CFRetain(tk.held) : 0;
 	if (!(e = tk.held ? MME(tk.held, (size_t)idx) : 0))
@@ -261,15 +261,9 @@ track(id v, long idx)
 	}
 	if ((sc2 = mak4_screen_for_rect(bs)))
 		scr = mak4_frame(sc2);
-	top = CGRectGetMidY(bs) >= CGRectGetMidY(scr),
-	eg = !isfinite(eg) ? (top ? CGRectGetMinY(bs) : CGRectGetMaxY(bs)) :
-	                     eg,
 	tslot = CGRectMake(RX(e->rect) + bs.origin.x, bs.origin.y,
 	                   e->rect.size.width, bs.size.height),
-	anc = (struct mak4_popup_anchor){ tslot,    scr,
-	                                  eg,       popup_spacing_clamp(psp),
-	                                  (int)top, MAK4_POPUP_ALIGN_LEFT },
-	tk.on = 1;
+	anc = mak4_popup_slot(tslot, scr, eg, psp), tk.on = 1;
 	if (tm.pr >= 0)
 		now = mak4_uptime(), tm.dms = (tm.dl - tm.pr) * 1e3,
 		tm.pms = (now - tm.dl) * 1e3, tm.tms = (now - tm.pr) * 1e3,

@@ -53,11 +53,13 @@ struct mak4_popup_layout {
 	int has_frame;
 };
 
+struct mak4_popup_anchor mak4_popup_slot(CGRect, CGRect, double, double);
 CGPoint mak4_popup_place(const struct mak4_popup_anchor *a, CGSize size,
                          struct PopupMargin margin);
 CGPoint popup_place(CGRect slot, double edge, CGRect screen, CGSize size,
                     struct PopupMargin margin, double spacing);
 #if defined(_OBJC_RUNTIME_H) || defined(_OBJC_OBJC_H_) || defined(__OBJC__)
+int mak4_popup_view_anchor(id, double, double, struct mak4_popup_anchor *);
 struct PopupMargin mak4_popup_content(id window, int *ready);
 int mak4_popup_menu_present_anchored(id menu,
                                      const struct mak4_popup_anchor *a);
