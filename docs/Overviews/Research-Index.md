@@ -127,6 +127,7 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - [Reclaim](../Tools/Reclaim.md) — Release delegated injection mappings after kernel worker exit.
 
+- [Refactoring](../Tools/Refactoring.md) — Prove that a source rewrite keeps its meaning.
 - [Tests](../Tools/Tests.md) — Run and write the tests.
 
 ### Internals

@@ -59,6 +59,7 @@
 | [Tray](Overviews/Tray.md) | Tray rendering and interaction |
 | [Window Buttons](Overviews/Window-Buttons.md) | Oxygen close, minimize and zoom buttons in AppKit windows |
 | [Reclaim](Tools/Reclaim.md) | Release injection mappings after native worker exit |
+| [Refactoring](Tools/Refactoring.md) | Prove that a source rewrite keeps its meaning |
 | [Reveal Recipient](Tools/Reveal-Recipient.md) | Check fullscreen reveal delivery outside a tile |
 | [Tests](Tools/Tests.md) | Run and write the tests |
 | [Dock Allocation](Internals/Dock-Allocation.md) | Refuse native strip objects before allocation |

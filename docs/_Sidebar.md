@@ -68,6 +68,7 @@
 ### Tools
 
 - [Reclaim](Tools/Reclaim.md)
+- [Refactoring](Tools/Refactoring.md)
 - [Reveal Recipient](Tools/Reveal-Recipient.md)
 - [Tests](Tools/Tests.md)
 
