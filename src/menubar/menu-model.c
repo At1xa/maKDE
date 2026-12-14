@@ -73,11 +73,15 @@ reg(const char *sup, const char *px, const void *idp, const char *nm,
 	if (dz ? !mak4_class_ivar(t, "data", dz, de) :
 	         !mak4_class_ivar(t, "view", sizeof(id), "@") ||
 	                    !mak4_class_ivar(t, "index", sizeof(long), "q") ||
-	                    (class_setWeakIvarLayout(t, wk), 0))
-		return objc_disposeClassPair(t), Nil;
+	                    (class_setWeakIvarLayout(t, wk), 0)) {
+		objc_disposeClassPair(t);
+		return Nil;
+	}
 	for (i = 0; i < n; i++, p += strlen(p) + 1)
-		if (!mak4_class_method(t, p, im[i], en ? en[i] : 0))
-			return objc_disposeClassPair(t), Nil;
+		if (!mak4_class_method(t, p, im[i], en ? en[i] : 0)) {
+			objc_disposeClassPair(t);
+			return Nil;
+		}
 	objc_registerClassPair(t);
 	return dz ? (void)(*dof = ivar_getOffset(
 				   class_getInstanceVariable(t, "data"))) :
@@ -96,29 +100,36 @@ obj_void(id o, SEL s)
 	if (c == mc) {
 		struct Mak4MenuModel *d =
 			(void *)((char *)o + mak4_menu_model_offset);
-		for (i = 0; i < d->count; i++)
-			mak4_rel(d->entries[i].item),
-				mak4_rel(d->entries[i].source),
-				mak4_rel(d->entries[i].title);
-		return free(d->entries),
-		       MSUPER(void, o, objc_getClass("NSObject"), s),
-		       (void)ml--;
+		for (i = 0; i < d->count; i++) {
+			mak4_rel(d->entries[i].item);
+			mak4_rel(d->entries[i].source);
+			mak4_rel(d->entries[i].title);
+		}
+		free(d->entries);
+		MSUPER(void, o, objc_getClass("NSObject"), s);
+		ml--;
+		return;
 	}
-	if (c == ic)
-		return mak4_weak_ivar_store(o, avo, 0),
-		       MSUPER(void, o, objc_getClass("NSAccessibilityElement"),
-		              s),
-		       (void)al--;
-	if (vd->attached)
+	if (c == ic) {
+		mak4_weak_ivar_store(o, avo, 0);
+		MSUPER(void, o, objc_getClass("NSAccessibilityElement"), s);
+		al--;
+		return;
+	}
+	if (vd->attached) {
 		MSG3(void, NSApp, "removeObserver:forKeyPath:context:", id, o,
-		     id, STR("mainMenu"), void *, &mkey),
-			vd->attached = NO, vd->calls->observer(-1);
+		     id, STR("mainMenu"), void *, &mkey);
+		vd->attached = NO;
+		vd->calls->observer(-1);
+	}
 	for (i = 0, n = mak4_count(vd->elements); i < n; i++)
 		AXB(mak4_at(vd->elements, i), 0, -1);
-	mak4_assign((id *)&vd->elements, 0),
-		mak4_assign((id *)&vd->entries, 0);
-	if (s == sel_registerName("dealloc"))
-		MSUPER(void, o, objc_getClass("NSView"), s), vl--;
+	mak4_assign((id *)&vd->elements, 0);
+	mak4_assign((id *)&vd->entries, 0);
+	if (s == sel_registerName("dealloc")) {
+		MSUPER(void, o, objc_getClass("NSView"), s);
+		vl--;
+	}
 }
 id
 mak4_menu_model_create(id items, id (*src)(OBJ(NSMenuItem), int), id fn,
@@ -136,7 +147,8 @@ mak4_menu_model_create(id items, id (*src)(OBJ(NSMenuItem), int), id fn,
 	if (!mc || !(m = MID((id)mc, "alloc")) ||
 	    (ml++, !(m = MID(m, "init"))))
 		return 0;
-	mak4_ar(m), s = (void *)((char *)m + mak4_menu_model_offset);
+	mak4_ar(m);
+	s = (void *)((char *)m + mak4_menu_model_offset);
 	if (n && !(s->entries = calloc(n, sizeof(*e))))
 		return 0;
 	at = fn ? MSG2(id, CLS("NSDictionary"),
@@ -146,7 +158,8 @@ mak4_menu_model_create(id items, id (*src)(OBJ(NSMenuItem), int), id fn,
 	for (i = 0; i < n; i++) {
 		if (MB((it = mak4_at(items, i)), "isHidden"))
 			continue;
-		ti = src(it, !s->count), e = &s->entries[s->count++];
+		ti = src(it, !s->count);
+		e = &s->entries[s->count++];
 		pl = mak4_kind(ti, "NSAttributedString") ? MID(ti, "string") :
 		                                           ti;
 		e->item = (id)CFRetain(it),
@@ -164,7 +177,8 @@ mak4_menu_model_create(id items, id (*src)(OBJ(NSMenuItem), int), id fn,
 		e->rect = CGRectMake(
 			st, 0,
 			ceil(CTLineGetTypographicBounds(ln, 0, 0, 0)) + 12, h);
-		CFRelease(ln), st += e->rect.size.width;
+		CFRelease(ln);
+		st += e->rect.size.width;
 	}
 	return m;
 }
@@ -203,7 +217,8 @@ ax_bool(id el, SEL s)
 					       v, i);
 	if (!EN(VE(v, i)))
 		return NO;
-	tok = ++gen, objc_storeWeak(&qd, el),
+	tok = ++gen;
+	objc_storeWeak(&qd, el);
 	dispatch_group_enter(mak4_calls());
 	mak4_menu_defer(^{
 	  id c, cv;
@@ -258,11 +273,12 @@ v_adopt(id v, SEL sel, id m)
 	int same, chg;
 	if ((void)sel, !d->attached || p == m)
 		return;
-	for (same = p && bc == n, chg = !same, i = 0; same && i < n; i++)
+	for (same = p && bc == n, chg = !same, i = 0; same && i < n; i++) {
 		same = mak4_menu_model_entry(p, i)->item ==
-		       mak4_menu_model_entry(m, i)->item,
+		       mak4_menu_model_entry(m, i)->item;
 		chg |= !same || !mak4_eq(mak4_menu_model_entry(p, i)->title,
 		                         mak4_menu_model_entry(m, i)->title);
+	}
 	if (same)
 		goto fin;
 	for (up = mak4_arr(), cnt = cnt < bc ? cnt : bc, i = 0; i < n; i++) {
@@ -284,7 +300,8 @@ v_adopt(id v, SEL sel, id m)
 				           "items");
 			mak4_ar(el);
 		}
-		AXB(el, v, (long)i), mak4_add(up, el);
+		AXB(el, v, (long)i);
+		mak4_add(up, el);
 	}
 	for (j = 0; j < cnt; j++)
 		if (!mak4_has(up, (el = mak4_at(els, j))))
@@ -345,12 +362,15 @@ mak4_menu_view_create(CGRect f, const struct Mak4MenuViewCalls *c)
 	if (!vc || !(v = MID((id)vc, "alloc")) ||
 	    (vl++, !(v = MSG1(id, v, "initWithFrame:", CGRect, f))))
 		return 0;
-	d = mak4_menu_view_data(v), d->calls = c, d->attached = YES,
-	MV1(v, "setAccessibilityRole:", id, NSAccessibilityGroupRole),
-	MV1(v, "setAccessibilityLabel:", id, STR("mak4 application menus")),
+	d = mak4_menu_view_data(v);
+	d->calls = c;
+	d->attached = YES;
+	MV1(v, "setAccessibilityRole:", id, NSAccessibilityGroupRole);
+	MV1(v, "setAccessibilityLabel:", id, STR("mak4 application menus"));
 	MSG4(void, NSApp, "addObserver:forKeyPath:options:context:", id, v, id,
 	     STR("mainMenu"), size_t, 0, void *, &mkey);
-	return c->observer(1), mak4_ar(v);
+	c->observer(1);
+	return mak4_ar(v);
 }
 int
 mak4_menu_model_clear(void)
@@ -360,11 +380,13 @@ mak4_menu_model_clear(void)
 	if (ml || vl || al)
 		return 0;
 	for (i = 0; i < 3; i++)
-		if (*cs[i])
-			objc_disposeClassPair(*cs[i]), *cs[i] = Nil;
-	return UNQ(),
-	       mak4_menu_model_offset = mak4_menu_view_offset = avo = aio = 0,
-	       1;
+		if (*cs[i]) {
+			objc_disposeClassPair(*cs[i]);
+			*cs[i] = Nil;
+		}
+	UNQ();
+	mak4_menu_model_offset = mak4_menu_view_offset = avo = aio = 0;
+	return 1;
 }
 static void
 ps_present(const void *target, void *ctx)
@@ -419,10 +441,11 @@ ps_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
 	if (st.sources) {
 		for (v0 = st.sources->v, i = 0; !src && i < st.sources->n; i++)
 			if (!CGRectIsEmpty(v0[i].slot) &&
-			    CGRectContainsPoint(v0[i].slot, pt))
-				src = &v0[i],
+			    CGRectContainsPoint(v0[i].slot, pt)) {
+				src = &v0[i];
 				lp = CGPointMake(pt.x - src->slot.origin.x,
 				                 pt.y - src->slot.origin.y);
+			}
 	}
 	for (i = 0; src && !v && i < mak4_count(st.views); i++)
 		v = mak4_menu_view_data((c = mak4_at(st.views, i)))->source ==
@@ -445,8 +468,10 @@ ps_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
 		if (f = mak4_frame(mak4_at(sc, i)),
 		    CGRectContainsPoint(f, pt) &&
 		            (st.bottom ? pt.y <= CGRectGetMinY(f) + band :
-		                         pt.y >= CGRectGetMaxY(f) - band))
-			return CLRP(), MAK4_POPUP_HIT_CANCEL_REPOST;
+		                         pt.y >= CGRectGetMaxY(f) - band)) {
+			CLRP();
+			return MAK4_POPUP_HIT_CANCEL_REPOST;
+		}
 	return MAK4_POPUP_HIT_PASS;
 }
 static int
@@ -489,22 +514,26 @@ ps_on_state(int open, const void *target, void *ctx)
 	const struct menu_target *t = target;
 	(void)ctx;
 	if (open) {
-		mak4_assign((id *)&mak4_menu_session.view, t->view),
-			mak4_menu_session.index = t->index, CLRP(),
-			mak4_menu_session.openedAt = ps.opened_at;
+		mak4_assign((id *)&mak4_menu_session.view, t->view);
+		mak4_menu_session.index = t->index;
+		CLRP();
+		mak4_menu_session.openedAt = ps.opened_at;
 		if (state_cb)
 			state_cb(1, (size_t)t->index, state_ctx);
 		return;
 	}
 	objc_storeWeak((id *)&mak4_menu_session.closedView, t->view);
-	mak4_menu_session.closedIndex = t->index,
+	mak4_menu_session.closedIndex = t->index;
 	mak4_menu_session.closedAt = ps.closed_at;
-	mak4_menu_session_present(0, 0, 0),
-		mak4_assign((id *)&mak4_menu_session.view, 0),
-		mak4_menu_session.index = -1;
+	mak4_menu_session_present(0, 0, 0);
+	mak4_assign((id *)&mak4_menu_session.view, 0);
+	mak4_menu_session.index = -1;
 	if (!(ps.has_pend &&
 	      VAL(mak4_menu_session.pendingView, mak4_menu_session.pending))) {
-		CLRP(), ps.has_pend = 0, ps.active = 0, mak4_popup_hold_end(1);
+		CLRP();
+		ps.has_pend = 0;
+		ps.active = 0;
+		mak4_popup_hold_end(1);
 		if (mak4_menu_session.calls &&
 		    mak4_menu_session.calls->publish)
 			mak4_menu_session.calls->publish();
@@ -527,18 +556,22 @@ cancel_hook(void)
 void
 mak4_menu_session_set_state(void (*cb)(int, size_t, void *), void *ctx)
 {
-	state_cb = cb, state_ctx = ctx;
+	state_cb = cb;
+	state_ctx = ctx;
 }
 void
 mak4_menu_session_teardown(void)
 {
-	CLRP(), mak4_popup_session_teardown(&ps);
-	state_cb = NULL, state_ctx = NULL, mak4_menu_input_configure(NULL);
+	CLRP();
+	mak4_popup_session_teardown(&ps);
+	state_cb = NULL;
+	state_ctx = NULL;
+	mak4_menu_input_configure(NULL);
 	if (!ps.active) {
-		mak4_menu_session_present(0, 0, 0),
-			mak4_assign((id *)&mak4_menu_session.view, 0);
+		mak4_menu_session_present(0, 0, 0);
+		mak4_assign((id *)&mak4_menu_session.view, 0);
 		objc_storeWeak((id *)&mak4_menu_session.closedView, 0);
-		mak4_menu_session.index = mak4_menu_session.closedIndex = -1,
+		mak4_menu_session.index = mak4_menu_session.closedIndex = -1;
 		mak4_menu_session.closedAt = -1;
 	}
 }
@@ -561,9 +594,9 @@ mak4_menu_session_cancel(int w)
 void
 mak4_menu_session_present(id p, id s, id m)
 {
-	mak4_assign((id *)&mak4_menu_session.popup, p),
-		mak4_assign((id *)&mak4_menu_session.sourceMenu, s),
-		mak4_assign((id *)&mak4_menu_session.menu, m);
+	mak4_assign((id *)&mak4_menu_session.popup, p);
+	mak4_assign((id *)&mak4_menu_session.sourceMenu, s);
+	mak4_assign((id *)&mak4_menu_session.menu, m);
 	if (!m)
 		mak4_assign(&ps.tracker, 0);
 }
@@ -577,8 +610,8 @@ mak4_menu_session_open(id v, long i, const struct Mak4MenuSessionCalls *c)
 		if (mak4_menu_session.view == v &&
 		    mak4_menu_session.index == i && !ps.has_pend)
 			return;
-		mak4_assign((id *)&mak4_menu_session.pendingView, v),
-			mak4_menu_session.pending = i;
+		mak4_assign((id *)&mak4_menu_session.pendingView, v);
+		mak4_menu_session.pending = i;
 		cancel_hook();
 		mak4_popup_session_open(&ps, &tgt);
 		return;

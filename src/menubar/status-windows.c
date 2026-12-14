@@ -185,7 +185,9 @@ mak4_addhook_rm(struct mak4_addhook *h, const char *sel, IMP ours, int fin)
 void
 mak4_status_compact_cancel(void)
 {
-	++cmpgen, cmpfull = 0, mak4_cancel_source(&cmptm);
+	++cmpgen;
+	cmpfull = 0;
+	mak4_cancel_source(&cmptm);
 }
 static void
 cmp_run(void *ctx)
@@ -196,8 +198,9 @@ cmp_run(void *ctx)
 	void *pl;
 	if ((unsigned long)(uintptr_t)ctx != cmpgen)
 		return;
-	mak4_status_compact_cancel(), pl = objc_autoreleasePoolPush(),
-				      MV(CLS("CATransaction"), "flush");
+	mak4_status_compact_cancel();
+	pl = objc_autoreleasePoolPush();
+	MV(CLS("CATransaction"), "flush");
 	if (!res_done) {
 		sim_warn = dlsym(RTLD_DEFAULT,
 		                 "cache_simulate_memory_warning_event");
@@ -205,7 +208,8 @@ cmp_run(void *ctx)
 		if (!ca_blk)
 			ca_blk = dlsym(RTLD_DEFAULT,
 			               "_CABackingStoreCollectBlocking");
-		ca_col = dlsym(RTLD_DEFAULT, "CARenderCollect"), res_done = 1;
+		ca_col = dlsym(RTLD_DEFAULT, "CARenderCollect");
+		res_done = 1;
 	}
 	if (full) {
 		if (sim_warn)
@@ -217,22 +221,28 @@ cmp_run(void *ctx)
 	}
 	ca_blk ? ca_blk() : (ca_col ? ca_col(1) : (void)0);
 	vm_purgable_control(mach_task_self(), 0, VM_PURGABLE_PURGE_ALL, &st);
-	malloc_zone_pressure_relief(NULL, 0), objc_autoreleasePoolPop(pl);
+	malloc_zone_pressure_relief(NULL, 0);
+	objc_autoreleasePoolPop(pl);
 }
 void
 mak4_status_compact_memory(int full)
 {
-	if (mak4_mainthread())
-		cmpfull |= full != 0,
-			arm_tm(&cmptm, cmpfull ? 3000 : 250, cmp_run,
-			       (void *)(uintptr_t)(++cmpgen));
+	if (mak4_mainthread()) {
+		cmpfull |= full != 0;
+		arm_tm(&cmptm, cmpfull ? 3000 : 250, cmp_run,
+		       (void *)(uintptr_t)(++cmpgen));
+	}
 }
 static void
 sdrop(int pid)
 {
 	size_t i, w = 0;
-	if (pid == -2)
-		return free(slots), slots = NULL, (void)(nsl = csl = 0);
+	if (pid == -2) {
+		free(slots);
+		slots = NULL;
+		nsl = csl = 0;
+		return;
+	}
 	for (i = 0; i < nsl; i++)
 		if (slots[i].pid != pid)
 			slots[w++] = slots[i];
@@ -247,9 +257,13 @@ spush(int pid, const char *const ks[3], const struct mak4_banner_slot *s)
 		if (!(r = realloc(slots,
 		                  (nc = csl ? csl * 2 : 16) * sizeof(*r))))
 			return;
-		slots = r, csl = nc;
+		slots = r;
+		csl = nc;
 	}
-	r = &slots[nsl++], memset(r, 0, sizeof(*r)), r->pid = pid, r->s = *s;
+	r = &slots[nsl++];
+	memset(r, 0, sizeof(*r));
+	r->pid = pid;
+	r->s = *s;
 	for (i = 0; i < 3; i++)
 		if (ks[i])
 			strlcpy(r->k[i], ks[i], sizeof(r->k[i]));
@@ -265,8 +279,11 @@ fslot(const char *const ks[3], struct mak4_banner_slot *out)
 				for (j = 0; j < 3; j++)
 					if (ks[j] && *ks[j] &&
 					    *slots[i].k[j] &&
-					    !strcasecmp(slots[i].k[j], ks[j]))
-						return *out = slots[i].s, 1;
+					    !strcasecmp(slots[i].k[j],
+					                ks[j])) {
+						*out = slots[i].s;
+						return 1;
+					}
 	return 0;
 }
 static const char *
@@ -349,8 +366,8 @@ cframe(id w, const struct bcls *c, CGSize sz, CGRect *out)
 		return 0;
 	scr = mak4_frame(sc);
 	pt = popup_place(sr, sl.edge, scr, sz, m, sl.spacing);
-	return *out = CGRectMake(pt.x, pt.y - sz.height, sz.width, sz.height),
-	       1;
+	*out = CGRectMake(pt.x, pt.y - sz.height, sz.width, sz.height);
+	return 1;
 }
 static void
 evis(id w)
@@ -360,8 +377,10 @@ evis(id w)
 	id rc;
 	if (lv >= 101 && (bh & 0x53UL))
 		return;
-	if (!(rc = MSG1(id, ensure_weak(&swins, 1), "objectForKey:", id, w)))
-		rc = mak4_dict(), mak4_set(swins, w, rc);
+	if (!(rc = MSG1(id, ensure_weak(&swins, 1), "objectForKey:", id, w))) {
+		rc = mak4_dict();
+		mak4_set(swins, w, rc);
+	}
 	if (lv < 101)
 		(mak4_get(rc, "level") ?
 		         (void)0 :
@@ -396,8 +415,11 @@ h_setfrm(id s, SEL c, int hi, CGRect f, BOOL d, BOOL a, int has_a)
 	IMP nx = b ? mak4_addhook_next(&b->h[hi], c) : NULL;
 	CGRect pl;
 	if (b && b_act && !plc && (!b->ag || is_agban(s)) &&
-	    cframe(s, b, f.size, &pl))
-		f.origin = pl.origin, ++b_plc, evis(s);
+	    cframe(s, b, f.size, &pl)) {
+		f.origin = pl.origin;
+		++b_plc;
+		evis(s);
+	}
 	if (b && b->ag && agret && !is_agban(s) && ML(s, "windowNumber") <= 0)
 		d = a = NO;
 	if (!nx)
@@ -434,13 +456,14 @@ h_ord_do(id s, SEL c, int is_ord, long p, long o)
 			SEL fs = sel_registerName("setFrame:display:");
 			if (cframe(s, b, cur.size, &pl) &&
 			    (fabs(cur.origin.x - pl.origin.x) > .5 ||
-			     fabs(cur.origin.y - pl.origin.y) > .5))
-				++b_plc, ++plc,
-					((void (*)(id, SEL, CGRect, BOOL))
-					         mak4_addhook_next(
-							 &b->h[H_FRM], fs))(
-						s, fs, pl, NO),
-					--plc;
+			     fabs(cur.origin.y - pl.origin.y) > .5)) {
+				++b_plc;
+				++plc;
+				((void (*)(id, SEL, CGRect, BOOL))
+				         mak4_addhook_next(&b->h[H_FRM], fs))(
+					s, fs, pl, NO);
+				--plc;
+			}
 			evis(s);
 		}
 		if (b->ag && wh[wi].method)
@@ -489,7 +512,8 @@ eslot(const char *ap, const char *sc, const char *au,
 	size_t i;
 	if (!s || !s->valid || s->w <= 0 || s->h <= 0)
 		return;
-	spush(0, ks, s), d = mak4_dict();
+	spush(0, ks, s);
+	d = mak4_dict();
 	for (i = 0; i < 3; i++)
 		if (ks[i] && *ks[i])
 			mak4_set(d, STR(skeys[i]), STR(ks[i]));
@@ -497,20 +521,21 @@ eslot(const char *ap, const char *sc, const char *au,
 	         NSStringFromRect(CGRectMake(s->x, s->y, s->w, s->h)));
 	if (!isnan(s->edge))
 		mak4_put(d, "edge", mak4_number(s->edge));
-	mak4_put(d, "spacing", mak4_number(s->spacing)), mak4_add((id)ctx, d);
+	mak4_put(d, "spacing", mak4_number(s->spacing));
+	mak4_add((id)ctx, d);
 }
 static void
 bcast(id arr, int force)
 {
 	id bd = mak4_dict(), msg;
-	mak4_put(bd, "pid", mak4_integer(getpid())),
-		mak4_put(bd, "slots", (arr ? arr : mak4_arr()));
+	mak4_put(bd, "pid", mak4_integer(getpid()));
+	mak4_put(bd, "slots", (arr ? arr : mak4_arr()));
 	if (!(msg = mak4_remote_encode(bd)) ||
 	    (!force &&
 	     ((pjson && mak4_eq(pjson, msg)) || (!pjson && !mak4_count(arr)))))
 		return;
-	mak4_assign((&pjson), msg),
-		mak4_dnc_post(mak4_remote_channel(sch), msg, 0);
+	mak4_assign((&pjson), msg);
+	mak4_dnc_post(mak4_remote_channel(sch), msg, 0);
 }
 static void
 aprem(id note)
@@ -541,7 +566,8 @@ aprem(id note)
 		    !u8((fs = mak4_get(d, "frame"))) ||
 		    mak4_empty_rect((f = NSRectFromString(fs))))
 			continue;
-		ed = mak4_get(d, "edge"), sp = mak4_get(d, "spacing");
+		ed = mak4_get(d, "edge");
+		sp = mak4_get(d, "spacing");
 		s = (struct mak4_banner_slot){
 			f.origin.x,
 			f.origin.y,
@@ -588,7 +614,10 @@ void
 mak4_status_banner_install(mak4_banner_local_fn ll, mak4_banner_walk_fn ws)
 {
 	id q = MC("NSOperationQueue", "mainQueue");
-	lfn = ll, wfn = ws, b_plc = 0, b_act = 1;
+	lfn = ll;
+	wfn = ws;
+	b_plc = 0;
+	b_act = 1;
 	b_st = bhooks_op(1, 0) ? "on" : "unavailable";
 	if (!oslots)
 		mak4_assign((&oslots),
@@ -619,7 +648,10 @@ mak4_status_banner_uninstall(int fin)
 {
 	id ks, w, rc, v;
 	unsigned long j, n;
-	b_act = rgrd = plc = 0, b_st = "off", lfn = NULL, wfn = NULL;
+	b_act = rgrd = plc = 0;
+	b_st = "off";
+	lfn = NULL;
+	wfn = NULL;
 	for (ks = MID(MID(swins, "keyEnumerator"), "allObjects"), j = 0,
 	    n = mak4_count(ks);
 	     j < n; j++) {
@@ -632,9 +664,12 @@ mak4_status_banner_uninstall(int fin)
 			MV1(w, "setCollectionBehavior:", unsigned long,
 			    MSG(unsigned long, v, "unsignedLongValue"));
 	}
-	mak4_assign((&swins), 0), DROPOBS(mak4_dnc(), &oslots),
-		DROPOBS(mak4_dnc(), &oreq);
-	sdrop(-2), mak4_assign((&pjson), 0), bhooks_op(2, fin);
+	mak4_assign((&swins), 0);
+	DROPOBS(mak4_dnc(), &oslots);
+	DROPOBS(mak4_dnc(), &oreq);
+	sdrop(-2);
+	mak4_assign((&pjson), 0);
+	bhooks_op(2, fin);
 }
 void
 mak4_status_banner_retire_guard(int a)
@@ -655,15 +690,21 @@ void
 mak4_status_banner_publish_slots(void)
 {
 	id nx;
-	if (b_act && wfn)
-		sdrop(0), nx = mak4_arr(), wfn(eslot, nx), bcast(nx, 0);
+	if (b_act && wfn) {
+		sdrop(0);
+		nx = mak4_arr();
+		wfn(eslot, nx);
+		bcast(nx, 0);
+	}
 }
 void
 mak4_status_banner_clear_slots(void)
 {
 	sdrop(0);
-	if (pjson)
-		bcast(mak4_arr(), 1), mak4_assign((&pjson), 0);
+	if (pjson) {
+		bcast(mak4_arr(), 1);
+		mak4_assign((&pjson), 0);
+	}
 }
 int
 mak4_status_banner_ready(void)
@@ -781,8 +822,10 @@ ag_qview(id v, id hv, id ly, Class bdc, int is_root, int hide, int dep)
 		     i++)
 			has_sc |= ag_qview(mak4_at(ss, i), hv, ly, bdc, 0,
 			                   hide, dep + 1);
-	if (hide && !is_root && !has_sc && !MB(v, "isHidden"))
-		mak4_add(hv, v), MV1(v, "setHidden:", BOOL, YES);
+	if (hide && !is_root && !has_sc && !MB(v, "isHidden")) {
+		mak4_add(hv, v);
+		MV1(v, "setHidden:", BOOL, YES);
+	}
 	return has_sc;
 }
 static void
@@ -792,10 +835,14 @@ ag_qwin(id w, id st, int hide)
 	if (!w || !st || (hide && is_agban(w)) ||
 	    !(cv = MID(w, "contentView")))
 		return;
-	if (hide && !(hv = mak4_get(st, "hidden")))
-		hv = mak4_weakset(), mak4_put(st, "hidden", hv);
-	if (!(ly = mak4_get(st, "layers")))
-		ly = mak4_weakmap(), mak4_put(st, "layers", ly);
+	if (hide && !(hv = mak4_get(st, "hidden"))) {
+		hv = mak4_weakset();
+		mak4_put(st, "hidden", hv);
+	}
+	if (!(ly = mak4_get(st, "layers"))) {
+		ly = mak4_weakmap();
+		mak4_put(st, "layers", ly);
+	}
 	ag_qview(cv, hv, ly, objc_getClass("CABackdropLayer"), 1, hide, 0);
 }
 static void
@@ -825,10 +872,13 @@ eag(id w, int wd, int rl)
 	id st = w ? mak4_assoc(w, &agk) : nil;
 	if (st)
 		return st;
-	st = mak4_dict(), mak4_put(st, "wanted", mak4_boolean(wd)),
+	st = mak4_dict();
+	mak4_put(st, "wanted", mak4_boolean(wd));
 	mak4_put(st, "released", mak4_boolean(rl));
-	mak4_put(st, "termed", mak4_boolean(0)), mak4_setassoc(w, &agk, st);
-	return mak4_add(ensure_weak(&awins, 0), w), st;
+	mak4_put(st, "termed", mak4_boolean(0));
+	mak4_setassoc(w, &agk, st);
+	mak4_add(ensure_weak(&awins, 0), w);
+	return st;
 }
 static void
 ragw(id w)
@@ -836,17 +886,21 @@ ragw(id w)
 	id st;
 	if (!IS(w, objc_getClass(AG_CLS)))
 		return;
-	if (!(st = mak4_assoc(w, &agk)))
-		st = eag(w, MB(w, "isVisible"), MB(w, "isReleasedWhenClosed")),
+	if (!(st = mak4_assoc(w, &agk))) {
+		st = eag(w, MB(w, "isVisible"), MB(w, "isReleasedWhenClosed"));
 		MV1(w, "setReleasedWhenClosed:", BOOL, NO);
+	}
 	ag_qwin(w, st, 1);
 	if (ML(w, "windowNumber") > 0) {
-		++ioout, MV1(w, "orderOut:", id, nil), --ioout;
+		++ioout;
+		MV1(w, "orderOut:", id, nil);
+		--ioout;
 		if (mak4_method(object_getClass(w), "_termWindowIfOwner",
-		                "v16@0:8", 0))
-			MV(CLS("CATransaction"), "flush"),
-				MV(w, "_termWindowIfOwner"),
-				mak4_put(st, "termed", mak4_boolean(1));
+		                "v16@0:8", 0)) {
+			MV(CLS("CATransaction"), "flush");
+			MV(w, "_termWindowIfOwner");
+			mak4_put(st, "termed", mak4_boolean(1));
+		}
 	}
 }
 static id
@@ -951,8 +1005,10 @@ ewh(void)
 static void
 uwh(void)
 {
-	if (!agret && !scret && (!rscenes || !mak4_count(rscenes)))
-		mak4_hook_table_remove(wh, W_CNT), mak4_assign((&rscenes), 0);
+	if (!agret && !scret && (!rscenes || !mak4_count(rscenes))) {
+		mak4_hook_table_remove(wh, W_CNT);
+		mak4_assign((&rscenes), 0);
+	}
 }
 void
 mak4_status_scene_set_retire(int on, void (*cb)(void))
@@ -972,13 +1028,20 @@ mak4_status_scene_retire_window(void *win)
 	if (!w || !mak4_status_scene_window(w) || mak4_assoc(w, &sck))
 		return;
 	vis = MB(w, "isVisible");
-	ewh(), st = mak4_dict(), mak4_put(st, "wanted", mak4_boolean(vis));
-	mak4_setassoc(w, &sck, st), mak4_add(ensure_weak(&rscenes, 0), w);
-	if (vis)
-		++ioout, MV1(w, "orderOut:", id, nil), --ioout;
+	ewh();
+	st = mak4_dict();
+	mak4_put(st, "wanted", mak4_boolean(vis));
+	mak4_setassoc(w, &sck, st);
+	mak4_add(ensure_weak(&rscenes, 0), w);
+	if (vis) {
+		++ioout;
+		MV1(w, "orderOut:", id, nil);
+		--ioout;
+	}
 	if (mak4_responds(w, "discardCachedImage"))
 		MV(w, "discardCachedImage");
-	ag_qwin(w, st, 0), mak4_status_compact_memory(1);
+	ag_qwin(w, st, 0);
+	mak4_status_compact_memory(1);
 }
 void
 mak4_status_scene_restore_window(void *win)
@@ -987,7 +1050,8 @@ mak4_status_scene_restore_window(void *win)
 	int wd;
 	if (!st)
 		return;
-	wd = mak4_flag(mak4_get(st, "wanted")), ag_rwin(st),
+	wd = mak4_flag(mak4_get(st, "wanted"));
+	ag_rwin(st);
 	mak4_setassoc(w, &sck, nil);
 	if (rscenes)
 		MV1(rscenes, "removeObject:", id, w);
@@ -1052,7 +1116,8 @@ loc_agm(void **wco, void **swso, void **swto, void ***wto, mfn *fno,
 		    ptrauth_strip((*(void **)p),
 		                  ptrauth_key_process_independent_data) ==
 		            (void *)cs[2]) {
-			sws = p, swt = *(void **)((char *)wc + o + 8);
+			sws = p;
+			swt = *(void **)((char *)wc + o + 8);
 			break;
 		}
 	}
@@ -1062,8 +1127,13 @@ loc_agm(void **wco, void **swso, void **swto, void ***wto, mfn *fno,
 		      wt[1], ptrauth_key_function_pointer,
 		      ptrauth_blend_discriminator(&wt[1], 0xdc98))))
 		return 0;
-	return *wco = wc, *swso = sws, *swto = swt, *wto = wt, *fno = fn,
-	       *emp = ea, 1;
+	*wco = wc;
+	*swso = sws;
+	*swto = swt;
+	*wto = wt;
+	*fno = fn;
+	*emp = ea;
+	return 1;
 }
 static int
 res_sky(void)
@@ -1094,7 +1164,9 @@ res_sky(void)
 			agrg = ptrauth_sign_unauthenticated(
 				(void *)mak4_arm64_branch_target(&ins[i + 4]),
 				ptrauth_key_function_pointer, 0);
-			return aglnc = lnc, agnf = nn, 1;
+			aglnc = lnc;
+			agnf = nn;
+			return 1;
 		}
 	return 0;
 }
@@ -1187,9 +1259,12 @@ ag_hook_sky(void)
 		    !(st = ag_find_stub(sym)))
 			continue;
 		memcpy(ag_st[i].saved, st, sizeof(ag_st[i].saved));
-		mak4_code_jump_words(jmp, sk[i].fn), ag_st[i].orig = sym;
-		if (!ag_patch_stub(st, jmp))
-			ag_st[i].stub = st, ag_st[i].patched = 1;
+		mak4_code_jump_words(jmp, sk[i].fn);
+		ag_st[i].orig = sym;
+		if (!ag_patch_stub(st, jmp)) {
+			ag_st[i].stub = st;
+			ag_st[i].patched = 1;
+		}
 	}
 	if (ag_obs_slot || !(orig = dlsym(sky, osym)))
 		return;
@@ -1233,22 +1308,27 @@ static void
 ag_unhook_sky(void)
 {
 	size_t i;
-	if (ag_obs_slot)
+	if (ag_obs_slot) {
 		__atomic_store_n(&(*ag_obs_slot), ag_obs_orig,
-		                 __ATOMIC_RELEASE),
-			ag_obs_slot = NULL, ag_obs_orig = NULL;
+		                 __ATOMIC_RELEASE);
+		ag_obs_slot = NULL;
+		ag_obs_orig = NULL;
+	}
 	for (i = 0; i < 3; i++)
 		if (ag_st[i].patched && ag_st[i].stub &&
-		    !ag_patch_stub(ag_st[i].stub, ag_st[i].saved))
-			ag_st[i].patched = 0, ag_st[i].stub = NULL,
+		    !ag_patch_stub(ag_st[i].stub, ag_st[i].saved)) {
+			ag_st[i].patched = 0;
+			ag_st[i].stub = NULL;
 			ag_st[i].orig = NULL;
+		}
 }
 static void
 cagtm(void)
 {
-	DROPOBS(mak4_nc(), &agobs), mak4_cancel_source(&agtm),
-		__atomic_store_n(&agrest, 0, __ATOMIC_RELEASE),
-		mak4_hook_remove(&nch);
+	DROPOBS(mak4_nc(), &agobs);
+	mak4_cancel_source(&agtm);
+	__atomic_store_n(&agrest, 0, __ATOMIC_RELEASE);
+	mak4_hook_remove(&nch);
 }
 static const char ag_nf_name[] =
 	"kSLSCoordinatedMenuBarAgentUpdateNotificationName";
@@ -1316,8 +1396,9 @@ mak4_status_agent_retire(void)
 	mak4_hook_admit(&agh, AG_CLS,
 	                "initWithContentRect:styleMask:backing:defer:",
 	                "@68@0:8" DRECT "16Q48Q56B64", 0, 0, (IMP)sh_agi);
-	__atomic_store_n(&ag_sky_hits, 0, __ATOMIC_RELEASE),
-		__atomic_store_n(&agret, 1, __ATOMIC_RELEASE), ag_hook_sky();
+	__atomic_store_n(&ag_sky_hits, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&agret, 1, __ATOMIC_RELEASE);
+	ag_hook_sky();
 	for (ws = MID(NSApp, "windows"), i = 0, n = mak4_count(ws); i < n; i++)
 		ragw(mak4_at(ws, i));
 	mak4_status_compact_memory(1);
@@ -1333,9 +1414,11 @@ mak4_status_agent_restore(void)
 	mfn fn;
 	unsigned long i, n;
 	BOOL relv;
-	mak4_status_compact_cancel(),
-		__atomic_store_n(&agret, 0, __ATOMIC_RELEASE), ag_unhook_sky(),
-		cagtm(), mak4_hook_remove(&agh);
+	mak4_status_compact_cancel();
+	__atomic_store_n(&agret, 0, __ATOMIC_RELEASE);
+	ag_unhook_sky();
+	cagtm();
+	mak4_hook_remove(&agh);
 	for (all = MID(awins, "allObjects"), i = 0, n = mak4_count(all); i < n;
 	     i++)
 		w = mak4_at(all, i), st = mak4_assoc(w, &agk),
@@ -1348,7 +1431,8 @@ mak4_status_agent_restore(void)
 		    n = mak4_count(all);
 		     i < n; i++)
 			mak4_status_scene_restore_window(mak4_at(all, i));
-	uwh(), need = had || cdwins(1) > 0;
+	uwh();
+	need = had || cdwins(1) > 0;
 	if (!objc_getClass(AG_CLS) || (!need && !was && cdwins(0) > 0) ||
 	    !res_sky())
 		return;
@@ -1409,8 +1493,10 @@ mak4_status_scene_windows(int *unres)
 		}
 		if (!mak4_status_scene_retired(w) && !scready(v, k))
 			continue;
-		if (!(g = MSG1(id, scs, "objectForKey:", id, k)))
-			g = mak4_arr(), mak4_set(scs, k, g);
+		if (!(g = MSG1(id, scs, "objectForKey:", id, k))) {
+			g = mak4_arr();
+			mak4_set(scs, k, g);
+		}
 		mak4_add(g, w);
 	}
 	return scs;

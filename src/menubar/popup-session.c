@@ -46,8 +46,10 @@ session_clear_repost(struct mak4_popup_session *s)
 	if (!s)
 		return;
 	mak4_assign(&s->repost_ev, 0);
-	s->repost_pt = CGPointZero, s->repost_btn = s->repost_mods = 0,
-	s->repost_at = s->repost_ts = 0.0, s->has_repost = 0;
+	s->repost_pt = CGPointZero;
+	s->repost_btn = s->repost_mods = 0;
+	s->repost_at = s->repost_ts = 0.0;
+	s->has_repost = 0;
 }
 static id
 tracker_menu(id tr)
@@ -114,10 +116,11 @@ session_wake(struct mak4_popup_session *s)
 	if ((ev = ((mak4_other_ev_fn)objc_msgSend)(
 		     CLS("NSEvent"), sel_registerName(es), (size_t)15,
 		     CGPointZero, (size_t)0, 0.0, 0L, (id)0, (short)0x4d35,
-		     (long)(uintptr_t)s, 0L)))
-		mak4_assign(&s->wake_ev, ev),
-			s->woken = 1,
-			MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
+		     (long)(uintptr_t)s, 0L))) {
+		mak4_assign(&s->wake_ev, ev);
+		s->woken = 1;
+		MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
+	}
 }
 static void
 session_clear_wake(struct mak4_popup_session *s)
@@ -130,7 +133,8 @@ session_clear_wake(struct mak4_popup_session *s)
 	void *q;
 	if (!s)
 		return;
-	ev = (id)s->wake_ev, s->woken = 0;
+	ev = (id)s->wake_ev;
+	s->woken = 0;
 	if (!ev)
 		return;
 	gq = (mak4_get_q_fn)dlsym(RTLD_DEFAULT, "GetMainEventQueue");
@@ -156,7 +160,8 @@ session_cancel_current(struct mak4_popup_session *s, int instant,
 		mak4_native_events_cancel(m);
 	else {
 		int *cf __attribute__((cleanup(reset_int))) = &s->cancelling;
-		*cf = 1, MV(m, "cancelTracking");
+		*cf = 1;
+		MV(m, "cancelTracking");
 	}
 	session_wake(s);
 }
@@ -167,7 +172,8 @@ session_request_switch(struct mak4_popup_session *s, const void *next)
 	if (!s || !s->active || !next || !s->target_size ||
 	    (!s->has_pend && !memcmp(s->cur.bytes, next, s->target_size)))
 		return;
-	memcpy(s->pend.bytes, next, s->target_size), s->has_pend = 1;
+	memcpy(s->pend.bytes, next, s->target_size);
+	s->has_pend = 1;
 	if ((pop_cls = objc_getClass("NSPopupMenuWindow")))
 		mak4_popup_hold_begin(pop_cls);
 	session_cancel_current(s, 1, 0);
@@ -184,9 +190,10 @@ event_screen_pt(id ev)
 		return MSG1(CGPoint, w, "convertPointToScreen:", CGPoint,
 		            MSG(CGPoint, ev, "locationInWindow"));
 	if ((cg = MSG(CGEventRef, ev, "CGEvent")) &&
-	    (scr = MID(mak4_screens(), "firstObject")))
-		return g = CGEventGetLocation(cg),
-		       CGPointMake(g.x, CGRectGetMaxY(mak4_frame(scr)) - g.y);
+	    (scr = MID(mak4_screens(), "firstObject"))) {
+		g = CGEventGetLocation(cg);
+		return CGPointMake(g.x, CGRectGetMaxY(mak4_frame(scr)) - g.y);
+	}
 	return MSG(CGPoint, ev, "locationInWindow");
 }
 static unsigned long
@@ -227,20 +234,25 @@ ne_cancel(id m)
 	size_t i;
 	for (i = active_depth; i-- > 0;)
 		if (!active_stack[i]->cancelling &&
-		    session_owns_menu(active_stack[i], m))
-			return session_cancel_current(active_stack[i], 1, 0),
-			       1;
+		    session_owns_menu(active_stack[i], m)) {
+			session_cancel_current(active_stack[i], 1, 0);
+			return 1;
+		}
 	return 0;
 }
 static int
 apply_hit(struct mak4_popup_session *s, int act, const void *next, id ev,
           CGPoint pt, unsigned long btn, double ts)
 {
-	if (act == MAK4_POPUP_HIT_SWITCH)
-		return session_clear_repost(s),
-		       session_request_switch(s, next), 1;
-	if (act == MAK4_POPUP_HIT_CANCEL)
-		return mak4_popup_session_cancel(s, 1), 1;
+	if (act == MAK4_POPUP_HIT_SWITCH) {
+		session_clear_repost(s);
+		session_request_switch(s, next);
+		return 1;
+	}
+	if (act == MAK4_POPUP_HIT_CANCEL) {
+		mak4_popup_session_cancel(s, 1);
+		return 1;
+	}
 	if (act == MAK4_POPUP_HIT_CANCEL_REPOST) {
 		mak4_popup_session_cancel(s, 1);
 		s->repost_pt = pt, s->repost_btn = btn, s->repost_ts = ts,
@@ -267,7 +279,8 @@ ne_mouse_ev(id tr, id ev, int down)
 	    ((t = MSG(unsigned long, ev, "type")) == 2UL || t == 4UL ||
 	     t == 26UL))
 		down = -1;
-	pt = event_screen_pt(ev), btn = event_button(ev);
+	pt = event_screen_pt(ev);
+	btn = event_button(ev);
 	ts = ev ? MD(ev, "timestamp") : 0.0, memset(&next, 0, sizeof(next));
 	return apply_hit(
 		s, s->ops->hit_panel(pt, down, btn, ts, next.bytes, s->ctx),
@@ -311,12 +324,20 @@ loop_end(struct guard *g)
 		return;
 	if (g->flag && active_depth > 0 && active_stack[active_depth - 1] == s)
 		active_stack[--active_depth] = NULL;
-	if (active_depth == 0)
-		mak4_native_events_set_active(0), session_remove_ne();
+	if (active_depth == 0) {
+		mak4_native_events_set_active(0);
+		session_remove_ne();
+	}
 	mak4_popup_hold_end(1);
-	rev = (id)s->repost_ev, s->repost_ev = 0, hrep = s->has_repost,
-	rpt = s->repost_pt, rbtn = s->repost_btn, rmods = s->repost_mods,
-	rat = s->repost_at, rts = s->repost_ts, session_clear_repost(s);
+	rev = (id)s->repost_ev;
+	s->repost_ev = 0;
+	hrep = s->has_repost;
+	rpt = s->repost_pt;
+	rbtn = s->repost_btn;
+	rmods = s->repost_mods;
+	rat = s->repost_at;
+	rts = s->repost_ts;
+	session_clear_repost(s);
 	if (g->ok && !s->active && hrep && rat > 0.0 &&
 	    mak4_uptime() - rat < 1.0) {
 		if (NSApp && rev && MID(rev, "window"))
@@ -335,12 +356,16 @@ iter_end(struct guard *g)
 	struct mak4_popup_session *s = g ? g->s : NULL;
 	if (!s)
 		return;
-	s->closed_at = mak4_uptime(), session_clear_wake(s);
-	mak4_assign(&s->tracker, 0), mak4_assign(&s->auto_menu, 0);
+	s->closed_at = mak4_uptime();
+	session_clear_wake(s);
+	mak4_assign(&s->tracker, 0);
+	mak4_assign(&s->auto_menu, 0);
 	if (!g->ok)
 		s->has_pend = 0;
-	if (!s->has_pend)
-		s->active = 0, mak4_popup_hold_end(1);
+	if (!s->has_pend) {
+		s->active = 0;
+		mak4_popup_hold_end(1);
+	}
 	if (g->flag && s->ops && s->ops->on_state)
 		s->ops->on_state(0, s->cur.bytes, s->ctx);
 }
@@ -351,10 +376,14 @@ mak4_popup_session_init(struct mak4_popup_session *s,
 {
 	if (!s)
 		return;
-	memset(s, 0, sizeof(*s)), s->opened_at = s->closed_at = -1.0;
+	memset(s, 0, sizeof(*s));
+	s->opened_at = s->closed_at = -1.0;
 	if (ops && ops->present && target_size &&
-	    target_size <= MAK4_POPUP_SESSION_TARGET_MAX)
-		s->ops = ops, s->ctx = ctx, s->target_size = target_size;
+	    target_size <= MAK4_POPUP_SESSION_TARGET_MAX) {
+		s->ops = ops;
+		s->ctx = ctx;
+		s->target_size = target_size;
+	}
 }
 void
 mak4_popup_session_open(struct mak4_popup_session *s, const void *target)
@@ -367,23 +396,29 @@ mak4_popup_session_open(struct mak4_popup_session *s, const void *target)
 		return session_request_switch(s, target);
 	if (active_depth >= sizeof(active_stack) / sizeof(*active_stack))
 		return;
-	lg.s = s, active_stack[active_depth++] = s, lg.flag = 1;
+	lg.s = s;
+	active_stack[active_depth++] = s;
+	lg.flag = 1;
 	if (active_depth == 1)
 		ne_installed |= mak4_native_events_install(&session_ne_calls);
 	else if (ne_installed)
 		mak4_native_events_set_active(1);
 	memcpy(s->cur.bytes, target, s->target_size);
-	session_clear_repost(s), s->active = 1, s->has_pend = 0;
+	session_clear_repost(s);
+	s->active = 1;
+	s->has_pend = 0;
 	for (;;) {
 		{
 			struct guard ig
 				__attribute__((cleanup(iter_end))) = { s, 0,
 				                                       0 };
 			s->opened_at = mak4_uptime();
-			if (s->ops->on_state)
-				s->ops->on_state(1, s->cur.bytes, s->ctx),
-					ig.flag = 1;
-			s->ops->present(s->cur.bytes, s->ctx), ig.ok = 1;
+			if (s->ops->on_state) {
+				s->ops->on_state(1, s->cur.bytes, s->ctx);
+				ig.flag = 1;
+			}
+			s->ops->present(s->cur.bytes, s->ctx);
+			ig.ok = 1;
 		}
 		if (!s->has_pend)
 			break;
@@ -395,7 +430,8 @@ mak4_popup_session_open(struct mak4_popup_session *s, const void *target)
 void
 mak4_popup_session_cancel(struct mak4_popup_session *s, int instant)
 {
-	session_clear_repost(s), session_cancel_current(s, instant, 1);
+	session_clear_repost(s);
+	session_cancel_current(s, instant, 1);
 }
 int
 mak4_popup_session_active(const struct mak4_popup_session *s)
@@ -422,12 +458,16 @@ mak4_popup_session_teardown(struct mak4_popup_session *s)
 {
 	if (s && s->active)
 		mak4_popup_session_cancel(s, 1);
-	if (active_depth == 0)
-		mak4_popup_hold_remove(), mak4_popup_anchor_clear(),
-			session_remove_ne();
-	if (s && !s->active)
-		session_clear_wake(s), session_clear_repost(s),
-			s->has_pend = 0;
+	if (active_depth == 0) {
+		mak4_popup_hold_remove();
+		mak4_popup_anchor_clear();
+		session_remove_ne();
+	}
+	if (s && !s->active) {
+		session_clear_wake(s);
+		session_clear_repost(s);
+		s->has_pend = 0;
+	}
 }
 int
 mak4_popup_session_ready(const struct mak4_popup_session *s)
@@ -443,7 +483,8 @@ mak4_popup_session_set_repost(void (*fn)(CGPoint, unsigned long, unsigned long,
                                          double, void *),
                               void *ctx)
 {
-	default_repost = fn, default_repost_ctx = ctx;
+	default_repost = fn;
+	default_repost_ctx = ctx;
 }
 const struct Mak4NativeEventCalls *
 mak4_popup_session_events(void)

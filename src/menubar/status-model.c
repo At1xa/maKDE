@@ -22,12 +22,13 @@ at_term(int d)
 {
 	CFStringRef r = CFStringCreateWithCString(
 		0, "mak4 custom status models", kCFStringEncodingUTF8);
-	if (r)
+	if (r) {
 		MV1(MC("NSProcessInfo", "processInfo"),
 		    d ? "disableAutomaticTermination:" :
 		        "enableAutomaticTermination:",
-		    id, (id)r),
-			CFRelease(r);
+		    id, (id)r);
+		CFRelease(r);
+	}
 }
 
 static struct mak4_hook awh, vsh, lyh;
@@ -118,8 +119,8 @@ dwin(id it, id w)
 	          0, NULL);
 	if (!m || m != class_getInstanceMethod(object_getClass(w), tm))
 		return 0;
-	return ((void (*)(id, SEL))objc_msgSend)(w, tm),
-	       ML(w, "windowNumber") == -1;
+	((void (*)(id, SEL))objc_msgSend)(w, tm);
+	return ML(w, "windowNumber") == -1;
 }
 
 static int
@@ -275,9 +276,9 @@ mak4_status_model_detach(void *w)
 	if (!w)
 		return;
 	rt = mak4_assoc(w, sel_registerName("mak4SM_"
-	                                    "root")),
+	                                    "root"));
 	ct = mak4_assoc(w, sel_registerName("mak4SM_"
-	                                    "cont")),
+	                                    "cont"));
 	mak4_setassoc(w,
 	              sel_registerName("mak4SM_"
 	                               "ctx"),
@@ -289,21 +290,22 @@ mak4_status_model_detach(void *w)
 	mak4_setassoc(w,
 	              sel_registerName("mak4SM_"
 	                               "root"),
-	              nil),
-		mak4_setassoc(w,
-		              sel_registerName("mak4SM_"
-		                               "cont"),
-		              nil);
+	              nil);
+	mak4_setassoc(w,
+	              sel_registerName("mak4SM_"
+	                               "cont"),
+	              nil);
 	if ((sv = mak4_assoc_pod(w,
 	                         sel_registerName("mak4SM_"
 	                                          "frame"),
-	                         sizeof(*sv), 0)))
-		f = *sv,
+	                         sizeof(*sv), 0))) {
+		f = *sv;
 		mak4_setassoc(w,
 		              sel_registerName("mak4SM_"
 		                               "frame"),
-		              nil),
+		              nil);
 		MV2(w, "setFrame:display:", CGRect, f, BOOL, NO);
+	}
 }
 
 int
@@ -343,7 +345,8 @@ mak4_status_model_attach(void *w, void *v)
 	                                   "root")) == v)
 		return MID(v, "window") == w;
 	mak4_status_model_detach(w);
-	f = mak4_frame(v), f.origin = CGPointZero;
+	f = mak4_frame(v);
+	f.origin = CGPointZero;
 	ct = mak4_ar(
 		MSG1(id, MC("NSView", "alloc"), "initWithFrame:", CGRect, f));
 	if (!ct || !(sv = mak4_assoc_pod(w,
@@ -351,27 +354,30 @@ mak4_status_model_attach(void *w, void *v)
 	                                                  "frame"),
 	                                 sizeof(*sv), 1)))
 		return 0;
-	*sv = mak4_frame(w),
+	*sv = mak4_frame(w);
 	mak4_setassoc(w,
 	              sel_registerName("mak4SM_"
 	                               "cont"),
-	              ct),
+	              ct);
 	mak4_setassoc(w,
 	              sel_registerName("mak4SM_"
 	                               "root"),
-	              v),
+	              v);
 	mak4_setassoc(w,
 	              sel_registerName("mak4SM_"
 	                               "ctx"),
 	              ((id)kCFBooleanTrue));
-	MV1(cnt, "addSubview:", id, ct), MV1(ct, "addSubview:", id, v);
+	MV1(cnt, "addSubview:", id, ct);
+	MV1(ct, "addSubview:", id, v);
 	MV1(v, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, NO);
 	for (i = 0; i < 4; i++)
 		c[i] = MSG1(id, MID(v, an[i]), "constraintEqualToAnchor:", id,
 		            MID(ct, an[i]));
 	if (!(act = CFArrayCreate(NULL, (const void **)c, 4,
-	                          &kCFTypeArrayCallBacks)))
-		return mak4_status_model_detach(w), 0;
+	                          &kCFTypeArrayCallBacks))) {
+		mak4_status_model_detach(w);
+		return 0;
+	}
 	CFAutorelease(act);
 	MV1(CLS("NSLayoutConstraint"), "activateConstraints:", id, (id)act);
 	return MID(v, "window") == w && ML(w, "windowNumber") == -1 ?
@@ -388,7 +394,7 @@ mak4_status_model_place(void *w, double x, double y, double wd, double ht)
 	if (!mak4_status_model_context(w))
 		return;
 	rt = mak4_assoc(w, sel_registerName("mak4SM_"
-	                                    "root")),
+	                                    "root"));
 	ct = mak4_assoc(w, sel_registerName("mak4SM_"
 	                                    "cont"));
 	if (!CGRectEqualToRect(mak4_frame(w), t))
@@ -435,7 +441,9 @@ mak4_status_model_input(void *v, double *x, double *y)
 		return 0;
 	p = MSG2(CGPoint, v, "convertPoint:toView:", CGPoint,
 	         CGPointMake(*x, *y), id, nil);
-	return *x = p.x, *y = p.y, 1;
+	*x = p.x;
+	*y = p.y;
+	return 1;
 }
 
 void
@@ -473,7 +481,7 @@ mak4_status_model_align(void *v, double x, double y)
 	if (!mak4_status_model_context(w))
 		return;
 	ct = mak4_assoc(w, sel_registerName("mak4SM_"
-	                                    "cont")),
+	                                    "cont"));
 	nx = mak4_frame(ct);
 	nx.origin = CGPointMake(x, y);
 	mak4_set_frame_if(ct, nx);
@@ -500,9 +508,12 @@ mak4_status_model_hold(void *val)
 	} else if (imp != (IMP)h_aw) {
 		return 0;
 	}
-	if (!term)
-		at_term(1), term = 1;
-	return mak4_status_model_pause(w), 1;
+	if (!term) {
+		at_term(1);
+		term = 1;
+	}
+	mak4_status_model_pause(w);
+	return 1;
 }
 
 void *
@@ -512,13 +523,17 @@ mak4_status_model_create(void *it)
 	if (!it || !pthread_main_np() || !mak4_status_contract() ||
 	    !(w = MC("NSStatusBarWindow", "alloc")))
 		return NULL;
-	if (!mak4_status_model_hold(w))
-		return MV(w, "release"), NULL;
+	if (!mak4_status_model_hold(w)) {
+		MV(w, "release");
+		return NULL;
+	}
 	if (!(w = mak4_ar(MSG1(id, w, "initForStatusItem:", id, (id)it))))
 		return NULL;
 	if (ML(w, "windowNumber") != -1 &&
-	    (mak4_status_model_dispose(it, w), ML(w, "windowNumber") != -1))
-		return mak4_status_model_forget(w), NULL;
+	    (mak4_status_model_dispose(it, w), ML(w, "windowNumber") != -1)) {
+		mak4_status_model_forget(w);
+		return NULL;
+	}
 	return w;
 }
 
@@ -539,9 +554,9 @@ mak4_status_model_awake(void *w)
 {
 	if (!w || !mak4_assoc(w, sel_registerName("mak4StatusModelPaused")))
 		return;
-	mak4_status_model_detach(w),
-		mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"),
-		              (id)kCFBooleanFalse);
+	mak4_status_model_detach(w);
+	mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"),
+	              (id)kCFBooleanFalse);
 	if (awh.original)
 		((void (*)(id, SEL))awh.original)(
 			w, sel_registerName("_commonAwake"));
@@ -559,17 +574,20 @@ mak4_status_model_pause(void *w)
 void
 mak4_status_model_forget(void *w)
 {
-	mak4_status_model_detach(w),
-		mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"),
-		              nil);
+	mak4_status_model_detach(w);
+	mak4_setassoc(w, sel_registerName("mak4StatusModelPaused"), nil);
 }
 
 void
 mak4_status_model_unhook(void)
 {
-	mak4_hook_remove(&lyh), mak4_hook_remove(&vsh), mak4_hook_remove(&awh);
-	if (term)
-		at_term(0), term = 0;
+	mak4_hook_remove(&lyh);
+	mak4_hook_remove(&vsh);
+	mak4_hook_remove(&awh);
+	if (term) {
+		at_term(0);
+		term = 0;
+	}
 }
 
 int

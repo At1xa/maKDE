@@ -22,7 +22,9 @@ mak4_status_canvas_clear(struct Mak4StatusCanvas *c)
 {
 	if (c->context)
 		CGContextRelease(c->context);
-	CFR(c->spare), CFR(c->bitmap), memset(c, 0, sizeof(*c));
+	CFR(c->spare);
+	CFR(c->bitmap);
+	memset(c, 0, sizeof(*c));
 }
 
 void
@@ -30,7 +32,8 @@ mak4_status_canvas_recycle(struct Mak4StatusCanvas *c, IOSurfaceRef s)
 {
 	if (s)
 		CFRetain(s);
-	CFR(c->spare), c->spare = s;
+	CFR(c->spare);
+	c->spare = s;
 }
 
 CGContextRef
@@ -60,12 +63,14 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *c, size_t w, size_t h)
 		c->context = ctx;
 		fresh = 1;
 	}
-	CGContextSaveGState(ctx), CGContextBeginPath(ctx);
+	CGContextSaveGState(ctx);
+	CGContextBeginPath(ctx);
 	CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
 	CGContextSetTextPosition(ctx, 0, 0);
 	if (!fresh)
 		CGContextClearRect(ctx, CGRectMake(0, 0, w, h));
-	return c->drawing = 1, ctx;
+	c->drawing = 1;
+	return ctx;
 }
 
 IOSurfaceRef
@@ -78,9 +83,12 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *c, IOSurfaceRef cur)
 	int eq;
 	if (!c->drawing)
 		return NULL;
-	CGContextFlush(ctx), CGContextRestoreGState(ctx), c->drawing = 0;
-	w = CGBitmapContextGetWidth(ctx), h = CGBitmapContextGetHeight(ctx);
-	r = CGBitmapContextGetBytesPerRow(ctx),
+	CGContextFlush(ctx);
+	CGContextRestoreGState(ctx);
+	c->drawing = 0;
+	w = CGBitmapContextGetWidth(ctx);
+	h = CGBitmapContextGetHeight(ctx);
+	r = CGBitmapContextGetBytesPerRow(ctx);
 	px = CGBitmapContextGetData(ctx);
 	if (SOK(cur, w, h, r)) {
 		if (IOSurfaceLock(cur, kIOSurfaceLockReadOnly, NULL))
@@ -91,13 +99,18 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *c, IOSurfaceRef cur)
 		if (eq)
 			return (IOSurfaceRef)CFRetain(cur);
 	}
-	s = c->spare, c->spare = NULL;
-	if (s && !SOK(s, w, h, r))
-		CFRelease(s), s = NULL;
+	s = c->spare;
+	c->spare = NULL;
+	if (s && !SOK(s, w, h, r)) {
+		CFRelease(s);
+		s = NULL;
+	}
 	if (!s && !(s = mak4_status_pixels_create(w, h)))
 		return NULL;
-	if (!SOK(s, w, h, r) || IOSurfaceLock(s, 0, NULL))
-		return CFRelease(s), (IOSurfaceRef)NULL;
+	if (!SOK(s, w, h, r) || IOSurfaceLock(s, 0, NULL)) {
+		CFRelease(s);
+		return (IOSurfaceRef)NULL;
+	}
 	memcpy(IOSurfaceGetBaseAddress(s), px, r * h);
 	return IOSurfaceUnlock(s, 0, NULL) ?
 	               (CFRelease(s), (IOSurfaceRef)NULL) :
@@ -142,11 +155,14 @@ dims_ok(CGFloat w, CGFloat h, CGFloat sc, size_t *ow, size_t *oh)
 	if (!isfinite(sc) || sc <= 0 || !isfinite(w) || !isfinite(h) ||
 	    w <= 0 || h <= 0)
 		return 0;
-	pw = ceil(w * sc), ph = ceil(h * sc);
+	pw = ceil(w * sc);
+	ph = ceil(h * sc);
 	if (!isfinite(pw) || !isfinite(ph) || pw <= 0 || ph <= 0 ||
 	    pw > UINT32_MAX / 4 || ph > UINT32_MAX)
 		return 0;
-	return *ow = (size_t)pw, *oh = (size_t)ph, 1;
+	*ow = (size_t)pw;
+	*oh = (size_t)ph;
+	return 1;
 }
 
 static id
@@ -159,7 +175,8 @@ bmprep(struct Mak4StatusCanvas *c, CGSize sz, CGFloat sc)
 	if (!dims_ok(sz.width, sz.height, sc, &sw, &sh) ||
 	    !mak4_status_pixels_row(sw, sh))
 		return 0;
-	w = (long)sw, h = (long)sh;
+	w = (long)sw;
+	h = (long)sh;
 	if (r && ML(r, "pixelsWide") == w && ML(r, "pixelsHigh") == h &&
 	    CGSizeEqualToSize(MSG(CGSize, r, "size"), sz))
 		return (b = MSG(unsigned char *, r, "bitmapData")) ?
@@ -176,7 +193,9 @@ bmprep(struct Mak4StatusCanvas *c, CGSize sz, CGFloat sc)
 			"bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:"
 			"colorSpaceName:bytesPerRow:bitsPerPixel:"),
 		NULL, w, h, 8, 4, YES, NO, STR("NSDeviceRGBColorSpace"), 0, 0);
-	return MV1(r, "setSize:", CGSize, sz), CFR(c->bitmap), c->bitmap = r;
+	MV1(r, "setSize:", CGSize, sz);
+	CFR(c->bitmap);
+	return c->bitmap = r;
 }
 
 struct draw_ctx {
@@ -203,14 +222,17 @@ draw_view(void *raw)
 		if (MB(d->rt, "wantsUpdateLayer"))
 			MV(d->rt, "updateLayer");
 	}
-	b = mak4_bounds(d->v), sz = b.size;
+	b = mak4_bounds(d->v);
+	sz = b.size;
 	if (!isfinite(sz.width) || !isfinite(sz.height) ||
 	    !dims_ok(d->w, d->h, d->sc, &pw, &ph))
 		return;
 	ly = !d->rt || MB(d->v, "wantsUpdateLayer");
 	ca = ly && d->rt && mak4_count(MID(d->v, "subviews"));
-	if (!ca && d->c->bitmap)
-		CFRelease(d->c->bitmap), d->c->bitmap = NULL;
+	if (!ca && d->c->bitmap) {
+		CFRelease(d->c->bitmap);
+		d->c->bitmap = NULL;
+	}
 	if (!(cg = mak4_status_canvas_begin(d->c, pw, ph)))
 		return;
 	pl = tray_content_rect(CGSizeMake(d->w, d->h), sz, d->sc);
@@ -221,19 +243,20 @@ draw_view(void *raw)
 			MV2(d->v,
 			    "cacheDisplayInRect:toBitmapImageRep:", CGRect, b,
 			    id, rep);
-			if ((im = MSG(CGImageRef, rep, "CGImage")))
-				CGContextTranslateCTM(cg, 0, sz.height),
-					CGContextScaleCTM(cg, 1, -1),
-					CGContextDrawImage(
-						cg,
-						CGRectMake(0, 0, sz.width,
-						           sz.height),
-						im);
+			if ((im = MSG(CGImageRef, rep, "CGImage"))) {
+				CGContextTranslateCTM(cg, 0, sz.height);
+				CGContextScaleCTM(cg, 1, -1);
+				CGContextDrawImage(
+					cg,
+					CGRectMake(0, 0, sz.width, sz.height),
+					im);
+			}
 		}
 	} else if (ly) {
-		if (MB(d->v, "isFlipped"))
-			CGContextTranslateCTM(cg, 0, sz.height),
-				CGContextScaleCTM(cg, 1, -1);
+		if (MB(d->v, "isFlipped")) {
+			CGContextTranslateCTM(cg, 0, sz.height);
+			CGContextScaleCTM(cg, 1, -1);
+		}
 		MV1(MID(d->v, "layer"), "renderInContext:", CGContextRef, cg);
 	} else {
 		gc = MSG2(id, CLS("NSGraphicsContext"),
@@ -242,12 +265,13 @@ draw_view(void *raw)
 		MV2(d->v, "displayRectIgnoringOpacity:inContext:", CGRect, b,
 		    id, gc);
 	}
-	if (d->hl)
-		CGContextFlush(cg), mak4_status_pixels_highlight(
-					    CGBitmapContextGetData(cg),
-					    CGBitmapContextGetBytesPerRow(cg),
-					    CGBitmapContextGetWidth(cg),
-					    CGBitmapContextGetHeight(cg));
+	if (d->hl) {
+		CGContextFlush(cg);
+		mak4_status_pixels_highlight(CGBitmapContextGetData(cg),
+		                             CGBitmapContextGetBytesPerRow(cg),
+		                             CGBitmapContextGetWidth(cg),
+		                             CGBitmapContextGetHeight(cg));
+	}
 	d->res = mak4_status_canvas_finish(d->c, d->cur);
 }
 
@@ -262,5 +286,6 @@ mak4_status_render_cached(struct Mak4StatusCanvas *c, id rt, id v, CGFloat w,
 		CFRetain(cur);
 	if (mak4_try(draw_view, &d))
 		mak4_status_canvas_clear(c);
-	return CFR(cur), d.res;
+	CFR(cur);
+	return d.res;
 }

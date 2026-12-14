@@ -53,8 +53,11 @@ fmsg(const char *fmt, ...)
 {
 	va_list ap;
 	fprintf(stderr, "%s: ", CFG->rt);
-	va_start(ap, fmt), vfprintf(stderr, fmt, ap), va_end(ap);
-	return fputc('\n', stderr), 1;
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	return 1;
 }
 static int
 sctl(const char *p, pid_t pid, const char *c, const char *a, int live,
@@ -186,9 +189,11 @@ restore_scan(pid_t pid, const char *sel, const char *cmd, const char *arg,
 			continue;
 		if ((rc = sctl(cand, pid, cmd, arg, 1, rep, rsz, eb, esz)) > 0)
 			break;
-		rc = 0, eb[0] = '\0';
+		rc = 0;
+		eb[0] = '\0';
 	}
-	return closedir(dp), rc;
+	closedir(dp);
+	return rc;
 }
 static int
 apply(pid_t pid, const char *nm, const char *cmd)
@@ -243,8 +248,10 @@ apply(pid_t pid, const char *nm, const char *cmd)
 		if (is_res && o.state != MAK4_OWNER_LOADED) {
 			rc = restore_scan(pid, sel, cmd, arg, rep, sizeof(rep),
 			                  eb, sizeof(eb));
-			if (rc <= 0 && unsent(&o, nm, cmd, 0, ""))
-				return unlink(rec), 1;
+			if (rc <= 0 && unsent(&o, nm, cmd, 0, "")) {
+				unlink(rec);
+				return 1;
+			}
 		}
 		if (!rc && is_set && need_offer && !offered) {
 			char leb[512] = "";
@@ -273,7 +280,9 @@ apply(pid_t pid, const char *nm, const char *cmd)
 			EFAIL("cannot record menu owner: %s", strerror(errno));
 	} else if (ok && is_res)
 		unlink(rec);
-	return printf("%s [%d]: %s", nm, (int)pid, rep), fflush(stdout), ok;
+	printf("%s [%d]: %s", nm, (int)pid, rep);
+	fflush(stdout);
+	return ok;
 fail:
 	if (unsent(&o, nm, cmd, !strncmp(eb, "runtime unavailable:", 20),
 	           eb)) {
@@ -286,7 +295,8 @@ fail:
 		              "command.\n",
 		              nm, (int)pid),
 		       1;
-	return fprintf(stderr, "%s [%d]: %s\n", nm, (int)pid, eb), 0;
+	fprintf(stderr, "%s [%d]: %s\n", nm, (int)pid, eb);
+	return 0;
 }
 static void
 wadd(const struct mak4_owner_app *app, int init)
@@ -316,10 +326,10 @@ main(int argc, char **argv)
 	char src[PATH_MAX], eb[512];
 	int st = 1, f, bit = CFG->cap ? 2 : 1;
 	size_t i, n;
-	if (argc < 3)
-		return fprintf(stderr, "usage: %s ROOT %s\n", CFG->rt,
-		               CFG->use),
-		       2;
+	if (argc < 3) {
+		fprintf(stderr, "usage: %s ROOT %s\n", CFG->rt, CFG->use);
+		return 2;
+	}
 	for (v = argv[2], i = 0; i < 6; i++)
 		if (EQ(v, vs[i].v) && (vs[i].m & bit))
 			cmd = vs[i].c;
@@ -373,7 +383,9 @@ main(int argc, char **argv)
 		                      kCFRunLoopCommonModes, ^{
 					mak4_panel_ready();
 				      });
-		mak4_owner_relief_sched(), CFRunLoopRun(), st = 0;
+		mak4_owner_relief_sched();
+		CFRunLoopRun();
+		st = 0;
 		goto out;
 	}
 	if (argc >= 4 && (EQ(argv[3], "--pids") || EQ(argv[3], "--pid"))) {

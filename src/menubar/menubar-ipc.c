@@ -28,12 +28,15 @@ static pid_t own_pid;
 static void
 port_clear(size_t i, int inv)
 {
-	if (pc[i].name)
-		CFRelease(pc[i].name), pc[i].name = NULL;
+	if (pc[i].name) {
+		CFRelease(pc[i].name);
+		pc[i].name = NULL;
+	}
 	if (pc[i].port) {
 		if (inv)
 			CFMessagePortInvalidate(pc[i].port);
-		CFRelease(pc[i].port), pc[i].port = NULL;
+		CFRelease(pc[i].port);
+		pc[i].port = NULL;
 	}
 }
 
@@ -47,10 +50,12 @@ port_find(CFStringRef nm, size_t *slot, size_t *old)
 			if (*slot == PC_CAP)
 				*slot = i;
 		} else if (CFEqual(pc[i].name, nm)) {
-			if (CFMessagePortIsValid(pc[i].port))
-				return pc[i].used = ++pc_clk,
-				       (CFMessagePortRef)CFRetain(pc[i].port);
-			port_clear(i, 1), *slot = i;
+			if (CFMessagePortIsValid(pc[i].port)) {
+				pc[i].used = ++pc_clk;
+				return (CFMessagePortRef)CFRetain(pc[i].port);
+			}
+			port_clear(i, 1);
+			*slot = i;
 			break;
 		} else if (*old == PC_CAP || pc[i].used < pc[*old].used)
 			*old = i;
@@ -67,22 +72,29 @@ port_get(CFStringRef nm)
 	if (!nm)
 		return NULL;
 	pthread_mutex_lock(&pc_lk);
-	if ((pt = port_find(nm, &slot, &old)))
-		return pthread_mutex_unlock(&pc_lk), pt;
+	if ((pt = port_find(nm, &slot, &old))) {
+		pthread_mutex_unlock(&pc_lk);
+		return pt;
+	}
 	pthread_mutex_unlock(&pc_lk);
 	if (!(pt = CFMessagePortCreateRemote(NULL, nm)))
 		return NULL;
 	if (!(cp = CFStringCreateCopy(NULL, nm)))
 		return pt;
 	pthread_mutex_lock(&pc_lk);
-	if ((ex = port_find(cp, &slot, &old)))
-		return pthread_mutex_unlock(&pc_lk), CFRelease(cp),
-		       CFRelease(pt), ex;
+	if ((ex = port_find(cp, &slot, &old))) {
+		pthread_mutex_unlock(&pc_lk);
+		CFRelease(cp);
+		CFRelease(pt);
+		return ex;
+	}
 	if (slot == PC_CAP)
 		port_clear((slot = old), 1);
-	pc[slot].name = cp, pc[slot].port = (CFMessagePortRef)CFRetain(pt);
+	pc[slot].name = cp;
+	pc[slot].port = (CFMessagePortRef)CFRetain(pt);
 	pc[slot].used = ++pc_clk;
-	return pthread_mutex_unlock(&pc_lk), pt;
+	pthread_mutex_unlock(&pc_lk);
+	return pt;
 }
 
 static void
@@ -108,8 +120,11 @@ port_cache_fini(void)
 	pthread_mutex_lock(&pc_lk);
 	for (i = 0; i < PC_CAP; i++)
 		port_clear(i, 0);
-	if (own_pt)
-		CFRelease(own_pt), own_pt = NULL, own_pid = 0;
+	if (own_pt) {
+		CFRelease(own_pt);
+		own_pt = NULL;
+		own_pid = 0;
+	}
 	pthread_mutex_unlock(&pc_lk);
 }
 
@@ -130,7 +145,8 @@ mak4_control_name(const char *p, int pid)
 		return NULL;
 	nm = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.mak4.menu.%@.%d"),
 	                              t, pid);
-	return CFRelease(t), nm;
+	CFRelease(t);
+	return nm;
 }
 
 static CFStringRef
@@ -151,8 +167,10 @@ port_send(CFStringRef nm, SInt32 msgid, CFDataRef req, double st, double rt,
 	for (attempt = 0; attempt < 2; attempt++) {
 		CFMessagePortRef pt = port_get(nm);
 		int bad;
-		if (!pt)
-			return *found = 0, 0;
+		if (!pt) {
+			*found = 0;
+			return 0;
+		}
 		*found = 1;
 		r = CFMessagePortSendRequest(pt, msgid, req, st, rt, mode,
 		                             rep);
@@ -163,8 +181,10 @@ port_send(CFStringRef nm, SInt32 msgid, CFDataRef req, double st, double rt,
 		CFRelease(pt);
 		if (r == kCFMessagePortSuccess || !bad || attempt)
 			break;
-		if (rep && *rep)
-			CFRelease(*rep), *rep = NULL;
+		if (rep && *rep) {
+			CFRelease(*rep);
+			*rep = NULL;
+		}
 	}
 	return r;
 }
@@ -186,8 +206,10 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 	    !(req = CFDataCreateMutable(NULL, (CFIndex)(n = al + bl + 2))))
 		return rel ? CFRelease(nm) : (void)0,
 		       rep ? kCFMessagePortTransportError : 0;
-	CFDataSetLength(req, (CFIndex)n), p = CFDataGetMutableBytePtr(req);
-	memcpy(p, c, al + 1), memcpy(p + al + 1, a, bl + 1);
+	CFDataSetLength(req, (CFIndex)n);
+	p = CFDataGetMutableBytePtr(req);
+	memcpy(p, c, al + 1);
+	memcpy(p + al + 1, a, bl + 1);
 	r = port_send(nm, 0, req, rep ? 5 : 0, rep ? 15 : 0,
 	              rep ? kCFRunLoopDefaultMode : NULL, rep, &found);
 	if (rel)
@@ -198,8 +220,10 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 	if (!rep)
 		return r == kCFMessagePortSuccess;
 	if (r != kCFMessagePortSuccess || !*rep) {
-		if (*rep)
-			CFRelease(*rep), *rep = NULL;
+		if (*rep) {
+			CFRelease(*rep);
+			*rep = NULL;
+		}
 		return r ? r : kCFMessagePortTransportError;
 	}
 	return 1;
@@ -222,7 +246,8 @@ recv_cb(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 	void *pool = objc_autoreleasePoolPush();
 	(void)pt, (void)mid;
 	if (n >= 2) {
-		b = (const char *)CFDataGetBytePtr(d), e = b + n;
+		b = (const char *)CFDataGetBytePtr(d);
+		e = b + n;
 		sep = memchr(b, 0, (size_t)n);
 		if (sep && sep < e - 1 &&
 		    memchr(sep + 1, 0, (size_t)(e - sep - 1)) == e - 1)
@@ -231,7 +256,8 @@ recv_cb(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 	if (!rep)
 		rep = "ERROR: menu runtime returned no reply.\n";
 	out = CFDataCreate(NULL, (const UInt8 *)rep, (CFIndex)strlen(rep));
-	return objc_autoreleasePoolPop(pool), out;
+	objc_autoreleasePoolPop(pool);
+	return out;
 }
 
 CFMessagePortRef
@@ -256,11 +282,13 @@ mak4_menu_control_listen(const void *img,
 	for (i = 0; i < 2; i++) {
 		CFStringRef m = CFStringCreateWithCString(
 			NULL, extra[i], kCFStringEncodingUTF8);
-		if (m)
-			CFRunLoopAddSource(CFRunLoopGetMain(), s, m),
-				CFRelease(m);
+		if (m) {
+			CFRunLoopAddSource(CFRunLoopGetMain(), s, m);
+			CFRelease(m);
+		}
 	}
-	return CFRelease(s), pt;
+	CFRelease(s);
+	return pt;
 }
 
 const char *
@@ -275,7 +303,9 @@ mak4_command_reply(const char *nm, const char *txt)
 		abort();
 	td = (CFMutableDictionaryRef)MID(MC("NSThread", "currentThread"),
 	                                 "threadDictionary");
-	CFDictionarySetValue(td, k, d), CFRelease(k), CFRelease(d);
+	CFDictionarySetValue(td, k, d);
+	CFRelease(k);
+	CFRelease(d);
 	return (const char *)CFDataGetBytePtr(d);
 }
 

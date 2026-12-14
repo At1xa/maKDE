@@ -63,8 +63,9 @@ on_ev(id o, SEL s, id e)
 int
 mak4_native_events_remove(void)
 {
-	return act = 0, memset(&cb, 0, sizeof(cb)),
-	       mak4_hook_table_remove(hk, 6);
+	act = 0;
+	memset(&cb, 0, sizeof(cb));
+	return mak4_hook_table_remove(hk, 6);
 }
 int
 mak4_native_events_install(const struct Mak4NativeEventCalls *c)
@@ -95,5 +96,6 @@ mak4_native_events_install(const struct Mak4NativeEventCalls *c)
 			return 0;
 	for (i = 0; i < 6; i++)
 		m[i] ? mak4_hook_install(&hk[i], m[i], im[i]) : (void)0;
-	return cb = *c, act = 1;
+	cb = *c;
+	return act = 1;
 }

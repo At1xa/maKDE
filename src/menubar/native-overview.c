@@ -41,11 +41,13 @@ probe(AXUIElementRef app)
 			    (AXUIElementRef)CFArrayGetValueAtIndex(
 				    (CFArrayRef)c, i),
 			    kAXSubroleAttribute, &s),
-		    s)
+		    s) {
 			on = CFEqual(s, CFSTR("AXMissionControlGroup")) ||
-			     CFEqual(s, CFSTR("AXExposeWindowGroup")),
+			     CFEqual(s, CFSTR("AXExposeWindowGroup"));
 			CFRelease(s);
-	return CFRelease(c), on;
+		}
+	CFRelease(c);
+	return on;
 }
 static int
 add_notifs(AXObserverRef obs, AXUIElementRef app, Ov *o)
@@ -79,7 +81,9 @@ pend_take(struct ov_pend *p)
 		;
 	if (*lk)
 		*lk = p->next;
-	return o = p->o, free(p), o;
+	o = p->o;
+	free(p);
+	return o;
 }
 static void
 stop_src(Ov *o)
@@ -88,14 +92,19 @@ stop_src(Ov *o)
 	for (p = pend; p; p = p->next)
 		if (p->o == o)
 			p->o = NULL;
-	o->generation++, o->pid = 0;
-	if (o->observer)
+	o->generation++;
+	o->pid = 0;
+	if (o->observer) {
 		CFRunLoopRemoveSource(CFRunLoopGetMain(),
 		                      AXObserverGetRunLoopSource(o->observer),
-		                      kCFRunLoopCommonModes),
-			CFRelease(o->observer), o->observer = 0;
-	if (o->application)
-		CFRelease(o->application), o->application = 0;
+		                      kCFRunLoopCommonModes);
+		CFRelease(o->observer);
+		o->observer = 0;
+	}
+	if (o->application) {
+		CFRelease(o->application);
+		o->application = 0;
+	}
 }
 static void
 ov_probe_async(Ov *o, unsigned int g)
@@ -135,14 +144,17 @@ mak4_overview_refresh(Ov *o, int sync)
 		;
 	if (cur && ((cur == o->pid && o->observer) || (!sync && p)))
 		return;
-	stop_src(o), UPD(o, 0);
+	stop_src(o);
+	UPD(o, 0);
 	if (!cur || AXObserverCreate(cur, rcv, &obs) || !obs)
 		return;
 	if (!(app = AXUIElementCreateApplication(cur)))
 		return CFRelease(obs);
 	AXUIElementSetMessagingTimeout(app, .2f);
 	if (sync) {
-		o->pid = cur, o->observer = obs, o->application = app;
+		o->pid = cur;
+		o->observer = obs;
+		o->application = app;
 		if (!add_notifs(obs, app, o))
 			return stop_src(o);
 		return CFRunLoopAddSource(CFRunLoopGetMain(),
@@ -150,8 +162,10 @@ mak4_overview_refresh(Ov *o, int sync)
 		                          kCFRunLoopCommonModes),
 		       probe(app) ? UPD(o, 1) : (void)0;
 	}
-	if (g = o->generation, !(p = pend_add(o, cur)))
-		return CFRelease(obs), CFRelease(app);
+	if (g = o->generation, !(p = pend_add(o, cur))) {
+		CFRelease(obs);
+		return CFRelease(app);
+	}
 	dispatch_async(
 		dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
 		  int ok = add_notifs(obs, app, o);
@@ -171,6 +185,9 @@ mak4_overview_refresh(Ov *o, int sync)
 void
 mak4_overview_stop(Ov *o)
 {
-	if (o)
-		stop_src(o), mak4_assign_block(&o->changed, 0), o->showing = 0;
+	if (o) {
+		stop_src(o);
+		mak4_assign_block(&o->changed, 0);
+		o->showing = 0;
+	}
 }

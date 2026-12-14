@@ -124,7 +124,8 @@ style_state(struct mak4_style_cfg *c, int st)
 			scfg = *c;
 		__atomic_store_n(&sstate, st, __ATOMIC_RELEASE);
 	}
-	return pthread_mutex_unlock(&slk), prev;
+	pthread_mutex_unlock(&slk);
+	return prev;
 }
 static int
 nv(id v, double *x)
@@ -136,11 +137,20 @@ void
 mak4_style_defaults(struct mak4_style_cfg *c)
 {
 	memset(c, 0, sizeof(*c));
-	c->bg[0] = 0.16, c->bg[1] = 0.18, c->bg[2] = 0.20, c->bg[3] = 1;
-	c->fg[0] = c->fg[1] = c->fg[2] = 0.94, c->fg[3] = 1;
-	c->accent[0] = 0.24, c->accent[1] = 0.68, c->accent[2] = 0.91;
-	c->accent[3] = 1, c->border[0] = c->border[1] = c->border[2] = 1;
-	c->border[3] = 0.12, c->border_width = c->opacity = -1, c->dark = 1;
+	c->bg[0] = 0.16;
+	c->bg[1] = 0.18;
+	c->bg[2] = 0.20;
+	c->bg[3] = 1;
+	c->fg[0] = c->fg[1] = c->fg[2] = 0.94;
+	c->fg[3] = 1;
+	c->accent[0] = 0.24;
+	c->accent[1] = 0.68;
+	c->accent[2] = 0.91;
+	c->accent[3] = 1;
+	c->border[0] = c->border[1] = c->border[2] = 1;
+	c->border[3] = 0.12;
+	c->border_width = c->opacity = -1;
+	c->dark = 1;
 }
 double
 mak4_style_effective_alpha(const struct mak4_style_cfg *c)
@@ -256,9 +266,10 @@ mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
 		         (i == 9 ? (x != 0 && x != 1) :
 		                   (x != 0 && (x < K[i].lo || x > K[i].hi))))
 			e = "style-set value out of range";
-		else if (i == 9)
-			c.dark = (int)x, c.dark_explicit = 1;
-		else
+		else if (i == 9) {
+			c.dark = (int)x;
+			c.dark_explicit = 1;
+		} else
 			memcpy((char *)&c + K[i].off, &x, sizeof(x));
 	}
 	objc_autoreleasePoolPop(pool);
@@ -267,10 +278,12 @@ mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
 	if (!c.dark_explicit)
 		c.dark = (0.2126 * c.bg[0] + 0.7152 * c.bg[1] +
 		          0.0722 * c.bg[2]) < 0.5;
-	if (!c.has_border && !c.dark)
-		c.border[0] = c.border[1] = c.border[2] = 0,
+	if (!c.has_border && !c.dark) {
+		c.border[0] = c.border[1] = c.border[2] = 0;
 		c.border[3] = 0.12;
-	return *out = c, 1;
+	}
+	*out = c;
+	return 1;
 }
 
 /* Matches WSCAContextScopeTransaction commit protocol for local CAContext. */
@@ -279,14 +292,17 @@ ws_tx(int commit, void *ctx)
 {
 	id tx = CLS("CATransaction"), ca = NULL;
 	CFArrayRef a;
-	if (!commit)
-		return mak4_tx_begin(),
-		       SETR(tx, "setDisableSignPosts:", BOOL, YES);
+	if (!commit) {
+		mak4_tx_begin();
+		return SETR(tx, "setDisableSignPosts:", BOOL, YES);
+	}
 	if (ctx && (memcpy(&ca, (const char *)ctx + 0x10, sizeof(ca)), ca) &&
 	    mak4_responds(tx, "setCommittingContexts:") &&
 	    (a = CFArrayCreate(NULL, (const void **)&ca, 1,
-	                       &kCFTypeArrayCallBacks)))
-		MV1(tx, "setCommittingContexts:", id, (id)a), CFRelease(a);
+	                       &kCFTypeArrayCallBacks))) {
+		MV1(tx, "setCommittingContexts:", id, (id)a);
+		CFRelease(a);
+	}
 	mak4_tx_commit();
 }
 static id
@@ -321,11 +337,13 @@ l_op(id p, const char *tag, const char *cls, int at0, CGRect f, double sc,
 cfg:
 	MV1(sub, "setFrame:", CGRect, f);
 	MV1(sub, "setContentsScale:", double, sc);
-	if (rgb)
-		col = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], a),
-		MV1(sub, "setBackgroundColor:", CGColorRef, col),
+	if (rgb) {
+		col = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], a);
+		MV1(sub, "setBackgroundColor:", CGColorRef, col);
 		CGColorRelease(col);
-	return MV1(sub, "setHidden:", BOOL, NO), sub;
+	}
+	MV1(sub, "setHidden:", BOOL, NO);
+	return sub;
 }
 static void
 layer_state(id l, int hide, int zop)
@@ -342,10 +360,12 @@ layer_state(id l, int hide, int zop)
 			st->hid = MB(l, "isHidden") != 0,
 			st->has_op = zop != 0,
 			st->op = zop ? MSG(float, l, "opacity") : 0;
-	} else if ((st = mak4_assoc_pod(l, k, sizeof(*st), 0)))
-		h = st->hid, zop = st->has_op, op = st->op,
+	} else if ((st = mak4_assoc_pod(l, k, sizeof(*st), 0))) {
+		h = st->hid;
+		zop = st->has_op;
+		op = st->op;
 		mak4_setassoc(l, k, nil);
-	else
+	} else
 		return;
 	MV1(l, "setHidden:", BOOL, h != 0);
 	if (zop)
@@ -365,7 +385,8 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 			sc = rsc >= 1.5f ? 2.0 : 1.0;
 	for (i = 0; i < 5; i++)
 		layer_state(r->l[i], 1, i == 2);
-	rb = mak4_bounds(r->root), flp = MB(r->root, "isGeometryFlipped");
+	rb = mak4_bounds(r->root);
+	flp = MB(r->root, "isGeometryFlipped");
 	h = c->height > 0 ? c->height : rb.size.height;
 	fr = CGRectMake(0, !flp && rb.size.height > h ? rb.size.height - h : 0,
 	                rb.size.width, h);
@@ -420,8 +441,8 @@ style_ctx_sync(void *ctx, int k, int mode, int cidx)
 	if (!ctx)
 		goto out;
 	p = objc_autoreleasePoolPush();
-	memset(&r, 0, sizeof(r)),
-		memcpy(&r.root, (const char *)ctx + o[0], sizeof(r.root));
+	memset(&r, 0, sizeof(r));
+	memcpy(&r.root, (const char *)ctx + o[0], sizeof(r.root));
 	for (i = 0; i < 4; i++)
 		memcpy(&r.l[i], (const char *)ctx + o[1 + i], sizeof(r.l[i]));
 	if ((memcpy(&aux, (const char *)ctx + o[5], sizeof(aux)), aux))
@@ -529,8 +550,8 @@ mak4_style_ctx_kind(void *ctx)
 		ptrauth_blend_discriminator(ctx, 0x540a));
 	if (!vt)
 		return -1;
-	memcpy(&s7, (const char *)vt + 0x38, sizeof(s7)),
-		u = ptrauth_strip(s7, ptrauth_key_function_pointer);
+	memcpy(&s7, (const char *)vt + 0x38, sizeof(s7));
+	u = ptrauth_strip(s7, ptrauth_key_function_pointer);
 	return S.hs[0] && u == (const void *)S.hs[0] ? 0 :
 	       S.hs[3] && u == (const void *)S.hs[3] ? 1 :
 	                                               -1;
@@ -560,11 +581,16 @@ resolve_sites(int bind, const char **err)
 		return 0;
 	if (!bind)
 		return 1;
-	for (i = 0; i < 8; i++)
-		S.hs[i] = f[i], memcpy(S.ho[i], ORIG[i], 16);
-	S.walk = w, S.reb = r, S.sreb = (void (*)(void *, uint64_t))SFN(f[8]);
-	return S.shd = (void (*)(void *))SFN(f[9]),
-	       S.opq = (void (*)(void *))SFN(f[10]), S.ok = 1;
+	for (i = 0; i < 8; i++) {
+		S.hs[i] = f[i];
+		memcpy(S.ho[i], ORIG[i], 16);
+	}
+	S.walk = w;
+	S.reb = r;
+	S.sreb = (void (*)(void *, uint64_t))SFN(f[8]);
+	S.shd = (void (*)(void *))SFN(f[9]);
+	S.opq = (void (*)(void *))SFN(f[10]);
+	return S.ok = 1;
 }
 int
 mak4_style_verify_skylight(const char **err)
@@ -576,8 +602,10 @@ count_hk(unsigned *tot)
 {
 	unsigned n = 0, t = 0, i;
 	for (i = 0; S.ok && i < 8; i++)
-		if (S.hs[i])
-			t++, n += owns(S.hs[i], HFN[i]) != 0;
+		if (S.hs[i]) {
+			t++;
+			n += owns(S.hs[i], HFN[i]) != 0;
+		}
 	if (tot)
 		*tot = t ? t : 5u;
 	return n;
@@ -641,11 +669,13 @@ report(FILE *out, unsigned ctxs)
 	if (!out)
 		return;
 	act = style_state(&c, -1);
-	if (!act && h)
-		return (void)fprintf(out,
-		                     "ERROR: native menu-bar style inactive "
-		                     "with %u/%u hooks still installed.\n",
-		                     h, tot);
+	if (!act && h) {
+		fprintf(out,
+		        "ERROR: native menu-bar style inactive "
+		        "with %u/%u hooks still installed.\n",
+		        h, tot);
+		return;
+	}
 	if (!act)
 		fprintf(out, "PASS: native menu-bar style native (0/%u hooks",
 		        tot);
@@ -686,19 +716,26 @@ style_set(const char *json, FILE *out)
 				return err;
 		}
 	style_state(&c, 1 | ((c.dark != 0) << 1));
-	if ((err = patch_all(1)))
-		return style_state(NULL, 0), (void)patch_all(0),
-		       (void)touch_spaces(0, 1), err;
-	return report(out, touch_spaces(1, 1)), NULL;
+	if ((err = patch_all(1))) {
+		style_state(NULL, 0);
+		(void)patch_all(0);
+		(void)touch_spaces(0, 1);
+		return err;
+	}
+	report(out, touch_spaces(1, 1));
+	return NULL;
 }
 static const char *
 style_restore(FILE *out)
 {
 	const char *e;
 	int was = style_state(NULL, 0);
-	if (!was && !count_hk(NULL))
-		return report(out, 0), NULL;
-	e = patch_all(0), (void)touch_spaces(0, 1);
+	if (!was && !count_hk(NULL)) {
+		report(out, 0);
+		return NULL;
+	}
+	e = patch_all(0);
+	(void)touch_spaces(0, 1);
 	return e ? e : (report(out, 0), NULL);
 }
 int
@@ -737,15 +774,18 @@ mak4_style_test_bind(const struct mak4_style_test_env *env)
 {
 	int i;
 	pthread_mutex_lock(&slk);
-	__atomic_store_n(&sstate, 0, __ATOMIC_RELEASE),
-		memset(&S, 0, sizeof(S));
+	__atomic_store_n(&sstate, 0, __ATOMIC_RELEASE);
+	memset(&S, 0, sizeof(S));
 	if (env) {
 		for (i = 0; i < 8; i++)
 			if ((S.hs[i] = env->sites[i]))
 				memcpy(S.ho[i], env->orig[i], 16);
-		S.walk = env->walk, S.sreb = env->set_rebuild;
-		S.reb = env->rebuild, S.shd = env->clear_shadow;
-		S.opq = env->update_opaque, S.ok = S.tb = 1;
+		S.walk = env->walk;
+		S.sreb = env->set_rebuild;
+		S.reb = env->rebuild;
+		S.shd = env->clear_shadow;
+		S.opq = env->update_opaque;
+		S.ok = S.tb = 1;
 	}
 	pthread_mutex_unlock(&slk);
 }

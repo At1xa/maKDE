@@ -39,7 +39,8 @@ tu64(const char **p, uint64_t lim, uint64_t *o, int sp)
 		return 0;
 	if (*s < '0' || *s > '9')
 		return 0;
-	errno = 0, v = strtoull(s, &e, 10);
+	errno = 0;
+	v = strtoull(s, &e, 10);
 	return e == s || errno || v > lim || !BND(*e) ? 0 :
 	                                                (*p = e, *o = v, 1);
 }
@@ -53,7 +54,8 @@ tdbl(const char **p, double *o)
 	if (*s++ != ' ' ||
 	    !((*s >= '0' && *s <= '9') || *s == '-' || *s == '+' || *s == '.'))
 		return 0;
-	errno = 0, v = strtod(s, &e);
+	errno = 0;
+	v = strtod(s, &e);
 	return e == s || errno || !isfinite(v) || !BND(*e) ?
 	               0 :
 	               (*p = e, *o = v, 1);
@@ -75,8 +77,10 @@ mak4_status_input_parse(const char *tx, struct mak4_status_input *out)
 	    !tdbl(&s, &in.deltaY))
 		return 0;
 	in.point = CGPointMake(x, y);
-	if (!*s)
-		return *out = in, 1;
+	if (!*s) {
+		*out = in;
+		return 1;
+	}
 	if (!tdbl(&s, &in.deltaX) || !tu64(&s, LONG_MAX, &n, 1))
 		return 0;
 	in.clicks = (long)n;
@@ -85,14 +89,17 @@ mak4_status_input_parse(const char *tx, struct mak4_status_input *out)
 	in.button = (long)n;
 	if (!tu64(&s, ULONG_MAX, &n, 1))
 		return 0;
-	in.flags = (unsigned long)n, in.hasflags = 1;
+	in.flags = (unsigned long)n;
+	in.hasflags = 1;
 	if (!tu64(&s, USHRT_MAX, &n, 1) || *s++ != ' ' || !*s || *s == ' ')
 		return 0;
-	in.keycode = (unsigned)n, in.charshex = s;
+	in.keycode = (unsigned)n;
+	in.charshex = s;
 	if (strcmp(s, "-") && (!(l = strspn(s, "0123456789abcdefABCDEF")) ||
 	                       l > 128 || l % 2 || s[l]))
 		return 0;
-	return *out = in, 1;
+	*out = in;
+	return 1;
 }
 
 static id
@@ -432,7 +439,8 @@ with_mouse_event(id v, long win, void (^sev)(id), BOOL (^fn)(void))
 			"pressure:"),
 		1UL, CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b)), 0UL,
 		mak4_uptime(), win, 0, 0L, 1L, 1.0f);
-	return sev(ev), fn();
+	sev(ev);
+	return fn();
 }
 
 static int

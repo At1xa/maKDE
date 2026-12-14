@@ -67,11 +67,12 @@ agentm(void)
 {
 	Class c = objc_getClass("MBMenuBarItemManager");
 	Method m;
-	if (!c)
+	if (!c) {
 		dlopen("/System/Library/PrivateFrameworks/MenuBarClientCore."
 		       "framework/MenuBarClientCore",
-		       RTLD_LAZY),
-			c = objc_getClass("MBMenuBarItemManager");
+		       RTLD_LAZY);
+		c = objc_getClass("MBMenuBarItemManager");
+	}
 	m = c ? class_getInstanceMethod(
 			c, sel_registerName("setItems:completionHandler:")) :
 	        0;
@@ -92,8 +93,10 @@ void
 mak4_native_titles_retire(id h)
 {
 	id w;
-	if (mak4_kind(h, RMB))
-		return MV(h, "clearAsMainMenuBar"), PUSH();
+	if (mak4_kind(h, RMB)) {
+		MV(h, "clearAsMainMenuBar");
+		return PUSH();
+	}
 	if (!mak4_kind(h, LDW))
 		return;
 	hs ? mak4_add(hs, h) : (void)0;
@@ -150,8 +153,11 @@ start_remote(id im)
 	                              "v16@0:8", 0))))
 		return 0;
 	!hk[2].method ? mak4_hook_install(&hk[2], m, (IMP)on_void) : (void)0;
-	rem = mak4_nt.act = 1, mak4_hook_install(&hk[1], a, (IMP)setritems);
-	return MV(im, "clearAsMainMenuBar"), PUSH(), 1;
+	rem = mak4_nt.act = 1;
+	mak4_hook_install(&hk[1], a, (IMP)setritems);
+	MV(im, "clearAsMainMenuBar");
+	PUSH();
+	return 1;
 }
 int
 mak4_native_titles_start(void)
@@ -167,12 +173,15 @@ mak4_native_titles_start(void)
 		return 0;
 	if ((!was || !rem) && mak4_kind(im, RMB))
 		return start_remote(im) || was;
-	if (!was)
+	if (!was) {
 		m = mak4_appkit_method(objc_getClass(LDW),
 		                       "_ensureReplicantWindows", "v16@0:8",
-		                       0),
-		hs = (id)CFRetain(mak4_weakset()), rem = 0, mak4_nt.act = 1,
+		                       0);
+		hs = (id)CFRetain(mak4_weakset());
+		rem = 0;
+		mak4_nt.act = 1;
 		mak4_hook_install(&hk[0], m, (IMP)on_void);
+	}
 	if (!HK(1) && (m = agentm()))
 		mak4_hook_install(&hk[1], m, (IMP)setritems);
 	if (rem)
@@ -203,17 +212,21 @@ mak4_native_titles_restore(void)
 	int wr = rem;
 	if (!mak4_nt.act)
 		return;
-	mak4_nt.act = rem = 0, mak4_hook_table_remove(hk, 3);
+	mak4_nt.act = rem = 0;
+	mak4_hook_table_remove(hk, 3);
 	for (ls = wr ? 0 : allhosts(), i = 0; i < mak4_count(ls); i++)
-		if (mak4_kind((h = mak4_at(ls, i)), LDW))
-			MV(h, "_reconfigDisplay"),
-				MV(h, "_ensureReplicantWindows"),
-				MV(h, "_applyFrameToReplicants");
-	PUSH(), im = IMPL();
-	if (wr && NSApp && MB(NSApp, "isActive") && mak4_kind(im, RMB))
-		MV(im, "setAsMainMenuBar"), MV1(im, LMB, BOOL, YES);
-	else if (!wr &&
-	         mak4_appkit_method(object_getClass(im), LMB, "v20@0:8B16", 0))
+		if (mak4_kind((h = mak4_at(ls, i)), LDW)) {
+			MV(h, "_reconfigDisplay");
+			MV(h, "_ensureReplicantWindows");
+			MV(h, "_applyFrameToReplicants");
+		}
+	PUSH();
+	im = IMPL();
+	if (wr && NSApp && MB(NSApp, "isActive") && mak4_kind(im, RMB)) {
+		MV(im, "setAsMainMenuBar");
+		MV1(im, LMB, BOOL, YES);
+	} else if (!wr && mak4_appkit_method(object_getClass(im), LMB,
+	                                     "v20@0:8B16", 0))
 		MV1(im, LMB, BOOL, YES);
 	mak4_assign(&hs, 0);
 }

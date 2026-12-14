@@ -116,7 +116,8 @@ slice_flags(int fd, off_t base, size_t sz, const unsigned char *pre,
 	if (need > hlen) {
 		if (!(b = read_buf(fd, base, need, hbuf, sizeof(hbuf), &dyn)))
 			goto done;
-		hlen = need, h = (const void *)b;
+		hlen = need;
+		h = (const void *)b;
 	}
 	for (off = sizeof(*h), i = 0; i < h->ncmds; i++, off += lc->cmdsize) {
 		if (off > need - sizeof(*lc))
@@ -150,10 +151,13 @@ slice_flags(int fd, off_t base, size_t sz, const unsigned char *pre,
 				if (sc->offset > sz ||
 				    sc->size > sz - sc->offset)
 					goto done;
-				if (tx)
-					toff = sc->offset, tsz = sc->size;
-				else
-					moff = sc->offset, msz = sc->size;
+				if (tx) {
+					toff = sc->offset;
+					tsz = sc->size;
+				} else {
+					moff = sc->offset;
+					msz = sc->size;
+				}
 			}
 		}
 	}
@@ -223,7 +227,7 @@ image_flags(const char *path)
 			fa = fb ? (const void *)(fb + sizeof(*fh)) : NULL;
 			for (i = 0; fa && i < n; i++, fa++) {
 				size_t plen = 0;
-				off = __builtin_bswap32(fa->offset),
+				off = __builtin_bswap32(fa->offset);
 				len = __builtin_bswap32(fa->size);
 				if (__builtin_bswap32(fa->cputype) !=
 				            CPU_TYPE_ARM64 ||
@@ -242,7 +246,8 @@ image_flags(const char *path)
 	if (icnt < 512 && (im = malloc(sizeof(*im)))) {
 		*im = (struct img_rec){ imgs,       st.st_dev,       st.st_ino,
 		                        st.st_size, st.st_mtimespec, res };
-		imgs = im, icnt++;
+		imgs = im;
+		icnt++;
 	}
 out:
 	if (fd >= 0)
@@ -280,8 +285,10 @@ collect(CFMutableSetRef owners, int mask)
 		    proc_pidpath(pids[i], p, sizeof(p)) <= 0 ||
 		    !(image_flags(p) & mask))
 			continue;
-		if ((v = CFNumberCreate(NULL, kCFNumberIntType, &pids[i])))
-			CFSetAddValue(owners, v), CFRelease(v);
+		if ((v = CFNumberCreate(NULL, kCFNumberIntType, &pids[i]))) {
+			CFSetAddValue(owners, v);
+			CFRelease(v);
+		}
 	}
 	free(pids);
 }
