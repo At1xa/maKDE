@@ -70,8 +70,9 @@ install_main(int ac, char **av)
 	D(F(bn, "%s/bin", bs) || F(tm, "%s/.mak4.new.%d", bn, (int)getpid()) ||
 	          F(dt, "%s/mak4", bn),
 	  "target path too long");
-	mkdir_p(bn), unlink(tm),
-		D(mak4_copy_file(sr, tm, 0755) < 0, "copy %s to %s:", sr, tm);
+	mkdir_p(bn);
+	unlink(tm);
+	D(mak4_copy_file(sr, tm, 0755) < 0, "copy %s to %s:", sr, tm);
 	W(rename(tm, dt) < 0, (i = (size_t)errno, unlink(tm), errno = (int)i,
 	                       die("rename %s:", dt)));
 	for (i = 0; i < 2; i++)
@@ -82,8 +83,9 @@ install_main(int ac, char **av)
 	D(!*ds && (F(a, "%s/build/.install-prefix", rt) || F(b, "%s\n", pf) ||
 	           mak4_write_text(a, b) < 0),
 	  "%s:", a);
-	return fprintf(stderr, "Installed mak4 in %s%s\n", ds, pf), free(rt),
-	       0;
+	fprintf(stderr, "Installed mak4 in %s%s\n", ds, pf);
+	free(rt);
+	return 0;
 }
 int
 main(int ac, char **av)

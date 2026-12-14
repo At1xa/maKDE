@@ -15,12 +15,16 @@ mak4_icon_bitmap_read(const void *data, size_t size,
 	uint32_t lay = 0;
 	size_t px;
 	R0(!b || !bm || size < 36);
-	memcpy(&h.version, b, 4), memcpy(&h.length, b + 4, 4);
-	if (h.version == 5)
-		memcpy(&h.scale, b + 8, 28), h.offset = 36;
-	else if (h.version == 9 && size >= 48) {
-		memcpy(&lay, b + 8, 4), memcpy(&h.scale, b + 12, 28);
-		memcpy(&h.format, b + 40, 4), h.offset = 48;
+	memcpy(&h.version, b, 4);
+	memcpy(&h.length, b + 4, 4);
+	if (h.version == 5) {
+		memcpy(&h.scale, b + 8, 28);
+		h.offset = 36;
+	} else if (h.version == 9 && size >= 48) {
+		memcpy(&lay, b + 8, 4);
+		memcpy(&h.scale, b + 12, 28);
+		memcpy(&h.format, b + 40, 4);
+		h.offset = 48;
 		R0(lay || (h.format != MAK4_ICON_RGBA8 &&
 		           h.format != MAK4_ICON_RGBA16F));
 	} else
@@ -48,11 +52,14 @@ mak4_icon_bitmap_rgba8(const void *data, size_t size, unsigned char *out,
 	ch = (size_t)h.width * h.scale * (size_t)h.height * h.scale * 4;
 	R0(osz < ch);
 	src = (const unsigned char *)data + h.offset;
-	if (h.format != MAK4_ICON_RGBA16F)
-		return memcpy(out, src, ch), 1;
+	if (h.format != MAK4_ICON_RGBA16F) {
+		memcpy(out, src, ch);
+		return 1;
+	}
 	for (i = 0; i < ch; i++) {
 		memcpy(&hf, src + i * 2, 2);
-		s = (uint32_t)(hf & 0x8000u) << 16, e = (hf >> 10) & 31u;
+		s = (uint32_t)(hf & 0x8000u) << 16;
+		e = (hf >> 10) & 31u;
 		m = hf & 0x3ffu;
 		if (!e && m) {
 			for (sh = -14; !(m & 0x400u); m <<= 1, sh--)

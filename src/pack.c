@@ -26,8 +26,10 @@ char *argv0 = "mak4-pack";
 static void
 putbe(unsigned char *p, int n, uint64_t v)
 {
-	while (n--)
-		p[n] = (unsigned char)v, v >>= 8;
+	while (n--) {
+		p[n] = (unsigned char)v;
+		v >>= 8;
+	}
 }
 static void
 collect(struct vec *out, const char *p)
@@ -48,10 +50,11 @@ collect(struct vec *out, const char *p)
 	D(lstat(r, &st) < 0, "lstat %s:", r);
 	I(!S_ISDIR(st.st_mode), W(S_ISREG(st.st_mode), vpush(out, r)); return);
 	D(mak4_list_entries(r, &k, 0) < 0, "opendir %s:", r);
-	for (i = 0; i < k.n; i++)
+	for (i = 0; i < k.n; i++) {
 		D(snprintf(ch, PATH_MAX, "%s/%s", r, k.v[i]) >= PATH_MAX,
-		  "path too long: %s/%s", r, k.v[i]),
-			collect(out, ch);
+		  "path too long: %s/%s", r, k.v[i]);
+		collect(out, ch);
+	}
 	vfree(&k);
 }
 int
@@ -78,7 +81,9 @@ main(int ac, char **av)
 	for (i = 0; i < v.n; i++) {
 		p = v.v[i];
 		D(lstat(p, &st) < 0 || st.st_size < 0, "lstat %s:", p);
-		pl = strlen(p), sz = (size_t)st.st_size, putbe(eh, 2, pl);
+		pl = strlen(p);
+		sz = (size_t)st.st_size;
+		putbe(eh, 2, pl);
 		putbe(eh + 2, 4, (unsigned)(st.st_mode & 0777));
 		putbe(eh + 6, 8, sz);
 		D(!(f = fopen(p, "rb")), "open %s:", p);
@@ -86,22 +91,27 @@ main(int ac, char **av)
 		D((sz && fread(buf, 1, sz, f) != sz) || fgetc(f) != EOF ||
 		          ferror(f),
 		  "read %s:", p);
-		fclose(f), mak4_sb_add(&raw, eh, MK4B_ENT),
-			mak4_sb_add(&raw, p, pl), mak4_sb_add(&raw, buf, sz),
-			free(buf);
+		fclose(f);
+		mak4_sb_add(&raw, eh, MK4B_ENT);
+		mak4_sb_add(&raw, p, pl);
+		mak4_sb_add(&raw, buf, sz);
+		free(buf);
 	}
 	D(!raw.len || raw.len > (uint64_t)ULONG_MAX,
 	  "invalid bundle payload size");
 	mak4_sha256_bytes(raw.data, raw.len, h);
-	cl = compressBound((uLong)raw.len), out = emalloc(52 + (size_t)cl);
+	cl = compressBound((uLong)raw.len);
+	out = emalloc(52 + (size_t)cl);
 	D(compress2(out + 52, &cl, (const Bytef *)raw.data, (uLong)raw.len,
 	            Z_DEFAULT_COMPRESSION) != Z_OK,
 	  "compress2 failed");
-	memcpy(out, "MK4B", 4), putbe(out + 4, 4, MK4B_VER);
+	memcpy(out, "MK4B", 4);
+	putbe(out + 4, 4, MK4B_VER);
 	for (i = 0; i < 32; i++)
 		out[8 + i] = (unsigned char)((HV(h[2 * i]) << 4) |
 		                             HV(h[2 * i + 1]));
-	putbe(out + 40, 8, raw.len), putbe(out + 48, 4, v.n);
+	putbe(out + 40, 8, raw.len);
+	putbe(out + 48, 4, v.n);
 	D(mak4_write_atomic(av[1], out, 52 + (size_t)cl, 0644) < 0,
 	  "write %s:", av[1]);
 	return 0;

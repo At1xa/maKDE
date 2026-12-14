@@ -46,7 +46,8 @@ bn(const char *p, char *b)
 {
 	const char *s;
 	RV(!p || !*p, "unknown");
-	snprintf(b, PATH_MAX, "%s", p), mak4_strip_slashes(b);
+	snprintf(b, PATH_MAX, "%s", p);
+	mak4_strip_slashes(b);
 	return (s = strrchr(b, '/')) && s[1] ? s + 1 : b;
 }
 static int
@@ -60,18 +61,20 @@ rsize(const char *s, const char *d, int z, int ex, struct kde_svg **g,
 	if (!ex && n >= 4 && EQ(s + n - 4, ".png")) {
 		RV(!(im = mak4_image_load(s)), ER(er, "decode %s", s));
 		if (CGImageGetWidth(im) == (size_t)z &&
-		    CGImageGetHeight(im) == (size_t)z)
-			CGImageRelease(im), ex = 1;
-		else {
+		    CGImageGetHeight(im) == (size_t)z) {
+			CGImageRelease(im);
+			ex = 1;
+		} else {
 			cx = mak4_bitmap_ctx((size_t)z, (size_t)z, 0, 0);
 			RV(!cx, (CGImageRelease(im), ER(er, "ctx failed")));
 			CGContextSetInterpolationQuality(cx, 3);
-			CGContextDrawImage(cx, CGRectMake(0, 0, z, z), im),
-				CGImageRelease(im),
-				sc = CGBitmapContextCreateImage(cx),
-				CGContextRelease(cx);
+			CGContextDrawImage(cx, CGRectMake(0, 0, z, z), im);
+			CGImageRelease(im);
+			sc = CGBitmapContextCreateImage(cx);
+			CGContextRelease(cx);
 			RV(!sc, ER(er, "scale failed"));
-			ok = !mak4_image_write_png(sc, d), CGImageRelease(sc);
+			ok = !mak4_image_write_png(sc, d);
+			CGImageRelease(sc);
 			return ok ? 1 : ER(er, "write %s", d);
 		}
 	}
@@ -95,8 +98,11 @@ tray_w(void *raw, size_t x)
 	double s, f, bw, bh;
 	size_t pi;
 	int nc = 1, ci, i, ok, dl = da && da - nm < 128 ? (int)(da - nm) : 127;
-	SN(dir, "%s/%s", w->od, nm), SN(seg, "%.*s", dl, nm), cd[0] = seg;
-	I(!EQ(seg, nm), cd[nc++] = nm), SN(id, "22-22-%s", nm);
+	SN(dir, "%s/%s", w->od, nm);
+	SN(seg, "%.*s", dl, nm);
+	cd[0] = seg;
+	I(!EQ(seg, nm), cd[nc++] = nm);
+	SN(id, "22-22-%s", nm);
 	for (pi = 0; pi < w->pch->n; pi++) {
 		CT(!(pv = w->pch->v[pi]) || !*pv);
 		for (ci = 0; ci < nc * 2; ci++) {
@@ -117,19 +123,25 @@ tray_w(void *raw, size_t x)
 				SN(dst, "%s/%d.png", dir, sz[i]),
 				ok = kde_svg_render_png(g, ei, sz[i], sz[i],
 				                        dst, 0, &t);
-			kde_svg_close(g), g = 0;
-			if (ok)
-				return (void)(w->res[x] = 1);
+			kde_svg_close(g);
+			g = 0;
+			if (ok) {
+				w->res[x] = 1;
+				return;
+			}
 		}
 	}
 	SN(id, "%s-symbolic", nm);
-	if (!icon_theme_lookup(w->st, id, 22, 1, p, PATH_MAX))
-		return (void)snprintf(w->er[x], 512, "missing %s in %s", id,
-		                      w->id);
-	for (ok = 1, i = 0; i < 2 && ok; i++)
-		SN(dst, "%s/%d.png", dir, sz[i]),
-			ok = rsize(p, dst, sz[i], 0, &g, 0, w->css, w->er[x]);
-	kde_svg_close(g), w->res[x] = ok;
+	if (!icon_theme_lookup(w->st, id, 22, 1, p, PATH_MAX)) {
+		snprintf(w->er[x], 512, "missing %s in %s", id, w->id);
+		return;
+	}
+	for (ok = 1, i = 0; i < 2 && ok; i++) {
+		SN(dst, "%s/%d.png", dir, sz[i]);
+		ok = rsize(p, dst, sz[i], 0, &g, 0, w->css, w->er[x]);
+	}
+	kde_svg_close(g);
+	w->res[x] = ok;
 }
 static void
 icons_w(void *raw, size_t x)
@@ -142,9 +154,11 @@ icons_w(void *raw, size_t x)
 	struct kde_svg *g = 0;
 	int i, j, z, ex0, ok;
 	SN(cat, "%.*s", sl ? (int)(sl - it) : 0, it);
-	SN(nm, "%s", sl ? sl + 1 : it), SN(dir, "%s/%s", w->od, it);
+	SN(nm, "%s", sl ? sl + 1 : it);
+	SN(dir, "%s/%s", w->od, it);
 	for (i = 0; i < 9; i++) {
-		z = szs[i], ex0 = ok = 0;
+		z = szs[i];
+		ex0 = ok = 0;
 		if (w->hsc) {
 			SN(src, "%s/%dx%d/%s/%s.png", w->id, z, z, cat, nm);
 			if (!(ok = ex0 = mak4_file_exists(src))) {
@@ -205,7 +219,11 @@ main(int argc, char **argv)
 	struct vec its = { 0 }, pch = { 0 }, ch = { 0 };
 	struct work w;
 	size_t k;
-	ds[0] = &id, ds[1] = &co, ds[2] = &sc, ds[3] = &ac, ds[4] = &tb,
+	ds[0] = &id;
+	ds[1] = &co;
+	ds[2] = &sc;
+	ds[3] = &ac;
+	ds[4] = &tb;
 	ds[5] = &od;
 	for (i = 1; i < argc; i++) {
 		a = argv[i];
@@ -231,27 +249,34 @@ main(int argc, char **argv)
 	  die("invalid accent: %s", ac));
 	for (i = 0; i < np; i++) {
 		CT(!pn[i] || !*pn[i]);
-		kde_theme_chain(pn[i], 0, &ch), I(!ch.n, vpush(&ch, pn[i]));
+		kde_theme_chain(pn[i], 0, &ch);
+		I(!ch.n, vpush(&ch, pn[i]));
 		for (k = 0; k < ch.n; k++)
 			mak4_vec_add_unique(&pch, ch.v[k]);
 		vfree(&ch);
 	}
-	es = getenv("MAK4_COLOR_SCHEME"), j = (sc && *sc) || (es && *es);
+	es = getenv("MAK4_COLOR_SCHEME");
+	j = (sc && *sc) || (es && *es);
 	pc = co && *co ? co : (pb = kde_pick_theme_colors(&pch, j));
-	css = kde_stylesheet(pc, sc, ac, 0, 0), pos = its.n > 0;
+	css = kde_stylesheet(pc, sc, ac, 0, 0);
+	pos = its.n > 0;
 	if (tr) {
 		for (tx = q = copy_string(fx_s); *q;
-		     q = nl ? nl + 1 : q + strlen(q))
-			I((nl = strchr(q, ' ')), *nl = 0), vpush(&its, q);
-		for (free(tx), i = 0; i <= 100; i += 10)
-			vpushf(&its, "battery-%03d", i),
-				vpushf(&its, "battery-%03d-charging", i);
+		     q = nl ? nl + 1 : q + strlen(q)) {
+			I((nl = strchr(q, ' ')), *nl = 0);
+			vpush(&its, q);
+		}
+		for (free(tx), i = 0; i <= 100; i += 10) {
+			vpushf(&its, "battery-%03d", i);
+			vpushf(&its, "battery-%03d-charging", i);
+		}
 		mak4_remove_tree(od, 0);
 	} else if (!pos) {
 		I(!tb || !*tb, USE(stderr, 2));
 		I(!(tx = read_text(tb)), die("open %s", tb));
 		for (q = tx; *q; q = nl) {
-			nl = q + strcspn(q, "\r\n"), I(*nl, *nl++ = 0);
+			nl = q + strcspn(q, "\r\n");
+			I(*nl, *nl++ = 0);
 			CT(!*q || *q == '#' || !(t1 = strchr(q, '\t')) ||
 			   !(t2 = strchr(t1 + 1, '\t')));
 			for (t2++, e = t2 + strcspn(t2, "\t");
@@ -265,14 +290,17 @@ main(int argc, char **argv)
 				                     "devices/computer")) :
 				mak4_vec_add_unique(&its, t2);
 		}
-		free(tx), I(its.n > 1, qsort(its.v, its.n, sizeof(*its.v),
-		                             mak4_name_cmp));
+		free(tx);
+		I(its.n > 1,
+		  qsort(its.v, its.n, sizeof(*its.v), mak4_name_cmp));
 	}
 	I(!its.n, die("no icons requested"));
-	st = icon_theme_new(), I(strchr(id, '/'), icon_theme_add(st, id, 1));
-	for (i = 0; i < nf; i++)
-		SN(ib, "%s/index.theme", fb[i]),
-			icon_theme_add(st, fb[i], mak4_file_exists(ib));
+	st = icon_theme_new();
+	I(strchr(id, '/'), icon_theme_add(st, id, 1));
+	for (i = 0; i < nf; i++) {
+		SN(ib, "%s/index.theme", fb[i]);
+		icon_theme_add(st, fb[i], mak4_file_exists(ib));
+	}
 	for (i = 0; i < 4; i++)
 		I((es = getenv(ev[i])) && *es,
 		  (SN(ib, "%s%s", es, sf[i]), icon_theme_add(st, ib, 0)));
@@ -281,14 +309,24 @@ main(int argc, char **argv)
 	I(!icon_theme_load(st, id), die("icon theme not found: %s", id));
 	for (i = 0; i < nf; i++)
 		icon_theme_load(st, fb[i]);
-	icon_theme_finish(st, 1), mkdir_p(od);
-	for (k = 0; k < its.n; k++)
-		SN(ib, "%s/%s", od, its.v[k]), I(!tr, mak4_remove_tree(ib, 0)),
-			mkdir_p(ib);
+	icon_theme_finish(st, 1);
+	mkdir_p(od);
+	for (k = 0; k < its.n; k++) {
+		SN(ib, "%s/%s", od, its.v[k]);
+		I(!tr, mak4_remove_tree(ib, 0));
+		mkdir_p(ib);
+	}
 	SN(ib, "%s/scalable", id);
-	w.its = &its, w.pch = &pch, w.st = st, w.id = id, w.css = css;
-	w.od = od, w.hsc = mak4_dir_exists(ib), w.res = ecalloc(its.n, 4);
-	w.fl = ecalloc(its.n, 4), w.er = ecalloc(its.n, 512);
+	w.its = &its;
+	w.pch = &pch;
+	w.st = st;
+	w.id = id;
+	w.css = css;
+	w.od = od;
+	w.hsc = mak4_dir_exists(ib);
+	w.res = ecalloc(its.n, 4);
+	w.fl = ecalloc(its.n, 4);
+	w.er = ecalloc(its.n, 512);
 	kde_svg_init_threads();
 	dispatch_apply_f(its.n, dispatch_get_global_queue(25, 0), &w,
 	                 tr ? tray_w : icons_w);
@@ -308,7 +346,9 @@ main(int argc, char **argv)
 		             (void)(rc |= pos)) :
 			    (void)(tot += w.res[k]);
 	}
-	free(w.res), free(w.fl), free(w.er);
+	free(w.res);
+	free(w.fl);
+	free(w.er);
 	if (tr && rc)
 		goto done;
 	if (tr) {
@@ -326,12 +366,13 @@ main(int argc, char **argv)
 		   bn(id, ib), p0, tc.r & 255, tc.g & 255, tc.b & 255);
 		printf("%zu icons in %s (text #%02x%02x%02x)\n", its.n, od,
 		       tc.r & 255, tc.g & 255, tc.b & 255);
-	} else
-		rc |= !pos && !tot,
-			SN(stx, "Icons from KDE icon theme %s; see COPYING.\n",
-			   bn(id, ib)),
-			printf("Exported %zu icons (%d PNGs) into %s.\n",
-			       its.n, tot, od);
+	} else {
+		rc |= !pos && !tot;
+		SN(stx, "Icons from KDE icon theme %s; see COPYING.\n",
+		   bn(id, ib));
+		printf("Exported %zu icons (%d PNGs) into %s.\n", its.n, tot,
+		       od);
+	}
 	for (SN(bu, "%s/COPYING", od), i = 0; i < 4; i++)
 		I((SN(ib, "%s/%s", id, lc[i]), mak4_file_exists(ib)),
 		  (mak4_copy_file(ib, bu, 0644), i = 4));

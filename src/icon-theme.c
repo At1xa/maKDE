@@ -51,9 +51,11 @@ icon_theme_free(IT *st)
 	for (i = 0; i < st->n; i++) {
 		for (j = 0; j < st->t[i].n; j++)
 			free(st->t[i].d[j].p);
-		free(st->t[i].d), free(st->t[i].rt);
+		free(st->t[i].d);
+		free(st->t[i].rt);
 	}
-	vfree(&st->b), free(st);
+	vfree(&st->b);
+	free(st);
 }
 void
 icon_theme_add(IT *st, const char *dir, int par)
@@ -61,7 +63,8 @@ icon_theme_add(IT *st, const char *dir, int par)
 	char *c, *s;
 	if (!dir || !*dir)
 		return;
-	c = copy_string(dir), mak4_strip_slashes(c);
+	c = copy_string(dir);
+	mak4_strip_slashes(c);
 	I((!par || ((s = strrchr(c, '/')) && s > c && (*s = 0, 1))) &&
 	          mak4_dir_exists(c),
 	  mak4_vec_add_unique(&st->b, c));
@@ -96,14 +99,19 @@ parse_cb(const char *g, const char *k, const char *v, void *raw)
 				I(EQ(t->d[i].p, g), st->ld = &t->d[i]);
 		R0(!st->ld);
 		for (i = 0; i < 5; i++)
-			if (EQ(k, ks[i]))
-				return st->ld->v[i] = atoi(v), 0;
+			if (EQ(k, ks[i])) {
+				st->ld->v[i] = atoi(v);
+				return 0;
+			}
 		I(EQ(k, "Type"),
 		  st->ld->ty = EQ(v, "Scalable") ? 1 : !EQ(v, "Fixed") * 2);
 		return 0;
 	}
-	if (EQ(k, "Inherits"))
-		return free(st->inh), st->inh = copy_string(v), 0;
+	if (EQ(k, "Inherits")) {
+		free(st->inh);
+		st->inh = copy_string(v);
+		return 0;
+	}
 	R0(!EQ(k, "Directories") && !EQ(k, "ScaledDirectories"));
 	for (p = v; p && *p; p = cm ? cm + 1 : 0) {
 		l = (cm = strchr(p, ',')) ? (size_t)(cm - p) : strlen(p);
@@ -131,18 +139,25 @@ icon_theme_load(IT *st, const char *nm)
 		mak4_strip_slashes(r);
 		if (has_ld(st, r, 0))
 			return 1;
-		SN(p, "%s/index.theme", r), tx = read_text(p);
+		SN(p, "%s/index.theme", r);
+		tx = read_text(p);
 	}
 	R0(!tx);
 	st->t[st->n++] = (struct itheme){ copy_string(r), 0, 0, 0 };
-	st->inh = 0, st->lg = 0, st->ld = 0;
-	kde_ini_walk(tx, parse_cb, st), free(tx), inh = st->inh, st->inh = 0;
+	st->inh = 0;
+	st->lg = 0;
+	st->ld = 0;
+	kde_ini_walk(tx, parse_cb, st);
+	free(tx);
+	inh = st->inh;
+	st->inh = 0;
 	for (q = inh; q && *q; q = cm ? cm + 1 : 0) {
 		l = (cm = strchr(q, ',')) ? (size_t)(cm - q) : strlen(q);
 		I((n = mak4_trim_span(q, l, &s)),
 		  (SN(p, "%.*s", (int)n, s), icon_theme_load(st, p)));
 	}
-	return free(inh), 1;
+	free(inh);
+	return 1;
 }
 void
 icon_theme_finish(IT *st, int oxy)
@@ -170,7 +185,8 @@ icon_theme_lookup(const IT *st, const char *in, int sz, int sc, char *out,
 		do {
 			SN(wt, "%s%s", nm, ps ? "" : "-symbolic");
 			for (i = 0; i < st->n; i++) {
-				t = &st->t[i], best = INT_MAX;
+				t = &st->t[i];
+				best = INT_MAX;
 				for (j = 0; j < t->n; j++) {
 					const int *v = (d = &t->d[j])->v;
 					th = d->ty == 2 ? v[4] : 0;
@@ -180,7 +196,8 @@ icon_theme_lookup(const IT *st, const char *in, int sz, int sc, char *out,
 					                          v[0] + th;
 					ok = v[1] == sc && sz >= lo &&
 					     sz <= hi;
-					lo *= v[1], hi *= v[1];
+					lo *= v[1];
+					hi *= v[1];
 					dist = w < lo ? lo - w :
 					       w > hi ? w - hi :
 					                0;
@@ -192,7 +209,8 @@ icon_theme_lookup(const IT *st, const char *in, int sz, int sc, char *out,
 						snprintf(out, cap, "%s", p);
 						if (ok)
 							return 1;
-						best = dist, e = 3;
+						best = dist;
+						e = 3;
 					}
 				}
 				if (best != INT_MAX)

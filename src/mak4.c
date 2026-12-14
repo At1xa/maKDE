@@ -224,13 +224,16 @@ static pid_t
 fork_checked(void)
 {
 	pid_t p;
-	return fflush(0), D((p = fork()) < 0, "fork:"), p;
+	fflush(0);
+	D((p = fork()) < 0, "fork:");
+	return p;
 }
 static void
 silence_fd(int t)
 {
 	int fd = open("/dev/null", O_WRONLY);
-	W(fd < 0 || dup2(fd, t) < 0, _exit(127)), W(fd != t, close(fd));
+	W(fd < 0 || dup2(fd, t) < 0, _exit(127));
+	W(fd != t, close(fd));
 }
 static int
 rcm(char *const av[], int of, int ef)
@@ -242,7 +245,8 @@ static int
 vr(struct vec *v, int of, int ef)
 {
 	int r = rcm(vargv(v), of, ef);
-	return vfree(v), r;
+	vfree(v);
+	return r;
 }
 static int
 dock_load(const char *m, int ac, char **av)
@@ -268,8 +272,9 @@ dc(const char *sub, const char *k, const char *vb, const char *arg)
 		IF(ok, F(d, i == 1 ? "%s/256.png" : "%s", ic),
 		   F(d, "%s/build/assets/%s", root, fb[i]));
 	}
-	return av[2] = (char *)u, mak4_rt_run(root, dock_state, sub, ld,
-	                                      (k ? 3 : 2), (k ? av : av + 1));
+	av[2] = (char *)u;
+	return mak4_rt_run(root, dock_state, sub, ld, (k ? 3 : 2),
+	                   (k ? av : av + 1));
 }
 int
 elevate_once(void)
@@ -278,7 +283,9 @@ elevate_once(void)
 	uint64_t t0;
 	int r;
 	I(!geteuid() || mak4_env_on("MAK4_ADMIN_REFUSED"), return !!geteuid());
-	RSK(sk), F(bn, "%s/build/mak4-root", root), F(u, "%d", (int)getuid());
+	RSK(sk);
+	F(bn, "%s/build/mak4-root", root);
+	F(u, "%d", (int)getuid());
 	r = R0(bn, "run", sk) &&
 	    R0("/usr/bin/sudo", "-n", bn, "serve", sk, u, root);
 	W(r, (t0 = mak4_now_ms(),
@@ -314,28 +321,35 @@ wrv(int n, const char *const *cmds, char **out)
 	int i, st;
 	W(out, *out = 0);
 	I(n <= 0, return 0);
-	D(!mkdtemp(tmp), "mkdtemp:"), chmod(tmp, 0777);
+	D(!mkdtemp(tmp), "mkdtemp:");
+	chmod(tmp, 0777);
 	W(!mak4_asset_dir(root, PN, as, PATH_MAX),
 	  F(as, "%s/build/assets/panel", root));
 	VP(&a, PF(wb, "%s/build/%s", root, "mak4-windowserver"), (char *)lbl,
 	   PF(dy, "%s/build/%s", root, "menubar.dylib"), as,
 	   PF(rep, "%s/report", tmp));
 	I(n > 1, LP(i, n, vpush(&a, cmds[i])));
-	st = elevate_run(vargv(&a), 1), vfree(&a);
+	st = elevate_run(vargv(&a), 1);
+	vfree(&a);
 	if ((t = read_text(rep))) {
 		W(!out, fputs(t, stdout));
-		for (p = t; p && *p; p = nl ? nl + 1 : 0)
-			nl = strchr(p, '\n'), st |= mak4_starts(p, "ERROR:");
+		for (p = t; p && *p; p = nl ? nl + 1 : 0) {
+			nl = strchr(p, '\n');
+			st |= mak4_starts(p, "ERROR:");
+		}
 		IF(out, *out = t, free(t));
-	} else
-		st = 1, E(mak4_file_exists(rep) ? ER "cannot read " WSN
-		                                     " report for %s\n" :
-		                                  "No report from " WSN ".\n",
-		          lbl);
+	} else {
+		st = 1;
+		E(mak4_file_exists(rep) ? ER "cannot read " WSN
+		                             " report for %s\n" :
+		                          "No report from " WSN ".\n",
+		  lbl);
+	}
 	W(st && (t = read_text(PF(lp, "%s.log", rep))),
 	  (fputs(t, stderr), free(t)));
 	mak4_remove_tree(tmp, 0);
-	return W(st && !out, E(ER WSN " %s failed\n", lbl)), st;
+	W(st && !out, E(ER WSN " %s failed\n", lbl));
+	return st;
 }
 static const char *
 env_menu_config(char *buf, size_t cap)
@@ -399,13 +413,15 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 		_exit(r != 0);
 	}
 	W(h && gm, (vpushf((&a), "%s/build/%s", root, "panel-session"),
-	            VF("--guard=%s", gm))),
-		vpushv(&a, ac, av);
+	            VF("--guard=%s", gm)));
+	vpushv(&a, ac, av);
 	W(h && gm && self && *self && !getenv("MAK4_PANEL_RESTORE"),
 	  setenv("MAK4_PANEL_RESTORE", self, 1));
-	unsetenv("MAK4_RESTART_DIR"), unsetenv("MAK4_RUN"),
-		unsetenv("MAK4_NO_PROFILE"), unsetenv("MAK4_PEAK"),
-		unsetenv("MAK4_PARTS");
+	unsetenv("MAK4_RESTART_DIR");
+	unsetenv("MAK4_RUN");
+	unsetenv("MAK4_NO_PROFILE");
+	unsetenv("MAK4_PEAK");
+	unsetenv("MAK4_PARTS");
 	_exit(mak4_panel_spawn(p, PF(l, "%s/%s.log", d, n), vargv(&a), 10000,
 	                       srv) < 0);
 }
@@ -414,7 +430,8 @@ bs(const char *d, const char *v, const char *cfg, const char *ca)
 {
 	char tl[PATH_MAX], rc[PATH_MAX], lg[PATH_MAX], ec[PATH_MAX + 32],
 		bn[PATH_MAX], *cmd[4] = { "env", ec, bn, root };
-	F(rc, "%s/status.pids", d), F(lg, "%s/status.log", d);
+	F(rc, "%s/status.pids", d);
+	F(lg, "%s/status.log", d);
 	F(ec, "MAK4_MENU_CONFIG=%s", cfg);
 	F(bn, "%s/build/menubar-status", root);
 	if (S(v, "apply"))
@@ -448,7 +465,8 @@ cgn(CFDictionaryRef w, CFStringRef k)
 {
 	CFNumberRef x = CFDictionaryGetValue(w, k);
 	int v = 0;
-	return W(x, CFNumberGetValue(x, kCFNumberIntType, &v)), v;
+	W(x, CFNumberGetValue(x, kCFNumberIntType, &v));
+	return v;
 }
 static int
 smb(struct mb_scan *s, int wws, int wcc)
@@ -456,9 +474,9 @@ smb(struct mb_scan *s, int wws, int wcc)
 	CFArrayRef ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
 	CFIndex i, n;
 	pid_t wp = wws ? mak4_process_named(WSN) : 0;
-	memset(s, 0, sizeof(*s)),
-		s->ap = mak4_user_process_named("MenuBarAgent"),
-		W(wcc, s->cp = mak4_user_process_named("ControlCenter"));
+	memset(s, 0, sizeof(*s));
+	s->ap = mak4_user_process_named("MenuBarAgent");
+	W(wcc, s->cp = mak4_user_process_named("ControlCenter"));
 	I(!ws, return 0);
 	for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
@@ -477,7 +495,8 @@ smb(struct mb_scan *s, int wws, int wcc)
 		W(ly == 25, (s->sh += on && CFBooleanGetValue(on),
 		             s->cc += s->cp > 0 && ow == (int)s->cp));
 	}
-	return CFRelease(ws), 1;
+	CFRelease(ws);
+	return 1;
 }
 typedef void (*sky_nfn)(uint32_t, void *, uint32_t, void *);
 static pthread_mutex_t rl_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -532,14 +551,16 @@ poll_native_menubar(int want, int wms, int sms)
 	               0;
 	I(!conn || !(src = CFRunLoopSourceCreate(0, 0, &sc)), return MBM());
 	req = mak4_skylight_sym("SLS"
-	                        "RequestNotificationsForWindows"),
+	                        "RequestNotificationsForWindows");
 	ep_fn = mak4_skylight_sym("SLS"
-	                          "GetEventPort"),
+	                          "GetEventPort");
 	nevt = mak4_skylight_sym("SLS"
-	                         "GetNextEventRecord"),
-	rl = CFRunLoopGetCurrent(),
-	CFRunLoopAddSource(rl, src, kCFRunLoopDefaultMode),
-	pthread_mutex_lock(&rl_lock), rl_rl = rl, rl_src = src,
+	                         "GetNextEventRecord");
+	rl = CFRunLoopGetCurrent();
+	CFRunLoopAddSource(rl, src, kCFRunLoopDefaultMode);
+	pthread_mutex_lock(&rl_lock);
+	rl_rl = rl;
+	rl_src = src;
 	pthread_mutex_unlock(&rl_lock);
 	for (i = 0; i < 3 && !add(conn, sky_cb, ev[i], 0); i++, nreg++)
 		;
@@ -559,13 +580,15 @@ poll_native_menubar(int want, int wms, int sms)
 	     !(ok = MBM()) && (now = mak4_now_ms()) < end;)
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode,
 		                   (double)(end - now) / 1000.0, 1);
-	W(ds, (dispatch_source_cancel(ds), dispatch_release(ds))),
-		W(sub, req(conn, 0, 0));
+	W(ds, (dispatch_source_cancel(ds), dispatch_release(ds)));
+	W(sub, req(conn, 0, 0));
 	LP(i, nreg, rem(conn, sky_cb, ev[i], 0));
-	pthread_mutex_lock(&rl_lock),
-		rl_src = 0, pthread_mutex_unlock(&rl_lock),
-		CFRunLoopRemoveSource(rl, src, kCFRunLoopDefaultMode);
-	return CFRelease(src), ok;
+	pthread_mutex_lock(&rl_lock);
+	rl_src = 0;
+	pthread_mutex_unlock(&rl_lock);
+	CFRunLoopRemoveSource(rl, src, kCFRunLoopDefaultMode);
+	CFRelease(src);
+	return ok;
 }
 static int
 bm(const char *cfg, const char *c, const char *sd, const char *gm)
@@ -573,11 +596,12 @@ bm(const char *cfg, const char *c, const char *sd, const char *gm)
 	const char *ex = getenv("MAK4_PANEL_EXCLUDE");
 	struct vec a = { 0 };
 	int r;
-	vpush(&a, "env"), VF("MAK4_MENU_CONFIG=%s", cfg),
-		VF("MAK4_MENU_EXCLUDE=%s", ex ? ex : ""),
-		vpush(&a, "MAK4_MENU_INITIALIZED=1"),
-		vpushf((&a), "%s/build/%s", root, "menubar-bar"),
-		VP(&a, root, c);
+	vpush(&a, "env");
+	VF("MAK4_MENU_CONFIG=%s", cfg);
+	VF("MAK4_MENU_EXCLUDE=%s", ex ? ex : "");
+	vpush(&a, "MAK4_MENU_INITIALIZED=1");
+	vpushf((&a), "%s/build/%s", root, "menubar-bar");
+	VP(&a, root, c);
 	return !sd ? vr(&a, MAK4_FD_INHERIT, MAK4_FD_INHERIT) :
 	             (r = wait_status(stx(sd, gm, "menus", (int)a.n, a.v, -1)),
 	              vfree(&a), r);
@@ -606,7 +630,8 @@ dock_retired(void)
 		       strstr(out, "PASS: Dock production retired") != 0;
 		  free(out));
 	}
-	return free(t), ok;
+	free(t);
+	return ok;
 }
 static char *
 pref_rd(const char *dom, const char *key)
@@ -654,12 +679,15 @@ bo(const struct bar_spec *b, const char *c)
 	const char *d = panel_state;
 	char p[PATH_MAX], q[PATH_MAX];
 	int r, ms, hs, po, p1, p2, sv[2];
-	mkdir_p(d), D(mak4_write_text(PF(p, "%s/restore.pending", d), "") < 0,
-	              "write %s:", PF(p, "%s/restore.pending", d));
-	ms = st0(d, "menus"), hs = st0(d, "host");
+	mkdir_p(d);
+	D(mak4_write_text(PF(p, "%s/restore.pending", d), "") < 0,
+	  "write %s:", PF(p, "%s/restore.pending", d));
+	ms = st0(d, "menus");
+	hs = st0(d, "host");
 	menubar_autohide(-1);
 	r = wait_status(ms) != 0;
-	W(wait_status(hs), r = 1), W(wrb(2, woff), r = 1);
+	W(wait_status(hs), r = 1);
+	W(wrb(2, woff), r = 1);
 	W(!(po = fork_checked()),
 	  (silence_fd(1), _exit(wr("overview-unload", 0) != 0)));
 	W(!(p1 = fork_checked()),
@@ -667,10 +695,12 @@ bo(const struct bar_spec *b, const char *c)
 	   W(r, E(ER "native app menu restoration failed\n")), _exit(r)));
 	W(!(p2 = fork_checked()),
 	  (silence_fd(1), _exit(bs(d, "restore", c, 0) != 0)));
-	if (b->wd)
-		rfd("/dev/null", O_WRONLY, 1, sv),
-			W(dc(DB, 0, "frames-restore", 0), r = 1),
-			W(dc(DB, 0, "fade-off", 0), r = 1), rfd(0, 0, 0, sv);
+	if (b->wd) {
+		rfd("/dev/null", O_WRONLY, 1, sv);
+		W(dc(DB, 0, "frames-restore", 0), r = 1);
+		W(dc(DB, 0, "fade-off", 0), r = 1);
+		rfd(0, 0, 0, sv);
+	}
 	r = (r + !!wait_status(p1) + !!wait_status(p2) + !!wait_status(po)) !=
 	    0;
 	notify_tiling();
@@ -683,7 +713,9 @@ bo(const struct bar_spec *b, const char *c)
 	              "restoration failed (see %s/status.log).\n",
 	           b->nm, d),
 	  1);
-	return unlink(PF(q, "%s/status.pids", d)), unlink(p), 0;
+	unlink(PF(q, "%s/status.pids", d));
+	unlink(p);
+	return 0;
 }
 static void
 ptm(const char *pfx, const char *pt, uint64_t t0)
@@ -708,7 +740,9 @@ ws_child(int ov, int wd, int cf, char *ws, const char *nm, uint64_t wt)
 	I(!cf && (ov ? wd : nc > 0),
 	  cmds[nc++] = ov ? "overview-load" : "no-overview");
 	I(!f && nc && wrb(nc, cmds), E(WSN " setup failed\n"); f = 1);
-	W(!ov, ptm(nm, "windowserver", wt)), free(ws), _exit(f);
+	W(!ov, ptm(nm, "windowserver", wt));
+	free(ws);
+	_exit(f);
 }
 static int
 status_runtime_changed(const char *d)
@@ -734,7 +768,8 @@ status_runtime_changed(const char *d)
 		I(ln2 && !strstr(ln2, nd), free(ln2), chg = 1; break);
 		free(ln2);
 	}
-	return free(t), chg;
+	free(t);
+	return chg;
 }
 static int
 jrgb(const char *v, struct kde_rgb *o)
@@ -754,7 +789,8 @@ jrgb(const char *v, struct kde_rgb *o)
 		return 0;
 	for (p = v + 1, i = 0; i < 3; i++) {
 		p += strspn(p, " \t\r\n");
-		errno = 0, c[i] = strtod(p, &e);
+		errno = 0;
+		c[i] = strtod(p, &e);
 		if (errno || e == p || !(c[i] >= 0.0 && c[i] <= 1.0))
 			return 0;
 		p = e + strspn(e, " \t\r\n");
@@ -822,7 +858,8 @@ apply_json_style(const char *path, int allow_metrics, struct mb_style_vals *s)
 		I(*p != '"', break);
 		v = p + 1 + strspn(p + 1, " \t\r\n");
 		I(depth != 1 || *v != ':', continue);
-		v += 1 + strspn(v + 1, " \t\r\n"), kl = (size_t)(p - ks);
+		v += 1 + strspn(v + 1, " \t\r\n");
+		kl = (size_t)(p - ks);
 		for (i = 0; i < LEN(fs); i++)
 			I(strlen(fs[i].k) == kl && !memcmp(fs[i].k, ks, kl),
 			  break);
@@ -844,7 +881,8 @@ apply_json_style(const char *path, int allow_metrics, struct mb_style_vals *s)
 			W(mak4_starts(v, "\"translucent\""), s->dv[0] = 0.70);
 			W(mak4_starts(v, "\"adaptive\""), s->dv[0] = 0.85);
 		} else if (*v == '-' || (*v >= '0' && *v <= '9')) {
-			errno = 0, x = strtod(v, &e);
+			errno = 0;
+			x = strtod(v, &e);
 			I(errno || e == v, continue);
 			W(fs[i].ty != 2 && fs[i].pr && fs[i].pr < 9,
 			  seen |= 1U << fs[i].pr);
@@ -854,14 +892,17 @@ apply_json_style(const char *path, int allow_metrics, struct mb_style_vals *s)
 				                   iv > fs[i].hi ? fs[i].hi :
 				                                   iv;
 			else if (fs[i].ty == 2 && x >= fs[i].lo &&
-			         x <= fs[i].hi)
-				s->dv[fs[i].idx] = x, s->has |= fs[i].fl,
+			         x <= fs[i].hi) {
+				s->dv[fs[i].idx] = x;
+				s->has |= fs[i].fl;
 				W(fs[i].pr && fs[i].pr < 9,
 				  seen |= 1U << fs[i].pr);
-			else if (fs[i].ty == 5 &&
-			         ((fs[i].idx == 3 && !iv) ||
-			          (iv >= fs[i].lo && iv <= fs[i].hi)))
-				s->iv[fs[i].idx] = iv, s->has |= fs[i].fl;
+			} else if (fs[i].ty == 5 &&
+			           ((fs[i].idx == 3 && !iv) ||
+			            (iv >= fs[i].lo && iv <= fs[i].hi))) {
+				s->iv[fs[i].idx] = iv;
+				s->has |= fs[i].fl;
+			}
 		}
 	}
 	free(raw);
@@ -896,7 +937,10 @@ menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 	s.col[0] = (struct kde_rgb){ 41, 46, 51 };
 	s.col[1] = (struct kde_rgb){ 230, 231, 232 };
 	s.col[2] = (struct kde_rgb){ 56, 102, 153 };
-	s.iv[0] = 15, s.iv[1] = 5, s.iv[2] = 1, s.dv[0] = 0.85;
+	s.iv[0] = 15;
+	s.iv[1] = 5;
+	s.iv[2] = 1;
+	s.dv[0] = 0.85;
 	apply_json_style(PF(p, "%s/config/menubar.json", root), 0, &s);
 	if (mak4_kde_data_dir(dd, sizeof(dd)) &&
 	    mak4_file_exists(PF(p, "%s/theme", dd))) {
@@ -1009,12 +1053,16 @@ menu_bar_cmd(const char *vb)
 	I(is_on(PN),
 	  return E(ER "panel is active; run mak4 -p 0 before mak4 -m 1\n"), 1);
 	menu_bar_style_build(kw, sizeof(kw), st, sizeof(st));
-	cmds[0] = kw, cmds[1] = st;
+	cmds[0] = kw;
+	cmds[1] = st;
 	if (wrb(2, cmds)) {
 		(void)wrb(2, woff);
-		return E(ER "native menu-bar styling failed\n"), 1;
+		E(ER "native menu-bar styling failed\n");
+		return 1;
 	}
-	return set_mark(MB, "on"), puts(PA "Menu bar on."), 0;
+	set_mark(MB, "on");
+	puts(PA "Menu bar on.");
+	return 0;
 }
 static int
 panel_bc(const char *vb)
@@ -1056,9 +1104,11 @@ panel_bc(const char *vb)
 			  free(c), 1);
 			set_mark(modules[i].name, "off");
 		}
-	mkdir_p(d), D(mak4_write_text(PF(p, "%s/restore.pending", d), "") < 0,
-	              "write %s:", PF(p, "%s/restore.pending", d));
-	om = st0(d, "menus"), oh = st0(d, "host");
+	mkdir_p(d);
+	D(mak4_write_text(PF(p, "%s/restore.pending", d), "") < 0,
+	  "write %s:", PF(p, "%s/restore.pending", d));
+	om = st0(d, "menus");
+	oh = st0(d, "host");
 	D(wait_status(om), "previous Global Menu watcher did not stop");
 	D(wait_status(oh), "previous %s host did not stop", b->nm);
 	I(mak4_file_exists(PF(p, "%s/status.pids", d)) &&
@@ -1066,15 +1116,19 @@ panel_bc(const char *vb)
 	  D(bo(b, c), "previous runtime restoration failed before reload");
 	  D(mak4_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	    "write %s:", PF(p, "%s/restore.pending", d)));
-	wt = ht = mak4_now_ms(), fflush(stdout),
-	F(s, "%d.%llu", getpid(), (ULL)mak4_process_birth(getpid(), 1)),
-	F(n, "org.mak4.panel.status-setup.%s", s),
+	wt = ht = mak4_now_ms();
+	fflush(stdout);
+	F(s, "%d.%llu", getpid(), (ULL)mak4_process_birth(getpid(), 1));
+	F(n, "org.mak4.panel.status-setup.%s", s);
 	F(se, "MAK4_STATUS_SETUP=%s", s);
 	D(pipe(sv) || fcntl(sv[0], F_SETFD, FD_CLOEXEC) < 0,
 	  "panel transport pipe:");
 	PVV(&a, c, se, b->hm, NULL);
 	hs = stx(d, b->nm, "host", (int)a.n, a.v, sv[1]);
-	vfree(&a), close(sv[1]), mt = mak4_now_ms(), fflush(stdout);
+	vfree(&a);
+	close(sv[1]);
+	mt = mak4_now_ms();
+	fflush(stdout);
 	W(!(mj = fork_checked()),
 	  (r = bm(c, "on", 0, 0) || bm(c, "watch", d, b->nm),
 	   ptm(b->nm, "global-menu", mt), fflush(0), _exit(r)));
@@ -1085,13 +1139,15 @@ panel_bc(const char *vb)
 	                   tf, MAK4_FD_NULL, 0),
 	   close(tf)));
 	PVV(&a, c, NULL, "server-settings", NULL);
-	cf = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws, vfree(&a),
-	W(!cf, mak4_chomp(ws)),
+	cf = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
+	vfree(&a);
+	W(!cf, mak4_chomp(ws));
 	W(!cf && (tln = strstr(ws, "outputs-retire ")) &&
 	          sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1,
 	  ah = top == 0);
-	hj = ws_child(0, b->wd, cf, ws, b->nm, wt),
-	oj = ws_child(1, b->wd, cf, ws, b->nm, wt), free(ws);
+	hj = ws_child(0, b->wd, cf, ws, b->nm, wt);
+	oj = ws_child(1, b->wd, cf, ws, b->nm, wt);
+	free(ws);
 	while ((ak = read(sv[0], &y, 1)) < 0 && errno == EINTR)
 		;
 	close(sv[0]), ptm(b->nm, "transport", ht),
@@ -1101,9 +1157,12 @@ panel_bc(const char *vb)
 	W(!r && !cf && ah >= 0, menubar_autohide(ah));
 	W(!r, notify_tiling());
 	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp) != 0);
-	unlink(tp), W(ak == 1 && y == 'S' && notify_post(n), sr = 1),
-		ptm(b->nm, ST, st);
-	h = wait_status(hs), ptm(b->nm, "window", ht), m = wait_status(mj);
+	unlink(tp);
+	W(ak == 1 && y == 'S' && notify_post(n), sr = 1);
+	ptm(b->nm, ST, st);
+	h = wait_status(hs);
+	ptm(b->nm, "window", ht);
+	m = wait_status(mj);
 	if (!h && !r && !sr && !m) {
 		if (!LIVE())
 			v = rcm(AV(PF(p, "%s/build/%s", root, "panel-items"),
@@ -1133,12 +1192,14 @@ panel_bc(const char *vb)
 		E("%s setup: host exit %d, " WSN " exit %d, status exit %d, "
 		  "menus exit %d, verify exit %d\n",
 		  b->nm, h, r, sr, m, v);
-		bo(b, c), die("%s", b->fm);
+		bo(b, c);
+		die("%s", b->fm);
 	}
 	IF(x && *x,
 	   printf(PA "KDE panel on (excluded from injection: %s).\n", x),
 	   puts(PA "KDE panel on."));
-	return free(c), 0;
+	free(c);
+	return 0;
 }
 static int
 panel_cmd(int ac, char **av)
@@ -1170,7 +1231,8 @@ panel_cmd(int ac, char **av)
 	c = bar_config_path(1, "panel.json");
 	I(ac == 1, PVV(&a, c, NULL, "get", k);
 	  r = vr(&a, MAK4_FD_INHERIT, MAK4_FD_INHERIT); return free(c), r);
-	v = av[1], D(!i && ac > 2, "-p size [20..256]" H(" -p"));
+	v = av[1];
+	D(!i && ac > 2, "-p size [20..256]" H(" -p"));
 	ok = ac == 2 && ((i == 5 ? mak4_parse_toggle(v, &tv) :
 	                  i == 4 ? mak4_parse_toggle(v, &tv) || S(v, "reset") :
 	                           0) ||
@@ -1183,9 +1245,12 @@ panel_cmd(int ac, char **av)
 	D(!ok, "panel %s %s", k, ps[i].e);
 	D(!settings || !*settings || !panel_config || !*panel_config,
 	  "cannot locate configuration directory");
-	F(dir, "%s", panel_config), mak4_parent_dir(dir), mkdir_p(dir);
-	PVV(&a, c, NULL, "set", panel_config), vpush(&a, k),
-		vpushv(&a, ac - 1, av + 1);
+	F(dir, "%s", panel_config);
+	mak4_parent_dir(dir);
+	mkdir_p(dir);
+	PVV(&a, c, NULL, "set", panel_config);
+	vpush(&a, k);
+	vpushv(&a, ac - 1, av + 1);
 	D(vr(&a, MAK4_FD_INHERIT, MAK4_FD_INHERIT), "cannot save panel %s", k);
 	W(!panel_alive("host") || !panel_alive("menus"),
 	  (D(ensure_default_theme(), "default theme installation failed"),
@@ -1194,7 +1259,8 @@ panel_cmd(int ac, char **av)
 	                 av[2], av[3], panel_config) :
 		  printf(PA "panel %s %s%s (saved in %s).\n", k, v,
 		         !i ? " points" : "", panel_config);
-	return free(c), 0;
+	free(c);
+	return 0;
 }
 static void
 rfd(const char *p, int fl, int e2, int sv[2])
@@ -1215,9 +1281,9 @@ finder_features_on(void)
 	int sv[2], r1;
 	I(!(p2 = fork_checked()), silence_fd(1); silence_fd(2);
 	  _exit(window_buttons(ST, 1, AV("Finder")) != 0));
-	rfd("/dev/null", O_WRONLY, 1, sv),
-		r1 = mak4_rt_run(root, dock_state, FR, 0, 1, AV("verify")),
-		rfd(0, 0, 0, sv);
+	rfd("/dev/null", O_WRONLY, 1, sv);
+	r1 = mak4_rt_run(root, dock_state, FR, 0, 1, AV("verify"));
+	rfd(0, 0, 0, sv);
 	return (!r1 ? FF_PREVIEW : 0) | (!wait_status(p2) ? 2 : 0);
 }
 static int
@@ -1255,11 +1321,12 @@ finder_tweaks(const char *vb)
 					        tk[i], tp,
 					        cur ? cur : "<unset>");
 				else if (!cur || (!S(cur, vl) &&
-				                  !(i != 1 && S(cur, "1"))))
+				                  !(i != 1 && S(cur, "1")))) {
 					printf(ER "%s %s is '%s', not %s\n",
 					       dm, tk[i], cur ? cur : "unset",
-					       vl),
-						ok = 0;
+					       vl);
+					ok = 0;
+				}
 				free(cur);
 			}
 			W(on, r |= pref_wr(dm, tk[i], tp, vl) != 0);
@@ -1272,10 +1339,12 @@ finder_tweaks(const char *vb)
 		D(!(t = read_text(p0b)), "read %s:", p0b);
 		FL(ln, t, sv)
 		{
-			for (f[0] = ln, n = 1; n < 4; n++)
+			for (f[0] = ln, n = 1; n < 4; n++) {
 				D(!(q = strchr(f[n - 1], '\t')),
-				  "malformed Finder preferences state"),
-					*q = 0, f[n] = q + 1;
+				  "malformed Finder preferences state");
+				*q = 0;
+				f[n] = q + 1;
+			}
 			W(pref_wr(f[0], f[1], f[2],
 			          S(f[3], "<unset>") ? 0 : f[3]),
 			  (E(ER "restoring Finder preference %s %s failed\n",
@@ -1288,41 +1357,38 @@ finder_tweaks(const char *vb)
 	D(r, on ? "Finder preferences could not be applied; state retained" :
 	          "Finder settings restoration failed; state retained");
 	if ((rd = getenv("MAK4_RESTART_DIR")) && *rd && mak4_dir_exists(rd) &&
-	    !access(rd, W_OK))
-		mkdir_p(dock_state),
-			D(mak4_write_text(PF(rb, "%s/restart-Finder", rd),
-			                  "") < 0,
-			  "write %s:", PF(rb, "%s/restart-Finder", rd)),
-			D(mak4_write_text(
-				  PF(rb, "%s/restart-Finder", dock_state),
-				  "") < 0,
-			  "write %s:",
-			  PF(rb, "%s/restart-Finder", dock_state));
-	else {
+	    !access(rd, W_OK)) {
+		mkdir_p(dock_state);
+		D(mak4_write_text(PF(rb, "%s/restart-Finder", rd), "") < 0,
+		  "write %s:", PF(rb, "%s/restart-Finder", rd));
+		D(mak4_write_text(PF(rb, "%s/restart-Finder", dock_state),
+		                  "") < 0,
+		  "write %s:", PF(rb, "%s/restart-Finder", dock_state));
+	} else {
 		was = finder_features_on(),
 		r = was & FF_PREVIEW ? dock_load("force", 1, AV(FR)) :
 		                       ra(2, 1);
-		if (!r && was)
-			rfd("/dev/null", O_WRONLY, 0, sv2),
-				W(was & FF_PREVIEW,
-				  r |= mak4_rt_run(root, dock_state, FR, 0, 1,
-				                   AV("set")) != 0),
-				W(was & 2,
-				  r |=
-				  window_buttons("on", 1, AV("Finder")) != 0),
-				rfd(0, 0, 0, sv2);
+		if (!r && was) {
+			rfd("/dev/null", O_WRONLY, 0, sv2);
+			W(was & FF_PREVIEW,
+			  r |= mak4_rt_run(root, dock_state, FR, 0, 1,
+			                   AV("set")) != 0);
+			W(was & 2,
+			  r |= window_buttons("on", 1, AV("Finder")) != 0);
+			rfd(0, 0, 0, sv2);
+		}
 		D(r, on ? "Finder preferences could not be applied; "
 		          "state retained" :
 		          "Finder relaunch failed; preferences state "
 		          "retained");
 		unlink(PF(rb, "%s/restart-Finder", dock_state));
 	}
-	return W(!on, unlink(p0b)),
-	       puts(on ? PA "Finder tweaks on: no animations, searches the "
-	                    "current folder, no .DS_Store on network/USB "
-	                    "volumes." :
-	                 PA "Finder tweaks off; previous settings restored."),
-	       0;
+	W(!on, unlink(p0b));
+	puts(on ? PA "Finder tweaks on: no animations, searches the "
+	             "current folder, no .DS_Store on network/USB "
+	             "volumes." :
+	          PA "Finder tweaks off; previous settings restored.");
+	return 0;
 }
 static void
 clb(void)
@@ -1332,10 +1398,11 @@ clb(void)
 	if (h && *h &&
 	    mak4_file_exists(PF(
 		    pl, "%s/Library/LaunchAgents/org.mak4.windowbuttons.plist",
-		    h)))
+		    h))) {
 		R0("/bin/launchctl", "bootout",
-		   PF(s, "gui/%d/org.mak4.windowbuttons", (int)getuid())),
-			unlink(pl);
+		   PF(s, "gui/%d/org.mak4.windowbuttons", (int)getuid()));
+		unlink(pl);
+	}
 }
 static int
 window_buttons(const char *vb, int ac, char **av)
@@ -1354,9 +1421,10 @@ window_buttons(const char *vb, int ac, char **av)
 	                    -1)),
 	    "window button watcher failed");
 	  puts("Window buttons watcher started for this session."));
-	F(cl, "org.mak4.windowbuttons.%d", (int)getuid()),
-		vpushf((&a), "%s/build/%s", root, "dock-call"), VP(&a, cl, vb),
-		vpushv(&a, ac, av);
+	F(cl, "org.mak4.windowbuttons.%d", (int)getuid());
+	vpushf((&a), "%s/build/%s", root, "dock-call");
+	VP(&a, cl, vb);
+	vpushv(&a, ac, av);
 	I((st = vr(&a, MAK4_FD_INHERIT, MAK4_FD_INHERIT)) == 3 ||
 	          (st && S(vb, "off")),
 	  vpushf((&a), "%s/build/%s", root, WB), VP(&a, root, vb),
@@ -1440,8 +1508,10 @@ is_on(const char *n)
 	  return settings && *settings &&
 	         mak4_file_exists(PF(p, "%s/on/icon-theme", settings)) &&
 	         theme_active());
-	return f = job_file(n), F(p, "%s/on/%s", dock_state, f), free(f),
-	       mak4_file_exists(p);
+	f = job_file(n);
+	F(p, "%s/on/%s", dock_state, f);
+	free(f);
+	return mak4_file_exists(p);
 }
 static void
 set_mark(const char *n, const char *st)
@@ -1595,13 +1665,13 @@ module_run(const char *n, const char *v, int ac, char **av)
 		       (S(n, IT) && theme_active()));
 		W(!ac && S(n, WB), clb());
 		I(!ac && !is_on(n) && !rec, return printf(u, w), 0);
-		if (!(r = dm(n, "off", ac, av)) && !ac)
-			set_mark(n, "off"),
-				printf("%s: %s off.\n",
-				       (fl & 4) || ((fl & 8) && is_on(PN)) ?
-				               "HALT" :
-				               "NATV",
-				       w);
+		if (!(r = dm(n, "off", ac, av)) && !ac) {
+			set_mark(n, "off");
+			printf("%s: %s off.\n",
+			       (fl & 4) || ((fl & 8) && is_on(PN)) ? "HALT" :
+			                                             "NATV",
+			       w);
+		}
 		return r;
 	}
 	I(S(v, ST), I(!ac && !is_on(n), return S(n, MB) && !is_on(PN) ?
@@ -1619,7 +1689,10 @@ job_start(const char *n, const char *v)
 	FILE *fp;
 	int r, pid = fork_checked(), in;
 	I(pid, return pid);
-	t0 = mak4_now_ms(), f = job_file(n), F(b, "%s/%s", rtm, f), free(f);
+	t0 = mak4_now_ms();
+	f = job_file(n);
+	F(b, "%s/%s", rtm, f);
+	free(f);
 	F(pk, "%s.peak", b);
 	if (!(in = fork_checked())) {
 		int fd = open(b, OWT, 0666);
@@ -1627,8 +1700,10 @@ job_start(const char *n, const char *v)
 		const char *s2 = m ? strchr(m->name, '/') : 0;
 		struct vec a = { 0 };
 		W(fd >= 0, (dup2(fd, 1), dup2(fd, 2), close(fd)));
-		setenv("MAK4_RUN", "1", 1), setenv("MAK4_PEAK", pk, 1),
-			setenv("MAK4_PARTS", rtm, 1), vpush(&a, self);
+		setenv("MAK4_RUN", "1", 1);
+		setenv("MAK4_PEAK", pk, 1);
+		setenv("MAK4_PARTS", rtm, 1);
+		vpush(&a, self);
 		IF(m && m->c1,
 		   (vpush(&a, m->c1),
 		    W(s2 || S(n, IT), vpush(&a, (s2 ? s2 + 1 : "--icons")))),
@@ -1637,13 +1712,16 @@ job_start(const char *n, const char *v)
 		           S(v, "off") ? "0" :
 		           S(v, ST)    ? "-s" :
 		                         v));
-		execv(a.v[0], vargv(&a)), _exit(127);
+		execv(a.v[0], vargv(&a));
+		_exit(127);
 	}
-	r = mak4_wait(in, &mx), W(r < 0, r = 1);
+	r = mak4_wait(in, &mx);
+	W(r < 0, r = 1);
 	W((fp = fopen(pk, "a")), (fprintf(fp, "%ld\n", mx), fclose(fp)));
 	mak4_write_text(PF(pk, "%s.time", b),
 	                PF(bd, "%llu %llu\n", (ULL)t0, (ULL)mak4_now_ms()));
-	mak4_write_text(PF(pk, "%s.rc", b), PF(bd, "%d\n", r)), _exit(r != 0);
+	mak4_write_text(PF(pk, "%s.rc", b), PF(bd, "%d\n", r));
+	_exit(r != 0);
 }
 #define PRELOAD_F(m)                                               \
         (!dock_load((m), 1, AV(FR)) ?                              \
@@ -1666,12 +1744,14 @@ root_helper_exe(const char *sk, char *rb, size_t cap)
 	            (int)sizeof(pp) ||
 	    !(t = read_text(pp)))
 		return 0;
-	v = strtol(t, NULL, 10), free(t);
+	v = strtol(t, NULL, 10);
+	free(t);
 	if (v <= 1 || v > INT32_MAX ||
 	    !mak4_proc_path((pid_t)v, ex, sizeof(ex)) ||
 	    !mak4_ends(ex, "/mak4-root", 0) || strlen(ex) >= cap)
 		return 0;
-	return snprintf(rb, cap, "%s", ex), (pid_t)v;
+	snprintf(rb, cap, "%s", ex);
+	return (pid_t)v;
 }
 static unsigned
 mod_mask(const char *tok)
@@ -1719,17 +1799,25 @@ profile_load(unsigned *out)
 	struct stat sb;
 	size_t len;
 	unsigned mk = 0, b;
-	if (!profile_path(p, sizeof(p)))
-		return W(out, *out = default_profile_mask()), 0;
+	if (!profile_path(p, sizeof(p))) {
+		W(out, *out = default_profile_mask());
+		return 0;
+	}
 	if (!(t = read_text(p))) {
 		int er = errno;
-		if (er == ENOENT && lstat(p, &sb) < 0 && errno == ENOENT)
-			return W(out, *out = default_profile_mask()), 0;
-		return E(ER "cannot read %s: %s\n", p, strerror(er)), -1;
+		if (er == ENOENT && lstat(p, &sb) < 0 && errno == ENOENT) {
+			W(out, *out = default_profile_mask());
+			return 0;
+		}
+		E(ER "cannot read %s: %s\n", p, strerror(er));
+		return -1;
 	}
 	if (!stat(p, &sb) && S_ISREG(sb.st_mode) &&
-	    (off_t)strlen(t) != sb.st_size)
-		return free(t), E(ER "malformed profile %s\n", p), -1;
+	    (off_t)strlen(t) != sb.st_size) {
+		free(t);
+		E(ER "malformed profile %s\n", p);
+		return -1;
+	}
 	FL(ln, t, sv)
 	{
 		len = mak4_trim_span(ln, strlen(ln), &s);
@@ -1737,11 +1825,16 @@ profile_load(unsigned *out)
 			continue;
 		if (len >= sizeof(tok) ||
 		    (memcpy(tok, s, len), tok[len] = '\0',
-		     !(b = mod_mask(tok))))
-			return free(t), E(ER "invalid module in %s\n", p), -1;
+		     !(b = mod_mask(tok)))) {
+			free(t);
+			E(ER "invalid module in %s\n", p);
+			return -1;
+		}
 		mk |= b;
 	}
-	return free(t), W(out, *out = profile_normalize(mk)), 1;
+	free(t);
+	W(out, *out = profile_normalize(mk));
+	return 1;
 }
 static int
 profile_save(unsigned mk)
@@ -1757,9 +1850,12 @@ profile_save(unsigned mk)
 		if (!S(modules[i].name, IT) && (mk & (1U << i)))
 			mak4_sb_addf(&sb, "%s\n", modules[i].name);
 	if (mak4_mkdir_p(settings) < 0 ||
-	    mak4_write_atomic(p, sb.data ? sb.data : "", sb.len, 0644) < 0)
-		E(ER "cannot save %s: %s\n", p, strerror(errno)), rc = -1;
-	return mak4_sb_free(&sb), rc;
+	    mak4_write_atomic(p, sb.data ? sb.data : "", sb.len, 0644) < 0) {
+		E(ER "cannot save %s: %s\n", p, strerror(errno));
+		rc = -1;
+	}
+	mak4_sb_free(&sb);
+	return rc;
 }
 static int
 profile_persist(const char *target, const char *vb)
@@ -1817,14 +1913,17 @@ run_all(const char *vb, const char *only)
 	FILE *fp;
 	size_t i, g;
 	printf("%sing mak4%s%s...\n", vs[vi], all ? "" : " ", all ? "" : only);
-	fflush(stdout), t0 = p0 = mak4_now_ms(), pm = 0, mr();
+	fflush(stdout);
+	t0 = p0 = mak4_now_ms();
+	pm = 0;
+	mr();
 	if (onv && all) {
 		I(profile_load(&want) < 0, return 1);
-		wp = (want & mod_mask(PN)) != 0,
-		wm = (want & mod_mask(MB)) != 0,
-		wd = (want & mod_mask("dock")) != 0,
-		wfp = (want & mod_mask(FP)) != 0,
-		wfv = (want & mod_mask(FV)) != 0,
+		wp = (want & mod_mask(PN)) != 0;
+		wm = (want & mod_mask(MB)) != 0;
+		wd = (want & mod_mask("dock")) != 0;
+		wfp = (want & mod_mask(FP)) != 0;
+		wfv = (want & mod_mask(FV)) != 0;
 		wwb = (want & mod_mask(WB)) != 0;
 	}
 	I(onv && (all ? (want & ~mod_mask(FP)) : !S(only, FP)) &&
@@ -1832,7 +1931,8 @@ run_all(const char *vb, const char *only)
 	  return 1);
 	LP(i, LEN(modules),
 	   any |= IN(modules[i].name, only) && is_on(modules[i].name));
-	dr = offv && IN(PN, only) && !is_on(PN) && dock_retired(), any |= dr;
+	dr = offv && IN(PN, only) && !is_on(PN) && dock_retired();
+	any |= dr;
 	I((onv && (!all || want != 0)) || (offv && any),
 	  printf("Requesting administrator rights...");
 	  fflush(stdout); sa = mak4_now_ms();
@@ -1872,36 +1972,41 @@ run_all(const char *vb, const char *only)
 			I(!mbf, er = job_start(PN, "on"); pe = 1);
 		} else if ((wm || wd) && (is_on(PN) || dock_retired())) {
 			pof = wait_status(job_start(PN, "off")) != 0;
-			pe = 1, W(mak4_env_on("MAK4_TIMING"),
-			          E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
-			            "panel off"));
+			pe = 1;
+			W(mak4_env_on("MAK4_TIMING"),
+			  E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
+			    "panel off"));
 		}
 		if (wfp) {
 			setenv("MAK4_RESTART_DIR", rtm, 1);
-			wait_status(job_start(FP, "on")),
-				W(mak4_env_on("MAK4_TIMING"),
-				  E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
-				    "Finder preferences"));
+			wait_status(job_start(FP, "on"));
+			W(mak4_env_on("MAK4_TIMING"),
+			  E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
+			    "Finder preferences"));
 			unsetenv("MAK4_RESTART_DIR");
 		}
 		ff = mak4_file_exists(
-			PF(rb, "%s/restart-%s", dock_state, "Finder")),
+			PF(rb, "%s/restart-%s", dock_state, "Finder"));
 		dl = mak4_file_exists(
 			PF(rb, "%s/restart-%s", dock_state, "Dock"));
 		if (wfv) {
-			sa = mak4_now_ms(),
-			printf("Loading Finder runtime..."), fflush(stdout),
-			rfd(PF(fl, "%s/finder-load", rtm), OWT, 1, sv0),
-			lrc = PRELOAD_F(ff ? "force" : "1"), rfd(0, 0, 0, sv0);
+			sa = mak4_now_ms();
+			printf("Loading Finder runtime...");
+			fflush(stdout);
+			rfd(PF(fl, "%s/finder-load", rtm), OWT, 1, sv0);
+			lrc = PRELOAD_F(ff ? "force" : "1");
+			rfd(0, 0, 0, sv0);
 			I(lrc, E("WARNING: Finder preload failed; retrying "
 			         "with folder previews\n");
 			  W((t = read_text(fl)), (fputs(t, stderr), free(t))));
-			jb[nj++] = job_start(FV, "on"),
+			jb[nj++] = job_start(FV, "on");
 			W(mak4_env_on("MAK4_TIMING"),
 			  E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
-			    "Finder runtime loaded")),
-			W(verb, printf(" %llu ms", (ULL)(mak4_now_ms() - sa))),
-			putchar('\n'), fflush(stdout), t = read_text(fl);
+			    "Finder runtime loaded"));
+			W(verb, printf(" %llu ms", (ULL)(mak4_now_ms() - sa)));
+			putchar('\n');
+			fflush(stdout);
+			t = read_text(fl);
 			FL(l, t, sv)
 			{
 				char *n = l + 9, *c, *ds, *og, *cl;
@@ -1929,7 +2034,7 @@ run_all(const char *vb, const char *only)
 		}
 		if (wp) {
 			int pnf = er ? wait_status(er) != 0 : 1;
-			er = 0,
+			er = 0;
 			W(!mbf, W(mak4_env_on("MAK4_TIMING"),
 			          E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
 			            "early panel")));
@@ -1963,9 +2068,9 @@ run_all(const char *vb, const char *only)
 		}
 	while (nj > 0)
 		wait_status(jb[--nj]);
-	W(er, wait_status(er)), W(mak4_env_on("MAK4_TIMING"),
-	                          E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0),
-	                            "module jobs"));
+	W(er, wait_status(er));
+	W(mak4_env_on("MAK4_TIMING"),
+	  E("%6llu ms %s\n", (ULL)(mak4_now_ms() - p0), "module jobs"));
 	W(offv && !all && IN(IT, only),
 	  (wait_status(job_start(IT, "off")),
 	   W(mak4_env_on("MAK4_TIMING"),
@@ -2018,7 +2123,8 @@ run_all(const char *vb, const char *only)
 			   W(i == 2, (vpush(&a, "panel-items"),
 			              W(b->wd, VP(&a, "app", "Dock")))));
 		} else if (g == 1) {
-			vpush(&a, grp[g]), VP(&a, "app", WSN);
+			vpush(&a, grp[g]);
+			VP(&a, "app", WSN);
 		} else if (g == 2 || g == 3) {
 			vpush(&a, "-");
 			LP(i, LEN(modules),
@@ -2026,16 +2132,16 @@ run_all(const char *vb, const char *only)
 			     fn = job_file(modules[i].name);
 			     VP(&a, "--", modules[i].lb, fn, "app", gls[g]);
 			     free(fn)));
-		} else
-			vpush(&a, grp[g]),
-				W(g == 4,
-				  (vpush(&a, "pidfile"),
-				   VF("%s/window-buttons.pid", dock_state),
-				   VP(&a, WB, "output")));
+		} else {
+			vpush(&a, grp[g]);
+			W(g == 4, (vpush(&a, "pidfile"),
+			           VF("%s/window-buttons.pid", dock_state),
+			           VP(&a, WB, "output")));
+		}
 		W(mak4_report_row(&rep, rtm, (int)a.n, vargv(&a)) &&
 		          IN(grp[g], only),
-		  fail++),
-			vfree(&a);
+		  fail++);
+		vfree(&a);
 	}
 	W(all && stv &&
 	          (mak4_file_exists(
@@ -2056,19 +2162,21 @@ run_all(const char *vb, const char *only)
 		  AV("Admin helper", (char *)am, "exe", rb, "mak4-root")) &&
 	          all,
 	  fail++);
-	mak4_report_realtime(&rep, t0 + pm),
-		W(pm,
-		  printf("%-8s %-24s %5llu ms\n", "", "password", (ULL)pm));
+	mak4_report_realtime(&rep, t0 + pm);
+	W(pm, printf("%-8s %-24s %5llu ms\n", "", "password", (ULL)pm));
 	if (!fail && only && *only && profile_persist(only, vb))
 		fail++;
-	W(rd && *rd, mak4_copy_tree(rtm, rd, 0)),
-		printf("%sed%s", vs[vi], fail ? "" : ".\n"),
-		W(fail, printf("; %d failed.\n", fail));
+	W(rd && *rd, mak4_copy_tree(rtm, rd, 0));
+	printf("%sed%s", vs[vi], fail ? "" : ".\n");
+	W(fail, printf("; %d failed.\n", fail));
 	W(stv && all,
 	  IF(verb, mak4_diag_print_verbose(self, "./build/mak4"),
 	     W(mak4_diag_binary_drift(self, "./build/mak4") == MAK4_DRIFT_DIFF,
 	       puts("note: installed mak4 differs from ./build/mak4"))));
-	return mak4_remove_tree(rtm, 0), free(rtm), rtm = 0, fail != 0;
+	mak4_remove_tree(rtm, 0);
+	free(rtm);
+	rtm = 0;
+	return fail != 0;
 }
 static int
 rvm(const char *m, const char *w, const char *h, int ac, char **av)
@@ -2100,7 +2208,8 @@ main(int ac, char **av)
 	uint32_t sz = PATH_MAX;
 	int na = 0, i, r0 = 0, nr, help = 0, p, ret = -1;
 	size_t m;
-	argv0 = "mak4", setvbuf(stdout, 0, _IOLBF, 0);
+	argv0 = "mak4";
+	setvbuf(stdout, 0, _IOLBF, 0);
 	I(!mak4_env_on("MAK4_RUN") ||
 	          ((e = getenv("MAK4_RESTART_DIR")) &&
 	           (!*e || !mak4_dir_exists(e) || access(e, W_OK))),
@@ -2119,14 +2228,17 @@ main(int ac, char **av)
 	} else if (e && *e && mak4_file_exists(PF(b, "%s/.ready", e)) &&
 	           mak4_file_exists(PF(re, "%s/build/panel-items", e)))
 		root = copy_string(e);
-	else
-		F(b, "%s", self), mak4_parent_dir(b),
-			root = copy_string(b),
-			W((sl = strrchr(root, '/')) && S(sl + 1, "build") &&
-			          realpath(PF(par, "%s/..", root), re) &&
-			          mak4_file_exists(PF(b, "%s/Makefile", re)),
-			  (free(root), root = copy_string(re)));
-	unsetenv("MAK4_ROOT_SOCKET"), setenv("MAK4_ROOT", root, 1);
+	else {
+		F(b, "%s", self);
+		mak4_parent_dir(b);
+		root = copy_string(b);
+		W((sl = strrchr(root, '/')) && S(sl + 1, "build") &&
+		          realpath(PF(par, "%s/..", root), re) &&
+		          mak4_file_exists(PF(b, "%s/Makefile", re)),
+		  (free(root), root = copy_string(re)));
+	}
+	unsetenv("MAK4_ROOT_SOCKET");
+	setenv("MAK4_ROOT", root, 1);
 	RSK(sk);
 	if (access(sk, F_OK)) {
 		char hx[65], lg[PATH_MAX], bn[PATH_MAX];
@@ -2169,7 +2281,9 @@ main(int ac, char **av)
 		              hc(args[i]));
 		goto fin;
 	}
-	cmd = args[i++], r = args + i, nr = na - i;
+	cmd = args[i++];
+	r = args + i;
+	nr = na - i;
 	if (S(cmd, "-t")) {
 		if (nr && S(r[0], "--icons")) {
 			for (i = 1; i < nr && !S(r[i], "--"); i++)
@@ -2205,7 +2319,7 @@ main(int ac, char **av)
 			I(ensure_default_theme(), r0 = 1; goto fin);
 			W((td = mak4_mktemp(0, "mak4-f", 1)),
 			  setenv("MAK4_RESTART_DIR", td, 1));
-			r0 = module_run(FP, "on", 0, 0),
+			r0 = module_run(FP, "on", 0, 0);
 			unsetenv("MAK4_RESTART_DIR");
 			W(td, (mak4_remove_tree(td, 0), free(td)));
 			if (!r0)

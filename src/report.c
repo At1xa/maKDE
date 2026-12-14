@@ -67,7 +67,9 @@ add_proc(struct rent *e, pid_t p, const char *m, int w)
 	I(p <= 0, return);
 	LP(i, k, I(e->p[i] == p, e->w[i] |= w; return));
 	I(k == 64 || (!m && proc_name(p, e->n[k], 33) <= 0), return);
-	W(m, F(e->n[k], "%s", m)), e->p[k] = p, e->w[e->k++] = w;
+	W(m, F(e->n[k], "%s", m));
+	e->p[k] = p;
+	e->w[e->k++] = w;
 }
 static void
 measure(const char *d, char *const *sp, int ns, const struct rent *pr,
@@ -80,43 +82,50 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 	ULL v;
 	size_t n;
 	int i, rc, sk, ok, bp, ch[4], id;
-	e->lb = sp[0], W(!S(m, "-"), (o = RF(""), rs = RF(".rc")));
+	e->lb = sp[0];
+	W(!S(m, "-"), (o = RF(""), rs = RF(".rc")));
 	e->o = o ? o : (pr && pr->o ? copy_string(pr->o) : 0);
 	rc = rs ? atoi(rs) : 0, free(rs);
 	for (i = 2; i < ns; i++) {
 		a = sp[i];
 		if (S(a, "output"))
 			for (l = e->o; l && *l; l = *nx ? nx + 1 : nx) {
-				nx = NL(l), op = strstr(l, " [");
+				nx = NL(l);
+				op = strstr(l, " [");
 				n = op && op <= nx ? (size_t)(op - l) : 0;
 				I(!n || n >= 33, continue);
 				id = (pid_t)strtol(op + 2, 0, 10);
-				memcpy(nb, l, n), nb[n] = 0;
+				memcpy(nb, l, n);
+				nb[n] = 0;
 				W(id > 0 && !kill(id, 0),
 				  add_proc(e, id, nb, 0));
 			}
-		else if (S(a, "app") && i + 1 < ns)
-			t = sp[++i], add_proc(e, mak4_process_named(t), t, 0);
-		else if (S(a, "pidlist") && i + 1 < ns) {
-			for (t = p = read_text(sp[++i]); p && *p; p = q)
-				id = (pid_t)strtol(p, &q, 10),
-				sk = q != p && id > 0 && !kill(id, 0),
-				W(q == p, q = p + 1),
+		else if (S(a, "app") && i + 1 < ns) {
+			t = sp[++i];
+			add_proc(e, mak4_process_named(t), t, 0);
+		} else if (S(a, "pidlist") && i + 1 < ns) {
+			for (t = p = read_text(sp[++i]); p && *p; p = q) {
+				id = (pid_t)strtol(p, &q, 10);
+				sk = q != p && id > 0 && !kill(id, 0);
+				W(q == p, q = p + 1);
 				W(sk, add_proc(e, id, 0, 0));
+			}
 			free(t);
 		} else if (S(a, "pidfile") && i + 2 < ns) {
 			i += 2;
 			I(!(t = read_text(sp[i - 1])), continue);
 			for (bp = (pid_t)strtol(t, &q, 10); *q == ' '; q++)
 				;
-			*NL(q) = 0, ok = 0;
+			*NL(q) = 0;
+			ok = 0;
 			if (bp > 0 && PI(bp, PROC_PIDTBSDINFO, bi)) {
-				tm = (time_t)bi.pbi_start_tvsec,
+				tm = (time_t)bi.pbi_start_tvsec;
 				ctime_r(&tm, w);
 				for (*NL(w) = 0, p = u = w; *p; p++)
 					W(*p != ' ' || (u > w && u[-1] != ' '),
 					  *u++ = *p);
-				*u = 0, ok = S(w, q);
+				*u = 0;
+				ok = S(w, q);
 			}
 			free(t);
 			W(ok && proc_name(bp, nb, 33) > 0 &&
@@ -125,8 +134,8 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 			  bp = ch[0]);
 			W(ok, add_proc(e, bp, sp[i], 1));
 		} else if (S(a, "exe") && i + 2 < ns) {
-			add_proc(e, mak4_exe_pid(sp[i + 1]), sp[i + 2], 1),
-				i += 2;
+			add_proc(e, mak4_exe_pid(sp[i + 1]), sp[i + 2], 1);
+			i += 2;
 		}
 	}
 	o = e->o, e->s = !o ? (pr ? pr->s : !e->k * 2) : !strstr(o, "PASS:");
@@ -160,7 +169,8 @@ print_entry(const struct mak4_report *r, const struct rent *e, int ix, int np)
 	W(e->m, F(el, "%llu ms", e->b - e->a));
 	W(cl, F(co, "\033[3%cm", "2136"[s]));
 	LP(i, e->k, W(e->w[i], tot += rss(e->p[i])));
-	megabytes(e->pk, pk, 32), megabytes(tot, mm, 32);
+	megabytes(e->pk, pk, 32);
+	megabytes(tot, mm, 32);
 	printf("[%*s%s%s%s%*s] %s%*s %8s %9s %9s", pad, "", co, st[s],
 	       cl ? "\033[0m" : "", pad, "", lb, w < 24 ? 24 - w : 0, "", el,
 	       pk, mm);
@@ -169,7 +179,8 @@ print_entry(const struct mak4_report *r, const struct rent *e, int ix, int np)
 	putchar('\n');
 	I(s != 1 || !e->o, return);
 	for (l = ls = e->o; *l && !er; l = *nx ? nx + 1 : nx) {
-		nx = NL(l), W(nx > l, ls = l);
+		nx = NL(l);
+		W(nx > l, ls = l);
 		W(((h = strstr(l, "ERROR:")) && h < nx) ||
 		          mak4_starts(l, "mak4:"),
 		  er = l);
@@ -182,7 +193,8 @@ print_entry(const struct mak4_report *r, const struct rent *e, int ix, int np)
 void
 mak4_report_init(struct mak4_report *r)
 {
-	memset(r, 0, sizeof(*r)), r->colour = isatty(1) && !getenv("NO_COLOR");
+	memset(r, 0, sizeof(*r));
+	r->colour = isatty(1) && !getenv("NO_COLOR");
 }
 int
 mak4_report_row(struct mak4_report *r, const char *d, int ac, char *const av[])
@@ -193,12 +205,15 @@ mak4_report_row(struct mak4_report *r, const char *d, int ac, char *const av[])
 		for (n = i; n < ac && !S(av[n], "--"); n++)
 			;
 		I(n - i < 2, break);
-		measure(d, av + i, n - i, np ? p : 0, &p[np]), np++;
+		measure(d, av + i, n - i, np ? p : 0, &p[np]);
+		np++;
 	}
 	I(!np, return 1);
-	nj = S(av[1], "-"), W(nj && np > 1, p->s = 3);
+	nj = S(av[1], "-");
+	W(nj && np > 1, p->s = 3);
 	for (i = 1; i < np; i++) {
-		q = &p[i], W(q->s == 1, p->s = 1);
+		q = &p[i];
+		W(q->s == 1, p->s = 1);
 		W(nj && !q->s && p->s != 1, p->s = 0);
 		W(nj && q->s == 2 && p->s == 3, p->s = 2);
 		W(nj && q->m,
@@ -216,7 +231,8 @@ mak4_report_row(struct mak4_report *r, const char *d, int ac, char *const av[])
 	LP(i, p->k, I(!p->w[i], continue); dup = 0;
 	   LP(j, r->nseen, dup |= r->seen[j] == p->p[i]);
 	   W(!dup && r->nseen < 256, r->seen[r->nseen++] = p->p[i]));
-	return fflush(stdout), p->s == 1;
+	fflush(stdout);
+	return p->s == 1;
 }
 int
 mak4_report_realtime(struct mak4_report *r, uint64_t t0)
@@ -226,7 +242,9 @@ mak4_report_realtime(struct mak4_report *r, uint64_t t0)
 	int i;
 	LP(i, r->nseen, tot += rss(r->seen[i]));
 	F(el, "%llu ms", (ULL)(mak4_now_ms() - t0));
-	megabytes(r->peak, tp, 32), megabytes(tot, mm, 32);
-	return printf("%-8s %-24s %8s %9s %9s\n", "", "realtime", el, tp, mm),
-	       fflush(stdout), 0;
+	megabytes(r->peak, tp, 32);
+	megabytes(tot, mm, 32);
+	printf("%-8s %-24s %8s %9s %9s\n", "", "realtime", el, tp, mm);
+	fflush(stdout);
+	return 0;
 }

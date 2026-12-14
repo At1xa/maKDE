@@ -78,7 +78,8 @@ theme_active(void)
 		CT((unsigned)SN(p, "%s/%s", dir, de->d_name) >= PATH_MAX);
 		I(mak4_icon_has_xattr(p, 0), found = 1);
 	}
-	return closedir(dp), found;
+	closedir(dp);
+	return found;
 }
 static const char *
 tgt_spec(const struct ent *e, char *buf, size_t cap)
@@ -100,15 +101,18 @@ load_tbl(const char *pa, int argc, char **argv)
 	int i, ok, lp, is_app;
 	DIE(!tx, "open %s:", pa);
 	for (ln = tx; *ln; ln = nl) {
-		nl = ln + strcspn(ln, "\n"), I(*nl, *nl++ = 0);
+		nl = ln + strcspn(ln, "\n");
+		I(*nl, *nl++ = 0);
 		CT(!*ln || *ln == '#');
 		tg = strchr(ln, '\t'), im = tg ? strchr(tg + 1, '\t') : 0;
 		DIE(!im, "malformed theme entry in %s", pa);
-		*tg++ = *im++ = 0, I((e = strpbrk(im, "\t\r")), *e = 0);
+		*tg++ = *im++ = 0;
+		I((e = strpbrk(im, "\t\r")), *e = 0);
 		DIE((!EQ(ln, "app") && !EQ(ln, "place")) || !*tg || !*im,
 		    "bad entry in %s", pa);
 		if (*ln == 'p' && EQ(tg, "host")) {
-			ml = sizeof(m), ok = 0;
+			ml = sizeof(m);
+			ok = 0;
 			CT(sysctlbyname("hw.model", m, &ml, 0, 0) || !*m);
 			m[127] = 0;
 			CT(!(cm = CFStringCreateWithCString(
@@ -125,7 +129,8 @@ load_tbl(const char *pa, int argc, char **argv)
 			        strstr(m, "Book"),
 			   SN(ht, "type:%s", u),
 			   SN(hi, "devices/computer%s", lp ? "-laptop" : "")));
-			I(cu, CFRelease(cu)), CFRelease(cm);
+			I(cu, CFRelease(cu));
+			CFRelease(cm);
 			CT(!ok);
 			tg = ht, im = EQ(im, "auto") ? hi : im;
 		}
@@ -142,7 +147,8 @@ load_tbl(const char *pa, int argc, char **argv)
 		     j < ne && !(es[j].app == is_app && EQ(es[j].tg, tg)); j++)
 			;
 		if (j < ne) {
-			free(es[j].im), es[j].im = ip;
+			free(es[j].im);
+			es[j].im = ip;
 			continue;
 		}
 		GR(es, ne, ec), en = &es[ne++],
@@ -167,13 +173,17 @@ assign_stage_dirs(const char *stage)
 			*p = isalnum((unsigned char)*p) || strchr("._-", *p) ?
 			             *p :
 			             '-';
-		sl = s + strspn(s, "-"), I(!*sl, sl = "target");
+		sl = s + strspn(s, "-");
+		I(!*sl, sl = "target");
 		dr = pathf("%s/%s", stage, sl);
 		for (j = 0; j < i && !EQ(es[j].dr, dr); j++)
 			;
-		if (j < i)
-			free(dr), dr = pathf("%s/%s-%zu", stage, sl, i);
-		es[i].dr = dr, free(s);
+		if (j < i) {
+			free(dr);
+			dr = pathf("%s/%s-%zu", stage, sl, i);
+		}
+		es[i].dr = dr;
+		free(s);
 	}
 }
 static int
@@ -189,13 +199,16 @@ rcore(const char *v, const char *f, struct vec *r, int md)
 	struct vec a = { 0 };
 	char **av;
 	int rc;
-	mak4_vpushm(&a, co, v, (char *)0), I(f, vpush(&a, f)),
-		I(r, vpushv(&a, (int)r->n, r->v)), av = vargv(&a);
+	mak4_vpushm(&a, co, v, (char *)0);
+	I(f, vpush(&a, f));
+	I(r, vpushv(&a, (int)r->n, r->v));
+	av = vargv(&a);
 	rc = !md     ? run_inherit(av) :
 	     md == 1 ? run_null(av) :
 	     md == 2 ? elevate_run(av, 1) :
 	               elevate_run(av, 0);
-	return vfree(&a), rc;
+	vfree(&a);
+	return rc;
 }
 static void
 query_status(void)
@@ -212,9 +225,11 @@ query_status(void)
 	}
 	if (a.n == 2)
 		return vfree(&a);
-	DIE(capture3(vargv(&a), 0, 0, &o), "inspect failed"), vfree(&a);
+	DIE(capture3(vargv(&a), 0, 0, &o), "inspect failed");
+	vfree(&a);
 	for (ln = strtok_r(o, "\n", &sv); ln; ln = strtok_r(0, "\n", &sv)) {
-		DIE(!(tp = strchr(ln, '\t')), "bad status"), *tp++ = 0;
+		DIE(!(tp = strchr(ln, '\t')), "bad status");
+		*tp++ = 0;
 		s = EQ(ln, "applied") ? 1 : EQ(ln, "partial") ? 2 : 0;
 		for (i = 0; i < ne; i++)
 			I(EQ(tgt_spec(&es[i], tg, PATH_MAX), tp),
@@ -271,7 +286,8 @@ res_sh(struct vec *pd)
 	for (i = 0; i < pd->n && !rc; i++) {
 		SN(p, "%s/manifest.tsv", pd->v[i]);
 		if (!(tx = read_text(p))) {
-			E("open %s: %s\n", p, strerror(errno)), rc = -1;
+			E("open %s: %s\n", p, strerror(errno));
+			rc = -1;
 			break;
 		}
 		for (ln = tx; *ln; ln = nl) {
@@ -279,7 +295,8 @@ res_sh(struct vec *pd)
 			nm = strtok(ln, " \t\r"),
 			af = nm && strtok(0, " \t\r") ? strtok(0, " \t\r") : 0;
 			if (!af) {
-				E("bad manifest in %s\n", pd->v[i]), rc = -1;
+				E("bad manifest in %s\n", pd->v[i]);
+				rc = -1;
 				break;
 			}
 			GR(tl, nt, tc),
@@ -305,7 +322,8 @@ res_sh(struct vec *pd)
 					   &ows, strrchr(tl[i].ow, '/') + 1)));
 			CT(!ns.n);
 			if (rcore("forget", pd->v[j], &ns, 0)) {
-				E("forget failed\n"), rc = -1;
+				E("forget failed\n");
+				rc = -1;
 			} else {
 				printf("shared: %s gives %zu bitmap(s) to ",
 				       strrchr(pd->v[j], '/') + 1, ns.n);
@@ -316,12 +334,16 @@ res_sh(struct vec *pd)
 					printf("%s ", ows.v[i]);
 				putchar('\n');
 			}
-			vfree(&ns), vfree(&ows);
+			vfree(&ns);
+			vfree(&ows);
 		}
 	}
-	for (i = 0; i < nt; i++)
-		free(tl[i].nm), free(tl[i].af);
-	return free(tl), rc;
+	for (i = 0; i < nt; i++) {
+		free(tl[i].nm);
+		free(tl[i].af);
+	}
+	free(tl);
+	return rc;
 }
 int
 theme_run(const char *root, const char *verb, int argc, char **argv)
@@ -335,42 +357,50 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	struct ent *e;
 	size_t cnt[2] = { 0, 0 }, i, gd = 0, b2 = 0, pr = 0, n;
 	int rc = 0, ls, bad = 0;
-	rt = root, es = 0, ne = ec = 0;
+	rt = root;
+	es = 0;
+	ne = ec = 0;
 	mak4_kde_resolve_setting("MAK4_ICON_THEME", "kdeglobals][Icons",
 	                         "Theme", "", tn, 256);
 	I(!*tn, mak4_kde_resolve_setting("MAK4_THEME", "plasmarc][Theme",
 	                                 "name", "oxygen", tn, 256));
 	tb = mak4_resolve_icon_table(rt, tn, 0, 0);
 	DIE(!tb, "cannot resolve icon table");
-	co = pathf("%s/build/foldericon-core", rt),
-	ac = pathf("%s/build/appicon-core", rt), load_tbl(tb, argc, argv);
+	co = pathf("%s/build/foldericon-core", rt);
+	ac = pathf("%s/build/appicon-core", rt);
+	load_tbl(tb, argc, argv);
 	I(mak4_config_dir(cd, PATH_MAX) &&
 	          (unsigned)SN(ov, "%s/icons.tsv", cd) < PATH_MAX &&
 	          !EQ(ov, tb) && mak4_file_exists(ov),
 	  load_tbl(ov, argc, argv));
 	if (EQ(verb, "apply")) {
 		DIE(!geteuid(), "run as login user, not root");
-		t0 = 0, SL("start");
+		t0 = 0;
+		SL("start");
 		DIE(!(stage = mak4_mktemp(0, "mak4-icon-stage", 1)),
 		    "mkdtemp:");
-		assign_stage_dirs(stage), rpool(cnt);
+		assign_stage_dirs(stage);
+		rpool(cnt);
 		for (i = 0; i < ne; i++) {
-			e = &es[i], n = 0;
+			e = &es[i];
+			n = 0;
 			CT(e->rs < 0);
 			CT(e->rs && (E("skip %s: prepare failed\n", e->tg),
 			             cnt[1]++, 1));
 			SN(p, "%s/manifest.tsv", e->dr);
 			if (!(o = read_text(p))) {
 				E("skip %s: open %s: %s\n", e->tg, p,
-				  strerror(errno)),
-					cnt[1]++;
+				  strerror(errno));
+				cnt[1]++;
 				continue;
 			}
 			for (q = o; *q; q++)
 				n += *q == '\n';
-			free(o), vpush(&ds, e->dr), pr++,
-				printf("ready %s -> %s (%zu bitmaps)\n", e->tg,
-				       LBL(e->im), n);
+			free(o);
+			vpush(&ds, e->dr);
+			pr++;
+			printf("ready %s -> %s (%zu bitmaps)\n", e->tg,
+			       LBL(e->im), n);
 		}
 		SL("prepared");
 		if (ds.n && res_sh(&ds) < 0)
@@ -387,16 +417,18 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 					  (E("FAIL size audit: %s\n", ds.v[i]),
 					   bad++));
 				printf("Dry run: %zu/%zu pass.\n",
-				       ds.n - (size_t)bad, ds.n),
-					rc = bad != 0;
+				       ds.n - (size_t)bad, ds.n);
+				rc = bad != 0;
 			} else if (!(rc = rcore("apply", 0, &ds, 2)))
 				printf("Applied %zu targets.\n", ds.n);
 		}
-		SL("written"),
-			printf("Themed %zu; %zu kept; %zu failed.\n", pr,
-			       cnt[0], cnt[1]),
-			remove_tree(stage), free(stage), vfree(&ds),
-			rc = !!(rc || cnt[1]);
+		SL("written");
+		printf("Themed %zu; %zu kept; %zu failed.\n", pr, cnt[0],
+		       cnt[1]);
+		remove_tree(stage);
+		free(stage);
+		vfree(&ds);
+		rc = !!(rc || cnt[1]);
 	} else if (EQ(verb, "restore")) {
 		if (!argc)
 			rc = rcore("reset-themed", 0, 0, 3);
@@ -409,9 +441,11 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			}
 			if (a.n == 2)
 				puts("No matching targets to restore.");
-			else if (capture3(vargv(&a), 0, 0, &o))
-				E("reset-list failed\n"), free(o), rc = 1;
-			else {
+			else if (capture3(vargv(&a), 0, 0, &o)) {
+				E("reset-list failed\n");
+				free(o);
+				rc = 1;
+			} else {
 				sv = 0;
 				for (ln = strtok_r(o, "\n", &sv); ln;
 				     ln = strtok_r(0, "\n", &sv)) {
@@ -424,7 +458,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 				else
 					rc = rcore("reset-delete", 0, &ds, 3);
 			}
-			vfree(&a), vfree(&ds);
+			vfree(&a);
+			vfree(&ds);
 		}
 	} else if (EQ(verb, "verify")) {
 		for (query_status(), i = 0; i < ne; i++) {
@@ -438,7 +473,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 				                "Not themed."),
 				 b2++);
 		}
-		rc = b2 != 0, printf("verify: %zu pass; %zu fail.\n", gd, b2);
+		rc = b2 != 0;
+		printf("verify: %zu pass; %zu fail.\n", gd, b2);
 	} else if (EQ(verb, "status") || EQ(verb, "list")) {
 		for (ls = *verb == 'l', query_status(), i = 0; i < ne; i++)
 			e = &es[i],
@@ -452,8 +488,17 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 		                 "Icon cache matches the theme."));
 	} else
 		die("unknown theme command: %s", verb);
-	for (i = 0; i < ne; i++)
-		free(es[i].tg), free(es[i].im), free(es[i].dr);
-	free(es), free(tb), free(co), free(ac);
-	return es = 0, ne = ec = 0, tb = co = ac = 0, rc;
+	for (i = 0; i < ne; i++) {
+		free(es[i].tg);
+		free(es[i].im);
+		free(es[i].dr);
+	}
+	free(es);
+	free(tb);
+	free(co);
+	free(ac);
+	es = 0;
+	ne = ec = 0;
+	tb = co = ac = 0;
+	return rc;
 }

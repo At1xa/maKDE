@@ -18,17 +18,21 @@ main(int argc, char *argv[])
 	struct icon_theme_store *st = icon_theme_new();
 	char out[PATH_MAX];
 	int sc = 1, sz, ok;
-	argv0 = *argv++, argc--;
+	argv0 = *argv++;
+	argc--;
 	while (argc > 0 && argv[0][0] == '-' && argv[0][1]) {
 		char o = argv[0][1];
 		const char *v = argv[0] + 2;
-		argv++, argc--;
+		argv++;
+		argc--;
 		if (o == '-' && !*v)
 			break;
 		if ((o != 'd' && o != 's') || (!*v && !argc))
 			U();
-		if (!*v)
-			v = *argv++, argc--;
+		if (!*v) {
+			v = *argv++;
+			argc--;
+		}
 		if (o == 'd')
 			icon_theme_add(st, v, 0);
 		else

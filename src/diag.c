@@ -74,9 +74,12 @@ open_reg(const char *path, uint64_t *size)
 	int fd;
 	if (!path || !*path || (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
 		return -1;
-	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
-		return close(fd), -1;
-	return *size = (uint64_t)st.st_size, fd;
+	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+		close(fd);
+		return -1;
+	}
+	*size = (uint64_t)st.st_size;
+	return fd;
 }
 static const char *
 sysctl_str(const char *name, char *buf, size_t cap, const char *fb)
@@ -85,7 +88,8 @@ sysctl_str(const char *name, char *buf, size_t cap, const char *fb)
 	buf[0] = '\0';
 	if (sysctlbyname(name, buf, &len, NULL, 0) < 0 || !len)
 		return fb;
-	return buf[cap - 1] = '\0', buf;
+	buf[cap - 1] = '\0';
+	return buf;
 }
 static int
 find_macho_slice(int fd, uint64_t fsize, uint64_t *off_out, uint64_t *sz_out)
@@ -101,8 +105,11 @@ find_macho_slice(int fd, uint64_t fsize, uint64_t *off_out, uint64_t *sz_out)
 	if (fsize < sizeof(struct mach_header_64) ||
 	    read_io(fd, head, sizeof(head), 0) != (ssize_t)sizeof(head))
 		return 0;
-	if ((magic = head[0]) == MH_MAGIC_64)
-		return *off_out = 0, *sz_out = fsize, 1;
+	if ((magic = head[0]) == MH_MAGIC_64) {
+		*off_out = 0;
+		*sz_out = fsize;
+		return 1;
+	}
 	is64 = magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64;
 	if (!is64 && magic != FAT_MAGIC && magic != FAT_CIGAM)
 		return 0;
@@ -323,7 +330,9 @@ mak4_diag_file_uuid(const char *path, uint8_t out[16])
 		    read_io(fd, buf, total, (off_t)off) == (ssize_t)total)
 			ok = mak4_diag_macho_uuid(buf, total, out);
 	}
-	return free(buf), close(fd), ok;
+	free(buf);
+	close(fd);
+	return ok;
 }
 int
 mak4_diag_libval_disabled(const char *plist_path)
@@ -358,7 +367,9 @@ mak4_diag_libval_disabled(const char *plist_path)
 		CFRelease(plist);
 	if (data)
 		CFRelease(data);
-	return free(buf), close(fd), res;
+	free(buf);
+	close(fd);
+	return res;
 }
 void
 mak4_diag_print_verbose(const char *self_path, const char *build_path)

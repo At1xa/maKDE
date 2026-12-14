@@ -54,7 +54,8 @@ owners_parse(const char *t, int al, pid_t **out)
 			continue;
 		owners_add(&p, &n, &c, (pid_t)v);
 	}
-	return *out = p, n;
+	*out = p;
+	return n;
 }
 static pid_t
 sp(const char *lp, int ac, char *const *av, const char *vb, const char *fl,
@@ -67,11 +68,14 @@ sp(const char *lp, int ac, char *const *av, const char *vb, const char *fl,
 	                    -2;
 	pid_t p;
 	I(f == -1, return -1);
-	vpushv(&a, ac, (char **)av), mak4_vpushm(&a, vb, fl, NULL);
+	vpushv(&a, ac, (char **)av);
+	mak4_vpushm(&a, vb, fl, NULL);
 	LP(i, np, vpushf(&a, "%d", (int)ps[i]));
 	p = mak4_spawn(vargv(&a), f < 0 ? MAK4_FD_INHERIT : f, f < 0 ? 1 : f,
 	               0);
-	return vfree(&a), W(f >= 0, close(f)), p;
+	vfree(&a);
+	W(f >= 0, close(f));
+	return p;
 }
 int
 mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
@@ -84,13 +88,19 @@ mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
 	size_t n, no, cap, i, k = 0, l;
 	FILE *f;
 	int st, rc;
-	if (!t && (st = mak4_capture(ta, 0, 0, &t)))
-		return E("status-owners: %s could not list status owners "
-		         "(status %d)\n",
-		         tl, st),
-		       free(old), free(t), 1;
-	n = owners_parse(t, 0, &ps), free(t), cap = n;
-	no = owners_parse(old, 1, &op), free(old);
+	if (!t && (st = mak4_capture(ta, 0, 0, &t))) {
+		E("status-owners: %s could not list status owners "
+		  "(status %d)\n",
+		  tl, st);
+		free(old);
+		free(t);
+		return 1;
+	}
+	n = owners_parse(t, 0, &ps);
+	free(t);
+	cap = n;
+	no = owners_parse(old, 1, &op);
+	free(old);
 	LP(i, no, owners_add(&ps, &n, &cap, op[i]));
 	free(op);
 	for (i = 0; i < n; i++)
@@ -103,14 +113,17 @@ mak4_status_owners_apply(const char *tl, const char *cf, const char *rec,
 	st = !(f = fopen(rec, "w"));
 	LP(i, st ? 0 : k, fprintf(f, "%d\n", (int)ps[i]));
 	W(f, st = ferror(f) || fclose(f));
-	if (st)
-		return E("status-owners: cannot write %s: %s\n", rec,
-		         strerror(errno)),
-		       free(ps), 1;
-	ch = sp(log, ac, av, "on", "--pids", k, ps),
+	if (st) {
+		E("status-owners: cannot write %s: %s\n", rec,
+		  strerror(errno));
+		free(ps);
+		return 1;
+	}
+	ch = sp(log, ac, av, "on", "--pids", k, ps);
 	rc = !(ch > 0 && !mak4_wait(ch, 0));
-	return W(rc, E("ERROR: status owner batch failed (see %s)\n", log)),
-	       free(ps), rc;
+	W(rc, E("ERROR: status owner batch failed (see %s)\n", log));
+	free(ps);
+	return rc;
 }
 static int
 each(const char *rec, const char *log, const char *vb, int d, int batch,
@@ -121,16 +134,21 @@ each(const char *rec, const char *log, const char *vb, int d, int batch,
 	size_t n = owners_parse(t, 1, &p), i, nf = 0;
 	free(t);
 	I(d && !n, return puts("ERROR: no active status owners."), free(p), 1);
-	if (!n)
-		return free(p), 0;
+	if (!n) {
+		free(p);
+		return 0;
+	}
 	if (batch) {
 		one = sp(log, ac, av, vb, n == 1 ? "--pid" : "--pids", n, p);
-		return free(p), !(one > 0 && !mak4_wait(one, 0));
+		free(p);
+		return !(one > 0 && !mak4_wait(one, 0));
 	}
 	ch = ecalloc(n, sizeof(*ch));
 	LP(i, n, ch[i] = sp(log, ac, av, vb, "--pid", 1, &p[i]));
 	LP(i, n, nf += !(ch[i] > 0 && !mak4_wait(ch[i], 0)));
-	return free(ch), free(p), nf != 0;
+	free(ch);
+	free(p);
+	return nf != 0;
 }
 int
 mak4_status_owners_restore(const char *r, const char *l, int c, char *const *v)

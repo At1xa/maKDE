@@ -49,7 +49,8 @@ fullio(int f, void *b, size_t n, int o)
 static int
 unix_sock(const char *p, struct sockaddr_un *s)
 {
-	memset(s, 0, sizeof(*s)), s->sun_family = AF_UNIX;
+	memset(s, 0, sizeof(*s));
+	s->sun_family = AF_UNIX;
 	return strlen(p) >= sizeof(s->sun_path) ?
 	               -1 :
 	               (strcpy(s->sun_path, p),
@@ -87,7 +88,8 @@ fx(int s, int o, uint32_t *l, int f[3], int *g)
 	I(n != 4, return -1);
 	cm = CMSG_FIRSTHDR(&m);
 	*g = cm && cm->cmsg_type == SCM_RIGHTS && cm->cmsg_len == CMSG_LEN(12);
-	return W(*g, memcpy(f, CMSG_DATA(cm), 12)), 0;
+	W(*g, memcpy(f, CMSG_DATA(cm), 12));
+	return 0;
 }
 static int
 owned_safe(const char *p, mode_t type)
@@ -116,7 +118,8 @@ runtime_path_in(const char *const *ls, size_t n, const char *r)
 		    (h[i] >= 'a' && h[i] <= 'f')),
 		  return 0);
 	I(h[16] != '/', return 0);
-	p = h + 16, tail = p + 1;
+	p = h + 16;
+	tail = p + 1;
 	I((size_t)(p - r) >= PATH_MAX ||
 	          snprintf(rdir, PATH_MAX, "%.*s", (int)(p - r), r) >=
 	                  PATH_MAX ||
@@ -137,7 +140,8 @@ dev_path_in(const char *const *ls, size_t n, const char *r)
 	size_t hl, rl, i;
 	I(!pw || !pw->pw_dir || !*pw->pw_dir || !realpath(pw->pw_dir, hd),
 	  return 0);
-	hl = strlen(hd), rl = strlen(r);
+	hl = strlen(hd);
+	rl = strlen(r);
 	I(rl <= hl || strncmp(r, hd, hl) || r[hl] != '/', return 0);
 	for (i = 0; i < n; i++) {
 		size_t ll = strlen(ls[i]);
@@ -198,22 +202,27 @@ handle(int c)
 			av[ac++] = p;
 		if (!(av[ac] = 0) && !ac)
 			cd = 0;
-		else if (!permitted(av[0]))
+		else if (!permitted(av[0])) {
 			dprintf(f[2],
 			        "mak4-root: not a mak4 root command: %s\n",
-			        av[0]),
-				cd = 126;
-		else if (!(pid = fork()))
-			dup2(f[0], 0), dup2(f[1], 1), dup2(f[2], 2),
-				W(chdir(b) < 0, chdir("/")), execv(av[0], av),
-				dprintf(2, "mak4-root: %s: %s\n", av[0],
-				        strerror(errno)),
-				_exit(127);
-		else if (pid > 0 && wait4(pid, &st, 0, &ru) == pid)
+			        av[0]);
+			cd = 126;
+		} else if (!(pid = fork())) {
+			dup2(f[0], 0);
+			dup2(f[1], 1);
+			dup2(f[2], 2);
+			W(chdir(b) < 0, chdir("/"));
+			execv(av[0], av);
+			dprintf(2, "mak4-root: %s: %s\n", av[0],
+			        strerror(errno));
+			_exit(127);
+		} else if (pid > 0 && wait4(pid, &st, 0, &ru) == pid)
 			cd = WIFEXITED(st) ? WEXITSTATUS(st) :
 			                     128 + WTERMSIG(st),
 			pk = ru.ru_maxrss;
-		fullio(c, &cd, 4, 1), fullio(c, &pk, 8, 1), _exit(0);
+		fullio(c, &cd, 4, 1);
+		fullio(c, &pk, 8, 1);
+		_exit(0);
 	}
 	W(fullio(c, &tp, 4, 0) < 0, _exit(0));
 	I(!tp, goto rep);
@@ -233,8 +242,8 @@ handle(int c)
 	for (i = 0; i < 128 &&
 	            !(kr = MP(allocate, ct, MACH_PORT_RIGHT_DEAD_NAME, &na));
 	     i++) {
-		MP(deallocate, ct, na), kr = MP(insert_right, ct, na, tt,
-		                                MACH_MSG_TYPE_COPY_SEND);
+		MP(deallocate, ct, na);
+		kr = MP(insert_right, ct, na, tt, MACH_MSG_TYPE_COPY_SEND);
 		I(kr != KERN_NAME_EXISTS && kr != KERN_FAILURE,
 		  W(!kr, rm = na);
 		  break);
@@ -245,8 +254,8 @@ handle(int c)
 		           &cn, &tr, &nt)),
 		  break);
 		W(nt, vm_deallocate(mach_task_self(), (vm_address_t)tr,
-		                    nt * sizeof(*tr))),
-			kr = KERN_INVALID_NAME;
+		                    nt * sizeof(*tr)));
+		kr = KERN_INVALID_NAME;
 		for (j = 0; j < cn && (ps ? kr : !ob); j++) {
 			I(!(nm[j].iin_type & MACH_PORT_TYPE_SEND), continue);
 			nn = nm[j].iin_name;
@@ -270,7 +279,8 @@ dun:
 rep:
 	rp.kr = kr == KERN_NOT_SUPPORTED ? KERN_FAILURE : kr,
 	rp.port = !kr && MACH_PORT_VALID(rm) ? rm : 0;
-	fullio(c, &rp, sizeof(rp), 1), _exit(0);
+	fullio(c, &rp, sizeof(rp), 1);
+	_exit(0);
 }
 static int
 ping_task_broker(const char *p)
@@ -297,12 +307,15 @@ run(const char *p, int ac, char **av)
 	for (i = -1; i < ac; i++) {
 		n = strlen(i < 0 ? cwd : av[i]) + 1;
 		I(ln + n > MX, return 2);
-		memcpy(b + ln, i < 0 ? cwd : av[i], n), ln += (uint32_t)n;
+		memcpy(b + ln, i < 0 ? cwd : av[i], n);
+		ln += (uint32_t)n;
 	}
 	I((s = uc(p, 0)) < 0, return 1);
 	if (fx(s, 1, &ln, fd, 0) < 0 || fullio(s, b, ln, 1) < 0 ||
-	    fullio(s, &cd, 4, 0) < 0)
-		return close(s), 1;
+	    fullio(s, &cd, 4, 0) < 0) {
+		close(s);
+		return 1;
+	}
 	W(!fullio(s, &pk, 8, 0) && (f = getenv("MAK4_PEAK")) &&
 	          (fp = fopen(f, "a")),
 	  (fprintf(fp, "%lld\n", (long long)pk), fclose(fp)));
@@ -319,7 +332,9 @@ reap_pidfile(const char *pp, const char *sk, const char *self_pp)
 	long v;
 	FILE *fp;
 	if ((fp = fopen(pp, "r"))) {
-		i = fscanf(fp, "%ld", &v), fclose(fp), old = (pid_t)v;
+		i = fscanf(fp, "%ld", &v);
+		fclose(fp);
+		old = (pid_t)v;
 		if (i == 1 && v > 1 && v <= INT32_MAX && old != getpid() &&
 		    proc_pidpath(old, ex, 4096) > 0 &&
 		    (l = strlen(ex)) >= 10 && SC(ex + l - 10, "/mak4-root") &&
@@ -392,14 +407,19 @@ main(int ac, char *av[])
 	int s, c, i, pid;
 	FILE *fp;
 	I(ac >= 3 && SC(av[1], "run"), return run(av[2], ac - 3, av + 3));
-	if (ac < 5 || !SC(av[1], "serve"))
-		return fputs("usage: mak4-root serve SOCKET UID ROOT\n"
-		             "       mak4-root run SOCKET [COMMAND "
-		             "[ARG...]]\n",
-		             stderr),
-		       2;
-	sk = av[2], owner = (uid_t)strtoul(av[3], 0, 10), root = av[4];
-	n = strlen(sk), snprintf(d, PATH_MAX, "%s", sk), sl = strrchr(d, '/');
+	if (ac < 5 || !SC(av[1], "serve")) {
+		fputs("usage: mak4-root serve SOCKET UID ROOT\n"
+		      "       mak4-root run SOCKET [COMMAND "
+		      "[ARG...]]\n",
+		      stderr);
+		return 2;
+	}
+	sk = av[2];
+	owner = (uid_t)strtoul(av[3], 0, 10);
+	root = av[4];
+	n = strlen(sk);
+	snprintf(d, PATH_MAX, "%s", sk);
+	sl = strrchr(d, '/');
 	sl ? (void)(sl[sl == d ? 1 : 0] = 0) : (void)strcpy(d, ".");
 	if ((mkdir(d, 0755) < 0 && errno != EEXIST) ||
 	    (s = unix_sock(sk, &sa)) < 0)
@@ -410,13 +430,19 @@ main(int ac, char *av[])
 	unlink(sk);
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
 	    chown(sk, owner, (gid_t)-1) < 0 || chmod(sk, 0600) < 0 ||
-	    listen(s, 16) < 0)
-		return perror("mak4-root"), close(s), 1;
-	if ((pid = fork()) != 0)
+	    listen(s, 16) < 0) {
+		perror("mak4-root");
+		close(s);
+		return 1;
+	}
+	if ((pid = fork()) != 0) {
 		W(pid > 0 && *pp && (fp = fopen(pp, "w")),
-		  (fprintf(fp, "%d\n", (int)pid), fclose(fp))),
-			_exit(pid < 0);
-	setsid(), signal(SIGTERM, SIG_DFL), i = open("/dev/null", O_RDWR);
+		  (fprintf(fp, "%d\n", (int)pid), fclose(fp)));
+		_exit(pid < 0);
+	}
+	setsid();
+	signal(SIGTERM, SIG_DFL);
+	i = open("/dev/null", O_RDWR);
 	W(i >= 0, (dup2(i, 0), dup2(i, 1), dup2(i, 2), W(i > 2, close(i))));
 	signal(SIGCHLD, SIG_IGN);
 	for (;;) {
@@ -426,8 +452,9 @@ main(int ac, char *av[])
 				continue;
 			break;
 		}
-		W(!fork(), (signal(SIGCHLD, SIG_DFL), close(s), handle(c))),
-			close(c);
+		W(!fork(), (signal(SIGCHLD, SIG_DFL), close(s), handle(c)));
+		close(c);
 	}
-	return close(s), 0;
+	close(s);
+	return 0;
 }

@@ -24,19 +24,22 @@ main(int argc, char **argv)
 			a[j] = argv[++i];
 		else if (argv[i][0] == '-')
 			np = 99;
-		else
-			pos[np < 4 ? np : 0] = argv[i], np++;
+		else {
+			pos[np < 4 ? np : 0] = argv[i];
+			np++;
+		}
 	}
 	qt4 = np == 2 && !strcmp(pos[0], "qt4");
 	isc = np == 3 && !strcmp(pos[0], "color");
 	iss = np == 2 && !strcmp(pos[0], "scheme");
-	if (!qt4 && !isc && !iss)
-		return fputs("usage: svg-filter qt4 FILE | {color HEX | "
-		             "scheme} "
-		             "[--colors FILE] [--scheme-colors FILE] "
-		             "[--accent COLOR] FILE\n",
-		             stderr),
-		       2;
+	if (!qt4 && !isc && !iss) {
+		fputs("usage: svg-filter qt4 FILE | {color HEX | "
+		      "scheme} "
+		      "[--colors FILE] [--scheme-colors FILE] "
+		      "[--accent COLOR] FILE\n",
+		      stderr);
+		return 2;
+	}
 	I(a[2] && *a[2] && !kde_parse_color(a[2], &rgb),
 	  die("invalid accent color"));
 	I(isc && (pos[1][0] != '#' || strlen(pos[1]) != 7 ||
@@ -46,10 +49,14 @@ main(int argc, char **argv)
 	  die("cannot read %s", pos[np - 1]));
 	if (qt4)
 		out = kde_svg_strip_qt4(data, len, &olen);
-	else
-		css = kde_stylesheet(a[0], a[1], a[2], 0, isc ? pos[1] : 0),
-		out = kde_svg_apply_css(data, len, css, isc, &olen), free(css),
+	else {
+		css = kde_stylesheet(a[0], a[1], a[2], 0, isc ? pos[1] : 0);
+		out = kde_svg_apply_css(data, len, css, isc, &olen);
+		free(css);
 		I(!out, die("no current-color-scheme in source SVG"));
-	fwrite(out, 1, olen, stdout), free(out), free(data);
+	}
+	fwrite(out, 1, olen, stdout);
+	free(out);
+	free(data);
 	return ferror(stdout) || fflush(stdout) == EOF ? 1 : 0;
 }

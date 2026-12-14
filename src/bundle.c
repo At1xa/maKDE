@@ -52,7 +52,8 @@ rok(const char *d, const char *r, const char *h)
 	char *t = mak4_dir_exists(d) ? read_text(r) : 0;
 	int ok = t && !strncmp(t, h, 64) &&
 	         (!t[64] || (t[64] == '\n' && !t[65]));
-	return free(t), ok;
+	free(t);
+	return ok;
 }
 static int
 walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
@@ -63,8 +64,10 @@ walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
 	uint16_t pl;
 	for (i = 0; i < c; i++, o += pl + ds) {
 		I(!st && o + MK4B_ENT > rl, return -1);
-		pl = MK4B_G16(r + o), m = MK4B_G32(r + o + 2) & 0777;
-		ds = MK4B_G64(r + o + 6), o += MK4B_ENT;
+		pl = MK4B_G16(r + o);
+		m = MK4B_G32(r + o + 2) & 0777;
+		ds = MK4B_G64(r + o + 6);
+		o += MK4B_ENT;
 		I(!st, I(!pl || pl > rl - o || ds > rl - o - pl ||
 		                 !mk4b_relpath_ok((const char *)(r + o), pl),
 		         return -1);
@@ -100,7 +103,8 @@ mak4_bundle_extract(char *out, size_t size)
 	s = getsectiondata(&_mh_execute_header, "__DATA", "__mak4bundle", &sz);
 	I(!s || !sz, return 0);
 	I(sz < 52 || memcmp(s, "MK4B", 4) || MK4B_G32(s + 4) != 1, return -1);
-	mak4_digest_hex(s + 8, 32, h), rl = MK4B_G64(s + 40);
+	mak4_digest_hex(s + 8, 32, h);
+	rl = MK4B_G64(s + 40);
 	c = MK4B_G32(s + 48);
 	I(!rl || rl > MK4B_MAX || !c, return -1);
 	if ((e = getenv("MAK4_RUNTIME_DIR")) && *e) {
@@ -125,7 +129,7 @@ mak4_bundle_extract(char *out, size_t size)
 	I(F(st, "%s/.stage.%.16s.%d", ca, h, (int)getpid()) ||
 	          F(sr, "%s/.ready", st) || !(raw = malloc(rl)),
 	  return -1);
-	dl = rl,
+	dl = rl;
 	rc = uncompress(raw, &dl, s + 52, sz - 52) != Z_OK || dl != rl;
 	W(!rc, mak4_sha256_bytes(raw, rl, g));
 	rc = rc || !S(g, h) || walk(raw, rl, c, 0) ? -1 : 0;
@@ -134,7 +138,8 @@ mak4_bundle_extract(char *out, size_t size)
 	                -1 :
 	                (mak4_remove_tree(st, 0),
 	                 mkdir(st, 0755) < 0 ? -1 : walk(raw, rl, c, st))));
-	free(raw), snprintf(bd, 66, "%s\n", h);
+	free(raw);
+	snprintf(bd, 66, "%s\n", h);
 	I(rc < 0 || mak4_write_atomic(sr, bd, 65, 0644) < 0,
 	  return mak4_remove_tree(st, 0), -1);
 	I(rename(st, tg) < 0, er = errno; mak4_remove_tree(st, 0);
@@ -155,7 +160,8 @@ mak4_bundle_extract(char *out, size_t size)
 				    (UN(pb, ch, cl) || (hr && UN(pb, re, l)));
 			W(!u, mak4_remove_tree(ch, 0));
 		}
-		free(pl), vfree(&v);
+		free(pl);
+		vfree(&v);
 	}
 done:
 	return snprintf(out, size, "%s", tg) < (int)size ? 1 : -1;
