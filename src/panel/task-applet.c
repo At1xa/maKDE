@@ -1566,7 +1566,7 @@ app_v0(id self, SEL cmd)
 	}
 }
 static Class
-init_app_class(void *stub, uintptr_t arg)
+init_app_class(void)
 {
 	static const struct mak4_method_spec m[] = {
 		E(app_init, "@@:@@|initWithAssets:model:"),
@@ -1591,7 +1591,6 @@ init_app_class(void *stub, uintptr_t arg)
 		E(app_layout, "layout"),
 		E(app_open_task, "v@:@|openTask:")
 	};
-	(void)stub, (void)arg;
 	if (!app_cls)
 		app_cls = mak4_define_class_spec(
 			"NSView", "MAK4TaskApplet", sizeof(struct app_data), m,
@@ -1602,6 +1601,5 @@ init_app_class(void *stub, uintptr_t arg)
 Class
 mak4_task_applet_class(void)
 {
-	return init_app_class(0, 0);
+	return init_app_class();
 }
-MAK4_CLASS_STUB(mak4_task_applet_stub, "MAK4TaskApplet", init_app_class);

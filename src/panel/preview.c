@@ -879,7 +879,7 @@ pv_v(id o, SEL c)
 }
 
 static Class
-ipv(void *st, uintptr_t a)
+ipv(void)
 {
 	static const struct mak4_method_spec ms[] = {
 		E(pinit, "@@:@@|initWithRoot:model:"),
@@ -901,8 +901,7 @@ ipv(void *st, uintptr_t a)
 		E(pv_v, "v@:|dealloc viewDidChangeBackingProperties "
 		        "updateLayer start stop")
 	};
-	return (void)st, (void)a,
-	       pvc ? pvc :
+	return pvc ? pvc :
 	             (pvc = mak4_define_class_spec(
 			      "NSView", "MAK4PanelPreview", sizeof(struct pvd),
 			      ms, sizeof(ms) / sizeof(*ms), (&pvo)));
@@ -911,14 +910,12 @@ ipv(void *st, uintptr_t a)
 Class
 mak4_panel_preview_class(void)
 {
-	return ipv(0, 0);
+	return ipv();
 }
-MAK4_CLASS_STUB(mak4_panel_preview_stub, "MAK4PanelPreview", ipv);
 __attribute__((constructor)) static void
 reg_pv(void)
 {
-	IF(objc_getClass("NSView"),
-	   (mak4_panel_clock_view_class(), ipv(0, 0)));
+	IF(objc_getClass("NSView"), (mak4_panel_clock_view_class(), ipv()));
 }
 static void
 sloop(void *ctx)
@@ -984,8 +981,8 @@ runPanelPreview(id root, int h, double dur)
 	bot = cfg &&
 	      mak4_surface_config(cfg).location == MAK4_PANEL_LOCATION_BOTTOM;
 	mod = MID((id)mak4_dock_items_class(), "new");
-	vw = MSG2(id, MID((id)ipv(0, 0), "alloc"), "initWithRoot:model:", id,
-	          root, id, mod);
+	vw = MSG2(id, MID((id)ipv(), "alloc"), "initWithRoot:model:", id, root,
+	          id, mod);
 	IF(cfg, MV1(vw, "setSurfaceConfiguration:", id, cfg));
 	win = MSG4(id, MID(CLS("NSPanel"), "alloc"),
 	           "initWithContentRect:styleMask:backing:defer:", CGRect,

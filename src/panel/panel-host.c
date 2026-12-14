@@ -103,13 +103,6 @@ enum {
 	IMG_TYPE_PNG = 4,
 	POLICY_PROHIBITED = 2
 };
-struct objc_class_stub {
-	uintptr_t isa;
-	Class (*__ptrauth(ptrauth_key_function_pointer, 1, 0xc671)
-	               initializer)(void *, uintptr_t);
-};
-extern const struct objc_class_stub
-	mak4_source_layouts_stub __asm("_OBJC_CLASS_$_MAK4SourceLayouts");
 extern id objc_storeWeak(id *location, id val);
 extern double CACurrentMediaTime(void);
 extern id NSStringFromRect(CGRect rect), NSStringFromSize(CGSize size),
@@ -359,11 +352,7 @@ weak_release_async(void *ctx)
 static id
 create_source_layouts(void)
 {
-	Class cls = objc_lookUpClass("MAK4SourceLayouts");
-	if (!cls)
-		cls = mak4_source_layouts_stub.initializer(
-			(void *)&mak4_source_layouts_stub, 0);
-	return new_obj(cls);
+	return new_obj(mak4_source_layouts_class());
 }
 
 static id

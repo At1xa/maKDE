@@ -1394,7 +1394,7 @@ bg_panel_opacity(id self, SEL cmd)
 	               0.0;
 }
 static Class
-init_bg_class(void *stub, uintptr_t arg)
+init_bg_class(void)
 {
 	static const struct mak4_method_spec specs[] = {
 		{ (IMP)bg_init, "init" },
@@ -1420,7 +1420,7 @@ init_bg_class(void *stub, uintptr_t arg)
 		{ (IMP)bg_panel_opacity, "d@:|panelOpacity" },
 	};
 	Class type;
-	if ((void)stub, (void)arg, bg_class)
+	if (bg_class)
 		return bg_class;
 	if ((type = mak4_define_class_spec("NSObject", "MAK4PanelBackground",
 	                                   sizeof(BG), specs, LEN(specs),
@@ -1432,7 +1432,6 @@ init_bg_class(void *stub, uintptr_t arg)
 id
 mak4_panel_bg_create(void)
 {
-	Class cls = init_bg_class(NULL, 0);
+	Class cls = init_bg_class();
 	return cls ? mak4_ar(MID(MID((id)cls, "alloc"), "init")) : nil;
 }
-MAK4_CLASS_STUB(mak4_panel_bg_stub, "MAK4PanelBackground", init_bg_class);

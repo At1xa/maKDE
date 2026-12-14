@@ -627,18 +627,15 @@ l_pub(id o, SEL c, id lays, BOOL (^snd)(id, id))
 }
 
 static Class
-ilay(void *st, uintptr_t a)
+ilay(void)
 {
 	static const struct mak4_method_spec ms[] = {
 		E(ns_v, "v@:|dealloc clear"), E(l_forget, "v@:@|forgetPort:"),
 		E(l_pub, "v@:@@?|publish:sender:")
 	};
-	(void)st;
-	(void)a;
 	return dcls(1, "NSObject", "MAK4SourceLayouts", sizeof(struct ld), ms,
 	            3);
 }
-MAK4_CLASS_STUB(mak4_source_layouts_stub, "MAK4SourceLayouts", ilay);
 
 static struct cc *
 c_get(id p, int cr)
@@ -1731,7 +1728,7 @@ rvcfg(id o, SEL c, id it, id px)
 }
 
 static Class
-iax(void *st, uintptr_t a)
+iax(void)
 {
 	static const struct mak4_method_spec ms[] = {
 		E(vinit, "initWithFrame:"),
@@ -1756,14 +1753,12 @@ iax(void *st, uintptr_t a)
 		E(ax_own,
 		  "v@:@@qqd|showOwnerTitles:port:window:open:offset:")
 	};
-	(void)st;
-	(void)a;
 	return dcls(3, "NSView", "MAK4AXMenuView", sizeof(struct axd), ms,
 	            sizeof(ms) / sizeof(*ms));
 }
 
 static Class
-irv(void *st, uintptr_t a)
+irv(void)
 {
 	static const struct mak4_method_spec ms[] = {
 		E(vinit, "initWithFrame:"),
@@ -1796,8 +1791,7 @@ irv(void *st, uintptr_t a)
 		E(rvcfg, "v@:@@|configureTrayItem:pixels:")
 	};
 	Class p;
-	return (void)st, (void)a,
-	       cls[4] ? cls[4] :
+	return cls[4] ? cls[4] :
 	       (p = mak4_tray_accessible_view_class()) ?
 	                dcls(4, class_getName(p), "MAK4RemoteSurfaceView",
 	                     sizeof(struct rvd), ms, 16) :
@@ -1807,13 +1801,16 @@ irv(void *st, uintptr_t a)
 Class
 mak4_ax_menu_view_class(void)
 {
-	return iax(0, 0);
+	return iax();
 }
 
 Class
 mak4_remote_surface_view_class(void)
 {
-	return irv(0, 0);
+	return irv();
 }
-MAK4_CLASS_STUB(mak4_ax_menu_view_stub, "MAK4AXMenuView", iax);
-MAK4_CLASS_STUB(mak4_remote_surface_view_stub, "MAK4RemoteSurfaceView", irv);
+Class
+mak4_source_layouts_class(void)
+{
+	return ilay();
+}

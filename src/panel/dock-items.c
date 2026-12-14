@@ -3139,7 +3139,7 @@ di_pa(id self, SEL cmd, MAK4DockAction act, id ident, err_blk done)
 	open_url_ws(EQCF(role, "application"), u, cfg, fin);
 }
 static Class
-init_di_class(void *stub, uintptr_t arg)
+init_di_class(void)
 {
 	static const struct mak4_method_spec m[] = {
 		E(di_init, "@@:|init"),
@@ -3176,7 +3176,6 @@ init_di_class(void *stub, uintptr_t arg)
 		E(di_cmd, "@@:@I|contextMenuForItem:displayID:"),
 		E(di_pa, "v@:Q@@?|performAction:item:completion:")
 	};
-	(void)stub, (void)arg;
 	if (!di_cls)
 		di_cls = mak4_define_class_spec(
 			"NSObject", "MAK4DockItems", sizeof(struct di_state),
@@ -3187,9 +3186,8 @@ init_di_class(void *stub, uintptr_t arg)
 Class
 mak4_dock_items_class(void)
 {
-	return init_di_class(0, 0);
+	return init_di_class();
 }
-MAK4_CLASS_STUB(mak4_dock_items_stub, "MAK4DockItems", init_di_class);
 
 id
 mak4_dock_items_create(void)
