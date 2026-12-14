@@ -183,6 +183,12 @@ typedef char
 	                               1 :
 	                               -1];
 
+/* The parts of the configuration dictionary read on hot paths, parsed once. */
+struct host_config {
+	struct mak4_panel_config panel;
+	BOOL bottom, integrated, has_floatingness, coverage_needed;
+};
+
 struct host_state {
 	id root, presentation_key, configuration, model, badges;
 	unsigned badge_restarts;
@@ -249,6 +255,7 @@ struct host_state {
 	struct panel_popup_target last_closed_target;
 	struct panel_popup_replay popup_replay;
 	id session_menu;
+	struct host_config config;
 };
 
 struct c_ivar {
@@ -411,9 +418,6 @@ apppid(id a)
 {
 	return a ? MSG(pid_t, a, "processIdentifier") : 0;
 }
-#define HOST_BOT(s)                                          \
-        (mak4_surface_config((s)->configuration).location == \
-         MAK4_PANEL_LOCATION_BOTTOM)
 #define HOST_CUR(s, t) (mak4_space_current((t), (s)->space_topology) != 0)
 
 static id
@@ -453,11 +457,36 @@ host_text_color(HS *s)
 	                          MC("NSColor", "whiteColor"));
 }
 
+static void
+host_parse_config(HS *s)
+{
+	id cfg = s->configuration;
+	struct host_config *c = &s->config;
+
+	c->panel = mak4_surface_config(cfg);
+	c->bottom = c->panel.location == MAK4_PANEL_LOCATION_BOTTOM;
+	c->integrated = mak4_flag(mak4_get(cfg, "integrated")) != 0;
+	c->has_floatingness = mak4_get(cfg, "floatingness") != nil;
+	c->coverage_needed = mak4_coverage_needed((CFDictionaryRef)cfg) != 0;
+}
+
+/* The configuration a popup sees, as mak4_panel_bg_presentation_config
+ * gives it: fullscreen panels never float, and an integrated floating panel
+ * follows the current floating animation. */
 static struct mak4_panel_config
 host_popup_cfg(HS *s, const SPT *t)
 {
-	return mak4_surface_config(mak4_panel_bg_presentation_config(
-		s->configuration, t->fullscreen != 0));
+	struct mak4_panel_config c = s->config.panel;
+
+	if (t->fullscreen) {
+		if (c.floating || s->config.has_floatingness) {
+			c.floating = 0;
+			c.floatingness = 0.0;
+		}
+	} else if (s->config.integrated && c.floating) {
+		c.floatingness = mak4_panel_bg_floatingness();
+	}
+	return c;
 }
 
 static void
@@ -873,7 +902,7 @@ static id host_tray_layout(id);
 static int
 host_cfg_floating(HS *s)
 {
-	return mak4_surface_config(s->configuration).floating != 0;
+	return s->config.panel.floating != 0;
 }
 static void
 host_stop_dock_session(HS *s)
@@ -890,7 +919,7 @@ clear_bottom_reveal_timer(HS *s)
 	size_t i;
 	clear_link(&s->bottom_reveal_link);
 	s->bottom_reveal_motion = (PM){ 0, 0, 0 };
-	if (HOST_BOT(s) && s->panel_reveals)
+	if (s->config.bottom && s->panel_reveals)
 		for (i = 0;
 		     i < s->space_target_count && i < s->panel_reveal_count;
 		     i++)
@@ -983,9 +1012,8 @@ host_coverage_eligible(HS *s, pid_t pid)
 static BOOL
 host_needs_moves(HS *s)
 {
-	return (mak4_flag(mak4_get(s->configuration, "integrated")) &&
-	        host_cfg_floating(s)) ||
-	       mak4_coverage_needed((CFDictionaryRef)s->configuration) != 0;
+	return (s->config.integrated && host_cfg_floating(s)) ||
+	       s->config.coverage_needed;
 }
 static void
 host_fire_move_measure(id owner, HS *s, double now)
@@ -1144,6 +1172,7 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 		                      path));
 	}
 	assign_owned(&s->configuration, config);
+	host_parse_config(s);
 	reset_floating_motion(s);
 	if (!menubar_only)
 		mak4_assign(&s->model, mak4_dock_items_create());
@@ -1389,7 +1418,7 @@ host_effective_reveal(HS *s, size_t i, BOOL active, int refresh)
 		return 1.0;
 	if (!active)
 		return 0.0;
-	if (HOST_BOT(s)) {
+	if (s->config.bottom) {
 		if (mak4_get(s->configuration, "fullscreenReveal") &&
 		    !mak4_flag(mak4_get(s->configuration, "fullscreenReveal")))
 			return 0.0;
@@ -2291,7 +2320,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		if ((ta = MID(view, "taskApplet"))) {
 			MV1(ta, "setActivePID:", id, mak4_integer(owner));
 
-			MV1(ta, "setTopEdge:", BOOL, (!HOST_BOT(s)));
+			MV1(ta, "setTopEdge:", BOOL, (!s->config.bottom));
 		}
 		fb = host_fallback_in(window);
 		MV1(view, "setMenuEnd:", CGFloat,
@@ -2517,10 +2546,8 @@ static BOOL
 host_update_touching(id self, struct mak4_coverage_pass *pass)
 {
 	HS *s = host_state(self);
-	BOOL need_dock = mak4_flag(mak4_get(s->configuration, "integrated")) &&
-	                 host_cfg_floating(s);
-	BOOL need_op =
-		mak4_coverage_needed((CFDictionaryRef)s->configuration) != 0;
+	BOOL need_dock = s->config.integrated && host_cfg_floating(s);
+	BOOL need_op = s->config.coverage_needed;
 	BOOL changed = NO;
 	struct touching_windows windows = { 0 };
 	size_t i;
@@ -2569,8 +2596,7 @@ static BOOL
 host_apply_appearance(HS *s, struct mak4_coverage_pass *pass, BOOL move_only)
 {
 	double previous = MD(s->background, "panelOpacity");
-	BOOL adaptive =
-		mak4_coverage_needed((CFDictionaryRef)s->configuration);
+	BOOL adaptive = s->config.coverage_needed;
 	BOOL changed;
 	__block uint64_t mask = 0;
 	__block unsigned bit = 0;
@@ -2789,7 +2815,7 @@ static int
 host_tray_thickness(HS *s, const SPT *target)
 {
 	if (!target)
-		return mak4_surface_config(s->configuration).thickness;
+		return s->config.panel.thickness;
 	return (int)lround(mak4_panel_bg_surface(s->configuration,
 	                                         target->screen,
 	                                         (target->fullscreen != 0))
@@ -3459,7 +3485,8 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 	unsigned long i, n = mak4_count(list);
 	mak4_space_key(&target, target_key);
 	for (i = 0; i < n && !selected; i++)
-		if (mak4_eq_cstr(mak4_get(mak4_at(list, i), "target"), target_key))
+		if (mak4_eq_cstr(mak4_get(mak4_at(list, i), "target"),
+		                 target_key))
 			selected = mak4_at(list, i);
 	if (!selected)
 		selected = first_obj(list);
@@ -3577,7 +3604,7 @@ host_layout_remote_tray(id self, id window)
 			ddel(pdict, win_key);
 		mak4_setframe(remote, dict_rect(item, right));
 		if (ap) {
-			MV1(remote, "setTopEdge:", BOOL, (!HOST_BOT(s)));
+			MV1(remote, "setTopEdge:", BOOL, (!s->config.bottom));
 			MV1(remote, "setAppletColor:", id, color);
 			MV(remote, "drawApplet");
 		}
@@ -4010,8 +4037,9 @@ host_sync_reveal_settle(id self)
 {
 	HS *s = host_state(self);
 	size_t i;
-	if (!s->running || HOST_BOT(s) || mak4_overview_active(&s->overview) ||
-	    !s->space_targets || !s->panel_reveals || !s->current_panels) {
+	if (!s->running || s->config.bottom ||
+	    mak4_overview_active(&s->overview) || !s->space_targets ||
+	    !s->panel_reveals || !s->current_panels) {
 		mak4_cancel_source(&s->reveal_settle_source);
 		return;
 	}
@@ -4033,7 +4061,7 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 {
 	HS *s = host_state(self);
 	BOOL changed = NO, vis_changed = NO, partial_fs = NO;
-	int bot = HOST_BOT(s);
+	int bot = s->config.bottom;
 	size_t i, matched = 0;
 	unsigned long nwin = mak4_count(s->windows);
 	(void)cmd;
@@ -4229,7 +4257,7 @@ sync_bottom_reveal_timer(id self)
 	id frv, mon;
 	size_t i;
 	int need = 0;
-	if (s->running && HOST_BOT(s) && s->current_panels &&
+	if (s->running && s->config.bottom && s->current_panels &&
 	    (!(frv = mak4_get(s->configuration, "fullscreenReveal")) ||
 	     mak4_flag(frv)))
 		for (i = 0; i < s->space_target_count && !need; i++)
@@ -4831,7 +4859,7 @@ host_handle_active_space_changed(id self)
 {
 	HS *s = host_state(self);
 	BOOL refreshed = NO;
-	int bot = HOST_BOT(s);
+	int bot = s->config.bottom;
 	SPT *wanted;
 	size_t nwanted = 0;
 	unsigned long i, n;
