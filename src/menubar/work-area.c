@@ -22,9 +22,6 @@ extern id NSApp, NSApplicationDidChangeScreenParametersNotification;
                              ptrauth_key_return_address) == (r) ? \
                        ntop :                                     \
                        ((double (*)(id, SEL))(o))(s, c)
-#define POST()                                             \
-        MV2(mak4_nc(), "postNotificationName:object:", id, \
-            NSApplicationDidChangeScreenParametersNotification, id, NSApp)
 
 static double
 h_rev(id s, SEL c)
@@ -65,7 +62,8 @@ mak4_work_area_notifications(double top)
 		oth = method_setImplementation(mth, (IMP)h_th);
 	}
 	ntop = top > 0 ? top : 0;
-	POST();
+	MV2(mak4_nc(), "postNotificationName:object:", id,
+	    NSApplicationDidChangeScreenParametersNotification, id, NSApp);
 	return 1;
 }
 
@@ -79,5 +77,6 @@ mak4_work_area_notifications_restore(void)
 	orev = oth = NULL;
 	rrev = rth = NULL;
 	ntop = 0;
-	POST();
+	MV2(mak4_nc(), "postNotificationName:object:", id,
+	    NSApplicationDidChangeScreenParametersNotification, id, NSApp);
 }

@@ -5,12 +5,6 @@
 #include <sys/types.h>
 #include "../objc.h"
 #include "native-overview.h"
-#define AXCP AXUIElementCopyAttributeValue
-#define CS CFSTR
-#define CE CFEqual
-#define RL(fn, o)                                             \
-        fn(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), \
-           kCFRunLoopCommonModes)
 #define UPD(o, v)                                                           \
         ((o)->showing != !!(v) && ((o)->generation++, (o)->showing = !!(v), \
                                    (o)->changed) ?                          \
@@ -28,7 +22,7 @@ rcv(AXObserverRef ob, AXUIElementRef el, CFStringRef nm, void *ctx)
 {
 	Ov *o = ctx;
 	(void)ob, (void)el, o->generation++,
-		UPD(o, !CE(nm, CS("AXExposeExit")));
+		UPD(o, !CFEqual(nm, CFSTR("AXExposeExit")));
 }
 static int
 probe(AXUIElementRef app)
@@ -36,29 +30,30 @@ probe(AXUIElementRef app)
 	CFTypeRef c = 0, s;
 	CFIndex i, n;
 	int on = 0;
-	if (AXCP(app, kAXChildrenAttribute, &c) || !c)
+	if (AXUIElementCopyAttributeValue(app, kAXChildrenAttribute, &c) || !c)
 		return 0;
 	for (i = 0, n = CFGetTypeID(c) == CFArrayGetTypeID() ?
 	                        CFArrayGetCount((CFArrayRef)c) :
 	                        0;
 	     i < n && !on; i++)
 		if (s = 0,
-		    AXCP((AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)c,
-		                                                i),
-		         kAXSubroleAttribute, &s),
+		    AXUIElementCopyAttributeValue(
+			    (AXUIElementRef)CFArrayGetValueAtIndex(
+				    (CFArrayRef)c, i),
+			    kAXSubroleAttribute, &s),
 		    s)
-			on = CE(s, CS("AXMissionControlGroup")) ||
-			     CE(s, CS("AXExposeWindowGroup")),
+			on = CFEqual(s, CFSTR("AXMissionControlGroup")) ||
+			     CFEqual(s, CFSTR("AXExposeWindowGroup")),
 			CFRelease(s);
 	return CFRelease(c), on;
 }
 static int
 add_notifs(AXObserverRef obs, AXUIElementRef app, Ov *o)
 {
-	static CFStringRef const ev[4] = { CS("AXExposeShowAllWindows"),
-	                                   CS("AXExposeShowFrontWindows"),
-	                                   CS("AXExposeShowDesktop"),
-	                                   CS("AXExposeExit") };
+	static CFStringRef const ev[4] = { CFSTR("AXExposeShowAllWindows"),
+	                                   CFSTR("AXExposeShowFrontWindows"),
+	                                   CFSTR("AXExposeShowDesktop"),
+	                                   CFSTR("AXExposeExit") };
 	AXError e;
 	unsigned i;
 	for (i = 0; i < 4; i++)
@@ -95,8 +90,10 @@ stop_src(Ov *o)
 			p->o = NULL;
 	o->generation++, o->pid = 0;
 	if (o->observer)
-		RL(CFRunLoopRemoveSource, o->observer), CFRelease(o->observer),
-			o->observer = 0;
+		CFRunLoopRemoveSource(CFRunLoopGetMain(),
+		                      AXObserverGetRunLoopSource(o->observer),
+		                      kCFRunLoopCommonModes),
+			CFRelease(o->observer), o->observer = 0;
 	if (o->application)
 		CFRelease(o->application), o->application = 0;
 }
@@ -131,7 +128,7 @@ mak4_overview_refresh(Ov *o, int sync)
 		return;
 	a = MID(MSG1(id, CLS("NSRunningApplication"),
 	             "runningApplicationsWithBundleIdentifier:", id,
-	             (id)CS("com.apple.dock")),
+	             (id)CFSTR("com.apple.dock")),
 	        "firstObject");
 	cur = MSG(pid_t, a, "processIdentifier");
 	for (p = pend; p && !(p->o == o && p->pid == cur); p = p->next)
@@ -148,7 +145,9 @@ mak4_overview_refresh(Ov *o, int sync)
 		o->pid = cur, o->observer = obs, o->application = app;
 		if (!add_notifs(obs, app, o))
 			return stop_src(o);
-		return RL(CFRunLoopAddSource, obs),
+		return CFRunLoopAddSource(CFRunLoopGetMain(),
+		                          AXObserverGetRunLoopSource(obs),
+		                          kCFRunLoopCommonModes),
 		       probe(app) ? UPD(o, 1) : (void)0;
 	}
 	if (g = o->generation, !(p = pend_add(o, cur)))
@@ -161,7 +160,10 @@ mak4_overview_refresh(Ov *o, int sync)
 		    if (!ok || !live || live->generation != g)
 			    return CFRelease(obs), CFRelease(app);
 		    live->pid = cur, live->observer = obs,
-		    live->application = app, RL(CFRunLoopAddSource, obs),
+		    live->application = app,
+		    CFRunLoopAddSource(CFRunLoopGetMain(),
+			               AXObserverGetRunLoopSource(obs),
+			               kCFRunLoopCommonModes),
 		    ov_probe_async(live, g);
 		  });
 		});

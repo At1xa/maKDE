@@ -80,10 +80,6 @@ static dispatch_source_t relief_tm;
                 ferr(err, ec, __VA_ARGS__); \
                 goto out;                   \
         } while (0)
-#define VMF(p, n) \
-        vm_deallocate(mach_task_self(), (vm_address_t)(p), (n) * sizeof(*(p)))
-#define DE(p) mach_port_deallocate(mach_task_self(), (p))
-#define GQ dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)
 #define SOK(b, c, ...) (snprintf((b), (c), __VA_ARGS__) < (int)(c))
 #define CFR(p) ((p) ? (CFRelease(p), 0) : 0)
 #define LV(a, b, k)                               \
@@ -91,10 +87,6 @@ static dispatch_source_t relief_tm;
                  CFDictionaryGetValue((a), (k)) : \
                  ((b) ? CFDictionaryGetValue((b), (k)) : NULL))
 #define JWS(p) ((p) + strspn((p), " \t\n\r"))
-#define M_OK KERN_SUCCESS
-#define M_SND MACH_PORT_TYPE_SEND
-#define M_RSND MACH_PORT_RIGHT_SEND
-#define M_CSND MACH_MSG_TYPE_COPY_SEND
 #define SFMT "%lld %lld %lld %lld %lld %lld %lld %lld %lld "
 #define DS(h, f, s)                 \
         if (!((f) = dlsym(h, (s)))) \
@@ -158,13 +150,16 @@ run_pool(size_t n, size_t cap, void (^work)(size_t))
 		work(0);
 	} else if (n > 1) {
 		__block size_t next = 0;
-		dispatch_apply(n < cap ? n : cap, GQ, ^(size_t w) {
-		  size_t k;
-		  (void)w;
-		  while ((k = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED)) <
-			 n)
-			  work(k);
-		});
+		dispatch_apply(
+			n < cap ? n : cap,
+			dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+			^(size_t w) {
+			  size_t k;
+			  (void)w;
+			  while ((k = __atomic_fetch_add(
+					  &next, 1, __ATOMIC_RELAXED)) < n)
+				  work(k);
+			});
 	}
 }
 static int
@@ -596,16 +591,22 @@ ptab(task_t t, ipc_info_name_array_t *na, mach_msg_type_number_t *nc)
 	ipc_info_tree_name_array_t tr;
 	mach_msg_type_number_t tc;
 	kern_return_t kr = mach_port_space_info(t, &info, na, nc, &tr, &tc);
-	return kr == M_OK && tc ? (VMF(tr, tc), kr) : kr;
+	return kr == KERN_SUCCESS && tc ?
+	               (vm_deallocate(mach_task_self(), (vm_address_t)tr,
+	                              tc * sizeof(*tr)),
+	                kr) :
+	               kr;
 }
 static int
 same_right(task_t t, mach_port_t rem, mach_port_t h)
 {
 	mach_msg_type_name_t dp;
 	mach_port_t ext;
-	if (mach_port_extract_right(t, rem, M_CSND, &ext, &dp) != M_OK)
+	if (mach_port_extract_right(t, rem, MACH_MSG_TYPE_COPY_SEND, &ext,
+	                            &dp) != KERN_SUCCESS)
 		return 0;
-	return DE(ext), ext == h && dp == MACH_MSG_TYPE_PORT_SEND;
+	return mach_port_deallocate(mach_task_self(), ext),
+	       ext == h && dp == MACH_MSG_TYPE_PORT_SEND;
 }
 static kern_return_t
 fright(task_t t, mach_port_t h, int add, mach_port_t *rem)
@@ -614,24 +615,29 @@ fright(task_t t, mach_port_t h, int add, mach_port_t *rem)
 	mach_msg_type_number_t nc, i;
 	natural_t obj = 0;
 	kern_return_t kr;
-	if ((kr = ptab(mach_task_self(), &nm, &nc)) != M_OK)
+	if ((kr = ptab(mach_task_self(), &nm, &nc)) != KERN_SUCCESS)
 		return kr;
 	for (i = 0; i < nc && !obj; i++)
-		if (nm[i].iin_name == h && (nm[i].iin_type & M_SND))
+		if (nm[i].iin_name == h &&
+		    (nm[i].iin_type & MACH_PORT_TYPE_SEND))
 			obj = nm[i].iin_object;
-	VMF(nm, nc);
-	if (!obj || (kr = ptab(t, &nm, &nc)) != M_OK)
+	vm_deallocate(mach_task_self(), (vm_address_t)nm, nc * sizeof(*nm));
+	if (!obj || (kr = ptab(t, &nm, &nc)) != KERN_SUCCESS)
 		return obj ? kr : KERN_INVALID_NAME;
-	for (kr = KERN_INVALID_NAME, i = 0; i < nc && kr != M_OK; i++)
-		if ((nm[i].iin_type & M_SND) && nm[i].iin_object == obj &&
+	for (kr = KERN_INVALID_NAME, i = 0; i < nc && kr != KERN_SUCCESS; i++)
+		if ((nm[i].iin_type & MACH_PORT_TYPE_SEND) &&
+		    nm[i].iin_object == obj &&
 		    same_right(t, nm[i].iin_name, h)) {
 			kr = add ? mach_port_mod_refs(t, nm[i].iin_name,
-			                              M_RSND, 1) :
-			           M_OK;
-			if (kr == M_OK && rem)
+			                              MACH_PORT_RIGHT_SEND,
+			                              1) :
+			           KERN_SUCCESS;
+			if (kr == KERN_SUCCESS && rem)
 				*rem = nm[i].iin_name;
 		}
-	return VMF(nm, nc), kr;
+	return vm_deallocate(mach_task_self(), (vm_address_t)nm,
+	                     nc * sizeof(*nm)),
+	       kr;
 }
 int
 mak4_status_has_host_right(pid_t pid, const char *svc)
@@ -641,11 +647,12 @@ mak4_status_has_host_right(pid_t pid, const char *svc)
 	int fd = 0;
 	if (pid <= 0 || pid == getpid())
 		return 0;
-	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != M_OK)
+	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != KERN_SUCCESS)
 		return kr == BOOTSTRAP_UNKNOWN_SERVICE ? -1 : 0;
-	if (mak4_task_for_pid(pid, &t) == M_OK)
-		fd = fright(t, h, 0, NULL) == M_OK, DE(t);
-	return DE(h), fd;
+	if (mak4_task_for_pid(pid, &t) == KERN_SUCCESS)
+		fd = fright(t, h, 0, NULL) == KERN_SUCCESS,
+		mach_port_deallocate(mach_task_self(), t);
+	return mach_port_deallocate(mach_task_self(), h), fd;
 }
 kern_return_t
 mak4_status_offer(pid_t pid, const char *svc,
@@ -657,34 +664,37 @@ mak4_status_offer(pid_t pid, const char *svc,
 	int bd, ow = 0;
 	if (!bind || pid <= 0)
 		return KERN_INVALID_ARGUMENT;
-	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != M_OK)
+	if ((kr = bootstrap_look_up(bootstrap_port, svc, &h)) != KERN_SUCCESS)
 		return kr;
-	if ((kr = mak4_task_for_pid(pid, &t)) != M_OK)
+	if ((kr = mak4_task_for_pid(pid, &t)) != KERN_SUCCESS)
 		goto done;
 	for (i = 0; i < 128; i++) {
 		if ((kr = mach_port_allocate(t, MACH_PORT_RIGHT_DEAD_NAME,
-		                             &rem)) != M_OK)
+		                             &rem)) != KERN_SUCCESS)
 			break;
 		mach_port_deallocate(t, rem);
-		kr = mach_port_insert_right(t, rem, h, M_CSND);
+		kr = mach_port_insert_right(t, rem, h,
+		                            MACH_MSG_TYPE_COPY_SEND);
 		if (kr == KERN_RIGHT_EXISTS) {
-			kr = pid == getpid() ? mach_port_mod_refs(t, rem = h,
-			                                          M_RSND, 1) :
-			                       fright(t, h, 1, &rem);
+			kr = pid == getpid() ?
+			             mach_port_mod_refs(t, rem = h,
+			                                MACH_PORT_RIGHT_SEND,
+			                                1) :
+			             fright(t, h, 1, &rem);
 			break;
 		}
 		if (kr != KERN_NAME_EXISTS && kr != KERN_FAILURE)
 			break;
 	}
-	if (kr != M_OK)
+	if (kr != KERN_SUCCESS)
 		goto done;
-	bd = bind(rem, t, &ow), kr = bd > 0 ? M_OK : KERN_FAILURE;
+	bd = bind(rem, t, &ow), kr = bd > 0 ? KERN_SUCCESS : KERN_FAILURE;
 	if (!ow && bd >= 0 && same_right(t, rem, h))
 		mach_port_deallocate(t, rem);
 done:
 	if (MACH_PORT_VALID(t))
-		DE(t);
-	return DE(h), kr;
+		mach_port_deallocate(mach_task_self(), t);
+	return mach_port_deallocate(mach_task_self(), h), kr;
 }
 /* Minimal JSON object scanner for bar.json panelAssets rewriting. */
 static const char *

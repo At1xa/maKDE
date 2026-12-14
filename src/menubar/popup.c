@@ -56,16 +56,11 @@ static void materialize(id), syncpop(id);
 #define S_OPN psel[4]
 #define S_CLS psel[5]
 #define ST(p) ((struct State *)((char *)(p) + soff))
-#define S(x) sel_registerName(x)
-#define C(x) objc_getClass(x)
-#define MAP(p, i) MSG1(id, ST(p)->items, "objectForKey:", id, (i))
 #define HOLD(o) \
         id h_ __attribute__((cleanup(mak4_releasing))) = (id)CFRetain(o)
 #define SYNC(s)                                                \
         int *g_ __attribute__((cleanup(unsync))) = &(s)->sync; \
         *g_ = 1
-#define IT(m, i) MSG1(id, (m), "itemAtIndex:", long, (i))
-#define NI(m) ML((m), "numberOfItems")
 #define GET(T, o, s) ((T (*)(id, SEL))objc_msgSend)((o), (s))
 #define SET(T, o, s, v) ((void (*)(id, SEL, T))objc_msgSend)((o), (s), (v))
 #define STGT(p, it, o)                     \
@@ -91,10 +86,10 @@ static void
 scnt(id m, long tot)
 {
 	id it;
-	while (NI(m) < tot)
+	while (ML(m, "numberOfItems") < tot)
 		it = mkitem(), MV1(m, "addItem:", id, it), CFRelease(it);
-	while (tot >= 0 && NI(m) > tot)
-		MV1(m, "removeItemAtIndex:", long, NI(m) - 1);
+	while (tot >= 0 && ML(m, "numberOfItems") > tot)
+		MV1(m, "removeItemAtIndex:", long, ML(m, "numberOfItems") - 1);
 }
 static id
 allocc(id t, SEL s, void *z)
@@ -110,25 +105,28 @@ invoke(id p, SEL s, id sd)
 	long i;
 	HOLD(p);
 	(void)s;
-	if ((o = MAP(p, sd)) && MB(o, "isEnabled") && !MB(o, "isHidden") &&
-	    (m = MID(o, "menu")) &&
+	if ((o = MSG1(id, ST(p)->items, "objectForKey:", id, sd)) &&
+	    MB(o, "isEnabled") && !MB(o, "isHidden") && (m = MID(o, "menu")) &&
 	    (i = MSG1(long, m, "indexOfItem:", id, o)) >= 0)
 		MV1(m, "performActionForItemAtIndex:", long, i);
 }
 static void
 perform(id m, SEL s, long i)
 {
-	id it = i >= 0 && i < NI(m) ? IT(m, i) : 0,
+	id it = i >= 0 && i < ML(m, "numberOfItems") ?
+	                MSG1(id, m, "itemAtIndex:", long, i) :
+	                0,
 	   p = mak4_weak_ivar_get(m, ooff);
 	if (it && p)
-		MAP(p, it) ? invoke(p, NULL, it) :
-			     MSUPER1(void, m, C("NSMenu"), s, long, i);
+		MSG1(id, ST(p)->items, "objectForKey:", id, it) ?
+			invoke(p, NULL, it) :
+			MSUPER1(void, m, objc_getClass("NSMenu"), s, long, i);
 }
 static void
 ddisp(id m, SEL s)
 {
-	mak4_weak_ivar_set(m, ooff, 0), MSUPER(void, m, C("NSMenu"), s),
-		live--;
+	mak4_weak_ivar_set(m, ooff, 0),
+		MSUPER(void, m, objc_getClass("NSMenu"), s), live--;
 }
 static void
 ddel(id p, SEL s)
@@ -144,7 +142,7 @@ ddel(id p, SEL s)
 			mak4_weak_ivar_set(st->disp, ooff, 0);
 	mak4_assign(&st->kids, 0), mak4_assign(&st->items, 0),
 		mak4_assign(&st->disp, 0), mak4_assign(&st->src, 0);
-	MSUPER(void, p, C("NSObject"), s), live--;
+	MSUPER(void, p, objc_getClass("NSObject"), s), live--;
 }
 static void
 akid(id p, id it, id src)
@@ -218,12 +216,13 @@ syncsel(id p)
 	     ds = MID(st->disp, "selectedItems"),
 	     !mak4_count(ss) && !mak4_count(ds)))
 		return;
-	for (sel = mak4_arr(), dn = NI(st->disp), i = 0;
+	for (sel = mak4_arr(), dn = ML(st->disp, "numberOfItems"), i = 0;
 	     i < (long)mak4_count(ss); i++)
 		if ((n = MSG1(long, st->src, "indexOfItem:", id,
 		              mak4_at(ss, (unsigned long)i))) >= 0 &&
 		    n < dn)
-			mak4_add(sel, IT(st->disp, n));
+			mak4_add(sel,
+			         MSG1(id, st->disp, "itemAtIndex:", long, n));
 	MV1(st->disp, "setSelectedItems:", id, sel);
 }
 static void
@@ -242,7 +241,8 @@ syncpop(id p)
 		sh = MID(st->disp, "itemArray");
 		n = mak4_count(sh), sm = mak4_count(os) == n;
 		for (i = 0; sm && i < n; i++)
-			sm = MAP(p, mak4_at(sh, i)) == mak4_at(os, i);
+			sm = MSG1(id, ST(p)->items, "objectForKey:", id,
+			          mak4_at(sh, i)) == mak4_at(os, i);
 		if (sm)
 			for (i = 0; i < n; i++)
 				sattrs(p, mak4_at(os, i), mak4_at(sh, i));
@@ -278,7 +278,8 @@ run_menu_delegate(id d, id m)
 	n = MSG1(long, d, "numberOfItemsInMenu:", id, m), scnt(m, n);
 	for (i = 0; i < n; i++)
 		if (!MSG4(BOOL, d, "menu:updateItem:atIndex:shouldCancel:", id,
-		          m, id, IT(m, i), long, i, BOOL, NO))
+		          m, id, MSG1(id, m, "itemAtIndex:", long, i), long, i,
+		          BOOL, NO))
 			break;
 	return 1;
 }
@@ -289,7 +290,7 @@ responds(id p, SEL s, SEL q)
 	id d;
 	int lz;
 	if (q != S_UPD && q != S_NUM && q != S_ITM)
-		return MSUPER1(BOOL, p, C("NSObject"), s, SEL, q);
+		return MSUPER1(BOOL, p, objc_getClass("NSObject"), s, SEL, q);
 	if (st->lazy)
 		return q == S_UPD;
 	d = MID(st->src, "delegate");
@@ -324,11 +325,11 @@ numitems(id p, SEL s, id m)
 	id d;
 	long n;
 	if ((void)m, st->prepared)
-		return NI(st->disp);
+		return ML(st->disp, "numberOfItems");
 	if (st->lazy)
 		materialize(p);
 	n = RESP(p, s) ? MSG1(long, d, "numberOfItemsInMenu:", id, st->src) :
-	                 NI(st->src);
+	                 ML(st->src, "numberOfItems");
 	{
 		SYNC(st);
 		scnt(st->src, n);
@@ -345,9 +346,9 @@ upditem(id p, SEL s, id m, id it, long i, BOOL c)
 		return YES;
 	if (st->lazy)
 		materialize(p);
-	if (i < 0 || i >= NI(st->src))
+	if (i < 0 || i >= ML(st->src, "numberOfItems"))
 		return NO;
-	o = IT(st->src, i);
+	o = MSG1(id, st->src, "itemAtIndex:", long, i);
 	if (RESP(p, s)) {
 		SYNC(st);
 		r = MSG4(BOOL, d, "menu:updateItem:atIndex:shouldCancel:", id,
@@ -373,7 +374,7 @@ hlight(id p, SEL s, id m, id it)
 	id d;
 	if ((void)m, RESP(p, s))
 		MV2(d, "menu:willHighlightItem:", id, ST(p)->src, id,
-		    it ? MAP(p, it) : 0);
+		    it ? MSG1(id, ST(p)->items, "objectForKey:", id, it) : 0);
 }
 static BOOL
 kequiv(id p, SEL s, id m, id ev, id *t, SEL *a)
@@ -432,7 +433,7 @@ ensure_cls(void)
 		                "confinementRectForMenu:onScreen:" },
 	};
 	static unsigned seq;
-	Class menu = C("NSMenu"), p, d;
+	Class menu = objc_getClass("NSMenu"), p, d;
 	Protocol *pr = objc_getProtocol("NSMenuDelegate");
 	const uint8_t wk[] = { 0x01, 0 };
 	const char *ap, *gn;
@@ -448,10 +449,11 @@ ensure_cls(void)
 		snprintf(sb, sizeof(sb),
 		         "set%c%s:", toupper((unsigned char)gn[is ? 2 : 0]),
 		         gn + (is ? 3 : 1));
-		attrs[i] = (struct AttrSel){ ap[0], S(gn), S(sb) };
+		attrs[i] = (struct AttrSel){ ap[0], sel_registerName(gn),
+		                             sel_registerName(sb) };
 	}
 	for (ap = pnames, i = 0; i < 6; i++, ap += strlen(ap) + 1)
-		psel[i] = S(ap);
+		psel[i] = sel_registerName(ap);
 	snprintf(nm, sizeof(nm), "MAK4Popup_%lx_%u",
 	         (unsigned long)(uintptr_t)&delcls, seq++);
 	p = mak4_define_class_spec("NSObject", nm, sizeof(struct State), dels,
@@ -555,10 +557,13 @@ mkpopup(id src, id sn, int defer)
 			    mak4_at(its, (unsigned long)i));
 		CFRelease(its);
 	}
-	syncsel(p), n = NI(src) < NI(sf) ? NI(src) : NI(sf);
+	syncsel(p), n = ML(src, "numberOfItems") < ML(sf, "numberOfItems") ?
+	                        ML(src, "numberOfItems") :
+	                        ML(sf, "numberOfItems");
 	for (i = 0; i < n; i++)
-		it = IT(sf, i), o = IT(src, i), mak4_set(st->items, it, o),
-		STGT(p, it, o),
+		it = MSG1(id, sf, "itemAtIndex:", long, i),
+		o = MSG1(id, src, "itemAtIndex:", long, i),
+		mak4_set(st->items, it, o), STGT(p, it, o),
 		(sub = MID(o, "submenu")) ? akid(p, it, sub) : (void)0;
 	return attach_obs(p), p;
 }
@@ -585,8 +590,10 @@ menu_owns_sub(id m, id target, int depth)
 		return 0;
 	if (m == target)
 		return 1;
-	for (i = 0, n = NI(m); i < n; i++)
-		if (menu_owns_sub(MID(IT(m, i), "submenu"), target, depth + 1))
+	for (i = 0, n = ML(m, "numberOfItems"); i < n; i++)
+		if (menu_owns_sub(MID(MSG1(id, m, "itemAtIndex:", long, i),
+		                      "submenu"),
+		                  target, depth + 1))
 			return 1;
 	return 0;
 }
@@ -598,7 +605,8 @@ mak4_popup_menu_owns(OBJ(NSObject) p, id src)
 		return 0;
 	if (ST(p)->src == src)
 		return 1;
-	if (ST(p)->lazy || (!NI(ST(p)->disp) && NI(ST(p)->src)))
+	if (ST(p)->lazy || (!ML(ST(p)->disp, "numberOfItems") &&
+	                    ML(ST(p)->src, "numberOfItems")))
 		return menu_owns_sub(ST(p)->src, src, 0);
 	for (i = 0; i < mak4_count(ST(p)->kids); i++)
 		if (mak4_popup_menu_owns(mak4_at(ST(p)->kids, i), src))
@@ -621,7 +629,8 @@ mak4_popup_menu_clear(void)
 CGFloat
 mak4_popup_menu_top_padding(id m)
 {
-	if (NI(m) && MB(IT(m, 0), "isHidden"))
+	if (ML(m, "numberOfItems") &&
+	    MB(MSG1(id, m, "itemAtIndex:", long, 0), "isHidden"))
 		return 0;
 	return mak4_responds(m, "_hasPaddingOnEdge:") &&
 	                       !MSG1(BOOL, m,
@@ -785,9 +794,9 @@ bot_install(void)
 		{ 0, "_parentItem", NULL, 0, &biv_par, NULL },
 	};
 	Class pc;
-	return bhk[0].method ||
-	       ((pc = C("NSPopupMenuWindow")) && mak4_bind_ivars(&pc, bi, 2) &&
-	        mak4_hook_table_install(bhk, bd, 3));
+	return bhk[0].method || ((pc = objc_getClass("NSPopupMenuWindow")) &&
+	                         mak4_bind_ivars(&pc, bi, 2) &&
+	                         mak4_hook_table_install(bhk, bd, 3));
 }
 int
 mak4_popup_anchor_clear(void)
@@ -880,7 +889,8 @@ mak4_popup_hold_end(int early)
 		return;
 	for (i = 0, n = CFArrayGetCount(pd); i < n; i++)
 		((void (*)(id, SEL))chook.original)(
-			(id)CFArrayGetValueAtIndex(pd, i), S("close"));
+			(id)CFArrayGetValueAtIndex(pd, i),
+			sel_registerName("close"));
 	CFRelease(pd);
 }
 static void
@@ -903,7 +913,7 @@ hvis(id w, SEL s, BOOL v)
 int
 mak4_popup_hold_begin(Class pop)
 {
-	SEL cs = S("close");
+	SEL cs = sel_registerName("close");
 	Method cm, vm;
 	if (hst.holding)
 		return holdcls == pop;

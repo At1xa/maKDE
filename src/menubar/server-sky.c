@@ -20,33 +20,26 @@
 #define A 0x9f00001fu
 #define L 0xffc003ffu
 #define D 0xff8003ffu
-#define VIS __attribute__((used, visibility("hidden")))
-#define HID __attribute__((visibility("hidden")))
-#define PAF ptrauth_key_function_pointer
-#define SFN(p) ((p) ? ptrauth_sign_unauthenticated((void *)(p), PAF, 0) : 0)
+#define SFN(p)                                                         \
+        ((p) ? ptrauth_sign_unauthenticated(                           \
+                       (void *)(p), ptrauth_key_function_pointer, 0) : \
+               0)
 #define FAIL(e, m) ((e) ? (*(e) = (m)) : 0, 0)
 #define EF(x) ((e = (x)) && !first ? (first = e) : 0)
-#define RD(p, o, v) memcpy(&(v), (const char *)(p) + (o), sizeof(v))
 #define R4(r) (r).origin.x, (r).origin.y, (r).size.width, (r).size.height
-#define BT mak4_arm64_branch_target
-#define AL mak4_arm64_adrp_ldr64
-#define AA mak4_arm64_adrp_add
-#define ISJ mak4_code_is_jump
-#define JMW(w, f) mak4_code_jump_words(w, (const void *)(f))
-#define PCLR mak4_server_patch_clear
-#define PERR mak4_server_patch_error
-#define PTCH mak4_server_patch
-#define PW(t, w) (PCLR(), PTCH((t), (const uint32_t[]){ (w) }, 1), PERR())
+#define PW(t, w)                                               \
+        (mak4_server_patch_clear(),                            \
+         mak4_server_patch((t), (const uint32_t[]){ (w) }, 1), \
+         mak4_server_patch_error())
 #define INTXT(p) ((CU32 *)(p) >= stxt && (CU32 *)(p) < stxt + scnt)
 #define WC(r, o, p)                                             \
         for ((p) = (r) ? *(r) : 0, wi = 0; (p) && wi < 3; wi++) \
-        RD((p), (o)[wi], (p))
+        memcpy(&((p)), (const char *)((p)) + ((o)[wi]), sizeof((p)))
 #define RWALK(w, e) (!(*(w) = SFN(fpat(5, 0, 0, &(e)))))
-#define OS(e) gate_site(3, 3, 0x39460108u, 0x52800028u, (e))
-#define CS(e) gate_site(4, 0, 0xd503237fu, 0xd65f03c0u, (e))
-#define IS(e) gate_site(21, 0, 0xd503237fu, 0xd65f03c0u, (e))
-#define OG(t, e) ((t = OS(e)) ? (*t == 0x52800028u) : -1)
-#define DREM() drag_restore()
+#define OG(t, e)                                              \
+        ((t = gate_site(3, 3, 0x39460108u, 0x52800028u, e)) ? \
+                 (*t == 0x52800028u) :                        \
+                 -1)
 #define EQ(s) (!strcmp(cmd, (s)))
 #define ER(m) return *err = (m), 1
 typedef uint32_t U32;
@@ -199,12 +192,15 @@ static char *tr[1024], rmsg[128];
 static struct mak4_menu_context_ops ctx_ops;
 static struct mak4_menu_status st_st, *st_hk;
 static struct Resume cp_res;
-HID char mak4_server_pmsg[128];
-VIS uintptr_t s_vo, s_vr, s_mr, s_dr, s_gdr, s_sdr, s_bnr;
-VIS double s_dh;
-VIS unsigned long s_dc;
-VIS struct WaBcast s_wa_bc __attribute__((aligned(16)));
-VIS struct DkRect s_dk_rect __attribute__((aligned(16)));
+__attribute__((visibility("hidden"))) char mak4_server_pmsg[128];
+__attribute__((used, visibility("hidden"))) uintptr_t s_vo, s_vr, s_mr, s_dr,
+	s_gdr, s_sdr, s_bnr;
+__attribute__((used, visibility("hidden"))) double s_dh;
+__attribute__((used, visibility("hidden"))) unsigned long s_dc;
+__attribute__((used, visibility("hidden"))) struct WaBcast s_wa_bc
+	__attribute__((aligned(16)));
+__attribute__((used, visibility("hidden"))) struct DkRect s_dk_rect
+	__attribute__((aligned(16)));
 extern void s_cs(void), s_vs(void), s_ms(void), s_de(void), s_gd(void),
 	s_sd(void), s_bn(void);
 static const struct WaSite wa_sites[9] = {
@@ -225,14 +221,14 @@ tr_add(const char *fmt, ...)
 	if ((tr[trn] = strdup(b)))
 		trn++;
 }
-HID void
+__attribute__((visibility("hidden"))) void
 mak4_sky_rhead_clear(void)
 {
 	struct RevEnt *e;
 	while ((e = rhead))
 		rhead = e->next, free(e);
 }
-HID void
+__attribute__((visibility("hidden"))) void
 mak4_sky_rhead_prune(void *const *live, size_t cnt)
 {
 	struct RevEnt **pp = &rhead, *e;
@@ -243,7 +239,7 @@ mak4_sky_rhead_prune(void *const *live, size_t cnt)
 		i == cnt ? (*pp = e->next, free(e)) : (void)(pp = &e->next);
 	}
 }
-HID int
+__attribute__((visibility("hidden"))) int
 mak4_sky_rhead_get(void *sp, double *amt)
 {
 	struct RevEnt *e;
@@ -252,7 +248,7 @@ mak4_sky_rhead_get(void *sp, double *amt)
 			return amt ? (*amt = e->amount, 1) : 1;
 	return 0;
 }
-HID size_t
+__attribute__((visibility("hidden"))) size_t
 mak4_sky_rhead_len(void)
 {
 	struct RevEnt *e = rhead;
@@ -261,7 +257,7 @@ mak4_sky_rhead_len(void)
 		;
 	return n;
 }
-HID void
+__attribute__((visibility("hidden"))) void
 mak4_sky_test_bind(double (*h)(void *), CGRect (*b)(void *),
                    float (*o)(void *), int (*s)(void *),
                    void (*w)(void *, void (^)(void *, void *)), void **vs,
@@ -270,7 +266,7 @@ mak4_sky_test_bind(double (*h)(void *), CGRect (*b)(void *),
 	c_h = h, c_b = b, c_o = o, c_s = s, c_w = w, v_stat = s, vsess = vs,
 	csess = cs, rpost = rfail = 0;
 }
-HID unsigned long
+__attribute__((visibility("hidden"))) unsigned long
 mak4_sky_rpost(void)
 {
 	return rpost;
@@ -290,7 +286,7 @@ count_ptr(Walk walk, size_t off)
 	walk(^(void *s) {
 	  void *p;
 	  if (s)
-		  RD(s, off, p), n += p != 0;
+		  memcpy(&p, (const char *)s + off, sizeof(p)), n += p != 0;
 	});
 	return n;
 }
@@ -306,7 +302,9 @@ mak4_menu_context_clear_ops(void *sp, const struct mak4_menu_context_ops *ops)
 	void *c, *o, **vt;
 	void (*dt)(void *);
 	if (!sp || !ops || !ops->queue || !ops->debounce || !ops->deschedule ||
-	    b[0xb3] || (RD(b, 0x58, o), RD(b, 0xc8, c), o || !c))
+	    b[0xb3] ||
+	    (memcpy(&o, (const char *)b + 0x58, sizeof(o)),
+	     memcpy(&c, (const char *)b + 0xc8, sizeof(c)), o || !c))
 		return 0;
 	if (b[0xb7])
 		b[0xb7] = 0, ops->deschedule(ops->queue, ops->debounce, sp);
@@ -314,7 +312,8 @@ mak4_menu_context_clear_ops(void *sp, const struct mak4_menu_context_ops *ops)
 	                       ptrauth_key_process_independent_data,
 	                       ptrauth_blend_discriminator(c, 0x540a));
 	dt = (void (*)(void *))ptrauth_auth_function(
-		vt[1], PAF, ptrauth_blend_discriminator(&vt[1], 0xab42));
+		vt[1], ptrauth_key_function_pointer,
+		ptrauth_blend_discriminator(&vt[1], 0xab42));
 	return dt(c), c = 0, memcpy(b + 0xc8, &c, sizeof(c)), 1;
 }
 static void
@@ -379,7 +378,7 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 	if (sres)
 		goto ready;
 	sres = 1, sym = dlsym(RTLD_DEFAULT, "SLSGetDisplayMenubarHeight");
-	raw = sym ? ptrauth_strip(sym, PAF) : 0;
+	raw = sym ? ptrauth_strip(sym, ptrauth_key_function_pointer) : 0;
 	if (!mak4_skylight_build(raw) || !dladdr(raw, &di))
 		goto ready;
 	h = di.dli_fbase;
@@ -449,10 +448,10 @@ canon_reveal(double r, int stat)
 	WC(vsess, off, ch);
 	if (!ch)
 		return 0.0;
-	RD(ch, 0xe0, lim);
+	memcpy(&lim, (const char *)ch + 0xe0, sizeof(lim));
 	return r < lim ? r : lim;
 }
-VIS struct Resume
+__attribute__((used, visibility("hidden"))) struct Resume
 s_cp(void *sp, void *out_t, double reveal)
 {
 	static const size_t def[3] = { 0x20, 0xe0, 0x290 };
@@ -470,7 +469,7 @@ s_cp(void *sp, void *out_t, double reveal)
 	int ty, wi, stat;
 	if ((void)out_t, (void)reveal, cent++, !sp)
 		return cnull++, cp_res;
-	if (RD(b, 0x80, a), !(a >= 0 && a <= 1))
+	if (memcpy(&a, (const char *)b + 0x80, sizeof(a)), !(a >= 0 && a <= 1))
 		return cp_res;
 	ht = c_h(sp), lit.bar = c_b(sp), lit.space = sp, cpl++;
 	if (cbarh == 0 || cbarh > lit.bar.size.height)
@@ -480,9 +479,11 @@ s_cp(void *sp, void *out_t, double reveal)
 		mak4_reveal_travel(a, lit.bar.size.height, ht, c_o(sp), stat);
 	WC(csess, coff[0] ? coff : def, ch);
 	if (ch)
-		RD(ch, 0x10, lit.mode);
+		memcpy(&lit.mode, (const char *)ch + 0x10, sizeof(lit.mode));
 	if (tr_on && trn < 1024)
-		RD(b, 8, ty), RD(b, 0x88, tgt), RD(b, 0xc8, ctx),
+		memcpy(&ty, (const char *)b + 8, sizeof(ty)),
+			memcpy(&tgt, (const char *)b + 0x88, sizeof(tgt)),
+			memcpy(&ctx, (const char *)b + 0xc8, sizeof(ctx)),
 			tr_add(f1, sp, ty, ctx != 0, a, a, tgt, b[0x134],
 			       b[0x135], ht, lit.travel);
 	c_w(sp, ^(void *ms, void *w) {
@@ -508,20 +509,22 @@ s_cp(void *sp, void *out_t, double reveal)
 			         (void)0);
 	return cp_res;
 }
-VIS int
+__attribute__((used, visibility("hidden"))) int
 s_va(uint8_t *sp)
 {
 	double r;
 	int sh;
-	vans++, RD(sp, 0x80, r), r = canon_reveal(r, v_stat(sp));
+	vans++, memcpy(&r, (const char *)sp + 0x80, sizeof(r)),
+		r = canon_reveal(r, v_stat(sp));
 	return sh = r > 0, vvis += sh, sh;
 }
-VIS void
+__attribute__((used, visibility("hidden"))) void
 s_mb(void *sp)
 {
 	void *o;
 	if (st_hk && sp && !((unsigned char *)sp)[0xb3] &&
-	    (RD(sp, 0x58, o), st_hk->context_ops && !o))
+	    (memcpy(&o, (const char *)sp + 0x58, sizeof(o)),
+	     st_hk->context_ops && !o))
 		st_hk->contexts +=
 			mak4_menu_context_clear_ops(sp, st_hk->context_ops);
 }
@@ -557,7 +560,9 @@ comp_site(CU32 **ent, CU32 **epi, const char **err)
 	if (!mt)
 		return 0;
 	nb = mt + 1 + mak4_arm64_sext((mt[1] >> 5) & 0x7ffffu, 19);
-	ep = nb >= stxt && nb + 16 <= stxt + scnt ? BT(nb + 4) : 0;
+	ep = nb >= stxt && nb + 16 <= stxt + scnt ?
+	             mak4_arm64_branch_target(nb + 4) :
+	             0;
 	if (!ep || ep <= nb + 16 || ep >= stxt + scnt)
 		return FAIL(err, "SkyLight companion null block invalid"),
 		       (U32 *)0;
@@ -574,7 +579,8 @@ vis_site(const char **err)
 	    memcmp(mt + 9, VIS_TAIL, 28))
 		return FAIL(err, PE[1]), (U32 *)0;
 	rp = mt + 1 + mak4_arm64_sext((mt[1] >> 5) & 0x7ffffu, 19);
-	sp = BT(mt + 4), ss = (void **)AL(mt + 7);
+	sp = mak4_arm64_branch_target(mt + 4),
+	ss = (void **)mak4_arm64_adrp_ldr64(mt + 7);
 	if (rp < stxt || (size_t)(rp - stxt) + 2 > scnt ||
 	    memcmp(rp, VIS_RP, 8) || !sp || !ss)
 		return FAIL(err, "SkyLight visibility targets differ"),
@@ -586,7 +592,8 @@ int
 mak4_menu_status_hook_owns(CU32 *s)
 {
 	U32 w[4];
-	return JMW(w, s_ms), s && !memcmp(s, w, 16);
+	return mak4_code_jump_words(w, (const void *)s_ms),
+	       s && !memcmp(s, w, 16);
 }
 const char *
 mak4_menu_status_hook(U32 *site, CU32 orig[4], struct mak4_menu_status *st,
@@ -601,16 +608,19 @@ mak4_menu_status_hook(U32 *site, CU32 orig[4], struct mak4_menu_status *st,
 			return err;
 		s_mr = (uintptr_t)page;
 	}
-	return st_hk = st, JMW(w, s_ms), patch(site, w, 4), (const char *)0;
+	return st_hk = st, mak4_code_jump_words(w, (const void *)s_ms),
+	       patch(site, w, 4), (const char *)0;
 }
 static U32 *
 assign_site(const char **err)
 {
-	CU32 *mt = fpat(2, 0, 0, err), *t = mt ? BT(mt + 12) : 0;
+	CU32 *mt = fpat(2, 0, 0, err),
+	     *t = mt ? mak4_arm64_branch_target(mt + 12) : 0;
 	if (!mt)
 		return 0;
 	return t && t >= stxt && t + 4 <= stxt + scnt &&
-	                       (ISJ(t) || !memcmp(t, ASN_ORIG, 16)) ?
+	                       (mak4_code_is_jump(t) ||
+	                        !memcmp(t, ASN_ORIG, 16)) ?
 	               (U32 *)t :
 	               (FAIL(err, PE[2]), (U32 *)0);
 }
@@ -634,7 +644,8 @@ rebuild_all(void)
 	__block size_t cnt = 0, cap = 0;
 	__block int bad = 0;
 	size_t k;
-	if (RWALK(&walk, err) || !(site = OS(&err)))
+	if (RWALK(&walk, err) ||
+	    !(site = gate_site(3, 3, 0x39460108u, 0x52800028u, (&err))))
 		return err;
 	for (k = 10;
 	     k < 256 && site - k >= stxt && memcmp(site - k, PRO_PREP, 40);
@@ -669,19 +680,26 @@ unhook_hooks(int mask)
 {
 	U32 *t;
 	const char *e = 0, *first = 0;
-	if ((mask & 4) &&
-	    (st_st.context_ops = 0, PCLR(), (t = assign_site(0)) && ISJ(t)))
-		PTCH(t, ASN_ORIG, 4), EF(PERR());
-	if ((mask & 2) && (PCLR(), ISJ(vis_site(0))))
-		(t = vis_site(&e)) ? (PTCH(t, vsav, 4), e = PERR()) : 0, EF(e);
+	if ((mask & 4) && (st_st.context_ops = 0, mak4_server_patch_clear(),
+	                   (t = assign_site(0)) && mak4_code_is_jump(t)))
+		mak4_server_patch(t, ASN_ORIG, 4),
+			EF(mak4_server_patch_error());
+	if ((mask & 2) &&
+	    (mak4_server_patch_clear(), mak4_code_is_jump(vis_site(0))))
+		(t = vis_site(&e)) ? (mak4_server_patch(t, vsav, 4),
+		                      e = mak4_server_patch_error()) :
+				     0,
+			EF(e);
 	if (mask & 1) {
-		PCLR(), e = 0, cbarh = 0, tr_on = 0, clear_traces(1);
-		if ((t = comp_site(0, 0, 0)) && ISJ(t))
-			csav_ok ? (PTCH(t, csav, 4), e = PERR()) :
+		mak4_server_patch_clear(), e = 0, cbarh = 0, tr_on = 0,
+					   clear_traces(1);
+		if ((t = comp_site(0, 0, 0)) && mak4_code_is_jump(t))
+			csav_ok ? (mak4_server_patch(t, csav, 4),
+			           e = mak4_server_patch_error()) :
 				  (e = "SkyLight companion has no restore");
 		EF(e);
 	}
-	return PCLR(), first;
+	return mak4_server_patch_clear(), first;
 }
 static const char *
 outputs_report(FILE *out)
@@ -704,11 +722,12 @@ outputs_report(FILE *out)
 		return err;
 	fprintf(out, f1, count_ptr(walk, 0xc8), st_st.contexts,
 	        gated ? "retired" : "produced", count_ptr(walk, 0x58));
-	ISJ(comp_site(0, 0, 0)) ? fprintf(out, f2, cent, cnull, cpl, cmv,
-	                                  (int)cbarh, rpost, rfail) :
-				  fputs("Apple", out);
+	mak4_code_is_jump(comp_site(0, 0, 0)) ?
+		fprintf(out, f2, cent, cnull, cpl, cmv, (int)cbarh, rpost,
+		        rfail) :
+		fputs("Apple", out);
 	fprintf(out, f3, st_st.updates, st_st.appearance ? "dark" : "light");
-	ISJ(vis_site(0)) ?
+	mak4_code_is_jump(vis_site(0)) ?
 		fprintf(out, "mak4 (%u answers, %u visible).\n", vans, vvis) :
 		fputs("Apple.\n", out);
 	return 0;
@@ -724,14 +743,16 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 	size_t win, i;
 	unsigned left, ctxs;
 	int stg = 0;
-	if (RWALK(&walk, err) || !(os = OS(&err)))
+	if (RWALK(&walk, err) ||
+	    !(os = gate_site(3, 3, 0x39460108u, 0x52800028u, (&err))))
 		return err;
 	if (!INTXT(os))
 		return "SkyLight output site is outside __text";
 	win = (size_t)(stxt + scnt - os);
 	if (!(mt = fpat(9, os, win > 512 ? 512 : win, &err)))
 		return err;
-	if (qa = AA(mt + 3), da = AA(mt + 5), ds = BT(mt + 10),
+	if (qa = mak4_arm64_adrp_add(mt + 3), da = mak4_arm64_adrp_add(mt + 5),
+	    ds = mak4_arm64_branch_target(mt + 10),
 	    !qa || !INTXT(da) || !INTXT(ds))
 		return "SkyLight menu context targets could not be decoded";
 	ctx_ops = (struct mak4_menu_context_ops){ (void *)qa,
@@ -739,9 +760,11 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 	                                          SFN(ds) };
 	if (!(nb = comp_site(&ent, &epi, &err)))
 		return err;
-	if (!(c_h = SFN(BT(ent + 5))) || !(c_b = SFN(BT(ent + 8))) ||
-	    !(c_o = SFN(BT(ent + 14))) || !(c_s = SFN(BT(ent + 17))) ||
-	    !(ss = AL(nb + 6)))
+	if (!(c_h = SFN(mak4_arm64_branch_target(ent + 5))) ||
+	    !(c_b = SFN(mak4_arm64_branch_target(ent + 8))) ||
+	    !(c_o = SFN(mak4_arm64_branch_target(ent + 14))) ||
+	    !(c_s = SFN(mak4_arm64_branch_target(ent + 17))) ||
+	    !(ss = mak4_arm64_adrp_ldr64(nb + 6)))
 		return "SkyLight companion helpers do not match";
 	for (i = 0; i < 3; i++)
 		if ((nb[9 + i * 2] & L) != 0xf9400108u)
@@ -751,15 +774,16 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 	if (!(mt = fpat(10, nb + 6, (size_t)(epi - (nb + 6)), &err)) ||
 	    mt < nb + 18)
 		return err ? err : PE[10];
-	if (!(c_w = SFN(BT(mt + 2))) || !(in = (CU32 *)AA(mt - 12)) ||
-	    !(c_wb = SFN(BT(in + 17))))
+	if (!(c_w = SFN(mak4_arm64_branch_target(mt + 2))) ||
+	    !(in = (CU32 *)mak4_arm64_adrp_add(mt - 12)) ||
+	    !(c_wb = SFN(mak4_arm64_branch_target(in + 17))))
 		return "SkyLight companion closure helpers mismatch";
 	if (!(vt = vis_site(&err)))
 		return err;
 	csess = (void **)ss, c_inv = SFN(in);
-	if (!ISJ(nb)) {
-		if (!(got = AL(nb)) || nb[2] != 0x6d402d08u ||
-		    nb[3] != 0x6d412909u)
+	if (!mak4_code_is_jump(nb)) {
+		if (!(got = mak4_arm64_adrp_ldr64(nb)) ||
+		    nb[2] != 0x6d402d08u || nb[3] != 0x6d412909u)
 			return "SkyLight companion null block mismatch";
 		memcpy(csav, nb, 16),
 			csav_ok = 1,
@@ -771,26 +795,33 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 		return "SkyLight companion placement patched without restore";
 	else
 		mak4_sky_rhead_clear();
-	if (cbarh = bar, PCLR(), JMW(jw, s_cs), PTCH(nb, jw, 4),
-	    (err = PERR()))
+	if (cbarh = bar, mak4_server_patch_clear(),
+	    mak4_code_jump_words(jw, (const void *)s_cs),
+	    mak4_server_patch(nb, jw, 4), (err = mak4_server_patch_error()))
 		goto fail;
 	if (stg = 1, v_stat = SFN(vsp), s_vo = (uintptr_t)(vt + 4),
-	    s_vr = (uintptr_t)vrep, !ISJ(vt))
+	    s_vr = (uintptr_t)vrep, !mak4_code_is_jump(vt))
 		vans = vvis = 0;
-	if (JMW(jw, s_vs), PTCH(vt, jw, 4),
-	    (err = PERR()) || (stg = 2, !(as = assign_site(&err))))
+	if (mak4_code_jump_words(jw, (const void *)s_vs),
+	    mak4_server_patch(vt, jw, 4),
+	    (err = mak4_server_patch_error()) ||
+	            (stg = 2, !(as = assign_site(&err))))
 		goto fail;
 	if (bg)
 		st_st.appearance =
 			.2126f * bg[0] + .7152f * bg[1] + .0722f * bg[2] < .5f;
 	if (!mak4_menu_status_hook_owns(as) &&
 	    (st_st.updates = st_st.contexts = 0, st_st.context_ops = 0,
-	     (err = mak4_menu_status_hook(as, ASN_ORIG, &st_st, PTCH)) ||
-	             (err = PERR())))
+	     (err = mak4_menu_status_hook(as, ASN_ORIG, &st_st,
+	                                  mak4_server_patch)) ||
+	             (err = mak4_server_patch_error())))
 		goto fail;
 	st_st.context_ops = &ctx_ops, stg = 3;
-	if (!(cs = CS(&err)) || (err = PW(cs, 0xd65f03c0u)) ||
-	    (stg = 4, !(is = IS(&err))) || (err = PW(is, 0xd65f03c0u)) ||
+	if (!(cs = gate_site(4, 0, 0xd503237fu, 0xd65f03c0u, (&err))) ||
+	    (err = PW(cs, 0xd65f03c0u)) ||
+	    (stg = 4,
+	     !(is = gate_site(21, 0, 0xd503237fu, 0xd65f03c0u, (&err)))) ||
+	    (err = PW(is, 0xd65f03c0u)) ||
 	    (stg = 5, (err = PW(os, 0x52800028u))) ||
 	    (stg = 6, (err = rebuild_all())))
 		goto fail;
@@ -824,10 +855,12 @@ outputs_restore(FILE *out)
 	int gated = OG(ot, &e), hkd;
 	if (gated < 0)
 		return e;
-	ct = CS(&e), EF(e), e = 0, it = IS(&e), EF(e);
+	ct = gate_site(4, 0, 0xd503237fu, 0xd65f03c0u, (&e)), EF(e), e = 0,
+	it = gate_site(21, 0, 0xd503237fu, 0xd65f03c0u, (&e)), EF(e);
 	hkd = (ct && *ct == 0xd65f03c0u) || (it && *it == 0xd65f03c0u) ||
-	      ISJ(assign_site(0)) || ISJ(vis_site(0)) ||
-	      ISJ(comp_site(0, 0, 0));
+	      mak4_code_is_jump(assign_site(0)) ||
+	      mak4_code_is_jump(vis_site(0)) ||
+	      mak4_code_is_jump(comp_site(0, 0, 0));
 	if (ct)
 		EF(PW(ct, 0xd503237fu));
 	if (it)
@@ -837,7 +870,9 @@ outputs_restore(FILE *out)
 		EF(e);
 	else
 		outs = count_ptr(walk, 0x58);
-	if (gated && (!(ot = OS(&e)) || (e = PW(ot, 0x39460108u))))
+	if (gated &&
+	    (!(ot = gate_site(3, 3, 0x39460108u, 0x52800028u, (&e))) ||
+	     (e = PW(ot, 0x39460108u))))
 		EF(e);
 	if (first)
 		return first;
@@ -852,8 +887,8 @@ static void *
 wa_session(void)
 {
 	void *p = wa_sess ? *wa_sess : 0;
-	if (p && (RD(p, 0x20, p), p))
-		RD(p, 0xd8, p);
+	if (p && (memcpy(&p, (const char *)p + 0x20, sizeof(p)), p))
+		memcpy(&p, (const char *)p + 0xd8, sizeof(p));
 	return p;
 }
 static int
@@ -868,21 +903,24 @@ wa_resolve(const char **err)
 			continue;
 		if (!(mt = fpat(pat, 0, 0, err)))
 			return 0;
-		if (pat == 12 &&
-		    ((size_t)(mt - stxt) < 18 || !(ca1 = BT(mt - 11)) ||
-		     ca1 != BT(mt - 18) || !(wa_camgr = SFN(ca1))))
+		if (pat == 12 && ((size_t)(mt - stxt) < 18 ||
+		                  !(ca1 = mak4_arm64_branch_target(mt - 11)) ||
+		                  ca1 != mak4_arm64_branch_target(mt - 18) ||
+		                  !(wa_camgr = SFN(ca1))))
 			return FAIL(err, PE[12]), 0;
-		if (pat == 14 &&
-		    ((size_t)(mt - stxt) < 4 || !(ss = AL(mt - 4)) ||
-		     !(wa_sess = (void **)ss)))
+		if (pat == 14 && ((size_t)(mt - stxt) < 4 ||
+		                  !(ss = mak4_arm64_adrp_ldr64(mt - 4)) ||
+		                  !(wa_sess = (void **)ss)))
 			return FAIL(err, PE[14]), 0;
-		if (pat == 16 && (!(pn = BT(mt + 9)) || !(wa_post = SFN(pn))))
+		if (pat == 16 && (!(pn = mak4_arm64_branch_target(mt + 9)) ||
+		                  !(wa_post = SFN(pn))))
 			return FAIL(err, PE[16]), 0;
 		wa_ptr[i] = (U32 *)(mt + wa_sites[i].off);
 	}
 	if (!wa_dset &&
 	    (!(mt = fpat(17, 0, 0, err)) ||
-	     ((!(ds = BT(mt)) || !INTXT(ds)) && (FAIL(err, PE[17]), 1)) ||
+	     ((!(ds = mak4_arm64_branch_target(mt)) || !INTXT(ds)) &&
+	      (FAIL(err, PE[17]), 1)) ||
 	     !(wa_dset = SFN(ds))))
 		return 0;
 	return 1;
@@ -925,7 +963,8 @@ wa_notify(const struct WaBcast *msg)
 		if (!(seed = __sync_add_and_fetch(sp64, 1)))
 			seed = __sync_add_and_fetch(sp64, 1);
 		if (wa_dset && (ds = wa_dset(mgr)) &&
-		    (RD(ds, 0xf0, seeds), seeds) &&
+		    (memcpy(&seeds, (const char *)ds + 0xf0, sizeof(seeds)),
+		     seeds) &&
 		    (sp32 = (uint32_t *)((char *)seeds + 4),
 		     !__sync_add_and_fetch(sp32, 1)))
 			__sync_add_and_fetch(sp32, 1);
@@ -946,15 +985,16 @@ wa_restore(void)
 	int patched = 0;
 	if (!wa_dset)
 		(void)wa_resolve(0);
-	for (PCLR(), i = 0; i < 9; i++) {
+	for (mak4_server_patch_clear(), i = 0; i < 9; i++) {
 		const struct WaSite *s = &wa_sites[i];
 		CU32 *orig = P + PO[s->pat] + s->off;
-		if (wa_ptr[i] &&
-		    (s->is_jmp ? ISJ(wa_ptr[i]) : (*wa_ptr[i] != *orig)))
-			patched = 1, PTCH(wa_ptr[i], orig, s->is_jmp ? 4 : 1),
-			EF(PERR());
+		if (wa_ptr[i] && (s->is_jmp ? mak4_code_is_jump(wa_ptr[i]) :
+		                              (*wa_ptr[i] != *orig)))
+			patched = 1,
+			mak4_server_patch(wa_ptr[i], orig, s->is_jmp ? 4 : 1),
+			EF(mak4_server_patch_error());
 	}
-	PCLR();
+	mak4_server_patch_clear();
 	if (dk_saved) {
 		if ((sess = wa_session()))
 			memcpy((char *)sess + 0x40, &s_dk_rect,
@@ -993,20 +1033,20 @@ wa_apply(int top, int bot, int sw, int sh)
 		dr.reason = s_wa_bc.reason, dr.orient = s_wa_bc.orient,
 		memcpy((char *)sess + 0x40, &dr, sizeof(dr));
 	}
-	for (PCLR(), i = 0; i < 9; i++) {
+	for (mak4_server_patch_clear(), i = 0; i < 9; i++) {
 		const struct WaSite *s = &wa_sites[i];
 		if (s->is_jmp) {
 			*s->resume = (uintptr_t)(wa_ptr[i] + s->res);
-			JMW(jw, s->fn);
+			mak4_code_jump_words(jw, (const void *)s->fn);
 			if (memcmp(wa_ptr[i], jw, 16))
-				PTCH(wa_ptr[i], jw, 4);
+				mak4_server_patch(wa_ptr[i], jw, 4);
 		} else {
 			w = s->base ? (s->base | ((U32)(top & 0xffffu) << 5)) :
 			              (top == 0 ? 0x52800028u : 0x52800008u);
 			if (*wa_ptr[i] != w)
-				PTCH(wa_ptr[i], &w, 1);
+				mak4_server_patch(wa_ptr[i], &w, 1);
 		}
-		if ((err = PERR()))
+		if ((err = mak4_server_patch_error()))
 			return (void)wa_restore(), err;
 	}
 	wa_on = 1, wa_top = top, wa_bot = bot, wa_sw = sw, wa_sh = sh;
@@ -1019,14 +1059,14 @@ drag_restore(void)
 	CU32 *af;
 	if (!dsite && (af = fpat(8, 0, 0, 0)) && (size_t)(af - stxt) >= 6)
 		dsite = (U32 *)(uintptr_t)(af - 4);
-	if (PCLR(), dsite && ISJ(dsite))
-		PTCH(dsite, DRAG_ORIG, 4);
-	return s_dh = 0, PERR();
+	if (mak4_server_patch_clear(), dsite && mak4_code_is_jump(dsite))
+		mak4_server_patch(dsite, DRAG_ORIG, 4);
+	return s_dh = 0, mak4_server_patch_error();
 }
 static const char *
 restore_all(FILE *out, int do_out)
 {
-	const char *e3 = wa_restore(), *e2 = DREM(),
+	const char *e3 = wa_restore(), *e2 = drag_restore(),
 		   *e = do_out ? outputs_restore(out) : 0;
 	return e ? e : (e2 ? e2 : e3);
 }
@@ -1034,7 +1074,8 @@ int
 mak4_window_drag_installed(void)
 {
 	U32 w[4];
-	return JMW(w, s_de), dsite && !memcmp(dsite, w, 16);
+	return mak4_code_jump_words(w, (const void *)s_de),
+	       dsite && !memcmp(dsite, w, 16);
 }
 int
 mak4_server_cmd(const char *cmd, FILE *out, const char **err)
@@ -1070,21 +1111,23 @@ mak4_server_cmd(const char *cmd, FILE *out, const char **err)
 			return 1;
 		if ((size_t)(af - stxt) < 6)
 			ER(PE[8]);
-		t = (U32 *)(uintptr_t)(af - 4), JMW(w, s_de);
-		if (memcmp(t, DRAG_ORIG, 16) && !ISJ(t))
+		t = (U32 *)(uintptr_t)(af - 4),
+		mak4_code_jump_words(w, (const void *)s_de);
+		if (memcmp(t, DRAG_ORIG, 16) && !mak4_code_is_jump(t))
 			ER("SkyLight drag rectangle differs from recovered "
 			   "build");
 		if (t[-2] != 0xaa1403e0u || (t[-1] & B) != 0x94000000u)
 			ER("SkyLight drag rectangle call site differs");
-		if (PCLR(), dsite = t, s_dh = a[3], s_dr = (uintptr_t)(t + 4),
-		    PTCH(t, w, 4), (*err = PERR()))
+		if (mak4_server_patch_clear(), dsite = t, s_dh = a[3],
+		    s_dr = (uintptr_t)(t + 4), mak4_server_patch(t, w, 4),
+		    (*err = mak4_server_patch_error()))
 			return 1;
 		*err = outputs_retire(
 			(float[]){ a[0] / 255.f, a[1] / 255.f, a[2] / 255.f },
 			a[3], out);
 		if (!*err && (*err = wa_apply(a[3], a[4], a[5], a[6])))
 			(void)outputs_restore(out);
-		return *err ? (void)DREM() : (void)0, 1;
+		return *err ? (void)drag_restore() : (void)0, 1;
 	}
 	if (EQ("outputs-restore"))
 		return *err = restore_all(out, 1), 1;
@@ -1109,7 +1152,10 @@ mak4_server_cmd(const char *cmd, FILE *out, const char **err)
 		  void *o;
 		  U32 ty;
 		  if (s)
-			  RD(s, 0xc8, c), RD(s, 0x58, o), RD(s, 8, ty),
+			  memcpy(&c, (const char *)s + 0xc8, sizeof(c)),
+				  memcpy(&o, (const char *)s + 0x58,
+				         sizeof(o)),
+				  memcpy(&ty, (const char *)s + 8, sizeof(ty)),
 				  fprintf(out, tf, s, ty, c ? c[0x18] & 1u : 0,
 				          c ? "yes" : "no", o ? "yes" : "no");
 		});
@@ -1121,8 +1167,9 @@ mak4_server_cmd(const char *cmd, FILE *out, const char **err)
 	if (EQ("track-status")) {
 		if (!(wr = fpat(7, 0, 0, err)))
 			return 1;
-		for (ra = AA(wr + 14), lf = BT(wr + 10), k = 0;
-		     lf && k < 16 && !(ga = AA(lf + k)); k++)
+		for (ra = mak4_arm64_adrp_add(wr + 14),
+		    lf = mak4_arm64_branch_target(wr + 10), k = 0;
+		     lf && k < 16 && !(ga = mak4_arm64_adrp_add(lf + k)); k++)
 			;
 		if (!ra || !ga)
 			ER("SkyLight tracking rect or guard could not be "

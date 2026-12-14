@@ -14,7 +14,6 @@
 #include "notification-owner.h"
 #include "notification-padding.h"
 
-#define BE32(v) __builtin_bswap32(v)
 #define HDR_CAP 32768
 struct img_rec {
 	struct img_rec *next;
@@ -215,7 +214,7 @@ image_flags(const char *path)
 	if (hlen >= sizeof(*fh)) {
 		if (fh->magic != FAT_CIGAM) {
 			res = slice_flags(fd, 0, fsz, hdr, hlen);
-		} else if ((n = BE32(fh->nfat_arch)) <=
+		} else if ((n = __builtin_bswap32(fh->nfat_arch)) <=
 		           (fsz - sizeof(*fh)) / sizeof(*fa)) {
 			need = sizeof(*fh) + (size_t)n * sizeof(*fa);
 			fb = need <= hlen ?
@@ -224,8 +223,10 @@ image_flags(const char *path)
 			fa = fb ? (const void *)(fb + sizeof(*fh)) : NULL;
 			for (i = 0; fa && i < n; i++, fa++) {
 				size_t plen = 0;
-				off = BE32(fa->offset), len = BE32(fa->size);
-				if (BE32(fa->cputype) != CPU_TYPE_ARM64 ||
+				off = __builtin_bswap32(fa->offset),
+				len = __builtin_bswap32(fa->size);
+				if (__builtin_bswap32(fa->cputype) !=
+				            CPU_TYPE_ARM64 ||
 				    off > fsz || len > fsz - off)
 					continue;
 				if (off < hlen)

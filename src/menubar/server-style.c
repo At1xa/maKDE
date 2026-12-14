@@ -22,25 +22,18 @@
 #define A 0x9f00001fu
 #define L 0xffc003ffu
 #define T 0xfff8001fu
-#define PAF ptrauth_key_function_pointer
-#define SFN(p) ((p) ? ptrauth_sign_unauthenticated((void *)(p), PAF, 0) : 0)
-#define RD(p, o, v) memcpy(&(v), (const char *)(p) + (o), sizeof(v))
-#define AL(v) __atomic_load_n(&(v), __ATOMIC_ACQUIRE)
-#define AS(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELEASE)
-#define AA(v) __atomic_add_fetch(&(v), 1u, __ATOMIC_RELAXED)
-#define ACT() ((AL(sstate) & 1) != 0)
+#define SFN(p)                                                         \
+        ((p) ? ptrauth_sign_unauthenticated(                           \
+                       (void *)(p), ptrauth_key_function_pointer, 0) : \
+               0)
+#define ACT() ((__atomic_load_n(&sstate, __ATOMIC_ACQUIRE) & 1) != 0)
 #define FAIL(e, m) ((e) ? (*(e) = (m)) : 0, 0)
 #define ISB(o) ((o) && CFGetTypeID((CFTypeRef)(o)) == CFBooleanGetTypeID())
 #define SETR(o, s, y, v) \
         (mak4_responds((o), (s)) ? MV1((o), (s), y, (v)) : (void)0)
-#define CO(f) offsetof(struct mak4_style_cfg, f)
 #define C8(x) ((unsigned)lround((x) * 255))
-#define HX(h, c) strchr((h), (unsigned char)(c) | 32)
 #define CALL(i, T) ((T)SFN(S.hc[i]))
-#define ENT dispatch_group_enter(mak4_calls())
-#define LV dispatch_group_leave(mak4_calls())
 #define LKEY ((const void *)sel_registerName("mak4.menubar.style.layerState"))
-#define LRM(p, t) l_op((p), (t), NULL, 0, CGRectZero, 0, NULL, 0)
 
 typedef uint8_t U8;
 typedef uint32_t U32;
@@ -123,13 +116,13 @@ style_state(struct mak4_style_cfg *c, int st)
 {
 	int prev;
 	pthread_mutex_lock(&slk);
-	prev = AL(sstate) & 1;
+	prev = __atomic_load_n(&sstate, __ATOMIC_ACQUIRE) & 1;
 	if (st < 0)
 		*c = scfg;
 	else {
 		if (c)
 			scfg = *c;
-		AS(sstate, st);
+		__atomic_store_n(&sstate, st, __ATOMIC_RELEASE);
 	}
 	return pthread_mutex_unlock(&slk), prev;
 }
@@ -174,8 +167,10 @@ parse_color(id val, double o[4], int *ha)
 			return 0;
 		for (st = n == 3 ? 1 : 2, i = 0; i < (n == 3 ? 3 : n / 2);
 		     i++) {
-			p = HX(hx, s[1 + i * st]);
-			q = n == 3 ? p : HX(hx, s[2 + i * 2]);
+			p = strchr(hx, (unsigned char)s[1 + i * st] | 32);
+			q = n == 3 ? p :
+			             strchr(hx,
+			                    (unsigned char)s[2 + i * 2] | 32);
 			if (!p || !q || !*p || !*q)
 				return 0;
 			o[i] = (double)(((p - hx) << 4) | (q - hx)) / 255.0;
@@ -204,15 +199,22 @@ mak4_style_parse_json(const char *json, struct mak4_style_cfg *out,
 		const char *a, *b;
 		uint8_t off, lo, hi;
 	} K[10] = {
-		{ "bg", "background", CO(bg), 0, 0 },
-		{ "fg", "text", CO(fg), 0, 0 },
-		{ "accent", "selection", CO(accent), 0, 0 },
-		{ "border", "", CO(border), 0, 0 },
-		{ "borderWidth", "border_width", CO(border_width), 0, 8 },
-		{ "height", "", CO(height), 20, 64 },
-		{ "radius", "", CO(radius), 0, 32 },
-		{ "opacity", "", CO(opacity), 0, 1 },
-		{ "blur", "", CO(blur), 0, 100 },
+		{ "bg", "background", offsetof(struct mak4_style_cfg, bg), 0,
+		  0 },
+		{ "fg", "text", offsetof(struct mak4_style_cfg, fg), 0, 0 },
+		{ "accent", "selection",
+		  offsetof(struct mak4_style_cfg, accent), 0, 0 },
+		{ "border", "", offsetof(struct mak4_style_cfg, border), 0,
+		  0 },
+		{ "borderWidth", "border_width",
+		  offsetof(struct mak4_style_cfg, border_width), 0, 8 },
+		{ "height", "", offsetof(struct mak4_style_cfg, height), 20,
+		  64 },
+		{ "radius", "", offsetof(struct mak4_style_cfg, radius), 0,
+		  32 },
+		{ "opacity", "", offsetof(struct mak4_style_cfg, opacity), 0,
+		  1 },
+		{ "blur", "", offsetof(struct mak4_style_cfg, blur), 0, 100 },
 		{ "dark", "", 0, 0, 1 },
 	};
 	struct mak4_style_cfg c;
@@ -280,7 +282,7 @@ ws_tx(int commit, void *ctx)
 	if (!commit)
 		return mak4_tx_begin(),
 		       SETR(tx, "setDisableSignPosts:", BOOL, YES);
-	if (ctx && (RD(ctx, 0x10, ca), ca) &&
+	if (ctx && (memcpy(&ca, (const char *)ctx + 0x10, sizeof(ca)), ca) &&
 	    mak4_responds(tx, "setCommittingContexts:") &&
 	    (a = CFArrayCreate(NULL, (const void **)&ca, 1,
 	                       &kCFTypeArrayCallBacks)))
@@ -359,7 +361,8 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 	BOOL flp;
 	int i;
 	if (r->ow)
-		RD(r->ow, 0x220, rsc), sc = rsc >= 1.5f ? 2.0 : 1.0;
+		memcpy(&rsc, (const char *)r->ow + 0x220, sizeof(rsc)),
+			sc = rsc >= 1.5f ? 2.0 : 1.0;
 	for (i = 0; i < 5; i++)
 		layer_state(r->l[i], 1, i == 2);
 	rb = mak4_bounds(r->root), flp = MB(r->root, "isGeometryFlipped");
@@ -389,7 +392,7 @@ style_layers(const struct ctx_ref *r, const struct mak4_style_cfg *c)
 		MV1(bl, "setFilters:", id,
 		    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, flt));
 	} else
-		LRM(bg, "blur");
+		l_op(bg, "blur", NULL, 0, CGRectZero, 0, NULL, 0);
 	l_op(bg, "fill", "CALayer", 0, in, sc, c->bg,
 	     mak4_style_effective_alpha(c));
 	bw = c->border_width < 0 ? 1.0 / sc : c->border_width;
@@ -413,17 +416,18 @@ style_ctx_sync(void *ctx, int k, int mode, int cidx)
 	if (mode && !(act = ACT()))
 		goto out;
 	if (cidx >= 0)
-		AA(S.cnt[cidx]);
+		__atomic_add_fetch(&S.cnt[cidx], 1u, __ATOMIC_RELAXED);
 	if (!ctx)
 		goto out;
 	p = objc_autoreleasePoolPush();
-	memset(&r, 0, sizeof(r)), RD(ctx, o[0], r.root);
+	memset(&r, 0, sizeof(r)),
+		memcpy(&r.root, (const char *)ctx + o[0], sizeof(r.root));
 	for (i = 0; i < 4; i++)
-		RD(ctx, o[1 + i], r.l[i]);
-	if ((RD(ctx, o[5], aux), aux))
-		RD(aux, 0, r.l[4]);
-	if ((RD(ctx, o[6], r.sp), r.sp))
-		RD(r.sp, 0x58, r.ow);
+		memcpy(&r.l[i], (const char *)ctx + o[1 + i], sizeof(r.l[i]));
+	if ((memcpy(&aux, (const char *)ctx + o[5], sizeof(aux)), aux))
+		memcpy(&r.l[4], (const char *)aux + 0, sizeof(r.l[4]));
+	if ((memcpy(&r.sp, (const char *)ctx + o[6], sizeof(r.sp)), r.sp))
+		memcpy(&r.ow, (const char *)r.sp + 0x58, sizeof(r.ow));
 	if (mode == 2 ? r.l[2] != NULL : (!mode || r.root != NULL)) {
 		ws_tx(0, NULL);
 		if (mode == 1)
@@ -431,7 +435,10 @@ style_ctx_sync(void *ctx, int k, int mode, int cidx)
 		else if (mode == 2)
 			layer_state(r.l[2], 1, 1);
 		else
-			for (LRM(r.root, "style"), i = 0; i < 5; i++)
+			for (l_op(r.root, "style", NULL, 0, CGRectZero, 0,
+			          NULL, 0),
+			     i = 0;
+			     i < 5; i++)
 				layer_state(r.l[i], 0, 0);
 		ws_tx(1, ctx);
 	}
@@ -452,23 +459,26 @@ out:
                               U8 g, U8 h, U8 i, U8 j, const CGRect *x,        \
                               const CGRect *y)                                \
         {                                                                     \
-                ENT,                                                          \
+                dispatch_group_enter(mak4_calls()),                           \
                         CALL((K) * 3, UpdFn)(a, b, c, d, e, f, g, h, i, j, x, \
                                              y),                              \
-                        (void)style_ctx_sync(a, (K), 1, 0), LV;               \
+                        (void)style_ctx_sync(a, (K), 1, 0),                   \
+                        dispatch_group_leave(mak4_calls());                   \
         }                                                                     \
         static void hk_rsh##K(void *a, CGRect b, float c, U32 d, U8 e,        \
                               double f, void *g)                              \
         {                                                                     \
-                ENT, CALL((K) * 3 + 1, RshFn)(a, b, c, d, e, f, g),           \
-                        (void)style_ctx_sync(a, (K), 1, 1), LV;               \
+                dispatch_group_enter(mak4_calls()),                           \
+                        CALL((K) * 3 + 1, RshFn)(a, b, c, d, e, f, g),        \
+                        (void)style_ctx_sync(a, (K), 1, 1),                   \
+                        dispatch_group_leave(mak4_calls());                   \
         }                                                                     \
         static void hk_pkt##K(void *ctx, U8 show)                             \
         {                                                                     \
-                ENT;                                                          \
+                dispatch_group_enter(mak4_calls());                           \
                 if (!style_ctx_sync(ctx, (K), 2, 2))                          \
                         CALL((K) * 3 + 2, PktFn)(ctx, show);                  \
-                LV;                                                           \
+                dispatch_group_leave(mak4_calls());                           \
         }
 DEF_HK(0)
 DEF_HK(1)
@@ -476,20 +486,23 @@ static void
 hk_und(void *self, const void *props)
 {
 	uint8_t cp[0x20];
-	ENT;
+	dispatch_group_enter(mak4_calls());
 	if (ACT() && props)
-		AA(S.cnt[3]), memcpy(cp, props, 0x20),
-			cp[0x18] &= (uint8_t)~1u, props = cp;
-	CALL(6, UndFn)(self, props), LV;
+		__atomic_add_fetch(&S.cnt[3], 1u, __ATOMIC_RELAXED),
+			memcpy(cp, props, 0x20), cp[0x18] &= (uint8_t)~1u,
+			props = cp;
+	CALL(6, UndFn)(self, props), dispatch_group_leave(mak4_calls());
 }
 static int
 hk_drk(void *disp, CGRect r)
 {
 	int st, res;
-	ENT, st = AL(sstate);
-	res = (st & 1) ? (AA(S.cnt[4]), (st >> 1) & 1) :
+	dispatch_group_enter(mak4_calls()),
+		st = __atomic_load_n(&sstate, __ATOMIC_ACQUIRE);
+	res = (st & 1) ? (__atomic_add_fetch(&S.cnt[4], 1u, __ATOMIC_RELAXED),
+	                  (st >> 1) & 1) :
 	                 CALL(7, DrkFn)(disp, r);
-	return LV, res;
+	return dispatch_group_leave(mak4_calls()), res;
 }
 static const void *const HFN[8] = {
 	(const void *)hk_upd0, (const void *)hk_rsh0, (const void *)hk_pkt0,
@@ -508,14 +521,16 @@ int
 mak4_style_ctx_kind(void *ctx)
 {
 	void *rv = NULL, **vt, *s7 = NULL, *u;
-	if (!ctx || (!S.hs[0] && !S.hs[3]) || (RD(ctx, 0, rv), !rv))
+	if (!ctx || (!S.hs[0] && !S.hs[3]) ||
+	    (memcpy(&rv, (const char *)ctx + 0, sizeof(rv)), !rv))
 		return -1;
 	vt = (void **)ptrauth_auth_data(
 		rv, ptrauth_key_process_independent_data,
 		ptrauth_blend_discriminator(ctx, 0x540a));
 	if (!vt)
 		return -1;
-	RD(vt, 0x38, s7), u = ptrauth_strip(s7, PAF);
+	memcpy(&s7, (const char *)vt + 0x38, sizeof(s7)),
+		u = ptrauth_strip(s7, ptrauth_key_function_pointer);
 	return S.hs[0] && u == (const void *)S.hs[0] ? 0 :
 	       S.hs[3] && u == (const void *)S.hs[3] ? 1 :
 	                                               -1;
@@ -607,7 +622,8 @@ touch_spaces(int apply, int do_reb)
 	  int k;
 	  if (!s)
 		  return;
-	  if ((RD(s, 0xc8, ctx), k = mak4_style_ctx_kind(ctx)) >= 0)
+	  if ((memcpy(&ctx, (const char *)s + 0xc8, sizeof(ctx)),
+	       k = mak4_style_ctx_kind(ctx)) >= 0)
 		  touched++, apply >= 0 ?
 				     (void)style_ctx_sync(ctx, k, apply, -1) :
 				     (void)0;
@@ -644,8 +660,11 @@ report(FILE *out, unsigned ctxs)
 	fprintf(out,
 	        "; updates=%u reshapes=%u pockets=%u underbellys=%u "
 	        "dark_queries=%u).\n",
-	        AL(S.cnt[0]), AL(S.cnt[1]), AL(S.cnt[2]), AL(S.cnt[3]),
-	        AL(S.cnt[4]));
+	        __atomic_load_n(&S.cnt[0], __ATOMIC_ACQUIRE),
+	        __atomic_load_n(&S.cnt[1], __ATOMIC_ACQUIRE),
+	        __atomic_load_n(&S.cnt[2], __ATOMIC_ACQUIRE),
+	        __atomic_load_n(&S.cnt[3], __ATOMIC_ACQUIRE),
+	        __atomic_load_n(&S.cnt[4], __ATOMIC_ACQUIRE));
 }
 static const char *
 style_set(const char *json, FILE *out)
@@ -718,7 +737,8 @@ mak4_style_test_bind(const struct mak4_style_test_env *env)
 {
 	int i;
 	pthread_mutex_lock(&slk);
-	AS(sstate, 0), memset(&S, 0, sizeof(S));
+	__atomic_store_n(&sstate, 0, __ATOMIC_RELEASE),
+		memset(&S, 0, sizeof(S));
 	if (env) {
 		for (i = 0; i < 8; i++)
 			if ((S.hs[i] = env->sites[i]))

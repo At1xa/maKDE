@@ -8,7 +8,6 @@ struct Mak4NativeEventCounts mak4_ne_cnt;
 static struct mak4_hook hk[6];
 static struct Mak4NativeEventCalls cb;
 static int act, canc;
-#define S sel_registerName
 typedef void (*FV0)(id, SEL);
 static void
 begin(id o, SEL s, long m)
@@ -24,7 +23,7 @@ reset(int **f)
 static void
 cancel(id o, SEL s)
 {
-	int k = s == S("cancelTracking") ? 5 : 4;
+	int k = s == sel_registerName("cancelTracking") ? 5 : 4;
 	if (act && cb.cancel && !canc) {
 		int *sc __attribute__((cleanup(reset))) = &canc;
 		if (*sc = 1, cb.cancel(o))
@@ -41,15 +40,17 @@ void
 mak4_native_events_cancel(ARG(NSMenu) m)
 {
 	hk[4].original ?
-		((FV0)hk[4].original)(m, S("cancelTrackingWithoutAnimation")) :
+		((FV0)hk[4].original)(
+			m,
+			sel_registerName("cancelTrackingWithoutAnimation")) :
 		MV(m, "cancelTrackingWithoutAnimation");
 }
 static BOOL
 on_ev(id o, SEL s, id e)
 {
-	int k = s == S("_keyDownEventHandler:")   ? 1 :
-	        s == S("_trackDownEventHandler:") ? 2 :
-	                                            0;
+	int k = s == sel_registerName("_keyDownEventHandler:")   ? 1 :
+	        s == sel_registerName("_trackDownEventHandler:") ? 2 :
+	                                                           0;
 	int (*fn)(id, id);
 	if (!act)
 		return ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);
