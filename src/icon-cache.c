@@ -1153,6 +1153,18 @@ mak4_icon_main(int argc, char **argv, int is_app)
 			free(dg[i].t);
 		free(dg);
 		idx_rw(&idx, 1);
+	} else if (EQ(cmd, "any-themed") && argc == 2) {
+		int found = 0;
+		idx_rw(&idx, 0);
+		for (i = 0; !found && i < idx.n; i++)
+			for (j = 0; !found && j < idx.v[i].nms.n; j++) {
+				jpath(p2, sizeof(p2), st_dir,
+				      idx.v[i].nms.v[j]);
+				if (has_xtag(p2, 0))
+					found = 1;
+			}
+		idx_rw(&idx, 1);
+		return found ? 0 : 1;
 	} else
 		die("usage: %s prepare|apply|forget|check-size|status|"
 		    "reset-themed|reset-list|reset-delete|render|inspect ...",

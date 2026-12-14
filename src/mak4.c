@@ -1579,7 +1579,7 @@ is_on(const char *n)
 	I(S(n, IT),
 	  return settings && *settings &&
 	         mak4_file_exists(PF(p, "%s/on/icon-theme", settings)) &&
-	         theme_active());
+	         theme_active_in(root));
 	f = job_file(n);
 	F(p, "%s/on/%s", dock_state, f);
 	free(f);
@@ -1630,7 +1630,7 @@ dm(const char *n, const char *v, int ac, char **av)
 	I(!S(n, IT), return 0);
 	x = S(v, "on") ? "apply" : S(v, "off") ? "restore" : v;
 	I((r = theme_run(root, x, ac, av)) || S(x, ST), return r);
-	set_mark(IT, (!ac && S(x, "restore")) || !theme_active() ||
+	set_mark(IT, (!ac && S(x, "restore")) || !theme_active_in(root) ||
 	                             (S(x, "restore") && !is_on(IT)) ?
 	                     "off" :
 	                     "on");
@@ -1704,7 +1704,7 @@ mr(void)
 	I(!settings || !*settings || mak4_dir_exists(PF(p, "%s/on", settings)),
 	  return);
 	mkdir_p(p);
-	W(theme_active(), set_mark(IT, "on"));
+	W(theme_active_in(root), set_mark(IT, "on"));
 }
 static int
 module_run(const char *n, const char *v, int ac, char **av)
@@ -1734,7 +1734,7 @@ module_run(const char *n, const char *v, int ac, char **av)
 		        !menubar_poll_fn(1, 0, 50)) ||
 		       (S(n, WB) &&
 		        (!state_alive_in(dock_state, WB) || be())) ||
-		       (S(n, IT) && theme_active()));
+		       (S(n, IT) && theme_active_in(root)));
 		W(!ac && S(n, WB), clb());
 		I(!ac && !is_on(n) && !rec, return printf(u, w), 0);
 		if (!(r = dm(n, "off", ac, av)) && !ac) {

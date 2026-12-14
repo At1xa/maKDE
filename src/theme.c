@@ -60,7 +60,7 @@ static struct ent *es;
 static size_t ne, ec;
 static uint64_t t0;
 int
-theme_active(void)
+theme_active_in(const char *root)
 {
 	const char *dir = mak4_icon_store();
 	DIR *dp;
@@ -68,8 +68,20 @@ theme_active(void)
 	struct stat st;
 	char p[PATH_MAX];
 	int dfd, found = 0;
-	if (!(dp = opendir(dir)))
+	if (!(dp = opendir(dir))) {
+		/* /Library/Caches/com.apple.iconservices.store is 0711 for
+		 * non-root users: fall back to foldericon-core any-themed,
+		 * which inspects known filenames from ISIconCache via xattr.
+		 */
+		if (errno == EACCES && root && *root &&
+		    (unsigned)SN(p, "%s/build/foldericon-core", root) <
+		            PATH_MAX &&
+		    !access(p, X_OK)) {
+			char *av[3] = { p, "any-themed", 0 };
+			return run_null(av) == 0;
+		}
 		return 0;
+	}
 	dfd = dirfd(dp);
 	while (!found && (de = readdir(dp))) {
 		CT(!mak4_icon_valid_name(de->d_name));
@@ -80,6 +92,11 @@ theme_active(void)
 	}
 	closedir(dp);
 	return found;
+}
+int
+theme_active(void)
+{
+	return theme_active_in(rt);
 }
 static const char *
 tgt_spec(const struct ent *e, char *buf, size_t cap)
