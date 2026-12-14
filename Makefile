@@ -746,8 +746,10 @@ test-server-settings: build/panel-items
 test-language-policy:
 	luajit tests/language-policy.lua
 test-proc:
-	luajit tests/proc.lua
+	luajit tests/proc-test.lua
 test-suite: test-language-policy test-server-settings test-proc
+test-suite: test-code-page test-image-uuid test-tray-grid test-menu-context test-menu-status-code test-icon-bitmap test-buttons-contract test-status-pixels test-status-canvas test-owner-record test-windowserver-replace test-report test-cache-publish test-menubar-fade test-notification-owner test-elevation test-control-client
+test-suite: test-popup-menu test-popup-hold test-menu-session test-status-lifecycle test-status-bitmap test-panel-material test-finder-contract
 build/host-state.o: src/panel/host-state.c src/panel/host-state.h src/menubar/spaces.h
 build/panel-popup.o: src/panel/panel-popup.c src/panel/panel-popup.h src/panel/composition-cache.h src/menubar/popup-session.h src/menubar/popup-anchor.h src/menubar/popup-menu.h src/menubar/popup-place.h src/menubar/remote.h src/panel/ax-menu-view.h src/panel/remote-view.h src/panel/task-applet.h src/objc.h src/objc-hook.h src/util.h
 build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/panel-popup.h src/panel/host-state.h src/panel/docking.h src/panel/space-reveal.h src/menubar/reveal-state.h src/menubar/menu-notice.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/panel/preview.h src/menubar/panel-geometry.h src/menubar/native-overview.h src/asset-path.h src/objc.h
