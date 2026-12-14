@@ -2379,8 +2379,12 @@ remote_view_forward_event(id view, id event)
 		s->active = 0;
 	if (type == 22) {
 		precise = MB(event, "hasPreciseScrollingDeltas");
-		dy = MD(event, precise ? "scrollingDeltaY" : "deltaY");
-		dx = MD(event, precise ? "scrollingDeltaX" : "deltaX");
+		dy = MSG_SEL(double, event,
+		             precise ? MAK4_SEL("scrollingDeltaY") :
+		                       MAK4_SEL("deltaY"));
+		dx = MSG_SEL(double, event,
+		             precise ? MAK4_SEL("scrollingDeltaX") :
+		                       MAK4_SEL("deltaX"));
 	} else if (mask & 0x600001eULL) {
 		clicks = ML(event, "clickCount");
 		button = ML(event, "buttonNumber");

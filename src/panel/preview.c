@@ -1633,7 +1633,8 @@ runPanelPreview(id root, int h, double dur)
 	              preview_window_frame(visible, bottom, h), unsigned long,
 	              1UL << 7, unsigned long, 2, BOOL, NO);
 	for (i = 0; i < 4; i++)
-		MV1(window, window_flags_off[i], BOOL, NO);
+		MSG1_SEL(void, window, sel_registerName(window_flags_off[i]),
+		         BOOL, NO);
 	MV1(window, "setBackgroundColor:", id, MC("NSColor", "clearColor"));
 	MV1(window, "setLevel:", long, 3);
 	MV1(window, "setCollectionBehavior:", unsigned long, 0x152);

@@ -986,7 +986,7 @@ main(void)
 	MV1(mock_bar, "setFloorOrientation:", long, 0L);
 	MV1(mock_bar, "appearanceDidChange:", id, nil);
 	for (i = 0; i < 7; i++)
-		MV(mock_bar, trigs[i]);
+		MSG_SEL(void, mock_bar, sel_registerName(trigs[i]));
 	MV2(mock_bar, "iconAppearanceDidChange:glassOnlyNeedsToChange:", id,
 	    nil, BOOL, YES);
 	CHECK(p_calls == 1 && !sub_live && lay_calls >= 14 && app_calls == 1 &&

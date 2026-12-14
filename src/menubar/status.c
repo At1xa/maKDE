@@ -3745,9 +3745,10 @@ deliv(id e, struct mak4_status_input in)
 		if (mt & M_DN) {
 			unsigned *p __attribute__((cleanup(dropin))) = &idepth;
 			++idepth;
-			MV1(vw, sel, id, ev);
+			MSG1_SEL(void, vw, sel_registerName(sel), id, ev);
 		} else {
-			MV1(mt & M_EE ? rt : vw, sel, id, ev);
+			MSG1_SEL(void, mt &M_EE ? rt : vw,
+			         sel_registerName(sel), id, ev);
 		}
 	}
 done:

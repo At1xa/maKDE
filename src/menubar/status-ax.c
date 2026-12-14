@@ -17,7 +17,7 @@
 #define FINR(r)                                              \
         (isfinite((r).origin.x) && isfinite((r).origin.y) && \
          isfinite((r).size.width) && isfinite((r).size.height))
-#define PF(t, s) (mak4_responds(((t)), ((s))) && MB((t), (s)))
+#define PF(t, s) (mak4_responds((t), s) && MB((t), s))
 extern id NSApp, NSAccessibilityButtonRole;
 
 struct ax_walk {

@@ -527,7 +527,9 @@ static id
 sw_alloc(Class c, const char *s, id a)
 {
 	id o = a ? MID((id)c, "alloc") : nil;
-	return !o ? nil : RESP(o, s) ? MSG1(id, o, s, id, a) : (MR(o), nil);
+	return !o         ? nil :
+	       RESP(o, s) ? MSG1_SEL(id, o, sel_registerName(s), id, a) :
+	                    (MR(o), nil);
 }
 static id
 sw_img(id self, SEL c UN, U8 *ug, id *fl)
@@ -1244,7 +1246,7 @@ sw_bad:
 		           MV1(dock, "setLabelLayer:", id, nil)));
 	}
 	for (p = tsetters; *p; p += strlen(p) + 1)
-		MV1(dock, p, id, nil);
+		MSG1_SEL(void, dock, sel_registerName(p), id, nil);
 	dock_hooks_set(bar_s + 1, bar_ms + 1, bspecs + 1, NBH - 1, 1);
 	sw_tiles = nil;
 	dock_hooks_set(sw_h, sw_ms, sw_specs, 4, 1);

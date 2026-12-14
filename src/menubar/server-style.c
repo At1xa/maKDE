@@ -30,7 +30,7 @@
 #define FAIL(e, m) ((e) ? (*(e) = (m)) : 0, 0)
 #define ISB(o) ((o) && CFGetTypeID((CFTypeRef)(o)) == CFBooleanGetTypeID())
 #define SETR(o, s, y, v) \
-        (mak4_responds((o), (s)) ? MV1((o), (s), y, (v)) : (void)0)
+        (mak4_responds((o), s) ? MV1((o), s, y, (v)) : (void)0)
 #define C8(x) ((unsigned)lround((x) * 255))
 #define CALL(i, T) ((T)SFN(S.hc[i]))
 #define LKEY ((const void *)sel_registerName("mak4.menubar.style.layerState"))

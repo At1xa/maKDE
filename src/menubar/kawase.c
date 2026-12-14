@@ -458,7 +458,8 @@ get_pso(id dv, U fmt, int lim)
 		MV1(pd, "setVertexFunction:", id, vf);
 		MV1(pd, "setFragmentFunction:", id, ff);
 		MV1(H1(id, H0(id, pd, 1), 2, U, 0), "setPixelFormat:", U, fmt);
-		pl[ix].pso[k] = MSG2(id, dv, np, id, pd, id *, 0);
+		pl[ix].pso[k] = MSG2_SEL(id, dv, sel_registerName(np), id, pd,
+		                         id *, 0);
 		mak4_rel(ff);
 		mak4_rel(pd);
 		pl[ix].fail |= !pl[ix].pso[k];
@@ -681,9 +682,9 @@ got_lv:
 						(uint8_t)((v >> 1) % ns0);
 			}
 			if ((nt = ns[ix].tex = newtex(dv, 10, 256, 256, 1, 0)))
-				MSG4(void, nt, rr, MReg,
-				     ((MReg){ 0, 0, 0, 256, 256, 1 }), U, 0,
-				     const void *, vals, U, 256);
+				MSG4_SEL(void, nt, sel_registerName(rr), MReg,
+				         ((MReg){ 0, 0, 0, 256, 256, 1 }), U,
+				         0, const void *, vals, U, 256);
 		}
 	}
 	pthread_mutex_unlock(&glk), memset(&cl, 0, sizeof(cl)),

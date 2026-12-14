@@ -23,10 +23,10 @@ at_term(int d)
 	CFStringRef r = CFStringCreateWithCString(
 		0, "mak4 custom status models", kCFStringEncodingUTF8);
 	if (r) {
-		MV1(MC("NSProcessInfo", "processInfo"),
-		    d ? "disableAutomaticTermination:" :
-		        "enableAutomaticTermination:",
-		    id, (id)r);
+		MSG1_SEL(void, MC("NSProcessInfo", "processInfo"),
+		         d ? MAK4_SEL("disableAutomaticTermination:") :
+		             MAK4_SEL("enableAutomaticTermination:"),
+		         id, (id)r);
 		CFRelease(r);
 	}
 }
@@ -371,8 +371,9 @@ mak4_status_model_attach(void *w, void *v)
 	MV1(ct, "addSubview:", id, v);
 	MV1(v, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, NO);
 	for (i = 0; i < 4; i++)
-		c[i] = MSG1(id, MID(v, an[i]), "constraintEqualToAnchor:", id,
-		            MID(ct, an[i]));
+		c[i] = MSG1(id, MSG_SEL(id, v, sel_registerName(an[i])),
+		            "constraintEqualToAnchor:", id,
+		            MSG_SEL(id, ct, sel_registerName(an[i])));
 	if (!(act = CFArrayCreate(NULL, (const void **)c, 4,
 	                          &kCFTypeArrayCallBacks))) {
 		mak4_status_model_detach(w);

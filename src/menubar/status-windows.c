@@ -1507,5 +1507,8 @@ mak4_status_scene_press(void *v, int sec)
 	id t = mak4_status_scene_item(v);
 	const char *a = sec ? "accessibilityPerformShowMenu" :
 	                      "accessibilityPerformPress";
-	return mak4_method(object_getClass(t), a, "B16@0:8", 0) && MB(t, a);
+	return mak4_method(object_getClass(t), a, "B16@0:8", 0) &&
+	       MSG_SEL(BOOL, t,
+	               sec ? MAK4_SEL("accessibilityPerformShowMenu") :
+	                     MAK4_SEL("accessibilityPerformPress"));
 }

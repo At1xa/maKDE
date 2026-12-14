@@ -1806,10 +1806,11 @@ add_submenu(id menu, const char *title, id sub)
 static void
 open_url_ws(int is_app, id url, id cfg, void (^cb)(id, id))
 {
-	MSG3(void, mak4_ws(),
-	     is_app ? "openApplicationAtURL:configuration:completionHandler:" :
-	              "openURL:configuration:completionHandler:",
-	     id, url, id, cfg, void (^)(id, id), cb);
+	MSG3_SEL(void, mak4_ws(),
+	         is_app ? MAK4_SEL("openApplicationAtURL:configuration:"
+	                           "completionHandler:") :
+	                  MAK4_SEL("openURL:configuration:completionHandler:"),
+	         id, url, id, cfg, void (^)(id, id), cb);
 }
 
 /* The mixed-state mark of a window item: a diamond for minimized, a small

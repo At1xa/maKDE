@@ -1508,10 +1508,10 @@ static void
 button_set_string_if_changed(id button, const char *getter, const char *setter,
                              id value)
 {
-	id current = MID(button, getter);
+	id current = MSG_SEL(id, button, sel_registerName(getter));
 
 	if (current != value && !mak4_eq(current, value))
-		MV1(button, setter, id, value);
+		MSG1_SEL(void, button, sel_registerName(setter), id, value);
 }
 
 Class

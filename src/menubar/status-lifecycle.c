@@ -187,9 +187,7 @@ lclr(struct lc *n, unsigned extra)
         ((n)->flags &= ~F_DET, mak4_assign((&(n)->dw), 0), \
          mak4_assign((&(n)->dv), 0),                       \
          MV1(MC("NSProcessInfo", "processInfo"),           \
-             1 ? "enableAutomaticTermination:" :           \
-                 "disableAutomaticTermination:",           \
-             id, STR("mak4 status window")))
+             "enableAutomaticTermination:", id, STR("mak4 status window")))
 static void
 pset(struct lc *n, id *sl, const char *k, id v)
 {
@@ -760,9 +758,8 @@ inert_set(id it, int on)
 		  if (mak4_status_window_term(it, w) != 1)
 			  return;
 		  MV1(MC("NSProcessInfo", "processInfo"),
-		      0 ? "enableAutomaticTermination:" :
-			  "disableAutomaticTermination:",
-		      id, STR("mak4 status window")),
+		      "disableAutomaticTermination:", id,
+		      STR("mak4 status window")),
 			  rc = lfind(it, 1), mak4_assign((&rc->dw), w),
 			  mak4_assign((&rc->dv), v);
 		  rc->flags |= F_DET, done = 1;

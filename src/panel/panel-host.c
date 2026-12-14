@@ -1686,7 +1686,8 @@ host_recycle_fs_window(id self, HS *s, id w, BOOL hide)
 		mak4_panel_tray_changed(comp, nil, CGRectZero, nil);
 	}
 	if (view)
-		MV(view, hide ? "stop" : "start");
+		MSG_SEL(void, view,
+		        hide ? MAK4_SEL("stop") : MAK4_SEL("start"));
 	if (hide) {
 		host_order_out(self, w);
 		MV1(w, "setLevel:", long, 0L);
@@ -1744,7 +1745,7 @@ host_make_panel_window(id self, SPT target)
 	MV1(window, "setIdentifier:", id, STR("mak4.panel"));
 	MV1(window, "setAnimationBehavior:", long, 2L);
 	for (bi = 0; bi < LEN(wbools); bi++)
-		MV1(window, wbools[bi], BOOL, NO);
+		MSG1_SEL(void, window, sel_registerName(wbools[bi]), BOOL, NO);
 	MV1(window, "setAcceptsMouseMovedEvents:", BOOL, YES);
 	MV1(window, "setBackgroundColor:", id, MC("NSColor", "clearColor"));
 	MV1(window, "setLevel:", long, MAK4_PANEL_BG_LEVEL);
@@ -2921,7 +2922,8 @@ host_send_view_click(id win, id view, CGPoint pt, unsigned long btn,
 		                             wpt, mods, now, wn, nil,
 		                             (long)btn, 1L, ph ? 0.0f : 1.0f);
 		if (ev)
-			MV1(view, sel[ph][bi], id, ev);
+			MSG1_SEL(void, view, sel_registerName(sel[ph][bi]), id,
+			         ev);
 	}
 }
 static id

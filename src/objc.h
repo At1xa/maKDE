@@ -14,36 +14,58 @@
  * copy and mutableCopy return owned references and everything else is
  * autoreleased or borrowed.
  */
-#define MSG(R, o, s) \
-        ((R (*)(id, SEL))objc_msgSend)((id)(o), sel_registerName(s))
-#define MSG1(R, o, s, T1, a1) \
-        ((R (*)(id, SEL, T1))objc_msgSend)((id)(o), sel_registerName(s), (a1))
-#define MSG2(R, o, s, T1, a1, T2, a2)                                        \
-        ((R (*)(id, SEL, T1, T2))objc_msgSend)((id)(o), sel_registerName(s), \
-                                               (a1), (a2))
-#define MSG3(R, o, s, T1, a1, T2, a2, T3, a3)       \
-        ((R (*)(id, SEL, T1, T2, T3))objc_msgSend)( \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3))
-#define MSG4(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4)   \
-        ((R (*)(id, SEL, T1, T2, T3, T4))objc_msgSend)( \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4))
+/*
+ * Register a literal selector once per call site. A plain static pointer in
+ * .bss carries no __objc_imageinfo or __objc_selrefs section, so injected
+ * images remain unloadable; selectors stay valid for the life of the process.
+ */
+#define MAK4_SEL(s)                                                    \
+        ({                                                             \
+                static SEL mak4_sel_;                                  \
+                SEL mak4_sel_v_ =                                      \
+                        __atomic_load_n(&mak4_sel_, __ATOMIC_RELAXED); \
+                if (__builtin_expect(!mak4_sel_v_, 0)) {               \
+                        mak4_sel_v_ = sel_registerName("" s);          \
+                        __atomic_store_n(&mak4_sel_, mak4_sel_v_,      \
+                                         __ATOMIC_RELAXED);            \
+                }                                                      \
+                mak4_sel_v_;                                           \
+        })
+#define MSG_SEL(R, o, s) ((R (*)(id, SEL))objc_msgSend)((id)(o), (s))
+#define MSG1_SEL(R, o, s, T1, a1) \
+        ((R (*)(id, SEL, T1))objc_msgSend)((id)(o), (s), (a1))
+#define MSG2_SEL(R, o, s, T1, a1, T2, a2) \
+        ((R (*)(id, SEL, T1, T2))objc_msgSend)((id)(o), (s), (a1), (a2))
+#define MSG3_SEL(R, o, s, T1, a1, T2, a2, T3, a3)                            \
+        ((R (*)(id, SEL, T1, T2, T3))objc_msgSend)((id)(o), (s), (a1), (a2), \
+                                                   (a3))
+#define MSG4_SEL(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4)                  \
+        ((R (*)(id, SEL, T1, T2, T3, T4))objc_msgSend)((id)(o), (s), (a1), \
+                                                       (a2), (a3), (a4))
+#define MSG(R, o, s) MSG_SEL(R, (o), MAK4_SEL(s))
+#define MSG1(R, o, s, T1, a1) MSG1_SEL(R, (o), MAK4_SEL(s), T1, (a1))
+#define MSG2(R, o, s, T1, a1, T2, a2) \
+        MSG2_SEL(R, (o), MAK4_SEL(s), T1, (a1), T2, (a2))
+#define MSG3(R, o, s, T1, a1, T2, a2, T3, a3) \
+        MSG3_SEL(R, (o), MAK4_SEL(s), T1, (a1), T2, (a2), T3, (a3))
+#define MSG4(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4) \
+        MSG4_SEL(R, (o), MAK4_SEL(s), T1, (a1), T2, (a2), T3, (a3), T4, (a4))
 #define MSG5(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5) \
         ((R (*)(id, SEL, T1, T2, T3, T4, T5))objc_msgSend)(   \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5))
-#define MSG6(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5, T6, a6)       \
-        ((R (*)(id, SEL, T1, T2, T3, T4, T5, T6))objc_msgSend)(             \
-                (id)(o), sel_registerName(s), (a1), (a2), (a3), (a4), (a5), \
-                (a6))
+                (id)(o), MAK4_SEL(s), (a1), (a2), (a3), (a4), (a5))
+#define MSG6(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5, T6, a6) \
+        ((R (*)(id, SEL, T1, T2, T3, T4, T5, T6))objc_msgSend)(       \
+                (id)(o), MAK4_SEL(s), (a1), (a2), (a3), (a4), (a5), (a6))
 #define CLS(name) ((id)objc_getClass(name))
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T1, a1) MSG1(void, (o), (s), T1, (a1))
-#define MV2(o, s, T1, a1, T2, a2) MSG2(void, (o), (s), T1, (a1), T2, (a2))
-#define MC(c, s) MSG(id, CLS(c), (s))
-#define MB(o, s) MSG(BOOL, (o), (s))
-#define ML(o, s) MSG(long, (o), (s))
-#define MD(o, s) MSG(double, (o), (s))
-#define MRECT(o, s) MSG(CGRect, (o), (s))
+#define MID(o, s) MSG(id, (o), s)
+#define MV(o, s) MSG(void, (o), s)
+#define MV1(o, s, T1, a1) MSG1(void, (o), s, T1, (a1))
+#define MV2(o, s, T1, a1, T2, a2) MSG2(void, (o), s, T1, (a1), T2, (a2))
+#define MC(c, s) MSG(id, CLS(c), s)
+#define MB(o, s) MSG(BOOL, (o), s)
+#define ML(o, s) MSG(long, (o), s)
+#define MD(o, s) MSG(double, (o), s)
+#define MRECT(o, s) MSG(CGRect, (o), s)
 #define MSUPER(R, o, sup, s)                                  \
         ((R (*)(struct objc_super *, SEL))objc_msgSendSuper)( \
                 &(struct objc_super){ (id)(o), (Class)(sup) }, (s))
@@ -102,7 +124,7 @@ mak4_string(const char *s)
 {
 	return ((id (*)(id, SEL))objc_msgSend)(
 		(id)CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8),
-		sel_registerName("autorelease"));
+		MAK4_SEL("autorelease"));
 }
 #define STR(s) mak4_string(s)
 
@@ -505,7 +527,7 @@ mak4_wbox_new(id target)
 		    (cls = objc_allocateClassPair(sup, "MAK4WeakBox", 0))) {
 			if (!class_addIvar(cls, "data", sizeof(w),
 			                   sizeof(void *) == 8 ? 3 : 2, "?") ||
-			    !class_addMethod(cls, sel_registerName("dealloc"),
+			    !class_addMethod(cls, MAK4_SEL("dealloc"),
 			                     (IMP)mak4_wbox_dealloc_,
 			                     "v16@0:8")) {
 				objc_disposeClassPair(cls);
