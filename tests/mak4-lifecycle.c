@@ -156,13 +156,43 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
                     int timeout_ms, int serving)
 {
 	const char *fail = getenv("MAK4_FIXTURE_FAIL"),
-		   *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER");
+		   *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER"),
+		   *cfg_log = getenv("MAK4_FIXTURE_CFG_LOG");
+	int i;
 	CHECK(log && argv[0] && timeout_ms > 0);
-	CHECK(!getenv("MAK4_NO_PROFILE"));
+	CHECK(!getenv("MAK4_NO_PROFILE") && !getenv("MAK4_PEAK") &&
+	      !getenv("MAK4_PARTS"));
+	if (cfg_log && *cfg_log) {
+		for (i = 0; argv[i]; i++)
+			if (!strncmp(argv[i], "MAK4_MENU_CONFIG=", 17)) {
+				FILE *cf = fopen(cfg_log, "a");
+				CHECK(cf);
+				fprintf(cf, "%s\t%s\n",
+				        strstr(path, "/host.pid") ? "host" :
+				                                    "menus",
+				        argv[i] + 17);
+				CHECK(fclose(cf) == 0);
+				break;
+			}
+	}
 	if (strstr(path, "/host.pid")) {
 		char *file;
-		if (fail && !strcmp(fail, "host-start"))
+		for (i = 0; argv[i]; i++)
+			;
+		CHECK(i == 8 && strstr(argv[0], "/panel-session") &&
+		      !strcmp(argv[1], "--guard=panel") &&
+		      !strcmp(argv[2], "env") &&
+		      !strncmp(argv[3], "MAK4_MENU_CONFIG=", 17) &&
+		      !strncmp(argv[4], "MAK4_STATUS_SETUP=", 18) &&
+		      strstr(argv[5], "/panel-items") &&
+		      !strcmp(argv[6], "panel"));
+		if (fail && !strcmp(fail, "host-start")) {
+			if (getenv("MAK4_FIXTURE_HOST_LOG"))
+				CHECK(mak4_write_text(
+					      log, getenv("MAK4_FIXTURE_HOST_"
+					                  "LOG")) == 0);
 			return -1;
+		}
 		file = pathf("%s.serving", path);
 		CHECK(mak4_write_text(file, "ready\n") == 0);
 		free(file);
@@ -554,8 +584,18 @@ fixture(int argc, char **argv)
 		return 0;
 	}
 	if (!strcmp(name, "panel-items")) {
+		const char *cfg_log = getenv("MAK4_FIXTURE_CFG_LOG");
 		CHECK(argc >= 2);
+		if (cfg_log && *cfg_log) {
+			const char *mc = getenv("MAK4_MENU_CONFIG");
+			FILE *cf = fopen(cfg_log, "a");
+			CHECK(cf);
+			fprintf(cf, "panel-items:%s\t%s\n", argv[1],
+			        mc ? mc : "");
+			CHECK(fclose(cf) == 0);
+		}
 		if (!strcmp(argv[1], "server-settings")) {
+			CHECK(argc == 3);
 			if (fail && !strcmp(fail, "server-settings"))
 				return 1;
 			puts("outputs-retire 41 46 51 48\nkawase-off\n"
@@ -1638,6 +1678,239 @@ main(int argc, char **argv)
 			CHECK(setenv("HOME", old_home, 1) == 0 &&
 			      setenv("MAK4_CONFIG_DIR", settings, 1) == 0);
 			free(old_home);
+		}
+		/* Regression: mak4 0 -> mak4 1 lifecycle with saved panel
+		 * profile, stale/empty/relative/custom MAK4_MENU_CONFIG, and
+		 * host.log error surfacing. */
+		{
+			char *prof = pathf("%s/modules", settings);
+			char *cfg_log = pathf("%s/cfg.log", tmp);
+			char *custom = pathf("%s/custom-panel.json", tmp);
+			char *rel_dir = pathf("%s/rel-cwd", tmp);
+			char *rel_file = pathf("%s/local-panel.json", rel_dir);
+			char *want_host = pathf("host\t%s\n", panel_config);
+			char *want_ss =
+				pathf("panel-items:server-settings\t%s\n",
+				      panel_config);
+			char *want_root = pathf("%s/config/panel.json", root);
+			char *resolved, *log_txt, *err_out, cwd[PATH_MAX],
+				rel_real[PATH_MAX], real_items[PATH_MAX], *sl;
+			int ep[2];
+
+			test_write_text(prof, "panel\nfinder/preferences\n"
+			                      "finder/folder-previews\n"
+			                      "window-buttons\n");
+			test_write_text(panel_config, "{\"thickness\":48}\n");
+			test_write_textf(tmp, "config/panel.json",
+			                 "{\"thickness\":36}\n");
+			test_write_text(custom, "{\"thickness\":52}\n");
+			mkdir_p(rel_dir);
+			test_write_text(rel_file, "{\"thickness\":44}\n");
+			CHECK(realpath(rel_file, rel_real) != NULL);
+
+			/* Direct bar_config_path resolution checks. */
+			unsetenv("MAK4_MENU_CONFIG");
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, panel_config));
+			free(resolved);
+
+			CHECK(setenv("MAK4_MENU_CONFIG", "", 1) == 0);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, panel_config));
+			free(resolved);
+
+			CHECK(setenv("MAK4_MENU_CONFIG",
+			             "/Users/stale/Library/Application "
+			             "Support/mak4/panel.json",
+			             1) == 0);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, panel_config));
+			free(resolved);
+
+			CHECK(setenv("MAK4_MENU_CONFIG",
+			             "/Users/stale/Library/Caches/mak4/"
+			             "runtime-deadbeef01234567/config/"
+			             "panel.json",
+			             1) == 0);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, panel_config));
+			free(resolved);
+
+			CHECK(setenv("MAK4_MENU_CONFIG", custom, 1) == 0);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, custom));
+			free(resolved);
+
+			CHECK(getcwd(cwd, sizeof(cwd)) != NULL &&
+			      chdir(rel_dir) == 0 &&
+			      setenv("MAK4_MENU_CONFIG", "local-panel.json",
+			             1) == 0);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, rel_real));
+			free(resolved);
+			CHECK(setenv("MAK4_MENU_CONFIG", "config/panel.json",
+			             1) == 0);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, "config/panel.json"));
+			free(resolved);
+			CHECK(chdir(cwd) == 0);
+
+			/* Directory at PC falls back to
+			 * root/config/panel.json.
+			 */
+			unsetenv("MAK4_MENU_CONFIG");
+			CHECK(unlink(panel_config) == 0);
+			mkdir_p(panel_config);
+			resolved = bar_config_path(1, "panel.json");
+			CHECK(!strcmp(resolved, want_root));
+			free(resolved);
+			remove_tree(panel_config);
+			test_write_text(panel_config, "{\"thickness\":48}\n");
+
+			/* Full mak4 1 -> mak4 0 -> mak4 1 cycles under empty,
+			 * stale legacy, stale runtime-bundle, and custom
+			 * MAK4_MENU_CONFIG. */
+			CHECK(setenv("MAK4_FIXTURE_CFG_LOG", cfg_log, 1) == 0);
+			CHECK(mak4_write_text(cfg_log, "") == 0 &&
+			      run_cli(1, "1", NULL) == 0 && is_on("panel") &&
+			      is_on("finder/preferences") &&
+			      is_on("finder/folder-previews") &&
+			      is_on("window-buttons"));
+			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel") &&
+			      !is_on("finder/preferences") &&
+			      !is_on("finder/folder-previews") &&
+			      !is_on("window-buttons"));
+
+			CHECK(setenv("MAK4_MENU_CONFIG", "", 1) == 0 &&
+			      mak4_write_text(cfg_log, "") == 0 &&
+			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
+			log_txt = read_text(cfg_log);
+			CHECK(log_txt && strstr(log_txt, want_host) &&
+			      strstr(log_txt, want_ss));
+			free(log_txt);
+			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
+
+			CHECK(setenv("MAK4_MENU_CONFIG",
+			             "/Users/stale/Library/Application "
+			             "Support/mak4/panel.json",
+			             1) == 0 &&
+			      mak4_write_text(cfg_log, "") == 0 &&
+			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
+			log_txt = read_text(cfg_log);
+			CHECK(log_txt && strstr(log_txt, want_host) &&
+			      strstr(log_txt, want_ss));
+			free(log_txt);
+			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
+
+			CHECK(setenv("MAK4_MENU_CONFIG",
+			             "/Users/stale/Library/Caches/mak4/"
+			             "runtime-c61f255c8ace2ed6/config/"
+			             "panel.json",
+			             1) == 0 &&
+			      mak4_write_text(cfg_log, "") == 0 &&
+			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
+			log_txt = read_text(cfg_log);
+			CHECK(log_txt && strstr(log_txt, want_host) &&
+			      strstr(log_txt, want_ss));
+			free(log_txt);
+			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
+
+			{
+				char *want_custom_host =
+					pathf("host\t%s\n", custom);
+				char *want_custom_ss = pathf(
+					"panel-items:server-settings\t%s\n",
+					custom);
+				CHECK(setenv("MAK4_MENU_CONFIG", custom, 1) ==
+				              0 &&
+				      mak4_write_text(cfg_log, "") == 0 &&
+				      run_cli(1, "1", NULL) == 0 &&
+				      is_on("panel"));
+				log_txt = read_text(cfg_log);
+				CHECK(log_txt &&
+				      strstr(log_txt, want_custom_host) &&
+				      strstr(log_txt, want_custom_ss));
+				free(log_txt);
+				free(want_custom_host);
+				free(want_custom_ss);
+				CHECK(run_cli(1, "0", NULL) == 0 &&
+				      !is_on("panel"));
+			}
+			unsetenv("MAK4_MENU_CONFIG");
+			unsetenv("MAK4_FIXTURE_CFG_LOG");
+
+			/* Surface host.log first line on panel host startup
+			 * failure. */
+			CHECK(pipe(ep) == 0);
+			CHECK(setenv("MAK4_FIXTURE_FAIL", "host-start", 1) ==
+			              0 &&
+			      setenv("MAK4_FIXTURE_HOST_LOG",
+			             "/bad/cfg.json is missing or invalid\n",
+			             1) == 0);
+			if (!(child = fork_checked())) {
+				close(ep[0]);
+				silence_fd(STDOUT_FILENO);
+				dup2(ep[1], STDERR_FILENO);
+				close(ep[1]);
+				_exit(panel_bc("on"));
+			}
+			close(ep[1]);
+			err_out = read_descriptor(ep[0], 1);
+			close(ep[0]);
+			CHECK(wait_status(child) != 0 && err_out &&
+			      strstr(err_out,
+			             "ERROR: panel host: /bad/cfg.json is "
+			             "missing or invalid") != NULL);
+			free(err_out);
+			unsetenv("MAK4_FIXTURE_HOST_LOG");
+			unsetenv("MAK4_FIXTURE_FAIL");
+
+			/* Real build/panel-items: empty MAK4_MENU_CONFIG=""
+			 * must fall back to root/config/panel.json instead of
+			 * failing on directory read. */
+			snprintf(real_items, sizeof(real_items), "%s", binary);
+			if ((sl = strrchr(real_items, '/'))) {
+				snprintf(sl + 1,
+				         sizeof(real_items) -
+				                 (size_t)(sl + 1 - real_items),
+				         "panel-items");
+				if (file_exists(real_items)) {
+					char *out = NULL;
+					CHECK(setenv("MAK4_MENU_CONFIG", "",
+					             1) == 0);
+					CHECK(mak4_capture(
+						      (char *[]){ real_items,
+						                  "size", tmp,
+						                  NULL },
+						      0, 1, &out) == 0 &&
+					      out && !strcmp(out, "36\n"));
+					free(out);
+					CHECK(setenv("MAK4_MENU_CONFIG",
+					             custom, 1) == 0);
+					CHECK(mak4_capture(
+						      (char *[]){ real_items,
+						                  "size", tmp,
+						                  NULL },
+						      0, 1, &out) == 0 &&
+					      out && !strcmp(out, "52\n"));
+					free(out);
+					unsetenv("MAK4_MENU_CONFIG");
+				}
+			}
+
+			unlink(prof);
+			unlink(panel_config);
+			unlink(cfg_log);
+			unlink(custom);
+			remove_tree(rel_dir);
+			free(prof);
+			free(cfg_log);
+			free(custom);
+			free(rel_dir);
+			free(rel_file);
+			free(want_host);
+			free(want_ss);
+			free(want_root);
 		}
 	}
 	unsetenv("MAK4_FIXTURE_TRACE");

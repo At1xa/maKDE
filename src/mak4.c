@@ -133,10 +133,6 @@
          mak4_root_socket(s, PM) < 0 ?                           \
                  PF(s, "/var/run/mak4/%d.sock", (int)getuid()) : \
                  (s))
-#define BCFG(pc, cd)                                            \
-        (e = GE("MAK4_MENU_CONFIG"),                            \
-         W((!e || !*e) && (pc) && PC && *PC && EX(PC), e = PC), \
-         e && *e ? CS(e) : pathf("%s/config/%s", root, (cd)))
 #define FL(l, t, v) \
         for (l = t ? strtok_r(t, "\n", &v) : 0; l; l = strtok_r(0, "\n", &v))
 #define title(s)                        \
@@ -144,9 +140,10 @@
            S(s, "dock")   ? "Dock" :    \
            S(s, "finder") ? "Finder" :  \
                             (s))
-#define PVV(a, c, x, m, y)                                     \
-        (vpush(a, "env"), vpushf(a, "MAK4_MENU_CONFIG=%s", c), \
-         W(x, vpush(a, x)), VBP(a, "panel-items"), VP(a, m, root, y))
+#define PVV(a, c, x, m, y)                                         \
+        (vpush(a, "env"), vpushf(a, "MAK4_MENU_CONFIG=%s", c),     \
+         W(x, vpush(a, x)), VBP(a, "panel-items"), VP(a, m, root), \
+         W(y, vpush(a, y)))
 struct bar_spec {
 	const char *nm, *hm, *cd, *wl, *fm;
 	int pc, wd;
@@ -370,6 +367,29 @@ wrv(int n, const char *const *cmds, char **out)
 	mak4_remove_tree(tmp, 0);
 	return W(st && !out, E(ER WSN " %s failed\n", lbl)), st;
 }
+static const char *
+env_menu_config(char *buf, size_t cap)
+{
+	const char *e = GE("MAK4_MENU_CONFIG");
+	char rp[PM];
+	if (!e || !*e || SS(e, "/runtime-"))
+		return 0;
+	if (SS(e, "/Library/Application Support/mak4/") && !EX(e))
+		return 0;
+	if (e[0] != '/' && realpath(e, rp) && mak4_stat_is(rp, S_IFREG) &&
+	    snprintf(buf, cap, "%s", rp) < (int)cap)
+		return buf;
+	return e;
+}
+static char *
+bar_config_path(int pc, const char *cd)
+{
+	char rb[PM];
+	const char *e = env_menu_config(rb, sizeof(rb));
+	if (!e && pc && PC && *PC && mak4_stat_is(PC, S_IFREG))
+		e = PC;
+	return e ? CS(e) : pathf("%s/config/%s", root, cd);
+}
 static int
 state_alive_in(const char *d, const char *n)
 {
@@ -408,8 +428,11 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 	}
 	W(h && gm, (VBP(&a, "panel-session"), VF("--guard=%s", gm))),
 		vpushv(&a, ac, av);
+	W(h && gm && self && *self && !GE("MAK4_PANEL_RESTORE"),
+	  SE("MAK4_PANEL_RESTORE", self));
 	unsetenv("MAK4_RESTART_DIR"), unsetenv("MAK4_RUN"),
-		unsetenv("MAK4_NO_PROFILE");
+		unsetenv("MAK4_NO_PROFILE"), unsetenv("MAK4_PEAK"),
+		unsetenv("MAK4_PARTS");
 	_exit(mak4_panel_spawn(p, PF(l, "%s/%s.log", d, n), vargv(&a), 10000,
 	                       srv) < 0);
 }
@@ -868,8 +891,8 @@ menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 	static const double ddk[3] = { 0.45, 0.60, 1.70 },
 			    dlt[3] = { 0.30, 1.40, 1.70 };
 	struct mb_style_vals s;
-	const char *mc = GE("MAK4_MENU_CONFIG");
-	char dd[PM], p[PM], as[PM], val[PM], *raw, *ln, *sv = 0;
+	char dd[PM], p[PM], as[PM], val[PM], mcb[PM], *raw, *ln, *sv = 0;
+	const char *mc = env_menu_config(mcb, sizeof(mcb));
 	int th_blur = 1, th_ce = 0, dk, cv[3] = { 1000, 1000, 1000 }, i;
 	double thc[3] = { -1.0, -1.0, -1.0 };
 	memset(&s, 0, sizeof(s));
@@ -996,7 +1019,7 @@ static int
 panel_bc(const char *vb)
 {
 	const struct bar_spec *b = &panel_spec;
-	const char *d = PS, *x = GE("MAK4_PANEL_EXCLUDE"), *e;
+	const char *d = PS, *x = GE("MAK4_PANEL_EXCLUDE");
 	char *c, p[PM], tp[PM], *o = 0, y, s[64], n[128], se[96], *ws = 0,
 				*tln;
 	uint64_t wt, mt, ht, st;
@@ -1005,7 +1028,7 @@ panel_bc(const char *vb)
 	size_t i;
 	ssize_t ak;
 	struct vec a = { 0 };
-	c = BCFG(b->pc, b->cd);
+	c = bar_config_path(b->pc, b->cd);
 	I(S(vb, "off") || !an, r = bo(b, c) != 0;
 	  W(!r && an, O("HALT: KDE panel off; Global Menu and status "
 	                "runtimes retired."));
@@ -1042,7 +1065,7 @@ panel_bc(const char *vb)
 	F(se, "MAK4_STATUS_SETUP=%s", s);
 	D(pipe(sv) || fcntl(sv[0], F_SETFD, FD_CLOEXEC) < 0,
 	  "panel transport pipe:");
-	PVV(&a, c, se, b->hm, 0);
+	PVV(&a, c, se, b->hm, NULL);
 	hs = stx(d, b->nm, "host", (int)a.n, a.v, sv[1]);
 	vfree(&a), close(sv[1]), mt = NOW(), fflush(stdout);
 	W(!(mj = FK()), (r = bm(c, "on", 0, 0) || bm(c, "watch", d, b->nm),
@@ -1052,7 +1075,7 @@ panel_bc(const char *vb)
 	  (tj = spawn_proc(AV(BP(p, "top-windows"), "--status-owners"), tf, FN,
 	                   0),
 	   close(tf)));
-	PVV(&a, c, 0, "server-settings", 0);
+	PVV(&a, c, NULL, "server-settings", NULL);
 	cf = mak4_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws, vfree(&a),
 	W(!cf, mak4_chomp(ws)),
 	W(!cf && (tln = SS(ws, "outputs-retire ")) &&
@@ -1091,11 +1114,15 @@ panel_bc(const char *vb)
 		                        last_mb.ws, last_mb.ub, last_mb.ag),
 		                      v = 1));
 	}
-	W(h || r || sr || m || v,
-	  (E("%s setup: host exit %d, " WSN " exit %d, status exit %d, menus "
-	     "exit %d, verify exit %d\n",
-	     b->nm, h, r, sr, m, v),
-	   bo(b, c), die("%s", b->fm)));
+	if (h || r || sr || m || v) {
+		char *hl = h ? mak4_read_line(PF(p, "%s/host.log", d), 1) : 0;
+		I(hl && *hl, mak4_chomp(hl); E(ER "%s host: %s\n", b->nm, hl));
+		free(hl);
+		E("%s setup: host exit %d, " WSN " exit %d, status exit %d, "
+		  "menus exit %d, verify exit %d\n",
+		  b->nm, h, r, sr, m, v);
+		bo(b, c), die("%s", b->fm);
+	}
 	IF(x && *x, PR(PA "KDE panel on (excluded from injection: %s).\n", x),
 	   O(PA "KDE panel on."));
 	return free(c), 0;
@@ -1118,7 +1145,7 @@ panel_cmd(int ac, char **av)
 		{ "floating", "must be 1 or 0", 0, -1, 0 },
 		{ "location", "must be top or bottom", " top bottom ", -1, 0 },
 	};
-	const char *k = av[0], *v, *e;
+	const char *k = av[0], *v;
 	char *c, dir[PM];
 	struct vec a = { 0 };
 	int i, r, ok, tv = 0;
@@ -1127,8 +1154,8 @@ panel_cmd(int ac, char **av)
 	D(i == 7,
 	  "-p takes 1, 0, -s, size, opacity, blur, noise, contrast, floating "
 	  "or location" H(" -p"));
-	c = BCFG(1, "panel.json");
-	I(ac == 1, PVV(&a, c, 0, "get", k); r = vr(&a, FI, FI);
+	c = bar_config_path(1, "panel.json");
+	I(ac == 1, PVV(&a, c, NULL, "get", k); r = vr(&a, FI, FI);
 	  return free(c), r);
 	v = av[1], D(!i && ac > 2, "-p size [20..256]" H(" -p"));
 	ok = ac == 2 && ((i == 5 ? mak4_parse_toggle(v, &tv) :
@@ -1144,7 +1171,7 @@ panel_cmd(int ac, char **av)
 	D(!settings || !*settings || !PC || !*PC,
 	  "cannot locate configuration directory");
 	F(dir, "%s", PC), mak4_parent_dir(dir), mkdir_p(dir);
-	PVV(&a, c, 0, "set", PC), VA(k), vpushv(&a, ac - 1, av + 1);
+	PVV(&a, c, NULL, "set", PC), VA(k), vpushv(&a, ac - 1, av + 1);
 	D(vr(&a, FI, FI), "cannot save panel %s", k);
 	W(!panel_alive("host") || !panel_alive("menus"),
 	  (D(ensure_default_theme(), "default theme installation failed"),

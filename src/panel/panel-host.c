@@ -4701,15 +4701,20 @@ static id
 panel_configuration(id root, BOOL menubar_only)
 {
 	const char *env = getenv("MAK4_MENU_CONFIG"), *err;
+	char msg[PATH_MAX + 64];
 	id parsed =
 		(menubar_only && (!env || !*env)) ?
 			mak4_surface_read(
 				mak4_path_join(root, "config/menubar.json"),
 				0) :
 			mak4_surface_configuration(root, 0);
-	host_need(K(parsed, "NSDictionary"),
-	          menubar_only ? "config/menubar.json is missing or invalid" :
-	                         "config/panel.json is missing or invalid");
+	if (!K(parsed, "NSDictionary")) {
+		snprintf(msg, sizeof(msg), "%s is missing or invalid",
+		         env && *env  ? env :
+		         menubar_only ? "config/menubar.json" :
+		                        "config/panel.json");
+		host_need(0, msg);
+	}
 	err = mak4_surface_validate(parsed);
 	host_need(!err, err);
 	return parsed;

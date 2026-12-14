@@ -309,7 +309,7 @@ id
 mak4_surface_configuration(id rt, unsigned long opt)
 {
 	CS v = getenv("MAK4_MENU_CONFIG");
-	id p = rt ? STR(v ? v : "config/panel.json") : 0;
+	id p = rt ? STR(v && *v ? v : "config/panel.json") : 0;
 	return p ? mak4_surface_read(
 			   MB(p, "isAbsolutePath") ?
 				   p :
