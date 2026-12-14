@@ -98,18 +98,27 @@ local function ir(file, flaglist, out)
 	return r.ok
 end
 
--- Function name -> normalized body.
+-- Clang numbers string constants and blocks in file order, so one new
+-- string renumbers every later one. Drop the numbers.
+local function unnumber(s)
+	return (s:gsub('(@[%w_.$]-)%.%d+%f[^%w.]', '%1'))
+end
+
+-- Function name -> normalized body. Names that only differed by number get
+-- an ordinal in file order.
 local function functions(path)
 	local data = proc.read_file(path)
-	local fns, name, body = {}, nil, nil
+	local fns, seen, name, body = {}, {}, nil, nil
 	for line in data:gmatch('[^\n]*') do
 		local n = line:match('^define [^@]*@([%w_.$"]+)%(')
 		if n then
-			name, body = n, {}
+			n = unnumber('@' .. n):sub(2)
+			seen[n] = (seen[n] or 0) + 1
+			name, body = seen[n] > 1 and n .. '#' .. seen[n] or n, {}
 		end
 		if name then
-			line = line:gsub(', ![%w_.]+ ![0-9]+', ''):gsub(' ![%w_.]+ ![0-9]+', '')
-			           :gsub('#[0-9]+', '#N')
+			line = unnumber(line:gsub(', ![%w_.]+ ![0-9]+', ''):gsub(' ![%w_.]+ ![0-9]+', '')
+			           :gsub('#[0-9]+', '#N'))
 			body[#body + 1] = line
 			if line == '}' then
 				fns[name] = table.concat(body, '\n')
