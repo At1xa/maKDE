@@ -50,6 +50,8 @@ void mak4_popup_session_init(struct mak4_popup_session *s,
 void mak4_popup_session_open(struct mak4_popup_session *s, const void *target);
 void mak4_popup_session_cancel(struct mak4_popup_session *s, int instant);
 int mak4_popup_session_active(const struct mak4_popup_session *s);
+int mak4_popup_session_has_pending(const struct mak4_popup_session *s);
+void mak4_popup_session_clear_pending(struct mak4_popup_session *s);
 double mak4_popup_session_opened_at(const struct mak4_popup_session *s);
 double mak4_popup_session_closed_at(const struct mak4_popup_session *s);
 const void *mak4_popup_session_current(const struct mak4_popup_session *s);

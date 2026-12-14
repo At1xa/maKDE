@@ -1195,7 +1195,8 @@ present_at(id e, id pop, double ts)
 		if (ts > 0.0 && ts < t0 && t0 - ts < 2.0)
 			return 1;
 		clear_st_replay();
-		if (st_cur_e == e && st_cur_m == m && !st_sess.has_pend) {
+		if (st_cur_e == e && st_cur_m == m &&
+		    !mak4_popup_session_has_pending(&st_sess)) {
 			mak4_popup_session_cancel(&st_sess, 1);
 			return 1;
 		}
@@ -1452,24 +1453,44 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 	CGRect bnd, eb;
 	CGPoint pos, ep;
 	IMP bimp, pimp;
+	if (!st && (!inst || (ploc != MAK4_PANEL_LOCATION_BOTTOM &&
+	                      (!mods || !mak4_count(mods))))) {
+		if (!lay) {
+			bd_in++;
+			if (nb && (bimp = mak4_addhook_next(
+					   (&bdhk[BH_BND]),
+					   sel_registerName("setBounds:"))))
+				((void (*)(id, SEL, CGRect))bimp)(
+					s, sel_registerName("setBounds:"),
+					*nb);
+			if (np && (pimp = mak4_addhook_next(
+					   (&bdhk[BH_POS]),
+					   sel_registerName("setPosition:"))))
+				((void (*)(id, SEL, CGPoint))pimp)(
+					s, sel_registerName("setPosition:"),
+					*np);
+			bd_in--;
+		}
+		return;
+	}
 	for (p = MID(s, "superlayer"); p; p = MID(p, "superlayer"))
 		flips += !!MB(p, "isGeometryFlipped"), r = p;
 	y_up = !(flips & 1);
 	if (inst) {
 		do_ext = ploc == MAK4_PANEL_LOCATION_BOTTOM;
-		for (ks = mods ? MID(MID(mods, "keyEnumerator"),
-		                     "allObjects") :
-		                 0,
-		    i = 0, n = mak4_count(ks);
-		     i < n; i++) {
-			w = mak4_at(ks, i), cv = MID(w, "contentView");
-			sv = cv ? MID(cv, "superview") : nil;
-			if ((cv && MID(cv, "layer") == r) ||
-			    (sv && MID(sv, "layer") == r)) {
-				do_ext = mod_is_bottom(w);
-				break;
+		if (mods && mak4_count(mods))
+			for (ks = MID(MID(mods, "keyEnumerator"),
+			              "allObjects"),
+			    i = 0, n = mak4_count(ks);
+			     i < n; i++) {
+				w = mak4_at(ks, i), cv = MID(w, "contentView");
+				sv = cv ? MID(cv, "superview") : nil;
+				if ((cv && MID(cv, "layer") == r) ||
+				    (sv && MID(sv, "layer") == r)) {
+					do_ext = mod_is_bottom(w);
+					break;
+				}
 			}
-		}
 	}
 	ext = do_ext ? 30.0 : 0.0;
 	if (lay && ((!st && ext == 0.0) ||
@@ -2754,7 +2775,7 @@ unhost(id e, int rem)
 	d = DT(e);
 	clear_pentry(e);
 	if (st_pend_e == e) {
-		st_sess.has_pend = 0;
+		mak4_popup_session_clear_pending(&st_sess);
 		mak4_assign((&st_pend_e), 0);
 		mak4_assign((&st_pend_m), 0);
 	}

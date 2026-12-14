@@ -443,6 +443,17 @@ mak4_popup_session_opened_at(const struct mak4_popup_session *s)
 {
 	return s ? s->opened_at : -1.0;
 }
+int
+mak4_popup_session_has_pending(const struct mak4_popup_session *s)
+{
+	return s && s->has_pend;
+}
+void
+mak4_popup_session_clear_pending(struct mak4_popup_session *s)
+{
+	if (s)
+		s->has_pend = 0;
+}
 double
 mak4_popup_session_closed_at(const struct mak4_popup_session *s)
 {
