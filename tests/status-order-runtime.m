@@ -45,53 +45,61 @@ forget(void)
 			[defaults removeObjectForKey:key];
 }
 
+static void
+verify_mixed_layout(void)
+{
+	NSDictionary *hosted = @{@"window": @8, @"length": @24, @"sequence": @1};
+	NSDictionary *raster = @{@"window": @(UINT64_MAX), @"length": @22,
+	    @"sequence": @2, @"raster": @YES};
+	NSMutableArray *groups = [@[@{@"pid": @17, @"surfaces": @[raster, NSNull.null, hosted]}] mutableCopy];
+	double width;
+	NSArray *layout = mak4_tray_layout(groups, 48, &width);
+
+	CHECK(layout.count == 2 && width == 64);
+	CHECK([layout[0][@"key"] isEqual:@"tray/17/8"] && !layout[0][@"raster"]);
+	CHECK([layout[1][@"key"] isEqual:@"tray/17/18446744073709551615"]);
+	CHECK(!hosted[@"pid"] && !raster[@"x"]);
+	mak4_tray_add_keyboard(groups, 1);
+	mak4_tray_add_keyboard(groups, 1);
+	CHECK(groups.count == 2);
+	layout = mak4_tray_layout(groups, 48, &width);
+	CHECK(layout.count == 3 && [layout[0][@"applet"] isEqual:@"keyboard"]);
+}
+
 static BOOL
 ordered(NSString *expected)
 {
-	NSMutableString *order = [NSMutableString new];
+	NSArray *layout;
 	double width;
+	NSUInteger i;
 
-	if ([group[@"surfaces"] count] != expected.length) return NO;
-	for (NSDictionary *entry in mak4_tray_layout(@[group], 48, &width)) {
-		uint64_t identity = [entry[entry[@"raster"] ? @"window" : @"sequence"]
-		    unsignedLongLongValue];
-		[order appendString:identity == identities[0] ? @"A" :
-		    identity == identities[2] ? @"C" :
-		    identity == ids[1] && ![entry[@"raster"] boolValue] ? @"B" : @"?"];
+	if ([group[@"surfaces"] count] != expected.length)
+		return NO;
+	layout = mak4_tray_layout(@[group], 48, &width);
+	if (layout.count != expected.length)
+		return NO;
+	for (i = 0; i < expected.length; i++) {
+		NSDictionary *entry = layout[i];
+		unsigned slot = [expected characterAtIndex:i] - 'A';
+		uint64_t identity = [entry[@"window"] unsignedLongLongValue];
+		NSString *key = [NSString stringWithFormat:@"tray/%d/%llu", getpid(), identity];
+
+		if (![entry[@"raster"] boolValue] || identity != identities[slot] ||
+		    ![entry[@"key"] isEqual:key])
+			return NO;
 	}
-	return [order isEqual:expected];
+	return YES;
 }
 
 static void
 verify(Call call, NSString *expected)
 {
-	NSArray *layout;
-	NSMutableString *order = [NSMutableString new];
-	double width;
-	unsigned rasters = 0, hosted = 0;
-
 	CHECK(!strncmp(call("verify", ""), "PASS:", 5));
-	CHECK(test_pump_runloop_until(^BOOL { return ordered(expected); }, 3));
-	if ([group[@"surfaces"] count] != expected.length)
-		fprintf(stderr, "expected=%s count=%lu group=%s\n", expected.UTF8String,
-		    (unsigned long)[group[@"surfaces"] count], group.description.UTF8String);
-	CHECK([group[@"surfaces"] count] == expected.length);
-	layout = mak4_tray_layout(@[group], 48, &width);
-	for (NSDictionary *entry in layout) {
-		uint64_t identity = [entry[entry[@"raster"] ? @"window" : @"sequence"]
-		    unsignedLongLongValue];
-		if (identity == identities[0]) [order appendString:@"A"];
-		else if (identity == identities[2]) [order appendString:@"C"];
-		else {
-			CHECK(!entry[@"raster"] && identity == ids[1]);
-			[order appendString:@"B"];
-		}
-		if ([entry[@"raster"] boolValue]) ++rasters; else ++hosted;
+	if (!test_pump_runloop_until(^BOOL { return ordered(expected); }, 3)) {
+		fprintf(stderr, "expected=%s group=%s\n", expected.UTF8String,
+		    group.description.UTF8String);
+		CHECK(0);
 	}
-	if (![order isEqual:expected])
-		fprintf(stderr, "expected=%s got=%s\n", expected.UTF8String, order.UTF8String);
-	CHECK([order isEqual:expected]);
-	CHECK(rasters == 2 && hosted == (expected.length == 3));
 }
 
 int
@@ -159,15 +167,17 @@ main(int argc, char **argv)
 		lastkey = [@"NSStatusItem Preferred Position " stringByAppendingString:
 		    [ns stringByAppendingString:@"-C"]];
 		@try {
+			verify_mixed_layout();
 			CHECK(ids[0] && ids[0] < ids[1] && ids[1] < ids[2]);
 			for (cycle = 0; cycle < 3; cycle++) {
 				CHECK(!strncmp(call("set", dir), "PASS:", 5));
 				call("remote-status-layout", [NSString stringWithFormat:
 				    @"%d 1000 -20000 48 1", getpid()].UTF8String);
 				identities[0] = [state(first)[@"identity"] unsignedLongLongValue];
-				identities[1] = ids[1];
+				identities[1] = [state(hosted)[@"identity"] unsignedLongLongValue];
 				identities[2] = [state(last)[@"identity"] unsignedLongLongValue];
-				CHECK(identities[0] > UINT32_MAX && identities[2] > UINT32_MAX);
+				CHECK(identities[0] > UINT32_MAX && identities[1] > UINT32_MAX &&
+				    identities[2] > UINT32_MAX);
 				verify(call, @"ABC");
 				hosted.visible = NO;
 				verify(call, @"AC");

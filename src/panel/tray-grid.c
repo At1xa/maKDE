@@ -3,63 +3,102 @@
 
 #include "tray-grid.h"
 
-#define QR(f) floor((f) + 0.5)
+static double
+round_pixel(double value)
+{
+	return floor(value + 0.5);
+}
 
 struct TrayGridMetrics
-tray_grid_metrics(int t, size_t n)
+tray_grid_metrics(int thickness, size_t count)
 {
-	size_t r = t > 0 ? (size_t)t / (TRAY_ICON + TRAY_SMALL_SPACING) : 0;
-	r = r > n ? n : r;
-	r = r ? r : 1;
-	return (struct TrayGridMetrics){ r, n / r + (n % r != 0),
-	                                 t < TRAY_ICON ? TRAY_ICON :
-	                                                 TRAY_ICON + 8,
-	                                 t / (int)r };
+	size_t rows = thickness > 0 ?
+	                      thickness / (TRAY_ICON + TRAY_SMALL_SPACING) :
+	                      0;
+
+	if (rows > count)
+		rows = count;
+	if (!rows)
+		rows = 1;
+	return (struct TrayGridMetrics){
+		.rows = rows,
+		.columns = count / rows + (count % rows != 0),
+		.cellWidth = thickness < TRAY_ICON ? TRAY_ICON : TRAY_ICON + 8,
+		.cellHeight = thickness / (int)rows
+	};
 }
-double
-tray_grid(struct TrayGridItem *it, size_t cnt, size_t exp, int t)
+
+/* The expander spans the panel and consumes no grid row. */
+static double
+measure_columns(struct TrayGridItem *items, size_t count, size_t expander,
+                struct TrayGridMetrics metrics)
 {
-	double grid = 0, col = 0, cell, rt, w, cut, gx, ex = 0, ew, ch, base;
-	size_t i, j, k, n, rows, first = 0;
-	struct TrayGridMetrics m;
-	if (!cnt || t <= 0)
+	size_t first, i = 0, row;
+	double grid = 0;
+
+	while (i < count) {
+		double width = metrics.cellWidth;
+
+		first = i;
+		for (row = 0; i < count && row < metrics.rows; i++) {
+			double length = items[i].length;
+
+			if (i == expander)
+				continue;
+			if (isfinite(length) && length > width)
+				width = length;
+			row++;
+		}
+		if (!row)
+			break;
+		grid += width;
+		for (; first < i; first++)
+			items[first].width = width;
+	}
+	return grid;
+}
+
+double
+tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
+          int thickness)
+{
+	struct TrayGridMetrics metrics;
+	size_t i, row = 0;
+	int expanded = expander < count;
+	double grid, width, right, inset;
+
+	if (!count || thickness <= 0)
 		return 0;
-	n = cnt - (exp < cnt), m = tray_grid_metrics(t, n), rows = m.rows,
-	ch = m.cellHeight;
-	for (i = k = 0; i < cnt; ++i)
-		if (i != exp) {
-			if (k++ % rows == 0)
-				grid += col, col = 0;
-			cell = it[i].length;
-			it[i].width = isfinite(cell) && cell > m.cellWidth ?
-			                      cell :
-			                      m.cellWidth;
-			if (it[i].width > col)
-				col = it[i].width;
-		}
-	grid += col, ew = exp < cnt ? TRAY_ICON : 0, w = grid + ew + 4;
-	if (ew > 0)
-		base = grid > 0 ? grid : 1,
-		cut = QR(grid + 4 * base / (base + ew)),
-		gx = QR((cut - grid) / 2), ex = QR(cut + (w - cut - ew) / 2);
-	else
-		gx = QR((w - grid) / 2);
-	for (rt = -w + gx + grid, col = 0, i = k = 0; i < cnt; ++i)
-		if (i != exp) {
-			if ((cell = it[i].width) > col)
-				col = cell;
-			it[i].y = t - (k % rows + 1) * ch;
-			if (++k % rows == 0 || k == n) {
-				for (j = first; j <= i; ++j)
-					if (j != exp)
-						it[j].x = rt - col,
-						it[j].width = col,
-						it[j].height = ch;
-				rt -= col, col = 0, first = i + 1;
-			}
-		}
-	if (ew > 0)
-		it[exp] = (struct TrayGridItem){ it[exp].length, -w + ex, 0,
-		                                 ew, t };
-	return w;
+	metrics = tray_grid_metrics(thickness, count - expanded);
+	grid = measure_columns(items, count, expander, metrics);
+	width = grid + (expanded ? TRAY_ICON : 0) + TRAY_SMALL_SPACING;
+	if (expanded) {
+		/* Plasma divides spare space in proportion to the two sizes.
+		 */
+		double base = grid > 0 ? grid : 1;
+		double cut = round_pixel(grid + TRAY_SMALL_SPACING * base /
+		                                        (base + TRAY_ICON));
+		double x = round_pixel(cut + (width - cut - TRAY_ICON) / 2);
+
+		inset = round_pixel((cut - grid) / 2);
+		items[expander] =
+			(struct TrayGridItem){ items[expander].length,
+			                       x - width, 0, TRAY_ICON,
+			                       thickness };
+	} else {
+		inset = round_pixel((width - grid) / 2);
+	}
+	right = -width + inset + grid;
+	for (i = 0; i < count; i++) {
+		if (i == expander)
+			continue;
+		if (!row)
+			right -= items[i].width;
+		items[i].x = right;
+		items[i].height = metrics.cellHeight;
+		items[i].y = thickness - (row + 1) * metrics.cellHeight;
+		if (++row == metrics.rows)
+			row = 0;
+	}
+	return width;
 }

@@ -2656,8 +2656,10 @@ pubmsg(const char *v, id msg, int fb)
 	return 1;
 }
 static id
-pubframe(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGFloat sc)
+pubframe(const struct Mak4StatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
+         CGFloat ch, CGFloat sc)
 {
+	id e = slot->value;
 	static const char *const ak[3][2] = {
 		{ "mak4TrayApplet", "applet" },
 		{ "mak4TrayAppletIcon", "icon" },
@@ -2665,13 +2667,13 @@ pubframe(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGFloat sc)
 	};
 	struct entry *d = DT(e);
 	id it = ITEM(e), s = mak4_dict(), v, av, lb;
-	double pos = mak4_status_preferred_position(it);
+	double pos = slot->position;
 	int k;
 	P(s, "window", U(IDV(e))), P(s, "port", mak4_remote_own_port());
 	P(s, "x", N(x - pright)), P(s, "y", N(y - py_));
 	P(s, "width", N(sz.width)), P(s, "height", N(ch));
 	P(s, "length", N(d->ap || OWN(e) ? 22 : sz.width));
-	P(s, "sequence", U(eseq(e))), P(s, "raster", B(d->rast)),
+	P(s, "sequence", U(slot->sequence)), P(s, "raster", B(d->rast)),
 		P(s, "scale", N(sc));
 	if (isfinite(pos))
 		P(s, "position", N(pos));
@@ -2734,9 +2736,10 @@ rframe(id e, CGRect f, CGFloat sc)
 	CFRelease(sf), DS(&pv);
 }
 static id
-rsurf(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGRect *rf,
-      CGFloat *rsc)
+rsurf(const struct Mak4StatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
+      CGFloat ch, CGRect *rf, CGFloat *rsc)
 {
+	id e = slot->value;
 	struct entry *d = DT(e);
 	CGSize cell = d->cell.width > 0 ? d->cell : CGSizeMake(sz.width, ch);
 	CGRect f = { CGPointZero, cell };
@@ -2769,7 +2772,7 @@ rsurf(id e, CGFloat x, CGFloat y, CGSize sz, CGFloat ch, CGRect *rf,
 		*rf = f, *rsc = sc;
 	if (d->pdr)
 		d->dirty = NO;
-	return pubframe(e, x, y, sz, ch, sc);
+	return pubframe(slot, x, y, sz, ch, sc);
 }
 static void
 sync_lc(void)
@@ -2913,113 +2916,163 @@ syncsc(void)
 	                                     true, 0, sc_poll_cb, NULL)))
 		CFRunLoopAddObserver(RL, scobs, kCFRunLoopCommonModes);
 }
+static int
+layout_visible(id e, id native)
+{
+	struct entry *d = DT(e);
+	id item, window;
+
+	if (d->scene)
+		return 1;
+	item = ITEM(e);
+	if (!item ||
+	    (!d->lc && (mak4_status_lifecycle_fallback_removed(item) ||
+	                (d->ret && (K(item, SSI) || K(item, LSI)) && native &&
+	                 !mak4_has(native, item))))) {
+		unhost(e, 1);
+		return 0;
+	}
+	mak4_status_model_show(d->root, d->svis);
+	if (!d->rast || d->btn || GET(item, "view") == d->root)
+		return MB(item, "isVisible");
+
+	/* The owner replaced its custom view. Rebuild on the next pass. */
+	window = d->orig ? (id)CFRetain(d->orig) : nil;
+	unhost(e, 0);
+	if (window) {
+		host(window);
+		CFRelease(window);
+	}
+	schedlay();
+	return 0;
+}
+
+static size_t
+layout_order(id snapshot, size_t count, struct Mak4StatusOrder *order)
+{
+	id native = mak4_status_native_items();
+	size_t i, n = 0;
+
+	for (i = 0; i < count; i++) {
+		id e = AT(snapshot, i);
+
+		if (layout_visible(e, native))
+			order[n++].value = e;
+	}
+	for (i = 0; i < n; i++) {
+		id e = order[i].value;
+		struct entry *d = DT(e);
+
+		if (d->rast && d->btn)
+			MV(d->root, "layoutSubtreeIfNeeded");
+		order[i].position = mak4_status_preferred_position(ITEM(e));
+		order[i].sequence = eseq(e);
+		order[i].index = i;
+	}
+	mak4_status_order(order, n);
+	return n;
+}
+
+static void
+publish_layout(struct Mak4StatusOrder *order, size_t count)
+{
+	struct TrayGridMetrics grid =
+		tray_grid_metrics((int)lround(pht), count);
+	struct render_slot {
+		CGRect frame;
+		CGFloat scale;
+	} *slots;
+	size_t i;
+	int uniform = count > 0;
+	CGFloat total = 0, x, height;
+	id surfaces, message;
+
+	for (i = 0; i < count; i++) {
+		id e = order[i].value;
+		struct entry *d = DT(e);
+
+		if (d->ap || OWN(e)) {
+			total += grid.cellWidth;
+		} else {
+			uniform = 0;
+			total += mak4_frame(d->root).size.width;
+		}
+	}
+	if (uniform)
+		total = grid.columns * grid.cellWidth;
+	flush_popup_state(0);
+	if (total != awid &&
+	    pubmsg("status", fmt("%d %.2f", (int)getpid(), (double)total), 1))
+		awid = total;
+	if (pright < 0)
+		return;
+
+	slots = count ? calloc(count, sizeof(*slots)) : NULL;
+	surfaces = mak4_arr();
+	height = uniform ? grid.cellHeight : pht;
+	x = pright;
+	for (i = 0; i < count; i++) {
+		id e = order[i].value, surface;
+		struct entry *d = DT(e);
+		CGSize size = mak4_frame(d->root).size;
+		CGFloat y = py_;
+
+		if (d->ap || OWN(e))
+			size.width = grid.cellWidth;
+		if (uniform) {
+			x = pright - (i / grid.rows + 1) * grid.cellWidth;
+			y = py_ + pht - (i % grid.rows + 1) * height;
+		} else {
+			x -= size.width;
+		}
+		if (d->ap) {
+			d->dirty = NO;
+			surface = pubframe(&order[i], x, y, size, height, 1);
+		} else {
+			surface = rsurf(&order[i], x, y, size, height,
+			                slots ? &slots[i].frame : NULL,
+			                slots ? &slots[i].scale : NULL);
+		}
+		if (surface)
+			mak4_add(surfaces, surface);
+	}
+	/* Owners must announce the surface identities before sending pixels.
+	 */
+	message = tray_msg(surfaces);
+	if ((!psurfs || !mak4_eq(psurfs, message)) &&
+	    pubmsg("tray", message, 1))
+		A(&psurfs, message);
+	for (i = 0; slots && i < count; i++)
+		if (slots[i].scale > 0)
+			rframe(order[i].value, slots[i].frame, slots[i].scale);
+	free(slots);
+}
+
 static void
 layout(void)
 {
-	id cp, nat, e, it, w, *sh, sfs, sf, msg;
-	struct Mak4StatusOrder *ord = NULL;
-	struct TrayGridMetrics gr;
-	size_t n = 0, j;
-	unsigned long i, nc, idx = 0;
-	CGFloat tot = 0, x, y, ch;
-	CGSize sz;
-	struct entry *d;
-	int og;
+	struct Mak4StatusOrder *order;
+	id snapshot;
+	size_t count;
+
 	lpend = 0;
 	if (!inst)
 		return;
-	sync_lc(), ++nlay, laying = 1;
+	sync_lc();
+	++nlay;
+	laying = 1;
 	if (sdirty)
 		syncsc();
-	nat = mak4_status_native_items(), cp = mak4_copy(ents), nc = CNT(cp);
-	if (!(sh = calloc(nc + 1, sizeof(*sh))))
+	snapshot = mak4_copy(ents);
+	count = CNT(snapshot);
+	order = count ? calloc(count, sizeof(*order)) : NULL;
+	if (count && !order)
 		abort();
-	for (i = 0; i < nc; i++) {
-		e = AT(cp, i), d = DT(e);
-		if (d->scene) {
-			sh[n++] = e;
-			continue;
-		}
-		if (!(it = ITEM(e)) ||
-		    (!d->lc && (mak4_status_lifecycle_fallback_removed(it) ||
-		                (d->ret && (K(it, SSI) || K(it, LSI)) && nat &&
-		                 !mak4_has(nat, it))))) {
-			unhost(e, 1);
-			continue;
-		}
-		mak4_status_model_show(d->root, d->svis);
-		if (d->rast && !d->btn && GET(it, "view") != d->root) {
-			w = d->orig ? (id)CFRetain(d->orig) : 0, unhost(e, 0);
-			if (w)
-				host(w), CFRelease(w);
-			schedlay();
-			continue;
-		}
-		if (MB(it, "isVisible"))
-			sh[n++] = e;
-	}
-	if (n && (ord = calloc(n, sizeof(*ord)))) {
-		for (j = 0; j < n; j++) {
-			e = sh[j], d = DT(e);
-			if (d->rast && d->btn)
-				MV(d->root, "layoutSubtreeIfNeeded");
-			ord[j] = (struct Mak4StatusOrder){
-				mak4_status_preferred_position(ITEM(e)),
-				eseq(e), j, e
-			};
-		}
-		mak4_status_order(ord, n);
-	}
-	gr = tray_grid_metrics((int)lround(pht), n);
-	for (og = n > 0, j = 0; j < n; j++) {
-		int isg;
-		e = sh[j] = ord ? ord[j].value : sh[j], d = DT(e);
-		isg = OWN(e) || d->ap, og &= isg;
-		tot += isg ? gr.cellWidth : mak4_frame(d->root).size.width;
-	}
-	free(ord);
-	if (og)
-		tot = gr.columns * gr.cellWidth;
-	flush_popup_state(0);
-	if (tot != awid &&
-	    pubmsg("status", fmt("%d %.2f", (int)getpid(), (double)tot), 1))
-		awid = tot;
-	if (pright < 0)
-		goto done;
-	{
-		struct {
-			CGRect f;
-			CGFloat sc;
-		} *rf = n ? calloc(n, sizeof(*rf)) : NULL;
-		sfs = mak4_arr(), x = pright;
-		for (j = 0; j < n; j++) {
-			e = sh[j], d = DT(e), sz = mak4_frame(d->root).size;
-			if (OWN(e) || d->ap)
-				sz.width = gr.cellWidth;
-			ch = og ? gr.cellHeight : pht;
-			x = og ? pright - (idx / gr.rows + 1) * gr.cellWidth :
-			         x - sz.width;
-			y = og ? py_ + pht - (idx % gr.rows + 1) * ch : py_;
-			++idx;
-			sf = d->ap ? (d->dirty = NO,
-			              pubframe(e, x, y, sz, ch, 1)) :
-			             rsurf(e, x, y, sz, ch,
-			                   rf ? &rf[j].f : NULL,
-			                   rf ? &rf[j].sc : NULL);
-			if (sf)
-				mak4_add(sfs, sf);
-		}
-		msg = tray_msg(sfs);
-		if ((!psurfs || !mak4_eq(psurfs, msg)) &&
-		    pubmsg("tray", msg, 1))
-			A(&psurfs, msg);
-		for (j = 0; rf && j < n; j++)
-			if (rf[j].sc > 0)
-				rframe(sh[j], rf[j].f, rf[j].sc);
-		free(rf);
-	}
-done:
-	free(sh), CFRelease(cp), laying = 0;
+	count = layout_order(snapshot, count, order);
+	publish_layout(order, count);
+	free(order);
+	CFRelease(snapshot);
+	laying = 0;
 }
 static void
 schedlay(void)

@@ -6,6 +6,20 @@ struct Mak4StatusOrder {
 	void *value;
 };
 
+static inline int
+mak4_status_before(const struct Mak4StatusOrder *a,
+                   const struct Mak4StatusOrder *b)
+{
+	double left = isnan(a->position) ? HUGE_VAL : a->position;
+	double right = isnan(b->position) ? HUGE_VAL : b->position;
+
+	if (left != right)
+		return left < right;
+	if (a->sequence != b->sequence)
+		return a->sequence < b->sequence;
+	return a->index < b->index;
+}
+
 static inline void
 mak4_status_order(struct Mak4StatusOrder *items, size_t count)
 {
@@ -13,20 +27,10 @@ mak4_status_order(struct Mak4StatusOrder *items, size_t count)
 
 	for (i = 1; i < count; i++) {
 		struct Mak4StatusOrder cur = items[i];
-		double cp = isnan(cur.position) ? HUGE_VAL : cur.position;
 
-		for (j = i; j > 0; j--) {
-			const struct Mak4StatusOrder *a = &items[j - 1];
-			double ap =
-				isnan(a->position) ? HUGE_VAL : a->position;
-
-			if (ap < cp ||
-			    (ap == cp && (a->sequence < cur.sequence ||
-			                  (a->sequence == cur.sequence &&
-			                   a->index <= cur.index))))
-				break;
+		for (j = i; j > 0 && mak4_status_before(&cur, &items[j - 1]);
+		     j--)
 			items[j] = items[j - 1];
-		}
 		items[j] = cur;
 	}
 }

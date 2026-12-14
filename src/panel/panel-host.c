@@ -1334,8 +1334,11 @@ host_current_window(id self, SPT *out)
 	for (i = 0; i < n; i++) {
 		id w = AT(s->windows, i);
 		SPT t = space_target(w);
-		if (HOST_CUR(s, &t))
-			return (out ? (*out = t, (void)0) : (void)0), w;
+		if (!HOST_CUR(s, &t))
+			continue;
+		if (out)
+			*out = t;
+		return w;
 	}
 	return nil;
 }
@@ -2642,32 +2645,34 @@ host_seed_fronts(id self)
 		});
 }
 static int
-host_tray_thickness(id self)
+host_tray_thickness(HS *s, const SPT *target)
 {
-	HS *s = host_state(self);
-	SPT target = { 0 };
-	if (host_current_window(self, &target))
-		return (int)lround(
-			HOST_SURF(s, target.screen, target.fullscreen != 0)
-				.thickness);
-	return mak4_surface_config(s->configuration).thickness;
+	if (!target)
+		return mak4_surface_config(s->configuration).thickness;
+	return (int)lround(
+		HOST_SURF(s, target->screen, target->fullscreen != 0)
+			.thickness);
 }
 static id
 host_tray_layout(id self)
 {
 	HS *s = host_state(self);
-	int thickness = host_tray_thickness(self);
-	id groups, empty, g, surf;
+	SPT target = { 0 };
+	int thickness = host_tray_thickness(
+		s, host_current_window(self, &target) ? &target : NULL);
+	id groups, g, surf;
 	size_t i;
-	if (thickness != s->tray_thickness)
-		s->tray_thickness = thickness, ASN(&s->tray_layout, nil);
-	if (!s->tray_layout) {
-		groups = mak4_arr(), empty = EMPTY_ARR();
+	if (!s->tray_layout || thickness != s->tray_thickness) {
+		s->tray_thickness = thickness;
+		groups = mak4_arr();
 		for (i = 0; i < s->host_state.status_count; i++) {
 			id key = INT(s->host_state.statuses[i].pid);
-			g = mak4_dict(), PUT(g, "pid", key);
 			surf = DGET(s->tray_surfaces, key);
-			PUT(g, "surfaces", surf ? surf : empty);
+			if (!CNT(surf))
+				continue;
+			g = mak4_dict();
+			PUT(g, "pid", key);
+			PUT(g, "surfaces", surf);
 			ADD(groups, g);
 		}
 		if (s->running)
@@ -3523,7 +3528,7 @@ host_post_status_layout(id self)
 	    !(window = host_current_window(self, &target)))
 		return;
 	layout.parent = target.parent;
-	layout.thickness = host_tray_thickness(self);
+	layout.thickness = host_tray_thickness(s, &target);
 	layout.visible = !!mak4_visible(window);
 	layout.overview = !!HOST_OV(s);
 	for (i = 0; i < state->status_count; i++) {

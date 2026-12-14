@@ -4,7 +4,6 @@
 #include <objc/runtime.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -14,87 +13,142 @@
 #include "tray-grid.h"
 #include "tray-layout.h"
 
-#define G(d, k) mak4_get((d), k)
-#define P(d, k, v) mak4_put((d), k, (v))
-#define K(v, c) mak4_kind((v), c)
-#define C(a) mak4_count(a)
-#define A(a, i) mak4_at((a), (i))
-#define MN mak4_number
-#define ULL(v) MSG(unsigned long long, (v), "unsignedLongLongValue")
-#define ISTR(v, s) (K((v), "NSString") && !strcmp(mak4_utf8(v), (s)))
-#define DS(v) ((v) ? mak4_utf8(MID((v), "description")) : "(null)")
+/* Layout dictionaries live entirely in the panel executable. */
+#define PUT(d, key, value) \
+        MV2(d, "setObject:forKey:", id, value, id, (id)CFSTR(key))
+
+static int
+has_applet(id item, const char *name)
+{
+	id applet = mak4_get(item, "applet");
+
+	return mak4_kind(applet, "NSString") &&
+	       !strcmp(mak4_utf8(applet), name);
+}
 
 void
-mak4_tray_add_keyboard(id groups, int en)
+mak4_tray_add_keyboard(id groups, int enabled)
 {
-	size_t i, j;
-	id s, it, e, g;
-	if (!en)
+	size_t i, j, count, n;
+	id surfaces, item, group;
+
+	if (!enabled)
 		return;
-	for (i = 0; i < C(groups); i++)
-		for (s = G(A(groups, i), "surfaces"), j = 0; j < C(s); j++)
-			if (K((it = A(s, j)), "NSDictionary") &&
-			    ISTR(G(it, "applet"), "keyboard"))
+	count = mak4_count(groups);
+	for (i = 0; i < count; i++) {
+		surfaces = mak4_get(mak4_at(groups, i), "surfaces");
+		n = mak4_count(surfaces);
+		for (j = 0; j < n; j++) {
+			item = mak4_at(surfaces, j);
+			if (mak4_kind(item, "NSDictionary") &&
+			    has_applet(item, "keyboard"))
 				return;
-	e = mak4_dict(), P(e, "window", mak4_integer(0)),
-	P(e, "length", mak4_integer(22));
-	P(e, "applet", STR("keyboard")),
-		P(e, "axLabel", STR("Keyboard Input Sources"));
-	P(e, "axEnabled", mak4_boolean(1)),
-		P(e, "interactive", mak4_boolean(1));
-	g = mak4_dict(), P(g, "pid", mak4_integer(getpid()));
-	P(g, "surfaces", MSG1(id, CLS("NSArray"), "arrayWithObject:", id, e));
-	mak4_add(groups, g);
+		}
+	}
+	item = mak4_dict();
+	PUT(item, "window", mak4_integer(0));
+	PUT(item, "length", mak4_integer(TRAY_ICON));
+	PUT(item, "applet", (id)CFSTR("keyboard"));
+	PUT(item, "axLabel", (id)CFSTR("Keyboard Input Sources"));
+	PUT(item, "axEnabled", mak4_boolean(1));
+	PUT(item, "interactive", mak4_boolean(1));
+	group = mak4_dict();
+	PUT(group, "pid", mak4_integer(getpid()));
+	PUT(group, "surfaces",
+	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, item));
+	mak4_add(groups, group);
 }
-id
-mak4_tray_layout(id groups, int t, double *width)
+
+static CFStringRef
+tray_key(id pid, id window)
 {
-	id items = mak4_arr(), g, s, it, e, pid, win, given, pos, seq;
-	struct Mak4StatusOrder *keys;
+	if (mak4_kind(pid, "NSNumber") && mak4_kind(window, "NSNumber") &&
+	    !CFNumberIsFloatType((CFNumberRef)pid) &&
+	    !CFNumberIsFloatType((CFNumberRef)window) && mak4_int(window) >= 0)
+		return CFStringCreateWithFormat(
+			NULL, NULL, CFSTR("tray/%ld/%llu"), mak4_int(pid),
+			mak4_u64v(window));
+	return CFStringCreateWithFormat(NULL, NULL, CFSTR("tray/%@/%@"), pid,
+	                                window);
+}
+
+static void
+collect_group(id group, struct Mak4StatusOrder *order, size_t *count)
+{
+	id surfaces = mak4_get(group, "surfaces");
+	id pid = mak4_get(group, "pid");
+	size_t i, n = mak4_count(surfaces);
+
+	for (i = 0; i < n; i++) {
+		id source = mak4_at(surfaces, i);
+		id item, window, position, sequence;
+		CFStringRef key;
+
+		if (!mak4_kind(source, "NSDictionary") ||
+		    !mak4_kind(mak4_get(source, "length"), "NSNumber"))
+			continue;
+		item = MID(source, "mutableCopy");
+		window = mak4_get(source, "window");
+		position = mak4_get(source, "position");
+		sequence = mak4_get(source, "sequence");
+		if (!mak4_kind(sequence, "NSNumber"))
+			sequence = window;
+		if (pid)
+			PUT(item, "pid", pid);
+		key = tray_key(pid, window);
+		PUT(item, "key", (id)key);
+		CFRelease(key);
+		order[*count] = (struct Mak4StatusOrder){
+			.position = mak4_kind(position, "NSNumber") ?
+			                    mak4_double(position) :
+			                    HUGE_VAL,
+			.sequence = mak4_u64v(sequence),
+			.index = *count,
+			.value = item
+		};
+		(*count)++;
+	}
+}
+
+id
+mak4_tray_layout(id groups, int thickness, double *width)
+{
+	id items = mak4_arr();
+	struct Mak4StatusOrder *order;
 	struct TrayGridItem *cells;
-	size_t n, i, gi, si, exp = SIZE_MAX;
-	char kb[128];
-	for (*width = 0, gi = 0; gi < C(groups); gi++)
-		for (g = A(groups, gi), s = G(g, "surfaces"),
-		    pid = G(g, "pid"), si = 0;
-		     si < C(s); si++)
-			if (K((it = A(s, si)), "NSDictionary") &&
-			    K(G(it, "length"), "NSNumber"))
-				e = MID(it, "mutableCopy"),
-				win = G(it, "window"),
-				pid ? (P(e, "pid", pid), 0) : 0,
-				snprintf(kb, 128, "tray/%s/%s", DS(pid),
-				         DS(win)),
-				P(e, "key", STR(kb)), mak4_add(items, e),
-				CFRelease(e);
-	if (!(n = C(items)))
+	size_t i, count = mak4_count(groups), capacity = 0, n = 0,
+		  expander = SIZE_MAX;
+
+	*width = 0;
+	for (i = 0; i < count; i++)
+		capacity +=
+			mak4_count(mak4_get(mak4_at(groups, i), "surfaces"));
+	if (!capacity)
 		return items;
-	if (!(keys = calloc(n, sizeof(*keys))) ||
-	    !(cells = calloc(n, sizeof(*cells))))
+	order = calloc(capacity, sizeof(*order));
+	cells = calloc(capacity, sizeof(*cells));
+	if (!order || !cells)
 		abort();
-	for (given = MID(items, "copy"), i = 0; i < n; i++)
-		it = A(given, i), pos = G(it, "position"),
-		seq = G(it, "sequence"), win = G(it, "window"),
-		keys[i].position =
-			K(pos, "NSNumber") ? mak4_double(pos) : HUGE_VAL,
-		keys[i].sequence = K(seq, "NSNumber") ? ULL(seq) :
-		                   win                ? ULL(win) :
-		                                        0,
-		keys[i].index = i;
-	mak4_status_order(keys, n);
-	for (i = 0; i < n; i++)
-		e = A(given, keys[i].index),
-		MV2(items, "replaceObjectAtIndex:withObject:", size_t, i, id,
-		    e),
-		cells[i].length = mak4_double(G(e, "length")),
-		exp = exp == SIZE_MAX &&
-		                      ISTR(G(e, "applet"), "controlcenter") ?
-		              i :
-		              exp;
-	*width = tray_grid(cells, n, exp, t);
-	for (i = 0; i < n; i++)
-		e = A(items, i), P(e, "x", MN(cells[i].x)),
-		P(e, "y", MN(cells[i].y)), P(e, "width", MN(cells[i].width)),
-		P(e, "height", MN(cells[i].height));
-	return CFRelease(given), free(keys), free(cells), items;
+	for (i = 0; i < count; i++)
+		collect_group(mak4_at(groups, i), order, &n);
+	mak4_status_order(order, n);
+	for (i = 0; i < n; i++) {
+		id item = order[i].value;
+		cells[i].length = mak4_double(mak4_get(item, "length"));
+		if (expander == SIZE_MAX && has_applet(item, "controlcenter"))
+			expander = i;
+	}
+	*width = tray_grid(cells, n, expander, thickness);
+	for (i = 0; i < n; i++) {
+		id item = order[i].value;
+		PUT(item, "x", mak4_number(cells[i].x));
+		PUT(item, "y", mak4_number(cells[i].y));
+		PUT(item, "width", mak4_number(cells[i].width));
+		PUT(item, "height", mak4_number(cells[i].height));
+		mak4_add(items, item);
+		CFRelease(item);
+	}
+	free(order);
+	free(cells);
+	return items;
 }

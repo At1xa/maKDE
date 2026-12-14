@@ -38,6 +38,13 @@ int main(void) {
 	items[0].length = items[1].length = items[2].length = 22;
 	CHECK(tray_grid(items, 3, SIZE_MAX, 48) == 94 && cell(&items[0], -32, 0, 30, 48));
 	CHECK(tray_grid(items, 1, 0, 48) == 26 && cell(&items[0], -24, 0, 22, 48));
+	/* An expander between rows must not split the column. */
+	items[2].length = 42;
+	CHECK(tray_grid(items, 5, 1, 57) == 98);
+	CHECK(cell(&items[0], -66, 29, 42, 28));
+	CHECK(cell(&items[1], -22, 0, 22, 57));
+	CHECK(cell(&items[2], -66, 1, 42, 28));
+	CHECK(cell(&items[4], -96, 1, 30, 28));
 	CHECK(tray_grid(items, 0, SIZE_MAX, 48) == 0 && tray_grid(items, 3, SIZE_MAX, 0) == 0);
 	puts("PASS: tray cells, expander and surplus match Plasma's system tray");
 	return 0;
