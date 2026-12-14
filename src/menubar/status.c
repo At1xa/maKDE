@@ -563,14 +563,20 @@ rowner(id v)
 	return 0;
 }
 static id
+v_ent_win(id v, id w)
+{
+	if (!inst || !v || !nrt)
+		return 0;
+	if (w && !mak4_status_model_context(w))
+		return 0;
+	return rowner(v);
+}
+static id
 v_ent(id v)
 {
-	id w;
-	return !inst || !v || !nrt ||
-	                       ((w = MID(v, "window")) &&
-	                        !mak4_status_model_context(w)) ?
-	               0 :
-	               rowner(v);
+	if (!inst || !v || !nrt)
+		return 0;
+	return v_ent_win(v, MID(v, "window"));
 }
 static void
 vmark(id v)
@@ -598,8 +604,11 @@ static int
 vscr(id s)
 {
 	id w;
-	return !rndr && (!(w = MID(s, "window")) ||
-	                 ML(w, "windowNumber") == -1 || v_ent(s));
+
+	if (rndr)
+		return 0;
+	w = MID(s, "window");
+	return !w || ML(w, "windowNumber") == -1 || v_ent_win(s, w) != 0;
 }
 static void
 v_lock(id s, SEL c)

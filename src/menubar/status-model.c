@@ -261,11 +261,50 @@ h_aw(id s, SEL c)
 		((void (*)(id, SEL))awh.original)(s, c);
 }
 
+static void *ctx_wins[64];
+static size_t ctx_win_n;
+static unsigned ctx_win_ovf;
+
+static void
+ctx_win_add(void *w)
+{
+	size_t i;
+
+	for (i = 0; i < ctx_win_n; i++)
+		if (ctx_wins[i] == w)
+			return;
+	if (ctx_win_n < 64)
+		ctx_wins[ctx_win_n++] = w;
+	else
+		ctx_win_ovf++;
+}
+
+static void
+ctx_win_del(void *w)
+{
+	size_t i;
+
+	for (i = 0; i < ctx_win_n; i++) {
+		if (ctx_wins[i] == w) {
+			ctx_wins[i] = ctx_wins[--ctx_win_n];
+			return;
+		}
+	}
+	if (ctx_win_ovf)
+		ctx_win_ovf--;
+}
+
 int
 mak4_status_model_context(void *w)
 {
-	return vsh.method && mak4_assoc(w, sel_registerName("mak4SM_"
-	                                                    "ctx")) != nil;
+	size_t i;
+
+	if (!vsh.method || !w)
+		return 0;
+	for (i = 0; i < ctx_win_n; i++)
+		if (ctx_wins[i] == w)
+			return 1;
+	return ctx_win_ovf && mak4_assoc(w, MAK4_SEL("mak4SM_ctx")) != nil;
 }
 
 void
@@ -279,10 +318,8 @@ mak4_status_model_detach(void *w)
 	                                    "root"));
 	ct = mak4_assoc(w, sel_registerName("mak4SM_"
 	                                    "cont"));
-	mak4_setassoc(w,
-	              sel_registerName("mak4SM_"
-	                               "ctx"),
-	              nil);
+	mak4_setassoc(w, MAK4_SEL("mak4SM_ctx"), nil);
+	ctx_win_del(w);
 	if (rt)
 		MV(rt, "removeFromSuperview");
 	if (ct)
@@ -363,10 +400,8 @@ mak4_status_model_attach(void *w, void *v)
 	              sel_registerName("mak4SM_"
 	                               "root"),
 	              v);
-	mak4_setassoc(w,
-	              sel_registerName("mak4SM_"
-	                               "ctx"),
-	              ((id)kCFBooleanTrue));
+	mak4_setassoc(w, MAK4_SEL("mak4SM_ctx"), ((id)kCFBooleanTrue));
+	ctx_win_add(w);
 	MV1(cnt, "addSubview:", id, ct);
 	MV1(ct, "addSubview:", id, v);
 	MV1(v, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, NO);
