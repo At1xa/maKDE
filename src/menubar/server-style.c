@@ -156,8 +156,8 @@ theme_frame_image(const struct mak4_style_cfg *c, double w, double h,
 		                                            err, sizeof(err))))
 			snprintf(theme.side, sizeof(theme.side), "north");
 		else if ((theme.fa = mak4_frame_assets_open_side(
-				  c->assets, "", err, sizeof(err))))
-			theme.side[0] = '\0';
+				  c->assets, "south", err, sizeof(err))))
+			snprintf(theme.side, sizeof(theme.side), "south");
 		else {
 			theme.failed = 1;
 			return NULL;
@@ -789,14 +789,20 @@ report(FILE *out, unsigned ctxs)
 	if (!act)
 		fprintf(out, "PASS: native menu-bar style native (0/%u hooks",
 		        tot);
-	else
+	else {
+		const char *th;
+		pthread_mutex_lock(&slk);
+		th = theme.fa ? theme.side : "none";
+		pthread_mutex_unlock(&slk);
 		fprintf(out,
 		        "PASS: native menu-bar style active (%u/%u hooks, "
 		        "%u context(s), dark=%d, bg=#%02x%02x%02x "
-		        "opacity=%.2f blur=%.1f radius=%.1f height=%.1f",
+		        "opacity=%.2f blur=%.1f radius=%.1f height=%.1f "
+		        "theme=%s",
 		        h, tot, ctxs, c.dark, C8(c.bg[0]), C8(c.bg[1]),
 		        C8(c.bg[2]), mak4_style_effective_alpha(&c), c.blur,
-		        c.radius, c.height);
+		        c.radius, c.height, th);
+	}
 	fprintf(out,
 	        "; updates=%u reshapes=%u pockets=%u underbellys=%u "
 	        "dark_queries=%u).\n",

@@ -916,19 +916,13 @@ parse_ini_flag(const char *v)
 static int
 stage_menubar_assets(const char *src_dir, char *out_dir, size_t cap)
 {
-	static const char *const files[] = {
-		"pieces.tsv",
-		"north-center.png",
-		"north-bottom.png",
-		"mask-north-center.png",
-		"mask-north-bottom.png",
-		"center.png",
-		"bottom.png",
-		"mask-center.png",
-		"mask-bottom.png",
+	static const char *const parts[9] = {
+		"center",  "top",      "bottom",     "left",        "right",
+		"topleft", "topright", "bottomleft", "bottomright",
 	};
+	char files[19][32];
 	char src[PATH_MAX], dst[PATH_MAX], tmp[PATH_MAX];
-	size_t i;
+	size_t i, nf = 0;
 	int have_tsv = 0;
 
 	if (!src_dir || !*src_dir ||
@@ -940,7 +934,14 @@ stage_menubar_assets(const char *src_dir, char *out_dir, size_t cap)
 	if (mkdir(out_dir, 0755) < 0 && errno != EEXIST)
 		return 0;
 	chmod(out_dir, 0755);
-	for (i = 0; i < LEN(files); i++) {
+	snprintf(files[nf++], sizeof(files[0]), "pieces.tsv");
+	for (i = 0; i < LEN(parts); i++) {
+		snprintf(files[nf++], sizeof(files[0]), "north-%s.png",
+		         parts[i]);
+		snprintf(files[nf++], sizeof(files[0]), "mask-north-%s.png",
+		         parts[i]);
+	}
+	for (i = 0; i < nf; i++) {
 		char buf[16384];
 		ssize_t nr;
 		int rfd, wfd, ok;
