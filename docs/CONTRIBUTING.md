@@ -5,7 +5,7 @@ contribute to `mak4`. Most unit tests, theme changes, config improvements and
 documentation updates run locally on a stock macOS machine.
 
 Before submitting a patch, read [AI_POLICY.md](AI_POLICY.md) and
-[AGENTS.md](AGENTS.md). See [ARCHITECTURE.md](ARCHITECTURE.md) for the
+[AGENTS.md](../AGENTS.md). See [ARCHITECTURE.md](ARCHITECTURE.md) for the
 process-boundary map, invariants and own-process entry points.
 
 ## 2-minute local build and test
@@ -20,20 +20,20 @@ make test
 `make test` runs locally without auto-installing, requires no network access or
 system modifications, and includes all C tests, LuaJIT policy/exporter tests
 and manual checks. `quire` is an optional build-time tool: `make install` and
-`make test` succeed without it, and generate, install and check man pages from
-`docs/` when `quire` is installed.
+`make test` succeed without it. With `quire`, manuals generated from `docs/` are
+cached outside the repository, staged into `build/man/` and installed into
+`$PREFIX/share/man`.
 
 ## Repository layout
 
 | Path | What lives here |
 |---|---|
 | `src/` | Native C99 modules (`panel/`, `menubar/`, `dock/`, `finder/`, `buttons/`, `inject/`, `overview/`) and thin Objective-C where Cocoa requires it |
-| `config/` | Default runtime configs (`panel.json`, `menubar.json`) |
-| `themes/` | macOS-to-KDE icon mapping table (`icons.tsv`) |
+| `config/` | Default runtime configs (`panel.json`, `menubar.json`) and the macOS-to-KDE icon mapping table (`icons.tsv`) |
 | `tests/` | Own-process C unit tests and live verification probes |
-| `scripts/` | Exact-build reverse-engineering helpers (`scripts/reverse`, Ghidra and `ipsw`), probes and packaging scripts |
-| `docs/` | Project manuals (`docs/Home.md`, `docs/Overviews/Research-Index.md`) |
-| `todo/` | Active worklists (`dock.md`, `overview.md`, `starter.md`) |
+| `scripts/` | Exact-build reverse-engineering helpers (`scripts/reverse.lua`, Ghidra and `ipsw`), probes and packaging scripts |
+| `docs/` | Project manuals (`docs/Home.md`, `docs/Overviews/Research-Index.md`), images (`docs/images/`) and contributor guides |
+| `docs/todo/` | Active worklists (`dock.md`, `overview.md`, `starter.md`) |
 
 ## Three day-1 workflows
 
@@ -54,10 +54,11 @@ config handling without touching WindowServer.
 
 ### 2. Test a Plasma theme or `config/panel.json` change
 
-Theme tables (`themes/`) and panel configuration (`config/panel.json`) can be
-iterated on quickly (see [docs/Overviews/Themes.md](docs/Overviews/Themes.md)):
+The icon mapping table (`config/icons.tsv`) and panel configuration
+(`config/panel.json`) can be iterated on quickly (see
+[Themes](Overviews/Themes.md)):
 
-1. Edit `config/panel.json` or a theme entry in `themes/` (or test a KDE theme
+1. Edit `config/panel.json` or `config/icons.tsv` (or test a KDE theme
    with `mak4 -t NAME`).
 2. Run local config and rendering checks with `make test`.
 3. If you have `mak4` installed on a test machine, check live state before and
@@ -75,8 +76,8 @@ iterated on quickly (see [docs/Overviews/Themes.md](docs/Overviews/Themes.md)):
 verifying each private contract on that exact build rather than guessing
 offsets.
 
-1. Run `scripts/reverse setup`, `scripts/reverse extract` and `scripts/reverse ipsw`
-   or `scripts/reverse analyze` against the target system binary to inspect symbols,
+1. Run `scripts/reverse.lua setup`, `scripts/reverse.lua extract` and `scripts/reverse.lua ipsw`
+   or `scripts/reverse.lua analyze` against the target system binary to inspect symbols,
    sections and exact-build addresses (tools and projects live under `$MAK4_RESEARCH`,
    default `~/Library/mak4-re`).
 2. Confirm the `Image UUID` admission entry and offset/pattern resolution in
@@ -90,11 +91,11 @@ offsets.
 
 - **Languages:** C99 first, Objective-C only where Cocoa requires it, and
   LuaJIT for test and research scripts. No Python or Rust.
-- **Rules:** Follow [AGENTS.md](AGENTS.md). Keep CG/SLS client display APIs
+- **Rules:** Follow [AGENTS.md](../AGENTS.md). Keep CG/SLS client display APIs
   out of WindowServer and keep rules app-agnostic.
 - **Manuals:** Project documentation lives in `docs/` (start at
-  [docs/Overviews/Research-Index.md](docs/Overviews/Research-Index.md)). Run
+  [Research Index](Overviews/Research-Index.md)). Run
   `make test-manuals` after editing docs.
 - **AI usage:** Follow [AI_POLICY.md](AI_POLICY.md) for every submission.
 - **Starter tasks:** Looking for a self-contained first issue? See
-  [todo/starter.md](todo/starter.md).
+  [docs/todo/starter.md](todo/starter.md).

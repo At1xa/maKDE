@@ -18,7 +18,7 @@ from native services retained for compatibility.
   Shutdown restores caches and preferences before restarting Dock and Finder together.
   Failed restarts remain recorded until a toggle completes the requests.
 
-- `src/theme.c`, `src/kde-core.c`, `src/icon-theme.c`, `src/icons.c`: Theme tables, KDE INI/SVG helpers, Freedesktop icon lookup, backup metadata, artwork dates and shared-bitmap ownership.
+- `src/theme.c`, `src/kde-core.c`, `src/icon-theme.c`, `src/icon-bitmap.c`: Theme tables, KDE INI/SVG helpers, Freedesktop icon lookup, artwork dates and shared-bitmap ownership.
   Native icon cores prepare replacements, restore manifests and audit bytes and sizes.
   Failed writes cover newly cached variants before retrying.
   Preparation and audits use bounded parallelism; foreign backups retain target ownership.

@@ -1,4 +1,4 @@
-man = "man"
+todo = "docs/todo"
 os = "mak4"
 prefix = "mak4-"
 sections = {
@@ -27,7 +27,7 @@ tools = {
 		version_pattern = "ghidra = {.-version = '([^']+)'",
 		url_pattern = "ghidra = {.-url = '([^']+)'",
 		sha256_pattern = "ghidra = {.-sha256 = '([0-9a-f]+)'",
-		after = "scripts/reverse setup",
+		after = "scripts/reverse.lua setup",
 	},
 	{
 		name = "ipsw",
@@ -37,7 +37,7 @@ tools = {
 		version_pattern = "ipsw = {.-version = '([^']+)'",
 		url_pattern = "ipsw = {.-url = '([^']+)'",
 		sha256_pattern = "ipsw = {.-sha256 = '([0-9a-f]+)'",
-		after = "scripts/reverse setup",
+		after = "scripts/reverse.lua setup",
 	},
 	{
 		name = "reva",
@@ -47,6 +47,6 @@ tools = {
 		version_pattern = "reva = {.-version = '([^']+)'",
 		url_pattern = "reva = {.-url = '([^']+)'",
 		sha256_pattern = "reva = {.-sha256 = '([0-9a-f]+)'",
-		after = "scripts/reverse setup",
+		after = "scripts/reverse.lua setup",
 	},
 }

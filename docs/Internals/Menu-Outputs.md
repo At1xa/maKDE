@@ -2,13 +2,13 @@ WindowServer menu-bar output production and its gate.
 
 ## Synopsis
 
-**scripts/windowserver** **outputs-retire** *R G B* [*TOP BOTTOM W H*]
+**scripts/windowserver.lua** **outputs-retire** *R G B* [*TOP BOTTOM W H*]
 
-**scripts/windowserver** **outputs-restore**
+**scripts/windowserver.lua** **outputs-restore**
 
-**scripts/windowserver** **outputs-status**
+**scripts/windowserver.lua** **outputs-status**
 
-**scripts/windowserver** **outputs-trace**
+**scripts/windowserver.lua** **outputs-trace**
 
 ## Description
 
@@ -98,7 +98,7 @@ keep opening.
 
 ## Verification
 
-Own-process tests run through **make test AUTO_INSTALL=0**:
+Own-process tests run through **make test**:
 
 - `tests/menu-context.c`: Verifies context-teardown SHA-256 contracts (`0x185cfdd70`) and isolated `+0xc8` release.
 - `tests/code-page.c` and `tests/menu-status-code.c`: Verify code-page remapping and guarded status continuations.
@@ -108,9 +108,9 @@ Own-process tests run through **make test AUTO_INSTALL=0**:
 Retire outputs behind `#1d2021`, inspect and restore:
 
 ```sh
-scripts/windowserver "outputs-retire 29 32 33"
-scripts/windowserver outputs-status
-scripts/windowserver outputs-restore
+scripts/windowserver.lua "outputs-retire 29 32 33"
+scripts/windowserver.lua outputs-status
+scripts/windowserver.lua outputs-restore
 ```
 
 ## See Also

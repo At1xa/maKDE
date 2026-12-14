@@ -81,10 +81,10 @@ previous behavior. Neither path creates a native status backing.
 
 ## Tests
 
-**make test-status-extended-input AUTO_INSTALL=0** checks keyboard control
+**make test-status-extended-input** checks keyboard control
 navigation, reordering, replacement, reverse cycling and disabled controls.
 
-**make test-status-accessibility-runtime AUTO_INSTALL=0** loads the real runtime and retires a
+**make test-status-accessibility-runtime** loads the real runtime and retires a
 custom owner with two controls. The fixture forwards both child actions and rejects
 disabled and stale requests. A single slider forwards increment and decrement,
 preserves the current event and rejects disabled or removed targets. Restoration returns the original window model and view parent.

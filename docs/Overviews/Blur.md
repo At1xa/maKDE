@@ -8,9 +8,9 @@ KWin backdrop rendering and validation.
 
 **mak4 -p** **contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]
 
-`scripts/windowserver kawase-on` [*STRENGTH SATURATION NOISE*]
+`scripts/windowserver.lua kawase-on` [*STRENGTH SATURATION NOISE*]
 
-`scripts/windowserver kawase-off|kawase-status|kawase-trace`
+`scripts/windowserver.lua kawase-off|kawase-status|kawase-trace`
 
 ## Description
 
@@ -40,7 +40,7 @@ writes at device resolution with clamped sampling.
 The final pass applies KWin's saturation matrix and repeating 256-by-256 noise
 texture.
 Mission Control's KDE Overview desktop blur is tracked separately in
-[Overview tasks](../../todo/overview.md).
+[Overview tasks](../todo/overview.md).
 
 ### Panel material
 
@@ -53,7 +53,7 @@ encodings before installing.
 `mak4_panel_material_configure()` updates filters and the compact mask layer;
 native material and tint layers are never constructed.
 
-Run **make test-suite AUTO_INSTALL=0** (`tests/panel-material.c`) to check provider, backdrop and
+Run **make test-suite** (`tests/panel-material.c`) to check provider, backdrop and
 mask disposal and repeated geometry or appearance changes.
 
 ### Native contract
@@ -96,15 +96,15 @@ Final retirement releases capture references after GPU callbacks drain; see
 Inspect live blur state and recent captures with:
 
 ```sh
-scripts/windowserver kawase-status
-scripts/windowserver kawase-trace
+scripts/windowserver.lua kawase-status
+scripts/windowserver.lua kawase-trace
 ```
 
 Validation checks:
 
-- **make test-panel-gpu AUTO_INSTALL=0**: Own-process CARenderer checks (`tests/panel-gpu.c`) for panel blur,
+- **make test-panel-gpu**: Own-process CARenderer checks (`tests/panel-gpu.c`) for panel blur,
   saturation, noise, partial redraw and P3 output.
-- **make test-server-unload AUTO_INSTALL=0**: Verifies WindowServer Kawase hook removal and unloading.
+- **make test-server-unload**: Verifies WindowServer Kawase hook removal and unloading.
 
 ## Files
 
@@ -115,7 +115,7 @@ Validation checks:
 ## See Also
 
 - [Mak4](../Commands/Mak4.md)
-- [Overview tasks](../../todo/overview.md)
+- [Overview tasks](../todo/overview.md)
 - [Panel](Panel.md)
 - [implementation map](Implementation.md)
 - [native analysis](Research.md)

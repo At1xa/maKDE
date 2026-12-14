@@ -69,7 +69,6 @@
 
 - [Reclaim](Tools/Reclaim.md)
 - [Reveal Recipient](Tools/Reveal-Recipient.md)
-- [Source Audit](Tools/Source-Audit.md)
 - [Tests](Tools/Tests.md)
 
 ### Internals

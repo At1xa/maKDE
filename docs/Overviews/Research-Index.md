@@ -15,7 +15,7 @@ safe local builds and a quick tour of the manuals.
 
 - **Check failure and recovery rules**: [Runtime Failures](Runtime-Failures.md).
 
-- **Track remaining work**: [The work lists](../../todo/README.md) and [Status Items](Status-Items.md).
+- **Track remaining work**: [The work lists](../todo/README.md) and [Status Items](Status-Items.md).
 
 - **Look up manual terms**: [Terms](Terms.md).
 

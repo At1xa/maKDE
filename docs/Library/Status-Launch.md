@@ -52,7 +52,7 @@ The host's drain therefore retains ownership through late target work too.
 
 ## Tests
 
-**make test-status-launch AUTO_INSTALL=0** uses disposable subprocesses to
+**make test-status-launch** uses disposable subprocesses to
 check pending records, shutdown during each stage, suppressed callbacks,
 failure reporting and a fresh session after stop.
 The test also stops a session from its completion callback.
@@ -60,7 +60,7 @@ The C run-loop fixture runs a longer nested call inside a poll, then checks
 that the poll returns and later queued work runs. A two-second alarm bounds
 the regression: the former timed poll remains asleep in this case.
 
-**make test-panel-process AUTO_INSTALL=0** checks that a drain timeout
+**make test-panel-process** checks that a drain timeout
 retains the live child and its ownership record.
 
 ## Files

@@ -1,7 +1,7 @@
 return {
 	title = "mak4 Architecture",
 	header = false,
-	output = "assets/architecture.png",
+	output = "docs/images/architecture.png",
 	width = 1960,
 	theme = {
 		card_line_h = 25,
@@ -207,7 +207,7 @@ return {
 				weight = 28,
 				line_h = 25,
 				lines = {
-					{ text = "make test AUTO_INSTALL=0", mono = true },
+					{ text = "make test", mono = true },
 					{ text = "language-policy.lua", mono = true },
 					"Zero shell/Ruby; no SIP changes",
 				},

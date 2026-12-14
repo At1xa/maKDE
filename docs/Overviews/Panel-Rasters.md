@@ -2,15 +2,15 @@ Compact blur masks, GPU nine-slice composition and raster bounds.
 
 ## Synopsis
 
-`make test-panel-gpu AUTO_INSTALL=0`
+`make test-panel-gpu`
 
-`make test-suite AUTO_INSTALL=0`
+`make test-suite`
 
 ## Description
 
 The panel draws backgrounds on the GPU from small nine-slice textures and
 compacts repetitive blur masks so resizing and floating stay fast.
-Run **make test-suite AUTO_INSTALL=0** (`tests/panel-background.c`) to verify
+Run **make test-suite** (`tests/panel-background.c`) to verify
 floating, non-floating and bottom panel geometry and mask compaction offline.
 
 Host panel backgrounds (`src/menubar/panel-background.c`) compose panels directly on the
@@ -47,4 +47,4 @@ with matching `contentsScale` and `contentsCenter`.
 - [Performance](Performance.md)
 - [Status Items](Status-Items.md)
 - [Implementation](Implementation.md)
-- [remaining work](../../todo/README.md)
+- [remaining work](../todo/README.md)

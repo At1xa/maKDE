@@ -2,13 +2,13 @@ Self-contained starter and mid-level tasks that do not require
 reverse-engineering background or SIP changes.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the 2-minute offline build and
-test setup (`make test AUTO_INSTALL=0` and `make test-manuals`).
+test setup (`make test` and `make test-manuals`).
 
 ## Offline C unit tests
 
 - Expand edge-case coverage for `config/panel.json` and `config/menubar.json`
   parsing in `tests/` (missing keys, invalid types, empty widget lists).
-- Add unit tests for `themes/*.tsv` parsing and asset path resolution in
+- Add unit tests for `config/icons.tsv` parsing and asset path resolution in
   `tests/`.
 - Add layout math tests for panel geometry, icon spacing and multi-display
   bounds calculations.

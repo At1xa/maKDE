@@ -2,11 +2,14 @@ Plasma themes, icon themes, folder artwork and panel configuration.
 
 ## Description
 
-**mak4** ships with Oxygen as the default theme and can switch to any KDE Plasma
+**mak4** uses Oxygen as the default theme and can switch to any KDE Plasma
 theme, icon theme or colour scheme without recompiling.
+The repository carries no generated assets: on first run with no theme assets,
+**mak4** installs `oxygen` into `~/.local/share/mak4/`.
 Theme switching exports SVG and colour assets into `~/.local/share/mak4/assets/`,
-updates colour arrays in `~/Library/Application Support/mak4/panel.json`,
+updates colour arrays in `~/.config/mak4/panel.json`,
 preserves non-colour settings and reloads active modules.
+Offline tests render their rasters into `build/assets/` instead.
 
 ## Plasma Themes
 
@@ -31,8 +34,8 @@ re-export.
 
 Application and folder icons are toggled separately from the panel and persist
 across restarts.
-Original IconServices entries are backed up under `~/.local/share/mak4/backups/`
-before any replacement runs.
+**mak4 -t --icons 0** clears the themed IconServices entries so macOS
+regenerates its stock icons; no copies of the original icons are kept.
 
 ```sh
 mak4 -t --icons 1
@@ -41,16 +44,7 @@ mak4 -t --icons 1 Finder
 mak4 -t --icons 0
 ```
 
-Replace individual folder, drive or UTI icons without enabling the full icon
-theme:
-
-```sh
-mak4 -t --folder set --for folder path/to/folder.png backup-dir
-mak4 -t --folder -s backup-dir
-mak4 -t --folder restore backup-dir
-```
-
-`themes/icons.tsv` maps macOS targets to KDE/freedesktop icon names using four
+`config/icons.tsv` maps macOS targets to KDE/freedesktop icon names using four
 tab-separated columns (`KIND`, `TARGET`, `ICON`, `NOTE`).
 Lines starting with `#` are comments.
 
@@ -65,13 +59,13 @@ Lines starting with `#` are comments.
   or `apps/konqueror`, or `auto` for `place host`.
 
 To map extra apps or places without editing the shipped table, add rows to
-the optional user overlay at `~/Library/Application Support/mak4/icons.tsv`.
+the optional user overlay at `~/.config/mak4/icons.tsv`.
 
 ## Panel and Menu Bar Configuration
 
 Default JSON templates live in `config/panel.json` (the 48 pt full panel) and
-`config/menubar.json` (the 24 pt standalone top bar).
-Runtime edits are saved to `~/Library/Application Support/mak4/panel.json`.
+`config/menubar.json` (native menu-bar styling for **mak4 -m**).
+Runtime edits are saved to `~/.config/mak4/panel.json`.
 Adjust common settings from the CLI without editing JSON by hand:
 
 ```sh
@@ -118,15 +112,17 @@ See [Mak4](../Commands/Mak4.md) for the complete environment variable list.
 
 - `config/panel.json`: Default full-panel configuration template.
 
-- `config/menubar.json`: Default standalone 24 pt menu-bar configuration.
+- `config/menubar.json`: Default **mak4 -m** menu-bar styling.
 
-- `themes/icons.tsv`: Tab-separated macOS-to-KDE/freedesktop icon mapping table for places and apps.
+- `config/icons.tsv`: Tab-separated macOS-to-KDE/freedesktop icon mapping table for places and apps.
 
-- `~/Library/Application Support/mak4/icons.tsv`: Optional user icon mapping overlay loaded after the base table.
+- `~/.config/mak4/icons.tsv`: Optional user icon mapping overlay loaded after the base table.
 
-- `~/Library/Application Support/mak4/panel.json`: Active user panel settings.
+- `~/.config/mak4/panel.json`: Active user panel settings.
 
-- `~/.local/share/mak4/`: Installed KDE themes, icon themes, colour schemes, exported `assets/` and `backups/`.
+- `~/.local/share/mak4/`: Installed KDE themes, icon themes, colour schemes and exported `assets/`.
+
+- `build/assets/`: Rasters rendered for offline tests.
 
 ## See Also
 

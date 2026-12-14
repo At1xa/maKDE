@@ -98,7 +98,7 @@ action selector.
 
 - **make test-status-lifecycle**: Tests retained and orphan backing disposal,
   reentrant exceptions, retries and native restoration (`tests/status-lifecycle.m`).
-- **make test-suite AUTO_INSTALL=0**: Runs `tests/status-bitmap.m`, checking flipped
+- **make test-suite**: Runs `tests/status-bitmap.m`, checking flipped
   and unflipped bitmap capture at 1x, 1.5x and 2x, cache reuse and exception cleanup.
 - **make test-status-order-runtime**: Checks metadata ordering and restored native views (`tests/status-order-runtime.m`).
 - **make test-status-drawing**: Checks windowless tray rendering and input (`tests/menubar-status.m`).

@@ -2,7 +2,7 @@
 
 KWin userspace for macOS.
 
-<p align="center"><img src="assets/screenshot.png" alt="mak4 desktop with Plasma panel, KDE window buttons and Dolphin-style Finder"></p>
+<p align="center"><img src="docs/images/screenshot.png" alt="mak4 desktop with Plasma panel, KDE window buttons and Dolphin-style Finder"></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/C99%20%2B%20LuaJIT-00599C" alt="C99 + LuaJIT">
@@ -14,7 +14,7 @@ KWin userspace for macOS.
   <a href="#install"><b>Install</b></a> ·
   <a href="#usage"><b>Usage</b></a> ·
   <a href="#documentation"><b>Documentation</b></a> ·
-  <a href="ARCHITECTURE.md"><b>Architecture</b></a> ·
+  <a href="docs/ARCHITECTURE.md"><b>Architecture</b></a> ·
   <a href="#project-status"><b>Project status</b></a> ·
   <a href="#contributing"><b>Contributing</b></a> ·
   <a href="#uninstall"><b>Uninstall</b></a>
@@ -52,7 +52,11 @@ make install
 ```
 
 `quire` is an optional build-time tool: `make install` and tests succeed without
-it, and build and install man pages from `docs/` when `quire` is installed.
+it. With `quire`, manuals generated from `docs/` are cached outside the
+repository, staged into `build/man/` and installed into `$PREFIX/share/man`.
+
+On first run with no theme assets, `mak4` installs the default `oxygen` theme
+into `~/.local/share/mak4/`.
 
 ### System setup
 
@@ -85,13 +89,12 @@ prints `1`.
 ## Usage
 
 ```sh
-mak4 1                      # panel, Finder and window buttons
+mak4 1                      # start saved module selection
 mak4 0                      # back to native macOS
 mak4 -s                     # check modules and native surfaces
 mak4 -p NAME [VALUE]         # tune size, opacity, blur, noise, contrast, floating, location
 mak4 -t NAME                # switch theme, or search and install from KDE sources
 mak4 -t --icons 1           # theme app and folder icons
-mak4 -t --folder set IMAGE
 ```
 
 Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-t --icons`) takes `1`, `0` and `-s`.
@@ -100,20 +103,20 @@ installs an exact or unique match (listing close matches when ambiguous).
 
 ### Common use cases
 
-- **Full KDE desktop:** `mak4 1` starts the Plasma panel, retires the native
-  menu bar and Dock strip, enables KDE window buttons and applies Finder folder
-  previews; `mak4 0` restores native macOS.
-- **Individual surfaces only:** toggle a single module without starting the
+- **Saved desktop:** `mak4 1` starts the modules saved in
+  `~/.config/mak4/modules`; `mak4 0` stops them and
+  restores native macOS, keeping the saved selection.
+- **Single modules:** turn on one module and keep native macOS for the
   rest, for example `mak4 -b 1` (KDE window buttons only), `mak4 -f 1`
   (Dolphin-style Finder previews only), or `mak4 -t --icons 1` (themed app and
   folder icons only).
 - **Local exporters and tests (SIP enabled):** build and run the pure-C unit
-  suite (`make test AUTO_INSTALL=0`), render Plasma/Aurorae/icon artwork with
+  suite (`make test`), render Plasma/Aurorae/icon artwork with
   standalone exporters (`panel-export`, `tasks-export`, `buttons-export`,
   `icon-export`), or inspect live surfaces read-only (`mak4 -s`) with no
   system-process injection.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the layered module map, IPC
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layered module map, IPC
 boundaries, and standalone tool breakdown.
 
 ## Files and layout
@@ -121,10 +124,12 @@ boundaries, and standalone tool breakdown.
 | Area | Paths | Purpose |
 |---|---|---|
 | Installed binaries | `$PREFIX/bin/mak4`, `$PREFIX/libexec/mak4` | CLI entry point, helper binaries and injected dylibs |
-| Installed data | `$PREFIX/share/mak4` | Installed themes, icons and runtime assets |
-| Configuration | `config/panel.json`, `config/menubar.json` | Panel layout, widgets and menu bar rules |
-| Themes | `themes/`, `vendor/` | Icon mapping table (`icons.tsv`) and upstream KDE sources |
-| Build and research | `build/`, `~/Library/mak4-re/`, `~/ghidra_scripts/` | Local build outputs, persistent Ghidra/`ipsw` research workspace (`$MAK4_RESEARCH`) and Ghidra scripts |
+| Installed data | `$PREFIX/share/mak4`, `$PREFIX/share/man` | Installed runtime data and manuals |
+| User data | `~/.local/share/mak4/` | Installed KDE themes, icon themes, colour schemes and exported assets (default `oxygen` on first run) |
+| User settings | `~/.config/mak4/` | `modules`, `panel.json`, `icons.tsv` overlay and `finder-preferences` (`MAK4_CONFIG_DIR`, then `$XDG_CONFIG_HOME/mak4`) |
+| Configuration | `config/panel.json`, `config/menubar.json`, `config/icons.tsv` | Default panel layout, menu bar rules and macOS-to-KDE icon mapping |
+| KDE sources | `vendor/` | Upstream Oxygen theme and KDE reference sources |
+| Build and research | `build/` (including test rasters in `build/assets/` and manuals in `build/man/`), `~/Library/mak4-re/`, `~/ghidra_scripts/` | Local build outputs, persistent Ghidra/`ipsw` research workspace (`$MAK4_RESEARCH`) and Ghidra scripts |
 
 Source layout:
 
@@ -140,8 +145,8 @@ Source layout:
 
 Active development. The Plasma panel, native menu bar retirement, KDE window
 buttons, theme switching and Dolphin-style Finder previews are ready for daily
-use on tested builds. Remaining work is tracked in [todo/dock.md](todo/dock.md)
-(Dock retirement) and [todo/overview.md](todo/overview.md) (KWin overview blur).
+use on tested builds. Remaining work is tracked in [docs/todo/dock.md](docs/todo/dock.md)
+(Dock retirement) and [docs/todo/overview.md](docs/todo/overview.md) (KWin overview blur).
 
 Injection is fail-closed: on an untested macOS build or mismatched `Image UUID`,
 hooks refuse to load instead of writing into unknown addresses.
@@ -149,7 +154,7 @@ hooks refuse to load instead of writing into unknown addresses.
 ## Documentation
 
 - [Getting Started](docs/Overviews/Getting-Started.md): first-time setup, architecture overview and daily workflow
-- [Architecture](ARCHITECTURE.md): process boundaries, IPC dataflows, invariants and source map
+- [Architecture](docs/ARCHITECTURE.md): process boundaries, IPC dataflows, invariants and source map
 - [Themes and Config](docs/Overviews/Themes.md): Plasma themes, icon theming, folder artwork and `panel.json`
 - [docs/Home.md](docs/Home.md): full documentation index
 - [docs/Commands/Mak4.md](docs/Commands/Mak4.md): every command (`man mak4`)
@@ -159,8 +164,8 @@ hooks refuse to load instead of writing into unknown addresses.
 
 Issues and pull requests are welcome for C modules, own-process tests, Plasma
 themes, documentation and macOS build ports. Start with
-[CONTRIBUTING.md](CONTRIBUTING.md), read [AI_POLICY.md](AI_POLICY.md) before
-submitting, and check [todo/starter.md](todo/starter.md) for self-contained
+[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md), read [docs/AI_POLICY.md](docs/AI_POLICY.md) before
+submitting, and check [docs/todo/starter.md](docs/todo/starter.md) for self-contained
 entry points.
 
 ## Uninstall
@@ -170,6 +175,7 @@ mak4 0
 mak4 -t --icons 0
 P=$(brew --prefix)      # or the PREFIX you installed to
 rm -rf "$P/bin/mak4" "$P/libexec/mak4" "$P/share/mak4" "$P"/share/man/man*/mak4*
+rm -rf ~/.config/mak4 ~/.local/share/mak4    # settings, themes and assets
 ```
 
 To restore Library Validation and turn SIP back on, run:

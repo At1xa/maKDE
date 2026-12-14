@@ -47,7 +47,7 @@ owned by a preceding runtime version. The replacement itself creates no
 wallpaper layers, filters, notification listener or Dock-owner process watch.
 Retirement restores the owned fade hooks and unloads after callbacks drain.
 
-**make test-overview-wallpaper AUTO_INSTALL=0** checks previous-owner
+**make test-overview-wallpaper** checks previous-owner
 retirement and verifies native wallpaper filters and sublayers stay unchanged.
 The fixture uses an isolated fade channel and only its own QuartzCore objects.
 

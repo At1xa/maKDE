@@ -60,7 +60,6 @@
 | [Window Buttons](Overviews/Window-Buttons.md) | Oxygen close, minimize and zoom buttons in AppKit windows |
 | [Reclaim](Tools/Reclaim.md) | Release injection mappings after native worker exit |
 | [Reveal Recipient](Tools/Reveal-Recipient.md) | Check fullscreen reveal delivery outside a tile |
-| [Source Audit](Tools/Source-Audit.md) | Count production code and locate repeated source fragments |
 | [Tests](Tools/Tests.md) | Run and write the tests |
 | [Dock Allocation](Internals/Dock-Allocation.md) | Refuse native strip objects before allocation |
 | [Dock Minimize](Internals/Dock-Minimize.md) | Animate windows toward replacement panel icons |

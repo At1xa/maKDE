@@ -71,7 +71,7 @@ checks, null block, epilogue, mode load, capture stores and routine prologues).
 
 ## Verification
 
-- **make test-suite AUTO_INSTALL=0**: Checks travel arithmetic, instruction
+- **make test-suite**: Checks travel arithmetic, instruction
   admission and context teardown across own-process fixtures (`tests/menu-context.c`).
 - **make test-panel-source-reveal**, **make test-panel-toolbar-hold** and
   **make test-panel-new-space**: Live fullscreen reveal and three-second
@@ -82,7 +82,7 @@ checks, null block, epilogue, mode load, capture stores and routine prologues).
 Inspect companion placements around a fullscreen reveal:
 
 ```sh
-scripts/windowserver outputs-trace
+scripts/windowserver.lua outputs-trace
 ```
 
 ## See Also

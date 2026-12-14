@@ -2,7 +2,7 @@ Logical status-item identity and server-window ownership.
 
 macOS status items can live in a real WindowServer window or a synthetic AppKit
 scene window, so **mak4** tracks logical items separately from window IDs.
-Run **make test-status-lifecycle AUTO_INSTALL=0** to inspect retirement and restoration in
+Run **make test-status-lifecycle** to inspect retirement and restoration in
 an isolated process.
 
 Status discovery must distinguish logical items from server windows.
@@ -22,8 +22,8 @@ can discard its fallback sources.
 
 ## Verification
 
-- **make test-status-lifecycle AUTO_INSTALL=0**: Exercises custom and scene status-item lifecycle, retirement and restoration (`tests/status-lifecycle.m`).
-- **make test-status-banner AUTO_INSTALL=0**: Checks Control Center scene placement and banner retire guards (`tests/status-banner.m`).
+- **make test-status-lifecycle**: Exercises custom and scene status-item lifecycle, retirement and restoration (`tests/status-lifecycle.m`).
+- **make test-status-banner**: Checks Control Center scene placement and banner retire guards (`tests/status-banner.m`).
 
 On SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`, the 512-byte range
 starting at `0x185ca96cc` (SHA-256

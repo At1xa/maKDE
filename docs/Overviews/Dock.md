@@ -12,16 +12,11 @@ Dock checks in `com.apple.dock.server` and serves MIG IDs `0x178f4–0x17927`
 through `MSHCreateMIGServerSource` (queue limit 1024, startup notification
 `0x4b0`, synchronous replies use request ID+100).
 
-While the panel runs, `src/dock/server-handoff.c` moves the server receive
-right to `mak4-dockd`.
-The daemon handles registration and labels directly and forwards other requests
-to a private Dock source.
-Synchronous requests use a separate reply port for guarded client reply rights.
-
-On shutdown, the daemon returns the receive right, Dock restores port-set
-membership and broadcasts `0x4b0`, and the runtime stays loaded until return.
-An unexpected daemon exit destroys the receive right; the panel restarts Dock
-and daemon up to three times per run.
+`com.apple.dock.server` stays in Dock while the panel runs so caller Mach audit
+tokens remain intact.
+`src/dock/server-handoff.c` retains the handoff control verb for `mak4-dockd`.
+When handed off, the daemon handles registration and labels directly and
+forwards other requests to a private Dock source.
 Run `dock-call PORT server-status` to inspect the current holder.
 
 Wire sizes:
@@ -72,7 +67,7 @@ Fields are `name`, `command` (2 app, 1 window), `tag` (flattened index), `mark`
 
 Commands reach `_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:`
 with modifier flags 0; modal apps answer `-50`.
-Run **make test-dock-menu AUTO_INSTALL=0** to test Dock menu decoding in-process.
+Run **make test-dock-menu** to test Dock menu decoding in-process.
 
 ### Panel access and closed apps
 
@@ -144,16 +139,16 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 
 ### Verification
 
-- **make test-dock-retirement-live AUTO_INSTALL=0**: Drives a dedicated
+- **make test-dock-retirement-live**: Drives a dedicated
   TextEdit instance via Accessibility (`tests/dock-retirement-client.c`).
   Checks ordered-out strip, zero rect, tile refusal, minimize completion,
   fullscreen round trip and restoration; writes `build/probe/dock-retirement/`.
-- **make test-dock-minimize-live AUTO_INSTALL=0**: Drives a dedicated
+- **make test-dock-minimize-live**: Drives a dedicated
   TextEdit instance through Accessibility (`--minimize-only`) to check
   minimize and restore window state while Dock is retired.
-- **make build/dock-lifecycle-probe.dylib AUTO_INSTALL=0**: Read-only census
+- **make build/dock-lifecycle-probe.dylib**: Read-only census
   writing `build/probe/dock-retirement/census.txt`.
-- **make build/dock-order-probe.dylib AUTO_INSTALL=0**: Logs strip ordering
+- **make build/dock-order-probe.dylib**: Logs strip ordering
   calls to `build/probe/dock-retirement/order.txt`.
 
 ## See Also

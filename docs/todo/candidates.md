@@ -4,7 +4,7 @@ Dependencies under replacement review and proposed tools.
 
 This document separates current dependencies to examine from possible replacements
 and additions. Nothing listed as a candidate is selected or installed by this
-review. todo/dependencies records dependencies retained for now,
+review. [Retained dependencies](dependencies.md) records dependencies retained for now,
 including Ghidra, `ipsw` and Java research tools, C/POSIX, KDE artwork, Git and make.
 Apple-specific platform frameworks remain outside this review's scope.
 Native menu-bar retirement remains the priority.
@@ -17,11 +17,11 @@ Native menu-bar retirement remains the priority.
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
 | pkg-config interface | Compiler/linker flags for `librsvg-2.0`, `cairo`, and `libav*` | Review current usage |
-| librsvg | Rasterize theme SVG artwork in [kde-svg.c](../src/kde-svg.c) and [icon-export.c](../src/icon-export.c) | Review current usage |
+| librsvg | Rasterize theme SVG artwork in [kde-svg.c](../../src/kde-svg.c) and [icon-export.c](../../src/icon-export.c) | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
-See [preview](../src/finder/preview.c), [icon-cache](../src/icon-cache.c),
-[mak4](../src/mak4.c) and [installer](../src/install.c).
+See [preview](../../src/finder/preview.c), [icon-cache](../../src/icon-cache.c),
+[mak4](../../src/mak4.c) and [installer](../../src/install.c).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
 been fully audited. Host-provided portable tools are listed by upstream name;
@@ -50,8 +50,8 @@ installation and test glue.
 
 ### zlib
 
-**Current reason:** [icon-cache](../src/icon-cache.c) calls zlib from
-C to read/write compressed restore backups, and [kde-svg](../src/kde-svg.c)
+**Current reason:** [icon-cache](../../src/icon-cache.c) calls zlib from
+C to read/write compressed restore backups, and [kde-svg](../../src/kde-svg.c)
 reads `.svgz` artwork through it. Restore accepts gzip backups and
 checks decompression completion and size limits.
 
@@ -71,7 +71,7 @@ feature. For example, a folder containing movies can show miniature frames from
 those movies on its folder icon. FFmpeg is not involved in panel rendering,
 menu-bar replacement, tray icons, animation, screen recording or video playback.
 
-[preview](../src/finder/preview.c) first checks its thumbnail cache. For an uncached
+[preview](../../src/finder/preview.c) first checks its thumbnail cache. For an uncached
 video, it asks macOS Quick Look for a thumbnail. Only if that fails and the file
 is recognized as video does it run FFmpeg. It extracts one frame, scales it to the
 thumbnail bounds and returns PNG bytes. When available, ffprobe supplies duration
@@ -167,7 +167,7 @@ user-process injection library. The inspected upstream
 selects `ARCHS = x86_64` and x86-specific disassembler settings, with x86/ACID32
 valid architectures; it does not establish an Apple-silicon arm64e target.
 
-Mak4's [loader](../src/inject/inject.c) uses Mach task access, remote memory,
+Mak4's [loader](../../src/inject/inject.c) uses Mach task access, remote memory,
 an arm64e bootstrap and authenticated target-process calls. Its restoration and
 generation lifetime contracts are part of that user-process architecture.
 The inference from the architecture mismatch is that Lilu cannot replace this
@@ -181,7 +181,7 @@ code would require separate license/ABI review and a narrowly demonstrated need.
 
 ### pkg-config interface
 
-**Current reason:** The [Makefile](../Makefile) queries `pkg-config` for
+**Current reason:** The [Makefile](../../Makefile) queries `pkg-config` for
 `librsvg-2.0`, `cairo`, and FFmpeg compiler/linker flags. This avoids embedding their complete
 include/library layout in our build rules.
 
@@ -197,7 +197,7 @@ package replacement. Librarian is incompatible, so is not a direct substitute.
 
 ### librsvg
 
-**Current reason:** [kde-svg.c](../src/kde-svg.c) and [icon-export.c](../src/icon-export.c) rasterize
+**Current reason:** [kde-svg.c](../../src/kde-svg.c) and [icon-export.c](../../src/icon-export.c) rasterize
 recolored/filtered upstream SVG artwork into shipped PNGs. This is asset generation, not panel-frame rendering.
 
 **C:** QtSvg 6.12, which the Qt exporters already link, was tried as the
@@ -253,7 +253,7 @@ flashcards and presentation/web frameworks are outside this consideration.
 | [spp](https://github.com/trufae/spp) | Template preprocessor if an actual shared-source generation need arises; none identified. |
 | [alt](https://github.com/radare/alt) | Language/AST experiment; no established need in native contract analysis. |
 | [dietline](https://github.com/radare/radare2/blob/master/libr/cons/dietline.c), srw (see suckless catalog) | Relevant only to a future interactive research CLI; current tools are command-oriented. |
-| [bug](https://vicerveza.homeunix.net/~viric/soft/bug/) | Task tracking overlap; retain `todo/` as the authoritative remaining-work list. Upstream was unavailable during review. |
+| [bug](https://vicerveza.homeunix.net/~viric/soft/bug/) | Task tracking overlap; retain `docs/todo/` as the authoritative remaining-work list. Upstream was unavailable during review. |
 | [slpm](https://github.com/radare/slpm) | No verified replacement for pinned Homebrew packages on macOS arm64. |
 | [sup](https://oldgit.suckless.org/sup/) | No established replacement for current reversible macOS elevation/session contracts. |
 | [tiv](https://github.com/radare/tiv) | Optional terminal image inspection; its GDK-based viewer adds dependencies and does not establish visual correctness. |
@@ -261,6 +261,6 @@ flashcards and presentation/web frameworks are outside this consideration.
 
 ## SEE ALSO
 
-[Retained dependencies](dependencies.md), [implementation map](../docs/Overviews/Implementation.md),
-[research index](../docs/Overviews/Research-Index.md),
+[Retained dependencies](dependencies.md), [implementation map](../Overviews/Implementation.md),
+[research index](../Overviews/Research-Index.md),
 [remaining work](README.md).

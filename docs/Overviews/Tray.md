@@ -3,7 +3,7 @@ Tray rendering and interaction.
 The panel system tray draws macOS status items and Control Center icons in a
 KDE grid next to the clock, keeping clicks and popups working.
 Run **mak4 -v -p -s** to inspect retired status windows and
-**make test-suite AUTO_INSTALL=0** (including `tests/tray-grid.c` and
+**make test-suite** (including `tests/tray-grid.c` and
 `tests/tray-expander.c`) to check tray layout.
 
 ## Component ownership

@@ -2,7 +2,7 @@ Finder folder icon factories and bitmap records.
 
 ## Synopsis
 
-**make test-suite AUTO_INSTALL=0**
+**make test-suite**
 
 ## Description
 
@@ -88,10 +88,6 @@ the source.
 - `src/finder/preview.c`, `src/finder/preview.h`: Folder factory hooks, artwork caching, image resampling and live folder previews.
 
 - `src/icon-bitmap.c`: IconFoundation bitmap header parsing and RGBA unpacking.
-
-## Exit Status
-
-**make test-suite AUTO_INSTALL=0** exits zero on success and nonzero on failure.
 
 ## See Also
 

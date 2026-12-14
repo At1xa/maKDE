@@ -38,7 +38,7 @@ The WindowServer runtime makes no client display requests.
 
 ## Verification
 
-**make test-suite AUTO_INSTALL=0** runs `tests/menu-status-code.c`.
+**make test-suite** runs `tests/menu-status-code.c`.
 The test checks output and busy guards, update order, appearance, visibility and missing links.
 The suite also verifies own-process execution across reinstall and removal.
 The callbacks in this own-process fixture replace native routines.

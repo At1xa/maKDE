@@ -8,7 +8,8 @@ See [Mak4](../Commands/Mak4.md).
 
 `src/buttons/export.c` follows the Oxygen window decoration of KDE 4.11.
 The program renders each button at 22 points in five states, light and dark, at two scales.
-The images are committed under `assets/buttons`.
+The images are exported into `~/.local/share/mak4/assets/buttons/`;
+offline tests render the images into `build/assets/buttons/`.
 
 ### Controller
 
@@ -60,7 +61,7 @@ mak4 therefore keeps the runtime and does not patch catalogs.
 
 ## Files
 
-- `assets/buttons/`: The button images, named `KIND_STATE[_dark]@SCALEx.png`.
+- `~/.local/share/mak4/assets/buttons/`: The button images, named `KIND_STATE[_dark]@SCALEx.png`.
 
 - `build/window-buttons.dylib`: The runtime.
 

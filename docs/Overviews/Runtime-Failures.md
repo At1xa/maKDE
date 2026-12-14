@@ -2,7 +2,7 @@ Panel and menu-bar failure recovery contracts.
 
 When startup, transport, rendering or hook replacement fails, **mak4** keeps
 working state intact and rolls back partial changes.
-Run **make test AUTO_INSTALL=0** to check these contracts offline.
+Run **make test** to check these contracts offline.
 Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 
 ## Panel and startup
@@ -137,9 +137,9 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 
 ## Verification
 
-Run **make test AUTO_INSTALL=0** for filter-chain, status-record, wrapper,
+Run **make test** for filter-chain, status-record, wrapper,
 windowless-render and receiver-cancellation checks.
-Run **make test-panel-gpu AUTO_INSTALL=0** to compare QuartzCore GPU composition
+Run **make test-panel-gpu** to compare QuartzCore GPU composition
 against the KWin backdrop pipeline.
 
 ## Files
@@ -156,4 +156,4 @@ against the KWin backdrop pipeline.
 - [Getting Started](Getting-Started.md)
 - [Implementation](Implementation.md)
 - [Status Items](Status-Items.md)
-- [remaining work](../../todo/README.md)
+- [remaining work](../todo/README.md)

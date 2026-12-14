@@ -47,7 +47,7 @@ registration or allocation fails, or the block is NULL.
 
 ## Tests
 
-**make test-status-notice-live AUTO_INSTALL=0** creates and removes an
+**make test-status-notice-live** creates and removes an
 own-process status item and receives native list notifications.
 An ordinary own-process window produces no status notification.
 The fixture checks burst coalescing, cancellation, restart and callback lifetime.

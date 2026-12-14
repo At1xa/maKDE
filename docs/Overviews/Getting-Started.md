@@ -28,9 +28,9 @@ See [Mak4](../Commands/Mak4.md) for supported macOS builds, commands and options
   the panel.
   See [Menu Ownership](Menu-Ownership.md) and [Terms](Terms.md).
 
-- **Themes and configuration**: Oxygen is the bundled default theme.
+- **Themes and configuration**: Oxygen is the default theme, installed into `~/.local/share/mak4/` on first run.
   **mak4 -t** switches Plasma themes, icon themes and colour schemes without
-  recompiling, and updates `~/Library/Application Support/mak4/panel.json`.
+  recompiling, and updates `~/.config/mak4/panel.json`.
   See [Themes](Themes.md) and [Mak4](../Commands/Mak4.md).
 
 - **Offline core and exporters**: Pure-C layout, hashing and icon models build
@@ -40,15 +40,15 @@ See [Mak4](../Commands/Mak4.md) for supported macOS builds, commands and options
 
 ## Use Cases
 
-- **Full KDE desktop**: Run **mak4 1** to enable the Plasma panel, native menu
-  bar and Dock strip retirement, KDE window buttons and Finder folder previews.
-  Run **mak4 0** to restore native macOS surfaces.
+- **Saved desktop**: Run **mak4 1** to start the modules saved in
+  `~/.config/mak4/modules`.
+  Run **mak4 0** to stop active modules and restore native macOS; the selection stays.
 
 - **Single-surface toggles**: Enable individual modules with `-p`, `-m`, `-d`,
   `-b`, `-f` or `-t --icons`.
   Each surface runs independently without forcing every system hook on.
 
-- **Offline asset export and testing**: Run `make test AUTO_INSTALL=0` or invoke
+- **Offline asset export and testing**: Run `make test` or invoke
   exporters such as **panel-export**, **tasks-export**, **buttons-export** and
   **icon-export** without changing live state.
 
@@ -58,7 +58,7 @@ Run the own-process test suite to verify builds and contracts without touching
 the live desktop or installing binaries:
 
 ```sh
-make test AUTO_INSTALL=0
+make test
 ```
 
 Inspect the live desktop without changing state:

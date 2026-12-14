@@ -3,8 +3,8 @@ Performance constraints and measurement commands.
 **mak4** keeps **mak4 1** and **mak4 0** within a 500 ms budget.
 Drawing and reveal frames avoid file reads, window enumeration and surface
 rebuilds.
-Run **make test AUTO_INSTALL=0** for offline safeguards, or
-**make test-performance AUTO_INSTALL=0** to check timed test-suite budgets.
+Run **make test** for offline safeguards, or
+**make test-performance** to check timed test-suite budgets.
 
 Drawing uses cached artwork and text; no file reads, application queries or global
 window enumeration belong in drawing or per-frame reveal updates.
@@ -130,9 +130,9 @@ fallback; the launcher reaps its direct child before returning failure.
 Control Centre and input-agent icon changes run concurrently. The command waits
 for both owners before recording the selected icons and reporting success.
 
-**make test-performance AUTO_INSTALL=0** verifies own-process runtime-unload,
+**make test-performance** verifies own-process runtime-unload,
 lifetime, preview and status-launch execution budgets.
-**make test-performance-live AUTO_INSTALL=0** verifies live fullscreen reveal
+**make test-performance-live** verifies live fullscreen reveal
 and live menu and injection tests within their time budgets.
 **luajit scripts/bench-mak4.lua** benchmarks native **mak4 0** against active **mak4 1** footprint, CPU, wakeups, and toggle latency.
 The benchmark tracks `MenuBarAgent`, `DockHelper`, and `TextInputMenuAgent` alongside core system processes.

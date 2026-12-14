@@ -2,7 +2,7 @@ Check fullscreen reveal delivery outside a tile.
 
 ## Synopsis
 
-**make test-panel-new-space AUTO_INSTALL=0**
+**make test-panel-new-space**
 
 **build/reveal-recipient-probe** *command* [*argument ...*]
 
@@ -29,12 +29,6 @@ wake-up after canonical reveal changes. The panel subscribes to that wake-up
 and reads the current reveal through the admitted server request.
 Apple's coordinated fullscreen notifications still target tile connections;
 the bridge supplies the non-tile recipient path.
-
-## Exit Status
-
-Zero means the command succeeded, reveal notifications arrived and outputs
-stayed retired at the two censuses. Command failure, no notification,
-registration failure or a native output returns nonzero.
 
 ## Caveats
 

@@ -80,10 +80,10 @@ imports, code pages and Dock insets synchronously before unloading
 
 ## Validation
 
-- **make test-tiling-reserve AUTO_INSTALL=0**: Verifies reserve parsing,
+- **make test-tiling-reserve**: Verifies reserve parsing,
   ARM64 pattern admission against the local WindowManager binary, inactive
   status formatting and fail-closed rejection outside WindowManager.
-- **make test-server-settings AUTO_INSTALL=0**: Checks `overview-tiling`
+- **make test-server-settings**: Checks `overview-tiling`
   setting generation and forwarding.
 
 ## Files

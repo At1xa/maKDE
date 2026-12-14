@@ -2,13 +2,13 @@ Run and write the tests.
 
 ## Synopsis
 
-**make test** [**AUTO_INSTALL=0**]
+**make test**
 
-**make** *target* [**AUTO_INSTALL=0**]
+**make** *target*
 
 ## Description
 
-Run **make test AUTO_INSTALL=0** to check shipped product contracts in isolated
+Run **make test** to check shipped product contracts in isolated
 processes without installing or touching the live desktop.
 **make test** stops at the first failure.
 Live desktop checks stay in explicit targets below.
@@ -21,12 +21,10 @@ After a failure, make waits for running fixtures and returns nonzero.
 
 A test is one program in `tests/` calling one module's functions.
 No test writes an image or report for later inspection.
-A build installs mak4 when `build/.install-prefix` exists; **AUTO_INSTALL=0**
-prevents installation.
 
 ### Execution budgets
 
-**make test-performance AUTO_INSTALL=0** builds own-process fixtures, then
+**make test-performance** builds own-process fixtures, then
 checks monotonic wall-time budgets:
 
 - `test-runtime-unload`: 5 seconds.
@@ -34,7 +32,7 @@ checks monotonic wall-time budgets:
 - `test-status-order-runtime test-window-events`: 2 seconds.
 - `test-status-launch`: 0.10 seconds.
 
-**make test-performance-live AUTO_INSTALL=0** checks live targets with the
+**make test-performance-live** checks live targets with the
 installed panel running:
 
 - `test-panel-reveal` (also `test-panel-fullscreen`): 10 seconds.
@@ -99,16 +97,16 @@ Panel row: 1 passed, 1 failed
   `tests/popup-hold.m` and `tests/popup-menu.m` check popup placement and
   top and bottom orientation.
 
-- **make test-manuals**: Builds `man/` from `docs/` when `quire` is installed,
-  checks `man/` with mandoc, and runs `quire check`; skips cleanly when `quire`
-  is absent.
+- **make test-manuals**: Stages the manuals quire generates from `docs/` into
+  `build/man/`, checks the manuals with mandoc, and runs `quire check`; skips cleanly
+  when `quire` is absent.
 
 - **make test-objc-free**: Rejects Objective-C metadata and unreadable objects
   in converted unloadable runtime objects.
 
 Shipped tooling and tests use C, minimal Objective-C, assembly and pure LuaJIT
 (`scripts/proc.lua`), without shell scripts, Ruby or `system()`.
-**make test-language-policy AUTO_INSTALL=0** (`tests/language-policy.lua`) enforces
+**make test-language-policy** (`tests/language-policy.lua`) enforces
 that policy across the repository.
 
 - **make test-suite**: Runs all pure-C, LuaJIT and manual contract tests,
@@ -178,23 +176,19 @@ Only the user accepts live behavior; a passed live suite is not acceptance.
 
 - `build/probe/`: Output of local probes.
 
-## Exit Status
-
-**make test** exits nonzero when any test fails.
-
 ## Examples
 
 Run own-process tests without installing:
 
 ```sh
-make test AUTO_INSTALL=0
+make test
 ```
 
 Run one target or check own-process performance budgets:
 
 ```sh
-make test-panel-host AUTO_INSTALL=0
-make test-performance AUTO_INSTALL=0
+make test-panel-host
+make test-performance
 ```
 
 ## See Also

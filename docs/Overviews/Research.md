@@ -2,21 +2,21 @@ Exact-build native analysis with Ghidra, ipsw and LuaJIT wrappers.
 
 ## Synopsis
 
-`scripts/reverse setup|extract|ui`
+`scripts/reverse.lua setup|extract|ui`
 
-`scripts/reverse index [TARGET ...] [--analysis-seconds N] [--overwrite]`
+`scripts/reverse.lua index [TARGET ...] [--analysis-seconds N] [--overwrite]`
 
-`scripts/reverse mcp [PROJECT] [--port N] [--allow-scripting]`
+`scripts/reverse.lua mcp [PROJECT] [--port N] [--allow-scripting]`
 
-`scripts/reverse sym SYMBOL [IMAGE]`
+`scripts/reverse.lua sym SYMBOL [IMAGE]`
 
-`scripts/reverse disass TARGET VADDR_OR_SYMBOL [--cache]`
+`scripts/reverse.lua disass TARGET VADDR_OR_SYMBOL [--cache]`
 
-`scripts/reverse objc TARGET [CLASS]`
+`scripts/reverse.lua objc TARGET [CLASS]`
 
-`scripts/reverse ipsw [ARG ...]`
+`scripts/reverse.lua ipsw [ARG ...]`
 
-`scripts/reverse analyze|decompile|symbols|label TARGET [ARGUMENT ...]`
+`scripts/reverse.lua analyze|decompile|symbols|label TARGET [ARGUMENT ...]`
 
 ## Description
 
@@ -39,16 +39,16 @@ verifies and extracts the pinned archives (`java`, `ghidra` 12.2, `reva` and
 
 ### Wrappers and evidence
 
-- `scripts/reverse setup` and `extract`: Installs pinned tools, configures
+- `scripts/reverse.lua setup` and `extract`: Installs pinned tools, configures
   `__swiftcall`, extracts dyld cache images via `ipsw dyld extract` (with
   `ExportDyld.java` fallback) and thins universal binaries via `xcrun lipo`.
 
-- `scripts/reverse index`: Imports and analyzes targets into
+- `scripts/reverse.lua index`: Imports and analyzes targets into
   `mak4_<OSBUILD>.gpr`, skipping targets already imported unless `--overwrite`
   is given. Runs `DisableSlowAnalyzers.java` before analysis and
   `ApplySwiftABI.java` afterward.
 
-- `scripts/reverse sym`, `disass` and `objc`: Runs `ipsw` under `LC_ALL=C` with
+- `scripts/reverse.lua sym`, `disass` and `objc`: Runs `ipsw` under `LC_ALL=C` with
   clean routing across dyld cache frameworks and standalone binaries. `sym`
   demangles Swift symbols and passes `--` before selector names. `disass` uses
   `-q` by default (or `cache/` with `--cache`) and prepends an `[abi]` line for
@@ -93,7 +93,7 @@ class filters.
 `reverse mcp` serves ReVa headless on `127.0.0.1:8765` (override with `--port N`)
 and defaults to project `mak4_<OSBUILD>`. Analysis groups stay enabled while
 scripting stays disabled unless `--allow-scripting` is passed. Resolve Mach-O
-symbols and imports via `scripts/reverse sym` and pass raw hex addresses to
+symbols and imports via `scripts/reverse.lua sym` and pass raw hex addresses to
 ReVa.
 
 ## Files
@@ -114,28 +114,23 @@ without third-party Lua modules.
 `.quire/config.lua` separates compile dependencies (`upstream`) from research
 tools (`tools`).
 
-## Exit Status
-
-Zero indicates success. Invalid arguments, rejected operations, mismatched UUIDs,
-child failures, malformed responses and analysis errors produce a nonzero status.
-
 ## Examples
 
-`scripts/reverse setup`
+`scripts/reverse.lua setup`
 
-`scripts/reverse extract`
+`scripts/reverse.lua extract`
 
-`scripts/reverse index WindowManager Dock`
+`scripts/reverse.lua index WindowManager Dock`
 
-`scripts/reverse sym '-[NSWindow constrainFrameRect:toScreen:]' AppKit`
+`scripts/reverse.lua sym '-[NSWindow constrainFrameRect:toScreen:]' AppKit`
 
-`scripts/reverse disass WindowManager 0x10047a85c`
+`scripts/reverse.lua disass WindowManager 0x10047a85c`
 
-`scripts/reverse objc SkyLight`
+`scripts/reverse.lua objc SkyLight`
 
-`scripts/reverse mcp`
+`scripts/reverse.lua mcp`
 
-`scripts/reverse decompile SkyLight 0x185e08bdc`
+`scripts/reverse.lua decompile SkyLight 0x185e08bdc`
 
 ## See Also
 

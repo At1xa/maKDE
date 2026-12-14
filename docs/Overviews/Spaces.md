@@ -2,9 +2,9 @@ Native menu-Space ownership, publication, reveal and fade contracts.
 
 ## Synopsis
 
-`make test-panel-reveal AUTO_INSTALL=0`
+`make test-panel-reveal`
 
-`make test-suite AUTO_INSTALL=0`
+`make test-suite`
 
 ## Description
 
@@ -123,7 +123,7 @@ publication. The driver then exits fullscreen, closes only the temporary documen
 restores the cursor and foreground. The revealed toolbar keeps the panel visible
 without changing the published native menu height.
 
-**make test-panel-toolbar-hold AUTO_INSTALL=0** samples the panel throughout a
+**make test-panel-toolbar-hold** samples the panel throughout a
 three-second hold over the revealed toolbar, then requires the panel to hide.
 The report includes the native WallSpace reveal at hold entry and at the first
 failed sample, distinguishing native hide progression from panel-only movement.
@@ -182,7 +182,7 @@ page's protection, neighbouring bytes and restoration in-process.
 
 ## See Also
 
-- [Panel tasks](../../todo/README.md)
+- [Panel tasks](../todo/README.md)
 - [ownership](Menu-Ownership.md)
 - [Tray](Tray.md)
 - [Status Items](Status-Items.md)

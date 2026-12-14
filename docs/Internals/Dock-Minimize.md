@@ -61,19 +61,19 @@ Exact-build assembly and contract records are in
 
 ## Verification
 
-- **make test-dock-floor-background AUTO_INSTALL=0**: Checks floor replacement, Dock transition contracts and restoration.
+- **make test-dock-floor-background**: Checks floor replacement, Dock transition contracts and restoration.
 
-- **make test-minimize-latency-live AUTO_INSTALL=0**: Runs six cycles for an app launched during retirement and six for an app
+- **make test-minimize-latency-live**: Runs six cycles for an app launched during retirement and six for an app
   with a native tile before retirement. Measures actual window disappearance,
   rejects instant disappearance and checks consistent completion timing.
   Restores Dock retirement, the foreground app and disposable window state.
 
-- **make test-dock-minimize-live AUTO_INSTALL=0**: Drives a dedicated TextEdit
+- **make test-dock-minimize-live**: Drives a dedicated TextEdit
   instance via Accessibility (`tests/dock-retirement-client.c --minimize-only`)
   to check minimized state, WindowServer onscreen state and restored
   button visibility.
 
-- **make test-dock-retirement-live AUTO_INSTALL=0**: Drives a dedicated TextEdit
+- **make test-dock-retirement-live**: Drives a dedicated TextEdit
   instance via Accessibility (`tests/dock-retirement-client.c`) to check Dock
   strip retirement, tile refusal and restoration through minimize and fullscreen
   transitions.
@@ -84,7 +84,7 @@ Exact-build assembly and contract records are in
 
 - `src/panel/minimize-targets.h`, `src/panel/panel-host.c`: Painted task-icon geometry and publication.
 
-- `scripts/minimize-latency`: Live fixture orchestration in LuaJIT.
+- `scripts/minimize-latency.lua`: Live fixture orchestration in LuaJIT.
 
 ## See Also
 

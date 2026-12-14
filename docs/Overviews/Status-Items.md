@@ -34,7 +34,7 @@ Unfinished work follows implementation order.
    Host restart rebinds from published owner metadata, including windowless
    owners.
 
-   Run **make test-status-transport-app AUTO_INSTALL=0** to test task-inserted
+   Run **make test-status-transport-app** to test task-inserted
    rights, pixel-carried return capabilities, dead endpoints and fresh owners
    without named registration.
 
@@ -51,9 +51,9 @@ A full owner control queue leaves host layouts uncommitted and schedules one
 delayed retry per endpoint; input actions are never replayed.
 Deferred pixel rejections coalesce into an owner-wide invalidation.
 
-- **make test-suite AUTO_INSTALL=0**: Runs `tests/status-transport.c` for sandboxed transport checks.
+- **make test-suite**: Runs `tests/status-transport.c` for sandboxed transport checks.
   The test suite verifies authenticated layout, input, handshakes, endpoint replacement, queue pressure and rejected frames.
-- **make test-status-transport-app AUTO_INSTALL=0**: Loads the AppKit runtime
+- **make test-status-transport-app**: Loads the AppKit runtime
   after sandboxing; checks windowless pixel publication, actions, event masks,
   accessibility, menu cancellation and native restoration.
 
@@ -102,10 +102,10 @@ accessibility opens one popup.
 7. [ ] **Interim paths and C migration.** Delete hosted windows and obsolete
    layout protocols once all owners are covered, keeping native Mission Control
    fade transactions.
-   Move touched logic from `src/menubar/status.c`, `src/panel/panel-host.c`
-   and `src/icons.c` into C modules with plain headers.
+   Move touched logic from `src/menubar/status.c` and `src/panel/panel-host.c`
+   into C modules with plain headers.
    Eliminate the separate overview blur producer through
-   [overview work](../../todo/overview.md).
+   [overview work](../todo/overview.md).
 8. [ ] **Compatibility acceptance.** Complete drag reordering, drag removal,
    custom accessibility, keyboard traversal and VoiceOver acceptance after
    producer retirement and performance work.
@@ -123,7 +123,7 @@ Never call CG or SLS client display APIs from WindowServer.
 Before live changes, run `pgrep -fl 'panel-items panel'` and clear inherited
 `MAK4_PEAK`, `MAK4_MENU_CONFIG`, `MAK4_MENUBAR_RC`, `MAK4_ICONS_RC` and
 `MAK4_NO_RELAUNCH`.
-For each runtime change run focused regressions, `make test AUTO_INSTALL=0`,
+For each runtime change run focused regressions, `make test`,
 `make install`, installed `mak4 -p 0` and `mak4 -p 1`, and
 `/opt/homebrew/libexec/mak4/build/panel-items status`.
 See [runtime failure contracts](Runtime-Failures.md).
@@ -131,7 +131,7 @@ See [runtime failure contracts](Runtime-Failures.md).
 ## See Also
 
 - [Getting Started](Getting-Started.md)
-- [Panel checklist](../../todo/README.md)
+- [Panel checklist](../todo/README.md)
 - [architecture](Implementation.md)
 - [native ownership](Menu-Ownership.md)
 - [Space lifecycle](Spaces.md)

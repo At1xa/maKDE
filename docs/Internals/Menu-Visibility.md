@@ -64,7 +64,7 @@ The values with the stub equal the values with the Apple outputs.
 
 ## Verification
 
-**make test-suite AUTO_INSTALL=0** checks `tests/menu-status-code.c` and
+**make test-suite** checks `tests/menu-status-code.c` and
 own-process WindowServer continuation contracts without native outputs or
 WindowServer requests.
 

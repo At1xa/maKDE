@@ -24,7 +24,7 @@ producer hooks. Instruction admission remains separate from image admission.
 
 ## Verification
 
-**make test-image-uuid AUTO_INSTALL=0** covers matching UUIDs, all truncated
+**make test-image-uuid** covers matching UUIDs, all truncated
 fixture lengths, mismatches, duplicate UUIDs and invalid command sizes or counts.
 
 The native gate and companion probes exercise admission against the installed
