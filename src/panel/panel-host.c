@@ -190,7 +190,7 @@ struct host_config {
 };
 
 struct host_state {
-	id root, presentation_key, configuration, model, badges;
+	id root, configuration, model, badges;
 	unsigned badge_restarts;
 	id windows, screens;
 	struct mak4_space_target *space_targets;
@@ -256,6 +256,11 @@ struct host_state {
 	struct panel_popup_replay popup_replay;
 	id session_menu;
 	struct host_config config;
+	/* The poses last given to the background, valid when poses_presented.
+	 */
+	double *presented_poses;
+	size_t presented_count;
+	BOOL poses_presented;
 };
 
 struct c_ivar {
@@ -347,30 +352,20 @@ typedef struct host_state HS;
 typedef struct mak4_space_target SPT;
 typedef struct mak4_panel_motion PM;
 typedef struct mak4_weak MW;
-static const uint16_t host_slot_offs[] = { offsetof(HS, root),
-                                           offsetof(HS, presentation_key),
-                                           offsetof(HS, configuration),
-                                           offsetof(HS, model),
-                                           offsetof(HS, windows),
-                                           offsetof(HS, screens),
-                                           offsetof(HS, background),
-                                           offsetof(HS, space_topology),
-                                           offsetof(HS, fallback_items),
-                                           offsetof(HS, tray_layout),
-                                           offsetof(HS, current_panels),
-                                           offsetof(HS, fs_pool),
-                                           offsetof(HS, status_pending),
-                                           offsetof(HS, observers),
-                                           offsetof(HS, space_coverage),
-                                           offsetof(HS, tray_surfaces),
-                                           offsetof(HS, menu_surfaces),
-                                           offsetof(HS, tray_pixels),
-                                           offsetof(HS, owner_exits),
-                                           offsetof(HS, status_rebinds),
-                                           offsetof(HS, unoccluded_windows),
-                                           offsetof(HS, fade_sources),
-                                           offsetof(HS, source_layouts),
-                                           offsetof(HS, elig_cache) };
+static const uint16_t host_slot_offs[] = {
+	offsetof(HS, root),           offsetof(HS, configuration),
+	offsetof(HS, model),          offsetof(HS, windows),
+	offsetof(HS, screens),        offsetof(HS, background),
+	offsetof(HS, space_topology), offsetof(HS, fallback_items),
+	offsetof(HS, tray_layout),    offsetof(HS, current_panels),
+	offsetof(HS, fs_pool),        offsetof(HS, status_pending),
+	offsetof(HS, observers),      offsetof(HS, space_coverage),
+	offsetof(HS, tray_surfaces),  offsetof(HS, menu_surfaces),
+	offsetof(HS, tray_pixels),    offsetof(HS, owner_exits),
+	offsetof(HS, status_rebinds), offsetof(HS, unoccluded_windows),
+	offsetof(HS, fade_sources),   offsetof(HS, source_layouts),
+	offsetof(HS, elig_cache)
+};
 #define PREFIX(s, p) ((s) && MSG1(BOOL, (s), "hasPrefix:", id, STR(p)))
 #define IDX_OF(a, o)                                                     \
         ((a) ? MSG1(unsigned long, (a), "indexOfObjectIdenticalTo:", id, \
@@ -853,29 +848,44 @@ append_placement(id list, id window, CGRect frame, id scale, id spacing,
 	CFRelease(p);
 	return YES;
 }
-static id
-format_presentation_key(const double *poses, size_t count)
+/* Poses match to the micro-unit, and agree on which panels are raised. */
+static BOOL
+host_poses_presented(HS *s, const double *poses, size_t count)
 {
-	char buf[1024], *out = buf;
-	size_t cap = sizeof(buf), i, len = 0;
-	int n;
-	id key;
-	if (!poses || !count)
-		return STR("");
-	if (count > (sizeof(buf) - 1) / 48 &&
-	    !(out = malloc((cap = count * 48 + 1))))
-		return STR("");
-	for (out[0] = '\0', i = 0; i < count; i++) {
-		n = snprintf(out + len, cap - len, "%.6f:%d,", poses[i],
-		             poses[i] > 1e-6);
-		if (n < 0 || (size_t)n >= cap - len)
-			break;
-		len += (size_t)n;
+	size_t i;
+
+	if (!s->poses_presented)
+		return NO;
+	if (!poses)
+		count = 0;
+	if (count != s->presented_count)
+		return NO;
+	for (i = 0; i < count; i++) {
+		double a = poses[i], b = s->presented_poses[i];
+
+		if ((a > 1e-6) != (b > 1e-6) || fabs(a - b) >= 5e-7)
+			return NO;
 	}
-	key = STR(out);
-	if (out != buf)
-		free(out);
-	return key;
+	return YES;
+}
+
+static void
+host_remember_poses(HS *s, const double *poses, size_t count)
+{
+	double *copy = NULL;
+
+	if (!poses)
+		count = 0;
+	if (count && !(copy = malloc(count * sizeof(*copy)))) {
+		s->poses_presented = NO;
+		return;
+	}
+	if (count)
+		memcpy(copy, poses, count * sizeof(*copy));
+	free(s->presented_poses);
+	s->presented_poses = copy;
+	s->presented_count = count;
+	s->poses_presented = YES;
 }
 static void host_cancel_status_startup_watch(id), host_stop_awaiting_dock(id),
 	host_schedule_build_windows(id), host_schedule_measure(id),
@@ -1120,6 +1130,7 @@ host_dealloc(id self, SEL cmd)
 	free(s->space_targets);
 	free(s->panel_reveals);
 	free(s->last_layouts);
+	free(s->presented_poses);
 	for (i = 0; i < LEN(host_slot_offs); i++)
 		mak4_assign((char *)s + host_slot_offs[i], nil);
 	MSUPER(void, self, objc_getClass("NSObject"), cmd);
@@ -1913,7 +1924,7 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	previous = s->windows ? MID(s->windows, "mutableCopy") :
 	                        MC("NSMutableArray", "new");
 	assign_owned(&s->windows, MC("NSMutableArray", "new"));
-	mak4_assign(&s->presentation_key, nil);
+	s->poses_presented = NO;
 	free(s->space_targets);
 	s->space_targets = targets;
 	s->space_target_count = ntargets;
@@ -2207,7 +2218,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		anim_only ||
 		mak4_panel_motion_active(s->floating_animation, started) != 0;
 	BOOL active_only = !anim_only && s->move_measure;
-	id key, order_in = anim_only ? nil : mak4_arr();
+	id order_in = anim_only ? nil : mak4_arr();
 	id order_out = anim_only ? nil : mak4_arr();
 	unsigned long i, nwin = mak4_count(s->windows),
 			 nscr = mak4_count(s->screens);
@@ -2217,9 +2228,8 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		return;
 	}
 	mak4_tx_begin();
-	key = format_presentation_key(poses, s->space_target_count);
-	if (anim_only || !s->presentation_key ||
-	    !mak4_eq(s->presentation_key, key)) {
+	if (anim_only ||
+	    !host_poses_presented(s, poses, s->space_target_count)) {
 		if (!MSG2(BOOL, s->background,
 		          "updatePoses:count:", const double *, poses, size_t,
 		          s->space_target_count)) {
@@ -2237,7 +2247,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 				return mak4_tx_commit();
 			}
 		}
-		mak4_assign(&s->presentation_key, key);
+		host_remember_poses(s, poses, s->space_target_count);
 	}
 	bg_end = CACurrentMediaTime();
 	for (i = 0; i < nwin && i < nscr && i < s->space_target_count; i++) {
