@@ -370,7 +370,22 @@ upd_f(id s, SEL c)
 	LK(lk);
 	sup = mak4_assoc(s, &ks) != nil;
 	ord = sup && mak4_assoc(s, &ko) != nil;
-	Z(ord, mak4_setassoc(s, &ko, nil));
+	if (ord)
+		mak4_setassoc(s, &ko, nil);
+	if (!sup) {
+		for (i = 0; i < 8; i++) {
+			if (atiles[i].tile == s) {
+				tg = atiles[i].prop;
+				dir = atiles[i].dir;
+				break;
+			}
+		}
+		if (!tg && at_ovf && (tg = mak4_assoc(s, &kt)))
+			dir = MSG(long long, mak4_assoc(s, &kd),
+			          "longLongValue");
+		if (tg)
+			CFRetain(tg);
+	}
 	UL(lk);
 	if (sup) {
 		if (ord && worder)
@@ -378,18 +393,9 @@ upd_f(id s, SEL c)
 		LV;
 		return;
 	}
-	for (i = 0; i < 8; i++)
-		if (LOAD(atiles[i].tile) == s) {
-			tg = atiles[i].prop;
-			dir = atiles[i].dir;
-			break;
-		}
-	if (!tg && LOAD(at_ovf) && (tg = mak4_assoc(s, &kt)))
-		dir = MSG(long long, mak4_assoc(s, &kd), "longLongValue");
 	if (tg) {
 		int ran = MSG(U8, s, "animateWindow") &&
 		          MSG(U8, s, "minimizingOrMaximizing");
-		CFRetain(tg);
 		nat = MT(object_getIvar(s, riv));
 		da = (char *)s + xo + 8;
 		memcpy(&sv, da, 8);
