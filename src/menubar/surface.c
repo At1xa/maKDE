@@ -425,25 +425,47 @@ mak4_surface_blur(id cfg)
 	b.saturation = (int)lround(b.contrast.saturation * 100);
 	return b;
 }
+static int
+cfg_int(id cfg, CFStringRef key, int fallback)
+{
+	id v = mak4_get_key(cfg, key);
+
+	return ISN(v) ? (int)lround(mak4_double(v)) : fallback;
+}
+static double
+cfg_double(id cfg, CFStringRef key, double fallback)
+{
+	id v = mak4_get_key(cfg, key);
+
+	return ISN(v) ? mak4_double(v) : fallback;
+}
+static int
+cfg_flag(id cfg, CFStringRef key)
+{
+	id v = mak4_get_key(cfg, key);
+
+	return (ISB(v) || ISN(v)) && mak4_flag(v);
+}
 PC
 mak4_surface_config(id cfg)
 {
 	PC c = { 0, 24, 0, 1, 0, 0, 0, 0, 1 };
-	id l = mak4_get(cfg, "lengthMode"), a = mak4_get(cfg, "alignment"), v;
+	id l, a;
+
+	if (!mak4_kind(cfg, "NSDictionary"))
+		return c;
+	l = mak4_get(cfg, "lengthMode");
+	a = mak4_get(cfg, "alignment");
 	c.location = IS(mak4_get(cfg, "location"), "bottom");
 	c.length = IS(l, "fit") ? 1 : IS(l, "custom") ? 2 : 0;
 	c.align = IS(a, "left") ? 0 : IS(a, "right") ? 2 : 1;
-	c.offset = GI(cfg, "offset");
-	c.minLength = GI(cfg, "minLength");
-	c.maxLength = GI(cfg, "maxLength");
-	c.floating = mak4_flag(mak4_get(cfg, "floating"));
-	c.thickness = (v = mak4_get(cfg, "thickness")) ?
-	                      (int)lround(mak4_double(v)) :
-	                      24;
-	return c.floatingness = (v = mak4_get(cfg, "floatingness")) ?
-	                                mak4_double(v) :
-	                                1,
-	       c;
+	c.offset = cfg_int(cfg, CFSTR("offset"), 0);
+	c.minLength = cfg_int(cfg, CFSTR("minLength"), 0);
+	c.maxLength = cfg_int(cfg, CFSTR("maxLength"), 0);
+	c.floating = cfg_flag(cfg, CFSTR("floating"));
+	c.thickness = cfg_int(cfg, CFSTR("thickness"), 24);
+	c.floatingness = cfg_double(cfg, CFSTR("floatingness"), 1.0);
+	return c;
 }
 struct mak4_surface
 mak4_surface_lcfg(PC c, CGRect s, PI fx)
