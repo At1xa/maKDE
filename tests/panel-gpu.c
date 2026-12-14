@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <ImageIO/ImageIO.h>
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <objc/message.h>
@@ -14,6 +15,7 @@
 #include "helpers.h"
 
 #include "../src/dock/frame.h"
+#include "../src/image.h"
 #include "../src/menubar/status-pixels.h"
 #include "../src/objc-hook.h"
 #include "../src/objc.h"
@@ -251,6 +253,54 @@ as_cgimage(id obj)
 	if (!obj || CFGetTypeID((CFTypeRef)obj) != CGImageGetTypeID())
 		return NULL;
 	return (CGImageRef)obj;
+}
+
+/* Dock's icon path for a file at pt points and scale sc: ISImageDescriptor
+ * size and scale, prepareImagesForImageDescriptors:, the ISImage CGImage
+ * drawn with copy compositing into {0, 0, pt, pt} of a pt * sc pixel
+ * square under a sc CTM (sub_10003dfc8 and block 0x10000da48). */
+static CGImageRef
+dock_icon(const char *path, double pt, double sc)
+{
+	id u = MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, STR(path));
+	id icon = MSG1(id, MID(CLS("ISIcon"), "alloc"), "initWithURL:", id, u);
+	id desc = MID(MID(CLS("ISImageDescriptor"), "alloc"), "init"), img;
+	size_t px = (size_t)(pt * sc);
+	CGImageRef cg, out = NULL;
+	CGContextRef ctx;
+
+	MV1(desc, "setSize:", CGSize, CGSizeMake(pt, pt));
+	MV1(desc, "setScale:", CGFloat, sc);
+	MV1(icon, "prepareImagesForImageDescriptors:", id,
+	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, desc));
+	img = MSG1(id, icon, "imageForImageDescriptor:", id, desc);
+	cg = img ? MSG(CGImageRef, img, "CGImage") : NULL;
+	if (cg && (ctx = mak4_image_rgba_ctx(NULL, px, px))) {
+		CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+		CGContextScaleCTM(ctx, sc, sc);
+		CGContextDrawImage(ctx, CGRectMake(0, 0, pt, pt), cg);
+		out = CGBitmapContextCreateImage(ctx);
+		CGContextRelease(ctx);
+	}
+	CFRelease(desc);
+	CFRelease(icon);
+	return out;
+}
+
+/* TextEdit task contents equal dock_icon at the same size and scale. */
+static int
+same_as_dock(CGImageRef cg, double pt, double sc)
+{
+	CGImageRef ref =
+		dock_icon("/System/Applications/TextEdit.app", pt, sc);
+	int same = mak4_image_equal(cg, ref);
+
+	if (!same)
+		fprintf(stderr, "    TextEdit differs at %g pt @%gx\n", pt,
+		        sc);
+	if (ref)
+		CGImageRelease(ref);
+	return same;
 }
 
 static id
@@ -493,6 +543,7 @@ run_gpu_tests(void *arg)
 		id ex_items[3], ex_model, ex_app, ex_win, fdir;
 		size_t hi, si, bi;
 		int saw_over_128 = 0, all_exact = 1, hover_exact = 1;
+		int dock_same = 1, lanczos = 1;
 
 		fdir = MSG1(id, root, "stringByAppendingPathComponent:", id,
 		            STR("build/assets/icons/places/start-here-kde"));
@@ -570,6 +621,19 @@ run_gpu_tests(void *arg)
 					if (!px || alpha == 0)
 						all_exact = 0;
 					free(px);
+					if (!il ||
+					    !mak4_eq(MID(il, "minification"
+					                     "Filter"),
+					             STR("lanczos")))
+						lanczos = 0;
+					if (bi == 1)
+						dock_same &=
+							ir.size.width ==
+								hs[hi] &&
+							same_as_dock(
+								cg,
+								ir.size.width,
+								sc);
 				}
 				if (sc == 2.0 &&
 				    (hs[hi] == 24.0 || hs[hi] == 80.0)) {
@@ -629,6 +693,13 @@ run_gpu_tests(void *arg)
 		check_that(hover_exact,
 		           "Hovered task icons render at exact iconRect * "
 		           "scale pixels across heights");
+		check_that(dock_same,
+		           "App task icon pixels equal the Dock's ISIcon "
+		           "render at iconRect size and scale (no crop, no "
+		           "rescale) across 24/48/80 pt and 1x/2x");
+		check_that(lanczos,
+		           "Task icon layers use Lanczos minification like "
+		           "DOCKTileLayer");
 		{
 			id fb = mak4_at(MID(ex_app, "taskButtons"), 0);
 			id fl = mak4_at(MID(MID(fb, "layer"), "sublayers"), 1);

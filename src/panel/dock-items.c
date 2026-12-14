@@ -158,6 +158,7 @@ url_str(id s)
 #define DQ dispatch_get_main_queue()
 #define GQ dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)
 #define SRN sel_registerName
+#define MENU_ICON_PT 16
 #define Q(x) sel_isEqual(c, SRN(x))
 #define RBM(b)                                                       \
         (KDA(b) ? mak4_ar((id)CFURLCreateByResolvingBookmarkData(    \
@@ -822,70 +823,17 @@ menu_source_best_index(CGImageSourceRef src, size_t want)
 		best = best_lt_i;
 	return best;
 }
+/* The smallest representation covering a 16 pt icon at 2x, decoded whole
+ * rather than through ImageIO's subsampling thumbnail path. */
 static CGImageRef
-menu_thumb_from_source(CGImageSourceRef src, size_t max_px)
+menu_source_image(CGImageSourceRef src)
 {
-	CFNumberRef num;
-	CFDictionaryRef opts;
-	CGImageRef cg = 0;
-	int px;
-	const void *ks[4], *vs[4];
+	CGImageRef cg;
 
-	if (!src || !max_px)
+	if (!src)
 		return 0;
-	px = max_px > INT_MAX ? INT_MAX : (int)max_px;
-	if ((num = CFNumberCreate(0, kCFNumberIntType, &px))) {
-		ks[0] = kCGImageSourceCreateThumbnailFromImageAlways;
-		vs[0] = kCFBooleanTrue;
-		ks[1] = kCGImageSourceThumbnailMaxPixelSize;
-		vs[1] = num;
-		ks[2] = kCGImageSourceShouldCache;
-		vs[2] = kCFBooleanFalse;
-		ks[3] = kCGImageSourceCreateThumbnailWithTransform;
-		vs[3] = kCFBooleanTrue;
-		opts = CFDictionaryCreate(0, ks, vs, 4,
-		                          &kCFTypeDictionaryKeyCallBacks,
-		                          &kCFTypeDictionaryValueCallBacks);
-		CFRelease(num);
-		if (opts) {
-			cg = CGImageSourceCreateThumbnailAtIndex(
-				src, menu_source_best_index(src, max_px),
-				opts);
-			CFRelease(opts);
-		}
-	}
-	return cg;
-}
-static CGImageRef
-menu_decode_thumb_path(id path, size_t max_px)
-{
-	const char *p = mak4_fsrep(path);
-	CFURLRef url;
-	CGImageSourceRef src;
-	CGImageRef cg = 0;
-
-	if (!p || !*p)
-		return 0;
-	url = CFURLCreateFromFileSystemRepresentation(0, (const UInt8 *)p,
-	                                              (CFIndex)strlen(p), 0);
-	if (!url)
-		return 0;
-	if ((src = CGImageSourceCreateWithURL(url, 0))) {
-		cg = menu_thumb_from_source(src, max_px);
-		CFRelease(src);
-	}
-	CFRelease(url);
-	return cg;
-}
-static CGImageRef
-menu_decode_thumb_data(id data, size_t max_px)
-{
-	CGImageSourceRef src;
-	CGImageRef cg = 0;
-
-	if (!data || !(src = CGImageSourceCreateWithData((CFDataRef)data, 0)))
-		return 0;
-	cg = menu_thumb_from_source(src, max_px);
+	cg = CGImageSourceCreateImageAtIndex(
+		src, menu_source_best_index(src, MENU_ICON_PT * 2), 0);
 	CFRelease(src);
 	return cg;
 }
@@ -903,194 +851,193 @@ menu_bitmap_ctx(size_t w, size_t h)
 	CGColorSpaceRelease(cs);
 	return ctx;
 }
-static CGImageRef
-menu_nsimage_cg(id src, double pt, double sc, int proposed)
-{
-	size_t pw = (size_t)lround(pt * sc), ph = pw;
-	CGRect prop = CGRectMake(0, 0, pt, pt), dst = prop;
-	CGContextRef ctx;
-	CGImageRef raw = 0, out = 0;
-	id gc, cur;
-
-	if (!src || !pw || !(ctx = menu_bitmap_ctx(pw, ph)))
-		return 0;
-	CGContextScaleCTM(ctx, sc, sc);
-	gc = CLS("NSGraphicsContext");
-	cur = M2(gc, "graphicsContextWithCGContext:flipped:", CGContextRef,
-	         ctx, BOOL, NO);
-	MV(gc, "saveGraphicsState");
-	S(gc, "setCurrentContext:", cur);
-	if (proposed)
-		raw = MSG3(CGImageRef, src,
-		           "CGImageForProposedRect:context:hints:", CGRect *,
-		           &prop, id, cur, id, 0);
-	if (raw && CGImageGetWidth(raw) && CGImageGetHeight(raw)) {
-		out = CGImageRetain(raw);
-	} else {
-		CGSize sz = MSG(CGSize, src, "size");
-		if (sz.width > 0 && sz.height > 0) {
-			double f = fmin(pt / sz.width, pt / sz.height);
-			double dw = sz.width * f, dh = sz.height * f;
-			dst = CGRectMake((pt - dw) / 2.0, (pt - dh) / 2.0, dw,
-			                 dh);
-		}
-		CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-		MSG4(void, src,
-		     "drawInRect:fromRect:operation:fraction:", CGRect, dst,
-		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
-		out = CGBitmapContextCreateImage(ctx);
-	}
-	MV(gc, "restoreGraphicsState");
-	CGContextRelease(ctx);
-	return out;
-}
+/* Dock sub_10003dfc8: set size and scale on a descriptor, prepare it,
+ * take imageForImageDescriptor:'s CGImage, and skip placeholders. */
 static CGImageRef
 menu_isicon_cg(id icon, double pt, double sc)
 {
 	Class dc = objc_getClass("ISImageDescriptor");
-	id alloc_dc, desc = 0, isimg;
-	CGImageRef cg = 0;
+	id desc, img;
+	CGImageRef raw, cg = 0;
 
-	if (!icon || !dc)
+	if (!icon || !dc || !(desc = MID(MID((id)dc, "alloc"), "init")))
 		return 0;
-	alloc_dc = MID((id)dc, "alloc");
-	if (alloc_dc) {
-		if (mak4_responds(alloc_dc, "initWithSize:scale:"))
-			desc = M2(alloc_dc, "initWithSize:scale:", CGSize,
-			          CGSizeMake(pt, pt), double, sc);
-		else
-			CFRelease(alloc_dc);
-	}
-	if (desc && mak4_responds(icon, "prepareImageForDescriptor:")) {
-		isimg = M1(icon, "prepareImageForDescriptor:", desc);
-		if (isimg && mak4_responds(isimg, "CGImage")) {
-			CGImageRef raw = MSG(CGImageRef, isimg, "CGImage");
-			if (raw && CGImageGetWidth(raw) &&
-			    CGImageGetHeight(raw))
-				cg = CGImageRetain(raw);
-		}
-	}
-	if (desc)
-		CFRelease(desc);
+	MV1(desc, "setSize:", CGSize, CGSizeMake(pt, pt));
+	MV1(desc, "setScale:", CGFloat, sc);
+	S(icon, "prepareImagesForImageDescriptors:",
+	  M1(CLS("NSArray"), "arrayWithObject:", desc));
+	img = M1(icon, "imageForImageDescriptor:", desc);
+	if (img && !MB(img, "placeholder") &&
+	    (raw = MSG(CGImageRef, img, "CGImage")))
+		cg = CGImageRetain(raw);
+	CFRelease(desc);
 	return cg;
 }
+/* Dock block 0x10000da48 on a (pt * sc)-pixel square bitmap: copy
+ * compositing, CTM scaled by sc, the image drawn into {0, 0, pt, pt}.
+ * Images that are not square keep their aspect centred in that square. */
 static CGImageRef
-menu_fetch_file_cg(id path, double pt, double sc)
+menu_render(CGImageRef cg, id ns, double pt, double sc)
 {
-	Class ic_cls = objc_getClass("ISIcon");
-	CGImageRef cg = 0;
-	id u, ic;
+	size_t px = (size_t)(pt * sc);
+	CGRect r = CGRectMake(0, 0, pt, pt);
+	CGContextRef ctx;
+	CGImageRef out;
+	CGSize sz;
+	double f;
+	id gc;
 
-	if (ic_cls && path &&
-	    (u = M1(CLS("NSURL"), "fileURLWithPath:", path))) {
-		id alloc_ic = MID((id)ic_cls, "alloc"), icon = 0;
-		if (alloc_ic) {
-			if (mak4_responds(alloc_ic, "initWithURL:"))
-				icon = M1(alloc_ic, "initWithURL:", u);
-			else
-				CFRelease(alloc_ic);
-		}
-		if (icon) {
-			cg = menu_isicon_cg(icon, pt, sc);
-			CFRelease(icon);
-		}
+	if ((!cg && !ns) || !px || !(ctx = menu_bitmap_ctx(px, px)))
+		return 0;
+	sz = cg ? CGSizeMake(CGImageGetWidth(cg), CGImageGetHeight(cg)) :
+	          MSG(CGSize, ns, "size");
+	if (sz.width > 0 && sz.height > 0 && sz.width != sz.height)
+		f = pt / fmax(sz.width, sz.height),
+		r = CGRectMake((pt - sz.width * f) / 2,
+		               (pt - sz.height * f) / 2, sz.width * f,
+		               sz.height * f);
+	CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+	CGContextScaleCTM(ctx, sc, sc);
+	if (cg)
+		CGContextDrawImage(ctx, r, cg);
+	else {
+		gc = CLS("NSGraphicsContext");
+		MV(gc, "saveGraphicsState");
+		S(gc, "setCurrentContext:",
+		  M2(gc, "graphicsContextWithCGContext:flipped:", CGContextRef,
+		     ctx, BOOL, NO));
+		MSG4(void, ns,
+		     "drawInRect:fromRect:operation:fraction:", CGRect, r,
+		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
+		MV(gc, "restoreGraphicsState");
 	}
-	if (!cg && path && (ic = M1(WS, "iconForFile:", path)))
-		cg = menu_nsimage_cg(ic, pt, sc, 1);
-	return cg;
+	out = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	return out;
 }
-static CGImageRef
-menu_fetch_hfs_cg(uint32_t hfs, double pt, double sc)
+/* A 16 pt NSImage holding one exact bitmap per scale, 1x and 2x, the way
+ * ECSizedIconImageCache keeps one render per size and scale factor. */
+static id
+menu_image(id icon, CGImageRef cg, id ns)
 {
-	Class ic_cls = objc_getClass("ISIcon");
-	CGImageRef cg = 0;
+	static const double scs[2] = { 1, 2 };
+	CGSize sz = CGSizeMake(MENU_ICON_PT, MENU_ICON_PT);
+	CGImageRef src, out;
+	id img = 0, rep;
+	size_t i;
+
+	for (i = 0; i < 2; i++) {
+		src = icon ? menu_isicon_cg(icon, MENU_ICON_PT, scs[i]) :
+		      cg   ? CGImageRetain(cg) :
+		             0;
+		out = menu_render(src, src ? 0 : ns, MENU_ICON_PT, scs[i]);
+		if (src)
+			CGImageRelease(src);
+		if (!out)
+			continue;
+		if (!img)
+			img = MSG1(id, MID(CLS("NSImage"), "alloc"),
+			           "initWithSize:", CGSize, sz);
+		rep = MSG1(id, MID(CLS("NSBitmapImageRep"), "alloc"),
+		           "initWithCGImage:", CGImageRef, out);
+		CGImageRelease(out);
+		MV1(rep, "setSize:", CGSize, sz);
+		S(img, "addRepresentation:", rep);
+		CFRelease(rep);
+	}
+	return img;
+}
+static id
+menu_file_image(id path)
+{
+	Class ic = objc_getClass("ISIcon");
+	id u = path ? M1(CLS("NSURL"), "fileURLWithPath:", path) : 0;
+	id icon = ic && u ? M1(MID((id)ic, "alloc"), "initWithURL:", u) : 0;
+	id img = menu_image(icon, 0,
+	                    icon || !path ? 0 : M1(WS, "iconForFile:", path));
+
+	if (icon)
+		CFRelease(icon);
+	return img;
+}
+static id
+menu_hfs_image(uint32_t hfs)
+{
+	Class ic = objc_getClass("ISIcon");
 	char tag[5];
-	id ut, v, ic;
+	id ut, tid, icon = 0, v, img;
+	int k;
 
-	int ascii = 1, k;
-
-	tag[0] = (char)((hfs >> 24) & 0xff);
-	tag[1] = (char)((hfs >> 16) & 0xff);
-	tag[2] = (char)((hfs >> 8) & 0xff);
-	tag[3] = (char)(hfs & 0xff);
+	for (k = 0; k < 4; k++)
+		tag[k] = (char)((hfs >> (24 - 8 * k)) & 0xff);
 	tag[4] = 0;
 	for (k = 0; k < 4; k++)
 		if ((unsigned char)tag[k] < 0x20 ||
 		    (unsigned char)tag[k] >= 0x7f)
-			ascii = 0;
-	if (ic_cls && ascii && CLS("UTType") &&
+			break;
+	if (ic && k == 4 && CLS("UTType") &&
 	    (ut = M3(CLS("UTType"), "typeWithTag:tagClass:conformingToType:",
 	             id, STR(tag), id, STR("com.apple.ostype"), id, 0)) &&
-	    !MB(ut, "isDynamic")) {
-		id tid = MID(ut, "identifier");
-		id alloc_ic = tid ? MID((id)ic_cls, "alloc") : 0, icon = 0;
-		if (alloc_ic) {
-			if (mak4_responds(alloc_ic, "initWithType:"))
-				icon = M1(alloc_ic, "initWithType:", tid);
-			else
-				CFRelease(alloc_ic);
-		}
-		if (icon) {
-			cg = menu_isicon_cg(icon, pt, sc);
-			CFRelease(icon);
-		}
+	    !MB(ut, "isDynamic") && (tid = MID(ut, "identifier")))
+		icon = M1(MID((id)ic, "alloc"), "initWithType:", tid);
+	img = menu_image(icon, 0,
+	                 icon || !(v = NSFileTypeForHFSTypeCode(hfs)) ?
+	                         0 :
+	                         M1(WS, "iconForFileType:", v));
+	if (icon)
+		CFRelease(icon);
+	return img;
+}
+/* Image data or file: decoded whole, else drawn by NSImage (ns is +1). */
+static id
+menu_decoded_image(CGImageSourceRef src, id ns)
+{
+	CGImageRef cg = menu_source_image(src);
+	id img;
+
+	if (cg) {
+		img = menu_image(0, cg, 0);
+		CGImageRelease(cg);
+		if (ns)
+			CFRelease(ns);
+		return img;
 	}
-	if (!cg && (v = NSFileTypeForHFSTypeCode(hfs)) &&
-	    (ic = M1(WS, "iconForFileType:", v)))
-		cg = menu_nsimage_cg(ic, pt, sc, 1);
-	return cg;
+	if (!ns)
+		return 0;
+	img = menu_image(0, 0, ns);
+	CFRelease(ns);
+	return img;
 }
 static id
-menu_wrap_cg(CGImageRef cg, size_t max_px)
+menu_data_image(id data)
 {
-	size_t sw, sh;
-	CGImageRef fit = 0;
-	id img = 0;
+	return menu_decoded_image(
+		CGImageSourceCreateWithData((CFDataRef)data, 0),
+		M1(MID(CLS("NSImage"), "alloc"), "initWithData:", data));
+}
+static id
+menu_path_image(id path)
+{
+	const char *p = mak4_fsrep(path);
+	CFURLRef url =
+		p && *p ? CFURLCreateFromFileSystemRepresentation(
+				  0, (const UInt8 *)p, (CFIndex)strlen(p), 0) :
+			  0;
+	CGImageSourceRef src = url ? CGImageSourceCreateWithURL(url, 0) : 0;
+	id img;
 
-	if (!cg)
-		return 0;
-	sw = CGImageGetWidth(cg);
-	sh = CGImageGetHeight(cg);
-	if (!sw || !sh)
-		return 0;
-	if (sw <= max_px && sh <= max_px) {
-		fit = CGImageRetain(cg);
-	} else {
-		double s = (double)max_px / (double)(sw > sh ? sw : sh);
-		size_t dw = (size_t)lround((double)sw * s);
-		size_t dh = (size_t)lround((double)sh * s);
-		CGContextRef ctx;
-
-		if (!dw)
-			dw = 1;
-		if (!dh)
-			dh = 1;
-		if ((ctx = menu_bitmap_ctx(dw, dh))) {
-			CGContextSetInterpolationQuality(ctx,
-			                                 kCGInterpolationHigh);
-			CGContextDrawImage(
-				ctx,
-				CGRectMake(0, 0, (CGFloat)dw, (CGFloat)dh),
-				cg);
-			fit = CGBitmapContextCreateImage(ctx);
-			CGContextRelease(ctx);
-		}
-	}
-	if (fit) {
-		img = M2(MID(CLS("NSImage"), "alloc"),
-		         "initWithCGImage:size:", CGImageRef, fit, CGSize,
-		         CGSizeMake(16, 16));
-		CGImageRelease(fit);
-	}
-	return img;
+	if (url)
+		CFRelease(url);
+	if ((img = menu_decoded_image(src,
+	                              M1(MID(CLS("NSImage"), "alloc"),
+	                                 "initWithContentsOfFile:", path))))
+		return img;
+	return B1(FM, "fileExistsAtPath:", path) ? menu_file_image(path) : 0;
 }
 
 static id
 cached_icon(int kind, uint32_t hfs, id obj)
 {
-	enum {
-		MENU_ICON_PX = 32
-	};
 	struct icon_lru_entry {
 		int kind;
 		uint32_t hfs;
@@ -1103,8 +1050,7 @@ cached_icon(int kind, uint32_t hfs, id obj)
 	struct icon_lru_entry tmp;
 	uint64_t h = 14695981039346656037ULL;
 	size_t len = 0, i;
-	id img = 0, ic = 0;
-	CGImageRef cg = 0;
+	id img = 0;
 	void *pool;
 
 	if (kind == 3) {
@@ -1126,25 +1072,10 @@ cached_icon(int kind, uint32_t hfs, id obj)
 			return img;
 		}
 	pool = objc_autoreleasePoolPush();
-	if (kind == 2)
-		cg = menu_fetch_hfs_cg(hfs, 16.0, 2.0);
-	else if (kind == 3) {
-		cg = menu_decode_thumb_data(obj, MENU_ICON_PX);
-		if (!cg && (ic = M1(MID(CLS("NSImage"), "alloc"),
-		                    "initWithData:", obj)))
-			cg = menu_nsimage_cg(ic, 16.0, 2.0, 0), CFRelease(ic);
-	} else if (!kind) {
-		cg = menu_decode_thumb_path(obj, MENU_ICON_PX);
-		if (!cg && (ic = M1(MID(CLS("NSImage"), "alloc"),
-		                    "initWithContentsOfFile:", obj)))
-			cg = menu_nsimage_cg(ic, 16.0, 2.0, 0), CFRelease(ic);
-		if (!cg && B1(FM, "fileExistsAtPath:", obj))
-			cg = menu_fetch_file_cg(obj, 16.0, 2.0);
-	} else
-		cg = menu_fetch_file_cg(obj, 16.0, 2.0);
-	img = menu_wrap_cg(cg, MENU_ICON_PX);
-	if (cg)
-		CGImageRelease(cg);
+	img = kind == 2 ? menu_hfs_image(hfs) :
+	      kind == 3 ? menu_data_image(obj) :
+	      kind == 0 ? menu_path_image(obj) :
+	                  menu_file_image(obj);
 	objc_autoreleasePoolPop(pool);
 	if (!img)
 		return 0;

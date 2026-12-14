@@ -616,12 +616,15 @@ write_sample_png(const char *path, long w, long h)
 	return ok != 0;
 }
 
+/* A 16 pt menu icon holding exactly one square bitmap per scale: 16 px for
+ * 1x and 32 px for 2x, each sized 16 pt (no full-size representation). */
 static int
-is_single_rep_menu_icon(id img)
+is_exact_menu_icon(id img)
 {
 	CGSize sz;
 	id reps, rep;
-	long pw, ph;
+	long pw[2], ph[2];
+	size_t i;
 
 	if (!img)
 		return 0;
@@ -629,12 +632,75 @@ is_single_rep_menu_icon(id img)
 	if (sz.width != 16.0 || sz.height != 16.0)
 		return 0;
 	reps = MSG(id, img, "representations");
-	if (mak4_count(reps) != 1)
+	if (mak4_count(reps) != 2)
 		return 0;
-	rep = mak4_at(reps, 0);
-	pw = MSG(long, rep, "pixelsWide");
-	ph = MSG(long, rep, "pixelsHigh");
-	return pw > 0 && pw <= 32 && ph > 0 && ph <= 32;
+	for (i = 0; i < 2; i++) {
+		rep = mak4_at(reps, i);
+		sz = MSG(CGSize, rep, "size");
+		pw[i] = MSG(long, rep, "pixelsWide");
+		ph[i] = MSG(long, rep, "pixelsHigh");
+		if (sz.width != 16.0 || sz.height != 16.0 || pw[i] != ph[i])
+			return 0;
+	}
+	return pw[0] == 16 && pw[1] == 32;
+}
+
+/* Alpha of the 2x representation at pixel (x, y), top-down. */
+static int
+menu_icon_alpha(id img, long x, long y)
+{
+	id rep = mak4_at(MSG(id, img, "representations"), 1);
+	CGImageRef cg = MSG(CGImageRef, rep, "CGImage");
+	unsigned char px[4] = { 0 };
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGContextRef ctx = CGBitmapContextCreate(
+		px, 1, 1, 8, 4, cs,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+
+	CGColorSpaceRelease(cs);
+	CGContextDrawImage(ctx, CGRectMake(-x, y - 31, 32, 32), cg);
+	CGContextRelease(ctx);
+	return px[3];
+}
+
+/* Whether a menu icon's 2x representation equals the Dock's render of the
+ * file's icon at 16 pt @2x: ISImageDescriptor size and scale, prepared,
+ * the ISImage CGImage drawn with copy compositing into {0, 0, 16, 16}
+ * under a 2x CTM (Dock sub_10003dfc8 and block 0x10000da48). */
+static int
+menu_icon_is_dock_render(id img, const char *path)
+{
+	id u = MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, STR(path));
+	id icon = MSG1(id, MSG(id, CLS("ISIcon"), "alloc"), "initWithURL:", id,
+	               u);
+	id desc = MSG(id, MSG(id, CLS("ISImageDescriptor"), "alloc"), "init");
+	id is, rep = mak4_at(MSG(id, img, "representations"), 1);
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	unsigned char a[32 * 32 * 4] = { 0 }, b[32 * 32 * 4] = { 0 };
+	CGContextRef ca = CGBitmapContextCreate(
+		a, 32, 32, 8, 128, cs,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+	CGContextRef cb = CGBitmapContextCreate(
+		b, 32, 32, 8, 128, cs,
+		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+
+	CGColorSpaceRelease(cs);
+	MSG1(void, desc, "setSize:", CGSize, CGSizeMake(16, 16));
+	MSG1(void, desc, "setScale:", CGFloat, 2.0);
+	MSG1(void, icon, "prepareImagesForImageDescriptors:", id,
+	     MSG1(id, CLS("NSArray"), "arrayWithObject:", id, desc));
+	is = MSG1(id, icon, "imageForImageDescriptor:", id, desc);
+	CGContextSetBlendMode(ca, kCGBlendModeCopy);
+	CGContextScaleCTM(ca, 2, 2);
+	CGContextDrawImage(ca, CGRectMake(0, 0, 16, 16),
+	                   MSG(CGImageRef, is, "CGImage"));
+	CGContextDrawImage(cb, CGRectMake(0, 0, 32, 32),
+	                   MSG(CGImageRef, rep, "CGImage"));
+	CGContextRelease(ca);
+	CGContextRelease(cb);
+	CFRelease(desc);
+	CFRelease(icon);
+	return !memcmp(a, b, sizeof(a));
 }
 
 static CFStringRef
@@ -902,7 +968,7 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	         (int)getpid());
 	png_ok = write_sample_png(png_path, 256L, 256L);
 	entries = arr_of(
-		20, dict_of(1, STR("separator"), mak4_boolean(1)),
+		21, dict_of(1, STR("separator"), mak4_boolean(1)),
 		dict_of(3, STR("header"), mak4_boolean(1), STR("name"),
 		        STR("SectionHdr"), STR("indent"), num_i(1)),
 		dict_of(4, STR("name"), STR("DashItem"), STR("command"),
@@ -965,7 +1031,10 @@ test_copy_app_menu_decoding_and_dispatch(void)
 		dict_of(4, STR("name"), STR("AppBundlePathIcon"),
 		        STR("command"), num_i(2), STR("tag"), num_i(29),
 		        STR("icon-path"),
-		        STR("/System/Applications/TextEdit.app")));
+		        STR("/System/Applications/TextEdit.app")),
+		dict_of(4, STR("name"), STR("WideFlatIcon"), STR("command"),
+		        num_i(2), STR("tag"), num_i(30), STR("flat-icon"),
+		        sample_tiff_sized(64L, 16L)));
 
 	d1 = file_url("/tmp/DocOne.txt");
 	d2 = file_url("/tmp/DocTwo.txt");
@@ -1053,24 +1122,37 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	img = MSG(id, it, "image");
 	sz = img ? MSG(CGSize, img, "size") : CGSizeZero;
 	check_that(img && sz.width == 16.0 && sz.height == 16.0 &&
-	                   is_single_rep_menu_icon(img),
-	           "flat-icon scaled to single-rep 16x16 (<=32px)");
+	                   is_exact_menu_icon(img),
+	           "flat-icon scaled to exact 16 px + 32 px reps");
 	it = mi(menu, "SysIconItem");
 	img = MSG(id, it, "image");
 	sz = img ? MSG(CGSize, img, "size") : CGSizeZero;
 	check_that(img && sz.width == 16.0 && sz.height == 16.0 &&
-	                   is_single_rep_menu_icon(img),
-	           "system-icon scaled to single-rep 16x16 (<=32px)");
-	check_that(is_single_rep_menu_icon(
+	                   is_exact_menu_icon(img),
+	           "system-icon scaled to exact 16 px + 32 px reps");
+	check_that(is_exact_menu_icon(
 			   MSG(id, mi(menu, "LargeFlatIcon"), "image")),
-	           "256x256 flat-icon thumbnails to single-rep <=32x32 px");
+	           "256x256 flat-icon decodes to exact 16 px + 32 px reps");
 	check_that(
-		png_ok && is_single_rep_menu_icon(
+		png_ok && is_exact_menu_icon(
 				  MSG(id, mi(menu, "LargePathIcon"), "image")),
-		"256x256 icon-path PNG thumbnails to single-rep <=32x32 px");
-	check_that(is_single_rep_menu_icon(
+		"256x256 icon-path PNG decodes to exact 16 px + 32 px reps");
+	img = MSG(id, mi(menu, "WideFlatIcon"), "image");
+	check_that(is_exact_menu_icon(img) &&
+	                   menu_icon_alpha(img, 16, 16) >= 250 &&
+	                   menu_icon_alpha(img, 1, 16) >= 250 &&
+	                   menu_icon_alpha(img, 16, 4) == 0 &&
+	                   menu_icon_alpha(img, 16, 27) == 0,
+	           "4:1 flat-icon keeps its aspect centred in the square "
+	           "reps instead of being squashed");
+	check_that(is_exact_menu_icon(
 			   MSG(id, mi(menu, "AppBundlePathIcon"), "image")),
-	           "app bundle icon-path uses single-rep <=32x32 px");
+	           "app bundle icon-path uses exact 16 px + 32 px reps");
+	check_that(menu_icon_is_dock_render(
+			   MSG(id, mi(menu, "AppBundlePathIcon"), "image"),
+			   "/System/Applications/TextEdit.app"),
+	           "app bundle icon-path 2x rep equals the Dock's ISIcon "
+	           "render at 16 pt @2x");
 	unlink(png_path);
 
 	d->mod_flags = MOD_OPTION | MOD_SHIFT;
@@ -1086,10 +1168,10 @@ test_copy_app_menu_decoding_and_dispatch(void)
 
 	it = MSG1(id, menu, "itemWithTitle:", id,
 	          MSG(id, d1, "lastPathComponent"));
-	check_that(it && is_single_rep_menu_icon(MSG(id, it, "image")) &&
+	check_that(it && is_exact_menu_icon(MSG(id, it, "image")) &&
 	                   MSG1(id, menu, "itemWithTitle:", id,
 	                        MSG(id, d2, "lastPathComponent")),
-	           "recent documents added with single-rep <=32x32 px icons");
+	           "recent documents get exact 16 px + 32 px rep icons");
 	opts = MSG(id, mi(menu, "Options"), "submenu");
 	check_that(opts != nil, "Options submenu exists");
 	it = mi(opts, "Keep in Panel");
@@ -1187,7 +1269,7 @@ test_fallback_windows_and_hidden_and_unresponsive(void)
 	            STR("bundle:com.example.fallback"));
 	it = mi(menu, "Active Win");
 	check_that(it && MSG(long, it, "state") == 1 &&
-	                   is_single_rep_menu_icon(MSG(id, it, "image")),
+	                   is_exact_menu_icon(MSG(id, it, "image")),
 	           "fallback active window has checkmark and single-rep "
 	           "<=32x32 px window icon");
 	invoke(it);
