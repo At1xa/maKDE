@@ -1,4 +1,4 @@
-**[Mak4](Home.md)**
+**[maKDE](Home.md)**
 
 ### Commands
 

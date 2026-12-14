@@ -232,13 +232,20 @@ mkd_dock_session_start(const char *root, const char *state, pid_t pid,
 		  snprintf(s->port, sizeof(s->port),
 			   "org.makde.dock-background-%s", sum);
 		  if (access(s->copy, F_OK)) {
-			  snprintf(tmp, PATH_MAX, "%s/.dock-background.%d.%d",
-				   s->state, getpid(), s->dock);
-			  unlink(tmp);
-			  ok = !copyfile(src, tmp, NULL,
-				         COPYFILE_DATA | COPYFILE_EXCL) &&
-			       (!link(tmp, s->copy) || errno == EEXIST);
-			  unlink(tmp);
+			  if (mkdir(s->state, 0755) < 0 && errno != EEXIST) {
+				  ok = 0;
+			  } else {
+				  snprintf(tmp, PATH_MAX,
+					   "%s/.dock-background.%d.%d",
+					   s->state, getpid(), s->dock);
+				  unlink(tmp);
+				  ok = !copyfile(src, tmp, NULL,
+					         COPYFILE_DATA |
+					                 COPYFILE_EXCL) &&
+				       (!link(tmp, s->copy) ||
+					errno == EEXIST);
+				  unlink(tmp);
+			  }
 		  }
 	  }
 	  if (!ok) {

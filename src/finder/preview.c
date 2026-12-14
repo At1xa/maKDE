@@ -405,9 +405,10 @@ bag_upd(Class cls, Class bag, IMP imp, int sc)
 		Class c = sc ? (Class)mkd_at(arr, i) : cls;
 		CT(!c ||
 		   (sc && (class_getSuperclass(c) != bag ||
-		           (imp && (c == cls ||
-		                    strncmp(class_getName(c),
-		                            "MKDFolderPreviewIcon_", 22))))));
+		           (imp &&
+		            (c == cls ||
+		             strncmp(class_getName(c), "MKDFolderPreviewIcon_",
+		                     sizeof("MKDFolderPreviewIcon_") - 1))))));
 		for (j = 0; j < 2; j++) {
 			SEL sl = sel_registerName(psels[j]);
 			Method o = class_getInstanceMethod(bag, sl),

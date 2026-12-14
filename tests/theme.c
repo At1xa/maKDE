@@ -588,7 +588,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	dp = opendir(store);
 	CHECK(dp != NULL);
 	while ((de = readdir(dp)))
-		CHECK(strncmp(de->d_name, ".mkd-", 6) != 0);
+		CHECK(strncmp(de->d_name, ".mkd-", sizeof(".mkd-") - 1) != 0);
 	closedir(dp);
 
 	/* reset-themed removes the newly tagged entry and preserves stock. */

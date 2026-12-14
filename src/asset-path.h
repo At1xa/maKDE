@@ -160,9 +160,13 @@ mkd_kde_search_dir(size_t idx, char *out, size_t size)
 		if (!(v = getenv("MKD_ROOT")) || !*v)
 			return 0;
 		len = strlen(v);
-		if (len > 13 && !strcmp(v + len - 13, "/libexec/makde"))
-			n = snprintf(out, size, "%.*s/share/makde",
-			             (int)(len - 13), v);
+		if (len > sizeof("/libexec/makde") - 1 &&
+		    !strcmp(v + len - (sizeof("/libexec/makde") - 1),
+		            "/libexec/makde"))
+			n = snprintf(
+				out, size, "%.*s/share/makde",
+				(int)(len - (sizeof("/libexec/makde") - 1)),
+				v);
 		else
 			n = snprintf(out, size, "%s/../../share/makde", v);
 	}

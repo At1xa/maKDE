@@ -1,6 +1,6 @@
 cask "makde" do
   version "27.2.1v1"
-  sha256 "e8ea5458116d33671b8cd5b92931dc4c99a11194d2a8ccaba75b0f559641c450"
+  sha256 "61288a37c1e3760b4a1e551b1dd661ae1710223f92841477e0bd118d36cd5557"
 
   url "https://github.com/At1xa/maKDE/releases/download/#{version}/makde-#{version}-macos-arm64e.tar.gz"
   name "maKDE"

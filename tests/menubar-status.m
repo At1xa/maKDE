@@ -536,7 +536,8 @@ static int countHostedPanelClasses(void) {
 	if (!classes) return 0;
 	total = objc_getClassList(classes, total);
 	for (i = 0; i < total; i++)
-		if (!strncmp(class_getName(classes[i]), "MKDHostedPanel", 15)) ++found;
+		if (!strncmp(class_getName(classes[i]), "MKDHostedPanel",
+		             sizeof("MKDHostedPanel") - 1)) ++found;
 	free(classes);
 	return found;
 }
@@ -710,7 +711,8 @@ static void testBottomPopups(BOOL livePopups) {
 			popover.contentViewController = vc;
 			[popover showRelativeToRect:view.bounds ofView:view preferredEdge:NSRectEdgeMinY];
 			for (NSWindow *w in NSApp.windows)
-				if (!strncmp(class_getName(w.class), "MKDStatusAnchor_", 17))
+				if (!strncmp(class_getName(w.class), "MKDStatusAnchor_",
+				             sizeof("MKDStatusAnchor_") - 1))
 					anchor = w;
 			require(anchor != nil && fabs(NSMaxY(anchor.frame) - pedge) < 1.0 &&
 			    anchor.level == kCGStatusWindowLevel + 2,

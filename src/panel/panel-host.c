@@ -4283,7 +4283,7 @@ host_repair_dock(id self, SEL cmd, id app)
 		  });
 	  s->dock_session = mkd_dock_session_start(
 		  mkd_fsrep(s->root),
-		  mkd_fsrep(mkd_path_join(NSTemporaryDirectory(), "mkd")),
+		  mkd_fsrep(mkd_path_join(NSTemporaryDirectory(), "makde")),
 		  pid, ^(int success) {
 		    host_weak_try(w, "dock session", ^(id owner) {
 		      HS *os = host_state(owner);

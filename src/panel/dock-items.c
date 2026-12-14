@@ -4354,7 +4354,7 @@ set_launch_environment(id cfg)
 		for (i = 0; i < n; i++) {
 			if ((key = mkd_at(keys, i)) &&
 			    (name = mkd_cstr(key)) &&
-			    !strncmp(name, "MKD_", 5))
+			    !strncmp(name, "MKD_", sizeof("MKD_") - 1))
 				MV1(copy, "removeObjectForKey:", id, key);
 		}
 	}

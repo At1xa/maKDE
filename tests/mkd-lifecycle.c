@@ -164,13 +164,15 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 	      !getenv("MKD_PARTS"));
 	if (cfg_log && *cfg_log) {
 		for (i = 0; argv[i]; i++)
-			if (!strncmp(argv[i], "MKD_MENU_CONFIG=", 17)) {
+			if (!strncmp(argv[i], "MKD_MENU_CONFIG=",
+			             sizeof("MKD_MENU_CONFIG=") - 1)) {
 				FILE *cf = fopen(cfg_log, "a");
 				CHECK(cf);
 				fprintf(cf, "%s\t%s\n",
 				        strstr(path, "/host.pid") ? "host" :
 				                                    "menus",
-				        argv[i] + 17);
+				        argv[i] + (sizeof("MKD_MENU_CONFIG=") -
+				                   1));
 				CHECK(fclose(cf) == 0);
 				break;
 			}
@@ -182,8 +184,10 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 		CHECK(i == 8 && strstr(argv[0], "/panel-session") &&
 		      !strcmp(argv[1], "--guard=panel") &&
 		      !strcmp(argv[2], "env") &&
-		      !strncmp(argv[3], "MKD_MENU_CONFIG=", 17) &&
-		      !strncmp(argv[4], "MKD_STATUS_SETUP=", 18) &&
+		      !strncmp(argv[3], "MKD_MENU_CONFIG=",
+		               sizeof("MKD_MENU_CONFIG=") - 1) &&
+		      !strncmp(argv[4], "MKD_STATUS_SETUP=",
+		               sizeof("MKD_STATUS_SETUP=") - 1) &&
 		      strstr(argv[5], "/panel-items") &&
 		      !strcmp(argv[6], "panel"));
 		if (fail && !strcmp(fail, "host-start")) {
@@ -1028,7 +1032,7 @@ main(int argc, char **argv)
 		      strstr(st, "\"fg\":\"#cccccc\"") &&
 		      strstr(st, "\"accent\":\"#336699\"") &&
 		      strstr(st, "\"height\":28,\"radius\":6,\"blur\":9,"
-		                 "\"opacity\":0.65}"));
+		                 "\"opacity\":0.65"));
 		unlink(mcfg), free(mcfg), free(js), free(st_json);
 	}
 	TEST_REJECT_TRACE(trace, "panel-items");

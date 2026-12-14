@@ -962,8 +962,10 @@ mkd_kawase_emit(uint64_t *r)
 	f = h ? FLD(h, 0x10) : 0, s = f ? FLD(f, 0x30) : 0;
 	ps = (const unsigned char *)(uintptr_t)s;
 	if (!GAUSS(h) || !ps || ps[12] != 0x37 ||
-	    (memcpy(&plen, ps + 24, 4), plen != 17) ||
-	    memcmp(ps + 28, "makde.panel.kawase", 17)) {
+	    (memcpy(&plen, ps + 24, 4),
+	     plen != sizeof("makde.panel.kawase") - 1) ||
+	    memcmp(ps + 28, "makde.panel.kawase",
+	           sizeof("makde.panel.kawase") - 1)) {
 		dispatch_group_leave(mkd_calls());
 		return 0;
 	}
