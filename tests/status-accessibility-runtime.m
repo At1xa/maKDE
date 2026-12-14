@@ -19,14 +19,43 @@ typedef const char *(*Call)(const char *, const char *);
 @interface ControlGroup : NSView
 @property(nonatomic, copy) NSArray *controls;
 @property(nonatomic) unsigned first, second;
+@property(nonatomic) unsigned labelReads;
 @end
 @implementation ControlGroup
+- (NSString *)accessibilityLabel { ++_labelReads; return @"Controls"; }
 - (NSArray *)accessibilityChildren { return self.controls; }
 - (void)press:(NSButton *)sender {
 	CHECK(NSApp.currentEvent.type == NSEventTypeLeftMouseDown);
 	if (sender.tag) ++_second; else ++_first;
 }
 @end
+
+@interface CountingButton : NSButton
+@property(nonatomic) unsigned labelReads, enabledReads;
+@end
+@implementation CountingButton
+- (NSString *)accessibilityLabel { ++_labelReads; return nil; }
+- (BOOL)isEnabled { ++_enabledReads; return [super isEnabled]; }
+@end
+
+static void
+check_button(NSDictionary *(*metadata)(NSView *, int), ControlGroup *group)
+{
+	CountingButton *button = [CountingButton new];
+	NSDictionary *description;
+
+	button.target = group;
+	button.action = @selector(press:);
+	button.title = @"Start";
+	button.labelReads = button.enabledReads = 0;
+	description = metadata(button, 0);
+	CHECK([description[@"axLabel"] isEqual:@"Start"] && [description[@"axEnabled"] boolValue]);
+	CHECK(button.labelReads == 1 && button.enabledReads == 1);
+	button.title = @"Stop";
+	button.enabled = NO;
+	description = metadata(button, 0);
+	CHECK([description[@"axLabel"] isEqual:@"Stop"] && ![description[@"axEnabled"] boolValue]);
+}
 
 @interface AdjustableControl : NSAccessibilityElement
 @property(nonatomic) NSInteger value;
@@ -102,6 +131,7 @@ main(int argc, char **argv)
 			@"integrated": @YES, @"customViews": @YES
 		});
 		group = [[ControlGroup alloc] initWithFrame:NSMakeRect(0, 0, 80, 22)];
+		check_button(metadata, group);
 		first = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 40, 22)];
 		second = [[NSButton alloc] initWithFrame:NSMakeRect(40, 0, 40, 22)];
 		first.title = @"First"; second.title = @"Second";
@@ -126,7 +156,9 @@ main(int argc, char **argv)
 		    @"frame": NSStringFromRect(NSMakeRect(200, 500, 100, 48)),
 		    @"cell": NSStringFromSize(NSMakeSize(100, 48)), @"scale": @1
 		}]).UTF8String), "PASS:", 5));
+		group.labelReads = 0;
 		description = metadata(group, 0);
+		CHECK(group.labelReads == 1 && [description[@"axLabel"] isEqual:@"Controls"]);
 		CHECK([description[@"axControls"] count] == 2 && !sources());
 		slot = [[MAK4TrayAccessibleView alloc] initWithFrame:NSMakeRect(0, 0, 100, 48)];
 		slot.trayControlRequest = ^BOOL(NSString *control) {

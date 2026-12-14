@@ -105,22 +105,19 @@ mak4_status_input_parse(const char *tx, struct mak4_status_input *out)
 }
 
 static id
-ax_label(id p, id sec, id fb)
+control_label(id view, id label, id secondary)
 {
-	id tx = MID(p, "accessibilityLabel");
-	if (!mak4_length(tx) && sec)
-		tx = MID(sec, "accessibilityLabel");
-	if (!mak4_length(tx) && K(p, "NSButton"))
-		tx = MID(p, "title");
-	if (!mak4_length(tx) && K(p, "NSView"))
-		tx = MID(p, "toolTip");
-	if (!mak4_length(tx))
-		tx = fb;
-	return tx ? tx : STR("");
+	if (!mak4_length(label) && secondary && secondary != view)
+		label = MID(secondary, "accessibilityLabel");
+	if (!mak4_length(label) && K(view, "NSButton"))
+		label = MID(view, "title");
+	if (!mak4_length(label) && K(view, "NSView"))
+		label = MID(view, "toolTip");
+	return mak4_length(label) ? label : nil;
 }
 
 static int
-ax_en(id it)
+control_enabled(id it)
 {
 	if (!it)
 		return 0;
@@ -131,177 +128,270 @@ ax_en(id it)
 }
 
 static int
-ax_find(id v, unsigned d, struct ax_walk *w)
+is_control(id view)
 {
-	static CFStringRef const rs[9] = {
+	static CFStringRef const roles[] = {
 		CFSTR("AXButton"),      CFSTR("AXCheckBox"),
 		CFSTR("AXMenuButton"),  CFSTR("AXPopUpButton"),
 		CFSTR("AXRadioButton"), CFSTR("AXSwitch"),
 		CFSTR("AXLink"),        CFSTR("AXSlider"),
 		CFSTR("AXIncrementor"),
 	};
-	static const char *const as[5] = {
+	static const char *const actions[] = {
 		"accessibilityPerformPress",
 		"accessibilityPerformShowMenu",
 		"accessibilityPerformIncrement",
 		"accessibilityPerformDecrement",
 		"accessibilityPerformConfirm",
 	};
-	CFArrayRef ks;
-	CFIndex i;
-	unsigned j;
-	int act = 0, any = 0;
 	Class cls, base;
-	id rl;
-	if (!v || w->visited == TARGETS || d > 16)
+	size_t i, count = sizeof(actions) / sizeof(*actions);
+	id role;
+
+	if (R(view, "action"))
+		return MSG(SEL, view, "action") != NULL;
+	for (i = 0; i < count; i++)
+		if (R(view, actions[i]))
+			break;
+	if (i == count)
 		return 0;
-	for (j = 0; j < w->visited; j++)
-		if (w->seen[j] == v)
-			return 0;
-	w->seen[w->visited++] = v;
-	if (R(v, "action")) {
-		act = MID(v, "action") != nil;
-	} else {
-		for (j = 0; j < 5 && !any; j++)
-			any = R(v, as[j]);
-		if (any && R(v, "accessibilityRole") &&
-		    (rl = MID(v, "accessibilityRole")))
-			for (j = 0; j < 9 && !act; j++)
-				act = MSG1(BOOL, rl, "isEqualToString:", id,
-				           (id)rs[j]);
-		if (any && !act && K(v, "NSView"))
-			for (cls = object_getClass(v),
-			    base = objc_getClass("NSView"), j = 0;
-			     j < 5 && !act; j++)
-				act = class_getMethodImplementation(
-					      cls, S(as[j])) !=
-				      class_getMethodImplementation(base,
-				                                    S(as[j]));
+	if (R(view, "accessibilityRole") &&
+	    (role = MID(view, "accessibilityRole")))
+		for (i = 0; i < sizeof(roles) / sizeof(*roles); i++)
+			if (MSG1(BOOL, role, "isEqualToString:", id,
+			         (id)roles[i]))
+				return 1;
+	if (!K(view, "NSView"))
+		return 0;
+	cls = object_getClass(view);
+	base = objc_getClass("NSView");
+	for (i = 0; i < count; i++) {
+		SEL action = S(actions[i]);
+
+		if (class_getMethodImplementation(cls, action) !=
+		    class_getMethodImplementation(base, action))
+			return 1;
 	}
-	if (act)
-		return w->targets[w->count++] = v, 1;
-	if (!R(v, "accessibilityChildren"))
-		return 1;
-	ks = (CFArrayRef)MID(v, "accessibilityChildren");
-	for (i = 0; ks && i < CFArrayGetCount(ks); i++)
-		if (!ax_find((id)CFArrayGetValueAtIndex(ks, i), d + 1, w))
+	return 0;
+}
+
+static int
+collect_targets(id view, unsigned depth, struct ax_walk *walk)
+{
+	CFArrayRef children;
+	CFIndex i;
+
+	if (!view || walk->visited == TARGETS || depth > 16)
+		return 0;
+	for (i = 0; i < walk->visited; i++)
+		if (walk->seen[i] == view)
 			return 0;
+	walk->seen[walk->visited++] = view;
+	if (is_control(view)) {
+		walk->targets[walk->count++] = view;
+		return 1;
+	}
+	if (!R(view, "accessibilityChildren"))
+		return 1;
+	children = (CFArrayRef)MID(view, "accessibilityChildren");
+	for (i = 0; children && i < CFArrayGetCount(children); i++) {
+		id child = (id)CFArrayGetValueAtIndex(children, i);
+
+		if (!collect_targets(child, depth + 1, walk))
+			return 0;
+	}
 	return 1;
 }
 
 static id
-ctls(id v)
+control_state(id view)
 {
-	const void *k = S("mak4StatusAccessibilityControls");
-	id st = mak4_assoc(v, k);
-	if (!st)
-		st = mak4_dict(), P(st, "targets", mak4_weakmap()),
-		P(st, "next", mak4_u64(1)), mak4_setassoc(v, k, st);
-	return st;
+	const void *key = S("mak4StatusAccessibilityControls");
+	id state = mak4_assoc(view, key);
+
+	if (!state) {
+		state = mak4_dict();
+		P(state, "targets", mak4_weakmap());
+		P(state, "next", mak4_u64(1));
+		mak4_setassoc(view, key, state);
+	}
+	return state;
+}
+
+static void
+remove_missing_targets(id map, const struct ax_walk *walk)
+{
+	id keys = MID(MID(map, "keyEnumerator"), "allObjects");
+	unsigned long i, count = mak4_count(keys);
+	unsigned j;
+
+	for (i = 0; i < count; i++) {
+		id target = mak4_at(keys, i);
+
+		for (j = 0; j < walk->count; j++)
+			if (walk->targets[j] == target)
+				break;
+		if (j == walk->count)
+			mak4_del(map, target);
+	}
 }
 
 static id
-descs(id v, id *tgts, int cnt)
+control_identity(id state, id map, id target)
 {
-	id st = ctls(v), mp = G(st, "targets"), res = mak4_arr();
-	id old, idt, ks = MID(MID(mp, "keyEnumerator"), "allObjects");
-	CGRect f, rt = CGRectZero, bnd = mak4_bounds(v);
-	int ms = 0, en = ax_en(v), i, kp;
-	unsigned long long nx;
-	unsigned long k, n = mak4_count(ks);
-	for (k = 0; k < n; k++) {
-		old = mak4_at(ks, k);
-		for (kp = 0, i = 0; !kp && i < cnt; i++)
-			kp = tgts[i] == old;
-		if (!kp)
-			mak4_del(mp, old);
-	}
-	for (i = 0; i < cnt; i++) {
-		id t = tgts[i], d, rl, vl, vs[4];
-		if (!(idt = MSG1(id, mp, "objectForKey:", id, t))) {
-			if ((nx = mak4_u64v(G(st, "next"))) == ULLONG_MAX)
-				return MC("NSArray", "array");
-			idt = MID(mak4_u64(nx), "stringValue");
-			P(st, "next", mak4_u64(nx + 1)), mak4_set(mp, t, idt);
-		}
-		if (K(t, "NSView")) {
-			f = MSG2(CGRect, t, "convertRect:toView:", CGRect,
-			         mak4_bounds(t), id, v);
-			if (MB(v, "isFlipped"))
-				f.origin.y =
-					bnd.size.height - CGRectGetMaxY(f);
+	id identity = MSG1(id, map, "objectForKey:", id, target);
+	uint64_t next;
+
+	if (identity)
+		return identity;
+	next = mak4_u64v(G(state, "next"));
+	if (next == UINT64_MAX)
+		return nil;
+	identity = MID(mak4_u64(next), "stringValue");
+	P(state, "next", mak4_u64(next + 1));
+	mak4_set(map, target, identity);
+	return identity;
+}
+
+struct ax_root {
+	id view, label;
+	int enabled;
+};
+
+static id
+describe_controls(const struct ax_root *root, const struct ax_walk *walk,
+                  id single_role)
+{
+	id view = root->view, state = control_state(view);
+	id map = G(state, "targets"), result = mak4_arr();
+	CGRect bounds = mak4_bounds(view), screen = CGRectZero;
+	id dimensions[] = { N(bounds.size.width), N(bounds.size.height) };
+	id size = ARR(dimensions, 2);
+	int have_screen = 0;
+	unsigned i;
+
+	remove_missing_targets(map, walk);
+	for (i = 0; i < walk->count; i++) {
+		id target = walk->targets[i];
+		id identity = control_identity(state, map, target);
+		id item, role, value, label, coords[4];
+		CGRect frame;
+
+		if (!identity)
+			return MC("NSArray", "array");
+		if (K(target, "NSView")) {
+			frame = MSG2(CGRect, target,
+			             "convertRect:toView:", CGRect,
+			             mak4_bounds(target), id, view);
+			if (MB(view, "isFlipped"))
+				frame.origin.y = bounds.size.height -
+				                 CGRectGetMaxY(frame);
 		} else {
-			if (!ms)
-				rt = MSG1(CGRect, MID(v, "window"),
-				          "convertRectToScreen:", CGRect,
-				          MSG2(CGRect, v,
-				               "convertRect:toView:", CGRect,
-				               bnd, id, 0)),
-				ms = 1;
-			f = MRECT(t, "accessibilityFrame");
-			f.origin.x -= CGRectGetMinX(rt);
-			f.origin.y -= CGRectGetMinY(rt);
+			if (!have_screen) {
+				CGRect rect =
+					MSG2(CGRect, view,
+					     "convertRect:toView:", CGRect,
+					     bounds, id, nil);
+
+				screen = MSG1(CGRect, MID(view, "window"),
+				              "convertRectToScreen:", CGRect,
+				              rect);
+				have_screen = 1;
+			}
+			frame = MRECT(target, "accessibilityFrame");
+			frame.origin.x -= CGRectGetMinX(screen);
+			frame.origin.y -= CGRectGetMinY(screen);
 		}
-		if (!FINR(f))
+		if (!FINR(frame))
 			continue;
-		d = mak4_dict(), rl = MID(t, "accessibilityRole");
-		vl = R(t, "accessibilityValue") ?
-		             MID(t, "accessibilityValue") :
-		             0;
-		if (!K(vl, "NSString") && !K(vl, "NSNumber"))
-			vl = MC("NSNull", "null");
-		P(d, "id", idt),
-			P(d, "label",
-			  ax_label(t, 0, MID(v, "accessibilityLabel")));
-		P(d, "role",
-		  K(rl, "NSString") ? rl : NSAccessibilityButtonRole);
-		P(d, "value", vl),
-			P(d, "enabled", mak4_boolean(en && ax_en(t)));
-		vs[0] = N(CGRectGetMinX(f)), vs[1] = N(CGRectGetMinY(f));
-		vs[2] = N(f.size.width), vs[3] = N(f.size.height);
-		P(d, "frame", ARR(vs, 4));
-		vs[0] = N(bnd.size.width), vs[1] = N(bnd.size.height);
-		P(d, "size", ARR(vs, 2)), mak4_add(res, d);
+		role = walk->count == 1 ? single_role :
+		                          MID(target, "accessibilityRole");
+		value = R(target, "accessibilityValue") ?
+		                MID(target, "accessibilityValue") :
+		                nil;
+		if (!K(value, "NSString") && !K(value, "NSNumber"))
+			value = MC("NSNull", "null");
+		label = target == view ? root->label :
+		                         MID(target, "accessibilityLabel");
+		label = control_label(target, label, nil);
+		if (!label)
+			label = root->label ? root->label : STR("");
+		item = mak4_dict();
+		P(item, "id", identity);
+		P(item, "label", label);
+		P(item, "role",
+		  K(role, "NSString") ? role : NSAccessibilityButtonRole);
+		P(item, "value", value);
+		P(item, "enabled",
+		  mak4_boolean(root->enabled &&
+		               (target == view || control_enabled(target))));
+		coords[0] = N(CGRectGetMinX(frame));
+		coords[1] = N(CGRectGetMinY(frame));
+		coords[2] = N(frame.size.width);
+		coords[3] = N(frame.size.height);
+		P(item, "frame", ARR(coords, 4));
+		P(item, "size", size);
+		mak4_add(result, item);
 	}
-	return res;
+	return result;
+}
+
+static id
+describe_view(id view, int menu)
+{
+	struct ax_walk walk = { 0 };
+	struct ax_root root;
+	id target, role, controls, label, result;
+	int enabled;
+
+	if (!collect_targets(view, 0, &walk))
+		walk.count = 0;
+	target = walk.count == 1 ? walk.targets[0] : nil;
+	role = target && !menu ? MID(target, "accessibilityRole") : nil;
+	root.view = view;
+	root.label = MID(view, "accessibilityLabel");
+	root.enabled = control_enabled(view);
+	if (!menu && (walk.count > 1 || mak4_eqs(role, "AXSlider") ||
+	              mak4_eqs(role, "AXIncrementor")))
+		controls = describe_controls(&root, &walk, role);
+	else
+		controls = MC("NSArray", "array");
+	enabled = root.enabled &&
+	          (menu || mak4_count(controls) ||
+	           (target && (target == view || control_enabled(target))));
+	label = control_label(view, root.label, target);
+	if (!label)
+		label = MID(MC("NSProcessInfo", "processInfo"), "processName");
+	result = mak4_dict();
+	P(result, "axLabel", label ? label : STR(""));
+	P(result, "axControls", controls);
+	P(result, "axEnabled", mak4_boolean(enabled));
+	return result;
 }
 
 id
-mak4_status_accessibility(id v, int menu)
+mak4_status_accessibility(id view, int menu)
 {
-	__block id res = 0;
+	__block id result = nil;
+
 	if (mak4_try_block(
 		    ^{
-		      struct ax_walk w = { 0 };
-		      int cnt = ax_find(v, 0, &w) ? (int)w.count : -1, en;
-		      id t = cnt == 1 ? w.targets[0] : 0;
-		      id rl = t ? MID(t, "accessibilityRole") : 0, ks;
-		      ks = !menu && (cnt > 1 || mak4_eqs(rl, "AXSlider") ||
-		                     mak4_eqs(rl, "AXIncrementor")) ?
-		                   descs(v, w.targets, cnt) :
-		                   MC("NSArray", "array");
-		      en = ax_en(v) &&
-		           (menu || mak4_count(ks) || (t && ax_en(t)));
-		      res = mak4_dict();
-		      P(res, "axLabel",
-		        ax_label(v, t,
-		                 MID(MC("NSProcessInfo", "processInfo"),
-		                     "processName")));
-		      P(res, "axControls", ks),
-			      P(res, "axEnabled", mak4_boolean(en));
+		      result = describe_view(view, menu);
 		    },
-		    NULL))
-		res = mak4_dict(), P(res, "axLabel", STR("")),
-		P(res, "axEnabled", mak4_boolean(0));
-	return res;
+		    NULL)) {
+		result = mak4_dict();
+		P(result, "axLabel", STR(""));
+		P(result, "axEnabled", mak4_boolean(0));
+	}
+	return result;
 }
 
 static int
-press_t(id t)
+press_target(id t)
 {
 	SEL a;
 	id c;
-	if (!ax_en(t))
+	if (!control_enabled(t))
 		return 0;
 	if (K(t, "NSButton"))
 		return (a = MSG(SEL, t, "action")) &&
@@ -324,7 +414,7 @@ ev_done(struct ev_r *r)
 }
 
 static int
-ev_ctx(id v, long win, void (^sev)(id), BOOL (^fn)(void))
+with_mouse_event(id v, long win, void (^sev)(id), BOOL (^fn)(void))
 {
 	struct ev_r r __attribute__((cleanup(ev_done))) = { NULL, 0 };
 	CGRect b;
@@ -344,50 +434,84 @@ ev_ctx(id v, long win, void (^sev)(id), BOOL (^fn)(void))
 }
 
 static int
-run_ctl(id v, id idt, id act, long win, void (^sev)(id), BOOL (^prs)(void),
-        int menu, int mode)
+perform_action(id target, id action)
 {
-	__block int res = 0;
-	return !mak4_try_block(
-		       ^{
-			 struct ax_walk w = { 0 };
-			 id mp, t;
-			 int i, cnt;
-			 if (!ax_en(v))
-				 return;
-			 if (!mode) {
-				 res = (menu && prs && prs()) ||
-				       (ax_find(v, 0, &w) && w.count == 1 &&
-				        press_t(w.targets[0]));
-				 return;
-			 }
-			 if (!mak4_length(idt) || !ax_find(v, 0, &w))
-				 return;
-			 cnt = (int)w.count, mp = G(ctls(v), "targets");
-			 for (i = 0; i < cnt; i++) {
-				 t = w.targets[i];
-				 if (!mak4_eq(MSG1(id, mp, "objectForKey:", id,
-				                   t),
-				              idt))
-					 continue;
-				 res = ev_ctx(v, win, sev, ^BOOL {
-				   int inc;
-				   if (!act)
-					   return press_t(t);
-				   inc = mak4_eqs(act, "increment");
-				   if (!inc && !mak4_eqs(act, "decrement"))
-					   return 0;
-				   return ax_en(t) &&
-				          PF(t, inc ? "accessibilityPerformInc"
-				                      "rement" :
-				                      "accessibilityPerformDec"
-				                      "rement");
-				 });
-				 return;
-			 }
-		       },
-		       NULL) &&
-	       res;
+	if (!action)
+		return press_target(target);
+	if (!control_enabled(target))
+		return 0;
+	if (mak4_eqs(action, "increment"))
+		return PF(target, "accessibilityPerformIncrement");
+	if (mak4_eqs(action, "decrement"))
+		return PF(target, "accessibilityPerformDecrement");
+	return 0;
+}
+
+/* Resolve the identity against the live tree before dispatching an action. */
+static id
+find_control(id view, id identity)
+{
+	struct ax_walk walk = { 0 };
+	id map;
+	unsigned i;
+
+	if (!mak4_length(identity) || !collect_targets(view, 0, &walk))
+		return nil;
+	map = G(control_state(view), "targets");
+	for (i = 0; i < walk.count; i++) {
+		id target = walk.targets[i];
+
+		if (mak4_eq(MSG1(id, map, "objectForKey:", id, target),
+		            identity))
+			return target;
+	}
+	return nil;
+}
+
+static int
+run_control(id view, id identity, id action, long window,
+            void (^set_event)(id))
+{
+	__block int result = 0;
+
+	if (mak4_try_block(
+		    ^{
+		      id target;
+
+		      if (!control_enabled(view))
+			      return;
+		      target = find_control(view, identity);
+		      if (target)
+			      result = with_mouse_event(
+				      view, window, set_event, ^BOOL {
+					return perform_action(target, action);
+				      });
+		    },
+		    NULL))
+		return 0;
+	return result;
+}
+
+static int
+press_view(id view, int menu, BOOL (^present)(void))
+{
+	__block int result = 0;
+
+	if (mak4_try_block(
+		    ^{
+		      struct ax_walk walk = { 0 };
+
+		      if (!control_enabled(view))
+			      return;
+		      if (menu && present && present())
+			      result = 1;
+		      else if (collect_targets(view, 0, &walk) &&
+		               walk.count == 1)
+			      result = press_target(walk.targets[0]);
+		    },
+		    NULL))
+		return 0;
+	return result;
 }
 
 id
@@ -408,49 +532,71 @@ mak4_status_accessibility_request(const char *req)
 }
 
 int
-mak4_status_accessibility_request_context(id v, int menu, id req, long win,
-                                          void (^sev)(ARG(NSEvent)),
-                                          BOOL (^prs)(void))
+mak4_status_accessibility_request_context(id view, int menu, id request,
+                                          long window,
+                                          void (^set_event)(ARG(NSEvent)),
+                                          BOOL (^present)(void))
 {
-	unsigned long n = req ? mak4_count(req) : 0;
-	if (n == 2 || n == 3)
-		return !menu && run_ctl(v, mak4_at(req, 1),
-		                        n == 3 ? mak4_at(req, 2) : 0, win, sev,
-		                        NULL, 0, 1);
-	return ev_ctx(v, win, sev, ^BOOL {
-	  return run_ctl(v, 0, 0, win, sev, prs, menu, 0);
+	unsigned long count = request ? mak4_count(request) : 0;
+
+	if (count == 2 || count == 3)
+		return !menu &&
+		       run_control(view, mak4_at(request, 1),
+		                   count == 3 ? mak4_at(request, 2) : nil,
+		                   window, set_event);
+	return with_mouse_event(view, window, set_event, ^BOOL {
+	  return press_view(view, menu, present);
 	});
 }
 
 int
-mak4_status_navigate(id rt, unsigned long ty, unsigned kc, unsigned long fl,
-                     long win, void (^sev)(ARG(NSEvent)))
+mak4_status_navigate(id view, unsigned long type, unsigned key,
+                     unsigned long flags, long window,
+                     void (^set_event)(ARG(NSEvent)))
 {
-	const void *k = S("mak4StatusFocusedControlIdentity");
-	id ls, foc, it;
-	unsigned long cnt, i, idx = 0;
-	int bk, fd = 0;
-	if (ty != 10 ||
-	    (kc != 48 && kc != 123 && kc != 124 && kc != 49 && kc != 36))
+	enum {
+		KEY_DOWN = 10,
+		RETURN = 36,
+		TAB = 48,
+		SPACE = 49,
+		LEFT = 123,
+		RIGHT = 124,
+		SHIFT = 1 << 17
+	};
+	const void *focus_key = S("mak4StatusFocusedControlIdentity");
+	id controls, focus;
+	unsigned long count, index, step, i;
+	int backwards;
+
+	if (type != KEY_DOWN || (key != TAB && key != LEFT && key != RIGHT &&
+	                         key != SPACE && key != RETURN))
 		return 0;
-	ls = G(mak4_status_accessibility(rt, 0), "axControls");
-	if ((cnt = mak4_count(ls)) <= 1)
+	controls = G(mak4_status_accessibility(view, 0), "axControls");
+	count = mak4_count(controls);
+	if (count <= 1)
 		return 0;
-	foc = mak4_assoc(rt, k);
-	for (i = 0; i < cnt; i++)
-		if (mak4_eq(G(mak4_at(ls, i), "id"), foc)) {
-			idx = i, fd = 1;
+	focus = mak4_assoc(view, focus_key);
+	for (index = 0; index < count; index++)
+		if (mak4_eq(G(mak4_at(controls, index), "id"), focus))
 			break;
+	if (key == SPACE || key == RETURN)
+		return index < count &&
+		       run_control(view, focus, nil, window, set_event);
+
+	backwards = key == LEFT || (key == TAB && (flags & SHIFT));
+	step = backwards ? count - 1 : 1;
+	if (index == count)
+		index = backwards ? 0 : count - 1;
+	for (i = 0; i < count; i++) {
+		id control;
+
+		index = (index + step) % count;
+		control = mak4_at(controls, index);
+		if (mak4_flag(G(control, "enabled"))) {
+			mak4_setassoc(view, focus_key, G(control, "id"));
+			return 1;
 		}
-	if (kc == 49 || kc == 36)
-		return fd && run_ctl(rt, foc, 0, win, sev, NULL, 0, 1);
-	bk = kc == 123 || (kc == 48 && (fl & (1UL << 17)));
-	idx = fd ? (idx + (bk ? cnt - 1 : 1)) % cnt : (bk ? cnt - 1 : 0);
-	for (i = 0; i < cnt; i++) {
-		it = mak4_at(ls, idx);
-		if (mak4_flag(G(it, "enabled")))
-			return mak4_setassoc(rt, k, G(it, "id")), 1;
-		idx = (idx + (bk ? cnt - 1 : 1)) % cnt;
 	}
-	return mak4_setassoc(rt, k, 0), 0;
+	mak4_setassoc(view, focus_key, nil);
+	return 0;
 }

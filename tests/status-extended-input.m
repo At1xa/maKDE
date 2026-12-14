@@ -235,6 +235,17 @@ main(int argc, char **argv)
 		CHECK(multiview.aCount == 2 && multiview.bCount == 2 &&
 		    multiview.menuControl.shown == 2);
 
+		/* Shift-Tab skips disabled Beta. Left wraps from Alpha to Menu. */
+		[(NSButton *)multiview.subviews[1] setEnabled:NO];
+		send_packets(multiid, @[
+			@"10 10.0 24.0 2.6 0.0 0.0 1 0 {M} 48 09",
+			@"10 10.0 24.0 2.7 0.0 0.0 1 0 0 49 20",
+			@"10 10.0 24.0 2.8 0.0 0.0 1 0 0 123 -",
+			@"10 10.0 24.0 2.9 0.0 0.0 1 0 0 36 0d"
+		], NSEventModifierFlagShift);
+		CHECK(multiview.aCount == 3 && multiview.bCount == 2 &&
+		    multiview.menuControl.shown == 3);
+
 		reply = call_fn("restore", "");
 		CHECK(reply && !strncmp(reply, "PASS:", 5));
 		[NSStatusBar.systemStatusBar removeStatusItem:evitem];
