@@ -459,15 +459,22 @@ target_icon(const char *t, int st)
 		ic = MSG1(id, MID(icls("ISIcon"), "alloc"),
 		          "initWithType:", id, STR("public.folder"));
 		if (st) {
+			char sub[PATH_MAX];
 			DIE(!ic || !mak4_responds(ic, "digest"),
 			    "missing API: %s", "digest");
 			DIE(!(td = mak4_mktemp(0, "foldericon-probe", 1)),
 			    "mkdtemp:");
+			/* Probe a dot-free child dir: a ".XXXXXX" basename
+			 * makes IconServices return ISTagIcon instead of
+			 * ISTypeIcon(public.folder). */
+			jpath(sub, sizeof(sub), td, "probe");
+			DIE(mkdir(sub, 0700) != 0, "mkdir:");
 			pr = MSG1(id, MID(icls("ISIcon"), "alloc"),
 			          "initWithURL:", id,
 			          MSG1(id, icls("NSURL"),
-			               "fileURLWithPath:", id, STR(td)));
+			               "fileURLWithPath:", id, STR(sub)));
 			SN(b, "%s", pr ? DTXT(MID(pr, "digest")) : "");
+			rmdir(sub);
 			rmdir(td);
 			free(td);
 			SN(a, "%s", DTXT(MID(ic, "digest")));

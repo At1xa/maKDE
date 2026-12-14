@@ -1764,7 +1764,8 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	free(bd);
 	EG(rrc < 0, sw_out, "write %s", c.st);
 	if (!c.nr) {
-		int ls_on = c.ds && !NE(getenv("MAK4_TEST_NO_MACH")) &&
+		int reload_icons = 0,
+		    ls_on = c.ds && !NE(getenv("MAK4_TEST_NO_MACH")) &&
 		            !mak4_starts(c.ds, "/tmp/") &&
 		            !mak4_starts(c.ds, "/private/tmp/") &&
 		            !strstr(c.ds, "/mak4-cli-") &&
@@ -1821,7 +1822,9 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 		              (unsigned)getuid()) &&
 		           mak4_mach_service_alive(p)),
 		  am[n++][0] = "-b");
-		if (n) {
+		reload_icons =
+			!sp->scheme_only && hc(c.cg, "on/icon-theme", 0);
+		if (n || reload_icons) {
 			struct vec renv = { 0 };
 			char *const *ep;
 			size_t ei;
@@ -1849,6 +1852,15 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 						   av[1], (int)v);
 					}
 				}
+			if (reload_icons) {
+				char *av[5] = { c.sf, "-t", "--icons", "1",
+				                0 };
+				if (run_cmd_logged(av, ep, lg, c.vb)) {
+					vfree(&renv);
+					EG(1, sw_out,
+					   "reload -t --icons 1 failed");
+				}
+			}
 			vfree(&renv);
 			rel = 1;
 		}
