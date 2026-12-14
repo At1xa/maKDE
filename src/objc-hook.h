@@ -15,6 +15,14 @@
                                initializer)(void *, uintptr_t);            \
         } sym __asm("_OBJC_CLASS_$_" cls_name) = { 1, (init_fn) }
 
+/* Type encodings of the common method shapes. */
+#define MAK4_ENC_VOID "v16@0:8"
+#define MAK4_ENC_ID "@16@0:8"
+#define MAK4_ENC_BOOL "B16@0:8"
+#define MAK4_ENC_VOID_ID "v24@0:8@16"
+#define MAK4_ENC_VOID_BOOL "v20@0:8B16"
+#define MAK4_ENC_RECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
+
 struct mak4_hook {
 	Method method;
 	IMP original, replacement;
@@ -311,4 +319,11 @@ mak4_weak_ivar_set(id object, ptrdiff_t offset, id value)
 {
 	if (object)
 		objc_storeWeak((id *)((char *)object + offset), value);
+}
+
+/* The data ivar of an object made by mak4_define_class at offset. */
+static inline void *
+mak4_class_data(id object, ptrdiff_t offset)
+{
+	return object ? (char *)(void *)object + offset : NULL;
 }

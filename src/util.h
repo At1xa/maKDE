@@ -2,6 +2,8 @@
 
 extern char *argv0;
 
+#define LEN(a) (sizeof(a) / sizeof(*(a)))
+
 enum {
 	MAK4_FD_INHERIT = -1,
 	MAK4_FD_NULL = -2
