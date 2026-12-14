@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -91,6 +92,20 @@ clear_replay(struct mak4_panel_popup *p)
 	memset(&p->replay, 0, sizeof(p->replay));
 }
 
+static void
+cancel_defer_tmr(struct mak4_panel_popup *p)
+{
+	dispatch_source_t t = p->defer_tmr;
+
+	p->deferred_gen++;
+	p->deferred_pid = 0;
+	if (t) {
+		p->defer_tmr = NULL;
+		dispatch_source_cancel(t);
+		dispatch_release(t);
+	}
+}
+
 void
 mak4_panel_popup_dismiss(struct mak4_panel_popup *p)
 {
@@ -99,6 +114,7 @@ mak4_panel_popup_dismiss(struct mak4_panel_popup *p)
 	id port = p->active.port ? (id)CFRetain(p->active.port) : nil;
 
 	clear_replay(p);
+	cancel_defer_tmr(p);
 	if (kind != MAK4_PS_NONE)
 		clear_active(p);
 	if (PS_REMOTE(kind)) {
@@ -134,10 +150,48 @@ mak4_panel_popup_prepare_click(struct mak4_panel_popup *p,
 	enum mak4_popup_surface cur = p->active.kind;
 
 	mak4_panel_popup_record_click(p, 0.0);
-	if (cur != MAK4_PS_NONE && !(PS_LOCAL(cur) && PS_LOCAL(kind)) &&
-	    !(PS_REMOTE(cur) && cur == kind && pid > 0 &&
-	      p->active.pid == pid))
-		mak4_panel_popup_dismiss(p);
+	if (cur == MAK4_PS_NONE || (PS_LOCAL(cur) && PS_LOCAL(kind)) ||
+	    (PS_REMOTE(cur) && cur == kind && pid > 0 && p->active.pid == pid))
+		return;
+	/* Switching between two tray owners: keep the current popup visible
+	 * until the target owner reports open=1 (with a 200ms fallback for
+	 * toggle items that do not open a popup) to avoid an empty frame. */
+	if (cur == MAK4_PS_TRAY && kind == MAK4_PS_TRAY && pid > 0) {
+		uint64_t g = ++p->deferred_gen;
+		pid_t old_pid = p->active.pid;
+		dispatch_source_t t = p->defer_tmr;
+
+		p->deferred_pid = old_pid;
+		if (t) {
+			p->defer_tmr = NULL;
+			dispatch_source_cancel(t);
+			dispatch_release(t);
+		}
+		if ((t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0,
+		                                0,
+		                                dispatch_get_main_queue()))) {
+			p->defer_tmr = t;
+			dispatch_source_set_event_handler(t, ^{
+			  if (p->defer_tmr == t) {
+				  p->defer_tmr = NULL;
+				  dispatch_source_cancel(t);
+				  dispatch_release(t);
+			  }
+			  if (p->deferred_gen == g &&
+			      p->active.kind == MAK4_PS_TRAY &&
+			      p->active.pid == old_pid)
+				  mak4_panel_popup_dismiss(p);
+			});
+			dispatch_source_set_timer(
+				t,
+				dispatch_time(DISPATCH_TIME_NOW,
+				              200LL * NSEC_PER_MSEC),
+				DISPATCH_TIME_FOREVER, 10LL * NSEC_PER_MSEC);
+			dispatch_resume(t);
+			return;
+		}
+	}
+	mak4_panel_popup_dismiss(p);
 }
 
 static void

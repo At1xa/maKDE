@@ -49,6 +49,10 @@ hvis(id w, SEL s, BOOL v)
 	((void (*)(id, SEL, BOOL))vhook.original)(w, s, v);
 	if (v && hst.holding && hwins && (n = CFArrayGetCount(hwins)) &&
 	    !CFArrayContainsValue(hwins, CFRangeMake(0, n), w)) {
+		if (mak4_responds(w, "displayIfNeeded"))
+			MV(w, "displayIfNeeded");
+		if (CLS("CATransaction"))
+			MV(CLS("CATransaction"), "flush");
 		hst.shown++;
 		mak4_popup_hold_end(0);
 	}

@@ -55,6 +55,9 @@ struct mak4_panel_popup {
 	struct mak4_panel_popup_target last_closed;
 	struct mak4_panel_popup_replay replay;
 	id session_menu;
+	void *defer_tmr;
+	uint64_t deferred_gen;
+	pid_t deferred_pid;
 };
 
 void mak4_panel_popup_init(struct mak4_panel_popup *p,

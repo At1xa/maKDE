@@ -235,7 +235,7 @@ static size_t ninerts, nrt, crt, nmons, cmons;
 static dispatch_source_t clk_tmr, mod_sw_tmr;
 static CFRunLoopObserverRef scobs;
 static struct mod_ptmr ph_tmrs[4];
-static struct mak4_weak *mod_sw_wk;
+static struct mak4_weak *mod_sw_wk, *mod_sw_skip_wk;
 static int mod_hold;
 static double ptime;
 static struct cc_pad_meta cc_pad;
@@ -1699,17 +1699,41 @@ static void
 mod_sw_flush(id skip_win)
 {
 	id hw = mak4_weak_load(mod_sw_wk);
+	id sw = skip_win ? (id)CFRetain(skip_win) :
+	                   mak4_weak_load(mod_sw_skip_wk);
 	dispatch_source_t t = mod_sw_tmr;
 	mod_hold = 0;
 	if (t)
 		mod_sw_tmr = NULL, dispatch_source_cancel(t),
 		dispatch_release(t);
 	mak4_weak_release(mod_sw_wk), mod_sw_wk = NULL;
+	mak4_weak_release(mod_sw_skip_wk), mod_sw_skip_wk = NULL;
 	if (hw) {
-		if (hw != skip_win)
-			mod_sw_close_win(hw, 1, skip_win == nil);
+		if (hw != sw)
+			mod_sw_close_win(hw, 1, sw == nil);
 		CFRelease(hw);
 	}
+	mak4_rel(sw);
+}
+static void
+mod_sw_flush_after_commit(id skip_win)
+{
+	id hw = mak4_weak_load(mod_sw_wk);
+	if (!hw || hw == skip_win || !mod_sw_tmr) {
+		mak4_rel(hw);
+		mod_sw_flush(skip_win);
+		return;
+	}
+	mak4_rel(hw);
+	mod_hold = 0;
+	mak4_weak_release(mod_sw_skip_wk);
+	mod_sw_skip_wk = skip_win ? mak4_weak_new(skip_win) : NULL;
+	/* Wait one vsync so CARenderServer presents the newly flushed popup
+	 * before SLSOrderWindow(0) removes the previous popup window. */
+	dispatch_source_set_timer(
+		mod_sw_tmr,
+		dispatch_time(DISPATCH_TIME_NOW, 16LL * NSEC_PER_MSEC),
+		DISPATCH_TIME_FOREVER, 2LL * NSEC_PER_MSEC);
 }
 static void
 close_mods(void)
@@ -1768,9 +1792,10 @@ static void
 mod_finish_hold(id s)
 {
 	mod_clear_hold(s);
-	if (mod_hold)
-		mod_sw_flush(s);
+	MV(s, "displayIfNeeded");
 	mak4_tx_commit(), MV(CLS("CATransaction"), "flush");
+	if (mod_hold)
+		mod_sw_flush_after_commit(s);
 }
 static void
 mod_arm_hold_tmr(id w)
@@ -2148,8 +2173,9 @@ modord(id s, SEL c, long place, long other)
 	if (mod_hold && !mak4_assoc(s, (&phkey))) {
 		mak4_tx_begin();
 		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-		mod_sw_flush(s);
+		MV(s, "displayIfNeeded");
 		mak4_tx_commit(), MV(CLS("CATransaction"), "flush");
+		mod_sw_flush_after_commit(s);
 	} else {
 		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
 	}
