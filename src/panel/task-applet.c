@@ -356,6 +356,15 @@ FN(static CGPathRef, pill, (CGRect rc, double in),
    CGRect r = CGRectInset(rc, in, in);
    double rad = fmin(r.size.width, r.size.height) / 2;
    return CGPathCreateWithRoundedRect(r, rad, rad, 0))
+static double
+task_icon_size(CGRect box)
+{
+	double size = floor(fmin(box.size.width, box.size.height));
+
+	if (size < 16 || size >= 64)
+		return size;
+	return size < 22 ? 16 : size < 32 ? 22 : size < 48 ? 32 : 48;
+}
 static const struct badge *
 btn_badge(struct btn_data *s)
 {
@@ -365,7 +374,7 @@ btn_badge(struct btn_data *s)
 	char buf[32];
 	const char *d;
 	long long n;
-	double h = round(s->irect.size.width * 0.45), w, off, rt, px;
+	double h = round(task_icon_size(s->ibox) * 0.45), w, off, rt, px;
 	if (!lbl || !CFStringGetLength(lbl))
 		B_LOC_CLR(s);
 	else if ((cur = CFLocaleCopyCurrent())) {
@@ -1209,10 +1218,7 @@ app_layout(id self, SEL cmd)
 	IF(s->tcnt, w = fmin(w, fmax(0, b.size.width - ls) / (double)s->tcnt));
 	sc = mak4_backing_scale(self, s->rsc), IF(sc != 1 && sc != 2, sc = 2);
 	box = icon_box(w, h, w, m);
-	/* Kirigami IconSizes::roundedIconSize after Plasma task margins. */
-	isz = floor(fmin(box.size.width, box.size.height));
-	if (isz >= 16 && isz < 64)
-		isz = isz < 22 ? 16 : isz < 32 ? 22 : isz < 48 ? 32 : 48;
+	isz = task_icon_size(box);
 	for (i = 0, n = MC_(s->items); i < n; i++) {
 		id it = MA_(s->items, i), btn = btn_for_item(s, it);
 		int l = ISF(it);
@@ -1223,10 +1229,16 @@ app_layout(id self, SEL cmd)
 			              bs->active ? 2 :
 			                           mak4_flag(G(it, "running"));
 			struct fkey fk = { s->trev, st, s->top, 1, sw, h, sc };
+			/* Native icons paint about four fifths of the Dock
+			 * canvas. */
+			double side = l ? isz :
+			                  fmin(round(isz * 1.25),
+			                       floor(fmin(sw, h)));
 			CGRect nr =
-				RM((sw - isz) / 2,
-				   box.origin.y + (box.size.height - isz) / 2,
-				   isz, isz);
+				RM((sw - side) / 2,
+				   fmin(h - side, fmax(0, CGRectGetMidY(box) -
+				                                  side / 2)),
+				   side, side);
 			CGRect nb = CGRectOffset(box, off, 0);
 			mak4_set_frame_if(btn, RM(x, 0, sw, h));
 			if (!bs->fk.ok || memcmp(&bs->fk, &fk, sizeof(fk))) {

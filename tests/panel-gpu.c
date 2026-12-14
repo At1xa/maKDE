@@ -540,11 +540,13 @@ run_gpu_tests(void *arg)
 	{
 		static const CGFloat hs[] = { 24, 28, 48, 56, 80 };
 		static const CGFloat sizes[] = { 16, 22, 32, 48, 75 };
+		static const CGFloat native[] = { 20, 28, 40, 56, 80 };
 		static const CGFloat scs[2] = { 1.0, 2.0 };
 		id ex_items[3], ex_model, ex_app, ex_win, fdir;
 		size_t hi, si, bi;
 		int saw_over_128 = 0, all_exact = 1, hover_exact = 1;
 		int dock_same = 1, lanczos = 1;
+		int optical = 1;
 
 		fdir = MSG1(id, root, "stringByAppendingPathComponent:", id,
 		            STR("build/assets/icons/places/start-here-kde"));
@@ -621,14 +623,36 @@ run_gpu_tests(void *arg)
 					          NULL;
 					if (!px || alpha == 0)
 						all_exact = 0;
+					if (px && hs[hi] == 48 && bi < 2) {
+						size_t j, top = exp_h,
+							  bottom = 0;
+						for (j = 0; j < exp_w * exp_h;
+						     j++) {
+							if (px[4 * j + 3] <
+							    128)
+								continue;
+							top = fmin(top,
+							           j / exp_w);
+							bottom = fmax(
+								bottom,
+								j / exp_w);
+						}
+						optical &=
+							fabs(((double)bottom +
+							      1 - top) /
+							             sc -
+							     32) <= 1;
+					}
 					free(px);
 					if (!il ||
 					    !mak4_eq(MID(il, "minification"
 					                     "Filter"),
 					             STR("lanczos")))
 						lanczos = 0;
-					if (ir.size.width != sizes[hi] ||
-					    ir.size.height != sizes[hi])
+					if (ir.size.width !=
+					            (bi ? native[hi] :
+					                  sizes[hi]) ||
+					    ir.size.height != ir.size.width)
 						all_exact = 0;
 					if (bi == 1)
 						dock_same &= same_as_dock(
@@ -692,6 +716,8 @@ run_gpu_tests(void *arg)
 		check_that(hover_exact,
 		           "Hovered task icons render at exact iconRect * "
 		           "scale pixels across heights");
+		check_that(optical, "Native and Oxygen artwork fill the 32 pt "
+		                    "KDE icon within one point");
 		check_that(dock_same,
 		           "App task icon pixels equal the Dock's ISIcon "
 		           "render at iconRect size and scale (no crop, no "
