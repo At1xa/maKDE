@@ -3,69 +3,82 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stddef.h>
 
 #include "../objc.h"
 #include "applet-hover.h"
 #include "icon-highlight.h"
 
-#define COMP(v, a, m) pow((v), 1 / (2 * fmax(0.25, (m) * (a)) + 0.5))
-#define CH(r, s, a, t)                 \
-        ((t) = MSG(CGFloat, (r), (s)), \
-         (t) <= 0 ? 0 : fmin(1, COMP((t) * (a), (a), 0.7) / (a)))
+/* Below this alpha the hover exponent is one, so every channel is unchanged.
+ */
+enum {
+	HOVER_PERCENT = 70,
+	FIRST_ALPHA = 1 + 255 * 25 / HOVER_PERCENT
+};
+static unsigned char highlight[256 - FIRST_ALPHA][256];
+static pthread_once_t highlight_once = PTHREAD_ONCE_INIT;
 
-void
-mak4_icon_highlight(unsigned char *p, size_t n, double amt)
+static double
+hover_gamma(double alpha)
 {
-	static unsigned char lut[256];
-	static double lut_amt = -1.0;
-	size_t i;
-	int c;
+	return 1.0 / (2.0 * fmax(0.25, (HOVER_PERCENT / 100.0) * alpha) + 0.5);
+}
 
-	if (amt != lut_amt) {
-		double g = 1.0 / (2.0 * fmax(0.25, amt) + 0.5);
-		int k;
+static void
+init_highlight(void)
+{
+	int alpha, value;
 
-		for (k = 0; k < 256; k++)
-			lut[k] = (unsigned char)lround(
-				fmin(1.0, pow(k / 255.0, g)) * 255.0);
-		lut_amt = amt;
-	}
-	for (i = 0; i < n; i++, p += 4) {
-		if (!p[3])
-			continue;
-		if (p[3] == 255) {
-			p[0] = lut[p[0]];
-			p[1] = lut[p[1]];
-			p[2] = lut[p[2]];
-		} else {
-			double m = amt * (p[3] / 255.0);
+	for (alpha = FIRST_ALPHA; alpha < 256; alpha++) {
+		double gamma = hover_gamma(alpha / 255.0);
+		unsigned char *row = highlight[alpha - FIRST_ALPHA];
 
-			if (m > 0.25) {
-				double g = 1.0 / (2.0 * m + 0.5);
-
-				for (c = 0; c < 3; c++)
-					if (p[c])
-						p[c] = (unsigned char)lround(
-							fmin(1.0,
-							     pow(p[c] / 255.0,
-							         g)) *
-							255.0);
-			}
-		}
+		for (value = 0; value < 256; value++)
+			row[value] = lround(pow(value / 255.0, gamma) * 255.0);
 	}
 }
+
+void
+mak4_icon_highlight(unsigned char *pixel, size_t count)
+{
+	size_t i;
+
+	pthread_once(&highlight_once, init_highlight);
+	for (i = 0; i < count; i++, pixel += 4) {
+		const unsigned char *row;
+
+		if (pixel[3] < FIRST_ALPHA)
+			continue;
+		row = highlight[pixel[3] - FIRST_ALPHA];
+		pixel[0] = row[pixel[0]];
+		pixel[1] = row[pixel[1]];
+		pixel[2] = row[pixel[2]];
+	}
+}
+
+static double
+hover_channel(double value, double alpha, double gamma)
+{
+	if (value <= 0)
+		return 0;
+	return fmin(1, pow(value * alpha, gamma) / alpha);
+}
+
 id
 mak4_applet_hover_foreground(id color)
 {
 	id rgb = MSG1(id, color, "colorUsingColorSpace:", id,
 	              MC("NSColorSpace", "sRGBColorSpace"));
-	CGFloat a, r, g, b;
-	if (!rgb || (a = MSG(CGFloat, rgb, "alphaComponent")) <= 0)
+	CGFloat alpha, gamma, r, g, b;
+
+	if (!rgb || (alpha = MSG(CGFloat, rgb, "alphaComponent")) <= 0)
 		return color;
-	r = CH(rgb, "redComponent", a, r), g = CH(rgb, "greenComponent", a, g),
-	b = CH(rgb, "blueComponent", a, b);
+	gamma = hover_gamma(alpha);
+	r = hover_channel(MSG(CGFloat, rgb, "redComponent"), alpha, gamma);
+	g = hover_channel(MSG(CGFloat, rgb, "greenComponent"), alpha, gamma);
+	b = hover_channel(MSG(CGFloat, rgb, "blueComponent"), alpha, gamma);
 	return MSG4(id, CLS("NSColor"),
 	            "colorWithSRGBRed:green:blue:alpha:", CGFloat, r, CGFloat,
-	            g, CGFloat, b, CGFloat, a);
+	            g, CGFloat, b, CGFloat, alpha);
 }

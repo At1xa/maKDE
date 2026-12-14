@@ -200,12 +200,12 @@ tray_art(const char *nm, int ret, int act)
 	if (act && (pl = tray_art(nm, ret, 0))) {
 		size_t w = CGImageGetWidth(pl), h = CGImageGetHeight(pl);
 		CGContextRef cx = mak4_bitmap_ctx(w, h, 0, 0);
-		if (cx)
-			CGContextDrawImage(cx, RM(0, 0, w, h), pl),
-				mak4_icon_highlight(CGBitmapContextGetData(cx),
-				                    w * h, 0.7),
-				img = CGBitmapContextCreateImage(cx),
-				CGContextRelease(cx);
+		if (cx) {
+			CGContextDrawImage(cx, RM(0, 0, w, h), pl);
+			mak4_icon_highlight(CGBitmapContextGetData(cx), w * h);
+			img = CGBitmapContextCreateImage(cx);
+			CGContextRelease(cx);
+		}
 		if (!img)
 			return CFRelease(k), pl;
 	} else if (!act)

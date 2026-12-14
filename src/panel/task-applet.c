@@ -534,8 +534,8 @@ dock_render(CGImageRef cg, id ns, double pt, double sc, int hi)
 		MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
 	}
 	CGContextRestoreGState(ctx);
-	IF(hi, mak4_icon_highlight((void *)CGBitmapContextGetData(ctx),
-	                           px * px, 0.7));
+	if (hi)
+		mak4_icon_highlight(CGBitmapContextGetData(ctx), px * px);
 	out = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	return out;
@@ -646,84 +646,134 @@ icon_uid(id img)
 	                   uint64_t, ++next_id));
 	return next_id;
 }
-/* Like ECSizedIconImageCache: one process-wide cache keyed by icon, size,
- * scale (and highlight), bounded by count and bytes. */
-static CGImageRef
-shared_icon_cg(struct btn_data *s, double pt, CGFloat sc, int hi)
-{
-	enum {
-		ICON_LRU_CAP = 32,
-		ICON_LRU_BYTES = 2 * 1024 * 1024
-	};
-	struct icon_cg_entry {
-		int kind, hi;
-		uint64_t uid;
-		id key;
-		size_t bytes;
-		double pt, sc;
-		CGImageRef cg;
-	};
-	static struct icon_cg_entry lru[ICON_LRU_CAP];
-	static size_t count, total_bytes;
-	int kind = s->icon ? 0 : s->idir ? 1 : 2;
-	uint64_t uid = kind == 0 ? icon_uid(s->icon) : 0;
-	id key = kind == 1 ? s->idir : kind == 2 ? s->iurl : 0;
-	size_t px = (size_t)(pt * sc), i, eb = px * px * 4;
-	struct icon_cg_entry hit;
-	CGImageRef src, cg = 0;
-	void *pool;
 
-	if (kind == 0 ? uid != 0 : key != 0) {
-		for (i = count; i-- > 0;)
-			if (lru[i].kind == kind && lru[i].pt == pt &&
-			    lru[i].sc == sc && lru[i].hi == !!hi &&
-			    (kind == 0 ? lru[i].uid == uid :
-			                 opt_eq(lru[i].key, key))) {
-				cg = CGImageRetain(lru[i].cg);
-				mak4_lru_promote(lru, sizeof(hit), count, i,
-				                 &hit);
-				return cg;
-			}
-	}
-	pool = objc_autoreleasePoolPush();
-	if (kind == 0)
-		cg = dock_render(0, s->icon, pt, sc, hi);
-	else if (kind == 1 && (src = dir_icon_cg(s->idir, px)))
-		cg = dock_render(src, 0, pt, sc, hi), CGImageRelease(src);
-	else if (s->iurl)
-		cg = url_icon(s->iurl, pt, (double)sc, hi);
-	objc_autoreleasePoolPop(pool);
-	if (!cg || (kind == 0 ? !uid : !key) || eb > ICON_LRU_BYTES)
-		return cg;
-	for (i = 0; i < count;) {
-		if (lru[i].kind == kind &&
-		    (lru[i].pt != pt || lru[i].sc != sc) &&
-		    (kind == 0 ? lru[i].uid == uid :
-		                 opt_eq(lru[i].key, key))) {
-			total_bytes -= lru[i].bytes;
-			mak4_rel(lru[i].key);
-			CGImageRelease(lru[i].cg);
-			mak4_lru_shift(&lru[i], sizeof(*lru), count - i);
-			count--;
-		} else
+enum {
+	ICON_IMAGE,
+	ICON_DIRECTORY,
+	ICON_URL,
+	ICON_LRU_CAP = 32,
+	ICON_LRU_BYTES = 2 * 1024 * 1024
+};
+
+struct icon_entry {
+	int kind, highlighted;
+	uint64_t uid;
+	id key;
+	double points, scale;
+	size_t bytes;
+	CGImageRef image;
+};
+
+static struct icon_entry icons[ICON_LRU_CAP];
+static size_t icon_count, icon_bytes;
+
+static int
+same_source(const struct icon_entry *a, const struct icon_entry *b)
+{
+	if (a->kind != b->kind)
+		return 0;
+	return a->kind == ICON_IMAGE ? a->uid == b->uid :
+	                               opt_eq(a->key, b->key);
+}
+
+static void
+remove_icon(size_t i)
+{
+	icon_bytes -= icons[i].bytes;
+	mak4_rel(icons[i].key);
+	CGImageRelease(icons[i].image);
+	mak4_lru_shift(&icons[i], sizeof(*icons), icon_count - i);
+	icon_count--;
+}
+
+static void
+cache_icon(struct icon_entry entry)
+{
+	size_t i = 0;
+
+	if (entry.bytes > ICON_LRU_BYTES)
+		return;
+	/* Retain both hover states, but only at the current size. */
+	while (i < icon_count) {
+		if ((icons[i].points != entry.points ||
+		     icons[i].scale != entry.scale) &&
+		    same_source(&icons[i], &entry))
+			remove_icon(i);
+		else
 			i++;
 	}
-	while (count &&
-	       (count == ICON_LRU_CAP || total_bytes + eb > ICON_LRU_BYTES)) {
-		total_bytes -= lru[0].bytes;
-		mak4_rel(lru[0].key);
-		CGImageRelease(lru[0].cg);
-		mak4_lru_shift(lru, sizeof(*lru), count);
-		count--;
-	}
-	lru[count].kind = kind, lru[count].hi = !!hi, lru[count].uid = uid;
-	lru[count].key = key ? mak4_copy(key) : 0;
-	lru[count].bytes = eb;
-	lru[count].pt = pt, lru[count].sc = sc;
-	lru[count].cg = CGImageRetain(cg);
-	count++, total_bytes += eb;
-	return cg;
+	while (icon_count == ICON_LRU_CAP ||
+	       icon_bytes + entry.bytes > ICON_LRU_BYTES)
+		remove_icon(0);
+	if (entry.key)
+		entry.key = mak4_copy(entry.key);
+	entry.image = CGImageRetain(entry.image);
+	icons[icon_count++] = entry;
+	icon_bytes += entry.bytes;
 }
+
+static CGImageRef
+render_icon(const struct btn_data *s, double pt, CGFloat scale,
+            int highlighted)
+{
+	CGImageRef source, image;
+
+	if (s->icon)
+		return dock_render(NULL, s->icon, pt, scale, highlighted);
+	if (s->idir && (source = dir_icon_cg(s->idir, (size_t)(pt * scale)))) {
+		image = dock_render(source, nil, pt, scale, highlighted);
+		CGImageRelease(source);
+		return image;
+	}
+	return s->iurl ? url_icon(s->iurl, pt, scale, highlighted) : NULL;
+}
+
+static CGImageRef
+shared_icon_cg(struct btn_data *s, double pt, CGFloat scale, int highlighted)
+{
+	size_t i, pixels = (size_t)(pt * scale);
+	struct icon_entry hit, entry = { 0 };
+	CGImageRef plain = NULL;
+	void *pool;
+
+	if (s->icon) {
+		entry.kind = ICON_IMAGE;
+		entry.uid = icon_uid(s->icon);
+	} else {
+		entry.kind = s->idir ? ICON_DIRECTORY : ICON_URL;
+		entry.key = s->idir ? s->idir : s->iurl;
+	}
+	entry.points = pt;
+	entry.scale = scale;
+	entry.highlighted = !!highlighted;
+	entry.bytes = pixels * pixels * 4;
+	for (i = icon_count; i-- > 0;) {
+		if (icons[i].points != pt || icons[i].scale != scale ||
+		    !same_source(&icons[i], &entry))
+			continue;
+		if (icons[i].highlighted == entry.highlighted) {
+			CGImageRef image = CGImageRetain(icons[i].image);
+
+			mak4_lru_promote(icons, sizeof(hit), icon_count, i,
+			                 &hit);
+			return image;
+		}
+		if (highlighted)
+			plain = icons[i].image;
+	}
+	/* Reuse the unbadged raster on the first hover. */
+	if (plain)
+		entry.image = dock_render(plain, nil, pixels, 1, 1);
+	if (!entry.image) {
+		pool = objc_autoreleasePoolPush();
+		entry.image = render_icon(s, pt, scale, highlighted);
+		objc_autoreleasePoolPop(pool);
+	}
+	if (entry.image && (entry.uid || entry.key))
+		cache_icon(entry);
+	return entry.image;
+}
+
 static CGImageRef
 btn_icon_cg(struct btn_data *s, int hi)
 {

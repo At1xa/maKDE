@@ -21,6 +21,7 @@
 #include "../src/objc.h"
 #include "../src/panel/ax-menu-view.h"
 #include "../src/panel/dock-items.h"
+#include "../src/panel/icon-highlight.h"
 #include "../src/panel/preview.h"
 #include "../src/panel/remote-view.h"
 #include "../src/panel/task-applet.h"
@@ -300,6 +301,27 @@ same_as_dock(CGImageRef cg, double pt, double sc)
 		        sc);
 	if (ref)
 		CGImageRelease(ref);
+	return same;
+}
+
+static int
+same_as_highlighted_dock(CGImageRef image, double pt, double scale)
+{
+	CGImageRef plain =
+		dock_icon("/System/Applications/TextEdit.app", pt, scale);
+	size_t w, h, width, height;
+	unsigned char *expected = mak4_image_pixels(plain, &w, &h);
+	unsigned char *actual = mak4_image_pixels(image, &width, &height);
+	int same = expected && actual && w == width && h == height;
+
+	if (same) {
+		mak4_icon_highlight(expected, w * h);
+		same = !memcmp(expected, actual, w * h * 4);
+	}
+	if (plain)
+		CGImageRelease(plain);
+	free(expected);
+	free(actual);
 	return same;
 }
 
@@ -698,6 +720,12 @@ run_gpu_tests(void *arg)
 					             1);
 					contents = MID(il, "contents");
 					cg = as_cgimage(contents);
+					check_that(
+						same_as_highlighted_dock(
+							cg, ir.size.width, sc),
+						"Hover matches the "
+						"highlighted Dock raster byte "
+						"for byte");
 					if (!cg ||
 					    CGImageGetWidth(cg) != exp_w ||
 					    CGImageGetHeight(cg) != exp_h)
