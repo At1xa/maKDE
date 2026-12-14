@@ -26,8 +26,8 @@
                 __VA_ARGS__; \
         }
 #define SC(a, b) (!strcmp((a), (b)))
-#define permitted(c) path_in(root, al, 3, (c))
-#define mak4_root_task_permitted(r, c) path_in((r), al + 3, 6, (c))
+#define permitted(c) path_in(root, al, 3, (c), NULL)
+#define mak4_root_task_permitted(r, c) path_in((r), al + 3, 6, (c), NULL)
 static const char *al[9] = { "build/mak4-windowserver", "build/appicon-core",
                              "build/foldericon-core",   "build/mak4-inject",
                              "build/mak4-reclaim",      "build/window-buttons",
@@ -165,22 +165,29 @@ dev_path_in(const char *const *ls, size_t n, const char *r)
 	return 0;
 }
 static int
-path_in(const char *d, const char *const *ls, size_t n, const char *c)
+path_in(const char *d, const char *const *ls, size_t n, const char *c,
+        char out[PATH_MAX])
 {
 	char w[PATH_MAX], p[PATH_MAX], r[PATH_MAX];
 	size_t i;
+	int ok = 0;
 	I(!d || !*d || !c || !*c || !realpath(c, r), return 0);
 	for (i = 0; i < n; i++)
 		if (snprintf(p, PATH_MAX, "%s/%s", d, ls[i]) < PATH_MAX &&
-		    realpath(p, w) && SC(w, r))
-			return 1;
-	return d == root &&
-	       (runtime_path_in(ls, n, r) || dev_path_in(ls, n, r));
+		    realpath(p, w) && SC(w, r)) {
+			ok = 1;
+			break;
+		}
+	if (!ok && d == root)
+		ok = runtime_path_in(ls, n, r) || dev_path_in(ls, n, r);
+	if (ok && out)
+		snprintf(out, PATH_MAX, "%s", r);
+	return ok;
 }
 static void
 handle(int c)
 {
-	char b[MX + 1], *av[MX / 2 + 1], *p, *e, cp[4096];
+	char b[MX + 1], *av[MX / 2 + 1], *p, *e, cp[4096], resolved[PATH_MAX];
 	struct rusage ru;
 	struct proc_bsdinfo bi;
 	struct mak4_task_rep rp;
@@ -200,9 +207,10 @@ handle(int c)
 		for (b[ln] = 0, e = b + ln, p = b + strlen(b) + 1; p < e;
 		     p += strlen(p) + 1)
 			av[ac++] = p;
-		if (!(av[ac] = 0) && !ac)
+		av[ac] = NULL;
+		if (!ac)
 			cd = 0;
-		else if (!permitted(av[0])) {
+		else if (!path_in(root, al, 3, av[0], resolved)) {
 			dprintf(f[2],
 			        "mak4-root: not a mak4 root command: %s\n",
 			        av[0]);
@@ -212,8 +220,8 @@ handle(int c)
 			dup2(f[1], 1);
 			dup2(f[2], 2);
 			W(chdir(b) < 0, chdir("/"));
-			execv(av[0], av);
-			dprintf(2, "mak4-root: %s: %s\n", av[0],
+			execv(resolved, av);
+			dprintf(2, "mak4-root: %s: %s\n", resolved,
 			        strerror(errno));
 			_exit(127);
 		} else if (pid > 0 && wait4(pid, &st, 0, &ru) == pid)
