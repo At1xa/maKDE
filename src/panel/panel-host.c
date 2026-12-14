@@ -475,33 +475,71 @@ apppid(id a)
 #define HOST_CUR(s, t) (mak4_space_current((t), (s)->space_topology) != 0)
 #define HOST_SURF(s, scr, fs) PBG(surface)((s)->configuration, (scr), (fs))
 #define Q(x) sel_isEqual(cmd, sel_registerName(x))
-#define FN(R, n, a, ...)     \
-        R n a                \
-        {                    \
-                __VA_ARGS__; \
-        }
 
-FN(static id, new_obj, (Class cls),
-   return cls ? MID(MID((id)cls, "alloc"), "init") : nil)
-FN(static void, assign_owned, (id * slot, id v), id old = *slot; *slot = v;
-   mak4_rel(old))
-FN(static void, weak_release_async, (void *ctx), mak4_weak_release(ctx))
-FN(static id, create_source_layouts, (void),
-   Class cls = objc_lookUpClass("MAK4SourceLayouts");
-   if (!cls) cls = mak4_source_layouts_stub.initializer(
-	   (void *)&mak4_source_layouts_stub, 0);
-   return new_obj(cls))
-FN(static id, host_text_color, (HS * s),
-   return mak4_surface_color(G(s->configuration, "text"),
-                             MC("NSColor", "whiteColor")))
-FN(static struct mak4_panel_config, host_popup_cfg, (HS * s, const SPT *t),
-   return mak4_surface_config(PBG(presentation_config)(s->configuration,
-                                                       t->fullscreen != 0)))
-FN(static void, set_reveal, (HS * s, size_t i, double v),
-   if (s->panel_reveals && i < s->panel_reveal_count) s->panel_reveals[i] = v)
-FN(static void, clear_link, (id * slot), if (*slot) MV(*slot, "invalidate"),
-   ASN(slot, nil))
-FN(static void, pause_link, (id link), if (link) SB(link, "setPaused:", YES))
+static id
+new_obj(Class cls)
+{
+	return cls ? MID(MID((id)cls, "alloc"), "init") : nil;
+}
+
+static void
+assign_owned(id *slot, id v)
+{
+	id old = *slot;
+	*slot = v;
+	mak4_rel(old);
+}
+
+static void
+weak_release_async(void *ctx)
+{
+	mak4_weak_release(ctx);
+}
+
+static id
+create_source_layouts(void)
+{
+	Class cls = objc_lookUpClass("MAK4SourceLayouts");
+	if (!cls)
+		cls = mak4_source_layouts_stub.initializer(
+			(void *)&mak4_source_layouts_stub, 0);
+	return new_obj(cls);
+}
+
+static id
+host_text_color(HS *s)
+{
+	return mak4_surface_color(G(s->configuration, "text"),
+	                          MC("NSColor", "whiteColor"));
+}
+
+static struct mak4_panel_config
+host_popup_cfg(HS *s, const SPT *t)
+{
+	return mak4_surface_config(PBG(presentation_config)(
+		s->configuration, t->fullscreen != 0));
+}
+
+static void
+set_reveal(HS *s, size_t i, double v)
+{
+	if (s->panel_reveals && i < s->panel_reveal_count)
+		s->panel_reveals[i] = v;
+}
+
+static void
+clear_link(id *slot)
+{
+	if (*slot)
+		MV(*slot, "invalidate"), ASN(slot, nil);
+}
+
+static void
+pause_link(id link)
+{
+	if (link)
+		SB(link, "setPaused:", YES);
+}
 static void host_dismiss_active_popup(id), host_teardown_popups(id),
 	host_prepare_popup_click(id, enum mak4_popup_surface, pid_t),
 	host_handle_popup_state(id, id, pid_t),
@@ -520,14 +558,27 @@ host_order_out(id self, id w)
 	S1(w, "orderOut:", nil);
 	PBG(set_visible)(w, NO);
 }
-FN(static void, host_stop_badges, (HS * s),
-   if (s->badges) mak4_dock_badges_stop(s->badges), ASN(&s->badges, nil))
-FN(static void, host_clear_links, (HS * s),
-   clear_link(&s->floating_display_link);
-   clear_link(&s->bottom_reveal_link);
-   s->bottom_reveal_motion = (PM){ 0, 0, 0 })
-FN(static pid_t, frontmost_pid, (void),
-   return APPPID(MID(mak4_ws(), "frontmostApplication")))
+
+static void
+host_stop_badges(HS *s)
+{
+	if (s->badges)
+		mak4_dock_badges_stop(s->badges), ASN(&s->badges, nil);
+}
+
+static void
+host_clear_links(HS *s)
+{
+	clear_link(&s->floating_display_link);
+	clear_link(&s->bottom_reveal_link);
+	s->bottom_reveal_motion = (PM){ 0, 0, 0 };
+}
+
+static pid_t
+frontmost_pid(void)
+{
+	return APPPID(MID(mak4_ws(), "frontmostApplication"));
+}
 static pid_t
 host_finder_pid(HS *s)
 {
@@ -536,9 +587,16 @@ host_finder_pid(HS *s)
 		s->finder_pid_valid = YES;
 	return s->finder_pid;
 }
-FN(static void, host_weak_run, (MW * w, void (^fn)(id owner)),
-   id owner = mak4_weak_load(w);
-   if (!owner) return; fn(owner); CFRelease(owner))
+
+static void
+host_weak_run(MW *w, void (^fn)(id owner))
+{
+	id owner = mak4_weak_load(w);
+	if (!owner)
+		return;
+	fn(owner);
+	CFRelease(owner);
+}
 static void
 host_bind_popup_prepare(id view, MW *w, enum mak4_popup_surface kind)
 {
@@ -566,15 +624,23 @@ host_bind_popup_open(id view, MW *w, enum mak4_popup_surface kind)
 	      return ok;
 	    });
 }
-FN(static void, host_weak_try, (MW * w, const char *tag, void (^fn)(id owner)),
-   host_weak_run(w, ^(id owner) {
-     mak4_try_log(tag, ^{
-       fn(owner);
-     });
-   }))
-FN(static void, host_weak_try_rel,
-   (MW * w, const char *tag, void (^fn)(id owner)), host_weak_try(w, tag, fn);
-   mak4_weak_release(w))
+
+static void
+host_weak_try(MW *w, const char *tag, void (^fn)(id owner))
+{
+	host_weak_run(w, ^(id owner) {
+	  mak4_try_log(tag, ^{
+	    fn(owner);
+	  });
+	});
+}
+
+static void
+host_weak_try_rel(MW *w, const char *tag, void (^fn)(id owner))
+{
+	host_weak_try(w, tag, fn);
+	mak4_weak_release(w);
+}
 static void
 host_main_async(MW *weak_ref, const char *tag, void (^fn)(id owner))
 {
@@ -640,18 +706,29 @@ host_compact_memory(id self)
 		    host_compact_memory_now();
 		  });
 }
-FN(static CGRect, dict_rect, (id item, double dx),
-   return CGRectMake(dx + DBL(G(item, "x")), DBL(G(item, "y")),
-                     DBL(G(item, "width")), DBL(G(item, "height"))))
-FN(static BOOL, host_has_active_float_anim, (HS * s),
-   return PMOT(active)(s->floating_animation, NOW()) != 0 ||
-          (s->floating_display_link &&
-           !MB(s->floating_display_link, "isPaused")))
-FN(static void, host_link_frame,
-   (id self, id link, const char *tag, void (^fn)(void)),
-   HS *s = host_state(self);
-   if (!s->running || HOST_OV(s) || mak4_try_log(tag, fn))
-           SB(link, "setPaused:", YES))
+
+static CGRect
+dict_rect(id item, double dx)
+{
+	return CGRectMake(dx + DBL(G(item, "x")), DBL(G(item, "y")),
+	                  DBL(G(item, "width")), DBL(G(item, "height")));
+}
+
+static BOOL
+host_has_active_float_anim(HS *s)
+{
+	return PMOT(active)(s->floating_animation, NOW()) != 0 ||
+	       (s->floating_display_link &&
+	        !MB(s->floating_display_link, "isPaused"));
+}
+
+static void
+host_link_frame(id self, id link, const char *tag, void (^fn)(void))
+{
+	HS *s = host_state(self);
+	if (!s->running || HOST_OV(s) || mak4_try_log(tag, fn))
+		SB(link, "setPaused:", YES);
+}
 static void
 ensure_panel_reveals(HS *s, size_t n)
 {
@@ -667,13 +744,23 @@ ensure_panel_reveals(HS *s, size_t n)
 		memset(s->panel_reveals, 0, n * sizeof(*s->panel_reveals));
 	s->panel_reveal_count = n;
 }
-FN(static void, milestone, (const char *name),
-   const char *env = getenv("MAK4_TIMING");
-   if (env && *env) fprintf(stderr, "panel host %6.1f ms %s\n",
-                            (mak4_uptime() - host_started) * 1000.0, name))
-FN(static void, host_need, (int cond, const char *reason),
-   if (!cond) mak4_raise(NSGenericException,
-                         reason ? reason : "Panel host error"))
+
+static void
+milestone(const char *name)
+{
+	const char *env = getenv("MAK4_TIMING");
+	if (env && *env)
+		fprintf(stderr, "panel host %6.1f ms %s\n",
+		        (mak4_uptime() - host_started) * 1000.0, name);
+}
+
+static void
+host_need(int cond, const char *reason)
+{
+	if (!cond)
+		mak4_raise(NSGenericException,
+		           reason ? reason : "Panel host error");
+}
 static void __attribute__((format(printf, 2, 3)))
 appendf(id mstr, const char *fmt, ...)
 {
@@ -684,8 +771,13 @@ appendf(id mstr, const char *fmt, ...)
 	va_end(ap);
 	S1(mstr, "appendString:", STR(buf));
 }
-FN(static SPT, space_target, (id window), SPT t = { 0 };
-   return SP(binding)(window, &t), t)
+
+static SPT
+space_target(id window)
+{
+	SPT t = { 0 };
+	return SP(binding)(window, &t), t;
+}
 static CGRect
 view_screen_rect(id win, id v)
 {
@@ -838,8 +930,12 @@ static BOOL host_update_touching_impl(id, id),
 	host_position_reveal_window(id, size_t, id, SPT, double);
 static double host_status_total(id);
 static id host_tray_layout(id);
-FN(static int, host_cfg_floating, (HS * s),
-   return mak4_surface_config(s->configuration).floating != 0)
+
+static int
+host_cfg_floating(HS *s)
+{
+	return mak4_surface_config(s->configuration).floating != 0;
+}
 static void
 host_stop_dock_session(HS *s)
 {
@@ -909,14 +1005,22 @@ host_stop_handles(id self, BOOL post_layouts)
 	mak4_docking_clear(&s->docking);
 	SP(clear)(&s->space_state);
 }
-FN(static void, disarm_measure_throttle, (HS * s),
-   if (s->measure_throttle_source)
-           dispatch_source_set_timer(s->measure_throttle_source,
-                                     DISPATCH_TIME_FOREVER,
-                                     DISPATCH_TIME_FOREVER, 0);
-   s->measure_throttle_pending = NO)
-FN(static BOOL, host_has_menu_surfaces, (HS * s, pid_t pid),
-   return pid > 0 && CNT(DGET(s->menu_surfaces, INT(pid))) > 0)
+
+static void
+disarm_measure_throttle(HS *s)
+{
+	if (s->measure_throttle_source)
+		dispatch_source_set_timer(s->measure_throttle_source,
+		                          DISPATCH_TIME_FOREVER,
+		                          DISPATCH_TIME_FOREVER, 0);
+	s->measure_throttle_pending = NO;
+}
+
+static BOOL
+host_has_menu_surfaces(HS *s, pid_t pid)
+{
+	return pid > 0 && CNT(DGET(s->menu_surfaces, INT(pid))) > 0;
+}
 static BOOL
 host_coverage_eligible(HS *s, pid_t pid)
 {
@@ -929,9 +1033,14 @@ host_coverage_eligible(HS *s, pid_t pid)
 	ok = mak4_coverage_owner_eligible(pid) != 0;
 	return DSET(s->elig_cache, k, mak4_boolean(ok)), ok;
 }
-FN(static BOOL, host_needs_moves, (HS * s),
-   return (FLG(G(s->configuration, "integrated")) && host_cfg_floating(s)) ||
-          mak4_coverage_needed((CFDictionaryRef)s->configuration) != 0)
+
+static BOOL
+host_needs_moves(HS *s)
+{
+	return (FLG(G(s->configuration, "integrated")) &&
+	        host_cfg_floating(s)) ||
+	       mak4_coverage_needed((CFDictionaryRef)s->configuration) != 0;
+}
 static void
 host_fire_move_measure(id owner, HS *s, double now)
 {
@@ -985,16 +1094,25 @@ host_sync_moves(id self, HS *s)
 		}),
 		host_watch_running_apps(s);
 }
-FN(
-	static void, clear_observers, (HS * s), unsigned long i,
-	n = CNT(s->observers);
+
+static void
+clear_observers(HS *s)
+{
+	unsigned long i, n = CNT(s->observers);
 	for (i = 0; i < n; i++) {
 		id pair = AT(s->observers, i);
 		S1(AT(pair, 0), "removeObserver:", AT(pair, 1));
-	} ASN(&s->observers, nil))
-FN(static void, reset_floating_motion, (HS * s),
-   double base = host_cfg_floating(s) ? 1.0 : 0.0;
-   s->floating_animation = (PM){ base, base, 0 }, PBG(set_floatingness)(base))
+	}
+	ASN(&s->observers, nil);
+}
+
+static void
+reset_floating_motion(HS *s)
+{
+	double base = host_cfg_floating(s) ? 1.0 : 0.0;
+	s->floating_animation = (PM){ base, base, 0 },
+	PBG(set_floatingness)(base);
+}
 static void
 host_dealloc(id self, SEL cmd)
 {
@@ -1076,13 +1194,22 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	         "hashTableWithOptions:", unsigned long, PTR_WEAK_POINTER));
 	return self;
 }
-FN(static id, host_init_root_cfg, (id self, SEL cmd, id root, id cfg),
-   return host_init_root_cfg_menubar(self, cmd, root, cfg, NO))
-FN(static BOOL, host_bool_get, (id self, SEL cmd), HS *s = host_state(self);
-   return Q("overviewActive")    ? HOST_OV(s) != 0 :
-          Q("menubarOnly")       ? s->menubar_only :
-          Q("coordinatesStatus") ? s->coordinates_status :
-                                   s->owns_session_endpoint)
+
+static id
+host_init_root_cfg(id self, SEL cmd, id root, id cfg)
+{
+	return host_init_root_cfg_menubar(self, cmd, root, cfg, NO);
+}
+
+static BOOL
+host_bool_get(id self, SEL cmd)
+{
+	HS *s = host_state(self);
+	return Q("overviewActive")    ? HOST_OV(s) != 0 :
+	       Q("menubarOnly")       ? s->menubar_only :
+	       Q("coordinatesStatus") ? s->coordinates_status :
+	                                s->owns_session_endpoint;
+}
 static void host_apply_docking(id, BOOL);
 static void
 host_bool_set(id self, SEL cmd, BOOL v)
@@ -1095,17 +1222,39 @@ host_bool_set(id self, SEL cmd, BOOL v)
 	else if (host_cfg_floating(s) && mak4_docking_touch(&s->docking, v))
 		host_apply_docking(self, v);
 }
-FN(static id, host_composition_in, (id w),
-   return w ? child_with_id(MID(w, "contentView"), STR("mak4.panel-body")) :
-              nil)
+
+static id
+host_composition_in(id w)
+{
+	return w ? child_with_id(MID(w, "contentView"),
+	                         STR("mak4.panel-body")) :
+	           nil;
+}
 static char fallback_left_key;
-FN(static id, host_fallback_in, (id w),
-   return w ? mak4_assoc(w, &fallback_key) : nil)
-FN(static void, set_layer_view, (id v), SB(v, "setWantsLayer:", YES);
-   SL(v, "setLayerContentsRedrawPolicy:", REDRAW_ON_SET_NEEDS_DISPLAY))
-FN(static id, make_layer_view, (CGRect f, const char *ident),
-   id v = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect, f);
-   if (ident) S1(v, "setIdentifier:", STR(ident)); set_layer_view(v); return v)
+
+static id
+host_fallback_in(id w)
+{
+	return w ? mak4_assoc(w, &fallback_key) : nil;
+}
+
+static void
+set_layer_view(id v)
+{
+	SB(v, "setWantsLayer:", YES);
+	SL(v, "setLayerContentsRedrawPolicy:", REDRAW_ON_SET_NEEDS_DISPLAY);
+}
+
+static id
+make_layer_view(CGRect f, const char *ident)
+{
+	id v = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
+	            f);
+	if (ident)
+		S1(v, "setIdentifier:", STR(ident));
+	set_layer_view(v);
+	return v;
+}
 static void
 host_foreach_win_rv(id win, void (^fn)(id v))
 {
@@ -1117,9 +1266,14 @@ host_foreach_win_rv(id win, void (^fn)(id v))
 		if (ISCLS(AT(subs, i), rv_cls))
 			fn(AT(subs, i));
 }
-FN(static void, host_foreach_rv, (HS * s, void (^fn)(id v)), unsigned long i,
-   n = CNT(s->windows);
-   for (i = 0; i < n; i++) host_foreach_win_rv(AT(s->windows, i), fn))
+
+static void
+host_foreach_rv(HS *s, void (^fn)(id v))
+{
+	unsigned long i, n = CNT(s->windows);
+	for (i = 0; i < n; i++)
+		host_foreach_win_rv(AT(s->windows, i), fn);
+}
 static id
 host_ensure_fallback_in(id self, id window)
 {
@@ -1185,9 +1339,13 @@ host_current_window(id self, SPT *out)
 	}
 	return nil;
 }
-FN(static id, host_surface_port, (id map, pid_t pid),
-   id f = FIRST(DGET(map, INT(pid))), p = f ? G(f, "port") : nil;
-   return K(p, "NSString") ? p : nil)
+
+static id
+host_surface_port(id map, pid_t pid)
+{
+	id f = FIRST(DGET(map, INT(pid))), p = f ? G(f, "port") : nil;
+	return K(p, "NSString") ? p : nil;
+}
 static double *
 host_copy_poses_at(id self, double now)
 {
@@ -1263,8 +1421,12 @@ host_effective_reveal(HS *s, size_t i, BOOL active, int refresh)
 	                       refresh ? 1 : 0, 0.0);
 	return isfinite(v) && v > 0.0 ? v : 0.0;
 }
-FN(static void, host_refresh_mat, (id w),
-   mak4_panel_material_refresh(MID(w, "contentView")))
+
+static void
+host_refresh_mat(id w)
+{
+	mak4_panel_material_refresh(MID(w, "contentView"));
+}
 static BOOL
 host_apply_panel_visibility(id self, id window, const SPT *target,
                             BOOL on_space, double reveal, BOOL defer_order,
@@ -1544,14 +1706,18 @@ host_snapshot(id self, SEL cmd, id directory)
 	}
 	return written;
 }
-FN(static void, host_display_reconfig_cb,
-   (CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *ctx),
-   if ((void)display, !(flags & kCGDisplayBeginConfigurationFlag))
-           host_main_async(ctx, "displayReconfig", ^(id owner) {
-	     if (host_state(owner)->running)
-		     host_dismiss_active_popup(owner),
-			     host_schedule_build_windows(owner);
-	   }))
+
+static void
+host_display_reconfig_cb(CGDirectDisplayID display,
+                         CGDisplayChangeSummaryFlags flags, void *ctx)
+{
+	if ((void)display, !(flags & kCGDisplayBeginConfigurationFlag))
+		host_main_async(ctx, "displayReconfig", ^(id owner) {
+		  if (host_state(owner)->running)
+			  host_dismiss_active_popup(owner),
+				  host_schedule_build_windows(owner);
+		});
+}
 static void
 host_recycle_fs_window(id self, HS *s, id w, BOOL hide)
 {
@@ -1789,16 +1955,32 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	host_publish_fade_windows(self, NULL), s->appearance_switch = YES;
 	host_schedule_measure(self);
 }
-FN(static void, host_build_windows, (id self, SEL cmd), (void)cmd;
-   host_build_windows_impl(self, NO, YES))
-FN(static id, host_current_desktop, (id self), HS *s = host_state(self);
-   return desktop_key_in(s->space_targets, s->space_target_count,
-                         s->space_topology))
-FN(static BOOL, host_prefers_floating_applets, (id self, id window),
-   HS *s = host_state(self);
-   SPT t = space_target(window); char key[48]; SP(key)(&t, key);
-   return !t.fullscreen && !mak4_docking_saved(&s->docking, key) &&
-          host_popup_cfg(s, &t).floating)
+
+static void
+host_build_windows(id self, SEL cmd)
+{
+	(void)cmd;
+	host_build_windows_impl(self, NO, YES);
+}
+
+static id
+host_current_desktop(id self)
+{
+	HS *s = host_state(self);
+	return desktop_key_in(s->space_targets, s->space_target_count,
+	                      s->space_topology);
+}
+
+static BOOL
+host_prefers_floating_applets(id self, id window)
+{
+	HS *s = host_state(self);
+	SPT t = space_target(window);
+	char key[48];
+	SP(key)(&t, key);
+	return !t.fullscreen && !mak4_docking_saved(&s->docking, key) &&
+	       host_popup_cfg(s, &t).floating;
+}
 static void
 host_adopt_desktop(id self, SEL cmd, id key)
 {
@@ -1825,12 +2007,16 @@ host_apply_docking(id self, BOOL touching)
 	if (s->appearance_switch)
 		PMOT(settle)(&s->floating_animation, touching);
 }
-FN(static double, host_reveal_shift,
-   (struct mak4_panel_config config, double thickness, double reveal),
-   double tr = mak4_reveal_travel(isfinite(reveal) && reveal > 0.0 ? reveal :
-                                                                     0.0,
-                                  thickness, 0, 0, 0);
-   return config.location == MAK4_PANEL_LOCATION_BOTTOM ? -tr : tr)
+
+static double
+host_reveal_shift(struct mak4_panel_config config, double thickness,
+                  double reveal)
+{
+	double tr = mak4_reveal_travel(
+		isfinite(reveal) && reveal > 0.0 ? reveal : 0.0, thickness, 0,
+		0, 0);
+	return config.location == MAK4_PANEL_LOCATION_BOTTOM ? -tr : tr;
+}
 static void
 host_update_popup_edge(id self, id window, SPT target,
                        struct mak4_surface surface, double reveal)
@@ -2130,8 +2316,13 @@ apply_vis:
 		        (NOW() - commit_start) * 1000.0,
 		        (NOW() - started) * 1000.0);
 }
-FN(static void, host_layout_panels, (id self, SEL cmd), (void)cmd;
-   host_layout_panels_impl(self, NOW(), NO))
+
+static void
+host_layout_panels(id self, SEL cmd)
+{
+	(void)cmd;
+	host_layout_panels_impl(self, NOW(), NO);
+}
 static void
 host_animate_panel(id self)
 {
@@ -2362,9 +2553,13 @@ host_update_touching_impl(id self, id coverage)
 	return mak4_window_events_watch(s->window_events, windows, count),
 	       free(windows), changed;
 }
-FN(static void, host_update_touching, (id self, SEL cmd, id coverage),
-   (void)cmd;
-   host_update_touching_impl(self, coverage))
+
+static void
+host_update_touching(id self, SEL cmd, id coverage)
+{
+	(void)cmd;
+	host_update_touching_impl(self, coverage);
+}
 static void
 host_schedule_floating_frame(id self)
 {
@@ -2482,38 +2677,71 @@ host_tray_layout(id self)
 	}
 	return s->tray_layout;
 }
-FN(static double, host_status_total, (id self), host_tray_layout(self);
-   return host_state(self)->tray_width)
-FN(static BOOL, host_send_status_command,
-   (id self, id port, const char *verb, id argument), HS *s = host_state(self);
-   int direct = SLEN(port) ? ST(host_command)(s->tray_transport, CS(port),
-                                              verb, CS(argument)) :
-                             -1;
-   return direct >= 0 ? direct != 0 :
-                        mak4_remote_command(port, verb, argument) != 0)
-FN(static struct panel_popup_target, make_popup_target,
-   (int kind, uint64_t idv, id view),
-   return (struct panel_popup_target){ kind, 0, idv, view })
-FN(static int, ts_close, (double a, double b),
-   return a > 0.0 && b > 0.0 && fabs(a - b) < 0.01)
-FN(static void, host_record_click, (HS * s, double ts),
-   id ev = ts > 0.0 ? nil : (NSApp ? MID(NSApp, "currentEvent") : nil);
-   double t = ts > 0.0 ? ts : (ev ? MD(ev, "timestamp") : 0.0);
-   if (t > 0.0) s->direct_click_ts = t)
-FN(static void, host_set_active_popup,
-   (HS * s, enum mak4_popup_surface kind, pid_t pid, uint64_t idv, int has_id,
-    id port),
-   s->active_popup.kind = kind, s->active_popup.pid = pid,
-   s->active_popup.id = idv, s->active_popup.has_id = has_id,
-   mak4_assign_copy(&s->active_popup.port, port))
-FN(static void, host_clear_active_popup, (HS * s),
-   if (PS_REMOTE(s->active_popup.kind))
-           s->last_popup_pid = s->active_popup.pid,
-   s->last_popup_closed_at = mak4_uptime();
-   host_set_active_popup(s, MAK4_PS_NONE, 0, 0, 0, nil))
-FN(static void, host_clear_popup_replay, (HS * s),
-   ASN(&s->popup_replay.window, nil), ASN(&s->popup_replay.target_view, nil),
-   memset(&s->popup_replay, 0, sizeof(s->popup_replay)))
+
+static double
+host_status_total(id self)
+{
+	host_tray_layout(self);
+	return host_state(self)->tray_width;
+}
+
+static BOOL
+host_send_status_command(id self, id port, const char *verb, id argument)
+{
+	HS *s = host_state(self);
+	int direct = SLEN(port) ? ST(host_command)(s->tray_transport, CS(port),
+	                                           verb, CS(argument)) :
+	                          -1;
+	return direct >= 0 ? direct != 0 :
+	                     mak4_remote_command(port, verb, argument) != 0;
+}
+
+static struct panel_popup_target
+make_popup_target(int kind, uint64_t idv, id view)
+{
+	return (struct panel_popup_target){ kind, 0, idv, view };
+}
+
+static int
+ts_close(double a, double b)
+{
+	return a > 0.0 && b > 0.0 && fabs(a - b) < 0.01;
+}
+
+static void
+host_record_click(HS *s, double ts)
+{
+	id ev = ts > 0.0 ? nil : (NSApp ? MID(NSApp, "currentEvent") : nil);
+	double t = ts > 0.0 ? ts : (ev ? MD(ev, "timestamp") : 0.0);
+	if (t > 0.0)
+		s->direct_click_ts = t;
+}
+
+static void
+host_set_active_popup(HS *s, enum mak4_popup_surface kind, pid_t pid,
+                      uint64_t idv, int has_id, id port)
+{
+	s->active_popup.kind = kind, s->active_popup.pid = pid,
+	s->active_popup.id = idv, s->active_popup.has_id = has_id,
+	mak4_assign_copy(&s->active_popup.port, port);
+}
+
+static void
+host_clear_active_popup(HS *s)
+{
+	if (PS_REMOTE(s->active_popup.kind))
+		s->last_popup_pid = s->active_popup.pid,
+		s->last_popup_closed_at = mak4_uptime();
+	host_set_active_popup(s, MAK4_PS_NONE, 0, 0, 0, nil);
+}
+
+static void
+host_clear_popup_replay(HS *s)
+{
+	ASN(&s->popup_replay.window, nil),
+		ASN(&s->popup_replay.target_view, nil),
+		memset(&s->popup_replay, 0, sizeof(s->popup_replay));
+}
 static void
 host_dismiss_active_popup(id self)
 {
@@ -2545,10 +2773,15 @@ host_dismiss_active_popup(id self)
 		mak4_popup_session_cancel(&s->popup_session, 1);
 	mak4_rel(port);
 }
-FN(static void, host_teardown_popups, (id self), HS *s = host_state(self);
-   host_dismiss_active_popup(self),
-   mak4_popup_session_teardown(&s->popup_session), ASN(&s->session_menu, nil),
-   host_clear_active_popup(s))
+
+static void
+host_teardown_popups(id self)
+{
+	HS *s = host_state(self);
+	host_dismiss_active_popup(self),
+		mak4_popup_session_teardown(&s->popup_session),
+		ASN(&s->session_menu, nil), host_clear_active_popup(s);
+}
 static void
 host_prepare_popup_click(id self, enum mak4_popup_surface kind, pid_t pid)
 {
@@ -2768,13 +3001,17 @@ host_owns_popup_view(HS *s, int kind, id view)
 	}
 	return NO;
 }
-FN(static void, host_set_popup_replay,
-   (HS * s, id win, id view, int kind, CGPoint pt, unsigned long btn,
-    unsigned long mods),
-   host_clear_popup_replay(s);
-   s->popup_replay = (struct panel_popup_replay){ 1, kind, nil, nil, pt, btn,
-                                                  mods };
-   ASN(&s->popup_replay.window, win), ASN(&s->popup_replay.target_view, view))
+
+static void
+host_set_popup_replay(HS *s, id win, id view, int kind, CGPoint pt,
+                      unsigned long btn, unsigned long mods)
+{
+	host_clear_popup_replay(s);
+	s->popup_replay = (struct panel_popup_replay){ 1,  kind, nil, nil,
+	                                               pt, btn,  mods };
+	ASN(&s->popup_replay.window, win),
+		ASN(&s->popup_replay.target_view, view);
+}
 static void
 host_dispatch_popup_replay(id self)
 {
@@ -2826,12 +3063,22 @@ host_popup_present(const void *target, void *ctx)
 	});
 	ASN(&s->session_menu, nil), CFRelease(view);
 }
-FN(static id, host_popup_active_menu, (const void *t, void *ctx),
-   return (void)t, host_state((id)ctx)->session_menu)
-FN(static int, host_popup_owns_menu, (id menu, void *ctx),
-   id sm = host_state((id)ctx)->session_menu;
-   for (; menu && sm; menu = MID(menu, "supermenu")) if (menu == sm) return 1;
-   return 0)
+
+static id
+host_popup_active_menu(const void *t, void *ctx)
+{
+	return (void)t, host_state((id)ctx)->session_menu;
+}
+
+static int
+host_popup_owns_menu(id menu, void *ctx)
+{
+	id sm = host_state((id)ctx)->session_menu;
+	for (; menu && sm; menu = MID(menu, "supermenu"))
+		if (menu == sm)
+			return 1;
+	return 0;
+}
 static void
 host_popup_on_state(int open, const void *target, void *ctx)
 {
@@ -2940,15 +3187,28 @@ host_apply_menu_end(id self, double end, pid_t pid, id surfaces,
 	host_watch_owner(self, pid);
 	return MH(menu_end_set)(&s->host_state, pid, end) != 0;
 }
-FN(static void, host_refresh_fade, (id self, HS *s),
-   if (mak4_fade_sources_update(s->fade_sources, s->tray_surfaces))
-           host_publish_fade_windows(self, NULL))
-FN(static void, host_dirty_measure, (id self), HS *s = host_state(self);
-   s->move_measure = s->last_layouts_valid = NO;
-   host_schedule_reveal_measure(self))
-FN(static void, host_attach_pid, (id self, pid_t pid),
-   host_attach_status_owners(self, MSG1(id, CLS("NSSet"), "setWithObject:", id,
-                                        INT(pid))))
+
+static void
+host_refresh_fade(id self, HS *s)
+{
+	if (mak4_fade_sources_update(s->fade_sources, s->tray_surfaces))
+		host_publish_fade_windows(self, NULL);
+}
+
+static void
+host_dirty_measure(id self)
+{
+	HS *s = host_state(self);
+	s->move_measure = s->last_layouts_valid = NO;
+	host_schedule_reveal_measure(self);
+}
+
+static void
+host_attach_pid(id self, pid_t pid)
+{
+	host_attach_status_owners(
+		self, MSG1(id, CLS("NSSet"), "setWithObject:", id, INT(pid)));
+}
 static void
 host_remote_changed(id self, SEL cmd, id message, id kind)
 {
@@ -3284,14 +3544,25 @@ host_post_status_layout(id self)
 			MH(status_mark_sent)(&s->host_state, pid, msg);
 	}
 }
-FN(static id, host_status_state, (id self), char buf[PATH_MAX];
-   MH(status_state_dir_for)(host_state(self)->menubar_only ? "menu-bar-host" :
-                                                             "panel",
-                            buf, sizeof(buf));
-   return STR(buf))
-FN(static void, host_stop_owner_watch, (HS * s, id key),
-   id w = DGET(s->owner_exits, key);
-   if (w) mak4_owner_watch_stop(NSPTR(w)); DDEL(s->owner_exits, key))
+
+static id
+host_status_state(id self)
+{
+	char buf[PATH_MAX];
+	MH(status_state_dir_for)(
+		host_state(self)->menubar_only ? "menu-bar-host" : "panel",
+		buf, sizeof(buf));
+	return STR(buf);
+}
+
+static void
+host_stop_owner_watch(HS *s, id key)
+{
+	id w = DGET(s->owner_exits, key);
+	if (w)
+		mak4_owner_watch_stop(NSPTR(w));
+	DDEL(s->owner_exits, key);
+}
 static void
 host_owner_exited(id self, pid_t pid)
 {
@@ -3335,13 +3606,17 @@ host_watch_owner(id self, pid_t pid)
 		     MSG1(id, CLS("NSValue"),
 		          "valueWithPointer:", const void *, w));
 }
-FN(static void, host_release_idle_owner, (id self, pid_t pid),
-   HS *s = host_state(self);
-   id key = INT(pid);
-   if (!MH(menu_end_has)(&s->host_state, pid) &&
-       !DGET(s->menu_surfaces, key) && !DGET(s->tray_surfaces, key) &&
-       !DGET(s->tray_pixels, key) && !MH(status_has)(&s->host_state, pid))
-           host_stop_owner_watch(s, key))
+
+static void
+host_release_idle_owner(id self, pid_t pid)
+{
+	HS *s = host_state(self);
+	id key = INT(pid);
+	if (!MH(menu_end_has)(&s->host_state, pid) &&
+	    !DGET(s->menu_surfaces, key) && !DGET(s->tray_surfaces, key) &&
+	    !DGET(s->tray_pixels, key) && !MH(status_has)(&s->host_state, pid))
+		host_stop_owner_watch(s, key);
+}
 static void
 host_status_changed(id self, id object)
 {
@@ -3434,39 +3709,59 @@ host_schedule_update(id self, int kind, BOOL changed, void (^block)(id))
 	});
 	CFRunLoopWakeUp(CFRunLoopGetMain());
 }
-FN(static void, host_schedule_reveal_measure, (id self),
-   host_state(self)->move_measure = NO;
-   host_schedule_update(self, MAK4_UPDATE_MEASURE, NO, ^(id o) {
-     host_measure(o, NULL);
-   }))
-FN(static void, host_schedule_measure, (id self),
-   mak4_update_invalidate(&host_state(self)->updates);
-   host_schedule_reveal_measure(self))
-FN(static void, host_schedule_frame_refresh_cov, (id self, BOOL changed),
-   host_state(self)->move_measure = NO;
-   host_schedule_update(self, MAK4_UPDATE_FRAMES, changed, ^(id owner) {
-     HS *os = host_state(owner);
-     if (!os->running)
-	     return;
-     os->move_measure = NO;
-     if (os->windows_dirty) {
-	     os->windows_dirty = NO;
-	     host_build_windows_impl(owner, NO, YES);
-     } else {
-	     ASN(&os->space_topology, mak4_native_managed_displays());
-     }
-     if (os->front_dirty) {
-	     os->front_dirty = NO;
-	     SP(reveals_invalidate)(&os->space_state);
-	     host_record_front(owner);
-     }
-     host_schedule_reveal_measure(owner);
-   }))
-FN(static void, host_schedule_frame_refresh, (id self),
-   host_schedule_frame_refresh_cov(self, YES))
-FN(static void, host_schedule_build_windows, (id self),
-   host_state(self)->windows_dirty = YES;
-   host_schedule_frame_refresh(self))
+
+static void
+host_schedule_reveal_measure(id self)
+{
+	host_state(self)->move_measure = NO;
+	host_schedule_update(self, MAK4_UPDATE_MEASURE, NO, ^(id o) {
+	  host_measure(o, NULL);
+	});
+}
+
+static void
+host_schedule_measure(id self)
+{
+	mak4_update_invalidate(&host_state(self)->updates);
+	host_schedule_reveal_measure(self);
+}
+
+static void
+host_schedule_frame_refresh_cov(id self, BOOL changed)
+{
+	host_state(self)->move_measure = NO;
+	host_schedule_update(self, MAK4_UPDATE_FRAMES, changed, ^(id owner) {
+	  HS *os = host_state(owner);
+	  if (!os->running)
+		  return;
+	  os->move_measure = NO;
+	  if (os->windows_dirty) {
+		  os->windows_dirty = NO;
+		  host_build_windows_impl(owner, NO, YES);
+	  } else {
+		  ASN(&os->space_topology, mak4_native_managed_displays());
+	  }
+	  if (os->front_dirty) {
+		  os->front_dirty = NO;
+		  SP(reveals_invalidate)(&os->space_state);
+		  host_record_front(owner);
+	  }
+	  host_schedule_reveal_measure(owner);
+	});
+}
+
+static void
+host_schedule_frame_refresh(id self)
+{
+	host_schedule_frame_refresh_cov(self, YES);
+}
+
+static void
+host_schedule_build_windows(id self)
+{
+	host_state(self)->windows_dirty = YES;
+	host_schedule_frame_refresh(self);
+}
 static void
 host_menu_changed(id self, id object)
 {
@@ -3733,9 +4028,14 @@ sync_bottom_reveal_timer(id self)
 		assign_owned(&s->bottom_local_monitor, (id)CFRetain(mon));
 	host_tick_bottom_reveal(self);
 }
-FN(static BOOL, host_can_attach_status, (HS * s),
-   return s->running && s->owns_session_endpoint && s->coordinates_status &&
-          !ST(startup_pending)(&s->status_startup))
+
+static BOOL
+host_can_attach_status(HS *s)
+{
+	return s->running && s->owns_session_endpoint &&
+	       s->coordinates_status &&
+	       !ST(startup_pending)(&s->status_startup);
+}
 static id
 host_hosted_status_owners(id self, BOOL with_tray)
 {
@@ -4018,10 +4318,17 @@ host_start_tray_pixels(id self)
 	dispatch_resume(s->tray_pixel_source);
 	mak4_panel_serving();
 }
-FN(static void, host_stop_awaiting_dock, (id self), HS *s = host_state(self);
-   if (!s->awaiting_dock) return; s->awaiting_dock = NO;
-   MV2(mak4_ws(), "removeObserver:forKeyPath:", id, self, id,
-       STR("runningApplications")))
+
+static void
+host_stop_awaiting_dock(id self)
+{
+	HS *s = host_state(self);
+	if (!s->awaiting_dock)
+		return;
+	s->awaiting_dock = NO;
+	MV2(mak4_ws(), "removeObserver:forKeyPath:", id, self, id,
+	    STR("runningApplications"));
+}
 static void
 host_repair_dock(id self, SEL cmd, id app)
 {
@@ -4129,11 +4436,15 @@ applets_changed(void *context)
 	  });
 	});
 }
-FN(static void, badges_changed_cb, (id badges, void *ctx),
-   host_weak_run(ctx, ^(id owner) {
-     if (host_state(owner)->model)
-	     S1(host_state(owner)->model, "setBadges:", badges);
-   }))
+
+static void
+badges_changed_cb(id badges, void *ctx)
+{
+	host_weak_run(ctx, ^(id owner) {
+	  if (host_state(owner)->model)
+		  S1(host_state(owner)->model, "setBadges:", badges);
+	});
+}
 static void
 host_start_badges(HS *s, const char *verb)
 {
@@ -4192,19 +4503,30 @@ host_watch_applets(id self)
 		         root_fs);
 	tray_applets_watch(tray_dir, applets_changed, self);
 }
-FN(static void, host_cancel_status_startup_watch, (id self),
-   HS *s = host_state(self);
-   STOP_PTR(mak4_owner_watch_stop, s->status_startup_watch);
-   if (s->status_startup_watched) notify_cancel(s->status_startup_token),
-   s->status_startup_watched = NO)
-FN(static void, host_finish_status_startup, (id self),
-   HS *s = host_state(self);
-   if (!ST(startup_finish)(&s->status_startup)) return;
-   host_cancel_status_startup_watch(self); mak4_panel_ready_release();
-   host_main_async(s->weak_self, "finishStatusStartup", ^(id owner) {
-     host_status_items_changed(owner);
-     host_compact_memory(owner);
-   }))
+
+static void
+host_cancel_status_startup_watch(id self)
+{
+	HS *s = host_state(self);
+	STOP_PTR(mak4_owner_watch_stop, s->status_startup_watch);
+	if (s->status_startup_watched)
+		notify_cancel(s->status_startup_token),
+			s->status_startup_watched = NO;
+}
+
+static void
+host_finish_status_startup(id self)
+{
+	HS *s = host_state(self);
+	if (!ST(startup_finish)(&s->status_startup))
+		return;
+	host_cancel_status_startup_watch(self);
+	mak4_panel_ready_release();
+	host_main_async(s->weak_self, "finishStatusStartup", ^(id owner) {
+	  host_status_items_changed(owner);
+	  host_compact_memory(owner);
+	});
+}
 static void
 host_begin_status_startup(id self)
 {
@@ -4238,11 +4560,16 @@ host_begin_status_startup(id self)
 	host_need(s->status_startup_watch != NULL,
 	          "Cannot watch status-startup controller");
 }
-FN(static void, host_cancel_menus, (HS * s), unsigned long i,
-   n = CNT(s->windows);
-   id fb;
-   for (i = 0; i < n; i++) if ((fb = host_fallback_in(AT(s->windows, i))))
-           MV(fb, "cancelMenu"))
+
+static void
+host_cancel_menus(HS *s)
+{
+	unsigned long i, n = CNT(s->windows);
+	id fb;
+	for (i = 0; i < n; i++)
+		if ((fb = host_fallback_in(AT(s->windows, i))))
+			MV(fb, "cancelMenu");
+}
 static void
 host_handle_active_space_changed(id self)
 {
@@ -4392,8 +4719,13 @@ host_handle_wake(id self)
 	host_sync_moves(self, s), host_watch_running_apps(s);
 	s->front_dirty = YES, host_schedule_frame_refresh(self);
 }
-FN(static void, host_clear_elig, (HS * s),
-   if (s->elig_cache) MV(s->elig_cache, "removeAllObjects"))
+
+static void
+host_clear_elig(HS *s)
+{
+	if (s->elig_cache)
+		MV(s->elig_cache, "removeAllObjects");
+}
 static void
 host_on_note(id o, int kind, id n)
 {
@@ -4674,8 +5006,13 @@ register_panel_host_methods(void)
 		}
 	}
 }
-FN(Class, mak4_panel_host_class, (void), register_panel_host_methods();
-   return (Class)&panel_host_class)
+
+Class
+mak4_panel_host_class(void)
+{
+	register_panel_host_methods();
+	return (Class)&panel_host_class;
+}
 static id
 panel_configuration(id root, BOOL menubar_only)
 {
@@ -4815,7 +5152,15 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 	CFRelease(source), CFRelease(port), CFRelease(host);
 	return mak4_panel_cache_clear(), 0;
 }
-FN(int, runIntegratedPanel, (id root, double duration, int thickness),
-   return run_host(root, duration, thickness, NO))
-FN(int, runMenuBarPanel, (id root, double duration, int thickness),
-   return run_host(root, duration, thickness, YES))
+
+int
+runIntegratedPanel(id root, double duration, int thickness)
+{
+	return run_host(root, duration, thickness, NO);
+}
+
+int
+runMenuBarPanel(id root, double duration, int thickness)
+{
+	return run_host(root, duration, thickness, YES);
+}

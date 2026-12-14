@@ -76,11 +76,6 @@ extern id const kCAMediaTimingFunctionLinear,
 #define K_EN kTISNotifyEnabledKeyboardInputSourcesChanged
 #define SRN sel_registerName
 #define AS mak4_assign
-#define FN(R, n, a, ...)     \
-        R n a                \
-        {                    \
-                __VA_ARGS__; \
-        }
 
 typedef struct {
 	const char *name;
@@ -141,14 +136,24 @@ static Applet applets[7] = { { .name = "battery" },
                              { .name = "sound" },
                              { .name = "wifi" } };
 
-FN(static Applet *, find_app, (const char *nm), size_t i;
-   for (i = 0; nm && i < 7;
-        i++) if (!strcmp(nm, applets[i].name)) return &applets[i];
-   return 0)
-FN(static void, set_app, (const char *ic, const char *lb, void *ctx),
-   Applet *a = ctx;
-   if (strcmp(ic, a->icon) || strcmp(lb, a->label)) strlcpy(a->icon, ic, 32),
-   strlcpy(a->label, lb, 16), IF(notify, notify(notify_ctx)))
+static Applet *
+find_app(const char *nm)
+{
+	size_t i;
+	for (i = 0; nm && i < 7; i++)
+		if (!strcmp(nm, applets[i].name))
+			return &applets[i];
+	return 0;
+}
+
+static void
+set_app(const char *ic, const char *lb, void *ctx)
+{
+	Applet *a = ctx;
+	if (strcmp(ic, a->icon) || strcmp(lb, a->label))
+		strlcpy(a->icon, ic, 32), strlcpy(a->label, lb, 16),
+			IF(notify, notify(notify_ctx));
+}
 static void
 cell_cache_clear(void)
 {
@@ -169,8 +174,13 @@ cell_eq(const struct cell_key *a, const struct cell_key *b)
 	        (a->color && b->color &&
 	         CGColorEqualToColor(a->color, b->color)));
 }
-FN(void, tray_art_root, (const char *d), REL(art_cache), art_cache = 0,
-   cell_cache_clear(), SN(art_root, PATH_MAX, "%s", d))
+
+void
+tray_art_root(const char *d)
+{
+	REL(art_cache), art_cache = 0, cell_cache_clear(),
+			SN(art_root, PATH_MAX, "%s", d);
+}
 CGImageRef
 tray_art(const char *nm, int ret, int act)
 {
@@ -311,12 +321,20 @@ tray_expander_show(void *t, double w, double h, double sc, int ex, int hov)
 	IF(chg, MV2(l, "setValue:forKey:", id, mak4_integer(wnt), id, EXP_K)),
 		mak4_tx_commit();
 }
-FN(void, tray_expander_clear, (void *t), id l = t; id g;
-   if (!l || !M1(l, "valueForKey:", EXP_K)) return;
-   mak4_tx_begin(),
-   IF((g = exp_glyph(l, "down", 0)), MV(g, "removeFromSuperlayer")),
-   IF((g = exp_glyph(l, "up", 0)), MV(g, "removeFromSuperlayer")),
-   MV2(l, "setValue:forKey:", id, 0, id, EXP_K), mak4_tx_commit())
+
+void
+tray_expander_clear(void *t)
+{
+	id l = t;
+	id g;
+	if (!l || !M1(l, "valueForKey:", EXP_K))
+		return;
+	mak4_tx_begin(),
+		IF((g = exp_glyph(l, "down", 0)),
+		   MV(g, "removeFromSuperlayer")),
+		IF((g = exp_glyph(l, "up", 0)), MV(g, "removeFromSuperlayer")),
+		MV2(l, "setValue:forKey:", id, 0, id, EXP_K), mak4_tx_commit();
+}
 void
 tray_battery_read(char *ic, size_t isz, char *lb, size_t lsz)
 {
@@ -386,20 +404,30 @@ tray_keyboard_count(void)
 	}
 	return n;
 }
-FN(void, tray_keyboard_format,
-   (size_t src, const char *lang, char *ic, size_t isz, char *lb, size_t lsz),
-   char *d;
-   int has = 0; IF(ic && isz, ic[0] = 0), IF(lb &&lsz, lb[0] = 0);
-   if (src <= 1) return;
-   if (lang && *lang)
-           has = lb && lsz ? (SN(lb, lsz, "%s", lang),
-                              IF((d = strchr(lb, '-')), *d = 0), lb[0] != 0) :
-                             lang[0] != '-';
-   IF(ic && isz, SN(ic, isz, "%s", has ? "" : "input-keyboard")))
-FN(
-	void, tray_keyboard_read, (char *ic, size_t isz, char *lb, size_t lsz),
+
+void
+tray_keyboard_format(size_t src, const char *lang, char *ic, size_t isz,
+                     char *lb, size_t lsz)
+{
+	char *d;
+	int has = 0;
+	IF(ic && isz, ic[0] = 0), IF(lb && lsz, lb[0] = 0);
+	if (src <= 1)
+		return;
+	if (lang && *lang)
+		has = lb && lsz ?
+		              (SN(lb, lsz, "%s", lang),
+		               IF((d = strchr(lb, '-')), *d = 0), lb[0] != 0) :
+		              lang[0] != '-';
+	IF(ic && isz, SN(ic, isz, "%s", has ? "" : "input-keyboard"));
+}
+
+void
+tray_keyboard_read(char *ic, size_t isz, char *lb, size_t lsz)
+{
 	CFTypeRef src;
-	char raw[64] = ""; size_t n = tray_keyboard_count();
+	char raw[64] = "";
+	size_t n = tray_keyboard_count();
 	if (n > 1 && (src = TISCopyCurrentKeyboardInputSource())) {
 		CFArrayRef l = TISGetInputSourceProperty(
 			src, kTISPropertyInputSourceLanguages);
@@ -408,23 +436,44 @@ FN(
 		                               raw, 64, 0x8000100),
 		   raw[0] = 0);
 		CFRelease(src);
-	} tray_keyboard_format(n, raw, ic, isz, lb, lsz))
-FN(static void, kb_note,
-   (CFNotificationCenterRef c, void *o, CFNotificationName n, const void *obj,
-    CFDictionaryRef info),
-   char ic[32];
-   char lb[16]; (void)c, (void)o, (void)n, (void)obj, (void)info;
-   if (kb_on) tray_keyboard_read(ic, 32, lb, 16), kb_cb(ic, lb, kb_ctx))
-FN(void, tray_keyboard_start, (TrayStateChanged cb, void *ctx),
-   CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
-   tray_keyboard_stop(), kb_cb = cb, kb_ctx = ctx, kb_on = 1,
-   CADD(c, &kb_on, kb_note, K_SEL), CADD(c, &kb_on, kb_note, K_EN),
-   kb_note(0, 0, 0, 0, 0))
-FN(void, tray_keyboard_stop, (void),
-   CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
-   if (kb_on && !(kb_on = 0)) CRM(c, &kb_on, K_SEL), CRM(c, &kb_on, K_EN))
-FN(const char *, tray_playing_icon, (int p),
-   return p ? "media-playback-playing" : "media-playback-paused")
+	}
+	tray_keyboard_format(n, raw, ic, isz, lb, lsz);
+}
+
+static void
+kb_note(CFNotificationCenterRef c, void *o, CFNotificationName n,
+        const void *obj, CFDictionaryRef info)
+{
+	char ic[32];
+	char lb[16];
+	(void)c, (void)o, (void)n, (void)obj, (void)info;
+	if (kb_on)
+		tray_keyboard_read(ic, 32, lb, 16), kb_cb(ic, lb, kb_ctx);
+}
+
+void
+tray_keyboard_start(TrayStateChanged cb, void *ctx)
+{
+	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
+	tray_keyboard_stop(), kb_cb = cb, kb_ctx = ctx, kb_on = 1,
+			      CADD(c, &kb_on, kb_note, K_SEL),
+			      CADD(c, &kb_on, kb_note, K_EN),
+			      kb_note(0, 0, 0, 0, 0);
+}
+
+void
+tray_keyboard_stop(void)
+{
+	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
+	if (kb_on && !(kb_on = 0))
+		CRM(c, &kb_on, K_SEL), CRM(c, &kb_on, K_EN);
+}
+
+const char *
+tray_playing_icon(int p)
+{
+	return p ? "media-playback-playing" : "media-playback-paused";
+}
 static void
 mr_req(void)
 {
@@ -442,10 +491,13 @@ mr_req(void)
 	  }
 	});
 }
-FN(static void, mr_note,
-   (CFNotificationCenterRef c, void *o, CFNotificationName n, const void *obj,
-    CFDictionaryRef info),
-   (void)c, (void)o, (void)n, (void)obj, (void)info, IF(mr_on, mr_req()))
+
+static void
+mr_note(CFNotificationCenterRef c, void *o, CFNotificationName n,
+        const void *obj, CFDictionaryRef info)
+{
+	(void)c, (void)o, (void)n, (void)obj, (void)info, IF(mr_on, mr_req());
+}
 void
 tray_playing_start(TrayStateChanged cb, void *ctx)
 {
@@ -471,15 +523,23 @@ tray_playing_start(TrayStateChanged cb, void *ctx)
 		               mr_note, mr_nm)),
 			mr_req();
 }
-FN(void, tray_playing_stop, (void),
-   if (mr_on && !(mr_on = mr_again = 0) && mr_nm)
-           CRM(CFNotificationCenterGetLocalCenter(), &mr_on, mr_nm))
-FN(const char *, tray_sound_icon, (int m, double v),
-   long p = !m && isfinite(v) && v > 0 ? lround(v * 100) : 0;
-   return p <= 0  ? "audio-volume-muted" :
-          p <= 25 ? "audio-volume-low" :
-          p <= 75 ? "audio-volume-medium" :
-                    "audio-volume-high")
+
+void
+tray_playing_stop(void)
+{
+	if (mr_on && !(mr_on = mr_again = 0) && mr_nm)
+		CRM(CFNotificationCenterGetLocalCenter(), &mr_on, mr_nm);
+}
+
+const char *
+tray_sound_icon(int m, double v)
+{
+	long p = !m && isfinite(v) && v > 0 ? lround(v * 100) : 0;
+	return p <= 0  ? "audio-volume-muted" :
+	       p <= 25 ? "audio-volume-low" :
+	       p <= 75 ? "audio-volume-medium" :
+	                 "audio-volume-high";
+}
 static void
 snd_read(int rv, int rm)
 {
@@ -566,13 +626,18 @@ report_wifi(id self)
 	pthread_mutex_unlock(&wifi_lk);
 	set_app(mak4_wifi_icon(lvl), "", &applets[6]);
 }
-FN(static void, report_bt, (id s),
-   id c = MC("IOBluetoothHostController", "defaultController");
-   int on = c && MSG(int, c, "powerState") == 1;
-   set_app(on ? (mak4_count(ST(s)->links) ? "network-bluetooth-activated" :
-                                            "network-bluetooth") :
-                "network-bluetooth-inactive",
-           "", &applets[1]))
+
+static void
+report_bt(id s)
+{
+	id c = MC("IOBluetoothHostController", "defaultController");
+	int on = c && MSG(int, c, "powerState") == 1;
+	set_app(on ? (mak4_count(ST(s)->links) ?
+	                      "network-bluetooth-activated" :
+	                      "network-bluetooth") :
+	             "network-bluetooth-inactive",
+	        "", &applets[1]);
+}
 static void
 watch_dev(id self, id dev)
 {
@@ -661,11 +726,25 @@ r_stop_obj(id self)
 	                    "stopMonitoringAllEventsAndReturnError:", id *, 0),
 	               AS(&r->client, 0)));
 }
-FN(static void, r_dealloc, (id s, SEL c), r_stop_obj(s),
-   MSUPER(void, s, objc_getClass("NSObject"), c))
-FN(int, tray_applets_known, (const char *a), return find_app(a) != 0)
-FN(int, tray_applets_active, (const char *nm), Applet *a = find_app(nm);
-   return a && (*a->icon || *a->label))
+
+static void
+r_dealloc(id s, SEL c)
+{
+	r_stop_obj(s), MSUPER(void, s, objc_getClass("NSObject"), c);
+}
+
+int
+tray_applets_known(const char *a)
+{
+	return find_app(a) != 0;
+}
+
+int
+tray_applets_active(const char *nm)
+{
+	Applet *a = find_app(nm);
+	return a && (*a->icon || *a->label);
+}
 void
 tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 {
@@ -746,10 +825,24 @@ tray_applets_unwatch(void)
 	radios = 0, IF(old, (r_stop_obj(old), CFRelease(old)));
 	applets[3].icon[0] = applets[3].label[0] = 0, notify = 0;
 }
-FN(TrayCell *, tray_cell_new, (void), return calloc(1, sizeof(TrayCell)))
-FN(void, tray_cell_free, (TrayCell * c), IF(c, (REL(c->k.color), free(c))))
-FN(const char *, tray_cell_icon, (const TrayCell *c),
-   return *c->k.icon ? c->k.icon : c->k.label)
+
+TrayCell *
+tray_cell_new(void)
+{
+	return calloc(1, sizeof(TrayCell));
+}
+
+void
+tray_cell_free(TrayCell *c)
+{
+	IF(c, (REL(c->k.color), free(c)));
+}
+
+const char *
+tray_cell_icon(const TrayCell *c)
+{
+	return *c->k.icon ? c->k.icon : c->k.label;
+}
 CGImageRef
 tray_cell_draw(TrayCell *c, const char *ap, const char *ic, const char *lb,
                double w, double h, double sc, int hov, CGColorRef col)

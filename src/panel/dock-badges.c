@@ -76,18 +76,22 @@ static int (*pidforpsn)(const void *, pid_t *);
 #define MY CGRectGetMaxY
 #define CL(v, lo, hi) fmax((lo), fmin((v), (hi)))
 #define APP(x) CFDataAppendBytes(d, (void *)&(x), sizeof(x))
-#define FN(R, n, a, ...)     \
-        R n a                \
-        {                    \
-                __VA_ARGS__; \
-        }
 
-FN(static void, main_only, (void),
-   IF(!mak4_mainthread(), mak4_raise(STR("NSInternalInconsistencyException"),
-                                     "Badges run on the main thread")))
-FN(static int, vrect, (CGRect r),
-   return isfinite(r.origin.x) && isfinite(r.origin.y) && isfinite(MX(r)) &&
-          isfinite(MY(r)) && r.size.width > 0 && r.size.height > 0)
+static void
+main_only(void)
+{
+	IF(!mak4_mainthread(),
+	   mak4_raise(STR("NSInternalInconsistencyException"),
+	              "Badges run on the main thread"));
+}
+
+static int
+vrect(CGRect r)
+{
+	return isfinite(r.origin.x) && isfinite(r.origin.y) &&
+	       isfinite(MX(r)) && isfinite(MY(r)) && r.size.width > 0 &&
+	       r.size.height > 0;
+}
 static void
 publish(struct badges *s, int clr)
 {
@@ -184,11 +188,17 @@ stop_run(struct badges *s, int sync)
 	s->serving = 0;
 	IF(sync, publish(s, 1));
 }
-FN(static void, b_dealloc, (id self, SEL cmd), struct badges *s = ST(self);
-   size_t i;
-   for (stop_run(s, 0), i = 0; i < s->nown; i++) CFRelease(s->owns[i].label);
-   mak4_weak_release(s->weak), free(s->owns), free(s->svc),
-   MSUPER(void, self, objc_getClass("NSObject"), cmd))
+
+static void
+b_dealloc(id self, SEL cmd)
+{
+	struct badges *s = ST(self);
+	size_t i;
+	for (stop_run(s, 0), i = 0; i < s->nown; i++)
+		CFRelease(s->owns[i].label);
+	mak4_weak_release(s->weak), free(s->owns), free(s->svc),
+		MSUPER(void, self, objc_getClass("NSObject"), cmd);
+}
 id
 mak4_dock_badges_create(const char *daemon, const char *service)
 {
@@ -205,14 +215,30 @@ mak4_dock_badges_create(const char *daemon, const char *service)
 	ST(o)->weak = mak4_weak_new(o);
 	return ST(o)->svc = service ? strdup(service) : 0, mak4_ar(o);
 }
-FN(void, mak4_dock_badges_set_changed,
-   (id o, Mak4DockBadgesChangedFn fn, void *c),
-   IF(o, (ST(o)->changed = fn, ST(o)->changed_ctx = c)))
-FN(void, mak4_dock_badges_set_died, (id o, Mak4DockBadgesDiedFn fn, void *c),
-   IF(o, (ST(o)->died = fn, ST(o)->died_ctx = c)))
-FN(int, mak4_dock_badges_running, (id o), return o && ST(o)->srv != 0)
-FN(void, mak4_dock_badges_stop, (id o),
-   IF(o, (main_only(), stop_run(ST(o), 1))))
+
+void
+mak4_dock_badges_set_changed(id o, Mak4DockBadgesChangedFn fn, void *c)
+{
+	IF(o, (ST(o)->changed = fn, ST(o)->changed_ctx = c));
+}
+
+void
+mak4_dock_badges_set_died(id o, Mak4DockBadgesDiedFn fn, void *c)
+{
+	IF(o, (ST(o)->died = fn, ST(o)->died_ctx = c));
+}
+
+int
+mak4_dock_badges_running(id o)
+{
+	return o && ST(o)->srv != 0;
+}
+
+void
+mak4_dock_badges_stop(id o)
+{
+	IF(o, (main_only(), stop_run(ST(o), 1)));
+}
 int
 mak4_dock_badges_start(id o, id *error)
 {
@@ -235,14 +261,17 @@ err_out:
 	return 0;
 }
 static void ds_adv(struct mak4_dock_session *s, int stage);
-FN(
-	static void, ds_rel, (struct mak4_dock_session * s),
+
+static void
+ds_rel(struct mak4_dock_session *s)
+{
 	if (!__atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL)) {
 		IF(s->target, CFRelease(s->target));
 		IF(s->done, Block_release(s->done));
 		IF(s->q, dispatch_release(s->q));
 		free(s->root), free(s->state), free(s);
-	})
+	};
+}
 static int
 ds_write_loaded(struct mak4_dock_session *s)
 {
@@ -269,14 +298,18 @@ ds_done(struct mak4_dock_session *s, int ok)
 	  ds_rel(s);
 	});
 }
-FN(static int, ds_req,
-   (struct mak4_dock_session * s, const char *v, const char *a),
-   char *av[2] = { (char *)v, (char *)a };
-   int st; if (!s->target && !(s->target = mak4_dock_port(s->port))) return 3;
-   if ((st = mak4_dock_send(s->target, a ? 2 : 1, av, 0)) == 3)
-           CFRelease(s->target),
-   s->target = 0;
-   return st)
+
+static int
+ds_req(struct mak4_dock_session *s, const char *v, const char *a)
+{
+	char *av[2] = { (char *)v, (char *)a };
+	int st;
+	if (!s->target && !(s->target = mak4_dock_port(s->port)))
+		return 3;
+	if ((st = mak4_dock_send(s->target, a ? 2 : 1, av, 0)) == 3)
+		CFRelease(s->target), s->target = 0;
+	return st;
+}
 static void
 ds_adv(struct mak4_dock_session *s, int stage)
 {
@@ -390,8 +423,12 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 	});
 	return s;
 }
-FN(void, mak4_dock_session_stop, (struct mak4_dock_session * s),
-   IF(s && !s->stopped, (s->stopped = 1, ds_rel(s))))
+
+void
+mak4_dock_session_stop(struct mak4_dock_session *s)
+{
+	IF(s && !s->stopped, (s->stopped = 1, ds_rel(s)));
+}
 static void
 pick_best(const struct Mak4MinimizeQuery *qp,
           const struct Mak4MinimizeTarget *t, struct Mak4MinimizeTarget *best,

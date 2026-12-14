@@ -24,17 +24,16 @@ typedef struct mak4_row_widths RW;
 #define LCLR(c)                                                         \
         (R(&(c)->text), R(&(c)->locale), R(&(c)->font), R(&(c)->color), \
          R(&(c)->line), memset((c), 0, sizeof(*(c))))
-#define FN(R, n, a, ...)     \
-        R n a                \
-        {                    \
-                __VA_ARGS__; \
-        }
 
-FN(static void, dl,
-   (CGContextRef cx, CTLineRef l, double x, double y, double h, double a,
-    double d),
-   if (l) CGContextSetTextPosition(cx, x, round(y + (h - a - d) / 2 + d)),
-   CTLineDraw(l, cx))
+static void
+dl(CGContextRef cx, CTLineRef l, double x, double y, double h, double a,
+   double d)
+{
+	if (l)
+		CGContextSetTextPosition(cx, x,
+		                         round(y + (h - a - d) / 2 + d)),
+			CTLineDraw(l, cx);
+}
 static CTLineRef
 line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
           double px, double band, double *w, double *asc, double *desc)
@@ -69,8 +68,13 @@ line_prep(struct mak4_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 	return CFRelease(loc), SET(w, c->width), SET(asc, c->ascent),
 	       SET(desc, c->descent), (CTLineRef)CFRetain(c->line);
 }
-FN(void, mak4_clock_formats_clear, (struct mak4_clock_formats * f),
-   R(&f->formatters[0]), R(&f->formatters[1]), R(&f->locale), R(&f->timezone))
+
+void
+mak4_clock_formats_clear(struct mak4_clock_formats *f)
+{
+	R(&f->formatters[0]), R(&f->formatters[1]), R(&f->locale),
+		R(&f->timezone);
+}
 static CFStringRef
 fmt_time(struct mak4_clock_formats *f, CFAbsoluteTime w, int d,
          CFLocaleRef loc, CFTimeZoneRef tz)
@@ -89,20 +93,47 @@ fmt_time(struct mak4_clock_formats *f, CFAbsoluteTime w, int d,
 	}
 	return CFDateFormatterCreateStringWithAbsoluteTime(0, *fmt, w);
 }
-FN(void, mak4_clock_init, (CR * c), memset(c, 0, sizeof(*c)),
-   c->smallFont = 11, c->defaultFont = 13, c->lastMinute = -1)
-FN(void, mak4_clock_set_font, (CR * c, CTFontRef f), if (f) CFRetain(f);
-   R(&c->font), c->font = f)
-FN(void, mak4_clock_set_foreground, (CR * c, CGColorRef cl),
-   if (cl) CGColorRetain(cl);
-   R(&c->foreground), c->foreground = cl)
-FN(static void, clrt, (CR * c), R(&c->time), R(&c->date), R(&c->timeText),
-   R(&c->dateText), memset(&c->timeWidth, 0, 10 * sizeof(double)),
-   c->content = CGSizeZero)
-FN(void, mak4_clock_destroy, (CR * c), unsigned i;
-   for (clrt(c), i = 0; i < 3; i++) LCLR(&c->lines[i]);
-   mak4_clock_formats_clear(&c->formats), mak4_clock_set_font(c, 0),
-   mak4_clock_set_foreground(c, 0))
+
+void
+mak4_clock_init(CR *c)
+{
+	memset(c, 0, sizeof(*c)), c->smallFont = 11, c->defaultFont = 13,
+				  c->lastMinute = -1;
+}
+
+void
+mak4_clock_set_font(CR *c, CTFontRef f)
+{
+	if (f)
+		CFRetain(f);
+	R(&c->font), c->font = f;
+}
+
+void
+mak4_clock_set_foreground(CR *c, CGColorRef cl)
+{
+	if (cl)
+		CGColorRetain(cl);
+	R(&c->foreground), c->foreground = cl;
+}
+
+static void
+clrt(CR *c)
+{
+	R(&c->time), R(&c->date), R(&c->timeText), R(&c->dateText),
+		memset(&c->timeWidth, 0, 10 * sizeof(double)),
+		c->content = CGSizeZero;
+}
+
+void
+mak4_clock_destroy(CR *c)
+{
+	unsigned i;
+	for (clrt(c), i = 0; i < 3; i++)
+		LCLR(&c->lines[i]);
+	mak4_clock_formats_clear(&c->formats), mak4_clock_set_font(c, 0),
+		mak4_clock_set_foreground(c, 0);
+}
 void
 mak4_clock_build(CR *c, double ut)
 {
@@ -152,9 +183,13 @@ mak4_clock_build(CR *c, double ut)
 	c->content = CGSizeMake(ceil(cw), ceil(ch)), c->separator = sep;
 	c->lastMinute = floor((now + kCFAbsoluteTimeIntervalSince1970) / 60);
 }
-FN(CGRect, mak4_clock_content_frame, (const CR *c, CGRect b, double e),
-   return RM(b.size.width - e - c->content.width, c->contentBottom,
-             c->content.width, c->contentHeight))
+
+CGRect
+mak4_clock_content_frame(const CR *c, CGRect b, double e)
+{
+	return RM(b.size.width - e - c->content.width, c->contentBottom,
+	          c->content.width, c->contentHeight);
+}
 void
 mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
                 double end)
@@ -199,8 +234,12 @@ mak4_clock_draw(const CR *c, CGContextRef cx, CGRect b, CGRect dirty,
 	}
 	CGContextRestoreGState(cx), CGContextSetTextMatrix(cx, text);
 }
-FN(void, mak4_panel_clock_label_clear, (struct mak4_clock_label * c),
-   R(&c->date), R(&c->time), R(&c->label), memset(c, 0, sizeof(*c)))
+
+void
+mak4_panel_clock_label_clear(struct mak4_clock_label *c)
+{
+	R(&c->date), R(&c->time), R(&c->label), memset(c, 0, sizeof(*c));
+}
 id
 mak4_panel_clock_label(struct mak4_clock_label *c, CFStringRef d,
                        CFStringRef t)

@@ -15,15 +15,13 @@ static pid_t host;
 #define RET(c, v) \
         if (c)    \
         return (v)
-#define FN(r, n, a, ...)    \
-        r n a               \
-        {                   \
-                __VA_ARGS__ \
-        }
 #define MONO(t) (clock_gettime(CLOCK_MONOTONIC, &(t)) ? time(0) : (t).tv_sec)
 
-FN(static void, stop, (int sig),
-   IF((stopping = 1, host > 0), kill(host, sig));)
+static void
+stop(int sig)
+{
+	IF((stopping = 1, host > 0), kill(host, sig));
+}
 int
 main(int argc, char **argv)
 {

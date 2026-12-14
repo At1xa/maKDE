@@ -77,27 +77,39 @@ static struct {
 #define SYM(s) mak4_skylight_sym(s)
 #define BCPY Block_copy
 #define BREL Block_release
-#define FN(r, n, a, ...)    \
-        r n a               \
-        {                   \
-                __VA_ARGS__ \
-        }
 #define FIRE(m)                                                           \
         do {                                                              \
                 void (^_b)(void);                                         \
                 IF((m) && (m)->cb, (_b = BCPY((m)->cb), _b(), BREL(_b))); \
         } while (0)
 
-FN(static int, sconn, (int req),
-   IF(!sky.in, (sky.in = 1, sky.add = SYM("SLSRegisterConnectionNotifyProc"),
-                sky.rem = SYM("SLSRemoveConnectionNotifyProc"),
-                sky.req = SYM("SLSRequestNotificationsForWindows")));
-   return sky.add && sky.rem && (!req || sky.req) ? mak4_skylight_conn() : 0;)
-FN(static int, u32c, (const void *a, const void *b),
-   uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
-   return (x > y) - (x < y);)
-FN(static void, ev_rel, (WE * e), int z; LK(); z = !--e->refs; UL();
-   IF(z, (BREL(e->cb), free(e->ids), free(e->tmp), free(e)));)
+static int
+sconn(int req)
+{
+	IF(!sky.in,
+	   (sky.in = 1, sky.add = SYM("SLSRegisterConnectionNotifyProc"),
+	    sky.rem = SYM("SLSRemoveConnectionNotifyProc"),
+	    sky.req = SYM("SLSRequestNotificationsForWindows")));
+	return sky.add && sky.rem && (!req || sky.req) ? mak4_skylight_conn() :
+	                                                 0;
+}
+
+static int
+u32c(const void *a, const void *b)
+{
+	uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+	return (x > y) - (x < y);
+}
+
+static void
+ev_rel(WE *e)
+{
+	int z;
+	LK();
+	z = !--e->refs;
+	UL();
+	IF(z, (BREL(e->cb), free(e->ids), free(e->tmp), free(e)));
+}
 static void
 ev_rx(uint32_t t, void *b, uint32_t sz, void *ctx)
 {
@@ -145,15 +157,22 @@ ev_rx(uint32_t t, void *b, uint32_t sz, void *ctx)
 	  ev_rel(e);
 	});
 }
-FN(WE *, mak4_window_events_start, (void (^cb)(uint32_t, uint32_t)), WE *e;
-   size_t i; int c;
-   RET(!cb || !(c = sconn(1)) || !(e = calloc(1, sizeof(*e))), 0);
-   e->refs = 1, e->conn = c, e->cb = BCPY(cb), LK();
-   RET(cur_ev || serial == UINTPTR_MAX, (UL(), ev_rel(e), (WE *)0));
-   e->tok = ++serial, cur_ev = e, UL(); for (i = 0; i < 4; i++, e->regs++)
-           RET(sky.add(c, ev_rx, ev_t[i], (void *)e->tok),
-               (mak4_window_events_stop(e), (WE *)0));
-   return e;)
+
+WE *
+mak4_window_events_start(void (^cb)(uint32_t, uint32_t))
+{
+	WE *e;
+	size_t i;
+	int c;
+	RET(!cb || !(c = sconn(1)) || !(e = calloc(1, sizeof(*e))), 0);
+	e->refs = 1, e->conn = c, e->cb = BCPY(cb), LK();
+	RET(cur_ev || serial == UINTPTR_MAX, (UL(), ev_rel(e), (WE *)0));
+	e->tok = ++serial, cur_ev = e, UL();
+	for (i = 0; i < 4; i++, e->regs++)
+		RET(sky.add(c, ev_rx, ev_t[i], (void *)e->tok),
+		    (mak4_window_events_stop(e), (WE *)0));
+	return e;
+}
 int
 mak4_window_events_watch(WE *e, const uint32_t *ids, size_t n)
 {
@@ -177,22 +196,44 @@ mak4_window_events_watch(WE *e, const uint32_t *ids, size_t n)
 	UL();
 	return 1;
 }
-FN(void, mak4_window_events_stop, (WE * e), size_t i; RETV(!e || e->stop);
-   LK(); e->stop = 1; cur_ev = cur_ev == e ? 0 : cur_ev; UL();
-   REP(i, e->regs) sky.rem(e->conn, ev_rx, ev_t[i], (void *)e->tok);
-   IF(e->sub, sky.req(e->conn, 0, 0)); ev_rel(e);)
-FN(static void, sn_rel, (SN * n), unsigned r; LK(); r = --n->refs; UL();
-   IF(!r, free(n));)
-FN(
-	static void, sn_rx, (uint32_t t, void *b, uint32_t sz, void *ctx),
+
+void
+mak4_window_events_stop(WE *e)
+{
+	size_t i;
+	RETV(!e || e->stop);
+	LK();
+	e->stop = 1;
+	cur_ev = cur_ev == e ? 0 : cur_ev;
+	UL();
+	REP(i, e->regs) sky.rem(e->conn, ev_rx, ev_t[i], (void *)e->tok);
+	IF(e->sub, sky.req(e->conn, 0, 0));
+	ev_rel(e);
+}
+
+static void
+sn_rel(SN *n)
+{
+	unsigned r;
+	LK();
+	r = --n->refs;
+	UL();
+	IF(!r, free(n));
+}
+
+static void
+sn_rx(uint32_t t, void *b, uint32_t sz, void *ctx)
+{
 	SN *n;
-	RETV(((void)b, (void)sz, t != 0x335)); LK();
-	for (n = notices; n && n->tok != (uintptr_t)ctx; n = n->next);
+	RETV(((void)b, (void)sz, t != 0x335));
+	LK();
+	for (n = notices; n && n->tok != (uintptr_t)ctx; n = n->next)
+		;
 	if (!n || n->q) {
 		UL();
 		return;
-	} n->q = 1,
-	n->refs++, UL();
+	}
+	n->q = 1, n->refs++, UL();
 	dispatch_async(MQ, ^{
 	  void (^cb)(void);
 	  LK();
@@ -200,34 +241,73 @@ FN(
 	  UL();
 	  IF((cb = n->cb ? BCPY(n->cb) : 0), (cb(), BREL(cb)));
 	  sn_rel(n);
-	});)
-FN(SN *, mak4_status_notice_start, (void (^cb)(void)), SN *n; int c;
-   RET(!cb || !(c = sconn(0)) || !(n = calloc(1, sizeof(*n))), 0);
-   RET(!(n->refs = 1, n->conn = c, n->cb = BCPY(cb)), (free(n), (SN *)0));
-   LK(); RET(serial == UINTPTR_MAX, (UL(), BREL(n->cb), free(n), (SN *)0));
-   n->tok = ++serial, n->next = notices, notices = n, UL();
-   RET(sky.add(c, sn_rx, 0x335, (void *)n->tok),
-       (mak4_status_notice_stop(n), (SN *)0));
-   return n->reg = 1, n;)
-FN(
-	void, mak4_status_notice_stop, (SN * n), SN **e; RETV(!n); LK();
-	for (e = &notices; *e; e = &(*e)->next) if (*e == n) {
-		*e = n->next;
-		break;
-	} UL();
+	});
+}
+
+SN *
+mak4_status_notice_start(void (^cb)(void))
+{
+	SN *n;
+	int c;
+	RET(!cb || !(c = sconn(0)) || !(n = calloc(1, sizeof(*n))), 0);
+	RET(!(n->refs = 1, n->conn = c, n->cb = BCPY(cb)), (free(n), (SN *)0));
+	LK();
+	RET(serial == UINTPTR_MAX, (UL(), BREL(n->cb), free(n), (SN *)0));
+	n->tok = ++serial, n->next = notices, notices = n, UL();
+	RET(sky.add(c, sn_rx, 0x335, (void *)n->tok),
+	    (mak4_status_notice_stop(n), (SN *)0));
+	return n->reg = 1, n;
+}
+
+void
+mak4_status_notice_stop(SN *n)
+{
+	SN **e;
+	RETV(!n);
+	LK();
+	for (e = &notices; *e; e = &(*e)->next)
+		if (*e == n) {
+			*e = n->next;
+			break;
+		}
+	UL();
 	IF(n->reg, sky.rem(n->conn, sn_rx, 0x335, (void *)n->tok));
-	BREL(n->cb); n->cb = 0; sn_rel(n);)
-FN(static void, mv_can, (struct mv_w * w), w->own = 0;
-   CFRunLoopRemoveSource(RL, SRC(w), CM);
-   IF(!w->busy, (CF(w->obs), CF(w->app), free(w)));)
-FN(static void, mv_cb,
-   (AXObserverRef o, AXUIElementRef el, CFStringRef nm, void *c),
-   WM *m = ((struct mv_w *)c)->own;
-   (void)o; (void)el; (void)nm; FIRE(m);)
-FN(WM *, mak4_window_moves_create, (void (^cb)(void)),
-   WM *m = calloc(1, sizeof(*m));
-   IF(!m, abort()); return m->cb = BCPY(cb), m;)
-FN(size_t, mak4_window_moves_count, (const WM *m), return m ? m->n : 0;)
+	BREL(n->cb);
+	n->cb = 0;
+	sn_rel(n);
+}
+
+static void
+mv_can(struct mv_w *w)
+{
+	w->own = 0;
+	CFRunLoopRemoveSource(RL, SRC(w), CM);
+	IF(!w->busy, (CF(w->obs), CF(w->app), free(w)));
+}
+
+static void
+mv_cb(AXObserverRef o, AXUIElementRef el, CFStringRef nm, void *c)
+{
+	WM *m = ((struct mv_w *)c)->own;
+	(void)o;
+	(void)el;
+	(void)nm;
+	FIRE(m);
+}
+
+WM *
+mak4_window_moves_create(void (^cb)(void))
+{
+	WM *m = calloc(1, sizeof(*m));
+	IF(!m, abort());
+	return m->cb = BCPY(cb), m;
+}
+
+size_t
+mak4_window_moves_count(const WM *m)
+{
+	return m ? m->n : 0;
+}
 void
 mak4_window_moves_watch(WM *m, pid_t pid)
 {
@@ -268,15 +348,28 @@ mak4_window_moves_watch(WM *m, pid_t pid)
 	  });
 	});
 }
-FN(
-	void, mak4_window_moves_forget, (WM * m, pid_t pid), struct mv_w **lk,
-	*w;
+
+void
+mak4_window_moves_forget(WM *m, pid_t pid)
+{
+	struct mv_w **lk, *w;
 	RETV(!m);
-	for (lk = &m->head; (w = *lk); lk = &w->next) if (w->pid == pid) {
-		*lk = w->next;
-		m->n--;
-		mv_can(w);
-		return;
-	})
-FN(void, mak4_window_moves_destroy, (WM * m), struct mv_w *w, *nx; RETV(!m);
-   for (w = m->head; w; w = nx) nx = w->next, mv_can(w); BREL(m->cb); free(m);)
+	for (lk = &m->head; (w = *lk); lk = &w->next)
+		if (w->pid == pid) {
+			*lk = w->next;
+			m->n--;
+			mv_can(w);
+			return;
+		}
+}
+
+void
+mak4_window_moves_destroy(WM *m)
+{
+	struct mv_w *w, *nx;
+	RETV(!m);
+	for (w = m->head; w; w = nx)
+		nx = w->next, mv_can(w);
+	BREL(m->cb);
+	free(m);
+}

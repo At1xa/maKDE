@@ -7,11 +7,6 @@
 
 #define IF(c, a) ((c) ? (void)(a) : (void)0)
 #define FAIL(m) (fputs("panel readiness: " m "\n", stderr), exit(1))
-#define FN(n, a, b) \
-        void n a    \
-        {           \
-                b   \
-        }
 static int pend, held, dock;
 
 static void
@@ -27,11 +22,33 @@ ack(char b, int fin)
 		;
 	IF(fin, close(3)), IF(n != 1, FAIL("acknowledgement failed"));
 }
-FN(mak4_panel_serving, (void), ack('S', 0);)
-FN(mak4_panel_ready_hold, (void), held++;)
-FN(mak4_panel_ready_dock, (int p),
-   IF(!(dock = p) && pend, mak4_panel_ready());)
-FN(mak4_panel_ready_release, (void),
-   IF(held > 0 && !--held && pend, mak4_panel_ready());)
-FN(mak4_panel_ready, (void),
-   held || dock ? (void)(pend = 1) : (pend = 0, ack('R', 1));)
+
+void
+mak4_panel_serving(void)
+{
+	ack('S', 0);
+}
+
+void
+mak4_panel_ready_hold(void)
+{
+	held++;
+}
+
+void
+mak4_panel_ready_dock(int p)
+{
+	IF(!(dock = p) && pend, mak4_panel_ready());
+}
+
+void
+mak4_panel_ready_release(void)
+{
+	IF(held > 0 && !--held && pend, mak4_panel_ready());
+}
+
+void
+mak4_panel_ready(void)
+{
+	held || dock ? (void)(pend = 1) : (pend = 0, ack('R', 1));
+}

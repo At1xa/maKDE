@@ -16,11 +16,6 @@
 #include "docking.h"
 #include "host-state.h"
 
-#define FN(R, n, a, ...)     \
-        R n a                \
-        {                    \
-                __VA_ARGS__; \
-        }
 #define FM(s)                                                     \
         find_pid((s) ? (s)->menus : 0, (s) ? (s)->menu_count : 0, \
                  sizeof(*(s)->menus), pid)
@@ -58,55 +53,117 @@ erase_elem(void *buf, size_t *count, ssize_t idx, size_t elem)
 		        (*count - 1 - (size_t)idx) * elem);
 	(*count)--;
 }
-FN(void, mak4_host_state_clear, (struct mak4_host_state * s), size_t i;
-   if (!s) return; free(s->menus);
-   for (i = 0; i < s->status_count; i++) free(s->statuses[i].sent);
-   free(s->statuses), memset(s, 0, sizeof(*s)))
-FN(int, mak4_host_menu_end_has, (const struct mak4_host_state *s, pid_t pid),
-   return FM(s) >= 0)
-FN(int, mak4_host_status_has, (const struct mak4_host_state *s, pid_t pid),
-   return FS(s) >= 0)
-FN(int, mak4_host_menu_end_get,
-   (const struct mak4_host_state *s, pid_t pid, double *end),
-   ssize_t i = FM(s);
-   return i < 0 ? 0 : (end ? (*end = s->menus[i].end) : 0, 1))
-FN(int, mak4_host_menu_end_set,
-   (struct mak4_host_state * s, pid_t pid, double end), ssize_t i;
-   if (!s) return 0; if ((i = FM(s)) >= 0) return s->menus[i].end == end ?
-                             0 :
-                             (s->menus[i].end = end, 1);
-   if (!grow_array((void **)&s->menus, &s->menu_cap, s->menu_count,
-                   sizeof(*s->menus))) return 0;
-   return s->menus[s->menu_count++] = (struct mak4_host_menu_end){ pid, end },
-          1)
-FN(void, mak4_host_menu_end_erase, (struct mak4_host_state * s, pid_t pid),
-   ssize_t i = FM(s);
-   if (i >= 0) erase_elem(s->menus, &s->menu_count, i, sizeof(*s->menus)))
-FN(void, mak4_host_status_add, (struct mak4_host_state * s, pid_t pid),
-   if (!s || FS(s) >= 0 ||
-       !grow_array((void **)&s->statuses, &s->status_cap, s->status_count,
-                   sizeof(*s->statuses))) return;
-   s->statuses[s->status_count++] = (struct mak4_host_status_entry){ pid,
-                                                                     NULL })
-FN(void, mak4_host_status_remove, (struct mak4_host_state * s, pid_t pid),
-   ssize_t i = FS(s);
-   if (i >= 0) free(s->statuses[i].sent),
-   erase_elem(s->statuses, &s->status_count, i, sizeof(*s->statuses)))
-FN(void, mak4_host_status_invalidate, (struct mak4_host_state * s, pid_t pid),
-   ssize_t i = FS(s);
-   if (i >= 0) free(s->statuses[i].sent), s->statuses[i].sent = NULL)
-FN(const char *, mak4_host_status_sent,
-   (const struct mak4_host_state *s, pid_t pid), ssize_t i = FS(s);
-   return (i >= 0 && s->statuses[i].sent) ? s->statuses[i].sent : "")
-FN(void, mak4_host_status_mark_sent,
-   (struct mak4_host_state * s, pid_t pid, const char *msg), ssize_t i = FS(s);
-   char *copy; if (i < 0 || !msg || !(copy = strdup(msg))) return;
-   free(s->statuses[i].sent), s->statuses[i].sent = copy)
-FN(void, mak4_host_status_state_dir_for,
-   (const char *name, char *out, size_t cap), char tmp[PATH_MAX];
-   if (out && cap)
-           snprintf(out, cap, "%s/mak4/%s", mak4_tmpdir(tmp, sizeof(tmp)),
-                    (name && *name) ? name : "panel"))
+
+void
+mak4_host_state_clear(struct mak4_host_state *s)
+{
+	size_t i;
+	if (!s)
+		return;
+	free(s->menus);
+	for (i = 0; i < s->status_count; i++)
+		free(s->statuses[i].sent);
+	free(s->statuses), memset(s, 0, sizeof(*s));
+}
+
+int
+mak4_host_menu_end_has(const struct mak4_host_state *s, pid_t pid)
+{
+	return FM(s) >= 0;
+}
+
+int
+mak4_host_status_has(const struct mak4_host_state *s, pid_t pid)
+{
+	return FS(s) >= 0;
+}
+
+int
+mak4_host_menu_end_get(const struct mak4_host_state *s, pid_t pid, double *end)
+{
+	ssize_t i = FM(s);
+	return i < 0 ? 0 : (end ? (*end = s->menus[i].end) : 0, 1);
+}
+
+int
+mak4_host_menu_end_set(struct mak4_host_state *s, pid_t pid, double end)
+{
+	ssize_t i;
+	if (!s)
+		return 0;
+	if ((i = FM(s)) >= 0)
+		return s->menus[i].end == end ? 0 : (s->menus[i].end = end, 1);
+	if (!grow_array((void **)&s->menus, &s->menu_cap, s->menu_count,
+	                sizeof(*s->menus)))
+		return 0;
+	return s->menus[s->menu_count++] =
+	               (struct mak4_host_menu_end){ pid, end },
+	       1;
+}
+
+void
+mak4_host_menu_end_erase(struct mak4_host_state *s, pid_t pid)
+{
+	ssize_t i = FM(s);
+	if (i >= 0)
+		erase_elem(s->menus, &s->menu_count, i, sizeof(*s->menus));
+}
+
+void
+mak4_host_status_add(struct mak4_host_state *s, pid_t pid)
+{
+	if (!s || FS(s) >= 0 ||
+	    !grow_array((void **)&s->statuses, &s->status_cap, s->status_count,
+	                sizeof(*s->statuses)))
+		return;
+	s->statuses[s->status_count++] =
+		(struct mak4_host_status_entry){ pid, NULL };
+}
+
+void
+mak4_host_status_remove(struct mak4_host_state *s, pid_t pid)
+{
+	ssize_t i = FS(s);
+	if (i >= 0)
+		free(s->statuses[i].sent),
+			erase_elem(s->statuses, &s->status_count, i,
+			           sizeof(*s->statuses));
+}
+
+void
+mak4_host_status_invalidate(struct mak4_host_state *s, pid_t pid)
+{
+	ssize_t i = FS(s);
+	if (i >= 0)
+		free(s->statuses[i].sent), s->statuses[i].sent = NULL;
+}
+
+const char *
+mak4_host_status_sent(const struct mak4_host_state *s, pid_t pid)
+{
+	ssize_t i = FS(s);
+	return (i >= 0 && s->statuses[i].sent) ? s->statuses[i].sent : "";
+}
+
+void
+mak4_host_status_mark_sent(struct mak4_host_state *s, pid_t pid,
+                           const char *msg)
+{
+	ssize_t i = FS(s);
+	char *copy;
+	if (i < 0 || !msg || !(copy = strdup(msg)))
+		return;
+	free(s->statuses[i].sent), s->statuses[i].sent = copy;
+}
+
+void
+mak4_host_status_state_dir_for(const char *name, char *out, size_t cap)
+{
+	char tmp[PATH_MAX];
+	if (out && cap)
+		snprintf(out, cap, "%s/mak4/%s", mak4_tmpdir(tmp, sizeof(tmp)),
+		         (name && *name) ? name : "panel");
+}
 int
 mak4_host_disposable_owner(pid_t pid)
 {

@@ -80,11 +80,6 @@ static ptrdiff_t cvo, pvo;
         if (c)    \
         return (v)
 #define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
-#define FN(r, n, a, ...)    \
-        r n a               \
-        {                   \
-                __VA_ARGS__ \
-        }
 #define DSP(o) SB(o, "setNeedsDisplay:", YES)
 #define LAY(o) SB(o, "setNeedsLayout:", YES)
 #define INV(o) MV(o, "invalidateIntrinsicContentSize")
@@ -109,34 +104,65 @@ static ptrdiff_t cvo, pvo;
 #define DCLS(nm, sz, ms, off)                              \
         mak4_define_class_spec("NSView", (nm), (sz), (ms), \
                                sizeof(ms) / sizeof(*(ms)), (off))
-FN(static void, setl, (id l, CGImageRef i, double s),
-   S1(l, "setContents:", (id)i);
-   IF(i, (SF(l, "setContentsScale:", s),
-          S1(l, "setContentsGravity:", kCAGravityResize)));)
-FN(static id, tmr, (double d, void (^b)(id)),
-   id r = MC("NSRunLoop", "mainRunLoop"),
-   t = MSG3(id, CLS("NSTimer"), "timerWithTimeInterval:repeats:block:", double,
-            d, BOOL, NO, void (^)(id), b);
-   return IF(d >= 1.0, MV1(t, "setTolerance:", double, 0.25)),
-          MV2(r, "addTimer:forMode:", id, t, id, NSRunLoopCommonModes), t;)
-FN(static BOOL, vbool, (id o, SEL c), struct pvd *s;
-   RET(Q("wantsUpdateLayer"), YES);
-   RET(Q("isOpaque") || Q("isAccessibilityElement"), NO); s = PV(o);
-   return (Q("contentFits") ? s->fits :
-           Q("drawsChrome") ? s->chr :
-                              s->dbg) != 0;)
-FN(static BOOL, ryes1, (id s, SEL c, id e), return (void)s, (void)c, (void)e,
-   YES;)
-FN(static id, rnil1, (id s, SEL c, CGPoint p), return (void)s, (void)c,
-   (void)p, (id)0;)
-FN(static id, cinit, (id o, SEL c, CGRect f),
-   IF((o = MSUPER1(id, o, NSV, c, CGRect, f)),
-      (SB(o, "setWantsLayer:", YES),
-       MV1(o, "setLayerContentsRedrawPolicy:", long, 1)));
-   return o;)
-FN(static void, vsz, (id o, SEL c, CGSize z),
-   MSUPER1(void, o, NSV, c, CGSize, z);
-   object_getClass(o) == cvc ? DSP(o) : LAY(o);)
+
+static void
+setl(id l, CGImageRef i, double s)
+{
+	S1(l, "setContents:", (id)i);
+	IF(i, (SF(l, "setContentsScale:", s),
+	       S1(l, "setContentsGravity:", kCAGravityResize)));
+}
+
+static id
+tmr(double d, void (^b)(id))
+{
+	id r = MC("NSRunLoop", "mainRunLoop"),
+	   t = MSG3(id, CLS("NSTimer"),
+	            "timerWithTimeInterval:repeats:block:", double, d, BOOL,
+	            NO, void (^)(id), b);
+	return IF(d >= 1.0, MV1(t, "setTolerance:", double, 0.25)),
+	       MV2(r, "addTimer:forMode:", id, t, id, NSRunLoopCommonModes), t;
+}
+
+static BOOL
+vbool(id o, SEL c)
+{
+	struct pvd *s;
+	RET(Q("wantsUpdateLayer"), YES);
+	RET(Q("isOpaque") || Q("isAccessibilityElement"), NO);
+	s = PV(o);
+	return (Q("contentFits") ? s->fits :
+	        Q("drawsChrome") ? s->chr :
+	                           s->dbg) != 0;
+}
+
+static BOOL
+ryes1(id s, SEL c, id e)
+{
+	return (void)s, (void)c, (void)e, YES;
+}
+
+static id
+rnil1(id s, SEL c, CGPoint p)
+{
+	return (void)s, (void)c, (void)p, (id)0;
+}
+
+static id
+cinit(id o, SEL c, CGRect f)
+{
+	IF((o = MSUPER1(id, o, NSV, c, CGRect, f)),
+	   (SB(o, "setWantsLayer:", YES),
+	    MV1(o, "setLayerContentsRedrawPolicy:", long, 1)));
+	return o;
+}
+
+static void
+vsz(id o, SEL c, CGSize z)
+{
+	MSUPER1(void, o, NSV, c, CGSize, z);
+	object_getClass(o) == cvc ? DSP(o) : LAY(o);
+}
 struct cv_cache_entry {
 	CGSize sz;
 	double sc, cch, cbot;
@@ -253,27 +279,42 @@ cv_v(id o, SEL c)
 	mak4_tx_begin(), S1(l, "setActions:", mak4_no_layer_actions()),
 		setl(l, s->img, sc), mak4_tx_commit();
 }
-FN(Class, mak4_panel_clock_view_class, (void),
-   static const struct mak4_method_spec
-           ms[] = { E(cinit, "initWithFrame:"), E(rnil1, "hitTest:"),
-                    E(vbool,
-                      "B@:|isAccessibilityElement isOpaque wantsUpdateLayer"),
-                    E(vsz, "setFrameSize:"),
-                    E(cv_v, "v@:|dealloc viewDidChangeBackingProperties "
-                            "updateLayer") };
-   IF(!cvc, cvc = DCLS("MAK4PanelClockView", sizeof(struct cvd), ms, &cvo));
-   return cvc;)
-FN(static void, pmar,
-   (const char *d, const char *loc, struct mak4_panel_insets *o),
-   char err[1024] = { 0 };
-   double f[4]; IF(!mak4_panel_margins_err(d, loc, f, err, sizeof(err)),
-                   RAISE(err[0] ? err : "Panel margins error"));
-   o->left = (int)lround(f[0]), o->top = (int)lround(f[1]);
-   o->right = (int)lround(f[2]), o->bottom = (int)lround(f[3]);)
-FN(static id, asub, (id r, const char *ro, const char *fb), char d[PATH_MAX];
-   return mak4_asset_dir(mak4_fsrep(r), ro, d, sizeof(d)) ?
-                  STR(d) :
-                  mak4_path_join(r, fb);)
+
+Class
+mak4_panel_clock_view_class(void)
+{
+	static const struct mak4_method_spec ms[] = {
+		E(cinit, "initWithFrame:"), E(rnil1, "hitTest:"),
+		E(vbool,
+		  "B@:|isAccessibilityElement isOpaque wantsUpdateLayer"),
+		E(vsz, "setFrameSize:"),
+		E(cv_v, "v@:|dealloc viewDidChangeBackingProperties "
+		        "updateLayer")
+	};
+	IF(!cvc,
+	   cvc = DCLS("MAK4PanelClockView", sizeof(struct cvd), ms, &cvo));
+	return cvc;
+}
+
+static void
+pmar(const char *d, const char *loc, struct mak4_panel_insets *o)
+{
+	char err[1024] = { 0 };
+	double f[4];
+	IF(!mak4_panel_margins_err(d, loc, f, err, sizeof(err)),
+	   RAISE(err[0] ? err : "Panel margins error"));
+	o->left = (int)lround(f[0]), o->top = (int)lround(f[1]);
+	o->right = (int)lround(f[2]), o->bottom = (int)lround(f[3]);
+}
+
+static id
+asub(id r, const char *ro, const char *fb)
+{
+	char d[PATH_MAX];
+	return mak4_asset_dir(mak4_fsrep(r), ro, d, sizeof(d)) ?
+	               STR(d) :
+	               mak4_path_join(r, fb);
+}
 static void pv_hub_add(id o);
 static void pv_hub_del(id o);
 
@@ -362,29 +403,52 @@ pinit(id o, SEL c, id root, id mod)
 	S1(o, "setAccessibilityRole:", NSAccessibilityGroupRole);
 	return S1(o, "setAccessibilityLabel:", STR("Panel preview")), o;
 }
-FN(static id, pgid, (id o, SEL c), struct mak4_space_target t = { 0 }; id w;
-   RET(Q("taskApplet"), PV(o)->tsk);
-   RET(Q("surfaceConfiguration"), PV(o)->cfg); w = MID(o, "window");
-   mak4_space_binding(w, &t);
-   RET(t.space && (!w || !MB(w, "isOnActiveSpace")), MC("NSArray", "array"));
-   return MSUPER(id, o, NSV, c);)
-FN(static CGFloat, pgf, (id o, SEL c),
-   return Q("menuStart") ? PV(o)->ms : PV(o)->tr;)
-FN(static CGRect, ptf, (id o, SEL c), id t = PV(o)->tsk;
-   return (void)c, t &&MID(t, "superview") ? mak4_frame(t) : CGRectZero;)
-FN(
-	static void, psf, (id o, SEL c, CGFloat v), struct pvd *s = PV(o);
-	double *sl; if (Q("setRenderingScale:")) {
+
+static id
+pgid(id o, SEL c)
+{
+	struct mak4_space_target t = { 0 };
+	id w;
+	RET(Q("taskApplet"), PV(o)->tsk);
+	RET(Q("surfaceConfiguration"), PV(o)->cfg);
+	w = MID(o, "window");
+	mak4_space_binding(w, &t);
+	RET(t.space && (!w || !MB(w, "isOnActiveSpace")),
+	    MC("NSArray", "array"));
+	return MSUPER(id, o, NSV, c);
+}
+
+static CGFloat
+pgf(id o, SEL c)
+{
+	return Q("menuStart") ? PV(o)->ms : PV(o)->tr;
+}
+
+static CGRect
+ptf(id o, SEL c)
+{
+	id t = PV(o)->tsk;
+	return (void)c, t && MID(t, "superview") ? mak4_frame(t) : CGRectZero;
+}
+
+static void
+psf(id o, SEL c, CGFloat v)
+{
+	struct pvd *s = PV(o);
+	double *sl;
+	if (Q("setRenderingScale:")) {
 		IF(v != 0 && v != 1 && v != 2,
 		   RAISE("Invalid rendering scale"));
 		IF(s->rsc != v,
 		   (s->rsc = v, IF(s->cv, (CV(s->cv)->rsc = v, DSP(s->cv))),
 		    LAY(o), IF(s->tsk, SF(s->tsk, "setRenderingScale:", v))));
 		return;
-	} sl = Q("setMenuEnd:")          ? &s->mend :
-	            Q("setStatusStart:") ? &s->ss :
-	                                   &s->sw;
-	IF(*sl != v, (*sl = v, LAY(o)));)
+	}
+	sl = Q("setMenuEnd:")     ? &s->mend :
+	     Q("setStatusStart:") ? &s->ss :
+	                            &s->sw;
+	IF(*sl != v, (*sl = v, LAY(o)));
+}
 static void
 psb(id o, SEL c, BOOL v)
 {
@@ -465,11 +529,16 @@ pmeas(id o, PG *go)
 	mw = s->tsk ? MD(s->tsk, "minimumContentWidth") : 0;
 	return mak4_row_get(&s->row, w - l - g->content.right, rw, mw);
 }
-FN(static CGSize, pintr, (id o, SEL c), PG g;
-   const struct mak4_row_cache *r = pmeas(o, &g);
-   return (void)c,
-          CGSizeMake(ceil(r->required) + g.content.left + g.content.right,
-                     mak4_bounds(o).size.height);)
+
+static CGSize
+pintr(id o, SEL c)
+{
+	PG g;
+	const struct mak4_row_cache *r = pmeas(o, &g);
+	return (void)c,
+	       CGSizeMake(ceil(r->required) + g.content.left + g.content.right,
+	                  mak4_bounds(o).size.height);
+}
 struct pv_sub {
 	struct pv_sub *next;
 	id view_ptr;
@@ -706,29 +775,41 @@ pv_v(id o, SEL c)
 		mak4_assign_block(&s->tcb, 0), MSUPER(void, o, NSV, c);
 	}
 }
-FN(static Class, ipv, (void *st, uintptr_t a),
-   static const struct mak4_method_spec
-           ms[] = { E(pinit, "@@:@@|initWithRoot:model:"),
-                    E(pgid, "@@:|taskApplet surfaceConfiguration "
-                            "accessibilityChildren"),
-                    E(pgf, "d@:|menuStart trayRight"),
-                    E(psf, "v@:d|setRenderingScale: setMenuEnd: "
-                           "setStatusStart: setStatusWidth:"),
-                    E(vbool, "B@:|contentFits drawsChrome drawsBackground "
-                             "isOpaque wantsUpdateLayer"),
-                    E(psb, "v@:B|setDrawsChrome: setDrawsBackground:"),
-                    E(pso, "v@:@|setSurfaceConfiguration:"),
-                    E(pso, "v@:@?|setTrayChanged:"),
-                    E(ptf, "{CGRect={CGPoint=dd}{CGSize=dd}}@:|tasksFrame"),
-                    E(vsz, "setFrameSize:"), E(pintr, "intrinsicContentSize"),
-                    E(play, "layout"), E(ryes1, "acceptsFirstMouse:"),
-                    E(pv_v, "v@:|dealloc viewDidChangeBackingProperties "
-                            "updateLayer start stop") };
-   return (void)st, (void)a,
-          pvc ? pvc :
-                (pvc = DCLS("MAK4PanelPreview", sizeof(struct pvd), ms,
-                            &pvo));)
-FN(Class, mak4_panel_preview_class, (void), return ipv(0, 0);)
+
+static Class
+ipv(void *st, uintptr_t a)
+{
+	static const struct mak4_method_spec ms[] = {
+		E(pinit, "@@:@@|initWithRoot:model:"),
+		E(pgid, "@@:|taskApplet surfaceConfiguration "
+		        "accessibilityChildren"),
+		E(pgf, "d@:|menuStart trayRight"),
+		E(psf, "v@:d|setRenderingScale: setMenuEnd: "
+		       "setStatusStart: setStatusWidth:"),
+		E(vbool, "B@:|contentFits drawsChrome drawsBackground "
+		         "isOpaque wantsUpdateLayer"),
+		E(psb, "v@:B|setDrawsChrome: setDrawsBackground:"),
+		E(pso, "v@:@|setSurfaceConfiguration:"),
+		E(pso, "v@:@?|setTrayChanged:"),
+		E(ptf, "{CGRect={CGPoint=dd}{CGSize=dd}}@:|tasksFrame"),
+		E(vsz, "setFrameSize:"),
+		E(pintr, "intrinsicContentSize"),
+		E(play, "layout"),
+		E(ryes1, "acceptsFirstMouse:"),
+		E(pv_v, "v@:|dealloc viewDidChangeBackingProperties "
+		        "updateLayer start stop")
+	};
+	return (void)st, (void)a,
+	       pvc ? pvc :
+	             (pvc = DCLS("MAK4PanelPreview", sizeof(struct pvd), ms,
+	                         &pvo));
+}
+
+Class
+mak4_panel_preview_class(void)
+{
+	return ipv(0, 0);
+}
 MAK4_CLASS_STUB(mak4_panel_preview_stub, "MAK4PanelPreview", ipv);
 __attribute__((constructor)) static void
 reg_pv(void)

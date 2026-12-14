@@ -24,11 +24,6 @@ extern char **environ;
         if (c)    \
         return (v)
 #define REP(i, n) for ((i) = 0; (i) < (n); (i)++)
-#define FN(r, n, a, ...)    \
-        r n a               \
-        {                   \
-                __VA_ARGS__ \
-        }
 #define ERR(f, ...) fprintf(stderr, "panel-process: " f "\n", __VA_ARGS__)
 #define BASE(p) (strrchr(p, '/') ? strrchr(p, '/') + 1 : (p))
 #define PBI(p, i) \
@@ -43,41 +38,62 @@ extern char **environ;
 #define SAD posix_spawnattr_destroy
 #define SE strerror(errno)
 
-FN(static int, ident, (pid_t pid, char *o, size_t sz),
-   static const char *wd = "SunMonTueWedThuFriSat",
-   *mo = "JanFebMarAprMayJunJulAugSepOctNovDec";
-   struct proc_bsdinfo bi; struct tm tm; time_t st; int n;
-   RET(!PBI(pid, bi),
-       errno == ESRCH ? 0 : (ERR("cannot inspect %d: %s", (int)pid, SE), -1));
-   RET(bi.pbi_status == SZOMB || bi.pbi_uid != getuid(), 0);
-   st = (time_t)bi.pbi_start_tvsec;
-   RET(!localtime_r(&st, &tm) || (unsigned)tm.tm_wday > 6 ||
-               (unsigned)tm.tm_mon > 11,
-       -1);
-   n = snprintf(o, sz, "%.3s %.3s %d %02d:%02d:%02d %d", wd + tm.tm_wday * 3,
-                mo + tm.tm_mon * 3, tm.tm_mday, tm.tm_hour, tm.tm_min,
-                tm.tm_sec, tm.tm_year + 1900);
-   return n > 0 && (size_t)n < sz ? 1 : -1;)
-FN(static int, record, (const char *p, pid_t *pid, char *st, size_t sz),
-   char ln[256], *e;
-   long n; FILE * f; size_t l;
-   RET(!(f = fopen(p, "r")),
-       errno == ENOENT ? 0 : (ERR("cannot read %s", p), -1));
-   l = fread(ln, 1, sizeof(ln) - 1, f), fclose(f);
-   IF(l && ln[l - 1] == '\n', l--);
-   ln[l] = 0, errno = 0, n = strtol(ln, &e, 10);
-   RET(e == ln || *ln < '0' || *ln > '9' || *e != ' ' || !e[1] ||
-               strchr(e + 1, '\n') || errno || n < 1 || n > 2147483647 ||
-               strlen(e + 1) >= sz,
-       0);
-   return *pid = (pid_t)n, strcpy(st, e + 1), 1;)
-FN(static int, alive_at, (pid_t p, const char *st), char b[64];
-   int r = ident(p, b, sizeof(b)); return r <= 0 ? r : !strcmp(b, st);)
-FN(
-	static int, stop_one,
-	(pid_t pid, const char *st, int dr, const char *sfx),
+static int
+ident(pid_t pid, char *o, size_t sz)
+{
+	static const char *wd = "SunMonTueWedThuFriSat",
+			  *mo = "JanFebMarAprMayJunJulAugSepOctNovDec";
+	struct proc_bsdinfo bi;
+	struct tm tm;
+	time_t st;
+	int n;
+	RET(!PBI(pid, bi),
+	    errno == ESRCH ? 0 :
+	                     (ERR("cannot inspect %d: %s", (int)pid, SE), -1));
+	RET(bi.pbi_status == SZOMB || bi.pbi_uid != getuid(), 0);
+	st = (time_t)bi.pbi_start_tvsec;
+	RET(!localtime_r(&st, &tm) || (unsigned)tm.tm_wday > 6 ||
+	            (unsigned)tm.tm_mon > 11,
+	    -1);
+	n = snprintf(o, sz, "%.3s %.3s %d %02d:%02d:%02d %d",
+	             wd + tm.tm_wday * 3, mo + tm.tm_mon * 3, tm.tm_mday,
+	             tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
+	return n > 0 && (size_t)n < sz ? 1 : -1;
+}
+
+static int
+record(const char *p, pid_t *pid, char *st, size_t sz)
+{
+	char ln[256], *e;
+	long n;
+	FILE *f;
+	size_t l;
+	RET(!(f = fopen(p, "r")),
+	    errno == ENOENT ? 0 : (ERR("cannot read %s", p), -1));
+	l = fread(ln, 1, sizeof(ln) - 1, f), fclose(f);
+	IF(l && ln[l - 1] == '\n', l--);
+	ln[l] = 0, errno = 0, n = strtol(ln, &e, 10);
+	RET(e == ln || *ln < '0' || *ln > '9' || *e != ' ' || !e[1] ||
+	            strchr(e + 1, '\n') || errno || n < 1 || n > 2147483647 ||
+	            strlen(e + 1) >= sz,
+	    0);
+	return *pid = (pid_t)n, strcpy(st, e + 1), 1;
+}
+
+static int
+alive_at(pid_t p, const char *st)
+{
+	char b[64];
+	int r = ident(p, b, sizeof(b));
+	return r <= 0 ? r : !strcmp(b, st);
+}
+
+static int
+stop_one(pid_t pid, const char *st, int dr, const char *sfx)
+{
 	static const int sigs[] = { SIGTERM, SIGKILL };
-	char b[64]; int i, r;
+	char b[64];
+	int i, r;
 	RET(!st && ((r = ident(pid, b, sizeof(b))) <= 0 || ((st = b), 0)), r);
 	for (i = 0, r = 1; r && i < (dr > 0 ? 1 : 2); i++) {
 		if ((r = alive_at(pid, st)) <= 0)
@@ -87,27 +103,49 @@ FN(
 		    (ERR("cannot signal %d: %s", (int)pid, SE), -1));
 		RET(mak4_exit_wait(pid, dr > 0 ? dr : 1000) < 0, -1);
 		r = alive_at(pid, st);
-	} return r ?
-		(ERR("%d did not stop%s", (int)pid, sfx), -1) :
-		0;)
-FN(int, mak4_panel_alive, (const char *p), char st[256]; pid_t pid;
-   int r = record(p, &pid, st, sizeof(st));
-   return r <= 0 ? r : alive_at(pid, st);)
-FN(int, mak4_panel_stop, (const char *p, int dr), char st[256]; pid_t pid;
-   int r = record(p, &pid, st, sizeof(st));
-   RET(r < 0 || (r && stop_one(pid, st, dr, "; retaining its PID record") < 0),
-       -1);
-   RET(unlink(p) < 0 && errno != ENOENT, (ERR("cannot remove %s", p), -1));
-   return 0;)
-FN(int, mak4_mach_service_alive, (const char *nm),
-   mach_port_t pt = MACH_PORT_NULL;
-   RET(!nm || !*nm || bootstrap_look_up(bootstrap_port, nm, &pt), 0);
-   IF(pt != MACH_PORT_NULL, mach_port_deallocate(mach_task_self(), pt));
-   return 1;)
-FN(
-	static int, has_arg, (pid_t pid, const char *want),
+	}
+	return r ? (ERR("%d did not stop%s", (int)pid, sfx), -1) : 0;
+}
+
+int
+mak4_panel_alive(const char *p)
+{
+	char st[256];
+	pid_t pid;
+	int r = record(p, &pid, st, sizeof(st));
+	return r <= 0 ? r : alive_at(pid, st);
+}
+
+int
+mak4_panel_stop(const char *p, int dr)
+{
+	char st[256];
+	pid_t pid;
+	int r = record(p, &pid, st, sizeof(st));
+	RET(r < 0 || (r &&
+	              stop_one(pid, st, dr, "; retaining its PID record") < 0),
+	    -1);
+	RET(unlink(p) < 0 && errno != ENOENT,
+	    (ERR("cannot remove %s", p), -1));
+	return 0;
+}
+
+int
+mak4_mach_service_alive(const char *nm)
+{
+	mach_port_t pt = MACH_PORT_NULL;
+	RET(!nm || !*nm || bootstrap_look_up(bootstrap_port, nm, &pt), 0);
+	IF(pt != MACH_PORT_NULL, mach_port_deallocate(mach_task_self(), pt));
+	return 1;
+}
+
+static int
+has_arg(pid_t pid, const char *want)
+{
 	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid }, ok = 0;
-	size_t len = 0, p, e; int32_t ac, a; char *b;
+	size_t len = 0, p, e;
+	int32_t ac, a;
+	char *b;
 	RET(sysctl(mib, 3, 0, &len, 0, 0) || len <= 4 || !(b = malloc(len)),
 	    0);
 	if (!sysctl(mib, 3, b, &len, 0, 0) && len > 4) {
@@ -121,8 +159,9 @@ FN(
 				;
 			ok = e < len && !strcmp(b + p, want);
 		}
-	} return free(b),
-	ok;)
+	}
+	return free(b), ok;
+}
 int
 mak4_panel_stop_matching(const char *exe, const char *arg, int dr)
 {

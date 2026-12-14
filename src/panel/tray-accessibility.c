@@ -52,16 +52,15 @@ static ptrdiff_t ctrl_off, view_off;
 #define SRN sel_registerName
 #define EA MC("NSArray", "array")
 #define M(s, f, e) { s, (IMP)(f), e }
-#define FN(R, n, a, ...)     \
-        R n a                \
-        {                    \
-                __VA_ARGS__; \
-        }
 
-FN(static int, shown, (id v), id w;
-   return v && !MB(v, "isHiddenOrHasHiddenAncestor") &&
-          (w = MID(v, "window")) && MB(w, "isVisible") &&
-          MB(w, "isOnActiveSpace") && !CGRectIsEmpty(mak4_bounds(v)))
+static int
+shown(id v)
+{
+	id w;
+	return v && !MB(v, "isHiddenOrHasHiddenAncestor") &&
+	       (w = MID(v, "window")) && MB(w, "isVisible") &&
+	       MB(w, "isOnActiveSpace") && !CGRectIsEmpty(mak4_bounds(v));
+}
 static int
 nums(id v, size_t n)
 {
@@ -73,10 +72,14 @@ nums(id v, size_t n)
 			return 0;
 	return 1;
 }
-FN(id, mak4_tray_accessibility_command, (long it, id c),
-   CFStringRef s = CFStringCreateWithFormat(0, 0, CFSTR("%ld %@"), it,
-                                            (void *)c);
-   return s ? mak4_ar((id)s) : 0)
+
+id
+mak4_tray_accessibility_command(long it, id c)
+{
+	CFStringRef s =
+		CFStringCreateWithFormat(0, 0, CFSTR("%ld %@"), it, (void *)c);
+	return s ? mak4_ar((id)s) : 0;
+}
 void
 mak4_tray_accessibility_metadata(id view, id meta)
 {
@@ -106,19 +109,47 @@ mak4_tray_accessibility_metadata(id view, id meta)
 	}
 	MV1(view, "setTrayControls:", id, acc), CFRelease(acc), CFRelease(ids);
 }
-FN(static void, c_dealloc, (id s, SEL c), objc_destroyWeak(&CS(s)->slot),
-   mak4_assign(&CS(s)->desc, 0),
-   MSUPER(void, s, objc_getClass("NSAccessibilityElement"), c))
-FN(static id, c_parent, (id s, SEL c), return (void)c,
-   mak4_ar(objc_loadWeakRetained(&CS(s)->slot)))
-FN(static id, c_label, (id s, SEL c), return (void)c, G(CS(s)->desc, "label"))
-FN(static id, c_role, (id s, SEL c), id r = G(CS(s)->desc, "role");
-   return (void)c, KS(r) ? r : NSAccessibilityButtonRole)
-FN(static id, c_value, (id s, SEL c), id v = G(CS(s)->desc, "value");
-   return (void)c, KS(v) || KN(v) ? v : 0)
-FN(static BOOL, c_enabled, (id s, SEL c), WSLOT(CS(s)->slot);
-   return (void)c, slot &&MB(slot, "isAccessibilityEnabled") &&
-                           mak4_flag(G(CS(s)->desc, "enabled")))
+
+static void
+c_dealloc(id s, SEL c)
+{
+	objc_destroyWeak(&CS(s)->slot), mak4_assign(&CS(s)->desc, 0),
+		MSUPER(void, s, objc_getClass("NSAccessibilityElement"), c);
+}
+
+static id
+c_parent(id s, SEL c)
+{
+	return (void)c, mak4_ar(objc_loadWeakRetained(&CS(s)->slot));
+}
+
+static id
+c_label(id s, SEL c)
+{
+	return (void)c, G(CS(s)->desc, "label");
+}
+
+static id
+c_role(id s, SEL c)
+{
+	id r = G(CS(s)->desc, "role");
+	return (void)c, KS(r) ? r : NSAccessibilityButtonRole;
+}
+
+static id
+c_value(id s, SEL c)
+{
+	id v = G(CS(s)->desc, "value");
+	return (void)c, KS(v) || KN(v) ? v : 0;
+}
+
+static BOOL
+c_enabled(id s, SEL c)
+{
+	WSLOT(CS(s)->slot);
+	return (void)c, slot && MB(slot, "isAccessibilityEnabled") &&
+	                        mak4_flag(G(CS(s)->desc, "enabled"));
+}
 static CGRect
 c_frame(id self, SEL cmd)
 {
@@ -141,17 +172,30 @@ c_frame(id self, SEL cmd)
 		CGRect, w, "convertRectToScreen:", CGRect,
 		MSG2(CGRect, slot, "convertRect:toView:", CGRect, f, id, 0));
 }
-FN(static BOOL, c_is_el, (id s, SEL c), WSLOT(CS(s)->slot); id ch;
-   return (void)c, shown(slot) && VS(slot)->req &&
-                           (ch = MID(slot, "accessibilityChildren")) &&
-                           MSG1(size_t, ch, "indexOfObjectIdenticalTo:", id,
-                                s) != (size_t)LONG_MAX &&
-                           !CGRectIsEmpty(c_frame(s, 0)))
-FN(static BOOL, c_allowed, (id s, SEL c, SEL a), id r;
-   return a == SRN(A_INC) || a == SRN(A_DEC) ?
-                  (r = c_role(s, 0), EQ(r, K_SL) || EQ(r, K_IN)) :
-                  MSUPER1(BOOL, s, objc_getClass("NSAccessibilityElement"), c,
-                          SEL, a))
+
+static BOOL
+c_is_el(id s, SEL c)
+{
+	WSLOT(CS(s)->slot);
+	id ch;
+	return (void)c,
+	       shown(slot) && VS(slot)->req &&
+	               (ch = MID(slot, "accessibilityChildren")) &&
+	               MSG1(size_t, ch, "indexOfObjectIdenticalTo:", id, s) !=
+	                       (size_t)LONG_MAX &&
+	               !CGRectIsEmpty(c_frame(s, 0));
+}
+
+static BOOL
+c_allowed(id s, SEL c, SEL a)
+{
+	id r;
+	return a == SRN(A_INC) || a == SRN(A_DEC) ?
+	               (r = c_role(s, 0), EQ(r, K_SL) || EQ(r, K_IN)) :
+	               MSUPER1(BOOL, s,
+	                       objc_getClass("NSAccessibilityElement"), c, SEL,
+	                       a);
+}
 static BOOL
 c_act(id self, SEL cmd)
 {
@@ -177,23 +221,60 @@ c_act(id self, SEL cmd)
 	}
 	return req = Block_copy(req), ok = req(arg), Block_release(req), ok;
 }
-FN(static void, v_dealloc, (id s, SEL c), mak4_assign_block(&VS(s)->press, 0),
-   mak4_assign_block(&VS(s)->req, 0), mak4_assign(&VS(s)->raw, 0),
-   mak4_assign(&VS(s)->ctrls, 0), MSUPER(void, s, objc_getClass("NSView"), c))
-FN(static void, v_set_blk, (id s, SEL c, void *v),
-   mak4_assign_block(c == SRN("setTrayPress:") ? (void *)&VS(s)->press :
-                                                 (void *)&VS(s)->req,
-                     v))
-FN(static press_blk, v_press_g, (id s, SEL c), return (void)c, VS(s)->press)
-FN(static req_blk, v_req_g, (id s, SEL c), return (void)c, VS(s)->req)
-FN(static id, v_ctrls_g, (id s, SEL c), return (void)c, VS(s)->raw)
-FN(static id, v_children, (id s, SEL c), return (void)c,
-   shown(s) && VS(s)->req ? VS(s)->ctrls : EA)
-FN(static BOOL, v_is_el, (id s, SEL c), return (void)c,
-   (VS(s)->press || (C(VS(s)->ctrls) && VS(s)->req)) &&
-           L(MID(s, "accessibilityLabel")) && shown(s))
-FN(static id, v_role, (id s, SEL c), return (void)c,
-   C(VS(s)->ctrls) ? NSAccessibilityGroupRole : NSAccessibilityButtonRole)
+
+static void
+v_dealloc(id s, SEL c)
+{
+	mak4_assign_block(&VS(s)->press, 0), mak4_assign_block(&VS(s)->req, 0),
+		mak4_assign(&VS(s)->raw, 0), mak4_assign(&VS(s)->ctrls, 0),
+		MSUPER(void, s, objc_getClass("NSView"), c);
+}
+
+static void
+v_set_blk(id s, SEL c, void *v)
+{
+	mak4_assign_block(c == SRN("setTrayPress:") ? (void *)&VS(s)->press :
+	                                              (void *)&VS(s)->req,
+	                  v);
+}
+
+static press_blk
+v_press_g(id s, SEL c)
+{
+	return (void)c, VS(s)->press;
+}
+
+static req_blk
+v_req_g(id s, SEL c)
+{
+	return (void)c, VS(s)->req;
+}
+
+static id
+v_ctrls_g(id s, SEL c)
+{
+	return (void)c, VS(s)->raw;
+}
+
+static id
+v_children(id s, SEL c)
+{
+	return (void)c, shown(s) && VS(s)->req ? VS(s)->ctrls : EA;
+}
+
+static BOOL
+v_is_el(id s, SEL c)
+{
+	return (void)c, (VS(s)->press || (C(VS(s)->ctrls) && VS(s)->req)) &&
+	                        L(MID(s, "accessibilityLabel")) && shown(s);
+}
+
+static id
+v_role(id s, SEL c)
+{
+	return (void)c, C(VS(s)->ctrls) ? NSAccessibilityGroupRole :
+	                                  NSAccessibilityButtonRole;
+}
 static void
 v_ctrls_s(id self, SEL cmd, id ctrls)
 {
@@ -273,6 +354,11 @@ init_view(void *stub, uintptr_t arg)
 			sizeof(struct view_data), m, 11, &view_off);
 	return view_cls;
 }
-FN(Class, mak4_tray_accessible_view_class, (void), return init_view(0, 0))
+
+Class
+mak4_tray_accessible_view_class(void)
+{
+	return init_view(0, 0);
+}
 MAK4_CLASS_STUB(mak4_tray_accessible_view_stub, "MAK4TrayAccessibleView",
                 init_view);
