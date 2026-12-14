@@ -528,7 +528,7 @@ test-suite: test-native-overview
 
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/popup-session.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/native-overview.o build/panel-background.o
 build/panel-background.o: src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/objc.h src/objc-hook.h
-build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/ax-menu-view.h src/panel/menu-query.h src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h src/panel/composition-cache.h src/panel/fade-sources.h src/panel/window-query.h src/menubar/remote.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
+build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/ax-menu-view.h src/panel/menu-query.h src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h src/panel/composition-cache.h src/panel/fade-sources.h src/menubar/remote.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
 build/panel-items: src/panel/remote-view.h build/remote-view.o
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/native-titles.o \
@@ -790,7 +790,7 @@ build/panel-session: src/panel/session.c | build
 .PHONY: test-panel-preview test-panel-gpu
 test-panel-preview: build/panel-preview-test assets
 	MAK4_DATA_DIR=/nonexistent ./build/panel-preview-test "$(CURDIR)"
-build/panel-gpu-test: tests/panel-gpu.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) $(TASK_APPLET_DEPS) build/objc-try.o | build
+build/panel-gpu-test: tests/panel-gpu.c src/panel/fade-sources.h build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) $(TASK_APPLET_DEPS) build/objc-try.o | build
 	$(C99S) -fexceptions -fblocks -Wl,-dead_strip tests/panel-gpu.c build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(CACHE_LIBS) $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 test-panel-gpu: build/panel-gpu-test assets
 	MAK4_DATA_DIR=/nonexistent ./build/panel-gpu-test "$(CURDIR)"

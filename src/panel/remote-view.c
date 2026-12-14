@@ -29,7 +29,6 @@
 #include "tray-accessibility.h"
 #include "tray-applets.h"
 #include "tray-expander.h"
-#include "window-query.h"
 
 typedef struct __TISInputSource *TISRef;
 typedef unsigned long UL;
@@ -49,14 +48,14 @@ extern id NSFontAttributeName, NSStringFromRect(CGRect),
 	NSStringFromSize(CGSize);
 extern const id kCAGravityCenter, kCAGravityResize;
 
-struct fp {
-	uint32_t win;
+struct fade_window {
+	uint32_t window;
 	pid_t pid;
 };
-struct fd {
-	struct fp *decl, *acc;
-	size_t nd, na;
-	int dirty, pend;
+struct fade_sources {
+	struct fade_window *declared, *accepted;
+	size_t declared_count, accepted_count;
+	int retry, pending;
 };
 struct ld {
 	id sent;
@@ -117,7 +116,7 @@ static ptrdiff_t off[5];
 static CFArrayRef tis_cache;
 static int tis_obs;
 #define D(o, k, T) ((T *)((char *)(o) + off[k]))
-#define FD(o) D(o, 0, struct fd)
+#define FD(o) D(o, 0, struct fade_sources)
 #define LD(o) D(o, 1, struct ld)
 #define CC(o) ((o) ? D(o, 2, struct cc) : 0)
 #define AX(o) D(o, 3, struct axd)
@@ -156,8 +155,6 @@ static int tis_obs;
 #define AT(a, i) CFArrayGetValueAtIndex(a, i)
 #define CN(a) CFArrayGetCount(a)
 #define DG(d, k) CFDictionaryGetValue(d, k)
-#define I64(d, k, o) \
-        (DG(d, k) && CFNumberGetValue(DG(d, k), kCFNumberSInt64Type, o))
 #define ACB &kCFTypeArrayCallBacks
 #define CFMA(n) CFArrayCreateMutable(0, n, ACB)
 #define CFD(k, v, n)                                                   \
@@ -279,152 +276,269 @@ ns_v(id o, SEL c)
 		LD(o)->gen++;
 		return;
 	}
-	if (k == cls[0])
-		free(FD(o)->decl), free(FD(o)->acc),
-			FD(o)->decl = FD(o)->acc = 0;
-	else if (k == cls[1])
+	if (k == cls[0]) {
+		free(FD(o)->declared);
+		free(FD(o)->accepted);
+	} else if (k == cls[1])
 		A(&LD(o)->sent, 0);
 	else
 		A(&CC(o)->ch, 0), A(&CC(o)->tray, 0), A(&CC(o)->col, 0);
 	MSUPER(void, o, CLS("NSObject"), c);
 }
 
-static int
-idv(id v, uint64_t mx, uint64_t *o)
+static uint32_t
+positive_id(id value, uint32_t limit)
 {
-	double n;
-	RET(!mak4_kind(v, "NSNumber"), 0);
-	n = mak4_double(v);
-	RET(!isfinite(n) || n <= 0 || n > (double)mx || floor(n) != n, 0);
-	return IF(o, *o = (uint64_t)n), 1;
+	double number;
+
+	if (!mak4_kind(value, "NSNumber"))
+		return 0;
+	number = mak4_double(value);
+	if (!(number > 0 && number <= limit) || floor(number) != number)
+		return 0;
+	return (uint32_t)number;
 }
 
 static int
-fpc(const void *a, const void *b)
+compare_window(const void *a, const void *b)
 {
-	const struct fp *x = a, *y = b;
-	return x->win != y->win ? (x->win > y->win) - (x->win < y->win) :
-	                          (x->pid > y->pid) - (x->pid < y->pid);
+	const struct fade_window *left = a, *right = b;
+
+	return (left->window > right->window) - (left->window < right->window);
+}
+
+static uint32_t
+hosted_window(id item)
+{
+	id raster;
+
+	if (!mak4_kind(item, "NSDictionary"))
+		return 0;
+	raster = G(item, "raster");
+	if (raster && (!mak4_kind(raster, "NSNumber") || mak4_flag(raster)))
+		return 0;
+	if (!positive_id(G(item, "context"), UINT32_MAX))
+		return 0;
+	return positive_id(G(item, "window"), UINT32_MAX);
+}
+
+static size_t
+unique_windows(struct fade_window *items, size_t count)
+{
+	size_t i, next, used = 0;
+
+	if (count < 2)
+		return count;
+	qsort(items, count, sizeof(*items), compare_window);
+	for (i = 0; i < count; i = next) {
+		int conflict = 0;
+
+		for (next = i + 1;
+		     next < count && items[next].window == items[i].window;
+		     next++)
+			if (items[next].pid != items[i].pid)
+				conflict = 1;
+		if (!conflict)
+			items[used++] = items[i];
+	}
+	return used;
+}
+
+static int
+collect_windows(id groups, struct fade_window **items, size_t *count)
+{
+	id keys = MID(groups, "allKeys");
+	size_t i, j, capacity = 0, used = 0, n = mak4_count(keys);
+
+	for (i = 0; i < n; i++) {
+		id key = mak4_at(keys, i), group = OB(groups, key);
+		pid_t pid = (pid_t)positive_id(key, INT_MAX);
+		size_t length;
+
+		if (!pid || !mak4_kind(group, "NSArray"))
+			continue;
+		length = mak4_count(group);
+		for (j = 0; j < length; j++) {
+			uint32_t window = hosted_window(mak4_at(group, j));
+
+			if (!window)
+				continue;
+			if (used == capacity) {
+				struct fade_window *grown;
+
+				capacity = capacity ? capacity * 2 : 16;
+				if (capacity > SIZE_MAX / sizeof(**items))
+					return 0;
+				grown = realloc(*items,
+				                capacity * sizeof(**items));
+				if (!grown)
+					return 0;
+				*items = grown;
+			}
+			(*items)[used++] = (struct fade_window){ window, pid };
+		}
+	}
+	*count = unique_windows(*items, used);
+	return 1;
+}
+
+/* CoreGraphics takes raw window IDs, without CFNumber wrappers. */
+static CFArrayRef
+window_snapshot(const struct fade_window *items, size_t count)
+{
+	CFMutableArrayRef ids = CFArrayCreateMutable(NULL, count, NULL);
+	CFArrayRef snapshot;
+	size_t i;
+
+	if (!ids)
+		return NULL;
+	for (i = 0; i < count; i++)
+		CFArrayAppendValue(ids,
+		                   (const void *)(uintptr_t)items[i].window);
+	snapshot = CGWindowListCreateDescriptionFromArray(ids);
+	CFRelease(ids);
+	return snapshot;
+}
+
+static size_t
+verify_owners(struct fade_window *items, size_t count, CFArrayRef snapshot,
+              struct fade_window *accepted, int *retry)
+{
+	CFIndex i, n = CFArrayGetCount(snapshot);
+	size_t j, used = 0;
+
+	for (i = 0; i < n; i++) {
+		id info = (id)CFArrayGetValueAtIndex(snapshot, i);
+		struct fade_window key, *match;
+		pid_t pid;
+
+		key.window = positive_id(mak4_get_key(info, kCGWindowNumber),
+		                         UINT32_MAX);
+		match = bsearch(&key, items, count, sizeof(*items),
+		                compare_window);
+		if (!match)
+			continue;
+		pid = (pid_t)positive_id(mak4_get_key(info, kCGWindowOwnerPID),
+		                         INT_MAX);
+		if (pid)
+			accepted[match - items] =
+				(struct fade_window){ key.window, pid };
+	}
+	for (j = 0; j < count; j++) {
+		if (!accepted[j].pid)
+			*retry = 1;
+		else if (accepted[j].pid == items[j].pid)
+			accepted[used++] = items[j];
+	}
+	return used;
+}
+
+/* A failed query can keep a previously verified pair, never add one. */
+static size_t
+retain_verified(const struct fade_sources *state, struct fade_window *items,
+                size_t count, struct fade_window *accepted)
+{
+	size_t i, j = 0, used = 0;
+
+	for (i = 0; i < count && j < state->accepted_count; i++) {
+		while (j < state->accepted_count &&
+		       state->accepted[j].window < items[i].window)
+			j++;
+		if (j < state->accepted_count &&
+		    state->accepted[j].window == items[i].window &&
+		    state->accepted[j].pid == items[i].pid)
+			accepted[used++] = items[i];
+	}
+	return used;
 }
 
 id
 mak4_fade_sources_create(void)
 {
-	static const struct mak4_method_spec ms[] = { E(ns_v, "dealloc") };
-	Class c = dcls(0, "NSObject", "MAK4FadeSources", sizeof(struct fd), ms,
-	               1);
-	return c ? mak4_ar(MID(MID((id)c, "alloc"), "init")) : 0;
+	static const struct mak4_method_spec methods[] = { E(ns_v,
+	                                                     "dealloc") };
+	Class type = dcls(0, "NSObject", "MAK4FadeSources",
+	                  sizeof(struct fade_sources), methods, 1);
+
+	return type ? mak4_ar(MID(MID((id)type, "alloc"), "init")) : nil;
 }
 
 void
-mak4_fade_sources_set_pending(id o, int p)
+mak4_fade_sources_set_pending(id sources, int pending)
 {
-	IF(o, FD(o)->pend = p != 0);
+	if (sources)
+		FD(sources)->pending = pending != 0;
 }
+
 int
-mak4_fade_sources_update(id o, id surf)
+mak4_fade_sources_update(id sources, id groups)
 {
-	struct fd *s;
-	struct fp *raw = 0, *acc = 0, *t;
-	size_t nr = 0, cap = 0, nd = 0, na = 0, i, j, nc;
-	id ks, po, grp, it, rst;
-	UL ki, kn, gi, gn;
-	uint64_t pv, wv;
-	CA snap = 0;
-	CFMutableArrayRef q;
-	int rt = 0, ch;
-	RET(!o, 0);
-	s = FD(o), ks = surf ? MID(surf, "allKeys") : 0;
-	for (ki = 0, kn = mak4_count(ks); ki < kn; ki++) {
-		po = mak4_at(ks, ki), grp = OB(surf, po);
-		if (!idv(po, INT_MAX, &pv) || !mak4_kind(grp, "NSArray"))
-			continue;
-		for (gi = 0, gn = mak4_count(grp); gi < gn; gi++) {
-			it = mak4_at(grp, gi), rst = G(it, "raster");
-			if (!mak4_kind(it, "NSDictionary") ||
-			    (rst && !mak4_kind(rst, "NSNumber")) ||
-			    mak4_flag(rst) ||
-			    !idv(G(it, "context"), UINT32_MAX, 0) ||
-			    !idv(G(it, "window"), UINT32_MAX, &wv))
-				continue;
-			if (nr == cap) {
-				nc = cap ? cap * 2 : 16;
-				if (!(t = realloc(raw, nc * sizeof(*t))))
-					break;
-				raw = t, cap = nc;
-			}
-			raw[nr++] = (struct fp){ (uint32_t)wv, (pid_t)pv };
+	struct fade_sources *state;
+	struct fade_window *items = NULL, *accepted = NULL;
+	size_t count = 0, used = 0, i;
+	int retry = 0;
+
+	if (!sources)
+		return 0;
+	state = FD(sources);
+	if (!collect_windows(groups, &items, &count))
+		goto failed;
+	if (!state->retry && count == state->declared_count &&
+	    (!count ||
+	     !memcmp(items, state->declared, count * sizeof(*items)))) {
+		free(items);
+		return state->pending;
+	}
+	if (count) {
+		CFArrayRef snapshot;
+
+		accepted = calloc(count, sizeof(*accepted));
+		if (!accepted)
+			goto failed;
+		snapshot = window_snapshot(items, count);
+		if (snapshot) {
+			used = verify_owners(items, count, snapshot, accepted,
+			                     &retry);
+			CFRelease(snapshot);
+		} else {
+			retry = 1;
+			used = retain_verified(state, items, count, accepted);
 		}
 	}
-	if (nr) {
-		qsort(raw, nr, sizeof(*raw), fpc);
-		for (i = 0; i < nr; i = j) {
-			int cf = 0;
-			for (j = i + 1; j < nr && raw[j].win == raw[i].win;
-			     j++)
-				cf |= raw[j].pid != raw[i].pid;
-			IF(!cf, raw[nd++] = raw[i]);
-		}
-	}
-	RET(!s->dirty && nd == s->nd &&
-	            (!nd || !memcmp(raw, s->decl, nd * sizeof(*raw))),
-	    (free(raw), s->pend));
-	if (nd && (q = CFMA((CFIndex)nd))) {
-		for (i = 0; i < nd; i++) {
-			int64_t v = raw[i].win;
-			CFNumberRef num =
-				CFNumberCreate(0, kCFNumberSInt64Type, &v);
-			IF(num, (CFArrayAppendValue(q, num), CF(num)));
-		}
-		snap = mak4_window_descriptions(q), CF(q);
-	}
-	acc = nd ? malloc(nd * sizeof(*acc)) : 0;
-	if (nd && snap && acc) {
-		CFIndex sn = CN(snap), si;
-		for (i = 0; i < nd; i++) {
-			int fn = 0;
-			pid_t op = 0;
-			for (si = 0; si < sn; si++) {
-				CD inf = AT(snap, si);
-				int64_t w = 0, p = 0;
-				if (I64(inf, kCGWindowNumber, &w) &&
-				    (uint32_t)w == raw[i].win &&
-				    I64(inf, kCGWindowOwnerPID, &p))
-					fn = 1, op = (pid_t)p;
-			}
-			fn &&op == raw[i].pid ? (void)(acc[na++] = raw[i]) :
-						IF(!fn, rt = 1);
-		}
-	} else if (nd && acc)
-		for (i = j = 0; i < nd && j < s->na;) {
-			if (raw[i].win < s->acc[j].win)
-				i++;
-			else if (raw[i].win > s->acc[j].win)
-				j++;
-			else
-				IF(raw[i].pid == s->acc[j].pid,
-				   acc[na++] = raw[i]),
-					i++, j++;
-		}
-	for (ch = na != s->na, i = 0; !ch && i < na; i++)
-		ch = acc[i].win != s->acc[i].win;
-	free(s->decl), free(s->acc), s->decl = raw, s->nd = nd;
-	s->acc = acc, s->na = na, s->dirty = (nd && !snap) || rt, REL(snap);
-	return ch ? (s->pend = 1) : s->pend;
+	if (used != state->accepted_count)
+		state->pending = 1;
+	for (i = 0; !state->pending && i < used; i++)
+		if (accepted[i].window != state->accepted[i].window)
+			state->pending = 1;
+	free(state->declared);
+	free(state->accepted);
+	state->declared = items;
+	state->declared_count = count;
+	state->accepted = accepted;
+	state->accepted_count = used;
+	state->retry = retry;
+	return state->pending;
+failed:
+	free(items);
+	state->retry = 1;
+	return state->pending;
 }
 
 id
-mak4_fade_sources_windows(id o, uint64_t sp)
+mak4_fade_sources_windows(id sources, uint64_t space)
 {
-	struct fd *s;
-	CFMutableStringRef r;
+	struct fade_sources *state;
+	CFMutableStringRef message;
 	size_t i;
-	RET(!o || !(r = CFStringCreateMutable(0, 0)), 0);
-	if ((s = FD(o), sp))
-		REP(i, s->na)
-	CFStringAppendFormat(r, 0, CFSTR("%u %llu\n"), s->acc[i].win,
-	                     (unsigned long long)sp);
-	return mak4_ar((id)r);
+
+	if (!sources || !(message = CFStringCreateMutable(NULL, 0)))
+		return nil;
+	state = FD(sources);
+	for (i = 0; space && i < state->accepted_count; i++)
+		CFStringAppendFormat(message, NULL, CFSTR("%u %llu\n"),
+		                     state->accepted[i].window,
+		                     (unsigned long long)space);
+	return mak4_ar((id)message);
 }
 
 static CA

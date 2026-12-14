@@ -21,6 +21,7 @@
 #include "../src/objc.h"
 #include "../src/panel/ax-menu-view.h"
 #include "../src/panel/dock-items.h"
+#include "../src/panel/fade-sources.h"
 #include "../src/panel/icon-highlight.h"
 #include "../src/panel/preview.h"
 #include "../src/panel/remote-view.h"
@@ -352,6 +353,58 @@ struct gpu_ctx {
 };
 
 static void
+test_fade_sources(void)
+{
+	id window = MSG4(
+		id, MID(CLS("NSWindow"), "alloc"),
+		"initWithContentRect:styleMask:backing:defer:", CGRect,
+		CGRectMake(-1000, -1000, 32, 32), unsigned long,
+		STYLE_BORDERLESS, unsigned long, BACKING_BUFFERED, BOOL, NO);
+	long number = MSG(long, window, "windowNumber");
+	id sources = mak4_fade_sources_create(), groups = mak4_dict();
+	id owner = mak4_integer(getpid()), other = mak4_integer(getpid() + 1);
+	id items = mak4_arr(), item = mak4_dict();
+	char expected[64];
+
+	MV1(window, "setReleasedWhenClosed:", BOOL, NO);
+	CHECK(number > 0 && sources);
+	snprintf(expected, sizeof(expected), "%ld 27\n", number);
+	mak4_put(item, "window", mak4_integer(number));
+	mak4_put(item, "context", mak4_integer(1));
+	mak4_add(items, item);
+	mak4_add(items, item);
+	mak4_set(groups, owner, items);
+	check_that(
+		mak4_fade_sources_update(sources, groups) &&
+			mak4_eqs(mak4_fade_sources_windows(sources, 27),
+			         expected) &&
+			mak4_eqs(mak4_fade_sources_windows(sources, 0), ""),
+		"duplicate declarations publish one owned offscreen window");
+	mak4_fade_sources_set_pending(sources, 0);
+	CHECK(!mak4_fade_sources_update(sources, groups));
+	mak4_set(groups, other, items);
+	check_that(
+		mak4_fade_sources_update(sources, groups) &&
+			mak4_eqs(mak4_fade_sources_windows(sources, 27), ""),
+		"conflicting owners withdraw the window");
+	mak4_fade_sources_set_pending(sources, 0);
+	mak4_del(groups, owner);
+	CHECK(!mak4_fade_sources_update(sources, groups));
+	mak4_del(groups, other);
+	mak4_set(groups, owner, items);
+	CHECK(mak4_fade_sources_update(sources, groups));
+	mak4_fade_sources_set_pending(sources, 0);
+	mak4_put(item, "raster", mak4_boolean(1));
+	mak4_add(items, MC("NSNull", "null"));
+	check_that(
+		mak4_fade_sources_update(sources, groups) &&
+			mak4_eqs(mak4_fade_sources_windows(sources, 27), ""),
+		"raster and malformed entries cannot claim a fade window");
+	MV(window, "close");
+	CFRelease(window);
+}
+
+static void
 run_gpu_tests(void *arg)
 {
 	struct gpu_ctx *ctx = arg;
@@ -380,6 +433,7 @@ run_gpu_tests(void *arg)
 		return;
 	}
 	test_app_init(0);
+	test_fade_sources();
 
 	root = STR(ctx->argv[1]);
 	task_assets = MSG1(id, root, "stringByAppendingPathComponent:", id,
