@@ -356,66 +356,105 @@ mak4_space_window_owner(id topo, const struct mak4_space_target *tg,
 		*cand_on = hit;
 	return top;
 }
-void
-mak4_space_seed_fronts(S *st, id topo)
+struct pending_front {
+	uint64_t space, parent;
+	char key[48];
+};
+
+static int
+regular_owner(CFMutableDictionaryRef owners, pid_t pid)
 {
-	struct mak4_space_target *tg;
-	CFMutableDictionaryRef ow = 0;
-	CFArrayRef ws = 0, sps;
-	char (*ks)[48];
-	CFIndex i, j;
-	size_t n, f, k, pd = 0;
-	uint64_t sp;
-	pid_t pid;
-	E *de;
-	RETV(!(topo = topo ? topo : mak4_native_managed_displays(),
-	       n = mak4_space_targets(topo, 0, 0)));
-	tg = calloc(n, sizeof(*tg)), ks = calloc(n, sizeof(*ks));
-	if (tg && ks) {
-		f = mak4_space_targets(topo, tg, n), n = f < n ? f : n;
-		REP(k, n)
-		{
-			mak4_space_key(&tg[k], ks[k]);
-			de = ef(st->entries, ks[k]);
-			if ((!de || !de->front) && tg[k].fullscreen &&
-			    (pid = topo_space_pid(topo, tg[k].space)) > 0)
-				eg(&st->entries, ks[k])->front = pid,
-						 de = ef(st->entries, ks[k]);
-			pd += !de || !de->front;
-		}
+	const void *key = (const void *)(uintptr_t)pid;
+	CFBooleanRef value = CFDictionaryGetValue(owners, key);
+
+	if (!value) {
+		value = is_reg_app(pid) ? kCFBooleanTrue : kCFBooleanFalse;
+		CFDictionarySetValue(owners, key, value);
 	}
-	IF(pd, (ow = CFDictionaryCreateMutable(0, 0, 0, 0),
-	        ws = CGWindowListCopyWindowInfo(WOPT, 0)));
-	for (i = 0; ws && ow && pd && i < CN(ws); i++) {
-		CFDictionaryRef w = AT(ws, i);
-		const void *v, *pk;
-		int wid, reg;
-		if (wn(w, kCGWindowLayer) || wn(w, kCGWindowAlpha) <= 0 ||
-		    (pid = (pid_t)wn(w, kCGWindowOwnerPID)) <= 0)
+	return value == kCFBooleanTrue;
+}
+
+/* Walk windows front to back. Remove a target as soon as its owner is known. */
+static void
+seed_windows(S *state, struct pending_front *pending, size_t remaining)
+{
+	CFMutableDictionaryRef owners = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+	CFArrayRef windows;
+	CFIndex i, j, count;
+
+	if (!owners)
+		return;
+	windows = CGWindowListCopyWindowInfo(WOPT, 0);
+	count = windows ? CFArrayGetCount(windows) : 0;
+	for (i = 0; i < count && remaining; i++) {
+		CFDictionaryRef info = CFArrayGetValueAtIndex(windows, i);
+		CFArrayRef spaces;
+		double window;
+		pid_t pid;
+
+		if (wn(info, kCGWindowLayer) || wn(info, kCGWindowAlpha) <= 0)
 			continue;
-		pk = (const void *)(uintptr_t)pid;
-		if ((v = DG(ow, pk)))
-			reg = v == (const void *)1;
-		else {
-			id app = RAPP(pid);
-			reg = app && !ML(app, "activationPolicy");
-			CFDictionarySetValue(ow, pk,
-			                     (void *)(uintptr_t)(2 - reg));
-		}
-		if (!reg || (wid = (int)wn(w, kCGWindowNumber)) <= 0 ||
-		    !(sps = mak4_window_spaces((uint32_t)wid)))
+		pid = (pid_t)wn(info, kCGWindowOwnerPID);
+		window = wn(info, kCGWindowNumber);
+		if (pid <= 0 || !(window > 0 && window <= UINT32_MAX) ||
+		    !regular_owner(owners, pid))
 			continue;
-		for (j = 0; j < CN(sps); j++) {
-			sp = 0, N64(AT(sps, j), sp);
-			REP(k, n)
-			IF((tg[k].space == sp || tg[k].parent == sp) &&
-			           (!(de = ef(st->entries, ks[k])) ||
-			            !de->front),
-			   (eg(&st->entries, ks[k])->front = pid, pd--));
+		spaces = mak4_window_spaces((uint32_t)window);
+		if (!spaces)
+			continue;
+		for (j = 0; remaining && j < CFArrayGetCount(spaces); j++) {
+			uint64_t space = 0;
+			size_t k = 0;
+
+			if (!N64(AT(spaces, j), space) || !space)
+				continue;
+			while (k < remaining) {
+				struct pending_front *target = &pending[k];
+
+				if (target->space != space && target->parent != space) {
+					k++;
+					continue;
+				}
+				mak4_space_set_front(state, target->key, pid);
+				*target = pending[--remaining];
+			}
 		}
-		CF(sps);
+		CFRelease(spaces);
 	}
-	REL(ws), REL(ow), free(ks), free(tg);
+	if (windows)
+		CFRelease(windows);
+	CFRelease(owners);
+}
+
+void
+mak4_space_seed_fronts(S *state, id topology,
+                       const struct mak4_space_target *targets, size_t count)
+{
+	struct pending_front *pending;
+	size_t i, remaining = 0;
+
+	if (!count || !(pending = calloc(count, sizeof(*pending))))
+		return;
+	for (i = 0; i < count; i++) {
+		const struct mak4_space_target *target = &targets[i];
+		struct pending_front *entry = &pending[remaining];
+		pid_t pid;
+
+		mak4_space_key(target, entry->key);
+		if (mak4_space_front(state, entry->key))
+			continue;
+		pid = target->fullscreen ? topo_space_pid(topology, target->space) : 0;
+		if (pid > 0) {
+			mak4_space_set_front(state, entry->key, pid);
+			continue;
+		}
+		entry->space = target->space;
+		entry->parent = target->parent;
+		remaining++;
+	}
+	if (remaining)
+		seed_windows(state, pending, remaining);
+	free(pending);
 }
 
 static mach_port_t

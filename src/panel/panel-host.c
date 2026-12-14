@@ -812,36 +812,11 @@ space_targets_match_frames(const SPT *a, size_t na, const SPT *b, size_t nb)
 			return 0;
 	return 1;
 }
-static SPT *
-copy_space_targets(id topology, size_t *count_out, BOOL active_only,
-                   BOOL *deferred_out)
-{
-	size_t n = SP(targets)(topology, NULL, 0), i, out, keep = 0;
-	SPT *t = n ? calloc(n, sizeof(*t)) : NULL;
-	if (deferred_out)
-		*deferred_out = NO;
-	out = t ? SP(targets)(topology, t, n) : 0;
-	if (active_only && out) {
-		for (i = 0; i < out; i++)
-			keep += SP(current)(&t[i], topology) != 0;
-		if (keep && keep < out) {
-			for (keep = 0, i = 0; i < out; i++)
-				if (SP(current)(&t[i], topology))
-					t[keep++] = t[i];
-			out = keep;
-			if (deferred_out)
-				*deferred_out = YES;
-		}
-	}
-	if (!out)
-		free(t), t = NULL;
-	return *count_out = out, t;
-}
 static BOOL
 host_targets_changed(HS *s, SPT **out_t, size_t *out_n)
 {
 	size_t n = 0;
-	SPT *t = copy_space_targets(s->space_topology, &n, NO, NULL);
+	SPT *t = mak4_space_copy_targets(s->space_topology, &n, NO, NULL);
 	BOOL ch = n && !space_targets_match_frames(t, n, s->space_targets,
 	                                           s->space_target_count);
 	if (out_t)
@@ -1860,7 +1835,7 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	if (refresh_topo || !s->space_topology)
 		ASN(&s->space_topology, mak4_native_managed_displays());
 	SP(reveals_reset)(&s->space_state);
-	if (!(targets = copy_space_targets(s->space_topology, &ntargets,
+	if (!(targets = mak4_space_copy_targets(s->space_topology, &ntargets,
 	                                   active_only, &deferred))) {
 		fprintf(stderr, "Panel: native menu-Space topology "
 		                "unavailable; awaiting display update\n");
@@ -1880,9 +1855,10 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	}
 	SP(retain)(&s->space_state, &s->docking, (CFSetRef)live_spaces);
 	CFRelease(live_spaces);
-	if (!active_only && !s->fronts_seeded)
-		SP(seed_fronts)(&s->space_state, s->space_topology),
-			s->fronts_seeded = YES;
+	if (!active_only && !s->fronts_seeded) {
+		SP(seed_fronts)(&s->space_state, s->space_topology, targets, ntargets);
+		s->fronts_seeded = YES;
+	}
 	assign_owned(&s->screens, expanded);
 	for (i = 0; i < ntargets; i++) {
 		SPT target = s->space_targets[i];
@@ -2641,49 +2617,29 @@ host_link_cb(id self, SEL cmd, id link)
 			});
 }
 static void
-host_record_front(id self)
+host_seed_fronts(HS *s, SPT *targets, size_t count)
 {
-	HS *s = host_state(self);
-	pid_t pid = frontmost_pid(), finder;
-	size_t ntargets = 0, i;
-	SPT *targets;
-	if (pid <= 0)
-		return;
-	finder = host_finder_pid(s);
-	if (s->moves && host_coverage_eligible(s, pid))
-		mak4_window_moves_watch(s->moves, pid);
-	targets = copy_space_targets(s->space_topology, &ntargets, NO, NULL);
-	for (i = 0; i < ntargets; i++) {
-		char key[48];
-		int on_space = 0;
-		pid_t owner, prev;
-		if (!HOST_CUR(s, &targets[i]))
-			continue;
-		SP(key)(&targets[i], key);
-		owner = SP(window_owner)(s->space_topology, &targets[i], pid,
-		                         &on_space);
-		prev = SP(front)(&s->space_state, key);
-		if (on_space || owner > 0 || prev <= 0 || pid == finder)
-			SP(set_front)(&s->space_state, key,
-			              on_space  ? pid :
-			              owner > 0 ? owner :
-			                          pid);
-	}
-	free(targets);
-}
-static void
-host_seed_fronts(id self)
-{
-	HS *s = host_state(self);
-	id topo = s->space_topology ? (id)CFRetain(s->space_topology) : nil;
 	__block struct mak4_space_state seeded = { 0 };
-	s->fronts_seeded = YES;
-	host_record_front(self);
+	id topology;
+	size_t i, remaining = 0;
+
+	/* The worker only needs unresolved Space IDs, never NSScreen objects. */
+	for (i = 0; i < count; i++) {
+		char key[48];
+
+		SP(key)(&targets[i], key);
+		if (!SP(front)(&s->space_state, key))
+			targets[remaining++] = targets[i];
+	}
+	if (!remaining) {
+		free(targets);
+		return;
+	}
+	topology = (id)CFRetain(s->space_topology);
 	host_bg_work(
 		s, QOS_CLASS_USER_INITIATED, "seedFronts", "seedFronts main",
 		^{
-		  SP(seed_fronts)(&seeded, topo);
-		  mak4_rel(topo);
+		  SP(seed_fronts)(&seeded, topology, targets, remaining);
 		},
 		^(id owner) {
 		  HS *os = host_state(owner);
@@ -2692,9 +2648,54 @@ host_seed_fronts(id self)
 			  host_schedule_measure(owner);
 		},
 		^{
+		  free(targets);
+		  CFRelease(topology);
 		  SP(clear)(&seeded);
 		});
 }
+
+static void
+host_record_front(id self, BOOL seed)
+{
+	HS *s = host_state(self);
+	pid_t pid = frontmost_pid(), finder;
+	size_t count, i;
+	SPT *targets;
+
+	if (pid <= 0 && !seed)
+		return;
+	if (!s->space_topology)
+		ASN(&s->space_topology, mak4_native_managed_displays());
+	if (!s->space_topology)
+		return;
+	targets = mak4_space_copy_targets(s->space_topology, &count, !seed, NULL);
+	if (!targets)
+		return;
+	finder = host_finder_pid(s);
+	if (s->moves && host_coverage_eligible(s, pid))
+		mak4_window_moves_watch(s->moves, pid);
+	for (i = 0; pid > 0 && i < count; i++) {
+		char key[48];
+		int on_space = 0;
+		pid_t owner;
+
+		if (!HOST_CUR(s, &targets[i]))
+			continue;
+		SP(key)(&targets[i], key);
+		owner = SP(window_owner)(s->space_topology, &targets[i], pid, &on_space);
+		if (on_space || (!owner && (pid == finder || !SP(front)(&s->space_state, key))))
+			owner = pid;
+		if (owner > 0)
+			SP(set_front)(&s->space_state, key, owner);
+	}
+	if (seed) {
+		s->fronts_seeded = YES;
+		host_seed_fronts(s, targets, count);
+	} else {
+		free(targets);
+	}
+}
+
 static int
 host_tray_thickness(HS *s, const SPT *target)
 {
@@ -3805,7 +3806,7 @@ host_schedule_frame_refresh_cov(id self, BOOL changed)
 	  if (os->front_dirty) {
 		  os->front_dirty = NO;
 		  SP(reveals_invalidate)(&os->space_state);
-		  host_record_front(owner);
+		  host_record_front(owner, NO);
 	  }
 	  host_schedule_reveal_measure(owner);
 	});
@@ -3928,7 +3929,7 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 	    ((space && !matched) || (!space && !changed && !partial_fs))) {
 		id topo = mak4_native_managed_displays();
 		size_t nt = 0, j;
-		SPT *tg = copy_space_targets(topo, &nt, NO, NULL);
+		SPT *tg = mak4_space_copy_targets(topo, &nt, NO, NULL);
 		BOOL found = NO, same_t = NO, same_c = NO;
 		if (topo && tg) {
 			for (j = 0; space && !found && j < nt; j++)
@@ -4925,7 +4926,7 @@ host_start(id self, SEL cmd)
 	STOP_PTR(mak4_window_moves_destroy, s->moves);
 	host_sync_moves(s, NO);
 	milestone("moves");
-	host_seed_fronts(self);
+	host_record_front(self, YES);
 	milestone("fronts");
 	clear_display_reconfig(s);
 	s->display_reconfig_ctx = mak4_weak_retain(w);

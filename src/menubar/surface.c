@@ -1084,43 +1084,117 @@ mak4_native_managed_displays(void)
 	id r = f && c ? mak4_ar((id)f(c)) : 0;
 	return K(r, "NSArray") ? r : 0;
 }
-size_t
-mak4_space_targets(id topo, SPT *out, size_t cap)
+static uint64_t
+current_parent(id display)
 {
-	id scrs = mak4_screens(), sc, sps, sp, w;
-	size_t i, k, ns = mak4_count(scrs), n = 0;
-	uint32_t d;
-	uint64_t par, o;
-	int ty;
-	for (topo = topo ? topo : mak4_native_managed_displays(), i = 0;
-	     i < ns; i++)
-		for (d = mak4_screen_display((sc = mak4_at(scrs, i))),
-		    sps = G(dentry(topo, d), "Spaces"), k = 0;
-		     k < mak4_count(sps); k++) {
-			sp = mak4_at(sps, k),
-			ty = (int)mak4_int(G(sp, "type")), par = o = ID64(sp);
-			if (ty == 4 &&
-			    mak4_int(G((w = G(sp, "WallSpace")), "type")) == 6)
-				o = ID64(w);
-			else if (ty)
-				continue;
-			if (par && o && n < cap)
-				out[n] = (SPT){ sc, mak4_frame(sc), d, par,
-				                o,  ty == 4 };
-			n += par && o;
-		}
-	return n;
+	id current = G(display, "Current Space");
+
+	return K(current, "NSDictionary") ? ID64(current) : 0;
 }
-int
-mak4_space_current(const SPT *t, id tp)
+
+/* Desktop targets use their own ID. A fullscreen target uses its WallSpace
+ * for placement and its parent ID for activation. */
+static void
+each_target(id topology, void (^visit)(SPT, uint64_t))
 {
-	id c;
-	return !t->space ||
-	       (K((c = G(dentry(tp ? tp : mak4_native_managed_displays(),
-	                        t->display),
-	                 "Current Space")),
-	          "NSDictionary") &&
-	        ID64(c) == t->parent);
+	id screens = mak4_screens();
+	size_t i, count = mak4_count(screens);
+
+	if (!topology)
+		topology = mak4_native_managed_displays();
+	for (i = 0; i < count; i++) {
+		id screen = mak4_at(screens, i);
+		uint32_t display = mak4_screen_display(screen);
+		id entry = dentry(topology, display);
+		id spaces = G(entry, "Spaces");
+		uint64_t current = current_parent(entry);
+		CGRect frame = mak4_frame(screen);
+		size_t j, n = mak4_count(spaces);
+
+		for (j = 0; j < n; j++) {
+			id space = mak4_at(spaces, j);
+			int type = (int)mak4_int(G(space, "type"));
+			uint64_t parent = ID64(space), target = parent;
+
+			if (type == 4) {
+				id wall = G(space, "WallSpace");
+
+				if (!K(wall, "NSDictionary") || mak4_int(G(wall, "type")) != 6)
+					continue;
+				target = ID64(wall);
+			} else if (type != 0) {
+				continue;
+			}
+			if (parent && target)
+				visit((SPT){ screen, frame, display, parent, target, type == 4 }, current);
+		}
+	}
+}
+
+size_t
+mak4_space_targets(id topology, SPT *out, size_t capacity)
+{
+	__block size_t count = 0;
+
+	each_target(topology, ^(SPT target, uint64_t current) {
+	  (void)current;
+	  if (count < capacity)
+		  out[count] = target;
+	  count++;
+	});
+	return count;
+}
+
+SPT *
+mak4_space_copy_targets(id topology, size_t *count, int active_only, BOOL *deferred)
+{
+	__block SPT *targets = NULL;
+	__block size_t used = 0, capacity = 0, total = 0;
+	__block int found = 0, failed = 0;
+
+	each_target(topology, ^(SPT target, uint64_t current) {
+	  if (failed)
+		  return;
+	  total++;
+	  /* Keep all targets as a fallback until the first active one. */
+	  if (active_only) {
+		  if (target.parent == current && !found) {
+			  used = 0;
+			  found = 1;
+		  }
+		  if (found && target.parent != current)
+			  return;
+	  }
+	  if (used == capacity) {
+		  size_t next = capacity ? 2 * capacity : 8;
+		  SPT *grown = realloc(targets, next * sizeof(*targets));
+
+		  if (!grown) {
+			  free(targets);
+			  targets = NULL;
+			  used = 0;
+			  failed = 1;
+			  return;
+		  }
+		  targets = grown;
+		  capacity = next;
+	  }
+	  targets[used++] = target;
+	});
+	*count = used;
+	if (deferred)
+		*deferred = used && used < total;
+	return targets;
+}
+
+int
+mak4_space_current(const SPT *target, id topology)
+{
+	if (!target->space)
+		return 1;
+	if (!topology)
+		topology = mak4_native_managed_displays();
+	return target->parent && target->parent == current_parent(dentry(topology, target->display));
 }
 int
 mak4_space_targets_equal(const SPT *a, size_t na, const SPT *b, size_t nb)
