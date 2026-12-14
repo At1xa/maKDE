@@ -966,7 +966,8 @@ main(int argc, char **argv)
 
 	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "menus", -1);
 	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "status", -1);
-	expect_panel_on_fail(tmp, trace, "host-barrier", 0, "host-start", 0);
+	/* Before serving, status setup never starts and cannot release a barrier. */
+	expect_panel_on_fail(tmp, trace, NULL, 0, "host-start", 0);
 	expect_panel_on_fail(tmp, trace, "host-barrier", 1, "host-ready", 1);
 	expect_panel_on_fail(tmp, trace, NULL, 0, "server-settings", -1);
 	CHECK(panel_bc("on") == 0 && panel_bc("off") == 0);

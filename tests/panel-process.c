@@ -43,7 +43,8 @@ main(void)
 	size_t i;
 
 	owner_pid = getpid();
-	CHECK(mkstemp(path) >= 0 && atexit(cleanup) == 0);
+	fd = mkstemp(path);
+	CHECK(fd >= 0 && close(fd) == 0 && atexit(cleanup) == 0);
 	snprintf(log_path, sizeof(log_path), "%s.log", path);
 	snprintf(gate, sizeof(gate), "%s.gate", path);
 
@@ -71,7 +72,10 @@ main(void)
 
 	/* Spawn readiness, session, HUP, arguments and descriptors. */
 	fd = open(path, O_RDONLY | O_CREAT, 0600);
-	CHECK(fd >= 0 && (fd = fcntl(fd, F_DUPFD, 64)) >= 64);
+	CHECK(fd >= 0);
+	status = fcntl(fd, F_DUPFD, 64);
+	CHECK(status >= 64 && close(fd) == 0);
+	fd = status;
 	snprintf(inherit, sizeof(inherit), "%d", fd);
 	unlink(path);
 	kill(child, SIGKILL);
@@ -126,6 +130,21 @@ main(void)
 	unlink(gate);
 	puts("PASS: transport acknowledgement permits setup before final "
 	    "readiness and PID publication");
+
+	child = spawn((char *[]){(char *)helper, (char *)fixture, "holds", NULL}, 1000, -1);
+	CHECK(child > 0 && mak4_panel_alive(path) == 1);
+	CHECK(mak4_panel_stop(path, 0) == 0 && waitpid(child, NULL, 0) == child);
+	child = 0;
+	CHECK(pipe(serving) == 0 && close(serving[0]) == 0);
+	CHECK(spawn((char *[]){(char *)helper, (char *)fixture, "ready", NULL},
+	    1000, serving[1]) < 0);
+	CHECK(!mak4_panel_alive(path));
+	CHECK(spawn((char *[]){(char *)helper, (char *)fixture, "closed", NULL},
+	    1000, -1) < 0);
+	CHECK(!mak4_panel_alive(path));
+	CHECK(mkdir(path, 0700) == 0 && mak4_panel_alive(path) < 0);
+	CHECK(mak4_panel_stop(path, 0) < 0 && rmdir(path) == 0);
+	puts("PASS: nested holds, closed readiness pipes, disconnected listeners and unreadable records");
 
 	for (i = 0; i < TEST_LEN(modes); i++) {
 		pid_t pid;

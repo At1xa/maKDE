@@ -9,87 +9,169 @@
 #include <time.h>
 #include <unistd.h>
 
-static volatile sig_atomic_t stopping;
-static pid_t host;
-#define IF(c, a) ((c) ? (void)(a) : (void)0)
-#define RET(c, v) \
-        if (c)    \
-        return (v)
-#define MONO(t) (clock_gettime(CLOCK_MONOTONIC, &(t)) ? time(0) : (t).tv_sec)
+static volatile sig_atomic_t stopping, host;
 
 static void
 stop(int sig)
 {
-	IF((stopping = 1, host > 0), kill(host, sig));
+	int saved = errno;
+
+	stopping = 1;
+	if (host > 0)
+		kill(host, sig);
+	errno = saved;
 }
+
+static time_t
+now(void)
+{
+	struct timespec ts;
+
+	return clock_gettime(CLOCK_MONOTONIC, &ts) ? time(NULL) : ts.tv_sec;
+}
+
+static long
+startup_seconds(void)
+{
+	const char *value = getenv("MAK4_PANEL_STARTUP");
+	char *end;
+	long seconds;
+
+	if (!value || !*value)
+		return 10;
+	errno = 0;
+	seconds = strtol(value, &end, 10);
+	return errno || *end || seconds < 0 ? 10 : seconds;
+}
+
+static int
+valid_module(const char *name)
+{
+	size_t i;
+
+	if (!*name || *name == '-' || !strcmp(name, ".") ||
+	    !strcmp(name, ".."))
+		return 0;
+	for (i = 0; name[i]; i++)
+		if (i >= 63 || name[i] == '/' || (unsigned char)name[i] <= ' ')
+			return 0;
+	return 1;
+}
+
+static void
+restore(const char *module, const char *program)
+{
+	const char *command = getenv("MAK4_PANEL_RESTORE");
+	const char *option = module, *verb = "off";
+	char path[PATH_MAX], fallback[PATH_MAX + 8];
+
+	if (!strcmp(module, "panel")) {
+		option = "-p";
+		verb = "0";
+	} else if (!strcmp(module, "menu-bar")) {
+		option = "-m";
+		verb = "0";
+	}
+	if (!command || !*command) {
+		if (!realpath(program, path))
+			return;
+		snprintf(fallback, sizeof(fallback), "%s/mak4", dirname(path));
+		command = fallback;
+	}
+	/* Restoration must outlive the supervised session. */
+	if (fork() != 0)
+		return;
+	if (setsid() < 0 || fork() != 0)
+		_exit(0);
+	execl(command, command, option, verb, (char *)NULL);
+	_exit(127);
+}
+
+static int
+supervise(char **command)
+{
+	struct sigaction action = { 0 };
+	sigset_t blocked, old;
+	const char *ready;
+	int status;
+
+	/* Hold stop requests until the child has a PID and its own handlers.
+	 */
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGTERM);
+	sigaddset(&blocked, SIGINT);
+	action.sa_handler = stop;
+	sigemptyset(&action.sa_mask);
+	if (sigprocmask(SIG_BLOCK, &blocked, &old) < 0 ||
+	    sigaction(SIGTERM, &action, NULL) < 0 ||
+	    sigaction(SIGINT, &action, NULL) < 0)
+		return -1;
+	host = fork();
+	if (host < 0)
+		return -1;
+	if (!host) {
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		sigprocmask(SIG_SETMASK, &old, NULL);
+		execvp(command[0], command);
+		perror("panel session exec");
+		_exit(127);
+	}
+	/* Only the host writes readiness. Its close must reach the launcher.
+	 */
+	ready = getenv("MAK4_PANEL_READY_FD");
+	if (ready && !strcmp(ready, "3")) {
+		close(3);
+		unsetenv("MAK4_PANEL_READY_FD");
+	}
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	while (waitpid(host, &status, 0) < 0)
+		if (errno != EINTR)
+			return -1;
+	host = 0;
+	return status;
+}
+
 int
 main(int argc, char **argv)
 {
-	struct sigaction sa = { 0 };
-	struct timespec ts;
-	sigset_t blk, old;
-	char p[PATH_MAX], m4[PATH_MAX + 8] = "", *end;
-	const char *mod = 0, *v;
-	time_t st;
-	long ssec = 10, n;
-	size_t i;
-	int stw;
+	const char *module = NULL;
+	time_t start;
+	int status, signaled, code;
+
 	if (argc > 1 && !strcmp(argv[1], "--guard"))
-		mod = "panel", argv++, argc--;
-	else if (argc > 1 && !strncmp(argv[1], "--guard=", 8)) {
-		mod = argv[1] + 8, argv++, argc--;
-		for (i = 0; i < 63 && mod[i] && mod[i] != '/' &&
-		            (unsigned char)mod[i] > ' ';
-		     i++)
-			;
-		RET(mod[i] || !i || *mod == '-' || !strcmp(mod, ".") ||
-		            !strcmp(mod, ".."),
-		    (fputs("panel session: invalid guard module\n", stderr),
-		     2));
+		module = "panel";
+	else if (argc > 1 && !strncmp(argv[1], "--guard=", 8))
+		module = argv[1] + 8;
+	if (module) {
+		if (!valid_module(module)) {
+			fputs("panel session: invalid guard module\n", stderr);
+			return 2;
+		}
+		argv++;
+		argc--;
 	}
-	RET(argc < 2, 2);
-	RET(signal(SIGHUP, SIG_IGN) == SIG_ERR,
-	    (perror("panel session signal"), 1));
-	RET(getsid(0) != getpid() && setsid() < 0,
-	    (fprintf(stderr, "panel session: %s\n", strerror(errno)), 1));
-	sigemptyset(&blk), sigaddset(&blk, SIGTERM), sigaddset(&blk, SIGINT);
-	sa.sa_handler = stop, sigprocmask(SIG_BLOCK, &blk, &old);
-	sigaction(SIGTERM, &sa, 0), sigaction(SIGINT, &sa, 0);
-	RET((st = MONO(ts), host = fork()) < 0,
-	    (perror("panel session fork"), 1));
-	if (!host)
-		signal(SIGTERM, SIG_DFL), signal(SIGINT, SIG_DFL),
-			sigprocmask(SIG_SETMASK, &old, 0),
-			execvp(argv[1], argv + 1),
-			fprintf(stderr, "panel session exec: %s\n",
-			        strerror(errno)),
-			_exit(127);
-	sigprocmask(SIG_SETMASK, &old, 0);
-	while (waitpid(host, &stw, 0) < 0)
-		RET(errno != EINTR, 1);
-	IF((v = getenv("MAK4_PANEL_STARTUP")) && *v &&
-	           (errno = 0, n = strtol(v, &end, 10),
-	            !errno && end != v && !*end && n >= 0),
-	   ssec = n);
-	if (mod && !stopping && MONO(ts) - st >= ssec) {
-		const char *opt = !strcmp(mod, "panel")    ? "-p" :
-		                  !strcmp(mod, "menu-bar") ? "-m" :
-		                                             mod;
-		const char *verb = opt != mod ? "0" : "off";
-		int sg = WIFSIGNALED(stw);
+	if (argc < 2)
+		return 2;
+	if (signal(SIGHUP, SIG_IGN) == SIG_ERR ||
+	    (getsid(0) != getpid() && setsid() < 0)) {
+		perror("panel session");
+		return 1;
+	}
+	start = now();
+	status = supervise(argv + 1);
+	if (status < 0) {
+		perror("panel session supervisor");
+		return 1;
+	}
+	signaled = WIFSIGNALED(status);
+	code = signaled ? WTERMSIG(status) : WEXITSTATUS(status);
+	if (module && !stopping && now() - start >= startup_seconds()) {
 		fprintf(stderr,
 		        "panel host ended unexpectedly (%s %d); restoring the "
 		        "native menu bar and Dock\n",
-		        sg ? "signal" : "status",
-		        sg ? WTERMSIG(stw) : WEXITSTATUS(stw));
-		if ((v = getenv("MAK4_PANEL_RESTORE")) && *v)
-			snprintf(m4, sizeof(m4), "%s", v);
-		else if (realpath(argv[1], p))
-			snprintf(m4, sizeof(m4), "%s/mak4", dirname(p));
-		if (m4[0] && !fork())
-			setsid(), IF(fork(), _exit(0)),
-				execl(m4, m4, opt, verb, (char *)0),
-				_exit(127);
+		        signaled ? "signal" : "status", code);
+		restore(module, argv[1]);
 	}
-	return WIFSIGNALED(stw) ? 128 + WTERMSIG(stw) : WEXITSTATUS(stw);
+	return signaled ? 128 + code : code;
 }

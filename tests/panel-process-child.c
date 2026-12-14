@@ -24,6 +24,24 @@ main(int argc, char *argv[])
 	fflush(stdout);
 	if (!strcmp(argv[1], "exit"))
 		return 23;
+	if (!strcmp(argv[1], "closed")) {
+		close(3);
+		for (;;)
+			pause();
+	}
+	if (!strcmp(argv[1], "holds")) {
+		mak4_panel_ready_hold();
+		mak4_panel_ready_hold();
+		mak4_panel_ready_dock(1);
+		mak4_panel_ready();
+		mak4_panel_ready_release();
+		mak4_panel_ready_release();
+		if (!getenv("MAK4_PANEL_READY_FD") || fcntl(3, F_GETFD) < 0)
+			return 1;
+		mak4_panel_ready_dock(0);
+		if (getenv("MAK4_PANEL_READY_FD") || fcntl(3, F_GETFD) >= 0)
+			return 1;
+	}
 	if (!strncmp(argv[1], "serving", 7)) {
 		mak4_panel_serving();
 		if (!strcmp(argv[1], "serving-exit"))
