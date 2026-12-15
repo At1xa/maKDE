@@ -250,7 +250,7 @@ build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/
 # Front end, root commands after one password, and peak RSS for the run summary.
 MKD_OBJS := build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/mkd-style.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o
 MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h src/config.h src/diag.h src/digest.h src/dock/call.h src/mkd-style.h src/report.h src/runtime-ctl.h src/status-owners.h src/theme.h src/theme-switch.h src/util.h src/menubar/skylight-build.h src/panel/process.h $(MKD_OBJS)
-MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz -lcompression
+MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz -lcompression -lcurl
 build/util-host.o: src/util.c src/util.h | build
 	$(HOST_C99) -c src/util.c -o $@
 build/config-host.o: src/config.c src/config.h src/util.h | build
@@ -310,7 +310,7 @@ test-standalone-binary: build/standalone-binary-test build/mkd
 build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h build/util-host.o src/util.h | build
 	$(HOST_C99) tests/asset-path.c build/util-host.o -o $@
 build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/config.h build/config.o src/kde-core.h build/process.o src/panel/process.h src/panel/exit-wait.h build/util.o src/util.h build/kde-core.o build/cache-publish.o | build
-	$(C99S) tests/theme-switch-c.c build/config.o build/util.o build/process.o build/kde-core.o build/cache-publish.o -framework CoreFoundation -lz -o $@
+	$(C99S) tests/theme-switch-c.c build/config.o build/util.o build/process.o build/kde-core.o build/cache-publish.o -framework CoreFoundation -lz -lcurl -o $@
 .PHONY: test-theme-switch-c
 test-theme-switch-c: build/theme-switch-c-test
 	./build/theme-switch-c-test

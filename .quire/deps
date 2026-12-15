@@ -11,6 +11,7 @@ CoreFoundation/
 CoreGraphics/
 CoreServices/
 CoreText/
+curl/
 dispatch/
 Foundation/
 ImageIO/
@@ -54,5 +55,6 @@ zlib.h
 -framework UniformTypeIdentifiers
 -lbsm
 -lcompression
+-lcurl
 -lobjc
 -lz

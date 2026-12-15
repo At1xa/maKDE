@@ -1,4 +1,8 @@
 /* Offline unit tests for src/theme-switch.c. */
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <sys/socket.h>
 #include "../src/theme-switch.c"
 #include "helpers.h"
 
@@ -279,43 +283,72 @@ write_poison(const char *bin, const char *name)
 	free(body);
 }
 
-static void
-write_mock_curl(const char *bin, const char *log_path, const char *cases)
-{
-	char *p = pathf("%s/curl", bin);
-	char *log_line =
-		log_path ? pathf("local lf = assert(io.open('%s', 'ab'))\n"
-		                 "lf:write(table.concat(arg, ' ') .. '\\n')\n"
-		                 "lf:close()\n",
-		                 log_path) :
-			   copy_string("");
-	char *body = pathf("#!/usr/bin/env luajit\n%s"
-	                   "local function copy_file(src, dst)\n"
-	                   "  assert(dst and dst ~= '', 'missing -o target')\n"
-	                   "  local a = assert(io.open(src, 'rb'))\n"
-	                   "  local d = a:read('*a'); a:close()\n"
-	                   "  local b = assert(io.open(dst, 'wb'))\n"
-	                   "  b:write(d); b:close()\n"
-	                   "end\n"
-	                   "local out, url, i = '', '', 1\n"
-	                   "while i <= #arg do\n"
-	                   "  local a = arg[i]\n"
-	                   "  if a == '-o' and i < #arg then\n"
-	                   "    out = arg[i + 1]; i = i + 2\n"
-	                   "  elseif a:sub(1, 7) == 'http://' or a:sub(1, 8) "
-	                   "== 'https://' then\n"
-	                   "    url = a; i = i + 1\n"
-	                   "  else\n"
-	                   "    i = i + 1\n"
-	                   "  end\n"
-	                   "end\n%s\nio.stderr:write('bad url: ' .. url .. "
-	                   "'\\n')\nos.exit(1)\n",
-	                   log_line, cases);
+struct mock_http_rule {
+	const char *match;
+	const char *file_path;
+	const char *body;
+};
+static const char *mock_http_log_path;
+static struct mock_http_rule mock_http_rules[8];
+static size_t mock_http_nrules;
+static int mock_http_poison;
 
-	test_write_exec(p, body);
-	free(p);
-	free(log_line);
-	free(body);
+static int
+mock_http_fetch(const char *url, const char *out_path, char **out_buf)
+{
+	size_t i;
+
+	if (mock_http_log_path) {
+		FILE *lf = fopen(mock_http_log_path, "ab");
+		if (lf) {
+			fprintf(lf, "%s\n", url);
+			fclose(lf);
+		}
+	}
+	if (mock_http_poison) {
+		fprintf(stderr, "POISON_HTTP: %s\n", url);
+		return -1;
+	}
+	for (i = 0; i < mock_http_nrules; i++) {
+		if (!strstr(url, mock_http_rules[i].match))
+			continue;
+		if (out_path && mock_http_rules[i].file_path) {
+			size_t sz = 0;
+			char *raw = test_read_alloc(
+				mock_http_rules[i].file_path, &sz);
+			int rc;
+			if (!raw)
+				return -1;
+			rc = mkd_write_atomic(out_path, raw, sz, 0644);
+			free(raw);
+			return rc < 0 ? -1 : 0;
+		}
+		if (out_buf && mock_http_rules[i].body) {
+			*out_buf = copy_string(mock_http_rules[i].body);
+			return 0;
+		}
+	}
+	fprintf(stderr, "bad url: %s\n", url);
+	return -1;
+}
+
+static void
+mock_http_reset(const char *log_path, int poison)
+{
+	mock_http_log_path = log_path;
+	mock_http_nrules = 0;
+	mock_http_poison = poison;
+	theme_http_hook = mock_http_fetch;
+}
+
+static void
+mock_http_add(const char *match, const char *file_path, const char *body)
+{
+	CHECK(mock_http_nrules < LEN(mock_http_rules));
+	mock_http_rules[mock_http_nrules].match = match;
+	mock_http_rules[mock_http_nrules].file_path = file_path;
+	mock_http_rules[mock_http_nrules].body = body;
+	mock_http_nrules++;
 }
 
 static void
@@ -380,6 +413,7 @@ env_init(struct test_env *e, const char *tmp, const char *tag,
 	mkdir_p(e->data);
 	mkdir_p(e->home);
 	mkdir_p(e->bin);
+	mock_http_reset(NULL, 1);
 	mkdir_p(e->tar);
 	mkdir_p(e->tmpdir);
 	if (with_exporters) {
@@ -500,7 +534,7 @@ test_status_list_and_vendor(const char *tmp)
 
 	env_init(&e, tmp, "s", 1);
 	write_poison(e.bin, "make");
-	write_poison(e.bin, "curl");
+	mock_http_reset(NULL, 1);
 	write_files(e.root, root_files, LEN(root_files));
 	test_write_textf(
 		e.cfg, "config.json",
@@ -675,6 +709,8 @@ static void
 test_export_cache_and_reload(const char *tmp)
 {
 	static const struct kv_file synth_files[] = {
+		{ "plasma/desktoptheme/breeze/colors",
+		  "[Colors:Window]\nBackgroundNormal=239,240,241\n" },
 		{ "plasma/desktoptheme/synth/widgets/panel-background.svg",
 		  "<svg/>" },
 		{ "plasma/desktoptheme/synth/colors",
@@ -908,7 +944,8 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 		  "<svg/>" },
 	};
 	struct test_env e;
-	char *cases, *out = NULL, *err = NULL, *p;
+	char *out = NULL, *err = NULL, *p;
+	char *t_lp, *t_br, *t_bi;
 
 	env_init(&e, tmp, "d", 1);
 	test_write_textf(e.cfg, "config.json", "{\"panel\":{}}\n");
@@ -917,23 +954,13 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	make_tar(e.tar, "breeze.tar.gz", e.pkg, "breeze-v6.8.4");
 	make_tar(e.tar, "breeze-icons.tar.gz", e.pkg, "breeze-icons-v6.32.0");
 
-	cases = pathf(
-		"if "
-		"url:match('^https://invent%%.kde%%.org/"
-		".*libplasma%%-v6%%.8%%.4') then\n"
-		"  copy_file('%s/libplasma.tar.gz', out); os.exit(0)\n"
-		"elseif "
-		"url:match('^https://invent%%.kde%%.org/"
-		".*breeze%%-icons%%-v6%%.32%%.0') then\n"
-		"  copy_file('%s/breeze-icons.tar.gz', out); os.exit(0)\n"
-		"elseif "
-		"url:match('^https://invent%%.kde%%.org/"
-		".*breeze%%-v6%%.8%%.4') then\n"
-		"  copy_file('%s/breeze.tar.gz', out); os.exit(0)\n"
-		"end\n",
-		e.tar, e.tar, e.tar);
-	write_mock_curl(e.bin, NULL, cases);
-	free(cases);
+	t_lp = pathf("%s/libplasma.tar.gz", e.tar);
+	t_br = pathf("%s/breeze.tar.gz", e.tar);
+	t_bi = pathf("%s/breeze-icons.tar.gz", e.tar);
+	mock_http_reset(NULL, 0);
+	mock_http_add("libplasma-v6.8.4", t_lp, NULL);
+	mock_http_add("breeze-icons-v6.32.0", t_bi, NULL);
+	mock_http_add("breeze-v6.8.4", t_br, NULL);
 
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "-n", NULL) ==
 	      0);
@@ -950,8 +977,8 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	CHECK(file_has(e.calls_log, NULL, "BreezeDark.colors", "breeze-dark",
 	               NULL));
 
-	/* Poison curl; -r must NOT re-download breeze without lnf */
-	write_poison(e.bin, "curl");
+	/* Poison HTTP; -r must NOT re-download breeze without lnf */
+	mock_http_reset(NULL, 1);
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "-rn", NULL) ==
 	      0);
 	CHECK(strstr(out, "Loading breeze-dark sources from ") != NULL);
@@ -967,6 +994,9 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "-rn", NULL) ==
 	      1);
 	CHECK(strstr(err, "Install librsvg via Homebrew") != NULL);
+	free(t_lp);
+	free(t_br);
+	free(t_bi);
 	free(out);
 	free(err);
 	env_free(&e);
@@ -989,7 +1019,8 @@ test_kde_store_install(const char *tmp)
 		"\"downloadlink1\":"
 		"\"https://store.example.test/files/Nordic-Darker.tar.gz\"}";
 	struct test_env e;
-	char *cases, *out = NULL, *err = NULL, *raw;
+	char *out = NULL, *err = NULL, *raw;
+	char *j_both, *j_n2, *t_n1, *t_n2;
 	CFTypeRef pj;
 
 	env_init(&e, tmp, "k", 1);
@@ -1004,28 +1035,24 @@ test_kde_store_install(const char *tmp)
 	make_store_pkg(&e, "Nordic-Darker", "30,34,42", "216,222,233",
 	               "136,192,208", "30,34,42");
 
-	cases = pathf(
-		"if url:find('search=nord&', 1, true) or "
-		"url:find('search=nordic&', 1, true) then\n"
-		"  print('{\"ocs\":{\"meta\":{\"status\":\"ok\","
-		"\"statuscode\":100},\"data\":[%s,%s]}}'); os.exit(0)\n"
-		"elseif url:find('search=darker&', 1, true) then\n"
-		"  print('{\"ocs\":{\"meta\":{\"status\":\"ok\","
-		"\"statuscode\":100},\"data\":[%s]}}'); os.exit(0)\n"
-		"elseif url:find('search=missing&', 1, true) then\n"
-		"  print('{\"ocs\":{\"meta\":{\"status\":\"ok\"},"
-		"\"data\":[]}}'); os.exit(0)\n"
-		"elseif url == "
-		"'https://store.example.test/files/Nordic.tar.gz' then\n"
-		"  copy_file('%s/Nordic.tar.gz', out); os.exit(0)\n"
-		"elseif url == "
-		"'https://store.example.test/files/Nordic-Darker.tar.gz' "
-		"then\n"
-		"  copy_file('%s/Nordic-Darker.tar.gz', out); os.exit(0)\n"
-		"end\n",
-		n1, n2, n2, e.tar, e.tar);
-	write_mock_curl(e.bin, e.curl_log, cases);
-	free(cases);
+	j_both = pathf("{\"ocs\":{\"meta\":{\"status\":\"ok\","
+	               "\"statuscode\":100},\"data\":[%s,%s]}}",
+	               n1, n2);
+	j_n2 = pathf("{\"ocs\":{\"meta\":{\"status\":\"ok\","
+	             "\"statuscode\":100},\"data\":[%s]}}",
+	             n2);
+	t_n1 = pathf("%s/Nordic.tar.gz", e.tar);
+	t_n2 = pathf("%s/Nordic-Darker.tar.gz", e.tar);
+	mock_http_reset(e.curl_log, 0);
+	mock_http_add("search=nord&", NULL, j_both);
+	mock_http_add("search=nordic&", NULL, j_both);
+	mock_http_add("search=darker&", NULL, j_n2);
+	mock_http_add("search=missing&", NULL,
+	              "{\"ocs\":{\"meta\":{\"status\":\"ok\"},\"data\":[]}}");
+	mock_http_add("https://store.example.test/files/Nordic.tar.gz", t_n1,
+	              NULL);
+	mock_http_add("https://store.example.test/files/Nordic-Darker.tar.gz",
+	              t_n2, NULL);
 
 	/* Ambiguous query lists similar themes and skips download/export */
 	test_write_text(e.curl_log, "");
@@ -1122,9 +1149,80 @@ test_kde_store_install(const char *tmp)
 	CHECK(test_is_filef(e.data, "kde/color-schemes/Nordic-Darker.colors"));
 	CHECK(file_has(e.cfg, "themes/darker.json", "\"name\": \"darker\"",
 	               "\"plasmaTheme\": \"Nordic-Darker\"", NULL));
+	free(j_both);
+	free(j_n2);
+	free(t_n1);
+	free(t_n2);
 	free(out);
 	free(err);
 	env_free(&e);
+}
+
+struct loopback_srv {
+	int fd;
+	volatile int stop;
+};
+
+static void *
+loopback_thread(void *arg)
+{
+	struct loopback_srv *s = (struct loopback_srv *)arg;
+	static const char resp[] =
+		"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n"
+		"Connection: close\r\n\r\n{\"ok\":true}\n\n";
+	char req[1024];
+
+	while (!s->stop) {
+		int c = accept(s->fd, NULL, NULL);
+		if (c < 0)
+			break;
+		if (recv(c, req, sizeof(req), 0) > 0)
+			(void)send(c, resp, sizeof(resp) - 1, 0);
+		close(c);
+	}
+	return NULL;
+}
+
+static void
+test_libcurl_loopback(const char *tmp)
+{
+	struct loopback_srv srv = { -1, 0 };
+	struct sockaddr_in sa;
+	socklen_t sl = sizeof(sa);
+	pthread_t th;
+	struct ctx c;
+	char url[128], *buf = NULL, *out_path, *got;
+
+	memset(&sa, 0, sizeof(sa));
+	memset(&c, 0, sizeof(c));
+	srv.fd = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(srv.fd >= 0);
+	sa.sin_family = AF_INET;
+	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	CHECK(bind(srv.fd, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+	CHECK(getsockname(srv.fd, (struct sockaddr *)&sa, &sl) == 0);
+	CHECK(listen(srv.fd, 4) == 0);
+	CHECK(pthread_create(&th, NULL, loopback_thread, &srv) == 0);
+
+	theme_http_hook = NULL;
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/test",
+	         (int)ntohs(sa.sin_port));
+	CHECK(http_fetch(&c, url, NULL, &buf) == 0 && buf &&
+	      strstr(buf, "\"ok\":true"));
+	free(buf);
+	out_path = pathf("%s/curl-out.json", tmp);
+	CHECK(http_fetch(&c, url, out_path, NULL) == 0);
+	got = test_read_alloc(out_path, NULL);
+	CHECK(got && strstr(got, "\"ok\":true"));
+	free(got);
+	free(out_path);
+	if (c.curl)
+		curl_easy_cleanup(c.curl);
+
+	srv.stop = 1;
+	shutdown(srv.fd, SHUT_RDWR);
+	close(srv.fd);
+	pthread_join(th, NULL);
 }
 
 int
@@ -1138,6 +1236,7 @@ main(void)
 	test_export_cache_and_reload(tmp);
 	test_curl_breeze_and_librsvg_hint(tmp);
 	test_kde_store_install(tmp);
+	test_libcurl_loopback(tmp);
 	test_rmtree(tmp);
 	puts("PASS: theme-switch list, removed flags, accent, cache, vendor, "
 	     "KDE v6.8.4/v6.32.0 fetch, KDE Store install, exporters and "

@@ -1,6 +1,7 @@
 /* Switch, list or inspect KDE Plasma themes and cached runtime assets. */
 #define _DARWIN_C_SOURCE
 #include <CoreFoundation/CoreFoundation.h>
+#include <curl/curl.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -77,8 +78,11 @@ struct ctx {
 	char *rt, *sf, *da, *kd, *as, *ca, *cg, *pj, *ds, *vd, hex[8];
 	struct vec dirs;
 	const char *deco;
+	CURL *curl;
 	int ha, rgb[3], vb, nr, rb;
 };
+static int (*theme_http_hook)(const char *url, const char *out_path,
+                              char **out_buf);
 static int load_theme_def(const char *settings, const char *name,
                           char *out[7]);
 struct spec {
@@ -713,27 +717,91 @@ walk_pkg(const char *dir, int dep, int idt, struct pkg_walk *w)
 done:
 	vfree(&es);
 }
+static size_t
+http_write_file(void *ptr, size_t size, size_t nmemb, void *user)
+{
+	return fwrite(ptr, size, nmemb, (FILE *)user);
+}
+static size_t
+http_write_sb(void *ptr, size_t size, size_t nmemb, void *user)
+{
+	struct mkd_sb *sb = (struct mkd_sb *)user;
+	size_t n = size * nmemb;
+	if (size && n / size != nmemb)
+		return 0;
+	if (sb->len + n > (16u << 20))
+		return 0;
+	mkd_sb_add(sb, (const char *)ptr, n);
+	return n;
+}
 static int
-dl_inst(const char *url, const char *file, const char *fn, const char *kd,
-        const char *msg, char **inst)
+http_fetch(struct ctx *c, const char *url, const char *out_path,
+           char **out_buf)
+{
+	CURLcode res;
+	FILE *f = NULL;
+	struct mkd_sb sb = { 0 };
+	char errbuf[CURL_ERROR_SIZE] = "";
+
+	if (out_buf)
+		*out_buf = NULL;
+	if (theme_http_hook)
+		return theme_http_hook(url, out_path, out_buf);
+	if (!c->curl && !(c->curl = curl_easy_init()))
+		return -1;
+	curl_easy_reset(c->curl);
+	curl_easy_setopt(c->curl, CURLOPT_URL, url);
+	curl_easy_setopt(c->curl, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(c->curl, CURLOPT_FAILONERROR, 1L);
+	curl_easy_setopt(c->curl, CURLOPT_CONNECTTIMEOUT, 30L);
+	curl_easy_setopt(c->curl, CURLOPT_NOPROGRESS, 1L);
+	curl_easy_setopt(c->curl, CURLOPT_USERAGENT, "mkd");
+	curl_easy_setopt(c->curl, CURLOPT_ERRORBUFFER, errbuf);
+	if (out_path) {
+		if (!(f = fopen(out_path, "wb")))
+			return -1;
+		curl_easy_setopt(c->curl, CURLOPT_WRITEFUNCTION,
+		                 http_write_file);
+		curl_easy_setopt(c->curl, CURLOPT_WRITEDATA, f);
+	} else {
+		curl_easy_setopt(c->curl, CURLOPT_WRITEFUNCTION,
+		                 http_write_sb);
+		curl_easy_setopt(c->curl, CURLOPT_WRITEDATA, &sb);
+	}
+	res = curl_easy_perform(c->curl);
+	if (f) {
+		if (ferror(f) || fclose(f) != 0)
+			res = CURLE_WRITE_ERROR;
+		if (res != CURLE_OK)
+			unlink(out_path);
+	}
+	if (res != CURLE_OK) {
+		if (c->vb && *errbuf)
+			fprintf(stderr, "curl: %s\n", errbuf);
+		mkd_sb_free(&sb);
+		return -1;
+	}
+	if (out_buf)
+		*out_buf = sb.data ? sb.data : copy_string("");
+	return 0;
+}
+static int
+dl_inst(struct ctx *c, const char *url, const char *file, const char *fn,
+        const char *kd, const char *msg, char **inst)
 {
 	const char *bs, *on = 0;
 	char st[PATH_MAX], sb[PATH_MAX], cr[PATH_MAX], dp[PATH_MAX],
 		fm[PATH_MAX], h[512], *dl, *pkg, *ex = 0, *fb = 0;
 	struct pkg_walk w = { 0 };
 	struct vec es;
-	int kind = 0, rc = -1, ix, uz, fd, tty = isatty(1);
+	int kind = 0, rc = -1, ix, uz, fd;
 	size_t i, nr = 0, bl, el;
 	ssize_t n;
 	I(inst, *inst = 0);
 	RV(!(dl = mkd_mktemp(0, "mkd-dl", 1)), -errf("mktemp failed"));
 	pkg = pathf("%s/%s", dl, file);
 	STEPF("Downloading %s...\n", msg);
-	EG(run_cmd_logged((char *[]){ "curl", tty ? "-fSL" : "-fsSL", "-o",
-	                              pkg, (char *)url,
-	                              tty ? "--progress-bar" : 0, 0 },
-	                  0, 0, 1),
-	   out, "download %s", url);
+	EG(http_fetch(c, url, pkg, NULL), out, "download %s", url);
 	bs = NE(fn) ? pb(fn) : pb(pkg);
 	if (pkg_ext(bs, &kind) < 0 && pkg_ext(pkg, &kind) < 0 &&
 	    (fd = open(pkg, O_RDONLY)) >= 0) {
@@ -789,7 +857,7 @@ out:
 	       mkd_remove_tree(dl, 0), free(pkg), free(dl), rc;
 }
 static int
-fetch_tars(const struct ctx *c, const char *const *pk, size_t n, int *dl)
+fetch_tars(struct ctx *c, const char *const *pk, size_t n, int *dl)
 {
 	char db[PATH_MAX], msg[256];
 	const struct kde_source *s;
@@ -797,11 +865,11 @@ fetch_tars(const struct ctx *c, const char *const *pk, size_t n, int *dl)
 	RV(!n, 0);
 	STEPF("Checking KDE sources in %s...\n", dpath(c->kd, db));
 	for (i = 0; i < n; i++) {
-		RV(!(s = find_tarball(pk[i])) || !c->kd || !in_path("curl"),
+		RV(!(s = find_tarball(pk[i])) || !c->kd,
 		   -errf("cannot download %s", pk[i]));
 		snprintf(msg, 256, "%s %s from invent.kde.org", s->name,
 		         s->ver);
-		RV(dl_inst(s->url, "archive.tar.gz",
+		RV(dl_inst(c, s->url, "archive.tar.gz",
 		           EQ(pk[i], "oxygen-icons") ? "oxygen.tar.gz" : pk[i],
 		           c->kd, msg, 0),
 		   -1);
@@ -810,8 +878,8 @@ fetch_tars(const struct ctx *c, const char *const *pk, size_t n, int *dl)
 	return 0;
 }
 static int
-fetch_kde(const struct ctx *c, const char *nm, const char *ct, int strict,
-          int *dl, char **inst)
+fetch_kde(struct ctx *c, const char *nm, const char *ct, int strict, int *dl,
+          char **inst)
 {
 	const char *su = getenv("MKD_KDE_STORE_URL"), *bs, *q, *nd2[3],
 		   *onm = 0, *cn, *sn, *pv, *cv;
@@ -859,7 +927,7 @@ fetch_kde(const struct ctx *c, const char *nm, const char *ct, int strict,
 		                -1 :
 		                (I(inst, *inst = copy_string(onm)), 0));
 	}
-	RV(!c->kd || !in_path("curl"), -errf("curl and data dir required"));
+	RV(!c->kd, -errf("data dir required"));
 	for (mkd_sb_adds(&enc, ""), up = (const unsigned char *)nm; *up; up++)
 		isalnum(*up) || strchr("-_.~", *up) ?
 			mkd_sb_addc(&enc, (char)*up) :
@@ -870,8 +938,7 @@ fetch_kde(const struct ctx *c, const char *nm, const char *ct, int strict,
 		NE(su) ? su : "https://api.kde-look.org/ocs/v1/content/data",
 		ct, enc.data);
 	mkd_sb_free(&enc);
-	RV(mkd_capture((char *[]){ "curl", "-fsSL", u, 0 }, 0, 0, &raw) ||
-	           !raw,
+	RV(http_fetch(c, u, NULL, &raw) || !raw,
 	   (free(u), free(raw), -errf("KDE Store query failed")));
 	free(u);
 	rt = json_decode(raw);
@@ -927,7 +994,7 @@ fetch_kde(const struct ctx *c, const char *nm, const char *ct, int strict,
 	sanitize_slug(q, fm, 256);
 	free(cp);
 	snprintf(msg, 300, "%s from KDE Store", in);
-	rc = dl_inst(lk, fm, fm, c->kd, msg, inst);
+	rc = dl_inst(c, lk, fm, fm, c->kd, msg, inst);
 	I(!rc && dl, *dl = 1);
 	jfree(rt);
 	return rc;
@@ -1024,8 +1091,7 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 	return 0;
 }
 static int
-ens_c(const struct ctx *c, const char *nm, const char *ct, int k, char **o,
-      int *dl)
+ens_c(struct ctx *c, const char *nm, const char *ct, int k, char **o, int *dl)
 {
 	char *in = 0;
 	int r;
@@ -1034,8 +1100,8 @@ ens_c(const struct ctx *c, const char *nm, const char *ct, int k, char **o,
 	return I(!r, *o = fk2(c, nm, in, k)), free(in), r < 0 ? -1 : 0;
 }
 static int
-res_spec(const char *nm, const struct ctx *c, int ft, int *dl,
-         struct spec **pre, struct spec **out)
+res_spec(const char *nm, struct ctx *c, int ft, int *dl, struct spec **pre,
+         struct spec **out)
 {
 	struct spec *s = 0;
 	char db[PATH_MAX], bn[256], *hkp, *in = 0, *sb, *dc;
@@ -1836,6 +1902,8 @@ sw_out:
 	spec_free(sp);
 	free(cdir);
 done:
+	if (c.curl)
+		curl_easy_cleanup(c.curl);
 	free(c.rt);
 	free(c.sf);
 	free(c.da);
