@@ -83,7 +83,8 @@ struct job {
 struct uti_ent {
 	char ext[32];
 	CFStringRef uti;
-	int occupied;
+	unsigned kind;
+	int occupied, has_kind;
 };
 struct hctx {
 	int argc, rc;
@@ -464,18 +465,25 @@ uti_for_ext(const char *e)
 		return 0;
 	s = (int)(fnv1a(e) & (UTI_CAP - 1));
 	pthread_mutex_lock(&uti_lock);
-	if (uti_cache[s].occupied && !strcmp(uti_cache[s].ext, e))
-		return r = uti_cache[s].uti ? CFRetain(uti_cache[s].uti) : 0,
-		       pthread_mutex_unlock(&uti_lock), r;
+	if (uti_cache[s].occupied && !strcmp(uti_cache[s].ext, e)) {
+		r = uti_cache[s].uti ? CFRetain(uti_cache[s].uti) : 0;
+		pthread_mutex_unlock(&uti_lock);
+		return r;
+	}
 	tag = CFStringCreateWithCString(0, e + 1, kCFStringEncodingUTF8);
 	u = tag ? UTTypeCreatePreferredIdentifierForTag(
 			  kUTTagClassFilenameExtension, tag, 0) :
 	          0;
-	mkd_rel((id)tag);
-	Z(uti_cache[s].occupied, mkd_rel((id)uti_cache[s].uti));
+	if (tag)
+		CFRelease(tag);
+	if (uti_cache[s].occupied && uti_cache[s].uti)
+		CFRelease(uti_cache[s].uti);
 	SN(uti_cache[s].ext, "%s", e);
 	uti_cache[s].uti = u;
-	uti_cache[s].occupied = 1, r = u ? CFRetain(u) : 0;
+	uti_cache[s].kind = 0;
+	uti_cache[s].has_kind = 0;
+	uti_cache[s].occupied = 1;
+	r = u ? CFRetain(u) : 0;
 	pthread_mutex_unlock(&uti_lock);
 	return r;
 }
@@ -497,25 +505,47 @@ ext_kind(const char *e)
 	char b[20];
 	size_t l = e ? strlen(e) : 0, i;
 	unsigned k = 0, m = 0;
+	int slot = -1;
 	CFStringRef u;
+	if (l >= 2 && l < sizeof(uti_cache[0].ext)) {
+		slot = (int)(fnv1a(e) & (UTI_CAP - 1));
+		pthread_mutex_lock(&uti_lock);
+		if (uti_cache[slot].occupied && uti_cache[slot].has_kind &&
+		    !strcmp(uti_cache[slot].ext, e)) {
+			k = uti_cache[slot].kind;
+			pthread_mutex_unlock(&uti_lock);
+			return k;
+		}
+		pthread_mutex_unlock(&uti_lock);
+	}
 	if (l && l + 3 <= sizeof(b)) {
 		for (b[0] = ' ', i = 0; i < l; i++)
 			b[i + 1] = (char)tolower((unsigned char)e[i]);
 		b[l + 1] = ' ';
 		b[l + 2] = 0;
-		Z(strstr(" .mkv .webm .avi .flv .wmv .ogv .mpg .mpeg .ts "
-		         ".m2ts .3gp .vob ",
-		         b),
-		  k |= EK_VLIST | EK_PREV);
+		if (strstr(" .mkv .webm .avi .flv .wmv .ogv .mpg .mpeg .ts "
+		           ".m2ts .3gp .vob ",
+		           b))
+			k |= EK_VLIST | EK_PREV;
 	}
 	if ((u = uti_for_ext(e))) {
 		for (i = 0; i < 10; i++)
-			Z(UTTypeConformsTo(u, ts[i]), m |= 1u << i);
-		Z(m && !UTTypeConformsTo(u, CFSTR("public.text")) &&
-		          !CFStringHasPrefix(u, CFSTR("dyn.")),
-		  k |= EK_PREV);
+			if (UTTypeConformsTo(u, ts[i]))
+				m |= 1u << i;
+		if (m && !UTTypeConformsTo(u, CFSTR("public.text")) &&
+		    !CFStringHasPrefix(u, CFSTR("dyn.")))
+			k |= EK_PREV;
 		k |= (m & 7u) << 1;
 		CFRelease(u);
+	}
+	if (slot >= 0) {
+		pthread_mutex_lock(&uti_lock);
+		if (uti_cache[slot].occupied &&
+		    !strcmp(uti_cache[slot].ext, e)) {
+			uti_cache[slot].kind = k;
+			uti_cache[slot].has_kind = 1;
+		}
+		pthread_mutex_unlock(&uti_lock);
 	}
 	return k;
 }
@@ -1346,8 +1376,13 @@ fini_preview(void)
 			nx = e->next;
 			efree(e);
 		}
-	for (j = 0; j < UTI_CAP; j++)
-		Z(uti_cache[j].occupied, mkd_rel((id)uti_cache[j].uti));
+	for (j = 0; j < UTI_CAP; j++) {
+		if (uti_cache[j].occupied && uti_cache[j].uti)
+			CFRelease(uti_cache[j].uti);
+		uti_cache[j].uti = 0;
+		uti_cache[j].occupied = 0;
+		uti_cache[j].has_kind = 0;
+	}
 	MV(phold, "release");
 	MV(gbase, "release");
 	free(aroot);

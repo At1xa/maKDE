@@ -1,6 +1,9 @@
 /* Freedesktop Icon Theme Specification (0.13) loader and lookup. */
 #define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <limits.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,17 +15,12 @@
 #include "util.h"
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define EQ(a, b) (!strcmp((a), (b)))
-#define I(c, x) ((c) ? (void)(x) : (void)0)
 #define IT struct icon_theme_store
-#define R0(c)  \
-        if (c) \
-        return 0
-#define CT(c)  \
-        if (c) \
-        continue
 struct idir {
 	char *p;
 	int v[5], ty;
+	_Atomic int scanned;
+	struct vec files;
 };
 struct itheme {
 	char *rt;
@@ -30,6 +28,7 @@ struct itheme {
 	int n, cap;
 };
 struct icon_theme_store {
+	pthread_mutex_t lock;
 	struct vec b;
 	struct itheme t[32];
 	int n;
@@ -40,7 +39,9 @@ struct icon_theme_store {
 IT *
 icon_theme_new(void)
 {
-	return ecalloc(1, sizeof(IT));
+	IT *st = ecalloc(1, sizeof(IT));
+	pthread_mutex_init(&st->lock, NULL);
+	return st;
 }
 void
 icon_theme_free(IT *st)
@@ -49,12 +50,15 @@ icon_theme_free(IT *st)
 	if (!st)
 		return;
 	for (i = 0; i < st->n; i++) {
-		for (j = 0; j < st->t[i].n; j++)
+		for (j = 0; j < st->t[i].n; j++) {
 			free(st->t[i].d[j].p);
+			vfree(&st->t[i].d[j].files);
+		}
 		free(st->t[i].d);
 		free(st->t[i].rt);
 	}
 	vfree(&st->b);
+	pthread_mutex_destroy(&st->lock);
 	free(st);
 }
 void
@@ -65,9 +69,9 @@ icon_theme_add(IT *st, const char *dir, int par)
 		return;
 	c = copy_string(dir);
 	mkd_strip_slashes(c);
-	I((!par || ((s = strrchr(c, '/')) && s > c && (*s = 0, 1))) &&
-	          mkd_dir_exists(c),
-	  mkd_vec_add_unique(&st->b, c));
+	if ((!par || ((s = strrchr(c, '/')) && s > c && (*s = 0, 1))) &&
+	    mkd_dir_exists(c))
+		mkd_vec_add_unique(&st->b, c);
 	free(c);
 }
 static int
@@ -93,18 +97,23 @@ parse_cb(const char *g, const char *k, const char *v, void *raw)
 	size_t n, l;
 	int i;
 	if (!EQ(g, "Icon Theme")) {
-		if (st->lg != g)
-			for (st->lg = g, st->ld = 0, i = 0;
-			     i < t->n && !st->ld; i++)
-				I(EQ(t->d[i].p, g), st->ld = &t->d[i]);
-		R0(!st->ld);
+		if (st->lg != g) {
+			st->lg = g;
+			st->ld = 0;
+			for (i = 0; i < t->n && !st->ld; i++)
+				if (EQ(t->d[i].p, g))
+					st->ld = &t->d[i];
+		}
+		if (!st->ld)
+			return 0;
 		for (i = 0; i < 5; i++)
 			if (EQ(k, ks[i])) {
 				st->ld->v[i] = atoi(v);
 				return 0;
 			}
-		I(EQ(k, "Type"),
-		  st->ld->ty = EQ(v, "Scalable") ? 1 : !EQ(v, "Fixed") * 2);
+		if (EQ(k, "Type"))
+			st->ld->ty =
+				EQ(v, "Scalable") ? 1 : !EQ(v, "Fixed") * 2;
 		return 0;
 	}
 	if (EQ(k, "Inherits")) {
@@ -112,16 +121,22 @@ parse_cb(const char *g, const char *k, const char *v, void *raw)
 		st->inh = copy_string(v);
 		return 0;
 	}
-	R0(!EQ(k, "Directories") && !EQ(k, "ScaledDirectories"));
+	if (!EQ(k, "Directories") && !EQ(k, "ScaledDirectories"))
+		return 0;
 	for (p = v; p && *p; p = cm ? cm + 1 : 0) {
 		l = (cm = strchr(p, ',')) ? (size_t)(cm - p) : strlen(p);
-		CT(!(n = mkd_trim_span(p, l, &s)));
-		I(t->n >= t->cap,
-		  (t->cap = t->cap ? t->cap * 2 : 64,
-		   t->d = erealloc(t->d, (size_t)t->cap * sizeof(*t->d))));
-		t->d[t->n++] = (struct idir){ pathf("%.*s", (int)n, s),
-		                              { 0, 1, 0, 0, 2 },
-		                              2 };
+		if (!(n = mkd_trim_span(p, l, &s)))
+			continue;
+		if (t->n >= t->cap) {
+			t->cap = t->cap ? t->cap * 2 : 64;
+			t->d = erealloc(t->d, (size_t)t->cap * sizeof(*t->d));
+		}
+		memset(&t->d[t->n], 0, sizeof(t->d[0]));
+		t->d[t->n].p = pathf("%.*s", (int)n, s);
+		t->d[t->n].v[1] = 1;
+		t->d[t->n].v[4] = 2;
+		t->d[t->n].ty = 2;
+		t->n++;
 	}
 	return 0;
 }
@@ -132,9 +147,11 @@ icon_theme_load(IT *st, const char *nm)
 	const char *q, *cm, *s;
 	size_t n, l;
 	int i;
-	R0(!nm || !*nm || st->n >= 32);
+	if (!nm || !*nm || st->n >= 32)
+		return 0;
 	for (i = -1; i < (int)st->b.n && !tx; i++) {
-		CT(i < 0 && !strchr(nm, '/'));
+		if (i < 0 && !strchr(nm, '/'))
+			continue;
 		SN(r, "%s%s%s", i < 0 ? "" : st->b.v[i], i < 0 ? "" : "/", nm);
 		mkd_strip_slashes(r);
 		if (has_ld(st, r, 0))
@@ -142,7 +159,8 @@ icon_theme_load(IT *st, const char *nm)
 		SN(p, "%s/index.theme", r);
 		tx = read_text(p);
 	}
-	R0(!tx);
+	if (!tx)
+		return 0;
 	st->t[st->n++] = (struct itheme){ copy_string(r), 0, 0, 0 };
 	st->inh = 0;
 	st->lg = 0;
@@ -153,8 +171,10 @@ icon_theme_load(IT *st, const char *nm)
 	st->inh = 0;
 	for (q = inh; q && *q; q = cm ? cm + 1 : 0) {
 		l = (cm = strchr(q, ',')) ? (size_t)(cm - q) : strlen(q);
-		I((n = mkd_trim_span(q, l, &s)),
-		  (SN(p, "%.*s", (int)n, s), icon_theme_load(st, p)));
+		if ((n = mkd_trim_span(q, l, &s))) {
+			SN(p, "%.*s", (int)n, s);
+			icon_theme_load(st, p);
+		}
 	}
 	free(inh);
 	return 1;
@@ -162,20 +182,61 @@ icon_theme_load(IT *st, const char *nm)
 void
 icon_theme_finish(IT *st, int oxy)
 {
-	I(!has_ld(st, "hicolor", 1), icon_theme_load(st, "hicolor"));
-	I(!has_ld(st, "oxygen", 1) &&
-	          (!oxy || !has_ld(st, "oxygen-icons", 1)) &&
-	          !icon_theme_load(st, "oxygen") && oxy,
-	  icon_theme_load(st, "oxygen-icons"));
+	if (!has_ld(st, "hicolor", 1))
+		icon_theme_load(st, "hicolor");
+	if (!has_ld(st, "oxygen", 1) &&
+	    (!oxy || !has_ld(st, "oxygen-icons", 1)) &&
+	    !icon_theme_load(st, "oxygen") && oxy)
+		icon_theme_load(st, "oxygen-icons");
+}
+static void
+ensure_dir_scanned(IT *st, const char *rt, struct idir *d)
+{
+	char dp[PATH_MAX];
+	DIR *dir;
+	struct dirent *de;
+	if (atomic_load_explicit(&d->scanned, memory_order_acquire))
+		return;
+	pthread_mutex_lock(&st->lock);
+	if (!atomic_load_explicit(&d->scanned, memory_order_relaxed)) {
+		SN(dp, "%s/%s", rt, d->p);
+		dir = opendir(dp);
+		if (dir) {
+			while ((de = readdir(dir))) {
+				const char *nm = de->d_name;
+				if (nm[0] == '.')
+					continue;
+				if (mkd_ends(nm, ".png", 0) ||
+				    mkd_ends(nm, ".svg", 0) ||
+				    mkd_ends(nm, ".svgz", 0))
+					vpush(&d->files, nm);
+			}
+			closedir(dir);
+			if (d->files.n > 1)
+				qsort(d->files.v, d->files.n,
+				      sizeof(*d->files.v), mkd_name_cmp);
+		}
+		atomic_store_explicit(&d->scanned, 1, memory_order_release);
+	}
+	pthread_mutex_unlock(&st->lock);
+}
+static int
+dir_has_file(const struct idir *d, const char *fname)
+{
+	const char *key = fname;
+	if (!d->files.n)
+		return 0;
+	return bsearch(&key, d->files.v, d->files.n, sizeof(*d->files.v),
+	               mkd_name_cmp) != NULL;
 }
 int
 icon_theme_lookup(const IT *st, const char *in, int sz, int sc, char *out,
                   size_t cap)
 {
 	static const char *const ex[3] = { "png", "svg", "svgz" };
-	char nm[512], reg[512], wt[600], p[PATH_MAX], *da;
+	char nm[512], reg[512], wt[600], fn[620], p[PATH_MAX], *da;
 	const struct itheme *t;
-	const struct idir *d;
+	struct idir *d;
 	size_t n = strlen(in);
 	int sym = n > 9 && EQ(in + n - 9, "-symbolic"), ps, i, j, e;
 	int w = sz * sc, best, th, lo, hi, ok, dist;
@@ -201,16 +262,24 @@ icon_theme_lookup(const IT *st, const char *in, int sz, int sc, char *out,
 					dist = w < lo ? lo - w :
 					       w > hi ? w - hi :
 					                0;
-					CT(!ok && dist >= best);
+					if (!ok && dist >= best)
+						continue;
+					ensure_dir_scanned((IT *)st, t->rt, d);
+					if (!d->files.n)
+						continue;
 					for (e = 0; e < 3; e++) {
-						SN(p, "%s/%s/%s.%s", t->rt,
-						   d->p, wt, ex[e]);
-						CT(access(p, R_OK));
+						SN(fn, "%s.%s", wt, ex[e]);
+						if (!dir_has_file(d, fn))
+							continue;
+						SN(p, "%s/%s/%s", t->rt, d->p,
+						   fn);
+						if (access(p, R_OK))
+							continue;
 						snprintf(out, cap, "%s", p);
 						if (ok)
 							return 1;
 						best = dist;
-						e = 3;
+						break;
 					}
 				}
 				if (best != INT_MAX)

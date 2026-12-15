@@ -150,8 +150,25 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 		W(v > e->pk, e->pk = v);
 	free(t);
 }
+static uint64_t
+rss_cached(struct mkd_report *r, pid_t p)
+{
+	uint64_t v;
+	int i;
+	for (i = 0; i < r->ncache; i++) {
+		if (r->cache_pid[i] == p)
+			return r->cache_rss[i];
+	}
+	v = rss(p);
+	if (r->ncache < MKD_REP_MAXPROCS) {
+		r->cache_pid[r->ncache] = p;
+		r->cache_rss[r->ncache] = v;
+		r->ncache++;
+	}
+	return v;
+}
 static void
-print_entry(const struct mkd_report *r, const struct rent *e, int ix, int np)
+print_entry(struct mkd_report *r, const struct rent *e, int ix, int np)
 {
 	static const char *st[] = { "OK", "FAIL", "HALT", "NATV" };
 	static const char *px[] = { "", "├ ", "└ " };
@@ -168,16 +185,20 @@ print_entry(const struct mkd_report *r, const struct rent *e, int ix, int np)
 		w += (*c & 0xc0) != 0x80;
 	W(e->m, F(el, "%llu ms", e->b - e->a));
 	W(cl, F(co, "\033[3%cm", "2136"[s]));
-	LP(i, e->k, W(e->w[i], tot += rss(e->p[i])));
+	for (i = 0; i < e->k; i++) {
+		if (e->w[i])
+			tot += rss_cached(r, e->p[i]);
+	}
 	megabytes(e->pk, pk, 32);
 	megabytes(tot, mm, 32);
 	printf("[%*s%s%s%s%*s] %s%*s %8s %9s %9s", pad, "", co, st[s],
 	       cl ? "\033[0m" : "", pad, "", lb, w < 24 ? 24 - w : 0, "", el,
 	       pk, mm);
-	LP(i, ix || np == 1 ? e->k : 0,
-	   printf("%s %d %s", i ? "," : " ", (int)e->p[i], e->n[i]));
+	for (i = 0; i < (ix || np == 1 ? e->k : 0); i++)
+		printf("%s %d %s", i ? "," : " ", (int)e->p[i], e->n[i]);
 	putchar('\n');
-	I(s != 1 || !e->o, return);
+	if (s != 1 || !e->o)
+		return;
 	if (r->verbose) {
 		for (l = e->o; *l; l = *nx ? nx + 1 : nx) {
 			nx = NL(l);
@@ -188,11 +209,15 @@ print_entry(const struct mkd_report *r, const struct rent *e, int ix, int np)
 	}
 	for (l = ls = e->o; *l && !er; l = *nx ? nx + 1 : nx) {
 		nx = NL(l);
-		W(nx > l, ls = l);
-		W(((h = strstr(l, "ERROR:")) && h < nx) ||
-		          mkd_starts(l, "mkd:"),
-		  er = l);
-		LP(i, 6, W(!wd && (h = strstr(l, kw[i])) && h < nx, wd = l));
+		if (nx > l)
+			ls = l;
+		if (((h = strstr(l, "ERROR:")) && h < nx) ||
+		    mkd_starts(l, "mkd:"))
+			er = l;
+		for (i = 0; i < 6; i++) {
+			if (!wd && (h = strstr(l, kw[i])) && h < nx)
+				wd = l;
+		}
 	}
 	l = er ? er : wd ? wd : ls;
 	i = mkd_starts(l, "ERROR: ") ? 7 : mkd_starts(l, "mkd: ") ? 6 : 0;
@@ -234,11 +259,28 @@ mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 	  (r->header_printed = 1,
 	   printf("%-8s %-24s %8s %9s %9s  %s\n", "", "NAME", "TIME", "PEAK",
 	          "RSS", "PROCESSES")));
-	LP(i, np, print_entry(r, &p[i], i, np); free(p[i].o));
-	W(p->pk > r->peak, r->peak = p->pk);
-	LP(i, p->k, I(!p->w[i], continue); dup = 0;
-	   LP(j, r->nseen, dup |= r->seen[j] == p->p[i]);
-	   W(!dup && r->nseen < 256, r->seen[r->nseen++] = p->p[i]));
+	for (i = 0; i < np; i++) {
+		print_entry(r, &p[i], i, np);
+		free(p[i].o);
+	}
+	if (p->pk > r->peak)
+		r->peak = p->pk;
+	for (i = 0; i < p->k; i++) {
+		if (!p->w[i])
+			continue;
+		dup = 0;
+		for (j = 0; j < r->nseen; j++) {
+			if (r->seen[j] == p->p[i]) {
+				dup = 1;
+				break;
+			}
+		}
+		if (!dup && r->nseen < MKD_REP_MAXPROCS) {
+			r->seen[r->nseen] = p->p[i];
+			r->seen_rss[r->nseen] = rss_cached(r, p->p[i]);
+			r->nseen++;
+		}
+	}
 	fflush(stdout);
 	return p->s == 1;
 }
@@ -248,7 +290,8 @@ mkd_report_realtime(struct mkd_report *r, uint64_t t0)
 	uint64_t tot = 0;
 	char mm[32], tp[32], el[32];
 	int i;
-	LP(i, r->nseen, tot += rss(r->seen[i]));
+	for (i = 0; i < r->nseen; i++)
+		tot += r->seen_rss[i];
 	F(el, "%llu ms", (ULL)(mkd_now_ms() - t0));
 	megabytes(r->peak, tp, 32);
 	megabytes(tot, mm, 32);

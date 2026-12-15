@@ -81,7 +81,8 @@ struct cidx {
 		char *dig;
 		struct vec nms;
 	} *v;
-	size_t n, cap;
+	size_t *ht;
+	size_t n, cap, hcap;
 };
 struct bctx {
 	char **av, *errs;
@@ -284,17 +285,58 @@ repaint(const Bytes *old, CGImageRef img, const CGRect *tgt, const CGRect *bd,
 	CGContextRelease(cx);
 	return o;
 }
+static uint64_t
+cidx_hash(const char *s)
+{
+	uint64_t h = 14695981039346656037ULL;
+	for (; *s; s++) {
+		h ^= (unsigned char)*s;
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+static void
+cidx_rehash(struct cidx *x, size_t ncap)
+{
+	size_t *nh = ecalloc(ncap, sizeof(*nh));
+	size_t i, mask = ncap - 1;
+	for (i = 0; i < x->n; i++) {
+		size_t slot = (size_t)cidx_hash(x->v[i].dig) & mask;
+		while (nh[slot])
+			slot = (slot + 1) & mask;
+		nh[slot] = i + 1;
+	}
+	free(x->ht);
+	x->ht = nh;
+	x->hcap = ncap;
+}
 static struct vec *
 idx_get(struct cidx *x, const char *dig, int add)
 {
-	size_t i;
-	RV(!dig || !*dig, 0);
-	for (i = 0; i < x->n; i++)
-		RV(EQ(x->v[i].dig, dig), &x->v[i].nms);
-	RV(!add, 0);
+	size_t mask, slot, idx;
+	if (!dig || !*dig)
+		return 0;
+	if (x->hcap) {
+		mask = x->hcap - 1;
+		slot = (size_t)cidx_hash(dig) & mask;
+		while ((idx = x->ht[slot])) {
+			if (EQ(x->v[idx - 1].dig, dig))
+				return &x->v[idx - 1].nms;
+			slot = (slot + 1) & mask;
+		}
+	}
+	if (!add)
+		return 0;
+	if (x->n * 2 >= x->hcap)
+		cidx_rehash(x, x->hcap ? x->hcap * 2 : 256);
 	GR(x->v, x->n, x->cap);
 	x->v[x->n].dig = copy_string(dig);
 	memset(&x->v[x->n].nms, 0, sizeof(x->v[0].nms));
+	mask = x->hcap - 1;
+	slot = (size_t)cidx_hash(dig) & mask;
+	while (x->ht[slot])
+		slot = (slot + 1) & mask;
+	x->ht[slot] = x->n + 1;
 	return &x->v[x->n++].nms;
 }
 static void
@@ -310,6 +352,7 @@ idx_rw(struct cidx *o, int fr)
 			vfree(&o->v[i].nms);
 		}
 		free(o->v);
+		free(o->ht);
 		memset(o, 0, sizeof(*o));
 		return;
 	}
@@ -1164,6 +1207,8 @@ mkd_icon_main(int argc, char **argv, int is_app)
 					found = 1;
 			}
 		idx_rw(&idx, 1);
+		vfree(&nms);
+		objc_autoreleasePoolPop(pl);
 		return found ? 0 : 1;
 	} else
 		die("usage: %s prepare|apply|forget|check-size|status|"

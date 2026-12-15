@@ -69,10 +69,10 @@ dylibs: $(DYLIBS)
 # --- icon-cache cores (client binaries, admin writes happen at run time) ---
 build/icon-cache.o: src/icon-cache.c src/icon-cache.h src/icon-bitmap.h src/asset-path.h src/digest.h src/image.h src/kde-core.h src/objc.h src/util.h | build
 	$(C99S) -c src/icon-cache.c -o $@
-build/appicon-core: src/appicon.c src/icon-cache.h src/icon-bitmap.h src/image.h src/util.h src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
-	$(C99S) src/appicon.c src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
-build/foldericon-core: src/foldericon.c src/icon-cache.h src/icon-bitmap.h src/util.h src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
-	$(C99S) src/foldericon.c src/util.c build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
+build/appicon-core: src/appicon.c src/icon-cache.h src/icon-bitmap.h src/image.h src/util.h build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
+	$(C99S) src/appicon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
+build/foldericon-core: src/foldericon.c src/icon-cache.h src/icon-bitmap.h src/util.h build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
+	$(C99S) src/foldericon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/menubar-ipc.h
@@ -245,7 +245,8 @@ build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/
 	$(C99S) -fexceptions -c src/menubar/status-model.c -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h build/bundle.o src/config.h build/config-host.o src/diag.h src/digest.h build/diag.o src/report.h build/report.o src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/status-owners.h build/status-owners.o build/theme-host.o src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h build/util-host.o src/util.h src/menubar/skylight-build.h build/process-host.o src/panel/process.h
+MKD_OBJS := build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/mkd-style.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o
+MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h src/config.h src/diag.h src/digest.h src/dock/call.h src/mkd-style.h src/report.h src/runtime-ctl.h src/status-owners.h src/theme.h src/theme-switch.h src/command.h src/util.h src/menubar/skylight-build.h src/panel/process.h $(MKD_OBJS)
 MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
 build/util-host.o: src/util.c src/util.h | build
 	$(HOST_C99) -c src/util.c -o $@
@@ -265,6 +266,8 @@ build/bundle.o: src/bundle.c src/bundle.h src/digest.h src/util.h | build
 	$(HOST_C99) -c src/bundle.c -o $@
 build/diag.o: src/diag.c src/diag.h src/menubar/skylight-build.h src/util.h | build
 	$(HOST_C99) -c src/diag.c -o $@
+build/mkd-style.o: src/mkd-style.c src/mkd-style.h src/asset-path.h src/config.h src/kde-core.h src/util.h | build
+	$(HOST_C99) -c src/mkd-style.c -o $@
 build/report.o: src/report.c src/report.h src/util.h | build
 	$(HOST_C99) -c src/report.c -o $@
 build/runtime-ctl.o: src/runtime-ctl.c src/runtime-ctl.h src/dock/call.h src/digest.h src/util.h | build
@@ -278,14 +281,14 @@ build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asse
 build/mkd-runtime: tests/runtime-ctl-main.c src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o build/util-host.o src/util.h | build
 	$(HOST_C99) tests/runtime-ctl-main.c build/runtime-ctl.o build/dock-call-host.o build/util-host.o -framework CoreFoundation -o $@
 build/mkd: $(MKD_DEPS) build/mkd.bundle | build
-	$(HOST_C99) src/mkd.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o -Wl,-sectcreate,__DATA,__mkdbundle,build/mkd.bundle $(MKD_LIBS) -o $@
+	$(HOST_C99) src/mkd.c $(MKD_OBJS) -Wl,-sectcreate,__DATA,__mkdbundle,build/mkd.bundle $(MKD_LIBS) -o $@
 	codesign --force --sign - $@
 build/mkd-cli-test: tests/mkd-cli.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-cli.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+	$(HOST_C99) tests/mkd-cli.c $(MKD_OBJS) $(MKD_LIBS) -o $@
 build/mkd-lifecycle-test: tests/mkd-lifecycle.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-lifecycle.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+	$(HOST_C99) tests/mkd-lifecycle.c $(MKD_OBJS) $(MKD_LIBS) -o $@
 build/mkd-elevation-test: tests/mkd-elevation.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-elevation.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+	$(HOST_C99) tests/mkd-elevation.c $(MKD_OBJS) $(MKD_LIBS) -o $@
 build/theme-test: tests/theme.c build/theme-host.o build/config-host.o src/theme.h src/config.h src/asset-path.h src/command.h build/util-host.o src/util.h build/kde-core.o | build
 	$(HOST_C99) tests/theme.c build/theme-host.o build/config-host.o build/kde-core.o build/util-host.o -framework CoreServices -framework CoreFoundation -lz -o $@
 .PHONY: test-cli test-install test-standalone-binary

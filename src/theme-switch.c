@@ -40,9 +40,6 @@
 #define STEPF(...) (printf(__VA_ARGS__), fflush(stdout))
 #define H(n, k) (hkp = scan_kde(c, ((k)), ((n)), 0), free(hkp), hkp != 0)
 #define IS_T(x, t) ((x) && CFGetTypeID(x) == CF##t##GetTypeID())
-#define WS(p) ((p) += strspn((p), " \t\n\r"))
-#define JDG(p) \
-        (isdigit((unsigned char)*(p)) && ((p) += strspn((p), "0123456789"), 1))
 #define sfx mkd_ends
 #define CLCP(s, d) \
         (!clonefile((s), (d), 0) || !mkd_copy_tree(((s)), ((d)), 1))
@@ -77,12 +74,13 @@ struct pkg_walk {
 	char *sl[5];
 };
 struct ctx {
-	char *rt, *sf, *da, *kd, *as, *ca, *st, *cg, *pj, *mj, *ds, *vd,
-		hex[8];
+	char *rt, *sf, *da, *kd, *as, *ca, *cg, *pj, *ds, *vd, hex[8];
 	struct vec dirs;
 	const char *deco;
 	int ha, rgb[3], vb, nr, rb;
 };
+static int load_theme_def(const char *settings, const char *name,
+                          char *out[7]);
 struct spec {
 	char *name;
 	char *lnf_id;
@@ -943,8 +941,7 @@ fk2(const struct ctx *c, const char *a, const char *b, int k)
 static int
 res_loc(const char *nm, const struct ctx *c, struct spec **out)
 {
-	static const char *fb[3] = { "oxygen", "breeze", "breeze-dark" },
-			  *tk[2] = { "plasma_theme", "icon_theme" };
+	static const char *fb[3] = { "oxygen", "breeze", "breeze-dark" };
 	struct spec *s = ecalloc(1, sizeof(*s));
 	char sb[PATH_MAX], df[PATH_MAX], *ld, *pd, *cf, *id = 0, *hkp,
 							*v[4] = { 0 };
@@ -991,7 +988,20 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		id = fk2(c, nm, s->plasma_name, 3);
 		s->deco_dir = scan_kde(c, 4, nm, 0);
 	} else if ((cf = scan_kde(c, 2, nm, 0))) {
-		ini_r(c->st, "Theme", tk, v, 2);
+		char cur_theme[256] = "oxygen";
+		char *st_def[7] = { 0 };
+		CFMutableDictionaryRef cdoc = NULL;
+		if (c->cg && mkd_config_load(c->cg, &cdoc, NULL, 0) > 0 &&
+		    cdoc)
+			mkd_json_str(cdoc, "theme", cur_theme,
+			             sizeof(cur_theme));
+		if (cdoc)
+			CFRelease(cdoc);
+		if (c->cg && load_theme_def(c->cg, cur_theme, st_def)) {
+			v[0] = st_def[2] ? copy_string(st_def[2]) : NULL;
+			v[1] = st_def[4] ? copy_string(st_def[4]) : NULL;
+			frv(st_def, 7);
+		}
 		s->scheme_only = 1;
 		s->color_name = copy_string(scol(pb(cf), sb));
 		s->color_file = cf;
@@ -1513,7 +1523,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	struct vec ls = { 0 };
 	struct spec *sp = 0, *lsp = 0;
 	const char *ar = 0, *e, *sb, *a, *tmp, *am[7][2] = { { 0 } }, *lnf,
-		   *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0, *hf;
+		   *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0;
 	char dd[PATH_MAX], dr[1024], p[PATH_MAX], mt[PATH_MAX], db[PATH_MAX],
 		td[PATH_MAX], lg[PATH_MAX] = "", ck_buf[PATH_MAX], ax[32] = "",
 			      cur_theme[256] = "oxygen";
@@ -1573,32 +1583,36 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	}
 	EG(ar && parse_accent_spec(ar, &c.ha, c.hex, c.rgb) < 0, bad,
 	   "invalid -a '%s'", ar);
-	e = NE(root) ? root : getenv("MKD_ROOT"),
-	c.rt = copy_string(NE(e) ? e : "."),
-	sb = NE(self) ? self : getenv("MKD_SELF"),
-	I(!NE(sb) && ((SN(p, PATH_MAX, "%s/%s", c.rt, "mkd") &&
-	               !access(p, X_OK)) ||
-	              (SN(p, PATH_MAX, "%s/%s", c.rt, "build/mkd") &&
-	               !access(p, X_OK))),
-	  sb = p),
-	c.sf = copy_string(NE(sb) ? sb : "mkd"),
-	I(mkd_kde_data_dir(dd, PATH_MAX),
-	  (c.da = copy_string(dd), c.kd = pathf("%s/kde", dd),
-	   c.as = pathf("%s/assets", dd), c.ca = pathf("%s/cache", dd),
-	   c.st = 0)),
+	e = NE(root) ? root : getenv("MKD_ROOT");
+	c.rt = copy_string(NE(e) ? e : ".");
+	sb = NE(self) ? self : getenv("MKD_SELF");
+	if (!NE(sb) &&
+	    ((SN(p, PATH_MAX, "%s/%s", c.rt, "mkd") && !access(p, X_OK)) ||
+	     (SN(p, PATH_MAX, "%s/%s", c.rt, "build/mkd") &&
+	      !access(p, X_OK))))
+		sb = p;
+	c.sf = copy_string(NE(sb) ? sb : "mkd");
+	if (mkd_kde_data_dir(dd, PATH_MAX)) {
+		c.da = copy_string(dd);
+		c.kd = pathf("%s/kde", dd);
+		c.as = pathf("%s/assets", dd);
+		c.ca = pathf("%s/cache", dd);
+	}
 	c.cg = NE(settings)                 ? copy_string(settings) :
 	       mkd_config_dir(p, sizeof(p)) ? copy_string(p) :
-	                                      0,
-	I(NE(e = getenv("MKD_MENU_CONFIG")), c.pj = copy_string(e)),
-	I(c.cg && mkd_config_file(c.cg, p, sizeof(p)),
-	  c.pj = c.pj ? c.pj : copy_string(p)),
-	tmp = mkd_tmpdir(td, PATH_MAX), c.ds = pathf("%s/makde", tmp),
-	e = getenv("MKD_VENDOR_DIR"),
+	                                      0;
+	if (NE(e = getenv("MKD_MENU_CONFIG")))
+		c.pj = copy_string(e);
+	if (c.cg && mkd_config_file(c.cg, p, sizeof(p)) && !c.pj)
+		c.pj = copy_string(p);
+	tmp = mkd_tmpdir(td, PATH_MAX);
+	c.ds = pathf("%s/makde", tmp);
+	e = getenv("MKD_VENDOR_DIR");
 	c.vd = e ? (NE(e) && mkd_dir_exists(e) ? copy_string(e) : 0) :
 	           (SN(p, PATH_MAX, "%s/%s", c.rt, "vendor") &&
 	                            mkd_dir_exists(p) ?
 	                    copy_string(p) :
-	                    0),
+	                    0);
 	I(NE(c.da), (I(SN(p, PATH_MAX, "%s/%s", c.da, "kde"),
 	               mkd_vec_add_unique(&c.dirs, p)),
 	             mkd_vec_add_unique(&c.dirs, c.da)));
@@ -1753,36 +1767,11 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		     (SN(mt, PATH_MAX, "%s/%s", p, "menus.pid") && ALV(mt))))
 			am[n++][0] = "-p";
 		else if (hc(c.ds, "on/menu-bar", 0) ||
-		         hc(c.ds, "menu-bar/restore.pending", 0) ||
-		         (SN(p, PATH_MAX, "%s/%s", c.ds, "menu-bar-host") &&
-		          (hc(p, "restore.pending", 0) ||
-		           (SN(mt, PATH_MAX, "%s/%s", p, "host.pid") &&
-		            ALV(mt)) ||
-		           (SN(mt, PATH_MAX, "%s/%s", p, "menus.pid") &&
-		            ALV(mt)))))
+		         hc(c.ds, "menu-bar/restore.pending", 0))
 			am[n++][0] = "-m";
 		if (!n && ls_on &&
-		    mkd_mach_service_alive("org.makde.panel.host")) {
-			CFMessagePortRef mp = CFMessagePortCreateRemote(
-				0, CFSTR("org.makde.panel.host"));
-			CFDataRef rep = 0;
-			hf = "-p";
-			if (mp) {
-				if (!CFMessagePortSendRequest(
-					    mp, 1, 0, .2, .2,
-					    kCFRunLoopDefaultMode, &rep) &&
-				    rep) {
-					if (!memmem(CFDataGetBytePtr(rep),
-					            (size_t)CFDataGetLength(
-							    rep),
-					            "nativeDock=", 11))
-						hf = "-m";
-					CFRelease(rep);
-				}
-				CFRelease(mp);
-			}
-			am[n++][0] = hf;
-		}
+		    mkd_mach_service_alive("org.makde.panel.host"))
+			am[n++][0] = "-p";
 		for (ix = 0; ix < 4; ix++)
 			I(SN(p, PATH_MAX, "on/%s-%s",
 			     ix < 3 ? "dock" : "finder", mk4[ix]) &&
@@ -1850,8 +1839,16 @@ sw_out:
 	spec_free(sp);
 	free(cdir);
 done:
-	for (i = 0; i < 12; i++)
-		free((&c.rt)[i]);
+	free(c.rt);
+	free(c.sf);
+	free(c.da);
+	free(c.kd);
+	free(c.as);
+	free(c.ca);
+	free(c.cg);
+	free(c.pj);
+	free(c.ds);
+	free(c.vd);
 	vfree(&c.dirs);
 bad:
 	return mkd_sb_free(&nm), rc;

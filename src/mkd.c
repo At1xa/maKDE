@@ -26,10 +26,12 @@
 #include "config.h"
 #include "diag.h"
 #include "digest.h"
+#include "dock/call.h"
 #include "menubar/skylight-build.h"
 #include "util.h"
 #include "command.h"
 #include "kde-core.h"
+#include "mkd-style.h"
 #include "panel/process.h"
 #include "process.h"
 #include "report.h"
@@ -100,13 +102,8 @@
                  (s))
 #define FL(l, t, v) \
         for (l = t ? strtok_r(t, "\n", &v) : 0; l; l = strtok_r(0, "\n", &v))
-#define title(s)                                 \
-        copy_string(fm(s)          ? fm(s)->tt : \
-                    S(s, "dock")   ? "Dock" :    \
-                    S(s, "finder") ? "Finder" :  \
-                                     (s))
 #define PVV(a, c, x, m, y)                                                 \
-        (vpush(a, "env"), vpushf(a, "MKD_MENU_CONFIG=%s", c),             \
+        (vpush(a, "env"), vpushf(a, "MKD_MENU_CONFIG=%s", c),              \
          W(x, vpush(a, x)), vpushf(a, "%s/build/%s", root, "panel-items"), \
          VP(a, m, root), W(y, vpush(a, y)))
 struct bar_spec {
@@ -543,10 +540,17 @@ smb(struct mb_scan *s, int wws, int wcc)
 {
 	CFArrayRef ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
 	CFIndex i, n;
-	pid_t wp = wws ? mkd_process_named(WSN) : 0;
+	struct kinfo_proc *procs;
+	size_t pn = 0;
+	pid_t wp = 0;
 	memset(s, 0, sizeof(*s));
-	s->ap = mkd_user_process_named("MenuBarAgent");
-	W(wcc, s->cp = mkd_user_process_named("ControlCenter"));
+	procs = mkd_processes(&pn);
+	if (wws)
+		wp = mkd_find_proc_in(procs, pn, WSN, 0, 0);
+	s->ap = mkd_find_proc_in(procs, pn, "MenuBarAgent", 3, 0);
+	if (wcc)
+		s->cp = mkd_find_proc_in(procs, pn, "ControlCenter", 3, 0);
+	free(procs);
 	I(!ws, return 0);
 	for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
@@ -687,43 +691,164 @@ dock_retired(void)
 {
 	char lp[PATH_MAX], bn[PATH_MAX], *t, *sp, *out = 0;
 	int ok = 0;
-	I(!dock_state ||
-	          !(t = read_text(PF(lp, "%s/%s.loaded", dock_state, DB))),
-	  return 0);
+	if (!dock_state ||
+	    !(t = read_text(PF(lp, "%s/%s.loaded", dock_state, DB))))
+		return 0;
 	if ((sp = strchr(t, ' ')) && sp[1]) {
 		sp[1 + strcspn(sp + 1, "\r\n")] = 0;
 		if (sp[1]) {
-			ok = !mkd_capture(
-				AV(PF(bn, "%s/build/%s", root, "dock-call"),
-				   sp + 1, "frames-status", ""),
-				0, 1, &out);
-			free(out);
+			if (LIVE()) {
+				CFMessagePortRef mp = mkd_dock_port(sp + 1);
+				if (mp) {
+					char *req[2] = { "frames-status", "" };
+					ok = mkd_dock_send(mp, 2, req, NULL) ==
+					     0;
+					CFRelease(mp);
+				}
+			} else {
+				ok = !mkd_capture(AV(PF(bn, "%s/build/%s",
+				                        root, "dock-call"),
+				                     sp + 1, "frames-status",
+				                     ""),
+				                  0, 1, &out);
+				free(out);
+			}
 		}
 	}
 	free(t);
 	return ok;
 }
+static CFStringRef
+cf_pref_app(const char *dom, int *owned)
+{
+	if (!dom) {
+		*owned = 0;
+		return kCFPreferencesAnyApplication;
+	}
+	*owned = 1;
+	return CFStringCreateWithCString(NULL, dom, kCFStringEncodingUTF8);
+}
 static char *
 pref_rd(const char *dom, const char *key)
 {
-	const char *dm = dom ? dom : "-g";
-	char *o = 0;
-	return mkd_capture(AV("defaults", "read", (char *)dm, (char *)key), 0,
-	                    1, &o) ?
-	               (free(o), (char *)0) :
-	               (mkd_chomp(o), o);
+	if (LIVE()) {
+		int owned = 0;
+		CFStringRef app = cf_pref_app(dom, &owned);
+		CFStringRef k = CFStringCreateWithCString(
+			NULL, key, kCFStringEncodingUTF8);
+		CFPropertyListRef v;
+		char *res = NULL;
+		if (app && k) {
+			CFPreferencesAppSynchronize(app);
+			v = CFPreferencesCopyAppValue(k, app);
+			if (v) {
+				if (CFGetTypeID(v) == CFBooleanGetTypeID()) {
+					res = copy_string(
+						CFBooleanGetValue(v) ? "1" :
+								       "0");
+				} else if (CFGetTypeID(v) ==
+				           CFStringGetTypeID()) {
+					char buf[1024];
+					if (CFStringGetCString(
+						    v, buf, sizeof(buf),
+						    kCFStringEncodingUTF8))
+						res = copy_string(buf);
+				} else if (CFGetTypeID(v) ==
+				           CFNumberGetTypeID()) {
+					long long lv = 0;
+					double dv = 0;
+					char buf[64];
+					if (CFNumberIsFloatType(v) &&
+					    CFNumberGetValue(
+						    v, kCFNumberDoubleType,
+						    &dv)) {
+						snprintf(buf, sizeof(buf),
+						         "%g", dv);
+						res = copy_string(buf);
+					} else if (
+						CFNumberGetValue(
+							v,
+							kCFNumberLongLongType,
+							&lv)) {
+						snprintf(buf, sizeof(buf),
+						         "%lld", lv);
+						res = copy_string(buf);
+					}
+				}
+				CFRelease(v);
+			}
+		}
+		if (k)
+			CFRelease(k);
+		if (owned && app)
+			CFRelease(app);
+		return res;
+	}
+	{
+		const char *dm = dom ? dom : "-g";
+		char *o = 0;
+		if (mkd_capture(
+			    AV("defaults", "read", (char *)dm, (char *)key), 0,
+			    1, &o)) {
+			free(o);
+			return NULL;
+		}
+		mkd_chomp(o);
+		return o;
+	}
 }
 static int
 pref_wr(const char *dom, const char *key, const char *tp, const char *val)
 {
-	const char *dm = dom ? dom : "-g";
-	if (!val)
-		return R0("defaults", "read", (char *)dm, (char *)key) ?
-		               0 :
-		               DF("delete", (char *)dm, (char *)key);
-	if (S(tp, "-bool") && (S(val, "1") || S(val, "0")))
-		val = *val == '1' ? "true" : "false";
-	return DF("write", (char *)dm, (char *)key, (char *)tp, (char *)val);
+	if (LIVE()) {
+		int owned = 0, rc = 0;
+		CFStringRef app = cf_pref_app(dom, &owned);
+		CFStringRef k = CFStringCreateWithCString(
+			NULL, key, kCFStringEncodingUTF8);
+		CFPropertyListRef v = NULL;
+		if (!app || !k) {
+			rc = 1;
+		} else if (!val) {
+			CFPreferencesSetAppValue(k, NULL, app);
+			if (!CFPreferencesAppSynchronize(app))
+				rc = 1;
+		} else {
+			if (S(tp, "-bool")) {
+				int b = *val == '1' ||
+				        !strcasecmp(val, "true");
+				v = b ? kCFBooleanTrue : kCFBooleanFalse;
+				CFRetain(v);
+			} else {
+				v = CFStringCreateWithCString(
+					NULL, val, kCFStringEncodingUTF8);
+			}
+			if (!v) {
+				rc = 1;
+			} else {
+				CFPreferencesSetAppValue(k, v, app);
+				if (!CFPreferencesAppSynchronize(app))
+					rc = 1;
+				CFRelease(v);
+			}
+		}
+		if (k)
+			CFRelease(k);
+		if (owned && app)
+			CFRelease(app);
+		return rc;
+	}
+	{
+		const char *dm = dom ? dom : "-g";
+		if (!val)
+			return R0("defaults", "read", (char *)dm,
+			          (char *)key) ?
+			               0 :
+			               DF("delete", (char *)dm, (char *)key);
+		if (S(tp, "-bool") && (S(val, "1") || S(val, "0")))
+			val = *val == '1' ? "true" : "false";
+		return DF("write", (char *)dm, (char *)key, (char *)tp,
+		          (char *)val);
+	}
 }
 static void
 menubar_autohide(int mode)
@@ -833,351 +958,13 @@ status_runtime_changed(const char *d)
 	free(t);
 	return chg;
 }
-static int
-jrgb(const char *v, struct kde_rgb *o)
-{
-	const char *p;
-	char *e, h[32];
-	double c[3];
-	int i;
-	if (*v == '"') {
-		for (p = ++v; *p && *p != '"' && *p != '\\'; p++)
-			;
-		return *p == '"' && (size_t)(p - v) < sizeof(h) &&
-		       (memcpy(h, v, (size_t)(p - v)), h[p - v] = 0,
-		        kde_parse_color(h, o));
-	}
-	if (*v != '[')
-		return 0;
-	for (p = v + 1, i = 0; i < 3; i++) {
-		p += strspn(p, " \t\r\n");
-		errno = 0;
-		c[i] = strtod(p, &e);
-		if (errno || e == p || !(c[i] >= 0.0 && c[i] <= 1.0))
-			return 0;
-		p = e + strspn(e, " \t\r\n");
-		if (i < 2 && *p++ != ',')
-			return 0;
-	}
-	return *p == ']' && (o->r = (int)(c[0] * 255.0 + 0.5),
-	                     o->g = (int)(c[1] * 255.0 + 0.5),
-	                     o->b = (int)(c[2] * 255.0 + 0.5), 1);
-}
-static int
-milli_clamp(double v)
-{
-	return v >= 10.0 ? 10000 : (v > 0.0 ? (int)(v * 1000.0 + 0.5) : 0);
-}
-struct mb_style_vals {
-	struct kde_rgb col[4]; /* bg, fg, accent, border */
-	int iv[5];             /* blur, noise, bgc, height, radius */
-	double dv[5];          /* opacity, con, inten, csat, sat */
-	unsigned has; /* 1=border 2=radius 4=con 8=inten 16=csat 32=sat */
-};
-static void
-apply_json_style_str(const char *raw, int allow_metrics,
-                     struct mb_style_vals *s)
-{
-	/* ty: 0=rgb 1=clamp-int 2=dbl 3=bool 4=opacityMode 5=metric-int */
-	static const struct {
-		const char *k;
-		unsigned char ty, idx, pr, fl;
-		short lo, hi;
-	} fs[] = {
-		{ "background", 0, 0, 9, 0, 0, 0 },
-		{ "bg", 0, 0, 1, 0, 0, 0 },
-		{ "text", 0, 1, 10, 0, 0, 0 },
-		{ "fg", 0, 1, 2, 0, 0, 0 },
-		{ "selection", 0, 2, 11, 0, 0, 0 },
-		{ "accent", 0, 2, 3, 0, 0, 0 },
-		{ "border", 0, 3, 0, 1, 0, 0 },
-		{ "blurStrength", 1, 0, 4, 0, 0, 15 },
-		{ "blur", 1, 0, 12, 0, 0, 15 },
-		{ "noiseStrength", 1, 1, 0, 0, 0, 14 },
-		{ "opacityMode", 4, 0, 13, 0, 0, 0 },
-		{ "opacity", 2, 0, 5, 0, 0, 1 },
-		{ "backgroundContrast", 3, 2, 0, 0, 0, 0 },
-		{ "contrast", 2, 1, 0, 4, 0, 10 },
-		{ "intensity", 2, 2, 0, 8, 0, 10 },
-		{ "contrastSaturation", 2, 3, 0, 16, 0, 10 },
-		{ "saturation", 2, 4, 0, 32, 100, 500 },
-		{ "height", 5, 3, 6, 0, 20, 64 },
-		{ "thickness", 5, 3, 14, 0, 20, 64 },
-		{ "radius", 5, 4, 0, 2, 0, 32 },
-	};
-	char *e;
-	const char *p, *ks, *v;
-	unsigned seen = 0;
-	int depth = 0, iv;
-	double x;
-	size_t i, kl;
-	I(!raw, return);
-	for (p = raw; *p; p++) {
-		I(*p == '{' || *p == '[', depth++; continue);
-		I(*p == '}' || *p == ']', W(depth > 0, depth--); continue);
-		I(*p != '"', continue);
-		for (ks = ++p; *p && *p != '"'; p++)
-			W(*p == '\\' && p[1], p++);
-		I(*p != '"', break);
-		v = p + 1 + strspn(p + 1, " \t\r\n");
-		I(depth != 1 || *v != ':', continue);
-		v += 1 + strspn(v + 1, " \t\r\n");
-		kl = (size_t)(p - ks);
-		for (i = 0; i < LEN(fs); i++)
-			I(strlen(fs[i].k) == kl && !memcmp(fs[i].k, ks, kl),
-			  break);
-		I(i == LEN(fs) || (fs[i].ty == 5 && !allow_metrics) ||
-		          (fs[i].pr >= 9 && (seen & (1U << (fs[i].pr - 8)))),
-		  continue);
-		if (!fs[i].ty) {
-			I(jrgb(v, &s->col[fs[i].idx]), s->has |= fs[i].fl,
-			  W(fs[i].pr && fs[i].pr < 9, seen |= 1U << fs[i].pr));
-		} else if (fs[i].ty == 3) {
-			W(mkd_starts(v, "true") ||
-			          (*v == '1' && !isdigit((unsigned char)v[1])),
-			  s->iv[fs[i].idx] = 1);
-			W(mkd_starts(v, "false") ||
-			          (*v == '0' && !isdigit((unsigned char)v[1])),
-			  s->iv[fs[i].idx] = 0);
-		} else if (fs[i].ty == 4) {
-			W(mkd_starts(v, "\"opaque\""), s->dv[0] = 1.0);
-			W(mkd_starts(v, "\"translucent\""), s->dv[0] = 0.70);
-			W(mkd_starts(v, "\"adaptive\""), s->dv[0] = 0.85);
-		} else if (*v == '-' || (*v >= '0' && *v <= '9')) {
-			errno = 0;
-			x = strtod(v, &e);
-			I(errno || e == v, continue);
-			W(fs[i].ty != 2 && fs[i].pr && fs[i].pr < 9,
-			  seen |= 1U << fs[i].pr);
-			iv = (int)(x + 0.5);
-			if (fs[i].ty == 1)
-				s->iv[fs[i].idx] = iv < fs[i].lo ? fs[i].lo :
-				                   iv > fs[i].hi ? fs[i].hi :
-				                                   iv;
-			else if (fs[i].ty == 2 && x >= fs[i].lo &&
-			         x <= fs[i].hi) {
-				s->dv[fs[i].idx] = x;
-				s->has |= fs[i].fl;
-				W(fs[i].pr && fs[i].pr < 9,
-				  seen |= 1U << fs[i].pr);
-			} else if (fs[i].ty == 5 &&
-			           ((fs[i].idx == 3 && !iv) ||
-			            (iv >= fs[i].lo && iv <= fs[i].hi))) {
-				s->iv[fs[i].idx] = iv;
-				s->has |= fs[i].fl;
-			}
-		}
-	}
-}
-static void
-apply_json_style(const char *path, int allow_metrics, struct mb_style_vals *s)
-{
-	char *raw = path && mkd_file_exists(path) ? read_text(path) : 0;
-	I(!raw, return);
-	apply_json_style_str(raw, allow_metrics, s);
-	free(raw);
-}
-static void
-apply_cf_style_sec(CFTypeRef obj, int allow_metrics, struct mb_style_vals *s)
-{
-	struct mkd_sb sb = { 0 };
-	if (!obj || CFGetTypeID(obj) != CFDictionaryGetTypeID())
-		return;
-	mkd_json_encode(obj, &sb, 0);
-	apply_json_style_str(sb.data, allow_metrics, s);
-	mkd_sb_free(&sb);
-}
-static int
-parse_ini_flag(const char *v)
-{
-	return v && (!strcasecmp(v, "true") || !strcasecmp(v, "on") ||
-	             !strcasecmp(v, "yes") || (v[0] >= '1' && v[0] <= '9'));
-}
-static int
-stage_menubar_assets(const char *src_dir, char *out_dir, size_t cap)
-{
-	static const char *const parts[9] = {
-		"center",  "top",      "bottom",     "left",        "right",
-		"topleft", "topright", "bottomleft", "bottomright",
-	};
-	char files[19][32];
-	char src[PATH_MAX], dst[PATH_MAX], tmp[PATH_MAX];
-	size_t i, nf = 0;
-	int have_tsv = 0;
-
-	if (!src_dir || !*src_dir ||
-	    snprintf(out_dir, cap, "/tmp/mkd-menubar-assets-%u",
-	             (unsigned)getuid()) >= (int)cap)
-		return 0;
-	if (!mkd_file_exists(PF(src, "%s/pieces.tsv", src_dir)))
-		return 0;
-	if (mkdir(out_dir, 0755) < 0 && errno != EEXIST)
-		return 0;
-	chmod(out_dir, 0755);
-	snprintf(files[nf++], sizeof(files[0]), "pieces.tsv");
-	for (i = 0; i < LEN(parts); i++) {
-		snprintf(files[nf++], sizeof(files[0]), "north-%s.png",
-		         parts[i]);
-		snprintf(files[nf++], sizeof(files[0]), "mask-north-%s.png",
-		         parts[i]);
-	}
-	for (i = 0; i < nf; i++) {
-		char buf[16384];
-		ssize_t nr;
-		int rfd, wfd, ok;
-
-		PF(src, "%s/%s", src_dir, files[i]);
-		PF(dst, "%s/%s", out_dir, files[i]);
-		if ((rfd = open(src, O_RDONLY | O_CLOEXEC)) < 0) {
-			unlink(dst);
-			continue;
-		}
-		PF(tmp, "%s/.%s.%d.tmp", out_dir, files[i], (int)getpid());
-		wfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-		           0644);
-		ok = wfd >= 0;
-		while (ok && (nr = read(rfd, buf, sizeof(buf))) != 0) {
-			if (nr < 0) {
-				if (errno == EINTR)
-					continue;
-				ok = 0;
-				break;
-			}
-			if (mkd_write_all(wfd, buf, (size_t)nr))
-				ok = 0;
-		}
-		close(rfd);
-		if (wfd >= 0)
-			ok = !close(wfd) && ok;
-		if (ok && !chmod(tmp, 0644) && !rename(tmp, dst)) {
-			if (i == 0)
-				have_tsv = 1;
-		} else if (wfd >= 0) {
-			unlink(tmp);
-		}
-	}
-	return have_tsv;
-}
-
 static void
 menu_bar_style_build(char *kawase, size_t ksz, char *style, size_t ssz)
 {
-	static const char *const cs[5][2] = {
-		{ "Colors:Window", "BackgroundNormal" },
-		{ "Colors:Window", "ForegroundNormal" },
-		{ "Colors:Selection", "BackgroundNormal" },
-		{ "Colors:Window", "DecorationFocus" },
-		{ "WM", "activeBackground" },
-	};
-	static const char *const pk[3] = { "contrast", "intensity",
-	                                   "saturation" };
-	static const double ddk[3] = { 0.45, 0.60, 1.70 },
-			    dlt[3] = { 0.30, 1.40, 1.70 };
-	struct mb_style_vals s;
-	char p[PATH_MAX], as[PATH_MAX], staged[PATH_MAX], val[PATH_MAX],
-		mcb[PATH_MAX], tname[256] = "oxygen", *raw;
-	CFMutableDictionaryRef cdoc = NULL, tdoc = NULL;
-	const char *mc = env_menu_config(mcb, sizeof(mcb));
-	int th_blur = 1, th_ce = 0, dk, cv[3] = { 1000, 1000, 1000 }, i,
-	    has_assets = 0;
-	double thc[3] = { -1.0, -1.0, -1.0 };
-	memset(&s, 0, sizeof(s));
-	s.col[0] = (struct kde_rgb){ 41, 46, 51 };
-	s.col[1] = (struct kde_rgb){ 230, 231, 232 };
-	s.col[2] = (struct kde_rgb){ 56, 102, 153 };
-	s.iv[0] = 15;
-	s.iv[1] = 5;
-	s.iv[2] = 1;
-	s.dv[0] = 0.85;
-	apply_json_style(PF(p, "%s/config/menubar.json", root), 0, &s);
-	if (settings && *settings &&
-	    mkd_config_load(settings, &cdoc, NULL, 0) > 0 && cdoc)
-		mkd_json_str(cdoc, "theme", tname, sizeof(tname));
-	if (settings && *settings &&
-	    mkd_theme_file(settings, tname, p, sizeof(p)) &&
-	    mkd_json_load_dict(p, &tdoc, NULL, 0) > 0 && tdoc) {
-		if (mkd_json_str(tdoc, "colorFile", val, sizeof(val)) &&
-		    mkd_file_exists(val) && (raw = read_text(val))) {
-			LP(i, 5,
-			   I(kde_ini_get_buf(raw, cs[i][0], cs[i][1], val,
-			                     sizeof(val)) &&
-			             kde_parse_color(val,
-			                             &s.col[i < 2 ? i : 2]) &&
-			             i >= 2,
-			     break));
-			free(raw);
-		}
-		if (mkd_json_str(tdoc, "accent", val, sizeof(val)))
-			kde_parse_color(val, &s.col[2]);
-	}
-	if (tdoc)
-		CFRelease(tdoc);
-	if (cdoc) {
-		apply_cf_style_sec(mkd_json_get(cdoc, "panel"), 0, &s);
-		apply_cf_style_sec(mkd_json_get(cdoc, "menubar"), 1, &s);
-		CFRelease(cdoc);
-	}
-	W(mc && *mc, apply_json_style(mc, 1, &s));
-	W(!mkd_asset_dir(root, PN, as, PATH_MAX),
-	  F(as, "%s/build/assets/panel", root));
-	if (mkd_file_exists(PF(p, "%s/plasmarc", as)) &&
-	    (raw = read_text(p))) {
-		W(kde_ini_get_buf(raw, "BlurBehindEffect", "enabled", val,
-		                  sizeof(val)),
-		  th_blur = parse_ini_flag(val));
-		W(kde_ini_get_buf(raw, "ContrastEffect", "enabled", val,
-		                  sizeof(val)),
-		  th_ce = parse_ini_flag(val));
-		LP(i, 3,
-		   W(kde_ini_get_buf(raw, "ContrastEffect", pk[i], val,
-		                     sizeof(val)),
-		     thc[i] = strtod(val, 0)));
-		free(raw);
-	}
-	W(!th_blur, s.iv[0] = 0);
-	has_assets = stage_menubar_assets(as, staged, sizeof(staged));
-	W(!(s.has & 1), (s.col[3].r = (s.col[0].r * 4 + s.col[1].r) / 5,
-	                 s.col[3].g = (s.col[0].g * 4 + s.col[1].g) / 5,
-	                 s.col[3].b = (s.col[0].b * 4 + s.col[1].b) / 5));
-	dk = (0.2126 * s.col[0].r + 0.7152 * s.col[0].g +
-	      0.0722 * s.col[0].b) < 127.5;
-	if ((s.has & 28) || (s.iv[2] && th_ce))
-		for (i = 0; i < 3; i++)
-			cv[i] = milli_clamp((s.has & (4U << i)) ? s.dv[i + 1] :
-			                    thc[i] >= 0.0       ? thc[i] :
-			                    dk                  ? ddk[i] :
-			                                          dlt[i]);
-	else if (s.has & 32)
-		cv[2] = milli_clamp(s.dv[4] / 100.0);
-	IF(s.iv[0] > 0,
-	   snprintf(kawase, ksz, "kawase-on %d %d %d %d %d", s.iv[0], cv[2],
-	            s.iv[1], cv[0], cv[1]),
-	   snprintf(kawase, ksz, "kawase-off"));
-	if (has_assets)
-		snprintf(style, ssz,
-		         "style-set "
-		         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
-		         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%"
-		         "02x%02x\","
-		         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":"
-		         "%.2f,"
-		         "\"assets\":\"%s\"}",
-		         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r,
-		         s.col[1].g, s.col[1].b, s.col[2].r, s.col[2].g,
-		         s.col[2].b, s.col[3].r, s.col[3].g, s.col[3].b,
-		         s.iv[3], s.iv[4], s.iv[0], s.dv[0], staged);
-	else
-		snprintf(style, ssz,
-		         "style-set "
-		         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
-		         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%"
-		         "02x%02x\","
-		         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":"
-		         "%.2f}",
-		         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r,
-		         s.col[1].g, s.col[1].b, s.col[2].r, s.col[2].g,
-		         s.col[2].b, s.col[3].r, s.col[3].g, s.col[3].b,
-		         s.iv[3], s.iv[4], s.iv[0], s.dv[0]);
+	char mcb[PATH_MAX];
+	mkd_menubar_style_build(root, settings,
+	                        env_menu_config(mcb, sizeof(mcb)), kawase, ksz,
+	                        style, ssz);
 }
 static int
 menu_bar_cmd(const char *vb)
@@ -1195,19 +982,20 @@ menu_bar_cmd(const char *vb)
 		return r;
 	}
 	if (!S(vb, "on")) {
+		static const char *const wst[2] = { "kawase-status",
+		                                    "style-status" };
 		I(is_on(PN), return puts(MBH), 0);
 		I(!is_on(MB),
 		  return menubar_poll_fn(1, 1500, 50) ?
 		                 (puts("NATV: Menu bar is native."), 0) :
 		                 (puts(ER "native menu bar is missing."), 1));
-		r = wr("style-status", &o) != 0 || !o || !strstr(o, PA) ||
+		r = wrv(2, wst, &o) != 0 || !o || !strstr(o, PA) ||
 		    strstr(o, "style native") != 0;
 		IF(o && *o, fputs(o, stdout),
 		   puts(ER "native menu-bar style status unavailable."));
 		W(o && strstr(o, "style native"),
 		  puts(ER "native menu-bar style is not active."));
 		free(o);
-		W(wr("kawase-status", 0), r = 1);
 		return r;
 	}
 	I(is_on(PN),
@@ -1242,20 +1030,40 @@ panel_bc(const char *vb)
 	  W(!r && an, puts("HALT: KDE panel off; Global Menu and status "
 	                   "runtimes retired."));
 	  return free(c), r);
-	I(!S(vb, "on"),
-	  IF(!state_alive_in(d, "host"),
-	     r |= rcm(AV(PF(p, "%s/build/%s", root, "panel-items"), ST),
-	              MKD_FD_INHERIT, MKD_FD_INHERIT) != 0,
-	     (printf(ER "%s host not running.\n", b->nm), r = 1));
-	  W(wr("outputs-status", 0) | wr("kawase-status", 0), r = 1);
-	  W(b->wd, (r |= wr("overview-status", &o) || !o || !strstr(o, PA),
-	            IF(o && *o, fputs(o, stdout),
-	               puts(ER "Overview wallpaper runtime is not loaded.")),
-	            free(o)));
-	  IF(!state_alive_in(d, "menus"),
-	     puts(PA "Global Menu watcher running."),
-	     (puts(ER "Global Menu watcher not running."), r = 1));
-	  return free(c), r);
+	if (!S(vb, "on")) {
+		static const char *const wst[3] = { "outputs-status",
+		                                    "kawase-status",
+		                                    "overview-status" };
+		int nw = b->wd ? 3 : 2;
+		if (!state_alive_in(d, "host"))
+			r |= rcm(AV(PF(p, "%s/build/%s", root, "panel-items"),
+			            ST),
+			         MKD_FD_INHERIT, MKD_FD_INHERIT) != 0;
+		else {
+			printf(ER "%s host not running.\n", b->nm);
+			r = 1;
+		}
+		if (wrv(nw, wst, b->wd ? &o : 0))
+			r = 1;
+		if (b->wd) {
+			if (!o || !strstr(o, PA))
+				r = 1;
+			if (o && *o)
+				fputs(o, stdout);
+			else
+				puts(ER "Overview wallpaper runtime is not "
+				        "loaded.");
+			free(o);
+		}
+		if (!state_alive_in(d, "menus"))
+			puts(PA "Global Menu watcher running.");
+		else {
+			puts(ER "Global Menu watcher not running.");
+			r = 1;
+		}
+		free(c);
+		return r;
+	}
 	I(is_on(MB) && menu_bar_cmd("off-quiet"), return free(c), 1);
 	for (i = 0; i < LEN(modules); i++)
 		if (modules[i].sp == 1 && is_on(modules[i].name)) {
@@ -1666,11 +1474,25 @@ window_buttons(const char *vb, int ac, char **av)
 	    "window button watcher failed");
 	  puts("Window buttons watcher started for this session."));
 	F(cl, "org.makde.windowbuttons.%d", (int)getuid());
-	vpushf((&a), "%s/build/%s", root, "dock-call");
-	VP(&a, cl, vb);
-	vpushv(&a, ac, av);
-	I((st = vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT)) == 3 ||
-	          (st && S(vb, "off")),
+	if (LIVE()) {
+		CFMessagePortRef mp = mkd_dock_port(cl);
+		if (mp) {
+			struct vec req = { 0 };
+			vpush(&req, vb);
+			vpushv(&req, ac, av);
+			st = mkd_dock_send(mp, (int)req.n, req.v, stdout);
+			CFRelease(mp);
+			vfree(&req);
+		} else {
+			st = 3;
+		}
+	} else {
+		vpushf((&a), "%s/build/%s", root, "dock-call");
+		VP(&a, cl, vb);
+		vpushv(&a, ac, av);
+		st = vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT);
+	}
+	I(st == 3 || (st && S(vb, "off")),
 	  vpushf((&a), "%s/build/%s", root, WB), VP(&a, root, vb),
 	  vpushv(&a, ac, av),
 	  st = vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT) != 0);
@@ -1687,8 +1509,19 @@ static const struct module *
 fm(const char *n)
 {
 	size_t i;
-	LP(i, LEN(modules), I(S(modules[i].name, n), return &modules[i]));
+	for (i = 0; i < LEN(modules); i++)
+		if (S(modules[i].name, n))
+			return &modules[i];
 	return 0;
+}
+static char *__attribute__((unused))
+title(const char *s)
+{
+	const struct module *m = fm(s);
+	return copy_string(m              ? m->tt :
+	                   S(s, "dock")   ? "Dock" :
+	                   S(s, "finder") ? "Finder" :
+	                                    s);
 }
 static char *
 job_file(const char *n)
@@ -2215,10 +2048,14 @@ run_all(const char *vb, const char *only)
 	I(onv && (all ? (want & ~mod_mask(FP)) : !S(only, FP)) &&
 	          ensure_default_theme(),
 	  return 1);
-	LP(i, LEN(modules),
-	   any |= IN(modules[i].name, only) && is_on(modules[i].name));
-	dr = offv && IN(PN, only) && !is_on(PN) && dock_retired();
-	any |= dr;
+	dr = 0;
+	if (offv) {
+		for (i = 0; i < LEN(modules); i++)
+			any |= IN(modules[i].name, only) &&
+			       is_on(modules[i].name);
+		dr = IN(PN, only) && !is_on(PN) && dock_retired();
+		any |= dr;
+	}
 	I((onv && (!all || want != 0)) || (offv && any),
 	  printf("Requesting administrator rights...");
 	  fflush(stdout); sa = mkd_now_ms();

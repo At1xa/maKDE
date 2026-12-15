@@ -3,7 +3,10 @@
 struct mkd_report {
 	unsigned long long peak;
 	pid_t seen[MKD_REP_MAXPROCS];
-	int nseen, header_printed, colour, verbose;
+	uint64_t seen_rss[MKD_REP_MAXPROCS];
+	pid_t cache_pid[MKD_REP_MAXPROCS];
+	uint64_t cache_rss[MKD_REP_MAXPROCS];
+	int nseen, ncache, header_printed, colour, verbose;
 };
 void mkd_report_init(struct mkd_report *);
 int mkd_report_row(struct mkd_report *, const char *, int, char *const[]);

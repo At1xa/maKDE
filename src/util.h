@@ -80,6 +80,8 @@ char *mkd_mktemp(const char *dir, const char *prefix, int is_dir);
 /* Caller frees the kernel process snapshot. Exact names select the lowest PID,
  * confirming names longer than the kernel's command field through libproc. */
 struct kinfo_proc *mkd_processes(size_t *count);
+int mkd_find_proc_in(const struct kinfo_proc *list, size_t n, const char *name,
+                     int flags, pid_t excl);
 int mkd_process_named(const char *name);
 /* A living process owned by the calling user; zero when none is found. */
 int mkd_user_process_named(const char *name);

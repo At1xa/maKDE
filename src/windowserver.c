@@ -111,7 +111,23 @@ cpr(const char *s, const char *d, mode_t m)
 static void
 stg(int oi, const char *s, char o[PATH_MAX])
 {
+	static struct {
+		char src[PATH_MAX], dst[PATH_MAX];
+		dev_t dev;
+		ino_t ino;
+		off_t size;
+		time_t mtime;
+		int valid;
+	} cache[2];
+	struct stat st;
 	char h[65];
+	if (stat(s, &st) == 0 && cache[oi].valid &&
+	    cache[oi].dev == st.st_dev && cache[oi].ino == st.st_ino &&
+	    cache[oi].size == st.st_size && cache[oi].mtime == st.st_mtime &&
+	    S(cache[oi].src, s) && access(cache[oi].dst, F_OK) == 0) {
+		SP(o, "%s", cache[oi].dst);
+		return;
+	}
 	D((mkdir(sd[oi][0], 0755) < 0 && errno != EEXIST) ||
 	          chown(sd[oi][0], 0, 0) < 0 || chmod(sd[oi][0], 0755) < 0,
 	  "install %s:", sd[oi][0]);
@@ -119,6 +135,15 @@ stg(int oi, const char *s, char o[PATH_MAX])
 	W(access(PF(o, "%s/%s-%.16s.dylib", sd[oi][0], sd[oi][1], h), F_OK) <
 	          0,
 	  cpr(s, o, 0755));
+	if (stat(s, &st) == 0) {
+		SP(cache[oi].src, "%s", s);
+		SP(cache[oi].dst, "%s", o);
+		cache[oi].dev = st.st_dev;
+		cache[oi].ino = st.st_ino;
+		cache[oi].size = st.st_size;
+		cache[oi].mtime = st.st_mtime;
+		cache[oi].valid = 1;
+	}
 }
 static void
 walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)

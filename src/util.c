@@ -579,19 +579,18 @@ mkd_processes(size_t *n)
  * pgrep -x NAME | head -1: the lowest PID called NAME. The kernel keeps the
  * first MAXCOMLEN characters; a longer name is confirmed with proc_name.
  */
-static int
-process_named(const char *name, int flags, pid_t excl)
+int
+mkd_find_proc_in(const struct kinfo_proc *list, size_t n, const char *name,
+                 int flags, pid_t excl)
 {
-	struct kinfo_proc *list;
 	char full[2 * MAXCOMLEN + 1];
 	const char *comm;
-	size_t i, n, length;
+	size_t i, length;
 	pid_t pid, best = 0;
 	uid_t uid = getuid();
-	if (!name || !*name)
+	if (!list || !name || !*name)
 		return 0;
 	length = strlen(name);
-	list = mkd_processes(&n);
 	for (i = 0; i < n; i++) {
 		pid = list[i].kp_proc.p_pid;
 		comm = list[i].kp_proc.p_comm;
@@ -607,6 +606,18 @@ process_named(const char *name, int flags, pid_t excl)
 		             !strcmp(full, name)))
 			best = pid;
 	}
+	return best;
+}
+static int
+process_named(const char *name, int flags, pid_t excl)
+{
+	struct kinfo_proc *list;
+	size_t n;
+	int best;
+	if (!name || !*name)
+		return 0;
+	list = mkd_processes(&n);
+	best = mkd_find_proc_in(list, n, name, flags, excl);
 	free(list);
 	return best;
 }
@@ -641,15 +652,25 @@ mkd_exe_pid(const char *path)
 {
 	struct kinfo_proc *ls;
 	char pb[PROC_PIDPATHINFO_MAXSIZE];
-	size_t i, n = 0;
+	const char *base, *slash;
+	size_t i, n = 0, blen;
 	pid_t best = 0, cp;
 	if (!path || !*path)
 		return 0;
+	slash = strrchr(path, '/');
+	base = slash && slash[1] ? slash + 1 : path;
+	blen = strlen(base);
 	ls = mkd_processes(&n);
 	for (i = 0; i < n; i++) {
 		cp = ls[i].kp_proc.p_pid;
-		if (cp > 0 && (!best || cp < best) &&
-		    mkd_proc_path(cp, pb, sizeof(pb)) && !strcmp(pb, path))
+		if (cp <= 0 || (best && cp >= best))
+			continue;
+		if (blen <= MAXCOMLEN ?
+		            strcmp(ls[i].kp_proc.p_comm, base) != 0 :
+		            strncmp(ls[i].kp_proc.p_comm, base, MAXCOMLEN) !=
+		                    0)
+			continue;
+		if (mkd_proc_path(cp, pb, sizeof(pb)) && !strcmp(pb, path))
 			best = cp;
 	}
 	free(ls);

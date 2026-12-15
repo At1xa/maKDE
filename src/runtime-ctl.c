@@ -340,20 +340,32 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	  goto out);
 	I(rel && (pid = wa(c, app, 1000)) <= 0, goto out);
 	for (j = 0; j < nm; j++) {
-		I(!PG(c, mp[j]),
-		  W((t = read_text(lg)), (fputs(t, stderr), free(t)));
-		  E("Could not load the %s runtime into %s; no security "
-		    "settings were changed.\n",
-		    mn[j], app);
-		  goto out);
+		if (!PG(c, mp[j])) {
+			if ((t = read_text(lg))) {
+				fputs(t, stderr);
+				free(t);
+			}
+			E("Could not load the %s runtime into %s; no security "
+			  "settings were changed.\n",
+			  mn[j], app);
+			goto out;
+		}
 		runtime_mark(ST, mn[j], pid, mp[j]);
-		snprintf(pfx, 128, "%s-", mn[j]);
-		I(!mkd_list_entries(ST, &fl, 0),
-		  LP(k, fl.n,
-		     W(mkd_starts(fl.v[k], pfx) && EN(fl.v[k], ".dylib"),
-		       (d = pathf("%s/%s", ST, fl.v[k]),
-		        W(!S(d, mdy[j]), unlink(d)), free(d))));
-		  vfree(&fl));
+	}
+	if (!mkd_list_entries(ST, &fl, 0)) {
+		for (j = 0; j < nm; j++) {
+			snprintf(pfx, 128, "%s-", mn[j]);
+			for (k = 0; k < fl.n; k++) {
+				if (mkd_starts(fl.v[k], pfx) &&
+				    EN(fl.v[k], ".dylib")) {
+					d = pathf("%s/%s", ST, fl.v[k]);
+					if (!S(d, mdy[j]))
+						unlink(d);
+					free(d);
+				}
+			}
+		}
+		vfree(&fl);
 	}
 	ok = 1;
 out:

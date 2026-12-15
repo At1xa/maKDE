@@ -89,21 +89,57 @@ kde_ini_walk(const char *ini,
 	}
 	free(buf);
 }
-static int
-get_cb(const char *g, const char *k, const char *v, void *raw)
-{
-	struct ic *c = raw;
-	return EQ(g, c->g) && EQ(k, c->k) ?
-	               (snprintf(c->o, c->n, "%s", v), c->ok = 1) :
-	               0;
-}
 int
 kde_ini_get_buf(const char *ini, const char *g, const char *k, char *o,
                 size_t n)
 {
-	struct ic c = { g, k, o, n, 0 };
-	kde_ini_walk(ini, get_cb, &c);
-	return c.ok;
+	const char *p = ini, *grp = "", *nl, *s, *eq, *rb, *ke, *vs;
+	size_t gl = 0, want_gl, want_kl, ll, kl, vl;
+	if (!ini || !g || !k || !o || !n)
+		return 0;
+	want_gl = strlen(g);
+	want_kl = strlen(k);
+	while (*p) {
+		nl = strpbrk(p, "\r\n");
+		ll = nl ? (size_t)(nl - p) : strlen(p);
+		if ((ll = mkd_trim_span(p, ll, &s)) && *s != '#' &&
+		    *s != ';') {
+			if (*s == '[') {
+				rb = memchr(s, ']', ll);
+				if (rb && rb > s) {
+					const char *r2 = rb;
+					while (r2 + 1 < s + ll &&
+					       (rb = memchr(
+							r2 + 1, ']',
+							(size_t)(s + ll -
+							         (r2 + 1)))))
+						r2 = rb;
+					grp = s + 1;
+					gl = (size_t)(r2 - grp);
+				}
+			} else if (gl == want_gl &&
+			           (!gl || !memcmp(grp, g, gl)) &&
+			           (eq = memchr(s, '=', ll))) {
+				ke = eq;
+				while (ke > s && isspace(UC(ke[-1])))
+					ke--;
+				kl = (size_t)(ke - s);
+				if (kl == want_kl && !memcmp(s, k, kl)) {
+					vs = eq + 1;
+					while (vs < s + ll && isspace(UC(*vs)))
+						vs++;
+					vl = (size_t)(s + ll - vs);
+					if (vl >= n)
+						vl = n - 1;
+					memcpy(o, vs, vl);
+					o[vl] = '\0';
+					return 1;
+				}
+			}
+		}
+		p = nl ? nl + 1 : p + strlen(p);
+	}
+	return 0;
 }
 int
 kde_ini_get(const char *p, const char *g, const char *k, char *o, size_t n)
