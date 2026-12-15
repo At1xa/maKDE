@@ -10,88 +10,100 @@
 #include <unistd.h>
 #include "status-owners.h"
 #include "util.h"
-#define W(c, x) ((c) ? (void)(x) : (void)0)
-#define E(...) fprintf(stderr, __VA_ARGS__)
-#define I(c, ...)            \
-        if (c) {             \
-                __VA_ARGS__; \
-        }
-#define LP(i, n, ...)                     \
-        for ((i) = 0; (i) < (n); (i)++) { \
-                __VA_ARGS__;              \
-        }
+
 static int (*owners_path_fn)(pid_t, char *, size_t) = mkd_proc_path;
+
 static void
 owners_add(pid_t **p, size_t *n, size_t *c, pid_t x)
 {
 	size_t i;
+
 	for (i = 0; i < *n && (*p)[i] < x; i++)
 		;
-	I(i < *n && (*p)[i] == x, return);
-	W(*n == *c,
-	  (*c = *c ? *c * 2 : 16, *p = erealloc(*p, *c * sizeof(**p))));
+	if (i < *n && (*p)[i] == x)
+		return;
+	if (*n == *c) {
+		*c = *c ? *c * 2 : 16;
+		*p = erealloc(*p, *c * sizeof(**p));
+	}
 	memmove(*p + i + 1, *p + i, (*n - i) * sizeof(**p));
-	(*p)[i] = x, (*n)++;
+	(*p)[i] = x;
+	(*n)++;
 }
+
 static size_t
-owners_parse(const char *t, int al, pid_t **out)
+owners_parse(const char *t, int alive_only, pid_t **out)
 {
 	pid_t *p = 0;
 	size_t n = 0, c = 0;
 	const char *s, *e;
 	char *q;
 	long v;
+
 	for (; t && *t; t = *e ? e + 1 : e) {
 		e = t + strcspn(t, "\n");
 		if (!mkd_trim_span(t, (size_t)(e - t), &s) || *s < '0' ||
 		    *s > '9')
 			continue;
-		for (errno = 0, v = strtol(s, &q, 10);
-		     q < e && strchr(" \t\r", *q); q++)
-			;
+		errno = 0;
+		v = strtol(s, &q, 10);
+		while (q < e && strchr(" \t\r", *q))
+			q++;
 		if (q != e || errno || v <= 0 || v > INT_MAX ||
-		    (al && kill((pid_t)v, 0)))
+		    (alive_only && kill((pid_t)v, 0)))
 			continue;
 		owners_add(&p, &n, &c, (pid_t)v);
 	}
 	*out = p;
 	return n;
 }
+
 static pid_t
-sp(const char *lp, int ac, char *const *av, const char *vb, const char *fl,
-   size_t np, const pid_t *ps)
+spawn_owner_ctl(const char *log_path, int ac, char *const *av,
+                const char *verb, const char *flag, size_t np, const pid_t *ps)
 {
 	struct vec a = { 0 };
 	size_t i;
-	int f = lp && *lp ? open(lp, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
-	                         0644) :
-	                    -2;
+	int fd = -2;
 	pid_t p;
-	I(f == -1, return -1);
+
+	if (log_path && *log_path) {
+		fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+		          0644);
+		if (fd == -1)
+			return -1;
+	}
 	vpushv(&a, ac, (char **)av);
-	mkd_vpushm(&a, vb, fl, NULL);
-	LP(i, np, vpushf(&a, "%d", (int)ps[i]));
-	p = mkd_spawn(vargv(&a), f < 0 ? MKD_FD_INHERIT : f, f < 0 ? 1 : f,
-	               0);
+	mkd_vpushm(&a, verb, flag, NULL);
+	for (i = 0; i < np; i++)
+		vpushf(&a, "%d", (int)ps[i]);
+	p = mkd_spawn(vargv(&a), fd < 0 ? MKD_FD_INHERIT : fd, fd < 0 ? 1 : fd,
+	              0);
 	vfree(&a);
-	W(f >= 0, close(f));
+	if (fd >= 0)
+		close(fd);
 	return p;
 }
+
 int
 mkd_status_owners_apply(const char *tl, const char *cf, const char *rec,
-                         const char *log, int ac, char *const *av)
+                        const char *log, int ac, char *const *av)
 {
 	const char *c = cf && *cf ? cf : getenv("MKD_STATUS_OWNERS_FILE");
-	char *t = c && *c ? read_text(c) : 0, *old = read_text(rec),
-	     p[PATH_MAX], *ta[3] = { (char *)tl, "--status-owners", 0 };
+	char *t = c && *c ? read_text(c) : 0;
+	char *old = read_text(rec);
+	char p[PATH_MAX];
+	char *ta[3] = { (char *)tl, "--status-owners", 0 };
 	pid_t *ps = 0, *op = 0, ch;
 	size_t n, no, cap, i, k = 0, l;
 	FILE *f;
 	int st, rc;
+
 	if (!t && (st = mkd_capture(ta, 0, 0, &t))) {
-		E("status-owners: %s could not list status owners "
-		  "(status %d)\n",
-		  tl, st);
+		fprintf(stderr,
+		        "status-owners: %s could not list status owners "
+		        "(status %d)\n",
+		        tl, st);
 		free(old);
 		free(t);
 		return 1;
@@ -101,62 +113,84 @@ mkd_status_owners_apply(const char *tl, const char *cf, const char *rec,
 	cap = n;
 	no = owners_parse(old, 1, &op);
 	free(old);
-	LP(i, no, owners_add(&ps, &n, &cap, op[i]));
+	for (i = 0; i < no; i++)
+		owners_add(&ps, &n, &cap, op[i]);
 	free(op);
-	for (i = 0; i < n; i++)
+	for (i = 0; i < n; i++) {
 		if (owners_path_fn(ps[i], p, PATH_MAX) && *p &&
 		    !strstr(p, "WindowServer") && !strstr(p, ".appex/") &&
 		    ((l = strlen(p)) < 12 ||
 		     strcmp(p + l - 12, "/panel-items")))
 			ps[k++] = ps[i];
-	I(!k, return free(ps), 0);
-	st = !(f = fopen(rec, "w"));
-	LP(i, st ? 0 : k, fprintf(f, "%d\n", (int)ps[i]));
-	W(f, st = ferror(f) || fclose(f));
+	}
+	if (!k) {
+		free(ps);
+		return 0;
+	}
+	f = fopen(rec, "w");
+	st = !f;
+	if (f) {
+		for (i = 0; i < k; i++)
+			fprintf(f, "%d\n", (int)ps[i]);
+		st = ferror(f) || fclose(f);
+	}
 	if (st) {
-		E("status-owners: cannot write %s: %s\n", rec,
-		  strerror(errno));
+		fprintf(stderr, "status-owners: cannot write %s: %s\n", rec,
+		        strerror(errno));
 		free(ps);
 		return 1;
 	}
-	ch = sp(log, ac, av, "on", "--pids", k, ps);
+	ch = spawn_owner_ctl(log, ac, av, "on", "--pids", k, ps);
 	rc = !(ch > 0 && !mkd_wait(ch, 0));
-	W(rc, E("ERROR: status owner batch failed (see %s)\n", log));
+	if (rc)
+		fprintf(stderr, "ERROR: status owner batch failed (see %s)\n",
+		        log);
 	free(ps);
 	return rc;
 }
+
 static int
-each(const char *rec, const char *log, const char *vb, int d, int batch,
-     int ac, char *const *av)
+each_owner(const char *rec, const char *log, const char *verb,
+           int require_active, int batch, int ac, char *const *av)
 {
 	char *t = read_text(rec);
 	pid_t *p = 0, *ch, one;
 	size_t n = owners_parse(t, 1, &p), i, nf = 0;
+
 	free(t);
-	I(d && !n, return puts("ERROR: no active status owners."), free(p), 1);
+	if (require_active && !n) {
+		puts("ERROR: no active status owners.");
+		free(p);
+		return 1;
+	}
 	if (!n) {
 		free(p);
 		return 0;
 	}
 	if (batch) {
-		one = sp(log, ac, av, vb, n == 1 ? "--pid" : "--pids", n, p);
+		one = spawn_owner_ctl(log, ac, av, verb,
+		                      n == 1 ? "--pid" : "--pids", n, p);
 		free(p);
 		return !(one > 0 && !mkd_wait(one, 0));
 	}
 	ch = ecalloc(n, sizeof(*ch));
-	LP(i, n, ch[i] = sp(log, ac, av, vb, "--pid", 1, &p[i]));
-	LP(i, n, nf += !(ch[i] > 0 && !mkd_wait(ch[i], 0)));
+	for (i = 0; i < n; i++)
+		ch[i] = spawn_owner_ctl(log, ac, av, verb, "--pid", 1, &p[i]);
+	for (i = 0; i < n; i++)
+		nf += !(ch[i] > 0 && !mkd_wait(ch[i], 0));
 	free(ch);
 	free(p);
 	return nf != 0;
 }
+
 int
 mkd_status_owners_restore(const char *r, const char *l, int c, char *const *v)
 {
-	return each(r, l, "off", 0, 1, c, v);
+	return each_owner(r, l, "off", 0, 1, c, v);
 }
+
 int
 mkd_status_owners_status(const char *r, const char *l, int c, char *const *v)
 {
-	return each(r, l, "status", 1, 0, c, v);
+	return each_owner(r, l, "status", 1, 0, c, v);
 }
