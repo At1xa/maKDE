@@ -149,32 +149,63 @@ fixture(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (!strcmp(argv[1], "prepare")) {
+	if (!strcmp(argv[1], "prepare") || !strcmp(argv[1], "prepare-batch")) {
 		int is_app = !strcmp(name, "appicon-core");
-		const char *target = is_app ? argv[2] : argv[5];
-		const char *image = is_app ? argv[3] : argv[2];
-		const char *dir = is_app ? argv[4] : argv[3];
-		const char *base = strrchr(image, '/');
-		char parent[PATH_MAX], bef[65], aft[65], uaft[65], uid[44];
+		int batch = !strcmp(argv[1], "prepare-batch");
+		int count = batch ? (argc - 2) / 4 : 1;
+		int k;
 
-		CHECK(argc == 6 && !strcmp(argv[is_app ? 5 : 4], "match"));
-		if (last_stage && *last_stage) {
-			snprintf(parent, sizeof(parent), "%s", dir);
-			if (mkd_parent_dir(parent))
-				test_write_text(last_stage, parent);
+		if (batch)
+			CHECK(argc >= 6 && ((argc - 2) % 4) == 0);
+		else
+			CHECK(argc == 6 &&
+			      !strcmp(argv[is_app ? 5 : 4], "match"));
+		for (k = 0; k < count; k++) {
+			const char *target = batch  ? argv[2 + k * 4] :
+			                     is_app ? argv[2] :
+			                              argv[5];
+			const char *image = batch  ? argv[2 + k * 4 + 1] :
+			                    is_app ? argv[3] :
+			                             argv[2];
+			const char *dir = batch  ? argv[2 + k * 4 + 2] :
+			                  is_app ? argv[4] :
+			                           argv[3];
+			const char *mode = batch  ? argv[2 + k * 4 + 3] :
+			                   is_app ? argv[5] :
+			                            argv[4];
+			const char *base = strrchr(image, '/');
+			char parent[PATH_MAX], bef[65], aft[65], uaft[65],
+				uid[44];
+
+			CHECK(!strcmp(mode, "match"));
+			if (batch && strstr(target, "fail-me")) {
+				printf("FAIL\t%d\n", k);
+				fflush(stdout);
+				continue;
+			}
+			if (last_stage && *last_stage) {
+				snprintf(parent, sizeof(parent), "%s", dir);
+				if (mkd_parent_dir(parent))
+					test_write_text(last_stage, parent);
+			}
+			body = is_app ? pathf("app:%s", target) :
+			                copy_string(target);
+			test_write_textf(dir, "target.txt", body);
+			free(body);
+			hex64("before", bef);
+			hex64(base && base[1] ? base + 1 : image, aft);
+			hex64(target, uaft);
+			uuid_for(target, uid);
+			body = pathf("00000000-0000-0000-0000-000000000000."
+			             "isdata\t%s\t%s\n%s\t%s\t%s\n",
+			             bef, aft, uid, bef, uaft);
+			test_write_textf(dir, "manifest.tsv", body);
+			free(body);
+			if (batch) {
+				printf("OK\t%d\n", k);
+				fflush(stdout);
+			}
 		}
-		body = is_app ? pathf("app:%s", target) : copy_string(target);
-		test_write_textf(dir, "target.txt", body);
-		free(body);
-		hex64("before", bef);
-		hex64(base && base[1] ? base + 1 : image, aft);
-		hex64(target, uaft);
-		uuid_for(target, uid);
-		body = pathf("00000000-0000-0000-0000-000000000000.isdata\t%s"
-		             "\t%s\n%s\t%s\t%s\n",
-		             bef, aft, uid, bef, uaft);
-		test_write_textf(dir, "manifest.tsv", body);
-		free(body);
 		return 0;
 	}
 	if (!strcmp(argv[1], "forget")) {
@@ -876,6 +907,32 @@ main(int argc, char **argv)
 		free(host_tbl);
 		free(lap);
 		free(desk);
+	}
+
+	/* Batched prepare-batch sharding and partial failure isolation. */
+	{
+		long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+		size_t nplaces = (ncpu > 0 ? (size_t)ncpu : 2) * 2 + 2;
+		char *batch_tbl = pathf("%s/batch.tsv", tmp);
+		FILE *bf = fopen(batch_tbl, "w");
+		char *tr;
+		size_t k;
+
+		CHECK(bf);
+		for (k = 0; k < nplaces; k++)
+			fprintf(bf, "place\ttype:batch-%zu\tplaces/red\n", k);
+		fprintf(bf, "place\ttype:fail-me\tplaces/red\n");
+		CHECK(fclose(bf) == 0);
+		CHECK(setenv("THEME", batch_tbl, 1) == 0);
+		test_write_text(trace, "");
+		CHECK(theme_run(test_root, "apply", 0, NULL) != 0);
+		check_stage_cleaned(last_stage, tmp, data_dir);
+		tr = read_text(trace);
+		CHECK(tr && strstr(tr, "foldericon-core\tprepare-batch\t") &&
+		      strstr(tr, "foldericon-core\tapply\t"));
+		free(tr);
+		unsetenv("THEME");
+		free(batch_tbl);
 	}
 
 	test_kde_setting_resolution(tmp);

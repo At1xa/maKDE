@@ -1,3 +1,4 @@
+#include <Accelerate/Accelerate.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -39,42 +40,25 @@ mkd_icon_bitmap_read(const void *data, size_t size,
 }
 int
 mkd_icon_bitmap_rgba8(const void *data, size_t size, unsigned char *out,
-                       size_t osz)
+                      size_t osz)
 {
 	const unsigned char *src;
 	struct mkd_icon_bitmap h;
-	size_t i, ch;
-	uint16_t hf;
-	uint32_t s, e, m, bits;
-	int sh;
-	float v;
+	size_t w, ht, ch;
+	vImage_Buffer sb, db;
+
 	R0(!out || !mkd_icon_bitmap_read(data, size, &h));
-	ch = (size_t)h.width * h.scale * (size_t)h.height * h.scale * 4;
+	w = (size_t)h.width * h.scale;
+	ht = (size_t)h.height * h.scale;
+	ch = w * ht * 4;
 	R0(osz < ch);
 	src = (const unsigned char *)data + h.offset;
 	if (h.format != MKD_ICON_RGBA16F) {
 		memcpy(out, src, ch);
 		return 1;
 	}
-	for (i = 0; i < ch; i++) {
-		memcpy(&hf, src + i * 2, 2);
-		s = (uint32_t)(hf & 0x8000u) << 16;
-		e = (hf >> 10) & 31u;
-		m = hf & 0x3ffu;
-		if (!e && m) {
-			for (sh = -14; !(m & 0x400u); m <<= 1, sh--)
-				;
-			bits = s | ((uint32_t)(sh + 127) << 23) |
-			       ((m & 0x3ffu) << 13);
-		} else
-			bits = s | (m << 13) |
-			       (e == 31 ? 0x7f800000u :
-			        e       ? (e + 112) << 23 :
-			                  0);
-		memcpy(&v, &bits, 4);
-		out[i] = !(v > 0.f) ? 0 :
-		         v >= 1.f   ? 255 :
-		                      (unsigned char)(v * 255.f + .5f);
-	}
-	return 1;
+	sb = (vImage_Buffer){ (void *)src, ht, w * 4, w * 8 };
+	db = (vImage_Buffer){ out, ht, w * 4, w * 4 };
+	return vImageConvert_Planar16FtoPlanar8(&sb, &db, kvImageNoFlags) ==
+	       kvImageNoError;
 }

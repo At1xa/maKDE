@@ -70,9 +70,9 @@ dylibs: $(DYLIBS)
 build/icon-cache.o: src/icon-cache.c src/icon-cache.h src/icon-bitmap.h src/asset-path.h src/digest.h src/image.h src/kde-core.h src/objc.h src/util.h | build
 	$(C99S) -c src/icon-cache.c -o $@
 build/appicon-core: src/appicon.c src/icon-cache.h src/icon-bitmap.h src/image.h src/util.h build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
-	$(C99S) src/appicon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
+	$(C99S) src/appicon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -framework Accelerate -o $@
 build/foldericon-core: src/foldericon.c src/icon-cache.h src/icon-bitmap.h src/util.h build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o | build
-	$(C99S) src/foldericon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -o $@
+	$(C99S) src/foldericon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -framework Accelerate -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/menubar-ipc.h
@@ -1006,9 +1006,9 @@ build/icon-bitmap.o: src/icon-bitmap.c src/icon-bitmap.h | build
 	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -c src/icon-bitmap.c -o $@
 build/appicon-core build/foldericon-core: build/icon-bitmap.o src/icon-bitmap.h
 build/icon-bitmap-test: tests/icon-bitmap.c build/icon-bitmap.o src/icon-bitmap.h
-	$(CC) -std=c99 -O2 -Wall -Wextra tests/icon-bitmap.c build/icon-bitmap.o -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra tests/icon-bitmap.c build/icon-bitmap.o -framework Accelerate -o $@
 build/finder-contract-test: tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o src/finder/preview.h src/icon-bitmap.h src/objc.h | build
-	$(C99) tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
+	$(C99) tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o $(CACHE_LIBS) -framework Accelerate -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-finder-contract test-icon-bitmap
 build/tiling-reserve.o: src/overview/tiling-reserve.c src/overview/tiling-reserve.h src/dock/import-page.h src/inject/calls.h src/menubar/arm64-match.h src/menubar/code-page.h src/menubar/image-uuid.h | build
 	$(C99S) -fno-vectorize -c src/overview/tiling-reserve.c -o $@

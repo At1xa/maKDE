@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -311,43 +312,263 @@ query_status(void)
 	}
 	free(o);
 }
-static pid_t
-sp_ent(struct ent *e, size_t *cnt)
+struct shard {
+	int is_app;
+	size_t *items;
+	size_t nitems;
+	pid_t pid;
+	int fd;
+	char *buf;
+	size_t len, cap;
+};
+
+static void
+shard_parse_lines(struct shard *sh)
 {
-	RV(!mkd_dir_exists(e->im),
-	   (E("skip %s: missing %s\n", e->tg, e->im), cnt[1]++, 0));
-	RV(e->app && !mkd_dir_exists(e->tg),
-	   (printf("skip %s: not installed\n", e->tg), cnt[0]++, 0));
-	return e->app ?
-	               SP(-2, -1, ac, "prepare", e->tg, e->im, e->dr,
-	                  "match") :
-	               SP(-2, -1, co, "prepare", e->im, e->dr, "match", e->tg);
+	char *p = sh->buf, *nl;
+	size_t consumed;
+
+	while ((nl = memchr(p, '\n', sh->len - (size_t)(p - sh->buf)))) {
+		*nl = '\0';
+		if (mkd_starts(p, "OK\t") || mkd_starts(p, "FAIL\t")) {
+			int ok = p[0] == 'O';
+			char *end = NULL;
+			unsigned long idx =
+				strtoul(p + (ok ? 3 : 5), &end, 10);
+			if (end && *end == '\0' && idx < sh->nitems)
+				es[sh->items[idx]].rs = ok ? 0 : 1;
+		}
+		p = nl + 1;
+	}
+	consumed = (size_t)(p - sh->buf);
+	if (consumed > 0) {
+		sh->len -= consumed;
+		if (sh->len > 0)
+			memmove(sh->buf, p, sh->len);
+	}
 }
+
+static void
+shard_spawn(struct shard *sh)
+{
+	struct ent *e;
+	size_t k;
+	int pfd[2];
+	char **av;
+
+	if (sh->nitems == 1) {
+		e = &es[sh->items[0]];
+		e->rs = 1;
+		sh->fd = -1;
+		sh->pid = sh->is_app ? SP(-2, -1, ac, "prepare", e->tg, e->im,
+		                          e->dr, "match") :
+		                       SP(-2, -1, co, "prepare", e->im, e->dr,
+		                          "match", e->tg);
+		return;
+	}
+
+	if (pipe(pfd) != 0)
+		die("pipe:");
+	fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+	fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+	av = ecalloc(sh->nitems * 4 + 3, sizeof(*av));
+	av[0] = sh->is_app ? ac : co;
+	av[1] = "prepare-batch";
+	for (k = 0; k < sh->nitems; k++) {
+		e = &es[sh->items[k]];
+		e->rs = 1;
+		av[2 + k * 4] = e->tg;
+		av[2 + k * 4 + 1] = e->im;
+		av[2 + k * 4 + 2] = e->dr;
+		av[2 + k * 4 + 3] = "match";
+	}
+	sh->pid = mkd_spawn(av, pfd[1], -1, NULL);
+	close(pfd[1]);
+	free(av);
+	if (sh->pid > 0) {
+		sh->fd = pfd[0];
+	} else {
+		close(pfd[0]);
+		sh->fd = -1;
+	}
+}
+
+static void
+run_shards(struct shard *shards, size_t nshards)
+{
+	struct pollfd *pfds;
+	size_t i, open_pipes = 0;
+
+	for (i = 0; i < nshards; i++) {
+		shard_spawn(&shards[i]);
+		if (shards[i].fd >= 0)
+			open_pipes++;
+	}
+
+	if (open_pipes > 0) {
+		pfds = ecalloc(nshards, sizeof(*pfds));
+		while (open_pipes > 0) {
+			size_t nf = 0;
+			size_t map[nshards];
+			for (i = 0; i < nshards; i++) {
+				if (shards[i].fd < 0)
+					continue;
+				pfds[nf].fd = shards[i].fd;
+				pfds[nf].events = POLLIN;
+				pfds[nf].revents = 0;
+				map[nf++] = i;
+			}
+			if (poll(pfds, (nfds_t)nf, -1) < 0) {
+				if (errno == EINTR)
+					continue;
+				break;
+			}
+			for (i = 0; i < nf; i++) {
+				struct shard *sh = &shards[map[i]];
+				char tmp[4096];
+				ssize_t n;
+				if (!pfds[i].revents)
+					continue;
+				n = read(sh->fd, tmp, sizeof(tmp));
+				if (n > 0) {
+					if (sh->len + (size_t)n > sh->cap) {
+						size_t ncap =
+							sh->cap ? sh->cap * 2 :
+								  4096;
+						while (ncap <
+						       sh->len + (size_t)n)
+							ncap *= 2;
+						sh->buf = erealloc(sh->buf,
+						                   ncap);
+						sh->cap = ncap;
+					}
+					memcpy(sh->buf + sh->len, tmp,
+					       (size_t)n);
+					sh->len += (size_t)n;
+					shard_parse_lines(sh);
+				} else if (n == 0 ||
+				           (n < 0 && errno != EINTR)) {
+					close(sh->fd);
+					sh->fd = -1;
+					open_pipes--;
+				}
+			}
+		}
+		free(pfds);
+	}
+
+	for (i = 0; i < nshards; i++) {
+		int st = 0;
+		pid_t pid;
+		if (shards[i].pid <= 0)
+			continue;
+		while ((pid = waitpid(shards[i].pid, &st, 0)) < 0 &&
+		       errno == EINTR)
+			;
+		if (shards[i].nitems == 1) {
+			es[shards[i].items[0]].rs = WIFEXITED(st) ?
+			                                    WEXITSTATUS(st) :
+			                                    128 + WTERMSIG(st);
+		}
+		shards[i].pid = 0;
+	}
+}
+
 static void
 rpool(size_t *cnt)
 {
 	long nc = sysconf(_SC_NPROCESSORS_ONLN);
-	size_t i = 0, j, act = 0, lim = nc > 0 ? (size_t)nc : 1;
-	pid_t pid;
-	int s;
-	while (i < ne || act) {
-		while (act && (i == ne || act >= lim)) {
-			while ((pid = waitpid(-1, &s, 0)) < 0 &&
-			       errno == EINTR)
-				;
-			if (pid <= 0)
-				return;
-			s = WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
-			for (j = 0; j < ne; j++)
-				I(es[j].pid == pid,
-				  (es[j].rs = s, es[j].pid = 0, j = ne));
-			act--;
+	size_t lim = nc > 0 ? (size_t)nc : 1;
+	size_t *f_idx = NULL, *a_idx = NULL, nf = 0, na = 0;
+	size_t wf = 0, wa = 0, nshards, i;
+	struct shard *shards;
+
+	if (!ne)
+		return;
+	f_idx = ecalloc(ne, sizeof(*f_idx));
+	a_idx = ecalloc(ne, sizeof(*a_idx));
+	for (i = 0; i < ne; i++) {
+		es[i].rs = -1;
+		es[i].pid = 0;
+		if (!mkd_dir_exists(es[i].im)) {
+			E("skip %s: missing %s\n", es[i].tg, es[i].im);
+			cnt[1]++;
+			continue;
 		}
-		I(i < ne, (es[i].rs = -1, es[i].pid = 0,
-		           I((pid = sp_ent(&es[i], cnt)) > 0,
-		             (es[i].pid = pid, act++)),
-		           i++));
+		if (es[i].app && !mkd_dir_exists(es[i].tg)) {
+			printf("skip %s: not installed\n", es[i].tg);
+			cnt[0]++;
+			continue;
+		}
+		if (es[i].app)
+			a_idx[na++] = i;
+		else
+			f_idx[nf++] = i;
 	}
+
+	if (nf == 0 && na == 0) {
+		free(f_idx);
+		free(a_idx);
+		return;
+	}
+	if (nf > 0 && na > 0) {
+		if (lim == 1) {
+			wf = 1;
+			wa = 1;
+		} else {
+			wf = (nf * lim + (nf + na) / 2) / (nf + na);
+			if (wf < 1)
+				wf = 1;
+			if (wf > nf)
+				wf = nf;
+			if (wf > lim - 1)
+				wf = lim - 1;
+			wa = lim - wf;
+			if (wa > na)
+				wa = na;
+		}
+	} else if (nf > 0) {
+		wf = nf < lim ? nf : lim;
+	} else {
+		wa = na < lim ? na : lim;
+	}
+
+	nshards = wf + wa;
+	shards = ecalloc(nshards, sizeof(*shards));
+	for (i = 0; i < wf; i++) {
+		shards[i].is_app = 0;
+		shards[i].fd = -1;
+		shards[i].items = ecalloc((nf + wf - 1) / wf, sizeof(size_t));
+	}
+	for (i = 0; i < nf; i++) {
+		struct shard *sh = &shards[i % wf];
+		sh->items[sh->nitems++] = f_idx[i];
+	}
+	for (i = 0; i < wa; i++) {
+		shards[wf + i].is_app = 1;
+		shards[wf + i].fd = -1;
+		shards[wf + i].items =
+			ecalloc((na + wa - 1) / wa, sizeof(size_t));
+	}
+	for (i = 0; i < na; i++) {
+		struct shard *sh = &shards[wf + (i % wa)];
+		sh->items[sh->nitems++] = a_idx[i];
+	}
+
+	if (lim == 1 && nshards == 2) {
+		run_shards(&shards[0], 1);
+		run_shards(&shards[1], 1);
+	} else {
+		run_shards(shards, nshards);
+	}
+
+	for (i = 0; i < nshards; i++) {
+		free(shards[i].items);
+		free(shards[i].buf);
+	}
+	free(shards);
+	free(f_idx);
+	free(a_idx);
 }
 static int
 res_sh(struct vec *pd)

@@ -1,3 +1,4 @@
+Accelerate/
 AppKit/
 ApplicationServices/
 Block.h
@@ -28,6 +29,7 @@ QuartzCore/
 sandbox.h
 servers/bootstrap.h
 zlib.h
+-framework Accelerate
 -framework AppKit
 -framework ApplicationServices
 -framework Carbon
