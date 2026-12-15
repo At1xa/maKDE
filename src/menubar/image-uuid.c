@@ -18,41 +18,10 @@ static unsigned long appkit_size;
 int
 mkd_image_uuid(const void *image, size_t size, const uint8_t expected[16])
 {
-	struct mach_header_64 header;
-	struct load_command command;
-	struct uuid_command uuid;
-	const unsigned char *cursor = image;
-	size_t remaining;
-	uint32_t i;
-	int found = 0;
+	uint8_t uuid[16];
 
-	if (!image || !expected || size < sizeof(header))
-		return 0;
-	memcpy(&header, cursor, sizeof(header));
-	if (header.magic != MH_MAGIC_64 ||
-	    header.sizeofcmds > size - sizeof(header))
-		return 0;
-	cursor += sizeof(header);
-	remaining = header.sizeofcmds;
-	for (i = 0; i < header.ncmds; i++) {
-		if (remaining < sizeof(command))
-			return 0;
-		memcpy(&command, cursor, sizeof(command));
-		if (command.cmdsize < sizeof(command) ||
-		    command.cmdsize > remaining || command.cmdsize % 8)
-			return 0;
-		if (command.cmd == LC_UUID) {
-			if (found || command.cmdsize != sizeof(uuid))
-				return 0;
-			memcpy(&uuid, cursor, sizeof(uuid));
-			if (memcmp(uuid.uuid, expected, sizeof(uuid.uuid)))
-				return 0;
-			found = 1;
-		}
-		cursor += command.cmdsize;
-		remaining -= command.cmdsize;
-	}
-	return found && !remaining;
+	return expected && mkd_macho_uuid_read(image, size, uuid) &&
+	       !memcmp(uuid, expected, sizeof(uuid));
 }
 
 int

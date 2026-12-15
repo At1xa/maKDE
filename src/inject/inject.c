@@ -490,26 +490,13 @@ static pid_t
 find_pid_excl(const char *name, pid_t old)
 {
 	struct kinfo_proc *procs;
-	char found[2 * MAXCOMLEN + 1];
-	size_t i, count = 0, nlen = strlen(name);
-	pid_t hit = 0;
+	size_t count = 0;
+	pid_t hit;
 
 	procs = mkd_processes(&count);
 	if (!procs)
 		return 0;
-	for (i = 0; i < count; i++) {
-		pid_t pid = procs[i].kp_proc.p_pid;
-		if (pid <= 0 || pid == old)
-			continue;
-		if (strncmp(procs[i].kp_proc.p_comm, name, MAXCOMLEN))
-			continue;
-		if (nlen < MAXCOMLEN ||
-		    (proc_name(pid, found, sizeof(found)) > 0 &&
-		     !strcmp(found, name))) {
-			hit = pid;
-			break;
-		}
-	}
+	hit = mkd_find_proc_in(procs, count, name, 0, old);
 	free(procs);
 	return hit;
 }

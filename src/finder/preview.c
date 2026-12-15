@@ -154,7 +154,7 @@ init_env(void)
 static uint64_t
 fnv1a(const char *s)
 {
-	uint64_t h = 1469598103934665603ULL;
+	uint64_t h = 14695981039346656037ULL;
 	for (; *s; s++)
 		h = (h ^ (unsigned char)*s) * 1099511628211ULL;
 	return h;
@@ -1432,6 +1432,21 @@ runtime_release(void)
 	Z(!mkd_folder_factory_attached(),
 	  mkd_port_unload(wg, ready_to_unload));
 }
+static int
+finder_icons_enabled(const char *cfg_dir)
+{
+	char p[PATH_MAX];
+	id data, obj, icons;
+	if (!cfg_dir || !*cfg_dir ||
+	    snprintf(p, sizeof(p), "%s/config.json", cfg_dir) >=
+	            (int)sizeof(p))
+		return 0;
+	data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, STR(p));
+	obj = mkd_json_decode(data, 0);
+	icons = mkd_kind(obj, "NSDictionary") ? mkd_get(obj, "icons") : nil;
+	return mkd_kind(icons, "NSDictionary") &&
+	       mkd_flag(mkd_get(icons, "enabled"));
+}
 static void
 handle_work(void *raw)
 {
@@ -1474,7 +1489,7 @@ handle_work(void *raw)
 		}
 		if (!__atomic_load_n(&art_ready, __ATOMIC_ACQUIRE) &&
 		    mkd_config_dir(cfg, sizeof(cfg)) &&
-		    mkd_config_icons_enabled_path(cfg) &&
+		    finder_icons_enabled(cfg) &&
 		    mkd_asset_dir(aroot, "icons", d, sizeof(d))) {
 			for (i = 0; i < NB; i++)
 				if (SN(p, "%s/places/folder/%u.png", d,

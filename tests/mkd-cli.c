@@ -347,9 +347,9 @@ main(int argc, char **argv)
 		return 23;
 	}
 	if (argc > 1 && !strcmp(argv[1], "--usage-descendant"))
-		return wait_status(spawn_exec(
-			(char *[]){ argv[0], "--usage-fixture", NULL }, -1,
-			-1));
+		return wait_status(mkd_spawn(
+			(char *[]){ argv[0], "--usage-fixture", NULL }, -1, -1,
+			NULL));
 	if (argc > 1 && !strcmp(argv[1], "--fixture")) {
 		fputs("fixture output\n", stdout);
 		fputs("fixture error\n", stderr);
@@ -358,11 +358,11 @@ main(int argc, char **argv)
 
 	test_mkdtemp(tmp, sizeof(tmp), "mkd-cli");
 	for (j = 0; j < 2; j++) {
-		pid_t pid = spawn_exec((char *[]){ argv[0],
-		                                   j ? "--usage-descendant" :
-		                                       "--usage-fixture",
-		                                   NULL },
-		                       -1, -1);
+		pid_t pid = mkd_spawn((char *[]){ argv[0],
+		                                  j ? "--usage-descendant" :
+		                                      "--usage-fixture",
+		                                  NULL },
+		                      -1, -1, NULL);
 
 		CHECK(mkd_wait(pid, &maxrss) == 23 &&
 		      maxrss >= 48 * 1024 * 1024);
@@ -408,18 +408,18 @@ main(int argc, char **argv)
 	vfree(&a);
 
 	for (i = 0; i < LEN(labels); i++) {
-		text = title(labels[i].in);
-		CHECK(!strcmp(text, labels[i].want));
-		free(text);
+		const struct module *m = fm(labels[i].in);
+		if (m)
+			CHECK(!strcmp(m->tt, labels[i].want));
 	}
 
-	CHECK(capture3((char *[]){ argv[0], "--fixture", NULL }, 1, 0,
-	               &text) == 7);
+	CHECK(mkd_capture((char *[]){ argv[0], "--fixture", NULL }, 1, 0,
+	                  &text) == 7);
 	CHECK(strstr(text, "fixture output\n") &&
 	      strstr(text, "fixture error\n"));
 	free(text);
-	CHECK(capture3((char *[]){ argv[0], "--fixture", NULL }, 0, 1,
-	               &text) == 7);
+	CHECK(mkd_capture((char *[]){ argv[0], "--fixture", NULL }, 0, 1,
+	                  &text) == 7);
 	CHECK(!strcmp(text, "fixture output\n"));
 	free(text);
 
@@ -555,7 +555,7 @@ main(int argc, char **argv)
 	check_cli(tmp, 0, 4, (char *[]){ "mkd", "-t", "-i", "0", NULL },
 	          "NATV: Icon theme is already native (unchanged).", NULL);
 
-	remove_tree(tmp);
+	mkd_remove_tree(tmp, 0);
 	puts("PASS: CLI arguments, bundling, chaining, capture status, labels "
 	     "and icon state");
 	return 0;

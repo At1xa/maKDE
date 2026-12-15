@@ -8,7 +8,6 @@
 #include "../src/digest.h"
 #include "../src/icon-cache.h"
 #include "../src/util.h"
-#include "../src/command.h"
 #include "../src/theme.h"
 
 char *argv0 = "theme-test";
@@ -127,7 +126,7 @@ fixture(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "reset-themed")) {
 		CHECK(argc == 2);
-		remove_tree(fstate);
+		mkd_remove_tree(fstate, 0);
 		mkdir_p(fstate);
 		puts("Removed 2 cache bitmaps.");
 		return 0;
@@ -141,9 +140,9 @@ fixture(int argc, char **argv)
 			partial = pathf("%s/%s.partial", fstate, slug);
 			applied = pathf("%s/%s.applied", fstate, slug);
 			printf("%s\t%s\n",
-			       file_exists(partial) ? "partial" :
-			       file_exists(applied) ? "applied" :
-			                              "none",
+			       mkd_file_exists(partial) ? "partial" :
+			       mkd_file_exists(applied) ? "applied" :
+			                                  "none",
 			       argv[i]);
 			free(partial);
 			free(applied);
@@ -232,7 +231,7 @@ fixture(int argc, char **argv)
 			slug_for(argv[i], slug, sizeof(slug));
 			ap = pathf("%s/%s.applied", fstate, slug);
 			pt = pathf("%s/%s.partial", fstate, slug);
-			if (file_exists(ap) || file_exists(pt)) {
+			if (mkd_file_exists(ap) || mkd_file_exists(pt)) {
 				uuid_for(argv[i], uid);
 				path = pathf("%s/map-%s", fstate, uid);
 				test_write_text(path, slug);
@@ -267,7 +266,7 @@ fixture(int argc, char **argv)
 	}
 	CHECK(!strcmp(argv[1], "check-size"));
 	path = pathf("%s/manifest.tsv", argv[2]);
-	CHECK(file_exists(path));
+	CHECK(mkd_file_exists(path));
 	free(path);
 	return 0;
 }
@@ -419,6 +418,78 @@ test_icon_table_resolution(const char *tmp)
 }
 
 static void
+test_kde_setting_resolution(const char *tmp)
+{
+	char home[PATH_MAX], xdg[PATH_MAX], data[PATH_MAX], path[PATH_MAX],
+		out[256];
+
+	snprintf(home, sizeof(home), "%s/rs-home", tmp);
+	snprintf(xdg, sizeof(xdg), "%s/rs-xdg", tmp);
+	snprintf(data, sizeof(data), "%s/rs-data", tmp);
+	unsetenv("MKD_THEME");
+	unsetenv("MKD_ICON_THEME");
+	unsetenv("MKD_COLOR_SCHEME");
+	unsetenv("MKD_LOOK_AND_FEEL");
+	unsetenv("MKD_CONFIG_DIR");
+	unsetenv("XDG_CONFIG_HOME");
+	CHECK(setenv("HOME", home, 1) == 0);
+	CHECK(setenv("XDG_DATA_HOME", xdg, 1) == 0);
+	CHECK(setenv("MKD_DATA_DIR", data, 1) == 0);
+
+	test_write_textf(home, ".config/makde/config.json",
+	                 "{\"theme\": \"test\"}\n");
+	test_write_textf(home, ".config/makde/themes/test.json",
+	                 "{\"lookAndFeel\":\"org.test.lnf\","
+	                 "\"plasmaTheme\":\"test-plasma\","
+	                 "\"colorScheme\":\"TestScheme\","
+	                 "\"iconTheme\":\"test-icons\"}\n");
+	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
+	                              "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "test-plasma"));
+	CHECK(mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons",
+	                              "Theme", "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "test-icons"));
+	CHECK(mkd_kde_resolve_setting("MKD_COLOR_SCHEME",
+	                              "kdeglobals][General", "ColorScheme",
+	                              "Oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "TestScheme"));
+
+	test_write_textf(xdg,
+	                 "plasma/look-and-feel/org.test.lnf/contents/defaults",
+	                 "[plasmarc][Theme]\nname=lnf-plasma\n"
+	                 "[kdeglobals][Icons]\nTheme=lnf-icons\n");
+	test_write_textf(home, ".config/makde/themes/test.json",
+	                 "{\"lookAndFeel\":\"org.test.lnf\"}\n");
+	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
+	                              "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "lnf-plasma"));
+	CHECK(mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons",
+	                              "Theme", "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "lnf-icons"));
+
+	test_write_textf(
+		data, "kde/plasma/look-and-feel/org.kde.override/contents/defaults",
+		"[plasmarc][Theme]\nname=override-plasma\n");
+	CHECK(setenv("MKD_LOOK_AND_FEEL", "org.kde.override", 1) == 0);
+	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
+	                              "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "override-plasma"));
+
+	CHECK(setenv("MKD_THEME", "env-plasma", 1) == 0);
+	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
+	                              "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "env-plasma"));
+
+	unsetenv("MKD_THEME");
+	unsetenv("MKD_LOOK_AND_FEEL");
+	snprintf(path, sizeof(path), "%s/.config/makde", home);
+	mkd_remove_tree(path, 0);
+	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
+	                              "oxygen", out, sizeof(out)));
+	CHECK(!strcmp(out, "oxygen"));
+}
+
+static void
 make_isdata(unsigned char out[40], unsigned char fill)
 {
 	uint32_t u[3] = { 5u, 4u, 1u };
@@ -489,7 +560,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	snprintf(bdir, sizeof(bdir), "%s", binary);
 	CHECK(mkd_parent_dir(bdir));
 	core = pathf("%s/foldericon-core", bdir);
-	CHECK(file_exists(core));
+	CHECK(mkd_file_exists(core));
 
 	store = pathf("%s/real-icon-store", tmp);
 	mkdir_p(store);
@@ -520,7 +591,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	                           (char *)u_tagged, (char *)u_badtag,
 	                           (char *)u_nonhex, NULL },
 	               MKD_FD_NULL, MKD_FD_NULL) == 0);
-	CHECK(!file_exists(p_tagged));
+	CHECK(!mkd_file_exists(p_tagged));
 	CHECK(file_eq_bytes(p_stock, "stock-orig", 10));
 	CHECK(file_eq_bytes(p_badtag, "short-xattr", 11));
 	CHECK(file_eq_bytes(p_nonhex, "nonhex-xattr", 12));
@@ -594,7 +665,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	/* reset-themed removes the newly tagged entry and preserves stock. */
 	CHECK(mkd_run((char *[]){ core, "reset-themed", NULL }, MKD_FD_NULL,
 	               MKD_FD_NULL) == 0);
-	CHECK(!file_exists(p_apply));
+	CHECK(!mkd_file_exists(p_apply));
 	CHECK(file_eq_bytes(p_stock, "stock-orig", 10));
 
 	unsetenv("MKD_ICON_STORE");
@@ -807,8 +878,9 @@ main(int argc, char **argv)
 		free(desk);
 	}
 
+	test_kde_setting_resolution(tmp);
 	unsetenv("MKD_THEME_TRACE");
-	remove_tree(tmp);
+	mkd_remove_tree(tmp, 0);
 	free(data_dir);
 	free(home);
 	free(xdg_cfg);

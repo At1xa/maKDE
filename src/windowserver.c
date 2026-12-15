@@ -22,16 +22,6 @@
 #define WD "/Library/Apple/usr/lib/makde"
 #define DP DEST "/panel"
 
-static const char lls[] =
-	"settings set symbols.enable-lldb-index-cache true\nsettings set "
-	"symbols.enable-external-lookup false\nsettings set target.preload-"
-	"symbols false\nsettings set target.memory-module-load-level minimal\n"
-	"process attach --pid %d\nthread select 1\nscript o=lldb."
-	"SBExpressionOptions(); o.SetTrapExceptions(False); o."
-	"SetTryAllThreads(False); o.SetTimeoutInMicroSeconds(10000000); print("
-	"lldb.frame.EvaluateExpression('((int(*)(const char*,const char*,"
-	"const char*))(void*)dlsym((void*)dlopen(\"%s\",2),\"menubar_run\"))"
-	"(\"%s\",\"%s\",\"%s\")', o))\nprocess detach\nquit\n";
 static const char *sd[2][2] = { { DEST, "runtime" }, { WD, "overview" } };
 
 char *argv0 = "mkd-windowserver";
@@ -308,48 +298,28 @@ sreq(const char *dy, const char *cmd)
 static int
 run_ws(const char *dy, const char *cmd, const char *ld)
 {
-	const char *m = getenv("MKD_INJECTOR");
 	char pid[16], log[PATH_MAX], lb[256], msg[320];
-	char tmp[] = "/tmp/poc-menubar-lldb.XXXXXX";
-	FILE *fp;
-	int fd;
 
 	if (ld && !strcmp(dy, ld) && !sreq(dy, cmd))
 		return herr(report);
 	snprintf(log, sizeof(log), "%s.log", report);
-	if (!m || !strcmp(m, "native")) {
-		snprintf(pid, sizeof(pid), "%d", (int)ws);
-		if (spio(AV(injector, pid, (char *)dy), log, 0)) {
-			rhead(log, lb, sizeof(lb));
-			snprintf(msg, sizeof(msg),
-			         "native WindowServer loading failed%s%s",
-			         *lb ? ": " : "; see the loader log.", lb);
-			return fail1(msg);
-		}
-		if (sreq(dy, cmd) < 0 &&
-		    (spio(AV(injector, "--call", "--existing", pid, (char *)dy,
-		             "mkd_menubar_rearm", "rearm"),
-		          log, 0) ||
-		     sreq(dy, cmd) < 0))
-			return fail1("WindowServer did not answer its request "
-			             "channel.");
-	} else if (!strcmp(m, "lldb")) {
-		unlink(report);
-		if ((fd = mkstemp(tmp)) < 0 || !(fp = fdopen(fd, "w")))
-			die("mkstemp:");
-		fprintf(fp, lls, (int)ws, dy, cmd, DP, report);
-		if (fclose(fp))
-			die("write %s:", tmp);
-		spio(AV("/usr/bin/xcrun", "lldb", "-x", "-b", "-s", tmp), log,
-		     0);
-		unlink(tmp);
-		chmod(log, 0644);
-	} else {
-		fail1("MKD_INJECTOR must be native or lldb.");
-		return 2;
+	snprintf(pid, sizeof(pid), "%d", (int)ws);
+	if (spio(AV(injector, pid, (char *)dy), log, 0)) {
+		rhead(log, lb, sizeof(lb));
+		snprintf(msg, sizeof(msg),
+		         "native WindowServer loading failed%s%s",
+		         *lb ? ": " : "; see the loader log.", lb);
+		return fail1(msg);
 	}
+	if (sreq(dy, cmd) < 0 &&
+	    (spio(AV(injector, "--call", "--existing", pid, (char *)dy,
+	             "mkd_menubar_rearm", "rearm"),
+	          log, 0) ||
+	     sreq(dy, cmd) < 0))
+		return fail1("WindowServer did not answer its request "
+		             "channel.");
 	if (access(report, F_OK) < 0)
-		return fail1("the runtime did not report; see the LLDB log.");
+		return fail1("the runtime did not report; see the loader log.");
 	return herr(report);
 }
 

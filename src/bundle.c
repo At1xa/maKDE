@@ -26,27 +26,6 @@
                 __VA_ARGS__; \
         }
 static int
-mkdir_p_local(const char *path)
-{
-	char b[PATH_MAX], *p;
-	struct stat st;
-	I(!path || !*path || F(b, "%s", path), return -1);
-	for (p = b + (b[0] == '/'); *p; p++) {
-		if (*p != '/')
-			continue;
-		*p = 0;
-		if (mkdir(b, 0755) < 0 &&
-		    (errno != EEXIST || stat(b, &st) < 0 ||
-		     !S_ISDIR(st.st_mode)))
-			return -1;
-		*p = '/';
-	}
-	if (mkdir(b, 0755) < 0 &&
-	    (errno != EEXIST || stat(b, &st) < 0 || !S_ISDIR(st.st_mode)))
-		return -1;
-	return 0;
-}
-static int
 rok(const char *d, const char *r, const char *h)
 {
 	char *t = mkd_dir_exists(d) ? read_text(r) : 0;
@@ -75,7 +54,7 @@ walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
 		I(F(p, "%s/%.*s", st, pl, (const char *)(r + o)), return -1);
 		if ((sl = strrchr(p, '/')) && sl != p) {
 			*sl = 0;
-			if (mkdir_p_local(p) < 0)
+			if (mkd_mkdir_p(p) < 0)
 				return -1;
 			*sl = '/';
 		}
@@ -134,7 +113,7 @@ mkd_bundle_extract(char *out, size_t size)
 	W(!rc, mkd_sha256_bytes(raw, rl, g));
 	rc = rc || !S(g, h) || walk(raw, rl, c, 0) ? -1 : 0;
 	W(!rc,
-	  (rc = mkdir_p_local(ca) < 0 ?
+	  (rc = mkd_mkdir_p(ca) < 0 ?
 	                -1 :
 	                (mkd_remove_tree(st, 0),
 	                 mkdir(st, 0755) < 0 ? -1 : walk(raw, rl, c, st))));

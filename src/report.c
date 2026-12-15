@@ -104,9 +104,20 @@ add_proc(struct rent *e, pid_t p, const char *m, int w)
 	e->w[e->k++] = w;
 }
 
+static pid_t
+report_find_proc(struct mkd_report *r, const char *name)
+{
+	if (!r->procs_loaded) {
+		r->procs = mkd_processes(&r->nprocs);
+		r->procs_loaded = 1;
+	}
+	return r->procs ? mkd_find_proc_in(r->procs, r->nprocs, name, 0, 0) :
+	                  0;
+}
+
 static void
-measure(const char *d, char *const *sp, int ns, const struct rent *pr,
-        struct rent *e)
+measure(struct mkd_report *r, const char *d, char *const *sp, int ns,
+        const struct rent *pr, struct rent *e)
 {
 	const char *m = sp[1], *l, *op, *nx, *a;
 	char *t, *o = 0, *rs = 0, *p, *q, *u, w[64], nb[33];
@@ -142,7 +153,7 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 			}
 		} else if (!strcmp(a, "app") && i + 1 < ns) {
 			t = sp[++i];
-			add_proc(e, mkd_process_named(t), t, 0);
+			add_proc(e, report_find_proc(r, t), t, 0);
 		} else if (!strcmp(a, "pidlist") && i + 1 < ns) {
 			t = read_text(sp[++i]);
 			for (p = t; p && *p; p = q) {
@@ -305,6 +316,17 @@ mkd_report_init(struct mkd_report *r)
 	r->colour = isatty(1) && !getenv("NO_COLOR");
 }
 
+void
+mkd_report_free(struct mkd_report *r)
+{
+	if (!r)
+		return;
+	free(r->procs);
+	r->procs = NULL;
+	r->nprocs = 0;
+	r->procs_loaded = 0;
+}
+
 int
 mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 {
@@ -317,7 +339,7 @@ mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 			;
 		if (n - i < 2)
 			break;
-		measure(d, av + i, n - i, np ? p : 0, &p[np]);
+		measure(r, d, av + i, n - i, np ? p : 0, &p[np]);
 		np++;
 	}
 	if (!np)
@@ -391,5 +413,6 @@ mkd_report_realtime(struct mkd_report *r, uint64_t t0)
 	megabytes(tot, mm, sizeof(mm));
 	printf("%-8s %-24s %8s %9s %9s\n", "", "realtime", el, tp, mm);
 	fflush(stdout);
+	mkd_report_free(r);
 	return 0;
 }

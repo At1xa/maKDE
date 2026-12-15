@@ -184,131 +184,10 @@ run_injector(const char *tl, int np, char *const *px, int nd, char *const *dy,
 }
 
 static int
-run_lldb(const struct rt_ctx *c, const char *app, pid_t pid, int wf, int nd,
-         char *const *dy, const char *lg)
-{
-	static const char hdr[] =
-		"settings set symbols.enable-lldb-index-cache true\nsettings "
-		"set symbols.enable-external-lookup false\nsettings set "
-		"target.preload-symbols false\nsettings set "
-		"target.memory-module-load-level minimal\n";
-	char *cp = mkd_mktemp(0, "mkd-lldb", 0), pb[32], buf[512];
-	const char *v;
-	struct pollfd pf;
-	uint64_t end, now;
-	ssize_t nr;
-	int i, ok, lp, np, pfd[2] = { -1, -1 }, lfd = -1, seen = 0, eof = 0;
-	FILE *fp;
-
-	if (!cp)
-		return 0;
-	if (!(fp = fopen(cp, "w"))) {
-		unlink(cp);
-		free(cp);
-		return 0;
-	}
-	fputs(hdr, fp);
-	if (wf)
-		fprintf(fp,
-		        "process attach --name %s --waitfor\nbreakpoint set "
-		        "-n NSApplicationMain\nprocess continue\nbreakpoint "
-		        "delete --force\n",
-		        app);
-	else
-		fprintf(fp, "process attach --pid %d\nthread select 1\n",
-		        (int)pid);
-	for (i = 0; i < nd; i++) {
-		fputs("expr -- (void*)dlopen(\"", fp);
-		for (v = dy[i]; *v; v++) {
-			if (*v == '\\' || *v == '"')
-				fputc('\\', fp);
-			fputc(*v, fp);
-		}
-		fputs("\", 2)\n", fp);
-	}
-	fputs("process detach\nquit\n", fp);
-	ok = !ferror(fp) && !fclose(fp);
-	if (!ok)
-		goto dn;
-	if (!wf || pid <= 0) {
-		ok = !run_injector("/usr/bin/xcrun", 5,
-		                   (char *[]){ "lldb", "-x", "-b", "-s", cp },
-		                   0, 0, lg, &lp);
-		if (ok)
-			mkd_wait(lp, 0);
-		goto dn;
-	}
-	if (pipe(pfd) < 0 ||
-	    (lfd = open(lg, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644)) <
-	            0 ||
-	    (lp = mkd_spawn(AV("/usr/bin/xcrun", "lldb", "-x", "-b", "-s", cp),
-	                    pfd[1], pfd[1], 0)) < 0) {
-		ok = 0;
-		goto dn;
-	}
-	close(pfd[1]);
-	pfd[1] = -1;
-	pf.fd = pfd[0];
-	pf.events = POLLIN;
-	for (end = mkd_now_ms() + 5000; !eof && (now = mkd_now_ms()) < end;) {
-		int pr = poll(&pf, 1, seen ? 150 : (int)(end - now));
-		if (pr < 0 && errno == EINTR)
-			continue;
-		if (pr <= 0)
-			break;
-		if ((nr = read(pfd[0], buf, sizeof(buf) - 1)) <= 0) {
-			eof = 1;
-			break;
-		}
-		(void)mkd_write_all(lfd, buf, (size_t)nr);
-		buf[nr] = 0;
-		seen |= strstr(buf, "attach") != 0;
-	}
-	kill(pid, SIGTERM);
-	for (end = mkd_now_ms() + 30000; !eof && (now = mkd_now_ms()) < end;) {
-		int pr = poll(&pf, 1, (int)(end - now));
-		if (pr < 0 && errno == EINTR)
-			continue;
-		if (pr <= 0)
-			break;
-		if ((nr = read(pfd[0], buf, sizeof(buf))) <= 0) {
-			eof = 1;
-			break;
-		}
-		(void)mkd_write_all(lfd, buf, (size_t)nr);
-	}
-	if (eof || mkd_exit_wait(lp, 0) > 0) {
-		mkd_wait(lp, 0);
-		goto dn;
-	}
-	kill(lp, SIGTERM);
-	mkd_wait(lp, 0);
-	mkd_run(AV("/usr/bin/open", "-b", "com.apple.finder"), MKD_FD_NULL,
-	        MKD_FD_NULL);
-	if ((np = wait_app(c, app, 1000)) > 0) {
-		snprintf(pb, sizeof(pb), "%d", (int)np);
-		run_injector(c->inject_tool, 1, (char *[]){ pb }, nd, dy, lg,
-		             0);
-	} else
-		ok = 0;
-dn:
-	if (pfd[0] >= 0)
-		close(pfd[0]);
-	if (pfd[1] >= 0)
-		close(pfd[1]);
-	if (lfd >= 0)
-		close(lfd);
-	unlink(cp);
-	free(cp);
-	return ok;
-}
-
-static int
 runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
              const char *dov, pid_t pov)
 {
 	const char *md = mi && *mi ? mi : "0";
-	const char *ij = getenv("MKD_INJECTOR");
 	const char *app = nn > 0 ? runtime_app(ns[0]) : "";
 	char **mn, **mp, **mdy, **pt, **sr, (*sm)[33], *lg = 0, *t, *d, *tm;
 	char pfx[128], pb[32], op[256];
@@ -318,12 +197,6 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 
 	if (nn <= 0)
 		return 0;
-	if (!ij || !*ij)
-		ij = "native";
-	if (strcmp(ij, "native") != 0 && strcmp(ij, "lldb") != 0) {
-		fprintf(stderr, "MKD_INJECTOR must be native or lldb.\n");
-		return 0;
-	}
 	if (strcmp(md, "wait") != 0) {
 		pid = pov > 0 ? pov : c->find_proc(app);
 		if (pid <= 0 && (!strcmp(md, "1") || !strcmp(md, "force")))
@@ -333,7 +206,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 			return 0;
 		}
 	}
-	if (!strcmp(ij, "native") && access(c->inject_tool, X_OK)) {
+	if (access(c->inject_tool, X_OK)) {
 		fprintf(stderr, "missing %s\n", c->inject_tool);
 		return 0;
 	}
@@ -397,9 +270,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	rel = !strcmp(md, "1") || !strcmp(md, "wait") || !strcmp(md, "force");
 	old = rel && !strcmp(md, "wait") ? 0 : pid;
 	rok = 0;
-	if (strcmp(ij, "native") != 0)
-		rok = run_lldb(c, app, old, rel, (int)nm, mdy, lg);
-	else if (!rel) {
+	if (!rel) {
 		snprintf(pb, sizeof(pb), "%d", (int)pid);
 		run_injector(c->inject_tool, 1, (char *[]){ pb }, (int)nm, mdy,
 		             lg, 0);

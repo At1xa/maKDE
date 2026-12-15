@@ -1790,7 +1790,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		reload_icons =
 			!sp->scheme_only && mkd_config_icons_enabled(c.cg);
 		if (n || reload_icons) {
-			struct vec renv = { 0 };
+			struct vec renv = { 0 }, rav = { 0 };
 			char *const *ep;
 			size_t ei;
 			for (ei = 0; environ && environ[ei]; ei++)
@@ -1801,28 +1801,25 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 			STEP("[5/5] Reloading active modules...");
 			snprintf(lg, PATH_MAX, "%s/mkd-theme-reload-%d.log",
 			         tmp, (int)getpid());
+			vpush(&rav, c.sf);
 			for (v = 0; v < 2; v++)
 				for (ix = 0; ix < n; ix++) {
-					char *vl = v ? "1" : "0",
-					     *a2 = (char *)am[ix][1],
-					     *av[5] = { c.sf,
-					                (char *)am[ix][0],
-					                a2 ? a2 : vl,
-					                a2 ? vl : 0, 0 };
-					if (run_cmd_logged(av, ep, lg, c.vb)) {
-						vfree(&renv);
-						EG(1, sw_out,
-						   "reload %s %d failed",
-						   av[1], (int)v);
-					}
+					vpush(&rav, am[ix][0]);
+					if (am[ix][1])
+						vpush(&rav, am[ix][1]);
+					vpush(&rav, v ? "1" : "0");
 				}
 			if (reload_icons) {
-				char *av[5] = { c.sf, "-t", "-i", "1", 0 };
-				if (run_cmd_logged(av, ep, lg, c.vb)) {
-					vfree(&renv);
-					EG(1, sw_out, "reload -t -i 1 failed");
-				}
+				vpush(&rav, "-t");
+				vpush(&rav, "-i");
+				vpush(&rav, "1");
 			}
+			if (run_cmd_logged(vargv(&rav), ep, lg, c.vb)) {
+				vfree(&rav);
+				vfree(&renv);
+				EG(1, sw_out, "reload active modules failed");
+			}
+			vfree(&rav);
 			vfree(&renv);
 			rel = 1;
 		}

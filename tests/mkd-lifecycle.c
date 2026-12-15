@@ -123,7 +123,7 @@ fixture_kill(pid_t pid, int signal)
 int
 fixture_panel_alive(const char *path)
 {
-	return file_exists(path);
+	return mkd_file_exists(path);
 }
 
 int
@@ -145,9 +145,9 @@ wait_for_file(const char *dir, const char *name)
 {
 	char *file = pathf("%s/%s", dir, name);
 	int i;
-	for (i = 0; i < 200 && !file_exists(file); i++)
+	for (i = 0; i < 200 && !mkd_file_exists(file); i++)
 		usleep(10000);
-	CHECK(file_exists(file));
+	CHECK(mkd_file_exists(file));
 	free(file);
 }
 
@@ -281,8 +281,8 @@ fixture_status_common(const char *verb, const char *rec, const char *log)
 		char *serving = pathf("%s/makde/panel/host.pid.serving",
 		                      getenv("MKD_ROOT"));
 		if (getenv("MKD_FIXTURE_HOST_DELAY"))
-			CHECK(!file_exists(host));
-		CHECK(file_exists(serving));
+			CHECK(!mkd_file_exists(host));
+		CHECK(mkd_file_exists(serving));
 		free(host);
 		free(serving);
 		if (barrier)
@@ -342,7 +342,7 @@ fixture_rt_load(const char *rt_root, const char *state, int nnames,
 	else if (getenv("MKD_FIXTURE_AGGREGATE")) {
 		char *p = pathf("%s/makde/restart-Finder", getenv("MKD_ROOT"));
 
-		CHECK(!strcmp(mode, file_exists(p) ? "force" : "1"));
+		CHECK(!strcmp(mode, mkd_file_exists(p) ? "force" : "1"));
 		free(p);
 	}
 	return 1;
@@ -458,7 +458,7 @@ fixture(int argc, char **argv)
 				msg = "PASS: native menu-bar style native "
 				      "(0/5 hooks).\n";
 			} else if (!strcmp(c, "style-status")) {
-				msg = (styled && file_exists(styled) &&
+				msg = (styled && mkd_file_exists(styled) &&
 				       !getenv("MKD_FIXTURE_STYLE_NATIVE")) ?
 				              "PASS: native menu-bar style "
 				              "active (5/5 hooks, 1 "
@@ -474,7 +474,7 @@ fixture(int argc, char **argv)
 					unlink(loaded);
 				msg = "HALT: wallpaper runtime unloaded.\n";
 			} else if (!strcmp(c, "overview-status"))
-				msg = (loaded && file_exists(loaded) &&
+				msg = (loaded && mkd_file_exists(loaded) &&
 				       !getenv("MKD_FIXTURE_OVERVIEW_HALT")) ?
 				              "PASS: wallpaper runtime "
 				              "loaded.\n" :
@@ -576,13 +576,13 @@ fixture(int argc, char **argv)
 			}
 		} else if (!strcmp(argv[1], "reset-themed")) {
 			if (istore && *istore) {
-				remove_tree(istore);
+				mkd_remove_tree(istore, 0);
 				mkdir_p(istore);
 			}
 		} else if (!strcmp(argv[1], "reset-list")) {
 			if (istore && *istore) {
 				char *p = pathf("%s/%s", istore, is_uuid);
-				if (file_exists(p))
+				if (mkd_file_exists(p))
 					printf("%s\n", is_uuid);
 				free(p);
 			}
@@ -758,7 +758,7 @@ expect_panel_on_fail(const char *tmp, const char *trace,
 	unsetenv("MKD_FIXTURE_HOST_DELAY");
 	unsetenv("MKD_FIXTURE_MENU_BARRIER");
 	if (barrier) {
-		remove_tree(barrier);
+		mkd_remove_tree(barrier, 0);
 		free(barrier);
 	}
 }
@@ -980,7 +980,7 @@ main(int argc, char **argv)
 	      panel_bc("on") == 0);
 	unsetenv("MKD_FIXTURE_HOST_DELAY");
 	unsetenv("MKD_FIXTURE_MENU_BARRIER");
-	remove_tree(path);
+	mkd_remove_tree(path, 0);
 	free(path);
 	CHECK(panel_alive("host") == 0 && panel_alive("menus") == 0 &&
 	      mkd_write_text(trace, "") == 0 && panel_bc("off") == 0);
@@ -1022,9 +1022,9 @@ main(int argc, char **argv)
 	backup = pathf("%s/finder-preferences", settings);
 	CHECK(mkd_write_text(trace, "") == 0 && !is_on("finder/preferences") &&
 	      finder_tweaks("on") == 0 && is_on("finder/preferences") &&
-	      !file_exists(backup));
+	      !mkd_file_exists(backup));
 	CHECK(mkd_write_text(trace, "") == 0 && finder_tweaks("off") == 0 &&
-	      !is_on("finder/preferences") && !file_exists(backup));
+	      !is_on("finder/preferences") && !mkd_file_exists(backup));
 	TEST_EXPECT_TRACE(
 		trace,
 		"defaults\tdelete\tcom.apple.finder\tDisableAllAnimations\n");
@@ -1221,7 +1221,7 @@ main(int argc, char **argv)
 		CHECK(!run_cli(0, "-d", "1", NULL) &&
 		      !run_cli(0, "-f", "1", NULL) &&
 		      !run_cli(0, "-b", "1", NULL));
-		CHECK(file_exists(prof) && !file_exists(repo_prof));
+		CHECK(mkd_file_exists(prof) && !mkd_file_exists(repo_prof));
 		saved_prof = read_text(prof);
 		CHECK(saved_prof && !strstr(saved_prof, "\"panel\"") &&
 		      strstr(saved_prof, "\"menu-bar\"") &&
@@ -1362,7 +1362,7 @@ main(int argc, char **argv)
 		      run_cli(1, "-m", "1", NULL) != 0 &&
 		      profile_save(mod_mask(PN)) < 0 &&
 		      module_run("menu-bar", "off", 0, NULL) == 0);
-		remove_tree(prof);
+		mkd_remove_tree(prof, 0);
 		if (geteuid()) {
 			test_write_text(prof, "{\"modules\":[\"panel\"]}\n");
 			CHECK(chmod(prof, 0000) == 0 &&
@@ -1447,7 +1447,7 @@ main(int argc, char **argv)
 		      setenv("MKD_FIXTURE_FAIL", "frames-restore", 1) == 0 &&
 		      run_panel_quiet("off") != 0);
 		path = pathf("%s/restore.pending", panel_state);
-		CHECK(file_exists(path));
+		CHECK(mkd_file_exists(path));
 		free(path);
 		unsetenv("MKD_FIXTURE_FAIL");
 		CHECK(mkd_write_text(trace, "") == 0 &&
@@ -1496,7 +1496,7 @@ main(int argc, char **argv)
 		CHECK(mkd_write_text(trace, "") == 0 &&
 		      window_buttons("on", 0, NULL) == 0);
 		CHECK(state_alive_in(dock_state, "window-buttons") == 0 &&
-		      !file_exists(legacy_plist));
+		      !mkd_file_exists(legacy_plist));
 		TEST_EXPECT_TRACE(trace, "launchctl\tbootout\t");
 		TEST_REJECT_TRACE(trace, "launchctl\tbootstrap\t");
 		CHECK(window_buttons("status", 0, NULL) == 0);
@@ -1589,7 +1589,7 @@ main(int argc, char **argv)
 			unlink(def_cfg);
 			CHECK(run_cli(1, "-f", "preferences", "1", NULL) ==
 			              0 &&
-			      file_exists(def_cfg) &&
+			      mkd_file_exists(def_cfg) &&
 			      run_cli(1, "-f", "preferences", "0", NULL) == 0);
 			CHECK(setenv("MKD_CONFIG_DIR", settings, 1) == 0);
 			free(def_cfg);
@@ -1693,7 +1693,7 @@ main(int argc, char **argv)
 			CHECK(run_cli(1, "-b", "0", NULL) == 0 &&
 			      !is_on("window-buttons"));
 			path = pathf("%s/build/assets", tmp);
-			remove_tree(path);
+			mkd_remove_tree(path, 0);
 			free(path);
 			CHECK(setenv("PATH", old_path, 1) == 0);
 			unsetenv("MKD_VENDOR_DIR");
@@ -1822,7 +1822,7 @@ main(int argc, char **argv)
 			resolved = bar_config_path(1, "panel.json");
 			CHECK(!strcmp(resolved, want_root));
 			free(resolved);
-			remove_tree(panel_config);
+			mkd_remove_tree(panel_config, 0);
 			test_write_text(
 				panel_config,
 				"{\"modules\":[\"panel\",\"finder/"
@@ -1937,7 +1937,7 @@ main(int argc, char **argv)
 				         sizeof(real_items) -
 				                 (size_t)(sl + 1 - real_items),
 				         "panel-items");
-				if (file_exists(real_items)) {
+				if (mkd_file_exists(real_items)) {
 					char *out = NULL;
 					CHECK(setenv("MKD_MENU_CONFIG", "",
 					             1) == 0);
@@ -1965,7 +1965,7 @@ main(int argc, char **argv)
 			unlink(panel_config);
 			unlink(cfg_log);
 			unlink(custom);
-			remove_tree(rel_dir);
+			mkd_remove_tree(rel_dir, 0);
 			free(prof);
 			free(cfg_log);
 			free(custom);
@@ -1978,7 +1978,7 @@ main(int argc, char **argv)
 	}
 	unsetenv("MKD_FIXTURE_TRACE");
 	unsetenv("MKD_ICON_STORE");
-	remove_tree(tmp);
+	mkd_remove_tree(tmp, 0);
 	free(istore);
 	free(backup);
 	free(trace);

@@ -249,7 +249,7 @@ build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 MKD_OBJS := build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/mkd-style.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o
-MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h src/config.h src/diag.h src/digest.h src/dock/call.h src/mkd-style.h src/report.h src/runtime-ctl.h src/status-owners.h src/theme.h src/theme-switch.h src/command.h src/util.h src/menubar/skylight-build.h src/panel/process.h $(MKD_OBJS)
+MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h src/config.h src/diag.h src/digest.h src/dock/call.h src/mkd-style.h src/report.h src/runtime-ctl.h src/status-owners.h src/theme.h src/theme-switch.h src/util.h src/menubar/skylight-build.h src/panel/process.h $(MKD_OBJS)
 MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
 build/util-host.o: src/util.c src/util.h | build
 	$(HOST_C99) -c src/util.c -o $@
@@ -257,7 +257,7 @@ build/config-host.o: src/config.c src/config.h src/util.h | build
 	$(HOST_C99) -c src/config.c -o $@
 build/config.o: src/config.c src/config.h src/util.h | build
 	$(C99S) -c src/config.c -o $@
-build/theme-host.o: src/theme.c src/theme.h src/asset-path.h src/command.h src/config.h src/util.h | build
+build/theme-host.o: src/theme.c src/theme.h src/asset-path.h src/config.h src/kde-core.h src/util.h | build
 	$(HOST_C99) -c src/theme.c -o $@
 build/process-host.o: src/panel/process.c src/panel/process.h src/panel/exit-wait.h src/util.h | build
 	$(HOST_C99) -c src/panel/process.c -o $@
@@ -267,7 +267,7 @@ build/bootstrap.o: src/inject/bootstrap.S | build
 	$(CC) -arch $(ARCH) -c src/inject/bootstrap.S -o $@
 build/bundle.o: src/bundle.c src/bundle.h src/digest.h src/util.h | build
 	$(HOST_C99) -c src/bundle.c -o $@
-build/diag.o: src/diag.c src/diag.h src/menubar/skylight-build.h src/util.h | build
+build/diag.o: src/diag.c src/diag.h src/menubar/image-uuid.h src/menubar/skylight-build.h src/util.h | build
 	$(HOST_C99) -c src/diag.c -o $@
 build/mkd-style.o: src/mkd-style.c src/mkd-style.h src/asset-path.h src/config.h src/kde-core.h src/util.h | build
 	$(HOST_C99) -c src/mkd-style.c -o $@
@@ -292,7 +292,7 @@ build/mkd-lifecycle-test: tests/mkd-lifecycle.c $(MKD_DEPS) | build
 	$(HOST_C99) tests/mkd-lifecycle.c $(MKD_OBJS) $(MKD_LIBS) -o $@
 build/mkd-elevation-test: tests/mkd-elevation.c $(MKD_DEPS) | build
 	$(HOST_C99) tests/mkd-elevation.c $(MKD_OBJS) $(MKD_LIBS) -o $@
-build/theme-test: tests/theme.c build/theme-host.o build/config-host.o src/theme.h src/config.h src/asset-path.h src/command.h build/util-host.o src/util.h build/kde-core.o | build
+build/theme-test: tests/theme.c build/theme-host.o build/config-host.o src/theme.h src/config.h src/asset-path.h build/util-host.o src/util.h build/kde-core.o | build
 	$(HOST_C99) tests/theme.c build/theme-host.o build/config-host.o build/kde-core.o build/util-host.o -framework CoreServices -framework CoreFoundation -lz -o $@
 .PHONY: test-cli test-install test-standalone-binary
 test-cli: build/mkd-cli-test build/mkd-lifecycle-test build/theme-test
@@ -528,8 +528,8 @@ build/mkd-reclaim: src/inject/reclaim-main.c build/inject.o build/bootstrap.o sr
 build/mkd-inject build/window-buttons build/style-cache-test build/menubar-bar build/menubar-status: build/inject.o build/task-port.o build/mkd-reclaim
 build/util.o: src/util.c src/util.h | build
 	$(C99S) -c src/util.c -o $@
-build/window-buttons: src/buttons/controller.c build/inject.o build/bootstrap.o src/inject/api.h src/inject/entitlements.plist build/owner-ctl.o src/menubar/owner-ctl.h build/cache-publish.o build/util.o src/panel/ready.h build/panel-ready.o | build
-	$(C99S) -fblocks -Wl,-dead_strip src/buttons/controller.c build/inject.o build/bootstrap.o build/task-port.o build/owner-ctl.o build/cache-publish.o build/util.o build/panel-ready.o -framework CoreFoundation -o $@
+build/window-buttons: src/buttons/controller.c build/inject.o build/bootstrap.o src/inject/api.h src/inject/entitlements.plist build/owner-ctl.o src/menubar/owner-ctl.h build/cache-publish.o build/config.o build/util.o src/panel/ready.h build/panel-ready.o | build
+	$(C99S) -fblocks -Wl,-dead_strip src/buttons/controller.c build/inject.o build/bootstrap.o build/task-port.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/panel-ready.o -framework CoreFoundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/preview-test: tests/preview.c src/finder/preview.c src/finder/preview.h src/asset-path.h src/digest.h src/dock/port.h src/inject/unload.h src/image.h src/objc.h src/objc-hook.h build/objc-try.o | build build/mkd-thumbnail
 	$(C99) -fexceptions tests/preview.c build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
@@ -605,17 +605,17 @@ build/native-events.o build/status.o build/status-test.o build/status-lifecycle.
 test-control-client: build/menubar-control-port-test
 	./build/menubar-control-port-test
 build/menubar-bar build/menubar-status build/style-cache-test build/menubar-control-port-test: build/menubar-ipc.o src/menubar/menubar-ipc.h
-build/menubar-bar build/menubar-status build/style-cache-test: build/owner-ctl.o build/cache-publish.o build/util.o src/menubar/owner-ctl.h
-build/owner-ctl.o: src/menubar/owner-ctl.c src/menubar/owner-ctl.h src/asset-path.h src/cache-publish.h src/digest.h src/inject/task-port.h src/process.h src/util.h
-build/owner-record-test: tests/owner-record.c build/owner-ctl.o build/cache-publish.o build/task-port.o build/util.o
-	$(C99S) tests/owner-record.c build/owner-ctl.o build/cache-publish.o build/task-port.o build/util.o -framework ApplicationServices -framework CoreFoundation -o $@
-build/style-cache-test: tests/style-cache.c src/menubar/owner-ctl.h src/cache-publish.h build/owner-ctl.o build/cache-publish.o build/task-port.o build/util.o | build
-	$(C99S) -fblocks tests/style-cache.c build/owner-ctl.o build/cache-publish.o build/task-port.o build/util.o -framework ApplicationServices -framework AppKit -lobjc -o $@
+build/menubar-bar build/menubar-status build/style-cache-test: build/owner-ctl.o build/cache-publish.o build/config.o build/util.o src/menubar/owner-ctl.h
+build/owner-ctl.o: src/menubar/owner-ctl.c src/menubar/owner-ctl.h src/asset-path.h src/cache-publish.h src/config.h src/digest.h src/inject/task-port.h src/process.h src/util.h
+build/owner-record-test: tests/owner-record.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o
+	$(C99S) tests/owner-record.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o -framework ApplicationServices -framework CoreFoundation -o $@
+build/style-cache-test: tests/style-cache.c src/menubar/owner-ctl.h src/cache-publish.h build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o | build
+	$(C99S) -fblocks tests/style-cache.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o -framework ApplicationServices -framework AppKit -lobjc -o $@
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
-build/menubar-bar: src/menubar/title-controller.c src/menubar/owner-ctl.h build/owner-ctl.o build/cache-publish.o build/util.o build/inject.o build/bootstrap.o src/inject/api.h src/inject/entitlements.plist | build
-	$(C99S) -fblocks -Wl,-dead_strip -DMKD_TITLE_MODE=0 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -o $@
+build/menubar-bar: src/menubar/title-controller.c src/menubar/owner-ctl.h build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/inject.o build/bootstrap.o src/inject/api.h src/inject/entitlements.plist | build
+	$(C99S) -fblocks -Wl,-dead_strip -DMKD_TITLE_MODE=0 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/config.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # The status runtime: C only, so its image can unload from the owner. Each
@@ -655,17 +655,17 @@ build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status-test.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
-build/menubar-status: src/menubar/title-controller.c src/menubar/owner-ctl.h build/owner-ctl.o build/cache-publish.o build/util.o build/inject.o build/bootstrap.o src/inject/api.h src/inject/task-port.h src/inject/entitlements.plist | build
-	$(C99S) -fblocks -Wl,-dead_strip -DMKD_TITLE_MODE=1 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -framework ApplicationServices -o $@
+build/menubar-status: src/menubar/title-controller.c src/menubar/owner-ctl.h build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/inject.o build/bootstrap.o src/inject/api.h src/inject/task-port.h src/inject/entitlements.plist | build
+	$(C99S) -fblocks -Wl,-dead_strip -DMKD_TITLE_MODE=1 src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/config.o build/util.o build/menubar-ipc.o build/owner-ctl.o build/panel-ready.o -framework CoreFoundation -framework ApplicationServices -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/menubar-bar-test: tests/menubar-bar.m | build
 	$(OBJC) tests/menubar-bar.m -framework AppKit -o $@
 build/status-transport.o: src/menubar/status-transport.c src/menubar/status-transport.h src/menubar/status-pixels.h src/process.h
-build/status-transport-test: tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/util.o build/task-port.o src/menubar/status-transport.h src/menubar/owner-ctl.h
-	$(C99S) -fblocks tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/util.o build/task-port.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -framework ApplicationServices -framework Foundation -lobjc -lbsm -o $@
+build/status-transport-test: tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o src/menubar/status-transport.h src/menubar/owner-ctl.h
+	$(C99S) -fblocks tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -framework ApplicationServices -framework Foundation -lobjc -lbsm -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/util.o build/task-port.o src/menubar/status-transport.h src/menubar/owner-ctl.h
-	$(OBJC) -fblocks tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/util.o build/task-port.o -framework AppKit -framework ApplicationServices -framework IOSurface -framework CoreGraphics -lbsm -o $@
+build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o src/menubar/status-transport.h src/menubar/owner-ctl.h
+	$(OBJC) -fblocks tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o -framework AppKit -framework ApplicationServices -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 .PHONY: test-status-transport-app

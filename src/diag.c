@@ -19,6 +19,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include "diag.h"
+#include "menubar/image-uuid.h"
 #include "menubar/skylight-build.h"
 #include "util.h"
 #define ROOT_PING_MAGIC 0x4D345450u
@@ -278,37 +279,7 @@ mkd_diag_format_uuid(const uint8_t u[16], char out[37])
 int
 mkd_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
 {
-	struct mach_header_64 header;
-	struct load_command cmd;
-	struct uuid_command uuid;
-	const unsigned char *cur = image;
-	uint8_t tmp[16];
-	size_t rem;
-	uint32_t i;
-	int found = 0;
-	if (!image || !out || size < sizeof(header))
-		return 0;
-	memcpy(&header, cur, sizeof(header));
-	if (header.magic != MH_MAGIC_64 ||
-	    header.sizeofcmds > size - sizeof(header))
-		return 0;
-	for (cur += sizeof(header), rem = header.sizeofcmds, i = 0;
-	     i < header.ncmds; i++, cur += cmd.cmdsize, rem -= cmd.cmdsize) {
-		if (rem < sizeof(cmd))
-			return 0;
-		memcpy(&cmd, cur, sizeof(cmd));
-		if (cmd.cmdsize < sizeof(cmd) || cmd.cmdsize > rem ||
-		    cmd.cmdsize % 8)
-			return 0;
-		if (cmd.cmd == LC_UUID) {
-			if (found || cmd.cmdsize != sizeof(uuid))
-				return 0;
-			memcpy(&uuid, cur, sizeof(uuid));
-			memcpy(tmp, uuid.uuid, sizeof(tmp));
-			found = 1;
-		}
-	}
-	return found && !rem ? (memcpy(out, tmp, sizeof(tmp)), 1) : 0;
+	return mkd_macho_uuid_read(image, size, out);
 }
 int
 mkd_diag_file_uuid(const char *path, uint8_t out[16])

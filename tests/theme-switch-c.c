@@ -792,26 +792,26 @@ test_export_cache_and_reload(const char *tmp)
 	tmp_state = pathf("%s/makde", e.tmpdir);
 	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "", NULL, NULL);
 	check_reload(&e, tmp_state, NULL, NULL, &out, &err,
-	             "-p 0\n-d background 0\n-p 1\n-d background 1\n", NULL,
+	             "-p 0 -d background 0 -p 1 -d background 1\n", NULL,
 	             "panel/restore.pending", "on/dock-background", NULL);
 	check_reload(&e, tmp_state, NULL, NULL, &out, &err,
-	             "-m 0\n-d background 0\n-d finder-icon 0\n"
-	             "-d trash-icon 0\n-f folder-previews 0\n-b 0\n"
-	             "-m 1\n-d background 1\n-d finder-icon 1\n"
-	             "-d trash-icon 1\n-f folder-previews 1\n-b 1\n",
+	             "-m 0 -d background 0 -d finder-icon 0 "
+	             "-d trash-icon 0 -f folder-previews 0 -b 0 "
+	             "-m 1 -d background 1 -d finder-icon 1 "
+	             "-d trash-icon 1 -f folder-previews 1 -b 1\n",
 	             NULL, "on/menu-bar", "on/dock-background",
 	             "on/dock-finder-icon", "on/dock-trash-icon",
 	             "on/finder-folder-previews", "on/window-buttons", NULL);
-	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-m 0\n-m 1\n",
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-m 0 -m 1\n",
 	             NULL, "menu-bar/restore.pending", NULL);
-	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-p 0\n-p 1\n",
+	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-p 0 -p 1\n",
 	             NULL, "panel/restore.pending", "on/menu-bar", NULL);
 	test_write_textf(e.cfg, "modules",
 	                 "menu-bar\ndock/background\nwindow-buttons\n");
 	check_reload(&e, tmp_state, "MKD_FAIL_RELOAD_ON", "1", &out, &err,
-	             "-m 0\n-d background 0\n-b 0\n-m 1\n",
-	             "reload -m 1 failed", "on/menu-bar", "on/dock-background",
-	             "on/window-buttons", NULL);
+	             "-m 0 -d background 0 -b 0 -m 1 -d background 1 -b 1\n",
+	             "reload active modules failed", "on/menu-bar",
+	             "on/dock-background", "on/window-buttons", NULL);
 	CHECK(file_has(e.cfg, "modules",
 	               "menu-bar\ndock/background\nwindow-buttons\n", NULL) &&
 	      getenv("MKD_NO_PROFILE") == NULL);

@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include "../asset-path.h"
 #include "../cache-publish.h"
+#include "../config.h"
 #include "../digest.h"
 #include "../inject/task-port.h"
 #include "../process.h"
@@ -47,10 +48,6 @@ struct watch_ctx {
 	mkd_owner_eligible_fn elig;
 	void (^on_app)(const struct mkd_owner_app *, int);
 	void (^on_exit)(pid_t);
-};
-struct jhit {
-	const char *ms, *me, *vs, *ve, *pcom, *ncom, *end;
-	int found, total;
 };
 char *argv0 = "mkd";
 static const char *const pdirs[3] = { NULL, "solid", "menu" };
@@ -86,7 +83,6 @@ static dispatch_source_t relief_tm;
         ((a) && CFDictionaryGetValue((a), (k)) ?  \
                  CFDictionaryGetValue((a), (k)) : \
                  ((b) ? CFDictionaryGetValue((b), (k)) : NULL))
-#define JWS(p) ((p) + strspn((p), " \t\n\r"))
 #define SFMT "%lld %lld %lld %lld %lld %lld %lld %lld %lld "
 #define DS(h, f, s)                 \
         if (!((f) = dlsym(h, (s)))) \
@@ -741,117 +737,6 @@ done:
 	mach_port_deallocate(mach_task_self(), h);
 	return kr;
 }
-/* Minimal JSON object scanner for bar.json panelAssets rewriting. */
-static const char *
-jstr(const char *p, struct mkd_sb *out)
-{
-	static const char ek[] = "nrtbf", ev[] = "\n\r\t\b\f";
-	if (*p++ != '"')
-		return NULL;
-	while (*p && *p != '"') {
-		unsigned char ch = (unsigned char)*p++;
-		if (ch < 0x20)
-			return NULL;
-		if (ch == '\\') {
-			char e = *p++;
-			const char *ep;
-			if (!e)
-				return NULL;
-			if (e == 'u') {
-				unsigned v = 0;
-				int k;
-				for (k = 0; k < 4; k++) {
-					unsigned char x = (unsigned char)p[k];
-					if (!isxdigit(x))
-						return NULL;
-					v = (v << 4) |
-					    (unsigned)((x & 15) +
-					               (x >= 'A' ? 9 : 0));
-				}
-				p += 4, ch = v < 0x80 ? (unsigned char)v : '?';
-			} else {
-				ch = (unsigned char)((ep = strchr(ek, e)) ?
-				                             ev[ep - ek] :
-				                             e);
-			}
-		}
-		if (out)
-			mkd_sb_addc(out, (char)ch);
-	}
-	return *p == '"' ? p + 1 : NULL;
-}
-static const char *
-jval(const char *p, int dep)
-{
-	char cl, *end;
-	if (dep > 32)
-		return NULL;
-	p = JWS(p);
-	if (*p == '"')
-		return jstr(p, NULL);
-	if (*p == '{' || *p == '[') {
-		cl = *p == '{' ? '}' : ']';
-		if (*(p = JWS(p + 1)) == cl)
-			return p + 1;
-		for (;;) {
-			if ((cl == '}' && (!(p = jstr(p, NULL)) ||
-			                   *(p = JWS(p)) != ':' || !(p++))) ||
-			    !(p = jval(p, dep + 1)))
-				return NULL;
-			if (*(p = JWS(p)) == cl)
-				return p + 1;
-			if (*p != ',')
-				return NULL;
-			p = JWS(p + 1);
-		}
-	}
-	if (!strncmp(p, "true", 4) || !strncmp(p, "null", 4))
-		return p + 4;
-	if (!strncmp(p, "false", 5))
-		return p + 5;
-	return *p == '-' || isdigit((unsigned char)*p) ?
-	               (strtod(p, &end), end > p ? end : NULL) :
-	               NULL;
-}
-static int
-jfind_key(const char *src, const char *key, struct jhit *h)
-{
-	const char *p = JWS(src), *lc = NULL;
-	memset(h, 0, sizeof(*h));
-	if (*p != '{')
-		return 0;
-	if (*(p = JWS(p + 1)) == '}') {
-		h->end = p;
-		return !*JWS(p + 1);
-	}
-	for (;;) {
-		struct mkd_sb kb = { 0 };
-		const char *ms = p, *vs, *ve, *nx;
-		int match;
-		if (!(p = jstr(p, &kb))) {
-			mkd_sb_free(&kb);
-			return 0;
-		}
-		match = kb.data && !strcmp(kb.data, key);
-		mkd_sb_free(&kb);
-		if (*(p = JWS(p)) != ':' || !(ve = jval(vs = JWS(p + 1), 1)))
-			return 0;
-		nx = JWS(ve);
-		h->total++;
-		if (match)
-			*h = (struct jhit){ ms,     ve, vs,
-			                    ve,     lc, *nx == ',' ? nx : NULL,
-			                    h->end, 1,  h->total };
-		if (*nx == '}') {
-			h->end = nx;
-			return !*JWS(nx + 1);
-		}
-		if (*nx != ',')
-			return 0;
-		lc = nx;
-		p = JWS(nx + 1);
-	}
-}
 static int
 pfilt(const struct dirent *e)
 {
@@ -1115,75 +1000,24 @@ out:
 	return rc;
 }
 #pragma clang diagnostic pop
-/* Merge JSON object over onto defaults in base; keys in over win. */
-static char *
-jmerge_objects(const char *base, const char *over)
+static void
+merge_dict_entry(const void *key, const void *value, void *ctx)
 {
-	struct mkd_sb out = { 0 };
-	const char *p = JWS(base);
-	int count = 0;
-
-	if (*p != '{')
-		return NULL;
-	mkd_sb_addc(&out, '{');
-	p = JWS(p + 1);
-	while (*p && *p != '}') {
-		struct mkd_sb kb = { 0 };
-		struct jhit oh;
-		const char *ms = p, *ve;
-
-		if (!(p = jstr(p, &kb)) || *(p = JWS(p)) != ':' ||
-		    !(ve = jval(p + 1, 1))) {
-			mkd_sb_free(&kb);
-			mkd_sb_free(&out);
-			return NULL;
-		}
-		if (!kb.data || !jfind_key(over, kb.data, &oh) || !oh.found) {
-			if (count++)
-				mkd_sb_addc(&out, ',');
-			mkd_sb_add(&out, ms, (size_t)(ve - ms));
-		}
-		mkd_sb_free(&kb);
-		p = JWS(ve);
-		if (*p == ',')
-			p = JWS(p + 1);
-	}
-	p = JWS(over);
-	if (*p != '{') {
-		mkd_sb_free(&out);
-		return NULL;
-	}
-	p = JWS(p + 1);
-	while (*p && *p != '}') {
-		const char *ms = p, *ve;
-
-		if (!(p = jstr(p, NULL)) || *(p = JWS(p)) != ':' ||
-		    !(ve = jval(p + 1, 1))) {
-			mkd_sb_free(&out);
-			return NULL;
-		}
-		if (count++)
-			mkd_sb_addc(&out, ',');
-		mkd_sb_add(&out, ms, (size_t)(ve - ms));
-		p = JWS(ve);
-		if (*p == ',')
-			p = JWS(p + 1);
-	}
-	mkd_sb_addc(&out, '}');
-	return out.data;
+	CFDictionarySetValue((CFMutableDictionaryRef)ctx, key, value);
 }
 
 int
 mkd_title_copy_style(const char *rt, const char *slib, const char *od,
                      const char *st, const char *sf, char *err, size_t ec)
 {
-	const char *sel = getenv("MKD_MENU_CONFIG"), *rel, *sl, *cp;
+	const char *sel = getenv("MKD_MENU_CONFIG"), *rel, *sl;
 	char src[PATH_MAX], dst[PATH_MAX], cac[PATH_MAX], ad[PATH_MAX], rn[64];
-	char def_src[PATH_MAX];
-	char *raw = NULL, *prev_raw;
-	struct jhit h, ph;
-	struct mkd_sb out = { 0 }, cfgv = { 0 }, prevv = { 0 };
+	char def_src[PATH_MAX], cfgv[PATH_MAX], prevv[PATH_MAX];
+	CFMutableDictionaryRef dict = NULL, base = NULL, pdict = NULL;
+	CFTypeRef pa, sub;
+	struct mkd_sb out = { 0 };
 	int n, rc = 0, isbar = !strcmp(sf, "bar.json"), is_unified = 0;
+	int have_prev = 0;
 	size_t rl, slen;
 	if (sel && *sel)
 		n = snprintf(src, sizeof(src), sel[0] == '/' ? "%s" : "%s/%s",
@@ -1204,86 +1038,75 @@ mkd_title_copy_style(const char *rt, const char *slib, const char *od,
 		FAIL("config path too long");
 	if (!SOK(dst, sizeof(dst), "%s/%s", od, sf))
 		FAIL("target style path too long");
-	if (!isbar || !(raw = read_text(src)))
-		return free(raw),
-		       cpat(src, dst, 0644) ?
+	if (!isbar || mkd_json_load_dict(src, &dict, NULL, 0) <= 0 || !dict) {
+		CFR(dict);
+		return cpat(src, dst, 0644) ?
 		               ferr(err, ec,
 		                    isbar ? "cannot copy bar configuration" :
 		                            "cannot copy style file: %s",
 		                    strerror(errno)) :
 		               0;
+	}
 	slen = strlen(src);
 	is_unified = slen >= 12 && !strcmp(src + slen - 12, "/config.json");
-	if (jfind_key(raw, "panel", &ph) && ph.found && *ph.vs == '{') {
-		size_t plen = (size_t)(ph.ve - ph.vs);
-		char *sub = emalloc(plen + 1), *base = NULL, *merged = NULL;
-		memcpy(sub, ph.vs, plen);
-		sub[plen] = '\0';
+	sub = mkd_json_get(dict, "panel");
+	if (sub && CFGetTypeID(sub) == CFDictionaryGetTypeID()) {
 		if (is_unified &&
 		    SOK(def_src, sizeof(def_src), "%s/config/panel.json",
 		        rt) &&
-		    (base = read_text(def_src))) {
-			merged = jmerge_objects(base, sub);
-			free(base);
-		}
-		free(raw);
-		if (merged) {
-			free(sub);
-			raw = merged;
+		    mkd_json_load_dict(def_src, &base, NULL, 0) > 0 && base) {
+			CFDictionaryApplyFunction((CFDictionaryRef)sub,
+			                          merge_dict_entry, base);
 		} else {
-			raw = sub;
+			base = CFDictionaryCreateMutableCopy(
+				NULL, 0, (CFDictionaryRef)sub);
+		}
+		if (base) {
+			CFRelease(dict);
+			dict = base;
+			base = NULL;
 		}
 	} else if (is_unified &&
-	           ((jfind_key(raw, "modules", &ph) && ph.found) ||
-	            (jfind_key(raw, "theme", &ph) && ph.found) ||
-	            (jfind_key(raw, "icons", &ph) && ph.found) ||
-	            (jfind_key(raw, "menubar", &ph) && ph.found) ||
-	            (jfind_key(raw, "integrated", &ph) && !ph.found)) &&
-	           SOK(def_src, sizeof(def_src), "%s/config/panel.json", rt)) {
-		char *base = read_text(def_src);
-		if (base) {
-			free(raw);
-			raw = base;
-		}
+	           (mkd_json_get(dict, "modules") ||
+	            mkd_json_get(dict, "theme") ||
+	            mkd_json_get(dict, "icons") ||
+	            mkd_json_get(dict, "menubar") ||
+	            CFDictionaryGetCount(dict) == 0) &&
+	           SOK(def_src, sizeof(def_src), "%s/config/panel.json", rt) &&
+	           mkd_json_load_dict(def_src, &base, NULL, 0) > 0 && base) {
+		CFRelease(dict);
+		dict = base;
+		base = NULL;
 	}
-	if (!jfind_key(raw, "panelAssets", &h))
-		return free(raw),
-		       cpat(src, dst, 0644) ?
-		               ferr(err, ec, "cannot copy bar configuration") :
-		               0;
-	if ((prev_raw = read_text(dst)) &&
-	    jfind_key(prev_raw, "panelAssets", &ph) && ph.found &&
-	    *ph.vs == '"')
-		(void)jstr(ph.vs, &prevv);
-	free(prev_raw);
-	if (h.found && h.ve - h.vs == 5 && !strncmp(h.vs, "false", 5)) {
-		const char *ds0 = h.pcom ? h.pcom : h.ms;
-		const char *de0 = h.pcom ? h.me : (h.ncom ? h.ncom + 1 : h.me);
-		mkd_sb_add(&out, raw, (size_t)(ds0 - raw));
-		mkd_sb_adds(&out, de0);
-	} else if (h.found && (*h.vs != '"' || !jstr(h.vs, &cfgv)))
+	if (mkd_json_load_dict(dst, &pdict, NULL, 0) > 0 && pdict)
+		have_prev =
+			mkd_json_str(pdict, "panelAssets", prevv, sizeof(prevv));
+	CFR(pdict);
+	pa = mkd_json_get(dict, "panelAssets");
+	if (pa == kCFBooleanFalse) {
+		CFDictionaryRemoveValue(dict, CFSTR("panelAssets"));
+	} else if (pa && CFGetTypeID(pa) != CFStringGetTypeID()) {
 		rc = ferr(err, ec, "panelAssets must be a path");
-	else if (!(rc = cpanel(rt, slib, od,
-	                       h.found ? (cfgv.data ? cfgv.data : "") : NULL,
-	                       prevv.data, cac, sizeof(cac), err, ec))) {
-		mkd_sb_add(&out, raw,
-		            (size_t)((h.found ? h.vs : h.end) - raw));
-		if (!h.found)
-			h.total ? mkd_sb_addc(&out, ',') : (void)0,
-				mkd_sb_adds(&out, "\"panelAssets\":");
-		for (mkd_sb_addc(&out, '"'), cp = cac; *cp; cp++) {
-			if (*cp == '"' || *cp == '\\')
-				mkd_sb_addc(&out, '\\');
-			mkd_sb_addc(&out, *cp);
+	} else {
+		const char *req = NULL;
+		if (pa) {
+			if (!mkd_json_str(dict, "panelAssets", cfgv,
+			                  sizeof(cfgv)))
+				cfgv[0] = '\0';
+			req = cfgv;
 		}
-		mkd_sb_addc(&out, '"');
-		mkd_sb_adds(&out, h.found ? h.ve : h.end);
+		rc = cpanel(rt, slib, od, req, have_prev ? prevv : NULL, cac,
+		            sizeof(cac), err, ec);
+		if (!rc)
+			mkd_json_set_str(dict, "panelAssets", cac);
 	}
-	if (!rc && mkd_write_atomic(dst, out.data, out.len, 0644))
-		rc = ferr(err, ec, "cannot write bar configuration");
-	free(raw);
+	if (!rc) {
+		mkd_json_encode(dict, &out, 0);
+		if (!out.data ||
+		    mkd_write_atomic(dst, out.data, out.len, 0644))
+			rc = ferr(err, ec, "cannot write bar configuration");
+	}
+	CFR(dict);
 	mkd_sb_free(&out);
-	mkd_sb_free(&cfgv);
-	mkd_sb_free(&prevv);
 	return rc;
 }

@@ -29,7 +29,6 @@
 #include "dock/call.h"
 #include "menubar/skylight-build.h"
 #include "util.h"
-#include "command.h"
 #include "kde-core.h"
 #include "mkd-style.h"
 #include "panel/process.h"
@@ -106,10 +105,6 @@
         (vpush(a, "env"), vpushf(a, "MKD_MENU_CONFIG=%s", c),              \
          W(x, vpush(a, x)), vpushf(a, "%s/build/%s", root, "panel-items"), \
          VP(a, m, root), W(y, vpush(a, y)))
-struct bar_spec {
-	const char *nm, *hm, *cd, *wl, *fm;
-	int pc, wd;
-};
 struct mb_scan {
 	int ws, ub, ag, out, sh, cc;
 	pid_t ap, cp;
@@ -127,20 +122,18 @@ static int verb;
 static uint64_t p0, pm, sa;
 static int is_on(const char *), dm(const char *, const char *, int, char **),
 	window_buttons(const char *, int, char **), ra(unsigned, int),
-	poll_native_menubar(int, int, int), ensure_default_theme(void);
+	poll_native_menubar(int, int, int), ensure_default_theme(void),
+	restart_dock_finder(void);
 static void rfd(const char *, int, int, int[2]),
 	set_mark(const char *, const char *);
 static pid_t (*spawn_proc)(char *const *, int, int, const char *) = mkd_spawn;
 static int (*menubar_poll_fn)(int, int, int) = poll_native_menubar;
-static const struct bar_spec panel_spec = {
-	PN,
-	PN,
-	"panel.json",
-	"Panel window",
-	"panel update incomplete; replacement retired",
-	1,
-	1
-};
+static int
+wait_status(pid_t pid)
+{
+	int rc = mkd_wait(pid, NULL);
+	return rc < 0 ? 1 : rc;
+}
 /* fl: 1=skip_all 2=persist 4=svc 8=halt_by_panel 16=computed_mark */
 static const struct module {
 	const char *name, *lb, *tt, *c1;
@@ -860,7 +853,7 @@ menubar_autohide(int mode)
 		pref_wr(0, "_HIHideMenuBar", "-bool", mode ? "1" : "0");
 }
 static int
-bo(const struct bar_spec *b, const char *c)
+bo(const char *c)
 {
 	static const char *const woff[2] = { "kawase-off", "outputs-restore" };
 	const char *d = panel_state;
@@ -882,12 +875,10 @@ bo(const struct bar_spec *b, const char *c)
 	   W(r, E(ER "native app menu restoration failed\n")), _exit(r)));
 	W(!(p2 = fork_checked()),
 	  (silence_fd(1), _exit(bs(d, "restore", c, 0) != 0)));
-	if (b->wd) {
-		rfd("/dev/null", O_WRONLY, 1, sv);
-		W(dc(DB, 0, "frames-restore", 0), r = 1);
-		W(dc(DB, 0, "fade-off", 0), r = 1);
-		rfd(0, 0, 0, sv);
-	}
+	rfd("/dev/null", O_WRONLY, 1, sv);
+	W(dc(DB, 0, "frames-restore", 0), r = 1);
+	W(dc(DB, 0, "fade-off", 0), r = 1);
+	rfd(0, 0, 0, sv);
 	r = (r + !!wait_status(p1) + !!wait_status(p2) + !!wait_status(po)) !=
 	    0;
 	notify_tiling();
@@ -896,9 +887,9 @@ bo(const struct bar_spec *b, const char *c)
 	     last_mb.ws, last_mb.ub, last_mb.ag),
 	   r = 1));
 	I(r,
-	  return E(ER "%s processes stopped, but native runtime "
+	  return E(ER "panel processes stopped, but native runtime "
 	              "restoration failed (see %s/status.log).\n",
-	           b->nm, d),
+	           d),
 	  1);
 	unlink(PF(q, "%s/status.pids", d));
 	unlink(p);
@@ -1015,7 +1006,6 @@ menu_bar_cmd(const char *vb)
 static int
 panel_bc(const char *vb)
 {
-	const struct bar_spec *b = &panel_spec;
 	const char *d = panel_state, *x = getenv("MKD_PANEL_EXCLUDE");
 	char *c, p[PATH_MAX], tp[PATH_MAX], *o = 0, y, s[64], n[128], se[96],
 					    *ws = 0, *tln;
@@ -1025,8 +1015,8 @@ panel_bc(const char *vb)
 	size_t i;
 	ssize_t ak;
 	struct vec a = { 0 };
-	c = bar_config_path(b->pc, b->cd);
-	I(S(vb, "off") || !an, r = bo(b, c) != 0;
+	c = bar_config_path(1, "panel.json");
+	I(S(vb, "off") || !an, r = bo(c) != 0;
 	  W(!r && an, puts("HALT: KDE panel off; Global Menu and status "
 	                   "runtimes retired."));
 	  return free(c), r);
@@ -1034,27 +1024,23 @@ panel_bc(const char *vb)
 		static const char *const wst[3] = { "outputs-status",
 		                                    "kawase-status",
 		                                    "overview-status" };
-		int nw = b->wd ? 3 : 2;
 		if (!state_alive_in(d, "host"))
 			r |= rcm(AV(PF(p, "%s/build/%s", root, "panel-items"),
 			            ST),
 			         MKD_FD_INHERIT, MKD_FD_INHERIT) != 0;
 		else {
-			printf(ER "%s host not running.\n", b->nm);
+			puts(ER "panel host not running.");
 			r = 1;
 		}
-		if (wrv(nw, wst, b->wd ? &o : 0))
+		if (wrv(3, wst, &o))
 			r = 1;
-		if (b->wd) {
-			if (!o || !strstr(o, PA))
-				r = 1;
-			if (o && *o)
-				fputs(o, stdout);
-			else
-				puts(ER "Overview wallpaper runtime is not "
-				        "loaded.");
-			free(o);
-		}
+		if (!o || !strstr(o, PA))
+			r = 1;
+		if (o && *o)
+			fputs(o, stdout);
+		else
+			puts(ER "Overview wallpaper runtime is not loaded.");
+		free(o);
 		if (!state_alive_in(d, "menus"))
 			puts(PA "Global Menu watcher running.");
 		else {
@@ -1078,10 +1064,10 @@ panel_bc(const char *vb)
 	om = st0(d, "menus");
 	oh = st0(d, "host");
 	D(wait_status(om), "previous Global Menu watcher did not stop");
-	D(wait_status(oh), "previous %s host did not stop", b->nm);
+	D(wait_status(oh), "previous panel host did not stop");
 	I(mkd_file_exists(PF(p, "%s/status.pids", d)) &&
 	          status_runtime_changed(d),
-	  D(bo(b, c), "previous runtime restoration failed before reload");
+	  D(bo(c), "previous runtime restoration failed before reload");
 	  D(mkd_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	    "write %s:", PF(p, "%s/restore.pending", d)));
 	wt = ht = mkd_now_ms();
@@ -1091,15 +1077,15 @@ panel_bc(const char *vb)
 	F(se, "MKD_STATUS_SETUP=%s", s);
 	D(pipe(sv) || fcntl(sv[0], F_SETFD, FD_CLOEXEC) < 0,
 	  "panel transport pipe:");
-	PVV(&a, c, se, b->hm, NULL);
-	hs = stx(d, b->nm, "host", (int)a.n, a.v, sv[1]);
+	PVV(&a, c, se, PN, NULL);
+	hs = stx(d, PN, "host", (int)a.n, a.v, sv[1]);
 	vfree(&a);
 	close(sv[1]);
 	mt = mkd_now_ms();
 	fflush(stdout);
 	W(!(mj = fork_checked()),
-	  (r = bm(c, "on", 0, 0) || bm(c, "watch", d, b->nm),
-	   ptm(b->nm, "global-menu", mt), fflush(0), _exit(r)));
+	  (r = bm(c, "on", 0, 0) || bm(c, "watch", d, PN),
+	   ptm(PN, "global-menu", mt), fflush(0), _exit(r)));
 	W((tf = open(PF(tp, "%s/status-owners.%d", d, (int)getpid()), OWT,
 	             0600)) >= 0,
 	  (tj = spawn_proc(AV(PF(p, "%s/build/%s", root, "top-windows"),
@@ -1113,12 +1099,12 @@ panel_bc(const char *vb)
 	W(!cf && (tln = strstr(ws, "outputs-retire ")) &&
 	          sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1,
 	  ah = top == 0);
-	hj = ws_child(0, b->wd, cf, ws, b->nm, wt);
-	oj = ws_child(1, b->wd, cf, ws, b->nm, wt);
+	hj = ws_child(0, 1, cf, ws, PN, wt);
+	oj = ws_child(1, 1, cf, ws, PN, wt);
 	free(ws);
 	while ((ak = read(sv[0], &y, 1)) < 0 && errno == EINTR)
 		;
-	close(sv[0]), ptm(b->nm, "transport", ht),
+	close(sv[0]), ptm(PN, "transport", ht),
 		tr = tj > 0 ? wait_status(tj) : 1, st = mkd_now_ms(),
 		sr = !(ak == 1 && y == 'S');
 	r = wait_status(hj) | wait_status(oj);
@@ -1127,9 +1113,9 @@ panel_bc(const char *vb)
 	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp) != 0);
 	unlink(tp);
 	W(ak == 1 && y == 'S' && notify_post(n), sr = 1);
-	ptm(b->nm, ST, st);
+	ptm(PN, ST, st);
 	h = wait_status(hs);
-	ptm(b->nm, "window", ht);
+	ptm(PN, "window", ht);
 	m = wait_status(mj);
 	if (!h && !r && !sr && !m) {
 		if (!LIVE())
@@ -1155,13 +1141,14 @@ panel_bc(const char *vb)
 	}
 	if (h || r || sr || m || v) {
 		char *hl = h ? mkd_read_line(PF(p, "%s/host.log", d), 1) : 0;
-		I(hl && *hl, mkd_chomp(hl); E(ER "%s host: %s\n", b->nm, hl));
+		I(hl && *hl, mkd_chomp(hl); E(ER "panel host: %s\n", hl));
 		free(hl);
-		E("%s setup: host exit %d, " WSN " exit %d, status exit %d, "
+		E("panel setup: host exit %d, " WSN
+		  " exit %d, status exit %d, "
 		  "menus exit %d, verify exit %d\n",
-		  b->nm, h, r, sr, m, v);
-		bo(b, c);
-		die("%s", b->fm);
+		  h, r, sr, m, v);
+		bo(c);
+		die("panel update incomplete; replacement retired");
 	}
 	IF(x && *x,
 	   printf(PA "KDE panel on (excluded from injection: %s).\n", x),
@@ -1514,15 +1501,6 @@ fm(const char *n)
 			return &modules[i];
 	return 0;
 }
-static char *__attribute__((unused))
-title(const char *s)
-{
-	const struct module *m = fm(s);
-	return copy_string(m              ? m->tt :
-	                   S(s, "dock")   ? "Dock" :
-	                   S(s, "finder") ? "Finder" :
-	                                    s);
-}
 static char *
 job_file(const char *n)
 {
@@ -1669,7 +1647,7 @@ ra(unsigned mk, int wt)
 	     unlink(PF(p, "%s/restart-%s", dock_state, ap[i]))));
 	return 0;
 }
-int
+static int
 restart_dock_finder(void)
 {
 	static const char *re[4] = { "dock/background", "dock/finder-icon",
@@ -2235,16 +2213,16 @@ run_all(const char *vb, const char *only)
 			continue;
 		vpush(&a, gls[g]);
 		if (!g) {
-			const struct bar_spec *b = &panel_spec;
 			const char *d = panel_state;
-			vpush(&a, b->nm);
-			LP(i, 4, VP(&a, "--", br[i][0] ? br[i][0] : b->wl);
-			   VF("%s-%s", b->nm, br[i][1]); vpush(&a, br[i][2]);
+			vpush(&a, PN);
+			LP(i, 4,
+			   VP(&a, "--", br[i][0] ? br[i][0] : "Panel window");
+			   VF("panel-%s", br[i][1]); vpush(&a, br[i][2]);
 			   i < 3 ? VF("%s/%s", d, br[i][3]) :
 			           vpush(&a, br[i][3]);
 			   W(!i, VP(&a, "menubar-bar", "output"));
 			   W(i == 2, (vpush(&a, "panel-items"),
-			              W(b->wd, VP(&a, "app", "Dock")))));
+			              VP(&a, "app", "Dock"))));
 		} else if (g == 1) {
 			vpush(&a, grp[g]);
 			VP(&a, "app", WSN);
@@ -2594,6 +2572,97 @@ exec_action(const struct cli_act *act)
 	}
 	return 1;
 }
+static enum cli_kind
+mod_kind_for_char(char ch)
+{
+	switch (ch) {
+	case 'p':
+		return CK_PANEL;
+	case 'm':
+		return CK_MENUBAR;
+	case 'd':
+		return CK_DOCK;
+	case 'f':
+		return CK_FINDER;
+	default:
+		return CK_BUTTONS;
+	}
+}
+static void
+collect_action_args(struct cli_act *act, const char *help_tag, int ac,
+                    char **av, int *ip, int *want_help, struct vec *htargets)
+{
+	int i = *ip;
+
+	while (i < ac) {
+		if (act->kind == CK_THEME) {
+			if (S(av[i], "--")) {
+				vpush(&act->args, av[i++]);
+				while (i < ac)
+					vpush(&act->args, av[i++]);
+				break;
+			}
+			if (S(av[i], "-h")) {
+				*want_help = 1;
+				push_help_target(htargets, help_tag);
+				i++;
+				break;
+			}
+			if (av[i][0] == '-' && av[i][1] && av[i][1] != '-' &&
+			    strpbrk(av[i] + 1, "pmfb"))
+				break;
+			if (S(av[i], "-a") || S(av[i], "-d")) {
+				vpush(&act->args, av[i++]);
+				if (i < ac)
+					vpush(&act->args, av[i++]);
+				continue;
+			}
+			vpush(&act->args, av[i++]);
+			continue;
+		}
+		if (is_action_starter(av[i], act->kind == CK_BUTTONS,
+		                      i + 1 < ac ? av[i + 1] : NULL))
+			break;
+		if (S(av[i], "--")) {
+			i++;
+			while (i < ac)
+				vpush(&act->args, av[i++]);
+			break;
+		}
+		if (S(av[i], "-h")) {
+			*want_help = 1;
+			push_help_target(htargets, help_tag);
+			i++;
+			break;
+		}
+		if (S(av[i], "-v")) {
+			verb = 1;
+			setenv("MKD_VERBOSE", "1", 1);
+			i++;
+			continue;
+		}
+		if (act->kind == CK_PANEL && S(av[i], "-n")) {
+			act->no_reload = 1;
+			i++;
+			continue;
+		}
+		if (act->kind == CK_BUTTONS && av[i][0] == '-' &&
+		    av[i][1] == 'p') {
+			if (av[i][2]) {
+				vpush(&act->args, "-p");
+				vpush(&act->args, av[i] + 2);
+				i++;
+			} else {
+				vpush(&act->args, av[i++]);
+				if (i < ac)
+					vpush(&act->args, av[i++]);
+			}
+			continue;
+		}
+		vpush(&act->args, av[i++]);
+	}
+	*ip = i;
+}
 int
 main(int ac, char **av)
 {
@@ -2858,39 +2927,9 @@ main(int ac, char **av)
 					acts[nacts].kind = CK_ICONS;
 					if (ti_s)
 						vpush(&acts[nacts].args, "-s");
-					while (i < ac &&
-					       !is_action_starter(
-						       av[i], 0,
-						       i + 1 < ac ? av[i + 1] :
-								    NULL)) {
-						if (S(av[i], "--")) {
-							struct vec *va =
-								&acts[nacts]
-									 .args;
-							i++;
-							while (i < ac)
-								vpush(va,
-								      av[i++]);
-							break;
-						}
-						if (S(av[i], "-h")) {
-							want_help = 1;
-							push_help_target(
-								&htargets,
-								"-ti");
-							i++;
-							break;
-						}
-						if (S(av[i], "-v")) {
-							verb = 1;
-							setenv("MKD_VERBOSE",
-							       "1", 1);
-							i++;
-							continue;
-						}
-						vpush(&acts[nacts].args,
-						      av[i++]);
-					}
+					collect_action_args(
+						&acts[nacts], "-ti", ac, av,
+						&i, &want_help, &htargets);
 					vfree(&targs);
 					if (!want_help)
 						nacts++;
@@ -2910,38 +2949,8 @@ main(int ac, char **av)
 				for (k = 0; k < (int)targs.n; k++)
 					vpush(&acts[nacts].args, targs.v[k]);
 				vfree(&targs);
-				while (i < ac) {
-					if (S(av[i], "--")) {
-						vpush(&acts[nacts].args,
-						      av[i++]);
-						while (i < ac)
-							vpush(&acts[nacts]
-							               .args,
-							      av[i++]);
-						break;
-					}
-					if (S(av[i], "-h")) {
-						want_help = 1;
-						push_help_target(&htargets,
-						                 "-t");
-						i++;
-						break;
-					}
-					if (av[i][0] == '-' && av[i][1] &&
-					    av[i][1] != '-' &&
-					    strpbrk(av[i] + 1, "pmfb"))
-						break;
-					if (S(av[i], "-a") || S(av[i], "-d")) {
-						vpush(&acts[nacts].args,
-						      av[i++]);
-						if (i < ac)
-							vpush(&acts[nacts]
-							               .args,
-							      av[i++]);
-						continue;
-					}
-					vpush(&acts[nacts].args, av[i++]);
-				}
+				collect_action_args(&acts[nacts], "-t", ac, av,
+				                    &i, &want_help, &htargets);
 				if (!want_help)
 					nacts++;
 				continue;
@@ -3012,78 +3021,28 @@ main(int ac, char **av)
 					U(nacts >= (int)LEN(acts),
 					  "too many commands");
 					acts[nacts].kind =
-						mods[k] == 'p' ? CK_PANEL :
-						mods[k] == 'm' ? CK_MENUBAR :
-						mods[k] == 'd' ? CK_DOCK :
-						mods[k] == 'f' ? CK_FINDER :
-								 CK_BUTTONS;
+						mod_kind_for_char(mods[k]);
 					vpush(&acts[nacts].args, vb);
 					nacts++;
 				}
 				continue;
 			}
 			/* Single module in this token. */
-			U(has_n && mods[0] != 'p',
-			  "-n is only valid with -p or -t" H(" -h"));
-			U(nacts >= (int)LEN(acts), "too many commands");
-			acts[nacts].kind = mods[0] == 'p' ? CK_PANEL :
-			                   mods[0] == 'm' ? CK_MENUBAR :
-			                   mods[0] == 'd' ? CK_DOCK :
-			                   mods[0] == 'f' ? CK_FINDER :
-			                                    CK_BUTTONS;
-			acts[nacts].no_reload = has_n;
-			if (has_s)
-				vpush(&acts[nacts].args, "-s");
-			while (i < ac &&
-			       !is_action_starter(
-				       av[i], acts[nacts].kind == CK_BUTTONS,
-				       i + 1 < ac ? av[i + 1] : NULL)) {
-				if (S(av[i], "--")) {
-					i++;
-					while (i < ac)
-						vpush(&acts[nacts].args,
-						      av[i++]);
-					break;
-				}
-				if (S(av[i], "-h")) {
-					char opt[3] = { '-', mods[0], 0 };
-					want_help = 1;
-					push_help_target(&htargets, opt);
-					i++;
-					break;
-				}
-				if (S(av[i], "-v")) {
-					verb = 1;
-					setenv("MKD_VERBOSE", "1", 1);
-					i++;
-					continue;
-				}
-				if (acts[nacts].kind == CK_PANEL &&
-				    S(av[i], "-n")) {
-					acts[nacts].no_reload = 1;
-					i++;
-					continue;
-				}
-				if (acts[nacts].kind == CK_BUTTONS &&
-				    av[i][0] == '-' && av[i][1] == 'p' &&
-				    av[i][2]) {
-					vpush(&acts[nacts].args, "-p");
-					vpush(&acts[nacts].args, av[i] + 2);
-					i++;
-					continue;
-				}
-				if (acts[nacts].kind == CK_BUTTONS &&
-				    S(av[i], "-p")) {
-					vpush(&acts[nacts].args, av[i++]);
-					if (i < ac)
-						vpush(&acts[nacts].args,
-						      av[i++]);
-					continue;
-				}
-				vpush(&acts[nacts].args, av[i++]);
+			{
+				char opt[3] = { '-', mods[0], 0 };
+				U(has_n && mods[0] != 'p',
+				  "-n is only valid with -p or -t" H(" -h"));
+				U(nacts >= (int)LEN(acts),
+				  "too many commands");
+				acts[nacts].kind = mod_kind_for_char(mods[0]);
+				acts[nacts].no_reload = has_n;
+				if (has_s)
+					vpush(&acts[nacts].args, "-s");
+				collect_action_args(&acts[nacts], opt, ac, av,
+				                    &i, &want_help, &htargets);
+				if (!want_help)
+					nacts++;
 			}
-			if (!want_help)
-				nacts++;
 		}
 	}
 	if (want_help) {
@@ -3131,8 +3090,16 @@ main(int ac, char **av)
 				setenv("MKD_RESTART_DIR", rdir, 1);
 		}
 		for (k = 0; k < nacts; k++) {
-			if (exec_action(&acts[k]))
+			const char *v0 =
+				acts[k].args.n ?
+					parse_verb(acts[k].args.v[0]) :
+					NULL;
+			int is_status = v0 && S(v0, ST);
+			if (exec_action(&acts[k])) {
 				r0 = 1;
+				if (!is_status)
+					break;
+			}
 		}
 		if (rdir) {
 			unsigned mk =

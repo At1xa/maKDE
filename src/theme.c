@@ -15,8 +15,8 @@
 #include <unistd.h>
 #include "asset-path.h"
 #include "icon-cache.h"
+#include "kde-core.h"
 #include "util.h"
-#include "command.h"
 #include "config.h"
 #include "theme.h"
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
@@ -24,7 +24,7 @@
 #define EQ(a, b) (!strcmp((a), (b)))
 #define I(c, x) ((c) ? (void)(x) : (void)0)
 #define DIE(x, ...) I((x), die(__VA_ARGS__))
-#define SP(o, e, ...) spawn_exec((char *[]){ __VA_ARGS__, 0 }, (o), (e))
+#define SP(o, e, ...) mkd_spawn((char *[]){ __VA_ARGS__, 0 }, (o), (e), NULL)
 #define GR(p, n, c)                                                   \
         ((p) = (n) < (c) ? (p) :                                      \
                            erealloc((p), ((c) = (c) ? (c) * 2 : 16) * \
@@ -79,7 +79,7 @@ theme_active_in(const char *root)
 		            PATH_MAX &&
 		    !access(p, X_OK)) {
 			char *av[3] = { p, "any-themed", 0 };
-			return run_null(av) == 0;
+			return mkd_run(av, MKD_FD_NULL, MKD_FD_NULL) == 0;
 		}
 		return 0;
 	}
@@ -277,8 +277,8 @@ rcore(const char *v, const char *f, struct vec *r, int md)
 	I(f, vpush(&a, f));
 	I(r, vpushv(&a, (int)r->n, r->v));
 	av = vargv(&a);
-	rc = !md     ? run_inherit(av) :
-	     md == 1 ? run_null(av) :
+	rc = !md     ? mkd_run(av, MKD_FD_INHERIT, MKD_FD_INHERIT) :
+	     md == 1 ? mkd_run(av, MKD_FD_NULL, MKD_FD_NULL) :
 	     md == 2 ? elevate_run(av, 1) :
 	               elevate_run(av, 0);
 	vfree(&a);
@@ -299,7 +299,7 @@ query_status(void)
 	}
 	if (a.n == 2)
 		return vfree(&a);
-	DIE(capture3(vargv(&a), 0, 0, &o), "inspect failed");
+	DIE(mkd_capture(vargv(&a), 0, 0, &o), "inspect failed");
 	vfree(&a);
 	for (ln = strtok_r(o, "\n", &sv); ln; ln = strtok_r(0, "\n", &sv)) {
 		DIE(!(tp = strchr(ln, '\t')), "bad status");
@@ -419,6 +419,106 @@ res_sh(struct vec *pd)
 	free(tl);
 	return rc;
 }
+static int
+lnf_ini_lookup(const char *lnf, const char *section, const char *key,
+               char *out, size_t size)
+{
+	char dir[1024], path[1024];
+	const char *root;
+	size_t idx;
+	int rc;
+	char *raw;
+
+	if (!lnf || !*lnf || !section || !key)
+		return 0;
+	for (idx = 0; (rc = mkd_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	     idx++) {
+		if (!rc ||
+		    snprintf(path, sizeof(path),
+		             "%s/plasma/look-and-feel/%s/contents/defaults",
+		             dir, lnf) >= (int)sizeof(path) ||
+		    !(raw = read_text(path)))
+			continue;
+		rc = kde_ini_get_buf(raw, section, key, out, size);
+		free(raw);
+		if (rc)
+			return 1;
+	}
+	if ((root = getenv("MKD_ROOT")) && *root &&
+	    snprintf(path, sizeof(path),
+	             "%s/vendor/oxygen/lookandfeel/%s/contents/defaults", root,
+	             lnf) < (int)sizeof(path) &&
+	    (raw = read_text(path))) {
+		rc = kde_ini_get_buf(raw, section, key, out, size);
+		free(raw);
+		if (rc)
+			return 1;
+	}
+	return 0;
+}
+
+int
+mkd_kde_resolve_setting(const char *env_name, const char *lnf_section,
+                        const char *lnf_key, const char *default_value,
+                        char *out, size_t size)
+{
+	static const struct {
+		const char *sec, *key, *jkey;
+	} map[3] = {
+		{ "plasmarc][Theme", "name", "plasmaTheme" },
+		{ "kdeglobals][Icons", "Theme", "iconTheme" },
+		{ "kdeglobals][General", "ColorScheme", "colorScheme" },
+	};
+	const char *v;
+	char cfg_dir[1024], theme_name[256], theme_file[1024], lnf[256];
+	CFMutableDictionaryRef cdoc = NULL, tdoc = NULL;
+	size_t i;
+	int n;
+
+	if (!out || !size)
+		return 0;
+	if (env_name && (v = getenv(env_name)) && *v) {
+		n = snprintf(out, size, "%s", v);
+		return n > 0 && (size_t)n < size;
+	}
+	if ((v = getenv("MKD_LOOK_AND_FEEL")) && *v &&
+	    lnf_ini_lookup(v, lnf_section, lnf_key, out, size))
+		return 1;
+	if (mkd_config_dir(cfg_dir, sizeof(cfg_dir))) {
+		snprintf(theme_name, sizeof(theme_name), "oxygen");
+		if (mkd_config_load(cfg_dir, &cdoc, NULL, 0) > 0 && cdoc)
+			mkd_json_str(cdoc, "theme", theme_name,
+			             sizeof(theme_name));
+		if (cdoc)
+			CFRelease(cdoc);
+		if (mkd_theme_file(cfg_dir, theme_name, theme_file,
+		                   sizeof(theme_file)) &&
+		    mkd_json_load_dict(theme_file, &tdoc, NULL, 0) > 0 &&
+		    tdoc) {
+			for (i = 0; lnf_section && lnf_key && i < 3; i++)
+				if (!strcmp(lnf_section, map[i].sec) &&
+				    !strcmp(lnf_key, map[i].key) &&
+				    mkd_json_str(tdoc, map[i].jkey, out,
+				                 size)) {
+					CFRelease(tdoc);
+					return 1;
+				}
+			if (mkd_json_str(tdoc, "lookAndFeel", lnf,
+			                 sizeof(lnf)) &&
+			    lnf_ini_lookup(lnf, lnf_section, lnf_key, out,
+			                   size)) {
+				CFRelease(tdoc);
+				return 1;
+			}
+			CFRelease(tdoc);
+		} else if (tdoc) {
+			CFRelease(tdoc);
+		}
+	}
+	n = snprintf(out, size, "%s", default_value);
+	return n > 0 && (size_t)n < size;
+}
+
 int
 theme_run(const char *root, const char *verb, int argc, char **argv)
 {
@@ -483,9 +583,9 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 				puts("Nothing to apply.");
 			else if (mkd_env_on("DRY_RUN")) {
 				for (i = 0; i < ds.n; i++)
-					I(run_null((char *[]){ co,
-					                       "check-size",
-					                       ds.v[i], 0 }),
+					I(mkd_run((char *[]){ co, "check-size",
+					                      ds.v[i], 0 },
+					          MKD_FD_NULL, MKD_FD_NULL),
 					  (E("FAIL size audit: %s\n", ds.v[i]),
 					   bad++));
 				printf("Dry run: %zu/%zu pass.\n",
@@ -497,7 +597,7 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 		SL("written");
 		printf("Themed %zu; %zu kept; %zu failed.\n", pr, cnt[0],
 		       cnt[1]);
-		remove_tree(stage);
+		mkd_remove_tree(stage, 0);
 		free(stage);
 		vfree(&ds);
 		rc = !!(rc || cnt[1]);
@@ -513,7 +613,7 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			}
 			if (a.n == 2)
 				puts("No matching targets to restore.");
-			else if (capture3(vargv(&a), 0, 0, &o)) {
+			else if (mkd_capture(vargv(&a), 0, 0, &o)) {
 				E("reset-list failed\n");
 				free(o);
 				rc = 1;
