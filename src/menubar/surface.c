@@ -275,23 +275,60 @@ mkd_panel_theme_read(CS dir)
 id
 mkd_surface_read(id p, unsigned long opt)
 {
-	return mkd_json_decode(
+	id obj = mkd_json_decode(
 		MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, p),
 		opt);
+	id sub, pa;
+	if (mkd_kind(obj, "NSDictionary") &&
+	    mkd_kind((sub = mkd_get(obj, "panel")), "NSDictionary")) {
+		if ((pa = mkd_get(obj, "panelAssets")) &&
+		    !mkd_get(sub, "panelAssets") &&
+		    mkd_kind(sub, "NSMutableDictionary"))
+			mkd_put(sub, "panelAssets", pa);
+		return sub;
+	}
+	return obj;
 }
 id
 mkd_surface_configuration(id rt, unsigned long opt)
 {
-	CS v = getenv("MKD_MENU_CONFIG");
-	id p = rt ? STR(v && *v ? v : "config/panel.json") : 0;
-	return p ? mkd_surface_read(
-			   MB(p, "isAbsolutePath") ?
-				   p :
-				   MSG1(id, rt,
-				        "stringByAppendingPathComponent:", id,
-				        p),
-			   opt) :
-	           0;
+	CS v = getenv("MKD_MENU_CONFIG"), base;
+	id p = rt ? STR(v && *v ? v : "config/panel.json") : 0, full, obj, sub;
+	if (!p)
+		return 0;
+	full = MB(p, "isAbsolutePath") ?
+	               p :
+	               MSG1(id, rt, "stringByAppendingPathComponent:", id, p);
+	base = mkd_utf8(full);
+	if (base && strlen(base) >= 12 &&
+	    !strcmp(base + strlen(base) - 12, "/config.json")) {
+		id def_path =
+			MSG1(id, rt, "stringByAppendingPathComponent:", id,
+			     STR("config/panel.json"));
+		id def_cfg = mkd_surface_read(def_path, opt | 1UL);
+
+		obj = mkd_json_decode(MSG1(id, CLS("NSData"),
+		                           "dataWithContentsOfFile:", id,
+		                           full),
+		                      opt);
+		if (!mkd_kind(obj, "NSDictionary"))
+			return obj;
+		sub = mkd_get(obj, "panel");
+		if (mkd_kind(sub, "NSDictionary")) {
+			if (mkd_kind(def_cfg, "NSMutableDictionary")) {
+				MV1(def_cfg, "addEntriesFromDictionary:", id,
+				    sub);
+				return def_cfg;
+			}
+			return sub;
+		}
+		if (mkd_get(obj, "modules") || mkd_get(obj, "theme") ||
+		    mkd_get(obj, "icons") || mkd_get(obj, "menubar") ||
+		    !mkd_count(obj))
+			return def_cfg ? def_cfg : obj;
+		return obj;
+	}
+	return mkd_surface_read(full, opt);
 }
 static int
 prgb(id vals, double c[3])

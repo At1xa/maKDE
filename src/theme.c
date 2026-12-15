@@ -17,6 +17,7 @@
 #include "icon-cache.h"
 #include "util.h"
 #include "command.h"
+#include "config.h"
 #include "theme.h"
 #define SN(b, ...) snprintf((b), sizeof(b), __VA_ARGS__)
 #define E(...) fprintf(stderr, __VA_ARGS__)
@@ -108,14 +109,67 @@ tgt_spec(const struct ent *e, char *buf, size_t cap)
 	return buf;
 }
 static void
-load_tbl(const char *pa, int argc, char **argv)
+add_icon_entry(int is_app, const char *tg, const char *im, int argc,
+               char **argv)
 {
-	char *tx = read_text(pa), *ln, *nl, *tg, *im, *e, *ip;
 	char rel[PATH_MAX], buf[PATH_MAX], ht[300], hi[64], m[128], u[256];
+	char *ip;
 	CFStringRef cm, cu;
 	struct ent *en;
 	size_t j, ml;
-	int i, ok, lp, is_app;
+	int i, ok, lp;
+
+	if (!is_app && EQ(tg, "host")) {
+		ml = sizeof(m);
+		ok = 0;
+		if (sysctlbyname("hw.model", m, &ml, 0, 0) || !*m)
+			return;
+		m[127] = 0;
+		if (!(cm = CFStringCreateWithCString(0, m,
+		                                     kCFStringEncodingUTF8)))
+			return;
+		cu = UTTypeCreatePreferredIdentifierForTag(
+			CFSTR("com.apple.device-model-code"), cm, 0);
+		ok = cu &&
+		     CFStringGetCString(cu, u, 256, kCFStringEncodingUTF8) &&
+		     *u;
+		if (ok) {
+			lp = UTTypeConformsTo(cu,
+			                      CFSTR("com.apple.mac.laptop")) ||
+			     strstr(m, "Book");
+			SN(ht, "type:%s", u);
+			SN(hi, "devices/computer%s", lp ? "-laptop" : "");
+		}
+		I(cu, CFRelease(cu));
+		CFRelease(cm);
+		if (!ok)
+			return;
+		tg = ht;
+		im = EQ(im, "auto") ? hi : im;
+	}
+	for (i = 0; i < argc && (!*argv[i] || !strstr(tg, argv[i])); i++)
+		;
+	if (argc && i == argc)
+		return;
+	SN(rel, "icons/%s", im);
+	ip = mkd_asset_dir(rt, rel, buf, PATH_MAX) ?
+	             copy_string(buf) :
+	             pathf("%s/build/assets/icons/%s", rt, im);
+	for (j = 0; j < ne && !(es[j].app == is_app && EQ(es[j].tg, tg)); j++)
+		;
+	if (j < ne) {
+		free(es[j].im);
+		es[j].im = ip;
+		return;
+	}
+	GR(es, ne, ec);
+	en = &es[ne++];
+	*en = (struct ent){ copy_string(tg), ip, 0, is_app, 0, 0, 0 };
+}
+static void
+load_tbl(const char *pa, int argc, char **argv)
+{
+	char *tx = read_text(pa), *ln, *nl, *tg, *im, *e;
 	DIE(!tx, "open %s:", pa);
 	for (ln = tx; *ln; ln = nl) {
 		nl = ln + strcspn(ln, "\n");
@@ -127,53 +181,56 @@ load_tbl(const char *pa, int argc, char **argv)
 		I((e = strpbrk(im, "\t\r")), *e = 0);
 		DIE((!EQ(ln, "app") && !EQ(ln, "place")) || !*tg || !*im,
 		    "bad entry in %s", pa);
-		if (*ln == 'p' && EQ(tg, "host")) {
-			ml = sizeof(m);
-			ok = 0;
-			CT(sysctlbyname("hw.model", m, &ml, 0, 0) || !*m);
-			m[127] = 0;
-			CT(!(cm = CFStringCreateWithCString(
-				     0, m, kCFStringEncodingUTF8)));
-			cu = UTTypeCreatePreferredIdentifierForTag(
-				CFSTR("com.apple.device-model-code"), cm, 0);
-			ok = cu &&
-			     CFStringGetCString(cu, u, 256,
-			                        kCFStringEncodingUTF8) &&
-			     *u;
-			I(ok,
-			  (lp = UTTypeConformsTo(
-					cu, CFSTR("com.apple.mac.laptop")) ||
-			        strstr(m, "Book"),
-			   SN(ht, "type:%s", u),
-			   SN(hi, "devices/computer%s", lp ? "-laptop" : "")));
-			I(cu, CFRelease(cu));
-			CFRelease(cm);
-			CT(!ok);
-			tg = ht, im = EQ(im, "auto") ? hi : im;
-		}
-		for (i = 0; i < argc && (!*argv[i] || !strstr(tg, argv[i]));
-		     i++)
-			;
-		CT(argc && i == argc);
-		SN(rel, "icons/%s", im);
-		ip = mkd_asset_dir(rt, rel, buf, PATH_MAX) ?
-		             copy_string(buf) :
-		             pathf("%s/build/assets/icons/%s", rt, im);
-		is_app = *ln == 'a';
-		for (j = 0;
-		     j < ne && !(es[j].app == is_app && EQ(es[j].tg, tg)); j++)
-			;
-		if (j < ne) {
-			free(es[j].im);
-			es[j].im = ip;
-			continue;
-		}
-		GR(es, ne, ec), en = &es[ne++],
-				*en = (struct ent){
-					copy_string(tg), ip, 0, is_app, 0, 0, 0
-				};
+		add_icon_entry(*ln == 'a', tg, im, argc, argv);
 	}
 	free(tx);
+}
+static void
+load_config_overlay(const char *cfg_dir, int argc, char **argv)
+{
+	static const char *const secs[2] = { "places", "apps" };
+	CFMutableDictionaryRef cfg = NULL;
+	CFTypeRef icons, sec;
+	CFStringRef *ks;
+	CFTypeRef *vs;
+	char kb[PATH_MAX], vb[PATH_MAX];
+	CFIndex n, i;
+	int s;
+
+	if (mkd_config_load(cfg_dir, &cfg, NULL, 0) <= 0 || !cfg) {
+		if (cfg)
+			CFRelease(cfg);
+		return;
+	}
+	icons = mkd_json_get(cfg, "icons");
+	for (s = 0; s < 2; s++) {
+		sec = mkd_json_get(icons, secs[s]);
+		if (!sec || CFGetTypeID(sec) != CFDictionaryGetTypeID())
+			continue;
+		n = CFDictionaryGetCount((CFDictionaryRef)sec);
+		if (n <= 0)
+			continue;
+		ks = emalloc((size_t)n * sizeof(*ks));
+		vs = emalloc((size_t)n * sizeof(*vs));
+		CFDictionaryGetKeysAndValues((CFDictionaryRef)sec,
+		                             (const void **)ks,
+		                             (const void **)vs);
+		for (i = 0; i < n; i++) {
+			if (CFGetTypeID(ks[i]) != CFStringGetTypeID() ||
+			    CFGetTypeID(vs[i]) != CFStringGetTypeID())
+				continue;
+			if (CFStringGetCString(ks[i], kb, sizeof(kb),
+			                       kCFStringEncodingUTF8) &&
+			    CFStringGetCString((CFStringRef)vs[i], vb,
+			                       sizeof(vb),
+			                       kCFStringEncodingUTF8) &&
+			    *kb && *vb)
+				add_icon_entry(s, kb, vb, argc, argv);
+		}
+		free(ks);
+		free(vs);
+	}
+	CFRelease(cfg);
 }
 static void
 assign_stage_dirs(const char *stage)
@@ -367,8 +424,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 {
 	static const char *const ss[3] = { "-", "applied", "partial" };
 	const char *sf;
-	char tn[256] = "", cd[PATH_MAX], ov[PATH_MAX], p[PATH_MAX],
-	     tg[PATH_MAX], *stage = 0, *o, *q;
+	char tn[256] = "", cd[PATH_MAX], p[PATH_MAX], tg[PATH_MAX], *stage = 0,
+	     *o, *q;
 	char *ln, *sv;
 	struct vec ds = { 0 }, a = { 0 };
 	struct ent *e;
@@ -386,10 +443,8 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	co = pathf("%s/build/foldericon-core", rt);
 	ac = pathf("%s/build/appicon-core", rt);
 	load_tbl(tb, argc, argv);
-	I(mkd_config_dir(cd, PATH_MAX) &&
-	          (unsigned)SN(ov, "%s/icons.tsv", cd) < PATH_MAX &&
-	          !EQ(ov, tb) && mkd_file_exists(ov),
-	  load_tbl(ov, argc, argv));
+	if (mkd_config_dir(cd, PATH_MAX))
+		load_config_overlay(cd, argc, argv);
 	if (EQ(verb, "apply")) {
 		DIE(!geteuid(), "run as login user, not root");
 		t0 = 0;

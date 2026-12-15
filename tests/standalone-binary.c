@@ -176,7 +176,7 @@ main(int argc, char **argv)
 
 	if (argc < 2) {
 		fprintf(stderr, "usage: %s MKD_BIN\n", argv[0]);
-		return 1;
+		return 2;
 	}
 	CHECK(access(argv[1], X_OK) == 0);
 	test_mkdtemp(tmp, sizeof(tmp), "mkd-standalone");
@@ -229,7 +229,7 @@ main(int argc, char **argv)
 	free(err);
 
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./makde", "-t", "--list", NULL }, &out,
+	                  (char *[]){ "./makde", "-t", "-l", NULL }, &out,
 	                  &err);
 	CHECK(rc == 0 && !*err && strstr(out, "Default: oxygen") &&
 	      !strstr(out, "(bundled)") && !strstr(out, "Presets:"));
@@ -247,7 +247,7 @@ main(int argc, char **argv)
 
 	rc = run_isolated(bin, home, tmp_dir, work,
 	                  (char *[]){ "./makde", "build", NULL }, &out, &err);
-	CHECK(rc != 0 && !*out && strstr(err, "unknown option 'build'"));
+	CHECK(rc == 2 && !*out && strstr(err, "unknown option 'build'"));
 	free(out);
 	free(err);
 

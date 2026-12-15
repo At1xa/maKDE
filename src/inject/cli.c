@@ -12,7 +12,18 @@
                stderr),                                                     \
          2)
 #define BADPID() (fputs("mkd-inject: invalid target PID\n", stderr), 2)
+#define BADDY() \
+        (fputs("mkd-inject: dylib must be an absolute path\n", stderr), 2)
 #define ERR(s) (fprintf(stderr, "mkd-inject: %s\n", (s)), 1)
+static int
+check_dylibs(char **ds, int n)
+{
+	int i;
+	for (i = 0; i < n; i++)
+		if (!ds[i] || ds[i][0] != '/')
+			return BADDY();
+	return 0;
+}
 static int
 parse_pid(const char *s, pid_t *out)
 {
@@ -49,6 +60,8 @@ main(int ac, char **av)
 	if (!strcmp(av[1], "--launch")) {
 		if (ac < 5)
 			return USE();
+		if (check_dylibs(av + 4, ac - 4))
+			return 2;
 		pid = mkd_launch_wait(av[2], (pid_t)atoi(av[3]), 10000, &er);
 		if (pid < 0)
 			return ERR(er);
@@ -68,11 +81,16 @@ main(int ac, char **av)
 		cm = av[ix + 3];
 		if (!*d || !*en || !*cm)
 			return USE();
+		if (*d != '/')
+			return BADDY();
 		if (mkd_inject_run(pid, d, cm, ac - ix == 5 ? av[ix + 4] : "",
-		                    "", "", en, ex, rep, 4096, err, 512))
+		                   "", "", en, ex, rep, 4096, err, 512))
 			return ERR(err);
 		return rep[0] ? fputs(rep, stdout), 0 : 0;
 	}
-	return parse_pid(av[1], &pid) ? BADPID() :
-	                                load_all(pid, av + 2, ac - 2);
+	if (parse_pid(av[1], &pid))
+		return BADPID();
+	if (check_dylibs(av + 2, ac - 2))
+		return 2;
+	return load_all(pid, av + 2, ac - 2);
 }

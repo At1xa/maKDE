@@ -33,13 +33,17 @@ main(void)
 	test_mkdtemp(dest_tmp, sizeof(dest_tmp), "mkd-inst-dest");
 	CHECK(setenv("MKD_ROOT", root_tmp, 1) == 0);
 
-	/* Reject invalid PREFIX values. */
+	/* Reject invalid PREFIX values and extra CLI arguments. */
 	ta.argc = 2;
 	for (i = 0; i < LEN(bad_prefixes); i++) {
 		ta.argv =
 			(char *[]){ "install", (char *)bad_prefixes[i], NULL };
-		CHECK(test_run_fn(call_install, &ta, 1) != 0);
+		CHECK(test_run_fn(call_install, &ta, 1) == 2);
 	}
+	ta.argc = 4;
+	ta.argv =
+		(char *[]){ "install", "/opt/makde", dest_tmp, "extra", NULL };
+	CHECK(test_run_fn(call_install, &ta, 1) == 2);
 
 	/* Reject installing over the source checkout. */
 	tree_sub = pathf("%s/libexec/makde", root_tmp);
@@ -47,7 +51,7 @@ main(void)
 	CHECK(setenv("MKD_ROOT", tree_sub, 1) == 0);
 	ta.argc = 3;
 	ta.argv = (char *[]){ "install", root_tmp, "", NULL };
-	CHECK(test_run_fn(call_install, &ta, 1) != 0);
+	CHECK(test_run_fn(call_install, &ta, 1) == 1);
 	free(tree_sub);
 	CHECK(setenv("MKD_ROOT", root_tmp, 1) == 0);
 
@@ -61,7 +65,7 @@ main(void)
 	                 ".TH TESTS 8\n");
 	ta.argc = 3;
 	ta.argv = (char *[]){ "install", "/opt/makde", dest_tmp, NULL };
-	CHECK(test_run_fn(call_install, &ta, 1) != 0);
+	CHECK(test_run_fn(call_install, &ta, 1) == 1);
 
 	/* Fresh single-binary install into custom DESTDIR. */
 	path = pathf("%s/build/mkd", root_tmp);

@@ -120,24 +120,29 @@ in_choices(const char *cs, const char *v)
 	return 0;
 }
 static int
-get_setting(const char *root, const char *key)
+print_setting_val(id parsed, const struct setting_spec *sp, int with_key)
 {
-	const struct setting_spec *sp = find_setting(key);
-	const char *err;
-	id parsed, v;
-	if (!sp)
-		return 2;
-	parsed = mkd_surface_configuration(STR(root), 0);
-	if (!mkd_kind(parsed, "NSDictionary"))
-		return 1;
-	if ((err = mkd_surface_validate(parsed))) {
-		fputs(err, stderr);
-		return 1;
-	}
-	v = mkd_get_string(parsed, sp->json);
+	static const char *const ck[3] = { "contrast", "intensity",
+	                                   "contrastSaturation" };
+	id v = mkd_get_string(parsed, sp->json), cv[3];
+	int on;
+
+	if (with_key)
+		printf("%s ", sp->key);
 	if (sp->kind == SET_STR)
 		puts(mkd_kind(v, "NSString") ? mkd_utf8(v) : sp->def_s);
-	else
+	else if (sp->kind == SET_CONTRAST) {
+		on = v ? mkd_flag(v) : sp->def_i;
+		cv[0] = mkd_get_string(parsed, ck[0]);
+		cv[1] = mkd_get_string(parsed, ck[1]);
+		cv[2] = mkd_get_string(parsed, ck[2]);
+		if (on && mkd_kind(cv[0], "NSNumber") &&
+		    mkd_kind(cv[1], "NSNumber") && mkd_kind(cv[2], "NSNumber"))
+			printf("%.6g %.6g %.6g\n", mkd_double(cv[0]),
+			       mkd_double(cv[1]), mkd_double(cv[2]));
+		else
+			printf("%d\n", on);
+	} else
 		printf("%d\n",
 		       sp->kind != SET_INT ? (v ? mkd_flag(v) : sp->def_i) :
 		       sp->def_i < 0 ? mkd_surface_config(parsed).thickness :
@@ -146,17 +151,41 @@ get_setting(const char *root, const char *key)
 	return ferror(stdout) ? 1 : 0;
 }
 static int
-set_setting(const char *root, const char *dest, const char *key, int nval,
-            char **vals)
+get_setting(const char *root, const char *key)
+{
+	const struct setting_spec *sp;
+	const char *err;
+	id parsed;
+	size_t i;
+
+	parsed = mkd_surface_configuration(STR(root), 0);
+	if (!mkd_kind(parsed, "NSDictionary"))
+		return 1;
+	if ((err = mkd_surface_validate(parsed))) {
+		fputs(err, stderr);
+		return 1;
+	}
+	if (!strcmp(key, "all")) {
+		for (i = 0; i < sizeof(specs) / sizeof(*specs); i++)
+			if (print_setting_val(parsed, &specs[i], 1))
+				return 1;
+		return 0;
+	}
+	sp = find_setting(key);
+	if (!sp)
+		return 2;
+	return print_setting_val(parsed, sp, 0);
+}
+static int
+apply_one_setting(id parsed, const char *key, int nval, char **vals)
 {
 	static const char *const ck[3] = { "contrast", "intensity",
 	                                   "contrastSaturation" };
 	const struct setting_spec *sp = find_setting(key);
-	const char *err;
 	long iv = 0;
 	double cv[3] = { 0 };
 	int mode = -1, b = 0, i;
-	id parsed, data;
+
 	if (!sp || (sp->kind != SET_CONTRAST && nval != 1))
 		return 2;
 	if (sp->kind == SET_INT) {
@@ -183,27 +212,72 @@ set_setting(const char *root, const char *dest, const char *key, int nval,
 		mode = 3;
 	} else
 		return 2;
+	if (sp->kind != SET_CONTRAST)
+		mkd_set(parsed, STR(sp->json),
+		        sp->kind == SET_INT ? mkd_integer(iv) :
+		        sp->kind == SET_STR ? STR(vals[0]) :
+		                              mkd_boolean((int)iv));
+	else {
+		mkd_put(parsed, "backgroundContrast", mkd_boolean(mode != 0));
+		for (i = 0; mode >= 2 && i < 3; i++)
+			mode == 2 ?
+				mkd_del(parsed, STR(ck[i])) :
+				mkd_set(parsed, STR(ck[i]), mkd_number(cv[i]));
+	}
+	return 0;
+}
+static int
+set_settings(const char *root, const char *dest, int argc, char **argv)
+{
+	const char *err;
+	id parsed, root_doc = nil, data, existing;
+	size_t dlen = dest ? strlen(dest) : 0;
+	int wrap = dlen >= 12 && !strcmp(dest + dlen - 12, "/config.json");
+	int i = 0, rc;
+
+	if (argc < 2)
+		return 2;
 	parsed = mkd_surface_configuration(STR(root), JSON_READ_MUTABLE);
 	if (!mkd_kind(parsed, "NSMutableDictionary"))
 		return 1;
-	if (sp->kind != SET_CONTRAST)
-		mkd_set(parsed, STR(sp->json),
-		         sp->kind == SET_INT ? mkd_integer(iv) :
-		         sp->kind == SET_STR ? STR(vals[0]) :
-		                               mkd_boolean((int)iv));
-	else {
-		mkd_put(parsed, "backgroundContrast",
-		         mkd_boolean(mode != 0));
-		for (i = 0; mode >= 2 && i < 3; i++)
-			mode == 2 ? mkd_del(parsed, STR(ck[i])) :
-				    mkd_set(parsed, STR(ck[i]),
-				             mkd_number(cv[i]));
+	while (i < argc) {
+		const char *key = argv[i++];
+		const struct setting_spec *sp = find_setting(key);
+		int nval = 1;
+		double tmp;
+
+		if (!sp || i >= argc)
+			return 2;
+		if (sp->kind == SET_CONTRAST && i + 2 < argc &&
+		    !find_setting(argv[i]) && !find_setting(argv[i + 1]) &&
+		    !find_setting(argv[i + 2]) &&
+		    parse_double_range(argv[i], 0.0, 10.0, 0, &tmp) &&
+		    parse_double_range(argv[i + 1], 0.0, 10.0, 0, &tmp) &&
+		    parse_double_range(argv[i + 2], 0.0, 10.0, 0, &tmp))
+			nval = 3;
+		if ((rc = apply_one_setting(parsed, key, nval, argv + i)))
+			return rc;
+		i += nval;
 	}
 	if ((err = mkd_surface_validate(parsed))) {
 		fputs(err, stderr);
 		return 1;
 	}
-	data = mkd_json_encode(parsed, JSON_WRITE_PRETTY);
+	if (wrap) {
+		existing = mkd_json_decode(MSG1(id, CLS("NSData"),
+		                                "dataWithContentsOfFile:", id,
+		                                STR(dest)),
+		                           JSON_READ_MUTABLE);
+		root_doc = mkd_kind(existing, "NSMutableDictionary") ?
+		                   existing :
+		                   mkd_dict();
+		mkd_put(root_doc, "panel", parsed);
+		data = mkd_json_encode(root_doc,
+		                       JSON_WRITE_PRETTY | JSON_WRITE_SORTED);
+	} else {
+		data = mkd_json_encode(parsed,
+		                       JSON_WRITE_PRETTY | JSON_WRITE_SORTED);
+	}
 	return data && MSG2(BOOL, data, "writeToFile:atomically:", id,
 	                    STR(dest), BOOL, YES) ?
 	               0 :
@@ -302,14 +376,16 @@ run_cli(void *arg)
 		return;
 	}
 	if ((argc == 5 && !strcmp(cmd, "configure")) ||
-	    (argc >= 6 && !strcmp(cmd, "set")))
-		return (void)(ctx->rc = argc == 5 ?
-		                                set_setting(argv[2], argv[3],
-		                                            "size", 1,
-		                                            argv + 4) :
-		                                set_setting(argv[2], argv[3],
-		                                            argv[4], argc - 5,
-		                                            argv + 5));
+	    (argc >= 6 && !strcmp(cmd, "set"))) {
+		if (argc == 5) {
+			char *kv[2] = { "size", argv[4] };
+			ctx->rc = set_settings(argv[2], argv[3], 2, kv);
+		} else {
+			ctx->rc = set_settings(argv[2], argv[3], argc - 4,
+			                       argv + 4);
+		}
+		return;
+	}
 	if (!strcmp(cmd, "preview") || !strcmp(cmd, "component-preview")) {
 		if (argc < 3 || argc > 5)
 			return cli_err(ctx, "usage: panel-items preview ROOT "

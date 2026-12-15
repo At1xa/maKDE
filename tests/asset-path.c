@@ -216,41 +216,45 @@ test_kde_search_and_settings(const char *tmp)
 	CHECK(mkd_kde_find("plasma/desktoptheme/nord", 1, out, sizeof(out)));
 	CHECK(!strcmp(out, want));
 
-	/* Active theme state file resolution */
-	snprintf(path, sizeof(path), "%s/theme", data);
-	test_write_text(path, "[Theme]\n"
-	                      "look_and_feel=org.test.lnf\n"
-	                      "plasma_theme=test-plasma\n"
-	                      "color_scheme=TestScheme\n"
-	                      "icon_theme=test-icons\n");
+	/* Active theme config.json + themes/<name>.json resolution */
+	snprintf(path, sizeof(path), "%s/.config/makde/config.json", home);
+	test_write_text(path, "{\"theme\": \"test\"}\n");
+	snprintf(path, sizeof(path), "%s/.config/makde/themes/test.json",
+	         home);
+	test_write_text(path, "{\n"
+	                      "  \"lookAndFeel\": \"org.test.lnf\",\n"
+	                      "  \"plasmaTheme\": \"test-plasma\",\n"
+	                      "  \"colorScheme\": \"TestScheme\",\n"
+	                      "  \"iconTheme\": \"test-icons\"\n"
+	                      "}\n");
 	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                               "oxygen", out, sizeof(out)));
+	                              "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "test-plasma"));
 	CHECK(mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons",
-	                               "Theme", "oxygen", out, sizeof(out)));
+	                              "Theme", "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "test-icons"));
 	CHECK(mkd_kde_resolve_setting("MKD_COLOR_SCHEME",
-	                               "kdeglobals][General", "ColorScheme",
-	                               "Oxygen", out, sizeof(out)));
+	                              "kdeglobals][General", "ColorScheme",
+	                              "Oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "TestScheme"));
 
-	/* Fallback to look_and_feel from theme state when direct key omitted
-	 */
+	/* Fallback to lookAndFeel from theme JSON when direct key omitted */
 	snprintf(path, sizeof(path),
 	         "%s/plasma/look-and-feel/org.test.lnf/contents/defaults",
 	         xdg);
 	test_write_text(path, "[plasmarc][Theme]\nname=lnf-plasma\n"
 	                      "[kdeglobals][Icons]\nTheme=lnf-icons\n");
-	snprintf(path, sizeof(path), "%s/theme", data);
-	test_write_text(path, "[Theme]\nlook_and_feel=org.test.lnf\n");
+	snprintf(path, sizeof(path), "%s/.config/makde/themes/test.json",
+	         home);
+	test_write_text(path, "{\"lookAndFeel\": \"org.test.lnf\"}\n");
 	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                               "oxygen", out, sizeof(out)));
+	                              "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "lnf-plasma"));
 	CHECK(mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons",
-	                               "Theme", "oxygen", out, sizeof(out)));
+	                              "Theme", "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "lnf-icons"));
 
-	/* MKD_LOOK_AND_FEEL overrides theme state */
+	/* MKD_LOOK_AND_FEEL overrides theme JSON */
 	snprintf(path, sizeof(path),
 	         "%s/kde/plasma/look-and-feel/org.kde.override/contents/"
 	         "defaults",
@@ -258,19 +262,21 @@ test_kde_search_and_settings(const char *tmp)
 	test_write_text(path, "[plasmarc][Theme]\nname=override-plasma\n");
 	CHECK(setenv("MKD_LOOK_AND_FEEL", "org.kde.override", 1) == 0);
 	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                               "oxygen", out, sizeof(out)));
+	                              "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "override-plasma"));
 
 	/* Explicit env overrides everything */
 	CHECK(setenv("MKD_THEME", "env-plasma", 1) == 0);
 	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                               "oxygen", out, sizeof(out)));
+	                              "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "env-plasma"));
 
 	clear_theme_env();
+	snprintf(path, sizeof(path), "%s/.config/makde", home);
+	test_rmtree(path);
 	CHECK(setenv("HOME", home, 1) == 0);
 	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                               "oxygen", out, sizeof(out)));
+	                              "oxygen", out, sizeof(out)));
 	CHECK(!strcmp(out, "oxygen"));
 }
 

@@ -6,9 +6,10 @@ Plasma themes, icon themes, folder artwork and panel configuration.
 theme, icon theme or colour scheme without recompiling.
 The repository carries no generated assets: on first run with no theme assets,
 **mkd** installs `oxygen` into `~/.local/share/makde/`.
-Theme switching exports SVG and colour assets into `~/.local/share/makde/assets/`,
-updates colour arrays in `~/.config/makde/panel.json`,
-preserves non-colour settings and reloads active modules.
+Theme switching exports SVG and colour assets into `~/.local/share/makde/assets/`
+and writes `~/.config/makde/themes/NAME.json`.
+**mkd -t** updates colour arrays in `~/.config/makde/config.json`, preserves non-colour
+settings and reloads active modules.
 Offline tests render their rasters into `build/assets/` instead.
 
 ## Plasma Themes
@@ -17,31 +18,30 @@ Switch to an installed Plasma theme or fetch one from KDE sources
 (`invent.kde.org` and the KDE Store):
 
 ```sh
-mkd -t --list
+mkd -tl
 mkd -t breeze
-mkd -t -s
+mkd -ts
 ```
 
 When a requested name is missing locally, **mkd -t** installs an exact or
 unique remote match automatically.
 Ambiguous queries print close matches instead of guessing.
-Pass **--accent** *COLOR* to override the colour accent or **--decoration** *DECO*
-to select a window decoration.
-Pass **--no-reload** to skip live reloads, or **--rebuild** to force asset
-re-export.
+Pass **-a** *COLOR* (`#RRGGBB`, `R,G,B`, or `none`) to override the colour
+accent or **-d** *DECO* to select a window decoration.
+Pass **-n** to skip live reloads, or **-r** to force asset re-export.
 
 ## Icon Themes and Folder Artwork
 
 Application and folder icons are toggled separately from the panel and persist
 across restarts.
-**mkd -t --icons 0** clears the themed IconServices entries so macOS
+**mkd -ti 0** clears the themed IconServices entries so macOS
 regenerates its stock icons; no copies of the original icons are kept.
 
 ```sh
-mkd -t --icons 1
-mkd -t --icons -s
-mkd -t --icons 1 Finder
-mkd -t --icons 0
+mkd -ti 1
+mkd -tis
+mkd -ti 1 Finder
+mkd -ti 0
 ```
 
 `config/icons.tsv` maps macOS targets to KDE/freedesktop icon names using four
@@ -58,24 +58,18 @@ Lines starting with `#` are comments.
 - `ICON`: Names `CATEGORY/NAME` inside the active icon theme, such as `places/folder`
   or `apps/konqueror`, or `auto` for `place host`.
 
-To map extra apps or places without editing the shipped table, add rows to
-the optional user overlay at `~/.config/makde/icons.tsv`.
+To map extra apps or places without editing the shipped table, add entries
+under `icons.places` and `icons.apps` in `~/.config/makde/config.json`.
 
 ## Panel and Menu Bar Configuration
 
 Default JSON templates live in `config/panel.json` (the 48 pt full panel) and
 `config/menubar.json` (native menu-bar styling for **mkd -m**).
-Runtime edits are saved to `~/.config/makde/panel.json`.
-Adjust common settings from the CLI without editing JSON by hand:
+Runtime edits are saved under `panel` and `menubar` in `~/.config/makde/config.json`.
+Adjust one or more common settings from the CLI without editing JSON by hand:
 
 ```sh
-mkd -p size 48
-mkd -p opacity adaptive
-mkd -p blur 15
-mkd -p noise 5
-mkd -p contrast 1
-mkd -p floating 1
-mkd -p location top
+mkd -p size 48 opacity adaptive blur 15 noise 5 contrast 1 floating 1 location top
 ```
 
 Key fields in `config/panel.json`:
@@ -116,11 +110,13 @@ See [Mkd](../Commands/Mkd.md) for the complete environment variable list.
 
 - `config/icons.tsv`: Tab-separated macOS-to-KDE/freedesktop icon mapping table for places and apps.
 
-- `~/.config/makde/icons.tsv`: Optional user icon mapping overlay loaded after the base table.
+- `~/.config/makde/config.json`: Active theme, saved modules, panel and menu-bar
+  settings, and optional `icons.places` / `icons.apps` mapping overrides.
 
-- `~/.config/makde/panel.json`: Active user panel settings.
+- `~/.config/makde/themes/NAME.json`: Per-theme definitions.
 
-- `~/.local/share/makde/`: Installed KDE themes, icon themes, colour schemes and exported `assets/`.
+- `~/.local/share/makde/`: Downloaded KDE packages (`kde/`), exported active
+  `assets/` and per-theme `cache/`.
 
 - `build/assets/`: Rasters rendered for offline tests.
 

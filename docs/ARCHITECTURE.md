@@ -16,16 +16,16 @@ Regenerate this diagram with `quire diagram` from [`.quire/architecture.lua`](..
 
 Heavy drawing, Plasma theme composition, task lists, hover previews, and configuration state live outside Apple system processes in `panel-items` and `mkd-dockd`. Injected runtimes stay small and app-agnostic: they verify the loaded Apple binary's `Image UUID`, Objective-C selector encodings, and ARM64 instruction bytes before patching, retire native menu-bar/Dock output at production rather than hiding windows behind overlays, and stream menu titles, IOSurface status frames, and fade alpha over typed Mach/Darwin contracts.
 
-Because all desktop modules read published generations from `~/.local/share/makde/` and `~/.config/makde/panel.json`, switching themes (`mkd -t NAME`) re-renders artwork locally in parallel and atomically swaps asset directories without recompiling or restarting system services. The repository carries no generated assets: on first run with no theme assets, `mkd` installs the default `oxygen` theme into `~/.local/share/makde/`, and offline test rasters build into `build/assets/`.
+Because all desktop modules read published generations from `~/.local/share/makde/` and `~/.config/makde/config.json`, switching themes (`mkd -t NAME`) re-renders artwork locally in parallel and atomically swaps asset directories without recompiling or restarting system services. The repository carries no generated assets: on first run with no theme assets, `mkd` installs the default `oxygen` theme into `~/.local/share/makde/`, and offline test rasters build into `build/assets/`.
 
 ## Use Cases & Independent Operation
 
 Modules are decoupled so `mkd` supports three distinct operating scopes without forcing all hooks on at once:
 
-1. **Saved Desktop (`mkd 1` / `mkd 0`)**: `mkd 1` starts the module selection saved in `~/.config/makde/modules`. `mkd 0` stops active modules and restores native surfaces without clearing that selection.
-2. **Modular / Per-Surface Desktop**: Every surface toggles independently (`-p` KDE panel, `-m` native menu-bar theming, `-d` Dock, `-b` window buttons, `-f` Finder previews & defaults, `-t --icons` app/folder icon theming). For example:
+1. **Saved Desktop (`mkd 1` / `mkd 0`)**: `mkd 1` starts the module selection saved in `~/.config/makde/config.json`. `mkd 0` stops active modules and restores native surfaces without clearing that selection.
+2. **Modular / Per-Surface Desktop**: Every surface toggles independently (`-p` KDE panel, `-m` native menu-bar theming, `-d` Dock, `-b` window buttons, `-f` Finder previews & defaults, `-ti` app/folder icon theming). For example:
    - Use KDE window buttons only (`mkd -b 1`) while keeping the native menu bar and Dock.
-   - Use Dolphin-style Finder folder previews and KDE icons (`mkd -f 1`, `mkd -t --icons 1`) without injecting into `WindowServer` or `Dock`.
+   - Use Dolphin-style Finder folder previews and KDE icons (`mkd -f 1 -ti 1`) without injecting into `WindowServer` or `Dock`.
    - Switch Plasma themes, colour schemes, on the fly (`mkd -t NAME`).
 3. **Standalone Local Tools & No-SIP Development**: The asset exporters (`panel-export`, `tasks-export`, `buttons-export`, `aurorae-export`, `icon-export`, `icon-lookup`, `svg-filter`), FFmpeg thumbnailer (`mkd-thumbnail`), icon-cache utilities (`appicon-core`, `foldericon-core`), pure-C unit tests (`make test`), and read-only status inspection (`mkd -s`) run independently on stock macOS with SIP enabled and perform zero live system injection.
 
@@ -156,7 +156,7 @@ flowchart LR
 ## Notes
 
 - **Untested macOS builds fail closed**: If a system binary's `Image UUID` or instruction pattern does not match, hooks refuse to load instead of patching unknown offsets.
-- **Reversible by design**: `mkd 0` restores native menu bar, Dock, Finder defaults, and window buttons; `mkd -t --icons 0` clears themed IconServices entries so macOS regenerates stock icons.
+- **Reversible by design**: `mkd 0` restores native menu bar, Dock, Finder defaults, and window buttons; `mkd -ti 0` clears themed IconServices entries so macOS regenerates stock icons.
 - **Documentation & manuals**: Detailed per-module contracts live under [`docs/Overviews/`](Overviews/) and [`docs/Library/`](Library/); see [`docs/Home.md`](Home.md) for the complete index and [`docs/Commands/Mkd.md`](Commands/Mkd.md) for every CLI option.
 
 ## Where to Change X

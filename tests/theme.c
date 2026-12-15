@@ -754,19 +754,24 @@ main(int argc, char **argv)
 	/* mkd_resolve_icon_table() config/icons.tsv + per-theme lookup. */
 	test_icon_table_resolution(tmp);
 
-	/* Dynamic place host auto + ~/.config/makde/icons.tsv user overlay. */
+	/* Dynamic place host auto + ~/.config/makde/config.json user overlay.
+	 */
 	{
 		char *host_tbl = pathf("%s/host.tsv", tmp);
 		char *lap =
 			pathf("%s/assets/icons/devices/computer-laptop", tmp);
 		char *desk = pathf("%s/assets/icons/devices/computer", tmp);
+		char *cfg_json = pathf("{\"icons\":{\"places\":{\"/\":"
+		                       "\"places/red\"},\"apps\":{\"%s\":"
+		                       "\"places/blue\"}}}\n",
+		                       app);
 		char *tr;
 
 		mkdir_p(lap);
 		mkdir_p(desk);
 		test_write_text(host_tbl, "place\thost\tauto\tthis-Mac\n");
-		test_write_textf(home, ".config/makde/icons.tsv",
-		                 "place\t/\tplaces/red\troot-overlay\n");
+		test_write_textf(home, ".config/makde/config.json", cfg_json);
+		free(cfg_json);
 		CHECK(setenv("THEME", host_tbl, 1) == 0);
 		test_write_text(trace, "");
 		CHECK(theme_run(test_root, "apply", 0, NULL) == 0);
@@ -776,19 +781,23 @@ main(int argc, char **argv)
 		      strstr(tr, "\ttype:com.apple.") &&
 		      (strstr(tr, "devices/computer-laptop") ||
 		       strstr(tr, "devices/computer")) &&
-		      strstr(tr, "\t/\n"));
+		      strstr(tr, "\t/\n") &&
+		      strstr(tr, "appicon-core\tprepare\t") &&
+		      strstr(tr, app));
 		free(tr);
 
-		/* XDG_CONFIG_HOME/makde/icons.tsv overrides HOME/.config/mkd.
-		 */
-		test_write_textf(xdg_cfg, "makde/icons.tsv",
-		                 "place\tfolder\tplaces/blue\txdg-overlay\n");
+		/* XDG_CONFIG_HOME/makde/config.json overrides
+		 * HOME/.config/makde/config.json. */
+		test_write_textf(xdg_cfg, "makde/config.json",
+		                 "{\"icons\":{\"places\":"
+		                 "{\"folder\":\"places/blue\"}}}\n");
 		CHECK(setenv("XDG_CONFIG_HOME", xdg_cfg, 1) == 0);
 		test_write_text(trace, "");
 		CHECK(theme_run(test_root, "apply", 0, NULL) == 0);
 		check_stage_cleaned(last_stage, tmp, data_dir);
 		tr = read_text(trace);
-		CHECK(tr && strstr(tr, "\tfolder\n") && !strstr(tr, "\t/\n"));
+		CHECK(tr && strstr(tr, "\tfolder\n") && !strstr(tr, "\t/\n") &&
+		      !strstr(tr, "appicon-core\tprepare\t"));
 		free(tr);
 
 		unsetenv("XDG_CONFIG_HOME");

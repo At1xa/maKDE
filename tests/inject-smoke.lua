@@ -10,8 +10,9 @@ local root = ffi.string(cwd)
 local marker = directory .. '/marker'
 local child
 local function run(args, expected)
+ local want = expected or 0
  local code = proc.run(args)
- assert(expected and code ~= 0 or not expected and code == 0, table.concat(args, ' ') .. ': exit ' .. code)
+ assert(code == want, table.concat(args, ' ') .. ': exit ' .. code .. ' (expected ' .. want .. ')')
 end
 local function put(path, text)
  local file = assert(io.open(path, 'w')); assert(file:write(text)); assert(file:close())
@@ -53,10 +54,11 @@ local function test()
  run({'cp', library, directory .. '/second.dylib'})
  run({'./build/mkd-inject', child, library, directory .. '/second.dylib'})
  put(directory .. '/invalid.dylib', 'not a Mach-O library\n')
- run({'./build/mkd-inject', child, directory .. '/invalid.dylib'}, true)
+ run({'./build/mkd-inject', child, directory .. '/invalid.dylib'}, 1)
  assert(proc.alive(child))
- run({'./build/mkd-inject', 'invalid', library}, true)
- run({'./build/mkd-inject', child, 'relative.dylib'}, true)
+ run({'./build/mkd-inject'}, 2)
+ run({'./build/mkd-inject', 'invalid', library}, 2)
+ run({'./build/mkd-inject', child, 'relative.dylib'}, 2)
  local state = directory .. '/state'
  local dylib = root .. '/build/dock-background.dylib'
  run({'./build/mkd-runtime', root, state, 'load', '--pid', child, '--dylib', dylib, 'native-test', '0'})

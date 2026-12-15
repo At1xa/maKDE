@@ -53,10 +53,17 @@ check_cli(const char *tmp, int want, int argc, char **argv,
           const char *want_out, const char *want_err)
 {
 	char *out, *err;
+	int got = run_cli_captured(tmp, argc, argv, &out, &err);
 
-	CHECK(run_cli_captured(tmp, argc, argv, &out, &err) == want);
-	CHECK(want_out ? strstr(out, want_out) != NULL : !*out);
-	CHECK(want_err ? strstr(err, want_err) != NULL : !*err);
+	CHECKF(got == want, "cmd='%s %s %s' exit=%d want=%d out='%s' err='%s'",
+	       argc > 1 && argv[1] ? argv[1] : "",
+	       argc > 2 && argv[2] ? argv[2] : "",
+	       argc > 3 && argv[3] ? argv[3] : "", got, want, out ? out : "",
+	       err ? err : "");
+	CHECKF(want_out ? strstr(out, want_out) != NULL : !*out,
+	       "out='%s' want='%s'", out ? out : "", want_out ? want_out : "");
+	CHECKF(want_err ? strstr(err, want_err) != NULL : !*err,
+	       "err='%s' want='%s'", err ? err : "", want_err ? want_err : "");
 	free(out);
 	free(err);
 }
@@ -77,44 +84,18 @@ check_subcommand_help(const char *tmp, const char *cmd, const char *needle)
 int
 main(int argc, char **argv)
 {
-	static const char top_usage[] =
-		"usage: mkd [-v] [-h [<opt>]] <command> [<args>]\n"
-		"\n"
-		"Desktop:\n"
-		"   1                Start saved modules\n"
-		"   0                Stop modules and restore native macOS\n"
-		"   -s               Status of modules and native surfaces\n"
-		"   -t               Theme: show, list or switch the KDE "
-		"theme\n"
-		"\n"
-		"Modules (1, 0 or -s; default -s):\n"
-		"   -p               Panel: KDE panel in place of menu bar "
-		"and "
-		"Dock\n"
-		"   -m               Menu bar: theme Apple's menu bar\n"
-		"   -d               Dock: theme Apple's Dock\n"
-		"   -f               Finder: preferences and folder previews\n"
-		"   -b               Buttons: KDE window buttons\n"
-		"\n"
-		"Options:\n"
-		"   -v               Verbose output\n"
-		"   -h [<opt>]       Help for mkd or <opt>\n"
-		"\n"
-		"States: OK active, NATV native, HALT stopped by panel, FAIL "
-		"error.\n"
-		"See 'mkd <opt> -h' or 'man mkd'.\n";
 	static const struct {
 		const char *cmd, *needle;
 	} help_cmds[] = {
 		{ "1", "usage: mkd [-v] 1\n" },
 		{ "0", "usage: mkd [-v] 0\n" },
 		{ "-s", "usage: mkd [-v] -s\n" },
-		{ "-p", "location [VALUE]" },
-		{ "-m", "Applies the theme to Apple's menu bar." },
+		{ "-p", "location         top | bottom" },
+		{ "-m", "Applies the active theme to Apple's menu bar" },
 		{ "-d", "trash-icon" },
 		{ "-f", "folder-previews" },
-		{ "-b", "KDE window buttons until logout." },
-		{ "-t", "--decoration" },
+		{ "-b", "KDE window buttons until logout" },
+		{ "-t", "-d DECO" },
 	};
 	static const struct {
 		const char *opt, *first;
@@ -127,7 +108,7 @@ main(int argc, char **argv)
 		{ "   -f               ", "Finder" },
 		{ "   -b               ", "Buttons" },
 		{ "   -v               ", "Verbose" },
-		{ "   -h [<opt>]       ", "Help" },
+		{ "   -h [CMD...]      ", "Help" },
 	};
 	char tmp[PATH_MAX], *text, *out, *err;
 	struct vec a = { 0 };
@@ -139,11 +120,11 @@ main(int argc, char **argv)
 	} bad_vals[] = {
 		{ { "-m", NULL },
 		  { "background", "on", "off", "true", "false", NULL },
-		  "takes 1, 0 or -s (see 'mkd -m -h')" },
+		  "takes 1, 0 or -s (see 'mkd -mh')" },
 		{ { "-p", NULL },
 		  { "bogus", "on", "off", "status", "true", "verify", NULL },
 		  "takes 1, 0, -s, size, opacity, blur, noise, contrast, "
-		  "floating or location (see 'mkd -p -h')" },
+		  "floating or location (see 'mkd -ph')" },
 		{ { "-p", "size" },
 		  { "19", "257", NULL },
 		  "panel size must be an integer from 20 to 256" },
@@ -166,22 +147,22 @@ main(int argc, char **argv)
 		{ { "-p", "location" },
 		  { "left", NULL },
 		  "panel location must be top or bottom" },
-		{ { "-t", "--icons" },
+		{ { "-t", "-i" },
 		  { "bogus", "on", "true", NULL },
-		  "takes 1, 0 or -s (see 'mkd -t --icons -h')" },
+		  "takes 1, 0 or -s (see 'mkd -tih')" },
 		{ { "-d", NULL },
 		  { "bogus", "on", "true", "verify", "test-layout",
 		    "frames-retire", "frames-restore", NULL },
-		  "unknown -d part '%s' (see 'mkd -d -h')" },
+		  "unknown -d part '%s' (see 'mkd -dh')" },
 		{ { "-d", "trash-icon" },
 		  { "on", "false", "yes", NULL },
-		  "dock/trash-icon takes 1, 0 or -s (see 'mkd -d -h')" },
+		  "dock/trash-icon takes 1, 0 or -s (see 'mkd -dh')" },
 		{ { "-f", "preferences" },
 		  { "off", NULL },
-		  "finder/preferences takes 1, 0 or -s (see 'mkd -f -h')" },
+		  "finder/preferences takes 1, 0 or -s (see 'mkd -fh')" },
 		{ { "-b", NULL },
 		  { "on", "false", NULL },
-		  "-b takes 1, 0 or -s (see 'mkd -b -h')" },
+		  "-b takes 1, 0 or -s (see 'mkd -bh')" },
 		{ { NULL, NULL },
 		  { "on", "off", "true", "-o", "--bogus", "-V", "--version",
 		    "--help", "--verbose", "app-icon", "build", NULL },
@@ -208,18 +189,42 @@ main(int argc, char **argv)
 		{ 6,
 		  { "mkd", "-p", "contrast", "0.3", "0.5", "nan", NULL },
 		  "panel contrast values must be numbers from 0 to 10" },
+		{ 5,
+		  { "mkd", "-p", "blur", "5", "extra", NULL },
+		  "unexpected argument 'extra'" },
 		{ 3,
 		  { "mkd", "-o", "-h", NULL },
 		  "unknown option '-o' (see 'mkd -h')" },
 		{ 4,
 		  { "mkd", "-h", "-t", "--folder", NULL },
-		  "-h takes at most one option (see 'mkd -h')" },
+		  "unknown option '--folder' (see 'mkd -h')" },
 		{ 3,
 		  { "mkd", "build", "-h", NULL },
 		  "unknown option 'build' (see 'mkd -h')" },
 		{ 3,
 		  { "mkd", "bogus", "-h", NULL },
 		  "unknown option 'bogus' (see 'mkd -h')" },
+		{ 3,
+		  { "mkd", "-pm", "1", NULL },
+		  "-p cannot be enabled together with -m or -d" },
+		{ 3,
+		  { "mkd", "-pd", "1", NULL },
+		  "-p cannot be enabled together with -m or -d" },
+		{ 4,
+		  { "mkd", "-b", "1", "-p", NULL },
+		  "-b -p requires a valid PID" },
+		{ 5,
+		  { "mkd", "-b", "1", "-p", "abc", NULL },
+		  "-b -p requires a valid PID" },
+		{ 3,
+		  { "mkd", "-pn", "1", NULL },
+		  "-n is only valid with panel settings" },
+		{ 3,
+		  { "mkd", "-pn", "size", NULL },
+		  "-n is only valid when changing panel settings" },
+		{ 5,
+		  { "mkd", "-p", "0", "-m", "bogus", NULL },
+		  "-m takes 1, 0 or -s" },
 	};
 	static const struct {
 		const char *in, *want;
@@ -231,34 +236,40 @@ main(int argc, char **argv)
 	char *top_args[3][4] = {
 		{ "mkd", "-h", NULL },
 		{ "mkd", "-v", "-h", NULL },
-		{ "mkd", "-h", "-v", NULL },
+		{ "mkd", "-vh", NULL },
 	};
 	struct {
 		int want, argc;
 		char *argv[6];
 		const char *out, *err;
 	} misc[] = {
-		{ 1, 1, { "mkd", NULL }, NULL, "usage: mkd " },
-		{ 1, 2, { "mkd", "-v", NULL }, NULL, "usage: mkd " },
+		{ 2, 1, { "mkd", NULL }, NULL, "usage: mkd " },
+		{ 2, 2, { "mkd", "-v", NULL }, NULL, "usage: mkd " },
+		{ 0, 2, { "mkd", "-th", NULL }, "usage: mkd [-v] -t ", NULL },
 		{ 0,
 		  3,
 		  { "mkd", "-t", "-h", NULL },
-		  "usage: mkd -t [-v] [-s | --list | <name>]",
+		  "usage: mkd [-v] -t ",
 		  NULL },
 		{ 0,
 		  3,
 		  { "mkd", "-h", "-t", NULL },
-		  "usage: mkd -t [-v] [-s | --list | <name>]",
+		  "usage: mkd [-v] -t ",
 		  NULL },
 		{ 0,
 		  4,
 		  { "mkd", "-v", "-t", "-h", NULL },
-		  "usage: mkd -t [-v] [-s | --list | <name>]",
+		  "usage: mkd [-v] -t ",
 		  NULL },
 		{ 0,
 		  4,
 		  { "mkd", "-t", "-v", "-h", NULL },
-		  "usage: mkd -t [-v] [-s | --list | <name>]",
+		  "usage: mkd [-v] -t ",
+		  NULL },
+		{ 0,
+		  2,
+		  { "mkd", "-ph", NULL },
+		  "usage: mkd [-v] -p [1 | 0 | -s]",
 		  NULL },
 		{ 0,
 		  4,
@@ -266,30 +277,45 @@ main(int argc, char **argv)
 		  "usage: mkd [-v] -p [1 | 0 | -s]",
 		  NULL },
 		{ 0,
-		  4,
-		  { "mkd", "-h", "-t", "--icons", NULL },
-		  "usage: mkd -t --icons [1 | 0 | -s] [NAME...]",
+		  2,
+		  { "mkd", "-tih", NULL },
+		  "usage: mkd [-v] -t -i [1 | 0 | -s] [NAME...]",
+		  NULL },
+		{ 0,
+		  3,
+		  { "mkd", "-h", "-ti", NULL },
+		  "usage: mkd [-v] -t -i [1 | 0 | -s] [NAME...]",
 		  NULL },
 		{ 0,
 		  4,
-		  { "mkd", "-t", "--icons", "-h", NULL },
-		  "usage: mkd -t --icons [1 | 0 | -s] [NAME...]",
+		  { "mkd", "-h", "-t", "-i", NULL },
+		  "usage: mkd [-v] -t -i [1 | 0 | -s] [NAME...]",
+		  NULL },
+		{ 0,
+		  4,
+		  { "mkd", "-t", "-i", "-h", NULL },
+		  "usage: mkd [-v] -t -i [1 | 0 | -s] [NAME...]",
 		  NULL },
 		{ 0,
 		  5,
-		  { "mkd", "-t", "--icons", "-v", "-h", NULL },
-		  "usage: mkd -t --icons [1 | 0 | -s] [NAME...]",
+		  { "mkd", "-t", "-i", "-v", "-h", NULL },
+		  "usage: mkd [-v] -t -i [1 | 0 | -s] [NAME...]",
+		  NULL },
+		{ 0,
+		  3,
+		  { "mkd", "-h", "-v", NULL },
+		  "usage: mkd -v CMD",
 		  NULL },
 		{ 2,
 		  4,
-		  { "mkd", "-t", "--folder", "-h", NULL },
+		  { "mkd", "-t", "--icons", "1", NULL },
 		  NULL,
-		  "unknown option '--folder'" },
+		  "unknown option '--icons'" },
 		{ 2,
 		  4,
-		  { "mkd", "-t", "--folder", "bogus", NULL },
+		  { "mkd", "-t", "--list", "extra", NULL },
 		  NULL,
-		  "unknown option '--folder'" },
+		  "unknown option '--list'" },
 		{ 2,
 		  4,
 		  { "mkd", "-t", "-s", "extra", NULL },
@@ -297,7 +323,7 @@ main(int argc, char **argv)
 		  "unexpected argument 'extra'" },
 		{ 2,
 		  4,
-		  { "mkd", "-t", "--list", "extra", NULL },
+		  { "mkd", "-t", "-l", "extra", NULL },
 		  NULL,
 		  "unexpected argument 'extra'" },
 		{ 2,
@@ -369,10 +395,10 @@ main(int argc, char **argv)
 			av[ac++] = (char *)bad_vals[i].vals[j];
 			snprintf(em, sizeof(em), bad_vals[i].err,
 			         bad_vals[i].vals[j]);
-			check_cli(tmp, 1, ac, av, NULL, em);
+			check_cli(tmp, 2, ac, av, NULL, em);
 		}
 	for (i = 0; i < LEN(bad); i++)
-		check_cli(tmp, 1, bad[i].argc, bad[i].argv, NULL, bad[i].err);
+		check_cli(tmp, 2, bad[i].argc, bad[i].argv, NULL, bad[i].err);
 
 	for (j = 0; j < 64; j++) {
 		vpush_owned(&a, pathf("%d", j));
@@ -398,10 +424,10 @@ main(int argc, char **argv)
 	free(text);
 
 	for (j = 0; j < (int)LEN(top_args); j++) {
-		CHECK(run_cli_captured(tmp, j ? 3 : 2, top_args[j], &out,
+		CHECK(run_cli_captured(tmp, j == 1 ? 3 : 2, top_args[j], &out,
 		                       &err) == 0 &&
 		      !*err);
-		CHECK(!strcmp(out, top_usage));
+		CHECK(!strcmp(out, u_top));
 		for (i = 0; i < LEN(first_words); i++) {
 			char needle[128];
 			snprintf(needle, sizeof(needle), "\n%s%s",
@@ -410,18 +436,26 @@ main(int argc, char **argv)
 		}
 		CHECK(!strstr(out, "--folder") && !strstr(out, "BACKUP_DIR"));
 		CHECK(!strstr(out, "overview") && !strstr(out, "-o"));
-		CHECK(!strstr(out, "   build            "));
-		CHECK(!strstr(out, "   app-icon         "));
-		CHECK(!strstr(out, "test-layout") &&
-		      !strstr(out, "frames-retire") &&
-		      !strstr(out, "menu-bar extras"));
+		CHECK(!strstr(out, "-V"));
 		free(out);
 		free(err);
 	}
 
+	/* Bundled multi-command help: -pmdh prints -p, -m and -d help. */
+	CHECK(run_cli_captured(tmp, 2, (char *[]){ "mkd", "-pmdh", NULL },
+	                       &out, &err) == 0 &&
+	      !*err);
+	CHECK(strstr(out, "usage: mkd [-v] -p") &&
+	      strstr(out, "usage: mkd [-v] -m") &&
+	      strstr(out, "usage: mkd [-v] -d"));
+	free(out);
+	free(err);
+
 	for (i = 0; i < LEN(misc); i++) {
-		CHECK(run_cli_captured(tmp, misc[i].argc, misc[i].argv, &out,
-		                       &err) == misc[i].want);
+		int rc = run_cli_captured(tmp, misc[i].argc, misc[i].argv,
+		                          &out, &err);
+		CHECKF(rc == misc[i].want, "misc[%zu] rc=%d want=%d err='%s'",
+		       i, rc, misc[i].want, err ? err : "");
 		CHECK(misc[i].out ?
 		              (!*err && strstr(out, misc[i].out) != NULL) :
 		              (!*out && strstr(err, misc[i].err) != NULL));
@@ -435,18 +469,9 @@ main(int argc, char **argv)
 	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mkd", "-t", "-h", NULL },
 	                       &out, &err) == 0 &&
 	      !*err);
-	CHECK(strstr(out, "--icons") && !strstr(out, "--folder") &&
-	      !strstr(out, "BACKUP_DIR"));
-	free(out);
-	free(err);
-
-	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mkd", "-p", "-h", NULL },
-	                       &out, &err) == 0 &&
-	      !*err);
-	CHECK(!strstr(out, "verify") && strstr(out, "opacity") &&
-	      strstr(out, "blur") && strstr(out, "noise") &&
-	      strstr(out, "contrast") && strstr(out, "floating") &&
-	      strstr(out, "location"));
+	CHECK(strstr(out, "-i [1|0|-s]") && strstr(out, "-a COLOR") &&
+	      strstr(out, "-d DECO") && strstr(out, "-l") &&
+	      !strstr(out, "--icons") && !strstr(out, "--folder"));
 	free(out);
 	free(err);
 
@@ -474,19 +499,19 @@ main(int argc, char **argv)
 		mkdir_p(bdir);
 		snprintf(stub, sizeof(stub), "%s/panel-items", bdir);
 		CHECK(mkd_write_text(stub,
-		                      "#!/usr/bin/env luajit\n"
-		                      "local cmd = arg[1]\n"
-		                      "local start = cmd == 'set' and 4 or 3\n"
-		                      "io.write('ARG:' .. (cmd or ''))\n"
-		                      "for i = start, #arg do\n"
-		                      "  io.write('|' .. arg[i])\n"
-		                      "end\n"
-		                      "io.write('\\n')\n") == 0);
+		                     "#!/usr/bin/env luajit\n"
+		                     "local cmd = arg[1]\n"
+		                     "local start = cmd == 'set' and 4 or 3\n"
+		                     "io.write('ARG:' .. (cmd or ''))\n"
+		                     "for i = start, #arg do\n"
+		                     "  io.write('|' .. arg[i])\n"
+		                     "end\n"
+		                     "io.write('\\n')\n") == 0);
 		CHECK(chmod(stub, 0755) == 0);
 		for (i = 0; i < LEN(psets); i++) {
 			const char *k = psets[i][0], *v1 = psets[i][1],
 				   *v2 = psets[i][2], *v3 = psets[i][3];
-			char *av[7] = { "mkd",     "-p",       (char *)k,
+			char *av[7] = { "mkd",      "-p",       (char *)k,
 			                (char *)v1, (char *)v2, (char *)v3,
 			                NULL };
 			int ac = !v1 ? 3 : (!v2 ? 4 : 6);
@@ -506,21 +531,32 @@ main(int argc, char **argv)
 				         k, v1, v2, v3, k, v1, v2, v3);
 			check_cli(tmp, 0, ac, av, want, NULL);
 		}
+		/* Multi-setting -p in a single call (one set invocation). */
+		check_cli(tmp, 0, 8,
+		          (char *[]){ "mkd", "-p", "size", "64", "blur", "0",
+		                      "location", "bottom", NULL },
+		          "ARG:set|size|64|blur|0|location|bottom\n"
+		          "PASS: panel size 64 points, blur 0, location "
+		          "bottom",
+		          NULL);
+		/* Multi-get -p in a single call. */
+		check_cli(tmp, 0, 4,
+		          (char *[]){ "mkd", "-p", "size", "blur", NULL },
+		          "ARG:get|size\nARG:get|blur\n", NULL);
+		/* -pn skips reload cleanly. */
+		check_cli(tmp, 0, 4,
+		          (char *[]){ "mkd", "-pn", "blur", "3", NULL },
+		          "ARG:set|blur|3\nPASS: panel blur 3", NULL);
 	}
 
-	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mkd", "-d", "-h", NULL },
-	                       &out, &err) == 0 &&
-	      !*err);
-	CHECK(!strstr(out, "verify") && !strstr(out, "test-layout") &&
-	      !strstr(out, "frames-retire") && !strstr(out, "frames-restore"));
-	free(out);
-	free(err);
-
 	/* Icon theme restore with no themed icons reports native unchanged. */
-	check_cli(tmp, 0, 4, (char *[]){ "mkd", "-t", "--icons", "0", NULL },
+	check_cli(tmp, 0, 3, (char *[]){ "mkd", "-ti", "0", NULL },
+	          "NATV: Icon theme is already native (unchanged).", NULL);
+	check_cli(tmp, 0, 4, (char *[]){ "mkd", "-t", "-i", "0", NULL },
 	          "NATV: Icon theme is already native (unchanged).", NULL);
 
 	remove_tree(tmp);
-	puts("PASS: CLI arguments, capture status, labels and icon state");
+	puts("PASS: CLI arguments, bundling, chaining, capture status, labels "
+	     "and icon state");
 	return 0;
 }

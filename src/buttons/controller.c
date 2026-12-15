@@ -237,7 +237,7 @@ main(int argc, char **argv)
 	int st = 1, tok;
 	if (argc < 3) {
 		fputs("usage: window-buttons ROOT on|off|status|watch "
-		      "[--pid PID | APP...]\n",
+		      "[-p PID | APP...]\n",
 		      stderr);
 		return 2;
 	}
@@ -290,12 +290,20 @@ main(int argc, char **argv)
 		CFRunLoopRun();
 		st = 0;
 	} else if (!EQ(v, "on") && !EQ(v, "off") && !EQ(v, "status")) {
+		st = 2;
 		FAIL("unknown windowbuttons command");
-	} else if (argc == 5 && EQ(argv[3], "--pid")) {
+	} else if (argc >= 4 && (EQ(argv[3], "-p") || EQ(argv[3], "--pid"))) {
 		char *end = NULL;
-		long pid = strtol(argv[4], &end, 10);
-		if (!*argv[4] || *end || pid <= 0 || pid > INT32_MAX)
+		long pid;
+		if (argc != 5) {
+			st = 2;
+			FAIL("-p requires PID");
+		}
+		pid = strtol(argv[4], &end, 10);
+		if (!*argv[4] || *end || pid <= 0 || pid > INT32_MAX) {
+			st = 2;
 			FAIL("invalid PID");
+		}
 		st = apply((pid_t)pid, "App", cmd, NULL) ? 0 : 1;
 	} else {
 		size_t n = 0;

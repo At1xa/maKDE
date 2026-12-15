@@ -492,16 +492,59 @@ fixture(int argc, char **argv)
 		return rc;
 	}
 	if (!strcmp(name, "defaults")) {
+		const char *td = getenv("TMPDIR");
+		char *dp = NULL;
 		CHECK(argc >= 4);
-		if (!strcmp(argv[3], "Absent"))
+		if (td && *td)
+			dp = pathf("%s/fixture-defaults/%s.%s", td, argv[2],
+			           argv[3]);
+		if (!strcmp(argv[3], "Absent")) {
+			free(dp);
 			return 1;
+		}
 		if (!strcmp(argv[1], "write") && argc == 6 &&
 		    !strcmp(argv[4], "-bool") && strcmp(argv[5], "true") &&
-		    strcmp(argv[5], "false"))
+		    strcmp(argv[5], "false")) {
+			free(dp);
 			return 2;
+		}
 		if (fail && !strcmp(fail, "defaults") &&
-		    !strcmp(argv[1], "write"))
+		    (!strcmp(argv[1], "write") ||
+		     !strcmp(argv[1], "delete"))) {
+			free(dp);
 			return 1;
+		}
+		if (!strcmp(argv[1], "write") && argc >= 6) {
+			if (dp) {
+				char *dir = pathf("%s/fixture-defaults", td);
+				mkdir_p(dir);
+				free(dir);
+				test_write_text(dp, !strcmp(argv[5], "true") ?
+				                            "1\n" :
+				                    !strcmp(argv[5], "false") ?
+				                            "0\n" :
+				                            argv[5]);
+			}
+			free(dp);
+			return 0;
+		}
+		if (!strcmp(argv[1], "delete")) {
+			if (dp)
+				unlink(dp);
+			free(dp);
+			return 0;
+		}
+		if (!strcmp(argv[1], "read")) {
+			char *val = dp ? read_text(dp) : NULL;
+			free(dp);
+			if (!val)
+				return 1;
+			mkd_chomp(val);
+			puts(val);
+			free(val);
+			return 0;
+		}
+		free(dp);
 		puts("1");
 		return 0;
 	}
@@ -612,10 +655,11 @@ fixture(int argc, char **argv)
 	}
 	if (!strcmp(name, "dock-call")) {
 		if (argc >= 3 && !strcmp(argv[2], "frames-status")) {
-			puts(getenv("MKD_FIXTURE_DOCK_RETIRED") ?
-			             "PASS: Dock production retired" :
-			             "ERROR: Dock production active");
-			return 0;
+			int retired =
+				getenv("MKD_FIXTURE_DOCK_RETIRED") != NULL;
+			puts(retired ? "PASS: Dock production retired" :
+			               "ERROR: Dock production active");
+			return retired ? 0 : 1;
 		}
 		if (fail &&
 		    (!strcmp(fail, "finder-buttons") ||
@@ -809,7 +853,7 @@ check_panel_start_aborted(const char *trace, const char *fail_val,
 }
 
 static void
-check_icon_step(const char *trace, const char *mark, const char *verb,
+check_icon_step(const char *trace, const char *cfg_dir, const char *verb,
                 char *arg, int want_act, int want_on, int want_mark,
                 const char *want_trace, const char *reject_trace)
 {
@@ -819,7 +863,7 @@ check_icon_step(const char *trace, const char *mark, const char *verb,
 	      module_run("icon-theme", verb, arg ? 1 : 0, arg ? av : NULL) ==
 	              0 &&
 	      theme_active() == want_act && is_on("icon-theme") == want_on &&
-	      file_exists(mark) == want_mark);
+	      mkd_config_icons_enabled(cfg_dir) == want_mark);
 	if (want_trace)
 		TEST_EXPECT_TRACE(trace, want_trace);
 	if (reject_trace)
@@ -851,7 +895,6 @@ main(int argc, char **argv)
 		"build/mkd-windowserver"
 	};
 	char *path, *trace, *text, *backup, *mb, *db, *pr, *istore;
-	size_t i;
 	pid_t child;
 
 	spawn_proc = fixture_spawn;
@@ -897,7 +940,7 @@ main(int argc, char **argv)
 	dock_state = pathf("%s/makde", tmp);
 	panel_state = pathf("%s/panel", dock_state);
 	settings = pathf("%s/home/.config/makde", tmp);
-	panel_config = pathf("%s/panel.json", settings);
+	panel_config = pathf("%s/config.json", settings);
 	trace = pathf("%s/trace", tmp);
 	istore = pathf("%s/icon-store", tmp);
 	mkdir_p(istore);
@@ -977,29 +1020,27 @@ main(int argc, char **argv)
 	CHECK(panel_bc("on") == 0 && panel_bc("off") == 0);
 
 	backup = pathf("%s/finder-preferences", settings);
-	CHECK(mkd_write_text(trace, "") == 0);
-	test_write_text(
-		backup,
-		"domain\tAbsent\t-bool\t<unset>\ndomain\tEmpty\t-string\t\n"
-		"domain\tEnabled\t-bool\t1\ndomain\tExisting\t-bool\t0\n");
-	CHECK(is_on("finder/preferences") && finder_tweaks("off") == 0 &&
-	      !file_exists(backup) && !is_on("finder/preferences"));
-	TEST_REJECT_TRACE(trace, "defaults\tdelete\tdomain\tAbsent");
-	TEST_EXPECT_TRACE(trace,
-	                  "defaults\twrite\tdomain\tEmpty\t-string\t\n");
-	TEST_EXPECT_TRACE(trace,
-	                  "defaults\twrite\tdomain\tExisting\t-bool\tfalse\n");
-	TEST_EXPECT_TRACE(trace,
-	                  "defaults\twrite\tdomain\tEnabled\t-bool\ttrue\n");
+	CHECK(mkd_write_text(trace, "") == 0 && !is_on("finder/preferences") &&
+	      finder_tweaks("on") == 0 && is_on("finder/preferences") &&
+	      !file_exists(backup));
+	CHECK(mkd_write_text(trace, "") == 0 && finder_tweaks("off") == 0 &&
+	      !is_on("finder/preferences") && !file_exists(backup));
+	TEST_EXPECT_TRACE(
+		trace,
+		"defaults\tdelete\tcom.apple.finder\tDisableAllAnimations\n");
+	TEST_EXPECT_TRACE(
+		trace,
+		"defaults\tdelete\tcom.apple.finder\tFXDefaultSearchScope\n");
 
-	CHECK(mkd_write_text(backup, "domain\tExisting\t-bool\t0\n") == 0 &&
+	CHECK(finder_tweaks("on") == 0 && is_on("finder/preferences") &&
 	      setenv("MKD_FIXTURE_FAIL", "defaults", 1) == 0);
 	if (!(child = fork_checked()))
 		_exit(finder_tweaks("off"));
-	CHECK(wait_status(child) != 0 && file_exists(backup) &&
+	CHECK(wait_status(child) != 0 && is_on("finder/preferences") &&
 	      setenv("MKD_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
 	      panel_bc("off") != 0 && is_on("panel"));
 	unsetenv("MKD_FIXTURE_FAIL");
+	CHECK(finder_tweaks("off") == 0 && !is_on("finder/preferences"));
 	CHECK(panel_bc("off") == 0 && !is_on("panel") && !is_on("menu-bar") &&
 	      mkd_write_text(trace, "") == 0 && menu_bar_cmd("on") == 0 &&
 	      is_on("menu-bar"));
@@ -1117,25 +1158,22 @@ main(int argc, char **argv)
 	path = pathf("%s/reports-panel-off", tmp);
 	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("off", "panel") == 0);
-	check_reports(path);
-	for (i = 0; i < LEN(modules); i++) {
-		char *file = job_file(modules[i].name),
-		     *rc = pathf("%s.rc", file);
-		text = read_rel(path, rc);
-		CHECK(text && !strcmp(text, "0\n"));
-		free(text);
-		free(rc);
-		free(file);
-	}
+	text = read_rel(path, "panel.rc");
+	CHECK(text && !strcmp(text, "0\n"));
+	free(text);
+	CHECK(!test_is_filef(path, "menu-bar.rc") &&
+	      !test_is_filef(path, "dock-background.rc") &&
+	      !test_is_filef(path, "icon-theme.rc"));
 	free(path);
 	TEST_REJECT_TRACE(trace, "\tapply\t");
 	TEST_REJECT_TRACE(trace, "\trestore\t");
 	TEST_REJECT_TRACE(trace, "defaults\twrite\t");
 	TEST_EXPECT_TRACE(trace, "mkd-report\trow\t");
-	TEST_EXPECT_TRACE(trace, "\tMenu bar\t");
-	TEST_EXPECT_TRACE(trace, "\tDock\t");
-	TEST_EXPECT_TRACE(trace, "\tFinder\t");
-	TEST_EXPECT_TRACE(trace, "\tIcon theme\t");
+	TEST_EXPECT_TRACE(trace, "\tPanel\t");
+	TEST_REJECT_TRACE(trace, "\tMenu bar\t");
+	TEST_REJECT_TRACE(trace, "\tDock\t-\t");
+	TEST_REJECT_TRACE(trace, "\tFinder\t-\t");
+	TEST_REJECT_TRACE(trace, "\tIcon theme\t");
 
 	CHECK(setenv("MKD_FIXTURE_FAIL", "icon-theme-row", 1) == 0 &&
 	      run_all("off", "panel") == 0 && run_all("status", NULL) != 0);
@@ -1167,18 +1205,17 @@ main(int argc, char **argv)
 		      strstr(mbrow, "\tWindowServer"));
 	}
 	free(text);
-	pr = read_rel(path, "panel");
+	CHECK(!test_is_filef(path, "panel"));
 	mb = read_rel(path, "menu-bar");
-	CHECK(pr && strstr(pr, "HALT: Panel is already off") && mb &&
-	      strstr(mb, "PASS:"));
-	free(pr);
+	CHECK(mb && strstr(mb, "PASS:"));
 	free(mb);
 	free(path);
 	CHECK(run_all("status", "menu-bar") == 0);
 	/* Saved module profile: -m -d -f -b persists across mkd 0 -> mkd 1
-	 * and lives under settings, NEVER inside source repo root. */
+	 * inside ~/.config/makde/config.json, NEVER inside source repo root.
+	 */
 	{
-		char *prof = pathf("%s/modules", settings),
+		char *prof = pathf("%s/config.json", settings),
 		     *repo_prof = pathf("%s/modules", root), *saved_prof,
 		     *ptxt;
 		CHECK(!run_cli(0, "-d", "1", NULL) &&
@@ -1186,12 +1223,12 @@ main(int argc, char **argv)
 		      !run_cli(0, "-b", "1", NULL));
 		CHECK(file_exists(prof) && !file_exists(repo_prof));
 		saved_prof = read_text(prof);
-		CHECK(saved_prof && !strstr(saved_prof, "panel\n") &&
-		      strstr(saved_prof, "menu-bar\n") &&
-		      strstr(saved_prof, "dock/background\n") &&
-		      strstr(saved_prof, "finder/preferences\n") &&
-		      strstr(saved_prof, "finder/folder-previews\n") &&
-		      strstr(saved_prof, "window-buttons\n"));
+		CHECK(saved_prof && !strstr(saved_prof, "\"panel\"") &&
+		      strstr(saved_prof, "\"menu-bar\"") &&
+		      strstr(saved_prof, "\"dock/background\"") &&
+		      strstr(saved_prof, "\"finder/preferences\"") &&
+		      strstr(saved_prof, "\"finder/folder-previews\"") &&
+		      strstr(saved_prof, "\"window-buttons\""));
 		CHECK(run_all("off", NULL) == 0 && !is_on("menu-bar") &&
 		      !is_on("dock/background") && !is_on("window-buttons") &&
 		      !is_on("panel"));
@@ -1244,20 +1281,28 @@ main(int argc, char **argv)
 		if (!(child = fork_checked())) {
 			silence_fd(STDOUT_FILENO), silence_fd(STDERR_FILENO);
 			_exit(mkd_theme_switch(root, self, settings, 1,
-			                        (char *[]){ "oxygen" }));
+			                       (char *[]){ "oxygen" }));
 		}
 		CHECK(wait_status(child) != 0);
 		unsetenv("MKD_FIXTURE_FAIL");
 		CHECK(!is_on("menu-bar") && !is_on("dock/background") &&
 		      !is_on("finder/folder-previews") &&
 		      !is_on("window-buttons"));
-		check_file_eq(prof, saved_prof);
+		{
+			unsigned mk = 0;
+			CHECK(profile_load(&mk) == 1 && !(mk & mod_mask(PN)) &&
+			      (mk & mod_mask(MB)) &&
+			      (mk & mod_mask("dock/background")) &&
+			      (mk & mod_mask(WB)));
+		}
 		/* mkd 1 recovers all saved modules cleanly. */
 		CHECK(run_all("on", NULL) == 0 && !is_on("panel") &&
 		      is_on("menu-bar") && is_on("dock/background") &&
 		      is_on("dock/finder-icon") && is_on("dock/trash-icon") &&
 		      is_on("window-buttons"));
 		/* Direct MKD_NO_PROFILE=1 suppresses profile writes. */
+		free(saved_prof);
+		saved_prof = read_text(prof);
 		CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
 		      !run_cli(0, "-b", "0", NULL) &&
 		      !is_on("window-buttons") &&
@@ -1273,11 +1318,19 @@ main(int argc, char **argv)
 		 * exclusion. */
 		CHECK(run_all("on", "panel") == 0 && is_on("panel") &&
 		      !is_on("menu-bar") && !is_on("dock/background"));
-		ptxt = read_text(prof);
-		CHECK(ptxt && strstr(ptxt, "panel\n") &&
-		      !strstr(ptxt, "menu-bar\n") &&
-		      !strstr(ptxt, "dock/background\n"));
-		free(ptxt);
+		{
+			unsigned mk = 0;
+			CHECK(profile_load(&mk) == 1 && (mk & mod_mask(PN)) &&
+			      !(mk & mod_mask(MB)) &&
+			      !(mk & mod_mask("dock/background")));
+		}
+		/* Chained actions: -p 0 -m 1 -d 1 and bundled -md 0. */
+		CHECK(!run_cli(1, "-p", "0", "-m", "1", "-d", "1", NULL) &&
+		      !is_on("panel") && is_on("menu-bar") &&
+		      is_on("dock/background"));
+		CHECK(!run_cli(1, "-md", "0", NULL) && !is_on("menu-bar") &&
+		      !is_on("dock/background"));
+		CHECK(!run_cli(1, "-p", "1", NULL) && is_on("panel"));
 		/* P1-2 via mkd 1 when saved profile wants panel but an
 		 * active Dock module fails to stop. */
 		CHECK(run_all("off", NULL) == 0 && !is_on("panel"));
@@ -1289,17 +1342,17 @@ main(int argc, char **argv)
 		CHECK(run_all("on", NULL) == 0 && is_on("panel") &&
 		      !is_on("menu-bar") && run_all("off", NULL) == 0 &&
 		      !is_on("panel"));
-		/* P1: malformed, unreadable, or unwritable profile must fail
+		/* P1: malformed, unreadable, or unwritable config must fail
 		 * instead of silently behaving as empty or dropping saves. */
-		test_write_text(prof, "bogus-module\n");
+		test_write_text(prof, "{\"modules\":[\"bogus-module\"]}\n");
 		CHECK(run_cli(1, "1", NULL) != 0 && !is_on("panel") &&
 		      run_cli(1, "-b", "1", NULL) != 0);
-		check_file_eq(prof, "bogus-module\n");
+		check_file_eq(prof, "{\"modules\":[\"bogus-module\"]}\n");
 		CHECK(module_run("window-buttons", "off", 0, NULL) == 0);
-		test_write_text(prof, "# empty selection\n");
+		test_write_text(prof, "{\"modules\":[]}\n");
 		CHECK(run_cli(1, "1", NULL) == 0 && !is_on("panel") &&
 		      !is_on("menu-bar") && !is_on("window-buttons"));
-		test_write_text(prof, "-m\nd\n-b\n");
+		test_write_text(prof, "{\"modules\":[\"-m\",\"d\",\"-b\"]}\n");
 		CHECK(run_cli(1, "1", NULL) == 0 && !is_on("panel") &&
 		      is_on("menu-bar") && is_on("dock/background") &&
 		      is_on("window-buttons") && run_all("off", NULL) == 0);
@@ -1311,12 +1364,12 @@ main(int argc, char **argv)
 		      module_run("menu-bar", "off", 0, NULL) == 0);
 		remove_tree(prof);
 		if (geteuid()) {
-			test_write_text(prof, "panel\n");
+			test_write_text(prof, "{\"modules\":[\"panel\"]}\n");
 			CHECK(chmod(prof, 0000) == 0 &&
 			      run_cli(1, "1", NULL) != 0 && !is_on("panel") &&
 			      run_cli(1, "-b", "1", NULL) != 0 &&
 			      chmod(prof, 0644) == 0);
-			check_file_eq(prof, "panel\n");
+			check_file_eq(prof, "{\"modules\":[\"panel\"]}\n");
 			CHECK(module_run("window-buttons", "off", 0, NULL) ==
 			      0);
 			CHECK(chmod(settings, 0555) == 0 &&
@@ -1324,7 +1377,7 @@ main(int argc, char **argv)
 			      run_cli(1, "-d", "background", "1", NULL) != 0 &&
 			      run_cli(1, "-b", "1", NULL) != 0 &&
 			      chmod(settings, 0755) == 0);
-			check_file_eq(prof, "panel\n");
+			check_file_eq(prof, "{\"modules\":[\"panel\"]}\n");
 			CHECK(run_all("off", NULL) == 0);
 		}
 		unlink(prof);
@@ -1334,9 +1387,9 @@ main(int argc, char **argv)
 		CHECK(setenv("MKD_FIXTURE_BUNDLE_ROOT", tmp, 1) == 0 &&
 		      !run_cli(1, "-d", "1", NULL));
 		ptxt = read_text(prof);
-		CHECK(ptxt && strstr(ptxt, "dock/background\n") &&
-		      strstr(ptxt, "dock/finder-icon\n") &&
-		      strstr(ptxt, "dock/trash-icon\n"));
+		CHECK(ptxt && strstr(ptxt, "\"dock/background\"") &&
+		      strstr(ptxt, "\"dock/finder-icon\"") &&
+		      strstr(ptxt, "\"dock/trash-icon\""));
 		free(ptxt);
 		CHECK(!run_cli(1, "-d", "-s", NULL) &&
 		      !run_cli(1, "-f", "-s", NULL) &&
@@ -1489,59 +1542,57 @@ main(int argc, char **argv)
 			static const char is_tag[65] =
 				"0123456789abcdef0123456789abcdef"
 				"0123456789abcdef0123456789abcdef";
-			char *mark = pathf("%s/on/icon-theme", settings),
-			     *extra = pathf("%s/11111111-2222-3333-4444-"
+			char *extra = pathf("%s/11111111-2222-3333-4444-"
 			                    "555555555555.isdata",
 			                    istore);
 
 			CHECK(!theme_active() && !is_on("icon-theme"));
-			check_icon_step(trace, mark, "on", "Finder", 0, 0, 0,
-			                NULL, "foldericon-core\tapply\t");
-			check_icon_step(trace, mark, "off", NULL, 0, 0, 0,
+			check_icon_step(trace, settings, "on", "Finder", 0, 0,
+			                0, NULL, "foldericon-core\tapply\t");
+			check_icon_step(trace, settings, "off", NULL, 0, 0, 0,
 			                NULL, "foldericon-core\treset-themed");
-			check_icon_step(trace, mark, "on", "folder", 1, 1, 1,
-			                "foldericon-core\tapply\t", NULL);
-			check_icon_step(trace, mark, "off", "folder", 0, 0, 0,
-			                "foldericon-core\treset-delete\t",
+			check_icon_step(trace, settings, "on", "folder", 1, 1,
+			                1, "foldericon-core\tapply\t", NULL);
+			check_icon_step(trace, settings, "off", "folder", 0, 0,
+			                0, "foldericon-core\treset-delete\t",
 			                NULL);
-			/* Filtered restore keeps marker when another themed
-			 * entry remains in the IconServices store. */
-			check_icon_step(trace, mark, "on", "folder", 1, 1, 1,
-			                "foldericon-core\tapply\t", NULL);
+			/* Filtered restore keeps enabled flag when another
+			 * themed entry remains in the IconServices store. */
+			check_icon_step(trace, settings, "on", "folder", 1, 1,
+			                1, "foldericon-core\tapply\t", NULL);
 			test_write_text(extra, "icon");
 			CHECK(setxattr(extra, "org.makde.icon-theme", is_tag,
 			               64, 0, XATTR_NOFOLLOW) == 0);
-			check_icon_step(trace, mark, "off", "folder", 1, 1, 1,
-			                "foldericon-core\treset-delete\t",
+			check_icon_step(trace, settings, "off", "folder", 1, 1,
+			                1, "foldericon-core\treset-delete\t",
 			                NULL);
-			/* Markerless recovery via unfiltered restore. */
-			CHECK(unlink(mark) == 0 && theme_active() &&
-			      !is_on("icon-theme") &&
+			/* Recovery via unfiltered restore when config flag is
+			 * off. */
+			CHECK(mkd_config_set_icons_enabled(settings, 0) == 0 &&
+			      theme_active() && !is_on("icon-theme") &&
 			      mkd_write_text(trace, "") == 0 &&
-			      !run_cli(0, "-t", "--icons", "0", NULL) &&
+			      !run_cli(0, "-ti", "0", NULL) &&
 			      !theme_active() && !is_on("icon-theme"));
 			TEST_EXPECT_TRACE(trace,
 			                  "foldericon-core\treset-themed");
-			free(mark);
 			free(extra);
 		}
 		/* Default config dir resolves to $HOME/.config/makde when
 		 * MKD_CONFIG_DIR and XDG_CONFIG_HOME are unset. */
 		{
-			char *def_fp = pathf("%s/home/.config/makde/"
-			                     "finder-preferences",
-			                     tmp);
+			char *def_cfg = pathf("%s/home/.config/makde/"
+			                      "config.json",
+			                      tmp);
 			unsetenv("MKD_FIXTURE_AGGREGATE");
 			unsetenv("MKD_CONFIG_DIR");
 			unsetenv("XDG_CONFIG_HOME");
+			unlink(def_cfg);
 			CHECK(run_cli(1, "-f", "preferences", "1", NULL) ==
 			              0 &&
-			      file_exists(def_fp) &&
-			      run_cli(1, "-f", "preferences", "0", NULL) ==
-			              0 &&
-			      !file_exists(def_fp));
+			      file_exists(def_cfg) &&
+			      run_cli(1, "-f", "preferences", "0", NULL) == 0);
 			CHECK(setenv("MKD_CONFIG_DIR", settings, 1) == 0);
-			free(def_fp);
+			free(def_cfg);
 		}
 		/* First-run ensure_default_theme(): read-only / stop commands
 		 * do not auto-install; starting a module installs default
@@ -1561,7 +1612,7 @@ main(int argc, char **argv)
 			/* Read-only and stop commands must NOT auto-install.
 			 */
 			CHECK(run_cli(1, "-h", NULL) == 0 &&
-			      run_cli(1, "-t", "--list", NULL) == 0 &&
+			      run_cli(1, "-t", "-l", NULL) == 0 &&
 			      run_cli(1, "-t", "-s", NULL) == 0 &&
 			      run_cli(1, "-b", "0", NULL) == 0 &&
 			      !test_exists(auto_data));
@@ -1638,7 +1689,7 @@ main(int argc, char **argv)
 			      test_is_filef(auto_data,
 			                    "assets/icons/places/folder/"
 			                    "256.png") &&
-			      test_is_filef(auto_data, "theme"));
+			      test_is_filef(settings, "themes/oxygen.json"));
 			CHECK(run_cli(1, "-b", "0", NULL) == 0 &&
 			      !is_on("window-buttons"));
 			path = pathf("%s/build/assets", tmp);
@@ -1688,7 +1739,7 @@ main(int argc, char **argv)
 		 * profile, stale/empty/relative/custom MKD_MENU_CONFIG, and
 		 * host.log error surfacing. */
 		{
-			char *prof = pathf("%s/modules", settings);
+			char *prof = pathf("%s/config.json", settings);
 			char *cfg_log = pathf("%s/cfg.log", tmp);
 			char *custom = pathf("%s/custom-panel.json", tmp);
 			char *rel_dir = pathf("%s/rel-cwd", tmp);
@@ -1702,10 +1753,12 @@ main(int argc, char **argv)
 				rel_real[PATH_MAX], real_items[PATH_MAX], *sl;
 			int ep[2];
 
-			test_write_text(prof, "panel\nfinder/preferences\n"
-			                      "finder/folder-previews\n"
-			                      "window-buttons\n");
-			test_write_text(panel_config, "{\"thickness\":48}\n");
+			test_write_text(
+				prof,
+				"{\"modules\":[\"panel\",\"finder/"
+				"preferences\",\"finder/folder-previews\","
+				"\"window-buttons\"],"
+				"\"panel\":{\"thickness\":48}}\n");
 			test_write_textf(tmp, "config/panel.json",
 			                 "{\"thickness\":36}\n");
 			test_write_text(custom, "{\"thickness\":52}\n");
@@ -1770,7 +1823,12 @@ main(int argc, char **argv)
 			CHECK(!strcmp(resolved, want_root));
 			free(resolved);
 			remove_tree(panel_config);
-			test_write_text(panel_config, "{\"thickness\":48}\n");
+			test_write_text(
+				panel_config,
+				"{\"modules\":[\"panel\",\"finder/"
+				"preferences\",\"finder/folder-previews\","
+				"\"window-buttons\"],"
+				"\"panel\":{\"thickness\":48}}\n");
 
 			/* Full mkd 1 -> mkd 0 -> mkd 1 cycles under empty,
 			 * stale legacy, stale runtime-bundle, and custom

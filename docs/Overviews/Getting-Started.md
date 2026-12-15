@@ -30,7 +30,8 @@ See [Mkd](../Commands/Mkd.md) for supported macOS builds, commands and options.
 
 - **Themes and configuration**: Oxygen is the default theme, installed into `~/.local/share/makde/` on first run.
   **mkd -t** switches Plasma themes, icon themes and colour schemes without
-  recompiling, and updates `~/.config/makde/panel.json`.
+  recompiling, writes theme definitions to `~/.config/makde/themes/`, and
+  updates `~/.config/makde/config.json`.
   See [Themes](Themes.md) and [Mkd](../Commands/Mkd.md).
 
 - **Offline core and exporters**: Pure-C layout, hashing and icon models build
@@ -41,11 +42,11 @@ See [Mkd](../Commands/Mkd.md) for supported macOS builds, commands and options.
 ## Use Cases
 
 - **Saved desktop**: Run **mkd 1** to start the modules saved in
-  `~/.config/makde/modules`.
+  `~/.config/makde/config.json`.
   Run **mkd 0** to stop active modules and restore native macOS; the selection stays.
 
 - **Single-surface toggles**: Enable individual modules with `-p`, `-m`, `-d`,
-  `-b`, `-f` or `-t --icons`.
+  `-b`, `-f` or `-ti`.
   Each surface runs independently without forcing every system hook on.
 
 - **Offline asset export and testing**: Run `make test` or invoke

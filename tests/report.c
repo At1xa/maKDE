@@ -129,19 +129,27 @@ test_classification(void)
 	                 &out) == 0 &&
 	      strstr(out, "\n[ HALT ] job "));
 	free(out);
-	CHECK(run_single(tmp, "PASS: partial\nERROR: it broke\n", 0, &out) ==
+	CHECK(run_single(tmp, "PASS: partial\nERROR: it broke\n", 1, &out) ==
 	              1 &&
 	      strstr(out, "\n         it broke\n"));
+	free(out);
+	CHECK(run_single(tmp, "PASS: ready\nERROR: harmless\n", 0, &out) ==
+	              0 &&
+	      strstr(out, "\n[  OK  ] job ") &&
+	      !strstr(out, "\n[ FAIL ] job "));
 	free(out);
 	CHECK(run_single(tmp, "", 0, &out) == 1);
 	free(out);
 	CHECK(run_single(tmp, "PASS: ready\n", 1, &out) == 1);
 	free(out);
+	CHECK(run_single(tmp, "PASS: ready\n", 2, &out) == 1 &&
+	      strstr(out, "\n[ FAIL ] job "));
+	free(out);
 	CHECK(run_single(tmp, "NATV: native\n", 1, &out) == 1);
 	free(out);
 	CHECK(run_single(tmp, "HALT: halted\n", 1, &out) == 1);
 	free(out);
-	CHECK(run_single(tmp, "NATV: native\nERROR: broke\n", 0, &out) == 1);
+	CHECK(run_single(tmp, "NATV: native\nERROR: broke\n", 1, &out) == 1);
 	free(out);
 
 	dir = pathf("%s/rows", tmp);
@@ -205,7 +213,7 @@ test_classification(void)
 	               "NATV: native\n", 0, &out) == 0 &&
 	      strstr(out, "\n[  OK  ] Dock "));
 	free(out);
-	CHECK(run_dock(tmp, "NATV: native\n", 0, "ERROR: dock broke\n", 0,
+	CHECK(run_dock(tmp, "NATV: native\n", 0, "ERROR: dock broke\n", 1,
 	               "PASS: active\n", 0, &out) == 1 &&
 	      strstr(out, "\n[ FAIL ] Dock "));
 	free(out);

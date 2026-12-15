@@ -44,9 +44,15 @@ install_main(int ac, char **av)
 		bn[PATH_MAX], sr[PATH_MAX], tm[PATH_MAX], dt[PATH_MAX],
 		a[PATH_MAX], b[PATH_MAX], *rt = 0, *sl;
 	size_t i;
-	D(*pf != '/' || S(pf, "/") || strchr(pf, '\n') ||
-	          F(bs, "%s%s", ds, pf) || F(lg, "%s/libexec/makde", bs),
-	  "invalid PREFIX");
+	if (ac > 3) {
+		fprintf(stderr, "usage: %s [PREFIX [DESTDIR]]\n", argv0);
+		return 2;
+	}
+	if (*pf != '/' || S(pf, "/") || strchr(pf, '\n') ||
+	    F(bs, "%s%s", ds, pf) || F(lg, "%s/libexec/makde", bs)) {
+		fprintf(stderr, "%s: invalid PREFIX\n", argv0);
+		return 2;
+	}
 	D(!getcwd(wd, PATH_MAX), "getcwd:");
 	if (strchr(av[0], '/')) {
 		snprintf(a, PATH_MAX, "%s%s%s", *av[0] == '/' ? "" : wd,

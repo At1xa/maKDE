@@ -82,9 +82,10 @@ capture_argv(char *const argv[])
 		used += (size_t)n;
 	}
 	close(p[0]);
-	test_wait_pid(ch);
-	if (!text)
+	if (test_wait_pid(ch) != 0 || !text) {
+		free(text);
 		return NULL;
+	}
 	text[used] = '\0';
 	return text;
 }

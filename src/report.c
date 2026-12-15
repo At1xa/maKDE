@@ -141,7 +141,7 @@ measure(const char *d, char *const *sp, int ns, const struct rent *pr,
 	o = e->o, e->s = !o ? (pr ? pr->s : !e->k * 2) : !strstr(o, "PASS:");
 	W(o && strstr(o, "NATV:"), e->s = 3);
 	W(o && (strstr(o, "HALT:") || strstr(o, "OFF:")), e->s = 2);
-	W(o && (rc || strstr(o, "ERROR:")), e->s = 1);
+	W(rc, e->s = 1);
 	W((sk = o && strstr(o, "(unchanged)")), e->k = 0);
 	I(S(m, "-") || sk, return);
 	e->m = (t = RF(".time")) && sscanf(t, "%llu %llu", &e->a, &e->b) == 2;
@@ -178,6 +178,14 @@ print_entry(const struct mkd_report *r, const struct rent *e, int ix, int np)
 	   printf("%s %d %s", i ? "," : " ", (int)e->p[i], e->n[i]));
 	putchar('\n');
 	I(s != 1 || !e->o, return);
+	if (r->verbose) {
+		for (l = e->o; *l; l = *nx ? nx + 1 : nx) {
+			nx = NL(l);
+			if (nx > l)
+				printf("%-8s %.*s\n", "", (int)(nx - l), l);
+		}
+		return;
+	}
 	for (l = ls = e->o; *l && !er; l = *nx ? nx + 1 : nx) {
 		nx = NL(l);
 		W(nx > l, ls = l);

@@ -245,11 +245,15 @@ build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/
 	$(C99S) -fexceptions -c src/menubar/status-model.c -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h build/bundle.o src/diag.h src/digest.h build/diag.o src/report.h build/report.o src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/status-owners.h build/status-owners.o build/theme-host.o src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h build/util-host.o src/util.h src/menubar/skylight-build.h build/process-host.o src/panel/process.h
+MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h build/bundle.o src/config.h build/config-host.o src/diag.h src/digest.h build/diag.o src/report.h build/report.o src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o src/status-owners.h build/status-owners.o build/theme-host.o src/theme.h src/theme-switch.h build/theme-switch.o build/kde-core.o build/cache-publish.o src/command.h build/util-host.o src/util.h src/menubar/skylight-build.h build/process-host.o src/panel/process.h
 MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
 build/util-host.o: src/util.c src/util.h | build
 	$(HOST_C99) -c src/util.c -o $@
-build/theme-host.o: src/theme.c src/theme.h src/asset-path.h src/command.h src/util.h | build
+build/config-host.o: src/config.c src/config.h src/util.h | build
+	$(HOST_C99) -c src/config.c -o $@
+build/config.o: src/config.c src/config.h src/util.h | build
+	$(C99S) -c src/config.c -o $@
+build/theme-host.o: src/theme.c src/theme.h src/asset-path.h src/command.h src/config.h src/util.h | build
 	$(HOST_C99) -c src/theme.c -o $@
 build/process-host.o: src/panel/process.c src/panel/process.h src/panel/exit-wait.h src/util.h | build
 	$(HOST_C99) -c src/panel/process.c -o $@
@@ -269,21 +273,21 @@ build/dock-call-host.o: src/dock/call.c src/dock/call.h | build
 	$(HOST_C99) -c src/dock/call.c -o $@
 build/status-owners.o: src/status-owners.c src/status-owners.h src/util.h | build
 	$(HOST_C99) -c src/status-owners.c -o $@
-build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h src/panel/process.h src/util.h | build
+build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/config.h src/kde-core.h src/panel/process.h src/util.h | build
 	$(HOST_C99) -c src/theme-switch.c -o $@
 build/mkd-runtime: tests/runtime-ctl-main.c src/runtime-ctl.h build/runtime-ctl.o build/dock-call-host.o build/util-host.o src/util.h | build
 	$(HOST_C99) tests/runtime-ctl-main.c build/runtime-ctl.o build/dock-call-host.o build/util-host.o -framework CoreFoundation -o $@
 build/mkd: $(MKD_DEPS) build/mkd.bundle | build
-	$(HOST_C99) src/mkd.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o -Wl,-sectcreate,__DATA,__mkdbundle,build/mkd.bundle $(MKD_LIBS) -o $@
+	$(HOST_C99) src/mkd.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o -Wl,-sectcreate,__DATA,__mkdbundle,build/mkd.bundle $(MKD_LIBS) -o $@
 	codesign --force --sign - $@
 build/mkd-cli-test: tests/mkd-cli.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-cli.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+	$(HOST_C99) tests/mkd-cli.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
 build/mkd-lifecycle-test: tests/mkd-lifecycle.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-lifecycle.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+	$(HOST_C99) tests/mkd-lifecycle.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
 build/mkd-elevation-test: tests/mkd-elevation.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-elevation.c build/theme-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
-build/theme-test: tests/theme.c build/theme-host.o src/theme.h src/asset-path.h src/command.h build/util-host.o src/util.h build/kde-core.o | build
-	$(HOST_C99) tests/theme.c build/theme-host.o build/kde-core.o build/util-host.o -framework CoreServices -framework CoreFoundation -lz -o $@
+	$(HOST_C99) tests/mkd-elevation.c build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o $(MKD_LIBS) -o $@
+build/theme-test: tests/theme.c build/theme-host.o build/config-host.o src/theme.h src/config.h src/asset-path.h src/command.h build/util-host.o src/util.h build/kde-core.o | build
+	$(HOST_C99) tests/theme.c build/theme-host.o build/config-host.o build/kde-core.o build/util-host.o -framework CoreServices -framework CoreFoundation -lz -o $@
 .PHONY: test-cli test-install test-standalone-binary
 test-cli: build/mkd-cli-test build/mkd-lifecycle-test build/theme-test
 	./build/mkd-cli-test
@@ -299,8 +303,8 @@ test-standalone-binary: build/standalone-binary-test build/mkd
 	./build/standalone-binary-test "$(CURDIR)/build/mkd"
 build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h build/util-host.o src/util.h | build
 	$(HOST_C99) tests/asset-path.c build/util-host.o -o $@
-build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/kde-core.h build/process.o src/panel/process.h src/panel/exit-wait.h build/util.o src/util.h build/kde-core.o build/cache-publish.o | build
-	$(C99S) tests/theme-switch-c.c build/util.o build/process.o build/kde-core.o build/cache-publish.o -framework CoreFoundation -lz -o $@
+build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/theme.h src/asset-path.h src/cache-publish.h src/config.h build/config.o src/kde-core.h build/process.o src/panel/process.h src/panel/exit-wait.h build/util.o src/util.h build/kde-core.o build/cache-publish.o | build
+	$(C99S) tests/theme-switch-c.c build/config.o build/util.o build/process.o build/kde-core.o build/cache-publish.o -framework CoreFoundation -lz -o $@
 .PHONY: test-theme-switch-c
 test-theme-switch-c: build/theme-switch-c-test
 	./build/theme-switch-c-test

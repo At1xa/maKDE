@@ -100,26 +100,30 @@ prints `1`.
 ## Usage
 
 ```sh
-mkd 1                      # start saved module selection
-mkd 0                      # back to native macOS
-mkd -s                     # check modules and native surfaces
-mkd -p NAME [VALUE]         # tune size, opacity, blur, noise, contrast, floating, location
-mkd -t NAME                # switch theme, or search and install from KDE sources
-mkd -t --icons 1           # theme app and folder icons
+mkd 1                                   # start saved module selection
+mkd 0                                   # back to native macOS
+mkd -s                                  # check modules and native surfaces
+mkd -p size 64 blur 0 location bottom   # tune one or more panel settings
+mkd -p 0 -m 1 -d 1                      # chain actions in one call
+mkd -t NAME                             # switch theme, or install from KDE sources
+mkd -ti 1                               # theme app and folder icons
 ```
 
-Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-t --icons`) takes `1`, `0` and `-s`.
-`mkd -t NAME` switches to an installed theme, or searches KDE sources and
-installs an exact or unique match (listing close matches when ambiguous).
+Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-ti`) takes `1`, `0` and `-s`
+(default `-s`). Short flags may be bundled (`mkd -ph`, `mkd -pmdh`,
+`mkd -pvs`, `mkd -pfb 1`, `mkd -tl`) and chained (`mkd 0 -ti 0`).
+`mkd -t NAME` switches to a configured or installed theme, or searches KDE
+sources and installs an exact or unique match (listing close matches when
+ambiguous).
 
 ### Common use cases
 
 - **Saved desktop:** `mkd 1` starts the modules saved in
-  `~/.config/makde/modules`; `mkd 0` stops them and
-  restores native macOS, keeping the saved selection.
+  `~/.config/makde/config.json` (updated whenever you toggle a module);
+  `mkd 0` stops them and restores native macOS, keeping the saved selection.
 - **Single modules:** turn on one module and keep native macOS for the
   rest, for example `mkd -b 1` (KDE window buttons only), `mkd -f 1`
-  (Dolphin-style Finder previews only), or `mkd -t --icons 1` (themed app and
+  (Dolphin-style Finder previews only), or `mkd -ti 1` (themed app and
   folder icons only).
 - **Local exporters and tests (SIP enabled):** build and run the pure-C unit
   suite (`make test`), render Plasma/Aurorae/icon artwork with
@@ -128,7 +132,7 @@ installs an exact or unique match (listing close matches when ambiguous).
   system-process injection.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layered module map, IPC
-boundaries, and standalone tool breakdown.
+boundaries, and standalone tool breakdown, or run `mkd -h` / `man mkd`.
 
 ## Files and layout
 
@@ -136,8 +140,8 @@ boundaries, and standalone tool breakdown.
 |---|---|---|
 | Installed binaries | `$PREFIX/bin/mkd`, `$PREFIX/libexec/makde` | CLI entry point, helper binaries and injected dylibs |
 | Installed data | `$PREFIX/share/makde`, `$PREFIX/share/man` | Installed runtime data and manuals |
-| User data | `~/.local/share/makde/` | Installed KDE themes, icon themes, colour schemes and exported assets (default `oxygen` on first run) |
-| User settings | `~/.config/makde/` | `modules`, `panel.json`, `icons.tsv` overlay and `finder-preferences` (`MKD_CONFIG_DIR`, then `$XDG_CONFIG_HOME/makde`) |
+| User data | `~/.local/share/makde/` | Downloaded KDE packages (`kde/`), active exported `assets/` and per-theme `cache/` (default `oxygen` on first run) |
+| User settings | `~/.config/makde/` | `config.json` (active theme, saved modules, panel/menubar settings, icon overrides) and `themes/<name>.json` theme definitions (`MKD_CONFIG_DIR`, then `$XDG_CONFIG_HOME/makde`) |
 | Configuration | `config/panel.json`, `config/menubar.json`, `config/icons.tsv` | Default panel layout, menu bar rules and macOS-to-KDE icon mapping |
 | KDE sources | `vendor/` | Upstream Oxygen theme and KDE reference sources |
 | Build and research | `build/` (including test rasters in `build/assets/` and manuals in `build/man/`), `~/Library/mkd-re/`, `~/ghidra_scripts/` | Local build outputs, persistent Ghidra/`ipsw` research workspace (`$MKD_RESEARCH`) and Ghidra scripts |
@@ -182,11 +186,26 @@ entry points.
 ## Uninstall
 
 ```sh
-mkd 0
-mkd -t --icons 0
+mkd 0 -ti 0
+```
+
+If installed via Homebrew:
+
+```sh
+brew uninstall --cask makde
+```
+
+If built from source:
+
+```sh
 P=$(brew --prefix)      # or the PREFIX you installed to
 rm -rf "$P/bin/mkd" "$P/libexec/makde" "$P/share/makde" "$P"/share/man/man*/mkd*
-rm -rf ~/.config/makde ~/.local/share/makde    # settings, themes and assets
+```
+
+To also remove settings, theme definitions and cached assets:
+
+```sh
+rm -rf ~/.config/makde ~/.local/share/makde
 ```
 
 To restore Library Validation and turn SIP back on, run:

@@ -89,7 +89,8 @@ local ok, err = pcall(function()
 
 	assert(run_items({ 'set', root, cfg_path, 'opacity', 'translucent' }).ok)
 	assert(out_of({ 'get', root, 'opacity' }) == 'translucent')
-	assert(not run_items({ 'set', root, cfg_path, 'blur', 'off' }).ok)
+	assert(run_items({ 'set', root, cfg_path, 'blur', 'off' }).code == 2)
+	assert(run_items({ 'get', root, 'bogus' }).code == 2)
 	assert(run_items({ 'set', root, cfg_path, 'blur', '0' }).ok)
 	assert(out_of({ 'get', root, 'blur' }) == '0')
 	assert(run_items({ 'set', root, cfg_path, 'blur', '7' }).ok)
@@ -104,6 +105,7 @@ local ok, err = pcall(function()
 	assert(run_items({ 'set', root, cfg_path, 'contrast', '1' }).ok)
 	assert(out_of({ 'get', root, 'contrast' }) == '1')
 	assert(run_items({ 'set', root, cfg_path, 'contrast', '0.45', '0.6', '1.7' }).ok)
+	assert(out_of({ 'get', root, 'contrast' }) == '0.45 0.6 1.7')
 	assert(out_of({ 'blur', root }) == '7 1700 3 450 600')
 	assert(run_items({ 'set', root, cfg_path, 'contrast', 'reset' }).ok)
 	assert(out_of({ 'get', root, 'contrast' }) == '1')
@@ -116,6 +118,15 @@ local ok, err = pcall(function()
 	strip('0')
 	assert(run_items({ 'set', root, cfg_path, 'location', 'top' }).ok)
 	assert(out_of({ 'get', root, 'location' }) == 'top')
+	assert(run_items({
+		'set', root, cfg_path,
+		'size', '40', 'blur', '5', 'contrast', '0.5', '0.7', '1.5', 'floating', '0',
+	}).ok)
+	assert(out_of({ 'get', root, 'size' }) == '40')
+	assert(out_of({ 'get', root, 'blur' }) == '5')
+	assert(out_of({ 'get', root, 'contrast' }) == '0.5 0.7 1.5')
+	assert(out_of({ 'get', root, 'floating' }) == '0')
+	assert(run_items({ 'set', root, cfg_path, 'size', '40', 'blur' }).code == 2)
 
 	for _, invalid in ipairs({
 		'null', '{', '{"blurStrength":-1}', '{"blurStrength":16}',
@@ -123,7 +134,7 @@ local ok, err = pcall(function()
 	}) do
 		proc.write_file(cfg_path, invalid .. '\n')
 		local r = run_items({ 'server-settings', root })
-		assert(not r.ok and r.out == '', 'FAIL: invalid server settings accepted: ' .. invalid)
+		assert(r.code == 1 and r.out == '', 'FAIL: invalid server settings accepted: ' .. invalid)
 	end
 end)
 

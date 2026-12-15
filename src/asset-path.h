@@ -275,20 +275,201 @@ mkd_kde_lnf_lookup(const char *lnf, const char *section, const char *key,
 	       mkd_kde_ini_value(path, section, key, out, size);
 }
 
+static inline const char *
+mkd_json_skip_ws(const char *p)
+{
+	while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+		p++;
+	return p;
+}
+
+static inline const char *
+mkd_json_skip_str(const char *p)
+{
+	if (*p != '"')
+		return NULL;
+	for (p++; *p && *p != '"'; p++)
+		if (*p == '\\' && p[1])
+			p++;
+	return *p == '"' ? p + 1 : NULL;
+}
+
+static inline const char *
+mkd_json_skip_val(const char *p, int depth)
+{
+	char open, close;
+
+	if (depth > 32)
+		return NULL;
+	p = mkd_json_skip_ws(p);
+	if (*p == '"')
+		return mkd_json_skip_str(p);
+	if (*p == '{' || *p == '[') {
+		open = *p++;
+		close = open == '{' ? '}' : ']';
+		p = mkd_json_skip_ws(p);
+		if (*p == close)
+			return p + 1;
+		for (;;) {
+			if (open == '{') {
+				if (!(p = mkd_json_skip_str(p)))
+					return NULL;
+				p = mkd_json_skip_ws(p);
+				if (*p++ != ':')
+					return NULL;
+			}
+			if (!(p = mkd_json_skip_val(p, depth + 1)))
+				return NULL;
+			p = mkd_json_skip_ws(p);
+			if (*p == close)
+				return p + 1;
+			if (*p++ != ',')
+				return NULL;
+			p = mkd_json_skip_ws(p);
+		}
+	}
+	while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' &&
+	       *p != '\t' && *p != '\r' && *p != '\n')
+		p++;
+	return p;
+}
+
+/* Extracts a top-level string value (or nested section.key when section !=
+ * NULL) from a JSON object file without external dependencies. */
+static inline int
+mkd_json_file_field(const char *path, const char *section, const char *key,
+                    char *out, size_t size, int is_bool)
+{
+	FILE *f;
+	char *buf;
+	long len;
+	const char *p, *ks, *ke, *vs, *ve;
+	size_t klen, slen, n;
+	int in_sec = section == NULL;
+
+	if (!path || !*path || !key || !*key || (out && !size))
+		return 0;
+	if (!(f = fopen(path, "rb")))
+		return 0;
+	if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) <= 0 ||
+	    len > 1048576 || fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return 0;
+	}
+	if (!(buf = malloc((size_t)len + 1))) {
+		fclose(f);
+		return 0;
+	}
+	n = fread(buf, 1, (size_t)len, f);
+	fclose(f);
+	buf[n] = '\0';
+	klen = strlen(key);
+	slen = section ? strlen(section) : 0;
+	p = mkd_json_skip_ws(buf);
+	if (*p != '{') {
+		free(buf);
+		return 0;
+	}
+	p = mkd_json_skip_ws(p + 1);
+	if (!in_sec) {
+		while (*p && *p != '}') {
+			if (*p != '"')
+				break;
+			ks = p + 1;
+			if (!(ke = mkd_json_skip_str(p)))
+				break;
+			p = mkd_json_skip_ws(ke);
+			if (*p++ != ':')
+				break;
+			vs = mkd_json_skip_ws(p);
+			if (!(ve = mkd_json_skip_val(vs, 0)))
+				break;
+			if ((size_t)(ke - 1 - ks) == slen &&
+			    !memcmp(ks, section, slen) && *vs == '{') {
+				p = mkd_json_skip_ws(vs + 1);
+				in_sec = 1;
+				break;
+			}
+			p = mkd_json_skip_ws(ve);
+			if (*p == ',')
+				p = mkd_json_skip_ws(p + 1);
+		}
+	}
+	if (!in_sec) {
+		free(buf);
+		return 0;
+	}
+	while (*p && *p != '}') {
+		if (*p != '"')
+			break;
+		ks = p + 1;
+		if (!(ke = mkd_json_skip_str(p)))
+			break;
+		p = mkd_json_skip_ws(ke);
+		if (*p++ != ':')
+			break;
+		vs = mkd_json_skip_ws(p);
+		if (!(ve = mkd_json_skip_val(vs, 0)))
+			break;
+		if ((size_t)(ke - 1 - ks) == klen && !memcmp(ks, key, klen)) {
+			if (is_bool) {
+				int on = !strncmp(vs, "true", 4) ||
+				         (*vs == '1' &&
+				          (vs[1] < '0' || vs[1] > '9'));
+				free(buf);
+				return on;
+			}
+			if (*vs == '"' && ve > vs + 2) {
+				size_t w = 0;
+				const char *q;
+				for (q = vs + 1; q < ve - 1 && w + 1 < size;
+				     q++) {
+					if (*q == '\\' && q + 1 < ve - 1)
+						q++;
+					out[w++] = *q;
+				}
+				out[w] = '\0';
+				free(buf);
+				return w > 0;
+			}
+			free(buf);
+			return 0;
+		}
+		p = mkd_json_skip_ws(ve);
+		if (*p == ',')
+			p = mkd_json_skip_ws(p + 1);
+	}
+	free(buf);
+	return 0;
+}
+
+static inline int
+mkd_config_icons_enabled_path(const char *cfg_dir)
+{
+	char path[1024];
+
+	if (!cfg_dir || !*cfg_dir ||
+	    snprintf(path, sizeof(path), "%s/config.json", cfg_dir) >=
+	            (int)sizeof(path))
+		return 0;
+	return mkd_json_file_field(path, "icons", "enabled", NULL, 0, 1);
+}
+
 static inline int
 mkd_kde_resolve_setting(const char *env_name, const char *lnf_section,
-                         const char *lnf_key, const char *default_value,
-                         char *out, size_t size)
+                        const char *lnf_key, const char *default_value,
+                        char *out, size_t size)
 {
 	static const struct {
-		const char *sec, *key, *skey;
+		const char *sec, *key, *jkey;
 	} map[3] = {
-		{ "plasmarc][Theme", "name", "plasma_theme" },
-		{ "kdeglobals][Icons", "Theme", "icon_theme" },
-		{ "kdeglobals][General", "ColorScheme", "color_scheme" },
+		{ "plasmarc][Theme", "name", "plasmaTheme" },
+		{ "kdeglobals][Icons", "Theme", "iconTheme" },
+		{ "kdeglobals][General", "ColorScheme", "colorScheme" },
 	};
 	const char *v;
-	char data_dir[1024], state[1024], lnf[256];
+	char cfg_dir[1024], cfg_file[1024], theme_name[256], theme_file[1024],
+		lnf[256];
 	size_t i;
 	int n;
 
@@ -301,19 +482,29 @@ mkd_kde_resolve_setting(const char *env_name, const char *lnf_section,
 	if ((v = getenv("MKD_LOOK_AND_FEEL")) && *v &&
 	    mkd_kde_lnf_lookup(v, lnf_section, lnf_key, out, size))
 		return 1;
-	if (mkd_kde_data_dir(data_dir, sizeof(data_dir)) &&
-	    snprintf(state, sizeof(state), "%s/theme", data_dir) <
-	            (int)sizeof(state)) {
-		for (i = 0; lnf_section && lnf_key && i < 3; i++)
-			if (!strcmp(lnf_section, map[i].sec) &&
-			    !strcmp(lnf_key, map[i].key) &&
-			    mkd_kde_ini_value(state, "Theme", map[i].skey,
-			                       out, size))
+	if (mkd_config_dir(cfg_dir, sizeof(cfg_dir)) &&
+	    snprintf(cfg_file, sizeof(cfg_file), "%s/config.json", cfg_dir) <
+	            (int)sizeof(cfg_file)) {
+		if (!mkd_json_file_field(cfg_file, NULL, "theme", theme_name,
+		                         sizeof(theme_name), 0))
+			snprintf(theme_name, sizeof(theme_name), "oxygen");
+		if (snprintf(theme_file, sizeof(theme_file),
+		             "%s/themes/%s.json", cfg_dir,
+		             theme_name) < (int)sizeof(theme_file)) {
+			for (i = 0; lnf_section && lnf_key && i < 3; i++)
+				if (!strcmp(lnf_section, map[i].sec) &&
+				    !strcmp(lnf_key, map[i].key) &&
+				    mkd_json_file_field(theme_file, NULL,
+				                        map[i].jkey, out, size,
+				                        0))
+					return 1;
+			if (mkd_json_file_field(theme_file, NULL,
+			                        "lookAndFeel", lnf,
+			                        sizeof(lnf), 0) &&
+			    mkd_kde_lnf_lookup(lnf, lnf_section, lnf_key, out,
+			                       size))
 				return 1;
-		if (mkd_kde_ini_value(state, "Theme", "look_and_feel", lnf,
-		                       sizeof(lnf)) &&
-		    mkd_kde_lnf_lookup(lnf, lnf_section, lnf_key, out, size))
-			return 1;
+		}
 	}
 	n = snprintf(out, size, "%s", default_value);
 	return n > 0 && (size_t)n < size;

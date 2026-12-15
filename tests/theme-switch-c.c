@@ -503,15 +503,15 @@ test_status_list_and_vendor(const char *tmp)
 	write_poison(e.bin, "curl");
 	write_files(e.root, root_files, LEN(root_files));
 	test_write_textf(
-		e.cfg, "panel.json",
-		"{\"background\":[0.9,0.9,0.9],\"text\":[0.1,0.1,0.1],"
+		e.cfg, "config.json",
+		"{\"panel\":{\"background\":[0.9,0.9,0.9],\"text\":[0.1,0.1,0."
+		"1],"
 		"\"selection\":[0.2,0.4,0.8],\"selectionText\":[1,1,1],"
-		"\"thickness\":52,\"floating\":true}\n");
+		"\"thickness\":52,\"floating\":true}}\n");
 
 	/* Help */
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-h", NULL) == 0);
-	CHECK(has_all(out, "--accent", "--rebuild", "--icons [1 | 0 | -s]",
-	              NULL));
+	CHECK(has_all(out, "-a COLOR", "-r", "-i [1|0|-s]", NULL));
 	CHECK(!strstr(out, "--folder") && !strstr(out, "BACKUP_DIR") &&
 	      !strstr(out, "--search") && !*err);
 
@@ -520,11 +520,11 @@ test_status_list_and_vendor(const char *tmp)
 	CHECK(run_sw(&e, NULL, NULL, &out2, &err2, "-s", NULL) == 0);
 	CHECK(!strcmp(out, out2) && strstr(out, "(not installed)") &&
 	      !strstr(out, "(bundled)") && !strstr(out, "  panel:") &&
-	      !strstr(out, "Panel config:"));
+	      !strstr(out, "Config:"));
 
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", "-v", NULL) == 0);
 	CHECK(has_all(out, "  panel: ", "(missing)",
-	              "Panel config: ", "  selectionText: ", NULL));
+	              "Config: ", "  selectionText: ", NULL));
 	CHECK(!strstr(out, "(bundled)"));
 	CHECK(run_sw(&e, "MKD_VERBOSE", "1", &out2, &err2, NULL) == 0);
 	CHECK(!strcmp(out2, out));
@@ -535,7 +535,7 @@ test_status_list_and_vendor(const char *tmp)
 	                 ".local/share/plasma/desktoptheme/custom-plasma/"
 	                 "colors",
 	                 "[Colors:Window]\nBackgroundNormal=1,2,3\n");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "--list", NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-l", NULL) == 0);
 	CHECK(strstr(out, "Default: oxygen\n") != NULL &&
 	      !strstr(out, "(bundled)"));
 	CHECK(!strstr(out, "Presets:") && !strstr(out, "(none)") && !*err);
@@ -548,8 +548,7 @@ test_status_list_and_vendor(const char *tmp)
 	/* Local vendor lookup exports oxygen offline without curl/make */
 	write_files(e.root, vendor_files, LEN(vendor_files));
 	test_write_text(e.calls_log, "");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "--no-reload",
-	             NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "-n", NULL) == 0);
 	CHECK(has_all(out, "Loading oxygen sources from ",
 	              "[1/5] Exporting panel frames...", "Theme: oxygen",
 	              NULL));
@@ -561,28 +560,30 @@ test_status_list_and_vendor(const char *tmp)
 	      test_is_filef(e.data, "assets/buttons/close_active@2x.png") &&
 	      test_is_filef(e.data, "assets/tray/colors") &&
 	      test_is_filef(e.data, "assets/icons/places/folder/256.png"));
-	CHECK(file_has(e.data, "theme", "name=oxygen\n",
-	               "look_and_feel=org.kde.oxygen\n",
-	               "plasma_theme=oxygen\n", "color_scheme=OxygenDark\n",
-	               "icon_theme=oxygen\n", NULL));
+	CHECK(file_has(e.cfg, "themes/oxygen.json", "\"name\": \"oxygen\"",
+	               "\"lookAndFeel\": \"org.kde.oxygen\"",
+	               "\"plasmaTheme\": \"oxygen\"",
+	               "\"colorScheme\": \"OxygenDark\"",
+	               "\"iconTheme\": \"oxygen\"", NULL));
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-l", NULL) == 0 &&
+	      list_line_has(out, "Configured themes: ", "oxygen"));
 
 	/* Status reports installed once all 6 roles exist; second switch hits
 	 * cache without running exporters or curl. */
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", NULL) == 0);
 	CHECK(strstr(out, "(installed)") != NULL && !strstr(out, "(bundled)"));
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", "-v", NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-sv", NULL) == 0);
 	CHECK(strstr(out, "  panel: ") != NULL &&
 	      strstr(out, "(installed)") != NULL && !strstr(out, "(missing)"));
 	test_write_text(e.calls_log, "");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "--no-reload",
-	             NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "-n", NULL) == 0);
 	CHECK(strstr(out, "Loading theme oxygen from ") != NULL &&
 	      !strstr(out, "[1/5]") && file_eq(e.calls_log, ""));
 
 	/* Default config dir falls back to ~/.config/makde when unset. */
 	{
 		pid_t pid;
-		char *cfg_pj = pathf("%s/.config/makde/panel.json", e.home);
+		char *cfg_pj = pathf("%s/.config/makde/config.json", e.home);
 
 		fflush(NULL);
 		pid = fork();
@@ -602,9 +603,8 @@ test_status_list_and_vendor(const char *tmp)
 			CHECK(setenv("MKD_DATA_DIR", e.data, 1) == 0);
 			CHECK(setenv("TMPDIR", e.tmpdir, 1) == 0);
 			CHECK(setenv("PATH", e.path, 1) == 0);
-			_exit(mkd_theme_switch(
-				e.root, e.self, NULL, 2,
-				(char *[]){ "oxygen", "--no-reload" }));
+			_exit(mkd_theme_switch(e.root, e.self, NULL, 2,
+			                       (char *[]){ "oxygen", "-n" }));
 		}
 		CHECK(test_wait_pid(pid) == 0);
 		CHECK(test_is_file(cfg_pj));
@@ -612,14 +612,13 @@ test_status_list_and_vendor(const char *tmp)
 	}
 
 	/* Invalid accent & removed options return exit code 2 */
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "--accent",
-	             "badcolor", NULL) == 2);
-	CHECK(strstr(err, "invalid --accent") != NULL);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "oxygen", "-a", "badcolor",
+	             NULL) == 2);
+	CHECK(strstr(err, "invalid -a") != NULL);
 
 	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", "oxygen", NULL) == 2 &&
 	      strstr(err, "unexpected argument") != NULL);
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "--list", "oxygen", NULL) ==
-	              2 &&
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-l", "oxygen", NULL) == 2 &&
 	      strstr(err, "unexpected argument") != NULL);
 	for (i = 0; i < LEN(bad_opts); i++) {
 		char *a[2] = { (char *)bad_opts[i][0],
@@ -651,9 +650,8 @@ check_reload(const struct test_env *e, const char *tmp_state, const char *ek,
 	while ((m = va_arg(ap, const char *)))
 		test_write_textf(tmp_state, m, "");
 	va_end(ap);
-	CHECK(run_sw(e, ek, ev, out, err, "org.example.synth", "--accent",
-	             "#3daee9", "--decoration", "synth-deco",
-	             NULL) == (want_err ? 1 : 0));
+	CHECK(run_sw(e, ek, ev, out, err, "org.example.synth", "-a", "#3daee9",
+	             "-d", "synth-deco", NULL) == (want_err ? 1 : 0));
 	if (want_err)
 		CHECK(strstr(*err, want_err) != NULL &&
 		      !strstr(*err, "MISSING_NO_PROFILE"));
@@ -669,8 +667,8 @@ static int
 run_synth(const struct test_env *e, char **out, char **err, const char *f1,
           const char *f2)
 {
-	return run_sw(e, NULL, NULL, out, err, "org.example.synth", "--accent",
-	              "#3daee9", "--decoration", "synth-deco", f1, f2, NULL);
+	return run_sw(e, NULL, NULL, out, err, "org.example.synth", "-a",
+	              "#3daee9", "-d", "synth-deco", f1, f2, NULL);
 }
 
 static void
@@ -704,20 +702,18 @@ test_export_cache_and_reload(const char *tmp)
 	e.self = pathf("%s/e/fake-mkd", tmp);
 	kde = pathf("%s/kde", e.data);
 	test_write_textf(
-		e.cfg, "panel.json",
-		"{\"background\":[0.9,0.9,0.9],\"text\":[0.1,0.1,0.1],"
-		"\"selection\":[0.2,0.4,0.8],\"selectionText\":[1,1,1],"
+		e.cfg, "config.json",
+		"{\"panel\":{\"background\":[0.9,0.9,0.9],\"text\":[0.1,0.1,"
+		"0.1],\"selection\":[0.2,0.4,0.8],\"selectionText\":[1,1,1],"
 		"\"thickness\":52,\"floating\":true,"
-		"\"clock\":{\"format\":\"HH:mm\"}}\n");
-	test_write_textf(e.cfg, "menubar.json",
-	                 "{\"thickness\":24,\"floating\":false}\n");
+		"\"clock\":{\"format\":\"HH:mm\"}},"
+		"\"menubar\":{\"thickness\":24,\"floating\":false}}\n");
 	write_files(kde, synth_files, LEN(synth_files));
 	free(kde);
 
-	/* Full export with --accent + --decoration */
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "org.example.synth",
-	             "--accent", "#3DAEE9", "--decoration", "synth-deco",
-	             "--no-reload", NULL) == 0);
+	/* Full export with -a + -d */
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "org.example.synth", "-a",
+	             "#3DAEE9", "-d", "synth-deco", "-n", NULL) == 0);
 	CHECK(has_all(out, "[1/5] Exporting panel frames...",
 	              "[2/5] Exporting task frames...",
 	              "[3/5] Exporting window buttons...",
@@ -735,28 +731,26 @@ test_export_cache_and_reload(const char *tmp)
 	      !strstr(raw, "icon-export tray --root"));
 	free(raw);
 
-	/* Verify panel.json & menubar.json colors + preserved non-color keys
-	 */
-	raw = read_rel(e.cfg, "panel.json");
+	/* Verify config.json panel & menubar colors + preserved keys */
+	raw = read_rel(e.cfg, "config.json");
 	pj = json_decode(raw);
 	free(raw);
-	CHECK(pj && near_rgb_json(pj, "background", 204, 221, 238));
-	CHECK(near_rgb_json(pj, "text", 17, 34, 51));
-	CHECK(near_rgb_json(pj, "selection", 61, 174, 233));
-	CHECK(jnum(pj, "thickness") == 52);
-	CHECK(jbool(pj, "floating") == 1);
-	CHECK(jtext_buf(json_get(pj, "clock"), "format", fmt, sizeof(fmt)) &&
+	CHECK(pj);
+	mj = json_get(pj, "menubar");
+	CHECK(near_rgb_json(json_get(pj, "panel"), "background", 204, 221,
+	                    238));
+	CHECK(near_rgb_json(json_get(pj, "panel"), "text", 17, 34, 51));
+	CHECK(near_rgb_json(json_get(pj, "panel"), "selection", 61, 174, 233));
+	CHECK(jnum(json_get(pj, "panel"), "thickness") == 52);
+	CHECK(jbool(json_get(pj, "panel"), "floating") == 1);
+	CHECK(jtext_buf(json_get(json_get(pj, "panel"), "clock"), "format",
+	                fmt, sizeof(fmt)) &&
 	      !strcmp(fmt, "HH:mm"));
-	jfree(pj);
-
-	raw = read_rel(e.cfg, "menubar.json");
-	mj = json_decode(raw);
-	free(raw);
 	CHECK(mj && near_rgb_json(mj, "selection", 61, 174, 233));
 	CHECK(jnum(mj, "thickness") == 24);
-	jfree(mj);
+	jfree(pj);
 
-	/* Cache hit skips exporters; --rebuild bypasses cache */
+	/* Cache hit skips exporters; -r bypasses cache */
 	{
 		char slug[128], meta_rel[256];
 
@@ -769,12 +763,12 @@ test_export_cache_and_reload(const char *tmp)
 	}
 	test_write_text(e.calls_log, "");
 	test_write_textf(e.data, "assets/panel/pieces.tsv", "stale");
-	CHECK(run_synth(&e, &out, &err, "--no-reload", NULL) == 0);
+	CHECK(run_synth(&e, &out, &err, "-n", NULL) == 0);
 	CHECK(strstr(out, "Loading theme org.example.synth from ") != NULL &&
 	      !strstr(out, "[1/5]"));
 	CHECK(file_eq(e.calls_log, ""));
 
-	CHECK(run_synth(&e, &out, &err, "--rebuild", "--no-reload") == 0);
+	CHECK(run_synth(&e, &out, &err, "-rn", NULL) == 0);
 	CHECK(strstr(out, "[1/5] Exporting panel frames...") != NULL);
 	CHECK(file_has(e.calls_log, NULL, "panel-export", NULL));
 
@@ -844,37 +838,43 @@ test_export_cache_and_reload(const char *tmp)
 		};
 
 		write_files(e.data, mw, LEN(mw));
-		CHECK(run_sw(&e, NULL, NULL, &out, &err, "--no-reload", "--",
-		             "[beta]", "Sumac", "Night", "Molten", "Glass",
-		             NULL) == 0);
-		raw = read_rel(e.cfg, "panel.json");
+		CHECK(run_sw(&e, NULL, NULL, &out, &err, "-n", "--", "[beta]",
+		             "Sumac", "Night", "Molten", "Glass", NULL) == 0);
+		raw = read_rel(e.cfg, "config.json");
 		pj = json_decode(raw);
 		free(raw);
-		CHECK(pj && near_rgb_json(pj, "background", 18, 22, 28) &&
-		      near_rgb_json(pj, "text", 255, 255, 255) &&
-		      near_rgb_json(pj, "selection", 200, 80, 40));
+		CHECK(pj &&
+		      near_rgb_json(json_get(pj, "panel"), "background", 18,
+		                    22, 28) &&
+		      near_rgb_json(json_get(pj, "panel"), "text", 255, 255,
+		                    255) &&
+		      near_rgb_json(json_get(pj, "panel"), "selection", 200,
+		                    80, 40));
 		jfree(pj);
-		CHECK(file_has(e.data, "theme",
-		               "name=[beta] Sumac Night Molten Glass\n",
-		               "icon_theme=breeze\n", NULL));
+		CHECK(file_has(e.cfg,
+		               "themes/-beta--Sumac-Night-Molten-Glass.json",
+		               "\"name\": \"[beta] Sumac Night Molten Glass\"",
+		               "\"iconTheme\": \"breeze\"", NULL));
 
 		/* Case/separator variants canonicalize and hit shared cache */
 		test_write_text(e.calls_log, "");
-		CHECK(run_sw(&e, NULL, NULL, &out, &err, "Sumac-Glass",
-		             "--no-reload", NULL) == 0);
+		CHECK(run_sw(&e, NULL, NULL, &out, &err, "Sumac-Glass", "-n",
+		             NULL) == 0);
 		CHECK(strstr(out, "Loading theme sumac-glass from ") != NULL &&
 		      !strstr(out, "[1/5]"));
 		CHECK(file_eq(e.calls_log, ""));
-		CHECK(file_has(e.data, "theme", "name=sumac-glass\n",
-		               "plasma_theme=sumac-glass\n", NULL));
+		CHECK(file_has(e.cfg, "themes/sumac-glass.json",
+		               "\"name\": \"sumac-glass\"",
+		               "\"plasmaTheme\": \"sumac-glass\"", NULL));
 
-		CHECK(run_sw(&e, NULL, NULL, &out, &err, "sumac glass",
-		             "--rebuild", "--no-reload", NULL) == 0);
+		CHECK(run_sw(&e, NULL, NULL, &out, &err, "sumac glass", "-rn",
+		             NULL) == 0);
 		CHECK(strstr(out, "Loading sumac-glass sources from ") !=
 		              NULL &&
 		      strstr(out, "Theme: sumac-glass") != NULL);
-		CHECK(file_has(e.data, "theme", "name=sumac-glass\n",
-		               "plasma_theme=sumac-glass\n", NULL));
+		CHECK(file_has(e.cfg, "themes/sumac-glass.json",
+		               "\"name\": \"sumac-glass\"",
+		               "\"plasmaTheme\": \"sumac-glass\"", NULL));
 	}
 	test_rmtree(tmp_state);
 	free(tmp_state);
@@ -911,7 +911,7 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	char *cases, *out = NULL, *err = NULL, *p;
 
 	env_init(&e, tmp, "d", 1);
-	test_write_textf(e.cfg, "panel.json", "{}\n");
+	test_write_textf(e.cfg, "config.json", "{\"panel\":{}}\n");
 	write_files(e.pkg, pkg_files, LEN(pkg_files));
 	make_tar(e.tar, "libplasma.tar.gz", e.pkg, "libplasma-v6.8.4");
 	make_tar(e.tar, "breeze.tar.gz", e.pkg, "breeze-v6.8.4");
@@ -935,24 +935,25 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	write_mock_curl(e.bin, NULL, cases);
 	free(cases);
 
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "--no-reload",
-	             NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "-n", NULL) ==
+	      0);
 	CHECK(has_all(out, "Downloading libplasma v6.8.4 from invent.kde.org",
 	              "Downloading breeze v6.8.4 from invent.kde.org",
 	              "Downloading breeze-icons v6.32.0 from invent.kde.org",
 	              NULL));
 	CHECK(test_is_filef(e.data, "kde/color-schemes/BreezeDark.colors"));
 	CHECK(test_is_filef(e.data, "kde/icons/breeze-dark/index.theme"));
-	CHECK(file_has(e.data, "theme", "color_scheme=BreezeDark\n",
-	               "BreezeDark.colors\n", "icon_theme=breeze-dark\n",
+	CHECK(file_has(e.cfg, "themes/breeze-dark.json",
+	               "\"colorScheme\": \"BreezeDark\"",
+	               "BreezeDark.colors\"", "\"iconTheme\": \"breeze-dark\"",
 	               NULL));
 	CHECK(file_has(e.calls_log, NULL, "BreezeDark.colors", "breeze-dark",
 	               NULL));
 
-	/* Poison curl; --rebuild must NOT re-download breeze without lnf */
+	/* Poison curl; -r must NOT re-download breeze without lnf */
 	write_poison(e.bin, "curl");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "--rebuild",
-	             "--no-reload", NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "-rn", NULL) ==
+	      0);
 	CHECK(strstr(out, "Loading breeze-dark sources from ") != NULL);
 	CHECK(!strstr(out, "Downloading ") && !strstr(err, "POISON_"));
 
@@ -963,8 +964,8 @@ test_curl_breeze_and_librsvg_hint(const char *tmp)
 	                   "librsvg-2.2.dylib\\n')\n"
 	                   "os.exit(1)\n");
 	free(p);
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "--rebuild",
-	             "--no-reload", NULL) == 1);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "breeze-dark", "-rn", NULL) ==
+	      1);
 	CHECK(strstr(err, "Install librsvg via Homebrew") != NULL);
 	free(out);
 	free(err);
@@ -992,7 +993,8 @@ test_kde_store_install(const char *tmp)
 	CFTypeRef pj;
 
 	env_init(&e, tmp, "k", 1);
-	test_write_textf(e.cfg, "panel.json", "{\"thickness\":44}\n");
+	test_write_textf(e.cfg, "config.json",
+	                 "{\"panel\":{\"thickness\":44}}\n");
 	test_write_textf(e.data, "kde/plasma/desktoptheme/breeze/colors",
 	                 "[Colors:Window]\nBackgroundNormal=239,240,241\n");
 	test_write_textf(e.data, "kde/icons/oxygen/index.theme",
@@ -1028,8 +1030,7 @@ test_kde_store_install(const char *tmp)
 	/* Ambiguous query lists similar themes and skips download/export */
 	test_write_text(e.curl_log, "");
 	test_write_text(e.calls_log, "");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "nord", "--no-reload",
-	             NULL) == 1);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "nord", "-n", NULL) == 1);
 	CHECK(has_all(out, "No exact match for 'nord'; similar themes:\n",
 	              "Nordic", "Plasma Styles", "2.2.0", "9876 downloads",
 	              "Nordic-Darker", "Global Themes", "1.4.0",
@@ -1045,16 +1046,13 @@ test_kde_store_install(const char *tmp)
 	                   "kde/plasma/desktoptheme/Nordic-Darker/colors"));
 
 	/* Empty query fails with unknown theme */
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "missing", "--no-reload",
-	             NULL) == 1);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "missing", "-n", NULL) == 1);
 	CHECK(strstr(err, "unknown theme: missing") != NULL);
 
-	/* Exact match installs, exports, updates panel.json and writes state
-	 */
+	/* Exact match installs, exports, updates config.json and theme def */
 	test_write_text(e.curl_log, "");
 	test_write_text(e.calls_log, "");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "nordic", "--no-reload",
-	             NULL) == 0);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "nordic", "-n", NULL) == 0);
 	CHECK(has_all(out, "Downloading Nordic from KDE Store...",
 	              "[1/5] Exporting panel frames...",
 	              "[2/5] Exporting task frames...",
@@ -1084,30 +1082,32 @@ test_kde_store_install(const char *tmp)
 	      strstr(raw, "desktoptheme/nordic"));
 	free(raw);
 
-	raw = read_rel(e.data, "theme");
-	CHECK(strstr(raw, "name=nordic\n") != NULL);
-	CHECK(strstr(raw, "plasma_theme=Nordic\n") ||
-	      strstr(raw, "plasma_theme=nordic\n"));
-	CHECK(strstr(raw, "color_scheme=Nordic\n") ||
-	      strstr(raw, "color_scheme=nordic\n"));
-	CHECK(strstr(raw, "Nordic.colors\n") ||
-	      strstr(raw, "nordic.colors\n"));
+	raw = read_rel(e.cfg, "themes/nordic.json");
+	CHECK(strstr(raw, "\"name\": \"nordic\"") != NULL);
+	CHECK(strstr(raw, "\"plasmaTheme\": \"Nordic\"") ||
+	      strstr(raw, "\"plasmaTheme\": \"nordic\""));
+	CHECK(strstr(raw, "\"colorScheme\": \"Nordic\"") ||
+	      strstr(raw, "\"colorScheme\": \"nordic\""));
+	CHECK(strstr(raw, "Nordic.colors\"") ||
+	      strstr(raw, "nordic.colors\""));
 	free(raw);
 
-	raw = read_rel(e.cfg, "panel.json");
+	raw = read_rel(e.cfg, "config.json");
 	pj = json_decode(raw);
 	free(raw);
-	CHECK(pj && near_rgb_json(pj, "background", 46, 52, 64));
-	CHECK(near_rgb_json(pj, "text", 216, 222, 233));
-	CHECK(near_rgb_json(pj, "selection", 136, 192, 208));
-	CHECK(jnum(pj, "thickness") == 44);
+	CHECK(pj &&
+	      near_rgb_json(json_get(pj, "panel"), "background", 46, 52, 64));
+	CHECK(near_rgb_json(json_get(pj, "panel"), "text", 216, 222, 233));
+	CHECK(near_rgb_json(json_get(pj, "panel"), "selection", 136, 192,
+	                    208));
+	CHECK(jnum(json_get(pj, "panel"), "thickness") == 44);
 	jfree(pj);
 
 	/* Single unambiguous non-exact match + MKD_KDE_STORE_URL override */
 	test_write_text(e.curl_log, "");
 	CHECK(run_sw(&e, "MKD_KDE_STORE_URL",
 	             "https://store.example.test/ocs/v1/content/data", &out,
-	             &err, "darker", "--no-reload", NULL) == 0);
+	             &err, "darker", "-n", NULL) == 0);
 	CHECK(has_all(out, "Downloading Nordic-Darker from KDE Store...",
 	              "Theme: darker", NULL));
 	CHECK(!*err);
@@ -1120,8 +1120,8 @@ test_kde_store_install(const char *tmp)
 	CHECK(test_is_filef(e.data,
 	                    "kde/plasma/desktoptheme/Nordic-Darker/colors"));
 	CHECK(test_is_filef(e.data, "kde/color-schemes/Nordic-Darker.colors"));
-	CHECK(file_has(e.data, "theme", "name=darker\n",
-	               "plasma_theme=Nordic-Darker\n", NULL));
+	CHECK(file_has(e.cfg, "themes/darker.json", "\"name\": \"darker\"",
+	               "\"plasmaTheme\": \"Nordic-Darker\"", NULL));
 	free(out);
 	free(err);
 	env_free(&e);

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include "asset-path.h"
 #include "cache-publish.h"
+#include "config.h"
 #include "kde-core.h"
 #include "panel/process.h"
 #include "theme-switch.h"
@@ -156,9 +157,19 @@ static const char *const lk_ini[8] = { "plasmarc][Theme",
                                        "kwinrc][org.kde.kdecoration2",
                                        "theme" };
 static const char usg[] =
-	"usage: mkd -t [-v] [-s | --list | <name>] [--accent <spec>]\n"
-	"               [--decoration <name>] [--no-reload] [--rebuild]\n"
-	"   or: mkd -t --icons [1 | 0 | -s] [NAME...]\n";
+	"usage: mkd [-v] -t [-s | -l | NAME] [-a COLOR] [-d DECO] [-n] [-r]\n"
+	"   or: mkd [-v] -t -i [1 | 0 | -s] [NAME...]\n\n"
+	"Show, list or switch the KDE Plasma theme (default -s).\n"
+	"Missing NAME installs an exact or unique match from KDE sources.\n\n"
+	"Options:\n"
+	"   -s               Status: show active theme and asset state\n"
+	"   -l               List: show configured and installed themes\n"
+	"   -a COLOR         Accent: #RRGGBB, R,G,B or none\n"
+	"   -d DECO          Decoration: Aurorae window decoration name\n"
+	"   -n               No reload: do not reload active modules\n"
+	"   -r               Rebuild: re-export cached theme assets\n"
+	"   -i [1|0|-s]      Icons: theme app and folder icons (see 'mkd "
+	"-tih')\n";
 static int
 errf(const char *f, ...)
 {
@@ -330,195 +341,9 @@ frv(char **v, size_t n)
 	while (n--)
 		free(v[n]);
 }
-static unsigned
-jhex4(const char *s)
-{
-	unsigned v = 0, c;
-	int i;
-	for (i = 0; i < 4; i++) {
-		RV(!isxdigit((int)(c = (unsigned char)s[i])), 0x10000);
-		v = (v << 4) | (c <= '9' ? c - '0' : (c | 32) - 'a' + 10);
-	}
-	return v;
-}
-static CFStringRef
-jstr(const char **pp)
-{
-	static const char es[] = "\"\\/bfnrt", ev[] = "\"\\/\b\f\n\r\t";
-	static const unsigned char uh[5] = { 0, 0, 0xC0, 0xE0, 0xF0 };
-	const char *p = *pp, *e;
-	struct mkd_sb b = { 0 };
-	CFStringRef s = 0;
-	unsigned u, u2;
-	char utf[4];
-	int n, k;
-	RV(*p++ != '"', 0);
-	while (*p && *p != '"') {
-		G((unsigned char)*p < 0x20, fail);
-		CT(*p != '\\' && (mkd_sb_addc(&b, *p++), 1));
-		CT(*++p && (e = strchr(es, *p)) &&
-		   (mkd_sb_addc(&b, ev[e - es]), p++, 1));
-		G(*p++ != 'u' || (u = jhex4(p)) > 0xFFFF ||
-		          (u & 0xFC00) == 0xDC00,
-		  fail);
-		p += 4;
-		if ((u & 0xFC00) == 0xD800) {
-			G(p[0] != '\\' || p[1] != 'u' ||
-			          (u2 = jhex4(p + 2)) > 0xFFFF ||
-			          (u2 & 0xFC00) != 0xDC00,
-			  fail);
-			p += 6;
-			u = 0x10000 + ((u - 0xD800) << 10) + (u2 - 0xDC00);
-		}
-		n = 1 + (u >= 0x80) + (u >= 0x800) + (u >= 0x10000);
-		for (k = n; --k; u >>= 6)
-			utf[k] = (char)(0x80 | (u & 63));
-		utf[0] = (char)(uh[n] | u);
-		mkd_sb_add(&b, utf, (size_t)n);
-	}
-	G(*p != '"', fail);
-	s = CFStringCreateWithBytes(0, (const UInt8 *)NV(b.data),
-	                            (CFIndex)b.len, kCFStringEncodingUTF8, 0);
-	*pp = p + 1;
-fail:
-	return mkd_sb_free(&b), s;
-}
-static CFTypeRef
-jval(const char **pp, int dep)
-{
-	const char *p = *pp, *s;
-	char *e;
-	double num;
-	CFTypeRef c, v;
-	CFStringRef k;
-	int ob, cl;
-	WS(p);
-	RV(dep > 64 || !*p, 0);
-	RV(*p == '"', (*pp = p, jstr(pp)));
-	RV(!strncmp(p, "true", 4) || !strncmp(p, "null", 4),
-	   (*pp = p + 4, CFRetain(*p == 't' ? (CFTypeRef)kCFBooleanTrue :
-	                                      (CFTypeRef)kCFNull)));
-	RV(!strncmp(p, "false", 5), (*pp = p + 5, CFRetain(kCFBooleanFalse)));
-	if (*p != '{' && *p != '[') {
-		s = p;
-		p += *p == '-';
-		RV((*p == '0' ? (p++, 0) : !JDG(p)) ||
-		           (*p == '.' && (++p, !JDG(p))) ||
-		           ((*p == 'e' || *p == 'E') &&
-		            (p += 1 + (p[1] == '+' || p[1] == '-'), !JDG(p))),
-		   0);
-		errno = 0;
-		num = strtod(s, &e);
-		RV(errno || e != p || !isfinite(num), 0);
-		*pp = p;
-		return CFNumberCreate(0, kCFNumberDoubleType, &num);
-	}
-	ob = *p++ == '{', cl = ob ? '}' : ']';
-	c = ob ? (CFTypeRef)CFDictionaryCreateMutable(
-			 0, 0, &kCFTypeDictionaryKeyCallBacks,
-			 &kCFTypeDictionaryValueCallBacks) :
-	         (CFTypeRef)CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
-	RV(!c, 0);
-	for (WS(p); *p != cl; WS(p)) {
-		k = 0;
-		RV((ob && (!(k = jstr(&p)) || (WS(p), *p++ != ':'))) ||
-		           !(v = jval(&p, dep + 1)),
-		   (jfree(k), CFRelease(c), (CFTypeRef)0));
-		ob ? (CFDictionarySetValue((CFMutableDictionaryRef)c, k, v),
-		      CFRelease(k)) :
-		     CFArrayAppendValue((CFMutableArrayRef)c, v);
-		if (CFRelease(v), WS(p), *p == cl)
-			break;
-		RV(*p++ != ',' || (WS(p), *p == cl),
-		   (CFRelease(c), (CFTypeRef)0));
-	}
-	*pp = p + 1;
-	return c;
-}
-static CFTypeRef
-json_decode(const char *t)
-{
-	const char *p = t;
-	CFTypeRef v;
-	RV(!t || !(v = jval(&p, 0)), 0);
-	return WS(p), *p ? (CFRelease(v), (CFTypeRef)0) : v;
-}
-static int
-cfstr_cmp(const void *a, const void *b)
-{
-	return (int)CFStringCompare(*(const CFStringRef *)a,
-	                            *(const CFStringRef *)b, 0);
-}
-static void
-jenc_str(CFStringRef s, struct mkd_sb *o)
-{
-	static const char ec[] = "\"\\\b\f\n\r\t", ev[] = "\"\\bfnrt";
-	CFIndex n = CFStringGetLength(s) * 4 + 1;
-	char *b = emalloc((size_t)n), *p;
-	const char *e;
-	I(!CFStringGetCString((CFStringRef)s, b, (CFIndex)n,
-	                      kCFStringEncodingUTF8),
-	  *b = 0);
-	for (mkd_sb_addc(o, '"'), p = b; *p; p++)
-		(e = strchr(ec, *p)) ?
-			mkd_sb_addf(o, "\\%c", ev[e - ec]) :
-		(unsigned char)*p < 0x20 ?
-			mkd_sb_addf(o, "\\u%04x", (unsigned char)*p) :
-			mkd_sb_addc(o, *p);
-	mkd_sb_addc(o, '"');
-	free(b);
-}
-static void
-json_encode_cf(CFTypeRef v, struct mkd_sb *o, int ind)
-{
-	CFIndex i, n;
-	CFStringRef *ks = 0;
-	double num = 0;
-	int ob;
-	if (!v || IS_T(v, Null) || IS_T(v, Boolean))
-		return mkd_sb_adds(o, !v || IS_T(v, Null) ? "null" :
-		                       CFBooleanGetValue((CFBooleanRef)v) ?
-		                                             "true" :
-		                                             "false");
-	if (IS_T(v, Number)) {
-		CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, (&num));
-		return mkd_sb_addf(o, "%.16g", num);
-	}
-	if (IS_T(v, String))
-		return jenc_str((CFStringRef)v, o);
-	if (!IS_T(v, Array) && !IS_T(v, Dictionary))
-		return;
-	ob = IS_T(v, Dictionary),
-	n = ob ? CFDictionaryGetCount((CFDictionaryRef)v) :
-	         CFArrayGetCount((CFArrayRef)v);
-	if (!n)
-		return mkd_sb_adds(o, ob ? "{}" : "[]");
-	I(ob, (ks = emalloc((size_t)n * sizeof(*ks)),
-	       CFDictionaryGetKeysAndValues((CFDictionaryRef)v,
-	                                    (const void **)ks, 0),
-	       qsort(ks, (size_t)n, sizeof(*ks), cfstr_cmp)));
-	for (mkd_sb_adds(o, ob ? "{\n" : "[\n"), i = 0; i < n; i++) {
-		mkd_sb_addf(o, "%*s", ind + 2, "");
-		I(ob, (jenc_str(ks[i], o), mkd_sb_adds(o, " : ")));
-		json_encode_cf(
-			ob ? CFDictionaryGetValue((CFDictionaryRef)v, ks[i]) :
-			     CFArrayGetValueAtIndex((CFArrayRef)v, i),
-			o, ind + 2);
-		mkd_sb_adds(o, i + 1 < n ? ",\n" : "\n");
-	}
-	mkd_sb_addf(o, "%*s%c", ind, "", ob ? '}' : ']');
-	free(ks);
-}
-static CFTypeRef
-json_get(CFTypeRef o, const char *k)
-{
-	CFStringRef s;
-	CFTypeRef v = 0;
-	RV(!IS_T(o, Dictionary) || !k, 0);
-	I((s = CFStringCreateWithCString(0, k, kCFStringEncodingUTF8)),
-	  (v = CFDictionaryGetValue((CFDictionaryRef)o, s), CFRelease(s)));
-	return v;
-}
+#define json_decode mkd_json_decode
+#define json_encode_cf mkd_json_encode
+#define json_get mkd_json_get
 static const char *
 jtext_buf(CFTypeRef o, const char *k, char *b, size_t n)
 {
@@ -1462,9 +1287,9 @@ fail:
 	return I(rc < 0, wait_ex(&x)), mkd_remove_tree(st, 0), vfree(&env),
 	       rc;
 }
-static int
-upd_json(const struct ctx *c, const char *dst, const char *tpl,
-         const struct spec *s, int seed)
+static void
+apply_theme_colors(const struct ctx *c, CFMutableDictionaryRef dict,
+                   const char *tpl, const struct spec *s)
 {
 	static const char *mg[4] = { "Colors:Window", "Colors:View",
 	                             "Colors:Selection", "WM" },
@@ -1474,19 +1299,14 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 			  mp[31] = "\0\0\0\0\1\0\1\0\1\1\1\1\2\2\0\2\2\2\2\0\3"
 				   "\2\3\4\2\0\5\3\2\1";
 	static const double dk[3] = { 35. / 255, 38. / 255, 41. / 255 };
-	const char *sp = mkd_stat_is(dst, S_IFREG) ? dst : tpl, *srcs[2];
+	const char *srcs[2];
 	char *raw, *tx[2] = { 0 }, val[128];
-	struct mkd_sb sb = { 0 };
-	CFTypeRef cfg, tc;
+	CFTypeRef tc;
 	struct kde_rgb cr;
 	double cols[4][3], lum;
-	int have[4] = { 0 }, any = 0, rc, k;
+	int have[4] = { 0 }, any = 0, k;
 	size_t i, j;
-	RV(!NE(dst) || (!mkd_stat_is(dst, S_IFREG) && !seed), 0);
-	RV(!(raw = read_text(sp)), errf("missing %s", sp));
-	cfg = json_decode(raw);
-	free(raw);
-	RV(!IS_T(cfg, Dictionary), (jfree(cfg), errf("invalid JSON: %s", sp)));
+
 	srcs[0] = s->scheme_only ?
 	                  (s->scheme_color_file ? s->scheme_color_file :
 	                                          s->color_file) :
@@ -1514,7 +1334,8 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 		  (memcpy(cols[3], cols[1], 24), have[3] = 1));
 	else if ((NEQ(s->name, "oxygen") || NEQ(s->name, "org.kde.oxygen")) &&
 	         mkd_stat_is(tpl, S_IFREG)) {
-		raw = read_text(tpl), tc = raw ? json_decode(raw) : 0,
+		raw = read_text(tpl);
+		tc = raw ? json_decode(raw) : 0;
 		free(raw);
 		for (i = 0; IS_T(tc, Dictionary) && i < 4; i++)
 			have[i] = copy_json_color(tc, cks[i], cols[i]);
@@ -1540,28 +1361,151 @@ upd_json(const struct ctx *c, const char *dst, const char *tpl,
 		ar = CFArrayCreate(0, ns, 3, &kCFTypeArrayCallBacks);
 		ks = CFStringCreateWithCString(0, cks[i],
 		                               kCFStringEncodingUTF8);
-		CFDictionarySetValue((CFMutableDictionaryRef)cfg, ks, ar);
+		CFDictionarySetValue(dict, ks, ar);
 		CFRelease(ks);
 		CFRelease(ar);
 		for (j = 0; j < 3; j++)
 			CFRelease(ns[j]);
 	}
-	json_encode_cf(cfg, &sb, 0);
-	mkd_sb_addc(&sb, '\n');
-	jfree(cfg);
-	rc = sb.data ? watomic(dst, sb.data) : -1, mkd_sb_free(&sb);
-	return rc < 0 ? errf("write %s", dst) : 0;
+}
+static int
+upd_config_json(const struct ctx *c, const char *dst, const char *tpl_panel,
+                const char *tpl_mb, const struct spec *s)
+{
+	CFMutableDictionaryRef root_doc = NULL, pdict = NULL;
+	CFTypeRef cur, mb;
+	char *raw, err[256];
+	int wrap = dst && mkd_ends(dst, "/config.json", 0);
+
+	RV(!NE(dst), 0);
+	if (!wrap) {
+		const char *sp = mkd_stat_is(dst, S_IFREG) ? dst : tpl_panel;
+		RV(!(raw = read_text(sp)), errf("missing %s", sp));
+		cur = json_decode(raw);
+		free(raw);
+		RV(!IS_T(cur, Dictionary),
+		   (jfree(cur), errf("invalid JSON: %s", sp)));
+		apply_theme_colors(c, (CFMutableDictionaryRef)cur, tpl_panel,
+		                   s);
+		if (mkd_json_save_file(dst, cur) < 0) {
+			jfree(cur);
+			return errf("write %s", dst);
+		}
+		jfree(cur);
+		return 0;
+	}
+	if (mkd_json_load_dict(dst, &root_doc, err, sizeof(err)) < 0)
+		return errf("%s", *err ? err : "cannot load config.json");
+	cur = json_get(root_doc, "panel");
+	if (IS_T(cur, Dictionary)) {
+		pdict = (CFMutableDictionaryRef)cur;
+	} else {
+		raw = read_text(tpl_panel);
+		if (!raw) {
+			jfree(root_doc);
+			return errf("missing %s", tpl_panel);
+		}
+		cur = json_decode(raw);
+		free(raw);
+		if (!IS_T(cur, Dictionary)) {
+			jfree(cur);
+			jfree(root_doc);
+			return errf("invalid JSON: %s", tpl_panel);
+		}
+		pdict = (CFMutableDictionaryRef)cur;
+		mkd_json_set(root_doc, "panel", pdict);
+		CFRelease(pdict);
+	}
+	apply_theme_colors(c, pdict, tpl_panel, s);
+	mb = json_get(root_doc, "menubar");
+	if (IS_T(mb, Dictionary))
+		apply_theme_colors(c, (CFMutableDictionaryRef)mb, tpl_mb, s);
+	mkd_json_set_str(root_doc, "theme", NV(s->name));
+	if (mkd_json_save_file(dst, root_doc) < 0) {
+		jfree(root_doc);
+		return errf("write %s", dst);
+	}
+	jfree(root_doc);
+	return 0;
+}
+static int
+save_theme_def(const struct ctx *c, const struct spec *s)
+{
+	char path[PATH_MAX];
+	CFMutableDictionaryRef d;
+	int rc;
+
+	if (!mkd_theme_file(c->cg, s->name, path, sizeof(path)))
+		return errf("cannot resolve theme definition path");
+	d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+	                              &kCFTypeDictionaryValueCallBacks);
+	if (!d)
+		return errf("out of memory");
+	mkd_json_set_str(d, "name", NV(s->name));
+	mkd_json_set_str(d, "lookAndFeel", NV(s->lnf_id));
+	mkd_json_set_str(d, "plasmaTheme", NV(s->plasma_name));
+	mkd_json_set_str(d, "colorScheme", NV(s->color_name));
+	mkd_json_set_str(d, "colorFile",
+	                 s->color_file ? s->color_file : NV(s->plasma_colors));
+	mkd_json_set_str(d, "iconTheme", NV(s->icon_name));
+	mkd_json_set_str(d, "decoration", NV(s->deco_dir));
+	mkd_json_set_str(d, "accent", c->ha ? c->hex : "");
+	rc = mkd_json_save_file(path, d);
+	CFRelease(d);
+	return rc < 0 ? errf("write %s", path) : 0;
+}
+static int
+load_theme_def(const char *settings, const char *name, char *out[7])
+{
+	static const char *const keys[7] = { "name",        "lookAndFeel",
+	                                     "plasmaTheme", "colorScheme",
+	                                     "iconTheme",   "decoration",
+	                                     "accent" };
+	char path[PATH_MAX], buf[PATH_MAX];
+	CFMutableDictionaryRef d = NULL;
+	size_t i;
+
+	memset(out, 0, 7 * sizeof(*out));
+	if (!mkd_theme_file(settings, name, path, sizeof(path)) ||
+	    mkd_json_load_dict(path, &d, NULL, 0) <= 0 || !d) {
+		jfree(d);
+		return 0;
+	}
+	for (i = 0; i < 7; i++)
+		if (mkd_json_str(d, keys[i], buf, sizeof(buf)))
+			out[i] = copy_string(buf);
+	CFRelease(d);
+	return 1;
+}
+static void
+list_saved_themes(const char *settings, struct vec *out)
+{
+	char dir[PATH_MAX];
+	struct vec es = { 0 };
+	size_t i, l;
+
+	if (!mkd_theme_dir(settings, dir, sizeof(dir)) ||
+	    mkd_list_entries(dir, &es, 0) != 0)
+		return;
+	for (i = 0; i < es.n; i++) {
+		l = strlen(es.v[i]);
+		if (l > 5 && !strcmp(es.v[i] + l - 5, ".json")) {
+			char nm[256];
+			snprintf(nm, sizeof(nm), "%.*s", (int)(l - 5),
+			         es.v[i]);
+			mkd_vec_add_unique(out, nm);
+		}
+	}
+	vfree(&es);
+	if (out->n > 1)
+		qsort(out->v, out->n, sizeof(*out->v), mkd_name_cmp);
 }
 int
 mkd_theme_switch(const char *root, const char *self, const char *settings,
-                  int argc, char **argv)
+                 int argc, char **argv)
 {
 	static const char *rl[6] = { "panel",   "dock", "tasks",
 	                             "buttons", "tray", "icons" },
-			  *sk[7] = { "name",         "look_and_feel",
-			             "plasma_theme", "color_scheme",
-			             "icon_theme",   "decoration",
-			             "accent" },
 			  *mk4[4] = { "background", "finder-icon",
 			              "trash-icon", "folder-previews" };
 	struct ctx c = { 0 };
@@ -1571,17 +1515,20 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	const char *ar = 0, *e, *sb, *a, *tmp, *am[7][2] = { { 0 } }, *lnf,
 		   *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0, *hf;
 	char dd[PATH_MAX], dr[1024], p[PATH_MAX], mt[PATH_MAX], db[PATH_MAX],
-		td[PATH_MAX], lg[PATH_MAX] = "", ck_buf[PATH_MAX], ax[32] = "";
-	char *st[7], *lr[3] = { 0 }, *ld, *raw, *cdir = 0, *cc = 0, *bd;
-	CFTypeRef cfg;
+		td[PATH_MAX], lg[PATH_MAX] = "", ck_buf[PATH_MAX], ax[32] = "",
+			      cur_theme[256] = "oxygen";
+	char *st[7] = { 0 }, *lr[3] = { 0 }, *ld, *raw, *cdir = 0, *cc = 0;
+	CFTypeRef cfg, pcfg;
+	CFMutableDictionaryRef cdoc = NULL;
 	double rgb[3];
 	uint64_t t0;
 	int md = 0, eo = 0, i, rc = 2, hu[6], any = 0, all = 1, oxy, ch,
-	    dl = 0, rel = 0, rrc;
+	    dl = 0, rel = 0, rrc, cli_accent = 0, cli_deco = 0;
 	size_t ix, j, n = 0, v;
 	c.nr = mkd_env_on("MKD_THEME_NO_RELOAD");
 	c.vb = mkd_env_on("MKD_VERBOSE");
 	for (i = 0; i < argc; i++) {
+		const char *f;
 		a = argv[i];
 		if (eo || *a != '-' || !a[1]) {
 			EG(md, bad, "unexpected argument '%s'", a);
@@ -1590,23 +1537,42 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 			continue;
 		}
 		CT(EQ(a, "--") && (eo = 1));
-		RV(EQ(a, "-h"), (mkd_sb_free(&nm), fputs(usg, stdout), 0));
-		CT((EQ(a, "-v") && (c.vb = 1)) ||
-		   (EQ(a, "--no-reload") && (c.nr = 1)) ||
-		   (EQ(a, "--rebuild") && (c.rb = 1)) ||
-		   (mkd_starts(a, "--accent=") && (ar = a + 9)) ||
-		   (mkd_starts(a, "--decoration=") && (c.deco = a + 13)));
-		if (EQ(a, "--decoration") || EQ(a, "--accent")) {
-			EG(i + 1 >= argc, bad, "missing value: '%s'", a);
-			*(a[2] == 'd' ? &c.deco : &ar) = argv[++i];
-		} else if (EQ(a, "-s") || EQ(a, "--list")) {
-			EG(md || nm.len, bad, "unexpected argument '%s'", a);
-			md = a[1] == 's' ? 1 : 2;
-		} else
+		if (a[1] == '-')
 			EG(1, bad, "unknown option '%s'", a);
+		for (f = a + 1; *f; f++) {
+			if (*f == 'h')
+				return mkd_sb_free(&nm), fputs(usg, stdout), 0;
+			else if (*f == 'v')
+				c.vb = 1;
+			else if (*f == 'n')
+				c.nr = 1;
+			else if (*f == 'r')
+				c.rb = 1;
+			else if (*f == 's' || *f == 'l') {
+				EG(md || nm.len, bad,
+				   "unexpected argument '-%c'", *f);
+				md = *f == 's' ? 1 : 2;
+			} else if (*f == 'a' || *f == 'd') {
+				const char *val = f[1] ? f + 1 : NULL;
+				if (!val) {
+					EG(i + 1 >= argc, bad,
+					   "missing value: '-%c'", *f);
+					val = argv[++i];
+				}
+				if (*f == 'a') {
+					ar = val;
+					cli_accent = 1;
+				} else {
+					c.deco = val;
+					cli_deco = 1;
+				}
+				break;
+			} else
+				EG(1, bad, "unknown option '-%c'", *f);
+		}
 	}
 	EG(ar && parse_accent_spec(ar, &c.ha, c.hex, c.rgb) < 0, bad,
-	   "invalid --accent '%s'", ar);
+	   "invalid -a '%s'", ar);
 	e = NE(root) ? root : getenv("MKD_ROOT"),
 	c.rt = copy_string(NE(e) ? e : "."),
 	sb = NE(self) ? self : getenv("MKD_SELF"),
@@ -1619,13 +1585,13 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	I(mkd_kde_data_dir(dd, PATH_MAX),
 	  (c.da = copy_string(dd), c.kd = pathf("%s/kde", dd),
 	   c.as = pathf("%s/assets", dd), c.ca = pathf("%s/cache", dd),
-	   c.st = pathf("%s/theme", dd))),
-	c.cg = NE(settings)                  ? copy_string(settings) :
+	   c.st = 0)),
+	c.cg = NE(settings)                 ? copy_string(settings) :
 	       mkd_config_dir(p, sizeof(p)) ? copy_string(p) :
-	                                       0,
+	                                      0,
 	I(NE(e = getenv("MKD_MENU_CONFIG")), c.pj = copy_string(e)),
-	I(c.cg, (c.pj = c.pj ? c.pj : pathf("%s/panel.json", c.cg),
-	         c.mj = pathf("%s/menubar.json", c.cg))),
+	I(c.cg && mkd_config_file(c.cg, p, sizeof(p)),
+	  c.pj = c.pj ? c.pj : copy_string(p)),
 	tmp = mkd_tmpdir(td, PATH_MAX), c.ds = pathf("%s/makde", tmp),
 	e = getenv("MKD_VENDOR_DIR"),
 	c.vd = e ? (NE(e) && mkd_dir_exists(e) ? copy_string(e) : 0) :
@@ -1643,6 +1609,14 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	  mkd_vec_add_unique(&c.dirs, p));
 	if (md == 2) {
 		puts(c.vb ? "Default:\n  oxygen" : "Default: oxygen");
+		list_saved_themes(c.cg, &ls);
+		I(c.vb || ls.n, printf(c.vb ? "Configured themes:\n" :
+		                              "Configured themes: "));
+		I(c.vb && !ls.n, puts("  (none)"));
+		for (j = 0; j < ls.n; j++)
+			printf(c.vb ? "  %s\n" : (j ? ", %s" : "%s"), ls.v[j]);
+		I(!c.vb && ls.n, putchar('\n'));
+		vfree(&ls);
 		for (ix = 0; ix < 5; ix++) {
 			scan_kde(&c, (int)ix, 0, &ls);
 			I(ls.n > 1,
@@ -1660,7 +1634,12 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		goto done;
 	}
 	if (md == 1 || !nm.len) {
-		ini_r(c.st, "Theme", sk, st, 7);
+		if (mkd_config_load(c.cg, &cdoc, NULL, 0) > 0 && cdoc) {
+			mkd_json_str(cdoc, "theme", cur_theme,
+			             sizeof(cur_theme));
+			jfree(cdoc);
+		}
+		load_theme_def(c.cg, cur_theme, st);
 		lnf = PK("MKD_LOOK_AND_FEEL", st[1], "", "org.kde.oxygen");
 		I((ld = scan_kde((&c), 0, lnf, 0)),
 		  (I(SN(p, PATH_MAX, "%s/%s", ld, "contents/defaults"),
@@ -1676,7 +1655,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		}
 		printf("Theme: %s\nLook-and-Feel: %s\nPlasma theme: %s\n"
 		       "Color scheme: %s\nIcon theme: %s\n",
-		       NE(st[0]) ? st[0] : pl, lnf, pl, sc, ic);
+		       NE(st[0]) ? st[0] : cur_theme, lnf, pl, sc, ic);
 		I(NE(st[5]), printf("Decoration: %s\n", st[5]));
 		I(NE(st[6]), printf("Accent: %s\n", st[6]));
 		printf("Assets: %s (%s)\n", NV(c.as),
@@ -1684,17 +1663,20 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		       any ? "partial" :
 		             "not installed");
 		if (c.vb) {
-			SN(p, PATH_MAX, "%s/%s", c.rt, "config/panel.json"),
-				cp = mkd_stat_is(c.pj, S_IFREG) ? c.pj : p,
-				raw = read_text(cp),
-				cfg = raw ? json_decode(raw) : 0;
+			SN(p, PATH_MAX, "%s/%s", c.rt, "config/panel.json");
+			cp = c.pj && mkd_stat_is(c.pj, S_IFREG) ? c.pj : p;
+			raw = read_text(cp);
+			cfg = raw ? json_decode(raw) : 0;
+			pcfg = IS_T(json_get(cfg, "panel"), Dictionary) ?
+			               json_get(cfg, "panel") :
+			               cfg;
 			for (ix = 0; ix < 6; ix++)
 				printf("  %s: %s/%s (%s)\n", rl[ix], NV(c.as),
 				       rl[ix],
 				       hu[ix] ? "installed" : "missing");
-			printf("Panel config: %s\n", cp);
+			printf("Config: %s\n", cp);
 			for (ix = 0; ix < 4; ix++)
-				copy_json_color(cfg, cks[ix], rgb) ?
+				copy_json_color(pcfg, cks[ix], rgb) ?
 					printf("  %s: [%.4g, %.4g, %.4g]\n",
 					       cks[ix], rgb[0], rgb[1],
 					       rgb[2]) :
@@ -1710,6 +1692,12 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	t0 = mkd_now_ms();
 	rc = 1;
 	use_nm = nm.data;
+	if (load_theme_def(c.cg, nm.data, st)) {
+		if (!cli_accent && NE(st[6]))
+			(void)parse_accent_spec(st[6], &c.ha, c.hex, c.rgb);
+		if (!cli_deco && NE(st[5]))
+			c.deco = st[5];
+	}
 	oxy = NEQ(use_nm, "oxygen") || NEQ(use_nm, "org.kde.oxygen");
 	if (!res_loc(nm.data, &c, &lsp))
 		ck = NE(lsp->lnf_id)      ? lsp->lnf_id :
@@ -1745,24 +1733,12 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		G(rrc < 0 || exp_assets(&c, sp, cdir) < 0, sw_out);
 	}
 	STEP("[5/5] Applying theme...");
-	EG(!NE(c.pj), sw_out, "no panel.json");
+	EG(!NE(c.pj), sw_out, "no config.json");
 	G(!SN(p, PATH_MAX, "%s/%s", c.rt, "config/panel.json") ||
 	          !SN(mt, PATH_MAX, "%s/%s", c.rt, "config/menubar.json") ||
-	          upd_json(&c, c.pj, p, sp, 1) ||
-	          (NE(c.mj) && mkd_stat_is(c.mj, S_IFREG) &&
-	           upd_json(&c, c.mj, mt, sp, 0)),
+	          upd_config_json(&c, c.pj, p, mt, sp) ||
+	          save_theme_def(&c, sp),
 	  sw_out);
-	bd = pathf(
-		"[Theme]\nname=%s\nlook_and_feel=%s\nplasma_theme=%s\n"
-		"color_scheme=%s\ncolor_file=%s\nicon_theme=%s\ndecoration=%"
-		"s\naccent=%s\n",
-		NV(sp->name), NV(sp->lnf_id), NV(sp->plasma_name),
-		NV(sp->color_name),
-		sp->color_file ? sp->color_file : NV(sp->plasma_colors),
-		NV(sp->icon_name), NV(sp->deco_dir), c.ha ? c.hex : "");
-	rrc = watomic(c.st, bd);
-	free(bd);
-	EG(rrc < 0, sw_out, "write %s", c.st);
 	if (!c.nr) {
 		int reload_icons = 0,
 		    ls_on = c.ds && !NE(getenv("MKD_TEST_NO_MACH")) &&
@@ -1823,14 +1799,13 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		           mkd_mach_service_alive(p)),
 		  am[n++][0] = "-b");
 		reload_icons =
-			!sp->scheme_only && hc(c.cg, "on/icon-theme", 0);
+			!sp->scheme_only && mkd_config_icons_enabled(c.cg);
 		if (n || reload_icons) {
 			struct vec renv = { 0 };
 			char *const *ep;
 			size_t ei;
 			for (ei = 0; environ && environ[ei]; ei++)
-				I(!mkd_starts(environ[ei],
-				               "MKD_NO_PROFILE="),
+				I(!mkd_starts(environ[ei], "MKD_NO_PROFILE="),
 				  vpush(&renv, environ[ei]));
 			vpush(&renv, "MKD_NO_PROFILE=1");
 			ep = vargv(&renv);
@@ -1853,12 +1828,10 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 					}
 				}
 			if (reload_icons) {
-				char *av[5] = { c.sf, "-t", "--icons", "1",
-				                0 };
+				char *av[5] = { c.sf, "-t", "-i", "1", 0 };
 				if (run_cmd_logged(av, ep, lg, c.vb)) {
 					vfree(&renv);
-					EG(1, sw_out,
-					   "reload -t --icons 1 failed");
+					EG(1, sw_out, "reload -t -i 1 failed");
 				}
 			}
 			vfree(&renv);
@@ -1872,6 +1845,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 sw_out:
 	if (*lg)
 		unlink(lg);
+	frv(st, 7);
 	spec_free(lsp);
 	spec_free(sp);
 	free(cdir);

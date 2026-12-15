@@ -214,6 +214,44 @@ main(int argc, char **argv)
 		        "unpublished artwork directory retained");
 	}
 	closedir(dir);
+
+	/* Unified config.json without "panel" falls back to config/panel.json,
+	 * and partial "panel" merges over config/panel.json defaults. */
+	test_write_textf(root, "config/panel.json",
+	                 "{\"integrated\":true,\"thickness\":48}\n");
+	test_write_textf(root, "config.json", "{\"modules\":[\"panel\"]}\n");
+	snprintf(item_path, sizeof(item_path), "%s/config.json", root);
+	setenv("MKD_MENU_CONFIG", item_path, 1);
+	REQUIRE(mkd_title_copy_style(root, lib, state, "/config/menubar.json",
+	                             "bar.json", err, sizeof(err)) == 0,
+	        err[0] ? err : "config.json fallback failed");
+	data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id,
+	            STR(bar_path));
+	config = data ? MSG3(id, CLS("NSJSONSerialization"),
+	                     "JSONObjectWithData:options:error:", id, data,
+	                     unsigned long, 0UL, id *, NULL) :
+	                nil;
+	REQUIRE(mkd_kind(config, "NSDictionary") &&
+	                mkd_flag(mkd_get(config, "integrated")),
+	        "config.json without panel lost integrated=true");
+
+	test_write_textf(root, "config.json",
+	                 "{\"panel\":{\"thickness\":64}}\n");
+	REQUIRE(mkd_title_copy_style(root, lib, state, "/config/menubar.json",
+	                             "bar.json", err, sizeof(err)) == 0,
+	        err[0] ? err : "partial config.json merge failed");
+	data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id,
+	            STR(bar_path));
+	config = data ? MSG3(id, CLS("NSJSONSerialization"),
+	                     "JSONObjectWithData:options:error:", id, data,
+	                     unsigned long, 0UL, id *, NULL) :
+	                nil;
+	REQUIRE(mkd_kind(config, "NSDictionary") &&
+	                mkd_flag(mkd_get(config, "integrated")) &&
+	                mkd_int(mkd_get(config, "thickness")) == 64,
+	        "partial config.json panel did not merge with defaults");
+	unsetenv("MKD_MENU_CONFIG");
+
 	test_rmtree(root);
 	puts("PASS: real cache builder repairs incomplete artwork and "
 	     "concurrent owners");

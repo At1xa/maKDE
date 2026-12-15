@@ -431,7 +431,7 @@ dispatch_cmd(int argc, const char *const *argv, struct mkd_port_buf *out)
 		            "Cannot restore Dock hooks");
 	}
 	if (CMD("frames-status"))
-		return R(0,
+		return R(!dock_frames_retired(),
 		         "%s: Dock production %s, held=%lu, tiles=%lu, "
 		         "regions=%lu, rectangles=%lu; %s.\n",
 		         dock_frames_retired() ? "PASS" : "ERROR",

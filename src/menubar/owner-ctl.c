@@ -1115,17 +1115,76 @@ out:
 	return rc;
 }
 #pragma clang diagnostic pop
+/* Merge JSON object over onto defaults in base; keys in over win. */
+static char *
+jmerge_objects(const char *base, const char *over)
+{
+	struct mkd_sb out = { 0 };
+	const char *p = JWS(base);
+	int count = 0;
+
+	if (*p != '{')
+		return NULL;
+	mkd_sb_addc(&out, '{');
+	p = JWS(p + 1);
+	while (*p && *p != '}') {
+		struct mkd_sb kb = { 0 };
+		struct jhit oh;
+		const char *ms = p, *ve;
+
+		if (!(p = jstr(p, &kb)) || *(p = JWS(p)) != ':' ||
+		    !(ve = jval(p + 1, 1))) {
+			mkd_sb_free(&kb);
+			mkd_sb_free(&out);
+			return NULL;
+		}
+		if (!kb.data || !jfind_key(over, kb.data, &oh) || !oh.found) {
+			if (count++)
+				mkd_sb_addc(&out, ',');
+			mkd_sb_add(&out, ms, (size_t)(ve - ms));
+		}
+		mkd_sb_free(&kb);
+		p = JWS(ve);
+		if (*p == ',')
+			p = JWS(p + 1);
+	}
+	p = JWS(over);
+	if (*p != '{') {
+		mkd_sb_free(&out);
+		return NULL;
+	}
+	p = JWS(p + 1);
+	while (*p && *p != '}') {
+		const char *ms = p, *ve;
+
+		if (!(p = jstr(p, NULL)) || *(p = JWS(p)) != ':' ||
+		    !(ve = jval(p + 1, 1))) {
+			mkd_sb_free(&out);
+			return NULL;
+		}
+		if (count++)
+			mkd_sb_addc(&out, ',');
+		mkd_sb_add(&out, ms, (size_t)(ve - ms));
+		p = JWS(ve);
+		if (*p == ',')
+			p = JWS(p + 1);
+	}
+	mkd_sb_addc(&out, '}');
+	return out.data;
+}
+
 int
 mkd_title_copy_style(const char *rt, const char *slib, const char *od,
-                      const char *st, const char *sf, char *err, size_t ec)
+                     const char *st, const char *sf, char *err, size_t ec)
 {
 	const char *sel = getenv("MKD_MENU_CONFIG"), *rel, *sl, *cp;
 	char src[PATH_MAX], dst[PATH_MAX], cac[PATH_MAX], ad[PATH_MAX], rn[64];
+	char def_src[PATH_MAX];
 	char *raw = NULL, *prev_raw;
 	struct jhit h, ph;
 	struct mkd_sb out = { 0 }, cfgv = { 0 }, prevv = { 0 };
-	int n, rc = 0, isbar = !strcmp(sf, "bar.json");
-	size_t rl;
+	int n, rc = 0, isbar = !strcmp(sf, "bar.json"), is_unified = 0;
+	size_t rl, slen;
 	if (sel && *sel)
 		n = snprintf(src, sizeof(src), sel[0] == '/' ? "%s" : "%s/%s",
 		             sel[0] == '/' ? sel : rt, sel);
@@ -1145,14 +1204,52 @@ mkd_title_copy_style(const char *rt, const char *slib, const char *od,
 		FAIL("config path too long");
 	if (!SOK(dst, sizeof(dst), "%s/%s", od, sf))
 		FAIL("target style path too long");
-	if (!isbar || !(raw = read_text(src)) ||
-	    !jfind_key(raw, "panelAssets", &h))
+	if (!isbar || !(raw = read_text(src)))
 		return free(raw),
 		       cpat(src, dst, 0644) ?
 		               ferr(err, ec,
 		                    isbar ? "cannot copy bar configuration" :
 		                            "cannot copy style file: %s",
 		                    strerror(errno)) :
+		               0;
+	slen = strlen(src);
+	is_unified = slen >= 12 && !strcmp(src + slen - 12, "/config.json");
+	if (jfind_key(raw, "panel", &ph) && ph.found && *ph.vs == '{') {
+		size_t plen = (size_t)(ph.ve - ph.vs);
+		char *sub = emalloc(plen + 1), *base = NULL, *merged = NULL;
+		memcpy(sub, ph.vs, plen);
+		sub[plen] = '\0';
+		if (is_unified &&
+		    SOK(def_src, sizeof(def_src), "%s/config/panel.json",
+		        rt) &&
+		    (base = read_text(def_src))) {
+			merged = jmerge_objects(base, sub);
+			free(base);
+		}
+		free(raw);
+		if (merged) {
+			free(sub);
+			raw = merged;
+		} else {
+			raw = sub;
+		}
+	} else if (is_unified &&
+	           ((jfind_key(raw, "modules", &ph) && ph.found) ||
+	            (jfind_key(raw, "theme", &ph) && ph.found) ||
+	            (jfind_key(raw, "icons", &ph) && ph.found) ||
+	            (jfind_key(raw, "menubar", &ph) && ph.found) ||
+	            (jfind_key(raw, "integrated", &ph) && !ph.found)) &&
+	           SOK(def_src, sizeof(def_src), "%s/config/panel.json", rt)) {
+		char *base = read_text(def_src);
+		if (base) {
+			free(raw);
+			raw = base;
+		}
+	}
+	if (!jfind_key(raw, "panelAssets", &h))
+		return free(raw),
+		       cpat(src, dst, 0644) ?
+		               ferr(err, ec, "cannot copy bar configuration") :
 		               0;
 	if ((prev_raw = read_text(dst)) &&
 	    jfind_key(prev_raw, "panelAssets", &ph) && ph.found &&

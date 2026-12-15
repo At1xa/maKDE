@@ -1439,8 +1439,7 @@ handle_work(void *raw)
 		}
 		if (!__atomic_load_n(&art_ready, __ATOMIC_ACQUIRE) &&
 		    mkd_config_dir(cfg, sizeof(cfg)) &&
-		    SN(p, "%s/on/icon-theme", cfg) < (int)sizeof(p) &&
-		    !access(p, F_OK) &&
+		    mkd_config_icons_enabled_path(cfg) &&
 		    mkd_asset_dir(aroot, "icons", d, sizeof(d))) {
 			for (i = 0; i < NB; i++)
 				if (SN(p, "%s/places/folder/%u.png", d,
