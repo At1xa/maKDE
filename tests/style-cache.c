@@ -219,7 +219,9 @@ main(int argc, char **argv)
 	 * and partial "panel" merges over config/panel.json defaults. */
 	test_write_textf(root, "config/panel.json",
 	                 "{\"integrated\":true,\"thickness\":48}\n");
-	test_write_textf(root, "config.json", "{\"modules\":[\"panel\"]}\n");
+	test_write_textf(root, "config.json",
+	                 "{\"theme\":\"oxygen\",\"windowButtons\":{"
+	                 "\"enabled\":true}}\n");
 	snprintf(item_path, sizeof(item_path), "%s/config.json", root);
 	setenv("MKD_MENU_CONFIG", item_path, 1);
 	REQUIRE(mkd_title_copy_style(root, lib, state, "/config/menubar.json",

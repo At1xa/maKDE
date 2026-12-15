@@ -1067,10 +1067,12 @@ mkd_title_copy_style(const char *rt, const char *slib, const char *od,
 			base = NULL;
 		}
 	} else if (is_unified &&
-	           (mkd_json_get(dict, "modules") ||
-	            mkd_json_get(dict, "theme") ||
+	           (mkd_json_get(dict, "theme") ||
 	            mkd_json_get(dict, "icons") ||
 	            mkd_json_get(dict, "menubar") ||
+	            mkd_json_get(dict, "dock") ||
+	            mkd_json_get(dict, "finder") ||
+	            mkd_json_get(dict, "windowButtons") ||
 	            CFDictionaryGetCount(dict) == 0) &&
 	           SOK(def_src, sizeof(def_src), "%s/config/panel.json", rt) &&
 	           mkd_json_load_dict(def_src, &base, NULL, 0) > 0 && base) {

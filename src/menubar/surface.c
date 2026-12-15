@@ -329,8 +329,9 @@ mkd_surface_configuration(id rt, unsigned long opt)
 			}
 			return sub;
 		}
-		if (mkd_get(obj, "modules") || mkd_get(obj, "theme") ||
-		    mkd_get(obj, "icons") || mkd_get(obj, "menubar") ||
+		if (mkd_get(obj, "theme") || mkd_get(obj, "icons") ||
+		    mkd_get(obj, "menubar") || mkd_get(obj, "dock") ||
+		    mkd_get(obj, "finder") || mkd_get(obj, "windowButtons") ||
 		    !mkd_count(obj))
 			return def_cfg ? def_cfg : obj;
 		return obj;
@@ -338,12 +339,47 @@ mkd_surface_configuration(id rt, unsigned long opt)
 	return mkd_surface_read(full, opt);
 }
 static int
+hex_dig(unsigned char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+static int
 prgb(id vals, double c[3])
 {
 	size_t i;
 	id v;
-	for (i = 0;
-	     mkd_kind(vals, "NSArray") && mkd_count(vals) == 3 && i < 3; i++)
+	if (mkd_kind(vals, "NSString")) {
+		CS s = mkd_utf8(vals);
+		size_t l = s ? strlen(s) : 0;
+		if (l == 7 && s[0] == '#') {
+			for (i = 0; i < 3; i++) {
+				int hi = hex_dig((unsigned char)s[1 + i * 2]);
+				int lo = hex_dig((unsigned char)s[2 + i * 2]);
+				if (hi < 0 || lo < 0)
+					return 0;
+				c[i] = (double)((hi << 4) | lo) / 255.0;
+			}
+			return 1;
+		}
+		if (l == 4 && s[0] == '#') {
+			for (i = 0; i < 3; i++) {
+				int d = hex_dig((unsigned char)s[1 + i]);
+				if (d < 0)
+					return 0;
+				c[i] = (double)((d << 4) | d) / 255.0;
+			}
+			return 1;
+		}
+		return 0;
+	}
+	for (i = 0; mkd_kind(vals, "NSArray") && mkd_count(vals) == 3 && i < 3;
+	     i++)
 		if (!ISN((v = mkd_at(vals, i))) ||
 		    (c[i] = mkd_double(v)) < 0 || c[i] > 1)
 			return 0;
@@ -407,6 +443,7 @@ mkd_surface_validate(id cfg)
 	for (p = vr, i = 0; i < 6; i++, p = e + strlen(e) + 1)
 		if (e = p + strlen(p) + 1,
 		    (v = mkd_get_string(cfg, p)) &&
+		            !(i >= 3 && mkd_kind(v, "NSNull")) &&
 		            (!ISN(v) || mkd_double(v) < (i == 1) * 100 ||
 		             mkd_double(v) > vhi[i])) {
 			snprintf(eb, 192, "ERROR: %s %s.\n", p,

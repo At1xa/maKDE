@@ -1156,8 +1156,10 @@ main(int argc, char **argv)
 	TEST_REJECT_TRACE(trace, "foldericon-core\trestore\t");
 
 	path = pathf("%s/reports-panel-off", tmp);
-	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
+	CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
+	      setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("off", "panel") == 0);
+	unsetenv("MKD_NO_PROFILE");
 	text = read_rel(path, "panel.rc");
 	CHECK(text && !strcmp(text, "0\n"));
 	free(text);
@@ -1175,12 +1177,36 @@ main(int argc, char **argv)
 	TEST_REJECT_TRACE(trace, "\tFinder\t-\t");
 	TEST_REJECT_TRACE(trace, "\tIcon theme\t");
 
-	CHECK(setenv("MKD_FIXTURE_FAIL", "icon-theme-row", 1) == 0 &&
+	CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
+	      setenv("MKD_FIXTURE_FAIL", "icon-theme-row", 1) == 0 &&
 	      run_all("off", "panel") == 0 && run_all("status", NULL) != 0);
 	unsetenv("MKD_FIXTURE_FAIL");
+	unsetenv("MKD_NO_PROFILE");
 
-	CHECK(run_all("on", NULL) == 0 &&
-	      setenv("MKD_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
+	/* Deleting ~/.config/makde and running mkd 1 regenerates config.json
+	 * (with theme, modules, panel, menubar) and themes/oxygen.json. */
+	{
+		char *prof = pathf("%s/config.json", settings);
+		char *tdef = pathf("%s/themes/oxygen.json", settings);
+		char *ptxt;
+
+		mkd_remove_tree(settings, 0);
+		CHECK(!mkd_dir_exists(settings));
+		CHECK(run_all("on", NULL) == 0);
+		CHECK(mkd_file_exists(prof) && mkd_file_exists(tdef));
+		ptxt = read_text(prof);
+		CHECK(ptxt && strstr(ptxt, "\"theme\"") &&
+		      strstr(ptxt, "\"panel\"") &&
+		      strstr(ptxt, "\"menubar\"") &&
+		      strstr(ptxt, "\"dock\"") && strstr(ptxt, "\"finder\"") &&
+		      strstr(ptxt, "\"windowButtons\"") &&
+		      strstr(ptxt, "\"icons\"") &&
+		      !strstr(ptxt, "\"modules\"") && !strstr(ptxt, "//"));
+		free(ptxt);
+		free(prof);
+		free(tdef);
+	}
+	CHECK(setenv("MKD_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("off", NULL) != 0 &&
 	      panel_alive("host") != 0 && panel_alive("menus") != 0);
 	TEST_REJECT_TRACE(trace, "\tspawn\t");
@@ -1223,12 +1249,21 @@ main(int argc, char **argv)
 		      !run_cli(0, "-b", "1", NULL));
 		CHECK(mkd_file_exists(prof) && !mkd_file_exists(repo_prof));
 		saved_prof = read_text(prof);
-		CHECK(saved_prof && !strstr(saved_prof, "\"panel\"") &&
-		      strstr(saved_prof, "\"menu-bar\"") &&
-		      strstr(saved_prof, "\"dock/background\"") &&
-		      strstr(saved_prof, "\"finder/preferences\"") &&
-		      strstr(saved_prof, "\"finder/folder-previews\"") &&
-		      strstr(saved_prof, "\"window-buttons\""));
+		{
+			unsigned mk = 0;
+			CHECK(profile_load(&mk) == 1 && !(mk & mod_mask(PN)) &&
+			      (mk & mod_mask(MB)) &&
+			      (mk & mod_mask("dock/background")) &&
+			      (mk & mod_mask(FP)) && (mk & mod_mask(FV)) &&
+			      (mk & mod_mask(WB)));
+		}
+		CHECK(saved_prof &&
+		      !strstr(saved_prof, "\"backgroundOwner\"") &&
+		      !strstr(saved_prof, "\"integrated\"") &&
+		      strstr(saved_prof, "\"menubar\"") &&
+		      strstr(saved_prof, "\"dock\"") &&
+		      strstr(saved_prof, "\"finder\"") &&
+		      strstr(saved_prof, "\"windowButtons\""));
 		CHECK(run_all("off", NULL) == 0 && !is_on("menu-bar") &&
 		      !is_on("dock/background") && !is_on("window-buttons") &&
 		      !is_on("panel"));
@@ -1344,15 +1379,31 @@ main(int argc, char **argv)
 		      !is_on("panel"));
 		/* P1: malformed, unreadable, or unwritable config must fail
 		 * instead of silently behaving as empty or dropping saves. */
-		test_write_text(prof, "{\"modules\":[\"bogus-module\"]}\n");
+		test_write_text(prof, "{\"panel\":{\"enabled\":\"yes\"}}\n");
 		CHECK(run_cli(1, "1", NULL) != 0 && !is_on("panel") &&
 		      run_cli(1, "-b", "1", NULL) != 0);
-		check_file_eq(prof, "{\"modules\":[\"bogus-module\"]}\n");
+		check_file_eq(prof, "{\"panel\":{\"enabled\":\"yes\"}}\n");
 		CHECK(module_run("window-buttons", "off", 0, NULL) == 0);
-		test_write_text(prof, "{\"modules\":[]}\n");
+		test_write_text(
+			prof,
+			"{\"panel\":{\"enabled\":false},"
+			"\"menubar\":{\"enabled\":false},"
+			"\"dock\":{\"background\":{\"enabled\":false},"
+			"\"finderIcon\":{\"enabled\":false},"
+			"\"trashIcon\":{\"enabled\":false}},"
+			"\"finder\":{\"preferences\":{\"enabled\":false},"
+			"\"folderPreviews\":{\"enabled\":false}},"
+			"\"windowButtons\":{\"enabled\":false}}\n");
 		CHECK(run_cli(1, "1", NULL) == 0 && !is_on("panel") &&
 		      !is_on("menu-bar") && !is_on("window-buttons"));
-		test_write_text(prof, "{\"modules\":[\"-m\",\"d\",\"-b\"]}\n");
+		test_write_text(
+			prof,
+			"{\"panel\":{\"enabled\":false},"
+			"\"menubar\":{\"enabled\":true},"
+			"\"dock\":{\"background\":{\"enabled\":true}},"
+			"\"finder\":{\"preferences\":{\"enabled\":false},"
+			"\"folderPreviews\":{\"enabled\":false}},"
+			"\"windowButtons\":{\"enabled\":true}}\n");
 		CHECK(run_cli(1, "1", NULL) == 0 && !is_on("panel") &&
 		      is_on("menu-bar") && is_on("dock/background") &&
 		      is_on("window-buttons") && run_all("off", NULL) == 0);
@@ -1364,12 +1415,14 @@ main(int argc, char **argv)
 		      module_run("menu-bar", "off", 0, NULL) == 0);
 		mkd_remove_tree(prof, 0);
 		if (geteuid()) {
-			test_write_text(prof, "{\"modules\":[\"panel\"]}\n");
+			test_write_text(prof,
+			                "{\"panel\":{\"enabled\":true}}\n");
 			CHECK(chmod(prof, 0000) == 0 &&
 			      run_cli(1, "1", NULL) != 0 && !is_on("panel") &&
 			      run_cli(1, "-b", "1", NULL) != 0 &&
 			      chmod(prof, 0644) == 0);
-			check_file_eq(prof, "{\"modules\":[\"panel\"]}\n");
+			check_file_eq(prof,
+			              "{\"panel\":{\"enabled\":true}}\n");
 			CHECK(module_run("window-buttons", "off", 0, NULL) ==
 			      0);
 			CHECK(chmod(settings, 0555) == 0 &&
@@ -1377,7 +1430,8 @@ main(int argc, char **argv)
 			      run_cli(1, "-d", "background", "1", NULL) != 0 &&
 			      run_cli(1, "-b", "1", NULL) != 0 &&
 			      chmod(settings, 0755) == 0);
-			check_file_eq(prof, "{\"modules\":[\"panel\"]}\n");
+			check_file_eq(prof,
+			              "{\"panel\":{\"enabled\":true}}\n");
 			CHECK(run_all("off", NULL) == 0);
 		}
 		unlink(prof);
@@ -1386,20 +1440,25 @@ main(int argc, char **argv)
 		unsetenv("MKD_ROOT");
 		CHECK(setenv("MKD_FIXTURE_BUNDLE_ROOT", tmp, 1) == 0 &&
 		      !run_cli(1, "-d", "1", NULL));
-		ptxt = read_text(prof);
-		CHECK(ptxt && strstr(ptxt, "\"dock/background\"") &&
-		      strstr(ptxt, "\"dock/finder-icon\"") &&
-		      strstr(ptxt, "\"dock/trash-icon\""));
-		free(ptxt);
+		{
+			unsigned mk = 0;
+			CHECK(profile_load(&mk) == 1 &&
+			      (mk & mod_mask("dock/background")) &&
+			      (mk & mod_mask("dock/finder-icon")) &&
+			      (mk & mod_mask("dock/trash-icon")));
+		}
 		CHECK(!run_cli(1, "-d", "-s", NULL) &&
 		      !run_cli(1, "-f", "-s", NULL) &&
 		      !run_cli(1, "-d", "0", NULL) &&
 		      !run_cli(1, "-f", "0", NULL));
-		ptxt = read_text(prof);
-		CHECK(ptxt && !strstr(ptxt, "dock/background\n") &&
-		      !strstr(ptxt, "dock/finder-icon\n") &&
-		      !strstr(ptxt, "dock/trash-icon\n"));
-		free(ptxt);
+		{
+			unsigned mk = 0;
+			CHECK(profile_load(&mk) == 1 &&
+			      !(mk & mod_mask("dock/background")) &&
+			      !(mk & mod_mask("dock/finder-icon")) &&
+			      !(mk & mod_mask("dock/trash-icon")));
+		}
+		(void)ptxt;
 		unsetenv("MKD_FIXTURE_BUNDLE_ROOT");
 		CHECK(setenv("MKD_ROOT", tmp, 1) == 0);
 		/* Native menu bar status waits up to 1500 ms for MenuBarAgent,
@@ -1755,10 +1814,12 @@ main(int argc, char **argv)
 
 			test_write_text(
 				prof,
-				"{\"modules\":[\"panel\",\"finder/"
-				"preferences\",\"finder/folder-previews\","
-				"\"window-buttons\"],"
-				"\"panel\":{\"thickness\":48}}\n");
+				"{\"panel\":{\"enabled\":true,\"thickness\":"
+				"48},"
+				"\"finder\":{\"preferences\":{\"enabled\":"
+				"true},"
+				"\"folderPreviews\":{\"enabled\":true}},"
+				"\"windowButtons\":{\"enabled\":true}}\n");
 			test_write_textf(tmp, "config/panel.json",
 			                 "{\"thickness\":36}\n");
 			test_write_text(custom, "{\"thickness\":52}\n");

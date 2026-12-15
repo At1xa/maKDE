@@ -27,6 +27,7 @@ int mkd_json_save_file(const char *path, CFTypeRef value);
 int mkd_config_load(const char *settings, CFMutableDictionaryRef *out,
                     char *err, size_t err_cap);
 int mkd_config_save(const char *settings, CFDictionaryRef cfg);
+int mkd_config_save_path(const char *path, CFDictionaryRef cfg);
 
 int mkd_config_icons_enabled(const char *settings);
 int mkd_config_set_icons_enabled(const char *settings, int enabled);

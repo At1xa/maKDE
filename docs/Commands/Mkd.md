@@ -138,7 +138,7 @@ or **mkd 0**.
 - `MKD_MENU_CONFIG`: Override JSON config path for the panel or menu bar.
 - `MKD_PANEL_EXCLUDE`: Comma-separated bundle IDs that keep their own menus.
 - `MKD_NO_PROFILE`: Set to `1` to prevent module toggles from updating
-  `modules` in `~/.config/makde/config.json`.
+  `enabled` flags in `~/.config/makde/config.json`.
 - `MKD_THEME_NO_AUTO`: Set to `1` to skip installing `oxygen` on first run.
 - `MKD_THEME_NO_RELOAD`: Set to `1` to skip live reloads after theme switches.
 - `MKD_VERBOSE`: Set to `1` (equivalent to **-v**).
@@ -147,9 +147,10 @@ or **mkd 0**.
 
 ## Files
 
-- `~/.config/makde/config.json`: Active theme, saved `modules` selection for
-  **mkd 1**, `panel` and `menubar` settings, and `icons` enabled state and
-  mapping overrides (`places` and `apps`).
+- `~/.config/makde/config.json`: Active `theme` and per-module `enabled` flags
+  (`panel`, `menubar`, `dock`, `finder`, `windowButtons`, `icons`).
+  Also holds all `panel` and `menubar` settings (with `#RRGGBB` hex colors)
+  and `icons` overrides (`places`, `apps`).
 - `~/.config/makde/themes/NAME.json`: Per-theme definitions (one JSON file per
   configured or installed theme).
 - `~/.local/share/makde/`: Installed theme packages, exported `assets/` and

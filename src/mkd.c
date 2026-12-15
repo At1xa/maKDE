@@ -1844,18 +1844,49 @@ profile_path(char *out, size_t cap)
 {
 	return mkd_config_file(settings, out, cap);
 }
+struct profile_slot {
+	const char *mod;
+	const char *sec;
+	const char *sub;
+};
+static const struct profile_slot profile_slots[8] = {
+	{ PN, "panel", NULL },
+	{ MB, "menubar", NULL },
+	{ "dock/background", "dock", "background" },
+	{ "dock/finder-icon", "dock", "finderIcon" },
+	{ "dock/trash-icon", "dock", "trashIcon" },
+	{ FP, "finder", "preferences" },
+	{ FV, "finder", "folderPreviews" },
+	{ WB, "windowButtons", NULL },
+};
+static CFMutableDictionaryRef
+ensure_subdict(CFMutableDictionaryRef parent, const char *key)
+{
+	CFTypeRef cur = mkd_json_get(parent, key);
+	CFMutableDictionaryRef sub;
+
+	if (cur && CFGetTypeID(cur) == CFDictionaryGetTypeID())
+		return (CFMutableDictionaryRef)cur;
+	sub = CFDictionaryCreateMutable(NULL, 0,
+	                                &kCFTypeDictionaryKeyCallBacks,
+	                                &kCFTypeDictionaryValueCallBacks);
+	if (!sub)
+		return NULL;
+	mkd_json_set(parent, key, sub);
+	CFRelease(sub);
+	return sub;
+}
 static int
 profile_load(unsigned *out)
 {
-	char p[PATH_MAX], err[256], tok[64];
+	char p[PATH_MAX], err[256];
 	CFMutableDictionaryRef cfg = NULL;
-	CFTypeRef arr, item;
-	CFIndex i, n;
-	unsigned mk = 0, b;
-	int r;
+	size_t i;
+	unsigned mk = 0, def = default_profile_mask();
+	int r, any = 0;
 
 	if (!profile_path(p, sizeof(p))) {
-		W(out, *out = default_profile_mask());
+		W(out, *out = def);
 		return 0;
 	}
 	r = mkd_json_load_dict(p, &cfg, err, sizeof(err));
@@ -1865,43 +1896,81 @@ profile_load(unsigned *out)
 	}
 	if (r == 0) {
 		CFRelease(cfg);
-		W(out, *out = default_profile_mask());
+		W(out, *out = def);
 		return 0;
 	}
-	arr = mkd_json_get(cfg, "modules");
-	if (!arr) {
-		CFRelease(cfg);
-		W(out, *out = default_profile_mask());
-		return 0;
-	}
-	if (CFGetTypeID(arr) != CFArrayGetTypeID()) {
-		CFRelease(cfg);
-		E(ER "invalid modules in %s\n", p);
-		return -1;
-	}
-	n = CFArrayGetCount((CFArrayRef)arr);
-	for (i = 0; i < n; i++) {
-		item = CFArrayGetValueAtIndex((CFArrayRef)arr, i);
-		if (!item || CFGetTypeID(item) != CFStringGetTypeID() ||
-		    !CFStringGetCString((CFStringRef)item, tok, sizeof(tok),
-		                        kCFStringEncodingUTF8) ||
-		    !(b = mod_mask(tok))) {
+	for (i = 0; i < LEN(profile_slots); i++) {
+		unsigned bit = mod_mask(profile_slots[i].mod);
+		CFTypeRef obj = mkd_json_get(cfg, profile_slots[i].sec);
+		CFTypeRef ev;
+
+		if (profile_slots[i].sub)
+			obj = mkd_json_get(obj, profile_slots[i].sub);
+		ev = mkd_json_get(obj, "enabled");
+		if (!ev) {
+			if (def & bit)
+				mk |= bit;
+			continue;
+		}
+		if (CFGetTypeID(ev) != CFBooleanGetTypeID()) {
 			CFRelease(cfg);
-			E(ER "invalid module in %s\n", p);
+			E(ER "invalid enabled flag in %s\n", p);
 			return -1;
 		}
-		mk |= b;
+		any = 1;
+		if (CFBooleanGetValue((CFBooleanRef)ev))
+			mk |= bit;
 	}
 	CFRelease(cfg);
+	if (!any) {
+		W(out, *out = def);
+		return 0;
+	}
 	W(out, *out = profile_normalize(mk));
 	return 1;
+}
+static void
+seed_default_theme_def(const char *theme_name)
+{
+	char path[PATH_MAX];
+	CFMutableDictionaryRef d;
+
+	if (!settings || !*settings || !theme_name || !S(theme_name, "oxygen"))
+		return;
+	if (!mkd_theme_file(settings, theme_name, path, sizeof(path)) ||
+	    mkd_file_exists(path))
+		return;
+	d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+	                              &kCFTypeDictionaryValueCallBacks);
+	if (!d)
+		return;
+	mkd_json_set_str(d, "name", "oxygen");
+	mkd_json_set_str(d, "lookAndFeel", "org.kde.oxygen");
+	mkd_json_set_str(d, "plasmaTheme", "oxygen");
+	mkd_json_set_str(d, "colorScheme", "OxygenDark");
+	mkd_json_set_str(d, "colorFile", "");
+	mkd_json_set_str(d, "iconTheme", "oxygen");
+	mkd_json_set_str(d, "decoration", "");
+	mkd_json_set_str(d, "accent", "");
+	(void)mkd_json_save_file(path, d);
+	CFRelease(d);
+}
+static void
+seed_config_defaults(CFMutableDictionaryRef cfg)
+{
+	char theme_name[256] = "oxygen";
+
+	if (!mkd_json_str(cfg, "theme", theme_name, sizeof(theme_name))) {
+		mkd_json_set_str(cfg, "theme", "oxygen");
+		F(theme_name, "oxygen");
+	}
+	seed_default_theme_def(theme_name);
 }
 static int
 profile_save(unsigned mk)
 {
 	char p[PATH_MAX], err[256];
 	CFMutableDictionaryRef cfg = NULL;
-	CFMutableArrayRef arr;
 	size_t i;
 	int rc = 0;
 
@@ -1911,25 +1980,18 @@ profile_save(unsigned mk)
 		E(ER "%s\n", *err ? err : "cannot load config.json");
 		return -1;
 	}
+	seed_config_defaults(cfg);
 	mk = profile_normalize(mk);
-	arr = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	if (!arr) {
-		CFRelease(cfg);
-		return -1;
+	for (i = 0; i < LEN(profile_slots); i++) {
+		unsigned bit = mod_mask(profile_slots[i].mod);
+		CFMutableDictionaryRef obj =
+			ensure_subdict(cfg, profile_slots[i].sec);
+		if (obj && profile_slots[i].sub)
+			obj = ensure_subdict(obj, profile_slots[i].sub);
+		if (obj)
+			mkd_json_set_bool(obj, "enabled", (mk & bit) != 0);
 	}
-	for (i = 0; i < LEN(modules); i++) {
-		if (!S(modules[i].name, IT) && (mk & (1U << i))) {
-			CFStringRef s = CFStringCreateWithCString(
-				NULL, modules[i].name, kCFStringEncodingUTF8);
-			if (s) {
-				CFArrayAppendValue(arr, s);
-				CFRelease(s);
-			}
-		}
-	}
-	mkd_json_set(cfg, "modules", arr);
-	CFRelease(arr);
-	if (mkd_json_save_file(p, cfg) < 0) {
+	if (mkd_config_save_path(p, cfg) < 0) {
 		E(ER "cannot save %s: %s\n", p, strerror(errno));
 		rc = -1;
 	}
@@ -2000,7 +2062,7 @@ run_all(const char *vb, const char *only)
 		         offv ? 2 :
 		                0;
 	unsigned want = 0;
-	int wp = 0, wm = 0, wd = 0, wfp = 0, wfv = 0, wwb = 0;
+	int wp = 0, wm = 0, wd = 0, wfp = 0, wfv = 0, wwb = 0, had_prof = 1;
 	pid_t pp = 0;
 	const char *rd = getenv("MKD_REPORT_DIR"), *rm = 0, *rg = 0,
 		   *am = "-";
@@ -2015,7 +2077,7 @@ run_all(const char *vb, const char *only)
 	pm = 0;
 	mr();
 	if (onv && all) {
-		I(profile_load(&want) < 0, return 1);
+		I((had_prof = profile_load(&want)) < 0, return 1);
 		wp = (want & mod_mask(PN)) != 0;
 		wm = (want & mod_mask(MB)) != 0;
 		wd = (want & mod_mask("dock")) != 0;
@@ -2026,6 +2088,8 @@ run_all(const char *vb, const char *only)
 	I(onv && (all ? (want & ~mod_mask(FP)) : !S(only, FP)) &&
 	          ensure_default_theme(),
 	  return 1);
+	if (onv && all && !had_prof && !mkd_env_on("MKD_RUN"))
+		I(profile_save(want) < 0, return 1);
 	dr = 0;
 	if (offv) {
 		for (i = 0; i < LEN(modules); i++)

@@ -501,6 +501,435 @@ mkd_config_load(const char *settings, CFMutableDictionaryRef *out, char *err,
 	return mkd_json_load_dict(path, out, err, err_cap);
 }
 
+static int
+hex_byte(double x)
+{
+	int v = (int)lround(x * 255.0);
+	return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+static int
+cf_to_hex_color(CFTypeRef v, char out[8])
+{
+	char buf[32];
+	double c[3];
+	CFIndex i;
+
+	if (IS_T(v, String) &&
+	    CFStringGetCString((CFStringRef)v, buf, sizeof(buf),
+	                       kCFStringEncodingUTF8) &&
+	    buf[0] == '#') {
+		size_t l = strlen(buf);
+		if (l == 7) {
+			for (i = 1; i < 7; i++)
+				if (!isxdigit((unsigned char)buf[i]))
+					return 0;
+			for (i = 1; i < 7; i++)
+				buf[i] = (char)tolower((unsigned char)buf[i]);
+			memcpy(out, buf, 8);
+			return 1;
+		}
+		if (l == 4) {
+			for (i = 1; i < 4; i++)
+				if (!isxdigit((unsigned char)buf[i]))
+					return 0;
+			snprintf(out, 8, "#%c%c%c%c%c%c",
+			         tolower((unsigned char)buf[1]),
+			         tolower((unsigned char)buf[1]),
+			         tolower((unsigned char)buf[2]),
+			         tolower((unsigned char)buf[2]),
+			         tolower((unsigned char)buf[3]),
+			         tolower((unsigned char)buf[3]));
+			return 1;
+		}
+		return 0;
+	}
+	if (!IS_T(v, Array) || CFArrayGetCount((CFArrayRef)v) != 3)
+		return 0;
+	for (i = 0; i < 3; i++) {
+		CFTypeRef el = CFArrayGetValueAtIndex((CFArrayRef)v, i);
+		if (!IS_T(el, Number) ||
+		    !CFNumberGetValue((CFNumberRef)el, kCFNumberDoubleType,
+		                      &c[i]) ||
+		    !(c[i] >= 0.0 && c[i] <= 1.0))
+			return 0;
+	}
+	snprintf(out, 8, "#%02x%02x%02x", hex_byte(c[0]), hex_byte(c[1]),
+	         hex_byte(c[2]));
+	return 1;
+}
+
+static void
+sb_cstr_json(const char *s, struct mkd_sb *out)
+{
+	static const char ec[] = "\"\\\b\f\n\r\t", ev[] = "\"\\bfnrt";
+	const char *p, *e;
+
+	mkd_sb_addc(out, '"');
+	for (p = s ? s : ""; *p; p++) {
+		if ((e = strchr(ec, *p)))
+			mkd_sb_addf(out, "\\%c", ev[e - ec]);
+		else if ((unsigned char)*p < 0x20)
+			mkd_sb_addf(out, "\\u%04x", (unsigned char)*p);
+		else
+			mkd_sb_addc(out, *p);
+	}
+	mkd_sb_addc(out, '"');
+}
+
+static void
+emit_kv_line(struct mkd_sb *out, int indent, const char *key,
+             const char *val_raw, int comma)
+{
+	mkd_sb_addf(out, "%*s\"%s\": %s%s\n", indent, "", key, val_raw,
+	            comma ? "," : "");
+}
+
+static void
+emit_str_opt(struct mkd_sb *out, int indent, CFTypeRef dict, const char *key,
+             const char *def, int comma)
+{
+	struct mkd_sb vb = { 0 };
+	char buf[1024];
+	const char *use = def ? def : "";
+	CFTypeRef v = mkd_json_get(dict, key);
+
+	if (IS_T(v, String) &&
+	    CFStringGetCString((CFStringRef)v, buf, sizeof(buf),
+	                       kCFStringEncodingUTF8))
+		use = buf;
+	sb_cstr_json(use, &vb);
+	emit_kv_line(out, indent, key, vb.data ? vb.data : "\"\"", comma);
+	mkd_sb_free(&vb);
+}
+
+static void
+emit_bool_opt(struct mkd_sb *out, int indent, CFTypeRef dict, const char *key,
+              int def, int comma)
+{
+	int val = mkd_json_bool(dict, key, def);
+	emit_kv_line(out, indent, key, val ? "true" : "false", comma);
+}
+
+static void
+emit_num_opt(struct mkd_sb *out, int indent, CFTypeRef dict, const char *key,
+             double def, int nullable, int comma)
+{
+	CFTypeRef v = mkd_json_get(dict, key);
+	double num = def;
+	char buf[64];
+
+	if (IS_T(v, Number) &&
+	    CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &num)) {
+		snprintf(buf, sizeof(buf), "%.16g", num);
+		emit_kv_line(out, indent, key, buf, comma);
+	} else if (nullable) {
+		emit_kv_line(out, indent, key, "null", comma);
+	} else {
+		snprintf(buf, sizeof(buf), "%.16g", def);
+		emit_kv_line(out, indent, key, buf, comma);
+	}
+}
+
+static void
+emit_color_opt(struct mkd_sb *out, int indent, CFTypeRef dict, const char *key,
+               const char *def_hex, int comma)
+{
+	char hex[8], quoted[12];
+	CFTypeRef v = mkd_json_get(dict, key);
+
+	if (!cf_to_hex_color(v, hex))
+		snprintf(hex, sizeof(hex), "%s", def_hex);
+	snprintf(quoted, sizeof(quoted), "\"%s\"", hex);
+	emit_kv_line(out, indent, key, quoted, comma);
+}
+
+static int
+key_in_list(const char *k, const char *const *list, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (!strcmp(k, list[i]))
+			return 1;
+	return 0;
+}
+
+static size_t
+count_extra_keys(CFTypeRef dict, const char *const *known, size_t nknown)
+{
+	CFIndex i, n;
+	CFStringRef *ks;
+	size_t extra = 0;
+	char kb[256];
+
+	if (!IS_T(dict, Dictionary))
+		return 0;
+	n = CFDictionaryGetCount((CFDictionaryRef)dict);
+	if (!n)
+		return 0;
+	ks = emalloc((size_t)n * sizeof(*ks));
+	CFDictionaryGetKeysAndValues((CFDictionaryRef)dict, (const void **)ks,
+	                             NULL);
+	for (i = 0; i < n; i++)
+		if (CFStringGetCString(ks[i], kb, sizeof(kb),
+		                       kCFStringEncodingUTF8) &&
+		    !key_in_list(kb, known, nknown))
+			extra++;
+	free(ks);
+	return extra;
+}
+
+static void
+emit_extra_keys(struct mkd_sb *out, int indent, CFTypeRef dict,
+                const char *const *known, size_t nknown, int trailing_comma)
+{
+	CFIndex i, n;
+	CFStringRef *ks;
+	size_t seen = 0, total;
+	char kb[256];
+
+	total = count_extra_keys(dict, known, nknown);
+	if (!total)
+		return;
+	n = CFDictionaryGetCount((CFDictionaryRef)dict);
+	ks = emalloc((size_t)n * sizeof(*ks));
+	CFDictionaryGetKeysAndValues((CFDictionaryRef)dict, (const void **)ks,
+	                             NULL);
+	qsort(ks, (size_t)n, sizeof(*ks), cfstr_cmp);
+	for (i = 0; i < n; i++) {
+		if (!CFStringGetCString(ks[i], kb, sizeof(kb),
+		                        kCFStringEncodingUTF8) ||
+		    key_in_list(kb, known, nknown))
+			continue;
+		seen++;
+		mkd_sb_addf(out, "%*s", indent, "");
+		jenc_str(ks[i], out);
+		mkd_sb_adds(out, ": ");
+		mkd_json_encode(
+			CFDictionaryGetValue((CFDictionaryRef)dict, ks[i]),
+			out, indent);
+		mkd_sb_adds(out,
+		            (seen < total || trailing_comma) ? ",\n" : "\n");
+	}
+	free(ks);
+}
+
+static void
+emit_dict_opt(struct mkd_sb *out, int indent, CFTypeRef dict, const char *key,
+              int comma)
+{
+	CFTypeRef sub = mkd_json_get(dict, key);
+
+	if (!IS_T(sub, Dictionary) ||
+	    !CFDictionaryGetCount((CFDictionaryRef)sub)) {
+		mkd_sb_addf(out, "%*s\"%s\": {}%s\n", indent, "", key,
+		            comma ? "," : "");
+		return;
+	}
+	mkd_sb_addf(out, "%*s\"%s\": ", indent, "", key);
+	mkd_json_encode(sub, out, indent);
+	mkd_sb_adds(out, comma ? ",\n" : "\n");
+}
+
+static void
+emit_toggle_sub(struct mkd_sb *out, int indent, CFTypeRef parent,
+                const char *key, int def_on, int comma)
+{
+	static const char *const k_en[] = { "enabled" };
+	CFTypeRef sub = mkd_json_get(parent, key);
+	size_t extra = count_extra_keys(sub, k_en, 1);
+
+	mkd_sb_addf(out, "%*s\"%s\": {\n", indent, "", key);
+	emit_bool_opt(out, indent + 2, sub, "enabled", def_on, extra > 0);
+	emit_extra_keys(out, indent + 2, sub, k_en, 1, 0);
+	mkd_sb_addf(out, "%*s}%s\n", indent, "", comma ? "," : "");
+}
+
+static void
+format_config(CFDictionaryRef cfg, struct mkd_sb *out)
+{
+	static const char *const root_known[] = { "theme",   "panel",
+	                                          "menubar", "dock",
+	                                          "finder",  "windowButtons",
+	                                          "icons",   "modules" };
+	static const char *const panel_known[] = { "enabled",
+	                                           "location",
+	                                           "thickness",
+	                                           "floating",
+	                                           "lengthMode",
+	                                           "alignment",
+	                                           "offset",
+	                                           "minLength",
+	                                           "maxLength",
+	                                           "opacityMode",
+	                                           "blurStrength",
+	                                           "noiseStrength",
+	                                           "backgroundContrast",
+	                                           "contrast",
+	                                           "intensity",
+	                                           "contrastSaturation",
+	                                           "shadow",
+	                                           "font",
+	                                           "fontSize",
+	                                           "clock",
+	                                           "fullscreenReveal",
+	                                           "customViews",
+	                                           "background",
+	                                           "text",
+	                                           "selection",
+	                                           "selectionText",
+	                                           "backgroundOwner",
+	                                           "integrated" };
+	static const char *const mb_known[] = { "enabled",
+	                                        "thickness",
+	                                        "floating",
+	                                        "opacityMode",
+	                                        "blurStrength",
+	                                        "noiseStrength",
+	                                        "backgroundContrast",
+	                                        "font",
+	                                        "fontSize",
+	                                        "background",
+	                                        "text",
+	                                        "selection",
+	                                        "selectionText",
+	                                        "alignment",
+	                                        "clock",
+	                                        "customViews",
+	                                        "integrated",
+	                                        "lengthMode",
+	                                        "location" };
+	static const char *const dock_known[] = { "background", "finderIcon",
+	                                          "trashIcon" };
+	static const char *const finder_known[] = { "preferences",
+	                                            "folderPreviews" };
+	static const char *const icons_known[] = { "enabled", "places",
+	                                           "apps" };
+	CFTypeRef panel = mkd_json_get(cfg, "panel");
+	CFTypeRef mb = mkd_json_get(cfg, "menubar");
+	CFTypeRef dock = mkd_json_get(cfg, "dock");
+	CFTypeRef finder = mkd_json_get(cfg, "finder");
+	CFTypeRef icons = mkd_json_get(cfg, "icons");
+	size_t panel_extra =
+		count_extra_keys(panel, panel_known,
+		                 sizeof(panel_known) / sizeof(*panel_known));
+	size_t mb_extra = count_extra_keys(
+		mb, mb_known, sizeof(mb_known) / sizeof(*mb_known));
+	size_t dock_extra = count_extra_keys(
+		dock, dock_known, sizeof(dock_known) / sizeof(*dock_known));
+	size_t finder_extra =
+		count_extra_keys(finder, finder_known,
+		                 sizeof(finder_known) / sizeof(*finder_known));
+	size_t icons_extra =
+		count_extra_keys(icons, icons_known,
+		                 sizeof(icons_known) / sizeof(*icons_known));
+	size_t root_extra = count_extra_keys(
+		cfg, root_known, sizeof(root_known) / sizeof(*root_known));
+
+	mkd_sb_adds(out, "{\n");
+	emit_str_opt(out, 2, cfg, "theme", "oxygen", 1);
+
+	mkd_sb_adds(out, "  \"panel\": {\n");
+	emit_bool_opt(out, 4, panel, "enabled", 1, 1);
+	emit_str_opt(out, 4, panel, "location", "top", 1);
+	emit_num_opt(out, 4, panel, "thickness", 48, 0, 1);
+	emit_bool_opt(out, 4, panel, "floating", 1, 1);
+	emit_str_opt(out, 4, panel, "lengthMode", "fill", 1);
+	emit_str_opt(out, 4, panel, "alignment", "center", 1);
+	emit_num_opt(out, 4, panel, "offset", 0, 0, 1);
+	emit_num_opt(out, 4, panel, "minLength", 0, 0, 1);
+	emit_num_opt(out, 4, panel, "maxLength", 0, 0, 1);
+	emit_str_opt(out, 4, panel, "opacityMode", "adaptive", 1);
+	emit_num_opt(out, 4, panel, "blurStrength", 15, 0, 1);
+	emit_num_opt(out, 4, panel, "noiseStrength", 5, 0, 1);
+	emit_bool_opt(out, 4, panel, "backgroundContrast", 1, 1);
+	emit_num_opt(out, 4, panel, "contrast", 0, 1, 1);
+	emit_num_opt(out, 4, panel, "intensity", 0, 1, 1);
+	emit_num_opt(out, 4, panel, "contrastSaturation", 0, 1, 1);
+	emit_bool_opt(out, 4, panel, "shadow", 1, 1);
+	emit_str_opt(out, 4, panel, "font", "", 1);
+	emit_num_opt(out, 4, panel, "fontSize", 14, 0, 1);
+	if (IS_T(mkd_json_get(panel, "clock"), Dictionary))
+		emit_dict_opt(out, 4, panel, "clock", 1);
+	else
+		emit_bool_opt(out, 4, panel, "clock", 0, 1);
+	emit_bool_opt(out, 4, panel, "fullscreenReveal", 1, 1);
+	emit_bool_opt(out, 4, panel, "customViews", 1, 1);
+	emit_color_opt(out, 4, panel, "background", "#292e33", 1);
+	emit_color_opt(out, 4, panel, "text", "#e6e7e8", 1);
+	emit_color_opt(out, 4, panel, "selection", "#386699", 1);
+	emit_color_opt(out, 4, panel, "selectionText", "#e6e7e8",
+	               panel_extra > 0);
+	emit_extra_keys(out, 4, panel, panel_known,
+	                sizeof(panel_known) / sizeof(*panel_known), 0);
+	mkd_sb_adds(out, "  },\n");
+
+	mkd_sb_adds(out, "  \"menubar\": {\n");
+	emit_bool_opt(out, 4, mb, "enabled", 0, 1);
+	emit_num_opt(out, 4, mb, "thickness", 24, 0, 1);
+	emit_bool_opt(out, 4, mb, "floating", 0, 1);
+	emit_str_opt(out, 4, mb, "opacityMode", "adaptive", 1);
+	emit_num_opt(out, 4, mb, "blurStrength", 15, 0, 1);
+	emit_num_opt(out, 4, mb, "noiseStrength", 5, 0, 1);
+	emit_bool_opt(out, 4, mb, "backgroundContrast", 1, 1);
+	emit_str_opt(out, 4, mb, "font", "", 1);
+	emit_num_opt(out, 4, mb, "fontSize", 14, 0, 1);
+	emit_color_opt(out, 4, mb, "background", "#292e33", 1);
+	emit_color_opt(out, 4, mb, "text", "#f2f2f2", 1);
+	emit_color_opt(out, 4, mb, "selection", "#386699", mb_extra > 0);
+	emit_extra_keys(out, 4, mb, mb_known,
+	                sizeof(mb_known) / sizeof(*mb_known), 0);
+	mkd_sb_adds(out, "  },\n");
+
+	mkd_sb_adds(out, "  \"dock\": {\n");
+	emit_toggle_sub(out, 4, dock, "background", 0, 1);
+	emit_toggle_sub(out, 4, dock, "finderIcon", 0, 1);
+	emit_toggle_sub(out, 4, dock, "trashIcon", 0, dock_extra > 0);
+	emit_extra_keys(out, 4, dock, dock_known,
+	                sizeof(dock_known) / sizeof(*dock_known), 0);
+	mkd_sb_adds(out, "  },\n");
+
+	mkd_sb_adds(out, "  \"finder\": {\n");
+	emit_toggle_sub(out, 4, finder, "preferences", 1, 1);
+	emit_toggle_sub(out, 4, finder, "folderPreviews", 1, finder_extra > 0);
+	emit_extra_keys(out, 4, finder, finder_known,
+	                sizeof(finder_known) / sizeof(*finder_known), 0);
+	mkd_sb_adds(out, "  },\n");
+
+	emit_toggle_sub(out, 2, cfg, "windowButtons", 1, 1);
+
+	mkd_sb_adds(out, "  \"icons\": {\n");
+	emit_bool_opt(out, 4, icons, "enabled", 0, 1);
+	emit_dict_opt(out, 4, icons, "places", 1);
+	emit_dict_opt(out, 4, icons, "apps", icons_extra > 0);
+	emit_extra_keys(out, 4, icons, icons_known,
+	                sizeof(icons_known) / sizeof(*icons_known), 0);
+	mkd_sb_adds(out, root_extra > 0 ? "  },\n" : "  }\n");
+
+	emit_extra_keys(out, 2, cfg, root_known,
+	                sizeof(root_known) / sizeof(*root_known), 0);
+	mkd_sb_adds(out, "}\n");
+}
+
+int
+mkd_config_save_path(const char *path, CFDictionaryRef cfg)
+{
+	char dir[PATH_MAX];
+	struct mkd_sb sb = { 0 };
+	int rc;
+
+	if (!path || !*path || !cfg)
+		return -1;
+	snprintf(dir, sizeof(dir), "%s", path);
+	if (mkd_parent_dir(dir) && mkd_mkdir_p(dir) < 0)
+		return -1;
+	format_config(cfg, &sb);
+	rc = sb.data ? mkd_write_atomic(path, sb.data, sb.len, 0644) : -1;
+	mkd_sb_free(&sb);
+	return rc;
+}
+
 int
 mkd_config_save(const char *settings, CFDictionaryRef cfg)
 {
@@ -508,7 +937,7 @@ mkd_config_save(const char *settings, CFDictionaryRef cfg)
 
 	if (!mkd_config_file(settings, path, sizeof(path)))
 		return -1;
-	return mkd_json_save_file(path, cfg);
+	return mkd_config_save_path(path, cfg);
 }
 
 int

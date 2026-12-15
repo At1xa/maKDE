@@ -23,6 +23,7 @@
 
 extern id NSGenericException;
 extern void NSSetUncaughtExceptionHandler(void (*handler)(id));
+extern int mkd_config_save_path(const char *path, CFDictionaryRef cfg);
 
 enum {
 	JSON_READ_MUTABLE = 1UL,
@@ -264,6 +265,8 @@ set_settings(const char *root, const char *dest, int argc, char **argv)
 		return 1;
 	}
 	if (wrap) {
+		id cur_panel, out_panel;
+
 		existing = mkd_json_decode(MSG1(id, CLS("NSData"),
 		                                "dataWithContentsOfFile:", id,
 		                                STR(dest)),
@@ -271,12 +274,43 @@ set_settings(const char *root, const char *dest, int argc, char **argv)
 		root_doc = mkd_kind(existing, "NSMutableDictionary") ?
 		                   existing :
 		                   mkd_dict();
-		mkd_put(root_doc, "panel", parsed);
-		data = mkd_json_encode(root_doc,
-		                       JSON_WRITE_PRETTY | JSON_WRITE_SORTED);
-	} else {
-		data = mkd_json_encode(parsed,
-		                       JSON_WRITE_PRETTY | JSON_WRITE_SORTED);
+		cur_panel = mkd_get(root_doc, "panel");
+		out_panel = mkd_kind(cur_panel, "NSMutableDictionary") ?
+		                    cur_panel :
+		                    mkd_dict();
+		for (i = 0; i < argc;) {
+			const char *key = argv[i++];
+			const struct setting_spec *sp = find_setting(key);
+			int nval = 1;
+			double tmp;
+
+			if (sp->kind == SET_CONTRAST && i + 2 < argc &&
+			    !find_setting(argv[i]) &&
+			    !find_setting(argv[i + 1]) &&
+			    !find_setting(argv[i + 2]) &&
+			    parse_double_range(argv[i], 0.0, 10.0, 0, &tmp) &&
+			    parse_double_range(argv[i + 1], 0.0, 10.0, 0,
+			                       &tmp) &&
+			    parse_double_range(argv[i + 2], 0.0, 10.0, 0,
+			                       &tmp))
+				nval = 3;
+			apply_one_setting(out_panel, key, nval, argv + i);
+			i += nval;
+		}
+		mkd_put(root_doc, "panel", out_panel);
+		return mkd_config_save_path(dest, (CFDictionaryRef)root_doc) ==
+		                       0 ?
+		               0 :
+		               1;
+	}
+	data = mkd_json_encode(parsed, JSON_WRITE_PRETTY | JSON_WRITE_SORTED);
+	{
+		char dir[PATH_MAX];
+		if (dest &&
+		    snprintf(dir, sizeof(dir), "%s", dest) <
+		            (int)sizeof(dir) &&
+		    mkd_parent_dir(dir))
+			(void)mkd_mkdir_p(dir);
 	}
 	return data && MSG2(BOOL, data, "writeToFile:atomically:", id,
 	                    STR(dest), BOOL, YES) ?

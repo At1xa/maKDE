@@ -368,6 +368,18 @@ copy_json_color(CFTypeRef o, const char *k, double out[3])
 {
 	CFTypeRef a = json_get(o, k), e;
 	CFIndex i;
+	if (IS_T(a, String)) {
+		char buf[32];
+		struct kde_rgb c;
+		if (!CFStringGetCString((CFStringRef)a, buf, sizeof(buf),
+		                        kCFStringEncodingUTF8) ||
+		    !kde_parse_color(buf, &c))
+			return 0;
+		out[0] = c.r / 255.0;
+		out[1] = c.g / 255.0;
+		out[2] = c.b / 255.0;
+		return 1;
+	}
 	RV(!IS_T(a, Array) || CFArrayGetCount((CFArrayRef)a) != 3, 0);
 	for (i = 0; i < 3; i++)
 		RV(!(e = CFArrayGetValueAtIndex((CFArrayRef)a, i)) ||
@@ -1476,19 +1488,13 @@ upd_config_json(const struct ctx *c, const char *dst, const char *tpl_panel,
 	if (IS_T(cur, Dictionary)) {
 		pdict = (CFMutableDictionaryRef)cur;
 	} else {
-		raw = read_text(tpl_panel);
-		if (!raw) {
+		pdict = CFDictionaryCreateMutable(
+			NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+			&kCFTypeDictionaryValueCallBacks);
+		if (!pdict) {
 			jfree(root_doc);
-			return errf("missing %s", tpl_panel);
+			return errf("out of memory");
 		}
-		cur = json_decode(raw);
-		free(raw);
-		if (!IS_T(cur, Dictionary)) {
-			jfree(cur);
-			jfree(root_doc);
-			return errf("invalid JSON: %s", tpl_panel);
-		}
-		pdict = (CFMutableDictionaryRef)cur;
 		mkd_json_set(root_doc, "panel", pdict);
 		CFRelease(pdict);
 	}
@@ -1497,7 +1503,7 @@ upd_config_json(const struct ctx *c, const char *dst, const char *tpl_panel,
 	if (IS_T(mb, Dictionary))
 		apply_theme_colors(c, (CFMutableDictionaryRef)mb, tpl_mb, s);
 	mkd_json_set_str(root_doc, "theme", NV(s->name));
-	if (mkd_json_save_file(dst, root_doc) < 0) {
+	if (mkd_config_save_path(dst, root_doc) < 0) {
 		jfree(root_doc);
 		return errf("write %s", dst);
 	}
