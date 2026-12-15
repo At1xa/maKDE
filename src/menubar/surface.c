@@ -40,11 +40,18 @@
                                   (PRF){ a, b, 0, 0 })
 #define SPD(m, h, t, e) \
         (!(gb & (m)) ? 0. : ((h) >= 0 ? (h) : d ? (int)(t) : (t)) + (e))
-#define SAX(a, w, b, v)                                                       \
-        ((a) + (w) > (b) ? (se = fmin((a) + (w), (b) + (v)), ss = fmax(a, b), \
-                            sh = (se - ss) / 2, (w) = se - sh - (a),          \
-                            (v) = (b) + (v) - ss - sh, (b) = ss + sh) :       \
-                           0)
+static inline void
+split_axis(double a, double *w, double *b, double *v)
+{
+	if (a + *w > *b) {
+		double se = fmin(a + *w, *b + *v);
+		double ss = fmax(a, *b);
+		double sh = (se - ss) / 2.0;
+		*w = se - sh - a;
+		*v = *b + *v - ss - sh;
+		*b = ss + sh;
+	}
+}
 typedef const char *CS;
 typedef struct mkd_raster_key RK;
 typedef struct mkd_raster_cache RC;
@@ -134,7 +141,7 @@ mkd_panel_score(PCO g, const struct mkd_panel_size t[8], PI h, int d)
 	       pt = SPD(1, h.top, t[0].h, -f.y),
 	       pr = SPD(8, h.right, t[2].w, f.x + f.w - w.w),
 	       pb = SPD(2, h.bottom, t[4].h, f.y + f.h - w.h), l = -pl,
-	       u = -pt, r = w.w + pr, b = w.h + pb, ml, mt, mr, mb, se, ss, sh;
+	       u = -pt, r = w.w + pr, b = w.h + pb, ml, mt, mr, mb;
 	int i;
 	for (i = 0; i < 8; i++)
 		if ((gb & sd[i]) == sd[i])
@@ -147,16 +154,16 @@ mkd_panel_score(PCO g, const struct mkd_panel_size t[8], PI h, int d)
 	tr = CRN(s[1], r - s[1].w, u, r - mr, u + mt);
 	br = CRN(s[3], r - s[3].w, b - s[3].h, r - mr, b - mb);
 	bl = CRN(s[5], l, b - s[5].h, l + ml, b - mb);
-	SAX(tl.x, tl.w, tr.x, tr.w);
-	SAX(bl.x, bl.w, br.x, br.w);
-	SAX(tl.y, tl.h, bl.y, bl.h);
-	SAX(tr.y, tr.h, br.y, br.h);
+	split_axis(tl.x, &tl.w, &tr.x, &tr.w);
+	split_axis(bl.x, &bl.w, &br.x, &br.w);
+	split_axis(tl.y, &tl.h, &bl.y, &bl.h);
+	split_axis(tr.y, &tr.h, &br.y, &br.h);
 	tp = (PRF){ tl.x + tl.w, u, tr.x - tl.x - tl.w, s[0].h };
 	rt = (PRF){ r - s[2].w, tr.y + tr.h, s[2].w, br.y - tr.y - tr.h };
 	bt = (PRF){ bl.x + bl.w, b - s[4].h, br.x - bl.x - bl.w, s[4].h };
 	lt = (PRF){ l, tl.y + tl.h, s[6].w, bl.y - tl.y - tl.h };
-	SAX(lt.x, lt.w, rt.x, rt.w);
-	SAX(tp.y, tp.h, bt.y, bt.h);
+	split_axis(lt.x, &lt.w, &rt.x, &rt.w);
+	split_axis(tp.y, &tp.h, &bt.y, &bt.h);
 	ds[0] = tp;
 	ds[1] = tr;
 	ds[2] = rt;

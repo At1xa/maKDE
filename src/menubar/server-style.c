@@ -17,12 +17,12 @@
 #include "server-sky.h"
 #include "server-style.h"
 
-#define F 0xffffffffu
-#define B 0xfc000000u
-#define C 0xff00001fu
-#define A 0x9f00001fu
-#define L 0xffc003ffu
-#define T 0xfff8001fu
+#define F MKD_A64_EXACT
+#define B MKD_A64_BRANCH
+#define C MKD_A64_CBZ
+#define A MKD_A64_ADRP
+#define L MKD_A64_LDR64
+#define T MKD_A64_TBZ
 #define SFN(p)                                                         \
         ((p) ? ptrauth_sign_unauthenticated(                           \
                        (void *)(p), ptrauth_key_function_pointer, 0) : \
@@ -34,7 +34,8 @@
         (mkd_responds((o), s) ? MV1((o), s, y, (v)) : (void)0)
 #define C8(x) ((unsigned)lround((x) * 255))
 #define CALL(i, T) ((T)SFN(S.hc[i]))
-#define LKEY ((const void *)sel_registerName("makde.menubar.style.layerState"))
+static char lstate_key;
+#define LKEY ((const void *)&lstate_key)
 
 typedef uint8_t U8;
 typedef uint32_t U32;
@@ -669,15 +670,22 @@ mkd_style_ctx_kind(void *ctx)
 static int
 resolve_sites(int bind, const char **err)
 {
-	CU32 *stxt = NULL, *m;
+	struct mkd_arm64_pat pats[11];
+	CU32 *stxt = NULL, *hits[11], *m;
 	U32 *f[11];
 	void (*w)(void (^)(void *)), (*r)(void);
 	size_t scnt = 0, i;
+
 	if ((bind && S.ok) || !mkd_sky_text(&stxt, &scnt, err))
 		return bind && S.ok;
 	for (i = 0; i < 11; i++) {
-		m = mkd_arm64_find_unique(stxt, scnt, PAT + SPEC[i][0],
-		                           MSK + SPEC[i][0], SPEC[i][1]);
+		pats[i].words = PAT + SPEC[i][0];
+		pats[i].masks = MSK + SPEC[i][0];
+		pats[i].len = SPEC[i][1];
+	}
+	mkd_arm64_find_batch(stxt, scnt, pats, 11, hits);
+	for (i = 0; i < 11; i++) {
+		m = hits[i];
 		if (!m || (size_t)(m - stxt) < SPEC[i][2])
 			return FAIL(err, "SkyLight menubar pattern mismatch");
 		m -= SPEC[i][2];
@@ -863,7 +871,15 @@ mkd_style_retire(const char **err)
 void
 mkd_style_destroy(void)
 {
-	S.tb ? mkd_style_test_bind(NULL) : (void)style_state(NULL, 0);
+	int i;
+
+	if (S.tb) {
+		mkd_style_test_bind(NULL);
+		return;
+	}
+	(void)style_state(NULL, 0);
+	for (i = 0; i < 8; i++)
+		mkd_code_page_free(&S.hc[i]);
 }
 int
 mkd_style_cmd(const char *cmd, FILE *out, const char **err)
@@ -891,6 +907,8 @@ mkd_style_test_bind(const struct mkd_style_test_env *env)
 	int i;
 	pthread_mutex_lock(&slk);
 	__atomic_store_n(&sstate, 0, __ATOMIC_RELEASE);
+	for (i = 0; i < 8; i++)
+		mkd_code_page_free(&S.hc[i]);
 	memset(&S, 0, sizeof(S));
 	if (env) {
 		for (i = 0; i < 8; i++)

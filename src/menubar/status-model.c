@@ -237,6 +237,53 @@ mkd_status_preferred_position(void *it)
 	return isfinite(p) && p < FLT_MAX ? p : HUGE_VAL;
 }
 
+static void *ctx_wins[64];
+static size_t ctx_win_n;
+static unsigned ctx_win_ovf;
+static void *paused_wins[64];
+static size_t paused_win_n;
+static unsigned paused_win_ovf;
+
+static void
+win_set_add(void **arr, size_t *n, unsigned *ovf, void *w)
+{
+	size_t i;
+
+	for (i = 0; i < *n; i++)
+		if (arr[i] == w)
+			return;
+	if (*n < 64)
+		arr[(*n)++] = w;
+	else
+		(*ovf)++;
+}
+
+static void
+win_set_del(void **arr, size_t *n, unsigned *ovf, void *w)
+{
+	size_t i;
+
+	for (i = 0; i < *n; i++) {
+		if (arr[i] == w) {
+			arr[i] = arr[--(*n)];
+			return;
+		}
+	}
+	if (*ovf)
+		(*ovf)--;
+}
+
+static int
+win_set_has(void *const *arr, size_t n, void *w)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (arr[i] == w)
+			return 1;
+	return 0;
+}
+
 static void
 h_ly(id s, SEL c)
 {
@@ -247,63 +294,43 @@ h_ly(id s, SEL c)
 static BOOL
 h_vs(id s, SEL c)
 {
-	id v = mkd_assoc(s, sel_registerName("mkdSM_"
-	                                      "ctx"));
-	return v ? v == (id)kCFBooleanTrue :
-	           ((BOOL (*)(id, SEL))vsh.original)(s, c);
+	if (mkd_status_model_context(s)) {
+		id v = mkd_assoc(s, MKD_SEL("mkdSM_ctx"));
+		if (v)
+			return v == (id)kCFBooleanTrue;
+	}
+	return ((BOOL (*)(id, SEL))vsh.original)(s, c);
 }
 
 static void
 h_aw(id s, SEL c)
 {
-	if (mkd_assoc(s, sel_registerName("mkdStatusModelPaused")) !=
-	    (id)kCFBooleanTrue)
-		((void (*)(id, SEL))awh.original)(s, c);
+	if ((win_set_has(paused_wins, paused_win_n, s) || paused_win_ovf) &&
+	    mkd_assoc(s, MKD_SEL("mkdStatusModelPaused")) ==
+	            (id)kCFBooleanTrue)
+		return;
+	((void (*)(id, SEL))awh.original)(s, c);
 }
-
-static void *ctx_wins[64];
-static size_t ctx_win_n;
-static unsigned ctx_win_ovf;
 
 static void
 ctx_win_add(void *w)
 {
-	size_t i;
-
-	for (i = 0; i < ctx_win_n; i++)
-		if (ctx_wins[i] == w)
-			return;
-	if (ctx_win_n < 64)
-		ctx_wins[ctx_win_n++] = w;
-	else
-		ctx_win_ovf++;
+	win_set_add(ctx_wins, &ctx_win_n, &ctx_win_ovf, w);
 }
 
 static void
 ctx_win_del(void *w)
 {
-	size_t i;
-
-	for (i = 0; i < ctx_win_n; i++) {
-		if (ctx_wins[i] == w) {
-			ctx_wins[i] = ctx_wins[--ctx_win_n];
-			return;
-		}
-	}
-	if (ctx_win_ovf)
-		ctx_win_ovf--;
+	win_set_del(ctx_wins, &ctx_win_n, &ctx_win_ovf, w);
 }
 
 int
 mkd_status_model_context(void *w)
 {
-	size_t i;
-
 	if (!vsh.method || !w)
 		return 0;
-	for (i = 0; i < ctx_win_n; i++)
-		if (ctx_wins[i] == w)
-			return 1;
+	if (win_set_has(ctx_wins, ctx_win_n, w))
+		return 1;
 	return ctx_win_ovf && mkd_assoc(w, MKD_SEL("mkdSM_ctx")) != nil;
 }
 
@@ -314,33 +341,19 @@ mkd_status_model_detach(void *w)
 	CGRect *sv, f;
 	if (!w)
 		return;
-	rt = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                    "root"));
-	ct = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                    "cont"));
+	rt = mkd_assoc(w, MKD_SEL("mkdSM_root"));
+	ct = mkd_assoc(w, MKD_SEL("mkdSM_cont"));
 	mkd_setassoc(w, MKD_SEL("mkdSM_ctx"), nil);
 	ctx_win_del(w);
 	if (rt)
 		MV(rt, "removeFromSuperview");
 	if (ct)
 		MV(ct, "removeFromSuperview");
-	mkd_setassoc(w,
-	              sel_registerName("mkdSM_"
-	                               "root"),
-	              nil);
-	mkd_setassoc(w,
-	              sel_registerName("mkdSM_"
-	                               "cont"),
-	              nil);
-	if ((sv = mkd_assoc_pod(w,
-	                         sel_registerName("mkdSM_"
-	                                          "frame"),
-	                         sizeof(*sv), 0))) {
+	mkd_setassoc(w, MKD_SEL("mkdSM_root"), nil);
+	mkd_setassoc(w, MKD_SEL("mkdSM_cont"), nil);
+	if ((sv = mkd_assoc_pod(w, MKD_SEL("mkdSM_frame"), sizeof(*sv), 0))) {
 		f = *sv;
-		mkd_setassoc(w,
-		              sel_registerName("mkdSM_"
-		                               "frame"),
-		              nil);
+		mkd_setassoc(w, MKD_SEL("mkdSM_frame"), nil);
 		MV2(w, "setFrame:display:", CGRect, f, BOOL, NO);
 	}
 }
@@ -359,12 +372,12 @@ mkd_status_model_attach(void *w, void *v)
 	CGRect f, *sv;
 	size_t i;
 	if (!w || !v || !pthread_main_np() ||
-	    mkd_assoc(w, sel_registerName("mkdStatusModelPaused")) !=
+	    mkd_assoc(w, MKD_SEL("mkdStatusModelPaused")) !=
 	            (id)kCFBooleanTrue ||
 	    ML(w, "windowNumber") != -1)
 		return 0;
 	if (!vsh.method && !mkd_hook_admit(&vsh, "NSWindow", "isVisible",
-	                                    "B16@0:8", 0, 0, (IMP)h_vs))
+	                                   "B16@0:8", 0, 0, (IMP)h_vs))
 		return 0;
 	if (lyh.method) {
 		if (method_getImplementation(lyh.method) != (IMP)h_ly)
@@ -378,28 +391,19 @@ mkd_status_model_attach(void *w, void *v)
 	}
 	if (!(cnt = MID(w, "contentView")))
 		return 0;
-	if (mkd_assoc(w, sel_registerName("mkdSM_"
-	                                   "root")) == v)
+	if (mkd_assoc(w, MKD_SEL("mkdSM_root")) == v)
 		return MID(v, "window") == w;
 	mkd_status_model_detach(w);
 	f = mkd_frame(v);
 	f.origin = CGPointZero;
 	ct = mkd_ar(
 		MSG1(id, MC("NSView", "alloc"), "initWithFrame:", CGRect, f));
-	if (!ct || !(sv = mkd_assoc_pod(w,
-	                                 sel_registerName("mkdSM_"
-	                                                  "frame"),
-	                                 sizeof(*sv), 1)))
+	if (!ct ||
+	    !(sv = mkd_assoc_pod(w, MKD_SEL("mkdSM_frame"), sizeof(*sv), 1)))
 		return 0;
 	*sv = mkd_frame(w);
-	mkd_setassoc(w,
-	              sel_registerName("mkdSM_"
-	                               "cont"),
-	              ct);
-	mkd_setassoc(w,
-	              sel_registerName("mkdSM_"
-	                               "root"),
-	              v);
+	mkd_setassoc(w, MKD_SEL("mkdSM_cont"), ct);
+	mkd_setassoc(w, MKD_SEL("mkdSM_root"), v);
 	mkd_setassoc(w, MKD_SEL("mkdSM_ctx"), ((id)kCFBooleanTrue));
 	ctx_win_add(w);
 	MV1(cnt, "addSubview:", id, ct);
@@ -429,10 +433,8 @@ mkd_status_model_place(void *w, double x, double y, double wd, double ht)
 	double sc;
 	if (!mkd_status_model_context(w))
 		return;
-	rt = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                    "root"));
-	ct = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                    "cont"));
+	rt = mkd_assoc(w, MKD_SEL("mkdSM_root"));
+	ct = mkd_assoc(w, MKD_SEL("mkdSM_cont"));
 	if (!CGRectEqualToRect(mkd_frame(w), t))
 		MV2(w, "setFrame:display:", CGRect, t, BOOL, NO);
 	f = mkd_frame(rt);
@@ -441,27 +443,17 @@ mkd_status_model_place(void *w, double x, double y, double wd, double ht)
 	mkd_set_frame_if(ct, f);
 	if ((scr = mkd_screen_for_rect(t)) &&
 	    (sc = MD(scr, "backingScaleFactor")) > 0 &&
-	    (!(pv = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                           "scale"))) ||
+	    (!(pv = mkd_assoc(w, MKD_SEL("mkdSM_scale"))) ||
 	     mkd_double(pv) != sc)) {
-		mkd_setassoc(w,
-		              sel_registerName("mkdSM_"
-		                               "scale"),
-		              mkd_number(sc));
+		mkd_setassoc(w, MKD_SEL("mkdSM_scale"), mkd_number(sc));
 		if (pv)
-			ntree(rt, sel_registerName(
-					  "viewDidChangeBackingProperties"));
+			ntree(rt, MKD_SEL("viewDidChangeBackingProperties"));
 	}
 	if ((cur = MID(w, "effectiveAppearance")) &&
-	    (pv = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                         "app"))) != cur) {
-		mkd_setassoc(w,
-		              sel_registerName("mkdSM_"
-		                               "app"),
-		              cur);
+	    (pv = mkd_assoc(w, MKD_SEL("mkdSM_app"))) != cur) {
+		mkd_setassoc(w, MKD_SEL("mkdSM_app"), cur);
 		if (pv)
-			ntree(rt, sel_registerName(
-					  "viewDidChangeEffectiveAppearance"));
+			ntree(rt, MKD_SEL("viewDidChangeEffectiveAppearance"));
 	}
 }
 
@@ -472,8 +464,7 @@ mkd_status_model_input(void *v, double *x, double *y)
 	CGPoint p;
 	if (!mkd_status_model_context(w))
 		return 1;
-	if (mkd_assoc(w, sel_registerName("mkdSM_"
-	                                   "ctx")) != (id)kCFBooleanTrue)
+	if (mkd_assoc(w, MKD_SEL("mkdSM_ctx")) != (id)kCFBooleanTrue)
 		return 0;
 	p = MSG2(CGPoint, v, "convertPoint:toView:", CGPoint,
 	         CGPointMake(*x, *y), id, nil);
@@ -489,13 +480,9 @@ mkd_status_model_show(void *v, int sh)
 	if (!mkd_status_model_context(w))
 		return;
 	fl = (id)(sh && mkd_visible(MID(w, "statusItem")) ? kCFBooleanTrue :
-	                                                     kCFBooleanFalse);
-	if (mkd_assoc(w, sel_registerName("mkdSM_"
-	                                   "ctx")) != fl)
-		mkd_setassoc(w,
-		              sel_registerName("mkdSM_"
-		                               "ctx"),
-		              fl);
+	                                                    kCFBooleanFalse);
+	if (mkd_assoc(w, MKD_SEL("mkdSM_ctx")) != fl)
+		mkd_setassoc(w, MKD_SEL("mkdSM_ctx"), fl);
 }
 
 void *
@@ -516,8 +503,7 @@ mkd_status_model_align(void *v, double x, double y)
 	CGRect nx;
 	if (!mkd_status_model_context(w))
 		return;
-	ct = mkd_assoc(w, sel_registerName("mkdSM_"
-	                                    "cont"));
+	ct = mkd_assoc(w, MKD_SEL("mkdSM_cont"));
 	nx = mkd_frame(ct);
 	nx.origin = CGPointMake(x, y);
 	mkd_set_frame_if(ct, nx);
@@ -588,14 +574,13 @@ mkd_status_model_dispose(void *it, void *ret)
 void
 mkd_status_model_awake(void *w)
 {
-	if (!w || !mkd_assoc(w, sel_registerName("mkdStatusModelPaused")))
+	if (!w || !mkd_assoc(w, MKD_SEL("mkdStatusModelPaused")))
 		return;
 	mkd_status_model_detach(w);
-	mkd_setassoc(w, sel_registerName("mkdStatusModelPaused"),
-	              (id)kCFBooleanFalse);
+	mkd_setassoc(w, MKD_SEL("mkdStatusModelPaused"), (id)kCFBooleanFalse);
+	win_set_del(paused_wins, &paused_win_n, &paused_win_ovf, w);
 	if (awh.original)
-		((void (*)(id, SEL))awh.original)(
-			w, sel_registerName("_commonAwake"));
+		((void (*)(id, SEL))awh.original)(w, MKD_SEL("_commonAwake"));
 	else
 		MV(w, "_commonAwake");
 }
@@ -603,15 +588,16 @@ mkd_status_model_awake(void *w)
 void
 mkd_status_model_pause(void *w)
 {
-	mkd_setassoc(w, sel_registerName("mkdStatusModelPaused"),
-	              (id)kCFBooleanTrue);
+	mkd_setassoc(w, MKD_SEL("mkdStatusModelPaused"), (id)kCFBooleanTrue);
+	win_set_add(paused_wins, &paused_win_n, &paused_win_ovf, w);
 }
 
 void
 mkd_status_model_forget(void *w)
 {
 	mkd_status_model_detach(w);
-	mkd_setassoc(w, sel_registerName("mkdStatusModelPaused"), nil);
+	mkd_setassoc(w, MKD_SEL("mkdStatusModelPaused"), nil);
+	win_set_del(paused_wins, &paused_win_n, &paused_win_ovf, w);
 }
 
 void

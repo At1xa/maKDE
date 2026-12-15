@@ -1,5 +1,14 @@
 /* Requires stddef.h and stdint.h. Minimal ARM64 decoding and unique scan. */
 
+/* Common ARM64 instruction-word masks for pattern tables. */
+#define MKD_A64_EXACT 0xffffffffu
+#define MKD_A64_BRANCH 0xfc000000u
+#define MKD_A64_CBZ 0xff00001fu
+#define MKD_A64_ADRP 0x9f00001fu
+#define MKD_A64_LDR64 0xffc003ffu
+#define MKD_A64_ADD 0xff8003ffu
+#define MKD_A64_TBZ 0xfff8001fu
+
 static inline int64_t
 mkd_arm64_sext(uint64_t val, unsigned bits)
 {
@@ -111,4 +120,85 @@ mkd_arm64_find_unique(const uint32_t *start, size_t count,
 		}
 	}
 	return found;
+}
+
+struct mkd_arm64_pat {
+	const uint32_t *words;
+	const uint32_t *masks;
+	size_t len;
+};
+
+/* Match up to N masked ARM64 instruction patterns in a single linear scan.
+ * Each out[k] receives the unique match pointer, or NULL if 0 or >1 matches.
+ */
+static inline void
+mkd_arm64_find_batch(const uint32_t *start, size_t count,
+                     const struct mkd_arm64_pat *pats, size_t npats,
+                     const uint32_t **out)
+{
+	size_t base;
+
+	if (!out)
+		return;
+	for (base = 0; base < npats; base++)
+		out[base] = NULL;
+	if (!start || !count || !pats || !npats)
+		return;
+	for (base = 0; base < npats; base += 64) {
+		uint64_t buck[256] = { 0 };
+		uint32_t key[64] = { 0 };
+		size_t anchor[64] = { 0 };
+		uint8_t seen[64] = { 0 };
+		size_t chunk = npats - base < 64 ? npats - base : 64;
+		size_t i, k, j;
+
+		for (k = 0; k < chunk; k++) {
+			const struct mkd_arm64_pat *p = &pats[base + k];
+			for (j = 0; j < p->len && p->masks &&
+			            p->masks[j] != MKD_A64_EXACT;
+			     j++)
+				;
+			if (j < p->len) {
+				anchor[k] = j;
+				key[k] = p->words[j];
+				buck[(key[k] ^ (key[k] >> 16)) & 255u] |= 1ULL
+				                                          << k;
+			} else {
+				out[base + k] = mkd_arm64_find_unique(
+					start, count, p->words, p->masks,
+					p->len);
+				seen[k] = 2;
+			}
+		}
+		for (i = 0; i < count; i++) {
+			uint32_t w = start[i];
+			uint64_t bm = buck[(w ^ (w >> 16)) & 255u];
+			while (bm) {
+				const struct mkd_arm64_pat *p;
+				size_t st;
+
+				k = (size_t)__builtin_ctzll(bm);
+				bm &= bm - 1ULL;
+				p = &pats[base + k];
+				if (w != key[k] || seen[k] > 1 ||
+				    i < anchor[k])
+					continue;
+				st = i - anchor[k];
+				if (st + p->len > count)
+					continue;
+				for (j = 0; j < p->len; j++) {
+					uint32_t m = p->masks ? p->masks[j] :
+					                        MKD_A64_EXACT;
+					if ((start[st + j] & m) !=
+					    (p->words[j] & m))
+						break;
+				}
+				if (j == p->len) {
+					out[base + k] =
+						seen[k] ? NULL : start + st;
+					seen[k]++;
+				}
+			}
+		}
+	}
 }

@@ -1,6 +1,7 @@
 /* SkyLight hooks, output retirement and drag exclusion inside WindowServer. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <mach-o/getsect.h>
 #include <mach-o/loader.h>
 #include <math.h>
 #include <notify.h>
@@ -14,12 +15,12 @@
 #include "reveal-state.h"
 #include "server-sky.h"
 #include "skylight-build.h"
-#define F 0xffffffffu
-#define B 0xfc000000u
-#define C 0xff00001fu
-#define A 0x9f00001fu
-#define L 0xffc003ffu
-#define D 0xff8003ffu
+#define F MKD_A64_EXACT
+#define B MKD_A64_BRANCH
+#define C MKD_A64_CBZ
+#define A MKD_A64_ADRP
+#define L MKD_A64_LDR64
+#define D MKD_A64_ADD
 #define SFN(p)                                                         \
         ((p) ? ptrauth_sign_unauthenticated(                           \
                        (void *)(p), ptrauth_key_function_pointer, 0) : \
@@ -337,44 +338,15 @@ mkd_menu_context_clear_ops(void *sp, const struct mkd_menu_context_ops *ops)
 static void
 fpat_populate(void)
 {
-	U32 buck[256] = { 0 }, key[22] = { 0 };
-	int anc[22], seen[22] = { 0 }, k, j;
-	size_t i;
+	struct mkd_arm64_pat pats[22];
+	int k;
+
 	for (k = 0; k < 22; k++) {
-		CU32 *pm = MO[k] < 0 ? 0 : M + MO[k];
-		for (j = 0; j < PL[k] && pm && pm[j] != F; j++)
-			;
-		if ((anc[k] = j) < PL[k]) {
-			key[k] = P[PO[k] + j];
-			buck[(key[k] ^ (key[k] >> 16)) & 255u] |= 1u << k;
-		} else {
-			pat_cache[k] = mkd_arm64_find_unique(
-				stxt, scnt, P + PO[k], pm, PL[k]);
-			seen[k] = 2;
-		}
+		pats[k].words = P + PO[k];
+		pats[k].masks = MO[k] < 0 ? NULL : M + MO[k];
+		pats[k].len = (size_t)PL[k];
 	}
-	for (i = 0; i < scnt; i++) {
-		U32 w = stxt[i], bm = buck[(w ^ (w >> 16)) & 255u];
-		while (bm) {
-			size_t st;
-			CU32 *pw, *pm;
-			k = __builtin_ctz(bm);
-			bm &= bm - 1u;
-			if (w != key[k] || seen[k] > 1 || i < (size_t)anc[k] ||
-			    (st = i - (size_t)anc[k]) + (size_t)PL[k] > scnt)
-				continue;
-			pw = P + PO[k], pm = MO[k] < 0 ? 0 : M + MO[k];
-			for (j = 0; j < PL[k]; j++) {
-				U32 mk = pm ? pm[j] : F;
-				if ((stxt[st + (size_t)j] & mk) !=
-				    (pw[j] & mk))
-					break;
-			}
-			if (j == PL[k])
-				pat_cache[k] = seen[k] ? 0 : stxt + st,
-				seen[k]++;
-		}
-	}
+	mkd_arm64_find_batch(stxt, scnt, pats, 22, pat_cache);
 }
 static CU32 *
 fpat(int id, CU32 *base, size_t cnt, const char **err)
@@ -384,11 +356,9 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 	const void *raw;
 	Dl_info di;
 	const struct mach_header_64 *h;
-	const struct load_command *lc;
-	const struct segment_command_64 *sg;
-	const struct section_64 *sc;
-	const uint8_t *cur;
-	U32 i, j;
+	unsigned long sz = 0;
+	uint8_t *sec;
+
 	if (base)
 		return (r = mkd_arm64_find_unique(base, cnt, P + PO[id],
 		                                   MO[id] < 0 ? 0 : M + MO[id],
@@ -403,20 +373,11 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 	if (!mkd_skylight_build(raw) || !dladdr(raw, &di))
 		goto ready;
 	h = di.dli_fbase;
-	for (cur = (const uint8_t *)(h + 1), i = 0; i < h->ncmds && !sadm;
-	     i++, cur += lc->cmdsize) {
-		lc = (const void *)cur;
-		if (lc->cmd != LC_SEGMENT_64 ||
-		    strcmp((sg = (const void *)cur)->segname, "__TEXT"))
-			continue;
-		for (sc = (const void *)(sg + 1), j = 0;
-		     j < sg->nsects && !sadm; j++)
-			if (!strcmp(sc[j].sectname, "__text")) {
-				stxt = (CU32 *)(sc[j].addr + (uintptr_t)h -
-				                sg->vmaddr);
-				scnt = sc[j].size / 4;
-				sadm = 1;
-			}
+	sec = getsectiondata(h, "__TEXT", "__text", &sz);
+	if (sec && sz >= 4) {
+		stxt = (CU32 *)sec;
+		scnt = sz / 4;
+		sadm = 1;
 	}
 ready:
 	if (!sadm)
@@ -840,52 +801,72 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 		if (!(got = mkd_arm64_adrp_ldr64(nb)) ||
 		    nb[2] != 0x6d402d08u || nb[3] != 0x6d412909u)
 			return "SkyLight companion null block mismatch";
-		memcpy(csav, nb, 16),
-			csav_ok = 1,
-			cp_res = (struct Resume){ *(const CGRect **)got,
-			                          (uintptr_t)epi },
-			cent = cnull = cpl = cmv = 0, rpost = rfail = 0,
-			clear_traces(1);
+		memcpy(csav, nb, 16);
+		csav_ok = 1;
+		cp_res = (struct Resume){ *(const CGRect **)got,
+		                          (uintptr_t)epi };
+		cent = cnull = cpl = cmv = 0;
+		rpost = rfail = 0;
+		clear_traces(1);
 	} else if (!csav_ok)
 		return "SkyLight companion placement patched without restore";
 	else
 		mkd_sky_rhead_clear();
-	if (cbarh = bar, mkd_server_patch_clear(),
-	    mkd_code_jump_words(jw, (const void *)s_cs),
-	    mkd_server_patch(nb, jw, 4), (err = mkd_server_patch_error()))
+	cbarh = bar;
+	mkd_server_patch_clear();
+	mkd_code_jump_words(jw, (const void *)s_cs);
+	mkd_server_patch(nb, jw, 4);
+	if ((err = mkd_server_patch_error()))
 		goto fail;
-	if (stg = 1, v_stat = SFN(vsp), s_vo = (uintptr_t)(vt + 4),
-	    s_vr = (uintptr_t)vrep, !mkd_code_is_jump(vt))
+	stg = 1;
+	v_stat = SFN(vsp);
+	s_vo = (uintptr_t)(vt + 4);
+	s_vr = (uintptr_t)vrep;
+	if (!mkd_code_is_jump(vt))
 		vans = vvis = 0;
-	if (mkd_code_jump_words(jw, (const void *)s_vs),
-	    mkd_server_patch(vt, jw, 4),
-	    (err = mkd_server_patch_error()) ||
-	            (stg = 2, !(as = assign_site(&err))))
+	mkd_code_jump_words(jw, (const void *)s_vs);
+	mkd_server_patch(vt, jw, 4);
+	if ((err = mkd_server_patch_error()))
+		goto fail;
+	stg = 2;
+	if (!(as = assign_site(&err)))
 		goto fail;
 	if (bg)
 		st_st.appearance =
 			.2126f * bg[0] + .7152f * bg[1] + .0722f * bg[2] < .5f;
-	if (!mkd_menu_status_hook_owns(as) &&
-	    (st_st.updates = st_st.contexts = 0, st_st.context_ops = 0,
-	     (err = mkd_menu_status_hook(as, ASN_ORIG, &st_st,
-	                                  mkd_server_patch)) ||
-	             (err = mkd_server_patch_error())))
-		goto fail;
+	if (!mkd_menu_status_hook_owns(as)) {
+		st_st.updates = st_st.contexts = 0;
+		st_st.context_ops = 0;
+		err = mkd_menu_status_hook(as, ASN_ORIG, &st_st,
+		                           mkd_server_patch);
+		if (!err)
+			err = mkd_server_patch_error();
+		if (err)
+			goto fail;
+	}
 	st_st.context_ops = &ctx_ops;
 	stg = 3;
-	if (!(cs = gate_site(4, 0, 0xd503237fu, 0xd65f03c0u, (&err))) ||
-	    (err = PW(cs, 0xd65f03c0u)) ||
-	    (stg = 4,
-	     !(is = gate_site(21, 0, 0xd503237fu, 0xd65f03c0u, (&err)))) ||
-	    (err = PW(is, 0xd65f03c0u)) ||
-	    (stg = 5, (err = PW(os, 0x52800028u))) ||
-	    (stg = 6, (err = rebuild_all())))
+	if (!(cs = gate_site(4, 0, 0xd503237fu, 0xd65f03c0u, (&err))))
+		goto fail;
+	if ((err = PW(cs, 0xd65f03c0u)))
+		goto fail;
+	stg = 4;
+	if (!(is = gate_site(21, 0, 0xd503237fu, 0xd65f03c0u, (&err))))
+		goto fail;
+	if ((err = PW(is, 0xd65f03c0u)))
+		goto fail;
+	stg = 5;
+	if ((err = PW(os, 0x52800028u)))
+		goto fail;
+	stg = 6;
+	if ((err = rebuild_all()))
 		goto fail;
 	walk(^(void *sp) {
 	  st_st.contexts += mkd_menu_context_clear_ops(sp, &ctx_ops);
 	});
-	if (left = count_ptr(walk, 0x58), ctxs = count_ptr(walk, 0xc8),
-	    !left && !ctxs)
+	left = count_ptr(walk, 0x58);
+	ctxs = count_ptr(walk, 0xc8);
+	if (!left && !ctxs)
 		return outputs_report(out);
 	snprintf(rmsg, 128,
 	         "%u native menu-bar output(s) and %u context(s) remained; "
@@ -893,8 +874,10 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 	         left, ctxs);
 	err = rmsg;
 fail:
-	if (stg >= 6)
-		(void)PW(os, 0x39460108u), (void)rebuild_all();
+	if (stg >= 6) {
+		(void)PW(os, 0x39460108u);
+		(void)rebuild_all();
+	}
 	if (stg >= 5)
 		(void)PW(is, 0xd503237fu);
 	if (stg >= 4)

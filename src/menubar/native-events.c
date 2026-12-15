@@ -23,10 +23,11 @@ reset(int **f)
 static void
 cancel(id o, SEL s)
 {
-	int k = s == sel_registerName("cancelTracking") ? 5 : 4;
+	int k = s == MKD_SEL("cancelTracking") ? 5 : 4;
 	if (act && cb.cancel && !canc) {
 		int *sc __attribute__((cleanup(reset))) = &canc;
-		if (*sc = 1, cb.cancel(o))
+		*sc = 1;
+		if (cb.cancel(o))
 			return;
 	}
 	((FV0)hk[k].original)(o, s);
@@ -39,23 +40,26 @@ mkd_native_events_set_active(int on)
 void
 mkd_native_events_cancel(ARG(NSMenu) m)
 {
-	hk[4].original ?
+	if (hk[4].original)
 		((FV0)hk[4].original)(
-			m,
-			sel_registerName("cancelTrackingWithoutAnimation")) :
+			m, MKD_SEL("cancelTrackingWithoutAnimation"));
+	else
 		MV(m, "cancelTrackingWithoutAnimation");
 }
 static BOOL
 on_ev(id o, SEL s, id e)
 {
-	int k = s == sel_registerName("_keyDownEventHandler:")   ? 1 :
-	        s == sel_registerName("_trackDownEventHandler:") ? 2 :
-	                                                           0;
+	int k = s == MKD_SEL("_keyDownEventHandler:")   ? 1 :
+	        s == MKD_SEL("_trackDownEventHandler:") ? 2 :
+	                                                  0;
 	int (*fn)(id, id);
 	if (!act)
 		return ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);
 	fn = k == 1 ? cb.key : k == 2 ? cb.down : cb.mouse;
-	k < 2 ? (void)(k ? mkd_ne_cnt.key++ : mkd_ne_cnt.mouse++) : (void)0;
+	if (k == 0)
+		mkd_ne_cnt.mouse++;
+	else if (k == 1)
+		mkd_ne_cnt.key++;
 	return fn && fn(o, k == 1 ? e : MID(e, "originalOrSyntheticEvent")) ?
 	               YES :
 	               ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);

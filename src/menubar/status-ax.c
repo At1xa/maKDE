@@ -150,7 +150,7 @@ is_control(id view)
 	if (mkd_responds(view, "action"))
 		return MSG(SEL, view, "action") != NULL;
 	for (i = 0; i < count; i++)
-		if (mkd_responds(view, actions[i]))
+		if (mkd_responds_cstr(view, actions[i]))
 			break;
 	if (i == count)
 		return 0;
@@ -220,7 +220,7 @@ control_state(id view)
 static void
 remove_missing_targets(id map, const struct ax_walk *walk)
 {
-	id keys = MID(MID(map, "keyEnumerator"), "allObjects");
+	id keys = mkd_map_keys(map);
 	unsigned long i, count = mkd_count(keys);
 	unsigned j;
 

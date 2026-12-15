@@ -39,8 +39,8 @@
         (((d) < 0 || (e)->pending == (d)) && (!(p) || (e)->pid == (p)) && \
          (!(c) || (e)->ctl == (c)) && (!(n) || EQ((e)->name, (n))))
 #define ALIVE(e, s)                                         \
-        ((e)->birth == mkd_process_birth(((e)->pid), 1) && \
-         (!(s) || hright((e)->ctl, MACH_PORT_TYPE_SEND)))
+        ((!(s) || hright((e)->ctl, MACH_PORT_TYPE_SEND)) && \
+         (e)->birth == mkd_process_birth(((e)->pid), 1))
 
 typedef struct mkd_status_host Host;
 typedef struct mkd_status_owner Owner;
@@ -67,6 +67,7 @@ struct mkd_status_host {
 	dispatch_semaphore_t bdone;
 	pthread_mutex_t lock;
 	struct endpoint *eps;
+	struct received *rx;
 	void (^conn)(pid_t, const char *);
 	void (^msg)(pid_t, const char *, const char *);
 	int stopped;
@@ -90,8 +91,8 @@ struct received {
 	int pidver;
 	mach_port_t ctl;
 };
-static uint8_t hlut255[256];
-static int hlb;
+static uint8_t hlut[164][256];
+static uint8_t hlut_ready[164];
 
 static int
 hright(mach_port_t p, mach_port_type_t w)
@@ -347,20 +348,29 @@ mkd_status_pixels_highlight(unsigned char *px, size_t st, size_t w, size_t h)
 {
 	int c;
 	size_t y;
-	if (!hlb)
-		for (hlb = 1, c = 0; c < 256; c++)
-			hlut255[c] = HLPX(c, 1 / 1.9);
 	for (y = 0; y < h; y++) {
 		unsigned char *p = px + y * st, *end = p + w * 4;
-		for (; p < end; p += 4)
-			if (p[3] == 255)
-				for (c = 0; c < 3; c++)
-					p[c] = hlut255[p[c]];
-			else if (p[3] > 91) {
-				double e = 1 / (2 * (.7 * p[3] / 255.) + .5);
-				for (c = 0; c < 3; c++)
-					p[c] = HLPX(p[c], e);
+		for (; p < end; p += 4) {
+			unsigned a = p[3];
+			if (a > 91) {
+				unsigned idx = a - 92;
+				uint8_t *row = hlut[idx];
+				if (!hlut_ready[idx]) {
+					double e =
+						a == 255 ?
+							1.0 / 1.9 :
+							1.0 / (2.0 * (.7 * a /
+							              255.0) +
+							       .5);
+					for (c = 0; c < 256; c++)
+						row[c] = HLPX(c, e);
+					hlut_ready[idx] = 1;
+				}
+				p[0] = row[p[0]];
+				p[1] = row[p[1]];
+				p[2] = row[p[2]];
 			}
+		}
 	}
 }
 void
@@ -486,6 +496,7 @@ relh(Host *h)
 		Block_release(h->conn);
 	if (h->msg)
 		Block_release(h->msg);
+	free(h->rx);
 	pthread_mutex_destroy(&h->lock);
 	free(h);
 }
@@ -515,20 +526,23 @@ h_dispatch(Host *h, int async, pid_t pid, const char *cmd, const char *arg)
 static void
 drainh(Host *h, int async)
 {
-	struct received r;
+	struct received *rp;
 	struct endpoint *ep, **c, *old;
 	kern_return_t kr;
 	unsigned i, pd;
 	int st, dis;
 	const char *sfx;
 	char *end;
+	if (!h->rx && !(h->rx = malloc(sizeof(*h->rx))))
+		return;
+	rp = h->rx;
 	for (i = 0; i < 32; i++) {
 		mach_port_t sp = 0;
 		pthread_mutex_lock(&h->lock);
 		st = h->stopped;
 		pthread_mutex_unlock(&h->lock);
 		if (st ||
-		    (kr = rpkt(h->rcv, 0, &r, &sp)) == MACH_RCV_TIMED_OUT)
+		    (kr = rpkt(h->rcv, 0, rp, &sp)) == MACH_RCV_TIMED_OUT)
 			break;
 		if (kr)
 			continue;
@@ -553,42 +567,48 @@ drainh(Host *h, int async)
 				h_dispatch(h, async, ep->pid, "retry",
 				           ep->name);
 			}
-		} else if (EQ(r.cmd, "status") || EQ(r.cmd, "tray") ||
-		           EQ(r.cmd, "popup")) {
-			ep = find_ep(h, r.pid, r.ctl, NULL, 0);
-			if (ep && ep->pidver == r.pidver) {
+		} else if (EQ(rp->cmd, "status") || EQ(rp->cmd, "tray") ||
+		           EQ(rp->cmd, "popup")) {
+			ep = find_ep(h, rp->pid, rp->ctl, NULL, 0);
+			if (ep && ep->pidver == rp->pidver) {
 				dis = 1;
-				h_dispatch(h, async, r.pid, r.cmd, r.arg);
+				h_dispatch(h, async, rp->pid, rp->cmd,
+				           rp->arg);
 			}
-		} else if (!MACH_PORT_VALID(r.ctl)) {
-		} else if (EQ(r.cmd, "goodbye")) {
-			drop_m(h, r.pid, r.ctl, NULL);
-		} else if (EQ(r.cmd, "confirm")) {
-			ep = find_ep(h, r.pid, r.ctl, r.arg, 1);
-			if (ep && ep->pidver == r.pidver &&
-			    !spkt(r.ctl, 0, "bound", r.arg)) {
-				drop_m(h, r.pid, 0, ep);
+		} else if (!MACH_PORT_VALID(rp->ctl)) {
+		} else if (EQ(rp->cmd, "goodbye")) {
+			drop_m(h, rp->pid, rp->ctl, NULL);
+		} else if (EQ(rp->cmd, "confirm")) {
+			ep = find_ep(h, rp->pid, rp->ctl, rp->arg, 1);
+			if (ep && ep->pidver == rp->pidver &&
+			    !spkt(rp->ctl, 0, "bound", rp->arg)) {
+				drop_m(h, rp->pid, 0, ep);
 				ep->pending = 0;
 				dis = 1;
 				h_dispatch(h, async, ep->pid, NULL, ep->name);
 			}
-		} else if (EQ(r.cmd, "hello") && (sfx = strrchr(r.arg, '.')) &&
-		           sfx[1] && strtol(sfx + 1, &end, 10) == r.pid &&
-		           !*end) {
-			for (pd = 0, c = &h->eps; (old = *c);)
-				ALIVE(old, 1) && !(old->pending &&
-				                   old->pid == r.pid) ?
-					(pd += old->pending, c = &old->next) :
-					(drop_ep(c), c);
+		} else if (EQ(rp->cmd, "hello") &&
+		           (sfx = strrchr(rp->arg, '.')) && sfx[1] &&
+		           strtol(sfx + 1, &end, 10) == rp->pid && !*end) {
+			for (pd = 0, c = &h->eps; (old = *c);) {
+				if (ALIVE(old, 1) &&
+				    !(old->pending && old->pid == rp->pid)) {
+					pd += old->pending;
+					c = &old->next;
+				} else {
+					drop_ep(c);
+				}
+			}
 			if (pd < 64 && (ep = calloc(1, sizeof(*ep)))) {
-				ep->name = strdup(r.arg);
-				ep->pidver = r.pidver;
-				ep->birth = mkd_process_birth(r.pid, 1);
+				ep->name = strdup(rp->arg);
+				ep->pidver = rp->pidver;
+				ep->birth = mkd_process_birth(rp->pid, 1);
 				if (ep->name && ep->birth &&
-				    !spkt(r.ctl, h->pixels, "ready", r.arg)) {
-					ep->ctl = r.ctl;
-					r.ctl = 0;
-					ep->pid = r.pid;
+				    !spkt(rp->ctl, h->pixels, "ready",
+				          rp->arg)) {
+					ep->ctl = rp->ctl;
+					rp->ctl = 0;
+					ep->pid = rp->pid;
 					ep->pending = 1;
 					ep->next = h->eps;
 					h->eps = ep;
@@ -601,7 +621,7 @@ drainh(Host *h, int async)
 next:
 		if (!dis)
 			pthread_mutex_unlock(&h->lock);
-		REL(r.ctl);
+		REL(rp->ctl);
 	}
 }
 static void

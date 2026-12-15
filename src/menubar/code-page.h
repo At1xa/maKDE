@@ -14,4 +14,5 @@ int mkd_code_page_continuation(const uint32_t original[4], uintptr_t next,
 void mkd_code_jump_words(uint32_t out[4], const void *fn);
 int mkd_code_is_jump(const uint32_t *site);
 const char *mkd_code_continuation_err(const uint32_t orig[4], uintptr_t next,
-                                       void **page, const char *who);
+                                      void **page, const char *who);
+void mkd_code_page_free(void **page);

@@ -16,6 +16,7 @@
 #include "../dock/frame.h"
 #include "../objc-hook.h"
 #include "../objc.h"
+#include "noise.h"
 #include "panel-geometry.h"
 #include "spaces.h"
 #include "surface.h"
@@ -289,35 +290,20 @@ noise_tile_image(int str)
 {
 	static int cstr;
 	static CGImageRef cimg;
-	uint32_t x[34], v;
-	int32_t wd;
-	struct timeval tv;
 	CGContextRef ctx;
 	unsigned char *px;
-	int i;
+
 	if (str <= 0 || (cimg && cstr == str))
 		return str <= 0 ? NULL : cimg;
 	if (!(ctx = mkd_frame_context(NOISE_DIM, NOISE_DIM)))
 		return NULL;
 	px = CGBitmapContextGetData(ctx);
-	gettimeofday(&tv, NULL);
-	wd = (int32_t)(tv.tv_usec / 1000);
-	for (x[0] = (uint32_t)(wd ? wd : (wd = 1)), i = 1; i < 31; i++) {
-		wd = 16807 * (wd % 127773) - 2836 * (wd / 127773);
-		x[i] = (uint32_t)(wd < 0 ? (wd += 2147483647) : wd);
-	}
-	for (; i < 34; i++)
-		x[i] = x[i - 31];
-	for (; i < 344 + NOISE_DIM * NOISE_DIM; i++) {
-		v = x[(i - 31) % 34] + x[(i - 3) % 34];
-		x[i % 34] = v;
-		if (i >= 344)
-			memset(px + (i - 344) * 4,
-			       (uint8_t)((v >> 1) % (uint32_t)str), 4);
-	}
+	mkd_kwin_noise_fill(px, NOISE_DIM * NOISE_DIM, 4, str);
 	mkd_rel((id)cimg);
 	cimg = CGBitmapContextCreateImage(ctx);
-	return cstr = cimg ? str : 0, CGContextRelease(ctx), cimg;
+	cstr = cimg ? str : 0;
+	CGContextRelease(ctx);
+	return cimg;
 }
 static void
 fx_sync_noise(id fx)
@@ -1268,7 +1254,7 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 		memcpy(ntgts, tgts, count * sizeof(*ntgts));
 	for (i = 0; i < count; i++) {
 		id scr = tgts[i].screen, pnl = mkd_at(wcopy, i), art;
-		PC scfg = bcfg;
+		PC scfg = bcfg, cov_cfg = bcfg;
 		SF sf, dsf, fsf;
 		CGRect sfr, fr, cur, wfr;
 		CGFloat sc;
@@ -1278,32 +1264,37 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 		Slot *sl = &nslots[i];
 		if (!scr || !pnl)
 			DIE("Missing screen or panel host window");
-		sfr = mkd_frame(scr),
-		sc = MSG(CGFloat, scr, "backingScaleFactor"),
+		sfr = mkd_frame(scr);
+		sc = MSG(CGFloat, scr, "backingScaleFactor");
 		sc = sc <= 0 ? 1.0 : sc;
 		pose = tgts[i].fullscreen ?
 		               0.0 :
 		               CLAMP01(i < s->pose_count ? s->poses[i] :
 		                                           shared);
-		bg_floatingness = pose;
 		flt_d = bcfg.floating && !tgts[i].fullscreen;
 		is_anim = flt_d && integ;
 		norm_cfg(&scfg, tgts[i].fullscreen != 0, integ, pose);
 		sf = mkd_surface_lcfg(scfg, sfr, fxm);
 		fr = shadow_frame(sf, have_sh, &tiles);
 		dsf = fsf = sf;
-		for (gap = 0; flt_d && gap <= MKD_PANEL_FLOATING_GAP; gap++) {
-			PC pc = bcfg;
-			SF ts;
-			pc.floatingness =
-				(double)gap / MKD_PANEL_FLOATING_GAP;
-			ts = mkd_surface_lcfg(pc, sfr, fxm);
-			fr = CGRectUnion(fr,
-			                 shadow_frame(ts, have_sh, &tiles));
-			if (is_anim && !gap)
-				dsf = ts;
-			if (is_anim && gap == MKD_PANEL_FLOATING_GAP)
-				fsf = ts;
+		if (flt_d) {
+			static const int gaps[3] = {
+				0, 1, MKD_PANEL_FLOATING_GAP
+			};
+			for (gap = 0; gap < 3; gap++) {
+				PC pc = bcfg;
+				SF ts;
+				pc.floatingness = (double)gaps[gap] /
+				                  MKD_PANEL_FLOATING_GAP;
+				ts = mkd_surface_lcfg(pc, sfr, fxm);
+				fr = CGRectUnion(
+					fr,
+					shadow_frame(ts, have_sh, &tiles));
+				if (is_anim && gap == 0)
+					dsf = ts;
+				if (is_anim && gap == 2)
+					fsf = ts;
+			}
 		}
 		nbfr[i] = fr;
 		if (!(art = content_in_panel(pnl)) &&
@@ -1320,8 +1311,11 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 		if (!CGRectEqualToRect(cur, wfr))
 			MV2(pnl, "setFrame:display:", CGRect, wfr, BOOL, NO);
 		mkd_set_frame_if(art, mkd_bounds(MID(pnl, "contentView")));
-		mkd_add(nregs, mkd_rectval(mkd_panel_bg_coverage_region(
-					cfg, scr, tgts[i].fullscreen != 0)));
+		norm_cfg(&cov_cfg, tgts[i].fullscreen != 0, integ, 1.0);
+		mkd_add(nregs,
+		        mkd_rectval(mkd_coverage_region(
+				mkd_surface_lcfg(cov_cfg, sfr, fxm).window,
+				sfr, loc, 1)));
 		sl->config = scfg;
 		sl->fixed = fxm;
 		sl->screen_frame = sfr;
@@ -1380,16 +1374,21 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 	s->shadow_tiles = tiles;
 	s->have_shadow = have_sh;
 	s->fallback_color = fb;
-	bg_floatingness = shared;
 	if (upd_app)
 		mkd_panel_bg_apply_appearance_full(s, cfg, cov, nil, NULL,
-		                                    YES);
+		                                   YES);
 	return YES;
 fail:
-	release_slots(nslots, count), free(ntgts), free(nbfr), mkd_rel(wcopy),
-		mkd_rel(nregs), CGColorRelease(fb),
-		bg_floatingness = shared, mkd_panel_shadow_release(&tiles);
-	return error ? (*error = err_msg) : 0, NO;
+	release_slots(nslots, count);
+	free(ntgts);
+	free(nbfr);
+	mkd_rel(wcopy);
+	mkd_rel(nregs);
+	CGColorRelease(fb);
+	mkd_panel_shadow_release(&tiles);
+	if (error)
+		*error = err_msg;
+	return NO;
 }
 
 BOOL

@@ -329,10 +329,20 @@ mkd_cancel_source(dispatch_source_t *slot)
 }
 #endif
 static inline int
-mkd_responds(id o, const char *s)
+mkd_responds_sel(id o, SEL s)
 {
-	return o &&
-	       MSG1(BOOL, o, "respondsToSelector:", SEL, sel_registerName(s));
+	return o && s && MSG1(BOOL, o, "respondsToSelector:", SEL, s);
+}
+static inline int
+mkd_responds_cstr(id o, const char *s)
+{
+	return o && s && mkd_responds_sel(o, sel_registerName(s));
+}
+#define mkd_responds(o, s) mkd_responds_sel((o), MKD_SEL(s))
+static inline id
+mkd_map_keys(id m)
+{
+	return m ? MID(MID(m, "keyEnumerator"), "allObjects") : 0;
 }
 static inline int
 mkd_visible(id w)

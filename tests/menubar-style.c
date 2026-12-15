@@ -18,7 +18,7 @@
 #define WR(p, o, v) memcpy((p) + (o), &(v), sizeof(v))
 #define PJ(s) mkd_style_parse_json((s), &c, &err)
 #define EA mkd_style_effective_alpha(&c)
-#define RESP(o, s, e) (!mkd_responds((o), (s)) || (e))
+#define RESP(o, s, e) (!mkd_responds((o), s) || (e))
 #define INC(i) __atomic_add_fetch(&T.n[i], 1u, __ATOMIC_RELAXED)
 #define FORK(m, k)                    \
         for ((k) = 0; (k) < 2; (k)++) \

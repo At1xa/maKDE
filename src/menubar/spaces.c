@@ -455,19 +455,27 @@ mkd_space_bind(id window, const struct mkd_space_target *target)
 	MV1(window, "setCollectionBehavior:", unsigned long, 0x50UL);
 	wid = mkd_winnum(window);
 	ws = single_int_array(wid);
-	if (wid > 0 && (cur = mkd_window_spaces((uint32_t)wid))) {
-		for (i = 0, n = mkd_count((id)cur); i < n; i++) {
-			val = mkd_at((id)cur, i);
-			if (mkd_kind(val, "NSNumber") &&
-			    (sp = mkd_u64v(val)) && sp != target->space)
-				((space_move_fn)fn[1])(
-					conn, ws, single_int_array((long)sp));
+	{
+		id old = MC("NSMutableArray", "array");
+		int had_prev = 0;
+		if (wid > 0 && (cur = mkd_window_spaces((uint32_t)wid))) {
+			for (i = 0, n = mkd_count((id)cur); i < n; i++) {
+				val = mkd_at((id)cur, i);
+				if (mkd_kind(val, "NSNumber") &&
+				    (sp = mkd_u64v(val)) &&
+				    sp != target->space) {
+					mkd_add(old, val);
+					if (sp == prev.space)
+						had_prev = 1;
+				}
+			}
+			CFRelease(cur);
 		}
-		CFRelease(cur);
+		if (prev.space && prev.space != target->space && !had_prev)
+			mkd_add(old, mkd_integer((long)prev.space));
+		if (mkd_count(old))
+			((space_move_fn)fn[1])(conn, ws, (CFArrayRef)old);
 	}
-	if (prev.space && prev.space != target->space)
-		((space_move_fn)fn[1])(conn, ws,
-		                       single_int_array((long)prev.space));
 	((space_move_fn)fn[0])(conn, ws,
 	                       single_int_array((long)target->space));
 	if (wid > 0 && (tx = ((CFTypeRef (*)(uint32_t))fn[2])(conn))) {

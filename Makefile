@@ -225,9 +225,11 @@ probe-buttons-restore: build/buttons-restore-probe build/window-buttons.dylib bu
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/image-uuid.o build/code-page.o build/kawase.o build/calls.o build/server-sky.o build/server-style.o build/dock-frame.o
-build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.h src/menubar/server-sky.h src/menubar/server-style.h src/menubar/arm64-match.h src/objc.h src/inject/calls.h src/inject/unload.h | build
+SERVER_OBJECTS := build/image-uuid.o build/code-page.o build/kawase.o build/server-channel.o build/calls.o build/server-sky.o build/server-style.o build/dock-frame.o
+build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.h src/menubar/server-channel.h src/menubar/server-sky.h src/menubar/server-style.h src/menubar/arm64-match.h src/objc.h src/inject/calls.h src/inject/unload.h | build
 	$(C99S) -g -fno-vectorize -fblocks -c src/menubar/kawase.c -o $@
+build/server-channel.o: src/menubar/server-channel.c src/menubar/server-channel.h src/inject/calls.h src/inject/unload.h | build
+	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-channel.c -o $@
 build/server-sky.o: src/menubar/server-sky.c src/menubar/server-sky.h src/menubar/reveal-state.h src/menubar/arm64-match.h src/menubar/code-page.h src/menubar/skylight-build.h | build
 	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-sky.c -o $@
 build/server-style.o: src/menubar/server-style.c src/menubar/server-style.h src/menubar/server-sky.h src/menubar/arm64-match.h src/menubar/code-page.h src/dock/frame.h src/inject/calls.h src/objc.h | build
@@ -622,12 +624,13 @@ STATUS_OBJECTS := build/menu-panel.o build/code-page.o \
     build/work-area.o \
     build/status-transport.o \
     build/tray-grid.o build/status-render.o \
-    build/status-windows.o \
+    build/status-windows.o build/status-events.o \
     $(STATUS_MODELS) \
     build/calls.o build/window-query.o
 STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menubar/status-lifecycle.h \
     src/menubar/status-model.c src/menubar/status-model.h \
     src/menubar/status-ax.c src/menubar/status-ax.h \
+    src/menubar/status-events.c src/menubar/status-events.h \
     src/menubar/status-windows.c src/menubar/status-windows.h \
     src/menubar/status-render.c src/menubar/status-render.h \
     src/menubar/status-transport.c src/menubar/status-transport.h \
@@ -637,6 +640,7 @@ STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menuba
     src/menubar/menubar-ipc.c src/menubar/remote.h src/menubar/menu-control.h \
     src/menubar/work-area.h src/objc.h src/objc-hook.h \
     src/inject/calls.h src/inject/unload.h src/menubar/surface.h src/menubar/spaces.h
+build/status-events.o: src/menubar/status-events.c src/menubar/status-events.h src/menubar/status-ax.h src/objc.h
 build/status.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
 	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusView $(STATUS_SOURCES)) \
@@ -889,7 +893,7 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/dock-objc.h src/objc.h src/objc-hook.h src/inject/calls.h
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/dock-recent.o build/remote-view.o build/task-applet.o build/panel-host.o build/panel-popup.o
-OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/ax-menu-view.o build/fade-sources.o build/source-layout.o build/menu-query.o
+OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/ax-menu-view.o build/fade-sources.o build/source-layout.o build/menu-query.o build/status-events.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(filter %.c,$^) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build

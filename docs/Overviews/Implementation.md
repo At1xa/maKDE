@@ -12,7 +12,7 @@ from native services retained for compatibility.
 
 ### CLI and assets
 
-- `src/mkd.c`: Command dispatch, aggregate toggles and the window-buttons service.
+- `src/mkd.c`, `src/mkd-style.c`: Command dispatch, aggregate toggles, native menu-bar style payload staging and the window-buttons service.
   Aggregate toggles finish cache and preference writes before restarting owners.
   Startup runs Dock restart alongside Finder's launch-time runtime load.
   Shutdown restores caches and preferences before restarting Dock and Finder together.
@@ -101,14 +101,14 @@ The runtime layout and recovery rules are in
   Queue pressure retains unpublished state for retry; session replacement invalidates frame caches.
   [Status stages](Status-Items.md) define remaining transport requirements.
 
-- `src/menubar/status.c`: Hosts uncovered views and routes pixels, input and edge-aware popup placement.
+- `src/menubar/status.c`, `src/menubar/status-events.c`: Hosts uncovered views, builds synthetic AppKit input events and routes pixels, input and edge-aware popup placement.
   Restoration returns original parents, constraints, classes, geometry and actions.
   [Tray contracts](Tray.md) describe slot placement and module switching.
 
 - `src/menubar/surface.c`, `src/menubar/panel-background.c`: Compute panel layout, GPU nine-slice composition, compact blur masks and window coverage.
   [Panel Rasters](Panel-Rasters.md) defines cache bounds and compaction measurements.
 
-The WindowServer Kawase runtime (`src/menubar/kawase.c`) replaces admitted Gaussian backdrop chains with
+The WindowServer Kawase runtime (`src/menubar/kawase.c`, `src/menubar/server-channel.c`) replaces admitted Gaussian backdrop chains with
 KWin passes, saturation and noise in display encoding.
 QuartzCore supplies and recycles result surfaces.
 [Blur contracts](Blur.md) distinguish content and Mission Control producers.
@@ -125,8 +125,8 @@ QuartzCore supplies and recycles result surfaces.
   Natural width remains separate from compressed layout width.
   Invalid requests publish no overlapping slots and later valid requests recover.
 
-- `src/panel/dock-items.c`: Pinned and running targets from preferences and Workspace events.
-  Known activation changes update selection without enumerating applications.
+- `src/panel/dock-items.c`, `src/panel/dock-menu-icons.c`, `src/panel/dock-recent.c`: Pinned and running targets from preferences and Workspace events, 16 pt menu icon rendering/LRU, recent documents, login items and Dock tile plug-ins.
+  Parsed preference tile rows stay cached across non-preference snapshots; known activation changes update selection without enumerating applications.
   Structural changes reconcile snapshots; failed or superseded snapshots preserve committed arrays.
   LaunchServices and bookmarks provide open and reveal actions.
 

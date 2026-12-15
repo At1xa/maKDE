@@ -527,9 +527,15 @@ static id
 sw_alloc(Class c, const char *s, id a)
 {
 	id o = a ? MID((id)c, "alloc") : nil;
-	return !o         ? nil :
-	       RESP(o, s) ? MSG1_SEL(id, o, sel_registerName(s), id, a) :
-	                    (MR(o), nil);
+	SEL sel;
+
+	if (!o)
+		return nil;
+	sel = sel_registerName(s);
+	if (mkd_responds_sel(o, sel))
+		return MSG1_SEL(id, o, sel, id, a);
+	MR(o);
+	return nil;
 }
 static id
 sw_img(id self, SEL c UN, U8 *ug, id *fl)

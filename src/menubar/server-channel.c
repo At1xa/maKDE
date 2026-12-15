@@ -1,0 +1,171 @@
+/* WindowServer vnode request channel and menubar runtime lifecycle. */
+#include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <objc/runtime.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "../inject/calls.h"
+#include "../inject/unload.h"
+#include "server-channel.h"
+
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *);
+
+static char reqp[PATH_MAX], assets[PATH_MAX], lastid[128];
+static int dfd = -1, rstop, pend;
+static dispatch_source_t rsrc;
+static dispatch_queue_t rque;
+
+int menubar_run(const char *cmd, const char *path, const char *rep);
+
+static int
+read_line(FILE *f, char *buf, size_t cap)
+{
+	return fgets(buf, (int)cap, f) && strchr(buf, '\n');
+}
+
+static void
+serve_req(void *ctx)
+{
+	char id[128], cmd[1024], rep[PATH_MAX], ack[PATH_MAX + 4], *rc, *rr;
+	FILE *f;
+
+	(void)ctx;
+	if (__atomic_load_n(&rstop, __ATOMIC_RELAXED) ||
+	    !(f = fopen(reqp, "r")))
+		return;
+	if (!read_line(f, id, sizeof(id)) || !read_line(f, cmd, sizeof(cmd)) ||
+	    !read_line(f, rep, sizeof(rep))) {
+		fclose(f);
+		return;
+	}
+	fclose(f);
+	*strchr(id, '\n') = '\0';
+	*strchr(cmd, '\n') = '\0';
+	*strchr(rep, '\n') = '\0';
+	if (!strcmp(id, lastid))
+		return;
+	if (!(rc = strdup(cmd)) || !(rr = strdup(rep)))
+		abort();
+	strlcpy(lastid, id, sizeof(lastid));
+	snprintf(ack, sizeof(ack), "%s.ack", rep);
+	if ((f = fopen(ack, "w")))
+		fclose(f);
+	dispatch_group_enter(mkd_calls());
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  menubar_run(rc, assets, rr);
+	  free(rc);
+	  free(rr);
+	  dispatch_group_leave(mkd_calls());
+	});
+}
+
+__attribute__((constructor)) static void
+chan_listen(void)
+{
+	Dl_info di;
+	char p[PATH_MAX], *s;
+	FILE *f;
+
+	mkd_kawase_init_trace();
+	if (!dladdr((void *)chan_listen, &di) || !di.dli_fname)
+		return;
+	strlcpy(p, di.dli_fname, sizeof(p));
+	if (!(s = strrchr(p, '.')))
+		return;
+	*s = '\0';
+	snprintf(reqp, sizeof(reqp), "%s.request", p);
+	if ((f = fopen(reqp, "r"))) {
+		if (read_line(f, lastid, sizeof(lastid)))
+			*strchr(lastid, '\n') = '\0';
+		fclose(f);
+	}
+	if (!(s = strrchr(p, '/')))
+		return;
+	*s = '\0';
+	snprintf(assets, sizeof(assets), "%s/panel", p);
+	if ((dfd = open(p, O_EVTONLY)) < 0)
+		return;
+	rque = dispatch_queue_create("org.makde.menubar", 0);
+	if (!(rsrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, dfd,
+	                                    DISPATCH_VNODE_WRITE, rque)))
+		abort();
+	dispatch_source_set_event_handler_f(rsrc, serve_req);
+	dispatch_source_set_cancel_handler(rsrc, ^{
+	  close(dfd);
+	  dfd = -1;
+	  dispatch_release(rsrc);
+	  dispatch_release(rque);
+	  rsrc = NULL;
+	  rque = NULL;
+	  dispatch_group_leave(mkd_calls());
+	});
+	dispatch_group_enter(mkd_calls());
+	dispatch_resume(rsrc);
+}
+
+int
+mkd_server_rearm(void)
+{
+	__block int cl;
+	void (^b)(void) = ^{
+	  if ((pend && mkd_unload_rearm(&pend)) || (!pend && !rsrc)) {
+		  __atomic_store_n(&rstop, 0, __ATOMIC_RELAXED);
+		  chan_listen();
+	  }
+	  cl = pend;
+	};
+	if (pthread_main_np())
+		b();
+	else
+		dispatch_sync(dispatch_get_main_queue(), b);
+	return cl;
+}
+
+int
+mkd_server_schedule_retire(void)
+{
+	if (!pend && rsrc) {
+		__atomic_store_n(&rstop, 1, __ATOMIC_RELAXED);
+		dispatch_source_cancel(rsrc);
+	}
+	return mkd_unload_later((void *)chan_listen, 0, mkd_calls(),
+	                        mkd_kawase_retire_check, &pend);
+}
+
+int
+menubar_run(const char *cmd, const char *path, const char *rep)
+{
+	char part[PATH_MAX];
+	FILE *out;
+	void *pool;
+	int rc;
+
+	(void)path;
+	if (snprintf(part, sizeof(part), "%s.part", rep) >=
+	            (int)sizeof(part) ||
+	    !(out = fopen(part, "w")))
+		return 1;
+	pool = objc_autoreleasePoolPush();
+	rc = mkd_kawase_execute(cmd, out);
+	objc_autoreleasePoolPop(pool);
+	fclose(out);
+	rename(part, rep);
+	return rc;
+}
+
+const char *
+mkd_menubar_rearm(const char *cmd, const char *arg)
+{
+	(void)cmd;
+	(void)arg;
+	return mkd_server_rearm() ?
+	               "ERROR: WindowServer runtime is retiring\n" :
+	               "PASS\n";
+}

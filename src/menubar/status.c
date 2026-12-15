@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../inject/calls.h"
@@ -32,6 +33,7 @@
 #include "remote.h"
 #include "spaces.h"
 #include "status-ax.h"
+#include "status-events.h"
 #include "status-lifecycle.h"
 #include "status-model.h"
 #include "status-order.h"
@@ -448,18 +450,25 @@ static void
 e_dealloc(id e, SEL s)
 {
 	struct entry *d = DT(e);
-	id *f = &d->orig;
-	int i;
 	mkd_status_canvas_clear(&d->cvs);
 	DS(&d->px_s);
 	DS(&d->rel_s);
 	objc_storeWeak((id *)&d->item, 0);
 	mkd_weak_release(d->wk);
-	for (i = 0; i < 10; i++)
-		mkd_assign((&f[i]), 0);
+	mkd_assign(&d->orig, 0);
+	mkd_assign(&d->root, 0);
+	mkd_assign(&d->scene, 0);
+	mkd_assign(&d->reps, 0);
+	mkd_assign(&d->np, 0);
+	mkd_assign(&d->ncs, 0);
+	mkd_assign(&d->btn, 0);
+	mkd_assign(&d->obs, 0);
+	mkd_assign(&d->bh, 0);
+	mkd_assign(&d->sap, 0);
 	mkd_assign(&d->ax_dict, 0);
-	*d = (struct entry){ 0 },
-	MSUPER(void, e, objc_getClass("NSObject"), s), e_live--;
+	*d = (struct entry){ 0 };
+	MSUPER(void, e, objc_getClass("NSObject"), s);
+	e_live--;
 }
 static id
 e_new(void)
@@ -614,9 +623,14 @@ v_ent(id v)
 static void
 vmark(id v)
 {
-	id e = v_ent(v);
-	struct entry *d = e ? DT(e) : NULL;
-	if (d && !d->pdr && !rndr && (!d->dirty || d->pbd)) {
+	id e;
+	struct entry *d;
+
+	if (!inst || !v || !nrt || rndr)
+		return;
+	e = v_ent(v);
+	d = e ? DT(e) : NULL;
+	if (d && !d->pdr && (!d->dirty || d->pbd)) {
 		d->dirty = YES;
 		schedlay();
 	}
@@ -734,7 +748,7 @@ close_pops(id skip)
 	unsigned long i, n;
 	if (!pops)
 		return;
-	ks = MID(MID(pops, "keyEnumerator"), "allObjects");
+	ks = mkd_map_keys(pops);
 	for (i = 0, n = mkd_count(ks); i < n; i++)
 		if ((p = mkd_at(ks, i)) != skip)
 			MV1(p, "performClose:", id, nil);
@@ -840,8 +854,9 @@ static id
 vstr(id rt, const char *nm)
 {
 	SEL s = sel_registerName(nm);
-	id v = mkd_responds(rt, nm) ? ((id (*)(id, SEL))objc_msgSend)(rt, s) :
-	                               mkd_assoc(rt, s);
+	id v = mkd_responds_sel(rt, s) ?
+	               ((id (*)(id, SEL))objc_msgSend)(rt, s) :
+	               mkd_assoc(rt, s);
 	return mkd_kind(v, "NSString") ? v : 0;
 }
 static void
@@ -1453,28 +1468,28 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 	CGRect bnd, eb;
 	CGPoint pos, ep;
 	IMP bimp, pimp;
+	SEL s_bnd = MKD_SEL("setBounds:");
+	SEL s_pos = MKD_SEL("setPosition:");
 	if (!st && (!inst || (ploc != MKD_PANEL_LOCATION_BOTTOM &&
 	                      (!mods || !mkd_count(mods))))) {
 		if (!lay) {
 			bd_in++;
-			if (nb && (bimp = mkd_addhook_next(
-					   (&bdhk[BH_BND]),
-					   sel_registerName("setBounds:"))))
-				((void (*)(id, SEL, CGRect))bimp)(
-					s, sel_registerName("setBounds:"),
-					*nb);
-			if (np && (pimp = mkd_addhook_next(
-					   (&bdhk[BH_POS]),
-					   sel_registerName("setPosition:"))))
-				((void (*)(id, SEL, CGPoint))pimp)(
-					s, sel_registerName("setPosition:"),
-					*np);
+			if (nb &&
+			    (bimp = mkd_addhook_next((&bdhk[BH_BND]), s_bnd)))
+				((void (*)(id, SEL, CGRect))bimp)(s, s_bnd,
+				                                  *nb);
+			if (np &&
+			    (pimp = mkd_addhook_next((&bdhk[BH_POS]), s_pos)))
+				((void (*)(id, SEL, CGPoint))pimp)(s, s_pos,
+				                                   *np);
 			bd_in--;
 		}
 		return;
 	}
-	for (p = MID(s, "superlayer"); p; p = MID(p, "superlayer"))
-		flips += !!MB(p, "isGeometryFlipped"), r = p;
+	for (p = MID(s, "superlayer"); p; p = MID(p, "superlayer")) {
+		flips += !!MB(p, "isGeometryFlipped");
+		r = p;
+	}
 	y_up = !(flips & 1);
 	if (inst) {
 		do_ext = ploc == MKD_PANEL_LOCATION_BOTTOM;
@@ -1483,7 +1498,8 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 			              "allObjects"),
 			    i = 0, n = mkd_count(ks);
 			     i < n; i++) {
-				w = mkd_at(ks, i), cv = MID(w, "contentView");
+				w = mkd_at(ks, i);
+				cv = MID(w, "contentView");
 				sv = cv ? MID(cv, "superview") : nil;
 				if ((cv && MID(cv, "layer") == r) ||
 				    (sv && MID(sv, "layer") == r)) {
@@ -1499,33 +1515,36 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 		return;
 	if (!st && !(st = POD(s, &bdkey, struct bd_state, 1)))
 		return;
-	if (nb)
-		st->raw_bounds = *nb, st->has_bounds = 1;
-	if (np)
-		st->raw_pos = *np, st->has_pos = 1;
+	if (nb) {
+		st->raw_bounds = *nb;
+		st->has_bounds = 1;
+	}
+	if (np) {
+		st->raw_pos = *np;
+		st->has_pos = 1;
+	}
 	bnd = st->has_bounds ? st->raw_bounds : mkd_bounds(s);
 	pos = st->has_pos ? st->raw_pos : MSG(CGPoint, s, "position");
-	if (lay)
-		st->raw_bounds = bnd, st->raw_pos = pos,
-		st->has_bounds = st->has_pos = 1;
+	if (lay) {
+		st->raw_bounds = bnd;
+		st->raw_pos = pos;
+		st->has_bounds = 1;
+		st->has_pos = 1;
+	}
 	if (bds)
 		mkd_add(bds, s);
 	popup_backdrop_extend(bnd, pos, MSG(CGPoint, s, "anchorPoint"), ext,
 	                      y_up, &eb, &ep);
-	st->applied_ext = ext, st->applied_up = y_up;
+	st->applied_ext = ext;
+	st->applied_up = y_up;
 	if (lay)
 		mkd_tx_begin();
 	bd_in++;
-	if ((nb || lay) &&
-	    (bimp = mkd_addhook_next((&bdhk[BH_BND]),
-	                              sel_registerName("setBounds:"))))
-		((void (*)(id, SEL, CGRect))bimp)(
-			s, sel_registerName("setBounds:"), eb);
+	if ((nb || lay) && (bimp = mkd_addhook_next((&bdhk[BH_BND]), s_bnd)))
+		((void (*)(id, SEL, CGRect))bimp)(s, s_bnd, eb);
 	if ((np || lay || (nb && st->has_pos)) &&
-	    (pimp = mkd_addhook_next((&bdhk[BH_POS]),
-	                              sel_registerName("setPosition:"))))
-		((void (*)(id, SEL, CGPoint))pimp)(
-			s, sel_registerName("setPosition:"), ep);
+	    (pimp = mkd_addhook_next((&bdhk[BH_POS]), s_pos)))
+		((void (*)(id, SEL, CGPoint))pimp)(s, s_pos, ep);
 	bd_in--;
 	if (lay)
 		mkd_tx_commit();
@@ -1738,7 +1757,7 @@ mod_sw_flush_after_commit(id skip_win)
 static void
 close_mods(void)
 {
-	id ks = mods ? MID(MID(mods, "keyEnumerator"), "allObjects") : nil, w;
+	id ks = mods ? mkd_map_keys(mods) : nil, w;
 	unsigned long i, n;
 	mod_sw_flush(nil);
 	for (i = 0, n = mkd_count(ks); i < n; i++)
@@ -1758,8 +1777,7 @@ mod_sw_arm(id e)
 	if (hw && MSG1(id, mods, "objectForKey:", id, hw) == e)
 		return CFRelease(hw), mod_sw_flush(nil), 0;
 	mkd_rel(hw);
-	for (ks = MID(MID(mods, "keyEnumerator"), "allObjects"), i = 0,
-	    n = mkd_count(ks);
+	for (ks = mkd_map_keys(mods), i = 0, n = mkd_count(ks);
 	     i < n && !vis_other; i++)
 		w = mkd_at(ks, i),
 		me = MSG1(id, mods, "objectForKey:", id, w),
@@ -2893,7 +2911,7 @@ pubmsg(const char *v, id msg, int fb)
 }
 static id
 pubframe(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
-         CGFloat ch, CGFloat sc)
+         CGFloat ch, CGFloat sc, int is_own)
 {
 	id e = slot->value;
 	static const char *const ak[3][2] = {
@@ -2912,11 +2930,7 @@ pubframe(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 	mkd_put(s, "y", mkd_number(y - py_));
 	mkd_put(s, "width", mkd_number(sz.width));
 	mkd_put(s, "height", mkd_number(ch));
-	mkd_put(s, "length",
-	         mkd_number(d->ap || flag_or(mkd_obj_getter(it, "view"),
-	                                      "mkdOwnTrayView", 0) ?
-	                             22 :
-	                             sz.width));
+	mkd_put(s, "length", mkd_number(is_own ? 22 : sz.width));
 	mkd_put(s, "sequence", mkd_u64(slot->sequence));
 	mkd_put(s, "raster", mkd_boolean(d->rast));
 	mkd_put(s, "scale", mkd_number(sc));
@@ -3006,7 +3020,7 @@ rframe(id e, CGRect f, CGFloat sc)
 }
 static id
 rsurf(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
-      CGFloat ch, CGRect *rf, CGFloat *rsc)
+      CGFloat ch, int is_own, CGRect *rf, CGFloat *rsc)
 {
 	id e = slot->value;
 	struct entry *d = DT(e);
@@ -3028,14 +3042,8 @@ rsurf(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 				d->rsz = f.size;
 				d->dirty = YES;
 			}
-		} else if (
-			mkd_status_content_place(
-				d->root, sz, cell,
-				flag_or(mkd_obj_getter(
-						mkd_ar(objc_loadWeakRetained(
-							(id *)&DT(e)->item)),
-						"view"),
-				        "mkdOwnTrayView", 0))) {
+		} else if (mkd_status_content_place(d->root, sz, cell,
+		                                    is_own)) {
 			d->dirty = YES;
 		}
 		org = mkd_status_content_origin(d->root, CTRL(d), cell, sc);
@@ -3055,7 +3063,7 @@ rsurf(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 	}
 	if (d->pdr)
 		d->dirty = NO;
-	return pubframe(slot, x, y, sz, ch, sc);
+	return pubframe(slot, x, y, sz, ch, sc, is_own);
 }
 static void
 sync_lc(void)
@@ -3064,26 +3072,46 @@ sync_lc(void)
 	   it, rt, vw;
 	uint64_t idv, sq;
 	struct entry *d;
-	unsigned long i, n;
+	unsigned long i, nc = mkd_count(cp), ns = mkd_count(sn);
+	CFMutableSetRef sn_set = CFSetCreateMutable(NULL, (CFIndex)ns, NULL);
+	CFMutableSetRef live_items =
+		CFSetCreateMutable(NULL, (CFIndex)nc, NULL);
 	int mod = 0;
-	for (i = 0, n = mkd_count(cp); i < n; i++) {
+
+	if (sn_set)
+		for (i = 0; i < ns; i++)
+			CFSetAddValue(sn_set, mkd_at(sn, i));
+	for (i = 0; i < nc; i++) {
 		cd = mkd_at(cp, i);
 		d = DT(cd);
-		if (d->lc &&
-		    (!(ow = mkd_ar(
-			       objc_loadWeakRetained((id *)&DT(cd)->item))) ||
-		     !mkd_has(sn, ow) ||
-		     !mkd_status_lifecycle_info(ow, &rt, NULL, NULL, NULL) ||
-		     rt != d->root)) {
-			unhost(cd, 0);
-			mod = 1;
+		ow = objc_loadWeakRetained((id *)&d->item);
+		if (d->lc) {
+			int keep = ow &&
+			           (sn_set ? CFSetContainsValue(sn_set, ow) :
+			                     mkd_has(sn, ow)) &&
+			           mkd_status_lifecycle_info(ow, &rt, NULL,
+			                                     NULL, NULL) &&
+			           rt == d->root;
+			if (!keep) {
+				unhost(cd, 0);
+				mod = 1;
+				mkd_rel(ow);
+				continue;
+			}
 		}
+		if (ow && live_items)
+			CFSetAddValue(live_items, ow);
+		mkd_rel(ow);
 	}
 	CFRelease(cp);
-	for (i = 0, n = mkd_count(sn); i < n; i++) {
+	if (sn_set)
+		CFRelease(sn_set);
+	for (i = 0; i < ns; i++) {
 		it = mkd_at(sn, i);
-		if (!mkd_status_lifecycle_info(it, &rt, &vw, &idv, &sq) ||
-		    eby(EB_IT, it, 0))
+		if (!mkd_status_lifecycle_info(it, &rt, &vw, &idv, &sq))
+			continue;
+		if (live_items ? CFSetContainsValue(live_items, it) :
+		                 eby(EB_IT, it, 0) != nil)
 			continue;
 		e = init_ent(it, rt, mkd_kind(vw, "NSButton") ? vw : 0, Nil);
 		d = DT(e);
@@ -3091,8 +3119,12 @@ sync_lc(void)
 		d->id = idv;
 		d->seq = sq;
 		reg_ent(e, 0);
+		if (live_items)
+			CFSetAddValue(live_items, it);
 		mod = 1;
 	}
+	if (live_items)
+		CFRelease(live_items);
 	if (mod)
 		MSG3(void, mkd_nc(),
 		     "postNotificationName:object:userInfo:", id,
@@ -3129,7 +3161,7 @@ sc_poll_cb(CFRunLoopObserverRef ob, CFRunLoopActivity ac, void *info)
 	(void)ob, (void)ac, (void)info;
 	if (!inst || lpend)
 		return;
-	now = mkd_uptime();
+	now = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9;
 	if (sc_poll_last > 0.0 && now - sc_poll_last < 0.25)
 		return;
 	sc_poll_last = now;
@@ -3299,21 +3331,26 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 	struct render_slot {
 		CGRect frame;
 		CGFloat scale;
+		uint8_t own;
 	} *slots;
 	size_t i;
 	int uniform = count > 0;
 	CGFloat total = 0, x, height;
 	id surfaces, message;
 
+	slots = count ? calloc(count, sizeof(*slots)) : NULL;
 	for (i = 0; i < count; i++) {
 		id e = order[i].value;
 		struct entry *d = DT(e);
-
-		if (d->ap ||
-		    flag_or(mkd_obj_getter(mkd_ar(objc_loadWeakRetained(
-						    (id *)&DT(e)->item)),
-		                            "view"),
-		            "mkdOwnTrayView", 0)) {
+		int is_own =
+			d->ap ||
+			flag_or(mkd_obj_getter(mkd_ar(objc_loadWeakRetained(
+						       (id *)&d->item)),
+			                       "view"),
+			        "mkdOwnTrayView", 0);
+		if (slots)
+			slots[i].own = (uint8_t)is_own;
+		if (is_own) {
 			total += grid.cellWidth;
 		} else {
 			uniform = 0;
@@ -3326,10 +3363,11 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 	if (total != awid &&
 	    pubmsg("status", fmt("%d %.2f", (int)getpid(), (double)total), 1))
 		awid = total;
-	if (pright < 0)
+	if (pright < 0) {
+		free(slots);
 		return;
+	}
 
-	slots = count ? calloc(count, sizeof(*slots)) : NULL;
 	surfaces = mkd_arr();
 	height = uniform ? grid.cellHeight : pht;
 	x = pright;
@@ -3339,11 +3377,8 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 		CGSize size = mkd_frame(d->root).size;
 		CGFloat y = py_;
 
-		if (d->ap ||
-		    flag_or(mkd_obj_getter(mkd_ar(objc_loadWeakRetained(
-						    (id *)&DT(e)->item)),
-		                            "view"),
-		            "mkdOwnTrayView", 0))
+		int is_own = slots ? slots[i].own : (d->ap != NULL);
+		if (is_own)
 			size.width = grid.cellWidth;
 		if (uniform) {
 			x = pright - (i / grid.rows + 1) * grid.cellWidth;
@@ -3353,9 +3388,10 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 		}
 		if (d->ap) {
 			d->dirty = NO;
-			surface = pubframe(&order[i], x, y, size, height, 1);
+			surface =
+				pubframe(&order[i], x, y, size, height, 1, 1);
 		} else {
-			surface = rsurf(&order[i], x, y, size, height,
+			surface = rsurf(&order[i], x, y, size, height, is_own,
 			                slots ? &slots[i].frame : NULL,
 			                slots ? &slots[i].scale : NULL);
 		}
@@ -3380,10 +3416,12 @@ layout(void)
 	struct MkdStatusOrder *order;
 	id snapshot;
 	size_t count;
+	void *pool;
 
 	lpend = 0;
 	if (!inst)
 		return;
+	pool = objc_autoreleasePoolPush();
 	sync_lc();
 	++nlay;
 	laying = 1;
@@ -3399,6 +3437,7 @@ layout(void)
 	free(order);
 	CFRelease(snapshot);
 	laying = 0;
+	objc_autoreleasePoolPop(pool);
 }
 static void
 schedlay(void)
@@ -3456,9 +3495,7 @@ unhookall(int fin)
 	}
 	mod_sw_flush(nil);
 	mod_cancel_hold_tmr(nil);
-	for (ks = MID(MID(mods, "keyEnumerator"), "allObjects"), j = 0,
-	    n = mkd_count(ks);
-	     j < n; j++) {
+	for (ks = mkd_map_keys(mods), j = 0, n = mkd_count(ks); j < n; j++) {
 		w = mkd_at(ks, j);
 		mod_pop_close(w, !fin);
 		mod_reset(w);
@@ -3519,9 +3556,7 @@ unhookall(int fin)
 	mkd_hook_remove(&timrh);
 	mkd_hook_remove(&timmh);
 	tim_dirty = tim_open = 0;
-	for (ks = MID(MID(pops, "keyEnumerator"), "allObjects"), j = 0,
-	    n = mkd_count(ks);
-	     j < n; j++)
+	for (ks = mkd_map_keys(pops), j = 0, n = mkd_count(ks); j < n; j++)
 		pop_detach(mkd_at(ks, j));
 	mkd_assign((&pops), 0);
 	mkd_hook_table_remove(sths, SH_CNT);
@@ -3657,79 +3692,6 @@ aplay(id obj)
 	pspc = n == 7 ? MSG(long long, mkd_at(ps, 5), "longLongValue") : 0;
 	schedlay();
 }
-static id
-mkev(id e, const struct mkd_status_input *in)
-{
-	typedef id (*ee_fn)(id, SEL, unsigned long, CGPoint, unsigned long,
-	                    double, long, id, long, long, void *);
-	typedef id (*ke_fn)(id, SEL, unsigned long, CGPoint, unsigned long,
-	                    double, long, id, id, id, BOOL, unsigned short);
-	typedef id (*me_fn)(id, SEL, unsigned long, CGPoint, unsigned long,
-	                    double, long, id, long, long, float);
-	long w = ewinnum(e), cl = in->clicks > 0 ? in->clicks : 1;
-	unsigned long fl = in->hasflags ? in->flags :
-	                                  MSG(unsigned long, CLS("NSEvent"),
-	                                      "modifierFlags");
-	CGEventRef sc;
-	id ev, ch;
-	if (MASK(in->type) & M_EE)
-		return ((ee_fn)objc_msgSend)(
-			CLS("NSEvent"),
-			sel_registerName(
-				"enterExitEventWithType:location:"
-				"modifierFlags:"
-				"timestamp:windowNumber:context:eventNumber:"
-				"trackingNumber:userData:"),
-			in->type, in->point, fl, in->time, w, 0, 0L, 0L, NULL);
-	if (in->type == SCR) {
-		if (!(sc = CGEventCreateScrollWheelEvent(
-			      NULL, kCGScrollEventUnitLine, 2, 0, 0)))
-			return 0;
-		CGEventSetDoubleValueField(
-			sc, kCGScrollWheelEventFixedPtDeltaAxis1, in->deltaY);
-		CGEventSetDoubleValueField(
-			sc, kCGScrollWheelEventFixedPtDeltaAxis2, in->deltaX);
-		ev = MSG1(id, CLS("NSEvent"), "eventWithCGEvent:", CGEventRef,
-		          sc);
-		CFRelease(sc);
-		return ev;
-	}
-	if (MASK(in->type) & M_KEY) {
-		unsigned char out[65];
-		size_t i, l = in->charshex ? strlen(in->charshex) : 0;
-		unsigned b;
-		ch = STR("");
-		if (l && !EQ(in->charshex, "-") && !(l % 2) && l / 2 <= 64) {
-			for (i = 0; i < l / 2 && sscanf(in->charshex + i * 2,
-			                                "%2x", &b) == 1;
-			     i++)
-				out[i] = (unsigned char)b;
-			if (i == l / 2 &&
-			    (out[i] = 0,
-			     (ev = MSG1(id, CLS("NSString"),
-			                "stringWithUTF8String:", const char *,
-			                (const char *)out))))
-				ch = ev;
-		}
-		return ((ke_fn)objc_msgSend)(
-			CLS("NSEvent"),
-			sel_registerName("keyEventWithType:location:"
-			                 "modifierFlags:timestamp:"
-			                 "windowNumber:context:characters:"
-			                 "charactersIgnoringModifiers:"
-			                 "isARepeat:keyCode:"),
-			in->type, in->point, fl, in->time, w, 0, ch, ch, NO,
-			(unsigned short)in->keycode);
-	}
-	return ((me_fn)objc_msgSend)(
-		CLS("NSEvent"),
-		sel_registerName(
-			"mouseEventWithType:location:modifierFlags:timestamp:"
-			"windowNumber:context:eventNumber:clickCount:"
-			"pressure:"),
-		in->type, in->point, fl, in->time, w, 0, in->button, cl,
-		(MASK(in->type) & M_DN) ? 1.f : 0.f);
-}
 static void
 dropin(unsigned **p)
 {
@@ -3738,23 +3700,12 @@ dropin(unsigned **p)
 static void
 deliv(id e, struct mkd_status_input in)
 {
-	static const char *const dp[28] = {
-		[LD] = "mouseDown:",          [LU] = "mouseUp:",
-		[LGR] = "mouseDragged:",      [MV_] = "mouseMoved:",
-		[RD] = "rightMouseDown:",     [RU] = "rightMouseUp:",
-		[RGR] = "rightMouseDragged:", [OD] = "otherMouseDown:",
-		[OU] = "otherMouseUp:",       [OGR] = "otherMouseDragged:",
-		[ENT] = "mouseEntered:",      [EXT] = "mouseExited:",
-		[KD_] = "keyDown:",           [KU_] = "keyUp:",
-		[FLG] = "flagsChanged:",
-	};
 	struct entry *d = DT(e);
 	id rt = d->root, vw, ev, pv;
 	double x = in.point.x - d->dorg.x, y = in.point.y - d->dorg.y;
 	long w = ewinnum(e);
 	unsigned long long mt = MASK(in.type);
-	const char *sel =
-		in.type < 28 && dp[in.type] ? dp[in.type] : "scrollWheel:";
+	SEL ev_sel = mkd_status_event_sel(in.type);
 	CGRect bnd;
 	CGSize cell = ECELL(d);
 	if (!isfinite(x) || !isfinite(y))
@@ -3775,10 +3726,10 @@ deliv(id e, struct mkd_status_input in)
 		return;
 	in.point = CGPointMake(x, y);
 	if (mkd_status_navigate(rt, in.type, in.keycode, in.flags, w,
-	                         ^(id v) {
-				   setcev(v);
-				 }) ||
-	    !(ev = mkev(e, &in)))
+	                        ^(id v) {
+				  setcev(v);
+				}) ||
+	    !(ev = mkd_status_make_event(w, &in)))
 		return;
 	if (mt & M_DN)
 		objc_storeWeak(&pentry, e);
@@ -3794,16 +3745,13 @@ deliv(id e, struct mkd_status_input in)
 		} else if (MB(btn, "isEnabled")) {
 			uint8_t wh = (mt & (MASK(LD) | MASK(LU))) ? 1 : 2;
 			if (!d->has_amask) {
+				SEL s_act = MKD_SEL("sendActionOn:");
 				sa_fn fn =
 					(sa_fn)class_getMethodImplementation(
-						pbase(btn),
-						sel_registerName(
-							"sendActionOn:"));
-				d->amask = (unsigned long long)fn(
-					btn, sel_registerName("sendActionOn:"),
-					MASK(LU));
-				fn(btn, sel_registerName("sendActionOn:"),
-				   d->amask);
+						pbase(btn), s_act);
+				d->amask = (unsigned long long)fn(btn, s_act,
+				                                  MASK(LU));
+				fn(btn, s_act, d->amask);
 				d->has_amask = 1;
 			}
 			if (mt & M_LR)
@@ -3826,14 +3774,14 @@ deliv(id e, struct mkd_status_input in)
 		if (mt & M_DN) {
 			unsigned *p __attribute__((cleanup(dropin))) = &idepth;
 			++idepth;
-			MSG1_SEL(void, vw, sel_registerName(sel), id, ev);
+			MSG1_SEL(void, vw, ev_sel, id, ev);
 		} else {
-			MSG1_SEL(void, mt &M_EE ? rt : vw,
-			         sel_registerName(sel), id, ev);
+			MSG1_SEL(void, mt &M_EE ? rt : vw, ev_sel, id, ev);
 		}
 	}
 done:
-	setcev(pv), mkd_rel(pv);
+	setcev(pv);
+	mkd_rel(pv);
 }
 static void
 aslay(id frs)
@@ -3842,22 +3790,30 @@ aslay(id frs)
 	struct entry *d;
 	struct mkd_popup_layout pl;
 	unsigned long i, nc, k, nf = mkd_count(frs);
-	uint64_t wid;
+	uint64_t wid, wbuf[64], *wids = wbuf;
 	CGFloat sc;
 	CGSize cell;
 	int changed;
 	if (!inst)
 		return;
+	if (nf > LEN(wbuf))
+		wids = malloc(nf * sizeof(*wids));
+	if (wids)
+		for (k = 0; k < nf; k++)
+			wids[k] = mkd_u64v(mkd_get(mkd_at(frs, k), "window"));
 	for (cp = mkd_copy(ents), i = 0, nc = mkd_count(cp); i < nc; i++) {
 		e = mkd_at(cp, i);
 		d = DT(e);
 		wid = IDV(e);
 		d->svis = NO;
 		changed = 0;
-		for (fr = 0, k = 0; k < nf && !fr; k++)
-			if (mkd_u64v(mkd_get(mkd_at(frs, k), "window")) ==
-			    wid)
+		for (fr = 0, k = 0; k < nf && !fr; k++) {
+			uint64_t fw = wids ? wids[k] :
+			                     mkd_u64v(mkd_get(mkd_at(frs, k),
+			                                      "window"));
+			if (fw == wid)
 				fr = mkd_at(frs, k);
+		}
 		if (fr) {
 			sc = mkd_double(mkd_get(fr, "scale"));
 			cv = mkd_get(fr, "cell");
@@ -3922,6 +3878,8 @@ aslay(id frs)
 			schedlay();
 	}
 	CFRelease(cp);
+	if (wids && wids != wbuf)
+		free(wids);
 	mkd_status_banner_publish_slots();
 }
 static void
@@ -4279,8 +4237,7 @@ set_cmd(const char *path)
 		mkd_status_scene_set_retire(1, sdirty_cb);
 		for (j = 0, kn = mkd_count(ents); j < kn; j++)
 			DT(mkd_at(ents, j))->has_mod_m = 0;
-		for (ks = MID(MID(mods, "keyEnumerator"), "allObjects"), j = 0,
-		    kn = mkd_count(ks);
+		for (ks = mkd_map_keys(mods), j = 0, kn = mkd_count(ks);
 		     j < kn; j++) {
 			mkd_setassoc(mkd_at(ks, j), (&pmkey), nil);
 			mod_sync_top_pad(mkd_at(ks, j), 0);

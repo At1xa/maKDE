@@ -65,9 +65,12 @@ static void materialize(id), syncpop(id);
         (MV1((it), "setTarget:", id, (p)), \
          MV1((it), "setAction:", SEL,      \
              MSG(SEL, (o), "action") ? S_INV : NULL))
-#define RESP(p, s)                        \
-        (d = MID(ST(p)->src, "delegate"), \
-         d && MSG1(BOOL, d, "respondsToSelector:", SEL, (s)) ? d : 0)
+static id
+src_delegate_resp(id p, SEL s)
+{
+	id d = MID(ST(p)->src, "delegate");
+	return d && MSG1(BOOL, d, "respondsToSelector:", SEL, s) ? d : 0;
+}
 static void
 unsync(int **f)
 {
@@ -345,8 +348,9 @@ numitems(id p, SEL s, id m)
 		return ML(st->disp, "numberOfItems");
 	if (st->lazy)
 		materialize(p);
-	n = RESP(p, s) ? MSG1(long, d, "numberOfItemsInMenu:", id, st->src) :
-	                 ML(st->src, "numberOfItems");
+	n = (d = src_delegate_resp(p, s)) ?
+	            MSG1(long, d, "numberOfItemsInMenu:", id, st->src) :
+	            ML(st->src, "numberOfItems");
 	{
 		SYNC(st);
 		scnt(st->src, n);
@@ -366,7 +370,7 @@ upditem(id p, SEL s, id m, id it, long i, BOOL c)
 	if (i < 0 || i >= ML(st->src, "numberOfItems"))
 		return NO;
 	o = MSG1(id, st->src, "itemAtIndex:", long, i);
-	if (RESP(p, s)) {
+	if ((d = src_delegate_resp(p, s))) {
 		SYNC(st);
 		r = MSG4(BOOL, d, "menu:updateItem:atIndex:shouldCancel:", id,
 		         st->src, id, o, long, i, BOOL, c);
@@ -384,14 +388,15 @@ fwdm(id p, SEL s, id m)
 		needsupd(p, S_UPD, m);
 	if (s == S_OPN || s == S_CLS)
 		st->prepared = 0;
-	if (RESP(p, s))
+	if ((d = src_delegate_resp(p, s)))
 		((void (*)(id, SEL, id))objc_msgSend)(d, s, st->src);
 }
 static void
 hlight(id p, SEL s, id m, id it)
 {
 	id d;
-	if ((void)m, RESP(p, s))
+	(void)m;
+	if ((d = src_delegate_resp(p, s)))
 		MV2(d, "menu:willHighlightItem:", id, ST(p)->src, id,
 		    it ? MSG1(id, ST(p)->items, "objectForKey:", id, it) : 0);
 }
@@ -401,7 +406,7 @@ kequiv(id p, SEL s, id m, id ev, id *t, SEL *a)
 	id d;
 	if (ST(p)->lazy)
 		needsupd(p, S_UPD, m);
-	return RESP(p, s) ?
+	return (d = src_delegate_resp(p, s)) ?
 	               MSG4(BOOL, d,
 	                    "menuHasKeyEquivalent:forEvent:target:action:", id,
 	                    ST(p)->src, id, ev, id *, t, SEL *, a) :
@@ -411,8 +416,8 @@ static CGRect
 confine(id p, SEL s, id m, id scr)
 {
 	id d;
-	return (void)m,
-	       RESP(p, s) ?
+	(void)m;
+	return (d = src_delegate_resp(p, s)) ?
 	               MSG2(CGRect, d, "confinementRectForMenu:onScreen:", id,
 	                    ST(p)->src, id, scr) :
 	               CGRectZero;

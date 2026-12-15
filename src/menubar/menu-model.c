@@ -126,7 +126,7 @@ obj_void(id o, SEL s)
 		AXB(mkd_at(vd->elements, i), 0, -1);
 	mkd_assign((id *)&vd->elements, 0);
 	mkd_assign((id *)&vd->entries, 0);
-	if (s == sel_registerName("dealloc")) {
+	if (s == MKD_SEL("dealloc")) {
 		MSUPER(void, o, objc_getClass("NSView"), s);
 		vl--;
 	}
@@ -186,15 +186,16 @@ static id
 ax_id(id el, SEL s)
 {
 	const struct MkdMenuEntry *e;
-	return s == sel_registerName("accessibilityChildren") ?
-	               (mkd_menu_view_data(el)->elements ?
-	                        mkd_menu_view_data(el)->elements :
-	                        MC("NSArray", "array")) :
-	       s == sel_registerName("accessibilityRole") ?
-	               NSAccessibilityMenuBarItemRole :
-	       s == sel_registerName("accessibilityParent") ? AXO(el) :
-	       (e = VE(AXO(el), *AXI(el)))                  ? e->title :
-	                                                      0;
+	if (s == MKD_SEL("accessibilityChildren"))
+		return mkd_menu_view_data(el)->elements ?
+		               mkd_menu_view_data(el)->elements :
+		               MC("NSArray", "array");
+	if (s == MKD_SEL("accessibilityRole"))
+		return NSAccessibilityMenuBarItemRole;
+	if (s == MKD_SEL("accessibilityParent"))
+		return AXO(el);
+	e = VE(AXO(el), *AXI(el));
+	return e ? e->title : 0;
 }
 static BOOL
 ax_bool(id el, SEL s)
@@ -202,19 +203,21 @@ ax_bool(id el, SEL s)
 	id v = AXO(el);
 	long i = *AXI(el);
 	size_t tok;
-	if (s == sel_registerName("isAccessibilityElement") ||
-	    s == sel_registerName("isAccessibilityEnabled"))
-		return s == sel_registerName("isAccessibilityElement") ||
-		       EN(VE(v, i));
-	if (s == sel_registerName("isAccessibilitySelected"))
+	if (s == MKD_SEL("isAccessibilityElement"))
+		return YES;
+	if (s == MKD_SEL("isAccessibilityEnabled"))
+		return EN(VE(v, i));
+	if (s == MKD_SEL("isAccessibilitySelected"))
 		return v && i >= 0 &&
 		       mkd_menu_view_data(v)->calls->selected(v, i);
-	if (s == sel_registerName("accessibilityPerformCancel"))
-		return mkd_ar(objc_loadWeakRetained(&qd)) == el ?
-		               (UNQ(), YES) :
-		               v && i >= 0 &&
-		                       mkd_menu_view_data(v)->calls->cancel(
-					       v, i);
+	if (s == MKD_SEL("accessibilityPerformCancel")) {
+		if (mkd_ar(objc_loadWeakRetained(&qd)) == el) {
+			UNQ();
+			return YES;
+		}
+		return v && i >= 0 &&
+		       mkd_menu_view_data(v)->calls->cancel(v, i);
+	}
 	if (!EN(VE(v, i)))
 		return NO;
 	tok = ++gen;

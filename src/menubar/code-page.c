@@ -127,3 +127,12 @@ mkd_code_continuation_err(const uint32_t orig[4], uintptr_t next, void **page,
 	         who);
 	return buf;
 }
+
+void
+mkd_code_page_free(void **page)
+{
+	if (page && *page) {
+		munmap(*page, vm_page_size);
+		*page = NULL;
+	}
+}

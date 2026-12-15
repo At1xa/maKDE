@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/proc.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -87,8 +88,13 @@ static struct tcache *tlist;
 static size_t ntasks, cap_tasks;
 static pthread_once_t loc_once = PTHREAD_ONCE_INIT;
 static struct dyld_all_image_infos loc_img;
+static uint64_t loc_syms[10];
 static int loc_ok;
 static char loc_err[256];
+static const char loc_snames[] =
+	"pthread_create_from_mach_thread\0dlopen\0pthread_detach\0"
+	"pthread_self\0dlsym\0dlclose\0mach_thread_self\0"
+	"mach_msg_send\0dlerror\0sandbox_extension_consume\0";
 static uint64_t
 now_ns(void)
 {
@@ -483,15 +489,29 @@ out:
 static pid_t
 find_pid_excl(const char *name, pid_t old)
 {
-	pid_t pids[4096];
+	struct kinfo_proc *procs;
 	char found[2 * MAXCOMLEN + 1];
-	int n = proc_listallpids(pids, sizeof(pids)), i;
-	for (i = 0; i < n; i++)
-		if (pids[i] > 0 && pids[i] != old &&
-		    proc_name(pids[i], found, sizeof(found)) > 0 &&
-		    !strcmp(found, name))
-			return pids[i];
-	return 0;
+	size_t i, count = 0, nlen = strlen(name);
+	pid_t hit = 0;
+
+	procs = mkd_processes(&count);
+	if (!procs)
+		return 0;
+	for (i = 0; i < count; i++) {
+		pid_t pid = procs[i].kp_proc.p_pid;
+		if (pid <= 0 || pid == old)
+			continue;
+		if (strncmp(procs[i].kp_proc.p_comm, name, MAXCOMLEN))
+			continue;
+		if (nlen < MAXCOMLEN ||
+		    (proc_name(pid, found, sizeof(found)) > 0 &&
+		     !strcmp(found, name))) {
+			hit = pid;
+			break;
+		}
+	}
+	free(procs);
+	return hit;
 }
 static pid_t
 find_pid_excl_cb(const char *name, void *ctx)
@@ -748,8 +768,17 @@ rd_imgs(task_t t, struct dyld_all_image_infos *out, char *err, size_t ecap)
 static void
 init_local(void)
 {
+	const char *sp = loc_snames;
+	size_t i;
+
 	loc_ok = rd_imgs(mach_task_self(), &loc_img, loc_err,
 	                 sizeof(loc_err)) == 0;
+	for (i = 0; i < 10; i++, sp += strlen(sp) + 1) {
+		void *p = dlsym(RTLD_DEFAULT, sp);
+		loc_syms[i] = p ? (uint64_t)ptrauth_strip(
+					  p, ptrauth_key_function_pointer) :
+		                  0;
+	}
 }
 void
 mkd_inject_forget(pid_t pid)
@@ -791,10 +820,6 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
         uint32_t offd, int *owned, task_t prov, char *rep, size_t rcap,
         char *err, size_t ecap)
 {
-	static const char snames[] =
-		"pthread_create_from_mach_thread\0dlopen\0pthread_detach\0"
-		"pthread_self\0dlsym\0dlclose\0mach_thread_self\0"
-		"mach_msg_send\0dlerror\0sandbox_extension_consume\0";
 	static const uint8_t soffs[10] = {
 		offsetof(Req, create),     offsetof(Req, open),
 		offsetof(Req, detach),     offsetof(Req, self),
@@ -804,7 +829,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	};
 	task_t task = 0;
 	struct dyld_all_image_infos rem;
-	const char *strs[6], *sp = snames;
+	const char *strs[6], *sp = loc_snames;
 	mach_vm_address_t code = 0, data = 0, stk = 0;
 	thread_t th = 0;
 	mach_port_t rx = 0, done_rem = 0;
@@ -934,13 +959,10 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 		nsym = 10, rq.token1 = *strs[3] ? data + offs[3] : 0,
 		rq.token2 = *strs[4] ? data + offs[4] : 0;
 	for (i = 0; i < nsym; i++, sp += strlen(sp) + 1) {
-		void *p = dlsym(RTLD_DEFAULT, sp);
 		uint64_t v;
-		if (!p && SE("missing symbol: %s", sp))
+		if (!loc_syms[i] && SE("missing symbol: %s", sp))
 			goto out;
-		v = (uint64_t)((int64_t)(uint64_t)ptrauth_strip(
-				       p, ptrauth_key_function_pointer) +
-		               delta);
+		v = (uint64_t)((int64_t)loc_syms[i] + delta);
 		memcpy((char *)&rq + soffs[i], &v, 8);
 	}
 	rq.worker = code + (uint64_t)(mkd_worker - mkd_bootstrap);

@@ -22,6 +22,8 @@
 #include "arm64-match.h"
 #include "code-page.h"
 #include "kawase.h"
+#include "noise.h"
+#include "server-channel.h"
 #include "server-sky.h"
 #include "server-style.h"
 #define MN(a, b) ((a) < (b) ? (a) : (b))
@@ -30,13 +32,9 @@
 #define FLD(b, o) (*(const uint64_t *)((uintptr_t)(b) + (o)))
 #define FP(b, o) ((void *)FLD((b), (o)))
 #define FO(b, o) ((id)FP((b), (o)))
-#define H0(R, o, s) ((R (*)(id, SEL))objc_msgSend)((o), hs[s])
-#define H1(R, o, s, A, a) ((R (*)(id, SEL, A))objc_msgSend)((o), hs[s], (a))
-#define H2(R, o, s, A, a, B, b) \
-        ((R (*)(id, SEL, A, B))objc_msgSend)((o), hs[s], a, b)
-#define H3(R, o, s, A, a, B, b, C, c) \
-        ((R (*)(id, SEL, A, B, C))objc_msgSend)((o), hs[s], (a), (b), (c))
-#define TD(t, o) ((o)[0] = (int)H0(U, (t), 3), (o)[1] = (int)H0(U, (t), 4))
+#define TD(t, o)                                          \
+        ((o)[0] = (int)MSG(U, (t), "width"),              \
+         (o)[1] = (int)MSG(U, (t), "height"))
 #define QRDY (dispatch_once_f(&qonce, 0, qinit), resolved)
 #define HKD(i)                                         \
         (mkd_code_jump_words(w, (const void *)se[i]), \
@@ -59,14 +57,6 @@ typedef struct {
 typedef struct {
 	double r, g, b, a;
 } MClr;
-static const char hnames[] =
-	"renderPassDescriptor\0colorAttachments\0objectAtIndexedSubscript:\0"
-	"width\0height\0setTexture:\0setLoadAction:\0setStoreAction:\0"
-	"renderCommandEncoderWithDescriptor:\0setRenderPipelineState:\0"
-	"setViewport:\0setVertexBytes:length:atIndex:\0"
-	"setFragmentBytes:length:atIndex:\0setFragmentTexture:atIndex:\0"
-	"drawPrimitives:vertexStart:vertexCount:\0endEncoding\0device\0"
-	"pixelFormat\0commandQueue\0status\0";
 static const char qnames[] =
 	"__ZNK2CA3OGL18GaussianBlurFilter6renderEPKNS_6Render6FilterEPKNS0_"
 	"5LayerERNS0_7ContextEfPPNS0_7SurfaceEPfS8_bPKNS_11ColorMatrixEPKNS"
@@ -138,6 +128,9 @@ struct Lvl {
 	id tex[4], rp[4], rp_att[4], drp, drp_att;
 };
 static struct {
+	id dev, lib;
+} libs[4];
+static struct {
 	id dev, pso[3];
 	U fmt;
 	int fail, lim;
@@ -147,10 +140,9 @@ static struct {
 	int str;
 } ns[16];
 static struct Lvl lc[4];
-static SEL hs[20];
 static dispatch_once_t qonce;
 static uintptr_t qa[17], rsite[5];
-static int resolved, mode, keyok, dfd = -1, rstop, pend, trace_enabled;
+static int resolved, mode, keyok, trace_enabled;
 static struct MkdKawaseSettings cfg = { 15, 1000, 5, 1000, 1000 };
 static struct {
 	unsigned rn, sf, mk, bl, drd, fb, lv, gr, dr, dir_rej[9];
@@ -162,8 +154,8 @@ static void (*rel_fn)(void *, void *), (*bnds_fn)(uint64_t, int *);
 static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER,
 		       glk = PTHREAD_MUTEX_INITIALIZER,
 		       llk = PTHREAD_MUTEX_INITIALIZER;
-static char calls[64][160], reqp[PATH_MAX], assets[PATH_MAX], lastid[128];
-static size_t cn, nc, npl, nns, nlc, nenc;
+static char calls[64][160];
+static size_t cn, nc, nlibs, npl, nns, nlc, nenc;
 static uint64_t bdf[32];
 static unsigned bdn;
 static pthread_key_t lockey;
@@ -173,9 +165,6 @@ static struct {
 	int has;
 } enc_iv[4];
 static struct Local *locs;
-static dispatch_source_t rsrc;
-static dispatch_queue_t rque;
-int menubar_run(const char *, const char *, const char *);
 static int
 env_flag(const char *nm)
 {
@@ -301,8 +290,6 @@ qinit(void *u)
 	}
 	if (pthread_key_create(&lockey, 0))
 		abort();
-	for (k = 0, qp = hnames; k < 20; k++, qp += strlen(qp) + 1)
-		hs[k] = sel_registerName(qp);
 	memcpy(qa, qs, sizeof(qa));
 	qa[10] += 16;
 	qa[11] += 16;
@@ -325,11 +312,13 @@ mk_rp(id *att, id tex)
 	id rp = MC("MTLRenderPassDescriptor", "new"), a0;
 	if (!rp)
 		return 0;
-	a0 = H1(id, H0(id, rp, 1), 2, U, 0), *att = a0 ? (id)CFRetain(a0) : 0;
-	H1(void, a0, 7, U, 1);
+	a0 = MSG1(id, MID(rp, "colorAttachments"), "objectAtIndexedSubscript:",
+	          U, 0);
+	*att = a0 ? (id)CFRetain(a0) : 0;
+	MV1(a0, "setStoreAction:", U, 1);
 	if (tex) {
-		H1(void, a0, 5, id, tex);
-		H1(void, a0, 6, U, 0);
+		MV1(a0, "setTexture:", id, tex);
+		MV1(a0, "setLoadAction:", U, 0);
 	} else
 		MV1(a0, "setClearColor:", MClr, ((MClr){ 0, 0, 0, 0 }));
 	return rp;
@@ -429,42 +418,147 @@ defer_free(id buf, struct Lvl *ev)
 	dispatch_group_enter(mkd_calls());
 	MV1(buf, "addCompletedHandler:", id, blk);
 }
+static id
+get_lib(id dv, int *owned)
+{
+	size_t ix, n = __atomic_load_n(&nlibs, __ATOMIC_ACQUIRE);
+	id lib;
+
+	*owned = 0;
+	for (ix = 0; ix < n; ix++)
+		if (libs[ix].dev == dv)
+			return libs[ix].lib;
+	lib = MSG3(id, dv, "newLibraryWithSource:options:error:", id,
+	           STR(shaders), id, 0, id *, 0);
+	if (!lib)
+		return 0;
+	pthread_mutex_lock(&glk);
+	for (ix = 0; ix < nlibs; ix++)
+		if (libs[ix].dev == dv) {
+			id existing = libs[ix].lib;
+			pthread_mutex_unlock(&glk);
+			mkd_rel(lib);
+			return existing;
+		}
+	if (nlibs < sizeof(libs) / sizeof(libs[0])) {
+		libs[nlibs].dev = dv;
+		libs[nlibs].lib = lib;
+		__atomic_store_n(&nlibs, nlibs + 1, __ATOMIC_RELEASE);
+	} else {
+		*owned = 1;
+	}
+	pthread_mutex_unlock(&glk);
+	return lib;
+}
 static id *
 get_pso(id dv, U fmt, int lim)
 {
 	static const char *const pn[3] = { "down", "up", "last" };
-	static const char np[] = "newRenderPipelineStateWithDescriptor:error:";
-	id lib, pd, vf, ff;
-	size_t ix;
-	int k;
-	for (ix = 0; ix < npl; ix++)
+	SEL s_np = MKD_SEL("newRenderPipelineStateWithDescriptor:error:");
+	id lib, pd, vf, ff, built[3] = { 0, 0, 0 };
+	size_t ix, n = __atomic_load_n(&npl, __ATOMIC_ACQUIRE);
+	int k, owned_lib = 0, fail = 0;
+
+	for (ix = 0; ix < n; ix++)
 		if (pl[ix].dev == dv && pl[ix].fmt == fmt)
 			return pl[ix].fail ? 0 : pl[ix].pso;
-	if (npl >= 8)
+	if (n >= 8)
 		return 0;
-	ix = npl++;
+	if (!(lib = get_lib(dv, &owned_lib)))
+		fail = 1;
+	else {
+		vf = MSG1(id, lib, "newFunctionWithName:", id, STR("fill"));
+		for (k = 0; k < 3; k++) {
+			id ca;
+			pd = MC("MTLRenderPipelineDescriptor", "new");
+			ff = MSG1(id, lib, "newFunctionWithName:", id,
+			          STR(pn[k]));
+			MV1(pd, "setVertexFunction:", id, vf);
+			MV1(pd, "setFragmentFunction:", id, ff);
+			ca = MSG1(id, MID(pd, "colorAttachments"),
+			          "objectAtIndexedSubscript:", U, 0);
+			MV1(ca, "setPixelFormat:", U, fmt);
+			built[k] = MSG2_SEL(id, dv, s_np, id, pd, id *, 0);
+			mkd_rel(ff);
+			mkd_rel(pd);
+			fail |= !built[k];
+		}
+		mkd_rel(vf);
+		if (owned_lib)
+			mkd_rel(lib);
+	}
+	pthread_mutex_lock(&glk);
+	for (ix = 0; ix < npl; ix++)
+		if (pl[ix].dev == dv && pl[ix].fmt == fmt) {
+			id *res = pl[ix].fail ? 0 : pl[ix].pso;
+			pthread_mutex_unlock(&glk);
+			for (k = 0; k < 3; k++)
+				mkd_rel(built[k]);
+			return res;
+		}
+	if (npl >= 8) {
+		pthread_mutex_unlock(&glk);
+		for (k = 0; k < 3; k++)
+			mkd_rel(built[k]);
+		return 0;
+	}
+	ix = npl;
 	pl[ix].dev = dv;
 	pl[ix].fmt = fmt;
-	pl[ix].fail = 1;
 	pl[ix].lim = lim;
-	if (!(lib = MSG3(id, dv, "newLibraryWithSource:options:error:", id,
-	                 STR(shaders), id, 0, id *, 0)))
+	pl[ix].fail = fail;
+	for (k = 0; k < 3; k++)
+		pl[ix].pso[k] = built[k];
+	__atomic_store_n(&npl, ix + 1, __ATOMIC_RELEASE);
+	pthread_mutex_unlock(&glk);
+	return fail ? 0 : pl[ix].pso;
+}
+static id
+get_noise(id dv, int ns0)
+{
+	SEL s_rr = MKD_SEL("replaceRegion:mipmapLevel:withBytes:bytesPerRow:");
+	uint8_t *vals;
+	size_t ix, n;
+	id tex;
+
+	if (ns0 <= 0)
 		return 0;
-	for (vf = MSG1(id, lib, "newFunctionWithName:", id, STR("fill")),
-	    pl[ix].fail = 0, k = 0;
-	     k < 3; k++) {
-		pd = MC("MTLRenderPipelineDescriptor", "new");
-		ff = MSG1(id, lib, "newFunctionWithName:", id, STR(pn[k]));
-		MV1(pd, "setVertexFunction:", id, vf);
-		MV1(pd, "setFragmentFunction:", id, ff);
-		MV1(H1(id, H0(id, pd, 1), 2, U, 0), "setPixelFormat:", U, fmt);
-		pl[ix].pso[k] = MSG2_SEL(id, dv, sel_registerName(np), id, pd,
-		                         id *, 0);
-		mkd_rel(ff);
-		mkd_rel(pd);
-		pl[ix].fail |= !pl[ix].pso[k];
+	n = __atomic_load_n(&nns, __ATOMIC_ACQUIRE);
+	for (ix = 0; ix < n; ix++)
+		if (ns[ix].dev == dv && ns[ix].str == ns0)
+			return ns[ix].tex;
+	if (n >= 16)
+		return 0;
+	if (!(vals = malloc(65536)))
+		return 0;
+	mkd_kwin_noise_fill(vals, 65536, 1, ns0);
+	tex = newtex(dv, 10, 256, 256, 1, 0);
+	if (tex)
+		MSG4_SEL(void, tex, s_rr, MReg,
+		         ((MReg){ 0, 0, 0, 256, 256, 1 }), U, 0, const void *,
+		         vals, U, 256);
+	free(vals);
+	if (!tex)
+		return 0;
+	pthread_mutex_lock(&glk);
+	for (ix = 0; ix < nns; ix++)
+		if (ns[ix].dev == dv && ns[ix].str == ns0) {
+			id existing = ns[ix].tex;
+			pthread_mutex_unlock(&glk);
+			mkd_rel(tex);
+			return existing;
+		}
+	if (nns < 16) {
+		ns[nns].dev = dv;
+		ns[nns].str = ns0;
+		ns[nns].tex = tex;
+		__atomic_store_n(&nns, nns + 1, __ATOMIC_RELEASE);
+		pthread_mutex_unlock(&glk);
+		return tex;
 	}
-	return mkd_rel(vf), mkd_rel(lib), pl[ix].fail ? 0 : pl[ix].pso;
+	pthread_mutex_unlock(&glk);
+	mkd_rel(tex);
+	return 0;
 }
 static void
 pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
@@ -488,32 +582,33 @@ pass(id buf, id pso, id fr, int fw, int fh, const float *uv, const int *us,
 		u = ub;
 	}
 	if (to) {
-		H1(void, a, 5, id, to);
-		H1(void, a, 6, U, la);
+		MV1(a, "setTexture:", id, to);
+		MV1(a, "setLoadAction:", U, la);
 	}
-	e = H1(id, buf, 8, id, rp);
+	e = MSG1(id, buf, "renderCommandEncoderWithDescriptor:", id, rp);
 	if (to)
-		H1(void, a, 5, id, 0);
-	H1(void, e, 9, id, pso);
-	H2(void, e, 13, id, fr, U, 0);
-	H1(void, e, 10, MVp, ((MVp){ tx, ty, ts[0], ts[1], 0, 1 }));
-	H3(void, e, 11, const void *, uv, U, 16, U, 0);
-	H3(void, e, 12, const void *, u, U, 32, U, 0);
+		MV1(a, "setTexture:", id, 0);
+	MV1(e, "setRenderPipelineState:", id, pso);
+	MV2(e, "setFragmentTexture:atIndex:", id, fr, U, 0);
+	MV1(e, "setViewport:", MVp, ((MVp){ tx, ty, ts[0], ts[1], 0, 1 }));
+	MSG3(void, e, "setVertexBytes:length:atIndex:", const void *, uv, U,
+	     16, U, 0);
+	MSG3(void, e, "setFragmentBytes:length:atIndex:", const void *, u, U,
+	     32, U, 0);
 	if (col)
-		H3(void, e, 12, const void *, col, U, 128, U, 1);
+		MSG3(void, e, "setFragmentBytes:length:atIndex:",
+		     const void *, col, U, 128, U, 1);
 	if (nt)
-		H2(void, e, 13, id, nt, U, 1);
-	H3(void, e, 14, U, 3, U, 0, U, 3);
-	H0(void, e, 15);
+		MV2(e, "setFragmentTexture:atIndex:", id, nt, U, 1);
+	MSG3(void, e, "drawPrimitives:vertexStart:vertexCount:", U, 3, U, 0,
+	     U, 3);
+	MV(e, "endEncoding");
 }
 static void *
 blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
      uint32_t fl, int half_res, int can_dir, int *did_dir)
 {
 	static const double lm[3] = { .2126, .7152, .0722 };
-	static const char rr[] =
-		"replaceRegion:mipmapLevel:withBytes:bytesPerRow:";
-	static uint8_t vals[65536];
 	id sr = FO(sf, 0xb0), dv, bf, tg = 0, dtex, *pso = 0, *lpso = 0,
 	   nt = 0;
 	void *ds = FP(cx, 0x2e8), *out = 0, *cq;
@@ -521,12 +616,10 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		  *d = ds ? (const int *)((char *)ds + 0x38) : 0, *bx;
 	struct Colour cl;
 	struct Lvl lv0, *ev, *lp;
-	struct timeval tv;
 	U fmt = 0, dfmt = 0, la = 0;
 	float r[4], u0[8], sw = td[0], sh = td[1], off, sw0, sh0;
 	double cd, vv, sv;
-	uint32_t x[34], v, *df = 0, f;
-	int32_t wd;
+	uint32_t *df = 0, f;
 	uint16_t m0;
 	size_t ix, old = (size_t)-1, onq = 0;
 	int val = __atomic_load_n(&cfg.strength, __ATOMIC_RELAXED),
@@ -548,7 +641,7 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 	y1 = MN(MN(b[1] + b[3], d[1] + d[3]), b[1] + td[1]);
 	lw = MX(1, (int)lround((w = x1 - x0) / rat));
 	lh = MX(1, (int)lround((h = y1 - y0) / rat));
-	dv = H0(id, sr, 16);
+	dv = MID(sr, "device");
 	if ((l->rf = x1 <= x0 || y1 <= y0  ? "outside destination" :
 	             !(bf = FO(cx, 0xf58)) ? "no command buffer" :
 	             lw + 63 > 16384 || lh + 63 > 16384 ?
@@ -586,19 +679,23 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		else
 			direct = 1;
 	}
-	pthread_mutex_lock(&llk);
-	pthread_mutex_lock(&glk);
-	for (ix = 0; ix < npl && !(pl[ix].dev == dv && pl[ix].lim); ix++)
-		;
-	lim = ix < npl ?
-	              pl[ix].lim :
-	              (MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 :
-	                                                               8192);
-	if (lw + 63 > lim || lh + 63 > lim)
-		goto fail_lim;
+	{
+		size_t np = __atomic_load_n(&npl, __ATOMIC_ACQUIRE);
+		for (ix = 0; ix < np && !(pl[ix].dev == dv && pl[ix].lim);
+		     ix++)
+			;
+		lim = ix < np ? pl[ix].lim : 0;
+	}
+	if (!lim)
+		lim = MSG1(BOOL, dv, "supportsFamily:", long, 1003) ? 16384 :
+		                                                      8192;
+	if (lw + 63 > lim || lh + 63 > lim) {
+		l->rf = "past texture limit";
+		return 0;
+	}
 	if (direct) {
-		fmt = H0(U, sr, 17);
-		dfmt = H0(U, dtex, 17);
+		fmt = MSG(U, sr, "pixelFormat");
+		dfmt = MSG(U, dtex, "pixelFormat");
 		pso = get_pso(dv, fmt, lim);
 		lpso = pso ? (dfmt == fmt ? pso : get_pso(dv, dfmt, lim)) : 0;
 		if (!pso || !lpso) {
@@ -609,17 +706,24 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 			tg = dtex;
 	}
 	if (!direct) {
-		pthread_mutex_unlock(&glk), out = create_fn(cx, 1, oc, fl, 0),
-					    tg = out ? FO(out, 0xb0) : 0;
-		fmt = dfmt = tg ? H0(U, tg, 17) : 0;
+		out = create_fn(cx, 1, oc, fl, 0);
+		tg = out ? FO(out, 0xb0) : 0;
+		fmt = dfmt = tg ? MSG(U, tg, "pixelFormat") : 0;
 		if (tg)
 			TD(tg, d2);
-		pthread_mutex_lock(&glk);
 		pso = lpso = tg ? get_pso(dv, fmt, lim) : 0;
-		if (!pso || d2[0] < w || d2[1] < h)
-			goto fail_ul;
+		if (!pso || d2[0] < w || d2[1] < h) {
+			if (out)
+				rel_fn(cx, out);
+			l->rf = "no blur surface";
+			return 0;
+		}
 	}
-	cq = (void *)H0(id, bf, 18);
+	if (ns0 > 0)
+		nt = get_noise(dv, ns0);
+	pthread_mutex_lock(&llk);
+	pthread_mutex_lock(&glk);
+	cq = (void *)MID(bf, "commandQueue");
 	rw = (lw + 63) & ~63;
 	rh = (lh + 63) & ~63;
 	for (ix = 0; ix < nlc; ix++)
@@ -632,11 +736,8 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 			goto got_lv;
 		} else if (lp->q == cq)
 			old = old == (size_t)-1 ? ix : old, onq++;
-	if (nlc == 4 && !onq)
-		goto fail_ul;
-	__atomic_add_fetch(&st.lv, 1, __ATOMIC_RELAXED),
-		lv0 = (struct Lvl){ cq,    fmt,   rw,    rh, it,
-		                    { 0 }, { 0 }, { 0 }, 0,  0 };
+	__atomic_add_fetch(&st.lv, 1, __ATOMIC_RELAXED);
+	lv0 = (struct Lvl){ cq, fmt, rw, rh, it, { 0 }, { 0 }, { 0 }, 0, 0 };
 	for (k = 1; k <= it; k++)
 		if (!(lv0.tex[k - 1] = newtex(dv, fmt, (U)(rw >> k),
 		                              (U)(rh >> k), 5, 1)) ||
@@ -645,58 +746,31 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 			goto fail_tx;
 	if (!(lv0.drp = mk_rp(&lv0.drp_att, 0)))
 		goto fail_tx;
-	if ((onq >= 2 || nlc == 4) && old != (size_t)-1) {
+	if (onq >= 2 || nlc == 4) {
+		size_t ev_idx = old != (size_t)-1 ? old : 0;
 		if (!(ev = malloc(sizeof(*ev))))
 			goto fail_tx;
-		*ev = lc[old];
+		*ev = lc[ev_idx];
 		defer_free(bf, ev);
-		memmove(&lc[old], &lc[old + 1], (--nlc - old) * sizeof(*lc));
+		memmove(&lc[ev_idx], &lc[ev_idx + 1],
+		        (--nlc - ev_idx) * sizeof(*lc));
 	}
 	if (nlc < 4)
 		lc[nlc++] = lv0;
 got_lv:
-	if (ns0 > 0) {
-		for (ix = 0;
-		     ix < nns && !(ns[ix].dev == dv && ns[ix].str == ns0);
-		     ix++)
-			;
-		if (ix < nns)
-			nt = ns[ix].tex;
-		else if (nns < 16) {
-			ix = nns++, ns[ix].dev = dv, ns[ix].str = ns0;
-			gettimeofday(&tv, 0),
-				wd = (int32_t)(tv.tv_usec / 1000);
-			for (x[0] = (uint32_t)(wd ? wd : (wd = 1)), i = 1;
-			     i < 31; i++)
-				wd = 16807 * (wd % 127773) -
-				     2836 * (wd / 127773),
-				x[i] = (uint32_t)(wd < 0 ? (wd += 2147483647) :
-				                           wd);
-			for (; i < 34; i++)
-				x[i] = x[i - 31];
-			for (; i < 344 + 65536; i++) {
-				v = x[(i - 31) % 34] + x[(i - 3) % 34],
-				x[i % 34] = v;
-				if (i >= 344)
-					vals[i - 344] =
-						(uint8_t)((v >> 1) % ns0);
-			}
-			if ((nt = ns[ix].tex = newtex(dv, 10, 256, 256, 1, 0)))
-				MSG4_SEL(void, nt, sel_registerName(rr), MReg,
-				         ((MReg){ 0, 0, 0, 256, 256, 1 }), U,
-				         0, const void *, vals, U, 256);
-		}
-	}
-	pthread_mutex_unlock(&glk), memset(&cl, 0, sizeof(cl)),
-		cd = __atomic_load_n(&cfg.contrast, __ATOMIC_RELAXED) / 1e3;
+	pthread_mutex_unlock(&glk);
+	memset(&cl, 0, sizeof(cl));
+	cd = __atomic_load_n(&cfg.contrast, __ATOMIC_RELAXED) / 1e3;
 	vv = __atomic_load_n(&cfg.intensity, __ATOMIC_RELAXED) / 1e3;
 	sv = __atomic_load_n(&cfg.saturation, __ATOMIC_RELAXED) / 1e3;
 	cl.lo[0] = (x0 - b[0] + .5f) / sw;
 	cl.lo[1] = (y0 - b[1] + .5f) / sh;
 	cl.hi[0] = (x1 - b[0] - .5f) / sw;
 	cl.hi[1] = (y1 - b[1] - .5f) / sh;
-	cl.o[0] = direct ? d[0] : x0, cl.o[1] = direct ? d[1] : y0,
-	cl.ns = ns0 > 0 && nt != 0, cl.mx = cd != 1 || vv != 1 || sv != 1;
+	cl.o[0] = direct ? d[0] : x0;
+	cl.o[1] = direct ? d[1] : y0;
+	cl.ns = ns0 > 0 && nt != 0;
+	cl.mx = cd != 1 || vv != 1 || sv != 1;
 	cl.nm = dfmt != 115 && dfmt != 125 && dfmt != 92 && dfmt != 93;
 	for (k = 0; cl.mx && k < 3; cl.m[12 + k] = vv * (1 - cd) * .5, k++)
 		for (cl.m[15] = 1, j = 0; j < 3; j++)
@@ -705,10 +779,13 @@ got_lv:
 	flush_fn(cx);
 	stop_fn(cx);
 	bf = FO(cx, 0xf58);
-	if (!bf || H0(U, bf, 19) > 1 || buf_busy(bf))
-		return pthread_mutex_unlock(&llk),
-		       out ? rel_fn(cx, out) : (void)0,
-		       l->rf = "busy command buffer", (void *)0;
+	if (!bf || MSG(U, bf, "status") > 1 || buf_busy(bf)) {
+		pthread_mutex_unlock(&llk);
+		if (out)
+			rel_fn(cx, out);
+		l->rf = "busy command buffer";
+		return 0;
+	}
 	for (i = 0; i <= it; i++) {
 		sz[i][0] = MX(1, i ? (int)lround(lw / (double)(1 << i)) : lw);
 		sz[i][1] = MX(1, i ? (int)lround(lh / (double)(1 << i)) : lh);
@@ -780,14 +857,12 @@ got_lv:
 	return out;
 fail_tx:
 	cleantex(&lv0, MN(k, it));
-fail_ul:
 	l->rf = "no blur surface";
-	goto out_err;
-fail_lim:
-	l->rf = "past texture limit";
-out_err:
-	return pthread_mutex_unlock(&glk), pthread_mutex_unlock(&llk),
-	       out ? rel_fn(cx, out) : (void)0, (void *)0;
+	pthread_mutex_unlock(&glk);
+	pthread_mutex_unlock(&llk);
+	if (out)
+		rel_fn(cx, out);
+	return 0;
 }
 __attribute__((used, visibility("hidden"))) void
 mkd_kawase_render(uint64_t *r)
@@ -1086,80 +1161,14 @@ krem(FILE *out)
 	purge_lc();
 	mkd_kawase_report(out);
 }
-static void
-serve_req(void *ctx)
+void
+mkd_kawase_init_trace(void)
 {
-	char id[128], cmd[1024], rep[PATH_MAX], ack[PATH_MAX + 4], *rc, *rr;
-	FILE *f;
-	if ((void)ctx, __atomic_load_n(&rstop, __ATOMIC_RELAXED) ||
-	                       !(f = fopen(reqp, "r")))
-		return;
-	if (!RL(f, id) || !RL(f, cmd) || !RL(f, rep)) {
-		fclose(f);
-		return;
-	}
-	fclose(f);
-	*strchr(id, '\n') = *strchr(cmd, '\n') = *strchr(rep, '\n') = 0;
-	if (EQ(id, lastid))
-		return;
-	if (!(rc = strdup(cmd)) || !(rr = strdup(rep)))
-		abort();
-	strlcpy(lastid, id, 128);
-	snprintf(ack, sizeof(ack), "%s.ack", rep);
-	if ((f = fopen(ack, "w")))
-		fclose(f);
-	dispatch_group_enter(mkd_calls()),
-		dispatch_async(dispatch_get_main_queue(), ^{
-		  menubar_run(rc, assets, rr), free(rc), free(rr),
-			  dispatch_group_leave(mkd_calls());
-		});
-}
-__attribute__((constructor)) static void
-chan_listen(void)
-{
-	Dl_info di;
-	char p[PATH_MAX], *s;
-	FILE *f;
 	__atomic_store_n(&trace_enabled, env_flag("MKD_KAWASE_TRACE"),
 	                 __ATOMIC_RELAXED);
-	if (!dladdr((void *)chan_listen, &di) || !di.dli_fname ||
-	    (strlcpy(p, di.dli_fname, PATH_MAX), !(s = strrchr(p, '.'))))
-		return;
-	*s = 0;
-	snprintf(reqp, PATH_MAX, "%s.request", p);
-	if ((f = fopen(reqp, "r")))
-		RL(f, lastid) ? (*strchr(lastid, '\n') = 0) : 0, fclose(f);
-	if (!(s = strrchr(p, '/')) ||
-	    (*s = 0, snprintf(assets, PATH_MAX, "%s/panel", p),
-	     (dfd = open(p, O_EVTONLY)) < 0))
-		return;
-	rque = dispatch_queue_create("org.makde.menubar", 0);
-	if (!(rsrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, dfd,
-	                                    DISPATCH_VNODE_WRITE, rque)))
-		abort();
-	dispatch_source_set_event_handler_f(rsrc, serve_req);
-	dispatch_source_set_cancel_handler(rsrc, ^{
-	  close(dfd), dfd = -1, dispatch_release(rsrc), dispatch_release(rque),
-		      rsrc = 0, rque = 0, dispatch_group_leave(mkd_calls());
-	});
-	dispatch_group_enter(mkd_calls());
-	dispatch_resume(rsrc);
 }
-static int
-rearm(void)
-{
-	__block int cl;
-	void (^b)(void) = ^{
-	  if ((pend && mkd_unload_rearm(&pend)) || (!pend && !rsrc))
-		  __atomic_store_n(&rstop, 0, __ATOMIC_RELAXED), chan_listen();
-	  cl = pend;
-	};
-	return pthread_main_np() ? b() :
-	                           dispatch_sync(dispatch_get_main_queue(), b),
-	       cl;
-}
-static int
-retired(void)
+int
+mkd_kawase_retire_check(void)
 {
 	struct Local *nx;
 	uint32_t w[4];
@@ -1173,17 +1182,27 @@ retired(void)
 		cleantex(&lc[i], lc[i].it);
 	for (i = 0; i < npl * 3; i++)
 		mkd_rel(pl[i / 3].pso[i % 3]);
+	for (i = 0; i < nlibs; i++)
+		mkd_rel(libs[i].lib);
 	for (i = 0; i < nns; i++)
 		mkd_rel(ns[i].tex);
-	if (nlc = npl = nns = 0, memset(pl, 0, sizeof(pl)), keyok)
+	nlc = npl = nlibs = nns = 0;
+	memset(pl, 0, sizeof(pl));
+	memset(libs, 0, sizeof(libs));
+	memset(ns, 0, sizeof(ns));
+	for (i = 0; i < 4; i++)
+		mkd_code_page_free(sr[i]);
+	if (keyok)
 		pthread_key_delete(lockey);
-	for (; locs; nx = locs->next, free(locs), locs = nx)
-		;
+	for (; locs; locs = nx) {
+		nx = locs->next;
+		free(locs);
+	}
 	mkd_style_destroy();
 	return 1;
 }
-static int
-execute(const char *cmd, FILE *out)
+int
+mkd_kawase_execute(const char *cmd, FILE *out)
 {
 	static const char bset[] =
 		"Blur settings are KWin's: BlurStrength 1-15, Saturation "
@@ -1195,19 +1214,14 @@ execute(const char *cmd, FILE *out)
 	int a[5], sv[5] = { 15, 1000, 5, 1000, 1000 }, n, m, old_it;
 	char vb[32], tl;
 	size_t i;
-	if (rearm())
+	if (mkd_server_rearm())
 		return FAIL(out, "WindowServer runtime is retiring");
 	if (EQ(cmd, "retire")) {
 		if ((mkd_server_cmd(cmd, out, &e), e) ||
 		    (mkd_style_retire(&e), e) ||
 		    (mkd_server_patch_clear(), krem(out), FP_(out, e)))
 			return e ? FAIL(out, e) : 1;
-		if (!pend && rsrc) {
-			__atomic_store_n(&rstop, 1, __ATOMIC_RELAXED);
-			dispatch_source_cancel(rsrc);
-		}
-		return mkd_unload_later((void *)chan_listen, 0, mkd_calls(),
-		                         retired, &pend) ?
+		return mkd_server_schedule_retire() ?
 		               (fputs("PASS: WindowServer runtime retiring "
 		                      "after outstanding calls.\n",
 		                      out),
@@ -1305,28 +1319,4 @@ execute(const char *cmd, FILE *out)
 		if (!HKD(i))
 			mkd_server_patch(AT(qa[i]), w, 4);
 	return FP_(out, e) ? 1 : (mkd_kawase_report(out), 0);
-}
-int
-menubar_run(const char *cmd, const char *path, const char *rep)
-{
-	char part[PATH_MAX];
-	FILE *out;
-	void *pool;
-	int rc;
-	if ((void)path, snprintf(part, PATH_MAX, "%s.part", rep) >= PATH_MAX ||
-	                        !(out = fopen(part, "w")))
-		return 1;
-	pool = objc_autoreleasePoolPush();
-	rc = execute(cmd, out);
-	objc_autoreleasePoolPop(pool);
-	fclose(out);
-	rename(part, rep);
-	return rc;
-}
-const char *
-mkd_menubar_rearm(const char *cmd, const char *arg)
-{
-	return (void)cmd, (void)arg,
-	       rearm() ? "ERROR: WindowServer runtime is retiring\n" :
-	                 "PASS\n";
 }

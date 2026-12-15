@@ -652,7 +652,7 @@ mkd_status_banner_uninstall(int fin)
 	b_st = "off";
 	lfn = NULL;
 	wfn = NULL;
-	for (ks = MID(MID(swins, "keyEnumerator"), "allObjects"), j = 0,
+	for (ks = mkd_map_keys(swins), j = 0,
 	    n = mkd_count(ks);
 	     j < n; j++) {
 		if (!(rc = MSG1(id, swins, "objectForKey:", id,
@@ -735,11 +735,21 @@ mkd_status_scene_applet(const char *idv)
 int
 mkd_status_scene_window(void *w)
 {
-	Class t = objc_getClass("AppKit.NSHostedViewSceneWindow"),
-	      ak = objc_getClass("NSWindow");
-	const char *im = t ? class_getImageName(t) : NULL;
-	const char *ai = ak ? class_getImageName(ak) : NULL;
-	return im && ai && !strcmp(im, ai) && IS((id)w, t);
+	static Class scene_cls;
+	static int checked;
+	if (!w)
+		return 0;
+	if (!checked) {
+		Class t = objc_getClass("AppKit.NSHostedViewSceneWindow");
+		Class ak = objc_getClass("NSWindow");
+		if (ak) {
+			const char *im = t ? class_getImageName(t) : NULL;
+			const char *ai = class_getImageName(ak);
+			scene_cls = (im && ai && !strcmp(im, ai)) ? t : Nil;
+			checked = 1;
+		}
+	}
+	return scene_cls && IS((id)w, scene_cls);
 }
 static id
 scit(id v, unsigned d)
@@ -770,12 +780,13 @@ mkd_status_scene_item(void *v)
 static unsigned long
 cdwins_ex(int dead_only, id skip)
 {
-	id ws = NSApp && objc_getClass(AG_CLS) ? MID(NSApp, "windows") : 0;
+	Class ag = objc_getClass(AG_CLS);
+	id ws = NSApp && ag ? MID(NSApp, "windows") : 0;
 	unsigned long i, n = mkd_count(ws), c = 0;
 	for (i = 0; i < n; i++) {
 		id w = mkd_at(ws, i);
 		if (w != skip)
-			c += IS(w, objc_getClass(AG_CLS)) &&
+			c += IS(w, ag) &&
 			     (!dead_only || ML(w, "windowNumber") <= 0);
 	}
 	return c;
@@ -850,7 +861,7 @@ ag_rwin(id st)
 {
 	id ly = st ? mkd_get(st, "layers") : nil, ks, l, rec, v;
 	unsigned long i, n;
-	for (ks = MID(MID(ly, "keyEnumerator"), "allObjects"), i = 0,
+	for (ks = mkd_map_keys(ly), i = 0,
 	    n = mkd_count(ks);
 	     i < n; i++)
 		if ((rec = MSG1(id, ly, "objectForKey:", id,
@@ -1269,9 +1280,9 @@ ag_hook_sky(void)
 	if (ag_obs_slot || !(orig = dlsym(sky, osym)))
 		return;
 	cs = (const char *)main_sect("__TEXT", "__cstring", &csz);
-	for (i = 0; cs && !hit && i + sizeof(osym) <= csz; i++)
-		if (!memcmp(cs + i, osym, sizeof(osym)))
-			hit = cs + i;
+	hit = cs && csz >= sizeof(osym) ?
+	              (const char *)memmem(cs, csz, osym, sizeof(osym)) :
+	              NULL;
 	tx = hit ? (const uint32_t *)main_sect("__TEXT", "__text", &tsz) :
 	           NULL;
 	for (i = 0; tx && i + 6 <= tsz / 4; i++) {
