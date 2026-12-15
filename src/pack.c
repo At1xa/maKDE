@@ -1,6 +1,7 @@
-/* Pack runtime files into a deterministic zlib-compressed bundle. */
+/* Pack runtime files into a deterministic LZFSE-compressed bundle. */
 #define _DARWIN_C_SOURCE
 #include <CommonCrypto/CommonDigest.h>
+#include <compression.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -10,7 +11,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <zlib.h>
 #include "bundle.h"
 #include "digest.h"
 #include "util.h"
@@ -66,8 +66,7 @@ main(int ac, char **av)
 	unsigned char eh[MK4B_ENT], *out, *buf;
 	char h[65];
 	const char *p;
-	uLong cl;
-	size_t i, kp = 0, pl, sz;
+	size_t i, kp = 0, pl, sz, cap, cl;
 	FILE *f;
 	I(ac < 3, return fputs("usage: mkd-pack OUTPUT PATH...\n", stderr),
 	  2);
@@ -97,14 +96,14 @@ main(int ac, char **av)
 		mkd_sb_add(&raw, buf, sz);
 		free(buf);
 	}
-	D(!raw.len || raw.len > (uint64_t)ULONG_MAX,
-	  "invalid bundle payload size");
+	D(!raw.len || raw.len > MK4B_MAX, "invalid bundle payload size");
 	mkd_sha256_bytes(raw.data, raw.len, h);
-	cl = compressBound((uLong)raw.len);
-	out = emalloc(52 + (size_t)cl);
-	D(compress2(out + 52, &cl, (const Bytef *)raw.data, (uLong)raw.len,
-	            Z_DEFAULT_COMPRESSION) != Z_OK,
-	  "compress2 failed");
+	cap = raw.len + (raw.len / 8) + 4096;
+	out = emalloc(MK4B_HDR + cap);
+	cl = compression_encode_buffer(out + MK4B_HDR, cap,
+	                               (const uint8_t *)raw.data, raw.len,
+	                               NULL, COMPRESSION_LZFSE);
+	D(!cl, "compression_encode_buffer failed");
 	memcpy(out, "MK4B", 4);
 	putbe(out + 4, 4, MK4B_VER);
 	for (i = 0; i < 32; i++)
@@ -112,7 +111,7 @@ main(int ac, char **av)
 		                             HV(h[2 * i + 1]));
 	putbe(out + 40, 8, raw.len);
 	putbe(out + 48, 4, v.n);
-	D(mkd_write_atomic(av[1], out, 52 + (size_t)cl, 0644) < 0,
+	D(mkd_write_atomic(av[1], out, MK4B_HDR + cl, 0644) < 0,
 	  "write %s:", av[1]);
 	return 0;
 }

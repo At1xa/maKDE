@@ -250,7 +250,7 @@ build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/
 # Front end, root commands after one password, and peak RSS for the run summary.
 MKD_OBJS := build/theme-host.o build/config-host.o build/bundle.o build/diag.o build/mkd-style.o build/report.o build/runtime-ctl.o build/dock-call-host.o build/status-owners.o build/theme-switch.o build/kde-core.o build/cache-publish.o build/util-host.o build/process-host.o
 MKD_DEPS := src/mkd.c src/asset-path.h src/bundle.h src/config.h src/diag.h src/digest.h src/dock/call.h src/mkd-style.h src/report.h src/runtime-ctl.h src/status-owners.h src/theme.h src/theme-switch.h src/util.h src/menubar/skylight-build.h src/panel/process.h $(MKD_OBJS)
-MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
+MKD_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz -lcompression
 build/util-host.o: src/util.c src/util.h | build
 	$(HOST_C99) -c src/util.c -o $@
 build/config-host.o: src/config.c src/config.h src/util.h | build
@@ -396,7 +396,7 @@ ASSETS := build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv \
 assets: $(ASSETS)
 BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
 build/mkd-pack: src/pack.c src/bundle.h src/digest.h build/util-host.o src/util.h | build
-	$(HOST_C99) src/pack.c build/util-host.o -lz -o $@
+	$(HOST_C99) src/pack.c build/util-host.o -lcompression -o $@
 CONFIG_FILES := config/icons.tsv config/menubar.json config/panel.json
 build/mkd.bundle: build/mkd-pack $(BUNDLE_ARTIFACTS) $(CONFIG_FILES) | build
 	./build/mkd-pack $@ $(BUNDLE_ARTIFACTS) config

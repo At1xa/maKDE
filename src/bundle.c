@@ -1,6 +1,7 @@
 /* Self-extracting runtime bundle stored in __DATA,__mkdbundle. */
 #define _DARWIN_C_SOURCE
 #include <CommonCrypto/CommonDigest.h>
+#include <compression.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -13,7 +14,6 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
-#include <zlib.h>
 #include "bundle.h"
 #include "digest.h"
 #include "util.h"
@@ -81,7 +81,8 @@ mkd_bundle_extract(char *out, size_t size)
 	I(!out || !size, return -1);
 	s = getsectiondata(&_mh_execute_header, "__DATA", "__mkdbundle", &sz);
 	I(!s || !sz, return 0);
-	I(sz < 52 || memcmp(s, "MK4B", 4) || MK4B_G32(s + 4) != 1, return -1);
+	I(sz < MK4B_HDR || memcmp(s, "MK4B", 4) || MK4B_G32(s + 4) != MK4B_VER,
+	  return -1);
 	mkd_digest_hex(s + 8, 32, h);
 	rl = MK4B_G64(s + 40);
 	c = MK4B_G32(s + 48);
@@ -106,10 +107,11 @@ mkd_bundle_extract(char *out, size_t size)
 	I(F(rd, "%s/.ready", tg), return -1);
 	I(rok(tg, rd, h), goto done);
 	I(F(st, "%s/.stage.%.16s.%d", ca, h, (int)getpid()) ||
-	          F(sr, "%s/.ready", st) || !(raw = malloc(rl)),
+	          F(sr, "%s/.ready", st) || !(raw = malloc(rl + 1)),
 	  return -1);
-	dl = rl;
-	rc = uncompress(raw, &dl, s + 52, sz - 52) != Z_OK || dl != rl;
+	dl = compression_decode_buffer(raw, rl + 1, s + MK4B_HDR,
+	                               sz - MK4B_HDR, NULL, COMPRESSION_LZFSE);
+	rc = dl != rl;
 	W(!rc, mkd_sha256_bytes(raw, rl, g));
 	rc = rc || !S(g, h) || walk(raw, rl, c, 0) ? -1 : 0;
 	W(!rc,

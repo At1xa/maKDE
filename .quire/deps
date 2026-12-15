@@ -5,6 +5,7 @@ Block.h
 bsm/libbsm.h
 cairo.h
 CommonCrypto/
+compression.h
 copyfile.h
 CoreFoundation/
 CoreGraphics/
@@ -52,5 +53,6 @@ zlib.h
 -framework SkyLight
 -framework UniformTypeIdentifiers
 -lbsm
+-lcompression
 -lobjc
 -lz

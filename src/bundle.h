@@ -1,5 +1,5 @@
 /* Requires limits.h, stddef.h and stdint.h. */
-#define MK4B_VER 1
+#define MK4B_VER 2
 #define MK4B_HDR 52
 #define MK4B_ENT 14
 #define MK4B_MAX (512U * 1024U * 1024U)
