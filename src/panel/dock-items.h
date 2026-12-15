@@ -5,3 +5,4 @@ typedef enum {
 Class mkd_dock_items_class(void);
 id mkd_dock_items_create(void);
 struct CGImage *mkd_isicon_image(id icon, double pt, double scale);
+void mkd_dock_items_trim_caches(void);

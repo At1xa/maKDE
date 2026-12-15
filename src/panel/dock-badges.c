@@ -25,7 +25,6 @@ struct badges {
 	struct mkd_weak *weak;
 	struct owner *owns;
 	size_t nown, ocap, gen;
-	int serving;
 	MkdDockBadgesChangedFn changed;
 	MkdDockBadgesDiedFn died;
 	void *changed_ctx, *died_ctx;
@@ -90,15 +89,8 @@ badges_async(struct badges *s, size_t gen, void (^fn)(struct badges *))
 static void
 on_srv_event(const char *ev, void *ctx)
 {
-	struct badges *s = ctx;
-
-	if (strcmp(ev, "serving"))
-		return;
-	badges_async(s, __atomic_load_n(&s->gen, __ATOMIC_ACQUIRE),
-	             ^(struct badges *b) {
-		       if (b)
-			       b->serving = 1;
-		     });
+	(void)ev;
+	(void)ctx;
 }
 
 static void
@@ -177,7 +169,6 @@ stop_run(struct badges *s, int sync)
 	s->srv = NULL;
 	if (srv)
 		mkd_dock_server_stop(srv);
-	s->serving = 0;
 	if (sync)
 		publish(s, 1);
 }
@@ -263,7 +254,6 @@ mkd_dock_badges_start(id o, id *error)
 		return 1;
 	if (!s->svc || !s->weak)
 		goto err_out;
-	s->serving = 0;
 	__atomic_add_fetch(&s->gen, 1, __ATOMIC_RELEASE);
 	if ((s->srv = mkd_dock_server_start(s->svc, on_srv_event,
 	                                     on_srv_badge, s, &err)))

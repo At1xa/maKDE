@@ -30,12 +30,13 @@
 #include "../objc.h"
 #include "app-windows.h"
 #include "dock-items.h"
+#include "dock-menu-icons.h"
 #include "dock-options.h"
+#include "dock-recent.h"
 #include "exit-wait.h"
 #include "window-spaces.h"
 
-extern id NSHomeDirectory(void),
-	NSFileTypeForHFSTypeCode(uint32_t), NSLocalizedDescriptionKey,
+extern id NSHomeDirectory(void), NSLocalizedDescriptionKey,
 	NSWorkspaceApplicationKey, NSWorkspaceDidLaunchApplicationNotification,
 	NSWorkspaceDidTerminateApplicationNotification,
 	NSWorkspaceDidActivateApplicationNotification,
@@ -44,14 +45,10 @@ extern id NSHomeDirectory(void),
 	NSWorkspaceDidUnhideApplicationNotification,
 	NSWorkspaceActiveSpaceDidChangeNotification,
 	NSApplicationDidChangeScreenParametersNotification;
-extern const double NSFontWeightBold;
 
 typedef void (^ChangeHandler)(id, unsigned long);
 typedef void (^ErrorHandler)(id);
 
-#define MENU_ICON_PT 16
-#define RECENT_CACHE_CAP 32
-#define ICON_CACHE_CAP 64
 #define MAX_WINDOWS 64
 #define MAX_SPACE_CHOICES 16
 
@@ -97,14 +94,6 @@ enum {
 	WINDOWS_ON_OTHER_SPACE
 };
 
-/* The sources cached_icon renders a menu image from. */
-enum {
-	ICON_PATH,
-	ICON_FILE,
-	ICON_HFS_TYPE,
-	ICON_DATA
-};
-
 /* Error codes of performAction:item:completion:. */
 enum {
 	PERFORM_UNAVAILABLE = 1,
@@ -130,6 +119,8 @@ struct dock_items {
 	/* Normalized tile URL -> bookmark data from the Dock preferences. */
 	id bookmarks;
 	id prefs;
+	id cached_pref_apps;
+	id cached_pref_others;
 	/* Process identifier -> badge text. */
 	id badges;
 	CFArrayRef cached_spaces;
@@ -148,7 +139,6 @@ struct dock_items {
 
 static void publish_items(id self);
 static void schedule_publish(id self);
-static void login_refresh_async(void);
 static void items_perform_action(id self, SEL cmd, MKDDockAction action,
                                  id ident, ErrorHandler done);
 
@@ -242,10 +232,7 @@ url_from_string(id s)
 static inline id
 resolve_bookmark(id data)
 {
-	if (!mkd_kind(data, "NSData"))
-		return 0;
-	return mkd_ar((id)CFURLCreateByResolvingBookmarkData(
-		0, (CFDataRef)data, 0x300UL, 0, 0, 0, 0));
+	return mkd_dock_resolve_bookmark(data);
 }
 
 /* Replace array[i] with value and drop the caller's reference to it. */
@@ -1417,385 +1404,6 @@ fire_observer(mkd_wbox w, const char *tag, void (^fn)(id))
 	CFRelease(o);
 }
 
-static size_t
-menu_source_best_index(CGImageSourceRef src, size_t want)
-{
-	size_t n = CGImageSourceGetCount(src), i, best = 0;
-	size_t best_ge = SIZE_MAX, best_lt = 0, best_ge_i = 0, best_lt_i = 0;
-
-	if (n <= 1)
-		return 0;
-	for (i = 0; i < n; i++) {
-		CFDictionaryRef p =
-			CGImageSourceCopyPropertiesAtIndex(src, i, 0);
-		CFNumberRef nw, nh;
-		int iw = 0, ih = 0;
-		size_t side;
-
-		if (!p)
-			continue;
-		nw = CFDictionaryGetValue(p, kCGImagePropertyPixelWidth);
-		nh = CFDictionaryGetValue(p, kCGImagePropertyPixelHeight);
-		if (nw)
-			CFNumberGetValue(nw, kCFNumberIntType, &iw);
-		if (nh)
-			CFNumberGetValue(nh, kCFNumberIntType, &ih);
-		CFRelease(p);
-		if (iw <= 0 || ih <= 0)
-			continue;
-		side = (size_t)(iw > ih ? iw : ih);
-		if (side >= want && side < best_ge) {
-			best_ge = side;
-			best_ge_i = i;
-		} else if (side < want && side > best_lt) {
-			best_lt = side;
-			best_lt_i = i;
-		}
-	}
-	if (best_ge != SIZE_MAX)
-		best = best_ge_i;
-	else if (best_lt > 0)
-		best = best_lt_i;
-	return best;
-}
-
-/* The smallest representation covering a 16 pt icon at 2x, decoded whole
- * rather than through ImageIO's subsampling thumbnail path. */
-static CGImageRef
-menu_source_image(CGImageSourceRef src)
-{
-	CGImageRef cg;
-
-	if (!src)
-		return 0;
-	cg = CGImageSourceCreateImageAtIndex(
-		src, menu_source_best_index(src, MENU_ICON_PT * 2), 0);
-	CFRelease(src);
-	return cg;
-}
-
-static CGContextRef
-menu_bitmap_context(size_t w, size_t h)
-{
-	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	CGContextRef ctx;
-
-	if (!cs)
-		return 0;
-	ctx = CGBitmapContextCreate(
-		0, w, h, 8, w * 4, cs,
-		(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-	CGColorSpaceRelease(cs);
-	return ctx;
-}
-
-/* Dock sub_10003dfc8: set size and scale on a descriptor, prepare it,
- * take imageForImageDescriptor:'s CGImage, and skip placeholders. */
-CGImageRef
-mkd_isicon_image(id icon, double pt, double sc)
-{
-	Class dc = objc_getClass("ISImageDescriptor");
-	id desc, img;
-	CGImageRef raw, cg = 0;
-
-	if (!icon || !dc || !(desc = MID(MID((id)dc, "alloc"), "init")))
-		return 0;
-	MV1(desc, "setSize:", CGSize, CGSizeMake(pt, pt));
-	MV1(desc, "setScale:", CGFloat, sc);
-	MV1(icon, "prepareImagesForImageDescriptors:", id,
-	    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, desc));
-	img = MSG1(id, icon, "imageForImageDescriptor:", id, desc);
-	if (img && !MB(img, "placeholder") &&
-	    (raw = MSG(CGImageRef, img, "CGImage")))
-		cg = CGImageRetain(raw);
-	CFRelease(desc);
-	return cg;
-}
-
-/* Dock block 0x10000da48 on a (pt * sc)-pixel square bitmap: copy
- * compositing, CTM scaled by sc, the image drawn into {0, 0, pt, pt}.
- * Images that are not square keep their aspect centred in that square. */
-static CGImageRef
-menu_render(CGImageRef cg, id ns, double pt, double sc)
-{
-	size_t px = (size_t)(pt * sc);
-	CGRect r = CGRectMake(0, 0, pt, pt);
-	CGContextRef ctx;
-	CGImageRef out;
-	CGSize sz;
-	double f;
-	id gc;
-
-	if ((!cg && !ns) || !px || !(ctx = menu_bitmap_context(px, px)))
-		return 0;
-	sz = cg ? CGSizeMake(CGImageGetWidth(cg), CGImageGetHeight(cg)) :
-	          MSG(CGSize, ns, "size");
-	if (sz.width > 0 && sz.height > 0 && sz.width != sz.height) {
-		f = pt / fmax(sz.width, sz.height);
-		r = CGRectMake((pt - sz.width * f) / 2,
-		               (pt - sz.height * f) / 2, sz.width * f,
-		               sz.height * f);
-	}
-	CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-	CGContextScaleCTM(ctx, sc, sc);
-	if (cg) {
-		CGContextDrawImage(ctx, r, cg);
-	} else {
-		gc = CLS("NSGraphicsContext");
-		MV(gc, "saveGraphicsState");
-		MV1(gc, "setCurrentContext:", id,
-		    MSG2(id, gc, "graphicsContextWithCGContext:flipped:",
-		         CGContextRef, ctx, BOOL, NO));
-		MSG4(void, ns,
-		     "drawInRect:fromRect:operation:fraction:", CGRect, r,
-		     CGRect, CGRectZero, size_t, 1, CGFloat, 1.0);
-		MV(gc, "restoreGraphicsState");
-	}
-	out = CGBitmapContextCreateImage(ctx);
-	CGContextRelease(ctx);
-	return out;
-}
-
-/* A 16 pt NSImage holding one exact bitmap per scale, 1x and 2x, the way
- * ECSizedIconImageCache keeps one render per size and scale factor. */
-static id
-menu_image(id icon, CGImageRef cg, id ns)
-{
-	static const double scs[2] = { 1, 2 };
-	CGSize sz = CGSizeMake(MENU_ICON_PT, MENU_ICON_PT);
-	CGImageRef src, out;
-	id img = 0, rep;
-	size_t i;
-
-	for (i = 0; i < 2; i++) {
-		if (icon)
-			src = mkd_isicon_image(icon, MENU_ICON_PT, scs[i]);
-		else if (cg)
-			src = CGImageRetain(cg);
-		else
-			src = 0;
-		out = menu_render(src, src ? 0 : ns, MENU_ICON_PT, scs[i]);
-		if (src)
-			CGImageRelease(src);
-		if (!out)
-			continue;
-		if (!img)
-			img = MSG1(id, MID(CLS("NSImage"), "alloc"),
-			           "initWithSize:", CGSize, sz);
-		rep = MSG1(id, MID(CLS("NSBitmapImageRep"), "alloc"),
-		           "initWithCGImage:", CGImageRef, out);
-		CGImageRelease(out);
-		MV1(rep, "setSize:", CGSize, sz);
-		MV1(img, "addRepresentation:", id, rep);
-		CFRelease(rep);
-	}
-	return img;
-}
-
-static id
-menu_file_image(id path)
-{
-	Class ic = objc_getClass("ISIcon");
-	id u = path ? MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, path) : 0;
-	id icon = ic && u ? MSG1(id, MID((id)ic, "alloc"), "initWithURL:", id,
-	                         u) :
-	                    0;
-	id img = menu_image(
-		icon, 0,
-		icon || !path ? 0 :
-				MSG1(id, mkd_ws(), "iconForFile:", id, path));
-
-	if (icon)
-		CFRelease(icon);
-	return img;
-}
-
-static id
-menu_hfs_image(uint32_t hfs)
-{
-	Class ic = objc_getClass("ISIcon");
-	char tag[5];
-	id ut, tid, icon = 0, type, fallback, img;
-	int k;
-
-	for (k = 0; k < 4; k++)
-		tag[k] = (char)((hfs >> (24 - 8 * k)) & 0xff);
-	tag[4] = 0;
-	for (k = 0; k < 4; k++) {
-		if ((unsigned char)tag[k] < 0x20 ||
-		    (unsigned char)tag[k] >= 0x7f)
-			break;
-	}
-	if (ic && k == 4 && CLS("UTType")) {
-		ut = MSG3(id, CLS("UTType"),
-		          "typeWithTag:tagClass:conformingToType:", id,
-		          STR(tag), id, STR("com.apple.ostype"), id, 0);
-		if (ut && !MB(ut, "isDynamic") &&
-		    (tid = MID(ut, "identifier")))
-			icon = MSG1(id, MID((id)ic, "alloc"),
-			            "initWithType:", id, tid);
-	}
-	fallback = 0;
-	if (!icon && (type = NSFileTypeForHFSTypeCode(hfs)))
-		fallback = MSG1(id, mkd_ws(), "iconForFileType:", id, type);
-	img = menu_image(icon, 0, fallback);
-	if (icon)
-		CFRelease(icon);
-	return img;
-}
-
-/* Image data or file: decoded whole, else drawn by NSImage (ns is +1). */
-static id
-menu_decoded_image(CGImageSourceRef src, id ns)
-{
-	CGImageRef cg = menu_source_image(src);
-	id img;
-
-	if (cg) {
-		img = menu_image(0, cg, 0);
-		CGImageRelease(cg);
-		if (ns)
-			CFRelease(ns);
-		return img;
-	}
-	if (!ns)
-		return 0;
-	img = menu_image(0, 0, ns);
-	CFRelease(ns);
-	return img;
-}
-
-static id
-menu_data_image(id data)
-{
-	return menu_decoded_image(
-		CGImageSourceCreateWithData((CFDataRef)data, 0),
-		MSG1(id, MID(CLS("NSImage"), "alloc"), "initWithData:", id,
-		     data));
-}
-
-static id
-menu_path_image(id path)
-{
-	const char *p = mkd_fsrep(path);
-	CFURLRef url =
-		p && *p ? CFURLCreateFromFileSystemRepresentation(
-				  0, (const UInt8 *)p, (CFIndex)strlen(p), 0) :
-			  0;
-	CGImageSourceRef src = url ? CGImageSourceCreateWithURL(url, 0) : 0;
-	id img;
-
-	if (url)
-		CFRelease(url);
-	if ((img = menu_decoded_image(
-		     src, MSG1(id, MID(CLS("NSImage"), "alloc"),
-		               "initWithContentsOfFile:", id, path))))
-		return img;
-	return MSG1(BOOL, MC("NSFileManager", "defaultManager"),
-	            "fileExistsAtPath:", id, path) ?
-	               menu_file_image(path) :
-	               0;
-}
-
-struct icon_entry {
-	int kind;
-	uint32_t hfs;
-	uint64_t hash;
-	size_t len;
-	id path, img;
-};
-
-static int
-icon_entry_matches(const struct icon_entry *e, int kind, uint32_t hfs,
-                   uint64_t hash, size_t len, id obj)
-{
-	if (e->kind != kind)
-		return 0;
-	if (kind == ICON_HFS_TYPE)
-		return e->hfs == hfs;
-	if (kind == ICON_DATA)
-		return e->hash == hash && e->len == len;
-	return mkd_eq(e->path, obj);
-}
-
-static id
-render_icon(int kind, uint32_t hfs, id obj)
-{
-	if (kind == ICON_HFS_TYPE)
-		return menu_hfs_image(hfs);
-	if (kind == ICON_DATA)
-		return menu_data_image(obj);
-	if (kind == ICON_PATH)
-		return menu_path_image(obj);
-	return menu_file_image(obj);
-}
-
-/* A menu image for a path, a file's icon, an HFS type or image data, kept
- * in a small LRU keyed by path, type code or an FNV-1a hash of the data. */
-static id
-cached_icon(int kind, uint32_t hfs, id obj)
-{
-	static struct icon_entry lru[ICON_CACHE_CAP];
-	static size_t count;
-	struct icon_entry tmp;
-	uint64_t hash = 14695981039346656037ULL;
-	size_t len = 0, i;
-	const unsigned char *bytes;
-	id img = 0, path;
-	void *pool;
-
-	if (kind == ICON_DATA) {
-		bytes = MSG(const unsigned char *, obj, "bytes");
-		if (!bytes || !(len = mkd_length(obj)))
-			return 0;
-		for (i = 0; i < len; i++)
-			hash = (hash ^ bytes[i]) * 1099511628211ULL;
-	} else if (kind < ICON_HFS_TYPE && !obj) {
-		return 0;
-	}
-	for (i = count; i-- > 0;) {
-		if (!icon_entry_matches(&lru[i], kind, hfs, hash, len, obj))
-			continue;
-		img = lru[i].img;
-		mkd_lru_promote(lru, sizeof(tmp), count, i, &tmp);
-		return img;
-	}
-	pool = objc_autoreleasePoolPush();
-	img = render_icon(kind, hfs, obj);
-	objc_autoreleasePoolPop(pool);
-	if (!img)
-		return 0;
-	if (count == ICON_CACHE_CAP) {
-		mkd_rel(lru[0].path);
-		mkd_rel(lru[0].img);
-		mkd_lru_shift(lru, sizeof(*lru), ICON_CACHE_CAP);
-		count--;
-	}
-	path = 0;
-	if (kind < ICON_HFS_TYPE)
-		path = mkd_copy(obj);
-	tmp = (struct icon_entry){ kind, hfs, hash, len, path, img };
-	lru[count++] = tmp;
-	return img;
-}
-
-static void
-set_item_image(id item, id img)
-{
-	static int checked, has_visibility;
-
-	if (!img)
-		return;
-	MV1(item, "setImage:", id, img);
-	if (!checked) {
-		checked = 1;
-		has_visibility =
-			mkd_responds(item, "setPreferredImageVisibility:");
-	}
-	if (has_visibility)
-		MV1(item, "setPreferredImageVisibility:", long, 1);
-}
-
 static void
 remove_observer(id center, id *slot)
 {
@@ -1818,42 +1426,16 @@ open_url_ws(int is_app, id url, id cfg, void (^cb)(id, id))
 {
 	MSG3_SEL(void, mkd_ws(),
 	         is_app ? MKD_SEL("openApplicationAtURL:configuration:"
-	                           "completionHandler:") :
+	                          "completionHandler:") :
 	                  MKD_SEL("openURL:configuration:completionHandler:"),
 	         id, url, id, cfg, void (^)(id, id), cb);
-}
-
-/* The mixed-state mark of a window item: a diamond for minimized, a small
- * bold dot for edited. */
-static id
-mark_image(int edited)
-{
-	static id cache[2];
-	id img, cfg, sized;
-
-	if (cache[edited])
-		return cache[edited];
-	img = MSG2(id, CLS("NSImage"),
-	           "imageWithSystemSymbolName:accessibilityDescription:", id,
-	           STR(edited ? "circle.fill" : "diamond.fill"), id,
-	           STR(edited ? "Edited" : "Minimized"));
-	if (img && edited && CLS("NSImageSymbolConfiguration") &&
-	    (cfg = MSG2(id, CLS("NSImageSymbolConfiguration"),
-	                "configurationWithPointSize:weight:", double, 6.0,
-	                double, NSFontWeightBold)) &&
-	    (sized = MSG1(id, img, "imageWithSymbolConfiguration:", id, cfg)))
-		img = sized;
-	if (!img)
-		return 0;
-	mkd_assign(&cache[edited], img);
-	return cache[edited];
 }
 
 static void
 set_mixed_mark(id item, int edited)
 {
 	MV1(item, "setState:", long, -1L);
-	MV1(item, "setMixedStateImage:", id, mark_image(edited));
+	MV1(item, "setMixedStateImage:", id, mkd_dock_mark_image(edited));
 }
 
 static id
@@ -2241,6 +1823,8 @@ stop_observing(id self, int full)
 		s->started = s->pending = 0;
 		s->epoch++;
 		mkd_assign(&s->prefs, 0);
+		mkd_assign(&s->cached_pref_apps, 0);
+		mkd_assign(&s->cached_pref_others, 0);
 		mkd_assign(&s->bookmarks, 0);
 	}
 	if (s->workspace_observers) {
@@ -2323,7 +1907,7 @@ start_observing(id self)
 	mkd_assign(&s->pref_path,
 	            mkd_path_join(dir, "com.apple.dock.plist"));
 	watch_prefs_vnode(self);
-	login_refresh_async();
+	mkd_dock_login_refresh_async();
 	MV(self, "refresh");
 }
 
@@ -2341,7 +1925,7 @@ items_init(id self, SEL cmd)
 	s->weak = mkd_wbox_new(self);
 	if (!login_loaded) {
 		login_loaded = 1;
-		login_refresh_async();
+		mkd_dock_login_refresh_async();
 	}
 	return self;
 }
@@ -2412,14 +1996,16 @@ static void
 items_dealloc(id self, SEL cmd)
 {
 	struct dock_items *s = dock_items_data(self);
-	id *fields[7] = { &s->items,       &s->pref_path, &s->pref_dir_path,
-	                  &s->subscribers, &s->bookmarks, &s->prefs,
-	                  &s->badges };
-	int i;
-
 	stop_observing(self, 0);
-	for (i = 0; i < 7; i++)
-		mkd_assign(fields[i], 0);
+	mkd_assign(&s->items, 0);
+	mkd_assign(&s->pref_path, 0);
+	mkd_assign(&s->pref_dir_path, 0);
+	mkd_assign(&s->subscribers, 0);
+	mkd_assign(&s->bookmarks, 0);
+	mkd_assign(&s->prefs, 0);
+	mkd_assign(&s->cached_pref_apps, 0);
+	mkd_assign(&s->cached_pref_others, 0);
+	mkd_assign(&s->badges, 0);
 	if (s->cached_spaces)
 		CFRelease(s->cached_spaces);
 	s->cached_spaces = 0;
@@ -2494,6 +2080,42 @@ merge_running_app(struct dock_items *s, id items, id by_url, id app)
 		mkd_put(it, "badge", badge);
 }
 
+static void
+merge_cached_tiles(id items, id by_url, id cached, int merge_existing)
+{
+	static const char *const options[4] = { "arrangement", "displayas",
+	                                        "showas",
+	                                        "preferreditemsize" };
+	size_t i, j, n = mkd_count(cached);
+
+	for (i = 0; i < n; i++) {
+		id src = mkd_at(cached, i);
+		id url = mkd_get(src, "url");
+		id existing =
+			merge_existing && url ?
+				MSG1(id, by_url, "objectForKey:", id, url) :
+				0;
+		id copy;
+
+		if (existing) {
+			if (mkd_flag(mkd_get(src, "persistent")))
+				mkd_put(existing, "persistent",
+				        mkd_boolean(1));
+			for (j = 0; j < 4; j++) {
+				id v = mkd_get_string(src, options[j]);
+				if (mkd_kind(v, "NSNumber"))
+					mkd_put(existing, options[j], v);
+			}
+			continue;
+		}
+		copy = mkd_ar(MID(src, "mutableCopy"));
+		mkd_put(copy, "pids", mkd_arr());
+		if (url)
+			mkd_set(by_url, url, copy);
+		mkd_add(items, copy);
+	}
+}
+
 /* Finder, the kept and recent applications, running applications, then
  * the right side of the Dock. */
 static id
@@ -2504,39 +2126,49 @@ items_snapshot(id self, SEL cmd)
 	size_t i, n;
 
 	(void)cmd;
-	if (s->prefs_dirty || !s->prefs) {
+	if (s->prefs_dirty || !s->prefs || !s->cached_pref_apps) {
+		id app_by_url = mkd_dict();
+		id other_by_url = mkd_dict();
+		id apps_cache = mkd_arr();
+		id others_cache = mkd_arr();
+
 		mkd_assign(&s->prefs, MID(self, "readPreferences"));
 		s->prefs_dirty = 0;
+		if (!s->bookmarks)
+			s->bookmarks = MC("NSMutableDictionary", "new");
+		MV(s->bookmarks, "removeAllObjects");
+		insert_item(apps_cache, app_by_url,
+		            normalized_url_string(
+				    STR("file:///System/Library/CoreServices/"
+				        "Finder.app/")),
+		            "application", STR("Finder"),
+		            STR("com.apple.finder"), 1, 0, STR("finder"));
+		merge_tile_rows(
+			apps_cache, app_by_url, s->bookmarks,
+			array_or_empty(mkd_get(s->prefs, "persistent-apps")),
+			0, 1, 0, STR("persistent-apps"));
+		v = mkd_get(s->prefs, "show-recents");
+		if (!mkd_kind(v, "NSNumber") || mkd_flag(v))
+			merge_tile_rows(apps_cache, app_by_url, s->bookmarks,
+			                array_or_empty(mkd_get(s->prefs,
+			                                       "recent-apps")),
+			                0, 0, 1, STR("recent-apps"));
+		merge_tile_rows(
+			others_cache, other_by_url, s->bookmarks,
+			array_or_empty(mkd_get(s->prefs, "persistent-others")),
+			1, 1, 0, STR("other"));
+		mkd_assign(&s->cached_pref_apps, apps_cache);
+		mkd_assign(&s->cached_pref_others, others_cache);
 	}
-	if (!s->bookmarks)
-		s->bookmarks = MC("NSMutableDictionary", "new");
-	MV(s->bookmarks, "removeAllObjects");
 	apps = MID(self, "runningApplications");
 	items = mkd_arr();
 	by_url = mkd_dict();
-	insert_item(
-		items, by_url,
-		normalized_url_string(STR(
-			"file:///System/Library/CoreServices/Finder.app/")),
-		"application", STR("Finder"), STR("com.apple.finder"), 1, 0,
-		STR("finder"));
-	merge_tile_rows(items, by_url, s->bookmarks,
-	                array_or_empty(mkd_get(s->prefs, "persistent-apps")),
-	                0, 1, 0, STR("persistent-apps"));
-	v = mkd_get(s->prefs, "show-recents");
-	if (!mkd_kind(v, "NSNumber") || mkd_flag(v))
-		merge_tile_rows(
-			items, by_url, s->bookmarks,
-			array_or_empty(mkd_get(s->prefs, "recent-apps")), 0,
-			0, 1, STR("recent-apps"));
+	merge_cached_tiles(items, by_url, s->cached_pref_apps, 0);
 	n = mkd_count(apps);
 	for (i = 0; i < n; i++)
 		merge_running_app(s, items, by_url,
 		                  dictionary_or_empty(mkd_at(apps, i)));
-	merge_tile_rows(
-		items, by_url, s->bookmarks,
-		array_or_empty(mkd_get(s->prefs, "persistent-others")), 1, 1,
-		0, STR("other"));
+	merge_cached_tiles(items, by_url, s->cached_pref_others, 1);
 	return items;
 }
 
@@ -2607,433 +2239,28 @@ items_fallback_windows(id self, SEL cmd, pid_t pid, BOOL active)
 	return list;
 }
 
-/* A parsed recent-documents list, valid while its file is unchanged. */
-struct recent_entry {
-	id bundle;
-	int version;
-	ino_t ino;
-	off_t size;
-	struct timespec mtime;
-	id urls, names;
-};
-
-static struct recent_entry recent_cache[RECENT_CACHE_CAP];
-static size_t recent_cache_count;
-
-static void
-recent_cache_drop(size_t i)
+void
+mkd_dock_items_trim_caches(void)
 {
-	mkd_rel(recent_cache[i].bundle);
-	mkd_rel(recent_cache[i].urls);
-	mkd_rel(recent_cache[i].names);
-	mkd_lru_shift(&recent_cache[i], sizeof(*recent_cache),
-	               recent_cache_count - i);
-	recent_cache_count--;
-}
-
-/* The display names cached with the URL list urls, or nil. */
-static id
-recent_cached_names(id urls)
-{
-	size_t i;
-
-	for (i = recent_cache_count; i-- > 0;) {
-		if (recent_cache[i].urls == urls)
-			return recent_cache[i].names;
-	}
-	return 0;
-}
-
-/* Find bundle's .sfl4 or .sfl3 recent-documents file; its version or 0. */
-static int
-recent_documents_file(id bundle, char *path, size_t size, struct stat *st)
-{
-	int version;
-
-	for (version = 4; version >= 3; version--) {
-		if (snprintf(path, size,
-		             "%s/Library/Application Support/"
-		             "com.apple.sharedfilelist/"
-		             "com.apple.LSSharedFileList."
-		             "ApplicationRecentDocuments/%s.sfl%d",
-		             mkd_fsrep(NSHomeDirectory()), mkd_utf8(bundle),
-		             version) < (int)size &&
-		    !stat(path, st))
-			return version;
-	}
-	return 0;
-}
-
-static int
-recent_entry_is_current(const struct recent_entry *e, int version,
-                        const struct stat *st, id bundle)
-{
-	return e->version == version && e->ino == st->st_ino &&
-	       e->size == st->st_size &&
-	       e->mtime.tv_sec == st->st_mtimespec.tv_sec &&
-	       e->mtime.tv_nsec == st->st_mtimespec.tv_nsec &&
-	       mkd_eq(e->bundle, bundle);
-}
-
-static id
-recent_archive_classes(void)
-{
-	static id classes;
-	const char *name =
-		"NSDictionary\0NSArray\0NSString\0NSData\0NSNumber\0NSUUID";
-	int i;
-
-	if (classes)
-		return classes;
-	classes = MC("NSMutableSet", "new");
-	for (i = 0; i < 6; i++) {
-		if (CLS(name))
-			mkd_add(classes, CLS(name));
-		name += strlen(name) + 1;
-	}
-	return classes;
-}
-
-/* Add the first ten visible, existing file URLs of an archived
- * recent-documents list to urls and their display names to names. */
-static void
-read_recent_items(id items, id urls, id names)
-{
-	id fm = MC("NSFileManager", "defaultManager"), it, visibility, url,
-	   path;
-	size_t i, n = mkd_count(items);
-
-	for (i = 0; i < n && mkd_count(urls) < 10; i++) {
-		it = mkd_at(items, i);
-		if (!mkd_kind(it, "NSDictionary"))
-			continue;
-		visibility = mkd_get(it, "visibility");
-		if (visibility && MSG(int, visibility, "intValue"))
-			continue;
-		url = resolve_bookmark(mkd_get(it, "Bookmark"));
-		if (!url || !MB(url, "isFileURL"))
-			continue;
-		path = MID(url, "path");
-		if (!path || !MSG1(BOOL, fm, "fileExistsAtPath:", id, path))
-			continue;
-		mkd_add(urls, url);
-		mkd_add(names, MSG1(id, fm, "displayNameAtPath:", id, path));
-	}
+	mkd_dock_menu_icons_trim();
+	mkd_dock_recent_trim();
 }
 
 static id
 items_recent_documents(id self, SEL cmd, id bundle)
 {
-	char path[PATH_MAX];
-	id lower, data, root, items, urls, names, out;
-	struct recent_entry *e, tmp;
-	struct stat st;
-	int version;
-	size_t i;
-
 	(void)self;
 	(void)cmd;
-	if (!mkd_length(bundle))
-		return MC("NSArray", "array");
-	lower = MID(bundle, "lowercaseString");
-	version = recent_documents_file(lower, path, sizeof(path), &st);
-	if (!version)
-		return MC("NSArray", "array");
-	for (i = recent_cache_count; i-- > 0;) {
-		e = &recent_cache[i];
-		if (!recent_entry_is_current(e, version, &st, lower))
-			continue;
-		out = e->urls;
-		mkd_lru_promote(recent_cache, sizeof(tmp), recent_cache_count,
-		                 i, &tmp);
-		return out;
-	}
-	if (!(data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id,
-	                  STR(path))))
-		return MC("NSArray", "array");
-	root = MSG3(id, CLS("NSKeyedUnarchiver"),
-	            "unarchivedObjectOfClasses:fromData:error:", id,
-	            recent_archive_classes(), id, data, id *, 0);
-	if (!mkd_kind(root, "NSDictionary"))
-		return MC("NSArray", "array");
-	items = mkd_get(root, "items");
-	if (!mkd_kind(items, "NSArray"))
-		return MC("NSArray", "array");
-	urls = mkd_arr();
-	names = mkd_arr();
-	read_recent_items(items, urls, names);
-	for (i = 0; i < recent_cache_count; i++) {
-		if (mkd_eq(recent_cache[i].bundle, lower)) {
-			recent_cache_drop(i);
-			break;
-		}
-	}
-	if (recent_cache_count == RECENT_CACHE_CAP)
-		recent_cache_drop(0);
-	recent_cache[recent_cache_count++] = (struct recent_entry){
-		mkd_copy(lower), version,         st.st_ino,       st.st_size,
-		st.st_mtimespec,  mkd_copy(urls), mkd_copy(names)
-	};
-	return recent_cache[recent_cache_count - 1].urls;
-}
-
-/* A Dock tile plug-in's principal class, when it is one. */
-static Class
-plugin_class(id bundle, id name)
-{
-	id base, url, plugin;
-	Class type;
-	Protocol *proto;
-
-	base = MID(bundle, "builtInPlugInsURL");
-	url = 0;
-	if (base)
-		url = MSG1(id, base, "URLByAppendingPathComponent:", id, name);
-	plugin = 0;
-	if (url)
-		plugin = MSG1(id, CLS("NSBundle"), "bundleWithURL:", id, url);
-	if (!plugin || !MB(plugin, "load"))
-		return Nil;
-	type = MSG(Class, plugin, "principalClass");
-	if (!type)
-		return Nil;
-	proto = objc_getProtocol("NSDockTilePlugIn");
-	if (proto && !class_conformsToProtocol(type, proto))
-		return Nil;
-	if (!proto &&
-	    !class_getInstanceMethod(type, sel_registerName("setDockTile:")))
-		return Nil;
-	return type;
-}
-
-/* Copy the dock menu items of app's tile plug-in into items, loading the
- * plug-in once per app path. */
-static void
-load_plugin_items(CFMutableDictionaryRef plugins, id bundle, id app, id name,
-                  id items)
-{
-	id path = MID(app, "path"), plugin, menu, list, copy;
-	Class type;
-	size_t i, n;
-
-	if (!path)
-		return;
-	if (!(plugin = (id)CFDictionaryGetValue(plugins, path))) {
-		if (!(type = plugin_class(bundle, name)))
-			return;
-		plugin = MID((id)type, "new");
-		MV1(plugin, "setDockTile:", id,
-		    MID(MC("NSApplication", "sharedApplication"), "dockTile"));
-		CFDictionarySetValue(plugins, path, plugin);
-		CFRelease(plugin);
-	}
-	menu = 0;
-	if (mkd_responds(plugin, "dockMenu"))
-		menu = MID(plugin, "dockMenu");
-	list = menu ? MID(menu, "itemArray") : 0;
-	n = mkd_count(list);
-	for (i = 0; i < n; i++) {
-		copy = mkd_copy(mkd_at(list, i));
-		mkd_add(items, copy);
-		CFRelease(copy);
-	}
+	return mkd_dock_recent_documents(bundle);
 }
 
 static id
 items_plugin_items(id self, SEL cmd, id app)
 {
-	static CFMutableDictionaryRef plugins;
-	id bundle =
-		app ? MSG1(id, CLS("NSBundle"), "bundleWithURL:", id, app) : 0;
-	id info = bundle ? MID(bundle, "infoDictionary") : 0;
-	id name = info ? mkd_get(info, "NSDockTilePlugIn") : 0;
-	id items;
-
 	(void)self;
 	(void)cmd;
-	if (!mkd_kind(name, "NSString") || !mkd_length(name))
-		return MC("NSArray", "array");
-	if (!plugins)
-		plugins = CFDictionaryCreateMutable(
-			0, 0, &kCFTypeDictionaryKeyCallBacks,
-			&kCFTypeDictionaryValueCallBacks);
-	items = mkd_arr();
-	if (mkd_try_block(
-		    ^{
-		      load_plugin_items(plugins, bundle, app, name, items);
-		    },
-		    0))
-		return MC("NSArray", "array");
-	return items;
+	return mkd_dock_plugin_items(app);
 }
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-/* Login items: a URL set refreshed off the main thread and invalidated by
- * the shared file list's observer. */
-static CFMutableSetRef login_urls;
-static LSSharedFileListRef login_list;
-static int login_ready, login_loading, login_dirty;
-
-static void
-login_changed(LSSharedFileListRef list, void *ctx)
-{
-	(void)list;
-	(void)ctx;
-	login_ready = 0;
-	if (login_loading)
-		login_dirty = 1;
-	else
-		login_refresh_async();
-}
-
-static LSSharedFileListRef
-login_create(void)
-{
-	return LSSharedFileListCreate(0, kLSSharedFileListSessionLoginItems,
-	                              0);
-}
-
-static void
-login_ensure_list(void)
-{
-	if (login_list)
-		return;
-	if (!(login_list = login_create()))
-		return;
-	LSSharedFileListAddObserver(login_list, CFRunLoopGetMain(),
-	                            kCFRunLoopCommonModes, login_changed, 0);
-}
-
-/* Add each login item's URL to dst and return the item for want; the
- * snapshot holding it goes to keep or is released. */
-static LSSharedFileListItemRef
-login_scan(LSSharedFileListRef list, CFMutableSetRef dst, id want,
-           CFArrayRef *keep)
-{
-	UInt32 seed = 0;
-	CFArrayRef items =
-		list ? LSSharedFileListCopySnapshot(list, &seed) : 0;
-	CFIndex i, n = items ? CFArrayGetCount(items) : 0;
-	LSSharedFileListItemRef found = 0, it;
-	CFURLRef url;
-	id standard;
-
-	for (i = 0; i < n && (!want || !found); i++) {
-		it = (void *)CFArrayGetValueAtIndex(items, i);
-		if (!(url = LSSharedFileListItemCopyResolvedURL(it, 3, 0)))
-			continue;
-		standard = MID((id)url, "URLByStandardizingPath");
-		if (dst && standard)
-			CFSetAddValue(dst, (const void *)standard);
-		if (want && mkd_eq(standard, want))
-			found = it;
-		CFRelease(url);
-	}
-	if (keep)
-		*keep = items;
-	else if (items)
-		CFRelease(items);
-	return found;
-}
-
-static CFMutableSetRef
-login_copy_urls_sync(LSSharedFileListRef list)
-{
-	CFMutableSetRef set = 0;
-
-	if (list)
-		set = CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks);
-	if (set)
-		login_scan(list, set, 0, 0);
-	return set;
-}
-
-static void
-login_refresh_async(void)
-{
-	if (login_loading)
-		return;
-	login_loading = 1;
-	login_dirty = 0;
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-	               ^{
-			 void *pool = objc_autoreleasePoolPush();
-			 LSSharedFileListRef list = login_create();
-			 CFMutableSetRef set = login_copy_urls_sync(list);
-
-			 if (list)
-				 CFRelease(list);
-			 objc_autoreleasePoolPop(pool);
-			 dispatch_async(dispatch_get_main_queue(), ^{
-			   login_loading = 0;
-			   login_ensure_list();
-			   if (login_dirty) {
-				   if (set)
-					   CFRelease(set);
-				   login_dirty = 0;
-				   login_ready = 0;
-				   login_refresh_async();
-				   return;
-			   }
-			   if (!set)
-				   return;
-			   if (login_urls)
-				   CFRelease(login_urls);
-			   login_urls = set;
-			   login_ready = 1;
-			 });
-		       });
-}
-
-/* Whether app is a login item; with set, also add it (on) or remove it. */
-static int
-login_item(id app, int set, int on)
-{
-	LSSharedFileListRef list;
-	CFArrayRef items = 0;
-	id want;
-	LSSharedFileListItemRef found, added;
-	CFMutableSetRef urls;
-
-	if (!app)
-		return 0;
-	want = MID(app, "URLByStandardizingPath");
-	if (!set && want) {
-		login_ensure_list();
-		if (!login_ready && login_list &&
-		    (urls = login_copy_urls_sync(login_list))) {
-			if (login_urls)
-				CFRelease(login_urls);
-			login_urls = urls;
-			login_ready = 1;
-		}
-		if (login_ready && login_urls)
-			return CFSetContainsValue(login_urls,
-			                          (const void *)want) != 0;
-	}
-	if (!(list = login_create()))
-		return 0;
-	found = login_scan(list, 0, want, &items);
-	if (set && on && !found &&
-	    (added = LSSharedFileListInsertItemURL(
-		     list, kLSSharedFileListItemLast, 0, 0, (CFURLRef)app, 0,
-		     0))) {
-		CFRelease(added);
-		if (login_urls && want)
-			CFSetAddValue(login_urls, (const void *)want);
-	} else if (set && !on && found) {
-		LSSharedFileListItemRemove(list, found);
-		if (login_urls && want)
-			CFSetRemoveValue(login_urls, (const void *)want);
-	}
-	if (items)
-		CFRelease(items);
-	CFRelease(list);
-	return found != 0;
-}
-
-#pragma clang diagnostic pop
 
 static BOOL
 items_is_pid_unresponsive(id self, SEL cmd, pid_t pid)
@@ -3048,7 +2275,7 @@ items_opens_at_login(id self, SEL cmd, id app)
 {
 	(void)self;
 	(void)cmd;
-	return login_item(app, 0, 0) != 0;
+	return mkd_dock_login_item(app, 0, 0) != 0;
 }
 
 /* +1; cached while observing, until Spaces or screens change. */
@@ -3462,7 +2689,7 @@ items_set_opens_at_login(id self, SEL cmd, BOOL on, id app)
 {
 	(void)self;
 	(void)cmd;
-	login_item(app, 1, on != 0);
+	mkd_dock_login_item(app, 1, on != 0);
 }
 
 /* The item's URL, preferring the one its Dock bookmark resolves to. */
@@ -3687,15 +2914,15 @@ app_entry_icon(id entry)
 	id v = mkd_get(entry, "icon-path");
 
 	if (mkd_kind(v, "NSString") && mkd_length(v))
-		return cached_icon(ICON_PATH, 0, v);
+		return mkd_dock_menu_icon(MKD_DOCK_ICON_PATH, 0, v);
 	v = mkd_get(entry, "system-icon");
 	if (mkd_kind(v, "NSNumber"))
-		return cached_icon(ICON_HFS_TYPE,
-		                   MSG(unsigned int, v, "unsignedIntValue"),
-		                   0);
+		return mkd_dock_menu_icon(
+			MKD_DOCK_ICON_HFS_TYPE,
+			MSG(unsigned int, v, "unsignedIntValue"), 0);
 	v = mkd_get(entry, "flat-icon");
 	if (mkd_kind(v, "NSData"))
-		return cached_icon(ICON_DATA, 0, v);
+		return mkd_dock_menu_icon(MKD_DOCK_ICON_DATA, 0, v);
 	return 0;
 }
 
@@ -3756,7 +2983,7 @@ add_app_items(id self, id entries, id menu, id pid, id ident,
 		set_app_entry_mark(item, entry);
 		v = mkd_get(entry, "icon-enabled");
 		if (!v || mkd_flag(v))
-			set_item_image(item, app_entry_icon(entry));
+			mkd_dock_set_item_image(item, app_entry_icon(entry));
 		v = mkd_get(entry, "dynamic");
 		if (!mkd_kind(v, "NSNumber")) {
 			dynamic = 0;
@@ -3851,8 +3078,9 @@ add_fallback_windows(id self, id menu, id ident, id item, id pid)
 		                  ACTION_FOCUS_WINDOW,
 		                  mkd_flag(mkd_get(w, "active")), target);
 		/* 'gwin', the generic window icon. */
-		set_item_image(entry,
-		               cached_icon(ICON_HFS_TYPE, 0x6777696e, 0));
+		mkd_dock_set_item_image(
+			entry, mkd_dock_menu_icon(MKD_DOCK_ICON_HFS_TYPE,
+			                          0x6777696e, 0));
 		if (mkd_flag(mkd_get(w, "minimized")))
 			set_mixed_mark(entry, 0);
 	}
@@ -3902,7 +3130,7 @@ add_recent_documents(id self, id menu, id ident, id bundle)
 	if (!(n = mkd_count(docs)))
 		return;
 	add_separator(menu);
-	names = recent_cached_names(docs);
+	names = mkd_dock_recent_cached_names(docs);
 	fm = MC("NSFileManager", "defaultManager");
 	for (i = 0; i < n; i++) {
 		doc = mkd_at(docs, i);
@@ -3915,7 +3143,9 @@ add_recent_documents(id self, id menu, id ident, id bundle)
 			title = MSG1(id, fm, "displayNameAtPath:", id, path);
 		entry = add_entry(self, menu, ident, title, ACTION_OPEN_RECENT,
 		                  0, doc);
-		set_item_image(entry, cached_icon(ICON_FILE, 0, path));
+		mkd_dock_set_item_image(
+			entry,
+			mkd_dock_menu_icon(MKD_DOCK_ICON_FILE, 0, path));
 	}
 }
 

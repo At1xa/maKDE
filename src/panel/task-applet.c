@@ -102,8 +102,7 @@ struct task_button {
 	struct badge_colors colors;
 	struct badge badge;
 	CFStringRef badge_cached_label, badge_cached_text;
-	CFLocaleRef badge_locale;
-	CFNumberFormatterRef badge_formatter;
+	uint64_t badge_locale_gen;
 	CGFloat scale;
 	int active, hovered, badge_rendered;
 	size_t pending_modifiers;
@@ -140,7 +139,7 @@ enum {
 	ICON_IMAGE,
 	ICON_DIRECTORY,
 	ICON_URL,
-	ICON_LRU_CAP = 32,
+	ICON_LRU_CAP = 64,
 	ICON_LRU_BYTES = 2 * 1024 * 1024
 };
 
@@ -158,6 +157,9 @@ static Class task_button_type, task_applet_type;
 static ptrdiff_t task_button_offset, task_applet_offset;
 static struct icon_entry icon_cache[ICON_LRU_CAP];
 static size_t icon_cache_count, icon_cache_bytes;
+static CFLocaleRef shared_badge_locale;
+static CFNumberFormatterRef shared_badge_formatter;
+static uint64_t shared_badge_locale_gen;
 
 static inline struct task_button *
 button_data(id button)
@@ -250,10 +252,7 @@ badge_locale_clear(struct task_button *b)
 	b->badge_cached_label = NULL;
 	release_ref(b->badge_cached_text);
 	b->badge_cached_text = NULL;
-	release_ref(b->badge_locale);
-	b->badge_locale = NULL;
-	release_ref(b->badge_formatter);
-	b->badge_formatter = NULL;
+	b->badge_locale_gen = 0;
 }
 
 static void
@@ -592,7 +591,7 @@ task_icon_size(CGRect box)
 
 /* A numeric label in the current locale, capped, else NULL. */
 static CFStringRef
-badge_number_text(struct task_button *b, CFStringRef label)
+badge_number_text(CFStringRef label)
 {
 	char buf[32];
 	const char *digits;
@@ -609,38 +608,39 @@ badge_number_text(struct task_button *b, CFStringRef label)
 		return CFRetain(CFSTR("\xe2\x80\x94"));
 	if (n > 9999)
 		return CFRetain(CFSTR("9,999+"));
-	if (!b->badge_formatter)
-		b->badge_formatter =
-			CFNumberFormatterCreate(0, b->badge_locale, 1);
-	if (!b->badge_formatter)
+	if (!shared_badge_formatter && shared_badge_locale)
+		shared_badge_formatter =
+			CFNumberFormatterCreate(0, shared_badge_locale, 1);
+	if (!shared_badge_formatter)
 		return 0;
 	return CFNumberFormatterCreateStringWithValue(
-		0, b->badge_formatter, kCFNumberLongLongType, &n);
+		0, shared_badge_formatter, kCFNumberLongLongType, &n);
 }
 
-/* The badge value as displayed, cached per label and locale. */
+/* The badge value as displayed, cached per label and shared locale. */
 static CFStringRef
 badge_display_text(struct task_button *b)
 {
 	CFStringRef label = (CFStringRef)b->badge_value, text, saved;
-	CFLocaleRef locale;
 
 	if (!label || !CFStringGetLength(label)) {
 		badge_locale_clear(b);
 		return 0;
 	}
-	if (!(locale = CFLocaleCopyCurrent()))
-		return 0;
-	if (!b->badge_locale || !CFEqual(locale, b->badge_locale)) {
+	if (!shared_badge_locale) {
+		shared_badge_locale = CFLocaleCopyCurrent();
+		if (!shared_badge_locale)
+			return 0;
+		shared_badge_locale_gen++;
+	}
+	if (b->badge_locale_gen != shared_badge_locale_gen) {
 		badge_locale_clear(b);
-		b->badge_locale = locale;
-	} else {
-		CFRelease(locale);
+		b->badge_locale_gen = shared_badge_locale_gen;
 	}
 	if (b->badge_cached_text && b->badge_cached_label &&
 	    CFEqual(b->badge_cached_label, label))
 		return b->badge_cached_text;
-	if (!(text = badge_number_text(b, label)))
+	if (!(text = badge_number_text(label)))
 		text = CFRetain(label);
 	if (!(saved = CFStringCreateCopy(0, label))) {
 		CFRelease(text);
@@ -939,8 +939,19 @@ icon_cache_remove(size_t i)
 	mkd_rel(icon_cache[i].key);
 	CGImageRelease(icon_cache[i].image);
 	mkd_lru_shift(&icon_cache[i], sizeof(*icon_cache),
-	               icon_cache_count - i);
+	              icon_cache_count - i);
 	icon_cache_count--;
+}
+
+void
+mkd_task_applet_trim_caches(void)
+{
+	while (icon_cache_count > 0)
+		icon_cache_remove(icon_cache_count - 1);
+	release_ref(shared_badge_formatter);
+	shared_badge_formatter = NULL;
+	release_ref(shared_badge_locale);
+	shared_badge_locale = NULL;
 }
 
 static void

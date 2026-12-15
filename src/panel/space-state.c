@@ -381,20 +381,22 @@ topo_space_pid(id topo, uint64_t sp)
 	return 0;
 }
 pid_t
-mkd_space_window_owner(id topo, const struct mkd_space_target *tg,
-                        pid_t cand, int *cand_on)
+mkd_space_window_owner(id topo, const struct mkd_space_target *tg, pid_t cand,
+                       int *cand_on)
 {
 	CFArrayRef ids, ws;
 	CFIndex i, n;
 	pid_t top = 0, p;
-	int hit = 0;
+	pid_t seen_pid[32];
+	uint8_t seen_reg[32];
+	size_t nseen = 0, j;
+	int hit = 0, reg;
 	if (cand_on)
 		*cand_on = 0;
 	if (!tg || !tg->space)
 		return 0;
 	if (tg->fullscreen) {
-		p = topo_space_pid(topo ? topo :
-		                          mkd_native_managed_displays(),
+		p = topo_space_pid(topo ? topo : mkd_native_managed_displays(),
 		                   tg->space);
 		if (p > 0) {
 			if (cand_on)
@@ -403,7 +405,7 @@ mkd_space_window_owner(id topo, const struct mkd_space_target *tg,
 		}
 	}
 	ids = mkd_space_window_ids(tg->fullscreen && tg->parent ? tg->parent :
-	                                                           tg->space);
+	                                                          tg->space);
 	ws = ids ? mkd_window_descriptions(ids) : 0;
 	n = ws ? CFArrayGetCount(ws) : 0;
 	for (i = 0; i < n; i++) {
@@ -411,7 +413,22 @@ mkd_space_window_owner(id topo, const struct mkd_space_target *tg,
 		if (wn(w, kCGWindowLayer) != 0 || wn(w, kCGWindowAlpha) <= 0)
 			continue;
 		p = (pid_t)wn(w, kCGWindowOwnerPID);
-		if (!is_reg_app(p))
+		reg = -1;
+		for (j = 0; j < nseen; j++) {
+			if (seen_pid[j] == p) {
+				reg = seen_reg[j];
+				break;
+			}
+		}
+		if (reg < 0) {
+			reg = is_reg_app(p);
+			if (nseen < 32) {
+				seen_pid[nseen] = p;
+				seen_reg[nseen] = (uint8_t)reg;
+				nseen++;
+			}
+		}
+		if (!reg)
 			continue;
 		if (!top)
 			top = p;

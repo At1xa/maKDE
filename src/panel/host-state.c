@@ -235,7 +235,7 @@ mkd_host_disposable_owner(pid_t pid)
 {
 	static const char needle[] = "\0MKD_PANEL_CHANNEL=";
 	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid }, found = 0;
-	size_t size = 0, i;
+	size_t size = 0;
 	char *args;
 
 	if (sysctl(mib, 3, NULL, &size, NULL, 0) || size < sizeof(int) ||
@@ -243,11 +243,7 @@ mkd_host_disposable_owner(pid_t pid)
 		return 0;
 	if (!sysctl(mib, 3, args, &size, NULL, 0) &&
 	    size >= sizeof(needle) - 1)
-		for (i = 0; i + sizeof(needle) - 1 <= size; i++)
-			if (!memcmp(args + i, needle, sizeof(needle) - 1)) {
-				found = 1;
-				break;
-			}
+		found = memmem(args, size, needle, sizeof(needle) - 1) != NULL;
 	free(args);
 	return found;
 }

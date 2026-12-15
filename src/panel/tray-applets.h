@@ -29,3 +29,5 @@ void tray_playing_stop(void);
 const char *tray_sound_icon(int, double);
 void tray_sound_start(TrayStateChanged, void *);
 void tray_sound_stop(void);
+void mkd_tray_applets_trim_caches(void);
+int tray_applet_state(const char *, const char **, const char **);

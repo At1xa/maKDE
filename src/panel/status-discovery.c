@@ -11,16 +11,18 @@
 
 extern void mkd_status_image_owners(CFMutableSetRef owners);
 
-#define GI(n, o) ((n) && CFNumberGetValue((n), kCFNumberIntType, &(o)))
-#define DS(h, f, s)                   \
-        if (!((f) = dlsym((h), (s)))) \
-        return 0
-#define KS(h, f, s)                            \
-        do {                                   \
-                CFStringRef *kp = dlsym(h, s); \
-                if (!kp || !((f) = *kp))       \
-                        return 0;              \
-        } while (0)
+static inline int
+cf_int(CFTypeRef n, int *out)
+{
+	return n && CFNumberGetValue((CFNumberRef)n, kCFNumberIntType, out);
+}
+
+static inline CFStringRef
+sym_cfstr(void *h, const char *name)
+{
+	CFStringRef *kp = dlsym(h, name);
+	return kp ? *kp : NULL;
+}
 
 static struct {
 	CFArrayRef (*apps)(int);
@@ -57,12 +59,15 @@ ls_init(void)
 	           RTLD_LAZY);
 	if (!h)
 		return 0;
-	DS(h, ls.apps, "_LSCopyRunningApplicationArray");
-	DS(h, ls.info, "_LSCopyApplicationInformation");
-	KS(h, ls.k_pid, "_kLSPIDKey");
-	KS(h, ls.k_type, "_kLSApplicationTypeKey");
-	KS(h, ls.k_fg, "_kLSApplicationForegroundTypeKey");
-	KS(h, ls.k_ui, "_kLSApplicationUIElementTypeKey");
+	ls.apps = dlsym(h, "_LSCopyRunningApplicationArray");
+	ls.info = dlsym(h, "_LSCopyApplicationInformation");
+	ls.k_pid = sym_cfstr(h, "_kLSPIDKey");
+	ls.k_type = sym_cfstr(h, "_kLSApplicationTypeKey");
+	ls.k_fg = sym_cfstr(h, "_kLSApplicationForegroundTypeKey");
+	ls.k_ui = sym_cfstr(h, "_kLSApplicationUIElementTypeKey");
+	if (!ls.apps || !ls.info || !ls.k_pid || !ls.k_type || !ls.k_fg ||
+	    !ls.k_ui)
+		return 0;
 	fk[0] = ls.k_pid;
 	fk[1] = ls.k_type;
 	ik[0] = kCFBundleIdentifierKey;
@@ -82,13 +87,16 @@ ax_init(void)
 	           RTLD_LAZY);
 	if (!h)
 		return 0;
-	DS(h, ax.trusted, "AXIsProcessTrusted");
-	DS(h, ax.app, "AXUIElementCreateApplication");
-	DS(h, ax.to, "AXUIElementSetMessagingTimeout");
-	DS(h, ax.attr, "AXUIElementCopyAttributeValue");
-	DS(h, ax.tid, "AXUIElementGetTypeID");
-	DS(h, ax.pid, "AXUIElementGetPid");
-	DS(h, ax.cnt, "AXUIElementGetAttributeValueCount");
+	ax.trusted = dlsym(h, "AXIsProcessTrusted");
+	ax.app = dlsym(h, "AXUIElementCreateApplication");
+	ax.to = dlsym(h, "AXUIElementSetMessagingTimeout");
+	ax.attr = dlsym(h, "AXUIElementCopyAttributeValue");
+	ax.tid = dlsym(h, "AXUIElementGetTypeID");
+	ax.pid = dlsym(h, "AXUIElementGetPid");
+	ax.cnt = dlsym(h, "AXUIElementGetAttributeValueCount");
+	if (!ax.trusted || !ax.app || !ax.to || !ax.attr || !ax.tid ||
+	    !ax.pid || !ax.cnt)
+		return 0;
 	return ax.ok = 1;
 }
 static int
@@ -143,8 +151,8 @@ scan_wins(pid_t match, CFMutableSetRef out)
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
 		CFNumberRef pn = CFDictionaryGetValue(w, kCGWindowOwnerPID);
 		int lay = 0, own = 0;
-		if (!GI(CFDictionaryGetValue(w, kCGWindowLayer), lay) ||
-		    lay != 25 || !GI(pn, own))
+		if (!cf_int(CFDictionaryGetValue(w, kCGWindowLayer), &lay) ||
+		    lay != 25 || !cf_int(pn, &own))
 			continue;
 		if (out) {
 			if (elig(own, NULL, 0))
@@ -195,7 +203,7 @@ mkd_status_discover(CFSetRef hosted)
 		CFSetGetValues(ow, vs);
 		for (i = 0; i < n; i++) {
 			int pid = 0;
-			if (!GI(vs[i], pid) || !elig(pid, NULL, 0))
+			if (!cf_int(vs[i], &pid) || !elig(pid, NULL, 0))
 				CFSetRemoveValue(ow, vs[i]);
 		}
 		free(vs);
@@ -214,7 +222,7 @@ mkd_status_discover(CFSetRef hosted)
 			if (!d && !(d = ls.info(-2, asn, NULL)))
 				continue;
 			ty = CFDictionaryGetValue(d, ls.k_type);
-			ok = GI(CFDictionaryGetValue(d, ls.k_pid), pid) &&
+			ok = cf_int(CFDictionaryGetValue(d, ls.k_pid), &pid) &&
 			     pid > 0 && pid != self && ty &&
 			     (CFEqual(ty, ls.k_fg) || CFEqual(ty, ls.k_ui));
 			CFRelease(d);
