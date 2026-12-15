@@ -1454,21 +1454,9 @@ backdrop_gating(id docked, const struct mkd_space_target *targets, id host)
 	cfg = dict_copy(docked);
 	mkd_put(cfg, "opacityMode", STR("opaque"));
 	bg_apply(bg, cfg, nil, nil, NULL, NO);
-	check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
-	           "Immediate opaque mode disables backdrop layer and hides "
-	           "effect view");
-
-	mkd_panel_bg_set_visible(host, YES);
-	check_that(
-		!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
-		"Visible notification keeps backdrop disabled while opaque");
-
-	cfg = dict_copy(docked);
-	mkd_put(cfg, "opacityMode", STR("translucent"));
-	bg_apply(bg, cfg, nil, nil, NULL, NO);
 	check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
-	           "Switching back to translucent re-enables backdrop "
-	           "immediately");
+	           "Oxygen translucent solid artwork keeps backdrop enabled "
+	           "when docked/opaque");
 
 	mkd_panel_bg_set_visible(host, NO);
 	check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
@@ -1479,6 +1467,82 @@ backdrop_gating(id docked, const struct mkd_space_target *targets, id host)
 	           "Returning to visible space re-enables translucent "
 	           "backdrop");
 	mkd_panel_bg_clear(bg);
+
+	/* Verify a truly opaque solid theme (alpha == 255 everywhere) still
+	 * disables the backdrop when settled opaque. */
+	{
+		static const char *const parts[18] = {
+			"north-center",          "north-top",
+			"north-bottom",          "north-left",
+			"north-right",           "north-topleft",
+			"north-topright",        "north-bottomleft",
+			"north-bottomright",     "mask-north-center",
+			"mask-north-top",        "mask-north-bottom",
+			"mask-north-left",       "mask-north-right",
+			"mask-north-topleft",    "mask-north-topright",
+			"mask-north-bottomleft", "mask-north-bottomright"
+		};
+		unsigned char trans[4] = { 30, 30, 30, 140 };
+		unsigned char solid_px[4] = { 30, 30, 30, 255 };
+		unsigned char mask_px[4] = { 255, 255, 255, 255 };
+		char root[PATH_MAX], sdir[PATH_MAX], p[PATH_MAX];
+		FILE *fp;
+		size_t i;
+
+		test_mkdtemp(root, sizeof(root), "mkd-solid-opq");
+		snprintf(sdir, sizeof(sdir), "%s/solid", root);
+		CHECK(mkdir(sdir, 0755) == 0);
+		for (i = 0; i < 2; i++) {
+			const char *d = i ? sdir : root;
+			size_t k;
+			snprintf(p, sizeof(p), "%s/pieces.tsv", d);
+			CHECK((fp = fopen(p, "w")) != NULL);
+			fprintf(fp, "frame\tnorth\t0\nmargins\tnorth\t6\t6\t6"
+			            "\t6\n");
+			for (k = 0; k < TEST_LEN(parts); k++)
+				fprintf(fp, "%s\t8\t8\n", parts[k]);
+			fclose(fp);
+			for (k = 0; k < TEST_LEN(parts); k++) {
+				unsigned char *px =
+					!strncmp(parts[k], "mask-", 5) ?
+						mask_px :
+						(i ? solid_px : trans);
+				snprintf(p, sizeof(p), "%s/%s.png", d,
+				         parts[k]);
+				write_png_rgba(p, 8, 8, px, px, 0);
+			}
+		}
+		cfg = dict_copy(docked);
+		mkd_put(cfg, "panelAssets", STR(root));
+		mkd_put(cfg, "opacityMode", STR("adaptive"));
+		mkd_put(cfg, "panelCovered", (id)kCFBooleanFalse);
+		bg_update(bg, cfg, targets, 1, arr1(host), YES, NULL);
+		art = mkd_panel_bg_content_in_panel(bg, host);
+		fx = mkd_at(MID(art, "subviews"), 0);
+		bd = mkd_at(MID(MID(fx, "layer"), "sublayers"), 0);
+		check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
+		           "Opaque-capable theme enables backdrop while "
+		           "uncovered");
+
+		mkd_put(cfg, "opacityMode", STR("opaque"));
+		bg_apply(bg, cfg, nil, nil, NULL, NO);
+		check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
+		           "Truly opaque solid artwork disables backdrop "
+		           "layer and hides effect view");
+
+		mkd_panel_bg_set_visible(host, YES);
+		check_that(!MSG(BOOL, bd, "isEnabled") && is_hid(fx),
+		           "Visible notification keeps backdrop disabled "
+		           "while truly opaque");
+
+		mkd_put(cfg, "opacityMode", STR("translucent"));
+		bg_apply(bg, cfg, nil, nil, NULL, NO);
+		check_that(MSG(BOOL, bd, "isEnabled") && !is_hid(fx),
+		           "Switching back to translucent re-enables backdrop "
+		           "immediately");
+		mkd_panel_bg_clear(bg);
+		test_rmtree(root);
+	}
 }
 
 static void

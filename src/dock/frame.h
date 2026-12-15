@@ -25,7 +25,7 @@ struct mkd_frame_piece {
 	char *name;
 	CGImageRef image;
 	double w, h, rgba[4];
-	int solid, tile;
+	int solid, tile, opaque;
 };
 struct mkd_frame_piece_rect {
 	const struct mkd_frame_piece *piece;

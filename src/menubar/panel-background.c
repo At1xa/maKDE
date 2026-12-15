@@ -89,7 +89,8 @@ typedef struct panel_bg_slot Slot;
 typedef struct mkd_panel_bg BG;
 static BOOL bg_docked = NO;
 static double bg_floatingness = 1.0;
-static char fx_gate_key, fx_noise_want_key, op_gen_key, fx_key, noise_key;
+static char fx_gate_key, fx_noise_want_key, op_gen_key, op_opaque_key, fx_key,
+	noise_key;
 static unsigned long op_seq;
 static id
 mk_layer(const char *cls)
@@ -349,20 +350,26 @@ mk_op_anim(const char *cls)
 	MV1(a, "setDuration:", double, MKD_PANEL_LONG_DURATION / 1e3);
 	return a;
 }
+static int
+op_hides_fx(id op)
+{
+	id v = op ? mkd_assoc(op, &op_opaque_key) : nil;
+	return v ? mkd_int(v) != 0 : 1;
+}
 void
 mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 {
 	const double *oc = mkd_panel_out_cubic;
-	int chg, has_op, anm;
+	int chg, has_op, anm, hide_fx;
 	float vis;
 	id fx, pres, a;
 	double from;
 	unsigned long seq;
 	if (!tr || !op)
 		return;
-	has_op =
-		MID(op, "contents") != nil || mkd_count(MID(op, "sublayers"));
-	vis = (tgt == 1.0 && has_op) ? 0.0f : 1.0f,
+	has_op = MID(op, "contents") != nil || mkd_count(MID(op, "sublayers"));
+	vis = (tgt == 1.0 && has_op) ? 0.0f : 1.0f;
+	hide_fx = vis == 0.0f && op_hides_fx(op);
 	fx = mkd_wassoc_get(tr, &fx_key);
 	if (!anim && MSG(float, op, "opacity") == (float)tgt &&
 	    MSG(float, tr, "opacity") == vis &&
@@ -371,7 +378,7 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 	    !MSG1(id, op, "animationForKey:", id, STR("panelOpacity")) &&
 	    !MSG1(id, tr, "animationForKey:", id,
 	          STR("translucentVisibility")))
-		return fx_set_gate(fx, 1, vis == 0.0f);
+		return fx_set_gate(fx, 1, hide_fx);
 	seq = ++op_seq;
 	mkd_setassoc(tr, &op_gen_key, mkd_num_u(seq));
 	if (!anim) {
@@ -384,9 +391,9 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		if ((has_op && tgt > 0.0) || tgt == 0.0)
 			SHID(op, tgt == 0.0);
 		mkd_tx_commit();
-		return fx_set_gate(fx, 1, vis == 0.0f);
+		return fx_set_gate(fx, 1, hide_fx);
 	}
-	if (vis != 0.0f)
+	if (!hide_fx)
 		fx_set_gate(fx, 1, 0);
 	if (has_op && tgt > 0.0)
 		SHID(op, NO);
@@ -414,13 +421,12 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 	}
 	anm = MSG1(id, op, "animationForKey:", id, STR("panelOpacity")) != nil;
 	if (!anm) {
-		if (vis == 0.0f)
+		if (hide_fx)
 			fx_set_gate(fx, 1, 1);
 		if (tgt == 0.0 && MSG(float, op, "opacity") == 0.0f)
 			SHID(op, YES);
-	} else if (vis == 0.0f || tgt == 0.0) {
-		struct mkd_weak *tw = mkd_weak_new(tr),
-				 *ow = mkd_weak_new(op);
+	} else if (hide_fx || tgt == 0.0) {
+		struct mkd_weak *tw = mkd_weak_new(tr), *ow = mkd_weak_new(op);
 		dispatch_after(
 			dispatch_time(DISPATCH_TIME_NOW,
 			              (int64_t)MKD_PANEL_LONG_DURATION *
@@ -430,7 +436,7 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 			  mkd_weak_release(tw), mkd_weak_release(ow);
 			  if (t0 &&
 			      mkd_u64v(mkd_assoc(t0, &op_gen_key)) == seq) {
-				  if (vis == 0.0f)
+				  if (hide_fx)
 					  fx_set_gate(
 						  mkd_wassoc_get(t0, &fx_key),
 						  1, 1);
@@ -749,11 +755,31 @@ apply_nine_slice(id host, CGRect pr, PA *assets, unsigned borders, CGFloat sc,
 		SCNT(host, NULL);
 	}
 	if (!fa || !side || w <= 0.0 || h <= 0.0 ||
-	    !mkd_frame_assets_layout(fa, side, w, h, borders, parts,
-	                              &composed, mparts, NULL, 0)) {
+	    !mkd_frame_assets_layout(fa, side, w, h, borders, parts, &composed,
+	                             mparts, NULL, 0)) {
+		if (!with_bg)
+			mkd_setassoc(host, &op_opaque_key, mkd_integer(0));
 		if (mkd_count(MID(host, "sublayers")))
 			MV1(host, "setSublayers:", id, nil);
 		return SBG(host, with_bg ? fb : NULL);
+	}
+	if (!with_bg) {
+		int opq;
+		if (composed) {
+			opq = parts[MKD_FRAME_CENTER].piece &&
+			      parts[MKD_FRAME_CENTER].piece->opaque;
+		} else {
+			int k;
+			opq = 1;
+			for (k = 0; k < MKD_FRAME_PARTS; k++)
+				if (parts[k].piece && parts[k].w > 0.0 &&
+				    parts[k].h > 0.0 &&
+				    !parts[k].piece->opaque) {
+					opq = 0;
+					break;
+				}
+		}
+		mkd_setassoc(host, &op_opaque_key, mkd_integer(opq));
 	}
 	if (upd)
 		SBG(host, NULL);
@@ -951,6 +977,12 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		     MSG(float, sl->opaque_layer, "opacity") == 0.0f &&
 		             !MSG1(id, sl->opaque_layer, "animationForKey:",
 		                   id, (id)CFSTR("panelOpacity")));
+		if (MSG(float, sl->opaque_layer, "opacity") == 1.0f &&
+		    MSG(float, sl->frame_layer, "opacity") == 0.0f &&
+		    !MSG1(id, sl->opaque_layer, "animationForKey:", id,
+		          (id)CFSTR("panelOpacity")))
+			fx_set_gate(sl->effect, 1,
+			            op_hides_fx(sl->opaque_layer));
 	}
 	sl->pose = pose;
 	sl->endpoint_kind = wk;

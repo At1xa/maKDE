@@ -158,9 +158,8 @@ compress_piece(FP *p, int is_mask, int is_center)
 	if (!im || !(w = CGImageGetWidth(im)) || !(h = CGImageGetHeight(im)) ||
 	    w > 8192 || h > 8192)
 		return is_center ? -1 : 0;
-	if (!is_center && !p->tile && w == 1 && h == 1 &&
-	    (is_mask ? CGImageGetBitsPerPixel(im) == 8 :
-	               CGImageGetBitsPerComponent(im) == 8))
+	if (is_mask && !is_center && !p->tile && w == 1 && h == 1 &&
+	    CGImageGetBitsPerPixel(im) == 8)
 		return 0;
 	bpp = is_mask ? 1 : 4, cw = w, ch = h;
 	if (is_center && !p->tile) {
@@ -174,6 +173,16 @@ compress_piece(FP *p, int is_mask, int is_center)
 	CG(DrawImage, CGRectMake(0, 0, cw, ch), im);
 	px = CGBitmapContextGetData(c);
 	st = CGBitmapContextGetBytesPerRow(c);
+	if (!is_mask) {
+		int opq = 1;
+		for (y = 0; opq && y < ch; y++)
+			for (x = 0; x < cw; x++)
+				if (px[y * st + x * 4 + 3] != 255) {
+					opq = 0;
+					break;
+				}
+		p->opaque = opq;
+	}
 	for (y = 1; sr && y < ch; y++)
 		sr = !memcmp(px, px + y * st, cw * bpp);
 	for (y = 0; sc && y < ch; y++)
