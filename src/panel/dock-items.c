@@ -124,6 +124,8 @@ struct dock_items {
 	/* Process identifier -> badge text. */
 	id badges;
 	CFArrayRef cached_spaces;
+	CFArrayRef cg_windows_snap;
+	int cg_windows_scoped;
 	dispatch_source_t pref_source;
 	int started;
 	int pending;
@@ -610,7 +612,8 @@ ax_window_entry(AXUIElementRef w, int *cid, struct mkd_app_window *e)
 
 /* AX windows first, then CG windows AX did not report; one stays active. */
 static size_t
-app_window_list(pid_t pid, struct mkd_app_window *out, size_t cap)
+app_window_list(pid_t pid, CFArrayRef cg_snap, struct mkd_app_window *out,
+                size_t cap)
 {
 	int cid = mkd_skylight_conn(), any_active = 0;
 	CFArrayRef windows, cg;
@@ -636,7 +639,8 @@ app_window_list(pid_t pid, struct mkd_app_window *out, size_t cap)
 		}
 		CFRelease(windows);
 	}
-	if ((cg = copy_cg_windows())) {
+	cg = cg_snap ? cg_snap : copy_cg_windows();
+	if (cg) {
 		for (i = 0; i < n; i++) {
 			if (buf[i].wid)
 				seen[nseen++] = buf[i].wid;
@@ -655,7 +659,8 @@ app_window_list(pid_t pid, struct mkd_app_window *out, size_t cap)
 			}
 			buf[n++] = cg_buf[i];
 		}
-		CFRelease(cg);
+		if (!cg_snap)
+			CFRelease(cg);
 	}
 	if (out && cap)
 		memcpy(out, buf, (n < cap ? n : cap) * sizeof(*out));
@@ -1622,14 +1627,18 @@ items_read_preferences(id self, SEL cmd)
 	return mkd_ar((id)prefs);
 }
 
-static long
-compare_pids(id a, id b, void *ctx)
+struct run_app_row {
+	pid_t pid;
+	id app;
+};
+
+static int
+compare_run_apps(const void *a, const void *b)
 {
-	(void)ctx;
-	return (MSG(int, mkd_get(a, "pid"), "intValue") >
-	        MSG(int, mkd_get(b, "pid"), "intValue")) -
-	       (MSG(int, mkd_get(a, "pid"), "intValue") <
-	        MSG(int, mkd_get(b, "pid"), "intValue"));
+	pid_t pa = ((const struct run_app_row *)a)->pid;
+	pid_t pb = ((const struct run_app_row *)b)->pid;
+
+	return (pa > pb) - (pa < pb);
 }
 
 /* Regular running applications as dictionaries, sorted by pid. */
@@ -1637,19 +1646,29 @@ static id
 items_running_applications(id self, SEL cmd)
 {
 	id apps = mkd_arr(), front = MID(mkd_ws(), "frontmostApplication");
-	id running = MID(mkd_ws(), "runningApplications"), app, rec, name,
-	   url, bundle;
-	pid_t active = front ? MSG(pid_t, front, "processIdentifier") : 0, pid;
-	size_t i, n = mkd_count(running);
+	id running = MID(mkd_ws(), "runningApplications"), app, rec, name, url,
+	   bundle;
+	pid_t active = front ? MSG(pid_t, front, "processIdentifier") : 0;
+	size_t i, n = mkd_count(running), nr = 0;
+	struct run_app_row stack_rows[64], *rows = stack_rows;
 
 	(void)self;
 	(void)cmd;
+	if (n > 64 && !(rows = malloc(n * sizeof(*rows))))
+		return apps;
 	for (i = 0; i < n; i++) {
 		app = mkd_at(running, i);
 		if (ML(app, "activationPolicy") != 0 ||
 		    MB(app, "isTerminated"))
 			continue;
-		pid = MSG(pid_t, app, "processIdentifier");
+		rows[nr].pid = MSG(pid_t, app, "processIdentifier");
+		rows[nr].app = app;
+		nr++;
+	}
+	qsort(rows, nr, sizeof(*rows), compare_run_apps);
+	for (i = 0; i < nr; i++) {
+		pid_t pid = rows[i].pid;
+		app = rows[i].app;
 		name = MID(app, "localizedName");
 		rec = mkd_dict();
 		mkd_put(rec, "pid", mkd_integer(pid));
@@ -1662,8 +1681,8 @@ items_running_applications(id self, SEL cmd)
 			mkd_put(rec, "bundleIdentifier", bundle);
 		mkd_add(apps, rec);
 	}
-	MV2(apps, "sortUsingFunction:context:", long (*)(id, id, void *),
-	    compare_pids, void *, 0);
+	if (rows != stack_rows)
+		free(rows);
 	return apps;
 }
 
@@ -2220,13 +2239,20 @@ items_app_menu_entries(id self, SEL cmd, pid_t pid)
 static id
 items_fallback_windows(id self, SEL cmd, pid_t pid, BOOL active)
 {
+	struct dock_items *s = dock_items_data(self);
 	struct mkd_app_window windows[MAX_WINDOWS];
-	size_t n = app_window_list(pid, windows, MAX_WINDOWS), i;
+	CFArrayRef snap = NULL;
+	size_t n, i;
 	id list = mkd_arr(), e;
 
-	(void)self;
 	(void)cmd;
 	(void)active;
+	if (s && s->cg_windows_scoped) {
+		if (!s->cg_windows_snap)
+			s->cg_windows_snap = copy_cg_windows();
+		snap = s->cg_windows_snap;
+	}
+	n = app_window_list(pid, snap, windows, MAX_WINDOWS);
 	for (i = 0; i < n && i < MAX_WINDOWS; i++) {
 		e = mkd_dict();
 		mkd_put(e, "wid", mkd_num_u(windows[i].wid));
@@ -2387,7 +2413,7 @@ items_perform_app_menu(id self, SEL cmd, pid_t pid, uint32_t command,
 		return;
 	if (!(name = mkd_utf8(title)) || !*name)
 		return;
-	n = app_window_list(pid, windows, MAX_WINDOWS);
+	n = app_window_list(pid, NULL, windows, MAX_WINDOWS);
 	for (i = 0; i < n && i < MAX_WINDOWS; i++) {
 		if (strcmp(windows[i].title, name))
 			continue;
@@ -3093,6 +3119,7 @@ static int
 add_running_entries(id self, id menu, id item, id ident,
                     CGDirectDisplayID display)
 {
+	struct dock_items *s = dock_items_data(self);
 	id pids = array_or_empty(mkd_get(item, "pids")), pid, own;
 	size_t i, n = mkd_count(pids), windows;
 	int unresponsive = 0;
@@ -3103,6 +3130,10 @@ add_running_entries(id self, id menu, id item, id ident,
 	if (unresponsive) {
 		add_label(menu, "Application Not Responding");
 		return 1;
+	}
+	if (s) {
+		s->cg_windows_scoped = 1;
+		s->cg_windows_snap = NULL;
 	}
 	for (i = 0; i < n; i++) {
 		pid = mkd_at(pids, i);
@@ -3116,6 +3147,13 @@ add_running_entries(id self, id menu, id item, id ident,
 		}
 		if (mkd_count(own))
 			add_app_items(self, own, menu, pid, ident, display);
+	}
+	if (s) {
+		s->cg_windows_scoped = 0;
+		if (s->cg_windows_snap) {
+			CFRelease(s->cg_windows_snap);
+			s->cg_windows_snap = NULL;
+		}
 	}
 	return 0;
 }

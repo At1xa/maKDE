@@ -55,46 +55,43 @@ static struct mkd_asset_stamp asset_stamp;
 static dispatch_source_t settle_timer;
 static int disp_chg = 1, disp_reg, unload_pend;
 static struct mkd_hook hooks[11];
+struct bg_stamp_walk_ctx {
+	const char *dir;
+	mkd_stamp_ctx *ctx;
+};
+static int
+bg_stamp_walk_cb(const struct mkd_manifest_entry *ent, void *raw)
+{
+	struct bg_stamp_walk_ctx *w = raw;
+	char png[PATH_MAX];
+
+	if (ent->kind != MKD_MANIFEST_PIECE)
+		return 0;
+	if (snprintf(png, sizeof(png), "%s/%s.png", w->dir, ent->name) >=
+	            (int)sizeof(png) ||
+	    mkd_stamp_hash_file(w->ctx, ent->name, png, 0, 0, 0) < 0)
+		return -1;
+	return 0;
+}
 static int
 bg_stamp_read(const char *dir, struct mkd_asset_stamp *out)
 {
 	struct stat lsb, sb;
 	mkd_stamp_ctx ctx;
-	char mf[PATH_MAX], png[PATH_MAX], tok[256], arg[256];
-	FILE *fp;
+	struct bg_stamp_walk_ctx w;
+	char mf[PATH_MAX];
+
 	mkd_stamp_init(&ctx, out);
 	if (!dir || !*dir || lstat(dir, &lsb) < 0 || stat(dir, &sb) < 0 ||
 	    !S_ISDIR(sb.st_mode) ||
 	    snprintf(mf, sizeof(mf), "%s/pieces.tsv", dir) >= (int)sizeof(mf))
 		return -1;
 	mkd_stamp_hash_stat(&ctx, &lsb, &sb);
-	if (mkd_stamp_hash_file(&ctx, "pieces.tsv", mf, 0, 0, 0) < 0 ||
-	    !(fp = fopen(mf, "r")))
+	if (mkd_stamp_hash_file(&ctx, "pieces.tsv", mf, 0, 0, 0) < 0)
 		return -1;
-	while (fscanf(fp, "%255s", tok) == 1) {
-		int fl = -1;
-		double m[4];
-		if (!strcmp(tok, "tile") || !strcmp(tok, "frame")) {
-			if (fscanf(fp, "%255s %d", arg, &fl) != 2) {
-				fclose(fp);
-				return -1;
-			}
-		} else if (!strcmp(tok, "insets") || !strcmp(tok, "margins")) {
-			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, m, m + 1,
-			           m + 2, m + 3) != 5) {
-				fclose(fp);
-				return -1;
-			}
-		} else if (fscanf(fp, "%lf %lf", m, m + 1) != 2 ||
-		           strchr(tok, '/') ||
-		           snprintf(png, sizeof(png), "%s/%s.png", dir, tok) >=
-		                   (int)sizeof(png) ||
-		           mkd_stamp_hash_file(&ctx, tok, png, 0, 0, 0) < 0) {
-			fclose(fp);
-			return -1;
-		}
-	}
-	fclose(fp);
+	w = (struct bg_stamp_walk_ctx){ dir, &ctx };
+	if (mkd_frame_manifest_walk(dir, bg_stamp_walk_cb, &w) != 0)
+		return -1;
 	mkd_stamp_final(&ctx, out);
 	return 0;
 }

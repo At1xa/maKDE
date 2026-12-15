@@ -29,6 +29,7 @@
 #include "dock-items.h"
 #include "icon-highlight.h"
 #include "task-applet.h"
+#include "view-util.h"
 
 /* Event modifier flags: Control opens the menu, Command alone asks
  * the model for its alternate action. */
@@ -280,57 +281,56 @@ drop_rendered(struct task_button *b, int badge)
 	}
 }
 
+struct task_manifest_ctx {
+	char (*names)[PIECE_NAME_MAX];
+	size_t cap, n;
+	struct margin_entry *margins;
+	size_t margin_cap, nm;
+};
+static int
+task_manifest_cb(const struct mkd_manifest_entry *ent, void *raw)
+{
+	struct task_manifest_ctx *c = raw;
+	size_t len;
+
+	if (ent->kind == MKD_MANIFEST_MARGINS) {
+		if (c->nm < c->margin_cap &&
+		    strlen(ent->name) < PIECE_NAME_MAX) {
+			strcpy(c->margins[c->nm].name, ent->name);
+			c->margins[c->nm].insets =
+				(struct insets){ ent->vals[0], ent->vals[1],
+				                 ent->vals[2], ent->vals[3] };
+			c->nm++;
+		}
+		return 0;
+	}
+	if (ent->kind != MKD_MANIFEST_PIECE ||
+	    !strncmp(ent->name, "mask-", 5) || c->n >= c->cap)
+		return 0;
+	len = strlen(ent->name);
+	if (!strcmp(ent->name, "center")) {
+		c->names[c->n++][0] = 0;
+	} else if (len > 7 && len - 7 < PIECE_NAME_MAX &&
+	           !strcmp(ent->name + len - 7, "-center")) {
+		memcpy(c->names[c->n], ent->name, len - 7);
+		c->names[c->n++][len - 7] = 0;
+	}
+	return 0;
+}
 static int
 scan_manifest(const char *dir, char names[][PIECE_NAME_MAX], size_t cap,
               size_t *center_count, struct margin_entry *margins,
               size_t margin_cap, size_t *margin_count)
 {
-	char path[PATH_MAX], token[256], arg[256];
-	double d[4];
-	int flags;
-	FILE *fp;
-	size_t n = 0, nm = 0, len;
+	struct task_manifest_ctx c = { names, cap, 0, margins, margin_cap, 0 };
 
 	*center_count = 0;
 	*margin_count = 0;
-	if (snprintf(path, PATH_MAX, "%s/pieces.tsv", dir) >= PATH_MAX ||
-	    !(fp = fopen(path, "r")))
+	if (mkd_frame_manifest_walk(dir, task_manifest_cb, &c) < 0 && !c.n &&
+	    !c.nm)
 		return 0;
-	while (fscanf(fp, "%255s", token) == 1) {
-		if (!strcmp(token, "tile") || !strcmp(token, "frame")) {
-			if (fscanf(fp, "%255s %d", arg, &flags) != 2)
-				break;
-		} else if (!strcmp(token, "insets") ||
-		           !strcmp(token, "margins")) {
-			if (fscanf(fp, "%255s %lf %lf %lf %lf", arg, &d[0],
-			           &d[1], &d[2], &d[3]) != 5)
-				break;
-			if (token[0] == 'm' && nm < margin_cap &&
-			    strlen(arg) < PIECE_NAME_MAX) {
-				strcpy(margins[nm].name, arg);
-				margins[nm].insets =
-					(struct insets){ d[0], d[1], d[2],
-					                 d[3] };
-				nm++;
-			}
-		} else {
-			len = strlen(token);
-			if (fscanf(fp, "%lf %lf", &d[0], &d[1]) != 2)
-				break;
-			if (!strncmp(token, "mask-", 5) || n >= cap)
-				continue;
-			if (!strcmp(token, "center")) {
-				names[n++][0] = 0;
-			} else if (len > 7 && len - 7 < PIECE_NAME_MAX &&
-			           !strcmp(token + len - 7, "-center")) {
-				memcpy(names[n], token, len - 7);
-				names[n++][len - 7] = 0;
-			}
-		}
-	}
-	fclose(fp);
-	*center_count = n;
-	*margin_count = nm;
+	*center_count = c.n;
+	*margin_count = c.nm;
 	return 1;
 }
 
@@ -879,8 +879,7 @@ button_ensure_layers(id self)
 	for (i = 0; i < 3; i++) {
 		if (b->layers[i])
 			continue;
-		layer = MC("CALayer", "layer");
-		MV1(layer, "setActions:", id, mkd_no_layer_actions());
+		layer = mkd_view_make_layer();
 		MV1(layer, "setContentsGravity:", id, kCAGravityResize);
 		MV1(layer, "setMinificationFilter:", id, kCAFilterLanczos);
 		MV1(root, "addSublayer:", id, layer);
@@ -892,16 +891,11 @@ static void
 button_update_tracking_areas(id self, SEL cmd)
 {
 	struct task_button *b = button_data(self);
-	id area;
 
-	if (!b->tracking_area) {
-		area = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
-		            "initWithRect:options:owner:userInfo:", CGRect,
-		            CGRectZero, size_t, 0x281UL, id, self, id, 0);
-		mkd_assign(&b->tracking_area, area);
-		CFRelease(area);
-		MV1(self, "addTrackingArea:", id, b->tracking_area);
-	}
+	if (!b->tracking_area)
+		mkd_assign(&b->tracking_area,
+		           mkd_view_add_tracking_area(self, CGRectZero,
+		                                      0x281UL, 0));
 	MSUPER(void, self, objc_getClass("NSButton"), cmd);
 }
 
@@ -1306,43 +1300,10 @@ button_accessibility_press(id self, SEL cmd)
 }
 
 static BOOL
-button_is_flipped(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
-static BOOL
-button_wants_update_layer(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
-static BOOL
-button_is_opaque(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
-}
-
-static BOOL
 button_is_accessibility_selected(id self, SEL cmd)
 {
 	(void)cmd;
 	return button_data(self)->active != 0;
-}
-
-static BOOL
-button_accepts_first_mouse(id self, SEL cmd, id event)
-{
-	(void)self;
-	(void)cmd;
-	(void)event;
-	return YES;
 }
 
 static CGRect
@@ -1518,14 +1479,14 @@ mkd_task_button_class(void)
 		{ "rightMouseDown:", (IMP)button_right_mouse_down, "v@:@" },
 		{ "updateTrackingAreas", (IMP)button_update_tracking_areas,
 		  NULL },
-		{ "isFlipped", (IMP)button_is_flipped, "B@:" },
-		{ "wantsUpdateLayer", (IMP)button_wants_update_layer, "B@:" },
-		{ "isOpaque", (IMP)button_is_opaque, "B@:" },
+		{ "isFlipped", (IMP)mkd_view_return_yes, "B@:" },
+		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
+		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
 		{ "isAccessibilitySelected",
 		  (IMP)button_is_accessibility_selected, "B@:" },
 		{ "layout", (IMP)button_layout, NULL },
 		{ "updateLayer", (IMP)button_update_layer, NULL },
-		{ "acceptsFirstMouse:", (IMP)button_accepts_first_mouse,
+		{ "acceptsFirstMouse:", (IMP)mkd_view_accepts_first_mouse,
 		  NULL },
 		{ "accessibilityPerformShowMenu",
 		  (IMP)button_accessibility_show_menu, "B@:" },
@@ -1542,22 +1503,6 @@ mkd_task_button_class(void)
 	return task_button_type;
 }
 
-static BOOL
-applet_is_opaque(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
-}
-
-static BOOL
-applet_wants_update_layer(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
 static id
 applet_init_with_assets(id self, SEL cmd, id dir, id model)
 {
@@ -1568,8 +1513,7 @@ applet_init_with_assets(id self, SEL cmd, id dir, id model)
 	                     sel_registerName("initWithFrame:"), CGRect,
 	                     CGRectMake(0, 0, 0, 24))))
 		return 0;
-	MV1(self, "setWantsLayer:", BOOL, YES);
-	MV1(self, "setLayerContentsRedrawPolicy:", long, 1);
+	mkd_view_enable_layer(self);
 	s = applet_data(self);
 	s->weak = mkd_wbox_new(self);
 	s->colors = load_badge_colors(0);
@@ -2180,8 +2124,8 @@ mkd_task_applet_class(void)
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithAssets:model:", (IMP)applet_init_with_assets,
 		  "@@:@@" },
-		{ "isOpaque", (IMP)applet_is_opaque, "B@:" },
-		{ "wantsUpdateLayer", (IMP)applet_wants_update_layer, "B@:" },
+		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
+		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
 		{ "dealloc", (IMP)applet_dealloc, "v@:" },
 		{ "updateLayer", (IMP)applet_update_layer, "v@:" },
 		{ "viewDidChangeBackingProperties",

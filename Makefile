@@ -226,7 +226,7 @@ probe-buttons-restore: build/buttons-restore-probe build/window-buttons.dylib bu
 	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons" > build/probe/buttons-restore.txt
 
 SERVER_OBJECTS := build/image-uuid.o build/code-page.o build/kawase.o build/server-channel.o build/calls.o build/server-sky.o build/server-style.o build/dock-frame.o
-build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.h src/menubar/server-channel.h src/menubar/server-sky.h src/menubar/server-style.h src/menubar/arm64-match.h src/objc.h src/inject/calls.h src/inject/unload.h | build
+build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.h src/menubar/noise.h src/menubar/server-channel.h src/menubar/server-sky.h src/menubar/server-style.h src/menubar/arm64-match.h src/objc.h src/inject/calls.h src/inject/unload.h | build
 	$(C99S) -g -fno-vectorize -fblocks -c src/menubar/kawase.c -o $@
 build/server-channel.o: src/menubar/server-channel.c src/menubar/server-channel.h src/inject/calls.h src/inject/unload.h | build
 	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-channel.c -o $@
@@ -458,7 +458,7 @@ build/menubar-ipc.o: src/menubar/menubar-ipc.c src/objc.h src/menubar/menubar-ip
 MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/clock.o build/icon-highlight.o build/image-uuid.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
-build/panel-background-test: tests/panel-background.c src/panel/window-query.h src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
+build/panel-background-test: tests/panel-background.c src/panel/window-query.h src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/noise.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h build/menu-panel.o build/window-query.o
 	$(C99) -fblocks -fexceptions tests/panel-background.c build/menu-panel.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
 
 # Fast checks: no foreground app, safe to run while working.
@@ -567,9 +567,9 @@ build/native-overview-test: tests/native-overview.c src/menubar/native-overview.
 test-suite: test-native-overview
 
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/popup-session.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/native-overview.o build/panel-background.o
-build/panel-background.o: src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/objc.h src/objc-hook.h
-build/ax-menu-view.o: src/panel/ax-menu-view.c src/panel/ax-menu-view.h src/panel/composition-cache.h src/menubar/remote.h src/image.h src/lru.h src/objc.h src/objc-hook.h
-build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/ax-menu-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
+build/panel-background.o: src/menubar/panel-background.c src/menubar/panel-background.h src/menubar/noise.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/objc.h src/objc-hook.h
+build/ax-menu-view.o: src/panel/ax-menu-view.c src/panel/ax-menu-view.h src/panel/view-util.h src/panel/composition-cache.h src/menubar/remote.h src/image.h src/lru.h src/objc.h src/objc-hook.h
+build/remote-view.o: src/panel/remote-view.c src/panel/remote-view.h src/panel/view-util.h src/panel/ax-menu-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h src/objc.h src/objc-hook.h
 build/fade-sources.o: src/panel/fade-sources.c src/panel/fade-sources.h src/objc.h src/objc-hook.h
 build/source-layout.o: src/panel/source-layout.c src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h src/panel/composition-cache.h src/menubar/remote.h src/objc.h src/objc-hook.h
 build/menu-query.o: src/panel/menu-query.c src/panel/menu-query.h
@@ -764,8 +764,8 @@ TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/doc
 build/dock-menu-icons.o: src/panel/dock-menu-icons.c src/panel/dock-menu-icons.h src/panel/dock-items.h src/lru.h src/objc.h
 build/dock-recent.o: src/panel/dock-recent.c src/panel/dock-recent.h src/lru.h src/objc.h
 build/dock-items.o: src/panel/dock-items.c src/panel/dock-items.h src/panel/dock-menu-icons.h src/panel/dock-recent.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-windows.h src/panel/window-spaces.h src/panel/exit-wait.h src/menubar/skylight-build.h src/objc.h
-build/task-applet.o: src/panel/task-applet.c src/panel/task-applet.h src/panel/dock-items.h src/panel/icon-highlight.h src/image.h src/text-line.h src/dock/frame.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/objc.h
-build/panel-preview.o: src/panel/preview.c src/panel/preview.h src/panel/task-applet.h src/panel/dock-items.h src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h src/objc.h src/objc-hook.h
+build/task-applet.o: src/panel/task-applet.c src/panel/task-applet.h src/panel/view-util.h src/panel/dock-items.h src/panel/icon-highlight.h src/image.h src/text-line.h src/dock/frame.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/popup-anchor.h src/menubar/popup-place.h src/menubar/popup-session.h src/objc.h
+build/panel-preview.o: src/panel/preview.c src/panel/preview.h src/panel/view-util.h src/panel/task-applet.h src/panel/dock-items.h src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h src/objc.h src/objc-hook.h
 
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h src/objc.h src/asset-path.h src/menubar/panel-geometry.h src/menubar/surface.h
@@ -782,7 +782,7 @@ test-suite: test-code-page test-image-uuid test-tray-grid test-menu-context test
 test-suite: test-popup-menu test-popup-hold test-menu-session test-status-lifecycle test-status-bitmap test-panel-material test-finder-contract
 build/host-state.o: src/panel/host-state.c src/panel/host-state.h src/menubar/spaces.h
 build/panel-popup.o: src/panel/panel-popup.c src/panel/panel-popup.h src/panel/composition-cache.h src/menubar/popup-session.h src/menubar/popup-anchor.h src/menubar/popup-menu.h src/menubar/popup-place.h src/menubar/remote.h src/panel/ax-menu-view.h src/panel/remote-view.h src/panel/task-applet.h src/objc.h src/objc-hook.h src/util.h
-build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/panel-popup.h src/panel/host-state.h src/panel/docking.h src/panel/space-reveal.h src/menubar/reveal-state.h src/menubar/menu-notice.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/panel/preview.h src/menubar/panel-geometry.h src/menubar/native-overview.h src/asset-path.h src/objc.h
+build/panel-host.o: src/panel/panel-host.c src/panel/panel-host.h src/panel/view-util.h src/panel/panel-popup.h src/panel/host-state.h src/panel/docking.h src/panel/space-reveal.h src/menubar/reveal-state.h src/menubar/menu-notice.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/panel/preview.h src/menubar/panel-geometry.h src/menubar/native-overview.h src/asset-path.h src/objc.h
 build/panel-items: src/panel/items-cli.c src/panel/server-settings.h build/server-settings.o build/panel-host.o build/panel-popup.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-geometry.h $(DOCK_ITEMS_OBJS) src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/objc-try.o | build
 	$(C99S) -fblocks -fexceptions -Wl,-dead_strip src/panel/items-cli.c build/server-settings.o build/panel-host.o build/panel-popup.o build/host-state.o build/panel-background.o build/panel-preview.o $(DOCK_ITEMS_OBJS) build/fade-channel.o build/task-applet.o build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(TASK_APPLET_OBJECTS) build/objc-try.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@

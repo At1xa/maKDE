@@ -25,6 +25,7 @@
 #include "preview.h"
 #include "row-geometry.h"
 #include "task-applet.h"
+#include "view-util.h"
 
 enum {
 	CLOCK_IMAGE_SLOTS = 2,
@@ -120,16 +121,6 @@ preview_data(id view)
 	return mkd_class_data(view, preview_offset);
 }
 
-static void
-set_layer_image(id layer, CGImageRef image, double scale)
-{
-	MV1(layer, "setContents:", id, (id)image);
-	if (!image)
-		return;
-	MV1(layer, "setContentsScale:", CGFloat, scale);
-	MV1(layer, "setContentsGravity:", id, kCAGravityResize);
-}
-
 static id
 add_timer(double interval, void (^block)(id))
 {
@@ -150,33 +141,8 @@ layer_view_init_with_frame(id self, SEL cmd, CGRect frame)
 	self = MSUPER1(id, self, CLS("NSView"), cmd, CGRect, frame);
 	if (!self)
 		return self;
-	MV1(self, "setWantsLayer:", BOOL, YES);
-	MV1(self, "setLayerContentsRedrawPolicy:", long, 1);
+	mkd_view_enable_layer(self);
 	return self;
-}
-
-static BOOL
-clock_view_wants_update_layer(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
-static BOOL
-clock_view_is_opaque(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
-}
-
-static BOOL
-clock_view_is_accessibility_element(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
 }
 
 static id
@@ -421,7 +387,7 @@ clock_view_update_layer(id self, SEL cmd)
 		                         date_text);
 	mkd_tx_begin();
 	MV1(layer, "setActions:", id, mkd_no_layer_actions());
-	set_layer_image(layer, v->image, scale);
+	mkd_view_set_layer_image(layer, (id)v->image, kCAGravityResize, scale);
 	mkd_tx_commit();
 }
 
@@ -431,11 +397,9 @@ mkd_panel_clock_view_class(void)
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)layer_view_init_with_frame, NULL },
 		{ "hitTest:", (IMP)clock_view_hit_test, NULL },
-		{ "isAccessibilityElement",
-		  (IMP)clock_view_is_accessibility_element, "B@:" },
-		{ "isOpaque", (IMP)clock_view_is_opaque, "B@:" },
-		{ "wantsUpdateLayer", (IMP)clock_view_wants_update_layer,
-		  "B@:" },
+		{ "isAccessibilityElement", (IMP)mkd_view_return_no, "B@:" },
+		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
+		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
 		{ "setFrameSize:", (IMP)clock_view_set_frame_size, NULL },
 		{ "dealloc", (IMP)clock_view_dealloc, "v@:" },
 		{ "viewDidChangeBackingProperties",
@@ -645,22 +609,6 @@ preview_init_with_root(id self, SEL cmd, id root, id model)
 }
 
 static BOOL
-preview_wants_update_layer(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
-static BOOL
-preview_is_opaque(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
-}
-
-static BOOL
 preview_content_fits(id self, SEL cmd)
 {
 	(void)cmd;
@@ -679,15 +627,6 @@ preview_draws_background(id self, SEL cmd)
 {
 	(void)cmd;
 	return preview_data(self)->draws_background != 0;
-}
-
-static BOOL
-preview_accepts_first_mouse(id self, SEL cmd, id event)
-{
-	(void)self;
-	(void)cmd;
-	(void)event;
-	return YES;
 }
 
 static id
@@ -1357,14 +1296,14 @@ preview_show_background_sublayer(struct panel_preview *p, id layer,
 
 	MV1(layer, "setContents:", id, 0);
 	if (!p->background_layer) {
-		sublayer = MC("CALayer", "layer");
-		MV1(sublayer, "setActions:", id, mkd_no_layer_actions());
+		sublayer = mkd_view_make_layer();
 		MV2(layer, "insertSublayer:atIndex:", id, sublayer, unsigned,
 		    0);
 		mkd_assign(&p->background_layer, sublayer);
 	}
 	mkd_setframe(p->background_layer, p->background_rect);
-	set_layer_image(p->background_layer, p->background, scale);
+	mkd_view_set_layer_image(p->background_layer, (id)p->background,
+	                         kCAGravityResize, scale);
 	MV1(p->background_layer, "setHidden:", BOOL, NO);
 }
 
@@ -1388,8 +1327,9 @@ preview_update_layer(id self, SEL cmd)
 			MV1(p->background_layer, "setHidden:", BOOL, YES);
 			MV1(p->background_layer, "setContents:", id, 0);
 		}
-		set_layer_image(layer, p->draws_background ? p->background : 0,
-		                scale);
+		mkd_view_set_layer_image(
+			layer, p->draws_background ? (id)p->background : 0,
+			kCAGravityResize, scale);
 	} else {
 		preview_show_background_sublayer(p, layer, scale);
 	}
@@ -1491,8 +1431,8 @@ preview_class(void)
 		{ "contentFits", (IMP)preview_content_fits, "B@:" },
 		{ "drawsChrome", (IMP)preview_draws_chrome, "B@:" },
 		{ "drawsBackground", (IMP)preview_draws_background, "B@:" },
-		{ "isOpaque", (IMP)preview_is_opaque, "B@:" },
-		{ "wantsUpdateLayer", (IMP)preview_wants_update_layer, "B@:" },
+		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
+		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
 		{ "setDrawsChrome:", (IMP)preview_set_draws_chrome, "v@:B" },
 		{ "setDrawsBackground:", (IMP)preview_set_draws_background,
 		  "v@:B" },
@@ -1504,7 +1444,7 @@ preview_class(void)
 		{ "intrinsicContentSize", (IMP)preview_intrinsic_content_size,
 		  NULL },
 		{ "layout", (IMP)preview_layout, NULL },
-		{ "acceptsFirstMouse:", (IMP)preview_accepts_first_mouse,
+		{ "acceptsFirstMouse:", (IMP)mkd_view_accepts_first_mouse,
 		  NULL },
 		{ "dealloc", (IMP)preview_dealloc, "v@:" },
 		{ "viewDidChangeBackingProperties",

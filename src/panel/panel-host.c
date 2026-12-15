@@ -83,6 +83,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "status-record.h"
 #include "status-startup.h"
 #include "task-applet.h"
+#include "view-util.h"
 #include "tray-applets.h"
 #include "tray-layout.h"
 #include "update-schedule.h"
@@ -210,7 +211,7 @@ struct host_state {
 	/* The poses last given to the background, valid when poses_presented.
 	 */
 	double *presented_poses, *anim_poses;
-	size_t presented_count, anim_poses_cap;
+	size_t presented_count, presented_cap, anim_poses_cap;
 	BOOL poses_presented;
 };
 
@@ -378,44 +379,11 @@ pause_link(id link)
 }
 static const struct mkd_panel_popup_ops host_popup_ops;
 static void
-host_dismiss_active_popup(id self)
-{
-	mkd_panel_popup_dismiss(&host_state(self)->popup);
-}
-static void
-host_teardown_popups(id self)
-{
-	mkd_panel_popup_teardown(&host_state(self)->popup);
-}
-static void
-host_prepare_popup_click(id self, enum mkd_popup_surface kind, pid_t pid)
-{
-	mkd_panel_popup_prepare_click(&host_state(self)->popup, kind, pid);
-}
-static void
-host_handle_popup_state(id self, id obj, pid_t verified_pid)
-{
-	mkd_panel_popup_handle_state(&host_state(self)->popup, obj,
-	                              verified_pid);
-}
-static void
-host_record_click(HS *s, double ts)
-{
-	mkd_panel_popup_record_click(&s->popup, ts);
-}
-static BOOL
-host_open_local_popup(id self, enum mkd_popup_surface kind, uint64_t idv,
-                      id view, double ev_ts)
-{
-	return mkd_panel_popup_open_local(&host_state(self)->popup, kind, idv,
-	                                   view, ev_ts) != 0;
-}
-static void
 host_order_out(id self, id w)
 {
 	HS *s = host_state(self);
 	if (mkd_visible(w))
-		host_dismiss_active_popup(self);
+		mkd_panel_popup_dismiss(&s->popup);
 	if (s->unoccluded_windows)
 		MV1(s->unoccluded_windows, "removeObject:", id, w);
 	MV1(w, "orderOut:", id, nil);
@@ -473,7 +441,8 @@ host_bind_popup_prepare(id view, MW *w, enum mkd_popup_surface kind)
 	    ^(pid_t pid, uint64_t idv) {
 	      (void)idv;
 	      host_weak_run(w, ^(id owner) {
-		host_prepare_popup_click(owner, kind, pid);
+		mkd_panel_popup_prepare_click(&host_state(owner)->popup, kind,
+			                      pid);
 	      });
 	    });
 }
@@ -484,11 +453,12 @@ host_bind_popup_open(id view, MW *w, enum mkd_popup_surface kind)
 	    ^BOOL(id v, double ts) {
 	      __block BOOL ok = NO;
 	      host_weak_run(w, ^(id owner) {
-		ok = host_open_local_popup(
-			owner, kind,
-			kind == MKD_PS_APP ? (uint64_t)(uintptr_t)v :
-					      (uint64_t)ML(v, "sourceWindow"),
-			v, ts);
+		ok = mkd_panel_popup_open_local(
+			     &host_state(owner)->popup, kind,
+			     kind == MKD_PS_APP ?
+				     (uint64_t)(uintptr_t)v :
+				     (uint64_t)ML(v, "sourceWindow"),
+			     v, ts) != 0;
 	      });
 	      return ok;
 	    });
@@ -773,18 +743,20 @@ host_poses_presented(HS *s, const double *poses, size_t count)
 static void
 host_remember_poses(HS *s, const double *poses, size_t count)
 {
-	double *copy = NULL;
-
 	if (!poses)
 		count = 0;
-	if (count && !(copy = malloc(count * sizeof(*copy)))) {
-		s->poses_presented = NO;
-		return;
+	if (count > s->presented_cap) {
+		double *grown =
+			realloc(s->presented_poses, count * sizeof(*grown));
+		if (!grown) {
+			s->poses_presented = NO;
+			return;
+		}
+		s->presented_poses = grown;
+		s->presented_cap = count;
 	}
 	if (count)
-		memcpy(copy, poses, count * sizeof(*copy));
-	free(s->presented_poses);
-	s->presented_poses = copy;
+		memcpy(s->presented_poses, poses, count * sizeof(*poses));
 	s->presented_count = count;
 	s->poses_presented = YES;
 }
@@ -1011,7 +983,7 @@ host_dealloc(id self, SEL cmd)
 {
 	HS *s = host_state(self);
 	size_t i;
-	host_teardown_popups(self);
+	mkd_panel_popup_teardown(&host_state(self)->popup);
 	if (s->weak_self) {
 		objc_storeWeak(&s->weak_self->target, nil);
 		dispatch_async_f(dispatch_get_main_queue(), s->weak_self,
@@ -1104,37 +1076,6 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	return self;
 }
 
-static id
-host_init_root_cfg(id self, SEL cmd, id root, id cfg)
-{
-	return host_init_root_cfg_menubar(self, cmd, root, cfg, NO);
-}
-
-static BOOL
-host_bool_get(id self, SEL cmd)
-{
-	HS *s = host_state(self);
-	return sel_isEqual(cmd, sel_registerName("overviewActive")) ?
-	               mkd_overview_active(&s->overview) != 0 :
-	       sel_isEqual(cmd, sel_registerName("menubarOnly")) ?
-	               s->menubar_only :
-	       sel_isEqual(cmd, sel_registerName("coordinatesStatus")) ?
-	               s->coordinates_status :
-	               s->owns_session_endpoint;
-}
-static void host_apply_docking(id, BOOL);
-static void
-host_bool_set(id self, SEL cmd, BOOL v)
-{
-	HS *s = host_state(self);
-	if (sel_isEqual(cmd, sel_registerName("setCoordinatesStatus:")))
-		s->coordinates_status = v != 0;
-	else if (sel_isEqual(cmd, sel_registerName("setOwnsSessionEndpoint:")))
-		s->owns_session_endpoint = v != 0;
-	else if (host_cfg_floating(s) && mkd_docking_touch(&s->docking, v))
-		host_apply_docking(self, v);
-}
-
 static char composition_key, panel_view_key, fallback_left_key;
 
 static id
@@ -1156,14 +1097,6 @@ host_fallback_in(id w)
 	return w ? mkd_assoc(w, &fallback_key) : nil;
 }
 
-static void
-set_layer_view(id v)
-{
-	MV1(v, "setWantsLayer:", BOOL, YES);
-	MV1(v, "setLayerContentsRedrawPolicy:", long,
-	    REDRAW_ON_SET_NEEDS_DISPLAY);
-}
-
 static id
 make_layer_view(CGRect f, const char *ident)
 {
@@ -1171,7 +1104,7 @@ make_layer_view(CGRect f, const char *ident)
 	            f);
 	if (ident)
 		MV1(v, "setIdentifier:", id, STR(ident));
-	set_layer_view(v);
+	mkd_view_enable_layer(v);
 	return v;
 }
 static void
@@ -1204,7 +1137,7 @@ host_ensure_fallback_in(id self, id window)
 		return fb;
 	fb = MSG1(id, MID((id)mkd_ax_menu_view_class(), "alloc"),
 	          "initWithFrame:", CGRect, mkd_bounds(comp));
-	set_layer_view(fb);
+	mkd_view_enable_layer(fb);
 	mkd_setassoc(window, &fallback_key, fb);
 	fn = mkd_get(s->configuration, "fontSize");
 	MV1(fb, "setFont:", id,
@@ -1212,8 +1145,6 @@ host_ensure_fallback_in(id self, id window)
 	         fmin(fmax(fn ? mkd_double(fn) : 14.0, 8.0), 32.0)));
 	fg = host_text_color(s);
 	MV1(fb, "setForeground:", id, fg);
-	MV1(fb, "setPanelAssets:", id,
-	    mkd_get(s->configuration, "panelAssets"));
 	MV1(fb, "setHighlightedText:", id, mkd_applet_hover_foreground(fg));
 	ln = mkd_assoc(window, &fallback_left_key);
 	MV1(fb, "setContentLeft:", CGFloat, (ln ? mkd_double(ln) : 0.0));
@@ -1702,9 +1633,10 @@ host_display_reconfig_cb(CGDirectDisplayID display,
 {
 	if ((void)display, !(flags & kCGDisplayBeginConfigurationFlag))
 		host_main_async(ctx, "displayReconfig", ^(id owner) {
-		  if (host_state(owner)->running)
-			  host_dismiss_active_popup(owner),
-				  host_schedule_build_windows(owner);
+		  if (host_state(owner)->running) {
+			  mkd_panel_popup_dismiss(&host_state(owner)->popup);
+			  host_schedule_build_windows(owner);
+		  }
 		});
 }
 static void
@@ -1799,7 +1731,7 @@ host_make_panel_window(id self, SPT target)
 	view = MSG2(id, MID((id)mkd_panel_preview_class(), "alloc"),
 	            "initWithRoot:model:", id, s->root, id, s->model);
 	milestone("panel preview initialized");
-	set_layer_view(view);
+	mkd_view_enable_layer(view);
 	MV1(view, "setDrawsChrome:", BOOL, YES);
 	MV1(view, "setDrawsBackground:", BOOL, NO);
 	mkd_setframe(view, mkd_bounds(comp));
@@ -1822,8 +1754,9 @@ host_make_panel_window(id self, SPT target)
 		MV1(ta, "setPopupPrepare:", void (^)(id), ^(id btn) {
 		  (void)btn;
 		  host_weak_run(weak_host, ^(id owner) {
-		    host_record_click(host_state(owner), 0.0);
-		    host_dismiss_active_popup(owner);
+		    mkd_panel_popup_record_click(&host_state(owner)->popup,
+				                 0.0);
+		    mkd_panel_popup_dismiss(&host_state(owner)->popup);
 		  });
 		});
 	}
@@ -2087,67 +2020,119 @@ host_reveal_shift(struct mkd_panel_config config, double thickness,
 	return config.location == MKD_PANEL_LOCATION_BOTTOM ? -tr : tr;
 }
 static void
-host_update_popup_edge(id self, id window, SPT target,
-                       struct mkd_surface surface, double reveal)
+host_update_popup_edge_rect(id self, id window, SPT target, CGRect panel_frame,
+                            double thickness, double reveal)
 {
 	HS *s = host_state(self);
 	struct mkd_panel_config cfg;
 	BOOL fl;
 	double shift, sp;
 	CGFloat edge;
+
 	if (!window || !target.screen)
 		return;
 	cfg = host_popup_cfg(s, &target);
 	fl = host_prefers_floating_applets(self, window);
 	sp = fl ? (double)MKD_PANEL_LARGE_SPACING : 0.0;
 	shift = target.fullscreen || reveal < 1.0 ?
-	                host_reveal_shift(cfg, surface.thickness, reveal) :
+	                host_reveal_shift(cfg, thickness, reveal) :
 	                0.0;
 	edge = (cfg.location == MKD_PANEL_LOCATION_BOTTOM ?
-	                CGRectGetMaxY(surface.frame) :
-	                CGRectGetMinY(surface.frame)) +
+	                CGRectGetMaxY(panel_frame) :
+	                CGRectGetMinY(panel_frame)) +
 	       shift;
 	mkd_panel_popup_set(window, edge, sp);
+}
+static void
+host_update_popup_edge(id self, id window, SPT target,
+                       struct mkd_surface surface, double reveal)
+{
+	host_update_popup_edge_rect(self, window, target, surface.frame,
+	                            surface.thickness, reveal);
 }
 static BOOL
 host_position_reveal_window(id self, size_t i, id win, SPT target,
                             double amount)
 {
 	HS *s = host_state(self);
-	struct mkd_surface surface = mkd_panel_bg_surface(
-		s->configuration, target.screen, (target.fullscreen != 0));
-	CGRect frame =
-		mkd_panel_bg_base_frame(s->background, i);
+	CGRect frame = mkd_panel_bg_base_frame(s->background, i);
+	CGRect body = mkd_panel_bg_panel_frame(s->background, i);
+	CGRect pframe;
+	double thickness;
+
+	if (!CGRectIsEmpty(body)) {
+		pframe = CGRectOffset(body, frame.origin.x, frame.origin.y);
+		thickness = body.size.height;
+	} else {
+		struct mkd_surface surface =
+			mkd_panel_bg_surface(s->configuration, target.screen,
+			                     (target.fullscreen != 0));
+		pframe = surface.frame;
+		thickness = surface.thickness;
+	}
 	if (!target.fullscreen)
 		amount = 1.0;
-	host_update_popup_edge(self, win, target, surface, amount);
+	host_update_popup_edge_rect(self, win, target, pframe, thickness,
+	                            amount);
 	frame.origin.y += host_reveal_shift(host_popup_cfg(s, &target),
-	                                    surface.thickness, amount);
-	return !CGRectEqualToRect(mkd_frame(win), frame) ?
-	               (MV2(win, "setFrame:display:", CGRect, frame, BOOL, NO),
-	                YES) :
-	               NO;
+	                                    thickness, amount);
+	if (!CGRectEqualToRect(mkd_frame(win), frame)) {
+		MV2(win, "setFrame:display:", CGRect, frame, BOOL, NO);
+		return YES;
+	}
+	return NO;
 }
 static void
 host_reposition_remote_tray(id self, id window)
 {
 	HS *s = host_state(self);
 	id view = host_view_in(self, NULL, window),
-	   comp = host_composition_in(window), items;
+	   comp = host_composition_in(window), items, subs;
 	Class rv_cls = mkd_remote_surface_view_class();
 	double right;
-	unsigned long i, n;
+	unsigned long i, j, n, ns;
+	id keys_stack[64], vals_stack[64];
+	id *keys = keys_stack, *vals = vals_stack;
+
 	if (!view || !comp || !s->space_target_count ||
 	    space_target(window).display != s->space_targets[0].display)
 		return;
-	right = MD(view, "trayRight");
 	items = host_tray_layout(self);
-	for (i = 0, n = mkd_count(items); i < n; i++) {
-		id item = mkd_at(items, i), key = mkd_get(item, "key"),
-		   child = key ? child_with_id(comp, key) : nil;
-		if (child &&
-		    MSG1(BOOL, child, "isKindOfClass:", id, (id)rv_cls))
-			mkd_set_frame_if(child, dict_rect(item, right));
+	n = mkd_count(items);
+	if (!n)
+		return;
+	right = MD(view, "trayRight");
+	if (n > 64) {
+		keys = malloc(n * sizeof(*keys));
+		vals = malloc(n * sizeof(*vals));
+		if (!keys || !vals) {
+			free(keys);
+			free(vals);
+			return;
+		}
+	}
+	for (i = 0; i < n; i++) {
+		vals[i] = mkd_at(items, i);
+		keys[i] = mkd_get(vals[i], "key");
+	}
+	subs = MID(comp, "subviews");
+	ns = mkd_count(subs);
+	for (j = 0; j < ns; j++) {
+		id child = mkd_at(subs, j), ident;
+		if (!MSG1(BOOL, child, "isKindOfClass:", id, (id)rv_cls))
+			continue;
+		if (!(ident = MID(child, "identifier")))
+			continue;
+		for (i = 0; i < n; i++)
+			if (keys[i] && mkd_eq(ident, keys[i])) {
+				mkd_set_frame_if(child,
+				                 dict_rect(vals[i], right));
+				break;
+			}
+	}
+	if (keys != keys_stack) {
+		free(keys);
+		free(vals);
 	}
 }
 static void
@@ -2303,15 +2288,13 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		if (comp_changed)
 			mkd_setframe(comp, body);
 		if (anim_only) {
+			CGRect bf = mkd_panel_bg_base_frame(s->background, i);
 			if (comp_changed)
 				s->input_regions_deferred = YES;
-			host_update_popup_edge(
+			host_update_popup_edge_rect(
 				self, window, target,
-				mkd_panel_bg_surface(
-					s->configuration,
-					mkd_at(s->screens, i),
-					(target.fullscreen != 0)),
-				reveal);
+				CGRectOffset(body, bf.origin.x, bf.origin.y),
+				body.size.height, reveal);
 		} else if (input_changed || comp_changed ||
 		           s->input_regions_deferred) {
 			if (animating && !input_changed)
@@ -2352,9 +2335,11 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 			host_reposition_remote_tray(self, window);
 		else
 			host_layout_remote_tray(self, window);
-		host_layout_remote_menu(self, window, owner);
+		if (!anim_only || comp_changed)
+			host_layout_remote_menu(self, window, owner);
 		remote_time += CACurrentMediaTime() - t0;
-		if ((fb = host_fallback_in(window))) {
+		if ((!anim_only || comp_changed) &&
+		    (fb = host_fallback_in(window))) {
 			ff = cbounds;
 			ff.origin.x =
 				MD(view, "menuStart") - MD(fb, "contentLeft");
@@ -4265,7 +4250,8 @@ host_start_tray_pixels(id self)
 				    host_remote_changed(host, NULL, arg_str,
 					                STR("tray"));
 		    } else if (!strcmp(verb, "popup"))
-			    host_handle_popup_state(host, arg_str, pid);
+			    mkd_panel_popup_handle_state(
+				    &host_state(host)->popup, arg_str, pid);
 		    hs->receiving_status_capability = NO;
 		  });
 		});
@@ -4551,7 +4537,7 @@ host_handle_active_space_changed(id self)
 	size_t nwanted = 0;
 	if (!s->running)
 		return;
-	host_dismiss_active_popup(self);
+	mkd_panel_popup_dismiss(&s->popup);
 	s->move_measure = s->last_layouts_valid = NO;
 	mkd_cancel_source(&s->reveal_settle_source);
 	mkd_assign(&s->space_topology, mkd_native_managed_displays());
@@ -4650,7 +4636,7 @@ host_handle_wake(id self)
 	HS *s = host_state(self);
 	if (!s->running)
 		return;
-	host_dismiss_active_popup(self);
+	mkd_panel_popup_dismiss(&s->popup);
 	host_clear_links(s);
 	mkd_overview_refresh(&s->overview, 0);
 	host_sync_moves(s, YES);
@@ -4745,10 +4731,10 @@ host_on_note(id o, int kind, id n)
 		host_handle_wake(o);
 		break;
 	case HOST_NOTE_POPUP_STATE:
-		host_handle_popup_state(o, obj, 0);
+		mkd_panel_popup_handle_state(&os->popup, obj, 0);
 		break;
 	default:
-		host_dismiss_active_popup(o);
+		mkd_panel_popup_dismiss(&os->popup);
 		host_schedule_build_windows(o);
 		break;
 	}
@@ -4830,7 +4816,7 @@ host_start(id self, SEL cmd)
 	    HS *os = host_state(owner);
 	    if (active) {
 		    mkd_cancel_source(&os->reveal_settle_source);
-		    host_dismiss_active_popup(owner);
+		    mkd_panel_popup_dismiss(&os->popup);
 		    host_cancel_menus(os);
 	    } else {
 		    unsigned long i, n = mkd_count(os->windows);
@@ -4923,7 +4909,7 @@ host_stop(id self, SEL cmd)
 	               s->elig_cache };
 	size_t i;
 	(void)cmd, host_clear_links(s);
-	host_teardown_popups(self);
+	mkd_panel_popup_teardown(&host_state(self)->popup);
 	if (s->owns_session_endpoint && !s->menubar_only &&
 	    !s->watching_applets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; "
@@ -4969,36 +4955,16 @@ mkd_panel_host_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "dealloc", (IMP)host_dealloc, "v@:" },
-		{ "initWithRoot:configuration:", (IMP)host_init_root_cfg,
-		  "@@:@@" },
 		{ "initWithRoot:configuration:menubarOnly:",
 		  (IMP)host_init_root_cfg_menubar, "@@:@@B" },
-		{ "overviewActive", (IMP)host_bool_get, "B@:" },
-		{ "menubarOnly", (IMP)host_bool_get, "B@:" },
-		{ "coordinatesStatus", (IMP)host_bool_get, "B@:" },
-		{ "ownsSessionEndpoint", (IMP)host_bool_get, "B@:" },
-		{ "setCoordinatesStatus:", (IMP)host_bool_set, "v@:B" },
-		{ "setOwnsSessionEndpoint:", (IMP)host_bool_set, "v@:B" },
-		{ "setTouching:", (IMP)host_bool_set, "v@:B" },
-		{ "viewIn:", (IMP)host_view_in, "@@:@" },
-		{ "fadeWindows", (IMP)host_fade_windows, "@@:" },
-		{ "publishFadeWindows", (IMP)host_publish_fade_windows,
-		  "v@:" },
-		{ "status", (IMP)host_status, "@@:" },
-		{ "snapshot:", (IMP)host_snapshot, "@@:@" },
-		{ "buildWindows", (IMP)host_build_windows, "v@:" },
 		{ "adoptDesktop:", (IMP)host_adopt_desktop, "v@:@" },
 		{ "layoutPanels", (IMP)host_layout_panels, "v@:" },
 		{ "measure", (IMP)host_measure, "v@:" },
 		{ "floatingFrame:", (IMP)host_link_cb, "v@:@" },
 		{ "bottomRevealFrame:", (IMP)host_link_cb, "v@:@" },
-		{ "remoteChanged:kind:", (IMP)host_remote_changed, "v@:@@" },
 		{ "revealSpace:", (IMP)host_reveal_space, "v@:Q" },
 		{ "observeValueForKeyPath:ofObject:change:context:",
 		  (IMP)host_observe_kvo, "v@:@@@^v" },
-		{ "repairDock:", (IMP)host_repair_dock, "v@:@" },
-		{ "start", (IMP)host_start, "v@:" },
-		{ "stop", (IMP)host_stop, "v@:" },
 	};
 	static dispatch_once_t once;
 	static Class cls;
@@ -5102,7 +5068,8 @@ host_status_reply(CFMessagePortRef local, SInt32 message, CFDataRef request,
 	      } else if (message == HOST_MSG_MENU_CHANGED && arg)
 		      host_menu_changed(host, arg);
 	      else if (message == HOST_MSG_POPUP_STATE && arg)
-		      host_handle_popup_state(host, arg, 0);
+		      mkd_panel_popup_handle_state(&host_state(host)->popup,
+			                           arg, 0);
 	      else if (message == HOST_MSG_REMOTE_CHANGED && arg) {
 		      id d = mkd_remote_decode(arg);
 		      if (mkd_kind(d, "NSDictionary"))
@@ -5183,7 +5150,7 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 	                                host_status_reply, &context, NULL);
 	host_need(port != NULL,
 	          "Another panel host already owns the session endpoint");
-	MV1(host, "setOwnsSessionEndpoint:", BOOL, YES);
+	host_state(host)->owns_session_endpoint = YES;
 	milestone("configured");
 	source = CFMessagePortCreateRunLoopSource(NULL, port, 0);
 	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);

@@ -32,6 +32,25 @@ struct mkd_frame_piece_rect {
 	double x, y, w, h;
 };
 struct mkd_frame_assets;
+enum mkd_manifest_kind {
+	MKD_MANIFEST_TILE,
+	MKD_MANIFEST_FRAME,
+	MKD_MANIFEST_INSETS,
+	MKD_MANIFEST_MARGINS,
+	MKD_MANIFEST_PIECE
+};
+struct mkd_manifest_entry {
+	enum mkd_manifest_kind kind;
+	const char *name;
+	int flag;
+	double vals[4];
+};
+/* Walks dir/pieces.tsv. Returns 0 on EOF, -1 on I/O or format error, or cb's
+ * non-zero return value. */
+int mkd_frame_manifest_walk(const char *dir,
+                            int (*cb)(const struct mkd_manifest_entry *e,
+                                      void *ctx),
+                            void *ctx);
 int mkd_frame_piece(CGImageRef image, double rgba[4]);
 struct mkd_frame_assets *mkd_frame_assets_open(const char *dir, char *err,
                                                  size_t cap);

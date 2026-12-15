@@ -14,6 +14,7 @@
 #include "../objc.h"
 #include "ax-menu-view.h"
 #include "composition-cache.h"
+#include "view-util.h"
 
 #define AX_TITLE_CACHE_SIZE 32
 
@@ -107,14 +108,6 @@ menu_action_queue(void)
 	return q;
 }
 
-static void
-set_layer_image(id layer, id image, id gravity, double scale)
-{
-	MV1(layer, "setContents:", id, image);
-	MV1(layer, "setContentsGravity:", id, gravity);
-	MV1(layer, "setContentsScale:", CGFloat, scale);
-}
-
 static CFArrayRef
 ax_copy_children(AXUIElementRef element)
 {
@@ -127,51 +120,6 @@ ax_copy_children(AXUIElementRef element)
 	if (children)
 		CFRelease(children);
 	return 0;
-}
-
-static BOOL
-view_accepts_first_mouse(id self, SEL cmd, id event)
-{
-	(void)self;
-	(void)cmd;
-	(void)event;
-	return YES;
-}
-
-static BOOL
-view_wants_update_layer(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
-static BOOL
-view_is_opaque(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
-}
-
-static void
-view_enable_layer(id view)
-{
-	MV1(view, "setWantsLayer:", BOOL, YES);
-	MV1(view, "setLayerContentsRedrawPolicy:", long, 1);
-}
-
-static void
-remove_own_tracking_areas(id view)
-{
-	id areas = MID(view, "trackingAreas"), area;
-	unsigned long i, n = mkd_count(areas);
-
-	for (i = 0; i < n; i++) {
-		area = mkd_at(areas, i);
-		if (MID(area, "owner") == view)
-			MV1(view, "removeTrackingArea:", id, area);
-	}
 }
 
 /* Closes the menu the last press opened, if the press was sent. */
@@ -296,7 +244,7 @@ ax_menu_view_init(id self, SEL cmd, CGRect frame)
 	self = MSUPER1(id, self, objc_getClass("NSView"), cmd, CGRect, frame);
 	if (!self)
 		return 0;
-	view_enable_layer(self);
+	mkd_view_enable_layer(self);
 	s = ax_menu_data(self);
 	s->open = -1;
 	s->hover = -1;
@@ -609,19 +557,14 @@ static void
 ax_menu_view_update_tracking_areas(id self, SEL cmd)
 {
 	struct ax_menu *s = ax_menu_data(self);
-	id area, info;
+	id info;
 	size_t i;
 
-	remove_own_tracking_areas(self);
+	mkd_view_remove_own_tracking_areas(self);
 	for (i = 0; i < s->count; i++) {
 		info = MC("NSMutableDictionary", "new");
 		mkd_put(info, "index", mkd_num_u(i));
-		area = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
-		            "initWithRect:options:owner:userInfo:", CGRect,
-		            s->items[i].rect, unsigned long, 0x81, id, self,
-		            id, info);
-		MV1(self, "addTrackingArea:", id, area);
-		CFRelease(area);
+		mkd_view_add_tracking_area(self, s->items[i].rect, 0x81, info);
 		CFRelease(info);
 	}
 	MSUPER(void, self, CLS("NSView"), cmd);
@@ -658,13 +601,13 @@ ax_menu_view_update_layer(id self, SEL cmd)
 			it->rect.size.width, th);
 
 		if (!it->layer) {
-			layer = MC("CALayer", "layer");
-			MV1(layer, "setActions:", id, mkd_no_layer_actions());
+			layer = mkd_view_make_layer();
 			MV1(root, "addSublayer:", id, layer);
 			it->layer = (id)CFRetain(layer);
 		}
 		mkd_set_frame_if(it->layer, frame);
-		set_layer_image(it->layer, (id)image, kCAGravityResize, scale);
+		mkd_view_set_layer_image(it->layer, (id)image,
+		                         kCAGravityResize, scale);
 		MV1(it->layer, "setOpacity:", float,
 		    it->enabled ? 1.0f : 0.45f);
 	}
@@ -805,14 +748,6 @@ ax_menu_view_show_owner_titles(id self, SEL cmd, id titles, id port,
 }
 
 static void
-ax_menu_view_set_panel_assets(id self, SEL cmd, id assets)
-{
-	(void)self;
-	(void)cmd;
-	(void)assets;
-}
-
-static void
 ax_menu_view_set_popup_prepare(id self, SEL cmd, id block)
 {
 	(void)cmd;
@@ -946,10 +881,11 @@ mkd_ax_menu_view_class(void)
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)ax_menu_view_init, NULL },
 		{ "hitTest:", (IMP)ax_menu_view_hit_test, NULL },
-		{ "acceptsFirstMouse:", (IMP)view_accepts_first_mouse, NULL },
+		{ "acceptsFirstMouse:", (IMP)mkd_view_accepts_first_mouse,
+		  NULL },
 		{ "setFrameSize:", (IMP)ax_menu_view_set_frame_size, NULL },
-		{ "isOpaque", (IMP)view_is_opaque, "B@:" },
-		{ "wantsUpdateLayer", (IMP)view_wants_update_layer, "B@:" },
+		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
+		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
 		{ "isAccessibilityElement",
 		  (IMP)ax_menu_view_is_accessibility_element, "B@:" },
 		{ "showsOwner", (IMP)ax_menu_view_shows_owner, "B@:" },
@@ -970,8 +906,6 @@ mkd_ax_menu_view_class(void)
 		{ "setForeground:", (IMP)ax_menu_view_set_foreground, "v@:@" },
 		{ "setHighlightedText:",
 		  (IMP)ax_menu_view_set_highlighted_text, "v@:@" },
-		{ "setPanelAssets:", (IMP)ax_menu_view_set_panel_assets,
-		  "v@:@" },
 		{ "showItems:", (IMP)ax_menu_view_show_items, "v@:@" },
 		{ "setPopupPrepare:", (IMP)ax_menu_view_set_popup_prepare,
 		  "v@:@?" },

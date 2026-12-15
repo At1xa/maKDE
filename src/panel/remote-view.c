@@ -21,6 +21,7 @@
 #include "tray-accessibility.h"
 #include "tray-applets.h"
 #include "tray-expander.h"
+#include "view-util.h"
 
 typedef struct __TISInputSource *TISInputSourceRef;
 
@@ -165,59 +166,6 @@ window_scale(id view)
 	return w ? MD(w, "backingScaleFactor") : 0;
 }
 
-static void
-set_layer_image(id layer, id image, id gravity, double scale)
-{
-	MV1(layer, "setContents:", id, image);
-	MV1(layer, "setContentsGravity:", id, gravity);
-	MV1(layer, "setContentsScale:", CGFloat, scale);
-}
-
-static BOOL
-view_accepts_first_mouse(id self, SEL cmd, id event)
-{
-	(void)self;
-	(void)cmd;
-	(void)event;
-	return YES;
-}
-
-static BOOL
-view_wants_update_layer(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return YES;
-}
-
-static BOOL
-view_is_opaque(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
-}
-
-static void
-view_enable_layer(id view)
-{
-	MV1(view, "setWantsLayer:", BOOL, YES);
-	MV1(view, "setLayerContentsRedrawPolicy:", long, 1);
-}
-
-static void
-remove_own_tracking_areas(id view)
-{
-	id areas = MID(view, "trackingAreas"), area;
-	unsigned long i, n = mkd_count(areas);
-
-	for (i = 0; i < n; i++) {
-		area = mkd_at(areas, i);
-		if (MID(area, "owner") == view)
-			MV1(view, "removeTrackingArea:", id, area);
-	}
-}
-
 id
 mkd_panel_tray_applet(id item)
 {
@@ -238,7 +186,7 @@ remote_view_init(id self, SEL cmd, CGRect frame)
 	               CGRect, frame);
 	if (!self)
 		return 0;
-	view_enable_layer(self);
+	mkd_view_enable_layer(self);
 	remote_view_data(self)->weak = mkd_wbox_new(self);
 	return self;
 }
@@ -529,16 +477,9 @@ remote_view_dealloc(id self, SEL cmd)
 static void
 remote_view_update_tracking_areas(id self, SEL cmd)
 {
-	id area;
-
-	remove_own_tracking_areas(self);
-	if (remote_view_takes_input(remote_view_data(self))) {
-		area = MSG4(id, MID(CLS("NSTrackingArea"), "alloc"),
-		            "initWithRect:options:owner:userInfo:", CGRect,
-		            CGRectZero, unsigned long, 0x281, id, self, id, 0);
-		MV1(self, "addTrackingArea:", id, area);
-		CFRelease(area);
-	}
+	mkd_view_remove_own_tracking_areas(self);
+	if (remote_view_takes_input(remote_view_data(self)))
+		mkd_view_add_tracking_area(self, CGRectZero, 0x281, 0);
 	MSUPER(void, self, mkd_tray_accessible_view_class(), cmd);
 }
 
@@ -579,7 +520,8 @@ remote_view_draw(id view)
 		return;
 	MV1(view, "setWantsLayer:", BOOL, YES);
 	if ((layer = MID(view, "layer")))
-		set_layer_image(layer, (id)image, kCAGravityResize, scale);
+		mkd_view_set_layer_image(layer, (id)image, kCAGravityResize,
+		                         scale);
 	CGImageRelease(image);
 }
 
@@ -847,7 +789,8 @@ remote_view_set_pixels(id self, SEL cmd, id pixels)
 			scale = wscale;
 	}
 	if ((layer = MID(self, "layer"))) {
-		set_layer_image(layer, pixels, kCAGravityCenter, scale);
+		mkd_view_set_layer_image(layer, pixels, kCAGravityCenter,
+		                         scale);
 		MV1(layer, "setMasksToBounds:", BOOL, YES);
 	}
 }
@@ -961,9 +904,10 @@ mkd_remote_surface_view_class(void)
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)remote_view_init, NULL },
 		{ "hitTest:", (IMP)remote_view_hit_test, NULL },
-		{ "acceptsFirstMouse:", (IMP)view_accepts_first_mouse, NULL },
-		{ "isOpaque", (IMP)view_is_opaque, "B@:" },
-		{ "wantsUpdateLayer", (IMP)view_wants_update_layer, "B@:" },
+		{ "acceptsFirstMouse:", (IMP)mkd_view_accepts_first_mouse,
+		  NULL },
+		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
+		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
 		{ "acceptsFirstResponder",
 		  (IMP)remote_view_accepts_first_responder, "B@:" },
 		{ "raster", (IMP)remote_view_is_raster, "B@:" },
