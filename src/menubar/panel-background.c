@@ -24,22 +24,30 @@
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 #define CLAMP01(v) ((v) < 0.0 ? 0.0 : (v) > 1.0 ? 1.0 : (v))
 #define NOISE_DIM 64
-#define SHID(l, h)                                         \
-        (MB(l, "isHidden") != (BOOL)(h) ?                  \
-                 MV1(l, "setHidden:", BOOL, ((BOOL)(h))) : \
-                 (void)0)
-#define SSC(l, s)                                          \
-        (MSG(CGFloat, l, "contentsScale") != (s) ?         \
-                 MV1(l, "setContentsScale:", CGFloat, s) : \
-                 (void)0)
-#define SCNT(l, i)                                       \
-        (MID(l, "contents") != (id)(i) ?                 \
-                 MV1(l, "setContents:", CGImageRef, i) : \
-                 (void)0)
-#define SBG(l, c)                                               \
-        (MSG(CGColorRef, l, "backgroundColor") != (c) ?         \
-                 MV1(l, "setBackgroundColor:", CGColorRef, c) : \
-                 (void)0)
+static inline void
+layer_set_hidden(id l, BOOL h)
+{
+	if (MB(l, "isHidden") != h)
+		MV1(l, "setHidden:", BOOL, h);
+}
+static inline void
+layer_set_scale(id l, CGFloat s)
+{
+	if (MSG(CGFloat, l, "contentsScale") != s)
+		MV1(l, "setContentsScale:", CGFloat, s);
+}
+static inline void
+layer_set_contents(id l, CGImageRef i)
+{
+	if (MID(l, "contents") != (id)i)
+		MV1(l, "setContents:", CGImageRef, i);
+}
+static inline void
+layer_set_bg_color(id l, CGColorRef c)
+{
+	if (MSG(CGColorRef, l, "backgroundColor") != c)
+		MV1(l, "setBackgroundColor:", CGColorRef, c);
+}
 #define DIE(m)                    \
         do {                      \
                 err_msg = STR(m); \
@@ -311,8 +319,9 @@ fx_sync_noise(id fx)
 	id n = mkd_wassoc_get(fx, &noise_key);
 	if (n) {
 		mkd_tx_begin();
-		SHID(n, mkd_int(mkd_assoc(fx, &fx_gate_key)) ||
-		                !mkd_int(mkd_assoc(fx, &fx_noise_want_key)));
+		layer_set_hidden(n, mkd_int(mkd_assoc(fx, &fx_gate_key)) ||
+		                            !mkd_int(mkd_assoc(
+						    fx, &fx_noise_want_key)));
 		mkd_tx_commit();
 	}
 }
@@ -375,14 +384,14 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		MV1(tr, "removeAnimationForKey:", id,
 		    STR("translucentVisibility"));
 		if ((has_op && tgt > 0.0) || tgt == 0.0)
-			SHID(op, tgt == 0.0);
+			layer_set_hidden(op, tgt == 0.0);
 		mkd_tx_commit();
 		return fx_set_gate(fx, 1, hide_fx);
 	}
 	if (!hide_fx)
 		fx_set_gate(fx, 1, 0);
 	if (has_op && tgt > 0.0)
-		SHID(op, NO);
+		layer_set_hidden(op, NO);
 	if ((chg = MSG(float, op, "opacity") != (float)tgt)) {
 		pres = MID(op, "presentationLayer");
 		from = MSG(float, (pres ? pres : op), "opacity");
@@ -410,7 +419,7 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		if (hide_fx)
 			fx_set_gate(fx, 1, 1);
 		if (tgt == 0.0 && MSG(float, op, "opacity") == 0.0f)
-			SHID(op, YES);
+			layer_set_hidden(op, YES);
 	} else if (hide_fx || tgt == 0.0) {
 		struct mkd_weak *tw = mkd_weak_new(tr), *ow = mkd_weak_new(op);
 		dispatch_after(
@@ -430,7 +439,8 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 				           MSG(float, o0, "opacity") == 0.0f &&
 				           !MSG1(id, o0, "animationForKey:",
 				                 id, STR("panelOpacity")))
-					  mkd_tx_begin(), SHID(o0, YES),
+					  mkd_tx_begin(),
+						  layer_set_hidden(o0, YES),
 						  mkd_tx_commit();
 			  }
 			  mkd_rel(t0), mkd_rel(o0);
@@ -580,8 +590,8 @@ sync_replicator(id rx, id ry, id tile, int nearest, CGRect bnd, CGRect tf,
 		}
 	}
 	mkd_set_frame_if(tile, tf);
-	SCNT(tile, img);
-	SSC(tile, sc);
+	layer_set_contents(tile, img);
+	layer_set_scale(tile, sc);
 	return rx;
 }
 static void
@@ -591,8 +601,8 @@ apply_mask_image(id ml, CGImageRef img, CGRect bnd, CGFloat sc)
 	double mw = (double)CGImageGetWidth(img);
 	if (mw < lround(bnd.size.width * sc) && mw > 2)
 		ctr = CGRectMake(((mw - 2.0) / 2.0) / mw, 0, 2.0 / mw, 1.0);
-	SCNT(ml, img);
-	SSC(ml, sc);
+	layer_set_contents(ml, img);
+	layer_set_scale(ml, sc);
 	mkd_set_frame_if(ml, bnd);
 	if (!CGRectEqualToRect(MRECT(ml, "contentsCenter"), ctr))
 		MV1(ml, "setContentsCenter:", CGRect, ctr);
@@ -658,9 +668,9 @@ static void
 clear_piece_layer(id l, int m)
 {
 	if (m & 1)
-		SCNT(l, NULL);
+		layer_set_contents(l, NULL);
 	if (m & 2)
-		SBG(l, NULL);
+		layer_set_bg_color(l, NULL);
 	if ((m & 4) && mkd_count(MID(l, "sublayers")))
 		MV1(l, "setSublayers:", id, nil);
 	if ((m & 4) && MB(l, "masksToBounds"))
@@ -671,14 +681,15 @@ configure_piece_layer(id l, const FPR *pr, double ph, CGFloat sc, int upd)
 {
 	const struct mkd_frame_piece *p = pr->piece;
 	if (!p || pr->w <= 0.0 || pr->h <= 0.0)
-		return SHID(l, YES), upd ? clear_piece_layer(l, 7) : (void)0;
-	SHID(l, NO);
+		return layer_set_hidden(l, YES),
+		       upd ? clear_piece_layer(l, 7) : (void)0;
+	layer_set_hidden(l, NO);
 	mkd_set_frame_if(l,
 	                  CGRectMake(pr->x, ph - pr->y - pr->h, pr->w, pr->h));
 	if (p->solid)
 		return upd || !MSG(CGColorRef, l, "backgroundColor") ?
 		               (clear_piece_layer(l, 5),
-		                SBG(l, cached_srgb(p->rgba))) :
+		                layer_set_bg_color(l, cached_srgb(p->rgba))) :
 		               (void)0;
 	if (p->tile && p->w > 0.0 && p->h > 0.0) {
 		id rx = sub0(l), ry = sub0(rx);
@@ -703,8 +714,8 @@ configure_piece_layer(id l, const FPR *pr, double ph, CGFloat sc, int upd)
 	}
 	if (upd || MID(l, "contents") != (id)p->image) {
 		clear_piece_layer(l, 6);
-		SCNT(l, p->image);
-		SSC(l, sc);
+		layer_set_contents(l, p->image);
+		layer_set_scale(l, sc);
 	}
 }
 static id
@@ -737,8 +748,8 @@ apply_nine_slice(id host, CGRect pr, PA *assets, unsigned borders, CGFloat sc,
 	id subs, ctr, mr;
 	mkd_set_frame_if(host, pr);
 	if (upd) {
-		SSC(host, sc);
-		SCNT(host, NULL);
+		layer_set_scale(host, sc);
+		layer_set_contents(host, NULL);
 	}
 	if (!fa || !side || w <= 0.0 || h <= 0.0 ||
 	    !mkd_frame_assets_layout(fa, side, w, h, borders, parts, &composed,
@@ -747,7 +758,7 @@ apply_nine_slice(id host, CGRect pr, PA *assets, unsigned borders, CGFloat sc,
 			mkd_setassoc(host, &op_opaque_key, mkd_integer(0));
 		if (mkd_count(MID(host, "sublayers")))
 			MV1(host, "setSublayers:", id, nil);
-		return SBG(host, with_bg ? fb : NULL);
+		return layer_set_bg_color(host, with_bg ? fb : NULL);
 	}
 	if (!with_bg) {
 		int opq;
@@ -768,16 +779,16 @@ apply_nine_slice(id host, CGRect pr, PA *assets, unsigned borders, CGFloat sc,
 		mkd_setassoc(host, &op_opaque_key, mkd_integer(opq));
 	}
 	if (upd)
-		SBG(host, NULL);
+		layer_set_bg_color(host, NULL);
 	subs = apply_pieces(host, parts, h, sc, upd);
 	ctr = mkd_at(subs, MKD_FRAME_CENTER);
 	if (composed) {
 		if (!(mr = MID(ctr, "mask"))) {
 			mr = mk_layer("CALayer");
 			MV1(ctr, "setMask:", id, mr);
-			SSC(mr, sc);
+			layer_set_scale(mr, sc);
 		} else if (upd) {
-			SSC(mr, sc);
+			layer_set_scale(mr, sc);
 		}
 		mkd_set_frame_if(mr, CGRectMake(0, 0, w, h));
 		apply_pieces(mr, mparts, h, sc, upd);
@@ -931,8 +942,8 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		CGRect crop;
 		if (!have_sh || st->dest.w <= 0 || st->dest.h <= 0) {
 			if (force || !MB(tile, "isHidden")) {
-				SCNT(tile, NULL);
-				SHID(tile, YES);
+				layer_set_contents(tile, NULL);
+				layer_set_hidden(tile, YES);
 			}
 			continue;
 		}
@@ -940,9 +951,9 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		                  1.0 - (st->crop.y + st->crop.h) / ts[1],
 		                  st->crop.w / ts[0], st->crop.h / ts[1]);
 		if (force || MB(tile, "isHidden")) {
-			SHID(tile, NO);
-			SCNT(tile, tiles->tiles[t]);
-			SSC(tile, sl->scale);
+			layer_set_hidden(tile, NO);
+			layer_set_contents(tile, tiles->tiles[t]);
+			layer_set_scale(tile, sl->scale);
 		}
 		mkd_set_frame_if(tile, local_rect(wr, sl->base_frame,
 		                                   st->dest.x, st->dest.y,
@@ -959,10 +970,11 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		                 cg.borders, sl->scale, 0, NULL,
 		                 swap || sl->opaque_dirty);
 		sl->opaque_dirty = 0;
-		SHID(sl->opaque_layer,
-		     MSG(float, sl->opaque_layer, "opacity") == 0.0f &&
-		             !MSG1(id, sl->opaque_layer, "animationForKey:",
-		                   id, (id)CFSTR("panelOpacity")));
+		layer_set_hidden(
+			sl->opaque_layer,
+			MSG(float, sl->opaque_layer, "opacity") == 0.0f &&
+				!MSG1(id, sl->opaque_layer, "animationForKey:",
+				      id, (id)CFSTR("panelOpacity")));
 		if (MSG(float, sl->opaque_layer, "opacity") == 1.0f &&
 		    MSG(float, sl->frame_layer, "opacity") == 0.0f &&
 		    !MSG1(id, sl->opaque_layer, "animationForKey:", id,

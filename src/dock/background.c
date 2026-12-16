@@ -141,7 +141,8 @@ inspect_floor(id fl, int *ori_o, id *gc_o, id *rt_o, id *hit_o, CGRect *fr_o)
 	for (i = 0; i < 3; i++) {
 		if (rd_iv(fl, sibs[i], &sib, 8, 0) || rt == sib)
 			return E("Unsupported floor child fields");
-		Z(!i, hit = sib);
+		if (i == 0)
+			hit = sib;
 	}
 	par = MID(rt, "superlayer");
 	f = MSG(CGRect, fl, "bounds");
@@ -171,7 +172,8 @@ paint(void)
 	MV1(state.layer, "setContents:", id, (id)img);
 	MV1(state.layer, "setContentsCenter:", CGRect,
 	    CGRectMake(xp / w, yp / h, 1 - 2 * xp / w, 1 - 2 * yp / h));
-	Z(state.image, CGImageRelease(state.image));
+	if (state.image)
+		CGImageRelease(state.image);
 	state.image = img;
 	state.exact = 1;
 	return 0;
@@ -182,17 +184,20 @@ unhook_restore(int chk)
 	int rc = 0, was = state.disposed;
 	Class tx;
 	char ge[128];
-	Z(!dock_hooks_set(hooks, 0, 0, 11, 0) && chk,
-	  rc = E("Another plug-in replaced a Dock hook"));
-	Z(mkd_floor_producer_restore_gate(ge, 128) && chk, rc = E("%s", ge));
-	Z(state.layer, MV(state.layer, "removeFromSuperlayer"));
+	if (!dock_hooks_set(hooks, 0, 0, 11, 0) && chk)
+		rc = E("Another plug-in replaced a Dock hook");
+	if (mkd_floor_producer_restore_gate(ge, 128) && chk)
+		rc = E("%s", ge);
+	if (state.layer)
+		MV(state.layer, "removeFromSuperlayer");
 	state.disposed = 0;
 	state.disposed_gc = 0;
 	tx = dock_tx(Nil, 0);
 	mkd_background_restore();
-	Z(was && state.dock && !mkd_floor_producer_gated(),
-	  MV(state.dock, "activateFloor"));
-	Z(tx, dock_tx(tx, 0));
+	if (was && state.dock && !mkd_floor_producer_gated())
+		MV(state.dock, "activateFloor");
+	if (tx)
+		dock_tx(tx, 0);
 	return rc;
 }
 static int
@@ -204,19 +209,24 @@ settle_now(void)
 		return 0;
 	tx = dock_tx(Nil, 0);
 	rc = paint();
-	Z(tx, dock_tx(tx, 0));
+	if (tx)
+		dock_tx(tx, 0);
 	return rc;
 }
 static void
 settle_work(void *c UN)
 {
-	Z(settle_now(), unhook_restore(0));
+	if (settle_now())
+		unhook_restore(0);
 }
 static void
 settle_cb(void *c UN)
 {
-	Z((ENT, mkd_try(settle_work, 0)),
-	  ((void)E("Dock background settle exception"), unhook_restore(0)));
+	ENT;
+	if (mkd_try(settle_work, 0)) {
+		(void)E("Dock background settle exception");
+		unhook_restore(0);
+	}
 	LV;
 }
 static int
@@ -235,7 +245,8 @@ update_bg(void)
 		CGDisplayModeRef m = CGDisplayCopyDisplayMode(disp);
 		double pw = m ? (double)CGDisplayModeGetPixelWidth(m) : 0,
 		       w = m ? (double)CGDisplayModeGetWidth(m) : 0;
-		Z(m, CGDisplayModeRelease(m));
+		if (m)
+			CGDisplayModeRelease(m);
 		if (!m || w <= 0 || pw <= 0)
 			return E(!m ? "Cannot read display mode" :
 			              "Invalid display mode dimensions");
@@ -245,9 +256,12 @@ update_bg(void)
 	mv = !EQ(fr, state.frame);
 	rst = ori != state.orientation || sc != state.scale;
 	tx = dock_tx(Nil, 0);
-	Z(mv || rst,
-	  (MV1(state.layer, "setFrame:", CGRect, fr), state.frame = fr,
-	   state.orientation = ori, state.scale = sc));
+	if (mv || rst) {
+		MV1(state.layer, "setFrame:", CGRect, fr);
+		state.frame = fr;
+		state.orientation = ori;
+		state.scale = sc;
+	}
 	if (rst || !state.image)
 		rc = paint();
 	else if (mv) {
@@ -276,12 +290,14 @@ update_bg(void)
 			}
 		} else
 			rc = CHK_RET(gc, rt);
-		Z(!rc && !layer_bottom(),
-		  (MV(state.layer, "removeFromSuperlayer"),
-		   MV2(state.floor, "insertSublayer:atIndex:", id, state.layer,
-		       unsigned, 0U)));
+		if (!rc && !layer_bottom()) {
+			MV(state.layer, "removeFromSuperlayer");
+			MV2(state.floor, "insertSublayer:atIndex:", id,
+			    state.layer, unsigned, 0U);
+		}
 	}
-	Z(tx, dock_tx(tx, 0));
+	if (tx)
+		dock_tx(tx, 0);
 	return rc;
 }
 static int
@@ -316,12 +332,15 @@ static void
 after_ev(id s, int mark)
 {
 	struct sync_ctx c = { s, 0 };
-	Z(mark, STORE(disp_chg, 1));
+	int err;
+	if (mark)
+		STORE(disp_chg, 1);
 	if (!assets || !state.dock || s != state.dock || last_error[0])
 		return;
-	Z(mkd_try(sync_work, &c) ? E("Dock background update exception") :
-	                            c.rc,
-	  unhook_restore(0));
+	err = mkd_try(sync_work, &c) ? E("Dock background update exception") :
+	                               c.rc;
+	if (err)
+		unhook_restore(0);
 }
 #define BGH(nm, args, fn, mk, ...)                      \
         static void nm args                             \
@@ -347,17 +366,25 @@ static int
 restore_all(void)
 {
 	int rc;
-	Z(settle_timer, (dispatch_source_cancel(settle_timer),
-	                 dispatch_release(settle_timer), settle_timer = 0));
-	Z(disp_reg,
-	  (CGDisplayRemoveReconfigurationCallback(disp_cb, 0), disp_reg = 0));
+	if (settle_timer) {
+		dispatch_source_cancel(settle_timer);
+		dispatch_release(settle_timer);
+		settle_timer = 0;
+	}
+	if (disp_reg) {
+		CGDisplayRemoveReconfigurationCallback(disp_cb, 0);
+		disp_reg = 0;
+	}
 	STORE(disp_chg, 1);
 	rc = unhook_restore(1);
 	mkd_assign(&state.layer, nil);
 	mkd_assign(&state.glass_root, nil);
 	mkd_assign(&state.floor, nil);
 	mkd_assign(&state.dock, nil);
-	Z(state.image, (CGImageRelease(state.image), state.image = 0));
+	if (state.image) {
+		CGImageRelease(state.image);
+		state.image = 0;
+	}
 	state.frame = CGRectNull;
 	state.orientation = -1;
 	state.scale = 0;
@@ -368,7 +395,8 @@ restore_all(void)
 	free(asset_path);
 	asset_path = 0;
 	memset(&asset_stamp, 0, sizeof(asset_stamp));
-	Z(!rc, last_error[0] = 0);
+	if (!rc)
+		last_error[0] = 0;
 	MV(CLS("CATransaction"), "flush");
 	return rc;
 }
@@ -488,7 +516,8 @@ dispatch_cmd(int argc, const char *const *argv, struct mkd_port_buf *out)
 			if (state.floor) {
 				Class tx = dock_tx(Nil, 0);
 				rc = paint();
-				Z(tx, dock_tx(tx, 0));
+				if (tx)
+					dock_tx(tx, 0);
 				if (rc || (MV(CLS("CATransaction"), "flush"),
 				           verify_state()))
 					goto fail;
@@ -552,10 +581,12 @@ dispatch_cmd(int argc, const char *const *argv, struct mkd_port_buf *out)
 		ok = !verify_state();
 		olen = !ori ? ofr.size.width : ofr.size.height;
 		glen = !ori ? state.frame.size.width : state.frame.size.height;
-		Z(ok && (glen == olen || EQ(MSG(CGRect, hit, "frame"), ohit)),
-		  ok = !E("Dock did not resize floor"));
+		if (ok &&
+		    (glen == olen || EQ(MSG(CGRect, hit, "frame"), ohit)))
+			ok = !E("Dock did not resize floor");
 		apply_floor_rect(ofl);
-		Z(tx, dock_tx(tx, 0));
+		if (tx)
+			dock_tx(tx, 0);
 		if (!ok || verify_state() || !EQ(state.frame, ofr) ||
 		    !EQ(MSG(CGRect, hit, "frame"), ohit))
 			return R(1, "ERROR: %s\n",
@@ -620,18 +651,20 @@ ready_to_unload(void)
 static void
 retry_unload(void)
 {
-	Z(unload_pend && ready_to_unload(),
-	  (unload_pend = 0, mkd_dock_server_release(),
-	   mkd_port_unload(mkd_calls(), ready_to_unload)));
+	if (unload_pend && ready_to_unload()) {
+		unload_pend = 0;
+		mkd_dock_server_release();
+		mkd_port_unload(mkd_calls(), ready_to_unload);
+	}
 }
 static void
 release_work(void *c UN)
 {
 	dock_frames_restore();
 	mkd_menubar_fade_restore();
-	Z(assets || hooks_active(0) || mkd_floor_producer_gated() ||
-	          state.dock || state.floor || state.layer || state.disposed,
-	  restore_all());
+	if (assets || hooks_active(0) || mkd_floor_producer_gated() ||
+	    state.dock || state.floor || state.layer || state.disposed)
+		restore_all();
 }
 static void
 runtime_release(void)

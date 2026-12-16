@@ -19,14 +19,13 @@
          isfinite(CGRectGetMaxX(r)) && isfinite(CGRectGetMaxY(r)) && \
          (r).size.width > 0 && (r).size.height > 0)
 #define CLRT(t) (mkd_setassoc(t, &kt, nil), mkd_setassoc(t, &kd, nil))
-#define PCLOSE(p) (CFMessagePortInvalidate(p), CFRelease(p), (p) = 0)
+#define PCLOSE(p)                           \
+        do {                                \
+                CFMessagePortInvalidate(p); \
+                CFRelease(p);               \
+                (p) = 0;                    \
+        } while (0)
 #define M_T struct MkdMinimizeTarget
-#define RV(c, v) \
-        if (c)   \
-        return (v)
-#define CT(c)  \
-        if (c) \
-        continue
 typedef struct {
 	float left, top, right, bottom;
 } FRect;
@@ -79,15 +78,21 @@ atile_put(id s, id prop, int64_t dir)
 	for (i = 0; i < 8; i++) {
 		if (atiles[i].tile == s) {
 			id old = atiles[i].prop;
-			Z(!prop, STORE(atiles[i].tile, (id)0));
+			if (!prop)
+				STORE(atiles[i].tile, (id)0);
 			atiles[i].prop = prop;
 			atiles[i].dir = dir;
-			return Z(old, CFRelease(old));
+			if (old)
+				CFRelease(old);
+			return;
 		}
-		Z(!atiles[i].tile && fr == 8, fr = i);
+		if (!atiles[i].tile && fr == 8)
+			fr = i;
 	}
-	Z(LOAD(at_ovf) && mkd_assoc(s, &kt),
-	  (CLRT(s), __atomic_sub_fetch(&at_ovf, 1, __ATOMIC_ACQ_REL)));
+	if (LOAD(at_ovf) && mkd_assoc(s, &kt)) {
+		CLRT(s);
+		__atomic_sub_fetch(&at_ovf, 1, __ATOMIC_ACQ_REL);
+	}
 	if (!prop)
 		return;
 	if (fr < 8) {
@@ -99,23 +104,33 @@ atile_put(id s, id prop, int64_t dir)
 	__atomic_add_fetch(&at_ovf, 1, __ATOMIC_ACQ_REL);
 	mkd_setassoc(s, &kt, prop);
 	mkd_setassoc(s, &kd,
-	              MSG1(id, CLS("NSNumber"),
-	                   "numberWithLongLong:", long long, dir));
+	             MSG1(id, CLS("NSNumber"),
+	                  "numberWithLongLong:", long long, dir));
 	CFRelease(prop);
 }
 static void
 live_set(id t, int add)
 {
 	id s;
-	Z(add ? !mkd_assoc(t, &ka) : mkd_assoc(t, &ka) != nil,
-	  (mkd_setassoc(t, &ka, add ? MC("NSNull", "null") : nil),
-	   add ? (MV1(live, "addObject:", id, t),
-	          __atomic_add_fetch(&pend, 1, __ATOMIC_RELEASE)) :
-	         (__atomic_sub_fetch(&pend, 1, __ATOMIC_RELEASE),
-	          MV1(live, "removeObject:", id, t)),
-	   s = MT(MID(live, "allObjects")), MR(snap), snap = s));
-	Z(!add, (mkd_setassoc(t, &ks, nil), mkd_setassoc(t, &ko, nil),
-	         atile_put(t, nil, 0)));
+	int present = mkd_assoc(t, &ka) != nil;
+	if (add ? !present : present) {
+		mkd_setassoc(t, &ka, add ? MC("NSNull", "null") : nil);
+		if (add) {
+			MV1(live, "addObject:", id, t);
+			__atomic_add_fetch(&pend, 1, __ATOMIC_RELEASE);
+		} else {
+			__atomic_sub_fetch(&pend, 1, __ATOMIC_RELEASE);
+			MV1(live, "removeObject:", id, t);
+		}
+		s = MT(MID(live, "allObjects"));
+		MR(snap);
+		snap = s;
+	}
+	if (!add) {
+		mkd_setassoc(t, &ks, nil);
+		mkd_setassoc(t, &ko, nil);
+		atile_put(t, nil, 0);
+	}
 }
 static int
 inf_op(U32 wid, Psn *psn, int op)
@@ -124,14 +139,19 @@ inf_op(U32 wid, Psn *psn, int op)
 	pthread_t self = pthread_self();
 	size_t i, slot = 64, old = 0;
 	int ok = 0;
-	RV(!wid, 0);
-	for (LK(lk), i = 0; i < 64; i++) {
+	if (!wid)
+		return 0;
+	LK(lk);
+	for (i = 0; i < 64; i++) {
 		struct inf *e = &infs[i];
-		CT(e->wid && (now - e->t > 5 || (!op && e->wid == wid)) &&
-		   (memset(e, 0, sizeof(*e)), 1));
+		if (e->wid && (now - e->t > 5 || (!op && e->wid == wid))) {
+			memset(e, 0, sizeof(*e));
+			continue;
+		}
 		if (op < 0 && e->wid == wid && e->op == -op &&
 		    pthread_equal(e->th, self)) {
-			Z(psn, *psn = e->psn);
+			if (psn)
+				*psn = e->psn;
 			memset(e, 0, sizeof(*e));
 			ok = 1;
 			break;
@@ -141,12 +161,15 @@ inf_op(U32 wid, Psn *psn, int op)
 				slot = i;
 				break;
 			}
-			Z(!e->wid && slot == 64, slot = i);
-			Z(e->t < infs[old].t, old = i);
+			if (!e->wid && slot == 64)
+				slot = i;
+			if (e->t < infs[old].t)
+				old = i;
 		}
 	}
-	Z(op > 0, infs[slot == 64 ? old : slot] =
-	                  (struct inf){ wid, *psn, op, self, now });
+	if (op > 0)
+		infs[slot == 64 ? old : slot] =
+			(struct inf){ wid, *psn, op, self, now };
 	UL(lk);
 	return ok;
 }
@@ -166,18 +189,36 @@ port_op(CFMessagePortRef drop)
 	CFStringRef h;
 	CFMessagePortRef mp;
 	LK(lk);
-	Z(tport && (drop == tport || !CFMessagePortIsValid(tport)),
-	  PCLOSE(tport));
-	RV(drop, (UL(lk), (CFMessagePortRef)0));
-	RV(tport, (mp = (CFMessagePortRef)CFRetain(tport), UL(lk), mp));
-	h = thost ? CFRetain(thost) : 0, UL(lk);
-	RV(!h || (mp = CFMessagePortCreateRemote(0, h), CFRelease(h), !mp), 0);
+	if (tport && (drop == tport || !CFMessagePortIsValid(tport)))
+		PCLOSE(tport);
+	if (drop) {
+		UL(lk);
+		return 0;
+	}
+	if (tport) {
+		mp = (CFMessagePortRef)CFRetain(tport);
+		UL(lk);
+		return mp;
+	}
+	h = thost ? CFRetain(thost) : 0;
+	UL(lk);
+	if (!h)
+		return 0;
+	mp = CFMessagePortCreateRemote(0, h);
+	CFRelease(h);
+	if (!mp)
+		return 0;
 	LK(lk);
-	!thost ? PCLOSE(mp) :
-	tport && CFMessagePortIsValid(tport) ?
-		 (CFRelease(mp), mp = (CFMessagePortRef)CFRetain(tport)) :
-		 (Z(tport, PCLOSE(tport)),
-		  tport = (CFMessagePortRef)CFRetain(mp));
+	if (!thost) {
+		PCLOSE(mp);
+	} else if (tport && CFMessagePortIsValid(tport)) {
+		CFRelease(mp);
+		mp = (CFMessagePortRef)CFRetain(tport);
+	} else {
+		if (tport)
+			PCLOSE(tport);
+		tport = (CFMessagePortRef)CFRetain(mp);
+	}
 	UL(lk);
 	return mp;
 }
@@ -193,30 +234,45 @@ query_tgt(Psn psn, CGRect b, M_T *out)
 	uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 	double best = -1, a;
 	int ok = 0, t;
-	for (LK(lk), i = 0; i < 4; i++)
-		RV(tcache[i].ts && now - tcache[i].ts < 250000000ULL &&
-		           !memcmp(&tcache[i].psn, &psn, sizeof(psn)) &&
-		           EQ(tcache[i].b, b),
-		   (*out = tcache[i].tgt, UL(lk), 1));
+	LK(lk);
+	for (i = 0; i < 4; i++) {
+		if (tcache[i].ts && now - tcache[i].ts < 250000000ULL &&
+		    !memcmp(&tcache[i].psn, &psn, sizeof(psn)) &&
+		    EQ(tcache[i].b, b)) {
+			*out = tcache[i].tgt;
+			UL(lk);
+			return 1;
+		}
+	}
 	UL(lk);
-	RV(!(req = CFDataCreate(0, (const UInt8 *)&q, sizeof(q))), 0);
+	if (!(req = CFDataCreate(0, (const UInt8 *)&q, sizeof(q))))
+		return 0;
 	for (mp = port_op(0), t = 0; t < 2 && mp; t++) {
 		SInt32 r = CFMessagePortSendRequest(
 			mp, 8, req, 0.02, 0.05, kCFRunLoopDefaultMode, &rep);
 		int inv = r == kCFMessagePortIsInvalid ||
 		          !CFMessagePortIsValid(mp);
-		Z(inv || r == kCFMessagePortTransportError, port_op(mp));
+		if (inv || r == kCFMessagePortTransportError)
+			port_op(mp);
 		if (!r)
 			break;
-		Z(rep, (CFRelease(rep), rep = 0));
+		if (rep) {
+			CFRelease(rep);
+			rep = 0;
+		}
 		if (t || !inv)
 			break;
 		CFRelease(mp);
 		mp = port_op(0);
 	}
-	RV((CFRelease(req), Z(mp, CFRelease(mp)), LK(lk), st.qrs++, UL(lk),
-	    !rep),
-	   0);
+	CFRelease(req);
+	if (mp)
+		CFRelease(mp);
+	LK(lk);
+	st.qrs++;
+	UL(lk);
+	if (!rep)
+		return 0;
 	len = CFDataGetLength(rep);
 	if (len > 0 && !(len % (CFIndex)sizeof(*cs)) &&
 	    (size_t)len <= 1024 * sizeof(*cs))
@@ -224,18 +280,26 @@ query_tgt(Psn psn, CGRect b, M_T *out)
 		    n = (size_t)len / sizeof(*cs);
 		     i < n; i++) {
 			CGRect ov;
-			CT(!VR(cs[i].icon) || !VR(cs[i].screen) ||
-			   memcmp(cs[i].psn, &psn, sizeof(psn)));
+			if (!VR(cs[i].icon) || !VR(cs[i].screen) ||
+			    memcmp(cs[i].psn, &psn, sizeof(psn)))
+				continue;
 			ov = VR(b) ? CGRectIntersection(b, cs[i].screen) :
 			             CGRectNull;
 			a = CGRectIsNull(ov) ? 0 :
 			                       ov.size.width * ov.size.height;
-			Z(a > best, (best = a, *out = cs[i], ok = 1));
+			if (a > best) {
+				best = a;
+				*out = cs[i];
+				ok = 1;
+			}
 		}
-	Z(ok,
-	  (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), LK(lk),
-	   tcache[tcache_idx++ & 3] = (struct TgtCache){ psn, b, *out, now },
-	   UL(lk)));
+	if (ok) {
+		now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		LK(lk);
+		tcache[tcache_idx++ & 3] =
+			(struct TgtCache){ psn, b, *out, now };
+		UL(lk);
+	}
 	CFRelease(rep);
 	return ok;
 }
@@ -251,14 +315,17 @@ res_anim(id s, int op, CGRect *dst, U8 *dir)
 	                    inf_op(wid, &p, op ? -2 : -1) ||
 	                    (wowner && !wowner(wid, &p)));
 	if (!hit) {
-		Z(op <= 0 && !VR(*dst), *dst = CGRectZero);
+		if (op <= 0 && !VR(*dst))
+			*dst = CGRectZero;
 		return 0;
 	}
 	b = MSG(CGRect, s, "frame");
-	Z(!VR(b) && wbounds(conn(), wid, &b), b = CGRectZero);
+	if (!VR(b) && wbounds(conn(), wid, &b))
+		b = CGRectZero;
 	if (query_tgt(p, b, &t)) {
 		*dst = t.icon;
-		Z(dir, *dir = (U8)tgt_dir(t.icon, t.screen));
+		if (dir)
+			*dir = (U8)tgt_dir(t.icon, t.screen);
 		LK(lk);
 		st.licon = t.icon;
 		st.lwin = wid;
@@ -271,21 +338,22 @@ res_anim(id s, int op, CGRect *dst, U8 *dir)
 	st.miss++;
 	st.lwin = wid;
 	UL(lk);
-	Z(!VR(*dst), *dst = CGRectZero);
+	if (!VR(*dst))
+		*dst = CGRectZero;
 	return -1;
 }
-#define H(nm, args, ...)             \
-        static void nm args          \
-        {                            \
-                ENT;                 \
-                {                    \
-                        __VA_ARGS__; \
-                }                    \
-                LV;                  \
-        }
-H(ign_gf, (id s UN, SEL c UN, FRect r UN), (void)0)
-H(l_rm, (id s, SEL c, U32 w, Psn p),
-  CALL(5, void (*)(id, SEL, U32, Psn), s, c, w, p), inf_op(w, &p, 2))
+static void
+ign_gf(id s UN, SEL c UN, FRect r UN)
+{
+}
+static void
+l_rm(id s, SEL c, U32 w, Psn p)
+{
+	ENT;
+	CALL(5, void (*)(id, SEL, U32, Psn), s, c, w, p);
+	inf_op(w, &p, 2);
+	LV;
+}
 static void
 wa_f(id s, SEL c, CGRect r)
 {
@@ -332,8 +400,16 @@ wa_s(id s, SEL c, CGRect r, U8 sk)
 	}
 	LV;
 }
-H(on_end, (id s, SEL c), LK(lk), live_set(s, 0), UL(lk);
-  CALL(2, void (*)(id, SEL), s, c))
+static void
+on_end(id s, SEL c)
+{
+	ENT;
+	LK(lk);
+	live_set(s, 0);
+	UL(lk);
+	CALL(2, void (*)(id, SEL), s, c);
+	LV;
+}
 static void
 set_anim(id s, SEL c, U8 anim)
 {
@@ -432,7 +508,8 @@ on_beg(id s, SEL c, double dur, U8 min, U8 anim)
 	psn = MSG(Psn, s, "owner");
 	inf_op(win, 0, 0);
 	memcpy(&b, (char *)s + bo, sizeof(b));
-	Z(!VR(b) && wbounds(conn(), win, &b), b = CGRectZero);
+	if (!VR(b) && wbounds(conn(), win, &b))
+		b = CGRectZero;
 	if (!anim) {
 		LK(lk);
 		atile_put(s, nil, 0);
@@ -442,15 +519,21 @@ on_beg(id s, SEL c, double dur, U8 min, U8 anim)
 		st.miss++;
 		st.lwin = win;
 		atile_put(s, nil, 0);
-	} else
-		ic = tgt.icon,
+	} else {
+		ic = tgt.icon;
 		f = (FRect){ CGRectGetMinX(ic), CGRectGetMinY(ic),
-		             CGRectGetMaxX(ic), CGRectGetMaxY(ic) },
-		memcpy((char *)prop + no, &f, 16),
-		memcpy((char *)prop + fo, &f, 16),
-		memcpy((char *)prop + to, &f, 16), LK(lk),
-		atile_put(s, prop, tgt_dir(ic, tgt.screen)), st.licon = ic,
-		st.lwin = win, st.rtd++, st.trt++, ok = 1;
+		             CGRectGetMaxX(ic), CGRectGetMaxY(ic) };
+		memcpy((char *)prop + no, &f, 16);
+		memcpy((char *)prop + fo, &f, 16);
+		memcpy((char *)prop + to, &f, 16);
+		LK(lk);
+		atile_put(s, prop, tgt_dir(ic, tgt.screen));
+		st.licon = ic;
+		st.lwin = win;
+		st.rtd++;
+		st.trt++;
+		ok = 1;
+	}
 	anim = (U8)(ok && anim);
 	mkd_setassoc(s, &ks, anim ? nil : MC("NSNull", "null"));
 	mkd_setassoc(s, &ko, (!anim && !min) ? MC("NSNull", "null") : nil);
@@ -459,7 +542,8 @@ on_beg(id s, SEL c, double dur, U8 min, U8 anim)
 	if (!anim && min)
 		CALL(10, void (*)(id, SEL, U8), s, SR("setAnimateWindow:"), 0);
 	CALL(0, void (*)(id, SEL, double, U8, U8), s, c, dur, !!min, !!anim);
-	Z(!anim && min && worder, worder(conn(), win, 0, 0));
+	if (!anim && min && worder)
+		worder(conn(), win, 0, 0);
 	LV;
 }
 const char *
@@ -534,7 +618,8 @@ mkd_minimize_start_for(id bar, CFStringRef host, const char **err)
 	const char *p = hsp, *e;
 	size_t i, j;
 	CGRect z = CGRectZero;
-	RV(act, 0);
+	if (act)
+		return 0;
 	if (!host)
 		F("Missing minimize target host name");
 	conn = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
@@ -545,29 +630,40 @@ mkd_minimize_start_for(id bar, CFStringRef host, const char **err)
 	    !mkd_bind_ivars(c, ivs, 8) || !dock_chk_methods(c, mreq) ||
 	    (bar && !dock_chk_methods(c, breq)))
 		F("Dock minimize target contract unavailable");
-	for (i = 0; i < 11; i++, p = e + strlen(e) + 1)
-		if (e = p + strlen(p) + 1,
-		    !(ms[i] = mkd_method(c[(unsigned char)*p - '0'], p + 1, e,
-		                          0)))
+	for (i = 0; i < 11; i++, p = e + strlen(e) + 1) {
+		e = p + strlen(p) + 1;
+		if (!(ms[i] = mkd_method(c[(unsigned char)*p - '0'], p + 1, e,
+		                         0)))
 			F("Dock minimize method unavailable");
+	}
 	if (!(live = MC("NSMutableSet", "new")))
 		F("Cannot create panel transition registry");
-	LK(lk), thost = CFStringCreateCopy(0, host),
-		dbar = bar ? MT(bar) : nil, memset(infs, 0, sizeof(infs)),
-		memset(tcache, 0, sizeof(tcache)), tcache_idx = 0,
-		memset(atiles, 0, sizeof(atiles)), STORE(at_ovf, 0),
-		lfrm_raw[0] = lfrm_raw[1] = 0, memset(&st, 0, sizeof(st));
+	LK(lk);
+	thost = CFStringCreateCopy(0, host);
+	dbar = bar ? MT(bar) : nil;
+	memset(infs, 0, sizeof(infs));
+	memset(tcache, 0, sizeof(tcache));
+	tcache_idx = 0;
+	memset(atiles, 0, sizeof(atiles));
+	STORE(at_ovf, 0);
+	lfrm_raw[0] = lfrm_raw[1] = 0;
+	memset(&st, 0, sizeof(st));
 	for (i = 0; i < 11; i++)
 		mkd_hook_install(&hs[i], ms[i], ims[i]);
-	if (act = 1, UL(lk), dbar) {
+	act = 1;
+	UL(lk);
+	if (dbar) {
 		id ls[2] = { MID(dbar, "tiles"),
 		             MID(dbar, "miniWindowTiles") };
 		for (j = 0; j < 2; j++)
 			for (i = 0; i < mkd_count(ls[j]); i++) {
 				id t = mkd_at(ls[j], i);
-				Z(ISK(t, tcls),
-				  (memcpy((char *)t + gbo, &z, sizeof(z)),
-				   LK(lk), st.clrd++, UL(lk)));
+				if (ISK(t, tcls)) {
+					memcpy((char *)t + gbo, &z, sizeof(z));
+					LK(lk);
+					st.clrd++;
+					UL(lk);
+				}
 			}
 	}
 	return 0;
@@ -616,12 +712,14 @@ mkd_minimize_stop(void)
 {
 	id ts, upd, t;
 	unsigned long i, n;
-	RV(!act, 0);
+	if (!act)
+		return 0;
 	LK(lk);
 	mkd_hook_table_remove(hs, 11);
 	ts = MID(live, "allObjects");
 	for (i = 0; i < 8; i++)
-		Z(atiles[i].tile, atile_put(atiles[i].tile, nil, 0));
+		if (atiles[i].tile)
+			atile_put(atiles[i].tile, nil, 0);
 	STORE(at_ovf, 0);
 	memset(tcache, 0, sizeof(tcache));
 	tcache_idx = 0;
@@ -638,12 +736,19 @@ mkd_minimize_stop(void)
 	live = snap = nil;
 	STORE(pend, 0);
 	memset(infs, 0, sizeof(infs));
-	Z(thost, (CFRelease(thost), thost = 0));
-	Z(tport, PCLOSE(tport));
+	if (thost) {
+		CFRelease(thost);
+		thost = 0;
+	}
+	if (tport)
+		PCLOSE(tport);
 	upd = dbar;
 	dbar = nil;
 	act = 0;
 	UL(lk);
-	Z(upd, (MV1(upd, "setNeedUpdate:", U8, 1), MR(upd)));
+	if (upd) {
+		MV1(upd, "setNeedUpdate:", U8, 1);
+		MR(upd);
+	}
 	return 0;
 }

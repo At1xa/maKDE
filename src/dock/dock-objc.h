@@ -52,10 +52,16 @@ struct dock_method_hook {
 static inline Class
 dock_tx(Class tx, int fl)
 {
-	if (tx)
-		return MV((id)tx, "commit"), Z(fl, MV((id)tx, "flush")), Nil;
-	Z((tx = GC("CATransaction")),
-	  (MV((id)tx, "begin"), MV1((id)tx, "setDisableActions:", U8, 1)));
+	if (tx) {
+		MV((id)tx, "commit");
+		if (fl)
+			MV((id)tx, "flush");
+		return Nil;
+	}
+	if ((tx = GC("CATransaction"))) {
+		MV((id)tx, "begin");
+		MV1((id)tx, "setDisableActions:", U8, 1);
+	}
 	return tx;
 }
 static inline IMP
