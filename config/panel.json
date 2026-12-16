@@ -26,5 +26,6 @@
     0.6
   ],
   "fullscreenReveal": true,
-  "customViews": true
+  "customViews": true,
+  "dockTilePlugins": true
 }

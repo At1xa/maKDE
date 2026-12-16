@@ -775,6 +775,7 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	                                           "clock",
 	                                           "fullscreenReveal",
 	                                           "customViews",
+	                                           "dockTilePlugins",
 	                                           "background",
 	                                           "text",
 	                                           "selection",
@@ -856,6 +857,7 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 		emit_bool_opt(out, 4, panel, "clock", 0, 1);
 	emit_bool_opt(out, 4, panel, "fullscreenReveal", 1, 1);
 	emit_bool_opt(out, 4, panel, "customViews", 1, 1);
+	emit_bool_opt(out, 4, panel, "dockTilePlugins", 1, 1);
 	emit_color_opt(out, 4, panel, "background", "#292e33", 1);
 	emit_color_opt(out, 4, panel, "text", "#e6e7e8", 1);
 	emit_color_opt(out, 4, panel, "selection", "#386699", 1);

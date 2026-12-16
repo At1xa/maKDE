@@ -98,6 +98,8 @@ Key fields in `config/panel.json`:
 
 - `customViews`: Enables hosted custom status views (`true` or `false`).
 
+- `dockTilePlugins`: Loads closed-app Dock tile plug-ins in an isolated helper process (`true` or `false`, default `true`).
+
 Override paths with `MKD_THEME`, `MKD_ICON_THEME`, `MKD_COLOR_SCHEME`,
 `MKD_CONFIG_DIR` or `MKD_MENU_CONFIG`.
 See [Mkd](../Commands/Mkd.md) for the complete environment variable list.

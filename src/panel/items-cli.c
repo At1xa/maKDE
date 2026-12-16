@@ -18,6 +18,7 @@
 #include "../objc.h"
 #include "../util.h"
 #include "dock-items.h"
+#include "dock-recent.h"
 #include "preview.h"
 #include "server-settings.h"
 
@@ -394,6 +395,10 @@ run_cli(void *arg)
 
 	if (argc == 2 && !strcmp(cmd, "status")) {
 		ctx->rc = panelHostStatus(1, nil);
+		return;
+	}
+	if (argc == 3 && !strcmp(cmd, "dock-plugin")) {
+		ctx->rc = mkd_dock_plugin_helper_main(argv[2]);
 		return;
 	}
 	if (argc == 3 && !strcmp(cmd, "snapshot")) {

@@ -393,7 +393,8 @@ mkd_surface_validate(id cfg)
 		"\0minLength\0maxLength\0fontSize\0blurStrength\0saturation\0"
 		"noiseStrength\0\0floating\0panelCovered\0\0floating\0customVi"
 		"ews\0windowlessButtons\0shadow\0clock\0integrated\0fullscreen"
-		"Reveal\0backgroundContrast\0\0edge\0height\0x\0y\0width\0pane"
+		"Reveal\0dockTilePlugins\0backgroundContrast\0\0edge\0height\0"
+		"x\0y\0width\0pane"
 		"lStyle\0";
 	static const char vc[] =
 		"location\0top\0bottom\0\0opacityMode\0adaptive\0opaque\0"

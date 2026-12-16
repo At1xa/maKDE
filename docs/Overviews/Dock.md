@@ -76,8 +76,9 @@ Run **make test-dock-menu** to test Dock menu decoding in-process.
 the panel host's debugger entitlement.
 Right-clicking a task queries the app with a 300 ms timeout and sends the
 chosen command and tag back.
-For closed apps, the panel loads `Contents/PlugIns` `NSDockTilePlugIn` on first
-right click; System Settings uses
+For closed apps, **panel-items dock-plugin** loads `Contents/PlugIns`
+`NSDockTilePlugIn` in a short-lived helper process when `dockTilePlugins` is
+enabled; System Settings uses
 `~/Library/Caches/com.apple.systemsettings.menucache`.
 
 ## Dock production

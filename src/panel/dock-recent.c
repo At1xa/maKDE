@@ -1,18 +1,30 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "../lru.h"
+#include "../objc-hook.h"
 #include "../objc.h"
+#include "../util.h"
 #include "dock-recent.h"
 
 extern id NSHomeDirectory(void);
+extern char **environ;
 
 #define RECENT_CACHE_CAP 32
 
@@ -49,11 +61,14 @@ recent_cache_drop(size_t i)
 	recent_cache_count--;
 }
 
+static void plugin_helper_close(int kill_now);
+
 void
 mkd_dock_recent_trim(void)
 {
 	while (recent_cache_count > 0)
 		recent_cache_drop(recent_cache_count - 1);
+	plugin_helper_close(0);
 }
 
 /* The display names cached with the URL list urls, or nil. */
@@ -200,7 +215,54 @@ mkd_dock_recent_documents(id bundle)
 	return recent_cache[recent_cache_count - 1].urls;
 }
 
-/* A Dock tile plug-in's principal class, when it is one. */
+static int dock_plugins_enabled = 1;
+
+struct plugin_helper {
+	pid_t pid;
+	int write_fd;
+	uint64_t gen;
+};
+
+static struct plugin_helper active_helper = { 0, -1, 0 };
+static Class plugin_proxy_cls;
+
+void
+mkd_dock_plugins_set_enabled(int enabled)
+{
+	dock_plugins_enabled = enabled != 0;
+	if (!dock_plugins_enabled)
+		plugin_helper_close(0);
+}
+
+static void
+reap_helper_async(pid_t pid, int kill_now)
+{
+	if (pid <= 0)
+		return;
+	if (kill_now)
+		kill(pid, SIGTERM);
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+	  int st;
+	  while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+		  ;
+	});
+}
+
+static void
+plugin_helper_close(int kill_now)
+{
+	pid_t pid = active_helper.pid;
+
+	if (active_helper.write_fd >= 0) {
+		close(active_helper.write_fd);
+		active_helper.write_fd = -1;
+	}
+	active_helper.pid = 0;
+	active_helper.gen++;
+	reap_helper_async(pid, kill_now);
+}
+
+/* A Dock tile plug-in's principal class, when it is one (helper process). */
 static Class
 plugin_class(id bundle, id name)
 {
@@ -229,62 +291,357 @@ plugin_class(id bundle, id name)
 	return type;
 }
 
-/* Copy the dock menu items of app's tile plug-in into items, loading the
- * plug-in once per app path. */
-static void
-load_plugin_items(CFMutableDictionaryRef plugins, id bundle, id app, id name,
-                  id items)
+static id
+serialize_menu_items(id list, id flat, int depth)
 {
-	id path = MID(app, "path"), plugin, menu, list, copy;
-	Class type;
-	size_t i, n;
+	id arr = mkd_arr();
+	size_t i, n = mkd_count(list);
 
-	if (!path)
-		return;
-	if (!(plugin = (id)CFDictionaryGetValue(plugins, path))) {
-		if (!(type = plugin_class(bundle, name)))
-			return;
-		plugin = MID((id)type, "new");
-		MV1(plugin, "setDockTile:", id,
-		    MID(MC("NSApplication", "sharedApplication"), "dockTile"));
-		CFDictionarySetValue(plugins, path, plugin);
-		CFRelease(plugin);
-	}
-	menu = 0;
-	if (mkd_responds(plugin, "dockMenu"))
-		menu = MID(plugin, "dockMenu");
-	list = menu ? MID(menu, "itemArray") : 0;
-	n = mkd_count(list);
+	if (depth > 4)
+		return arr;
 	for (i = 0; i < n; i++) {
-		copy = mkd_copy(mkd_at(list, i));
-		mkd_add(items, copy);
-		CFRelease(copy);
+		id item = mkd_at(list, i), rec, sub, title;
+		unsigned long idx;
+
+		if (!item || MB(item, "isHidden"))
+			continue;
+		rec = mkd_dict();
+		if (MB(item, "isSeparatorItem")) {
+			mkd_put(rec, "sep", mkd_boolean(1));
+			mkd_add(arr, rec);
+			continue;
+		}
+		idx = mkd_count(flat);
+		mkd_add(flat, item);
+		title = MID(item, "title");
+		mkd_put(rec, "idx", mkd_num_u(idx));
+		mkd_put(rec, "title", mkd_kind(title, "NSString") ? title :
+		                                                    STR(""));
+		mkd_put(rec, "enabled", mkd_boolean(MB(item, "isEnabled")));
+		mkd_put(rec, "state", mkd_integer(ML(item, "state")));
+		mkd_put(rec, "indent",
+		        mkd_integer(ML(item, "indentationLevel")));
+		if ((sub = MID(item, "submenu")))
+			mkd_put(rec, "sub",
+			        serialize_menu_items(MID(sub, "itemArray"),
+			                             flat, depth + 1));
+		mkd_add(arr, rec);
 	}
+	return arr;
+}
+
+int
+mkd_dock_plugin_helper_main(const char *app_path)
+{
+	__block id flat = mkd_arr(), out_json = nil;
+	id url, bundle, info, name;
+	struct pollfd pfd;
+	char buf[128];
+	ssize_t nr;
+	int pr;
+
+	if (!app_path || !*app_path)
+		return 1;
+	url = MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, STR(app_path));
+	bundle = url ? MSG1(id, CLS("NSBundle"), "bundleWithURL:", id, url) :
+	               nil;
+	info = bundle ? MID(bundle, "infoDictionary") : nil;
+	name = info ? mkd_get(info, "NSDockTilePlugIn") : nil;
+	if (!mkd_kind(name, "NSString") || !mkd_length(name)) {
+		fputs("[]\n", stdout);
+		fflush(stdout);
+		return 0;
+	}
+	(void)MC("NSApplication", "sharedApplication");
+	mkd_try_block(
+		^{
+		  Class type = plugin_class(bundle, name);
+		  id plugin, menu, list, arr;
+		  if (!type)
+			  return;
+		  plugin = MID((id)type, "new");
+		  if (!plugin)
+			  return;
+		  MV1(plugin, "setDockTile:", id,
+		      MID(MC("NSApplication", "sharedApplication"),
+		          "dockTile"));
+		  menu = mkd_responds(plugin, "dockMenu") ?
+		                 MID(plugin, "dockMenu") :
+		                 nil;
+		  list = menu ? MID(menu, "itemArray") : nil;
+		  arr = serialize_menu_items(list, flat, 0);
+		  out_json = mkd_json_encode(arr, 0);
+		  if (out_json)
+			  CFRetain(out_json);
+		},
+		0);
+	if (out_json && mkd_length(out_json)) {
+		fwrite(MSG(const void *, out_json, "bytes"), 1,
+		       mkd_length(out_json), stdout);
+		fputc('\n', stdout);
+		CFRelease(out_json);
+	} else {
+		fputs("[]\n", stdout);
+	}
+	fflush(stdout);
+	if (!mkd_count(flat))
+		return 0;
+	pfd.fd = STDIN_FILENO;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	while ((pr = poll(&pfd, 1, 120000)) < 0 && errno == EINTR)
+		;
+	if (pr <= 0)
+		return 0;
+	nr = read(STDIN_FILENO, buf, sizeof(buf) - 1);
+	if (nr <= 0)
+		return 0;
+	buf[nr] = 0;
+	if (!strncmp(buf, "invoke ", 7)) {
+		unsigned long idx = strtoul(buf + 7, NULL, 10);
+		if (idx < mkd_count(flat)) {
+			id item = mkd_at(flat, idx);
+			mkd_try_block(
+				^{
+				  SEL act = MSG(SEL, item, "action");
+				  id tgt = MID(item, "target");
+				  if (act)
+					  MSG3(BOOL,
+					       MC("NSApplication",
+					          "sharedApplication"),
+					       "sendAction:to:from:", SEL, act,
+					       id, tgt, id, item);
+				},
+				0);
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.15, false);
+		}
+	}
+	return 0;
+}
+
+static void
+plugin_proxy_invoke(id self, SEL cmd, id sender)
+{
+	id rep;
+	char line[64];
+	int n;
+
+	(void)self;
+	(void)cmd;
+	if (!sender || active_helper.write_fd < 0)
+		return;
+	rep = MID(sender, "representedObject");
+	if (!rep)
+		return;
+	n = snprintf(line, sizeof(line), "invoke %ld\n",
+	             (long)MSG(long, rep, "longValue"));
+	if (n > 0)
+		(void)write(active_helper.write_fd, line, (size_t)n);
+	plugin_helper_close(0);
+}
+
+static id
+plugin_proxy_target(void)
+{
+	static id shared;
+	static const struct mkd_method_desc methods[] = {
+		{ "invokePluginItem:", (IMP)plugin_proxy_invoke, "v@:@" }
+	};
+
+	if (!plugin_proxy_cls)
+		plugin_proxy_cls = mkd_define_class("NSObject",
+		                                    "MKDDockPluginProxy", 0,
+		                                    methods, 1, NULL);
+	if (!shared && plugin_proxy_cls)
+		shared = MID((id)plugin_proxy_cls, "new");
+	return shared;
+}
+
+static id
+build_proxy_items(id arr, int depth)
+{
+	id out = mkd_arr();
+	size_t i, n = mkd_count(arr);
+	id target = plugin_proxy_target();
+
+	if (depth > 4)
+		return out;
+	for (i = 0; i < n; i++) {
+		id rec = mkd_at(arr, i), item, title, sub;
+
+		if (!mkd_kind(rec, "NSDictionary"))
+			continue;
+		if (mkd_flag(mkd_get(rec, "sep"))) {
+			mkd_add(out, MC("NSMenuItem", "separatorItem"));
+			continue;
+		}
+		title = mkd_get(rec, "title");
+		item = mkd_ar(MSG3(
+			id, MID(CLS("NSMenuItem"), "alloc"),
+			"initWithTitle:action:keyEquivalent:", id,
+			mkd_kind(title, "NSString") ? title : STR(""), SEL,
+			sel_registerName("invokePluginItem:"), id, STR("")));
+		MV1(item, "setTarget:", id, target);
+		MV1(item, "setRepresentedObject:", id, mkd_get(rec, "idx"));
+		MV1(item, "setEnabled:", BOOL,
+		    mkd_flag(mkd_get(rec, "enabled")));
+		MV1(item, "setState:", long, mkd_int(mkd_get(rec, "state")));
+		MV1(item, "setIndentationLevel:", long,
+		    mkd_int(mkd_get(rec, "indent")));
+		sub = mkd_get(rec, "sub");
+		if (mkd_kind(sub, "NSArray") && mkd_count(sub)) {
+			id sm = mkd_ar(MSG1(id, MID(CLS("NSMenu"), "alloc"),
+			                    "initWithTitle:", id,
+			                    mkd_kind(title, "NSString") ?
+			                            title :
+			                            STR("")));
+			id sitems = build_proxy_items(sub, depth + 1);
+			size_t j, sn = mkd_count(sitems);
+			MV1(sm, "setAutoenablesItems:", BOOL, NO);
+			for (j = 0; j < sn; j++)
+				MV1(sm, "addItem:", id, mkd_at(sitems, j));
+			MV1(item, "setSubmenu:", id, sm);
+		}
+		mkd_add(out, item);
+	}
+	return out;
+}
+
+static int
+spawn_plugin_helper(const char *app_path, char **out_line, size_t *out_len)
+{
+	char exe[PATH_MAX], rbuf[4096];
+	uint32_t exesz = sizeof(exe);
+	int to_c[2] = { -1, -1 }, from_c[2] = { -1, -1 };
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t attr;
+	char *argv[4];
+	pid_t pid = -1;
+	struct mkd_sb sb = { 0 };
+	uint64_t deadline;
+	int err, got_nl = 0;
+
+	if (_NSGetExecutablePath(exe, &exesz) != 0)
+		return -1;
+	if (pipe(to_c) != 0 || pipe(from_c) != 0)
+		goto fail;
+	fcntl(to_c[1], F_SETFD, FD_CLOEXEC);
+	fcntl(from_c[0], F_SETFD, FD_CLOEXEC);
+	if (posix_spawn_file_actions_init(&fa) != 0)
+		goto fail;
+	if (posix_spawnattr_init(&attr) != 0) {
+		posix_spawn_file_actions_destroy(&fa);
+		goto fail;
+	}
+	posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+	posix_spawn_file_actions_adddup2(&fa, to_c[0], STDIN_FILENO);
+	posix_spawn_file_actions_adddup2(&fa, from_c[1], STDOUT_FILENO);
+	posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null",
+	                                 O_WRONLY, 0);
+	argv[0] = exe;
+	argv[1] = "dock-plugin";
+	argv[2] = (char *)app_path;
+	argv[3] = NULL;
+	err = posix_spawn(&pid, exe, &fa, &attr, argv, environ);
+	posix_spawnattr_destroy(&attr);
+	posix_spawn_file_actions_destroy(&fa);
+	close(to_c[0]);
+	to_c[0] = -1;
+	close(from_c[1]);
+	from_c[1] = -1;
+	if (err != 0 || pid <= 0)
+		goto fail;
+	deadline = mkd_now_ms() + 1500;
+	while (!got_nl && sb.len < 262144) {
+		uint64_t now = mkd_now_ms();
+		struct pollfd pfd = { from_c[0], POLLIN, 0 };
+		ssize_t nr;
+		int pr;
+
+		if (now >= deadline)
+			break;
+		pr = poll(&pfd, 1, (int)(deadline - now));
+		if (pr < 0 && errno == EINTR)
+			continue;
+		if (pr <= 0)
+			break;
+		nr = read(from_c[0], rbuf, sizeof(rbuf));
+		if (nr < 0 && errno == EINTR)
+			continue;
+		if (nr <= 0)
+			break;
+		mkd_sb_add(&sb, rbuf, (size_t)nr);
+		if (memchr(rbuf, '\n', (size_t)nr))
+			got_nl = 1;
+	}
+	close(from_c[0]);
+	from_c[0] = -1;
+	if (!got_nl || !sb.data) {
+		close(to_c[1]);
+		reap_helper_async(pid, 1);
+		mkd_sb_free(&sb);
+		return -1;
+	}
+	active_helper.pid = pid;
+	active_helper.write_fd = to_c[1];
+	active_helper.gen++;
+	{
+		uint64_t my_gen = active_helper.gen;
+		dispatch_after(
+			dispatch_time(DISPATCH_TIME_NOW,
+			              60LL * NSEC_PER_SEC),
+			dispatch_get_main_queue(), ^{
+			  if (active_helper.gen == my_gen)
+				  plugin_helper_close(0);
+			});
+	}
+	*out_line = sb.data;
+	*out_len = sb.len;
+	return 0;
+fail:
+	if (to_c[0] >= 0)
+		close(to_c[0]);
+	if (to_c[1] >= 0)
+		close(to_c[1]);
+	if (from_c[0] >= 0)
+		close(from_c[0]);
+	if (from_c[1] >= 0)
+		close(from_c[1]);
+	mkd_sb_free(&sb);
+	return -1;
 }
 
 id
 mkd_dock_plugin_items(id app)
 {
-	static CFMutableDictionaryRef plugins;
-	id bundle =
-		app ? MSG1(id, CLS("NSBundle"), "bundleWithURL:", id, app) : 0;
-	id info = bundle ? MID(bundle, "infoDictionary") : 0;
-	id name = info ? mkd_get(info, "NSDockTilePlugIn") : 0;
-	id items;
+	id bundle, info, name, path, data, arr, items;
+	char *json = NULL;
+	size_t jlen = 0;
 
-	if (!mkd_kind(name, "NSString") || !mkd_length(name))
+	if (!dock_plugins_enabled)
 		return MC("NSArray", "array");
-	if (!plugins)
-		plugins = CFDictionaryCreateMutable(
-			0, 0, &kCFTypeDictionaryKeyCallBacks,
-			&kCFTypeDictionaryValueCallBacks);
-	items = mkd_arr();
-	if (mkd_try_block(
-		    ^{
-		      load_plugin_items(plugins, bundle, app, name, items);
-		    },
-		    0))
+	bundle = app ? MSG1(id, CLS("NSBundle"), "bundleWithURL:", id, app) :
+	               0;
+	info = bundle ? MID(bundle, "infoDictionary") : 0;
+	name = info ? mkd_get(info, "NSDockTilePlugIn") : 0;
+	path = app ? MID(app, "path") : 0;
+	if (!mkd_kind(name, "NSString") || !mkd_length(name) ||
+	    !mkd_kind(path, "NSString") || !mkd_length(path))
 		return MC("NSArray", "array");
+	plugin_helper_close(0);
+	if (spawn_plugin_helper(mkd_fsrep(path), &json, &jlen) != 0)
+		return MC("NSArray", "array");
+	data = MSG2(id, CLS("NSData"), "dataWithBytes:length:", const void *,
+	            json, unsigned long, (unsigned long)jlen);
+	free(json);
+	arr = mkd_json_decode(data, 0);
+	if (!mkd_kind(arr, "NSArray") || !mkd_count(arr)) {
+		plugin_helper_close(0);
+		return MC("NSArray", "array");
+	}
+	items = build_proxy_items(arr, 0);
+	if (!mkd_count(items))
+		plugin_helper_close(0);
 	return items;
 }
 
