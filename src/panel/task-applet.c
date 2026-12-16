@@ -2118,6 +2118,85 @@ applet_dealloc(id self, SEL cmd)
 	MSUPER(void, self, objc_getClass("NSView"), cmd);
 }
 
+static void
+mirror_slot_update(id sub, CGRect frame, CGImageRef img, CGFloat scale)
+{
+	MV1(sub, "setFrame:", CGRect, frame);
+	MV1(sub, "setContents:", id, (id)img);
+	MV1(sub, "setContentsScale:", CGFloat, scale);
+	MV1(sub, "setHidden:", BOOL, !img);
+}
+
+void
+mkd_task_applet_mirror_to_layer(id applet, id container, pid_t active_pid)
+{
+	struct task_applet *s;
+	id pid_obj, subs, item, button, sub;
+	size_t i, n, need = 0, have;
+	int k;
+
+	if (!applet || !container || !task_applet_type ||
+	    !MSG1(BOOL, applet, "isKindOfClass:", id, (id)task_applet_type))
+		return;
+	s = applet_data(applet);
+	pid_obj = active_pid > 0 ? mkd_integer(active_pid) : 0;
+	n = mkd_count(s->items);
+	subs = MID(container, "sublayers");
+	have = mkd_count(subs);
+	for (i = 0; i < n; i++) {
+		struct task_button *b;
+		CGRect bf, frames[3];
+		CGImageRef images[3];
+		CGFloat scale;
+		int finder, active;
+		unsigned state;
+
+		item = mkd_at(s->items, i);
+		if (!(button = applet_button_for_item(s, item)))
+			continue;
+		b = button_data(button);
+		bf = mkd_frame(button);
+		scale = button_scale(b);
+		finder = is_finder(item);
+		active = pid_obj ?
+		                 mkd_has(mkd_get(item, "pids"), pid_obj) != 0 :
+		                 mkd_flag(mkd_get(item, "active")) != 0;
+		state = finder ? UINT_MAX :
+		        active ? 2 :
+		                 (unsigned)mkd_flag(mkd_get(item, "running"));
+		images[0] = (!finder && s->artwork) ?
+		                    artwork_image(s->artwork, s->top, state, 0,
+		                                  bf.size.width,
+		                                  bf.size.height, scale) :
+		                    0;
+		images[1] = button_icon_image(b, 0);
+		images[2] = button_badge(b)->line ? button_badge_image(b) : 0;
+		frames[0] = bf;
+		frames[1] =
+			CGRectOffset(b->icon_rect, bf.origin.x, bf.origin.y);
+		frames[2] =
+			CGRectOffset(b->badge_frame, bf.origin.x, bf.origin.y);
+		for (k = 0; k < 3; k++) {
+			if (need < have) {
+				sub = mkd_at(subs, need);
+			} else {
+				sub = mkd_view_make_layer();
+				MV1(container, "addSublayer:", id, sub);
+				subs = MID(container, "sublayers");
+				have = mkd_count(subs);
+			}
+			mirror_slot_update(sub, frames[k], images[k], scale);
+			need++;
+		}
+		if (images[0])
+			CGImageRelease(images[0]);
+	}
+	while (have > need) {
+		have--;
+		MV(mkd_at(subs, have), "removeFromSuperlayer");
+	}
+}
+
 Class
 mkd_task_applet_class(void)
 {

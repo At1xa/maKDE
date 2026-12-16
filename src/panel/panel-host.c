@@ -57,6 +57,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "composition-cache.h"
 #include "dock-badges.h"
 #include "dock-items.h"
+#include "dock-recent.h"
 #include "dock-session.h"
 #include "docking.h"
 #include "fade-sources.h"
@@ -158,8 +159,7 @@ struct host_state {
 	size_t space_target_count, panel_reveal_count, panel_reveal_cap;
 	struct mkd_panel_bg *background;
 	struct mkd_host_state host_state;
-	id space_topology, fallback_items, tray_layout, current_panels,
-		fs_pool;
+	id space_topology, fallback_items, tray_layout, current_panels;
 	BOOL coordinates_status, owns_session_endpoint, running, windows_dirty,
 		front_dirty, appearance_switch, status_scan_pending,
 		status_scan_queued, source_layouts_deferred,
@@ -235,9 +235,9 @@ typedef struct mkd_weak MW;
 static const uint16_t host_slot_offs[] = {
 	offsetof(HS, root),           offsetof(HS, configuration),
 	offsetof(HS, model),          offsetof(HS, windows),
-	offsetof(HS, screens),        offsetof(HS, space_topology), offsetof(HS, fallback_items),
-	offsetof(HS, tray_layout),    offsetof(HS, current_panels),
-	offsetof(HS, fs_pool),        offsetof(HS, status_pending),
+	offsetof(HS, screens),        offsetof(HS, space_topology),
+	offsetof(HS, fallback_items), offsetof(HS, tray_layout),
+	offsetof(HS, current_panels), offsetof(HS, status_pending),
 	offsetof(HS, observers),      offsetof(HS, space_coverage),
 	offsetof(HS, tray_surfaces),  offsetof(HS, menu_surfaces),
 	offsetof(HS, tray_pixels),    offsetof(HS, owner_exits),
@@ -330,7 +330,7 @@ host_text_color(HS *s)
 static void
 host_parse_config(HS *s)
 {
-	id cfg = s->configuration;
+	id cfg = s->configuration, dtp;
 	struct host_config *c = &s->config;
 
 	c->panel = mkd_surface_config(cfg);
@@ -338,6 +338,8 @@ host_parse_config(HS *s)
 	c->integrated = mkd_flag(mkd_get(cfg, "integrated")) != 0;
 	c->has_floatingness = mkd_get(cfg, "floatingness") != nil;
 	c->coverage_needed = mkd_coverage_needed((CFDictionaryRef)cfg) != 0;
+	dtp = mkd_get(cfg, "dockTilePlugins");
+	mkd_dock_plugins_set_enabled(!dtp || mkd_flag(dtp));
 }
 
 /* The configuration a popup sees, as mkd_panel_bg_presentation_config
@@ -1011,10 +1013,6 @@ host_dealloc(id self, SEL cmd)
 	host_cancel_status_startup_watch(self);
 	clear_observers(s);
 	host_stop_badges(s);
-	if (s->fs_pool) {
-		host_close_windows(self, MID(s->fs_pool, "allValues"), NO);
-		MV(s->fs_pool, "removeAllObjects");
-	}
 	host_stop_handles(self, NO);
 	mkd_host_state_clear(&s->host_state);
 	free(s->space_targets);
@@ -1039,8 +1037,7 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	static const size_t dict_offs[] = {
 		offsetof(HS, tray_surfaces),  offsetof(HS, tray_pixels),
 		offsetof(HS, status_rebinds), offsetof(HS, owner_exits),
-		offsetof(HS, menu_surfaces),  offsetof(HS, fs_pool),
-		offsetof(HS, elig_cache)
+		offsetof(HS, menu_surfaces),  offsetof(HS, elig_cache)
 	};
 	HS *s;
 	id config, path;
@@ -1093,7 +1090,8 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	return self;
 }
 
-static char composition_key, panel_view_key, fallback_left_key;
+static char composition_key, panel_view_key, fallback_left_key,
+	tray_mirror_key;
 
 static id
 host_composition_in(id w)
@@ -1502,6 +1500,237 @@ host_publish_fade_windows(id self, SEL cmd)
 		mkd_fade_sources_set_pending(s->fade_sources, 0);
 }
 static id
+host_primary_window_for_display(HS *s, uint32_t display)
+{
+	unsigned long i, n = mkd_count(s->windows);
+	id fallback = nil;
+
+	for (i = 0; i < n && i < s->space_target_count; i++) {
+		id w = mkd_at(s->windows, i), v;
+		if (s->space_targets[i].display != display)
+			continue;
+		if (!fallback)
+			fallback = w;
+		v = host_view_in(nil, NULL, w);
+		if (v && !mkd_panel_preview_is_mirror(v))
+			return w;
+	}
+	return fallback;
+}
+
+static void
+host_bind_task_applet(id self, id view)
+{
+	HS *s = host_state(self);
+	MW *weak_host = s->weak_self;
+	id ta = view ? MID(view, "taskApplet") : nil;
+
+	if (!ta)
+		return;
+	host_bind_popup_open(ta, weak_host, MKD_PS_APP);
+	MV1(ta, "setPopupPrepare:", void (^)(id), ^(id btn) {
+	  (void)btn;
+	  host_weak_run(weak_host, ^(id owner) {
+	    mkd_panel_popup_record_click(&host_state(owner)->popup, 0.0);
+	    mkd_panel_popup_dismiss(&host_state(owner)->popup);
+	  });
+	});
+}
+
+static id
+host_tray_mirror_layer(id comp, BOOL create)
+{
+	id ml = mkd_assoc(comp, &tray_mirror_key);
+
+	if (!ml && create) {
+		id cl = MID(comp, "layer");
+		if (cl) {
+			ml = mkd_view_make_layer();
+			MV1(cl, "addSublayer:", id, ml);
+			mkd_setassoc(comp, &tray_mirror_key, ml);
+		}
+	}
+	return ml;
+}
+
+static void
+host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
+{
+	HS *s = host_state(self);
+	id view = host_view_in(self, NULL, window);
+	id comp = host_composition_in(window);
+	id pcomp = primary_window ? host_composition_in(primary_window) : nil;
+	id ml, psubs, dsubs, items;
+	Class rv_cls = mkd_remote_surface_view_class();
+	double right = view ? MD(view, "trayRight") : 0.0;
+	unsigned long i, j, np, ni, have, need = 0;
+
+	if (!view || !comp || !s->space_target_count ||
+	    space_target(window).display != s->space_targets[0].display)
+		return;
+	if (!pcomp || primary_window == window) {
+		if ((ml = host_tray_mirror_layer(comp, NO)))
+			MV1(ml, "setHidden:", BOOL, YES);
+		return;
+	}
+	items = host_tray_layout(self);
+	ni = mkd_count(items);
+	ml = host_tray_mirror_layer(comp, ni > 0);
+	if (!ml)
+		return;
+	if (!ni) {
+		MV1(ml, "setHidden:", BOOL, YES);
+		return;
+	}
+	MV1(ml, "setFrame:", CGRect, mkd_bounds(comp));
+	MV1(ml, "setHidden:", BOOL, NO);
+	psubs = MID(pcomp, "subviews");
+	np = mkd_count(psubs);
+	dsubs = MID(ml, "sublayers");
+	have = mkd_count(dsubs);
+	for (i = 0; i < ni; i++) {
+		id item = mkd_at(items, i), key = mkd_get(item, "key"),
+		   rv = nil, dl;
+		CGRect rf = dict_rect(item, right);
+
+		for (j = 0; j < np; j++) {
+			id c = mkd_at(psubs, j);
+			if (MSG1(BOOL, c, "isKindOfClass:", id, (id)rv_cls) &&
+			    mkd_eq(MID(c, "identifier"), key)) {
+				rv = c;
+				break;
+			}
+		}
+		if (!rv)
+			continue;
+		if (need < have) {
+			dl = mkd_at(dsubs, need);
+		} else {
+			dl = mkd_view_make_layer();
+			MV1(ml, "addSublayer:", id, dl);
+			dsubs = MID(ml, "sublayers");
+			have = mkd_count(dsubs);
+		}
+		if (anim_only)
+			MV1(dl, "setFrame:", CGRect, rf);
+		else
+			mkd_remote_view_mirror_to_layer(rv, dl, rf);
+		need++;
+	}
+	while (have > need) {
+		have--;
+		MV(mkd_at(dsubs, have), "removeFromSuperlayer");
+	}
+}
+
+static void
+host_move_tray_views(id from_win, id to_win)
+{
+	id fcomp = host_composition_in(from_win);
+	id tcomp = host_composition_in(to_win);
+	id subs, ml;
+	Class rv_cls = mkd_remote_surface_view_class();
+	unsigned long i;
+
+	if (!fcomp || !tcomp || fcomp == tcomp)
+		return;
+	if ((ml = host_tray_mirror_layer(tcomp, NO)))
+		MV1(ml, "setHidden:", BOOL, YES);
+	subs = MID(fcomp, "subviews");
+	if (subs)
+		subs = MID(subs, "copy");
+	for (i = 0; i < mkd_count(subs); i++) {
+		id child = mkd_at(subs, i), cid = MID(child, "identifier");
+		if (!MSG1(BOOL, child, "isKindOfClass:", id, (id)rv_cls) ||
+		    !PREFIX(cid, "tray/"))
+			continue;
+		MV(child, "removeFromSuperview");
+		MV1(tcomp, "addSubview:", id, child);
+	}
+	mkd_rel(subs);
+	mkd_panel_tray_changed(fcomp, nil, CGRectZero, nil);
+	mkd_panel_tray_changed(tcomp, nil, CGRectZero, nil);
+}
+
+static void
+host_ensure_primary_views(id self, const struct mkd_space_active *act,
+                          id extra_pool)
+{
+	HS *s = host_state(self);
+	unsigned long i, j, n = mkd_count(s->windows);
+	uint32_t seen[16];
+	size_t nseen = 0, si;
+
+	for (i = 0; i < n && i < s->space_target_count; i++) {
+		uint32_t disp = s->space_targets[i].display;
+		id primary_win = nil, old_win = nil, pview, oview;
+
+		for (si = 0; si < nseen && seen[si] != disp; si++)
+			;
+		if (si < nseen)
+			continue;
+		if (nseen < LEN(seen))
+			seen[nseen++] = disp;
+		for (j = 0; j < n && j < s->space_target_count; j++) {
+			SPT t = s->space_targets[j];
+			if (t.display != disp)
+				continue;
+			if (mkd_space_target_active(&t, act) &&
+			    (!t.fullscreen || (j < s->panel_reveal_count &&
+			                       s->panel_reveals[j] > 0.0))) {
+				primary_win = mkd_at(s->windows, j);
+				break;
+			}
+			if (!primary_win && !t.fullscreen)
+				primary_win = mkd_at(s->windows, j);
+		}
+		if (!primary_win)
+			primary_win = mkd_at(s->windows, i);
+		for (j = 0; j < n && j < s->space_target_count; j++) {
+			id w = mkd_at(s->windows, j), v;
+			if (s->space_targets[j].display != disp)
+				continue;
+			v = host_view_in(self, NULL, w);
+			if (v && !mkd_panel_preview_is_mirror(v)) {
+				old_win = w;
+				break;
+			}
+		}
+		if (!old_win && extra_pool) {
+			unsigned long ne = mkd_count(extra_pool);
+			for (j = 0; j < ne; j++) {
+				id w = mkd_at(extra_pool, j), v;
+				if (space_target(w).display != disp)
+					continue;
+				v = host_view_in(self, NULL, w);
+				if (v && !mkd_panel_preview_is_mirror(v)) {
+					old_win = w;
+					break;
+				}
+			}
+		}
+		pview = host_view_in(self, NULL, primary_win);
+		if (old_win && old_win != primary_win) {
+			oview = host_view_in(self, NULL, old_win);
+			mkd_panel_preview_transfer_interactive(oview, pview);
+			if (s->space_target_count &&
+			    disp == s->space_targets[0].display)
+				host_move_tray_views(old_win, primary_win);
+		} else if (pview && mkd_panel_preview_is_mirror(pview)) {
+			mkd_panel_preview_promote_interactive(pview, s->root);
+			host_bind_task_applet(self, pview);
+		}
+		if (s->space_target_count &&
+		    disp == s->space_targets[0].display) {
+			id ml = host_tray_mirror_layer(
+				host_composition_in(primary_win), NO);
+			if (ml)
+				MV1(ml, "setHidden:", BOOL, YES);
+		}
+	}
+}
+
+static id
 host_status(id self, SEL cmd)
 {
 	HS *s = host_state(self);
@@ -1558,6 +1787,7 @@ host_status(id self, SEL cmd)
 		        mkd_native_menubar_height(display), (int)s->docked,
 		        s->dockings, s->coverage_notices,
 		        mkd_window_moves_count(s->moves), s->snapshots);
+		view = host_view_in(self, NULL, window);
 		host_foreach_win_rv(window, ^(id child) {
 		  id cid = MID(child, "identifier");
 		  if (PREFIX(cid, "tray/")) {
@@ -1575,6 +1805,38 @@ host_status(id self, SEL cmd)
 		  } else if (mkd_eqs(cid, "remote-menu"))
 			  menu_l++;
 		});
+		if (!tray_l && view && mkd_panel_preview_is_mirror(view) &&
+		    s->space_target_count &&
+		    t.display == s->space_targets[0].display) {
+			id pw = host_primary_window_for_display(s, t.display);
+			id comp = host_composition_in(window);
+			id ml = comp ? host_tray_mirror_layer(comp, NO) : nil;
+			if (pw && pw != window && ml && !MB(ml, "isHidden")) {
+				host_foreach_win_rv(pw, ^(id child) {
+				  id cid = MID(child, "identifier");
+				  if (PREFIX(cid, "tray/")) {
+					  CGRect f =
+						  view_screen_rect(pw, child);
+					  const char *sh;
+					  tray_l++;
+					  raster_l += (MID(child, "pixels") !=
+						       nil);
+					  applet_l +=
+						  MB(child,
+						     "hasAppletLayer") != 0;
+					  appendf(trays, " %s={%g,%g %gx%g}",
+						  mkd_cstr(cid), f.origin.x,
+						  top - CGRectGetMaxY(f),
+						  f.size.width, f.size.height);
+					  if (MID(child, "applet"))
+						  sh = MSG(const char *, child,
+							   "appletShown"),
+						  appendf(trays, "=%s",
+							  sh ? sh : "");
+				  }
+				});
+			}
+		}
 		appendf(report,
 		        "    trayLayers=%lu rasterLayers=%lu "
 		        "appletLayers=%lu pixelRejects=%lu menuLayers=%lu "
@@ -1582,7 +1844,6 @@ host_status(id self, SEL cmd)
 		        tray_l, raster_l, applet_l, s->tray_pixel_rejects,
 		        menu_l, top - mkd_panel_popup_edge(window),
 		        mkd_cstr(trays));
-		view = host_view_in(self, NULL, window);
 		if (!s->menubar_only)
 			appendf(report, "tasks=%s ",
 			        mkd_cstr(NSStringFromRect(
@@ -1595,6 +1856,13 @@ host_status(id self, SEL cmd)
 		                (view ? MD(view, "trayRight") : 0.0));
 		if (!s->menubar_only) {
 			id ta = view ? MID(view, "taskApplet") : nil;
+			if (!ta && view && mkd_panel_preview_is_mirror(view)) {
+				id pw = host_primary_window_for_display(
+					s, t.display);
+				id pv = pw ? host_view_in(self, NULL, pw) :
+				             nil;
+				ta = pv ? MID(pv, "taskApplet") : nil;
+			}
 			id btns = ta ? MID(ta, "taskButtons") : nil;
 			unsigned long k, nbtn = mkd_count(btns);
 			for (k = 0; k < nbtn; k++) {
@@ -1665,30 +1933,6 @@ host_display_reconfig_cb(CGDirectDisplayID display,
 		});
 }
 static void
-host_recycle_fs_window(id self, HS *s, id w, BOOL hide)
-{
-	id fb = host_fallback_in(w), comp = host_composition_in(w),
-	   view = host_view_in(self, NULL, w), rm;
-	if (fb)
-		MV(fb, "clear");
-	if (comp) {
-		if ((rm = child_with_id(comp, (id)CFSTR("remote-menu"))))
-			MV(rm, "removeFromSuperview");
-		mkd_panel_tray_changed(comp, nil, CGRectZero, nil);
-	}
-	if (view)
-		MSG_SEL(void, view,
-		        hide ? MKD_SEL("stop") : MKD_SEL("start"));
-	if (hide) {
-		host_order_out(self, w);
-		MV1(w, "setLevel:", long, 0L);
-	} else {
-		MV1(w, "setLevel:", long, MKD_PANEL_BG_LEVEL);
-		if (s->unoccluded_windows)
-			MV1(s->unoccluded_windows, "removeObject:", id, w);
-	}
-}
-static void
 host_sync_current_panels(id self, BOOL apply_vis, pid_t front, pid_t finder)
 {
 	HS *s = host_state(self);
@@ -1698,7 +1942,7 @@ host_sync_current_panels(id self, BOOL apply_vis, pid_t front, pid_t finder)
 	size_t i;
 	ensure_panel_reveals(s, s->space_target_count);
 	mkd_space_active_init(&act, s->space_topology, s->space_targets,
-	                       s->space_target_count);
+	                      s->space_target_count);
 	for (i = 0; i < s->space_target_count; i++) {
 		BOOL active =
 			mkd_space_target_active(&s->space_targets[i], &act);
@@ -1713,13 +1957,13 @@ host_sync_current_panels(id self, BOOL apply_vis, pid_t front, pid_t finder)
 			char key[48];
 			mkd_space_key(&s->space_targets[i], key);
 			mkd_space_select_owner(&s->space_state, key,
-			                        active ? front : finder);
+			                       active ? front : finder);
 		}
 	}
 	assign_owned(&s->current_panels, cur);
 }
 static id
-host_make_panel_window(id self, SPT target)
+host_make_panel_window(id self, SPT target, BOOL mirror)
 {
 	static const char *const wbools[] = {
 		"setReleasedWhenClosed:", "setHidesOnDeactivate:",
@@ -1735,7 +1979,7 @@ host_make_panel_window(id self, SPT target)
 		     surface.window, unsigned long,
 		     STYLE_BORDERLESS | STYLE_NONACTIVATING, unsigned long,
 		     BACKING_BUFFERED, BOOL, NO);
-	id clip, comp, view, body_config, ta;
+	id clip, comp, view, body_config;
 	size_t bi;
 	MV1(window, "setIdentifier:", id, STR("makde.panel"));
 	MV1(window, "setAnimationBehavior:", long, 2L);
@@ -1753,8 +1997,9 @@ host_make_panel_window(id self, SPT target)
 	                                  surface.thickness),
 	                       "makde.panel-body");
 	MV1(clip, "addSubview:", id, comp);
-	view = MSG2(id, MID((id)mkd_panel_preview_class(), "alloc"),
-	            "initWithRoot:model:", id, s->root, id, s->model);
+	view = MSG3(id, MID((id)mkd_panel_preview_class(), "alloc"),
+	            "initWithRoot:model:mirror:", id, s->root, id, s->model,
+	            BOOL, mirror);
 	milestone("panel preview initialized");
 	mkd_view_enable_layer(view);
 	MV1(view, "setDrawsChrome:", BOOL, YES);
@@ -1767,24 +2012,13 @@ host_make_panel_window(id self, SPT target)
 	CFRelease(body_config);
 	MV1(view, "setTrayChanged:", void (^)(void), ^{
 	  host_weak_run(weak_host, ^(id owner) {
-	    if (!mkd_panel_motion_active(
-			host_state(owner)->floating_animation,
-			CACurrentMediaTime()))
+	    if (!mkd_panel_motion_active(host_state(owner)->floating_animation,
+			                 CACurrentMediaTime()))
 		    host_schedule_reveal_measure(owner);
 	  });
 	});
 	MV1(view, "setAutoresizingMask:", unsigned long, AUTORESIZE_NONE);
-	if ((ta = MID(view, "taskApplet"))) {
-		host_bind_popup_open(ta, weak_host, MKD_PS_APP);
-		MV1(ta, "setPopupPrepare:", void (^)(id), ^(id btn) {
-		  (void)btn;
-		  host_weak_run(weak_host, ^(id owner) {
-		    mkd_panel_popup_record_click(&host_state(owner)->popup,
-				                 0.0);
-		    mkd_panel_popup_dismiss(&host_state(owner)->popup);
-		  });
-		});
-	}
+	host_bind_task_applet(self, view);
 	mkd_setassoc(window, &fallback_left_key,
 	              mkd_number(surface.geometry.content.left -
 	                          surface.geometry.frame.x));
@@ -1862,10 +2096,9 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	HS *s = host_state(self);
 	size_t ntargets = 0, i;
 	SPT *targets;
-	id previous, expanded, live_spaces, to_close;
+	id previous, expanded, live_spaces;
 	double *poses;
 	BOOL deferred = NO;
-	unsigned long p, nleft;
 	if (!s->running)
 		return;
 	s->move_measure = s->last_layouts_valid = s->cov_mask_valid = NO;
@@ -1902,66 +2135,69 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	CFRelease(live_spaces);
 	if (!active_only && !s->fronts_seeded) {
 		mkd_space_seed_fronts(&s->space_state, s->space_topology,
-		                       targets, ntargets);
+		                      targets, ntargets);
 		s->fronts_seeded = YES;
 	}
 	assign_owned(&s->screens, expanded);
-	for (i = 0; i < ntargets; i++) {
-		SPT target = s->space_targets[i];
-		id existing = nil, fs_cand = nil, window, dkey;
-		BOOL reused_fs = NO, from_pool = NO;
-		unsigned long j, nprev = mkd_count(previous);
-		for (j = 0; j < nprev; j++) {
-			id cand = mkd_at(previous, j);
-			SPT bound = space_target(cand);
-			if (mkd_space_targets_equal(&bound, 1, &target, 1)) {
-				existing = cand;
-				break;
+	{
+		struct mkd_space_active act;
+		uint32_t had_primary[16];
+		size_t nhad = 0, hi;
+
+		mkd_space_active_init(&act, s->space_topology,
+		                      s->space_targets, ntargets);
+		for (i = 0; i < ntargets; i++) {
+			SPT target = s->space_targets[i];
+			id existing = nil, window;
+			unsigned long j, nprev = mkd_count(previous);
+			BOOL want_mirror = YES;
+
+			for (j = 0; j < nprev; j++) {
+				id cand = mkd_at(previous, j);
+				SPT bound = space_target(cand);
+				if (mkd_space_targets_equal(&bound, 1, &target,
+				                            1)) {
+					existing = cand;
+					break;
+				}
 			}
-			if (!fs_cand && target.fullscreen &&
-			    bound.fullscreen &&
-			    bound.display == target.display)
-				fs_cand = cand;
-		}
-		if (!existing && fs_cand) {
-			existing = fs_cand;
-			reused_fs = YES;
-		}
-		if (!existing && target.fullscreen && s->fs_pool &&
-		    (existing = dget(s->fs_pool,
-		                     (dkey = mkd_integer(target.display))))) {
-			CFRetain(existing);
-			ddel(s->fs_pool, dkey);
-			reused_fs = from_pool = YES;
-		}
-		if (existing) {
-			if (reused_fs)
-				host_recycle_fs_window(self, s, existing, NO);
-			mkd_space_bind(existing, &target);
-			mkd_add(s->windows, existing);
-			if (from_pool)
-				CFRelease(existing);
-			else
+			if (existing) {
+				id ev = host_view_in(self, NULL, existing);
+				if (ev && !mkd_panel_preview_is_mirror(ev)) {
+					for (hi = 0;
+					     hi < nhad &&
+					     had_primary[hi] != target.display;
+					     hi++)
+						;
+					if (hi == nhad &&
+					    nhad < LEN(had_primary))
+						had_primary[nhad++] =
+							target.display;
+				}
+				mkd_space_bind(existing, &target);
+				mkd_add(s->windows, existing);
 				MV1(previous, "removeObjectIdenticalTo:", id,
 				    existing);
-			continue;
+				continue;
+			}
+			for (hi = 0;
+			     hi < nhad && had_primary[hi] != target.display;
+			     hi++)
+				;
+			if (hi == nhad &&
+			    mkd_space_target_active(&target, &act)) {
+				want_mirror = NO;
+				if (nhad < LEN(had_primary))
+					had_primary[nhad++] = target.display;
+			}
+			window = host_make_panel_window(self, target,
+			                                want_mirror);
+			mkd_add(s->windows, window);
+			CFRelease(window);
 		}
-		window = host_make_panel_window(self, target);
-		mkd_add(s->windows, window);
-		CFRelease(window);
+		host_ensure_primary_views(self, &act, previous);
 	}
-	to_close = mkd_arr();
-	for (p = 0, nleft = mkd_count(previous); p < nleft; p++) {
-		id w = mkd_at(previous, p), dkey;
-		SPT bound = space_target(w);
-		if (bound.fullscreen && s->fs_pool &&
-		    !dget(s->fs_pool, (dkey = mkd_integer(bound.display)))) {
-			host_recycle_fs_window(self, s, w, YES);
-			dset(s->fs_pool, dkey, w);
-		} else
-			mkd_add(to_close, w);
-	}
-	host_close_windows(self, to_close, NO);
+	host_close_windows(self, previous, NO);
 	CFRelease(previous);
 	poses = host_copy_poses_at(self, CACurrentMediaTime());
 	if (!host_bg_update(s, poses, "background update")) {
@@ -1979,13 +2215,6 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	host_publish_fade_windows(self, NULL);
 	s->appearance_switch = YES;
 	host_schedule_measure(self);
-}
-
-static void
-host_build_windows(id self, SEL cmd)
-{
-	(void)cmd;
-	host_build_windows_impl(self, NO, YES);
 }
 
 static id
@@ -2232,6 +2461,9 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 	id order_out = anim_only ? nil : mkd_arr();
 	unsigned long i, nwin = mkd_count(s->windows),
 			 nscr = mkd_count(s->screens);
+	uint32_t d0;
+	id dp0;
+	int pass;
 	if (profile_panel < 0)
 		profile_panel = getenv("MKD_PROFILE_PANEL") != NULL;
 	if (anim_only && (!poses || !nwin)) {
@@ -2263,132 +2495,174 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		status_total = host_status_total(self);
 	mkd_space_active_init(&act, s->space_topology, s->space_targets,
 	                      s->space_target_count);
-	for (i = 0; i < nwin && i < nscr && i < s->space_target_count; i++) {
-		id window = mkd_at(s->windows, i), comp, view, fb, ta;
-		SPT target = s->space_targets[i];
-		double reveal, t0, menu_end = 0;
-		CGRect body, cbounds, ff;
-		BOOL input_changed = NO, comp_changed, on_space;
-		char target_key[48];
-		pid_t owner;
-		if (!target.screen || (anim_only && target.fullscreen))
-			continue;
-		on_space = mkd_space_target_active(&target, &act);
-		reveal = !target.fullscreen        ? 1.0 :
-		         !on_space                 ? 0.0 :
-		         i < s->panel_reveal_count ? s->panel_reveals[i] :
-		                                     0.0;
-		if (!target.fullscreen)
-			set_reveal(s, i, 1.0);
-		else if (!on_space)
-			set_reveal(s, i, 0.0);
-		if (active_only && !on_space) {
-			if (target.fullscreen)
-				host_apply_panel_visibility(
-					self, window, &target, NO, 0.0, YES,
-					order_in, order_out);
-			continue;
-		}
-		mkd_panel_bg_set_floatingness(target.fullscreen ? 0.0 :
-		                               poses             ? poses[i] :
-		                                                   current);
-		if (!anim_only)
-			input_changed = host_position_reveal_window(
-				self, i, window, target, reveal);
-		if (!(comp = host_composition_in(window)))
-			goto apply_vis;
-		t0 = CACurrentMediaTime();
-		body = mkd_panel_bg_panel_frame(s->background, i);
-		if (CGRectIsEmpty(body)) {
-			struct mkd_surface sf;
-			CGRect bf;
+	if (!anim_only)
+		host_ensure_primary_views(self, &act, nil);
+	d0 = s->space_target_count ? s->space_targets[0].display : 0;
+	dp0 = d0 ? host_primary_window_for_display(s, d0) : nil;
+	for (pass = 0; pass < 2; pass++)
+		for (i = 0; i < nwin && i < nscr && i < s->space_target_count;
+		     i++) {
+			id window = mkd_at(s->windows, i), comp, view, fb, ta;
+			SPT target = s->space_targets[i];
+			double reveal, t0, menu_end = 0;
+			CGRect body, cbounds, ff;
+			BOOL input_changed = NO, comp_changed, on_space,
+			     is_mirror;
+			char target_key[48];
+			pid_t owner;
+			if (!target.screen || (anim_only && target.fullscreen))
+				continue;
+			view = host_view_in(self, NULL, window);
+			is_mirror = view && mkd_panel_preview_is_mirror(view);
+			if ((pass == 0 && is_mirror) ||
+			    (pass == 1 && !is_mirror))
+				continue;
+			on_space = mkd_space_target_active(&target, &act);
+			reveal = !target.fullscreen ? 1.0 :
+			         !on_space          ? 0.0 :
+			         i < s->panel_reveal_count ?
+			                     s->panel_reveals[i] :
+			                     0.0;
+			if (!target.fullscreen)
+				set_reveal(s, i, 1.0);
+			else if (!on_space)
+				set_reveal(s, i, 0.0);
+			if (active_only && !on_space) {
+				if (target.fullscreen)
+					host_apply_panel_visibility(
+						self, window, &target, NO, 0.0,
+						YES, order_in, order_out);
+				continue;
+			}
+			mkd_panel_bg_set_floatingness(target.fullscreen ? 0.0 :
+			                              poses ? poses[i] :
+			                                      current);
+			if (!anim_only)
+				input_changed = host_position_reveal_window(
+					self, i, window, target, reveal);
+			if (!(comp = host_composition_in(window)))
+				goto apply_vis;
+			t0 = CACurrentMediaTime();
+			body = mkd_panel_bg_panel_frame(s->background, i);
+			if (CGRectIsEmpty(body)) {
+				struct mkd_surface sf;
+				CGRect bf;
+				if (anim_only)
+					continue;
+				sf = mkd_panel_bg_surface(
+					s->configuration,
+					mkd_at(s->screens, i),
+					(target.fullscreen != 0));
+				bf = mkd_panel_bg_base_frame(s->background, i);
+				body = CGRectMake(
+					sf.frame.origin.x - bf.origin.x,
+					sf.frame.origin.y - bf.origin.y,
+					sf.frame.size.width, sf.thickness);
+			}
+			comp_changed =
+				!CGRectEqualToRect(mkd_frame(comp), body);
+			if (comp_changed)
+				mkd_setframe(comp, body);
+			if (anim_only) {
+				CGRect bf = mkd_panel_bg_base_frame(
+					s->background, i);
+				if (comp_changed)
+					s->input_regions_deferred = YES;
+				host_update_popup_edge_rect(
+					self, window, target,
+					CGRectOffset(body, bf.origin.x,
+					             bf.origin.y),
+					body.size.height, reveal);
+			} else if (input_changed || comp_changed ||
+			           s->input_regions_deferred) {
+				if (animating && !input_changed)
+					s->input_regions_deferred = YES;
+				else
+					set_window_input_region(window, body);
+			}
+			if (!view)
+				goto apply_vis;
+			cbounds = mkd_bounds(comp);
+			mkd_set_frame_if(view, cbounds);
+			mkd_space_key(&target, target_key);
+			owner = mkd_space_owner(&s->space_state, target_key);
+			if (is_mirror) {
+				id pw = host_primary_window_for_display(
+					s, target.display);
+				id pv = pw ? host_view_in(self, NULL, pw) :
+				             nil;
+				if (!anim_only && pv && pv != view)
+					mkd_panel_preview_sync_mirror(view, pv,
+					                              owner);
+				content_time += CACurrentMediaTime() - t0;
+				t0 = CACurrentMediaTime();
+				host_sync_tray_mirror(self, window, dp0,
+				                      anim_only);
+				if (!anim_only || comp_changed)
+					host_layout_remote_menu(self, window,
+					                        owner);
+				remote_time += CACurrentMediaTime() - t0;
+			} else {
+				if (!anim_only) {
+					if ((ta = MID(view, "taskApplet"))) {
+						MV1(ta, "setActivePID:", id,
+						    mkd_integer(owner));
+						MV1(ta, "setTopEdge:", BOOL,
+						    (!s->config.bottom));
+					}
+					fb = host_fallback_in(window);
+					MV1(view, "setMenuEnd:", CGFloat,
+					    (mkd_host_menu_end_get(
+						     &s->host_state, owner,
+						     &menu_end) ?
+					             menu_end :
+					             (fb ? MD(fb, "menuEnd") :
+					                   0.0)));
+					MV1(view, "setStatusWidth:", CGFloat,
+					    target.display == d0 ?
+					            status_total :
+					            0.0);
+					MV(view, "layoutSubtreeIfNeeded");
+				} else if (comp_changed) {
+					MV(view, "layoutSubtreeIfNeeded");
+				}
+				content_time += CACurrentMediaTime() - t0;
+				t0 = CACurrentMediaTime();
+				if (anim_only)
+					host_reposition_remote_tray(self,
+					                            window);
+				else
+					host_layout_remote_tray(self, window);
+				if (!anim_only || comp_changed)
+					host_layout_remote_menu(self, window,
+					                        owner);
+				remote_time += CACurrentMediaTime() - t0;
+			}
+			if ((!anim_only || comp_changed) &&
+			    (fb = host_fallback_in(window))) {
+				ff = cbounds;
+				ff.origin.x = MD(view, "menuStart") -
+				              MD(fb, "contentLeft");
+				ff.size.width = fmax(
+					0.0, (double)CGRectGetMaxX(cbounds) -
+						     ff.origin.x);
+				mkd_set_frame_if(fb, ff);
+			}
 			if (anim_only)
 				continue;
-			sf = mkd_panel_bg_surface(s->configuration,
-			                           mkd_at(s->screens, i),
-			                           (target.fullscreen != 0));
-			bf = mkd_panel_bg_base_frame(s->background, i);
-			body = CGRectMake(sf.frame.origin.x - bf.origin.x,
-			                  sf.frame.origin.y - bf.origin.y,
-			                  sf.frame.size.width, sf.thickness);
-		}
-		comp_changed = !CGRectEqualToRect(mkd_frame(comp), body);
-		if (comp_changed)
-			mkd_setframe(comp, body);
-		if (anim_only) {
-			CGRect bf = mkd_panel_bg_base_frame(s->background, i);
-			if (comp_changed)
-				s->input_regions_deferred = YES;
-			host_update_popup_edge_rect(
-				self, window, target,
-				CGRectOffset(body, bf.origin.x, bf.origin.y),
-				body.size.height, reveal);
-		} else if (input_changed || comp_changed ||
-		           s->input_regions_deferred) {
-			if (animating && !input_changed)
-				s->input_regions_deferred = YES;
-			else
-				set_window_input_region(window, body);
-		}
-		if (!(view = host_view_in(self, NULL, window)))
-			goto apply_vis;
-		cbounds = mkd_bounds(comp);
-		mkd_set_frame_if(view, cbounds);
-		mkd_space_key(&target, target_key);
-		owner = mkd_space_owner(&s->space_state, target_key);
-		if (!anim_only) {
-			if ((ta = MID(view, "taskApplet"))) {
-				MV1(ta, "setActivePID:", id,
-				    mkd_integer(owner));
-				MV1(ta, "setTopEdge:", BOOL,
-				    (!s->config.bottom));
-			}
-			fb = host_fallback_in(window);
-			MV1(view, "setMenuEnd:", CGFloat,
-			    (mkd_host_menu_end_get(&s->host_state, owner,
-			                           &menu_end) ?
-			             menu_end :
-			             (fb ? MD(fb, "menuEnd") : 0.0)));
-			MV1(view, "setStatusWidth:", CGFloat,
-			    (target.display == s->space_targets[0].display ?
-			             status_total :
-			             0.0));
-			MV(view, "layoutSubtreeIfNeeded");
-		} else if (comp_changed) {
-			MV(view, "layoutSubtreeIfNeeded");
-		}
-		content_time += CACurrentMediaTime() - t0;
-		t0 = CACurrentMediaTime();
-		if (anim_only)
-			host_reposition_remote_tray(self, window);
-		else
-			host_layout_remote_tray(self, window);
-		if (!anim_only || comp_changed)
-			host_layout_remote_menu(self, window, owner);
-		remote_time += CACurrentMediaTime() - t0;
-		if ((!anim_only || comp_changed) &&
-		    (fb = host_fallback_in(window))) {
-			ff = cbounds;
-			ff.origin.x =
-				MD(view, "menuStart") - MD(fb, "contentLeft");
-			ff.size.width =
-				fmax(0.0, (double)CGRectGetMaxX(cbounds) -
-				                  ff.origin.x);
-			mkd_set_frame_if(fb, ff);
-		}
-		if (anim_only)
-			continue;
-		t0 = CACurrentMediaTime();
-		if ((!animating || !mkd_visible(window)) && on_space &&
-		    isfinite(reveal) && reveal > 0.0)
-			MV(MID(window, "contentView"), "displayIfNeeded");
-		display_time += CACurrentMediaTime() - t0;
+			t0 = CACurrentMediaTime();
+			if ((!animating || !mkd_visible(window)) &&
+			    (!is_mirror || on_space) && isfinite(reveal) &&
+			    reveal > 0.0)
+				MV(MID(window, "contentView"),
+				   "displayIfNeeded");
+			display_time += CACurrentMediaTime() - t0;
 apply_vis:
-		if (!anim_only)
-			host_apply_panel_visibility(self, window, &target,
-			                            on_space, reveal, YES,
-			                            order_in, order_out);
-	}
+			if (!anim_only)
+				host_apply_panel_visibility(
+					self, window, &target, on_space,
+					reveal, YES, order_in, order_out);
+		}
 	if (!anim_only)
 		free(poses);
 	mkd_panel_bg_set_floatingness(current);
@@ -2737,8 +3011,11 @@ host_schedule_floating_frame(id self)
 {
 	HS *s = host_state(self);
 	double now = CACurrentMediaTime();
+	BOOL active = mkd_panel_motion_active(s->floating_animation, now) != 0;
+	BOOL stale = s->poses_presented && s->space_target_count &&
+	             !host_poses_current(self, now);
 	if (s->running && !mkd_overview_active(&s->overview) &&
-	    mkd_panel_motion_active(s->floating_animation, now)) {
+	    (active || stale)) {
 		double rem = (s->floating_animation.started +
 		              MKD_PANEL_LONG_DURATION / 1000.0) -
 		             now;
@@ -5030,8 +5307,7 @@ host_stop(id self, SEL cmd)
 	id colls[] = { s->status_pending,     s->status_rebinds,
 	               s->tray_pixels,        s->tray_surfaces,
 	               s->menu_surfaces,      s->windows,
-	               s->unoccluded_windows, s->fs_pool,
-	               s->elig_cache };
+	               s->unoccluded_windows, s->elig_cache };
 	size_t i;
 	(void)cmd, host_clear_links(s);
 	mkd_panel_popup_teardown(&host_state(self)->popup);
@@ -5063,8 +5339,6 @@ host_stop(id self, SEL cmd)
 	if (s->source_layouts)
 		MV(s->source_layouts, "clear");
 	host_close_windows(self, s->windows, YES);
-	if (s->fs_pool)
-		host_close_windows(self, MID(s->fs_pool, "allValues"), YES);
 	for (i = 0; i < LEN(colls); i++)
 		if (colls[i])
 			MV(colls[i], "removeAllObjects");

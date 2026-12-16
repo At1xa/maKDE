@@ -397,6 +397,7 @@ test_panel_host_invariants(const char *root)
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
 	cur_ptr = host_field(host, "current_panels");
+	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
@@ -675,7 +676,7 @@ test_stalled_docking_recovery(const char *root)
 	uint32_t display;
 	char desk_key[48];
 	BOOL *running_ptr, *docked_ptr, *move_ptr, *presented_ptr, *ticked_ptr;
-	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr;
+	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
 	struct mkd_space_target **tg_ptr;
 	size_t *tcnt_ptr, *rcnt_ptr;
 	double **rev_ptr;
@@ -715,6 +716,7 @@ test_stalled_docking_recovery(const char *root)
 	topo_ptr = host_field(host, "space_topology");
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
+	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
@@ -736,6 +738,8 @@ test_stalled_docking_recovery(const char *root)
 	scrs = mkd_arr();
 	mkd_add(scrs, screen);
 	mkd_assign(scrs_ptr, scrs);
+	mkd_assign(cur_ptr, MSG1(id, CLS("NSIndexSet"),
+	                         "indexSetWithIndex:", unsigned long, 0UL));
 	mkd_assign(topo_ptr, make_topology(1001));
 	free(*tg_ptr);
 	*tg_ptr = targets;
@@ -868,6 +872,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
 	cur_ptr = host_field(host, "current_panels");
+	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");
 	rev_ptr = host_field(host, "panel_reveals");
@@ -956,6 +961,7 @@ test_bottom_fullscreen_invariants(const char *root)
 	topo_ptr = host_field(host, "space_topology");
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
+	cur_ptr = host_field(host, "current_panels");
 	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");

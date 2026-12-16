@@ -60,7 +60,7 @@ struct panel_preview {
 	id model, task_applet, assets, default_panel_assets,
 		default_task_assets, artwork_error, clock_view,
 		background_layer, config, clock_element, subscription,
-		margins_assets;
+		margins_assets, tasks_mirror_layer, clock_mirror_layer;
 	struct mkd_panel_insets margins;
 	struct mkd_clock_renderer clock_renderer;
 	struct mkd_clock_label clock_label;
@@ -71,11 +71,11 @@ struct panel_preview {
 		status_width, tray_right, rendering_scale;
 	CGImageRef background;
 	CGSize background_size;
-	CGRect background_rect;
+	CGRect background_rect, mirror_tasks_frame;
 	void (^tray_changed)(void);
 	int geometry_valid, draws_chrome, draws_background, content_fits,
 		clock_fits, started, clock_ready, margins_bottom,
-		accessible_tasks, accessible_clock;
+		accessible_tasks, accessible_clock, mirror;
 };
 
 /* Clock images shared by every preview, most recently used last. */
@@ -537,7 +537,7 @@ preview_apply_draws_chrome(id self, int draws)
 		preview_teardown_clock(self);
 		return;
 	}
-	if (p->started) {
+	if (p->started && !p->mirror) {
 		preview_ensure_clock(self);
 		clock_hub_add(self);
 	}
@@ -568,7 +568,7 @@ preview_make_task_applet(id self, id root, id model, void (^failed)(id))
 }
 
 static id
-preview_init_with_root(id self, SEL cmd, id root, id model)
+preview_init_with_root_mirror(id self, SEL cmd, id root, id model, BOOL mirror)
 {
 	struct panel_preview *p;
 	void (^activation_failed)(id) = ^(id error) {
@@ -588,16 +588,17 @@ preview_init_with_root(id self, SEL cmd, id root, id model)
 		return 0;
 	p = preview_data(self);
 	p->weak_self = mkd_wbox_new(self);
+	p->mirror = mirror != 0;
 	mkd_assign(&p->model, model);
 	mkd_assign(&p->default_panel_assets,
-	            asset_subdirectory(root, "panel", "build/assets/panel"));
+	           asset_subdirectory(root, "panel", "build/assets/panel"));
 	mkd_assign(&p->assets, p->default_panel_assets);
 	mkd_assign(&p->default_task_assets,
-	            asset_subdirectory(root, "tasks", "build/assets/tasks"));
+	           asset_subdirectory(root, "tasks", "build/assets/tasks"));
 	load_panel_margins(mkd_utf8(p->assets), "top", &p->margins);
 	mkd_assign(&p->margins_assets, p->assets);
 	p->margins_bottom = 0;
-	if (model)
+	if (model && !p->mirror)
 		preview_make_task_applet(self, root, model, activation_failed);
 	p->draws_chrome = 1;
 	p->draws_background = 1;
@@ -606,6 +607,12 @@ preview_init_with_root(id self, SEL cmd, id root, id model)
 	MV1(self, "setAccessibilityRole:", id, NSAccessibilityGroupRole);
 	MV1(self, "setAccessibilityLabel:", id, STR("Panel preview"));
 	return self;
+}
+
+static id
+preview_init_with_root(id self, SEL cmd, id root, id model)
+{
+	return preview_init_with_root_mirror(self, cmd, root, model, NO);
 }
 
 static BOOL
@@ -674,9 +681,12 @@ preview_tray_right(id self, SEL cmd)
 static CGRect
 preview_tasks_frame(id self, SEL cmd)
 {
-	id applet = preview_data(self)->task_applet;
+	struct panel_preview *p = preview_data(self);
+	id applet = p->task_applet;
 
 	(void)cmd;
+	if (p->mirror)
+		return p->mirror_tasks_frame;
 	if (applet && MID(applet, "superview"))
 		return mkd_frame(applet);
 	return CGRectZero;
@@ -1255,7 +1265,7 @@ preview_layout(id self, SEL cmd)
 	int redisplay;
 
 	MSUPER(void, self, CLS("NSView"), cmd);
-	if (width <= 0 || height < 20)
+	if (p->mirror || width <= 0 || height < 20)
 		return;
 	row = preview_measure_row(self, &g);
 	layout = row->layout;
@@ -1359,6 +1369,8 @@ preview_start(id self, SEL cmd)
 	if (p->started)
 		return;
 	p->started = 1;
+	if (p->mirror)
+		return;
 	if (p->model)
 		mkd_assign(&p->subscription,
 		            MSG1(id, p->model, "subscribe:",
@@ -1396,7 +1408,9 @@ preview_dealloc(id self, SEL cmd)
 	                  &p->artwork_error,
 	                  &p->background_layer,
 	                  &p->config,
-	                  &p->margins_assets };
+	                  &p->margins_assets,
+	                  &p->tasks_mirror_layer,
+	                  &p->clock_mirror_layer };
 	size_t i;
 
 	preview_stop(self, sel_registerName("stop"));
@@ -1416,6 +1430,8 @@ preview_class(void)
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithRoot:model:", (IMP)preview_init_with_root,
 		  "@@:@@" },
+		{ "initWithRoot:model:mirror:",
+		  (IMP)preview_init_with_root_mirror, "@@:@@B" },
 		{ "taskApplet", (IMP)preview_task_applet, "@@:" },
 		{ "surfaceConfiguration", (IMP)preview_surface_configuration,
 		  "@@:" },
@@ -1460,6 +1476,181 @@ preview_class(void)
 			sizeof(struct panel_preview), methods,
 			sizeof(methods) / sizeof(*methods), &preview_offset);
 	return preview_type;
+}
+
+int
+mkd_panel_preview_is_mirror(id view)
+{
+	if (!view || !preview_type ||
+	    !MSG1(BOOL, view, "isKindOfClass:", id, (id)preview_type))
+		return 0;
+	return preview_data(view)->mirror != 0;
+}
+
+void
+mkd_panel_preview_promote_interactive(id view, id root)
+{
+	struct panel_preview *p;
+	int was_started;
+	void (^activation_failed)(id);
+
+	if (!view || !preview_type ||
+	    !MSG1(BOOL, view, "isKindOfClass:", id, (id)preview_type))
+		return;
+	p = preview_data(view);
+	if (!p->mirror)
+		return;
+	was_started = p->started;
+	p->mirror = 0;
+	p->started = 0;
+	if (p->tasks_mirror_layer)
+		MV1(p->tasks_mirror_layer, "setHidden:", BOOL, YES);
+	if (p->clock_mirror_layer)
+		MV1(p->clock_mirror_layer, "setHidden:", BOOL, YES);
+	if (p->model && !p->task_applet) {
+		activation_failed = ^(id error) {
+		  const char *description = 0;
+		  if (error)
+			  description =
+				  mkd_cstr(MID(error, "localizedDescription"));
+		  fprintf(stderr, "Panel action: %s\n",
+			  description ? description : "unknown");
+		};
+		preview_make_task_applet(view, root, p->model,
+		                         activation_failed);
+		if (p->config) {
+			id task_assets = mkd_get(p->config, "taskAssets");
+			if (!task_assets)
+				task_assets = p->default_task_assets;
+			MV1(p->task_applet, "setAssetsDirectory:", id,
+			    task_assets);
+			MV1(p->task_applet, "setTopEdge:", BOOL,
+			    !p->margins_bottom);
+		}
+		if (p->rendering_scale > 0)
+			MV1(p->task_applet, "setRenderingScale:", CGFloat,
+			    p->rendering_scale);
+	}
+	if (was_started)
+		preview_start(view, sel_registerName("start"));
+	MV1(view, "setNeedsLayout:", BOOL, YES);
+}
+
+void
+mkd_panel_preview_transfer_interactive(id from_view, id to_view)
+{
+	struct panel_preview *f, *t;
+	int was_started;
+
+	if (!from_view || !to_view || from_view == to_view || !preview_type)
+		return;
+	f = preview_data(from_view);
+	t = preview_data(to_view);
+	if (f->mirror || !t->mirror)
+		return;
+	was_started = f->started;
+	if (was_started)
+		preview_stop(from_view, sel_registerName("stop"));
+	if (t->tasks_mirror_layer)
+		MV1(t->tasks_mirror_layer, "setHidden:", BOOL, YES);
+	if (t->clock_mirror_layer)
+		MV1(t->clock_mirror_layer, "setHidden:", BOOL, YES);
+	t->task_applet = f->task_applet;
+	f->task_applet = 0;
+	if (t->task_applet) {
+		CGRect tf = mkd_frame(t->task_applet);
+		MV(t->task_applet, "removeFromSuperview");
+		MV1(to_view, "addSubview:", id, t->task_applet);
+		mkd_set_frame_if(t->task_applet, tf);
+	}
+	t->clock_view = f->clock_view;
+	f->clock_view = 0;
+	t->clock_element = f->clock_element;
+	f->clock_element = 0;
+	t->clock_renderer = f->clock_renderer;
+	memset(&f->clock_renderer, 0, sizeof(f->clock_renderer));
+	t->clock_label = f->clock_label;
+	memset(&f->clock_label, 0, sizeof(f->clock_label));
+	t->clock_ready = f->clock_ready;
+	f->clock_ready = 0;
+	if (t->clock_view) {
+		CGRect cf = mkd_frame(t->clock_view);
+		clock_view_data(t->clock_view)->renderer = &t->clock_renderer;
+		MV(t->clock_view, "removeFromSuperview");
+		MV1(to_view, "addSubview:", id, t->clock_view);
+		mkd_set_frame_if(t->clock_view, cf);
+	}
+	t->content_fits = f->content_fits;
+	t->clock_fits = f->clock_fits;
+	t->menu_start = f->menu_start;
+	t->tray_right = f->tray_right;
+	t->accessible_tasks = -1;
+	t->accessible_clock = -1;
+	f->accessible_tasks = -1;
+	f->accessible_clock = -1;
+	f->mirror = 1;
+	f->started = was_started;
+	t->mirror = 0;
+	t->started = 0;
+	if (was_started)
+		preview_start(to_view, sel_registerName("start"));
+	MV1(to_view, "setNeedsLayout:", BOOL, YES);
+}
+
+void
+mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
+                              pid_t active_pid)
+{
+	struct panel_preview *m, *p;
+	id mlayer, clayer;
+	CGRect tf;
+
+	if (!mirror_view || !primary_view || !preview_type)
+		return;
+	m = preview_data(mirror_view);
+	p = preview_data(primary_view);
+	if (!m->mirror || p->mirror || !(mlayer = MID(mirror_view, "layer")))
+		return;
+	tf = p->task_applet && MID(p->task_applet, "superview") ?
+	             mkd_frame(p->task_applet) :
+	             CGRectZero;
+	m->mirror_tasks_frame = tf;
+	m->content_fits = p->content_fits;
+	m->clock_fits = p->clock_fits;
+	m->menu_start = p->menu_start;
+	m->tray_right = p->tray_right;
+	if (p->task_applet && p->content_fits && !CGRectIsEmpty(tf)) {
+		if (!m->tasks_mirror_layer) {
+			id tl = mkd_view_make_layer();
+			MV1(mlayer, "addSublayer:", id, tl);
+			mkd_assign(&m->tasks_mirror_layer, tl);
+		}
+		MV1(m->tasks_mirror_layer, "setFrame:", CGRect, tf);
+		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, NO);
+		mkd_task_applet_mirror_to_layer(
+			p->task_applet, m->tasks_mirror_layer, active_pid);
+	} else if (m->tasks_mirror_layer) {
+		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, YES);
+	}
+	clayer = p->clock_view ? MID(p->clock_view, "layer") : 0;
+	if (clayer && p->clock_fits) {
+		if (!m->clock_mirror_layer) {
+			id cl = mkd_view_make_layer();
+			MV1(mlayer, "addSublayer:", id, cl);
+			mkd_assign(&m->clock_mirror_layer, cl);
+		}
+		MV1(m->clock_mirror_layer, "setFrame:", CGRect,
+		    mkd_frame(p->clock_view));
+		MV1(m->clock_mirror_layer, "setContents:", id,
+		    MID(clayer, "contents"));
+		MV1(m->clock_mirror_layer, "setContentsScale:", CGFloat,
+		    MSG(CGFloat, clayer, "contentsScale"));
+		MV1(m->clock_mirror_layer, "setContentsGravity:", id,
+		    kCAGravityResize);
+		MV1(m->clock_mirror_layer, "setHidden:", BOOL, NO);
+	} else if (m->clock_mirror_layer) {
+		MV1(m->clock_mirror_layer, "setHidden:", BOOL, YES);
+	}
 }
 
 Class

@@ -898,6 +898,49 @@ remote_view_configure(id self, SEL cmd, id item, id pixels)
 	mkd_tray_accessibility_metadata(self, item);
 }
 
+static void
+copy_layer_visual(id src, id dst, CGRect frame)
+{
+	MV1(dst, "setFrame:", CGRect, frame);
+	MV1(dst, "setContents:", id, MID(src, "contents"));
+	MV1(dst, "setContentsScale:", CGFloat,
+	    MSG(CGFloat, src, "contentsScale"));
+	MV1(dst, "setContentsGravity:", id, MID(src, "contentsGravity"));
+	MV1(dst, "setMasksToBounds:", BOOL, MB(src, "masksToBounds"));
+	MV1(dst, "setHidden:", BOOL, MB(src, "isHidden"));
+}
+
+void
+mkd_remote_view_mirror_to_layer(id rv, id dst, CGRect frame)
+{
+	id src, ssubs, dsubs;
+	unsigned long i, n, have;
+
+	if (!rv || !dst || !(src = MID(rv, "layer")))
+		return;
+	copy_layer_visual(src, dst, frame);
+	ssubs = MID(src, "sublayers");
+	n = mkd_count(ssubs);
+	dsubs = MID(dst, "sublayers");
+	have = mkd_count(dsubs);
+	for (i = 0; i < n; i++) {
+		id sl = mkd_at(ssubs, i), dl;
+		if (i < have) {
+			dl = mkd_at(dsubs, i);
+		} else {
+			dl = mkd_view_make_layer();
+			MV1(dst, "addSublayer:", id, dl);
+			dsubs = MID(dst, "sublayers");
+			have = mkd_count(dsubs);
+		}
+		copy_layer_visual(sl, dl, MRECT(sl, "frame"));
+	}
+	while (have > n) {
+		have--;
+		MV(mkd_at(dsubs, have), "removeFromSuperlayer");
+	}
+}
+
 Class
 mkd_remote_surface_view_class(void)
 {
