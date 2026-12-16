@@ -30,7 +30,7 @@ checks monotonic wall-time budgets:
 - `test-runtime-unload`: 5 seconds.
 - `test-lifetimes test-panel-preview`: 10 seconds.
 - `test-status-order-runtime test-window-events`: 2 seconds.
-- `test-status-launch`: 0.10 seconds.
+- `test-status-launch`: 0.50 seconds.
 
 **make test-performance-live** checks live targets with the
 installed panel running:

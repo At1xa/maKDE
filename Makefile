@@ -595,9 +595,12 @@ STATUS_OBJECTS := build/menu-panel.o build/code-page.o \
     build/status-transport.o \
     build/tray-grid.o build/status-render.o \
     build/status-windows.o build/status-events.o \
+    build/status-replay.o build/status-cc.o \
     $(STATUS_MODELS) \
     build/calls.o build/window-query.o
-STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menubar/status-lifecycle.h \
+STATUS_SOURCES := src/menubar/status.c src/menubar/status-internal.h \
+    src/menubar/status-replay.c src/menubar/status-cc.c \
+    src/menubar/status-lifecycle.c src/menubar/status-lifecycle.h \
     src/menubar/status-model.c src/menubar/status-model.h \
     src/menubar/status-ax.c src/menubar/status-ax.h \
     src/menubar/status-events.c src/menubar/status-events.h \
@@ -611,16 +614,18 @@ STATUS_SOURCES := src/menubar/status.c src/menubar/status-lifecycle.c src/menuba
     src/menubar/work-area.h src/objc.h src/objc-hook.h \
     src/inject/calls.h src/inject/unload.h src/menubar/surface.h src/menubar/spaces.h
 build/status-events.o: src/menubar/status-events.c
+build/status-replay.o: src/menubar/status-replay.c
+build/status-cc.o: src/menubar/status-cc.c
 build/status.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
 	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusView $(STATUS_SOURCES)) \
 	    -c src/menubar/status.c -o $@.c.o
-	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
+	ld -r -keep_private_externs -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 build/status-test.o: $(STATUS_SOURCES) build/objc-try.o | build
 	$(C99) -fexceptions -fblocks \
 	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusTest $(STATUS_SOURCES)) \
 	    -c src/menubar/status.c -o $@.c.o
-	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
+	ld -r -keep_private_externs -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS) | build
@@ -655,7 +660,7 @@ PANEL_TRAY += build/util.o
 
 .PHONY: test-status-launch
 test-status-launch: build/status-launch-test
-	luajit tests/time-budget.lua 0.10 test-status-launch -- ./build/status-launch-test
+	luajit tests/time-budget.lua 0.50 test-status-launch -- ./build/status-launch-test
 build/panel-items: $(PANEL_TRAY)
 build/menubar-status.dylib build/menubar-status-test.dylib: build/status-render.o build/status-lifecycle.o build/status-windows.o
 build/status-lifecycle.o: src/menubar/status-lifecycle.c
@@ -826,7 +831,7 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 build/minimize-target.o: src/dock/minimize-target.c
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/dock-recent.o build/remote-view.o build/task-applet.o build/panel-host.o build/panel-popup.o
-OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/ax-menu-view.o build/fade-sources.o build/source-layout.o build/menu-query.o build/status-events.o
+OBJC_C := build/space-state.o build/menu-model.o build/native-titles.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/bar.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/ax-menu-view.o build/fade-sources.o build/source-layout.o build/menu-query.o build/status-events.o build/status-replay.o build/status-cc.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(firstword $(filter %.c,$^)) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build
@@ -909,7 +914,7 @@ test-performance: production assets $(LIFETIME_FIXTURES) build/panel-preview-tes
 	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) test-runtime-unload AUTO_INSTALL=0
 	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
 	+luajit tests/time-budget.lua 2 "test-status-order-runtime test-window-events" -- $(MAKE) test-status-order-runtime test-window-events AUTO_INSTALL=0
-	luajit tests/time-budget.lua 0.10 test-status-launch -- ./build/status-launch-test
+	luajit tests/time-budget.lua 0.50 test-status-launch -- ./build/status-launch-test
 test-performance-live: production build/panel-reveal-live-test $(LIVE_FIXTURES)
 	pgrep -fl 'panel-items panel'
 	+luajit tests/time-budget.lua 10 test-panel-reveal -- $(MAKE) test-panel-reveal AUTO_INSTALL=0

@@ -1,292 +1,26 @@
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <IOSurface/IOSurface.h>
-#include <dispatch/dispatch.h>
-#include <dlfcn.h>
-#include <mach/mach.h>
-#include <math.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
-#include <ptrauth.h>
-#include <stdarg.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
-
-#include "../inject/calls.h"
-#include "../inject/unload.h"
-#include "../objc-hook.h"
-#include "../objc.h"
-#include "../panel/tray-grid.h"
-#include "command-reply.h"
-#include "image-uuid.h"
-#include "menu-control.h"
-#include "native-events.h"
-#include "panel-geometry.h"
-#include "popup-anchor.h"
-#include "popup-place.h"
-#include "popup-session.h"
-#include "remote.h"
-#include "spaces.h"
-#include "status-ax.h"
-#include "status-events.h"
-#include "status-lifecycle.h"
-#include "status-model.h"
-#include "status-order.h"
-#include "status-pixels.h"
-#include "status-render.h"
-#include "status-transport.h"
-#include "status-windows.h"
-#include "surface.h"
-#include "work-area.h"
-#include "../util.h"
+/* Status item owner capture, layout publication, IPC and resident unload. */
+#include "status-internal.h"
 
 #define STRINGIFY(a) #a
 #define STRINGIFY_VALUE(a) STRINGIFY(a)
 #define STATUS_CLASS_NAME STRINGIFY_VALUE(MKD_STATUS_CLASS)
-#define EQ(a, b) (!strcmp((a), (b)))
-#define IS(w, c) ((c) && (w) && MSG1(BOOL, (w), "isKindOfClass:", Class, (c)))
-#define DRECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
-#define SBW "NSStatusBarWindow"
-#define SIT "NSStatusItem"
-#define SSI "NSSceneStatusItem"
-#define LSI "NSLocalStatusItem"
-#define DWIN "MenuBarCore.DisplayItemAppKitWindow"
-#define FTL "setFrameTopLeftPoint:"
-#define MASK(t) (1ULL << (t))
-#define ALGN(p) ((p) && !((uintptr_t)(p) & 7))
-#define POD(o, k, T, c) ((T *)mkd_assoc_pod((o), (k), sizeof(T), (c)))
-#define RM_OBS(c, t) (MV1((c), "removeObserver:", id, (t)), --nobs)
-#define HK(c, s, e, m, f) { (c), (s), (e), (m), 0, (IMP)(f) }
-#define DT(e) ((struct entry *)((char *)(e) + e_off))
-#define CTRL(d) ((d)->btn ? (d)->btn : (d)->root)
-#define IDV(e) (DT(e)->id ? DT(e)->id : (uint64_t)ewinnum(e))
-#define ECELL(d) ((d)->cell.width > 0 ? (d)->cell : (d)->pslot.size)
-#define POS(x) (isfinite(x) && (x) > 0)
-#define ELIVE(e) ((e) && DT(e)->rast && DT(e)->svis && mkd_has(ents, (e)))
-#define SCU(w) (mkd_status_scene_window(w) && !mkd_status_scene_retired(w))
-#define INVPUB() (awid = -1, mkd_assign((&psurfs), 0), schedlay())
-#define RETAG()                                                          \
-        (mkd_status_banner_retire_guard(1), mkd_status_agent_retire(), \
-         mkd_status_banner_retire_guard(0))
-#define DS(p) (*(p) ? (CFRelease(*(p)), *(p) = NULL) : NULL)
-#define DP(p)                                                               \
-        (MACH_PORT_VALID(*(p)) ?                                            \
-                 (mach_port_deallocate(mach_task_self(), *(p)), *(p) = 0) : \
-                 (*(p) = 0))
-#define LD 1
-#define LU 2
-#define RD 3
-#define RU 4
-#define MV_ 5
-#define LGR 6
-#define RGR 7
-#define ENT 8
-#define EXT 9
-#define KD_ 10
-#define KU_ 11
-#define FLG 12
-#define APD 15
-#define SCR 22
-#define OD 25
-#define OU 26
-#define OGR 27
-#define M_LR (MASK(LD) | MASK(RD))
-#define M_DN (M_LR | MASK(OD))
-#define M_EE (MASK(ENT) | MASK(EXT))
-#define M_CLK (M_DN | MASK(LU) | MASK(RU) | MASK(OU))
-#define M_KEY (MASK(KD_) | MASK(KU_) | MASK(FLG))
-#define M_UP \
-        (MASK(LU) | MASK(LGR) | MASK(RU) | MASK(RGR) | MASK(OU) | MASK(OGR))
-#define EB_BTN 0
-#define EB_RT 1
-#define EB_IT 2
-#define EB_WN 3
-#define EB_ID 4
-#define EB_CELL 5
-#define SH_ND 0
-#define SH_NDR 1
-#define SH_LF 2
-#define SH_UF 3
-#define SH_POP 4
-#define SH_MPOP 5
-#define SH_IPOP 6
-#define SH_BG 7
-#define SH_CNT 8
-#define VH_CNT 6
-#define EV_ADD 0
-#define EV_REM 1
-#define EV_CNT 2
-#define MH_TL 0
-#define MH_ORD 1
-#define MH_FRM 2
-#define MH_ANM 3
-#define MH_ORG 4
-#define MH_KEY 5
-#define MH_CNT 6
-#define BH_BND 0
-#define BH_POS 1
-#define BH_LAY 2
-#define BH_CNT 3
-typedef long (*sa_fn)(id, SEL, unsigned long long);
 
-extern id NSApp, NSWindowWillCloseNotification,
-	NSViewFrameDidChangeNotification, NSWindowDidMoveNotification,
-	NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,
-	NSWindowDidChangeOcclusionStateNotification,
-	NSWindowDidExposeNotification, NSWindowDidUpdateNotification,
-	NSApplicationDidChangeScreenParametersNotification,
-	NSWorkspaceActiveSpaceDidChangeNotification,
-	NSPopoverDidCloseNotification, NSSystemClockDidChangeNotification;
-extern size_t malloc_size(const void *);
-id NSStringFromRect(CGRect);
-CGRect NSRectFromString(id);
-CGSize NSSizeFromString(id);
-const char *mkd_menubar_status_call(const char *, const char *);
+struct mkd_status_state mkd_st = {
+	.hbtns = 1,
+	.pflt = 1,
+	.ploc = MKD_PANEL_LOCATION_TOP,
+	.pright = -1,
+	.awid = -1,
+	.mst = "off",
+};
 
-struct entry {
-	id orig, root, scene, reps, np, ncs, btn, obs, bh, sap;
-	id ax_dict, ax_view;
-	int ax_menu;
-	void *item;
-	struct mkd_weak *wk;
-	const char *ap;
-	uint64_t id, seq;
-	Class bcls, px, ccls, cpx;
-	CGRect sfrm, pslot;
-	unsigned long smsk, rnd, pub;
-	unsigned long long amask;
-	CGFloat pedge, psp, psc, ssc;
-	CGSize rsz, cell;
-	CGPoint dorg;
-	IOSurfaceRef px_s, rel_s;
-	struct MkdStatusCanvas cvs;
-	struct PopupMargin mod_m;
-	CGSize mod_msz;
-	int has_mod_m;
-	BOOL lc, str, spost, hov, open, svis, rast, dirty, pbd, ret, pdr, hl;
-	unsigned popc;
-	uint8_t pbtn, has_amask;
-};
-struct irec {
-	id scene, wins, win, item;
-	int clk;
-};
-struct cc_pad_meta {
-	int ok;
-	Class mc_cls, mpc_cls, bb_cls;
-	ptrdiff_t win_owner, mc_pc, mc_mod, mpc_insets;
-	void *(*weak_load)(void *);
-	void (*swift_rel)(void *);
-};
-struct mod_top_pad {
-	double orig_top, extra_top;
-	int active;
-};
-struct bd_state {
-	CGRect raw_bounds;
-	CGPoint raw_pos;
-	double applied_ext;
-	int has_bounds, has_pos, applied_up;
-};
-struct mon_rec {
-	struct mkd_weak *wtok;
-	void (^orig)(id);
-	unsigned long long msk;
-};
-struct rt_rec {
-	id v, e;
-};
-struct mod_margin {
-	struct PopupMargin m;
-	uintptr_t tag;
-};
-struct mod_retry {
-	int tries, armed;
-};
-struct mod_ptmr {
-	struct mkd_weak *wk;
-	dispatch_source_t tmr;
-};
-struct addhook_desc {
-	const char *sel, *enc;
-	IMP imp;
-};
-static const uint8_t cc_uuid[16] = { 0x88, 0x52, 0x73, 0xcf, 0xc3, 0x96,
-                                     0x35, 0x70, 0x83, 0x4a, 0x4a, 0x40,
-                                     0x48, 0x45, 0x2f, 0xd9 };
-
-static ptrdiff_t e_off;
-static Class e_cls, a_cls;
-static struct mkd_hook sths[SH_CNT], evh[EV_CNT], timrh, timmh;
-static struct mkd_addhook modhk[MH_CNT], bdhk[BH_CNT];
-static CGContextRef sctx;
-static int mod_in, bd_in, clk_susp, tim_dirty, tim_open, ag_on, role, rndr,
-	inst, lpend, laying, sdirty, hcust, hbtns = 1, hrest, pend, pflt = 1,
-					    ploc = MKD_PANEL_LOCATION_TOP;
-static id ancs, ents, obs, sobs, prxs, cfg, rej, psurfs, ppop_msg, pobs,
-	pentry, mods, bds, pops;
-static struct irec *inerts;
-static struct rt_rec *rts;
-static struct mon_rec *mons;
-static size_t ninerts, nrt, crt, nmons, cmons;
-static dispatch_source_t clk_tmr, mod_sw_tmr;
-static CFRunLoopObserverRef scobs;
-static struct mod_ptmr ph_tmrs[4];
-static struct mkd_weak *mod_sw_wk, *mod_sw_skip_wk;
-static int mod_hold;
-static double ptime;
-static struct cc_pad_meta cc_pad;
-static unsigned idepth;
-static unsigned long e_live, a_live, gen, nlay, nobs, kcls, pxr, pxp, pxf;
-static kern_return_t pxlast;
-static mach_port_t pxhost;
-static struct mkd_status_owner *pxtr;
-static struct mkd_status_retry pxret;
-static CGFloat pright = -1, py_, pht, awid = -1;
-static uint64_t pspc;
-static const char *mst = "off";
-static CFMessagePortRef ctlp;
-struct st_pop_target {
-	id entry;
-	id menu;
-};
-struct st_pop_replay {
-	id entry;
-	CGPoint pt;
-	unsigned long btn, mods;
-	double ts, captured_at;
-	int pending;
-};
-struct st_replayed {
-	id entry;
-	unsigned long btn;
-	double ts, at;
-	int phase;
-};
-static struct mkd_popup_session st_sess;
-static id st_cur_e, st_cur_m, st_pend_e, st_pend_m, st_closed_e, st_in_e;
-static struct st_pop_replay st_replay;
-static struct st_replayed st_replayed;
-static unsigned long st_in_btn;
-static double st_in_ts, st_in_at;
-static const char rkey, pmkey, phkey, wkey, tpkey, bdkey, pankey, pkkey,
-	popkey;
+const char *
+mkd_status_class_name(void)
+{
+	return STATUS_CLASS_NAME;
+}
 
 static void listen(void);
-static void schedlay(void);
-static void setact(id, int);
-static int present_at(id, id, double);
-#define present(e, p) present_at((e), (p), -1.0)
-static int pubmsg(const char *, id, int);
-static void deliv(id, struct mkd_status_input);
-static int prsc(id, int);
-static void close_mods(void);
-static void unhost(id, int);
 static void retire(void);
 static void (^const retblk)(void) = ^{
   retire();
@@ -295,10 +29,10 @@ static void (^const retblk)(void) = ^{
 static void
 sdirty_cb(void)
 {
-	sdirty = 1;
+	mkd_st.sdirty = 1;
 	schedlay();
 }
-static int
+int
 is_sub(Class a, Class b)
 {
 	for (; a && b; a = class_getSuperclass(a))
@@ -306,7 +40,7 @@ is_sub(Class a, Class b)
 			return 1;
 	return 0;
 }
-static int
+int
 flag_or(id o, const char *s, int fb)
 {
 	SEL sl = sel_registerName(s);
@@ -315,8 +49,7 @@ flag_or(id o, const char *s, int fb)
 	               ((BOOL (*)(id, SEL))objc_msgSend)(o, sl) :
 	               fb;
 }
-static id fmt(const char *, ...) __attribute__((format(printf, 1, 2)));
-static id
+id
 fmt(const char *f, ...)
 {
 	char b[512];
@@ -326,7 +59,7 @@ fmt(const char *f, ...)
 	va_end(ap);
 	return STR(b);
 }
-static int
+int
 vec_grow(void **p, size_t *cap, size_t n, size_t esz)
 {
 	size_t nc;
@@ -340,7 +73,7 @@ vec_grow(void **p, size_t *cap, size_t n, size_t esz)
 	*cap = nc;
 	return 1;
 }
-static id
+id
 sscr(id e)
 {
 	id sc = mkd_screen_for_rect(DT(e)->pslot);
@@ -348,7 +81,7 @@ sscr(id e)
 		sc = MID(DT(e)->orig, "screen");
 	return sc ? sc : MC("NSScreen", "mainScreen");
 }
-static struct mkd_popup_anchor
+struct mkd_popup_anchor
 entry_anchor(id e)
 {
 	struct entry *d = DT(e);
@@ -358,24 +91,24 @@ entry_anchor(id e)
 	CGRect scr = mkd_frame(sscr(e));
 	return mkd_popup_slot(sl, scr, d->pedge, d->psp);
 }
-static void
+void
 send_popup_msg(id msg, int save, int force_fb)
 {
 	if (!msg)
 		return;
 	CFRetain(msg);
 	if ((pubmsg("popup", msg, 1) ||
-	     ((!save || force_fb || !inst) && (mkd_remote_popup(msg), 1))) &&
-	    save && ppop_msg == msg)
-		mkd_assign((&ppop_msg), 0);
+	     ((!save || force_fb || !mkd_st.inst) && (mkd_remote_popup(msg), 1))) &&
+	    save && mkd_st.ppop_msg == msg)
+		mkd_assign((&mkd_st.ppop_msg), 0);
 	CFRelease(msg);
 }
-#define flush_popup_state(f) send_popup_msg(ppop_msg, 1, (f))
-static void
+#define flush_popup_state(f) send_popup_msg(mkd_st.ppop_msg, 1, (f))
+void
 emit_popup_state(uint64_t idv, int open)
 {
 	id bd, msg;
-	if (!inst && open)
+	if (!mkd_st.inst && open)
 		return;
 	bd = mkd_dict();
 	mkd_put(bd, "pid", mkd_integer(getpid()));
@@ -384,25 +117,25 @@ emit_popup_state(uint64_t idv, int open)
 	mkd_put(bd, "open", mkd_integer(open ? 1 : 0));
 	mkd_put(bd, "port", mkd_remote_own_port());
 	if ((msg = mkd_remote_encode(bd))) {
-		mkd_assign((&ppop_msg), msg);
-		send_popup_msg(msg, 1, !inst);
+		mkd_assign((&mkd_st.ppop_msg), msg);
+		send_popup_msg(msg, 1, !mkd_st.inst);
 	}
 }
-static void
+void
 mod_pop_close(id w, int emit)
 {
-	id pid = mkd_assoc(w, (&popkey));
+	id pid = mkd_assoc(w, (&mkd_st.popkey));
 	if (pid)
-		mkd_setassoc(w, (&popkey), nil),
+		mkd_setassoc(w, (&mkd_st.popkey), nil),
 			emit ? emit_popup_state(mkd_u64v(pid), 0) : (void)0;
 }
-static void
+void
 clear_pentry(id e)
 {
-	if (e && mkd_ar(objc_loadWeakRetained(&pentry)) == e)
-		objc_storeWeak(&pentry, 0);
+	if (e && mkd_ar(objc_loadWeakRetained(&mkd_st.pentry)) == e)
+		objc_storeWeak(&mkd_st.pentry, 0);
 }
-static void
+void
 rl_run(void (^blk)(void))
 {
 	dispatch_group_enter(mkd_calls());
@@ -419,7 +152,7 @@ tray_msg(id sfs)
 	mkd_put(bd, "surfaces", sfs);
 	return mkd_remote_encode(bd);
 }
-static Class
+Class
 mk_cls(Class *sl, const char *sup, const char *pfx, size_t iv,
        const struct mkd_method_desc *sp, size_t n, ptrdiff_t *off)
 {
@@ -430,13 +163,13 @@ mk_cls(Class *sl, const char *sup, const char *pfx, size_t iv,
 	}
 	return *sl;
 }
-static long
+long
 ewinnum(id e)
 {
 	long w = mkd_winnum(DT(e)->orig);
 	return w > 0 ? w : 0;
 }
-static uint64_t
+uint64_t
 eseq(id e)
 {
 	struct entry *d = DT(e);
@@ -468,7 +201,7 @@ e_dealloc(id e, SEL s)
 	mkd_assign(&d->ax_dict, 0);
 	*d = (struct entry){ 0 };
 	MSUPER(void, e, objc_getClass("NSObject"), s);
-	e_live--;
+	mkd_st.e_live--;
 }
 static id
 e_new(void)
@@ -477,22 +210,22 @@ e_new(void)
 		{ "dealloc", (IMP)e_dealloc, NULL },
 	};
 	id e;
-	if (!mk_cls(&e_cls, "NSObject", "MKDStatusEntry",
-	            sizeof(struct entry), sp, LEN(sp), &e_off) ||
-	    !(e = MID((id)e_cls, "alloc")))
+	if (!mk_cls(&mkd_st.e_cls, "NSObject", "MKDStatusEntry",
+	            sizeof(struct entry), sp, LEN(sp), &mkd_st.e_off) ||
+	    !(e = MID((id)mkd_st.e_cls, "alloc")))
 		return 0;
-	return e_live++,
+	return mkd_st.e_live++,
 	       (e = MID(e, "init")) ? (DT(e)->pedge = NAN, mkd_ar(e)) : 0;
 }
-static id
+id
 eby(int m, id o, uint64_t idv)
 {
 	unsigned long i, n;
 	if (m != EB_ID && !o)
 		return 0;
-	n = mkd_count(ents);
+	n = mkd_count(mkd_st.ents);
 	for (i = 0; i < n; i++) {
-		id e = mkd_at(ents, i);
+		id e = mkd_at(mkd_st.ents, i);
 		struct entry *d = DT(e);
 		switch (m) {
 		case EB_BTN:
@@ -527,7 +260,7 @@ eby(int m, id o, uint64_t idv)
 	}
 	return 0;
 }
-static void
+void
 setcev(id ev)
 {
 	static int checked, ok;
@@ -567,7 +300,7 @@ logitem(id it)
 	}
 	return isrep(it) ? 0 : it;
 }
-static CGRect
+CGRect
 dslot(id e)
 {
 	struct entry *d = DT(e);
@@ -584,49 +317,49 @@ rt_reg(id rt, id e)
 	size_t i;
 	if (!rt || !e)
 		return;
-	for (i = 0; i < nrt; i++)
-		if (rts[i].v == rt) {
-			rts[i].e = e;
+	for (i = 0; i < mkd_st.nrt; i++)
+		if (mkd_st.rts[i].v == rt) {
+			mkd_st.rts[i].e = e;
 			return;
 		}
-	if (vec_grow((void **)&rts, &crt, nrt, sizeof(*rts)))
-		rts[nrt++] = (struct rt_rec){ rt, e };
+	if (vec_grow((void **)&mkd_st.rts, &mkd_st.crt, mkd_st.nrt, sizeof(*mkd_st.rts)))
+		mkd_st.rts[mkd_st.nrt++] = (struct rt_rec){ rt, e };
 }
-static id
+id
 rowner(id v)
 {
 	size_t i;
-	if (!inst || !nrt)
+	if (!mkd_st.inst || !mkd_st.nrt)
 		return 0;
 	for (; v; v = MID(v, "superview"))
-		for (i = 0; i < nrt; i++)
-			if (rts[i].v == v)
-				return rts[i].e;
+		for (i = 0; i < mkd_st.nrt; i++)
+			if (mkd_st.rts[i].v == v)
+				return mkd_st.rts[i].e;
 	return 0;
 }
 static id
 v_ent_win(id v, id w)
 {
-	if (!inst || !v || !nrt)
+	if (!mkd_st.inst || !v || !mkd_st.nrt)
 		return 0;
 	if (w && !mkd_status_model_context(w))
 		return 0;
 	return rowner(v);
 }
-static id
+id
 v_ent(id v)
 {
-	if (!inst || !v || !nrt)
+	if (!mkd_st.inst || !v || !mkd_st.nrt)
 		return 0;
 	return v_ent_win(v, MID(v, "window"));
 }
-static void
+void
 vmark(id v)
 {
 	id e;
 	struct entry *d;
 
-	if (!inst || !v || !nrt || rndr)
+	if (!mkd_st.inst || !v || !mkd_st.nrt || mkd_st.rndr)
 		return;
 	e = v_ent(v);
 	d = e ? DT(e) : NULL;
@@ -638,21 +371,21 @@ vmark(id v)
 static void
 v_nd(id s, SEL c, BOOL v)
 {
-	((void (*)(id, SEL, BOOL))sths[SH_ND].original)(s, c, v);
+	((void (*)(id, SEL, BOOL))mkd_st.sths[SH_ND].original)(s, c, v);
 	if (v)
 		vmark(s);
 }
 static void
 v_ndr(id s, SEL c, CGRect r)
 {
-	((void (*)(id, SEL, CGRect))sths[SH_NDR].original)(s, c, r), vmark(s);
+	((void (*)(id, SEL, CGRect))mkd_st.sths[SH_NDR].original)(s, c, r), vmark(s);
 }
-static int
+int
 vscr(id s)
 {
 	id w;
 
-	if (rndr)
+	if (mkd_st.rndr)
 		return 0;
 	w = MID(s, "window");
 	return !w || ML(w, "windowNumber") == -1 || v_ent_win(s, w) != 0;
@@ -662,1643 +395,44 @@ v_lock(id s, SEL c)
 {
 	id gc = CLS("NSGraphicsContext");
 	if (!vscr(s))
-		return ((void (*)(id, SEL))sths[SH_LF].original)(s, c);
-	if (!sctx) {
+		return ((void (*)(id, SEL))mkd_st.sths[SH_LF].original)(s, c);
+	if (!mkd_st.sctx) {
 		CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-		sctx = CGBitmapContextCreate(
+		mkd_st.sctx = CGBitmapContextCreate(
 			NULL, 1, 1, 8, 4, cs,
 			kCGImageAlphaPremultipliedFirst |
 				kCGBitmapByteOrder32Little);
 		CGColorSpaceRelease(cs);
 	}
 	MV(gc, "saveGraphicsState");
-	if (sctx) {
-		CGContextSaveGState(sctx);
+	if (mkd_st.sctx) {
+		CGContextSaveGState(mkd_st.sctx);
 		MV1(gc, "setCurrentContext:", id,
 		    MSG2(id, gc, "graphicsContextWithCGContext:flipped:",
-		         CGContextRef, sctx, BOOL, MB(s, "isFlipped")));
+		         CGContextRef, mkd_st.sctx, BOOL, MB(s, "isFlipped")));
 	}
 }
 static void
 v_unlock(id s, SEL c)
 {
 	if (!vscr(s))
-		return ((void (*)(id, SEL))sths[SH_UF].original)(s, c);
-	if (sctx)
-		CGContextRestoreGState(sctx);
+		return ((void (*)(id, SEL))mkd_st.sths[SH_UF].original)(s, c);
+	if (mkd_st.sctx)
+		CGContextRestoreGState(mkd_st.sctx);
 	MV(CLS("NSGraphicsContext"), "restoreGraphicsState");
 }
 #define BOOLIMP(f, v)                         \
-        static BOOL f(id a, SEL s)            \
+        BOOL f(id a, SEL s)                   \
         {                                     \
                 return (void)a, (void)s, (v); \
         }
 BOOLIMP(v_yes, YES)
 BOOLIMP(v_no, NO)
-static void
+void
 v_agone(id a, SEL s)
 {
-	MSUPER(void, a, objc_getClass("NSWindow"), s), a_live--;
+	MSUPER(void, a, objc_getClass("NSWindow"), s), mkd_st.a_live--;
 }
-static id
-pop_detach(id pop)
-{
-	id tk = pop ? mkd_assoc(pop, (&pkkey)) : nil,
-	   pa = pop ? mkd_assoc(pop, (&pankey)) : nil,
-	   en = pop && pops ? MSG1(id, pops, "objectForKey:", id, pop) : nil;
-	uint64_t idv = en ? IDV(en) : 0;
-	if (tk)
-		RM_OBS(mkd_nc(), tk), mkd_setassoc(pop, (&pkkey), nil);
-	if (pa)
-		MV1(pop, "setAnimates:", BOOL, mkd_flag(pa)),
-			mkd_setassoc(pop, (&pankey), nil);
-	if (pop && pops)
-		mkd_del(pops, pop);
-	if (en)
-		emit_popup_state(idv, 0);
-	return en;
-}
-static CGRect
-vslot(id rt, CGRect sl, id *an_out)
-{
-	id e = rowner(rt),
-	   an = ancs ? MSG1(id, ancs, "objectForKey:", id, rt) : 0;
-	struct mkd_popup_anchor anc;
-	if (e && !mkd_empty_rect(sl) && isfinite(DT(e)->pedge)) {
-		anc = entry_anchor(e);
-		if (!anc.top) {
-			if (anc.edge > CGRectGetMaxY(sl))
-				sl.size.height = anc.edge - sl.origin.y;
-		} else if (anc.edge < CGRectGetMinY(sl)) {
-			sl.size.height += CGRectGetMinY(sl) - anc.edge;
-			sl.origin.y = anc.edge;
-		}
-	}
-	if (an && !mkd_empty_rect(sl) &&
-	    !CGRectEqualToRect(mkd_frame(an), sl))
-		MV2(an, "setFrame:display:", CGRect, sl, BOOL, NO);
-	if (an_out)
-		*an_out = an;
-	return sl;
-}
-static void
-close_pops(id skip)
-{
-	id ks, p;
-	unsigned long i, n;
-	if (!pops)
-		return;
-	ks = mkd_map_keys(pops);
-	for (i = 0, n = mkd_count(ks); i < n; i++)
-		if ((p = mkd_at(ks, i)) != skip)
-			MV1(p, "performClose:", id, nil);
-}
-static void
-v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
-{
-	static const struct mkd_method_desc asp[] = {
-		{ "isVisible", (IMP)v_yes, NULL },
-		{ "canBecomeKeyWindow", (IMP)v_no, NULL },
-		{ "dealloc", (IMP)v_agone, NULL },
-	};
-	id rt, an = 0, e = 0, tok, pvc, pv, pw;
-	struct entry *d;
-	CGRect sl, wf;
-	struct mkd_popup_anchor anc;
-	struct PopupMargin zm = { 0, 0, 0, 0 };
-	CGPoint pt;
-	int bot;
-	mkd_status_compact_cancel();
-	if (!(e = v_ent(v)))
-		goto orig;
-	d = DT(e), rt = d->root, sl = dslot(e);
-	if (mkd_empty_rect(sl))
-		return;
-	if (mkd_popup_session_active(&st_sess))
-		mkd_popup_session_cancel(&st_sess, 1);
-	close_pops(s), close_mods();
-	sl = vslot(rt, sl, &an);
-	if (!an) {
-		if (!mk_cls(&a_cls, "NSWindow", "MKDStatusAnchor", 0, asp,
-		            LEN(asp), NULL) ||
-		    !(an = MID((id)a_cls, "alloc")))
-			return;
-		a_live++;
-		if (!(an = MSG4(id, an,
-		                "initWithContentRect:styleMask:backing:defer:",
-		                CGRect, sl, unsigned long, 0UL, unsigned long,
-		                2UL, BOOL, YES)))
-			return;
-		MV1(an, "setReleasedWhenClosed:", BOOL, NO),
-			mkd_set(ancs, rt, an), CFRelease(an);
-	}
-	MV1(an, "setLevel:", long, (long)(kCGStatusWindowLevel + 2));
-	if (d->rast && !mkd_assoc(s, (&pkkey))) {
-		mkd_setassoc(s, (&pankey), mkd_boolean(MB(s, "animates"))),
-			MV1(s, "setAnimates:", BOOL, NO);
-		d->popc++, d->open = YES, setact(e, 1);
-		if (!pops)
-			mkd_assign((&pops), MC("NSMapTable",
-			                        "weakToWeakObjectsMapTable"));
-		mkd_set(pops, s, e);
-		emit_popup_state(IDV(e), 1);
-		if ((tok = mkd_addobs(
-			     mkd_nc(), NSPopoverDidCloseNotification, s, 0,
-			     ^(id n) {
-			       id en = pop_detach(MID(n, "object"));
-			       struct entry *ed;
-			       if (!en || !mkd_has(ents, en))
-				       return;
-			       ed = DT(en), ed->popc -= !!ed->popc,
-			       ed->open = ed->popc > 0;
-			       if (inst && !ed->open)
-				       ed->hov = ed->svis &&
-				                 CGRectContainsPoint(
-							 ed->pslot,
-							 MSG(CGPoint,
-							     CLS("NSEvent"),
-							     "mouseLocation")),
-				       setact(en, ed->hov);
-			     })))
-			mkd_setassoc(s, (&pkkey), tok), ++nobs;
-	}
-	r = MSG2(CGRect, v, "convertRect:toView:", CGRect, r, id, rt);
-	r.origin.y = 0, r.size.height = sl.size.height;
-	v = MID(an, "contentView");
-orig:
-	bot = e ? !entry_anchor(e).top : ploc == MKD_PANEL_LOCATION_BOTTOM;
-	if (bot && edge == 1)
-		edge = 3;
-	((void (*)(id, SEL, CGRect, id, unsigned long))sths[SH_POP].original)(
-		s, c, r, v, edge);
-	if (e && (pvc = MID(s, "contentViewController")) &&
-	    (pv = MID(pvc, "view")) && (pw = MID(pv, "window")) && pw != an &&
-	    !mkd_empty_rect((wf = mkd_frame(pw)))) {
-		anc = entry_anchor(e),
-		pt = mkd_popup_place(&anc, wf.size, zm);
-		if (isfinite(pt.x) && isfinite(pt.y))
-			MV1(pw, FTL, CGPoint, pt);
-	}
-}
-static BOOL
-v_mpop(id s, SEL c, id it, CGPoint pt, id v)
-{
-	id e;
-	if (inst && v && !MID(v, "window") && (e = v_ent(v)) && DT(e)->svis &&
-	    present(e, s))
-		return YES;
-	return ((BOOL (*)(id, SEL, id, CGPoint, id))sths[SH_MPOP].original)(
-		s, c, it, pt, v);
-}
-static id
-vstr(id rt, const char *nm)
-{
-	SEL s = sel_registerName(nm);
-	id v = mkd_responds_sel(rt, s) ?
-	               ((id (*)(id, SEL))objc_msgSend)(rt, s) :
-	               mkd_assoc(rt, s);
-	return mkd_kind(v, "NSString") ? v : 0;
-}
-static void
-setact(id e, int act)
-{
-	struct entry *d = DT(e);
-	int on = act != 0;
-	if (d->rast &&
-	    (d->btn || !flag_or(mkd_obj_getter(mkd_ar(objc_loadWeakRetained(
-							(id *)&DT(e)->item)),
-	                                        "view"),
-	                        "mkdOwnTrayView", 0)) &&
-	    d->hl != on)
-		d->hl = on, d->dirty = YES, schedlay();
-}
-static void
-set_hov(id e, int on)
-{
-	struct entry *d = DT(e);
-	d->hov = on != 0;
-	if (!d->hov)
-		d->pbtn = 0;
-	setact(e, d->hov || d->open || d->pbtn);
-}
-static void
-setpdr(id e, BOOL dr)
-{
-	struct entry *d = DT(e);
-	if (d->pdr == dr)
-		return;
-	d->pdr = dr;
-	if (dr)
-		DS(&d->px_s);
-	if (mkd_responds(d->root, "mkdPanelDraws:"))
-		MV1(d->root, "mkdPanelDraws:", BOOL, dr);
-	if (!dr)
-		d->dirty = YES, schedlay();
-}
-static int
-inband(CGPoint pt)
-{
-	id ls = mkd_screens();
-	unsigned long i, n;
-	double bh =
-		pht > 0.0 ?
-			pht :
-			(st_cur_e && !mkd_empty_rect(DT(st_cur_e)->pslot) ?
-			         DT(st_cur_e)->pslot.size.height :
-			         (cfg ? (double)mkd_surface_config(cfg)
-			                          .thickness :
-			                0.0));
-	int bot = st_cur_e && !mkd_empty_rect(DT(st_cur_e)->pslot) ?
-	                  !entry_anchor(st_cur_e).top :
-	                  ploc == MKD_PANEL_LOCATION_BOTTOM;
-	for (i = 0, n = mkd_count(ls); i < n; i++) {
-		id scr = mkd_at(ls, i);
-		CGRect f = mkd_frame(scr);
-		if (CGRectContainsPoint(f, pt)) {
-			int flt = pflt && !mkd_native_fullscreen(
-						  mkd_screen_display(scr));
-			double b = bh +
-			           (flt ? 2 * MKD_PANEL_FLOATING_GAP : 0) + 1;
-			return bot ? pt.y <= CGRectGetMinY(f) + b :
-			             pt.y >= CGRectGetMaxY(f) - b;
-		}
-	}
-	return 0;
-}
-static CGPoint
-evpt(id ev)
-{
-	id w = MID(ev, "window");
-	CGEventRef cg;
-	if (w)
-		return MSG1(CGPoint, w, "convertPointToScreen:", CGPoint,
-		            MSG(CGPoint, ev, "locationInWindow"));
-	if ((cg = MSG(CGEventRef, ev, "CGEvent"))) {
-		CGPoint g = CGEventGetLocation(cg);
-		return CGPointMake(
-			g.x, CGRectGetMaxY(mkd_frame(
-				     MID(mkd_screens(), "firstObject"))) -
-				     g.y);
-	}
-	return MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
-}
-static void
-dgl_cleanup(int *en)
-{
-	if (*en)
-		dispatch_group_leave(mkd_calls());
-}
-static void
-st_sess_present(const void *target, void *ctx)
-{
-	const struct st_pop_target *t = target;
-	struct mkd_popup_anchor anc;
-	if ((void)ctx, t && t->entry && t->menu && mkd_has(ents, t->entry) &&
-	                       DT(t->entry)->rast)
-		anc = entry_anchor(t->entry),
-		mkd_popup_menu_present_anchored(t->menu, &anc);
-}
-static id
-st_sess_menu(const void *target, void *ctx)
-{
-	return (void)ctx,
-	       target ? ((const struct st_pop_target *)target)->menu : 0;
-}
-static int
-st_sess_owns(id m, void *ctx)
-{
-	for ((void)ctx; m && st_cur_m; m = MID(m, "supermenu"))
-		if (m == st_cur_m)
-			return 1;
-	return 0;
-}
-static unsigned long
-input_btn(unsigned long t, long b)
-{
-	return t == LD || t == LU || t == LGR ? 0UL :
-	       t == RD || t == RU || t == RGR ? 1UL :
-	       b > 0                          ? (unsigned long)b :
-	                                        0UL;
-}
-static unsigned long
-btn_ev_type(unsigned long btn, int up)
-{
-	return btn == 0UL ? (up ? LU : LD) :
-	       btn == 1UL ? (up ? RU : RD) :
-	                    (up ? OU : OD);
-}
-static void
-clear_st_replay(void)
-{
-	mkd_assign((&st_replay.entry), 0),
-		memset(&st_replay, 0, sizeof(st_replay));
-}
-static void
-clear_st_replayed(void)
-{
-	objc_storeWeak(&st_replayed.entry, 0);
-	memset(&st_replayed, 0, sizeof(st_replayed));
-}
-static void
-replay_unwind(int *ok)
-{
-	if (!*ok)
-		clear_st_replay();
-}
-static void
-capture_st_replay(id e, CGPoint pt, unsigned long btn, unsigned long mods,
-                  double ts)
-{
-	struct entry *d;
-	clear_st_replay();
-	if (!e || !((d = DT(e))->scene ||
-	            (d->rast && (!d->btn || MB(d->btn, "isEnabled")))))
-		return;
-	mkd_assign((&st_replay.entry), e);
-	st_replay = (struct st_pop_replay){ st_replay.entry, pt, btn, mods, ts,
-	                                    mkd_uptime(),   1 };
-}
-static int
-st_replay_dup(id e, const struct mkd_status_input *in)
-{
-	double now;
-	int dn, ht;
-	if (!e || !in || !(MASK(in->type) & M_CLK) || !st_replayed.phase)
-		return 0;
-	now = mkd_uptime();
-	if (st_replayed.at <= 0.0 || now - st_replayed.at > 2.0)
-		return clear_st_replayed(), 0;
-	if (mkd_ar(objc_loadWeakRetained(&st_replayed.entry)) != e)
-		return 0;
-	dn = (MASK(in->type) & M_DN) != 0;
-	if (input_btn(in->type, in->button) != st_replayed.btn)
-		return dn ? (clear_st_replayed(), 0) : 0;
-	ht = in->time > 0.0 && st_replayed.ts > 0.0;
-	if (dn)
-		return st_replayed.phase == 1 &&
-		                       (ht ? fabs(in->time - st_replayed.ts) <
-		                                        0.005 :
-		                             now - st_replayed.at < 0.25) ?
-		               (st_replayed.phase = 2, 1) :
-		               (clear_st_replayed(), 0);
-	return (ht ? in->time >= st_replayed.ts - 0.005 &&
-	                        in->time <= st_replayed.ts + 0.5 :
-	             now - st_replayed.at < 0.5) ?
-	               (clear_st_replayed(), 1) :
-	               0;
-}
-static void
-dispatch_st_replay(void)
-{
-	struct st_pop_replay r;
-	unsigned long ig;
-	if (!st_replay.pending)
-		return;
-	r = st_replay, memset(&st_replay, 0, sizeof(st_replay)), ig = gen,
-	dispatch_group_enter(mkd_calls());
-	dispatch_async(dispatch_get_main_queue(), ^{
-	  id e = r.entry;
-	  struct entry *d;
-	  double now = mkd_uptime();
-	  int handled = e && mkd_ar(objc_loadWeakRetained(&st_in_e)) == e &&
-		        st_in_btn == r.btn && st_in_at >= r.captured_at &&
-		        (r.ts <= 0.0 || st_in_ts <= 0.0 ||
-		         fabs(st_in_ts - r.ts) < 0.005);
-	  if (!handled && inst && ig == gen &&
-	      !mkd_popup_session_active(&st_sess) && e && mkd_has(ents, e) &&
-	      (d = DT(e))->svis && r.captured_at > 0.0 &&
-	      now - r.captured_at < 1.0) {
-		  objc_storeWeak(&st_replayed.entry, e);
-		  st_replayed.btn = r.btn, st_replayed.ts = r.ts,
-		  st_replayed.at = now, st_replayed.phase = 1;
-		  if (d->scene) {
-			  prsc(e, r.btn == 1UL);
-		  } else if (d->rast) {
-			  struct mkd_status_input in = {
-				  .identity = IDV(e),
-				  .type = btn_ev_type(r.btn, 0),
-				  .point = CGPointMake(
-					  r.pt.x - d->pslot.origin.x,
-					  r.pt.y - d->pslot.origin.y),
-				  .time = now,
-				  .clicks = 1,
-				  .button = (long)r.btn,
-				  .flags = r.mods,
-				  .hasflags = 1,
-			  };
-			  deliv(e, in);
-			  if (inst && ig == gen &&
-			      !mkd_popup_session_active(&st_sess) &&
-			      mkd_popup_session_closed_at(&st_sess) < now &&
-			      mkd_has(ents, e) && (d = DT(e))->svis &&
-			      !d->open)
-				  in.type = btn_ev_type(r.btn, 1),
-				  in.time = mkd_uptime(), deliv(e, in);
-		  }
-	  }
-	  mkd_rel(e), dispatch_group_leave(mkd_calls());
-	});
-}
-static int
-st_sess_hit(CGPoint pt, int down, unsigned long btn, double ts, void *next_out,
-            void *ctx)
-{
-	unsigned long i, n, mods;
-	double opened;
-	(void)ctx;
-	if (down <= 0)
-		return MKD_POPUP_HIT_PASS;
-	opened = mkd_popup_session_opened_at(&st_sess);
-	if (ts > 0.0 && ts < opened && opened - ts < 2.0)
-		return MKD_POPUP_HIT_CONSUME;
-	mods = MSG(unsigned long, CLS("NSEvent"), "modifierFlags");
-	for (i = 0, n = mkd_count(ents); i < n; i++) {
-		id oe = mkd_at(ents, i), om;
-		struct entry *od = DT(oe);
-		if (!od->svis || !CGRectContainsPoint(od->pslot, pt))
-			continue;
-		if (oe == st_cur_e)
-			return clear_st_replay(), MKD_POPUP_HIT_CANCEL;
-		if ((btn == 0UL || btn == 1UL) && od->rast &&
-		    (!od->btn || MB(od->btn, "isEnabled")) &&
-		    (om = MID(mkd_ar(objc_loadWeakRetained(
-				      (id *)&DT(oe)->item)),
-		              "menu"))) {
-			struct st_pop_target *nx = next_out;
-			clear_st_replay(), mkd_assign((&st_pend_e), oe),
-				mkd_assign((&st_pend_m), om);
-			*nx = (struct st_pop_target){ oe, om };
-			return MKD_POPUP_HIT_SWITCH;
-		}
-		capture_st_replay(oe, pt, btn, mods, ts);
-		return MKD_POPUP_HIT_CANCEL;
-	}
-	clear_st_replay();
-	return inband(pt) ? MKD_POPUP_HIT_CANCEL_REPOST : MKD_POPUP_HIT_PASS;
-}
-static void
-st_sess_state(int open, const void *target, void *ctx)
-{
-	const struct st_pop_target *t = target;
-	id e = t ? t->entry : 0;
-	uint64_t idv = e ? IDV(e) : 0;
-	struct entry *d;
-	(void)ctx;
-	if (open) {
-		mkd_assign((&st_cur_e), e),
-			mkd_assign((&st_cur_m), (t ? t->menu : 0)),
-			mkd_assign((&st_pend_e), 0),
-			mkd_assign((&st_pend_m), 0);
-		if (e && mkd_has(ents, e))
-			DT(e)->open = YES, setact(e, 1),
-			emit_popup_state(idv, 1);
-		return;
-	}
-	if (e)
-		objc_storeWeak(&st_closed_e, e);
-	if (e && mkd_has(ents, e))
-		d = DT(e), d->open = d->popc > 0,
-		d->hov = d->svis &&
-		         CGRectContainsPoint(d->pslot,
-		                             MSG(CGPoint, CLS("NSEvent"),
-		                                 "mouseLocation")),
-		setact(e, d->open || d->hov);
-	mkd_assign((&st_cur_e), 0), mkd_assign((&st_cur_m), 0);
-	if (!mkd_popup_session_active(&st_sess)) {
-		mkd_assign((&st_pend_e), 0), mkd_assign((&st_pend_m), 0);
-		if (e)
-			emit_popup_state(idv, 0);
-	}
-}
-static void
-st_sess_repost(CGPoint pt, unsigned long btn, unsigned long mods, double ts,
-               void *ctx)
-{
-	id bd, msg;
-	(void)ctx;
-	if (!inst)
-		return;
-	bd = mkd_dict();
-	mkd_put(bd, "pid", mkd_integer(getpid())),
-		mkd_put(bd, "kind", STR("click")),
-		mkd_put(bd, "from", STR("tray")),
-		mkd_put(bd, "x", mkd_number(pt.x)),
-		mkd_put(bd, "y", mkd_number(pt.y)),
-		mkd_put(bd, "btn", mkd_u64(btn)),
-		mkd_put(bd, "mods", mkd_u64(mods)),
-		mkd_put(bd, "ts", mkd_number(ts));
-	if ((msg = mkd_remote_encode(bd)))
-		send_popup_msg(msg, 0, 1);
-}
-static const struct mkd_popup_session_ops st_sess_ops = {
-	st_sess_present, st_sess_menu, st_sess_hit,   NULL,
-	st_sess_state,   st_sess_owns, st_sess_repost
-};
-static int
-present_at(id e, id pop, double ts)
-{
-	struct entry *d = DT(e);
-	id m = pop ? pop :
-	             MID(mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item)),
-	                 "menu");
-	struct st_pop_target tgt;
-	double t0;
-	if (!m || !d->rast)
-		return 0;
-	if (mkd_popup_session_active(&st_sess)) {
-		t0 = mkd_popup_session_opened_at(&st_sess);
-		if (ts > 0.0 && ts < t0 && t0 - ts < 2.0)
-			return 1;
-		clear_st_replay();
-		if (st_cur_e == e && st_cur_m == m &&
-		    !mkd_popup_session_has_pending(&st_sess)) {
-			mkd_popup_session_cancel(&st_sess, 1);
-			return 1;
-		}
-		mkd_assign((&st_pend_e), e);
-		mkd_assign((&st_pend_m), m);
-		tgt = (struct st_pop_target){ e, m };
-		mkd_popup_session_open(&st_sess, &tgt);
-		return 1;
-	}
-	t0 = mkd_popup_session_closed_at(&st_sess);
-	if (ts > 0.0 && ts <= t0 && t0 - ts < 2.0 &&
-	    mkd_ar(objc_loadWeakRetained(&st_closed_e)) == e)
-		return 1;
-	clear_st_replay();
-	close_pops(0);
-	close_mods();
-	mkd_status_compact_cancel();
-	if (!st_sess.ops)
-		mkd_popup_session_init(&st_sess, &st_sess_ops, sizeof(tgt),
-		                        NULL);
-	{
-		id he __attribute__((cleanup(mkd_releasing))) =
-			(id)CFRetain(e);
-		id hm __attribute__((cleanup(mkd_releasing))) =
-			(id)CFRetain(m);
-		int dg __attribute__((cleanup(dgl_cleanup))) = 1;
-		int ok __attribute__((cleanup(replay_unwind))) = 0;
-		(void)he, (void)hm, (void)dg,
-			dispatch_group_enter(mkd_calls());
-		tgt = (struct st_pop_target){ e, m };
-		mkd_popup_session_open(&st_sess, &tgt);
-		ok = 1;
-	}
-	dispatch_st_replay();
-	return 1;
-}
-static Class
-pbase(id o)
-{
-	Class t;
-	for (t = object_getClass(o); t; t = class_getSuperclass(t))
-		if (mkd_has(prxs, (id)t))
-			return class_getSuperclass(t);
-	return object_getClass(o);
-}
-static BOOL
-sopen(id e, BOOL on)
-{
-	if (!e)
-		return on;
-	DT(e)->open = on || DT(e)->popc > 0;
-	setact(e, DT(e)->open || DT(e)->hov);
-	return NO;
-}
-static void
-pact(id s, SEL c, id a)
-{
-	id e = eby(EB_BTN, s, 0);
-	if (!e || !present(e, 0))
-		((void (*)(id, SEL, id))class_getMethodImplementation(
-			pbase(s), c))(s, c, a);
-}
-static Class
-pcls(id s, SEL c)
-{
-	(void)c;
-	return pbase(s);
-}
-static void
-phl(id s, SEL c, BOOL on)
-{
-	on = sopen(eby(EB_BTN, s, 0), on);
-	((void (*)(id, SEL, BOOL))class_getMethodImplementation(pbase(s), c))(
-		s, c, on);
-}
-static void
-pchl(id s, SEL c, BOOL on, CGRect f, id v)
-{
-	on = sopen(eby(EB_BTN, v, 0), on);
-	((void (*)(id, SEL, BOOL, CGRect, id))class_getMethodImplementation(
-		pbase(s), c))(s, c, on, f, v);
-}
-#define PSEND(f, mode)                                                        \
-        static long f(id s, SEL c, unsigned long long m)                      \
-        {                                                                     \
-                id e = eby((mode), s, 0);                                     \
-                long r = ((sa_fn)class_getMethodImplementation(pbase(s), c))( \
-                        s, c, m);                                             \
-                return e ? (DT(e)->amask = m, DT(e)->has_amask = 1, r) : r;   \
-        }
-PSEND(psendact, EB_BTN)
-PSEND(pcsendact, EB_CELL)
-static Class
-mkproxy(Class t, int cell)
-{
-	static const struct mkd_method_desc bsp[] = {
-		{ "mouseDown:", (IMP)pact, "v24@0:8@16" },
-		{ "rightMouseDown:", (IMP)pact, "v24@0:8@16" },
-		{ "performClick:", (IMP)pact, "v24@0:8@16" },
-		{ "class", (IMP)pcls, "#16@0:8" },
-		{ "highlight:", (IMP)phl, "v20@0:8B16" },
-		{ "setHighlighted:", (IMP)phl, "v20@0:8B16" },
-		{ "sendActionOn:", (IMP)psendact, NULL },
-	};
-	static const struct mkd_method_desc csp[] = {
-		{ "highlight:withFrame:inView:", (IMP)pchl, NULL },
-		{ "class", (IMP)pcls, "#16@0:8" },
-		{ "sendActionOn:", (IMP)pcsendact, NULL },
-	};
-	char nm[256];
-	Class p;
-	if (cell &&
-	    !class_getInstanceMethod(
-		    t, sel_registerName("highlight:withFrame:inView:")))
-		return Nil;
-	snprintf(nm, sizeof(nm), "%s_%s", STATUS_CLASS_NAME, class_getName(t));
-	p = mkd_define_class(class_getName(t), nm, 0, cell ? csp : bsp,
-	                      cell ? LEN(csp) : LEN(bsp), NULL);
-	return p && class_getSuperclass(p) == t ? (mkd_add(prxs, (id)p), p) :
-	                                          Nil;
-}
-static void
-ibg(id s, SEL c, CGRect r, BOOL hl)
-{
-	id e;
-	if (inst && (e = eby(EB_IT, s, 0)))
-		hl = DT(e)->open != hl ? sopen(e, hl) : NO;
-	((void (*)(id, SEL, CGRect, BOOL))sths[SH_BG].original)(s, c, r, hl);
-}
-static id
-natitem(id w, id *btn, int rep)
-{
-	Class rc = objc_getClass("NSStatusBarContentView"),
-	      bc = objc_getClass("NSStatusBarButton");
-	id rt = MID(w, "contentView"), wr, cd, it;
-	if (!rc || !bc || !rt || object_getClass(rt) != rc ||
-	    mkd_count(MID(rt, "subviews")) != 1)
-		return 0;
-	wr = MID(MID(rt, "subviews"), "firstObject");
-	if (object_getClass(wr) != objc_getClass("NSView") ||
-	    mkd_count(MID(wr, "subviews")) != 1)
-		return 0;
-	cd = MID(MID(wr, "subviews"), "firstObject");
-	if (rep && IS(cd, bc) && mkd_has(prxs, (id)object_getClass(cd)))
-		object_setClass(cd, class_getSuperclass(object_getClass(cd)));
-	if (!IS(cd, bc) || object_getClass(cd) != MSG(Class, cd, "class"))
-		return 0;
-	it = mkd_obj_getter(cd, "_statusItem");
-	if (!mkd_kind(it, "NSStatusItem"))
-		it = mkd_obj_getter(w, "statusItem");
-	return mkd_kind(it, "NSStatusItem") && MID(it, "button") == cd &&
-	                       !MID(it, "view") ?
-	               (*btn = cd, it) :
-	               0;
-}
-static id
-custitem(id w)
-{
-	Class rc = objc_getClass("NSStatusBarContentView");
-	id rt = MID(w, "contentView"), it = mkd_obj_getter(w, "statusItem"),
-	   c;
-	if (!mkd_kind(it, "NSStatusItem") || !rc ||
-	    (mkd_visible(it) && (!rt || object_getClass(rt) != rc)))
-		return 0;
-	c = MID(it, "view");
-	return c && c != rt &&
-	                       ((rt &&
-	                         MSG1(BOOL, c, "isDescendantOf:", id, rt)) ||
-	                        (!mkd_visible(it) &&
-	                         (!MID(c, "window") ||
-	                          MID(c, "window") == w))) ?
-	               it :
-	               0;
-}
-static void
-expopen(id e, BOOL open)
-{
-	struct entry *d = e ? DT(e) : NULL;
-	if (d && d->ap && EQ(d->ap, "controlcenter") && d->open != open)
-		d->open = open, schedlay();
-}
-static id
-pget(void)
-{
-	id e = mkd_ar(objc_loadWeakRetained(&pentry));
-	return e && DT(e)->scene && mkd_uptime() - ptime > 0.5 ?
-	               (objc_storeWeak(&pentry, 0), (id)0) :
-	               e;
-}
-static int
-mod_is_bottom(id w)
-{
-	id e = w && mods ? MSG1(id, mods, "objectForKey:", id, w) : nil;
-	if (!e)
-		e = pget();
-	return e && DT(e)->svis ? CGRectGetMidY(DT(e)->pslot) <
-	                                  CGRectGetMidY(mkd_frame(sscr(e))) :
-	                          ploc == MKD_PANEL_LOCATION_BOTTOM;
-}
-static void
-mod_sync_top_pad(id w, int force_restore)
-{
-	struct mod_top_pad *st = POD(w, &tpkey, struct mod_top_pad, 0);
-	void *owner = NULL, *pc, *mod;
-	double *topp, target;
-	int is_bento, dirty = 0;
-	if (force_restore && !st)
-		return;
-	if (!cc_pad.ok || !w ||
-	    !(owner = cc_pad.weak_load((char *)w + cc_pad.win_owner)) ||
-	    !ALGN(owner) ||
-	    !is_sub(object_getClass((id)owner), cc_pad.mc_cls) ||
-	    malloc_size(owner) < (size_t)cc_pad.mc_pc + sizeof(void *) ||
-	    malloc_size(owner) < (size_t)cc_pad.mc_mod + sizeof(void *) ||
-	    !(pc = *(void **)((char *)owner + cc_pad.mc_pc)) || !ALGN(pc) ||
-	    !is_sub(object_getClass((id)pc), cc_pad.mpc_cls) ||
-	    malloc_size(pc) < (size_t)cc_pad.mpc_insets + 32) {
-		if (force_restore)
-			mkd_setassoc(w, (&tpkey), nil);
-		goto out;
-	}
-	mod = *(void **)((char *)owner + cc_pad.mc_mod);
-	topp = (double *)((char *)pc + cc_pad.mpc_insets);
-	is_bento =
-		ALGN(mod) && is_sub(object_getClass((id)mod), cc_pad.bb_cls);
-	if (!force_restore && inst && mod_is_bottom(w)) {
-		target = popup_top_pad_target(is_bento, *topp);
-		if (!st || !st->active || fabs(*topp - target) > 0.5) {
-			if ((st = POD(w, &tpkey, struct mod_top_pad, 1)))
-				*st = (struct mod_top_pad){ *topp,
-				                            target - *topp,
-				                            1 };
-			*topp = target, dirty = 1;
-		}
-	} else if ((st && st->active) || force_restore) {
-		if (st && st->active && fabs(*topp - st->orig_top) > 0.5)
-			*topp = st->orig_top, dirty = 1;
-		mkd_setassoc(w, (&tpkey), nil);
-	}
-	if (dirty)
-		MV1(MID(w, "contentView"), "setNeedsLayout:", BOOL, YES);
-out:
-	if (owner)
-		cc_pad.swift_rel(owner);
-}
-static void
-bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
-{
-	struct bd_state *st = POD(s, &bdkey, struct bd_state, 0);
-	int flips = 0, y_up, do_ext = 0;
-	id p, r = s, ks, w, cv, sv;
-	unsigned long i, n;
-	double ext;
-	CGRect bnd, eb;
-	CGPoint pos, ep;
-	IMP bimp, pimp;
-	SEL s_bnd = MKD_SEL("setBounds:");
-	SEL s_pos = MKD_SEL("setPosition:");
-	if (!st && (!inst || (ploc != MKD_PANEL_LOCATION_BOTTOM &&
-	                      (!mods || !mkd_count(mods))))) {
-		if (!lay) {
-			bd_in++;
-			if (nb &&
-			    (bimp = mkd_addhook_next((&bdhk[BH_BND]), s_bnd)))
-				((void (*)(id, SEL, CGRect))bimp)(s, s_bnd,
-				                                  *nb);
-			if (np &&
-			    (pimp = mkd_addhook_next((&bdhk[BH_POS]), s_pos)))
-				((void (*)(id, SEL, CGPoint))pimp)(s, s_pos,
-				                                   *np);
-			bd_in--;
-		}
-		return;
-	}
-	for (p = MID(s, "superlayer"); p; p = MID(p, "superlayer")) {
-		flips += !!MB(p, "isGeometryFlipped");
-		r = p;
-	}
-	y_up = !(flips & 1);
-	if (inst) {
-		do_ext = ploc == MKD_PANEL_LOCATION_BOTTOM;
-		if (mods && mkd_count(mods))
-			for (ks = MID(MID(mods, "keyEnumerator"),
-			              "allObjects"),
-			    i = 0, n = mkd_count(ks);
-			     i < n; i++) {
-				w = mkd_at(ks, i);
-				cv = MID(w, "contentView");
-				sv = cv ? MID(cv, "superview") : nil;
-				if ((cv && MID(cv, "layer") == r) ||
-				    (sv && MID(sv, "layer") == r)) {
-					do_ext = mod_is_bottom(w);
-					break;
-				}
-			}
-	}
-	ext = do_ext ? 30.0 : 0.0;
-	if (lay && ((!st && ext == 0.0) ||
-	            (st && fabs(ext - st->applied_ext) <= 0.5 &&
-	             y_up == st->applied_up)))
-		return;
-	if (!st && !(st = POD(s, &bdkey, struct bd_state, 1)))
-		return;
-	if (nb) {
-		st->raw_bounds = *nb;
-		st->has_bounds = 1;
-	}
-	if (np) {
-		st->raw_pos = *np;
-		st->has_pos = 1;
-	}
-	bnd = st->has_bounds ? st->raw_bounds : mkd_bounds(s);
-	pos = st->has_pos ? st->raw_pos : MSG(CGPoint, s, "position");
-	if (lay) {
-		st->raw_bounds = bnd;
-		st->raw_pos = pos;
-		st->has_bounds = 1;
-		st->has_pos = 1;
-	}
-	if (bds)
-		mkd_add(bds, s);
-	popup_backdrop_extend(bnd, pos, MSG(CGPoint, s, "anchorPoint"), ext,
-	                      y_up, &eb, &ep);
-	st->applied_ext = ext;
-	st->applied_up = y_up;
-	if (lay)
-		mkd_tx_begin();
-	bd_in++;
-	if ((nb || lay) && (bimp = mkd_addhook_next((&bdhk[BH_BND]), s_bnd)))
-		((void (*)(id, SEL, CGRect))bimp)(s, s_bnd, eb);
-	if ((np || lay || (nb && st->has_pos)) &&
-	    (pimp = mkd_addhook_next((&bdhk[BH_POS]), s_pos)))
-		((void (*)(id, SEL, CGPoint))pimp)(s, s_pos, ep);
-	bd_in--;
-	if (lay)
-		mkd_tx_commit();
-}
-static void
-bd_setbounds(id s, SEL c, CGRect b)
-{
-	bd_in || MID(s, "modelLayer") != s ?
-		((void (*)(id, SEL, CGRect))mkd_addhook_next((&bdhk[BH_BND]),
-		                                              c))(s, c, b) :
-		bd_apply(s, &b, NULL, 0);
-}
-static void
-bd_setpos(id s, SEL c, CGPoint p)
-{
-	bd_in || MID(s, "modelLayer") != s ?
-		((void (*)(id, SEL, CGPoint))mkd_addhook_next((&bdhk[BH_POS]),
-		                                               c))(s, c, p) :
-		bd_apply(s, NULL, &p, 0);
-}
-static void
-bd_layout(id s, SEL c)
-{
-	if (!bd_in && MID(s, "modelLayer") == s)
-		bd_apply(s, NULL, NULL, 1);
-	((void (*)(id, SEL))mkd_addhook_next((&bdhk[BH_LAY]), c))(s, c);
-}
-static void
-mod_clear_watch(id w)
-{
-	id a = w ? mkd_assoc(w, (&wkey)) : nil;
-	unsigned long i, n;
-	if (!a)
-		return;
-	for (i = 1, n = mkd_count(a); i < n; i++)
-		RM_OBS(mkd_nc(), mkd_at(a, i));
-	mkd_setassoc(w, (&wkey), nil);
-}
-static void
-mod_repin(id win)
-{
-	if (inst && win && !mod_in && MB(win, "isVisible") &&
-	    MSG1(id, mods, "objectForKey:", id, win))
-		MV1(win, FTL, CGPoint,
-		    CGPointMake(CGRectGetMinX(mkd_frame(win)),
-		                CGRectGetMaxY(mkd_frame(win))));
-}
-static void
-mod_watch_content(id w, int settled)
-{
-	id rt, ss, v, c_in = nil, c_any = nil, c, prev, a, tok, wtok = nil;
-	CGRect b, f;
-	CGFloat area, b_in = 0, b_any = 0;
-	unsigned long i, n;
-	unsigned long long tag;
-	__block CGRect last;
-	if (!w || !inst)
-		return;
-	rt = MID(w, "contentView"), ss = rt ? MID(rt, "subviews") : nil;
-	b = rt ? mkd_bounds(rt) : CGRectZero;
-	for (i = 0, n = mkd_count(ss); i < n; i++) {
-		v = mkd_at(ss, i), f = mkd_frame(v);
-		if (MB(v, "isHidden") || MD(v, "alphaValue") <= 0 ||
-		    mkd_empty_rect(f))
-			continue;
-		area = f.size.width * f.size.height;
-		if (!CGRectEqualToRect(f, b) && CGRectContainsRect(b, f) &&
-		    area > b_in)
-			c_in = v, b_in = area;
-		if (area > b_any)
-			c_any = v, b_any = area;
-	}
-	if (!(c = c_in ? c_in : (!settled ? (c_any ? c_any : rt) : nil)))
-		return;
-	tag = ((unsigned long long)(uintptr_t)c) | (settled ? 0ULL : 1ULL);
-	if ((prev = mkd_assoc(w, (&wkey))) && mkd_count(prev) >= 1 &&
-	    mkd_u64v(mkd_at(prev, 0)) == tag)
-		return;
-	last = mkd_frame(c), mod_clear_watch(w),
-	MV1(c, "setPostsFrameChangedNotifications:", BOOL, YES);
-	tok = mkd_addobs(mkd_nc(), NSViewFrameDidChangeNotification, c, 0,
-	                  ^(id note) {
-			    id vw = MID(note, "object"),
-			       win = vw ? MID(vw, "window") : nil;
-			    CGRect frame = vw ? mkd_frame(vw) : CGRectZero;
-			    if (!win || (!mkd_assoc(win, (&phkey)) &&
-			                 CGRectEqualToRect(frame, last)))
-				    return;
-			    last = frame, mod_repin(win);
-			  });
-	if (!settled)
-		wtok = mkd_addobs(mkd_nc(), NSWindowDidResizeNotification, w,
-		                   0, ^(id note) {
-				     mod_repin(MID(note, "object"));
-				   });
-	if (tok || wtok)
-		a = mkd_arr(), mkd_add(a, mkd_u64(tag)),
-		tok ? (mkd_add(a, tok), ++nobs) : 0,
-		wtok ? (mkd_add(a, wtok), ++nobs) : 0,
-		mkd_setassoc(w, (&wkey), a);
-}
-static void
-mod_unhold_alpha(id w)
-{
-	id ah = w ? mkd_assoc(w, (&phkey)) : nil;
-	double a;
-	if (w)
-		mkd_setassoc(w, (&rkey), nil);
-	if (ah)
-		a = mkd_double(ah),
-		MV1(w, "setAlphaValue:", double, a > 0 ? a : 1),
-		mkd_setassoc(w, (&phkey), nil);
-}
-static void
-mod_cancel_hold_tmr(id w)
-{
-	int i;
-	for (i = 0; i < 4; i++) {
-		id cur;
-		dispatch_source_t t;
-		if (!ph_tmrs[i].tmr)
-			continue;
-		cur = mkd_weak_load(ph_tmrs[i].wk);
-		if (!w || !cur || cur == w) {
-			t = ph_tmrs[i].tmr;
-			ph_tmrs[i].tmr = NULL, ph_tmrs[i].wk = NULL;
-			dispatch_source_cancel(t), dispatch_release(t);
-			if (!w && cur)
-				mod_unhold_alpha(cur);
-		}
-		mkd_rel(cur);
-	}
-}
-static void
-mod_clear_hold(id w)
-{
-	mod_cancel_hold_tmr(w), mod_unhold_alpha(w);
-}
-static void
-mod_reset(id w)
-{
-	mod_sync_top_pad(w, 1), mod_clear_hold(w), mod_clear_watch(w);
-	mkd_setassoc(w, (&pmkey), nil), mkd_setassoc(w, (&popkey), nil);
-}
-static void
-mod_sw_close_win(id w, int do_ord, int compact)
-{
-	id me;
-	IMP nx;
-	if (!w)
-		return;
-	me = mods ? MSG1(id, mods, "objectForKey:", id, w) : nil,
-	mod_pop_close(w, compact);
-	if (do_ord && MB(w, "isVisible"))
-		modhk[MH_ORD].hooked &&
-				(nx = mkd_addhook_next(
-					 (&modhk[MH_ORD]),
-					 sel_registerName(
-						 "orderWindow:relativeTo:"))) ?
-			((void (*)(id, SEL, long, long))nx)(
-				w, sel_registerName("orderWindow:relativeTo:"),
-				0, 0) :
-			MV1(w, "orderOut:", id, nil);
-	if (mods)
-		mkd_del(mods, w);
-	expopen(me, NO), mod_reset(w);
-	if (do_ord && compact && inst)
-		mkd_status_compact_memory(1);
-}
-static void
-mod_sw_flush(id skip_win)
-{
-	id hw = mkd_weak_load(mod_sw_wk);
-	id sw = skip_win ? (id)CFRetain(skip_win) :
-	                   mkd_weak_load(mod_sw_skip_wk);
-	dispatch_source_t t = mod_sw_tmr;
-	mod_hold = 0;
-	if (t)
-		mod_sw_tmr = NULL, dispatch_source_cancel(t),
-		dispatch_release(t);
-	mkd_weak_release(mod_sw_wk), mod_sw_wk = NULL;
-	mkd_weak_release(mod_sw_skip_wk), mod_sw_skip_wk = NULL;
-	if (hw) {
-		if (hw != sw)
-			mod_sw_close_win(hw, 1, sw == nil);
-		CFRelease(hw);
-	}
-	mkd_rel(sw);
-}
-static void
-mod_sw_flush_after_commit(id skip_win)
-{
-	id hw = mkd_weak_load(mod_sw_wk);
-	if (!hw || hw == skip_win || !mod_sw_tmr) {
-		mkd_rel(hw);
-		mod_sw_flush(skip_win);
-		return;
-	}
-	mkd_rel(hw);
-	mod_hold = 0;
-	mkd_weak_release(mod_sw_skip_wk);
-	mod_sw_skip_wk = skip_win ? mkd_weak_new(skip_win) : NULL;
-	/* Wait one vsync so CARenderServer presents the newly flushed popup
-	 * before SLSOrderWindow(0) removes the previous popup window. */
-	dispatch_source_set_timer(
-		mod_sw_tmr,
-		dispatch_time(DISPATCH_TIME_NOW, 16LL * NSEC_PER_MSEC),
-		DISPATCH_TIME_FOREVER, 2LL * NSEC_PER_MSEC);
-}
-static void
-close_mods(void)
-{
-	id ks = mods ? mkd_map_keys(mods) : nil, w;
-	unsigned long i, n;
-	mod_sw_flush(nil);
-	for (i = 0, n = mkd_count(ks); i < n; i++)
-		if (MB((w = mkd_at(ks, i)), "isVisible"))
-			MV1(w, "orderOut:", id, nil);
-}
-static int
-mod_sw_arm(id e)
-{
-	id ks, w, me, hw;
-	unsigned long i, n;
-	int vis_other = 0;
-	dispatch_source_t t;
-	if (!inst || !mods || !e)
-		return 0;
-	hw = mkd_weak_load(mod_sw_wk);
-	if (hw && MSG1(id, mods, "objectForKey:", id, hw) == e)
-		return CFRelease(hw), mod_sw_flush(nil), 0;
-	mkd_rel(hw);
-	for (ks = mkd_map_keys(mods), i = 0, n = mkd_count(ks);
-	     i < n && !vis_other; i++)
-		w = mkd_at(ks, i),
-		me = MSG1(id, mods, "objectForKey:", id, w),
-		vis_other = MB(w, "isVisible") && !mkd_assoc(w, (&phkey)) &&
-		            me && me != e;
-	if (!vis_other)
-		return 0;
-	mod_hold = 1;
-	if (!mod_sw_tmr &&
-	    (t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-	                                dispatch_get_main_queue()))) {
-		dispatch_group_enter(mkd_calls());
-		dispatch_source_set_cancel_handler(t, ^{
-		  dispatch_group_leave(mkd_calls());
-		});
-		dispatch_source_set_event_handler(t, ^{
-		  mod_sw_flush(nil);
-		});
-		mod_sw_tmr = t, dispatch_resume(t);
-	}
-	if (mod_sw_tmr)
-		dispatch_source_set_timer(mod_sw_tmr,
-		                          dispatch_time(DISPATCH_TIME_NOW,
-		                                        150LL * NSEC_PER_MSEC),
-		                          DISPATCH_TIME_FOREVER,
-		                          15LL * NSEC_PER_MSEC);
-	return 1;
-}
-static void
-mod_finish_hold(id s)
-{
-	mod_clear_hold(s);
-	MV(s, "displayIfNeeded");
-	mkd_tx_commit(), MV(CLS("CATransaction"), "flush");
-	if (mod_hold)
-		mod_sw_flush_after_commit(s);
-}
-static void
-mod_arm_hold_tmr(id w)
-{
-	int i, slot = -1;
-	struct mkd_weak *wk;
-	dispatch_source_t t;
-	if (!w)
-		return;
-	mod_cancel_hold_tmr(w);
-	for (i = 0; i < 4 && slot < 0; i++)
-		if (!ph_tmrs[i].tmr)
-			slot = i;
-	if (slot < 0 || !(wk = mkd_weak_new(w)))
-		return;
-	if (!(t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-	                                 dispatch_get_main_queue())))
-		return mkd_weak_release(wk);
-	dispatch_group_enter(mkd_calls());
-	dispatch_source_set_cancel_handler(t, ^{
-	  mkd_weak_release(wk), dispatch_group_leave(mkd_calls());
-	});
-	dispatch_source_set_event_handler(t, ^{
-	  id lt = mkd_weak_load(wk);
-	  int j;
-	  for (j = 0; j < 4; j++)
-		  if (ph_tmrs[j].wk == wk) {
-			  dispatch_source_t s = ph_tmrs[j].tmr;
-			  ph_tmrs[j].tmr = NULL, ph_tmrs[j].wk = NULL;
-			  dispatch_source_cancel(s), dispatch_release(s);
-			  break;
-		  }
-	  if (lt) {
-		  if (mkd_assoc(lt, (&phkey)))
-			  mkd_tx_begin(),
-				  inst ? MV1(lt, FTL, CGPoint,
-				             CGPointMake(
-						     CGRectGetMinX(
-							     mkd_frame(lt)),
-						     CGRectGetMaxY(mkd_frame(
-							     lt)))) :
-					 (void)0,
-				  mod_finish_hold(lt);
-		  CFRelease(lt);
-	  }
-	});
-	ph_tmrs[slot].wk = wk, ph_tmrs[slot].tmr = t;
-	dispatch_source_set_timer(
-		t, dispatch_time(DISPATCH_TIME_NOW, 50LL * NSEC_PER_MSEC),
-		DISPATCH_TIME_FOREVER, 5LL * NSEC_PER_MSEC);
-	dispatch_resume(t);
-}
-static void
-mod_sched_retry(id w)
-{
-	struct mod_retry *r;
-	id lt;
-	if (!inst || !w || !mkd_assoc(w, (&phkey)) ||
-	    !(r = POD(w, &rkey, struct mod_retry, 1)) || r->armed ||
-	    r->tries >= 4)
-		return;
-	r->tries++, r->armed = 1, lt = (id)CFRetain(w),
-		    dispatch_group_enter(mkd_calls());
-	dispatch_async(dispatch_get_main_queue(), ^{
-	  struct mod_retry *rr = POD(lt, &rkey, struct mod_retry, 0);
-	  if (rr)
-		  rr->armed = 0;
-	  if (inst && rr && mkd_assoc(lt, (&phkey)) && MB(lt, "isVisible"))
-		  MV1(lt, FTL, CGPoint,
-		      CGPointMake(CGRectGetMinX(mkd_frame(lt)),
-			          CGRectGetMaxY(mkd_frame(lt))));
-	  CFRelease(lt), dispatch_group_leave(mkd_calls());
-	});
-}
-static int
-mod_unsettled(struct PopupMargin m, CGSize sz, double extra_top)
-{
-	double dt;
-	if (extra_top > 0.5 && m.top >= extra_top - 0.5)
-		dt = fmin(extra_top, m.top), m.top -= dt, sz.height -= dt;
-	return m.top < -0.5 || m.bottom < -0.5 || m.left < -0.5 ||
-	       m.right < -0.5 ||
-	       (sz.height > 0 && (m.top > fmax(64.0, sz.height * 0.12) ||
-	                          sz.height - m.top - m.bottom < 40.0)) ||
-	       (sz.width > 0 && sz.width - m.left - m.right < 40.0);
-}
-static CGPoint
-bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
-{
-	id pr = pget(), kn, rm, rw, e, inf;
-	CGRect nat, wf;
-	CGSize pre_sz, psz;
-	struct mkd_popup_anchor anc;
-	struct PopupMargin m, cm;
-	struct mod_top_pad *tp;
-	struct mod_margin *mm;
-	CGFloat lo, hi;
-	double etop;
-	int laid, settled = 1, uns, hm, resizing;
-	struct entry *d;
-	pre_sz = mkd_frame(w).size;
-	resizing = !CGSizeEqualToSize(sz, pre_sz);
-	mod_sync_top_pad(w, 0), mod_in++;
-	if (setp)
-		*setp = 1;
-	if (fr && pr && !DT(pr)->scene)
-		mkd_set(mods, w, pr);
-	kn = pr && fr ? 0 : MSG1(id, mods, "objectForKey:", id, w);
-	if (pr && DT(pr)->scene && DT(pr)->svis && (!kn || kn == pr))
-		kn = pr, mkd_set(mods, w, kn);
-	if (kn && DT(kn)->scene) {
-		if (!DT(kn)->svis)
-			return mod_in--, pt;
-		if (MB(w, "isVisible"))
-			expopen(kn, YES);
-		e = kn;
-		goto place;
-	}
-	rm = kn ? kn : pr;
-	rw = rm && DT(rm)->root ? MID(DT(rm)->root, "window") : nil;
-	nat = rw ? mkd_frame(rw) :
-	           (rm && DT(rm)->orig ? mkd_frame(DT(rm)->orig) :
-	                                 CGRectZero);
-	if (rm && !CGRectIsEmpty(nat) && pt.y >= CGRectGetMinY(nat) - 8 &&
-	    pt.y <= CGRectGetMaxY(nat) + 8)
-		pt.x += DT(rm)->pslot.origin.x - nat.origin.x,
-			pt.y += DT(rm)->pslot.origin.y - nat.origin.y;
-	e = kn ? 0 : pr;
-	if (ELIVE(e) &&
-	    ((lo = CGRectGetMinY(DT(e)->pslot) - 8,
-	      hi = CGRectGetMaxY(DT(e)->pslot) + 8,
-	      (pt.y >= lo && pt.y <= hi) ||
-	              (sz.height > 0 && pt.y - sz.height >= lo &&
-	               pt.y - sz.height <= hi)) ||
-	     (fr && !DT(e)->scene && CGRectIsEmpty(nat) && DT(e)->lc))) {
-		objc_storeWeak(&pentry, 0), mkd_set(mods, w, e);
-		inf = mkd_dict();
-		mkd_put(inf, "expander",
-		         mkd_boolean(
-				 mkd_eqs(MID(mkd_ar(objc_loadWeakRetained(
-						      (id *)&DT(e)->item)),
-				              "autosaveName"),
-				          "BentoBox")));
-		MSG3(void, mkd_nc(),
-		     "postNotificationName:object:userInfo:", id,
-		     STR("org.makde.tray.popup-window"), id, w, id, inf);
-	} else if (!ELIVE((e = kn))) {
-		return mod_in--, pt;
-	}
-place:
-	d = DT(e), anc = entry_anchor(e);
-	m = mkd_popup_content(w, &laid);
-	tp = POD(w, &tpkey, struct mod_top_pad, 0);
-	etop = tp && tp->active ? tp->extra_top : 0.0;
-	wf = mkd_frame(w), psz = resizing ? sz : wf.size;
-	uns = !laid || mod_unsettled(m, wf.size, etop);
-	mm = POD(w, &pmkey, struct mod_margin, 0);
-	hm = mm && mm->tag == (uintptr_t)e ? (cm = mm->m, 1) :
-	     d->has_mod_m && CGSizeEqualToSize(psz, d->mod_msz) ?
-	                                     (cm = d->mod_m, 1) :
-	                                     0;
-	if (resizing) {
-		settled = 0;
-		if (d->has_mod_m && CGSizeEqualToSize(sz, d->mod_msz))
-			m = d->mod_m;
-		else if (uns && hm)
-			m = cm;
-	} else {
-		if (uns && MB(w, "isVisible") && hm)
-			return mod_in--, CGPointMake(CGRectGetMinX(wf),
-			                             CGRectGetMaxY(wf));
-		if (!uns) {
-			if ((mm = POD(w, &pmkey, struct mod_margin, 1)))
-				*mm = (struct mod_margin){ m, (uintptr_t)e };
-			d->mod_m = m, d->mod_msz = wf.size, d->has_mod_m = 1;
-			mkd_setassoc(w, (&rkey), nil);
-		} else {
-			settled = 0;
-			if (hm)
-				m = cm;
-		}
-	}
-	mod_watch_content(w, settled);
-	if (!settled) {
-		if (setp)
-			*setp = 0;
-		if (mkd_assoc(w, (&phkey)))
-			mod_sched_retry(w);
-	}
-	return mod_in--, mkd_popup_place(&anc, psz, m);
-}
-static CGRect
-mod_reframe(id s, CGRect f, int *held_out)
-{
-	int fr, settled = 1;
-	CGPoint np;
-	if (held_out)
-		*held_out = 0;
-	if (!inst || !mods || mod_in)
-		return f;
-	fr = !MSG1(id, mods, "objectForKey:", id, s);
-	if (!fr || pget()) {
-		np = bmod(s, CGPointMake(CGRectGetMinX(f), CGRectGetMaxY(f)),
-		          f.size, fr, &settled);
-		if (MSG1(id, mods, "objectForKey:", id, s))
-			f.origin = CGPointMake(np.x, np.y - f.size.height);
-		if (held_out && settled && mkd_assoc(s, (&phkey)) != nil)
-			*held_out = 1;
-	}
-	return f;
-}
-static void
-mod_set_frame(id s, SEL c, CGRect f, BOOL disp, BOOL anm, int with_anm)
-{
-	int held = 0,
-	    resizing = !CGSizeEqualToSize(f.size, mkd_frame(s).size), tx;
-	f = mod_reframe(s, f, &held);
-	tx = held || (resizing && inst && mods && !mod_in &&
-	              MSG1(id, mods, "objectForKey:", id, s));
-	if (tx)
-		mkd_tx_begin();
-	mod_in++;
-	if (with_anm)
-		((void (*)(id, SEL, CGRect, BOOL, BOOL))mkd_addhook_next(
-			(&modhk[MH_ANM]), c))(
-			s, c, f, disp,
-			(held || mkd_assoc(s, (&phkey))) ? NO : anm);
-	else
-		((void (*)(id, SEL, CGRect, BOOL))mkd_addhook_next(
-			(&modhk[MH_FRM]), c))(s, c, f, disp);
-	mod_in--;
-	if (held)
-		mod_finish_hold(s);
-	else {
-		if (inst && mods && !mod_in &&
-		    (resizing ? MSG1(id, mods, "objectForKey:", id, s) != nil :
-		                mkd_assoc(s, (&phkey)) && MB(s, "isVisible")))
-			MV1(s, FTL, CGPoint,
-			    CGPointMake(CGRectGetMinX(mkd_frame(s)),
-			                CGRectGetMaxY(mkd_frame(s))));
-		if (tx)
-			mkd_tx_commit();
-	}
-}
-static void
-modfrm(id s, SEL c, CGRect f, BOOL disp)
-{
-	mod_set_frame(s, c, f, disp, NO, 0);
-}
-static void
-modanm(id s, SEL c, CGRect f, BOOL disp, BOOL anm)
-{
-	mod_set_frame(s, c, f, disp, anm, 1);
-}
-static void
-modorg(id s, SEL c, CGPoint o)
-{
-	CGRect f = mkd_frame(s);
-	int held = 0;
-	f.origin = o, f = mod_reframe(s, f, &held);
-	if (held)
-		mkd_tx_begin();
-	mod_in++;
-	((void (*)(id, SEL, CGPoint))mkd_addhook_next((&modhk[MH_ORG]), c))(
-		s, c, f.origin);
-	mod_in--;
-	if (held)
-		mod_finish_hold(s);
-}
-static void
-modtl(id s, SEL c, CGPoint pt)
-{
-	IMP nx = mkd_addhook_next((&modhk[MH_TL]), c);
-	id kn = inst && mods ? MSG1(id, mods, "objectForKey:", id, s) : nil;
-	CGRect wf = mkd_frame(s);
-	CGPoint cur = CGPointMake(CGRectGetMinX(wf), CGRectGetMaxY(wf));
-	int fr = inst && mods && !kn, settled = 1, held = 0;
-	if (inst && mods && !mod_in) {
-		pt = bmod(s, pt, wf.size, fr, &settled);
-		cur = CGPointMake(CGRectGetMinX(mkd_frame(s)),
-		                  CGRectGetMaxY(mkd_frame(s)));
-		held = settled && mkd_assoc(s, (&phkey)) != nil;
-		if (kn && settled && !held && MB(s, "isVisible") &&
-		    fabs(pt.x - cur.x) < 0.5 && fabs(pt.y - cur.y) < 0.5)
-			return;
-	}
-	if (held)
-		mkd_tx_begin();
-	mod_in++, ((void (*)(id, SEL, CGPoint))nx)(s, c, pt), mod_in--;
-	if (held)
-		mod_finish_hold(s);
-}
-/* One press can show and retire a temporary module before the real one.
- * Keep the scene anchor until pget expires it or the next press replaces it.
- */
-static void
-mod_shown(id w)
-{
-	id e = MSG1(id, mods, "objectForKey:", id, w), pending = pget();
-
-	if (!e && pending && DT(pending)->scene && DT(pending)->svis) {
-		e = pending;
-		mkd_set(mods, w, e);
-	}
-	if (!e)
-		return;
-	if (!mkd_assoc(w, (&phkey)))
-		mod_repin(w);
-	expopen(e, YES);
-	if (!mkd_assoc(w, (&popkey))) {
-		mkd_setassoc(w, (&popkey), mkd_u64(IDV(e)));
-		emit_popup_state(IDV(e), 1);
-	}
-}
-static void
-modord(id s, SEL c, long place, long other)
-{
-	IMP nx = mkd_addhook_next((&modhk[MH_ORD]), c), fimp;
-	int settled = 1, fr, reused;
-	CGRect f;
-	CGPoint cur, np;
-	double a;
-	id me, pr, hw;
-	if (!inst || !mods)
-		return ((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-	if (place == 0) {
-		if (mod_hold && MB(s, "isVisible") &&
-		    !mkd_assoc(s, (&phkey))) {
-			hw = mkd_weak_load(mod_sw_wk);
-			if (hw != s) {
-				if (hw)
-					mod_sw_close_win(hw, 1, 0);
-				mkd_weak_release(mod_sw_wk);
-				mod_sw_wk = mkd_weak_new(s);
-			}
-			mkd_rel(hw);
-			return;
-		}
-		me = MSG1(id, mods, "objectForKey:", id, s);
-		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-		mod_pop_close(s, 1);
-		mkd_del(mods, s);
-		expopen(me, NO), mod_reset(s);
-		return mkd_status_compact_memory(1);
-	}
-	mkd_status_compact_cancel();
-	hw = mkd_weak_load(mod_sw_wk);
-	reused = hw && hw == s;
-	mkd_rel(hw);
-	if (reused ||
-	    ((me = MSG1(id, mods, "objectForKey:", id, s)) && (pr = pget()) &&
-	     pr != me && DT(pr)->scene && DT(pr)->svis))
-		reused = 1, mod_sw_flush(s), mod_sw_close_win(s, 0, 0);
-	fr = !MSG1(id, mods, "objectForKey:", id, s);
-	if ((!fr || pget()) && (reused || !MB(s, "isVisible"))) {
-		mod_in++, mod_sync_top_pad(s, 0), MV(s, "layoutIfNeeded"),
-			mod_in--;
-		f = mkd_frame(s),
-		cur = CGPointMake(CGRectGetMinX(f), CGRectGetMaxY(f));
-		np = bmod(s, cur, f.size, fr, &settled);
-		if (!CGPointEqualToPoint(np, cur) &&
-		    (fimp = mkd_addhook_next((&modhk[MH_TL]),
-		                              sel_registerName(FTL))))
-			mod_in++,
-				((void (*)(id, SEL, CGPoint))fimp)(
-					s, sel_registerName(FTL), np),
-				mod_in--;
-		if (!reused && !settled && !mkd_assoc(s, (&phkey)))
-			a = MD(s, "alphaValue"),
-			mkd_setassoc(s, (&phkey),
-			              mkd_number(a > 0.0 ? a : 1.0)),
-			MV1(s, "setAlphaValue:", double, 0.0),
-			mod_arm_hold_tmr(s), mod_sched_retry(s);
-	}
-	if (mod_hold && !mkd_assoc(s, (&phkey))) {
-		mkd_tx_begin();
-		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-		MV(s, "displayIfNeeded");
-		mkd_tx_commit(), MV(CLS("CATransaction"), "flush");
-		mod_sw_flush_after_commit(s);
-	} else {
-		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-	}
-	if (MB(s, "isVisible"))
-		mod_shown(s);
-}
-static void
-remmon(id s, SEL c, id tok)
-{
-	size_t i;
-	id cur;
-	((void (*)(id, SEL, id))evh[EV_REM].original)(s, c, tok);
-	for (i = 0; i < nmons;) {
-		cur = mkd_weak_load(mons[i].wtok);
-		if (!cur || cur == tok)
-			mkd_rel(cur), mkd_weak_release(mons[i].wtok),
-				mkd_rel((id)mons[i].orig),
-				mons[i] = mons[--nmons];
-		else
-			mkd_rel(cur), i++;
-	}
-}
-static id
-addmon(id s, SEL c, unsigned long long msk, id h)
-{
-	void (^orig)(id), (^wr)(id) = NULL;
-	id tok;
-	struct mkd_weak *wk;
-	if (ag_on && (msk == 0x2ULL || msk == 0x0200000aULL))
-		return nil;
-	if (ag_on || !(msk & M_CLK))
-		return ((id (*)(id, SEL, unsigned long long, id))evh[EV_ADD]
-		                .original)(s, c, msk, h);
-	orig = h ? (void (^)(id))MID(h, "copy") : NULL;
-	if (orig)
-		wr = ^(id ev) {
-		  unsigned long t = MSG(unsigned long, ev, "type"), i, n;
-		  CGPoint pt;
-		  if (inst && (MASK(t) & M_CLK)) {
-			  pt = evpt(ev);
-			  for (i = 0, n = mkd_count(ents); i < n; i++)
-				  if (DT(mkd_at(ents, i))->svis &&
-				      CGRectContainsPoint(
-					      DT(mkd_at(ents, i))->pslot, pt))
-					  return;
-		  }
-		  orig(ev);
-		};
-	tok = ((id (*)(id, SEL, unsigned long long, id))evh[EV_ADD].original)(
-		s, c, msk, (id)wr);
-	if (orig && tok &&
-	    vec_grow((void **)&mons, &cmons, nmons, sizeof(*mons)) &&
-	    (wk = mkd_weak_new(tok)))
-		mons[nmons++] = (struct mon_rec){ wk, orig, msk };
-	else if (orig)
-		mkd_rel((id)orig);
-	return tok;
-}
-static void
-tim_recreate(id s, SEL c, id cb)
-{
-	if (inst && !mkd_popup_session_active(&st_sess) && !tim_open && !cb)
-		return (void)(tim_dirty = 1);
-	((void (*)(id, SEL, id))timrh.original)(s, c, cb);
-}
-static void
-tim_needs(id s, SEL c, id menu)
-{
-	if (tim_dirty && timrh.original)
-		tim_dirty = 0, tim_open = 1,
-		((void (*)(id, SEL, id))timrh.original)(
-			s, sel_registerName("recreateMenu:"), nil),
-		tim_open = 0;
-	((void (*)(id, SEL, id))timmh.original)(s, c, menu);
-}
-static void
-popmenu(id s, SEL c, id m)
-{
-	id e;
-	if (inst && m && (e = eby(EB_IT, s, 0)) && DT(e)->svis &&
-	    present(e, m))
-		return;
-	((void (*)(id, SEL, id))sths[SH_IPOP].original)(s, c, m);
-}
-static BOOL
-modkey(id s, SEL c)
-{
-	return inst ? NO :
-	              ((BOOL (*)(id, SEL))mkd_addhook_next((&modhk[MH_KEY]),
-	                                                    c))(s, c);
-}
-static const struct addhook_desc mod_desc[MH_CNT] = {
-	{ FTL, "v32@0:8{CGPoint=dd}16", (IMP)modtl },
-	{ "orderWindow:relativeTo:", "v32@0:8q16q24", (IMP)modord },
-	{ "setFrame:display:", "v52@0:8" DRECT "16B48", (IMP)modfrm },
-	{ "setFrame:display:animate:", "v56@0:8" DRECT "16B48B52",
-	  (IMP)modanm },
-	{ "setFrameOrigin:", "v32@0:8{CGPoint=dd}16", (IMP)modorg },
-	{ "canBecomeKeyWindow", "B16@0:8", (IMP)modkey },
-},
-                                 bd_desc[BH_CNT] = {
-	{ "setBounds:", "v48@0:8" DRECT "16", (IMP)bd_setbounds },
-	{ "setPosition:", "v32@0:8{CGPoint=dd}16", (IMP)bd_setpos },
-	{ "layoutSublayers", "v16@0:8", (IMP)bd_layout },
-};
 static int
 beslot(id e, struct mkd_banner_slot *o)
 {
@@ -2320,8 +454,8 @@ blocal(void *w, struct mkd_banner_slot *o)
 	id it = mkd_ivar_obj(mkd_ivar_obj(w, "controller"), "statusItem"),
 	   sc = mkd_ivar_obj(it, "_sceneIdentifier"), e;
 	unsigned long i, n;
-	for (i = 0, n = mkd_count(ents); i < n; i++) {
-		e = mkd_at(ents, i);
+	for (i = 0, n = mkd_count(mkd_st.ents); i < n; i++) {
+		e = mkd_at(mkd_st.ents, i);
 		if ((it && mkd_ar(objc_loadWeakRetained(
 				   (id *)&DT(e)->item)) == it) ||
 		    (sc && DT(e)->scene && mkd_eq(DT(e)->scene, sc)))
@@ -2336,8 +470,8 @@ bwalk(mkd_banner_emit_fn emit, void *ctx)
 	id e, it, au, sc, ap;
 	struct entry *d;
 	struct mkd_banner_slot sl;
-	for (i = 0, n = mkd_count(ents); i < n; i++) {
-		if (!beslot((e = mkd_at(ents, i)), &sl))
+	for (i = 0, n = mkd_count(mkd_st.ents); i < n; i++) {
+		if (!beslot((e = mkd_at(mkd_st.ents, i)), &sl))
 			continue;
 		d = DT(e),
 		it = mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item)),
@@ -2462,14 +596,14 @@ addobs(id *ps, id ctr, id nm, id obj, id q, void (^cb)(id))
 		*ps = MC("NSMutableArray", "new");
 	mkd_add(*ps, ctr);
 	mkd_add(*ps, tk);
-	++nobs;
+	++mkd_st.nobs;
 }
 static void
 notify_sdirty(id *ps, id ctr, id nm, id obj)
 {
 	addobs(ps, ctr, nm, obj, 0, ^(id n) {
 	  (void)n;
-	  if (inst)
+	  if (mkd_st.inst)
 		  sdirty_cb();
 	});
 }
@@ -2493,7 +627,7 @@ watch(id e, id nm, id obj, void (^cb)(void))
 	addobs(&d->obs, mkd_nc(), nm, obj, 0, ^(id n) {
 	  id s = mkd_weak_load(w);
 	  (void)n;
-	  if (inst && s && mkd_has(ents, s))
+	  if (mkd_st.inst && s && mkd_has(mkd_st.ents, s))
 		  cp();
 	  mkd_rel(s);
 	});
@@ -2511,9 +645,9 @@ reg_ent(id e, id w)
 	mkd_setassoc(rt, sel_registerName("mkdWindowlessTray"),
 	              mkd_boolean(1));
 	rt_reg(rt, e);
-	mkd_add(ents, e);
+	mkd_add(mkd_st.ents, e);
 	watch(e, NSViewFrameDidChangeNotification, rt, ^{
-	  if (!laying)
+	  if (!mkd_st.laying)
 		  schedlay();
 	});
 	for (i = 0; w && i < 3; i++)
@@ -2525,7 +659,7 @@ static int
 restr(void)
 {
 	return !mkd_status_transport_available(
-		pxtr, mkd_utf8(mkd_remote_own_port()),
+		mkd_st.pxtr, mkd_utf8(mkd_remote_own_port()),
 		mkd_utf8(
 			mkd_remote_channel("org.makde.panel.status-pixels")));
 }
@@ -2558,7 +692,7 @@ suspclk(void)
 	ptrdiff_t off;
 	dispatch_source_t tmr;
 	const char *cn;
-	if (clk_susp ||
+	if (mkd_st.clk_susp ||
 	    !(cc = objc_getClass("_TtC16ControlCenterApp15ClockController")) ||
 	    !mkd_symbol_uuid((const void *)cc, cc_uuid) ||
 	    !dladdr((const void *)cc, &di) || !di.dli_fbase)
@@ -2580,25 +714,25 @@ suspclk(void)
 		return;
 	dispatch_retain(tmr);
 	dispatch_suspend(tmr);
-	clk_tmr = tmr;
-	clk_susp = 1;
+	mkd_st.clk_tmr = tmr;
+	mkd_st.clk_susp = 1;
 }
 static struct irec *
 inert_push(int clk)
 {
-	if (!(inerts = realloc(inerts, (ninerts + 1) * sizeof(*inerts))))
+	if (!(mkd_st.inerts = realloc(mkd_st.inerts, (mkd_st.ninerts + 1) * sizeof(*mkd_st.inerts))))
 		abort();
-	return inerts[ninerts] = (struct irec){ .clk = clk },
-	       &inerts[ninerts++];
+	return mkd_st.inerts[mkd_st.ninerts] = (struct irec){ .clk = clk },
+	       &mkd_st.inerts[mkd_st.ninerts++];
 }
 static void
 iscene(id nm, id rs, int clk)
 {
 	size_t i;
 	struct irec *r;
-	for (i = 0; i < ninerts; i++)
-		if (inerts[i].scene && mkd_eq(inerts[i].scene, nm))
-			return sc_swap(&inerts[i].wins, rs);
+	for (i = 0; i < mkd_st.ninerts; i++)
+		if (mkd_st.inerts[i].scene && mkd_eq(mkd_st.inerts[i].scene, nm))
+			return sc_swap(&mkd_st.inerts[i].wins, rs);
 	r = inert_push(clk);
 	mkd_assign((&r->scene), nm);
 	sc_swap(&r->wins, rs);
@@ -2609,19 +743,19 @@ static void
 irestore(void)
 {
 	size_t i;
-	if (clk_susp && clk_tmr) {
-		dispatch_resume(clk_tmr);
-		dispatch_release(clk_tmr);
-		clk_tmr = NULL;
-		clk_susp = 0;
+	if (mkd_st.clk_susp && mkd_st.clk_tmr) {
+		dispatch_resume(mkd_st.clk_tmr);
+		dispatch_release(mkd_st.clk_tmr);
+		mkd_st.clk_tmr = NULL;
+		mkd_st.clk_susp = 0;
 		if (NSSystemClockDidChangeNotification)
 			MSG3(void, mkd_nc(),
 			     "postNotificationName:object:userInfo:", id,
 			     NSSystemClockDidChangeNotification, id, nil, id,
 			     nil);
 	}
-	for (i = 0; i < ninerts; i++) {
-		struct irec *r = &inerts[i];
+	for (i = 0; i < mkd_st.ninerts; i++) {
+		struct irec *r = &mkd_st.inerts[i];
 		if (r->item) {
 			mkd_status_registration_restore(r->item);
 			mkd_status_lifecycle_active(r->item);
@@ -2633,9 +767,9 @@ irestore(void)
 		mkd_rel(r->win);
 		mkd_rel(r->item);
 	}
-	free(inerts);
-	inerts = NULL;
-	ninerts = 0;
+	free(mkd_st.inerts);
+	mkd_st.inerts = NULL;
+	mkd_st.ninerts = 0;
 }
 static id
 init_ent(id it, id rt, id btn, Class px)
@@ -2739,17 +873,17 @@ host(id w)
 		return;
 	it = natitem(w, &btn, 1),
 	px = it ? mkproxy(object_getClass(btn), 0) : Nil;
-	if (!it && hcust)
+	if (!it && mkd_st.hcust)
 		it = custitem(w);
 	if (!px && (btn || !it))
 		return;
 	lg = logitem(it);
 	clk = lg && mkd_eqs(MID(lg, "autosaveName"), "Clock");
-	for (k = 0; lg && k < ninerts; k++) {
-		sv |= inerts[k].win == w;
-		rt |= inerts[k].item == lg;
-		clk |= inerts[k].win &&
-		       logitem(mkd_obj_getter(inerts[k].win, "statusItem")) ==
+	for (k = 0; lg && k < mkd_st.ninerts; k++) {
+		sv |= mkd_st.inerts[k].win == w;
+		rt |= mkd_st.inerts[k].item == lg;
+		clk |= mkd_st.inerts[k].win &&
+		       logitem(mkd_obj_getter(mkd_st.inerts[k].win, "statusItem")) ==
 		               lg;
 	}
 	if (clk) {
@@ -2766,7 +900,7 @@ host(id w)
 		return suspclk();
 	}
 	for (i = 0; i < VH_CNT; i++)
-		if (!sths[i].method)
+		if (!mkd_st.sths[i].method)
 			return;
 	if (isrep(it) ||
 	    mkd_has(mkd_assoc(w, sel_registerName(
@@ -2777,9 +911,9 @@ host(id w)
 	is_btn = btn && px && !ow && wr && MID(wr, "superview") &&
 	         mkd_count(MID(wr, "subviews")) == 1 &&
 	         MID(MID(wr, "subviews"), "firstObject") == btn;
-	if (!is_btn && !(ow && hcust && !btn))
+	if (!is_btn && !(ow && mkd_st.hcust && !btn))
 		return;
-	if ((!is_btn || hbtns) && !restr() && mkd_status_lifecycle_retire(it))
+	if ((!is_btn || mkd_st.hbtns) && !restr() && mkd_status_lifecycle_retire(it))
 		return;
 	if (MB(w, "isVisible") || MB(it, "isVisible"))
 		hitem(w, it, is_btn ? wr : ow, is_btn ? btn : 0, px,
@@ -2793,8 +927,8 @@ adopt(void)
 	unsigned long i, n;
 	if (!wc)
 		return;
-	sdirty = 1;
-	MV(rej, "removeAllObjects");
+	mkd_st.sdirty = 1;
+	MV(mkd_st.rej, "removeAllObjects");
 	nat = mkd_status_native_items();
 	for (i = 0, n = mkd_count(nat); i < n; i++)
 		if (!isrep((it = mkd_at(nat, i))) &&
@@ -2806,33 +940,33 @@ adopt(void)
 			host(w);
 	CFRelease(ws);
 }
-static void
+void
 unhost(id e, int rem)
 {
 	struct entry *d;
 	id rt, btn, it, cell;
 	int wk = 0, att;
 	size_t k;
-	if (!mkd_has(ents, e))
+	if (!mkd_has(mkd_st.ents, e))
 		return;
 	CFRetain(e);
 	d = DT(e);
 	clear_pentry(e);
-	if (st_pend_e == e) {
-		mkd_popup_session_clear_pending(&st_sess);
-		mkd_assign((&st_pend_e), 0);
-		mkd_assign((&st_pend_m), 0);
+	if (mkd_st.st_pend_e == e) {
+		mkd_popup_session_clear_pending(&mkd_st.st_sess);
+		mkd_assign((&mkd_st.st_pend_e), 0);
+		mkd_assign((&mkd_st.st_pend_m), 0);
 	}
-	if (st_replay.entry == e)
+	if (mkd_st.st_replay.entry == e)
 		clear_st_replay();
-	if (mkd_popup_session_active(&st_sess) && st_cur_e == e)
-		mkd_popup_session_cancel(&st_sess, 1);
-	if (mkd_ar(objc_loadWeakRetained(&st_closed_e)) == e)
-		objc_storeWeak(&st_closed_e, 0);
-	if (mkd_ar(objc_loadWeakRetained(&st_replayed.entry)) == e)
+	if (mkd_popup_session_active(&mkd_st.st_sess) && mkd_st.st_cur_e == e)
+		mkd_popup_session_cancel(&mkd_st.st_sess, 1);
+	if (mkd_ar(objc_loadWeakRetained(&mkd_st.st_closed_e)) == e)
+		objc_storeWeak(&mkd_st.st_closed_e, 0);
+	if (mkd_ar(objc_loadWeakRetained(&mkd_st.st_replayed.entry)) == e)
 		clear_st_replayed();
-	if (mkd_ar(objc_loadWeakRetained(&st_in_e)) == e)
-		objc_storeWeak(&st_in_e, 0);
+	if (mkd_ar(objc_loadWeakRetained(&mkd_st.st_in_e)) == e)
+		objc_storeWeak(&mkd_st.st_in_e, 0);
 	rmpairs(&d->obs);
 	if (d->scene) {
 		scwins(d->reps, 0);
@@ -2853,9 +987,9 @@ unhost(id e, int rem)
 	setpdr(e, NO);
 	MV1(rt, "setAppearance:", id, d->sap);
 	mkd_setassoc(rt, sel_registerName("mkdWindowlessTray"), 0);
-	for (k = 0; k < nrt; k++)
-		if (rts[k].v == rt) {
-			rts[k] = rts[--nrt];
+	for (k = 0; k < mkd_st.nrt; k++)
+		if (mkd_st.rts[k].v == rt) {
+			mkd_st.rts[k] = mkd_st.rts[--mkd_st.nrt];
 			break;
 		}
 	if (btn) {
@@ -2865,7 +999,7 @@ unhost(id e, int rem)
 		d->pbtn = 0;
 		object_getClass(btn) == d->px ?
 			(void)object_setClass(btn, d->bcls) :
-			(void)++kcls;
+			(void)++mkd_st.kcls;
 		if (d->cpx && (cell = MID(btn, "cell")) &&
 		    object_getClass(cell) == d->cpx)
 			object_setClass(cell, d->ccls);
@@ -2888,16 +1022,16 @@ wake:
 	if (wk)
 		mkd_status_lifecycle_wake_fallback(it);
 done:
-	MV1(ents, "removeObject:", id, e), CFRelease(e);
+	MV1(mkd_st.ents, "removeObject:", id, e), CFRelease(e);
 }
-static int
+int
 pubmsg(const char *v, id msg, int fb)
 {
 	kern_return_t r =
-		pxtr ? mkd_status_owner_message(pxtr, v, mkd_utf8(msg)) : -1;
+		mkd_st.pxtr ? mkd_status_owner_message(mkd_st.pxtr, v, mkd_utf8(msg)) : -1;
 	if (r == MACH_SEND_TIMED_OUT)
 		return 0;
-	if (!pxtr || (fb && r != KERN_SUCCESS)) {
+	if (!mkd_st.pxtr || (fb && r != KERN_SUCCESS)) {
 		if (EQ(v, "tray"))
 			mkd_remote_publish("tray", msg);
 		else if (EQ(v, "popup"))
@@ -2926,8 +1060,8 @@ pubframe(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 	int k;
 	mkd_put(s, "window", mkd_u64(IDV(e)));
 	mkd_put(s, "port", mkd_remote_own_port());
-	mkd_put(s, "x", mkd_number(x - pright));
-	mkd_put(s, "y", mkd_number(y - py_));
+	mkd_put(s, "x", mkd_number(x - mkd_st.pright));
+	mkd_put(s, "y", mkd_number(y - mkd_st.py_));
 	mkd_put(s, "width", mkd_number(sz.width));
 	mkd_put(s, "height", mkd_number(ch));
 	mkd_put(s, "length", mkd_number(is_own ? 22 : sz.width));
@@ -2942,7 +1076,7 @@ pubframe(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 			mkd_put(s, "interactive", mkd_boolean(1));
 			if (EQ(d->ap, "controlcenter"))
 				mkd_put(s, "icon",
-				         STR((ploc ==
+				         STR((mkd_st.ploc ==
 				              MKD_PANEL_LOCATION_BOTTOM) !=
 				                             d->open ?
 				                     "arrow-up" :
@@ -2980,40 +1114,40 @@ rframe(id e, CGRect f, CGFloat sc)
 	struct entry *d = DT(e);
 	IOSurfaceRef sf, pv;
 	int pub = 0;
-	id fg = mkd_get(cfg, "text");
+	id fg = mkd_get(mkd_st.cfg, "text");
 	if (mkd_count(fg) == 3)
 		mkd_status_render_appearance(d->root,
 		                              mkd_double(mkd_at(fg, 0)),
 		                              mkd_double(mkd_at(fg, 1)),
 		                              mkd_double(mkd_at(fg, 2)));
-	rndr = 1;
+	mkd_st.rndr = 1;
 	sf = mkd_status_render_cached(&d->cvs, d->scene ? nil : d->root,
 	                               CTRL(d), f.size.width, f.size.height,
 	                               sc, d->hl, d->px_s);
-	rndr = 0;
-	++pxr;
+	mkd_st.rndr = 0;
+	++mkd_st.pxr;
 	++d->rnd;
 	if (!sf) {
 		d->dirty = NO;
-		++pxf;
+		++mkd_st.pxf;
 		return;
 	}
 	pv = d->px_s ? (IOSurfaceRef)CFRetain(d->px_s) : NULL;
-	pxlast = pxtr ? mkd_status_owner_publish(pxtr, IDV(e), sf, &d->px_s,
+	mkd_st.pxlast = mkd_st.pxtr ? mkd_status_owner_publish(mkd_st.pxtr, IDV(e), sf, &d->px_s,
 	                                          &pub) :
 	                mkd_status_publish_pixels(
 				mkd_utf8(mkd_remote_channel(
 					"org.makde.panel.status-pixels")),
-				&pxhost, IDV(e), sf, &d->px_s, &pub);
-	if (!pxlast) {
+				&mkd_st.pxhost, IDV(e), sf, &d->px_s, &pub);
+	if (!mkd_st.pxlast) {
 		d->dirty = NO;
-		if (pub && (++pxp, ++d->pub, pv && pv != d->px_s)) {
+		if (pub && (++mkd_st.pxp, ++d->pub, pv && pv != d->px_s)) {
 			DS(&d->rel_s);
 			d->rel_s = pv;
 			pv = NULL;
 		}
-	} else if (++pxf, pxlast == MACH_SEND_TIMED_OUT) {
-		mkd_status_retry_schedule(&pxret, schedlay);
+	} else if (++mkd_st.pxf, mkd_st.pxlast == MACH_SEND_TIMED_OUT) {
+		mkd_status_retry_schedule(&mkd_st.pxret, schedlay);
 	}
 	CFRelease(sf);
 	DS(&pv);
@@ -3068,7 +1202,7 @@ rsurf(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 static void
 sync_lc(void)
 {
-	id sn = mkd_status_lifecycle_items(), cp = mkd_copy(ents), cd, e, ow,
+	id sn = mkd_status_lifecycle_items(), cp = mkd_copy(mkd_st.ents), cd, e, ow,
 	   it, rt, vw;
 	uint64_t idv, sq;
 	struct entry *d;
@@ -3135,11 +1269,11 @@ static double sc_poll_last;
 static void
 stopsw(void)
 {
-	rmpairs(&sobs);
-	if (scobs) {
-		CFRunLoopObserverInvalidate(scobs);
-		CFRelease(scobs);
-		scobs = NULL;
+	rmpairs(&mkd_st.sobs);
+	if (mkd_st.scobs) {
+		CFRunLoopObserverInvalidate(mkd_st.scobs);
+		CFRelease(mkd_st.scobs);
+		mkd_st.scobs = NULL;
 	}
 	sc_poll_last = 0.0;
 }
@@ -3159,7 +1293,7 @@ sc_poll_cb(CFRunLoopObserverRef ob, CFRunLoopActivity ac, void *info)
 	unsigned long i, n;
 	double now;
 	(void)ob, (void)ac, (void)info;
-	if (!inst || lpend)
+	if (!mkd_st.inst || mkd_st.lpend)
 		return;
 	now = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9;
 	if (sc_poll_last > 0.0 && now - sc_poll_last < 0.25)
@@ -3189,9 +1323,9 @@ syncsc(void)
 	size_t k;
 	int un = 0, isclk;
 	ws = mkd_status_scene_windows(&un);
-	sdirty = 0;
-	for (k = ninerts; k > 0; k--) {
-		struct irec *r = &inerts[k - 1];
+	mkd_st.sdirty = 0;
+	for (k = mkd_st.ninerts; k > 0; k--) {
+		struct irec *r = &mkd_st.inerts[k - 1];
 		if (!(nm = r->scene))
 			continue;
 		if ((rs = MSG1(id, ws, "objectForKey:", id, nm))) {
@@ -3201,10 +1335,10 @@ syncsc(void)
 			scwins(r->wins, 0);
 			mkd_rel(r->scene);
 			mkd_rel(r->wins);
-			*r = inerts[--ninerts];
+			*r = mkd_st.inerts[--mkd_st.ninerts];
 		}
 	}
-	for (cp = mkd_copy(ents), i = 0, n = mkd_count(cp); i < n; i++) {
+	for (cp = mkd_copy(mkd_st.ents), i = 0, n = mkd_count(cp); i < n; i++) {
 		e = mkd_at(cp, i);
 		d = DT(e);
 		if (!d->scene)
@@ -3249,19 +1383,19 @@ syncsc(void)
 		d->id = wn > 0 ? (uint64_t)wn : scene_id(idv), d->ap = ap;
 		if (!ap)
 			d->rast = d->dirty = YES;
-		mkd_add(ents, e);
+		mkd_add(mkd_st.ents, e);
 	}
 	stopsw();
 	if (!un)
 		return;
 	nc = mkd_nc();
-	addobs(&sobs, nc, NSWindowDidExposeNotification, 0, 0, ^(id note) {
-	  if (inst && SCU(MID(note, "object")))
+	addobs(&mkd_st.sobs, nc, NSWindowDidExposeNotification, 0, 0, ^(id note) {
+	  if (mkd_st.inst && SCU(MID(note, "object")))
 		  sdirty_cb();
 	});
-	if ((scobs = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting,
+	if ((mkd_st.scobs = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting,
 	                                     true, 0, sc_poll_cb, NULL)))
-		CFRunLoopAddObserver(CFRunLoopGetMain(), scobs,
+		CFRunLoopAddObserver(CFRunLoopGetMain(), mkd_st.scobs,
 		                     kCFRunLoopCommonModes);
 }
 static int
@@ -3327,7 +1461,7 @@ static void
 publish_layout(struct MkdStatusOrder *order, size_t count)
 {
 	struct TrayGridMetrics grid =
-		tray_grid_metrics((int)lround(pht), count);
+		tray_grid_metrics((int)lround(mkd_st.pht), count);
 	struct render_slot {
 		CGRect frame;
 		CGFloat scale;
@@ -3360,29 +1494,29 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 	if (uniform)
 		total = grid.columns * grid.cellWidth;
 	flush_popup_state(0);
-	if (total != awid &&
+	if (total != mkd_st.awid &&
 	    pubmsg("status", fmt("%d %.2f", (int)getpid(), (double)total), 1))
-		awid = total;
-	if (pright < 0) {
+		mkd_st.awid = total;
+	if (mkd_st.pright < 0) {
 		free(slots);
 		return;
 	}
 
 	surfaces = mkd_arr();
-	height = uniform ? grid.cellHeight : pht;
-	x = pright;
+	height = uniform ? grid.cellHeight : mkd_st.pht;
+	x = mkd_st.pright;
 	for (i = 0; i < count; i++) {
 		id e = order[i].value, surface;
 		struct entry *d = DT(e);
 		CGSize size = mkd_frame(d->root).size;
-		CGFloat y = py_;
+		CGFloat y = mkd_st.py_;
 
 		int is_own = slots ? slots[i].own : (d->ap != NULL);
 		if (is_own)
 			size.width = grid.cellWidth;
 		if (uniform) {
-			x = pright - (i / grid.rows + 1) * grid.cellWidth;
-			y = py_ + pht - (i % grid.rows + 1) * height;
+			x = mkd_st.pright - (i / grid.rows + 1) * grid.cellWidth;
+			y = mkd_st.py_ + mkd_st.pht - (i % grid.rows + 1) * height;
 		} else {
 			x -= size.width;
 		}
@@ -3401,9 +1535,9 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 	/* Owners must announce the surface identities before sending pixels.
 	 */
 	message = tray_msg(surfaces);
-	if ((!psurfs || !mkd_eq(psurfs, message)) &&
+	if ((!mkd_st.psurfs || !mkd_eq(mkd_st.psurfs, message)) &&
 	    pubmsg("tray", message, 1))
-		mkd_assign((&psurfs), message);
+		mkd_assign((&mkd_st.psurfs), message);
 	for (i = 0; slots && i < count; i++)
 		if (slots[i].scale > 0)
 			rframe(order[i].value, slots[i].frame, slots[i].scale);
@@ -3418,16 +1552,16 @@ layout(void)
 	size_t count;
 	void *pool;
 
-	lpend = 0;
-	if (!inst)
+	mkd_st.lpend = 0;
+	if (!mkd_st.inst)
 		return;
 	pool = objc_autoreleasePoolPush();
 	sync_lc();
-	++nlay;
-	laying = 1;
-	if (sdirty)
+	++mkd_st.nlay;
+	mkd_st.laying = 1;
+	if (mkd_st.sdirty)
 		syncsc();
-	snapshot = mkd_copy(ents);
+	snapshot = mkd_copy(mkd_st.ents);
 	count = mkd_count(snapshot);
 	order = count ? calloc(count, sizeof(*order)) : NULL;
 	if (count && !order)
@@ -3436,10 +1570,10 @@ layout(void)
 	publish_layout(order, count);
 	free(order);
 	CFRelease(snapshot);
-	laying = 0;
+	mkd_st.laying = 0;
 	objc_autoreleasePoolPop(pool);
 }
-static void
+void
 schedlay(void)
 {
 	unsigned long sc;
@@ -3450,16 +1584,16 @@ schedlay(void)
 			});
 		return;
 	}
-	if (lpend)
+	if (mkd_st.lpend)
 		return;
-	lpend = 1;
-	sc = gen;
+	mkd_st.lpend = 1;
+	sc = mkd_st.gen;
 	rl_run(^{
-	  if (sc == gen)
+	  if (sc == mkd_st.gen)
 		  layout();
 	});
 }
-static int
+int
 addhooks_op(struct mkd_addhook *hk, Class cls, const struct addhook_desc *d,
             size_t n, int fin)
 {
@@ -3478,93 +1612,54 @@ addhooks_op(struct mkd_addhook *hk, Class cls, const struct addhook_desc *d,
 static void
 unhookall(int fin)
 {
-	id ks, rv = nil, l, tok, w;
+	id ks, tok;
 	unsigned long j, n;
 	clear_st_replay();
 	clear_st_replayed();
-	objc_storeWeak(&st_in_e, 0);
-	st_in_btn = 0;
-	st_in_ts = st_in_at = 0.0;
-	mkd_popup_session_teardown(&st_sess);
-	if (!mkd_popup_session_active(&st_sess)) {
-		mkd_assign((&st_cur_e), 0);
-		mkd_assign((&st_cur_m), 0);
-		mkd_assign((&st_pend_e), 0);
-		mkd_assign((&st_pend_m), 0);
-		objc_storeWeak(&st_closed_e, 0);
+	objc_storeWeak(&mkd_st.st_in_e, 0);
+	mkd_st.st_in_btn = 0;
+	mkd_st.st_in_ts = mkd_st.st_in_at = 0.0;
+	mkd_popup_session_teardown(&mkd_st.st_sess);
+	if (!mkd_popup_session_active(&mkd_st.st_sess)) {
+		mkd_assign((&mkd_st.st_cur_e), 0);
+		mkd_assign((&mkd_st.st_cur_m), 0);
+		mkd_assign((&mkd_st.st_pend_e), 0);
+		mkd_assign((&mkd_st.st_pend_m), 0);
+		objc_storeWeak(&mkd_st.st_closed_e, 0);
 	}
-	mod_sw_flush(nil);
-	mod_cancel_hold_tmr(nil);
-	for (ks = mkd_map_keys(mods), j = 0, n = mkd_count(ks); j < n; j++) {
-		w = mkd_at(ks, j);
-		mod_pop_close(w, !fin);
-		mod_reset(w);
-	}
-	objc_storeWeak(&pentry, 0);
-	ptime = 0;
-	mkd_assign((&mods), 0);
-	if (bds) {
-		struct bd_state *bs;
-		rv = MID(bds, "allObjects");
-		mkd_tx_begin();
-		bd_in++;
-		for (j = 0, n = mkd_count(rv); j < n; j++) {
-			l = mkd_at(rv, j);
-			if (!(bs = POD(l, &bdkey, struct bd_state, 0)))
-				continue;
-			if (bs->has_bounds)
-				MV1(l, "setBounds:", CGRect, bs->raw_bounds);
-			if (bs->has_pos)
-				MV1(l, "setPosition:", CGPoint, bs->raw_pos);
-			mkd_setassoc(l, (&bdkey), nil);
-		}
-		bd_in--;
-		mkd_tx_commit();
-	}
-	addhooks_op(bdhk, Nil, bd_desc, BH_CNT, fin);
-	if (rv) {
-		mkd_tx_begin();
-		for (j = 0, n = mkd_count(rv); j < n; j++) {
-			l = mkd_at(rv, j);
-			MV(l, "setNeedsLayout");
-			MV(l, "layoutIfNeeded");
-		}
-		mkd_tx_commit();
-	}
-	mkd_assign((&bds), 0), cc_pad = (struct cc_pad_meta){ 0 };
-	addhooks_op(modhk, Nil, mod_desc, MH_CNT, fin);
+	mod_unhook_all(fin);
 	mkd_status_banner_uninstall(fin);
-	mkd_hook_remove(&evh[EV_ADD]);
-	for (j = 0; j < nmons; j++) {
-		if ((tok = mkd_weak_load(mons[j].wtok))) {
-			evh[EV_REM].method ?
-				((void (*)(id, SEL, id))evh[EV_REM].original)(
+	mkd_hook_remove(&mkd_st.evh[EV_ADD]);
+	for (j = 0; j < mkd_st.nmons; j++) {
+		if ((tok = mkd_weak_load(mkd_st.mons[j].wtok))) {
+			mkd_st.evh[EV_REM].method ?
+				((void (*)(id, SEL, id))mkd_st.evh[EV_REM].original)(
 					CLS("NSEvent"),
 					sel_registerName("removeMonitor:"),
 					tok) :
 				MV1(CLS("NSEvent"), "removeMonitor:", id, tok);
 			MV2(CLS("NSEvent"),
 			    "addGlobalMonitorForEventsMatchingMask:handler:",
-			    unsigned long long, mons[j].msk, id,
-			    (id)mons[j].orig);
+			    unsigned long long, mkd_st.mons[j].msk, id,
+			    (id)mkd_st.mons[j].orig);
 		}
-		mkd_weak_release(mons[j].wtok);
-		mkd_rel((id)mons[j].orig);
+		mkd_weak_release(mkd_st.mons[j].wtok);
+		mkd_rel((id)mkd_st.mons[j].orig);
 	}
-	nmons = 0;
-	mkd_hook_remove(&evh[EV_REM]);
-	mkd_hook_remove(&timrh);
-	mkd_hook_remove(&timmh);
-	tim_dirty = tim_open = 0;
-	for (ks = mkd_map_keys(pops), j = 0, n = mkd_count(ks); j < n; j++)
+	mkd_st.nmons = 0;
+	mkd_hook_remove(&mkd_st.evh[EV_REM]);
+	mkd_hook_remove(&mkd_st.timrh);
+	mkd_hook_remove(&mkd_st.timmh);
+	mkd_st.tim_dirty = mkd_st.tim_open = 0;
+	for (ks = mkd_map_keys(mkd_st.pops), j = 0, n = mkd_count(ks); j < n; j++)
 		pop_detach(mkd_at(ks, j));
-	mkd_assign((&pops), 0);
-	mkd_hook_table_remove(sths, SH_CNT);
-	if (ancs)
-		MV(ancs, "removeAllObjects");
+	mkd_assign((&mkd_st.pops), 0);
+	mkd_hook_table_remove(mkd_st.sths, SH_CNT);
+	if (mkd_st.ancs)
+		MV(mkd_st.ancs, "removeAllObjects");
 	mkd_status_registration_unhook();
 	mkd_status_model_unhook();
-	mst = "off";
+	mkd_st.mst = "off";
 }
 static int
 restore(int kc)
@@ -3575,14 +1670,14 @@ restore(int kc)
 	if (!mkd_status_lifecycle_unhook())
 		return 0;
 	mkd_work_area_notifications_restore();
-	++gen;
-	pflt = 1;
-	ploc = MKD_PANEL_LOCATION_TOP;
-	inst = lpend = sdirty = 0;
+	++mkd_st.gen;
+	mkd_st.pflt = 1;
+	mkd_st.ploc = MKD_PANEL_LOCATION_TOP;
+	mkd_st.inst = mkd_st.lpend = mkd_st.sdirty = 0;
 	stopsw();
-	rmpairs(&obs);
+	rmpairs(&mkd_st.obs);
 	mkd_status_scene_set_retire(0, NULL);
-	for (cp = ents ? mkd_copy(ents) : 0, i = 0, n = mkd_count(cp); i < n;
+	for (cp = mkd_st.ents ? mkd_copy(mkd_st.ents) : 0, i = 0, n = mkd_count(cp); i < n;
 	     i++) {
 		e = mkd_at(cp, i);
 		if (mkd_try_block(
@@ -3591,43 +1686,43 @@ restore(int kc)
 			    },
 			    NULL)) {
 			fprintf(stderr, "Status restoration failed\n");
-			MV1(ents, "removeObject:", id, e);
+			MV1(mkd_st.ents, "removeObject:", id, e);
 			ok = 0;
 		}
 	}
 	mkd_rel(cp);
-	DP(&pxhost);
-	mkd_status_retry_cancel(&pxret);
+	DP(&mkd_st.pxhost);
+	mkd_status_retry_cancel(&mkd_st.pxret);
 	irestore();
 	mkd_status_banner_clear_slots();
-	ag_on = role = 0;
+	mkd_st.ag_on = mkd_st.role = 0;
 	mkd_status_agent_restore();
-	rmpairs(&pobs);
-	if (awid >= 0)
+	rmpairs(&mkd_st.pobs);
+	if (mkd_st.awid >= 0)
 		pubmsg("status", fmt("%d -1", (int)getpid()), 0);
-	if (cfg)
+	if (mkd_st.cfg)
 		pubmsg("tray", tray_msg(MC("NSArray", "array")), 0);
-	mkd_assign((&psurfs), 0);
-	awid = pright = -1;
+	mkd_assign((&mkd_st.psurfs), 0);
+	mkd_st.awid = mkd_st.pright = -1;
 	unhookall(0);
 	flush_popup_state(1);
-	mkd_assign((&ppop_msg), 0);
+	mkd_assign((&mkd_st.ppop_msg), 0);
 	mkd_status_compact_memory(1);
-	mkd_assign((&ents), 0);
-	mkd_assign((&rej), 0);
-	mkd_assign((&cfg), 0);
-	hcust = 0;
-	nrt = 0;
+	mkd_assign((&mkd_st.ents), 0);
+	mkd_assign((&mkd_st.rej), 0);
+	mkd_assign((&mkd_st.cfg), 0);
+	mkd_st.hcust = 0;
+	mkd_st.nrt = 0;
 	if (!kc) {
-		mkd_status_owner_stop(pxtr);
-		pxtr = NULL;
+		mkd_status_owner_stop(mkd_st.pxtr);
+		mkd_st.pxtr = NULL;
 		mkd_panel_cache_clear();
 	}
 	if (mkd_assoc(NSApp, sel_registerName("mkdMenubarStatusRetire")) ==
 	    (id)retblk)
 		mkd_setassoc(NSApp,
 		              sel_registerName("mkdMenubarStatusRetire"), 0);
-	inst = !ok;
+	mkd_st.inst = !ok;
 	return ok;
 }
 static char *
@@ -3638,8 +1733,8 @@ stline(void)
 	size_t k;
 	struct entry *d;
 	char *res;
-	for (i = 0, ne = mkd_count(ents); i < ne; i++) {
-		e = mkd_at(ents, i);
+	for (i = 0, ne = mkd_count(mkd_st.ents); i < ne; i++) {
+		e = mkd_at(mkd_st.ents, i);
 		d = DT(e);
 		it = mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item));
 		nrt_ += !!(d->ret || d->lc);
@@ -3653,8 +1748,8 @@ stline(void)
 		    fmt(" %s:%lu/%lu%s", mkd_utf8(nm), d->rnd, d->pub,
 		        d->pdr ? "=panel" : (d->dirty ? "*" : "")));
 	}
-	for (k = 0; k < ninerts; k++)
-		nrc += inerts[k].clk && (inerts[k].item || inerts[k].scene);
+	for (k = 0; k < mkd_st.ninerts; k++)
+		nrc += mkd_st.inerts[k].clk && (mkd_st.inerts[k].item || mkd_st.inerts[k].scene);
 	return asprintf(&res,
 	                "%s status preview %s, hosted=%lu, raster=%lu, "
 	                "rasterItems=%s, retired=%lu, pixelRenders=%lu, "
@@ -3664,367 +1759,15 @@ stline(void)
 	                "moduleHook=%s, bannerHook=%s, bannerPlacements=%lu, "
 	                "sourceContexts=0, observers=%lu, lifecycleItems=%lu, "
 	                "lifecycleError=%s, skyHits=%lu.\n",
-	                inst ? "PASS:" : "ERROR:", inst ? "on" : "off", ne, nr,
-	                mkd_utf8(rs), nrt_, pxr, pxp, pxf, inst ? restr() : 0,
-	                pxtr != NULL, (int)pxlast, nrc, nlay, mst,
+	                mkd_st.inst ? "PASS:" : "ERROR:", mkd_st.inst ? "on" : "off", ne, nr,
+	                mkd_utf8(rs), nrt_, mkd_st.pxr, mkd_st.pxp, mkd_st.pxf, mkd_st.inst ? restr() : 0,
+	                mkd_st.pxtr != NULL, (int)mkd_st.pxlast, nrc, mkd_st.nlay, mkd_st.mst,
 	                mkd_status_banner_state(),
-	                mkd_status_banner_placements(), nobs, nlc,
+	                mkd_status_banner_placements(), mkd_st.nobs, nlc,
 	                mkd_status_lifecycle_error(),
 	                mkd_status_agent_sky_hits()) < 0 ?
 	               NULL :
 	               res;
-}
-static void
-aplay(id obj)
-{
-	id ps;
-	unsigned long n;
-	if (!mkd_kind(obj, "NSString"))
-		return;
-	ps = MSG1(id, obj, "componentsSeparatedByString:", id, STR(" "));
-	n = mkd_count(ps);
-	if (!inst || (n != 5 && n != 7) ||
-	    MSG(int, mkd_at(ps, 0), "intValue") != getpid())
-		return;
-	pright = mkd_double(mkd_at(ps, 1));
-	py_ = mkd_double(mkd_at(ps, 2));
-	pht = mkd_double(mkd_at(ps, 3));
-	pspc = n == 7 ? MSG(long long, mkd_at(ps, 5), "longLongValue") : 0;
-	schedlay();
-}
-static void
-dropin(unsigned **p)
-{
-	--**p;
-}
-static void
-deliv(id e, struct mkd_status_input in)
-{
-	struct entry *d = DT(e);
-	id rt = d->root, vw, ev, pv;
-	double x = in.point.x - d->dorg.x, y = in.point.y - d->dorg.y;
-	long w = ewinnum(e);
-	unsigned long long mt = MASK(in.type);
-	SEL ev_sel = mkd_status_event_sel(in.type);
-	CGRect bnd;
-	CGSize cell = ECELL(d);
-	if (!isfinite(x) || !isfinite(y))
-		return;
-	if (!(in.flags & (1UL << 20)) && cell.width > 0 && cell.height > 0 &&
-	    CGRectContainsPoint((CGRect){ CGPointZero, cell }, in.point) &&
-	    (in.type <= RGR || in.type >= OD)) {
-		bnd = mkd_bounds(rt);
-		if (bnd.size.width > 1)
-			x = fmin(fmax(x, CGRectGetMinX(bnd)),
-			         CGRectGetMaxX(bnd) - 1);
-		if (bnd.size.height > 1)
-			y = fmin(fmax(y, CGRectGetMinY(bnd) + 1),
-			         CGRectGetMaxY(bnd));
-	}
-	vw = mkd_status_model_hit(rt, x, y);
-	if (!mkd_status_model_input(rt, &x, &y))
-		return;
-	in.point = CGPointMake(x, y);
-	if (mkd_status_navigate(rt, in.type, in.keycode, in.flags, w,
-	                        ^(id v) {
-				  setcev(v);
-				}) ||
-	    !(ev = mkd_status_make_event(w, &in)))
-		return;
-	if (mt & M_DN)
-		objc_storeWeak(&pentry, e);
-	if ((pv = MID(NSApp, "currentEvent")))
-		CFRetain(pv);
-	setcev(ev);
-	if ((mt & M_LR) && present_at(e, 0, in.time))
-		goto done;
-	if (d->btn && (mt & (M_LR | MASK(LU) | MASK(RU) | M_EE))) {
-		id btn = d->btn;
-		if (mt & M_EE) {
-			set_hov(e, in.type == ENT);
-		} else if (MB(btn, "isEnabled")) {
-			uint8_t wh = (mt & (MASK(LD) | MASK(LU))) ? 1 : 2;
-			if (!d->has_amask) {
-				SEL s_act = MKD_SEL("sendActionOn:");
-				sa_fn fn =
-					(sa_fn)class_getMethodImplementation(
-						pbase(btn), s_act);
-				d->amask = (unsigned long long)fn(btn, s_act,
-				                                  MASK(LU));
-				fn(btn, s_act, d->amask);
-				d->has_amask = 1;
-			}
-			if (mt & M_LR)
-				d->pbtn = wh;
-			else if (d->pbtn == wh)
-				d->pbtn = 0;
-			else
-				goto done;
-			setact(e, d->pbtn || d->hov || d->open);
-			if (d->amask & mt)
-				MSG2(BOOL, btn, "sendAction:to:", SEL,
-				     MSG(SEL, btn, "action"), id,
-				     MID(btn, "target"));
-		}
-	} else if (idepth > 0 && !d->btn && (mt & M_UP)) {
-		MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
-	} else {
-		if (mt & M_EE)
-			set_hov(e, in.type == ENT);
-		if (mt & M_DN) {
-			unsigned *p __attribute__((cleanup(dropin))) = &idepth;
-			++idepth;
-			MSG1_SEL(void, vw, ev_sel, id, ev);
-		} else {
-			MSG1_SEL(void, mt &M_EE ? rt : vw, ev_sel, id, ev);
-		}
-	}
-done:
-	setcev(pv);
-	mkd_rel(pv);
-}
-static void
-aslay(id frs)
-{
-	id cp, e, fr, cv;
-	struct entry *d;
-	struct mkd_popup_layout pl;
-	unsigned long i, nc, k, nf = mkd_count(frs);
-	uint64_t wid, wbuf[64], *wids = wbuf;
-	CGFloat sc;
-	CGSize cell;
-	int changed;
-	if (!inst)
-		return;
-	if (nf > LEN(wbuf))
-		wids = malloc(nf * sizeof(*wids));
-	if (wids)
-		for (k = 0; k < nf; k++)
-			wids[k] = mkd_u64v(mkd_get(mkd_at(frs, k), "window"));
-	for (cp = mkd_copy(ents), i = 0, nc = mkd_count(cp); i < nc; i++) {
-		e = mkd_at(cp, i);
-		d = DT(e);
-		wid = IDV(e);
-		d->svis = NO;
-		changed = 0;
-		for (fr = 0, k = 0; k < nf && !fr; k++) {
-			uint64_t fw = wids ? wids[k] :
-			                     mkd_u64v(mkd_get(mkd_at(frs, k),
-			                                      "window"));
-			if (fw == wid)
-				fr = mkd_at(frs, k);
-		}
-		if (fr) {
-			sc = mkd_double(mkd_get(fr, "scale"));
-			cv = mkd_get(fr, "cell");
-			if (POS(sc) && sc != d->ssc) {
-				d->ssc = sc;
-				d->dirty = YES;
-			}
-			cell = mkd_kind(cv, "NSString") ?
-			               NSSizeFromString(cv) :
-			               CGSizeZero;
-			if (POS(cell.width) && POS(cell.height) &&
-			    !CGSizeEqualToSize(cell, d->cell)) {
-				d->cell = cell;
-				d->dirty = YES;
-			}
-			d->pbd = d->rast;
-			d->svis = mkd_flag(mkd_get(fr, "visible"));
-			mkd_popup_layout_decode(fr, &pl);
-			if ((isnan(pl.edge) != isnan(d->pedge)) ||
-			    (!isnan(pl.edge) &&
-			     fabs(pl.edge - d->pedge) > 0.5) ||
-			    fabs(pl.spacing - d->psp) > 0.5)
-				changed = 1;
-			d->pedge = pl.edge;
-			d->psp = pl.spacing;
-			if (pl.has_frame && !mkd_empty_rect(pl.frame)) {
-				if (!CGRectEqualToRect(pl.frame, d->pslot))
-					changed = 1;
-				d->pslot = pl.frame;
-				if (d->lc || d->ret)
-					mkd_status_lifecycle_place(
-						mkd_ar(objc_loadWeakRetained(
-							(id *)&DT(e)->item)),
-						pl.frame);
-				if (d->rast && !d->scene)
-					vslot(d->root, dslot(e), NULL);
-			}
-			if (changed && mods) {
-				id ks = MID(MID(mods, "keyEnumerator"),
-				            "allObjects"),
-				   mw;
-				unsigned long mi, mn;
-				for (mi = 0, mn = mkd_count(ks); mi < mn;
-				     mi++)
-					if (MSG1(id, mods, "objectForKey:", id,
-					         ((mw = mkd_at(ks, mi)))) ==
-					    e)
-						mod_repin(mw);
-			}
-			if (!d->scene)
-				setpdr(e, mkd_flag(mkd_get(fr, "drawn")));
-		}
-		if (!d->svis) {
-			d->pbtn = 0;
-			d->hov = NO;
-			clear_pentry(e);
-			setact(e, d->open);
-		}
-		if (!d->scene)
-			mkd_status_model_show(d->root, d->svis);
-		if (d->dirty)
-			schedlay();
-	}
-	CFRelease(cp);
-	if (wids && wids != wbuf)
-		free(wids);
-	mkd_status_banner_publish_slots();
-}
-static void
-rstpx(int unb)
-{
-	unsigned long i, n;
-	for (i = 0, n = mkd_count(ents); i < n; i++) {
-		struct entry *d = DT(mkd_at(ents, i));
-		if (!d->rast)
-			continue;
-		DS(&d->px_s);
-		DS(&d->rel_s);
-		d->dirty = YES;
-		if (unb)
-			d->pbd = NO;
-	}
-}
-static int
-prsc(id e, int sec)
-{
-	int armed;
-	ptime = mkd_uptime();
-	objc_storeWeak(&pentry, e);
-	armed = mod_sw_arm(e);
-	if (mkd_status_scene_press(DT(e)->root, sec))
-		return 1;
-	if (armed)
-		mod_sw_flush(nil);
-	clear_pentry(e);
-	return 0;
-}
-static const char *
-remax(const char *arg)
-{
-	id ps = mkd_status_accessibility_request(arg), cp, e, it, hd;
-	const char *rep = "ERROR: no accessible status item.\n";
-	unsigned long i, n;
-	if (!ps)
-		return "ERROR: malformed accessibility action.\n";
-	if (!inst)
-		return rep;
-	for (cp = mkd_copy(ents), i = 0, n = mkd_count(cp); i < n; i++) {
-		e = mkd_at(cp, i);
-		it = mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item));
-		if ((!DT(e)->rast && !DT(e)->scene) || !DT(e)->svis ||
-		    !mkd_eq(fmt("%llu", (unsigned long long)IDV(e)),
-		             mkd_at(ps, 0)))
-			continue;
-		if (DT(e)->scene) {
-			if (mkd_count(ps) == 1 && prsc(e, 0))
-				rep = "PASS: accessibility press delivered.\n";
-			break;
-		}
-		if (!it || !MB(it, "isVisible"))
-			continue;
-		rep = "ERROR: accessibility action unavailable.\n";
-		objc_storeWeak(&pentry, e);
-		hd = e;
-		if (mkd_status_accessibility_request_context(
-			    CTRL(DT(e)), MID(it, "menu") != 0, ps, ewinnum(e),
-			    ^(id ev) {
-			      setcev(ev);
-			    },
-			    ^BOOL {
-			      return present(hd, 0);
-			    }))
-			rep = "PASS: accessibility press delivered.\n";
-		break;
-	}
-	CFRelease(cp);
-	return rep;
-}
-static const char *
-remin(const char *arg)
-{
-	id e, it;
-	struct entry *d;
-	struct mkd_status_input in;
-	const char *ok;
-	if (!mkd_status_input_parse(arg, &in))
-		return "ERROR: malformed remote-input.\n";
-	if (!inst || !(e = eby(EB_ID, 0, in.identity)) ||
-	    (!(d = DT(e))->rast && !d->scene))
-		return "ERROR: no such raster item.\n";
-	ok = d->scene ? "PASS: scene input delivered.\n" :
-	                "PASS: input delivered.\n";
-	if (st_replay_dup(e, &in))
-		return ok;
-	if (mkd_popup_session_active(&st_sess) && e != st_cur_e &&
-	    (d->scene ||
-	     !MID(mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item)),
-	          "menu"))) {
-		if ((MASK(in.type) & M_DN) && d->svis) {
-			unsigned long fl = in.hasflags ? in.flags :
-			                                 MSG(unsigned long,
-			                                     CLS("NSEvent"),
-			                                     "modifierFlags");
-			capture_st_replay(
-				e,
-				CGPointMake(d->pslot.origin.x + in.point.x,
-				            d->pslot.origin.y + in.point.y),
-				input_btn(in.type, in.button), fl, in.time);
-			mkd_popup_session_cancel(&st_sess, 1);
-			return ok;
-		}
-		if (st_replay.pending && st_replay.entry == e &&
-		    (MASK(in.type) & M_UP))
-			return ok;
-	}
-	if (!mkd_popup_session_active(&st_sess) && (MASK(in.type) & M_DN)) {
-		objc_storeWeak(&st_in_e, e);
-		st_in_btn = input_btn(in.type, in.button);
-		st_in_ts = in.time;
-		st_in_at = mkd_uptime();
-	}
-	if (d->scene) {
-		int drop = 0;
-		if (!d->svis)
-			return "ERROR: status item is not visible.\n";
-		if (!d->ap && (in.type == ENT || in.type == EXT))
-			set_hov(e, in.type == ENT);
-		else if (in.type == LD || in.type == RD) {
-			d->pbtn = in.type == LD ? 1 : 2;
-			if (!d->ap)
-				setact(e, 1);
-			drop = CGRectContainsPoint(
-				       (CGRect){ CGPointZero, ECELL(d) },
-				       in.point) &&
-			       !prsc(e, in.type == RD);
-		} else if (in.type == LU || in.type == RU)
-			drop = 2;
-		if (drop) {
-			d->pbtn = 0;
-			if (!d->ap)
-				setact(e, d->hov || d->open);
-			if (drop == 1)
-				return "ERROR: scene action unavailable.\n";
-		}
-		return "PASS: scene input delivered.\n";
-	}
-	if (!(it = mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item))) ||
-	    !MB(it, "isVisible") || !d->svis)
-		return "ERROR: status item is not visible.\n";
-	deliv(e, in);
-	return "PASS: input delivered.\n";
 }
 static int
 retire_prev(void)
@@ -4039,71 +1782,19 @@ retire_prev(void)
 	                              (id)lv);
 }
 static void
-set_module_hooks(void)
-{
-	Class mt = objc_getClass("ControlCenterApp.ModuleWindow"),
-	      wc = objc_getClass("NSWindow"), bd, cabd, cs[3], bb;
-	Method bm = class_getInstanceMethod(wc, sel_registerName(FTL));
-	Dl_info di;
-	ptrdiff_t wo = 0, mp = 0, mm = 0, mi;
-	struct mkd_ivar_desc iv[3] = {
-		{ 0, "owner", NULL, 0, NULL, &wo },
-		{ 1, "positionCoordinator", NULL, 0, NULL, &mp },
-		{ 1, "module", NULL, 0, NULL, &mm },
-	};
-	Ivar iv_ins;
-	void *wl, *sr;
-	if (!hcust)
-		return;
-	if (!mt || !bm || !is_sub(mt, wc) ||
-	    !EQ(method_getTypeEncoding(bm), "v32@0:8{CGPoint=dd}16") ||
-	    !addhooks_op(modhk, mt, mod_desc, MH_CNT, 0)) {
-		mst = "unavailable";
-		return;
-	}
-	mst = "on";
-	mkd_assign((&mods), MC("NSMapTable", "weakToWeakObjectsMapTable"));
-	bd = objc_getClass("_TtC16ControlCenterAppP33_"
-	                   "5D5BD54480E468CC0ABEE6E4DF5CEC3613BentoBackdrop");
-	cabd = objc_getClass("CABackdropLayer");
-	if (bd && cabd && is_sub(bd, cabd) &&
-	    class_getInstanceVariable(bd, "maskLayer") &&
-	    addhooks_op(bdhk, bd, bd_desc, BH_CNT, 0) && !bds)
-		mkd_assign((&bds), mkd_weakset());
-	cs[0] = mt;
-	cs[1] = objc_getClass("_TtC16ControlCenterApp15MenuCoordinator");
-	cs[2] = objc_getClass(
-		"_TtC16ControlCenterApp23MenuPositionCoordinator");
-	bb = objc_getClass("_TtC16ControlCenterApp8BentoBox");
-	if (cc_pad.ok || !mkd_symbol_uuid((const void *)mt, cc_uuid) ||
-	    !dladdr((const void *)mt, &di) || !di.dli_fbase || !bb ||
-	    !mkd_bind_ivars(cs, iv, 3))
-		return;
-	iv_ins = class_getInstanceVariable(cs[2], "shadowInsets");
-	mi = iv_ins ? ivar_getOffset(iv_ins) :
-	              *(const ptrdiff_t *)((const char *)di.dli_fbase +
-	                                   0x95b068);
-	wl = dlsym(RTLD_DEFAULT, "swift_weakLoadStrong");
-	sr = dlsym(RTLD_DEFAULT, "swift_release");
-	if (wo > 0 && mp > 0 && mm > 0 && mi > 0 &&
-	    (size_t)mi + 32 <= class_getInstanceSize(cs[2]) && wl && sr)
-		cc_pad = (struct cc_pad_meta){ 1,  cs[1], cs[2], bb, wo,
-		                               mp, mm,    mi,    wl, sr };
-}
-static void
 on_panel_note(int kind, id n)
 {
 	id o = MID(n, "object"), l;
-	if (kind == 0 && !pxtr)
+	if (kind == 0 && !mkd_st.pxtr)
 		aplay(o);
-	else if (kind == 1 && !pxtr && mkd_kind(o, "NSString") &&
+	else if (kind == 1 && !mkd_st.pxtr && mkd_kind(o, "NSString") &&
 	         mkd_kind(((l = mkd_remote_decode(o))), "NSDictionary") &&
 	         mkd_eq(mkd_get(l, "port"), mkd_remote_own_port()) &&
 	         mkd_kind(mkd_get(l, "frames"), "NSArray"))
 		aslay(mkd_get(l, "frames"));
-	else if (kind == 2 && inst) {
-		DP(&pxhost);
-		mkd_status_retry_cancel(&pxret);
+	else if (kind == 2 && mkd_st.inst) {
+		DP(&mkd_st.pxhost);
+		mkd_status_retry_cancel(&mkd_st.pxret);
 		rstpx(1);
 		INVPUB();
 	}
@@ -4112,50 +1803,50 @@ static void
 on_win_note(int kind, id w, unsigned long ig)
 {
 	id me, hd;
-	if (!inst || ig != gen)
+	if (!mkd_st.inst || ig != mkd_st.gen)
 		return;
 	if (kind == 0) {
-		int is_mod = IS(w, modhk[MH_TL].type), hold = 0;
-		me = mods ? MSG1(id, mods, "objectForKey:", id, w) : nil;
+		int is_mod = IS(w, mkd_st.modhk[MH_TL].type), hold = 0;
+		me = mkd_st.mods ? MSG1(id, mkd_st.mods, "objectForKey:", id, w) : nil;
 		if (is_mod) {
-			id hw = mkd_weak_load(mod_sw_wk);
-			hold = mod_hold && hw && hw != w;
-			if (mod_hold && (!hw || hw == w))
+			id hw = mkd_weak_load(mkd_st.mod_sw_wk);
+			hold = mkd_st.mod_hold && hw && hw != w;
+			if (mkd_st.mod_hold && (!hw || hw == w))
 				mod_sw_flush(w);
 			mkd_rel(hw);
 			mod_pop_close(w, !hold);
 		}
-		if (mods)
-			mkd_del(mods, w);
+		if (mkd_st.mods)
+			mkd_del(mkd_st.mods, w);
 		expopen(me, NO);
 		if (is_mod)
 			mod_reset(w);
 		return;
 	}
-	if (mods && IS(w, modhk[MH_TL].type)) {
-		if (!mod_in && MB(w, "isVisible") &&
-		    !MSG1(id, mods, "objectForKey:", id, w))
+	if (mkd_st.mods && IS(w, mkd_st.modhk[MH_TL].type)) {
+		if (!mkd_st.mod_in && MB(w, "isVisible") &&
+		    !MSG1(id, mkd_st.mods, "objectForKey:", id, w))
 			mod_shown(w);
 		else if (kind == 1 && !MB(w, "isVisible"))
-			expopen(MSG1(id, mods, "objectForKey:", id, w), NO);
+			expopen(MSG1(id, mkd_st.mods, "objectForKey:", id, w), NO);
 		return;
 	}
 	if (mkd_status_scene_window(w))
 		return sdirty_cb();
-	if (!IS(w, objc_getClass(SBW)) || mkd_has(rej, w))
+	if (!IS(w, objc_getClass(SBW)) || mkd_has(mkd_st.rej, w))
 		return;
 	if (eby(EB_WN, w, 0))
 		return schedlay();
 	hd = (id)CFRetain(w);
 	rl_run(^{
 	  unsigned long bef;
-	  if (inst && ig == gen && IS(hd, objc_getClass(SBW)) &&
-	      !mkd_has(rej, hd) && !eby(EB_WN, hd, 0)) {
-		  bef = mkd_count(ents), host(hd);
-		  if (mkd_count(ents) != bef)
+	  if (mkd_st.inst && ig == mkd_st.gen && IS(hd, objc_getClass(SBW)) &&
+	      !mkd_has(mkd_st.rej, hd) && !eby(EB_WN, hd, 0)) {
+		  bef = mkd_count(mkd_st.ents), host(hd);
+		  if (mkd_count(mkd_st.ents) != bef)
 			  schedlay();
 		  else if (MB(hd, "isVisible"))
-			  mkd_add(rej, hd);
+			  mkd_add(mkd_st.rej, hd);
 	  }
 	  CFRelease(hd);
 	});
@@ -4205,7 +1896,7 @@ set_cmd(const char *path)
 	if ((err = mkd_surface_validate_owner((pd = mkd_surface_read(fl, 0)),
 	                                       0)))
 		return err;
-	hot = inst == 1 &&
+	hot = mkd_st.inst == 1 &&
 	      (!mkd_assoc(NSApp,
 	                   sel_registerName("mkdMenubarStatusRetire")) ||
 	       mkd_assoc(NSApp,
@@ -4218,55 +1909,55 @@ set_cmd(const char *path)
 	vl = mkd_get(pd, "windowlessButtons");
 	nhcust = mkd_flag(mkd_get(pd, "customViews")),
 	nhbtns = vl ? mkd_flag(vl) : 1;
-	hot = hot && hcust == nhcust && hbtns == nhbtns && hrest == nrest;
+	hot = hot && mkd_st.hcust == nhcust && mkd_st.hbtns == nhbtns && mkd_st.hrest == nrest;
 	if (!hot && !restore(1))
 		return "ERROR: native status restoration failed.\n";
 	if (!mkd_work_area_notifications(
 		    pn.location == MKD_PANEL_LOCATION_TOP ? pn.thickness : 0))
 		return "ERROR: native notification work area unavailable.\n";
-	mkd_assign((&cfg), pd);
-	pflt = pn.floating != 0;
-	ploc = pn.location;
+	mkd_assign((&mkd_st.cfg), pd);
+	mkd_st.pflt = pn.floating != 0;
+	mkd_st.ploc = pn.location;
 	if (hot) {
-		if (role != 0) {
-			if (role == 2)
+		if (mkd_st.role != 0) {
+			if (mkd_st.role == 2)
 				RETAG();
 			mkd_status_compact_memory(1);
 			return NULL;
 		}
 		mkd_status_scene_set_retire(1, sdirty_cb);
-		for (j = 0, kn = mkd_count(ents); j < kn; j++)
-			DT(mkd_at(ents, j))->has_mod_m = 0;
-		for (ks = mkd_map_keys(mods), j = 0, kn = mkd_count(ks);
+		for (j = 0, kn = mkd_count(mkd_st.ents); j < kn; j++)
+			DT(mkd_at(mkd_st.ents, j))->has_mod_m = 0;
+		for (ks = mkd_map_keys(mkd_st.mods), j = 0, kn = mkd_count(ks);
 		     j < kn; j++) {
-			mkd_setassoc(mkd_at(ks, j), (&pmkey), nil);
+			mkd_setassoc(mkd_at(ks, j), (&mkd_st.pmkey), nil);
 			mod_sync_top_pad(mkd_at(ks, j), 0);
 		}
-		for (ks = MID(bds, "allObjects"), j = 0, kn = mkd_count(ks);
+		for (ks = MID(mkd_st.bds, "allObjects"), j = 0, kn = mkd_count(ks);
 		     j < kn; j++)
 			MV(mkd_at(ks, j), "setNeedsLayout");
-		mkd_assign((&psurfs), 0);
-		awid = -1;
-		sdirty = 1;
+		mkd_assign((&mkd_st.psurfs), 0);
+		mkd_st.awid = -1;
+		mkd_st.sdirty = 1;
 		rstpx(0);
 		layout();
 		return NULL;
 	}
-	mkd_assign((&ents), mkd_arr());
-	if (!prxs) {
+	mkd_assign((&mkd_st.ents), mkd_arr());
+	if (!mkd_st.prxs) {
 		const void *pk = sel_registerName("mkdMenubarStatusProxies");
 		if (!(sh = mkd_assoc(NSApp, pk))) {
 			sh = MC("NSMutableSet", "set");
 			mkd_setassoc(NSApp, pk, sh);
 		}
-		mkd_assign((&prxs), sh);
+		mkd_assign((&mkd_st.prxs), sh);
 	}
-	hcust = nhcust;
-	hbtns = nhbtns;
-	hrest = nrest;
-	pright = awid = -1;
-	pspc = 0;
-	role = 0;
+	mkd_st.hcust = nhcust;
+	mkd_st.hbtns = nhbtns;
+	mkd_st.hrest = nrest;
+	mkd_st.pright = mkd_st.awid = -1;
+	mkd_st.pspc = 0;
+	mkd_st.role = 0;
 	if (!objc_getClass("ControlCenterApp.ModuleWindow") &&
 	    !objc_getClass("ControlCenterApp.SystemBannerWindow") &&
 	    !objc_getClass("SystemBannerUI.SystemBannerWindow")) {
@@ -4277,66 +1968,66 @@ set_cmd(const char *path)
 			any = (swc && IS(mkd_at(ws, j), swc)) ||
 			      mkd_status_scene_window(mkd_at(ws, j));
 		if (!any)
-			role = objc_getClass(DWIN) ? 2 :
+			mkd_st.role = objc_getClass(DWIN) ? 2 :
 			       objc_getClass("_TtC21NotificationCenterApp13Glo"
 			                     "balMargin"
 			                     "s") ?
 			                             1 :
 			                             0;
 	}
-	if (role == 1)
+	if (mkd_st.role == 1)
 		goto finish;
-	mkd_hook_table_install(evh, evd, EV_CNT);
-	if (role == 2) {
+	mkd_hook_table_install(mkd_st.evh, evd, EV_CNT);
+	if (mkd_st.role == 2) {
 		mkd_status_banner_install(blocal, bwalk);
-		ag_on = 1;
+		mkd_st.ag_on = 1;
 		RETAG();
 		goto finish;
 	}
-	for (i = pxtr ? 2 : 0; i < 3; i++)
-		addobs(&pobs, mkd_dnc(), mkd_remote_channel(pchs[i]), 0, q,
+	for (i = mkd_st.pxtr ? 2 : 0; i < 3; i++)
+		addobs(&mkd_st.pobs, mkd_dnc(), mkd_remote_channel(pchs[i]), 0, q,
 		       ^(id n) {
 			 on_panel_note(i, n);
 		       });
 	if ((tim = objc_getClass("TIMPrivate"))) {
-		mkd_hook_admit(&timrh, "TIMPrivate",
+		mkd_hook_admit(&mkd_st.timrh, "TIMPrivate",
 		                "recreateMenu:", "v24@0:8@?16", 0, 0,
 		                (IMP)tim_recreate);
 		tm = class_getInstanceMethod(
 			tim, sel_registerName("menuNeedsUpdate:"));
 		if ((te = tm ? method_getTypeEncoding(tm) : NULL) &&
 		    (EQ(te, "v24@0:8@16") || EQ(te, "v24@0:8@\"NSMenu\"16")))
-			mkd_hook_admit(&timmh, "TIMPrivate",
+			mkd_hook_admit(&mkd_st.timmh, "TIMPrivate",
 			                "menuNeedsUpdate:", te, 0, 0,
 			                (IMP)tim_needs);
 	}
-	if (!ancs)
-		ancs = (id)CFRetain(mkd_weakmap());
-	mkd_hook_table_install(sths, shd, SH_CNT);
+	if (!mkd_st.ancs)
+		mkd_st.ancs = (id)CFRetain(mkd_weakmap());
+	mkd_hook_table_install(mkd_st.sths, shd, SH_CNT);
 	mkd_status_registration_hook();
 	set_module_hooks();
 	mkd_status_banner_install(blocal, bwalk);
-	inst = 1;
+	mkd_st.inst = 1;
 	mkd_status_scene_set_retire(1, sdirty_cb);
-	if (hbtns && !restr())
-		mkd_status_lifecycle_hook(schedlay, hcust);
-	notify_sdirty(&obs, nc,
+	if (mkd_st.hbtns && !restr())
+		mkd_status_lifecycle_hook(schedlay, mkd_st.hcust);
+	notify_sdirty(&mkd_st.obs, nc,
 	              NSApplicationDidChangeScreenParametersNotification, 0);
-	notify_sdirty(&obs, mkd_ws_nc(),
+	notify_sdirty(&mkd_st.obs, mkd_ws_nc(),
 	              NSWorkspaceActiveSpaceDidChangeNotification, 0);
-	mkd_assign((&rej), mkd_weakset());
-	ig = gen;
+	mkd_assign((&mkd_st.rej), mkd_weakset());
+	ig = mkd_st.gen;
 	if (objc_getClass(SBW))
 		for (i = 0; i < 4; i++)
-			addobs(&obs, nc, wn[i], 0, 0, ^(id n) {
+			addobs(&mkd_st.obs, nc, wn[i], 0, 0, ^(id n) {
 			  on_win_note(i, MID(n, "object"), ig);
 			});
-	ag_on = objc_getClass(DWIN) != Nil;
+	mkd_st.ag_on = objc_getClass(DWIN) != Nil;
 	RETAG();
 	adopt();
 	layout();
 finish:
-	inst = 1,
+	mkd_st.inst = 1,
 	mkd_setassoc(NSApp, sel_registerName("mkdMenubarStatusRetire"),
 	              ((id)retblk));
 	mkd_status_compact_memory(1);
@@ -4346,7 +2037,7 @@ static void
 close_popups(void)
 {
 	clear_st_replay();
-	mkd_popup_session_cancel(&st_sess, 1);
+	mkd_popup_session_cancel(&mkd_st.st_sess, 1);
 	close_pops(0);
 	close_mods();
 }
@@ -4362,21 +2053,21 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 	id e, fr;
 	struct entry *d;
 	const char *er;
-	if (!mkd_unload_rearm_port(&pend, &ctlp, listen))
+	if (!mkd_unload_rearm_port(&mkd_st.pend, &mkd_st.ctlp, listen))
 		return "ERROR: status runtime unloading.\n";
 	if (!strncmp(cm, "remote-", 7) && !EQ(cm, "remote-capability") &&
-	    pxtr && !mkd_status_owner_receiving(pxtr))
+	    mkd_st.pxtr && !mkd_status_owner_receiving(mkd_st.pxtr))
 		return "ERROR: direct status session requires its control "
 		       "capability.\n";
 	if (EQ(cm, "remote-transport-retry"))
-		return flush_popup_state(0), inst ? schedlay() : (void)0,
+		return flush_popup_state(0), mkd_st.inst ? schedlay() : (void)0,
 		       "PASS: owner publication retry scheduled.\n";
 	if (EQ(cm, "remote-pixels-retry") ||
 	    EQ(cm, "remote-pixels-retry-all")) {
 		int all = EQ(cm, "remote-pixels-retry-all");
 		idv = strtoull(ag, NULL, 10);
-		for (i = 0, n = mkd_count(ents); inst && i < n; i++) {
-			e = mkd_at(ents, i);
+		for (i = 0, n = mkd_count(mkd_st.ents); mkd_st.inst && i < n; i++) {
+			e = mkd_at(mkd_st.ents, i);
 			d = DT(e);
 			if (!d->rast || (!all && IDV(e) != idv))
 				continue;
@@ -4391,15 +2082,15 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 	}
 	if (EQ(cm, "remote-capability")) {
 		if (!mkd_status_owner_replace(
-			    &pxtr, ag, mkd_utf8(mkd_remote_own_port()),
+			    &mkd_st.pxtr, ag, mkd_utf8(mkd_remote_own_port()),
 			    ^(const char *v, const char *vl) {
 			      mkd_menubar_status_call(v, vl);
 			    }))
 			return "ERROR: status capability handshake failed.\n";
-		mkd_status_retry_cancel(&pxret);
-		pright = -1;
+		mkd_status_retry_cancel(&mkd_st.pxret);
+		mkd_st.pright = -1;
 		rstpx(1);
-		if (inst) {
+		if (mkd_st.inst) {
 			flush_popup_state(0);
 			INVPUB();
 		}
@@ -4416,7 +2107,7 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 	if (EQ(cm, "remote-pixels-released"))
 		return sscanf(ag, "%llu %llu", &idv, &sf) != 2 ?
 		               "ERROR: malformed remote-pixels-released.\n" :
-		       inst && (e = eby(EB_ID, 0, idv)) && (d = DT(e))->rast &&
+		       mkd_st.inst && (e = eby(EB_ID, 0, idv)) && (d = DT(e))->rast &&
 		                       d->rel_s &&
 		                       IOSurfaceGetID(d->rel_s) == sf ?
 		               (mkd_status_canvas_recycle(&d->cvs, d->rel_s),
@@ -4444,8 +2135,8 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 		                    "windowless items retained.\n",
 		       retire(), er;
 	if (EQ(cm, "refresh"))
-		return !inst ? "ERROR: status preview off.\n" :
-		       role  ? (*own = stline()) :
+		return !mkd_st.inst ? "ERROR: status preview off.\n" :
+		       mkd_st.role  ? (*own = stline()) :
 		               (adopt(), layout(), (*own = stline()));
 	if (EQ(cm, "set"))
 		return (er = set_cmd(ag)) ? er : (*own = stline());
@@ -4483,32 +2174,32 @@ ready(void)
 	id all, t;
 	Class *ls;
 	unsigned long tot, k;
-	if (inst || pxtr || mkd_popup_session_active(&st_sess) || nmons ||
-	    obs || pobs || sobs || scobs || ninerts || clk_tmr || clk_susp ||
-	    kcls || mod_hold || mod_sw_tmr || mod_sw_wk)
+	if (mkd_st.inst || mkd_st.pxtr || mkd_popup_session_active(&mkd_st.st_sess) || mkd_st.nmons ||
+	    mkd_st.obs || mkd_st.pobs || mkd_st.sobs || mkd_st.scobs || mkd_st.ninerts || mkd_st.clk_tmr || mkd_st.clk_susp ||
+	    mkd_st.kcls || mkd_st.mod_hold || mkd_st.mod_sw_tmr || mkd_st.mod_sw_wk)
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (ph_tmrs[i].tmr)
+		if (mkd_st.ph_tmrs[i].tmr)
 			return 0;
 	mkd_status_compact_cancel();
 	unhookall(1);
 	for (i = 0; i < SH_CNT; i++)
-		if (sths[i].method || (i < EV_CNT && evh[i].method) ||
-		    (i < MH_CNT && modhk[i].hooked) ||
-		    (i < BH_CNT && bdhk[i].hooked))
+		if (mkd_st.sths[i].method || (i < EV_CNT && mkd_st.evh[i].method) ||
+		    (i < MH_CNT && mkd_st.modhk[i].hooked) ||
+		    (i < BH_CNT && mkd_st.bdhk[i].hooked))
 			return 0;
-	if (timrh.method || timmh.method || bds || pops ||
-	    !mkd_popup_session_ready(&st_sess) || st_cur_e || st_cur_m ||
-	    st_pend_e || st_pend_m || st_replay.entry || st_replay.pending ||
+	if (mkd_st.timrh.method || mkd_st.timmh.method || mkd_st.bds || mkd_st.pops ||
+	    !mkd_popup_session_ready(&mkd_st.st_sess) || mkd_st.st_cur_e || mkd_st.st_cur_m ||
+	    mkd_st.st_pend_e || mkd_st.st_pend_m || mkd_st.st_replay.entry || mkd_st.st_replay.pending ||
 	    !mkd_native_events_remove() || !mkd_popup_anchor_clear() ||
-	    e_live || a_live || !mkd_status_agent_ready() ||
+	    mkd_st.e_live || mkd_st.a_live || !mkd_status_agent_ready() ||
 	    !mkd_status_banner_ready() || !mkd_status_model_ready())
 		return 0;
-	if (prxs) {
+	if (mkd_st.prxs) {
 		pool = objc_autoreleasePoolPush();
 		n = (size_t)snprintf(pfx, sizeof(pfx), "%s_",
 		                     STATUS_CLASS_NAME);
-		all = MID(prxs, "allObjects");
+		all = MID(mkd_st.prxs, "allObjects");
 		tot = mkd_count(all);
 		if (tot && !(ls = malloc(tot * sizeof(*ls)))) {
 			objc_autoreleasePoolPop(pool);
@@ -4519,9 +2210,9 @@ ready(void)
 					     (Class)(t = mkd_at(all, k))),
 			             pfx, n)) {
 				ls[cnt++] = (Class)t;
-				MV1(prxs, "removeObject:", id, t);
+				MV1(mkd_st.prxs, "removeObject:", id, t);
 			}
-		mkd_assign((&prxs), 0);
+		mkd_assign((&mkd_st.prxs), 0);
 		objc_autoreleasePoolPop(pool);
 		for (i = 0; i < cnt; i++)
 			objc_disposeClassPair(ls[i]);
@@ -4532,35 +2223,35 @@ ready(void)
 	    (id)retblk)
 		mkd_setassoc(NSApp,
 		              sel_registerName("mkdMenubarStatusRetire"), 0);
-	e_cls ? objc_disposeClassPair(e_cls) : (void)0,
-		a_cls ? objc_disposeClassPair(a_cls) : (void)0;
-	e_cls = a_cls = Nil;
-	e_off = 0;
-	mkd_assign((&ancs), 0);
-	mkd_assign((&ents), 0);
-	mkd_assign((&rej), 0);
-	mkd_assign((&cfg), 0);
-	mkd_assign((&psurfs), 0);
-	mkd_assign((&ppop_msg), 0);
-	DS(&sctx);
-	free(rts);
-	free(mons);
-	rts = NULL;
-	mons = NULL;
-	nrt = crt = nmons = cmons = 0;
+	mkd_st.e_cls ? objc_disposeClassPair(mkd_st.e_cls) : (void)0,
+		mkd_st.a_cls ? objc_disposeClassPair(mkd_st.a_cls) : (void)0;
+	mkd_st.e_cls = mkd_st.a_cls = Nil;
+	mkd_st.e_off = 0;
+	mkd_assign((&mkd_st.ancs), 0);
+	mkd_assign((&mkd_st.ents), 0);
+	mkd_assign((&mkd_st.rej), 0);
+	mkd_assign((&mkd_st.cfg), 0);
+	mkd_assign((&mkd_st.psurfs), 0);
+	mkd_assign((&mkd_st.ppop_msg), 0);
+	DS(&mkd_st.sctx);
+	free(mkd_st.rts);
+	free(mkd_st.mons);
+	mkd_st.rts = NULL;
+	mkd_st.mons = NULL;
+	mkd_st.nrt = mkd_st.crt = mkd_st.nmons = mkd_st.cmons = 0;
 	mkd_status_lifecycle_clear();
 	return 1;
 }
 static void
 retire(void)
 {
-	if (!inst || restore(0))
+	if (!mkd_st.inst || restore(0))
 		mkd_unload_later((const void *)&mkd_menubar_status_call,
-		                  ctlp, mkd_calls(), ready, &pend);
+		                  mkd_st.ctlp, mkd_calls(), ready, &mkd_st.pend);
 }
 __attribute__((constructor)) static void
 listen(void)
 {
-	ctlp = mkd_menu_control_listen((const void *)&listen,
+	mkd_st.ctlp = mkd_menu_control_listen((const void *)&listen,
 	                                mkd_menubar_status_call);
 }

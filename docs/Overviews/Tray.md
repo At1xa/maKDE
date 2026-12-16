@@ -125,7 +125,7 @@ Content views set the visible inset: 1 pt inside a module window, 6 pt inside
 Control Center's window.
 Modules placed before SwiftUI layout are placed again on the next main-queue turn.
 
-`src/menubar/status.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin when content moves or resizes.
+`src/menubar/status-cc.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin when content moves or resizes.
 Unsettled layouts retry on the main queue for up to 6 turns.
 **panel-items status** lists tray layers' screen rects with top-left origins.
 
