@@ -136,7 +136,8 @@ receive_event(uint32_t type, void *data, uint32_t size, void *context)
 {
 	WindowEvents *events;
 	uint32_t window;
-	int coalesce = type == WINDOW_MOVED || type == WINDOW_DESTROYED;
+	int coalesce = type == WINDOW_MOVED || type == WINDOW_DESTROYED ||
+	               type == WINDOW_OFFSCREEN;
 
 	if (!data || size != sizeof(window))
 		return;

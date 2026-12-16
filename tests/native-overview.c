@@ -311,8 +311,7 @@ main(void)
 	                   changed_calls == 2,
 	           "Show then Exit invalidates in-flight probe cleanly");
 
-	/* Without intervening events, async probe seeds active Mission
-	 * Control. */
+	/* Uninterrupted async probe seeds active Mission Control. */
 	fake_dock_pid = 103;
 	probe_result = 1;
 	changed_calls = 0;
@@ -320,6 +319,24 @@ main(void)
 	wait_pending();
 	check_that(mkd_overview_active(&ov) == 1 && changed_calls == 1,
 	           "Uninterrupted async probe seeds active Mission Control");
+
+	/* Same-PID refresh keeps showing = 1, while wake reattach clears
+	 * stuck showing = 1 and rebuilds the Dock observer. */
+	probe_result = 0;
+	add_calls = 0;
+	changed_calls = 0;
+	mkd_overview_refresh(&ov, 0);
+	wait_pending();
+	check_that(mkd_overview_active(&ov) == 1 && add_calls == 0 &&
+	                   changed_calls == 0,
+	           "Same-PID refresh preserves existing observer");
+	mkd_overview_reattach(&ov, 0);
+	wait_pending();
+	check_that(!mkd_overview_active(&ov) && ov.observer != NULL &&
+	                   ov.pid == 103 && add_calls == 4 &&
+	                   changed_calls == 1 && last_active == 0,
+	           "Wake reattach clears stuck overview and rebuilds observer "
+	           "when Dock PID is unchanged");
 
 	/* Dock exit clears showing = 1 and tears down the dead observer. */
 	fake_dock_pid = 0;

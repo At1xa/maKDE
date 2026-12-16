@@ -117,6 +117,9 @@ extern id NSApp, NSGenericException, NSRunLoopCommonModes,
 	NSWorkspaceActiveSpaceDidChangeNotification,
 	NSWorkspaceDidLaunchApplicationNotification,
 	NSWorkspaceDidTerminateApplicationNotification,
+	NSWorkspaceWillSleepNotification,
+	NSWorkspaceScreensDidSleepNotification,
+	NSWorkspaceSessionDidResignActiveNotification,
 	NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
 	NSWorkspaceSessionDidBecomeActiveNotification,
 	NSWorkspaceApplicationKey,
@@ -204,8 +207,9 @@ struct host_state {
 	uint64_t cov_mask;
 	double measure_last_time;
 	dispatch_source_t measure_throttle_source, reveal_settle_source,
-		compact_source;
-	BOOL fronts_seeded, cov_mask_valid, measure_throttle_pending;
+		compact_source, floating_settle_source, wake_resync_source;
+	BOOL fronts_seeded, cov_mask_valid, measure_throttle_pending,
+		floating_link_ticked;
 	struct mkd_panel_popup popup;
 	struct host_config config;
 	/* The poses last given to the background, valid when poses_presented.
@@ -404,6 +408,8 @@ host_clear_links(HS *s)
 {
 	clear_link(&s->floating_display_link);
 	clear_link(&s->bottom_reveal_link);
+	mkd_cancel_source(&s->floating_settle_source);
+	s->floating_link_ticked = NO;
 	s->bottom_reveal_motion = (PM){ 0, 0, 0 };
 }
 
@@ -851,7 +857,10 @@ host_stop_handles(id self, BOOL post_layouts)
 	mkd_cancel_source(&s->reveal_settle_source);
 	mkd_cancel_source(&s->measure_throttle_source);
 	mkd_cancel_source(&s->compact_source);
+	mkd_cancel_source(&s->floating_settle_source);
+	mkd_cancel_source(&s->wake_resync_source);
 	s->measure_throttle_pending = NO;
+	s->floating_link_ticked = NO;
 	clear_display_reconfig(s);
 	mkd_overview_stop(&s->overview);
 	STOP_PTR(mkd_status_notice_stop, s->status_registrations);
@@ -870,6 +879,14 @@ disarm_measure_throttle(HS *s)
 		                          DISPATCH_TIME_FOREVER,
 		                          DISPATCH_TIME_FOREVER, 0);
 	s->measure_throttle_pending = NO;
+}
+static void
+disarm_floating_settle(HS *s)
+{
+	if (s->floating_settle_source)
+		dispatch_source_set_timer(s->floating_settle_source,
+		                          DISPATCH_TIME_FOREVER,
+		                          DISPATCH_TIME_FOREVER, 0);
 }
 
 static BOOL
@@ -1241,6 +1258,14 @@ host_poses_into(id self, double now, double **buf, size_t *cap)
 	mkd_host_poses(&s->docking, s->space_targets, n, s->floating_animation,
 	               now, host_cfg_floating(s), *buf);
 	return *buf;
+}
+static BOOL
+host_poses_current(id self, double now)
+{
+	HS *s = host_state(self);
+	double *poses =
+		host_poses_into(self, now, &s->anim_poses, &s->anim_poses_cap);
+	return host_poses_presented(s, poses, s->space_target_count);
 }
 static double *
 host_copy_poses_at(id self, double now)
@@ -1849,7 +1874,8 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 		            mkd_native_managed_displays());
 	mkd_space_reveals_reset(&s->space_state);
 	if (!(targets = mkd_space_copy_targets(s->space_topology, &ntargets,
-	                                        active_only, &deferred))) {
+	                                       active_only, &deferred))) {
+		s->windows_dirty = YES;
 		fprintf(stderr, "Panel: native menu-Space topology "
 		                "unavailable; awaiting display update\n");
 		return;
@@ -1995,6 +2021,7 @@ host_adopt_desktop(id self, SEL cmd, id key)
 	tgt = (empty || !host_cfg_floating(s) || s->docked) ? 0.0 : 1.0;
 	s->floating_animation = (PM){ tgt, tgt, 0 },
 	mkd_panel_bg_set_floatingness(tgt);
+	disarm_floating_settle(s);
 	pause_link(s->floating_display_link);
 }
 static void
@@ -2004,8 +2031,9 @@ host_apply_docking(id self, BOOL touching)
 	s->docked = s->docking.docked != 0;
 	mkd_panel_bg_set_docked(s->docked);
 	s->dockings++;
+	s->floating_link_ticked = NO;
 	mkd_panel_motion_retarget(&s->floating_animation, touching,
-	                           CACurrentMediaTime());
+	                          CACurrentMediaTime());
 	if (s->appearance_switch)
 		mkd_panel_motion_settle(&s->floating_animation, touching);
 }
@@ -2421,7 +2449,8 @@ host_animate_panel(id self)
 	active = mkd_panel_motion_active(s->floating_animation, started) != 0;
 	mkd_panel_bg_set_floatingness(next);
 	if (fabs(next - prev) > 1e-6 ||
-	    (!active && s->input_regions_deferred)) {
+	    (!active && s->input_regions_deferred) ||
+	    !host_poses_current(self, started)) {
 		host_layout_panels_impl(self, started, active);
 		s->animation_frames++;
 		if ((el = CACurrentMediaTime() - started) > s->animation_max)
@@ -2692,7 +2721,8 @@ host_measure(id self, SEL cmd)
 		opacity_changed = host_apply_appearance(s, &pass, move_only);
 	s->appearance_switch = NO;
 	if (move_only && !touch_changed && !opacity_changed &&
-	    !host_has_active_float_anim(s)) {
+	    !host_has_active_float_anim(s) &&
+	    host_poses_current(self, CACurrentMediaTime())) {
 		s->move_measure = NO;
 		return;
 	}
@@ -2706,10 +2736,35 @@ static void
 host_schedule_floating_frame(id self)
 {
 	HS *s = host_state(self);
-	if (mkd_panel_motion_active(s->floating_animation,
-	                             CACurrentMediaTime()))
-		return ensure_display_link(self, &s->floating_display_link,
-		                           "floatingFrame:");
+	double now = CACurrentMediaTime();
+	if (s->running && !mkd_overview_active(&s->overview) &&
+	    mkd_panel_motion_active(s->floating_animation, now)) {
+		double rem = (s->floating_animation.started +
+		              MKD_PANEL_LONG_DURATION / 1000.0) -
+		             now;
+		double wait = s->floating_link_ticked ?
+		                      fmax(rem, 0.0) + 0.04 :
+		                      fmin(fmax(rem, 0.0) + 0.04, 0.05);
+		int64_t ns = (int64_t)(wait * (double)NSEC_PER_SEC);
+		ensure_display_link(self, &s->floating_display_link,
+		                    "floatingFrame:");
+		if (!s->floating_display_link)
+			ns = 16 * NSEC_PER_MSEC;
+		arm_timer(&s->floating_settle_source, s->weak_self,
+		          "floatingSettle", ns, 8 * NSEC_PER_MSEC, ^(id o) {
+			    HS *hs = host_state(o);
+			    if (!hs->running ||
+			        mkd_overview_active(&hs->overview)) {
+				    disarm_floating_settle(hs);
+				    return;
+			    }
+			    clear_link(&hs->floating_display_link);
+			    hs->floating_link_ticked = NO;
+			    host_animate_panel(o);
+			  });
+		return;
+	}
+	disarm_floating_settle(s);
 	pause_link(s->floating_display_link);
 	if (s->running && !mkd_overview_active(&s->overview)) {
 		if (s->input_regions_deferred)
@@ -2725,8 +2780,11 @@ host_link_cb(id self, SEL cmd, id link)
 	BOOL fl = sel_isEqual(cmd, sel_registerName("floatingFrame:"));
 	host_link_frame(
 		self, link, fl ? "floatingFrame" : "bottomRevealFrame", ^{
-		  fl ? host_animate_panel(self) :
-		       host_step_bottom_reveal(self, CACurrentMediaTime());
+		  if (fl) {
+			  host_state(self)->floating_link_ticked = YES;
+			  host_animate_panel(self);
+		  } else
+			  host_step_bottom_reveal(self, CACurrentMediaTime());
 		});
 }
 static void
@@ -4630,6 +4688,26 @@ host_watch_running_apps(HS *s)
 			mkd_window_moves_watch(s->moves, pid);
 	}
 }
+static void host_clear_elig(HS *);
+static void host_restart_window_events(id);
+static void
+host_handle_sleep(id self)
+{
+	HS *s = host_state(self);
+	if (!s->running)
+		return;
+	mkd_panel_popup_dismiss(&s->popup);
+	host_clear_links(s);
+	disarm_measure_throttle(s);
+	mkd_cancel_source(&s->wake_resync_source);
+	s->measure_last_time = 0.0;
+	if (mkd_panel_motion_active(s->floating_animation,
+	                            CACurrentMediaTime())) {
+		mkd_panel_motion_settle(&s->floating_animation, s->docked);
+		mkd_panel_bg_set_floatingness(s->floating_animation.target);
+		s->poses_presented = NO;
+	}
+}
 static void
 host_handle_wake(id self)
 {
@@ -4638,10 +4716,35 @@ host_handle_wake(id self)
 		return;
 	mkd_panel_popup_dismiss(&s->popup);
 	host_clear_links(s);
-	mkd_overview_refresh(&s->overview, 0);
+	disarm_measure_throttle(s);
+	s->measure_last_time = 0.0;
+	s->poses_presented = NO;
+	s->cov_mask_valid = NO;
+	s->last_layouts_valid = NO;
+	s->appearance_switch = YES;
+	if (mkd_panel_motion_active(s->floating_animation,
+	                            CACurrentMediaTime())) {
+		mkd_panel_motion_settle(&s->floating_animation, s->docked);
+		mkd_panel_bg_set_floatingness(s->floating_animation.target);
+	}
+	mkd_space_clear_display_cache();
+	mkd_overview_reattach(&s->overview, 0);
+	host_restart_window_events(self);
+	STOP_PTR(mkd_window_moves_destroy, s->moves);
 	host_sync_moves(s, YES);
 	s->front_dirty = YES;
-	host_schedule_frame_refresh(self);
+	host_schedule_build_windows(self);
+	arm_timer(&s->wake_resync_source, s->weak_self, "wakeResync",
+	          (int64_t)(1500 * NSEC_PER_MSEC), 100 * NSEC_PER_MSEC,
+	          ^(id o) {
+		    HS *hs = host_state(o);
+		    mkd_cancel_source(&hs->wake_resync_source);
+		    if (!hs->running)
+			    return;
+		    host_clear_elig(hs);
+		    host_sync_moves(hs, YES);
+		    host_schedule_measure(o);
+		  });
 }
 
 static void
@@ -4663,7 +4766,8 @@ enum host_note_kind {
 	HOST_NOTE_APP_TERMINATE = 9,
 	HOST_NOTE_WAKE = 10,
 	HOST_NOTE_SCREENS = 11,
-	HOST_NOTE_POPUP_STATE = 12
+	HOST_NOTE_POPUP_STATE = 12,
+	HOST_NOTE_SLEEP = 13
 };
 
 enum host_port_msg {
@@ -4678,8 +4782,34 @@ enum host_port_msg {
 enum host_sls_event {
 	HOST_SLS_WIN_MOVED = 0x324,
 	HOST_SLS_WIN_RESIZED = 0x326,
-	HOST_SLS_WIN_ORDERED = 0x32b
+	HOST_SLS_WIN_ORDERED = 0x32b,
+	HOST_SLS_WIN_OFFSCREEN = 0x330
 };
+
+static void
+host_restart_window_events(id self)
+{
+	HS *s = host_state(self);
+	MW *w = s->weak_self;
+	STOP_PTR(mkd_window_events_stop, s->window_events);
+	s->window_events =
+		mkd_window_events_start(^(uint32_t type, uint32_t win) {
+		  (void)win;
+		  host_weak_try(w, "windowEvents", ^(id owner) {
+		    HS *os = host_state(owner);
+		    if (!os->running)
+			    return;
+		    if (type == HOST_SLS_WIN_ORDERED)
+			    host_schedule_frame_refresh_cov(owner, NO);
+		    else if (type == HOST_SLS_WIN_MOVED ||
+			     type == HOST_SLS_WIN_RESIZED ||
+			     type == HOST_SLS_WIN_OFFSCREEN) {
+			    os->coverage_notices++;
+			    host_window_moves(owner);
+		    }
+		  });
+		});
+}
 
 static void
 host_on_note(id o, int kind, id n)
@@ -4687,7 +4817,8 @@ host_on_note(id o, int kind, id n)
 	HS *os = host_state(o);
 	id obj = MID(n, "object"),
 	   app = dget(MID(n, "userInfo"), NSWorkspaceApplicationKey);
-	if (kind == HOST_NOTE_APP_VISIBILITY || kind == HOST_NOTE_APP_LAUNCH ||
+	if (kind == HOST_NOTE_APP_ACTIVATE ||
+	    kind == HOST_NOTE_APP_VISIBILITY || kind == HOST_NOTE_APP_LAUNCH ||
 	    kind == HOST_NOTE_APP_TERMINATE || kind == HOST_NOTE_WAKE)
 		host_clear_elig(os);
 	switch (kind) {
@@ -4726,6 +4857,9 @@ host_on_note(id o, int kind, id n)
 	case HOST_NOTE_APP_TERMINATE:
 		os->finder_pid_valid = NO;
 		host_owner_exited(o, apppid(app));
+		break;
+	case HOST_NOTE_SLEEP:
+		host_handle_sleep(o);
 		break;
 	case HOST_NOTE_WAKE:
 		host_handle_wake(o);
@@ -4773,11 +4907,18 @@ host_start(id self, SEL cmd)
 		  HOST_NOTE_APP_LAUNCH, NO },
 		{ 2, NSWorkspaceDidTerminateApplicationNotification,
 		  HOST_NOTE_APP_TERMINATE, NO },
+		{ 2, NSWorkspaceWillSleepNotification, HOST_NOTE_SLEEP, NO },
+		{ 2, NSWorkspaceScreensDidSleepNotification, HOST_NOTE_SLEEP,
+		  NO },
+		{ 2, NSWorkspaceSessionDidResignActiveNotification,
+		  HOST_NOTE_SLEEP, NO },
+		{ 1, STR("com.apple.screenIsLocked"), HOST_NOTE_SLEEP, NO },
 		{ 2, NSWorkspaceDidWakeNotification, HOST_NOTE_WAKE, NO },
 		{ 2, NSWorkspaceScreensDidWakeNotification, HOST_NOTE_WAKE,
 		  NO },
 		{ 2, NSWorkspaceSessionDidBecomeActiveNotification,
 		  HOST_NOTE_WAKE, NO },
+		{ 1, STR("com.apple.screenIsUnlocked"), HOST_NOTE_WAKE, NO },
 		{ 0, NSApplicationDidChangeScreenParametersNotification,
 		  HOST_NOTE_SCREENS, NO },
 	};
@@ -4864,23 +5005,7 @@ host_start(id self, SEL cmd)
 		s->display_reconfig_registered = YES;
 	else
 		STOP_PTR(mkd_weak_release, s->display_reconfig_ctx);
-	mkd_window_events_stop(s->window_events);
-	s->window_events =
-		mkd_window_events_start(^(uint32_t type, uint32_t win) {
-		  (void)win;
-		  host_weak_try(w, "windowEvents", ^(id owner) {
-		    HS *os = host_state(owner);
-		    if (!os->running)
-			    return;
-		    if (type == HOST_SLS_WIN_ORDERED)
-			    host_schedule_frame_refresh_cov(owner, NO);
-		    else if (type == HOST_SLS_WIN_MOVED ||
-			     type == HOST_SLS_WIN_RESIZED) {
-			    os->coverage_notices++;
-			    host_window_moves(owner);
-		    }
-		  });
-		});
+	host_restart_window_events(self);
 	milestone("before windows");
 	host_build_windows_impl(self, YES, YES);
 	milestone("windows built");
@@ -5008,6 +5133,11 @@ mkd_panel_host_field(id host, const char *name)
 		{ "background", offsetof(struct host_state, background) },
 		{ "bottom_reveal_motion",
 		  offsetof(struct host_state, bottom_reveal_motion) },
+		{ "move_measure", offsetof(struct host_state, move_measure) },
+		{ "poses_presented",
+		  offsetof(struct host_state, poses_presented) },
+		{ "floating_link_ticked",
+		  offsetof(struct host_state, floating_link_ticked) },
 	};
 	size_t i;
 

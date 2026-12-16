@@ -124,8 +124,8 @@ ov_probe_async(Ov *o, unsigned int g)
 			 });
 		       });
 }
-void
-mkd_overview_refresh(Ov *o, int sync)
+static void
+overview_refresh(Ov *o, int sync, int force)
 {
 	id a;
 	pid_t cur;
@@ -140,10 +140,12 @@ mkd_overview_refresh(Ov *o, int sync)
 	             (id)CFSTR("com.apple.dock")),
 	        "firstObject");
 	cur = MSG(pid_t, a, "processIdentifier");
-	for (p = pend; p && !(p->o == o && p->pid == cur); p = p->next)
-		;
-	if (cur && ((cur == o->pid && o->observer) || (!sync && p)))
-		return;
+	if (!force) {
+		for (p = pend; p && !(p->o == o && p->pid == cur); p = p->next)
+			;
+		if (cur && ((cur == o->pid && o->observer) || (!sync && p)))
+			return;
+	}
 	stop_src(o);
 	UPD(o, 0);
 	if (!cur || AXObserverCreate(cur, rcv, &obs) || !obs)
@@ -181,6 +183,16 @@ mkd_overview_refresh(Ov *o, int sync)
 		    ov_probe_async(live, g);
 		  });
 		});
+}
+void
+mkd_overview_refresh(Ov *o, int sync)
+{
+	overview_refresh(o, sync, 0);
+}
+void
+mkd_overview_reattach(Ov *o, int sync)
+{
+	overview_refresh(o, sync, 1);
 }
 void
 mkd_overview_stop(Ov *o)

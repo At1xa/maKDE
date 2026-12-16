@@ -607,6 +607,186 @@ test_panel_host_invariants(const char *root)
 	CFRelease(host);
 }
 
+static int stalled_dl_invalidated;
+static BOOL stalled_dl_paused;
+static void
+stalled_dl_invalidate(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	stalled_dl_invalidated++;
+}
+static void
+stalled_dl_set_paused(id self, SEL cmd, BOOL p)
+{
+	(void)self;
+	(void)cmd;
+	stalled_dl_paused = p;
+}
+static BOOL
+stalled_dl_is_paused(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return stalled_dl_paused;
+}
+static Class
+stalled_dl_class(void)
+{
+	static Class cls;
+	if (cls)
+		return cls;
+	cls = objc_allocateClassPair(objc_getClass("NSObject"),
+	                             "StalledDisplayLink_", 0);
+	class_addMethod(cls, sel_registerName("invalidate"),
+	                (IMP)stalled_dl_invalidate, "v@:");
+	class_addMethod(cls, sel_registerName("setPaused:"),
+	                (IMP)stalled_dl_set_paused, "v@:B");
+	class_addMethod(cls, sel_registerName("isPaused"),
+	                (IMP)stalled_dl_is_paused, "B@:");
+	objc_registerClassPair(cls);
+	return cls;
+}
+
+static void
+test_stalled_docking_recovery(const char *root)
+{
+	id screen = MID(CLS("NSScreen"), "mainScreen");
+	id cfg, host, wins, scrs, w_desk, dl, err = nil;
+	struct mkd_panel_bg *bg;
+	struct mkd_space_target *targets;
+	struct mkd_panel_motion *anim;
+	double *reveals;
+	CGRect sf, pf;
+	uint32_t display;
+	char desk_key[48];
+	BOOL *running_ptr, *docked_ptr, *move_ptr, *presented_ptr, *ticked_ptr;
+	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr;
+	struct mkd_space_target **tg_ptr;
+	size_t *tcnt_ptr, *rcnt_ptr;
+	double **rev_ptr;
+
+	check_section(
+		"MKDPanelHost stalled display link & stale pose recovery");
+	if (!screen) {
+		id list = mkd_screens();
+		screen = mkd_count(list) ? mkd_at(list, 0) : nil;
+	}
+	REQUIRE(screen != nil, "No NSScreen available for docking test");
+	sf = mkd_frame(screen);
+	display = mkd_screen_display(screen);
+	snprintf(desk_key, sizeof(desk_key), "%u:1001", (unsigned)display);
+
+	cfg = mkd_dict();
+	mkd_put(cfg, "thickness", mkd_integer(28));
+	mkd_put(cfg, "location", STR("top"));
+	mkd_put(cfg, "floating", mkd_boolean(1));
+	mkd_put(cfg, "integrated", mkd_boolean(1));
+	mkd_put(cfg, "opacityMode", STR("translucent"));
+	mkd_put(cfg, "blurStrength", mkd_integer(0));
+	mkd_put(cfg, "clock", mkd_boolean(0));
+
+	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
+	            id, cfg, BOOL, YES);
+	REQUIRE(host != nil, "Failed to allocate MKDPanelHost");
+
+	running_ptr = host_field(host, "running");
+	docked_ptr = host_field(host, "docked");
+	move_ptr = host_field(host, "move_measure");
+	presented_ptr = host_field(host, "poses_presented");
+	ticked_ptr = host_field(host, "floating_link_ticked");
+	anim = host_field(host, "floating_animation");
+	link_ptr = host_field(host, "floating_display_link");
+	topo_ptr = host_field(host, "space_topology");
+	wins_ptr = host_field(host, "windows");
+	scrs_ptr = host_field(host, "screens");
+	tg_ptr = host_field(host, "space_targets");
+	tcnt_ptr = host_field(host, "space_target_count");
+	rev_ptr = host_field(host, "panel_reveals");
+	rcnt_ptr = host_field(host, "panel_reveal_count");
+	bg = *(struct mkd_panel_bg **)host_field(host, "background");
+	REQUIRE(bg != NULL, "Host background missing");
+
+	targets = calloc(1, sizeof(*targets));
+	reveals = calloc(1, sizeof(*reveals));
+	REQUIRE(targets && reveals, "OOM");
+	targets[0] = (struct mkd_space_target){ screen, sf,   display,
+	                                        1001,   1001, 0 };
+	reveals[0] = 1.0;
+	w_desk = make_panel_window(
+		mkd_panel_bg_surface(cfg, screen, NO).window);
+	wins = *wins_ptr;
+	MV(wins, "removeAllObjects");
+	MV1(wins, "addObject:", id, w_desk);
+	scrs = mkd_arr();
+	mkd_add(scrs, screen);
+	mkd_assign(scrs_ptr, scrs);
+	mkd_assign(topo_ptr, make_topology(1001));
+	free(*tg_ptr);
+	*tg_ptr = targets;
+	*tcnt_ptr = 1;
+	free(*rev_ptr);
+	*rev_ptr = reveals;
+	*rcnt_ptr = 1;
+	*running_ptr = YES;
+
+	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 1, wins, NO, &err),
+	        "background update succeeded");
+	MV1(host, "adoptDesktop:", id, STR(desk_key));
+	MV(host, "layoutPanels");
+	pf = mkd_panel_bg_panel_frame(bg, 0);
+	REQUIRE(CGRectGetWidth(pf) < sf.size.width,
+	        "precondition: panel starts floating");
+
+	/* 1. Simulate a stalled CADisplayLink during a floating->docked
+	 * animation; the watchdog must invalidate it and settle to docked. */
+	stalled_dl_invalidated = 0;
+	stalled_dl_paused = YES;
+	dl = MID(MID((id)stalled_dl_class(), "alloc"), "init");
+	mkd_assign(link_ptr, dl);
+	CFRelease(dl);
+	*docked_ptr = YES;
+	*ticked_ptr = NO;
+	*anim = (struct mkd_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
+	*move_ptr = YES;
+	MV(host, "measure");
+	test_pump_app_for(0.32);
+	pf = mkd_panel_bg_panel_frame(bg, 0);
+	check_that(stalled_dl_invalidated >= 1 &&
+	                   fabs(CGRectGetWidth(pf) - sf.size.width) < 1e-6,
+	           "stalled display link is invalidated and docking settles "
+	           "to full docked width");
+
+	/* 2. A move_only measure with settled docked target but stale
+	 * presented floating pose must not skip layoutPanels. */
+	*docked_ptr = NO;
+	*anim = (struct mkd_panel_motion){ 1.0, 1.0, 0.0 };
+	MV(host, "layoutPanels");
+	pf = mkd_panel_bg_panel_frame(bg, 0);
+	REQUIRE(CGRectGetWidth(pf) < sf.size.width && *presented_ptr == YES,
+	        "precondition: floating pose presented");
+	*docked_ptr = YES;
+	*anim = (struct mkd_panel_motion){ 0.0, 0.0, 0.0 };
+	*move_ptr = YES;
+	MV(host, "measure");
+	pf = mkd_panel_bg_panel_frame(bg, 0);
+	check_that(fabs(CGRectGetWidth(pf) - sf.size.width) < 1e-6,
+	           "move_measure lays out panel when presented pose disagrees "
+	           "with settled docking target");
+
+	*running_ptr = NO;
+	if (*link_ptr) {
+		MV(*link_ptr, "invalidate");
+		mkd_assign(link_ptr, nil);
+	}
+	MV1(w_desk, "orderOut:", id, nil);
+	MV(w_desk, "close");
+	MV(wins, "removeAllObjects");
+	mkd_panel_bg_clear(bg);
+	CFRelease(host);
+}
+
 static void
 test_bottom_fullscreen_invariants(const char *root)
 {
@@ -918,6 +1098,7 @@ main(int argc, char **argv)
 	test_space_targets_equal_invariant();
 	test_space_reveal_default_error_reset();
 	test_panel_host_invariants(root);
+	test_stalled_docking_recovery(root);
 	test_bottom_fullscreen_invariants(root);
 	rc = check_finish("fullscreen-invariants");
 	objc_autoreleasePoolPop(pool);
