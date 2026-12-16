@@ -15,7 +15,7 @@ main(void)
 	    KERN_SUCCESS)
 		return 1;
 	snprintf(path, sizeof(path), "%s.ready",
-	    getenv("MAK4_INJECT_TEST_MARKER"));
+	    getenv("MKD_INJECT_TEST_MARKER"));
 	if (!(file = fopen(path, "w")) || fclose(file))
 		return 1;
 	CFRunLoopRun();
