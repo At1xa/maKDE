@@ -186,12 +186,6 @@ folder_watch_start(struct mkd_folder_watch *w, CFStringRef p,
 	__atomic_store_n(&w->stream, s, __ATOMIC_RELEASE);
 	return 1;
 }
-int
-mkd_folder_watch_start(struct mkd_folder_watch *w, CFStringRef p,
-                        FSEventStreamCallback cb)
-{
-	return folder_watch_start(w, p, cb, 0.3, 0, 0);
-}
 void
 mkd_folder_watch_stop(struct mkd_folder_watch *w, dispatch_group_t d)
 {
@@ -602,12 +596,20 @@ media_thumbnail(const char *file, int mx, int cov)
 	RV(fl || !d || !WIFEXITED(st) || WEXITSTATUS(st),
 	   (free(d), (CGImageRef)0));
 	d[len] = 0;
-	RV(sscanf((char *)d, "mkd-thumbnail %u %u\n%n", &w, &h, &hd) != 2 ||
-	           !hd || !w || !h || w > 16384 || h > 16384 ||
-	           len != (size_t)hd + (size_t)w * h * 4 ||
-	           !(pr = CGDataProviderCreateWithData(
-			     d, d + hd, (size_t)w * h * 4, free_media_buf)),
-	   (free(d), (CGImageRef)0));
+	{
+		unsigned char *nl = memchr(d, '\n', len < 64 ? len : 64);
+		char ch = 0;
+		hd = nl ? (int)(nl - d) + 1 : 0;
+		RV(!hd ||
+		           sscanf((char *)d, "mkd-thumbnail %u %u%c", &w, &h,
+		                  &ch) != 3 ||
+		           ch != '\n' || !w || !h || w > 16384 || h > 16384 ||
+		           len != (size_t)hd + (size_t)w * h * 4 ||
+		           !(pr = CGDataProviderCreateWithData(
+				     d, d + hd, (size_t)w * h * 4,
+				     free_media_buf)),
+		   (free(d), (CGImageRef)0));
+	}
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	im = cs ? CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, 0x2002u, pr, 0,
 	                        0, 0) :
