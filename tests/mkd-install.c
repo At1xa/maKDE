@@ -9,6 +9,22 @@ struct test_args {
 };
 
 static int
+test_run_fn(int (*fn)(void *), void *ctx, int quiet_stderr)
+{
+	pid_t pid = fork();
+	CHECK(pid >= 0);
+	if (!pid) {
+		if (quiet_stderr) {
+			int dn = open("/dev/null", O_WRONLY);
+			CHECK(dn >= 0 && dup2(dn, STDERR_FILENO) >= 0);
+			close(dn);
+		}
+		_exit(fn(ctx));
+	}
+	return test_wait_pid(pid);
+}
+
+static int
 call_install(void *arg)
 {
 	struct test_args *ta = arg;

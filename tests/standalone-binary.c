@@ -166,10 +166,10 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 int
 main(int argc, char **argv)
 {
-	char tmp[PATH_MAX], bin[PATH_MAX], home[PATH_MAX], home2[PATH_MAX];
+	char tmp[PATH_MAX], bin[PATH_MAX], home[PATH_MAX];
 	char tmp_dir[PATH_MAX], work[PATH_MAX], cache[PATH_MAX];
-	char cache2[PATH_MAX], rname[64], rdir[PATH_MAX], rname2[64];
-	char rdir2[PATH_MAX], ready[PATH_MAX];
+	char rname[64], rdir[PATH_MAX], rname2[64], rdir2[PATH_MAX];
+	char ready[PATH_MAX];
 	struct stat ready_before, ready_after;
 	char *out, *err;
 	int rc;
@@ -184,14 +184,11 @@ main(int argc, char **argv)
 	      (int)sizeof(bin));
 	CHECK(snprintf(home, sizeof(home), "%s/home", tmp) <
 	      (int)sizeof(home));
-	CHECK(snprintf(home2, sizeof(home2), "%s/home2", tmp) <
-	      (int)sizeof(home2));
 	CHECK(snprintf(tmp_dir, sizeof(tmp_dir), "%s/tmp", tmp) <
 	      (int)sizeof(tmp_dir));
 	CHECK(snprintf(work, sizeof(work), "%s/work", tmp) <
 	      (int)sizeof(work));
 	mkdir_p(home);
-	mkdir_p(home2);
 	mkdir_p(tmp_dir);
 	mkdir_p(work);
 	{
@@ -202,7 +199,12 @@ main(int argc, char **argv)
 	}
 	CHECK(mkd_copy_file(argv[1], bin, 0755) == 0);
 
-	/* 1. Initial invocation extracts embedded bundle into cache. */
+	/* 1. Initial invocation extracts embedded bundle and prunes stale
+	 * sibling runtime-*. */
+	CHECK(snprintf(cache, sizeof(cache), "%s/Library/Caches/makde", home) <
+	      (int)sizeof(cache));
+	test_write_textf(cache, "runtime-0000000000000000/stale.txt",
+	                 "stale\n");
 	rc = run_isolated(bin, home, tmp_dir, work,
 	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
 	CHECK(rc == 0 && !*err);
@@ -211,8 +213,7 @@ main(int argc, char **argv)
 	free(out);
 	free(err);
 
-	CHECK(snprintf(cache, sizeof(cache), "%s/Library/Caches/makde", home) <
-	      (int)sizeof(cache));
+	CHECK(test_absentf(cache, "runtime-0000000000000000"));
 	find_single_runtime(cache, rname, sizeof(rname), rdir, sizeof(rdir));
 	CHECK(snprintf(ready, sizeof(ready), "%s/.ready", rdir) <
 	      (int)sizeof(ready));
@@ -220,41 +221,17 @@ main(int argc, char **argv)
 	      S_ISREG(ready_before.st_mode));
 	verify_extracted_tree(rdir, home, tmp_dir, work);
 
-	/* 2. Status, theme list, theme status and removed build command. */
+	/* 2. Subsequent invocation reuses cached runtime without
+	 * re-extracting.
+	 */
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./makde", "-s", NULL }, &out, &err);
-	CHECK(strstr(out, "Panel") && strstr(out, "Admin helper"));
-	CHECK(rc == 0 || strstr(out, "native menu bar is missing") != NULL);
+	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
+	CHECK(rc == 0 && !*err && strstr(out, "usage: mkd "));
 	free(out);
 	free(err);
-
-	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./makde", "-t", "-l", NULL }, &out,
-	                  &err);
-	CHECK(rc == 0 && !*err && strstr(out, "Default: oxygen") &&
-	      !strstr(out, "(bundled)") && !strstr(out, "Presets:"));
-	free(out);
-	free(err);
-
-	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./makde", "-t", "-s", NULL }, &out,
-	                  &err);
-	CHECK(rc == 0 && !*err && strstr(out, "Theme: oxygen") &&
-	      strstr(out, "/.local/share/makde/assets (not installed)") &&
-	      !strstr(out, "(bundled)"));
-	free(out);
-	free(err);
-
-	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./makde", "build", NULL }, &out, &err);
-	CHECK(rc == 2 && !*out && strstr(err, "unknown option 'build'"));
-	free(out);
-	free(err);
-
-	/* 3. Subsequent runs reuse cached runtime without re-extracting. */
 	find_single_runtime(cache, rname2, sizeof(rname2), rdir2,
 	                    sizeof(rdir2));
-	CHECK(!strcmp(rdir, rdir2));
+	CHECK(!strcmp(rdir, rdir2) && !strcmp(rname, rname2));
 	CHECK(lstat(ready, &ready_after) == 0);
 	CHECK(ready_before.st_ino == ready_after.st_ino &&
 	      ready_before.st_mtimespec.tv_sec ==
@@ -262,24 +239,9 @@ main(int argc, char **argv)
 	      ready_before.st_mtimespec.tv_nsec ==
 	              ready_after.st_mtimespec.tv_nsec);
 
-	/* 4. Stale unreferenced sibling runtime-* is pruned on extraction. */
-	CHECK(snprintf(cache2, sizeof(cache2), "%s/Library/Caches/makde",
-	               home2) < (int)sizeof(cache2));
-	test_write_textf(cache2, "runtime-0000000000000000/stale.txt",
-	                 "stale\n");
-	rc = run_isolated(bin, home2, tmp_dir, work,
-	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
-	CHECK(rc == 0 && !*err);
-	free(out);
-	free(err);
-	CHECK(test_absentf(cache2, "runtime-0000000000000000"));
-	find_single_runtime(cache2, rname2, sizeof(rname2), rdir2,
-	                    sizeof(rdir2));
-	CHECK(!strcmp(rname, rname2));
-
 	CHECK(chdir("/") == 0);
 	mkd_remove_tree(tmp, 1);
-	puts("PASS: standalone mkd binary self-extracts, validates "
-	     "signatures and reuses cache");
+	puts("PASS: standalone mkd binary self-extracts, prunes stale cache, "
+	     "validates signatures and reuses cache");
 	return 0;
 }

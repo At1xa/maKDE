@@ -90,6 +90,209 @@ sources(void)
 	return count;
 }
 
+@interface ExtendedInputView : NSView
+@property unsigned moved, dragged, rightDown, rightUp, rightDragged;
+@property unsigned otherDown, otherUp, otherDragged;
+@property unsigned scrolls, keyDowns, keyUps, flagsChanges;
+@property NSInteger lastClicks, lastButton;
+@property NSEventModifierFlags lastFlags;
+@property double lastDeltaX, lastDeltaY;
+@property unsigned short lastKeyCode;
+@property(copy) NSString *lastChars;
+@end
+
+@implementation ExtendedInputView
+- (void)mouseMoved:(NSEvent *)e { self.moved++; self.lastFlags = e.modifierFlags; }
+- (void)mouseDragged:(NSEvent *)e { self.dragged++; self.lastFlags = e.modifierFlags; }
+- (void)rightMouseDown:(NSEvent *)e {
+	self.rightDown++; self.lastClicks = e.clickCount; self.lastFlags = e.modifierFlags;
+}
+- (void)rightMouseUp:(NSEvent *)e { (void)e; self.rightUp++; }
+- (void)rightMouseDragged:(NSEvent *)e { (void)e; self.rightDragged++; }
+- (void)otherMouseDown:(NSEvent *)e {
+	self.otherDown++; self.lastButton = e.buttonNumber;
+	self.lastClicks = e.clickCount; self.lastFlags = e.modifierFlags;
+}
+- (void)otherMouseUp:(NSEvent *)e { (void)e; self.otherUp++; }
+- (void)otherMouseDragged:(NSEvent *)e { (void)e; self.otherDragged++; }
+- (void)scrollWheel:(NSEvent *)e {
+	self.scrolls++; self.lastDeltaY = e.deltaY; self.lastDeltaX = e.deltaX;
+}
+- (void)keyDown:(NSEvent *)e {
+	self.keyDowns++; self.lastKeyCode = e.keyCode;
+	self.lastChars = e.characters; self.lastFlags = e.modifierFlags;
+}
+- (void)keyUp:(NSEvent *)e { self.keyUps++; self.lastKeyCode = e.keyCode; }
+- (void)flagsChanged:(NSEvent *)e {
+	self.flagsChanges++; self.lastKeyCode = e.keyCode; self.lastFlags = e.modifierFlags;
+}
+@end
+
+@interface MultiMenuControl : NSView
+@property unsigned shown;
+@end
+@implementation MultiMenuControl
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityMenuButtonRole; }
+- (NSString *)accessibilityLabel { return @"MenuControl"; }
+- (BOOL)isAccessibilityElement { return YES; }
+- (BOOL)accessibilityPerformShowMenu { self.shown++; return YES; }
+@end
+
+@interface MultiControlContainer : NSView
+@property unsigned aCount, bCount;
+@property(strong) MultiMenuControl *menuControl;
+@end
+@implementation MultiControlContainer
+- (instancetype)initWithFrame:(NSRect)frame
+{
+	NSButton *a, *b;
+
+	if ((self = [super initWithFrame:frame])) {
+		a = [NSButton buttonWithTitle:@"Alpha" target:self action:@selector(hitA:)];
+		a.frame = NSMakeRect(0, 0, 30, 22);
+		b = [NSButton buttonWithTitle:@"Beta" target:self action:@selector(hitB:)];
+		b.buttonType = NSButtonTypeSwitch;
+		b.frame = NSMakeRect(30, 0, 30, 22);
+		_menuControl = [[MultiMenuControl alloc] initWithFrame:NSMakeRect(60, 0, 30, 22)];
+		[self addSubview:a];
+		[self addSubview:b];
+		[self addSubview:_menuControl];
+	}
+	return self;
+}
+- (void)hitA:(id)sender { (void)sender; self.aCount++; }
+- (void)hitB:(id)sender { (void)sender; self.bCount++; }
+@end
+
+static void
+send_ext_packets(Call call_fn, uint64_t item_id, NSArray<NSString *> *packets,
+                 unsigned long optcmd)
+{
+	for (NSString *pkt in packets) {
+		NSString *msg = [NSString stringWithFormat:@"%llu %@",
+		    (unsigned long long)item_id,
+		    [pkt stringByReplacingOccurrencesOfString:@"{M}"
+		        withString:[NSString stringWithFormat:@"%lu", optcmd]]];
+		const char *reply = call_fn("remote-input", msg.UTF8String);
+		CHECK(reply && !strncmp(reply, "PASS:", 5));
+	}
+}
+
+static void
+check_extended_input(const char *dir, Call call_fn,
+                     NSDictionary *(*state_fn)(NSStatusItem *),
+                     NSDictionary *(*ax_fn)(NSView *, int))
+{
+	NSStatusItem *evitem, *multiitem;
+	ExtendedInputView *evview;
+	MultiControlContainer *multiview;
+	NSDictionary *evrec, *multirec, *axdesc;
+	uint64_t evid, multiid;
+	NSArray *controls;
+	NSString *layout, *msg;
+	const char *reply;
+	unsigned long optcmd = NSEventModifierFlagOption |
+	                       NSEventModifierFlagCommand;
+
+	reply = call_fn("set", dir);
+	CHECK(reply && !strncmp(reply, "PASS:", 5));
+	evitem = [NSStatusBar.systemStatusBar statusItemWithLength:40];
+	evview = [[ExtendedInputView alloc] initWithFrame:NSMakeRect(0, 0, 40, 22)];
+	multiitem = [NSStatusBar.systemStatusBar statusItemWithLength:90];
+	multiview = [[MultiControlContainer alloc] initWithFrame:NSMakeRect(0, 0, 90, 22)];
+	test_status_set_view(evitem, evview);
+	test_status_set_view(multiitem, multiview);
+	reply = call_fn("set", dir);
+	CHECK(reply && !strncmp(reply, "PASS:", 5));
+	evrec = state_fn(evitem);
+	multirec = state_fn(multiitem);
+	CHECK(evrec && multirec);
+	evid = [evrec[@"identity"] unsignedLongLongValue];
+	multiid = [multirec[@"identity"] unsignedLongLongValue];
+	CHECK(evid && multiid);
+	axdesc = ax_fn(multiview, 0);
+	controls = axdesc[@"axControls"];
+	CHECK(controls.count == 3);
+	reply = call_fn("remote-status-layout",
+	    [NSString stringWithFormat:@"%d 1000 800 48 1", getpid()].UTF8String);
+	CHECK(reply && !strncmp(reply, "PASS:", 5));
+	layout = test_json_str(@[
+		@{@"window": @(evid), @"frame": @"{{200, 800}, {40, 48}}",
+		  @"cell": @"{40, 48}", @"visible": @YES, @"scale": @2},
+		@{@"window": @(multiid), @"frame": @"{{260, 800}, {90, 48}}",
+		  @"cell": @"{90, 48}", @"visible": @YES, @"scale": @2}
+	]);
+	reply = call_fn("remote-layout", layout.UTF8String);
+	CHECK(reply && !strncmp(reply, "PASS:", 5));
+
+	for (NSString *packet in @[@"5x 20 24 1 0", @"5 nan 24 1 0",
+	    @"23 20 24 1 0", @"10 20 24 1 0 0 1 0 0 49 zz"]) {
+		msg = [NSString stringWithFormat:@"%llu %@",
+		    (unsigned long long)evid, packet];
+		reply = call_fn("remote-input", msg.UTF8String);
+		CHECK(reply && !strcmp(reply, "ERROR: malformed remote-input.\n"));
+	}
+	CHECK(!evview.moved && !evview.keyDowns && !evview.scrolls);
+	send_ext_packets(call_fn, evid, @[
+		@"5 20.0 24.0 1.0 0.0 0.0 1 0 {M} 0 -",
+		@"6 22.0 24.0 1.1 0.0 0.0 1 0 {M} 0 -",
+		@"3 20.0 24.0 1.2 0.0 0.0 2 1 {M} 0 -",
+		@"7 21.0 24.0 1.25 0.0 0.0 1 1 {M} 0 -",
+		@"4 21.0 24.0 1.3 0.0 0.0 2 1 {M} 0 -",
+		@"25 20.0 24.0 1.4 0.0 0.0 1 2 {M} 0 -",
+		@"27 21.0 24.0 1.45 0.0 0.0 1 2 {M} 0 -",
+		@"26 21.0 24.0 1.5 0.0 0.0 1 2 {M} 0 -",
+		@"22 20.0 24.0 1.6 3.500 -2.250 1 0 0 0 -",
+		@"10 20.0 24.0 1.7 0.0 0.0 1 0 {M} 12 71",
+		@"11 20.0 24.0 1.75 0.0 0.0 1 0 {M} 12 71",
+		@"12 20.0 24.0 1.8 0.0 0.0 1 0 {M} 55 -"
+	], optcmd);
+
+	CHECK(evview.moved == 1 && evview.dragged == 1);
+	CHECK(evview.rightDown == 1 && evview.rightUp == 1 && evview.rightDragged == 1);
+	CHECK(evview.otherDown == 1 && evview.otherUp == 1 &&
+	    evview.otherDragged == 1 && evview.lastClicks == 1);
+	CHECK(evview.scrolls == 1 && evview.lastDeltaY > 3.0 && evview.lastDeltaX < -2.0);
+	CHECK(evview.keyDowns == 1 && evview.keyUps == 1 && [evview.lastChars isEqual:@"q"]);
+	CHECK(evview.flagsChanges == 1 && evview.lastKeyCode == 55 &&
+	    (evview.lastFlags & optcmd) == optcmd);
+
+	for (NSDictionary *ctrl in controls) {
+		NSString *cmd = [NSString stringWithFormat:@"%llu %@",
+		    (unsigned long long)multiid, ctrl[@"id"]];
+		reply = call_fn("remote-ax", cmd.UTF8String);
+		CHECK(reply && !strncmp(reply, "PASS:", 5));
+	}
+	CHECK(multiview.aCount == 1 && multiview.bCount == 1 &&
+	    multiview.menuControl.shown == 1);
+
+	send_ext_packets(call_fn, multiid, @[
+		@"10 10.0 24.0 2.0 0.0 0.0 1 0 0 48 09",
+		@"10 10.0 24.0 2.1 0.0 0.0 1 0 0 49 20",
+		@"10 10.0 24.0 2.2 0.0 0.0 1 0 0 48 09",
+		@"10 10.0 24.0 2.3 0.0 0.0 1 0 0 36 0d",
+		@"10 10.0 24.0 2.4 0.0 0.0 1 0 0 124 -",
+		@"10 10.0 24.0 2.5 0.0 0.0 1 0 0 49 20"
+	], 0);
+	CHECK(multiview.aCount == 2 && multiview.bCount == 2 &&
+	    multiview.menuControl.shown == 2);
+
+	[(NSButton *)multiview.subviews[1] setEnabled:NO];
+	send_ext_packets(call_fn, multiid, @[
+		@"10 10.0 24.0 2.6 0.0 0.0 1 0 {M} 48 09",
+		@"10 10.0 24.0 2.7 0.0 0.0 1 0 0 49 20",
+		@"10 10.0 24.0 2.8 0.0 0.0 1 0 0 123 -",
+		@"10 10.0 24.0 2.9 0.0 0.0 1 0 0 36 0d"
+	], NSEventModifierFlagShift);
+	CHECK(multiview.aCount == 3 && multiview.bCount == 2 &&
+	    multiview.menuControl.shown == 3);
+
+	reply = call_fn("restore", "");
+	CHECK(reply && !strncmp(reply, "PASS:", 5));
+	[NSStatusBar.systemStatusBar removeStatusItem:evitem];
+	[NSStatusBar.systemStatusBar removeStatusItem:multiitem];
+}
+
 int
 main(int argc, char **argv)
 {
@@ -207,9 +410,10 @@ main(int argc, char **argv)
 		CHECK(group.window == native && group.superview == parent);
 		[NSStatusBar.systemStatusBar removeStatusItem:item];
 		[host close];
+		check_extended_input(dir, call, state, metadata);
 		CHECK(mkd_status_pixels_close(receiver) == KERN_SUCCESS);
 		test_rmtree(dir);
-		puts("PASS: runtime multi-control actions, disabled/stale rejection, "
+		puts("PASS: runtime multi-control AX, extended input, disabled/stale rejection, "
 		    "zero status backings and original model restoration");
 	}
 	return 0;

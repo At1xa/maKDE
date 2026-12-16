@@ -151,21 +151,21 @@ check_ffmpeg_fixtures(const char *tmp)
 	check_section("Media helper (mkd-thumbnail) on ffmpeg-made fixtures");
 	CHECK(make_ffmpeg_fixture(
 		tmp, "clip.webm",
-		"-f lavfi -i testsrc2=size=640x360:rate=25:duration=2 -c:v "
-		"libvpx-vp9",
+		"-f lavfi -i testsrc2=size=160x90:rate=5:duration=0.4 -c:v "
+		"libvpx-vp9 -deadline realtime -cpu-used 8",
 		webm, sizeof(webm)));
 	CHECK(make_ffmpeg_fixture(
 		tmp, "art.png",
 		"-f lavfi -i testsrc2=size=300x300 -frames:v 1", art,
 		sizeof(art)));
 	snprintf(args, sizeof(args),
-	         "-f lavfi -i sine=duration=1 -i '%s' -map 0 -map 1 -c:a "
+	         "-f lavfi -i sine=duration=0.2 -i '%s' -map 0 -map 1 -c:a "
 	         "libopus -c:v png -disposition:v attached_pic",
 	         art);
 	CHECK(make_ffmpeg_fixture(tmp, "cover.mka", args, cover,
 	                          sizeof(cover)));
 	CHECK(make_ffmpeg_fixture(tmp, "bare.opus",
-	                          "-f lavfi -i sine=duration=1 -c:a libopus",
+	                          "-f lavfi -i sine=duration=0.2 -c:a libopus",
 	                          bare, sizeof(bare)));
 	snprintf(junk, sizeof(junk), "%s/junk.mkv", tmp);
 	junk_data = malloc(4096);
@@ -386,7 +386,11 @@ check_folder_watch_exclusions(void)
 	                   &kCFTypeArrayCallBacks);
 	CHECK(ex != NULL);
 	started = folder_watch_start(&w, root_s, test_watch_cb, 0.05, 0, ex);
-	check_that(started, "folder_watch_start starts with exclusion array");
+	check_that(started && mkd_folder_watch_active(&w) &&
+	                   folder_watch_start(&w, root_s, test_watch_cb, 0.05,
+	                                      0, ex),
+	           "folder_watch_start starts idempotently with exclusion "
+	           "array");
 	if (started) {
 		test_write_text(excl_file, "excluded\n");
 		test_write_text(seen_file, "visible\n");
@@ -396,8 +400,18 @@ check_folder_watch_exclusions(void)
 		FSEventStreamFlushSync(w.stream);
 		dg = dispatch_group_create();
 		mkd_folder_watch_stop(&w, dg);
+		mkd_folder_watch_stop(&w, NULL);
 		dispatch_group_wait(dg, DISPATCH_TIME_FOREVER);
 		dispatch_release(dg);
+		check_that(!mkd_folder_watch_active(&w),
+		           "mkd_folder_watch_stop clears active state");
+		__atomic_store_n(&watch_saw_seen, 0, __ATOMIC_RELEASE);
+		test_write_text(seen_file, "after-stop\n");
+		usleep(120000);
+		check_that(__atomic_load_n(&watch_saw_seen,
+		                           __ATOMIC_ACQUIRE) == 0,
+		           "stopped folder watch delivers no further events");
+		__atomic_store_n(&watch_saw_seen, 1, __ATOMIC_RELEASE);
 	}
 	mkd_rel((id)ex), mkd_rel((id)excl_s), mkd_rel((id)root_s);
 	dispatch_release(watch_sem), watch_sem = NULL;
@@ -419,17 +433,11 @@ test_bag_imp(id s, SEL c, id d)
 static void
 check_bag_class_tracking(void)
 {
-	size_t len = 0;
-	char *src;
 	Class base, bag, c1, c2;
 	id set;
 	int i, ok_mig = 1, ok_rst = 1;
 
-	check_section("Bag class tracking without objc_copyClassList");
-	src = test_read_alloc("src/finder/preview.c", &len);
-	check_that(src && !strstr(src, "objc_copyClassList"),
-	           "src/finder/preview.c never calls objc_copyClassList");
-	free(src);
+	check_section("Bag class tracking");
 
 	base = objc_getClass("NSObject");
 	bag = objc_allocateClassPair(base, "MKDTestBagBase", 0);

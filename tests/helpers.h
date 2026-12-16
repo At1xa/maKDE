@@ -236,21 +236,19 @@ test_symlink_tools(const char *binary, const char *root,
 		free(p);
 	}
 }
-static inline void test_silence_fd(int fd) {
-	int devnull = open("/dev/null", O_WRONLY);
-	TEST_H_ASSERT_(devnull >= 0 && dup2(devnull, fd) >= 0); close(devnull);
-}
-static inline int test_wait_pid(pid_t pid) {
+static inline int
+test_wait_pid(pid_t pid)
+{
 	int status;
-	while (waitpid(pid, &status, 0) < 0) TEST_H_ASSERT_(errno == EINTR);
-	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+	while (waitpid(pid, &status, 0) < 0)
+		TEST_H_ASSERT_(errno == EINTR);
+	return WIFEXITED(status) ? WEXITSTATUS(status) :
+	                           128 + WTERMSIG(status);
 }
-static inline int test_run_fn(int (*fn)(void *), void *ctx, int quiet_stderr) {
-	pid_t pid = fork(); TEST_H_ASSERT_(pid >= 0);
-	if (!pid) { if (quiet_stderr) test_silence_fd(STDERR_FILENO); _exit(fn(ctx)); }
-	return test_wait_pid(pid);
-}
-static inline void test_expect_tracef(const char *trace_path, int want, const char *file, int line, const char *fmt, ...) {
+static inline void
+test_expect_tracef(const char *trace_path, int want, const char *file,
+                   int line, const char *fmt, ...)
+{
 	va_list ap; char *needle, *text;
 	va_start(ap, fmt); needle = test_vaprintf(fmt, ap); va_end(ap);
 	text = test_read_alloc(trace_path, NULL);
@@ -282,38 +280,18 @@ static inline mach_port_t test_mach_alloc_recv(int make_send) {
 		TEST_H_ASSERT_(mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) == KERN_SUCCESS);
 	return port;
 }
-static inline void test_mach_set_qlimit(mach_port_t port, mach_port_msgcount_t qlimit) {
+static inline void
+test_mach_set_qlimit(mach_port_t port, mach_port_msgcount_t qlimit)
+{
 	mach_port_limits_t limits = { .mpl_qlimit = qlimit };
-	TEST_H_ASSERT_(mach_port_set_attributes(mach_task_self(), port, MACH_PORT_LIMITS_INFO,
-	    (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT) == KERN_SUCCESS);
-}
-static inline kern_return_t test_mach_rpc(mach_port_t service, const void *req,
-    mach_msg_size_t req_size, void *rep, mach_msg_size_t rep_cap, mach_msg_timeout_t timeout_ms) {
-	mach_port_t reply = test_mach_alloc_recv(0);
-	mach_msg_header_t *hdr = (mach_msg_header_t *)rep;
-	kern_return_t kr;
-	TEST_H_ASSERT_(rep_cap >= req_size);
-	if (req != rep) memcpy(rep, req, req_size);
-	hdr->msgh_bits = (hdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) |
-	    MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-	hdr->msgh_remote_port = service; hdr->msgh_local_port = reply; hdr->msgh_size = req_size;
-	kr = mach_msg(hdr, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-	    req_size, rep_cap, reply, timeout_ms, MACH_PORT_NULL);
-	mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
-	return kr;
+	TEST_H_ASSERT_(mach_port_set_attributes(
+			       mach_task_self(), port, MACH_PORT_LIMITS_INFO,
+			       (mach_port_info_t)&limits,
+			       MACH_PORT_LIMITS_INFO_COUNT) == KERN_SUCCESS);
 }
 #endif
 
 #if defined(TEST_FOUNDATION) || defined(TEST_APPKIT)
-static inline void test_drain_mark_(void *ctx) { *(int *)ctx = 1; }
-static inline int test_drain_main_queue(double timeout_s) {
-	int drained = 0;
-	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
-	dispatch_async_f(dispatch_get_main_queue(), &drained, test_drain_mark_);
-	while (!drained && CFAbsoluteTimeGetCurrent() < deadline)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
-	return drained;
-}
 #ifdef TEST_APPKIT
 static inline int test_server_has_window(long number) {
 	CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
@@ -353,19 +331,24 @@ static inline NSString *test_mkdtemp_ns(void) {
 static inline int
 test_pump_runloop_until(BOOL (^done)(void), double timeout_s)
 {
-	NSDate *deadline;
+	CFAbsoluteTime deadline;
 
 	if (!done) {
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false);
 		return 1;
 	}
-	deadline = [NSDate dateWithTimeIntervalSinceNow:timeout_s];
-	while (deadline.timeIntervalSinceNow > 0) {
+	deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	while (CFAbsoluteTimeGetCurrent() < deadline) {
 		if (done())
 			return 1;
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
 	}
 	return done();
+}
+static inline void
+test_pump_runloop_for(double seconds)
+{
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
 }
 
 #ifdef TEST_APPKIT
@@ -415,9 +398,14 @@ static inline NSView *test_status_get_view(NSStatusItem *item) {
 }
 #endif
 #else
-static inline int test_pump_runloop_until(int (*done)(void *), void *ctx, double timeout_s) {
+static inline int
+test_pump_runloop_until(int (*done)(void *), void *ctx, double timeout_s)
+{
 	CFAbsoluteTime deadline;
-	if (!done) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false); return 1; }
+	if (!done) {
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false);
+		return 1;
+	}
 	deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
 	while (CFAbsoluteTimeGetCurrent() < deadline) {
 		if (done(ctx))
@@ -425,6 +413,11 @@ static inline int test_pump_runloop_until(int (*done)(void *), void *ctx, double
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
 	}
 	return done(ctx);
+}
+static inline void
+test_pump_runloop_for(double seconds)
+{
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
 }
 
 #ifdef TEST_APPKIT

@@ -908,6 +908,67 @@ check_minimize_target(void)
 	CFRelease(host);
 }
 
+static void
+test_background_detach_and_dispose(void)
+{
+	static const char *const names[4] = { "material", "shadow", "rim",
+	                                      "capture" };
+	id parent = MID(CLS("CALayer"), "layer"), rep, root, rdel, rm, cd;
+	id layers[5];
+	unsigned i;
+
+	for (i = 0; i < 5; i++) {
+		layers[i] = MID(CLS("CALayer"), "layer");
+		MV1(layers[i], "setHidden:", BOOL, (BOOL)(i % 2));
+		MV1(parent, "addSublayer:", id, layers[i]);
+	}
+	for (i = 0; i < 5; i++) {
+		mkd_background_detach(i, (void *)layers[i]);
+		mkd_background_detach(i, (void *)layers[i]);
+	}
+	CHECK(!mkd_count(MID(parent, "sublayers")) &&
+	      mkd_background_detached());
+	mkd_background_restore();
+	CHECK(mkd_count(MID(parent, "sublayers")) == 5);
+	for (i = 0; i < 5; i++)
+		CHECK(mkd_at(MID(parent, "sublayers"), i) == layers[i] &&
+		      MSG(BOOL, layers[i], "isHidden") == (BOOL)(i % 2));
+	mkd_background_detach(0, (void *)layers[0]);
+	rep = MID(CLS("CALayer"), "layer");
+	MV2(parent, "insertSublayer:atIndex:", id, rep, unsigned, 0);
+	mkd_background_detach(0, (void *)rep);
+	mkd_background_restore();
+	CHECK(mkd_at(MID(parent, "sublayers"), 0) == rep &&
+	      !MID(layers[0], "superlayer"));
+	mkd_background_restore();
+
+	root = MID(CLS("CALayer"), "layer");
+	rdel = MID(CLS("NSObject"), "new");
+	rm = MID(CLS("CALayer"), "layer");
+	cd = MID(CLS("NSObject"), "new");
+	MV1(root, "setFrame:", CGRect, CGRectMake(0, 0, 320, 48));
+	MV1(root, "setDelegate:", id, rdel);
+	MV1(root, "setMask:", id, rm);
+	CHECK(!mkd_background_sublayers_empty((void *)root));
+	for (i = 0; i < 4; i++) {
+		id c = MID(CLS("CALayer"), "layer");
+		id n = MID(CLS("CALayer"), "layer");
+		id m = MID(CLS("CALayer"), "layer");
+		MV1(c, "setName:", id, STR(names[i]));
+		MV1(c, "setDelegate:", id, cd);
+		MV1(c, "setMask:", id, m);
+		MV1(c, "addSublayer:", id, n);
+		MV1(root, "addSublayer:", id, c);
+	}
+	CHECK(mkd_count(MID(root, "sublayers")) == 4);
+	mkd_background_dispose_sublayers((void *)root);
+	MV(CLS("CATransaction"), "flush");
+	CHECK(mkd_background_sublayers_empty((void *)root) &&
+	      MID(root, "delegate") == rdel && !MID(root, "mask"));
+	MV(cd, "release");
+	MV(rdel, "release");
+}
+
 int
 main(void)
 {
@@ -1012,6 +1073,7 @@ main(void)
 	CHECK(p_calls == 3 && ready_to_unload() &&
 	      !munmap(tramp, vm_page_size));
 	check_minimize_target();
+	test_background_detach_and_dispose();
 	objc_autoreleasePoolPop(pool);
 	puts("PASS: Dock floor production retired, native layers disposed, "
 	     "geometry preserved and clean restore rebuilt stock glass");

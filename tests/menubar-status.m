@@ -719,16 +719,6 @@ static void testBottomPopups(BOOL livePopups) {
 			    "bottom NSPopover anchor window did not extend to pedge at status+2 level");
 			[popover close];
 		}
-
-		{
-			CGRect out_b; CGPoint out_p;
-			popup_backdrop_extend(CGRectMake(0, 0, 300, 300), CGPointMake(150, 150), CGPointMake(0.5, 0.5), 30.0, 1, &out_b, &out_p);
-			require(fabs(out_b.size.height - 330.0) < 0.01 && fabs(out_p.y - 165.0) < 0.01,
-			    "popup_backdrop_extend Y-up geometry mismatch");
-			require(fabs(popup_top_pad_target(1, 33.5) - 182.0) < 0.01 && fabs(popup_top_pad_target(0, 1.0) - 32.0) < 0.01 &&
-			    fabs(popup_top_pad_target(1, 200.0) - 200.0) < 0.01,
-			    "popup_top_pad_target mismatch");
-		}
 		[modWin3 orderOut:nil];
 		require(!modWin3.visible, "ModuleWindow orderOut did not hide");
 		pumpUntil("popup-state fallback open/close notifications", ^BOOL { return popOpens >= 1 && popCloses >= 1; });
@@ -817,55 +807,6 @@ static void testTrackingOnly(void) {
 	testBottomPopups(NO);
 }
 
-static void testSceneOnly(void) {
-	Class sceneWindow = objc_getClass("AppKit.NSHostedViewSceneWindow");
-	struct StatusFixture fix;
-	NSWindow *(^makeScene)(NSString *, BOOL), *scenes[6], *late = nil, *thirdParty = nil;
-	SceneProbeView *lateView = nil;
-	static const char *ids[] = {"com.apple.menuextra.clock", "com.apple.menuextra.wifi", "com.apple.menuextra.focus"};
-	size_t i;
-	unsigned long beforeLayouts;
-	require(sceneWindow != nil, "AppKit.NSHostedViewSceneWindow missing");
-	setupFixture(&fix, 0, 1);
-	makeScene = ^NSWindow *(NSString *identifier, BOOL show) {
-		NSWindow *w = [[sceneWindow alloc] initWithContentRect:NSMakeRect(-2000, -2000, 24, 24)
-		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-		SceneProbeView *v = [[SceneProbeView alloc] initWithFrame:NSMakeRect(0, 0, 24, 24)];
-		w.releasedWhenClosed = NO; v.sceneIdentifier = identifier; [w.contentView addSubview:v];
-		if (show) [w orderFrontRegardless];
-		return w;
-	};
-	for (i = 0; i < 3; i++) {
-		scenes[i * 2] = makeScene(@(ids[i]), YES);
-		scenes[i * 2 + 1] = makeScene(@(ids[i]), NO);
-	}
-	thirdParty = makeScene(@"com.example.thirdparty.scene", YES);
-	[thirdParty.contentView setWantsLayer:YES];
-	late = makeScene(nil, YES); lateView = late.contentView.subviews.firstObject;
-	@try {
-		require(strncmp(invoke("set", fix.directory.UTF8String), "ERROR", 5) &&
-		    counter("retiredClocks") == 1 && counter("raster") == 1, "scene status set/counters failed");
-		for (i = 0; i < 6; i++) require(!scenes[i].visible, "scene replica stayed visible");
-		require(late.visible, "unresolved scene retired early");
-		lateView.sceneIdentifier = @"com.apple.menuextra.bluetooth";
-		pumpUntil("late-resolved scene retirement", ^BOOL { return !late.visible; });
-		test_pump_app_for(0.05);
-		beforeLayouts = counter("layouts");
-		test_pump_app_for(1.15);
-		require(counter("layouts") == beforeLayouts, "scenetimer polled resolved scenes while idle");
-		[scenes[0] orderFrontRegardless]; [scenes[0] orderFront:nil]; [scenes[4] orderFrontRegardless];
-		require(!scenes[0].visible && !scenes[4].visible, "retired scene replica ordered back in while active");
-		invoke("restore", "");
-		require(scenes[0].visible && scenes[2].visible && scenes[4].visible && late.visible &&
-		    !scenes[1].visible && !scenes[3].visible && !scenes[5].visible, "scene replica restore visibility mismatch");
-	} @finally {
-		for (i = 0; i < TEST_LEN(scenes); i++) [scenes[i] close];
-		if (thirdParty) [thirdParty close];
-		[late close]; cleanupFixture(&fix);
-	}
-	puts("PASS: scene replicas and clock retired and restored cleanly");
-}
-
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		setvbuf(stdout, NULL, _IONBF, 0);
@@ -877,7 +818,6 @@ int main(int argc, char **argv) {
 			else if (!strcmp(argv[2], "--windowless-tray-only")) testWindowlessTrayOnly();
 			else if (!strcmp(argv[2], "--tracking-only")) testTrackingOnly();
 			else if (!strcmp(argv[2], "--bottom-popups-live")) testBottomPopups(YES);
-			else if (!strcmp(argv[2], "--scene-only")) testSceneOnly();
 			else return 2;
 			return 0;
 		} @catch (NSException *ex) {

@@ -648,6 +648,20 @@ stalled_dl_class(void)
 	return cls;
 }
 
+struct stalled_dl_wait {
+	struct mkd_panel_bg *bg;
+	double width;
+};
+
+static int
+stalled_dl_done(void *ctx)
+{
+	struct stalled_dl_wait *w = ctx;
+	return stalled_dl_invalidated >= 1 &&
+	       fabs(CGRectGetWidth(mkd_panel_bg_panel_frame(w->bg, 0)) -
+	            w->width) < 1e-6;
+}
+
 static void
 test_stalled_docking_recovery(const char *root)
 {
@@ -751,7 +765,10 @@ test_stalled_docking_recovery(const char *root)
 	*anim = (struct mkd_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
 	*move_ptr = YES;
 	MV(host, "measure");
-	test_pump_app_for(0.32);
+	{
+		struct stalled_dl_wait sw = { bg, sf.size.width };
+		test_pump_app_until(stalled_dl_done, &sw, 1.0);
+	}
 	pf = mkd_panel_bg_panel_frame(bg, 0);
 	check_that(stalled_dl_invalidated >= 1 &&
 	                   fabs(CGRectGetWidth(pf) - sf.size.width) < 1e-6,

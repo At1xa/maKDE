@@ -156,6 +156,60 @@ check(int flipped, double scale)
 	mkd_status_canvas_clear(&canvas);
 }
 
+static IOSurfaceRef
+canvas_frame(struct MkdStatusCanvas *canvas, size_t width, double red,
+             IOSurfaceRef current)
+{
+	CGContextRef context = mkd_status_canvas_begin(canvas, width, 8);
+
+	CHECK(context);
+	CGContextSetRGBFillColor(context, red, 0, 0, 1);
+	CGContextFillRect(context, CGRectMake(0, 0, width, 8));
+	return mkd_status_canvas_finish(canvas, current);
+}
+
+static unsigned
+canvas_pixel(IOSurfaceRef surface)
+{
+	unsigned value;
+
+	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == 0);
+	value = *(unsigned *)IOSurfaceGetBaseAddress(surface);
+	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == 0);
+	return value;
+}
+
+static void
+check_canvas_recycle(void)
+{
+	struct MkdStatusCanvas canvas = { 0 };
+	IOSurfaceRef first, second, same, third, fourth, small;
+
+	first = canvas_frame(&canvas, 16, 1, NULL);
+	CHECK(first);
+	same = canvas_frame(&canvas, 16, 1, first);
+	CHECK(same == first);
+	CFRelease(same);
+	second = canvas_frame(&canvas, 16, .5, first);
+	CHECK(second && second != first &&
+	      canvas_pixel(first) != canvas_pixel(second));
+	mkd_status_canvas_recycle(&canvas, first);
+	third = canvas_frame(&canvas, 16, .25, second);
+	CHECK(third == first && canvas_pixel(third) != canvas_pixel(second));
+	small = canvas_frame(&canvas, 8, 1, NULL);
+	CHECK(small);
+	mkd_status_canvas_recycle(&canvas, small);
+	fourth = canvas_frame(&canvas, 16, .75, third);
+	CHECK(fourth && fourth != small && fourth != third &&
+	      fourth != second && !canvas.spare);
+	CFRelease(fourth);
+	CFRelease(small);
+	CFRelease(third);
+	CFRelease(second);
+	CFRelease(first);
+	mkd_status_canvas_clear(&canvas);
+}
+
 int
 main(void)
 {
@@ -168,11 +222,12 @@ main(void)
 			check(cases[i].flipped, cases[i].scale);
 		check_layer();
 		check_appearance();
+		check_canvas_recycle();
 		CHECK(mkd_status_scene_builtin("com.apple.menuextra.clock") &&
 		    !mkd_status_scene_applet("com.apple.menuextra.clock") &&
 		    !mkd_status_scene_builtin("org.example.TrayItem") &&
 		    !strcmp(mkd_status_scene_applet("com.apple.menuextra.now-playing"), "nowplaying"));
 	}
-	puts("PASS: bitmap child capture, orientation, transparency and exceptions");
+	puts("PASS: bitmap child capture, canvas reuse, orientation, transparency and exceptions");
 	return 0;
 }

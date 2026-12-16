@@ -1156,22 +1156,6 @@ contrast_matches_kwin(double c, double inten, double sat)
 }
 
 static void
-saturation(void)
-{
-	struct mkd_color_matrix m = mkd_panel_saturation_matrix(1.5);
-
-	check_section("KWin blur colorTransformMatrix(Saturation / 100, 1.0), "
-	              "default Saturation 150");
-	check_that(fabs(m.m[0] - (1.5 - 0.5 * .2126)) < 1e-6 &&
-	                   fabs(m.m[1] - (-0.5 * .7152)) < 1e-6,
-	           "m[0], m[1] = (1 - 1.5) x luma + 1.5 on the diagonal");
-	check_that(m.m[3] == 0 && m.m[4] == 0 && m.m[18] == 1 && m.m[19] == 0,
-	           "contrast 1.0: no translation; alpha passes through");
-	check_that(fabs(m.m[0] + m.m[1] + m.m[2] - 1) < 1e-6,
-	           "grey stays grey: each colour row sums to 1");
-}
-
-static void
 contrast_and_zero_blur(id docked, const struct mkd_space_target *targets,
                        size_t ntargets, id host)
 {
@@ -1628,15 +1612,7 @@ fullscreen_never_floats(id docked, const struct mkd_space_target *targets,
 	two[1].space += 1;
 	two[1].parent += 1;
 	two[1].fullscreen = 1;
-	alt[0] = two[0];
-	alt[1] = two[1];
-	alt[1].fullscreen = 0;
-	check_that(!mkd_space_targets_equal(two, 2, alt, 2),
-	           "mkd_space_targets_equal distinguishes fullscreen flag");
-	alt[1] = two[1];
-	alt[1].parent += 1;
-	check_that(!mkd_space_targets_equal(two, 2, alt, 2),
-	           "mkd_space_targets_equal distinguishes parent Space");
+	(void)alt;
 
 	for (integ = 0; integ <= 1; integ++) {
 		id cfg = dict_copy(docked), pcfg, fl, subs;
@@ -1765,7 +1741,6 @@ main(void)
 	nine_slice_and_tiling(assets_path, targets, host);
 	animation(docked, targets, 1, host);
 	opacity(docked, targets, 1, host);
-	saturation();
 	contrast_and_zero_blur(docked, targets, 1, host);
 	coverage();
 

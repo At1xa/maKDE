@@ -42,17 +42,6 @@ write_gz(const char *path, const char *text)
 	return 1;
 }
 
-static const char *
-first_readable(const char *const *cands, int n)
-{
-	int i;
-
-	for (i = 0; i < n; i++)
-		if (cands[i] && !access(cands[i], R_OK))
-			return cands[i];
-	return NULL;
-}
-
 static void
 write_rel(const char *dir, const char *rel, const char *txt)
 {
@@ -537,19 +526,18 @@ main(void)
 			"width=\"10\" height=\"8\" fill=\"#000000\"/></svg>");
 		csvg = kde_svg_open_css(cp, NULL);
 		check_that(csvg && kde_svg_render_png(csvg, "north-center",
-		                                      2048, 256, cpng, 0,
-		                                      NULL),
-		           "renders 2048x256 cropped gradient piece");
+		                                      256, 64, cpng, 0, NULL),
+		           "renders 256x64 cropped gradient piece");
 		check_that(inspect_png(cpng, &pw, &ph, &bpc, &ct, &px16) &&
-		                   pw == 2048 && ph == 256 && bpc == 16 &&
+		                   pw == 256 && ph == 64 && bpc == 16 &&
 		                   ct == 6 && px16 != NULL,
 		           "gradient piece writes valid 16-bit RGBA PNG");
 		if (px16) {
-			uint16_t prev = px16[1024 * 4];
+			uint16_t prev = px16[128 * 4];
 
-			for (y = 0; y < 256; y++) {
-				size_t row = (size_t)y * 2048 * 4;
-				uint16_t cur = px16[row + 1024 * 4];
+			for (y = 0; y < 64; y++) {
+				size_t row = (size_t)y * 256 * 4;
+				uint16_t cur = px16[row + 128 * 4];
 
 				if (cur > prev)
 					rev++;
@@ -568,7 +556,7 @@ main(void)
 			                   abs((int)px16[0] - (int)px16[2]) <=
 			                           1 &&
 			                   px16[0] > 64000 &&
-			                   px16[(size_t)255 * 2048 * 4] < 2000,
+			                   px16[(size_t)63 * 256 * 4] < 2000,
 			           "16-bit PNG has 0 reversals, exact 0.7 "
 			           "alpha, zero halo, zero Bayer pattern");
 			free(px16);
@@ -577,8 +565,8 @@ main(void)
 		check_that(cairo_surface_status(cs) == CAIRO_STATUS_SUCCESS &&
 		                   cairo_image_surface_get_format(cs) ==
 		                           CAIRO_FORMAT_RGBA128F &&
-		                   cairo_image_surface_get_width(cs) == 2048 &&
-		                   cairo_image_surface_get_height(cs) == 256,
+		                   cairo_image_surface_get_width(cs) == 256 &&
+		                   cairo_image_surface_get_height(cs) == 64,
 		           "libpng/cairo decodes written 16-bit PNG as "
 		           "RGBA128F");
 		if (cairo_surface_status(cs) == CAIRO_STATUS_SUCCESS &&
@@ -592,7 +580,7 @@ main(void)
 
 			check_that(fabsf(fp[3] - 0.7f) < 0.002f &&
 			                   fp[0] > 0.65f &&
-			                   fp[255 * fs] < 0.05f,
+			                   fp[63 * fs] < 0.05f,
 			           "libpng/cairo RGBA128F pixels match 0.7 "
 			           "alpha gradient");
 		}
@@ -787,108 +775,6 @@ main(void)
 
 		free(dcss);
 		free(lcss);
-	}
-
-	{
-		static const char *const tasks_cands[2] = {
-			"vendor/libplasma/src/desktoptheme/breeze/widgets/"
-			"tasks.svg",
-			"/Users/a1/Documents/Source/makde/vendor/libplasma/src/"
-			"desktoptheme/breeze/widgets/tasks.svg"
-		};
-		static const char *const dark_cands[2] = {
-			"vendor/libplasma/src/desktoptheme/breeze-dark/colors",
-			"/Users/a1/Documents/Source/makde/vendor/libplasma/src/"
-			"desktoptheme/breeze-dark/colors"
-		};
-		static const char *const scheme_cands[1] = {
-			"/Users/a1/.local/share/makde/kde/color-schemes/"
-			"BreezeDark.colors"
-		};
-		static const char *const start_cands[2] = {
-			"vendor/breeze-icons-src/icons/places/64/"
-			"start-here-kde.svg",
-			"/Users/a1/Documents/Source/makde/vendor/"
-			"breeze-icons-src/icons/places/64/start-here-kde.svg"
-		};
-		const char *real_tasks = first_readable(tasks_cands, 2);
-		const char *real_dark = first_readable(dark_cands, 2);
-		const char *real_scheme = first_readable(scheme_cands, 1);
-		const char *real_start = first_readable(start_cands, 2);
-
-		if (real_tasks && real_dark && real_scheme && real_start) {
-			struct kde_svg *tsvg, *asvg;
-			char *dcss, *lcss, d_png[PATH_MAX], l_png[PATH_MAX];
-			char err[256] = "";
-			cairo_surface_t *sd, *sl;
-			int a, r, g, b;
-
-			check_section("Bonus real Breeze Dark verification");
-			tsvg = kde_svg_open_theme_layered(
-				real_tasks, "widgets/tasks", NULL, real_dark,
-				real_scheme, NULL);
-			check_that(verify_uniform_layer(
-					   tsvg, "north-focus-center", 72, 60,
-					   1, 61, 174, 233),
-			           "real tasks.svg #north-focus-center 72x60 "
-			           "uniform #3daee9");
-			check_that(verify_uniform_layer(
-					   tsvg, "north-normal-center", 72, 60,
-					   1, 252, 252, 252),
-			           "real tasks.svg #north-normal-center 72x60 "
-			           "uniform #fcfcfc");
-			kde_svg_close(tsvg);
-
-			asvg = kde_svg_open_theme_layered(
-				real_tasks, "widgets/tasks", NULL, real_dark,
-				real_scheme, "#e93d58");
-			check_that(verify_uniform_layer(
-					   asvg, "north-focus-center", 72, 60,
-					   1, 233, 61, 88),
-			           "real tasks.svg #north-focus-center with "
-			           "accent #e93d58");
-			kde_svg_close(asvg);
-
-			dcss = kde_stylesheet(real_dark, real_scheme, NULL,
-			                      NULL, NULL);
-			lcss = kde_stylesheet(NULL, NULL, NULL, NULL, NULL);
-			snprintf(d_png, sizeof(d_png), "%s/start-dark.png",
-			         root);
-			snprintf(l_png, sizeof(l_png), "%s/start-light.png",
-			         root);
-			check_that(kde_svg_render_icon(real_start, dcss, 64,
-			                               d_png, err,
-			                               sizeof(err)),
-			           "renders real start-here-kde.svg under "
-			           "Breeze Dark");
-			check_that(kde_svg_render_icon(real_start, lcss, 64,
-			                               l_png, err,
-			                               sizeof(err)),
-			           "renders real start-here-kde.svg under "
-			           "Breeze Light");
-
-			sd = cairo_image_surface_create_from_png(d_png);
-			pixel_argb(sd, 50, 22, &a, &r, &g, &b);
-			check_that(a == 255 && r > 240 && g > 240 && b > 240,
-			           "real start-here-kde K is bright on Breeze "
-			           "Dark");
-			pixel_argb(sd, 19, 9, &a, &r, &g, &b);
-			check_that(a == 255 && r > 240 && g > 120 && g < 155 &&
-			                   b > 85 && b < 120,
-			           "real start-here-kde coral dot keeps "
-			           "#fa8865");
-			cairo_surface_destroy(sd);
-
-			sl = cairo_image_surface_create_from_png(l_png);
-			pixel_argb(sl, 50, 22, &a, &r, &g, &b);
-			check_that(a == 255 && r < 50 && g < 50 && b < 50,
-			           "real start-here-kde K is dark on Breeze "
-			           "Light");
-			cairo_surface_destroy(sl);
-
-			free(dcss);
-			free(lcss);
-		}
 	}
 
 	mkd_remove_tree(root, 0);

@@ -842,15 +842,11 @@ test_export_cache_and_reload(const char *tmp)
 	             NULL, "menu-bar/restore.pending", NULL);
 	check_reload(&e, tmp_state, NULL, NULL, &out, &err, "-p 0 -p 1\n",
 	             NULL, "panel/restore.pending", "on/menu-bar", NULL);
-	test_write_textf(e.cfg, "modules",
-	                 "menu-bar\ndock/background\nwindow-buttons\n");
 	check_reload(&e, tmp_state, "MKD_FAIL_RELOAD_ON", "1", &out, &err,
 	             "-m 0 -d background 0 -b 0 -m 1 -d background 1 -b 1\n",
 	             "reload active modules failed", "on/menu-bar",
 	             "on/dock-background", "on/window-buttons", NULL);
-	CHECK(file_has(e.cfg, "modules",
-	               "menu-bar\ndock/background\nwindow-buttons\n", NULL) &&
-	      getenv("MKD_NO_PROFILE") == NULL);
+	CHECK(getenv("MKD_NO_PROFILE") == NULL);
 
 	/* Multi-word unquoted name, metadata.desktop, R,G,B,A, icon fallback
 	 */

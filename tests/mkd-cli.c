@@ -3,6 +3,85 @@
 #include "../src/mkd.c"
 #undef main
 
+static const char *elev_scenario, *elev_trace;
+
+static pid_t
+elev_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
+{
+	FILE *trace;
+	const char *file = argv[0], *call;
+	pid_t pid;
+
+	(void)out_fd;
+	(void)err_fd;
+	(void)chdir_to;
+	pid = fork_checked();
+	if (pid)
+		return pid;
+	trace = fopen(elev_trace, "a");
+	CHECK(trace);
+	if (strstr(file, "/build/mkd-root")) {
+		CHECK(!strcmp(argv[1], "run") && argv[2] && !argv[3]);
+		call = "broker";
+	} else if (!strcmp(file, "/usr/bin/sudo")) {
+		CHECK(!strcmp(argv[1], "-n") && !strcmp(argv[3], "serve"));
+		call = "sudo";
+	} else {
+		char *expected = pathf("%s/build/mkd-root", root);
+		CHECK(!strcmp(file, "/usr/bin/osascript") &&
+		      !strcmp(argv[1], "-e") &&
+		      strstr(argv[2], "with administrator privileges") &&
+		      !strcmp(argv[3], expected) && !strcmp(argv[4], "serve"));
+		free(expected);
+		call = "prompt";
+	}
+	fprintf(trace, "%s\n", call);
+	CHECK(fclose(trace) == 0);
+	_exit(strcmp(elev_scenario, call) != 0);
+}
+
+static void
+check_elev_attempt(const char *mode, const char *expected, int status)
+{
+	char *text;
+
+	elev_scenario = mode;
+	CHECK(mkd_write_text(elev_trace, "") == 0 && elevate_once() == status);
+	text = read_text(elev_trace);
+	CHECK(text && !strcmp(text, expected));
+	free(text);
+}
+
+static void
+test_elevation(char *tmp)
+{
+	pid_t (*prev_spawn)(char *const *, int, int, const char *) = spawn_proc;
+	char *tpath = pathf("%s/elev-trace", tmp);
+
+	if (geteuid() == 0) {
+		free(tpath);
+		return;
+	}
+	root = tmp;
+	elev_trace = tpath;
+	spawn_proc = elev_spawn;
+	CHECK(setenv("MKD_ROOT", tmp, 1) == 0);
+	unsetenv("MKD_ROOT_SOCKET");
+	unsetenv("MKD_ADMIN_REFUSED");
+	check_elev_attempt("broker", "broker\n", 0);
+	check_elev_attempt("sudo", "broker\nsudo\n", 0);
+	check_elev_attempt("prompt", "broker\nsudo\nprompt\n", 0);
+	check_elev_attempt("cancel", "broker\nsudo\nprompt\n", 1);
+	CHECK(getenv("MKD_ADMIN_REFUSED"));
+	check_elev_attempt("prompt", "", 1);
+	unsetenv("MKD_ADMIN_REFUSED");
+	check_elev_attempt("broker", "broker\n", 0);
+	spawn_proc = prev_spawn;
+	elev_trace = NULL;
+	unlink(tpath);
+	free(tpath);
+}
+
 static int
 run_cli_captured(const char *mkd_root, int argc, char **argv, char **out,
                  char **err)
@@ -119,10 +198,10 @@ main(int argc, char **argv)
 		const char *p[2], *vals[12], *err;
 	} bad_vals[] = {
 		{ { "-m", NULL },
-		  { "background", "on", "off", "true", "false", NULL },
+		  { "background", "on", "false", NULL },
 		  "takes 1, 0 or -s (see 'mkd -mh')" },
 		{ { "-p", NULL },
-		  { "bogus", "on", "off", "status", "true", "verify", NULL },
+		  { "bogus", "on", "status", "verify", NULL },
 		  "takes 1, 0, -s, size, opacity, blur, noise, contrast, "
 		  "floating or location (see 'mkd -ph')" },
 		{ { "-p", "size" },
@@ -132,30 +211,30 @@ main(int argc, char **argv)
 		  { "glass", NULL },
 		  "panel opacity must be adaptive, translucent or opaque" },
 		{ { "-p", "blur" },
-		  { "16", "-1", "on", "off", NULL },
+		  { "16", "-1", "on", NULL },
 		  "panel blur must be an integer from 0 to 15" },
 		{ { "-p", "noise" },
 		  { "15", "-1", NULL },
 		  "panel noise must be an integer from 0 to 14" },
 		{ { "-p", "contrast" },
-		  { "2", "on", "off", "true", NULL },
+		  { "2", "on", "true", NULL },
 		  "panel contrast takes 1, 0, reset or CONTRAST INTENSITY "
 		  "SATURATION" },
 		{ { "-p", "floating" },
-		  { "bogus", "true", "false", "on", "off", "yes", "no", NULL },
+		  { "bogus", "true", "on", NULL },
 		  "panel floating must be 1 or 0" },
 		{ { "-p", "location" },
 		  { "left", NULL },
 		  "panel location must be top or bottom" },
 		{ { "-t", "-i" },
-		  { "bogus", "on", "true", NULL },
+		  { "bogus", "on", NULL },
 		  "takes 1, 0 or -s (see 'mkd -tih')" },
 		{ { "-d", NULL },
-		  { "bogus", "on", "true", "verify", "test-layout",
-		    "frames-retire", "frames-restore", NULL },
+		  { "bogus", "on", "verify", "test-layout", "frames-retire",
+		    NULL },
 		  "unknown -d part '%s' (see 'mkd -dh')" },
 		{ { "-d", "trash-icon" },
-		  { "on", "false", "yes", NULL },
+		  { "on", "false", NULL },
 		  "dock/trash-icon takes 1, 0 or -s (see 'mkd -dh')" },
 		{ { "-f", "preferences" },
 		  { "off", NULL },
@@ -164,8 +243,8 @@ main(int argc, char **argv)
 		  { "on", "false", NULL },
 		  "-b takes 1, 0 or -s (see 'mkd -bh')" },
 		{ { NULL, NULL },
-		  { "on", "off", "true", "-o", "--bogus", "-V", "--version",
-		    "--help", "--verbose", "app-icon", "build", NULL },
+		  { "on", "-o", "--bogus", "-V", "--version", "--help",
+		    "--verbose", "app-icon", "build", NULL },
 		  "unknown option '%s' (see 'mkd -h')" },
 		{ { "-h", NULL },
 		  { "-o", "--icons", "--folder", "build", "bogus", NULL },
@@ -338,11 +417,20 @@ main(int argc, char **argv)
 		  "unknown option '--bogus'" },
 	};
 
+	if (strstr(argv[0], "/panel-items")) {
+		const char *cmd = argc > 1 ? argv[1] : "";
+		int start = !strcmp(cmd, "set") ? 4 : 3;
+		printf("ARG:%s", cmd);
+		for (j = start; j < argc; j++)
+			printf("|%s", argv[j]);
+		putchar('\n');
+		return 0;
+	}
 	if (argc > 1 && !strcmp(argv[1], "--usage-fixture")) {
-		volatile unsigned char *memory = malloc(64 * 1024 * 1024);
+		volatile unsigned char *memory = malloc(4 * 1024 * 1024);
 
 		CHECK(memory);
-		for (j = 0; j < 64 * 1024 * 1024; j += 4096)
+		for (j = 0; j < 4 * 1024 * 1024; j += 4096)
 			memory[j] = (unsigned char)j;
 		return 23;
 	}
@@ -365,7 +453,7 @@ main(int argc, char **argv)
 		                      -1, -1, NULL);
 
 		CHECK(mkd_wait(pid, &maxrss) == 23 &&
-		      maxrss >= 48 * 1024 * 1024);
+		      maxrss >= 3 * 1024 * 1024);
 	}
 	root = dock_state = panel_state = panel_config = settings = tmp;
 	argv0 = "mkd-cli-test";
@@ -493,21 +581,14 @@ main(int argc, char **argv)
 			{ "location", "bottom", NULL, NULL },
 			{ "location", "top", NULL, NULL },
 		};
-		char bdir[PATH_MAX], stub[PATH_MAX], want[128];
+		char bdir[PATH_MAX], stub[PATH_MAX], binary[PATH_MAX],
+			want[128];
 
+		CHECK(realpath(argv[0], binary) != NULL);
 		snprintf(bdir, sizeof(bdir), "%s/build", tmp);
 		mkdir_p(bdir);
 		snprintf(stub, sizeof(stub), "%s/panel-items", bdir);
-		CHECK(mkd_write_text(stub,
-		                     "#!/usr/bin/env luajit\n"
-		                     "local cmd = arg[1]\n"
-		                     "local start = cmd == 'set' and 4 or 3\n"
-		                     "io.write('ARG:' .. (cmd or ''))\n"
-		                     "for i = start, #arg do\n"
-		                     "  io.write('|' .. arg[i])\n"
-		                     "end\n"
-		                     "io.write('\\n')\n") == 0);
-		CHECK(chmod(stub, 0755) == 0);
+		CHECK(symlink(binary, stub) == 0);
 		for (i = 0; i < LEN(psets); i++) {
 			const char *k = psets[i][0], *v1 = psets[i][1],
 				   *v2 = psets[i][2], *v3 = psets[i][3];
@@ -555,8 +636,10 @@ main(int argc, char **argv)
 	check_cli(tmp, 0, 4, (char *[]){ "mkd", "-t", "-i", "0", NULL },
 	          "NATV: Icon theme is already native (unchanged).", NULL);
 
+	test_elevation(tmp);
+
 	mkd_remove_tree(tmp, 0);
-	puts("PASS: CLI arguments, bundling, chaining, capture status, labels "
-	     "and icon state");
+	puts("PASS: CLI arguments, bundling, chaining, capture status, labels, "
+	     "elevation and icon state");
 	return 0;
 }

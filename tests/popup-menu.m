@@ -204,15 +204,6 @@ mapping(void)
 		pt = mkd_popup_menu_location(head, CGRectGetMinX(scr) + 20, CGRectGetMinY(scr) + 48, 0);
 		CHECK(fabs(pt.y - (CGRectGetMaxY(scr) - pad)) < 1e-6);
 	}
-	{
-		CGRect scr = CGRectMake(0, 0, 1440, 900);
-		CGRect bslot = CGRectMake(1200, 8, 32, 32);
-		struct PopupMargin m = {20, 20, 75.5, 20};
-		CGPoint pt = popup_place(bslot, 44, scr, CGSizeMake(360, 400), m, 8);
-		CHECK(fabs(pt.y - (44 + 8 + 400 - 75.5)) < 1e-6);
-		pt = popup_place(bslot, 44, scr, CGSizeMake(360, 1200), m, 8);
-		CHECK(fabs(pt.y - (900 - 8 + 20)) < 1e-6);
-	}
 	[NSNotificationCenter.defaultCenter removeObserver:will];
 	[NSNotificationCenter.defaultCenter removeObserver:did];
 }

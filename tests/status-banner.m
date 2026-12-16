@@ -24,6 +24,15 @@ typedef const char *(*Call)(const char *, const char *);
 @implementation MockBannerController
 @end
 
+static void test_drain_mark_(void *ctx) { *(int *)ctx = 1; }
+static int test_drain_main_queue(double timeout_s) {
+	int drained = 0;
+	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	dispatch_async_f(dispatch_get_main_queue(), &drained, test_drain_mark_);
+	while (!drained && CFAbsoluteTimeGetCurrent() < deadline)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+	return drained;
+}
 static void require(int ok, const char *msg) {
 	if (!ok) @throw [NSException exceptionWithName:@"StatusBannerTest" reason:@(msg) userInfo:nil];
 }

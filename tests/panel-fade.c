@@ -42,14 +42,11 @@ static void sample(CFRunLoopTimerRef timer, void *context) {
 	if (finished) CFRunLoopStop(CFRunLoopGetMain());
 }
 
-int main(int argc, char **argv) {
+int main(void) {
 	char text[512];
 	CFRunLoopTimerRef timer;
 	CFAbsoluteTime end;
 	int ready = 0;
-	(void)argv;
-	if (argc != 2)
-		return 2;
 	end = CFAbsoluteTimeGetCurrent() + 2.0;
 	for (;;) {
 		if (status(text, sizeof(text)) &&

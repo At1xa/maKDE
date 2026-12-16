@@ -4,7 +4,7 @@ The panel system tray draws macOS status items and Control Center icons in a
 KDE grid next to the clock, keeping clicks and popups working.
 Run **mkd -v -p -s** to inspect retired status windows and
 **make test-suite** (including `tests/tray-grid.c` and
-`tests/tray-expander.c`) to check tray layout.
+`tests/tray-applets.c`) to check tray layout.
 
 ## Component ownership
 
@@ -154,8 +154,8 @@ uses the same activation bridge.
 pixels and supplies raster input offsets.
 Flipped layer-backed views are normalized before publication.
 
-- **make test-tray-applets**, **make test-tray-expander**: Check tray applet icons,
-  placement rects and `arrow-down` / `arrow-up` expander orientation in-process.
+- **make test-tray-applets**: Checks tray applet icons, highlight gamma,
+  keyboard, sound and now-playing applets, placement rects and `arrow-down` and `arrow-up` expander orientation in-process.
 - **make test-status-drawing** (under `test-live`): Checks windowless tray
   rendering, input and bottom-panel popup placement (`--bottom-popups-live`).
 - **make test-status-tracking** (under `test-suite`): Checks tracked release

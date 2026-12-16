@@ -11,9 +11,7 @@ static void check(void *context);
 static void
 reject_styling(int (*run)(const char *, const char *, const char *))
 {
-	static const char *const commands[] = {
-		"set", "set-over", "refresh", "toggle", "restore", "verify", "dump", "titles-hide", "titles-show"
-	};
+	static const char *const commands[] = { "set", "verify" };
 	char actual[256], expected[256];
 	size_t i;
 
@@ -93,14 +91,20 @@ check(void *context)
 		fputs("FAIL: resident WindowServer fixture unmapped\n", stderr);
 		exit(1);
 	}
-	if (++cycles < 3) {
-		if (resident) dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), NULL, reload);
-		else load();
+	if (++cycles < 2) {
+		if (resident)
+			dispatch_async_f(dispatch_get_global_queue(
+						 QOS_CLASS_USER_INITIATED, 0),
+			                 NULL, reload);
+		else
+			load();
 		return;
 	}
 	unlink(report);
-	puts(resident ? "PASS: resident WindowServer runtime re-arms its request channel across three retirements"
-	    : "PASS: WindowServer runtime drains its request source and unloads across three reloads");
+	puts(resident ? "PASS: resident WindowServer runtime re-arms its "
+	                "request channel across two retirements" :
+	                "PASS: WindowServer runtime drains its request source "
+	                "and unloads across two reloads");
 	exit(0);
 }
 

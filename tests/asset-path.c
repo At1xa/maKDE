@@ -163,11 +163,10 @@ static void
 test_kde_search_and_settings(const char *tmp)
 {
 	char home[PATH_MAX], xdg[PATH_MAX], data[PATH_MAX], inst[PATH_MAX];
-	char inst_root[PATH_MAX], out[PATH_MAX], path[PATH_MAX],
-		want[PATH_MAX];
-	char dir[1024];
+	char inst_root[PATH_MAX], dir[1024], want[PATH_MAX];
+	const char *exp[8];
+	char e0[PATH_MAX], e2[PATH_MAX], e3[PATH_MAX], e7[PATH_MAX];
 	size_t idx;
-	int rc;
 
 	snprintf(home, sizeof(home), "%s/kde-home", tmp);
 	snprintf(xdg, sizeof(xdg), "%s/kde-xdg", tmp);
@@ -183,14 +182,27 @@ test_kde_search_and_settings(const char *tmp)
 	CHECK(setenv("MKD_DATA_DIR", data, 1) == 0);
 	CHECK(setenv("MKD_ROOT", inst_root, 1) == 0);
 
-	for (idx = 0; (rc = mkd_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
-	     idx++)
-		CHECK(rc == 1);
-	CHECK(idx == 8);
+	snprintf(e0, sizeof(e0), "%s/kde", data);
+	snprintf(e2, sizeof(e2), "%s/makde/kde", xdg);
+	snprintf(e3, sizeof(e3), "%s/makde", xdg);
+	snprintf(e7, sizeof(e7), "%s/share/makde", inst);
+	exp[0] = e0;
+	exp[1] = data;
+	exp[2] = e2;
+	exp[3] = e3;
+	exp[4] = xdg;
+	exp[5] = "/opt/homebrew/share";
+	exp[6] = "/usr/local/share";
+	exp[7] = e7;
+	for (idx = 0; idx < 8; idx++) {
+		CHECK(mkd_kde_search_dir(idx, dir, sizeof(dir)) == 1);
+		CHECK(!strcmp(dir, exp[idx]));
+	}
 	CHECK(mkd_kde_search_dir(8, dir, sizeof(dir)) == -1);
-	(void)path;
-	(void)want;
-	(void)out;
+	unsetenv("XDG_DATA_HOME");
+	snprintf(want, sizeof(want), "%s/.local/share/makde/kde", home);
+	CHECK(mkd_kde_search_dir(2, dir, sizeof(dir)) == 1 &&
+	      !strcmp(dir, want));
 }
 
 static void
@@ -232,12 +244,9 @@ test_config_dir_resolution(const char *tmp)
 int
 main(void)
 {
-	const char *env_tmp = getenv("TMPDIR");
 	char tmp[PATH_MAX];
 
-	snprintf(tmp, sizeof(tmp), "%s/mkd-asset-path-XXXXXX",
-	         env_tmp && *env_tmp ? env_tmp : "/private/tmp");
-	CHECK(mkdtemp(tmp) != NULL);
+	test_mkdtemp(tmp, sizeof(tmp), "mkd-asset-path");
 
 	test_legacy_paths();
 	test_asset_dir_resolution(tmp);

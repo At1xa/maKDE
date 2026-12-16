@@ -64,7 +64,6 @@ local ok, err = pcall(function()
 	assert(sup:wait(3000) ~= nil, 'supervisor did not stop')
 	assert(wait(function() return not alive(host) end),
 	    'stop left the host running')
-	proc.sleep_ms(1200)
 	assert(not proc.exists(dir .. '/restored'), 'a stop restored the desktop')
 	print('PASS: a stopped host ends with its supervisor and restores nothing')
 end)

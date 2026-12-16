@@ -33,6 +33,31 @@ static mach_port_t active_first = MACH_PORT_NULL;
 static mach_port_t active_first_death = MACH_PORT_NULL;
 static mach_port_t active_ref = MACH_PORT_NULL;
 
+static kern_return_t
+test_mach_rpc(mach_port_t service, const void *req, mach_msg_size_t req_size,
+              void *rep, mach_msg_size_t rep_cap,
+              mach_msg_timeout_t timeout_ms)
+{
+	mach_port_t reply = test_mach_alloc_recv(0);
+	mach_msg_header_t *hdr = (mach_msg_header_t *)rep;
+	kern_return_t kr;
+
+	CHECK(rep_cap >= req_size);
+	if (req != rep)
+		memcpy(rep, req, req_size);
+	hdr->msgh_bits = (hdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) |
+	                 MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+	                                MACH_MSG_TYPE_MAKE_SEND_ONCE);
+	hdr->msgh_remote_port = service;
+	hdr->msgh_local_port = reply;
+	hdr->msgh_size = req_size;
+	kr = mach_msg(hdr, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+	              req_size, rep_cap, reply, timeout_ms, MACH_PORT_NULL);
+	mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE,
+	                   -1);
+	return kr;
+}
+
 static void
 destroy_port(mach_port_t *port)
 {

@@ -1,32 +1,24 @@
-package.path = 'tests/?.lua;' .. package.path
-local ffi, proc = require('ffi'), require('proc')
-ffi.cdef[[char *mkdtemp(char *); char *getcwd(char *, size_t); int setenv(const char *, const char *, int);]]
-local path = ffi.new('char[64]', '/private/tmp/mkd-inject-test.XXXXXX')
-assert(ffi.C.mkdtemp(path) ~= nil)
-local directory = ffi.string(path)
-local cwd = ffi.new('char[4096]')
-assert(ffi.C.getcwd(cwd, ffi.sizeof(cwd)) ~= nil)
-local root = ffi.string(cwd)
+local ffi = require('ffi')
+local dir = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/') or '.'
+local proc = dofile(dir .. '/../scripts/proc.lua')
+ffi.cdef[[int setenv(const char *, const char *, int);]]
+local directory = proc.mkdtemp('/private/tmp/mkd-inject-test')
+local root = proc.getcwd()
 local marker = directory .. '/marker'
 local child
 local function run(args, expected)
  local want = expected or 0
- local code = proc.run(args)
- assert(code == want, table.concat(args, ' ') .. ': exit ' .. code .. ' (expected ' .. want .. ')')
+ local r = proc.run(args)
+ assert(r.code == want, table.concat(args, ' ') .. ': exit ' .. tostring(r.code) .. ' (expected ' .. want .. ')')
 end
-local function put(path, text)
- local file = assert(io.open(path, 'w')); assert(file:write(text)); assert(file:close())
-end
-local function read(path)
- local file = io.open(path)
- if not file then return nil end
- local text = file:read('*a'); file:close(); return text
+local function alive(h)
+ return proc.kill(h.pid, 0)
 end
 local function untilReady(ready)
  local deadline = os.time() + 5
  while not ready() do
   assert(os.time() < deadline, 'fixture readiness timed out')
-  proc.sleep(.001)
+  proc.sleep_ms(1)
  end
 end
 local function test()
@@ -34,51 +26,51 @@ local function test()
  assert(ffi.C.setenv('MKD_BUILT', '1', 1) == 0)
  assert(ffi.C.setenv('MKD_INJECT_TEST_MARKER', marker, 1) == 0)
  child = proc.spawn({'./build/inject-smoke-target'})
- untilReady(function() return read(marker .. '.ready') end)
+ local pid = tostring(child.pid)
+ untilReady(function() return proc.read_file(marker .. '.ready') end)
  local library = root .. '/build/inject-smoke-runtime.dylib'
- run({'./build/mkd-inject', child, library})
- assert(read(marker) == 'loaded\n' and not read(marker .. '.teardown'))
- assert(proc.alive(child))
- run({'./build/mkd-inject', child, library})
- assert(proc.alive(child))
- run({'./build/inject-smoke-loader', child, library})
- run({'./build/inject-smoke-loader', child, library, '--offer'})
+ run({'./build/mkd-inject', pid, library})
+ assert(proc.read_file(marker) == 'loaded\n' and not proc.read_file(marker .. '.teardown'))
+ assert(alive(child))
+ run({'./build/mkd-inject', pid, library})
+ assert(alive(child))
+ run({'./build/inject-smoke-loader', pid, library})
+ run({'./build/inject-smoke-loader', pid, library, '--offer'})
  -- The timeout loader derives the late-effect marker from this private image path.
  local private = directory .. '/runtime.dylib'
  run({'cp', library, private})
- run({'./build/inject-smoke-loader', child, private, '--offer-timeout'})
- assert(proc.alive(child))
- local args = {'./build/mkd-inject', child}
+ run({'./build/inject-smoke-loader', pid, private, '--offer-timeout'})
+ assert(alive(child))
+ local args = {'./build/mkd-inject', pid}
  for i = 1, 64 do args[#args + 1] = library end
- run(args); assert(proc.alive(child))
+ run(args); assert(alive(child))
  run({'cp', library, directory .. '/second.dylib'})
- run({'./build/mkd-inject', child, library, directory .. '/second.dylib'})
- put(directory .. '/invalid.dylib', 'not a Mach-O library\n')
- run({'./build/mkd-inject', child, directory .. '/invalid.dylib'}, 1)
- assert(proc.alive(child))
+ run({'./build/mkd-inject', pid, library, directory .. '/second.dylib'})
+ proc.write_file(directory .. '/invalid.dylib', 'not a Mach-O library\n')
+ run({'./build/mkd-inject', pid, directory .. '/invalid.dylib'}, 1)
+ assert(alive(child))
  run({'./build/mkd-inject'}, 2)
  run({'./build/mkd-inject', 'invalid', library}, 2)
- run({'./build/mkd-inject', child, 'relative.dylib'}, 2)
- local state = directory .. '/state'
- local dylib = root .. '/build/dock-background.dylib'
- run({'./build/mkd-runtime', root, state, 'load', '--pid', child, '--dylib', dylib, 'native-test', '0'})
- local code, port = proc.capture({'./build/mkd-runtime', root, state, 'loaded', 'native-test', child})
- assert(code == 0); port = assert(port:match('(%S+)'))
- run({'./build/dock-call', port, 'ping'})
- run({'./build/mkd-runtime', root, state, 'load', '--pid', child, '--dylib', dylib, 'native-test', '0'})
- assert(proc.alive(child))
+ run({'./build/mkd-inject', pid, 'relative.dylib'}, 2)
+ local port_stem = 'native-test-' .. pid
+ local staged = directory .. '/' .. port_stem .. '.dylib'
+ run({'cp', root .. '/build/dock-background.dylib', staged})
+ run({'./build/mkd-inject', pid, staged})
+ run({'./build/dock-call', 'org.makde.' .. port_stem, 'ping'})
+ run({'./build/mkd-inject', pid, staged})
+ assert(alive(child))
  run({'cp', 'build/menubar.dylib', directory .. '/menu.dylib'})
- run({'./build/mkd-inject', child, directory .. '/menu.dylib'})
- put(directory .. '/menu.request.tmp', 'test-1\nverify\n' .. directory .. '/menu-report\n')
+ run({'./build/mkd-inject', pid, directory .. '/menu.dylib'})
+ proc.write_file(directory .. '/menu.request.tmp', 'test-1\nverify\n' .. directory .. '/menu-report\n')
  assert(os.rename(directory .. '/menu.request.tmp', directory .. '/menu.request'))
- untilReady(function() return read(directory .. '/menu-report') end)
- assert(read(directory .. '/menu-report.ack') ~= nil)
- assert(read(directory .. '/menu-report') == 'ERROR: Unknown command: verify\n')
- assert(proc.alive(child))
- run({'./build/inject-smoke-loader', child, library, '--offer-exit'})
+ untilReady(function() return proc.read_file(directory .. '/menu-report') end)
+ assert(proc.read_file(directory .. '/menu-report.ack') ~= nil)
+ assert(proc.read_file(directory .. '/menu-report') == 'ERROR: Unknown command: verify\n')
+ assert(alive(child))
+ run({'./build/inject-smoke-loader', pid, library, '--offer-exit'})
  print('PASS: native injection, offered rights, timeout/exit cleanup, runtime port, loader and file channel')
 end
 local ok, err = xpcall(test, debug.traceback)
-if child then proc.signal(child, 15); proc.wait(child) end
-proc.run({'rm', '-rf', directory})
+if child then child:terminate(15); child:wait(); child:close() end
+proc.rm_rf(directory)
 assert(ok, err)

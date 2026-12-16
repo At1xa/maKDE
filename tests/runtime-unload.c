@@ -217,11 +217,13 @@ main(int argc, char **argv)
 		CHECK(request(path, argv[3], ""));
 	} else if (!strcmp(argv[2], "port")) {
 		CHECK(request(path, "set", argument) &&
-		      request(path, argv[3], "") &&
-		      request(path, "set", argument));
-		test_pump_runloop_until(NULL, NULL, 1.01);
-		CHECK(mapped(path) && request(path, "verify", "") &&
 		      request(path, argv[3], ""));
+		if (!resident) {
+			CHECK(request(path, "set", argument));
+			test_pump_runloop_until(NULL, NULL, 1.01);
+			CHECK(mapped(path) && request(path, "verify", "") &&
+			      request(path, argv[3], ""));
+		}
 	} else {
 		Call call = (Call)dlsym(image, argv[2]);
 
@@ -229,12 +231,14 @@ main(int argc, char **argv)
 		if (statusItem)
 			CHECK(strstr(call("verify", ""), "hosted=1,") != NULL);
 		draw(close_btn);
-		CHECK(!strncmp(call(argv[3], ""), "PASS", 4) &&
-		      !strncmp(call("set", argument), "PASS", 4));
-		test_pump_runloop_until(NULL, NULL, 1.01);
-		CHECK(mapped(path) &&
-		      !strncmp(call("verify", ""), "PASS", 4) &&
-		      !strncmp(call(argv[3], ""), "PASS", 4));
+		CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
+		if (!resident) {
+			CHECK(!strncmp(call("set", argument), "PASS", 4));
+			test_pump_runloop_until(NULL, NULL, 1.01);
+			CHECK(mapped(path) &&
+			      !strncmp(call("verify", ""), "PASS", 4) &&
+			      !strncmp(call(argv[3], ""), "PASS", 4));
+		}
 	}
 	dlclose(image);
 	if (resident) {
@@ -268,7 +272,6 @@ main(int argc, char **argv)
 			}
 			CHECK(dlclose(image) == 0);
 		}
-		test_pump_runloop_until(NULL, NULL, 1.2);
 		if (statusItem) {
 			id btn = MSG(id, statusItem, "button");
 

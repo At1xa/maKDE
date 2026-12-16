@@ -60,47 +60,6 @@ mock_proc_path(pid_t pid, char *buf, size_t cap)
 	return mkd_proc_path(pid, buf, cap);
 }
 
-static int
-run_rt_fn_captured(const char *root, const char *state, int argc, char **argv,
-                   char **out, char **err)
-{
-	int p_out[2] = { -1, -1 }, p_err[2] = { -1, -1 };
-	pid_t pid;
-
-	CHECK(pipe(p_out) == 0 && pipe(p_err) == 0);
-	fflush(NULL);
-	pid = fork();
-	CHECK(pid >= 0);
-	if (!pid) {
-		int rc;
-
-		close(p_out[0]);
-		close(p_err[0]);
-		CHECK(dup2(p_out[1], STDOUT_FILENO) >= 0);
-		CHECK(dup2(p_err[1], STDERR_FILENO) >= 0);
-		close(p_out[1]);
-		close(p_err[1]);
-		if (root)
-			CHECK(setenv("MKD_ROOT", root, 1) == 0);
-		else
-			unsetenv("MKD_ROOT");
-		if (state)
-			CHECK(setenv("MKD_STATE_DIR", state, 1) == 0);
-		else
-			unsetenv("MKD_STATE_DIR");
-		rc = mkd_rt_cli(argc, argv);
-		fflush(NULL);
-		_exit(rc);
-	}
-	close(p_out[1]);
-	close(p_err[1]);
-	*out = read_descriptor(p_out[0], 1);
-	*err = read_descriptor(p_err[0], 1);
-	close(p_out[0]);
-	close(p_err[0]);
-	return test_wait_pid(pid);
-}
-
 static void
 test_mapping_and_digest(const char *tmp)
 {
@@ -142,7 +101,6 @@ test_proc_helpers(void)
 	pid_t child;
 	struct proc_bsdinfo info = { 0 };
 	char pbuf[PATH_MAX];
-	char *sleep_argv[3] = { "/bin/sleep", "0.2", NULL };
 
 	CHECK(proc_info(getpid(), &info));
 	CHECK(info.pbi_uid == getuid());
@@ -151,13 +109,17 @@ test_proc_helpers(void)
 	CHECK(mkd_proc_path(getpid(), pbuf, sizeof(pbuf)));
 	CHECK(strstr(pbuf, "runtime-ctl") != NULL);
 
-	child = mkd_spawn(sleep_argv, MKD_FD_NULL, MKD_FD_NULL, NULL);
-	CHECK(child > 0);
-	CHECK(mkd_exit_wait(child, 10) == 0);
-	CHECK(mkd_exit_wait(child, 5000) == 1);
-	CHECK(mkd_exit_wait(child, 10) == 1);
-	CHECK(mkd_wait(child, NULL) == 0);
-	CHECK(mkd_exit_wait(child, 10) == 1);
+	CHECK((child = fork()) >= 0);
+	if (child == 0) {
+		pause();
+		_exit(0);
+	}
+	CHECK(mkd_exit_wait(child, 20) == 0);
+	CHECK(kill(child, SIGTERM) == 0);
+	CHECK(mkd_exit_wait(child, -1) == 1);
+	CHECK(mkd_exit_wait(child, 1000) == 1);
+	CHECK(waitpid(child, NULL, 0) == child);
+	CHECK(mkd_exit_wait(child, 1000) == 1);
 }
 
 static void
@@ -289,10 +251,10 @@ test_tidy_and_unloaded_run(const char *tmp)
 }
 
 static void
-test_load_without_make_and_cli(const char *tmp)
+test_load_without_make(const char *tmp)
 {
 	char *root, *state, *poison, *flag, *old_path, *new_path;
-	char *inj_bin, *dy_path, *body, *out, *err;
+	char *inj_bin, *dy_path, *body;
 	char md5[33], port[256], pid_s[32];
 	struct rt_ctx ctx;
 	pid_t dock;
@@ -353,33 +315,12 @@ test_load_without_make_and_cli(const char *tmp)
 	CHECK(test_absentf(state, "dock-tile-olddeadbeef.dylib"));
 
 	{
-		char *a1[5] = { "mkd-runtime", root, state, "app",
-		                "finder-preview" };
-		char *a2[3] = { "mkd-runtime", "app", "dock-tile" };
-		char *a3[6] = { "mkd-runtime", root,        state,
-		                "loaded",       "dock-tile", pid_s };
-		char *a4[9] = { "mkd-runtime", root,    state,
-		                "load",         "--pid", pid_s,
-		                "--dylib",      dy_path, "native-test" };
+		char *ov_names[1] = { "native-test" };
 
-		CHECK(run_rt_fn_captured(NULL, NULL, 5, a1, &out, &err) == 0);
-		CHECK(!strcmp(out, "Finder\n") && !*err);
-		free(out);
-		free(err);
-
-		CHECK(run_rt_fn_captured(root, state, 3, a2, &out, &err) == 0);
-		CHECK(!strcmp(out, "Dock\n") && !*err);
-		free(out);
-		free(err);
-
-		CHECK(run_rt_fn_captured(NULL, NULL, 6, a3, &out, &err) == 0);
-		CHECK(!strcmp(out, port) && !*err);
-		free(out);
-		free(err);
-
-		CHECK(run_rt_fn_captured(NULL, NULL, 9, a4, &out, &err) == 0);
-		free(out);
-		free(err);
+		CHECK(runtime_load(&ctx, 1, ov_names, "0", dy_path, dock) ==
+		      1);
+		CHECK(runtime_loaded(&ctx, "native-test", pid_s, port,
+		                     sizeof(port)));
 	}
 
 	/* Missing .loaded falls back to digest-derived Mach port. */
@@ -438,8 +379,8 @@ main(void)
 	test_mapping_and_digest(tmp);
 	test_proc_helpers();
 	test_tidy_and_unloaded_run(tmp);
-	test_load_without_make_and_cli(tmp);
+	test_load_without_make(tmp);
 	test_rmtree(tmp);
-	puts("PASS: runtime-ctl MD5, libproc, kqueue, tidy, load and CLI");
+	puts("PASS: runtime-ctl MD5, libproc, kqueue, tidy and load");
 	return 0;
 }

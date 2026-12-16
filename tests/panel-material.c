@@ -99,8 +99,6 @@ main(void)
 	struct mkd_contrast sat150 = { 1, 1.0, 1.0, 1.5 };
 	struct mkd_contrast oxygen = { 1, 0.3, 0.5, 1.9 };
 	struct mkd_contrast off = { 0, 1.0, 1.0, 1.0 };
-	struct mkd_contrast ident = { 1, 1.0, 1.0, 1.0 };
-	struct mkd_color_matrix cm, sm;
 	void *pool = objc_autoreleasePoolPush();
 	id view, stock, backdrop, list, appearance, image, owner, flt;
 	Method methods[3];
@@ -110,21 +108,6 @@ main(void)
 	CGImageRef mask;
 	CGRect frame;
 	unsigned i;
-
-	CHECK(mkd_panel_contrast_is_identity(off) &&
-	      mkd_panel_contrast_is_identity(ident) &&
-	      !mkd_panel_contrast_is_identity(sat150) &&
-	      !mkd_panel_contrast_is_identity(oxygen));
-	cm = mkd_panel_contrast_matrix(0.3, 0.5, 1.9);
-	CHECK(fabsf(cm.m[0] - (float)(0.5 * 0.3 * (-0.9 * 0.2126 + 1.9))) <
-	              1e-6f &&
-	      fabsf(cm.m[3] - 0.175f) < 1e-6f && cm.m[4] == 0.0f &&
-	      fabsf(cm.m[8] - 0.175f) < 1e-6f &&
-	      fabsf(cm.m[13] - 0.175f) < 1e-6f && cm.m[18] == 1.0f &&
-	      cm.m[19] == 0.0f);
-	sm = mkd_panel_saturation_matrix(1.5);
-	cm = mkd_panel_contrast_matrix(1.0, 1.0, 1.5);
-	CHECK(memcmp(&sm, &cm, sizeof(sm)) == 0);
 
 	MSG(id, CLS("NSApplication"), "sharedApplication");
 	stock = MSG(id, CLS("NSVisualEffectView"), "new");

@@ -53,9 +53,8 @@ check_hidden_titlebar_cycle(void)
 	id app, win, btns[3], cont, cur;
 	unsigned i;
 
-	if (access("build/window-buttons.dylib", R_OK) ||
-	    access("build/assets/buttons/close_active@2x.png", R_OK))
-		return;
+	CHECK(!access("build/window-buttons.dylib", R_OK) &&
+	      !access("build/assets/buttons/close_active@2x.png", R_OK));
 	test_mkdtemp(dir, sizeof(dir), "mkd-btn-contract");
 	CHECK(snprintf(path, sizeof(path),
 	               "%s/window-buttons-contract-%d.dylib", dir,

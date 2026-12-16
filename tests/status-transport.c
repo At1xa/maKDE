@@ -1,4 +1,6 @@
+#define TEST_FOUNDATION
 #define TEST_MACH
+#include <CoreFoundation/CoreFoundation.h>
 #include "helpers.h"
 #include <Block.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -425,14 +427,127 @@ static void offerlifetime(void) {
 	mach_port_deallocate(mach_task_self(), dead);
 }
 
+static struct mkd_status_host *trk_host;
+static char trk_name[128];
+static int trk_nested, trk_received;
+static double trk_sent, trk_latency;
+static CFStringRef trk_mode;
+
+static void
+trk_send_second(CFRunLoopTimerRef timer, void *info)
+{
+	(void)timer;
+	(void)info;
+	trk_sent = CFAbsoluteTimeGetCurrent();
+	require(mkd_status_host_command(trk_host, trk_name, "switch", "") == 1,
+	        "tracking switch command");
+}
+
+static int
+trk_done(void *ctx)
+{
+	(void)ctx;
+	return trk_received != 0;
+}
+
+static void
+check_tracking_input(void)
+{
+	char svc[128], pix[128];
+	mach_port_t port = MACH_PORT_NULL, px;
+	struct mkd_status_owner *ow;
+	CFRunLoopTimerContext ctx = { 0 };
+	CFStringRef modes[] = { kCFRunLoopDefaultMode,
+		                CFSTR("NSEventTrackingRunLoopMode"),
+		                CFSTR("NSModalPanelRunLoopMode") };
+
+	snprintf(svc, sizeof(svc), "org.makde.tracking.%d", getpid());
+	snprintf(pix, sizeof(pix), "%s.pixels", svc);
+	snprintf(trk_name, sizeof(trk_name), "org.makde.owner.%d", getpid());
+	require(mkd_status_pixels_listen(pix, &px) == KERN_SUCCESS,
+	        "tracking pixels");
+	trk_host = mkd_status_host_start(
+		svc, px,
+		^(pid_t pid, const char *n) {
+		  (void)pid;
+		  (void)n;
+		},
+		^(pid_t pid, const char *a, const char *b) {
+		  (void)pid;
+		  (void)a;
+		  (void)b;
+		});
+	require(trk_host &&
+	                bootstrap_look_up(bootstrap_port, svc, &port) ==
+	                        KERN_SUCCESS,
+	        "tracking host");
+	ow = mkd_status_owner_bind(
+		port, trk_name, ^(const char *cmd, const char *arg) {
+		  (void)arg;
+		  if (!strcmp(cmd, "switch")) {
+			  trk_latency = CFAbsoluteTimeGetCurrent() - trk_sent;
+			  trk_received = trk_nested ? 1 : 2;
+			  return;
+		  }
+		  require(!strcmp(cmd, "track"), "tracking verb");
+		  trk_nested = 1;
+		  for (CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + .25;
+		       !trk_received && CFAbsoluteTimeGetCurrent() < until;)
+			  CFRunLoopRunInMode(trk_mode, .005, 0);
+		  trk_nested = 0;
+		});
+	require(ow != NULL, "tracking owner");
+	mach_port_deallocate(mach_task_self(), port);
+	test_pump_runloop_for(.02);
+	for (unsigned i = 0; i < TEST_LEN(modes); i++) {
+		CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+			NULL, CFAbsoluteTimeGetCurrent() + .01, 0, 0, 0,
+			trk_send_second, &ctx);
+		trk_mode = modes[i];
+		trk_received = 0;
+		CFRunLoopAddTimer(CFRunLoopGetMain(), timer, trk_mode);
+		require(mkd_status_host_command(trk_host, trk_name, "track",
+		                                "") == 1,
+		        "tracking start");
+		require(test_pump_runloop_until(trk_done, NULL, .5),
+		        "tracking delivery");
+		CFRunLoopTimerInvalidate(timer);
+		CFRelease(timer);
+		require(trk_received == 1 && trk_latency < .1,
+		        "delivered during nested tracking");
+	}
+	mkd_status_owner_stop(ow);
+	mkd_status_host_stop(trk_host);
+	trk_host = NULL;
+	test_pump_runloop_for(.02);
+	mkd_status_pixels_close(px);
+}
+
 int main(int argc, char **argv) {
 	unsigned i;
 
-	if (argc > 1 && !strcmp(argv[1], "--owner")) return runowner(argc, argv);
-	for (i = 0; i < 1000; i++) mkd_status_retry_schedule(&pixelretry, retrycancelled);
+	if (argc > 1 && !strcmp(argv[1], "--owner"))
+		return runowner(argc, argv);
+	check_tracking_input();
+	for (i = 0; i < 1000; i++)
+		mkd_status_retry_schedule(&pixelretry, retrycancelled);
 	mkd_status_retry_cancel(&pixelretry);
-	for (i = 0; i < 1000; i++) mkd_status_retry_schedule(&pixelretry, retrychanged);
+	for (i = 0; i < 1000; i++)
+		mkd_status_retry_schedule(&pixelretry, retrychanged);
 	snprintf(service, sizeof(service), "org.makde.transport.%d", getpid());
+	if (argc > 1 && !strcmp(argv[1], "--own")) {
+		pixels = test_mach_alloc_recv(0);
+		host = starthost(pixels);
+		require(host != NULL, "host capability endpoint");
+		offerlifetime();
+		mkd_status_host_stop(host);
+		host = NULL;
+		mkd_status_pixels_close(pixels);
+		pixels = MACH_PORT_NULL;
+		puts("PASS: status transport tracking, retry and offer "
+		     "lifetime");
+		return 0;
+	}
 	program = argv[0];
 	startowner();
 	pixelhandler = Block_copy(^{

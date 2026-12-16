@@ -205,19 +205,11 @@ if proc.is_exec("build/icon-export") then
 		"[Icon Theme]\nName=Partial\nInherits=oxygen\nDirectories=scalable/places\n[scalable/places]\nSize=48\nType=Scalable\nMinSize=16\nMaxSize=256\n")
 	write("xdg-data/icons/partial/scalable/places/custom-place.svg",
 		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#123456"/></svg>')
-	if vendor then
-		oxy_icons = vendor .. "/oxygen-icons"
-		proc.symlink(oxy_icons, data .. "/icons/oxygen")
-		oxy_colors = vendor .. "/oxygen/color-schemes/Oxygen.colors"
-		oxy_plasma = vendor .. "/oxygen/desktoptheme/oxygen"
-		vendor_val = vendor
-	else
-		seed_synthetic_kde("xdg-data", "synth-oxy")
-		oxy_icons = data .. "/icons/oxygen"
-		oxy_colors = root .. "/synth-oxy/oxygen.colors"
-		oxy_plasma = root .. "/synth-oxy/oxygen"
-		vendor_val = ""
-	end
+	seed_synthetic_kde("xdg-data", "synth-oxy")
+	oxy_icons = data .. "/icons/oxygen"
+	oxy_colors = root .. "/synth-oxy/oxygen.colors"
+	oxy_plasma = root .. "/synth-oxy/oxygen"
+	vendor_val = ""
 	local r = proc.run({
 		"./build/icon-export", "icons", "--icons", data .. "/icons/partial",
 		"--out", root .. "/out-partial", "places/custom-place", "places/folder",
@@ -263,10 +255,6 @@ if proc.is_exec("build/panel-export") and proc.is_exec("build/tasks-export") the
 			tool .. " oxygen succeeds without being shadowed by empty data dir")
 		check(proc.run({"./build/" .. tool, "comma-child", root .. "/out-comma-" .. tool}, {env = comma_env, quiet = true}).ok,
 			tool .. " resolves comma-separated X-Plasma-FallbackTheme")
-		if tool == "panel-export" and proc.is_exec("build/theme-frames-test") then
-			check(proc.run({"./build/theme-frames-test", root .. "/out-comma-panel-export=254,1,2"}, {quiet = true}).ok,
-				"MKD_COLOR_SCHEME overrides fallback colors when child theme has no colors")
-		end
 		check(not proc.run({"./build/" .. tool, root .. "/bad-style.svg", root .. "/out-bad-" .. tool, data .. "/color-schemes/BrightRed.colors"}, {quiet = true}).ok,
 			tool .. " rejects unclosed current-color-scheme style without hanging")
 	end

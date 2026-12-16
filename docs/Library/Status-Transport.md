@@ -26,9 +26,12 @@ replacement, pixels and bidirectional queue recovery.
 **make test-status-transport-app** checks AppKit rendering, action masks,
 accessibility, menu actions and native restoration.
 
-**make test-status-tracking-input** sends a second command during a nested
-tracking callback in default, event-tracking and modal modes and measures
-delivery latency. The fixture uses no native popup and changes no live app.
+**make test-status-transport** runs own-process checks in **make test-suite**.
+The fixture sends a second command during nested tracking callbacks, checks retry
+scheduling and verifies host offer lifetime without native popups or live app
+changes. **make test-status-transport-live** and **make test-status-transport-app**
+run the privileged cross-process `task_for_pid` offer and AppKit checks in
+**make test-live**.
 
 ## See Also
 

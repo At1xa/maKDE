@@ -81,13 +81,10 @@ previous behavior. Neither path creates a native status backing.
 
 ## Tests
 
-**make test-status-extended-input** checks keyboard control
-navigation, reordering, replacement, reverse cycling and disabled controls.
-
-**make test-status-accessibility-runtime** loads the real runtime and retires a
-custom owner with two controls. The fixture forwards both child actions and rejects
-disabled and stale requests. A single slider forwards increment and decrement,
-preserves the current event and rejects disabled or removed targets. Restoration returns the original window model and view parent.
+**make test-status-accessibility-runtime** loads the real runtime and verifies
+keyboard control navigation, extended mouse, scroll and key input, and
+multi-control AX forwarding. The fixture also checks disabled and stale
+rejection, slider increment and decrement, and original window model restoration.
 The fixture checks zero layer-25 source windows throughout retirement.
 
 ## See Also

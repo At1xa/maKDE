@@ -35,7 +35,7 @@ checks monotonic wall-time budgets:
 **make test-performance-live** checks live targets with the
 installed panel running:
 
-- `test-panel-reveal` (also `test-panel-fullscreen`): 10 seconds.
+- `test-panel-reveal`: 10 seconds.
 - `test-live`: 20 seconds.
 
 Compilation finishes before the clock starts; setup, execution and cleanup stay
@@ -72,8 +72,8 @@ Panel row: 1 passed, 1 failed
 - **make test-panel-preview**, **make test-panel-gpu**: Panel preview,
   backdrop material, raster stretch and floating or location layout checks.
 
-- **make test-lifetimes**: Runs runtime unload, server unload, folder watch,
-  preview, status launch and panel process fixtures concurrently.
+- **make test-lifetimes**: Runs runtime unload, server unload,
+  preview (including folder watch), status launch and panel process fixtures concurrently.
   Each copy uses a unique control-service name, deferred off-screen windows and
   cleanup on exit.
 
@@ -109,18 +109,21 @@ Shipped tooling and tests use C, minimal Objective-C, assembly and pure LuaJIT
 **make test-language-policy** (`tests/language-policy.lua`) enforces
 that policy across the repository.
 
-- **make test-suite**: Runs all pure-C, LuaJIT and manual contract tests,
-  including `tests/windowserver-replace.c`, `tests/panel-background.c`,
+- **make test-suite**: Runs all pure-C, LuaJIT and manual contract tests.
+  This includes `tests/windowserver-replace.c`, `tests/panel-background.c`,
   `tests/mkd-cli.c`, `tests/server-settings.lua`, `tests/aurorae-export.lua`,
-  `tests/icon-lookup.lua`, `tests/proc.lua`, `tests/work-area.c`,
-  `tests/language-policy.lua`, `tests/tray-expander.c`, `tests/code-page.c`
+  `tests/icon-lookup.lua`, `tests/work-area.c`, `tests/language-policy.lua`,
+  `tests/tray-applets.c`, `tests/status-transport.c`,
+  `tests/status-accessibility-runtime.m`, `tests/status-order-runtime.m`,
+  `tests/menubar-events.c`, `tests/native-titles.m`, `tests/code-page.c`
   and `test-manuals`. Live Dock retirement and minimize checks use
   `tests/dock-retirement.lua` and `tests/dock-minimize.lua`.
 
 ### Live targets
 
-- **make test-live**: Runs windowless tray and menu-owner contracts beside a
-  signed injection child without touching the running installed panel.
+- **make test-live**: Runs windowless tray, privileged cross-process status
+  transport and menu-owner contracts beside a signed injection child without
+  touching the running installed panel.
 
 - **make test-panel-integrated**: Checks that every installed panel output has
   its reported frame, visibility and task, menu and tray allocation.

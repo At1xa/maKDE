@@ -286,7 +286,7 @@ main(void)
 	CHECK(rss(2147483647) == 0);
 	CHECK(launches == 0);
 	CHECK(setenv("PATH", "/nonexistent", 1) == 0);
-	for (i = 0; i < 8; i++) {
+	for (i = 0; i < 2; i++) {
 		bytes = psrss(getpid());
 		CHECK(bytes > 0 && bytes % 1024 == 0);
 	}
@@ -307,6 +307,39 @@ main(void)
 	CHECK(launches == 0);
 
 	test_classification();
+	{
+		char rtmp[PATH_MAX], *out;
+		int p[2];
+
+		test_mkdtemp(rtmp, sizeof(rtmp), "mkd-report-err");
+		test_write_textf(rtmp, "job",
+		                 "5 apps checked, 0 unavailable.\nERROR: "
+		                 "actual restoration failure\n");
+		test_write_textf(rtmp, "job.rc", "1\n");
+		CHECK(pipe(p) == 0);
+		CHECK((child = fork()) >= 0);
+		if (!child) {
+			struct mkd_report rep;
+			int r;
+			close(p[0]);
+			dup2(p[1], STDOUT_FILENO);
+			close(p[1]);
+			mkd_report_init(&rep);
+			rep.colour = 0;
+			r = mkd_report_row(&rep, rtmp, 2,
+			                   (char *[]){ "Panel", "job" });
+			fflush(NULL);
+			_exit(r);
+		}
+		close(p[1]);
+		out = read_descriptor(p[0], 1);
+		close(p[0]);
+		CHECK(test_wait_pid(child) == 1 &&
+		      strstr(out, "actual restoration failure") &&
+		      !strstr(out, "0 unavailable"));
+		free(out);
+		test_rmtree(rtmp);
+	}
 	puts("PASS: RSS fallback, KiB conversion, HALT/NATV/PASS/FAIL "
 	     "classification and multi-part rollups");
 	return 0;

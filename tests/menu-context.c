@@ -1,11 +1,12 @@
+#include "helpers.h"
 #include <CoreGraphics/CGGeometry.h>
+#include <mach/mach.h>
 #include <ptrauth.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <sys/mman.h>
 
+#include "../src/menubar/code-page.h"
 #include "../src/menubar/server-sky.h"
 
 struct TestResume {
@@ -23,15 +24,6 @@ extern void mkd_sky_test_bind(double (*h)(void *), CGRect (*b)(void *),
                                void (*w)(void *, void (^)(void *, void *)),
                                void **vs, void **cs);
 extern unsigned long mkd_sky_rpost(void);
-
-#define CHECK(x)                                                        \
-        do {                                                            \
-                if (!(x)) {                                             \
-                        fprintf(stderr, "%s:%d: failed %s\n", __FILE__, \
-                                __LINE__, #x);                          \
-                        exit(1);                                        \
-                }                                                       \
-        } while (0)
 
 static unsigned char spaces[3][0x140];
 static unsigned char sess0[0x30], sess1[0xe8], sess2[0x250], sess3[0xf0];
@@ -232,6 +224,75 @@ make_ctx(void *vtable[2])
 	return ctx_mem;
 }
 
+static uint32_t status_space[0x140 / sizeof(uint32_t)];
+static unsigned status_calls;
+static void *status_vtable[2];
+
+static void
+status_patch(uint32_t *site, const uint32_t *words, size_t count)
+{
+	CHECK(!mkd_code_page_patch(site, words, count, NULL));
+}
+
+static void
+status_dtor(void *ctx)
+{
+	CHECK(status_space[0] == ++status_calls);
+	free(ctx);
+}
+
+static void
+install_status_ctx(void)
+{
+	void **ctx = calloc(2, sizeof(void *));
+	void *fn = ptrauth_strip((void *)status_dtor,
+	                         ptrauth_key_function_pointer);
+
+	CHECK(ctx);
+	status_vtable[0] = NULL;
+	status_vtable[1] = ptrauth_sign_unauthenticated(
+		fn, ptrauth_key_function_pointer,
+		ptrauth_blend_discriminator(&status_vtable[1], 0xab42));
+	ctx[0] = ptrauth_sign_unauthenticated(
+		(void *)status_vtable, ptrauth_key_process_independent_data,
+		ptrauth_blend_discriminator(ctx, 0x540a));
+	memcpy((unsigned char *)status_space + 0xc8, &ctx, sizeof(ctx));
+}
+
+static void
+check_status_code_hook(struct mkd_menu_context_ops *ops)
+{
+	/* pacibsp; ldr w8,[x0]; add w8,w8,#1; str w8,[x0]; retab. */
+	const uint32_t original[] = { 0xd503237f, 0xb9400008, 0x11000508,
+	                              0xb9000008, 0xd65f0fff };
+	struct mkd_menu_status state = { 1, 0, 0, ops };
+	uint32_t *site = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
+	                      MAP_PRIVATE | MAP_ANON, -1, 0);
+	void (*call)(void *);
+
+	CHECK(site != MAP_FAILED);
+	memcpy(site, original, sizeof(original));
+	CHECK(!mprotect(site, vm_page_size, PROT_READ | PROT_EXEC));
+	call = ptrauth_sign_unauthenticated((void *)site,
+	                                    ptrauth_key_function_pointer, 0);
+	CHECK(!mkd_menu_status_hooked(site) &&
+	      !mkd_menu_status_hook(site, original, &state, status_patch) &&
+	      mkd_menu_status_hook_owns(site));
+	install_status_ctx();
+	call(status_space);
+	CHECK(state.contexts == 1 && status_calls == 1);
+	CHECK(!mkd_menu_status_hook(site, original, &state, status_patch));
+	install_status_ctx();
+	call(status_space);
+	CHECK(state.contexts == 2 && status_calls == 2);
+	status_patch(site, original, 4);
+	CHECK(!mkd_menu_status_hooked(site) &&
+	      !memcmp(site, original, sizeof(original)));
+	call(status_space);
+	CHECK(status_space[0] == 3 && status_calls == 2 &&
+	      state.contexts == 2 && !munmap(site, vm_page_size));
+}
+
 int
 main(void)
 {
@@ -283,7 +344,8 @@ main(void)
 		CHECK(!mkd_menu_context_clear_ops(spaces[0], &ops));
 	}
 	check_reveal_and_rhead();
-	puts("PASS: context release skips outputs and busy Spaces; "
-	     "reveal clamp, rhead pruning and reload clear verified");
+	check_status_code_hook(&ops);
+	puts("PASS: context release, reveal clamp, rhead pruning and status "
+	     "hook lifecycle verified");
 	return 0;
 }

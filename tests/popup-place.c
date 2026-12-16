@@ -612,6 +612,19 @@ test_panel_slots(void)
 	card = mkd_popup_place(&b, CGSizeMake(350, 296), inset);
 	CHECK(NEAR(card.x + 350 - inset.right, -8));
 	CHECK(NEAR(card.y - inset.top, 936));
+	{
+		CGRect out_b;
+		CGPoint out_p;
+		popup_backdrop_extend(CGRectMake(0, 0, 300, 300),
+		                      CGPointMake(150, 150),
+		                      CGPointMake(0.5, 0.5), 30.0, 1, &out_b,
+		                      &out_p);
+		CHECK(fabs(out_b.size.height - 330.0) < 0.01 &&
+		      fabs(out_p.y - 165.0) < 0.01);
+		CHECK(fabs(popup_top_pad_target(1, 33.5) - 182.0) < 0.01 &&
+		      fabs(popup_top_pad_target(0, 1.0) - 32.0) < 0.01 &&
+		      fabs(popup_top_pad_target(1, 200.0) - 200.0) < 0.01);
+	}
 }
 
 int

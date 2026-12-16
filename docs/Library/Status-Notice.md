@@ -46,11 +46,6 @@ registration or allocation fails, or the block is NULL.
 
 ## Tests
 
-**make test-status-notice-live** creates and removes an
-own-process status item and receives native list notifications.
-An ordinary own-process window produces no status notification.
-The fixture has no autosave name and does not activate.
-
 **make test-window-subscriptions** checks burst coalescing, cancellation,
 restart and callback lifetime without native registrations.
 
@@ -58,7 +53,7 @@ restart and callback lifetime without native registrations.
 
 - `src/panel/window-events.c`, `src/panel/status-notice.h`: Native registration, token lifetime and queued delivery.
 
-- `tests/status-notice-live.c`: Native registration and removal fixture.
+- `tests/window-subscriptions.c`: Subscription and status-notice contract tests.
 
 ## See Also
 

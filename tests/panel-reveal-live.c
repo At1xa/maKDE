@@ -6,6 +6,7 @@
 #include <objc/runtime.h>
 #include "helpers.h"
 #include <ApplicationServices/ApplicationServices.h>
+#include <libproc.h>
 #include <limits.h>
 #include <math.h>
 #include <spawn.h>
@@ -738,6 +739,90 @@ runtime_titles_retired(void *ctx)
 	return 0;
 }
 
+static int
+resolve_installed_root(char out[PATH_MAX])
+{
+	const char *td = getenv("TMPDIR");
+	char rec[PATH_MAX], path[PROC_PIDPATHINFO_MAXSIZE], want[PATH_MAX];
+	char *text, *end, *sfx;
+	struct proc_bsdinfo info;
+	pid_t watcher;
+	uid_t uid = getuid();
+
+	snprintf(rec, sizeof(rec), "%s%smkd/panel/menus.pid",
+	         td && *td ? td : "/tmp/",
+	         td && *td && td[strlen(td) - 1] == '/' ? "" : "/");
+	text = test_read_alloc(rec, NULL);
+	if (!text) {
+		fputs("Installed Global Menu watcher is not running\n",
+		      stderr);
+		return 0;
+	}
+	watcher = (pid_t)strtol(text, &end, 10);
+	free(text);
+	if (watcher <= 0 || *end != ' ' || kill(watcher, 0) != 0) {
+		fputs("Installed Global Menu watcher is not running\n",
+		      stderr);
+		return 0;
+	}
+	if (proc_pidpath(watcher, path, sizeof(path)) <= 0) {
+		fputs("Menu owner executable unavailable\n", stderr);
+		return 0;
+	}
+	if ((sfx = strstr(path, "/panel-session")) &&
+	    !strcmp(sfx, "/panel-session")) {
+		pid_t kids[64], found = 0;
+		int n, i;
+
+		if (proc_pidinfo(watcher, PROC_PIDTBSDINFO, 0, &info,
+		                 sizeof(info)) != (int)sizeof(info) ||
+		    info.pbi_uid != uid) {
+			fputs("Menu supervisor ownership changed\n", stderr);
+			return 0;
+		}
+		snprintf(want, sizeof(want), "%.*s/menubar-bar",
+		         (int)(sfx - path), path);
+		n = proc_listchildpids(watcher, kids, (int)sizeof(kids));
+		for (i = 0; i < n; i++) {
+			char kp[PROC_PIDPATHINFO_MAXSIZE];
+			if (proc_pidinfo(kids[i], PROC_PIDTBSDINFO, 0, &info,
+			                 sizeof(info)) == (int)sizeof(info) &&
+			    info.pbi_ppid == (uint32_t)watcher &&
+			    info.pbi_uid == uid &&
+			    proc_pidpath(kids[i], kp, sizeof(kp)) > 0 &&
+			    !strcmp(kp, want)) {
+				if (found) {
+					fputs("Multiple Global Menu watcher "
+					      "children\n",
+					      stderr);
+					return 0;
+				}
+				found = kids[i];
+			}
+		}
+		if (!found) {
+			fputs("Global Menu watcher child is unavailable\n",
+			      stderr);
+			return 0;
+		}
+		watcher = found;
+	}
+	if (proc_pidinfo(watcher, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) !=
+	            (int)sizeof(info) ||
+	    info.pbi_uid != uid ||
+	    proc_pidpath(watcher, path, sizeof(path)) <= 0 ||
+	    !(sfx = strstr(path, "/build/menubar-bar")) ||
+	    strcmp(sfx, "/build/menubar-bar") != 0) {
+		fputs("Global Menu watcher identity changed\n", stderr);
+		return 0;
+	}
+	if ((size_t)(sfx - path) >= PATH_MAX)
+		return 0;
+	memcpy(out, path, (size_t)(sfx - path));
+	out[sfx - path] = '\0';
+	return 1;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -747,6 +832,7 @@ main(int argc, char **argv)
 	char directory[PATH_MAX] = "";
 	char probe_path[PATH_MAX] = "";
 	char probe_real[PATH_MAX] = "";
+	char resolved_root[PATH_MAX] = "";
 	CGPoint toolbar_point = CGPointZero, pointer, away, edge;
 	unsigned window = 0, i;
 	unsigned long long space = 0, wall = 0;
@@ -754,12 +840,12 @@ main(int argc, char **argv)
 	double y = 0, hold = 1;
 	int entered = 0, launched_textedit = 0;
 	char *end, *status = NULL;
-	const char *root, *err_msg = NULL;
+	const char *root = NULL, *err_msg = NULL;
 	int shown = 0, hidden = 0, held = 0, result = 1;
 	int init_vis = -1, after_vis = -1, fs_invariants_ok = 0;
 	double init_pose = -1.0, after_pose = -1.0;
 	CGRect init_frame = CGRectZero, after_frame = CGRectZero;
-	int new_space = argc > 2 && !strcmp(argv[argc - 1], "--new-space");
+	int new_space = argc > 1 && !strcmp(argv[argc - 1], "--new-space");
 	CGEventRef event;
 	CGRect display;
 	pid_t orig_pid = 0, existing_pid = 0, target_pid = 0;
@@ -767,18 +853,32 @@ main(int argc, char **argv)
 
 	if (new_space)
 		argc--;
-	if (argc == 3)
+	if (argc == 2) {
+		double v = strtod(argv[1], &end);
+		if (*argv[1] && !*end && isfinite(v))
+			hold = v;
+		else
+			root = argv[1];
+	} else if (argc == 3) {
+		root = argv[1];
 		hold = strtod(argv[2], &end);
-	if ((argc != 2 && argc != 3) ||
-	    (argc == 3 && (!*argv[2] || *end || !isfinite(hold) || hold < 1 ||
-	                   hold > 30))) {
-		fputs("usage: panel-reveal-live-test INSTALLED_ROOT "
+		if (!*argv[2] || *end || !isfinite(hold))
+			hold = -1;
+	} else if (argc != 1) {
+		hold = -1;
+	}
+	if (hold < 1 || hold > 30) {
+		fputs("usage: panel-reveal-live-test [INSTALLED_ROOT] "
 		      "[HOLD_SECONDS] [--new-space]\n",
 		      stderr);
 		return 2;
 	}
+	if (!root) {
+		if (!resolve_installed_root(resolved_root))
+			return 1;
+		root = resolved_root;
+	}
 	pool = objc_autoreleasePoolPush();
-	root = argv[1];
 	status = request(1);
 	if (!CGPreflightPostEventAccess() || !status) {
 		fputs("Installed panel and event-posting access required\n",

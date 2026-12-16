@@ -75,23 +75,61 @@ fixture_menubar_poll(int want_present, int wait_ms, int step_ms)
 	return 1;
 }
 
+static int fixture(int argc, char **argv);
+
+static int
+is_fixture_cmd(const char *cmd)
+{
+	const char *rt = getenv("MKD_ROOT"),
+		   *bin = getenv("MKD_FIXTURE_BINARY");
+	if (!cmd || !*cmd)
+		return 0;
+	if (bin && !strcmp(cmd, bin))
+		return 0;
+	if (!strcmp(cmd, "/bin/launchctl") || !strcmp(cmd, "defaults"))
+		return 1;
+	return rt && *rt && !strncmp(cmd, rt, strlen(rt));
+}
+
 static pid_t
 fixture_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
 {
 	const char *tool = getenv("MKD_FIXTURE_LAUNCHCTL");
-	struct vec a = { 0 };
 	pid_t pid;
-	int i;
+	int ac = 0, rc;
 
-	if (argv[0] && !strcmp(argv[0], "/bin/launchctl") && tool) {
-		vpush(&a, tool);
-		for (i = 1; argv[i]; i++)
-			vpush(&a, argv[i]);
-		pid = mkd_spawn(vargv(&a), out_fd, err_fd, chdir_to);
-		vfree(&a);
+	if (!is_fixture_cmd(argv[0]))
+		return mkd_spawn(argv, out_fd, err_fd, chdir_to);
+	while (argv[ac])
+		ac++;
+	fflush(NULL);
+	pid = fork_checked();
+	if (pid)
 		return pid;
+	if (chdir_to && chdir(chdir_to) != 0)
+		_exit(127);
+	if (out_fd == MKD_FD_NULL)
+		silence_fd(STDOUT_FILENO);
+	else if (out_fd >= 0 && out_fd != STDOUT_FILENO)
+		dup2(out_fd, STDOUT_FILENO);
+	if (err_fd == MKD_FD_NULL)
+		silence_fd(STDERR_FILENO);
+	else if (err_fd >= 0 && err_fd != STDERR_FILENO)
+		dup2(err_fd, STDERR_FILENO);
+	if (!strcmp(argv[0], "/bin/launchctl") && tool) {
+		char **av = calloc((size_t)ac + 1, sizeof(*av));
+		int i;
+		CHECK(av);
+		av[0] = (char *)tool;
+		for (i = 1; i < ac; i++)
+			av[i] = argv[i];
+		rc = fixture(ac, av);
+		free(av);
+	} else {
+		rc = fixture(ac, (char **)argv);
 	}
-	return mkd_spawn(argv, out_fd, err_fd, chdir_to);
+	fflush(NULL);
+	_exit(rc);
 }
 
 int
@@ -145,8 +183,8 @@ wait_for_file(const char *dir, const char *name)
 {
 	char *file = pathf("%s/%s", dir, name);
 	int i;
-	for (i = 0; i < 200 && !mkd_file_exists(file); i++)
-		usleep(10000);
+	for (i = 0; i < 1000 && !mkd_file_exists(file); i++)
+		usleep(2000);
 	CHECK(mkd_file_exists(file));
 	free(file);
 }
@@ -210,7 +248,7 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 			return -1;
 	}
 	if (barrier && strstr(path, "/menus.pid"))
-		usleep(200000);
+		usleep(20000);
 	CHECK(mkd_write_text(path, "12345 fixture\n") == 0);
 	return 12345;
 }
@@ -409,6 +447,8 @@ fixture(int argc, char **argv)
 		if (argc == 3)
 			return 0;
 		CHECK(argc > 3);
+		if (is_fixture_cmd(argv[3]))
+			return fixture(argc - 3, argv + 3);
 		execv(argv[3], argv + 3);
 		return 127;
 	}
@@ -907,35 +947,6 @@ main(int argc, char **argv)
 	argv0 = "mkd-lifecycle-test";
 	CHECK(realpath(argv[0], binary));
 	test_mkdtemp(tmp, sizeof(tmp), "mkd-lifecycle");
-	test_write_textf(tmp, "job",
-	                 "5 apps checked, 0 unavailable.\nERROR: actual "
-	                 "restoration failure\n");
-	test_write_textf(tmp, "job.rc", "1\n");
-	{
-		int p[2];
-		CHECK(pipe(p) == 0);
-		if (!(child = fork_checked())) {
-			struct mkd_report rep;
-			int r;
-			close(p[0]);
-			dup2(p[1], STDOUT_FILENO);
-			close(p[1]);
-			mkd_report_init(&rep);
-			rep.colour = 0;
-			r = mkd_report_row(&rep, tmp, 2,
-			                    (char *[]){ "Panel", "job" });
-			fflush(NULL);
-			_exit(r);
-		}
-		close(p[1]);
-		text = read_descriptor(p[0], 1);
-		close(p[0]);
-		CHECK(wait_status(child) == 1 &&
-		      strstr(text, "actual restoration failure") &&
-		      !strstr(text, "0 unavailable"));
-		free(text);
-	}
-
 	root = tmp;
 	dock_state = pathf("%s/makde", tmp);
 	panel_state = pathf("%s/panel", dock_state);
@@ -1668,6 +1679,10 @@ main(int argc, char **argv)
 
 			CHECK(setenv("MKD_DATA_DIR", auto_data, 1) == 0);
 			CHECK(setenv("PATH", no_curl_path, 1) == 0);
+			CHECK(setenv("https_proxy", "http://127.0.0.1:1", 1) ==
+			              0 &&
+			      setenv("all_proxy", "http://127.0.0.1:1", 1) ==
+			              0);
 			/* Read-only and stop commands must NOT auto-install.
 			 */
 			CHECK(run_cli(1, "-h", NULL) == 0 &&
@@ -1755,6 +1770,8 @@ main(int argc, char **argv)
 			mkd_remove_tree(path, 0);
 			free(path);
 			CHECK(setenv("PATH", old_path, 1) == 0);
+			unsetenv("https_proxy");
+			unsetenv("all_proxy");
 			unsetenv("MKD_VENDOR_DIR");
 			path = pathf("%s/data", tmp);
 			CHECK(setenv("MKD_DATA_DIR", path, 1) == 0);
@@ -1891,53 +1908,29 @@ main(int argc, char **argv)
 				"\"window-buttons\"],"
 				"\"panel\":{\"thickness\":48}}\n");
 
-			/* Full mkd 1 -> mkd 0 -> mkd 1 cycles under empty,
-			 * stale legacy, stale runtime-bundle, and custom
-			 * MKD_MENU_CONFIG. */
+			/* Full mkd 1 -> mkd 0 cycles under stale and custom
+			 * MKD_MENU_CONFIG (direct bar_config_path cases above
+			 * cover empty, legacy, runtime-bundle, relative, dir).
+			 */
 			CHECK(setenv("MKD_FIXTURE_CFG_LOG", cfg_log, 1) == 0);
-			CHECK(mkd_write_text(cfg_log, "") == 0 &&
-			      run_cli(1, "1", NULL) == 0 && is_on("panel") &&
-			      is_on("finder/preferences") &&
-			      is_on("finder/folder-previews") &&
-			      is_on("window-buttons"));
-			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel") &&
-			      !is_on("finder/preferences") &&
-			      !is_on("finder/folder-previews") &&
-			      !is_on("window-buttons"));
-
-			CHECK(setenv("MKD_MENU_CONFIG", "", 1) == 0 &&
-			      mkd_write_text(cfg_log, "") == 0 &&
-			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
-			log_txt = read_text(cfg_log);
-			CHECK(log_txt && strstr(log_txt, want_host) &&
-			      strstr(log_txt, want_ss));
-			free(log_txt);
-			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
-
-			CHECK(setenv("MKD_MENU_CONFIG",
-			             "/Users/stale/Library/Application "
-			             "Support/makde/panel.json",
-			             1) == 0 &&
-			      mkd_write_text(cfg_log, "") == 0 &&
-			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
-			log_txt = read_text(cfg_log);
-			CHECK(log_txt && strstr(log_txt, want_host) &&
-			      strstr(log_txt, want_ss));
-			free(log_txt);
-			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
-
 			CHECK(setenv("MKD_MENU_CONFIG",
 			             "/Users/stale/Library/Caches/makde/"
 			             "runtime-c61f255c8ace2ed6/config/"
 			             "panel.json",
 			             1) == 0 &&
 			      mkd_write_text(cfg_log, "") == 0 &&
-			      run_cli(1, "1", NULL) == 0 && is_on("panel"));
+			      run_cli(1, "1", NULL) == 0 && is_on("panel") &&
+			      is_on("finder/preferences") &&
+			      is_on("finder/folder-previews") &&
+			      is_on("window-buttons"));
 			log_txt = read_text(cfg_log);
 			CHECK(log_txt && strstr(log_txt, want_host) &&
 			      strstr(log_txt, want_ss));
 			free(log_txt);
-			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel"));
+			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel") &&
+			      !is_on("finder/preferences") &&
+			      !is_on("finder/folder-previews") &&
+			      !is_on("window-buttons"));
 
 			{
 				char *want_custom_host =
@@ -1988,39 +1981,8 @@ main(int argc, char **argv)
 			free(err_out);
 			unsetenv("MKD_FIXTURE_HOST_LOG");
 			unsetenv("MKD_FIXTURE_FAIL");
-
-			/* Real build/panel-items: empty MKD_MENU_CONFIG=""
-			 * must fall back to root/config/panel.json instead of
-			 * failing on directory read. */
-			snprintf(real_items, sizeof(real_items), "%s", binary);
-			if ((sl = strrchr(real_items, '/'))) {
-				snprintf(sl + 1,
-				         sizeof(real_items) -
-				                 (size_t)(sl + 1 - real_items),
-				         "panel-items");
-				if (mkd_file_exists(real_items)) {
-					char *out = NULL;
-					CHECK(setenv("MKD_MENU_CONFIG", "",
-					             1) == 0);
-					CHECK(mkd_capture(
-						      (char *[]){ real_items,
-						                  "size", tmp,
-						                  NULL },
-						      0, 1, &out) == 0 &&
-					      out && !strcmp(out, "36\n"));
-					free(out);
-					CHECK(setenv("MKD_MENU_CONFIG",
-					             custom, 1) == 0);
-					CHECK(mkd_capture(
-						      (char *[]){ real_items,
-						                  "size", tmp,
-						                  NULL },
-						      0, 1, &out) == 0 &&
-					      out && !strcmp(out, "52\n"));
-					free(out);
-					unsetenv("MKD_MENU_CONFIG");
-				}
-			}
+			(void)real_items;
+			(void)sl;
 
 			unlink(prof);
 			unlink(panel_config);

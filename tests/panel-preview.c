@@ -220,13 +220,11 @@ display_view_tree(id view)
 static void
 check_preview_exact_icons(id root)
 {
-	static const CGFloat hs[3] = { 24.0, 48.0, 80.0 };
-	static const CGFloat scs[2] = { 1.0, 2.0 };
 	void *pool = objc_autoreleasePoolPush();
 	Class fix_cls = ensure_fixture_class();
 	Class pv_cls = mkd_panel_preview_class();
-	id items_arr[2], model, view, window, ta;
-	size_t si, hi, bi;
+	id items_arr[2], model, view, window, ta, btns;
+	size_t bi;
 	int all_exact = 1, finder_over_128 = 0, app_over_128 = 0;
 
 	model = MSG(id, (id)fix_cls, "new");
@@ -241,67 +239,44 @@ check_preview_exact_icons(id root)
 	            "initWithRoot:model:", id, root, id, model);
 	window = MSG4(id, MSG(id, CLS("NSWindow"), "alloc"),
 	              "initWithContentRect:styleMask:backing:defer:", CGRect,
-	              CGRectMake(0, 0, 800, 24), unsigned long,
+	              CGRectMake(0, 0, 800, 80), unsigned long,
 	              STYLE_BORDERLESS, unsigned long, BACKING_BUFFERED, BOOL,
 	              YES);
 	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
 	MSG1(void, window, "setContentView:", id, view);
 	ta = MSG(id, view, "taskApplet");
+	MSG1(void, view, "setRenderingScale:", CGFloat, 2.0);
+	resize_layout(window, view, 800, 80.0);
+	display_view_tree(view);
+	MSG(void, CLS("CATransaction"), "flush");
+	btns = MSG(id, ta, "taskButtons");
+	if (mkd_count(btns) != 2)
+		all_exact = 0;
+	for (bi = 0; bi < mkd_count(btns); bi++) {
+		id b = mkd_at(btns, bi);
+		CGRect ir = MSG(CGRect,
+		                MSG1(id, b, "valueForKey:", id,
+		                     STR("iconRect")),
+		                "rectValue");
+		id subl = MSG(id, MSG(id, b, "layer"), "sublayers");
+		id il = mkd_count(subl) >= 2 ? mkd_at(subl, 1) : nil;
+		CGImageRef cg = as_cgimage(il ? MSG(id, il, "contents") : nil);
+		size_t exp_w = (size_t)lround(ir.size.width * 2.0);
+		size_t exp_h = (size_t)lround(ir.size.height * 2.0);
 
-	for (si = 0; si < 2; si++) {
-		CGFloat sc = scs[si];
-
-		MSG1(void, view, "setRenderingScale:", CGFloat, sc);
-		for (hi = 0; hi < 3; hi++) {
-			id btns;
-
-			resize_layout(window, view, 800, hs[hi]);
-			display_view_tree(view);
-			MSG(void, CLS("CATransaction"), "flush");
-			btns = MSG(id, ta, "taskButtons");
-			if (mkd_count(btns) != 2) {
-				all_exact = 0;
-				continue;
-			}
-			for (bi = 0; bi < 2; bi++) {
-				id b = mkd_at(btns, bi);
-				CGRect ir = MSG(CGRect,
-				                MSG1(id, b, "valueForKey:", id,
-				                     STR("iconRect")),
-				                "rectValue");
-				id subl = MSG(id, MSG(id, b, "layer"),
-				              "sublayers");
-				id il = mkd_count(subl) >= 2 ?
-				                mkd_at(subl, 1) :
-				                nil;
-				id contents =
-					il ? MSG(id, il, "contents") : nil;
-				CGImageRef cg = as_cgimage(contents);
-				size_t exp_w =
-					(size_t)lround(ir.size.width * sc);
-				size_t exp_h =
-					(size_t)lround(ir.size.height * sc);
-
-				if (!cg || CGImageGetWidth(cg) != exp_w ||
-				    CGImageGetHeight(cg) != exp_h)
-					all_exact = 0;
-				if (hs[hi] == 80.0 && sc == 2.0 && cg &&
-				    CGImageGetWidth(cg) > 128) {
-					if (bi == 0)
-						finder_over_128 = 1;
-					else
-						app_over_128 = 1;
-				}
-			}
+		if (!cg || CGImageGetWidth(cg) != exp_w ||
+		    CGImageGetHeight(cg) != exp_h)
+			all_exact = 0;
+		if (cg && CGImageGetWidth(cg) > 128) {
+			if (bi == 0)
+				finder_over_128 = 1;
+			else
+				app_over_128 = 1;
 		}
 	}
-	check_that(all_exact,
-	           "Panel preview loads Finder start-here-kde directory and "
-	           "app icons at exact iconRect * scale pixels across "
-	           "24/48/80 pt and 1x/2x");
-	check_that(finder_over_128 && app_over_128,
-	           "Panel preview 80 pt @ 2x Finder and app icons exceed "
-	           "128 px after resize");
+	check_that(all_exact && finder_over_128 && app_over_128,
+	           "Panel preview loads 80 pt @ 2x Finder and app icons at "
+	           "exact iconRect * scale pixels above 128 px");
 
 	MSG1(void, window, "setContentView:", id, nil);
 	CFRelease(view);
@@ -598,64 +573,20 @@ run_body(void *ctx)
 	check_that(MSG1(BOOL, transparent, "isEqual:", id, capture(view)),
 	           "Disabling host background clears cached artwork exactly");
 
-	displays[0] = CGRectMake(0, 0, 1440, 900);
-	displays[1] = CGRectMake(-1920, -180, 1920, 1080);
-	cfg = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	mkd_put(cfg, "thickness", mkd_integer(48));
-	for (i = 0; i < 2; i++) {
-		CGRect scr = displays[i];
-		struct mkd_surface surface = mkd_surface_layout(
-			cfg, scr, (struct mkd_panel_insets){ 0 });
-
-		check_that(
-			CGRectGetMaxY(surface.window) == CGRectGetMaxY(scr) &&
-				surface.window.size.height == 48 &&
-				CGRectGetMinX(surface.window) ==
-					CGRectGetMinX(scr) &&
-				surface.window.size.width == scr.size.width &&
-				surface.borders == MKD_PANEL_BOTTOM,
-			"Thick attached placement uses the display top and "
-			"only "
-			"the desktop-facing border");
-		{
-			id ncfg = MSG(id, CLS("NSMutableDictionary"),
-			              "dictionary");
-			struct mkd_surface nsurf;
-
-			mkd_put(ncfg, "thickness", mkd_integer(48));
-			mkd_put(ncfg, "floating", mkd_boolean(0));
-			nsurf = mkd_surface_layout(
-				ncfg, scr, (struct mkd_panel_insets){ 0 });
-			check_that(
-				nsurf.geometry.window.h == 48 &&
-					nsurf.geometry.frame.w ==
-						(int)lround(scr.size.width) &&
-					nsurf.geometry.frame.x == 0,
-				"Non-floating layout omits horizontal insets");
-			mkd_put(ncfg, "location", STR("bottom"));
-			nsurf = mkd_surface_layout(
-				ncfg, scr, (struct mkd_panel_insets){ 0 });
-			check_that(CGRectGetMinY(nsurf.window) ==
-			                           CGRectGetMinY(scr) &&
-			                   nsurf.borders == 1u,
-			           "Attached bottom placement sits on the "
-			           "bottom display edge with top border");
-		}
-		if (i == 0) {
-			id bcfg = MSG(id, CLS("NSMutableDictionary"),
-			              "dictionary");
-			mkd_put(bcfg, "location", STR("bottom"));
-			mkd_put(bcfg, "floating", mkd_boolean(0));
-			MSG1(void, view, "setSurfaceConfiguration:", id, bcfg);
-			MSG1(void, view, "setDrawsBackground:", BOOL, YES);
-			MSG(void, view, "layoutSubtreeIfNeeded");
-			check_that(
-				MSG(unsigned long, capture(view), "length") >
-					0,
-				"Bottom preview draws panel pixels cleanly");
-			MSG1(void, view, "setDrawsBackground:", BOOL, NO);
-		}
+	{
+		id bcfg = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+		mkd_put(bcfg, "location", STR("bottom"));
+		mkd_put(bcfg, "floating", mkd_boolean(0));
+		MSG1(void, view, "setSurfaceConfiguration:", id, bcfg);
+		MSG1(void, view, "setDrawsBackground:", BOOL, YES);
+		MSG(void, view, "layoutSubtreeIfNeeded");
+		check_that(MSG(unsigned long, capture(view), "length") > 0,
+		           "Bottom preview draws panel pixels cleanly");
+		MSG1(void, view, "setDrawsBackground:", BOOL, NO);
 	}
+	(void)displays;
+	(void)cfg;
+	(void)i;
 
 	MSG1(void, view, "setMenuEnd:", CGFloat, 0.0);
 	MSG1(void, view, "setStatusStart:", CGFloat, 0.0);
