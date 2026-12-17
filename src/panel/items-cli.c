@@ -328,8 +328,8 @@ render_task_applet(id root, id output, int height)
 	char err[256] = "";
 	render_need(height >= 20 && height <= 256,
 	            "Task render height must be 20..256 points");
-	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
-	     "setActivationPolicy:", long, POLICY_PROHIBITED);
+	MSG1(BOOL, mkd_panel_app_shared(), "setActivationPolicy:", long,
+	     POLICY_PROHIBITED);
 	model = mkd_ar(MID((id)mkd_dock_items_class(), "new"));
 	MV(model, "refresh");
 	view = mkd_ar(MSG2(id, MID((id)mkd_panel_preview_class(), "alloc"),

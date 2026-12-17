@@ -8,4 +8,5 @@ int runPanelPreview(id, int, double);
 int runIntegratedPanel(id, double, int);
 int runMenuBarPanel(id, double, int);
 int panelHostStatus(int, id);
+id mkd_panel_app_shared(void);
 void runUntilStopped(double);

@@ -40,7 +40,9 @@ extern id NSApp, NSAccessibilityGroupRole, NSAccessibilityStaticTextRole,
 	NSSystemTimeZoneDidChangeNotification,
 	NSSystemClockDidChangeNotification, NSWorkspaceDidWakeNotification,
 	NSRunLoopCommonModes,
-	NSApplicationDidChangeScreenParametersNotification;
+	NSApplicationDidChangeScreenParametersNotification,
+	NSApplicationWillUpdateNotification,
+	NSApplicationDidUpdateNotification;
 extern const id kCAGravityResize;
 
 /* MKDPanelClockView: draws the preview's clock renderer into its layer. */
@@ -1690,6 +1692,43 @@ stop_application(void *context)
 	MV2(NSApp, "postEvent:atStart:", id, event, BOOL, NO);
 }
 
+static void
+panel_app_update_windows(id self, SEL cmd)
+{
+	id nc = mkd_nc(), ws;
+	unsigned long i, n;
+
+	(void)cmd;
+	if (nc)
+		MSG2(void, nc, "postNotificationName:object:", id,
+		     NSApplicationWillUpdateNotification, id, self);
+	if (mkd_responds(self, "_updateWindowsUsingCache"))
+		MV(self, "_updateWindowsUsingCache");
+	else
+		for (ws = MID(self, "windows"), i = 0, n = mkd_count(ws);
+		     i < n; i++)
+			MV(mkd_at(ws, i), "update");
+	if (nc)
+		MSG2(void, nc, "postNotificationName:object:", id,
+		     NSApplicationDidUpdateNotification, id, self);
+}
+
+id
+mkd_panel_app_shared(void)
+{
+	static Class cls;
+	static const struct mkd_method_desc methods[] = {
+		{ "updateWindows", (IMP)panel_app_update_windows, "v@:" }
+	};
+
+	if (!cls)
+		cls = mkd_define_class(
+			"NSApplication", "MKDPanelApplication", 0, methods,
+			sizeof(methods) / sizeof(*methods), NULL);
+	return cls ? MID((id)cls, "sharedApplication") :
+	             MC("NSApplication", "sharedApplication");
+}
+
 void
 runUntilStopped(double dur)
 {
@@ -1750,7 +1789,7 @@ runPanelPreview(id root, int h, double dur)
 	if (h < 20 || h > 256)
 		mkd_raise(NSInvalidArgumentException,
 		           "Preview height must be 20..256 points");
-	MC("NSApplication", "sharedApplication");
+	mkd_panel_app_shared();
 	MSG1(BOOL, NSApp, "setActivationPolicy:", long, 2);
 	if (!(screen = MC("NSScreen", "mainScreen")))
 		mkd_raise(NSInvalidArgumentException, "No display available");

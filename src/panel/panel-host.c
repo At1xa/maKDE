@@ -551,18 +551,22 @@ arm_timer(dispatch_source_t *slot, MW *w, const char *tag, int64_t ns,
 static void
 host_compact_memory_now(void)
 {
+	int st = 0;
+
 	mkd_dock_items_trim_caches();
 	mkd_task_applet_trim_caches();
 	mkd_tray_applets_trim_caches();
 	mkd_remote_view_trim_caches();
+	mkd_panel_cache_clear();
+	vm_purgable_control(mach_task_self(), 0, VM_PURGABLE_PURGE_ALL, &st);
 	malloc_zone_pressure_relief(NULL, 0);
 }
 static void
-host_compact_memory(id self)
+host_compact_memory(id self, int64_t delay_ms)
 {
 	HS *s = host_state(self);
 	arm_timer(&s->compact_source, s->weak_self, "compactMemory",
-	          (int64_t)(300 * NSEC_PER_MSEC), 50 * NSEC_PER_MSEC, ^(id o) {
+	          delay_ms * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC, ^(id o) {
 		    mkd_cancel_source(&host_state(o)->compact_source);
 		    host_compact_memory_now();
 		  });
@@ -4816,7 +4820,7 @@ host_run_post_ready(id self)
 	if (!hs->fronts_seeded)
 		host_record_front(self, YES);
 	host_sync_moves(hs, NO);
-	host_compact_memory(self);
+	host_compact_memory(self, 300);
 }
 static void
 host_schedule_post_ready(id self)
@@ -5422,6 +5426,8 @@ host_on_note(id o, int kind, id n)
 		break;
 	case HOST_NOTE_ACTIVE_SPACE:
 		host_handle_active_space_changed(o);
+		if (os->post_ready_done)
+			host_compact_memory(o, 5000);
 		break;
 	case HOST_NOTE_APP_LAUNCH:
 		host_handle_app_launched(o, app);
@@ -5429,19 +5435,27 @@ host_on_note(id o, int kind, id n)
 	case HOST_NOTE_APP_TERMINATE:
 		os->finder_pid_valid = NO;
 		host_owner_exited(o, apppid(app));
+		if (os->post_ready_done)
+			host_compact_memory(o, 5000);
 		break;
 	case HOST_NOTE_SLEEP:
 		host_handle_sleep(o);
 		break;
 	case HOST_NOTE_WAKE:
 		host_handle_wake(o);
+		if (os->post_ready_done)
+			host_compact_memory(o, 5000);
 		break;
 	case HOST_NOTE_POPUP_STATE:
 		mkd_panel_popup_handle_state(&os->popup, obj, 0);
+		if (os->post_ready_done)
+			host_compact_memory(o, 5000);
 		break;
 	default:
 		mkd_panel_popup_dismiss(&os->popup);
 		host_schedule_build_windows(o);
+		if (os->post_ready_done)
+			host_compact_memory(o, 5000);
 		break;
 	}
 }
@@ -6321,7 +6335,7 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 				});
 		}
 	}
-	app = MC("NSApplication", "sharedApplication");
+	app = mkd_panel_app_shared();
 	MSG1(BOOL, app, "setActivationPolicy:", long, POLICY_PROHIBITED);
 	mkd_dock_items_prewarm_running_async();
 	topo_grp = dispatch_group_create();
