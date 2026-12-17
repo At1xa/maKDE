@@ -332,12 +332,27 @@ mkd_panel_child(id panel, id key, id (^create)(void))
 	id child = s && s->children ?
 	                   MSG1(id, s->children, "objectForKey:", id, key) :
 	                   0;
+	id subs;
+	unsigned long i, n;
 
 	if (child && MID(child, "superview") == panel &&
 	    mkd_eq(MID(child, "identifier"), key))
 		return child;
 	if (s && s->children)
 		mkd_del(s->children, key);
+	subs = MID(panel, "subviews");
+	for (i = 0, n = mkd_count(subs); i < n; i++) {
+		id sub = mkd_at(subs, i);
+		if (mkd_eq(MID(sub, "identifier"), key)) {
+			if ((s = composition_cache_get(panel, 1))) {
+				if (!s->children)
+					s->children = MC("NSMutableDictionary",
+					                 "new");
+				mkd_set(s->children, key, sub);
+			}
+			return sub;
+		}
+	}
 	if (create && (child = create()) &&
 	    (s = composition_cache_get(panel, 1))) {
 		if (!s->children)
@@ -347,6 +362,54 @@ mkd_panel_child(id panel, id key, id (^create)(void))
 		mkd_set(s->children, key, child);
 	}
 	return child;
+}
+
+void
+mkd_panel_transfer_children(id from_panel, id to_panel, const char *prefix)
+{
+	struct composition_cache *fs, *ts;
+	id keys, pfx, key, child, old;
+	unsigned long i, n;
+
+	if (!from_panel || !to_panel || from_panel == to_panel)
+		return;
+	fs = composition_cache_get(from_panel, 0);
+	if (!fs || !fs->children)
+		return;
+	pfx = prefix ? STR(prefix) : 0;
+	keys = mkd_copy(MID(fs->children, "allKeys"));
+	n = mkd_count(keys);
+	ts = composition_cache_get(to_panel, 1);
+	for (i = 0; i < n; i++) {
+		key = mkd_at(keys, i);
+		if (pfx && !MSG1(BOOL, key, "hasPrefix:", id, pfx))
+			continue;
+		if (!(child = MSG1(id, fs->children, "objectForKey:", id,
+		                   key)))
+			continue;
+		CFRetain(child);
+		mkd_del(fs->children, key);
+		if (ts) {
+			if (!ts->children)
+				ts->children =
+					MC("NSMutableDictionary", "new");
+			old = MSG1(id, ts->children, "objectForKey:", id, key);
+			if (old && old != child) {
+				if (MID(old, "superview") == to_panel)
+					MV(old, "removeFromSuperview");
+				mkd_del(ts->children, key);
+			}
+		}
+		if (MID(child, "superview") != to_panel) {
+			if (MID(child, "superview"))
+				MV(child, "removeFromSuperview");
+			MV1(to_panel, "addSubview:", id, child);
+		}
+		if (ts)
+			mkd_set(ts->children, key, child);
+		CFRelease(child);
+	}
+	CFRelease(keys);
 }
 
 void

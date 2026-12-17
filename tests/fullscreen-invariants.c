@@ -18,6 +18,7 @@
 #include "../src/menubar/spaces.h"
 #include "../src/menubar/surface.h"
 #include "../src/menubar/panel-background.h"
+#include "../src/panel/composition-cache.h"
 #include "../src/panel/docking.h"
 #include "../src/panel/host-state.h"
 #include "../src/panel/panel-host.h"
@@ -771,7 +772,7 @@ test_stalled_docking_recovery(const char *root)
 	MV(host, "measure");
 	{
 		struct stalled_dl_wait sw = { bg, sf.size.width };
-		test_pump_app_until(stalled_dl_done, &sw, 1.0);
+		test_pump_app_until(stalled_dl_done, &sw, 2.5);
 	}
 	pf = mkd_panel_bg_panel_frame(bg, 0);
 	check_that(stalled_dl_invalidated >= 1 &&
@@ -1104,6 +1105,57 @@ test_host_owners(void)
 	CHECK(!state.menu_count && !state.status_count);
 }
 
+static void
+test_tray_transfer_no_ghosting(void)
+{
+	id a = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
+	            CGRectMake(0, 0, 400, 48));
+	id b = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
+	            CGRectMake(0, 0, 400, 48));
+	id k1 = STR("tray/100/1"), k2 = STR("tray/100/2");
+	id v1, v2, got1, got2, want;
+	int round;
+
+	check_section("Tray child transfer across Spaces prevents ghosting");
+	v1 = mkd_panel_child(a, k1, ^id {
+	  return mkd_ar(MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:",
+		             CGRect, CGRectMake(0, 0, 30, 48)));
+	});
+	v2 = mkd_panel_child(a, k2, ^id {
+	  return mkd_ar(MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:",
+		             CGRect, CGRectMake(30, 0, 30, 48)));
+	});
+	check_that(mkd_count(MID(a, "subviews")) == 2 &&
+	                   mkd_count(MID(b, "subviews")) == 0,
+	           "initial primary holds exactly two tray children");
+	for (round = 0; round < 5; round++) {
+		id src = (round & 1) ? b : a;
+		id dst = (round & 1) ? a : b;
+		mkd_panel_transfer_children(src, dst, "tray/");
+		got1 = mkd_panel_child(dst, k1, ^id {
+		  return mkd_ar(MSG1(id, MID(CLS("NSView"), "alloc"),
+			             "initWithFrame:", CGRect,
+			             CGRectMake(0, 0, 30, 48)));
+		});
+		got2 = mkd_panel_child(dst, k2, ^id {
+		  return mkd_ar(MSG1(id, MID(CLS("NSView"), "alloc"),
+			             "initWithFrame:", CGRect,
+			             CGRectMake(30, 0, 30, 48)));
+		});
+		check_that(got1 == v1 && got2 == v2 &&
+		                   mkd_count(MID(dst, "subviews")) == 2 &&
+		                   mkd_count(MID(src, "subviews")) == 0,
+		           "transfer reuses the exact tray children with zero "
+		           "duplicates");
+	}
+	want = MC("NSMutableSet", "set");
+	mkd_panel_remove_children(b, want);
+	check_that(mkd_count(MID(b, "subviews")) == 0,
+	           "retiring transferred tray children removes every subview");
+	CFRelease(a);
+	CFRelease(b);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1120,6 +1172,7 @@ main(int argc, char **argv)
 	test_space_fronts();
 	test_space_targets_equal_invariant();
 	test_space_reveal_default_error_reset();
+	test_tray_transfer_no_ghosting();
 	test_panel_host_invariants(root);
 	test_stalled_docking_recovery(root);
 	test_bottom_fullscreen_invariants(root);

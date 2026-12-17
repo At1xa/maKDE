@@ -1628,26 +1628,13 @@ host_move_tray_views(id from_win, id to_win)
 {
 	id fcomp = host_composition_in(from_win);
 	id tcomp = host_composition_in(to_win);
-	id subs, ml;
-	Class rv_cls = mkd_remote_surface_view_class();
-	unsigned long i;
+	id ml;
 
 	if (!fcomp || !tcomp || fcomp == tcomp)
 		return;
 	if ((ml = host_tray_mirror_layer(tcomp, NO)))
 		MV1(ml, "setHidden:", BOOL, YES);
-	subs = MID(fcomp, "subviews");
-	if (subs)
-		subs = MID(subs, "copy");
-	for (i = 0; i < mkd_count(subs); i++) {
-		id child = mkd_at(subs, i), cid = MID(child, "identifier");
-		if (!MSG1(BOOL, child, "isKindOfClass:", id, (id)rv_cls) ||
-		    !PREFIX(cid, "tray/"))
-			continue;
-		MV(child, "removeFromSuperview");
-		MV1(tcomp, "addSubview:", id, child);
-	}
-	mkd_rel(subs);
+	mkd_panel_transfer_children(fcomp, tcomp, "tray/");
 	mkd_panel_tray_changed(fcomp, nil, CGRectZero, nil);
 	mkd_panel_tray_changed(tcomp, nil, CGRectZero, nil);
 }

@@ -1604,6 +1604,7 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 	struct panel_preview *m, *p;
 	id mlayer, clayer;
 	CGRect tf;
+	double dw;
 
 	if (!mirror_view || !primary_view || !preview_type)
 		return;
@@ -1611,6 +1612,8 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 	p = preview_data(primary_view);
 	if (!m->mirror || p->mirror || !(mlayer = MID(mirror_view, "layer")))
 		return;
+	dw = CGRectGetWidth(mkd_bounds(mirror_view)) -
+	     CGRectGetWidth(mkd_bounds(primary_view));
 	tf = p->task_applet && MID(p->task_applet, "superview") ?
 	             mkd_frame(p->task_applet) :
 	             CGRectZero;
@@ -1618,7 +1621,7 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 	m->content_fits = p->content_fits;
 	m->clock_fits = p->clock_fits;
 	m->menu_start = p->menu_start;
-	m->tray_right = p->tray_right;
+	m->tray_right = p->tray_right + dw;
 	if (p->task_applet && p->content_fits && !CGRectIsEmpty(tf)) {
 		if (!m->tasks_mirror_layer) {
 			id tl = mkd_view_make_layer();
@@ -1639,8 +1642,11 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 			MV1(mlayer, "addSublayer:", id, cl);
 			mkd_assign(&m->clock_mirror_layer, cl);
 		}
-		MV1(m->clock_mirror_layer, "setFrame:", CGRect,
-		    mkd_frame(p->clock_view));
+		{
+			CGRect cf = mkd_frame(p->clock_view);
+			cf.origin.x += dw;
+			MV1(m->clock_mirror_layer, "setFrame:", CGRect, cf);
+		}
 		MV1(m->clock_mirror_layer, "setContents:", id,
 		    MID(clayer, "contents"));
 		MV1(m->clock_mirror_layer, "setContentsScale:", CGFloat,
