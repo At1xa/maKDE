@@ -989,10 +989,10 @@ mat_chg(id self, SEL cmd, BOOL d)
 int
 mkd_panel_material_install(id view)
 {
-	static const uint64_t uu[4] = { 0x6d365d079a42d384ULL,
-	                                0x5d8b4ed4b236d195ULL,
-	                                0xd335130806b26465ULL,
-	                                0x9041737ba291b4bdULL };
+	static const char *const img[2] = {
+		"/System/Library/Frameworks/AppKit.framework/",
+		"/System/Library/Frameworks/QuartzCore.framework/"
+	};
 	static const char cs[] =
 		"updateLayer:withParameters:\0v56@0:8@16{?="
 		"qqdb1b1b1b1b1b1b1b1}24\0_resetImplIfNeeded\0v16@0:8\0"
@@ -1031,9 +1031,9 @@ mkd_panel_material_install(id view)
 		                                  sel_registerName(p))) ||
 		            strcmp(method_getTypeEncoding(m), e) ||
 		            (ui[i] != '0' &&
-		             !mkd_symbol_uuid(
+		             !mkd_symbol_in_image(
 				     (void *)method_getImplementation(m),
-				     (const uint8_t *)&uu[(ui[i] - '1') * 2])))
+				     img[ui[i] - '1'])))
 			return 0;
 	snprintf(nm, 64, "MKDPanelMaterial2_%lx",
 	         (unsigned long)(uintptr_t)&pcls);

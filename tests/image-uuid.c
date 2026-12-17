@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/menubar/arm64-match.h"
 #include "../src/menubar/image-uuid.h"
 
 #define CHECK(x) do { if (!(x)) { \
@@ -49,7 +50,37 @@ main(void)
 	image.header.ncmds = 0;
 	CHECK(!mkd_image_uuid(&image, sizeof(image), expected));
 	CHECK(!mkd_symbol_uuid(NULL, expected));
-	puts("PASS: image UUID admission "
-	    "and malformed load-command rejection");
+	CHECK(!mkd_symbol_in_image(NULL, "/usr/lib/"));
+	CHECK(!mkd_symbol_in_image((const void *)&puts, ""));
+	CHECK(mkd_symbol_in_image((const void *)&puts, "/usr/lib/"));
+	CHECK(!mkd_symbol_in_image((const void *)&puts,
+	                           "/System/Library/Frameworks/"));
+	{
+		static const uint32_t good_pro[4] = { 0xd503237fu, 0xd104c3ffu,
+			                              0x6d0c2bebu, 0xa9027bfdu };
+		static const uint32_t bad_adrp[4] = { 0xd503237fu, 0x90000008u,
+			                              0xa9014ff4u, 0xa9027bfdu };
+		static const uint32_t bad_bl[4] = { 0xd503237fu, 0x94000001u,
+			                            0xa9014ff4u, 0xa9027bfdu };
+		static const uint32_t bad_cbz[4] = { 0xd503237fu, 0xb4000040u,
+			                             0xa9014ff4u, 0xa9027bfdu };
+		static const uint32_t adrp_str[2] = { 0x90000008u, 0xf9022d00u };
+		static const uint32_t adrp_bad[2] = { 0x90000008u, 0xf9022d20u };
+		unsigned rt = 31;
+		uintptr_t got;
+
+		CHECK(mkd_arm64_prologue_ok(good_pro, 4));
+		CHECK(!mkd_arm64_prologue_ok(good_pro, 0));
+		CHECK(!mkd_arm64_prologue_ok(bad_adrp, 4));
+		CHECK(!mkd_arm64_prologue_ok(bad_bl, 4));
+		CHECK(!mkd_arm64_prologue_ok(bad_cbz, 4));
+		got = mkd_arm64_adrp_str64(adrp_str, &rt);
+		CHECK(got == (((uintptr_t)adrp_str & ~(uintptr_t)0xfffu) +
+		              0x458u) &&
+		      rt == 0u);
+		CHECK(!mkd_arm64_adrp_str64(adrp_bad, &rt));
+	}
+	puts("PASS: image UUID admission, image-origin checks, "
+	     "and ARM64 structural helpers");
 	return 0;
 }

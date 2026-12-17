@@ -34,8 +34,25 @@ mkd_symbol_uuid(const void *symbol, const uint8_t expected[16])
 		return 0;
 	header = info.dli_fbase;
 	return mkd_image_uuid(header,
-	                       sizeof(*header) + (size_t)header->sizeofcmds,
-	                       expected);
+	                      sizeof(*header) + (size_t)header->sizeofcmds,
+	                      expected);
+}
+
+int
+mkd_symbol_in_image(const void *symbol, const char *path_prefix)
+{
+	Dl_info info;
+	const struct mach_header_64 *header;
+	size_t n;
+
+	if (!symbol || !path_prefix || !(n = strlen(path_prefix)))
+		return 0;
+	symbol = ptrauth_strip((void *)symbol, ptrauth_key_function_pointer);
+	if (!dladdr(symbol, &info) || !info.dli_fbase || !info.dli_fname)
+		return 0;
+	header = info.dli_fbase;
+	return header->magic == MH_MAGIC_64 &&
+	       !strncmp(info.dli_fname, path_prefix, n);
 }
 
 static void

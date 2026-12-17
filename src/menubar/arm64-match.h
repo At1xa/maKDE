@@ -96,6 +96,61 @@ mkd_arm64_adrp_ldr64(const uint32_t *pc)
 	return page + (uintptr_t)imm12 * 8u;
 }
 
+static inline uintptr_t
+mkd_arm64_adrp_str64(const uint32_t *pc, unsigned *rt)
+{
+	unsigned rd = 0;
+	uintptr_t page = mkd_arm64_adrp(pc, &rd);
+	uint32_t w, imm12;
+
+	if (!page)
+		return 0;
+	w = pc[1];
+	if ((w & 0xffc00000u) != 0xf9000000u)
+		return 0;
+	if (((w >> 5) & 0x1fu) != rd)
+		return 0;
+	if (rt)
+		*rt = w & 0x1fu;
+	imm12 = (w >> 10) & 0xfffu;
+	return page + (uintptr_t)imm12 * 8u;
+}
+
+/* Return 1 when all n words are PC-independent ARM64 prologue instructions
+ * safe to relocate verbatim into a continuation trampoline.
+ */
+static inline int
+mkd_arm64_prologue_ok(const uint32_t *w, size_t n)
+{
+	size_t i;
+
+	if (!w || !n)
+		return 0;
+	for (i = 0; i < n; i++) {
+		uint32_t x = w[i];
+
+		if (x == 0xd503237fu || x == 0xd503233fu || x == 0xd503201fu ||
+		    (x & 0xffffff3fu) == 0xd503241fu ||
+		    (x & 0xff8003ffu) == 0xd10003ffu ||
+		    (x & 0xff8003ffu) == 0x910003ffu ||
+		    (x & 0xff8003ffu) == 0x910003fdu ||
+		    (x & 0xff4003e0u) == 0xa90003e0u ||
+		    (x & 0xff4003e0u) == 0x6d0003e0u ||
+		    (x & 0xff4003e0u) == 0xad0003e0u ||
+		    (x & 0xffc003e0u) == 0xf90003e0u ||
+		    (x & 0xffe00fe0u) == 0xf8000fe0u ||
+		    (x & 0xffc003e0u) == 0xfd0003e0u ||
+		    (x & 0xffc003e0u) == 0xb90003e0u ||
+		    (x & 0xffe0ffe0u) == 0xaa0003e0u ||
+		    (x & 0xffe0ffe0u) == 0x2a0003e0u ||
+		    (x & 0x7f800000u) == 0x52800000u ||
+		    (x & 0x7f800000u) == 0x12800000u)
+			continue;
+		return 0;
+	}
+	return 1;
+}
+
 static inline const uint32_t *
 mkd_arm64_find_unique(const uint32_t *start, size_t count,
                        const uint32_t *words, const uint32_t *masks,

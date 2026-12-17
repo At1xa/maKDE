@@ -13,7 +13,6 @@
 #include "../inject/calls.h"
 #include "../menubar/arm64-match.h"
 #include "../menubar/code-page.h"
-#include "../menubar/image-uuid.h"
 #include "tiling-reserve.h"
 #define MAX_RESERVE 256u
 #define ARM64_PACIBSP 0xd503237fu
@@ -25,9 +24,9 @@ typedef int32_t (*mbar_height_fn)(uint32_t, uint32_t *);
 typedef int32_t (*autohide_fn)(uint32_t, uint8_t *);
 typedef uint32_t (*main_cid_fn)(void);
 typedef void (*setdock_fn)(void *, uint32_t, uint32_t, double, double);
-static const uint8_t wm_uuid[16] = { 0xda, 0x71, 0x53, 0x08, 0xd7, 0x0a,
-                                     0x37, 0xc0, 0xb0, 0x20, 0x14, 0x31,
-                                     0xa9, 0x9e, 0x41, 0xa1 };
+static const char wm_path[] =
+	"/System/Library/CoreServices/WindowManager.app/Contents/MacOS/"
+	"WindowManager";
 static const uint32_t pat_guard[6] = { 0x12000008u, 0x3901a668u, 0x6b0802dfu,
                                        0x54000160u, 0xaa1303e0u, 0xaa1303e1u };
 static const uint32_t pat_reconfig[6] = { 0x6d03ac0au, 0x6d04bc0du,
@@ -373,6 +372,7 @@ mkd_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	                                      mkd_tr_hiding,
 	                                      mkd_tr_setdock };
 	const struct mach_header_64 *hdr;
+	const char *img;
 	struct mkd_tiling_sites sites;
 	uint8_t *txt;
 	unsigned long sz = 0;
@@ -391,12 +391,13 @@ mkd_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 		return 1;
 	}
 	hdr = (const struct mach_header_64 *)_dyld_get_image_header(0);
-	if (!hdr ||
-	    !mkd_image_uuid(hdr, sizeof(*hdr) + hdr->sizeofcmds, wm_uuid) ||
+	img = _dyld_get_image_name(0);
+	if (!hdr || hdr->magic != MH_MAGIC_64 || !img ||
+	    strcmp(img, wm_path) ||
 	    !(txt = getsectiondata(hdr, "__TEXT", "__text", &sz)) ||
 	    sz < sizeof(uint32_t) ||
 	    !mkd_tiling_reserve_admit((words = (uint32_t *)txt),
-	                               sz / sizeof(uint32_t), &sites))
+	                              sz / sizeof(uint32_t), &sites))
 		return 0;
 	sym_mbar = dlsym(RTLD_DEFAULT, "SLSGetDisplayMenubarHeight");
 	sym_ah = dlsym(RTLD_DEFAULT, "CGSGetMenuBarAutohideEnabled");

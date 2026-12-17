@@ -947,6 +947,37 @@ mod_unhook_all(int fin)
 	mkd_assign((&mkd_st.bds), 0), mkd_st.cc_pad = (struct cc_pad_meta){ 0 };
 	addhooks_op(mkd_st.modhk, Nil, mod_desc, MH_CNT, fin);
 }
+static Class
+find_bento_backdrop(Class cabd)
+{
+	static const char pfx[] = "_TtC16ControlCenterApp";
+	static const char sfx[] = "13BentoBackdrop";
+	Class bd = objc_getClass("_TtC16ControlCenterAppP33_"
+	                         "5D5BD54480E468CC0ABEE6E4DF5CEC36"
+	                         "13BentoBackdrop");
+	Class *cls, hit = Nil;
+	unsigned n = 0, i;
+	size_t pn = sizeof(pfx) - 1, sn = sizeof(sfx) - 1;
+	if (bd)
+		return bd;
+	if (!cabd || !(cls = objc_copyClassList(&n)))
+		return Nil;
+	for (i = 0; i < n; i++) {
+		const char *nm = class_getName(cls[i]);
+		size_t len = nm ? strlen(nm) : 0;
+		if (len >= pn + sn && !strncmp(nm, pfx, pn) &&
+		    !strcmp(nm + len - sn, sfx) && is_sub(cls[i], cabd) &&
+		    class_getInstanceVariable(cls[i], "maskLayer")) {
+			if (hit) {
+				free(cls);
+				return Nil;
+			}
+			hit = cls[i];
+		}
+	}
+	free(cls);
+	return hit;
+}
 void
 set_module_hooks(void)
 {
@@ -972,9 +1003,8 @@ set_module_hooks(void)
 	}
 	mkd_st.mst = "on";
 	mkd_assign((&mkd_st.mods), MC("NSMapTable", "weakToWeakObjectsMapTable"));
-	bd = objc_getClass("_TtC16ControlCenterAppP33_"
-	                   "5D5BD54480E468CC0ABEE6E4DF5CEC3613BentoBackdrop");
 	cabd = objc_getClass("CABackdropLayer");
+	bd = find_bento_backdrop(cabd);
 	if (bd && cabd && is_sub(bd, cabd) &&
 	    class_getInstanceVariable(bd, "maskLayer") &&
 	    addhooks_op(mkd_st.bdhk, bd, bd_desc, BH_CNT, 0) && !mkd_st.bds)
@@ -984,14 +1014,21 @@ set_module_hooks(void)
 	cs[2] = objc_getClass(
 		"_TtC16ControlCenterApp23MenuPositionCoordinator");
 	bb = objc_getClass("_TtC16ControlCenterApp8BentoBox");
-	if (mkd_st.cc_pad.ok || !mkd_symbol_uuid((const void *)mt, cc_uuid) ||
+	if (mkd_st.cc_pad.ok ||
+	    !mkd_symbol_in_image((const void *)mt,
+	                         "/System/Library/CoreServices/"
+	                         "ControlCenter.app/") ||
 	    !dladdr((const void *)mt, &di) || !di.dli_fbase || !bb ||
 	    !mkd_bind_ivars(cs, iv, 3))
 		return;
 	iv_ins = class_getInstanceVariable(cs[2], "shadowInsets");
-	mi = iv_ins ? ivar_getOffset(iv_ins) :
-	              *(const ptrdiff_t *)((const char *)di.dli_fbase +
-	                                   0x95b068);
+	if (iv_ins)
+		mi = ivar_getOffset(iv_ins);
+	else if (mkd_symbol_uuid((const void *)mt, cc_uuid))
+		mi = *(const ptrdiff_t *)((const char *)di.dli_fbase +
+		                          0x95b068);
+	else
+		return;
 	wl = dlsym(RTLD_DEFAULT, "swift_weakLoadStrong");
 	sr = dlsym(RTLD_DEFAULT, "swift_release");
 	if (wo > 0 && mp > 0 && mm > 0 && mi > 0 &&

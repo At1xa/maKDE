@@ -43,9 +43,9 @@ mkd_macho_uuid_read(const void *image, size_t size, uint8_t out[16])
 	return 1;
 }
 #endif
-int mkd_image_uuid(const void *image, size_t size,
-                    const uint8_t expected[16]);
+int mkd_image_uuid(const void *image, size_t size, const uint8_t expected[16]);
 int mkd_symbol_uuid(const void *symbol, const uint8_t expected[16]);
+int mkd_symbol_in_image(const void *symbol, const char *path_prefix);
 #ifdef _OBJC_RUNTIME_H
 int mkd_appkit_implementation(IMP implementation);
 Method mkd_appkit_method(Class type, const char *name, const char *encoding,

@@ -1,4 +1,7 @@
 /* Status item owner capture, layout publication, IPC and resident unload. */
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
+#include "arm64-match.h"
 #include "status-internal.h"
 
 #define STRINGIFY(a) #a
@@ -681,12 +684,52 @@ sc_swap(id *slot, id rs)
 	mkd_assign(slot, rs);
 	scwins(rs, 1);
 }
+static void *
+find_clock_singleton(Class cc, const struct mach_header_64 *hdr)
+{
+	const uint32_t *txt;
+	uint8_t *dat;
+	unsigned long tsz = 0, dsz = 0;
+	size_t n, i, j;
+	uintptr_t dlo, dhi;
+	if (!hdr || hdr->magic != MH_MAGIC_64 ||
+	    !(txt = (const uint32_t *)getsectiondata(hdr, "__TEXT", "__text",
+	                                             &tsz)) ||
+	    tsz < 7 * sizeof(uint32_t) ||
+	    !(dat = getsegmentdata(hdr, "__DATA", &dsz)) ||
+	    dsz < sizeof(void *))
+		return NULL;
+	dlo = (uintptr_t)dat;
+	dhi = dlo + dsz;
+	n = tsz / sizeof(uint32_t);
+	for (i = 0; i + 7 <= n; i++) {
+		if (txt[i] != 0xb9403001u || txt[i + 1] != 0x79406802u ||
+		    (txt[i + 2] & 0xfc000000u) != 0x94000000u ||
+		    txt[i + 3] != 0xaa0003f4u)
+			continue;
+		for (j = 4; j <= 7 && i + j + 1 < n; j++) {
+			unsigned rt = 31;
+			uintptr_t slot =
+				mkd_arm64_adrp_str64(txt + i + j, &rt);
+			void *cand;
+			if ((rt != 0u && rt != 20u) || (slot & 7u) ||
+			    slot < dlo || slot + sizeof(void *) > dhi)
+				continue;
+			cand = *(void *const *)slot;
+			if (ALGN(cand) && malloc_size(cand) >= sizeof(void *) &&
+			    object_getClass((id)cand) == cc)
+				return cand;
+		}
+	}
+	return NULL;
+}
 static void
 suspclk(void)
 {
+	static const char cc_pfx[] =
+		"/System/Library/CoreServices/ControlCenter.app/";
 	Class cc, tc;
 	Dl_info di;
-	const uint32_t *ins;
 	void *clk;
 	Ivar iv;
 	ptrdiff_t off;
@@ -694,19 +737,20 @@ suspclk(void)
 	const char *cn;
 	if (mkd_st.clk_susp ||
 	    !(cc = objc_getClass("_TtC16ControlCenterApp15ClockController")) ||
-	    !mkd_symbol_uuid((const void *)cc, cc_uuid) ||
+	    !mkd_symbol_in_image((const void *)cc, cc_pfx) ||
 	    !dladdr((const void *)cc, &di) || !di.dli_fbase)
 		return;
-	ins = (const uint32_t *)((const char *)di.dli_fbase + 0x20f268);
-	if (ins[0] != 0x90003a68u || ins[1] != 0xf9022d00u ||
-	    *(const uint32_t *)((const char *)di.dli_fbase + 0x211218) !=
-	            0xf9435908u ||
-	    !(clk = *(void **)((const char *)di.dli_fbase + 0x95b458)) ||
-	    !ALGN(clk) || object_getClass((id)clk) != cc)
+	if (!(clk = find_clock_singleton(
+		      cc, (const struct mach_header_64 *)di.dli_fbase)))
 		return;
 	iv = class_getInstanceVariable(cc, "timer");
-	off = iv ? ivar_getOffset(iv) :
-	           *(const ptrdiff_t *)((const char *)di.dli_fbase + 0x8d86b0);
+	if (iv)
+		off = ivar_getOffset(iv);
+	else if (mkd_symbol_uuid((const void *)cc, cc_uuid))
+		off = *(const ptrdiff_t *)((const char *)di.dli_fbase +
+		                           0x8d86b0);
+	else
+		return;
 	if (off <= 0 || (size_t)off + sizeof(void *) > malloc_size(clk) ||
 	    !(tmr = *(dispatch_source_t *)((char *)clk + off)) || !ALGN(tmr) ||
 	    !(tc = object_getClass((id)tmr)) || !(cn = class_getName(tc)) ||

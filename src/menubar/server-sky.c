@@ -105,7 +105,6 @@ static CU32 PRO_PREP[10] = { 0xd503237f, 0x6db923e9, 0xa9016ffc, 0xa90267fa,
 static CU32 VIS_TAIL[7] = { 0xf9401129, 0xf9406d29, 0xf9412129, 0xfd404280,
                             0xfd407121, 0x1e612000, 0x1e614c00 };
 static CU32 VIS_RP[2] = { 0x39009268, 0xb900227f };
-static CU32 ASN_ORIG[4] = { 0xd503237f, 0xd101c3ff, 0xa9035ff8, 0xa90457f6 };
 static CU32 DRAG_ORIG[4] = { 0x4ea01c0a, 0x4ea11c29, 0x4ea21c48, 0xf9422ea8 };
 static CU32 M[] = { F, C, F, F, F, B, F, F, B, F, C, F, F, B, F, F, F, F, F, F,
                     F, F, F, F, F, F, B, L, F, F, 0, F, F, B, 0, F, F, F, F, A,
@@ -172,10 +171,10 @@ struct WaSite {
 	uintptr_t *resume;
 };
 static CU32 *stxt, *vrep, *vsp, *pat_cache[22];
-static U32 *vtgt, *dsite, vsav[4], csav[4], *wa_ptr[9];
+static U32 *vtgt, *dsite, vsav[4], csav[4], asav[4], *wa_ptr[9];
 static size_t scnt, coff[3];
-static int sres, sadm, pat_cached, csav_ok, tr_on, wa_on, dk_saved, wa_top,
-	wa_bot, wa_sw, wa_sh;
+static int sres, sadm, pat_cached, csav_ok, asav_ok, tr_on, wa_on, dk_saved,
+	wa_top, wa_bot, wa_sw, wa_sh;
 static uint32_t wa_did = 1u;
 static double cbarh, (*c_h)(void *);
 static CGRect (*c_b)(void *), (*c_wb)(void *);
@@ -623,11 +622,17 @@ assign_site(const char **err)
 	     *t = mt ? mkd_arm64_branch_target(mt + 12) : 0;
 	if (!mt)
 		return 0;
-	return t && t >= stxt && t + 4 <= stxt + scnt &&
-	                       (mkd_code_is_jump(t) ||
-	                        !memcmp(t, ASN_ORIG, 16)) ?
-	               (U32 *)t :
-	               (FAIL(err, PE[2]), (U32 *)0);
+	if (!t || t < stxt || t + 4 > stxt + scnt)
+		return FAIL(err, PE[2]), (U32 *)0;
+	if (mkd_code_is_jump(t))
+		return (U32 *)t;
+	if (!mkd_arm64_prologue_ok(t, 4))
+		return FAIL(err, PE[2]), (U32 *)0;
+	if (!asav_ok) {
+		memcpy(asav, t, sizeof(asav));
+		asav_ok = 1;
+	}
+	return (U32 *)t;
 }
 static U32 *
 gate_site(int id, int off, U32 nat, U32 ret, const char **err)
@@ -656,8 +661,15 @@ rebuild_all(void)
 	     k < 256 && site - k >= stxt && memcmp(site - k, PRO_PREP, 40);
 	     k++)
 		;
-	if (k == 256 || site - k < stxt)
-		return "SkyLight menu-bar rebuild preparer prologue not found";
+	if (k == 256 || site - k < stxt) {
+		for (k = 4; k < 256 && site - k >= stxt; k++)
+			if (*(site - k) == 0xd503237fu &&
+			    mkd_arm64_prologue_ok(site - k, 4))
+				break;
+		if (k == 256 || site - k < stxt)
+			return "SkyLight menu-bar rebuild preparer prologue "
+			       "not found";
+	}
 	if (!(rmt = fpat(6, 0, 0, &err)))
 		return err;
 	set_n = SFN(site - k);
@@ -692,8 +704,11 @@ unhook_hooks(int mask)
 	const char *e = 0, *first = 0;
 	if ((mask & 4) && (st_st.context_ops = 0, mkd_server_patch_clear(),
 	                   (t = assign_site(0)) && mkd_code_is_jump(t))) {
-		mkd_server_patch(t, ASN_ORIG, 4);
-		EF(mkd_server_patch_error());
+		e = 0;
+		asav_ok ? (mkd_server_patch(t, asav, 4),
+		           e = mkd_server_patch_error()) :
+			  (e = "SkyLight menu-bar status has no restore");
+		EF(e);
 	}
 	if ((mask & 2) &&
 	    (mkd_server_patch_clear(), mkd_code_is_jump(vis_site(0))))
@@ -835,10 +850,13 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 		st_st.appearance =
 			.2126f * bg[0] + .7152f * bg[1] + .0722f * bg[2] < .5f;
 	if (!mkd_menu_status_hook_owns(as)) {
+		if (!asav_ok) {
+			err = "SkyLight menu-bar status prologue unavailable";
+			goto fail;
+		}
 		st_st.updates = st_st.contexts = 0;
 		st_st.context_ops = 0;
-		err = mkd_menu_status_hook(as, ASN_ORIG, &st_st,
-		                           mkd_server_patch);
+		err = mkd_menu_status_hook(as, asav, &st_st, mkd_server_patch);
 		if (!err)
 			err = mkd_server_patch_error();
 		if (err)

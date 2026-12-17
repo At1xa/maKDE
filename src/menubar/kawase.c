@@ -97,11 +97,7 @@ static const char shaders[] =
 	"]],B,C){H4 p=upf(i.u,t,u);if(c.x)p=H4(c.m*F4(p)+c.k);if(c.n){if(c.z)"
 	"p=saturate(p);p.rgb+=n.read(uint2((int2(floor(i.p.xy))+c.o)&255)).r;"
 	"}return p;}\n";
-static const uint32_t pro[16] = {
-	0xd503237f, 0xd104c3ff, 0x6d0c2beb, 0x6d0d23e9, 0xd503237f, 0x6dbd23e9,
-	0xa9014ff4, 0xa9027bfd, 0xd503237f, 0xd105c3ff, 0x6d1023e9, 0xa9116ffc,
-	0xd503237f, 0xd10203ff, 0x6d0323e9, 0xa9045ff8
-};
+static uint32_t pro[16];
 static const uint8_t sit[15] = { 1, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4 };
 static const float soff[15] = { 1.5f,     2,    2.5f,     3,        2.6f,
                                 3.2f,     3.8f, 4.4f,     5,        23 / 6.f,
@@ -184,6 +180,23 @@ local(void)
 	locs = l;
 	pthread_mutex_unlock(&slk);
 	return l;
+}
+static int
+vtable_contains(uintptr_t vs, uintptr_t ve, uint32_t hint, uintptr_t target)
+{
+	uintptr_t off;
+	if ((vs & 7) || ve <= vs + 0x10u)
+		return 0;
+	if (ve - vs >= (uintptr_t)0x18u + hint &&
+	    (uintptr_t)ptrauth_strip(FP(vs, 0x10u + hint),
+	                             ptrauth_key_function_pointer) == target)
+		return 1;
+	for (off = 0x10u; off + 8u <= ve - vs; off += 8u)
+		if ((uintptr_t)ptrauth_strip(FP(vs, off),
+		                             ptrauth_key_function_pointer) ==
+		    target)
+			return 1;
+	return 0;
 }
 static void
 qinit(void *u)
@@ -268,16 +281,17 @@ qinit(void *u)
 			for (p = n[i].n_value + sl, k = 0; k < 17; k++)
 				qe[k] = p > qs[k] && p < qe[k] ? p : qe[k];
 	for (k = 0; k < 5; k++) {
-		if (k < 4 &&
-		    (v0 = vc[k * 3], v1 = vc[k * 3 + 1],
-		     qe[k] - qs[k] < 16 ||
-		             memcmp(AT(qs[k]), pro + k * 4, 16) ||
-		             qe[v0] - qs[v0] < 0x18u + v1 || (qs[v0] & 7) ||
-		             (uintptr_t)ptrauth_strip(
-				     FP(qs[v0], 0x10 + v1),
-				     ptrauth_key_function_pointer) !=
-		                     qs[vc[k * 3 + 2]]))
-			return;
+		if (k < 4) {
+			v0 = vc[k * 3];
+			v1 = vc[k * 3 + 1];
+			if (qe[k] - qs[k] < 16 ||
+			    mkd_code_is_jump(AT(qs[k])) ||
+			    !mkd_arm64_prologue_ok(AT(qs[k]), 4) ||
+			    !vtable_contains(qs[v0], qe[v0], v1,
+			                     qs[vc[k * 3 + 2]]))
+				return;
+			memcpy(pro + k * 4, AT(qs[k]), 16);
+		}
 		t = rc[k * 2 + 1] ? qs[rc[k * 2 + 1]] : 0;
 		for (r = 0, p = qs[rc[k * 2]] + (t ? 0 : 4); p < qe[rc[k * 2]];
 		     p += 4)

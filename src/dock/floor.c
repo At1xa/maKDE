@@ -1,5 +1,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
@@ -19,9 +21,6 @@
                (void)0)
 #define OPS struct mkd_floor_swift_ops
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
-static const uint8_t uuid[16] = { 0xc5, 0x39, 0x75, 0xb1, 0x29, 0x56,
-                                  0x3e, 0xd4, 0xb6, 0x99, 0xd4, 0xce,
-                                  0x2e, 0x6a, 0x60, 0x2c };
 static struct sv {
 	id l, p;
 	unsigned idx, ord;
@@ -188,26 +187,75 @@ mkd_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)
 int
 mkd_floor_producer_gate_dock(char *e, size_t z)
 {
+	static const char dock_pfx[] =
+		"/System/Library/CoreServices/Dock.app/";
 	Class fc = objc_getClass("_TtC8DockCore16ModernFloorLayer");
-	Method ic = fc ? class_getInstanceMethod(
-				 fc, sel_registerName("initWithCoder:")) :
-	                 0;
-	const void *raw;
+	Method *ml;
+	unsigned nm = 0, i;
+	const void *raw = 0;
 	Dl_info di;
-	uint32_t *s;
-	if (!ic)
-		return F("Missing initWithCoder:");
-	raw = ptrauth_strip((void *)method_getImplementation(ic),
-	                    ptrauth_key_function_pointer);
-	if (!raw || !dladdr(raw, &di) || !di.dli_fbase ||
-	    !mkd_symbol_uuid(raw, uuid) ||
-	    (uintptr_t)raw - (uintptr_t)di.dli_fbase != 0x000ea1b4u)
+	const struct mach_header_64 *hdr;
+	uint8_t *txt;
+	unsigned long tsz = 0;
+	uintptr_t tlo, thi, lo = 0, hi = 0;
+	uint32_t *p, *end, *hit = 0;
+	if (gact)
+		return mkd_floor_producer_gate_site(gsite, gorig, e, z);
+	if (!fc || !(ml = class_copyMethodList(fc, &nm)) || !nm)
+		return F("Missing ModernFloorLayer methods");
+	for (i = 0; i < nm; i++) {
+		const void *imp =
+			ptrauth_strip((void *)method_getImplementation(ml[i]),
+			              ptrauth_key_function_pointer);
+		if (imp && mkd_symbol_in_image(imp, dock_pfx)) {
+			raw = imp;
+			break;
+		}
+	}
+	if (!raw || !dladdr(raw, &di) || !(hdr = di.dli_fbase) ||
+	    !(txt = getsectiondata(hdr, "__TEXT", "__text", &tsz)) ||
+	    tsz < 6 * sizeof(uint32_t)) {
+		free(ml);
 		return F("Unsupported Dock build");
-	s = (uint32_t *)((uintptr_t)di.dli_fbase + 0x000ea4a4u);
-	if (s[-3] != 0x910183e0u || s[-2] != 0x910283e1u ||
-	    s[-1] != 0xd2800002u || s[1] != 0xaa1603e0u || s[2] != 0x94053b5cu)
-		return F("Prologue signature mismatch");
-	return mkd_floor_producer_gate_site(s, 0x97ff42a3u, e, z);
+	}
+	tlo = (uintptr_t)txt;
+	thi = tlo + tsz;
+	for (i = 0; i < nm; i++) {
+		uintptr_t imp = (uintptr_t)ptrauth_strip(
+			(void *)method_getImplementation(ml[i]),
+			ptrauth_key_function_pointer);
+		if (imp < tlo || imp >= thi || (imp & 3))
+			continue;
+		if (!lo || imp < lo)
+			lo = imp;
+		if (imp > hi)
+			hi = imp;
+	}
+	free(ml);
+	if (!lo)
+		return F("Missing ModernFloorLayer text span");
+	hi = thi - hi > 4096u ? hi + 4096u : thi;
+	p = (uint32_t *)lo + 3;
+	end = (uint32_t *)hi - 2;
+	for (; p < end; p++) {
+		uint32_t rm;
+		if ((p[-3] & 0xff8003ffu) != 0x910003e0u ||
+		    (p[-2] & 0xff8003ffu) != 0x910003e1u ||
+		    p[-1] != 0xd2800002u ||
+		    (p[0] & 0xfc000000u) != 0x94000000u ||
+		    (p[1] & 0xffe0ffffu) != 0xaa0003e0u ||
+		    (p[2] & 0xfc000000u) != 0x94000000u)
+			continue;
+		rm = (p[1] >> 16) & 0x1fu;
+		if (rm < 19u || rm > 28u)
+			continue;
+		if (hit)
+			return F("Ambiguous floor producer gate site");
+		hit = p;
+	}
+	if (!hit)
+		return F("Floor producer gate signature not found");
+	return mkd_floor_producer_gate_site(hit, *hit, e, z);
 }
 int
 mkd_floor_producer_restore_gate(char *e, size_t z)
