@@ -1936,9 +1936,53 @@ main(int argc, char **argv)
 			      strstr(log_txt, want_ss));
 			free(log_txt);
 			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel") &&
+			      is_on("finder/preferences") &&
+			      !is_on("finder/folder-previews") &&
+			      !is_on("window-buttons"));
+			/* Disabling finder.preferences in config.json reverts
+			 * them on mkd 1 or mkd 0; re-enabling restores them.
+			 */
+			test_write_text(
+				panel_config,
+				"{\"panel\":{\"enabled\":true,\"thickness\":"
+				"48},"
+				"\"finder\":{\"preferences\":{\"enabled\":"
+				"false},"
+				"\"folderPreviews\":{\"enabled\":true}},"
+				"\"windowButtons\":{\"enabled\":true}}\n");
+			CHECK(run_cli(1, "0", NULL) == 0 &&
+			      !is_on("finder/preferences"));
+			test_write_text(
+				panel_config,
+				"{\"panel\":{\"enabled\":true,\"thickness\":"
+				"48},"
+				"\"finder\":{\"preferences\":{\"enabled\":"
+				"true},"
+				"\"folderPreviews\":{\"enabled\":true}},"
+				"\"windowButtons\":{\"enabled\":true}}\n");
+			CHECK(run_cli(1, "1", NULL) == 0 &&
+			      is_on("finder/preferences"));
+			test_write_text(
+				panel_config,
+				"{\"panel\":{\"enabled\":true,\"thickness\":"
+				"48},"
+				"\"finder\":{\"preferences\":{\"enabled\":"
+				"false},"
+				"\"folderPreviews\":{\"enabled\":true}},"
+				"\"windowButtons\":{\"enabled\":true}}\n");
+			CHECK(run_cli(1, "1", NULL) == 0 &&
+			      !is_on("finder/preferences") && is_on("panel") &&
+			      is_on("finder/folder-previews"));
+			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel") &&
 			      !is_on("finder/preferences") &&
 			      !is_on("finder/folder-previews") &&
 			      !is_on("window-buttons"));
+			test_write_text(
+				panel_config,
+				"{\"modules\":[\"panel\",\"finder/"
+				"preferences\",\"finder/folder-previews\","
+				"\"window-buttons\"],"
+				"\"panel\":{\"thickness\":48}}\n");
 
 			{
 				char *want_custom_host =

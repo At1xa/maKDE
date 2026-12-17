@@ -24,8 +24,14 @@ in `~/.config/makde/config.json`.
 The default selection is `panel`, `finder` and `window-buttons`.
 Enabling **-p** stops **-m** and **-d**; enabling **-m** or **-d** requires
 stopping **-p** first (**mkd -p 0**).
+
 Icon theming (**-ti**) persists independently and is not changed by **mkd 1**
 or **mkd 0**.
+Finder preferences (**-f preferences**) also persist across **mkd 0** and
+**mkd 1** according to `finder.preferences.enabled` in
+`~/.config/makde/config.json`.
+Those keys are only reverted when disabled in that file or via
+**mkd -f preferences 0**.
 
 ## Options
 
@@ -48,7 +54,9 @@ or **mkd 0**.
 - **1**: Start the saved module selection in `~/.config/makde/config.json`.
 
 - **0**: Stop active modules and restore native macOS.
-  Keeps the saved module selection; icons (**-ti**) are stopped separately.
+  Keeps the saved module selection; icons (**-ti**) and enabled Finder
+  preferences (`finder.preferences.enabled`) persist unless explicitly
+  disabled.
 
 - **-s**: Status of modules and native surfaces: `OK` (active), `NATV`
   (native), `HALT` (stopped by the panel) or `FAIL` (error), with RSS and PIDs.
@@ -92,8 +100,10 @@ or **mkd 0**.
 - **-f** [**1|0|-s**]: Finder: toggle all Finder changes.
 - **-f preferences** **1|0|-s**: Disable Finder animations, search the current
   folder, and disable `.DS_Store` on network and USB volumes.
-  **0** deletes these keys so macOS restores its built-in defaults; both
-  relaunch Finder.
+  `finder.preferences.enabled` in `~/.config/makde/config.json` controls these
+  keys persistently, so **mkd 0** leaves enabled keys intact.
+  Setting `finder.preferences.enabled` to `false` or running **-f preferences
+  0** deletes the keys and relaunches Finder.
 - **-f folder-previews** **1|0|-s**: Picture previews on plain folder icons.
   Files on disk are not changed.
 

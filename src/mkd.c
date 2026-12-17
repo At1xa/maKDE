@@ -201,8 +201,10 @@ static const char *const u_cmd[10][2] = {
 	  "(-ti) persist separately.\n" },
 	{ "0", "[-v] 0\n\n"
 	       "Stops active modules and restores native macOS.\n"
-	       "Keeps the saved module selection; icons (-ti) are stopped "
-	       "separately.\n" },
+	       "Keeps the saved module selection; icons (-ti) and enabled "
+	       "Finder\n"
+	       "preferences (-f preferences) persist unless disabled in\n"
+	       "~/.config/makde/config.json or turned off directly.\n" },
 	{ "-s", "[-v] -s\n\n"
 	        "Reports module and native surface status.\n"
 	        "States: OK active, NATV native, HALT stopped by panel, FAIL "
@@ -245,6 +247,8 @@ static const char *const u_cmd[10][2] = {
 	        "Parts:\n"
 	        "   preferences      No animations, search current folder, no "
 	        ".DS_Store on network/USB\n"
+	        "                    (persists across mkd 0 unless disabled "
+	        "in config.json or -f preferences 0)\n"
 	        "   folder-previews  Live picture previews on plain folder "
 	        "icons\n" },
 	{ "-b",
@@ -2870,6 +2874,28 @@ profile_load(unsigned *out)
 	W(out, *out = profile_normalize(mk));
 	return 1;
 }
+static int
+finder_prefs_configured(void)
+{
+	char p[PATH_MAX], err[256];
+	CFMutableDictionaryRef cfg = NULL;
+	CFTypeRef obj, ev;
+	int keep = 1;
+
+	if (!profile_path(p, sizeof(p)))
+		return 1;
+	if (mkd_json_load_dict(p, &cfg, err, sizeof(err)) <= 0 || !cfg) {
+		W(cfg, CFRelease(cfg));
+		return 1;
+	}
+	obj = mkd_json_get(mkd_json_get(cfg, "finder"), "preferences");
+	ev = mkd_json_get(obj, "enabled");
+	if (ev && CFGetTypeID(ev) == CFBooleanGetTypeID() &&
+	    !CFBooleanGetValue((CFBooleanRef)ev))
+		keep = 0;
+	CFRelease(cfg);
+	return keep;
+}
 static void
 seed_default_theme_def(const char *theme_name)
 {
@@ -2995,7 +3021,8 @@ run_all(const char *vb, const char *only)
 	         offv ? 2 :
 	                0;
 	unsigned want = 0;
-	int wp = 0, wm = 0, wd = 0, wfp = 0, wfv = 0, wwb = 0, had_prof = 1;
+	int wp = 0, wm = 0, wd = 0, wfp = 0, wfv = 0, wwb = 0, had_prof = 1,
+	    keep_fp = 0;
 	const char *rd = getenv("MKD_REPORT_DIR"), *rm = 0, *rg = 0, *am = "-";
 	uint64_t t0;
 	char fl[PATH_MAX], rb[PATH_MAX], sk[PATH_MAX], derr[256], dmsg[300],
@@ -3025,8 +3052,10 @@ run_all(const char *vb, const char *only)
 		I(profile_save(want) < 0, return 1);
 	dr = 0;
 	if (offv) {
+		keep_fp = all && finder_prefs_configured();
 		for (i = 0; i < LEN(modules) && !any; i++)
 			if (!(all && S(modules[i].name, IT)) &&
+			    !(keep_fp && S(modules[i].name, FP)) &&
 			    IN(modules[i].name, only) &&
 			    is_on(modules[i].name))
 				any = 1;
@@ -3083,7 +3112,17 @@ run_all(const char *vb, const char *only)
 		  pe = 1; rs.hold[0] = 0);
 		W(IN(WB, only),
 		  (job_start(WB, "off", &jb[nj++], &rs), rs.hold[4] = 0));
-		if (IN(FP, only)) {
+		if (IN(FP, only) && keep_fp) {
+			W(IN(FV, only), job_start(FV, "off", &jb[nj++], &rs));
+			job_unchanged(
+				FP,
+				is_on(FP) ?
+					"PASS: Finder preferences kept "
+					"(persistent).\n" :
+					"NATV: Finder preferences is already "
+					"native (unchanged).\n",
+				&rs);
+		} else if (IN(FP, only)) {
 			pid_t fp_pid = fork_checked();
 			if (!fp_pid) {
 				W(IN(FV, only), (void)job_run(FV, "off", 0));
@@ -3115,9 +3154,12 @@ run_all(const char *vb, const char *only)
 			pid_t old_finder = 0;
 			char gate[PATH_MAX] = "", skipb[32] = "";
 			int will_ff =
-				wfp && (!mkd_file_exists(PF(rb, "%s/fp.on",
-				                            dock_state)) ||
-				        !is_on(FP));
+				wfp ? (!mkd_file_exists(PF(rb, "%s/fp.on",
+				                           dock_state)) ||
+				       !is_on(FP)) :
+				      (mkd_file_exists(PF(rb, "%s/fp.on",
+				                          dock_state)) ||
+				       finder_prefs_matched(0) > 0);
 			int fp_idx = -1;
 			if (wp)
 				F(gate, "%s/panel.ready", rtm);
@@ -3160,12 +3202,10 @@ run_all(const char *vb, const char *only)
 				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
 				    "panel off"));
 			}
-			if (wfp) {
-				setenv("MKD_RESTART_DIR", rtm, 1);
-				fp_idx = nj;
-				job_start(FP, "on", &jb[nj++], &rs);
-				unsetenv("MKD_RESTART_DIR");
-			}
+			setenv("MKD_RESTART_DIR", rtm, 1);
+			fp_idx = nj;
+			job_start(FP, wfp ? "on" : "off", &jb[nj++], &rs);
+			unsetenv("MKD_RESTART_DIR");
 			if (wwb) {
 				if (skipb[0])
 					setenv("MKD_SKIP_PID", skipb, 1);
@@ -3222,8 +3262,7 @@ run_all(const char *vb, const char *only)
 				vpush(&fa, "--finder-apply");
 				vpush(&fa, pmode);
 				vpush(&fa, ff && gate[0] && !mbf ? gate : "-");
-				vpush(&fa,
-				      ff && old_finder > 0 && wwb ? "1" : "0");
+				vpush(&fa, ff && wwb ? "1" : "0");
 				vpush(&fa, fbase);
 				fflush(0);
 				fpid = mkd_spawn_env(
@@ -3239,8 +3278,7 @@ run_all(const char *vb, const char *only)
 				jb[nj].grp = 3;
 				nj++;
 				stream_add(&rs, 3);
-				if (wfp)
-					rs.hold[3] = 0;
+				rs.hold[3] = 0;
 			} else if (ff)
 				fr_pend = 1;
 		} else {
@@ -3264,14 +3302,12 @@ run_all(const char *vb, const char *only)
 				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
 				    "panel off"));
 			}
-			if (wfp) {
-				setenv("MKD_RESTART_DIR", rtm, 1);
-				(void)job_run(FP, "on", &rs);
-				W(mkd_env_on("MKD_TIMING"),
-				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
-				    "Finder preferences"));
-				unsetenv("MKD_RESTART_DIR");
-			}
+			setenv("MKD_RESTART_DIR", rtm, 1);
+			(void)job_run(FP, wfp ? "on" : "off", &rs);
+			W(mkd_env_on("MKD_TIMING"),
+			  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
+			    "Finder preferences"));
+			unsetenv("MKD_RESTART_DIR");
 			ff = mkd_file_exists(
 				PF(rb, "%s/restart-%s", dock_state, "Finder"));
 			dl = mkd_file_exists(
@@ -3287,8 +3323,7 @@ run_all(const char *vb, const char *only)
 				  W((t = read_text(fl)),
 				    (fputs(t, stderr), free(t))));
 				job_start(FV, "on", &jb[nj++], &rs);
-				if (wfp)
-					rs.hold[3] = 0;
+				rs.hold[3] = 0;
 				W(mkd_env_on("MKD_TIMING"),
 				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
 				    "Finder runtime loaded"));
@@ -3355,7 +3390,6 @@ run_all(const char *vb, const char *only)
 				    (!(want & (1U << i)) || pof))
 					job_start(modules[i].name, ST,
 					          &jb[nj++], &rs);
-		W(!wfp, job_start(FP, ST, &jb[nj++], &rs));
 		W(!wfv, job_start(FV, ST, &jb[nj++], &rs));
 		W(!wwb, job_start(WB, ST, &jb[nj++], &rs));
 		for (g = 0; g < 5; g++)
@@ -3754,7 +3788,9 @@ exec_action(const struct cli_act *act)
 				r0 = module_run(FP, "on", 0, 0);
 			}
 			if (!r0) {
-				(void)PRELOAD_F("force");
+				int ff = mkd_file_exists(PF(
+					rb, "%s/restart-Finder", dock_state));
+				(void)PRELOAD_F(ff ? "force" : "1");
 				r0 = module_run(FV, "on", 0, 0);
 				unsetenv("MKD_NO_RELAUNCH");
 			}
