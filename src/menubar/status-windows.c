@@ -48,7 +48,9 @@
 #define H_CNT 5
 #define W_ORD 0
 #define W_FNT 1
-#define W_CNT 2
+#define W_SF 2
+#define W_CSZ 3
+#define W_CNT 4
 
 struct _malloc_zone_t;
 extern id NSApp, NSWindowWillCloseNotification;
@@ -993,6 +995,23 @@ sh_fnt(id s, SEL c)
 {
 	sh_do(s, c, 0, 0, 0);
 }
+static void
+sh_sf(id s, SEL c, CGRect f, BOOL disp)
+{
+	if (f.size.height <= 0 && s && mkd_assoc(s, &sck))
+		return;
+	if (wh[W_SF].original)
+		((void (*)(id, SEL, CGRect, BOOL))wh[W_SF].original)(s, c, f,
+		                                                     disp);
+}
+static void
+sh_csz(id s, SEL c, CGSize sz)
+{
+	if (sz.height <= 0 && s && mkd_assoc(s, &sck))
+		return;
+	if (wh[W_CSZ].original)
+		((void (*)(id, SEL, CGSize))wh[W_CSZ].original)(s, c, sz);
+}
 static id
 sh_agi(id s, SEL c, CGRect f, unsigned long st, unsigned long bk, BOOL df)
 {
@@ -1010,6 +1029,10 @@ ewh(void)
 		  (IMP)sh_ord },
 		{ "NSWindow", "orderFrontRegardless", "v16@0:8", 0, 0,
 		  (IMP)sh_fnt },
+		{ "NSWindow", "setFrame:display:", "v52@0:8" DRECT "16B48", 0,
+		  0, (IMP)sh_sf },
+		{ "NSWindow", "setContentSize:", "v32@0:8{CGSize=dd}16", 0, 0,
+		  (IMP)sh_csz },
 	};
 	mkd_hook_table_install(wh, d, W_CNT);
 }
@@ -1333,16 +1356,49 @@ ag_unhook_sky(void)
 			ag_st[i].orig = NULL;
 		}
 }
+static int ag_coal, ag_sp_pend, ag_sp_self;
+static dispatch_source_t ag_sptm;
+static const char ag_nf_name[] =
+	"kSLSCoordinatedMenuBarAgentUpdateNotificationName";
+static const char ag_sp_name[] =
+	"NSApplicationDidChangeScreenParametersNotification";
+static const char ag_bl_name[] =
+	"kSLSCoordinatedMenuBarBlurredBackgroundChangeNotificationName";
 static void
 cagtm(void)
 {
 	DROPOBS(mkd_nc(), &agobs);
 	mkd_cancel_source(&agtm);
+	mkd_cancel_source(&ag_sptm);
 	__atomic_store_n(&agrest, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&ag_coal, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&ag_sp_pend, 0, __ATOMIC_RELEASE);
 	mkd_hook_remove(&nch);
 }
-static const char ag_nf_name[] =
-	"kSLSCoordinatedMenuBarAgentUpdateNotificationName";
+static void
+ag_sp_fire(void *ctx)
+{
+	int post = __atomic_exchange_n(&ag_sp_pend, 0, __ATOMIC_ACQ_REL);
+	id nc;
+	void *pl;
+	(void)ctx;
+	mkd_cancel_source(&ag_sptm);
+	__atomic_store_n(&ag_coal, 0, __ATOMIC_RELEASE);
+	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE))
+		return;
+	if (!__atomic_load_n(&agrest, __ATOMIC_ACQUIRE))
+		mkd_hook_remove(&nch);
+	if (!post)
+		return;
+	pl = objc_autoreleasePoolPush();
+	if ((nc = mkd_nc())) {
+		ag_sp_self = 1;
+		MSG3(void, nc, "postNotificationName:object:userInfo:", id,
+		     STR(ag_sp_name), id, NSApp, id, nil);
+		ag_sp_self = 0;
+	}
+	objc_autoreleasePoolPop(pl);
+}
 static void
 ag_finish(void *ctx)
 {
@@ -1351,7 +1407,14 @@ ag_finish(void *ctx)
 	mach_msg_type_number_t len = 0;
 	id d, nc, inf;
 	int run = __atomic_load_n(&agrest, __ATOMIC_ACQUIRE), ok;
-	(void)ctx, cagtm();
+	(void)ctx;
+	DROPOBS(mkd_nc(), &agobs);
+	mkd_cancel_source(&agtm);
+	__atomic_store_n(&agrest, 0, __ATOMIC_RELEASE);
+	if (__atomic_load_n(&ag_coal, __ATOMIC_ACQUIRE))
+		arm_tm(&ag_sptm, 350, ag_sp_fire, NULL);
+	else
+		mkd_hook_remove(&nch);
 	if (!run || !agmp || !agrg || !aglnc || !MACH_PORT_VALID(pt = agmp()))
 		return;
 	ok = agrg(pt, 1, &raw, &len) == KERN_SUCCESS && raw && len;
@@ -1379,6 +1442,19 @@ ag_post(id s, SEL c, id nm, id obj, id inf)
 	    s == aglnc() &&
 	    (agnf ? mkd_eq(nm, (id)agnf) : mkd_eq_cstr(nm, ag_nf_name)))
 		return;
+	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE) &&
+	    (mkd_eq_cstr(nm, ag_sp_name) || mkd_eq_cstr(nm, ag_bl_name)))
+		return;
+	if (__atomic_load_n(&ag_coal, __ATOMIC_ACQUIRE) && mkd_mainthread() &&
+	    !ag_sp_self) {
+		if (mkd_eq_cstr(nm, ag_sp_name)) {
+			__atomic_store_n(&ag_sp_pend, 1, __ATOMIC_RELEASE);
+			arm_tm(&ag_sptm, 350, ag_sp_fire, NULL);
+			return;
+		}
+		if (mkd_eq_cstr(nm, ag_bl_name))
+			return;
+	}
 	if ((orig = __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE) ?
 	                    __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE) :
 	                    nch.original))
@@ -1409,6 +1485,7 @@ mkd_status_agent_retire(void)
 	                "@68@0:8" DRECT "16Q48Q56B64", 0, 0, (IMP)sh_agi);
 	__atomic_store_n(&ag_sky_hits, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&agret, 1, __ATOMIC_RELEASE);
+	(void)ag_hook_nc();
 	ag_hook_sky();
 	for (ws = MID(NSApp, "windows"), i = 0, n = mkd_count(ws); i < n; i++)
 		ragw(mkd_at(ws, i));
@@ -1475,9 +1552,11 @@ mkd_status_agent_restore(void)
 	if (!objc_getClass(AG_CLS) ||
 	    (!need && !was && !had && cdwins(0) > 0) || !res_sky())
 		return;
+	if (ag_hook_nc())
+		__atomic_store_n(&ag_coal, 1, __ATOMIC_RELEASE);
 	if (need && loc_agm(&wc, &sws, &swt, &wt, &fn, &ea)) {
 		pl = objc_autoreleasePoolPush();
-		if (ag_hook_nc())
+		if (nch.method)
 			__atomic_store_n(&agrest, 1, __ATOMIC_RELEASE);
 		fn(sws, swt, ea, (void *)object_getClass((id)wc), wt, wc);
 		objc_autoreleasePoolPop(pl);
@@ -1512,11 +1591,12 @@ int
 mkd_status_agent_ready(void)
 {
 	return !agret && !scret &&
-	       !__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) && !awins &&
-	       !agobs && !agtm && !cmptm && !ag_obs_slot &&
+	       !__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) &&
+	       !__atomic_load_n(&ag_coal, __ATOMIC_ACQUIRE) && !awins &&
+	       !agobs && !agtm && !ag_sptm && !cmptm && !ag_obs_slot &&
 	       !ag_st[0].patched && !ag_st[1].patched && !ag_st[2].patched &&
 	       !agh.method && !nch.method && !rscenes && !wh[W_ORD].method &&
-	       !wh[W_FNT].method;
+	       !wh[W_FNT].method && !wh[W_SF].method && !wh[W_CSZ].method;
 }
 void *
 mkd_status_scene_windows(int *unres)
