@@ -12,5 +12,6 @@ struct mkd_report {
 };
 void mkd_report_init(struct mkd_report *);
 void mkd_report_free(struct mkd_report *);
+void mkd_report_cache_rss(struct mkd_report *, pid_t, uint64_t);
 int mkd_report_row(struct mkd_report *, const char *, int, char *const[]);
 int mkd_report_realtime(struct mkd_report *, uint64_t);

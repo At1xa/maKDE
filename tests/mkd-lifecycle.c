@@ -1165,6 +1165,14 @@ main(int argc, char **argv)
 	free(path);
 	TEST_EXPECT_TRACE(trace, "mkd-windowserver\toverview-unload\t");
 	TEST_REJECT_TRACE(trace, "foldericon-core\trestore\t");
+	check_trace_order(
+		trace,
+		(const char *[]){ "mkd-windowserver\toverview-unload\t",
+		                  "\tPanel\t", "\tMenu bar\t", "\tFinder\t" },
+		4);
+	check_trace_order(
+		trace, (const char *[]){ "\tWindow buttons\t", "\tFinder\t" },
+		2);
 
 	path = pathf("%s/reports-panel-off", tmp);
 	CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&

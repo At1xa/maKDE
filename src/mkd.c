@@ -1,7 +1,12 @@
 /* mkd: desktop lifecycle CLI, panel/menu-bar/Finder/Dock/buttons control. */
 #define _DARWIN_C_SOURCE
+#include <sys/event.h>
 #include <sys/proc.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 #include <ApplicationServices/ApplicationServices.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <ctype.h>
@@ -14,6 +19,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <notify.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -106,7 +112,7 @@
          W(x, vpush(a, x)), vpushf(a, "%s/build/%s", root, "panel-items"), \
          VP(a, m, root), W(y, vpush(a, y)))
 struct mb_scan {
-	int ws, ub, ag, out, sh, cc;
+	int ws, ub, ag, ag_any, out, sh, cc;
 	pid_t ap, cp;
 	uint32_t ids[64];
 	size_t nids;
@@ -115,6 +121,7 @@ struct ev_drain {
 	int conn;
 	int (*nevt)(int, void *, size_t);
 };
+extern char **environ;
 char *argv0;
 static char *root, *self, *dock_state, *panel_state, *panel_config, *settings,
 	*rtm;
@@ -336,6 +343,101 @@ dc(const char *sub, const char *k, const char *vb, const char *arg)
 	return mkd_rt_run(root, dock_state, sub, ld, (k ? 3 : 2),
 	                   (k ? av : av + 1));
 }
+static int
+root_sock_run(const char *sk, char *const av[], int quiet)
+{
+	struct sockaddr_un sa;
+	char cwd[PATH_MAX], buf[65536], ct[CMSG_SPACE(12)] = { 0 };
+	struct iovec iv;
+	struct msghdr mh;
+	struct cmsghdr *cm;
+	uint32_t ln = 0;
+	int64_t pk = 0;
+	int s, one = 1, fds[3] = { 0, 1, 2 }, dn = -1, cd = 1, i;
+	size_t n;
+	const char *pf;
+	FILE *fp;
+
+	if (!sk || !*sk || strlen(sk) >= sizeof(sa.sun_path))
+		return -1;
+	if (!getcwd(cwd, sizeof(cwd)))
+		strcpy(cwd, "/");
+	n = strlen(cwd) + 1;
+	if (n > sizeof(buf))
+		return -1;
+	memcpy(buf, cwd, n);
+	ln = (uint32_t)n;
+	for (i = 0; av && av[i]; i++) {
+		n = strlen(av[i]) + 1;
+		if (ln + n > sizeof(buf))
+			return -1;
+		memcpy(buf + ln, av[i], n);
+		ln += (uint32_t)n;
+	}
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	strcpy(sa.sun_path, sk);
+	if ((s = socket(AF_UNIX, SOCK_STREAM, 0)) < 0)
+		return -1;
+	setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+	while (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0)
+		if (errno != EINTR)
+			return close(s), -1;
+	if (quiet) {
+		dn = open("/dev/null", O_WRONLY | O_CLOEXEC);
+		if (dn >= 0)
+			fds[1] = dn;
+	}
+	iv = (struct iovec){ &ln, 4 };
+	memset(&mh, 0, sizeof(mh));
+	mh.msg_iov = &iv;
+	mh.msg_iovlen = 1;
+	mh.msg_control = ct;
+	mh.msg_controllen = sizeof(ct);
+	cm = CMSG_FIRSTHDR(&mh);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(12);
+	memcpy(CMSG_DATA(cm), fds, 12);
+	if (sendmsg(s, &mh, 0) != 4 || mkd_write_all(s, buf, ln) < 0) {
+		W(dn >= 0, close(dn));
+		close(s);
+		return -1;
+	}
+	W(dn >= 0, close(dn));
+	{
+		char *p = (char *)&cd;
+		size_t left = 4;
+		ssize_t r;
+		while (left) {
+			r = read(s, p, left);
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				return close(s), -1;
+			p += r;
+			left -= (size_t)r;
+		}
+		p = (char *)&pk;
+		left = 8;
+		while (left) {
+			r = read(s, p, left);
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				break;
+			p += r;
+			left -= (size_t)r;
+		}
+		if (!left && (pf = getenv("MKD_PEAK")) &&
+		    (fp = fopen(pf, "a"))) {
+			fprintf(fp, "%lld\n", (long long)pk);
+			fclose(fp);
+		}
+	}
+	close(s);
+	return cd;
+}
 int
 elevate_once(void)
 {
@@ -346,7 +448,7 @@ elevate_once(void)
 	RSK(sk);
 	F(bn, "%s/build/mkd-root", root);
 	F(u, "%d", (int)getuid());
-	r = R0(bn, "run", sk) &&
+	r = (LIVE() ? mkd_diag_ping_root(sk, 0, 0) != 0 : R0(bn, "run", sk)) &&
 	    R0("/usr/bin/sudo", "-n", bn, "serve", sk, u, root);
 	W(r, (t0 = mkd_now_ms(),
 	      r = R0("/usr/bin/osascript", "-e", (char *)osa_s, bn, "serve",
@@ -363,7 +465,17 @@ elevate_run(char *const av[], int q)
 	char sk[PATH_MAX];
 	int i, of = q ? MKD_FD_NULL : MKD_FD_INHERIT;
 	I(!geteuid(), return rcm(av, of, MKD_FD_INHERIT));
+	if (LIVE() && !mkd_env_on("MKD_ADMIN_REFUSED")) {
+		int rc = root_sock_run(RSK(sk), av, q);
+		if (rc >= 0)
+			return rc;
+	}
 	I(elevate_once(), return 1);
+	if (LIVE()) {
+		int rc = root_sock_run(RSK(sk), av, q);
+		if (rc >= 0)
+			return rc;
+	}
 	for (vpushf((&a), "%s/build/%s", root, "mkd-root"),
 	     VP(&a, "run", RSK(sk)), i = 0;
 	     av[i]; i++)
@@ -447,8 +559,16 @@ be(void)
 {
 	char n[64];
 	return LIVE() &&
+	       mkd_mach_service_alive(PF(n, "org.makde.windowbuttons.%u",
+	                                 (unsigned)getuid()));
+}
+static int
+mbw(void)
+{
+	char n[64];
+	return LIVE() &&
 	       mkd_mach_service_alive(
-		       PF(n, "org.makde.windowbuttons.%u", (unsigned)getuid()));
+		       PF(n, "org.makde.menubar-bar.%u", (unsigned)getuid()));
 }
 static pid_t
 stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
@@ -464,17 +584,34 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 		W(!r && LIVE(),
 		  r = h && mkd_mach_service_alive("org.makde.panel.host") ?
 		              mkd_panel_stop_matching("panel-items", 0,
-		                                       30000) :
-		      S(n, "menus") ? mkd_panel_stop_matching("menubar-bar",
-		                                               "watch", 0) :
-		      S(n, WB) && be() ? mkd_panel_stop_matching(WB, "watch",
-		                                                  0) :
-		                         0);
+		                                      30000) :
+		      S(n, "menus") && mbw() ?
+		              mkd_panel_stop_matching("menubar-bar", "watch",
+		                                      0) :
+		      S(n, WB) && be() ?
+		              mkd_panel_stop_matching(WB, "watch", 0) :
+		              0);
 		_exit(r != 0);
 	}
 	W(h && gm, (vpushf((&a), "%s/build/%s", root, "panel-session"),
 	            VF("--guard=%s", gm)));
-	vpushv(&a, ac, av);
+	if (LIVE() && ac > 0 && S(av[0], "env")) {
+		int i = 1;
+		while (i < ac && strchr(av[i], '=')) {
+			const char *eq = strchr(av[i], '=');
+			char k[128];
+			size_t kl = (size_t)(eq - av[i]);
+			if (kl > 0 && kl < sizeof(k)) {
+				memcpy(k, av[i], kl);
+				k[kl] = 0;
+				setenv(k, eq + 1, 1);
+			}
+			i++;
+		}
+		vpushv(&a, ac - i, av + i);
+	} else {
+		vpushv(&a, ac, av);
+	}
 	W(h && gm && self && *self && !getenv("MKD_PANEL_RESTORE"),
 	  setenv("MKD_PANEL_RESTORE", self, 1));
 	unsetenv("MKD_RESTART_DIR");
@@ -490,16 +627,39 @@ bs(const char *d, const char *v, const char *cfg, const char *ca)
 {
 	char tl[PATH_MAX], rc[PATH_MAX], lg[PATH_MAX], ec[PATH_MAX + 32],
 		bn[PATH_MAX], *cmd[4] = { "env", ec, bn, root };
+	char *prev = 0;
+	int live_env = LIVE(), ac = live_env ? 2 : 4, r;
+	char **av = live_env ? cmd + 2 : cmd;
 	F(rc, "%s/status.pids", d);
 	F(lg, "%s/status.log", d);
 	F(ec, "MKD_MENU_CONFIG=%s", cfg);
 	F(bn, "%s/build/menubar-status", root);
+	if (live_env) {
+		const char *cur = getenv("MKD_MENU_CONFIG");
+		if (cur)
+			prev = copy_string(cur);
+		setenv("MKD_MENU_CONFIG", cfg, 1);
+	}
 	if (S(v, "apply"))
-		return mkd_status_owners_apply(
+		r = mkd_status_owners_apply(
 			PF(tl, "%s/build/%s", root, "top-windows"), ca, rc, lg,
-			4, cmd);
-	return S(v, "restore") ? mkd_status_owners_restore(rc, lg, 4, cmd) :
-	                         mkd_status_owners_status(rc, lg, 4, cmd);
+			ac, av);
+	else if (S(v, "restore-agent") || S(v, "restore-other"))
+		r = mkd_status_owners_restore_mode(
+			rc, lg, S(v, "restore-agent") ? 1 : 2, ac, av);
+	else
+		r = S(v, "restore") ?
+		            mkd_status_owners_restore(rc, lg, ac, av) :
+		            mkd_status_owners_status(rc, lg, ac, av);
+	if (live_env) {
+		if (prev) {
+			setenv("MKD_MENU_CONFIG", prev, 1);
+			free(prev);
+		} else {
+			unsetenv("MKD_MENU_CONFIG");
+		}
+	}
+	return r;
 }
 static int
 inm(const char *s, double lo, double hi, int flt)
@@ -531,19 +691,46 @@ cgn(CFDictionaryRef w, CFStringRef k)
 static int
 smb(struct mb_scan *s, int wws, int wcc)
 {
+	static pid_t c_wp, c_ap, c_cp;
 	CFArrayRef ws = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
 	CFIndex i, n;
-	struct kinfo_proc *procs;
-	size_t pn = 0;
+	char nm[64];
 	pid_t wp = 0;
+	int need = 0;
 	memset(s, 0, sizeof(*s));
-	procs = mkd_processes(&pn);
-	if (wws)
-		wp = mkd_find_proc_in(procs, pn, WSN, 0, 0);
-	s->ap = mkd_find_proc_in(procs, pn, "MenuBarAgent", 3, 0);
-	if (wcc)
-		s->cp = mkd_find_proc_in(procs, pn, "ControlCenter", 3, 0);
-	free(procs);
+	if (wws) {
+		if (c_wp > 1 && proc_name((int)c_wp, nm, sizeof(nm)) > 0 &&
+		    S(nm, WSN))
+			wp = c_wp;
+		else
+			need = 1;
+	}
+	if (c_ap > 1 && proc_name((int)c_ap, nm, sizeof(nm)) > 0 &&
+	    S(nm, "MenuBarAgent"))
+		s->ap = c_ap;
+	else
+		need = 1;
+	if (wcc) {
+		if (c_cp > 1 && proc_name((int)c_cp, nm, sizeof(nm)) > 0 &&
+		    S(nm, "ControlCenter"))
+			s->cp = c_cp;
+		else
+			need = 1;
+	}
+	if (need) {
+		struct kinfo_proc *procs;
+		size_t pn = 0;
+		procs = mkd_processes(&pn);
+		if (wws && !wp)
+			wp = c_wp = mkd_find_proc_in(procs, pn, WSN, 0, 0);
+		if (!s->ap)
+			s->ap = c_ap = mkd_find_proc_in(procs, pn,
+			                                "MenuBarAgent", 3, 0);
+		if (wcc && !s->cp)
+			s->cp = c_cp = mkd_find_proc_in(procs, pn,
+			                                "ControlCenter", 3, 0);
+		free(procs);
+	}
 	I(!ws, return 0);
 	for (i = 0, n = CFArrayGetCount(ws); i < n; i++) {
 		CFDictionaryRef w = CFArrayGetValueAtIndex(ws, i);
@@ -554,6 +741,7 @@ smb(struct mb_scan *s, int wws, int wcc)
 		    fw = wp > 0 ? ow == (int)wp :
 		                  cgs(w, kCGWindowOwnerName, 0);
 		I(fw && cgs(w, kCGWindowName, "underbelly"), s->ub++; hit = 1);
+		W(s->ap > 0 && ow == (int)s->ap, s->ag_any++);
 		I(ly == 24, I(s->ap > 0 && ow == (int)s->ap, s->ag++; hit = 1);
 		  I(cgs(w, kCGWindowName, "Menubar"), s->out++;
 		    W(fw, (s->ws++, hit = 1))));
@@ -586,10 +774,12 @@ drain_sky_ev(void *ctx)
 		;
 }
 static struct mb_scan last_mb;
-#define MBM()                                                       \
-        (smb(&s, 1, 0) &&                                           \
-         (last_mb = s, want ? s.ws > 0 && (s.ap <= 0 || s.ag > 0) : \
-                              !s.ws && !s.ub && !s.ag))
+#define MBM()                                                               \
+        (smb(&s, 1, 0) &&                                                   \
+         (last_mb = s,                                                      \
+          want == 2 ? s.ws > 0 && (s.ap <= 0 || s.ag > 0 || s.ag_any > 0) : \
+          want      ? s.ws > 0 && (s.ap <= 0 || s.ag > 0) :                 \
+                      !s.ws && !s.ub && !s.ag))
 static int
 poll_native_menubar(int want, int wms, int sms)
 {
@@ -608,7 +798,9 @@ poll_native_menubar(int want, int wms, int sms)
 	uint64_t end, now;
 	int ok, conn, i, nreg = 0, sub = 0;
 	(void)sms;
-	I((ok = MBM()) || wms <= 0, return ok);
+	ok = MBM();
+	if (ok || wms <= 0)
+		return ok;
 	conn = (add = mkd_skylight_sym("SLS"
 	                                "RegisterConnectionNotifyProc")) &&
 	                       (rem = mkd_skylight_sym(
@@ -643,10 +835,15 @@ poll_native_menubar(int want, int wms, int sms)
 		dispatch_source_set_event_handler_f(ds, drain_sky_ev),
 		dispatch_source_set_cancel_handler_f(ds, free),
 		dispatch_resume(ds);
-	for (end = mkd_now_ms() + (uint64_t)wms;
-	     !(ok = MBM()) && (now = mkd_now_ms()) < end;)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode,
-		                   (double)(end - now) / 1000.0, 1);
+	{
+		double step = sms > 0 ? (double)sms / 1000.0 : 0.025;
+		for (end = mkd_now_ms() + (uint64_t)wms;
+		     !(ok = MBM()) && (now = mkd_now_ms()) < end;) {
+			double left = (double)(end - now) / 1000.0;
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode,
+			                   left < step ? left : step, 1);
+		}
+	}
 	W(ds, (dispatch_source_cancel(ds), dispatch_release(ds)));
 	W(sub, req(conn, 0, 0));
 	LP(i, nreg, rem(conn, sky_cb, ev[i], 0));
@@ -672,6 +869,33 @@ bm(const char *cfg, const char *c, const char *sd, const char *gm)
 	return !sd ? vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT) :
 	             (r = wait_status(stx(sd, gm, "menus", (int)a.n, a.v, -1)),
 	              vfree(&a), r);
+}
+static int
+bm_apply_watch(const char *cfg, const char *sd, const char *gm)
+{
+	const char *ex = getenv("MKD_PANEL_EXCLUDE");
+	char ap[PATH_MAX], *out;
+	struct vec a = { 0 };
+	int r;
+	PF(ap, "%s/menus.apply.%d", sd, (int)getpid());
+	unlink(ap);
+	vpush(&a, "env");
+	VF("MKD_MENU_CONFIG=%s", cfg);
+	VF("MKD_MENU_EXCLUDE=%s", ex ? ex : "");
+	vpush(&a, "MKD_MENU_INITIALIZED=1");
+	vpush(&a, "MKD_MENU_APPLY=1");
+	VF("MKD_MENU_APPLY_OUT=%s", ap);
+	vpushf((&a), "%s/build/%s", root, "menubar-bar");
+	VP(&a, root, "watch");
+	r = wait_status(stx(sd, gm, "menus", (int)a.n, a.v, -1));
+	vfree(&a);
+	if ((out = read_text(ap))) {
+		fputs(out, stdout);
+		fflush(stdout);
+		free(out);
+	}
+	unlink(ap);
+	return r;
 }
 #define notify_tiling()                                                       \
         W(LIVE(),                                                             \
@@ -722,7 +946,7 @@ cf_pref_app(const char *dom, int *owned)
 	return CFStringCreateWithCString(NULL, dom, kCFStringEncodingUTF8);
 }
 static char *
-pref_rd(const char *dom, const char *key)
+pref_rd_raw(const char *dom, const char *key, int do_sync)
 {
 	if (LIVE()) {
 		int owned = 0;
@@ -732,7 +956,8 @@ pref_rd(const char *dom, const char *key)
 		CFPropertyListRef v;
 		char *res = NULL;
 		if (app && k) {
-			CFPreferencesAppSynchronize(app);
+			if (do_sync)
+				CFPreferencesAppSynchronize(app);
 			v = CFPreferencesCopyAppValue(k, app);
 			if (v) {
 				if (CFGetTypeID(v) == CFBooleanGetTypeID()) {
@@ -790,8 +1015,14 @@ pref_rd(const char *dom, const char *key)
 		return o;
 	}
 }
+static char *
+pref_rd(const char *dom, const char *key)
+{
+	return pref_rd_raw(dom, key, 1);
+}
 static int
-pref_wr(const char *dom, const char *key, const char *tp, const char *val)
+pref_wr_raw(const char *dom, const char *key, const char *tp, const char *val,
+            int do_sync)
 {
 	if (LIVE()) {
 		int owned = 0, rc = 0;
@@ -803,7 +1034,7 @@ pref_wr(const char *dom, const char *key, const char *tp, const char *val)
 			rc = 1;
 		} else if (!val) {
 			CFPreferencesSetAppValue(k, NULL, app);
-			if (!CFPreferencesAppSynchronize(app))
+			if (do_sync && !CFPreferencesAppSynchronize(app))
 				rc = 1;
 		} else {
 			if (S(tp, "-bool")) {
@@ -819,7 +1050,8 @@ pref_wr(const char *dom, const char *key, const char *tp, const char *val)
 				rc = 1;
 			} else {
 				CFPreferencesSetAppValue(k, v, app);
-				if (!CFPreferencesAppSynchronize(app))
+				if (do_sync &&
+				    !CFPreferencesAppSynchronize(app))
 					rc = 1;
 				CFRelease(v);
 			}
@@ -843,14 +1075,33 @@ pref_wr(const char *dom, const char *key, const char *tp, const char *val)
 		          (char *)val);
 	}
 }
+static int
+pref_wr(const char *dom, const char *key, const char *tp, const char *val)
+{
+	return pref_wr_raw(dom, key, tp, val, 1);
+}
 static void
 menubar_autohide(int mode)
 {
+	char *cur;
+	int want;
 	I(!LIVE(), return);
-	if (mode < 0)
+	cur = pref_rd(0, "_HIHideMenuBar");
+	if (mode < 0) {
+		if (!cur)
+			return;
+		free(cur);
 		pref_wr(0, "_HIHideMenuBar", "-bool", 0);
-	else
-		pref_wr(0, "_HIHideMenuBar", "-bool", mode ? "1" : "0");
+		return;
+	}
+	want = mode != 0;
+	if (cur) {
+		int is_on_v = S(cur, "1") || !strcasecmp(cur, "true");
+		free(cur);
+		if (is_on_v == want)
+			return;
+	}
+	pref_wr(0, "_HIHideMenuBar", "-bool", want ? "1" : "0");
 }
 static int
 bo(const char *c)
@@ -858,31 +1109,45 @@ bo(const char *c)
 	static const char *const woff[2] = { "kawase-off", "outputs-restore" };
 	const char *d = panel_state;
 	char p[PATH_MAX], q[PATH_MAX];
-	int r, ms, hs, po, p1, p2, sv[2];
+	int r = 0, ms, hs, po, pd, p1, p2, sv[2], mp_ok = 1;
 	mkdir_p(d);
 	D(mkd_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	  "write %s:", PF(p, "%s/restore.pending", d));
 	ms = st0(d, "menus");
 	hs = st0(d, "host");
 	menubar_autohide(-1);
-	r = wait_status(ms) != 0;
-	W(wait_status(hs), r = 1);
-	W(wrb(2, woff), r = 1);
 	W(!(po = fork_checked()),
 	  (silence_fd(1), _exit(wr("overview-unload", 0) != 0)));
+	W(!(pd = fork_checked()),
+	  (rfd("/dev/null", O_WRONLY, 1, sv),
+	   r = dc(DB, 0, "frames-restore", 0) != 0,
+	   W(dc(DB, 0, "fade-off", 0), r = 1), rfd(0, 0, 0, sv), _exit(r)));
+	W(wait_status(ms), r = 1);
 	W(!(p1 = fork_checked()),
 	  (r = bm(c, "off", 0, 0) != 0,
 	   W(r, E(ER "native app menu restoration failed\n")), _exit(r)));
+	if (LIVE() && bs(d, "restore-agent", c, 0))
+		r = 1;
+	W(wrb(2, woff), r = 1);
+	W(wait_status(hs), r = 1);
 	W(!(p2 = fork_checked()),
-	  (silence_fd(1), _exit(bs(d, "restore", c, 0) != 0)));
-	rfd("/dev/null", O_WRONLY, 1, sv);
-	W(dc(DB, 0, "frames-restore", 0), r = 1);
-	W(dc(DB, 0, "fade-off", 0), r = 1);
-	rfd(0, 0, 0, sv);
-	r = (r + !!wait_status(p1) + !!wait_status(p2) + !!wait_status(po)) !=
+	  (silence_fd(1),
+	   _exit(bs(d, LIVE() ? "restore-other" : "restore", c, 0) != 0)));
+	if (LIVE()) {
+		CFArrayRef cw;
+		(void)mkd_skylight_conn();
+		if ((cw = CGWindowListCopyWindowInfo(
+			     kCGWindowListOptionOnScreenOnly, 0)))
+			CFRelease(cw);
+	}
+	if (wait_status(p2))
+		r = 1;
+	if (!r)
+		mp_ok = menubar_poll_fn(2, 2000, 10);
+	r = (r + !!wait_status(p1) + !!wait_status(po) + !!wait_status(pd)) !=
 	    0;
 	notify_tiling();
-	W(!r && !menubar_poll_fn(1, 2000, 10),
+	W(!r && !mp_ok,
 	  (E(ER "native menu bar did not return (ws=%d ub=%d ag=%d)\n",
 	     last_mb.ws, last_mb.ub, last_mb.ag),
 	   r = 1));
@@ -904,21 +1169,72 @@ ptm(const char *pfx, const char *pt, uint64_t t0)
 	            mkd_write_text(PF(f, "%s/%s-%s.time", d, pfx, pt), b)));
 }
 static pid_t
-ws_child(int ov, int wd, int cf, char *ws, const char *nm, uint64_t wt)
+ws_child(int mode, int wd, int cf, char *ws, const char *nm, uint64_t wt)
 {
 	pid_t pid = fork_checked();
 	char *ln, *sv0 = 0, buf[8][128];
 	const char *cmds[16];
-	int nc = 0, f = ov ? 0 : cf;
+	int nc = 0, f = mode ? 0 : cf;
 	I(pid, return pid);
 	FL(ln, cf ? 0 : ws, sv0)
-	if (mkd_starts(ln, "overview-tiling ") == ov && nc < (ov ? 8 : 15))
-		cmds[nc] = ov ? PF(buf[nc], "%s %d", ln, wd ? 1 : 0) : ln,
-		nc++;
-	I(!cf && (ov ? wd : nc > 0),
-	  cmds[nc++] = ov ? "overview-load" : "no-overview");
+	{
+		int is_ov = mkd_starts(ln, "overview-tiling ");
+		int is_kw = mkd_starts(ln, "kawase-");
+		if (mode == 1) {
+			if (is_ov && nc < 8)
+				cmds[nc] =
+					PF(buf[nc], "%s %d", ln, wd ? 1 : 0),
+				nc++;
+		} else if (mode == 2) {
+			if (is_kw && nc < 15)
+				cmds[nc++] = ln;
+		} else if (mode == 3) {
+			if (!is_ov && !is_kw && nc < 15)
+				cmds[nc++] = ln;
+		} else {
+			if (!is_ov && nc < 15)
+				cmds[nc++] = ln;
+		}
+	}
+	I(!cf && (mode == 1 ? wd : nc > 0),
+	  cmds[nc++] = mode == 1 ? "overview-load" : "no-overview");
 	I(!f && nc && wrb(nc, cmds), E(WSN " setup failed\n"); f = 1);
-	W(!ov, ptm(nm, "windowserver", wt));
+	W(mode == 0 || mode == 3, ptm(nm, "windowserver", wt));
+	free(ws);
+	_exit(f);
+}
+static pid_t
+ws_child_gated(char *ws, int gfd)
+{
+	pid_t pid = fork_checked();
+	char *ln, *sv0 = 0, *dup;
+	const char *cmds[16];
+	int nc = 0, f = 0, pass;
+	I(pid, return pid);
+	if (gfd >= 0) {
+		if (gfd != 0) {
+			dup2(gfd, 0);
+			close(gfd);
+		}
+	}
+	for (pass = 0; pass < 2; pass++) {
+		dup = copy_string(ws ? ws : "");
+		sv0 = 0;
+		FL(ln, dup, sv0)
+		{
+			int is_ov = mkd_starts(ln, "overview-tiling ");
+			int is_kw = mkd_starts(ln, "kawase-");
+			if (!pass && is_kw && nc < 13)
+				cmds[nc++] = copy_string(ln);
+			else if (pass && !is_ov && !is_kw && nc < 14)
+				cmds[nc++] = copy_string(ln);
+		}
+		free(dup);
+		if (!pass)
+			cmds[nc++] = "wait-stdin";
+	}
+	cmds[nc++] = "no-overview";
+	I(nc && wrb(nc, cmds), E(WSN " setup failed\n"); f = 1);
 	free(ws);
 	_exit(f);
 }
@@ -1004,14 +1320,57 @@ menu_bar_cmd(const char *vb)
 	return 0;
 }
 static int
+host_menubar_check(struct mb_scan *out, int mode)
+{
+	CFMessagePortRef mp;
+	CFDataRef req, rep = NULL;
+	SInt32 kr;
+	char buf[64];
+	int ws = 0, ub = 0, ag = 0, ok = 0;
+	UInt8 flag = mode == 2 ? '2' : mode ? '1' : '0';
+	if (!(mp = CFMessagePortCreateRemote(NULL,
+	                                     CFSTR("org.makde.panel.check"))))
+		return -1;
+	req = CFDataCreate(NULL, &flag, 1);
+	kr = CFMessagePortSendRequest(mp, 10, req, 2.0, 2.0,
+	                              kCFRunLoopDefaultMode, &rep);
+	if (req)
+		CFRelease(req);
+	CFRelease(mp);
+	if (kr != kCFMessagePortSuccess || !rep)
+		return -1;
+	if (mode == 2) {
+		CFRelease(rep);
+		return 1;
+	}
+	{
+		CFIndex len = CFDataGetLength(rep);
+		if (len > 0 && (size_t)len < sizeof(buf)) {
+			memcpy(buf, CFDataGetBytePtr(rep), (size_t)len);
+			buf[len] = 0;
+			if (sscanf(buf, "%d %d %d", &ws, &ub, &ag) == 3) {
+				memset(out, 0, sizeof(*out));
+				out->ws = ws;
+				out->ub = ub;
+				out->ag = ag;
+				ok = !ws && !ub && !ag;
+			}
+		}
+	}
+	CFRelease(rep);
+	return ok ? 1 : 0;
+}
+static int
 panel_bc(const char *vb)
 {
 	const char *d = panel_state, *x = getenv("MKD_PANEL_EXCLUDE");
-	char *c, p[PATH_MAX], tp[PATH_MAX], *o = 0, y, s[64], n[128], se[96],
-					    *ws = 0, *tln;
-	uint64_t wt, mt, ht, st;
-	int r = 0, an = !S(vb, "off-quiet"), h, m, sr, tr, tf, v = 0, sv[2],
-	    om, oh, mj, hs, hj, oj, tj = -1, ah = -1, cf, top;
+	char *c, p[PATH_MAX], sop[PATH_MAX] = "", ssp[PATH_MAX] = "", *o = 0,
+			      y, s[64], n[128], se[96], *ws = 0, *tln;
+	uint64_t wt = mkd_now_ms(), mt, ht, st;
+	int r = 0, rh = 0, an = !S(vb, "off-quiet"), h, m, sr, v = 0, sv[2],
+	    kwp[2] = { -1, -1 }, om, oh, mj = -1, hs, hj = -1, oj = -1,
+	    kj = -1, sj = -1, ah = -1, cf = 1, top, got_s = 0, mp_ok = 1,
+	    ah_done = 0;
 	size_t i;
 	ssize_t ak;
 	struct vec a = { 0 };
@@ -1061,10 +1420,16 @@ panel_bc(const char *vb)
 	mkdir_p(d);
 	D(mkd_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	  "write %s:", PF(p, "%s/restore.pending", d));
-	om = st0(d, "menus");
-	oh = st0(d, "host");
-	D(wait_status(om), "previous Global Menu watcher did not stop");
-	D(wait_status(oh), "previous panel host did not stop");
+	om = (!LIVE() || mkd_file_exists(PF(p, "%s/menus.pid", d)) || mbw()) ?
+	             st0(d, "menus") :
+	             -1;
+	oh = (!LIVE() || mkd_file_exists(PF(p, "%s/host.pid", d)) ||
+	      mkd_mach_service_alive("org.makde.panel.host")) ?
+	             st0(d, "host") :
+	             -1;
+	W(om > 0,
+	  D(wait_status(om), "previous Global Menu watcher did not stop"));
+	W(oh > 0, D(wait_status(oh), "previous panel host did not stop"));
 	I(mkd_file_exists(PF(p, "%s/status.pids", d)) &&
 	          status_runtime_changed(d),
 	  D(bo(c), "previous runtime restoration failed before reload");
@@ -1077,67 +1442,244 @@ panel_bc(const char *vb)
 	F(se, "MKD_STATUS_SETUP=%s", s);
 	D(pipe(sv) || fcntl(sv[0], F_SETFD, FD_CLOEXEC) < 0,
 	  "panel transport pipe:");
-	PVV(&a, c, se, PN, NULL);
+	if (LIVE()) {
+		PF(ssp, "%s/server-settings.%d", d, (int)getpid());
+		unlink(ssp);
+		vpush(&a, "env");
+		vpushf(&a, "MKD_MENU_CONFIG=%s", c);
+		vpush(&a, se);
+		vpushf(&a, "MKD_SERVER_SETTINGS_OUT=%s", ssp);
+		if (!getenv("MKD_STATUS_OWNERS_FILE")) {
+			PF(sop, "%s/status.owners.%d", d, (int)getpid());
+			unlink(sop);
+			vpushf(&a, "MKD_STATUS_OWNERS_OUT=%s", sop);
+			vpush(&a, "MKD_PANEL_SKIP_L25=1");
+		}
+		vpushf(&a, "%s/build/%s", root, "panel-items");
+		VP(&a, PN, root);
+	} else {
+		PVV(&a, c, se, PN, NULL);
+	}
 	hs = stx(d, PN, "host", (int)a.n, a.v, sv[1]);
 	vfree(&a);
 	close(sv[1]);
-	mt = mkd_now_ms();
-	fflush(stdout);
-	W(!(mj = fork_checked()),
-	  (r = bm(c, "on", 0, 0) || bm(c, "watch", d, PN),
-	   ptm(PN, "global-menu", mt), fflush(0), _exit(r)));
-	W((tf = open(PF(tp, "%s/status-owners.%d", d, (int)getpid()), OWT,
-	             0600)) >= 0,
-	  (tj = spawn_proc(AV(PF(p, "%s/build/%s", root, "top-windows"),
-	                      "--status-owners"),
-	                   tf, MKD_FD_NULL, 0),
-	   close(tf)));
-	PVV(&a, c, NULL, "server-settings", NULL);
-	cf = mkd_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
-	vfree(&a);
-	W(!cf, mkd_chomp(ws));
-	W(!cf && (tln = strstr(ws, "outputs-retire ")) &&
-	          sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1,
-	  ah = top == 0);
-	hj = ws_child(0, 1, cf, ws, PN, wt);
-	oj = ws_child(1, 1, cf, ws, PN, wt);
-	free(ws);
-	while ((ak = read(sv[0], &y, 1)) < 0 && errno == EINTR)
-		;
-	close(sv[0]), ptm(PN, "transport", ht),
-		tr = tj > 0 ? wait_status(tj) : 1, st = mkd_now_ms(),
-		sr = !(ak == 1 && y == 'S');
-	r = wait_status(hj) | wait_status(oj);
-	W(!r && !cf && ah >= 0, menubar_autohide(ah));
-	W(!r, notify_tiling());
-	W(!sr && !r, sr = bs(d, "apply", c, tr ? 0 : tp) != 0);
-	unlink(tp);
-	W(ak == 1 && y == 'S' && notify_post(n), sr = 1);
-	ptm(PN, ST, st);
+	if (LIVE()) {
+		mt = mkd_now_ms();
+		fflush(stdout);
+		W(!(mj = fork_checked()),
+		  (r = bm_apply_watch(c, d, PN), ptm(PN, "global-menu", mt),
+		   fflush(0), _exit(r)));
+	}
+	if (!LIVE()) {
+		PVV(&a, c, NULL, "server-settings", NULL);
+		cf = mkd_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
+		vfree(&a);
+		W(!cf, mkd_chomp(ws));
+		W(!cf && (tln = strstr(ws, "outputs-retire ")) &&
+		          sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1,
+		  ah = top == 0);
+	}
+	st = 0;
+	for (;;) {
+		while ((ak = read(sv[0], &y, 1)) < 0 && errno == EINTR)
+			;
+		if (ak != 1)
+			break;
+		if (y == 'O') {
+			if (sj < 0) {
+				const char *ca =
+					sop[0] && mkd_file_exists(sop) ? sop :
+									 0;
+				st = mkd_now_ms();
+				if (!(sj = fork_checked())) {
+					int sfail = bs(d, "apply", c, ca) != 0;
+					W(sop[0], unlink(sop));
+					W(notify_post(n), sfail = 1);
+					ptm(PN, ST, st);
+					_exit(sfail);
+				}
+				sop[0] = 0;
+			}
+			continue;
+		}
+		if (y == 'T') {
+			if (LIVE() && cf && ssp[0]) {
+				ws = read_text(ssp);
+				unlink(ssp);
+				ssp[0] = 0;
+				cf = !ws || !*ws;
+				if (cf) {
+					free(ws);
+					ws = 0;
+					PVV(&a, c, NULL, "server-settings",
+					    NULL);
+					cf = mkd_capture(vargv(&a), 0, 1,
+					                 &ws) ||
+					     !ws || !*ws;
+					vfree(&a);
+				}
+				W(!cf, mkd_chomp(ws));
+				W(!cf &&
+				          (tln = strstr(ws,
+				                        "outputs-retire ")) &&
+				          sscanf(tln + 15, "%*d %*d %*d %d",
+				                 &top) == 1,
+				  ah = top == 0);
+			}
+			if (!cf && oj < 0)
+				oj = ws_child(1, 1, cf, ws, PN, wt);
+			if (LIVE() && !cf && kj < 0) {
+				if (pipe(kwp) == 0) {
+					fcntl(kwp[1], F_SETFD, FD_CLOEXEC);
+					kj = ws_child_gated(ws, kwp[0]);
+					close(kwp[0]);
+					kwp[0] = -1;
+				} else {
+					kj = ws_child(2, 1, cf, ws, PN, wt);
+				}
+			}
+			if (mj < 0) {
+				mt = mkd_now_ms();
+				fflush(stdout);
+				W(!(mj = fork_checked()),
+				  (r = LIVE() ? bm_apply_watch(c, d, PN) :
+				                (bm(c, "on", 0, 0) ||
+				                 bm(c, "watch", d, PN)),
+				   ptm(PN, "global-menu", mt), fflush(0),
+				   _exit(r)));
+			}
+			if (sj < 0) {
+				const char *ca =
+					sop[0] && mkd_file_exists(sop) ? sop :
+									 0;
+				st = mkd_now_ms();
+				if (!(sj = fork_checked())) {
+					int sfail = bs(d, "apply", c, ca) != 0;
+					W(sop[0], unlink(sop));
+					W(notify_post(n), sfail = 1);
+					ptm(PN, ST, st);
+					_exit(sfail);
+				}
+				sop[0] = 0;
+			}
+			if (LIVE() && !cf && ah >= 0 && !ah_done) {
+				menubar_autohide(ah);
+				ah_done = 1;
+			}
+			continue;
+		}
+		if (y == 'S')
+			got_s = 1;
+		break;
+	}
+	close(sv[0]);
+	{
+		const char *gate = getenv("MKD_PANEL_APP_READY");
+		if (gate && *gate)
+			(void)mkd_write_text(gate, "1\n");
+	}
+	ptm(PN, "transport", ht);
+	if (mj < 0 && got_s) {
+		mt = mkd_now_ms();
+		fflush(stdout);
+		W(!(mj = fork_checked()),
+		  (r = bm(c, "on", 0, 0) || bm(c, "watch", d, PN),
+		   ptm(PN, "global-menu", mt), fflush(0), _exit(r)));
+	}
+	sr = !got_s;
+	if (kj > 0 && kwp[1] >= 0) {
+		if (!sr) {
+			char g = 'G';
+			wt = mkd_now_ms();
+			if (write(kwp[1], &g, 1) != 1)
+				rh = 1;
+			close(kwp[1]);
+			kwp[1] = -1;
+			if (oj < 0 && !cf)
+				oj = ws_child(1, 1, cf, ws, PN, wt);
+			W(!cf && ah >= 0 && !ah_done, menubar_autohide(ah));
+			if (wait_status(kj))
+				rh = 1;
+			ptm(PN, "windowserver", wt);
+		} else {
+			close(kwp[1]);
+			kwp[1] = -1;
+			(void)wait_status(kj);
+		}
+		free(ws);
+	} else {
+		if (kj > 0) {
+			int kf = wait_status(kj);
+			W(kf, rh = 1);
+		}
+		wt = mkd_now_ms();
+		hj = !sr ? ws_child(kj > 0 ? 3 : 0, 1, cf, ws, PN, wt) : -1;
+		if (!sr && oj < 0)
+			oj = ws_child(1, 1, cf, ws, PN, wt);
+		free(ws);
+		W(!sr && !cf && ah >= 0 && !ah_done, menubar_autohide(ah));
+		rh |= hj > 0 ? wait_status(hj) : (cf ? 1 : 0);
+	}
+	W(ssp[0], (unlink(ssp), ssp[0] = 0));
+	W(sop[0], (unlink(sop), sop[0] = 0));
+	if (sj > 0) {
+		int sfail = wait_status(sj);
+		W(sfail, sr = 1);
+	} else {
+		st = mkd_now_ms();
+		W(!sr && !rh && !cf, sr = bs(d, "apply", c, 0) != 0);
+		W(got_s && notify_post(n), sr = 1);
+		ptm(PN, ST, st);
+	}
+	{
+		int host_ok = 0;
+		if (!sr && !rh) {
+			int hr = -1;
+			if (LIVE() && menubar_poll_fn == poll_native_menubar)
+				hr = host_menubar_check(&last_mb, 0);
+			if (hr == 1) {
+				mp_ok = 1;
+				host_ok = 1;
+			} else {
+				mp_ok = menubar_poll_fn(0, 1000, 10);
+			}
+		}
+		r = oj > 0 ? (rh | wait_status(oj)) : rh;
+		if (!sr && !r) {
+			if (!host_ok || host_menubar_check(NULL, 2) != 1)
+				notify_tiling();
+		}
+	}
 	h = wait_status(hs);
 	ptm(PN, "window", ht);
-	m = wait_status(mj);
+	m = mj > 0 ? wait_status(mj) : 0;
 	if (!h && !r && !sr && !m) {
-		if (!LIVE())
+		if (!LIVE()) {
 			v = rcm(AV(PF(p, "%s/build/%s", root, "panel-items"),
 			           ST),
 			        MKD_FD_NULL, MKD_FD_INHERIT) != 0;
-		else {
-			CFMessagePortRef mp = CFMessagePortCreateRemote(
-				0, CFSTR("org.makde.panel.host"));
-			CFDataRef rep = 0;
-			v = !mp || !(!CFMessagePortSendRequest(
-					     mp, 1, 0, 2, 2,
-					     kCFRunLoopDefaultMode, &rep) &&
-			             rep);
-			W(rep, CFRelease(rep));
-			W(mp, (CFMessagePortInvalidate(mp), CFRelease(mp)));
+		} else {
+			int m1 =
+				mkd_mach_service_alive("org.makde.panel.host");
+			char *hp;
+			pid_t hpid = 0;
+			struct proc_bsdinfo hbi;
+			int m2 = 1;
+			if ((hp = read_text(PF(p, "%s/host.pid", d)))) {
+				hpid = (pid_t)strtol(hp, 0, 10);
+				free(hp);
+			}
+			if (hpid > 1 &&
+			    proc_pidinfo(hpid, PROC_PIDTBSDINFO, 0, &hbi,
+			                 sizeof(hbi)) == sizeof(hbi) &&
+			    hbi.pbi_status != SZOMB && hbi.pbi_uid == getuid())
+				m2 = 0;
+			v = !m1 || m2 != 0;
 		}
-		W(!menubar_poll_fn(0, 1000, 25),
-		  (E(ER "native menu bar did not retire "
-		        "(ws=%d ub=%d ag=%d)\n",
-		     last_mb.ws, last_mb.ub, last_mb.ag),
-		   v = 1));
+		W(!mp_ok, (E(ER "native menu bar did not retire "
+		                "(ws=%d ub=%d ag=%d)\n",
+		             last_mb.ws, last_mb.ub, last_mb.ag),
+		           v = 1));
 	}
 	if (h || r || sr || m || v) {
 		char *hl = h ? mkd_read_line(PF(p, "%s/host.log", d), 1) : 0;
@@ -1336,7 +1878,8 @@ finder_prefs_matched(int *any_set)
 		const char *dm = i < 2 ? "com.apple.finder" :
 		                         "com.apple.desktopservices";
 		const char *vl = i == 1 ? "SCcf" : "true";
-		char *cur = pref_rd(dm, finder_pref_keys[i]);
+		char *cur =
+			pref_rd_raw(dm, finder_pref_keys[i], i == 0 || i == 2);
 		if (cur) {
 			any = 1;
 			if (S(cur, vl) || (i != 1 && S(cur, "1")))
@@ -1353,7 +1896,8 @@ finder_tweaks(const char *vb)
 {
 	char rb[PATH_MAX], *cur;
 	const char *dm, *tp, *vl, *rd;
-	int i, ok = 1, r = 0, on = S(vb, "on"), md = on - S(vb, "off"), sv2[2];
+	int i, ok = 1, r = 0, changed = 0, on = S(vb, "on"),
+	       md = on - S(vb, "off"), sv2[2];
 	unsigned was;
 
 	U(!hw(" on off status ", vb),
@@ -1364,8 +1908,9 @@ finder_tweaks(const char *vb)
 			             "com.apple.desktopservices";
 			tp = i == 1 ? "-string" : "-bool";
 			vl = i == 1 ? "SCcf" : "true";
+			cur = pref_rd_raw(dm, finder_pref_keys[i],
+			                  i == 0 || i == 2);
 			if (!on) {
-				cur = pref_rd(dm, finder_pref_keys[i]);
 				if (!cur || (!S(cur, vl) &&
 				             !(i != 1 && S(cur, "1")))) {
 					printf(ER "%s %s is '%s', not %s\n",
@@ -1375,9 +1920,21 @@ finder_tweaks(const char *vb)
 				}
 				free(cur);
 			} else {
-				r |= pref_wr(dm, finder_pref_keys[i], tp,
-				             vl) != 0;
+				int match = cur && (S(cur, vl) ||
+				                    (i != 1 && S(cur, "1")));
+				free(cur);
+				if (!match) {
+					changed = 1;
+					r |= pref_wr_raw(dm,
+					                 finder_pref_keys[i],
+					                 tp, vl, 0) != 0;
+				}
 			}
+		}
+		if (on && changed && LIVE()) {
+			CFPreferencesAppSynchronize(CFSTR("com.apple.finder"));
+			CFPreferencesAppSynchronize(
+				CFSTR("com.apple.desktopservices"));
 		}
 		if (!on) {
 			if (ok)
@@ -1385,11 +1942,13 @@ finder_tweaks(const char *vb)
 			return !ok;
 		}
 	} else {
+		changed = 1;
 		for (i = 0; i < 4; i++) {
 			dm = i < 2 ? "com.apple.finder" :
 			             "com.apple.desktopservices";
 			tp = i == 1 ? "-string" : "-bool";
-			if (pref_wr(dm, finder_pref_keys[i], tp, 0)) {
+			if (pref_wr_raw(dm, finder_pref_keys[i], tp, 0,
+			                i == 1 || i == 3)) {
 				E(ER "restoring Finder preference %s %s "
 				     "failed\n",
 				  dm, finder_pref_keys[i]);
@@ -1399,30 +1958,42 @@ finder_tweaks(const char *vb)
 	}
 	D(r, on ? "Finder preferences could not be applied" :
 	          "Finder preferences restoration failed");
-	if ((rd = getenv("MKD_RESTART_DIR")) && *rd && mkd_dir_exists(rd) &&
-	    !access(rd, W_OK)) {
+	if (on) {
 		mkdir_p(dock_state);
-		D(mkd_write_text(PF(rb, "%s/restart-Finder", rd), "") < 0,
-		  "write %s:", PF(rb, "%s/restart-Finder", rd));
-		D(mkd_write_text(PF(rb, "%s/restart-Finder", dock_state), "") <
-		          0,
-		  "write %s:", PF(rb, "%s/restart-Finder", dock_state));
+		(void)mkd_write_text(PF(rb, "%s/fp.on", dock_state), "");
 	} else {
-		was = finder_features_on();
-		r = was & FF_PREVIEW ? dock_load("force", 1, AV(FR)) :
-		                       ra(2, 1);
-		if (!r && was) {
-			rfd("/dev/null", O_WRONLY, 0, sv2);
-			W(was & FF_PREVIEW,
-			  r |= mkd_rt_run(root, dock_state, FR, 0, 1,
-			                  AV("set")) != 0);
-			W(was & 2,
-			  r |= window_buttons("on", 1, AV("Finder")) != 0);
-			rfd(0, 0, 0, sv2);
+		unlink(PF(rb, "%s/fp.on", dock_state));
+	}
+	if (changed) {
+		if ((rd = getenv("MKD_RESTART_DIR")) && *rd &&
+		    mkd_dir_exists(rd) && !access(rd, W_OK)) {
+			mkdir_p(dock_state);
+			D(mkd_write_text(PF(rb, "%s/restart-Finder", rd), "") <
+			          0,
+			  "write %s:", PF(rb, "%s/restart-Finder", rd));
+			D(mkd_write_text(
+				  PF(rb, "%s/restart-Finder", dock_state),
+				  "") < 0,
+			  "write %s:",
+			  PF(rb, "%s/restart-Finder", dock_state));
+		} else {
+			was = finder_features_on();
+			r = was & FF_PREVIEW ? dock_load("force", 1, AV(FR)) :
+			                       ra(2, 1);
+			if (!r && was) {
+				rfd("/dev/null", O_WRONLY, 1, sv2);
+				W(was & FF_PREVIEW,
+				  r |= mkd_rt_run(root, dock_state, FR, 0, 1,
+				                  AV("set")) != 0);
+				W(was & 2,
+				  r |=
+				  window_buttons("on", 1, AV("Finder")) != 0);
+				rfd(0, 0, 0, sv2);
+			}
+			D(r, on ? "Finder preferences could not be applied" :
+			          "Finder relaunch failed");
+			unlink(PF(rb, "%s/restart-Finder", dock_state));
 		}
-		D(r, on ? "Finder preferences could not be applied" :
-		          "Finder relaunch failed");
-		unlink(PF(rb, "%s/restart-Finder", dock_state));
 	}
 	puts(on ? PA "Finder preferences on: no animations, searches the "
 	             "current folder, no .DS_Store on network/USB volumes." :
@@ -1452,8 +2023,10 @@ window_buttons(const char *vb, int ac, char **av)
 	U(!hw(" on off status ", vb), "-b takes 1, 0 or -s" H(" -bh"));
 	I(!S(vb, ST) && elevate_once() && S(vb, "on"), return 1);
 	I(!ac && S(vb, "on"), clb(); mkdir_p(dock_state);
-	  D(wait_status(st0(dock_state, WB)),
-	    "previous window button watcher did not stop");
+	  if (!LIVE() ||
+	      mkd_file_exists(PF(bn, "%s/%s.pid", dock_state, WB)) || be())
+	          D(wait_status(st0(dock_state, WB)),
+	            "previous window button watcher did not stop");
 	  D(wait_status(stx(dock_state, 0, WB, 4,
 	                    AV(PF(bn, "%s/build/%s", root, WB), root, "watch",
 	                       "--passive"),
@@ -1713,6 +2286,7 @@ module_run(const char *n, const char *v, int ac, char **av)
 		rec = !ac && !is_on(n) &&
 		      ((S(n, PN) && dock_retired()) ||
 		       (S(n, MB) && !is_on(PN) &&
+		        !mkd_env_on("MKD_MENUBAR_RESTORED") &&
 		        !menubar_poll_fn(1, 0, 50)) ||
 		       (S(n, FP) && (finder_prefs_matched(&fp_any) > 0)) ||
 		       (S(n, WB) &&
@@ -1737,48 +2311,414 @@ module_run(const char *n, const char *v, int ac, char **av)
 	  return W(!(r = dm(n, ST, ac, av)), printf(PA "%s on.\n", w)), r);
 	return dm(n, v, ac, av);
 }
-static pid_t
-job_start(const char *n, const char *v)
-{
-	char *f, b[PATH_MAX], pk[PATH_MAX], bd[128];
+struct mkd_job {
+	pid_t pid;
 	uint64_t t0;
-	long mx = 0;
-	FILE *fp;
-	int r, pid = fork_checked(), in;
-	I(pid, return pid);
-	t0 = mkd_now_ms();
-	f = job_file(n);
-	F(b, "%s/%s", rtm, f);
-	free(f);
-	F(pk, "%s.peak", b);
-	if (!(in = fork_checked())) {
-		int fd = open(b, OWT, 0666);
-		const struct module *m = fm(n);
-		const char *s2 = m ? strchr(m->name, '/') : 0;
-		struct vec a = { 0 };
-		W(fd >= 0, (dup2(fd, 1), dup2(fd, 2), close(fd)));
-		setenv("MKD_RUN", "1", 1);
-		setenv("MKD_PEAK", pk, 1);
-		setenv("MKD_PARTS", rtm, 1);
-		vpush(&a, self);
-		IF(m && m->c1,
-		   (vpush(&a, m->c1),
-		    W(s2 || S(n, IT), vpush(&a, (s2 ? s2 + 1 : "-i")))),
-		   vpush(&a, n));
-		vpush(&a, (S(v, "on")  ? "1" :
-		           S(v, "off") ? "0" :
-		           S(v, ST)    ? "-s" :
-		                         v));
-		execv(a.v[0], vargv(&a));
-		_exit(127);
+	char base[PATH_MAX];
+	int grp, rc;
+};
+struct run_stream {
+	struct mkd_report *rep;
+	const char *only;
+	int all, fail, enabled;
+	int pending[6], hold[6], had[6], printed[6];
+};
+static int
+mod_group(const char *n)
+{
+	if (!n)
+		return -1;
+	if (S(n, PN))
+		return 0;
+	if (S(n, MB))
+		return 1;
+	if (mkd_starts(n, "dock/"))
+		return 2;
+	if (mkd_starts(n, "finder/"))
+		return 3;
+	if (S(n, WB))
+		return 4;
+	if (S(n, IT))
+		return 5;
+	return -1;
+}
+static void
+report_group(struct run_stream *rs, int g)
+{
+	static const char *const grp[6] = { PN, MB, "dock", "finder", WB, IT };
+	static const char *const gls[6] = { "Panel",          "Menu bar",
+	                                    "Dock",           "Finder",
+	                                    "Window buttons", "Icon theme" };
+	static const char *const br[4][4] = {
+		{ "Global Menu", "global-menu", "pidfile", "menus.pid" },
+		{ "System Tray", "system-tray", "pidlist", "status.pids" },
+		{ 0, "window", "pidfile", "host.pid" },
+		{ WSN, "windowserver", "app", WSN },
+	};
+	struct vec a = { 0 };
+	size_t i;
+	char *fn;
+
+	if (!rs || g < 0 || g >= 6 || rs->printed[g])
+		return;
+	rs->printed[g] = 1;
+	if (!rs->all && !IN(grp[g], rs->only))
+		return;
+	vpush(&a, gls[g]);
+	if (!g) {
+		const char *d = panel_state;
+		vpush(&a, PN);
+		LP(i, 4, VP(&a, "--", br[i][0] ? br[i][0] : "Panel window");
+		   VF("panel-%s", br[i][1]); vpush(&a, br[i][2]);
+		   i < 3 ? VF("%s/%s", d, br[i][3]) : vpush(&a, br[i][3]);
+		   W(!i, VP(&a, "menubar-bar", "output"));
+		   W(i == 2,
+		     (vpush(&a, "panel-items"), VP(&a, "app", "Dock"))));
+	} else if (g == 1) {
+		vpush(&a, grp[g]);
+		VP(&a, "app", WSN);
+	} else if (g == 2 || g == 3) {
+		vpush(&a, "-");
+		LP(i, LEN(modules),
+		   I(modules[i].sp == g - 1, fn = job_file(modules[i].name);
+		     VP(&a, "--", modules[i].lb, fn, "app", gls[g]);
+		     free(fn)));
+	} else {
+		vpush(&a, grp[g]);
+		W(g == 4, (vpush(&a, "pidfile"),
+		           VF("%s/window-buttons.pid", dock_state),
+		           VP(&a, WB, "output")));
 	}
-	r = mkd_wait(in, &mx);
-	W(r < 0, r = 1);
-	W((fp = fopen(pk, "a")), (fprintf(fp, "%ld\n", mx), fclose(fp)));
-	mkd_write_text(PF(pk, "%s.time", b),
-	                PF(bd, "%llu %llu\n", (ULL)t0, (ULL)mkd_now_ms()));
-	mkd_write_text(PF(pk, "%s.rc", b), PF(bd, "%d\n", r));
-	_exit(r != 0);
+	W(mkd_report_row(rs->rep, rtm, (int)a.n, vargv(&a)) &&
+	          IN(grp[g], rs->only),
+	  rs->fail++);
+	vfree(&a);
+}
+static void
+stream_try_print(struct run_stream *rs, int g)
+{
+	if (!rs || g < 0 || g >= 6 || !rs->enabled || rs->printed[g] ||
+	    rs->hold[g] || rs->pending[g] > 0 || !rs->had[g])
+		return;
+	report_group(rs, g);
+}
+static void
+stream_add(struct run_stream *rs, int g)
+{
+	if (rs && g >= 0 && g < 6) {
+		rs->pending[g]++;
+		rs->had[g] = 1;
+	}
+}
+static void
+stream_done(struct run_stream *rs, int g)
+{
+	if (!rs || g < 0 || g >= 6)
+		return;
+	if (rs->pending[g] > 0)
+		rs->pending[g]--;
+	stream_try_print(rs, g);
+}
+static void
+stream_release(struct run_stream *rs, int g)
+{
+	if (!rs || g < 0 || g >= 6)
+		return;
+	rs->hold[g] = 0;
+	stream_try_print(rs, g);
+}
+static char **
+job_env(const char *pk, struct vec *out)
+{
+	char **ep;
+	for (ep = environ; ep && *ep; ep++) {
+		if (!strncmp(*ep, "MKD_RUN=", 8) ||
+		    !strncmp(*ep, "MKD_PEAK=", 9) ||
+		    !strncmp(*ep, "MKD_PARTS=", 10))
+			continue;
+		vpush(out, *ep);
+	}
+	vpush(out, "MKD_RUN=1");
+	vpushf(out, "MKD_PEAK=%s", pk);
+	vpushf(out, "MKD_PARTS=%s", rtm);
+	return vargv(out);
+}
+static void
+job_start(const char *n, const char *v, struct mkd_job *out,
+          struct run_stream *rs)
+{
+	const struct module *m = fm(n);
+	const char *s2 = m ? strchr(m->name, '/') : 0;
+	char *f, pk[PATH_MAX];
+	struct vec a = { 0 }, env = { 0 };
+	int fd;
+	pid_t pid;
+
+	memset(out, 0, sizeof(*out));
+	out->t0 = mkd_now_ms();
+	out->grp = mod_group(n);
+	f = job_file(n);
+	F(out->base, "%s/%s", rtm, f);
+	free(f);
+	F(pk, "%s.peak", out->base);
+	vpush(&a, self);
+	IF(m && m->c1,
+	   (vpush(&a, m->c1),
+	    W(s2 || S(n, IT), vpush(&a, (s2 ? s2 + 1 : "-i")))),
+	   vpush(&a, n));
+	vpush(&a, (S(v, "on")  ? "1" :
+	           S(v, "off") ? "0" :
+	           S(v, ST)    ? "-s" :
+	                         v));
+	fd = open(out->base, OWT | O_CLOEXEC, 0666);
+	fflush(0);
+	pid = mkd_spawn_env(vargv(&a), job_env(pk, &env), MKD_FD_INHERIT,
+	                    fd >= 0 ? fd : MKD_FD_INHERIT,
+	                    fd >= 0 ? fd : MKD_FD_INHERIT, NULL);
+	W(fd >= 0, close(fd));
+	vfree(&a);
+	vfree(&env);
+	D(pid < 0, "spawn:");
+	out->pid = pid;
+	stream_add(rs, out->grp);
+}
+static void
+job_unchanged(const char *n, const char *msg, struct run_stream *rs)
+{
+	char *f = job_file(n), base[PATH_MAX], p[PATH_MAX];
+	int grp = mod_group(n);
+	F(base, "%s/%s", rtm, f);
+	free(f);
+	mkd_write_text(base, msg);
+	mkd_write_text(PF(p, "%s.rc", base), "0\n");
+	stream_add(rs, grp);
+	stream_done(rs, grp);
+}
+static int
+job_finish(struct mkd_job *j, int rc, long mx, struct run_stream *rs)
+{
+	char pk[PATH_MAX], bd[128];
+	FILE *fp;
+	if (rc < 0)
+		rc = 1;
+	if (j->base[0]) {
+		if ((fp = fopen(PF(pk, "%s.peak", j->base), "a"))) {
+			fprintf(fp, "%ld\n", mx);
+			fclose(fp);
+		}
+		mkd_write_text(
+			PF(pk, "%s.time", j->base),
+			PF(bd, "%llu %llu\n", (ULL)j->t0, (ULL)mkd_now_ms()));
+		mkd_write_text(PF(pk, "%s.rc", j->base), PF(bd, "%d\n", rc));
+	}
+	j->pid = 0;
+	j->rc = rc != 0;
+	stream_done(rs, j->grp);
+	return j->rc;
+}
+static int
+job_wait(struct mkd_job *j, struct run_stream *rs)
+{
+	long mx = 0;
+	int r;
+	if (!j || j->pid <= 0)
+		return 0;
+	r = mkd_wait(j->pid, j->base[0] ? &mx : NULL);
+	return job_finish(j, r, mx, rs);
+}
+static int
+job_run(const char *n, const char *v, struct run_stream *rs)
+{
+	struct mkd_job j;
+	job_start(n, v, &j, rs);
+	return job_wait(&j, rs);
+}
+struct wb_pid_arg {
+	pid_t old_finder;
+	char npb[32], whex[65];
+};
+static void *
+wb_pid_thr(void *arg)
+{
+	struct wb_pid_arg *a = arg;
+	char cl[160], ab[PATH_MAX], wb_bin[PATH_MAX];
+	CFMessagePortRef mp;
+	pid_t nf;
+	int wr = 1;
+
+	if (a->old_finder > 0) {
+		nf = mkd_wait_proc_launch("Finder", a->old_finder, 3000, 0, 0);
+		if (nf <= 0)
+			return 0;
+		F(a->npb, "%d", (int)nf);
+	}
+	if (!a->npb[0])
+		return 0;
+	if (a->whex[0] && mkd_asset_dir(root, "buttons", ab, sizeof(ab))) {
+		F(cl, "org.makde.window-buttons-global-%s.%s", a->whex,
+		  a->npb);
+		if ((mp = mkd_dock_port(cl))) {
+			wr = mkd_dock_send(mp, 2, AV("set", ab), 0) != 0;
+			CFRelease(mp);
+		}
+	}
+	if (wr) {
+		F(cl, "org.makde.windowbuttons.%d", (int)getuid());
+		if ((mp = mkd_dock_port(cl))) {
+			wr = mkd_dock_send(mp, 3, AV("on", "-p", a->npb), 0) !=
+			     0;
+			CFRelease(mp);
+		}
+	}
+	if (wr) {
+		PF(wb_bin, "%s/build/%s", root, WB);
+		(void)rcm(AV(wb_bin, root, "on", "-p", a->npb), MKD_FD_NULL,
+		          MKD_FD_NULL);
+	}
+	return 0;
+}
+static int
+finder_apply_main(const char *pmode, const char *gate, int do_wb,
+                  const char *base)
+{
+	char fl[PATH_MAX], rb[PATH_MAX], pk[PATH_MAX], npf[PATH_MAX], bd[128];
+	char *t;
+	uint64_t t0;
+	int lrc, rc, sv[2], use_lg = 0;
+	struct wb_pid_arg wba = { 0 };
+
+	PF(npf, "%s.pid", base);
+	unlink(npf);
+	setenv("MKD_LAUNCHED_PID_FILE", npf, 1);
+
+	if (gate && *gate && !S(gate, "-")) {
+		if (S(pmode, "force")) {
+			setenv("MKD_LOAD_GATE", gate, 1);
+			use_lg = 1;
+		} else {
+			mkd_wait_file(gate, 500);
+		}
+	}
+	if (do_wb && S(pmode, "force")) {
+		char wsrc[PATH_MAX], whex[65], wdst[PATH_MAX];
+		if (snprintf(wsrc, sizeof(wsrc), "%s/build/%s.dylib", root,
+		             WB) < (int)sizeof(wsrc) &&
+		    !mkd_file_digest(wsrc, MKD_SHA256, whex) &&
+		    snprintf(
+			    wdst, sizeof(wdst),
+			    "%s/global-buttons/window-buttons-global-%s.dylib",
+			    dock_state, whex) < (int)sizeof(wdst) &&
+		    !access(wdst, R_OK)) {
+			setenv("MKD_LOAD_EXTRA", wdst, 1);
+			snprintf(wba.whex, sizeof(wba.whex), "%s", whex);
+		}
+	}
+	PF(fl, "%s.load", base);
+	rfd(fl, OWT, 1, sv);
+	lrc = dock_load(pmode, 1, AV(FR)) != 0;
+	rfd(0, 0, 0, sv);
+	W(use_lg, unsetenv("MKD_LOAD_GATE"));
+	unsetenv("MKD_LOAD_EXTRA");
+	unsetenv("MKD_LAUNCHED_PID_FILE");
+	if (!lrc) {
+		unlink(PF(rb, "%s/restart-Finder", dock_state));
+		setenv("MKD_NO_RELAUNCH", "1", 1);
+	} else {
+		unsetenv("MKD_NO_RELAUNCH");
+		E("WARNING: Finder preload failed; retrying with folder "
+		  "previews\n");
+		W((t = read_text(fl)), (fputs(t, stderr), free(t)));
+	}
+	if (do_wb) {
+		pid_t nf = 0;
+		char *pt = read_text(npf);
+		if (pt) {
+			nf = (pid_t)strtol(pt, 0, 10);
+			free(pt);
+		}
+		unlink(npf);
+		if (nf <= 0)
+			nf = mkd_user_process_named("Finder");
+		if (nf > 0)
+			F(wba.npb, "%d", (int)nf);
+	} else {
+		unlink(npf);
+	}
+	t0 = mkd_now_ms();
+	rfd(base, OWT, 1, sv);
+	rc = module_run(FV, "on", 0, 0) != 0;
+	fflush(0);
+	rfd(0, 0, 0, sv);
+	mkd_write_text(PF(pk, "%s.time", base),
+	               PF(bd, "%llu %llu\n", (ULL)t0, (ULL)mkd_now_ms()));
+	mkd_write_text(PF(pk, "%s.rc", base), PF(bd, "%d\n", rc));
+	W(do_wb && wba.npb[0], wb_pid_thr(&wba));
+	return rc;
+}
+static int
+job_wait_for(struct mkd_job *target, struct mkd_job *jb, int nj,
+             struct run_stream *rs)
+{
+	int res = 1;
+	if (!target || target->pid <= 0)
+		return 0;
+	while (target->pid > 0) {
+		struct rusage ru;
+		int st = 0, rc, i;
+		pid_t p = wait4(-1, &st, 0, &ru);
+		if (p < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		rc = WIFEXITED(st)   ? WEXITSTATUS(st) :
+		     WIFSIGNALED(st) ? 128 + WTERMSIG(st) :
+		                       1;
+		if (p == target->pid) {
+			res = job_finish(target, rc, ru.ru_maxrss, rs);
+			break;
+		}
+		for (i = 0; i < nj; i++) {
+			if (jb[i].pid == p) {
+				job_finish(&jb[i], rc, ru.ru_maxrss, rs);
+				break;
+			}
+		}
+	}
+	if (target->pid > 0)
+		res = job_wait(target, rs);
+	return res;
+}
+static void
+job_wait_all(struct mkd_job *jb, int nj, struct run_stream *rs)
+{
+	int left = 0, i;
+	for (i = 0; i < nj; i++)
+		if (jb[i].pid > 0)
+			left++;
+	while (left > 0) {
+		struct rusage ru;
+		int st = 0, rc;
+		pid_t p = wait4(-1, &st, 0, &ru);
+		if (p < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		rc = WIFEXITED(st)   ? WEXITSTATUS(st) :
+		     WIFSIGNALED(st) ? 128 + WTERMSIG(st) :
+		                       1;
+		for (i = 0; i < nj; i++) {
+			if (jb[i].pid == p) {
+				job_finish(&jb[i], rc, ru.ru_maxrss, rs);
+				left--;
+				break;
+			}
+		}
+	}
+	for (i = 0; i < nj; i++)
+		if (jb[i].pid > 0)
+			job_wait(&jb[i], rs);
 }
 #define PRELOAD_F(m)                                               \
         (!dock_load((m), 1, AV(FR)) ?                              \
@@ -1792,23 +2732,24 @@ root_helper_exe(const char *sk, char *rb, size_t cap)
 	char pp[PATH_MAX], ex[PROC_PIDPATHINFO_MAXSIZE], *t;
 	size_t n;
 	long v;
-	if ((pid = mkd_diag_exe_pid(rb)) > 0)
-		return pid;
 	n = strlen(sk);
 	if (n >= 5 && S(sk + n - 5, ".sock"))
 		n -= 5;
-	if (snprintf(pp, sizeof(pp), "%.*s.pid", (int)n, sk) >=
-	            (int)sizeof(pp) ||
-	    !(t = read_text(pp)))
-		return 0;
-	v = strtol(t, NULL, 10);
-	free(t);
-	if (v <= 1 || v > INT32_MAX ||
-	    !mkd_proc_path((pid_t)v, ex, sizeof(ex)) ||
-	    !mkd_ends(ex, "/mkd-root", 0) || strlen(ex) >= cap)
-		return 0;
-	snprintf(rb, cap, "%s", ex);
-	return (pid_t)v;
+	if (snprintf(pp, sizeof(pp), "%.*s.pid", (int)n, sk) <
+	            (int)sizeof(pp) &&
+	    (t = read_text(pp))) {
+		v = strtol(t, NULL, 10);
+		free(t);
+		if (v > 1 && v <= INT32_MAX &&
+		    mkd_proc_path((pid_t)v, ex, sizeof(ex)) &&
+		    mkd_ends(ex, "/mkd-root", 0) && strlen(ex) < cap) {
+			snprintf(rb, cap, "%s", ex);
+			return (pid_t)v;
+		}
+	}
+	if ((pid = mkd_diag_exe_pid(rb)) > 0)
+		return pid;
+	return 0;
 }
 static unsigned
 mod_mask(const char *tok)
@@ -2043,34 +2984,26 @@ profile_persist(const char *target, const char *vb)
 static int
 run_all(const char *vb, const char *only)
 {
-	static const char *const grp[6] = { PN, MB, "dock", "finder", WB, IT };
-	static const char *const gls[6] = { "Panel",          "Menu bar",
-	                                    "Dock",           "Finder",
-	                                    "Window buttons", "Icon theme" };
-	static const char *const br[4][4] = {
-		{ "Global Menu", "global-menu", "pidfile", "menus.pid" },
-		{ "System Tray", "system-tray", "pidlist", "status.pids" },
-		{ 0, "window", "pidfile", "host.pid" },
-		{ WSN, "windowserver", "app", WSN },
-	};
 	static const char *const vs[3] = { "Check", "Start", "Stopp" };
 	struct mkd_report rep;
-	int jb[32], er = 0, nj = 0, pe = 0, dl = 0, fr_pend = 0, any = 0, dr,
-		    fail = 0, onv = S(vb, "on"), offv = S(vb, "off"),
-		    stv = S(vb, ST), all = !only || !*only,
-		    vi = onv  ? 1 :
-		         offv ? 2 :
-		                0;
+	struct run_stream rs;
+	struct mkd_job jb[32], pp = { 0 };
+	int nj = 0, pe = 0, dl = 0, fr_pend = 0, any = 0, dr, fail = 0,
+	    onv = S(vb, "on"), offv = S(vb, "off"), stv = S(vb, ST),
+	    all = !only || !*only, mb_restored = 0,
+	    vi = onv  ? 1 :
+	         offv ? 2 :
+	                0;
 	unsigned want = 0;
 	int wp = 0, wm = 0, wd = 0, wfp = 0, wfv = 0, wwb = 0, had_prof = 1;
-	pid_t pp = 0;
-	const char *rd = getenv("MKD_REPORT_DIR"), *rm = 0, *rg = 0,
-		   *am = "-";
+	const char *rd = getenv("MKD_REPORT_DIR"), *rm = 0, *rg = 0, *am = "-";
 	uint64_t t0;
 	char fl[PATH_MAX], rb[PATH_MAX], sk[PATH_MAX], derr[256], dmsg[300],
 		*fn;
 	FILE *fp;
-	size_t i, g;
+	size_t i;
+	int g, ps_fd = -1;
+	pid_t ps_pid = -1, ps_rhp = 0;
 	printf("%sing mkd%s%s...\n", vs[vi], all ? "" : " ", all ? "" : only);
 	fflush(stdout);
 	t0 = p0 = mkd_now_ms();
@@ -2092,9 +3025,11 @@ run_all(const char *vb, const char *only)
 		I(profile_save(want) < 0, return 1);
 	dr = 0;
 	if (offv) {
-		for (i = 0; i < LEN(modules); i++)
-			any |= IN(modules[i].name, only) &&
-			       is_on(modules[i].name);
+		for (i = 0; i < LEN(modules) && !any; i++)
+			if (!(all && S(modules[i].name, IT)) &&
+			    IN(modules[i].name, only) &&
+			    is_on(modules[i].name))
+				any = 1;
 		dr = IN(PN, only) && !is_on(PN) && dock_retired();
 		any |= dr;
 	}
@@ -2102,146 +3037,375 @@ run_all(const char *vb, const char *only)
 	  printf("Requesting administrator rights...");
 	  fflush(stdout); sa = mkd_now_ms();
 	  I(elevate_once() && !offv, return putchar('\n'), 1);
-	  W(verb, printf(" %llu ms", (ULL)(mkd_now_ms() - sa)));
-	  putchar('\n'); fflush(stdout));
+	  W(verb, printf(" %llu ms", (ULL)(mkd_now_ms() - sa))); putchar('\n');
+	  fflush(stdout));
 	W(pm && ((verb && !stv) || mkd_env_on("MKD_TIMING")),
 	  E("%6llu ms password\n", (ULL)pm));
 	W((verb && !stv) || mkd_env_on("MKD_TIMING"),
 	  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
 	    "administrator rights"));
 	I(!(rtm = mkd_mktemp(0, "mkd-all", 1)), return 1);
-	W(all && !stv, mkd_rt_tidy(root, dock_state));
+	W(all && !stv && !(onv && LIVE()), mkd_rt_tidy(root, dock_state));
 	W((verb && !stv) || mkd_env_on("MKD_TIMING"),
 	  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0), "tidy"));
+	mkd_report_init(&rep);
+	rep.verbose = verb;
+	memset(&rs, 0, sizeof(rs));
+	rs.rep = &rep;
+	rs.only = only;
+	rs.all = all;
+	rs.enabled = 1;
+	for (g = 0; g < 6; g++)
+		rs.hold[g] = 1;
+	if (all && LIVE() && !onv) {
+		char rrb[PATH_MAX], rps[32];
+		int pfd[2];
+		PF(rrb, "%s/build/%s", root, "mkd-root");
+		ps_rhp = root_helper_exe(RSK(sk), rrb, sizeof(rrb));
+		if (ps_rhp > 0 && pipe(pfd) == 0) {
+			fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+			fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+			F(rps, "%d", (int)ps_rhp);
+			ps_pid = mkd_spawn(
+				AV("/bin/ps", "-o", "rss=", "-p", rps), pfd[1],
+				MKD_FD_NULL, 0);
+			close(pfd[1]);
+			if (ps_pid > 0)
+				ps_fd = pfd[0];
+			else
+				close(pfd[0]);
+		}
+	}
 	if (offv) {
 		W(all, setenv("MKD_RESTART_DIR", rtm, 1));
-		I(IN(PN, only) && (is_on(PN) || dr), pp = job_start(PN, "off");
-		  pe = 1);
-		W(IN(WB, only), jb[nj++] = job_start(WB, "off"));
-		W(IN(FP, only) && !(jb[nj++] = fork_checked()),
-		  (W(IN(FV, only), wait_status(job_start(FV, "off"))),
-		   wait_status(job_start(FP, "off")), _exit(0)));
-		W(pp > 0, (wait_status(pp),
-		           W(mkd_env_on("MKD_TIMING"),
-		             E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
-		               "panel off"))));
-	} else if (onv && all) {
-		int ff = 0, mbs = 0, mbf = 0, pof = 0, lrc, sv0[2];
-		char *t, *l, *sv = 0;
-		if (wp) {
-			I(is_on(MB),
-			  mbf = wait_status(job_start(MB, "off")) != 0;
-			  mbs = 1;
-			  W(mkd_env_on("MKD_TIMING"),
-			    E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
-			      "menu-bar off")));
-			I(!mbf, er = job_start(PN, "on"); pe = 1);
-		} else if ((wm || wd) && (is_on(PN) || dock_retired())) {
-			pof = wait_status(job_start(PN, "off")) != 0;
-			pe = 1;
+		I(IN(PN, only) && (is_on(PN) || dr),
+		  job_start(PN, "off", &pp, &rs);
+		  pe = 1; rs.hold[0] = 0);
+		W(IN(WB, only),
+		  (job_start(WB, "off", &jb[nj++], &rs), rs.hold[4] = 0));
+		if (IN(FP, only)) {
+			pid_t fp_pid = fork_checked();
+			if (!fp_pid) {
+				W(IN(FV, only), (void)job_run(FV, "off", 0));
+				(void)job_run(FP, "off", 0);
+				_exit(0);
+			}
+			memset(&jb[nj], 0, sizeof(jb[nj]));
+			jb[nj].pid = fp_pid;
+			jb[nj].grp = 3;
+			nj++;
+			stream_add(&rs, 3);
+			if (!all)
+				rs.hold[3] = 0;
+		}
+		if (pp.pid > 0) {
+			if (!job_wait_for(&pp, jb, nj, &rs)) {
+				setenv("MKD_MENUBAR_RESTORED", "1", 1);
+				mb_restored = 1;
+			}
 			W(mkd_env_on("MKD_TIMING"),
 			  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
 			    "panel off"));
 		}
-		if (wfp) {
-			setenv("MKD_RESTART_DIR", rtm, 1);
-			wait_status(job_start(FP, "on"));
-			W(mkd_env_on("MKD_TIMING"),
-			  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
-			    "Finder preferences"));
-			unsetenv("MKD_RESTART_DIR");
-		}
-		ff = mkd_file_exists(
-			PF(rb, "%s/restart-%s", dock_state, "Finder"));
-		dl = mkd_file_exists(
-			PF(rb, "%s/restart-%s", dock_state, "Dock"));
-		if (wfv) {
-			sa = mkd_now_ms();
-			printf("Loading Finder runtime...");
-			fflush(stdout);
-			rfd(PF(fl, "%s/finder-load", rtm), OWT, 1, sv0);
-			lrc = PRELOAD_F(ff ? "force" : "1");
-			rfd(0, 0, 0, sv0);
-			I(lrc, E("WARNING: Finder preload failed; retrying "
-			         "with folder previews\n");
-			  W((t = read_text(fl)), (fputs(t, stderr), free(t))));
-			jb[nj++] = job_start(FV, "on");
-			W(mkd_env_on("MKD_TIMING"),
-			  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
-			    "Finder runtime loaded"));
-			W(verb, printf(" %llu ms", (ULL)(mkd_now_ms() - sa)));
-			putchar('\n');
-			fflush(stdout);
-			t = read_text(fl);
-			FL(l, t, sv)
-			{
-				char *n = l + 9, *c, *ds, *og, *cl;
-				I(!mkd_starts(l, "relaunch ") ||
-				          !(c = strstr(n, ": ")),
-				  continue);
-				for (*c = 0, ds = c + 2;
-				     (og = strstr(ds, " (org.makde")) &&
-				     (cl = strchr(og + 1, ')'));)
-					memmove(og, cl + 1,
-					        strlen(cl + 1) + 1);
-				printf("Relaunched %s (%s).\n", n, ds);
+	} else if (onv && all) {
+		int ff = 0, mbs = 0, mbf = 0, pof = 0, lrc, sv0[2],
+		    er_idx = -1;
+		char *t;
+		if (LIVE()) {
+			pid_t old_finder = 0;
+			char gate[PATH_MAX] = "", skipb[32] = "";
+			int will_ff =
+				wfp && (!mkd_file_exists(PF(rb, "%s/fp.on",
+				                            dock_state)) ||
+				        !is_on(FP));
+			int fp_idx = -1;
+			if (wp)
+				F(gate, "%s/panel.ready", rtm);
+			if (will_ff && wfv) {
+				old_finder = mkd_user_process_named("Finder");
+				if (old_finder > 0)
+					F(skipb, "%d", (int)old_finder);
 			}
-			free(t);
-		} else if (ff)
-			fr_pend = 1;
-		W(wwb, jb[nj++] = job_start(WB, "on"));
-		W(wm && !pof, jb[nj++] = job_start(MB, "on"));
-		if (wd && !pof && !(jb[nj++] = fork_checked())) {
-			for (i = 0; i < LEN(modules); i++)
-				if (modules[i].sp == 1 && (want & (1U << i)))
-					(void)wait_status(job_start(
-						modules[i].name, "on"));
-			_exit(0);
+			if (wp) {
+				I(is_on(MB),
+				  mbf = job_run(MB, "off", &rs) != 0;
+				  mbs = 1; stream_release(&rs, 1);
+				  W(mkd_env_on("MKD_TIMING"),
+				    E("%6llu ms %s\n",
+				      (ULL)(mkd_now_ms() - p0),
+				      "menu-bar off")));
+				if (!mbf) {
+					if (skipb[0])
+						setenv("MKD_SKIP_PID", skipb,
+						       1);
+					if (gate[0])
+						setenv("MKD_PANEL_APP_READY",
+						       gate, 1);
+					er_idx = nj;
+					job_start(PN, "on", &jb[nj++], &rs);
+					pe = 1;
+					rs.hold[0] = 0;
+					if (gate[0])
+						unsetenv(
+							"MKD_PANEL_APP_READY");
+					if (skipb[0])
+						unsetenv("MKD_SKIP_PID");
+				}
+			} else if ((wm || wd) &&
+			           (is_on(PN) || dock_retired())) {
+				pof = job_run(PN, "off", &rs) != 0;
+				pe = 1;
+				stream_release(&rs, 0);
+				W(mkd_env_on("MKD_TIMING"),
+				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
+				    "panel off"));
+			}
+			if (wfp) {
+				setenv("MKD_RESTART_DIR", rtm, 1);
+				fp_idx = nj;
+				job_start(FP, "on", &jb[nj++], &rs);
+				unsetenv("MKD_RESTART_DIR");
+			}
+			if (wwb) {
+				if (skipb[0])
+					setenv("MKD_SKIP_PID", skipb, 1);
+				job_start(WB, "on", &jb[nj++], &rs);
+				rs.hold[4] = 0;
+				if (skipb[0])
+					unsetenv("MKD_SKIP_PID");
+			}
+			mkd_rt_tidy(root, dock_state);
+			{
+				char rrb[PATH_MAX], rps[32];
+				int pfd[2];
+				PF(rrb, "%s/build/%s", root, "mkd-root");
+				ps_rhp = root_helper_exe(RSK(sk), rrb,
+				                         sizeof(rrb));
+				if (ps_rhp > 0 && pipe(pfd) == 0) {
+					fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+					fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+					F(rps, "%d", (int)ps_rhp);
+					ps_pid = mkd_spawn(
+						AV("/bin/ps", "-o",
+						   "rss=", "-p", rps),
+						pfd[1], MKD_FD_NULL, 0);
+					close(pfd[1]);
+					if (ps_pid > 0)
+						ps_fd = pfd[0];
+					else
+						close(pfd[0]);
+				}
+			}
+			if (fp_idx >= 0) {
+				(void)job_wait_for(&jb[fp_idx], jb, nj, &rs);
+				W(mkd_env_on("MKD_TIMING"),
+				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
+				    "Finder preferences"));
+			}
+			ff = mkd_file_exists(
+				PF(rb, "%s/restart-%s", dock_state, "Finder"));
+			dl = mkd_file_exists(
+				PF(rb, "%s/restart-%s", dock_state, "Dock"));
+			if (wfv) {
+				const char *pmode =
+					ff ? "force" :
+					mkd_user_process_named("Finder") ?
+					     "0" :
+					     "1";
+				struct vec fa = { 0 }, fe = { 0 };
+				char fbase[PATH_MAX], fpk[PATH_MAX];
+				char *jf = job_file(FV);
+				pid_t fpid;
+				F(fbase, "%s/%s", rtm, jf);
+				free(jf);
+				vpush(&fa, self);
+				vpush(&fa, "--finder-apply");
+				vpush(&fa, pmode);
+				vpush(&fa, ff && gate[0] && !mbf ? gate : "-");
+				vpush(&fa,
+				      ff && old_finder > 0 && wwb ? "1" : "0");
+				vpush(&fa, fbase);
+				fflush(0);
+				fpid = mkd_spawn_env(
+					vargv(&fa),
+					job_env(PF(fpk, "%s.peak", fbase),
+					        &fe),
+					MKD_FD_INHERIT, MKD_FD_INHERIT,
+					MKD_FD_INHERIT, NULL);
+				vfree(&fa);
+				vfree(&fe);
+				memset(&jb[nj], 0, sizeof(jb[nj]));
+				jb[nj].pid = fpid;
+				jb[nj].grp = 3;
+				nj++;
+				stream_add(&rs, 3);
+				if (wfp)
+					rs.hold[3] = 0;
+			} else if (ff)
+				fr_pend = 1;
+		} else {
+			if (wp) {
+				I(is_on(MB),
+				  mbf = job_run(MB, "off", &rs) != 0;
+				  mbs = 1; stream_release(&rs, 1);
+				  W(mkd_env_on("MKD_TIMING"),
+				    E("%6llu ms %s\n",
+				      (ULL)(mkd_now_ms() - p0),
+				      "menu-bar off")));
+				I(!mbf, er_idx = nj;
+				  job_start(PN, "on", &jb[nj++], &rs); pe = 1;
+				  rs.hold[0] = 0);
+			} else if ((wm || wd) &&
+			           (is_on(PN) || dock_retired())) {
+				pof = job_run(PN, "off", &rs) != 0;
+				pe = 1;
+				stream_release(&rs, 0);
+				W(mkd_env_on("MKD_TIMING"),
+				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
+				    "panel off"));
+			}
+			if (wfp) {
+				setenv("MKD_RESTART_DIR", rtm, 1);
+				(void)job_run(FP, "on", &rs);
+				W(mkd_env_on("MKD_TIMING"),
+				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
+				    "Finder preferences"));
+				unsetenv("MKD_RESTART_DIR");
+			}
+			ff = mkd_file_exists(
+				PF(rb, "%s/restart-%s", dock_state, "Finder"));
+			dl = mkd_file_exists(
+				PF(rb, "%s/restart-%s", dock_state, "Dock"));
+			if (wfv) {
+				const char *pmode = ff ? "force" : "1";
+				PF(fl, "%s/finder-load", rtm);
+				rfd(fl, OWT, 1, sv0);
+				lrc = PRELOAD_F(pmode);
+				rfd(0, 0, 0, sv0);
+				I(lrc, E("WARNING: Finder preload failed; "
+				         "retrying with folder previews\n");
+				  W((t = read_text(fl)),
+				    (fputs(t, stderr), free(t))));
+				job_start(FV, "on", &jb[nj++], &rs);
+				if (wfp)
+					rs.hold[3] = 0;
+				W(mkd_env_on("MKD_TIMING"),
+				  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
+				    "Finder runtime loaded"));
+			} else if (ff)
+				fr_pend = 1;
+			W(wwb, (job_start(WB, "on", &jb[nj++], &rs),
+			        rs.hold[4] = 0));
+		}
+		W(wm && !pof,
+		  (job_start(MB, "on", &jb[nj++], &rs), rs.hold[1] = 0));
+		if (wd && !pof) {
+			pid_t wd_pid = fork_checked();
+			if (!wd_pid) {
+				for (i = 0; i < LEN(modules); i++)
+					if (modules[i].sp == 1 &&
+					    (want & (1U << i)))
+						(void)job_run(modules[i].name,
+						              "on", 0);
+				_exit(0);
+			}
+			memset(&jb[nj], 0, sizeof(jb[nj]));
+			jb[nj].pid = wd_pid;
+			jb[nj].grp = 2;
+			nj++;
+			stream_add(&rs, 2);
 		}
 		if (wp) {
-			int pnf = er ? wait_status(er) != 0 : 1;
-			er = 0;
+			int pnf =
+				er_idx >= 0 ?
+					(jb[er_idx].pid > 0 ?
+					         job_wait_for(&jb[er_idx], jb,
+					                      nj, &rs) != 0 :
+					         jb[er_idx].rc) :
+					1;
 			W(!mbf, W(mkd_env_on("MKD_TIMING"),
 			          E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
 			            "early panel")));
-			LP(i, LEN(modules),
-			   W((modules[i].fl & 1) &&
-			             (!S(modules[i].name, MB) || !mbs),
-			     jb[nj++] = job_start(modules[i].name,
-			                          pnf ? ST : "off")));
+			LP(
+				i, LEN(modules),
+				if ((modules[i].fl & 1) &&
+				    (!S(modules[i].name, MB) || !mbs)) {
+					char ub[256];
+					if (!pnf && !is_on(modules[i].name))
+						job_unchanged(
+							modules[i].name,
+							PF(ub,
+							   "HALT: %s disabled "
+							   "by "
+							   "panel "
+							   "(unchanged).\n",
+							   modules[i].tt),
+							&rs);
+					else
+						job_start(modules[i].name,
+						          pnf ? ST : "off",
+						          &jb[nj++], &rs);
+				});
 		}
-		W(!pe, jb[nj++] = job_start(PN, ST));
-		W(!wp && (!wm || pof), jb[nj++] = job_start(MB, ST));
+		W(!pe, job_start(PN, ST, &jb[nj++], &rs));
+		W(!wp && (!wm || pof), job_start(MB, ST, &jb[nj++], &rs));
 		if (!wp)
 			for (i = 0; i < LEN(modules); i++)
 				if (modules[i].sp == 1 &&
 				    (!(want & (1U << i)) || pof))
-					jb[nj++] =
-						job_start(modules[i].name, ST);
-		W(!wfp, jb[nj++] = job_start(FP, ST));
-		W(!wfv, jb[nj++] = job_start(FV, ST));
-		W(!wwb, jb[nj++] = job_start(WB, ST));
+					job_start(modules[i].name, ST,
+					          &jb[nj++], &rs);
+		W(!wfp, job_start(FP, ST, &jb[nj++], &rs));
+		W(!wfv, job_start(FV, ST, &jb[nj++], &rs));
+		W(!wwb, job_start(WB, ST, &jb[nj++], &rs));
+		for (g = 0; g < 5; g++)
+			if (!(g == 3 && fr_pend))
+				stream_release(&rs, g);
 	}
-	if (!(onv && all))
+	if (!(onv && all)) {
 		for (i = 0; i < LEN(modules); i++) {
 			const char *n = modules[i].name;
 			if (IN(n, only) && !(S(n, PN) && pe) &&
 			    !(S(n, IT) && !stv) &&
 			    (offv ? ((modules[i].fl & 8) || S(n, PN)) :
-			            !(onv && S(n, FP))))
-				jb[nj++] = job_start(
-					n, !offv && S(n, FP) ? ST : vb);
+			            !(onv && S(n, FP)))) {
+				char ub[256];
+				if (offv && !is_on(n) &&
+				    (modules[i].sp == 1 ||
+				     (S(n, MB) &&
+				      (mb_restored || is_on(PN))))) {
+					job_unchanged(
+						n,
+						PF(ub,
+						   is_on(PN) ?
+						           "HALT: %s disabled "
+						           "by panel "
+						           "(unchanged).\n" :
+						           "NATV: %s is "
+						           "already native "
+						           "(unchanged).\n",
+						   modules[i].tt),
+						&rs);
+				} else {
+					job_start(n,
+					          !offv && S(n, FP) ? ST : vb,
+					          &jb[nj++], &rs);
+				}
+			}
 		}
-	while (nj > 0)
-		wait_status(jb[--nj]);
-	W(er, wait_status(er));
+		for (g = 0; g < 6; g++)
+			if (!(all && offv && (g == 3 || g == 5)) &&
+			    !(offv && !all && g == 5))
+				stream_release(&rs, g);
+	}
+	job_wait_all(jb, nj, &rs);
+	W(mb_restored, unsetenv("MKD_MENUBAR_RESTORED"));
 	W(mkd_env_on("MKD_TIMING"),
 	  E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0), "module jobs"));
 	W(offv && !all && IN(IT, only),
-	  (wait_status(job_start(IT, "off")),
+	  ((void)job_run(IT, "off", &rs), stream_release(&rs, 5),
 	   W(mkd_env_on("MKD_TIMING"),
-	     E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0),
-	       "icon theme off"))));
+	     E("%6llu ms %s\n", (ULL)(mkd_now_ms() - p0), "icon theme off"))));
 	if (dl || fr_pend || (all && offv)) {
 		unsigned mk =
 			all && offv ?
@@ -2269,45 +3433,10 @@ run_all(const char *vb, const char *only)
 	            fprintf(fp, ER "%s\n", rg) < 0 || fclose(fp),
 	    "write %s:", fl);
 	  free(fn));
-	mkd_report_init(&rep);
-	rep.verbose = verb;
-	for (g = 0; g < 6; g++) {
-		struct vec a = { 0 };
-		if (!all && !IN(grp[g], only))
-			continue;
-		vpush(&a, gls[g]);
-		if (!g) {
-			const char *d = panel_state;
-			vpush(&a, PN);
-			LP(i, 4,
-			   VP(&a, "--", br[i][0] ? br[i][0] : "Panel window");
-			   VF("panel-%s", br[i][1]); vpush(&a, br[i][2]);
-			   i < 3 ? VF("%s/%s", d, br[i][3]) :
-			           vpush(&a, br[i][3]);
-			   W(!i, VP(&a, "menubar-bar", "output"));
-			   W(i == 2, (vpush(&a, "panel-items"),
-			              VP(&a, "app", "Dock"))));
-		} else if (g == 1) {
-			vpush(&a, grp[g]);
-			VP(&a, "app", WSN);
-		} else if (g == 2 || g == 3) {
-			vpush(&a, "-");
-			LP(i, LEN(modules),
-			   I(modules[i].sp == (int)(g - 1),
-			     fn = job_file(modules[i].name);
-			     VP(&a, "--", modules[i].lb, fn, "app", gls[g]);
-			     free(fn)));
-		} else {
-			vpush(&a, grp[g]);
-			W(g == 4, (vpush(&a, "pidfile"),
-			           VF("%s/window-buttons.pid", dock_state),
-			           VP(&a, WB, "output")));
-		}
-		W(mkd_report_row(&rep, rtm, (int)a.n, vargv(&a)) &&
-		          IN(grp[g], only),
-		  fail++);
-		vfree(&a);
-	}
+	for (g = 0; g < 6; g++)
+		if (!rs.printed[g])
+			report_group(&rs, g);
+	fail = rs.fail;
 	W(all && stv &&
 	          (mkd_file_exists(
 			   PF(rb, "%s/restart-%s", dock_state, "Dock")) ||
@@ -2316,16 +3445,43 @@ run_all(const char *vb, const char *only)
 	  (E(ER "application restart pending; run mkd 1 or 0 again\n"),
 	   fail++));
 	if (all) {
+		pid_t rhp;
+		char rps[32];
+		if (ps_fd >= 0) {
+			char psb[64];
+			ssize_t pn = 0, rr;
+			unsigned long long kb = 0;
+			while (pn < (ssize_t)sizeof(psb) - 1 &&
+			       (rr = read(ps_fd, psb + pn,
+			                  sizeof(psb) - 1 - (size_t)pn)) != 0)
+				if (rr > 0)
+					pn += rr;
+				else if (errno != EINTR)
+					break;
+			psb[pn] = 0;
+			close(ps_fd);
+			ps_fd = -1;
+			if (ps_pid > 0)
+				(void)mkd_wait(ps_pid, 0);
+			if (sscanf(psb, "%llu", &kb) == 1 && kb > 0)
+				mkd_report_cache_rss(&rep, ps_rhp,
+				                     (uint64_t)kb << 10);
+		}
 		PF(rb, "%s/build/%s", root, "mkd-root");
-		W(root_helper_exe(RSK(sk), rb, sizeof(rb)) > 0 &&
-		          mkd_diag_ping_root(sk, derr, sizeof(derr)) < 0,
+		rhp = ps_rhp > 0 && (!kill(ps_rhp, 0) || errno == EPERM) ?
+		              ps_rhp :
+		              root_helper_exe(RSK(sk), rb, sizeof(rb));
+		W(rhp > 0 && mkd_diag_ping_root(sk, derr, sizeof(derr)) < 0,
 		  (am = "admin-helper",
 		   mkd_write_text(PF(fl, "%s/%s.rc", rtm, am), "1\n"),
 		   mkd_write_text(PF(fl, "%s/%s", rtm, am),
 		                  PF(dmsg, ER "%s\n", derr))));
 		W(mkd_report_row(&rep, rtm, 5,
-		                 AV("Admin helper", (char *)am, "exe", rb,
-		                    "mkd-root")),
+		                 rhp > 0 ? AV("Admin helper", (char *)am,
+		                              "pid", PF(rps, "%d", (int)rhp),
+		                              "mkd-root") :
+		                           AV("Admin helper", (char *)am,
+		                              "exe", rb, "mkd-root")),
 		  fail++);
 	}
 	mkd_report_realtime(&rep, t0 + pm);
@@ -2739,6 +3895,7 @@ main(int ac, char **av)
 	struct vec htargets = { 0 };
 
 	memset(acts, 0, sizeof(acts));
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	argv0 = "mkd";
 	setvbuf(stdout, 0, _IOLBF, 0);
 	I(!mkd_env_on("MKD_RUN") ||
@@ -2750,7 +3907,10 @@ main(int ac, char **av)
 	               (D(_NSGetExecutablePath(b, &sz),
 	                  "cannot locate the mkd executable"),
 	                copy_string(realpath(b, re) ? re : b));
-	if ((e = getenv("MKD_ROOT")) && *e && !strstr(e, "/runtime-"))
+	if ((e = getenv("MKD_ROOT")) && *e &&
+	    (!strstr(e, "/runtime-") ||
+	     (mkd_env_on("MKD_RUN") &&
+	      mkd_file_exists(PF(b, "%s/.ready", e)))))
 		root = copy_string(e);
 	else if ((r0 = mkd_bundle_extract(rb, PATH_MAX))) {
 		D(r0 < 0, "failed to extract embedded runtime bundle");
@@ -2768,20 +3928,27 @@ main(int ac, char **av)
 		          mkd_file_exists(PF(b, "%s/Makefile", re)),
 		  (free(root), root = copy_string(re)));
 	}
-	unsetenv("MKD_ROOT_SOCKET");
 	setenv("MKD_ROOT", root, 1);
-	RSK(sk);
-	if (access(sk, F_OK)) {
-		char hx[65], lg[PATH_MAX], bn[PATH_MAX];
+	if (mkd_env_on("MKD_RUN") && (e = getenv("MKD_ROOT_SOCKET")) && *e &&
+	    !access(e, F_OK)) {
+		snprintf(sk, sizeof(sk), "%s", e);
+	} else {
+		unsetenv("MKD_ROOT_SOCKET");
+		RSK(sk);
+		if (access(sk, F_OK)) {
+			char hx[65], lg[PATH_MAX], bn[PATH_MAX];
 
-		mkd_sha256_bytes(root, strlen(root), hx);
-		PF(lg, "/var/run/makde/%d-%.32s.sock", (int)getuid(), hx);
-		if (!access(lg, F_OK) &&
-		    mkd_file_exists(PF(bn, "%s/build/mkd-root", root)) &&
-		    !R0(bn, "run", lg))
-			snprintf(sk, sizeof(sk), "%s", lg);
+			mkd_sha256_bytes(root, strlen(root), hx);
+			PF(lg, "/var/run/makde/%d-%.32s.sock", (int)getuid(),
+			   hx);
+			if (!access(lg, F_OK) &&
+			    mkd_file_exists(
+				    PF(bn, "%s/build/mkd-root", root)) &&
+			    !R0(bn, "run", lg))
+				snprintf(sk, sizeof(sk), "%s", lg);
+		}
+		setenv("MKD_ROOT_SOCKET", sk, 1);
 	}
-	setenv("MKD_ROOT_SOCKET", sk, 1);
 	dock_state = pathf("%s/makde", mkd_tmpdir(b, sizeof(b)));
 	panel_state = pathf("%s/panel", dock_state);
 	settings = mkd_config_dir(b, sizeof(b)) ? copy_string(b) :
@@ -2789,6 +3956,10 @@ main(int ac, char **av)
 	panel_config = mkd_config_file(settings, b, sizeof(b)) ?
 	                       copy_string(b) :
 	                       copy_string("");
+	if (mkd_env_on("MKD_RUN") && ac == 3 && S(av[1], "--preload-finder"))
+		return dock_load(av[2], 1, AV(FR)) != 0;
+	if (mkd_env_on("MKD_RUN") && ac == 6 && S(av[1], "--finder-apply"))
+		return finder_apply_main(av[2], av[3], S(av[4], "1"), av[5]);
 	if (ac <= 1) {
 		fputs(u_top, stderr);
 		r0 = 2;

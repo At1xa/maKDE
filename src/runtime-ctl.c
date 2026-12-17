@@ -275,21 +275,42 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 		run_injector(c->inject_tool, 1, (char *[]){ pb }, (int)nm, mdy,
 		             lg, 0);
 	} else {
+		const char *ex = getenv("MKD_LOAD_EXTRA");
+		char **ldys = mdy;
+		size_t nld = nm;
+		if (ex && *ex && !access(ex, R_OK)) {
+			ldys = ecalloc(nm + 1, sizeof(*ldys));
+			memcpy(ldys, mdy, nm * sizeof(*ldys));
+			ldys[nm] = (char *)ex;
+			nld = nm + 1;
+		}
 		snprintf(pb, sizeof(pb), "%d", old > 0 ? (int)old : 0);
 		if (!run_injector(c->inject_tool, 3,
 		                  (char *[]){ "--launch", (char *)app, pb },
-		                  (int)nm, mdy, lg, &ch)) {
+		                  (int)nld, ldys, lg, &ch)) {
+			const char *gt = getenv("MKD_LOAD_GATE");
+			pid_t op = -1;
+			if (gt && *gt) {
+				CFMessagePortRef wp = mkd_dock_port(mp[0]);
+				if (wp)
+					CFRelease(wp);
+				mkd_wait_file(gt, 500);
+			}
 			if (old > 0) {
 				kill(old, SIGTERM);
 				if (mkd_exit_wait(old, 2000) != 1)
 					kill(old, SIGKILL);
-			} else if (!strcmp(app, "Finder")) {
-				mkd_run(AV("/usr/bin/open", "-b",
-				           "com.apple.finder"),
-				        MKD_FD_NULL, MKD_FD_NULL);
 			}
+			if (!strcmp(app, "Finder") && old <= 0)
+				op = mkd_spawn(AV("/usr/bin/open", "-g", "-b",
+				                  "com.apple.finder"),
+				               MKD_FD_NULL, MKD_FD_NULL, 0);
 			rok = !mkd_wait(ch, 0);
+			if (op > 0)
+				(void)mkd_wait(op, 0);
 		}
+		if (ldys != mdy)
+			free(ldys);
 	}
 	if (rel && !rok) {
 		if ((t = read_text(lg))) {
@@ -300,8 +321,35 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 		        app, mn[0]);
 		goto out;
 	}
-	if (rel && (pid = wait_app(c, app, 1000)) <= 0)
-		goto out;
+	if (rel) {
+		pid = 0;
+		if ((t = read_text(lg))) {
+			char *ln, *p = t;
+			for (ln = p; *p; p++)
+				if (*p == '\n' && p[1])
+					ln = p + 1;
+			{
+				char *end = 0;
+				long v = strtol(ln, &end, 10);
+				if (end != ln && v > 0 && v <= INT32_MAX &&
+				    (*end == '\0' || *end == '\n' ||
+				     *end == '\r') &&
+				    !kill((pid_t)v, 0))
+					pid = (pid_t)v;
+			}
+			free(t);
+		}
+		if (pid <= 0 && (pid = wait_app(c, app, 1000)) <= 0)
+			goto out;
+		{
+			const char *pf = getenv("MKD_LAUNCHED_PID_FILE");
+			if (pf && *pf) {
+				char pbuf[32];
+				snprintf(pbuf, sizeof(pbuf), "%d\n", (int)pid);
+				(void)mkd_write_text(pf, pbuf);
+			}
+		}
+	}
 	for (j = 0; j < nm; j++) {
 		if (!port_ping(c, mp[j])) {
 			if ((t = read_text(lg))) {

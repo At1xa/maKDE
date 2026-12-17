@@ -195,6 +195,11 @@ measure(struct mkd_report *r, const char *d, char *const *sp, int ns,
 				bp = ch[0];
 			if (ok)
 				add_proc(e, bp, sp[i], 1);
+		} else if (!strcmp(a, "pid") && i + 2 < ns) {
+			id = (pid_t)strtol(sp[i + 1], 0, 10);
+			if (id > 0 && (!kill(id, 0) || errno == EPERM))
+				add_proc(e, id, sp[i + 2], 1);
+			i += 2;
 		} else if (!strcmp(a, "exe") && i + 2 < ns) {
 			add_proc(e, mkd_exe_pid(sp[i + 1]), sp[i + 2], 1);
 			i += 2;
@@ -317,6 +322,25 @@ mkd_report_init(struct mkd_report *r)
 }
 
 void
+mkd_report_cache_rss(struct mkd_report *r, pid_t pid, uint64_t bytes)
+{
+	int i;
+
+	if (!r || pid <= 0 || !bytes)
+		return;
+	for (i = 0; i < r->ncache; i++) {
+		if (r->cache_pid[i] == pid) {
+			r->cache_rss[i] = bytes;
+			return;
+		}
+	}
+	if (r->ncache < MKD_REP_MAXPROCS) {
+		r->cache_pid[r->ncache] = pid;
+		r->cache_rss[r->ncache++] = bytes;
+	}
+}
+
+void
 mkd_report_free(struct mkd_report *r)
 {
 	if (!r)
@@ -394,6 +418,7 @@ mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 			r->nseen++;
 		}
 	}
+	mkd_report_free(r);
 	fflush(stdout);
 	return p->s == ROW_FAIL;
 }
