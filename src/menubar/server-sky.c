@@ -656,12 +656,13 @@ gate_site(int id, int off, U32 nat, U32 ret, const char **err)
 	               (mt ? FAIL(err, PE[id]) : 0, (U32 *)0);
 }
 static const char *
-rebuild_all(void)
+rebuild_all(int seed_dark)
 {
 	U32 *site;
-	CU32 *rmt;
+	CU32 *rmt, *prep, *ent = 0;
 	Walk walk;
 	void (*set_n)(void *, uint64_t), (*reb)(void);
+	int (*is_dark)(void *, CGRect) = 0;
 	const char *err = 0;
 	__block void **sp = 0;
 	__block size_t cnt = 0, cap = 0;
@@ -685,8 +686,34 @@ rebuild_all(void)
 	}
 	if (!(rmt = fpat(6, 0, 0, &err)))
 		return err;
-	set_n = SFN(site - k);
+	prep = site - k;
+	set_n = SFN(prep);
 	reb = SFN(rmt);
+	if (seed_dark) {
+		CU32 *hit = 0, *end = prep + 900;
+		size_t lim;
+		if (end > stxt + scnt)
+			end = stxt + scnt;
+		lim = (size_t)(end - prep);
+		for (k = 5; k < lim; k++) {
+			CU32 *p = prep + k, *tgt;
+			if (!mkd_arm64_bl(p - 5) ||
+			    !mkd_arm64_adrp_ldr64(p - 4) ||
+			    (p[-2] & 0xfffffc1fu) != 0x6d400400u ||
+			    (p[-1] & 0xffe0ffffu) != 0xaa0003e0u ||
+			    !(tgt = mkd_arm64_bl(p)) || !INTXT(tgt))
+				continue;
+			if (hit) {
+				hit = 0;
+				break;
+			}
+			hit = tgt;
+		}
+		if (hit)
+			is_dark = SFN(hit);
+		if (!c_b && comp_site(&ent, 0, 0) && ent)
+			c_b = SFN(mkd_arm64_branch_target(ent + 8));
+	}
 	walk(^(void *s) {
 	  void **g;
 	  if (!s || bad)
@@ -704,8 +731,29 @@ rebuild_all(void)
 		return "Out of memory collecting menu Spaces";
 	}
 	mkd_sky_rhead_prune(sp, cnt);
-	for (k = 0; k < cnt; k++)
+	for (k = 0; k < cnt; k++) {
 		set_n(sp[k], k + 1 < cnt ? 0xc03u : 0x803u);
+		if (seed_dark && is_dark && c_b) {
+			unsigned char *ctx = 0;
+			void *desk = 0;
+			memcpy(&ctx, (const char *)sp[k] + 0xc8, sizeof(ctx));
+			memcpy(&desk, (const char *)sp[k] + 0x60,
+			       sizeof(desk));
+			if (ctx && desk) {
+				CGRect b = c_b(sp[k]);
+				unsigned bit =
+					is_dark(desk,
+					        CGRectMake(0, 0, b.size.width,
+					                   b.size.height)) !=
+					0;
+				if ((ctx[0x18] & 1u) != bit)
+					ctx[0x18] =
+						(unsigned char)((ctx[0x18] &
+						                 ~3u) |
+						                bit);
+			}
+		}
+	}
 	free(sp);
 	reb();
 	return (const char *)0;
@@ -890,7 +938,7 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 	if ((err = PW(os, 0x52800028u)))
 		goto fail;
 	stg = 6;
-	if ((err = rebuild_all()))
+	if ((err = rebuild_all(0)))
 		goto fail;
 	walk(^(void *sp) {
 	  st_st.contexts += mkd_menu_context_clear_ops(sp, &ctx_ops);
@@ -907,7 +955,7 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 fail:
 	if (stg >= 6) {
 		(void)PW(os, 0x39460108u);
-		(void)rebuild_all();
+		(void)rebuild_all(1);
 	}
 	if (stg >= 5)
 		(void)PW(is, 0xd503237fu);
@@ -951,7 +999,7 @@ outputs_restore(FILE *out)
 	if (first)
 		return first;
 	if ((gated || !outs || hkd) &&
-	    ((e = rebuild_all()) ||
+	    ((e = rebuild_all(1)) ||
 	     (outs = count_ptr(walk, 0x58), (const char *)0)))
 		return e;
 	return outs ? outputs_report(out) :
