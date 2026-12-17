@@ -34,6 +34,7 @@ typedef int (*mkd_owner_eligible_fn)(const struct mkd_owner_app *);
 int mkd_owner_read(const char *, const char *, int, struct mkd_owner *);
 int mkd_owner_write(const char *, const struct mkd_owner *, const char *);
 int mkd_owner_wait_exit(int);
+int mkd_owner_translated(int);
 enum mkd_owner_verdict mkd_owner_unsent(struct mkd_owner *, const char *,
                                           int, int);
 int mkd_owner_set_seen(struct mkd_owner_set *, int);

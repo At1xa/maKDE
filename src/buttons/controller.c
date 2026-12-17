@@ -113,6 +113,13 @@ apply(pid_t pid, const char *nm, const char *c, char **ro)
 	const char *t1 = "", *t2 = "";
 	if (pid == getpid())
 		return 1;
+	if (mkd_owner_translated(pid)) {
+		mkd_sb_addf(&sb,
+		            "%s [%d]: PASS: skipped Rosetta x86_64 app.\n", nm,
+		            (int)pid);
+		ok = 1;
+		goto done;
+	}
 	t0 = mkd_now_ms();
 	pr = pcall(pid, c, rep, sizeof(rep), eb, sizeof(eb));
 	for (tr = 0; is && !pr && strstr(rep, "runtime unloading") && tr < 8;
@@ -147,12 +154,14 @@ apply(pid_t pid, const char *nm, const char *c, char **ro)
 		goto done;
 	}
 fail:
-	if (EQ(c, "restore") && !strncmp(eb, "runtime unavailable:", 20))
+	if (EQ(c, "restore") && (!strncmp(eb, "runtime unavailable:", 20) ||
+	                         EQ(eb, "target shared cache differs")))
 		mkd_sb_addf(&sb,
-		             "%s [%d]: PASS: already using macOS buttons.\n",
-		             nm, (int)pid),
+		            "%s [%d]: PASS: already using macOS buttons.\n",
+		            nm, (int)pid),
 			ok = 1;
-	else if (mkd_owner_wait_exit(pid)) {
+	else if (!EQ(eb, "target shared cache differs") &&
+	         mkd_owner_wait_exit(pid)) {
 		mkd_sb_addf(&sb,
 		             "%s [%d]: PASS: exited before the runtime "
 		             "command.\n",
@@ -171,7 +180,8 @@ done:
 static int
 elig(const struct mkd_owner_app *app)
 {
-	return app->policy == 0 && app->pid > 0 && app->pid != getpid();
+	return app->policy == 0 && app->pid > 0 && app->pid != getpid() &&
+	       !mkd_owner_translated(app->pid);
 }
 static CFDataRef
 svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)

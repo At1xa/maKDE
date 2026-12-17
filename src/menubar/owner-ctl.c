@@ -23,6 +23,7 @@
 #include <sys/event.h>
 #include <sys/proc.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 #include "../asset-path.h"
 #include "../cache-publish.h"
@@ -424,6 +425,17 @@ mkd_owner_watch(mkd_owner_eligible_fn elig, int scan_existing,
 		mkd_owner_relief_sched();
 	}
 	return 0;
+}
+int
+mkd_owner_translated(int pid)
+{
+	struct kinfo_proc kp;
+	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+	size_t sz = sizeof(kp);
+	if (pid <= 0 || sysctl(mib, 4, &kp, &sz, NULL, 0) != 0 ||
+	    sz < sizeof(kp))
+		return 0;
+	return (kp.kp_proc.p_flag & P_TRANSLATED) != 0;
 }
 int
 mkd_owner_wait_exit(int pid)

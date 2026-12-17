@@ -240,6 +240,20 @@ apply(pid_t pid, const char *nm, const char *cmd, char **out)
 	if (o.state == MKD_OWNER_EXITED && unsent(&o, nm, cmd, 0, "", out))
 		return 1;
 	snprintf(rec, sizeof(rec), "%s/%d.loaded", sdir, (int)pid);
+	if (!CFG->cap && mkd_owner_translated(pid)) {
+		if (unsent(&o, nm, cmd, 1, "translated x86_64 app", out)) {
+			if (is_res)
+				unlink(rec);
+			return 1;
+		}
+		if (out)
+			(void)asprintf(out, "%s [%d]: translated x86_64 app\n",
+			               nm, (int)pid);
+		else
+			fprintf(stderr, "%s [%d]: translated x86_64 app\n", nm,
+			        (int)pid);
+		return 0;
+	}
 	snprintf(sel, sizeof(sel), "%s",
 	         !is_set && !EQ(cmd, "inspect") && *o.runtime ? o.runtime :
 	                                                        libp);
