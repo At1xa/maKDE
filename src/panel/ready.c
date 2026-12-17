@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,6 +7,7 @@
 
 #include "ready.h"
 
+static pthread_mutex_t ready_lock = PTHREAD_MUTEX_INITIALIZER;
 static int pending, holds, dock_pending;
 
 static void
@@ -43,35 +45,61 @@ finish_if_ready(void)
 }
 
 void
+mkd_panel_owners(void)
+{
+	pthread_mutex_lock(&ready_lock);
+	acknowledge('O');
+	pthread_mutex_unlock(&ready_lock);
+}
+
+void
+mkd_panel_transport(void)
+{
+	pthread_mutex_lock(&ready_lock);
+	acknowledge('T');
+	pthread_mutex_unlock(&ready_lock);
+}
+
+void
 mkd_panel_serving(void)
 {
+	pthread_mutex_lock(&ready_lock);
 	acknowledge('S');
+	pthread_mutex_unlock(&ready_lock);
 }
 
 void
 mkd_panel_ready_hold(void)
 {
+	pthread_mutex_lock(&ready_lock);
 	holds++;
+	pthread_mutex_unlock(&ready_lock);
 }
 
 void
 mkd_panel_ready_dock(int waiting)
 {
+	pthread_mutex_lock(&ready_lock);
 	dock_pending = waiting;
 	finish_if_ready();
+	pthread_mutex_unlock(&ready_lock);
 }
 
 void
 mkd_panel_ready_release(void)
 {
+	pthread_mutex_lock(&ready_lock);
 	if (holds)
 		holds--;
 	finish_if_ready();
+	pthread_mutex_unlock(&ready_lock);
 }
 
 void
 mkd_panel_ready(void)
 {
+	pthread_mutex_lock(&ready_lock);
 	pending = 1;
 	finish_if_ready();
+	pthread_mutex_unlock(&ready_lock);
 }

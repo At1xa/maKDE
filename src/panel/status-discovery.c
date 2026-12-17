@@ -28,7 +28,7 @@ static struct {
 	CFArrayRef (*apps)(int);
 	CFDictionaryRef (*info)(int, CFTypeRef, CFArrayRef);
 	CFStringRef k_pid, k_type, k_fg, k_ui;
-	CFArrayRef fk, ik;
+	CFArrayRef fk;
 	int init, ok;
 } ls;
 static struct {
@@ -49,7 +49,7 @@ struct cand {
 static int
 ls_init(void)
 {
-	const void *fk[2], *ik[1];
+	const void *fk[3];
 	void *h;
 	if (ls.init)
 		return ls.ok;
@@ -70,10 +70,9 @@ ls_init(void)
 		return 0;
 	fk[0] = ls.k_pid;
 	fk[1] = ls.k_type;
-	ik[0] = kCFBundleIdentifierKey;
-	ls.fk = CFArrayCreate(NULL, fk, 2, &kCFTypeArrayCallBacks);
-	ls.ik = CFArrayCreate(NULL, ik, 1, &kCFTypeArrayCallBacks);
-	return ls.ok = (ls.fk != NULL && ls.ik != NULL);
+	fk[2] = kCFBundleIdentifierKey;
+	ls.fk = CFArrayCreate(NULL, fk, 3, &kCFTypeArrayCallBacks);
+	return ls.ok = (ls.fk != NULL);
 }
 static int
 ax_init(void)
@@ -123,7 +122,7 @@ extras(pid_t pid)
 	pid_t own = 0;
 	if (!ap)
 		return 0;
-	ax.to(ap, 0.05f);
+	ax.to(ap, 0.02f);
 	if (!ax.attr(ap, CFSTR("AXExtrasMenuBar"), &bar) && bar &&
 	    CFGetTypeID(bar) == ax.tid() &&
 	    !ax.pid((AXUIElementRef)bar, &own) && own == pid)
@@ -192,11 +191,27 @@ CFSetRef
 mkd_status_discover(CFSetRef hosted)
 {
 	CFMutableSetRef ow = CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks);
+	CFMutableSetRef win_ow =
+		CFSetCreateMutable(0, 0, &kCFTypeSetCallBacks);
+	dispatch_group_t grp = NULL;
 	CFArrayRef apps;
 	CFIndex i, n;
 	const void **vs;
-	if (!ow)
+	if (!ow) {
+		if (win_ow)
+			CFRelease(win_ow);
 		return NULL;
+	}
+	if (win_ow && (grp = dispatch_group_create())) {
+		dispatch_group_async(
+			grp,
+			dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+			^{
+			  scan_wins(0, win_ow);
+			});
+	} else {
+		scan_wins(0, ow);
+	}
 	mkd_status_image_owners(ow);
 	if ((n = CFSetGetCount(ow)) > 0 &&
 	    (vs = calloc((size_t)n, sizeof(*vs)))) {
@@ -208,7 +223,6 @@ mkd_status_discover(CFSetRef hosted)
 		}
 		free(vs);
 	}
-	scan_wins(0, ow);
 	if (ax_init() && ax.trusted() && ls_init() && (apps = ls.apps(-2))) {
 		CFIndex ac = CFArrayGetCount(apps);
 		pid_t self = getpid();
@@ -216,41 +230,62 @@ mkd_status_discover(CFSetRef hosted)
 			ac > 0 ? calloc((size_t)ac, sizeof(*cs)) : NULL;
 		size_t ncand = 0, k;
 		for (i = 0; cs && i < ac; i++) {
-			CFTypeRef asn = CFArrayGetValueAtIndex(apps, i), ty;
+			CFTypeRef asn = CFArrayGetValueAtIndex(apps, i), ty,
+				  bid;
 			CFDictionaryRef d = ls.info(-2, asn, ls.fk);
 			int pid = 0, ok;
 			if (!d && !(d = ls.info(-2, asn, NULL)))
 				continue;
 			ty = CFDictionaryGetValue(d, ls.k_type);
+			bid = CFDictionaryGetValue(d, kCFBundleIdentifierKey);
 			ok = cf_int(CFDictionaryGetValue(d, ls.k_pid), &pid) &&
 			     pid > 0 && pid != self && ty &&
-			     (CFEqual(ty, ls.k_fg) || CFEqual(ty, ls.k_ui));
+			     (CFEqual(ty, ls.k_fg) || CFEqual(ty, ls.k_ui)) &&
+			     (!bid ||
+			      CFGetTypeID(bid) != CFStringGetTypeID() ||
+			      !CFEqual(bid, CFSTR("com.apple.dock")));
 			CFRelease(d);
 			if (!ok || !pid_set(ow, hosted, pid, 0) ||
 			    !elig(pid, NULL, 0))
 				continue;
-			if ((d = ls.info(-2, asn, ls.ik))) {
-				CFTypeRef bid = CFDictionaryGetValue(
-					d, kCFBundleIdentifierKey);
-				ok = !bid ||
-				     CFGetTypeID(bid) != CFStringGetTypeID() ||
-				     !CFEqual(bid, CFSTR("com.apple.dock"));
-				CFRelease(d);
-				if (!ok)
-					continue;
-			}
 			cs[ncand++].pid = (pid_t)pid;
 		}
 		CFRelease(apps);
-		if (ncand > 0)
-			dispatch_apply_f(ncand,
-			                 dispatch_get_global_queue(
-						 QOS_CLASS_USER_INITIATED, 0),
-			                 cs, extras_work);
+		if (ncand > 0) {
+			dispatch_group_t axg = dispatch_group_create();
+			dispatch_queue_t axq = dispatch_get_global_queue(
+				QOS_CLASS_USER_INITIATED, 0);
+			if (axg) {
+				for (k = 0; k < ncand; k++) {
+					size_t idx = k;
+					dispatch_group_async(axg, axq, ^{
+					  extras_work(cs, idx);
+					});
+				}
+				dispatch_group_wait(axg,
+				                    DISPATCH_TIME_FOREVER);
+				dispatch_release(axg);
+			} else {
+				dispatch_apply_f(ncand, axq, cs, extras_work);
+			}
+		}
 		for (k = 0; k < ncand; k++)
 			if (cs[k].hit)
 				pid_set(ow, NULL, (int)cs[k].pid, 1);
 		free(cs);
 	}
+	if (grp) {
+		dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);
+		dispatch_release(grp);
+		if ((n = CFSetGetCount(win_ow)) > 0 &&
+		    (vs = calloc((size_t)n, sizeof(*vs)))) {
+			CFSetGetValues(win_ow, vs);
+			for (i = 0; i < n; i++)
+				CFSetAddValue(ow, vs[i]);
+			free(vs);
+		}
+	}
+	if (win_ow)
+		CFRelease(win_ow);
 	return ow;
 }

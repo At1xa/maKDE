@@ -541,7 +541,9 @@ tray_sound_start(TrayStateChanged cb, void *ctx)
 	snd_cb = cb;
 	snd_ctx = ctx;
 	snd_on = 1;
-	dispatch_sync(snd_q, ^{
+	dispatch_async(snd_q, ^{
+	  if (!snd_on)
+		  return;
 	  audio_set_listener(1, AUDIO_SYSTEM_OBJECT, &snd_out, snd_ocb);
 	  snd_bind(1);
 	  snd_read(1, 1);

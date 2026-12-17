@@ -36,6 +36,7 @@ struct mkd_dock_session {
 	unsigned refs;
 	volatile sig_atomic_t stopped;
 	int reuse;
+	void (*on_ready)(int);
 	void (^done)(int);
 };
 
@@ -87,6 +88,8 @@ ds_done(struct mkd_dock_session *s, int ok)
 		return;
 	if (ok)
 		ok = ds_write_loaded(s);
+	if (s->on_ready)
+		s->on_ready(ok);
 	__atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED);
 	dispatch_async(dispatch_get_main_queue(), ^{
 	  if (!s->stopped && s->done)
@@ -187,7 +190,7 @@ ds_adv(struct mkd_dock_session *s, int stage)
 
 struct mkd_dock_session *
 mkd_dock_session_start(const char *root, const char *state, pid_t pid,
-                        void (^fin)(int))
+                       void (*on_ready)(int), void (^fin)(int))
 {
 	struct mkd_dock_session *s = NULL;
 	dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
@@ -213,6 +216,7 @@ mkd_dock_session_start(const char *root, const char *state, pid_t pid,
 	}
 	s->dock = pid;
 	s->refs = 2;
+	s->on_ready = on_ready;
 	s->done = fin ? Block_copy(fin) : NULL;
 	dispatch_async(s->q, ^{
 	  char src[PATH_MAX], tmp[PATH_MAX], rec[PATH_MAX], sum[33];

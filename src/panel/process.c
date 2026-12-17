@@ -347,13 +347,14 @@ done:
 	return pid;
 }
 
-/* Accept R alone or S followed by R. Both stages share one deadline. */
+/* Accept R alone, or optional T/S milestones before R. All stages share one
+ * deadline. */
 static const char *
 await_ready(int fd, int *serving, int timeout_ms)
 {
 	uint64_t deadline = mkd_now_ms() + (timeout_ms > 0 ? timeout_ms : 0);
 	struct pollfd pipe = { fd, POLLIN, 0 };
-	int announced = 0;
+	int owners = 0, transport = 0, announced = 0;
 
 	for (;;) {
 		uint64_t now = mkd_now_ms();
@@ -374,6 +375,26 @@ await_ready(int fd, int *serving, int timeout_ms)
 			continue;
 		if (result != 1)
 			return "exited before ready";
+		if (message == 'O') {
+			if (owners || announced)
+				return "invalid readiness acknowledgement";
+			if (*serving >= 0 &&
+			    (fcntl(*serving, F_SETNOSIGPIPE, 1) < 0 ||
+			     mkd_write_all(*serving, "O", 1) < 0))
+				return "cannot acknowledge owners";
+			owners = 1;
+			continue;
+		}
+		if (message == 'T') {
+			if (transport || announced)
+				return "invalid readiness acknowledgement";
+			if (*serving >= 0 &&
+			    (fcntl(*serving, F_SETNOSIGPIPE, 1) < 0 ||
+			     mkd_write_all(*serving, "T", 1) < 0))
+				return "cannot acknowledge transport";
+			transport = 1;
+			continue;
+		}
 		if (message != 'R' && (message != 'S' || announced))
 			return "invalid readiness acknowledgement";
 		if (*serving >= 0) {

@@ -12,6 +12,7 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <ptrauth.h>
 #include <signal.h>
 #include <stddef.h>
@@ -1306,15 +1307,35 @@ mkd_task_model_prepare(struct mkd_task_model_state *s, id src, id *out)
 	return ok;
 }
 
-/* The URL a Dock tile row points at: its bookmark, else a stored string. */
+static id
+existing_file_url(id v)
+{
+	id s = string_or_nil(v), url, path;
+	const char *fs;
+
+	if (!mkd_length(s) || !(url = url_from_string(s)))
+		return 0;
+	if (!MB(url, "isFileURL"))
+		return mkd_length(MID(url, "scheme")) ? url : 0;
+	path = MID(MID(url, "URLByStandardizingPath"), "path");
+	fs = mkd_fsrep(path);
+	return fs && *fs && access(fs, F_OK) == 0 ? url : 0;
+}
+
+/* The URL a Dock tile row points at: existing file-data first, bookmark
+ * fallback. */
 static id
 tile_url(id tile)
 {
 	static const CFStringRef keys[2] = { CFSTR("file-data"),
 	                                     CFSTR("url") };
-	id url = resolve_bookmark(mkd_get(tile, "book")), sub, s;
+	id sub = mkd_get_key(tile, keys[0]), s, url = 0;
 	int j;
 
+	if (mkd_kind(sub, "NSDictionary"))
+		url = existing_file_url(mkd_get(sub, "_CFURLString"));
+	if (!url)
+		url = resolve_bookmark(mkd_get(tile, "book"));
 	for (j = 0; j < 2 && !url; j++) {
 		sub = mkd_get_key(tile, keys[j]);
 		if (!mkd_kind(sub, "NSDictionary"))
@@ -1550,14 +1571,15 @@ merge_tile_rows(id items, id by_url, id bookmarks, id src, int other,
 		if (string_is(type, CFSTR("trash-tile")))
 			continue;
 		book = mkd_get(tile, "book");
-		url = normalized_url(resolve_bookmark(book));
+		v = mkd_get(dictionary_or_empty(mkd_get(tile, "file-data")),
+		            "_CFURLString");
+		url = normalized_url(existing_file_url(v));
+		if (!url)
+			url = normalized_url(resolve_bookmark(book));
 		if (url && bookmarks && mkd_kind(book, "NSData"))
 			mkd_set(bookmarks, url, book);
 		if (!url)
-			url = normalized_url_string(
-				mkd_get(dictionary_or_empty(
-						 mkd_get(tile, "file-data")),
-				         "_CFURLString"));
+			url = normalized_url_string(v);
 		if (!url)
 			url = normalized_url_string(mkd_get(
 				dictionary_or_empty(mkd_get(tile, "url")),
@@ -1641,19 +1663,240 @@ compare_run_apps(const void *a, const void *b)
 	return (pa > pb) - (pa < pb);
 }
 
+static pthread_mutex_t pre_run_lock = PTHREAD_MUTEX_INITIALIZER;
+static CFArrayRef pre_run_apps;
+static dispatch_group_t pre_run_grp;
+
+void
+mkd_dock_items_prewarm_running(void)
+{
+	void *h;
+	CFArrayRef (*apps_fn)(int);
+	CFDictionaryRef (*info_fn)(int, CFTypeRef, CFArrayRef);
+	CFTypeRef (*front_fn)(void);
+	CFStringRef *p_type, *p_fg, *p_pid, *p_name, *p_hid, *p_bpath;
+	CFStringRef k_type, k_fg, k_pid, k_name, k_hid, k_bpath;
+	const void *fk[2], *ak[5];
+	CFArrayRef fka = NULL, aka = NULL, list = NULL;
+	CFTypeRef fasn = NULL;
+	CFMutableArrayRef out = NULL;
+	struct run_app_row stack_rows[64], *rows = stack_rows;
+	CFIndex i, n;
+	__block size_t nr = 0;
+
+	h = dlopen("/System/Library/Frameworks/CoreServices.framework/"
+	           "Frameworks/LaunchServices.framework/LaunchServices",
+	           RTLD_LAZY);
+	if (!h)
+		return;
+	apps_fn = dlsym(h, "_LSCopyRunningApplicationArray");
+	info_fn = dlsym(h, "_LSCopyApplicationInformation");
+	front_fn = dlsym(h, "_LSCopyFrontApplication");
+	p_type = dlsym(h, "_kLSApplicationTypeKey");
+	p_fg = dlsym(h, "_kLSApplicationForegroundTypeKey");
+	p_pid = dlsym(h, "_kLSPIDKey");
+	p_name = dlsym(h, "_kLSDisplayNameKey");
+	p_hid = dlsym(h, "_kLSApplicationIsHiddenKey");
+	p_bpath = dlsym(h, "_kLSBundlePathKey");
+	if (!apps_fn || !info_fn || !front_fn || !p_type || !p_fg || !p_pid ||
+	    !p_name || !p_hid || !p_bpath)
+		return;
+	k_type = *p_type;
+	k_fg = *p_fg;
+	k_pid = *p_pid;
+	k_name = *p_name;
+	k_hid = *p_hid;
+	k_bpath = *p_bpath;
+	fk[0] = k_pid;
+	fk[1] = k_type;
+	ak[0] = k_pid;
+	ak[1] = k_name;
+	ak[2] = k_hid;
+	ak[3] = k_bpath;
+	ak[4] = kCFBundleIdentifierKey;
+	fka = CFArrayCreate(NULL, fk, 2, &kCFTypeArrayCallBacks);
+	aka = CFArrayCreate(NULL, ak, 5, &kCFTypeArrayCallBacks);
+	list = apps_fn(-2);
+	fasn = front_fn();
+	if (!fka || !aka || !list)
+		goto out;
+	n = CFArrayGetCount(list);
+	if (n > 64 && !(rows = malloc((size_t)n * sizeof(*rows))))
+		goto out;
+	{
+		__block pthread_mutex_t rlk = PTHREAD_MUTEX_INITIALIZER;
+		struct run_app_row *rbuf = rows;
+		size_t chunks = n > 16 ? 4 : 1;
+		dispatch_apply(
+			chunks,
+			dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+			^(size_t c) {
+			  CFIndex s = (CFIndex)(((size_t)n * c) / chunks);
+			  CFIndex e =
+				  (CFIndex)(((size_t)n * (c + 1)) / chunks);
+			  CFIndex j;
+			  for (j = s; j < e; j++) {
+				  CFTypeRef asn =
+					  CFArrayGetValueAtIndex(list, j);
+				  CFDictionaryRef d = info_fn(-2, asn, fka);
+				  CFTypeRef ty;
+				  CFNumberRef pn;
+				  int pid = 0;
+				  if (!d)
+					  continue;
+				  ty = CFDictionaryGetValue(d, k_type);
+				  pn = CFDictionaryGetValue(d, k_pid);
+				  if (ty && CFEqual(ty, k_fg) && pn &&
+				      CFNumberGetValue(pn, kCFNumberIntType,
+				                       &pid) &&
+				      pid > 0) {
+					  pthread_mutex_lock(&rlk);
+					  rbuf[nr].pid = (pid_t)pid;
+					  rbuf[nr].app = (id)asn;
+					  nr++;
+					  pthread_mutex_unlock(&rlk);
+				  }
+				  CFRelease(d);
+			  }
+			});
+	}
+	qsort(rows, nr, sizeof(*rows), compare_run_apps);
+	if (!(out = CFArrayCreateMutable(NULL, (CFIndex)nr,
+	                                 &kCFTypeArrayCallBacks)))
+		goto out;
+	for (i = 0; i < (CFIndex)nr; i++) {
+		CFTypeRef asn = (CFTypeRef)rows[i].app;
+		CFDictionaryRef d = info_fn(-2, asn, aka);
+		CFMutableDictionaryRef rec;
+		CFNumberRef pn;
+		CFTypeRef name, hid, bp, bid;
+		int pid = (int)rows[i].pid;
+		int is_act = fasn && CFEqual(asn, fasn);
+		int is_hid = 0;
+		if (!d)
+			continue;
+		rec = CFDictionaryCreateMutable(
+			NULL, 6, &kCFTypeDictionaryKeyCallBacks,
+			&kCFTypeDictionaryValueCallBacks);
+		if (!rec) {
+			CFRelease(d);
+			continue;
+		}
+		pn = CFNumberCreate(NULL, kCFNumberIntType, &pid);
+		if (pn) {
+			CFDictionarySetValue(rec, CFSTR("pid"), pn);
+			CFRelease(pn);
+		}
+		name = CFDictionaryGetValue(d, k_name);
+		CFDictionarySetValue(
+			rec, CFSTR("label"),
+			name && CFGetTypeID(name) == CFStringGetTypeID() ?
+				name :
+				CFSTR(""));
+		CFDictionarySetValue(rec, CFSTR("active"),
+		                     is_act ? kCFBooleanTrue :
+		                              kCFBooleanFalse);
+		hid = CFDictionaryGetValue(d, k_hid);
+		if (hid && CFGetTypeID(hid) == CFBooleanGetTypeID())
+			is_hid = CFBooleanGetValue((CFBooleanRef)hid);
+		CFDictionarySetValue(rec, CFSTR("hidden"),
+		                     is_hid ? kCFBooleanTrue :
+		                              kCFBooleanFalse);
+		bp = CFDictionaryGetValue(d, k_bpath);
+		if (bp && CFGetTypeID(bp) == CFStringGetTypeID() &&
+		    CFStringGetLength((CFStringRef)bp) > 0) {
+			CFURLRef u = CFURLCreateWithFileSystemPath(
+				NULL, (CFStringRef)bp, kCFURLPOSIXPathStyle,
+				true);
+			if (u) {
+				CFDictionarySetValue(rec, CFSTR("url"),
+				                     CFURLGetString(u));
+				CFRelease(u);
+			}
+		}
+		bid = CFDictionaryGetValue(d, kCFBundleIdentifierKey);
+		if (bid && CFGetTypeID(bid) == CFStringGetTypeID() &&
+		    CFStringGetLength((CFStringRef)bid) > 0)
+			CFDictionarySetValue(rec, CFSTR("bundleIdentifier"),
+			                     bid);
+		CFArrayAppendValue(out, rec);
+		CFRelease(rec);
+		CFRelease(d);
+	}
+	pthread_mutex_lock(&pre_run_lock);
+	if (pre_run_apps)
+		CFRelease(pre_run_apps);
+	pre_run_apps = out;
+	out = NULL;
+	pthread_mutex_unlock(&pre_run_lock);
+out:
+	if (out)
+		CFRelease(out);
+	if (rows != stack_rows)
+		free(rows);
+	if (fasn)
+		CFRelease(fasn);
+	if (list)
+		CFRelease(list);
+	if (aka)
+		CFRelease(aka);
+	if (fka)
+		CFRelease(fka);
+}
+
+void
+mkd_dock_items_prewarm_running_async(void)
+{
+	dispatch_group_t g;
+
+	pthread_mutex_lock(&pre_run_lock);
+	if (pre_run_grp) {
+		pthread_mutex_unlock(&pre_run_lock);
+		return;
+	}
+	g = dispatch_group_create();
+	pre_run_grp = g;
+	pthread_mutex_unlock(&pre_run_lock);
+	if (!g)
+		return;
+	dispatch_group_async(
+		g, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		  mkd_dock_items_prewarm_running();
+		});
+}
+
 /* Regular running applications as dictionaries, sorted by pid. */
 static id
 items_running_applications(id self, SEL cmd)
 {
-	id apps = mkd_arr(), front = MID(mkd_ws(), "frontmostApplication");
-	id running = MID(mkd_ws(), "runningApplications"), app, rec, name, url,
-	   bundle;
-	pid_t active = front ? MSG(pid_t, front, "processIdentifier") : 0;
-	size_t i, n = mkd_count(running), nr = 0;
+	CFArrayRef pre = NULL;
+	dispatch_group_t g;
+	id apps, front, running, app, rec, name, url, bundle;
+	pid_t active;
+	size_t i, n, nr = 0;
 	struct run_app_row stack_rows[64], *rows = stack_rows;
 
 	(void)self;
 	(void)cmd;
+	pthread_mutex_lock(&pre_run_lock);
+	g = pre_run_grp;
+	pre_run_grp = NULL;
+	pthread_mutex_unlock(&pre_run_lock);
+	if (g) {
+		dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
+		dispatch_release(g);
+	}
+	pthread_mutex_lock(&pre_run_lock);
+	pre = pre_run_apps;
+	pre_run_apps = NULL;
+	pthread_mutex_unlock(&pre_run_lock);
+	if (pre)
+		return mkd_ar((id)pre);
+	apps = mkd_arr();
+	front = MID(mkd_ws(), "frontmostApplication");
+	running = MID(mkd_ws(), "runningApplications");
+	active = front ? MSG(pid_t, front, "processIdentifier") : 0;
+	n = mkd_count(running);
 	if (n > 64 && !(rows = malloc(n * sizeof(*rows))))
 		return apps;
 	for (i = 0; i < n; i++) {
@@ -2268,6 +2511,14 @@ items_fallback_windows(id self, SEL cmd, pid_t pid, BOOL active)
 void
 mkd_dock_items_trim_caches(void)
 {
+	CFArrayRef pre = NULL;
+
+	pthread_mutex_lock(&pre_run_lock);
+	pre = pre_run_apps;
+	pre_run_apps = NULL;
+	pthread_mutex_unlock(&pre_run_lock);
+	if (pre)
+		CFRelease(pre);
 	mkd_dock_menu_icons_trim();
 	mkd_dock_recent_trim();
 }
