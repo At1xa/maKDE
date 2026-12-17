@@ -1056,11 +1056,11 @@ wa_resolve(const char **err)
 static struct WaBcast
 wa_make_bc(int bot, int sw, int sh)
 {
+	float x = sw > 2 ? 1.f : 0.f, w = sw > 2 ? (float)(sw - 2) : (float)sw;
 	return bot > 0 && sw > 0 && sh > bot ?
-	               (struct WaBcast){ { 0.f, (float)(sh - bot), (float)sw,
-	                                   (float)bot },
-	                                 1u,
-	                                 2u } :
+	               (struct WaBcast){
+			       { x, (float)(sh - bot), w, (float)bot }, 1u, 2u
+		       } :
 	               (struct WaBcast){ { 0.f, sh > 0 ? (float)sh : 1.f,
 	                                   sw > 0 ? (float)sw : 0.f, 0.f },
 	                                 0u,

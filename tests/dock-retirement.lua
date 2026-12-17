@@ -107,7 +107,9 @@ local ok, err = pcall(function()
 	local sw_s, sh_s = screen:match('(%d+)%s+(%d+)')
 	local sw, sh = tonumber(sw_s), tonumber(sh_s)
 	if bot > 0 then
-		assert(geom.x == 0 and geom.y == sh - bot and geom.width == sw and geom.height == bot,
+		local gx = sw > 2 and 1 or 0
+		local gw = sw > 2 and (sw - 2) or sw
+		assert(geom.x == gx and geom.y == sh - bot and geom.width == gw and geom.height == bot,
 			'bottom work-area reservation mismatch in dock-reservation-probe')
 	else
 		assert(geom.height == 0 and ((geom.x == 0 and geom.y == 0 and geom.width == 0)
