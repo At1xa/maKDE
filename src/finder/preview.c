@@ -25,6 +25,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../inject/unload.h"
 #include "../objc-hook.h"
 #include "../objc.h"
+#define MKD_PORT_ASYNC 1
 #include "../dock/port.h"
 #include "preview.h"
 #include "../util.h"

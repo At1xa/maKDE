@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,10 +43,19 @@ load_all(pid_t pid, char **ds, int n)
 {
 	char err[512];
 	int i;
-	for (i = 0; i < n; i++)
+	for (i = 0; i < n; i++) {
 		if (mkd_inject_run(pid, ds[i], "", "", "", "",
-		                    "mkd_buttons_call", 0, 0, 0, err, 512))
+		                   "mkd_buttons_call", 0, 0, 0, err, 512)) {
+			if (strstr(err, "worker exited before completion")) {
+				usleep(5000);
+				if (!mkd_inject_run(pid, ds[i], "", "", "", "",
+				                    "mkd_buttons_call", 0, 0,
+				                    0, err, 512))
+					continue;
+			}
 			return ERR(err);
+		}
+	}
 	return 0;
 }
 int
@@ -55,6 +65,7 @@ main(int ac, char **av)
 	const char *er = 0, *d, *en, *cm;
 	pid_t pid;
 	int ex, ix;
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	if (ac < 3)
 		return USE();
 	if (!strcmp(av[1], "--launch")) {

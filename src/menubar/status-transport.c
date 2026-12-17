@@ -62,9 +62,8 @@ struct endpoint {
 };
 struct mkd_status_host {
 	mach_port_t rcv, pixels;
-	dispatch_source_t src, bsrc;
+	dispatch_source_t src;
 	dispatch_queue_t bq;
-	dispatch_semaphore_t bdone;
 	pthread_mutex_t lock;
 	struct endpoint *eps;
 	struct received *rx;
@@ -492,6 +491,8 @@ relh(Host *h)
 	pthread_mutex_unlock(&h->lock);
 	if (l)
 		return;
+	if (h->bq)
+		dispatch_release(h->bq);
 	if (h->conn)
 		Block_release(h->conn);
 	if (h->msg)
@@ -627,16 +628,12 @@ next:
 static void
 ev_host(void *p)
 {
-	drainh(p, ((Host *)p)->bsrc != NULL);
+	drainh(p, 1);
 }
 static void
 cn_host(void *p)
 {
 	Host *h = p;
-	if (h->bsrc) {
-		dispatch_semaphore_signal(h->bdone);
-		return;
-	}
 	mkd_status_pixels_close(h->rcv);
 	dispatch_release(h->src);
 	h->src = NULL;
@@ -656,30 +653,16 @@ mk_msrc(dispatch_source_t *sl, mach_port_t p, dispatch_queue_t q, void *ctx)
 	dispatch_resume(s);
 	return 1;
 }
-static void
-finboot(Host *h)
-{
-	if (!h->bsrc)
-		return;
-	dispatch_source_cancel(h->bsrc);
-	dispatch_semaphore_wait(h->bdone, DISPATCH_TIME_FOREVER);
-	dispatch_release(h->bsrc);
-	dispatch_release(h->bq);
-	dispatch_release(h->bdone);
-	h->bsrc = NULL;
-	h->bq = NULL;
-	h->bdone = NULL;
-}
 Host *
 mkd_status_host_start(const char *svc, mach_port_t px,
-                       void (^conn)(pid_t, const char *),
-                       void (^msg)(pid_t, const char *, const char *))
+                      void (^conn)(pid_t, const char *),
+                      void (^msg)(pid_t, const char *, const char *))
 {
 	Host *h;
 	if (!conn || !msg || !MACH_PORT_VALID(px) ||
 	    !(h = calloc(1, sizeof(*h))))
 		return NULL;
-	h->refs = 2;
+	h->refs = 1;
 	if (pthread_mutex_init(&h->lock, NULL)) {
 		free(h);
 		return (Host *)NULL;
@@ -688,30 +671,17 @@ mkd_status_host_start(const char *svc, mach_port_t px,
 		"org.makde.status-host",
 		dispatch_queue_attr_make_with_qos_class(
 			DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
-	h->bdone = dispatch_semaphore_create(0);
-	if (!h->bq || !h->bdone || mkd_status_pixels_listen(svc, &h->rcv))
+	if (!h->bq || mkd_status_pixels_listen(svc, &h->rcv))
 		goto fail;
 	h->pixels = px;
 	h->conn = Block_copy(conn);
 	h->msg = Block_copy(msg);
-	if (!mk_msrc(&h->bsrc, h->rcv, h->bq, h))
+	if (!mk_msrc(&h->src, h->rcv, h->bq, h))
 		goto fail;
-	dispatch_async(dispatch_get_main_queue(), ^{
-	  finboot(h);
-	  if (!h->stopped &&
-	      mk_msrc(&h->src, h->rcv, dispatch_get_main_queue(), h))
-		  drainh(h, 0);
-	  relh(h);
-	});
 	return h;
 fail:
 	if (MACH_PORT_VALID(h->rcv))
 		mkd_status_pixels_close(h->rcv);
-	if (h->bq)
-		dispatch_release(h->bq);
-	if (h->bdone)
-		dispatch_release(h->bdone);
-	h->refs = 1;
 	relh(h);
 	return (Host *)NULL;
 }
@@ -728,11 +698,7 @@ mkd_status_host_stop(Host *h)
 	h->stopped = 1;
 	drop_m(h, 0, 0, NULL);
 	pthread_mutex_unlock(&h->lock);
-	if (h->bsrc) {
-		finboot(h);
-		mkd_status_pixels_close(h->rcv);
-		relh(h);
-	} else if (h->src)
+	if (h->src)
 		dispatch_source_cancel(h->src);
 }
 void

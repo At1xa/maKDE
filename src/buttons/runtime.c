@@ -13,6 +13,12 @@
 #include "../inject/unload.h"
 #include "../objc-hook.h"
 #include "../objc.h"
+static int app_not_running(void);
+static int inst;
+#define MKD_PORT_ASYNC 1
+#define MKD_PORT_SET_OFFMAIN()                                      \
+        (!__atomic_load_n(&mkd_port_unloading, __ATOMIC_ACQUIRE) && \
+         (!__atomic_load_n(&inst, __ATOMIC_ACQUIRE) || app_not_running()))
 #include "../dock/port.h"
 #include "contract.h"
 #include "metrics.h"
@@ -36,7 +42,8 @@ struct btn_st {
 	double last_sc;
 	unsigned char inited, has_trk, hover, has_draw, last_dark, has_eff;
 };
-static int en, use_vp, inst, tried[SLOTS];
+static int en, use_vp, tried[SLOTS];
+static pthread_mutex_t set_mu = PTHREAD_MUTEX_INITIALIZER;
 static char *assets;
 static CGImageRef imgs[SLOTS];
 static const char *const k_n[4] = { "close", "minimize", "maximize",
@@ -110,7 +117,7 @@ hover_ev(id s, SEL c, id ev)
 	struct btn_st *bs;
 
 	(void)s;
-	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
+	if (!__atomic_load_n(&en, __ATOMIC_ACQUIRE))
 		return;
 	u = MID(MID(ev, "trackingArea"), "userInfo");
 	b = MID(mkd_get(u, "button"), "nonretainedObjectValue");
@@ -131,7 +138,7 @@ render_btn(id cl, id v, id vp)
 	CGRect b;
 	CGImageRef g;
 
-	if (!__atomic_load_n(&en, __ATOMIC_RELAXED) || !v || !cl ||
+	if (!__atomic_load_n(&en, __ATOMIC_ACQUIRE) || !v || !cl ||
 	    !(w = MID(v, "window")) || !(bs = get_btn_st(v, w, 1)) ||
 	    (k = bs->kind) < 0)
 		return 0;
@@ -223,7 +230,7 @@ render_btn(id cl, id v, id vp)
 static int
 vpr(id s)
 {
-	id cl = __atomic_load_n(&en, __ATOMIC_RELAXED) && s ?
+	id cl = __atomic_load_n(&en, __ATOMIC_ACQUIRE) && s ?
 	                MID(s, "buttonCell") :
 	                nil;
 
@@ -418,7 +425,7 @@ ready_to_unload(void)
 	if (__atomic_load_n(&en, __ATOMIC_RELAXED) || !hooks_unhook() ||
 	    hooks_state(0))
 		return 0;
-	inst = 0;
+	__atomic_store_n(&inst, 0, __ATOMIC_RELEASE);
 	if (!trk)
 		return 1;
 	ig = method_getImplementation(class_getInstanceMethod(
@@ -433,10 +440,11 @@ ready_to_unload(void)
 static void
 runtime_release(void)
 {
+	pthread_mutex_lock(&set_mu);
 	__atomic_store_n(&en, 0, __ATOMIC_RELAXED);
-	if (inst) {
+	if (__atomic_load_n(&inst, __ATOMIC_ACQUIRE)) {
 		if (hooks_unhook())
-			inst = 0;
+			__atomic_store_n(&inst, 0, __ATOMIC_RELEASE);
 	} else {
 		release_prior();
 	}
@@ -444,8 +452,65 @@ runtime_release(void)
 	clr_imgs();
 	mkd_rel(trk_own);
 	trk_own = nil;
+	pthread_mutex_unlock(&set_mu);
 	if (!__atomic_load_n(&en, __ATOMIC_RELAXED))
 		mkd_port_unload(0, ready_to_unload);
+}
+static int
+app_not_running(void)
+{
+	id *ap = (id *)dlsym(RTLD_DEFAULT, "NSApp");
+	id app = ap ? *ap : nil;
+
+	return !app || !MSG(BOOL, app, "isRunning");
+}
+static void
+redraw_all_async(void *ctx)
+{
+	void *pl = objc_autoreleasePoolPush();
+
+	(void)ctx;
+	redraw_all();
+	objc_autoreleasePoolPop(pl);
+}
+struct set_main_ctx {
+	const char *dir;
+	struct mkd_port_buf *out;
+	int rc;
+};
+static int
+runtime_set_locked(const char *dir, struct mkd_port_buf *out)
+{
+	if (__atomic_load_n(&en, __ATOMIC_ACQUIRE) && assets &&
+	    !strcmp(assets, dir) && hooks_state(1))
+		return R(0, "PASS: window buttons are styled "
+		            "(already applied).\n");
+	clr_imgs();
+	free(assets);
+	assets = strdup(dir);
+	if (!load_img(0, 0, 0, 1))
+		return R(1, "ERROR: No button images in %s\n",
+		         assets ? assets : "");
+	if (!__atomic_load_n(&inst, __ATOMIC_ACQUIRE)) {
+		if (!btn_install())
+			return R(1, "ERROR: Unsupported AppKit signature\n");
+		__atomic_store_n(&inst, 1, __ATOMIC_RELEASE);
+	}
+	__atomic_store_n(&en, 1, __ATOMIC_RELEASE);
+	return R(0, "PASS: window buttons are styled.\n");
+}
+static void
+runtime_set_on_main(void *raw)
+{
+	struct set_main_ctx *c = raw;
+	void *pl = objc_autoreleasePoolPush();
+
+	pthread_mutex_lock(&set_mu);
+	c->rc = runtime_set_locked(c->dir, c->out);
+	pthread_mutex_unlock(&set_mu);
+	if (!c->rc)
+		redraw_all();
+	objc_autoreleasePoolPop(pl);
 }
 static int
 runtime_handle(int ac, const char *const *av, struct mkd_port_buf *out)
@@ -453,34 +518,50 @@ runtime_handle(int ac, const char *const *av, struct mkd_port_buf *out)
 	if (ac < 1)
 		return R(1, "ERROR: usage: set ASSETDIR | restore | verify\n");
 	if (!strcmp(av[0], "set")) {
+		int rc;
 		if (ac != 2)
 			return R(1, "ERROR: set needs button dir\n");
-		if (__atomic_load_n(&en, __ATOMIC_RELAXED) && assets &&
-		    !strcmp(assets, av[1]) && hooks_state(1))
+		pthread_mutex_lock(&set_mu);
+		if (__atomic_load_n(&en, __ATOMIC_ACQUIRE) && assets &&
+		    !strcmp(assets, av[1]) && hooks_state(1)) {
+			pthread_mutex_unlock(&set_mu);
 			return R(0, "PASS: window buttons are styled "
 			            "(already applied).\n");
-		clr_imgs();
-		free(assets);
-		assets = strdup(av[1]);
-		if (!load_img(0, 0, 0, 1))
-			return R(1, "ERROR: No button images in %s\n",
-			         assets ? assets : "");
-		if (!inst && !(inst = btn_install()))
-			return R(1, "ERROR: Unsupported AppKit signature\n");
-		__atomic_store_n(&en, 1, __ATOMIC_RELAXED);
-		redraw_all();
-		return R(0, "PASS: window buttons are styled.\n");
+		}
+		if (!pthread_main_np() &&
+		    __atomic_load_n(&inst, __ATOMIC_ACQUIRE)) {
+			struct set_main_ctx mc = { av[1], out, 1 };
+			pthread_mutex_unlock(&set_mu);
+			dispatch_sync_f(dispatch_get_main_queue(), &mc,
+			                runtime_set_on_main);
+			return mc.rc;
+		}
+		rc = runtime_set_locked(av[1], out);
+		pthread_mutex_unlock(&set_mu);
+		if (!rc) {
+			if (pthread_main_np())
+				redraw_all();
+			else
+				dispatch_async_f(dispatch_get_main_queue(),
+				                 NULL, redraw_all_async);
+		}
+		return rc;
 	}
 	if (!strcmp(av[0], "restore")) {
 		runtime_release();
 		return R(0, "PASS: window buttons are macOS's again.\n");
 	}
-	if (!strcmp(av[0], "verify"))
-		return !__atomic_load_n(&en, __ATOMIC_RELAXED) ||
-		                       !hooks_state(1) ?
-		               R(1, "ERROR: Window buttons are macOS's\n") :
-		               R(0, "PASS: window buttons are styled (%s).\n",
-		                 assets ? assets : "");
+	if (!strcmp(av[0], "verify")) {
+		int rc;
+		pthread_mutex_lock(&set_mu);
+		rc = !__atomic_load_n(&en, __ATOMIC_RELAXED) ||
+		                     !hooks_state(1) ?
+		             R(1, "ERROR: Window buttons are macOS's\n") :
+		             R(0, "PASS: window buttons are styled (%s).\n",
+		               assets ? assets : "");
+		pthread_mutex_unlock(&set_mu);
+		return rc;
+	}
 	return R(1, "ERROR: Unknown command: %s\n", av[0]);
 }
 MKD_PORT_EXPORT_CALL(mkd_buttons_call, "PASS: released window buttons.\n")

@@ -10,6 +10,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/mig_errors.h>
+#include <mach/task_policy.h>
 #include <pthread.h>
 #include <ptrauth.h>
 #include <spawn.h>
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
@@ -63,26 +65,19 @@ struct mem {
 struct tcache {
 	pid_t pid;
 	task_t task;
+	int ready;
 };
 struct dyld_proc_state {
 	uint64_t ts;
 	uint32_t cnt, icnt;
 	uint8_t state;
 };
-typedef void (^dyld_ev_blk)(unsigned char, uint64_t, uint64_t,
-                            const unsigned char *, const char *);
 static struct {
 	void *(*create)(task_t, uint64_t, kern_return_t *);
 	void (*state)(void *, struct dyld_proc_state *);
 	void (*rel)(void *);
-	void *(*notify)(task_t, dispatch_queue_t, dyld_ev_blk, void (^)(void),
-	                kern_return_t *);
-	void (*notify_main)(void *, void (^)(void));
-	void (*notify_rel)(void *);
 } dyld_api;
 static pthread_once_t dyld_once = PTHREAD_ONCE_INIT;
-static dispatch_semaphore_t dyld_sem;
-static int dyld_waiters;
 static pthread_mutex_t tlock = PTHREAD_MUTEX_INITIALIZER;
 static struct tcache *tlist;
 static size_t ntasks, cap_tasks;
@@ -511,20 +506,6 @@ dyld_init(void)
 	dyld_api.create = dlsym(RTLD_DEFAULT, "_dyld_process_info_create");
 	dyld_api.state = dlsym(RTLD_DEFAULT, "_dyld_process_info_get_state");
 	dyld_api.rel = dlsym(RTLD_DEFAULT, "_dyld_process_info_release");
-	dyld_api.notify = dlsym(RTLD_DEFAULT, "_dyld_process_info_notify");
-	dyld_api.notify_main =
-		dlsym(RTLD_DEFAULT, "_dyld_process_info_notify_main");
-	dyld_api.notify_rel =
-		dlsym(RTLD_DEFAULT, "_dyld_process_info_notify_release");
-	dyld_sem = dispatch_semaphore_create(0);
-}
-static void
-dyld_wake_all(void)
-{
-	int n = __atomic_load_n(&dyld_waiters, __ATOMIC_ACQUIRE);
-	int i;
-	for (i = 0; i < (n > 1 ? n : 1); i++)
-		dispatch_semaphore_signal(dyld_sem);
 }
 static int
 dyld_proc_ready(task_t task)
@@ -597,79 +578,40 @@ wait_libsystem_fb(task_t task, uint64_t dl)
 static int
 wait_main_ready(task_t task, uint64_t dl)
 {
-	__block int main_seen = 0, exit_seen = 0;
-	void (^ex_blk)(void) = NULL, (^mn_blk)(void) = NULL;
-	dispatch_queue_t q;
+	size_t off =
+		offsetof(struct dyld_all_image_infos, libSystemInitialized);
 	dispatch_semaphore_t rsem = NULL;
-	void *notif = NULL;
-	int rdy;
+	int rdy = 0, libsys = 0;
 	pthread_once(&dyld_once, dyld_init);
 	if (!dyld_api.create || !dyld_api.state || !dyld_api.rel)
 		return wait_libsystem_fb(task, dl);
-	if ((rdy = dyld_proc_ready(task)) != 0)
-		return rdy;
-	q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-	__atomic_add_fetch(&dyld_waiters, 1, __ATOMIC_ACQ_REL);
 	do {
 		uint64_t now;
-		if (!notif && dyld_api.notify && dyld_api.notify_main &&
-		    dyld_api.notify_rel && dyld_sem) {
-			kern_return_t kr = 0;
-			if (!ex_blk)
-				ex_blk = Block_copy(^{
-				  __atomic_store_n(&exit_seen, 1,
-					           __ATOMIC_RELEASE);
-				  dyld_wake_all();
-				});
-			if (ex_blk)
-				notif = dyld_api.notify(
-					task, q,
-					^(unsigned char u, uint64_t t,
-					  uint64_t mh,
-					  const unsigned char *uuid,
-					  const char *p) {
-					  (void)u, (void)t, (void)mh,
-						  (void)uuid, (void)p;
-					},
-					ex_blk, &kr);
-			if (notif) {
-				if (!mn_blk)
-					mn_blk = Block_copy(^{
-					  __atomic_store_n(&main_seen, 1,
-						           __ATOMIC_RELEASE);
-					  dyld_wake_all();
-					});
-				if (mn_blk)
-					dyld_api.notify_main(notif, mn_blk);
+		if (!libsys) {
+			task_dyld_info_data_t ti;
+			mach_msg_type_number_t dc = TASK_DYLD_INFO_COUNT;
+			mach_vm_size_t sz = 0;
+			unsigned char done = 0;
+			if (task_info(task, TASK_DYLD_INFO, (task_info_t)&ti,
+			              &dc)) {
+				rdy = -1;
+				break;
 			}
+			if (ti.all_image_info_addr &&
+			    ti.all_image_info_format ==
+			            TASK_DYLD_ALL_IMAGE_INFO_64 &&
+			    !mach_vm_read_overwrite(
+				    task, ti.all_image_info_addr + off, 1,
+				    (uintptr_t)(&done), &sz) &&
+			    sz == 1 && done)
+				libsys = 1;
 		}
-		if (__atomic_load_n(&exit_seen, __ATOMIC_ACQUIRE)) {
-			rdy = -1;
-			break;
-		}
-		if (__atomic_load_n(&main_seen, __ATOMIC_ACQUIRE)) {
-			rdy = 1;
-			break;
-		}
-		if ((rdy = dyld_proc_ready(task)) != 0)
+		if (libsys && (rdy = dyld_proc_ready(task)) != 0)
 			break;
 		now = now_ns();
-		if (now >= dl)
-			break;
-		if (notif)
-			dispatch_semaphore_wait(
-				dyld_sem, dispatch_time(DISPATCH_TIME_NOW,
-				                        (int64_t)(dl - now)));
-		else if (!wait_1ms(&rsem, now, dl))
+		if (now >= dl || !wait_1ms(&rsem, now, dl))
 			break;
 	} while (now_ns() <= dl);
-	__atomic_sub_fetch(&dyld_waiters, 1, __ATOMIC_ACQ_REL);
-	if (notif)
-		dyld_api.notify_rel(notif);
-	if (mn_blk)
-		Block_release(mn_blk);
-	if (ex_blk)
-		Block_release(ex_blk);
 	if (rsem)
 		dispatch_release(rsem);
 	return rdy;
@@ -680,7 +622,7 @@ mkd_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 	uint64_t dl =
 		now_ns() + (timeout > 0 ? (uint64_t)timeout * 1000000ULL : 0);
 	pid_t pid = mkd_wait_proc_launch(name, old, timeout, find_pid_excl_cb,
-	                                  &old);
+	                                 &old);
 	task_t task = 0;
 	int rdy = 0;
 	if (!pid) {
@@ -697,7 +639,32 @@ mkd_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 			rdy_dl = dl;
 		rdy = wait_main_ready(task, rdy_dl);
 	}
-	mach_port_deallocate(mach_task_self(), task);
+	if (rdy == 1) {
+		size_t i;
+		pthread_mutex_lock(&tlock);
+		for (i = 0; i < ntasks; i++)
+			if (tlist[i].pid == pid)
+				break;
+		if (i == ntasks) {
+			if (ntasks == cap_tasks) {
+				size_t nx = cap_tasks ? cap_tasks * 2 : 16;
+				struct tcache *g =
+					realloc(tlist, nx * sizeof(*g));
+				if (g) {
+					tlist = g;
+					cap_tasks = nx;
+				}
+			}
+			if (ntasks < cap_tasks) {
+				tlist[ntasks++] =
+					(struct tcache){ pid, task, 0 };
+				task = 0;
+			}
+		}
+		pthread_mutex_unlock(&tlock);
+	}
+	if (task)
+		mach_port_deallocate(mach_task_self(), task);
 	if (rdy != 1)
 		return *err = rdy < 0 ? "dyld information unreadable" :
 		                        "libSystem did not initialize in time",
@@ -801,6 +768,110 @@ insert_done_port(task_t task, mach_port_t rx, mach_port_t *out)
 		*out = rem;
 	return kr;
 }
+struct boost_guard {
+	int fd, qos_set, cat_set;
+	char path[PATH_MAX];
+	struct task_qos_policy prev_qos;
+	struct task_category_policy prev_cat;
+};
+static void
+boost_begin(pid_t pid, task_t task, uint32_t flags, struct boost_guard *g)
+{
+	char tb[PATH_MAX];
+	mach_msg_type_number_t cnt;
+	boolean_t gd = 0;
+	struct task_qos_policy nq = { LATENCY_QOS_TIER_0,
+	                              THROUGHPUT_QOS_TIER_0 };
+	struct task_category_policy nc = { TASK_FOREGROUND_APPLICATION };
+
+	memset(g, 0, sizeof(*g));
+	g->fd = -1;
+	cnt = TASK_CATEGORY_POLICY_COUNT;
+	if (task_policy_get(task, TASK_CATEGORY_POLICY,
+	                    (task_policy_t)&g->prev_cat, &cnt,
+	                    &gd) == KERN_SUCCESS &&
+	    g->prev_cat.role != TASK_FOREGROUND_APPLICATION &&
+	    g->prev_cat.role != TASK_GRAPHICS_SERVER &&
+	    task_policy_set(task, TASK_CATEGORY_POLICY, (task_policy_t)&nc,
+	                    TASK_CATEGORY_POLICY_COUNT) == KERN_SUCCESS)
+		g->cat_set = 1;
+	cnt = TASK_QOS_POLICY_COUNT;
+	gd = 0;
+	if (task_policy_get(task, TASK_OVERRIDE_QOS_POLICY,
+	                    (task_policy_t)&g->prev_qos, &cnt,
+	                    &gd) == KERN_SUCCESS &&
+	    (g->prev_qos.task_latency_qos_tier != LATENCY_QOS_TIER_0 ||
+	     g->prev_qos.task_throughput_qos_tier != THROUGHPUT_QOS_TIER_0) &&
+	    task_policy_set(task, TASK_OVERRIDE_QOS_POLICY, (task_policy_t)&nq,
+	                    TASK_QOS_POLICY_COUNT) == KERN_SUCCESS)
+		g->qos_set = 1;
+	if (snprintf(g->path, sizeof(g->path), "%s/makde/boost.%d",
+	             mkd_tmpdir(tb, sizeof(tb)),
+	             (int)pid) >= (int)sizeof(g->path))
+		return;
+	if (!(flags & PROC_FLAG_SUPPRESSED)) {
+		int fd = open(g->path, O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			if (!flock(fd, LOCK_SH))
+				g->fd = fd;
+			else
+				close(fd);
+		}
+		return;
+	}
+	g->fd = open(g->path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (g->fd < 0)
+		return;
+	if (flock(g->fd, LOCK_EX) < 0) {
+		close(g->fd);
+		g->fd = -1;
+		return;
+	}
+	{
+		integer_t sup[16] = { 0 }, z[16] = { 0 };
+		cnt = 16;
+		gd = 0;
+		if (task_policy_get(task, TASK_SUPPRESSION_POLICY,
+		                    (task_policy_t)sup, &cnt,
+		                    &gd) == KERN_SUCCESS &&
+		    sup[0]) {
+			(void)pwrite(g->fd, sup, sizeof(sup), 0);
+			(void)task_policy_set(task, TASK_SUPPRESSION_POLICY,
+			                      (task_policy_t)z, cnt);
+		}
+	}
+	(void)flock(g->fd, LOCK_SH);
+}
+static void
+boost_end(task_t task, struct boost_guard *g)
+{
+	if (g->fd >= 0) {
+		if (!flock(g->fd, LOCK_EX | LOCK_NB)) {
+			integer_t sup[16] = { 0 };
+			if (pread(g->fd, sup, sizeof(sup), 0) ==
+			            (ssize_t)sizeof(sup) &&
+			    sup[0])
+				(void)task_policy_set(task,
+				                      TASK_SUPPRESSION_POLICY,
+				                      (task_policy_t)sup, 16);
+			unlink(g->path);
+		}
+		close(g->fd);
+		g->fd = -1;
+	}
+	if (g->qos_set) {
+		(void)task_policy_set(task, TASK_OVERRIDE_QOS_POLICY,
+		                      (task_policy_t)&g->prev_qos,
+		                      TASK_QOS_POLICY_COUNT);
+		g->qos_set = 0;
+	}
+	if (g->cat_set) {
+		(void)task_policy_set(task, TASK_CATEGORY_POLICY,
+		                      (task_policy_t)&g->prev_cat,
+		                      TASK_CATEGORY_POLICY_COUNT);
+		g->cat_set = 0;
+	}
+}
 static int
 run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
         const char *t1, const char *t2, const char *entry, int existing,
@@ -833,6 +904,9 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	int64_t delta;
 	struct mem m;
 	pid_t act = 0;
+	struct boost_guard bg = { 0 };
+	int cached_ready = 0;
+	bg.fd = -1;
 	if (owned)
 		*owned = 0;
 	if (rep && rcap)
@@ -860,50 +934,78 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			    (ty & MACH_PORT_TYPE_SEND) &&
 			    !mach_port_mod_refs(mach_task_self(),
 			                        tlist[i].task,
-			                        MACH_PORT_RIGHT_SEND, 1))
+			                        MACH_PORT_RIGHT_SEND, 1)) {
 				task = tlist[i].task;
-			else {
+				cached_ready = tlist[i].ready;
+			} else {
 				rel(mach_task_self(), tlist[i].task);
 				tlist[i] = tlist[--ntasks];
 			}
 			break;
 		}
+		pthread_mutex_unlock(&tlock);
 		if (!task) {
 			if (chk_kr(mkd_task_for_pid(pid, &task),
-			           "task_for_pid", err, ecap)) {
-				pthread_mutex_unlock(&tlock);
+			           "task_for_pid", err, ecap))
 				return -1;
-			}
-			if (ntasks == cap_tasks) {
-				size_t nx = cap_tasks ? cap_tasks * 2 : 16;
-				struct tcache *g =
-					realloc(tlist, nx * sizeof(*g));
-				if (g) {
-					tlist = g;
-					cap_tasks = nx;
+			pthread_mutex_lock(&tlock);
+			for (i = 0; i < ntasks; i++)
+				if (tlist[i].pid == pid)
+					break;
+			if (i == ntasks) {
+				if (ntasks == cap_tasks) {
+					size_t nx =
+						cap_tasks ? cap_tasks * 2 : 16;
+					struct tcache *g = realloc(
+						tlist, nx * sizeof(*g));
+					if (g) {
+						tlist = g;
+						cap_tasks = nx;
+					}
 				}
+				if (ntasks < cap_tasks &&
+				    !mach_port_mod_refs(mach_task_self(), task,
+				                        MACH_PORT_RIGHT_SEND,
+				                        1))
+					tlist[ntasks++] =
+						(struct tcache){ pid, task,
+						                 0 };
 			}
-			if (ntasks < cap_tasks &&
-			    !mach_port_mod_refs(mach_task_self(), task,
-			                        MACH_PORT_RIGHT_SEND, 1))
-				tlist[ntasks++] = (struct tcache){ pid, task };
+			pthread_mutex_unlock(&tlock);
 		}
-		pthread_mutex_unlock(&tlock);
 	}
 	pthread_once(&loc_once, init_local);
 	if (!loc_ok && SE("%s", loc_err))
 		goto done;
 	{
-		int wr = wait_main_ready(task, now_ns() + 5000000000ULL);
-		if (wr != 1) {
-			SE("%s", wr < 0 ? "dyld information unreadable" :
-			                  "process did not finish "
-			                  "initialization in time");
-			goto done;
+		struct proc_bsdinfo bi;
+		int have_bi = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bi,
+		                           sizeof(bi)) == sizeof(bi);
+		int old_proc =
+			have_bi && (time_t)bi.pbi_start_tvsec + 2 < time(NULL);
+		if (have_bi)
+			boost_begin(pid, task, bi.pbi_flags, &bg);
+		if (cached_ready) {
+			if (rd_imgs(task, &rem, err, ecap) ||
+			    !rem.libSystemInitialized ||
+			    !rem.sharedCacheBaseAddress)
+				goto done;
+		} else if (!old_proc || rd_imgs(task, &rem, err, ecap) ||
+		           !rem.libSystemInitialized ||
+		           !rem.sharedCacheBaseAddress) {
+			int wr = wait_main_ready(task,
+			                         now_ns() + 5000000000ULL);
+			if (wr != 1) {
+				SE("%s",
+				   wr < 0 ? "dyld information unreadable" :
+				            "process did not finish "
+				            "initialization in time");
+				goto done;
+			}
+			if (rd_imgs(task, &rem, err, ecap))
+				goto done;
 		}
 	}
-	if (rd_imgs(task, &rem, err, ecap))
-		goto done;
 	if ((!loc_img.sharedCacheBaseAddress || !rem.sharedCacheBaseAddress ||
 	     memcmp(loc_img.sharedCacheUUID, rem.sharedCacheUUID, 16)) &&
 	    SE("target shared cache differs"))
@@ -1043,6 +1145,15 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	if (rq.reply[sizeof(rq.reply) - 1] = 0, rep && rcap)
 		snprintf(rep, rcap, "%s", rq.reply);
 	unconf = 0;
+	if (!prov) {
+		pthread_mutex_lock(&tlock);
+		for (i = 0; i < ntasks; i++)
+			if (tlist[i].pid == pid) {
+				tlist[i].ready = 1;
+				break;
+			}
+		pthread_mutex_unlock(&tlock);
+	}
 out:
 	free(pay);
 	if (MACH_PORT_VALID(done_rem)) {
@@ -1081,6 +1192,7 @@ out:
 	}
 	rc = unconf ? -1 : 0;
 done:
+	boost_end(task, &bg);
 	if (!prov)
 		(rc ? mkd_inject_forget(pid) : (void)0),
 			rel(mach_task_self(), task);

@@ -8,6 +8,9 @@ static int runtime_handle(int, const char *const *, struct mkd_port_buf *);
 static void runtime_release(void);
 static CFMessagePortRef mkd_control_port;
 static int mkd_port_unloading;
+#ifdef MKD_PORT_ASYNC
+static dispatch_queue_t mkd_port_q;
+#endif
 static void mkd_port_listen(void);
 #define mkd_port_rearm()                                                \
         mkd_unload_rearm_port(&mkd_port_unloading, &mkd_control_port, \
@@ -41,15 +44,42 @@ mkd_port_reply(struct mkd_port_buf *b, int rc, const char *fmt, ...)
 	}
 	return free(s), rc;
 }
+struct mkd_port_req {
+	int ac;
+	const char **av;
+	struct mkd_port_buf *out;
+	char st;
+};
+static void
+mkd_port_exec(void *raw)
+{
+	struct mkd_port_req *r = raw;
+	void *pl = objc_autoreleasePoolPush();
+	if (!mkd_port_rearm()) {
+		if (r->ac == 1 && (!strcmp(r->av[0], "restore") ||
+		                   !strcmp(r->av[0], "release")))
+			mkd_port_buf_printf(r->out,
+			                    "PASS: runtime unloading\n"),
+				r->st = 0;
+		else
+			mkd_port_buf_printf(r->out,
+			                    "ERROR: runtime unloading\n");
+	} else if (r->ac == 1 && !strcmp(r->av[0], "ping"))
+		r->st = 0;
+	else if (r->ac == 1 && !strcmp(r->av[0], "release"))
+		runtime_release(), r->st = 0;
+	else if (!runtime_handle(r->ac, r->av, r->out))
+		r->st = 0;
+	objc_autoreleasePoolPop(pl);
+}
 static CFDataRef
 mkd_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 {
 	const char *p = (const char *)CFDataGetBytePtr(data);
 	const char *end = p + CFDataGetLength(data), *av[32];
 	struct mkd_port_buf out = { 0, 0, 0 };
+	struct mkd_port_req req = { 0, av, &out, 1 };
 	int ac = 0;
-	char st = 1;
-	void *pl;
 	CFDataRef rep;
 	(void)pt, (void)id, (void)info, mkd_port_reply(&out, 0, "\1");
 	while (p < end && ac < 32) {
@@ -58,28 +88,32 @@ mkd_port_receive(CFMessagePortRef pt, SInt32 id, CFDataRef data, void *info)
 			break;
 		av[ac++] = p, p += l + 1;
 	}
-	pl = objc_autoreleasePoolPush();
-	if (!mkd_port_rearm()) {
-		if (ac == 1 &&
-		    (!strcmp(av[0], "restore") || !strcmp(av[0], "release")))
-			mkd_port_buf_printf(&out,
-			                     "PASS: runtime unloading\n"),
-				st = 0;
-		else
-			mkd_port_buf_printf(&out,
-			                     "ERROR: runtime unloading\n");
-	} else if (ac == 1 && !strcmp(av[0], "ping"))
-		st = 0;
-	else if (ac == 1 && !strcmp(av[0], "release"))
-		runtime_release(), st = 0;
-	else if (!runtime_handle(ac, av, &out))
-		st = 0;
-	if (objc_autoreleasePoolPop(pl), out.data)
-		out.data[0] = st;
-	rep = CFDataCreate(0, (const UInt8 *)(out.data ? out.data : &st),
+	req.ac = ac;
+#ifdef MKD_PORT_ASYNC
+	if (!__atomic_load_n(&mkd_port_unloading, __ATOMIC_ACQUIRE) &&
+	    !(ac == 1 &&
+	      (!strcmp(av[0], "restore") || !strcmp(av[0], "release"))))
+		mkd_port_exec(&req);
+	else
+		dispatch_sync_f(dispatch_get_main_queue(), &req,
+		                mkd_port_exec);
+#else
+	mkd_port_exec(&req);
+#endif
+	if (out.data)
+		out.data[0] = req.st;
+	rep = CFDataCreate(0, (const UInt8 *)(out.data ? out.data : &req.st),
 	                   out.data ? (CFIndex)out.len : 1);
 	return free(out.data), rep;
 }
+#ifdef MKD_PORT_ASYNC
+__attribute__((destructor)) static void
+mkd_port_fini(void)
+{
+	if (mkd_port_q)
+		dispatch_release(mkd_port_q), mkd_port_q = 0;
+}
+#endif
 __attribute__((constructor)) static void
 mkd_port_listen(void)
 {
@@ -105,18 +139,38 @@ mkd_port_listen(void)
 	pt = CFMessagePortCreateLocal(0, nm, mkd_port_receive, 0, 0);
 	if (CFRelease(nm), !pt)
 		return;
+#ifdef MKD_PORT_ASYNC
+	if (!mkd_port_q) {
+		dispatch_queue_attr_t at =
+			dispatch_queue_attr_make_with_qos_class(
+				DISPATCH_QUEUE_SERIAL,
+				QOS_CLASS_USER_INITIATED, 0);
+		mkd_port_q = dispatch_queue_create("org.makde.port", at);
+	}
+	if (mkd_port_q) {
+		CFMessagePortSetDispatchQueue(pt, mkd_port_q);
+		mkd_control_port = pt;
+		return;
+	}
+#endif
 	src = CFMessagePortCreateRunLoopSource(0, pt, 0);
 	CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
 	CFRelease(src), mkd_control_port = pt;
 }
-#define MKD_PORT_EXPORT_CALL(fn, rmsg)                                      \
+#ifdef MKD_PORT_SET_OFFMAIN
+#define MKD_PORT_FAST_SET(cmd) \
+        (!strcmp((cmd), "set") && MKD_PORT_SET_OFFMAIN())
+#else
+#define MKD_PORT_FAST_SET(cmd) 0
+#endif
+#define MKD_PORT_EXPORT_CALL(fn, rmsg)                                       \
         static void fn##_m_(void *ctx)                                       \
         {                                                                    \
                 const char **c = (const char **)ctx;                         \
-                struct mkd_port_buf out = { 0, 0, 0 };                      \
+                struct mkd_port_buf out = { 0, 0, 0 };                       \
                 void *pl = objc_autoreleasePoolPush();                       \
-                if (!mkd_port_rearm())                                      \
-                        mkd_port_buf_printf(                                \
+                if (!mkd_port_rearm())                                       \
+                        mkd_port_buf_printf(                                 \
                                 &out,                                        \
                                 !strcmp(c[0], "restore") ||                  \
                                                 !strcmp(c[0], "release") ?   \
@@ -124,7 +178,7 @@ mkd_port_listen(void)
                                         "ERROR: runtime unloading\n");       \
                 else if (!strcmp(c[0], "release"))                           \
                         runtime_release(),                                   \
-                                mkd_port_buf_printf(&out, "%s", (rmsg));    \
+                                mkd_port_buf_printf(&out, "%s", (rmsg));     \
                 else                                                         \
                         runtime_handle(c[1] && *c[1] ? 2 : 1, c, &out);      \
                 objc_autoreleasePoolPop(pl);                                 \
@@ -138,7 +192,7 @@ mkd_port_listen(void)
                 static unsigned nx;                                          \
                 unsigned s = __atomic_fetch_add(&nx, 1, 0) % 16;             \
                 const char *ctx[3] = { cmd, arg, rp[s] };                    \
-                if (pthread_main_np())                                       \
+                if (pthread_main_np() || MKD_PORT_FAST_SET(cmd))             \
                         fn##_m_(ctx);                                        \
                 else                                                         \
                         dispatch_sync_f(dispatch_get_main_queue(), ctx,      \

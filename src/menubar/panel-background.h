@@ -27,10 +27,12 @@ void mkd_panel_bg_set_poses(struct mkd_panel_bg *bg, const double *poses,
 BOOL mkd_panel_bg_update_poses(struct mkd_panel_bg *bg, const double *poses,
                                 size_t count);
 id mkd_panel_bg_content_in_panel(struct mkd_panel_bg *bg, id panel);
+BOOL mkd_panel_bg_matches(const struct mkd_panel_bg *bg,
+                          const struct mkd_space_target *targets, size_t count,
+                          id hosts);
 BOOL mkd_panel_bg_update(struct mkd_panel_bg *bg, id config,
-                          const struct mkd_space_target *targets,
-                          size_t count, id hosts, BOOL update_appearance,
-                          id *error);
+                         const struct mkd_space_target *targets, size_t count,
+                         id hosts, BOOL update_appearance, id *error);
 void mkd_panel_bg_apply_appearance(struct mkd_panel_bg *bg, id config);
 void mkd_panel_bg_apply_appearance_full(
 	struct mkd_panel_bg *bg, id config, id coverage, id indices,
@@ -41,8 +43,8 @@ id mkd_panel_bg_color(id config);
 const char *mkd_panel_bg_location(id config);
 struct mkd_panel_insets mkd_panel_bg_fixed_margins(id config, id *error);
 id mkd_panel_bg_presentation_config(id config, BOOL fullscreen);
-struct mkd_surface mkd_panel_bg_surface(id config, id screen,
-                                          BOOL fullscreen);
+struct mkd_surface mkd_panel_bg_surface(id config, id screen, BOOL fullscreen);
+CGRect mkd_panel_bg_initial_frame(id config, id screen, BOOL fullscreen);
 CGRect mkd_panel_bg_coverage_region(id config, id screen, BOOL fullscreen);
 id mkd_panel_bg_validate(id config);
 void mkd_panel_bg_animate_opacity(id translucent, id opaque, double target,

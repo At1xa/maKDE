@@ -223,7 +223,13 @@ mkd_native_managed_displays(void)
 	CFArrayRef (*fn)(uint32_t) = skylight_fn(1);
 	uint32_t conn = (uint32_t)mkd_skylight_conn();
 	id result = fn && conn ? mkd_ar((id)fn(conn)) : 0;
+	char ub[64];
 
+	if (result) {
+		CGDirectDisplayID md = CGMainDisplayID();
+		if (md)
+			(void)disp_uuid(md, ub);
+	}
 	return mkd_kind(result, "NSArray") ? result : 0;
 }
 

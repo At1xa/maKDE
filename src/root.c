@@ -8,6 +8,7 @@
 #include <libproc.h>
 #include <mach/mach.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stddef.h>
@@ -233,7 +234,15 @@ handle(int c)
 		_exit(0);
 	}
 	W(fullio(c, &tp, 4, 0) < 0, _exit(0));
-	I(!tp, goto rep);
+	if (!tp) {
+		struct proc_taskinfo ti;
+		if (proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &ti,
+		                 sizeof(ti)) == sizeof(ti)) {
+			uint64_t kb = ti.pti_resident_size >> 10;
+			rm = kb > UINT32_MAX ? UINT32_MAX : (uint32_t)kb;
+		}
+		goto rep;
+	}
 	if (getsockopt(c, SOL_LOCAL, LOCAL_PEERPID, &cp0, &(socklen_t){ 4 }) ||
 	    cp0 <= 0 || proc_pidpath(cp0, cp, 4096) <= 0 ||
 	    !mkd_root_task_permitted(root, cp))
@@ -415,6 +424,7 @@ main(int ac, char *av[])
 	size_t n;
 	int s, c, i, pid;
 	FILE *fp;
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	I(ac >= 3 && SC(av[1], "run"), return run(av[2], ac - 3, av + 3));
 	if (ac < 5 || !SC(av[1], "serve")) {
 		fputs("usage: mkd-root serve SOCKET UID ROOT\n"

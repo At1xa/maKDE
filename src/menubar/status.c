@@ -2125,8 +2125,20 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 		       "publication.\n";
 	}
 	if (EQ(cm, "remote-capability")) {
+		const char *sp = strchr(ag, ' ');
+		char pb[32];
+		const char *pt = ag;
+		if (sp) {
+			size_t pl = (size_t)(sp - ag);
+			if (!pl || pl >= sizeof(pb))
+				return "ERROR: status capability handshake "
+				       "failed.\n";
+			memcpy(pb, ag, pl);
+			pb[pl] = '\0';
+			pt = pb;
+		}
 		if (!mkd_status_owner_replace(
-			    &mkd_st.pxtr, ag, mkd_utf8(mkd_remote_own_port()),
+			    &mkd_st.pxtr, pt, mkd_utf8(mkd_remote_own_port()),
 			    ^(const char *v, const char *vl) {
 			      mkd_menubar_status_call(v, vl);
 			    }))
@@ -2134,6 +2146,8 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 		mkd_status_retry_cancel(&mkd_st.pxret);
 		mkd_st.pright = -1;
 		rstpx(1);
+		if (sp && sp[1])
+			return (er = set_cmd(sp + 1)) ? er : (*own = stline());
 		if (mkd_st.inst) {
 			flush_popup_state(0);
 			INVPUB();

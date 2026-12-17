@@ -321,6 +321,16 @@ mkd_owner_run_apps(mkd_owner_eligible_fn elig, const char *const *ns,
 	struct mkd_sb sb = { 0 };
 	size_t n = 0, j;
 	unsigned fail = 0;
+	const char *skip_env = !nn ? getenv("MKD_SKIP_PID") : NULL;
+	const char *cap_env = !nn ? getenv("MKD_OWNER_CAP") : NULL;
+	pid_t skip_pid = skip_env && *skip_env ? (pid_t)atoi(skip_env) : 0;
+	int rev = !nn && getenv("MKD_OWNER_REVERSE") != NULL;
+	size_t cap = 8;
+	if (cap_env && *cap_env) {
+		int cv = atoi(cap_env);
+		if (cv >= 1 && cv <= 8)
+			cap = (size_t)cv;
+	}
 	if (!ls_init() || !(apps = ls.apps(-2)))
 		return cnt ? (*cnt = 0) : 0, rep ? (*rep = NULL, 0) : 0;
 	tot = CFArrayGetCount(apps);
@@ -330,6 +340,8 @@ mkd_owner_run_apps(mkd_owner_eligible_fn elig, const char *const *ns,
 		int m = !nn;
 		if (!ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL, elig,
 		                  &a))
+			continue;
+		if (skip_pid > 0 && a.pid == skip_pid)
 			continue;
 		for (j = 0; !m && j < nn; j++)
 			m = !strcmp(a.name, ns[j]) ||
@@ -342,8 +354,9 @@ mkd_owner_run_apps(mkd_owner_eligible_fn elig, const char *const *ns,
 	CFRelease(apps);
 	if (cnt)
 		*cnt = n;
-	run_pool(n, 3, ^(size_t k) {
-	  v[k].ok = fn(v[k].pid, v[k].nm, &v[k].rep);
+	run_pool(n, cap, ^(size_t k) {
+	  size_t idx = rev ? n - 1 - k : k;
+	  v[idx].ok = fn(v[idx].pid, v[idx].nm, &v[idx].rep);
 	});
 	for (j = 0; j < n; j++) {
 		fail += !v[j].ok;
@@ -383,7 +396,23 @@ mkd_owner_watch(mkd_owner_eligible_fn elig, int scan_existing,
 		free(w);
 		return -1;
 	}
-	if (scan_existing && (apps = ls.apps(-2))) {
+	if (scan_existing == 2) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+		  CFArrayRef cur = ls.apps(-2);
+		  CFIndex k, cnt;
+		  if (!cur)
+			  return;
+		  for (k = 0, cnt = CFArrayGetCount(cur); k < cnt; k++) {
+			  struct mkd_owner_app a;
+			  if (ls_query_app(CFArrayGetValueAtIndex(cur, k),
+				           NULL, w->elig, &a) &&
+			      w->on_app)
+				  w->on_app(&a, 1);
+		  }
+		  CFRelease(cur);
+		  mkd_owner_relief_sched();
+		});
+	} else if (scan_existing && (apps = ls.apps(-2))) {
 		for (i = 0, tot = CFArrayGetCount(apps); i < tot; i++) {
 			struct mkd_owner_app a;
 			if (ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL,
@@ -614,7 +643,7 @@ mkd_owner_batch(int ac, const char *const *av, int (^fn)(int))
 				return -1;
 			}
 	}
-	run_pool((size_t)ac, 3, ^(size_t k) {
+	run_pool((size_t)ac, 8, ^(size_t k) {
 	  rs[k] = !fn(ps[k]);
 	});
 	for (i = 0; i < ac; i++)

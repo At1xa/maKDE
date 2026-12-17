@@ -75,6 +75,8 @@ struct panel_bg_slot {
 	struct mkd_contrast contrast;
 	double pose, noise_dx, noise_dy;
 	PA *frame_assets, *opaque_assets;
+	SF opaque_dsf, opaque_fsf;
+	int opaque_has_fsf, mask_stretch;
 	CGImageRef docked_mask, floating_mask;
 	id artwork, effect, noise, noise_layer, noise_mask;
 	id noise_rx, noise_ry, noise_tile;
@@ -92,7 +94,7 @@ struct mkd_panel_bg {
 	ShA shadow_tiles;
 	int have_shadow, theme_adaptive, have_theme;
 	CGColorRef fallback_color;
-	char *theme_assets;
+	char *theme_assets, *opaque_dir, *opaque_loc, *mask_dir, *mask_loc;
 };
 typedef struct panel_bg_slot Slot;
 typedef struct mkd_panel_bg BG;
@@ -879,9 +881,11 @@ apply_slot_noise(Slot *sl, CGRect pr, CGImageRef mimg)
 	if (wchg)
 		fx_sync_noise(sl->effect);
 }
+static CGImageRef slot_mask(const Slot *, size_t, id, const char *,
+                            const char *, int, CGFloat, int, const SF *, id *);
 static void
-apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
-                CGColorRef fb, int force)
+apply_slot_pose(BG *bg, Slot *sl, id panel, double pose, const ShA *tiles,
+                int have_sh, CGColorRef fb, int force)
 {
 	PC cfg;
 	struct mkd_panel_rect dsp;
@@ -911,6 +915,16 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 		return;
 	}
 	mimg = wk ? sl->floating_mask : sl->docked_mask;
+	if (!mimg && bg && bg->mask_dir && bg->mask_loc && sl->frame_assets) {
+		mimg = slot_mask(bg->slots, bg->slot_count, bg->windows,
+		                 bg->mask_dir, bg->mask_loc, sl->mask_stretch,
+		                 sl->scale, wk,
+		                 wk ? &sl->opaque_fsf : &sl->opaque_dsf, NULL);
+		if (wk)
+			sl->floating_mask = mimg;
+		else
+			sl->docked_mask = mimg;
+	}
 	mkd_set_frame_if(sl->effect, pr);
 	if (swap) {
 		char ident[128];
@@ -963,9 +977,23 @@ apply_slot_pose(Slot *sl, id panel, double pose, const ShA *tiles, int have_sh,
 	}
 	apply_nine_slice(sl->frame_layer, pr, sl->frame_assets, cg.borders,
 	                 sl->scale, 1, fb, swap);
-	if (!force && MB(sl->opaque_layer, "isHidden"))
+	if ((!force && MB(sl->opaque_layer, "isHidden")) ||
+	    !sl->opaque_assets) {
 		sl->opaque_dirty = 1;
-	else {
+		if (!sl->opaque_assets) {
+			if (force)
+				apply_nine_slice(sl->opaque_layer, pr, NULL,
+				                 cg.borders, sl->scale, 0,
+				                 NULL, 1);
+			layer_set_hidden(
+				sl->opaque_layer,
+				MSG(float, sl->opaque_layer, "opacity") ==
+						0.0f &&
+					!MSG1(id, sl->opaque_layer,
+					      "animationForKey:", id,
+					      (id)CFSTR("panelOpacity")));
+		}
+	} else {
 		apply_nine_slice(sl->opaque_layer, pr, sl->opaque_assets,
 		                 cg.borders, sl->scale, 0, NULL,
 		                 swap || sl->opaque_dirty);
@@ -1045,6 +1073,10 @@ mkd_panel_bg_free(struct mkd_panel_bg *s)
 	free(s->base_frames);
 	free(s->poses);
 	free(s->theme_assets);
+	free(s->opaque_dir);
+	free(s->opaque_loc);
+	free(s->mask_dir);
+	free(s->mask_loc);
 	mkd_assign(&s->windows, nil);
 	mkd_assign(&s->regions, nil);
 	free(s);
@@ -1195,6 +1227,16 @@ mkd_panel_bg_apply_appearance_full(struct mkd_panel_bg *s, id cfg, id cov,
 		}
 		opt = mkd_panel_appearance_resolve(app).opaque ? 1.0 : 0.0;
 		if (opt > 0.0 && sl && sl->opaque_dirty) {
+			if (!sl->opaque_assets && s->opaque_dir &&
+			    s->opaque_loc) {
+				char eb[256] = "";
+				sl->opaque_assets = load_assets(
+					s->opaque_dir, s->opaque_loc,
+					&sl->opaque_dsf,
+					sl->opaque_has_fsf ? &sl->opaque_fsf :
+							     NULL,
+					eb, sizeof(eb));
+			}
 			mkd_tx_begin();
 			apply_nine_slice(
 				opl, sl->current_panel_rect, sl->opaque_assets,
@@ -1213,8 +1255,35 @@ mkd_panel_bg_apply_appearance(struct mkd_panel_bg *s, id cfg)
 }
 
 BOOL
+mkd_panel_bg_matches(const struct mkd_panel_bg *s, const SPT *tgts,
+                     size_t count, id hosts)
+{
+	size_t i;
+	if (!s || !count || s->slot_count != count ||
+	    s->target_count != count || mkd_count(s->windows) != count ||
+	    mkd_count(hosts) != count)
+		return NO;
+	for (i = 0; i < count; i++) {
+		id scr = tgts[i].screen, pnl = mkd_at(hosts, i);
+		CGFloat sc;
+		if (!scr || !pnl || mkd_at(s->windows, i) != pnl ||
+		    s->slots[i].fullscreen != (tgts[i].fullscreen != 0))
+			return NO;
+		if (!CGRectEqualToRect(s->slots[i].screen_frame,
+		                       mkd_frame(scr)))
+			return NO;
+		sc = MSG(CGFloat, scr, "backingScaleFactor");
+		if (sc <= 0)
+			sc = 1.0;
+		if (fabs(s->slots[i].scale - sc) > 1e-6)
+			return NO;
+	}
+	return YES;
+}
+
+BOOL
 mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
-                     size_t count, id hosts, BOOL upd_app, id *error)
+                    size_t count, id hosts, BOOL upd_app, id *error)
 {
 	id cov = upd_app ? bg_coverage(cfg) : nil,
 	   sval = mkd_get(cfg, "shadow"), err_msg = nil, wcopy = nil,
@@ -1352,20 +1421,20 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 			         eb);
 			DIE(msg);
 		}
-		for (wf = 0; wf <= is_anim; wf++)
-			if (!(*(wf ? &sl->floating_mask : &sl->docked_mask) =
-			              slot_mask(nslots, i, wcopy, assets, loc,
-			                        stretch, sc, wf,
-			                        wf ? &fsf : &dsf, &err_msg)))
-				goto fail;
-		if (have_op)
-			sl->opaque_assets =
-				load_assets(odir, loc, &dsf, fp, eb, 256);
+		sl->opaque_dsf = dsf;
+		sl->opaque_fsf = fsf;
+		sl->opaque_has_fsf = is_anim;
+		sl->mask_stretch = stretch;
+		wf = is_anim && pose > 1e-6;
+		if (!(*(wf ? &sl->floating_mask : &sl->docked_mask) =
+		              slot_mask(nslots, i, wcopy, assets, loc, stretch,
+		                        sc, wf, wf ? &fsf : &dsf, &err_msg)))
+			goto fail;
 	}
 	if (count) {
 		mkd_tx_begin();
 		for (i = 0; i < count; i++)
-			apply_slot_pose(&nslots[i], mkd_at(wcopy, i),
+			apply_slot_pose(NULL, &nslots[i], mkd_at(wcopy, i),
 			                nslots[i].pose, &tiles, have_sh, fb,
 			                1);
 		mkd_tx_commit();
@@ -1386,6 +1455,14 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 	s->shadow_tiles = tiles;
 	s->have_shadow = have_sh;
 	s->fallback_color = fb;
+	free(s->opaque_dir);
+	free(s->opaque_loc);
+	free(s->mask_dir);
+	free(s->mask_loc);
+	s->opaque_dir = have_op ? strdup(odir) : NULL;
+	s->opaque_loc = have_op && loc ? strdup(loc) : NULL;
+	s->mask_dir = assets ? strdup(assets) : NULL;
+	s->mask_loc = assets && loc ? strdup(loc) : NULL;
 	if (upd_app)
 		mkd_panel_bg_apply_appearance_full(s, cfg, cov, nil, NULL,
 		                                   YES);
@@ -1401,6 +1478,43 @@ fail:
 	if (error)
 		*error = err_msg;
 	return NO;
+}
+CGRect
+mkd_panel_bg_initial_frame(id cfg, id scr, BOOL fs)
+{
+	id sval = mkd_get(cfg, "shadow");
+	PC bcfg = mkd_surface_config(cfg), scfg = bcfg;
+	const char *assets = assets_cstr(cfg);
+	PI fxm = mkd_panel_bg_fixed_margins(cfg, NULL);
+	ShA tiles = { 0 };
+	CGRect sfr = scr ? mkd_frame(scr) : CGRectZero, fr;
+	SF sf;
+	int have_sh, integ = mkd_flag(mkd_get(cfg, "integrated"));
+	double pose = fs ? 0.0 : CLAMP01(bg_floatingness);
+	char eb[256] = "";
+
+	if (!scr)
+		return CGRectZero;
+	have_sh = (sval ? mkd_flag(sval) : 1) && assets &&
+	          mkd_panel_shadow(assets, &tiles, eb, 256);
+	norm_cfg(&scfg, fs != 0, integ, pose);
+	sf = mkd_surface_lcfg(scfg, sfr, fxm);
+	fr = shadow_frame(sf, have_sh, &tiles);
+	if (bcfg.floating && !fs) {
+		static const int gaps[3] = { 0, 1, MKD_PANEL_FLOATING_GAP };
+		int gap;
+		for (gap = 0; gap < 3; gap++) {
+			PC pc = bcfg;
+			SF ts;
+			pc.floatingness =
+				(double)gaps[gap] / MKD_PANEL_FLOATING_GAP;
+			ts = mkd_surface_lcfg(pc, sfr, fxm);
+			fr = CGRectUnion(fr,
+			                 shadow_frame(ts, have_sh, &tiles));
+		}
+	}
+	mkd_panel_shadow_release(&tiles);
+	return fr;
 }
 
 BOOL
@@ -1422,7 +1536,7 @@ mkd_panel_bg_update_poses(struct mkd_panel_bg *s, const double *poses,
 			mkd_tx_begin();
 			began = 1;
 		}
-		apply_slot_pose(&s->slots[i], mkd_at(s->windows, i), pose,
+		apply_slot_pose(s, &s->slots[i], mkd_at(s->windows, i), pose,
 		                &s->shadow_tiles, s->have_shadow,
 		                s->fallback_color, 0);
 	}

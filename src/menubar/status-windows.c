@@ -1417,11 +1417,11 @@ mkd_status_agent_retire(void)
 void
 mkd_status_agent_restore(void)
 {
-	id all, w, st;
+	id all, show, w, st;
 	int had = awins != nil || agret,
 	    was = __atomic_load_n(&agrest, __ATOMIC_ACQUIRE), need,
 	    invoked = 0;
-	void *wc, *sws, *swt, *ea, **wt;
+	void *wc, *sws, *swt, *ea, **wt, *pl;
 	mfn fn;
 	unsigned long i, n;
 	BOOL relv;
@@ -1430,12 +1430,25 @@ mkd_status_agent_restore(void)
 	ag_unhook_sky();
 	cagtm();
 	mkd_hook_remove(&agh);
+	pl = objc_autoreleasePoolPush();
+	show = mkd_arr();
 	for (all = MID(awins, "allObjects"), i = 0, n = mkd_count(all); i < n;
-	     i++)
-		w = mkd_at(all, i), st = mkd_assoc(w, &agk),
-		relv = mkd_flag(mkd_get(st, "released")) ? YES : NO,
-		ag_rwin(st), mkd_setassoc(w, &agk, nil),
+	     i++) {
+		int wd, trm;
+		long wn;
+		w = mkd_at(all, i);
+		st = mkd_assoc(w, &agk);
+		wd = mkd_flag(mkd_get(st, "wanted"));
+		trm = mkd_flag(mkd_get(st, "termed"));
+		relv = mkd_flag(mkd_get(st, "released")) ? YES : NO;
+		wn = ML(w, "windowNumber");
+		if (!trm || wn > 0)
+			ag_rwin(st);
+		mkd_setassoc(w, &agk, nil);
 		MV1(w, "setReleasedWhenClosed:", BOOL, relv);
+		if (wd && !trm && wn > 0)
+			mkd_add(show, w);
+	}
 	mkd_assign((&awins), 0);
 	if (!scret)
 		for (all = MID(rscenes, "allObjects"), i = 0,
@@ -1443,34 +1456,52 @@ mkd_status_agent_restore(void)
 		     i < n; i++)
 			mkd_status_scene_restore_window(mkd_at(all, i));
 	uwh();
-	need = had || cdwins(1) > 0;
-	if (!objc_getClass(AG_CLS) || (!need && !was && cdwins(0) > 0) ||
-	    !res_sky())
+	for (i = 0, n = mkd_count(show); i < n; i++)
+		if (!MB((w = mkd_at(show, i)), "isVisible"))
+			MV(w, "orderFrontRegardless");
+	if (cdwins(1) == 0 && cdwins(0) > 0) {
+		Class ag = objc_getClass(AG_CLS);
+		id ws = NSApp && ag ? MID(NSApp, "windows") : nil;
+		for (i = 0, n = mkd_count(ws); i < n; i++) {
+			w = mkd_at(ws, i);
+			if (IS(w, ag) && !is_agban(w) &&
+			    ML(w, "windowNumber") > 0 && !MB(w, "isVisible"))
+				MV(w, "orderFrontRegardless");
+		}
+		MV(CLS("CATransaction"), "flush");
+	}
+	objc_autoreleasePoolPop(pl);
+	need = cdwins(1) > 0;
+	if (!objc_getClass(AG_CLS) ||
+	    (!need && !was && !had && cdwins(0) > 0) || !res_sky())
 		return;
-	if (need && loc_agm(&wc, &sws, &swt, &wt, &fn, &ea))
-		ag_hook_nc() ? __atomic_store_n(&agrest, 1, __ATOMIC_RELEASE) :
-			       (void)0,
-			fn(sws, swt, ea, (void *)object_getClass((id)wc), wt,
-			   wc),
-			invoked = 1;
+	if (need && loc_agm(&wc, &sws, &swt, &wt, &fn, &ea)) {
+		pl = objc_autoreleasePoolPush();
+		if (ag_hook_nc())
+			__atomic_store_n(&agrest, 1, __ATOMIC_RELEASE);
+		fn(sws, swt, ea, (void *)object_getClass((id)wc), wt, wc);
+		objc_autoreleasePoolPop(pl);
+		invoked = 1;
+	}
 	__atomic_store_n(&agrest, 1, __ATOMIC_RELEASE);
 	if (!invoked)
 		return ag_finish(NULL);
-	if (cdwins(0) == 0)
-		return arm_tm(&agtm, 25, ag_finish, NULL);
+	if (cdwins(1) == 0)
+		return dispatch_async_f(dispatch_get_main_queue(), NULL,
+		                        ag_finish);
 	mkd_assign(
 		(&agobs),
 		mkd_addobs(mkd_nc(), NSWindowWillCloseNotification, 0, 0,
-		            ^(id n) {
-			      id cw = MID(n, "object");
-			      if (__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) &&
-			          IS(cw, objc_getClass(AG_CLS)) &&
-			          cdwins_ex(0, cw) == 0)
-				      dispatch_async_f(
-					      dispatch_get_main_queue(), NULL,
-					      ag_finish);
-			    })),
-		arm_tm(&agtm, 500, ag_finish, NULL);
+		           ^(id n) {
+			     id cw = MID(n, "object");
+			     if (__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) &&
+			         IS(cw, objc_getClass(AG_CLS)) &&
+			         cdwins_ex(1, cw) == 0)
+				     dispatch_async_f(
+					     dispatch_get_main_queue(), NULL,
+					     ag_finish);
+			   })),
+		arm_tm(&agtm, 100, ag_finish, NULL);
 }
 unsigned long
 mkd_status_agent_sky_hits(void)

@@ -697,7 +697,8 @@ composition(id docked, const struct mkd_space_target *targets,
 	struct mkd_panel_bg *bg = mkd_panel_bg_new();
 	id screen = targets[0].screen;
 	struct mkd_surface s = mkd_panel_bg_surface(docked, screen, NO);
-	id artwork, layers, frame, opaque, bottom = nil, subs, fallback_cfg;
+	id artwork, layers, frame, opaque, bottom = nil, subs, fallback_cfg,
+					   covered_cfg;
 	unsigned long t, tiles = 0;
 	char err[256] = "";
 	struct mkd_frame_assets *fa;
@@ -708,7 +709,9 @@ composition(id docked, const struct mkd_space_target *targets,
 	if (scale <= 0)
 		scale = 1.0;
 	check_section("Composition inside the host window (48 pt docked)");
-	bg_update(bg, docked, targets, ntargets, arr1(host), YES, NULL);
+	covered_cfg = mkd_ar(MID(docked, "mutableCopy"));
+	mkd_put(covered_cfg, "panelCovered", (id)kCFBooleanTrue);
+	bg_update(bg, covered_cfg, targets, ntargets, arr1(host), YES, NULL);
 	artwork = mkd_panel_bg_content_in_panel(bg, host);
 	check_that(mkd_count(mkd_panel_bg_windows(bg)) == 1 &&
 	                   mkd_at(mkd_panel_bg_windows(bg), 0) == host,

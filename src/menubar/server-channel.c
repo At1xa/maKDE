@@ -13,6 +13,7 @@
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "server-channel.h"
+#include "server-sky.h"
 
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
@@ -108,6 +109,12 @@ chan_listen(void)
 	});
 	dispatch_group_enter(mkd_calls());
 	dispatch_resume(rsrc);
+	dispatch_group_enter(mkd_calls());
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+	               ^{
+			 mkd_sky_prewarm();
+			 dispatch_group_leave(mkd_calls());
+		       });
 }
 
 int

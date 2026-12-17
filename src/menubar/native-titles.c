@@ -8,7 +8,7 @@
 #include "native-titles.h"
 extern id NSApp;
 struct MkdNativeTitles mkd_nt;
-static int rem;
+static int rem, adm_remote;
 static struct mkd_hook hk[3];
 static id hs;
 #define LDW "NSMenuBarLocalDisplayWindow"
@@ -125,15 +125,19 @@ mkd_native_titles_admitted(int hok)
 		if (isr || !HK(0))
 			return isr && HK(1) && HK(2);
 	} else {
+		if (isr && adm_remote)
+			return 1;
 		if (isr && !agentm())
 			return 0;
 		for (i = 0; i < (isr ? 4UL : 12UL); i++, p += strlen(p) + 1)
 			if ((isr || i >= 4) &&
 			    !mkd_appkit_method(objc_getClass(cs[ci[i] - '0']),
-			                        p, es[ei[i] - '0'], i >= 10))
+			                       p, es[ei[i] - '0'], i >= 10))
 				return 0;
-		if (isr)
+		if (isr) {
+			adm_remote = 1;
 			return 1;
+		}
 	}
 	if (!(ls = allhosts()) ||
 	    (im && !mkd_appkit_method(object_getClass(im), LMB, es[1], 0)))

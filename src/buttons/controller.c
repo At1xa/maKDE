@@ -24,6 +24,7 @@ static char *ltok, *atok;
 static dispatch_queue_t wq;
 static pthread_mutex_t tlock = PTHREAD_MUTEX_INITIALIZER;
 static struct mkd_owner_set seen;
+static pid_t wadd_ok_pid;
 static int stopping;
 #define EQ(a, b) (!strcmp((a), (b)))
 #define RT(v) (EQ(v, "on") ? "set" : EQ(v, "off") ? "restore" : "verify")
@@ -108,12 +109,20 @@ apply(pid_t pid, const char *nm, const char *c, char **ro)
 	struct mkd_sb sb = { 0 };
 	uint64_t t0;
 	char rep[4096] = "", eb[512] = "";
-	int pr, ok = 0, is = EQ(c, "set");
+	int pr, ok = 0, is = EQ(c, "set"), tr;
 	const char *t1 = "", *t2 = "";
 	if (pid == getpid())
 		return 1;
 	t0 = mkd_now_ms();
-	if ((pr = pcall(pid, c, rep, sizeof(rep), eb, sizeof(eb))) > 0) {
+	pr = pcall(pid, c, rep, sizeof(rep), eb, sizeof(eb));
+	for (tr = 0; is && !pr && strstr(rep, "runtime unloading") && tr < 8;
+	     tr++) {
+		usleep(15000);
+		rep[0] = '\0';
+		eb[0] = '\0';
+		pr = pcall(pid, c, rep, sizeof(rep), eb, sizeof(eb));
+	}
+	if (pr > 0) {
 		if (is || EQ(c, "restore")) {
 			pthread_mutex_lock(&tlock);
 			if (!ltok)
@@ -193,6 +202,30 @@ svc_recv(CFMessagePortRef pt, SInt32 mid, CFDataRef d, void *info)
 		                 __ATOMIC_RELEASE);
 	dispatch_sync(wq, ^{
 	  const char *cmd = RT(av[0]);
+	  if (na == 3 && (EQ(av[1], "-p") || EQ(av[1], "--pid"))) {
+		  char *end = NULL;
+		  long pid = strtol(av[2], &end, 10);
+		  if (*av[2] && !*end && pid > 0 && pid <= INT32_MAX) {
+			  char *ro = NULL;
+			  cnt = 1;
+			  if (EQ(cmd, "set")) {
+				  seen_op((pid_t)pid, 0);
+				  if (wadd_ok_pid == (pid_t)pid) {
+					  wadd_ok_pid = 0;
+					  return;
+				  }
+			  } else if (EQ(cmd, "restore") &&
+				     wadd_ok_pid == (pid_t)pid) {
+				  wadd_ok_pid = 0;
+			  }
+			  if (!apply((pid_t)pid, "App", cmd, &ro))
+				  fail = 1;
+			  body = ro;
+		  } else {
+			  fail = 1;
+		  }
+		  return;
+	  }
 	  fail = mkd_owner_run_apps(
 		  elig, av + 1, na - 1,
 		  ^int(pid_t pid, const char *nm, char **ro) {
@@ -224,8 +257,9 @@ wadd(const struct mkd_owner_app *app)
 		return;
 	nm = copy_string(app->name);
 	dispatch_async(wq, ^{
-	  if (!__atomic_load_n(&stopping, __ATOMIC_ACQUIRE))
-		  apply(pid, nm, "set", NULL);
+	  if (!__atomic_load_n(&stopping, __ATOMIC_ACQUIRE) &&
+	      apply(pid, nm, "set", NULL))
+		  wadd_ok_pid = pid;
 	  free(nm), mkd_owner_relief_sched();
 	});
 }
@@ -250,6 +284,7 @@ main(int argc, char **argv)
 		goto fail;
 	v = argv[2];
 	cmd = RT(v);
+	setenv("MKD_OWNER_REVERSE", "1", 1);
 	if (EQ(v, "watch")) {
 		CFMessagePortRef mp;
 		CFRunLoopSourceRef rs;

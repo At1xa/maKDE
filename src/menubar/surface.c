@@ -76,10 +76,17 @@ const double mkd_panel_out_cubic[4] = { 1. / 3, 1, 2. / 3, 1 };
 const double mkd_panel_bsig[16] = { 0,     2.01,  2.61,  6.97,  8.23,  14.79,
                                      18.09, 21.51, 24.64, 27.85, 43.65, 52.38,
                                      61.63, 71.02, 80.08, 89.54 };
+struct margin_ent {
+	char *dir;
+	CS side;
+	double m[4];
+};
 static pthread_mutex_t clk = PTHREAD_MUTEX_INITIALIZER;
 static RC imgs;
 static PA *ac[8];
 static size_t acn;
+static struct margin_ent *mc[8];
+static size_t mcn;
 static Class pcls;
 static Ivar iiv;
 static ptrdiff_t soff;
@@ -570,6 +577,11 @@ mkd_surface_lcfg(PC c, CGRect s, PI fx)
 		g
 	};
 }
+int
+mkd_surface_rgb(id vals, double out[3])
+{
+	return prgb(vals, out);
+}
 id
 mkd_surface_color(id vals, id fb)
 {
@@ -882,38 +894,148 @@ mkd_panel_shadow(CS dir, struct mkd_panel_shadow_assets *o, char *err,
 	mkd_panel_assets_release(a);
 	return 1;
 }
+struct margin_walk_ctx {
+	CS side;
+	int fd, has_m;
+	double m[4];
+};
+static int
+margin_walk_cb(const struct mkd_manifest_entry *ent, void *raw)
+{
+	struct margin_walk_ctx *c = raw;
+	if (ent->kind == MKD_MANIFEST_FRAME) {
+		if (ent->flag != 0 && ent->flag != 1)
+			return -1;
+		if (!strcmp(ent->name, c->side))
+			c->fd = 1;
+	} else if (ent->kind == MKD_MANIFEST_MARGINS &&
+	           !strcmp(ent->name, c->side)) {
+		c->m[0] = ent->vals[0];
+		c->m[1] = ent->vals[1];
+		c->m[2] = ent->vals[2];
+		c->m[3] = ent->vals[3];
+		c->has_m = 1;
+	}
+	return 0;
+}
 int
 mkd_panel_margins_err(CS dir, CS loc, double out[4], char *err, size_t sz)
 {
-	PA *a = mkd_panel_assets_retain(dir, loc, err, sz);
-	struct mkd_frame_margins m;
-	if (!a)
-		return 0;
-	if (!mkd_frame_assets_margins(a->assets, a->side, &m)) {
+	CS side = !loc                   ? 0 :
+	          !strcmp(loc, "shadow") ? "shadow" :
+	          !strcmp(loc, "top")    ? "north" :
+	          !strcmp(loc, "bottom") ? "south" :
+	                                   0;
+	struct margin_walk_ctx ctx;
+	struct margin_ent *me = 0, *tmp = 0;
+	struct mkd_frame_margins fm;
+	char mf[PATH_MAX];
+	size_t i;
+	int rc;
+
+	if (EF(err, sz, "%s", ""), !dir || !*dir || !side) {
 		EF(err, sz,
-		   "Panel manifest has no margins for %s; re-export "
-		   "assets",
-		   a->side);
-		mkd_panel_assets_release(a);
+		   !dir || !*dir ? "Missing panel directory" :
+		                   "Unsupported panel location: %s",
+		   loc ? loc : "(null)");
 		return 0;
 	}
-	out[0] = m.left;
-	out[1] = m.top;
-	out[2] = m.right;
-	out[3] = m.bottom;
-	mkd_panel_assets_release(a);
+	pthread_mutex_lock(&clk);
+	for (i = 0; i < mcn; i++)
+		if (mc[i]->side == side && !strcmp(mc[i]->dir, dir)) {
+			memcpy(out, mc[i]->m, sizeof(mc[i]->m));
+			mkd_lru_promote(mc, sizeof(me), mcn, i, &tmp);
+			pthread_mutex_unlock(&clk);
+			return 1;
+		}
+	for (i = 0; i < acn; i++)
+		if (ac[i]->side == side && !strcmp(ac[i]->dir, dir)) {
+			rc = mkd_frame_assets_margins(ac[i]->assets, side,
+			                              &fm);
+			pthread_mutex_unlock(&clk);
+			if (!rc) {
+				EF(err, sz,
+				   "Panel manifest has no margins for %s; "
+				   "re-export assets",
+				   side);
+				return 0;
+			}
+			out[0] = fm.left;
+			out[1] = fm.top;
+			out[2] = fm.right;
+			out[3] = fm.bottom;
+			return 1;
+		}
+	pthread_mutex_unlock(&clk);
+	if (snprintf(mf, sizeof(mf), "%s/pieces.tsv", dir) >=
+	    (int)sizeof(mf)) {
+		EF(err, sz, "%s", "Missing piece manifest");
+		return 0;
+	}
+	ctx = (struct margin_walk_ctx){
+		.side = side,
+		.fd = !strcmp(side, "shadow"),
+		.has_m = 0,
+	};
+	rc = mkd_frame_manifest_walk(dir, margin_walk_cb, &ctx);
+	if (rc != 0 || !ctx.fd) {
+		FILE *chk = fopen(mf, "r");
+		if (chk) {
+			fclose(chk);
+			EF(err, sz, "%s", "Malformed or missing frame asset");
+		} else {
+			EF(err, sz, "%s", "Missing piece manifest");
+		}
+		return 0;
+	}
+	if (!ctx.has_m) {
+		EF(err, sz,
+		   "Panel manifest has no margins for %s; re-export assets",
+		   side);
+		return 0;
+	}
+	memcpy(out, ctx.m, sizeof(ctx.m));
+	if ((me = malloc(sizeof(*me))) && (me->dir = strdup(dir))) {
+		me->side = side;
+		memcpy(me->m, ctx.m, sizeof(ctx.m));
+		pthread_mutex_lock(&clk);
+		for (i = 0; i < mcn; i++)
+			if (mc[i]->side == side && !strcmp(mc[i]->dir, dir)) {
+				free(me->dir);
+				free(me);
+				me = 0;
+				break;
+			}
+		if (me) {
+			if (mcn == 8) {
+				free(mc[0]->dir);
+				free(mc[0]);
+				mkd_lru_shift(mc, sizeof(me), mcn--);
+			}
+			mc[mcn++] = me;
+		}
+		pthread_mutex_unlock(&clk);
+	} else {
+		free(me);
+	}
 	return 1;
 }
 void
 mkd_panel_cache_clear(void)
 {
 	size_t i;
-	for (pthread_mutex_lock(&clk), mkd_raster_clear(&imgs), i = 0;
-	     i < acn; i++) {
+	for (pthread_mutex_lock(&clk), mkd_raster_clear(&imgs), i = 0; i < acn;
+	     i++) {
 		mkd_panel_assets_release(ac[i]);
 		ac[i] = 0;
 	}
 	acn = 0;
+	for (i = 0; i < mcn; i++) {
+		free(mc[i]->dir);
+		free(mc[i]);
+		mc[i] = 0;
+	}
+	mcn = 0;
 	pthread_mutex_unlock(&clk);
 	mkd_space_clear_display_cache();
 }

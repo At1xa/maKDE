@@ -98,9 +98,9 @@ int mkd_wait(pid_t pid, long *maxrss);
 int mkd_run(char *const argv[], int out_fd, int err_fd);
 int mkd_capture(char *const argv[], int merge_err, int null_err, char **out);
 int mkd_exit_wait(pid_t pid, int timeout_ms);
-pid_t mkd_wait_proc_launch(const char *name, pid_t exclude_pid,
-                            int timeout_ms,
-                            pid_t (*find_fn)(const char *, void *), void *ctx);
+void mkd_wait_file(const char *path, int timeout_ms);
+pid_t mkd_wait_proc_launch(const char *name, pid_t exclude_pid, int timeout_ms,
+                           pid_t (*find_fn)(const char *, void *), void *ctx);
 int mkd_mkdir_p(const char *path);
 void mkdir_p(const char *path);
 /* Never follows symlinks. strict reports failures; zero keeps cleanup best

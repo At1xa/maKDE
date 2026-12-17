@@ -150,14 +150,28 @@ mkd_status_owners_apply(const char *tl, const char *cf, const char *rec,
 }
 
 static int
+is_agent_owner(pid_t pid)
+{
+	char p[PATH_MAX];
+	return owners_path_fn(pid, p, sizeof(p)) &&
+	       mkd_ends(p, "/MenuBarAgent", 0);
+}
+
+static int
 each_owner(const char *rec, const char *log, const char *verb,
-           int require_active, int batch, int ac, char *const *av)
+           int require_active, int batch, int mode, int ac, char *const *av)
 {
 	char *t = read_text(rec);
 	pid_t *p = 0, *ch, one;
-	size_t n = owners_parse(t, 1, &p), i, nf = 0;
+	size_t n = owners_parse(t, 1, &p), i, k = 0, nf = 0;
 
 	free(t);
+	if (mode) {
+		for (i = 0; i < n; i++)
+			if ((is_agent_owner(p[i]) != 0) == (mode == 1))
+				p[k++] = p[i];
+		n = k;
+	}
 	if (require_active && !n) {
 		puts("ERROR: no active status owners.");
 		free(p);
@@ -184,13 +198,20 @@ each_owner(const char *rec, const char *log, const char *verb,
 }
 
 int
+mkd_status_owners_restore_mode(const char *r, const char *l, int mode, int c,
+                               char *const *v)
+{
+	return each_owner(r, l, "off", 0, 1, mode, c, v);
+}
+
+int
 mkd_status_owners_restore(const char *r, const char *l, int c, char *const *v)
 {
-	return each_owner(r, l, "off", 0, 1, c, v);
+	return each_owner(r, l, "off", 0, 1, 0, c, v);
 }
 
 int
 mkd_status_owners_status(const char *r, const char *l, int c, char *const *v)
 {
-	return each_owner(r, l, "status", 1, 0, c, v);
+	return each_owner(r, l, "status", 1, 0, 0, c, v);
 }

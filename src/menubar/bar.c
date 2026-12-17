@@ -738,8 +738,7 @@ run(const char *cmd, const char *arg, char *tx)
 		return tx;
 	}
 	if (EQ("set")) {
-		pd = mkd_surface_read(mkd_path_join(STR(arg), "bar.json"),
-		                       0);
+		pd = mkd_surface_read(mkd_path_join(STR(arg), "bar.json"), 0);
 		if ((err = mkd_surface_validate_owner(pd, 1)))
 			return err;
 		if ((lv = (void (^)(void))mkd_assoc(
@@ -751,7 +750,9 @@ run(const char *cmd, const char *arg, char *tx)
 			return "ERROR: native title producer retirement "
 			       "unavailable; integrated replacement not "
 			       "applied.\n";
-		if (restore(1), !mkd_native_titles_start())
+		if (ins)
+			restore(1);
+		if (!mkd_native_titles_start())
 			return "ERROR: native title producer retirement "
 			       "unavailable; native titles left intact.\n";
 		mkd_assign(&cfg, pd);
@@ -760,7 +761,7 @@ run(const char *cmd, const char *arg, char *tx)
 		mkd_assign(&obs, mkd_arr());
 		ins = 1;
 		mkd_setassoc(NSApp, sel_registerName("mkdMenubarBarRetire"),
-		              (id)rblk);
+		             (id)rblk);
 		mq = MC("NSOperationQueue", "mainQueue");
 		for (np = nms, i = 0; i < 11; i++, np += strlen(np) + 1) {
 			int a = ai[i] - '0';
@@ -769,10 +770,10 @@ run(const char *cmd, const char *arg, char *tx)
 				nm = *sp;
 			mkd_add(obs, c),
 				mkd_add(obs,
-				         mkd_addobs(c, nm, 0, a == 7 ? 0 : mq,
-				                     ^(id n) {
-						       note(a, n);
-						     })),
+				        mkd_addobs(c, nm, 0, a == 7 ? 0 : mq,
+				                   ^(id n) {
+						     note(a, n);
+						   })),
 				obn++;
 		}
 		mkd_hook_table_install(hks, hkd, 2);

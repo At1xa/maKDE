@@ -5,6 +5,7 @@
 #include <mach-o/loader.h>
 #include <math.h>
 #include <notify.h>
+#include <pthread.h>
 #include <ptrauth.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -171,6 +172,7 @@ struct WaSite {
 	uintptr_t *resume;
 };
 static CU32 *stxt, *vrep, *vsp, *pat_cache[22];
+static pthread_mutex_t fpat_mu = PTHREAD_MUTEX_INITIALIZER;
 static U32 *vtgt, *dsite, vsav[4], csav[4], asav[4], *wa_ptr[9];
 static size_t scnt, coff[3];
 static int sres, sadm, pat_cached, csav_ok, asav_ok, tr_on, wa_on, dk_saved,
@@ -360,10 +362,11 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 
 	if (base)
 		return (r = mkd_arm64_find_unique(base, cnt, P + PO[id],
-		                                   MO[id] < 0 ? 0 : M + MO[id],
-		                                   PL[id])) ?
+		                                  MO[id] < 0 ? 0 : M + MO[id],
+		                                  PL[id])) ?
 		               r :
 		               (FAIL(err, PE[id]), (CU32 *)0);
+	pthread_mutex_lock(&fpat_mu);
 	if (sres)
 		goto ready;
 	sres = 1;
@@ -379,13 +382,23 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 		sadm = 1;
 	}
 ready:
-	if (!sadm)
+	if (!sadm) {
+		pthread_mutex_unlock(&fpat_mu);
 		return FAIL(err, "SkyLight image is not admitted"), (CU32 *)0;
+	}
 	if (!pat_cached) {
 		fpat_populate();
 		pat_cached = 1;
 	}
-	return (r = pat_cache[id]) ? r : (FAIL(err, PE[id]), (CU32 *)0);
+	r = pat_cache[id];
+	pthread_mutex_unlock(&fpat_mu);
+	return r ? r : (FAIL(err, PE[id]), (CU32 *)0);
+}
+void
+mkd_sky_prewarm(void)
+{
+	const char *ign = 0;
+	(void)fpat(5, 0, 0, &ign);
 }
 int
 mkd_sky_text(CU32 **start, size_t *count, const char **err)

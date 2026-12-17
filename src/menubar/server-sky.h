@@ -25,5 +25,6 @@ int mkd_menu_status_hook_owns(const uint32_t *);
 const char *mkd_menu_status_hook(uint32_t *, const uint32_t[4],
                                   struct mkd_menu_status *, MkdServerPatch);
 int mkd_sky_text(const uint32_t **, size_t *, const char **);
+void mkd_sky_prewarm(void);
 void (*mkd_sky_space_walk(const char **))(void (^)(void *));
 void (*mkd_sky_rebuild_entry(const char **))(void);

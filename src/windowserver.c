@@ -8,7 +8,9 @@
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -418,7 +420,8 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 	int st;
 
 	mkd_remove_tree(DEST "/oxygen", 1);
-	if (as && *as && !stat(as, &sa) && S_ISDIR(sa.st_mode) &&
+	if (mkd_starts(cmd, "style-set ") && as && *as && !stat(as, &sa) &&
+	    S_ISDIR(sa.st_mode) &&
 	    (stat(DP, &sb) || sa.st_dev != sb.st_dev ||
 	     sa.st_ino != sb.st_ino)) {
 		CC_SHA256_Init(&ctx);
@@ -668,6 +671,22 @@ valid_cmd(const char *c)
 	return 0;
 }
 
+static pid_t
+cached_ws_pid(void)
+{
+	char b[64], nm[64];
+	long v;
+	char *e;
+	if (rhead(DEST "/loaded", b, sizeof(b)) <= 0)
+		return 0;
+	v = strtol(b, &e, 10);
+	if (e == b || v <= 1 || v > INT32_MAX ||
+	    proc_name((int)v, nm, sizeof(nm)) <= 0 ||
+	    strcmp(nm, "WindowServer") != 0)
+		return 0;
+	return (pid_t)v;
+}
+
 static int
 run_one(const char *c, const char *rt, const char *as, int skip_ov)
 {
@@ -728,7 +747,8 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		fputs("Runtime or panel pieces missing.\n", stderr);
 		return 1;
 	}
-	if (!ws && !(ws = mkd_process_named("WindowServer"))) {
+	if (!ws && !(ws = cached_ws_pid()) &&
+	    !(ws = mkd_process_named("WindowServer"))) {
 		fputs("WindowServer is not running.\n", stderr);
 		return 1;
 	}
@@ -773,6 +793,7 @@ main(int ac, char *av[])
 	int skip_ov = 0, st = 0;
 	int s0 = batch ? 5 : 1, s1 = batch ? ac : 2;
 
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	if (geteuid()) {
 		fputs("mkd-windowserver must run as root.\n", stderr);
 		return 1;
@@ -800,6 +821,8 @@ main(int ac, char *av[])
 			skip_ov = 1;
 			continue;
 		}
+		if (batch && !strcmp(av[i], "wait-stdin"))
+			continue;
 		if (!valid_cmd(av[i])) {
 			fprintf(stderr, "Unknown command: %s\n", av[i]);
 			return 2;
@@ -813,6 +836,15 @@ main(int ac, char *av[])
 		if (!strcmp(av[i], "no-overview") ||
 		    (st && !is_restore_cmd(av[i])))
 			continue;
+		if (!strcmp(av[i], "wait-stdin")) {
+			char ch = 0;
+			ssize_t nr;
+			while ((nr = read(0, &ch, 1)) < 0 && errno == EINTR)
+				;
+			if (nr != 1 || ch != 'G')
+				break;
+			continue;
+		}
 		if ((rc = run_one(av[i], av[2], av[3], skip_ov)) && !st)
 			st = rc;
 	}

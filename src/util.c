@@ -835,19 +835,48 @@ mkd_exit_wait(pid_t pid, int timeout_ms)
 	close(q);
 	return n > 0;
 }
-struct pw_cf_ctx {
-	long v;
-	void *p[9];
-};
-typedef void (*pw_ls_cb_fn)(uint32_t, double, const void *, const void *,
-                            void *, int, const void *);
+void
+mkd_wait_file(const char *path, int timeout_ms)
+{
+	char dir[PATH_MAX];
+	const char *sl;
+	int dfd, kq;
+	uint64_t end;
+
+	if (!path || !*path || !access(path, F_OK))
+		return;
+	sl = strrchr(path, '/');
+	snprintf(dir, sizeof(dir), "%.*s",
+	         sl ? (sl == path ? 1 : (int)(sl - path)) : 1,
+	         sl ? path : ".");
+	if ((dfd = open(dir, O_EVTONLY | O_CLOEXEC)) < 0)
+		return;
+	if ((kq = kqueue()) >= 0) {
+		struct kevent ev;
+		EV_SET(&ev, (uintptr_t)dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+		       NOTE_WRITE, 0, NULL);
+		if (kevent(kq, &ev, 1, NULL, 0, NULL) == 0) {
+			end = mkd_now_ms() + (uint64_t)timeout_ms;
+			while (access(path, F_OK) != 0) {
+				uint64_t now = mkd_now_ms();
+				struct timespec ts;
+				if (now >= end)
+					break;
+				ts.tv_sec = (time_t)((end - now) / 1000);
+				ts.tv_nsec =
+					(long)(((end - now) % 1000) * 1000000);
+				if (kevent(kq, NULL, 0, &ev, 1, &ts) < 0 &&
+				    errno != EINTR)
+					break;
+			}
+		}
+		close(kq);
+	}
+	close(dfd);
+}
 struct pw_ctx {
-	void *rl, *src;
-	void (*src_sig)(void *);
-	void (*rl_wake)(void *);
-	void (*rl_stop)(void *);
 	dispatch_semaphore_t sem;
-	int active, use_rl, refs;
+	int active, refs;
 };
 static pthread_mutex_t pw_lock = PTHREAD_MUTEX_INITIALIZER;
 static void
@@ -861,35 +890,12 @@ pw_release(void *p)
 	}
 }
 static void
-pw_nop(void *info)
-{
-	(void)info;
-}
-static void
 pw_sig_f(void *p)
 {
 	struct pw_ctx *w = p;
 	pthread_mutex_lock(&pw_lock);
-	if (w->active) {
-		if (w->use_rl) {
-			w->src_sig(w->src);
-			w->rl_wake(w->rl);
-		} else if (w->sem)
-			dispatch_semaphore_signal(w->sem);
-	}
-	pthread_mutex_unlock(&pw_lock);
-}
-static void
-pw_ls_cb(uint32_t code, double ts, const void *data, const void *asn,
-         void *ctx, int sid, const void *nid)
-{
-	struct pw_ctx *w = ctx;
-	(void)code, (void)ts, (void)data, (void)asn, (void)sid, (void)nid;
-	pthread_mutex_lock(&pw_lock);
-	if (w->active && w->use_rl) {
-		w->src_sig(w->src);
-		w->rl_stop(w->rl);
-	}
+	if (w->active && w->sem)
+		dispatch_semaphore_signal(w->sem);
 	pthread_mutex_unlock(&pw_lock);
 }
 static dispatch_source_t
@@ -905,120 +911,45 @@ pw_src(dispatch_source_type_t ty, uintptr_t h, uintptr_t mask,
 	dispatch_source_set_cancel_handler_f(ds, pw_release);
 	if (ty == DISPATCH_SOURCE_TYPE_TIMER)
 		dispatch_source_set_timer(
-			ds, dispatch_time(DISPATCH_TIME_NOW, 50000000LL),
-			50000000ULL, 10000000ULL);
+			ds, dispatch_time(DISPATCH_TIME_NOW, 2000000LL),
+			2000000ULL, 500000ULL);
 	dispatch_resume(ds);
 	return ds;
 }
-static int
-resolve_syms(void *h, const char *const *names, void **out, size_t n)
-{
-	size_t i;
-	if (!h)
-		return 0;
-	for (i = 0; i < n; i++)
-		if (!(out[i] = dlsym(h, names[i])))
-			return 0;
-	return 1;
-}
 pid_t
 mkd_wait_proc_launch(const char *name, pid_t exclude_pid, int timeout_ms,
-                      pid_t (*find_fn)(const char *, void *), void *ctx)
+                     pid_t (*find_fn)(const char *, void *), void *ctx)
 {
-	static const uint32_t codes[4] = { 0x100, 0x110, 0x120, 0x231 };
-	static const char *const cf_nm[10] = { "CFRunLoopGetCurrent",
-	                                       "CFRunLoopSourceCreate",
-	                                       "CFRunLoopAddSource",
-	                                       "CFRunLoopRemoveSource",
-	                                       "CFRunLoopSourceSignal",
-	                                       "CFRunLoopWakeUp",
-	                                       "CFRunLoopRunInMode",
-	                                       "CFRunLoopStop",
-	                                       "CFRelease",
-	                                       "kCFRunLoopDefaultMode" };
-	static const char *const ls_nm[3] = {
-		"_LSScheduleNotificationFunction", "_LSModifyNotification",
-		"_LSUnscheduleNotificationFunction"
-	};
-	void *cf_fn[10], *ls_fn[3], *mode = NULL, *rl = NULL, *src = NULL;
-	void *cf, *ls;
 	dispatch_queue_t q;
 	dispatch_source_t ds_p = NULL, ds_t = NULL;
-	struct pw_cf_ctx sc = { 0,
-	                        { 0, 0, 0, 0, 0, 0, 0, 0, (void *)pw_nop } };
 	struct pw_ctx *w;
-	const void *nid = NULL;
 	uint64_t end, now;
 	pid_t p;
-	int ls_reg = 0, use_rl = 0;
 	p = find_fn ? find_fn(name, ctx) : process_named(name, 2, exclude_pid);
 	if (p > 0 || timeout_ms <= 0)
 		return p > 0 ? p : 0;
 	if (!(w = calloc(1, sizeof(*w))))
 		return 0;
 	w->refs = 1;
-	cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/"
-	            "CoreFoundation",
-	            RTLD_LAZY);
-	if (resolve_syms(cf, cf_nm, cf_fn, 10) &&
-	    (mode = *(void *const *)cf_fn[9]) &&
-	    (rl = ((void *(*)(void))cf_fn[0])()) &&
-	    (src = ((void *(*)(void *, long, struct pw_cf_ctx *))cf_fn[1])(
-		     NULL, 0, &sc))) {
-		((void (*)(void *, void *, void *))cf_fn[2])(rl, src, mode);
-		use_rl = w->use_rl = 1;
-		w->rl = rl;
-		w->src = src;
-		w->src_sig = (void (*)(void *))cf_fn[4];
-		w->rl_wake = (void (*)(void *))cf_fn[5];
-		w->rl_stop = (void (*)(void *))cf_fn[7];
-	} else if (!(w->sem = dispatch_semaphore_create(0))) {
+	if (!(w->sem = dispatch_semaphore_create(0))) {
 		free(w);
 		return 0;
 	}
 	w->active = 1;
-	if (use_rl) {
-		ls = dlopen(
-			"/System/Library/Frameworks/CoreServices.framework/"
-			"Frameworks/LaunchServices.framework/LaunchServices",
-			RTLD_LAZY);
-		if (resolve_syms(ls, ls_nm, ls_fn, 3) &&
-		    (nid = ((const void *(*)(int, pw_ls_cb_fn, void *,
-		                             const void *, void *,
-		                             void *))ls_fn[0])(
-			     -2, pw_ls_cb, w, NULL, rl, mode))) {
-			if (((int32_t (*)(const void *, uint32_t,
-			                  const uint32_t *, uint32_t,
-			                  const uint32_t *, const void *,
-			                  const void *))ls_fn[1])(
-				    nid, 4, codes, 0, NULL, NULL, NULL) == 0)
-				ls_reg = 1;
-			else
-				((int32_t (*)(const void *))ls_fn[2])(nid),
-					nid = NULL;
-		}
-	}
 	q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
 	if (exclude_pid > 0)
 		ds_p = pw_src(DISPATCH_SOURCE_TYPE_PROC,
 		              (uintptr_t)exclude_pid, DISPATCH_PROC_EXIT, q, w,
 		              pw_sig_f);
-	if (!ls_reg)
-		ds_t = pw_src(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q, w,
-		              pw_sig_f);
+	ds_t = pw_src(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q, w, pw_sig_f);
 	end = mkd_now_ms() + (uint64_t)timeout_ms;
 	while ((p = find_fn ? find_fn(name, ctx) :
 	                      process_named(name, 2, exclude_pid)) <= 0 &&
-	       (now = mkd_now_ms()) < end) {
-		if (use_rl)
-			((int32_t (*)(void *, double, unsigned char))cf_fn[6])(
-				rl, (double)(end - now) / 1000.0, 1);
-		else
-			dispatch_semaphore_wait(
-				w->sem, dispatch_time(DISPATCH_TIME_NOW,
-				                      (int64_t)(end - now) *
-				                              1000000LL));
-	}
+	       (now = mkd_now_ms()) < end)
+		dispatch_semaphore_wait(
+			w->sem,
+			dispatch_time(DISPATCH_TIME_NOW,
+			              (int64_t)(end - now) * 1000000LL));
 	pthread_mutex_lock(&pw_lock);
 	w->active = 0;
 	pthread_mutex_unlock(&pw_lock);
@@ -1030,11 +961,6 @@ mkd_wait_proc_launch(const char *name, pid_t exclude_pid, int timeout_ms,
 		dispatch_source_cancel(ds_p);
 		dispatch_release(ds_p);
 	}
-	if (nid)
-		((int32_t (*)(const void *))ls_fn[2])(nid);
-	if (use_rl)
-		((void (*)(void *, void *, void *))cf_fn[3])(rl, src, mode),
-			((void (*)(const void *))cf_fn[8])(src);
 	return pw_release(w), p > 0 ? p : 0;
 }
 void
