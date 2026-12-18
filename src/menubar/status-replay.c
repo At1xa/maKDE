@@ -873,28 +873,32 @@ aslay(id frs)
 				if (!CGRectEqualToRect(pl.frame, d->pslot))
 					changed = 1;
 				d->pslot = pl.frame;
-				if (d->lc || d->ret)
+				if (d->svis && (d->lc || d->ret))
 					mkd_status_lifecycle_place(
 						mkd_ar(objc_loadWeakRetained(
 							(id *)&DT(e)->item)),
 						pl.frame);
-				if (d->rast && !d->scene)
+				if (d->svis && d->rast && !d->scene)
 					vslot(d->root, dslot(e), NULL);
+			} else if (!mkd_empty_rect(d->pslot)) {
+				d->pslot = CGRectZero;
+				changed = 1;
 			}
 			if (changed && mkd_st.mods) {
 				id ks = MID(MID(mkd_st.mods, "keyEnumerator"),
 				            "allObjects"),
 				   mw;
 				unsigned long mi, mn;
-				for (mi = 0, mn = mkd_count(ks); mi < mn;
-				     mi++)
-					if (MSG1(id, mkd_st.mods, "objectForKey:", id,
-					         ((mw = mkd_at(ks, mi)))) ==
-					    e)
+				for (mi = 0, mn = mkd_count(ks); mi < mn; mi++)
+					if (MSG1(id, mkd_st.mods,
+					         "objectForKey:", id,
+					         ((mw = mkd_at(ks, mi)))) == e)
 						mod_repin(mw);
 			}
 			if (!d->scene)
 				setpdr(e, mkd_flag(mkd_get(fr, "drawn")));
+		} else if (!mkd_empty_rect(d->pslot)) {
+			d->pslot = CGRectZero;
 		}
 		if (!d->svis) {
 			d->pbtn = 0;

@@ -3637,20 +3637,30 @@ host_post_source_layouts(id self)
 	if (s->running && !mkd_overview_active(&s->overview)) {
 		for (wi = 0, nwin = mkd_count(s->windows); wi < nwin && ok;
 		     wi++) {
-			id window = mkd_at(s->windows, wi);
+			id window = mkd_at(s->windows, wi), src_win = window;
+			id view = host_view_in(self, NULL, window);
 			SPT target;
+			BOOL vis;
 			__block id scale = nil, spacing = nil, popup = nil;
-			if (!mkd_visible(window))
-				continue;
+			vis = mkd_visible(window);
 			target = space_target(window);
+			if (!vis && !target.fullscreen)
+				continue;
 			if (target.space &&
 			    !(s->current_panels ? MSG1(BOOL, s->current_panels,
 			                               "containsIndex:",
 			                               unsigned long, wi) :
 			                          HOST_CUR(s, &target)))
 				continue;
-			host_foreach_win_rv(window, ^(id child) {
+			if (view && mkd_panel_preview_is_mirror(view)) {
+				id pw = host_primary_window_for_display(
+					s, target.display);
+				if (pw)
+					src_win = pw;
+			}
+			host_foreach_win_rv(src_win, ^(id child) {
 			  id cid, rport, plist, cell;
+			  CGRect sr;
 			  BOOL is_tray;
 			  if (!ok)
 				  return;
@@ -3664,12 +3674,37 @@ host_post_source_layouts(id self)
 				  return;
 			  if (!scale) {
 				  CGFloat edge = mkd_panel_popup_edge(window);
+				  double sp = vis ? mkd_panel_popup_spacing(
+							    window) :
+					            MKD_PANEL_LARGE_SPACING;
+				  if (!isfinite(edge) && !vis &&
+				      target.screen) {
+					  CGRect scr =
+						  mkd_frame(target.screen);
+					  int bot = host_popup_cfg(s, &target)
+						            .location ==
+						    MKD_PANEL_LOCATION_BOTTOM;
+					  edge = bot ? CGRectGetMinY(scr) :
+						       CGRectGetMaxY(scr);
+				  }
 				  scale = mkd_number(
 					  MD(window, "backingScaleFactor"));
-				  spacing = mkd_number(
-					  mkd_panel_popup_spacing(window));
+				  spacing = mkd_number(sp);
 				  popup = isfinite(edge) ? mkd_number(edge) :
 					                   nil;
+			  }
+			  sr = view_screen_rect(src_win, child);
+			  if (src_win != window)
+				  sr.origin.y += mkd_frame(window).origin.y -
+					         mkd_frame(src_win).origin.y;
+			  if (!vis && target.screen) {
+				  CGRect scr = mkd_frame(target.screen);
+				  int bot = host_popup_cfg(s, &target)
+					            .location ==
+					    MKD_PANEL_LOCATION_BOTTOM;
+				  sr.origin.y = bot ? CGRectGetMinY(scr) :
+					              CGRectGetMaxY(scr) -
+					                        sr.size.height;
 			  }
 			  cell = (MB(child, "raster") ||
 				  MB(child, "interactive")) &&
@@ -3681,8 +3716,8 @@ host_post_source_layouts(id self)
 			  if (!append_placement(
 				      plist,
 				      mkd_integer(ML(child, "sourceWindow")),
-				      view_screen_rect(window, child), scale,
-				      spacing, popup, cell, 1,
+				      sr, scale, spacing, popup, cell,
+				      vis ? 1 : 0,
 				      MID(child, "applet") != nil))
 				  ok = NO;
 			});

@@ -356,8 +356,8 @@ cframe(id w, const struct bcls *c, CGSize sz, CGRect *out)
 	CGPoint pt;
 	if (!w || sz.width <= 0 || sz.height <= 0 || !rslot(w, &sl))
 		return 0;
-	if (c && c->ag && fabs(sz.width - 367) < 1 &&
-	    fabs(sz.height - 151) < 1)
+	if (c && c->ag && fabs(sz.width - 367) < 1 && sz.height >= 120 &&
+	    sz.height <= 260)
 		m = (struct PopupMargin){ 9.5, 30.5, 75.5, 30.5 };
 	sr = CGRectMake(sl.x, sl.y, sl.w, sl.h);
 	if (!(sc = mkd_screen_for_rect(sr)) && !(sc = MID(w, "screen")) &&

@@ -339,6 +339,23 @@ int main(int argc, char **argv) { @autoreleasepool {
 				    fabs(vol367.frame.origin.y - (botEdge + 8.0 - 75.5)) < 0.6,
 				    "367x151 bottom banner margin mismatch");
 				[vol367 orderOut:nil];
+
+				[vol367 setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 169) display:NO];
+				[vol367 orderFront:nil];
+				REQUIRE(fabs(vol367.frame.origin.x - volX) < 0.6 &&
+				    fabs(vol367.frame.origin.y - (botEdge + 8.0 - 75.5)) < 0.6,
+				    "367x169 bottom volume banner margin mismatch");
+				[vol367 orderOut:nil];
+
+				postSlots(slotsNotif, pidA, @[
+					@{@"applet": @"sound", @"scene": @"com.apple.menuextra.sound", @"frame": NSStringFromRect(sSlot), @"edge": @(topEdge), @"spacing": @8}
+				], &slotsAcked);
+				[vol367 setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 169) display:NO];
+				[vol367 orderFront:nil];
+				REQUIRE(fabs(vol367.frame.origin.x - volX) < 0.6 &&
+				    fabs(vol367.frame.origin.y - (topEdge - 8.0 + 9.5 - 169.0)) < 0.6,
+				    "367x169 top volume banner margin mismatch");
+				[vol367 orderOut:nil];
 			}
 
 			postSlots(slotsNotif, pidA, @[], &slotsAcked);
@@ -363,6 +380,16 @@ int main(int argc, char **argv) { @autoreleasepool {
 			if ([m[@"applet"] isEqual:@"sound"]) soundId = [m[@"window"] unsignedLongLongValue];
 			else bentoId = [m[@"window"] unsignedLongLongValue];
 		REQUIRE(soundId && bentoId, "missing item ids");
+
+		slotsAcked = NO;
+		call("remote-layout", test_json_str(@[
+			@{@"window": @(soundId), @"frame": NSStringFromRect(botSound), @"visible": @NO, @"popup": @(NSMinY(scr)), @"popupSpacing": @8, @"scale": @1},
+			@{@"window": @(bentoId), @"frame": NSStringFromRect(NSZeroRect), @"visible": @NO, @"scale": @1}
+		]).UTF8String);
+		REQUIRE(test_pump_runloop_until(^BOOL{ return slotsAcked && latestSlots.count == 1; }, 3.0),
+		    "hidden fullscreen banner slot not published or zero-rect slot not cleared");
+		REQUIRE(fabs([latestSlots.firstObject[@"edge"] doubleValue] - NSMinY(scr)) < 0.6,
+		    "hidden fullscreen banner slot edge mismatch");
 
 		slotsAcked = NO;
 		call("remote-layout", test_json_str(@[

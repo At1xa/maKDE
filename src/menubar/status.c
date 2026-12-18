@@ -440,7 +440,7 @@ static int
 beslot(id e, struct mkd_banner_slot *o)
 {
 	struct entry *d = DT(e);
-	if (!d->svis || mkd_empty_rect(d->pslot))
+	if (mkd_empty_rect(d->pslot))
 		return 0;
 	return *o = (struct mkd_banner_slot){ d->pslot.origin.x,
 	                                       d->pslot.origin.y,
