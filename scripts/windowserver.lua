@@ -12,7 +12,7 @@ local sock = '/var/run/makde/' .. proc.getuid() .. '.sock'
 local tmpdir = proc.mkdtemp('/private/tmp/mkd-menubar')
 
 local ok, rc = pcall(function()
-	proc.chmod(tmpdir, 511)
+	proc.chmod(tmpdir, 493)
 	local cmd = {
 		root .. '/build/mkd-windowserver',
 		cmd_arg,

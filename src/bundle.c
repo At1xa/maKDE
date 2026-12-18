@@ -65,19 +65,88 @@ walk(const unsigned char *r, uint64_t rl, uint32_t c, const char *st)
 	return !st && o != rl ? -1 : 0;
 }
 int
+mk4b_validate_and_unpack(const unsigned char *s, size_t sz, const char *st,
+                         char hex_out[65])
+{
+	unsigned char *raw;
+	unsigned long dl, rl;
+	unsigned c;
+	char h[65], g[65];
+	int rc;
+
+	if (!s || sz < MK4B_HDR || memcmp(s, "MK4B", 4) ||
+	    MK4B_G32(s + 4) != MK4B_VER)
+		return -1;
+	mkd_digest_hex(s + 8, 32, h);
+	if (hex_out)
+		memcpy(hex_out, h, 65);
+	rl = MK4B_G64(s + 40);
+	c = MK4B_G32(s + 48);
+	if (!rl || rl > MK4B_MAX || !c || !(raw = malloc(rl + 1)))
+		return -1;
+	dl = compression_decode_buffer(raw, rl + 1, s + MK4B_HDR,
+	                               sz - MK4B_HDR, NULL, COMPRESSION_LZFSE);
+	rc = dl != rl;
+	W(!rc, mkd_sha256_bytes(raw, rl, g));
+	rc = rc || !S(g, h) || walk(raw, rl, c, 0) ? -1 : 0;
+	if (!rc && st && *st) {
+		mkd_remove_tree(st, 0);
+		if (mkdir(st, 0755) < 0 || walk(raw, rl, c, st) < 0) {
+			mkd_remove_tree(st, 0);
+			rc = -1;
+		}
+	}
+	free(raw);
+	return rc;
+}
+void
+mkd_bundle_prune(const char *ca, const char *rn)
+{
+	struct vec v = { 0 }, paths = { 0 };
+	struct kinfo_proc *pl;
+	char ch[PATH_MAX], re[PATH_MAX], pb[4096];
+	size_t i, j, np = 0, cl, l;
+	int u, hr;
+
+	if (!ca || !*ca || mkd_list_entries(ca, &v, 0) < 0)
+		return;
+	for (i = 0; i < v.n; i++)
+		if (mkd_starts(v.v[i], "runtime-") && (!rn || !S(v.v[i], rn)))
+			break;
+	if (i == v.n) {
+		vfree(&v);
+		return;
+	}
+	pl = mkd_processes(&np);
+	for (j = 0; j < np; j++)
+		if (mkd_proc_path(pl[j].kp_proc.p_pid, pb, sizeof(pb)))
+			vpush(&paths, pb);
+	free(pl);
+	for (i = 0; i < v.n; i++) {
+		I(!mkd_starts(v.v[i], "runtime-") || (rn && S(v.v[i], rn)) ||
+		          F(ch, "%s/%s", ca, v.v[i]),
+		  continue);
+		cl = strlen(ch);
+		hr = realpath(ch, re) != 0;
+		l = hr ? strlen(re) : 0;
+		for (u = 0, j = 0; j < paths.n && !u; j++)
+			u = UN(paths.v[j], ch, cl) ||
+			    (hr && UN(paths.v[j], re, l));
+		W(!u, mkd_remove_tree(ch, 0));
+	}
+	vfree(&paths);
+	vfree(&v);
+}
+int
 mkd_bundle_extract(char *out, size_t size)
 {
 	const unsigned char *s;
-	unsigned char *raw;
-	unsigned long sz = 0, dl, rl, i, j, np, cl, l;
+	unsigned long sz = 0, rl;
 	unsigned c;
-	char h[65], g[65], ca[PATH_MAX], tg[PATH_MAX], rd[PATH_MAX],
-		st[PATH_MAX], sr[PATH_MAX], rn[64];
-	char bd[66], ch[PATH_MAX], re[PATH_MAX], pb[4096], *sl;
+	char h[65], ca[PATH_MAX], tg[PATH_MAX], rd[PATH_MAX], st[PATH_MAX],
+		sr[PATH_MAX], rn[64], bd[66], *sl;
 	const char *e;
-	struct kinfo_proc *pl;
-	struct vec v;
-	int pr = 0, rc, er, u, hr;
+	int pr = 0, rc, er;
 	I(!out || !size, return -1);
 	s = getsectiondata(&_mh_execute_header, "__DATA", "__mkdbundle", &sz);
 	I(!s || !sz, return 0);
@@ -94,12 +163,10 @@ mkd_bundle_extract(char *out, size_t size)
 		sl = strrchr(ca, '/');
 		sl ? (void)(sl[sl == ca ? 1 : 0] = 0) : (void)F(ca, ".");
 	} else {
-		rc = (e = getenv("HOME")) && *e ?
-		             F(ca, "%s/Library/Caches/makde", e) :
-		     (e = getenv("TMPDIR")) && *e ?
-		             (F(st, "%s", e) || (mkd_strip_slashes(st),
-		                                 F(ca, "%s/mkd-cache", st))) :
-		             F(ca, "/tmp/mkd-cache");
+		if ((e = getenv("HOME")) && *e)
+			rc = F(ca, "%s/Library/Caches/makde", e);
+		else
+			rc = F(ca, "%s/mkd-cache", mkd_tmpdir(st, sizeof(st)));
 		I(rc || F(rn, "runtime-%.16s", h) || F(tg, "%s/%s", ca, rn),
 		  return -1);
 		pr = 1;
@@ -107,43 +174,20 @@ mkd_bundle_extract(char *out, size_t size)
 	I(F(rd, "%s/.ready", tg), return -1);
 	I(rok(tg, rd, h), goto done);
 	I(F(st, "%s/.stage.%.16s.%d", ca, h, (int)getpid()) ||
-	          F(sr, "%s/.ready", st) || !(raw = malloc(rl + 1)),
+	          F(sr, "%s/.ready", st),
 	  return -1);
-	dl = compression_decode_buffer(raw, rl + 1, s + MK4B_HDR,
-	                               sz - MK4B_HDR, NULL, COMPRESSION_LZFSE);
-	rc = dl != rl;
-	W(!rc, mkd_sha256_bytes(raw, rl, g));
-	rc = rc || !S(g, h) || walk(raw, rl, c, 0) ? -1 : 0;
-	W(!rc,
-	  (rc = mkd_mkdir_p(ca) < 0 ?
-	                -1 :
-	                (mkd_remove_tree(st, 0),
-	                 mkdir(st, 0755) < 0 ? -1 : walk(raw, rl, c, st))));
-	free(raw);
+	I(mkd_mkdir_p(ca) < 0 || mk4b_validate_and_unpack(s, sz, st, 0) < 0,
+	  return -1);
 	snprintf(bd, 66, "%s\n", h);
-	I(rc < 0 || mkd_write_atomic(sr, bd, 65, 0644) < 0,
+	I(mkd_write_atomic(sr, bd, 65, 0644) < 0,
 	  return mkd_remove_tree(st, 0), -1);
 	I(rename(st, tg) < 0, er = errno; mkd_remove_tree(st, 0);
 	  I((er != EEXIST && er != ENOTEMPTY && er != ENOTDIR) ||
 	            !rok(tg, rd, h),
 	    return -1);
 	  goto done);
-	if (pr && !mkd_list_entries(ca, &v, 0)) {
-		for (pl = mkd_processes(&np), i = 0; i < v.n; i++) {
-			I(!mkd_starts(v.v[i], "runtime-") || S(v.v[i], rn) ||
-			          F(ch, "%s/%s", ca, v.v[i]),
-			  continue);
-			cl = strlen(ch), hr = realpath(ch, re) != 0,
-			l = hr ? strlen(re) : 0;
-			for (u = j = 0; j < np && !u; j++)
-				u = mkd_proc_path(pl[j].kp_proc.p_pid, pb,
-				                   4096) &&
-				    (UN(pb, ch, cl) || (hr && UN(pb, re, l)));
-			W(!u, mkd_remove_tree(ch, 0));
-		}
-		free(pl);
-		vfree(&v);
-	}
+	if (pr)
+		mkd_bundle_prune(ca, rn);
 done:
 	return snprintf(out, size, "%s", tg) < (int)size ? 1 : -1;
 }

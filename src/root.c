@@ -205,29 +205,45 @@ handle(int c)
 	if (ln != MKD_ROOT_TASK_MAGIC) {
 		W(ln > MX || !g || fullio(c, b, ln, 0) < 0, _exit(1));
 		for (b[ln] = 0, e = b + ln, p = b + strlen(b) + 1; p < e;
-		     p += strlen(p) + 1)
+		     p += strlen(p) + 1) {
+			if (ac >= MX / 2)
+				_exit(1);
 			av[ac++] = p;
+		}
 		av[ac] = NULL;
 		if (!ac)
 			cd = 0;
 		else if (!path_in(root, al, 3, av[0], resolved)) {
-			dprintf(f[2],
-			        "mkd-root: not a mkd root command: %s\n",
+			dprintf(f[2], "mkd-root: not a mkd root command: %s\n",
 			        av[0]);
 			cd = 126;
 		} else if (!(pid = fork())) {
+			int k;
 			dup2(f[0], 0);
 			dup2(f[1], 1);
 			dup2(f[2], 2);
+			for (k = 0; k < 3; k++)
+				if (f[k] > 2 && (!k || f[k] != f[0]) &&
+				    (k < 2 || f[k] != f[1]))
+					close(f[k]);
+			if (c > 2)
+				close(c);
 			W(chdir(b) < 0, chdir("/"));
 			execv(resolved, av);
 			dprintf(2, "mkd-root: %s: %s\n", resolved,
 			        strerror(errno));
 			_exit(127);
-		} else if (pid > 0 && wait4(pid, &st, 0, &ru) == pid)
-			cd = WIFEXITED(st) ? WEXITSTATUS(st) :
-			                     128 + WTERMSIG(st),
-			pk = ru.ru_maxrss;
+		} else if (pid > 0) {
+			pid_t wr;
+			while ((wr = wait4(pid, &st, 0, &ru)) < 0 &&
+			       errno == EINTR)
+				;
+			if (wr == pid) {
+				cd = WIFEXITED(st) ? WEXITSTATUS(st) :
+				                     128 + WTERMSIG(st);
+				pk = ru.ru_maxrss;
+			}
+		}
 		fullio(c, &cd, 4, 1);
 		fullio(c, &pk, 8, 1);
 		_exit(0);
@@ -235,10 +251,14 @@ handle(int c)
 	W(fullio(c, &tp, 4, 0) < 0, _exit(0));
 	if (!tp) {
 		struct proc_taskinfo ti;
-		if (proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &ti,
-		                 sizeof(ti)) == sizeof(ti)) {
+		pid_t dp = getppid();
+		if (dp <= 1 || proc_pidinfo(dp, PROC_PIDTASKINFO, 0, &ti,
+		                            sizeof(ti)) != sizeof(ti))
+			dp = getpid();
+		if (proc_pidinfo(dp, PROC_PIDTASKINFO, 0, &ti, sizeof(ti)) ==
+		    sizeof(ti)) {
 			uint64_t kb = ti.pti_resident_size >> 10;
-			rm = kb > UINT32_MAX ? UINT32_MAX : (uint32_t)kb;
+			rm = kb >= UINT32_MAX ? UINT32_MAX - 1 : (uint32_t)kb;
 		}
 		goto rep;
 	}

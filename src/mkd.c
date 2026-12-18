@@ -107,10 +107,6 @@
                  (s))
 #define FL(l, t, v) \
         for (l = t ? strtok_r(t, "\n", &v) : 0; l; l = strtok_r(0, "\n", &v))
-#define PVV(a, c, x, m, y)                                                 \
-        (vpush(a, "env"), vpushf(a, "MKD_MENU_CONFIG=%s", c),              \
-         W(x, vpush(a, x)), vpushf(a, "%s/build/%s", root, "panel-items"), \
-         VP(a, m, root), W(y, vpush(a, y)))
 struct mb_scan {
 	int ws, ub, ag, ag_any, out, sh, cc;
 	pid_t ap, cp;
@@ -319,6 +315,62 @@ vr(struct vec *v, int of, int ef)
 	vfree(v);
 	return r;
 }
+static void
+release_mp(CFMessagePortRef mp)
+{
+	if (!mp)
+		return;
+	if (CFGetTypeID(mp) == CFMessagePortGetTypeID())
+		CFMessagePortInvalidate(mp);
+	CFRelease(mp);
+}
+static char *
+push_menu_config(const char *cfg)
+{
+	const char *cur = getenv("MKD_MENU_CONFIG");
+	char *prev = cur ? copy_string(cur) : NULL;
+	setenv("MKD_MENU_CONFIG", cfg, 1);
+	return prev;
+}
+static void
+pop_menu_config(char *prev)
+{
+	if (prev) {
+		setenv("MKD_MENU_CONFIG", prev, 1);
+		free(prev);
+	} else {
+		unsetenv("MKD_MENU_CONFIG");
+	}
+}
+static int
+panel_items_capture(const char *cfg, const char *sub, char **out)
+{
+	char bin[PATH_MAX];
+	char *prev = push_menu_config(cfg);
+	int rc;
+
+	F(bin, "%s/build/panel-items", root);
+	rc = mkd_capture(AV(bin, (char *)sub, root), 0, 1, out);
+	pop_menu_config(prev);
+	return rc;
+}
+static int
+panel_items_run(const char *cfg, const char *sub, const char *arg0, int ac,
+                char **av)
+{
+	struct vec a = { 0 };
+	char *prev = push_menu_config(cfg);
+	int rc;
+
+	vpushf(&a, "%s/build/panel-items", root);
+	VP(&a, sub, root);
+	W(arg0, vpush(&a, arg0));
+	if (ac > 0)
+		vpushv(&a, ac, av);
+	rc = vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT);
+	pop_menu_config(prev);
+	return rc;
+}
 static int
 dock_load(const char *m, int ac, char **av)
 {
@@ -498,7 +550,7 @@ wrv(int n, const char *const *cmds, char **out)
 	W(out, *out = 0);
 	I(n <= 0, return 0);
 	D(!mkdtemp(tmp), "mkdtemp:");
-	chmod(tmp, 0777);
+	chmod(tmp, 0755);
 	W(!mkd_asset_dir(root, PN, as, PATH_MAX),
 	  F(as, "%s/build/assets/panel", root));
 	VP(&a, PF(wb, "%s/build/%s", root, "mkd-windowserver"), (char *)lbl,
@@ -871,7 +923,7 @@ dock_retired(void)
 					char *req[2] = { "frames-status", "" };
 					ok = mkd_dock_send(mp, 2, req, NULL) ==
 					     0;
-					CFRelease(mp);
+					release_mp(mp);
 				}
 			} else {
 				ok = !mkd_capture(AV(PF(bn, "%s/build/%s",
@@ -1199,17 +1251,25 @@ status_runtime_changed(const char *d)
 		nd[96], *t, *ln, *sv = 0;
 	char *e, *ln2;
 	long pid;
-	int chg = 0;
-	I(!LIVE() || mkd_file_digest(PF(sp, "%s/build/%s", root,
-	                                 "menubar-status.dylib"),
-	                              MKD_SHA256, hex),
-	  return 0);
-	F(nd, "/menubar-status-%s.dylib", hex);
+	int chg = 0, hashed = 0;
+	I(!LIVE(), return 0);
 	t = read_text(PF(p, "%s/status.pids", d));
 	FL(ln, t, sv)
 	{
 		pid = strtol(ln, &e, 10);
-		I(e == ln || *e || pid <= 0 || kill((pid_t)pid, 0), continue);
+		I(e == ln || *e || pid <= 0 ||
+		          (kill((pid_t)pid, 0) && errno != EPERM),
+		  continue);
+		if (!hashed) {
+			if (mkd_file_digest(PF(sp, "%s/build/%s", root,
+			                       "menubar-status.dylib"),
+			                    MKD_SHA256, hex)) {
+				free(t);
+				return 0;
+			}
+			F(nd, "/menubar-status-%s.dylib", hex);
+			hashed = 1;
+		}
 		PF(lp, "%s/makde/menu-status/%d.loaded",
 		   mkd_tmpdir(tb, sizeof(tb)), (int)pid);
 		ln2 = mkd_read_line(lp, 2);
@@ -1290,7 +1350,7 @@ host_menubar_check(struct mb_scan *out, int mode)
 	                              kCFRunLoopDefaultMode, &rep);
 	if (req)
 		CFRelease(req);
-	CFRelease(mp);
+	release_mp(mp);
 	if (kr != kCFMessagePortSuccess || !rep)
 		return -1;
 	if (mode == 2) {
@@ -1400,15 +1460,18 @@ panel_bc(const char *vb)
 		vpushf(&a, "%s/build/%s", root, "panel-items");
 		VP(&a, PN, root);
 	} else {
-		PVV(&a, c, se, PN, NULL);
+		vpush(&a, "env");
+		vpushf(&a, "MKD_MENU_CONFIG=%s", c);
+		vpush(&a, se);
+		vpushf(&a, "%s/build/%s", root, "panel-items");
+		VP(&a, PN, root);
 	}
 	hs = stx(d, PN, "host", (int)a.n, a.v, sv[1]);
 	vfree(&a);
 	close(sv[1]);
 	if (!LIVE()) {
-		PVV(&a, c, NULL, "server-settings", NULL);
-		cf = mkd_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
-		vfree(&a);
+		cf = panel_items_capture(c, "server-settings", &ws) || !ws ||
+		     !*ws;
 		W(!cf, mkd_chomp(ws));
 		W(!cf && (tln = strstr(ws, "outputs-retire ")) &&
 		          sscanf(tln + 15, "%*d %*d %*d %d", &top) == 1,
@@ -1445,12 +1508,10 @@ panel_bc(const char *vb)
 				if (cf) {
 					free(ws);
 					ws = 0;
-					PVV(&a, c, NULL, "server-settings",
-					    NULL);
-					cf = mkd_capture(vargv(&a), 0, 1,
-					                 &ws) ||
+					cf = panel_items_capture(
+						     c, "server-settings",
+						     &ws) ||
 					     !ws || !*ws;
-					vfree(&a);
 				}
 				W(!cf, mkd_chomp(ws));
 				W(!cf &&
@@ -1611,7 +1672,10 @@ panel_bc(const char *vb)
 		  "verify exit %d\n",
 		  h, r, sr, v);
 		bo(c);
-		die("panel update incomplete; replacement retired");
+		E("%s: panel update incomplete; replacement retired\n",
+		  argv0 ? argv0 : "mkd");
+		free(c);
+		return 1;
 	}
 	IF(x && *x,
 	   printf(PA "KDE panel on (excluded from injection: %s).\n", x),
@@ -1642,14 +1706,29 @@ panel_setting_idx(const char *k)
 			return i;
 	return -1;
 }
+static int __attribute__((format(printf, 3, 4)))
+set_perr(char *err, size_t cap, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (err && cap) {
+		va_start(ap, fmt);
+		vsnprintf(err, cap, fmt, ap);
+		va_end(ap);
+	}
+	return 2;
+}
 static int
-panel_cmd_validate(int ac, char **av, int *is_get_out)
+panel_cmd_validate_err(int ac, char **av, int *is_get_out, char *err,
+                       size_t cap)
 {
 	int i = 0, idx, tv = 0, all_keys = 1;
 
-	U(ac <= 0,
-	  "-p takes 1, 0, -s, size, opacity, blur, noise, contrast, floating "
-	  "or location" H(" -ph"));
+	if (ac <= 0)
+		return set_perr(
+			err, cap,
+			"-p takes 1, 0, -s, size, opacity, blur, "
+			"noise, contrast, floating or location" H(" -ph"));
 	for (i = 0; i < ac; i++)
 		if (panel_setting_idx(av[i]) < 0)
 			all_keys = 0;
@@ -1667,14 +1746,21 @@ panel_cmd_validate(int ac, char **av, int *is_get_out)
 		idx = panel_setting_idx(k);
 		if (idx < 0) {
 			if (i == 0)
-				usage_err("-p takes 1, 0, -s, size, opacity, "
-				          "blur, noise, contrast, floating or "
-				          "location" H(" -ph"));
-			usage_err("unexpected argument '%s'" H(" -ph"), k);
+				return set_perr(
+					err, cap,
+					"-p takes 1, 0, -s, size, opacity, "
+					"blur, noise, contrast, floating or "
+					"location" H(" -ph"));
+			return set_perr(err, cap,
+			                "unexpected argument '%s'" H(" -ph"),
+			                k);
 		}
 		ps = &panel_settings[idx];
 		i++;
-		U(i >= ac, "missing value for panel %s" H(" -ph"), k);
+		if (i >= ac)
+			return set_perr(err, cap,
+			                "missing value for panel %s" H(" -ph"),
+			                k);
 		if (idx == 4) {
 			int rem = ac - i;
 			int next_is_key =
@@ -1683,17 +1769,20 @@ panel_cmd_validate(int ac, char **av, int *is_get_out)
 			    panel_setting_idx(av[i]) < 0 &&
 			    panel_setting_idx(av[i + 1]) < 0 &&
 			    panel_setting_idx(av[i + 2]) < 0) {
-				U(!inm(av[i], 0, 10, 1) ||
-				          !inm(av[i + 1], 0, 10, 1) ||
-				          !inm(av[i + 2], 0, 10, 1),
-				  "panel contrast values must be numbers from "
-				  "0 to 10");
+				if (!inm(av[i], 0, 10, 1) ||
+				    !inm(av[i + 1], 0, 10, 1) ||
+				    !inm(av[i + 2], 0, 10, 1))
+					return set_perr(
+						err, cap,
+						"panel contrast values must "
+						"be numbers from 0 to 10");
 				i += 3;
 				continue;
 			}
 			if (!next_is_key && rem == 2 &&
 			    panel_setting_idx(av[i + 1]) < 0)
-				usage_err("panel contrast %s", ps->e);
+				return set_perr(err, cap, "panel contrast %s",
+				                ps->e);
 		}
 		v = av[i++];
 		ok = (idx == 5 ? mkd_parse_toggle(v, &tv) :
@@ -1701,27 +1790,35 @@ panel_cmd_validate(int ac, char **av, int *is_get_out)
 		                 0) ||
 		     (ps->lo >= 0 && inm(v, ps->lo, ps->hi, 0)) ||
 		     (ps->vs && hw(ps->vs, v));
-		U(!ok, "panel %s %s", k, ps->e);
+		if (!ok)
+			return set_perr(err, cap, "panel %s %s", k, ps->e);
 		if (i < ac && panel_setting_idx(av[i]) < 0)
-			usage_err("unexpected argument '%s'" H(" -ph"), av[i]);
+			return set_perr(err, cap,
+			                "unexpected argument '%s'" H(" -ph"),
+			                av[i]);
 	}
+	return 0;
+}
+static int
+panel_cmd_validate(int ac, char **av, int *is_get_out)
+{
+	char err[256] = "";
+	if (panel_cmd_validate_err(ac, av, is_get_out, err, sizeof(err)))
+		usage_err("%s", err);
 	return 0;
 }
 static int
 panel_cmd(int ac, char **av, int no_reload)
 {
 	char *c, dir[PATH_MAX];
-	struct vec a = { 0 };
 	struct mkd_sb sum = { 0 };
 	int is_get = 0, i, r = 0;
 
 	panel_cmd_validate(ac, av, &is_get);
 	c = bar_config_path(1, "panel.json");
 	if (is_get) {
-		for (i = 0; i < ac && !r; i++) {
-			PVV(&a, c, NULL, "get", av[i]);
-			r = vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT);
-		}
+		for (i = 0; i < ac && !r; i++)
+			r = panel_items_run(c, "get", av[i], 0, NULL);
 		free(c);
 		return r;
 	}
@@ -1730,10 +1827,8 @@ panel_cmd(int ac, char **av, int no_reload)
 	F(dir, "%s", panel_config);
 	mkd_parent_dir(dir);
 	mkdir_p(dir);
-	PVV(&a, c, NULL, "set", panel_config);
-	vpushv(&a, ac, av);
-	D(vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT), "cannot save panel %s",
-	  av[0]);
+	D(panel_items_run(c, "set", panel_config, ac, av),
+	  "cannot save panel %s", av[0]);
 	W(!no_reload && !panel_alive("host"),
 	  (D(ensure_default_theme(), "default theme installation failed"),
 	   D(!mkd_env_on("MKD_RUN") && elevate_once(),
@@ -1777,14 +1872,12 @@ rfd(const char *p, int fl, int e2, int sv[2])
 static unsigned
 finder_features_on(void)
 {
-	pid_t p2;
-	int sv[2], r1;
-	I(!(p2 = fork_checked()), silence_fd(1); silence_fd(2);
-	  _exit(window_buttons(ST, 1, AV("Finder")) != 0));
+	int sv[2], r1, r2;
 	rfd("/dev/null", O_WRONLY, 1, sv);
 	r1 = mkd_rt_run(root, dock_state, FR, 0, 1, AV("verify"));
+	r2 = window_buttons(ST, 1, AV("Finder"));
 	rfd(0, 0, 0, sv);
-	return (!r1 ? FF_PREVIEW : 0) | (!wait_status(p2) ? 2 : 0);
+	return (!r1 ? FF_PREVIEW : 0) | (!r2 ? 2 : 0);
 }
 static const char *const finder_pref_keys[4] = {
 	"DisableAllAnimations",
@@ -1964,7 +2057,7 @@ window_buttons(const char *vb, int ac, char **av)
 			vpush(&req, vb);
 			vpushv(&req, ac, av);
 			st = mkd_dock_send(mp, (int)req.n, req.v, stdout);
-			CFRelease(mp);
+			release_mp(mp);
 			vfree(&req);
 		} else {
 			st = 3;
@@ -2456,59 +2549,102 @@ job_run(const char *n, const char *v, struct run_stream *rs)
 	job_start(n, v, &j, rs);
 	return job_wait(&j, rs);
 }
-struct wb_pid_arg {
-	pid_t old_finder;
-	char npb[32], whex[65];
-};
-static void *
-wb_pid_thr(void *arg)
+static int
+job_run_inproc(const char *n, const char *v, struct run_stream *rs)
 {
-	struct wb_pid_arg *a = arg;
+	char *f = job_file(n), base[PATH_MAX], pk[PATH_MAX], bd[128];
+	char *old_run = 0, *old_pk = 0, *old_pt = 0;
+	const char *ev;
+	struct rusage r0, r1;
+	uint64_t t0 = mkd_now_ms();
+	int sv[2], rc, grp = mod_group(n);
+	long mx = 0;
+	FILE *fp;
+
+	F(base, "%s/%s", rtm, f);
+	free(f);
+	F(pk, "%s.peak", base);
+	if ((ev = getenv("MKD_RUN")))
+		old_run = copy_string(ev);
+	if ((ev = getenv("MKD_PEAK")))
+		old_pk = copy_string(ev);
+	if ((ev = getenv("MKD_PARTS")))
+		old_pt = copy_string(ev);
+	setenv("MKD_RUN", "1", 1);
+	setenv("MKD_PEAK", pk, 1);
+	setenv("MKD_PARTS", rtm, 1);
+	stream_add(rs, grp);
+	getrusage(RUSAGE_CHILDREN, &r0);
+	rfd(base, OWT, 1, sv);
+	rc = module_run(n, v, 0, 0);
+	fflush(0);
+	rfd(0, 0, 0, sv);
+	getrusage(RUSAGE_CHILDREN, &r1);
+	if (r1.ru_maxrss > r0.ru_maxrss)
+		mx = r1.ru_maxrss;
+	if (old_run)
+		setenv("MKD_RUN", old_run, 1);
+	else
+		unsetenv("MKD_RUN");
+	if (old_pk)
+		setenv("MKD_PEAK", old_pk, 1);
+	else
+		unsetenv("MKD_PEAK");
+	if (old_pt)
+		setenv("MKD_PARTS", old_pt, 1);
+	else
+		unsetenv("MKD_PARTS");
+	free(old_run);
+	free(old_pk);
+	free(old_pt);
+	if ((fp = fopen(pk, "a"))) {
+		fprintf(fp, "%ld\n", mx);
+		fclose(fp);
+	}
+	mkd_write_text(PF(pk, "%s.time", base),
+	               PF(bd, "%llu %llu\n", (ULL)t0, (ULL)mkd_now_ms()));
+	mkd_write_text(PF(pk, "%s.rc", base), PF(bd, "%d\n", rc < 0 ? 1 : rc));
+	stream_done(rs, grp);
+	return rc != 0;
+}
+static void
+apply_wb_pid(const char *npb, const char *whex)
+{
 	char cl[160], ab[PATH_MAX], wb_bin[PATH_MAX];
 	CFMessagePortRef mp;
-	pid_t nf;
 	int wr = 1;
 
-	if (a->old_finder > 0) {
-		nf = mkd_wait_proc_launch("Finder", a->old_finder, 3000, 0, 0);
-		if (nf <= 0)
-			return 0;
-		F(a->npb, "%d", (int)nf);
-	}
-	if (!a->npb[0])
-		return 0;
-	if (a->whex[0] && mkd_asset_dir(root, "buttons", ab, sizeof(ab))) {
-		F(cl, "org.makde.window-buttons-global-%s.%s", a->whex,
-		  a->npb);
+	if (!npb || !*npb)
+		return;
+	if (whex && *whex && mkd_asset_dir(root, "buttons", ab, sizeof(ab))) {
+		F(cl, "org.makde.window-buttons-global-%s.%s", whex, npb);
 		if ((mp = mkd_dock_port(cl))) {
 			wr = mkd_dock_send(mp, 2, AV("set", ab), 0) != 0;
-			CFRelease(mp);
+			release_mp(mp);
 		}
 	}
 	if (wr) {
 		F(cl, "org.makde.windowbuttons.%d", (int)getuid());
 		if ((mp = mkd_dock_port(cl))) {
-			wr = mkd_dock_send(mp, 3, AV("on", "-p", a->npb), 0) !=
-			     0;
-			CFRelease(mp);
+			wr = mkd_dock_send(mp, 3, AV("on", "-p", (char *)npb),
+			                   0) != 0;
+			release_mp(mp);
 		}
 	}
 	if (wr) {
 		PF(wb_bin, "%s/build/%s", root, WB);
-		(void)rcm(AV(wb_bin, root, "on", "-p", a->npb), MKD_FD_NULL,
-		          MKD_FD_NULL);
+		(void)rcm(AV(wb_bin, root, "on", "-p", (char *)npb),
+		          MKD_FD_NULL, MKD_FD_NULL);
 	}
-	return 0;
 }
 static int
 finder_apply_main(const char *pmode, const char *gate, int do_wb,
                   const char *base)
 {
 	char fl[PATH_MAX], rb[PATH_MAX], pk[PATH_MAX], npf[PATH_MAX], bd[128];
-	char *t;
+	char npb[32] = "", whex[65] = "", *t;
 	uint64_t t0;
 	int lrc, rc, sv[2], use_lg = 0;
-	struct wb_pid_arg wba = { 0 };
 
 	PF(npf, "%s.pid", base);
 	unlink(npf);
@@ -2523,7 +2659,7 @@ finder_apply_main(const char *pmode, const char *gate, int do_wb,
 		}
 	}
 	if (do_wb && S(pmode, "force")) {
-		char wsrc[PATH_MAX], whex[65], wdst[PATH_MAX];
+		char wsrc[PATH_MAX], wdst[PATH_MAX];
 		if (snprintf(wsrc, sizeof(wsrc), "%s/build/%s.dylib", root,
 		             WB) < (int)sizeof(wsrc) &&
 		    !mkd_file_digest(wsrc, MKD_SHA256, whex) &&
@@ -2533,7 +2669,8 @@ finder_apply_main(const char *pmode, const char *gate, int do_wb,
 			    dock_state, whex) < (int)sizeof(wdst) &&
 		    !access(wdst, R_OK)) {
 			setenv("MKD_LOAD_EXTRA", wdst, 1);
-			snprintf(wba.whex, sizeof(wba.whex), "%s", whex);
+		} else {
+			whex[0] = 0;
 		}
 	}
 	PF(fl, "%s.load", base);
@@ -2563,7 +2700,7 @@ finder_apply_main(const char *pmode, const char *gate, int do_wb,
 		if (nf <= 0)
 			nf = mkd_user_process_named("Finder");
 		if (nf > 0)
-			F(wba.npb, "%d", (int)nf);
+			F(npb, "%d", (int)nf);
 	} else {
 		unlink(npf);
 	}
@@ -2575,7 +2712,8 @@ finder_apply_main(const char *pmode, const char *gate, int do_wb,
 	mkd_write_text(PF(pk, "%s.time", base),
 	               PF(bd, "%llu %llu\n", (ULL)t0, (ULL)mkd_now_ms()));
 	mkd_write_text(PF(pk, "%s.rc", base), PF(bd, "%d\n", rc));
-	W(do_wb && wba.npb[0], wb_pid_thr(&wba));
+	if (do_wb && npb[0])
+		apply_wb_pid(npb, whex);
 	return rc;
 }
 static int
@@ -2948,8 +3086,8 @@ run_all(const char *vb, const char *only)
 		*fn;
 	FILE *fp;
 	size_t i;
-	int g, ps_fd = -1;
-	pid_t ps_pid = -1, ps_rhp = 0;
+	int g, inproc = !all && (S(only, PN) || S(only, MB)) &&
+	                (LIVE() || !onv || !S(only, PN));
 	printf("%sing mkd%s%s...\n", vs[vi], all ? "" : " ", all ? "" : only);
 	fflush(stdout);
 	t0 = p0 = mkd_now_ms();
@@ -3005,30 +3143,20 @@ run_all(const char *vb, const char *only)
 	rs.enabled = 1;
 	for (g = 0; g < 6; g++)
 		rs.hold[g] = 1;
-	if (all && LIVE() && !onv) {
-		char rrb[PATH_MAX], rps[32];
-		int pfd[2];
-		PF(rrb, "%s/build/%s", root, "mkd-root");
-		ps_rhp = root_helper_exe(RSK(sk), rrb, sizeof(rrb));
-		if (ps_rhp > 0 && pipe(pfd) == 0) {
-			fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
-			fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
-			F(rps, "%d", (int)ps_rhp);
-			ps_pid = mkd_spawn(
-				AV("/bin/ps", "-o", "rss=", "-p", rps), pfd[1],
-				MKD_FD_NULL, 0);
-			close(pfd[1]);
-			if (ps_pid > 0)
-				ps_fd = pfd[0];
-			else
-				close(pfd[0]);
-		}
-	}
 	if (offv) {
 		W(all, setenv("MKD_RESTART_DIR", rtm, 1));
-		I(IN(PN, only) && (is_on(PN) || dr),
-		  job_start(PN, "off", &pp, &rs);
-		  pe = 1; rs.hold[0] = 0);
+		if (IN(PN, only) && (is_on(PN) || dr)) {
+			pe = 1;
+			rs.hold[0] = 0;
+			if (inproc) {
+				if (!job_run_inproc(PN, "off", &rs)) {
+					setenv("MKD_MENUBAR_RESTORED", "1", 1);
+					mb_restored = 1;
+				}
+			} else {
+				job_start(PN, "off", &pp, &rs);
+			}
+		}
 		W(IN(WB, only),
 		  (job_start(WB, "off", &jb[nj++], &rs), rs.hold[4] = 0));
 		if (IN(FP, only) && keep_fp) {
@@ -3134,27 +3262,6 @@ run_all(const char *vb, const char *only)
 					unsetenv("MKD_SKIP_PID");
 			}
 			mkd_rt_tidy(root, dock_state);
-			{
-				char rrb[PATH_MAX], rps[32];
-				int pfd[2];
-				PF(rrb, "%s/build/%s", root, "mkd-root");
-				ps_rhp = root_helper_exe(RSK(sk), rrb,
-				                         sizeof(rrb));
-				if (ps_rhp > 0 && pipe(pfd) == 0) {
-					fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
-					fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
-					F(rps, "%d", (int)ps_rhp);
-					ps_pid = mkd_spawn(
-						AV("/bin/ps", "-o",
-						   "rss=", "-p", rps),
-						pfd[1], MKD_FD_NULL, 0);
-					close(pfd[1]);
-					if (ps_pid > 0)
-						ps_fd = pfd[0];
-					else
-						close(pfd[0]);
-				}
-			}
 			if (fp_idx >= 0) {
 				(void)job_wait_for(&jb[fp_idx], jb, nj, &rs);
 				W(mkd_env_on("MKD_TIMING"),
@@ -3339,6 +3446,10 @@ run_all(const char *vb, const char *only)
 						           "(unchanged).\n",
 						   modules[i].tt),
 						&rs);
+				} else if (inproc) {
+					(void)job_run_inproc(
+						n, !offv && S(n, FP) ? ST : vb,
+						&rs);
 				} else {
 					job_start(n,
 					          !offv && S(n, FP) ? ST : vb,
@@ -3400,35 +3511,21 @@ run_all(const char *vb, const char *only)
 	if (all) {
 		pid_t rhp;
 		char rps[32];
-		if (ps_fd >= 0) {
-			char psb[64];
-			ssize_t pn = 0, rr;
-			unsigned long long kb = 0;
-			while (pn < (ssize_t)sizeof(psb) - 1 &&
-			       (rr = read(ps_fd, psb + pn,
-			                  sizeof(psb) - 1 - (size_t)pn)) != 0)
-				if (rr > 0)
-					pn += rr;
-				else if (errno != EINTR)
-					break;
-			psb[pn] = 0;
-			close(ps_fd);
-			ps_fd = -1;
-			if (ps_pid > 0)
-				(void)mkd_wait(ps_pid, 0);
-			if (sscanf(psb, "%llu", &kb) == 1 && kb > 0)
-				mkd_report_cache_rss(&rep, ps_rhp,
-				                     (uint64_t)kb << 10);
-		}
+		uint64_t rrss = 0;
 		PF(rb, "%s/build/%s", root, "mkd-root");
-		rhp = ps_rhp > 0 && (!kill(ps_rhp, 0) || errno == EPERM) ?
-		              ps_rhp :
-		              root_helper_exe(RSK(sk), rb, sizeof(rb));
-		W(rhp > 0 && mkd_diag_ping_root(sk, derr, sizeof(derr)) < 0,
-		  (am = "admin-helper",
-		   mkd_write_text(PF(fl, "%s/%s.rc", rtm, am), "1\n"),
-		   mkd_write_text(PF(fl, "%s/%s", rtm, am),
-		                  PF(dmsg, ER "%s\n", derr))));
+		rhp = root_helper_exe(RSK(sk), rb, sizeof(rb));
+		if (rhp > 0) {
+			if (mkd_diag_ping_root_rss(sk, derr, sizeof(derr),
+			                           &rrss) < 0) {
+				am = "admin-helper";
+				mkd_write_text(PF(fl, "%s/%s.rc", rtm, am),
+				               "1\n");
+				mkd_write_text(PF(fl, "%s/%s", rtm, am),
+				               PF(dmsg, ER "%s\n", derr));
+			} else if (rrss > 0) {
+				mkd_report_cache_rss(&rep, rhp, rrss);
+			}
+		}
 		W(mkd_report_row(&rep, rtm, 5,
 		                 rhp > 0 ? AV("Admin helper", (char *)am,
 		                              "pid", PF(rps, "%d", (int)rhp),
@@ -3538,12 +3635,133 @@ push_help_target(struct vec *ht, const char *tok)
 		vpush(ht, tok);
 }
 static int
+cf_num_val(CFTypeRef v, double *out)
+{
+	if (!v || CFGetTypeID(v) != CFNumberGetTypeID())
+		return 0;
+	return CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, out) != 0;
+}
+static int
+cf_flag_val(CFTypeRef v, int def)
+{
+	double dv = 0;
+	if (!v)
+		return def;
+	if (CFGetTypeID(v) == CFBooleanGetTypeID())
+		return CFBooleanGetValue((CFBooleanRef)v) != 0;
+	if (cf_num_val(v, &dv))
+		return dv != 0.0;
+	return def;
+}
+static CFTypeRef
+panel_cfg_get(CFDictionaryRef primary, CFDictionaryRef fallback,
+              const char *key)
+{
+	CFTypeRef v = primary ? mkd_json_get(primary, key) : NULL;
+	return v ? v : (fallback ? mkd_json_get(fallback, key) : NULL);
+}
+static int
+print_panel_settings_direct(const char *cfg_path)
+{
+	static const struct {
+		const char *key, *json, *def_s;
+		int kind, def_i; /* 0=int 1=str 2=bool 3=contrast */
+	} sp[7] = {
+		{ "size", "thickness", NULL, 0, 24 },
+		{ "opacity", "opacityMode", "adaptive", 1, 0 },
+		{ "blur", "blurStrength", NULL, 0, 15 },
+		{ "noise", "noiseStrength", NULL, 0, 5 },
+		{ "floating", "floating", NULL, 2, 1 },
+		{ "location", "location", "top", 1, 0 },
+		{ "contrast", "backgroundContrast", NULL, 3, 1 },
+	};
+	static const char *const ck[3] = { "contrast", "intensity",
+	                                   "contrastSaturation" };
+	char def_p[PATH_MAX], sb[128];
+	CFMutableDictionaryRef doc = NULL, def_cfg = NULL;
+	CFDictionaryRef prim = NULL, fb = NULL;
+	size_t i;
+	int is_cfg;
+
+	if (!cfg_path || !*cfg_path)
+		return 1;
+	is_cfg = mkd_ends(cfg_path, "/config.json", 0);
+	if (is_cfg && root && *root) {
+		F(def_p, "%s/config/panel.json", root);
+		if (mkd_json_load_dict(def_p, &def_cfg, NULL, 0) <= 0 &&
+		    def_cfg) {
+			CFRelease(def_cfg);
+			def_cfg = NULL;
+		}
+	}
+	if (mkd_json_load_dict(cfg_path, &doc, NULL, 0) <= 0 || !doc) {
+		W(doc, CFRelease(doc));
+		W(def_cfg, CFRelease(def_cfg));
+		return 1;
+	}
+	if (is_cfg) {
+		CFTypeRef sub = mkd_json_get(doc, "panel");
+		if (sub && CFGetTypeID(sub) == CFDictionaryGetTypeID()) {
+			prim = (CFDictionaryRef)sub;
+			fb = def_cfg;
+		} else if (mkd_json_get(doc, "theme") ||
+		           mkd_json_get(doc, "icons") ||
+		           mkd_json_get(doc, "menubar") ||
+		           mkd_json_get(doc, "dock") ||
+		           mkd_json_get(doc, "finder") ||
+		           mkd_json_get(doc, "windowButtons") ||
+		           !CFDictionaryGetCount(doc)) {
+			prim = def_cfg ? (CFDictionaryRef)def_cfg :
+			                 (CFDictionaryRef)doc;
+		} else {
+			prim = (CFDictionaryRef)doc;
+		}
+	} else {
+		prim = (CFDictionaryRef)doc;
+	}
+	for (i = 0; i < LEN(sp); i++) {
+		CFTypeRef v = panel_cfg_get(prim, fb, sp[i].json);
+		printf("%s ", sp[i].key);
+		if (sp[i].kind == 1) {
+			if (v && CFGetTypeID(v) == CFStringGetTypeID() &&
+			    CFStringGetCString((CFStringRef)v, sb, sizeof(sb),
+			                       kCFStringEncodingUTF8))
+				puts(sb);
+			else
+				puts(sp[i].def_s);
+		} else if (sp[i].kind == 2) {
+			printf("%d\n", cf_flag_val(v, sp[i].def_i));
+		} else if (sp[i].kind == 3) {
+			int on = cf_flag_val(v, sp[i].def_i);
+			double cv[3];
+			if (on &&
+			    cf_num_val(panel_cfg_get(prim, fb, ck[0]),
+			               &cv[0]) &&
+			    cf_num_val(panel_cfg_get(prim, fb, ck[1]),
+			               &cv[1]) &&
+			    cf_num_val(panel_cfg_get(prim, fb, ck[2]), &cv[2]))
+				printf("%.6g %.6g %.6g\n", cv[0], cv[1],
+				       cv[2]);
+			else
+				printf("%d\n", on);
+		} else {
+			double dv = 0;
+			int iv = cf_num_val(v, &dv) ?
+			                 (int)(dv + (dv >= 0.0 ? 0.5 : -0.5)) :
+			                 sp[i].def_i;
+			printf("%d\n", iv);
+		}
+	}
+	CFRelease(doc);
+	W(def_cfg, CFRelease(def_cfg));
+	return ferror(stdout) ? 1 : 0;
+}
+static int
 print_panel_verbose_status(void)
 {
 	struct mb_scan sc;
 	char re[PATH_MAX], pb[32], *out = 0, *c;
 	const char *fld;
-	struct vec a = { 0 };
 	int ret = -1, r0 = 0;
 
 	if (!smb(&sc, 0, 1)) {
@@ -3571,14 +3789,13 @@ print_panel_verbose_status(void)
 		        "status windows and clocks retired.");
 	}
 	c = bar_config_path(1, "panel.json");
-	PVV(&a, c, NULL, "get", "all");
-	if (vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT))
+	if (print_panel_settings_direct(c))
 		r0 = 1;
 	free(c);
 	return r0;
 }
-static void
-validate_action(const struct cli_act *act)
+static int
+validate_action_err(const struct cli_act *act, char *err, size_t cap)
 {
 	const char *v, *grp, *pt;
 	char full[128];
@@ -3587,29 +3804,44 @@ validate_action(const struct cli_act *act)
 
 	switch (act->kind) {
 	case CK_ALL:
-		U(nr != 1 || !parse_verb(r[0]),
-		  "invalid desktop action" H(" -h"));
+		if (nr != 1 || !parse_verb(r[0]))
+			return set_perr(err, cap,
+			                "invalid desktop action" H(" -h"));
 		break;
 	case CK_PANEL:
 		if (!nr)
 			break;
 		if ((v = parse_verb(r[0]))) {
-			U(act->no_reload,
-			  "-n is only valid with panel settings" H(" -ph"));
-			U(nr > 1,
-			  "-p takes no arguments after 1, 0 or -s" H(" -ph"));
+			if (act->no_reload)
+				return set_perr(err, cap,
+				                "-n is only valid with panel "
+				                "settings" H(" -ph"));
+			if (nr > 1)
+				return set_perr(
+					err, cap,
+					"-p takes no arguments after 1, 0 or "
+					"-s" H(" -ph"));
 		} else {
-			panel_cmd_validate(nr, r, &is_get);
-			U(act->no_reload && is_get,
-			  "-n is only valid when changing panel settings" H(
-				  " -ph"));
+			if (panel_cmd_validate_err(nr, r, &is_get, err, cap))
+				return 2;
+			if (act->no_reload && is_get)
+				return set_perr(
+					err, cap,
+					"-n is only valid when changing panel "
+					"settings" H(" -ph"));
 		}
 		break;
 	case CK_MENUBAR:
 		if (!nr)
 			break;
-		U(!(v = parse_verb(r[0])), "-m takes 1, 0 or -s" H(" -mh"));
-		U(nr > 1, "mkd -m %s takes no arguments" H(" -mh"), r[0]);
+		if (!(v = parse_verb(r[0])))
+			return set_perr(err, cap,
+			                "-m takes 1, 0 or -s" H(" -mh"));
+		if (nr > 1)
+			return set_perr(
+				err, cap,
+				"mkd -m %s takes no arguments" H(" -mh"),
+				r[0]);
 		break;
 	case CK_DOCK:
 	case CK_FINDER:
@@ -3618,45 +3850,64 @@ validate_action(const struct cli_act *act)
 		F(full, "%s/%s", grp, pt);
 		if (fm(full)) {
 			if (nr > 1) {
-				U(!parse_verb(r[1]),
-				  "%s takes 1, 0 or -s (see 'mkd -%ch')", full,
-				  grp[0]);
-				if (act->kind == CK_FINDER)
-					U(nr > 2,
-					  "mkd -f %s %s takes no arguments "
-					  "(see 'mkd -fh')",
-					  pt, r[1]);
-				else
-					U(nr > 3,
-					  "mkd -d %s takes at most one path "
-					  "(see 'mkd -dh')",
-					  pt);
+				if (!parse_verb(r[1]))
+					return set_perr(
+						err, cap,
+						"%s takes 1, 0 or -s (see "
+						"'mkd -%ch')",
+						full, grp[0]);
+				if (act->kind == CK_FINDER) {
+					if (nr > 2)
+						return set_perr(
+							err, cap,
+							"mkd -f %s %s takes "
+							"no arguments (see "
+							"'mkd -fh')",
+							pt, r[1]);
+				} else if (nr > 3) {
+					return set_perr(
+						err, cap,
+						"mkd -d %s takes at most one "
+						"path (see 'mkd -dh')",
+						pt);
+				}
 			}
 			break;
 		}
-		U(nr && !parse_verb(r[0]),
-		  "unknown -%c part '%s' (see 'mkd -%ch')", grp[0], pt,
-		  grp[0]);
-		U(nr > 1, "mkd -%c %s takes no arguments (see 'mkd -%ch')",
-		  grp[0], r[0], grp[0]);
+		if (nr && !parse_verb(r[0]))
+			return set_perr(
+				err, cap,
+				"unknown -%c part '%s' (see 'mkd -%ch')",
+				grp[0], pt, grp[0]);
+		if (nr > 1)
+			return set_perr(
+				err, cap,
+				"mkd -%c %s takes no arguments (see 'mkd "
+				"-%ch')",
+				grp[0], r[0], grp[0]);
 		break;
 	case CK_BUTTONS:
 		if (!nr)
 			break;
-		U(!parse_verb(r[0]), "-b takes 1, 0 or -s" H(" -bh"));
-		if (nr > 1 && S(r[1], "-p")) {
-			U(nr != 3 || !is_pos_pid(r[2]),
-			  "-b -p requires a valid PID" H(" -bh"));
-		}
+		if (!parse_verb(r[0]))
+			return set_perr(err, cap,
+			                "-b takes 1, 0 or -s" H(" -bh"));
+		if (nr > 1 && S(r[1], "-p") && (nr != 3 || !is_pos_pid(r[2])))
+			return set_perr(
+				err, cap,
+				"-b -p requires a valid PID" H(" -bh"));
 		break;
 	case CK_ICONS:
 		if (!nr)
 			break;
-		U(!parse_verb(r[0]), "-t -i takes 1, 0 or -s" H(" -tih"));
+		if (!parse_verb(r[0]))
+			return set_perr(err, cap,
+			                "-t -i takes 1, 0 or -s" H(" -tih"));
 		break;
 	case CK_THEME:
 		break;
 	}
+	return 0;
 }
 static int
 exec_action(const struct cli_act *act)
@@ -3763,9 +4014,25 @@ mod_kind_for_char(char ch)
 		return CK_BUTTONS;
 	}
 }
+struct cli_parse {
+	struct cli_act acts[32];
+	struct vec htargets;
+	int nacts, want_help, verbose;
+};
+static void
+mkd_cli_parse_free(struct cli_parse *p)
+{
+	int k;
+	if (!p)
+		return;
+	vfree(&p->htargets);
+	for (k = 0; k < (int)LEN(p->acts); k++)
+		vfree(&p->acts[k].args);
+	p->nacts = 0;
+}
 static void
 collect_action_args(struct cli_act *act, const char *help_tag, int ac,
-                    char **av, int *ip, int *want_help, struct vec *htargets)
+                    char **av, int *ip, struct cli_parse *p)
 {
 	int i = *ip;
 
@@ -3778,8 +4045,8 @@ collect_action_args(struct cli_act *act, const char *help_tag, int ac,
 				break;
 			}
 			if (S(av[i], "-h")) {
-				*want_help = 1;
-				push_help_target(htargets, help_tag);
+				p->want_help = 1;
+				push_help_target(&p->htargets, help_tag);
 				i++;
 				break;
 			}
@@ -3805,14 +4072,13 @@ collect_action_args(struct cli_act *act, const char *help_tag, int ac,
 			break;
 		}
 		if (S(av[i], "-h")) {
-			*want_help = 1;
-			push_help_target(htargets, help_tag);
+			p->want_help = 1;
+			push_help_target(&p->htargets, help_tag);
 			i++;
 			break;
 		}
 		if (S(av[i], "-v")) {
-			verb = 1;
-			setenv("MKD_VERBOSE", "1", 1);
+			p->verbose = 1;
 			i++;
 			continue;
 		}
@@ -3838,18 +4104,394 @@ collect_action_args(struct cli_act *act, const char *help_tag, int ac,
 	}
 	*ip = i;
 }
+static int
+mkd_cli_parse(int ac, char **av, struct cli_parse *out, char *err,
+              size_t err_cap)
+{
+	int i, k;
+
+	memset(out, 0, sizeof(*out));
+	if (err && err_cap)
+		err[0] = '\0';
+	if (ac <= 1)
+		return 2;
+	i = 1;
+	while (i < ac) {
+		const char *tok = av[i];
+		if (S(tok, "--")) {
+			i++;
+			if (i >= ac)
+				break;
+			tok = av[i];
+		}
+		if (out->want_help) {
+			if (S(tok, "-h")) {
+				i++;
+				continue;
+			}
+			if (S(tok, "-v")) {
+				push_help_target(&out->htargets, "-v");
+				i++;
+				continue;
+			}
+			if (S(tok, "1") || S(tok, "0")) {
+				push_help_target(&out->htargets, tok);
+				i++;
+				continue;
+			}
+			if (tok[0] == '-' && tok[1] && tok[1] != '-') {
+				const char *f;
+				int seen_t = 0;
+				for (f = tok + 1; *f; f++) {
+					char opt[4] = { '-', *f, 0, 0 };
+					if (seen_t && *f == 'i') {
+						push_help_target(
+							&out->htargets, "-ti");
+						seen_t = 0;
+						continue;
+					}
+					if (seen_t) {
+						push_help_target(
+							&out->htargets, "-t");
+						seen_t = 0;
+					}
+					if (*f == 'h')
+						continue;
+					if (*f == 't') {
+						seen_t = 1;
+						continue;
+					}
+					if (strchr("spmdfbv", *f)) {
+						push_help_target(
+							&out->htargets, opt);
+						continue;
+					}
+					return set_perr(
+						err, err_cap,
+						"unknown option '%s'" H(" -h"),
+						tok);
+				}
+				if (seen_t) {
+					if (i + 1 < ac && S(av[i + 1], "-i")) {
+						push_help_target(
+							&out->htargets, "-ti");
+						i++;
+					} else
+						push_help_target(
+							&out->htargets, "-t");
+				}
+				i++;
+				continue;
+			}
+			return set_perr(err, err_cap,
+			                "unknown option '%s'" H(" -h"), tok);
+		}
+		if (S(tok, "1") || S(tok, "0")) {
+			i++;
+			if (i < ac && S(av[i], "-h")) {
+				out->want_help = 1;
+				push_help_target(&out->htargets, tok);
+				i++;
+				continue;
+			}
+			if (i < ac && !is_top_flag_token(av[i]))
+				return set_perr(
+					err, err_cap,
+					"'mkd %s' takes no arguments (did you "
+					"mean 'mkd %s %s'?; see 'mkd -h')",
+					tok, av[i], tok);
+			if (out->nacts >= (int)LEN(out->acts))
+				return set_perr(err, err_cap,
+				                "too many commands");
+			out->acts[out->nacts].kind = CK_ALL;
+			vpush(&out->acts[out->nacts].args, tok);
+			out->nacts++;
+			continue;
+		}
+		if (tok[0] != '-' || !tok[1] || tok[1] == '-')
+			return set_perr(err, err_cap,
+			                "unknown option '%s'" H(" -h"), tok);
+		{
+			const char *f;
+			char mods[8];
+			int nmods = 0, has_s = 0, has_n = 0, has_t = 0,
+			    has_ti = 0, has_h = 0;
+			const char *t_tail = NULL;
+
+			for (f = tok + 1; *f; f++) {
+				if (*f == 'v') {
+					out->verbose = 1;
+				} else if (*f == 'h') {
+					has_h = 1;
+				} else if (*f == 's') {
+					has_s = 1;
+				} else if (*f == 'n') {
+					has_n = 1;
+				} else if (*f == 't') {
+					has_t = 1;
+					if (!nmods) {
+						t_tail = f + 1;
+						break;
+					}
+					mods[nmods++] = 't';
+				} else if (strchr("pmdfb", *f)) {
+					if (!memchr(mods, *f, (size_t)nmods) &&
+					    nmods < (int)sizeof(mods))
+						mods[nmods++] = *f;
+				} else {
+					return set_perr(
+						err, err_cap,
+						"unknown option '%s'" H(" -h"),
+						tok);
+				}
+			}
+			i++;
+			if (has_t && !nmods) {
+				const char *tf;
+				int ti_h = has_h, ti_s = has_s;
+				struct vec targs = { 0 };
+				for (tf = t_tail; tf && *tf; tf++) {
+					if (*tf == 'i') {
+						has_ti = 1;
+					} else if (*tf == 'h') {
+						ti_h = 1;
+					} else if (*tf == 'v') {
+						out->verbose = 1;
+					} else if (has_ti && *tf == 's') {
+						ti_s = 1;
+					} else if (has_ti) {
+						vfree(&targs);
+						return set_perr(
+							err, err_cap,
+							"unknown option "
+							"'-%c'" H(" -tih"),
+							*tf);
+					} else {
+						char fb[64];
+						if (*tf == 'a' || *tf == 'd') {
+							snprintf(fb,
+							         sizeof(fb),
+							         "-%s", tf);
+							vpush(&targs, fb);
+							break;
+						}
+						snprintf(fb, sizeof(fb), "-%c",
+						         *tf);
+						vpush(&targs, fb);
+					}
+				}
+				if (!has_ti && !targs.n && !ti_h && i < ac &&
+				    av[i][0] == '-' && av[i][1] != '-' &&
+				    strchr(av[i] + 1, 'i')) {
+					const char *q;
+					has_ti = 1;
+					for (q = av[i] + 1; *q; q++) {
+						if (*q == 'i')
+							continue;
+						else if (*q == 'h')
+							ti_h = 1;
+						else if (*q == 'v')
+							out->verbose = 1;
+						else if (*q == 's')
+							ti_s = 1;
+						else {
+							vfree(&targs);
+							return set_perr(
+								err, err_cap,
+								"unknown "
+								"option "
+								"'-%c'" H(
+									" -ti"
+									"h"),
+								*q);
+						}
+					}
+					i++;
+				}
+				if (has_ti) {
+					if (ti_h) {
+						out->want_help = 1;
+						push_help_target(
+							&out->htargets, "-ti");
+						vfree(&targs);
+						continue;
+					}
+					if (out->nacts >=
+					    (int)LEN(out->acts)) {
+						vfree(&targs);
+						return set_perr(
+							err, err_cap,
+							"too many commands");
+					}
+					out->acts[out->nacts].kind = CK_ICONS;
+					if (ti_s)
+						vpush(&out->acts[out->nacts]
+						               .args,
+						      "-s");
+					collect_action_args(
+						&out->acts[out->nacts], "-ti",
+						ac, av, &i, out);
+					vfree(&targs);
+					if (!out->want_help)
+						out->nacts++;
+					continue;
+				}
+				if (ti_h) {
+					out->want_help = 1;
+					push_help_target(&out->htargets, "-t");
+					vfree(&targs);
+					continue;
+				}
+				if (out->nacts >= (int)LEN(out->acts)) {
+					vfree(&targs);
+					return set_perr(err, err_cap,
+					                "too many commands");
+				}
+				out->acts[out->nacts].kind = CK_THEME;
+				if (ti_s)
+					vpush(&out->acts[out->nacts].args,
+					      "-s");
+				for (k = 0; k < (int)targs.n; k++)
+					vpush(&out->acts[out->nacts].args,
+					      targs.v[k]);
+				vfree(&targs);
+				collect_action_args(&out->acts[out->nacts],
+				                    "-t", ac, av, &i, out);
+				if (!out->want_help)
+					out->nacts++;
+				continue;
+			}
+			if (has_h) {
+				out->want_help = 1;
+				for (k = 0; k < nmods; k++) {
+					char opt[3] = { '-', mods[k], 0 };
+					push_help_target(&out->htargets, opt);
+				}
+				if (has_s && !nmods)
+					push_help_target(&out->htargets, "-s");
+				continue;
+			}
+			if (!nmods) {
+				if (has_n)
+					return set_perr(
+						err, err_cap,
+						"-n requires -p or -t" H(
+							" -h"));
+				if (has_s) {
+					if (i < ac && S(av[i], "-h")) {
+						out->want_help = 1;
+						push_help_target(
+							&out->htargets, "-s");
+						i++;
+						continue;
+					}
+					if (out->nacts >= (int)LEN(out->acts))
+						return set_perr(
+							err, err_cap,
+							"too many commands");
+					out->acts[out->nacts].kind = CK_ALL;
+					vpush(&out->acts[out->nacts].args,
+					      "-s");
+					out->nacts++;
+				}
+				continue;
+			}
+			if (nmods > 1) {
+				const char *vb = has_s ? "-s" : NULL;
+				int has_p = 0, has_md = 0;
+				if (has_t)
+					return set_perr(
+						err, err_cap,
+						"cannot bundle -t with other "
+						"modules" H(" -h"));
+				if (has_n)
+					return set_perr(
+						err, err_cap,
+						"-n cannot be bundled with "
+						"multiple modules" H(" -h"));
+				if (!vb && i < ac && parse_verb(av[i]))
+					vb = av[i++];
+				if (i < ac && S(av[i], "-h")) {
+					out->want_help = 1;
+					for (k = 0; k < nmods; k++) {
+						char opt[3] = { '-', mods[k],
+						                0 };
+						push_help_target(
+							&out->htargets, opt);
+					}
+					i++;
+					continue;
+				}
+				if (!vb)
+					vb = "-s";
+				for (k = 0; k < nmods; k++) {
+					if (mods[k] == 'p')
+						has_p = 1;
+					if (mods[k] == 'm' || mods[k] == 'd')
+						has_md = 1;
+				}
+				if (S(vb, "1") && has_p && has_md)
+					return set_perr(
+						err, err_cap,
+						"-p cannot be enabled "
+						"together with -m or -d" H(
+							" -h"));
+				for (k = 0; k < nmods; k++) {
+					if (out->nacts >= (int)LEN(out->acts))
+						return set_perr(
+							err, err_cap,
+							"too many commands");
+					out->acts[out->nacts].kind =
+						mod_kind_for_char(mods[k]);
+					vpush(&out->acts[out->nacts].args, vb);
+					out->nacts++;
+				}
+				continue;
+			}
+			/* Single module in this token. */
+			{
+				char opt[3] = { '-', mods[0], 0 };
+				if (has_n && mods[0] != 'p')
+					return set_perr(
+						err, err_cap,
+						"-n is only valid with -p or "
+						"-t" H(" -h"));
+				if (out->nacts >= (int)LEN(out->acts))
+					return set_perr(err, err_cap,
+					                "too many commands");
+				out->acts[out->nacts].kind =
+					mod_kind_for_char(mods[0]);
+				out->acts[out->nacts].no_reload = has_n;
+				if (has_s)
+					vpush(&out->acts[out->nacts].args,
+					      "-s");
+				collect_action_args(&out->acts[out->nacts],
+				                    opt, ac, av, &i, out);
+				if (!out->want_help)
+					out->nacts++;
+			}
+		}
+	}
+	if (out->want_help)
+		return 0;
+	if (!out->nacts)
+		return 2;
+	for (k = 0; k < out->nacts; k++)
+		if (validate_action_err(&out->acts[k], err, err_cap))
+			return 2;
+	return 0;
+}
 int
 main(int ac, char **av)
 {
 	const char *e;
 	char sk[PATH_MAX], rb[PATH_MAX], b[PATH_MAX], re[PATH_MAX],
-		par[PATH_MAX], *sl;
+		par[PATH_MAX], perr[256], *sl;
 	uint32_t sz = PATH_MAX;
-	int i, r0 = 0, want_help = 0, nacts = 0, k;
-	struct cli_act acts[32];
-	struct vec htargets = { 0 };
+	int r0 = 0, k;
+	struct cli_parse cp;
 
-	memset(acts, 0, sizeof(acts));
+	memset(&cp, 0, sizeof(cp));
 	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 	argv0 = "mkd";
 	setvbuf(stdout, 0, _IOLBF, 0);
@@ -3911,363 +4553,47 @@ main(int ac, char **av)
 	panel_config = mkd_config_file(settings, b, sizeof(b)) ?
 	                       copy_string(b) :
 	                       copy_string("");
-	if (mkd_env_on("MKD_RUN") && ac == 3 && S(av[1], "--preload-finder"))
-		return dock_load(av[2], 1, AV(FR)) != 0;
 	if (mkd_env_on("MKD_RUN") && ac == 6 && S(av[1], "--finder-apply"))
 		return finder_apply_main(av[2], av[3], S(av[4], "1"), av[5]);
-	if (ac <= 1) {
-		fputs(u_top, stderr);
-		r0 = 2;
+	r0 = mkd_cli_parse(ac, av, &cp, perr, sizeof(perr));
+	if (cp.verbose) {
+		verb = 1;
+		setenv("MKD_VERBOSE", "1", 1);
+	}
+	if (r0) {
+		if (perr[0])
+			fprintf(stderr, "%s: %s\n", argv0 ? argv0 : "mkd",
+			        perr);
+		else
+			fputs(u_top, stderr);
 		goto fin;
 	}
-	i = 1;
-	while (i < ac) {
-		const char *tok = av[i];
-		if (S(tok, "--")) {
-			i++;
-			if (i >= ac)
-				break;
-			tok = av[i];
-		}
-		if (want_help) {
-			if (S(tok, "-h")) {
-				i++;
-				continue;
-			}
-			if (S(tok, "-v")) {
-				push_help_target(&htargets, "-v");
-				i++;
-				continue;
-			}
-			if (S(tok, "1") || S(tok, "0")) {
-				push_help_target(&htargets, tok);
-				i++;
-				continue;
-			}
-			if (tok[0] == '-' && tok[1] && tok[1] != '-') {
-				const char *f;
-				int seen_t = 0;
-				for (f = tok + 1; *f; f++) {
-					char opt[4] = { '-', *f, 0, 0 };
-					if (seen_t && *f == 'i') {
-						push_help_target(&htargets,
-						                 "-ti");
-						seen_t = 0;
-						continue;
-					}
-					if (seen_t) {
-						push_help_target(&htargets,
-						                 "-t");
-						seen_t = 0;
-					}
-					if (*f == 'h')
-						continue;
-					if (*f == 't') {
-						seen_t = 1;
-						continue;
-					}
-					if (strchr("spmdfbv", *f)) {
-						push_help_target(&htargets,
-						                 opt);
-						continue;
-					}
-					usage_err(
-						"unknown option '%s'" H(" -h"),
-						tok);
-				}
-				if (seen_t) {
-					if (i + 1 < ac && S(av[i + 1], "-i")) {
-						push_help_target(&htargets,
-						                 "-ti");
-						i++;
-					} else
-						push_help_target(&htargets,
-						                 "-t");
-				}
-				i++;
-				continue;
-			}
-			usage_err("unknown option '%s'" H(" -h"), tok);
-		}
-		if (S(tok, "1") || S(tok, "0")) {
-			i++;
-			if (i < ac && S(av[i], "-h")) {
-				want_help = 1;
-				push_help_target(&htargets, tok);
-				i++;
-				continue;
-			}
-			if (i < ac && !is_top_flag_token(av[i]))
-				usage_err(
-					"'mkd %s' takes no arguments (did you "
-					"mean 'mkd %s %s'?; see 'mkd -h')",
-					tok, av[i], tok);
-			U(nacts >= (int)LEN(acts), "too many commands");
-			acts[nacts].kind = CK_ALL;
-			vpush(&acts[nacts].args, tok);
-			nacts++;
-			continue;
-		}
-		if (tok[0] != '-' || !tok[1] || tok[1] == '-')
-			usage_err("unknown option '%s'" H(" -h"), tok);
-		{
-			const char *f;
-			char mods[8];
-			int nmods = 0, has_s = 0, has_n = 0, has_t = 0,
-			    has_ti = 0, has_h = 0;
-			const char *t_tail = NULL;
-
-			for (f = tok + 1; *f; f++) {
-				if (*f == 'v') {
-					verb = 1;
-					setenv("MKD_VERBOSE", "1", 1);
-				} else if (*f == 'h') {
-					has_h = 1;
-				} else if (*f == 's') {
-					has_s = 1;
-				} else if (*f == 'n') {
-					has_n = 1;
-				} else if (*f == 't') {
-					has_t = 1;
-					if (!nmods) {
-						t_tail = f + 1;
-						break;
-					}
-					mods[nmods++] = 't';
-				} else if (strchr("pmdfb", *f)) {
-					if (!memchr(mods, *f, (size_t)nmods) &&
-					    nmods < (int)sizeof(mods))
-						mods[nmods++] = *f;
-				} else {
-					usage_err(
-						"unknown option '%s'" H(" -h"),
-						tok);
-				}
-			}
-			i++;
-			if (has_t && !nmods) {
-				const char *tf;
-				int ti_h = has_h, ti_s = has_s;
-				struct vec targs = { 0 };
-				for (tf = t_tail; tf && *tf; tf++) {
-					if (*tf == 'i') {
-						has_ti = 1;
-					} else if (*tf == 'h') {
-						ti_h = 1;
-					} else if (*tf == 'v') {
-						verb = 1;
-						setenv("MKD_VERBOSE", "1", 1);
-					} else if (has_ti && *tf == 's') {
-						ti_s = 1;
-					} else if (has_ti) {
-						usage_err("unknown option "
-						          "'-%c'" H(" -tih"),
-						          *tf);
-					} else {
-						char fb[64];
-						if (*tf == 'a' || *tf == 'd') {
-							snprintf(fb,
-							         sizeof(fb),
-							         "-%s", tf);
-							vpush(&targs, fb);
-							break;
-						}
-						snprintf(fb, sizeof(fb), "-%c",
-						         *tf);
-						vpush(&targs, fb);
-					}
-				}
-				if (!has_ti && !targs.n && !ti_h && i < ac &&
-				    av[i][0] == '-' && av[i][1] != '-' &&
-				    strchr(av[i] + 1, 'i')) {
-					const char *q;
-					has_ti = 1;
-					for (q = av[i] + 1; *q; q++) {
-						if (*q == 'i')
-							continue;
-						else if (*q == 'h')
-							ti_h = 1;
-						else if (*q == 'v') {
-							verb = 1;
-							setenv("MKD_VERBOSE",
-							       "1", 1);
-						} else if (*q == 's')
-							ti_s = 1;
-						else
-							usage_err(
-								"unknown "
-								"option "
-								"'-%c'" H(
-									" -ti"
-									"h"),
-								*q);
-					}
-					i++;
-				}
-				if (has_ti) {
-					if (ti_h) {
-						want_help = 1;
-						push_help_target(&htargets,
-						                 "-ti");
-						vfree(&targs);
-						continue;
-					}
-					U(nacts >= (int)LEN(acts),
-					  "too many commands");
-					acts[nacts].kind = CK_ICONS;
-					if (ti_s)
-						vpush(&acts[nacts].args, "-s");
-					collect_action_args(
-						&acts[nacts], "-ti", ac, av,
-						&i, &want_help, &htargets);
-					vfree(&targs);
-					if (!want_help)
-						nacts++;
-					continue;
-				}
-				if (ti_h) {
-					want_help = 1;
-					push_help_target(&htargets, "-t");
-					vfree(&targs);
-					continue;
-				}
-				U(nacts >= (int)LEN(acts),
-				  "too many commands");
-				acts[nacts].kind = CK_THEME;
-				if (ti_s)
-					vpush(&acts[nacts].args, "-s");
-				for (k = 0; k < (int)targs.n; k++)
-					vpush(&acts[nacts].args, targs.v[k]);
-				vfree(&targs);
-				collect_action_args(&acts[nacts], "-t", ac, av,
-				                    &i, &want_help, &htargets);
-				if (!want_help)
-					nacts++;
-				continue;
-			}
-			if (has_h) {
-				want_help = 1;
-				for (k = 0; k < nmods; k++) {
-					char opt[3] = { '-', mods[k], 0 };
-					push_help_target(&htargets, opt);
-				}
-				if (has_s && !nmods)
-					push_help_target(&htargets, "-s");
-				continue;
-			}
-			if (!nmods) {
-				if (has_n)
-					usage_err("-n requires -p or -t" H(
-						" -h"));
-				if (has_s) {
-					if (i < ac && S(av[i], "-h")) {
-						want_help = 1;
-						push_help_target(&htargets,
-						                 "-s");
-						i++;
-						continue;
-					}
-					U(nacts >= (int)LEN(acts),
-					  "too many commands");
-					acts[nacts].kind = CK_ALL;
-					vpush(&acts[nacts].args, "-s");
-					nacts++;
-				}
-				continue;
-			}
-			if (nmods > 1) {
-				const char *vb = has_s ? "-s" : NULL;
-				int has_p = 0, has_md = 0;
-				U(has_t,
-				  "cannot bundle -t with other modules" H(
-					  " -h"));
-				U(has_n, "-n cannot be bundled with multiple "
-				         "modules" H(" -h"));
-				if (!vb && i < ac && parse_verb(av[i]))
-					vb = av[i++];
-				if (i < ac && S(av[i], "-h")) {
-					want_help = 1;
-					for (k = 0; k < nmods; k++) {
-						char opt[3] = { '-', mods[k],
-						                0 };
-						push_help_target(&htargets,
-						                 opt);
-					}
-					i++;
-					continue;
-				}
-				if (!vb)
-					vb = "-s";
-				for (k = 0; k < nmods; k++) {
-					if (mods[k] == 'p')
-						has_p = 1;
-					if (mods[k] == 'm' || mods[k] == 'd')
-						has_md = 1;
-				}
-				U(S(vb, "1") && has_p && has_md,
-				  "-p cannot be enabled together with -m or "
-				  "-d" H(" -h"));
-				for (k = 0; k < nmods; k++) {
-					U(nacts >= (int)LEN(acts),
-					  "too many commands");
-					acts[nacts].kind =
-						mod_kind_for_char(mods[k]);
-					vpush(&acts[nacts].args, vb);
-					nacts++;
-				}
-				continue;
-			}
-			/* Single module in this token. */
-			{
-				char opt[3] = { '-', mods[0], 0 };
-				U(has_n && mods[0] != 'p',
-				  "-n is only valid with -p or -t" H(" -h"));
-				U(nacts >= (int)LEN(acts),
-				  "too many commands");
-				acts[nacts].kind = mod_kind_for_char(mods[0]);
-				acts[nacts].no_reload = has_n;
-				if (has_s)
-					vpush(&acts[nacts].args, "-s");
-				collect_action_args(&acts[nacts], opt, ac, av,
-				                    &i, &want_help, &htargets);
-				if (!want_help)
-					nacts++;
-			}
-		}
-	}
-	if (want_help) {
-		if (!htargets.n) {
+	if (cp.want_help) {
+		if (!cp.htargets.n) {
 			fputs(u_top, stdout);
 			r0 = 0;
 		} else {
-			for (k = 0; k < (int)htargets.n; k++) {
+			for (k = 0; k < (int)cp.htargets.n; k++) {
 				if (k)
 					putchar('\n');
-				if (hc(htargets.v[k]))
+				if (hc(cp.htargets.v[k]))
 					r0 = 1;
 			}
 		}
 		goto fin;
 	}
-	if (!nacts) {
-		fputs(u_top, stderr);
-		r0 = 2;
-		goto fin;
-	}
-	for (k = 0; k < nacts; k++)
-		validate_action(&acts[k]);
-	if (nacts == 1) {
-		r0 = exec_action(&acts[0]);
+	if (cp.nacts == 1) {
+		r0 = exec_action(&cp.acts[0]);
 	} else {
 		int need_root = 0;
 		char *rdir = NULL;
-		for (k = 0; k < nacts; k++) {
+		for (k = 0; k < cp.nacts; k++) {
 			const char *v0 =
-				acts[k].args.n ?
-					parse_verb(acts[k].args.v[0]) :
+				cp.acts[k].args.n ?
+					parse_verb(cp.acts[k].args.v[0]) :
 					NULL;
-			if (acts[k].kind != CK_THEME &&
-			    acts[k].kind != CK_ICONS && (!v0 || !S(v0, ST)))
+			if (cp.acts[k].kind != CK_THEME &&
+			    cp.acts[k].kind != CK_ICONS && (!v0 || !S(v0, ST)))
 				need_root = 1;
 		}
 		if (need_root && !mkd_env_on("MKD_RUN") && elevate_once()) {
@@ -4279,13 +4605,13 @@ main(int ac, char **av)
 			if (rdir)
 				setenv("MKD_RESTART_DIR", rdir, 1);
 		}
-		for (k = 0; k < nacts; k++) {
+		for (k = 0; k < cp.nacts; k++) {
 			const char *v0 =
-				acts[k].args.n ?
-					parse_verb(acts[k].args.v[0]) :
+				cp.acts[k].args.n ?
+					parse_verb(cp.acts[k].args.v[0]) :
 					NULL;
 			int is_status = v0 && S(v0, ST);
-			if (exec_action(&acts[k])) {
+			if (exec_action(&cp.acts[k])) {
 				r0 = 1;
 				if (!is_status)
 					break;
@@ -4308,8 +4634,6 @@ main(int ac, char **av)
 		}
 	}
 fin:
-	vfree(&htargets);
-	for (k = 0; k < (int)LEN(acts); k++)
-		vfree(&acts[k].args);
+	mkd_cli_parse_free(&cp);
 	return r0;
 }

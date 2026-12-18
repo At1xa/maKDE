@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE
 #include <errno.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,27 +13,50 @@
 #define S(a, b) (!strcmp((a), (b)))
 #define F(b, ...) (snprintf((b), sizeof(b), __VA_ARGS__) >= (int)sizeof(b))
 #define W(c, x) ((c) ? (void)(x) : (void)0)
-#define D(c, ...) W(c, die(__VA_ARGS__))
-#define I(c, ...)            \
-        if (c) {             \
-                __VA_ARGS__; \
-        }
 char *argv0 = "install";
-static void
+static int __attribute__((format(printf, 1, 2)))
+errf(const char *fmt, ...)
+{
+	va_list ap;
+	int saved = errno;
+
+	fprintf(stderr, "%s: ", argv0 ? argv0 : "install");
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	if (fmt[0] && fmt[strlen(fmt) - 1] == ':')
+		fprintf(stderr, " %s", strerror(saved));
+	fputc('\n', stderr);
+	return 1;
+}
+static int
 sd(const char *sr, const char *ds)
 {
 	struct vec v;
 	char s[PATH_MAX], d[PATH_MAX];
 	size_t i;
-	I(mkd_list_entries(sr, &v, 0) < 0, return);
-	for (mkdir_p(ds), i = 0; i < v.n; i++) {
-		I(v.v[i][0] == '.', continue);
-		D(F(s, "%s/%s", sr, v.v[i]) || F(d, "%s/%s", ds, v.v[i]),
-		  "path too long: %s", v.v[i]);
-		D(mkd_stat_is(s, S_IFREG) && mkd_copy_file(s, d, 0644) < 0,
-		  "copy %s to %s:", s, d);
+	int rc = 0;
+
+	if (mkd_list_entries(sr, &v, 0) < 0)
+		return 0;
+	if (mkd_mkdir_p(ds) < 0) {
+		vfree(&v);
+		return errf("%s:", ds);
+	}
+	for (i = 0; i < v.n; i++) {
+		if (v.v[i][0] == '.')
+			continue;
+		if (F(s, "%s/%s", sr, v.v[i]) || F(d, "%s/%s", ds, v.v[i])) {
+			rc = errf("path too long: %s", v.v[i]);
+			break;
+		}
+		if (mkd_stat_is(s, S_IFREG) && mkd_copy_file(s, d, 0644) < 0) {
+			rc = errf("copy %s to %s:", s, d);
+			break;
+		}
 	}
 	vfree(&v);
+	return rc;
 }
 static int
 install_main(int ac, char **av)
@@ -43,7 +67,10 @@ install_main(int ac, char **av)
 	char wd[PATH_MAX], bs[PATH_MAX], lg[PATH_MAX], rs[PATH_MAX],
 		bn[PATH_MAX], sr[PATH_MAX], tm[PATH_MAX], dt[PATH_MAX],
 		a[PATH_MAX], b[PATH_MAX], *rt = 0, *sl;
+	struct stat st;
 	size_t i;
+	int rc = 1;
+
 	if (ac > 3) {
 		fprintf(stderr, "usage: %s [PREFIX [DESTDIR]]\n", argv0);
 		return 2;
@@ -53,7 +80,8 @@ install_main(int ac, char **av)
 		fprintf(stderr, "%s: invalid PREFIX\n", argv0);
 		return 2;
 	}
-	D(!getcwd(wd, PATH_MAX), "getcwd:");
+	if (!getcwd(wd, PATH_MAX))
+		return errf("getcwd:");
 	if (strchr(av[0], '/')) {
 		snprintf(a, PATH_MAX, "%s%s%s", *av[0] == '/' ? "" : wd,
 		         *av[0] == '/' ? "" : "/", av[0]);
@@ -69,29 +97,57 @@ install_main(int ac, char **av)
 	                                        realpath(wd, rs) ?
 	                                rs :
 	                                wd));
-	D(S(lg, rt) || (realpath(lg, rs) && S(rs, rt)),
-	  "destination is the source tree");
-	D(F(sr, "%s/build/mkd", rt) || !mkd_stat_is(sr, S_IFREG),
-	  "%s is missing; run make first", sr);
-	D(F(bn, "%s/bin", bs) || F(tm, "%s/.mkd.new.%d", bn, (int)getpid()) ||
-	          F(dt, "%s/mkd", bn),
-	  "target path too long");
-	mkdir_p(bn);
+	if (S(lg, rt) || (realpath(lg, rs) && S(rs, rt))) {
+		rc = errf("destination is the source tree");
+		goto out;
+	}
+	if (F(sr, "%s/build/mkd", rt) || !mkd_stat_is(sr, S_IFREG)) {
+		rc = errf("%s is missing; run make first", sr);
+		goto out;
+	}
+	if (F(bn, "%s/bin", bs) ||
+	    F(tm, "%s/.mkd.new.%d", bn, (int)getpid()) ||
+	    F(dt, "%s/mkd", bn)) {
+		rc = errf("target path too long");
+		goto out;
+	}
+	if (mkd_mkdir_p(bn) < 0) {
+		rc = errf("%s:", bn);
+		goto out;
+	}
 	unlink(tm);
-	D(mkd_copy_file(sr, tm, 0755) < 0, "copy %s to %s:", sr, tm);
-	W(rename(tm, dt) < 0, (i = (size_t)errno, unlink(tm), errno = (int)i,
-	                       die("rename %s:", dt)));
-	for (i = 0; i < 2; i++)
-		W(!F(a, "%s/build/man/man%d", rt, sc[i]) &&
-		          !F(b, "%s/share/man/man%d", bs, sc[i]),
-		  sd(a, b));
-	mkd_remove_tree(lg, 1);
-	D(!*ds && (F(a, "%s/build/.install-prefix", rt) || F(b, "%s\n", pf) ||
-	           mkd_write_text(a, b) < 0),
-	  "%s:", a);
+	if (mkd_copy_file(sr, tm, 0755) < 0) {
+		unlink(tm);
+		rc = errf("copy %s to %s:", sr, tm);
+		goto out;
+	}
+	if (rename(tm, dt) < 0) {
+		int saved = errno;
+		unlink(tm);
+		errno = saved;
+		rc = errf("rename %s:", dt);
+		goto out;
+	}
+	for (i = 0; i < 2; i++) {
+		if (!F(a, "%s/build/man/man%d", rt, sc[i]) &&
+		    !F(b, "%s/share/man/man%d", bs, sc[i]) && sd(a, b))
+			goto out;
+	}
+	mkd_remove_tree(lg, 0);
+	if (lstat(lg, &st) == 0) {
+		rc = errf("remove %s:", lg);
+		goto out;
+	}
+	if (!*ds && (F(a, "%s/build/.install-prefix", rt) ||
+	             F(b, "%s\n", pf) || mkd_write_text(a, b) < 0)) {
+		rc = errf("%s:", a);
+		goto out;
+	}
 	fprintf(stderr, "Installed mkd in %s%s\n", ds, pf);
+	rc = 0;
+out:
 	free(rt);
-	return 0;
+	return rc;
 }
 int
 main(int ac, char **av)

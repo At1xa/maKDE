@@ -179,19 +179,26 @@ stage_menubar_assets(const char *src_dir, char *out_dir, size_t cap)
 	};
 	char files[19][32];
 	char src[PATH_MAX], dst[PATH_MAX], tmp[PATH_MAX];
+	struct stat ds, ss, ts;
+	struct timespec tv[2];
 	size_t i, nf = 0;
+	uid_t uid = getuid();
 	int have_tsv = 0;
 
 	if (!src_dir || !*src_dir ||
 	    snprintf(out_dir, cap, "/tmp/mkd-menubar-assets-%u",
-	             (unsigned)getuid()) >= (int)cap)
+	             (unsigned)uid) >= (int)cap)
 		return 0;
 	snprintf(src, sizeof(src), "%s/pieces.tsv", src_dir);
 	if (!mkd_file_exists(src))
 		return 0;
 	if (mkdir(out_dir, 0755) < 0 && errno != EEXIST)
 		return 0;
-	chmod(out_dir, 0755);
+	if (lstat(out_dir, &ds) < 0 || !S_ISDIR(ds.st_mode) ||
+	    ds.st_uid != uid)
+		return 0;
+	if ((ds.st_mode & 07777) != 0755)
+		chmod(out_dir, 0755);
 	snprintf(files[nf++], sizeof(files[0]), "pieces.tsv");
 	for (i = 0; i < LEN(parts); i++) {
 		snprintf(files[nf++], sizeof(files[0]), "north-%s.png",
@@ -202,13 +209,26 @@ stage_menubar_assets(const char *src_dir, char *out_dir, size_t cap)
 	for (i = 0; i < nf; i++) {
 		snprintf(src, sizeof(src), "%s/%s", src_dir, files[i]);
 		snprintf(dst, sizeof(dst), "%s/%s", out_dir, files[i]);
-		if (!mkd_file_exists(src)) {
+		if (stat(src, &ss) < 0 || !S_ISREG(ss.st_mode)) {
 			unlink(dst);
+			continue;
+		}
+		if (lstat(dst, &ts) == 0 && S_ISREG(ts.st_mode) &&
+		    ts.st_uid == uid && (ts.st_mode & 07777) == 0644 &&
+		    ts.st_size == ss.st_size &&
+		    ts.st_mtimespec.tv_sec == ss.st_mtimespec.tv_sec &&
+		    ts.st_mtimespec.tv_nsec == ss.st_mtimespec.tv_nsec) {
+			if (i == 0)
+				have_tsv = 1;
 			continue;
 		}
 		snprintf(tmp, sizeof(tmp), "%s/.%s.%d.tmp", out_dir, files[i],
 		         (int)getpid());
+		unlink(tmp);
+		tv[0] = ss.st_atimespec;
+		tv[1] = ss.st_mtimespec;
 		if (!mkd_copy_file(src, tmp, 0644) && !chmod(tmp, 0644) &&
+		    (utimensat(AT_FDCWD, tmp, tv, AT_SYMLINK_NOFOLLOW), 1) &&
 		    !rename(tmp, dst)) {
 			if (i == 0)
 				have_tsv = 1;

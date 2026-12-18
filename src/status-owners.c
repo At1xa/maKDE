@@ -50,7 +50,7 @@ owners_parse(const char *t, int alive_only, pid_t **out)
 		while (q < e && strchr(" \t\r", *q))
 			q++;
 		if (q != e || errno || v <= 0 || v > INT_MAX ||
-		    (alive_only && kill((pid_t)v, 0)))
+		    (alive_only && kill((pid_t)v, 0) && errno != EPERM))
 			continue;
 		owners_add(&p, &n, &c, (pid_t)v);
 	}
@@ -132,7 +132,9 @@ mkd_status_owners_apply(const char *tl, const char *cf, const char *rec,
 	if (f) {
 		for (i = 0; i < k; i++)
 			fprintf(f, "%d\n", (int)ps[i]);
-		st = ferror(f) || fclose(f);
+		st = ferror(f);
+		if (fclose(f))
+			st = 1;
 	}
 	if (st) {
 		fprintf(stderr, "status-owners: cannot write %s: %s\n", rec,
@@ -213,5 +215,5 @@ mkd_status_owners_restore(const char *r, const char *l, int c, char *const *v)
 int
 mkd_status_owners_status(const char *r, const char *l, int c, char *const *v)
 {
-	return each_owner(r, l, "status", 1, 0, 0, c, v);
+	return each_owner(r, l, "status", 1, 1, 0, c, v);
 }

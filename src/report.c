@@ -148,7 +148,7 @@ measure(struct mkd_report *r, const char *d, char *const *sp, int ns,
 				id = (pid_t)strtol(op + 2, 0, 10);
 				memcpy(nb, l, n);
 				nb[n] = 0;
-				if (id > 0 && !kill(id, 0))
+				if (id > 0 && (!kill(id, 0) || errno == EPERM))
 					add_proc(e, id, nb, 0);
 			}
 		} else if (!strcmp(a, "app") && i + 1 < ns) {
@@ -158,7 +158,8 @@ measure(struct mkd_report *r, const char *d, char *const *sp, int ns,
 			t = read_text(sp[++i]);
 			for (p = t; p && *p; p = q) {
 				id = (pid_t)strtol(p, &q, 10);
-				sk = q != p && id > 0 && !kill(id, 0);
+				sk = q != p && id > 0 &&
+				     (!kill(id, 0) || errno == EPERM);
 				if (q == p)
 					q = p + 1;
 				if (sk)
@@ -234,6 +235,12 @@ measure(struct mkd_report *r, const char *d, char *const *sp, int ns,
 	free(t);
 }
 
+static FILE *
+rep_out(const struct mkd_report *r)
+{
+	return r && r->out ? r->out : stdout;
+}
+
 static uint64_t
 rss_cached(struct mkd_report *r, pid_t p)
 {
@@ -244,7 +251,7 @@ rss_cached(struct mkd_report *r, pid_t p)
 		if (r->cache_pid[i] == p)
 			return r->cache_rss[i];
 	}
-	v = rss(p);
+	v = r->rss_fn ? r->rss_fn(p) : rss(p);
 	if (r->ncache < MKD_REP_MAXPROCS) {
 		r->cache_pid[r->ncache] = p;
 		r->cache_rss[r->ncache] = v;
@@ -264,6 +271,7 @@ print_entry(struct mkd_report *r, const struct rent *e, int ix, int np)
 	};
 	char lb[256], el[32] = "-", pk[32], mm[32], co[8] = "";
 	const char *c, *l, *nx, *er = 0, *wd = 0, *ls, *h;
+	FILE *out = rep_out(r);
 	uint64_t tot = 0;
 	int i, w = 0, s = e->s, pad = s ? 1 : 2, cl = r->colour;
 
@@ -281,19 +289,20 @@ print_entry(struct mkd_report *r, const struct rent *e, int ix, int np)
 	}
 	megabytes(e->pk, pk, sizeof(pk));
 	megabytes(tot, mm, sizeof(mm));
-	printf("[%*s%s%s%s%*s] %s%*s %8s %9s %9s", pad, "", co, st[s],
-	       cl ? "\033[0m" : "", pad, "", lb, w < 24 ? 24 - w : 0, "", el,
-	       pk, mm);
+	fprintf(out, "[%*s%s%s%s%*s] %s%*s %8s %9s %9s", pad, "", co, st[s],
+	        cl ? "\033[0m" : "", pad, "", lb, w < 24 ? 24 - w : 0, "", el,
+	        pk, mm);
 	for (i = 0; i < (ix || np == 1 ? e->k : 0); i++)
-		printf("%s %d %s", i ? "," : " ", (int)e->p[i], e->n[i]);
-	putchar('\n');
+		fprintf(out, "%s %d %s", i ? "," : " ", (int)e->p[i], e->n[i]);
+	fputc('\n', out);
 	if (s != ROW_FAIL || !e->o)
 		return;
 	if (r->verbose) {
 		for (l = e->o; *l; l = *nx ? nx + 1 : nx) {
 			nx = line_end(l);
 			if (nx > l)
-				printf("%-8s %.*s\n", "", (int)(nx - l), l);
+				fprintf(out, "%-8s %.*s\n", "", (int)(nx - l),
+				        l);
 		}
 		return;
 	}
@@ -311,7 +320,7 @@ print_entry(struct mkd_report *r, const struct rent *e, int ix, int np)
 	}
 	l = er ? er : wd ? wd : ls;
 	i = mkd_starts(l, "ERROR: ") ? 7 : mkd_starts(l, "mkd: ") ? 6 : 0;
-	printf("%-8s %.*s\n", "", (int)strcspn(l, "\n") - i, l + i);
+	fprintf(out, "%-8s %.*s\n", "", (int)strcspn(l, "\n") - i, l + i);
 }
 
 void
@@ -393,8 +402,8 @@ mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 	}
 	if (!r->header_printed) {
 		r->header_printed = 1;
-		printf("%-8s %-24s %8s %9s %9s  %s\n", "", "NAME", "TIME",
-		       "PEAK", "RSS", "PROCESSES");
+		fprintf(rep_out(r), "%-8s %-24s %8s %9s %9s  %s\n", "", "NAME",
+		        "TIME", "PEAK", "RSS", "PROCESSES");
 	}
 	for (i = 0; i < np; i++) {
 		print_entry(r, &p[i], i, np);
@@ -418,8 +427,7 @@ mkd_report_row(struct mkd_report *r, const char *d, int ac, char *const av[])
 			r->nseen++;
 		}
 	}
-	mkd_report_free(r);
-	fflush(stdout);
+	fflush(rep_out(r));
 	return p->s == ROW_FAIL;
 }
 
@@ -428,6 +436,7 @@ mkd_report_realtime(struct mkd_report *r, uint64_t t0)
 {
 	uint64_t tot = 0;
 	char mm[32], tp[32], el[32];
+	FILE *out = rep_out(r);
 	int i;
 
 	for (i = 0; i < r->nseen; i++)
@@ -436,8 +445,8 @@ mkd_report_realtime(struct mkd_report *r, uint64_t t0)
 	         (unsigned long long)(mkd_now_ms() - t0));
 	megabytes(r->peak, tp, sizeof(tp));
 	megabytes(tot, mm, sizeof(mm));
-	printf("%-8s %-24s %8s %9s %9s\n", "", "realtime", el, tp, mm);
-	fflush(stdout);
+	fprintf(out, "%-8s %-24s %8s %9s %9s\n", "", "realtime", el, tp, mm);
+	fflush(out);
 	mkd_report_free(r);
 	return 0;
 }

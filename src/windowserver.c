@@ -50,13 +50,14 @@ ensure_popup_anchor_shm(void)
 	} else if ((su = getenv("SUDO_UID")) && *su) {
 		uid = (uid_t)strtoul(su, NULL, 10);
 	}
-	fd = open(MKD_POPUP_ANCHOR_PATH, O_RDWR | O_CREAT, 0644);
+	fd = open(MKD_POPUP_ANCHOR_PATH,
+	          O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
 	if (fd < 0)
 		return;
 	(void)ftruncate(fd, 4096);
+	(void)fchown(fd, uid, gid);
+	(void)fchmod(fd, 0644);
 	close(fd);
-	(void)chown(MKD_POPUP_ANCHOR_PATH, uid, gid);
-	(void)chmod(MKD_POPUP_ANCHOR_PATH, 0644);
 }
 
 static int
@@ -74,9 +75,45 @@ overview_dylib_path(const char *rt, char buf[PATH_MAX])
 	return buf;
 }
 
+static int
+open_tmp_excl(const char *dst, mode_t m, char out[PATH_MAX])
+{
+	int i, fd;
+
+	for (i = 0; i < 64; i++) {
+		if (snprintf(out, PATH_MAX, "%s.tmp.%d.%08x", dst,
+		             (int)getpid(),
+		             (unsigned)arc4random()) >= PATH_MAX) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		fd = open(out,
+		          O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+		          m);
+		if (fd >= 0 || errno != EEXIST)
+			return fd;
+	}
+	return -1;
+}
+
 static void
 write_text(const char *p, const char *t)
 {
+	if (geteuid() == 0) {
+		int fd = open(p,
+		              O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW |
+		                      O_CLOEXEC,
+		              0644);
+		if (fd < 0 || mkd_write_all(fd, t, strlen(t)) < 0 ||
+		    close(fd) < 0) {
+			int saved = errno;
+			if (fd >= 0)
+				close(fd);
+			errno = saved;
+			die("write %s:", p);
+		}
+		return;
+	}
 	if (mkd_write_text(p, t) < 0)
 		die("write %s:", p);
 }
@@ -85,21 +122,35 @@ static void
 awt(const char *p, const char *t)
 {
 	char tm[PATH_MAX];
+	int fd = open_tmp_excl(p, 0644, tm);
 
-	snprintf(tm, sizeof(tm), "%s.tmp", p);
-	write_text(tm, t);
-	if (rename(tm, p) < 0)
+	if (fd < 0)
+		die("write %s:", p);
+	if (mkd_write_all(fd, t, strlen(t)) < 0 || close(fd) < 0) {
+		int saved = errno;
+		close(fd);
+		unlink(tm);
+		errno = saved;
+		die("write %s:", p);
+	}
+	if (rename(tm, p) < 0) {
+		int saved = errno;
+		unlink(tm);
+		errno = saved;
 		die("rename %s:", p);
+	}
 }
 
 static int
 fail1(const char *m)
 {
-	FILE *f = fopen(report, "w");
+	int fd = open(report,
+	              O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+	              0644);
 
-	if (f) {
-		fprintf(f, "ERROR: %s\n", m);
-		fclose(f);
+	if (fd >= 0) {
+		(void)dprintf(fd, "ERROR: %s\n", m);
+		close(fd);
 	}
 	return 1;
 }
@@ -134,19 +185,29 @@ static void
 cpr(const char *s, const char *d, mode_t m)
 {
 	char t[PATH_MAX];
-	int i = open(s, O_RDONLY), o;
+	int i = open(s, O_RDONLY | O_CLOEXEC), o;
 
 	if (i < 0)
 		die("open %s:", s);
-	snprintf(t, sizeof(t), "%s.tmp", d);
-	unlink(t);
-	o = open(t, O_WRONLY | O_CREAT | O_EXCL, m);
+	o = open_tmp_excl(d, m, t);
 	if (o < 0 || fcopyfile(i, o, 0, COPYFILE_DATA) < 0 ||
-	    fchown(o, 0, 0) < 0 || fchmod(o, m) < 0 || close(o) < 0)
+	    fchown(o, 0, 0) < 0 || fchmod(o, m) < 0 || close(o) < 0) {
+		int saved = errno;
+		if (o >= 0) {
+			close(o);
+			unlink(t);
+		}
+		close(i);
+		errno = saved;
 		die("install %s:", d);
+	}
 	close(i);
-	if (rename(t, d) < 0)
+	if (rename(t, d) < 0) {
+		int saved = errno;
+		unlink(t);
+		errno = saved;
 		die("rename %s:", d);
+	}
 }
 
 static void
@@ -245,7 +306,7 @@ walk(const char *s, const char *d, const char *rel, CC_SHA256_CTX *c)
 static int
 spio(char *const av[], const char *o, const char *e)
 {
-	int f = O_WRONLY | O_CREAT | O_TRUNC;
+	int f = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC;
 	int of = MKD_FD_INHERIT, ef = MKD_FD_INHERIT, r, p;
 
 	if (o && (of = open(o, f, 0644)) < 0)
@@ -265,32 +326,76 @@ spio(char *const av[], const char *o, const char *e)
 }
 
 static int
+make_ws_rep_dir(const char *parent, char wsdir[PATH_MAX])
+{
+	struct proc_bsdinfo bi;
+	uid_t uid = 88;
+	gid_t gid = 88;
+	int i, fd;
+
+	if (ws > 0 && proc_pidinfo(ws, PROC_PIDTBSDINFO, 0, &bi, sizeof(bi)) ==
+	                      sizeof(bi)) {
+		uid = bi.pbi_uid;
+		gid = bi.pbi_gid;
+	}
+	for (i = 0; i < 64; i++) {
+		if (snprintf(wsdir, PATH_MAX, "%s/ws.%d.%08x", parent,
+		             (int)getpid(),
+		             (unsigned)arc4random()) >= PATH_MAX)
+			return -1;
+		if (mkdir(wsdir, 0700) == 0) {
+			fd = open(wsdir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			                         O_CLOEXEC);
+			if (fd < 0 || fchown(fd, uid, gid) < 0 ||
+			    fchmod(fd, 0700) < 0) {
+				if (fd >= 0)
+					close(fd);
+				rmdir(wsdir);
+				return -1;
+			}
+			close(fd);
+			return 0;
+		}
+		if (errno != EEXIST)
+			return -1;
+	}
+	return -1;
+}
+
+static int
 sreq(const char *dy, const char *cmd)
 {
 	static unsigned seq;
 	char req[PATH_MAX], ack[PATH_MAX], dir[PATH_MAX], txt[PATH_MAX + 1280];
-	const char *sl = strrchr(report, '/');
+	char wsdir[PATH_MAX] = "", wrep[PATH_MAX], part[PATH_MAX];
+	const char *sl = strrchr(report, '/'), *rpath = report, *wdir = dir;
 	struct kevent ev;
 	struct timespec ts;
 	uint64_t t0 = mkd_now_ms(), ps, lim, rem;
-	int ok = 0, acked = 0, kq = -1, dfd;
+	int ok = 0, acked = 0, kq = -1, dfd, use_wsdir = 0;
 
 	snprintf(req, sizeof(req), "%.*s.request", (int)(strlen(dy) - 6), dy);
-	snprintf(ack, sizeof(ack), "%s.ack", report);
-	unlink(report);
-	unlink(ack);
-	snprintf(txt, sizeof(txt), "%d.%llu.%u\n%s\n%s\n", (int)getpid(),
-	         (unsigned long long)t0, ++seq, cmd, report);
-	awt(req, txt);
-	if (!access(report, F_OK)) {
-		unlink(req);
-		unlink(ack);
-		return 0;
-	}
 	snprintf(dir, sizeof(dir), "%.*s",
 	         sl ? (sl == report ? 1 : (int)(sl - report)) : 1,
 	         sl ? report : ".");
-	if ((dfd = open(dir, O_EVTONLY | O_CLOEXEC)) >= 0 &&
+	unlink(report);
+	if (geteuid() == 0 && !make_ws_rep_dir(dir, wsdir) &&
+	    snprintf(wrep, sizeof(wrep), "%s/report", wsdir) <
+	            (int)sizeof(wrep)) {
+		rpath = wrep;
+		wdir = wsdir;
+		use_wsdir = 1;
+	}
+	snprintf(ack, sizeof(ack), "%s.ack", rpath);
+	unlink(ack);
+	snprintf(txt, sizeof(txt), "%d.%llu.%u\n%s\n%s\n", (int)getpid(),
+	         (unsigned long long)t0, ++seq, cmd, rpath);
+	awt(req, txt);
+	if (!access(rpath, F_OK)) {
+		ok = 1;
+		goto done;
+	}
+	if ((dfd = open(wdir, O_EVTONLY | O_CLOEXEC)) >= 0 &&
 	    (kq = kqueue()) >= 0) {
 		EV_SET(&ev, (uintptr_t)dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
 		       NOTE_WRITE, 0, NULL);
@@ -300,7 +405,7 @@ sreq(const char *dy, const char *cmd)
 		}
 	}
 	for (;;) {
-		if (!access(report, F_OK)) {
+		if (!access(rpath, F_OK)) {
 			ok = 1;
 			break;
 		}
@@ -320,8 +425,31 @@ sreq(const char *dy, const char *cmd)
 		close(kq);
 	if (dfd >= 0)
 		close(dfd);
+done:
+	if (use_wsdir) {
+		if (ok) {
+			int rfd =
+				open(rpath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+			char *body = rfd >= 0 ? read_descriptor(rfd, 0) : NULL;
+			if (rfd >= 0)
+				close(rfd);
+			if (body) {
+				write_text(report, body);
+				free(body);
+			} else {
+				ok = 0;
+			}
+		}
+		unlink(rpath);
+		if (snprintf(part, sizeof(part), "%s.part", rpath) <
+		    (int)sizeof(part))
+			unlink(part);
+		unlink(ack);
+		rmdir(wsdir);
+	} else {
+		unlink(ack);
+	}
 	unlink(req);
-	unlink(ack);
 	return ok ? 0 : -1;
 }
 
@@ -556,11 +684,13 @@ wait_unload(void)
 }
 
 static int
-load_wallpaper_into(const char *s, char *o, size_t n)
+load_wallpaper_pid(const char *s, char *o, size_t n, pid_t *pid_out)
 {
 	char c[PATH_MAX], r[4096], pid[32], log[PATH_MAX], *ld;
 	int rc, tr, sm, t = mkd_process_named("WindowManager");
 
+	if (pid_out)
+		*pid_out = t;
 	if (!t)
 		return fail1("the wallpaper owner is not running");
 	if (access(s, R_OK))
@@ -607,6 +737,12 @@ load_wallpaper_into(const char *s, char *o, size_t n)
 			fail1("wallpaper runtime did not remain loaded");
 		return 1;
 	}
+}
+
+static int
+load_wallpaper_into(const char *s, char *o, size_t n)
+{
+	return load_wallpaper_pid(s, o, n, NULL);
 }
 
 static int
@@ -719,7 +855,8 @@ static int
 run_one(const char *c, const char *rt, const char *as, int skip_ov)
 {
 	char cur[PATH_MAX], pc[PATH_MAX], r[4096], *ld;
-	int st = 1, u, t, tl;
+	pid_t wm;
+	int st = 1, u, tl, ro, can_load;
 
 	if (mkd_starts(c, "overview-")) {
 		if (!strcmp(c, "overview-load")) {
@@ -734,16 +871,18 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		}
 		tl = mkd_starts(c, "overview-tiling ");
 		u = c[9] == 'u';
-		if (tl &&
-		    load_wallpaper_into(overview_dylib_path(rt, cur), 0, 0))
+		wm = 0;
+		if (tl && load_wallpaper_pid(overview_dylib_path(rt, cur), 0,
+		                             0, &wm))
 			return 1;
-		t = mkd_process_named("WindowManager");
-		if ((ld = loaded_for_pid(1, t))) {
+		if (!wm)
+			wm = mkd_process_named("WindowManager");
+		if ((ld = loaded_for_pid(1, wm))) {
 			const char *ov = tl          ? "tiling" :
 			                 u           ? "restore" :
 			                 c[9] == 't' ? "tiling-status" :
 			                               "status";
-			st = ovc(t, ld, ov, tl ? c + 16 : 0, r, sizeof(r), 0);
+			st = ovc(wm, ld, ov, tl ? c + 16 : 0, r, sizeof(r), 0);
 			free(ld);
 			if (!st) {
 				write_text(report, r);
@@ -767,11 +906,10 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		                   "loaded).\n");
 		return 0;
 	}
+	ro = is_restore_cmd(c) || !strcmp(c, "retire") ||
+	     mkd_ends(c, "-status", 0) || mkd_ends(c, "-trace", 0);
 	snprintf(pc, sizeof(pc), "%s/pieces.tsv", as);
-	if (access(rt, F_OK) < 0 ||
-	    (!(is_restore_cmd(c) || !strcmp(c, "retire") ||
-	       mkd_ends(c, "-status", 0) || mkd_ends(c, "-trace", 0)) &&
-	     access(pc, F_OK) < 0)) {
+	if (access(rt, F_OK) < 0 || (!ro && access(pc, F_OK) < 0)) {
 		fputs("Runtime or panel pieces missing.\n", stderr);
 		return 1;
 	}
@@ -780,18 +918,23 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 		fputs("WindowServer is not running.\n", stderr);
 		return 1;
 	}
-	stg(0, rt, cur);
-	if ((mkdir(DP, 0755) < 0 && errno != EEXIST) || chown(DP, 0, 0) < 0 ||
-	    chmod(DP, 0755) < 0)
-		die("install %s:", DP);
-	ensure_popup_anchor_shm();
+	can_load =
+		(mkd_starts(c, "outputs-") &&
+		 strcmp(c, "outputs-restore") != 0) ||
+		mkd_starts(c, "track-") ||
+		(mkd_starts(c, "kawase-") && strcmp(c, "kawase-off") != 0) ||
+		(mkd_starts(c, "style-") && strcmp(c, "style-restore") != 0);
 	ld = loaded_for_pid(0, ws);
-	if (((mkd_starts(c, "outputs-") &&
-	      strcmp(c, "outputs-restore") != 0) ||
-	     mkd_starts(c, "track-") ||
-	     (mkd_starts(c, "kawase-") && strcmp(c, "kawase-off") != 0) ||
-	     (mkd_starts(c, "style-") && strcmp(c, "style-restore") != 0)) &&
-	    (!ld || strcmp(ld, cur) != 0)) {
+	if (!ro) {
+		stg(0, rt, cur);
+		if ((mkdir(DP, 0755) < 0 && errno != EEXIST) ||
+		    chown(DP, 0, 0) < 0 || chmod(DP, 0755) < 0)
+			die("install %s:", DP);
+		ensure_popup_anchor_shm();
+	} else if (can_load && !ld) {
+		stg(0, rt, cur);
+	}
+	if (can_load && (!ld || (!ro && strcmp(ld, cur) != 0))) {
 		st = replace(c, as, cur, ld);
 		free(ld);
 	} else if (!ld) {

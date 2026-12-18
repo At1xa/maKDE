@@ -18,7 +18,6 @@ local tracked_native = {
 local tracked_mkd = {
 	'panel-items',
 	'window-buttons',
-	'mkd-dockd',
 	'panel-session',
 	'mkd-root',
 }

@@ -140,7 +140,7 @@ for _, file in ipairs(files) do
 		local old = base .. '/.irdiff-' .. file:match('[^/]+$')
 		local src = proc.capture({ 'git', 'show', rev .. ':' .. file })
 		proc.write_file(old, src)
-		local tmp = proc.mkdtemp('/tmp/irdiff')
+		local tmp = proc.mkdtemp(proc.tmpdir() .. '/irdiff')
 		local ok = ir(old, f, tmp .. '/old.ll') and ir(file, f, tmp .. '/new.ll')
 		os.remove(old)
 		if ok then

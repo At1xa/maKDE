@@ -192,9 +192,16 @@ mkd_list_entries(const char *dir, struct vec *out, int dirs_only)
 		if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
 			continue;
 		if (dirs_only) {
-			child = pathf("%s/%s", dir, ent->d_name);
-			ok = mkd_dir_exists(child);
-			free(child);
+			if (ent->d_type == DT_DIR)
+				ok = 1;
+			else if (ent->d_type != DT_UNKNOWN &&
+			         ent->d_type != DT_LNK)
+				ok = 0;
+			else {
+				child = pathf("%s/%s", dir, ent->d_name);
+				ok = mkd_dir_exists(child);
+				free(child);
+			}
 			if (!ok)
 				continue;
 		}
@@ -909,10 +916,6 @@ pw_src(dispatch_source_type_t ty, uintptr_t h, uintptr_t mask,
 	dispatch_set_context(ds, w);
 	dispatch_source_set_event_handler_f(ds, fn);
 	dispatch_source_set_cancel_handler_f(ds, pw_release);
-	if (ty == DISPATCH_SOURCE_TYPE_TIMER)
-		dispatch_source_set_timer(
-			ds, dispatch_time(DISPATCH_TIME_NOW, 2000000LL),
-			2000000ULL, 500000ULL);
 	dispatch_resume(ds);
 	return ds;
 }
@@ -921,9 +924,9 @@ mkd_wait_proc_launch(const char *name, pid_t exclude_pid, int timeout_ms,
                      pid_t (*find_fn)(const char *, void *), void *ctx)
 {
 	dispatch_queue_t q;
-	dispatch_source_t ds_p = NULL, ds_t = NULL;
+	dispatch_source_t ds_p = NULL;
 	struct pw_ctx *w;
-	uint64_t end, now;
+	uint64_t end, now, delay = 10, step;
 	pid_t p;
 	p = find_fn ? find_fn(name, ctx) : process_named(name, 2, exclude_pid);
 	if (p > 0 || timeout_ms <= 0)
@@ -941,22 +944,22 @@ mkd_wait_proc_launch(const char *name, pid_t exclude_pid, int timeout_ms,
 		ds_p = pw_src(DISPATCH_SOURCE_TYPE_PROC,
 		              (uintptr_t)exclude_pid, DISPATCH_PROC_EXIT, q, w,
 		              pw_sig_f);
-	ds_t = pw_src(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q, w, pw_sig_f);
 	end = mkd_now_ms() + (uint64_t)timeout_ms;
 	while ((p = find_fn ? find_fn(name, ctx) :
 	                      process_named(name, 2, exclude_pid)) <= 0 &&
-	       (now = mkd_now_ms()) < end)
+	       (now = mkd_now_ms()) < end) {
+		step = end - now;
+		if (step > delay)
+			step = delay;
 		dispatch_semaphore_wait(
-			w->sem,
-			dispatch_time(DISPATCH_TIME_NOW,
-			              (int64_t)(end - now) * 1000000LL));
+			w->sem, dispatch_time(DISPATCH_TIME_NOW,
+			                      (int64_t)step * 1000000LL));
+		if (delay < 25)
+			delay += 5;
+	}
 	pthread_mutex_lock(&pw_lock);
 	w->active = 0;
 	pthread_mutex_unlock(&pw_lock);
-	if (ds_t) {
-		dispatch_source_cancel(ds_t);
-		dispatch_release(ds_t);
-	}
 	if (ds_p) {
 		dispatch_source_cancel(ds_p);
 		dispatch_release(ds_p);

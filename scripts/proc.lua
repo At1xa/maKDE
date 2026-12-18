@@ -198,6 +198,13 @@ function M.mkdir_p(path, mode)
 	return true
 end
 
+function M.tmpdir()
+	local d = os.getenv('TMPDIR')
+	if not d or d == '' then return '/tmp' end
+	d = d:gsub('/+$', '')
+	return d ~= '' and d or '/'
+end
+
 function M.mkdtemp(prefix)
 	local tmpl = prefix .. '.XXXXXX'
 	local buf = ffi.new('char[?]', #tmpl + 1, tmpl)
@@ -262,18 +269,6 @@ end
 
 function M.kill(pid, sig)
 	return C.kill(pid, sig or 15) == 0
-end
-
-local function write_all(fd, data)
-	local at = 0
-	while at < #data do
-		local n = C.write(fd, data:sub(at + 1), #data - at)
-		if n < 0 then
-			if ffi.errno() ~= 4 then break end
-		else
-			at = at + tonumber(n)
-		end
-	end
 end
 
 function M.spawn(argv, opts)
@@ -447,18 +442,33 @@ function M.run(argv, opts)
 	end
 
 	local ch = M.spawn(argv, ropts)
-	if opts.stdin ~= nil and ch.stdin_fd >= 0 then
-		write_all(ch.stdin_fd, opts.stdin)
+	local stdin_data = opts.stdin
+	local stdin_ptr, stdin_len, stdin_off = nil, 0, 0
+	if ch.stdin_fd >= 0 then
+		if stdin_data ~= nil and #stdin_data > 0 then
+			local fl = C.fcntl(ch.stdin_fd, 3, ffi.new('int', 0))
+			if fl >= 0 then
+				C.fcntl(ch.stdin_fd, 4, ffi.new('int', bit.bor(fl, 4)))
+			end
+			stdin_ptr = ffi.cast('const char *', stdin_data)
+			stdin_len = #stdin_data
+		else
+			C.close(ch.stdin_fd)
+			ch.stdin_fd = -1
+		end
 	end
-	if ch.stdin_fd >= 0 then C.close(ch.stdin_fd); ch.stdin_fd = -1 end
 
 	local out_chunks, err_chunks = {}, {}
 	local buf = ffi.new('char[32768]')
 	local deadline = opts.timeout_ms and (M.now_ms() + opts.timeout_ms)
 	local timed_out = false
 
-	while ch.stdout_fd >= 0 or ch.stderr_fd >= 0 do
+	while ch.stdin_fd >= 0 or ch.stdout_fd >= 0 or ch.stderr_fd >= 0 do
 		local fds, map = {}, {}
+		if ch.stdin_fd >= 0 then
+			fds[#fds + 1] = { fd = ch.stdin_fd, events = 4, revents = 0 }
+			map[#fds] = 'in'
+		end
 		if ch.stdout_fd >= 0 then
 			fds[#fds + 1] = { fd = ch.stdout_fd, events = 1, revents = 0 }
 			map[#fds] = 'out'
@@ -480,17 +490,41 @@ function M.run(argv, opts)
 			break
 		else
 			for idx = 1, #fds do
-				if pfds[idx - 1].revents ~= 0 then
+				local rev = pfds[idx - 1].revents
+				if rev ~= 0 then
 					local fd = pfds[idx - 1].fd
-					local r = C.read(fd, buf, 32768)
-					if r > 0 then
-						local s = ffi.string(buf, r)
-						if map[idx] == 'out' then out_chunks[#out_chunks + 1] = s
-						else err_chunks[#err_chunks + 1] = s end
-					elseif r == 0 or ffi.errno() ~= 4 then
-						C.close(fd)
-						if map[idx] == 'out' then ch.stdout_fd = -1
-						else ch.stderr_fd = -1 end
+					if map[idx] == 'in' then
+						if bit.band(rev, 0x38) ~= 0 then
+							C.close(fd)
+							ch.stdin_fd = -1
+						else
+							local chunk = math.min(32768, stdin_len - stdin_off)
+							local w = C.write(fd, stdin_ptr + stdin_off, chunk)
+							if w > 0 then
+								stdin_off = stdin_off + tonumber(w)
+								if stdin_off >= stdin_len then
+									C.close(fd)
+									ch.stdin_fd = -1
+								end
+							elseif w < 0 then
+								local e = ffi.errno()
+								if e ~= 4 and e ~= 35 then
+									C.close(fd)
+									ch.stdin_fd = -1
+								end
+							end
+						end
+					else
+						local r = C.read(fd, buf, 32768)
+						if r > 0 then
+							local s = ffi.string(buf, r)
+							if map[idx] == 'out' then out_chunks[#out_chunks + 1] = s
+							else err_chunks[#err_chunks + 1] = s end
+						elseif r == 0 or ffi.errno() ~= 4 then
+							C.close(fd)
+							if map[idx] == 'out' then ch.stdout_fd = -1
+							else ch.stderr_fd = -1 end
+						end
 					end
 				end
 			end

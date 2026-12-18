@@ -24,4 +24,7 @@ mk4b_relpath_ok(const char *r, size_t n)
 		}
 	return 1;
 }
+int mk4b_validate_and_unpack(const unsigned char *, size_t, const char *,
+                             char[65]);
+void mkd_bundle_prune(const char *, const char *);
 int mkd_bundle_extract(char *, size_t);

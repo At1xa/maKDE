@@ -162,7 +162,8 @@ mkd_diag_exe_pid(const char *path)
 	return mkd_exe_pid(path);
 }
 int
-mkd_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
+mkd_diag_ping_root_rss(const char *sock_path, char *err, size_t err_sz,
+                       uint64_t *rss_bytes)
 {
 	struct sockaddr_un sa;
 	struct timeval tv = { 2, 0 };
@@ -172,6 +173,8 @@ mkd_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
 	int s = -1, one = 1, kr;
 	if (err && err_sz)
 		err[0] = '\0';
+	if (rss_bytes)
+		*rss_bytes = 0;
 	if (!sock_path || !*sock_path ||
 	    strlen(sock_path) >= sizeof(sa.sun_path)) {
 		if (err && err_sz)
@@ -201,6 +204,8 @@ mkd_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
 			         sock_path, kr);
 		return -1;
 	}
+	if (rss_bytes)
+		*rss_bytes = (uint64_t)OSSwapLittleToHostInt32(rep[1]) << 10;
 	return 0;
 fail_errno:
 	why = strerror(errno);
@@ -210,6 +215,11 @@ fail:
 	if (s >= 0)
 		close(s);
 	return -1;
+}
+int
+mkd_diag_ping_root(const char *sock_path, char *err, size_t err_sz)
+{
+	return mkd_diag_ping_root_rss(sock_path, err, err_sz, NULL);
 }
 int
 mkd_diag_binary_drift(const char *self_path, const char *build_path)

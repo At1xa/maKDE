@@ -1,4 +1,4 @@
-/* Requires stdint.h and sys/types.h. */
+/* Requires stdint.h, stdio.h and sys/types.h. */
 #define MKD_REP_MAXPROCS 256
 struct mkd_report {
 	unsigned long long peak;
@@ -8,6 +8,8 @@ struct mkd_report {
 	uint64_t cache_rss[MKD_REP_MAXPROCS];
 	void *procs;
 	size_t nprocs;
+	FILE *out;
+	uint64_t (*rss_fn)(pid_t);
 	int procs_loaded, nseen, ncache, header_printed, colour, verbose;
 };
 void mkd_report_init(struct mkd_report *);

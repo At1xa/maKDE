@@ -150,11 +150,20 @@ runtime_loaded(const struct rt_ctx *c, const char *nm, const char *ps,
 static int
 runtime_mark(const char *st, const char *nm, pid_t pid, const char *pt)
 {
-	char *p = pathf("%s/%s.loaded", st, nm);
-	char *b =
-		pid > 0 ? pathf("%d %s\n", (int)pid, pt) : pathf(" %s\n", pt);
-	int r = mkd_write_atomic(p, b, strlen(b), 0644);
+	char rp[64], pb[256], exp[64];
+	char *p, *b;
+	int r;
 
+	if (pid > 0)
+		snprintf(exp, sizeof(exp), "%d", (int)pid);
+	else
+		exp[0] = 0;
+	if (read_loaded_rec(st, nm, rp, pb) && !strcmp(rp, exp) &&
+	    !strcmp(pb, pt))
+		return 0;
+	p = pathf("%s/%s.loaded", st, nm);
+	b = pid > 0 ? pathf("%d %s\n", (int)pid, pt) : pathf(" %s\n", pt);
+	r = mkd_write_atomic(p, b, strlen(b), 0644);
 	free(b);
 	free(p);
 	return r;
@@ -190,6 +199,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	const char *md = mi && *mi ? mi : "0";
 	const char *app = nn > 0 ? runtime_app(ns[0]) : "";
 	char **mn, **mp, **mdy, **pt, **sr, (*sm)[33], *lg = 0, *t, *d, *tm;
+	unsigned char *up;
 	char pfx[128], pb[32], op[256];
 	struct vec fl;
 	size_t nm = 0, j, k;
@@ -212,6 +222,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	}
 	mkdir_p(c->state);
 	sm = ecalloc((size_t)nn, 33);
+	up = ecalloc((size_t)nn, 1);
 	mn = ecalloc((size_t)nn * 5, sizeof(*mn));
 	mp = mn + nn;
 	mdy = mp + nn;
@@ -226,15 +237,21 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 			goto out;
 		}
 		pt[i] = pathf("org.makde.%s-%s", ns[i], sm[i]);
-		if (!strcmp(md, "1") && !port_ping(c, pt[i])) {
-			all = 1;
-			fprintf(stderr,
-			        "relaunch %s: %s runtime not answering (%s)\n",
-			        app, ns[i], pt[i]);
+		if (!strcmp(md, "1")) {
+			if (port_ping(c, pt[i])) {
+				up[i] = 1;
+			} else {
+				all = 1;
+				fprintf(stderr,
+				        "relaunch %s: %s runtime not "
+				        "answering (%s)\n",
+				        app, ns[i], pt[i]);
+			}
 		}
 	}
 	for (i = 0; i < nn; i++) {
-		if (!all && port_ping(c, pt[i])) {
+		if (!all &&
+		    (up[i] || (strcmp(md, "1") != 0 && port_ping(c, pt[i])))) {
 			runtime_mark(c->state, ns[i], pid, pt[i]);
 			continue;
 		}
@@ -292,8 +309,12 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 			pid_t op = -1;
 			if (gt && *gt) {
 				CFMessagePortRef wp = mkd_dock_port(mp[0]);
-				if (wp)
+				if (wp) {
+					if (CFGetTypeID(wp) ==
+					    CFMessagePortGetTypeID())
+						CFMessagePortInvalidate(wp);
 					CFRelease(wp);
+				}
 				mkd_wait_file(gt, 500);
 			}
 			if (old > 0) {
@@ -334,7 +355,7 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 				if (end != ln && v > 0 && v <= INT32_MAX &&
 				    (*end == '\0' || *end == '\n' ||
 				     *end == '\r') &&
-				    !kill((pid_t)v, 0))
+				    (!kill((pid_t)v, 0) || errno == EPERM))
 					pid = (pid_t)v;
 			}
 			free(t);
@@ -392,6 +413,7 @@ out:
 	for (j = 0; j < nm; j++)
 		free(mdy[j]);
 	free(sm);
+	free(up);
 	free(mn);
 	return ok;
 }
