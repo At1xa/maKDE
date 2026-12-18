@@ -86,51 +86,76 @@ rsize(const char *s, const char *d, int z, int ex, struct kde_svg **g,
 	}
 	return kde_svg_render_doc_png(*g, z, d, er, 512);
 }
+struct tray_grp {
+	const char *path;
+	size_t *idx;
+	size_t n, cap;
+};
+struct tray_work {
+	struct work *w;
+	struct tray_grp *grps;
+	size_t *rem;
+};
 static void
-tray_w(void *raw, size_t x)
+tray_svg_w(void *raw, size_t gi)
 {
 	static const int sz[2] = { 22, 44 };
-	struct work *w = raw;
-	const char *nm = w->its->v[x], *da = strchr(nm, '-'), *cd[2], *ei, *pv;
-	char dir[PATH_MAX], seg[128], id[160], p[PATH_MAX], dst[PATH_MAX];
-	struct kde_svg *g = 0;
+	struct tray_work *tw = raw;
+	struct work *w = tw->w;
+	struct tray_grp *gr = &tw->grps[gi];
+	struct kde_svg *g;
+	char dir[PATH_MAX], id[160], dst[PATH_MAX];
 	struct kde_rect b, t;
 	double s, f, bw, bh;
-	size_t pi;
-	int nc = 1, ci, i, ok, dl = da && da - nm < 128 ? (int)(da - nm) : 127;
-	SN(dir, "%s/%s", w->od, nm);
-	SN(seg, "%.*s", dl, nm);
-	cd[0] = seg;
-	I(!EQ(seg, nm), cd[nc++] = nm);
-	SN(id, "22-22-%s", nm);
-	for (pi = 0; pi < w->pch->n; pi++) {
-		CT(!(pv = w->pch->v[pi]) || !*pv);
-		for (ci = 0; ci < nc * 2; ci++) {
-			SN(p, "%s/icons/%s.%s", pv, cd[ci / 2],
-			   ci & 1 ? "svg" : "svgz");
-			CT(!mkd_file_exists(p) ||
-			   !(g = kde_svg_open_css(p, w->css)));
-			ei = kde_svg_bounds(g, id, &b) && b.w > 0 && b.h > 0 ?
-			             id :
-			     kde_svg_bounds(g, nm, &b) && b.w > 0 && b.h > 0 ?
-			             nm :
-			             0;
-			for (ok = !!ei, i = 0; i < 2 && ok; i++)
-				s = sz[i], f = fmin(s / b.w, s / b.h),
-				bw = b.w * f, bh = b.h * f,
-				t = (struct kde_rect){ (s - bw) / 2,
-				                       (s - bh) / 2, bw, bh },
-				SN(dst, "%s/%d.png", dir, sz[i]),
-				ok = kde_svg_render_png(g, ei, sz[i], sz[i],
-				                        dst, 0, &t);
-			kde_svg_close(g);
-			g = 0;
-			if (ok) {
-				w->res[x] = 1;
-				return;
-			}
+	const char *nm, *ei;
+	size_t k, x;
+	int i, ok;
+
+	if (!(g = kde_svg_open_css(gr->path, w->css)))
+		return;
+	for (k = 0; k < gr->n; k++) {
+		x = gr->idx[k];
+		nm = w->its->v[x];
+		SN(id, "22-22-%s", nm);
+		ei = 0;
+		if (kde_svg_has(g, id) && kde_svg_bounds(g, id, &b) &&
+		    b.w > 0 && b.h > 0)
+			ei = id;
+		else if (kde_svg_has(g, nm) && kde_svg_bounds(g, nm, &b) &&
+		         b.w > 0 && b.h > 0)
+			ei = nm;
+		if (!ei)
+			continue;
+		SN(dir, "%s/%s", w->od, nm);
+		for (ok = 1, i = 0; i < 2 && ok; i++) {
+			s = sz[i];
+			f = fmin(s / b.w, s / b.h);
+			bw = b.w * f;
+			bh = b.h * f;
+			t = (struct kde_rect){ (s - bw) / 2, (s - bh) / 2, bw,
+			                       bh };
+			SN(dst, "%s/%d.png", dir, sz[i]);
+			ok = kde_svg_render_png_bounds(g, ei, b, sz[i], sz[i],
+			                               dst, 0, &t);
 		}
+		if (ok)
+			w->res[x] = 1;
 	}
+	kde_svg_close(g);
+}
+static void
+tray_sym_w(void *raw, size_t ri)
+{
+	static const int sz[2] = { 22, 44 };
+	struct tray_work *tw = raw;
+	struct work *w = tw->w;
+	size_t x = tw->rem[ri];
+	const char *nm = w->its->v[x];
+	char dir[PATH_MAX], id[160], p[PATH_MAX], dst[PATH_MAX];
+	struct kde_svg *g = 0;
+	int i, ok;
+
+	SN(dir, "%s/%s", w->od, nm);
 	SN(id, "%s-symbolic", nm);
 	if (!icon_theme_lookup(w->st, id, 22, 1, p, PATH_MAX)) {
 		snprintf(w->er[x], 512, "missing %s in %s", id, w->id);
@@ -142,6 +167,81 @@ tray_w(void *raw, size_t x)
 	}
 	kde_svg_close(g);
 	w->res[x] = ok;
+}
+static void
+run_tray(struct work *w)
+{
+	size_t n = w->its->n, x, pi, gi, ng, nrem, *pos, *rem;
+	struct vec *cands = ecalloc(n, sizeof(*cands));
+	struct tray_grp *grps = ecalloc(n, sizeof(*grps));
+	struct tray_work tw;
+	const char *nm, *da, *cd[2], *pv, *p;
+	char seg[128], path[PATH_MAX];
+	int nc, ci, dl;
+	dispatch_queue_t q = dispatch_get_global_queue(25, 0);
+
+	pos = ecalloc(n, sizeof(*pos));
+	rem = ecalloc(n, sizeof(*rem));
+	for (x = 0; x < n; x++) {
+		nm = w->its->v[x];
+		da = strchr(nm, '-');
+		dl = da && da - nm < 128 ? (int)(da - nm) : 127;
+		SN(seg, "%.*s", dl, nm);
+		nc = 1;
+		cd[0] = seg;
+		I(!EQ(seg, nm), cd[nc++] = nm);
+		for (pi = 0; pi < w->pch->n; pi++) {
+			CT(!(pv = w->pch->v[pi]) || !*pv);
+			for (ci = 0; ci < nc * 2; ci++) {
+				SN(path, "%s/icons/%s.%s", pv, cd[ci / 2],
+				   ci & 1 ? "svg" : "svgz");
+				if (mkd_file_exists(path))
+					vpush(&cands[x], path);
+			}
+		}
+	}
+	tw.w = w;
+	tw.grps = grps;
+	tw.rem = rem;
+	for (;;) {
+		ng = 0;
+		for (x = 0; x < n; x++) {
+			if (w->res[x] || pos[x] >= cands[x].n)
+				continue;
+			p = cands[x].v[pos[x]++];
+			for (gi = 0; gi < ng && !EQ(grps[gi].path, p); gi++)
+				;
+			if (gi == ng) {
+				grps[ng].path = p;
+				grps[ng].n = 0;
+				ng++;
+			}
+			if (grps[gi].n == grps[gi].cap) {
+				grps[gi].cap =
+					grps[gi].cap ? grps[gi].cap * 2 : 8;
+				grps[gi].idx = erealloc(
+					grps[gi].idx,
+					grps[gi].cap * sizeof(*grps[gi].idx));
+			}
+			grps[gi].idx[grps[gi].n++] = x;
+		}
+		if (!ng)
+			break;
+		dispatch_apply_f(ng, q, &tw, tray_svg_w);
+	}
+	for (nrem = 0, x = 0; x < n; x++)
+		if (!w->res[x])
+			rem[nrem++] = x;
+	if (nrem)
+		dispatch_apply_f(nrem, q, &tw, tray_sym_w);
+	for (x = 0; x < n; x++) {
+		vfree(&cands[x]);
+		free(grps[x].idx);
+	}
+	free(cands);
+	free(grps);
+	free(pos);
+	free(rem);
 }
 static void
 icons_w(void *raw, size_t x)
@@ -328,8 +428,11 @@ main(int argc, char **argv)
 	w.fl = ecalloc(its.n, 4);
 	w.er = ecalloc(its.n, 512);
 	kde_svg_init_threads();
-	dispatch_apply_f(its.n, dispatch_get_global_queue(25, 0), &w,
-	                 tr ? tray_w : icons_w);
+	if (tr)
+		run_tray(&w);
+	else
+		dispatch_apply_f(its.n, dispatch_get_global_queue(25, 0), &w,
+		                 icons_w);
 	icon_theme_free(st);
 	for (k = 0; k < its.n; k++) {
 		if (tr) {

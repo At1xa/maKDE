@@ -29,12 +29,17 @@
         if (c)   \
         return (v)
 #define SW(x) (nx = (x), free(buf), buf = nx)
+struct kde_crop {
+	KR r;
+	RsvgHandle *h;
+};
 struct kde_svg {
 	RsvgHandle *h;
 	RsvgRectangle vp, vb;
 	int hvb, par;
 	char *xml;
 	size_t len;
+	struct kde_crop *crop;
 };
 static KS *
 open_svg(const char *pa, const char *css, int qt4)
@@ -67,6 +72,7 @@ open_svg(const char *pa, const char *css, int qt4)
 	s->h = h;
 	s->xml = buf;
 	s->len = len;
+	s->crop = ecalloc(1, sizeof(*s->crop));
 	s->par = (rp = kde_svg_root_tag(buf, len, &gt)) &&
 	         kde_svg_find_attr(rp, gt, "preserveAspectRatio", &vs, &ve) &&
 	         ve - vs == 4 && !memcmp(vs, "none", 4);
@@ -137,7 +143,17 @@ kde_svg_open_theme_layered(const char *in, const char *rel, const char *dd_ov,
 void
 kde_svg_close(KS *s)
 {
-	I(s, (I(s->h, g_object_unref(s->h)), free(s->xml), free(s)));
+	if (!s)
+		return;
+	if (s->crop) {
+		if (s->crop->h)
+			g_object_unref(s->crop->h);
+		free(s->crop);
+	}
+	if (s->h)
+		g_object_unref(s->h);
+	free(s->xml);
+	free(s);
 }
 int
 kde_svg_has(const KS *s, const char *id)
@@ -181,31 +197,66 @@ paint_fit(const KS *s, cairo_t *cr, const char *sub, KR r, KR d)
 	double sx = d.w / r.w, sy = d.h / r.h, sw = s->vp.width,
 	       sh = s->vp.height;
 	double bw = s->vb.width, bh = s->vb.height, vx, vy, ox, oy;
+	RsvgRectangle cvp = { 0, 0, r.w, r.h };
 	KR u = r;
 	size_t plen = 0;
 	char *pat;
-	if (round(sx) >= 1 && round(sy) >= 1 && fabs(sx - round(sx)) <= 1e-3 &&
-	    fabs(sy - round(sy)) <= 1e-3 && (sw <= 0 || sx * sw <= 16384.) &&
-	    (sh <= 0 || sy * sh <= 16384.))
+	int fit, full_vp, aligned;
+
+	fit = (sw <= 0 || sx * sw <= 16384.) && (sh <= 0 || sy * sh <= 16384.);
+	full_vp = fabs(r.x) <= 1e-6 && fabs(r.y) <= 1e-6 &&
+	          fabs(r.w - sw) <= 1e-6 && fabs(r.h - sh) <= 1e-6 &&
+	          (!s->hvb || s->par ||
+	           (bw > 0 && bh > 0 && sw > 0 && sh > 0 &&
+	            fabs(sw / bw - sh / bh) <= 1e-6));
+	aligned = (sw <= 0 || sx * sw <= 4096.) &&
+	          (sh <= 0 || sy * sh <= 4096.) &&
+	          fabs(d.x - round(d.x)) <= 1e-3 &&
+	          fabs(d.y - round(d.y)) <= 1e-3 &&
+	          fabs(r.x * sx - round(r.x * sx)) <= 1e-3 &&
+	          fabs(r.y * sy - round(r.y * sy)) <= 1e-3;
+	if (fit &&
+	    ((round(sx) >= 1 && round(sy) >= 1 &&
+	      fabs(sx - round(sx)) <= 1e-3 && fabs(sy - round(sy)) <= 1e-3) ||
+	     full_vp || aligned))
 		return rlayer(s->h, &s->vp, cr, sub, d, sx, sy, r.x, r.y);
-	if (s->hvb && bw > 0 && bh > 0 && sw > 0 && sh > 0)
-		vx = sw / bw, vy = sh / bh, ox = oy = 0,
-		I(!s->par && fabs(vx - vy) > 1e-6,
-		  (vx = vy = fmin(vx, vy), ox = (sw - bw * vx) / 2.,
-		   oy = (sh - bh * vy) / 2.)),
+	if (s->crop && s->crop->h && s->crop->r.x == r.x &&
+	    s->crop->r.y == r.y && s->crop->r.w == r.w &&
+	    s->crop->r.h == r.h) {
+		if (rlayer(s->crop->h, &cvp, cr, sub, d, sx, sy, 0, 0))
+			return 1;
+	}
+	if (s->hvb && bw > 0 && bh > 0 && sw > 0 && sh > 0) {
+		vx = sw / bw;
+		vy = sh / bh;
+		ox = oy = 0;
+		if (!s->par && fabs(vx - vy) > 1e-6) {
+			vx = vy = fmin(vx, vy);
+			ox = (sw - bw * vx) / 2.;
+			oy = (sh - bh * vy) / 2.;
+		}
 		u = (KR){ s->vb.x + (r.x - ox) / vx, s->vb.y + (r.y - oy) / vy,
 		          r.w / vx, r.h / vy };
+	}
 	if ((pat = kde_svg_patch_viewport(s->xml, s->len, r, u, &plen))) {
 		GError *e = 0;
 		RsvgHandle *ch = rsvg_handle_new_from_data((const guint8 *)pat,
 		                                           plen, &e);
-		RsvgRectangle cvp = { 0, 0, r.w, r.h };
 		int ok = 0;
 		free(pat);
 		g_clear_error(&e);
-		I(ch, (rsvg_handle_set_dpi(ch, 96.),
-		       ok = rlayer(ch, &cvp, cr, sub, d, sx, sy, 0, 0),
-		       g_object_unref(ch)));
+		if (ch) {
+			rsvg_handle_set_dpi(ch, 96.);
+			ok = rlayer(ch, &cvp, cr, sub, d, sx, sy, 0, 0);
+			if (ok && s->crop) {
+				if (s->crop->h)
+					g_object_unref(s->crop->h);
+				s->crop->h = ch;
+				s->crop->r = r;
+			} else {
+				g_object_unref(ch);
+			}
+		}
 		RV(ok, 1);
 	}
 	return rlayer(s->h, &s->vp, cr, sub, d, sx, sy, r.x, r.y);
@@ -218,38 +269,68 @@ unpremul(const float p[4], float u[4])
 	for (u[3] = a < .5f / 65535.f ? 0 : a, c = 0; c < 3; c++)
 		u[c] = u[3] ? CL01(p[c] / p[3]) : 0;
 }
+static int
+is_exact8(cairo_surface_t *src, int w, int h)
+{
+	int ss = cairo_image_surface_get_stride(src) / (int)sizeof(float);
+	int x, y, c;
+	const float *sp, *sr;
+	float u[4], a8, f;
+
+	cairo_surface_flush(src);
+	sp = (const float *)cairo_image_surface_get_data(src);
+	for (y = 0; y < h; y++, sp += ss) {
+		for (sr = sp, x = 0; x < w; x++, sr += 4) {
+			unpremul(sr, u);
+			a8 = u[3] * 255.f;
+			if (a8 > 1e-3f && a8 < 254.999f)
+				return 0;
+			if (u[3] > 0.f) {
+				for (c = 0; c < 3; c++) {
+					f = u[c] * 255.f;
+					if (fabsf(f - roundf(f)) > 1e-3f)
+						return 0;
+				}
+			}
+		}
+	}
+	return 1;
+}
 static cairo_surface_t *
-to_argb32(cairo_surface_t *src, int w, int h, int *exact)
+to_argb32(cairo_surface_t *src, int w, int h)
 {
 	cairo_surface_t *dst =
 		cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-	int ss = cairo_image_surface_get_stride(src) / (int)sizeof(float),
-	    ds = cairo_image_surface_get_stride(dst), i, c, ex = 1, a, v;
-	const float *sp;
-	unsigned char *dp;
-	float u[4], a8, f;
+	int ss = cairo_image_surface_get_stride(src) / (int)sizeof(float);
+	int ds = cairo_image_surface_get_stride(dst), x, y, c, a, v;
+	const float *sp, *sr;
+	unsigned char *dp, *dr;
+	float u[4], f;
 	uint32_t out;
+
 	RV(cairo_surface_status(dst) != CAIRO_STATUS_SUCCESS,
 	   (cairo_surface_destroy(dst), (cairo_surface_t *)0));
 	cairo_surface_flush(src);
 	sp = (const float *)cairo_image_surface_get_data(src);
 	dp = cairo_image_surface_get_data(dst);
-	for (i = 0; i < w * h; i++) {
-		unpremul(sp + (i / w) * ss + (i % w) * 4, u);
-		a8 = u[3] * 255.f;
-		ex &= !(a8 > 1e-3f && a8 < 254.999f);
-		a = CLN((int)lroundf(a8), 255);
-		out = (uint32_t)a << 24;
-		for (c = 0; c < 3; c++) {
-			f = u[c] * 255.f;
-			ex &= fabsf(f - roundf(f)) <= 1e-3f;
-			v = CLN((int)lroundf(f), 255);
-			out |= (uint32_t)((v * a + 127) / 255) << (16 - c * 8);
+	for (y = 0; y < h; y++, sp += ss, dp += ds) {
+		for (sr = sp, dr = dp, x = 0; x < w; x++, sr += 4, dr += 4) {
+			unpremul(sr, u);
+			a = CLN((int)lroundf(u[3] * 255.f), 255);
+			if (a) {
+				out = (uint32_t)a << 24;
+				for (c = 0; c < 3; c++) {
+					f = u[c] * 255.f;
+					v = CLN((int)lroundf(f), 255);
+					out |= (uint32_t)((v * a + 127) / 255)
+					       << (16 - c * 8);
+				}
+			} else {
+				out = 0;
+			}
+			memcpy(dr, &out, 4);
 		}
-		out = a ? out : 0,
-		memcpy(dp + (i / w) * ds + (i % w) * 4, &out, 4);
 	}
-	I(exact, *exact = ex);
 	cairo_surface_mark_dirty(dst);
 	return dst;
 }
@@ -309,7 +390,7 @@ kde_svg_paint(const KS *s, cairo_t *cr, const char *id, KR d)
 	th = (int)ceil(d.h);
 	if (tw >= 1 && tw <= 4096 && th >= 1 && th <= 4096 &&
 	    (fs = render_flt(s, sub, r, (KR){ 0, 0, d.w, d.h }, tw, th, 0))) {
-		RV((as = to_argb32(fs, tw, th, 0)),
+		RV((as = to_argb32(fs, tw, th)),
 		   (cairo_save(cr), cairo_set_source_surface(cr, as, d.x, d.y),
 		    cairo_paint(cr), cairo_restore(cr),
 		    cairo_surface_destroy(as), cairo_surface_destroy(fs), 1));
@@ -318,14 +399,13 @@ kde_svg_paint(const KS *s, cairo_t *cr, const char *id, KR d)
 	return paint_fit(s, cr, sub, r, d);
 }
 int
-kde_svg_render_png(const KS *s, const char *id, int w, int h, const char *out,
-                   int mir, const KR *tgt)
+kde_svg_render_png_bounds(const KS *s, const char *id, KR r, int w, int h,
+                          const char *out, int mir, const KR *tgt)
 {
-	int pw = w > 1 ? w : 1, ph = h > 1 ? h : 1, ok = 0, ex = 0, ss, x, y,
-	    c;
-	KR r, d;
+	int pw = w > 1 ? w : 1, ph = h > 1 ? h : 1, ok = 0, ss, x, y, c;
+	KR d;
 	char sub[512];
-	cairo_surface_t *fs, *as;
+	cairo_surface_t *fs, *as = 0;
 	const float *sp;
 	unsigned char *raw = 0, *zb = 0, *dst, ihdr[13] = { 0 },
 		      *h4 = ihdr + 4;
@@ -334,13 +414,11 @@ kde_svg_render_png(const KS *s, const char *id, int w, int h, const char *out,
 	float u[4];
 	long q;
 	FILE *fp;
-	R0(!s || !id || !*id || !out || !kde_svg_bounds(s, id, &r) ||
-	   r.w <= 0 || r.h <= 0);
+	R0(!s || !id || !*id || !out || r.w <= 0 || r.h <= 0);
 	d = tgt ? *tgt : (KR){ 0, 0, pw, ph };
 	R0(d.w <= 0 || d.h <= 0 ||
 	   (SUB(sub, id), !(fs = render_flt(s, sub, r, d, pw, ph, mir))));
-	as = to_argb32(fs, pw, ph, &ex);
-	if (ex && as)
+	if (is_exact8(fs, pw, ph) && (as = to_argb32(fs, pw, ph)))
 		ok = cairo_surface_write_to_png(as, out) ==
 		     CAIRO_STATUS_SUCCESS;
 	else if (pw <= 16384 && ph <= 16384 && (raw = malloc(rlen))) {
@@ -379,6 +457,14 @@ kde_svg_render_png(const KS *s, const char *id, int w, int h, const char *out,
 	I(as, cairo_surface_destroy(as));
 	cairo_surface_destroy(fs);
 	return ok;
+}
+int
+kde_svg_render_png(const KS *s, const char *id, int w, int h, const char *out,
+                   int mir, const KR *tgt)
+{
+	KR r;
+	R0(!s || !id || !*id || !out || !kde_svg_bounds(s, id, &r));
+	return kde_svg_render_png_bounds(s, id, r, w, h, out, mir, tgt);
 }
 int
 kde_svg_render_doc_png(const KS *s, int sz, const char *out, char *e, size_t n)
@@ -454,8 +540,9 @@ kde_svg_export_piece(const KS *s, FILE *tsv, const char *dir, const char *oid,
 	KR b;
 	R0(!kde_svg_bounds(s, sid, &b) || b.w <= 0 || b.h <= 0);
 	SN(png, "%s/%s.png", dir, oid);
-	I(!kde_svg_render_png(s, sid, w > 0 ? w : (int)lround(b.w * 2),
-	                      h > 0 ? h : (int)lround(b.h * 2), png, mir, 0),
+	I(!kde_svg_render_png_bounds(
+		  s, sid, b, w > 0 ? w : (int)lround(b.w * 2),
+		  h > 0 ? h : (int)lround(b.h * 2), png, mir, 0),
 	  die("cannot render %s", png));
 	fprintf(tsv, "%s\t%g\t%g\n", oid, b.w, b.h);
 	return 1;

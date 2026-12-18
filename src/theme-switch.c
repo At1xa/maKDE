@@ -81,8 +81,9 @@ struct ctx {
 	CURL *curl;
 	int ha, rgb[3], vb, nr, rb;
 };
-static int (*theme_http_hook)(const char *url, const char *out_path,
-                              char **out_buf);
+int (*theme_http_hook)(const char *url, const char *out_path, char **out_buf);
+int (*theme_exec_hook)(char *const av[], char *const ep[], const char *lg,
+                       int vb);
 static int load_theme_def(const char *settings, const char *name,
                           char *out[7]);
 struct spec {
@@ -123,6 +124,7 @@ spec_free(struct spec *s)
 struct ex {
 	struct {
 		pid_t pid;
+		int rc;
 		char log[PATH_MAX];
 		const char *lb, *tg;
 	} j[8];
@@ -324,6 +326,8 @@ run_cmd_logged(char *const av[], char *const ep[], const char *lg, int vb)
 {
 	pid_t pid = -1;
 	int rc;
+	if (theme_exec_hook)
+		return theme_exec_hook(av, ep, lg, vb);
 	RV(spawn_p(av, ep, lg, vb, &pid), 127);
 	I((rc = mkd_wait(pid, 0)) && !vb, dump_log(lg, 0));
 	return rc;
@@ -787,7 +791,10 @@ http_fetch(struct ctx *c, const char *url, const char *out_path,
 	}
 	res = curl_easy_perform(c->curl);
 	if (f) {
-		if (ferror(f) || fclose(f) != 0)
+		int err = ferror(f);
+		if (fclose(f) != 0)
+			err = 1;
+		if (err)
 			res = CURLE_WRITE_ERROR;
 		if (res != CURLE_OK)
 			unlink(out_path);
@@ -1234,9 +1241,38 @@ start_j(struct ex *x, struct vec *a, const char *lg, const char *lb,
 {
 	size_t i = x->n;
 	int rc = 0;
-	x->j[i].lb = lb, x->j[i].tg = tg, x->j[i].pid = 0,
-	!SN(x->j[i].log, PATH_MAX, "%s/%s", x->st,
-	    lg) || spawn_p(vargv(a), x->ep, x->j[i].log, x->vb, &x->j[i].pid) ?
+	x->j[i].lb = lb;
+	x->j[i].tg = tg;
+	x->j[i].pid = 0;
+	x->j[i].rc = 0;
+	if (!SN(x->j[i].log, PATH_MAX, "%s/%s", x->st, lg)) {
+		vfree(a);
+		return -errf("%s failed for %s", lb, tg);
+	}
+	if (theme_exec_hook) {
+		int fd = -1, sv = -1;
+		if (!x->vb &&
+		    (fd = open(x->j[i].log,
+		               O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+		               0644)) >= 0) {
+			fflush(stderr);
+			if ((sv = dup(STDERR_FILENO)) >= 0)
+				dup2(fd, STDERR_FILENO);
+			close(fd);
+		}
+		x->j[i].pid = -1;
+		x->j[i].rc =
+			theme_exec_hook(vargv(a), x->ep, x->j[i].log, x->vb);
+		if (sv >= 0) {
+			fflush(stderr);
+			dup2(sv, STDERR_FILENO);
+			close(sv);
+		}
+		x->n++;
+		vfree(a);
+		return 0;
+	}
+	spawn_p(vargv(a), x->ep, x->j[i].log, x->vb, &x->j[i].pid) ?
 		(void)(rc = -errf("%s failed for %s", lb, tg)) :
 		(void)x->n++;
 	vfree(a);
@@ -1248,8 +1284,10 @@ wait_ex(struct ex *x)
 	size_t i;
 	int fl = 0;
 	for (i = 0; i < x->n; i++) {
-		CT(x->j[i].pid <= 0);
-		I(mkd_wait(x->j[i].pid, 0),
+		int rc;
+		CT(x->j[i].pid == 0);
+		rc = x->j[i].pid < 0 ? x->j[i].rc : mkd_wait(x->j[i].pid, 0);
+		I(rc,
 		  (I(!x->vb, dump_log(x->j[i].log, 1)),
 		   errf("%s failed for %s", x->j[i].lb, x->j[i].tg), fl = 1));
 		x->j[i].pid = 0;
@@ -1617,20 +1655,97 @@ list_saved_themes(const char *settings, struct vec *out)
 	if (out->n > 1)
 		qsort(out->v, out->n, sizeof(*out->v), mkd_name_cmp);
 }
+static int
+reload_active_modules(const struct ctx *c, const struct spec *sp,
+                      const char *tmp, int *reloaded, char *lg)
+{
+	static const char *const mk4[4] = { "background", "finder-icon",
+	                                    "trash-icon", "folder-previews" };
+	const char *am[7][2] = { { 0 } };
+	char p[PATH_MAX], mt[PATH_MAX];
+	int reload_icons = 0;
+	int ls_on = c->ds && !NE(getenv("MKD_TEST_NO_MACH")) &&
+	            !mkd_starts(c->ds, "/tmp/") &&
+	            !mkd_starts(c->ds, "/private/tmp/") &&
+	            !strstr(c->ds, "/mkd-cli-") &&
+	            !strstr(c->ds, "/mkd-lifecycle-") &&
+	            !strstr(c->ds, "/mkd-theme-");
+	size_t ix, n = 0, v;
+
+	if (SN(p, PATH_MAX, "%s/%s", c->ds, "panel") &&
+	    (hc(p, "restore.pending", 0) ||
+	     (SN(mt, PATH_MAX, "%s/%s", p, "host.pid") && ALV(mt)) ||
+	     (SN(mt, PATH_MAX, "%s/%s", p, "menus.pid") && ALV(mt))))
+		am[n++][0] = "-p";
+	else if (hc(c->ds, "on/menu-bar", 0) ||
+	         hc(c->ds, "menu-bar/restore.pending", 0))
+		am[n++][0] = "-m";
+	if (!n && ls_on && mkd_mach_service_alive("org.makde.panel.host"))
+		am[n++][0] = "-p";
+	for (ix = 0; ix < 4; ix++)
+		I(SN(p, PATH_MAX, "on/%s-%s", ix < 3 ? "dock" : "finder",
+		     mk4[ix]) &&
+		          hc(c->ds, p, 0),
+		  (am[n][0] = ix < 3 ? "-d" : "-f", am[n++][1] = mk4[ix]));
+	I(hc(c->ds, "on/window-buttons", 0) ||
+	          (SN(p, PATH_MAX, "%s/%s", c->ds, "window-buttons.pid") &&
+	           ALV(p)) ||
+	          (ls_on &&
+	           SN(p, PATH_MAX, "org.makde.windowbuttons.%u",
+	              (unsigned)getuid()) &&
+	           mkd_mach_service_alive(p)),
+	  am[n++][0] = "-b");
+	reload_icons = !sp->scheme_only && mkd_config_icons_enabled(c->cg);
+	if (n || reload_icons) {
+		struct vec renv = { 0 }, rav = { 0 };
+		char *const *ep;
+		size_t ei;
+
+		for (ei = 0; environ && environ[ei]; ei++)
+			I(!mkd_starts(environ[ei], "MKD_NO_PROFILE="),
+			  vpush(&renv, environ[ei]));
+		vpush(&renv, "MKD_NO_PROFILE=1");
+		ep = vargv(&renv);
+		STEP("[5/5] Reloading active modules...");
+		snprintf(lg, PATH_MAX, "%s/mkd-theme-reload-%d.log", tmp,
+		         (int)getpid());
+		vpush(&rav, c->sf);
+		for (v = 0; v < 2; v++)
+			for (ix = 0; ix < n; ix++) {
+				vpush(&rav, am[ix][0]);
+				if (am[ix][1])
+					vpush(&rav, am[ix][1]);
+				vpush(&rav, v ? "1" : "0");
+			}
+		if (reload_icons) {
+			vpush(&rav, "-t");
+			vpush(&rav, "-i");
+			vpush(&rav, "1");
+		}
+		if (run_cmd_logged(vargv(&rav), ep, lg, c->vb)) {
+			vfree(&rav);
+			vfree(&renv);
+			errf("reload active modules failed");
+			return -1;
+		}
+		vfree(&rav);
+		vfree(&renv);
+		*reloaded = 1;
+	}
+	return 0;
+}
 int
 mkd_theme_switch(const char *root, const char *self, const char *settings,
                  int argc, char **argv)
 {
 	static const char *rl[7] = { "panel",   "dock", "tasks", "tabbar",
-	                             "buttons", "tray", "icons" },
-			  *mk4[4] = { "background", "finder-icon",
-			              "trash-icon", "folder-previews" };
+	                             "buttons", "tray", "icons" };
 	struct ctx c = { 0 };
 	struct mkd_sb nm = { 0 };
 	struct vec ls = { 0 };
 	struct spec *sp = 0, *lsp = 0;
-	const char *ar = 0, *e, *sb, *a, *tmp, *am[7][2] = { { 0 } }, *lnf,
-		   *pl, *sc, *ic, *cp, *ev, *use_nm, *ck = 0;
+	const char *ar = 0, *e, *sb, *a, *tmp, *lnf, *pl, *sc, *ic, *cp, *ev,
+		   *use_nm, *ck = 0;
 	char dd[PATH_MAX], dr[1024], p[PATH_MAX], mt[PATH_MAX], db[PATH_MAX],
 		td[PATH_MAX], lg[PATH_MAX] = "", ck_buf[PATH_MAX], ax[32] = "",
 			      cur_theme[256] = "oxygen";
@@ -1641,7 +1756,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	uint64_t t0;
 	int md = 0, eo = 0, i, rc = 2, hu[7], any = 0, all = 1, oxy, ch,
 	    dl = 0, rel = 0, rrc, cli_accent = 0, cli_deco = 0;
-	size_t ix, j, n = 0, v;
+	size_t ix, j;
 	c.nr = mkd_env_on("MKD_THEME_NO_RELOAD");
 	c.vb = mkd_env_on("MKD_VERBOSE");
 	for (i = 0; i < argc; i++) {
@@ -1860,77 +1975,8 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	          upd_config_json(&c, c.pj, p, mt, sp) ||
 	          save_theme_def(&c, sp),
 	  sw_out);
-	if (!c.nr) {
-		int reload_icons = 0,
-		    ls_on = c.ds && !NE(getenv("MKD_TEST_NO_MACH")) &&
-		            !mkd_starts(c.ds, "/tmp/") &&
-		            !mkd_starts(c.ds, "/private/tmp/") &&
-		            !strstr(c.ds, "/mkd-cli-") &&
-		            !strstr(c.ds, "/mkd-lifecycle-") &&
-		            !strstr(c.ds, "/mkd-theme-");
-		if (SN(p, PATH_MAX, "%s/%s", c.ds, "panel") &&
-		    (hc(p, "restore.pending", 0) ||
-		     (SN(mt, PATH_MAX, "%s/%s", p, "host.pid") && ALV(mt)) ||
-		     (SN(mt, PATH_MAX, "%s/%s", p, "menus.pid") && ALV(mt))))
-			am[n++][0] = "-p";
-		else if (hc(c.ds, "on/menu-bar", 0) ||
-		         hc(c.ds, "menu-bar/restore.pending", 0))
-			am[n++][0] = "-m";
-		if (!n && ls_on &&
-		    mkd_mach_service_alive("org.makde.panel.host"))
-			am[n++][0] = "-p";
-		for (ix = 0; ix < 4; ix++)
-			I(SN(p, PATH_MAX, "on/%s-%s",
-			     ix < 3 ? "dock" : "finder", mk4[ix]) &&
-			          hc(c.ds, p, 0),
-			  (am[n][0] = ix < 3 ? "-d" : "-f",
-			   am[n++][1] = mk4[ix]));
-		I(hc(c.ds, "on/window-buttons", 0) ||
-		          (SN(p, PATH_MAX, "%s/%s", c.ds,
-		              "window-buttons.pid") &&
-		           ALV(p)) ||
-		          (ls_on &&
-		           SN(p, PATH_MAX, "org.makde.windowbuttons.%u",
-		              (unsigned)getuid()) &&
-		           mkd_mach_service_alive(p)),
-		  am[n++][0] = "-b");
-		reload_icons =
-			!sp->scheme_only && mkd_config_icons_enabled(c.cg);
-		if (n || reload_icons) {
-			struct vec renv = { 0 }, rav = { 0 };
-			char *const *ep;
-			size_t ei;
-			for (ei = 0; environ && environ[ei]; ei++)
-				I(!mkd_starts(environ[ei], "MKD_NO_PROFILE="),
-				  vpush(&renv, environ[ei]));
-			vpush(&renv, "MKD_NO_PROFILE=1");
-			ep = vargv(&renv);
-			STEP("[5/5] Reloading active modules...");
-			snprintf(lg, PATH_MAX, "%s/mkd-theme-reload-%d.log",
-			         tmp, (int)getpid());
-			vpush(&rav, c.sf);
-			for (v = 0; v < 2; v++)
-				for (ix = 0; ix < n; ix++) {
-					vpush(&rav, am[ix][0]);
-					if (am[ix][1])
-						vpush(&rav, am[ix][1]);
-					vpush(&rav, v ? "1" : "0");
-				}
-			if (reload_icons) {
-				vpush(&rav, "-t");
-				vpush(&rav, "-i");
-				vpush(&rav, "1");
-			}
-			if (run_cmd_logged(vargv(&rav), ep, lg, c.vb)) {
-				vfree(&rav);
-				vfree(&renv);
-				EG(1, sw_out, "reload active modules failed");
-			}
-			vfree(&rav);
-			vfree(&renv);
-			rel = 1;
-		}
-	}
+	if (!c.nr && reload_active_modules(&c, sp, tmp, &rel, lg) < 0)
+		goto sw_out;
 	I(c.ha, snprintf(ax, 32, " (accent %s)", c.hex));
 	STEPF("Theme: %s%s%s (%.2fs)\n", sp->name, ax,
 	      rel ? " (reloaded)" : "", (double)(mkd_now_ms() - t0) / 1000.);

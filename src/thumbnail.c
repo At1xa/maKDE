@@ -26,6 +26,11 @@ struct cand {
 	uint8_t *px;
 	int w, h, hi[768];
 };
+struct sws_cache {
+	struct SwsContext *ctx;
+	enum AVColorSpace cs;
+	enum AVColorRange cr;
+};
 static int
 cover_pic(const AVPacket *pkt, int max)
 {
@@ -52,6 +57,10 @@ cover_pic(const AVPacket *pkt, int max)
 	I(!g, return 0);
 	w = CGImageGetWidth(g);
 	h = CGImageGetHeight(g);
+	if (w == 0 || h == 0 || w > MX || h > MX) {
+		CGImageRelease(g);
+		return 0;
+	}
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	cx = CGBitmapContextCreate(0, w, h, 8, w * 4, cs, BGRA);
 	CGColorSpaceRelease(cs);
@@ -65,15 +74,19 @@ cover_pic(const AVPacket *pkt, int max)
 	CGContextRelease(cx);
 	return 1;
 }
-static void
-add_cand(const AVFrame *f, int max, int grow, struct cand *o)
+static int
+add_cand(const AVFrame *f, int max, int grow, struct cand *o,
+         struct sws_cache *sc)
 {
-	struct SwsContext *s;
+	struct SwsContext *s, *prev;
 	const int *t, *iv;
-	int fw = f->width, fh = f->height, m = fw > fh ? fw : fh, *hi = o->hi;
+	int fw = f->width, fh = f->height, m, *hi = o->hi;
 	int w, h, sr, dr, br, co, sa, st[4] = { 0 }, ok;
 	uint8_t *b, *d[4] = { 0 };
 	size_t i, n;
+	if (fw <= 0 || fh <= 0 || fw > MX || fh > MX)
+		return 0;
+	m = fw > fh ? fw : fh;
 	if (grow || m > max) {
 		if (fw >= fh) {
 			w = max;
@@ -91,21 +104,36 @@ add_cand(const AVFrame *f, int max, int grow, struct cand *o)
 	W(!(b = malloc(n * 4)),
 	  (fprintf(stderr, "mkd-thumbnail: %s\n", "out of memory"), exit(1)));
 	d[0] = b;
-	s = sws_getContext(fw, fh, f->format, w, h, AV_PIX_FMT_BGRA,
-	                   SWS_BICUBIC, 0, 0, 0);
+	if (sc->ctx && f->colorspace == AVCOL_SPC_UNSPECIFIED &&
+	    sc->cs != AVCOL_SPC_UNSPECIFIED) {
+		sws_freeContext(sc->ctx);
+		sc->ctx = 0;
+		sc->cs = AVCOL_SPC_UNSPECIFIED;
+		sc->cr = AVCOL_RANGE_UNSPECIFIED;
+	}
+	prev = sc->ctx;
+	s = sws_getCachedContext(prev, fw, fh, f->format, w, h,
+	                         AV_PIX_FMT_BGRA, SWS_BICUBIC, 0, 0, 0);
 	W(!s,
 	  (fprintf(stderr, "mkd-thumbnail: %s\n", "unsupported pixel format"),
 	   exit(1)));
-	ok = f->colorspace != AVCOL_SPC_UNSPECIFIED &&
-	     !sws_getColorspaceDetails(s, (int **)&iv, &sr, (int **)&t, &dr,
-	                               &br, &co, &sa);
-	W(ok && f->color_range != AVCOL_RANGE_UNSPECIFIED,
-	  sr = f->color_range == AVCOL_RANGE_JPEG);
-	W(ok, sws_setColorspaceDetails(s, sws_getCoefficients(f->colorspace),
-	                               sr, t, dr, br, co, sa));
+	sc->ctx = s;
+	if (s != prev || f->colorspace != sc->cs || f->color_range != sc->cr) {
+		ok = f->colorspace != AVCOL_SPC_UNSPECIFIED &&
+		     !sws_getColorspaceDetails(s, (int **)&iv, &sr, (int **)&t,
+		                               &dr, &br, &co, &sa);
+		if (ok) {
+			if (f->color_range != AVCOL_RANGE_UNSPECIFIED)
+				sr = f->color_range == AVCOL_RANGE_JPEG;
+			sws_setColorspaceDetails(
+				s, sws_getCoefficients(f->colorspace), sr, t,
+				dr, br, co, sa);
+		}
+		sc->cs = f->colorspace;
+		sc->cr = f->color_range;
+	}
 	sws_scale(s, (const uint8_t *const *)f->data, f->linesize, 0, fh, d,
 	          st);
-	sws_freeContext(s);
 	o->px = b;
 	o->w = w;
 	o->h = h;
@@ -115,6 +143,7 @@ add_cand(const AVFrame *f, int max, int grow, struct cand *o)
 		hi[256 + b[i + 1]]++;
 		hi[512 + b[i + 2]]++;
 	}
+	return 1;
 }
 int
 main(int ac, char *av[])
@@ -129,6 +158,8 @@ main(int ac, char *av[])
 	AVFrame *f;
 	AVDictionaryEntry *r;
 	struct cand c[NC];
+	struct sws_cache sws = { 0, AVCOL_SPC_UNSPECIFIED,
+		                 AVCOL_RANGE_UNSPECIFIED };
 	double hm[768] = { 0 }, e, best = HUGE_VAL, dv;
 	uint32_t *a, *b;
 	int v = 0, m, s = -1, n = 0, i, j, p, eof, att, tr = 0, k, pk = 0;
@@ -210,8 +241,9 @@ main(int ac, char *av[])
 		for (n = eof = 0; n < (v ? 1 : NC);) {
 			if (!avcodec_receive_frame(d, f)) {
 				ts = f->best_effort_timestamp;
-				W(ts == AV_NOPTS_VALUE || ts >= from,
-				  add_cand(f, m, !v, &c[n++]));
+				if ((ts == AV_NOPTS_VALUE || ts >= from) &&
+				    add_cand(f, m, !v, &c[n], &sws))
+					n++;
 				av_frame_unref(f);
 			} else if (eof)
 				break;
@@ -229,6 +261,7 @@ main(int ac, char *av[])
 		avcodec_free_context(&d);
 		I(n > 0 || v || at <= 0, break);
 	}
+	sws_freeContext(sws.ctx);
 	W(!n, (fprintf(stderr, "mkd-thumbnail: %s\n", "no frame"), exit(1)));
 	LP(i, v ? 0 : n, LP(j, 768, hm[j] += c[i].hi[j]));
 	LP(i, v ? 0 : n, e = 0;

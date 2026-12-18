@@ -16,6 +16,9 @@ int kde_svg_paint(const struct kde_svg *, cairo_t *, const char *,
                   struct kde_rect);
 int kde_svg_render_png(const struct kde_svg *, const char *, int, int,
                        const char *, int, const struct kde_rect *);
+int kde_svg_render_png_bounds(const struct kde_svg *, const char *,
+                              struct kde_rect, int, int, const char *, int,
+                              const struct kde_rect *);
 int kde_svg_render_doc_png(const struct kde_svg *, int, const char *, char *,
                            size_t);
 int kde_svg_render_icon(const char *, const char *, int, const char *, char *,

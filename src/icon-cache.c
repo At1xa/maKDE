@@ -565,6 +565,7 @@ save_stage(const char *out, struct recs *l, char *e, size_t c)
 	char rd[PATH_MAX], p[PATH_MAX];
 	FILE *f;
 	size_t i;
+	int err;
 
 	if (!l->n)
 		return errf(e, c, "no cache entries");
@@ -585,7 +586,10 @@ save_stage(const char *out, struct recs *l, char *e, size_t c)
 	for (i = 0; i < l->n; i++)
 		fprintf(f, "%s\t%s\t%s\n", l->v[i].nm, l->v[i].bef,
 		        l->v[i].aft);
-	if (ferror(f) || fclose(f))
+	err = ferror(f);
+	if (fclose(f) != 0)
+		err = 1;
+	if (err)
 		return errf(e, c, "write %s", p);
 	return 0;
 }
@@ -798,6 +802,7 @@ layout_rw(const char *d, const struct vec *fl, int kp, struct vec *ll, int wr,
 	FILE *f;
 	size_t i, kl;
 	const char *tb;
+	int err;
 
 	jpath(p, sizeof(p), d, "layout.tsv");
 	if (wr) {
@@ -810,7 +815,10 @@ layout_rw(const char *d, const struct vec *fl, int kp, struct vec *ll, int wr,
 		      f);
 		for (i = 0; i < ll->n; i++)
 			fprintf(f, "%s\n", ll->v[i]);
-		if (ferror(f) || fclose(f))
+		err = ferror(f);
+		if (fclose(f) != 0)
+			err = 1;
+		if (err)
 			return errf(e, c, "write %s", p);
 		return 0;
 	}
@@ -1043,6 +1051,7 @@ forget_stage(const char *d, const struct vec *drop)
 	char p[PATH_MAX];
 	FILE *f;
 	size_t i;
+	int err;
 
 	read_recs(d, &rs, NULL, 0);
 	for (i = 0; i < drop->n; i++)
@@ -1061,7 +1070,10 @@ forget_stage(const char *d, const struct vec *drop)
 		if (!mkd_vec_has(drop, rs.v[i].nm))
 			fprintf(f, "%s\t%s\t%s\n", rs.v[i].nm, rs.v[i].bef,
 			        rs.v[i].aft);
-	if (ferror(f) || fclose(f))
+	err = ferror(f);
+	if (fclose(f) != 0)
+		err = 1;
+	if (err)
 		die("write %s", p);
 	recs_free(&rs);
 }
@@ -1406,7 +1418,7 @@ reset_themed(void)
 	DIR *dp;
 	char p[PATH_MAX];
 	size_t i, rm = 0;
-	int dfd, fr;
+	int dfd;
 
 	if (!strcmp(st_dir, MKD_ICON_STORE_DEFAULT) && geteuid() != 0)
 		die("root required");
@@ -1420,26 +1432,60 @@ reset_themed(void)
 	while ((de = readdir(dp))) {
 		if (!mkd_icon_valid_name(de->d_name))
 			continue;
-		if (fstatat(dfd, de->d_name, &sb, AT_SYMLINK_NOFOLLOW) ||
-		    !S_ISREG(sb.st_mode))
+		if (de->d_type != DT_UNKNOWN && de->d_type != DT_REG)
+			continue;
+		if (de->d_type == DT_UNKNOWN &&
+		    (fstatat(dfd, de->d_name, &sb, AT_SYMLINK_NOFOLLOW) ||
+		     !S_ISREG(sb.st_mode)))
 			continue;
 		jpath(p, sizeof(p), st_dir, de->d_name);
 		if (mkd_icon_has_xattr(p, 0))
-			mkd_vec_add_unique(&nms, de->d_name);
+			vpush(&nms, de->d_name);
 	}
+	for (i = 0; i < nms.n; i++)
+		if (unlinkat(dfd, nms.v[i], 0) == 0)
+			rm++;
 	closedir(dp);
-	if (nms.n) {
-		if ((dfd = open(st_dir, O_DIRECTORY | O_CLOEXEC)) < 0)
-			die("open store");
-		for (i = 0; i < nms.n; i++) {
-			fr = unlink_tagged_entry(dfd, st_dir, nms.v[i], NULL,
-			                         0);
-			rm += (size_t)(fr > 0);
-		}
-		close(dfd);
-	}
 	vfree(&nms);
 	printf("Removed %zu cache bitmaps.\n", rm);
+}
+
+static int
+any_themed(const char *st_dir)
+{
+	const char *p, *nl, *ld, *bm;
+	char ln[1024], p2[PATH_MAX];
+	int in_item = 0, found = 0;
+	void *pl = objc_autoreleasePoolPush();
+	size_t l;
+
+	p = desc_text(MID(icls("ISIconCache"), "defaultIconCache"));
+	while (*p && !found) {
+		nl = strchr(p, '\n');
+		l = nl ? (size_t)(nl - p) : strlen(p);
+		if (l && p[l - 1] == '\r')
+			l--;
+		if (l >= sizeof(ln))
+			l = sizeof(ln) - 1;
+		memcpy(ln, p, l);
+		ln[l] = 0;
+		p = nl ? nl + 1 : p + strlen(p);
+		if (mkd_starts(ln, "Item [")) {
+			in_item = 0;
+		} else {
+			ld = ln + strspn(ln, " \t");
+			if (mkd_starts(ld, "UUID: ")) {
+				in_item = ld[6] != '\0';
+			} else if (in_item &&
+			           (bm = strstr(ln, "Bitmap filename: "))) {
+				jpath(p2, sizeof(p2), st_dir, bm + 17);
+				if (mkd_icon_has_xattr(p2, 0))
+					found = 1;
+			}
+		}
+	}
+	objc_autoreleasePoolPop(pl);
+	return found;
 }
 
 int
@@ -1652,17 +1698,7 @@ mkd_icon_main(int argc, char **argv, int is_app)
 		free(dg);
 		idx_rw(&idx, 1);
 	} else if (!strcmp(cmd, "any-themed") && argc == 2) {
-		int found = 0;
-		idx_rw(&idx, 0);
-		for (i = 0; !found && i < idx.n; i++) {
-			for (j = 0; !found && j < idx.v[i].nms.n; j++) {
-				jpath(p2, sizeof(p2), st_dir,
-				      idx.v[i].nms.v[j]);
-				if (mkd_icon_has_xattr(p2, 0))
-					found = 1;
-			}
-		}
-		idx_rw(&idx, 1);
+		int found = any_themed(st_dir);
 		vfree(&nms);
 		objc_autoreleasePoolPop(pl);
 		return found ? 0 : 1;
