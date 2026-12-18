@@ -21,11 +21,6 @@
 extern id NSFontAttributeName;
 extern const id kCAGravityResize;
 
-struct runtime_class {
-	Class type;
-	ptrdiff_t offset;
-};
-
 /*
  * Accessibility presses run on a serial queue. pressed is the menu-bar item
  * last pressed and sent whether the press reached it, so a cancel knows

@@ -350,7 +350,6 @@ frv(char **v, size_t n)
 		free(v[n]);
 }
 #define json_decode mkd_json_decode
-#define json_encode_cf mkd_json_encode
 #define json_get mkd_json_get
 static const char *
 jtext_buf(CFTypeRef o, const char *k, char *b, size_t n)

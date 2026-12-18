@@ -5,7 +5,6 @@
 #include <limits.h>
 #include <math.h>
 #include <objc/message.h>
-#include <ptrauth.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,14 +33,7 @@ extern CFArrayRef TISCreateInputSourceList(CFDictionaryRef, Boolean);
 extern TISInputSourceRef TISCopyCurrentKeyboardInputSource(void);
 extern void *TISGetInputSourceProperty(TISInputSourceRef, CFStringRef);
 extern OSStatus TISSelectInputSource(TISInputSourceRef);
-extern id NSStringFromRect(CGRect);
-extern id NSStringFromSize(CGSize);
 extern const id kCAGravityCenter, kCAGravityResize;
-
-struct runtime_class {
-	Class type;
-	ptrdiff_t offset;
-};
 
 struct remote_view {
 	TrayCell *cell;

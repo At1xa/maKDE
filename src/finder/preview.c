@@ -53,9 +53,7 @@ extern CGImageRef QLThumbnailImageCreate(CFAllocatorRef, CFURLRef, CGSize,
 #define make_dict(k, v, n)                                             \
         CFDictionaryCreate(0, k, v, n, &kCFTypeDictionaryKeyCallBacks, \
                            &kCFTypeDictionaryValueCallBacks)
-#define FO(i)                \
-        (fhooks[i].method && \
-         method_getImplementation(fhooks[i].method) == fhooks[i].replacement)
+#define FO(i) mkd_hook_active(&fhooks[i])
 #define HE(m) return (void)mkd_port_buf_printf(c->out, "ERROR: " m "\n")
 #define Z(c, e) ((c) ? (void)(e) : (void)0)
 #define EQ(a, b) (!strcmp((a), (b)))

@@ -1,7 +1,10 @@
 /* Shared NSView / CALayer / NSTrackingArea boilerplate for panel views.
  * Requires ../objc.h (and CGGeometry). */
-#ifndef MKD_PANEL_VIEW_UTIL_H
-#define MKD_PANEL_VIEW_UTIL_H
+
+struct runtime_class {
+	Class type;
+	ptrdiff_t offset;
+};
 
 __attribute__((unused)) static BOOL
 mkd_view_return_yes(id self, SEL cmd)
@@ -79,5 +82,3 @@ mkd_view_add_tracking_area(id view, CGRect rect, unsigned long opts, id info)
 	}
 	return area;
 }
-
-#endif

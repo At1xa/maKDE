@@ -77,6 +77,13 @@ mkd_hook_install(struct mkd_hook *hook, Method method, IMP replacement)
 }
 
 static inline int
+mkd_hook_active(const struct mkd_hook *hook)
+{
+	return hook && hook->method &&
+	       method_getImplementation(hook->method) == hook->replacement;
+}
+
+static inline int
 mkd_hook_remove(struct mkd_hook *hook)
 {
 	if (!hook->method)

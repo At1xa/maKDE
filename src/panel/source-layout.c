@@ -16,6 +16,7 @@
 #include "retired-keys.h"
 #include "source-layout-state.h"
 #include "source-layout.h"
+#include "view-util.h"
 
 extern id NSStringFromRect(CGRect);
 extern id NSStringFromSize(CGSize);
@@ -25,11 +26,6 @@ is_geometry_value(id value)
 {
 	return mkd_kind(value, "NSValue") && !mkd_kind(value, "NSNumber");
 }
-
-struct runtime_class {
-	Class type;
-	ptrdiff_t offset;
-};
 
 struct source_layouts {
 	id sent;

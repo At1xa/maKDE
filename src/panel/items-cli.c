@@ -441,15 +441,11 @@ run_cli(void *arg)
 		                                     (int)height);
 		return;
 	}
-	if ((argc == 3 || argc == 4) &&
-	    (!strcmp(cmd, "panel") || !strcmp(cmd, "menubar"))) {
+	if ((argc == 3 || argc == 4) && !strcmp(cmd, "panel")) {
 		if (argc == 4 &&
 		    !parse_double_range(argv[3], 0.0, HUGE_VAL, 1, &duration))
 			return cli_err(ctx, "Invalid duration\n");
-		ctx->rc =
-			cmd[0] == 'm' ?
-				runMenuBarPanel(STR(argv[2]), duration, 0) :
-				runIntegratedPanel(STR(argv[2]), duration, 0);
+		ctx->rc = runIntegratedPanel(STR(argv[2]), duration, 0);
 		return;
 	}
 	if (!strcmp(cmd, "render")) {

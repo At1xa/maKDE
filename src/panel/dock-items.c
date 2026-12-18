@@ -13,7 +13,6 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
-#include <ptrauth.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>

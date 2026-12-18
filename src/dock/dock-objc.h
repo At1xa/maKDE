@@ -25,8 +25,7 @@
 #define EQ(a, b) CGRectEqualToRect(a, b)
 #define RESP(o, s) mkd_responds(o, s)
 #define ISK(o, c) MSG1(U8, (o), "isKindOfClass:", Class, (c))
-#define dock_hook_active(h) \
-        ((h)->method && MIMP((h)->method) == (h)->replacement)
+#define dock_hook_active(h) mkd_hook_active(h)
 #define DOCK_FLOOR_HOOKS(r, l, o, v, d, b)                          \
         { "setFloorFrame:", "v48@0:8" ERECT "16", (IMP)(r) },       \
                 { "setFloorOrientation:", "v24@0:8q16", (IMP)(l) }, \

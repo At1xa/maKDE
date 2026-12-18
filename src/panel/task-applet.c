@@ -8,7 +8,6 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <ptrauth.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -112,8 +111,8 @@ struct task_button {
 
 struct task_applet {
 	struct badge_colors colors;
-	id model, buttons, subscription, ordered_buttons, assets_dir,
-		colors_file, items, active_pid, finder_icon, finder_icon_dir;
+	id model, buttons, ordered_buttons, assets_dir, colors_file, items,
+		active_pid, finder_icon, finder_icon_dir;
 	struct task_artwork *artwork;
 	mkd_wbox weak;
 	uint64_t artwork_revision;
@@ -2053,43 +2052,6 @@ applet_view_did_change_backing_properties(id self, SEL cmd)
 }
 
 static void
-applet_start(id self, SEL cmd)
-{
-	struct task_applet *s = applet_data(self);
-	mkd_wbox weak = s->weak;
-	void (^subscriber)(id, size_t) = ^(id items, size_t revision) {
-	  id owner = mkd_wbox_load(weak);
-
-	  (void)revision;
-	  if (!owner)
-		  return;
-	  mkd_try_log("task applet items", ^{
-	    applet_set_items(owner, 0, items);
-	  });
-	  mkd_rel(owner);
-	};
-
-	(void)cmd;
-	if (s->subscription || !s->model)
-		return;
-	mkd_assign(&s->subscription, MSG1(id, s->model, "subscribe:",
-	                                   void (^)(id, size_t), subscriber));
-}
-
-static void
-applet_stop(id self, SEL cmd)
-{
-	struct task_applet *s = applet_data(self);
-
-	(void)cmd;
-	if (!s->subscription)
-		return;
-	if (s->model)
-		MV1(s->model, "unsubscribe:", id, s->subscription);
-	mkd_assign(&s->subscription, 0);
-}
-
-static void
 applet_dealloc(id self, SEL cmd)
 {
 	struct task_applet *s = applet_data(self);
@@ -2103,7 +2065,6 @@ applet_dealloc(id self, SEL cmd)
 
 	artwork_close(s->artwork);
 	s->artwork = 0;
-	applet_stop(self, sel_registerName("stop"));
 	for (i = 0; i < n; i++)
 		button_detach(mkd_at(buttons, i));
 	for (i = 0; i < 9; i++)
@@ -2121,10 +2082,16 @@ applet_dealloc(id self, SEL cmd)
 static void
 mirror_slot_update(id sub, CGRect frame, CGImageRef img, CGFloat scale)
 {
-	MV1(sub, "setFrame:", CGRect, frame);
-	MV1(sub, "setContents:", id, (id)img);
-	MV1(sub, "setContentsScale:", CGFloat, scale);
-	MV1(sub, "setHidden:", BOOL, !img);
+	BOOL hidden = !img;
+
+	if (!CGRectEqualToRect(MRECT(sub, "frame"), frame))
+		MV1(sub, "setFrame:", CGRect, frame);
+	if (MID(sub, "contents") != (id)img)
+		MV1(sub, "setContents:", id, (id)img);
+	if (MD(sub, "contentsScale") != scale)
+		MV1(sub, "setContentsScale:", CGFloat, scale);
+	if (MB(sub, "isHidden") != hidden)
+		MV1(sub, "setHidden:", BOOL, hidden);
 }
 
 void
@@ -2148,7 +2115,7 @@ mkd_task_applet_mirror_to_layer(id applet, id container, pid_t active_pid)
 		CGRect bf, frames[3];
 		CGImageRef images[3];
 		CGFloat scale;
-		int finder, active;
+		int finder, active, own_frame = 0;
 		unsigned state;
 
 		item = mkd_at(s->items, i);
@@ -2164,36 +2131,59 @@ mkd_task_applet_mirror_to_layer(id applet, id container, pid_t active_pid)
 		state = finder ? UINT_MAX :
 		        active ? 2 :
 		                 (unsigned)mkd_flag(mkd_get(item, "running"));
-		images[0] = (!finder && s->artwork) ?
-		                    artwork_image(s->artwork, s->top, state, 0,
-		                                  bf.size.width,
-		                                  bf.size.height, scale) :
-		                    0;
+		if (!finder && s->artwork) {
+			struct frame_key want = {
+				s->artwork_revision, state,          s->top, 1,
+				bf.size.width,       bf.size.height, scale
+			};
+
+			if (b->frame_images[0] &&
+			    frame_key_equal(&b->frame_key, &want)) {
+				images[0] = b->frame_images[0];
+			} else {
+				images[0] = artwork_image(
+					s->artwork, s->top, state, 0,
+					bf.size.width, bf.size.height, scale);
+				own_frame = images[0] != 0;
+			}
+		} else {
+			images[0] = 0;
+		}
 		images[1] = button_icon_image(b, 0);
 		images[2] = button_badge(b)->line ? button_badge_image(b) : 0;
 		frames[0] = bf;
-		frames[1] =
-			CGRectOffset(b->icon_rect, bf.origin.x, bf.origin.y);
-		frames[2] =
-			CGRectOffset(b->badge_frame, bf.origin.x, bf.origin.y);
+		frames[1] = CGRectMake(bf.origin.x + b->icon_rect.origin.x,
+		                       bf.origin.y + bf.size.height -
+		                               CGRectGetMaxY(b->icon_rect),
+		                       b->icon_rect.size.width,
+		                       b->icon_rect.size.height);
+		frames[2] = CGRectMake(bf.origin.x + b->badge_frame.origin.x,
+		                       bf.origin.y + bf.size.height -
+		                               CGRectGetMaxY(b->badge_frame),
+		                       b->badge_frame.size.width,
+		                       b->badge_frame.size.height);
 		for (k = 0; k < 3; k++) {
 			if (need < have) {
 				sub = mkd_at(subs, need);
 			} else {
 				sub = mkd_view_make_layer();
+				MV1(sub, "setContentsGravity:", id,
+				    kCAGravityResize);
+				MV1(sub, "setMinificationFilter:", id,
+				    kCAFilterLanczos);
 				MV1(container, "addSublayer:", id, sub);
-				subs = MID(container, "sublayers");
-				have = mkd_count(subs);
 			}
 			mirror_slot_update(sub, frames[k], images[k], scale);
 			need++;
 		}
-		if (images[0])
+		if (own_frame)
 			CGImageRelease(images[0]);
 	}
-	while (have > need) {
-		have--;
-		MV(mkd_at(subs, have), "removeFromSuperlayer");
+	if (have > need) {
+		while (have > need) {
+			have--;
+			MV(mkd_at(subs, have), "removeFromSuperlayer");
+		}
 	}
 }
 
@@ -2209,8 +2199,6 @@ mkd_task_applet_class(void)
 		{ "updateLayer", (IMP)applet_update_layer, "v@:" },
 		{ "viewDidChangeBackingProperties",
 		  (IMP)applet_view_did_change_backing_properties, "v@:" },
-		{ "start", (IMP)applet_start, "v@:" },
-		{ "stop", (IMP)applet_stop, "v@:" },
 		{ "accessibilityChildren", (IMP)applet_task_buttons, "@@:" },
 		{ "taskButtons", (IMP)applet_task_buttons, "@@:" },
 		{ "assetsDirectory", (IMP)applet_assets_directory, "@@:" },

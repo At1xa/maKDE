@@ -24,6 +24,7 @@
 #include "kawase.h"
 #include "noise.h"
 #include "server-channel.h"
+#include "server-popup.h"
 #include "server-sky.h"
 #include "server-style.h"
 #define MN(a, b) ((a) < (b) ? (a) : (b))
@@ -45,7 +46,6 @@
                                  ptrauth_key_asda) == qa[11])
 #define FAIL(o, e) (fprintf((o), "ERROR: %s\n", (e)), 1)
 #define FP_(o, e) (((e) || ((e) = mkd_server_patch_error())) ? FAIL(o, e) : 0)
-#define RL(f, s) (fgets((s), (int)sizeof(s), (f)) && strchr((s), '\n'))
 #define EQ(a, b) (!strcmp((a), (b)))
 typedef unsigned long U;
 typedef struct {
@@ -1187,7 +1187,8 @@ mkd_kawase_retire_check(void)
 	struct Local *nx;
 	uint32_t w[4];
 	size_t i;
-	if (mkd_window_drag_installed() || mkd_style_installed())
+	if (mkd_window_drag_installed() || mkd_style_installed() ||
+	    mkd_server_popup_installed())
 		return 0;
 	for (i = 0; QRDY && i < 4; i++)
 		if (HKD(i))
@@ -1212,6 +1213,7 @@ mkd_kawase_retire_check(void)
 		nx = locs->next;
 		free(locs);
 	}
+	mkd_server_popup_destroy();
 	mkd_style_destroy();
 	return 1;
 }

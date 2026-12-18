@@ -25,7 +25,6 @@
 struct ent {
 	char *tg, *im, *dr;
 	int app, st, rs;
-	pid_t pid;
 };
 
 struct tile {
@@ -185,7 +184,7 @@ add_icon_entry(int is_app, const char *tg, const char *im, int argc,
 		es = erealloc(es, ec * sizeof(*es));
 	}
 	en = &es[ne++];
-	*en = (struct ent){ copy_string(tg), ip, NULL, is_app, 0, 0, 0 };
+	*en = (struct ent){ copy_string(tg), ip, NULL, is_app, 0, 0 };
 }
 
 static void
@@ -556,7 +555,6 @@ rpool(size_t *cnt)
 	a_idx = ecalloc(ne, sizeof(*a_idx));
 	for (i = 0; i < ne; i++) {
 		es[i].rs = -1;
-		es[i].pid = 0;
 		if (!mkd_dir_exists(es[i].im)) {
 			fprintf(stderr, "skip %s: missing %s\n", es[i].tg,
 			        es[i].im);

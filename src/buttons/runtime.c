@@ -25,9 +25,7 @@ static int inst;
 #include "../util.h"
 #define SLOTS 80
 #define IDX(k, s, d, r) ((((k) * 5 + (s)) * 2 + !!(d)) * 2 + !!(r))
-#define HACT(h)         \
-        ((h)->method && \
-         method_getImplementation((h)->method) == (h)->replacement)
+#define HACT(h) mkd_hook_active(h)
 #define R(c, ...) mkd_port_reply(out, (c), __VA_ARGS__)
 struct prov {
 	const char *n;

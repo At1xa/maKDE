@@ -3,7 +3,6 @@
 #include <limits.h>
 #include <math.h>
 #include <objc/message.h>
-#include <ptrauth.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -565,18 +564,21 @@ preview_make_task_applet(id self, id root, id model, void (^failed)(id))
 	MV1(applet, "setItems:", id, MID(model, "items"));
 }
 
+static void
+preview_log_activation_failed(id error)
+{
+	const char *description = 0;
+
+	if (error)
+		description = mkd_cstr(MID(error, "localizedDescription"));
+	fprintf(stderr, "Panel action: %s\n",
+	        description ? description : "unknown");
+}
+
 static id
 preview_init_with_root_mirror(id self, SEL cmd, id root, id model, BOOL mirror)
 {
 	struct panel_preview *p;
-	void (^activation_failed)(id) = ^(id error) {
-	  const char *description = 0;
-
-	  if (error)
-		  description = mkd_cstr(MID(error, "localizedDescription"));
-	  fprintf(stderr, "Panel action: %s\n",
-		  description ? description : "unknown");
-	};
 
 	(void)cmd;
 	self = layer_view_init_with_frame(self,
@@ -593,11 +595,15 @@ preview_init_with_root_mirror(id self, SEL cmd, id root, id model, BOOL mirror)
 	mkd_assign(&p->assets, p->default_panel_assets);
 	mkd_assign(&p->default_task_assets,
 	           asset_subdirectory(root, "tasks", "build/assets/tasks"));
-	load_panel_margins(mkd_utf8(p->assets), "top", &p->margins);
-	mkd_assign(&p->margins_assets, p->assets);
+	if (!p->mirror) {
+		load_panel_margins(mkd_utf8(p->assets), "top", &p->margins);
+		mkd_assign(&p->margins_assets, p->assets);
+	}
 	p->margins_bottom = 0;
 	if (model && !p->mirror)
-		preview_make_task_applet(self, root, model, activation_failed);
+		preview_make_task_applet(self, root, model, ^(id error) {
+		  preview_log_activation_failed(error);
+		});
 	p->draws_chrome = 1;
 	p->draws_background = 1;
 	p->accessible_tasks = -1;
@@ -1490,7 +1496,6 @@ mkd_panel_preview_promote_interactive(id view, id root)
 {
 	struct panel_preview *p;
 	int was_started;
-	void (^activation_failed)(id);
 
 	if (!view || !preview_type ||
 	    !MSG1(BOOL, view, "isKindOfClass:", id, (id)preview_type))
@@ -1506,16 +1511,9 @@ mkd_panel_preview_promote_interactive(id view, id root)
 	if (p->clock_mirror_layer)
 		MV1(p->clock_mirror_layer, "setHidden:", BOOL, YES);
 	if (p->model && !p->task_applet) {
-		activation_failed = ^(id error) {
-		  const char *description = 0;
-		  if (error)
-			  description =
-				  mkd_cstr(MID(error, "localizedDescription"));
-		  fprintf(stderr, "Panel action: %s\n",
-			  description ? description : "unknown");
-		};
-		preview_make_task_applet(view, root, p->model,
-		                         activation_failed);
+		preview_make_task_applet(view, root, p->model, ^(id error) {
+		  preview_log_activation_failed(error);
+		});
 		if (p->config) {
 			id task_assets = mkd_get(p->config, "taskAssets");
 			if (!task_assets)

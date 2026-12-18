@@ -210,26 +210,35 @@ cfstr_cmp(const void *a, const void *b)
 }
 
 static void
-jenc_str(CFStringRef s, struct mkd_sb *o)
+sb_cstr_json(const char *s, struct mkd_sb *out)
 {
 	static const char ec[] = "\"\\\b\f\n\r\t", ev[] = "\"\\bfnrt";
+	const char *p, *e;
+
+	mkd_sb_addc(out, '"');
+	for (p = s ? s : ""; *p; p++) {
+		if ((e = strchr(ec, *p)))
+			mkd_sb_addf(out, "\\%c", ev[e - ec]);
+		else if ((unsigned char)*p < 0x20)
+			mkd_sb_addf(out, "\\u%04x", (unsigned char)*p);
+		else
+			mkd_sb_addc(out, *p);
+	}
+	mkd_sb_addc(out, '"');
+}
+
+static void
+jenc_str(CFStringRef s, struct mkd_sb *o)
+{
+	char stack[256];
 	CFIndex n = CFStringGetLength(s) * 4 + 1;
-	char *b = emalloc((size_t)n), *p;
-	const char *e;
+	char *b = (size_t)n <= sizeof(stack) ? stack : emalloc((size_t)n);
 
 	if (!CFStringGetCString(s, b, n, kCFStringEncodingUTF8))
 		*b = '\0';
-	mkd_sb_addc(o, '"');
-	for (p = b; *p; p++) {
-		if ((e = strchr(ec, *p)))
-			mkd_sb_addf(o, "\\%c", ev[e - ec]);
-		else if ((unsigned char)*p < 0x20)
-			mkd_sb_addf(o, "\\u%04x", (unsigned char)*p);
-		else
-			mkd_sb_addc(o, *p);
-	}
-	mkd_sb_addc(o, '"');
-	free(b);
+	sb_cstr_json(b, o);
+	if (b != stack)
+		free(b);
 }
 
 void
@@ -560,24 +569,6 @@ cf_to_hex_color(CFTypeRef v, char out[8])
 }
 
 static void
-sb_cstr_json(const char *s, struct mkd_sb *out)
-{
-	static const char ec[] = "\"\\\b\f\n\r\t", ev[] = "\"\\bfnrt";
-	const char *p, *e;
-
-	mkd_sb_addc(out, '"');
-	for (p = s ? s : ""; *p; p++) {
-		if ((e = strchr(ec, *p)))
-			mkd_sb_addf(out, "\\%c", ev[e - ec]);
-		else if ((unsigned char)*p < 0x20)
-			mkd_sb_addf(out, "\\u%04x", (unsigned char)*p);
-		else
-			mkd_sb_addc(out, *p);
-	}
-	mkd_sb_addc(out, '"');
-}
-
-static void
 emit_kv_line(struct mkd_sb *out, int indent, const char *key,
              const char *val_raw, int comma)
 {
@@ -655,19 +646,20 @@ key_in_list(const char *k, const char *const *list, size_t n)
 	return 0;
 }
 
-static size_t
-count_extra_keys(CFTypeRef dict, const char *const *known, size_t nknown)
+static void
+emit_extra_keys(struct mkd_sb *out, int indent, CFTypeRef dict,
+                const char *const *known, size_t nknown)
 {
 	CFIndex i, n;
 	CFStringRef *ks;
-	size_t extra = 0;
+	size_t ek = 0, k;
 	char kb[256];
 
 	if (!IS_T(dict, Dictionary))
-		return 0;
+		return;
 	n = CFDictionaryGetCount((CFDictionaryRef)dict);
 	if (!n)
-		return 0;
+		return;
 	ks = emalloc((size_t)n * sizeof(*ks));
 	CFDictionaryGetKeysAndValues((CFDictionaryRef)dict, (const void **)ks,
 	                             NULL);
@@ -675,42 +667,24 @@ count_extra_keys(CFTypeRef dict, const char *const *known, size_t nknown)
 		if (CFStringGetCString(ks[i], kb, sizeof(kb),
 		                       kCFStringEncodingUTF8) &&
 		    !key_in_list(kb, known, nknown))
-			extra++;
-	free(ks);
-	return extra;
-}
-
-static void
-emit_extra_keys(struct mkd_sb *out, int indent, CFTypeRef dict,
-                const char *const *known, size_t nknown, int trailing_comma)
-{
-	CFIndex i, n;
-	CFStringRef *ks;
-	size_t seen = 0, total;
-	char kb[256];
-
-	total = count_extra_keys(dict, known, nknown);
-	if (!total)
+			ks[ek++] = ks[i];
+	if (!ek) {
+		free(ks);
 		return;
-	n = CFDictionaryGetCount((CFDictionaryRef)dict);
-	ks = emalloc((size_t)n * sizeof(*ks));
-	CFDictionaryGetKeysAndValues((CFDictionaryRef)dict, (const void **)ks,
-	                             NULL);
-	qsort(ks, (size_t)n, sizeof(*ks), cfstr_cmp);
-	for (i = 0; i < n; i++) {
-		if (!CFStringGetCString(ks[i], kb, sizeof(kb),
-		                        kCFStringEncodingUTF8) ||
-		    key_in_list(kb, known, nknown))
-			continue;
-		seen++;
+	}
+	qsort(ks, ek, sizeof(*ks), cfstr_cmp);
+	if (out->len > 0 && out->data[out->len - 1] == '\n') {
+		out->data[out->len - 1] = ',';
+		mkd_sb_addc(out, '\n');
+	}
+	for (k = 0; k < ek; k++) {
 		mkd_sb_addf(out, "%*s", indent, "");
-		jenc_str(ks[i], out);
+		jenc_str(ks[k], out);
 		mkd_sb_adds(out, ": ");
 		mkd_json_encode(
-			CFDictionaryGetValue((CFDictionaryRef)dict, ks[i]),
+			CFDictionaryGetValue((CFDictionaryRef)dict, ks[k]),
 			out, indent);
-		mkd_sb_adds(out,
-		            (seen < total || trailing_comma) ? ",\n" : "\n");
+		mkd_sb_adds(out, k + 1 < ek ? ",\n" : "\n");
 	}
 	free(ks);
 }
@@ -738,11 +712,10 @@ emit_toggle_sub(struct mkd_sb *out, int indent, CFTypeRef parent,
 {
 	static const char *const k_en[] = { "enabled" };
 	CFTypeRef sub = mkd_json_get(parent, key);
-	size_t extra = count_extra_keys(sub, k_en, 1);
 
 	mkd_sb_addf(out, "%*s\"%s\": {\n", indent, "", key);
-	emit_bool_opt(out, indent + 2, sub, "enabled", def_on, extra > 0);
-	emit_extra_keys(out, indent + 2, sub, k_en, 1, 0);
+	emit_bool_opt(out, indent + 2, sub, "enabled", def_on, 0);
+	emit_extra_keys(out, indent + 2, sub, k_en, 1);
 	mkd_sb_addf(out, "%*s}%s\n", indent, "", comma ? "," : "");
 }
 
@@ -814,21 +787,6 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	CFTypeRef dock = mkd_json_get(cfg, "dock");
 	CFTypeRef finder = mkd_json_get(cfg, "finder");
 	CFTypeRef icons = mkd_json_get(cfg, "icons");
-	size_t panel_extra =
-		count_extra_keys(panel, panel_known,
-		                 sizeof(panel_known) / sizeof(*panel_known));
-	size_t mb_extra = count_extra_keys(
-		mb, mb_known, sizeof(mb_known) / sizeof(*mb_known));
-	size_t dock_extra = count_extra_keys(
-		dock, dock_known, sizeof(dock_known) / sizeof(*dock_known));
-	size_t finder_extra =
-		count_extra_keys(finder, finder_known,
-		                 sizeof(finder_known) / sizeof(*finder_known));
-	size_t icons_extra =
-		count_extra_keys(icons, icons_known,
-		                 sizeof(icons_known) / sizeof(*icons_known));
-	size_t root_extra = count_extra_keys(
-		cfg, root_known, sizeof(root_known) / sizeof(*root_known));
 
 	mkd_sb_adds(out, "{\n");
 	emit_str_opt(out, 2, cfg, "theme", "oxygen", 1);
@@ -864,10 +822,9 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	emit_color_opt(out, 4, panel, "background", "#292e33", 1);
 	emit_color_opt(out, 4, panel, "text", "#e6e7e8", 1);
 	emit_color_opt(out, 4, panel, "selection", "#386699", 1);
-	emit_color_opt(out, 4, panel, "selectionText", "#e6e7e8",
-	               panel_extra > 0);
+	emit_color_opt(out, 4, panel, "selectionText", "#e6e7e8", 0);
 	emit_extra_keys(out, 4, panel, panel_known,
-	                sizeof(panel_known) / sizeof(*panel_known), 0);
+	                sizeof(panel_known) / sizeof(*panel_known));
 	mkd_sb_adds(out, "  },\n");
 
 	mkd_sb_adds(out, "  \"menubar\": {\n");
@@ -883,24 +840,24 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	emit_num_opt(out, 4, mb, "fontSize", 14, 0, 1);
 	emit_color_opt(out, 4, mb, "background", "#292e33", 1);
 	emit_color_opt(out, 4, mb, "text", "#f2f2f2", 1);
-	emit_color_opt(out, 4, mb, "selection", "#386699", mb_extra > 0);
+	emit_color_opt(out, 4, mb, "selection", "#386699", 0);
 	emit_extra_keys(out, 4, mb, mb_known,
-	                sizeof(mb_known) / sizeof(*mb_known), 0);
+	                sizeof(mb_known) / sizeof(*mb_known));
 	mkd_sb_adds(out, "  },\n");
 
 	mkd_sb_adds(out, "  \"dock\": {\n");
 	emit_toggle_sub(out, 4, dock, "background", 0, 1);
 	emit_toggle_sub(out, 4, dock, "finderIcon", 0, 1);
-	emit_toggle_sub(out, 4, dock, "trashIcon", 0, dock_extra > 0);
+	emit_toggle_sub(out, 4, dock, "trashIcon", 0, 0);
 	emit_extra_keys(out, 4, dock, dock_known,
-	                sizeof(dock_known) / sizeof(*dock_known), 0);
+	                sizeof(dock_known) / sizeof(*dock_known));
 	mkd_sb_adds(out, "  },\n");
 
 	mkd_sb_adds(out, "  \"finder\": {\n");
 	emit_toggle_sub(out, 4, finder, "preferences", 1, 1);
-	emit_toggle_sub(out, 4, finder, "folderPreviews", 1, finder_extra > 0);
+	emit_toggle_sub(out, 4, finder, "folderPreviews", 1, 0);
 	emit_extra_keys(out, 4, finder, finder_known,
-	                sizeof(finder_known) / sizeof(*finder_known), 0);
+	                sizeof(finder_known) / sizeof(*finder_known));
 	mkd_sb_adds(out, "  },\n");
 
 	emit_toggle_sub(out, 2, cfg, "windowButtons", 1, 1);
@@ -908,13 +865,13 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	mkd_sb_adds(out, "  \"icons\": {\n");
 	emit_bool_opt(out, 4, icons, "enabled", 0, 1);
 	emit_dict_opt(out, 4, icons, "places", 1);
-	emit_dict_opt(out, 4, icons, "apps", icons_extra > 0);
+	emit_dict_opt(out, 4, icons, "apps", 0);
 	emit_extra_keys(out, 4, icons, icons_known,
-	                sizeof(icons_known) / sizeof(*icons_known), 0);
-	mkd_sb_adds(out, root_extra > 0 ? "  },\n" : "  }\n");
+	                sizeof(icons_known) / sizeof(*icons_known));
+	mkd_sb_adds(out, "  }\n");
 
 	emit_extra_keys(out, 2, cfg, root_known,
-	                sizeof(root_known) / sizeof(*root_known), 0);
+	                sizeof(root_known) / sizeof(*root_known));
 	mkd_sb_adds(out, "}\n");
 }
 
