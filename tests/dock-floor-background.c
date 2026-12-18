@@ -1,7 +1,5 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
-#include <copyfile.h>
-#include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <objc/message.h>
@@ -50,21 +48,43 @@ static uint32_t empty_sent, *tramp;
 static void (*tramp_fn)(id, uintptr_t);
 static uintptr_t prod_tgt;
 
+/* Macro-isolate background.c external stubs so dock-floor-background.c,
+ * dock-retire-contract.c, and minimize-target.c link into one binary. */
+#define dock_bar_retain bg_dock_bar_retain
+#define dock_frames_retired bg_dock_frames_retired
+#define dock_frames_held bg_dock_frames_held
+#define dock_frames_tiles bg_dock_frames_tiles
+#define dock_frames_regions bg_dock_frames_regions
+#define dock_frames_rectangles bg_dock_frames_rectangles
+#define dock_frames_restore bg_dock_frames_restore
+#define dock_frames_retire bg_dock_frames_retire
+#define mkd_minimize_active bg_minimize_active
+#define mkd_minimize_status bg_minimize_status
 #define mkd_floor_producer_gate_dock test_gate_dock
 #define mkd_floor_controller_dispose test_ctrl_dispose
 #define mkd_floor_controller_disposed test_ctrl_disposed
 #include "../src/dock/background.c"
+#undef dock_bar_retain
+#undef dock_frames_retired
+#undef dock_frames_held
+#undef dock_frames_tiles
+#undef dock_frames_regions
+#undef dock_frames_rectangles
+#undef dock_frames_restore
+#undef dock_frames_retire
+#undef mkd_minimize_active
+#undef mkd_minimize_status
 #undef mkd_floor_producer_gate_dock
 #undef mkd_floor_controller_dispose
 #undef mkd_floor_controller_disposed
 
 int mkd_floor_producer_gate_dock(char *, size_t);
 int mkd_floor_controller_dispose(void *, void *,
+                                 const struct mkd_floor_swift_ops *, char *,
+                                 size_t);
+int mkd_floor_controller_disposed(void *, void *,
                                   const struct mkd_floor_swift_ops *, char *,
                                   size_t);
-int mkd_floor_controller_disposed(void *, void *,
-                                   const struct mkd_floor_swift_ops *, char *,
-                                   size_t);
 
 static struct mkd_floor_swift_ops sw_ops;
 struct ivspec {
@@ -113,26 +133,25 @@ test_objc_rel(void *o)
 	MV((id)o, "release");
 }
 id
-dock_bar_retain(void)
+bg_dock_bar_retain(void)
 {
 	return mock_bar ? MID(mock_bar, "retain") : nil;
 }
 
-Z0(int, dock_frames_retired)
-Z0(unsigned long, dock_frames_held)
-Z0(unsigned long, dock_frames_serviced)
-Z0(unsigned long, dock_frames_tiles)
-Z0(unsigned long, dock_frames_regions)
-Z0(unsigned long, dock_frames_rectangles)
+Z0(int, bg_dock_frames_retired)
+Z0(unsigned long, bg_dock_frames_held)
+Z0(unsigned long, bg_dock_frames_tiles)
+Z0(unsigned long, bg_dock_frames_regions)
+Z0(unsigned long, bg_dock_frames_rectangles)
 Z0(int, mkd_dock_server_away)
 Z0(int, mkd_menubar_fade_active)
 Z0(int, mkd_menubar_fade_install)
 Z0(const char *, mkd_menubar_fade_error)
-V0(dock_frames_restore)
+V0(bg_dock_frames_restore)
 V0(mkd_dock_server_release)
 V0(mkd_menubar_fade_restore)
 int
-dock_frames_retire(const char **e UN)
+bg_dock_frames_retire(const char **e UN)
 {
 	return 0;
 }
@@ -157,12 +176,26 @@ mkd_dock_server_status(char *o, size_t sz)
 		o[0] = '\0';
 }
 
-Z0(int, mkd_minimize_active)
+Z0(int, bg_minimize_active)
 const char *
-mkd_minimize_status(void)
+bg_minimize_status(void)
 {
 	return "inactive";
 }
+
+/* Overridden by dock-retire-contract.c and minimize-target.c when linked into
+ * the consolidated dock-contracts-test suite. */
+__attribute__((weak)) int
+test_dock_retire_contract(void)
+{
+	return 0;
+}
+__attribute__((weak)) int
+test_minimize_target(void)
+{
+	return 0;
+}
+
 static size_t
 iv_off(id o, const char *n)
 {
@@ -376,7 +409,10 @@ register_mock_classes(void)
 		            { "separatorLayer", sizeof(id), 3, "" },
 		            { "recentSeparatorLayer", sizeof(id), 3, "" } },
 		t_iv[1] = { { "_layer", sizeof(id), 3, "@" } },
-		b_iv[1] = { { "floorLayer", sizeof(id), 3, "@" } };
+		b_iv[4] = { { "floorLayer", sizeof(id), 3, "@" },
+		            { "fLastBarRect", sizeof(CGRect), 3, ERECT },
+		            { "barOrientation", sizeof(int64_t), 3, "q" },
+		            { "window", sizeof(id), 3, "@" } };
 	static const struct mspec s_m
 		[1] = { { "dealloc", (IMP)sublayer_dealloc, "v16@0:8" } },
 	     t_m[1] = { { "bundleIdentifier", (IMP)tile_bid, "@16@0:8" } },
@@ -415,7 +451,7 @@ register_mock_classes(void)
 	               0);
 	tc = reg_class(ns, "DOCKDesktopTile", t_iv, 1, t_m, 1);
 	reg_class(ns, "DOCKInstallTransaction", NULL, 0, tx_m, 2);
-	bc = reg_class(ns, "DockBar", b_iv, 1, b_m, 15);
+	bc = reg_class(ns, "DockBar", b_iv, 4, b_m, 15);
 
 	mock_root = NEW(lc);
 	mock_view = NEW(vc);
@@ -445,6 +481,47 @@ register_mock_classes(void)
 	set_iv(mock_tile, "_layer", tl);
 	mock_bar = NEW(bc);
 	set_iv(mock_bar, "floorLayer", mock_floor);
+}
+
+static void
+make_synth_assets(char *dir, size_t cap)
+{
+	static const char *const sids[3] = { "south", "west", "east" };
+	static const char *const pts[5] = { "center", "top", "bottom", "left",
+	                                    "right" };
+	char mf[PATH_MAX], png[PATH_MAX], err[128];
+	CGContextRef ctx;
+	CGImageRef img;
+	FILE *fp;
+	size_t si, pi;
+
+	test_mkdtemp(dir, cap, "mkd-floor-synth");
+	ctx = mkd_frame_context(16, 16);
+	CHECK(ctx);
+	CGContextSetRGBFillColor(ctx, 0.2, 0.3, 0.4, 0.85);
+	CGContextFillRect(ctx, CGRectMake(0, 0, 16, 16));
+	img = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	CHECK(img);
+	CHECK(snprintf(mf, sizeof(mf), "%s/pieces.tsv", dir) <
+	      (int)sizeof(mf));
+	fp = fopen(mf, "w");
+	CHECK(fp != NULL);
+	for (si = 0; si < 3; si++) {
+		fprintf(fp, "frame %s 0\n", sids[si]);
+		for (pi = 0; pi < 5; pi++) {
+			double w = pi >= 3 ? 2.0 : 16.0;
+			double h = (pi == 1 || pi == 2) ? 2.0 : 16.0;
+
+			CHECK(snprintf(png, sizeof(png), "%s/%s-%s.png", dir,
+			               sids[si], pts[pi]) < (int)sizeof(png));
+			CHECK(mkd_frame_save_png(img, png, err, sizeof(err)));
+			fprintf(fp, "%s-%s %.0f %.0f\n", sids[si], pts[pi], w,
+			        h);
+		}
+	}
+	CHECK(fclose(fp) == 0);
+	CGImageRelease(img);
 }
 
 static void
@@ -500,412 +577,57 @@ check_neg(void)
 	            *(void **)(gc + iv_off(mock_gc, "environment") + 0x18), 0);
 }
 
-#define MT_EF "{FloatRect=\"left\"f\"top\"f\"right\"f\"bottom\"f}"
-typedef struct {
-	float left, top, right, bottom;
-} FRect;
-struct MockXform {
-	float tileBuild;
-	int64_t direction;
-	U8 tinyWindow;
-};
-static int mt_reply_hit;
-static struct MkdMinimizeTarget mt_reply_tgt;
-static CFRunLoopRef mt_rl;
-static pthread_mutex_t mt_lk = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t mt_cv = PTHREAD_COND_INITIALIZER;
-static int mt_ready;
-static unsigned mt_wa_f_calls, mt_wa_ff_calls, mt_wa_g_calls, mt_wa_s_calls;
-static unsigned mt_wa_ord_calls, mt_upd_calls, mt_end_calls;
-static int mt_wa_ord_last;
-static CGRect mt_wa_f_dst, mt_wa_ff_fr, mt_wa_g_dst, mt_wa_s_dst;
-static U8 mt_wa_g_dir, mt_tile_anim, mt_tile_mm, mt_tile_beg_anim;
-static U32 mt_tile_wid = 0x7ffffffeu;
-static Psn mt_hit_psn = { 0u, 777u }, mt_miss_psn = { 0u, 778u },
-	   mt_tile_psn = { 0u, 777u };
-static CGRect mt_wa_frame = { { 120.0, 90.0 }, { 1000.0, 700.0 } };
-
-static CFDataRef
-mt_port_cb(CFMessagePortRef p UN, SInt32 mid, CFDataRef data UN, void *info UN)
-{
-	if (mid != 8 || !__atomic_load_n(&mt_reply_hit, __ATOMIC_ACQUIRE))
-		return NULL;
-	return CFDataCreate(NULL, (const UInt8 *)&mt_reply_tgt,
-	                    (CFIndex)sizeof(mt_reply_tgt));
-}
-static void *
-mt_srv_thread(void *arg)
-{
-	CFStringRef name = (CFStringRef)arg;
-	CFMessagePortContext ctx = { 0 };
-	CFMessagePortRef lp;
-	CFRunLoopSourceRef src;
-
-	lp = CFMessagePortCreateLocal(NULL, name, mt_port_cb, &ctx, NULL);
-	CHECK(lp);
-	src = CFMessagePortCreateRunLoopSource(NULL, lp, 0);
-	CHECK(src);
-	pthread_mutex_lock(&mt_lk);
-	mt_rl = CFRunLoopGetCurrent();
-	CFRetain(mt_rl);
-	CFRunLoopAddSource(mt_rl, src, kCFRunLoopDefaultMode);
-	mt_ready = 1;
-	pthread_cond_signal(&mt_cv);
-	pthread_mutex_unlock(&mt_lk);
-	CFRunLoopRun();
-	CFRunLoopRemoveSource(mt_rl, src, kCFRunLoopDefaultMode);
-	CFRelease(src);
-	CFMessagePortInvalidate(lp);
-	CFRelease(lp);
-	return NULL;
-}
 static void
-mock_tile_sgf(id s UN, SEL c UN, FRect r UN)
+check_expected_hit_frame(void)
 {
-}
-static U32
-mock_tile_wid(id s UN, SEL c UN)
-{
-	return mt_tile_wid;
-}
-static Psn
-mock_tile_owner(id s UN, SEL c UN)
-{
-	return mt_tile_psn;
-}
-static U8
-mock_tile_get_anim(id s UN, SEL c UN)
-{
-	return mt_tile_anim;
-}
-static void
-mock_tile_set_anim(id s UN, SEL c UN, U8 v)
-{
-	mt_tile_anim = v;
-}
-static U8
-mock_tile_mm(id s UN, SEL c UN)
-{
-	return mt_tile_mm;
-}
-static void
-mock_tile_beg(id s UN, SEL c UN, double d UN, U8 min UN, U8 anim)
-{
-	mt_tile_beg_anim = anim;
-}
-static void
-mock_tile_utrng(id s UN, SEL c UN)
-{
-}
-static void
-mock_tile_utrans(id s, SEL c UN)
-{
-	id rect;
-	FRect now;
+	static const CGPoint origins[3] = { { 0.0, 0.0 },
+	                                    { -5.0, -10.0 },
+	                                    { 120.5, 48.25 } };
+	static const CGSize sizes[8] = { { 1.0, 1.0 },     { 32.0, 32.0 },
+	                                 { 48.0, 2160.0 }, { 64.0, 520.0 },
+	                                 { 100.0, 200.0 }, { 200.0, 100.0 },
+	                                 { 520.0, 64.0 },  { 3840.0, 48.0 } };
+	size_t oi, si;
+	int ori;
 
-	mt_upd_calls++;
-	if (!mt_tile_anim || !mt_tile_mm)
-		return;
-	rect = object_getIvar(
-		s, class_getInstanceVariable(object_getClass(s), "_rect"));
-	CHECK(rect);
-	memcpy(&now, (const char *)rect + iv_off(rect, "_now"), sizeof(now));
-	memcpy((char *)s + iv_off(s, "_imageRect"), &now, sizeof(now));
-}
-static void
-mock_tile_end(id s UN, SEL c UN)
-{
-	mt_end_calls++;
-}
-static U32
-mock_wa_wid(id s UN, SEL c UN)
-{
-	return mt_tile_wid;
-}
-static CGRect
-mock_wa_frame(id s UN, SEL c UN)
-{
-	return mt_wa_frame;
-}
-static void
-mock_wa_sf(id s UN, SEL c UN, CGRect r)
-{
-	mt_wa_f_calls++;
-	mt_wa_f_dst = r;
-}
-static void
-mock_wa_sff(id s UN, SEL c UN, CGRect to UN, CGRect fr)
-{
-	mt_wa_ff_calls++;
-	mt_wa_ff_fr = fr;
-}
-static void
-mock_wa_genie(id s UN, SEL c UN, CGRect r, U8 dir, U8 g UN)
-{
-	mt_wa_g_calls++;
-	mt_wa_g_dst = r;
-	mt_wa_g_dir = dir;
-}
-static void
-mock_wa_suck(id s UN, SEL c UN, CGRect r, U8 sk UN)
-{
-	mt_wa_s_calls++;
-	mt_wa_s_dst = r;
-}
-static void
-mock_wa_order(id s UN, SEL c UN, int ord, U32 oth UN)
-{
-	mt_wa_ord_calls++;
-	mt_wa_ord_last = ord;
-}
-static id
-mock_ml_add(id s UN, SEL c UN, U32 w UN, Psn p UN)
-{
-	return NEW(K("WAWindow"));
-}
-static void
-mock_ml_rm(id s UN, SEL c UN, U32 w UN, Psn p UN)
-{
-}
-static void
-check_minimize_target(void)
-{
-	static const struct ivspec
-		r_iv[3] = { { "_from", sizeof(FRect), 2, MT_EF },
-		            { "_now", sizeof(FRect), 2, MT_EF },
-		            { "_to", sizeof(FRect), 2, MT_EF } },
-		ti_iv[2] = { { "_rect", sizeof(id), 3,
-		               "@\"DockFloatRectAnimatedProperty\"" },
-		             { "_globalBounds", sizeof(CGRect), 3, ERECT } },
-		wt_iv[3] = { { "_windowRect", sizeof(CGRect), 3, ERECT },
-		             { "_imageRect", sizeof(FRect), 2, MT_EF },
-		             { "_transformer", sizeof(struct MockXform), 3,
-		               "{Transformer=\"tileBuild\"f\"direction\"q"
-		               "\"tinyWindow\"B}" } };
-	static const struct mspec
-		ti_m[1] = { { "setGlobalFrame:", (IMP)mock_tile_sgf,
-		              "v32@0:8{FloatRect=ffff}16" } },
-		wt_m[9] = { { "beginMinMax:minimizing:animate:",
-		              (IMP)mock_tile_beg, "v32@0:8d16B24B28" },
-		            { "updateTransition", (IMP)mock_tile_utrans, EV },
-		            { "endMinMax", (IMP)mock_tile_end, EV },
-		            { "setAnimateWindow:", (IMP)mock_tile_set_anim,
-		              EVB },
-		            { "updateTransing", (IMP)mock_tile_utrng, EV },
-		            { "wid", (IMP)mock_tile_wid, "I16@0:8" },
-		            { "owner", (IMP)mock_tile_owner, EPSN "16@0:8" },
-		            { "animateWindow", (IMP)mock_tile_get_anim,
-		              "B16@0:8" },
-		            { "minimizingOrMaximizing", (IMP)mock_tile_mm,
-		              "B16@0:8" } },
-		wa_m[7] = { { "wid", (IMP)mock_wa_wid, "I16@0:8" },
-		            { "frame", (IMP)mock_wa_frame, ERECT "16@0:8" },
-		            { "setSystemFrame:", (IMP)mock_wa_sf,
-		              "v48@0:8" ERECT "16" },
-		            { "setSystemFrame:from:", (IMP)mock_wa_sff,
-		              "v80@0:8" ERECT "16" ERECT "48" },
-		            { "genieTo:direction:genie:", (IMP)mock_wa_genie,
-		              "v56@0:8" ERECT "16C48B52" },
-		            { "suckTo:suck:", (IMP)mock_wa_suck,
-		              "v52@0:8" ERECT "16B48" },
-		            { "order:otherWindow:", (IMP)mock_wa_order,
-		              "v24@0:8i16I20" } },
-		ml_m[2] = { { "addWithWid:for:", (IMP)mock_ml_add,
-		              "@28@0:8I16" EPSN "20" },
-		            { "removeWithWid:for:", (IMP)mock_ml_rm,
-		              "v28@0:8I16" EPSN "20" } };
-	Class ns = K("NSObject"), rc, tic, wtc, wac, mlc;
-	char dir[PATH_MAX], path[PATH_MAX], pname[64];
-	void *dl;
-	int (*min_start)(id, CFStringRef, const char **);
-	int (*min_act)(void), (*min_stop)(void);
-	unsigned (*min_pend)(void), (*min_svc)(void);
-	const char *(*min_stat)(void);
-	CFStringRef host;
-	pthread_t th;
-	const char *err = NULL;
-	id ml, w, tile, nat;
-	const char *status;
-	CGRect icon = CGRectMake(380.0, 9.0, 32.0, 32.0);
-	CGRect scr = CGRectMake(0.0, 0.0, 1512.0, 982.0);
+	for (oi = 0; oi < TEST_LEN(origins); oi++) {
+		for (si = 0; si < TEST_LEN(sizes); si++) {
+			CGRect b = { origins[oi], sizes[si] };
+			CGRect h1 = expected_hit_frame(b, 1);
+			CGRect h2 = expected_hit_frame(b, 2);
 
-	CHECKF(!access("build/dock-background.dylib", R_OK),
-	       "build/dock-background.dylib missing");
-	test_mkdtemp(dir, sizeof(dir), "mkd-min");
-	CHECK(snprintf(path, sizeof(path), "%s/dock-background-min-%d.dylib",
-	               dir, (int)getpid()) < (int)sizeof(path));
-	CHECK(copyfile("build/dock-background.dylib", path, NULL,
-	               COPYFILE_ALL) == 0);
-	dl = dlopen(path, RTLD_LOCAL | RTLD_NOW);
-	CHECK(dl);
-	min_start = (int (*)(id, CFStringRef, const char **))dlsym(
-		dl, "mkd_minimize_start_for");
-	min_act = (int (*)(void))dlsym(dl, "mkd_minimize_active");
-	min_pend = (unsigned (*)(void))dlsym(dl, "mkd_minimize_pending");
-	min_svc = (unsigned (*)(void))dlsym(dl, "mkd_minimize_service");
-	min_stat = (const char *(*)(void))dlsym(dl, "mkd_minimize_status");
-	min_stop = (int (*)(void))dlsym(dl, "mkd_minimize_stop");
-	CHECK(min_start && min_act && min_pend && min_svc && min_stat &&
-	      min_stop);
+			CHECK(CGSizeEqualToSize(h1.size, h2.size));
+			CHECK(h2.origin.x - h1.origin.x == 15.0);
+			CHECK(h1.origin.y == h2.origin.y);
+			for (ori = 0; ori < 3; ori++) {
+				CGRect out = expected_hit_frame(b, ori);
+				CGRect exp = b;
+				CGRect sb = CGRectOffset(b, 17.5, -23.25);
+				CGRect sout = expected_hit_frame(sb, ori);
+				double area_d;
 
-	rc = reg_class(ns, "DockFloatRectAnimatedProperty", r_iv, 3, NULL, 0);
-	tic = reg_class(ns, "Tile", ti_iv, 2, ti_m, 1);
-	wtc = reg_class(tic, "DOCKWindowTile", wt_iv, 3, wt_m, 9);
-	wac = reg_class(ns, "WAWindow", NULL, 0, wa_m, 7);
-	mlc = reg_class(ns, "_TtC8DockCore19MinimizedWindowList", NULL, 0,
-	                ml_m, 2);
-	CHECK(rc && tic && wtc && wac && mlc);
-
-	mt_tile_psn = mt_hit_psn;
-	mt_reply_tgt = (struct MkdMinimizeTarget){
-		{ mt_hit_psn.high, mt_hit_psn.low }, icon, scr
-	};
-	__atomic_store_n(&mt_reply_hit, 1, __ATOMIC_RELEASE);
-	snprintf(pname, sizeof(pname), "org.makde.test.min.%d", (int)getpid());
-	host = CFStringCreateWithCString(NULL, pname, kCFStringEncodingUTF8);
-	CHECK(host);
-	CHECK(!pthread_create(&th, NULL, mt_srv_thread, (void *)host));
-	pthread_mutex_lock(&mt_lk);
-	while (!mt_ready)
-		pthread_cond_wait(&mt_cv, &mt_lk);
-	pthread_mutex_unlock(&mt_lk);
-
-	CHECK(!min_start(mock_bar, host, &err));
-	CHECK(min_act());
-
-	ml = NEW(mlc);
-	/* MTA hit: scale minimize (CGRectNull from zeroed proxy bounds),
-	 * completion pass-through, scale restore, genie, and suck. */
-	w = MSG2(id, ml, "addWithWid:for:", U32, mt_tile_wid, Psn, mt_hit_psn);
-	MV1(w, "setSystemFrame:", CGRect, CGRectInset(CGRectZero, 4.0, 4.0));
-	CHECK(mt_wa_f_calls == 1 && CGRectEqualToRect(mt_wa_f_dst, icon) &&
-	      mt_wa_ord_calls == 0);
-	MV1(w, "setSystemFrame:", CGRect, mt_wa_frame);
-	CHECK(mt_wa_f_calls == 2 &&
-	      CGRectEqualToRect(mt_wa_f_dst, mt_wa_frame));
-	MV2(ml, "removeWithWid:for:", U32, mt_tile_wid, Psn, mt_hit_psn);
-	MV2(w, "setSystemFrame:from:", CGRect, mt_wa_frame, CGRect,
-	    CGRectZero);
-	CHECK(mt_wa_ff_calls == 1 && CGRectEqualToRect(mt_wa_ff_fr, icon));
-	MV(w, "release");
-	w = MSG2(id, ml, "addWithWid:for:", U32, mt_tile_wid, Psn, mt_hit_psn);
-	MSG3(void, w, "genieTo:direction:genie:", CGRect, CGRectNull, U8, 2,
-	     U8, 1);
-	CHECK(mt_wa_g_calls == 1 && CGRectEqualToRect(mt_wa_g_dst, icon) &&
-	      mt_wa_g_dir == 1);
-	MV(w, "release");
-	w = MSG2(id, ml, "addWithWid:for:", U32, mt_tile_wid, Psn, mt_hit_psn);
-	MV2(w, "suckTo:suck:", CGRect, CGRectNull, U8, 1);
-	CHECK(mt_wa_s_calls == 1 && CGRectEqualToRect(mt_wa_s_dst, icon));
-	status = min_stat();
-	CHECK(strstr(status, "mta=4 tile=0 missing=0"));
-
-	/* MTA miss: never warp to CGRectZero; minimize orders out directly,
-	 * scale restore starts at destination frame. */
-	__atomic_store_n(&mt_reply_hit, 0, __ATOMIC_RELEASE);
-	MV(w, "release");
-	w = MSG2(id, ml, "addWithWid:for:", U32, mt_tile_wid, Psn,
-	         mt_miss_psn);
-	MV1(w, "setSystemFrame:", CGRect, CGRectNull);
-	CHECK(mt_wa_f_calls == 2 && mt_wa_ord_calls == 1 &&
-	      mt_wa_ord_last == 0);
-	MV2(ml, "removeWithWid:for:", U32, mt_tile_wid, Psn, mt_miss_psn);
-	MV2(w, "setSystemFrame:from:", CGRect, mt_wa_frame, CGRect,
-	    CGRectZero);
-	CHECK(mt_wa_ff_calls == 2 &&
-	      CGRectEqualToRect(mt_wa_ff_fr, mt_wa_frame));
-	MV(w, "release");
-	w = MSG2(id, ml, "addWithWid:for:", U32, mt_tile_wid, Psn,
-	         mt_miss_psn);
-	MSG3(void, w, "genieTo:direction:genie:", CGRect, CGRectNull, U8, 2,
-	     U8, 1);
-	CHECK(mt_wa_g_calls == 1 && mt_wa_ord_calls == 2);
-	MV(w, "release");
-	w = MSG2(id, ml, "addWithWid:for:", U32, mt_tile_wid, Psn,
-	         mt_miss_psn);
-	MV2(w, "suckTo:suck:", CGRect, CGRectNull, U8, 1);
-	CHECK(mt_wa_s_calls == 1 && mt_wa_ord_calls == 3);
-	MV(w, "release");
-	CHECK(strstr(min_stat(), "missing=4"));
-
-	/* DOCKWindowTile hit: renders panel icon rect; animate=0 does not
-	 * clobber rendered rect with 0,0,0,0 or inflate missing. */
-	mt_tile_psn = mt_hit_psn;
-	__atomic_store_n(&mt_reply_hit, 1, __ATOMIC_RELEASE);
-	tile = NEW(wtc);
-	nat = NEW(rc);
-	set_iv(tile, "_rect", nat);
-	memcpy((char *)tile + iv_off(tile, "_windowRect"), &mt_wa_frame,
-	       sizeof(mt_wa_frame));
-	mt_tile_anim = 1;
-	mt_tile_mm = 1;
-	MSG3(void, tile, "beginMinMax:minimizing:animate:", double, 0.25, U8,
-	     1, U8, 1);
-	MV1(tile, "setAnimateWindow:", U8, 1);
-	CHECK(mt_tile_beg_anim == 1 && mt_tile_anim == 1 && min_pend() == 1);
-	CHECK(min_svc() == 1 && mt_upd_calls == 1);
-	status = min_stat();
-	CHECK(strstr(status, "rendered=380,9,412,41") &&
-	      strstr(status, "frames=1"));
-	mt_tile_mm = 0;
-	MV(tile, "endMinMax");
-	CHECK(min_pend() == 0);
-
-	mt_tile_anim = 0;
-	mt_tile_mm = 1;
-	MSG3(void, tile, "beginMinMax:minimizing:animate:", double, 0.0, U8, 1,
-	     U8, 0);
-	CHECK(mt_tile_beg_anim == 0 && min_pend() == 1);
-	CHECK(min_svc() == 1 && mt_upd_calls == 1);
-	CHECK(strstr(min_stat(), "missing=4") &&
-	      strstr(min_stat(), "rendered=380,9,412,41"));
-	mt_tile_mm = 0;
-	MV(tile, "endMinMax");
-	CHECK(min_pend() == 0);
-
-	/* DOCKWindowTile minimize miss: subsequent setAnimateWindow:YES is
-	 * clamped to 0, updateTransition is skipped, rendered stays intact. */
-	mt_tile_psn = mt_miss_psn;
-	__atomic_store_n(&mt_reply_hit, 0, __ATOMIC_RELEASE);
-	mt_tile_anim = 1;
-	mt_tile_mm = 1;
-	MSG3(void, tile, "beginMinMax:minimizing:animate:", double, 0.25, U8,
-	     1, U8, 1);
-	MV1(tile, "setAnimateWindow:", U8, 1);
-	CHECK(mt_tile_beg_anim == 0 && mt_tile_anim == 0 && min_pend() == 1);
-	CHECK(min_svc() == 1 && mt_upd_calls == 1);
-	CHECK(strstr(min_stat(), "rendered=380,9,412,41"));
-	mt_tile_mm = 0;
-	MV(tile, "endMinMax");
-	CHECK(min_pend() == 0);
-
-	/* DOCKWindowTile maximize miss: keeps animateWindow=1 for endMinMax,
-	 * skips updateTransition, and mkd_minimize_service reaps pending
-	 * even if endMinMax is skipped. */
-	mt_tile_anim = 0;
-	MV1(tile, "setAnimateWindow:", U8, 1);
-	CHECK(mt_tile_anim == 1);
-	mt_tile_mm = 1;
-	MSG3(void, tile, "beginMinMax:minimizing:animate:", double, 0.25, U8,
-	     0, U8, 1);
-	CHECK(mt_tile_anim == 1 && mt_tile_beg_anim == 0 && min_pend() == 1);
-	CHECK(min_svc() == 1 && mt_upd_calls == 1);
-	CHECK(min_svc() == 1 && mt_upd_calls == 1);
-	mt_tile_mm = 0;
-	CHECK(min_svc() == 1 && min_pend() == 0);
-
-	MV(tile, "release");
-	MV(nat, "release");
-	MV(ml, "release");
-	CHECK(!min_stop());
-	CHECK(!min_act());
-	CHECK(dlclose(dl) == 0);
-	test_rmtree(dir);
-
-	CFRunLoopStop(mt_rl);
-	pthread_join(th, NULL);
-	CFRelease(mt_rl);
-	CFRelease(host);
+				if (ori == 0) {
+					exp.origin.y -= 10.0;
+					exp.size.height += 5.0;
+				} else if (ori == 1) {
+					exp.origin.x -= 10.0;
+					exp.size.width += 5.0;
+				} else {
+					exp.origin.x += 5.0;
+					exp.size.width += 5.0;
+				}
+				CHECK(CGRectEqualToRect(out, exp));
+				CHECK(CGRectEqualToRect(
+					sout,
+					CGRectOffset(out, 17.5, -23.25)));
+				area_d = (out.size.width * out.size.height) -
+				         (b.size.width * b.size.height);
+				CHECK(area_d == (ori == 0 ?
+				                         5.0 * b.size.width :
+				                         5.0 * b.size.height));
+			}
+		}
+	}
 }
 
 static void
@@ -991,12 +713,13 @@ main(void)
 		"maximumHDRHeadroomChanged"
 	};
 	void *pool = objc_autoreleasePoolPush(), *in;
-	char err[256] = "";
+	char synth_dir[PATH_MAX], err[256] = "";
 	id subs;
 	size_t i;
 
+	make_synth_assets(synth_dir, sizeof(synth_dir));
 	sw_ops = (struct mkd_floor_swift_ops){ &empty_sent, test_bridge_rel,
-	                                        test_objc_rel };
+	                                       test_objc_rel };
 	tramp = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
 	             MAP_PRIVATE | MAP_ANON, -1, 0);
 	CHECK(tramp != MAP_FAILED);
@@ -1020,8 +743,9 @@ main(void)
 	                        CGRectMake(0.0, -10.0, 520.0, 69.0)));
 	objc_autoreleasePoolPop(in);
 
+	/* Orientation, resize, and trigger sweeps on tiny 16x16 assets. */
 	in = objc_autoreleasePoolPush();
-	run_ok("set", "build/assets/panel", "native floor production retired");
+	run_ok("set", synth_dir, "native floor production retired");
 	objc_autoreleasePoolPop(in);
 	CHECK(mkd_floor_producer_gated() && tramp[2] == 0xd503201fu &&
 	      p_calls == 1 && !sub_live && sub_deal == 9 && b_rels >= 2 &&
@@ -1054,10 +778,14 @@ main(void)
 	      mat_calls == 1 && brd_calls == 1 && sc_calls == 1 &&
 	      dsp_calls == 1 && hdr_calls == 1 && ic_calls == 1);
 
-	run_ok("test-layout", "build/assets/panel",
-	       "zero native floor production");
+	run_ok("test-layout", synth_dir, "zero native floor production");
 	CHECK(p_calls == 1 && !sub_live);
 	check_neg();
+	run_ok("verify", synth_dir, NULL);
+
+	/* Real build/assets/panel smoke check (re-paint + verify + restore).
+	 */
+	run_ok("set", "build/assets/panel", "native floor production retired");
 	run_ok("verify", "build/assets/panel", NULL);
 	run_ok("restore", "build/assets/panel",
 	       "original Dock background restored");
@@ -1072,8 +800,11 @@ main(void)
 	    CGRectMake(60.0, 0.0, 540.0, 64.0));
 	CHECK(p_calls == 3 && ready_to_unload() &&
 	      !munmap(tramp, vm_page_size));
-	check_minimize_target();
+	test_rmtree(synth_dir);
+	check_expected_hit_frame();
 	test_background_detach_and_dispose();
+	CHECK(test_dock_retire_contract() == 0);
+	CHECK(test_minimize_target() == 0);
 	objc_autoreleasePoolPop(pool);
 	puts("PASS: Dock floor production retired, native layers disposed, "
 	     "geometry preserved and clean restore rebuilt stock glass");

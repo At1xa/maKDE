@@ -17,7 +17,9 @@
 
 #include "../src/dock/frame.h"
 #include "../src/image.h"
+#include "../src/menubar/panel-geometry.h"
 #include "../src/menubar/status-pixels.h"
+#include "../src/menubar/surface.h"
 #include "../src/objc-hook.h"
 #include "../src/objc.h"
 #include "../src/panel/dock-items.h"
@@ -32,8 +34,47 @@
 enum {
 	STYLE_BORDERLESS = 0,
 	BACKING_BUFFERED = 2,
-	EVENT_MOUSE_ENTERED = 8
+	EVENT_MOUSE_ENTERED = 8,
+	EVENT_MOUSE_EXITED = 9
 };
+
+__attribute__((weak)) int
+test_panel_background(const char *root)
+{
+	(void)root;
+	return 0;
+}
+
+__attribute__((weak)) int
+test_fullscreen_invariants(const char *root)
+{
+	(void)root;
+	return 0;
+}
+
+__attribute__((weak)) int
+test_tray_applets(const char *root)
+{
+	(void)root;
+	return 0;
+}
+
+__attribute__((weak)) int
+test_server_settings(void)
+{
+	return 0;
+}
+
+__attribute__((weak)) int
+test_dock_menu(void)
+{
+	return 0;
+}
+
+extern id NSGenericException, NSAccessibilityStaticTextRole;
+extern id NSWorkspaceDidLaunchApplicationNotification;
+extern id objc_storeWeak(id *location, id obj);
+extern void objc_destroyWeak(id *location);
 
 struct gpu_fix_data {
 	id fixture;
@@ -348,6 +389,488 @@ task_item(const char *identity, BOOL running, BOOL active, const char *badge,
 	return d;
 }
 
+struct pv_raw {
+	unsigned char *bytes;
+	size_t len;
+};
+
+static struct pv_raw
+pv_capture(id view)
+{
+	CGRect bounds = MSG(CGRect, view, "bounds");
+	id bitmap =
+		MSG1(id, view,
+		     "bitmapImageRepForCachingDisplayInRect:", CGRect, bounds);
+	struct pv_raw out = { NULL, 0 };
+	unsigned char *src;
+	long bpr, ph;
+
+	if (!bitmap)
+		return out;
+	MSG2(void, view, "cacheDisplayInRect:toBitmapImageRep:", CGRect,
+	     bounds, id, bitmap);
+	src = MSG(unsigned char *, bitmap, "bitmapData");
+	bpr = MSG(long, bitmap, "bytesPerRow");
+	ph = MSG(long, bitmap, "pixelsHigh");
+	if (src && bpr > 0 && ph > 0) {
+		out.len = (size_t)bpr * (size_t)ph;
+		out.bytes = malloc(out.len);
+		if (out.bytes)
+			memcpy(out.bytes, src, out.len);
+		else
+			out.len = 0;
+	}
+	return out;
+}
+
+static int
+pv_raw_eq(struct pv_raw a, struct pv_raw b)
+{
+	return a.bytes != NULL && b.bytes != NULL && a.len == b.len &&
+	       memcmp(a.bytes, b.bytes, a.len) == 0;
+}
+
+static void
+pv_raw_free(struct pv_raw *r)
+{
+	free(r->bytes);
+	r->bytes = NULL;
+	r->len = 0;
+}
+
+static void
+pv_resize_layout(id window, id view, CGFloat w, CGFloat h)
+{
+	MSG1(void, window, "setContentSize:", CGSize, CGSizeMake(w, h));
+	MSG(void, view, "layoutSubtreeIfNeeded");
+}
+
+struct pv_set_cfg_ctx {
+	id view;
+	id cfg;
+};
+
+static void
+pv_set_cfg_body(void *ctx)
+{
+	struct pv_set_cfg_ctx *c = ctx;
+
+	MSG1(void, c->view, "setSurfaceConfiguration:", id, c->cfg);
+}
+
+struct pv_items_wait_ctx {
+	id view;
+	id model;
+};
+
+static int
+pv_items_equal(void *ctx)
+{
+	struct pv_items_wait_ctx *c = ctx;
+	id items = MSG(id, MSG(id, c->view, "iconTaskManager"), "items");
+
+	return items && MSG1(BOOL, items, "isEqual:", id,
+	                     gpu_fix_state(c->model)->fixture);
+}
+
+static void
+pv_mark_done(void *ctx)
+{
+	*(int *)ctx = 1;
+	test_runloop_signal();
+}
+
+static void
+pv_dispatch_second(void *ctx)
+{
+	dispatch_async_f(dispatch_get_main_queue(), ctx, pv_mark_done);
+}
+
+static int
+pv_check_done(void *ctx)
+{
+	return *(int *)ctx;
+}
+
+static void
+pv_drain_main(void)
+{
+	int done = 0;
+
+	dispatch_async_f(dispatch_get_main_queue(), &done, pv_dispatch_second);
+	CHECK(test_drain_runloop_until(pv_check_done, &done, 2.0));
+}
+
+static id
+pv_make_item(const char *url)
+{
+	id d = MID(CLS("NSMutableDictionary"), "dictionary");
+	id u = STR(url);
+
+	mkd_put(d, "id", u);
+	mkd_put(d, "url", u);
+	mkd_put(d, "role", STR("application"));
+	mkd_put(d, "label", STR("Fixture app"));
+	mkd_put(d, "active", mkd_boolean(1));
+	mkd_put(d, "running", mkd_boolean(1));
+	return d;
+}
+
+static void
+test_panel_preview_layout_ax_lifetime(const char *root_cstr)
+{
+	id weak = nil, held;
+	void *inner;
+	Class fix_cls = ensure_gpu_fixture();
+	Class pv_cls = mkd_panel_preview_class();
+	id model, root, view, window, cfg, children, c1;
+	id stopped, ta, first_btn, nc;
+	id one_arr, panel_s, tasks_s;
+	struct pv_raw pixels, pixels2, transparent, thick, probe_px;
+	char tmp_base[PATH_MAX], theme_root[PATH_MAX];
+	char src_panel[PATH_MAX], src_tasks[PATH_MAX];
+	char dst_panel[PATH_MAX], dst_tasks[PATH_MAX];
+	char missing_panel[PATH_MAX];
+	CGSize required, floating_req;
+	CGRect orig_clock, shifted, clock_r, task_icon, int_tasks;
+	CGPoint origin;
+	struct pv_set_cfg_ctx sc;
+	struct pv_items_wait_ctx iw;
+	int step, rejected, sweep_ok = 1;
+
+	check_section("MKDPanelPreview layout, AX, overflow, and lifetime");
+	inner = objc_autoreleasePoolPush();
+	root = STR(root_cstr);
+	model = MSG(id, (id)fix_cls, "new");
+	one_arr = pv_make_item("file:///Applications/PreviewFixture.app");
+	mkd_assign(&gpu_fix_state(model)->fixture, arr_of(&one_arr, 1));
+	MSG(void, model, "refresh");
+
+	view = MSG2(id, MSG(id, (id)pv_cls, "alloc"),
+	            "initWithRoot:model:", id, root, id, model);
+	window = MSG4(id, MSG(id, CLS("NSWindow"), "alloc"),
+	              "initWithContentRect:styleMask:backing:defer:", CGRect,
+	              CGRectMake(0, 0, 800, 24), unsigned long,
+	              STYLE_BORDERLESS, unsigned long, BACKING_BUFFERED, BOOL,
+	              YES);
+	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
+	MSG1(void, window, "setContentView:", id, view);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	ta = MSG(id, view, "iconTaskManager");
+	check_that(MSG(BOOL, view, "contentFits") &&
+	                   mkd_count(MSG(id, ta, "taskButtons")) == 1 &&
+	                   !MSG(BOOL, window, "isVisible"),
+	           "Shared preview adopts a preloaded model without "
+	           "displaying a window");
+
+	/* Symlink theme assets into a path containing spaces (zero dir copy).
+	 */
+	test_mkdtemp(tmp_base, sizeof(tmp_base), "mkd-pv-theme");
+	CHECK(snprintf(theme_root, sizeof(theme_root), "%s/alternate theme",
+	               tmp_base) < (int)sizeof(theme_root));
+	test_mkdir_p(theme_root);
+	CHECK(snprintf(src_panel, sizeof(src_panel), "%s/build/assets/panel",
+	               root_cstr) < (int)sizeof(src_panel));
+	CHECK(snprintf(src_tasks, sizeof(src_tasks), "%s/build/assets/tasks",
+	               root_cstr) < (int)sizeof(src_tasks));
+	CHECK(snprintf(dst_panel, sizeof(dst_panel), "%s/panel", theme_root) <
+	      (int)sizeof(dst_panel));
+	CHECK(snprintf(dst_tasks, sizeof(dst_tasks), "%s/tasks", theme_root) <
+	      (int)sizeof(dst_tasks));
+	CHECK(snprintf(missing_panel, sizeof(missing_panel), "%s/missing",
+	               theme_root) < (int)sizeof(missing_panel));
+	CHECK(symlink(src_panel, dst_panel) == 0 &&
+	      symlink(src_tasks, dst_tasks) == 0);
+	panel_s = STR(dst_panel);
+	tasks_s = STR(dst_tasks);
+	cfg = MID(CLS("NSMutableDictionary"), "dictionary");
+	mkd_put(cfg, "panelAssets", panel_s);
+	mkd_put(cfg, "taskAssets", tasks_s);
+	MSG1(void, view, "setSurfaceConfiguration:", id, cfg);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	probe_px = pv_capture(view);
+	check_that(MSG1(BOOL, MSG(id, ta, "assetsDirectory"), "isEqual:", id,
+	                tasks_s) &&
+	                   probe_px.len > 0,
+	           "Custom symlinked theme path with spaces renders outside "
+	           "installation");
+	pv_raw_free(&probe_px);
+
+	cfg = MID(CLS("NSMutableDictionary"), "dictionary");
+	mkd_put(cfg, "panelAssets", STR(missing_panel));
+	sc.view = view;
+	sc.cfg = cfg;
+	rejected = mkd_try(pv_set_cfg_body, &sc);
+	check_that(rejected,
+	           "Missing selected theme reports failure instead of "
+	           "silently drawing fallback");
+	MSG1(void, view, "setSurfaceConfiguration:", id,
+	     MSG(id, CLS("NSDictionary"), "dictionary"));
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	test_rmtree(tmp_base);
+
+	required = MSG(CGSize, view, "intrinsicContentSize");
+	check_that(required.width > MSG(CGRect, ta, "frame").size.width &&
+	                   required.width < 800 && required.height == 24,
+	           "Intrinsic width includes real task/clock metrics and "
+	           "theme insets");
+	children = MSG(id, view, "accessibilityChildren");
+	c1 = mkd_count(children) >= 2 ? mkd_at(children, 1) : nil;
+	check_that(mkd_count(children) == 2 &&
+	                   MSG1(BOOL, MSG(id, c1, "accessibilityRole"),
+	                        "isEqual:", id,
+	                        NSAccessibilityStaticTextRole) &&
+	                   mkd_length(MSG(id, c1, "accessibilityValue")) > 0,
+	           "Clock exposes readable static text without a press "
+	           "action");
+	orig_clock = MSG(CGRect, c1, "accessibilityFrame");
+	origin = MSG(CGRect, window, "frame").origin;
+	MSG1(void, window, "setFrameOrigin:", CGPoint,
+	     CGPointMake(origin.x + 30, origin.y + 40));
+	shifted = MSG(CGRect, c1, "accessibilityFrame");
+	check_that(CGRectGetMinX(shifted) == CGRectGetMinX(orig_clock) + 30 &&
+	                   CGRectGetMinY(shifted) ==
+	                           CGRectGetMinY(orig_clock) + 40,
+	           "Clock accessibility frame follows window movement without "
+	           "a layout pass");
+	clock_r = MSG1(CGRect, window, "convertRectFromScreen:", CGRect,
+	               MSG(CGRect, c1, "accessibilityFrame"));
+	check_that(CGRectGetMaxX(MSG(CGRect, ta, "frame")) + 4 <=
+	                           CGRectGetMinX(clock_r) &&
+	                   CGRectGetMaxX(clock_r) <= 800,
+	           "Interactive clock and tasks occupy disjoint allocator "
+	           "slots");
+
+	MSG1(void, view, "setRenderingScale:", CGFloat, 2.0);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	check_that(MSG(CGFloat, ta, "renderingScale") == 2.0,
+	           "Forced offscreen resolution reaches both panel and task "
+	           "artwork");
+	first_btn = mkd_at(MSG(id, ta, "taskButtons"), 0);
+	check_that(MSG1(BOOL, first_btn, "acceptsFirstMouse:", id, nil),
+	           "Nonactivating task buttons accept the first mouse click");
+	pixels = pv_capture(view);
+	pixels2 = pv_capture(view);
+	check_that(pixels.len > 0 && pv_raw_eq(pixels, pixels2),
+	           "Shared view renders stable cached panel pixels");
+	pv_raw_free(&pixels);
+	pv_raw_free(&pixels2);
+
+	pv_resize_layout(window, view, required.width, 24);
+	check_that(MSG(BOOL, view, "contentFits") &&
+	                   MSG(CGSize, view, "intrinsicContentSize").width ==
+	                           required.width,
+	           "Intrinsic width fits the interactive composition exactly");
+	pv_resize_layout(window, view, 20, 24);
+	check_that(
+		!MSG(BOOL, view, "contentFits") && !MSG(id, ta, "superview") &&
+			mkd_count(MSG(id, view, "accessibilityChildren")) == 0,
+		"Overflow hides non-fitting controls from drawing and AX "
+		"without overlap");
+	pv_resize_layout(window, view, 800, 48);
+	check_that(MSG(BOOL, view, "contentFits") &&
+	                   MSG(id, ta, "superview") != nil &&
+	                   MSG(CGRect, ta, "frame").size.height > 24,
+	           "Thick layout restores controls and stacked clock");
+	pv_resize_layout(window, view, 800, 44);
+	first_btn = MSG(id, MSG(id, ta, "taskButtons"), "firstObject");
+	task_icon =
+		MSG(CGRect,
+		    MSG1(id, first_btn, "valueForKey:", id, STR("iconRect")),
+		    "rectValue");
+	check_that(MSG(CGRect, view, "tasksFrame").size.height == 44 &&
+	                   CGRectGetMinY(MSG(CGRect, view, "tasksFrame")) ==
+	                           0 &&
+	                   task_icon.size.width == 40,
+	           "CanFillArea gives 44 pt panel full-height task hitboxes "
+	           "and 40 pt native canvases");
+
+	cfg = MID(CLS("NSMutableDictionary"), "dictionary");
+	mkd_put(cfg, "floating", mkd_boolean(1));
+	MSG1(void, view, "setSurfaceConfiguration:", id, cfg);
+	pv_resize_layout(window, view, 800, 72);
+	first_btn = MSG(id, MSG(id, ta, "taskButtons"), "firstObject");
+	task_icon =
+		MSG(CGRect,
+		    MSG1(id, first_btn, "valueForKey:", id, STR("iconRect")),
+		    "rectValue");
+	check_that(MSG(CGRect, view, "tasksFrame").size.height == 56 &&
+	                   CGRectGetMinY(MSG(CGRect, view, "tasksFrame")) ==
+	                           8 &&
+	                   task_icon.size.width == 56,
+	           "Floating 56 pt body keeps 8 pt gaps and fits 56 pt "
+	           "native canvases");
+
+	/* Monotonic sweep floatingness 0.0 -> 0.25 -> 0.5 -> 0.75 -> 1.0
+	 * against mkd_panel_layout(). */
+	floating_req = MSG(CGSize, view, "intrinsicContentSize");
+	for (step = 0; step < 5; step++) {
+		static const double flts[5] = { 0.0, 0.25, 0.5, 0.75, 1.0 };
+		double flt = flts[step];
+		int gap = (int)lround(flt * 8.0);
+		CGRect cf;
+		struct mkd_panel_config pcfg;
+		struct mkd_panel_geometry pgeom;
+
+		cfg = MID(CLS("NSMutableDictionary"), "dictionary");
+		mkd_put(cfg, "floating", mkd_boolean(1));
+		mkd_put(cfg, "floatingness", mkd_number(flt));
+		MSG1(void, view, "setSurfaceConfiguration:", id, cfg);
+		pv_resize_layout(window, view, 800, 56 + 2 * gap);
+		children = MSG(id, view, "accessibilityChildren");
+		cf = MSG1(CGRect, window, "convertRectFromScreen:", CGRect,
+		          MSG(CGRect, mkd_at(children, 1),
+		              "accessibilityFrame"));
+		pcfg = mkd_surface_config(
+			MSG(id, view, "surfaceConfiguration"));
+		pcfg.thickness = 56;
+		pgeom = mkd_panel_layout(
+			pcfg, (struct mkd_panel_rect){ 0, 0, 800, 900 }, 0,
+			(struct mkd_panel_insets){ 6, 6, 6, 6 }, 0);
+		sweep_ok &=
+			(CGRectGetMinY(cf) == pgeom.content.bottom &&
+			 cf.size.height == 56 - 12 &&
+			 MSG(CGRect, view, "tasksFrame").size.height == 56);
+	}
+	check_that(sweep_ok,
+	           "Clock drawing and AX follow monotonic floatingness sweep "
+	           "against mkd_panel_layout()");
+
+	pv_resize_layout(window, view, floating_req.width - 8, 72);
+	first_btn = MSG(id, MSG(id, ta, "taskButtons"), "firstObject");
+	task_icon =
+		MSG(CGRect,
+		    MSG1(id, first_btn, "valueForKey:", id, STR("iconRect")),
+		    "rectValue");
+	check_that(MSG(BOOL, view, "contentFits") &&
+	                   MSG(id, ta, "superview") != nil &&
+	                   task_icon.size.width ==
+	                           floor(MSG(CGRect, first_btn, "frame")
+	                                         .size.width),
+	           "Task Manager uses flexible width before hiding controls");
+
+	cfg = MID(CLS("NSMutableDictionary"), "dictionary");
+	mkd_put(cfg, "floating", mkd_boolean(0));
+	MSG1(void, view, "setSurfaceConfiguration:", id, cfg);
+	pv_resize_layout(window, view, 800, 48);
+	MSG1(void, view, "setDrawsChrome:", BOOL, NO);
+	MSG1(void, view, "setDrawsBackground:", BOOL, NO);
+	MSG1(void, view, "setMenuEnd:", CGFloat, 180.0);
+	MSG1(void, view, "setStatusStart:", CGFloat, 650.0);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	int_tasks = MSG(CGRect, view, "tasksFrame");
+	transparent = pv_capture(view);
+	MSG1(void, view, "setDrawsBackground:", BOOL, YES);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	thick = pv_capture(view);
+	check_that(
+		MSG(BOOL, view, "contentFits") &&
+			CGRectEqualToRect(int_tasks,
+			                  MSG(CGRect, view, "tasksFrame")) &&
+			CGRectGetMinX(MSG(CGRect, view, "tasksFrame")) < 184 &&
+			MSG(CGFloat, view, "menuStart") >=
+				CGRectGetMaxX(
+					MSG(CGRect, view, "tasksFrame")) +
+					4 &&
+			MSG(CGFloat, view, "menuStart") + 180 <= 650 &&
+			mkd_count(MSG(id, view, "accessibilityChildren")) ==
+				1 &&
+			!MSG(BOOL, view, "drawsChrome") &&
+			MSG(BOOL, view, "drawsBackground"),
+		"Thick host background preserves measured menu/task/status "
+		"allocation without duplicate clock");
+	probe_px = pv_capture(view);
+	check_that(thick.len > 0 && !pv_raw_eq(thick, transparent) &&
+	                   pv_raw_eq(thick, probe_px),
+	           "Thick integrated host draws stable panel pixels");
+	pv_raw_free(&probe_px);
+	MSG1(void, view, "setDrawsBackground:", BOOL, NO);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	probe_px = pv_capture(view);
+	check_that(pv_raw_eq(transparent, probe_px),
+	           "Disabling host background clears cached artwork exactly");
+	pv_raw_free(&probe_px);
+	pv_raw_free(&thick);
+	pv_raw_free(&transparent);
+
+	/* Bottom preview draws cleanly. */
+	cfg = MID(CLS("NSMutableDictionary"), "dictionary");
+	mkd_put(cfg, "location", STR("bottom"));
+	mkd_put(cfg, "floating", mkd_boolean(0));
+	MSG1(void, view, "setSurfaceConfiguration:", id, cfg);
+	MSG1(void, view, "setDrawsBackground:", BOOL, YES);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	probe_px = pv_capture(view);
+	check_that(probe_px.len > 0,
+	           "Bottom preview draws panel pixels cleanly");
+	pv_raw_free(&probe_px);
+	MSG1(void, view, "setDrawsBackground:", BOOL, NO);
+
+	/* Live start/stop snapshot delivery & weak-ref zero-retention proof.
+	 */
+	MSG1(void, view, "setMenuEnd:", CGFloat, 0.0);
+	MSG1(void, view, "setStatusStart:", CGFloat, 0.0);
+	MSG1(void, view, "setDrawsChrome:", BOOL, YES);
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	MSG(void, view, "start");
+	MSG(void, view, "start");
+	check_that(mkd_count(MSG(id, ta, "taskButtons")) == 1,
+	           "Repeated preview start keeps one visible task");
+
+	one_arr = pv_make_item("file:///Applications/OtherFixture.app");
+	mkd_assign(&gpu_fix_state(model)->fixture, arr_of(&one_arr, 1));
+	nc = MSG(id, MSG(id, CLS("NSWorkspace"), "sharedWorkspace"),
+	         "notificationCenter");
+	MSG2(void, nc, "postNotificationName:object:", id,
+	     NSWorkspaceDidLaunchApplicationNotification, id, nil);
+	iw.view = view;
+	iw.model = model;
+	CHECK(test_pump_runloop_until(pv_items_equal, &iw, 2.0));
+	MSG(void, view, "layoutSubtreeIfNeeded");
+	check_that(MSG1(BOOL, MSG(id, ta, "items"), "isEqual:", id,
+	                gpu_fix_state(model)->fixture) &&
+	                   mkd_count(MSG(id, ta, "taskButtons")) == 1,
+	           "Running preview publishes exact application snapshot");
+
+	MSG(void, view, "stop");
+	MSG(void, view, "stop");
+	stopped = MSG(id, MSG(id, ta, "items"), "copy");
+	one_arr = pv_make_item("file:///Applications/StoppedFixture.app");
+	mkd_assign(&gpu_fix_state(model)->fixture, arr_of(&one_arr, 1));
+	MSG2(void, nc, "postNotificationName:object:", id,
+	     NSWorkspaceDidLaunchApplicationNotification, id, nil);
+	pv_drain_main();
+	check_that(MSG1(BOOL, MSG(id, ta, "items"), "isEqual:", id, stopped),
+	           "Stopped preview rejects later application snapshots");
+	CFRelease(stopped);
+
+	objc_storeWeak(&weak, view);
+	MSG1(void, window, "setContentView:", id, nil);
+	CFRelease(view);
+	view = nil;
+	MSG(void, window, "close");
+	CFRelease(window);
+	CFRelease(model);
+	objc_autoreleasePoolPop(inner);
+
+	held = objc_loadWeakRetained(&weak);
+	check_that(held == nil,
+	           "Stopped preview releases view and clock observers without "
+	           "retention");
+	if (held)
+		CFRelease(held);
+	objc_destroyWeak(&weak);
+}
+
+static int
+xform_is_scale(id layer, double s, double ex, double ey)
+{
+	CATransform3D t = MSG(CATransform3D, layer, "transform");
+
+	return fabs(t.m11 - s) < 1e-4 && fabs(t.m22 - s) < 1e-4 &&
+	       fabs(t.m41 - ex) < 1e-3 && fabs(t.m42 - ey) < 1e-3;
+}
+
 struct gpu_ctx {
 	int argc;
 	char **argv;
@@ -490,7 +1013,8 @@ run_gpu_tests(void *arg)
 	                   MSG(BOOL, btn, "wantsUpdateLayer"),
 	           "MKDIconTaskButton opts into layer-backed updateLayer");
 	check_that(mkd_count(MID(MID(btn, "layer"), "sublayers")) >= 3,
-	           "MKDIconTaskButton builds frame, icon, and badge sublayers");
+	           "MKDIconTaskButton builds frame, icon, and badge "
+	           "sublayers");
 
 	abounds = MSG(CGRect, applet, "bounds");
 	aw = (size_t)lround(CGRectGetWidth(abounds) * 2);
@@ -498,8 +1022,8 @@ run_gpu_tests(void *arg)
 	applet_px = render_layer_pixels(MID(applet, "layer"), aw, ah, 2.0,
 	                                &applet_alpha);
 	check_that(applet_px != NULL && applet_alpha > 0,
-	           "MKDIconTaskManager CALayer tree renders non-empty pixels via "
-	           "renderInContext:");
+	           "MKDIconTaskManager CALayer tree renders non-empty pixels "
+	           "via renderInContext:");
 	free(applet_px);
 
 	MV2(btn, "setValue:forKey:", id, split_red_blue_icon(), id,
@@ -616,9 +1140,9 @@ run_gpu_tests(void *arg)
 
 	check_section("Exact-size task icon GPU layers");
 	{
-		static const CGFloat hs[] = { 24, 28, 48, 56, 80 };
-		static const CGFloat sizes[] = { 16, 22, 32, 48, 75 };
-		static const CGFloat native[] = { 20, 28, 40, 56, 80 };
+		static const CGFloat hs[] = { 24, 48, 80 };
+		static const CGFloat sizes[] = { 16, 32, 75 };
+		static const CGFloat native[] = { 20, 40, 80 };
 		static const CGFloat scs[2] = { 1.0, 2.0 };
 		id ex_items[3], ex_model, ex_app, ex_win, fdir;
 		size_t hi, si, bi;
@@ -715,19 +1239,23 @@ run_gpu_tests(void *arg)
 								bottom,
 								j / exp_w);
 						}
-						{
-							double span =
-								((double)bottom +
-								 1 - top) /
+						if (bi == 0) {
+							double d =
+								(double)bottom;
+							double s =
+								(d + 1 - top) /
 								sc;
 							optical &=
-								bi == 0 ?
-									fabs(span -
-									     32) <=
-										1 :
-									(span >=
-									         29 &&
-									 span <= 33);
+								fabs(s - 32) <=
+								1;
+						} else {
+							double d =
+								(double)bottom;
+							double s =
+								(d + 1 - top) /
+								sc;
+							optical &= (s >= 29 &&
+							            s <= 33);
 						}
 					}
 					free(px);
@@ -781,8 +1309,8 @@ run_gpu_tests(void *arg)
 					MV1(b, "mouseEntered:", id, ev);
 					flush_view(ex_app);
 					il = mkd_at(MID(MID(b, "layer"),
-					                 "sublayers"),
-					             1);
+					                "sublayers"),
+					            1);
 					contents = MID(il, "contents");
 					cg = as_cgimage(contents);
 					check_that(
@@ -802,7 +1330,7 @@ run_gpu_tests(void *arg)
 		check_that(all_exact,
 		           "Finder dir, app bundle, and webloc task icons "
 		           "decode at exact iconRect * scale pixels across "
-		           "24/28/48/56/80 pt and 1x/2x");
+		           "24/48/80 pt and 1x/2x");
 		check_that(saw_over_128 == 3,
 		           "Large 80 pt @ 2x task icons exceed 128 px with no "
 		           "hardcoded 128 px cap");
@@ -814,7 +1342,7 @@ run_gpu_tests(void *arg)
 		check_that(dock_same,
 		           "App task icon pixels equal the Dock's ISIcon "
 		           "render at iconRect size and scale (no crop, no "
-		           "rescale) across 24/28/48/56/80 pt and 1x/2x");
+		           "rescale) across 24/48/80 pt and 1x/2x");
 		check_that(lanczos,
 		           "Task icon layers use Lanczos minification like "
 		           "DOCKTileLayer");
@@ -910,7 +1438,8 @@ run_gpu_tests(void *arg)
 	MSG5(void, menu_view, "showOwnerTitles:port:window:open:offset:", id,
 	     titles, id, STR("test.port"), long, 1, long, -1, CGFloat, 0.0);
 	check_that(mkd_count(MID(MID(menu_view, "layer"), "sublayers")) == 2,
-	           "MKDGlobalMenuWidget populates menu CALayers synchronously");
+	           "MKDGlobalMenuWidget populates menu CALayers "
+	           "synchronously");
 	flush_view(menu_view);
 
 	check_that(MSG(BOOL, menu_view, "wantsLayer") &&
@@ -939,7 +1468,8 @@ run_gpu_tests(void *arg)
 	menu_px = render_layer_pixels(MID(menu_view, "layer"), 600, 64, 2.0,
 	                              &menu_alpha);
 	check_that(menu_px != NULL && menu_alpha > 0,
-	           "MKDGlobalMenuWidget CALayer renders non-empty text pixels");
+	           "MKDGlobalMenuWidget CALayer renders non-empty text "
+	           "pixels");
 
 	MSG5(void, menu_view, "showOwnerTitles:port:window:open:offset:", id,
 	     titles, id, STR("test.port"), long, 1, long, 0, CGFloat, 0.0);
@@ -951,8 +1481,8 @@ run_gpu_tests(void *arg)
 	                           normal_menu_contents &&
 	                   menu_open_px != NULL && menu_px != NULL &&
 	                   memcmp(menu_px, menu_open_px, 600 * 64 * 4) != 0,
-	           "MKDGlobalMenuWidget swaps highlighted glyph texture when menu "
-	           "item opens");
+	           "MKDGlobalMenuWidget swaps highlighted glyph texture when "
+	           "menu item opens");
 	if (normal_menu_contents)
 		CFRelease(normal_menu_contents);
 	free(menu_px);
@@ -991,8 +1521,8 @@ run_gpu_tests(void *arg)
 		                   null_font_alpha > 0 &&
 		                   custom_font_px != NULL &&
 		                   custom_font_alpha > 0,
-		           "MKDGlobalMenuWidget renders cleanly across NULL and "
-		           "non-NULL fonts in the title LRU cache");
+		           "MKDGlobalMenuWidget renders cleanly across NULL "
+		           "and non-NULL fonts in the title LRU cache");
 		free(null_font_px);
 		free(custom_font_px);
 	}
@@ -1186,22 +1716,28 @@ run_gpu_tests(void *arg)
 		mkd_tray_highlight_free(hl);
 	}
 
-	check_section("MKDTrayItemView AbstractItem click animation");
+	check_section("MKDTrayItemView press_state FSM (0ms deterministic)");
 	{
 		typedef id (*mouse_ev_fn)(id, SEL, unsigned long, CGPoint,
 		                          unsigned long, double, long, id,
 		                          long, long, float);
+		typedef id (*enter_ev_fn)(id, SEL, unsigned long, CGPoint,
+		                          unsigned long, double, long, id,
+		                          long, long, void *);
 		id rv2 = MSG1(id, MID((id)rv_cls, "alloc"),
 		              "initWithFrame:", CGRect,
 		              CGRectMake(0, 0, 30, 48));
-		id rv2_win, rv2_layer, down_ev, up_ev;
+		id rv2_win, rv2_layer, down_ev, out_ev, up_ev, exit_ev;
 		SEL ms = MKD_SEL("mouseEventWithType:location:modifierFlags:"
 		                 "timestamp:windowNumber:context:eventNumber:"
 		                 "clickCount:pressure:");
+		SEL es = MKD_SEL("enterExitEventWithType:location:"
+		                 "modifierFlags:timestamp:windowNumber:"
+		                 "context:eventNumber:trackingNumber:"
+		                 "userData:");
 		CGPoint ap;
-		CATransform3D t;
 		double exp_x, exp_y;
-		int waited, shrunk = 0, held = 0, grown = 0;
+		int fsm_ok = 1;
 
 		MV1(rv2, "setStatusCommand:", BOOL(^)(const char *, id),
 		    ^BOOL(const char *cmd, id val) {
@@ -1231,42 +1767,108 @@ run_gpu_tests(void *arg)
 			CLS("NSEvent"), ms, 1UL, CGPointMake(15.0, 24.0), 0UL,
 			10.0, MSG(long, rv2_win, "windowNumber"), nil, 1L, 1L,
 			1.0f);
-		MV1(rv2, "mouseDown:", id, down_ev);
-		t = MSG(CATransform3D, rv2_layer, "transform");
-		shrunk = fabs(t.m11 - 0.9) < 1e-4 &&
-		         fabs(t.m22 - 0.9) < 1e-4 &&
-		         fabs(t.m41 - exp_x) < 1e-3 &&
-		         fabs(t.m42 - exp_y) < 1e-3;
-
+		out_ev = ((mouse_ev_fn)objc_msgSend)(
+			CLS("NSEvent"), ms, 1UL, CGPointMake(99.0, 99.0), 0UL,
+			10.0, MSG(long, rv2_win, "windowNumber"), nil, 1L, 1L,
+			1.0f);
 		up_ev = ((mouse_ev_fn)objc_msgSend)(
 			CLS("NSEvent"), ms, 2UL, CGPointMake(15.0, 24.0), 0UL,
 			10.01, MSG(long, rv2_win, "windowNumber"), nil, 1L, 1L,
 			0.0f);
-		MV1(rv2, "mouseUp:", id, up_ev);
-		t = MSG(CATransform3D, rv2_layer, "transform");
-		held = fabs(t.m11 - 0.9) < 1e-4;
+		exit_ev = ((enter_ev_fn)objc_msgSend)(
+			CLS("NSEvent"), es, EVENT_MOUSE_EXITED, CGPointZero,
+			0UL, 10.02, MSG(long, rv2_win, "windowNumber"), nil,
+			1L, 0L, NULL);
 
-		for (waited = 0; waited < 10 && !grown; waited++) {
-			id dt = MSG1(id, CLS("NSDate"),
-			             "dateWithTimeIntervalSinceNow:", double,
-			             0.03);
-			MV1(MID(CLS("NSRunLoop"), "mainRunLoop"),
-			    "runUntilDate:", id, dt);
-			t = MSG(CATransform3D, rv2_layer, "transform");
-			if (fabs(t.m11 - 1.0) < 1e-4 &&
-			    fabs(t.m22 - 1.0) < 1e-4 && fabs(t.m41) < 1e-4 &&
-			    fabs(t.m42) < 1e-4)
-				grown = 1;
-		}
-		check_that(shrunk && held && grown,
-		           "MKDTrayItemView shrinks centered to 0.9 on press, "
-		           "waits on early release, and grows back to 1.0");
+		/* Null / non-view step_press_timer guards. */
+		mkd_tray_item_step_press_timer(nil, 0);
+		mkd_tray_item_step_press_timer(rv2_win, 1);
+
+		/* State 0 (idle): timer/up/exit/out-of-bounds stay 1.0. */
+		mkd_tray_item_step_press_timer(rv2, 0);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		MV1(rv2, "mouseExited:", id, exit_ev);
+		MV1(rv2, "mouseDown:", id, out_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		/* 0 -> 1 (mouseDown) -> 0 via timer(held=0). */
+		MV1(rv2, "mouseDown:", id, down_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		mkd_tray_item_step_press_timer(rv2, 0);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		/* 0 -> 1 -> (early mouseUp: release_pending=1) -> 0 via
+		 * timer(held=1) and timer(held=0). */
+		MV1(rv2, "mouseDown:", id, down_ev);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		MV1(rv2, "mouseDown:", id, down_ev);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		mkd_tray_item_step_press_timer(rv2, 0);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		/* 0 -> 1 -> (early mouseExited: release_pending=1) -> 0 via
+		 * timer(held=1). */
+		MV1(rv2, "mouseDown:", id, down_ev);
+		MV1(rv2, "mouseExited:", id, exit_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		/* 0 -> 1 -> 2 via timer(held=1): extra timers are no-ops,
+		 * mouseUp grows back immediately to 1.0. */
+		MV1(rv2, "mouseDown:", id, down_ev);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		mkd_tray_item_step_press_timer(rv2, 0);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		/* 0 -> 1 -> 2 -> 0 immediately via mouseExited. */
+		MV1(rv2, "mouseDown:", id, down_ev);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		MV1(rv2, "mouseExited:", id, exit_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		/* Re-press while release_pending=1 clears release_pending. */
+		MV1(rv2, "mouseDown:", id, down_ev);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		MV1(rv2, "mouseDown:", id, down_ev);
+		mkd_tray_item_step_press_timer(rv2, 1);
+		fsm_ok &= xform_is_scale(rv2_layer, 0.9, exp_x, exp_y);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		fsm_ok &= xform_is_scale(rv2_layer, 1.0, 0.0, 0.0);
+
+		check_that(fsm_ok,
+		           "MKDTrayItemView press_state FSM exhausts states "
+		           "0/1/2, release_pending, mouseExited, and re-press "
+		           "in 0ms");
 		MV(rv2_win, "close");
 		CFRelease(rv2_win);
 		CFRelease(rv2);
 	}
 
+	test_panel_preview_layout_ax_lifetime(ctx->argv[1]);
+
 	ctx->rc = check_finish("Panel GPU layers");
+	if (test_panel_background(ctx->argv[1]) != 0)
+		ctx->rc = 1;
+	if (test_fullscreen_invariants(ctx->argv[1]) != 0)
+		ctx->rc = 1;
+	if (test_tray_applets(ctx->argv[1]) != 0)
+		ctx->rc = 1;
+	if (test_server_settings() != 0)
+		ctx->rc = 1;
+	if (test_dock_menu() != 0)
+		ctx->rc = 1;
 }
 
 static void

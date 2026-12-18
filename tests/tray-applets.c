@@ -1,6 +1,7 @@
 #define TEST_FOUNDATION
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <dirent.h>
 #include <math.h>
 #include <objc/message.h>
@@ -67,7 +68,7 @@ static void
 test_cells(void)
 {
 	TrayCell *cell;
-	CGColorRef white, black;
+	CGColorRef white, white2, black;
 
 	CHECK(tray_applets_known("battery") && tray_applets_known("sound"));
 	CHECK(tray_applets_known("nowplaying") && tray_applets_known("wifi"));
@@ -78,46 +79,103 @@ test_cells(void)
 	      !tray_applets_active("keyboard") &&
 	      !tray_applets_active("clock"));
 	white = CGColorCreateSRGB(1, 1, 1, 1);
+	white2 = CGColorCreateSRGB(1, 1, 1, 1);
 	black = CGColorCreateSRGB(0, 0, 0, 1);
 	CHECK((cell = tray_cell_new()) && !strcmp(tray_cell_icon(cell), ""));
 	CHECK(!drew(tray_cell_draw(cell, "battery", NULL, NULL, 30, 48, 2, 0,
 	                           white)));
+	/* Baseline draw and clean-hit invariants (NULL == "", color value
+	 * equality). */
 	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", NULL,
 	                          30, 48, 2, 0, white)));
 	CHECK(!strcmp(tray_cell_icon(cell), "network-wireless-off"));
 	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
 	                           30, 48, 2, 0, white)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           30, 48, 2, 0, white2)));
+
+	/* Exhaustive single-field dirty predicate proof across all 7 key
+	 * fields: icon, label, width, height, scale, hover, color. */
+	/* 1. icon */
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-bluetooth", "", 30,
+	                          48, 2, 0, white)));
+	CHECK(!strcmp(tray_cell_icon(cell), "network-bluetooth"));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-bluetooth", "", 30,
+	                           48, 2, 0, white)));
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, white)));
+	/* 2. label */
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "x",
+	                          30, 48, 2, 0, white)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "x",
+	                           30, 48, 2, 0, white)));
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, white)));
+	/* 3. width */
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 36,
+	                          48, 2, 0, white)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           36, 48, 2, 0, white)));
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, white)));
+	/* 4. height */
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          56, 2, 0, white)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           30, 56, 2, 0, white)));
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, white)));
+	/* 5. scale */
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 1, 0, white)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           30, 48, 1, 0, white)));
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, white)));
+	/* 6. hovered */
 	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
 	                          48, 2, 1, white)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           30, 48, 2, 1, white)));
 	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
-	                          48, 2, 1, black)));
+	                          48, 2, 0, white)));
+	/* 7. color (value change and NULL) */
 	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
-	                          56, 2, 1, black)));
-	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "x",
-	                          30, 56, 2, 1, black)));
-	CHECK(drew(tray_cell_draw(cell, "wifi", "network-bluetooth", "x", 30,
-	                          56, 2, 1, black)));
-	CHECK(!strcmp(tray_cell_icon(cell), "network-bluetooth"));
+	                          48, 2, 0, black)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           30, 48, 2, 0, black)));
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, NULL)));
+	CHECK(!drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "",
+	                           30, 48, 2, 0, NULL)));
+
 	CHECK(tray_applets_known("keyboard"));
 	CHECK(drew(tray_cell_draw(cell, "keyboard", "", "en", 30, 56, 2, 1,
 	                          black)));
 	CHECK(!strcmp(tray_cell_icon(cell), "en"));
 	CHECK(!drew(tray_cell_draw(cell, "keyboard", "", "", 30, 56, 2, 1,
 	                           black)));
+	mkd_tray_applets_trim_caches();
+	CHECK(drew(tray_cell_draw(cell, "wifi", "network-wireless-off", "", 30,
+	                          48, 2, 0, white)));
 	tray_cell_free(cell);
 	CGColorRelease(white);
+	CGColorRelease(white2);
 	CGColorRelease(black);
 }
 
 static void
 test_battery_and_art(const char *art_root)
 {
-	char icon[32], label[16];
+	char icon[32], label[16], path[PATH_MAX];
+	const char *reps[3];
 	CGImageRef plain, active, cell;
 	CGColorRef color;
 	DIR *directory;
 	struct dirent *entry;
-	unsigned loaded = 0;
+	struct stat st;
+	unsigned assets = 0;
+	size_t i;
 
 	tray_battery_read(icon, sizeof(icon), label, sizeof(label));
 	CHECK(!strncmp(icon, "battery-", 8));
@@ -126,17 +184,40 @@ test_battery_and_art(const char *art_root)
 	CHECK(plain && CGImageGetWidth(plain) == 44);
 	CHECK(active && active != plain && tray_art(icon, 1, 1) == active);
 	CHECK(!tray_art("no-such-icon", 1, 0));
+	/* Verify existence of all tray assets (22.png + 44.png). */
 	directory = opendir(art_root);
 	CHECK(directory);
 	while ((entry = readdir(directory))) {
-		if (entry->d_name[0] == '.' || !tray_art(entry->d_name, 1, 0))
+		if (entry->d_name[0] == '.')
 			continue;
-		CHECK(tray_art(entry->d_name, 0, 0) &&
-		      tray_art(entry->d_name, 1, 1));
-		loaded++;
+		CHECK(snprintf(path, sizeof(path), "%s/%s", art_root,
+		               entry->d_name) < (int)sizeof(path));
+		if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode))
+			continue;
+		CHECK(snprintf(path, sizeof(path), "%s/%s/22.png", art_root,
+		               entry->d_name) < (int)sizeof(path) &&
+		      stat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+		      st.st_size > 0);
+		CHECK(snprintf(path, sizeof(path), "%s/%s/44.png", art_root,
+		               entry->d_name) < (int)sizeof(path) &&
+		      stat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+		      st.st_size > 0);
+		assets++;
 	}
 	closedir(directory);
-	CHECK(loaded > 0 && tray_art(icon, 1, 0) == plain);
+	/* Full 3-variant decode/highlight on 3 representative icons. */
+	reps[0] = icon;
+	reps[1] = "network-wireless-off";
+	reps[2] = "audio-volume-high";
+	for (i = 0; i < TEST_LEN(reps); i++) {
+		CGImageRef p2 = tray_art(reps[i], 1, 0);
+		CGImageRef p1 = tray_art(reps[i], 0, 0);
+		CGImageRef hi = tray_art(reps[i], 1, 1);
+
+		CHECK(p2 && p1 && hi && hi != p2 &&
+		      tray_art(reps[i], 1, 1) == hi);
+	}
+	CHECK(assets > 0 && tray_art(icon, 1, 0) == plain);
 	cell = tray_art_create_cell(30, 48, 2, plain, "", NULL);
 	CHECK(cell && CGImageGetWidth(cell) == 60 &&
 	      CGImageGetHeight(cell) == 96);
@@ -256,6 +337,7 @@ applet_changed(const char *icon, const char *label, void *context)
 		cb_repeats++;
 	cb_reports++;
 	cb_last = icon;
+	test_runloop_signal();
 }
 
 static int
@@ -266,56 +348,148 @@ has_report(void *ctx)
 }
 
 static void
+mark_drained(void *ctx)
+{
+	*(int *)ctx = 1;
+	test_runloop_signal();
+}
+
+static int
+is_drained(void *ctx)
+{
+	return *(int *)ctx;
+}
+
+static void
+drain_main_fence(void)
+{
+	int done = 0;
+
+	dispatch_async_f(dispatch_get_main_queue(), &done, mark_drained);
+	CHECK(test_drain_runloop_until(is_drained, &done, 1.0));
+}
+
+static int
+sound_rank(const char *icon)
+{
+	if (!strcmp(icon, "audio-volume-muted"))
+		return 0;
+	if (!strcmp(icon, "audio-volume-low"))
+		return 1;
+	if (!strcmp(icon, "audio-volume-medium"))
+		return 2;
+	if (!strcmp(icon, "audio-volume-high"))
+		return 3;
+	return -1;
+}
+
+static void
 test_sound_and_playing(void)
 {
-	int seen;
+	static const double edge_nonfinite[] = { NAN, INFINITY, -INFINITY,
+	                                         -0.0, 0.0 };
+	int seen, step, prev_rank = -1;
+	size_t i;
 
-	CHECK(!strcmp(tray_sound_icon(1, 1), "audio-volume-muted"));
-	CHECK(!strcmp(tray_sound_icon(0, 0.004), "audio-volume-muted"));
-	CHECK(!strcmp(tray_sound_icon(0, 0.25), "audio-volume-low"));
-	CHECK(!strcmp(tray_sound_icon(0, 0.26), "audio-volume-medium"));
-	CHECK(!strcmp(tray_sound_icon(0, 0.75), "audio-volume-medium"));
-	CHECK(!strcmp(tray_sound_icon(0, 0.76), "audio-volume-high"));
+	/* Exhaustive tray_sound_icon sweep across [-0.1, 1.1] with
+	 * monotonicity and mute-dominance invariants. */
+	for (step = -100; step <= 1100; step++) {
+		double v = step / 1000.0;
+		const char *unmuted = tray_sound_icon(0, v);
+		const char *muted = tray_sound_icon(1, v);
+		long pct = v > 0.0 ? lround(v * 100.0) : 0;
+		int rank = sound_rank(unmuted);
+		int exp_rank = pct <= 0  ? 0 :
+		               pct <= 25 ? 1 :
+		               pct <= 75 ? 2 :
+		                           3;
+
+		CHECK(!strcmp(muted, "audio-volume-muted"));
+		CHECK(rank == exp_rank && rank >= prev_rank);
+		prev_rank = rank;
+	}
+	for (i = 0; i < TEST_LEN(edge_nonfinite); i++) {
+		CHECK(!strcmp(tray_sound_icon(0, edge_nonfinite[i]),
+		              "audio-volume-muted"));
+		CHECK(!strcmp(tray_sound_icon(1, edge_nonfinite[i]),
+		              "audio-volume-muted"));
+	}
+	/* Exact lround rounding boundaries (0.005, 0.255, 0.755). */
+	CHECK(!strcmp(tray_sound_icon(0, nextafter(0.005, 0.0)),
+	              "audio-volume-muted"));
+	CHECK(!strcmp(tray_sound_icon(0, 0.005), "audio-volume-low"));
+	CHECK(!strcmp(tray_sound_icon(0, nextafter(0.255, 0.0)),
+	              "audio-volume-low"));
+	CHECK(!strcmp(tray_sound_icon(0, 0.255), "audio-volume-medium"));
+	CHECK(!strcmp(tray_sound_icon(0, nextafter(0.755, 0.0)),
+	              "audio-volume-medium"));
+	CHECK(!strcmp(tray_sound_icon(0, 0.755), "audio-volume-high"));
 	CHECK(!strcmp(tray_playing_icon(1), "media-playback-playing"));
+	CHECK(!strcmp(tray_playing_icon(2), "media-playback-playing"));
+	CHECK(!strcmp(tray_playing_icon(-1), "media-playback-playing"));
 	CHECK(!strcmp(tray_playing_icon(0), "media-playback-paused"));
 
+	/* Deterministic callback & stop-suppression fences (zero sleeps). */
 	cb_reports = cb_repeats = 0;
 	cb_last = NULL;
 	tray_sound_start(applet_changed, NULL);
 	CHECK(cb_reports == 0);
-	CHECK(test_pump_runloop_until(has_report, NULL, 2.0));
+	CHECK(test_drain_runloop_until(has_report, NULL, 2.0));
 	CHECK(cb_reports == 1 && !strncmp(cb_last, "audio-volume-", 13));
 	tray_sound_start(applet_changed, NULL);
 	tray_sound_stop();
-	test_pump_runloop_for(0.05);
+	drain_main_fence();
 	CHECK(cb_reports == 1);
 	tray_sound_stop();
 
 	cb_reports = cb_repeats = 0;
 	cb_last = NULL;
 	tray_playing_start(applet_changed, NULL);
-	CHECK(test_pump_runloop_until(has_report, NULL, 2.0));
+	CHECK(test_drain_runloop_until(has_report, NULL, 2.0));
 	CHECK(cb_reports >= 1 && !strncmp(cb_last, "media-playback-", 15));
 	CHECK(!cb_repeats);
 	tray_playing_start(applet_changed, NULL);
 	tray_playing_stop();
 	seen = cb_reports;
-	test_pump_runloop_for(0.05);
+	drain_main_fence();
 	CHECK(cb_reports == seen);
 	tray_playing_stop();
 }
 
-int
-main(int argc, char **argv)
+static int
+run_tray_applets(const char *arg)
 {
-	CHECK(argc == 2);
-	tray_art_root(argv[1]);
+	char art_root[PATH_MAX];
+
+	if (test_is_filef(arg, "colors")) {
+		CHECK(snprintf(art_root, sizeof(art_root), "%s", arg) <
+		      (int)sizeof(art_root));
+	} else {
+		CHECK(snprintf(art_root, sizeof(art_root),
+		               "%s/build/assets/tray",
+		               arg) < (int)sizeof(art_root));
+	}
+	kb_reports = 0;
+	tray_art_root(art_root);
 	test_cells();
-	test_battery_and_art(argv[1]);
+	test_battery_and_art(art_root);
 	test_expander();
 	test_keyboard();
 	test_sound_and_playing();
 	puts("PASS: tray applets, artwork, highlight, expander, keyboard, "
 	     "sound and now-playing");
 	return 0;
+}
+
+int
+test_tray_applets(const char *root)
+{
+	return run_tray_applets(root ? root : ".");
+}
+
+__attribute__((weak)) int
+main(int argc, char **argv)
+{
+	CHECK(argc == 2);
+	return run_tray_applets(argv[1]);
 }

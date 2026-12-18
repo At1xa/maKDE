@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <QuartzCore/QuartzCore.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -29,6 +30,7 @@ extern double CACurrentMediaTime(void);
 extern id NSRunLoopCommonModes;
 
 static CGPoint stub_mouse_pt;
+static unsigned long stub_pressed_mask;
 
 static CGPoint
 stub_mouse_location(id self, SEL cmd)
@@ -41,7 +43,7 @@ static unsigned long
 stub_pressed_buttons(id self, SEL cmd)
 {
 	(void)self, (void)cmd;
-	return 0UL;
+	return stub_pressed_mask;
 }
 
 static void *
@@ -168,6 +170,7 @@ make_panel_window(CGRect frame)
 
 	MV1(win, "setReleasedWhenClosed:", BOOL, NO);
 	MV1(win, "setHidesOnDeactivate:", BOOL, NO);
+	MV1(win, "setLevel:", long, MKD_PANEL_BG_LEVEL);
 	MV1(clip, "setWantsLayer:", BOOL, YES);
 	MV1(comp, "setIdentifier:", id, STR("makde.panel-body"));
 	MV1(comp, "setWantsLayer:", BOOL, YES);
@@ -351,14 +354,13 @@ test_panel_host_invariants(const char *root)
 	struct mkd_space_target *targets;
 	struct mkd_panel_motion *anim;
 	double *reveals, fs_thick;
-	CGRect sf, pf, base_desk, base_fs, wf;
+	CGRect sf, base_desk, base_fs, wf;
 	uint32_t display;
 	BOOL *docked_ptr, *running_ptr;
 	id *link_ptr, *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
 	struct mkd_space_target **tg_ptr;
-	size_t *tcnt_ptr, *rcnt_ptr, pi;
+	size_t *tcnt_ptr, *rcnt_ptr;
 	double **rev_ptr;
-	const double poisons[3] = { 0.5, 0.0, NAN };
 
 	check_section("MKDPanelHost adoptDesktop & layoutPanels invariants");
 	if (!screen) {
@@ -455,74 +457,19 @@ test_panel_host_invariants(const char *root)
 	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
 	        "background updateWithConfig succeeded");
 
-	/* 2a. Out-of-range panel_reveal_count == 0 on active fullscreen space
-	 */
-	mkd_assign(topo_ptr, make_topology(2001));
-	free(*rev_ptr);
-	*rev_ptr = NULL;
-	*rcnt_ptr = 0;
-	MV(host, "layoutPanels");
-	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
-	           "layoutPanels with panel_reveal_count==0 keeps fullscreen "
-	           "hidden");
-
-	/* Verify fullscreen frame has zero horizontal floating inset */
-	pf = mkd_panel_bg_panel_frame(bg, 1);
-	check_that(fabs(pf.origin.x) < 1e-6 &&
-	                   fabs(pf.size.width - sf.size.width) < 1e-6,
-	           "fullscreen panelFrame spans full display width under "
-	           "floating=true");
-
-	/* 2b. Fullscreen previously ordered front with reveal==0.0 must hide
-	 */
 	reveals = calloc(2, sizeof(*reveals));
 	REQUIRE(reveals != NULL, "OOM");
 	reveals[0] = 1.0;
 	reveals[1] = 0.0;
+	free(*rev_ptr);
 	*rev_ptr = reveals;
 	*rcnt_ptr = 2;
-	MV(w_fs, "orderFrontRegardless");
-	REQUIRE(MSG(BOOL, w_fs, "isVisible") == YES,
-	        "precondition: w_fs ordered in");
-	MV(host, "layoutPanels");
-	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
-	           "layoutPanels orders out fullscreen window when reveal==0");
-
-	/* 2c. Fullscreen with reveal==1.0 while OFF-SPACE must hide */
-	mkd_assign(topo_ptr, make_topology(1001));
-	reveals[1] = 1.0;
-	MV(w_fs, "orderFrontRegardless");
-	MV(host, "layoutPanels");
-	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
-	           "layoutPanels hides off-space fullscreen even if reveal==1 "
-	           "and zeroes its reveal");
-
-	/* 2d. Fullscreen with NaN reveal on-space must hide */
-	mkd_assign(topo_ptr, make_topology(2001));
-	reveals[1] = NAN;
-	MV(w_fs, "orderFrontRegardless");
-	MV(host, "layoutPanels");
-	check_that(MSG(BOOL, w_fs, "isVisible") == NO,
-	           "layoutPanels hides fullscreen window when reveal is NaN");
-
-	/* 2e. Desktop partial/zero/NaN reveal poison keeps desktop pinned
-	 * at baseFrame and visible */
-	mkd_assign(topo_ptr, make_topology(1001));
 	base_desk = mkd_panel_bg_base_frame(bg, 0);
-	for (pi = 0; pi < 3; pi++) {
-		reveals[0] = poisons[pi];
-		MV(host, "layoutPanels");
-		wf = mkd_frame(w_desk);
-		check_that(CGRectEqualToRect(wf, base_desk) &&
-		                   MSG(BOOL, w_desk, "isVisible") == YES &&
-		                   reveals[0] == 1.0,
-		           "desktop reveal poison leaves w_desk at baseFrame "
-		           "and visible");
-	}
 
-	/* 2f. Fullscreen partial (0.5) reveal shifts w_fs, survives bg
+	/* 2a. Fullscreen partial (0.5) reveal shifts w_fs, survives bg
 	 * updateWithConfig, and re-parks + hides on desktop switch via
-	 * revealSpace:0 */
+	 * revealSpace:0 (single-state reveal/vis invariants are covered
+	 * exhaustively by test_cartesian_reveal_invariants). */
 	mkd_assign(topo_ptr, make_topology(2001));
 	base_fs = mkd_panel_bg_base_frame(bg, 1);
 	fs_thick = mkd_panel_bg_surface(cfg, screen, YES).thickness;
@@ -559,7 +506,7 @@ test_panel_host_invariants(const char *root)
 	           "revealSpace:0 on desktop hides off-space w_fs, re-parks "
 	           "at base+thickness, and keeps w_desk at baseFrame");
 
-	/* 2g. Stale current_panels pointing at fullscreen while topology is
+	/* 2b. Stale current_panels pointing at fullscreen while topology is
 	 * already desktop still hides and re-parks w_fs on revealSpace:0 */
 	mkd_assign(topo_ptr, make_topology(2001));
 	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
@@ -588,6 +535,232 @@ test_panel_host_invariants(const char *root)
 		"windows");
 
 	/* Clean up */
+	*running_ptr = NO;
+	MV1(w_desk, "orderOut:", id, nil);
+	MV1(w_fs, "orderOut:", id, nil);
+	MV(w_desk, "close");
+	MV(w_fs, "close");
+	MV(wins, "removeAllObjects");
+	mkd_panel_bg_clear(bg);
+	mkd_assign(cur_ptr, nil);
+	CFRelease(host);
+}
+
+static double mock_reveal_val;
+static uint64_t mock_reveal_space;
+static int mock_reveal_calls;
+
+static double
+mock_reveal_reader(uint64_t space, int refresh)
+{
+	(void)refresh;
+	mock_reveal_space = space;
+	mock_reveal_calls++;
+	return mock_reveal_val;
+}
+
+static void
+test_top_fullscreen_reveal_fsm(const char *root)
+{
+	id screen = MID(CLS("NSScreen"), "mainScreen");
+	id cfg, host, wins, scrs, cur, w_desk, w_fs, err = nil;
+	struct mkd_panel_bg *bg;
+	struct mkd_space_target *targets;
+	double *reveals, fs_thick;
+	CGRect sf, pf, base_fs, wf;
+	uint32_t display;
+	BOOL *running_ptr, *deferred_ptr;
+	dispatch_source_t *settle_ptr;
+	id *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
+	struct mkd_space_target **tg_ptr;
+	size_t *tcnt_ptr, *rcnt_ptr;
+	double **rev_ptr;
+	int tick, hold_ok = 1;
+
+	check_section("Top fullscreen reveal FSM & new-space isolation");
+	if (!screen) {
+		id list = mkd_screens();
+		screen = mkd_count(list) ? mkd_at(list, 0) : nil;
+	}
+	REQUIRE(screen != nil, "No NSScreen available for reveal FSM test");
+	sf = mkd_frame(screen);
+	display = mkd_screen_display(screen);
+
+	cfg = mkd_dict();
+	mkd_put(cfg, "thickness", mkd_integer(28));
+	mkd_put(cfg, "location", STR("top"));
+	mkd_put(cfg, "floating", mkd_boolean(1));
+	mkd_put(cfg, "integrated", mkd_boolean(1));
+	mkd_put(cfg, "opacityMode", STR("translucent"));
+	mkd_put(cfg, "blurStrength", mkd_integer(0));
+	mkd_put(cfg, "clock", mkd_boolean(0));
+
+	host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:", id, STR(root), id, cfg);
+	REQUIRE(host != nil, "Failed to allocate reveal FSM host");
+
+	running_ptr = host_field(host, "running");
+	deferred_ptr = host_field(host, "source_layouts_deferred");
+	settle_ptr = host_field(host, "reveal_settle_source");
+	topo_ptr = host_field(host, "space_topology");
+	wins_ptr = host_field(host, "windows");
+	scrs_ptr = host_field(host, "screens");
+	cur_ptr = host_field(host, "current_panels");
+	tg_ptr = host_field(host, "space_targets");
+	tcnt_ptr = host_field(host, "space_target_count");
+	rev_ptr = host_field(host, "panel_reveals");
+	rcnt_ptr = host_field(host, "panel_reveal_count");
+	bg = *(struct mkd_panel_bg **)host_field(host, "background");
+	REQUIRE(bg != NULL, "Reveal FSM host background missing");
+
+	targets = calloc(2, sizeof(*targets));
+	reveals = calloc(2, sizeof(*reveals));
+	REQUIRE(targets && reveals, "OOM");
+	targets[0] = (struct mkd_space_target){ screen, sf,   display,
+	                                        1001,   1001, 0 };
+	targets[1] = (struct mkd_space_target){ screen, sf,   display,
+	                                        2001,   2002, 1 };
+	reveals[0] = 1.0;
+	reveals[1] = 0.0;
+	w_desk = make_panel_window(
+		mkd_panel_bg_surface(cfg, screen, NO).window);
+	w_fs = make_panel_window(
+		mkd_panel_bg_surface(cfg, screen, YES).window);
+	wins = *wins_ptr;
+	MV(wins, "removeAllObjects");
+	MV1(wins, "addObject:", id, w_desk);
+	MV1(wins, "addObject:", id, w_fs);
+	scrs = mkd_arr();
+	mkd_add(scrs, screen);
+	mkd_add(scrs, screen);
+	mkd_assign(scrs_ptr, scrs);
+	free(*tg_ptr);
+	*tg_ptr = targets;
+	*tcnt_ptr = 2;
+	free(*rev_ptr);
+	*rev_ptr = reveals;
+	*rcnt_ptr = 2;
+	*running_ptr = YES;
+	REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO, &err),
+	        "reveal FSM background update succeeded");
+
+	base_fs = mkd_panel_bg_base_frame(bg, 1);
+	fs_thick = mkd_panel_bg_surface(cfg, screen, YES).thickness;
+	mkd_assign(topo_ptr, make_topology(2001));
+	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
+	           1UL);
+	mkd_assign(cur_ptr, cur);
+	mkd_panel_host_set_reveal_reader(mock_reveal_reader);
+
+	/* 1a. Reveal 0.0: hidden and parked away from top edge. */
+	mock_reveal_val = 0.0;
+	mock_reveal_space = 0;
+	mock_reveal_calls = 0;
+	MV1(host, "revealSpace:", uint64_t, 2002ULL);
+	wf = mkd_frame(w_fs);
+	pf = mkd_panel_bg_panel_frame(bg, 1);
+	check_that(mock_reveal_space == 2002ULL && mock_reveal_calls == 1 &&
+	                   MSG(BOOL, w_fs, "isVisible") == NO &&
+	                   reveals[1] == 0.0 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
+	                           1e-6 &&
+	                   *deferred_ptr == NO && *settle_ptr == NULL &&
+	                   fabs(pf.origin.x) < 1e-6 &&
+	                   fabs(pf.size.width - sf.size.width) < 1e-6,
+	           "reveal 0.0 keeps fullscreen hidden, parked at "
+	           "base+thickness, full width, settle disarmed");
+
+	/* 1b. Reveal 0.25: sliding in, partial_fs defers layouts & arms
+	 * settle timer. */
+	mock_reveal_val = 0.25;
+	MV1(host, "revealSpace:", uint64_t, 2002ULL);
+	wf = mkd_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 0.25 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) -
+	                        round(0.75 * fs_thick)) < 1e-6 &&
+	                   *deferred_ptr == YES && *settle_ptr != NULL,
+	           "reveal 0.25 slides panel in, defers source layouts, "
+	           "and arms reveal_settle timer");
+
+	/* 1c. Reveal 1.0: visible, pinned at base_fs.y, pose=0 full width,
+	 * deferred layouts flushed, settle timer cancelled. */
+	mock_reveal_val = 1.0;
+	MV1(host, "revealSpace:", uint64_t, 2002ULL);
+	wf = mkd_frame(w_fs);
+	pf = mkd_panel_bg_panel_frame(bg, 1);
+	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 1.0 &&
+	                   fabs(wf.origin.y - base_fs.origin.y) < 1e-6 &&
+	                   fabs(pf.origin.x) < 1e-6 &&
+	                   fabs(pf.size.width - sf.size.width) < 1e-6 &&
+	                   *deferred_ptr == NO && *settle_ptr == NULL,
+	           "reveal 1.0 pins panel at base_fs.y with full width, "
+	           "flushes deferred layouts, and cancels settle timer");
+
+	/* 1d. Sustained 1.0 ticks (toolbar-hold invariant). */
+	for (tick = 0; tick < 8; tick++) {
+		MV1(host, "revealSpace:", uint64_t, 2002ULL);
+		wf = mkd_frame(w_fs);
+		pf = mkd_panel_bg_panel_frame(bg, 1);
+		hold_ok &= (MSG(BOOL, w_fs, "isVisible") == YES &&
+		            reveals[1] == 1.0 &&
+		            fabs(wf.origin.y - base_fs.origin.y) < 1e-6 &&
+		            fabs(pf.origin.x) < 1e-6 &&
+		            fabs(pf.size.width - sf.size.width) < 1e-6 &&
+		            *deferred_ptr == NO && *settle_ptr == NULL);
+	}
+	check_that(hold_ok,
+	           "sustained 1.0 reveal ticks keep panel visible and pinned "
+	           "(toolbar-hold invariant)");
+
+	/* 1e. Retreat 0.5 -> 0.0: partial re-arms settle, then clean hide &
+	 * re-park at base_fs.y + thickness. */
+	mock_reveal_val = 0.5;
+	MV1(host, "revealSpace:", uint64_t, 2002ULL);
+	wf = mkd_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == YES && reveals[1] == 0.5 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) -
+	                        round(0.5 * fs_thick)) < 1e-6 &&
+	                   *deferred_ptr == YES && *settle_ptr != NULL,
+	           "retreat reveal 0.5 shifts panel and re-arms settle timer");
+
+	mock_reveal_val = 0.0;
+	MV1(host, "revealSpace:", uint64_t, 2002ULL);
+	wf = mkd_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
+	                           1e-6 &&
+	                   *deferred_ptr == NO && *settle_ptr == NULL,
+	           "reveal 0.0 cleanly hides and re-parks at "
+	           "base_fs.y + thickness");
+
+	/* 2. New-space / topology-change transition: revealSpace:new_space
+	 * absent from space_targets never leaks visibility to stale spaces. */
+	mock_reveal_val = 1.0;
+	mock_reveal_calls = 0;
+	mkd_assign(topo_ptr, make_topology(999999ULL));
+	MV1(host, "revealSpace:", uint64_t, 999999ULL);
+	check_that(mock_reveal_calls == 0 &&
+	                   MSG(BOOL, w_fs, "isVisible") == NO &&
+	                   reveals[1] == 0.0,
+	           "revealSpace:new_space absent from space_targets does not "
+	           "leak visibility to stale fullscreen space");
+
+	/* Stale non-current fullscreen left visible is hidden when an
+	 * unknown new_space reveal arrives. */
+	cur = MSG1(id, CLS("NSIndexSet"), "indexSetWithIndex:", unsigned long,
+	           0UL);
+	mkd_assign(cur_ptr, cur);
+	reveals[1] = 1.0;
+	MV(w_fs, "orderFrontRegardless");
+	MV1(host, "revealSpace:", uint64_t, 999999ULL);
+	wf = mkd_frame(w_fs);
+	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0 &&
+	                   fabs((wf.origin.y - base_fs.origin.y) - fs_thick) <
+	                           1e-6,
+	           "revealSpace:new_space hides and re-parks stale "
+	           "non-current fullscreen space");
+
+	mkd_panel_host_set_reveal_reader(NULL);
 	*running_ptr = NO;
 	MV1(w_desk, "orderOut:", id, nil);
 	MV1(w_fs, "orderOut:", id, nil);
@@ -640,18 +813,12 @@ stalled_dl_class(void)
 	return cls;
 }
 
-struct stalled_dl_wait {
-	struct mkd_panel_bg *bg;
-	double width;
-};
+static double virtual_clock_now = 1000.0;
 
-static int
-stalled_dl_done(void *ctx)
+static double
+virtual_clock(void)
 {
-	struct stalled_dl_wait *w = ctx;
-	return stalled_dl_invalidated >= 1 &&
-	       fabs(CGRectGetWidth(mkd_panel_bg_panel_frame(w->bg, 0)) -
-	            w->width) < 1e-6;
+	return virtual_clock_now;
 }
 
 static void
@@ -748,7 +915,10 @@ test_stalled_docking_recovery(const char *root)
 	        "precondition: panel starts floating");
 
 	/* 1. Simulate a stalled CADisplayLink during a floating->docked
-	 * animation; the watchdog must invalidate it and settle to docked. */
+	 * animation; advance virtual clock and fire watchdog synchronously
+	 * with zero wall-clock wait. */
+	virtual_clock_now = 1000.0;
+	mkd_panel_host_set_clock(virtual_clock);
 	stalled_dl_invalidated = 0;
 	stalled_dl_paused = YES;
 	dl = MID(MID((id)stalled_dl_class(), "alloc"), "init");
@@ -756,18 +926,17 @@ test_stalled_docking_recovery(const char *root)
 	CFRelease(dl);
 	*docked_ptr = YES;
 	*ticked_ptr = NO;
-	*anim = (struct mkd_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
+	*anim = (struct mkd_panel_motion){ 1.0, 0.0, virtual_clock_now };
 	*move_ptr = YES;
 	MV(host, "measure");
-	{
-		struct stalled_dl_wait sw = { bg, sf.size.width };
-		test_pump_app_until(stalled_dl_done, &sw, 2.5);
-	}
+	virtual_clock_now += 0.5;
+	mkd_panel_host_fire_floating_watchdog(host);
 	pf = mkd_panel_bg_panel_frame(bg, 0);
 	check_that(stalled_dl_invalidated >= 1 &&
 	                   fabs(CGRectGetWidth(pf) - sf.size.width) < 1e-6,
 	           "stalled display link is invalidated and docking settles "
-	           "to full docked width");
+	           "to full docked width via virtual clock in 0ms");
+	mkd_panel_host_set_clock(NULL);
 
 	/* 2. A move_only measure with settled docked target but stale
 	 * presented floating pose must not skip layoutPanels. */
@@ -927,6 +1096,85 @@ test_bottom_fullscreen_invariants(const char *root)
 	MV(host, "layoutPanels");
 	check_that(MSG(BOOL, w_fs, "isVisible") == NO && reveals[1] == 0.0,
 	           "bottomRevealFrame target=0 hides fullscreen cleanly");
+
+	/* Bottom fullscreen hover/hold/hide hysteresis via
+	 * host_tick_bottom_reveal with mocked NSEvent + virtual clock. */
+	{
+		id *bot_link_ptr = host_field(host, "bottom_reveal_link");
+		double thick = 48.0;
+
+		virtual_clock_now = 2000.0;
+		mkd_panel_host_set_clock(virtual_clock);
+
+		/* Above trigger band (minY + 3): stays hidden. */
+		stub_mouse_pt =
+			CGPointMake(sf.origin.x + 10.0, sf.origin.y + 3.0);
+		stub_pressed_mask = 0UL;
+		mkd_panel_host_tick_bottom_reveal(host);
+		check_that(bot_anim->target == 0.0 &&
+		                   MSG(BOOL, w_fs, "isVisible") == NO,
+		           "bottom hover above minY+2 does not trigger "
+		           "reveal");
+
+		/* At trigger edge (pt.y <= minY + 2): triggers reveal. */
+		stub_mouse_pt =
+			CGPointMake(sf.origin.x + 10.0, sf.origin.y + 2.0);
+		mkd_panel_host_tick_bottom_reveal(host);
+		check_that(bot_anim->target == 1.0 &&
+		                   MSG(BOOL, w_fs, "isVisible") == YES &&
+		                   reveals[1] > 0.0,
+		           "bottom hover at pt.y <= minY+2 triggers reveal");
+		virtual_clock_now += 0.5;
+		MV1(host, "bottomRevealFrame:", id, nil);
+		wf = mkd_frame(w_fs);
+		check_that(reveals[1] == 1.0 &&
+		                   MSG(BOOL, w_fs, "isVisible") == YES &&
+		                   fabs(wf.origin.y - sf.origin.y) < 1.0,
+		           "bottom reveal settles visible and pinned at "
+		           "bottom edge");
+
+		/* Inside hold band (minY + 2 < pt.y <= minY + thick + 16):
+		 * stays revealed with buttons == 0. */
+		stub_mouse_pt = CGPointMake(sf.origin.x + 10.0,
+		                            sf.origin.y + thick + 16.0);
+		stub_pressed_mask = 0UL;
+		mkd_panel_host_tick_bottom_reveal(host);
+		check_that(bot_anim->target == 1.0 &&
+		                   MSG(BOOL, w_fs, "isVisible") == YES &&
+		                   reveals[1] == 1.0,
+		           "bottom pointer at minY+thickness+16 holds panel "
+		           "revealed");
+
+		/* Above hold band with buttons != 0 (dragging): stays held. */
+		stub_mouse_pt = CGPointMake(sf.origin.x + 10.0,
+		                            sf.origin.y + thick + 17.0);
+		stub_pressed_mask = 1UL;
+		mkd_panel_host_tick_bottom_reveal(host);
+		check_that(bot_anim->target == 1.0 &&
+		                   MSG(BOOL, w_fs, "isVisible") == YES &&
+		                   reveals[1] == 1.0,
+		           "bottom pointer above minY+thickness+16 with "
+		           "buttons!=0 stays held while dragging");
+
+		/* Above hold band with buttons == 0: hides cleanly. */
+		stub_pressed_mask = 0UL;
+		mkd_panel_host_tick_bottom_reveal(host);
+		check_that(bot_anim->target == 0.0,
+		           "bottom pointer above minY+thickness+16 with "
+		           "buttons==0 retargets hide");
+		virtual_clock_now += 0.5;
+		MV1(host, "bottomRevealFrame:", id, nil);
+		check_that(MSG(BOOL, w_fs, "isVisible") == NO &&
+		                   reveals[1] == 0.0,
+		           "bottom hide settles invisible with reveal==0");
+
+		if (*bot_link_ptr) {
+			MV(*bot_link_ptr, "invalidate");
+			mkd_assign(bot_link_ptr, nil);
+		}
+		mkd_panel_host_set_clock(NULL);
+		stub_pressed_mask = 0UL;
+	}
 
 	/* fullscreenReveal=0 clears active bottom reveal immediately on
 	 * measure */
@@ -1137,15 +1385,174 @@ test_tray_transfer_no_ghosting(void)
 	CFRelease(b);
 }
 
-int
-main(int argc, char **argv)
+static void
+test_cartesian_reveal_invariants(const char *root)
 {
-	void *pool = objc_autoreleasePoolPush();
-	const char *root = argc > 1 ? argv[1] : ".";
-	id app = MID(CLS("NSApplication"), "sharedApplication");
-	int rc;
+	static const double rev_vals[7] = {
+		0.0, 0.25, 0.5, 1.0, -1.0, 2.0, NAN
+	};
+	id screen = MID(CLS("NSScreen"), "mainScreen");
+	CGRect sf;
+	uint32_t display;
+	int edge, ok = 1;
+	size_t checked = 0;
 
-	MSG1(BOOL, app, "setActivationPolicy:", long, 2L);
+	check_section("Cartesian {desktop,fs} x {on,off} x {reveal} x {vis} x "
+	              "{top,bottom} invariants");
+	if (!screen) {
+		id list = mkd_screens();
+		screen = mkd_count(list) ? mkd_at(list, 0) : nil;
+	}
+	REQUIRE(screen != nil, "No NSScreen available for Cartesian sweep");
+	sf = mkd_frame(screen);
+	display = mkd_screen_display(screen);
+
+	for (edge = 0; edge < 2; edge++) {
+		id cfg = mkd_dict(), host, wins, scrs, w_desk, w_fs, err = nil;
+		struct mkd_panel_bg *bg;
+		struct mkd_space_target *targets;
+		double *reveals;
+		CGRect base_desk, base_fs;
+		double fs_thick;
+		BOOL *running_ptr;
+		id *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
+		struct mkd_space_target **tg_ptr;
+		size_t *tcnt_ptr, *rcnt_ptr;
+		double **rev_ptr;
+		int k;
+
+		mkd_put(cfg, "thickness", mkd_integer(edge ? 48 : 28));
+		mkd_put(cfg, "location", STR(edge ? "bottom" : "top"));
+		mkd_put(cfg, "floating", mkd_boolean(1));
+		mkd_put(cfg, "integrated", mkd_boolean(1));
+		mkd_put(cfg, "opacityMode", STR("translucent"));
+		mkd_put(cfg, "blurStrength", mkd_integer(0));
+		mkd_put(cfg, "clock", mkd_boolean(0));
+		mkd_put(cfg, "fullscreenReveal", mkd_boolean(1));
+
+		host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+		            "initWithRoot:configuration:", id, STR(root), id,
+		            cfg);
+		REQUIRE(host != nil, "Failed to allocate Cartesian host");
+
+		running_ptr = host_field(host, "running");
+		topo_ptr = host_field(host, "space_topology");
+		wins_ptr = host_field(host, "windows");
+		scrs_ptr = host_field(host, "screens");
+		cur_ptr = host_field(host, "current_panels");
+		tg_ptr = host_field(host, "space_targets");
+		tcnt_ptr = host_field(host, "space_target_count");
+		rev_ptr = host_field(host, "panel_reveals");
+		rcnt_ptr = host_field(host, "panel_reveal_count");
+		bg = *(struct mkd_panel_bg **)host_field(host, "background");
+
+		targets = calloc(2, sizeof(*targets));
+		reveals = calloc(2, sizeof(*reveals));
+		REQUIRE(targets && reveals, "OOM");
+		targets[0] = (struct mkd_space_target){ screen, sf,   display,
+		                                        1001,   1001, 0 };
+		targets[1] = (struct mkd_space_target){ screen, sf,   display,
+		                                        2001,   2002, 1 };
+		w_desk = make_panel_window(
+			mkd_panel_bg_surface(cfg, screen, NO).window);
+		w_fs = make_panel_window(
+			mkd_panel_bg_surface(cfg, screen, YES).window);
+		wins = *wins_ptr;
+		MV(wins, "removeAllObjects");
+		MV1(wins, "addObject:", id, w_desk);
+		MV1(wins, "addObject:", id, w_fs);
+		scrs = mkd_arr();
+		mkd_add(scrs, screen);
+		mkd_add(scrs, screen);
+		mkd_assign(scrs_ptr, scrs);
+		free(*tg_ptr);
+		*tg_ptr = targets;
+		*tcnt_ptr = 2;
+		*running_ptr = YES;
+		REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO,
+		                            &err),
+		        "Cartesian background update succeeded");
+
+		base_desk = mkd_panel_bg_base_frame(bg, 0);
+		base_fs = mkd_panel_bg_base_frame(bg, 1);
+		fs_thick = mkd_panel_bg_surface(cfg, screen, YES).thickness;
+
+		for (k = 0; k < 64; k++) {
+			int is_fs = (k / 32) & 1;
+			int on_sp = (k / 16) & 1;
+			int ridx = (k / 2) & 7;
+			int was_vis = k & 1;
+			int oob = (ridx == 7);
+			double rv = oob ? 0.0 : rev_vals[ridx];
+			uint64_t act_p = (is_fs ^ on_sp) ? 1001ULL : 2001ULL;
+			id w = is_fs ? w_fs : w_desk;
+			CGRect wf, pf;
+
+			mkd_assign(topo_ptr, make_topology(act_p));
+			if (oob) {
+				*rev_ptr = NULL;
+				*rcnt_ptr = 0;
+			} else {
+				reveals[0] = rv;
+				reveals[1] = rv;
+				*rev_ptr = reveals;
+				*rcnt_ptr = 2;
+			}
+			if (was_vis)
+				MV(w, "orderFrontRegardless");
+			else
+				MV1(w, "orderOut:", id, nil);
+			MV(host, "layoutPanels");
+			wf = mkd_frame(w);
+			if (!is_fs) {
+				ok &= (MSG(BOOL, w, "isVisible") == YES);
+				ok &= CGRectEqualToRect(wf, base_desk);
+				if (!oob)
+					ok &= (reveals[0] == 1.0);
+			} else {
+				int want = on_sp && !oob && isfinite(rv) &&
+				           rv > 0.0;
+				double cl =
+					want ? fmin(fmax(rv, 0.0), 1.0) : 0.0;
+				double sgn = edge ? -1.0 : 1.0;
+				double dy = sgn * round((1.0 - cl) * fs_thick);
+
+				pf = mkd_panel_bg_panel_frame(bg, 1);
+				ok &= (fabs(pf.origin.x) < 1e-6);
+				ok &= (fabs(pf.size.width - sf.size.width) <
+				       1e-6);
+				ok &= (MSG(BOOL, w, "isVisible") ==
+				       (want ? YES : NO));
+				if (!on_sp && !oob)
+					ok &= (reveals[1] == 0.0);
+				if (want)
+					ok &= (fabs((wf.origin.y -
+					             base_fs.origin.y) -
+					            dy) < 1e-6);
+			}
+			checked++;
+		}
+
+		*rev_ptr = reveals;
+		*rcnt_ptr = 2;
+		*running_ptr = NO;
+		MV1(w_desk, "orderOut:", id, nil);
+		MV1(w_fs, "orderOut:", id, nil);
+		MV(w_desk, "close");
+		MV(w_fs, "close");
+		MV(wins, "removeAllObjects");
+		mkd_panel_bg_clear(bg);
+		mkd_assign(cur_ptr, nil);
+		CFRelease(host);
+	}
+	check_that(ok && checked == 128,
+	           "All 128 Cartesian {desktop,fs}x{on,off}x{reveal}x{vis}x"
+	           "{top,bottom} states satisfy universal invariants");
+}
+
+static int
+run_fullscreen_invariants(const char *root)
+{
 	test_host_owners();
 	test_coverage_pass();
 	test_host_poses_invariant();
@@ -1155,9 +1562,35 @@ main(int argc, char **argv)
 	test_space_reveal_default_error_reset();
 	test_tray_transfer_no_ghosting();
 	test_panel_host_invariants(root);
+	test_top_fullscreen_reveal_fsm(root);
 	test_stalled_docking_recovery(root);
 	test_bottom_fullscreen_invariants(root);
-	rc = check_finish("fullscreen-invariants");
+	test_cartesian_reveal_invariants(root);
+	mkd_panel_host_set_reveal_reader(NULL);
+	mkd_panel_host_set_clock(NULL);
+	return check_finish("fullscreen-invariants");
+}
+
+int
+test_fullscreen_invariants(const char *root)
+{
+	void *pool = objc_autoreleasePoolPush();
+	int rc = run_fullscreen_invariants(root ? root : ".");
+
+	objc_autoreleasePoolPop(pool);
+	return rc;
+}
+
+__attribute__((weak)) int
+main(int argc, char **argv)
+{
+	void *pool = objc_autoreleasePoolPush();
+	const char *root = argc > 1 ? argv[1] : ".";
+	id app = MID(CLS("NSApplication"), "sharedApplication");
+	int rc;
+
+	MSG1(BOOL, app, "setActivationPolicy:", long, 2L);
+	rc = run_fullscreen_invariants(root);
 	objc_autoreleasePoolPop(pool);
 	return rc;
 }

@@ -8,6 +8,7 @@
 #include "../src/objc.h"
 #include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
+#include <float.h>
 #include <mach/mig_errors.h>
 #include <mach/ndr.h>
 #include <mach/notify.h>
@@ -25,13 +26,12 @@ extern char **environ;
 
 static pid_t active_server = -1;
 static pid_t active_client = -1;
+static pid_t active_psn_helper = -1;
 static mach_port_t active_service = MACH_PORT_NULL;
 static mach_port_t active_reg_cb = MACH_PORT_NULL;
 static mach_port_t active_cb_death = MACH_PORT_NULL;
-static mach_port_t active_native = MACH_PORT_NULL;
 static mach_port_t active_first = MACH_PORT_NULL;
 static mach_port_t active_first_death = MACH_PORT_NULL;
-static mach_port_t active_ref = MACH_PORT_NULL;
 
 static kern_return_t
 test_mach_rpc(mach_port_t service, const void *req, mach_msg_size_t req_size,
@@ -73,19 +73,19 @@ destroy_port(mach_port_t *port)
 static void
 cleanup_all(void)
 {
-	if (MACH_PORT_VALID(active_native)) {
-		mach_port_deallocate(mach_task_self(), active_native);
-		active_native = MACH_PORT_NULL;
-	}
 	destroy_port(&active_first);
 	destroy_port(&active_first_death);
-	destroy_port(&active_ref);
 	if (MACH_PORT_VALID(active_service)) {
 		mach_port_deallocate(mach_task_self(), active_service);
 		active_service = MACH_PORT_NULL;
 	}
 	destroy_port(&active_reg_cb);
 	destroy_port(&active_cb_death);
+	if (active_psn_helper > 0) {
+		kill(active_psn_helper, SIGTERM);
+		test_wait_pid(active_psn_helper);
+		active_psn_helper = -1;
+	}
 	if (active_client > 0) {
 		kill(active_client, SIGTERM);
 		test_wait_pid(active_client);
@@ -160,13 +160,36 @@ spring_delay_ready(void *ctx)
 }
 
 static void
+sentinel_cb(CFNotificationCenterRef center, void *observer, CFStringRef name,
+            const void *object, CFDictionaryRef info)
+{
+	int *seen = observer;
+
+	(void)center;
+	(void)name;
+	(void)object;
+	(void)info;
+	*seen = 1;
+	CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+static int
+sentinel_ready(void *ctx)
+{
+	return *(int *)ctx != 0;
+}
+
+static void
 spring_snapshots(void)
 {
-	static const double delays[] = { -3, 0, 0.05, 0.1, 0.25, 1.5 };
+	static const double edge_delays[] = { -3.0, 0.0, 0.05, 0.1, 0.25,
+		                              1.5 };
 	struct mkd_spring_preferences state;
 	char name_buf[128];
+	CFNotificationCenterRef dist;
 	CFStringRef name;
-	float expected;
+	float expected, prev_delay, f, doubled, want;
+	int k, sentinel_seen = 0;
 	size_t i;
 
 	mkd_spring_init(&state);
@@ -183,43 +206,96 @@ spring_snapshots(void)
 	need(!state.enabled && state.delay == 0.668f,
 	     "invalid enabled retains previous state; invalid delay restores "
 	     "native fallback");
-	for (i = 0; i < TEST_LEN(delays); i++) {
-		id num = mkd_number(delays[i]);
+	for (i = 0; i < TEST_LEN(edge_delays); i++) {
+		id num = mkd_number(edge_delays[i]);
 
 		mkd_spring_update(&state, kCFBooleanTrue, (CFTypeRef)num);
 		need(state.enabled &&
-		             state.delay == fmaxf(0.2f, (float)delays[i] * 2),
+		             state.delay ==
+		                     fmaxf(0.2f, (float)edge_delays[i] * 2),
 		     "spring delay uses native minimum and single-precision "
 		     "doubling");
 	}
-	puts("PASS: spring settings defaults, shared-source conversion, clamp "
-	     "and invalid-type refresh behavior.");
+
+	/* Dense monotonicity and boundary-clamp proof across [-1.0, 2.0]. */
+	prev_delay = 0.0f;
+	for (k = -1000; k <= 2000; k++) {
+		double d = (double)k * 0.001;
+		id num = mkd_number(d);
+
+		mkd_spring_update(&state, NULL, (CFTypeRef)num);
+		f = (float)d;
+		doubled = f + f;
+		want = (double)doubled < 0.2 ? 0.2f : doubled;
+		need(state.delay >= 0.2f && state.delay == want &&
+		             state.delay >= prev_delay,
+		     "spring delay dense sweep monotonic and clamped at 0.2s");
+		prev_delay = state.delay;
+	}
+
+	/* Float32 precision boundary around 0.1f and IEEE special values. */
+	{
+		float bvals[9];
+
+		bvals[0] = -FLT_MAX;
+		bvals[1] = -INFINITY;
+		bvals[2] = -0.0f;
+		bvals[3] = nextafterf(0.1f, 0.0f);
+		bvals[4] = 0.1f;
+		bvals[5] = nextafterf(0.1f, 1.0f);
+		bvals[6] = FLT_MAX * 0.25f;
+		bvals[7] = FLT_MAX;
+		bvals[8] = INFINITY;
+		prev_delay = 0.0f;
+		for (i = 0; i < TEST_LEN(bvals); i++) {
+			id num = mkd_number((double)bvals[i]);
+
+			mkd_spring_update(&state, NULL, (CFTypeRef)num);
+			doubled = bvals[i] + bvals[i];
+			want = (double)doubled < 0.2 ? 0.2f : doubled;
+			need(state.delay >= 0.2f && state.delay == want &&
+			             state.delay >= prev_delay,
+			     "spring delay float32 boundary/inf clamp proof");
+			prev_delay = state.delay;
+		}
+		mkd_spring_update(&state, NULL, (CFTypeRef)mkd_number(NAN));
+		need(isnan(state.delay), "spring delay preserves NaN input");
+		mkd_spring_update(&state, kCFBooleanTrue,
+		                   (CFTypeRef)mkd_number(0.334));
+	}
+	puts("PASS: spring settings defaults, dense monotonicity, boundary "
+	     "clamp and invalid-type refresh behavior.");
+
 	snprintf(name_buf, sizeof(name_buf), "org.makde.dockd.test.spring.%d",
 	         getpid());
 	name = CFStringCreateWithCString(NULL, name_buf,
 	                                 kCFStringEncodingUTF8);
+	dist = CFNotificationCenterGetDistributedCenter();
 	need(mkd_spring_start(&state, name),
 	     "start spring observer on an isolated notification name");
 	expected = state.delay;
 	state.delay = -1;
-	CFNotificationCenterPostNotification(
-		CFNotificationCenterGetDistributedCenter(), name, NULL, NULL,
-		1);
+	CFNotificationCenterPostNotification(dist, name, NULL, NULL, 1);
 	test_pump_runloop_until(spring_delay_ready, &state, 3);
 	need(state.available && state.delay == expected,
 	     "real distributed notification refreshes shared settings without "
 	     "writing user preferences");
+
+	/* Stop observer and fence delivery with a sentinel on the same center.
+	 */
 	mkd_spring_stop(&state);
 	state.delay = -1;
-	CFNotificationCenterPostNotification(
-		CFNotificationCenterGetDistributedCenter(), name, NULL, NULL,
-		1);
-	test_pump_runloop_until(NULL, NULL, 0.1);
-	need(!state.available && state.delay == -1,
-	     "stop removes spring observer before its owner is released");
+	CFNotificationCenterAddObserver(
+		dist, &sentinel_seen, sentinel_cb, name, NULL,
+		CFNotificationSuspensionBehaviorDeliverImmediately);
+	CFNotificationCenterPostNotification(dist, name, NULL, NULL, 1);
+	test_pump_runloop_until(sentinel_ready, &sentinel_seen, 3);
+	CFNotificationCenterRemoveObserver(dist, &sentinel_seen, name, NULL);
+	need(sentinel_seen && !state.available && state.delay == -1,
+	     "stop removes spring observer before sentinel notification");
 	CFRelease(name);
 	puts("PASS: isolated distributed spring notification refresh and "
-	     "observer teardown; user settings untouched.");
+	     "sentinel-fenced teardown; user settings untouched.");
 }
 
 static void
@@ -409,24 +485,94 @@ same_geometry(const struct mkd_dock_client_geometry *a,
 	       a->orientation == b->orientation && a->reserved == b->reserved;
 }
 
+static pid_t spawn_proc(char *const *args, char *const *env, int in_fd,
+                        int out_fd, int err_fd, const int *close_fds,
+                        size_t nclose);
+
+static int
+geometry_within_displays(const struct mkd_dock_client_geometry *g)
+{
+	CGDirectDisplayID displays[16];
+	uint32_t count = 0, i;
+	CGRect uni = CGRectNull;
+
+	if (!isfinite(g->x) || !isfinite(g->y) || !isfinite(g->width) ||
+	    !isfinite(g->height) || g->width < 0.0 || g->height < 0.0)
+		return 0;
+	if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess ||
+	    !count)
+		uni = CGDisplayBounds(CGMainDisplayID());
+	else
+		for (i = 0; i < count; i++)
+			uni = CGRectUnion(uni, CGDisplayBounds(displays[i]));
+	if (CGRectIsNull(uni) || uni.size.width <= 0.0 ||
+	    uni.size.height <= 0.0)
+		return 0;
+	return g->width <= uni.size.width + 1.0 &&
+	       g->height <= uni.size.height + 1.0;
+}
+
+static uint64_t
+resolve_foreign_psn(const char *self_exe, int *helper_pipe)
+{
+	ProcessSerialNumber foreign = { 0, 0 };
+	pid_t fpid = 0;
+	uint64_t fserial = 0;
+	int in_p[2], out_p[2], cfds[4];
+	char *args[3];
+
+	*helper_pipe = -1;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	if (GetProcessForPID(1, &foreign) == noErr &&
+	    GetProcessPID(&foreign, &fpid) == noErr && fpid != getpid()) {
+		memcpy(&fserial, &foreign, sizeof(fserial));
+		return fserial;
+	}
+#pragma clang diagnostic pop
+
+	need(pipe(in_p) == 0 && pipe(out_p) == 0, "create PSN helper pipes");
+	args[0] = (char *)self_exe;
+	args[1] = "--psn-helper";
+	args[2] = NULL;
+	cfds[0] = in_p[0];
+	cfds[1] = in_p[1];
+	cfds[2] = out_p[0];
+	cfds[3] = out_p[1];
+	active_psn_helper =
+		spawn_proc(args, NULL, in_p[0], out_p[1], -1, cfds, 4);
+	close(in_p[0]);
+	close(out_p[1]);
+	need(active_psn_helper > 0, "spawn foreign PSN helper");
+	test_fd_transfer(out_p[0], &foreign, sizeof(foreign), 0);
+	close(out_p[0]);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	need(GetProcessPID(&foreign, &fpid) == noErr &&
+	             fpid == active_psn_helper && fpid != getpid(),
+	     "verify spawned helper has distinct valid PSN");
+#pragma clang diagnostic pop
+	memcpy(&fserial, &foreign, sizeof(fserial));
+	*helper_pipe = in_p[1];
+	return fserial;
+}
+
 static void
 registration_contract(mach_port_t service, mach_port_t persistent,
-                      mach_port_t death)
+                      mach_port_t death, const char *self_exe)
 {
 	static const mach_msg_size_t sizes[] = { 24u, 28u, 36u };
-	ProcessSerialNumber psn = { 0 }, foreign = { 0 };
-	pid_t fpid = 0;
+	ProcessSerialNumber psn = { 0 };
 	uint64_t serial, fserial;
-	struct mkd_dock_client_registration req;
-	struct mkd_dock_client_geometry expected, got;
+	struct mkd_dock_geometry native_state = { 0 };
+	struct mkd_dock_client_geometry expected = { 0 }, got;
+	int helper_pipe = -1;
 	unsigned v;
 	size_t i;
 
 	_Static_assert(sizeof(serial) == sizeof(psn), "opaque native serial");
 	active_first = test_mach_alloc_recv(1);
 	active_first_death = test_mach_alloc_recv(0);
-	active_ref = test_mach_alloc_recv(1);
-	active_native = MACH_PORT_NULL;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 	need(GetCurrentProcess(&psn) == noErr,
@@ -435,35 +581,33 @@ registration_contract(mach_port_t service, mach_port_t persistent,
 	memcpy(&serial, &psn, sizeof(serial));
 
 	no_senders(active_first, active_first_death);
-	need(bootstrap_look_up(bootstrap_port, "com.apple.dock.server",
-	                       &active_native) == KERN_SUCCESS,
-	     "find native Dock for independent reference");
-	mkd_dock_client_registration_init(&req, active_native, active_ref,
-	                                   serial);
-	need(mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-	              sizeof(req), 0, MACH_PORT_NULL, 2000,
-	              MACH_PORT_NULL) == MACH_MSG_SUCCESS,
-	     "register only this test client's PSN with native Dock");
-	expected = geometry(active_ref);
-	mach_port_deallocate(mach_task_self(), active_native);
-	active_native = MACH_PORT_NULL;
+	need(mkd_dock_geometry_read(&native_state) != 0,
+	     "read native SkyLight Dock geometry");
+	expected.x = native_state.frame.origin.x;
+	expected.y = native_state.frame.origin.y;
+	expected.width = native_state.frame.size.width;
+	expected.height = native_state.frame.size.height;
+	expected.reason = native_state.reason;
+	expected.orientation = native_state.orientation;
+	expected.reserved = 0;
+
 	registration(service, active_first, serial, 0, KERN_SUCCESS);
 	got = geometry(active_first);
-	need(same_geometry(&expected, &got),
-	     "independent registration matches native Dock's rectangle, "
-	     "reason and orientation");
+	need(same_geometry(&expected, &got) && geometry_within_displays(&got),
+	     "independent registration matches native SkyLight geometry and "
+	     "display bounds");
+
 	for (v = 1; v <= 7; ++v)
 		registration(service, active_first, serial, v,
 		             v == 6 ? KERN_NO_ACCESS : MIG_BAD_ARGUMENTS);
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-	need(GetFrontProcess(&foreign) == noErr &&
-	             GetProcessPID(&foreign, &fpid) == noErr &&
-	             fpid != getpid(),
-	     "resolve another application's valid PSN without activating it");
-#pragma clang diagnostic pop
-	memcpy(&fserial, &foreign, sizeof(fserial));
+	fserial = resolve_foreign_psn(self_exe, &helper_pipe);
 	registration(service, active_first, fserial, 0, KERN_NO_ACCESS);
+	if (helper_pipe >= 0) {
+		close(helper_pipe);
+		need(test_wait_pid(active_psn_helper) == 0,
+		     "foreign PSN helper exits cleanly");
+		active_psn_helper = -1;
+	}
 	for (i = 0; i < TEST_LEN(sizes); ++i) {
 		_Alignas(8) unsigned char bytes[1024] = { 0 };
 		mach_msg_header_t *h = (mach_msg_header_t *)bytes;
@@ -500,7 +644,6 @@ registration_contract(mach_port_t service, mach_port_t persistent,
 	released(death, 0);
 	destroy_port(&active_first);
 	destroy_port(&active_first_death);
-	destroy_port(&active_ref);
 	puts("PASS: native registration geometry, malformed requests, PSN "
 	     "ownership and callback replacement/right lifetime.");
 }
@@ -931,7 +1074,7 @@ run_daemon_suite(char **argv)
 		mig_reply_error_t *req = (mig_reply_error_t *)bytes;
 
 		registration_contract(active_service, active_reg_cb,
-		                      active_cb_death);
+		                      active_cb_death, argv[0]);
 		workspace_contract(active_service, ws_enabled, ws_total);
 		boolean_and_spring_contracts(active_service, spring_delay,
 		                             spring_enabled);
@@ -984,7 +1127,7 @@ run_daemon_suite(char **argv)
 
 	ckeys[0] = "DYLD_INSERT_LIBRARIES";
 	ckeys[1] = "MKD_DOCK_TEST_SERVICE";
-	cvals[0] = argv[3];
+	cvals[0] = argv[2];
 	cvals[1] = name;
 	client_env = make_env(ckeys, cvals, 2);
 
@@ -1008,21 +1151,21 @@ run_daemon_suite(char **argv)
 		a5[2] = wst_str;
 
 		run_client(
-			argv[2], client_env, a1, 1,
+			argv[0], client_env, a1, 1,
 			"real HIServices getters accept independent replies");
-		run_client(argv[2], client_env, a2, 1,
+		run_client(argv[0], client_env, a2, 1,
 		           "real HIServices setters accept independent reply "
 		           "and keep constant getters unchanged");
-		run_client(argv[2], client_env, a3, 3,
+		run_client(argv[0], client_env, a3, 3,
 		           "real HIServices spring clients reach isolated "
 		           "receiver and preserve settings");
-		run_client(argv[2], client_env, a4, 1,
+		run_client(argv[0], client_env, a4, 1,
 		           "real HIServices orientation getter accepts "
 		           "independent reply");
-		run_client(argv[2], client_env, a5, 3,
+		run_client(argv[0], client_env, a5, 3,
 		           "real HIServices workspace getter accepts "
 		           "independent reply");
-		run_client(argv[2], client_env, a6, 1,
+		run_client(argv[0], client_env, a6, 1,
 		           "real HIServices producer accepts independent "
 		           "registration");
 	}
@@ -1041,7 +1184,7 @@ run_daemon_suite(char **argv)
 		b64 = base64_encode((const unsigned char *)label_utf8,
 		                    strlen(label_utf8));
 		need(pipe(in_pipe) == 0, "create badge client pipe");
-		cargs[0] = argv[2];
+		cargs[0] = argv[0];
 		cargs[1] = "--label-base64";
 		cargs[2] = b64;
 		cargs[3] = "--hold";
@@ -1130,15 +1273,301 @@ run_daemon_suite(char **argv)
 	     "service.");
 }
 
+enum {
+	POLICY_ACCESSORY = 1L,
+	UTF8_ENCODING = 4UL
+};
+
+static int
+spring_compat(const char *delay_arg, const char *enabled_arg)
+{
+	static const unsigned char persists[] = { 0, 1 };
+	float (*get)(void);
+	unsigned char (*enabled)(void);
+	int32_t (*set)(float, unsigned char);
+	uint32_t (*count)(void);
+	float expected;
+	int expected_enabled;
+	uint32_t before;
+	size_t i;
+
+	get = (float (*)(void))dlsym(RTLD_DEFAULT,
+	                             "CoreDockGetSpringLoadingTime");
+	enabled = (unsigned char (*)(void))dlsym(
+		RTLD_DEFAULT, "CoreDockIsSpringLoadingEnabled");
+	set = (int32_t (*)(float, unsigned char))dlsym(
+		RTLD_DEFAULT, "CoreDockSetSpringLoadingTime");
+	count = (uint32_t (*)(void))dlsym(RTLD_DEFAULT,
+	                                  "mkd_dock_float_count");
+	expected = strtof(delay_arg, NULL);
+	expected_enabled = atoi(enabled_arg) != 0;
+	if (!getenv("MKD_DOCK_TEST_SERVICE") || !get || !enabled || !set ||
+	    !count)
+		return 2;
+	before = count();
+	if (get() != expected || (enabled() != 0) != expected_enabled)
+		return 1;
+	for (i = 0; i < sizeof(persists); i++)
+		if (set(0.125f, persists[i]) || get() != expected)
+			return 1;
+	if (count() - before != 5)
+		return 1;
+	printf("PASS: real HIServices spring clients read delay=%g "
+	       "enabled=%d; native no-op time setters retain shared "
+	       "settings.\n",
+	       expected, expected_enabled);
+	return 0;
+}
+
+static int
+set_compat_booleans(void)
+{
+	static const unsigned char values[] = { 1, 0 };
+	int32_t (*minimize)(unsigned char);
+	int32_t (*dashboard)(unsigned char);
+	unsigned char (*get_minimize)(void);
+	unsigned char (*get_dashboard)(void);
+	uint32_t (*redirected)(void);
+	uint32_t before;
+	size_t i;
+
+	minimize = (int32_t (*)(unsigned char))dlsym(
+		RTLD_DEFAULT, "CoreDockSetMinimizeInPlace");
+	dashboard = (int32_t (*)(unsigned char))dlsym(
+		RTLD_DEFAULT, "CoreDockSetDashboardInDock");
+	get_minimize = (unsigned char (*)(void))dlsym(
+		RTLD_DEFAULT, "CoreDockGetMinimizeInPlace");
+	get_dashboard = (unsigned char (*)(void))dlsym(
+		RTLD_DEFAULT, "CoreDockGetDashboardInDock");
+	redirected = (uint32_t (*)(void))dlsym(RTLD_DEFAULT,
+	                                       "mkd_dock_boolean_set_count");
+	if (!getenv("MKD_DOCK_TEST_SERVICE") || !minimize || !dashboard ||
+	    !get_minimize || !get_dashboard || !redirected)
+		return 2;
+	before = redirected();
+	for (i = 0; i < sizeof(values); i++)
+		if (minimize(values[i]) || dashboard(values[i]) ||
+		    get_minimize() || get_dashboard())
+			return 1;
+	if (redirected() - before != 4)
+		return 1;
+	puts("PASS: real HIServices setters accept independent replies; "
+	     "native constant preferences remain false.");
+	return 0;
+}
+
+static OSStatus
+current_psn(ProcessSerialNumber *psn)
+{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	return GetCurrentProcess(psn);
+#pragma clang diagnostic pop
+}
+
+static int
+register_compat_client(void)
+{
+	kern_return_t (*send_fn)(mach_port_t, uint64_t);
+	ProcessSerialNumber psn = { 0, 0 };
+	uint64_t serial;
+	mach_port_t callback = MACH_PORT_NULL;
+	kern_return_t result, received;
+	_Alignas(8) unsigned char bytes[1024] = { 0 };
+	mach_msg_header_t *header = (mach_msg_header_t *)bytes;
+	struct mkd_dock_client_geometry geometry = { 0 };
+	int valid;
+	_Static_assert(sizeof(serial) == sizeof(psn), "native PSN");
+
+	send_fn = (kern_return_t (*)(mach_port_t, uint64_t))dlsym(
+		RTLD_DEFAULT, "mkd_dock_register_probe");
+	if (!send_fn || current_psn(&psn))
+		return 2;
+	memcpy(&serial, &psn, sizeof(serial));
+	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	                       &callback) != KERN_SUCCESS)
+		return 2;
+	if (mach_port_insert_right(mach_task_self(), callback, callback,
+	                           MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
+		mach_port_mod_refs(mach_task_self(), callback,
+		                   MACH_PORT_RIGHT_RECEIVE, -1);
+		return 2;
+	}
+	result = send_fn(callback, serial);
+	received = result ? result :
+	                    mach_msg(header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+	                             0, sizeof(bytes), callback, 3000,
+	                             MACH_PORT_NULL);
+	valid = received == MACH_MSG_SUCCESS &&
+	        mkd_dock_client_geometry_decode(header, sizeof(bytes),
+	                                        &geometry) != 0;
+	if (received == MACH_MSG_SUCCESS)
+		mach_msg_destroy(header);
+	mach_port_deallocate(mach_task_self(), callback);
+	mach_port_mod_refs(mach_task_self(), callback, MACH_PORT_RIGHT_RECEIVE,
+	                   -1);
+	if (!valid) {
+		fprintf(stderr,
+		        "FAIL: native HIServices registration result=%x\n",
+		        received);
+		return 1;
+	}
+	printf("PASS: real HIServices client registers with independent "
+	       "daemon; native geometry callback %g,%g,%g,%g reason=%d "
+	       "orientation=%d.\n",
+	       geometry.x, geometry.y, geometry.width, geometry.height,
+	       geometry.reason, geometry.orientation);
+	return 0;
+}
+
+static int
+run_badge_client(int argc, char **argv)
+{
+	int hold = 0, leave = 0, encoded, i;
+	id label, app, tile, data;
+
+	for (i = 3; i < argc; ++i) {
+		if (!strcmp(argv[i], "--hold"))
+			hold = 1;
+		else if (!strcmp(argv[i], "--exit-with-badge"))
+			leave = 1;
+		else
+			return 2;
+	}
+	encoded = !strcmp(argv[1], "--label-base64");
+	label = STR(argv[2]);
+	if (encoded && label) {
+		data = MSG2(id, MSG(id, CLS("NSData"), "alloc"),
+		            "initWithBase64EncodedString:options:", id, label,
+		            unsigned long, 0UL);
+		data = data ? MSG(id, data, "autorelease") : nil;
+		label = data ? MSG2(id, MSG(id, CLS("NSString"), "alloc"),
+		                    "initWithData:encoding:", id, data,
+		                    unsigned long, UTF8_ENCODING) :
+		               nil;
+		label = label ? MSG(id, label, "autorelease") : nil;
+	}
+	if (!label)
+		return 2;
+	app = MSG(id, CLS("NSApplication"), "sharedApplication");
+	MSG1(BOOL, app, "setActivationPolicy:", long, POLICY_ACCESSORY);
+	tile = MSG(id, app, "dockTile");
+	MSG1(void, tile, "setBadgeLabel:", id, label);
+	if (!MSG1(BOOL, MSG(id, tile, "badgeLabel"), "isEqual:", id, label)) {
+		if (!leave)
+			MSG1(void, tile, "setBadgeLabel:", id, nil);
+		return 1;
+	}
+	puts("PASS: AppKit badge API invoked for this probe only; inspect "
+	     "service counters separately.");
+	fflush(stdout);
+	if (hold)
+		(void)getchar();
+	if (!leave)
+		MSG1(void, tile, "setBadgeLabel:", id, nil);
+	if (hold && !leave)
+		(void)getchar();
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
 	void *pool;
+	int rc = 0;
 
-	if (argc != 4)
-		return 2;
+	if (argc == 2 && !strcmp(argv[1], "--psn-helper")) {
+		ProcessSerialNumber psn = { 0, 0 };
+		char b;
+
+		if (current_psn(&psn) != noErr)
+			return 1;
+		test_fd_transfer(STDOUT_FILENO, &psn, sizeof(psn), 1);
+		while (read(STDIN_FILENO, &b, 1) > 0)
+			;
+		return 0;
+	}
 	pool = objc_autoreleasePoolPush();
-	if (!strcmp(argv[1], "--exit-parent")) {
+	if (argc == 4 && !strcmp(argv[1], "--spring-compat")) {
+		rc = spring_compat(argv[2], argv[3]);
+		goto out;
+	}
+	if (argc == 2 && !strcmp(argv[1], "--set-compat-booleans")) {
+		rc = set_compat_booleans();
+		goto out;
+	}
+	if (argc == 4 && !strcmp(argv[1], "--get-compat-workspaces")) {
+		int32_t (*get)(int32_t *, int32_t *);
+		int32_t enabled = -1, count = -1;
+
+		get = (int32_t (*)(int32_t *, int32_t *))dlsym(
+			RTLD_DEFAULT, "CoreDockGetWorkspacesCount");
+		if (!get) {
+			rc = 2;
+			goto out;
+		}
+		if (get(&enabled, &count) || enabled != atoi(argv[2]) ||
+		    count != atoi(argv[3])) {
+			rc = 1;
+			goto out;
+		}
+		printf("PASS: real HIServices workspace getter reads "
+		       "enabled=%d count=%d from independent daemon.\n",
+		       enabled, count);
+		goto out;
+	}
+	if (argc == 2 && !strcmp(argv[1], "--get-compat-orientation")) {
+		int32_t (*get)(int32_t *, int32_t *);
+		struct mkd_dock_geometry native_geom;
+		int32_t orientation = -1, pinning = -1;
+
+		get = (int32_t (*)(int32_t *, int32_t *))dlsym(
+			RTLD_DEFAULT, "CoreDockGetOrientationAndPinning");
+		if (!get || !mkd_dock_geometry_read(&native_geom)) {
+			rc = 2;
+			goto out;
+		}
+		if (get(&orientation, &pinning) ||
+		    orientation != native_geom.orientation || pinning != 2) {
+			rc = 1;
+			goto out;
+		}
+		puts("PASS: real HIServices client reads the published "
+		     "orientation and native center pinning.");
+		goto out;
+	}
+	if (argc == 2 && !strcmp(argv[1], "--register-compat-client")) {
+		rc = register_compat_client();
+		goto out;
+	}
+	if (argc == 2 && !strcmp(argv[1], "--get-compat-booleans")) {
+		unsigned char (*minimize)(void);
+		unsigned char (*dashboard)(void);
+
+		minimize = (unsigned char (*)(void))dlsym(
+			RTLD_DEFAULT, "CoreDockGetMinimizeInPlace");
+		dashboard = (unsigned char (*)(void))dlsym(
+			RTLD_DEFAULT, "CoreDockGetDashboardInDock");
+		if (!minimize || !dashboard) {
+			rc = 2;
+			goto out;
+		}
+		/* Dashboard's wrapper starts with true; a missing or error
+		 * reply cannot pass. */
+		if (minimize() || dashboard()) {
+			rc = 1;
+			goto out;
+		}
+		puts("PASS: native HIServices clients read both constant "
+		     "boolean getters.");
+		goto out;
+	}
+	if (argc >= 3 && (!strcmp(argv[1], "--label-base64") ||
+	                  !strcmp(argv[1], "--label"))) {
+		rc = run_badge_client(argc, argv);
+		goto out;
+	}
+	if (argc == 4 && !strcmp(argv[1], "--exit-parent")) {
 		int ready[2], devnull;
 		int cfds[3];
 		char pid_str[32];
@@ -1171,10 +1600,14 @@ main(int argc, char **argv)
 		need(strstr(line, "listening on") != NULL,
 		     "parent-exit daemon ready");
 		free(line);
-		objc_autoreleasePoolPop(pool);
-		return 0;
+		goto out;
+	}
+	if (argc != 3) {
+		rc = 2;
+		goto out;
 	}
 	run_daemon_suite(argv);
+out:
 	objc_autoreleasePoolPop(pool);
-	return 0;
+	return rc;
 }

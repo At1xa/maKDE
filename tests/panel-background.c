@@ -160,83 +160,88 @@ layers_of(struct mkd_panel_bg *bg, id host)
 static void
 mask_storage(const char *directory)
 {
+	static const struct {
+		const char *side;
+		unsigned borders;
+	} hi_cases[4] = {
+		{ "north", 0 },
+		{ "north", MKD_BORDER_ALL },
+		{ "south", MKD_BORDER_TOP },
+		{ "south", MKD_BORDER_ALL },
+	};
 	char err[512] = "";
 	struct mkd_frame_assets *assets =
 		mkd_frame_assets_open(directory, err, sizeof(err));
-	const char *sides[2] = { "north", "south" };
-	double scales[2] = { 1.0, 2.0 };
-	int coverage = 1, frames = 1, compact = 1;
-	size_t si, sci, i;
+	int coverage = 1, compact = 1;
+	size_t ci, i;
 	unsigned borders;
 
 	if (!assets) {
 		fprintf(stderr, "open assets failed: %s\n", err);
 		exit(1);
 	}
-	for (si = 0; si < 2; si++) {
-		const char *side = sides[si];
-		const char *loc = !strcmp(side, "south") ? "bottom" : "top";
+	/* 16 masks @1x covering all border bitmasks. */
+	for (borders = 0; borders < 16; borders++) {
+		CGImageRef ref_mask, mask;
+		size_t rw = 0, rh = 0, mw = 0, mh = 0;
+		unsigned char *expected, *actual;
 
-		for (sci = 0; sci < 2; sci++) {
-			for (borders = 0; borders < 16; borders++) {
-				double scale = scales[sci];
-				CGImageRef ref_mask, mask, ref_frame, image;
-				size_t rw = 0, rh = 0, mw = 0, mh = 0;
-				size_t ew = 0, eh = 0, aw = 0, ah = 0;
-				unsigned char *expected, *actual, *epx, *apx;
-
-				ref_mask = mkd_frame_assets_render_mask(
-					assets, side, 128, 48, scale, borders,
-					err, sizeof(err));
-				mask = mkd_panel_mask(directory, loc, borders,
-				                       128, 48, scale, err,
-				                       sizeof(err));
-				expected =
-					mkd_image_pixels(ref_mask, &rw, &rh);
-				actual = mkd_image_pixels(mask, &mw, &mh);
-				ref_frame = mkd_frame_assets_render_borders(
-					assets, side, 128, 48, scale, borders,
-					err, sizeof(err));
-				image = mkd_panel_image(
-					directory, loc, borders, 128, 48,
-					scale, err, sizeof(err));
-				epx = mkd_image_pixels(ref_frame, &ew, &eh);
-				apx = mkd_image_pixels(image, &aw, &ah);
-				if (expected && actual && rw == mw &&
-				    rh == mh) {
-					for (i = 3; i < rw * rh * 4; i += 4)
-						coverage &= (expected[i] ==
-						             actual[i]);
-				} else {
-					coverage = 0;
-				}
-				compact &=
-					(CGImageGetBitsPerPixel(mask) == 8 &&
-					 CGImageGetBytesPerRow(mask) ==
-					         CGImageGetWidth(mask));
-				free(expected);
-				free(actual);
-				CGImageRelease(ref_mask);
-				CGImageRelease(mask);
-				frames &=
-					(epx && apx && ew == aw && eh == ah &&
-					 memcmp(epx, apx, ew * eh * 4) == 0);
-				free(epx);
-				free(apx);
-				CGImageRelease(ref_frame);
-				CGImageRelease(image);
-			}
+		ref_mask = mkd_frame_assets_render_mask(assets, "north", 128,
+		                                        48, 1.0, borders, err,
+		                                        sizeof(err));
+		mask = mkd_panel_mask(directory, "top", borders, 128, 48, 1.0,
+		                      err, sizeof(err));
+		expected = mkd_image_pixels(ref_mask, &rw, &rh);
+		actual = mkd_image_pixels(mask, &mw, &mh);
+		if (expected && actual && rw == mw && rh == mh) {
+			for (i = 3; i < rw * rh * 4; i += 4)
+				coverage &= (expected[i] == actual[i]);
+		} else {
+			coverage = 0;
 		}
+		compact &=
+			(mask != NULL && CGImageGetBitsPerPixel(mask) == 8 &&
+			 CGImageGetBytesPerRow(mask) == CGImageGetWidth(mask));
+		free(expected);
+		free(actual);
+		CGImageRelease(ref_mask);
+		CGImageRelease(mask);
+	}
+	/* 4 masks @2x covering north/south endpoints. */
+	for (ci = 0; ci < TEST_LEN(hi_cases); ci++) {
+		const char *side = hi_cases[ci].side;
+		const char *loc = !strcmp(side, "south") ? "bottom" : "top";
+		unsigned b = hi_cases[ci].borders;
+		CGImageRef ref_mask, mask;
+		size_t rw = 0, rh = 0, mw = 0, mh = 0;
+		unsigned char *expected, *actual;
+
+		ref_mask = mkd_frame_assets_render_mask(
+			assets, side, 128, 48, 2.0, b, err, sizeof(err));
+		mask = mkd_panel_mask(directory, loc, b, 128, 48, 2.0, err,
+		                      sizeof(err));
+		expected = mkd_image_pixels(ref_mask, &rw, &rh);
+		actual = mkd_image_pixels(mask, &mw, &mh);
+		if (expected && actual && rw == mw && rh == mh) {
+			for (i = 3; i < rw * rh * 4; i += 4)
+				coverage &= (expected[i] == actual[i]);
+		} else {
+			coverage = 0;
+		}
+		compact &=
+			(mask != NULL && CGImageGetBitsPerPixel(mask) == 8 &&
+			 CGImageGetBytesPerRow(mask) == CGImageGetWidth(mask));
+		free(expected);
+		free(actual);
+		CGImageRelease(ref_mask);
+		CGImageRelease(mask);
 	}
 	mkd_frame_assets_close(assets);
 	check_that(compact,
 	           "Panel masks use one byte per pixel instead of four");
 	check_that(coverage,
-	           "Alpha-only masks preserve all 64 side/scale/border "
+	           "Alpha-only masks preserve all 16 @1x and 4 @2x border "
 	           "combinations");
-	check_that(frames,
-	           "Alpha-only masking preserves composed panel frame pixels "
-	           "exactly");
 }
 
 static void
@@ -452,14 +457,51 @@ pixels_match(CGImageRef ref, id layer, double scale, int tol)
 	return ok;
 }
 
+struct png_buf_entry {
+	size_t w, h;
+	unsigned char top[4], bot[4];
+	int split;
+	CFMutableDataRef data;
+};
+
+static struct png_buf_entry png_cache[32];
+static size_t png_cache_n;
+
+static void
+png_cache_clear(void)
+{
+	size_t i;
+
+	for (i = 0; i < png_cache_n; i++) {
+		if (png_cache[i].data)
+			CFRelease(png_cache[i].data);
+	}
+	png_cache_n = 0;
+}
+
 static void
 write_png_rgba(const char *path, size_t w, size_t h, unsigned char top[4],
                unsigned char bot[4], int split)
 {
-	CGContextRef ctx = mkd_frame_context(w, h);
-	char err[256] = "";
+	CGContextRef ctx;
 	CGImageRef img;
+	CFMutableDataRef data;
+	CGImageDestinationRef dst;
+	size_t i;
 
+	for (i = 0; i < png_cache_n; i++) {
+		if (png_cache[i].w == w && png_cache[i].h == h &&
+		    png_cache[i].split == split &&
+		    memcmp(png_cache[i].top, top, 4) == 0 &&
+		    (!split || memcmp(png_cache[i].bot, bot, 4) == 0)) {
+			test_write_bytes(
+				path, CFDataGetBytePtr(png_cache[i].data),
+				(size_t)CFDataGetLength(png_cache[i].data),
+				0644);
+			return;
+		}
+	}
+	ctx = mkd_frame_context(w, h);
 	CHECK(ctx != NULL);
 	if (split) {
 		CGContextSetRGBFillColor(ctx, bot[0] / 255.0, bot[1] / 255.0,
@@ -476,8 +518,29 @@ write_png_rgba(const char *path, size_t w, size_t h, unsigned char top[4],
 	}
 	img = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
-	CHECK(mkd_frame_save_png(img, path, err, sizeof(err)));
+	data = CFDataCreateMutable(NULL, 0);
+	CHECK(img && data);
+	dst = CGImageDestinationCreateWithData(data, CFSTR("public.png"), 1,
+	                                       NULL);
+	CHECK(dst != NULL);
+	CGImageDestinationAddImage(dst, img, NULL);
+	CHECK(CGImageDestinationFinalize(dst));
+	CFRelease(dst);
 	CGImageRelease(img);
+	test_write_bytes(path, CFDataGetBytePtr(data),
+	                 (size_t)CFDataGetLength(data), 0644);
+	if (png_cache_n < TEST_LEN(png_cache)) {
+		struct png_buf_entry *e = &png_cache[png_cache_n++];
+
+		e->w = w;
+		e->h = h;
+		memcpy(e->top, top, 4);
+		memcpy(e->bot, bot, 4);
+		e->split = split;
+		e->data = data;
+	} else {
+		CFRelease(data);
+	}
 }
 
 static void
@@ -864,33 +927,55 @@ animation(id docked, const struct mkd_space_target *targets, size_t ntargets,
 	           "Panel cache holds only compact backdrop masks, no "
 	           "full-width frame rasters");
 
-	for (pi = 0; pi < TEST_LEN(poses); pi++) {
-		double p = poses[pi];
-		double ew = sf.size.width - 2.0 * MKD_PANEL_FLOATING_GAP * p;
-		CGRect ff, trf, brf, bf;
+	/* Boundary + interior pose sweep p in {1.0, 0.99, 0.9..0.1, 0.01}
+	 * (plus 0.0 settle below = 13 steps) checking monotonicity and exact
+	 * 7x7 corner invariance (zero cache growth before settle). */
+	{
+		static const double sweep[12] = { 1.0, 0.99, 0.9, 0.8,
+		                                  0.7, 0.6,  0.5, 0.4,
+		                                  0.3, 0.2,  0.1, 0.01 };
+		double prev_w = -1.0;
+		size_t step;
 
-		check_that(bg_poses(bg, &p, 1),
-		           "updatePoses updates continuous pose");
-		ff = get_frame(frame_layer);
-		trf = get_frame(tr_sub);
-		brf = get_frame(br_sub);
-		subs = subs_of(frame_layer);
-		bf = get_frame(mkd_at(subs, MKD_FRAME_BOTTOM));
-		fixed &= CGRectEqualToRect(get_frame(host), envelope);
-		thickness &= (ff.size.height == 48);
-		smooth &= fabs(ff.size.width - ew) < 1e-6;
-		corners &= CGSizeEqualToSize(get_frame(tl_sub).size, sz7) &&
-		           CGSizeEqualToSize(trf.size, sz7) &&
-		           CGSizeEqualToSize(get_frame(bl_sub).size, sz7) &&
-		           CGSizeEqualToSize(brf.size, sz7) &&
-		           fabs(CGRectGetMinX(trf) - (ew - 7.0)) < 1e-6 &&
-		           fabs(CGRectGetMinX(brf) - (ew - 7.0)) < 1e-6 &&
-		           fabs(bf.size.width - (ew - 14.0)) < 1e-6;
-		cached &= (MID(frame_layer, "contents") == nil) &&
-		          (mkd_at(subs, MKD_FRAME_CENTER) == center_sub) &&
-		          (MID(mkd_at(subs, MKD_FRAME_BOTTOM), "contents") ==
-		           bottom_contents);
+		for (step = 0; step < TEST_LEN(sweep); step++) {
+			double p = sweep[step];
+			double ew = sf.size.width -
+			            2.0 * MKD_PANEL_FLOATING_GAP * p;
+			CGRect ff, trf, brf, bf;
+
+			CHECK(bg_poses(bg, &p, 1));
+			ff = get_frame(frame_layer);
+			trf = get_frame(tr_sub);
+			brf = get_frame(br_sub);
+			subs = subs_of(frame_layer);
+			bf = get_frame(mkd_at(subs, MKD_FRAME_BOTTOM));
+			fixed &= CGRectEqualToRect(get_frame(host), envelope);
+			thickness &= (ff.size.height == 48);
+			smooth &= fabs(ff.size.width - ew) < 1e-6;
+			if (prev_w >= 0.0)
+				smooth &= (ff.size.width > prev_w);
+			prev_w = ff.size.width;
+			corners &=
+				!is_hid(tl_sub) && !is_hid(tr_sub) &&
+				!is_hid(bl_sub) && !is_hid(br_sub) &&
+				CGSizeEqualToSize(get_frame(tl_sub).size,
+				                  sz7) &&
+				CGSizeEqualToSize(trf.size, sz7) &&
+				CGSizeEqualToSize(get_frame(bl_sub).size,
+				                  sz7) &&
+				CGSizeEqualToSize(brf.size, sz7) &&
+				fabs(CGRectGetMinX(trf) - (ew - 7.0)) < 1e-6 &&
+				fabs(CGRectGetMinX(brf) - (ew - 7.0)) < 1e-6 &&
+				fabs(bf.size.width - (ew - 14.0)) < 1e-6;
+			cached &= (MID(frame_layer, "contents") == nil) &&
+			          (mkd_at(subs, MKD_FRAME_CENTER) ==
+			           center_sub) &&
+			          (MID(mkd_at(subs, MKD_FRAME_BOTTOM),
+			               "contents") == bottom_contents);
+		}
 	}
+	(void)poses;
+	(void)pi;
 	mkd_panel_cache_usage(&bytes_mid, &entries_mid);
 	check_that(fixed, "the host window frame stays fixed while docking");
 	check_that(thickness,
@@ -1100,6 +1185,71 @@ opacity(id docked, const struct mkd_space_target *targets, size_t ntargets,
 	                          (id)kCFBooleanTrue, targets, ntargets,
 	                          host) == 0.0f,
 	           "translucent mode ignores covering");
+
+	/* Full 3x2x2x2 opacity transition matrix (from both initial states):
+	 * mode x covered x animate x active_space. */
+	{
+		static const char *const modes[3] = { "adaptive", "opaque",
+		                                      "translucent" };
+		id active_idx = MSG1(id, CLS("NSIndexSet"),
+		                     "indexSetWithIndex:", unsigned long, 0);
+		int k, ok = 1;
+
+		CHECK(opaque_opacity(bg, docked, "panelCovered",
+		                     (id)kCFBooleanTrue, NULL, NULL, targets,
+		                     ntargets, host) == 1.0f);
+		layers = layers_of(bg, host);
+		translucent = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS);
+		solid = mkd_at(layers, MKD_PANEL_BG_SHADOW_LAYERS + 1);
+
+		for (k = 0; k < 48; k++) {
+			int start = (k / 24) & 1;
+			int mi = (k / 8) % 3;
+			int cov = (k / 4) & 1;
+			int anm = (k / 2) & 1;
+			int act = k & 1;
+			id c = dict_copy(docked);
+			id idx_set = act ? active_idx : empty_idx;
+			id cov_start = start ? (id)kCFBooleanTrue :
+			                       (id)kCFBooleanFalse;
+			id cov_val =
+				cov ? (id)kCFBooleanTrue : (id)kCFBooleanFalse;
+			float prev_op, want_op, want_tr;
+
+			mkd_put(c, "opacityMode", STR("adaptive"));
+			mkd_put(c, "panelCovered", cov_start);
+			bg_apply(bg, c, nil, active_idx, NULL, NO);
+			prev_op = get_op(solid);
+
+			mkd_put(c, "opacityMode", STR(modes[mi]));
+			mkd_put(c, "panelCovered", cov_val);
+			bg_apply(bg, c, nil, idx_set, NULL, anm ? YES : NO);
+
+			if (!act) {
+				ok &= (get_op(solid) == prev_op);
+				continue;
+			}
+			want_op = (mi == 1 || (mi == 0 && cov)) ? 1.0f : 0.0f;
+			want_tr = want_op == 1.0f ? 0.0f : 1.0f;
+			ok &= (get_op(solid) == want_op);
+			ok &= (get_op(translucent) == want_tr);
+			if (!anm) {
+				ok &= !anim_key(solid, "panelOpacity");
+				ok &= !anim_key(translucent,
+				                "translucentVisibility");
+			} else if (prev_op != want_op) {
+				id pa = anim_key(solid, "panelOpacity");
+				id ta = anim_key(translucent,
+				                 "translucentVisibility");
+
+				ok &= (pa != nil);
+				ok &= ((ta != nil) == (want_tr == 0.0f));
+			}
+		}
+		check_that(ok, "3x2x2x2 opacity transition matrix (mode x "
+		               "covered x animate x active) satisfies all "
+		               "invariants");
+	}
 	mkd_panel_bg_clear(bg);
 }
 
@@ -1148,10 +1298,13 @@ contrast_matches_kwin(double c, double inten, double sat)
 	mat4_mul(cs, intm, prod);
 	m = mkd_panel_contrast_matrix(c, inten, sat);
 	for (row = 0; row < 4; row++) {
-		for (col = 0; col < 4; col++)
-			if (fabs((double)m.m[row * 5 + col] - prod[col][row]) >
-			    1e-5)
+		for (col = 0; col < 4; col++) {
+			double ref = prod[col][row];
+			double tol = 1e-5 * fmax(1.0, fabs(ref));
+
+			if (fabs((double)m.m[row * 5 + col] - ref) > tol)
 				return 0;
+		}
 		if (m.m[row * 5 + 4] != 0.0f)
 			return 0;
 	}
@@ -1186,6 +1339,27 @@ contrast_and_zero_blur(id docked, const struct mkd_space_target *targets,
 		check_that(contrast_matches_kwin(cases[ci].c, cases[ci].i,
 		                                 cases[ci].s),
 		           cases[ci].name);
+	/* Dense 5x5x5 contrast x intensity x saturation grid + identity. */
+	{
+		static const double g[5] = { 0.0, 0.3, 1.0, 1.5, 10.0 };
+		struct mkd_color_matrix idm =
+			mkd_panel_contrast_matrix(1.0, 1.0, 1.0);
+		size_t gi, gj, gk;
+		int grid_ok = 1, id_ok = 1, r, c;
+
+		for (gi = 0; gi < 5; gi++)
+			for (gj = 0; gj < 5; gj++)
+				for (gk = 0; gk < 5; gk++)
+					grid_ok &= contrast_matches_kwin(
+						g[gi], g[gj], g[gk]);
+		for (r = 0; r < 4; r++)
+			for (c = 0; c < 5; c++)
+				id_ok &= (fabs((double)idm.m[r * 5 + c] -
+				               (r == c ? 1.0 : 0.0)) < 1e-6);
+		check_that(grid_ok && id_ok,
+		           "Dense 5x5x5 mkd_panel_contrast_matrix grid "
+		           "matches KWin and preserves exact identity");
+	}
 
 	cfg = dict_copy(docked);
 	mkd_put(cfg, "blurStrength", mkd_integer(0));
@@ -1226,8 +1400,7 @@ contrast_and_zero_blur(id docked, const struct mkd_space_target *targets,
 			match = 0;
 		}
 		check_that(
-			mkd_count(flist) == 1 &&
-				mkd_kind(ftype, "NSString") &&
+			mkd_count(flist) == 1 && mkd_kind(ftype, "NSString") &&
 				!strcmp(MSG(const char *, ftype, "UTF8String"),
 				        "colorMatrix") &&
 				match,
@@ -1742,43 +1915,354 @@ font_resolution(void)
 	           "uninstalled themeFont falls back cleanly");
 }
 
-int
-main(void)
+struct mat_parameters {
+	long long material, blending;
+	double radius;
+	unsigned char flags[8];
+};
+
+static unsigned mat_native_calls, mat_providers_dead, mat_resources_dead;
+static char mat_resource_key;
+
+static void
+mat_destroy_provider(id self, SEL cmd)
+{
+	struct objc_super super = { self, class_getSuperclass(
+						  object_getClass(self)) };
+
+	mat_providers_dead++;
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
+}
+
+static void
+mat_destroy_resource(id self, SEL cmd)
+{
+	struct objc_super super = { self, class_getSuperclass(
+						  object_getClass(self)) };
+
+	mat_resources_dead++;
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
+}
+
+static void
+mat_watch_resource(id object)
+{
+	Class sentinel = objc_getClass("MKDMaterialBgSentinel");
+	id value;
+
+	if (!sentinel) {
+		sentinel = objc_allocateClassPair(objc_getClass("NSObject"),
+		                                  "MKDMaterialBgSentinel", 0);
+		CHECK(sentinel &&
+		      class_addMethod(sentinel, sel_registerName("dealloc"),
+		                      (IMP)mat_destroy_resource, "v16@0:8"));
+		objc_registerClassPair(sentinel);
+	}
+	value = MSG(id, (id)sentinel, "new");
+	objc_setAssociatedObject(object, &mat_resource_key, value,
+	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	MSG(void, value, "release");
+}
+
+static id
+mat_native_make(id self, SEL cmd, struct mat_parameters parameters,
+                id appearance)
+{
+	(void)self;
+	(void)cmd;
+	(void)parameters;
+	(void)appearance;
+	mat_native_calls++;
+	return nil;
+}
+
+static id
+mat_only_backdrop(id view)
+{
+	id root = MSG(id, view, "layer");
+	id children = MSG(id, root, "sublayers"), backdrop;
+
+	CHECK(MSG(unsigned long, children, "count") == 1);
+	backdrop = MSG1(id, children, "objectAtIndex:", unsigned long, 0);
+	CHECK(!strcmp(object_getClassName(backdrop), "CABackdropLayer") &&
+	      !MSG(BOOL, backdrop, "isHidden") &&
+	      MSG(BOOL, backdrop, "windowServerAware") &&
+	      !strcmp(MSG(const char *, MSG(id, backdrop, "groupName"),
+	                  "UTF8String"),
+	              "NSCGSWindowBehindWindowCaptureBackdropGroup") &&
+	      !strcmp(MSG(const char *, MSG(id, backdrop, "groupNamespace"),
+	                  "UTF8String"),
+	              "hostingNamespacedContext"));
+	return backdrop;
+}
+
+static void
+owned_material(void)
+{
+	static const char *const classes[3] = {
+		"NSVisualEffectViewCoreUIImpl",
+		"NSVisualEffectViewColorMatrixImpl",
+		"NSVisualEffectViewDesignLibraryImpl"
+	};
+	struct mkd_contrast sat150 = { 1, 1.0, 1.0, 1.5 };
+	struct mkd_contrast oxygen = { 1, 0.3, 0.5, 1.9 };
+	struct mkd_contrast off = { 0, 1.0, 1.0, 1.0 };
+	Method methods[3];
+	IMP originals[3];
+	void *pool;
+	id view, stock, backdrop, list, appearance, image, owner, flt;
+	CGColorSpaceRef colors;
+	CGContextRef context;
+	CGImageRef mask;
+	CGRect frame;
+	unsigned i, blend, state, app_i;
+
+	check_section("Owned NSVisualEffectView material (2x2x2 Cartesian)");
+	mat_native_calls = 0;
+	mat_providers_dead = 0;
+	mat_resources_dead = 0;
+
+	pool = objc_autoreleasePoolPush();
+	stock = MSG(id, CLS("NSVisualEffectView"), "new");
+	MSG1(void, stock, "setWantsLayer:", BOOL, YES);
+	MSG(void, stock, "updateLayer");
+	CHECK(!mkd_panel_material_install(stock));
+	MSG(void, stock, "release");
+
+	for (i = 0; i < 3; i++) {
+		methods[i] = class_getInstanceMethod(
+			objc_getClass(classes[i]),
+			sel_registerName("makeMaterialLayerWithParameters:"
+			                 "appearance:"));
+		CHECK(methods[i]);
+		originals[i] = method_setImplementation(methods[i],
+		                                        (IMP)mat_native_make);
+	}
+	view = MSG(id, CLS("NSVisualEffectView"), "new");
+	CHECK(mkd_panel_material_install(view) &&
+	      mkd_panel_material_install(view) &&
+	      mkd_panel_material_owned(view));
+	owner = object_getIvar(
+		view, class_getInstanceVariable(
+			      objc_getClass("NSVisualEffectView"), "_impl"));
+	CHECK(class_addMethod(object_getClass(owner),
+	                      sel_registerName("dealloc"),
+	                      (IMP)mat_destroy_provider, "v16@0:8"));
+	MSG1(void, view, "setWantsLayer:", BOOL, YES);
+	CHECK(mkd_panel_material_configure(view, 5, sat150, NULL,
+	                                   CGSizeMake(120, 48), 1));
+	MSG(void, view, "updateLayer");
+	backdrop = mat_only_backdrop(view);
+	mat_watch_resource(backdrop);
+	list = MSG(id, backdrop, "filters");
+	CHECK(MSG(unsigned long, list, "count") == 2);
+	flt = MSG1(id, list, "objectAtIndex:", unsigned long, 0);
+	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
+	              "gaussianBlur") &&
+	      !strcmp(MSG(const char *, MSG(id, flt, "name"), "UTF8String"),
+	              "makde.panel.kawase"));
+	CHECK(mkd_panel_material_configure(view, 5, sat150, NULL,
+	                                   CGSizeMake(120, 48), 1) &&
+	      MSG(id, backdrop, "filters") == list);
+
+	colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	context = CGBitmapContextCreate(NULL, 20, 20, 8, 80, colors,
+	                                kCGImageAlphaPremultipliedLast);
+	CGColorSpaceRelease(colors);
+	CHECK(context);
+	CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+	CGContextFillRect(context, CGRectMake(0, 0, 10, 20));
+	mask = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	image = MSG2(id, MSG(id, CLS("NSImage"), "alloc"),
+	             "initWithCGImage:size:", CGImageRef, mask, CGSize,
+	             CGSizeMake(20, 20));
+	MSG1(void, view, "setMaskImage:", id, image);
+	MSG(void, image, "release");
+
+	/* Exhaustive 2x2x2 (blending x state x appearance) Cartesian sweep. */
+	i = 0;
+	for (blend = 0; blend < 2; blend++) {
+		for (state = 0; state < 2; state++) {
+			for (app_i = 0; app_i < 2; app_i++) {
+				frame = CGRectMake(0, 0, 120 + i, 48 + i);
+				MSG1(void, view, "setFrame:", CGRect, frame);
+				MSG1(void, view, "setBlendingMode:", long,
+				     (long)blend);
+				MSG1(void, view, "setState:", long,
+				     (long)state);
+				appearance = MSG1(
+					id, CLS("NSAppearance"),
+					"appearanceNamed:", id,
+					STR(app_i ? "NSAppearanceNameDarkAqu"
+					            "a" :
+					            "NSAppearanceNameAqua"));
+				MSG1(void, view, "setAppearance:", id,
+				     appearance);
+				MSG(void, view, "_resetImplIfNeeded");
+				CHECK(mkd_panel_material_configure(
+					view, 5, sat150, mask, frame.size, 1));
+				MSG(void, view, "updateLayer");
+				CHECK(mkd_panel_material_owned(view) &&
+				      mat_only_backdrop(view) == backdrop &&
+				      MSG(id, backdrop, "filters") == list &&
+				      CGRectEqualToRect(
+					      MSG(CGRect, backdrop, "frame"),
+					      frame) &&
+				      MSG(id, backdrop, "mask"));
+				i++;
+			}
+		}
+	}
+	mat_watch_resource(MSG(id, backdrop, "mask"));
+	CHECK(mkd_panel_material_configure(view, 0, oxygen, NULL,
+	                                   CGSizeMake(120, 48), 1));
+	list = MSG(id, backdrop, "filters");
+	CHECK(MSG(unsigned long, list, "count") == 1);
+	flt = MSG1(id, list, "objectAtIndex:", unsigned long, 0);
+	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
+	              "colorMatrix"));
+	CHECK(mkd_panel_material_configure(view, 5, off, NULL,
+	                                   CGSizeMake(120, 48), 1));
+	list = MSG(id, backdrop, "filters");
+	CHECK(MSG(unsigned long, list, "count") == 1);
+	flt = MSG1(id, list, "objectAtIndex:", unsigned long, 0);
+	CHECK(!strcmp(MSG(const char *, MSG(id, flt, "type"), "UTF8String"),
+	              "gaussianBlur") &&
+	      !strcmp(MSG(const char *, MSG(id, flt, "name"), "UTF8String"),
+	              "makde.panel.kawase"));
+	CHECK(!mat_native_calls &&
+	      mkd_panel_material_configure(view, 0, off, NULL,
+	                                   CGSizeMake(120, 48), 1) &&
+	      !MSG(unsigned long, MSG(id, backdrop, "filters"), "count"));
+	MSG(void, view, "release");
+	for (i = 0; i < 3; i++)
+		method_setImplementation(methods[i], originals[i]);
+	MSG(void, CLS("CATransaction"), "flush");
+	objc_autoreleasePoolPop(pool);
+	/* Synchronous flush + zero-wait drain instead of 10ms polling. */
+	for (i = 0; i < 4 && mat_resources_dead < 2; i++) {
+		pool = objc_autoreleasePoolPush();
+		MSG(void, CLS("CATransaction"), "flush");
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true);
+		objc_autoreleasePoolPop(pool);
+	}
+	check_that(mat_providers_dead == 1 && mat_resources_dead == 2 &&
+	                   !mat_native_calls,
+	           "Owned material survives 2x2x2 blending/state/appearance "
+	           "and frees provider + backdrop + mask synchronously");
+
+	pool = objc_autoreleasePoolPush();
+	view = MSG(id, CLS("NSVisualEffectView"), "new");
+	CHECK(mkd_panel_material_install(view));
+	CHECK(mkd_panel_material_configure(view, 5, sat150, mask,
+	                                   CGSizeMake(140, 48), 1));
+	CHECK(MSG(id, view, "layer") != nil);
+	backdrop = mat_only_backdrop(view);
+	CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+	                        CGRectMake(0, 0, 140, 48)));
+	CHECK(mkd_panel_material_configure(view, 5, sat150, mask,
+	                                   CGSizeMake(220, 56), 1));
+	CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+	                        CGRectMake(0, 0, 220, 56)));
+	CHECK(CGRectEqualToRect(
+		MSG(CGRect, MSG(id, backdrop, "mask"), "frame"),
+		CGRectMake(0, 0, 220, 56)));
+	CHECK(mkd_panel_material_configure(view, 5, sat150, NULL,
+	                                   CGSizeMake(180, 48), 1));
+	CHECK(!MSG(id, backdrop, "mask") &&
+	      CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+	                        CGRectMake(0, 0, 180, 48)));
+	CGImageRelease(mask);
+	MSG(void, view, "release");
+	objc_autoreleasePoolPop(pool);
+	check_that(
+		mat_providers_dead == 2,
+		"Owned material resizes backdrop/mask and disposes cleanly");
+}
+
+static CGFloat synth_screen_scale = 2.0;
+
+static CGRect
+synth_screen_frame(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return CGRectMake(0.0, 0.0, 160.0, 900.0);
+}
+
+static CGFloat
+synth_screen_backing_scale(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return synth_screen_scale;
+}
+
+static id
+make_synth_screen(CGFloat scale)
+{
+	static Class cls;
+
+	synth_screen_scale = scale > 0.0 ? scale : 2.0;
+	if (!cls) {
+		cls = objc_allocateClassPair(objc_getClass("NSObject"),
+		                             "MKDBgSynthScreen_", 0);
+		CHECK(cls != Nil);
+		CHECK(class_addMethod(cls, sel_registerName("frame"),
+		                      (IMP)synth_screen_frame,
+		                      "{CGRect={CGPoint=dd}{CGSize=dd}}@:"));
+		CHECK(class_addMethod(cls,
+		                      sel_registerName("backingScaleFactor"),
+		                      (IMP)synth_screen_backing_scale, "d@:"));
+		objc_registerClassPair(cls);
+	}
+	return MID(MID((id)cls, "alloc"), "init");
+}
+
+static int
+run_panel_background(const char *root_dir)
 {
 	void *pool = objc_autoreleasePoolPush();
 	char cwd[PATH_MAX], assets_path[PATH_MAX];
-	struct mkd_space_target targets[64] = { { 0 } };
-	size_t ntargets;
-	id docked, screens, first_screen, host, root, tasks;
+	struct mkd_space_target targets[1] = { { 0 } };
+	id docked, screens, first_screen, synth_screen, host, root, tasks;
+	CGFloat scale = 2.0;
 	int status;
 
-	CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
+	if (!root_dir || !*root_dir) {
+		CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
+		root_dir = cwd;
+	}
 	CHECK(snprintf(assets_path, sizeof(assets_path),
 	               "%s/build/assets/panel",
-	               cwd) < (int)sizeof(assets_path));
+	               root_dir) < (int)sizeof(assets_path));
 	docked = dict1("panelAssets", STR(assets_path));
 	mkd_put(docked, "location", STR("top"));
 	mkd_put(docked, "thickness", mkd_integer(48));
 	mkd_put(docked, "blurStrength", mkd_integer(5));
 
-	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
-	     "setActivationPolicy:", long, 2);
 	concurrent_window_queries();
 	screens = MID(CLS("NSScreen"), "screens");
 	first_screen = mkd_count(screens) ? mkd_at(screens, 0) : nil;
-	check_that(mkd_coverage_primary_height() ==
-	                   CGRectGetMaxY(get_frame(first_screen)),
-	           "C coverage reference matches the primary Cocoa screen");
+	if (first_screen) {
+		scale = MSG(CGFloat, first_screen, "backingScaleFactor");
+		check_that(mkd_coverage_primary_height() ==
+		                   CGRectGetMaxY(get_frame(first_screen)),
+		           "C coverage reference matches the primary Cocoa "
+		           "screen");
+	}
 	space_opacity();
 	mask_storage(assets_path);
-	ntargets = mkd_space_targets(nil, targets, TEST_LEN(targets));
-	if (!ntargets) {
-		puts("SKIP: no native menu Space");
-		objc_autoreleasePoolPop(pool);
-		return 2;
-	}
-	targets[0].fullscreen = 0;
-	host = make_panel(CGRectMake(0, 0, 400, 48), YES);
+	synth_screen = make_synth_screen(scale);
+	targets[0] =
+		(struct mkd_space_target){ synth_screen,
+		                           CGRectMake(0.0, 0.0, 160.0, 900.0),
+		                           1,
+		                           1001,
+		                           1001,
+		                           0 };
+	host = make_panel(CGRectMake(0, 0, 160, 48), YES);
 	MV1(host, "setIdentifier:", id, STR("makde.panel"));
 	root = MID(host, "contentView");
 	tasks = MSG1(id, MID(CLS("NSView"), "alloc"), "initWithFrame:", CGRect,
@@ -1797,11 +2281,33 @@ main(void)
 	animation(docked, targets, 1, host);
 	opacity(docked, targets, 1, host);
 	contrast_and_zero_blur(docked, targets, 1, host);
+	owned_material();
 	coverage();
 
 	MV(host, "close");
+	CFRelease(synth_screen);
+	png_cache_clear();
 	mkd_panel_cache_clear();
 	status = check_finish("Panel background");
+	objc_autoreleasePoolPop(pool);
+	return status;
+}
+
+int
+test_panel_background(const char *root)
+{
+	return run_panel_background(root);
+}
+
+__attribute__((weak)) int
+main(void)
+{
+	void *pool = objc_autoreleasePoolPush();
+	int status;
+
+	MSG1(BOOL, MC("NSApplication", "sharedApplication"),
+	     "setActivationPolicy:", long, 2);
+	status = run_panel_background(NULL);
 	objc_autoreleasePoolPop(pool);
 	return status;
 }

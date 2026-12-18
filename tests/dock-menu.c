@@ -755,30 +755,205 @@ test_app_menu_c_helpers(void)
 	            { 0x123450000ULL, 0x4000ULL, 0x4000ULL, 0x123450000ULL,
 		      "equal ASLR slide keeps address" },
 	            { 0, 0x1000ULL, 0x2000ULL, 0, "zero slot stays zero" } };
-	static const struct {
-		uint32_t d;
-		unsigned long long f;
-		const char *m;
-	} md[7] = { { 0x0u, 0, "dynamic 0 decodes to 0" },
-	            { 0x1u, MOD_OPTION, "dynamic 0x1 decodes Option" },
-	            { 0x2u, MOD_COMMAND, "dynamic 0x2 decodes Command" },
-	            { 0x4u, MOD_CONTROL, "dynamic 0x4 decodes Control" },
-	            { 0x8u, MOD_SHIFT, "dynamic 0x8 decodes Shift" },
-	            { 0x9u, MOD_OPTION | MOD_SHIFT,
-		      "dynamic 0x9 decodes Option|Shift" },
-	            { 0x3u, MOD_OPTION | MOD_COMMAND,
-		      "dynamic 0x3 decodes Option|Command" } };
-	size_t i;
+	static const uint64_t vals[] = { 0ULL,
+		                         1ULL,
+		                         0x4000ULL,
+		                         0x10000000ULL,
+		                         0x20000000ULL,
+		                         0x110000000ULL,
+		                         0x7fffffffffffffffULL,
+		                         0x8000000000000000ULL,
+		                         UINT64_MAX - 1ULL,
+		                         UINT64_MAX };
+	size_t i, j, k;
+	uint32_t d;
+	unsigned b;
+	int inv_ok = 1, mod_ok = 1, high_ok = 1;
 
 	check_section("app-menu C99 helpers");
 	for (i = 0; i < 4; i++)
 		check_equal_ull(
 			mkd_app_menu_adjust_slot(sl[i].s, sl[i].a, sl[i].b),
 			sl[i].exp, sl[i].m);
-	for (i = 0; i < 7; i++)
-		check_equal_ull(
-			mkd_app_menu_decode_dynamic_modifiers(md[i].d),
-			md[i].f, md[i].m);
+
+	/* Algebraic inverse adjust(adjust(s, a, b), b, a) == s. */
+	for (i = 0; i < TEST_LEN(vals); i++) {
+		uint64_t s = vals[i];
+
+		for (j = 0; j < TEST_LEN(vals); j++) {
+			uint64_t a = vals[j];
+
+			if (mkd_app_menu_adjust_slot(s, a, a) != s)
+				inv_ok = 0;
+			for (k = 0; k < TEST_LEN(vals); k++) {
+				uint64_t bv = vals[k];
+				uint64_t mid =
+					mkd_app_menu_adjust_slot(s, a, bv);
+				uint64_t want = s ? (uint64_t)(s - a + bv) :
+				                    0ULL;
+
+				if (mid != want)
+					inv_ok = 0;
+				if (s == 0 && mid != 0)
+					inv_ok = 0;
+				if (s != 0 && mid != 0 &&
+				    mkd_app_menu_adjust_slot(mid, bv, a) != s)
+					inv_ok = 0;
+			}
+		}
+	}
+	check_that(inv_ok,
+	           "adjust_slot identity, zero preservation, and algebraic "
+	           "inverse over 1000 boundary triples");
+
+	/* Exhaust all 16 low-nibble combos (0x0..0xF) + high bits 0x10..0xFF.
+	 */
+	for (d = 0; d < 256u; d++) {
+		uint32_t want = ((d & 1u) ? (uint32_t)MOD_OPTION : 0u) |
+		                ((d & 2u) ? (uint32_t)MOD_COMMAND : 0u) |
+		                ((d & 4u) ? (uint32_t)MOD_CONTROL : 0u) |
+		                ((d & 8u) ? (uint32_t)MOD_SHIFT : 0u);
+		if (mkd_app_menu_decode_dynamic_modifiers(d) != want)
+			mod_ok = 0;
+	}
+	for (b = 4; b < 32; b++) {
+		for (d = 0; d < 16u; d++) {
+			uint32_t base =
+				mkd_app_menu_decode_dynamic_modifiers(d);
+			if (mkd_app_menu_decode_dynamic_modifiers(
+				    d | (1u << b)) != base)
+				high_ok = 0;
+		}
+	}
+	for (d = 0; d < 16u; d++) {
+		if (mkd_app_menu_decode_dynamic_modifiers(d | 0xfffffff0u) !=
+		    mkd_app_menu_decode_dynamic_modifiers(d))
+			high_ok = 0;
+	}
+	check_that(mod_ok,
+	           "decode_dynamic_modifiers exact across all 0x00..0xFF");
+	check_that(high_ok,
+	           "decode_dynamic_modifiers ignores all high bits 4..31");
+}
+
+static void
+check_space_menu_topologies(void)
+{
+	static const struct {
+		size_t ndisp;
+		size_t nuser[3];
+		int has_fs;
+		int cur_fs;
+	} topos[] = {
+		{ 0, { 0, 0, 0 }, 0, 0 }, { 1, { 0, 0, 0 }, 1, 1 },
+		{ 1, { 1, 0, 0 }, 0, 0 }, { 1, { 1, 0, 0 }, 1, 0 },
+		{ 1, { 1, 0, 0 }, 1, 1 }, { 1, { 2, 0, 0 }, 0, 0 },
+		{ 1, { 2, 0, 0 }, 1, 1 }, { 1, { 3, 0, 0 }, 1, 0 },
+		{ 2, { 1, 1, 0 }, 0, 0 }, { 2, { 1, 2, 0 }, 1, 0 },
+		{ 2, { 2, 1, 0 }, 1, 1 }, { 2, { 2, 2, 0 }, 0, 0 },
+		{ 2, { 3, 2, 0 }, 1, 0 }, { 3, { 1, 1, 1 }, 0, 0 },
+		{ 3, { 2, 1, 2 }, 1, 1 },
+	};
+	size_t ti, di, si, bi, k, checked_cases = 0;
+	int inv_ok = 1;
+
+	for (ti = 0; ti < TEST_LEN(topos); ti++) {
+		id ds = MSG(id, CLS("NSMutableArray"), "new");
+		char uuids[12][24];
+		size_t nuuid = 0, total_user = 0;
+		const char *bind_list[16];
+		size_t nbind = 0;
+		int expect_vis;
+
+		for (di = 0; di < topos[ti].ndisp; di++) {
+			id sp = MSG(id, CLS("NSMutableArray"), "new");
+			id cur = nil;
+
+			for (si = 0; si < topos[ti].nuser[di]; si++) {
+				id entry;
+
+				snprintf(uuids[nuuid], sizeof(uuids[nuuid]),
+				         "D%zu-U%zu", di + 1, si + 1);
+				entry = mk_sp(uuids[nuuid], 0,
+				              (uint64_t)(di * 10 + si + 1));
+				MSG1(void, sp, "addObject:", id, entry);
+				if (!cur && !topos[ti].cur_fs)
+					cur = entry;
+				nuuid++;
+				total_user++;
+			}
+			if (topos[ti].has_fs) {
+				id fs = mk_sp(di == 0 ? "FS-0" : "FS-N", 4,
+				              (uint64_t)(100 + di));
+
+				MSG1(void, sp, "addObject:", id, fs);
+				if (topos[ti].cur_fs)
+					cur = fs;
+			}
+			if (!cur)
+				cur = mk_sp("EMPTY-CUR", 4, 999);
+			MSG1(void, ds, "addObject:", id, mk_disp(cur, sp));
+			CFRelease(sp);
+		}
+		expect_vis = topos[ti].ndisp >= 2 ||
+		             (topos[ti].ndisp == 1 && total_user >= 2);
+		bind_list[nbind++] = NULL;
+		bind_list[nbind++] = "AllSpaces";
+		bind_list[nbind++] = "allspaces";
+		bind_list[nbind++] = "FS-0";
+		bind_list[nbind++] = "UNKNOWN-UUID";
+		for (si = 0; si < nuuid; si++)
+			bind_list[nbind++] = uuids[si];
+
+		for (bi = 0; bi < nbind; bi++) {
+			struct mkd_space_choice ch[16], small[2];
+			int vis = -1;
+			size_t m, checked_cnt = 0;
+			CFStringRef bstr =
+				bind_list[bi] ?
+					CFStringCreateWithCString(
+						NULL, bind_list[bi],
+						kCFStringEncodingUTF8) :
+					NULL;
+
+			memset(ch, 0, sizeof(ch));
+			m = mkd_dock_space_menu_build((CFArrayRef)ds, bstr, ch,
+			                               TEST_LEN(ch), &vis);
+			if (vis != expect_vis)
+				inv_ok = 0;
+			if (!expect_vis) {
+				if (m != 0)
+					inv_ok = 0;
+			} else {
+				if (m < 2 || m > TEST_LEN(ch) ||
+				    ch[0].kind != MKD_SPACE_CHOICE_ALL ||
+				    ch[m - 1].kind != MKD_SPACE_CHOICE_NONE)
+					inv_ok = 0;
+				for (k = 0; k < m && k < TEST_LEN(ch); k++)
+					if (ch[k].checked)
+						checked_cnt++;
+				if (checked_cnt != 1)
+					inv_ok = 0;
+				/* Verify small cap reports full count safely.
+				 */
+				memset(small, 0xa5, sizeof(small));
+				if (mkd_dock_space_menu_build((CFArrayRef)ds,
+				                               bstr, small, 1,
+				                               NULL) != m ||
+				    small[1].kind !=
+					    (enum mkd_space_choice_kind)
+						    0xa5a5a5a5u)
+					inv_ok = 0;
+			}
+			if (bstr)
+				CFRelease(bstr);
+			checked_cases++;
+		}
+		CFRelease(ds);
+	}
+	check_that(inv_ok && checked_cases >= 100,
+	           "single-checkmark invariant across display/space/binding "
+	           "topologies");
 }
 
 static void
@@ -923,6 +1098,7 @@ test_window_and_space_c_helpers(void)
 	                               "_CFURLString"),
 	                      MSG(id, dir_b, "absoluteString")),
 	           "mkd_dock_update_other_rows removes matching row");
+	check_space_menu_topologies();
 }
 
 static void
@@ -959,13 +1135,14 @@ test_copy_app_menu_decoding_and_dispatch(void)
 	id m = dm_create();
 	struct dm_data *d = dm_state(m);
 	id entries, menu, opts, sub, it, d1, d2, app_url, img;
-	char png_path[128];
+	char tmpdir[PATH_MAX], png_path[PATH_MAX];
 	CGSize sz;
 	size_t i;
 	int has_hdr, png_ok;
 
-	snprintf(png_path, sizeof(png_path), "/tmp/mkd-dock-menu-icon-%d.png",
-	         (int)getpid());
+	test_mkdtemp(tmpdir, sizeof(tmpdir), "mkd-dock-menu");
+	CHECK(snprintf(png_path, sizeof(png_path), "%s/icon.png", tmpdir) <
+	      (int)sizeof(png_path));
 	png_ok = write_sample_png(png_path, 256L, 256L);
 	entries = arr_of(
 		21, dict_of(1, STR("separator"), mkd_boolean(1)),
@@ -1153,7 +1330,7 @@ test_copy_app_menu_decoding_and_dispatch(void)
 			   "/System/Applications/TextEdit.app"),
 	           "app bundle icon-path 2x rep equals the Dock's ISIcon "
 	           "render at 16 pt @2x");
-	unlink(png_path);
+	test_rmtree(tmpdir);
 
 	d->mod_flags = MOD_OPTION | MOD_SHIFT;
 	invoke(mi(sub, "SubLeaf"));
@@ -1512,12 +1689,11 @@ test_non_running_and_other_items(void)
 	           "url Remove from Dock calls removeOtherURL:");
 }
 
-int
-main(void)
+static int
+run_dock_menu(void)
 {
 	void *pool = objc_autoreleasePoolPush();
 
-	test_app_init(0);
 	test_app_menu_c_helpers();
 	test_window_and_space_c_helpers();
 	test_copy_app_menu_decoding_and_dispatch();
@@ -1526,4 +1702,17 @@ main(void)
 	test_non_running_and_other_items();
 	objc_autoreleasePoolPop(pool);
 	return check_finish("dock-menu");
+}
+
+int
+test_dock_menu(void)
+{
+	return run_dock_menu();
+}
+
+__attribute__((weak)) int
+main(void)
+{
+	test_app_init(0);
+	return run_dock_menu();
 }
