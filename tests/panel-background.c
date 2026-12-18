@@ -1691,6 +1691,63 @@ fullscreen_never_floats(id docked, const struct mkd_space_target *targets,
 	MV(host2, "close");
 }
 
+static void
+font_resolution(void)
+{
+	id cfg, f, def_f, bf;
+	const char *nm, *bnm;
+
+	def_f = MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, 14.0);
+	cfg = dict1("fontSize", mkd_number(14.0));
+	mkd_put(cfg, "font", STR(""));
+	mkd_put(cfg, "useThemeFont", (id)kCFBooleanFalse);
+	check_that(!mkd_surface_validate(cfg),
+	           "empty font with useThemeFont=false validates");
+	f = mkd_surface_font(cfg);
+	check_that(
+		f && mkd_eq(f, def_f),
+		"default empty font resolves to Apple native menu bar font");
+
+	mkd_put(cfg, "useThemeFont", STR("bad"));
+	check_that(mkd_surface_validate(cfg) != NULL,
+	           "non-boolean useThemeFont is rejected by validation");
+
+	cfg = dict1("fontSize", mkd_number(15.0));
+	mkd_put(cfg, "font", STR("Helvetica"));
+	mkd_put(cfg, "useThemeFont", (id)kCFBooleanTrue);
+	mkd_put(cfg, "themeFont", STR("Courier"));
+	f = mkd_surface_font(cfg);
+	nm = f ? mkd_utf8(MID(f, "fontName")) : NULL;
+	check_that(f && nm && strstr(nm, "Helvetica") &&
+	                   fabs(MD(f, "pointSize") - 15.0) < 0.01,
+	           "explicit font takes precedence over useThemeFont");
+
+	bf = mkd_surface_bold_font(f);
+	bnm = bf ? mkd_utf8(MID(bf, "fontName")) : NULL;
+	check_that(bf && bnm && strstr(bnm, "Helvetica") &&
+	                   strstr(bnm, "Bold"),
+	           "bold menu font preserves custom family");
+
+	cfg = dict1("fontSize", mkd_number(13.0));
+	mkd_put(cfg, "font", STR(""));
+	mkd_put(cfg, "useThemeFont", (id)kCFBooleanTrue);
+	mkd_put(cfg, "themeFont", STR("Courier"));
+	f = mkd_surface_font(cfg);
+	nm = f ? mkd_utf8(MID(f, "fontName")) : NULL;
+	check_that(f && nm && strstr(nm, "Courier") &&
+	                   fabs(MD(f, "pointSize") - 13.0) < 0.01,
+	           "useThemeFont uses themeFont when explicit font is empty");
+
+	cfg = dict1("fontSize", mkd_number(14.0));
+	mkd_put(cfg, "font", STR(""));
+	mkd_put(cfg, "useThemeFont", (id)kCFBooleanTrue);
+	mkd_put(cfg, "themeFont", STR("NonExistentThemeFontXYZ"));
+	mkd_put(cfg, "theme", STR("unknown-custom-theme"));
+	f = mkd_surface_font(cfg);
+	check_that(f != nil && fabs(MD(f, "pointSize") - 14.0) < 0.01,
+	           "uninstalled themeFont falls back cleanly");
+}
+
 int
 main(void)
 {
@@ -1736,6 +1793,7 @@ main(void)
 	CFRelease(tasks);
 
 	validation(docked);
+	font_resolution();
 	snapshot_ordering(docked, targets, 1, host);
 	backdrop_gating(docked, targets, host);
 	fullscreen_never_floats(docked, targets, host);

@@ -462,8 +462,8 @@ layout(const struct mkd_space_target *tf, size_t tn, const char *tsig)
 	MSrc *nx, *old;
 	struct mkd_surface s;
 	char key[48];
-	id fr = MID(mkd_screens(), "firstObject"), ch = 0, t, pv, v;
-	double sz = 14, w;
+	id fr = MID(mkd_screens(), "firstObject"), ch = 0, pv, v;
+	double w;
 	size_t i, j, n;
 	f = tf ? tf : buf;
 	n = tf ? (memcpy(skey, tsig, sizeof(skey)), tn) : tgts(buf, skey);
@@ -474,13 +474,7 @@ layout(const struct mkd_space_target *tf, size_t tn, const char *tsig)
 		ht = s.thickness;
 		stx = CGRectGetMinX(s.content) - CGRectGetMinX(s.frame);
 	}
-	if ((t = mkd_get(cfg, "fontSize")))
-		sz = fmin(32, fmax(8, mkd_double(t)));
-	if ((t = mkd_get(cfg, "font")))
-		ch = MSG2(id, CLS("NSFont"), "fontWithName:size:", id, t,
-		          double, sz);
-	ch = ch ? ch :
-	          MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", double, sz);
+	ch = mkd_surface_font(cfg);
 	if (mkd_assign(&fnt, ch), build(), w = fmax(1, ceil(MEND())),
 	    !(nx = calloc(n ? n : 1, sizeof(*nx))))
 		goto tail;

@@ -90,6 +90,10 @@ Key fields in `config/panel.json`:
 
 - `clock`: Enables the built-in panel clock (`true` or `false`).
 
+- `font`: Custom font family or PostScript name for panel menus and clock (default `""`, which uses Apple's native menu bar font).
+
+- `useThemeFont`: Uses the active KDE theme's font when `font` is empty (`true` or `false`, default `false`). Falls back to Apple's native menu bar font if the theme font is not installed.
+
 - `fontSize`: Menu and label size in points (default `14`).
 
 - `text`, `selectionText`, `background`, `selection`: Normalized RGB colour arrays updated by **mkd -t**.

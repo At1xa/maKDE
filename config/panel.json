@@ -8,6 +8,8 @@
   "integrated": true,
   "clock": false,
   "backgroundOwner": "org.makde.panel",
+  "font": "",
+  "useThemeFont": false,
   "fontSize": 14,
   "text": [
     0.9019607843137255,

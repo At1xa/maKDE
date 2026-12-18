@@ -771,6 +771,7 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	                                           "contrastSaturation",
 	                                           "shadow",
 	                                           "font",
+	                                           "useThemeFont",
 	                                           "fontSize",
 	                                           "clock",
 	                                           "fullscreenReveal",
@@ -790,6 +791,7 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	                                        "noiseStrength",
 	                                        "backgroundContrast",
 	                                        "font",
+	                                        "useThemeFont",
 	                                        "fontSize",
 	                                        "background",
 	                                        "text",
@@ -850,6 +852,7 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	emit_num_opt(out, 4, panel, "contrastSaturation", 0, 1, 1);
 	emit_bool_opt(out, 4, panel, "shadow", 1, 1);
 	emit_str_opt(out, 4, panel, "font", "", 1);
+	emit_bool_opt(out, 4, panel, "useThemeFont", 0, 1);
 	emit_num_opt(out, 4, panel, "fontSize", 14, 0, 1);
 	if (IS_T(mkd_json_get(panel, "clock"), Dictionary))
 		emit_dict_opt(out, 4, panel, "clock", 1);
@@ -876,6 +879,7 @@ format_config(CFDictionaryRef cfg, struct mkd_sb *out)
 	emit_num_opt(out, 4, mb, "noiseStrength", 5, 0, 1);
 	emit_bool_opt(out, 4, mb, "backgroundContrast", 1, 1);
 	emit_str_opt(out, 4, mb, "font", "", 1);
+	emit_bool_opt(out, 4, mb, "useThemeFont", 0, 1);
 	emit_num_opt(out, 4, mb, "fontSize", 14, 0, 1);
 	emit_color_opt(out, 4, mb, "background", "#292e33", 1);
 	emit_color_opt(out, 4, mb, "text", "#f2f2f2", 1);

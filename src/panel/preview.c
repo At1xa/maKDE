@@ -456,7 +456,6 @@ preview_release_background(struct panel_preview *p)
 static void
 preview_apply_clock_style(struct panel_preview *p)
 {
-	id size = p->config ? mkd_get(p->config, "fontSize") : 0;
 	id foreground;
 
 	if (p->config)
@@ -464,11 +463,8 @@ preview_apply_clock_style(struct panel_preview *p)
 		                                MC("NSColor", "whiteColor"));
 	else
 		foreground = MC("NSColor", "whiteColor");
-	mkd_clock_set_font(
-		&p->clock_renderer,
-		(CTFontRef)MSG1(
-			id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat,
-			fmin(fmax(size ? mkd_double(size) : 14, 8), 32)));
+	mkd_clock_set_font(&p->clock_renderer,
+	                   (CTFontRef)mkd_surface_font(p->config));
 	mkd_clock_set_foreground(&p->clock_renderer,
 	                          MSG(CGColorRef, foreground, "CGColor"));
 }

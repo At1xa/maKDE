@@ -769,6 +769,9 @@ test_export_cache_and_reload(const char *tmp)
 
 	/* Verify config.json panel & menubar colors + preserved keys */
 	raw = read_rel(e.cfg, "config.json");
+	CHECK(raw &&
+	      strstr(raw, "\"font\": \"\",\n    \"useThemeFont\": false,") !=
+	              NULL);
 	pj = json_decode(raw);
 	free(raw);
 	CHECK(pj);

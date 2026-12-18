@@ -303,6 +303,38 @@ mkd_surface_read(id p, unsigned long opt)
 	}
 	return obj;
 }
+static void
+attach_theme_font(id cfg, id root_obj, const char *cfg_path)
+{
+	id th, td, f;
+	const char *tname, *slash;
+	char p[1024];
+
+	if (!mkd_kind(cfg, "NSMutableDictionary") ||
+	    !mkd_kind(root_obj, "NSDictionary"))
+		return;
+	th = mkd_get(root_obj, "theme");
+	if (mkd_kind(th, "NSString") && mkd_length(th) &&
+	    !mkd_get(cfg, "theme"))
+		mkd_put(cfg, "theme", th);
+	if (mkd_get(cfg, "themeFont") || !cfg_path ||
+	    !mkd_kind(th, "NSString") || !(tname = mkd_utf8(th)) || !*tname ||
+	    strchr(tname, '/') || strstr(tname, ".."))
+		return;
+	slash = strrchr(cfg_path, '/');
+	if (!slash)
+		return;
+	if ((unsigned)snprintf(p, sizeof(p), "%.*s/themes/%s.json",
+	                       (int)(slash - cfg_path), cfg_path,
+	                       tname) >= sizeof(p))
+		return;
+	td = mkd_json_decode(
+		MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, STR(p)),
+		0);
+	if (mkd_kind(td, "NSDictionary") &&
+	    mkd_kind((f = mkd_get(td, "font")), "NSString") && mkd_length(f))
+		mkd_put(cfg, "themeFont", f);
+}
 id
 mkd_surface_configuration(id rt, unsigned long opt)
 {
@@ -332,6 +364,7 @@ mkd_surface_configuration(id rt, unsigned long opt)
 			if (mkd_kind(def_cfg, "NSMutableDictionary")) {
 				MV1(def_cfg, "addEntriesFromDictionary:", id,
 				    sub);
+				attach_theme_font(def_cfg, obj, base);
 				return def_cfg;
 			}
 			return sub;
@@ -339,8 +372,11 @@ mkd_surface_configuration(id rt, unsigned long opt)
 		if (mkd_get(obj, "theme") || mkd_get(obj, "icons") ||
 		    mkd_get(obj, "menubar") || mkd_get(obj, "dock") ||
 		    mkd_get(obj, "finder") || mkd_get(obj, "windowButtons") ||
-		    !mkd_count(obj))
+		    !mkd_count(obj)) {
+			if (def_cfg)
+				attach_theme_font(def_cfg, obj, base);
 			return def_cfg ? def_cfg : obj;
+		}
 		return obj;
 	}
 	return mkd_surface_read(full, opt);
@@ -400,7 +436,8 @@ mkd_surface_validate(id cfg)
 		"\0minLength\0maxLength\0fontSize\0blurStrength\0saturation\0"
 		"noiseStrength\0\0floating\0panelCovered\0\0floating\0customVi"
 		"ews\0windowlessButtons\0shadow\0clock\0integrated\0fullscreen"
-		"Reveal\0dockTilePlugins\0backgroundContrast\0\0edge\0height\0"
+		"Reveal\0dockTilePlugins\0backgroundContrast\0useThemeFont\0"
+		"\0edge\0height\0"
 		"x\0y\0width\0pane"
 		"lStyle\0";
 	static const char vc[] =
@@ -458,6 +495,10 @@ mkd_surface_validate(id cfg)
 			         *e ? e : "must be a number from 0 to 10");
 			return eb;
 		}
+	if ((v = mkd_get(cfg, "theme")) && !mkd_kind(v, "NSString"))
+		return "ERROR: invalid theme.\n";
+	if ((v = mkd_get(cfg, "themeFont")) && !mkd_kind(v, "NSString"))
+		return "ERROR: invalid themeFont.\n";
 	return 0;
 }
 CS
@@ -581,6 +622,85 @@ int
 mkd_surface_rgb(id vals, double out[3])
 {
 	return prgb(vals, out);
+}
+static id
+lookup_named_font(const char *name, double sz)
+{
+	id ns, f, fm;
+
+	if (!name || !*name)
+		return nil;
+	ns = STR(name);
+	if ((f = MSG2(id, CLS("NSFont"), "fontWithName:size:", id, ns, CGFloat,
+	              sz)))
+		return f;
+	fm = MC("NSFontManager", "sharedFontManager");
+	if (fm && (f = MSG4(id, fm, "fontWithFamily:traits:weight:size:", id,
+	                    ns, unsigned long, 0UL, long, 5L, CGFloat, sz)))
+		return f;
+	return nil;
+}
+id
+mkd_surface_font(id cfg)
+{
+	static const char *const oxy_fb[] = { "Oxygen-Sans", "Oxygen Sans",
+	                                      "Noto Sans", "DejaVu Sans",
+	                                      NULL };
+	static const char *const def_fb[] = { "Noto Sans", "DejaVu Sans",
+	                                      NULL };
+	id v;
+	double sz = 14.0;
+	const char *s;
+
+	if (cfg && (v = mkd_get(cfg, "fontSize")) && ISN(v))
+		sz = fmin(fmax(mkd_double(v), 8.0), 32.0);
+	if (cfg && mkd_kind((v = mkd_get(cfg, "font")), "NSString") &&
+	    (s = mkd_utf8(v)) && *s) {
+		id f = lookup_named_font(s, sz);
+
+		if (f)
+			return f;
+	}
+	if (cfg && mkd_flag(mkd_get(cfg, "useThemeFont"))) {
+		const char *const *fb = def_fb;
+		size_t i;
+
+		if (mkd_kind((v = mkd_get(cfg, "themeFont")), "NSString") &&
+		    (s = mkd_utf8(v)) && *s) {
+			id f = lookup_named_font(s, sz);
+
+			if (f)
+				return f;
+		}
+		if (mkd_kind((v = mkd_get(cfg, "theme")), "NSString") &&
+		    (s = mkd_utf8(v)) && !strncasecmp(s, "oxygen", 6))
+			fb = oxy_fb;
+		for (i = 0; fb[i]; i++) {
+			id f = lookup_named_font(fb[i], sz);
+
+			if (f)
+				return f;
+		}
+	}
+	return MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, sz);
+}
+id
+mkd_surface_bold_font(id base)
+{
+	id fm, bf;
+	double sz;
+
+	if (base && (fm = MC("NSFontManager", "sharedFontManager"))) {
+		bf = MSG2(id, fm, "convertFont:toHaveTrait:", id, base,
+		          unsigned long, 2UL);
+		if (bf &&
+		    (MSG1(unsigned long, fm, "traitsOfFont:", id, bf) & 2UL))
+			return bf;
+	}
+	sz = base ? MD(base, "pointSize") : 14.0;
+	if (!(sz > 0.0))
+		sz = 14.0;
+	return MSG1(id, CLS("NSFont"), "boldSystemFontOfSize:", CGFloat, sz);
 }
 id
 mkd_surface_color(id vals, id fb)

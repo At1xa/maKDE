@@ -97,6 +97,7 @@ struct spec {
 	char *plasma_colors;
 	char *icon_dir;
 	char *deco_dir;
+	char *font;
 	int scheme_only;
 };
 
@@ -116,6 +117,7 @@ spec_free(struct spec *s)
 	free(s->plasma_colors);
 	free(s->icon_dir);
 	free(s->deco_dir);
+	free(s->font);
 	free(s);
 }
 struct ex {
@@ -150,14 +152,18 @@ static const struct {
 };
 static const char *cks[4] = { "background", "text", "selection",
                               "selectionText" };
-static const char *const lk_ini[8] = { "plasmarc][Theme",
-                                       "name",
-                                       "kdeglobals][General",
-                                       "ColorScheme",
-                                       "kdeglobals][Icons",
-                                       "Theme",
-                                       "kwinrc][org.kde.kdecoration2",
-                                       "theme" };
+static const char *const lk_ini[12] = { "plasmarc][Theme",
+                                        "name",
+                                        "kdeglobals][General",
+                                        "ColorScheme",
+                                        "kdeglobals][Icons",
+                                        "Theme",
+                                        "kwinrc][org.kde.kdecoration2",
+                                        "theme",
+                                        "kdeglobals][General",
+                                        "menuFont",
+                                        "kdeglobals][General",
+                                        "font" };
 static const char usg[] =
 	"usage: mkd [-v] -t [-s | -l | NAME] [-a COLOR] [-d DECO] [-n] [-r]\n"
 	"   or: mkd [-v] -t -i [1 | 0 | -s] [NAME...]\n\n"
@@ -1017,13 +1023,36 @@ fk2(const struct ctx *c, const char *a, const char *b, int k)
 	char *p = scan_kde(c, k, a, 0);
 	return p ? p : scan_kde(c, k, b, 0);
 }
+static char *
+parse_kde_font_family(const char *raw)
+{
+	const char *comma, *end;
+	size_t len;
+	char *out;
+
+	if (!raw)
+		return NULL;
+	while (*raw && isspace((unsigned char)*raw))
+		raw++;
+	comma = strchr(raw, ',');
+	end = comma ? comma : raw + strlen(raw);
+	while (end > raw && isspace((unsigned char)end[-1]))
+		end--;
+	len = (size_t)(end - raw);
+	if (!len)
+		return NULL;
+	out = emalloc(len + 1);
+	memcpy(out, raw, len);
+	out[len] = 0;
+	return out;
+}
 static int
 res_loc(const char *nm, const struct ctx *c, struct spec **out)
 {
 	static const char *fb[3] = { "oxygen", "breeze", "breeze-dark" };
 	struct spec *s = ecalloc(1, sizeof(*s));
 	char sb[PATH_MAX], df[PATH_MAX], *ld, *pd, *cf, *id = 0, *hkp,
-							*v[4] = { 0 };
+							*v[6] = { 0 };
 	const char *lb, *pt;
 	int i;
 	*out = 0;
@@ -1032,7 +1061,7 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		lb = pb(ld);
 		s->lnf_id = copy_string(lb);
 		I(SN(df, PATH_MAX, "%s/%s", ld, "contents/defaults"),
-		  ini_r(df, 0, lk_ini, v, 4));
+		  ini_r(df, 0, lk_ini, v, 6));
 		pt = v[0];
 		I(pt && EQ(pt, "default") &&
 		          mkd_starts(lb, "org.kde.breeze") &&
@@ -1044,6 +1073,7 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		s->plasma_dir = scan_kde(c, 1, s->plasma_name, 0);
 		s->color_file = scan_kde(c, 2, s->color_name, 0);
 		s->icon_dir = scan_kde(c, 3, s->icon_name, 0);
+		s->font = parse_kde_font_family(v[4] ? v[4] : v[5]);
 		I(v[3],
 		  s->deco_dir = fk2(c, v[3],
 		                    mkd_starts(v[3], "__aurorae__svg__") ?
@@ -1052,6 +1082,8 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		                    4));
 		free(v[0]);
 		free(v[3]);
+		free(v[4]);
+		free(v[5]);
 		free(ld);
 		*out = s;
 		return 0;
@@ -1532,6 +1564,8 @@ save_theme_def(const struct ctx *c, const struct spec *s)
 	mkd_json_set_str(d, "iconTheme", NV(s->icon_name));
 	mkd_json_set_str(d, "decoration", NV(s->deco_dir));
 	mkd_json_set_str(d, "accent", c->ha ? c->hex : "");
+	if (NE(s->font))
+		mkd_json_set_str(d, "font", s->font);
 	rc = mkd_json_save_file(path, d);
 	CFRelease(d);
 	return rc < 0 ? errf("write %s", path) : 0;
