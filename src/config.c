@@ -4,12 +4,14 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "util.h"
 #include "config.h"
 
@@ -437,14 +439,15 @@ mkd_json_load_dict(const char *path, CFMutableDictionaryRef *out, char *err,
 	char *raw;
 	struct stat sb;
 	CFTypeRef parsed;
+	int fd, er, has_sb;
 
 	if (err && err_cap)
 		err[0] = '\0';
 	if (!path || !*path || !out)
 		return -1;
-	raw = read_text(path);
-	if (!raw) {
-		int er = errno;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		er = errno;
 		if (er == ENOENT && lstat(path, &sb) < 0 && errno == ENOENT) {
 			*out = CFDictionaryCreateMutable(
 				NULL, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -456,7 +459,17 @@ mkd_json_load_dict(const char *path, CFMutableDictionaryRef *out, char *err,
 			         strerror(er));
 		return -1;
 	}
-	if (!stat(path, &sb) && S_ISREG(sb.st_mode) &&
+	has_sb = fstat(fd, &sb) == 0;
+	raw = read_descriptor(fd, 0);
+	er = errno;
+	close(fd);
+	if (!raw) {
+		if (err && err_cap)
+			snprintf(err, err_cap, "cannot read %s: %s", path,
+			         strerror(er));
+		return -1;
+	}
+	if (has_sb && S_ISREG(sb.st_mode) &&
 	    (off_t)strlen(raw) != sb.st_size) {
 		free(raw);
 		if (err && err_cap)

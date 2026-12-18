@@ -192,8 +192,8 @@ run_injector(const char *tl, int np, char *const *px, int nd, char *const *dy,
 }
 
 static int
-runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
-             const char *dov, pid_t pov)
+runtime_load_pid(const struct rt_ctx *c, int nn, char *const *ns,
+                 const char *mi, const char *dov, pid_t pov, pid_t *pid_out)
 {
 	const char *md = mi && *mi ? mi : "0";
 	const char *app = nn > 0 ? runtime_app(ns[0]) : "";
@@ -401,6 +401,8 @@ runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
 	}
 	ok = 1;
 out:
+	if (ok && pid_out)
+		*pid_out = pid;
 	if (lg) {
 		unlink(lg);
 		free(lg);
@@ -418,6 +420,13 @@ out:
 }
 
 static int
+runtime_load(const struct rt_ctx *c, int nn, char *const *ns, const char *mi,
+             const char *dov, pid_t pov)
+{
+	return runtime_load_pid(c, nn, ns, mi, dov, pov, 0);
+}
+
+static int
 runtime_run(const struct rt_ctx *c, const char *nm, int ld, int ac,
             char *const *av)
 {
@@ -431,10 +440,11 @@ runtime_run(const struct rt_ctx *c, const char *nm, int ld, int ac,
 		ac = 2;
 		av = fp;
 	}
-	if (ld && !runtime_load(c, 1, (char *[]){ (char *)nm },
-	                        getenv("MKD_RELAUNCH"), 0, 0))
+	pid = 0;
+	if (ld && !runtime_load_pid(c, 1, (char *[]){ (char *)nm },
+	                            getenv("MKD_RELAUNCH"), 0, 0, &pid))
 		return 1;
-	if ((pid = wait_app(c, app, 1)) <= 0)
+	if (pid <= 0 && (pid = wait_app(c, app, 1)) <= 0)
 		return 1;
 	snprintf(pb, sizeof(pb), "%d", (int)pid);
 	if (runtime_loaded(c, nm, pb, pt, sizeof(pt))) {

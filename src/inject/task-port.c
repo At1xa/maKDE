@@ -1,13 +1,17 @@
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/types.h>
 #include <sys/un.h>
 #include <errno.h>
 #include <limits.h>
 #include <mach/mach.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "../util.h"
 #include "task-port.h"
 static int
 fullio(int fd, void *buf, size_t n, int out)
@@ -28,15 +32,7 @@ fullio(int fd, void *buf, size_t n, int out)
 int
 mkd_root_socket_path(char *out, size_t sz)
 {
-	const char *ev;
-	int n;
-	if (!out || !sz)
-		return -1;
-	if ((ev = getenv("MKD_ROOT_SOCKET")) && *ev)
-		n = snprintf(out, sz, "%s", ev);
-	else
-		n = snprintf(out, sz, "/var/run/makde/%d.sock", (int)getuid());
-	return n > 0 && (size_t)n < sz ? 0 : -1;
+	return mkd_root_socket(out, sz);
 }
 kern_return_t
 mkd_task_for_pid_at(const char *sp, pid_t pid, task_t *out)

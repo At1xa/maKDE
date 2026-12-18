@@ -346,29 +346,15 @@ mkd_menubar_style_build(const char *root, const char *settings,
 		         cv[2], s.iv[1], cv[0], cv[1]);
 	else
 		snprintf(kawase, ksz, "kawase-off");
-	if (has_assets)
-		snprintf(style, ssz,
-		         "style-set "
-		         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
-		         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%"
-		         "02x%02x\","
-		         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":"
-		         "%.2f,"
-		         "\"assets\":\"%s\"}",
-		         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r,
-		         s.col[1].g, s.col[1].b, s.col[2].r, s.col[2].g,
-		         s.col[2].b, s.col[3].r, s.col[3].g, s.col[3].b,
-		         s.iv[3], s.iv[4], s.iv[0], s.dv[0], staged);
-	else
-		snprintf(style, ssz,
-		         "style-set "
-		         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
-		         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%"
-		         "02x%02x\","
-		         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":"
-		         "%.2f}",
-		         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r,
-		         s.col[1].g, s.col[1].b, s.col[2].r, s.col[2].g,
-		         s.col[2].b, s.col[3].r, s.col[3].g, s.col[3].b,
-		         s.iv[3], s.iv[4], s.iv[0], s.dv[0]);
+	snprintf(style, ssz,
+	         "style-set "
+	         "{\"bg\":\"#%02x%02x%02x\",\"fg\":\"#%02x%02x%02x\""
+	         ",\"accent\":\"#%02x%02x%02x\",\"border\":\"#%02x%02x%02x\","
+	         "\"height\":%d,\"radius\":%d,\"blur\":%d,\"opacity\":%.2f"
+	         "%s%s%s}",
+	         s.col[0].r, s.col[0].g, s.col[0].b, s.col[1].r, s.col[1].g,
+	         s.col[1].b, s.col[2].r, s.col[2].g, s.col[2].b, s.col[3].r,
+	         s.col[3].g, s.col[3].b, s.iv[3], s.iv[4], s.iv[0], s.dv[0],
+	         has_assets ? ",\"assets\":\"" : "", has_assets ? staged : "",
+	         has_assets ? "\"" : "");
 }

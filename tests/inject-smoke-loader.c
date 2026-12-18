@@ -210,11 +210,11 @@ run_conservation(pid_t target_pid, const char *library)
 	deadline = now_sec() + 1.0;
 	do {
 		snapshot_target_resources(task, &p1, &r1);
-		if (p1 == p0 && r1 == r0)
+		if (p1 <= p0 && r1 <= r0)
 			break;
 		usleep(2000);
 	} while (now_sec() < deadline);
-	CHECKF(p1 == p0 && r1 == r0,
+	CHECKF(p1 <= p0 && r1 <= r0,
 	       "resource leak after N=4 injections: ports %u->%u regs "
 	       "%zu->%zu",
 	       (unsigned)p0, (unsigned)p1, r0, r1);

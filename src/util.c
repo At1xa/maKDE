@@ -652,19 +652,17 @@ mkd_proc_path(pid_t pid, char *buf, size_t cap)
 	return 1;
 }
 pid_t
-mkd_exe_pid(const char *path)
+mkd_exe_pid_in(const struct kinfo_proc *ls, size_t n, const char *path)
 {
-	struct kinfo_proc *ls;
 	char pb[PROC_PIDPATHINFO_MAXSIZE];
 	const char *base, *slash;
-	size_t i, n = 0, blen;
+	size_t i, blen;
 	pid_t best = 0, cp;
-	if (!path || !*path)
+	if (!ls || !n || !path || !*path)
 		return 0;
 	slash = strrchr(path, '/');
 	base = slash && slash[1] ? slash + 1 : path;
 	blen = strlen(base);
-	ls = mkd_processes(&n);
 	for (i = 0; i < n; i++) {
 		cp = ls[i].kp_proc.p_pid;
 		if (cp <= 0 || (best && cp >= best))
@@ -677,6 +675,18 @@ mkd_exe_pid(const char *path)
 		if (mkd_proc_path(cp, pb, sizeof(pb)) && !strcmp(pb, path))
 			best = cp;
 	}
+	return best;
+}
+pid_t
+mkd_exe_pid(const char *path)
+{
+	struct kinfo_proc *ls;
+	size_t n = 0;
+	pid_t best;
+	if (!path || !*path)
+		return 0;
+	ls = mkd_processes(&n);
+	best = mkd_exe_pid_in(ls, n, path);
 	free(ls);
 	return best;
 }

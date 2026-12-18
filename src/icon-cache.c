@@ -62,7 +62,10 @@ struct bctx {
 };
 
 static pthread_mutex_t clk = PTHREAD_MUTEX_INITIALIZER;
-static struct vec clm;
+static struct {
+	char **slots;
+	size_t n, cap;
+} clm;
 static int fw_loaded[2];
 
 static int errf(char *, size_t, const char *, ...)
@@ -367,6 +370,52 @@ cidx_hash(const char *s)
 		h *= 1099511628211ULL;
 	}
 	return h;
+}
+
+static int
+clm_claim(const char *nm)
+{
+	size_t mask, slot, i, ncap;
+	char **ns;
+
+	if (clm.n * 2 >= clm.cap) {
+		ncap = clm.cap ? clm.cap * 2 : 256;
+		ns = ecalloc(ncap, sizeof(*ns));
+		mask = ncap - 1;
+		for (i = 0; i < clm.cap; i++) {
+			if (!clm.slots[i])
+				continue;
+			slot = (size_t)cidx_hash(clm.slots[i]) & mask;
+			while (ns[slot])
+				slot = (slot + 1) & mask;
+			ns[slot] = clm.slots[i];
+		}
+		free(clm.slots);
+		clm.slots = ns;
+		clm.cap = ncap;
+	}
+	mask = clm.cap - 1;
+	slot = (size_t)cidx_hash(nm) & mask;
+	while (clm.slots[slot]) {
+		if (!strcmp(clm.slots[slot], nm))
+			return 0;
+		slot = (slot + 1) & mask;
+	}
+	clm.slots[slot] = copy_string(nm);
+	clm.n++;
+	return 1;
+}
+
+static void
+clm_free(void)
+{
+	size_t i;
+
+	for (i = 0; i < clm.cap; i++)
+		free(clm.slots[i]);
+	free(clm.slots);
+	clm.slots = NULL;
+	clm.n = clm.cap = 0;
 }
 
 static void
@@ -1258,9 +1307,7 @@ batch_apply(int i, struct bctx *b, char *e, size_t c)
 		r = &rs.v[k];
 		nm = r->nm;
 		pthread_mutex_lock(&clk);
-		fr = !mkd_vec_has(&clm, nm);
-		if (fr)
-			vpush(&clm, nm);
+		fr = clm_claim(nm);
 		pthread_mutex_unlock(&clk);
 		if (!fr)
 			continue;
@@ -1518,7 +1565,7 @@ mkd_icon_main(int argc, char **argv, int is_app)
 		for (k = 0; k < n; k++)
 			printf("Replaced %zu cache bitmaps.\n", bc.cnt[k]);
 		free(bc.cnt);
-		vfree(&clm);
+		clm_free();
 	} else if (!strcmp(cmd, "check-size") && argc == 3) {
 		norm_path(argv[2], p, sizeof(p));
 		check_size(p);

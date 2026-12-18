@@ -104,15 +104,28 @@ add_proc(struct rent *e, pid_t p, const char *m, int w)
 	e->w[e->k++] = w;
 }
 
-static pid_t
-report_find_proc(struct mkd_report *r, const char *name)
+static void
+report_load_procs(struct mkd_report *r)
 {
 	if (!r->procs_loaded) {
 		r->procs = mkd_processes(&r->nprocs);
 		r->procs_loaded = 1;
 	}
+}
+
+static pid_t
+report_find_proc(struct mkd_report *r, const char *name)
+{
+	report_load_procs(r);
 	return r->procs ? mkd_find_proc_in(r->procs, r->nprocs, name, 0, 0) :
 	                  0;
+}
+
+static pid_t
+report_find_exe(struct mkd_report *r, const char *path)
+{
+	report_load_procs(r);
+	return r->procs ? mkd_exe_pid_in(r->procs, r->nprocs, path) : 0;
 }
 
 static void
@@ -202,7 +215,8 @@ measure(struct mkd_report *r, const char *d, char *const *sp, int ns,
 				add_proc(e, id, sp[i + 2], 1);
 			i += 2;
 		} else if (!strcmp(a, "exe") && i + 2 < ns) {
-			add_proc(e, mkd_exe_pid(sp[i + 1]), sp[i + 2], 1);
+			add_proc(e, report_find_exe(r, sp[i + 1]), sp[i + 2],
+			         1);
 			i += 2;
 		}
 	}

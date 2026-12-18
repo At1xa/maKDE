@@ -86,6 +86,8 @@ int mkd_process_named(const char *name);
 /* A living process owned by the calling user; zero when none is found. */
 int mkd_user_process_named(const char *name);
 int mkd_proc_path(pid_t pid, char *buf, size_t cap);
+pid_t mkd_exe_pid_in(const struct kinfo_proc *list, size_t n,
+                     const char *path);
 pid_t mkd_exe_pid(const char *path);
 int mkd_root_socket(char *buf, size_t cap);
 uint64_t mkd_now_ms(void);

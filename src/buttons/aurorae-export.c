@@ -34,7 +34,7 @@ main(int argc, char **argv)
 	struct vec es = { 0 };
 	struct kde_svg *svg, *max_svg = 0;
 	struct kde_rect t;
-	char *css = 0, *sl, rc[PATH_MAX], p[PATH_MAX], l[PATH_MAX],
+	char *css = 0, *rct = 0, *sl, rc[PATH_MAX], p[PATH_MAX], l[PATH_MAX],
 	     d[PATH_MAX], v[128];
 	double bs[2] = { MKD_BUTTON_LOGICAL_SIZE, MKD_BUTTON_LOGICAL_SIZE },
 	       f;
@@ -59,14 +59,18 @@ main(int argc, char **argv)
 			       mkd_file_exists(rc));
 		vfree(&es);
 	}
-	for (k = 0; hrc && k < 2; k++)
-		for (s = 0; s < 2; s++)
-			if (kde_ini_get(rc, s ? "Layout" : "General",
-			                k ? "ButtonHeight" : "ButtonWidth", v,
-			                128)) {
-				bs[k] = strtod(v, 0);
-				s = 2;
-			}
+	if (hrc && (rct = read_text(rc))) {
+		for (k = 0; k < 2; k++)
+			for (s = 0; s < 2; s++)
+				if (kde_ini_get_buf(
+					    rct, s ? "Layout" : "General",
+					    k ? "ButtonHeight" : "ButtonWidth",
+					    v, 128)) {
+					bs[k] = strtod(v, 0);
+					s = 2;
+				}
+		free(rct);
+	}
 	if (bs[0] <= 0 || bs[1] <= 0)
 		die("invalid button size");
 	for (mkdir_p(c.pos[1]), k = 0; k < 4; k++) {
