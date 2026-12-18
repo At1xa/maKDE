@@ -232,12 +232,6 @@ mkd_docking_current(const struct mkd_docking *state, const char *key)
 	return state && key && state->desktop && !strcmp(state->desktop, key);
 }
 
-int
-mkd_docking_touch(struct mkd_docking *state, int docked)
-{
-	return mkd_docking_set(state, state ? state->desktop : NULL, docked);
-}
-
 void
 mkd_docking_clear(struct mkd_docking *state)
 {

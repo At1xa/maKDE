@@ -125,8 +125,6 @@ ds_adv(struct mkd_dock_session *s, int stage)
 	pid_t ch, r;
 	int st = 0;
 
-	if (!mkd_asset_dir(s->root, "panel", as, PATH_MAX))
-		snprintf(as, PATH_MAX, "%s/build/assets/panel", s->root);
 	if (stage == DS_STAGE_RELEASE) {
 		old = mkd_dock_port(s->oldport);
 		st = old ? mkd_dock_send(old, 1, &verb, 0) : 3;
@@ -157,6 +155,10 @@ ds_adv(struct mkd_dock_session *s, int stage)
 			  while ((cr = waitpid(ch, &cst, WNOHANG)) < 0 &&
 				 errno == EINTR)
 				  ;
+			  if (cr == 0)
+				  while ((cr = waitpid(ch, &cst, 0)) < 0 &&
+					 errno == EINTR)
+					  ;
 			  dispatch_source_cancel(ds);
 			  if (!s->stopped) {
 				  if (child_ok(cr, ch, cst))
@@ -185,6 +187,8 @@ ds_adv(struct mkd_dock_session *s, int stage)
 	}
 	if (s->stopped)
 		return;
+	if (!mkd_asset_dir(s->root, "panel", as, PATH_MAX))
+		snprintf(as, PATH_MAX, "%s/build/assets/panel", s->root);
 	ds_done(s, !ds_req(s, "frames-retire", as));
 }
 

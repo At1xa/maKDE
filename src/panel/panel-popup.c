@@ -236,10 +236,7 @@ send_view_click(id win, id view, CGPoint pt, unsigned long btn,
 	                   double, long, id, long, long, float);
 	static const unsigned long t[2][3] = { { 1UL, 3UL, 25UL },
 	                                       { 2UL, 4UL, 26UL } };
-	static const char *const sel[2][3] = {
-		{ "mouseDown:", "rightMouseDown:", "otherMouseDown:" },
-		{ "mouseUp:", "rightMouseUp:", "otherMouseUp:" }
-	};
+	SEL sel[2][3];
 	unsigned long bi = btn < 2UL ? btn : 2UL;
 	CGPoint wpt =
 		MSG1(CGPoint, win, "convertPointFromScreen:", CGPoint, pt);
@@ -250,13 +247,18 @@ send_view_click(id win, id view, CGPoint pt, unsigned long btn,
 		"windowNumber:context:eventNumber:clickCount:pressure:");
 	int ph;
 
+	sel[0][0] = MKD_SEL("mouseDown:");
+	sel[0][1] = MKD_SEL("rightMouseDown:");
+	sel[0][2] = MKD_SEL("otherMouseDown:");
+	sel[1][0] = MKD_SEL("mouseUp:");
+	sel[1][1] = MKD_SEL("rightMouseUp:");
+	sel[1][2] = MKD_SEL("otherMouseUp:");
 	for (ph = 0; ph <= (send_up != 0); ph++) {
 		id ev = ((mefn)objc_msgSend)(CLS("NSEvent"), ms, t[ph][bi],
 		                             wpt, mods, now, wn, nil,
 		                             (long)btn, 1L, ph ? 0.0f : 1.0f);
 		if (ev)
-			MSG1_SEL(void, view, sel_registerName(sel[ph][bi]), id,
-			         ev);
+			MSG1_SEL(void, view, sel[ph][bi], id, ev);
 	}
 }
 

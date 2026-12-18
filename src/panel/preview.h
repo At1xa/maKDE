@@ -9,3 +9,7 @@ int runIntegratedPanel(id, double, int);
 int panelHostStatus(int, id);
 id mkd_panel_app_shared(void);
 void runUntilStopped(double);
+int mkd_panel_parse_int_range(const char *, long, long, long *);
+int mkd_panel_parse_double_range(const char *, double, double, int, double *);
+int mkd_panel_apply_settings(id, int, const char *const *);
+int mkd_panel_format_setting(id, const char *, char *, size_t);

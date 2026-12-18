@@ -107,6 +107,11 @@ enum {
 #define MODIFIER_OPTION (1UL << 19)
 #define MODIFIER_COMMAND (1UL << 20)
 
+struct mkd_task_model_state {
+	uint64_t generation;
+	int structural;
+};
+
 struct dock_items {
 	id items;
 	id workspace_observers;
@@ -147,7 +152,12 @@ static void items_perform_action(id self, SEL cmd, MKDDockAction action,
 static Class dock_items_type;
 static ptrdiff_t dock_items_offset;
 static void *skylight[SLS_COUNT];
-static int skylight_loaded;
+static pthread_once_t skylight_once = PTHREAD_ONCE_INIT;
+static AXError (*ax_get_window_fn)(AXUIElementRef, CGWindowID *);
+static pthread_once_t ax_get_window_once = PTHREAD_ONCE_INIT;
+static int (*cgs_hotkey_enabled)(int);
+static int (*cgs_hotkey_value)(int, uint16_t *, uint16_t *, uint32_t *);
+static pthread_once_t hotkey_syms_once = PTHREAD_ONCE_INIT;
 
 static inline struct dock_items *
 dock_items_data(id items)
@@ -262,7 +272,7 @@ write_pref(CFStringRef app, CFStringRef key, id value, int notify)
 }
 
 static void
-load_skylight(void)
+load_skylight_once(void)
 {
 	const char *name =
 		"SLSCopyWindowProperty\0SLSCopyManagedDisplaySpaces\0"
@@ -273,13 +283,16 @@ load_skylight(void)
 		"SLSProcessAssignToSpace\0SLSProcessAssignToAllSpaces";
 	int i;
 
-	if (skylight_loaded)
-		return;
-	skylight_loaded = 1;
 	for (i = 0; i < SLS_COUNT; i++) {
 		skylight[i] = mkd_skylight_sym(name);
 		name += strlen(name) + 1;
 	}
+}
+
+static void
+load_skylight(void)
+{
+	pthread_once(&skylight_once, load_skylight_once);
 }
 
 static uint64_t
@@ -321,15 +334,19 @@ ax_flag(AXUIElementRef el, CFStringRef attr)
 	return v;
 }
 
+static void
+load_ax_get_window(void)
+{
+	ax_get_window_fn = dlsym(RTLD_DEFAULT, "_AXUIElementGetWindow");
+}
+
 static uint32_t
 ax_window_id(AXUIElementRef window)
 {
-	static AXError (*get_window)(AXUIElementRef, CGWindowID *);
 	CGWindowID wid = 0;
 
-	if (!get_window)
-		get_window = dlsym(RTLD_DEFAULT, "_AXUIElementGetWindow");
-	if (!get_window || !window || get_window(window, &wid))
+	pthread_once(&ax_get_window_once, load_ax_get_window);
+	if (!ax_get_window_fn || !window || ax_get_window_fn(window, &wid))
 		return 0;
 	return (uint32_t)wid;
 }
@@ -805,22 +822,26 @@ focus_window(pid_t pid, uint32_t wid)
 	activate_window(pid, wid);
 }
 
+static void
+load_hotkey_syms(void)
+{
+	cgs_hotkey_enabled = dlsym(RTLD_DEFAULT, "CGSIsSymbolicHotKeyEnabled");
+	cgs_hotkey_value = dlsym(RTLD_DEFAULT, "CGSGetSymbolicHotKeyValue");
+}
+
 /* Press the App Exposé shortcut (symbolic hot key 33) when one is set,
  * else focus the app's first window. */
 static void
 expose_or_focus(pid_t pid)
 {
-	int (*enabled)(int) =
-		dlsym(RTLD_DEFAULT, "CGSIsSymbolicHotKeyEnabled");
-	int (*hotkey)(int, uint16_t *, uint16_t *, uint32_t *) =
-		dlsym(RTLD_DEFAULT, "CGSGetSymbolicHotKeyValue");
 	uint16_t ch = 0, key = 0;
 	uint32_t mods = 0;
 	CGEventSourceRef src;
 	CGEventRef down = 0, up = 0;
 
-	if (enabled && hotkey && enabled(33) &&
-	    !hotkey(33, &ch, &key, &mods) && key != 0xFFFF) {
+	pthread_once(&hotkey_syms_once, load_hotkey_syms);
+	if (cgs_hotkey_enabled && cgs_hotkey_value && cgs_hotkey_enabled(33) &&
+	    !cgs_hotkey_value(33, &ch, &key, &mods) && key != 0xFFFF) {
 		src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
 		down = CGEventCreateKeyboardEvent(src, (CGKeyCode)key, 1);
 		up = CGEventCreateKeyboardEvent(src, (CGKeyCode)key, 0);
@@ -1008,8 +1029,7 @@ push_space_choice(struct mkd_space_choice *out, size_t cap, size_t *count,
 	                                        "Desktop %d on Display %d",
 	                                        "None",
 	                                        "Desktop %d" };
-	struct mkd_space_choice it = { kind,  checked, display, desktop,
-	                                space, "",      "" };
+	struct mkd_space_choice it = { kind, checked, space, "", "" };
 	size_t format;
 
 	if (uuid)
@@ -1180,14 +1200,14 @@ normalized_url_string(id v)
 	return normalized_url(url);
 }
 
-void
+static void
 mkd_task_model_changed(struct mkd_task_model_state *s)
 {
 	s->generation++;
 	s->structural = 1;
 }
 
-void
+static void
 mkd_task_model_notice(struct mkd_task_model_state *s, id n)
 {
 	if (!n ||
@@ -1288,7 +1308,7 @@ prepare_model(struct mkd_task_model_state *s, id src, id prev,
 	return 1;
 }
 
-int
+static int
 mkd_task_model_prepare(struct mkd_task_model_state *s, id src, id *out)
 {
 	id prev = MID(src, "items");
@@ -1464,13 +1484,12 @@ set_mixed_mark(id item, int edited)
 }
 
 static id
-new_menu_item(id title, const char *action)
+new_menu_item(id title, SEL action)
 {
 	return mkd_ar(MSG3(id, MID(CLS("NSMenuItem"), "alloc"),
-	                    "initWithTitle:action:keyEquivalent:", id,
-	                    (title ? title : STR("")), SEL,
-	                    (action ? sel_registerName(action) : 0), id,
-	                    STR("")));
+	                   "initWithTitle:action:keyEquivalent:", id,
+	                   (title ? title : STR("")), SEL, action, id,
+	                   STR("")));
 }
 
 static id
@@ -3005,7 +3024,7 @@ set_indent(id item, id entry)
 static id
 add_entry(id self, id menu, id ident, id title, int action, int on, id extra)
 {
-	id item = new_menu_item(title, "contextAction:"), rep = ident;
+	id item = new_menu_item(title, MKD_SEL("contextAction:")), rep = ident;
 
 	if (extra) {
 		id pair[2] = { ident ? ident : STR(""), extra };
@@ -3248,7 +3267,7 @@ add_app_items(id self, id entries, id menu, id pid, id ident,
 		     mkd_flag(mkd_get(entry, "parent-selectable")))) {
 			MV1(item, "setTarget:", id, self);
 			MV1(item, "setAction:", SEL,
-			    sel_registerName("appMenuAction:"));
+			    MKD_SEL("appMenuAction:"));
 			MV1(item, "setRepresentedObject:", id,
 			    app_entry_target(entry, command, pid, ident,
 			                     display, name));

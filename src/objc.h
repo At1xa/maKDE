@@ -56,7 +56,43 @@
 #define MSG6(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4, T5, a5, T6, a6) \
         ((R (*)(id, SEL, T1, T2, T3, T4, T5, T6))objc_msgSend)(       \
                 (id)(o), MKD_SEL(s), (a1), (a2), (a3), (a4), (a5), (a6))
-#define CLS(name) ((id)objc_getClass(name))
+#if defined(__OBJC__) && __has_feature(objc_arc)
+#define MKD_CLS_PTR_(c) ((__bridge void *)(c))
+#define MKD_CLS_ID_(p) ((__bridge id)(p))
+#else
+#define MKD_CLS_PTR_(c) ((void *)(c))
+#define MKD_CLS_ID_(p) ((id)(p))
+#endif
+/*
+ * Cache literal class lookups once per call site. A plain static void * in
+ * .bss carries no __objc_imageinfo or __objc_classrefs section, so injected
+ * images stay unloadable. Only non-nil classes are cached so late-loaded
+ * frameworks still resolve.
+ */
+#define CLS(name)                                                             \
+        ({                                                                    \
+                void *mkd_cls_v_;                                             \
+                if (!__builtin_types_compatible_p(__typeof__(name),           \
+                                                  char *) &&                  \
+                    !__builtin_types_compatible_p(__typeof__(name),           \
+                                                  const char *) &&            \
+                    __builtin_constant_p((name)[0])) {                        \
+                        static void *mkd_cls_;                                \
+                        mkd_cls_v_ =                                          \
+                                __atomic_load_n(&mkd_cls_, __ATOMIC_RELAXED); \
+                        if (__builtin_expect(!mkd_cls_v_, 0)) {               \
+                                mkd_cls_v_ =                                  \
+                                        MKD_CLS_PTR_(objc_getClass(name));    \
+                                if (mkd_cls_v_)                               \
+                                        __atomic_store_n(&mkd_cls_,           \
+                                                         mkd_cls_v_,          \
+                                                         __ATOMIC_RELAXED);   \
+                        }                                                     \
+                } else {                                                      \
+                        mkd_cls_v_ = MKD_CLS_PTR_(objc_getClass(name));       \
+                }                                                             \
+                MKD_CLS_ID_(mkd_cls_v_);                                      \
+        })
 #define MID(o, s) MSG(id, (o), s)
 #define MV(o, s) MSG(void, (o), s)
 #define MV1(o, s, T1, a1) MSG1(void, (o), s, T1, (a1))
@@ -210,11 +246,13 @@ mkd_count(id c)
 }
 #define mkd_at(a, i) \
         MSG1(id, (a), "objectAtIndex:", unsigned long, (unsigned long)(i))
-static inline int
-mkd_kind(id o, const char *n)
-{
-	return o && MSG1(BOOL, o, "isKindOfClass:", id, CLS(n));
-}
+#define mkd_kind(o, n)                                                      \
+        ({                                                                  \
+                id mkd_kind_o_ = (o);                                       \
+                mkd_kind_o_ ? MSG1(BOOL, mkd_kind_o_, "isKindOfClass:", id, \
+                                   CLS(n)) :                                \
+                              0;                                            \
+        })
 static inline int
 mkd_eq(id a, id b)
 {
@@ -518,7 +556,7 @@ mkd_wbox_dealloc_(id self, SEL cmd)
 			*sl = NULL;
 		}
 	}
-	MSUPER(void, self, objc_getClass("NSObject"), cmd);
+	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 
 static inline mkd_wbox

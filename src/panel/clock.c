@@ -57,12 +57,12 @@ dl(CGContextRef cx, CTLineRef l, double x, double y, double h, double a,
 }
 
 static CTLineRef
-line_prep(struct mkd_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
-          double px, double band, double *w, double *asc, double *desc)
+line_prep(struct mkd_clock_line *c, CFStringRef t, CFLocaleRef loc,
+          CTFontRef f, CGColorRef cl, double px, double band, double *w,
+          double *asc, double *desc)
 {
 	struct mkd_clock_line nx = { 0 };
 	CGFloat a, b;
-	CFLocaleRef loc;
 	CGColorRef fg;
 
 	if (w)
@@ -71,8 +71,8 @@ line_prep(struct mkd_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 		*asc = 0;
 	if (desc)
 		*desc = 0;
-	if (!t || !isfinite(px) || px <= 0 || !isfinite(band) || band < 0 ||
-	    !(loc = CFLocaleCopyCurrent()))
+	if (!t || !loc || !isfinite(px) || px <= 0 || !isfinite(band) ||
+	    band < 0)
 		return NULL;
 	if (!c->line || c->pixel != px || c->band != band ||
 	    !cf_same(c->locale, loc) || !cf_same(c->text, t) ||
@@ -81,7 +81,6 @@ line_prep(struct mkd_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 		nx.line = fg ? mkd_text_line(t, f, fg, px) : NULL;
 		if (!nx.line) {
 			CF_DROP(&fg);
-			CFRelease(loc);
 			return NULL;
 		}
 		nx.width = CTLineGetTypographicBounds(nx.line, &a, &b, NULL);
@@ -90,7 +89,6 @@ line_prep(struct mkd_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 			nx.line = mkd_text_line(t, f, fg, px * band / (a + b));
 			if (!nx.line) {
 				CF_DROP(&fg);
-				CFRelease(loc);
 				return NULL;
 			}
 			nx.width = CTLineGetTypographicBounds(nx.line, &a, &b,
@@ -108,7 +106,6 @@ line_prep(struct mkd_clock_line *c, CFStringRef t, CTFontRef f, CGColorRef cl,
 		clock_line_clear(c);
 		*c = nx;
 	}
-	CFRelease(loc);
 	if (w)
 		*w = c->width;
 	if (asc)
@@ -182,7 +179,9 @@ clrt(CR *c)
 	CF_DROP(&c->date);
 	CF_DROP(&c->timeText);
 	CF_DROP(&c->dateText);
-	memset(&c->timeWidth, 0, 10 * sizeof(double));
+	c->timeWidth = c->dateWidth = c->spaceAdvance = c->separator = 0;
+	c->timeHeight = c->dateHeight = 0;
+	c->timeAscent = c->timeDescent = c->dateAscent = c->dateDescent = 0;
 	c->content = CGSizeZero;
 }
 
@@ -221,10 +220,14 @@ mkd_clock_build(CR *c, double ut)
 	                     CFAbsoluteTimeGetCurrent();
 	loc = CFLocaleCopyCurrent();
 	tz = CFTimeZoneCopyDefault();
+	if (!loc || !tz) {
+		CF_DROP(&tz);
+		CF_DROP(&loc);
+		return;
+	}
 	c->timeText = fmt_time(&c->formats, now, 0, loc, tz);
 	c->dateText = fmt_time(&c->formats, now, 1, loc, tz);
 	CFRelease(tz);
-	CFRelease(loc);
 	c->oneLine = c->contentHeight <= 2 * c->smallFont;
 	if (c->oneLine)
 		ch = c->timeHeight = c->dateHeight =
@@ -235,16 +238,20 @@ mkd_clock_build(CR *c, double ut)
 		c->dateHeight = 0.8 * c->timeHeight;
 		ch = c->timeHeight + c->dateHeight;
 	}
-	c->time = line_prep(&c->lines[0], c->timeText, c->font, c->foreground,
-	                    c->timeHeight, c->oneLine ? c->timeHeight : 0,
-	                    &c->timeWidth, &c->timeAscent, &c->timeDescent);
-	c->date = line_prep(&c->lines[1], c->dateText, c->font, c->foreground,
-	                    c->dateHeight, c->oneLine ? c->dateHeight : 0,
-	                    &c->dateWidth, &c->dateAscent, &c->dateDescent);
+	c->time = line_prep(&c->lines[0], c->timeText, loc, c->font,
+	                    c->foreground, c->timeHeight,
+	                    c->oneLine ? c->timeHeight : 0, &c->timeWidth,
+	                    &c->timeAscent, &c->timeDescent);
+	c->date = line_prep(&c->lines[1], c->dateText, loc, c->font,
+	                    c->foreground, c->dateHeight,
+	                    c->oneLine ? c->dateHeight : 0, &c->dateWidth,
+	                    &c->dateAscent, &c->dateDescent);
 	if (c->oneLine &&
-	    (sp = line_prep(&c->lines[2], CFSTR(" "), c->font, c->foreground,
-	                    c->dateHeight, 0, &c->spaceAdvance, 0, 0)))
+	    (sp = line_prep(&c->lines[2], CFSTR(" "), loc, c->font,
+	                    c->foreground, c->dateHeight, 0, &c->spaceAdvance,
+	                    0, 0)))
 		CFRelease(sp);
+	CFRelease(loc);
 	cw = c->oneLine ? (sep = c->timeHeight / 16,
 	                   c->timeWidth + c->dateWidth + 2 * c->spaceAdvance +
 	                           sep) :

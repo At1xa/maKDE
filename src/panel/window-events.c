@@ -34,7 +34,7 @@ struct mkd_status_notice {
 	StatusNotice *next;
 	uintptr_t token;
 	unsigned refs;
-	int connection, pending, registered;
+	int connection, pending, registered, stopped;
 	void (^callback)(void);
 };
 struct move_observer {
@@ -51,14 +51,16 @@ struct mkd_window_moves {
 	size_t count;
 };
 enum {
-	WINDOW_DESTROYED = 0x324,
-	WINDOW_MOVED = 0x326,
-	WINDOW_REFRESH = 0x32b,
-	WINDOW_OFFSCREEN = 0x330,
+	WINDOW_DESTROYED = MKD_WIN_EVENT_DESTROYED,
+	WINDOW_MOVED = MKD_WIN_EVENT_MOVED,
+	WINDOW_REFRESH = MKD_WIN_EVENT_REFRESH,
+	WINDOW_OFFSCREEN = MKD_WIN_EVENT_OFFSCREEN,
 	STATUS_CHANGED = 0x335
 };
-static const uint32_t event_types[] = { WINDOW_DESTROYED, WINDOW_MOVED,
-                                        WINDOW_REFRESH, WINDOW_OFFSCREEN };
+static const uint32_t event_types[] = { MKD_WIN_EVENT_DESTROYED,
+                                        MKD_WIN_EVENT_MOVED,
+                                        MKD_WIN_EVENT_REFRESH,
+                                        MKD_WIN_EVENT_OFFSCREEN };
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static WindowEvents *current_events;
 static StatusNotice *notices;
@@ -110,7 +112,7 @@ accepts_event(const WindowEvents *events, uint32_t type, uint32_t window)
 
 	if (events->stop)
 		return 0;
-	return type == WINDOW_REFRESH ||
+	return type == MKD_WIN_EVENT_REFRESH ||
 	       (set->count && bsearch(&window, set->ids, set->count,
 	                              sizeof(window), compare_windows));
 }
@@ -136,8 +138,9 @@ receive_event(uint32_t type, void *data, uint32_t size, void *context)
 {
 	WindowEvents *events;
 	uint32_t window;
-	int coalesce = type == WINDOW_MOVED || type == WINDOW_DESTROYED ||
-	               type == WINDOW_OFFSCREEN;
+	int coalesce = type == MKD_WIN_EVENT_MOVED ||
+	               type == MKD_WIN_EVENT_DESTROYED ||
+	               type == MKD_WIN_EVENT_OFFSCREEN;
 
 	if (!data || size != sizeof(window))
 		return;
@@ -332,7 +335,7 @@ receive_notice(uint32_t type, void *data, uint32_t size, void *context)
 	for (notice = notices; notice && notice->token != (uintptr_t)context;
 	     notice = notice->next)
 		;
-	if (!notice || notice->pending) {
+	if (!notice || notice->stopped || notice->pending) {
 		pthread_mutex_unlock(&lock);
 		return;
 	}
@@ -389,17 +392,24 @@ void
 mkd_status_notice_stop(StatusNotice *notice)
 {
 	StatusNotice **link;
+	int active = 0;
 
 	if (!notice)
 		return;
 	pthread_mutex_lock(&lock);
-	for (link = &notices; *link; link = &(*link)->next) {
-		if (*link == notice) {
-			*link = notice->next;
-			break;
+	if (!notice->stopped) {
+		notice->stopped = 1;
+		active = 1;
+		for (link = &notices; *link; link = &(*link)->next) {
+			if (*link == notice) {
+				*link = notice->next;
+				break;
+			}
 		}
 	}
 	pthread_mutex_unlock(&lock);
+	if (!active)
+		return;
 	if (notice->registered)
 		sky.rem(notice->connection, receive_notice, STATUS_CHANGED,
 		        (void *)notice->token);

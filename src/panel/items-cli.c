@@ -32,9 +32,7 @@ enum {
 	JSON_WRITE_SORTED = 2UL,
 	POLICY_PROHIBITED = 2L,
 	STYLE_BORDERLESS = 0UL,
-	BACKING_BUFFERED = 2UL,
-	DOCK_ACTION_OPEN = 0UL,
-	DOCK_ACTION_REVEAL = 1UL
+	BACKING_BUFFERED = 2UL
 };
 
 struct cli_context {
@@ -50,8 +48,8 @@ render_need(int cond, const char *reason)
 		mkd_raise(NSGenericException, reason);
 }
 
-static int
-parse_int_range(const char *s, long lo, long hi, long *out)
+int
+mkd_panel_parse_int_range(const char *s, long lo, long hi, long *out)
 {
 	char *end;
 	long v;
@@ -63,8 +61,10 @@ parse_int_range(const char *s, long lo, long hi, long *out)
 	               (*out = v, 1) :
 	               0;
 }
-static int
-parse_double_range(const char *s, double lo, double hi, int gt_lo, double *out)
+
+int
+mkd_panel_parse_double_range(const char *s, double lo, double hi, int gt_lo,
+                             double *out)
 {
 	char *end;
 	double v;
@@ -122,17 +122,20 @@ in_choices(const char *cs, const char *v)
 	return 0;
 }
 static int
-print_setting_val(id parsed, const struct setting_spec *sp, int with_key)
+format_setting_val(id parsed, const struct setting_spec *sp, int with_key,
+                   char *buf, size_t cap)
 {
 	static const char *const ck[3] = { "contrast", "intensity",
 	                                   "contrastSaturation" };
 	id v = mkd_get_string(parsed, sp->json), cv[3];
-	int on;
+	const char *pfx = with_key ? sp->key : "";
+	const char *sep = with_key ? " " : "";
+	int on, n;
 
-	if (with_key)
-		printf("%s ", sp->key);
 	if (sp->kind == SET_STR)
-		puts(mkd_kind(v, "NSString") ? mkd_utf8(v) : sp->def_s);
+		n = snprintf(buf, cap, "%s%s%s\n", pfx, sep,
+		             mkd_kind(v, "NSString") ? mkd_utf8(v) :
+		                                       sp->def_s);
 	else if (sp->kind == SET_CONTRAST) {
 		on = v ? mkd_flag(v) : sp->def_i;
 		cv[0] = mkd_get_string(parsed, ck[0]);
@@ -140,25 +143,53 @@ print_setting_val(id parsed, const struct setting_spec *sp, int with_key)
 		cv[2] = mkd_get_string(parsed, ck[2]);
 		if (on && mkd_kind(cv[0], "NSNumber") &&
 		    mkd_kind(cv[1], "NSNumber") && mkd_kind(cv[2], "NSNumber"))
-			printf("%.6g %.6g %.6g\n", mkd_double(cv[0]),
-			       mkd_double(cv[1]), mkd_double(cv[2]));
+			n = snprintf(buf, cap, "%s%s%.6g %.6g %.6g\n", pfx,
+			             sep, mkd_double(cv[0]), mkd_double(cv[1]),
+			             mkd_double(cv[2]));
 		else
-			printf("%d\n", on);
+			n = snprintf(buf, cap, "%s%s%d\n", pfx, sep, on);
 	} else
-		printf("%d\n",
-		       sp->kind != SET_INT ? (v ? mkd_flag(v) : sp->def_i) :
-		       sp->def_i < 0 ? mkd_surface_config(parsed).thickness :
-		       v             ? (int)lround(mkd_double(v)) :
-		                       sp->def_i);
-	return ferror(stdout) ? 1 : 0;
+		n = snprintf(
+			buf, cap, "%s%s%d\n", pfx, sep,
+			sp->kind != SET_INT ? (v ? mkd_flag(v) : sp->def_i) :
+			sp->def_i < 0 ? mkd_surface_config(parsed).thickness :
+			v             ? (int)lround(mkd_double(v)) :
+					sp->def_i);
+	return n >= 0 && (size_t)n < cap ? n : -1;
 }
+
+int
+mkd_panel_format_setting(id parsed, const char *key, char *buf, size_t cap)
+{
+	const struct setting_spec *sp;
+	size_t i, used = 0;
+	int n;
+
+	if (!parsed || !key || !buf || !cap)
+		return 1;
+	if (!strcmp(key, "all")) {
+		for (i = 0; i < sizeof(specs) / sizeof(*specs); i++) {
+			n = format_setting_val(parsed, &specs[i], 1,
+			                       buf + used, cap - used);
+			if (n < 0)
+				return 1;
+			used += (size_t)n;
+		}
+		return 0;
+	}
+	sp = find_setting(key);
+	if (!sp)
+		return 2;
+	return format_setting_val(parsed, sp, 0, buf, cap) < 0 ? 1 : 0;
+}
+
 static int
 get_setting(const char *root, const char *key)
 {
-	const struct setting_spec *sp;
 	const char *err;
+	char buf[512];
 	id parsed;
-	size_t i;
+	int rc;
 
 	parsed = mkd_surface_configuration(STR(root), 0);
 	if (!mkd_kind(parsed, "NSDictionary"))
@@ -167,19 +198,15 @@ get_setting(const char *root, const char *key)
 		fputs(err, stderr);
 		return 1;
 	}
-	if (!strcmp(key, "all")) {
-		for (i = 0; i < sizeof(specs) / sizeof(*specs); i++)
-			if (print_setting_val(parsed, &specs[i], 1))
-				return 1;
-		return 0;
-	}
-	sp = find_setting(key);
-	if (!sp)
-		return 2;
-	return print_setting_val(parsed, sp, 0);
+	if ((rc = mkd_panel_format_setting(parsed, key, buf, sizeof(buf))))
+		return rc;
+	fputs(buf, stdout);
+	return ferror(stdout) ? 1 : 0;
 }
+
 static int
-apply_one_setting(id parsed, const char *key, int nval, char **vals)
+apply_one_setting(id parsed, const char *key, int nval,
+                  const char *const *vals)
 {
 	static const char *const ck[3] = { "contrast", "intensity",
 	                                   "contrastSaturation" };
@@ -191,7 +218,7 @@ apply_one_setting(id parsed, const char *key, int nval, char **vals)
 	if (!sp || (sp->kind != SET_CONTRAST && nval != 1))
 		return 2;
 	if (sp->kind == SET_INT) {
-		if (!parse_int_range(vals[0], sp->lo, sp->hi, &iv))
+		if (!mkd_panel_parse_int_range(vals[0], sp->lo, sp->hi, &iv))
 			return 2;
 	} else if (sp->kind == SET_STR) {
 		if (!in_choices(sp->choices, vals[0]))
@@ -209,7 +236,8 @@ apply_one_setting(id parsed, const char *key, int nval, char **vals)
 		}
 	} else if (nval == 3) {
 		for (i = 0; i < 3; i++)
-			if (!parse_double_range(vals[i], 0.0, 10.0, 0, &cv[i]))
+			if (!mkd_panel_parse_double_range(vals[i], 0.0, 10.0,
+			                                  0, &cv[i]))
 				return 2;
 		mode = 3;
 	} else
@@ -228,20 +256,14 @@ apply_one_setting(id parsed, const char *key, int nval, char **vals)
 	}
 	return 0;
 }
-static int
-set_settings(const char *root, const char *dest, int argc, char **argv)
+
+int
+mkd_panel_apply_settings(id target, int argc, const char *const *argv)
 {
-	const char *err;
-	id parsed, root_doc = nil, data, existing;
-	size_t dlen = dest ? strlen(dest) : 0;
-	int wrap = dlen >= 12 && !strcmp(dest + dlen - 12, "/config.json");
 	int i = 0, rc;
 
-	if (argc < 2)
+	if (!target || argc < 2 || !argv)
 		return 2;
-	parsed = mkd_surface_configuration(STR(root), JSON_READ_MUTABLE);
-	if (!mkd_kind(parsed, "NSMutableDictionary"))
-		return 1;
 	while (i < argc) {
 		const char *key = argv[i++];
 		const struct setting_spec *sp = find_setting(key);
@@ -253,14 +275,37 @@ set_settings(const char *root, const char *dest, int argc, char **argv)
 		if (sp->kind == SET_CONTRAST && i + 2 < argc &&
 		    !find_setting(argv[i]) && !find_setting(argv[i + 1]) &&
 		    !find_setting(argv[i + 2]) &&
-		    parse_double_range(argv[i], 0.0, 10.0, 0, &tmp) &&
-		    parse_double_range(argv[i + 1], 0.0, 10.0, 0, &tmp) &&
-		    parse_double_range(argv[i + 2], 0.0, 10.0, 0, &tmp))
+		    mkd_panel_parse_double_range(argv[i], 0.0, 10.0, 0,
+		                                 &tmp) &&
+		    mkd_panel_parse_double_range(argv[i + 1], 0.0, 10.0, 0,
+		                                 &tmp) &&
+		    mkd_panel_parse_double_range(argv[i + 2], 0.0, 10.0, 0,
+		                                 &tmp))
 			nval = 3;
-		if ((rc = apply_one_setting(parsed, key, nval, argv + i)))
+		if ((rc = apply_one_setting(target, key, nval, argv + i)))
 			return rc;
 		i += nval;
 	}
+	return 0;
+}
+
+static int
+set_settings(const char *root, const char *dest, int argc,
+             const char *const *argv)
+{
+	const char *err;
+	id parsed, root_doc = nil, data, existing;
+	size_t dlen = dest ? strlen(dest) : 0;
+	int wrap = dlen >= 12 && !strcmp(dest + dlen - 12, "/config.json");
+	int rc;
+
+	if (argc < 2)
+		return 2;
+	parsed = mkd_surface_configuration(STR(root), JSON_READ_MUTABLE);
+	if (!mkd_kind(parsed, "NSMutableDictionary"))
+		return 1;
+	if ((rc = mkd_panel_apply_settings(parsed, argc, argv)))
+		return rc;
 	if ((err = mkd_surface_validate(parsed))) {
 		fputs(err, stderr);
 		return 1;
@@ -279,25 +324,7 @@ set_settings(const char *root, const char *dest, int argc, char **argv)
 		out_panel = mkd_kind(cur_panel, "NSMutableDictionary") ?
 		                    cur_panel :
 		                    mkd_dict();
-		for (i = 0; i < argc;) {
-			const char *key = argv[i++];
-			const struct setting_spec *sp = find_setting(key);
-			int nval = 1;
-			double tmp;
-
-			if (sp->kind == SET_CONTRAST && i + 2 < argc &&
-			    !find_setting(argv[i]) &&
-			    !find_setting(argv[i + 1]) &&
-			    !find_setting(argv[i + 2]) &&
-			    parse_double_range(argv[i], 0.0, 10.0, 0, &tmp) &&
-			    parse_double_range(argv[i + 1], 0.0, 10.0, 0,
-			                       &tmp) &&
-			    parse_double_range(argv[i + 2], 0.0, 10.0, 0,
-			                       &tmp))
-				nval = 3;
-			apply_one_setting(out_panel, key, nval, argv + i);
-			i += nval;
-		}
+		mkd_panel_apply_settings(out_panel, argc, argv);
 		mkd_put(root_doc, "panel", out_panel);
 		return mkd_config_save_path(dest, (CFDictionaryRef)root_doc) ==
 		                       0 ?
@@ -417,11 +444,12 @@ run_cli(void *arg)
 	if ((argc == 5 && !strcmp(cmd, "configure")) ||
 	    (argc >= 6 && !strcmp(cmd, "set"))) {
 		if (argc == 5) {
-			char *kv[2] = { "size", argv[4] };
+			const char *kv[2] = { "size", argv[4] };
 			ctx->rc = set_settings(argv[2], argv[3], 2, kv);
 		} else {
-			ctx->rc = set_settings(argv[2], argv[3], argc - 4,
-			                       argv + 4);
+			ctx->rc =
+				set_settings(argv[2], argv[3], argc - 4,
+				             (const char *const *)(argv + 4));
 		}
 		return;
 	}
@@ -429,10 +457,11 @@ run_cli(void *arg)
 		if (argc < 3 || argc > 5)
 			return cli_err(ctx, "usage: panel-items preview ROOT "
 			                    "[HEIGHT] [SECONDS]\n");
-		if (argc >= 4 && !parse_int_range(argv[3], 20, 256, &height))
+		if (argc >= 4 &&
+		    !mkd_panel_parse_int_range(argv[3], 20, 256, &height))
 			return cli_err(ctx, "Invalid height\n");
-		if (argc == 5 &&
-		    !parse_double_range(argv[4], 0.0, HUGE_VAL, 1, &duration))
+		if (argc == 5 && !mkd_panel_parse_double_range(
+					 argv[4], 0.0, HUGE_VAL, 1, &duration))
 			return cli_err(ctx, "Invalid duration\n");
 		ctx->rc = cmd[0] == 'c' ?
 		                  runPanelPreview(STR(argv[2]), (int)height,
@@ -442,8 +471,8 @@ run_cli(void *arg)
 		return;
 	}
 	if ((argc == 3 || argc == 4) && !strcmp(cmd, "panel")) {
-		if (argc == 4 &&
-		    !parse_double_range(argv[3], 0.0, HUGE_VAL, 1, &duration))
+		if (argc == 4 && !mkd_panel_parse_double_range(
+					 argv[3], 0.0, HUGE_VAL, 1, &duration))
 			return cli_err(ctx, "Invalid duration\n");
 		ctx->rc = runIntegratedPanel(STR(argv[2]), duration, 0);
 		return;
@@ -452,7 +481,8 @@ run_cli(void *arg)
 		if (argc < 4 || argc > 5)
 			return cli_err(ctx, "usage: panel-items render ROOT "
 			                    "OUTPUT [HEIGHT]\n");
-		if (argc == 5 && !parse_int_range(argv[4], 20, 256, &height))
+		if (argc == 5 &&
+		    !mkd_panel_parse_int_range(argv[4], 20, 256, &height))
 			return cli_err(ctx, "Invalid height\n");
 		return render_task_applet(STR(argv[2]), STR(argv[3]),
 		                          (int)height);
@@ -466,7 +496,7 @@ run_cli(void *arg)
 			"usage: panel-items list | watch | open ITEM_ID | "
 			"reveal ITEM_ID | render ROOT OUTPUT [HEIGHT] | "
 			"preview ROOT [HEIGHT] [SECONDS] | "
-			"panel ROOT [SECONDS] | menubar ROOT [SECONDS] | "
+			"panel ROOT [SECONDS] | "
 			"get ROOT KEY | set ROOT DEST KEY VALUE [I S]\n");
 	model = mkd_ar(MID((id)mkd_dock_items_class(), "new"));
 	output = ^(id items, unsigned long rev) {
@@ -501,8 +531,8 @@ run_cli(void *arg)
 		MV(model, "refresh");
 		MSG3(void, model,
 		     "performAction:item:completion:", unsigned long,
-		     cmd[0] == 'r' ? DOCK_ACTION_REVEAL : DOCK_ACTION_OPEN, id,
-		     STR(argv[2]), void (^)(id), cb);
+		     cmd[0] == 'r' ? MKDDockActionReveal : MKDDockActionOpen,
+		     id, STR(argv[2]), void (^)(id), cb);
 		while (!done)
 			CFRunLoopRun();
 		ctx->rc = res;

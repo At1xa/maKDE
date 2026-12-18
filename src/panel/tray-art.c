@@ -26,7 +26,20 @@ extern id const kCAMediaTimingFunctionLinear;
 #define EXP_K ((id)CFSTR("mkd.expander.expanded"))
 
 enum {
-	CELL_CACHE_CAP = 32
+	CELL_CACHE_CAP = 32,
+	ART_CACHE_CAP = 256
+};
+
+struct art_entry {
+	char name[64];
+	int ret, act;
+	CGImageRef img;
+};
+
+struct exp_state {
+	double w, h, sc;
+	uint64_t art_gen;
+	int ex, hov, init;
 };
 
 struct cell_key {
@@ -49,7 +62,21 @@ struct tray_cell_cache_entry {
 static struct tray_cell_cache_entry cell_cache[CELL_CACHE_CAP];
 static size_t cell_cache_n;
 static char art_root[PATH_MAX];
-static CFMutableDictionaryRef art_cache;
+static struct art_entry art_cache[ART_CACHE_CAP];
+static size_t art_cache_n;
+static uint64_t art_gen;
+static const char exp_state_key;
+
+static void
+art_cache_clear(void)
+{
+	size_t i;
+
+	for (i = 0; i < art_cache_n; i++)
+		CGImageRelease(art_cache[i].img);
+	memset(art_cache, 0, sizeof(art_cache));
+	art_cache_n = 0;
+}
 
 static void
 cell_cache_clear(void)
@@ -80,10 +107,8 @@ cell_eq(const struct cell_key *a, const struct cell_key *b)
 void
 tray_art_root(const char *d)
 {
-	if (art_cache) {
-		CFRelease(art_cache);
-		art_cache = NULL;
-	}
+	art_cache_clear();
+	art_gen++;
 	cell_cache_clear();
 	snprintf(art_root, sizeof(art_root), "%s", d);
 }
@@ -92,32 +117,31 @@ void
 mkd_tray_applets_trim_caches(void)
 {
 	cell_cache_clear();
-	if (art_cache)
-		CFDictionaryRemoveAllValues(art_cache);
+	art_cache_clear();
 }
 
 CGImageRef
 tray_art(const char *nm, int ret, int act)
 {
 	CGImageRef img = NULL, pl;
-	CFStringRef k;
+	struct art_entry tmp;
 	char p[PATH_MAX];
-	int sz[2] = { ret ? 44 : 22, ret ? 22 : 44 };
-	int i;
+	int r = ret != 0, a = act != 0;
+	int sz[2] = { r ? 44 : 22, r ? 22 : 44 };
+	size_t i;
 
-	if (!art_cache && !(art_cache = CFDictionaryCreateMutable(
-				    0, 0, &kCFTypeDictionaryKeyCallBacks,
-				    &kCFTypeDictionaryValueCallBacks)))
+	if (!nm || !*nm || strlen(nm) >= sizeof(tmp.name))
 		return NULL;
-	k = CFStringCreateWithFormat(0, 0, CFSTR("%s/%d/%d"), nm, ret != 0,
-	                             act != 0);
-	if (!k)
-		return NULL;
-	if ((img = (void *)CFDictionaryGetValue(art_cache, k))) {
-		CFRelease(k);
-		return img;
+	for (i = art_cache_n; i-- > 0;) {
+		if (art_cache[i].ret == r && art_cache[i].act == a &&
+		    !strcmp(art_cache[i].name, nm)) {
+			img = art_cache[i].img;
+			mkd_lru_promote(art_cache, sizeof(tmp), art_cache_n, i,
+			                &tmp);
+			return img;
+		}
 	}
-	if (act && (pl = tray_art(nm, ret, 0))) {
+	if (a && (pl = tray_art(nm, r, 0))) {
 		size_t w = CGImageGetWidth(pl), h = CGImageGetHeight(pl);
 		CGContextRef cx = mkd_bitmap_ctx(w, h, 0, 0);
 		if (cx) {
@@ -126,22 +150,28 @@ tray_art(const char *nm, int ret, int act)
 			img = CGBitmapContextCreateImage(cx);
 			CGContextRelease(cx);
 		}
-		if (!img) {
-			CFRelease(k);
+		if (!img)
 			return pl;
-		}
-	} else if (!act) {
+	} else if (!a) {
 		for (i = 0; i < 2 && !img; i++) {
 			if (snprintf(p, sizeof(p), "%s/%s/%d.png", art_root,
 			             nm, sz[i]) < (int)sizeof(p))
 				img = mkd_image_load(p);
 		}
 	}
-	if (img) {
-		CFDictionarySetValue(art_cache, k, img);
-		CGImageRelease(img);
+	if (!img)
+		return NULL;
+	if (art_cache_n == ART_CACHE_CAP) {
+		CGImageRelease(art_cache[0].img);
+		mkd_lru_shift(art_cache, sizeof(tmp), ART_CACHE_CAP);
+		art_cache_n--;
 	}
-	CFRelease(k);
+	memset(&tmp, 0, sizeof(tmp));
+	strlcpy(tmp.name, nm, sizeof(tmp.name));
+	tmp.ret = r;
+	tmp.act = a;
+	tmp.img = img;
+	art_cache[art_cache_n++] = tmp;
 	return img;
 }
 
@@ -261,30 +291,57 @@ exp_up(id g, const char *ic, int up, double w, double h, double sc, int hov,
 void
 tray_expander_show(void *t, double w, double h, double sc, int ex, int hov)
 {
-	id l = t, dn = exp_glyph(l, "down", 1), up = exp_glyph(l, "up", 1);
-	id sh = MID(dn, "presentationLayer");
-	id was = MSG1(id, l, "valueForKey:", id, EXP_K);
-	int wnt = ex != 0;
-	int chg = !was || MSG(int, was, "intValue") != wnt;
-	double to = wnt ? 1 : 0;
-	double fr =
-		was ? 1.0 - (double)MSG(float, sh ? sh : dn, "opacity") : to;
-	double dur = fabs(to - fr) * 0.1;
+	id l = t, dn, up, sh, was;
+	struct exp_state *st;
+	int wnt = ex != 0, hnt = hov != 0, chg;
+	double to, fr, dur;
 
+	if (!l)
+		return;
+	st = mkd_assoc_pod(l, &exp_state_key, sizeof(*st), 1);
+	if (st && st->init && st->art_gen == art_gen && st->w == w &&
+	    st->h == h && st->sc == sc && st->ex == wnt && st->hov == hnt)
+		return;
+	was = MSG1(id, l, "valueForKey:", id, EXP_K);
+	chg = !was || MSG(int, was, "intValue") != wnt;
+	to = wnt ? 1 : 0;
+	dn = exp_glyph(l, "down", 1);
+	up = exp_glyph(l, "up", 1);
+	if (chg && was) {
+		sh = MID(dn, "presentationLayer");
+		fr = 1.0 - (double)MSG(float, sh ? sh : dn, "opacity");
+	} else {
+		fr = to;
+	}
+	dur = fabs(to - fr) * 0.1;
 	mkd_tx_begin();
-	exp_up(dn, "arrow-down", 0, w, h, sc, hov, chg, fr, to, dur);
-	exp_up(up, "arrow-up", 1, w, h, sc, hov, chg, fr, to, dur);
+	exp_up(dn, "arrow-down", 0, w, h, sc, hnt, chg, fr, to, dur);
+	exp_up(up, "arrow-up", 1, w, h, sc, hnt, chg, fr, to, dur);
 	if (chg)
 		MV2(l, "setValue:forKey:", id, mkd_integer(wnt), id, EXP_K);
 	mkd_tx_commit();
+	if (st) {
+		st->w = w;
+		st->h = h;
+		st->sc = sc;
+		st->art_gen = art_gen;
+		st->ex = wnt;
+		st->hov = hnt;
+		st->init = 1;
+	}
 }
 
 void
 tray_expander_clear(void *t)
 {
 	id l = t, g;
+	struct exp_state *st;
 
-	if (!l || !MSG1(id, l, "valueForKey:", id, EXP_K))
+	if (!l)
+		return;
+	if ((st = mkd_assoc_pod(l, &exp_state_key, sizeof(*st), 0)))
+		st->init = 0;
+	if (!MSG1(id, l, "valueForKey:", id, EXP_K))
 		return;
 	mkd_tx_begin();
 	if ((g = exp_glyph(l, "down", 0)))

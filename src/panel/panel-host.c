@@ -31,6 +31,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../objc-hook.h"
@@ -195,7 +196,7 @@ struct host_state {
 	id space_coverage, tray_surfaces, menu_surfaces, tray_pixels,
 		owner_exits, status_rebinds, unoccluded_windows;
 	struct mkd_reveal_events *reveal_events;
-	unsigned long generation;
+	unsigned long generation, tray_mirror_gen;
 	id fade_sources;
 	mach_port_t tray_pixel_port;
 	struct mkd_status_host *tray_transport;
@@ -581,11 +582,34 @@ dict_rect(id item, double dx)
 	                  mkd_double(mkd_get(item, "height")));
 }
 
+static double (*host_clock_fn)(void);
+static double (*host_reveal_reader)(uint64_t, int);
+
+void
+mkd_panel_host_set_clock(double (*fn)(void))
+{
+	__atomic_store_n(&host_clock_fn, fn, __ATOMIC_RELEASE);
+}
+
+void
+mkd_panel_host_set_reveal_reader(double (*fn)(uint64_t space, int refresh))
+{
+	__atomic_store_n(&host_reveal_reader, fn, __ATOMIC_RELEASE);
+}
+
+static double
+host_now(void)
+{
+	double (*fn)(void) = __atomic_load_n(&host_clock_fn, __ATOMIC_ACQUIRE);
+
+	return fn ? fn() : CACurrentMediaTime();
+}
+
 static BOOL
 host_has_active_float_anim(HS *s)
 {
-	return mkd_panel_motion_active(s->floating_animation,
-	                                CACurrentMediaTime()) != 0 ||
+	return mkd_panel_motion_active(s->floating_animation, host_now()) !=
+	               0 ||
 	       (s->floating_display_link &&
 	        !MB(s->floating_display_link, "isPaused"));
 }
@@ -778,6 +802,8 @@ host_remember_poses(HS *s, const double *poses, size_t count)
 	s->presented_count = count;
 	s->poses_presented = YES;
 }
+static MW *early_host_get(void);
+static void early_host_set(MW *w);
 static void host_cancel_status_startup_watch(id),
 	host_schedule_build_windows(id), host_schedule_measure(id),
 	host_schedule_reveal_measure(id), host_schedule_frame_refresh(id),
@@ -940,8 +966,7 @@ static void
 host_window_moves(id owner)
 {
 	HS *s = host_state(owner);
-	double now = CACurrentMediaTime(),
-	       elapsed = now - s->measure_last_time;
+	double now = host_now(), elapsed = now - s->measure_last_time;
 	int64_t ns;
 	if (!s->running)
 		return;
@@ -959,8 +984,8 @@ host_window_moves(id owner)
 			 HS *hs = host_state(o);
 			 if (hs->running && hs->measure_throttle_pending)
 				 disarm_measure_throttle(hs),
-					 host_fire_move_measure(
-						 o, hs, CACurrentMediaTime());
+					 host_fire_move_measure(o, hs,
+					                        host_now());
 		       }))
 		return host_fire_move_measure(owner, s, now);
 	s->measure_throttle_pending = YES;
@@ -1011,6 +1036,8 @@ host_dealloc(id self, SEL cmd)
 	size_t i;
 	mkd_panel_popup_teardown(&host_state(self)->popup);
 	if (s->weak_self) {
+		if (early_host_get() == s->weak_self)
+			early_host_set(NULL);
 		objc_storeWeak(&s->weak_self->target, nil);
 		dispatch_async_f(dispatch_get_main_queue(), s->weak_self,
 		                 weak_release_async);
@@ -1031,7 +1058,7 @@ host_dealloc(id self, SEL cmd)
 	s->background = NULL;
 	for (i = 0; i < LEN(host_slot_offs); i++)
 		mkd_assign((char *)s + host_slot_offs[i], nil);
-	MSUPER(void, self, objc_getClass("NSObject"), cmd);
+	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 static id
 host_init_root_cfg(id self, SEL cmd, id root, id configuration)
@@ -1051,8 +1078,7 @@ host_init_root_cfg(id self, SEL cmd, id root, id configuration)
 	char resolved[PATH_MAX], legacy[PATH_MAX];
 	size_t i;
 	(void)cmd;
-	if (!(self = MSUPER(id, self, objc_getClass("NSObject"),
-	                    sel_registerName("init"))))
+	if (!(self = MSUPER(id, self, CLS("NSObject"), MKD_SEL("init"))))
 		return nil;
 	s = host_state(self);
 	s->weak_self = mkd_weak_new(self);
@@ -1096,7 +1122,7 @@ host_init_root_cfg(id self, SEL cmd, id root, id configuration)
 }
 
 static char composition_key, panel_view_key, global_menu_left_key,
-	tray_mirror_key, tray_highlight_key;
+	tray_mirror_key, tray_mirror_snap_key, tray_highlight_key;
 
 struct tray_highlight_box {
 	struct mkd_tray_highlight *hl;
@@ -1388,9 +1414,7 @@ host_close_windows(id self, id windows, BOOL finish_menu)
 			    nil);
 			MV(fb, "clear");
 		}
-		if (finish_menu && fb)
-			MV(fb, "finishMenuWork");
-		else if (!finish_menu)
+		if (!finish_menu)
 			MV1(w, "setIdentifier:", id, nil);
 		host_foreach_win_rv(w, ^(id rv) {
 		  MV1(rv, "setPopupPrepare:", void (^)(pid_t, uint64_t), nil);
@@ -1416,6 +1440,7 @@ host_effective_reveal(HS *s, size_t i, BOOL active, int refresh)
 	SPT target;
 	char key[48];
 	double v;
+	double (*reader)(uint64_t, int);
 	if (!s || i >= s->space_target_count)
 		return 0.0;
 	target = s->space_targets[i];
@@ -1428,16 +1453,22 @@ host_effective_reveal(HS *s, size_t i, BOOL active, int refresh)
 		    !mkd_flag(mkd_get(s->configuration, "fullscreenReveal")))
 			return 0.0;
 		v = fmin(fmax(mkd_panel_motion_value(s->bottom_reveal_motion,
-		                                      CACurrentMediaTime()),
+		                                     host_now()),
 		              0.0),
 		         1.0);
 		if (s->bottom_reveal_motion.target > 0.0)
 			v = fmax(v, 1e-6);
 		return isfinite(v) && v > 0.0 ? v : 0.0;
 	}
-	mkd_space_key(&target, key);
-	v = mkd_space_reveal_default(&s->space_state, key, target.space,
-	                              refresh ? 1 : 0, 0.0);
+	reader = __atomic_load_n(&host_reveal_reader, __ATOMIC_ACQUIRE);
+	if (reader) {
+		v = reader(target.space, refresh ? 1 : 0);
+	} else {
+		mkd_space_key(&target, key);
+		v = mkd_space_reveal_default(&s->space_state, key,
+		                             target.space, refresh ? 1 : 0,
+		                             0.0);
+	}
 	return isfinite(v) && v > 0.0 ? v : 0.0;
 }
 
@@ -1504,7 +1535,7 @@ set_window_input_region(id window, CGRect body)
 		        wnum);
 }
 static void
-ensure_display_link(id self, id *slot, const char *sel)
+ensure_display_link(id self, id *slot, SEL sel)
 {
 	if (!*slot) {
 		id win = host_current_window(self, NULL),
@@ -1513,8 +1544,8 @@ ensure_display_link(id self, id *slot, const char *sel)
 		    !(screen = first_obj(mkd_screens())))
 			return;
 		mkd_assign(slot, MSG2(id, screen,
-		                       "displayLinkWithTarget:selector:", id,
-		                       self, SEL, sel_registerName(sel)));
+		                      "displayLinkWithTarget:selector:", id,
+		                      self, SEL, sel));
 		MV2(*slot, "addToRunLoop:forMode:", id,
 		    MC("NSRunLoop", "mainRunLoop"), id, NSRunLoopCommonModes);
 	}
@@ -1650,6 +1681,63 @@ host_tray_mirror_layer(id comp, BOOL create)
 	return ml;
 }
 
+struct display_primary {
+	uint32_t display;
+	id win;
+};
+
+static size_t
+host_collect_primaries(HS *s, struct display_primary *out, size_t cap)
+{
+	unsigned long i, n = mkd_count(s->windows);
+	size_t count = 0, j;
+
+	for (i = 0; i < n && i < s->space_target_count; i++) {
+		uint32_t disp = s->space_targets[i].display;
+		id w = mkd_at(s->windows, i), v;
+		int primary;
+
+		if (!disp)
+			continue;
+		v = host_view_in(nil, NULL, w);
+		primary = v && !mkd_panel_preview_is_mirror(v);
+		for (j = 0; j < count && out[j].display != disp; j++)
+			;
+		if (j == count) {
+			if (count < cap) {
+				out[count].display = disp;
+				out[count].win = w;
+				count++;
+			}
+		} else if (primary) {
+			out[j].win = w;
+		}
+	}
+	return count;
+}
+
+static id
+host_lookup_primary(HS *s, const struct display_primary *prims, size_t nprims,
+                    uint32_t display)
+{
+	size_t i;
+
+	if (!display)
+		return nil;
+	for (i = 0; i < nprims; i++)
+		if (prims[i].display == display)
+			return prims[i].win;
+	return host_primary_window_for_display(s, display);
+}
+
+struct tray_mirror_snap {
+	unsigned long gen;
+	id primary;
+	CGRect bounds;
+	double right;
+	uint8_t full_synced, hidden;
+};
+
 static void
 host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 {
@@ -1657,17 +1745,25 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 	id view = host_view_in(self, NULL, window);
 	id comp = host_composition_in(window);
 	id pcomp = primary_window ? host_composition_in(primary_window) : nil;
-	id ml, psubs, dsubs, items;
+	id ml, dsubs, items;
+	struct tray_mirror_snap *snap;
 	Class rv_cls = mkd_tray_item_view_class();
+	CGRect bounds;
 	double right = view ? MD(view, "trayRight") : 0.0;
-	unsigned long i, j, np, ni, have, need = 0;
+	unsigned long i, ni, have, need = 0;
 
 	if (!view || !comp || !s->space_target_count ||
 	    space_target(window).display != s->space_targets[0].display)
 		return;
+	snap = mkd_assoc_pod(comp, &tray_mirror_snap_key, sizeof(*snap), 1);
 	if (!pcomp || primary_window == window) {
-		if ((ml = host_tray_mirror_layer(comp, NO)))
+		if ((ml = host_tray_mirror_layer(comp, NO)) &&
+		    !MB(ml, "isHidden"))
 			MV1(ml, "setHidden:", BOOL, YES);
+		if (snap) {
+			snap->hidden = 1;
+			snap->full_synced = 0;
+		}
 		return;
 	}
 	items = host_tray_layout(self);
@@ -1676,29 +1772,31 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 	if (!ml)
 		return;
 	if (!ni) {
-		MV1(ml, "setHidden:", BOOL, YES);
+		if (!MB(ml, "isHidden"))
+			MV1(ml, "setHidden:", BOOL, YES);
+		if (snap) {
+			snap->hidden = 1;
+			snap->full_synced = 0;
+		}
 		return;
 	}
-	MV1(ml, "setFrame:", CGRect, mkd_bounds(comp));
-	MV1(ml, "setHidden:", BOOL, NO);
-	psubs = MID(pcomp, "subviews");
-	np = mkd_count(psubs);
+	bounds = mkd_bounds(comp);
+	if (snap && !snap->hidden && snap->primary == primary_window &&
+	    snap->gen == s->tray_mirror_gen &&
+	    CGRectEqualToRect(snap->bounds, bounds) && snap->right == right &&
+	    (anim_only || snap->full_synced))
+		return;
+	mkd_set_frame_if(ml, bounds);
+	if (MB(ml, "isHidden"))
+		MV1(ml, "setHidden:", BOOL, NO);
 	dsubs = MID(ml, "sublayers");
 	have = mkd_count(dsubs);
 	for (i = 0; i < ni; i++) {
-		id item = mkd_at(items, i), key = mkd_get(item, "key"),
-		   rv = nil, dl;
+		id item = mkd_at(items, i), key = mkd_get(item, "key"), rv, dl;
 		CGRect rf = dict_rect(item, right);
 
-		for (j = 0; j < np; j++) {
-			id c = mkd_at(psubs, j);
-			if (MSG1(BOOL, c, "isKindOfClass:", id, (id)rv_cls) &&
-			    mkd_eq(MID(c, "identifier"), key)) {
-				rv = c;
-				break;
-			}
-		}
-		if (!rv)
+		rv = key ? mkd_panel_child(pcomp, key, NULL) : nil;
+		if (!rv || object_getClass(rv) != rv_cls)
 			continue;
 		if (need < have) {
 			dl = mkd_at(dsubs, need);
@@ -1709,7 +1807,7 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 			have = mkd_count(dsubs);
 		}
 		if (anim_only)
-			MV1(dl, "setFrame:", CGRect, rf);
+			mkd_set_frame_if(dl, rf);
 		else
 			mkd_tray_item_view_mirror_to_layer(rv, dl, rf);
 		need++;
@@ -1718,11 +1816,42 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 		have--;
 		MV(mkd_at(dsubs, have), "removeFromSuperlayer");
 	}
+	if (snap) {
+		snap->gen = s->tray_mirror_gen;
+		snap->primary = primary_window;
+		snap->bounds = bounds;
+		snap->right = right;
+		snap->hidden = 0;
+		snap->full_synced = anim_only ? 0 : 1;
+	}
+}
+
+static void
+host_refresh_tray_mirrors(id self)
+{
+	HS *s = host_state(self);
+	uint32_t d0;
+	id dp0;
+	unsigned long i, n;
+
+	if (!s->running || !s->space_target_count)
+		return;
+	d0 = s->space_targets[0].display;
+	dp0 = d0 ? host_primary_window_for_display(s, d0) : nil;
+	if (!dp0)
+		return;
+	n = mkd_count(s->windows);
+	for (i = 0; i < n && i < s->space_target_count; i++) {
+		id w = mkd_at(s->windows, i);
+		if (w != dp0 && s->space_targets[i].display == d0)
+			host_sync_tray_mirror(self, w, dp0, NO);
+	}
 }
 
 static void
 host_move_tray_views(id self, id from_win, id to_win)
 {
+	HS *s = host_state(self);
 	id fcomp = host_composition_in(from_win);
 	id tcomp = host_composition_in(to_win);
 	id ml;
@@ -1734,6 +1863,7 @@ host_move_tray_views(id self, id from_win, id to_win)
 	mkd_panel_transfer_children(fcomp, tcomp, "tray/");
 	mkd_panel_tray_changed(fcomp, nil, CGRectZero, nil);
 	mkd_panel_tray_changed(tcomp, nil, CGRectZero, nil);
+	s->tray_mirror_gen++;
 	host_sync_tray_highlight_win(self, from_win, 0);
 	host_sync_tray_highlight_win(self, to_win, 0);
 }
@@ -1843,7 +1973,9 @@ host_status(id self, SEL cmd)
 {
 	HS *s = host_state(self);
 	id report = MC("NSMutableString", "string");
-	double *poses = host_copy_poses_at(self, CACurrentMediaTime());
+	double *poses = host_copy_poses_at(self, host_now());
+	struct display_primary prims[16];
+	size_t nprims = host_collect_primaries(s, prims, LEN(prims));
 	id first_scr = first_obj(mkd_screens());
 	CGFloat top = first_scr ? CGRectGetMaxY(mkd_frame(first_scr)) : 0.0;
 	unsigned long i, nwin = mkd_count(s->windows),
@@ -1904,7 +2036,8 @@ host_status(id self, SEL cmd)
 		if (!tray_l && view && mkd_panel_preview_is_mirror(view) &&
 		    s->space_target_count &&
 		    t.display == s->space_targets[0].display) {
-			id pw = host_primary_window_for_display(s, t.display);
+			id pw = host_lookup_primary(s, prims, nprims,
+			                            t.display);
 			id comp = host_composition_in(window);
 			id ml = comp ? host_tray_mirror_layer(comp, NO) : nil;
 			if (pw && pw != window && ml && !MB(ml, "isHidden"))
@@ -1930,8 +2063,8 @@ host_status(id self, SEL cmd)
 		{
 			id ta = view ? MID(view, "iconTaskManager") : nil;
 			if (!ta && view && mkd_panel_preview_is_mirror(view)) {
-				id pw = host_primary_window_for_display(
-					s, t.display);
+				id pw = host_lookup_primary(s, prims, nprims,
+				                            t.display);
 				id pv = pw ? host_view_in(self, NULL, pw) :
 				             nil;
 				ta = pv ? MID(pv, "iconTaskManager") : nil;
@@ -1939,15 +2072,12 @@ host_status(id self, SEL cmd)
 			id btns = ta ? MID(ta, "taskButtons") : nil;
 			unsigned long k, nbtn = mkd_count(btns);
 			for (k = 0; k < nbtn; k++) {
-				id btn = mkd_at(btns, k),
-				   irv = MSG1(id, btn, "valueForKey:", id,
-				              STR("iconRect"));
+				id btn = mkd_at(btns, k);
 				appendf(report, " [%s icon=%s]",
 				        mkd_cstr(NSStringFromRect(
 						mkd_frame(btn))),
 				        mkd_cstr(NSStringFromRect(
-						irv ? MRECT(irv, "rectValue") :
-						      CGRectZero)));
+						MRECT(btn, "iconRect"))));
 			}
 		}
 		appendf(report, "\n");
@@ -2041,17 +2171,13 @@ static dispatch_group_t early_pa_done;
 static id
 host_make_panel_window(id self, SPT target, BOOL mirror)
 {
-	static const char *const wbools[] = {
-		"setReleasedWhenClosed:", "setHidesOnDeactivate:",
-		"setOpaque:", "setHasShadow:", "setIgnoresMouseEvents:"
-	};
 	HS *s = host_state(self);
 	struct mkd_surface surface = mkd_panel_bg_surface(
 		s->configuration, target.screen, (target.fullscreen != 0));
 	CGRect init_fr = mkd_panel_bg_initial_frame(
 		s->configuration, target.screen, (target.fullscreen != 0));
 	MW *weak_host = s->weak_self;
-	id window;
+	id window, clip, comp, view, body_config;
 	if (CGRectIsEmpty(init_fr))
 		init_fr = surface.window;
 	window = MSG4(id, MID(CLS("NSPanel"), "alloc"),
@@ -2059,12 +2185,13 @@ host_make_panel_window(id self, SPT target, BOOL mirror)
 	              init_fr, unsigned long,
 	              STYLE_BORDERLESS | STYLE_NONACTIVATING, unsigned long,
 	              BACKING_BUFFERED, BOOL, NO);
-	id clip, comp, view, body_config;
-	size_t bi;
 	MV1(window, "setIdentifier:", id, STR("makde.panel"));
 	MV1(window, "setAnimationBehavior:", long, 2L);
-	for (bi = 0; bi < LEN(wbools); bi++)
-		MSG1_SEL(void, window, sel_registerName(wbools[bi]), BOOL, NO);
+	MV1(window, "setReleasedWhenClosed:", BOOL, NO);
+	MV1(window, "setHidesOnDeactivate:", BOOL, NO);
+	MV1(window, "setOpaque:", BOOL, NO);
+	MV1(window, "setHasShadow:", BOOL, NO);
+	MV1(window, "setIgnoresMouseEvents:", BOOL, NO);
 	MV1(window, "setAcceptsMouseMovedEvents:", BOOL, YES);
 	MV1(window, "setBackgroundColor:", id, MC("NSColor", "clearColor"));
 	MV1(window, "setLevel:", long, MKD_PANEL_BG_LEVEL);
@@ -2085,7 +2212,7 @@ host_make_panel_window(id self, SPT target, BOOL mirror)
 	mkd_view_enable_layer(view);
 	MV1(view, "setDrawsChrome:", BOOL, YES);
 	MV1(view, "setDrawsBackground:", BOOL, NO);
-	mkd_setframe(view, mkd_bounds(comp));
+	mkd_set_frame_if(view, mkd_bounds(comp));
 	MV1(view, "setAccessibilityLabel:", id, STR("Panel"));
 	body_config = MID(s->configuration, "mutableCopy");
 	mkd_put(body_config, "floating", mkd_boolean(0));
@@ -2094,7 +2221,7 @@ host_make_panel_window(id self, SPT target, BOOL mirror)
 	MV1(view, "setTrayChanged:", void (^)(void), ^{
 	  host_weak_run(weak_host, ^(id owner) {
 	    if (!mkd_panel_motion_active(host_state(owner)->floating_animation,
-			                 CACurrentMediaTime()))
+			                 host_now()))
 		    host_schedule_reveal_measure(owner);
 	  });
 	});
@@ -2287,7 +2414,7 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	} else {
 		host_close_windows(self, previous, NO);
 		CFRelease(previous);
-		poses = host_copy_poses_at(self, CACurrentMediaTime());
+		poses = host_copy_poses_at(self, host_now());
 		if (!host_bg_update(s, poses, "background update")) {
 			free(poses);
 			s->bg_ready = NO;
@@ -2352,7 +2479,7 @@ host_apply_docking(id self, BOOL touching)
 	s->dockings++;
 	s->floating_link_ticked = NO;
 	mkd_panel_motion_retarget(&s->floating_animation, touching,
-	                          CACurrentMediaTime());
+	                          host_now());
 	if (s->appearance_switch)
 		mkd_panel_motion_settle(&s->floating_animation, touching);
 }
@@ -2434,12 +2561,10 @@ host_reposition_remote_tray(id self, id window)
 {
 	HS *s = host_state(self);
 	id view = host_view_in(self, NULL, window),
-	   comp = host_composition_in(window), items, subs;
+	   comp = host_composition_in(window), items;
 	Class rv_cls = mkd_tray_item_view_class();
 	double right;
-	unsigned long i, j, n, ns;
-	id keys_stack[64], vals_stack[64];
-	id *keys = keys_stack, *vals = vals_stack;
+	unsigned long i, n;
 
 	if (!view || !comp || !s->space_target_count ||
 	    space_target(window).display != s->space_targets[0].display)
@@ -2449,37 +2574,12 @@ host_reposition_remote_tray(id self, id window)
 	if (!n)
 		return;
 	right = MD(view, "trayRight");
-	if (n > 64) {
-		keys = malloc(n * sizeof(*keys));
-		vals = malloc(n * sizeof(*vals));
-		if (!keys || !vals) {
-			free(keys);
-			free(vals);
-			return;
-		}
-	}
 	for (i = 0; i < n; i++) {
-		vals[i] = mkd_at(items, i);
-		keys[i] = mkd_get(vals[i], "key");
-	}
-	subs = MID(comp, "subviews");
-	ns = mkd_count(subs);
-	for (j = 0; j < ns; j++) {
-		id child = mkd_at(subs, j), ident;
-		if (!MSG1(BOOL, child, "isKindOfClass:", id, (id)rv_cls))
-			continue;
-		if (!(ident = MID(child, "identifier")))
-			continue;
-		for (i = 0; i < n; i++)
-			if (keys[i] && mkd_eq(ident, keys[i])) {
-				mkd_set_frame_if(child,
-				                 dict_rect(vals[i], right));
-				break;
-			}
-	}
-	if (keys != keys_stack) {
-		free(keys);
-		free(vals);
+		id item = mkd_at(items, i), key = mkd_get(item, "key"), child;
+
+		child = key ? mkd_panel_child(comp, key, NULL) : nil;
+		if (child && object_getClass(child) == rv_cls)
+			mkd_set_frame_if(child, dict_rect(item, right));
 	}
 	host_sync_tray_highlight_win(self, window, 0);
 }
@@ -2553,6 +2653,8 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 			 nscr = mkd_count(s->screens);
 	uint32_t d0;
 	id dp0;
+	struct display_primary prims[16];
+	size_t nprims;
 	int pass;
 	if (profile_panel < 0)
 		profile_panel = getenv("MKD_PROFILE_PANEL") != NULL;
@@ -2567,28 +2669,27 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 		                               s->space_target_count)) {
 			if (anim_only) {
 				mkd_tx_commit();
-				host_layout_panels_impl(
-					self, CACurrentMediaTime(), NO);
+				host_layout_panels_impl(self, host_now(), NO);
 				return;
 			}
 			if (!host_bg_update(s, poses,
 			                    "layout background update")) {
-				free(poses);
 				mkd_panel_bg_set_floatingness(current);
 				return mkd_tx_commit();
 			}
 		}
 		host_remember_poses(s, poses, s->space_target_count);
 	}
-	bg_end = CACurrentMediaTime();
+	bg_end = host_now();
 	if (!anim_only)
 		status_total = host_status_total(self);
 	mkd_space_active_init(&act, s->space_topology, s->space_targets,
 	                      s->space_target_count);
 	if (!anim_only)
 		host_ensure_primary_views(self, &act, nil);
+	nprims = host_collect_primaries(s, prims, LEN(prims));
 	d0 = s->space_target_count ? s->space_targets[0].display : 0;
-	dp0 = d0 ? host_primary_window_for_display(s, d0) : nil;
+	dp0 = host_lookup_primary(s, prims, nprims, d0);
 	for (pass = 0; pass < 2; pass++)
 		for (i = 0; i < nwin && i < nscr && i < s->space_target_count;
 		     i++) {
@@ -2632,7 +2733,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 					self, i, window, target, reveal);
 			if (!(comp = host_composition_in(window)))
 				goto apply_vis;
-			t0 = CACurrentMediaTime();
+			t0 = host_now();
 			body = mkd_panel_bg_panel_frame(s->background, i);
 			if (CGRectIsEmpty(body)) {
 				struct mkd_surface sf;
@@ -2677,24 +2778,25 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 			mkd_space_key(&target, target_key);
 			owner = mkd_space_owner(&s->space_state, target_key);
 			if (is_mirror) {
-				id pw = host_primary_window_for_display(
-					s, target.display);
+				id pw = host_lookup_primary(s, prims, nprims,
+				                            target.display);
 				id pv = pw ? host_view_in(self, NULL, pw) :
 				             nil;
 				if (!anim_only && pv && pv != view)
 					mkd_panel_preview_sync_mirror(view, pv,
 					                              owner);
-				content_time += CACurrentMediaTime() - t0;
-				t0 = CACurrentMediaTime();
+				content_time += host_now() - t0;
+				t0 = host_now();
 				host_sync_tray_mirror(self, window, dp0,
 				                      anim_only);
 				if (!anim_only || comp_changed)
 					host_layout_remote_menu(self, window,
 					                        owner);
-				remote_time += CACurrentMediaTime() - t0;
+				remote_time += host_now() - t0;
 			} else {
 				if (!anim_only) {
-					if ((ta = MID(view, "iconTaskManager"))) {
+					if ((ta = MID(view,
+					              "iconTaskManager"))) {
 						MV1(ta, "setActivePID:", id,
 						    mkd_integer(owner));
 						MV1(ta, "setTopEdge:", BOOL,
@@ -2717,8 +2819,8 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 				} else if (comp_changed) {
 					MV(view, "layoutSubtreeIfNeeded");
 				}
-				content_time += CACurrentMediaTime() - t0;
-				t0 = CACurrentMediaTime();
+				content_time += host_now() - t0;
+				t0 = host_now();
 				if (anim_only)
 					host_reposition_remote_tray(self,
 					                            window);
@@ -2727,7 +2829,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 				if (!anim_only || comp_changed)
 					host_layout_remote_menu(self, window,
 					                        owner);
-				remote_time += CACurrentMediaTime() - t0;
+				remote_time += host_now() - t0;
 			}
 			if ((!anim_only || comp_changed) &&
 			    (fb = host_global_menu_in(window))) {
@@ -2741,13 +2843,13 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 			}
 			if (anim_only)
 				continue;
-			t0 = CACurrentMediaTime();
+			t0 = host_now();
 			if ((!animating || !mkd_visible(window)) &&
 			    (!is_mirror || on_space) && isfinite(reveal) &&
 			    reveal > 0.0)
 				MV(MID(window, "contentView"),
 				   "displayIfNeeded");
-			display_time += CACurrentMediaTime() - t0;
+			display_time += host_now() - t0;
 apply_vis:
 			if (!anim_only)
 				host_apply_panel_visibility(
@@ -2755,7 +2857,7 @@ apply_vis:
 					reveal, YES, order_in, order_out);
 		}
 	mkd_panel_bg_set_floatingness(current);
-	commit_start = CACurrentMediaTime();
+	commit_start = host_now();
 	mkd_tx_commit();
 	if (anim_only) {
 		s->source_layouts_deferred = YES;
@@ -2788,15 +2890,15 @@ apply_vis:
 		        "remote %.3f display %.3f commit %.3f total %.3f ms\n",
 		        (bg_end - started) * 1000.0, content_time * 1000.0,
 		        remote_time * 1000.0, display_time * 1000.0,
-		        (CACurrentMediaTime() - commit_start) * 1000.0,
-		        (CACurrentMediaTime() - started) * 1000.0);
+		        (host_now() - commit_start) * 1000.0,
+		        (host_now() - started) * 1000.0);
 }
 
 static void
 host_layout_panels(id self, SEL cmd)
 {
 	(void)cmd;
-	host_layout_panels_impl(self, CACurrentMediaTime(), NO);
+	host_layout_panels_impl(self, host_now(), NO);
 }
 static void
 host_animate_panel(id self)
@@ -2806,7 +2908,7 @@ host_animate_panel(id self)
 	BOOL active;
 	if (!s->running || mkd_overview_active(&s->overview))
 		return;
-	started = CACurrentMediaTime();
+	started = host_now();
 	prev = mkd_panel_bg_floatingness();
 	next = mkd_panel_motion_value(s->floating_animation, started);
 	active = mkd_panel_motion_active(s->floating_animation, started) != 0;
@@ -2816,7 +2918,7 @@ host_animate_panel(id self)
 	    !host_poses_current(self, started)) {
 		host_layout_panels_impl(self, started, active);
 		s->animation_frames++;
-		if ((el = CACurrentMediaTime() - started) > s->animation_max)
+		if ((el = host_now() - started) > s->animation_max)
 			s->animation_max = el;
 	}
 	host_schedule_floating_frame(self);
@@ -3064,8 +3166,8 @@ host_measure(id self, SEL cmd)
 		mkd_assign(&s->space_coverage, nil);
 		touch_changed = host_update_touching(self, &pass);
 	}
-	mkd_panel_bg_set_floatingness(mkd_panel_motion_value(
-		s->floating_animation, CACurrentMediaTime()));
+	mkd_panel_bg_set_floatingness(
+		mkd_panel_motion_value(s->floating_animation, host_now()));
 	host_schedule_floating_frame(self);
 	if (!move_only || !s->current_panels ||
 	    s->panel_reveal_count != s->space_target_count ||
@@ -3082,7 +3184,7 @@ host_measure(id self, SEL cmd)
 	s->appearance_switch = NO;
 	if (move_only && !touch_changed && !opacity_changed &&
 	    !host_has_active_float_anim(s) &&
-	    host_poses_current(self, CACurrentMediaTime())) {
+	    host_poses_current(self, host_now())) {
 		s->move_measure = NO;
 		return;
 	}
@@ -3092,11 +3194,28 @@ host_measure(id self, SEL cmd)
 	host_schedule_floating_frame(self);
 }
 
+void
+mkd_panel_host_fire_floating_watchdog(id host)
+{
+	HS *hs;
+
+	if (!host)
+		return;
+	hs = host_state(host);
+	if (!hs->running || mkd_overview_active(&hs->overview)) {
+		disarm_floating_settle(hs);
+		return;
+	}
+	clear_link(&hs->floating_display_link);
+	hs->floating_link_ticked = NO;
+	host_animate_panel(host);
+}
+
 static void
 host_schedule_floating_frame(id self)
 {
 	HS *s = host_state(self);
-	double now = CACurrentMediaTime();
+	double now = host_now();
 	BOOL active = mkd_panel_motion_active(s->floating_animation, now) != 0;
 	BOOL stale = s->poses_presented && s->space_target_count &&
 	             !host_poses_current(self, now);
@@ -3110,20 +3229,12 @@ host_schedule_floating_frame(id self)
 		                      fmin(fmax(rem, 0.0) + 0.04, 0.05);
 		int64_t ns = (int64_t)(wait * (double)NSEC_PER_SEC);
 		ensure_display_link(self, &s->floating_display_link,
-		                    "floatingFrame:");
+		                    MKD_SEL("floatingFrame:"));
 		if (!s->floating_display_link)
 			ns = 16 * NSEC_PER_MSEC;
 		arm_timer(&s->floating_settle_source, s->weak_self,
 		          "floatingSettle", ns, 8 * NSEC_PER_MSEC, ^(id o) {
-			    HS *hs = host_state(o);
-			    if (!hs->running ||
-			        mkd_overview_active(&hs->overview)) {
-				    disarm_floating_settle(hs);
-				    return;
-			    }
-			    clear_link(&hs->floating_display_link);
-			    hs->floating_link_ticked = NO;
-			    host_animate_panel(o);
+			    mkd_panel_host_fire_floating_watchdog(o);
 			  });
 		return;
 	}
@@ -3140,15 +3251,15 @@ static void host_step_bottom_reveal(id, double);
 static void
 host_link_cb(id self, SEL cmd, id link)
 {
-	BOOL fl = sel_isEqual(cmd, sel_registerName("floatingFrame:"));
-	host_link_frame(
-		self, link, fl ? "floatingFrame" : "bottomRevealFrame", ^{
-		  if (fl) {
-			  host_state(self)->floating_link_ticked = YES;
-			  host_animate_panel(self);
-		  } else
-			  host_step_bottom_reveal(self, CACurrentMediaTime());
-		});
+	BOOL fl = sel_isEqual(cmd, MKD_SEL("floatingFrame:"));
+	host_link_frame(self, link, fl ? "floatingFrame" : "bottomRevealFrame",
+	                ^{
+			  if (fl) {
+				  host_state(self)->floating_link_ticked = YES;
+				  host_animate_panel(self);
+			  } else
+				  host_step_bottom_reveal(self, host_now());
+			});
 }
 static void
 host_seed_fronts(HS *s, SPT *targets, size_t count)
@@ -3690,7 +3801,7 @@ host_layout_remote_tray(id self, id window)
 			host_bind_popup_open(remote, w, MKD_PS_TRAY_LOCAL);
 		if (ap && pix)
 			ddel(pdict, win_key);
-		mkd_setframe(remote, dict_rect(item, right));
+		mkd_set_frame_if(remote, dict_rect(item, right));
 		if (ap) {
 			MV1(remote, "setTopEdge:", BOOL, (!s->config.bottom));
 			MV1(remote, "setAppletColor:", id, color);
@@ -3698,12 +3809,15 @@ host_layout_remote_tray(id self, id window)
 		}
 	}
 	mkd_panel_remove_children(comp, wanted);
+	s->tray_mirror_gen++;
 	host_sync_tray_highlight_win(self, window, 0);
 }
 static void
 host_post_source_layouts(id self)
 {
 	HS *s = host_state(self);
+	struct display_primary prims[16];
+	size_t nprims;
 	id layouts = mkd_dict(), tray_ports = MC("NSMutableSet", "set"),
 	   hidden_scale = nil;
 	id groups[2] = { s->tray_surfaces, s->menu_surfaces };
@@ -3729,6 +3843,7 @@ host_post_source_layouts(id self)
 		}
 	}
 	if (s->running && !mkd_overview_active(&s->overview)) {
+		nprims = host_collect_primaries(s, prims, LEN(prims));
 		for (wi = 0, nwin = mkd_count(s->windows); wi < nwin && ok;
 		     wi++) {
 			id window = mkd_at(s->windows, wi), src_win = window;
@@ -3747,8 +3862,8 @@ host_post_source_layouts(id self)
 			                          HOST_CUR(s, &target)))
 				continue;
 			if (view && mkd_panel_preview_is_mirror(view)) {
-				id pw = host_primary_window_for_display(
-					s, target.display);
+				id pw = host_lookup_primary(s, prims, nprims,
+				                            target.display);
 				if (pw)
 					src_win = pw;
 			}
@@ -4317,11 +4432,18 @@ host_tick_bottom_reveal(id self)
 	}
 	if (!found || (double)want == s->bottom_reveal_motion.target)
 		return;
-	now = CACurrentMediaTime();
+	now = host_now();
 	mkd_panel_motion_retarget(&s->bottom_reveal_motion, !want, now);
 	ensure_display_link(self, &s->bottom_reveal_link,
-	                    "bottomRevealFrame:");
+	                    MKD_SEL("bottomRevealFrame:"));
 	host_step_bottom_reveal(self, now);
+}
+
+void
+mkd_panel_host_tick_bottom_reveal(id host)
+{
+	if (host)
+		host_tick_bottom_reveal(host);
 }
 static void
 sync_bottom_reveal_timer(id self)
@@ -4523,7 +4645,7 @@ struct updated_frame {
 static void
 host_read_tray_pixels(id self)
 {
-	MV(CLS("CATransaction"), "begin");
+	mkd_tx_begin();
 	mkd_try_log("readTrayPixels", ^{
 	  HS *s = host_state(self);
 	  struct released_frame released[32];
@@ -4614,6 +4736,8 @@ host_read_tray_pixels(id self)
 			    }
 		    }
 		  });
+		  s->tray_mirror_gen++;
+		  host_refresh_tray_mirrors(self);
 	  }
 	  if (nreleased) {
 		  MW *w = mkd_weak_retain(s->weak_self);
@@ -4692,120 +4816,160 @@ early_release_status_hold(void)
 	}
 }
 
+static MW *
+early_host_get(void)
+{
+	return __atomic_load_n(&early_host_weak, __ATOMIC_ACQUIRE);
+}
+
 static void
-early_tx_start(void)
+early_host_set(MW *w)
+{
+	MW *next = w ? mkd_weak_retain(w) : NULL;
+	MW *prev =
+		__atomic_exchange_n(&early_host_weak, next, __ATOMIC_ACQ_REL);
+	if (prev)
+		mkd_weak_release(prev);
+}
+
+static void host_release_status_hold(HS *s);
+
+static void
+host_handle_status_control(id host, pid_t pid, const char *verb,
+                           const char *argument)
+{
+	HS *hs = host_state(host);
+	id arg_str = STR(argument);
+
+	hs->receiving_status_capability = YES;
+	if (!strcmp(verb, "retry"))
+		host_reset_status_port(host, pid, arg_str, NO);
+	else if (!strcmp(verb, "status") && nsint(arg_str) == pid)
+		host_status_changed(host, arg_str);
+	else if (!strcmp(verb, "tray")) {
+		id data = mkd_remote_decode(arg_str);
+		if (mkd_kind(data, "NSDictionary") &&
+		    nsint(mkd_get(data, "pid")) == pid)
+			host_remote_changed(host, NULL, arg_str, STR("tray"));
+	} else if (!strcmp(verb, "popup"))
+		mkd_panel_popup_handle_state(&hs->popup, arg_str, pid);
+	hs->receiving_status_capability = NO;
+}
+
+static void
+host_setup_status_startup(MW *w, int use_early, struct mkd_status_startup *st,
+                          int *token_out, BOOL *watched_out,
+                          struct mkd_owner_watch **watch_out, int *hold_rel)
+{
+	host_need(mkd_status_startup_begin(st, getenv("MKD_STATUS_SETUP")),
+	          "Invalid status-startup token");
+	if (!mkd_status_startup_pending(st))
+		return;
+	__atomic_store_n(hold_rel, 0, __ATOMIC_RELEASE);
+	mkd_panel_ready_hold();
+	*watched_out =
+		notify_register_dispatch(
+			st->notice, token_out,
+			dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+			^(int token) {
+			  (void)token;
+			  if (use_early) {
+				  early_release_status_hold();
+			  } else {
+				  id owner = mkd_weak_load(w);
+				  if (owner) {
+					  host_release_status_hold(
+						  host_state(owner));
+					  CFRelease(owner);
+				  }
+			  }
+			  dispatch_async(dispatch_get_main_queue(), ^{
+			    MW *hw = use_early ? early_host_get() : w;
+			    if (hw)
+				    host_weak_run(hw, ^(id o) {
+				      host_finish_status_startup(o);
+				    });
+			  });
+			}) == NOTIFY_STATUS_OK;
+	host_need(*watched_out, "Cannot watch initial status setup");
+	*watch_out = mkd_owner_watch_update(
+		NULL, st->controller, ^(const struct mkd_owner_watch *watch) {
+		  MW *hw = use_early ? early_host_get() : w;
+		  if (hw)
+			  host_weak_run(hw, ^(id owner) {
+			    if (host_state(owner)->status_startup_watch ==
+				watch)
+				    host_finish_status_startup(owner);
+			  });
+		});
+	host_need(*watch_out != NULL,
+	          "Cannot watch status-startup controller");
+}
+
+static void
+host_start_tray_transport(MW *w, int use_early, mach_port_t *port_out,
+                          dispatch_source_t *src_out,
+                          struct mkd_status_host **tx_out)
 {
 	id name = mkd_remote_channel("org.makde.panel.status-pixels");
 	mach_port_t port;
 
+	host_need(mkd_status_pixels_listen(mkd_cstr(name), port_out) ==
+	                  KERN_SUCCESS,
+	          "Cannot register status-pixel receiver");
+	*src_out = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
+	                                  *port_out, 0,
+	                                  dispatch_get_main_queue());
+	host_need(*src_out != NULL, "Cannot create status-pixel event source");
+	*tx_out = mkd_status_host_start(
+		mkd_cstr(mkd_remote_channel("org.makde.panel.status-control")),
+		*port_out,
+		^(pid_t pid, const char *port_name) {
+		  MW *hw = use_early ? early_host_get() : w;
+		  if (hw)
+			  host_weak_try(hw, "status peer", ^(id host) {
+			    host_reset_status_port(host, pid, STR(port_name),
+				                   YES);
+			  });
+		},
+		^(pid_t pid, const char *verb, const char *argument) {
+		  MW *hw = use_early ? early_host_get() : w;
+		  if (hw)
+			  host_weak_try(hw, "status control", ^(id host) {
+			    host_handle_status_control(host, pid, verb,
+				                       argument);
+			  });
+		});
+	host_need(*tx_out != NULL, "Cannot register status-control receiver");
+	dispatch_source_set_event_handler(*src_out, ^{
+	  MW *hw = use_early ? early_host_get() : w;
+	  if (hw)
+		  host_weak_run(hw, ^(id host) {
+		    host_read_tray_pixels(host);
+		  });
+	});
+	port = *port_out;
+	dispatch_source_set_cancel_handler(*src_out, ^{
+	  mkd_status_pixels_close(port);
+	});
+	dispatch_resume(*src_out);
+}
+
+static void
+early_tx_start(void)
+{
 	memset(&early_tx, 0, sizeof(early_tx));
 	early_tx.status_launches = mkd_status_launches_create();
 	host_need(early_tx.status_launches != NULL,
 	          "Cannot create status-launch session");
-	host_need(mkd_status_startup_begin(&early_tx.status_startup,
-	                                   getenv("MKD_STATUS_SETUP")),
-	          "Invalid status-startup token");
-	if (mkd_status_startup_pending(&early_tx.status_startup)) {
-		__atomic_store_n(&early_status_hold_rel, 0, __ATOMIC_RELEASE);
-		mkd_panel_ready_hold();
-		early_tx.status_startup_watched =
-			notify_register_dispatch(
-				early_tx.status_startup.notice,
-				&early_tx.status_startup_token,
-				dispatch_get_global_queue(
-					QOS_CLASS_USER_INITIATED, 0),
-				^(int token) {
-				  (void)token;
-				  early_release_status_hold();
-				  dispatch_async(dispatch_get_main_queue(), ^{
-				    if (early_host_weak)
-					    host_weak_run(early_host_weak, ^(
-								  id o) {
-					      host_finish_status_startup(o);
-					    });
-				  });
-				}) == NOTIFY_STATUS_OK;
-		host_need(early_tx.status_startup_watched,
-		          "Cannot watch initial status setup");
-		early_tx.status_startup_watch = mkd_owner_watch_update(
-			NULL, early_tx.status_startup.controller,
-			^(const struct mkd_owner_watch *watch) {
-			  if (early_host_weak)
-				  host_weak_run(early_host_weak, ^(id owner) {
-				    if (host_state(owner)
-					        ->status_startup_watch ==
-					watch)
-					    host_finish_status_startup(owner);
-				  });
-			});
-		host_need(early_tx.status_startup_watch != NULL,
-		          "Cannot watch status-startup controller");
-	}
-	host_need(mkd_status_pixels_listen(mkd_cstr(name),
-	                                   &early_tx.tray_pixel_port) ==
-	                  KERN_SUCCESS,
-	          "Cannot register status-pixel receiver");
-	early_tx.tray_pixel_source = dispatch_source_create(
-		DISPATCH_SOURCE_TYPE_MACH_RECV, early_tx.tray_pixel_port, 0,
-		dispatch_get_main_queue());
-	host_need(early_tx.tray_pixel_source != NULL,
-	          "Cannot create status-pixel event source");
-	early_tx.tray_transport = mkd_status_host_start(
-		mkd_cstr(mkd_remote_channel("org.makde.panel.status-control")),
-		early_tx.tray_pixel_port,
-		^(pid_t pid, const char *port_name) {
-		  if (early_host_weak)
-			  host_weak_try(
-				  early_host_weak, "status peer", ^(id host) {
-				    host_reset_status_port(
-					    host, pid, STR(port_name), YES);
-				  });
-		},
-		^(pid_t pid, const char *verb, const char *argument) {
-		  if (early_host_weak)
-			  host_weak_try(
-				  early_host_weak, "status control",
-				  ^(id host) {
-				    HS *hs = host_state(host);
-				    id arg_str = STR(argument);
-				    hs->receiving_status_capability = YES;
-				    if (!strcmp(verb, "retry"))
-					    host_reset_status_port(
-						    host, pid, arg_str, NO);
-				    else if (!strcmp(verb, "status") &&
-				             nsint(arg_str) == pid)
-					    host_status_changed(host, arg_str);
-				    else if (!strcmp(verb, "tray")) {
-					    id data =
-						    mkd_remote_decode(arg_str);
-					    if (mkd_kind(data,
-					                 "NSDictionary") &&
-					        nsint(mkd_get(data, "pid")) ==
-					                pid)
-						    host_remote_changed(
-							    host, NULL,
-							    arg_str,
-							    STR("tray"));
-				    } else if (!strcmp(verb, "popup"))
-					    mkd_panel_popup_handle_state(
-						    &host_state(host)->popup,
-						    arg_str, pid);
-				    hs->receiving_status_capability = NO;
-				  });
-		});
-	host_need(early_tx.tray_transport != NULL,
-	          "Cannot register status-control receiver");
-	dispatch_source_set_event_handler(early_tx.tray_pixel_source, ^{
-	  if (early_host_weak)
-		  host_weak_run(early_host_weak, ^(id host) {
-		    host_read_tray_pixels(host);
-		  });
-	});
-	port = early_tx.tray_pixel_port;
-	dispatch_source_set_cancel_handler(early_tx.tray_pixel_source, ^{
-	  mkd_status_pixels_close(port);
-	});
-	dispatch_resume(early_tx.tray_pixel_source);
+	host_setup_status_startup(NULL, 1, &early_tx.status_startup,
+	                          &early_tx.status_startup_token,
+	                          &early_tx.status_startup_watched,
+	                          &early_tx.status_startup_watch,
+	                          &early_status_hold_rel);
+	host_start_tray_transport(NULL, 1, &early_tx.tray_pixel_port,
+	                          &early_tx.tray_pixel_source,
+	                          &early_tx.tray_transport);
 	early_tx.active = 1;
 }
 
@@ -4813,60 +4977,9 @@ static void
 host_start_tray_pixels(id self)
 {
 	HS *s = host_state(self);
-	id name = mkd_remote_channel("org.makde.panel.status-pixels");
-	MW *w = s->weak_self;
-	mach_port_t port;
-	host_need(mkd_status_pixels_listen(mkd_cstr(name),
-	                                    &s->tray_pixel_port) ==
-	                  KERN_SUCCESS,
-	          "Cannot register status-pixel receiver");
-	s->tray_pixel_source = dispatch_source_create(
-		DISPATCH_SOURCE_TYPE_MACH_RECV, s->tray_pixel_port, 0,
-		dispatch_get_main_queue());
-	host_need(s->tray_pixel_source != NULL,
-	          "Cannot create status-pixel event source");
-	s->tray_transport = mkd_status_host_start(
-		mkd_cstr(
-			mkd_remote_channel("org.makde.panel.status-control")),
-		s->tray_pixel_port,
-		^(pid_t pid, const char *port_name) {
-		  host_weak_try(w, "status peer", ^(id host) {
-		    host_reset_status_port(host, pid, STR(port_name), YES);
-		  });
-		},
-		^(pid_t pid, const char *verb, const char *argument) {
-		  host_weak_try(w, "status control", ^(id host) {
-		    HS *hs = host_state(host);
-		    id arg_str = STR(argument);
-		    hs->receiving_status_capability = YES;
-		    if (!strcmp(verb, "retry"))
-			    host_reset_status_port(host, pid, arg_str, NO);
-		    else if (!strcmp(verb, "status") && nsint(arg_str) == pid)
-			    host_status_changed(host, arg_str);
-		    else if (!strcmp(verb, "tray")) {
-			    id data = mkd_remote_decode(arg_str);
-			    if (mkd_kind(data, "NSDictionary") &&
-				nsint(mkd_get(data, "pid")) == pid)
-				    host_remote_changed(host, NULL, arg_str,
-					                STR("tray"));
-		    } else if (!strcmp(verb, "popup"))
-			    mkd_panel_popup_handle_state(
-				    &host_state(host)->popup, arg_str, pid);
-		    hs->receiving_status_capability = NO;
-		  });
-		});
-	host_need(s->tray_transport != NULL,
-	          "Cannot register status-control receiver");
-	dispatch_source_set_event_handler(s->tray_pixel_source, ^{
-	  host_weak_run(w, ^(id host) {
-	    host_read_tray_pixels(host);
-	  });
-	});
-	port = s->tray_pixel_port;
-	dispatch_source_set_cancel_handler(s->tray_pixel_source, ^{
-	  mkd_status_pixels_close(port);
-	});
-	dispatch_resume(s->tray_pixel_source);
+
+	host_start_tray_transport(s->weak_self, 0, &s->tray_pixel_port,
+	                          &s->tray_pixel_source, &s->tray_transport);
 }
 
 static void
@@ -5081,15 +5194,24 @@ applets_changed(void *context)
 	mkd_try_log("appletsChanged", ^{
 	  HS *s = host_state(host);
 	  BOOL keyboard = tray_applets_active("keyboard") != 0;
+	  __block int redrew = 0;
 	  if (keyboard != s->keyboard_active) {
 		  s->keyboard_active = keyboard;
 		  mkd_assign(&s->tray_layout, nil);
 		  host_schedule_reveal_measure(host);
 	  }
 	  host_foreach_rv(s, ^(id v) {
-	    if (MID(v, "applet"))
+	    if (MID(v, "applet")) {
 		    MV(v, "drawApplet");
+		    redrew = 1;
+	    }
 	  });
+	  if (redrew) {
+		  s->tray_mirror_gen++;
+		  mkd_tx_begin();
+		  host_refresh_tray_mirrors(host);
+		  mkd_tx_commit();
+	  }
 	});
 }
 
@@ -5176,43 +5298,11 @@ static void
 host_begin_status_startup(id self)
 {
 	HS *s = host_state(self);
-	MW *w = s->weak_self;
-	host_need(mkd_status_startup_begin(&s->status_startup,
-	                                   getenv("MKD_STATUS_SETUP")),
-	          "Invalid status-startup token");
-	if (!mkd_status_startup_pending(&s->status_startup))
-		return;
-	__atomic_store_n(&s->status_hold_released, 0, __ATOMIC_RELEASE);
-	mkd_panel_ready_hold();
-	s->status_startup_watched =
-		notify_register_dispatch(
-			s->status_startup.notice, &s->status_startup_token,
-			dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-			^(int token) {
-			  id owner;
-			  (void)token;
-			  if ((owner = mkd_weak_load(w))) {
-				  host_release_status_hold(host_state(owner));
-				  CFRelease(owner);
-			  }
-			  dispatch_async(dispatch_get_main_queue(), ^{
-			    host_weak_run(w, ^(id o) {
-			      host_finish_status_startup(o);
-			    });
-			  });
-			}) == NOTIFY_STATUS_OK;
-	host_need(s->status_startup_watched,
-	          "Cannot watch initial status setup");
-	s->status_startup_watch = mkd_owner_watch_update(
-		NULL, s->status_startup.controller,
-		^(const struct mkd_owner_watch *watch) {
-		  host_weak_run(w, ^(id owner) {
-		    if (host_state(owner)->status_startup_watch == watch)
-			    host_finish_status_startup(owner);
-		  });
-		});
-	host_need(s->status_startup_watch != NULL,
-	          "Cannot watch status-startup controller");
+
+	host_setup_status_startup(
+		s->weak_self, 0, &s->status_startup, &s->status_startup_token,
+		&s->status_startup_watched, &s->status_startup_watch,
+		&s->status_hold_released);
 }
 
 static void
@@ -5276,24 +5366,27 @@ host_observe(id self, id center, id name, int kind)
 {
 	HS *s = host_state(self);
 	MW *w = s->weak_self;
-	id tag_str = STR(mkd_cstr(name) ? mkd_cstr(name) : "unknown");
-	id tok = mkd_addobs(center, name, nil,
-	                     MC("NSOperationQueue", "mainQueue"), ^(id n) {
-			       char label[128];
-			       snprintf(label, sizeof(label), "observer %s",
-			                mkd_utf8(tag_str));
-			       host_weak_try(w, label, ^(id owner) {
-				 host_on_note(owner, kind, n);
-			       });
-			     });
+	struct {
+		char s[128];
+	} label;
+	const char *nm = mkd_cstr(name);
+	id tok;
+
+	snprintf(label.s, sizeof(label.s), "observer %s", nm ? nm : "unknown");
+	tok = mkd_addobs(center, name, nil,
+	                 MC("NSOperationQueue", "mainQueue"), ^(id n) {
+			   host_weak_try(w, label.s, ^(id owner) {
+			     host_on_note(owner, kind, n);
+			   });
+			 });
 	if (tok) {
 		id pair[2] = { center, tok };
 		if (!s->observers)
 			assign_owned(&s->observers,
 			             MC("NSMutableArray", "new"));
 		mkd_add(s->observers, MSG2(id, CLS("NSArray"),
-		                            "arrayWithObjects:count:", id *,
-		                            pair, unsigned long, 2));
+		                           "arrayWithObjects:count:", id *,
+		                           pair, unsigned long, 2));
 	}
 }
 static void
@@ -5320,8 +5413,7 @@ host_handle_sleep(id self)
 	disarm_measure_throttle(s);
 	mkd_cancel_source(&s->wake_resync_source);
 	s->measure_last_time = 0.0;
-	if (mkd_panel_motion_active(s->floating_animation,
-	                            CACurrentMediaTime())) {
+	if (mkd_panel_motion_active(s->floating_animation, host_now())) {
 		mkd_panel_motion_settle(&s->floating_animation, s->docked);
 		mkd_panel_bg_set_floatingness(s->floating_animation.target);
 		s->poses_presented = NO;
@@ -5342,8 +5434,7 @@ host_handle_wake(id self)
 	s->cov_mask_valid = NO;
 	s->last_layouts_valid = NO;
 	s->appearance_switch = YES;
-	if (mkd_panel_motion_active(s->floating_animation,
-	                            CACurrentMediaTime())) {
+	if (mkd_panel_motion_active(s->floating_animation, host_now())) {
 		mkd_panel_motion_settle(&s->floating_animation, s->docked);
 		mkd_panel_bg_set_floatingness(s->floating_animation.target);
 	}
@@ -5397,13 +5488,6 @@ enum host_port_msg {
 	HOST_MSG_POPUP_STATE = 9
 };
 
-enum host_sls_event {
-	HOST_SLS_WIN_MOVED = 0x324,
-	HOST_SLS_WIN_RESIZED = 0x326,
-	HOST_SLS_WIN_ORDERED = 0x32b,
-	HOST_SLS_WIN_OFFSCREEN = 0x330
-};
-
 static void
 host_handle_window_event(MW *w, uint32_t type)
 {
@@ -5413,12 +5497,12 @@ host_handle_window_event(MW *w, uint32_t type)
 	  HS *os = host_state(owner);
 	  if (!os->running)
 		  return;
-	  if (type == HOST_SLS_WIN_ORDERED) {
+	  if (type == MKD_WIN_EVENT_REFRESH) {
 		  os->front_dirty = YES;
 		  host_schedule_frame_refresh_cov(owner, NO);
-	  } else if (type == HOST_SLS_WIN_MOVED ||
-		     type == HOST_SLS_WIN_RESIZED ||
-		     type == HOST_SLS_WIN_OFFSCREEN) {
+	  } else if (type == MKD_WIN_EVENT_DESTROYED ||
+		     type == MKD_WIN_EVENT_MOVED ||
+		     type == MKD_WIN_EVENT_OFFSCREEN) {
 		  os->coverage_notices++;
 		  host_window_moves(owner);
 	  }
@@ -5443,10 +5527,21 @@ host_on_note(id o, int kind, id n)
 	HS *os = host_state(o);
 	id obj = MID(n, "object"),
 	   app = dget(MID(n, "userInfo"), NSWorkspaceApplicationKey);
-	if (kind == HOST_NOTE_APP_ACTIVATE ||
-	    kind == HOST_NOTE_APP_VISIBILITY || kind == HOST_NOTE_APP_LAUNCH ||
-	    kind == HOST_NOTE_APP_TERMINATE || kind == HOST_NOTE_WAKE)
+	if (kind == HOST_NOTE_WAKE) {
 		host_clear_elig(os);
+	} else if (kind == HOST_NOTE_APP_ACTIVATE) {
+		pid_t pid = apppid(app);
+		if (pid > 0 && os->elig_cache)
+			ddel(os->elig_cache, mkd_integer(pid));
+	} else if (kind == HOST_NOTE_APP_VISIBILITY ||
+	           kind == HOST_NOTE_APP_LAUNCH ||
+	           kind == HOST_NOTE_APP_TERMINATE) {
+		pid_t pid = apppid(app);
+		if (pid > 0 && os->elig_cache)
+			ddel(os->elig_cache, mkd_integer(pid));
+		else
+			host_clear_elig(os);
+	}
 	switch (kind) {
 	case HOST_NOTE_OCCLUSION:
 		if (os->running && mkd_kind(obj, "NSPanel") &&
@@ -5714,6 +5809,8 @@ host_stop(id self, SEL cmd)
 	s->keyboard_active = NO;
 	s->tray_pixel_port = MACH_PORT_NULL;
 	host_stop_handles(self, YES);
+	if (s->owns_session_endpoint)
+		early_host_set(NULL);
 	s->docked = NO;
 	reset_floating_motion(s);
 	mkd_update_cancel(&s->updates);
@@ -5798,6 +5895,12 @@ mkd_panel_host_field(id host, const char *name)
 		  offsetof(struct host_state, poses_presented) },
 		{ "floating_link_ticked",
 		  offsetof(struct host_state, floating_link_ticked) },
+		{ "source_layouts_deferred",
+		  offsetof(struct host_state, source_layouts_deferred) },
+		{ "reveal_settle_source",
+		  offsetof(struct host_state, reveal_settle_source) },
+		{ "bottom_reveal_link",
+		  offsetof(struct host_state, bottom_reveal_link) },
 	};
 	size_t i;
 
@@ -5838,12 +5941,13 @@ host_prewarm_check_pids(void)
 static CFDataRef
 host_menubar_check(int do_notify)
 {
+	static const unsigned backoff_ms[] = { 10, 25, 50, 100 };
 	char nm[64], buf[64];
 	pid_t wp = __atomic_load_n(&check_ws_pid, __ATOMIC_ACQUIRE);
 	pid_t ap = __atomic_load_n(&check_ag_pid, __ATOMIC_ACQUIRE);
 	int need = 0, ws_c = 0, ub_c = 0, ag_c = 0, len;
+	size_t step_idx = 0;
 	uint64_t end = mkd_now_ms() + 1000;
-	dispatch_semaphore_t sem = NULL;
 	if (!(wp > 1 && proc_name((int)wp, nm, sizeof(nm)) > 0 &&
 	      !strcmp(nm, "WindowServer"))) {
 		wp = 0;
@@ -5871,6 +5975,9 @@ host_menubar_check(int do_notify)
 		CFArrayRef wins =
 			CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
 		CFIndex i, n;
+		uint64_t now;
+		unsigned delay_ms;
+		struct timespec ts;
 		if (!wins)
 			break;
 		ws_c = ub_c = ag_c = 0;
@@ -5898,19 +6005,18 @@ host_menubar_check(int do_notify)
 			}
 		}
 		CFRelease(wins);
-		if ((!ws_c && !ub_c && !ag_c) || mkd_now_ms() >= end)
+		now = mkd_now_ms();
+		if ((!ws_c && !ub_c && !ag_c) || now >= end)
 			break;
-		if (!sem)
-			sem = dispatch_semaphore_create(0);
-		if (sem)
-			dispatch_semaphore_wait(
-				sem,
-				dispatch_time(DISPATCH_TIME_NOW, 5000000LL));
-		else
-			break;
+		delay_ms = backoff_ms[step_idx];
+		if (step_idx + 1 < LEN(backoff_ms))
+			step_idx++;
+		if (end - now < delay_ms)
+			delay_ms = (unsigned)(end - now);
+		ts.tv_sec = delay_ms / 1000;
+		ts.tv_nsec = (long)(delay_ms % 1000) * 1000000L;
+		nanosleep(&ts, NULL);
 	}
-	if (sem)
-		dispatch_release(sem);
 	if (!ws_c && !ub_c && !ag_c && do_notify)
 		CFNotificationCenterPostNotification(
 			CFNotificationCenterGetDistributedCenter(),
@@ -6158,11 +6264,11 @@ early_start_ev(void)
 	if (!early_ev_done)
 		return;
 	dispatch_group_async(early_ev_done, q, ^{
-	  early_window_events = mkd_window_events_start(^(uint32_t type,
-		                                          uint32_t win) {
-	    (void)win;
-	    host_handle_window_event(early_host_weak, type);
-	  });
+	  early_window_events =
+		  mkd_window_events_start(^(uint32_t type, uint32_t win) {
+		    (void)win;
+		    host_handle_window_event(early_host_get(), type);
+		  });
 	});
 	if (early_mask_dir[0]) {
 		char *dup = strdup(early_mask_dir);
@@ -6210,7 +6316,7 @@ runIntegratedPanel(id root, double duration, int thickness)
 	          "The replacement panel uses the full-width top or bottom "
 	          "edge");
 	early_host_ref = nil;
-	early_host_weak = NULL;
+	early_host_set(NULL);
 	context =
 		(CFMessagePortContext){ 0, &early_host_ref, NULL, NULL, NULL };
 	port = CFMessagePortCreateLocal(NULL, host_port_name,
@@ -6327,11 +6433,11 @@ runIntegratedPanel(id root, double duration, int thickness)
 		});
 		dispatch_group_async(pre_grp, q, ^{
 		  early_status_notice = mkd_status_notice_start(^{
-		    if (early_host_weak)
-			    host_weak_try(early_host_weak, "statusNotice",
-					  ^(id owner) {
-					    host_status_items_changed(owner);
-					  });
+		    MW *ew = early_host_get();
+		    if (ew)
+			    host_weak_try(ew, "statusNotice", ^(id owner) {
+			      host_status_items_changed(owner);
+			    });
 		  });
 		});
 		if (mkd_asset_dir(mkd_fsrep(root), "panel", adir,
@@ -6375,7 +6481,7 @@ runIntegratedPanel(id root, double duration, int thickness)
 	            "initWithRoot:configuration:", id, root, id,
 	            configuration);
 	early_host_ref = host;
-	early_host_weak = host_state(host)->weak_self;
+	early_host_set(host_state(host)->weak_self);
 	host_state(host)->owns_session_endpoint = YES;
 	if (topo_grp) {
 		dispatch_group_wait(topo_grp, DISPATCH_TIME_FOREVER);
@@ -6468,6 +6574,9 @@ runIntegratedPanel(id root, double duration, int thickness)
 		_exit(0);
 	}
 	host_stop(host, NULL);
+	early_host_set(NULL);
+	early_host_ref = nil;
+	memset(&early_tx, 0, sizeof(early_tx));
 	CFMessagePortInvalidate(port);
 	CFRunLoopRemoveSource(CFRunLoopGetMain(), source,
 	                      kCFRunLoopCommonModes);

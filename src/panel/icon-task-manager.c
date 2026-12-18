@@ -102,7 +102,7 @@ struct task_button {
 	struct badge_colors colors;
 	struct badge badge;
 	CFStringRef badge_cached_label, badge_cached_text;
-	uint64_t badge_locale_gen;
+	uint64_t badge_locale_gen, cache_trim_gen;
 	CGFloat scale;
 	int active, hovered, badge_rendered;
 	size_t pending_modifiers;
@@ -159,7 +159,7 @@ static struct icon_entry icon_cache[ICON_LRU_CAP];
 static size_t icon_cache_count, icon_cache_bytes;
 static CFLocaleRef shared_badge_locale;
 static CFNumberFormatterRef shared_badge_formatter;
-static uint64_t shared_badge_locale_gen;
+static uint64_t shared_badge_locale_gen, cache_trim_gen;
 
 static inline struct task_button *
 button_data(id button)
@@ -785,10 +785,23 @@ render_dock_icon(CGImageRef cg, id ns, double pt, double scale,
 	return out;
 }
 
+static Class
+task_isicon_class(void)
+{
+	static Class cls;
+	static int loaded;
+
+	if (!loaded) {
+		cls = objc_getClass("ISIcon");
+		loaded = 1;
+	}
+	return cls;
+}
+
 static CGImageRef
 url_icon_image(id url_string, double pt, double scale, int highlighted)
 {
-	Class icon_type = objc_getClass("ISIcon");
+	Class icon_type = task_isicon_class();
 	id url = 0, icon = 0, ws, img = 0, type;
 	int file;
 	CGImageRef cg = 0, out;
@@ -865,16 +878,16 @@ button_dealloc(id self, SEL cmd)
 	MSUPER(void, self, objc_getClass("NSButton"), cmd);
 }
 
-static void
+static int
 button_ensure_layers(id self)
 {
 	struct task_button *b = button_data(self);
 	id root = MID(self, "layer");
 	id layer;
-	int i;
+	int i, created = 0;
 
 	if (!root)
-		return;
+		return 0;
 	for (i = 0; i < 3; i++) {
 		if (b->layers[i])
 			continue;
@@ -883,7 +896,9 @@ button_ensure_layers(id self)
 		MV1(layer, "setMinificationFilter:", id, kCAFilterLanczos);
 		MV1(root, "addSublayer:", id, layer);
 		mkd_assign(&b->layers[i], layer);
+		created = 1;
 	}
+	return created;
 }
 
 static void
@@ -941,6 +956,7 @@ mkd_icon_task_manager_trim_caches(void)
 {
 	while (icon_cache_count > 0)
 		icon_cache_remove(icon_cache_count - 1);
+	cache_trim_gen++;
 	release_ref(shared_badge_formatter);
 	shared_badge_formatter = NULL;
 	release_ref(shared_badge_locale);
@@ -1145,6 +1161,21 @@ button_badge_image(struct task_button *b)
 }
 
 static void
+layer_slot_update(id sub, CGRect frame, CGImageRef img, CGFloat scale)
+{
+	BOOL hidden = !img;
+
+	if (!CGRectEqualToRect(MRECT(sub, "frame"), frame))
+		MV1(sub, "setFrame:", CGRect, frame);
+	if (MID(sub, "contents") != (id)img)
+		MV1(sub, "setContents:", id, (id)img);
+	if (MD(sub, "contentsScale") != scale)
+		MV1(sub, "setContentsScale:", CGFloat, scale);
+	if (MB(sub, "isHidden") != hidden)
+		MV1(sub, "setHidden:", BOOL, hidden);
+}
+
+static void
 button_update_layer(id self, SEL cmd)
 {
 	struct task_button *b = button_data(self);
@@ -1154,6 +1185,11 @@ button_update_layer(id self, SEL cmd)
 	int i;
 
 	(void)cmd;
+	if (b->cache_trim_gen != cache_trim_gen && !b->hovered) {
+		clear_image(&b->frame_images[1]);
+		clear_image(&b->icon_images[1]);
+		b->cache_trim_gen = cache_trim_gen;
+	}
 	images[0] = b->frame_images[!!b->hovered];
 	images[1] = button_icon_image(b, b->hovered);
 	images[2] = button_badge(b)->line ? button_badge_image(b) : 0;
@@ -1165,10 +1201,7 @@ button_update_layer(id self, SEL cmd)
 	for (i = 0; i < 3; i++) {
 		if (!b->layers[i])
 			continue;
-		MV1(b->layers[i], "setFrame:", CGRect, frames[i]);
-		MV1(b->layers[i], "setContents:", id, ((id)images[i]));
-		MV1(b->layers[i], "setContentsScale:", CGFloat, scale);
-		MV1(b->layers[i], "setHidden:", BOOL, (!images[i]));
+		layer_slot_update(b->layers[i], frames[i], images[i], scale);
 	}
 	mkd_tx_commit();
 }
@@ -1316,8 +1349,8 @@ static void
 button_layout(id self, SEL cmd)
 {
 	(void)cmd;
-	button_ensure_layers(self);
-	MV1(self, "setNeedsDisplay:", BOOL, YES);
+	if (button_ensure_layers(self))
+		MV1(self, "setNeedsDisplay:", BOOL, YES);
 }
 
 static void
@@ -1387,6 +1420,13 @@ button_mouse_entered(id self, SEL cmd, id event)
 
 	(void)cmd;
 	(void)event;
+	if (b->hovered)
+		return;
+	if (b->cache_trim_gen != cache_trim_gen) {
+		clear_image(&b->frame_images[1]);
+		clear_image(&b->icon_images[1]);
+		b->cache_trim_gen = cache_trim_gen;
+	}
 	b->hovered = 1;
 	if (!b->frame_images[1] && key->valid && key->state < ARTWORK_STATES &&
 	    (owner = objc_loadWeakRetained(&b->owner))) {
@@ -1405,9 +1445,9 @@ button_mouse_exited(id self, SEL cmd, id event)
 
 	(void)cmd;
 	(void)event;
+	if (!b->hovered)
+		return;
 	b->hovered = 0;
-	clear_image(&b->frame_images[1]);
-	clear_image(&b->icon_images[1]);
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
 }
 
@@ -1453,13 +1493,12 @@ button_sync_colors(id button, const struct badge_colors *colors)
 }
 
 static void
-button_set_string_if_changed(id button, const char *getter, const char *setter,
-                             id value)
+button_set_string_if_changed(id button, SEL getter, SEL setter, id value)
 {
-	id current = MSG_SEL(id, button, sel_registerName(getter));
+	id current = MSG_SEL(id, button, getter);
 
 	if (current != value && !mkd_eq(current, value))
-		MSG1_SEL(void, button, sel_registerName(setter), id, value);
+		MSG1_SEL(void, button, setter, id, value);
 }
 
 Class
@@ -1509,7 +1548,7 @@ applet_init_with_assets(id self, SEL cmd, id dir, id model)
 
 	(void)cmd;
 	if (!(self = MSUPER1(id, self, objc_getClass("NSView"),
-	                     sel_registerName("initWithFrame:"), CGRect,
+	                     MKD_SEL("initWithFrame:"), CGRect,
 	                     CGRectMake(0, 0, 0, 24))))
 		return 0;
 	mkd_view_enable_layer(self);
@@ -1665,7 +1704,7 @@ applet_create_button(id self, id item_id)
 	mkd_assign_copy(&button_data(button)->item_id, item_id);
 	objc_initWeak(&button_data(button)->owner, self);
 	MV1(button, "setTarget:", id, self);
-	MV1(button, "setAction:", SEL, sel_registerName("openTask:"));
+	MV1(button, "setAction:", SEL, MKD_SEL("openTask:"));
 	mkd_set(s->buttons, item_id, button);
 	MV1(self, "addSubview:", id, button);
 	CFRelease(button);
@@ -1706,10 +1745,11 @@ applet_set_items(id self, SEL cmd, id items)
 		button_sync_colors(button, &s->colors);
 		button_data(button)->active = is_item_active(s, item);
 		label = mkd_get(item, "label");
-		button_set_string_if_changed(button, "accessibilityLabel",
-		                             "setAccessibilityLabel:", label);
-		button_set_string_if_changed(button, "toolTip",
-		                             "setToolTip:", label);
+		button_set_string_if_changed(
+			button, MKD_SEL("accessibilityLabel"),
+			MKD_SEL("setAccessibilityLabel:"), label);
+		button_set_string_if_changed(button, MKD_SEL("toolTip"),
+		                             MKD_SEL("setToolTip:"), label);
 		button_sync_icon(button, item, s->finder_icon,
 		                 s->finder_icon_dir);
 	}
@@ -2079,21 +2119,6 @@ applet_dealloc(id self, SEL cmd)
 	MSUPER(void, self, objc_getClass("NSView"), cmd);
 }
 
-static void
-mirror_slot_update(id sub, CGRect frame, CGImageRef img, CGFloat scale)
-{
-	BOOL hidden = !img;
-
-	if (!CGRectEqualToRect(MRECT(sub, "frame"), frame))
-		MV1(sub, "setFrame:", CGRect, frame);
-	if (MID(sub, "contents") != (id)img)
-		MV1(sub, "setContents:", id, (id)img);
-	if (MD(sub, "contentsScale") != scale)
-		MV1(sub, "setContentsScale:", CGFloat, scale);
-	if (MB(sub, "isHidden") != hidden)
-		MV1(sub, "setHidden:", BOOL, hidden);
-}
-
 void
 mkd_icon_task_manager_mirror_to_layer(id applet, id container,
                                       pid_t active_pid)
@@ -2109,6 +2134,7 @@ mkd_icon_task_manager_mirror_to_layer(id applet, id container,
 	s = applet_data(applet);
 	pid_obj = active_pid > 0 ? mkd_integer(active_pid) : 0;
 	n = mkd_count(s->items);
+	mkd_tx_begin();
 	subs = MID(container, "sublayers");
 	have = mkd_count(subs);
 	for (i = 0; i < n; i++) {
@@ -2174,7 +2200,7 @@ mkd_icon_task_manager_mirror_to_layer(id applet, id container,
 				    kCAFilterLanczos);
 				MV1(container, "addSublayer:", id, sub);
 			}
-			mirror_slot_update(sub, frames[k], images[k], scale);
+			layer_slot_update(sub, frames[k], images[k], scale);
 			need++;
 		}
 		if (own_frame)
@@ -2186,6 +2212,7 @@ mkd_icon_task_manager_mirror_to_layer(id applet, id container,
 			MV(mkd_at(subs, have), "removeFromSuperlayer");
 		}
 	}
+	mkd_tx_commit();
 }
 
 Class

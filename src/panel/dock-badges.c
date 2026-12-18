@@ -140,9 +140,12 @@ static void
 on_srv_badge(int pid, const char *lbl, int ver, void *ctx)
 {
 	struct badges *s = ctx;
-	char *copy = lbl ? strdup(lbl) : NULL;
+	char *copy;
 
-	if (pid <= 0 || (lbl && !copy))
+	if (pid <= 0)
+		return;
+	copy = lbl ? strdup(lbl) : NULL;
+	if (lbl && !copy)
 		return;
 	badges_async(s, __atomic_load_n(&s->gen, __ATOMIC_ACQUIRE),
 	             ^(struct badges *b) {

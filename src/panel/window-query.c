@@ -3,6 +3,7 @@
 #include <mach-o/loader.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../menubar/skylight-build.h"
@@ -89,12 +90,19 @@ mkd_window_descriptions(CFArrayRef numbers)
 CFArrayRef
 mkd_window_spaces(uint32_t window)
 {
+	static int warned;
 	int client = connection();
 	CFArrayRef ids, spaces;
 
+	if (!window)
+		return NULL;
 	if (!sky.spaces || !client) {
-		fputs("window-spaces: cannot query Spaces for windows\n",
-		      stderr);
+		if (!warned) {
+			warned = 1;
+			fputs("window-spaces: cannot query Spaces for "
+			      "windows\n",
+			      stderr);
+		}
 		return NULL;
 	}
 	ids = single_number(kCFNumberSInt32Type, &window);
@@ -102,7 +110,7 @@ mkd_window_spaces(uint32_t window)
 		return NULL;
 	spaces = sky.spaces(client, 7, ids);
 	CFRelease(ids);
-	if (!spaces)
+	if (!spaces && getenv("MKD_DEBUG"))
 		fprintf(stderr, "window-spaces: no Spaces for window %u\n",
 		        window);
 	return spaces;
@@ -111,13 +119,18 @@ mkd_window_spaces(uint32_t window)
 CFArrayRef
 mkd_space_window_ids(uint64_t space)
 {
+	static int warned;
 	int client = connection();
 	uint64_t set = 0, clear = 0;
 	CFArrayRef ids, windows;
 
 	if (!sky.windows || !client) {
-		fputs("window-spaces: cannot query windows for Spaces\n",
-		      stderr);
+		if (!warned) {
+			warned = 1;
+			fputs("window-spaces: cannot query windows for "
+			      "Spaces\n",
+			      stderr);
+		}
 		return NULL;
 	}
 	if (!space)

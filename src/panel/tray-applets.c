@@ -74,11 +74,14 @@ static const char *const bat_ev[3] = {
 	"com.apple.system.powersources.source",
 	"com.apple.system.powersources.attach"
 };
-static int bat_tok[3], bat_on, bat_q, kb_on, mr_load, mr_on, mr_busy, mr_again;
+static int bat_tok[3], bat_on, bat_q, kb_on, mr_load, mr_on, mr_busy, mr_again,
+	mr_registered;
 static int snd_hasv, snd_hasm, snd_on;
+static uint64_t snd_gen;
 static TrayStateChanged kb_cb, mr_cb, snd_cb;
 static void *kb_ctx, *mr_ctx, *snd_ctx, *notify_ctx;
-static void (*notify)(void *), (*mr_get)(dispatch_queue_t, void (^)(Boolean));
+static void (*notify)(void *), (*mr_get)(dispatch_queue_t, void (^)(Boolean)),
+	(*mr_reg)(dispatch_queue_t), (*mr_unreg)(void);
 static CFStringRef mr_nm;
 static const char *mr_shown, *snd_shown;
 static const AAddr snd_out = { 'dOut', 'glob', 0 };
@@ -392,7 +395,6 @@ void
 tray_playing_start(TrayStateChanged cb, void *ctx)
 {
 	void *fw;
-	void (*reg)(dispatch_queue_t);
 	CFStringRef *nm;
 
 	tray_playing_stop();
@@ -408,14 +410,18 @@ tray_playing_start(TrayStateChanged cb, void *ctx)
 		if (fw) {
 			mr_get = dlsym(fw, "MRMediaRemoteGetNowPlayingApplicat"
 			                   "ionIsPlaying");
-			reg = dlsym(fw, "MRMediaRemoteRegisterForNowPlayingNot"
-			                "ifications");
+			mr_reg = dlsym(fw, "MRMediaRemoteRegisterForNowPlaying"
+			                   "Notifications");
+			mr_unreg = dlsym(fw, "MRMediaRemoteUnregisterForNowPla"
+			                     "yingNotifications");
 			nm = dlsym(fw, "kMRMediaRemoteNowPlayingApplicationIsP"
 			               "layingDidChangeNotification");
 			mr_nm = nm ? *nm : NULL;
-			if (reg)
-				reg(dispatch_get_main_queue());
 		}
+	}
+	if (mr_reg && !mr_registered) {
+		mr_reg(dispatch_get_main_queue());
+		mr_registered = 1;
 	}
 	if (!mr_get) {
 		mr_shown = tray_playing_icon(1);
@@ -442,6 +448,10 @@ tray_playing_stop(void)
 		CFNotificationCenterRemoveObserver(
 			CFNotificationCenterGetLocalCenter(), &mr_on, mr_nm,
 			NULL);
+	if (mr_registered && mr_unreg) {
+		mr_unreg();
+		mr_registered = 0;
+	}
 }
 
 const char *
@@ -462,7 +472,10 @@ static void
 snd_read(int rv, int rm)
 {
 	const char *ic;
+	uint64_t gen = __atomic_load_n(&snd_gen, __ATOMIC_ACQUIRE);
 
+	if (!__atomic_load_n(&snd_on, __ATOMIC_ACQUIRE))
+		return;
 	if (rv && snd_hasv)
 		audio_get_prop(snd_dev, &snd_vol, &snd_v, sizeof(snd_v));
 	if (rm && snd_hasm)
@@ -471,7 +484,8 @@ snd_read(int rv, int rm)
 	if (ic != snd_shown) {
 		snd_shown = ic;
 		dispatch_async(dispatch_get_main_queue(), ^{
-		  if (snd_on)
+		  if (__atomic_load_n(&snd_on, __ATOMIC_ACQUIRE) &&
+		      __atomic_load_n(&snd_gen, __ATOMIC_ACQUIRE) == gen)
 			  snd_cb(ic, "", snd_ctx);
 		});
 	}
@@ -517,6 +531,8 @@ snd_bind(int on)
 void
 tray_sound_start(TrayStateChanged cb, void *ctx)
 {
+	uint64_t gen;
+
 	tray_sound_stop();
 	if (!snd_q) {
 		snd_q = dispatch_queue_create("org.makde.tray-sound", 0);
@@ -540,9 +556,11 @@ tray_sound_start(TrayStateChanged cb, void *ctx)
 	}
 	snd_cb = cb;
 	snd_ctx = ctx;
-	snd_on = 1;
+	gen = __atomic_add_fetch(&snd_gen, 1, __ATOMIC_ACQ_REL);
+	__atomic_store_n(&snd_on, 1, __ATOMIC_RELEASE);
 	dispatch_async(snd_q, ^{
-	  if (!snd_on)
+	  if (!__atomic_load_n(&snd_on, __ATOMIC_ACQUIRE) ||
+	      __atomic_load_n(&snd_gen, __ATOMIC_ACQUIRE) != gen)
 		  return;
 	  audio_set_listener(1, AUDIO_SYSTEM_OBJECT, &snd_out, snd_ocb);
 	  snd_bind(1);
@@ -553,9 +571,10 @@ tray_sound_start(TrayStateChanged cb, void *ctx)
 void
 tray_sound_stop(void)
 {
-	if (!snd_on)
+	if (!__atomic_load_n(&snd_on, __ATOMIC_ACQUIRE))
 		return;
-	snd_on = 0;
+	__atomic_store_n(&snd_on, 0, __ATOMIC_RELEASE);
+	__atomic_add_fetch(&snd_gen, 1, __ATOMIC_ACQ_REL);
 	dispatch_sync(snd_q, ^{
 	  audio_set_listener(0, AUDIO_SYSTEM_OBJECT, &snd_out, snd_ocb);
 	  snd_bind(0);
@@ -803,10 +822,8 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 			break;
 		}
 	}
-	if (i == 3) {
+	if (i == 3)
 		bat_on = 1;
-		bat_post();
-	}
 	tray_keyboard_start(set_app, &applets[3]);
 	tray_playing_start(set_app, &applets[4]);
 	tray_sound_start(set_app, &applets[5]);

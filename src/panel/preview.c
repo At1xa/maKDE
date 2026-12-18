@@ -48,11 +48,12 @@ extern const id kCAGravityResize;
 struct clock_view {
 	struct mkd_clock_renderer *renderer;
 	double rendering_scale, cached_scale, cached_content_height,
-		cached_content_bottom;
-	unsigned long generation, cached_generation;
+		cached_content_bottom, applied_scale;
+	unsigned long generation, cached_generation, image_rev, applied_rev;
 	CGImageRef image;
-	id cached_time, cached_date;
+	id cached_time, cached_date, applied_layer;
 	CGSize cached_size;
+	int actions_set;
 };
 
 /* MKDPanelPreview: the panel artwork, Icon-Only Task Manager and clock row. */
@@ -61,7 +62,8 @@ struct panel_preview {
 	id model, task_applet, assets, default_panel_assets,
 		default_task_assets, artwork_error, clock_view,
 		background_layer, config, clock_element, subscription,
-		margins_assets, tasks_mirror_layer, clock_mirror_layer;
+		margins_assets, tasks_mirror_layer, clock_mirror_layer,
+		last_ax_clock_value, mirror_clock_view, mirror_clock_contents;
 	struct mkd_panel_insets margins;
 	struct mkd_clock_renderer clock_renderer;
 	struct mkd_clock_label clock_label;
@@ -69,14 +71,17 @@ struct panel_preview {
 	struct mkd_panel_geometry geometry;
 	double geometry_width, geometry_height, background_scale,
 		content_right, menu_start, menu_end, status_start,
-		status_width, tray_right, rendering_scale;
+		status_width, tray_right, rendering_scale, mirror_clock_scale;
+	unsigned long mirror_clock_rev;
 	CGImageRef background;
 	CGSize background_size;
-	CGRect background_rect, mirror_tasks_frame;
+	CGRect background_rect, mirror_tasks_frame, last_ax_clock_frame,
+		mirror_clock_frame;
 	void (^tray_changed)(void);
 	int geometry_valid, draws_chrome, draws_background, content_fits,
 		clock_fits, started, clock_ready, margins_bottom,
-		accessible_tasks, accessible_clock, mirror;
+		accessible_tasks, accessible_clock, mirror, ax_clock_valid,
+		mirror_tasks_hidden, mirror_clock_hidden;
 };
 
 /* Clock images shared by every preview, most recently used last. */
@@ -272,6 +277,7 @@ clock_view_forget_image(struct clock_view *v)
 	if (v->image) {
 		CGImageRelease(v->image);
 		v->image = 0;
+		v->image_rev++;
 	}
 	mkd_assign(&v->cached_time, 0);
 	mkd_assign(&v->cached_date, 0);
@@ -352,6 +358,7 @@ clock_view_refresh_image(struct clock_view *v, CGRect bounds, double scale,
 	v->cached_generation = v->generation;
 	v->cached_content_height = r->contentHeight;
 	v->cached_content_bottom = r->contentBottom;
+	v->image_rev++;
 }
 
 static void
@@ -365,12 +372,22 @@ clock_view_update_layer(id self, SEL cmd)
 	(void)cmd;
 	if (!(layer = MID(self, "layer")))
 		return;
+	if (v->applied_layer != layer) {
+		v->applied_layer = layer;
+		v->actions_set = 0;
+		v->applied_rev = 0;
+		v->applied_scale = 0;
+	}
 	bounds = mkd_bounds(self);
 	if (!v->renderer || !v->renderer->enabled || mkd_empty_rect(bounds)) {
+		int had = v->image != 0 || v->applied_rev != 0;
 		clock_view_forget_image(v);
-		mkd_tx_begin();
-		MV1(layer, "setContents:", id, 0);
-		mkd_tx_commit();
+		if (had) {
+			mkd_tx_begin();
+			MV1(layer, "setContents:", id, 0);
+			mkd_tx_commit();
+			v->applied_rev = 0;
+		}
 		return;
 	}
 	scale = mkd_backing_scale(self, v->rendering_scale);
@@ -386,10 +403,18 @@ clock_view_update_layer(id self, SEL cmd)
 	                                 date_text))
 		clock_view_refresh_image(v, bounds, scale, time_text,
 		                         date_text);
+	if (v->actions_set && v->applied_rev == v->image_rev &&
+	    v->applied_scale == scale)
+		return;
 	mkd_tx_begin();
-	MV1(layer, "setActions:", id, mkd_no_layer_actions());
+	if (!v->actions_set) {
+		MV1(layer, "setActions:", id, mkd_no_layer_actions());
+		v->actions_set = 1;
+	}
 	mkd_view_set_layer_image(layer, (id)v->image, kCAGravityResize, scale);
 	mkd_tx_commit();
+	v->applied_rev = v->image_rev;
+	v->applied_scale = scale;
 }
 
 Class
@@ -501,6 +526,8 @@ preview_ensure_clock(id self)
 	v->generation++;
 	MV1(clock, "setNeedsDisplay:", BOOL, YES);
 	p->accessible_clock = -1;
+	p->ax_clock_valid = 0;
+	mkd_assign(&p->last_ax_clock_value, 0);
 }
 
 static void
@@ -522,6 +549,8 @@ preview_teardown_clock(id self)
 	mkd_panel_clock_label_clear(&p->clock_label);
 	p->clock_fits = 0;
 	p->accessible_clock = -1;
+	p->ax_clock_valid = 0;
+	mkd_assign(&p->last_ax_clock_value, 0);
 }
 
 static void
@@ -581,14 +610,15 @@ preview_init_with_root_mirror(id self, SEL cmd, id root, id model, BOOL mirror)
 	struct panel_preview *p;
 
 	(void)cmd;
-	self = layer_view_init_with_frame(self,
-	                                  sel_registerName("initWithFrame:"),
+	self = layer_view_init_with_frame(self, MKD_SEL("initWithFrame:"),
 	                                  CGRectMake(0, 0, 800, 24));
 	if (!self)
 		return 0;
 	p = preview_data(self);
 	p->weak_self = mkd_wbox_new(self);
 	p->mirror = mirror != 0;
+	p->mirror_tasks_hidden = 1;
+	p->mirror_clock_hidden = 1;
 	mkd_assign(&p->model, model);
 	mkd_assign(&p->default_panel_assets,
 	           asset_subdirectory(root, "panel", "build/assets/panel"));
@@ -1067,6 +1097,8 @@ static void
 clock_hub_add(id self)
 {
 	struct clock_subscriber *sub, *it;
+	struct panel_preview *p = preview_data(self);
+	double cur_min;
 
 	for (it = clock_hub.subscribers; it; it = it->next)
 		if (it->view == self)
@@ -1074,13 +1106,18 @@ clock_hub_add(id self)
 	if (!(sub = calloc(1, sizeof(*sub))))
 		return;
 	sub->view = self;
-	sub->weak_view =
-		(mkd_wbox)CFRetain((CFTypeRef)preview_data(self)->weak_self);
+	sub->weak_view = (mkd_wbox)CFRetain((CFTypeRef)p->weak_self);
 	sub->next = clock_hub.subscribers;
 	clock_hub.subscribers = sub;
 	if (!clock_hub.observers[0])
 		clock_hub_observe();
-	preview_tick_clock(self);
+	cur_min = floor((CFAbsoluteTimeGetCurrent() +
+	                 kCFAbsoluteTimeIntervalSince1970) /
+	                60.0);
+	if (!p->clock_renderer.timeText ||
+	    p->clock_renderer.contentHeight <= 0 ||
+	    p->clock_renderer.lastMinute != cur_min)
+		preview_tick_clock(self);
 	if (!clock_hub.minute_timer)
 		clock_hub_arm();
 }
@@ -1166,17 +1203,28 @@ static void
 preview_place_clock(id self, struct panel_preview *p, CGRect bounds)
 {
 	const struct mkd_clock_renderer *r = &p->clock_renderer;
+	id lbl;
+	CGRect axf;
 
 	if (!p->draws_chrome || !p->clock_view)
 		return;
-	MV1(p->clock_element, "setAccessibilityValue:", id,
-	    mkd_panel_clock_label(&p->clock_label, r->dateText, r->timeText));
-	MV1(p->clock_element, "setAccessibilityFrameInParentSpace:", CGRect,
-	    mkd_clock_content_frame(r, bounds, p->content_right));
+	lbl = mkd_panel_clock_label(&p->clock_label, r->dateText, r->timeText);
+	axf = mkd_clock_content_frame(r, bounds, p->content_right);
+	if (!p->ax_clock_valid || !mkd_eq(p->last_ax_clock_value, lbl)) {
+		MV1(p->clock_element, "setAccessibilityValue:", id, lbl);
+		mkd_assign(&p->last_ax_clock_value, lbl);
+	}
+	if (!p->ax_clock_valid ||
+	    !CGRectEqualToRect(p->last_ax_clock_frame, axf)) {
+		MV1(p->clock_element,
+		    "setAccessibilityFrameInParentSpace:", CGRect, axf);
+		p->last_ax_clock_frame = axf;
+	}
+	p->ax_clock_valid = 1;
 	mkd_set_frame_if(p->clock_view,
-	                  CGRectMake(bounds.size.width - p->content_right -
-	                                     r->content.width,
-	                             0, r->content.width, bounds.size.height));
+	                 CGRectMake(bounds.size.width - p->content_right -
+	                                    r->content.width,
+	                            0, r->content.width, bounds.size.height));
 	if (!p->clock_fits) {
 		MV(p->clock_view, "removeFromSuperview");
 		return;
@@ -1414,10 +1462,11 @@ preview_dealloc(id self, SEL cmd)
 	                  &p->config,
 	                  &p->margins_assets,
 	                  &p->tasks_mirror_layer,
-	                  &p->clock_mirror_layer };
+	                  &p->clock_mirror_layer,
+	                  &p->last_ax_clock_value };
 	size_t i;
 
-	preview_stop(self, sel_registerName("stop"));
+	preview_stop(self, MKD_SEL("stop"));
 	mkd_rel((id)p->weak_self);
 	p->weak_self = NULL;
 	preview_teardown_clock(self);
@@ -1506,10 +1555,14 @@ mkd_panel_preview_promote_interactive(id view, id root)
 	was_started = p->started;
 	p->mirror = 0;
 	p->started = 0;
-	if (p->tasks_mirror_layer)
+	if (p->tasks_mirror_layer && !p->mirror_tasks_hidden) {
 		MV1(p->tasks_mirror_layer, "setHidden:", BOOL, YES);
-	if (p->clock_mirror_layer)
+		p->mirror_tasks_hidden = 1;
+	}
+	if (p->clock_mirror_layer && !p->mirror_clock_hidden) {
 		MV1(p->clock_mirror_layer, "setHidden:", BOOL, YES);
+		p->mirror_clock_hidden = 1;
+	}
 	if (p->model && !p->task_applet) {
 		preview_make_task_applet(view, root, p->model, ^(id error) {
 		  preview_log_activation_failed(error);
@@ -1528,7 +1581,7 @@ mkd_panel_preview_promote_interactive(id view, id root)
 			    p->rendering_scale);
 	}
 	if (was_started)
-		preview_start(view, sel_registerName("start"));
+		preview_start(view, MKD_SEL("start"));
 	MV1(view, "setNeedsLayout:", BOOL, YES);
 }
 
@@ -1546,11 +1599,15 @@ mkd_panel_preview_transfer_interactive(id from_view, id to_view)
 		return;
 	was_started = f->started;
 	if (was_started)
-		preview_stop(from_view, sel_registerName("stop"));
-	if (t->tasks_mirror_layer)
+		preview_stop(from_view, MKD_SEL("stop"));
+	if (t->tasks_mirror_layer && !t->mirror_tasks_hidden) {
 		MV1(t->tasks_mirror_layer, "setHidden:", BOOL, YES);
-	if (t->clock_mirror_layer)
+		t->mirror_tasks_hidden = 1;
+	}
+	if (t->clock_mirror_layer && !t->mirror_clock_hidden) {
 		MV1(t->clock_mirror_layer, "setHidden:", BOOL, YES);
+		t->mirror_clock_hidden = 1;
+	}
 	t->task_applet = f->task_applet;
 	f->task_applet = 0;
 	if (t->task_applet) {
@@ -1558,11 +1615,16 @@ mkd_panel_preview_transfer_interactive(id from_view, id to_view)
 		MV(t->task_applet, "removeFromSuperview");
 		MV1(to_view, "addSubview:", id, t->task_applet);
 		mkd_set_frame_if(t->task_applet, tf);
+		if (f->rendering_scale != t->rendering_scale)
+			MV1(t->task_applet, "setRenderingScale:", CGFloat,
+			    t->rendering_scale);
 	}
 	t->clock_view = f->clock_view;
 	f->clock_view = 0;
 	t->clock_element = f->clock_element;
 	f->clock_element = 0;
+	if (t->clock_element)
+		MV1(t->clock_element, "setAccessibilityParent:", id, to_view);
 	t->clock_renderer = f->clock_renderer;
 	memset(&f->clock_renderer, 0, sizeof(f->clock_renderer));
 	t->clock_label = f->clock_label;
@@ -1571,7 +1633,12 @@ mkd_panel_preview_transfer_interactive(id from_view, id to_view)
 	f->clock_ready = 0;
 	if (t->clock_view) {
 		CGRect cf = mkd_frame(t->clock_view);
-		clock_view_data(t->clock_view)->renderer = &t->clock_renderer;
+		struct clock_view *cv = clock_view_data(t->clock_view);
+		cv->renderer = &t->clock_renderer;
+		if (cv->rendering_scale != t->rendering_scale) {
+			cv->rendering_scale = t->rendering_scale;
+			MV1(t->clock_view, "setNeedsDisplay:", BOOL, YES);
+		}
 		MV(t->clock_view, "removeFromSuperview");
 		MV1(to_view, "addSubview:", id, t->clock_view);
 		mkd_set_frame_if(t->clock_view, cf);
@@ -1584,12 +1651,16 @@ mkd_panel_preview_transfer_interactive(id from_view, id to_view)
 	t->accessible_clock = -1;
 	f->accessible_tasks = -1;
 	f->accessible_clock = -1;
+	t->ax_clock_valid = 0;
+	f->ax_clock_valid = 0;
+	mkd_assign(&t->last_ax_clock_value, 0);
+	mkd_assign(&f->last_ax_clock_value, 0);
 	f->mirror = 1;
 	f->started = was_started;
 	t->mirror = 0;
 	t->started = 0;
 	if (was_started)
-		preview_start(to_view, sel_registerName("start"));
+		preview_start(to_view, MKD_SEL("start"));
 	MV1(to_view, "setNeedsLayout:", BOOL, YES);
 }
 
@@ -1623,35 +1694,61 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 			id tl = mkd_view_make_layer();
 			MV1(mlayer, "addSublayer:", id, tl);
 			mkd_assign(&m->tasks_mirror_layer, tl);
+			m->mirror_tasks_hidden = 0;
 		}
-		MV1(m->tasks_mirror_layer, "setFrame:", CGRect, tf);
-		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, NO);
+		mkd_set_frame_if(m->tasks_mirror_layer, tf);
+		if (m->mirror_tasks_hidden) {
+			MV1(m->tasks_mirror_layer, "setHidden:", BOOL, NO);
+			m->mirror_tasks_hidden = 0;
+		}
 		mkd_icon_task_manager_mirror_to_layer(
 			p->task_applet, m->tasks_mirror_layer, active_pid);
-	} else if (m->tasks_mirror_layer) {
+	} else if (m->tasks_mirror_layer && !m->mirror_tasks_hidden) {
 		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, YES);
+		m->mirror_tasks_hidden = 1;
 	}
 	clayer = p->clock_view ? MID(p->clock_view, "layer") : 0;
 	if (clayer && p->clock_fits) {
+		struct clock_view *cv = clock_view_data(p->clock_view);
+		id cimg = MID(clayer, "contents");
+		double cscale = MSG(CGFloat, clayer, "contentsScale");
+		CGRect cf = mkd_frame(p->clock_view);
+		int created = 0, img_changed;
+
+		cf.origin.x += dw;
 		if (!m->clock_mirror_layer) {
 			id cl = mkd_view_make_layer();
 			MV1(mlayer, "addSublayer:", id, cl);
 			mkd_assign(&m->clock_mirror_layer, cl);
+			MV1(cl, "setContentsGravity:", id, kCAGravityResize);
+			m->mirror_clock_hidden = 0;
+			created = 1;
 		}
-		{
-			CGRect cf = mkd_frame(p->clock_view);
-			cf.origin.x += dw;
-			MV1(m->clock_mirror_layer, "setFrame:", CGRect, cf);
+		img_changed = created ||
+		              m->mirror_clock_view != p->clock_view ||
+		              m->mirror_clock_rev != cv->image_rev ||
+		              m->mirror_clock_contents != cimg ||
+		              m->mirror_clock_scale != cscale;
+		if (created || !CGRectEqualToRect(m->mirror_clock_frame, cf)) {
+			mkd_set_frame_if(m->clock_mirror_layer, cf);
+			m->mirror_clock_frame = cf;
 		}
-		MV1(m->clock_mirror_layer, "setContents:", id,
-		    MID(clayer, "contents"));
-		MV1(m->clock_mirror_layer, "setContentsScale:", CGFloat,
-		    MSG(CGFloat, clayer, "contentsScale"));
-		MV1(m->clock_mirror_layer, "setContentsGravity:", id,
-		    kCAGravityResize);
-		MV1(m->clock_mirror_layer, "setHidden:", BOOL, NO);
-	} else if (m->clock_mirror_layer) {
+		if (img_changed) {
+			MV1(m->clock_mirror_layer, "setContents:", id, cimg);
+			MV1(m->clock_mirror_layer,
+			    "setContentsScale:", CGFloat, cscale);
+			m->mirror_clock_view = p->clock_view;
+			m->mirror_clock_rev = cv->image_rev;
+			m->mirror_clock_contents = cimg;
+			m->mirror_clock_scale = cscale;
+		}
+		if (m->mirror_clock_hidden) {
+			MV1(m->clock_mirror_layer, "setHidden:", BOOL, NO);
+			m->mirror_clock_hidden = 0;
+		}
+	} else if (m->clock_mirror_layer && !m->mirror_clock_hidden) {
 		MV1(m->clock_mirror_layer, "setHidden:", BOOL, YES);
+		m->mirror_clock_hidden = 1;
 	}
 }
 
@@ -1674,9 +1771,9 @@ register_preview_classes(void)
 static void
 stop_application(void *context)
 {
-	SEL sel = sel_registerName(
-		"otherEventWithType:location:modifierFlags:timestamp:"
-		"windowNumber:context:subtype:data1:data2:");
+	SEL sel =
+		MKD_SEL("otherEventWithType:location:modifierFlags:timestamp:"
+		        "windowNumber:context:subtype:data1:data2:");
 	id event = ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
 	                    double, long, id, short, long, long))objc_msgSend)(
 		CLS("NSEvent"), sel, 15, CGPointZero, 0, 0, 0, 0, 0, 0, 0);
@@ -1770,19 +1867,15 @@ preview_window_frame(CGRect visible, int bottom, int height)
 int
 runPanelPreview(id root, int h, double dur)
 {
-	static const char *window_flags_off[4] = {
-		"setReleasedWhenClosed:", "setHidesOnDeactivate:",
-		"setOpaque:", "setHasShadow:"
-	};
 	id screen, model, view, window, observer, config;
 	uint32_t display;
 	CGRect visible;
 	void (^screens_changed)(id);
-	int i, bottom, rc = 1;
+	int bottom, rc = 1;
 
 	if (h < 20 || h > 256)
 		mkd_raise(NSInvalidArgumentException,
-		           "Preview height must be 20..256 points");
+		          "Preview height must be 20..256 points");
 	mkd_panel_app_shared();
 	MSG1(BOOL, NSApp, "setActivationPolicy:", long, 2);
 	if (!(screen = MC("NSScreen", "mainScreen")))
@@ -1802,9 +1895,10 @@ runPanelPreview(id root, int h, double dur)
 	              "initWithContentRect:styleMask:backing:defer:", CGRect,
 	              preview_window_frame(visible, bottom, h), unsigned long,
 	              1UL << 7, unsigned long, 2, BOOL, NO);
-	for (i = 0; i < 4; i++)
-		MSG1_SEL(void, window, sel_registerName(window_flags_off[i]),
-		         BOOL, NO);
+	MV1(window, "setReleasedWhenClosed:", BOOL, NO);
+	MV1(window, "setHidesOnDeactivate:", BOOL, NO);
+	MV1(window, "setOpaque:", BOOL, NO);
+	MV1(window, "setHasShadow:", BOOL, NO);
 	MV1(window, "setBackgroundColor:", id, MC("NSColor", "clearColor"));
 	MV1(window, "setLevel:", long, 3);
 	MV1(window, "setCollectionBehavior:", unsigned long, 0x152);

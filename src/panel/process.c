@@ -113,10 +113,12 @@ alive(const struct target *target)
 }
 
 static int
-stop_one(const struct target *target, int drain_ms)
+stop_one(const struct target *target, int drain_ms, int grace_ms)
 {
 	static const int signals[] = { SIGTERM, SIGKILL };
 	pid_t pid = target->pid;
+	int wait_ms =
+		drain_ms > 0 ? drain_ms : (grace_ms > 0 ? grace_ms : 1000);
 	int i, result;
 
 	for (i = 0; i < (drain_ms > 0 ? 1 : 2); i++) {
@@ -128,7 +130,7 @@ stop_one(const struct target *target, int drain_ms)
 			ERR("cannot signal %d: %s", pid, strerror(errno));
 			return -1;
 		}
-		if (mkd_exit_wait(pid, drain_ms > 0 ? drain_ms : 1000) < 0)
+		if (mkd_exit_wait(pid, wait_ms) < 0)
 			return -1;
 	}
 	if (!alive(target))
@@ -146,12 +148,13 @@ mkd_panel_alive(const char *path)
 }
 
 int
-mkd_panel_stop(const char *path, int drain_ms)
+mkd_panel_stop_grace(const char *path, int drain_ms, int grace_ms)
 {
 	struct target target;
 	int result = recorded_target(path, &target);
 
-	if (result < 0 || (result && stop_one(&target, drain_ms) < 0)) {
+	if (result < 0 ||
+	    (result && stop_one(&target, drain_ms, grace_ms) < 0)) {
 		ERR("retaining PID record %s", path);
 		return -1;
 	}
@@ -160,6 +163,12 @@ mkd_panel_stop(const char *path, int drain_ms)
 		return -1;
 	}
 	return 0;
+}
+
+int
+mkd_panel_stop(const char *path, int drain_ms)
+{
+	return mkd_panel_stop_grace(path, drain_ms, 1000);
 }
 
 int
@@ -275,7 +284,7 @@ mkd_panel_stop_matching(const char *exe, const char *arg, int drain_ms)
 	}
 	free(pids);
 	for (i = 0; i < used; i++)
-		if (stop_one(&targets[i], drain_ms) < 0)
+		if (stop_one(&targets[i], drain_ms, 1000) < 0)
 			result = -1;
 	free(targets);
 	return result;

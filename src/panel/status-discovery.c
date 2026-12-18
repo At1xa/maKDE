@@ -2,6 +2,7 @@
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <libproc.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,31 +26,30 @@ sym_cfstr(void *h, const char *name)
 	return kp ? *kp : NULL;
 }
 
+static pthread_once_t ls_once = PTHREAD_ONCE_INIT;
 static struct {
 	CFArrayRef (*apps)(int);
 	CFDictionaryRef (*info)(int, CFTypeRef, CFArrayRef);
 	CFStringRef k_pid, k_type, k_fg, k_ui;
 	CFArrayRef fk;
-	int init, ok;
+	int ok;
 } ls;
 struct cand {
 	pid_t pid;
 	unsigned char hit;
 };
 
-static int
-ls_init(void)
+static void
+ls_init_once(void)
 {
 	const void *fk[3];
 	void *h;
-	if (ls.init)
-		return ls.ok;
-	ls.init = 1;
+
 	h = dlopen("/System/Library/Frameworks/CoreServices.framework/"
 	           "Frameworks/LaunchServices.framework/LaunchServices",
 	           RTLD_LAZY);
 	if (!h)
-		return 0;
+		return;
 	ls.apps = dlsym(h, "_LSCopyRunningApplicationArray");
 	ls.info = dlsym(h, "_LSCopyApplicationInformation");
 	ls.k_pid = sym_cfstr(h, "_kLSPIDKey");
@@ -58,12 +58,19 @@ ls_init(void)
 	ls.k_ui = sym_cfstr(h, "_kLSApplicationUIElementTypeKey");
 	if (!ls.apps || !ls.info || !ls.k_pid || !ls.k_type || !ls.k_fg ||
 	    !ls.k_ui)
-		return 0;
+		return;
 	fk[0] = ls.k_pid;
 	fk[1] = ls.k_type;
 	fk[2] = kCFBundleIdentifierKey;
 	ls.fk = CFArrayCreate(NULL, fk, 3, &kCFTypeArrayCallBacks);
-	return ls.ok = (ls.fk != NULL);
+	ls.ok = (ls.fk != NULL);
+}
+
+static int
+ls_init(void)
+{
+	pthread_once(&ls_once, ls_init_once);
+	return ls.ok;
 }
 static int
 elig(pid_t pid, char *p, size_t sz)
@@ -208,13 +215,25 @@ probe_launch(pid_t pid, uint64_t birth, const unsigned *delays,
 	});
 }
 
+static const unsigned default_delay_ms[] = { 100, 400, 1500, 0 };
+static const unsigned *test_delay_ms;
+
+void
+mkd_status_discovery_set_delays_for_test(const unsigned *delays)
+{
+	__atomic_store_n(&test_delay_ms, delays, __ATOMIC_RELEASE);
+}
+
 void
 mkd_status_probe_launch(pid_t pid, int accessory, void (^done)(int))
 {
-	static const unsigned delay_ms[] = { 100, 400, 1500, 0 };
+	const unsigned *delays =
+		__atomic_load_n(&test_delay_ms, __ATOMIC_ACQUIRE);
 
-	probe_launch(pid, mkd_process_birth(pid, 1),
-	             accessory ? delay_ms : NULL, done);
+	if (!delays)
+		delays = default_delay_ms;
+	probe_launch(pid, mkd_process_birth(pid, 1), accessory ? delays : NULL,
+	             done);
 }
 
 CFSetRef

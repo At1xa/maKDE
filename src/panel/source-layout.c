@@ -284,13 +284,13 @@ composition_cache_get(id panel, int create)
 	static const struct mkd_method_desc methods[] = {
 		{ "dealloc", (IMP)composition_cache_dealloc, NULL }
 	};
-	SEL key = sel_registerName("mkdCompositionCache");
+	static const char composition_cache_key;
 	id box;
 	Class type;
 
 	if (!panel)
 		return 0;
-	if (!(box = mkd_assoc(panel, key)) && create) {
+	if (!(box = mkd_assoc(panel, &composition_cache_key)) && create) {
 		type = define_class(&composition_cache_type, "NSObject",
 		                    "MKDCompositionCache_",
 		                    sizeof(struct composition_cache), methods,
@@ -298,7 +298,7 @@ composition_cache_get(id panel, int create)
 		if (!type || !(box = MID(MID((id)type, "alloc"), "init")))
 			return 0;
 		composition_cache_data(box)->edge = NAN;
-		mkd_setassoc(panel, key, box);
+		mkd_setassoc(panel, &composition_cache_key, box);
 		CFRelease(box);
 	}
 	return composition_cache_data(box);

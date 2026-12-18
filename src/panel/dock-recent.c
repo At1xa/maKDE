@@ -285,8 +285,7 @@ plugin_class(id bundle, id name)
 	proto = objc_getProtocol("NSDockTilePlugIn");
 	if (proto && !class_conformsToProtocol(type, proto))
 		return Nil;
-	if (!proto &&
-	    !class_getInstanceMethod(type, sel_registerName("setDockTile:")))
+	if (!proto && !class_getInstanceMethod(type, MKD_SEL("setDockTile:")))
 		return Nil;
 	return type;
 }
@@ -476,11 +475,11 @@ build_proxy_items(id arr, int depth)
 			continue;
 		}
 		title = mkd_get(rec, "title");
-		item = mkd_ar(MSG3(
-			id, MID(CLS("NSMenuItem"), "alloc"),
-			"initWithTitle:action:keyEquivalent:", id,
-			mkd_kind(title, "NSString") ? title : STR(""), SEL,
-			sel_registerName("invokePluginItem:"), id, STR("")));
+		item = mkd_ar(
+			MSG3(id, MID(CLS("NSMenuItem"), "alloc"),
+			     "initWithTitle:action:keyEquivalent:", id,
+			     mkd_kind(title, "NSString") ? title : STR(""),
+			     SEL, MKD_SEL("invokePluginItem:"), id, STR("")));
 		MV1(item, "setTarget:", id, target);
 		MV1(item, "setRepresentedObject:", id, mkd_get(rec, "idx"));
 		MV1(item, "setEnabled:", BOOL,
@@ -779,6 +778,11 @@ mkd_dock_login_item(id app, int set, int on)
 	want = MID(app, "URLByStandardizingPath");
 	if (!set && want) {
 		login_ensure_list();
+		if (!login_ready && login_loading)
+			return login_urls ? CFSetContainsValue(
+						    login_urls,
+						    (const void *)want) != 0 :
+			                    0;
 		if (!login_ready && login_list &&
 		    (urls = login_copy_urls_sync(login_list))) {
 			if (login_urls)

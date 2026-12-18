@@ -25,20 +25,66 @@ struct mkd_tray_highlight {
 	int top, active;
 };
 
+enum {
+	TF_FADE_OUT,
+	TF_FADE_IN,
+	TF_SLIDE,
+	TF_COUNT
+};
+
+enum {
+	KP_OPACITY,
+	KP_POSITION,
+	KP_BOUNDS,
+	AK_OPACITY,
+	AK_POS,
+	AK_BND,
+	STR_COUNT
+};
+
 static id
-timing_fn(float x1, float y1, float x2, float y2)
+cached_str(int which)
 {
-	return MSG4(id, CLS("CAMediaTimingFunction"),
-	            "functionWithControlPoints::::", float, x1, float, y1,
-	            float, x2, float, y2);
+	static const char *const names[STR_COUNT] = {
+		"opacity",          "position",
+		"bounds",           "trayHighlightOpacity",
+		"trayHighlightPos", "trayHighlightBnd"
+	};
+	static id cache[STR_COUNT];
+
+	if (!cache[which])
+		cache[which] = (id)CFStringCreateWithCString(
+			NULL, names[which], kCFStringEncodingUTF8);
+	return cache[which];
+}
+
+static id
+cached_timing(int which)
+{
+	static const float pts[TF_COUNT][4] = {
+		{ 0.55f, 0.055f, 0.675f, 0.19f },
+		{ 0.215f, 0.61f, 0.355f, 1.0f },
+		{ 0.645f, 0.045f, 0.355f, 1.0f }
+	};
+	static id cache[TF_COUNT];
+
+	if (!cache[which]) {
+		id tf = MSG4(id, CLS("CAMediaTimingFunction"),
+		             "functionWithControlPoints::::", float,
+		             pts[which][0], float, pts[which][1], float,
+		             pts[which][2], float, pts[which][3]);
+		if (tf)
+			cache[which] = (id)CFRetain(tf);
+	}
+	return cache[which];
 }
 
 static void
-add_basic_anim(id layer, const char *keypath, const char *anim_key, id from,
-               id to, double dur, id timing)
+add_basic_anim(id layer, id keypath, id anim_key, id from, id to, double dur,
+               id timing)
 {
 	id an = MSG1(id, CLS("CABasicAnimation"), "animationWithKeyPath:", id,
-	             STR(keypath));
+	             keypath);
 
 	if (!an)
 		return;
@@ -47,7 +93,7 @@ add_basic_anim(id layer, const char *keypath, const char *anim_key, id from,
 	MV1(an, "setDuration:", double, dur);
 	if (timing)
 		MV1(an, "setTimingFunction:", id, timing);
-	MV2(layer, "addAnimation:forKey:", id, an, id, STR(anim_key));
+	MV2(layer, "addAnimation:forKey:", id, an, id, anim_key);
 }
 
 static void
@@ -213,7 +259,6 @@ mkd_tray_highlight_update(struct mkd_tray_highlight *h, CGRect rect,
 	if (!h || !h->layer)
 		return;
 	l = h->layer;
-	pres = MID(l, "presentationLayer");
 	if (!want) {
 		if (!h->active) {
 			if (!animate && !MB(l, "isHidden")) {
@@ -222,74 +267,118 @@ mkd_tray_highlight_update(struct mkd_tray_highlight *h, CGRect rect,
 			}
 			return;
 		}
+		pres = MID(l, "presentationLayer");
 		cur_op = MSG(float, pres ? pres : l, "opacity");
 		h->active = 0;
 		MV1(l, "setOpacity:", float, 0.0f);
 		if (animate && cur_op > 0.001f) {
-			add_basic_anim(
-				l, "opacity", "trayHighlightOpacity",
-				mkd_number(cur_op), mkd_number(0.0), 0.10,
-				timing_fn(0.55f, 0.055f, 0.675f, 0.19f));
+			mkd_wbox weak = mkd_wbox_new(l);
+			id key = cached_str(AK_OPACITY);
+
+			mkd_tx_begin();
+			if (weak) {
+				MV1(CLS("CATransaction"),
+				    "setCompletionBlock:", void (^)(void), ^{
+				      id cl = mkd_wbox_load(weak);
+				      if (cl) {
+					      if (MSG(float, cl, "opacity") ==
+						          0.0f &&
+						  !MB(cl, "isHidden") &&
+						  !MSG1(id, cl,
+						        "animationForKey:", id,
+						        key)) {
+						      mkd_tx_begin();
+						      MV1(cl,
+							  "setHidden:", BOOL,
+							  YES);
+						      mkd_tx_commit();
+					      }
+					      CFRelease(cl);
+				      }
+				      CFRelease(weak);
+				    });
+			}
+			add_basic_anim(l, cached_str(KP_OPACITY), key,
+			               mkd_number(cur_op), mkd_number(0.0),
+			               0.10, cached_timing(TF_FADE_OUT));
+			mkd_tx_commit();
 		} else {
 			MV(l, "removeAllAnimations");
 			MV1(l, "setHidden:", BOOL, YES);
 		}
 		return;
 	}
+	if (h->active && CGRectEqualToRect(h->rect, rect) && h->image &&
+	    MID(l, "contents") == (id)h->image &&
+	    MD(l, "contentsScale") == h->scale && !MB(l, "isHidden"))
+		return;
 	img = ensure_image(h, rect.size.width, rect.size.height);
 	if (MID(l, "contents") != (id)img)
 		MV1(l, "setContents:", id, (id)img);
-	MV1(l, "setContentsScale:", CGFloat, h->scale);
+	if (MD(l, "contentsScale") != h->scale)
+		MV1(l, "setContentsScale:", CGFloat, h->scale);
 	new_pos = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
 	new_bnd = CGRectMake(0.0, 0.0, rect.size.width, rect.size.height);
 	if (!h->active) {
-		cur_op = !MB(l, "isHidden") ?
-		                 MSG(float, pres ? pres : l, "opacity") :
-		                 0.0f;
-		MV1(l, "removeAnimationForKey:", id, STR("trayHighlightPos"));
-		MV1(l, "removeAnimationForKey:", id, STR("trayHighlightBnd"));
+		if (!MB(l, "isHidden")) {
+			pres = MID(l, "presentationLayer");
+			cur_op = MSG(float, pres ? pres : l, "opacity");
+		} else {
+			cur_op = 0.0f;
+		}
+		MV1(l, "removeAnimationForKey:", id, cached_str(AK_POS));
+		MV1(l, "removeAnimationForKey:", id, cached_str(AK_BND));
 		MV1(l, "setBounds:", CGRect, new_bnd);
 		MV1(l, "setPosition:", CGPoint, new_pos);
 		MV1(l, "setHidden:", BOOL, NO);
 		MV1(l, "setOpacity:", float, 1.0f);
 		if (animate && cur_op < 0.999f)
-			add_basic_anim(l, "opacity", "trayHighlightOpacity",
+			add_basic_anim(l, cached_str(KP_OPACITY),
+			               cached_str(AK_OPACITY),
 			               mkd_number(cur_op), mkd_number(1.0),
-			               0.10,
-			               timing_fn(0.215f, 0.61f, 0.355f, 1.0f));
+			               0.10, cached_timing(TF_FADE_IN));
 		else
 			MV1(l, "removeAnimationForKey:", id,
-			    STR("trayHighlightOpacity"));
+			    cached_str(AK_OPACITY));
 		h->rect = rect;
 		h->active = 1;
 		return;
 	}
-	old_pos = MSG(CGPoint, pres ? pres : l, "position");
-	old_bnd = MSG(CGRect, pres ? pres : l, "bounds");
+	if (animate) {
+		pres = MID(l, "presentationLayer");
+		old_pos = MSG(CGPoint, pres ? pres : l, "position");
+		old_bnd = MSG(CGRect, pres ? pres : l, "bounds");
+	}
 	MV1(l, "setBounds:", CGRect, new_bnd);
 	MV1(l, "setPosition:", CGPoint, new_pos);
-	MV1(l, "setHidden:", BOOL, NO);
-	MV1(l, "setOpacity:", float, 1.0f);
+	if (MB(l, "isHidden"))
+		MV1(l, "setHidden:", BOOL, NO);
+	if (MSG(float, l, "opacity") != 1.0f)
+		MV1(l, "setOpacity:", float, 1.0f);
 	if (animate &&
 	    (fabs(old_pos.x - new_pos.x) >= 0.5 ||
 	     fabs(old_pos.y - new_pos.y) >= 0.5 ||
 	     fabs(old_bnd.size.width - new_bnd.size.width) >= 0.5 ||
 	     fabs(old_bnd.size.height - new_bnd.size.height) >= 0.5)) {
+		id slide_tf = cached_timing(TF_SLIDE);
+
 		pval = MSG1(id, CLS("NSValue"), "valueWithPoint:", CGPoint,
 		            old_pos);
-		add_basic_anim(l, "position", "trayHighlightPos", pval,
+		add_basic_anim(l, cached_str(KP_POSITION), cached_str(AK_POS),
+		               pval,
 		               MSG1(id, CLS("NSValue"),
 		                    "valueWithPoint:", CGPoint, new_pos),
-		               0.20, timing_fn(0.645f, 0.045f, 0.355f, 1.0f));
+		               0.20, slide_tf);
 		bval = MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
 		            old_bnd);
-		add_basic_anim(l, "bounds", "trayHighlightBnd", bval,
+		add_basic_anim(l, cached_str(KP_BOUNDS), cached_str(AK_BND),
+		               bval,
 		               MSG1(id, CLS("NSValue"),
 		                    "valueWithRect:", CGRect, new_bnd),
-		               0.20, timing_fn(0.645f, 0.045f, 0.355f, 1.0f));
+		               0.20, slide_tf);
 	} else if (!animate) {
-		MV1(l, "removeAnimationForKey:", id, STR("trayHighlightPos"));
-		MV1(l, "removeAnimationForKey:", id, STR("trayHighlightBnd"));
+		MV1(l, "removeAnimationForKey:", id, cached_str(AK_POS));
+		MV1(l, "removeAnimationForKey:", id, cached_str(AK_BND));
 	}
 	h->rect = rect;
 }

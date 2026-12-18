@@ -101,12 +101,38 @@ menu_bitmap_context(size_t w, size_t h)
 	return ctx;
 }
 
+static Class
+is_desc_class(void)
+{
+	static Class cls;
+	static int loaded;
+
+	if (!loaded) {
+		cls = objc_getClass("ISImageDescriptor");
+		loaded = 1;
+	}
+	return cls;
+}
+
+static Class
+is_icon_class(void)
+{
+	static Class cls;
+	static int loaded;
+
+	if (!loaded) {
+		cls = objc_getClass("ISIcon");
+		loaded = 1;
+	}
+	return cls;
+}
+
 /* Dock sub_10003dfc8: set size and scale on a descriptor, prepare it,
  * take imageForImageDescriptor:'s CGImage, and skip placeholders. */
 CGImageRef
 mkd_isicon_image(id icon, double pt, double sc)
 {
-	Class dc = objc_getClass("ISImageDescriptor");
+	Class dc = is_desc_class();
 	id desc, img;
 	CGImageRef raw, cg = 0;
 
@@ -207,7 +233,7 @@ menu_image(id icon, CGImageRef cg, id ns)
 static id
 menu_file_image(id path)
 {
-	Class ic = objc_getClass("ISIcon");
+	Class ic = is_icon_class();
 	id u = path ? MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, path) : 0;
 	id icon = ic && u ? MSG1(id, MID((id)ic, "alloc"), "initWithURL:", id,
 	                         u) :
@@ -225,7 +251,7 @@ menu_file_image(id path)
 static id
 menu_hfs_image(uint32_t hfs)
 {
-	Class ic = objc_getClass("ISIcon");
+	Class ic = is_icon_class();
 	char tag[5];
 	id ut, tid, icon = 0, type, fallback, img;
 	int k;

@@ -86,18 +86,24 @@ void
 mkd_tray_accessibility_metadata(id view, id meta)
 {
 	id l = mkd_get(meta, "axLabel"), e = mkd_get(meta, "axEnabled"),
-	   cs = mkd_get(meta, "axControls"), cur, acc, ids, c, cid;
+	   cs = mkd_get(meta, "axControls"), cur, acc, ids, c, cid, label;
+	BOOL enabled;
 	size_t i, n;
 
-	MV1(view, "setAccessibilityLabel:", id,
-	    mkd_kind(l, "NSString") ? l : 0);
-	MV1(view, "setAccessibilityEnabled:", BOOL,
-	    mkd_kind(e, "NSNumber") && mkd_flag(e));
-	if ((cur = MID(view, "trayControls")) &&
-	    MSG1(BOOL, cur, "isEqual:", id, cs))
+	label = mkd_kind(l, "NSString") ? l : 0;
+	cur = MID(view, "accessibilityLabel");
+	if (cur != label && !mkd_eq(cur, label))
+		MV1(view, "setAccessibilityLabel:", id, label);
+	enabled = mkd_kind(e, "NSNumber") && mkd_flag(e);
+	if (MB(view, "isAccessibilityEnabled") != enabled)
+		MV1(view, "setAccessibilityEnabled:", BOOL, enabled);
+	cur = MID(view, "trayControls");
+	if (cur == cs || (cur && MSG1(BOOL, cur, "isEqual:", id, cs)))
 		return;
 	if (!mkd_kind(cs, "NSArray") || !(n = mkd_count(cs)) || n > 256) {
-		MV1(view, "setTrayControls:", id, MC("NSArray", "array"));
+		if (!cur || mkd_count(cur))
+			MV1(view, "setTrayControls:", id,
+			    MC("NSArray", "array"));
 		return;
 	}
 	acc = MC("NSMutableArray", "new");
@@ -294,20 +300,6 @@ v_set_blk(id s, SEL c, void *v)
 		mkd_assign_block((void *)&d->req, v);
 }
 
-static press_blk
-v_press_g(id s, SEL c)
-{
-	(void)c;
-	return view_data(s)->press;
-}
-
-static req_blk
-v_req_g(id s, SEL c)
-{
-	(void)c;
-	return view_data(s)->req;
-}
-
 static id
 v_ctrls_g(id s, SEL c)
 {
@@ -425,9 +417,7 @@ init_view(void *stub, uintptr_t arg)
 {
 	static const struct mkd_method_desc m[] = {
 		{ "dealloc", (IMP)v_dealloc, 0 },
-		{ "trayPress", (IMP)v_press_g, "@?@:" },
 		{ "setTrayPress:", (IMP)v_set_blk, "v@:@?" },
-		{ "trayControlRequest", (IMP)v_req_g, "@?@:" },
 		{ "setTrayControlRequest:", (IMP)v_set_blk, "v@:@?" },
 		{ "trayControls", (IMP)v_ctrls_g, "@@:" },
 		{ "setTrayControls:", (IMP)v_ctrls_s, "v@:@" },

@@ -19,7 +19,6 @@
 #include "global-menu-widget.h"
 #include "tray-accessibility.h"
 #include "tray-applets.h"
-#include "tray-expander.h"
 #include "tray-item-view.h"
 #include "view-util.h"
 
@@ -294,13 +293,6 @@ remote_view_source_window(id self, SEL cmd)
 	return remote_view_data(self)->window;
 }
 
-static void
-remote_view_set_source_window(id self, SEL cmd, long window)
-{
-	(void)cmd;
-	remote_view_data(self)->window = window;
-}
-
 static const char *
 remote_view_applet_shown(id self, SEL cmd)
 {
@@ -373,8 +365,8 @@ mkd_tray_item_keyboard_popup(id view, struct mkd_popup_anchor *anchor_out)
 			continue;
 		item = MSG3(id, menu,
 		            "addItemWithTitle:action:keyEquivalent:", id,
-		            title, SEL, sel_registerName("selectInputSource:"),
-		            id, STR(""));
+		            title, SEL, MKD_SEL("selectInputSource:"), id,
+		            STR(""));
 		MV1(item, "setTarget:", id, view);
 		MV1(item, "setRepresentedObject:", id, source);
 		MV1(item, "setState:", long, mkd_eq(source, current) ? 1 : 0);
@@ -510,6 +502,29 @@ tray_item_press_grow(id view)
 }
 
 static void
+tray_item_press_step(id view, uint64_t gen, int pressed)
+{
+	struct remote_view *vs = remote_view_data(view);
+
+	if (vs->press_gen != gen || vs->press_state != 1)
+		return;
+	if (vs->release_pending || !pressed)
+		tray_item_press_grow(view);
+	else
+		vs->press_state = 2;
+}
+
+void
+mkd_tray_item_step_press_timer(id view, int held)
+{
+	if (!view || !remote_view_type.type ||
+	    !MSG1(BOOL, view, "isKindOfClass:", id, (id)remote_view_type.type))
+		return;
+	tray_item_press_step(view, remote_view_data(view)->press_gen,
+	                     held != 0);
+}
+
+static void
 tray_item_press_start(id view)
 {
 	struct remote_view *s = remote_view_data(view);
@@ -520,7 +535,6 @@ tray_item_press_start(id view)
 
 	if (!remote_view_takes_input(s))
 		return;
-	MV1(view, "setWantsLayer:", BOOL, YES);
 	if (!(layer = MID(view, "layer")))
 		return;
 	s->press_state = 1;
@@ -542,19 +556,12 @@ tray_item_press_start(id view)
 			 id v = mkd_wbox_load(weak);
 
 			 if (v) {
-				 struct remote_view *vs = remote_view_data(v);
+				 int pressed =
+					 (MSG(unsigned long, CLS("NSEvent"),
+					      "pressedMouseButtons") &
+					  7UL) != 0;
 
-				 if (vs->press_gen == gen &&
-				     vs->press_state == 1) {
-					 if (vs->release_pending ||
-					     !(MSG(unsigned long,
-					           CLS("NSEvent"),
-					           "pressedMouseButtons") &
-					       7UL))
-						 tray_item_press_grow(v);
-					 else
-						 vs->press_state = 2;
-				 }
+				 tray_item_press_step(v, gen, pressed);
 				 CFRelease(v);
 			 }
 			 CFRelease(weak);
@@ -620,7 +627,6 @@ remote_view_draw(id view)
 	wscale = window_scale(view);
 	scale = wscale > 0 ? wscale : (s->scale > 0 ? s->scale : 1);
 	if (mkd_eqs(s->applet, "controlcenter")) {
-		MV1(view, "setWantsLayer:", BOOL, YES);
 		layer = MID(view, "layer");
 		if (layer && MID(layer, "contents"))
 			MV1(layer, "setContents:", id, 0);
@@ -638,7 +644,6 @@ remote_view_draw(id view)
 		s->hover, s->color ? MSG(CGColorRef, s->color, "CGColor") : 0);
 	if (!image)
 		return;
-	MV1(view, "setWantsLayer:", BOOL, YES);
 	if ((layer = MID(view, "layer")))
 		mkd_view_set_layer_image(layer, (id)image, kCAGravityResize,
 		                         scale);
@@ -861,13 +866,6 @@ remote_view_set_top_edge(id self, SEL cmd, BOOL top)
 }
 
 static void
-remote_view_set_port(id self, SEL cmd, id port)
-{
-	(void)cmd;
-	mkd_assign_copy(&remote_view_data(self)->port, port);
-}
-
-static void
 remote_view_set_applet_color(id self, SEL cmd, id color)
 {
 	(void)cmd;
@@ -921,7 +919,6 @@ remote_view_set_pixels(id self, SEL cmd, id pixels)
 	mkd_assign(&s->pixels, pixels);
 	remote_view_clear_applet(self, s);
 	if (pixels) {
-		MV1(self, "setWantsLayer:", BOOL, YES);
 		wscale = window_scale(self);
 		if (wscale > 0 && (s->scale <= 0 ||
 		                   surface_fills_bounds(self, pixels, wscale)))
@@ -1005,14 +1002,16 @@ remote_view_configure(id self, SEL cmd, id item, id pixels)
 	struct remote_view *s = remote_view_data(self);
 	mkd_wbox weak = s->weak;
 	int had = remote_view_takes_input(s);
-	id pid, applet, icon, layer;
+	id pid, port, applet, icon, label, layer;
 	double scale = mkd_double(mkd_get(item, "scale"));
 
 	(void)cmd;
 	pid = mkd_get(item, "pid");
 	s->owner = pid ? MSG(int, pid, "intValue") : 0;
 	s->window = mkd_int(mkd_get(item, "window"));
-	mkd_assign_copy(&s->port, string_or_nil(mkd_get(item, "port")));
+	port = string_or_nil(mkd_get(item, "port"));
+	if (s->port != port && !mkd_eq(s->port, port))
+		mkd_assign_copy(&s->port, port);
 	if (s->scale != scale) {
 		s->scale = scale;
 		if (s->pixels && !s->applet && (layer = MID(self, "layer")))
@@ -1048,24 +1047,58 @@ remote_view_configure(id self, SEL cmd, id item, id pixels)
 	if (s->applet && (!tray_applets_known(mkd_cstr(s->applet)) ||
 	                  mkd_eqs(s->applet, "controlcenter")))
 		icon = string_or_nil(mkd_get(item, "icon"));
-	mkd_assign_copy(&s->icon, icon);
-	mkd_assign_copy(&s->label,
-	                 s->icon ? string_or_nil(mkd_get(item, "label")) : 0);
-	remote_view_set_pixels(self, sel_registerName("setPixels:"),
+	if (s->icon != icon && !mkd_eq(s->icon, icon))
+		mkd_assign_copy(&s->icon, icon);
+	label = s->icon ? string_or_nil(mkd_get(item, "label")) : 0;
+	if (s->label != label && !mkd_eq(s->label, label))
+		mkd_assign_copy(&s->label, label);
+	remote_view_set_pixels(self, MKD_SEL("setPixels:"),
 	                       s->raster && !s->applet ? pixels : 0);
 	mkd_tray_accessibility_metadata(self, item);
 }
 
 static void
-copy_layer_visual(id src, id dst, CGRect frame)
+copy_layer_visual(id src, id dst, const CGRect *frame)
 {
-	MV1(dst, "setFrame:", CGRect, frame);
-	MV1(dst, "setContents:", id, MID(src, "contents"));
-	MV1(dst, "setContentsScale:", CGFloat,
-	    MSG(CGFloat, src, "contentsScale"));
-	MV1(dst, "setContentsGravity:", id, MID(src, "contentsGravity"));
-	MV1(dst, "setMasksToBounds:", BOOL, MB(src, "masksToBounds"));
-	MV1(dst, "setHidden:", BOOL, MB(src, "isHidden"));
+	CGPoint ap = MSG(CGPoint, src, "anchorPoint"), pos;
+	CGRect bnd;
+	CATransform3D xform = MSG(CATransform3D, src, "transform");
+	id contents = MID(src, "contents"), grav = MID(src, "contentsGravity"),
+	   dgrav;
+	CGFloat sc = MSG(CGFloat, src, "contentsScale");
+	BOOL masks = MB(src, "masksToBounds"), hidden = MB(src, "isHidden");
+	float op = MSG(float, src, "opacity");
+
+	if (frame) {
+		bnd = CGRectMake(0, 0, frame->size.width, frame->size.height);
+		pos = CGPointMake(frame->origin.x + ap.x * frame->size.width,
+		                  frame->origin.y + ap.y * frame->size.height);
+	} else {
+		bnd = MRECT(src, "bounds");
+		pos = MSG(CGPoint, src, "position");
+	}
+	if (!CGPointEqualToPoint(MSG(CGPoint, dst, "anchorPoint"), ap))
+		MV1(dst, "setAnchorPoint:", CGPoint, ap);
+	if (!CGRectEqualToRect(MRECT(dst, "bounds"), bnd))
+		MV1(dst, "setBounds:", CGRect, bnd);
+	if (!CGPointEqualToPoint(MSG(CGPoint, dst, "position"), pos))
+		MV1(dst, "setPosition:", CGPoint, pos);
+	if (!CATransform3DEqualToTransform(
+		    MSG(CATransform3D, dst, "transform"), xform))
+		MV1(dst, "setTransform:", CATransform3D, xform);
+	if (MID(dst, "contents") != contents)
+		MV1(dst, "setContents:", id, contents);
+	if (MSG(CGFloat, dst, "contentsScale") != sc)
+		MV1(dst, "setContentsScale:", CGFloat, sc);
+	dgrav = MID(dst, "contentsGravity");
+	if (dgrav != grav && !mkd_eq(dgrav, grav))
+		MV1(dst, "setContentsGravity:", id, grav);
+	if (MB(dst, "masksToBounds") != masks)
+		MV1(dst, "setMasksToBounds:", BOOL, masks);
+	if (MB(dst, "isHidden") != hidden)
+		MV1(dst, "setHidden:", BOOL, hidden);
+	if (MSG(float, dst, "opacity") != op)
+		MV1(dst, "setOpacity:", float, op);
 }
 
 void
@@ -1076,7 +1109,8 @@ mkd_tray_item_view_mirror_to_layer(id rv, id dst, CGRect frame)
 
 	if (!rv || !dst || !(src = MID(rv, "layer")))
 		return;
-	copy_layer_visual(src, dst, frame);
+	mkd_tx_begin();
+	copy_layer_visual(src, dst, &frame);
 	ssubs = MID(src, "sublayers");
 	n = mkd_count(ssubs);
 	dsubs = MID(dst, "sublayers");
@@ -1091,12 +1125,13 @@ mkd_tray_item_view_mirror_to_layer(id rv, id dst, CGRect frame)
 			dsubs = MID(dst, "sublayers");
 			have = mkd_count(dsubs);
 		}
-		copy_layer_visual(sl, dl, MRECT(sl, "frame"));
+		copy_layer_visual(sl, dl, NULL);
 	}
 	while (have > n) {
 		have--;
 		MV(mkd_at(dsubs, have), "removeFromSuperlayer");
 	}
+	mkd_tx_commit();
 }
 
 Class
@@ -1123,8 +1158,6 @@ mkd_tray_item_view_class(void)
 		{ "owner", (IMP)remote_view_owner, "i@:" },
 		{ "setOwner:", (IMP)remote_view_set_owner, "v@:i" },
 		{ "sourceWindow", (IMP)remote_view_source_window, "q@:" },
-		{ "setSourceWindow:", (IMP)remote_view_set_source_window,
-		  "v@:q" },
 		{ "setTopEdge:", (IMP)remote_view_set_top_edge, "v@:B" },
 		{ "port", (IMP)remote_view_port, "@@:" },
 		{ "pixels", (IMP)remote_view_pixels, "@@:" },
@@ -1137,7 +1170,6 @@ mkd_tray_item_view_class(void)
 		{ "setPopupPrepare:", (IMP)remote_view_set_popup_prepare,
 		  "v@:@?" },
 		{ "setPopupOpen:", (IMP)remote_view_set_popup_open, "v@:@?" },
-		{ "setPort:", (IMP)remote_view_set_port, "v@:@" },
 		{ "setPixels:", (IMP)remote_view_set_pixels, "v@:@" },
 		{ "setAppletColor:", (IMP)remote_view_set_applet_color,
 		  "v@:@" },

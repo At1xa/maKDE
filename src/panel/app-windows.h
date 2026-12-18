@@ -13,7 +13,7 @@ struct mkd_app_window {
 };
 struct mkd_space_choice {
 	enum mkd_space_choice_kind kind;
-	int checked, display_index, desktop_index;
+	int checked;
 	uint64_t space_id;
 	char space_uuid[128], title[128];
 };
