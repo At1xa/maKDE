@@ -1,5 +1,6 @@
 /* mkd-windowserver: stage and run commands in WindowServer/WindowManager. */
 #include <sys/event.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <copyfile.h>
@@ -17,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "digest.h"
+#include "menubar/popup-anchor-shm.h"
 #include "util.h"
 
 #define AV(...) ((char *[]){ __VA_ARGS__, NULL })
@@ -30,6 +32,32 @@ char *argv0 = "mkd-windowserver";
 static pid_t ws;
 static const char *report;
 static char injector[PATH_MAX];
+
+static void
+ensure_popup_anchor_shm(void)
+{
+	struct stat cs;
+	uid_t uid = 0;
+	gid_t gid = 0;
+	int fd;
+	const char *su;
+
+	if (geteuid() != 0)
+		return;
+	if (stat("/dev/console", &cs) == 0 && cs.st_uid != 0) {
+		uid = cs.st_uid;
+		gid = cs.st_gid;
+	} else if ((su = getenv("SUDO_UID")) && *su) {
+		uid = (uid_t)strtoul(su, NULL, 10);
+	}
+	fd = open(MKD_POPUP_ANCHOR_PATH, O_RDWR | O_CREAT, 0644);
+	if (fd < 0)
+		return;
+	(void)ftruncate(fd, 4096);
+	close(fd);
+	(void)chown(MKD_POPUP_ANCHOR_PATH, uid, gid);
+	(void)chmod(MKD_POPUP_ANCHOR_PATH, 0644);
+}
 
 static int
 is_restore_cmd(const char *c)
@@ -756,6 +784,7 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 	if ((mkdir(DP, 0755) < 0 && errno != EEXIST) || chown(DP, 0, 0) < 0 ||
 	    chmod(DP, 0755) < 0)
 		die("install %s:", DP);
+	ensure_popup_anchor_shm();
 	ld = loaded_for_pid(0, ws);
 	if (((mkd_starts(c, "outputs-") &&
 	      strcmp(c, "outputs-restore") != 0) ||

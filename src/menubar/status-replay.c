@@ -77,7 +77,6 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 		return;
 	if (mkd_popup_session_active(&mkd_st.st_sess))
 		mkd_popup_session_cancel(&mkd_st.st_sess, 1);
-	close_pops(s), close_mods();
 	sl = vslot(rt, sl, &an);
 	if (!an) {
 		if (!mk_cls(&mkd_st.a_cls, "NSWindow", "MKDStatusAnchor", 0, asp,
@@ -102,7 +101,6 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 			mkd_assign((&mkd_st.pops), MC("NSMapTable",
 			                        "weakToWeakObjectsMapTable"));
 		mkd_set(mkd_st.pops, s, e);
-		emit_popup_state(IDV(e), 1);
 		if ((tok = mkd_addobs(
 			     mkd_nc(), NSPopoverDidCloseNotification, s, 0,
 			     ^(id n) {
@@ -139,6 +137,13 @@ orig:
 		pt = mkd_popup_place(&anc, wf.size, zm);
 		if (isfinite(pt.x) && isfinite(pt.y))
 			MV1(pw, FTL, CGPoint, pt);
+		if (MB(pw, "isVisible")) {
+			mkd_popup_display(pw);
+			close_pops(s);
+			close_mods(pw);
+			if (DT(e)->rast)
+				emit_popup_state(IDV(e), 1);
+		}
 	}
 }
 BOOL
@@ -226,23 +231,6 @@ inband(CGPoint pt)
 	}
 	return 0;
 }
-CGPoint
-evpt(id ev)
-{
-	id w = MID(ev, "window");
-	CGEventRef cg;
-	if (w)
-		return MSG1(CGPoint, w, "convertPointToScreen:", CGPoint,
-		            MSG(CGPoint, ev, "locationInWindow"));
-	if ((cg = MSG(CGEventRef, ev, "CGEvent"))) {
-		CGPoint g = CGEventGetLocation(cg);
-		return CGPointMake(
-			g.x, CGRectGetMaxY(mkd_frame(
-				     MID(mkd_screens(), "firstObject"))) -
-				     g.y);
-	}
-	return MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
-}
 static void
 dgl_cleanup(int *en)
 {
@@ -319,6 +307,7 @@ capture_st_replay(id e, CGPoint pt, unsigned long btn, unsigned long mod_flags,
 	mkd_st.st_replay = (struct st_pop_replay){
 		mkd_st.st_replay.entry, pt, btn, mod_flags, ts, mkd_uptime(), 1
 	};
+	mkd_popup_hold_begin(objc_getClass("NSPopupMenuWindow"));
 }
 static int
 st_replay_dup(id e, const struct mkd_status_input *in)
@@ -436,7 +425,31 @@ st_sess_hit(CGPoint pt, int down, unsigned long btn, double ts, void *next_out,
 		return MKD_POPUP_HIT_CANCEL;
 	}
 	clear_st_replay();
-	return inband(pt) ? MKD_POPUP_HIT_CANCEL_REPOST : MKD_POPUP_HIT_PASS;
+	if (!inband(pt))
+		return MKD_POPUP_HIT_PASS;
+	mkd_popup_hold_begin(objc_getClass("NSPopupMenuWindow"));
+	return MKD_POPUP_HIT_CANCEL_REPOST;
+}
+static void
+st_menu_shown(id window)
+{
+	double opened = mkd_popup_session_opened_at(&mkd_st.st_sess);
+
+	/* AppKit sets visibility inside its order operation. A cold menu can
+	 * still be off screen until that call returns to the tracking loop. */
+	if (window)
+		CFRetain(window);
+	rl_run(^{
+	  id e = mkd_st.st_cur_e;
+
+	  if (mkd_st.inst && e && mkd_has(mkd_st.ents, e) &&
+	      opened == mkd_popup_session_opened_at(&mkd_st.st_sess)) {
+		  close_pops(nil);
+		  close_mods(window);
+		  emit_popup_state(IDV(e), 1);
+	  }
+	  mkd_rel(window);
+	});
 }
 static void
 st_sess_state(int open, const void *target, void *ctx)
@@ -451,11 +464,17 @@ st_sess_state(int open, const void *target, void *ctx)
 			mkd_assign((&mkd_st.st_cur_m), (t ? t->menu : 0)),
 			mkd_assign((&mkd_st.st_pend_e), 0),
 			mkd_assign((&mkd_st.st_pend_m), 0);
-		if (e && mkd_has(mkd_st.ents, e))
-			DT(e)->open = YES, setact(e, 1),
-			emit_popup_state(idv, 1);
+		if (e && mkd_has(mkd_st.ents, e)) {
+			DT(e)->open = YES;
+			setact(e, 1);
+			if (!mkd_popup_on_show(
+				    objc_getClass("NSPopupMenuWindow"),
+				    st_menu_shown))
+				st_menu_shown(nil);
+		}
 		return;
 	}
+	mkd_popup_on_show(Nil, NULL);
 	if (e)
 		objc_storeWeak(&mkd_st.st_closed_e, e);
 	if (e && mkd_has(mkd_st.ents, e))
@@ -468,8 +487,16 @@ st_sess_state(int open, const void *target, void *ctx)
 	mkd_assign((&mkd_st.st_cur_e), 0), mkd_assign((&mkd_st.st_cur_m), 0);
 	if (!mkd_popup_session_active(&mkd_st.st_sess)) {
 		mkd_assign((&mkd_st.st_pend_e), 0), mkd_assign((&mkd_st.st_pend_m), 0);
-		if (e)
+		if (!e)
+			return;
+		if (mkd_st.inst && !mkd_st.held_menus &&
+		    (mkd_st.st_replay.pending || mkd_st.st_sess.has_repost) &&
+		    mkd_popup_hold_status().count && tray_switch_timer()) {
+			mkd_st.held_menus = mkd_popup_hold_take();
+			mkd_st.held_item = idv;
+		} else {
 			emit_popup_state(idv, 0);
+		}
 	}
 }
 static void
@@ -528,8 +555,6 @@ present_at(id e, id pop, double ts)
 	    mkd_ar(objc_loadWeakRetained(&mkd_st.st_closed_e)) == e)
 		return 1;
 	clear_st_replay();
-	close_pops(0);
-	close_mods();
 	mkd_status_compact_cancel();
 	if (!mkd_st.st_sess.ops)
 		mkd_popup_session_init(&mkd_st.st_sess, &st_sess_ops, sizeof(tgt),
@@ -761,8 +786,10 @@ deliv(id e, struct mkd_status_input in)
 				}) ||
 	    !(ev = mkd_status_make_event(w, &in)))
 		return;
-	if (mt & M_DN)
+	if (mt & M_DN) {
 		objc_storeWeak(&mkd_st.pentry, e);
+		mod_sw_arm(e);
+	}
 	if ((pv = MID(NSApp, "currentEvent")))
 		CFRetain(pv);
 	setcev(ev);
@@ -941,7 +968,7 @@ prsc(id e, int sec)
 	if (mkd_status_scene_press(DT(e)->root, sec))
 		return 1;
 	if (armed)
-		mod_sw_flush(nil);
+		tray_switch_finish(nil);
 	clear_pentry(e);
 	return 0;
 }
@@ -971,6 +998,7 @@ remax(const char *arg)
 			continue;
 		rep = "ERROR: accessibility action unavailable.\n";
 		objc_storeWeak(&mkd_st.pentry, e);
+		mod_sw_arm(e);
 		hd = e;
 		if (mkd_status_accessibility_request_context(
 			    CTRL(DT(e)), MID(it, "menu") != 0, ps, ewinnum(e),

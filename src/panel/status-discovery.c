@@ -2,14 +2,15 @@
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <libproc.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc.h>
 #include <unistd.h>
 
 #include "../menubar/notification-owner.h"
+#include "../process.h"
 #include "status-discovery.h"
-
-extern void mkd_status_image_owners(CFMutableSetRef owners);
 
 static inline int
 cf_int(CFTypeRef n, int *out)
@@ -31,16 +32,6 @@ static struct {
 	CFArrayRef fk;
 	int init, ok;
 } ls;
-static struct {
-	Boolean (*trusted)(void);
-	AXUIElementRef (*app)(pid_t);
-	AXError (*to)(AXUIElementRef, float);
-	AXError (*attr)(AXUIElementRef, CFStringRef, CFTypeRef *);
-	CFTypeID (*tid)(void);
-	AXError (*pid)(AXUIElementRef, pid_t *);
-	AXError (*cnt)(AXUIElementRef, CFStringRef, CFIndex *);
-	int init, ok;
-} ax;
 struct cand {
 	pid_t pid;
 	unsigned char hit;
@@ -75,30 +66,6 @@ ls_init(void)
 	return ls.ok = (ls.fk != NULL);
 }
 static int
-ax_init(void)
-{
-	void *h;
-	if (ax.init)
-		return ax.ok;
-	ax.init = 1;
-	h = dlopen("/System/Library/Frameworks/ApplicationServices.framework/"
-	           "Versions/A/Frameworks/HIServices.framework/HIServices",
-	           RTLD_LAZY);
-	if (!h)
-		return 0;
-	ax.trusted = dlsym(h, "AXIsProcessTrusted");
-	ax.app = dlsym(h, "AXUIElementCreateApplication");
-	ax.to = dlsym(h, "AXUIElementSetMessagingTimeout");
-	ax.attr = dlsym(h, "AXUIElementCopyAttributeValue");
-	ax.tid = dlsym(h, "AXUIElementGetTypeID");
-	ax.pid = dlsym(h, "AXUIElementGetPid");
-	ax.cnt = dlsym(h, "AXUIElementGetAttributeValueCount");
-	if (!ax.trusted || !ax.app || !ax.to || !ax.attr || !ax.tid ||
-	    !ax.pid || !ax.cnt)
-		return 0;
-	return ax.ok = 1;
-}
-static int
 elig(pid_t pid, char *p, size_t sz)
 {
 	char b[PROC_PIDPATHINFO_MAXSIZE];
@@ -116,21 +83,31 @@ elig(pid_t pid, char *p, size_t sz)
 static int
 extras(pid_t pid)
 {
-	AXUIElementRef ap = ax.app(pid);
-	CFTypeRef bar = NULL;
-	CFIndex cnt = 0;
-	pid_t own = 0;
-	if (!ap)
+	AXUIElementRef app = AXUIElementCreateApplication(pid), bar;
+	CFTypeRef value = NULL;
+	CFIndex count;
+	pid_t owner;
+	int found = 0;
+
+	if (!app)
 		return 0;
-	ax.to(ap, 0.02f);
-	if (!ax.attr(ap, CFSTR("AXExtrasMenuBar"), &bar) && bar &&
-	    CFGetTypeID(bar) == ax.tid() &&
-	    !ax.pid((AXUIElementRef)bar, &own) && own == pid)
-		ax.cnt((AXUIElementRef)bar, kAXChildrenAttribute, &cnt);
-	if (bar)
-		CFRelease(bar);
-	CFRelease(ap);
-	return cnt > 0;
+	/* Cold AX connections can take longer than a frame. Both queries
+	 * run on workers, and the timeout is local to each AX element. */
+	AXUIElementSetMessagingTimeout(app, 0.5f);
+	if (!AXUIElementCopyAttributeValue(app, CFSTR("AXExtrasMenuBar"),
+	                                   &value) &&
+	    value && CFGetTypeID(value) == AXUIElementGetTypeID()) {
+		bar = (AXUIElementRef)value;
+		AXUIElementSetMessagingTimeout(bar, 0.5f);
+		found = !AXUIElementGetPid(bar, &owner) && owner == pid &&
+		        !AXUIElementGetAttributeValueCount(
+				bar, kAXChildrenAttribute, &count) &&
+		        count > 0;
+	}
+	if (value)
+		CFRelease(value);
+	CFRelease(app);
+	return found;
 }
 static void
 extras_work(void *ctx, size_t idx)
@@ -177,16 +154,69 @@ pid_set(CFMutableSetRef ow, CFSetRef hosted, int pid, int add)
 	CFRelease(num);
 	return r;
 }
-int
-mkd_status_probe_pid(pid_t pid)
+static int
+scene_client(pid_t pid, const char *path, dispatch_group_t group)
+{
+	if (!mkd_status_client_image(path))
+		return 0;
+	/* AppKit builds a cold client's scene accessibility tree on the
+	 * first external query, even when AXExtrasMenuBar returns no value. */
+	if (!AXIsProcessTrusted())
+		return 1;
+	if (group)
+		dispatch_group_async(
+			group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+			^{
+			  (void)extras(pid);
+			});
+	else
+		(void)extras(pid);
+	return 1;
+}
+
+static int
+probe_pid(pid_t pid)
 {
 	char p[PROC_PIDPATHINFO_MAXSIZE];
 	if (!elig(pid, p, sizeof(p)))
 		return 0;
-	return mkd_notification_owner_image(p) ||
-	       mkd_status_client_image(p) || scan_wins(pid, NULL) ||
-	       (ax_init() && ax.trusted() && extras(pid));
+	return scene_client(pid, p, NULL) || mkd_notification_owner_image(p) ||
+	       scan_wins(pid, NULL) || (AXIsProcessTrusted() && extras(pid));
 }
+
+/* Workspace insertions precede accessory setup. Scene items can appear
+ * without a server window or a later status-list notification. */
+static void
+probe_launch(pid_t pid, uint64_t birth, const unsigned *delays,
+             void (^done)(int))
+{
+	int64_t delay = delays ? *delays * NSEC_PER_MSEC : 0;
+	dispatch_queue_t queue =
+		dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), queue, ^{
+	  int alive = birth && mkd_process_birth(pid, 1) == birth;
+	  int found = alive && probe_pid(pid);
+
+	  if (alive && !found && delays && delays[1]) {
+		  probe_launch(pid, birth, delays + 1, done);
+		  return;
+	  }
+	  dispatch_async(dispatch_get_main_queue(), ^{
+	    done(found && mkd_process_birth(pid, 1) == birth);
+	  });
+	});
+}
+
+void
+mkd_status_probe_launch(pid_t pid, int accessory, void (^done)(int))
+{
+	static const unsigned delay_ms[] = { 100, 400, 1500, 0 };
+
+	probe_launch(pid, mkd_process_birth(pid, 1),
+	             accessory ? delay_ms : NULL, done);
+}
+
 CFSetRef
 mkd_status_discover(CFSetRef hosted)
 {
@@ -217,13 +247,17 @@ mkd_status_discover(CFSetRef hosted)
 	    (vs = calloc((size_t)n, sizeof(*vs)))) {
 		CFSetGetValues(ow, vs);
 		for (i = 0; i < n; i++) {
+			char path[PROC_PIDPATHINFO_MAXSIZE];
 			int pid = 0;
-			if (!cf_int(vs[i], &pid) || !elig(pid, NULL, 0))
+			if (!cf_int(vs[i], &pid) ||
+			    !elig(pid, path, sizeof(path)))
 				CFSetRemoveValue(ow, vs[i]);
+			else
+				(void)scene_client(pid, path, grp);
 		}
 		free(vs);
 	}
-	if (ax_init() && ax.trusted() && ls_init() && (apps = ls.apps(-2))) {
+	if (AXIsProcessTrusted() && ls_init() && (apps = ls.apps(-2))) {
 		CFIndex ac = CFArrayGetCount(apps);
 		pid_t self = getpid();
 		struct cand *cs =
@@ -251,24 +285,11 @@ mkd_status_discover(CFSetRef hosted)
 			cs[ncand++].pid = (pid_t)pid;
 		}
 		CFRelease(apps);
-		if (ncand > 0) {
-			dispatch_group_t axg = dispatch_group_create();
-			dispatch_queue_t axq = dispatch_get_global_queue(
-				QOS_CLASS_USER_INITIATED, 0);
-			if (axg) {
-				for (k = 0; k < ncand; k++) {
-					size_t idx = k;
-					dispatch_group_async(axg, axq, ^{
-					  extras_work(cs, idx);
-					});
-				}
-				dispatch_group_wait(axg,
-				                    DISPATCH_TIME_FOREVER);
-				dispatch_release(axg);
-			} else {
-				dispatch_apply_f(ncand, axq, cs, extras_work);
-			}
-		}
+		if (ncand)
+			dispatch_apply_f(ncand,
+			                 dispatch_get_global_queue(
+						 QOS_CLASS_USER_INITIATED, 0),
+			                 cs, extras_work);
 		for (k = 0; k < ncand; k++)
 			if (cs[k].hit)
 				pid_set(ow, NULL, (int)cs[k].pid, 1);

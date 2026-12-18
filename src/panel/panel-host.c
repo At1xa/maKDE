@@ -22,7 +22,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
-#include <ptrauth.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -41,7 +40,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../dock/app-menu.h"
 #include "../dock/fade-channel.h"
 #include "../dock/frame.h"
-#include "../menubar/menu-notice.h"
 #include "../menubar/native-overview.h"
 #include "../menubar/notification-owner.h"
 #include "../menubar/panel-geometry.h"
@@ -67,7 +65,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "fade-sources.h"
 #include "host-state.h"
 #include "input-region.h"
-#include "menu-query.h"
 #include "minimize-targets.h"
 #include "owner-watch.h"
 #include "panel-host.h"
@@ -102,20 +99,21 @@ enum {
 	STYLE_BORDERLESS = 0,
 	STYLE_NONACTIVATING = 1 << 7,
 	BACKING_BUFFERED = 2,
-	REDRAW_ON_SET_NEEDS_DISPLAY = 1,
 	AUTORESIZE_NONE = 0,
 	OCCLUSION_VISIBLE = 1UL << 1,
 	PTR_WEAK_POINTER = (5UL << 0) | (2UL << 8),
 	UTF8_ENCODING = 4,
 	IMG_TYPE_PNG = 4,
-	POLICY_PROHIBITED = 2
+	POLICY_ACCESSORY = 1,
+	POLICY_PROHIBITED = 2,
+	KVO_NEW = 1
 };
 extern id objc_storeWeak(id *location, id val);
 extern double CACurrentMediaTime(void);
 extern id NSStringFromRect(CGRect rect), NSStringFromSize(CGSize size),
 	NSTemporaryDirectory(void);
 extern id NSApp, NSGenericException, NSRunLoopCommonModes,
-	NSWindowDidChangeOcclusionStateNotification,
+	NSKeyValueChangeNewKey, NSWindowDidChangeOcclusionStateNotification,
 	NSWorkspaceDidActivateApplicationNotification,
 	NSWorkspaceDidHideApplicationNotification,
 	NSWorkspaceDidUnhideApplicationNotification,
@@ -129,8 +127,6 @@ extern id NSApp, NSGenericException, NSRunLoopCommonModes,
 	NSWorkspaceSessionDidBecomeActiveNotification,
 	NSWorkspaceApplicationKey,
 	NSApplicationDidChangeScreenParametersNotification;
-AXError (*mkd_panel_host_ax_copy)(AXUIElementRef, CFStringRef, CFTypeRef *) =
-	AXUIElementCopyAttributeValue;
 /* MKD_TIMING=1: milliseconds since host start at each milestone. */
 static double host_started;
 static char fallback_key;
@@ -157,22 +153,20 @@ struct host_config {
 
 struct host_state {
 	id root, configuration, model, badges;
-	unsigned badge_restarts;
 	id windows, screens;
 	struct mkd_space_target *space_targets;
 	size_t space_target_count, panel_reveal_count, panel_reveal_cap;
 	struct mkd_panel_bg *background;
 	struct mkd_host_state host_state;
-	id space_topology, fallback_items, tray_layout, current_panels;
+	id space_topology, tray_layout, current_panels;
 	BOOL coordinates_status, owns_session_endpoint, running, windows_dirty,
 		front_dirty, appearance_switch, status_scan_pending,
 		status_scan_queued, source_layouts_deferred,
 		input_regions_deferred, status_startup_watched, docked,
-		dock_ready, watching_applets, keyboard_active, awaiting_dock,
-		receiving_status_capability, menubar_only,
-		display_reconfig_registered, move_measure, finder_pid_valid,
-		last_layouts_valid, lazy_desktop_pending, post_ready_scheduled,
-		post_ready_done;
+		dock_ready, watching_applets, keyboard_active, watching_apps,
+		receiving_status_capability, display_reconfig_registered,
+		move_measure, finder_pid_valid, last_layouts_valid,
+		lazy_desktop_pending, post_ready_scheduled, post_ready_done;
 	struct mkd_update_schedule updates;
 	struct mkd_status_notice *status_registrations;
 	dispatch_source_t tray_pixel_source;
@@ -187,7 +181,7 @@ struct host_state {
 	struct mkd_space_state space_state;
 	struct mkd_docking docking;
 	struct mkd_dock_session *dock_session;
-	pid_t dock_pid, fallback_pid, finder_pid;
+	pid_t dock_pid, finder_pid, last_front_pid;
 	struct mkd_panel_motion floating_animation, bottom_reveal_motion;
 	id floating_display_link, bottom_reveal_link, bottom_global_monitor,
 		bottom_local_monitor;
@@ -200,8 +194,7 @@ struct host_state {
 	id space_coverage, tray_surfaces, menu_surfaces, tray_pixels,
 		owner_exits, status_rebinds, unoccluded_windows;
 	struct mkd_reveal_events *reveal_events;
-	unsigned long generation, fallback_token;
-	struct mkd_menu_query *fallback_query;
+	unsigned long generation;
 	id fade_sources;
 	mach_port_t tray_pixel_port;
 	struct mkd_status_host *tray_transport;
@@ -238,19 +231,26 @@ typedef struct host_state HS;
 typedef struct mkd_space_target SPT;
 typedef struct mkd_panel_motion PM;
 typedef struct mkd_weak MW;
-static const uint16_t host_slot_offs[] = {
-	offsetof(HS, root),           offsetof(HS, configuration),
-	offsetof(HS, model),          offsetof(HS, windows),
-	offsetof(HS, screens),        offsetof(HS, space_topology),
-	offsetof(HS, fallback_items), offsetof(HS, tray_layout),
-	offsetof(HS, current_panels), offsetof(HS, status_pending),
-	offsetof(HS, observers),      offsetof(HS, space_coverage),
-	offsetof(HS, tray_surfaces),  offsetof(HS, menu_surfaces),
-	offsetof(HS, tray_pixels),    offsetof(HS, owner_exits),
-	offsetof(HS, status_rebinds), offsetof(HS, unoccluded_windows),
-	offsetof(HS, fade_sources),   offsetof(HS, source_layouts),
-	offsetof(HS, elig_cache)
-};
+static const uint16_t host_slot_offs[] = { offsetof(HS, root),
+                                           offsetof(HS, configuration),
+                                           offsetof(HS, model),
+                                           offsetof(HS, windows),
+                                           offsetof(HS, screens),
+                                           offsetof(HS, space_topology),
+                                           offsetof(HS, tray_layout),
+                                           offsetof(HS, current_panels),
+                                           offsetof(HS, status_pending),
+                                           offsetof(HS, observers),
+                                           offsetof(HS, space_coverage),
+                                           offsetof(HS, tray_surfaces),
+                                           offsetof(HS, menu_surfaces),
+                                           offsetof(HS, tray_pixels),
+                                           offsetof(HS, owner_exits),
+                                           offsetof(HS, status_rebinds),
+                                           offsetof(HS, unoccluded_windows),
+                                           offsetof(HS, fade_sources),
+                                           offsetof(HS, source_layouts),
+                                           offsetof(HS, elig_cache) };
 #define PREFIX(s, p) ((s) && MSG1(BOOL, (s), "hasPrefix:", id, STR(p)))
 #define IDX_OF(a, o)                                                     \
         ((a) ? MSG1(unsigned long, (a), "indexOfObjectIdenticalTo:", id, \
@@ -453,10 +453,9 @@ host_bind_popup_prepare(id view, MW *w, enum mkd_popup_surface kind)
 {
 	MV1(view, "setPopupPrepare:", void (^)(pid_t, uint64_t),
 	    ^(pid_t pid, uint64_t idv) {
-	      (void)idv;
 	      host_weak_run(w, ^(id owner) {
 		mkd_panel_popup_prepare_click(&host_state(owner)->popup, kind,
-			                      pid);
+			                      pid, idv);
 	      });
 	    });
 }
@@ -778,7 +777,7 @@ host_remember_poses(HS *s, const double *poses, size_t count)
 	s->presented_count = count;
 	s->poses_presented = YES;
 }
-static void host_cancel_status_startup_watch(id), host_stop_awaiting_dock(id),
+static void host_cancel_status_startup_watch(id),
 	host_schedule_build_windows(id), host_schedule_measure(id),
 	host_schedule_reveal_measure(id), host_schedule_frame_refresh(id),
 	host_schedule_floating_frame(id), host_post_source_layouts(id),
@@ -786,14 +785,13 @@ static void host_cancel_status_startup_watch(id), host_stop_awaiting_dock(id),
 	host_serve_dock(id), sync_bottom_reveal_timer(id),
 	host_sync_reveal_settle(id), host_watch_running_apps(HS *);
 static void host_layout_remote_tray(id, id), host_attach_status_owners(id, id),
-	host_status_changed(id, id), host_menu_changed(id, id),
-	host_layout_remote_menu(id, id, pid_t),
+	host_status_changed(id, id), host_layout_remote_menu(id, id, pid_t),
 	host_release_idle_owner(id, pid_t), host_watch_owner(id, pid_t),
-	host_update_fallback(id, pid_t), host_close_windows(id, id, BOOL),
-	host_reveal_space(id, SEL, uint64_t),
+	host_close_windows(id, id, BOOL), host_reveal_space(id, SEL, uint64_t),
 	host_display_reconfig_cb(CGDirectDisplayID,
 	                         CGDisplayChangeSummaryFlags, void *);
 static void host_schedule_update(id, int, BOOL, void (^)(id));
+static void host_record_front(id, BOOL);
 static void host_measure(id, SEL);
 static void host_update_popup_edge(id, id, SPT, struct mkd_surface, double);
 static BOOL host_position_reveal_window(id, size_t, id, SPT, double);
@@ -849,9 +847,12 @@ host_stop_handles(id self, BOOL post_layouts)
 	HS *s = host_state(self);
 	id vals = s->owner_exits ? MID(s->owner_exits, "allValues") : nil;
 	unsigned long i, n = mkd_count(vals);
-	STOP_PTR(mkd_menu_query_stop, s->fallback_query);
 	host_stop_dock_session(s);
-	host_stop_awaiting_dock(self);
+	if (s->watching_apps) {
+		MV2(mkd_ws(), "removeObserver:forKeyPath:", id, self, id,
+		    STR("runningApplications"));
+		s->watching_apps = NO;
+	}
 	if (s->watching_applets) {
 		tray_applets_unwatch();
 		s->watching_applets = NO;
@@ -902,12 +903,6 @@ disarm_floating_settle(HS *s)
 		                          DISPATCH_TIME_FOREVER, 0);
 }
 
-static BOOL
-host_has_menu_surfaces(HS *s, pid_t pid)
-{
-	return pid > 0 &&
-	       mkd_count(dget(s->menu_surfaces, mkd_integer(pid))) > 0;
-}
 static BOOL
 host_coverage_eligible(HS *s, pid_t pid)
 {
@@ -1038,8 +1033,7 @@ host_dealloc(id self, SEL cmd)
 	MSUPER(void, self, objc_getClass("NSObject"), cmd);
 }
 static id
-host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
-                           BOOL menubar_only)
+host_init_root_cfg(id self, SEL cmd, id root, id configuration)
 {
 	static const struct {
 		const char *k, *r, *d;
@@ -1053,7 +1047,7 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	HS *s;
 	id config, path;
 	char resolved[PATH_MAX], legacy[PATH_MAX];
-	size_t i, nkeys = menubar_only ? 1 : 2;
+	size_t i;
 	(void)cmd;
 	if (!(self = MSUPER(id, self, objc_getClass("NSObject"),
 	                    sel_registerName("init"))))
@@ -1063,30 +1057,28 @@ host_init_root_cfg_menubar(id self, SEL cmd, id root, id configuration,
 	mkd_panel_popup_init(&s->popup, &host_popup_ops, self);
 	config = configuration ? MID(configuration, "mutableCopy") :
 	                         MC("NSMutableDictionary", "new");
-	s->menubar_only = menubar_only;
 	mkd_assign(&s->root, root);
-	for (i = 0; i < nkeys; i++) {
+	for (i = 0; i < LEN(assets); i++) {
 		if (!(path = mkd_get_string(config, assets[i].k)))
 			path = mkd_asset_dir(mkd_fsrep(root), assets[i].r,
-			                      resolved, sizeof(resolved)) ?
+			                     resolved, sizeof(resolved)) ?
 			               STR(resolved) :
 			               STR(assets[i].d);
 		host_need(mkd_kind(path, "NSString") && mkd_length(path) > 0,
 		          "theme asset directory must be a path");
 		path = STR(mkd_asset_path(mkd_fsrep(path), legacy,
-		                           sizeof(legacy)));
+		                          sizeof(legacy)));
 		mkd_put(config, assets[i].k,
-		         MB(path, "isAbsolutePath") ?
-		                 path :
-		                 MSG1(id, root,
-		                      "stringByAppendingPathComponent:", id,
-		                      path));
+		        MB(path, "isAbsolutePath") ?
+		                path :
+		                MSG1(id, root,
+		                     "stringByAppendingPathComponent:", id,
+		                     path));
 	}
 	assign_owned(&s->configuration, config);
 	host_parse_config(s);
 	reset_floating_motion(s);
-	if (!menubar_only)
-		mkd_assign(&s->model, mkd_dock_items_create());
+	mkd_assign(&s->model, mkd_dock_items_create());
 	assign_owned(&s->windows, MC("NSMutableArray", "new"));
 	s->background = mkd_panel_bg_new();
 	s->coordinates_status = YES;
@@ -1158,17 +1150,14 @@ static id
 host_ensure_fallback_in(id self, id window)
 {
 	HS *s = host_state(self);
-	id fb = host_fallback_in(window), comp, fn, fg, ln;
+	id fb = host_fallback_in(window), comp, fg, ln;
 	if (fb || !window || !(comp = host_composition_in(window)))
 		return fb;
 	fb = MSG1(id, MID((id)mkd_ax_menu_view_class(), "alloc"),
 	          "initWithFrame:", CGRect, mkd_bounds(comp));
 	mkd_view_enable_layer(fb);
 	mkd_setassoc(window, &fallback_key, fb);
-	fn = mkd_get(s->configuration, "fontSize");
-	MV1(fb, "setFont:", id,
-	    MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat,
-	         fmin(fmax(fn ? mkd_double(fn) : 14.0, 8.0), 32.0)));
+	MV1(fb, "setFont:", id, mkd_surface_font(s->configuration));
 	fg = host_text_color(s);
 	MV1(fb, "setForeground:", id, fg);
 	MV1(fb, "setHighlightedText:", id, mkd_applet_hover_foreground(fg));
@@ -1178,27 +1167,6 @@ host_ensure_fallback_in(id self, id window)
 	MV1(comp, "addSubview:", id, fb);
 	CFRelease(fb);
 	return fb;
-}
-static void
-host_apply_fallback_win(id self, HS *s, id win, const SPT *target, pid_t pid,
-                        BOOL allow_front)
-{
-	char tkey[48];
-	pid_t owner;
-	id fb;
-	mkd_space_key(target, tkey);
-	if ((owner = mkd_space_owner(&s->space_state, tkey)) <= 0 &&
-	    allow_front)
-		owner = mkd_space_front(&s->space_state, tkey);
-	if (owner != pid)
-		return;
-	fb = host_ensure_fallback_in(self, win);
-	if (fb && (allow_front || !MB(fb, "showsOwner"))) {
-		MV1(fb, "showItems:", id,
-		    (s->fallback_items ? s->fallback_items :
-		                         MC("NSArray", "array")));
-		MV1(fb, "setOwner:", pid_t, pid);
-	}
 }
 static id
 host_view_in(id self, SEL cmd, id window)
@@ -1500,7 +1468,7 @@ host_publish_fade_windows(id self, SEL cmd)
 {
 	HS *s = host_state(self);
 	id data;
-	if ((void)cmd, s->menubar_only || !s->owns_session_endpoint)
+	if ((void)cmd, !s->owns_session_endpoint)
 		return;
 	mkd_fade_sources_set_pending(s->fade_sources, 1);
 	if ((data = mkd_ns_utf8(host_fade_windows(self, NULL))) &&
@@ -1726,6 +1694,27 @@ host_ensure_primary_views(id self, const struct mkd_space_active *act,
 	}
 }
 
+static void
+append_tray_report(id window, id trays, double top, unsigned long *tray_l,
+                   unsigned long *raster_l, unsigned long *applet_l)
+{
+	host_foreach_win_rv(window, ^(id child) {
+	  id cid = MID(child, "identifier");
+	  if (PREFIX(cid, "tray/")) {
+		  CGRect f = view_screen_rect(window, child);
+		  const char *sh;
+		  (*tray_l)++;
+		  *raster_l += (MID(child, "pixels") != nil);
+		  *applet_l += MB(child, "hasAppletLayer") != 0;
+		  appendf(trays, " %s={%g,%g %gx%g}", mkd_cstr(cid),
+		          f.origin.x, top - CGRectGetMaxY(f), f.size.width,
+		          f.size.height);
+		  if (MID(child, "applet"))
+			  sh = MSG(const char *, child, "appletShown"),
+			  appendf(trays, "=%s", sh ? sh : "");
+	  }
+	});
+}
 static id
 host_status(id self, SEL cmd)
 {
@@ -1742,7 +1731,7 @@ host_status(id self, SEL cmd)
 	        "overview=%d\n",
 	        getpid(), (unsigned long long)mkd_native_space(),
 	        frontmost_pid(), mkd_overview_active(&s->overview));
-	if (!s->menubar_only) {
+	{
 		id docks = MSG1(id, CLS("NSRunningApplication"),
 		                "runningApplicationsWithBundleIdentifier:", id,
 		                STR("com.apple.dock"));
@@ -1765,8 +1754,8 @@ host_status(id self, SEL cmd)
 		struct mkd_surface surf =
 			mkd_surface_for(s->configuration, mkd_frame(scr),
 			                 t.fullscreen, poses ? poses[i] : 0.0);
-		__block unsigned long tray_l = 0, menu_l = 0, raster_l = 0,
-				      applet_l = 0;
+		unsigned long tray_l = 0, menu_l = 0, raster_l = 0,
+			      applet_l = 0;
 		id trays = MC("NSMutableString", "string");
 		appendf(report,
 		        "  display=%u space=%llu visible=%d onSpace=%d "
@@ -1783,55 +1772,21 @@ host_status(id self, SEL cmd)
 		        mkd_native_menubar_height(display), (int)s->docked,
 		        s->dockings, s->coverage_notices,
 		        mkd_window_moves_count(s->moves), s->snapshots);
+		append_tray_report(window, trays, top, &tray_l, &raster_l,
+		                   &applet_l);
+		if ((view = host_fallback_in(window)) &&
+		    MB(view, "showsOwner"))
+			menu_l = 1;
 		view = host_view_in(self, NULL, window);
-		host_foreach_win_rv(window, ^(id child) {
-		  id cid = MID(child, "identifier");
-		  if (PREFIX(cid, "tray/")) {
-			  CGRect f = view_screen_rect(window, child);
-			  const char *sh;
-			  tray_l++;
-			  raster_l += (MID(child, "pixels") != nil);
-			  applet_l += MB(child, "hasAppletLayer") != 0;
-			  appendf(trays, " %s={%g,%g %gx%g}", mkd_cstr(cid),
-				  f.origin.x, top - CGRectGetMaxY(f),
-				  f.size.width, f.size.height);
-			  if (MID(child, "applet"))
-				  sh = MSG(const char *, child, "appletShown"),
-				  appendf(trays, "=%s", sh ? sh : "");
-		  } else if (mkd_eqs(cid, "remote-menu"))
-			  menu_l++;
-		});
 		if (!tray_l && view && mkd_panel_preview_is_mirror(view) &&
 		    s->space_target_count &&
 		    t.display == s->space_targets[0].display) {
 			id pw = host_primary_window_for_display(s, t.display);
 			id comp = host_composition_in(window);
 			id ml = comp ? host_tray_mirror_layer(comp, NO) : nil;
-			if (pw && pw != window && ml && !MB(ml, "isHidden")) {
-				host_foreach_win_rv(pw, ^(id child) {
-				  id cid = MID(child, "identifier");
-				  if (PREFIX(cid, "tray/")) {
-					  CGRect f =
-						  view_screen_rect(pw, child);
-					  const char *sh;
-					  tray_l++;
-					  raster_l += (MID(child, "pixels") !=
-						       nil);
-					  applet_l +=
-						  MB(child,
-						     "hasAppletLayer") != 0;
-					  appendf(trays, " %s={%g,%g %gx%g}",
-						  mkd_cstr(cid), f.origin.x,
-						  top - CGRectGetMaxY(f),
-						  f.size.width, f.size.height);
-					  if (MID(child, "applet"))
-						  sh = MSG(const char *, child,
-							   "appletShown"),
-						  appendf(trays, "=%s",
-							  sh ? sh : "");
-				  }
-				});
-			}
+			if (pw && pw != window && ml && !MB(ml, "isHidden"))
+				append_tray_report(pw, trays, top, &tray_l,
+				                   &raster_l, &applet_l);
 		}
 		appendf(report,
 		        "    trayLayers=%lu rasterLayers=%lu "
@@ -1840,17 +1795,16 @@ host_status(id self, SEL cmd)
 		        tray_l, raster_l, applet_l, s->tray_pixel_rejects,
 		        menu_l, top - mkd_panel_popup_edge(window),
 		        mkd_cstr(trays));
-		if (!s->menubar_only)
-			appendf(report, "tasks=%s ",
-			        mkd_cstr(NSStringFromRect(
-					view ? MRECT(view, "tasksFrame") :
-					       CGRectZero)));
+		appendf(report, "tasks=%s ",
+		        mkd_cstr(NSStringFromRect(
+				view ? MRECT(view, "tasksFrame") :
+				       CGRectZero)));
 		appendf(report, "menuStart=%g statusWidth=%g trayRight=%g",
 		        view ? MD(view, "menuStart") : 0.0,
 		        host_status_total(self),
 		        win_frame.origin.x +
 		                (view ? MD(view, "trayRight") : 0.0));
-		if (!s->menubar_only) {
+		{
 			id ta = view ? MID(view, "taskApplet") : nil;
 			if (!ta && view && mkd_panel_preview_is_mirror(view)) {
 				id pw = host_primary_window_for_display(
@@ -2032,9 +1986,6 @@ host_make_panel_window(id self, SPT target, BOOL mirror)
 	mkd_setassoc(window, &panel_view_key, view);
 	host_update_popup_edge(self, window, target, surface,
 	                       target.fullscreen ? 0.0 : 1.0);
-	if (s->fallback_pid > 0)
-		host_apply_fallback_win(self, s, window, &target,
-		                        s->fallback_pid, YES);
 	MV(view, "start");
 	milestone("panel preview started");
 	CFRelease(view);
@@ -2104,6 +2055,7 @@ host_build_windows_impl(id self, BOOL active_only, BOOL refresh_topo)
 	if (!s->running)
 		return;
 	s->move_measure = s->last_layouts_valid = s->cov_mask_valid = NO;
+	mkd_assign(&s->tray_layout, nil);
 	if (refresh_topo || !s->space_topology)
 		mkd_assign(&s->space_topology,
 		            mkd_native_managed_displays());
@@ -2263,7 +2215,6 @@ host_adopt_desktop(id self, SEL cmd, id key)
 	    !mkd_docking_adopt(&s->docking, empty ? "" : ks) && !empty)
 		return;
 	s->docked = empty || s->docking.docked != 0;
-	mkd_panel_bg_set_docked(s->docked);
 	tgt = (empty || !host_cfg_floating(s) || s->docked) ? 0.0 : 1.0;
 	s->floating_animation = (PM){ tgt, tgt, 0 },
 	mkd_panel_bg_set_floatingness(tgt);
@@ -2275,7 +2226,6 @@ host_apply_docking(id self, BOOL touching)
 {
 	HS *s = host_state(self);
 	s->docked = s->docking.docked != 0;
-	mkd_panel_bg_set_docked(s->docked);
 	s->dockings++;
 	s->floating_link_ticked = NO;
 	mkd_panel_motion_retarget(&s->floating_animation, touching,
@@ -2464,10 +2414,9 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 	struct mkd_space_active act;
 	double started = now, display_time = 0, content_time = 0,
 	       remote_time = 0;
-	double *poses = anim_only ?
-	                        host_poses_into(self, started, &s->anim_poses,
-	                                        &s->anim_poses_cap) :
-	                        host_copy_poses_at(self, started);
+	double *poses =
+		host_poses_into(self, started, &s->anim_poses,
+		                &s->anim_poses_cap);
 	double current = mkd_panel_bg_floatingness(), bg_end, commit_start;
 	double status_total = 0.0;
 	BOOL animating =
@@ -2631,7 +2580,8 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 					MV1(view, "setMenuEnd:", CGFloat,
 					    (mkd_host_menu_end_get(
 						     &s->host_state, owner,
-						     &menu_end) ?
+						     &menu_end) &&
+					                     menu_end > 0.0 ?
 					             menu_end :
 					             (fb ? MD(fb, "menuEnd") :
 					                   0.0)));
@@ -2680,8 +2630,6 @@ apply_vis:
 					self, window, &target, on_space,
 					reveal, YES, order_in, order_out);
 		}
-	if (!anim_only)
-		free(poses);
 	mkd_panel_bg_set_floatingness(current);
 	commit_start = CACurrentMediaTime();
 	mkd_tx_commit();
@@ -2999,13 +2947,8 @@ host_measure(id self, SEL cmd)
 	    s->panel_reveal_count != s->space_target_count ||
 	    s->appearance_switch) {
 		front = frontmost_pid();
-		if (front > 0 &&
-		    mkd_host_menu_end_has(&s->host_state, front) &&
-		    !dget(s->menu_surfaces, mkd_integer(front)))
-			mkd_dnc_post(STR("org.makde.panel.menu-request"), nil,
-			              nil);
-		host_update_fallback(
-			self, host_has_menu_surfaces(s, front) ? 0 : front);
+		if (front > 0 && front != s->last_front_pid)
+			host_record_front(self, NO);
 		host_sync_current_panels(self, NO, front, host_finder_pid(s));
 		sync_bottom_reveal_timer(self);
 		host_sync_reveal_settle(self);
@@ -3128,23 +3071,25 @@ host_record_front(id self, BOOL seed)
 {
 	HS *s = host_state(self);
 	pid_t pid = frontmost_pid(), finder;
-	size_t count, i;
+	size_t count, i, first_active = SIZE_MAX;
+	int found_on_any = 0;
 	SPT *targets;
+	struct mkd_space_active act;
 
 	if (pid <= 0 && !seed)
 		return;
 	if (!s->space_topology)
-		mkd_assign(&s->space_topology,
-		            mkd_native_managed_displays());
+		mkd_assign(&s->space_topology, mkd_native_managed_displays());
 	if (!s->space_topology)
 		return;
-	targets = mkd_space_copy_targets(s->space_topology, &count, !seed,
-	                                  NULL);
-	struct mkd_space_active act;
+	targets =
+		mkd_space_copy_targets(s->space_topology, &count, !seed, NULL);
 	if (!targets)
 		return;
 	mkd_space_active_init(&act, s->space_topology, targets, count);
 	finder = host_finder_pid(s);
+	if (pid > 0)
+		s->last_front_pid = pid;
 	if (s->moves && host_coverage_eligible(s, pid))
 		mkd_window_moves_watch(s->moves, pid);
 	for (i = 0; pid > 0 && i < count; i++) {
@@ -3154,15 +3099,31 @@ host_record_front(id self, BOOL seed)
 
 		if (!mkd_space_target_active(&targets[i], &act))
 			continue;
+		if (first_active == SIZE_MAX)
+			first_active = i;
 		mkd_space_key(&targets[i], key);
 		owner = mkd_space_window_owner(s->space_topology, &targets[i],
-		                                pid, &on_space);
-		if (on_space ||
-		    (!owner && (pid == finder ||
-		                !mkd_space_front(&s->space_state, key))))
+		                               pid, &on_space);
+		if (on_space) {
+			found_on_any = 1;
 			owner = pid;
+		} else if (!owner &&
+		           (pid == finder ||
+		            !mkd_space_front(&s->space_state, key))) {
+			owner = pid;
+		}
 		if (owner > 0)
 			mkd_space_set_front(&s->space_state, key, owner);
+	}
+	/* Desktop clicks (Finder) and windowless frontmost apps have no
+	 * layer-0 window on any active Space; keep the primary active Space
+	 * aligned with frontmostApplication rather than a background window.
+	 */
+	if (pid > 0 && !found_on_any && first_active != SIZE_MAX) {
+		char key[48];
+
+		mkd_space_key(&targets[first_active], key);
+		mkd_space_set_front(&s->space_state, key, pid);
 	}
 	if (seed) {
 		s->fronts_seeded = YES;
@@ -3187,29 +3148,29 @@ host_tray_layout(id self)
 {
 	HS *s = host_state(self);
 	SPT target = { 0 };
-	int thickness = host_tray_thickness(
-		s, host_current_window(self, &target) ? &target : NULL);
+	int thickness;
 	id groups, g, surf;
 	size_t i;
-	if (!s->tray_layout || thickness != s->tray_thickness) {
-		s->tray_thickness = thickness;
-		groups = mkd_arr();
-		for (i = 0; i < s->host_state.status_count; i++) {
-			id key = mkd_integer(s->host_state.statuses[i].pid);
-			surf = dget(s->tray_surfaces, key);
-			if (!mkd_count(surf))
-				continue;
-			g = mkd_dict();
-			mkd_put(g, "pid", key);
-			mkd_put(g, "surfaces", surf);
-			mkd_add(groups, g);
-		}
-		if (s->running)
-			mkd_tray_add_keyboard(groups, s->keyboard_active);
-		mkd_assign(
-			&s->tray_layout,
-			mkd_tray_layout(groups, thickness, &s->tray_width));
+	if (s->tray_layout)
+		return s->tray_layout;
+	thickness = host_tray_thickness(
+		s, host_current_window(self, &target) ? &target : NULL);
+	s->tray_thickness = thickness;
+	groups = mkd_arr();
+	for (i = 0; i < s->host_state.status_count; i++) {
+		id key = mkd_integer(s->host_state.statuses[i].pid);
+		surf = dget(s->tray_surfaces, key);
+		if (!mkd_count(surf))
+			continue;
+		g = mkd_dict();
+		mkd_put(g, "pid", key);
+		mkd_put(g, "surfaces", surf);
+		mkd_add(groups, g);
 	}
+	if (s->running)
+		mkd_tray_add_keyboard(groups, s->keyboard_active);
+	mkd_assign(&s->tray_layout,
+	           mkd_tray_layout(groups, thickness, &s->tray_width));
 	return s->tray_layout;
 }
 
@@ -3471,23 +3432,19 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 	SPT target = space_target(window);
 	char target_key[48];
 	id list = dget(s->menu_surfaces, mkd_integer(pid)), selected = nil,
-	   comp, remote, titles, view, port, titles_arr;
-	Class rv_cls = mkd_remote_surface_view_class();
+	   comp, titles, view, port, titles_arr;
 	unsigned long i, n = mkd_count(list);
 	mkd_space_key(&target, target_key);
 	for (i = 0; i < n && !selected; i++)
 		if (mkd_eq_cstr(mkd_get(mkd_at(list, i), "target"),
-		                 target_key))
+		                target_key))
 			selected = mkd_at(list, i);
 	if (!selected)
 		selected = first_obj(list);
 	comp = host_composition_in(window);
-	remote = child_with_id(comp, (id)CFSTR("remote-menu"));
 	titles = host_fallback_in(window);
 	view = host_view_in(self, NULL, window);
 	if (!view || !MB(view, "contentFits") || !selected) {
-		if (remote)
-			MV(remote, "removeFromSuperview");
 		if (titles) {
 			if (!view || !MB(view, "contentFits"))
 				MV(titles, "removeFromSuperview");
@@ -3504,35 +3461,35 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 		titles = host_ensure_fallback_in(self, window);
 	else if (!MID(titles, "superview"))
 		MV1(comp, "addSubview:", id, titles);
-	if (!remote) {
-		remote = new_obj(rv_cls);
-		MV1(remote, "setIdentifier:", id, STR("remote-menu"));
-		MV1(comp, "addSubview:", id, remote);
-		CFRelease(remote);
-	}
-	MV1(remote, "setOwner:", pid_t, pid);
 	port = mkd_get(selected, "port");
-	MV1(remote, "setPort:", id,
-	    (mkd_kind(port, "NSString") ? port : nil));
-	MV1(remote, "setSourceWindow:", long,
-	    mkd_int(mkd_get(selected, "window")));
-	mkd_setframe(
-		remote,
-		CGRectMake(MD(view, "menuStart") -
-		                   mkd_double(mkd_get(selected, "inset")),
-		           0, mkd_double(mkd_get(selected, "width")),
-		           mkd_double(mkd_get(selected, "height"))));
+	if (!mkd_kind(port, "NSString"))
+		port = nil;
 	titles_arr = mkd_get(selected, "titles");
 	if (titles) {
+		MV1(titles, "setOwner:", pid_t, pid);
 		MSG5(void, titles,
 		     "showOwnerTitles:port:window:open:offset:", id,
 		     mkd_kind(titles_arr, "NSArray") ? titles_arr :
-		                                        MC("NSArray", "array"),
-		     id, MID(remote, "port"), long, ML(remote, "sourceWindow"),
-		     long, mkd_int(mkd_get(selected, "open")), CGFloat,
+		                                       MC("NSArray", "array"),
+		     id, port, long, 0, long,
+		     mkd_int(mkd_get(selected, "open")), CGFloat,
 		     MSG(CGFloat, titles, "contentLeft") -
 		             mkd_double(mkd_get(selected, "inset")));
-		MV1(titles, "setOwner:", pid_t, pid);
+		{
+			double end = 0.0;
+
+			if (!mkd_host_menu_end_get(&s->host_state, pid,
+			                           &end) ||
+			    end <= 0.0) {
+				double mend = MD(titles, "menuEnd");
+
+				if (mend > 0.0) {
+					MV1(view, "setMenuEnd:", CGFloat,
+					    mend);
+					MV(view, "layoutSubtreeIfNeeded");
+				}
+			}
+		}
 	}
 }
 static void
@@ -3664,8 +3621,7 @@ host_post_source_layouts(id self)
 			  is_tray = PREFIX(cid, "tray/");
 			  rport = MID(child, "port");
 			  plist = dget(layouts, rport);
-			  if (!(is_tray || mkd_eqs(cid, "remote-menu")) ||
-			      !mkd_length(rport) || !plist ||
+			  if (!is_tray || !mkd_length(rport) || !plist ||
 			      MB(child, "isHidden"))
 				  return;
 			  if (!scale) {
@@ -3813,9 +3769,8 @@ static id
 host_status_state(id self)
 {
 	char buf[PATH_MAX];
-	mkd_host_status_state_dir_for(
-		host_state(self)->menubar_only ? "menu-bar-host" : "panel",
-		buf, sizeof(buf));
+	(void)self;
+	mkd_host_status_state_dir_for("panel", buf, sizeof(buf));
 	return STR(buf);
 }
 
@@ -3839,9 +3794,11 @@ host_owner_exited(id self, pid_t pid)
 	host_stop_owner_watch(s, key);
 	mkd_window_moves_forget(s->moves, pid);
 	mkd_space_forget_pid(&s->space_state, pid);
+	if (host_apply_menu_end(self, -1.0, pid, nil, NO) &&
+	    pid == frontmost_pid())
+		host_dirty_measure(self);
 	snprintf(msg, sizeof(msg), "%d -1", pid);
 	mstr = STR(msg);
-	host_menu_changed(self, mstr);
 	ddel(s->status_rebinds, key);
 	mkd_status_host_forget(s->tray_transport, pid);
 	snprintf(path, sizeof(path), "%s/status.pids",
@@ -3918,49 +3875,6 @@ host_status_changed(id self, id object)
 	host_dirty_measure(self);
 }
 static void
-host_update_fallback(id self, pid_t pid)
-{
-	HS *s = host_state(self);
-	unsigned long token, i, n;
-	if (pid == s->fallback_pid)
-		return;
-	STOP_PTR(mkd_menu_query_stop, s->fallback_query);
-	mkd_assign(&s->fallback_items, nil);
-	s->fallback_pid = pid;
-	token = ++s->fallback_token;
-	for (i = 0, n = mkd_count(s->windows); i < n; i++) {
-		id fb = host_fallback_in(mkd_at(s->windows, i));
-		if (fb && !MB(fb, "showsOwner"))
-			MV(fb, "clear");
-	}
-	if (!pid || pid == getpid())
-		return;
-	host_main_async(s->weak_self, "updateFallback", ^(id owner) {
-	  HS *os = host_state(owner);
-	  MW *w2 = os->weak_self;
-	  if (os->fallback_token != token || host_has_menu_surfaces(os, pid))
-		  return;
-	  os->fallback_query = mkd_menu_query_start(
-		  pid, mkd_panel_host_ax_copy, ^(CFArrayRef items) {
-		    host_weak_try(w2, "fallback query", ^(id host) {
-		      HS *hs = host_state(host);
-		      unsigned long j, nw;
-		      if (hs->fallback_token != token ||
-			  host_has_menu_surfaces(hs, pid))
-			      return;
-		      mkd_assign(&hs->fallback_items, (id)items);
-		      for (j = 0, nw = mkd_count(hs->windows); j < nw; j++) {
-			      id win = mkd_at(hs->windows, j);
-			      SPT target = space_target(win);
-			      host_apply_fallback_win(host, hs, win, &target,
-					              pid, NO);
-		      }
-		      host_schedule_measure(host);
-		    });
-		  });
-	});
-}
-static void
 host_schedule_update(id self, int kind, BOOL changed, void (^block)(id))
 {
 	HS *s = host_state(self);
@@ -4033,16 +3947,6 @@ host_schedule_build_windows(id self)
 {
 	host_state(self)->windows_dirty = YES;
 	host_schedule_frame_refresh(self);
-}
-static void
-host_menu_changed(id self, id object)
-{
-	struct MkdMenuNotice notice;
-	if (!mkd_menu_notice(mkd_cstr(object), &notice))
-		return;
-	if (host_apply_menu_end(self, notice.end, notice.pid, nil, NO) &&
-	    notice.pid == frontmost_pid())
-		host_dirty_measure(self);
 }
 static void
 schedule_reveal_settle(id self)
@@ -4264,10 +4168,9 @@ host_tick_bottom_reveal(id self)
 			want = 1;
 		else if (want && !buttons &&
 		         (!in_x || pt.y > CGRectGetMinY(sf) +
-		                                   mkd_panel_bg_surface(
-							   s->configuration,
-							   target.screen, YES)
-		                                           .thickness +
+		                                   fmin(s->config.panel
+		                                                .thickness,
+		                                        sf.size.height) +
 		                                   16.0))
 			want = 0;
 	}
@@ -4623,7 +4526,6 @@ static struct early_tx_state {
 	int active, adopted, tx_sent;
 } early_tx;
 
-static void early_start_ev(void);
 static void
 early_send_transport(void)
 {
@@ -4827,16 +4729,6 @@ host_start_tray_pixels(id self)
 }
 
 static void
-host_stop_awaiting_dock(id self)
-{
-	HS *s = host_state(self);
-	if (!s->awaiting_dock)
-		return;
-	s->awaiting_dock = NO;
-	MV2(mkd_ws(), "removeObserver:forKeyPath:", id, self, id,
-	    STR("runningApplications"));
-}
-static void
 host_run_post_ready(id self)
 {
 	HS *hs = host_state(self);
@@ -4844,7 +4736,7 @@ host_run_post_ready(id self)
 		return;
 	hs->post_ready_done = YES;
 	mkd_cancel_source(&hs->post_ready_source);
-	if (hs->dock_ready && !hs->menubar_only) {
+	if (hs->dock_ready) {
 		host_watch_applets(self);
 		host_serve_dock(self);
 	}
@@ -4860,7 +4752,7 @@ host_schedule_post_ready(id self)
 	if (!s->running || s->post_ready_scheduled)
 		return;
 	if (s->owns_session_endpoint &&
-	    ((!s->menubar_only && !s->dock_ready) ||
+	    (!s->dock_ready ||
 	     mkd_status_startup_pending(&s->status_startup)))
 		return;
 	s->post_ready_scheduled = YES;
@@ -4919,7 +4811,7 @@ host_repair_dock(id self, SEL cmd, id app)
 {
 	HS *s = host_state(self);
 	(void)cmd;
-	if (s->menubar_only || !s->owns_session_endpoint || !s->running)
+	if (!s->owns_session_endpoint || !s->running)
 		return;
 	mkd_try_log("repairDock", ^{
 	  id target_app =
@@ -4938,15 +4830,8 @@ host_repair_dock(id self, SEL cmd, id app)
 			  STOP_PTR(mkd_weak_release, early_dock_host);
 		  }
 		  mkd_panel_ready_dock(0);
-		  if (!s->awaiting_dock) {
-			  fprintf(stderr, "Panel: Dock is absent; applets "
-				          "await Dock readiness\n");
-			  s->awaiting_dock = YES;
-			  MSG4(void, mkd_ws(),
-			       "addObserver:forKeyPath:options:context:", id,
-			       self, id, STR("runningApplications"),
-			       unsigned long, 0, void *, NULL);
-		  }
+		  fprintf(stderr, "Panel: Dock is absent; applets await Dock "
+			          "readiness\n");
 		  return;
 	  }
 	  pid = apppid(target_app);
@@ -4954,7 +4839,6 @@ host_repair_dock(id self, SEL cmd, id app)
 		       "com.apple.dock") ||
 	      MB(target_app, "isTerminated") || pid == s->dock_pid)
 		  return;
-	  host_stop_awaiting_dock(self);
 	  adopt = early_dock_session && early_dock_pid == pid;
 	  if (!adopt) {
 		  if (early_dock_session) {
@@ -4975,10 +4859,8 @@ host_repair_dock(id self, SEL cmd, id app)
 		      if (os->dock_watch != watch)
 			      return;
 		      host_stop_dock_session(os);
-		      if (os->badges) {
+		      if (os->badges)
 			      mkd_dock_badges_stop(os->badges);
-			      os->badge_restarts = 0;
-		      }
 		      mkd_overview_refresh(&os->overview, 0);
 		      host_repair_dock(owner, NULL, nil);
 		    });
@@ -5004,12 +4886,48 @@ host_repair_dock(id self, SEL cmd, id app)
 	});
 }
 static void
+host_probe_status(id self, id app, BOOL accessory)
+{
+	HS *s = host_state(self);
+	unsigned long generation = s->generation;
+	pid_t pid = apppid(app);
+	MW *w;
+
+	if (!s->running || !s->owns_session_endpoint ||
+	    !s->coordinates_status || pid <= 0 || pid == getpid() ||
+	    pid == s->dock_pid || MB(app, "isTerminated"))
+		return;
+	w = mkd_weak_retain(s->weak_self);
+	mkd_status_probe_launch(pid, accessory, ^(int found) {
+	  host_weak_try_rel(w, "appLaunched probe", ^(id host) {
+	    HS *hs = host_state(host);
+	    if (found && hs->generation == generation &&
+		host_can_attach_status(hs))
+		    host_attach_pid(host, pid);
+	  });
+	});
+}
+
+static void
 host_observe_kvo(id self, SEL cmd, id key, id object, id change, void *context)
 {
 	struct objc_super super = { self, objc_getClass("NSObject") };
 	if (object == mkd_ws() && mkd_eqs(key, "runningApplications"))
 		return (void)mkd_try_log("KVO runningApplications", ^{
-		  host_repair_dock(self, NULL, nil);
+		  id added = dget(change, NSKeyValueChangeNewKey);
+		  unsigned long i, n;
+
+		  if (!mkd_kind(added, "NSArray"))
+			  return;
+		  for (i = 0, n = mkd_count(added); i < n; i++) {
+			  id app = mkd_at(added, i);
+
+			  if (!host_state(self)->dock_pid)
+				  host_repair_dock(self, NULL, app);
+			  /* LSUIElement apps don't send DidLaunch. */
+			  if (ML(app, "activationPolicy") == POLICY_ACCESSORY)
+				  host_probe_status(self, app, YES);
+		  }
 		});
 	((void (*)(struct objc_super *, SEL, id, id, id,
 	           void *))objc_msgSendSuper)(&super, cmd, key, object, change,
@@ -5043,49 +4961,23 @@ badges_changed_cb(id badges, void *ctx)
 	});
 }
 static void
-host_start_badges(HS *s, const char *verb)
-{
-	id err = nil;
-	if (!mkd_dock_badges_start(s->badges, &err))
-		fprintf(stderr, "Panel: cannot %s mkd-dockd: %s\n", verb,
-		        mkd_cstr(MID(err, "localizedDescription")));
-}
-static void
-badges_died_cb(int served, void *ctx)
-{
-	host_weak_run(ctx, ^(id owner) {
-	  HS *os = host_state(owner);
-	  if (!os->running)
-		  return;
-	  if (served && os->dock_pid > 0)
-		  fprintf(stderr,
-			  "Panel: mkd-dockd died holding the Dock server; "
-			  "restarting Dock %d\n",
-			  os->dock_pid),
-			  kill(os->dock_pid, SIGTERM);
-	  if (os->badge_restarts < 3)
-		  os->badge_restarts++, host_start_badges(os, "restart");
-	});
-}
-static void
 host_serve_dock(id self)
 {
 	HS *s = host_state(self);
+	id err = nil;
 	if (!s->running)
 		return;
 	if (!s->badges) {
 		char svc[64];
-		id daemon = mkd_path_join(s->root, "build/mkd-dockd");
 		snprintf(svc, sizeof(svc), "org.makde.dockd.%u", getuid());
-		mkd_assign(&s->badges,
-		            mkd_dock_badges_create(mkd_cstr(daemon), svc));
+		mkd_assign(&s->badges, mkd_dock_badges_create(svc));
 		mkd_dock_badges_set_changed(s->badges, badges_changed_cb,
-		                             s->weak_self);
-		mkd_dock_badges_set_died(s->badges, badges_died_cb,
-		                          s->weak_self);
+		                            s->weak_self);
 	}
-	if (!mkd_dock_badges_running(s->badges))
-		host_start_badges(s, "start");
+	if (!mkd_dock_badges_running(s->badges) &&
+	    !mkd_dock_badges_start(s->badges, &err))
+		fprintf(stderr, "Panel: cannot start dock server: %s\n",
+		        mkd_cstr(MID(err, "localizedDescription")));
 }
 static void
 host_watch_applets(id self)
@@ -5230,30 +5122,11 @@ static void
 host_handle_app_launched(id self, id app)
 {
 	HS *s = host_state(self);
-	pid_t pid = apppid(app);
 	s->finder_pid_valid = NO;
 	mkd_overview_refresh(&s->overview, 0);
-	if (!s->menubar_only)
-		host_repair_dock(self, NULL, app);
-	if (pid > 0 && host_can_attach_status(s) &&
-	    !mkd_has(host_hosted_status_owners(self, YES),
-	              mkd_integer(pid))) {
-		unsigned long gen = s->generation;
-		__block int found = 0;
-		host_bg_work(
-			s, QOS_CLASS_UTILITY, "appLaunched probe",
-			"appLaunched probe main",
-			^{
-			  found = mkd_status_probe_pid(pid);
-			},
-			^(id host) {
-			  HS *hs = host_state(host);
-			  if (found && hs->generation == gen &&
-			      host_can_attach_status(hs))
-				  host_attach_pid(host, pid);
-			},
-			NULL);
-	}
+	host_repair_dock(self, NULL, app);
+	if (ML(app, "activationPolicy") != POLICY_ACCESSORY)
+		host_probe_status(self, app, NO);
 	host_schedule_frame_refresh(self);
 }
 static void host_on_note(id, int, id);
@@ -5364,7 +5237,6 @@ enum host_note_kind {
 	HOST_NOTE_STATUS = 1,
 	HOST_NOTE_TRAY_SURFACES = 2,
 	HOST_NOTE_MENU_SURFACES = 3,
-	HOST_NOTE_MENU = 4,
 	HOST_NOTE_APP_ACTIVATE = 5,
 	HOST_NOTE_APP_VISIBILITY = 6,
 	HOST_NOTE_ACTIVE_SPACE = 7,
@@ -5380,10 +5252,8 @@ enum host_port_msg {
 	HOST_MSG_STATUS = 1,
 	HOST_MSG_SNAPSHOT = 2,
 	HOST_MSG_REMOTE_CHANGED = 4,
-	HOST_MSG_MENU_CHANGED = 6,
 	HOST_MSG_MINIMIZE_TARGETS = 8,
-	HOST_MSG_POPUP_STATE = 9,
-	HOST_MSG_MENUBAR_CHECK = 10
+	HOST_MSG_POPUP_STATE = 9
 };
 
 enum host_sls_event {
@@ -5394,6 +5264,26 @@ enum host_sls_event {
 };
 
 static void
+host_handle_window_event(MW *w, uint32_t type)
+{
+	if (!w)
+		return;
+	host_weak_try(w, "windowEvents", ^(id owner) {
+	  HS *os = host_state(owner);
+	  if (!os->running)
+		  return;
+	  if (type == HOST_SLS_WIN_ORDERED) {
+		  os->front_dirty = YES;
+		  host_schedule_frame_refresh_cov(owner, NO);
+	  } else if (type == HOST_SLS_WIN_MOVED ||
+		     type == HOST_SLS_WIN_RESIZED ||
+		     type == HOST_SLS_WIN_OFFSCREEN) {
+		  os->coverage_notices++;
+		  host_window_moves(owner);
+	  }
+	});
+}
+static void
 host_restart_window_events(id self)
 {
 	HS *s = host_state(self);
@@ -5402,19 +5292,7 @@ host_restart_window_events(id self)
 	s->window_events =
 		mkd_window_events_start(^(uint32_t type, uint32_t win) {
 		  (void)win;
-		  host_weak_try(w, "windowEvents", ^(id owner) {
-		    HS *os = host_state(owner);
-		    if (!os->running)
-			    return;
-		    if (type == HOST_SLS_WIN_ORDERED)
-			    host_schedule_frame_refresh_cov(owner, NO);
-		    else if (type == HOST_SLS_WIN_MOVED ||
-			     type == HOST_SLS_WIN_RESIZED ||
-			     type == HOST_SLS_WIN_OFFSCREEN) {
-			    os->coverage_notices++;
-			    host_window_moves(owner);
-		    }
-		  });
+		  host_handle_window_event(w, type);
 		});
 }
 
@@ -5444,10 +5322,6 @@ host_on_note(id o, int kind, id n)
 		                    STR(kind == HOST_NOTE_TRAY_SURFACES ?
 		                                "tray" :
 		                                "menu"));
-		break;
-	case HOST_NOTE_MENU:
-		if (mkd_kind(obj, "NSString"))
-			host_menu_changed(o, obj);
 		break;
 	case HOST_NOTE_APP_ACTIVATE:
 	case HOST_NOTE_APP_VISIBILITY:
@@ -5509,7 +5383,6 @@ host_start(id self, SEL cmd)
 		  HOST_NOTE_TRAY_SURFACES, YES },
 		{ 1, STR("org.makde.panel.menu-surfaces"),
 		  HOST_NOTE_MENU_SURFACES, NO },
-		{ 1, STR("org.makde.panel.menu"), HOST_NOTE_MENU, NO },
 		{ 1, mkd_remote_channel("org.makde.panel.popup-state"),
 		  HOST_NOTE_POPUP_STATE, NO },
 		{ 2, NSWorkspaceDidActivateApplicationNotification,
@@ -5571,10 +5444,14 @@ host_start(id self, SEL cmd)
 	milestone("tray pixels");
 	s->running = YES;
 	milestone("applets");
-	if (s->menubar_only)
-		host_watch_applets(self);
-	else
-		host_repair_dock(self, NULL, nil);
+	if (s->owns_session_endpoint) {
+		MSG4(void, mkd_ws(),
+		     "addObserver:forKeyPath:options:context:", id, self, id,
+		     STR("runningApplications"), unsigned long, KVO_NEW,
+		     void *, NULL);
+		s->watching_apps = YES;
+	}
+	host_repair_dock(self, NULL, nil);
 	milestone("Dock session");
 	if (early_status_notice) {
 		s->status_registrations = early_status_notice;
@@ -5668,7 +5545,6 @@ host_start(id self, SEL cmd)
 	host_schedule_post_ready(self);
 	if (s->coordinates_status)
 		mkd_dnc_post(STR("org.makde.panel.status-request"), nil, nil);
-	mkd_dnc_post(STR("org.makde.panel.menu-request"), nil, nil);
 }
 static void
 host_stop(id self, SEL cmd)
@@ -5681,8 +5557,7 @@ host_stop(id self, SEL cmd)
 	size_t i;
 	(void)cmd, host_clear_links(s);
 	mkd_panel_popup_teardown(&host_state(self)->popup);
-	if (s->owns_session_endpoint && !s->menubar_only &&
-	    !s->watching_applets)
+	if (s->owns_session_endpoint && !s->watching_applets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; "
 		                "applets were not started\n");
 	s->running = s->windows_dirty = s->front_dirty = NO;
@@ -5694,14 +5569,11 @@ host_stop(id self, SEL cmd)
 			NO;
 	mkd_status_startup_finish(&s->status_startup);
 	host_cancel_status_startup_watch(self);
-	mkd_assign(&s->fallback_items, nil);
-	if (!s->menubar_only)
-		host_stop_badges(s);
+	host_stop_badges(s);
 	s->keyboard_active = NO;
 	s->tray_pixel_port = MACH_PORT_NULL;
 	host_stop_handles(self, YES);
 	s->docked = NO;
-	mkd_panel_bg_set_docked(NO);
 	reset_floating_motion(s);
 	mkd_update_cancel(&s->updates);
 	s->generation++;
@@ -5726,8 +5598,8 @@ mkd_panel_host_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "dealloc", (IMP)host_dealloc, "v@:" },
-		{ "initWithRoot:configuration:menubarOnly:",
-		  (IMP)host_init_root_cfg_menubar, "@@:@@B" },
+		{ "initWithRoot:configuration:", (IMP)host_init_root_cfg,
+		  "@@:@@" },
 		{ "adoptDesktop:", (IMP)host_adopt_desktop, "v@:@" },
 		{ "layoutPanels", (IMP)host_layout_panels, "v@:" },
 		{ "measure", (IMP)host_measure, "v@:" },
@@ -5794,21 +5666,14 @@ mkd_panel_host_field(id host, const char *name)
 	return NULL;
 }
 static id
-panel_configuration(id root, BOOL menubar_only)
+panel_configuration(id root)
 {
 	const char *env = getenv("MKD_MENU_CONFIG"), *err;
 	char msg[PATH_MAX + 64];
-	id parsed =
-		(menubar_only && (!env || !*env)) ?
-			mkd_surface_read(
-				mkd_path_join(root, "config/menubar.json"),
-				0) :
-			mkd_surface_configuration(root, 0);
+	id parsed = mkd_surface_configuration(root, 0);
 	if (!mkd_kind(parsed, "NSDictionary")) {
 		snprintf(msg, sizeof(msg), "%s is missing or invalid",
-		         env && *env  ? env :
-		         menubar_only ? "config/menubar.json" :
-		                        "config/panel.json");
+		         env && *env ? env : "config/panel.json");
 		host_need(0, msg);
 	}
 	err = mkd_surface_validate(parsed);
@@ -5966,17 +5831,14 @@ host_status_reply(CFMessagePortRef local, SInt32 message, CFDataRef request,
 						host_run_post_ready(o);
 					      });
 		      }
-	      } else if (message == HOST_MSG_MINIMIZE_TARGETS &&
-		         !host_state(host)->menubar_only) {
+	      } else if (message == HOST_MSG_MINIMIZE_TARGETS) {
 		      size_t nbf = 0;
 		      const CGRect *bf = mkd_panel_bg_base_frames(
 			      host_state(host)->background, &nbf);
 		      raw = mkd_minimize_targets_query(
 			      host, host_state(host)->windows, bf, nbf,
 			      host_state(host)->current_panels, request);
-	      } else if (message == HOST_MSG_MENU_CHANGED && arg)
-		      host_menu_changed(host, arg);
-	      else if (message == HOST_MSG_POPUP_STATE && arg)
+	      } else if (message == HOST_MSG_POPUP_STATE && arg)
 		      mkd_panel_popup_handle_state(&host_state(host)->popup,
 			                           arg, 0);
 	      else if (message == HOST_MSG_REMOTE_CHANGED && arg) {
@@ -6158,21 +6020,7 @@ early_start_ev(void)
 	  early_window_events = mkd_window_events_start(^(uint32_t type,
 		                                          uint32_t win) {
 	    (void)win;
-	    if (!early_host_weak)
-		    return;
-	    host_weak_try(early_host_weak, "windowEvents", ^(id owner) {
-	      HS *os = host_state(owner);
-	      if (!os->running)
-		      return;
-	      if (type == HOST_SLS_WIN_ORDERED)
-		      host_schedule_frame_refresh_cov(owner, NO);
-	      else if (type == HOST_SLS_WIN_MOVED ||
-		       type == HOST_SLS_WIN_RESIZED ||
-		       type == HOST_SLS_WIN_OFFSCREEN) {
-		      os->coverage_notices++;
-		      host_window_moves(owner);
-	      }
-	    });
+	    host_handle_window_event(early_host_weak, type);
 	  });
 	});
 	if (early_mask_dir[0]) {
@@ -6186,8 +6034,8 @@ early_start_ev(void)
 			});
 	}
 }
-static int
-run_host(id root, double duration, int thickness, BOOL menubar_only)
+int
+runIntegratedPanel(id root, double duration, int thickness)
 {
 	id app, configuration, host;
 	struct mkd_panel_config config;
@@ -6207,7 +6055,7 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 		dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
 	host_started = mkd_uptime();
 	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-	configuration = panel_configuration(root, menubar_only);
+	configuration = panel_configuration(root);
 	if (thickness) {
 		id ov = MID(configuration, "mutableCopy");
 		mkd_put(ov, "thickness", mkd_integer(thickness));
@@ -6235,7 +6083,7 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 			check_port, dispatch_get_global_queue(
 					    QOS_CLASS_USER_INTERACTIVE, 0));
 	early_tx_start();
-	if (!menubar_only) {
+	{
 		pid_t dpid = mkd_user_process_named("Dock");
 		char tb[PATH_MAX], sd[PATH_MAX];
 		if (dpid > 0 &&
@@ -6382,9 +6230,9 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 		pre_grp = NULL;
 	}
 	host_need(mkd_count(mkd_screens()) > 0, "No display available");
-	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
-	            "initWithRoot:configuration:menubarOnly:", id, root, id,
-	            configuration, BOOL, menubar_only);
+	host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:", id, root, id,
+	            configuration);
 	early_host_ref = host;
 	early_host_weak = host_state(host)->weak_self;
 	host_state(host)->owns_session_endpoint = YES;
@@ -6467,9 +6315,8 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 		mkd_panel_assets_release(pre_sh);
 	milestone("started");
 	fprintf(stderr,
-	        "%s, build %s %s, %d pt body, %s desktop / attached "
-	        "fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",
-	        menubar_only ? "KDE menu bar" : "KDE integrated panel",
+	        "KDE integrated panel, build %s %s, %d pt body, %s desktop / "
+	        "attached fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",
 	        __DATE__, __TIME__, config.thickness,
 	        config.floating ? "floating" : "attached");
 	runUntilStopped(duration);
@@ -6491,16 +6338,4 @@ run_host(id root, double duration, int thickness, BOOL menubar_only)
 	}
 	CFRelease(host);
 	return 0;
-}
-
-int
-runIntegratedPanel(id root, double duration, int thickness)
-{
-	return run_host(root, duration, thickness, NO);
-}
-
-int
-runMenuBarPanel(id root, double duration, int thickness)
-{
-	return run_host(root, duration, thickness, YES);
 }

@@ -25,9 +25,6 @@ extern id NSApp;
 static struct mkd_popup_session *active_stack[8];
 static size_t active_depth;
 static int ne_installed;
-static void (*default_repost)(CGPoint, unsigned long, unsigned long, double,
-                              void *);
-static void *default_repost_ctx;
 
 static void
 reset_int(int **p)
@@ -344,9 +341,6 @@ loop_end(struct guard *g)
 			MV2(NSApp, "postEvent:atStart:", id, rev, BOOL, YES);
 		else if (s->ops && s->ops->repost)
 			s->ops->repost(rpt, rbtn, rmods, rts, s->ctx);
-		else if (default_repost)
-			default_repost(rpt, rbtn, rmods, rts,
-			               default_repost_ctx);
 	}
 	mkd_rel(rev);
 }
@@ -362,12 +356,14 @@ iter_end(struct guard *g)
 	mkd_assign(&s->auto_menu, 0);
 	if (!g->ok)
 		s->has_pend = 0;
-	if (!s->has_pend) {
+	if (!s->has_pend)
 		s->active = 0;
-		mkd_popup_hold_end(1);
-	}
+	/* A replay may take ownership of the hold until another process
+	 * finishes presenting its popup. Release anything it did not take. */
 	if (g->flag && s->ops && s->ops->on_state)
 		s->ops->on_state(0, s->cur.bytes, s->ctx);
+	if (!s->active)
+		mkd_popup_hold_end(1);
 }
 void
 mkd_popup_session_init(struct mkd_popup_session *s,
@@ -488,17 +484,4 @@ mkd_popup_session_ready(const struct mkd_popup_session *s)
 	         active_depth > 0) &&
 	       session_remove_ne() && mkd_popup_hold_remove() &&
 	       mkd_popup_anchor_clear();
-}
-void
-mkd_popup_session_set_repost(void (*fn)(CGPoint, unsigned long, unsigned long,
-                                         double, void *),
-                              void *ctx)
-{
-	default_repost = fn;
-	default_repost_ctx = ctx;
-}
-const struct MkdNativeEventCalls *
-mkd_popup_session_events(void)
-{
-	return &session_ne_calls;
 }

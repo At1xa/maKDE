@@ -342,132 +342,132 @@ mod_reset(id w)
 	mkd_setassoc(w, (&mkd_st.pmkey), nil),
 		mkd_setassoc(w, (&mkd_st.popkey), nil);
 }
-static void
-mod_sw_close_win(id w, int do_ord, int compact)
-{
-	id me;
-	IMP nx;
-	if (!w)
-		return;
-	me = mkd_st.mods ? MSG1(id, mkd_st.mods, "objectForKey:", id, w) : nil,
-	mod_pop_close(w, compact);
-	if (do_ord && MB(w, "isVisible"))
-		mkd_st.modhk[MH_ORD].hooked &&
-				(nx = mkd_addhook_next(
-					 (&mkd_st.modhk[MH_ORD]),
-					 sel_registerName(
-						 "orderWindow:relativeTo:"))) ?
-			((void (*)(id, SEL, long, long))nx)(
-				w, sel_registerName("orderWindow:relativeTo:"),
-				0, 0) :
-			MV1(w, "orderOut:", id, nil);
-	if (mkd_st.mods)
-		mkd_del(mkd_st.mods, w);
-	expopen(me, NO), mod_reset(w);
-	if (do_ord && compact && mkd_st.inst)
-		mkd_status_compact_memory(1);
-}
+enum {
+	MOD_OPEN,
+	MOD_HIDE,
+	MOD_CLOSE
+};
+
+/* Detach before replaying the native dismissal. Both close and orderOut:
+ * can synchronously post notifications or re-enter the order hook. */
 void
-mod_sw_flush(id skip_win)
+tray_switch_finish(id replacement)
 {
-	id hw = mkd_weak_load(mkd_st.mod_sw_wk);
-	id sw = skip_win ? (id)CFRetain(skip_win) :
-	                   mkd_weak_load(mkd_st.mod_sw_skip_wk);
-	dispatch_source_t t = mkd_st.mod_sw_tmr;
-	mkd_st.mod_hold = 0;
-	if (t)
-		mkd_st.mod_sw_tmr = NULL, dispatch_source_cancel(t),
-		dispatch_release(t);
-	mkd_weak_release(mkd_st.mod_sw_wk), mkd_st.mod_sw_wk = NULL;
-	mkd_weak_release(mkd_st.mod_sw_skip_wk), mkd_st.mod_sw_skip_wk = NULL;
-	if (hw) {
-		if (hw != sw)
-			mod_sw_close_win(hw, 1, sw == nil);
-		CFRelease(hw);
+	id old = mkd_st.mod_held;
+	id menus = mkd_st.held_menus;
+	uint64_t previous = mkd_st.held_item;
+	dispatch_source_t timer = mkd_st.mod_sw_tmr;
+	int action = mkd_st.mod_closing;
+
+	mkd_st.held_menus = nil;
+	mkd_st.held_item = 0;
+	mkd_st.mod_held = nil;
+	mkd_st.mod_sw_tmr = NULL;
+	mkd_st.mod_closing = MOD_OPEN;
+	if (timer) {
+		dispatch_source_cancel(timer);
+		dispatch_release(timer);
 	}
-	mkd_rel(sw);
-}
-static void
-mod_sw_flush_after_commit(id skip_win)
-{
-	id hw = mkd_weak_load(mkd_st.mod_sw_wk);
-	if (!hw || hw == skip_win || !mkd_st.mod_sw_tmr) {
-		mkd_rel(hw);
-		mod_sw_flush(skip_win);
+	if (menus) {
+		mkd_popup_hold_release(menus);
+		if (!replacement && previous)
+			emit_popup_state(previous, 0);
+	}
+	if (!old)
 		return;
+	if (old != replacement) {
+		if (replacement || action != MOD_OPEN)
+			mod_pop_close(old, replacement == nil);
+		if (action == MOD_CLOSE)
+			MV(old, "close");
+		else if (action == MOD_HIDE || replacement)
+			MV1(old, "orderOut:", id, nil);
 	}
-	mkd_rel(hw);
-	mkd_st.mod_hold = 0;
-	mkd_weak_release(mkd_st.mod_sw_skip_wk);
-	mkd_st.mod_sw_skip_wk = skip_win ? mkd_weak_new(skip_win) : NULL;
-	/* Wait one vsync so CARenderServer presents the newly flushed popup
-	 * before SLSOrderWindow(0) removes the previous popup window. */
-	dispatch_source_set_timer(
-		mkd_st.mod_sw_tmr,
-		dispatch_time(DISPATCH_TIME_NOW, 16LL * NSEC_PER_MSEC),
-		DISPATCH_TIME_FOREVER, 2LL * NSEC_PER_MSEC);
+	CFRelease(old);
 }
+
 void
-close_mods(void)
+close_mods(id replacement)
 {
-	id ks = mkd_st.mods ? mkd_map_keys(mkd_st.mods) : nil, w;
+	id ks, w;
 	unsigned long i, n;
-	mod_sw_flush(nil);
+
+	tray_switch_finish(replacement);
+	ks = mkd_st.mods ? mkd_map_keys(mkd_st.mods) : nil;
 	for (i = 0, n = mkd_count(ks); i < n; i++)
-		if (MB((w = mkd_at(ks, i)), "isVisible"))
+		if (MB((w = mkd_at(ks, i)), "isVisible")) {
+			mod_pop_close(w, 1);
 			MV1(w, "orderOut:", id, nil);
+		}
 }
+
 int
 mod_sw_arm(id e)
 {
-	id ks, w, me, hw;
+	id ks, w, owner;
 	unsigned long i, n;
-	int vis_other = 0;
-	dispatch_source_t t;
-	if (!mkd_st.inst || !mkd_st.mods || !e)
+
+	if (!mkd_st.inst || !mkd_st.mods || !e || !mkd_count(mkd_st.mods))
 		return 0;
-	hw = mkd_weak_load(mkd_st.mod_sw_wk);
-	if (hw && MSG1(id, mkd_st.mods, "objectForKey:", id, hw) == e)
-		return CFRelease(hw), mod_sw_flush(nil), 0;
-	mkd_rel(hw);
-	for (ks = mkd_map_keys(mkd_st.mods), i = 0, n = mkd_count(ks);
-	     i < n && !vis_other; i++)
-		w = mkd_at(ks, i),
-		me = MSG1(id, mkd_st.mods, "objectForKey:", id, w),
-		vis_other = MB(w, "isVisible") && !mkd_assoc(w, (&mkd_st.phkey)) &&
-		            me && me != e;
-	if (!vis_other)
+	if (mkd_st.mod_held) {
+		owner = MSG1(id, mkd_st.mods, "objectForKey:", id,
+		             mkd_st.mod_held);
+		if (owner != e)
+			return 1;
+		tray_switch_finish(mkd_st.mod_held);
 		return 0;
-	mkd_st.mod_hold = 1;
-	if (!mkd_st.mod_sw_tmr &&
-	    (t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-	                                dispatch_get_main_queue()))) {
-		dispatch_group_enter(mkd_calls());
-		dispatch_source_set_cancel_handler(t, ^{
-		  dispatch_group_leave(mkd_calls());
-		});
-		dispatch_source_set_event_handler(t, ^{
-		  mod_sw_flush(nil);
-		});
-		mkd_st.mod_sw_tmr = t, dispatch_resume(t);
 	}
-	if (mkd_st.mod_sw_tmr)
-		dispatch_source_set_timer(mkd_st.mod_sw_tmr,
-		                          dispatch_time(DISPATCH_TIME_NOW,
-		                                        150LL * NSEC_PER_MSEC),
-		                          DISPATCH_TIME_FOREVER,
-		                          15LL * NSEC_PER_MSEC);
+	ks = mkd_map_keys(mkd_st.mods);
+	for (i = 0, n = mkd_count(ks); i < n; i++) {
+		w = mkd_at(ks, i);
+		owner = MSG1(id, mkd_st.mods, "objectForKey:", id, w);
+		if (owner && owner != e && MB(w, "isVisible") &&
+		    !mkd_assoc(w, &mkd_st.phkey))
+			break;
+	}
+	if (i == n || !tray_switch_timer())
+		return 0;
+	mkd_assign(&mkd_st.mod_held, w);
 	return 1;
 }
+
+/* Only a failed switch needs a timeout. A visible replacement or an
+ * explicit dismissal releases the pending windows immediately. */
+int
+tray_switch_timer(void)
+{
+	dispatch_source_t timer;
+
+	if (mkd_st.mod_sw_tmr)
+		return 1;
+	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+	                               dispatch_get_main_queue());
+	if (!timer)
+		return 0;
+	mkd_st.mod_sw_tmr = timer;
+	dispatch_group_enter(mkd_calls());
+	dispatch_source_set_cancel_handler(timer, ^{
+	  dispatch_group_leave(mkd_calls());
+	});
+	dispatch_source_set_event_handler(timer, ^{
+	  if (mkd_st.mod_sw_tmr == timer)
+		  tray_switch_finish(nil);
+	});
+	dispatch_source_set_timer(
+		timer, dispatch_time(DISPATCH_TIME_NOW, 150LL * NSEC_PER_MSEC),
+		DISPATCH_TIME_FOREVER, 15LL * NSEC_PER_MSEC);
+	dispatch_resume(timer);
+	return 1;
+}
+
 static void
 mod_finish_hold(id s)
 {
 	mod_clear_hold(s);
 	mod_sync_event_shape(s, 0);
-	MV(s, "displayIfNeeded");
-	mkd_tx_commit(), MV(CLS("CATransaction"), "flush");
-	if (mkd_st.mod_hold)
-		mod_sw_flush_after_commit(s);
+	mkd_tx_commit();
+	if (MB(s, "isVisible"))
+		mod_shown(s);
 }
 static void
 mod_arm_hold_tmr(id w)
@@ -788,17 +788,50 @@ mod_shown(id w)
 		e = pending;
 		mkd_set(mkd_st.mods, w, e);
 	}
-	if (!e)
+	if (!e || mkd_assoc(w, &mkd_st.phkey))
 		return;
-	if (!mkd_assoc(w, (&mkd_st.phkey))) {
-		mod_repin(w);
-		mod_sync_event_shape(w, 0);
-	}
+	mod_repin(w);
+	mod_sync_event_shape(w, 0);
 	expopen(e, YES);
 	if (!mkd_assoc(w, (&mkd_st.popkey))) {
 		mkd_setassoc(w, (&mkd_st.popkey), mkd_u64(IDV(e)));
+		mkd_popup_display(w);
+		tray_switch_finish(w);
+		close_pops(nil);
 		emit_popup_state(IDV(e), 1);
 	}
+}
+static void
+mod_defer_press(id window)
+{
+	id owner;
+	CGPoint point;
+
+	/* The native outside-press monitor can run before the panel forwards
+	 * the press. Other processes' slots are only known to the panel. */
+	if (mkd_st.mod_held || !mkd_st.inst ||
+	    !mkd_assoc(window, &mkd_st.popkey) ||
+	    !(MSG(unsigned long, CLS("NSEvent"), "pressedMouseButtons") & 3UL))
+		return;
+	owner = MSG1(id, mkd_st.mods, "objectForKey:", id, window);
+	point = MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
+	if (owner && !CGRectContainsPoint(DT(owner)->pslot, point) &&
+	    inband(point) && tray_switch_timer())
+		mkd_assign(&mkd_st.mod_held, window);
+}
+
+static void
+modclose(id s, SEL c)
+{
+	IMP next;
+
+	mod_defer_press(s);
+	if (s == mkd_st.mod_held) {
+		mkd_st.mod_closing = MOD_CLOSE;
+		return;
+	}
+	next = mkd_addhook_next(&mkd_st.modhk[MH_CLOSE], c);
+	((void (*)(id, SEL))next)(s, c);
 }
 static void
 modord(id s, SEL c, long place, long other)
@@ -808,20 +841,14 @@ modord(id s, SEL c, long place, long other)
 	CGRect f;
 	CGPoint cur, np;
 	double a;
-	id me, pr, hw;
+	id me, pr;
 	if (!mkd_st.inst || !mkd_st.mods)
 		return ((void (*)(id, SEL, long, long))nx)(s, c, place, other);
 	if (place == 0) {
-		if (mkd_st.mod_hold && MB(s, "isVisible") &&
-		    !mkd_assoc(s, (&mkd_st.phkey))) {
-			hw = mkd_weak_load(mkd_st.mod_sw_wk);
-			if (hw != s) {
-				if (hw)
-					mod_sw_close_win(hw, 1, 0);
-				mkd_weak_release(mkd_st.mod_sw_wk);
-				mkd_st.mod_sw_wk = mkd_weak_new(s);
-			}
-			mkd_rel(hw);
+		mod_defer_press(s);
+		if (s == mkd_st.mod_held) {
+			if (mkd_st.mod_closing != MOD_CLOSE)
+				mkd_st.mod_closing = MOD_HIDE;
 			return;
 		}
 		me = MSG1(id, mkd_st.mods, "objectForKey:", id, s);
@@ -832,13 +859,17 @@ modord(id s, SEL c, long place, long other)
 		return mkd_status_compact_memory(1);
 	}
 	mkd_status_compact_cancel();
-	hw = mkd_weak_load(mkd_st.mod_sw_wk);
-	reused = hw && hw == s;
-	mkd_rel(hw);
-	if (reused ||
-	    ((me = MSG1(id, mkd_st.mods, "objectForKey:", id, s)) && (pr = pget()) &&
-	     pr != me && DT(pr)->scene && DT(pr)->svis))
-		reused = 1, mod_sw_flush(s), mod_sw_close_win(s, 0, 0);
+	me = MSG1(id, mkd_st.mods, "objectForKey:", id, s);
+	pr = pget();
+	reused = s == mkd_st.mod_held ||
+	         (me && pr && pr != me && DT(pr)->scene && DT(pr)->svis);
+	if (reused) {
+		if (s == mkd_st.mod_held)
+			tray_switch_finish(s);
+		mkd_del(mkd_st.mods, s);
+		expopen(me, NO);
+		mod_reset(s);
+	}
 	fr = !MSG1(id, mkd_st.mods, "objectForKey:", id, s);
 	if ((!fr || pget()) && (reused || !MB(s, "isVisible"))) {
 		mkd_st.mod_in++, mod_sync_top_pad(s, 0), MV(s, "layoutIfNeeded"),
@@ -860,69 +891,9 @@ modord(id s, SEL c, long place, long other)
 			MV1(s, "setAlphaValue:", double, 0.0),
 			mod_arm_hold_tmr(s), mod_sched_retry(s);
 	}
-	if (mkd_st.mod_hold && !mkd_assoc(s, (&mkd_st.phkey))) {
-		mkd_tx_begin();
-		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-		MV(s, "displayIfNeeded");
-		mkd_tx_commit(), MV(CLS("CATransaction"), "flush");
-		mod_sw_flush_after_commit(s);
-	} else {
-		((void (*)(id, SEL, long, long))nx)(s, c, place, other);
-	}
+	((void (*)(id, SEL, long, long))nx)(s, c, place, other);
 	if (MB(s, "isVisible"))
 		mod_shown(s);
-}
-void
-remmon(id s, SEL c, id tok)
-{
-	size_t i;
-	id cur;
-	((void (*)(id, SEL, id))mkd_st.evh[EV_REM].original)(s, c, tok);
-	for (i = 0; i < mkd_st.nmons;) {
-		cur = mkd_weak_load(mkd_st.mons[i].wtok);
-		if (!cur || cur == tok)
-			mkd_rel(cur), mkd_weak_release(mkd_st.mons[i].wtok),
-				mkd_rel((id)mkd_st.mons[i].orig),
-				mkd_st.mons[i] = mkd_st.mons[--mkd_st.nmons];
-		else
-			mkd_rel(cur), i++;
-	}
-}
-id
-addmon(id s, SEL c, unsigned long long msk, id h)
-{
-	void (^orig)(id), (^wr)(id) = NULL;
-	id tok;
-	struct mkd_weak *wk;
-	if (mkd_st.ag_on && (msk == 0x2ULL || msk == 0x0200000aULL))
-		return nil;
-	if (mkd_st.ag_on || !(msk & M_CLK))
-		return ((id (*)(id, SEL, unsigned long long, id))mkd_st.evh[EV_ADD]
-		                .original)(s, c, msk, h);
-	orig = h ? (void (^)(id))MID(h, "copy") : NULL;
-	if (orig)
-		wr = ^(id ev) {
-		  unsigned long t = MSG(unsigned long, ev, "type"), i, n;
-		  CGPoint pt;
-		  if (mkd_st.inst && (MASK(t) & M_CLK)) {
-			  pt = evpt(ev);
-			  for (i = 0, n = mkd_count(mkd_st.ents); i < n; i++)
-				  if (DT(mkd_at(mkd_st.ents, i))->svis &&
-				      CGRectContainsPoint(
-					      DT(mkd_at(mkd_st.ents, i))->pslot, pt))
-					  return;
-		  }
-		  orig(ev);
-		};
-	tok = ((id (*)(id, SEL, unsigned long long, id))mkd_st.evh[EV_ADD].original)(
-		s, c, msk, (id)wr);
-	if (orig && tok &&
-	    vec_grow((void **)&mkd_st.mons, &mkd_st.cmons, mkd_st.nmons, sizeof(*mkd_st.mons)) &&
-	    (wk = mkd_weak_new(tok)))
-		mkd_st.mons[mkd_st.nmons++] = (struct mon_rec){ wk, orig, msk };
-	else if (orig)
-		mkd_rel((id)orig);
-	return tok;
 }
 void
 tim_recreate(id s, SEL c, id cb)
@@ -956,6 +927,7 @@ static const struct addhook_desc mod_desc[MH_CNT] = {
 	  (IMP)modanm },
 	{ "setFrameOrigin:", "v32@0:8{CGPoint=dd}16", (IMP)modorg },
 	{ "canBecomeKeyWindow", "B16@0:8", (IMP)modkey },
+	{ "close", "v16@0:8", (IMP)modclose },
 },
                                  bd_desc[BH_CNT] = {
 	{ "setBounds:", "v48@0:8" DRECT "16", (IMP)bd_setbounds },
@@ -967,7 +939,6 @@ mod_unhook_all(int fin)
 {
 	id ks, rv = nil, l, w;
 	unsigned long j, n;
-	mod_sw_flush(nil);
 	mod_cancel_hold_tmr(nil);
 	for (ks = mkd_map_keys(mkd_st.mods), j = 0, n = mkd_count(ks); j < n; j++) {
 		w = mkd_at(ks, j);

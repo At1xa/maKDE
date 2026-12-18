@@ -566,14 +566,6 @@ be(void)
 	       mkd_mach_service_alive(PF(n, "org.makde.windowbuttons.%u",
 	                                 (unsigned)getuid()));
 }
-static int
-mbw(void)
-{
-	char n[64];
-	return LIVE() &&
-	       mkd_mach_service_alive(
-		       PF(n, "org.makde.menubar-bar.%u", (unsigned)getuid()));
-}
 static pid_t
 stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 {
@@ -589,9 +581,6 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 		  r = h && mkd_mach_service_alive("org.makde.panel.host") ?
 		              mkd_panel_stop_matching("panel-items", 0,
 		                                      30000) :
-		      S(n, "menus") && mbw() ?
-		              mkd_panel_stop_matching("menubar-bar", "watch",
-		                                      0) :
 		      S(n, WB) && be() ?
 		              mkd_panel_stop_matching(WB, "watch", 0) :
 		              0);
@@ -858,49 +847,6 @@ poll_native_menubar(int want, int wms, int sms)
 	CFRelease(src);
 	return ok;
 }
-static int
-bm(const char *cfg, const char *c, const char *sd, const char *gm)
-{
-	const char *ex = getenv("MKD_PANEL_EXCLUDE");
-	struct vec a = { 0 };
-	int r;
-	vpush(&a, "env");
-	VF("MKD_MENU_CONFIG=%s", cfg);
-	VF("MKD_MENU_EXCLUDE=%s", ex ? ex : "");
-	vpush(&a, "MKD_MENU_INITIALIZED=1");
-	vpushf((&a), "%s/build/%s", root, "menubar-bar");
-	VP(&a, root, c);
-	return !sd ? vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT) :
-	             (r = wait_status(stx(sd, gm, "menus", (int)a.n, a.v, -1)),
-	              vfree(&a), r);
-}
-static int
-bm_apply_watch(const char *cfg, const char *sd, const char *gm)
-{
-	const char *ex = getenv("MKD_PANEL_EXCLUDE");
-	char ap[PATH_MAX], *out;
-	struct vec a = { 0 };
-	int r;
-	PF(ap, "%s/menus.apply.%d", sd, (int)getpid());
-	unlink(ap);
-	vpush(&a, "env");
-	VF("MKD_MENU_CONFIG=%s", cfg);
-	VF("MKD_MENU_EXCLUDE=%s", ex ? ex : "");
-	vpush(&a, "MKD_MENU_INITIALIZED=1");
-	vpush(&a, "MKD_MENU_APPLY=1");
-	VF("MKD_MENU_APPLY_OUT=%s", ap);
-	vpushf((&a), "%s/build/%s", root, "menubar-bar");
-	VP(&a, root, "watch");
-	r = wait_status(stx(sd, gm, "menus", (int)a.n, a.v, -1));
-	vfree(&a);
-	if ((out = read_text(ap))) {
-		fputs(out, stdout);
-		fflush(stdout);
-		free(out);
-	}
-	unlink(ap);
-	return r;
-}
 #define notify_tiling()                                                       \
         W(LIVE(),                                                             \
           CFNotificationCenterPostNotification(                               \
@@ -1112,12 +1058,11 @@ bo(const char *c)
 {
 	static const char *const woff[2] = { "kawase-off", "outputs-restore" };
 	const char *d = panel_state;
-	char p[PATH_MAX], q[PATH_MAX];
-	int r = 0, ms, hs, po, pd, p1, p2, sv[2], mp_ok = 1;
+	char p[PATH_MAX];
+	int r = 0, hs, po, pd, p2, sv[2], mp_ok = 1;
 	mkdir_p(d);
 	D(mkd_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	  "write %s:", PF(p, "%s/restore.pending", d));
-	ms = st0(d, "menus");
 	hs = st0(d, "host");
 	menubar_autohide(-1);
 	W(!(po = fork_checked()),
@@ -1126,10 +1071,6 @@ bo(const char *c)
 	  (rfd("/dev/null", O_WRONLY, 1, sv),
 	   r = dc(DB, 0, "frames-restore", 0) != 0,
 	   W(dc(DB, 0, "fade-off", 0), r = 1), rfd(0, 0, 0, sv), _exit(r)));
-	W(wait_status(ms), r = 1);
-	W(!(p1 = fork_checked()),
-	  (r = bm(c, "off", 0, 0) != 0,
-	   W(r, E(ER "native app menu restoration failed\n")), _exit(r)));
 	if (LIVE() && bs(d, "restore-agent", c, 0))
 		r = 1;
 	W(wrb(2, woff), r = 1);
@@ -1148,8 +1089,7 @@ bo(const char *c)
 		r = 1;
 	if (!r)
 		mp_ok = menubar_poll_fn(2, 2000, 10);
-	r = (r + !!wait_status(p1) + !!wait_status(po) + !!wait_status(pd)) !=
-	    0;
+	r = (r + !!wait_status(po) + !!wait_status(pd)) != 0;
 	notify_tiling();
 	W(!r && !mp_ok,
 	  (E(ER "native menu bar did not return (ws=%d ub=%d ag=%d)\n",
@@ -1160,8 +1100,8 @@ bo(const char *c)
 	              "restoration failed (see %s/status.log).\n",
 	           d),
 	  1);
-	unlink(PF(q, "%s/status.pids", d));
 	unlink(p);
+	unlink(PF(p, "%s/status.pids", d));
 	return 0;
 }
 static void
@@ -1370,11 +1310,10 @@ panel_bc(const char *vb)
 	const char *d = panel_state, *x = getenv("MKD_PANEL_EXCLUDE");
 	char *c, p[PATH_MAX], sop[PATH_MAX] = "", ssp[PATH_MAX] = "", *o = 0,
 			      y, s[64], n[128], se[96], *ws = 0, *tln;
-	uint64_t wt = mkd_now_ms(), mt, ht, st;
-	int r = 0, rh = 0, an = !S(vb, "off-quiet"), h, m, sr, v = 0, sv[2],
-	    kwp[2] = { -1, -1 }, om, oh, mj = -1, hs, hj = -1, oj = -1,
-	    kj = -1, sj = -1, ah = -1, cf = 1, top, got_s = 0, mp_ok = 1,
-	    ah_done = 0;
+	uint64_t wt = mkd_now_ms(), ht, st;
+	int r = 0, rh = 0, an = !S(vb, "off-quiet"), h, sr, v = 0, sv[2],
+	    kwp[2] = { -1, -1 }, oh, hs, hj = -1, oj = -1, kj = -1, sj = -1,
+	    ah = -1, cf = 1, top, got_s = 0, mp_ok = 1, ah_done = 0;
 	size_t i;
 	ssize_t ak;
 	struct vec a = { 0 };
@@ -1404,12 +1343,6 @@ panel_bc(const char *vb)
 		else
 			puts(ER "Overview wallpaper runtime is not loaded.");
 		free(o);
-		if (!state_alive_in(d, "menus"))
-			puts(PA "Global Menu watcher running.");
-		else {
-			puts(ER "Global Menu watcher not running.");
-			r = 1;
-		}
 		free(c);
 		return r;
 	}
@@ -1424,15 +1357,10 @@ panel_bc(const char *vb)
 	mkdir_p(d);
 	D(mkd_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	  "write %s:", PF(p, "%s/restore.pending", d));
-	om = (!LIVE() || mkd_file_exists(PF(p, "%s/menus.pid", d)) || mbw()) ?
-	             st0(d, "menus") :
-	             -1;
 	oh = (!LIVE() || mkd_file_exists(PF(p, "%s/host.pid", d)) ||
 	      mkd_mach_service_alive("org.makde.panel.host")) ?
 	             st0(d, "host") :
 	             -1;
-	W(om > 0,
-	  D(wait_status(om), "previous Global Menu watcher did not stop"));
 	W(oh > 0, D(wait_status(oh), "previous panel host did not stop"));
 	I(mkd_file_exists(PF(p, "%s/status.pids", d)) &&
 	          status_runtime_changed(d),
@@ -1467,13 +1395,6 @@ panel_bc(const char *vb)
 	hs = stx(d, PN, "host", (int)a.n, a.v, sv[1]);
 	vfree(&a);
 	close(sv[1]);
-	if (LIVE()) {
-		mt = mkd_now_ms();
-		fflush(stdout);
-		W(!(mj = fork_checked()),
-		  (r = bm_apply_watch(c, d, PN), ptm(PN, "global-menu", mt),
-		   fflush(0), _exit(r)));
-	}
 	if (!LIVE()) {
 		PVV(&a, c, NULL, "server-settings", NULL);
 		cf = mkd_capture(vargv(&a), 0, 1, &ws) || !ws || !*ws;
@@ -1542,16 +1463,6 @@ panel_bc(const char *vb)
 					kj = ws_child(2, 1, cf, ws, PN, wt);
 				}
 			}
-			if (mj < 0) {
-				mt = mkd_now_ms();
-				fflush(stdout);
-				W(!(mj = fork_checked()),
-				  (r = LIVE() ? bm_apply_watch(c, d, PN) :
-				                (bm(c, "on", 0, 0) ||
-				                 bm(c, "watch", d, PN)),
-				   ptm(PN, "global-menu", mt), fflush(0),
-				   _exit(r)));
-			}
 			if (sj < 0) {
 				const char *ca =
 					sop[0] && mkd_file_exists(sop) ? sop :
@@ -1583,13 +1494,6 @@ panel_bc(const char *vb)
 			(void)mkd_write_text(gate, "1\n");
 	}
 	ptm(PN, "transport", ht);
-	if (mj < 0 && got_s) {
-		mt = mkd_now_ms();
-		fflush(stdout);
-		W(!(mj = fork_checked()),
-		  (r = bm(c, "on", 0, 0) || bm(c, "watch", d, PN),
-		   ptm(PN, "global-menu", mt), fflush(0), _exit(r)));
-	}
 	sr = !got_s;
 	if (kj > 0 && kwp[1] >= 0) {
 		if (!sr) {
@@ -1656,8 +1560,7 @@ panel_bc(const char *vb)
 	}
 	h = wait_status(hs);
 	ptm(PN, "window", ht);
-	m = mj > 0 ? wait_status(mj) : 0;
-	if (!h && !r && !sr && !m) {
+	if (!h && !r && !sr) {
 		if (!LIVE()) {
 			v = rcm(AV(PF(p, "%s/build/%s", root, "panel-items"),
 			           ST),
@@ -1685,14 +1588,14 @@ panel_bc(const char *vb)
 		             last_mb.ws, last_mb.ub, last_mb.ag),
 		           v = 1));
 	}
-	if (h || r || sr || m || v) {
+	if (h || r || sr || v) {
 		char *hl = h ? mkd_read_line(PF(p, "%s/host.log", d), 1) : 0;
 		I(hl && *hl, mkd_chomp(hl); E(ER "panel host: %s\n", hl));
 		free(hl);
 		E("panel setup: host exit %d, " WSN
 		  " exit %d, status exit %d, "
-		  "menus exit %d, verify exit %d\n",
-		  h, r, sr, m, v);
+		  "verify exit %d\n",
+		  h, r, sr, v);
 		bo(c);
 		die("panel update incomplete; replacement retired");
 	}
@@ -1817,7 +1720,7 @@ panel_cmd(int ac, char **av, int no_reload)
 	vpushv(&a, ac, av);
 	D(vr(&a, MKD_FD_INHERIT, MKD_FD_INHERIT), "cannot save panel %s",
 	  av[0]);
-	W(!no_reload && (!panel_alive("host") || !panel_alive("menus")),
+	W(!no_reload && !panel_alive("host"),
 	  (D(ensure_default_theme(), "default theme installation failed"),
 	   setenv("MKD_MENU_CONFIG", panel_config, 1), panel_bc("on")));
 	for (i = 0; i < ac;) {
@@ -2128,7 +2031,6 @@ is_on(const char *n)
 		return mkd_file_exists(
 			       PF(p, "%s/restore.pending", panel_state)) ||
 		       !state_alive_in(panel_state, "host") ||
-		       !state_alive_in(panel_state, "menus") ||
 		       (LIVE() &&
 		        mkd_mach_service_alive("org.makde.panel.host"));
 	I(S(n, WB) && be(), return 1);
@@ -2354,7 +2256,7 @@ report_group(struct run_stream *rs, int g)
 	                                    "Dock",           "Finder",
 	                                    "Window buttons", "Icon theme" };
 	static const char *const br[4][4] = {
-		{ "Global Menu", "global-menu", "pidfile", "menus.pid" },
+		{ "Global Menu", "global-menu", "app", "MenuBarAgent" },
 		{ "System Tray", "system-tray", "pidlist", "status.pids" },
 		{ 0, "window", "pidfile", "host.pid" },
 		{ WSN, "windowserver", "app", WSN },
@@ -2374,8 +2276,8 @@ report_group(struct run_stream *rs, int g)
 		vpush(&a, PN);
 		LP(i, 4, VP(&a, "--", br[i][0] ? br[i][0] : "Panel window");
 		   VF("panel-%s", br[i][1]); vpush(&a, br[i][2]);
-		   i < 3 ? VF("%s/%s", d, br[i][3]) : vpush(&a, br[i][3]);
-		   W(!i, VP(&a, "menubar-bar", "output"));
+		   S(br[i][2], "app") ? vpush(&a, br[i][3]) :
+		                        VF("%s/%s", d, br[i][3]);
 		   W(i == 2,
 		     (vpush(&a, "panel-items"), VP(&a, "app", "Dock"))));
 	} else if (g == 1) {

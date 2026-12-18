@@ -1694,8 +1694,8 @@ fullscreen_never_floats(id docked, const struct mkd_space_target *targets,
 static void
 font_resolution(void)
 {
-	id cfg, f, def_f, bf;
-	const char *nm, *bnm;
+	id cfg, f, def_f;
+	const char *nm;
 
 	def_f = MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, 14.0);
 	cfg = dict1("fontSize", mkd_number(14.0));
@@ -1721,12 +1721,6 @@ font_resolution(void)
 	check_that(f && nm && strstr(nm, "Helvetica") &&
 	                   fabs(MD(f, "pointSize") - 15.0) < 0.01,
 	           "explicit font takes precedence over useThemeFont");
-
-	bf = mkd_surface_bold_font(f);
-	bnm = bf ? mkd_utf8(MID(bf, "fontName")) : NULL;
-	check_that(bf && bnm && strstr(bnm, "Helvetica") &&
-	                   strstr(bnm, "Bold"),
-	           "bold menu font preserves custom family");
 
 	cfg = dict1("fontSize", mkd_number(13.0));
 	mkd_put(cfg, "font", STR(""));

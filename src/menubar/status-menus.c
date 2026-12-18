@@ -1,0 +1,928 @@
+/* MenuBarAgent Global Menu bridge over native MBMenuBarItemXPCServer/Client.
+ */
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <ptrauth.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../inject/calls.h"
+#include "../objc-hook.h"
+#include "../objc.h"
+#include "remote.h"
+#include "status-menus.h"
+
+extern id NSApp;
+extern size_t malloc_size(const void *);
+
+#define ALGN(p) ((p) && !((uintptr_t)(p) & 7))
+#define MAX_APPS 128
+#define MAX_ITEMS 64
+
+struct mb_item {
+	id item_id;
+	id title;
+};
+
+struct mb_app {
+	pid_t pid;
+	uint64_t psn;
+	id cc_weak;
+	id raw_items;
+	struct mb_item *items;
+	size_t nitems;
+	int published;
+	int dirty_items;
+};
+
+struct swift_dict {
+	int64_t count;
+	size_t nbuck;
+	const uint64_t *keys;
+	const void *vals;
+	const uint64_t *bmap;
+};
+
+enum {
+	HK_SET_ITEMS = 0,
+	HK_SET_HI,
+	HK_NAV,
+	HK_START_TRK,
+	HK_STOP_TRK,
+	HK_CNT
+};
+
+typedef id (*swift_str_bridge_fn)(uint64_t, uint64_t);
+
+static int active;
+static Class cc_cls;
+static ptrdiff_t off_pid = -1, off_psn = -1, off_conn = -1;
+static struct mkd_hook hooks[HK_CNT];
+static struct mb_app apps[MAX_APPS];
+static size_t napps;
+static uint64_t trk_seq, trigger_seq;
+static char diag_buf[128] = "init";
+
+/* A panel click owns one tracking session across all title changes. Native
+ * item IDs survive title-list updates, unlike array positions. */
+static struct {
+	pid_t pid;
+	uint64_t serial;
+	id item, session;
+} current;
+
+static void
+app_free_items(struct mb_app *a)
+{
+	size_t i;
+
+	for (i = 0; i < a->nitems; i++) {
+		mkd_rel(a->items[i].item_id);
+		mkd_rel(a->items[i].title);
+	}
+	free(a->items);
+	a->items = NULL;
+	a->nitems = 0;
+}
+
+static void
+app_reset_slot(struct mb_app *a, pid_t pid)
+{
+	mkd_assign(&a->raw_items, nil);
+	objc_storeWeak(&a->cc_weak, nil);
+	app_free_items(a);
+	memset(a, 0, sizeof(*a));
+	a->pid = pid;
+}
+
+static struct mb_app *
+find_app_pid(pid_t pid, int create)
+{
+	size_t i;
+
+	if (pid <= 0)
+		return NULL;
+	for (i = 0; i < napps; i++)
+		if (apps[i].pid == pid)
+			return &apps[i];
+	if (!create)
+		return NULL;
+	if (napps < MAX_APPS) {
+		struct mb_app *a = &apps[napps++];
+
+		memset(a, 0, sizeof(*a));
+		a->pid = pid;
+		return a;
+	}
+	/* Reclaim a slot whose XPC client connection has already exited. */
+	for (i = 0; i < napps; i++) {
+		if (!objc_loadWeak(&apps[i].cc_weak)) {
+			app_reset_slot(&apps[i], pid);
+			return &apps[i];
+		}
+	}
+	return NULL;
+}
+
+static struct mb_app *
+find_app_psn(uint64_t psn)
+{
+	size_t i;
+
+	if (!psn)
+		return NULL;
+	for (i = 0; i < napps; i++)
+		if (apps[i].psn == psn)
+			return &apps[i];
+	return NULL;
+}
+
+static id
+app_remote_target(struct mb_app *a)
+{
+	id cc, conn;
+
+	if (!a || off_conn < 0)
+		return nil;
+	cc = objc_loadWeak(&a->cc_weak);
+	if (!cc)
+		return nil;
+	conn = *(id *)((char *)cc + off_conn);
+	if (!conn)
+		return nil;
+	return MID(conn, "remoteTarget");
+}
+
+static void
+publish_app(struct mb_app *a, int withdraw)
+{
+	id msg, surfs, s, titles, port;
+	size_t i;
+
+	if (!a || a->pid <= 0)
+		return;
+	port = mkd_remote_own_port();
+	if (!port)
+		return;
+	msg = mkd_dict();
+	mkd_put(msg, "pid", mkd_integer(a->pid));
+	if (withdraw || !a->nitems) {
+		mkd_put(msg, "end", mkd_number(-1.0));
+		mkd_put(msg, "surfaces", MC("NSArray", "array"));
+		a->published = 0;
+	} else {
+		titles = mkd_arr();
+		for (i = 0; i < a->nitems; i++) {
+			id t = mkd_dict();
+
+			mkd_put(t, "title",
+			        a->items[i].title ? a->items[i].title :
+			                            STR(""));
+			mkd_add(titles, t);
+		}
+		s = mkd_dict();
+		mkd_put(s, "target", STR(""));
+		mkd_put(s, "port", port);
+		mkd_put(s, "window", mkd_integer(0));
+		mkd_put(s, "inset", mkd_number(0.0));
+		mkd_put(s, "width", mkd_number(0.0));
+		mkd_put(s, "height", mkd_number(24.0));
+		mkd_put(s, "open", mkd_integer(-1));
+		mkd_put(s, "titles", titles);
+		surfs = mkd_arr();
+		mkd_add(surfs, s);
+		mkd_put(msg, "end", mkd_number(0.0));
+		mkd_put(msg, "surfaces", surfs);
+		a->published = 1;
+	}
+	mkd_remote_publish("menu", mkd_remote_encode(msg));
+}
+
+static void
+menu_notice(pid_t pid, uint64_t serial, long direction)
+{
+	id b = mkd_dict();
+
+	mkd_put(b, "pid", mkd_integer(pid));
+	mkd_put(b, "kind", direction < 0 ? STR("menu") : STR("navigate"));
+	mkd_put(b, "id", mkd_u64(serial));
+	if (direction < 0)
+		mkd_put(b, "open", mkd_integer(0));
+	else
+		mkd_put(b, "direction", mkd_integer(direction));
+	mkd_remote_popup(mkd_remote_encode(b));
+}
+
+static void
+end_menu(int dismiss)
+{
+	id target;
+
+	if (!current.pid)
+		return;
+	if (dismiss &&
+	    (target = app_remote_target(find_app_pid(current.pid, 0)))) {
+		/* Source 5 (touch) is required so AppKit dismisses its
+		 * NSMenuBarTrackingSession immediately instead of keeping a
+		 * stale tracking session that toggles the next open closed. */
+		MV2(target, "closeMenuForItemID:source:", id, current.item, id,
+		    mkd_integer(5));
+		MV(target, "menuTrackingSessionDidEnd");
+	}
+	menu_notice(current.pid, current.serial, -1);
+	mkd_assign(&current.session, nil);
+	mkd_assign(&current.item, nil);
+	current.pid = 0;
+}
+
+static void
+app_commit_items(struct mb_app *a, struct mb_item *arr, size_t cnt)
+{
+	size_t i;
+
+	if (a->pid == current.pid) {
+		for (i = 0; i < cnt; i++)
+			if (mkd_eq(current.item, arr[i].item_id))
+				break;
+		if (i == cnt)
+			end_menu(1);
+	}
+	app_free_items(a);
+	a->items = arr;
+	a->nitems = cnt;
+	publish_app(a, cnt == 0);
+}
+
+static int
+is_apple_title(id title)
+{
+	const char *s = title ? mkd_utf8(title) : NULL;
+
+	if (!s || !*s)
+		return 0;
+	/* Apple menu title is U+F8FF ("\xef\xa3\xbf") or "Apple". */
+	return !strcmp(s, "\xef\xa3\xbf") || !strcmp(s, "Apple");
+}
+
+static void
+apply_mb_items(pid_t pid, uint64_t psn, id cc, id ns_items)
+{
+	struct mb_app *a = find_app_pid(pid, 1);
+	struct mb_item *arr = NULL;
+	unsigned long i, n;
+	size_t cnt = 0;
+
+	if (!a)
+		return;
+	if (psn)
+		a->psn = psn;
+	if (cc)
+		objc_storeWeak(&a->cc_weak, cc);
+	mkd_assign(&a->raw_items, ns_items);
+	a->dirty_items = 1;
+	n = mkd_count(ns_items);
+	if (n > MAX_ITEMS)
+		n = MAX_ITEMS;
+	if (n && !(arr = calloc(n, sizeof(*arr))))
+		return;
+	for (i = 0; i < n; i++) {
+		id it = mkd_at(ns_items, i), iid, content, title;
+		unsigned long long tags;
+
+		if (!it)
+			continue;
+		tags = MSG(unsigned long long, it, "tags");
+		if (tags & 1ULL)
+			continue; /* Skip Apple menu item. */
+		iid = MID(it, "itemID");
+		content = MID(it, "content");
+		title = content ? MID(content, "title") : nil;
+		if (!iid || !title || !mkd_length(title) ||
+		    is_apple_title(title))
+			continue;
+		arr[cnt].item_id = (id)CFRetain(iid);
+		arr[cnt].title = (id)CFRetain(title);
+		cnt++;
+	}
+	app_commit_items(a, arr, cnt);
+}
+
+static void
+trigger_app_item(id target, id item, int source, CGRect slot,
+                 uint32_t panel_ctx)
+{
+	id frames = mkd_dict(), contexts = mkd_arr(), location, value;
+	CGRect frame = slot;
+	uint64_t sequence = ++trigger_seq;
+	void (^done)(id, id) = ^(id response, id error) {
+	  (void)response;
+	  if (error) {
+		  dispatch_async(dispatch_get_main_queue(), ^{
+		    if (active && sequence == trigger_seq)
+			    end_menu(1);
+		    dispatch_group_leave(mkd_calls());
+		  });
+	  } else {
+		  dispatch_group_leave(mkd_calls());
+	  }
+	};
+
+	/* AppKit expands the title by ten points on each side. Supply the
+	 * inverse inset so its hit area matches the panel's measured slot. */
+	frame.origin.x += 10;
+	frame.size.width = fmax(0, slot.size.width - 20);
+	value = MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect, frame);
+	MSG2(void, frames, "setObject:forKey:", id, value, id, item);
+	MV1(target, "layoutDidUpdateWithFrames:", id, frames);
+	if (!source)
+		MV(target, "menuTrackingSessionDidBegin");
+	location = MSG1(id, CLS("NSValue"), "valueWithPoint:", CGPoint,
+	                CGPointMake(CGRectGetMidX(slot), CGRectGetMidY(slot)));
+	if (panel_ctx)
+		mkd_add(contexts, mkd_u64(panel_ctx));
+	/* Closing before a switch makes AppKit reject the new action while
+	 * the previous tracking session is dismissing. */
+	dispatch_group_enter(mkd_calls());
+	MSG5(void, target,
+	     "triggerActionForItemID:source:eventLocation:contextIDs:"
+	     "completionHandler:",
+	     id, item, id, mkd_integer(source), id, location, id, contexts, id,
+	     (id)done);
+}
+
+static void
+read_cc_ids(id self, pid_t *pid_out, uint64_t *psn_out)
+{
+	int32_t pid = 0;
+	uint64_t psn = 0;
+
+	if (self && off_pid >= 0)
+		memcpy(&pid, (const char *)self + off_pid, sizeof(pid));
+	if (self && off_psn >= 0)
+		memcpy(&psn, (const char *)self + off_psn, sizeof(psn));
+	*pid_out = (pid_t)pid;
+	*psn_out = psn;
+}
+
+static void
+hk_set_items(id self, SEL cmd, id items, id handler)
+{
+	pid_t pid = 0;
+	uint64_t psn = 0;
+	id copy;
+
+	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		if (hooks[HK_SET_ITEMS].original)
+			((void (*)(id, SEL, id, id))hooks[HK_SET_ITEMS]
+			         .original)(self, cmd, items, handler);
+		return;
+	}
+	if (handler)
+		((void (^)(id))handler)(nil);
+	read_cc_ids(self, &pid, &psn);
+	if (pid <= 0)
+		return;
+	copy = items ? (id)CFRetain(items) : nil;
+	CFRetain(self);
+	dispatch_group_enter(mkd_calls());
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  if (active)
+		  apply_mb_items(pid, psn, self, copy);
+	  mkd_rel(copy);
+	  CFRelease(self);
+	  dispatch_group_leave(mkd_calls());
+	});
+}
+
+static void
+hk_set_hi(id self, SEL cmd, id item_id, id hi_num, id fence, id handler)
+{
+	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		if (hooks[HK_SET_HI].original)
+			((void (*)(id, SEL, id, id, id, id))hooks[HK_SET_HI]
+			         .original)(self, cmd, item_id, hi_num, fence,
+			                    handler);
+		return;
+	}
+	/* Leaving a title clears its highlight even while AppKit is still
+	 * tracking. Only stopMenuTrackingForSessionID ends the session. */
+	if (fence)
+		MV(fence, "invalidate");
+	if (handler)
+		((void (^)(id))handler)(nil);
+}
+
+static void
+hk_nav(id self, SEL cmd, id dir_num, id handler)
+{
+	pid_t pid = 0;
+	uint64_t psn = 0;
+	long dir = dir_num ? mkd_int(dir_num) : 0;
+
+	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		if (hooks[HK_NAV].original)
+			((void (*)(id, SEL, id, id))hooks[HK_NAV].original)(
+				self, cmd, dir_num, handler);
+		return;
+	}
+	if (handler)
+		((void (^)(id))handler)(nil);
+	read_cc_ids(self, &pid, &psn);
+	if (pid <= 0)
+		return;
+	dispatch_group_enter(mkd_calls());
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  if (active && current.pid == pid)
+		  menu_notice(pid, current.serial, dir != 0);
+	  dispatch_group_leave(mkd_calls());
+	});
+}
+
+static void
+hk_start_trk(id self, SEL cmd, id item_id, id handler)
+{
+	pid_t pid = 0;
+	uint64_t psn = 0;
+	char tok[32];
+	id sid = nil;
+
+	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		if (hooks[HK_START_TRK].original)
+			((void (*)(id, SEL, id, id))hooks[HK_START_TRK]
+			         .original)(self, cmd, item_id, handler);
+		return;
+	}
+	if (handler) {
+		uint64_t n =
+			__atomic_add_fetch(&trk_seq, 1ULL, __ATOMIC_RELAXED);
+
+		snprintf(tok, sizeof(tok), "mkd-%llu", (unsigned long long)n);
+		sid = STR(tok);
+		((void (^)(id, id))handler)(sid, nil);
+	}
+	read_cc_ids(self, &pid, &psn);
+	if (pid <= 0 || !sid)
+		return;
+	CFRetain(sid);
+	dispatch_group_enter(mkd_calls());
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  if (active && pid == current.pid)
+		  mkd_assign(&current.session, sid);
+	  CFRelease(sid);
+	  dispatch_group_leave(mkd_calls());
+	});
+}
+
+static void
+hk_stop_trk(id self, SEL cmd, id sess_id, id handler)
+{
+	pid_t pid = 0;
+	uint64_t psn = 0;
+	id sid;
+
+	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
+		if (hooks[HK_STOP_TRK].original)
+			((void (*)(id, SEL, id, id))hooks[HK_STOP_TRK]
+			         .original)(self, cmd, sess_id, handler);
+		return;
+	}
+	if (handler)
+		((void (^)(id))handler)(nil);
+	read_cc_ids(self, &pid, &psn);
+	if (pid <= 0)
+		return;
+	sid = sess_id ? (id)CFRetain(sess_id) : nil;
+	dispatch_group_enter(mkd_calls());
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  if (active && pid == current.pid && sid && current.session &&
+	      mkd_eq(current.session, sid))
+		  end_menu(0);
+	  mkd_rel(sid);
+	  dispatch_group_leave(mkd_calls());
+	});
+}
+
+static Class
+find_client_conn_class(void)
+{
+	Protocol *proto = objc_getProtocol("MBMenuBarItemXPCServer");
+	unsigned int n = 0, i;
+	Class *list, found = Nil;
+
+	if (!proto)
+		return Nil;
+	list = objc_copyClassList(&n);
+	if (!list)
+		return Nil;
+	for (i = 0; i < n; i++) {
+		if (class_conformsToProtocol(list[i], proto) &&
+		    class_getInstanceVariable(list[i], "pid") &&
+		    class_getInstanceVariable(list[i], "connection")) {
+			found = list[i];
+			break;
+		}
+	}
+	free(list);
+	return found;
+}
+
+static int
+swift_dict_open(const void *storage, struct swift_dict *out)
+{
+	int64_t count = 0;
+	uint8_t scale = 0;
+	const uint64_t *keys;
+	const void *vals;
+
+	if (!ALGN(storage) || malloc_size(storage) < 0x48)
+		return 0;
+	memcpy(&count, (const char *)storage + 0x10, sizeof(count));
+	memcpy(&scale, (const char *)storage + 0x20, sizeof(scale));
+	keys = *(const uint64_t *const *)((const char *)storage + 0x30);
+	vals = *(const void *const *)((const char *)storage + 0x38);
+	if (count <= 0 || count > 1024 || scale > 14 || !ALGN(keys) ||
+	    !ALGN(vals))
+		return 0;
+	out->count = count;
+	out->nbuck = (size_t)1 << scale;
+	out->keys = keys;
+	out->vals = vals;
+	out->bmap = (const uint64_t *)((const char *)storage + 0x40);
+	return 1;
+}
+
+static size_t
+dict_value_stride(const void *storage)
+{
+	const void *isa, *val_meta, *vwt;
+	size_t stride = 0;
+
+	if (!ALGN(storage) || malloc_size(storage) < 0x48)
+		return 0;
+	isa = ptrauth_strip(*(void *const *)storage,
+	                    ptrauth_key_process_independent_data);
+	if (!ALGN(isa))
+		return 0;
+	val_meta = *(void *const *)((const char *)isa + 0xb8);
+	if (!ALGN(val_meta))
+		return 0;
+	vwt = ptrauth_strip(*(void *const *)((const char *)val_meta - 8),
+	                    ptrauth_key_process_independent_data);
+	if (!ALGN(vwt))
+		return 0;
+	memcpy(&stride, (const char *)vwt + 0x48, sizeof(stride));
+	return stride;
+}
+
+static void
+snapshot_app_items(struct mb_app *a, const void *arr_storage,
+                   swift_str_bridge_fn bridge)
+{
+	int64_t count = 0;
+	const char *base;
+	struct mb_item *arr;
+	size_t cnt = 0;
+	int64_t i;
+
+	if (!a || !ALGN(arr_storage) || !bridge ||
+	    malloc_size(arr_storage) < 0x20)
+		return;
+	memcpy(&count, (const char *)arr_storage + 0x10, sizeof(count));
+	if (count <= 0 || count > MAX_ITEMS)
+		return;
+	if (malloc_size(arr_storage) < 0x20 + (size_t)count * 56)
+		return;
+	arr = calloc((size_t)count, sizeof(*arr));
+	if (!arr)
+		return;
+	base = (const char *)arr_storage + 0x20;
+	for (i = 0; i < count; i++) {
+		const char *it = base + (size_t)i * 56;
+		uint64_t id0 = 0, id1 = 0, c0 = 0, c1 = 0, tags = 0;
+		uint8_t ctag = 0;
+		id iid, title;
+
+		memcpy(&tags, it + 0x28, sizeof(tags));
+		if (tags & 1ULL)
+			continue;
+		memcpy(&ctag, it + 0x20, sizeof(ctag));
+		if (ctag != 0)
+			continue; /* Non-title (image) content. */
+		memcpy(&id0, it + 0x00, 8);
+		memcpy(&id1, it + 0x08, 8);
+		memcpy(&c0, it + 0x10, 8);
+		memcpy(&c1, it + 0x18, 8);
+		iid = bridge(id0, id1);
+		title = bridge(c0, c1);
+		if (!iid || !title || !mkd_length(title) ||
+		    is_apple_title(title)) {
+			mkd_rel(iid);
+			mkd_rel(title);
+			continue;
+		}
+		arr[cnt].item_id = iid;
+		arr[cnt].title = title;
+		cnt++;
+	}
+	app_commit_items(a, arr, cnt);
+}
+
+static void
+snapshot_existing(void)
+{
+	id app = NSApp ? NSApp : MC("NSApplication", "sharedApplication");
+	id del = app ? MID(app, "delegate") : nil;
+	Class wc_cls = objc_getClass("_TtC11MenuBarCore19WorkspaceController");
+	Class srv_cls =
+		objc_getClass("_TtC11MenuBarCore20MenuBarItemXPCServer");
+	Class ctl_cls =
+		objc_getClass("_TtC11MenuBarCore21AppMenuItemController");
+	Ivar iv_wc, iv_env, iv_win, iv_ctl, iv_srv_st, iv_app_st;
+	ptrdiff_t o_wc, o_env, o_win, o_ctl, o_srv_st, o_app_st, o;
+	void *wc, *srv = NULL, *sqs, *cdict, *ctl, *adict;
+	struct swift_dict sd;
+	size_t b, stride;
+	swift_str_bridge_fn bridge;
+
+	if (!del || !wc_cls || !srv_cls || !ctl_cls || !cc_cls) {
+		snprintf(diag_buf, sizeof(diag_buf),
+		         "no-cls(d=%d,wc=%d,sv=%d,ct=%d,cc=%d)", !!del,
+		         !!wc_cls, !!srv_cls, !!ctl_cls, !!cc_cls);
+		return;
+	}
+	iv_wc = class_getInstanceVariable(object_getClass(del),
+	                                  "workspaceController");
+	iv_env = class_getInstanceVariable(wc_cls, "environment");
+	iv_win = class_getInstanceVariable(wc_cls,
+	                                   "windowDisplayItemControllers");
+	iv_ctl = class_getInstanceVariable(wc_cls, "appMenuItemController");
+	iv_srv_st = class_getInstanceVariable(srv_cls, "state");
+	iv_app_st = class_getInstanceVariable(ctl_cls, "appStates");
+	if (!iv_wc || !iv_env || !iv_win || !iv_ctl || !iv_srv_st ||
+	    !iv_app_st) {
+		snprintf(diag_buf, sizeof(diag_buf),
+		         "no-iv(%d,%d,%d,%d,%d,%d)", !!iv_wc, !!iv_env,
+		         !!iv_win, !!iv_ctl, !!iv_srv_st, !!iv_app_st);
+		return;
+	}
+	o_wc = ivar_getOffset(iv_wc);
+	o_env = ivar_getOffset(iv_env);
+	o_win = ivar_getOffset(iv_win);
+	o_ctl = ivar_getOffset(iv_ctl);
+	o_srv_st = ivar_getOffset(iv_srv_st);
+	o_app_st = ivar_getOffset(iv_app_st);
+	wc = *(void **)((char *)del + o_wc);
+	if (!ALGN(wc) || malloc_size(wc) < (size_t)o_ctl + 8) {
+		snprintf(diag_buf, sizeof(diag_buf), "bad-wc(%p,%zu)", wc,
+		         wc ? malloc_size(wc) : (size_t)0);
+		return;
+	}
+	/* 1. Find MenuBarItemXPCServer inside WorkspaceController.environment.
+	 */
+	for (o = (o_env + 7) & ~(ptrdiff_t)7; o + 8 <= o_win; o += 8) {
+		void *p = *(void **)((char *)wc + o);
+
+		if (ALGN(p) && malloc_size(p) >= (size_t)o_srv_st + 8 &&
+		    ptrauth_strip(*(void **)p,
+		                  ptrauth_key_process_independent_data) ==
+		            (void *)srv_cls) {
+			srv = p;
+			break;
+		}
+	}
+	if (srv) {
+		sqs = *(void **)((char *)srv + o_srv_st);
+		cdict = ALGN(sqs) && malloc_size(sqs) >= 24 ?
+		                *(void **)((char *)sqs + 16) :
+		                NULL;
+		if (swift_dict_open(cdict, &sd)) {
+			const id *cvals = (const id *)sd.vals;
+
+			for (b = 0; b < sd.nbuck; b++) {
+				id cc;
+				pid_t pid = 0;
+				uint64_t psn = 0;
+				struct mb_app *a;
+
+				if (!((sd.bmap[b >> 6] >> (b & 63)) & 1ULL))
+					continue;
+				cc = cvals[b];
+				if (!cc || object_getClass(cc) != cc_cls)
+					continue;
+				read_cc_ids(cc, &pid, &psn);
+				if (!psn)
+					psn = sd.keys[b];
+				if (pid <= 0)
+					continue;
+				a = find_app_pid(pid, 1);
+				if (a) {
+					a->psn = psn;
+					objc_storeWeak(&a->cc_weak, cc);
+				}
+			}
+		}
+	}
+	/* 2. Snapshot already-pushed items from
+	 * AppMenuItemController.appStates. */
+	bridge = (swift_str_bridge_fn)dlsym(
+		RTLD_DEFAULT,
+		"$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF");
+	ctl = *(void **)((char *)wc + o_ctl);
+	if (!bridge || !ALGN(ctl) || malloc_size(ctl) < (size_t)o_app_st + 8) {
+		snprintf(diag_buf, sizeof(diag_buf),
+		         "no-ctl(br=%d,ctl=%p,sz=%zu,srv=%d,cc=%zu)", !!bridge,
+		         ctl, ctl ? malloc_size(ctl) : (size_t)0, !!srv,
+		         napps);
+		return;
+	}
+	adict = *(void **)((char *)ctl + o_app_st);
+	stride = dict_value_stride(adict);
+	if (!stride || stride > 512) {
+		snprintf(diag_buf, sizeof(diag_buf),
+		         "bad-adict(p=%p,st=%zu,srv=%d,cc=%zu)", adict, stride,
+		         !!srv, napps);
+		return;
+	}
+	if (!swift_dict_open(adict, &sd)) {
+		snprintf(diag_buf, sizeof(diag_buf), "empty-adict(cc=%zu)",
+		         napps);
+		return;
+	}
+	for (b = 0; b < sd.nbuck; b++) {
+		struct mb_app *a;
+		void *items_storage = NULL;
+
+		if (!((sd.bmap[b >> 6] >> (b & 63)) & 1ULL))
+			continue;
+		a = find_app_psn(sd.keys[b]);
+		if (!a)
+			continue;
+		memcpy(&items_storage, (const char *)sd.vals + b * stride,
+		       sizeof(items_storage));
+		snapshot_app_items(a, items_storage, bridge);
+	}
+	snprintf(diag_buf, sizeof(diag_buf), "ok(srv=%d,cc=%zu,ad=%lld)",
+	         !!srv, napps, (long long)sd.count);
+}
+
+void
+mkd_status_menus_start(void)
+{
+	static const char *const sels[HK_CNT] = {
+		"setItems:completionHandler:",
+		"setItemWithItemID:isHighlighted:fence:completionHandler:",
+		"navigateInDirection:completionHandler:",
+		"startMenuTrackingForItemID:completionHandler:",
+		"stopMenuTrackingForSessionID:completionHandler:"
+	};
+	static const IMP imps[HK_CNT] = { (IMP)hk_set_items, (IMP)hk_set_hi,
+	                                  (IMP)hk_nav, (IMP)hk_start_trk,
+	                                  (IMP)hk_stop_trk };
+	Ivar iv;
+	int i;
+
+	if (active) {
+		mkd_status_menus_republish();
+		return;
+	}
+	cc_cls = find_client_conn_class();
+	if (!cc_cls) {
+		snprintf(diag_buf, sizeof(diag_buf), "no-cc-cls");
+		return;
+	}
+	iv = class_getInstanceVariable(cc_cls, "pid");
+	off_pid = iv ? ivar_getOffset(iv) : -1;
+	iv = class_getInstanceVariable(cc_cls, "processSerialNumber");
+	off_psn = iv ? ivar_getOffset(iv) : -1;
+	iv = class_getInstanceVariable(cc_cls, "connection");
+	off_conn = iv ? ivar_getOffset(iv) : -1;
+	if (off_pid < 0 || off_conn < 0) {
+		snprintf(diag_buf, sizeof(diag_buf), "no-cc-iv(%td,%td,%td)",
+		         off_pid, off_psn, off_conn);
+		return;
+	}
+	for (i = 0; i < HK_CNT; i++) {
+		Method m = class_getInstanceMethod(cc_cls,
+		                                   sel_registerName(sels[i]));
+		if (m)
+			mkd_hook_install(&hooks[i], m, imps[i]);
+	}
+	__atomic_store_n(&active, 1, __ATOMIC_RELEASE);
+	snapshot_existing();
+}
+
+void
+mkd_status_menus_republish(void)
+{
+	size_t i;
+
+	if (!active)
+		return;
+	for (i = 0; i < napps; i++)
+		if (apps[i].nitems)
+			publish_app(&apps[i], 0);
+}
+
+void
+mkd_status_menus_stop(void)
+{
+	void (*orig_set)(id, SEL, id, id);
+	SEL sel_set;
+	void (^noop)(id);
+	size_t i;
+
+	if (!active)
+		return;
+	orig_set = (void (*)(id, SEL, id, id))hooks[HK_SET_ITEMS].original;
+	sel_set = sel_registerName("setItems:completionHandler:");
+	noop = ^(id err) {
+	  (void)err;
+	};
+	end_menu(1);
+	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
+	(void)mkd_hook_table_remove(hooks, HK_CNT);
+	for (i = 0; i < napps; i++) {
+		if (apps[i].dirty_items && orig_set) {
+			id cc = objc_loadWeak(&apps[i].cc_weak);
+
+			if (cc)
+				orig_set(cc, sel_set, apps[i].raw_items,
+				         (id)noop);
+		}
+		if (apps[i].published)
+			publish_app(&apps[i], 1);
+		app_reset_slot(&apps[i], 0);
+	}
+	napps = 0;
+}
+
+const char *
+mkd_status_menus_open(const char *arg)
+{
+	int pid, source;
+	long index;
+	unsigned int context;
+	unsigned long long serial;
+	CGRect slot;
+	struct mb_app *app;
+	id target, item;
+
+	if (!active || !arg)
+		return "ERROR: menu bridge inactive.\n";
+	if (sscanf(arg, "%d %ld %lf %lf %lf %lf %u %d %llu", &pid, &index,
+	           &slot.origin.x, &slot.origin.y, &slot.size.width,
+	           &slot.size.height, &context, &source, &serial) != 9 ||
+	    pid <= 0 || index < 0 || !serial || !isfinite(slot.origin.x) ||
+	    !isfinite(slot.origin.y) || !isfinite(slot.size.width) ||
+	    !isfinite(slot.size.height) || CGRectIsEmpty(slot) ||
+	    (source != 0 && source != 2 && source != 3))
+		return "ERROR: malformed remote-open.\n";
+	if (source && (current.pid != pid || current.serial != serial))
+		return "ERROR: inactive menu session.\n";
+	app = find_app_pid(pid, 0);
+	if (!app || (size_t)index >= app->nitems ||
+	    !(target = app_remote_target(app))) {
+		if (source)
+			end_menu(0);
+		else
+			menu_notice(pid, serial, -1);
+		return "ERROR: menu item unavailable.\n";
+	}
+	item = app->items[index].item_id;
+	if (source && mkd_eq(current.item, item))
+		return "PASS: current menu item.\n";
+	if (!source)
+		end_menu(1);
+	current.pid = pid;
+	current.serial = serial;
+	mkd_assign(&current.item, item);
+	trigger_app_item(target, item, source, slot, context);
+	return "PASS: menu item triggered.\n";
+}
+
+const char *
+mkd_status_menus_close(void)
+{
+	end_menu(1);
+	return "PASS: menu closed.\n";
+}
+
+int
+mkd_status_menus_count(void)
+{
+	return (int)napps;
+}
+
+const char *
+mkd_status_menus_diag(void)
+{
+	return diag_buf;
+}

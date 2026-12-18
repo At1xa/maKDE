@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "../dock/frame.h"
 #include "../lru.h"
@@ -27,7 +28,6 @@
 #define LO(a, b) ((a) < (b) ? (a) : (b))
 #define HI(a, b) ((a) > (b) ? (a) : (b))
 #define PCK(v, t, d) (ISN(v) ? mkd_double(v) : isfinite(t) ? (t) : (d))
-#define GI(c, k) (int)lround(mkd_double(mkd_get((c), k)))
 #define EF(e, n, f, a) ((e) && (n) ? (snprintf((e), (n), (f), (a)), 0) : 0)
 #define MST(p) ((p) ? (struct mat_st *)((char *)(p) + soff) : 0)
 #define MP(v)                                                              \
@@ -82,6 +82,15 @@ struct margin_ent {
 	double m[4];
 };
 static pthread_mutex_t clk = PTHREAD_MUTEX_INITIALIZER;
+struct theme_ent {
+	char *dir;
+	struct timespec mtime;
+	off_t size;
+	int exists;
+	struct mkd_panel_theme th;
+};
+static struct theme_ent *tc[4];
+static size_t tcn;
 static RC imgs;
 static PA *ac[8];
 static size_t acn;
@@ -246,44 +255,101 @@ mkd_panel_theme_read(CS dir)
 	struct mkd_panel_theme th = { 1, 0, 0, NAN, NAN, NAN };
 	int *ip[3] = { &th.blurBehind, &th.adaptiveTransparency,
 	               &th.contrastEnabled },
-	    i;
+	    i, exists;
 	double *dp[3] = { &th.contrast, &th.intensity, &th.saturation }, num;
-	char path[1024], ln[512], grp[64] = "", *p, *e, *k, *v;
+	char path[1024], ln[512], grp[64] = "", *p, *e, *k, *v, *dup;
 	CS g, kn;
+	struct stat st;
+	struct theme_ent *te = 0, *tmp = 0;
+	size_t ci;
 	FILE *f;
-	if (!dir || (snprintf(path, 1024, "%s/plasmarc", dir),
-	             !(f = fopen(path, "r")))) {
+	if (!dir || !*dir) {
 		th.adaptiveTransparency = 1;
 		return th;
 	}
-	while (fgets(ln, 512, f)) {
-		if (ln[strcspn(ln, "\r\n")] = 0,
-		    !*(p = trim(ln)) || *p == '#' || *p == ';')
-			continue;
-		if (*p == '[' && (e = strchr(p, ']'))) {
-			*e = 0;
-			snprintf(grp, 64, "%s", trim(p + 1));
-			continue;
+	snprintf(path, sizeof(path), "%s/plasmarc", dir);
+	exists = stat(path, &st) == 0;
+	pthread_mutex_lock(&clk);
+	for (ci = 0; ci < tcn; ci++)
+		if (!strcmp(tc[ci]->dir, dir) && tc[ci]->exists == exists &&
+		    (!exists ||
+		     (tc[ci]->size == st.st_size &&
+		      tc[ci]->mtime.tv_sec == st.st_mtimespec.tv_sec &&
+		      tc[ci]->mtime.tv_nsec == st.st_mtimespec.tv_nsec))) {
+			th = tc[ci]->th;
+			mkd_lru_promote(tc, sizeof(te), tcn, ci, &tmp);
+			pthread_mutex_unlock(&clk);
+			return th;
 		}
-		if (*p == '[' || !(v = strchr(p, '=')))
-			continue;
-		for (*v++ = 0, k = trim(p), v = trim(v), g = tk, i = 0; i < 6;
-		     i++, g = kn + strlen(kn) + 1)
-			if (kn = g + strlen(g) + 1,
-			    !strcmp(grp, g) && !strcmp(k, kn)) {
-				if (i < 3)
-					*ip[i] = !strcasecmp(v, "true") ||
-					         !strcasecmp(v, "on") ||
-					         !strcasecmp(v, "yes") ||
-					         (v[0] >= '1' && v[0] <= '9');
-				else if (*v &&
-				         isfinite((num = strtod(v, &e))) &&
-				         e != v && !*e)
-					*dp[i - 3] = num;
-				break;
+	pthread_mutex_unlock(&clk);
+	if (!exists || !(f = fopen(path, "r"))) {
+		th.adaptiveTransparency = 1;
+	} else {
+		while (fgets(ln, 512, f)) {
+			if (ln[strcspn(ln, "\r\n")] = 0,
+			    !*(p = trim(ln)) || *p == '#' || *p == ';')
+				continue;
+			if (*p == '[' && (e = strchr(p, ']'))) {
+				*e = 0;
+				snprintf(grp, 64, "%s", trim(p + 1));
+				continue;
 			}
+			if (*p == '[' || !(v = strchr(p, '=')))
+				continue;
+			for (*v++ = 0, k = trim(p), v = trim(v), g = tk, i = 0;
+			     i < 6; i++, g = kn + strlen(kn) + 1)
+				if (kn = g + strlen(g) + 1,
+				    !strcmp(grp, g) && !strcmp(k, kn)) {
+					if (i < 3)
+						*ip[i] =
+							!strcasecmp(v,
+							            "true") ||
+							!strcasecmp(v, "on") ||
+							!strcasecmp(v,
+							            "yes") ||
+							(v[0] >= '1' &&
+							 v[0] <= '9');
+					else if (*v &&
+					         isfinite((num = strtod(
+								   v, &e))) &&
+					         e != v && !*e)
+						*dp[i - 3] = num;
+					break;
+				}
+		}
+		fclose(f);
 	}
-	fclose(f);
+	pthread_mutex_lock(&clk);
+	for (ci = 0; ci < tcn; ci++)
+		if (!strcmp(tc[ci]->dir, dir)) {
+			te = tc[ci];
+			te->exists = exists;
+			te->size = exists ? st.st_size : 0;
+			te->mtime = exists ? st.st_mtimespec :
+			                     (struct timespec){ 0, 0 };
+			te->th = th;
+			mkd_lru_promote(tc, sizeof(te), tcn, ci, &tmp);
+			pthread_mutex_unlock(&clk);
+			return th;
+		}
+	if ((dup = strdup(dir)) && (te = malloc(sizeof(*te)))) {
+		te->dir = dup;
+		te->exists = exists;
+		te->size = exists ? st.st_size : 0;
+		te->mtime =
+			exists ? st.st_mtimespec : (struct timespec){ 0, 0 };
+		te->th = th;
+		if (tcn == 4) {
+			free(tc[0]->dir);
+			free(tc[0]);
+			mkd_lru_shift(tc, sizeof(te), tcn);
+			tc[tcn - 1] = te;
+		} else {
+			tc[tcn++] = te;
+		}
+	} else
+		free(dup);
+	pthread_mutex_unlock(&clk);
 	return th;
 }
 id
@@ -434,7 +500,7 @@ mkd_surface_validate(id cfg)
 	static const char vg[] =
 		"taskAssets\0panelAssets\0backgroundOwner\0\0thickness\0offset"
 		"\0minLength\0maxLength\0fontSize\0blurStrength\0saturation\0"
-		"noiseStrength\0\0floating\0panelCovered\0\0floating\0customVi"
+		"noiseStrength\0\0panelCovered\0\0floating\0customVi"
 		"ews\0windowlessButtons\0shadow\0clock\0integrated\0fullscreen"
 		"Reveal\0dockTilePlugins\0backgroundContrast\0useThemeFont\0"
 		"\0edge\0height\0"
@@ -685,24 +751,6 @@ mkd_surface_font(id cfg)
 	return MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, sz);
 }
 id
-mkd_surface_bold_font(id base)
-{
-	id fm, bf;
-	double sz;
-
-	if (base && (fm = MC("NSFontManager", "sharedFontManager"))) {
-		bf = MSG2(id, fm, "convertFont:toHaveTrait:", id, base,
-		          unsigned long, 2UL);
-		if (bf &&
-		    (MSG1(unsigned long, fm, "traitsOfFont:", id, bf) & 2UL))
-			return bf;
-	}
-	sz = base ? MD(base, "pointSize") : 14.0;
-	if (!(sz > 0.0))
-		sz = 14.0;
-	return MSG1(id, CLS("NSFont"), "boldSystemFontOfSize:", CGFloat, sz);
-}
-id
 mkd_surface_color(id vals, id fb)
 {
 	double c[3];
@@ -801,14 +849,23 @@ mkd_panel_assets_release(PA *e)
 		free(e);
 	}
 }
+static CS
+panel_side(CS loc)
+{
+	if (!loc)
+		return 0;
+	if (!strcmp(loc, "shadow"))
+		return "shadow";
+	if (!strcmp(loc, "top"))
+		return "north";
+	if (!strcmp(loc, "bottom"))
+		return "south";
+	return 0;
+}
 PA *
 mkd_panel_assets_retain(CS dir, CS loc, char *err, size_t sz)
 {
-	CS side = !loc                   ? 0 :
-	          !strcmp(loc, "shadow") ? "shadow" :
-	          !strcmp(loc, "top")    ? "north" :
-	          !strcmp(loc, "bottom") ? "south" :
-	                                   0;
+	CS side = panel_side(loc);
 	struct mkd_frame_assets *fa;
 	PA *e = 0, *tmp = 0;
 	char *dup;
@@ -1041,11 +1098,7 @@ margin_walk_cb(const struct mkd_manifest_entry *ent, void *raw)
 int
 mkd_panel_margins_err(CS dir, CS loc, double out[4], char *err, size_t sz)
 {
-	CS side = !loc                   ? 0 :
-	          !strcmp(loc, "shadow") ? "shadow" :
-	          !strcmp(loc, "top")    ? "north" :
-	          !strcmp(loc, "bottom") ? "south" :
-	                                   0;
+	CS side = panel_side(loc);
 	struct margin_walk_ctx ctx;
 	struct margin_ent *me = 0, *tmp = 0;
 	struct mkd_frame_margins fm;
@@ -1156,6 +1209,12 @@ mkd_panel_cache_clear(void)
 		mc[i] = 0;
 	}
 	mcn = 0;
+	for (i = 0; i < tcn; i++) {
+		free(tc[i]->dir);
+		free(tc[i]);
+		tc[i] = 0;
+	}
+	tcn = 0;
 	pthread_mutex_unlock(&clk);
 	mkd_space_clear_display_cache();
 }

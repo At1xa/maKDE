@@ -14,6 +14,7 @@
 #include "arm64-match.h"
 #include "code-page.h"
 #include "reveal-state.h"
+#include "server-popup.h"
 #include "server-sky.h"
 #include "skylight-build.h"
 #define F MKD_A64_EXACT
@@ -1206,9 +1207,10 @@ drag_restore(void)
 static const char *
 restore_all(FILE *out, int do_out)
 {
-	const char *e3 = wa_restore(), *e2 = drag_restore(),
+	const char *e4 = mkd_server_popup_restore(), *e3 = wa_restore(),
+		   *e2 = drag_restore(),
 		   *e = do_out ? outputs_restore(out) : 0;
-	return e ? e : (e2 ? e2 : e3);
+	return e ? e : (e2 ? e2 : (e3 ? e3 : e4));
 }
 int
 mkd_window_drag_installed(void)
@@ -1267,6 +1269,10 @@ mkd_server_cmd(const char *cmd, FILE *out, const char **err)
 			a[3], out);
 		if (!*err && (*err = wa_apply(a[3], a[4], a[5], a[6])))
 			(void)outputs_restore(out);
+		if (!*err && (*err = mkd_server_popup_install(stxt, scnt))) {
+			(void)wa_restore();
+			(void)outputs_restore(out);
+		}
 		return *err ? (void)drag_restore() : (void)0, 1;
 	}
 	if (EQ("outputs-restore")) {
@@ -1278,11 +1284,13 @@ mkd_server_cmd(const char *cmd, FILE *out, const char **err)
 			fprintf(out,
 			        "Window drag exclusion %s, %lu rectangle(s)."
 			        "\nWork area %s (top %d pt, bottom %d pt, "
-			        "screen %dx%d).\n",
+			        "screen %dx%d).\nPopup anchor %s.\n",
 			        mkd_window_drag_installed() ? "installed" :
-			                                       "native",
+			                                      "native",
 			        s_dc, wa_on ? "installed" : "native", wa_top,
-			        wa_bot, wa_sw, wa_sh);
+			        wa_bot, wa_sw, wa_sh,
+			        mkd_server_popup_installed() ? "installed" :
+			                                       "native");
 		return 1;
 	}
 	if (EQ("outputs-trace")) {

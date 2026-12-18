@@ -25,16 +25,16 @@ mkd_popup_slot(CGRect slot, CGRect screen, double edge, double spacing)
 }
 
 int
-mkd_popup_view_anchor(id view, double edge, double spacing,
-                       struct mkd_popup_anchor *out)
+mkd_popup_rect_anchor(id view, CGRect rect, double edge, double spacing,
+                      struct mkd_popup_anchor *out)
 {
 	id win = MID(view, "window"), screen;
 	CGRect slot;
 
 	if (!win || !out)
 		return 0;
-	slot = MSG2(CGRect, view, "convertRect:toView:", CGRect,
-	            mkd_bounds(view), id, nil);
+	slot = MSG2(CGRect, view, "convertRect:toView:", CGRect, rect, id,
+	            nil);
 	slot = MSG1(CGRect, win, "convertRectToScreen:", CGRect, slot);
 	if (CGRectIsEmpty(slot))
 		return 0;
@@ -45,33 +45,12 @@ mkd_popup_view_anchor(id view, double edge, double spacing,
 	return 1;
 }
 
-CGPoint
-mkd_popup_place(const struct mkd_popup_anchor *a, CGSize sz,
-                 struct PopupMargin m)
+int
+mkd_popup_view_anchor(id view, double edge, double spacing,
+                      struct mkd_popup_anchor *out)
 {
-	double w, x, y, ed, sp, mn_x, mx_x, mn_y, mx_y;
-
-	if (!a)
-		return CGPointZero;
-	sp = popup_spacing_clamp(a->spacing);
-	ed = isfinite(a->edge) ? a->edge :
-	                         (a->top ? CGRectGetMinY(a->slot) :
-	                                   CGRectGetMaxY(a->slot));
-	w = fmax(0.0, sz.width - m.left - m.right);
-	x = a->align == MKD_POPUP_ALIGN_CENTER ?
-	            round(CGRectGetMidX(a->slot) - w / 2.0) :
-	            round(CGRectGetMinX(a->slot));
-	y = popup_edge_top(ed, a->top, sz.height, a->top ? m.top : m.bottom,
-	                   sp);
-	if (!CGRectIsEmpty(a->screen)) {
-		mn_x = CGRectGetMinX(a->screen) + sp;
-		mx_x = CGRectGetMaxX(a->screen) - sp - w;
-		x = mx_x < mn_x ? mn_x : fmax(mn_x, fmin(x, mx_x));
-		mn_y = CGRectGetMinY(a->screen) + sp + sz.height - m.bottom;
-		mx_y = CGRectGetMaxY(a->screen) - sp + m.top;
-		y = mx_y < mn_y ? mx_y : fmin(mx_y, fmax(y, mn_y));
-	}
-	return CGPointMake(x - m.left, y);
+	return mkd_popup_rect_anchor(view, mkd_bounds(view), edge, spacing,
+	                             out);
 }
 
 CGPoint

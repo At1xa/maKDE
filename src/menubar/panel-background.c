@@ -98,7 +98,6 @@ struct mkd_panel_bg {
 };
 typedef struct panel_bg_slot Slot;
 typedef struct mkd_panel_bg BG;
-static BOOL bg_docked = NO;
 static double bg_floatingness = 1.0;
 static char fx_gate_key, fx_noise_want_key, op_gen_key, op_opaque_key, fx_key,
 	noise_key;
@@ -141,11 +140,6 @@ norm_cfg(PC *c, int fs, int integ, double pose)
 		c->floatingness = 0.0;
 	} else if (integ && c->floating)
 		c->floatingness = pose;
-}
-void
-mkd_panel_bg_set_docked(BOOL d)
-{
-	bg_docked = d;
 }
 double
 mkd_panel_bg_floatingness(void)

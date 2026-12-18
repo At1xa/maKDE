@@ -895,11 +895,12 @@ run_gpu_tests(void *arg)
 	mkd_put(t0, "x", mkd_integer(0));
 	mkd_put(t0, "width", mkd_integer(60));
 	mkd_put(t0, "title", STR("File"));
+	mkd_put(t0, "bold", mkd_boolean(1));
 	mkd_put(t0, "enabled", mkd_boolean(1));
 	t1 = MID(CLS("NSMutableDictionary"), "dictionary");
 	mkd_put(t1, "x", mkd_integer(60));
 	mkd_put(t1, "width", mkd_integer(60));
-	mkd_put(t1, "title", STR("Edit"));
+	mkd_put(t1, "title", STR("File"));
 	mkd_put(t1, "enabled", mkd_boolean(0));
 	titles_arr[0] = t0;
 	titles_arr[1] = t1;
@@ -920,6 +921,9 @@ run_gpu_tests(void *arg)
 		edit_layer = mkd_count(subl) >= 2 ? mkd_at(subl, 1) : nil;
 	}
 	normal_menu_contents = file_layer ? MID(file_layer, "contents") : nil;
+	check_that(normal_menu_contents && edit_layer &&
+	                   MID(edit_layer, "contents") == normal_menu_contents,
+	           "application and sibling titles share the configured font");
 	if (normal_menu_contents)
 		CFRetain(normal_menu_contents);
 	check_that(file_layer && edit_layer &&

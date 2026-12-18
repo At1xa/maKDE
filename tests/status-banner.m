@@ -89,6 +89,26 @@ static void makeInvisibleFixture(NSWindow *w) {
 	w.hasShadow = NO;
 	w.ignoresMouseEvents = YES;
 }
+
+/* Simulate the native monitor dismissing a module before the panel's
+ * forwarded press arrives, without sending input to the desktop. */
+static void orderOutDuringPress(NSWindow *window, NSPoint point) {
+	Method mouse = class_getClassMethod(NSEvent.class, @selector(mouseLocation));
+	Method buttons = class_getClassMethod(NSEvent.class, @selector(pressedMouseButtons));
+	IMP position = imp_implementationWithBlock(^NSPoint(id obj){ (void)obj; return point; });
+	IMP pressed = imp_implementationWithBlock(^NSUInteger(id obj){ (void)obj; return 1; });
+	IMP oldMouse = method_setImplementation(mouse, position);
+	IMP oldButtons = method_setImplementation(buttons, pressed);
+
+	@try {
+		[window orderOut:nil];
+	} @finally {
+		method_setImplementation(buttons, oldButtons);
+		method_setImplementation(mouse, oldMouse);
+		imp_removeBlock(pressed);
+		imp_removeBlock(position);
+	}
+}
 static NSWindow *newAgentWin(NSMutableArray *all, NSRect r, NSInteger lvl, NSString *ident) {
 	NSWindow *w = ((id (*)(id, SEL, NSRect))objc_msgSend)(
 	    [objc_getClass("MenuBarCore.DisplayItemAppKitWindow") alloc],
@@ -135,6 +155,8 @@ int main(int argc, char **argv) { @autoreleasepool {
 	uint64_t soundId = 0, bentoId = 0;
 	const char *st;
 	int rc = 1;
+	Method monitor = class_getClassMethod(NSEvent.class, @selector(addGlobalMonitorForEventsMatchingMask:handler:));
+	IMP nativeMonitor = method_getImplementation(monitor);
 
 	if (argc != 2 || !getenv("MKD_PANEL_CHANNEL")) return 2;
 	test_app_init(0); registerClasses(); test_mkdtemp(dir, sizeof(dir), "mkd-banner");
@@ -173,6 +195,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 
 		test_write_bar_json(@(dir), @{@"location": @"top", @"thickness": @((int)panelH), @"integrated": @YES, @"customViews": @YES});
 		REQUIRE(!strncmp(call("set", dir), "PASS:", 5), "set failed");
+		REQUIRE(method_getImplementation(monitor) == nativeMonitor, "tray intercepted app-owned NSEvent monitor registration");
 		REQUIRE(!barPre.isVisible && barPre.windowNumber <= 0, "pre bar not retired");
 		REQUIRE(bannerPre.isVisible && bannerPre.windowNumber > 0, "pre banner retired");
 		[bannerPre orderOut:nil];
@@ -183,6 +206,15 @@ int main(int argc, char **argv) { @autoreleasepool {
 		barNew = newAgentWin(wins, NSMakeRect(NSMinX(scr) + 40, topEdge, 140, 24), 24, @"menu-bar-new");
 		[barNew orderFront:nil]; REQUIRE(!barNew.isVisible, "level-24 ordered on orderFront");
 		[barNew orderFrontRegardless]; REQUIRE(!barNew.isVisible, "level-24 ordered on orderFrontRegardless");
+		[NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidChangeScreenParametersNotification object:NSApp];
+		REQUIRE(test_pump_runloop_until(^BOOL{ return barNew.windowNumber <= 0; }, 1.0),
+		    "screen reconfiguration kept a recreated native bar backing");
+		REQUIRE(bannerPre.windowNumber > 0, "screen reconfiguration retired a system banner");
+		[barNew setFrame:NSMakeRect(NSMinX(scr) + 40, topEdge, 160, 24) display:NO];
+		REQUIRE(barNew.windowNumber <= 0, "setFrame:display: kept a recreated native bar backing");
+		[barNew setFrame:NSMakeRect(NSMinX(scr) + 40, topEdge, 180, 24) display:NO animate:NO];
+		REQUIRE(barNew.windowNumber <= 0, "setFrame:display:animate: kept a recreated native bar backing");
+		REQUIRE(bannerPre.windowNumber > 0, "setFrame retired a system banner");
 
 		postSlots(slotsNotif, getpid() + 100000, @[
 			@{@"applet": @"sound", @"scene": @"com.apple.menuextra.sound", @"frame": NSStringFromRect(soundSlot), @"edge": @(topEdge), @"spacing": @4},
@@ -412,7 +444,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 		REQUIRE(parsePlacements(call("verify", "")) == placements + 1, "legacy animate+orderFront double counted");
 
 		{
-			NSWindow *modW;
+			NSWindow *modW, *next;
 			NSView *sub;
 			NSRect settledFrame;
 			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
@@ -435,10 +467,59 @@ int main(int argc, char **argv) { @autoreleasepool {
 			[modW setFrameTopLeftPoint:NSMakePoint(10, 10)];
 			REQUIRE(NSEqualRects(modW.frame, settledFrame),
 			    "closing unsettled ModuleWindow jumped on teardown");
+			[sub setHidden:NO];
+			orderOutDuringPress(modW, NSMakePoint(NSMidX(soundSlot), NSMidY(soundSlot)));
+			REQUIRE(modW.visible, "native monitor closed module before forwarded tray press");
+			call("remote-ax", [NSString stringWithFormat:@"%llu", soundId].UTF8String);
 			[modW orderOut:nil];
+			REQUIRE(modW.visible, "tray switch hid the old module before replacement");
+			next = [[modW.class alloc] initWithContentRect:NSMakeRect(NSMinX(soundSlot), NSMinY(soundSlot) - 200, 200, 200)
+			    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+			[wins addObject:next]; makeInvisibleFixture(next); next.releasedWhenClosed = NO;
+			sub = [[NSView alloc] initWithFrame:NSMakeRect(4, 4, 192, 106)];
+			[next.contentView addSubview:sub];
+			[next orderFront:nil];
+			REQUIRE(modW.visible && next.alphaValue == 0, "unsettled module released its predecessor");
+			sub.frame = NSMakeRect(4, 4, 192, 192);
+			REQUIRE(test_pump_runloop_until(^BOOL{ return next.visible && next.alphaValue >= 0.99 && !modW.visible; }, 1.0),
+			    "settled module did not replace the old module");
+			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
+			[next close];
+			REQUIRE(next.visible, "native close bypassed the tray switch");
+			[modW orderFront:nil];
+			REQUIRE(!next.visible && modW.visible && modW.alphaValue >= 0.99,
+			    "settled module did not release a deferred close");
+			orderOutDuringPress(modW, NSMakePoint(NSMidX(ccSlot), NSMidY(ccSlot)));
+			REQUIRE(!modW.visible, "same-item dismissal was deferred");
+			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
+			[modW orderFront:nil];
+			orderOutDuringPress(modW, NSMakePoint(NSMidX(scr), NSMidY(scr)));
+			REQUIRE(!modW.visible, "outside dismissal was deferred");
+			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
+			[modW orderFront:nil];
+			orderOutDuringPress(modW, NSMakePoint(NSMinX(soundSlot) - 16, NSMidY(soundSlot)));
+			REQUIRE(modW.visible, "foreign tray press lost its predecessor");
+			call("remote-popup-close", "");
+			REQUIRE(!modW.visible, "panel acknowledgement left the old module visible");
+			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
+			[modW orderFront:nil];
+			call("remote-ax", [NSString stringWithFormat:@"%llu", soundId].UTF8String);
+			[modW orderOut:nil];
+			REQUIRE(modW.visible && test_pump_runloop_until(^BOOL{ return !modW.visible; }, 1.0),
+			    "failed tray switch did not release the old module on timeout");
+			[next orderFront:nil];
+			call("remote-ax", [NSString stringWithFormat:@"%llu", bentoId].UTF8String);
+			[next orderOut:nil];
+			[next orderFront:nil];
+			REQUIRE(next.visible && next.alphaValue >= 0.99,
+			    "reused window disappeared during a tray switch");
+			call("remote-ax", [NSString stringWithFormat:@"%llu", soundId].UTF8String);
+			[next close];
+			REQUIRE(next.visible, "reused module lost the next switch");
+			REQUIRE(!strncmp(call("restore", ""), "PASS:", 5), "restore failed");
+			REQUIRE(!next.visible, "restore leaked a pending module close");
 		}
 
-		REQUIRE(!strncmp(call("restore", ""), "PASS:", 5), "restore failed");
 		REQUIRE(legacyB.level == 0 && legacyB.collectionBehavior == 0, "restore did not revert legacy props");
 		[legacyB orderOut:nil];
 		[barNew orderFront:nil]; REQUIRE(barNew.isVisible, "restore did not unhook agent"); [barNew orderOut:nil];
@@ -446,6 +527,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 		REQUIRE(strstr(st, "bannerHook=off,") && strstr(st, "observers=0,"), "post-restore leak");
 
 		REQUIRE(!strncmp(call("set", dir), "PASS:", 5) && strstr(call("verify", ""), "bannerHook=on,"), "2nd set failed");
+		REQUIRE(method_getImplementation(monitor) == nativeMonitor, "reloaded tray intercepted native event monitors");
 		REQUIRE(!strncmp(call("restore", ""), "PASS:", 5), "2nd restore failed");
 		st = call("verify", "");
 		REQUIRE(strstr(st, "bannerHook=off,") && strstr(st, "observers=0,"), "2nd restore leak");

@@ -12,7 +12,6 @@
 #include "../objc-hook.h"
 #include "../objc.h"
 #include "../menubar/popup-anchor.h"
-#include "../menubar/popup-menu.h"
 #include "../menubar/popup-place.h"
 #include "../menubar/popup-session.h"
 #include "../menubar/remote.h"
@@ -77,6 +76,8 @@ set_active(struct mkd_panel_popup *p, enum mkd_popup_surface kind, pid_t pid,
 static void
 clear_active(struct mkd_panel_popup *p)
 {
+	if (p->active.kind == MKD_PS_MENU)
+		mkd_ax_menu_anchor_disarm(p->active.pid);
 	if (PS_REMOTE(p->active.kind)) {
 		p->last_pid = p->active.pid;
 		p->last_closed_at = mkd_uptime();
@@ -98,7 +99,6 @@ cancel_defer_tmr(struct mkd_panel_popup *p)
 	dispatch_source_t t = p->defer_tmr;
 
 	p->deferred_gen++;
-	p->deferred_pid = 0;
 	if (t) {
 		p->defer_tmr = NULL;
 		dispatch_source_cancel(t);
@@ -145,11 +145,21 @@ mkd_panel_popup_owner_exited(struct mkd_panel_popup *p, pid_t pid)
 
 void
 mkd_panel_popup_prepare_click(struct mkd_panel_popup *p,
-                               enum mkd_popup_surface kind, pid_t pid)
+                              enum mkd_popup_surface kind, pid_t pid,
+                              uint64_t idv)
 {
 	enum mkd_popup_surface cur = p->active.kind;
 
 	mkd_panel_popup_record_click(p, 0.0);
+	/* Returning to the original owner supersedes a pending switch. */
+	cancel_defer_tmr(p);
+	if (kind == MKD_PS_MENU && idv) {
+		if (cur != MKD_PS_NONE &&
+		    (cur != kind || p->active.pid != pid))
+			mkd_panel_popup_dismiss(p);
+		set_active(p, kind, pid, idv, 1, nil);
+		return;
+	}
 	if (cur == MKD_PS_NONE || (PS_LOCAL(cur) && PS_LOCAL(kind)) ||
 	    (PS_REMOTE(cur) && cur == kind && pid > 0 && p->active.pid == pid))
 		return;
@@ -157,16 +167,11 @@ mkd_panel_popup_prepare_click(struct mkd_panel_popup *p,
 	 * until the target owner reports open=1 (with a 200ms fallback for
 	 * toggle items that do not open a popup) to avoid an empty frame. */
 	if (cur == MKD_PS_TRAY && kind == MKD_PS_TRAY && pid > 0) {
-		uint64_t g = ++p->deferred_gen;
+		uint64_t g;
 		pid_t old_pid = p->active.pid;
-		dispatch_source_t t = p->defer_tmr;
+		dispatch_source_t t;
 
-		p->deferred_pid = old_pid;
-		if (t) {
-			p->defer_tmr = NULL;
-			dispatch_source_cancel(t);
-			dispatch_release(t);
-		}
+		g = p->deferred_gen;
 		if ((t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0,
 		                                0,
 		                                dispatch_get_main_queue()))) {
@@ -185,7 +190,8 @@ mkd_panel_popup_prepare_click(struct mkd_panel_popup *p,
 			dispatch_source_set_timer(
 				t,
 				dispatch_time(DISPATCH_TIME_NOW,
-				              200LL * NSEC_PER_MSEC),
+				              (int64_t)MKD_POPUP_HOLD_MS *
+				                      NSEC_PER_MSEC),
 				DISPATCH_TIME_FOREVER, 10LL * NSEC_PER_MSEC);
 			dispatch_resume(t);
 			return;
@@ -290,7 +296,7 @@ handle_popup_click(struct mkd_panel_popup *p, id dict, pid_t pid)
 	    !mkd_kind(xo, "NSNumber") || !mkd_kind(yo, "NSNumber") ||
 	    (!aok && !(p->last_pid == pid && now - p->last_closed_at < 1.0)))
 		return;
-	if (aok)
+	if (aok && p->active.kind != MKD_PS_TRAY)
 		clear_active(p);
 	pt = CGPointMake(mkd_double(xo), mkd_double(yo));
 	btn = mkd_kind(bo, "NSNumber") ? (unsigned long)mkd_u64v(bo) : 0UL;
@@ -346,6 +352,14 @@ mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
 		handle_popup_click(p, dict, pid);
 		return;
 	}
+	if (mkd_eqs(ko, "navigate")) {
+		id dir = mkd_get(dict, "direction");
+
+		io = mkd_get(dict, "id");
+		if (mkd_kind(dir, "NSNumber") && mkd_kind(io, "NSNumber"))
+			mkd_ax_menu_navigate(pid, mkd_u64v(io), nsint(dir));
+		return;
+	}
 	if (!mkd_kind((oo = mkd_get(dict, "open")), "NSNumber") ||
 	    (kind = mkd_eqs(ko, "menu") ? MKD_PS_MENU :
 	            mkd_eqs(ko, "tray") ? MKD_PS_TRAY :
@@ -353,6 +367,14 @@ mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
 		return;
 	io = mkd_get(dict, "id");
 	has_id = mkd_kind(io, "NSNumber") != 0;
+	/* Only a local click starts tracking. An old reply must never end
+	 * a later click, even on the same title. */
+	if (kind == MKD_PS_MENU) {
+		if (!nsint(oo) && has_id && p->active.kind == kind &&
+		    p->active.pid == pid && p->active.id == mkd_u64v(io))
+			clear_active(p);
+		return;
+	}
 	pto = mkd_kind(mkd_get(dict, "port"), "NSString") ?
 	              mkd_get(dict, "port") :
 	              nil;
@@ -364,8 +386,7 @@ mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
 		           pto);
 	} else if (p->active.kind == kind && p->active.pid == pid &&
 	           (!p->active.has_id || !has_id ||
-	            p->active.id == mkd_u64v(io) ||
-	            (kind == MKD_PS_MENU && !mkd_u64v(io)))) {
+	            p->active.id == mkd_u64v(io))) {
 		clear_active(p);
 	}
 }
@@ -560,7 +581,7 @@ mkd_panel_popup_open_local(struct mkd_panel_popup *p,
 	    p->last_closed.kind == t.kind && p->last_closed.view == t.view &&
 	    p->last_closed.id == t.id)
 		return 0;
-	mkd_panel_popup_prepare_click(p, kind, getpid());
+	mkd_panel_popup_prepare_click(p, kind, getpid(), idv);
 	clear_replay(p);
 	if (p->ops->retain)
 		p->ops->retain(p->ctx);

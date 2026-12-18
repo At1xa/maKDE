@@ -1,4 +1,7 @@
-/* Requires CoreGraphics/CGGeometry.h; objc/runtime.h for ObjC functions. */
+/* Requires CoreGraphics/CGGeometry.h and math.h; objc/runtime.h for ObjC
+ * functions. */
+#define MKD_POPUP_HOLD_MS 200
+
 struct PopupMargin {
 	double top, left, bottom, right;
 };
@@ -20,7 +23,7 @@ struct mkd_popup_anchor {
 static inline double
 popup_spacing_clamp(double spacing)
 {
-	return spacing > 0.0 && (spacing - spacing) == 0.0 ? spacing : 0.0;
+	return spacing > 0.0 && isfinite(spacing) ? spacing : 0.0;
 }
 
 static inline double
@@ -54,11 +57,45 @@ struct mkd_popup_layout {
 };
 
 struct mkd_popup_anchor mkd_popup_slot(CGRect, CGRect, double, double);
-CGPoint mkd_popup_place(const struct mkd_popup_anchor *a, CGSize size,
-                         struct PopupMargin margin);
+/* Top left of the window in upward-positive coordinates. Only the
+ * visible content, excluding shadow margins, must fit the screen. */
+static inline CGPoint
+mkd_popup_place(const struct mkd_popup_anchor *a, CGSize size,
+                struct PopupMargin m)
+{
+	double x, y, edge, width, spacing, left, right, top, bottom;
+
+	if (!a)
+		return (CGPoint){ 0, 0 };
+	spacing = popup_spacing_clamp(a->spacing);
+	edge = a->edge;
+	if (!isfinite(edge))
+		edge = a->slot.origin.y + (a->top ? 0 : a->slot.size.height);
+	width = fmax(0, size.width - m.left - m.right);
+	x = a->slot.origin.x;
+	if (a->align == MKD_POPUP_ALIGN_CENTER)
+		x += (a->slot.size.width - width) / 2;
+	x = round(x);
+	y = popup_edge_top(edge, a->top, size.height,
+	                   a->top ? m.top : m.bottom, spacing);
+	if (a->screen.size.width > 0 && a->screen.size.height > 0) {
+		left = a->screen.origin.x + spacing;
+		right = a->screen.origin.x + a->screen.size.width - spacing -
+		        width;
+		bottom = a->screen.origin.y + spacing + size.height - m.bottom;
+		top = a->screen.origin.y + a->screen.size.height - spacing +
+		      m.top;
+		x = fmax(left, fmin(x, right));
+		y = fmin(top, fmax(y, bottom));
+	}
+	return CGPointMake(x - m.left, y);
+}
+
 CGPoint popup_place(CGRect slot, double edge, CGRect screen, CGSize size,
                     struct PopupMargin margin, double spacing);
 #if defined(_OBJC_RUNTIME_H) || defined(_OBJC_OBJC_H_) || defined(__OBJC__)
+int mkd_popup_rect_anchor(id view, CGRect rect, double edge, double spacing,
+                          struct mkd_popup_anchor *out);
 int mkd_popup_view_anchor(id, double, double, struct mkd_popup_anchor *);
 struct PopupMargin mkd_popup_content(id window, int *ready);
 int mkd_popup_menu_present_anchored(id menu,

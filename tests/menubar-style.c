@@ -7,6 +7,7 @@
 #include <ptrauth.h>
 #include <sys/mman.h>
 #include "../src/menubar/code-page.h"
+#include "../src/menubar/server-popup.h"
 #include "../src/menubar/server-sky.h"
 #include "../src/menubar/server-style.h"
 #include "../src/objc.h"
@@ -423,6 +424,8 @@ main(void)
 		"{\"bg\":\"#000\"} trailing\0\1";
 	struct mkd_style_cfg c;
 	const char *err = NULL, *p;
+	const uint32_t *stxt = NULL;
+	size_t scnt = 0;
 	CHECK(PJ("{}") && !err && c.dark == 1 && NEAR(c.bg[0], 0.16) &&
 	      NEAR(EA, 1));
 	CHECK(PJ("{\"bg\":\"#fff\",\"blur\":true,\"radius\":6,\"height\":28,"
@@ -449,6 +452,11 @@ main(void)
 	err = NULL;
 	CHECKF(mkd_style_verify_skylight(&err), "FAIL: SkyLight: %s",
 	       err ? err : "unknown");
+	err = NULL;
+	CHECKF(mkd_sky_text(&stxt, &scnt, &err), "FAIL: SkyLight text: %s",
+	       err ? err : "unknown");
+	CHECKF(!(err = mkd_server_popup_verify(stxt, scnt)),
+	       "FAIL: SkyLight popup: %s", err);
 	run_cycle(1u), run_cycle(2u), run_cycle(3u);
 	puts("PASS: menu-bar style JSON, SkyLight QFA/Solarium contract, "
 	     "mixed hooks, restore race and layer tree verified");

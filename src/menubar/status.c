@@ -3,6 +3,7 @@
 #include <mach-o/loader.h>
 #include "arm64-match.h"
 #include "status-internal.h"
+#include "status-menus.h"
 
 #define STRINGIFY(a) #a
 #define STRINGIFY_VALUE(a) STRINGIFY(a)
@@ -127,10 +128,15 @@ emit_popup_state(uint64_t idv, int open)
 void
 mod_pop_close(id w, int emit)
 {
-	id pid = mkd_assoc(w, (&mkd_st.popkey));
-	if (pid)
-		mkd_setassoc(w, (&mkd_st.popkey), nil),
-			emit ? emit_popup_state(mkd_u64v(pid), 0) : (void)0;
+	id item = mkd_assoc(w, &mkd_st.popkey);
+	uint64_t idv;
+
+	if (!item)
+		return;
+	idv = mkd_u64v(item);
+	mkd_setassoc(w, &mkd_st.popkey, nil);
+	if (emit)
+		emit_popup_state(idv, 0);
 }
 void
 clear_pentry(id e)
@@ -1158,12 +1164,10 @@ rframe(id e, CGRect f, CGFloat sc)
 	struct entry *d = DT(e);
 	IOSurfaceRef sf, pv;
 	int pub = 0;
-	id fg = mkd_get(mkd_st.cfg, "text");
-	if (mkd_count(fg) == 3)
-		mkd_status_render_appearance(d->root,
-		                              mkd_double(mkd_at(fg, 0)),
-		                              mkd_double(mkd_at(fg, 1)),
-		                              mkd_double(mkd_at(fg, 2)));
+	const double *fg = mkd_st.text_color;
+
+	if (mkd_st.has_text_color)
+		mkd_status_render_appearance(d->root, fg[0], fg[1], fg[2]);
 	mkd_st.rndr = 1;
 	sf = mkd_status_render_cached(&d->cvs, d->scene ? nil : d->root,
 	                               CTRL(d), f.size.width, f.size.height,
@@ -1656,13 +1660,14 @@ addhooks_op(struct mkd_addhook *hk, Class cls, const struct addhook_desc *d,
 static void
 unhookall(int fin)
 {
-	id ks, tok;
+	id ks;
 	unsigned long j, n;
 	clear_st_replay();
 	clear_st_replayed();
 	objc_storeWeak(&mkd_st.st_in_e, 0);
 	mkd_st.st_in_btn = 0;
 	mkd_st.st_in_ts = mkd_st.st_in_at = 0.0;
+	tray_switch_finish(nil);
 	mkd_popup_session_teardown(&mkd_st.st_sess);
 	if (!mkd_popup_session_active(&mkd_st.st_sess)) {
 		mkd_assign((&mkd_st.st_cur_e), 0);
@@ -1673,25 +1678,7 @@ unhookall(int fin)
 	}
 	mod_unhook_all(fin);
 	mkd_status_banner_uninstall(fin);
-	mkd_hook_remove(&mkd_st.evh[EV_ADD]);
-	for (j = 0; j < mkd_st.nmons; j++) {
-		if ((tok = mkd_weak_load(mkd_st.mons[j].wtok))) {
-			mkd_st.evh[EV_REM].method ?
-				((void (*)(id, SEL, id))mkd_st.evh[EV_REM].original)(
-					CLS("NSEvent"),
-					sel_registerName("removeMonitor:"),
-					tok) :
-				MV1(CLS("NSEvent"), "removeMonitor:", id, tok);
-			MV2(CLS("NSEvent"),
-			    "addGlobalMonitorForEventsMatchingMask:handler:",
-			    unsigned long long, mkd_st.mons[j].msk, id,
-			    (id)mkd_st.mons[j].orig);
-		}
-		mkd_weak_release(mkd_st.mons[j].wtok);
-		mkd_rel((id)mkd_st.mons[j].orig);
-	}
-	mkd_st.nmons = 0;
-	mkd_hook_remove(&mkd_st.evh[EV_REM]);
+	mkd_hook_remove(&mkd_st.agent_monitor);
 	mkd_hook_remove(&mkd_st.timrh);
 	mkd_hook_remove(&mkd_st.timmh);
 	mkd_st.tim_dirty = mkd_st.tim_open = 0;
@@ -1739,7 +1726,8 @@ restore(int kc)
 	mkd_status_retry_cancel(&mkd_st.pxret);
 	irestore();
 	mkd_status_banner_clear_slots();
-	mkd_st.ag_on = mkd_st.role = 0;
+	mkd_status_menus_stop();
+	mkd_st.role = 0;
 	mkd_status_agent_restore();
 	rmpairs(&mkd_st.pobs);
 	if (mkd_st.awid >= 0)
@@ -1802,14 +1790,18 @@ stline(void)
 	                "pixelLastResult=%d, retiredClocks=%lu, layouts=%lu, "
 	                "moduleHook=%s, bannerHook=%s, bannerPlacements=%lu, "
 	                "sourceContexts=0, observers=%lu, lifecycleItems=%lu, "
-	                "lifecycleError=%s, skyHits=%lu.\n",
-	                mkd_st.inst ? "PASS:" : "ERROR:", mkd_st.inst ? "on" : "off", ne, nr,
-	                mkd_utf8(rs), nrt_, mkd_st.pxr, mkd_st.pxp, mkd_st.pxf, mkd_st.inst ? restr() : 0,
-	                mkd_st.pxtr != NULL, (int)mkd_st.pxlast, nrc, mkd_st.nlay, mkd_st.mst,
+	                "lifecycleError=%s, skyHits=%lu, menuApps=%d, "
+	                "menuDiag=%s.\n",
+	                mkd_st.inst ? "PASS:" : "ERROR:",
+	                mkd_st.inst ? "on" : "off", ne, nr, mkd_utf8(rs), nrt_,
+	                mkd_st.pxr, mkd_st.pxp, mkd_st.pxf,
+	                mkd_st.inst ? restr() : 0, mkd_st.pxtr != NULL,
+	                (int)mkd_st.pxlast, nrc, mkd_st.nlay, mkd_st.mst,
 	                mkd_status_banner_state(),
 	                mkd_status_banner_placements(), mkd_st.nobs, nlc,
 	                mkd_status_lifecycle_error(),
-	                mkd_status_agent_sky_hits()) < 0 ?
+	                mkd_status_agent_sky_hits(), mkd_status_menus_count(),
+	                mkd_status_menus_diag()) < 0 ?
 	               NULL :
 	               res;
 }
@@ -1837,6 +1829,10 @@ on_panel_note(int kind, id n)
 	         mkd_kind(mkd_get(l, "frames"), "NSArray"))
 		aslay(mkd_get(l, "frames"));
 	else if (kind == 2 && mkd_st.inst) {
+		if (mkd_st.role == 2) {
+			mkd_status_menus_republish();
+			return;
+		}
 		DP(&mkd_st.pxhost);
 		mkd_status_retry_cancel(&mkd_st.pxret);
 		rstpx(1);
@@ -1850,16 +1846,10 @@ on_win_note(int kind, id w, unsigned long ig)
 	if (!mkd_st.inst || ig != mkd_st.gen)
 		return;
 	if (kind == 0) {
-		int is_mod = IS(w, mkd_st.modhk[MH_TL].type), hold = 0;
+		int is_mod = IS(w, mkd_st.modhk[MH_TL].type);
 		me = mkd_st.mods ? MSG1(id, mkd_st.mods, "objectForKey:", id, w) : nil;
-		if (is_mod) {
-			id hw = mkd_weak_load(mkd_st.mod_sw_wk);
-			hold = mkd_st.mod_hold && hw && hw != w;
-			if (mkd_st.mod_hold && (!hw || hw == w))
-				mod_sw_flush(w);
-			mkd_rel(hw);
-			mod_pop_close(w, !hold);
-		}
+		if (is_mod)
+			mod_pop_close(w, 1);
 		if (mkd_st.mods)
 			mkd_del(mkd_st.mods, w);
 		expopen(me, NO);
@@ -1895,15 +1885,24 @@ on_win_note(int kind, id w, unsigned long ig)
 	  CFRelease(hd);
 	});
 }
+/* Keep the retired menu bar's click monitors out of MenuBarAgent.
+ * AppKit must own the original block for every accepted registration.
+ * Its token can outlive the runtime even after removeMonitor:. */
+static id
+agent_monitor(id self, SEL cmd, unsigned long long mask, id handler)
+{
+	IMP next = mkd_st.agent_monitor.original;
+
+	if (mask == 0x2ULL || mask == 0x0200000aULL)
+		return nil;
+	return ((id (*)(id, SEL, unsigned long long, id))next)(self, cmd, mask,
+	                                                       handler);
+}
+
 static const char *
 set_cmd(const char *path)
 {
-	static const struct mkd_hook_desc evd[EV_CNT] = {
-		HK("NSEvent", "addGlobalMonitorForEventsMatchingMask:handler:",
-		   "@32@0:8Q16@?24", 1, addmon),
-		HK("NSEvent", "removeMonitor:", "v24@0:8@16", 1, remmon),
-	},
-	                                   shd[SH_CNT] = {
+	static const struct mkd_hook_desc shd[SH_CNT] = {
 		HK("NSView", "setNeedsDisplay:", "v20@0:8B16", 0, v_nd),
 		HK("NSView", "setNeedsDisplayInRect:", "v48@0:8" DRECT "16", 0,
 		   v_ndr),
@@ -1960,12 +1959,16 @@ set_cmd(const char *path)
 		    pn.location == MKD_PANEL_LOCATION_TOP ? pn.thickness : 0))
 		return "ERROR: native notification work area unavailable.\n";
 	mkd_assign((&mkd_st.cfg), pd);
+	mkd_st.has_text_color =
+		mkd_surface_rgb(mkd_get(pd, "text"), mkd_st.text_color);
 	mkd_st.pflt = pn.floating != 0;
 	mkd_st.ploc = pn.location;
 	if (hot) {
 		if (mkd_st.role != 0) {
-			if (mkd_st.role == 2)
+			if (mkd_st.role == 2) {
 				RETAG();
+				mkd_status_menus_republish();
+			}
 			mkd_status_compact_memory(1);
 			return NULL;
 		}
@@ -2021,11 +2024,21 @@ set_cmd(const char *path)
 	}
 	if (mkd_st.role == 1)
 		goto finish;
-	mkd_hook_table_install(mkd_st.evh, evd, EV_CNT);
+	if (mkd_st.role == 2 ||
+	    (objc_getClass(DWIN) &&
+	     !objc_getClass("ControlCenterApp.ModuleWindow")))
+		mkd_hook_admit(
+			&mkd_st.agent_monitor, "NSEvent",
+			"addGlobalMonitorForEventsMatchingMask:handler:",
+			"@32@0:8Q16@?24", 1, 0, (IMP)agent_monitor);
 	if (mkd_st.role == 2) {
 		mkd_status_banner_install(blocal, bwalk);
-		mkd_st.ag_on = 1;
 		RETAG();
+		addobs(&mkd_st.pobs, mkd_dnc(), mkd_remote_channel(pchs[2]), 0,
+		       q, ^(id n) {
+			 on_panel_note(2, n);
+		       });
+		mkd_status_menus_start();
 		goto finish;
 	}
 	for (i = mkd_st.pxtr ? 2 : 0; i < 3; i++)
@@ -2066,7 +2079,6 @@ set_cmd(const char *path)
 			addobs(&mkd_st.obs, nc, wn[i], 0, 0, ^(id n) {
 			  on_win_note(i, MID(n, "object"), ig);
 			});
-	mkd_st.ag_on = objc_getClass(DWIN) != Nil;
 	RETAG();
 	adopt();
 	layout();
@@ -2083,7 +2095,8 @@ close_popups(void)
 	clear_st_replay();
 	mkd_popup_session_cancel(&mkd_st.st_sess, 1);
 	close_pops(0);
-	close_mods();
+	close_mods(nil);
+	mkd_status_menus_close();
 }
 struct cctx {
 	const char *cmd, *arg, *rep;
@@ -2099,6 +2112,10 @@ dispatch_cmd(const char *cm, const char *ag, char **own)
 	const char *er;
 	if (!mkd_unload_rearm_port(&mkd_st.pend, &mkd_st.ctlp, listen))
 		return "ERROR: status runtime unloading.\n";
+	if (EQ(cm, "remote-open"))
+		return mkd_status_menus_open(ag);
+	if (EQ(cm, "remote-close"))
+		return mkd_status_menus_close();
 	if (!strncmp(cm, "remote-", 7) && !EQ(cm, "remote-capability") &&
 	    mkd_st.pxtr && !mkd_status_owner_receiving(mkd_st.pxtr))
 		return "ERROR: direct status session requires its control "
@@ -2232,9 +2249,12 @@ ready(void)
 	id all, t;
 	Class *ls;
 	unsigned long tot, k;
-	if (mkd_st.inst || mkd_st.pxtr || mkd_popup_session_active(&mkd_st.st_sess) || mkd_st.nmons ||
-	    mkd_st.obs || mkd_st.pobs || mkd_st.sobs || mkd_st.scobs || mkd_st.ninerts || mkd_st.clk_tmr || mkd_st.clk_susp ||
-	    mkd_st.kcls || mkd_st.mod_hold || mkd_st.mod_sw_tmr || mkd_st.mod_sw_wk)
+	if (mkd_st.inst || mkd_st.pxtr ||
+	    mkd_popup_session_active(&mkd_st.st_sess) || mkd_st.obs ||
+	    mkd_st.pobs || mkd_st.sobs || mkd_st.scobs || mkd_st.ninerts ||
+	    mkd_st.clk_tmr || mkd_st.clk_susp || mkd_st.kcls ||
+	    mkd_st.mod_sw_tmr || mkd_st.mod_held || mkd_st.held_menus ||
+	    mkd_st.held_item)
 		return 0;
 	for (i = 0; i < 4; i++)
 		if (mkd_st.ph_tmrs[i].tmr)
@@ -2242,13 +2262,15 @@ ready(void)
 	mkd_status_compact_cancel();
 	unhookall(1);
 	for (i = 0; i < SH_CNT; i++)
-		if (mkd_st.sths[i].method || (i < EV_CNT && mkd_st.evh[i].method) ||
+		if (mkd_st.sths[i].method ||
 		    (i < MH_CNT && mkd_st.modhk[i].hooked) ||
 		    (i < BH_CNT && mkd_st.bdhk[i].hooked))
 			return 0;
-	if (mkd_st.timrh.method || mkd_st.timmh.method || mkd_st.bds || mkd_st.pops ||
-	    !mkd_popup_session_ready(&mkd_st.st_sess) || mkd_st.st_cur_e || mkd_st.st_cur_m ||
-	    mkd_st.st_pend_e || mkd_st.st_pend_m || mkd_st.st_replay.entry || mkd_st.st_replay.pending ||
+	if (mkd_st.agent_monitor.method || mkd_st.timrh.method ||
+	    mkd_st.timmh.method || mkd_st.bds || mkd_st.pops ||
+	    !mkd_popup_session_ready(&mkd_st.st_sess) || mkd_st.st_cur_e ||
+	    mkd_st.st_cur_m || mkd_st.st_pend_e || mkd_st.st_pend_m ||
+	    mkd_st.st_replay.entry || mkd_st.st_replay.pending ||
 	    !mkd_native_events_remove() || !mkd_popup_anchor_clear() ||
 	    mkd_st.e_live || mkd_st.a_live || !mkd_status_agent_ready() ||
 	    !mkd_status_banner_ready() || !mkd_status_model_ready())
@@ -2293,10 +2315,8 @@ ready(void)
 	mkd_assign((&mkd_st.ppop_msg), 0);
 	DS(&mkd_st.sctx);
 	free(mkd_st.rts);
-	free(mkd_st.mons);
 	mkd_st.rts = NULL;
-	mkd_st.mons = NULL;
-	mkd_st.nrt = mkd_st.crt = mkd_st.nmons = mkd_st.cmons = 0;
+	mkd_st.nrt = mkd_st.crt = 0;
 	mkd_status_lifecycle_clear();
 	return 1;
 }

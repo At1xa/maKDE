@@ -56,7 +56,6 @@ struct mkd_surface mkd_surface_for(id, CGRect, int, double);
 id mkd_surface_color(id, id);
 int mkd_surface_rgb(id, double[3]);
 id mkd_surface_font(id);
-id mkd_surface_bold_font(id);
 CGImageRef mkd_raster_get(struct mkd_raster_cache *,
                            const struct mkd_raster_key *);
 int mkd_raster_put(struct mkd_raster_cache *, const struct mkd_raster_key *,

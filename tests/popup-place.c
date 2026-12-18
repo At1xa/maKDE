@@ -7,6 +7,9 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
 #include "helpers.h"
 #include "../src/objc-hook.h"
 #include "../src/objc.h"
@@ -15,6 +18,8 @@
 #include "../src/menubar/popup-hold.h"
 #include "../src/menubar/popup-place.h"
 #include "../src/menubar/popup-session.h"
+#include "../src/menubar/popup-anchor-shm.h"
+#include "../src/menubar/server-popup-place.h"
 
 #define NEAR(a, b) (fabs((a) - (b)) < 1e-6)
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -587,6 +592,103 @@ test_session_lifecycle(void)
 }
 
 static void
+test_global_slots(void)
+{
+	const CGRect screen = { { -1440, 100 }, { 1440, 900 } };
+	const double primary = 900;
+	const double heights[] = { 40, 250, 700, 250, 40 };
+	struct mkd_ws_popup_anchor shared = { 0 }, readback;
+	struct mkd_popup_anchor a;
+	struct PopupMargin none = { 0 };
+	CGPoint app, global;
+	CGSize size;
+	double edge, pad;
+	int top, gap;
+	size_t i;
+
+	for (top = 0; top < 2; top++) {
+		edge = top ? 952 : 148;
+		for (gap = 0; gap <= 8; gap += 8) {
+			for (i = 0; i < LEN(heights); i++) {
+				CGRect slot =
+					CGRectMake(-550.0 + 100 * i,
+					           top ? 952 : 100, 50, 48);
+
+				a = mkd_popup_slot(slot, screen, edge, gap);
+				mkd_ws_popup_anchor_arm(
+					&shared, 42, top, slot.origin.x,
+					primary - edge, gap, -1440, -100, 1440,
+					900, -1440, top ? 0 : 852, 1440, 48, 0,
+					1000000, 0);
+				CHECK(mkd_ws_popup_anchor_read(&shared,
+				                               &readback));
+				size = CGSizeMake(250, heights[i]);
+				app = mkd_popup_place(&a, size, none);
+				for (pad = 0; pad <= 75; pad += 75) {
+					struct PopupMargin gm = { pad, pad,
+						                  pad, pad };
+
+					global = mkd_ws_popup_place(
+						&readback,
+						CGSizeMake(
+							size.width + pad * 2,
+							size.height + pad * 2),
+						gm);
+					CHECK(NEAR(global.x + pad, app.x));
+					CHECK(NEAR(global.y + pad,
+					           primary - app.y));
+				}
+			}
+		}
+	}
+	mkd_ws_popup_anchor_disarm(&shared);
+	CHECK(mkd_ws_popup_anchor_read(&shared, &readback) && !readback.pid);
+	{
+		/* Asymmetric shadow margins and screen clamping in CG coords.
+		 */
+		const struct PopupMargin asym = { 12, 8, 18, 26 };
+		const struct PopupMargin child_m = { 75.0, 75.0, 75.0, 75.0 };
+		const CGSize root_sz = CGSizeMake(240, 160);
+		const CGSize child_sz = CGSizeMake(390, 310);
+
+		/* Top panel normal + left clamp */
+		mkd_ws_popup_anchor_arm(&shared, 42, 1, 200.0, 48.0, 8.0, 0.0,
+		                        0.0, 1440.0, 900.0, 0.0, 0.0, 1440.0,
+		                        48.0, 0, 1000000, 0);
+		CHECK(mkd_ws_popup_anchor_read(&shared, &readback));
+		global = mkd_ws_popup_place(&readback, root_sz, asym);
+		CHECK(NEAR(global.x + asym.left, 200.0) &&
+		      NEAR(global.y + asym.top, 48.0 + 8.0));
+
+		/* Top panel right-edge clamp */
+		mkd_ws_popup_anchor_arm(&shared, 42, 1, 1380.0, 48.0, 8.0, 0.0,
+		                        0.0, 1440.0, 900.0, 0.0, 0.0, 1440.0,
+		                        48.0, 0, 1000000, 0);
+		CHECK(mkd_ws_popup_anchor_read(&shared, &readback));
+		global = mkd_ws_popup_place(&readback, root_sz, asym);
+		CHECK(NEAR(global.x + root_sz.width - asym.right,
+		           1440.0 - 8.0) &&
+		      NEAR(global.y + asym.top, 48.0 + 8.0));
+
+		/* Bottom panel normal + left-edge clamp */
+		mkd_ws_popup_anchor_arm(&shared, 42, 0, 2.0, 852.0, 8.0, 0.0,
+		                        0.0, 1440.0, 900.0, 0.0, 852.0, 1440.0,
+		                        48.0, 0, 1000000, 0);
+		CHECK(mkd_ws_popup_anchor_read(&shared, &readback));
+		global = mkd_ws_popup_place(&readback, root_sz, asym);
+		CHECK(NEAR(global.x + asym.left, 8.0) &&
+		      NEAR(global.y + root_sz.height - asym.bottom,
+		           852.0 - 8.0));
+
+		/* Movement-group backdrop child keeps visible alignment */
+		global = mkd_ws_popup_place(&readback, child_sz, child_m);
+		CHECK(NEAR(global.x + child_m.left, 8.0) &&
+		      NEAR(global.y + child_sz.height - child_m.bottom,
+		           852.0 - 8.0));
+	}
+}
+
+static void
 test_panel_slots(void)
 {
 	CGRect screen = CGRectMake(-1440, 100, 1440, 900);
@@ -635,6 +737,7 @@ main(void)
 	test_present_anchored();
 	test_place_tables();
 	test_panel_slots();
+	test_global_slots();
 	test_session_lifecycle();
 	objc_autoreleasePoolPop(pool);
 	puts("PASS: mkd_popup_place alignment, margins, clamping, and "

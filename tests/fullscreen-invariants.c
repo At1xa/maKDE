@@ -44,13 +44,6 @@ stub_pressed_buttons(id self, SEL cmd)
 	return 0UL;
 }
 
-static AXError
-stub_ax_copy(AXUIElementRef el, CFStringRef attr, CFTypeRef *out)
-{
-	(void)el, (void)attr, (void)out;
-	return kAXErrorFailure;
-}
-
 static void *
 ivar_ptr(id obj, const char *name)
 {
@@ -385,9 +378,8 @@ test_panel_host_invariants(const char *root)
 	mkd_put(cfg, "blurStrength", mkd_integer(0));
 	mkd_put(cfg, "clock", mkd_boolean(0));
 
-	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
-	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
-	            id, cfg, BOOL, YES);
+	host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:", id, STR(root), id, cfg);
 	REQUIRE(host != nil, "Failed to allocate MKDPanelHost");
 
 	docked_ptr = host_field(host, "docked");
@@ -397,7 +389,6 @@ test_panel_host_invariants(const char *root)
 	topo_ptr = host_field(host, "space_topology");
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
-	cur_ptr = host_field(host, "current_panels");
 	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");
@@ -410,7 +401,6 @@ test_panel_host_invariants(const char *root)
 	 * link */
 	*docked_ptr = NO;
 	*anim = (struct mkd_panel_motion){ 1.0, 0.0, CACurrentMediaTime() };
-	mkd_panel_bg_set_docked(NO);
 	mkd_panel_bg_set_floatingness(1.0);
 	link = MSG2(id, screen, "displayLinkWithTarget:selector:", id, host,
 	            SEL, sel_registerName("floatingFrame:"));
@@ -702,9 +692,8 @@ test_stalled_docking_recovery(const char *root)
 	mkd_put(cfg, "blurStrength", mkd_integer(0));
 	mkd_put(cfg, "clock", mkd_boolean(0));
 
-	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
-	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
-	            id, cfg, BOOL, YES);
+	host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:", id, STR(root), id, cfg);
 	REQUIRE(host != nil, "Failed to allocate MKDPanelHost");
 
 	running_ptr = host_field(host, "running");
@@ -822,7 +811,6 @@ test_bottom_fullscreen_invariants(const char *root)
 	uint32_t display;
 	Method ml_m, pb_m;
 	IMP ml_orig = NULL, pb_orig = NULL;
-	AXError (*ax_orig)(AXUIElementRef, CFStringRef, CFTypeRef *);
 	BOOL *running_ptr;
 	id *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
 	struct mkd_space_target **tg_ptr;
@@ -859,12 +847,9 @@ test_bottom_fullscreen_invariants(const char *root)
 	if (pb_m)
 		pb_orig = method_setImplementation(pb_m,
 		                                   (IMP)stub_pressed_buttons);
-	ax_orig = mkd_panel_host_ax_copy,
-	mkd_panel_host_ax_copy = stub_ax_copy;
 
-	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
-	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
-	            id, cfg, BOOL, YES);
+	host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:", id, STR(root), id, cfg);
 	REQUIRE(host != nil, "Failed to allocate bottom MKDPanelHost");
 
 	running_ptr = host_field(host, "running");
@@ -872,7 +857,6 @@ test_bottom_fullscreen_invariants(const char *root)
 	topo_ptr = host_field(host, "space_topology");
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
-	cur_ptr = host_field(host, "current_panels");
 	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");
@@ -953,16 +937,14 @@ test_bottom_fullscreen_invariants(const char *root)
 	CFRelease(host);
 
 	mkd_put(cfg, "fullscreenReveal", mkd_boolean(0));
-	host = MSG3(id, MID((id)mkd_panel_host_class(), "alloc"),
-	            "initWithRoot:configuration:menubarOnly:", id, STR(root),
-	            id, cfg, BOOL, YES);
+	host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+	            "initWithRoot:configuration:", id, STR(root), id, cfg);
 	REQUIRE(host != nil, "Failed to allocate bottom MKDPanelHost 2");
 	running_ptr = host_field(host, "running");
 	bot_anim = host_field(host, "bottom_reveal_motion");
 	topo_ptr = host_field(host, "space_topology");
 	wins_ptr = host_field(host, "windows");
 	scrs_ptr = host_field(host, "screens");
-	cur_ptr = host_field(host, "current_panels");
 	cur_ptr = host_field(host, "current_panels");
 	tg_ptr = host_field(host, "space_targets");
 	tcnt_ptr = host_field(host, "space_target_count");
@@ -1021,7 +1003,6 @@ test_bottom_fullscreen_invariants(const char *root)
 	mkd_panel_bg_clear(bg);
 	mkd_assign(cur_ptr, nil);
 	CFRelease(host);
-	mkd_panel_host_ax_copy = ax_orig;
 	if (ml_m && ml_orig)
 		method_setImplementation(ml_m, ml_orig);
 	if (pb_m && pb_orig)

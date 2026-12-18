@@ -28,6 +28,7 @@
 #include "native-events.h"
 #include "panel-geometry.h"
 #include "popup-anchor.h"
+#include "popup-hold.h"
 #include "popup-place.h"
 #include "popup-session.h"
 #include "remote.h"
@@ -78,23 +79,23 @@
         (MACH_PORT_VALID(*(p)) ?                                            \
                  (mach_port_deallocate(mach_task_self(), *(p)), *(p) = 0) : \
                  (*(p) = 0))
-#define LD 1
-#define LU 2
-#define RD 3
-#define RU 4
-#define MV_ 5
-#define LGR 6
-#define RGR 7
-#define ENT 8
-#define EXT 9
-#define KD_ 10
-#define KU_ 11
-#define FLG 12
-#define APD 15
-#define SCR 22
-#define OD 25
-#define OU 26
-#define OGR 27
+#define LD EV_LEFT_DOWN
+#define LU EV_LEFT_UP
+#define RD EV_RIGHT_DOWN
+#define RU EV_RIGHT_UP
+#define MV_ EV_MOUSE_MOVED
+#define LGR EV_LEFT_DRAG
+#define RGR EV_RIGHT_DRAG
+#define ENT EV_MOUSE_ENTERED
+#define EXT EV_MOUSE_EXITED
+#define KD_ EV_KEY_DOWN
+#define KU_ EV_KEY_UP
+#define FLG EV_FLAGS_CHANGED
+#define APD EV_APPKIT_DEFINED
+#define SCR EV_SCROLL_WHEEL
+#define OD EV_OTHER_DOWN
+#define OU EV_OTHER_UP
+#define OGR EV_OTHER_DRAG
 #define M_LR (MASK(LD) | MASK(RD))
 #define M_DN (M_LR | MASK(OD))
 #define M_EE (MASK(ENT) | MASK(EXT))
@@ -118,16 +119,14 @@
 #define SH_BG 7
 #define SH_CNT 8
 #define VH_CNT 6
-#define EV_ADD 0
-#define EV_REM 1
-#define EV_CNT 2
 #define MH_TL 0
 #define MH_ORD 1
 #define MH_FRM 2
 #define MH_ANM 3
 #define MH_ORG 4
 #define MH_KEY 5
-#define MH_CNT 6
+#define MH_CLOSE 6
+#define MH_CNT 7
 #define BH_BND 0
 #define BH_POS 1
 #define BH_LAY 2
@@ -193,11 +192,6 @@ struct bd_state {
 	double applied_ext;
 	int has_bounds, has_pos, applied_up;
 };
-struct mon_rec {
-	struct mkd_weak *wtok;
-	void (^orig)(id);
-	unsigned long long msk;
-};
 struct rt_rec {
 	id v, e;
 };
@@ -236,22 +230,23 @@ struct st_replayed {
 struct mkd_status_state {
 	ptrdiff_t e_off;
 	Class e_cls, a_cls;
-	struct mkd_hook sths[SH_CNT], evh[EV_CNT], timrh, timmh;
+	struct mkd_hook sths[SH_CNT], agent_monitor, timrh, timmh;
 	struct mkd_addhook modhk[MH_CNT], bdhk[BH_CNT];
 	CGContextRef sctx;
-	int mod_in, bd_in, clk_susp, tim_dirty, tim_open, ag_on, role, rndr,
-		inst, lpend, laying, sdirty, hcust, hbtns, hrest, pend, pflt,
-		ploc, mod_hold;
+	int mod_in, bd_in, clk_susp, tim_dirty, tim_open, role, rndr, inst,
+		lpend, laying, sdirty, hcust, hbtns, hrest, pend, pflt, ploc,
+		mod_closing, has_text_color;
+	double text_color[3];
 	id ancs, ents, obs, sobs, prxs, cfg, rej, psurfs, ppop_msg, pobs,
 		pentry, mods, bds, pops;
 	struct irec *inerts;
 	struct rt_rec *rts;
-	struct mon_rec *mons;
-	size_t ninerts, nrt, crt, nmons, cmons;
+	size_t ninerts, nrt, crt;
 	dispatch_source_t clk_tmr, mod_sw_tmr;
 	CFRunLoopObserverRef scobs;
 	struct mod_ptmr ph_tmrs[4];
-	struct mkd_weak *mod_sw_wk, *mod_sw_skip_wk;
+	id mod_held, held_menus;
+	uint64_t held_item;
 	double ptime;
 	struct cc_pad_meta cc_pad;
 	unsigned idepth;
@@ -322,7 +317,6 @@ void setact(id, int) MKD_ST_API;
 void set_hov(id, int) MKD_ST_API;
 void setpdr(id, BOOL) MKD_ST_API;
 int inband(CGPoint) MKD_ST_API;
-CGPoint evpt(id) MKD_ST_API;
 void clear_st_replay(void) MKD_ST_API;
 void clear_st_replayed(void) MKD_ST_API;
 int present_at(id, id, double) MKD_ST_API;
@@ -344,16 +338,15 @@ void popmenu(id, SEL, id) MKD_ST_API;
 id pget(void) MKD_ST_API;
 void mod_sync_top_pad(id, int) MKD_ST_API;
 void mod_repin(id) MKD_ST_API;
-void mod_sw_flush(id) MKD_ST_API;
+void tray_switch_finish(id replacement) MKD_ST_API;
+int tray_switch_timer(void) MKD_ST_API;
 void mod_cancel_hold_tmr(id) MKD_ST_API;
 void mod_reset(id) MKD_ST_API;
-void close_mods(void) MKD_ST_API;
+void close_mods(id replacement) MKD_ST_API;
 int mod_sw_arm(id) MKD_ST_API;
 void mod_shown(id) MKD_ST_API;
 void mod_unhook_all(int) MKD_ST_API;
 void set_module_hooks(void) MKD_ST_API;
-void remmon(id, SEL, id) MKD_ST_API;
-id addmon(id, SEL, unsigned long long, id) MKD_ST_API;
 void tim_recreate(id, SEL, id) MKD_ST_API;
 void tim_needs(id, SEL, id) MKD_ST_API;
 

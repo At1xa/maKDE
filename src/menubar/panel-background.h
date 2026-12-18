@@ -9,7 +9,6 @@ enum {
 
 struct mkd_panel_bg;
 
-void mkd_panel_bg_set_docked(BOOL docked);
 double mkd_panel_bg_floatingness(void);
 void mkd_panel_bg_set_floatingness(double floatingness);
 struct mkd_panel_bg *mkd_panel_bg_new(void);

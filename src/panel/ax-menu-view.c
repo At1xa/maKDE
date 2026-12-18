@@ -1,14 +1,23 @@
-#include <ApplicationServices/ApplicationServices.h>
 #include <Block.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+#include <ImageIO/ImageIO.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
 #include <math.h>
 #include <objc/message.h>
-#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "../image.h"
 #include "../lru.h"
+#include "../menubar/popup-place.h"
+#include "../menubar/popup-anchor-shm.h"
 #include "../menubar/remote.h"
 #include "../objc-hook.h"
 #include "../objc.h"
@@ -21,24 +30,9 @@
 extern id NSFontAttributeName;
 extern const id kCAGravityResize;
 
-/*
- * Accessibility presses run on a serial queue. pressed is the menu-bar item
- * last pressed and sent whether the press reached it, so a cancel knows
- * whether an open menu needs closing.
- */
-struct menu_actions {
-	pthread_mutex_t lock;
-	dispatch_queue_t queue;
-	dispatch_group_t group;
-	AXUIElementRef pressed;
-	uint64_t generation;
-	int sent;
-};
-
-/* One menu title; index is the owner's menu index, or -1 for an AX item. */
+/* One menu title belonging to the active remote MenuBarAgent owner. */
 struct ax_menu_item {
 	CFStringRef title;
-	AXUIElementRef element;
 	CGRect rect;
 	double text_height;
 	long index;
@@ -48,9 +42,9 @@ struct ax_menu_item {
 };
 
 struct ax_menu {
-	struct menu_actions *actions;
 	id font, foreground, highlight, owner_titles, port;
-	double left, scale, offset, owner_height;
+	double left, scale, offset, owner_height, closed_ev_ts;
+	long closed;
 	struct ax_menu_item *items;
 	size_t count;
 	pid_t owner;
@@ -73,6 +67,14 @@ struct ax_title_entry {
 static struct runtime_class ax_menu_view_type;
 static struct ax_title_entry ax_title_cache[AX_TITLE_CACHE_SIZE];
 static size_t ax_title_cache_count;
+static volatile struct mkd_ws_popup_anchor *shared_anchor_shm;
+/* Only the clicked view may switch titles. Other Spaces can display the
+ * same owner's titles and receive layout updates during tracking. */
+static id hover_owner, hover_gmon, hover_lmon;
+static uint64_t click_id;
+
+static void ax_menu_hover_stop(id view);
+static void ax_menu_hover_start(id view);
 
 static inline struct ax_menu *
 ax_menu_data(id view)
@@ -81,113 +83,14 @@ ax_menu_data(id view)
 }
 
 static id
-ax_menu_font(const struct ax_menu *s)
+ax_menu_font(struct ax_menu *s)
 {
 	if (s->font)
 		return s->font;
 	return MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, 14);
 }
 
-static dispatch_queue_t
-menu_action_queue(void)
-{
-	static dispatch_queue_t q;
-	static dispatch_once_t once;
-
-	dispatch_once(&once, ^{
-	  q = dispatch_queue_create("org.makde.menu-actions",
-		                    dispatch_queue_attr_make_with_qos_class(
-					    DISPATCH_QUEUE_SERIAL,
-					    QOS_CLASS_USER_INTERACTIVE, 0));
-	});
-	return q;
-}
-
-static CFArrayRef
-ax_copy_children(AXUIElementRef element)
-{
-	CFTypeRef children = 0;
-
-	if (!AXUIElementCopyAttributeValue(element, kAXChildrenAttribute,
-	                                   &children) &&
-	    children && CFGetTypeID(children) == CFArrayGetTypeID())
-		return (CFArrayRef)children;
-	if (children)
-		CFRelease(children);
-	return 0;
-}
-
-/* Closes the menu the last press opened, if the press was sent. */
-static void
-menu_actions_cancel(struct menu_actions *a)
-{
-	AXUIElementRef pressed;
-	int sent;
-
-	if (!a)
-		return;
-	pthread_mutex_lock(&a->lock);
-	a->generation++;
-	pressed = a->pressed;
-	a->pressed = 0;
-	sent = a->sent;
-	a->sent = 0;
-	pthread_mutex_unlock(&a->lock);
-	if (!pressed)
-		return;
-	if (!sent) {
-		CFRelease(pressed);
-		return;
-	}
-	dispatch_group_async(a->group, a->queue, ^{
-	  CFArrayRef children = ax_copy_children(pressed);
-	  CFIndex i, n = children ? CFArrayGetCount(children) : 0;
-
-	  for (i = 0; i < n; i++)
-		  AXUIElementPerformAction(
-			  (AXUIElementRef)CFArrayGetValueAtIndex(children, i),
-			  kAXCancelAction);
-	  if (children)
-		  CFRelease(children);
-	  CFRelease(pressed);
-	});
-}
-
-static void
-menu_actions_press(struct menu_actions *a, AXUIElementRef el)
-{
-	uint64_t generation;
-
-	menu_actions_cancel(a);
-	pthread_mutex_lock(&a->lock);
-	a->pressed = (AXUIElementRef)CFRetain(el);
-	a->sent = 0;
-	generation = a->generation;
-	pthread_mutex_unlock(&a->lock);
-	CFRetain(el);
-	dispatch_group_async(a->group, a->queue, ^{
-	  AXError err;
-	  int go;
-
-	  pthread_mutex_lock(&a->lock);
-	  go = generation == a->generation;
-	  if (go)
-		  a->sent = 1;
-	  pthread_mutex_unlock(&a->lock);
-	  if (go) {
-		  AXUIElementSetMessagingTimeout(el, 1);
-		  err = AXUIElementPerformAction(el, kAXPressAction);
-		  if (err)
-			  fprintf(stderr,
-				  "Global menu accessibility "
-				  "press failed: %d\n",
-				  err);
-	  }
-	  CFRelease(el);
-	});
-}
-
-/* Frees the item images; all also frees titles, elements and layers. */
+/* Frees the item images; all also frees titles and layers. */
 static void
 ax_menu_free_items(struct ax_menu_item *items, size_t count, int all)
 {
@@ -209,8 +112,6 @@ ax_menu_free_items(struct ax_menu_item *items, size_t count, int all)
 			continue;
 		if (it->title)
 			CFRelease(it->title);
-		if (it->element)
-			CFRelease(it->element);
 		if (it->layer) {
 			MV(it->layer, "removeFromSuperlayer");
 			CFRelease(it->layer);
@@ -234,7 +135,6 @@ static id
 ax_menu_view_init(id self, SEL cmd, CGRect frame)
 {
 	struct ax_menu *s;
-	struct menu_actions *a;
 
 	self = MSUPER1(id, self, objc_getClass("NSView"), cmd, CGRect, frame);
 	if (!self)
@@ -243,23 +143,8 @@ ax_menu_view_init(id self, SEL cmd, CGRect frame)
 	s = ax_menu_data(self);
 	s->open = -1;
 	s->hover = -1;
-	if (!(a = calloc(1, sizeof(*a)))) {
-		CFRelease(self);
-		return 0;
-	}
-	pthread_mutex_init(&a->lock, NULL);
-	a->queue = menu_action_queue();
-	a->group = dispatch_group_create();
-	s->actions = a;
+	s->closed = -1;
 	return self;
-}
-
-static BOOL
-ax_menu_view_is_accessibility_element(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	return NO;
 }
 
 static BOOL
@@ -481,19 +366,14 @@ static void
 ax_menu_view_cancel_menu(id self, SEL cmd)
 {
 	(void)cmd;
-	menu_actions_cancel(ax_menu_data(self)->actions);
+	ax_menu_hover_stop(self);
 }
 
 static void
 ax_menu_view_finish_menu_work(id self, SEL cmd)
 {
-	struct ax_menu *s = ax_menu_data(self);
-
+	(void)self;
 	(void)cmd;
-	if (s->actions)
-		dispatch_group_wait(
-			s->actions->group,
-			dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
 }
 
 static void
@@ -509,7 +389,7 @@ ax_menu_view_clear(id self, SEL cmd)
 	struct ax_menu *s = ax_menu_data(self);
 
 	(void)cmd;
-	menu_actions_cancel(s->actions);
+	ax_menu_hover_stop(self);
 	s->has_owner = 0;
 	s->owner = 0;
 	s->open = -1;
@@ -527,18 +407,9 @@ static void
 ax_menu_view_dealloc(id self, SEL cmd)
 {
 	struct ax_menu *s = ax_menu_data(self);
-	struct menu_actions *a = s->actions;
 
+	ax_menu_hover_stop(self);
 	mkd_assign_block(&s->popup_prepare, 0);
-	s->actions = 0;
-	if (a) {
-		menu_actions_cancel(a);
-		dispatch_group_notify(a->group, a->queue, ^{
-		  pthread_mutex_destroy(&a->lock);
-		  dispatch_release(a->group);
-		  free(a);
-		});
-	}
 	ax_menu_drop_items(s, 1);
 	mkd_assign(&s->font, 0);
 	mkd_assign(&s->foreground, 0);
@@ -559,7 +430,8 @@ ax_menu_view_update_tracking_areas(id self, SEL cmd)
 	for (i = 0; i < s->count; i++) {
 		info = MC("NSMutableDictionary", "new");
 		mkd_put(info, "index", mkd_num_u(i));
-		mkd_view_add_tracking_area(self, s->items[i].rect, 0x81, info);
+		mkd_view_add_tracking_area(self, s->items[i].rect, 0x481,
+		                           info);
 		CFRelease(info);
 	}
 	MSUPER(void, self, CLS("NSView"), cmd);
@@ -630,26 +502,26 @@ ax_menu_title_width(id title, CFDictionaryRef attrs)
 	return ceil(width) + 12;
 }
 
-/*
- * Replaces the items with titles: the owner's own menus placed at their
- * x and width (own), or accessibility menus laid out from left.
- */
+static CFDictionaryRef
+ax_menu_font_attrs(struct ax_menu *s)
+{
+	const void *k = NSFontAttributeName, *f = ax_menu_font(s);
+
+	return CFDictionaryCreate(0, &k, &f, 1, &kCFTypeDictionaryKeyCallBacks,
+	                          &kCFTypeDictionaryValueCallBacks);
+}
+
+/* Replaces the menu titles from the owner's remote menu publication. */
 static void
-ax_menu_view_fill(id view, id titles, int own, double offset, double height)
+ax_menu_view_fill(id view, id titles, double offset, double height)
 {
 	struct ax_menu *s = ax_menu_data(view);
-	const void *key = NSFontAttributeName, *font = ax_menu_font(s);
-	CFDictionaryRef attrs =
-		own ? 0 :
-		      CFDictionaryCreate(0, &key, &font, 1,
-		                         &kCFTypeDictionaryKeyCallBacks,
-		                         &kCFTypeDictionaryValueCallBacks);
-	double x = s->left, w;
+	CFDictionaryRef attrs = NULL;
+	double x = offset, w;
 	struct ax_menu_item *old = s->items;
 	size_t old_count = s->count;
 	unsigned long i, n;
 
-	menu_actions_cancel(s->actions);
 	s->has_owner = 0;
 	s->hover = -1;
 	s->open = -1;
@@ -664,30 +536,28 @@ ax_menu_view_fill(id view, id titles, int own, double offset, double height)
 			id t = mkd_at(titles, i);
 			id title = mkd_get(t, "title");
 			id enabled = mkd_get(t, "enabled");
-			id element = own ? 0 : mkd_get(t, "element");
 			struct ax_menu_item *it = &s->items[i];
+			double tw;
 
 			it->title = CFRetain(title ? title : STR(""));
-			it->element =
-				element ? (AXUIElementRef)CFRetain(element) :
-					  0;
 			it->enabled = enabled ? mkd_flag(enabled) : 1;
 			if (i < old_count && old[i].layer) {
 				it->layer = old[i].layer;
 				old[i].layer = 0;
 			}
-			if (own) {
+			tw = mkd_double(mkd_get(t, "width"));
+			if (tw > 0.0) {
 				it->rect = CGRectMake(
 					mkd_double(mkd_get(t, "x")) + offset,
-					0, mkd_double(mkd_get(t, "width")),
-					height);
-				it->index = (long)i;
+					0, tw, height);
 			} else {
+				if (!attrs)
+					attrs = ax_menu_font_attrs(s);
 				w = ax_menu_title_width(title, attrs);
 				it->rect = CGRectMake(x, 0, w, height);
-				it->index = -1;
 				x += w;
 			}
+			it->index = (long)i;
 		}
 	}
 	ax_menu_free_items(old, old_count, 1);
@@ -713,18 +583,22 @@ ax_menu_view_show_owner_titles(id self, SEL cmd, id titles, id port,
 	    (s->port == port || mkd_eq(s->port, port)) &&
 	    s->window == window && s->offset == offset &&
 	    s->owner_height == h) {
-		if (s->open != open) {
+		if (hover_owner != self && s->open != open) {
 			s->open = open;
 			ax_menu_view_refresh(self);
 		}
 		return;
 	}
-	ax_menu_view_fill(self, titles, 1, offset, h);
+	if (hover_owner == self)
+		open = s->open;
+	ax_menu_view_fill(self, titles, offset, h);
 	mkd_assign_copy(&s->owner_titles, titles);
 	mkd_assign_copy(&s->port, port);
 	s->has_owner = 1;
 	s->window = window;
 	s->open = open;
+	if (open < 0 || (size_t)open >= s->count)
+		ax_menu_hover_stop(self);
 	s->offset = offset;
 	s->owner_height = h;
 	w = MID(self, "window");
@@ -762,8 +636,28 @@ ax_menu_view_set_style(id view, id *field, id value)
 static void
 ax_menu_view_set_font(id self, SEL cmd, id font)
 {
+	struct ax_menu *s = ax_menu_data(self);
+
 	(void)cmd;
-	ax_menu_view_set_style(self, &ax_menu_data(self)->font, font);
+	if (s->font == font || mkd_eq(s->font, font))
+		return;
+	s->owner_height = -1;
+	ax_menu_view_set_style(self, &s->font, font);
+	if (s->has_owner && s->owner_titles) {
+		id t = (id)CFRetain(s->owner_titles);
+		id p = s->port ? (id)CFRetain(s->port) : nil;
+		long w = s->window, o = s->open;
+		double off = s->offset;
+
+		ax_menu_view_show_owner_titles(
+			self,
+			sel_registerName("showOwnerTitles:port:window:open:"
+			                 "offset:"),
+			t, p, w, o, off);
+		CFRelease(t);
+		if (p)
+			CFRelease(p);
+	}
 }
 
 static void
@@ -789,12 +683,184 @@ ax_menu_tracking_index(id event)
 }
 
 static void
+ax_menu_hover_stop(id view)
+{
+	struct ax_menu *s;
+
+	if (!view || view != hover_owner)
+		return;
+	s = ax_menu_data(view);
+	hover_owner = nil;
+	s->closed = s->open;
+	s->open = -1;
+	mkd_ws_popup_anchor_disarm(shared_anchor_shm);
+	if (hover_gmon) {
+		MV1(CLS("NSEvent"), "removeMonitor:", id, hover_gmon);
+		mkd_assign(&hover_gmon, nil);
+	}
+	if (hover_lmon) {
+		MV1(CLS("NSEvent"), "removeMonitor:", id, hover_lmon);
+		mkd_assign(&hover_lmon, nil);
+	}
+}
+
+void
+mkd_ax_menu_anchor_disarm(pid_t pid)
+{
+	id view = hover_owner;
+
+	if (view && ax_menu_data(view)->owner == pid) {
+		ax_menu_hover_stop(view);
+		MV1(view, "setNeedsDisplay:", BOOL, YES);
+	}
+}
+
+static void
+ax_menu_open_item(id view, long index, int source)
+{
+	struct ax_menu *s = ax_menu_data(view);
+	struct mkd_popup_anchor a;
+	id win = MID(view, "window"), primary, layer, ctx;
+	CGRect pf;
+	double height;
+	uint32_t context;
+	char buf[160];
+
+	if (s->owner <= 0 || !win || index < 0 || (size_t)index >= s->count ||
+	    !s->items[index].enabled || s->items[index].index < 0 ||
+	    (source && (hover_owner != view || s->open == index)) ||
+	    !mkd_popup_rect_anchor(view, s->items[index].rect,
+	                           mkd_panel_popup_edge(win),
+	                           mkd_panel_popup_spacing(win), &a))
+		return;
+	if (a.screen.size.width <= 0.0 || a.screen.size.height <= 0.0 ||
+	    !isfinite(a.slot.origin.x) || !isfinite(a.edge) ||
+	    a.slot.origin.x < a.screen.origin.x - 100.0 ||
+	    a.slot.origin.x > CGRectGetMaxX(a.screen) + 100.0)
+		return;
+	primary = MID(mkd_screens(), "firstObject");
+	if (!primary)
+		return;
+	if (!source) {
+		ax_menu_hover_stop(hover_owner);
+		s->closed = -1;
+		s->closed_ev_ts = 0.0;
+		click_id++;
+		if (s->popup_prepare)
+			s->popup_prepare(s->owner, click_id);
+		ax_menu_hover_start(view);
+	}
+	height = CGRectGetMaxY(mkd_frame(primary));
+	pf = mkd_frame(win);
+	layer = MID(view, "layer");
+	ctx = layer ? MID(layer, "context") : nil;
+	context = ctx ? MSG(uint32_t, ctx, "contextId") : 0;
+	if (!shared_anchor_shm)
+		shared_anchor_shm = mkd_ws_popup_anchor_map(1);
+	mkd_ws_popup_anchor_arm(
+		shared_anchor_shm, s->owner, a.top, a.slot.origin.x,
+		height - a.edge, a.spacing, a.screen.origin.x,
+		height - CGRectGetMaxY(a.screen), a.screen.size.width,
+		a.screen.size.height, pf.origin.x, height - CGRectGetMaxY(pf),
+		pf.size.width, pf.size.height, source != 0, 60000000000ULL,
+		(uint64_t)MKD_POPUP_HOLD_MS * 1000000ULL);
+	s->open = index;
+	snprintf(buf, sizeof(buf), "%d %ld %.2f %.2f %.2f %.2f %u %d %llu",
+	         s->owner, index, a.slot.origin.x,
+	         height - CGRectGetMaxY(a.slot), a.slot.size.width,
+	         a.slot.size.height, context, source,
+	         (unsigned long long)click_id);
+	if (!mkd_remote_command(s->port, "remote-open", STR(buf)))
+		ax_menu_hover_stop(view);
+	MV1(view, "setNeedsDisplay:", BOOL, YES);
+}
+
+void
+mkd_ax_menu_navigate(pid_t pid, uint64_t serial, long direction)
+{
+	struct ax_menu *s;
+	long count, next;
+
+	if (!hover_owner || serial != click_id)
+		return;
+	s = ax_menu_data(hover_owner);
+	count = (long)s->count;
+	if (s->owner != pid || s->open < 0 || !count)
+		return;
+	next = (s->open + (direction ? 1 : count - 1)) % count;
+	ax_menu_open_item(hover_owner, next, 3);
+}
+
+static void
+ax_menu_hover_track(void)
+{
+	id self = hover_owner, win;
+	struct ax_menu *s;
+	CGPoint scr, wpt, pt;
+	size_t i;
+	long hit = -1;
+
+	if (!self)
+		return;
+	s = ax_menu_data(self);
+	if (s->open < 0 || s->window > 0) {
+		ax_menu_hover_stop(self);
+		return;
+	}
+	win = MID(self, "window");
+	if (!win || !mkd_visible(win) || !MB(win, "isOnActiveSpace"))
+		return;
+	scr = MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
+	wpt = MSG1(CGPoint, win, "convertPointFromScreen:", CGPoint, scr);
+	pt = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint, wpt, id,
+	          nil);
+	for (i = 0; i < s->count; i++) {
+		if (CGRectContainsPoint(s->items[i].rect, pt)) {
+			hit = (long)i;
+			break;
+		}
+	}
+	if (hit != s->hover) {
+		s->hover = hit;
+		MV1(self, "setNeedsDisplay:", BOOL, YES);
+	}
+	if (hit >= 0)
+		ax_menu_open_item(self, hit, 2);
+}
+
+static void
+ax_menu_hover_start(id self)
+{
+	unsigned long mask = (1UL << 5) | (1UL << 6);
+	id mon;
+
+	hover_owner = self;
+	if (!hover_gmon &&
+	    (mon = MSG2(id, CLS("NSEvent"),
+	                "addGlobalMonitorForEventsMatchingMask:handler:",
+	                unsigned long, mask, void (^)(id), ^(id ev) {
+			  (void)ev;
+			  ax_menu_hover_track();
+			})))
+		mkd_assign(&hover_gmon, mon);
+	if (!hover_lmon &&
+	    (mon = MSG2(id, CLS("NSEvent"),
+	                "addLocalMonitorForEventsMatchingMask:handler:",
+	                unsigned long, mask, id (^)(id), ^id(id ev) {
+			  ax_menu_hover_track();
+			  return ev;
+			})))
+		mkd_assign(&hover_lmon, mon);
+}
+
+static void
 ax_menu_view_mouse_entered(id self, SEL cmd, id event)
 {
 	struct ax_menu *s = ax_menu_data(self);
+	long idx = ax_menu_tracking_index(event);
 
 	(void)cmd;
-	s->hover = ax_menu_tracking_index(event);
+	s->hover = idx;
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
 }
 
@@ -817,43 +883,28 @@ ax_menu_view_mouse_down(id self, SEL cmd, id event)
 	struct ax_menu *s = ax_menu_data(self);
 	struct ax_menu_item *it;
 	CGPoint pt;
-	char buf[96];
+	double ev_ts;
 	size_t i;
 
 	(void)cmd;
 	pt = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint,
 	          MSG(CGPoint, event, "locationInWindow"), id, 0);
+	ev_ts = MD(event, "timestamp");
 	for (i = 0; i < s->count; i++) {
 		it = &s->items[i];
 		if (!CGRectContainsPoint(it->rect, pt) || !it->enabled)
 			continue;
-		if (s->popup_prepare) {
-			void (^prepare)(pid_t, uint64_t) =
-				Block_copy(s->popup_prepare);
-
-			prepare(s->owner,
-			        (uint64_t)(it->index >= 0 ? it->index :
-			                                    (long)i));
-			Block_release(prepare);
-		}
-		if (it->index >= 0) {
-			snprintf(buf, sizeof(buf), "%ld %ld %.6f", s->window,
-			         it->index, MD(event, "timestamp"));
-			mkd_remote_command(s->port, "remote-open", STR(buf));
-		} else if (s->actions && it->element) {
-			menu_actions_press(s->actions, it->element);
+		if (hover_owner == self && it->index == s->open) {
+			s->closed_ev_ts = ev_ts;
+			mkd_ax_menu_anchor_disarm(s->owner);
+			mkd_remote_command(s->port, "remote-close", STR(""));
+		} else if (s->closed != it->index || ev_ts <= 0.0 ||
+		           s->closed_ev_ts <= 0.0 ||
+		           fabs(ev_ts - s->closed_ev_ts) >= 0.005) {
+			ax_menu_open_item(self, (long)i, 0);
 		}
 		return;
 	}
-}
-
-static void
-ax_menu_view_show_items(id self, SEL cmd, id items)
-{
-	(void)cmd;
-	ax_menu_view_fill(self, items, 0, 0, mkd_bounds(self).size.height);
-	MV(self, "updateTrackingAreas");
-	ax_menu_view_refresh(self);
 }
 
 static pid_t
@@ -866,8 +917,16 @@ ax_menu_view_owner(id self, SEL cmd)
 static void
 ax_menu_view_set_owner(id self, SEL cmd, pid_t owner)
 {
+	struct ax_menu *s = ax_menu_data(self);
+
 	(void)cmd;
-	ax_menu_data(self)->owner = owner;
+	if (s->owner != owner) {
+		s->owner = owner;
+		s->open = -1;
+		s->closed = -1;
+		s->closed_ev_ts = 0.0;
+		ax_menu_hover_stop(self);
+	}
 }
 
 Class
@@ -881,8 +940,7 @@ mkd_ax_menu_view_class(void)
 		{ "setFrameSize:", (IMP)ax_menu_view_set_frame_size, NULL },
 		{ "isOpaque", (IMP)mkd_view_return_no, "B@:" },
 		{ "wantsUpdateLayer", (IMP)mkd_view_return_yes, "B@:" },
-		{ "isAccessibilityElement",
-		  (IMP)ax_menu_view_is_accessibility_element, "B@:" },
+		{ "isAccessibilityElement", (IMP)mkd_view_return_no, "B@:" },
 		{ "showsOwner", (IMP)ax_menu_view_shows_owner, "B@:" },
 		{ "dealloc", (IMP)ax_menu_view_dealloc, "v@:" },
 		{ "viewDidChangeBackingProperties",
@@ -901,7 +959,6 @@ mkd_ax_menu_view_class(void)
 		{ "setForeground:", (IMP)ax_menu_view_set_foreground, "v@:@" },
 		{ "setHighlightedText:",
 		  (IMP)ax_menu_view_set_highlighted_text, "v@:@" },
-		{ "showItems:", (IMP)ax_menu_view_show_items, "v@:@" },
 		{ "setPopupPrepare:", (IMP)ax_menu_view_set_popup_prepare,
 		  "v@:@?" },
 		{ "owner", (IMP)ax_menu_view_owner, "i@:" },

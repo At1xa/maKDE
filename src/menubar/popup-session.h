@@ -57,7 +57,3 @@ double mkd_popup_session_closed_at(const struct mkd_popup_session *s);
 const void *mkd_popup_session_current(const struct mkd_popup_session *s);
 void mkd_popup_session_teardown(struct mkd_popup_session *s);
 int mkd_popup_session_ready(const struct mkd_popup_session *s);
-void mkd_popup_session_set_repost(void (*fn)(CGPoint, unsigned long,
-                                              unsigned long, double, void *),
-                                   void *ctx);
-const struct MkdNativeEventCalls *mkd_popup_session_events(void);

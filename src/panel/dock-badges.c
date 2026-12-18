@@ -26,8 +26,7 @@ struct badges {
 	struct owner *owns;
 	size_t nown, ocap, gen;
 	MkdDockBadgesChangedFn changed;
-	MkdDockBadgesDiedFn died;
-	void *changed_ctx, *died_ctx;
+	void *changed_ctx;
 };
 
 static Class b_cls;
@@ -84,13 +83,6 @@ badges_async(struct badges *s, size_t gen, void (^fn)(struct badges *))
 	  mkd_rel(o);
 	  mkd_weak_release(w);
 	});
-}
-
-static void
-on_srv_event(const char *ev, void *ctx)
-{
-	(void)ev;
-	(void)ctx;
 }
 
 static void
@@ -189,17 +181,16 @@ b_dealloc(id self, SEL cmd)
 }
 
 id
-mkd_dock_badges_create(const char *daemon, const char *service)
+mkd_dock_badges_create(const char *service)
 {
 	static const struct mkd_method_desc m = { "dealloc", (IMP)b_dealloc,
 	                                           0 };
 	id o;
 
-	(void)daemon;
 	if (!b_cls)
 		b_cls = mkd_define_class("NSObject", "MKDDockBadges_",
-		                          sizeof(struct badges), &m, 1,
-		                          &b_off);
+		                         sizeof(struct badges), &m, 1,
+		                         &b_off);
 	if (!b_cls || !(o = MID(MID((id)b_cls, "alloc"), "init")))
 		return 0;
 	badges_data(o)->weak = mkd_weak_new(o);
@@ -214,15 +205,6 @@ mkd_dock_badges_set_changed(id o, MkdDockBadgesChangedFn fn, void *ctx)
 		return;
 	badges_data(o)->changed = fn;
 	badges_data(o)->changed_ctx = ctx;
-}
-
-void
-mkd_dock_badges_set_died(id o, MkdDockBadgesDiedFn fn, void *ctx)
-{
-	if (!o)
-		return;
-	badges_data(o)->died = fn;
-	badges_data(o)->died_ctx = ctx;
 }
 
 int
@@ -255,8 +237,8 @@ mkd_dock_badges_start(id o, id *error)
 	if (!s->svc || !s->weak)
 		goto err_out;
 	__atomic_add_fetch(&s->gen, 1, __ATOMIC_RELEASE);
-	if ((s->srv = mkd_dock_server_start(s->svc, on_srv_event,
-	                                     on_srv_badge, s, &err)))
+	if ((s->srv = mkd_dock_server_start(s->svc, NULL, on_srv_badge, s,
+	                                    &err)))
 		return 1;
 err_out:
 	if (error)

@@ -410,6 +410,7 @@ fbcls(id s)
 			return &bc[i];
 	return NULL;
 }
+static void ag_retire_if_backed(id);
 static void
 h_setfrm(id s, SEL c, int hi, CGRect f, BOOL d, BOOL a, int has_a)
 {
@@ -430,6 +431,7 @@ h_setfrm(id s, SEL c, int hi, CGRect f, BOOL d, BOOL a, int has_a)
 	has_a ? ((void (*)(id, SEL, CGRect, BOOL, BOOL))nx)(s, c, f, d, a) :
 		((void (*)(id, SEL, CGRect, BOOL))nx)(s, c, f, d);
 	--plc;
+	ag_retire_if_backed(s);
 }
 static void
 h_frm(id s, SEL c, CGRect f, BOOL d)
@@ -909,12 +911,20 @@ ragw(id w)
 		MV1(w, "orderOut:", id, nil);
 		--ioout;
 		if (mkd_method(object_getClass(w), "_termWindowIfOwner",
-		                "v16@0:8", 0)) {
+		               "v16@0:8", 0)) {
 			MV(CLS("CATransaction"), "flush");
 			MV(w, "_termWindowIfOwner");
 			mkd_put(st, "termed", mkd_boolean(1));
 		}
 	}
+}
+static void
+ag_retire_if_backed(id s)
+{
+	if (!ioout && __atomic_load_n(&agret, __ATOMIC_ACQUIRE) && s &&
+	    IS(s, objc_getClass(AG_CLS)) && ML(s, "level") == 24 &&
+	    ML(s, "windowNumber") > 0 && !is_agban(s))
+		ragw(s);
 }
 static id
 sckey(id w, id *vo)
@@ -1003,6 +1013,7 @@ sh_sf(id s, SEL c, CGRect f, BOOL disp)
 	if (wh[W_SF].original)
 		((void (*)(id, SEL, CGRect, BOOL))wh[W_SF].original)(s, c, f,
 		                                                     disp);
+	ag_retire_if_backed(s);
 }
 static void
 sh_csz(id s, SEL c, CGSize sz)
@@ -1011,6 +1022,7 @@ sh_csz(id s, SEL c, CGSize sz)
 		return;
 	if (wh[W_CSZ].original)
 		((void (*)(id, SEL, CGSize))wh[W_CSZ].original)(s, c, sz);
+	ag_retire_if_backed(s);
 }
 static id
 sh_agi(id s, SEL c, CGRect f, unsigned long st, unsigned long bk, BOOL df)
@@ -1384,8 +1396,22 @@ ag_sp_fire(void *ctx)
 	(void)ctx;
 	mkd_cancel_source(&ag_sptm);
 	__atomic_store_n(&ag_coal, 0, __ATOMIC_RELEASE);
-	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE))
+	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE)) {
+		/* A change of work area can recreate the backing of a retired
+		 * bar without ordering it. Leave system banners alone. */
+		id windows = MID(NSApp, "windows");
+		Class bar = objc_getClass(AG_CLS);
+		unsigned long i, n = mkd_count(windows);
+
+		for (i = 0; i < n; i++) {
+			id w = mkd_at(windows, i);
+
+			if (IS(w, bar) && ML(w, "level") == 24 &&
+			    ML(w, "windowNumber") > 0 && !is_agban(w))
+				ragw(w);
+		}
 		return;
+	}
 	if (!__atomic_load_n(&agrest, __ATOMIC_ACQUIRE))
 		mkd_hook_remove(&nch);
 	if (!post)
@@ -1442,9 +1468,18 @@ ag_post(id s, SEL c, id nm, id obj, id inf)
 	    s == aglnc() &&
 	    (agnf ? mkd_eq(nm, (id)agnf) : mkd_eq_cstr(nm, ag_nf_name)))
 		return;
-	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE) &&
-	    (mkd_eq_cstr(nm, ag_sp_name) || mkd_eq_cstr(nm, ag_bl_name)))
-		return;
+	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE)) {
+		if (mkd_eq_cstr(nm, ag_sp_name)) {
+			if (mkd_mainthread())
+				arm_tm(&ag_sptm, 0, ag_sp_fire, NULL);
+			return;
+		}
+		if (mkd_eq_cstr(nm, ag_bl_name))
+			return;
+		if (mkd_mainthread() && (agnf ? mkd_eq(nm, (id)agnf) :
+		                                mkd_eq_cstr(nm, ag_nf_name)))
+			arm_tm(&ag_sptm, 50, ag_sp_fire, NULL);
+	}
 	if (__atomic_load_n(&ag_coal, __ATOMIC_ACQUIRE) && mkd_mainthread() &&
 	    !ag_sp_self) {
 		if (mkd_eq_cstr(nm, ag_sp_name)) {

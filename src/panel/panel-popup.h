@@ -57,7 +57,6 @@ struct mkd_panel_popup {
 	id session_menu;
 	void *defer_tmr;
 	uint64_t deferred_gen;
-	pid_t deferred_pid;
 };
 
 void mkd_panel_popup_init(struct mkd_panel_popup *p,
@@ -66,7 +65,8 @@ void mkd_panel_popup_record_click(struct mkd_panel_popup *p, double ts);
 void mkd_panel_popup_dismiss(struct mkd_panel_popup *p);
 void mkd_panel_popup_teardown(struct mkd_panel_popup *p);
 void mkd_panel_popup_prepare_click(struct mkd_panel_popup *p,
-                                    enum mkd_popup_surface kind, pid_t pid);
+                                   enum mkd_popup_surface kind, pid_t pid,
+                                   uint64_t idv);
 void mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
                                    pid_t verified_pid);
 void mkd_panel_popup_owner_exited(struct mkd_panel_popup *p, pid_t pid);

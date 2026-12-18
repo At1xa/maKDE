@@ -331,7 +331,7 @@ main(int argc, char **argv)
 		test_mkdtemp(dir, sizeof(dir), "mkd-ctrl-ax");
 		test_write_bar_json(@(dir), @{
 			@"location": @"top", @"thickness": @48,
-			@"integrated": @YES, @"customViews": @YES
+			@"integrated": @YES, @"customViews": @YES, @"text": @"#e6e7e8"
 		});
 		group = [[ControlGroup alloc] initWithFrame:NSMakeRect(0, 0, 80, 22)];
 		check_button(metadata, group);
@@ -359,6 +359,9 @@ main(int argc, char **argv)
 		    @"frame": NSStringFromRect(NSMakeRect(200, 500, 100, 48)),
 		    @"cell": NSStringFromSize(NSMakeSize(100, 48)), @"scale": @1
 		}]).UTF8String), "PASS:", 5));
+		CHECK(test_pump_runloop_until(^BOOL {
+			return [group.appearance.name isEqual:NSAppearanceNameDarkAqua];
+		}, 1));
 		group.labelReads = 0;
 		description = metadata(group, 0);
 		CHECK(group.labelReads == 1 && [description[@"axLabel"] isEqual:@"Controls"]);

@@ -14,10 +14,12 @@
 @end
 
 @interface HoldPopup : HoldBase
+@property(nonatomic) unsigned displays;
 - (void)_setVisible:(BOOL)visible;
 @end
 @implementation HoldPopup
 - (void)_setVisible:(BOOL)visible { if (visible) self.shows++; }
+- (void)displayIfNeeded { self.displays++; }
 @end
 
 @interface HoldWrong : HoldBase
@@ -30,6 +32,41 @@
 static IMP predecessor;
 static unsigned foreigncalls;
 static void foreignclose(id object, SEL selector) { foreigncalls++; ((void (*)(id, SEL))predecessor)(object, selector); }
+
+static unsigned displayed;
+static void
+did_show(id window)
+{
+	HoldPopup *popup = window;
+
+	CHECK(popup.shows && popup.displays);
+	displayed++;
+}
+
+static void
+verify_replay(void)
+{
+	HoldPopup *old = [HoldPopup new], *next = [HoldPopup new];
+	id pending;
+
+	CHECK(mkd_popup_hold_begin(HoldPopup.class));
+	[old close];
+	pending = mkd_popup_hold_take();
+	mkd_popup_hold_end(1);
+	CHECK(!old.closes && !mkd_popup_hold_status().holding);
+	CHECK(mkd_popup_on_show(HoldPopup.class, did_show));
+	[next _setVisible:NO];
+	CHECK(!displayed);
+	[next _setVisible:YES];
+	[next _setVisible:YES];
+	CHECK(displayed == 1 && next.displays == 1 && !old.closes);
+	mkd_popup_hold_release(pending);
+	CHECK(old.closes == 1);
+	CHECK(mkd_popup_on_show(HoldPopup.class, did_show));
+	CHECK(mkd_popup_on_show(Nil, NULL));
+	[next _setVisible:YES];
+	CHECK(displayed == 1 && mkd_popup_hold_remove());
+}
 
 static void
 verify(void)
@@ -89,7 +126,7 @@ verify(void)
 int
 main(void)
 {
-	@autoreleasepool { verify(); }
+	@autoreleasepool { verify(); verify_replay(); }
 	puts("PASS: popup close ordering, visibility, explicit release, inherited close, "
 	    "retained-window cleanup, exact retirement and foreign wrapper rehook");
 	return 0;
