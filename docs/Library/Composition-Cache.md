@@ -3,31 +3,30 @@ Child views, tray state and popup geometry kept on the panel's views.
 ## Synopsis
 
 ```
-#import <AppKit/AppKit.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <objc/runtime.h>
 #include "composition-cache.h"
 
-NSView *
-mkd_panel_child(NSView *parent, NSString *key, NSView *(^create)(void));
+id
+mkd_panel_child(id parent, id key, id (^create)(void));
 
 void
-mkd_panel_remove_children(NSView *parent, NSSet *wanted);
-
-int
-mkd_panel_tray_changed(NSView *parent, NSArray *items, NSRect area,
-    NSColor *color);
+mkd_panel_transfer_children(id from_parent, id to_parent, const char *prefix);
 
 void
-mkd_panel_popup_set(NSWindow *window, CGFloat edge, CGFloat spacing);
-
-CGFloat
-mkd_panel_popup_edge(NSWindow *window);
-
-CGFloat
-mkd_panel_popup_spacing(NSWindow *window);
+mkd_panel_remove_children(id parent, id wanted);
 
 int
-mkd_panel_reveal(NSWindow *window, NSRect base, double amount,
-    double height);
+mkd_panel_tray_changed(id parent, id items, CGRect area, id color);
+
+void
+mkd_panel_popup_set(id window, CGFloat edge, CGFloat spacing);
+
+CGFloat
+mkd_panel_popup_edge(id window);
+
+CGFloat
+mkd_panel_popup_spacing(id window);
 ```
 
 ## Description
@@ -38,9 +37,13 @@ Call the functions on the main thread.
 
 ### Children
 
-`mkd_panel_child()` returns the subview of *parent* that has the name *key*.
-Without such a subview, the function calls *create*, adds the new view to *parent* and stores the view.
-With a null *create*, the function only finds a stored view and allocates nothing.
+`mkd_panel_child()` returns the subview of *parent* whose identifier is *key*.
+Without such a subview, the function calls *create*, sets the identifier, adds the new view to *parent* and stores the view.
+With a null *create*, the function only finds an existing subview and allocates nothing.
+
+`mkd_panel_transfer_children()` moves stored subviews from *from_parent* to *to_parent*.
+When *prefix* is non-null, only keys starting with *prefix* move.
+Any distinct view already stored under the same key in *to_parent* is removed before the moved view is added.
 
 `mkd_panel_remove_children()` removes each stored subview whose key is not in *wanted*.
 The function keeps a view that replaces a removed view during the removal.
@@ -55,21 +58,9 @@ The result tells whether one of the three differs from the last record.
 `mkd_panel_popup_set()` records the popup *edge* and *spacing* of *window*.
 `mkd_panel_popup_edge()` and `mkd_panel_popup_spacing()` return the two values.
 
-### Reveal
-
-`mkd_panel_reveal()` places *window* for a reveal *amount* from 0 to 1.
-
-| Amount | Frame | Visible |
-| --- | --- | --- |
-| 1 | *base* | yes |
-| between 0 and 1 | *base*, raised | yes |
-| 0 | *base*, raised by *height* | no |
-
-The raise is `(1 - amount) * height`, rounded.
-
 ## Return Values
 
-- `mkd_panel_child()`: The view. Nil when no view is stored and *create* is null or returns nil.
+- `mkd_panel_child()`: The view. Nil when no view is found and *create* is null or returns nil.
 
 - `mkd_panel_tray_changed()`: 1 when the record changed. 0 otherwise.
 
@@ -77,10 +68,11 @@ The raise is `(1 - amount) * height`, rounded.
 
 - `mkd_panel_popup_spacing()`: The spacing. 0 when no spacing is set.
 
-- `mkd_panel_reveal()`: 1 when the frame or the visibility changed. 0 otherwise.
+## Files
 
-`mkd_panel_reveal()` changes nothing and returns 0 for a null *window*.
-The same applies to an *amount* outside 0 to 1 and to a *height* of 0 or less.
+- `src/panel/composition-cache.h`: Composition cache declarations.
+
+- `src/panel/source-layout.c`: Associated-object storage, child view management, tray change tracking and popup geometry.
 
 ## See Also
 

@@ -2,7 +2,7 @@ Self-contained starter and mid-level tasks that do not require
 reverse-engineering background or SIP changes.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the 2-minute offline build and
-test setup (`make test` and `make test-manuals`).
+test setup (`make test`).
 
 ## Offline C unit tests
 
@@ -30,14 +30,14 @@ test setup (`make test` and `make test-manuals`).
 - Document every supported key and default value in `config/panel.json` with
   minimal copy-pasteable examples.
 
-## macOS build verification probes
+## macOS build verification
 
-- Add or refine small, read-only own-process probes in `scripts/` that report
-  binary `Image UUID`s and macOS build metadata to speed up new-build triage.
-- Verify fail-closed behavior on mismatched `Image UUID`s in offline tests.
+- Expand offline contract tests in `tests/` (`tests/binary-contract.c`,
+  `tests/native-abi-contracts.c`) that check fail-closed behavior on mismatched
+  `Image UUID`s and binary admission checks.
 
 ## Documentation examples
 
 - Add concrete, end-to-end configuration recipes (custom panel widget order,
   theme switching, folder icon previews) to `docs/`.
-- Verify all cross-links and command examples with `make test-manuals`.
+- Verify all cross-links and command examples with `quire`.

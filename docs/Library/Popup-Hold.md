@@ -99,7 +99,7 @@ repeated calls without hooks, and zero while another wrapper still chains throug
 
 - `src/menubar/popup-hold.c` implements the wrappers, window retention and retirement.
 
-- `tests/popup-hold.m` checks ordering, visibility, callback cancellation,
+- `tests/popup-place.c` checks ordering, visibility, callback cancellation,
   window transfer, inherited close, retained-window cleanup and retirement.
 
 ## See Also

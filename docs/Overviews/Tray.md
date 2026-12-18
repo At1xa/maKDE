@@ -4,7 +4,7 @@ The System Tray widget draws macOS status items and Control Center icons in a
 KDE grid beside the Digital Clock.
 Their clicks and popups keep working.
 Run **mkd -v -p -s** to inspect retired status windows and
-**make test-suite** (including `tests/tray-grid.c` and
+**make test-suite** (including `tests/panel-pure.c` and
 `tests/tray-applets.c`) to check tray layout.
 
 ## Widget ownership
@@ -47,7 +47,7 @@ With Accessibility access, an app's own nonempty
 The host also queries known MenuBarClient owners to initialize their scene
 accessibility trees after a cold start. A client can expose its scene items
 locally even when the external query returns no bar.
-**make test-status-discovery** checks delayed items and owner identity.
+**make test-panel-pure** (`tests/status-discovery.c`) checks delayed items and owner identity.
 
 Each unhosted owner receives **menubar-status on --pid** (logging to
 `status.log`) and enters `status.pids` so **panel off** restores that owner.
@@ -103,7 +103,7 @@ TextInputMenuAgent's host.
 The getter at `0x18b3838f4` has a 292-byte own-process range with SHA-256
 `fe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67`.
 The icon runtime rejects unsupported action contracts before reporting success.
-Current native evidence lives in `build/probe/controlcenter-theme-26B131/`.
+Exact-build analysis artifacts live under `$MKD_RESEARCH`.
 
 ## Panel placement and switching
 
@@ -205,13 +205,13 @@ shrink finishes waits for the shrink first.
 pixels and supplies raster input offsets.
 Flipped layer-backed views are normalized before publication.
 
-- **make test-tray-applets**: Checks System Tray widget icons, highlight gamma,
-  keyboard, sound and now-playing widgets, placement rects and `arrow-down` and `arrow-up` expander orientation in-process.
-- **make test-status-drawing** (under `test-live`): Checks windowless tray
-  rendering, input and bottom-panel popup placement (`--bottom-popups-live`).
-- **make test-status-tracking** (under `test-suite`): Checks tracked release
-  coordinates, owned-cell hitboxes and constraint restoration without the
-  native menu bar.
+- **make test-panel-ui**: Runs `tests/tray-applets.c` for widget icons,
+  highlight gamma, keyboard, sound and now-playing widgets, placement rects and
+  `arrow-down`/`arrow-up` expander orientation.
+- **make test-status-runtime** (in `test-suite`): Runs
+  `tests/menubar-status.m --suite` offscreen. Checks windowless tray rendering,
+  input, tracked release coordinates, hitboxes, `NSPopover` and cancel-replay
+  proofs.
 
 Physical input probes query WindowServer bounds and verify owner PID and
 on-screen state because `NSWindow.frame` can be stale during Space transitions.

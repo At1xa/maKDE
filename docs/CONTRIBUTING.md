@@ -10,19 +10,19 @@ process-boundary map, invariants and own-process entry points.
 
 ## 2-minute local build and test
 
-You can build and run the test suite and manual checks without
-disabling SIP or installing anything into `$PREFIX`:
+You can build and run the test suite without disabling SIP or installing
+anything into `$PREFIX`:
 
 ```sh
 make test
 ```
 
 `make test` runs locally without auto-installing, requires no network access or
-system modifications, and includes all C tests, LuaJIT policy/exporter tests
-and manual checks. `quire` is an optional build-time tool: `make install` and
-`make test` succeed without it. With `quire`, manuals generated from `docs/` are
-cached outside the repository, staged into `build/man/` and installed into
-`$PREFIX/share/man`.
+system modifications, and runs all C, Objective-C and LuaJIT checks. Run
+`quire check` separately to validate manuals when `quire` is installed.
+`quire` is an optional build-time tool: `make install` and `make test` succeed
+without it. With `quire`, manuals generated from `docs/` are cached outside the
+repository, staged into `build/man/` and installed into `$PREFIX/share/man`.
 
 ## Repository layout
 
@@ -30,8 +30,8 @@ cached outside the repository, staged into `build/man/` and installed into
 |---|---|
 | `src/` | Native C99 modules (`panel/`, `menubar/`, `dock/`, `finder/`, `buttons/`, `inject/`, `overview/`) and thin Objective-C where Cocoa requires it |
 | `config/` | Default runtime configs (`panel.json`, `menubar.json`) and the macOS-to-KDE icon mapping table (`icons.tsv`) |
-| `tests/` | Own-process C unit tests and live verification probes |
-| `scripts/` | Exact-build reverse-engineering helpers (`scripts/reverse.lua`, Ghidra and `ipsw`), probes and packaging scripts |
+| `tests/` | Own-process C/Objective-C contract tests, LuaJIT checks and read-only live checks |
+| `scripts/` | Exact-build reverse-engineering helpers (`scripts/reverse.lua`, Ghidra and `ipsw`), refactoring tools and benchmarks |
 | `docs/` | Project manuals (`docs/Home.md`, `docs/Overviews/Research-Index.md`), images (`docs/images/`) and contributor guides |
 | `docs/todo/` | Active worklists (`dock.md`, `overview.md`, `starter.md`) |
 
@@ -43,7 +43,7 @@ Own-process C unit tests in `tests/` verify parsers, layout math, theme tables a
 config handling without touching WindowServer.
 
 1. Pick an existing test in `tests/` as a template (for example
-   `tests/asset-path.c`).
+   `tests/host-unit.c`).
 2. Add your test source file in `tests/` and wire it into `Makefile` under the
    local test target.
 3. Run the suite:
@@ -94,8 +94,8 @@ offsets.
 - **Rules:** Follow [AGENTS.md](../AGENTS.md). Keep CG/SLS client display APIs
   out of WindowServer and keep rules app-agnostic.
 - **Manuals:** Project documentation lives in `docs/` (start at
-  [Research Index](Overviews/Research-Index.md)). Run
-  `make test-manuals` after editing docs.
+  [Research Index](Overviews/Research-Index.md)). Run `quire` after editing
+  docs if you do not have the global pre-commit hook installed.
 - **AI usage:** Follow [AI_POLICY.md](AI_POLICY.md) for every submission.
 - **Starter tasks:** Looking for a self-contained first issue? See
   [docs/todo/starter.md](todo/starter.md).

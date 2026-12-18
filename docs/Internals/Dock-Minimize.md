@@ -54,29 +54,22 @@ changing methods.
 
 - `DockEventQueue performWithContext:`, `0x10006d9fc`: Preserves system-event handling with the original frame context.
 
-Exact-build assembly and contract records are in
-`build/probe/minimize-transition-contract.json`,
-`build/probe/dock-event-access-contract.json` and
-`build/probe/dock-frame-producer-contract.json`.
+Exact-build contract invariants and restoration checks live in
+`tests/minimize-target.c` and `tests/dock-retire-contract.c`.
 
 ## Verification
 
-- **make test-dock-floor-background**: Checks floor replacement, Dock transition contracts and restoration.
-
-- **make test-minimize-latency-live**: Runs six cycles for an app launched during retirement and six for an app
-  with a native tile before retirement. Measures actual window disappearance,
-  rejects instant disappearance and checks consistent completion timing.
-  Restores Dock retirement, the foreground app and disposable window state.
-
-- **make test-dock-minimize-live**: Drives a dedicated TextEdit
-  instance via Accessibility (`tests/dock-retirement-client.c --minimize-only`)
-  to check minimized state, WindowServer onscreen state and restored
-  button visibility.
-
-- **make test-dock-retirement-live**: Drives a dedicated TextEdit
-  instance via Accessibility (`tests/dock-retirement-client.c`) to check Dock
-  strip retirement, tile refusal and restoration through minimize and fullscreen
-  transitions.
+- **make test-dock-contracts** (in **make test-suite**): Headless, zero-AppKit
+  offscreen proofs covering:
+  - `tests/minimize-target.c`: Native minimize transition redirection, display
+    overlap selection, missing-target disabling, per-frame event and transition
+    gating, and isolated `CFMessagePort` target publication from
+    `src/panel/minimize-targets.c`.
+  - `tests/dock-retire-contract.c`: Dock strip retirement, tile refusal,
+    minimize completion and native restoration contracts without touching the
+    live Dock or desktop.
+  - `tests/dock-floor-background.c`: Floor replacement, Dock transition
+    contracts and restoration.
 
 ## Files
 
@@ -84,7 +77,7 @@ Exact-build assembly and contract records are in
 
 - `src/panel/minimize-targets.h`, `src/panel/panel-host.c`: Painted task-icon geometry and publication.
 
-- `scripts/minimize-latency.lua`: Live fixture orchestration in LuaJIT.
+- `tests/minimize-target.c`, `tests/dock-retire-contract.c`: Offscreen minimize-target and Dock retirement contract proofs.
 
 ## See Also
 

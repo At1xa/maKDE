@@ -51,14 +51,13 @@ The host's drain therefore retains ownership through late target work too.
 
 ## Tests
 
-**make test-status-launch** checks startup tokens, owner exit notifications
+**make test-process-lifecycle** checks startup tokens, owner exit notifications
 and record removal. Disposable children exercise shutdown with pending work,
 failure reporting and a fresh session after stop.
-The test also stops a session from a completion callback while a second
-child is pending.
-
-**make test-panel-process** checks that a drain timeout
-retains the live child and its ownership record.
+The test stops a session from a completion callback while a second child is
+pending.
+The test also checks that a drain timeout retains the live child and its
+ownership record.
 
 ## Files
 
@@ -66,7 +65,7 @@ retains the live child and its ownership record.
 
 - `src/panel/status-record.h`: Restoration PID record helpers.
 
-- `tests/status-launch.c` checks the launcher with disposable subprocesses.
+- `tests/process-lifecycle.c` and `tests/process-lifecycle-child.c` check the launcher and drain supervisor with disposable subprocesses.
 
 ## See Also
 

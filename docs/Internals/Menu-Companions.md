@@ -71,11 +71,12 @@ checks, null block, epilogue, mode load, capture stores and routine prologues).
 
 ## Verification
 
-- **make test-suite**: Checks travel arithmetic, instruction
-  admission and context teardown across own-process fixtures (`tests/menu-context.c`).
-- **make test-panel-source-reveal**, **make test-panel-toolbar-hold** and
-  **make test-panel-new-space**: Live fullscreen reveal and three-second
-  toolbar hold checks.
+- **make test-menubar-contracts** (in **make test-suite**): Checks travel arithmetic,
+  instruction admission, context teardown and reveal notification delivery
+  across own-process fixtures (`tests/menubar-style.c`).
+- **make test-panel-ui** (in **make test-suite**): Checks offscreen fullscreen
+  reveal, toolbar-hold, new-space and non-tile delivery FSM contracts
+  (`tests/fullscreen-invariants.c`).
 
 ## Examples
 
@@ -90,7 +91,6 @@ scripts/windowserver.lua outputs-trace
 - [Menu Ownership](../Overviews/Menu-Ownership.md)
 - [Spaces](../Overviews/Spaces.md)
 - [Menu Outputs](Menu-Outputs.md)
-- [Reveal Recipient](../Tools/Reveal-Recipient.md)
 
 ## Caveats
 

@@ -100,7 +100,7 @@ keep opening.
 
 Own-process tests run through **make test**:
 
-- `tests/menu-context.c` and `tests/code-page.c`: Verify context-teardown SHA-256 contracts (`0x185cfdd70`), isolated `+0xc8` release, code-page remapping and guarded status continuations.
+- `tests/menubar-style.c` and `tests/binary-contract.c`: Verify context-teardown SHA-256 contracts (`0x185cfdd70`), isolated `+0xc8` release, code-page remapping and guarded status continuations.
 
 ## Examples
 

@@ -2,8 +2,8 @@ Logical status-item identity and server-window ownership.
 
 macOS status items can live in a real WindowServer window or a synthetic AppKit
 scene window, so **mkd** tracks logical items separately from window IDs.
-Run **make test-status-lifecycle** to inspect retirement and restoration in
-an isolated process.
+Run **make test-status-unit** to inspect retirement and restoration in an
+isolated process.
 
 Status discovery must distinguish logical items from server windows.
 On build `26B131`, local and scene items have different ownership paths.
@@ -22,8 +22,10 @@ can discard its fallback sources.
 
 ## Verification
 
-- **make test-status-lifecycle**: Exercises custom and scene status-item lifecycle, retirement and restoration (`tests/status-lifecycle.m`).
-- **make test-status-banner**: Checks Control Center scene placement and banner retire guards (`tests/status-banner.m`).
+- **make test-status-unit**: Exercises custom and scene status-item lifecycle,
+  retirement and restoration (`tests/status-lifecycle.m`).
+- **make test-status-runtime**: Checks Control Center scene placement, banner
+  retire guards and offscreen status contracts (`tests/menubar-status.m --suite`).
 
 On SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`, the 512-byte range
 starting at `0x185ca96cc` (SHA-256

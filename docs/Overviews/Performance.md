@@ -130,10 +130,8 @@ fallback; the launcher reaps its direct child before returning failure.
 Control Centre and input-agent icon changes run concurrently. The command waits
 for both owners before recording the selected icons and reporting success.
 
-**make test-performance** verifies own-process runtime-unload,
-lifetime, preview and status-launch execution budgets.
-**make test-performance-live** verifies live fullscreen reveal
-and live menu and injection tests within their time budgets.
+**make test-performance** verifies own-process execution budgets under
+`tests/time-budget.lua`.
 **luajit scripts/bench-mkd.lua** benchmarks native **mkd 0** against active **mkd 1** footprint, CPU, wakeups, and toggle latency.
 The benchmark tracks `MenuBarAgent`, `DockHelper`, and `TextInputMenuAgent` alongside core system processes.
 

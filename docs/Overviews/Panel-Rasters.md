@@ -2,7 +2,7 @@ Compact blur masks, GPU nine-slice composition and raster bounds.
 
 ## Synopsis
 
-`make test-panel-gpu`
+`make test-panel-ui`
 
 `make test-suite`
 

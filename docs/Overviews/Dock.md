@@ -67,7 +67,7 @@ Fields are `name`, `command` (2 app, 1 window), `tag` (flattened index), `mark`
 
 Commands reach `_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:`
 with modifier flags 0; modal apps answer `-50`.
-Run **make test-dock-menu** to test Dock menu decoding in-process.
+Run **make test-panel-ui** (`tests/dock-menu.c`) to test Dock menu decoding in-process.
 
 ### Panel access and closed apps
 
@@ -140,17 +140,16 @@ The admitted image is Dock arm64e `485B9145-9FF0-3738-B6FD-DC9D9EB50E6C`.
 
 ### Verification
 
-- **make test-dock-retirement-live**: Drives a dedicated
-  TextEdit instance via Accessibility (`tests/dock-retirement-client.c`).
-  Checks ordered-out strip, zero rect, tile refusal, minimize completion,
-  fullscreen round trip and restoration; writes `build/probe/dock-retirement/`.
-- **make test-dock-minimize-live**: Drives a dedicated
-  TextEdit instance through Accessibility (`--minimize-only`) to check
-  minimize and restore window state while Dock is retired.
-- **make build/dock-lifecycle-probe.dylib**: Read-only census
-  writing `build/probe/dock-retirement/census.txt`.
-- **make build/dock-order-probe.dylib**: Logs strip ordering
-  calls to `build/probe/dock-retirement/order.txt`.
+- **make test-dock-contracts** (in **make test-suite**): Headless, zero-AppKit
+  offscreen proofs. Covers floor replacement (`tests/dock-floor-background.c`),
+  strip retirement and restoration (`tests/dock-retire-contract.c`), and minimize
+  target redirection (`tests/minimize-target.c`).
+- **make test-dock-daemon** (in **make test-suite**): Runs `tests/dock-daemon.c`
+  (with self-exec modes) and `tests/dock-label-redirect.c` against `mkd-dockd`.
+  Verifies client registration, badges and label redirection.
+- **make test-live** / **make test-smoke**: Strictly read-only live checks.
+  Verifies installed panel state, Dock reservation and retirement status via
+  `mkd -v -p -s` without changing desktop state.
 
 ## See Also
 

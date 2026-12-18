@@ -16,7 +16,7 @@ Exact-build native analysis with Ghidra, ipsw and LuaJIT wrappers.
 
 `scripts/reverse.lua ipsw [ARG ...]`
 
-`scripts/reverse.lua analyze|decompile|symbols|label TARGET [ARGUMENT ...]`
+`scripts/reverse.lua analyze|decompile|symbols TARGET [ARGUMENT ...]`
 
 ## Description
 
@@ -55,10 +55,6 @@ verifies and extracts the pinned archives (`java`, `ghidra` 12.2, `reva` and
   `x20`, `d0..d3` or `q0..q3` usage. `objc` dumps class interfaces from the dyld
   cache or standalone binaries.
 
-- `build/objc-address`: Resolves implementations and image UUIDs without
-  invoking the selected method. `build/appkit-selectors` reports runtime
-  encodings.
-
 Tool downloads, extracted images and projects live under `$MKD_RESEARCH`:
 `downloads`, `tools`, `binaries`, `cache`, `projects` and `decompiled`. Save
 current probe artifacts under a descriptive topic directory there. Do not add
@@ -77,18 +73,15 @@ WindowServer code must use server objects; CG and SLS client display APIs assert
 in that process. Never use session teardown as menu-bar retirement.
 
 `reverse decompile` requires a matching saved project and exports the project
-read-only. Live Control Center labels require an explicit positive PID and
-matching UUID. Compile dependencies (`upstream`) and research tool pins (`tools`)
+read-only. Compile dependencies (`upstream`) and research tool pins (`tools`)
 are separated in `.quire/config.lua`. Upgrade pinned research tools explicitly
-with `quire deps upgrade --tools`.
+with `quire deps upgrade -t`.
 
 ## Options
 
 `reverse --analysis-seconds N` sets a positive Ghidra per-file analysis timeout
 (default 300 seconds for `analyze`, 180 seconds for `index`). `reverse index`
-accepts `--overwrite` to re-import existing targets. `reverse label --pid PID`
-selects the live Control Center owner, and `--classes CLASS ...` adds AppKit
-class filters.
+accepts `--overwrite` to re-import existing targets.
 
 `reverse mcp` serves ReVa headless on `127.0.0.1:8765` (override with `--port N`)
 and defaults to project `mkd_<OSBUILD>`. Analysis groups stay enabled while

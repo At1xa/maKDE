@@ -46,14 +46,14 @@ registration or allocation fails, or the block is NULL.
 
 ## Tests
 
-**make test-window-subscriptions** checks burst coalescing, cancellation,
+**make test-panel-pure** checks burst coalescing, cancellation,
 restart and callback lifetime without native registrations.
 
 ## Files
 
 - `src/panel/window-events.c`, `src/panel/status-notice.h`: Native registration, token lifetime and queued delivery.
 
-- `tests/window-subscriptions.c`: Subscription and status-notice contract tests.
+- `tests/panel-pure.c`: Subscription and status-notice contract tests.
 
 ## See Also
 

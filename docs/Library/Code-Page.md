@@ -23,10 +23,10 @@ Repeated unchanged patches perform no replacement.
 
 ## Verification
 
-`tests/code-page.c` checks executing replacement code, unchanged neighbouring bytes,
+`tests/binary-contract.c` checks executing replacement code, unchanged neighbouring bytes,
 executable protection, invalid bounds and restoration.
 **make test-suite** exercises code-page patching via
-`tests/menu-context.c` against executable continuations.
+`tests/menubar-style.c` against executable continuations.
 
 ## See Also
 

@@ -3,8 +3,8 @@ Draining and unloading rebuilt WindowServer runtimes.
 When a developer rebuilds the WindowServer dylib, **mkd** drains active
 requests, releases GPU resources and unloads the old image without restarting
 WindowServer.
-Run **make test-server-unload** to verify the unload cycle in an
-isolated process.
+Run **make test-runtime-unload** to verify the unload cycle in an isolated
+process.
 
 A replacement WindowServer runtime retires the previous image before loading
 its replacement. Retirement restores menu output production and drag geometry,
@@ -41,14 +41,17 @@ require migration before unloading.
 
 ## Validation
 
-- **make test-suite**: Runs `tests/windowserver-replace.c` to test saved retirement replay.
-  The fixture checks status and trace requests, explicit restore, settings and stale records offline.
+- **make test-host-unit** (in **make test-suite**): Runs
+  `tests/windowserver-replace.c` to test saved retirement replay.
+  The fixture checks status and trace requests, explicit restore, settings and
+  stale records offline.
 
-- **make test-server-unload**: Loads the actual WindowServer runtime in the test process, retires the
-  runtime, drains the channel and checks dyld's image list. Repeats the cycle
-  three times with the same path.
+- **make test-runtime-unload**: Loads the WindowServer runtime in the test
+  process, retires the runtime, drains the channel and checks dyld's image list
+  across repeated cycles (`tests/runtime-unload.c`).
 
-- **make test-panel-gpu**: Exercises renderer composition and teardown in an isolated process.
+- **make test-panel-ui** (`tests/panel-gpu.c`): Exercises renderer composition
+  and teardown in an isolated process.
 
 ## Files
 

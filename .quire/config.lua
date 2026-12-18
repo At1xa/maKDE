@@ -1,3 +1,4 @@
+man = "build/man"
 todo = "docs/todo"
 os = "mkd"
 prefix = "mkd-"
@@ -18,7 +19,7 @@ upstream = {
 	{ name = "libplasma", dir = "vendor/libplasma" },
 }
 tools = {
-	-- Binary research tools (upgraded explicitly via `quire deps upgrade --tools`)
+	-- Binary research tools (upgraded explicitly via `quire deps upgrade -t`)
 	{
 		name = "ghidra",
 		release = "NationalSecurityAgency/ghidra",

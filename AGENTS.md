@@ -8,8 +8,7 @@ identity for commits.
 Project manuals live in docs/ (start at docs/Overviews/Research-Index.md) and
 remaining work lives in docs/todo/ (start at docs/todo/README.md). Only
 README.md, LICENSE and AGENTS.md stay at the repository root; images live in
-docs/images/. quire caches generated manuals outside the repository and
-`make manuals` stages them into build/man/.
+docs/images/.
 
 The priority is native menu-bar retirement: replace native production and
 lifecycle while keeping general WindowServer and system services running.
@@ -27,10 +26,7 @@ Preserve the user's windows and settings and restore test state. A WindowServer
 crash or logout is recoverable; proceed with WindowServer injection as needed.
 Use the installed `mkd`.
 
-For runtime changes: `make test` (does not auto-install, and
-includes all LuaJIT checks and `test-manuals` when `quire` is installed), the
-focused live checks, `make install`, then a focused commit. Do not invoke
-individual `tests/*.lua` scripts or `quire sync`/`check`/`lint` manually unless
-isolating a specific failure: `hooks/check.lua` auto-syncs and lints `quire`
-on doc edits, `.git/hooks/pre-commit` syncs on commit, and `make test` runs
-the local suite. Documentation-only changes need only `make test-manuals`.
+For runtime changes: `make test` (does not auto-install, and includes all
+LuaJIT checks), the focused live checks, `make install`, then a focused commit.
+Do not invoke individual `tests/*.lua` scripts manually unless isolating a
+specific failure.

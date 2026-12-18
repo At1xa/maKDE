@@ -186,7 +186,7 @@ return {
 				line_h = 25,
 				lines = {
 					{ text = "util.c  digest.h  objc.h", mono = true },
-					{ text = "frame-piece.h  menu-model.c", mono = true },
+					{ text = "frame.h  menu-model.c", mono = true },
 					{ text = "wifi-level.h  surface.c", mono = true },
 					"Pure-C models & hashing",
 				},
@@ -198,7 +198,7 @@ return {
 				lines = {
 					{ text = "panel-export  tasks-export", mono = true },
 					{ text = "buttons-export  aurorae-export", mono = true },
-					{ text = "icon-export  svg-filter", mono = true },
+					{ text = "icon-export", mono = true },
 					"Deterministic SVG/PNG",
 				},
 			},

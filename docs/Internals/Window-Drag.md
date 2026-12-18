@@ -38,7 +38,7 @@ The entry calls no client display APIs. Display `+0xd8` stays unchanged.
 
 ## Validation
 
-- **make test-suite**: Checks code-page remapping (`tests/code-page.c`) and WindowServer channel replacement (`tests/windowserver-replace.c`) offline.
+- **make test-suite**: Checks code-page remapping (`tests/binary-contract.c`) and WindowServer channel replacement (`tests/windowserver-replace.c`) offline.
 - `scripts/windowserver.lua outputs-status`: Inspects live drag-exclusion installation state without modifying windows.
 
 ## Files

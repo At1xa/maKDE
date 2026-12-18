@@ -144,4 +144,5 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - [Finder Icons](../Internals/Finder-Icons.md) — Finder URL factory hooks and IconFoundation bitmap layouts.
 
-Analysis programs are in the checkout's `scripts/`; their output goes to `build/probe/`.
+Analysis helpers live in `scripts/`. Downloads, extracted binaries and Ghidra
+projects live under `$MKD_RESEARCH` (default `~/Library/mkd-re`).

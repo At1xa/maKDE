@@ -58,8 +58,9 @@ Target pruning and **mkd_space_clear** release reveal state with owner state.
 
 ## Tests
 
-**make test-fullscreen-invariants** checks owner merging, fallback selection and reveal recovery.
-**make test-panel-reveal** checks live fullscreen reveal reads against an existing fullscreen app or TextEdit via Accessibility.
+**make test-panel-ui** (`tests/fullscreen-invariants.c`) checks owner merging,
+fallback selection, reveal recovery and offscreen fullscreen reveal FSM proofs
+via `mkd_panel_host_set_reveal_reader()`.
 
 ## See Also
 

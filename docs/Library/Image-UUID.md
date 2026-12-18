@@ -24,8 +24,9 @@ producer hooks. Instruction admission remains separate from image admission.
 
 ## Verification
 
-**make test-image-uuid** covers matching UUIDs, all truncated
-fixture lengths, mismatches, duplicate UUIDs and invalid command sizes or counts.
+**make test-menubar-contracts** (`tests/binary-contract.c`) covers matching
+UUIDs, all truncated fixture lengths, mismatches, duplicate UUIDs and invalid
+command sizes or counts.
 
 The native gate and companion probes exercise admission against the installed
 SkyLight image before applying and restoring their own-process patches.

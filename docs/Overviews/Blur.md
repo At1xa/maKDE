@@ -53,7 +53,7 @@ encodings before installing.
 `mkd_panel_material_configure()` updates filters and the compact mask layer;
 native material and tint layers are never constructed.
 
-Run **make test-suite** (`tests/panel-material.c`) to check provider, backdrop and
+Run **make test-suite** (`tests/panel-background.c`) to check provider, backdrop and
 mask disposal and repeated geometry or appearance changes.
 
 ### Native contract
@@ -102,9 +102,10 @@ scripts/windowserver.lua kawase-trace
 
 Validation checks:
 
-- **make test-panel-gpu**: Own-process CARenderer checks (`tests/panel-gpu.c`) for panel blur,
-  saturation, noise, partial redraw and P3 output.
-- **make test-server-unload**: Verifies WindowServer Kawase hook removal and unloading.
+- **make test-panel-ui**: Own-process CARenderer checks (`tests/panel-gpu.c`)
+  for panel blur, saturation, noise, partial redraw and P3 output.
+- **make test-runtime-unload**: Verifies WindowServer Kawase hook removal and
+  unloading (`tests/runtime-unload.c`).
 
 ## Files
 

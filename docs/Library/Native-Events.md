@@ -55,7 +55,7 @@ through the module.
 
 - `src/menubar/native-events.c`: Method admission, wrappers, cancellation and retirement.
 
-- `tests/menubar-events.c`: Native consume and pass-through events, repeat installation, foreign
+- `tests/popup-place.c`: Native consume and pass-through events, repeat installation, foreign
   wrapper chains, reentrant retirement and exact restoration.
 
 ## See Also

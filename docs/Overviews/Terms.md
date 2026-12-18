@@ -33,9 +33,8 @@ The last line of an entry names the place of the word in the code.
 - panel: The mkd replacement for the menu bar of Apple.
   Code: `panel-host.c`.
 
-- probe: A program that checks one native routine in the process of the probe.
+- probe: A minimal own-process or read-only live check of one native routine.
   A probe changes no live state.
-  Directory: `scripts/`.
 
 - replicant: A copy that AppKit makes of a title window or of a status item.
   AppKit does the layout of each copy again on every update.

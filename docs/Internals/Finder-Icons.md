@@ -77,7 +77,7 @@ the source.
 
 ### Verification
 
-- `tests/finder-contract.c`: Checks all three factory entry points, restoration and a native decode of
+- `tests/native-abi-contracts.c`: Checks all three factory entry points, restoration and a native decode of
   repainted serialized RGBA pixels in its own process.
 
 - `tests/preview.c`: Checks folder artwork loading, bitmap sizes, alpha preservation, class migration

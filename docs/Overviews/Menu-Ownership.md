@@ -79,8 +79,10 @@ click inside an open menu leaves that menu open.
   `[win+0x110]`. `mkd_ws_popup_place()` shares its geometry with
   `mkd_popup_place()`, which the Icon-Only Task Manager and System Tray use;
   see [Popup Menu](../Library/Popup-Menu.md).
-- Move: the hook posts `window_post_move_event` with no coalescing delay
-  (0ms), so AppKit learns the anchored frame before drawing.
+- Move: the hook resolves `WSPackagesScheduleCoalescedWindowMoveEventIfNeeded`
+  and posts `window_post_move_event` with zero delay (0ms).
+  The hook runs on move and after `CGXOrderWindowList` (`hooks[HK_ORD].cont`)
+  shows the popup, syncing `NSWindow._frame` on top and bottom panels.
 - Children: a downward walk of the movement group
   (`accumulateMovementGroup_recursive`) moves child windows such as
   `_NSGlassEffectWindow` with the popup.
@@ -93,8 +95,9 @@ click inside an open menu leaves that menu open.
   switches titles. The visible popup rectangle is published through a seqlock
   (`vis_box`), so the event path never waits.
 
-**make test-status-menus** exercises the controller with a local AppKit
-client; **make test-popup-place** checks the shared placement.
+**make test-status-unit** (`tests/status-menus.m`) exercises the controller with
+a local AppKit client. **make test-popup** (`tests/popup-place.c`) checks the
+shared placement.
 
 ## Native Dependencies
 
@@ -125,7 +128,8 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 
 - `src/dock/menubar-fade.c`: Wraps the Dock imports `SLSTransactionSetMenuBarSystemOverrideAlpha()` and `SLSTransactionClearMenuBarSystemOverrideAlphas()`.
   Applies the window alpha to the exact panel window IDs in the same transaction.
-  **make test-panel-fade** checks that the fade works with every output retired.
+  **make test-menubar-contracts** (`tests/menubar-fade.c`) checks the import-page
+  hook and restoration offline.
   The fade is not retirement.
 
 ### WindowServer and status
@@ -180,13 +184,14 @@ The interfaces of the output, visibility, companion and status paths are in the 
 
 ## Audit
 
-`build/menu-retirement-audit PANEL_HEIGHT` lists the native outputs and selected system slots.
-The audit compares the published height.
+**make test-live** (`tests/panel-retirement.c`) and **mkd -v -p -s** list live
+native outputs, selected system slots and published height without modifying
+desktop state.
 An empty list never certifies retirement.
 
 A controller **status** query reports only the owners that respond.
 Do not use **inspect** as a read-only query. **inspect** can load a runtime.
-Save raw probe output under `build/probe`.
+Keep research artifacts under `$MKD_RESEARCH`.
 
 1. Before a change of live state, find the running panel.
 2. Never call a CG or SLS client display API inside WindowServer.

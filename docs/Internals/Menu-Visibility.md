@@ -64,7 +64,7 @@ The values with the stub equal the values with the Apple outputs.
 
 ## Verification
 
-**make test-suite** checks `tests/menu-context.c` and
+**make test-suite** checks `tests/menubar-style.c` and
 own-process WindowServer continuation contracts without native outputs or
 WindowServer requests.
 

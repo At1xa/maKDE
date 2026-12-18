@@ -138,21 +138,12 @@ local function extract()
 	local output = localdir .. '/binaries'
 	R.mkdir(project); R.mkdir(output)
 	toolchain()
-	local paths = {}; for _, name in ipairs(keys(images)) do paths[#paths + 1] = images[name] end
-	if R.exists(ipsw) then
-		for _, name in ipairs(keys(images)) do
-			local binary = output .. '/' .. name
-			if R.exists(binary) then R.run({'/bin/rm', '-f', binary}) end
-			local r = ipsw_run({'dyld', 'extract', cache, images[name], '-o', output}, {inherit = true})
-			assert(r.ok, 'ipsw dyld extract failed for ' .. name .. ' (code ' .. r.code .. ')')
-		end
-	else
-		local marker = R.root .. '/build/menubar-titles.dylib'
-		if not R.exists(marker) then R.run({'make', 'build/menubar-titles.dylib'}, {cwd = R.root}) end
-		local operation = R.exists(project .. '/cache-export.gpr') and {'-process', marker:match('[^/]+$')} or {'-import', marker}
-		require_script('ExportDyld.java')
-		headless(R.args(project, 'cache-export', operation, '-noanalysis', '-scriptPath', script_path(),
-			'-preScript', 'ExportDyld.java', cache, output, paths), localdir .. '/extract.log', '8G')
+	assert(R.exists(ipsw), 'ipsw is missing; run scripts/reverse.lua setup')
+	for _, name in ipairs(keys(images)) do
+		local binary = output .. '/' .. name
+		if R.exists(binary) then R.run({'/bin/rm', '-f', binary}) end
+		local r = ipsw_run({'dyld', 'extract', cache, images[name], '-o', output}, {inherit = true})
+		assert(r.ok, 'ipsw dyld extract failed for ' .. name .. ' (code ' .. r.code .. ')')
 	end
 	local manifest = {os = R.capture({'sw_vers'}), cache = cache, images = {}}
 	for _, name in ipairs(keys(images)) do
@@ -212,55 +203,6 @@ local function symbols(target, needles)
 	headless(R.args(project, target, '-process', target, '-noanalysis', '-readOnly',
 		'-scriptPath', script_path(), '-postScript', 'ListSymbols.java', output, needles), localdir .. '/' .. target .. '-symbols.log')
 	assert(R.exists(output) and R.trim(R.read(output)) ~= '', 'No matching symbols; inspect the project manually'); print(output)
-end
-local function labelRunning(target, needles, pid)
-	assert(pid and pid > 0, 'Control Center runtime labeling needs an explicit --pid PID')
-	local expected = R.image_uuid(localdir .. '/binaries/' .. target)
-	assert(matching(target), 'Import this binary before applying live runtime labels')
-	local sources = {}
-	for _, name in ipairs({'scripts/runtime-labels.c', 'scripts/runtime-labeler.c',
-		'src/inject/main.c', 'src/inject/bootstrap.S', 'src/inject/api.h', 'src/inject/entitlements.plist',
-		'src/inject/reclaim.c'}) do sources[#sources + 1] = R.root .. '/' .. name end
-	local content = {}; for _, path in ipairs(sources) do content[#content + 1] = R.read(path) end
-	local version, directory = R.sha256(table.concat(content)):sub(1, 16), localdir .. '/tools'
-	R.mkdir(directory)
-	local library, controller = directory .. '/runtime-labels-' .. version .. '.dylib', directory .. '/runtime-labeler-' .. version
-	local flags = {'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra'}
-	if not R.exists(library) then R.run(R.args(flags, '-dynamiclib', sources[1], '-lobjc', '-o', library)) end
-	if not R.exists(controller) then
-		R.run(R.args({'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra', '-DMKD_INJECT_LIBRARY', '-c', sources[3], '-o', directory .. '/inject-main.o'}))
-		R.run(R.args({'clang', '-arch', 'arm64e', '-std=c99', '-O2', '-Wall', '-Wextra', '-c', sources[7], '-o', directory .. '/inject-reclaim.o'}))
-		R.run(R.args(flags, {sources[2], directory .. '/inject-main.o', directory .. '/inject-reclaim.o', sources[4]}, '-o', controller))
-		R.run({'codesign', '--force', '--sign', '-', '--entitlements', sources[6], controller})
-	end
-	local records, seen = {}, {}
-	for _, needle in ipairs(needles) do
-		local out, code = R.capture({controller, tostring(pid), library, needle, target}, {check = false, timeout = 30})
-		assert(code == 0 and out:sub(1, 5) == 'PASS:', out)
-		assert(out:find('# ' .. target .. ' UUID ' .. expected, 1, true), 'Running image differs from extracted binary; refusing live labels')
-		local first = true
-		for line in out:gmatch('[^\n]+') do if not first and not seen[line] then records[#records + 1] = line; seen[line] = true end; first = false end
-	end
-	local output = localdir .. '/' .. target .. '-runtime-methods.tsv'
-	R.write(output, table.concat(records, '\n') .. '\n')
-	require_script('ImportObjC.java'); require_script('DecompileSelected.java')
-	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', script_path(),
-		'-preScript', 'ImportObjC.java', output, '-postScript', 'DecompileSelected.java', localdir .. '/decompiled', needles),
-		localdir .. '/' .. target .. '-labels.log')
-	print('Validated live runtime labels saved: ' .. output)
-end
-local function label(target, needles, pid, classes)
-	if target == 'ControlCenter' then labelRunning(target, #needles > 0 and needles or {'ControlCenterApp.StatusItem'}, pid); return end
-	assert(target == 'AppKit', 'Runtime Objective-C labels currently target AppKit and ControlCenter')
-	R.run({'make', 'build/objc-inspect'}, {cwd = R.root})
-	local output = localdir .. '/AppKit-runtime-methods.tsv'
-	R.run(R.args(R.root .. '/build/objc-inspect', 'symbols', output, {'MenuBar', 'StatusBar', 'StatusItem', 'MenuImpl', 'MenuTracking', 'NSMenu', 'AppleMenu'}, classes), {cwd = R.root})
-	assert(R.read(output):find('# AppKit UUID ' .. R.image_uuid(localdir .. '/binaries/AppKit'), 1, true), 'Runtime AppKit differs from extracted AppKit; extract this OS build first')
-	require_script('ImportObjC.java'); require_script('DecompileSelected.java')
-	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', script_path(),
-		'-preScript', 'ImportObjC.java', output, '-postScript', 'DecompileSelected.java', localdir .. '/decompiled',
-		#needles > 0 and needles or {'NSMenuTrackingSession', 'MenuBarImpl', 'StatusItem', 'StatusBarButton'}), localdir .. '/AppKit-labels.log')
-	print('Runtime method encodings and labeled decompilation saved under ' .. localdir)
 end
 local function ui()
 	toolchain()
@@ -498,7 +440,7 @@ local usage = table.concat({
 	'  reverse disass <TARGET> <VADDR_OR_SYMBOL> [--cache]',
 	'  reverse objc <TARGET> [CLASS]',
 	'  reverse ipsw [ARG ...]',
-	'  reverse analyze|decompile|symbols|label TARGET [ARGUMENT ...] [--analysis-seconds N] [--pid PID] [--classes CLASS ...]',
+	'  reverse analyze|decompile|symbols TARGET [ARGUMENT ...] [--analysis-seconds N]',
 }, '\n')
 R.main(function()
 	if arg[1] == '--help' or arg[1] == '-h' or not arg[1] then print(usage); return end
@@ -558,17 +500,15 @@ R.main(function()
 		index(targets, seconds, overwrite)
 		return
 	end
-	local command, target, needles, classes, seconds, pid = arg[1], nil, {}, {}, 300, nil
-	local valid = {setup = true, extract = true, ui = true, analyze = true, decompile = true, symbols = true, label = true}
+	local command, target, needles, seconds = arg[1], nil, {}, 300
+	local valid = {setup = true, extract = true, ui = true, analyze = true, decompile = true, symbols = true}
 	assert(valid[command], usage)
 	local i = 2
 	while i <= #arg do
 		local value = arg[i]
-		if value == '--analysis-seconds' or value == '--pid' then
+		if value == '--analysis-seconds' then
 			i = i + 1; local n = tonumber(arg[i]); assert(n and n % 1 == 0, value .. ' requires an integer')
-			if value == '--pid' then pid = n else seconds = n end
-		elseif value == '--classes' then
-			while arg[i + 1] and arg[i + 1]:sub(1, 2) ~= '--' do i = i + 1; classes[#classes + 1] = arg[i] end
+			seconds = n
 		elseif value:sub(1, 2) == '--' then error('unknown option: ' .. value, 0)
 		elseif not target then target = value
 		else needles[#needles + 1] = value end
@@ -583,7 +523,6 @@ R.main(function()
 		if command == 'analyze' or command == 'decompile' then
 			assert(seconds > 0, 'analysis-seconds must be positive')
 			analyze(target, #needles > 0 and needles or {'MenuBar'}, seconds, command == 'decompile')
-		elseif command == 'symbols' then symbols(target, #needles > 0 and needles or {'Menu', 'Status'})
-		elseif command == 'label' then label(target, needles, pid, classes) end
+		elseif command == 'symbols' then symbols(target, #needles > 0 and needles or {'Menu', 'Status'}) end
 	end
 end)

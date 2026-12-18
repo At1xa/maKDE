@@ -8,7 +8,7 @@ Commands between a controller and a loaded menu runtime.
 
 `mkd_control_send_image(path, pid, command, argument, reply)`
 
-`mkd_control_send(endpoint, command, argument, reply)`
+`mkd_command_reply(name, text)`
 
 ## Description
 
@@ -27,12 +27,16 @@ the runtime.
   The stem is the UTF-8 basename of *path*, with a trailing `.dylib` removed.
   Invalid UTF-8, an empty basename or a nonpositive PID returns `NULL`.
 
-- `mkd_control_send_image()`: Builds the endpoint name with the same function as the listener, then sends
-  one request.
+- `mkd_control_send_image()`: Builds the endpoint name with `mkd_control_name()`, then sends
+  one request to that endpoint.
 
-- `mkd_control_send()`: Sends one request to an explicit endpoint.
+- `mkd_command_reply()`: Copies *text* into the current thread's dictionary under
+  `org.makde.reply.NAME` and returns the stored string.
+  A formatted reply then outlives *call* until the listener copies the reply.
+  The pointer stays valid until the same thread stores another reply under *name*.
+  Null arguments or allocation failure return a static error string.
 
-The send functions set *reply* to an owned data object on success and to `NULL`
+`mkd_control_send_image()` sets *reply* to an owned data object on success and to `NULL`
 on failure. A return value of `1` means delivery completed; `0` means no endpoint
 exists. A negative result is a delivery error. The controller must not replay
 a delivery error because the command may already have changed the runtime.
@@ -41,9 +45,11 @@ a delivery error because the command may already have changed the runtime.
 
 - `src/menubar/menu-control.h`: Listener registration declaration.
 
-- `src/menubar/menubar-ipc.h`: Shared endpoint construction, client send and reply declarations.
+- `src/menubar/command-reply.h`: Thread-local reply buffer declaration.
 
-- `src/menubar/menubar-ipc.c`: Endpoint framing, client delivery and main-loop listener.
+- `src/menubar/menubar-ipc.h`: Shared endpoint construction, client send, listener and reply declarations.
+
+- `src/menubar/menubar-ipc.c`: Endpoint framing, client delivery, main-loop listener and reply storage.
 
 ## See Also
 

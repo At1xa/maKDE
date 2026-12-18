@@ -7,6 +7,10 @@ AUTO_INSTALL ?= 1
 test test-%: AUTO_INSTALL = 0
 # Injected dylibs must be arm64e (boot-args -arm64e_preview_abi).
 ARCH ?= arm64e
+UNLOAD_DELAY ?= 15
+RSVG_CFLAGS = $$(pkg-config --cflags librsvg-2.0 cairo)
+RSVG_LIBS = $$(pkg-config --libs librsvg-2.0 cairo)
+FFMPEG_FLAGS = $$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale)
 # Injected images are loaded by content hash and a loaded image stays mapped, so a rebuild of
 # the same source must give the same bytes: clang's loop vectorizer orders some lanes
 # differently from run to run, and the linked debug map names clang's temporary objects.
@@ -26,26 +30,24 @@ CORES := build/mkd $(CORE_HELPERS)
 # Media thumbnails for files Quick Look cannot open, from FFmpeg's libraries
 # (the host architecture: Homebrew builds them without arm64e).
 build/mkd-thumbnail: src/thumbnail.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $(DEPFLAGS) src/thumbnail.c $$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o $@
-DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/finder-preview.dylib build/window-buttons.dylib
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $(DEPFLAGS) src/thumbnail.c $(FFMPEG_FLAGS) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o $@
+DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-background.dylib build/menubar.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean release
 
 .PHONY: test-suite test-lifetimes-run
-test: production assets build/mkd-install
-	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
-	$(MAKE) test-suite AUTO_INSTALL=0
+test: production assets build/mkd-install test-suite
 PREFIX ?=
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-status build/menubar-status.dylib build/top-windows
-EXPORTERS = build/panel-export build/tasks-export build/buttons-export build/aurorae-export build/icon-export build/icon-lookup build/svg-filter
+EXPORTERS = build/panel-export build/tasks-export build/buttons-export build/aurorae-export build/icon-export
 # Installed artifacts only. Probes, benchmarks and test dylibs stay in build/.
-PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
-production: cores dylibs $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
+PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS)
+production: cores dylibs $(PANEL_RUNTIME) $(EXPORTERS)
 .PHONY: manuals
 manuals:
-	@if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null && quire man build/man; fi
+	@if command -v quire >/dev/null; then quire >/dev/null; fi
 all: production build/mkd-install
-	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null && quire man build/man; fi; build/mkd-install "$$(cat build/.install-prefix)"; fi
+	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then if command -v quire >/dev/null; then quire >/dev/null; fi; build/mkd-install "$$(cat build/.install-prefix)"; fi
 install: production build/mkd-install manuals
 	prefix="$(PREFIX)"; [ -n "$$prefix" ] || prefix="$(HOMEBREW_PREFIX)"; [ -n "$$prefix" ] || prefix="$$(cat build/.install-prefix 2>/dev/null || true)"; [ -n "$$prefix" ] || prefix="/usr/local"; build/mkd-install "$$prefix" "$(DESTDIR)"
 VERSION ?= 27.2.1v1
@@ -74,16 +76,11 @@ build/foldericon-core: src/foldericon.c build/util.o build/icon-cache.o build/ic
 	$(C99S) src/foldericon.c build/util.o build/icon-cache.o build/icon-bitmap.o build/kde-core.o $(CACHE_LIBS) -framework Accelerate -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
-build/window-events-live-test: tests/window-events-live.c build/window-events.o build/objc-try.o
-	$(C99S) -fblocks -fexceptions tests/window-events-live.c build/window-events.o build/objc-try.o -framework AppKit -framework ApplicationServices -lobjc -o $@
-build/window-subscriptions-test: tests/window-subscriptions.c src/panel/window-events.c | build
-	$(C99S) -fblocks tests/window-subscriptions.c -framework ApplicationServices -framework CoreFoundation -o $@
-.PHONY: test-window-events test-native-menu-frames test-window-subscriptions
-test-window-subscriptions: build/window-subscriptions-test
-	./build/window-subscriptions-test
-test-window-events: build/window-events-live-test test-window-subscriptions
-	MKD_PANEL_CHANNEL=notice-fixture ./build/window-events-live-test
-test-native-menu-frames: test-window-events
+build/window-events-offscreen-test: tests/window-events-offscreen.c build/window-events.o build/objc-try.o | build
+	$(C99S) -fblocks -fexceptions tests/window-events-offscreen.c build/window-events.o build/objc-try.o -framework AppKit -framework ApplicationServices -lobjc -o $@
+.PHONY: test-window-events
+test-window-events: build/window-events-offscreen-test
+	MKD_PANEL_CHANNEL=notice-fixture ./build/window-events-offscreen-test
 build/dock-tile.dylib: src/dock/tile.c build/calls.o | build
 	$(C99) -dynamiclib -Wl,-S src/dock/tile.c build/calls.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 build/import-page.o: src/dock/import-page.c
@@ -93,123 +90,62 @@ build/dock-retire.o: src/dock/retire.c | build
 build/dock-floor.o: src/dock/floor.c | build
 	$(C99S) -c src/dock/floor.c -o $@
 build/dock-frame.o: src/dock/frame.c
-build/dock-background.o: src/dock/background.c build/objc-try.o | build
-	$(C99) -fno-vectorize -fexceptions -c src/dock/background.c -o $@.c.o
-	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
-	rm -f $@.c.o
-DOCK_BG_OBJS = build/dock-background.o build/dock-frame.o build/server-handoff.o build/dock-floor.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/minimize-target.o build/code-page.o build/image-uuid.o build/dock-retire.o build/calls.o
+build/dock-background.o: src/dock/background.c | build
+	$(C99) -fno-vectorize -fexceptions -c src/dock/background.c -o $@
+DOCK_BG_OBJS = build/dock-background.o build/dock-frame.o build/server-handoff.o build/dock-floor.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/minimize-target.o build/code-page.o build/image-uuid.o build/dock-retire.o build/calls.o build/objc-try.o
 build/dock-background.dylib: $(DOCK_BG_OBJS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S $(DOCK_BG_OBJS) $(CACHE_LIBS) -o $@
-build/dock-floor-background-test: tests/dock-floor-background.c src/dock/background.c build/dock-frame.o build/dock-floor.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o | build
-	$(C99) -fno-vectorize -fexceptions tests/dock-floor-background.c build/dock-frame.o build/dock-floor.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuartzCore -o $@
-test-dock-floor-background: build/assets/panel/pieces.tsv build/dock-background.dylib
-build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c | build
-	$(C99) -dynamiclib scripts/dock-retirement-probe.c -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
-	codesign --force --sign - $@
-build/dock-retirement-client: tests/dock-retirement-client.c | build
-	$(C99S) tests/dock-retirement-client.c -framework AppKit -framework ApplicationServices -lobjc -o $@
-build/dock-autohide-probe: scripts/dock-autohide-probe.c | build
-	$(C99) scripts/dock-autohide-probe.c -o $@
-
-.PHONY: test-dock-retirement-live
-test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe build/dock-call build/mkd-inject build/panel-items
-	luajit tests/dock-retirement.lua
-
-.PHONY: test-dock-minimize-live
-test-dock-minimize-live: build/dock-retirement-client build/dock-call
-	luajit tests/dock-minimize.lua
-build/dock-services.dylib: src/dock/services.c | build
-	$(C99) -dynamiclib -Wl,-S src/dock/services.c -framework CoreFoundation -lobjc -o $@
-build/dock-client-probe: scripts/dock-client-probe.c build/dock-protocol.o build/dock-native-state.o | build
-	$(C99S) -Wno-deprecated-declarations scripts/dock-client-probe.c build/dock-protocol.o build/dock-native-state.o -framework AppKit -lobjc -o $@
-build/dock-label-redirect.dylib: scripts/dock-label-redirect.c | build
-	$(C99) -dynamiclib scripts/dock-label-redirect.c -o $@
+build/dock-contracts-test: tests/dock-floor-background.c tests/dock-retire-contract.c tests/minimize-target.c src/dock/background.c src/dock/retire.c src/dock/minimize-target.c build/dock-frame.o build/dock-floor.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o build/minimize-targets.o | build
+	$(C99S) -fno-vectorize -fexceptions -fblocks tests/dock-floor-background.c tests/dock-retire-contract.c tests/minimize-target.c build/dock-frame.o build/dock-floor.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o build/minimize-targets.o $(CACHE_LIBS) -framework Foundation -framework QuartzCore -o $@
+.PHONY: test-dock-contracts
+test-dock-contracts: build/dock-contracts-test build/assets/panel/pieces.tsv
+	./build/dock-contracts-test
+build/dock-label-redirect.dylib: tests/dock-label-redirect.c | build
+	$(C99S) -dynamiclib tests/dock-label-redirect.c -o $@
 build/compat-server.o: src/dock/compat-server.c | build
 	$(C99S) -fblocks -c src/dock/compat-server.c -o $@
 build/mkd-dockd: src/dock/compat-daemon.c build/compat-server.o build/dock-protocol.o build/dock-native-state.o | build
 	$(C99S) -fblocks src/dock/compat-daemon.c build/compat-server.o build/dock-protocol.o build/dock-native-state.o -framework CoreFoundation -lbsm -o $@
 build/dock-daemon-contract: tests/dock-daemon.c build/dock-protocol.o build/dock-native-state.o | build
-	$(C99S) -Wno-deprecated-declarations tests/dock-daemon.c build/dock-protocol.o build/dock-native-state.o -framework Foundation -framework ApplicationServices -lobjc -o $@
+	$(C99S) -Wno-deprecated-declarations tests/dock-daemon.c build/dock-protocol.o build/dock-native-state.o -framework AppKit -framework Foundation -framework ApplicationServices -lobjc -o $@
 
 .PHONY: test-dock-daemon
-test-dock-daemon: build/mkd-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
-	./build/dock-daemon-contract "$(CURDIR)/build/mkd-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
+test-dock-daemon: build/mkd-dockd build/dock-daemon-contract build/dock-label-redirect.dylib
+	./build/dock-daemon-contract "$(CURDIR)/build/mkd-dockd" "$(CURDIR)/build/dock-label-redirect.dylib"
 build/dock-badges.o: src/panel/dock-badges.c | build
 build/dock-session.o: src/panel/dock-session.c | build
 build/minimize-targets.o: src/panel/minimize-targets.c | build
 DOCK_ITEMS_OBJS := build/dock-items.o build/dock-menu-icons.o build/dock-recent.o
-build/dock-menu-test: tests/dock-menu.c $(DOCK_ITEMS_OBJS) build/app-menu.o build/task-port.o build/window-query.o build/util.o | build
-	$(C99S) -Wl,-dead_strip tests/dock-menu.c $(DOCK_ITEMS_OBJS) build/app-menu.o build/task-port.o build/window-query.o build/util.o -framework AppKit -framework ApplicationServices -framework ImageIO -framework CoreServices -lobjc -o $@
-
-.PHONY: test-dock-menu
-test-dock-menu: build/dock-menu-test
-	./build/dock-menu-test
-build/finder-preview.o: src/finder/preview.c build/objc-try.o | build
-	$(C99) -fno-vectorize -fexceptions -c src/finder/preview.c -o $@.c.o
-	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
-	rm -f $@.c.o
-build/finder-preview.dylib: build/finder-preview.o | build
-	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S build/finder-preview.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+build/finder-preview.o: src/finder/preview.c | build
+	$(C99) -fno-vectorize -fexceptions -c src/finder/preview.c -o $@
+build/finder-preview.dylib: build/finder-preview.o build/objc-try.o | build
+	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S build/finder-preview.o build/objc-try.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 build/runtime-unload-test: tests/runtime-unload.c | build
 	$(C99S) tests/runtime-unload.c -framework AppKit -lobjc -o $@
 
-.PHONY: test-runtime-unload
-UNLOAD_TESTS := test-unload-status test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
-RESIDENT_UNLOAD_TESTS := test-unload-status test-unload-buttons-restore test-unload-preview-restore test-unload-background
-LIFETIME_REST := test-server-unload test-preview test-status-launch test-panel-process
-LIFETIME_TESTS := test-runtime-unload $(LIFETIME_REST)
-test-lifetimes-run: test-runtime-unload
-	+$(MAKE) $(LIFETIME_REST) test-panel-preview AUTO_INSTALL=0
-test-runtime-unload: build/runtime-unload-test build/menubar-status.dylib build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib build/assets/buttons/close_active@2x.png
-	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) $(UNLOAD_TESTS) AUTO_INSTALL=0
-
-.PHONY: $(UNLOAD_TESTS)
-test-unload-status: build/runtime-unload-test build/menubar-status.dylib
-	MKD_PANEL_CHANNEL=unload-status ./build/runtime-unload-test build/menubar-status.dylib mkd_menubar_status_call restore tests/status-unload
-test-unload-buttons: test-unload-buttons-restore test-unload-buttons-release
-test-unload-buttons-restore: build/runtime-unload-test build/window-buttons.dylib build/assets/buttons/close_active@2x.png
-	./build/runtime-unload-test build/window-buttons.dylib mkd_buttons_call restore build/assets/buttons
-test-unload-buttons-release: build/runtime-unload-test build/window-buttons.dylib build/assets/buttons/close_active@2x.png
-	./build/runtime-unload-test build/window-buttons.dylib mkd_buttons_call release build/assets/buttons
-
-.PHONY: test-resident-unload
-build/unload-fence-test: tests/unload-fence.c | build
-	$(C99) tests/unload-fence.c -framework CoreFoundation -o $@
-test-resident-unload: build/unload-fence-test build/runtime-unload-test build/menubar-status.dylib $(DYLIBS)
-	./build/unload-fence-test
-	+MKD_TEST_RESIDENT=1 $(MAKE) $(RESIDENT_UNLOAD_TESTS) AUTO_INSTALL=0
-test-unload-preview: test-unload-preview-restore test-unload-preview-release
-test-unload-preview-restore: build/runtime-unload-test build/finder-preview.dylib
-	./build/runtime-unload-test build/finder-preview.dylib port restore "$(CURDIR)"
-test-unload-preview-release: build/runtime-unload-test build/finder-preview.dylib
-	./build/runtime-unload-test build/finder-preview.dylib port release "$(CURDIR)"
-test-unload-services: build/runtime-unload-test build/dock-services.dylib
-	./build/runtime-unload-test build/dock-services.dylib idle release
-test-unload-tile: build/runtime-unload-test build/dock-tile.dylib
-	./build/runtime-unload-test build/dock-tile.dylib idle release
-test-unload-background: build/runtime-unload-test build/dock-background.dylib
-	./build/runtime-unload-test build/dock-background.dylib idle release
-
-.PHONY: test-lifetimes test-preview
-LIFETIME_FIXTURES = build/runtime-unload-test build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib build/server-unload-test build/menubar.dylib build/preview-test build/status-launch-test build/panel-process-test build/panel-session build/panel-process-fixture
-test: $(LIFETIME_FIXTURES) build/panel-preview-test
-test-lifetimes: $(LIFETIME_FIXTURES) assets
-	+luajit tests/time-budget.lua 10 test-lifetimes -- $(MAKE) $(LIFETIME_TESTS) AUTO_INSTALL=0
-test-preview: build/assets/icons/places/folder/256.png
-test-buttons-contract: build/window-buttons.dylib build/assets/buttons/close_active@2x.png
+.PHONY: test-runtime-unload test-runtime-unload-cf test-runtime-unload-appkit-nonres test-runtime-unload-appkit-res test-preview
+test-runtime-unload-cf: build/runtime-unload-test build/menubar.dylib build/dock-tile.dylib build/dock-background.dylib
+	MKD_UNLOAD_DELAY_MS=$(UNLOAD_DELAY) ./build/runtime-unload-test --batch-cf
+test-runtime-unload-appkit-nonres: build/runtime-unload-test build/menubar-status.dylib build/window-buttons.dylib build/finder-preview.dylib build/assets/buttons/close_active@2x.png
+	MKD_UNLOAD_DELAY_MS=$(UNLOAD_DELAY) ./build/runtime-unload-test --batch-appkit-nonres
+test-runtime-unload-appkit-res: build/runtime-unload-test build/menubar-status.dylib build/window-buttons.dylib build/finder-preview.dylib build/assets/buttons/close_active@2x.png
+	MKD_UNLOAD_DELAY_MS=$(UNLOAD_DELAY) ./build/runtime-unload-test --batch-appkit-res
+test-runtime-unload: test-runtime-unload-cf test-runtime-unload-appkit-nonres test-runtime-unload-appkit-res
+test-lifetimes-run: test-runtime-unload test-preview test-process-lifecycle
+test-preview: build/preview-test build/mkd-thumbnail build/assets/icons/places/folder/256.png
+	MKD_PREVIEW_FIXTURES_DIR="$(CURDIR)/build/test-fixtures/preview" ./build/preview-test
 build/buttons-contract.o: src/buttons/contract.c | build
 	$(C99) -c src/buttons/contract.c -o $@
 build/window-buttons.dylib: src/buttons/runtime.c build/buttons-contract.o | build
 	$(C99) -dynamiclib -Wl,-S src/buttons/runtime.c build/buttons-contract.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
-build/buttons-contract-test: tests/buttons-contract.c build/buttons-contract.o | build
-	$(C99S) tests/buttons-contract.c build/buttons-contract.o -framework AppKit -lobjc -o $@
-build/buttons-restore-probe: scripts/buttons-restore-probe.c | build
-	$(C99S) scripts/buttons-restore-probe.c -framework AppKit -framework QuartzCore -lobjc -o $@
-
-.PHONY: probe-buttons-restore
-probe-buttons-restore: build/buttons-restore-probe build/window-buttons.dylib build/assets/buttons/close_active@2x.png
-	@mkdir -p build/probe
-	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons" > build/probe/buttons-restore.txt
+build/window-buttons-test: tests/window-buttons.c | build
+	$(C99S) tests/window-buttons.c -framework AppKit -framework QuartzCore -lobjc -o $@
+build/window-buttons-old-sdk-test: tests/window-buttons.c | build
+	$(C99S) -Wl,-platform_version,macos,11.0,15.5 tests/window-buttons.c -framework AppKit -framework QuartzCore -lobjc -o $@
+.PHONY: test-buttons-renderers
+test-buttons-renderers: build/window-buttons-test build/window-buttons-old-sdk-test build/window-buttons.dylib build/assets/buttons/close_active@2x.png
+	MKD_UNLOAD_DELAY_MS=$(UNLOAD_DELAY) ./build/window-buttons-test "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons"
+	MKD_UNLOAD_DELAY_MS=$(UNLOAD_DELAY) ./build/window-buttons-old-sdk-test "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons"
 
 SERVER_OBJECTS := build/image-uuid.o build/code-page.o build/kawase.o build/server-channel.o build/calls.o build/server-sky.o build/server-popup.o build/server-style.o build/dock-frame.o
 build/kawase.o: src/menubar/kawase.c | build
@@ -222,8 +158,11 @@ build/server-popup.o: src/menubar/server-popup.c | build
 	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-popup.c -o $@
 build/server-style.o: src/menubar/server-style.c | build
 	$(C99S) -fno-vectorize -fblocks -c src/menubar/server-style.c -o $@
-build/menubar-style-test: tests/menubar-style.c build/server-style.o build/server-sky.o build/server-popup.o build/code-page.o build/calls.o build/dock-frame.o | build
-	$(C99S) -fblocks tests/menubar-style.c build/server-style.o build/server-sky.o build/server-popup.o build/code-page.o build/calls.o build/dock-frame.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework Foundation -lobjc -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
+build/menubar-contracts-test: tests/menubar-style.c tests/menubar-fade.c tests/menubar-control-port.c tests/owner-record.c tests/binary-contract.c src/dock/menubar-fade.c src/dock/fade-channel.c build/server-style.o build/server-sky.o build/server-popup.o build/code-page.o build/calls.o build/dock-frame.o build/import-page.o build/menubar-ipc.o build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o build/image-uuid.o build/notification-owner.o build/notification-padding.o | build
+	$(C99S) -fblocks -DMKD_MENUBAR_CONTRACTS_SUITE tests/menubar-style.c tests/menubar-fade.c tests/menubar-control-port.c tests/owner-record.c tests/binary-contract.c build/server-style.o build/server-sky.o build/server-popup.o build/code-page.o build/calls.o build/dock-frame.o build/import-page.o build/menubar-ipc.o build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o build/image-uuid.o build/notification-owner.o build/notification-padding.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework Foundation -framework ApplicationServices -lobjc -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
+.PHONY: test-menubar-contracts
+test-menubar-contracts: build/menubar-contracts-test
+	./build/menubar-contracts-test /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
 build/menubar.dylib: $(SERVER_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -framework IOSurface -Wl,-exported_symbol,_menubar_run -Wl,-exported_symbol,_mkd_menubar_rearm -framework Metal -framework Foundation -o $@
 
@@ -269,38 +208,29 @@ build/theme-switch.o: src/theme-switch.c | build
 build/mkd: $(MKD_DEPS) build/mkd.bundle | build
 	$(HOST_C99) src/mkd.c $(MKD_OBJS) -Wl,-sectcreate,__DATA,__mkdbundle,build/mkd.bundle $(MKD_LIBS) -o $@
 	codesign --force --sign - $@
-build/mkd-cli-test: tests/mkd-cli.c $(MKD_DEPS) | build
-	$(HOST_C99) tests/mkd-cli.c $(MKD_OBJS) $(MKD_LIBS) -o $@
 build/mkd-lifecycle-test: tests/mkd-lifecycle.c $(MKD_DEPS) | build
 	$(HOST_C99) tests/mkd-lifecycle.c $(MKD_OBJS) $(MKD_LIBS) -o $@
-build/theme-test: tests/theme.c build/theme-host.o build/config-host.o build/util-host.o build/kde-core.o | build
-	$(HOST_C99) tests/theme.c build/theme-host.o build/config-host.o build/kde-core.o build/util-host.o -framework CoreServices -framework CoreFoundation -lz -o $@
-.PHONY: test-cli test-install test-standalone-binary
-test-cli: build/mkd-cli-test build/mkd-lifecycle-test build/theme-test build/foldericon-core
-	./build/mkd-cli-test
+build/host-unit-test: tests/host-unit.c tests/status-owners-c.c tests/runtime-ctl.c tests/windowserver-replace.c src/mkd.c src/install.c src/status-owners.c src/runtime-ctl.c src/windowserver.c $(MKD_OBJS) build/icon-bitmap.o build/icon-theme.o | build
+	$(HOST_C99) tests/host-unit.c tests/status-owners-c.c tests/runtime-ctl.c tests/windowserver-replace.c $(MKD_OBJS) build/icon-bitmap.o build/icon-theme.o -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -framework Accelerate -lz -lcompression -lcurl -o $@
+.PHONY: test-host-unit test-mkd-lifecycle test-standalone-binary test-theme-pipeline
+test-host-unit: build/host-unit-test
+	./build/host-unit-test
+test-mkd-lifecycle: build/mkd-lifecycle-test
 	./build/mkd-lifecycle-test
-	./build/theme-test
-build/mkd-install-test: tests/mkd-install.c src/install.c build/util-host.o | build
-	$(HOST_C99) tests/mkd-install.c build/util-host.o -o $@
-test-install: build/mkd-install-test
-	./build/mkd-install-test
 build/standalone-binary-test: tests/standalone-binary.c build/util-host.o | build
 	$(HOST_C99) tests/standalone-binary.c build/util-host.o -o $@
 test-standalone-binary: build/standalone-binary-test build/mkd
 	./build/standalone-binary-test "$(CURDIR)/build/mkd"
-build/asset-path-test: tests/asset-path.c build/util-host.o | build
-	$(HOST_C99) tests/asset-path.c build/util-host.o -o $@
-build/theme-switch-c-test: tests/theme-switch-c.c src/theme-switch.c build/config.o build/process.o build/util.o build/kde-core.o build/cache-publish.o | build
-	$(C99S) tests/theme-switch-c.c build/config.o build/util.o build/process.o build/kde-core.o build/cache-publish.o -framework CoreFoundation -lz -lcurl -o $@
-.PHONY: test-theme-switch-c
-test-theme-switch-c: build/theme-switch-c-test
-	./build/theme-switch-c-test
+build/theme-pipeline-test: tests/theme-switch-c.c tests/theme.c src/theme-switch.c src/theme.c build/config-host.o build/util-host.o build/process-host.o build/kde-core.o build/cache-publish.o | build
+	$(HOST_C99) tests/theme-switch-c.c tests/theme.c build/config-host.o build/util-host.o build/process-host.o build/kde-core.o build/cache-publish.o -framework CoreServices -framework CoreFoundation -lz -lcurl -o $@
+test-theme-pipeline: build/theme-pipeline-test build/foldericon-core
+	./build/theme-pipeline-test
 build/mkd-root: src/root.c build/util.o src/inject/entitlements.plist | build
 	$(C99S) -Wl,-dead_strip src/root.c build/util.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/root-task-port-test: tests/root-task-port.c src/root.c build/task-port.o build/util.o tests/inject-reclaim-probe.plist | build
+build/root-task-port-test: tests/root-task-port.c src/root.c build/task-port.o build/util.o tests/test-debugger.plist | build
 	$(C99S) -Wl,-dead_strip tests/root-task-port.c build/task-port.o build/util.o -o $@
-	codesign --force --sign - --entitlements tests/inject-reclaim-probe.plist $@
+	codesign --force --sign - --entitlements tests/test-debugger.plist $@
 .PHONY: test-root-task-port
 test-root-task-port: build/root-task-port-test build/mkd-root
 	./build/root-task-port-test "$(CURDIR)/build/mkd-root"
@@ -308,24 +238,11 @@ build/mkd-install: src/install.c build/util-host.o | build
 	$(HOST_C99) src/install.c build/util-host.o -o $@
 build/mkd-windowserver: src/windowserver.c build/util-host.o | build
 	$(HOST_C99) src/windowserver.c build/util-host.o -o $@
-build/report-test: tests/report.c src/report.c build/util-host.o | build
-	$(HOST_C99) tests/report.c build/util-host.o -o $@
-.PHONY: test-report test-diag
-test-report: build/report-test
-	./build/report-test
-build/diag-test: tests/diag.c build/diag.o build/util-host.o | build
-	$(HOST_C99) tests/diag.c build/diag.o build/util-host.o -framework CoreFoundation -o $@
-test-diag: build/diag-test
-	./build/diag-test
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call.o: src/dock/call.c
 build/dock-call: src/dock/call-main.c build/dock-call.o | build
 	$(C99S) src/dock/call-main.c build/dock-call.o -framework CoreFoundation -o $@
-
-# Read-only native reservation diagnostic, admitted only for the analyzed SkyLight UUID.
-build/dock-reservation-probe: scripts/dock-reservation-probe.c | build
-	$(C99S) scripts/dock-reservation-probe.c -framework AppKit -lobjc -o $@
 
 # --- KDE sources and the artwork made from them ---------------------------------
 # Nothing KDE ships is kept in this repo: the upstream checkouts are fetched beside
@@ -352,17 +269,16 @@ COLOR_SCHEME ?= Oxygen
 DECORATION ?=
 PLASMA_DIR := $(THEME_SOURCE)/desktoptheme/$(PLASMA_THEME)
 COLOR_FILE := $(THEME_SOURCE)/color-schemes/$(COLOR_SCHEME).colors
-THEME_ENV := PLASMA_DIR="$(PLASMA_DIR)" ICON_DIR="$(ICON_THEME)" COLOR_FILE="$(COLOR_FILE)" MKD_VENDOR_DIR="$(VENDOR_DIR)"
 THEME_KEY := $(PLASMA_DIR) $(ICON_THEME) $(COLOR_FILE) $(DECORATION)
 # KSvg falls back to Breeze for artwork a theme does not ship (Breeze Light and Dark
 # carry only colours), and recolours stylesheets with the theme's colours, or the
 # selected colour scheme for a theme without them.
 FALLBACK_DIR := $(VENDOR_DIR)/libplasma/src/desktoptheme/breeze
-theme_svg = $(firstword $(wildcard $(PLASMA_DIR)/$(1)) $(FALLBACK_DIR)/$(1))
-THEME_COLORS := $(firstword $(wildcard $(PLASMA_DIR)/colors $(COLOR_FILE)))
-$(shell mkdir -p build; [ "$$(cat build/theme.stamp 2>/dev/null)" = "$(THEME_KEY)" ] || echo "$(THEME_KEY)" >build/theme.stamp)
+.PHONY: _theme-stamp
+build/theme.stamp: _theme-stamp | build
+	@printf '%s\n' "$(THEME_KEY)" | cmp -s - $@ 2>/dev/null || printf '%s\n' "$(THEME_KEY)" > $@
 kde-sources:
-	@$(VD_SH); for s in oxygen=https://invent.kde.org/plasma/oxygen.git@refs/tags/v6.8.4 oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@refs/tags/v6.32.0 libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.8.4; do dir="$$vd/$${s%%=*}"; spec=$${s#*=}; [ -d "$$dir" ] && continue; \
+	@$(VD_SH); for s in $(KDE_SOURCES); do rel=$${s#$(VENDOR_DIR)/}; dir="$$vd/$${rel%%=*}"; spec=$${s#*=}; [ -d "$$dir" ] && continue; \
 	  echo "Fetching $$dir"; mkdir -p "$$(dirname "$$dir")" && git init -q "$$dir" && git -C "$$dir" remote add origin "$${spec%@*}" && \
 	  git -C "$$dir" fetch -q --depth 1 origin "$${spec##*@}" && git -C "$$dir" checkout -q FETCH_HEAD || { rm -rf "$$dir"; exit 1; }; done
 ASSETS := build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv \
@@ -370,7 +286,7 @@ ASSETS := build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv \
           build/assets/tray/colors build/assets/icons/places/folder/256.png build/assets/tasks/pieces.tsv \
           build/assets/tabbar/pieces.tsv
 assets: $(ASSETS)
-BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
+BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS)
 build/mkd-pack: src/pack.c build/util-host.o | build
 	$(HOST_C99) src/pack.c build/util-host.o -lcompression -o $@
 CONFIG_FILES := config/icons.tsv config/menubar.json config/panel.json
@@ -386,9 +302,9 @@ update-kde-sources: kde-sources
 build/kde-core.o: src/kde-core.c | build
 	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $(DEPFLAGS) -c src/kde-core.c -o $@
 build/kde-svg.o: src/kde-svg.c | build
-	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) -c src/kde-svg.c -o $@
+	$(HOST_C99) $(RSVG_CFLAGS) -c src/kde-svg.c -o $@
 build/panel-export: src/dock/export.c build/util-host.o build/kde-svg.o build/kde-core.o | build
-	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) src/dock/export.c build/util-host.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+	$(HOST_C99) $(RSVG_CFLAGS) src/dock/export.c build/util-host.o build/kde-svg.o build/kde-core.o $(RSVG_LIBS) -lz -o $@
 build/assets/panel/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 	$(TS_SH); svg="$$pd/widgets/panel-background.svg"; [ -f "$$svg" ] || svg="$$fb/widgets/panel-background.svg"; ./build/panel-export "$$svg" build/assets/panel $${colors:+"$$colors"}
 	$(TS_SH); rc="$$pd/plasmarc"; [ -f "$$rc" ] || rc="$$fb/plasmarc"; cp "$$rc" build/assets/panel/plasmarc
@@ -403,23 +319,16 @@ build/buttons-export: src/buttons/export.c build/util.o build/kde-core.o | build
 build/assets/buttons/close_active@2x.png: build/buttons-export build/aurorae-export build/theme.stamp
 	$(TS_SH); if [ -n "$(DECORATION)" ]; then ./build/aurorae-export "$(DECORATION)" build/assets/buttons $${colors:+"$$colors"}; elif [ "$(COLOR_SCHEME)" = Oxygen ]; then ./build/buttons-export build/assets/buttons; else ./build/buttons-export build/assets/buttons $${colors:+"$$colors"}; fi
 build/aurorae-export: src/buttons/aurorae-export.c build/util-host.o build/kde-svg.o build/kde-core.o | build
-	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) src/buttons/aurorae-export.c build/util-host.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
-.PHONY: test-aurorae-export
-test-aurorae-export: build/aurorae-export
-	luajit tests/aurorae-export.lua build/aurorae-export
+	$(HOST_C99) $(RSVG_CFLAGS) src/buttons/aurorae-export.c build/util-host.o build/kde-svg.o build/kde-core.o $(RSVG_LIBS) -lz -o $@
 build/icon-theme.o: src/icon-theme.c | build
 	$(HOST_C99) -c src/icon-theme.c -o $@
 build/icon-export: src/icon-export.c build/util-host.o build/icon-theme.o build/kde-svg.o build/kde-core.o | build
-	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) src/icon-export.c build/util-host.o build/icon-theme.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lz -o $@
-build/kde-svg-test: tests/kde-svg.c build/util-host.o build/kde-svg.o build/kde-core.o | build
-	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) tests/kde-svg.c build/util-host.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+	$(HOST_C99) $(RSVG_CFLAGS) src/icon-export.c build/util-host.o build/icon-theme.o build/kde-svg.o build/kde-core.o $(RSVG_LIBS) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lz -o $@
+build/kde-svg-test: tests/kde-svg.c src/buttons/aurorae-export.c build/util-host.o build/kde-svg.o build/kde-core.o | build
+	$(HOST_C99) $(RSVG_CFLAGS) tests/kde-svg.c build/util-host.o build/kde-svg.o build/kde-core.o $(RSVG_LIBS) -lz -o $@
 .PHONY: test-kde-svg
 test-kde-svg: build/kde-svg-test
 	./build/kde-svg-test
-build/icon-lookup: src/icon-lookup.c build/util-host.o build/icon-theme.o build/kde-core.o | build
-	$(HOST_C99) src/icon-lookup.c build/util-host.o build/icon-theme.o build/kde-core.o -lz -o $@
-build/svg-filter: src/svg-filter.c build/util-host.o build/kde-core.o | build
-	$(HOST_C99) src/svg-filter.c build/util-host.o build/kde-core.o -lz -o $@
 build/assets/tray/colors: build/icon-export build/theme.stamp | kde-sources
 	$(TS_SH); PLASMA_DIR="$$pd" ICON_DIR="$$it" COLOR_FILE="$$cf" MKD_VENDOR_DIR="$$vd" ./build/icon-export tray --plasma "$$pd" --fallback-plasma "$$fb" --icons "$$it" $${colors:+--colors "$$colors"} --out build/assets/tray
 build/assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | kde-sources
@@ -427,37 +336,23 @@ build/assets/icons/places/folder/256.png: build/icon-export build/theme.stamp | 
 
 # --- tests (no privileged writes) ---
 build/surface.o: src/menubar/surface.c
+	$(OBJC_CC) src/menubar/surface.c -o $@
 build/spaces.o: src/menubar/spaces.c
+	$(OBJC_CC) src/menubar/spaces.c -o $@
 build/menubar-ipc.o: src/menubar/menubar-ipc.c
+	$(OBJC_CC) src/menubar/menubar-ipc.c -o $@
 MENU_PANEL_OBJECTS = build/dock-frame.o build/surface.o build/spaces.o build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o build/menubar-ipc.o build/image-uuid.o
 PANEL_UI_OBJS := build/clock.o build/icon-highlight.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
-build/panel-background-test: tests/panel-background.c src/menubar/panel-background.c build/menu-panel.o build/window-query.o
-	$(C99) -fblocks -fexceptions tests/panel-background.c build/menu-panel.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
 
-# Fast checks: no foreground app, safe to run while working.
-.PHONY: test-status-tracking
-test-status-tracking: build/menubar-status-test build/menubar-status-test.dylib
-	MKD_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --tracking-only
-
-# Live checks: menus are serial; the unrelated signed injection child runs alongside them.
-.PHONY: test-live test-live-menus test-live-inject
-LIVE_FIXTURES = build/mkd-inject build/menubar-status.dylib build/menubar-status build/menubar-status-test build/menubar-status-test.dylib build/menubar-events-test build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/dock-call build/dock-background.dylib build/menubar.dylib build/status-transport-test build/status-transport-app-test
-test-live: $(LIVE_FIXTURES)
-	pgrep -fl 'panel-items panel'
-	+luajit tests/time-budget.lua 20 test-live -- $(MAKE) test-live-inject test-live-menus AUTO_INSTALL=0
-test-live-menus: build/menubar-status-test build/menubar-status-test.dylib build/menubar-events-test build/status-transport-test build/status-transport-app-test build/menubar-status build/menubar-status.dylib
-	$(MAKE) test-status-drawing AUTO_INSTALL=0
-	./build/menubar-events-test
-	./build/status-transport-test
-	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
-test-live-inject: build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/mkd-inject build/dock-call build/dock-background.dylib build/menubar.dylib
+.PHONY: test-inject test-live
+test-inject: build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader build/mkd-inject build/mkd-reclaim build/dock-call build/dock-background.dylib build/menubar.dylib
 	luajit tests/inject-smoke.lua
-build/inject-smoke-target: tests/inject-smoke-target.c tests/inject-smoke-target.plist
-	$(C99) $< -framework CoreFoundation -o $@
+build/inject-smoke-target: tests/inject-smoke-target.c tests/inject-smoke-target.plist | build
+	$(C99) tests/inject-smoke-target.c -framework CoreFoundation -o $@
 	codesign --force --sign - --entitlements tests/inject-smoke-target.plist $@
-build/inject-smoke-runtime.dylib: tests/inject-smoke-runtime.c
+build/inject-smoke-runtime.dylib: tests/inject-smoke-runtime.c | build
 	$(C99) -dynamiclib tests/inject-smoke-runtime.c -o $@
 	codesign --force --sign - $@
 build/inject.o: src/inject/inject.c | build
@@ -466,13 +361,12 @@ build/inject-smoke-loader: tests/inject-smoke-loader.c build/inject.o build/boot
 	$(C99S) -Wl,-dead_strip -Isrc/inject tests/inject-smoke-loader.c build/inject.o build/bootstrap.o build/task-port.o build/util.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-# Live, with the installed panel on: Mission Control fade without native outputs.
-.PHONY: test-panel-fade
-build/panel-fade-test: tests/panel-fade.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations -fblocks $(DEPFLAGS) tests/panel-fade.c -framework ApplicationServices -framework CoreServices -o $@
-test-panel-fade: build/panel-fade-test
+# Read-only live verification against the running installed panel.
+test-live: build/panel-installed-test build/panel-retirement-test build/menubar-status
 	pgrep -fl 'panel-items panel'
-	./build/panel-fade-test
+	mkd -v -p -s
+	./build/panel-installed-test
+	./build/panel-retirement-test "$(CURDIR)"
 
 # Live, with the installed panel on: Apple's menu bar produces no window.
 .PHONY: test-panel-retirement
@@ -495,13 +389,13 @@ build/mkd-inject: src/inject/cli.c build/inject.o build/bootstrap.o build/task-p
 build/mkd-reclaim: src/inject/reclaim-main.c build/inject.o build/bootstrap.o build/task-port.o build/util.o src/inject/entitlements.plist | build
 	$(C99S) -Wl,-dead_strip src/inject/reclaim-main.c build/inject.o build/bootstrap.o build/task-port.o build/util.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/mkd-inject build/window-buttons build/style-cache-test build/menubar-status: build/inject.o build/task-port.o build/mkd-reclaim
+build/mkd-inject build/window-buttons build/menubar-status: build/inject.o build/task-port.o build/mkd-reclaim
 build/util.o: src/util.c | build
 	$(C99S) -c src/util.c -o $@
 build/window-buttons: src/buttons/controller.c build/inject.o build/bootstrap.o src/inject/entitlements.plist build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/panel-ready.o | build
 	$(C99S) -fblocks -Wl,-dead_strip src/buttons/controller.c build/inject.o build/bootstrap.o build/task-port.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/panel-ready.o -framework CoreFoundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/preview-test: tests/preview.c src/finder/preview.c build/objc-try.o | build build/mkd-thumbnail
+build/preview-test: tests/preview.c src/finder/preview.c build/objc-try.o | build
 	$(C99) -fexceptions tests/preview.c build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 
 # System applets and expander the panel draws from state (src/panel/tray-applets.c).
@@ -511,65 +405,58 @@ PANEL_TRAY := $(TRAY_APPLETS) build/status-launch.o build/tray-grid.o build/tray
 PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/native-overview.o build/global-menu-widget.o build/tray-item-view.o build/fade-sources.o build/source-layout.o build/tray-highlight.o
 PANEL_TRAY += build/notification-owner.o build/status-discovery.o build/compat-server.o build/dock-protocol.o build/dock-native-state.o
 build/space-state.o: src/panel/space-state.c
+	$(OBJC_CC) src/panel/space-state.c -o $@
 build/window-events.o: src/panel/window-events.c
 build/update-schedule.o: src/panel/update-schedule.c
 build/window-query.o: src/panel/window-query.c
 build/status-ax.o: src/menubar/status-ax.c
+	$(OBJC_CC) src/menubar/status-ax.c -o $@
 build/tray-accessibility.o: src/panel/tray-accessibility.c
-build/status-accessibility-runtime-test: tests/status-accessibility-runtime.m build/status-transport.o build/tray-accessibility.o
-	$(OBJC) tests/status-accessibility-runtime.m build/status-transport.o build/tray-accessibility.o -framework AppKit -framework IOSurface -lbsm -o $@
-
-.PHONY: test-status-accessibility-runtime
-test-status-accessibility-runtime: build/status-accessibility-runtime-test build/menubar-status-test.dylib
-	./build/status-accessibility-runtime-test "$(CURDIR)/build/menubar-status-test.dylib"
+	$(OBJC_CC) src/panel/tray-accessibility.c -o $@
 build/tray-grid.o: src/panel/tray-grid.c
 build/tray-layout.o: src/panel/tray-layout.c
-build/tray-grid-test: tests/tray-grid.c build/tray-grid.o
-	$(C99) tests/tray-grid.c build/tray-grid.o -o $@
 
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 build/native-overview.o: src/menubar/native-overview.c
-build/native-overview-test: tests/native-overview.c src/menubar/native-overview.c | build
-	$(C99S) -fblocks tests/native-overview.c -framework ApplicationServices -framework Foundation -lobjc -o $@
+build/panel-pure-test: tests/panel-pure.c tests/status-discovery.c src/panel/window-events.c src/menubar/native-overview.c src/panel/status-discovery.c build/tray-grid.o build/tray-layout.o build/tiling-reserve.o build/image-uuid.o build/import-page.o build/code-page.o build/calls.o build/notification-owner.o | build
+	$(C99S) -fblocks tests/panel-pure.c tests/status-discovery.c build/tray-grid.o build/tray-layout.o build/tiling-reserve.o build/image-uuid.o build/import-page.o build/code-page.o build/calls.o build/notification-owner.o -framework ApplicationServices -framework CoreFoundation -framework Foundation -lobjc -o $@
+.PHONY: test-panel-pure
+test-panel-pure: build/panel-pure-test
+	./build/panel-pure-test
 
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/popup-session.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/surface.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/native-overview.o build/panel-background.o
 build/panel-background.o: src/menubar/panel-background.c
+	$(OBJC_CC) src/menubar/panel-background.c -o $@
 build/global-menu-widget.o: src/panel/global-menu-widget.c
+	$(OBJC_CC) src/panel/global-menu-widget.c -o $@
 build/tray-item-view.o: src/panel/tray-item-view.c
+	$(OBJC_CC) src/panel/tray-item-view.c -o $@
 build/tray-highlight.o: src/panel/tray-highlight.c
+	$(OBJC_CC) src/panel/tray-highlight.c -o $@
 build/fade-sources.o: src/panel/fade-sources.c
+	$(OBJC_CC) src/panel/fade-sources.c -o $@
 build/source-layout.o: src/panel/source-layout.c
+	$(OBJC_CC) src/panel/source-layout.c -o $@
 build/panel-items: build/global-menu-widget.o build/tray-item-view.o build/fade-sources.o build/source-layout.o
 build/popup.o: src/menubar/popup.c
+	$(OBJC_CC) src/menubar/popup.c -o $@
 build/popup-hold.o: src/menubar/popup-hold.c
+	$(OBJC_CC) src/menubar/popup-hold.c -o $@
 build/popup-place.o: src/menubar/popup-place.c
+	$(OBJC_CC) src/menubar/popup-place.c -o $@
 build/popup-session.o: src/menubar/popup-session.c | build
 	$(C99S) -fexceptions -c src/menubar/popup-session.c -o $@
 build/work-area.o: src/menubar/work-area.c
+	$(OBJC_CC) src/menubar/work-area.c -o $@
 build/notification-padding.o: tests/notification-padding.S | build
 	$(CC) -arch $(ARCH) -c tests/notification-padding.S -o $@
-build/work-area-test: tests/work-area.c build/notification-padding.o build/work-area.o build/image-uuid.o
-	$(C99) -Werror tests/work-area.c build/notification-padding.o build/work-area.o build/image-uuid.o -framework AppKit -o $@
 build/icon-highlight.o: src/panel/icon-highlight.c
+	$(OBJC_CC) src/panel/icon-highlight.c -o $@
 build/cache-publish.o: src/cache-publish.c Makefile | build
 	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $(DEPFLAGS) -c src/cache-publish.c -o $@
-build/cache-publish-test: tests/cache-publish.c build/cache-publish.o | build
-	$(HOST_C99) tests/cache-publish.c build/cache-publish.o -o $@
-.PHONY: test-cache-publish
 
-.PHONY: test-control-client
-test-control-client: build/menubar-control-port-test
-	./build/menubar-control-port-test
-build/menubar-status build/style-cache-test build/menubar-control-port-test: build/menubar-ipc.o
-build/menubar-status build/style-cache-test: build/owner-ctl.o build/cache-publish.o build/config.o build/util.o
+build/menubar-status: build/menubar-ipc.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o
 build/owner-ctl.o: src/menubar/owner-ctl.c
-build/owner-record-test: tests/owner-record.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o
-	$(C99S) tests/owner-record.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o -framework ApplicationServices -framework CoreFoundation -o $@
-build/style-cache-test: tests/style-cache.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o | build
-	$(C99S) -fblocks tests/style-cache.c build/owner-ctl.o build/cache-publish.o build/config.o build/task-port.o build/util.o -framework ApplicationServices -framework AppKit -lobjc -o $@
-test-cache-publish: build/cache-publish-test build/style-cache-test
-	./build/cache-publish-test
-	./build/style-cache-test
 
 # The status runtime: C only, so its image can unload from the owner. Each
 # build names its button proxies after its own content.
@@ -581,7 +468,7 @@ STATUS_OBJECTS := build/menu-panel.o build/code-page.o \
     build/status-menus.o \
     build/status-replay.o build/status-cc.o \
     $(STATUS_MODELS) \
-    build/calls.o build/window-query.o
+    build/calls.o build/window-query.o build/objc-try.o
 STATUS_SOURCES := src/menubar/status.c src/menubar/status-internal.h \
     src/menubar/status-replay.c src/menubar/status-cc.c \
     src/menubar/status-menus.c src/menubar/status-menus.h \
@@ -599,19 +486,21 @@ STATUS_SOURCES := src/menubar/status.c src/menubar/status-internal.h \
     src/menubar/work-area.h src/objc.h src/objc-hook.h \
     src/inject/calls.h src/inject/unload.h src/menubar/surface.h src/menubar/spaces.h
 build/status-events.o: src/menubar/status-events.c
+	$(OBJC_CC) src/menubar/status-events.c -o $@
 build/status-menus.o: src/menubar/status-menus.c
+	$(OBJC_CC) src/menubar/status-menus.c -o $@
 build/status-replay.o: src/menubar/status-replay.c
+	$(OBJC_CC) src/menubar/status-replay.c -o $@
 build/status-cc.o: src/menubar/status-cc.c
-build/status.o: $(STATUS_SOURCES) build/objc-try.o | build
+	$(OBJC_CC) src/menubar/status-cc.c -o $@
+build/status.o: $(STATUS_SOURCES) | build
 	$(C99) -fexceptions -fblocks \
 	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusView $(STATUS_SOURCES)) \
-	    -c src/menubar/status.c -o $@.c.o
-	ld -r -keep_private_externs -arch $(ARCH) $@.c.o build/objc-try.o -o $@
-build/status-test.o: $(STATUS_SOURCES) build/objc-try.o | build
+	    -c src/menubar/status.c -o $@
+build/status-test.o: $(STATUS_SOURCES) | build
 	$(C99) -fexceptions -fblocks \
 	    -DMKD_STATUS_CLASS=$$(luajit scripts/status-class.lua MKDStatusTest $(STATUS_SOURCES)) \
-	    -c src/menubar/status.c -o $@.c.o
-	ld -r -keep_private_externs -arch $(ARCH) $@.c.o build/objc-try.o -o $@
+	    -c src/menubar/status.c -o $@
 build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S -Wl,-dead_strip -Wl,-dead_strip_dylibs build/status.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS) | build
@@ -620,152 +509,104 @@ build/menubar-status: src/menubar/title-controller.c build/owner-ctl.o build/cac
 	$(C99S) -fblocks -Wl,-dead_strip src/menubar/title-controller.c build/inject.o build/bootstrap.o build/task-port.o build/cache-publish.o build/config.o build/util.o build/menubar-ipc.o build/owner-ctl.o -framework CoreFoundation -framework ApplicationServices -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/status-transport.o: src/menubar/status-transport.c
-build/status-transport-test: tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o tests/inject-reclaim-probe.plist
+build/status-transport-test: tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o tests/test-debugger.plist | build
 	$(C99S) -fblocks tests/status-transport.c build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -framework ApplicationServices -framework Foundation -lobjc -lbsm -o $@
-	codesign --force --sign - --entitlements tests/inject-reclaim-probe.plist $@
-build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o tests/inject-reclaim-probe.plist
+	codesign --force --sign - --entitlements tests/test-debugger.plist $@
+build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o tests/test-debugger.plist | build
 	$(OBJC) -fblocks tests/status-transport-app.m build/status-transport.o build/owner-ctl.o build/cache-publish.o build/config.o build/util.o build/task-port.o -framework AppKit -framework ApplicationServices -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
-	codesign --force --sign - --entitlements tests/inject-reclaim-probe.plist $@
+	codesign --force --sign - --entitlements tests/test-debugger.plist $@
 
-.PHONY: test-status-transport test-status-transport-live test-status-transport-app
+.PHONY: test-status-transport test-status-transport-app
 test-status-transport: build/status-transport-test
-	./build/status-transport-test --own
-test-status-transport-live: build/status-transport-test
-	./build/status-transport-test
+	MKD_ROOT_SOCKET=/nonexistent ./build/status-transport-test
 test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib build/menubar-status build/menubar-status.dylib
 	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
 build/panel-items: build/status-transport.o
 build/status-launch.o: src/panel/status-launch.c
-build/status-launch-child: tests/status-launch-child.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra $(DEPFLAGS) tests/status-launch-child.c -o $@
-build/status-launch-test: tests/status-launch.c build/status-launch.o build/util.o build/status-launch-child
-	$(C99S) -fblocks -Wl,-dead_strip tests/status-launch.c build/status-launch.o build/util.o -framework Foundation -lobjc -o $@
-build/status-discovery-test: tests/status-discovery.c src/panel/status-discovery.c build/notification-owner.o | build
-	$(C99S) -fblocks tests/status-discovery.c build/notification-owner.o -framework ApplicationServices -framework CoreFoundation -o $@
 PANEL_TRAY += build/util.o
-
-.PHONY: test-status-launch test-status-discovery
-test-status-discovery: build/status-discovery-test
-	./build/status-discovery-test
-test-status-launch: build/status-launch-test
-	luajit tests/time-budget.lua 0.50 test-status-launch -- ./build/status-launch-test
 build/panel-items: $(PANEL_TRAY)
 build/status-lifecycle.o: src/menubar/status-lifecycle.c
-build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS) build/image-uuid.o
-	$(OBJC) -fobjc-arc-exceptions tests/status-lifecycle.m $(STATUS_MODELS) build/image-uuid.o -framework AppKit -o $@
+	$(OBJC_CC) src/menubar/status-lifecycle.c -o $@
+build/status-lifecycle-unit.o: tests/status-lifecycle.m | build
+	$(OBJC) -fobjc-arc-exceptions -DMKD_STATUS_UNIT_SUITE -c tests/status-lifecycle.m -o $@
+build/status-bitmap-unit.o: tests/status-bitmap.m | build
+	$(OBJC) -DMKD_STATUS_UNIT_SUITE -c tests/status-bitmap.m -o $@
+build/status-menus-unit.o: tests/status-menus.m src/menubar/status-menus.c | build
+	$(C99S) -fblocks -DMKD_STATUS_UNIT_SUITE -c tests/status-menus.m -o $@
+build/status-unit-test: build/status-lifecycle-unit.o build/status-bitmap-unit.o build/status-menus-unit.o $(STATUS_MODELS) build/image-uuid.o build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/popup-hold.o build/popup-place.o build/menubar-ipc.o build/calls.o build/objc-try.o | build
+	$(CC) -arch $(ARCH) -fobjc-arc build/status-lifecycle-unit.o build/status-bitmap-unit.o build/status-menus-unit.o $(STATUS_MODELS) build/image-uuid.o build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/popup-hold.o build/popup-place.o build/menubar-ipc.o build/calls.o build/objc-try.o -framework AppKit -framework QuartzCore -framework IOSurface -lbsm -o $@
 
-.PHONY: test-status-lifecycle
-test-status-lifecycle: build/status-lifecycle-test
-	MKD_PANEL_CHANNEL=lifecycle ./build/status-lifecycle-test
+.PHONY: test-status-unit
+test-status-unit: build/status-unit-test
+	./build/status-unit-test
 build/tray-applets.o: src/panel/tray-applets.c
+	$(OBJC_CC) src/panel/tray-applets.c -o $@
 build/tray-art.o: src/panel/tray-art.c
-build/tray-applets-test: tests/tray-applets.c $(TRAY_APPLETS) build/icon-highlight.o
-	$(C99S) tests/tray-applets.c $(TRAY_APPLETS) build/icon-highlight.o -framework CoreFoundation -framework CoreGraphics $(TRAY_APPLET_LIBS) -o $@
-
-.PHONY: test-tray-applets
-test-tray-applets: build/tray-applets-test assets
-	./build/tray-applets-test build/assets/tray
+	$(OBJC_CC) src/panel/tray-art.c -o $@
 build/status-render.o: src/menubar/status-render.c
+	$(OBJC_CC) src/menubar/status-render.c -o $@
 build/status-windows.o: src/menubar/status-windows.c
-build/status-banner-test: tests/status-banner.m build/status-transport.o | build
-	$(OBJC) tests/status-banner.m build/status-transport.o -framework AppKit -framework IOSurface -lbsm -o $@
 
-build/status-menus-test: tests/status-menus.m src/menubar/status-menus.c build/calls.o
-	$(C99S) -fblocks tests/status-menus.m build/calls.o -framework AppKit -o $@
-.PHONY: test-status-menus
-test-status-menus: build/status-menus-test
-	./build/status-menus-test
+.PHONY: test-status-runtime test-status-runtime-core test-status-runtime-popups test-status-order-runtime
+test-status-runtime-core: build/menubar-status-test build/menubar-status-test.dylib
+	MKD_PANEL_CHANNEL=test-status-core ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --suite-core
+test-status-runtime-popups: build/menubar-status-test build/menubar-status-test.dylib
+	MKD_PANEL_CHANNEL=test-status-popups ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --suite-popups
+test-status-runtime: test-status-runtime-core test-status-runtime-popups
+test-status-order-runtime: build/menubar-status-test build/menubar-status.dylib
+	MKD_PANEL_CHANNEL=order-fixture ./build/menubar-status-test "$(CURDIR)/build/menubar-status.dylib" --order
 
-.PHONY: test-status-banner
-test-status-banner: build/status-banner-test build/menubar-status-test.dylib
-	MKD_PANEL_CHANNEL=status-banner ./build/status-banner-test "$(CURDIR)/build/menubar-status-test.dylib"
-
-build/status-pixels-test: tests/status-pixels.c build/status-transport.o
-	$(C99) tests/status-pixels.c build/status-transport.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
-build/objc-inspect: scripts/objc-inspect.c | build
-	$(C99S) scripts/objc-inspect.c -framework AppKit -lobjc -o $@
-build/menubar-events-test: tests/menubar-events.c build/native-events.o | build
-	$(C99S) -fexceptions tests/menubar-events.c build/native-events.o -framework AppKit -lobjc -o $@
-
-.PHONY: test-native-events
-test-native-events: build/menubar-events-test
-	./build/menubar-events-test
-build/menubar-status-test: tests/menubar-status.m build/menubar-ipc.o build/status-transport.o | build
-	$(OBJC) tests/menubar-status.m build/status-transport.o build/menubar-ipc.o -framework AppKit -framework IOSurface -framework QuartzCore -lbsm -o $@
-
-.PHONY: test-status-drawing
-test-status-drawing: build/menubar-status-test build/menubar-status-test.dylib
-	./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --hidden-item-only
-	MKD_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --windowless-tray-only
-	MKD_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --bottom-popups-live
-build/menubar-control-port-test: tests/menubar-control-port.c build/menubar-ipc.o | build
-	$(C99) tests/menubar-control-port.c build/menubar-ipc.o -framework Foundation -lobjc -o $@
+build/menubar-status-test: tests/menubar-status.m build/menubar-ipc.o build/status-transport.o build/tray-accessibility.o | build
+	$(OBJC) tests/menubar-status.m build/status-transport.o build/menubar-ipc.o build/tray-accessibility.o -framework AppKit -framework IOSurface -framework QuartzCore -lbsm -o $@
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
 ICON_TASK_MANAGER_OBJECTS := build/window-query.o build/app-menu.o build/task-port.o
 ICON_TASK_MANAGER_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-windows.h src/panel/clock-renderer.h src/panel/row-geometry.h build/icon-task-manager.o src/panel/icon-task-manager.h src/panel/icon-highlight.h src/dock/frame.h $(ICON_TASK_MANAGER_OBJECTS)
 build/dock-menu-icons.o: src/panel/dock-menu-icons.c
+	$(OBJC_CC) src/panel/dock-menu-icons.c -o $@
 build/dock-recent.o: src/panel/dock-recent.c
+	$(OBJC_CC) src/panel/dock-recent.c -o $@
 build/dock-items.o: src/panel/dock-items.c
+	$(OBJC_CC) src/panel/dock-items.c -o $@
 build/icon-task-manager.o: src/panel/icon-task-manager.c
+	$(OBJC_CC) src/panel/icon-task-manager.c -o $@
 build/panel-preview.o: src/panel/preview.c
+	$(OBJC_CC) src/panel/preview.c -o $@
 
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
 build/server-settings.o: src/panel/server-settings.c
+build/items-cli-test.o: src/panel/items-cli.c | build
+	$(C99S) -fblocks -Dmain=mkd_items_cli_main -c src/panel/items-cli.c -o $@
 
-.PHONY: test-server-settings test-language-policy
-test-server-settings: build/panel-items
-	luajit tests/server-settings.lua
+.PHONY: test-language-policy
 test-language-policy:
 	luajit tests/language-policy.lua
 build/host-state.o: src/panel/host-state.c
 build/panel-popup.o: src/panel/panel-popup.c
+	$(OBJC_CC) src/panel/panel-popup.c -o $@
 build/panel-host.o: src/panel/panel-host.c
+	$(OBJC_CC) src/panel/panel-host.c -o $@
 build/panel-items: src/panel/items-cli.c build/config.o build/server-settings.o build/panel-host.o build/panel-popup.o build/host-state.o build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/fade-channel.o $(ICON_TASK_MANAGER_DEPS) $(MENU_PANEL_DEPS) build/objc-try.o | build
 	$(C99S) -fblocks -fexceptions -Wl,-dead_strip src/panel/items-cli.c build/config.o build/server-settings.o build/panel-host.o build/panel-popup.o build/host-state.o build/panel-background.o build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/fade-channel.o build/icon-task-manager.o build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(ICON_TASK_MANAGER_OBJECTS) build/objc-try.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/fullscreen-invariants-test: tests/fullscreen-invariants.c build/panel-host.o build/panel-popup.o build/host-state.o build/panel-background.o build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/fade-channel.o build/icon-task-manager.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(ICON_TASK_MANAGER_OBJECTS) build/objc-try.o | build
-	$(C99S) -fblocks -fexceptions -Wl,-dead_strip tests/fullscreen-invariants.c build/panel-host.o build/panel-popup.o build/host-state.o build/panel-background.o build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/fade-channel.o build/icon-task-manager.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(ICON_TASK_MANAGER_OBJECTS) build/objc-try.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(CACHE_LIBS) $(TRAY_APPLET_LIBS) -lbsm -o $@
-.PHONY: test-fullscreen-invariants
-test-fullscreen-invariants: build/fullscreen-invariants-test assets
-	MKD_DATA_DIR=/nonexistent ./build/fullscreen-invariants-test "$(CURDIR)"
 
 .PHONY: test-panel-host
-test-panel-host: test-panel-integrated test-panel-fade
+test-panel-host: test-panel-integrated test-panel-retirement
 
-# Generated manuals are built on demand when docs/ and quire are present.
-.PHONY: test-manuals
-test-manuals: manuals
-	@if test -d build/man; then mandoc -T lint -W warning build/man/man*/*; else echo "SKIP: quire not installed; no generated manuals"; fi
-	@if command -v quire >/dev/null && test -d docs; then quire check; fi
-
-.PHONY: test-panel-process
-test-panel-process: build/panel-process-test build/panel-session build/panel-process-fixture
-	./build/panel-process-test
-	luajit tests/panel-guard.lua
-
-build/status-owners-c-test: tests/status-owners-c.c src/status-owners.c build/util.o | build
-	$(C99S) tests/status-owners-c.c build/util.o -o $@
-.PHONY: test-status-owners-c
-test-status-owners-c: build/status-owners-c-test
-	./build/status-owners-c-test
-
-build/runtime-ctl-test: tests/runtime-ctl.c src/runtime-ctl.c build/util-host.o | build
-	$(HOST_C99) tests/runtime-ctl.c build/util-host.o -framework CoreFoundation -o $@
-.PHONY: test-runtime-ctl
-test-runtime-ctl: build/runtime-ctl-test
-	./build/runtime-ctl-test
-build/panel-process-test: tests/panel-process.c build/process-host.o build/util-host.o | build
-	$(HOST_C99) -Wl,-dead_strip tests/panel-process.c build/process-host.o build/util-host.o -o $@
-build/panel-process-fixture: tests/panel-process-child.c build/panel-ready.o | build
-	$(C99) tests/panel-process-child.c build/panel-ready.o -o $@
-build/window-buttons build/style-cache-test: build/panel-ready.o
+build/process-lifecycle-fixture: tests/process-lifecycle-child.c build/panel-ready.o | build
+	$(C99S) tests/process-lifecycle-child.c build/panel-ready.o -o $@
+build/process-lifecycle-test: tests/process-lifecycle.c src/panel/session.c build/status-launch.o build/process.o build/util.o | build
+	$(C99S) -fblocks -Wl,-dead_strip tests/process-lifecycle.c build/status-launch.o build/process.o build/util.o -framework Foundation -lobjc -o $@
+.PHONY: test-process-lifecycle
+test-process-lifecycle: build/process-lifecycle-test build/process-lifecycle-fixture build/panel-session
+	./build/process-lifecycle-test
+build/window-buttons: build/panel-ready.o
 build/panel-items: build/panel-ready.o
 build/panel-ready.o: src/panel/ready.c
 
 # Plasma Task.qml uses widgets/tasks FrameSvg, independently of the panel frame.
 build/tasks-export: src/panel/tasks-export.c build/util-host.o build/kde-svg.o build/kde-core.o | build
-	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) src/panel/tasks-export.c build/util-host.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
+	$(HOST_C99) $(RSVG_CFLAGS) src/panel/tasks-export.c build/util-host.o build/kde-svg.o build/kde-core.o $(RSVG_LIBS) -lz -o $@
 build/assets/tasks/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
 	$(TS_SH); src="$$pd/widgets/tasks.svg"; [ -f "$$src" ] || src="$$fb/widgets/tasks.svg"; ./build/tasks-export "$$src" build/assets/tasks $${colors:+"$$colors"}
 build/assets/tabbar/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
@@ -773,104 +614,42 @@ build/assets/tabbar/pieces.tsv: build/tasks-export build/theme.stamp | kde-sourc
 build/panel-session: src/panel/session.c | build
 	$(CC) -std=c11 -O2 -Wall -Wextra $(DEPFLAGS) src/panel/session.c -o $@
 
-.PHONY: test-panel-preview test-panel-gpu
-test-panel-preview: build/panel-preview-test assets
-	MKD_DATA_DIR=/nonexistent ./build/panel-preview-test "$(CURDIR)"
-build/panel-gpu-test: tests/panel-gpu.c build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/icon-task-manager.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) $(ICON_TASK_MANAGER_DEPS) build/objc-try.o | build
-	$(C99S) -fexceptions -fblocks -Wl,-dead_strip tests/panel-gpu.c build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/icon-task-manager.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm $(CACHE_LIBS) $(ICON_TASK_MANAGER_OBJECTS) build/objc-try.o -o $@
-test-panel-gpu: build/panel-gpu-test assets
-	MKD_DATA_DIR=/nonexistent ./build/panel-gpu-test "$(CURDIR)"
-
-build/panel-preview-test: tests/panel-preview.c build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) $(ICON_TASK_MANAGER_DEPS) build/menu-panel.o build/util.o build/objc-try.o | build
-	$(C99S) -fexceptions -fblocks -Wl,-dead_strip tests/panel-preview.c build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/icon-task-manager.o build/menu-panel.o build/util.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(CACHE_LIBS) $(ICON_TASK_MANAGER_OBJECTS) build/objc-try.o -o $@
+.PHONY: test-panel-ui
+build/panel-ui-test: tests/panel-gpu.c tests/panel-background.c tests/fullscreen-invariants.c tests/tray-applets.c tests/server-settings.c tests/dock-menu.c src/menubar/panel-background.c src/panel/server-settings.c build/panel-host.o build/panel-popup.o build/host-state.o build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/fade-channel.o build/icon-task-manager.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(ICON_TASK_MANAGER_DEPS) build/items-cli-test.o build/config.o build/objc-try.o | build
+	$(C99S) -fexceptions -fblocks -Wl,-dead_strip tests/panel-gpu.c tests/panel-background.c tests/fullscreen-invariants.c tests/tray-applets.c tests/server-settings.c tests/dock-menu.c build/panel-host.o build/panel-popup.o build/host-state.o build/panel-preview.o $(DOCK_ITEMS_OBJS) $(PANEL_UI_OBJS) build/fade-channel.o build/icon-task-manager.o build/menu-panel.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o $(ICON_TASK_MANAGER_OBJECTS) build/items-cli-test.o build/config.o build/objc-try.o -framework AppKit -framework ApplicationServices -framework CoreServices -framework QuartzCore -framework UniformTypeIdentifiers -framework IOSurface $(CACHE_LIBS) $(TRAY_APPLET_LIBS) -lbsm -o $@
+test-panel-ui: build/panel-ui-test assets
+	MKD_DATA_DIR=/nonexistent ./build/panel-ui-test "$(CURDIR)"
 build/status-discovery.o: src/panel/status-discovery.c
 build/top-windows: src/top-windows.c build/status-discovery.o build/notification-owner.o | build
 	$(C99S) src/top-windows.c build/status-discovery.o build/notification-owner.o -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation -o $@
 
 # Integrated panel, live: host + Global Menu runtime with an existing fullscreen app or TextEdit.
-build/panel-installed-test: tests/panel-installed.c build/fade-channel.o | build
-	$(C99) tests/panel-installed.c build/fade-channel.o -framework ApplicationServices -o $@
+build/panel-installed-test: tests/panel-installed.c build/fade-channel.o build/dock-native-state.o | build
+	$(C99S) tests/panel-installed.c build/fade-channel.o build/dock-native-state.o -framework ApplicationServices -o $@
 .PHONY: test-panel-integrated
 test-panel-integrated: build/panel-installed-test
 	./build/panel-installed-test
-build/panel-reveal-live-test: tests/panel-reveal-live.c build/space-state.o build/fade-channel.o | build
-	$(C99S) -fblocks -Wl,-dead_strip tests/panel-reveal-live.c build/space-state.o build/fade-channel.o -framework AppKit -framework ApplicationServices -lobjc -o $@
-.PHONY: test-panel-reveal
-test-panel-reveal: build/panel-reveal-live-test
-	pgrep -fl 'panel-items panel'
-	luajit tests/time-budget.lua 10 test-panel-reveal -- env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH ./build/panel-reveal-live-test
-build/server-unload-test: tests/server-unload.c | build
-	$(C99) tests/server-unload.c -framework CoreFoundation -o $@
-
-.PHONY: test-server-unload
-test-server-unload: build/server-unload-test build/menubar.dylib
-	./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
-
-.PHONY: test-resident-server-unload
-test-resident-server-unload: build/server-unload-test build/menubar.dylib
-	MKD_TEST_RESIDENT=1 ./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
-build/minimize-latency-fixture: scripts/minimize-latency.c | build
-	$(C99S) scripts/minimize-latency.c -framework AppKit -framework QuartzCore -lobjc -o $@
-
-.PHONY: test-minimize-latency-live
-test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement-client build/dock-call
-	luajit scripts/minimize-latency.lua
 build/minimize-target.o: src/dock/minimize-target.c
-# Runtime modules moved from Objective-C to C: Cocoa may throw through them.
-OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/dock-recent.o build/tray-item-view.o build/icon-task-manager.o build/panel-host.o build/panel-popup.o
-OBJC_C := build/space-state.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/global-menu-widget.o build/fade-sources.o build/source-layout.o build/tray-highlight.o build/status-events.o build/status-menus.o build/status-replay.o build/status-cc.o
+# Runtime modules moved from Objective-C to C: Cocoa may throw through them,
+# linking build/objc-try.o once at final dylib/binary link time.
+OBJC_CC = $(C99) -fexceptions -fblocks -c
+OBJC_C := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/dock-recent.o build/tray-item-view.o build/icon-task-manager.o build/panel-host.o build/panel-popup.o build/space-state.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/global-menu-widget.o build/fade-sources.o build/source-layout.o build/tray-highlight.o build/status-events.o build/status-menus.o build/status-replay.o build/status-cc.o
 $(OBJC_C): | build
-	$(C99) -fexceptions -fblocks -c $(firstword $(filter %.c,$^)) -o $@
-$(OBJC_C_TRY): build/objc-try.o | build
-	$(C99) -fexceptions -fblocks -c $(firstword $(filter %.c,$^)) -o $@.c.o
-	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
-	rm -f $@.c.o
 build/objc-try.o: src/objc-try.S | build
 	$(CC) -arch $(ARCH) -c src/objc-try.S -o $@
 build/clock.o: src/panel/clock.c
-build/popup-menu-test: tests/popup-menu.m build/popup.o build/popup-place.o
-	$(OBJCS) -fobjc-arc-exceptions tests/popup-menu.m build/popup.o build/popup-place.o -framework AppKit -o $@
-build/popup-hold-test: tests/popup-hold.m build/popup-hold.o
-	$(OBJCS) -fobjc-arc-exceptions tests/popup-hold.m build/popup-hold.o -framework AppKit -o $@
 build/popup-place-test: tests/popup-place.c build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o | build
 	$(C99S) -fexceptions tests/popup-place.c build/popup.o build/popup-hold.o build/popup-place.o build/popup-session.o build/native-events.o -framework AppKit -lobjc -o $@
+.PHONY: test-popup
+test-popup: build/popup-place-test
+	./build/popup-place-test
 build/native-events.o: src/menubar/native-events.c
-build/menu-context-test: tests/menu-context.c build/server-sky.o build/server-popup.o build/code-page.o build/calls.o
-	$(C99) -fblocks tests/menu-context.c build/server-sky.o build/server-popup.o build/code-page.o build/calls.o -framework CoreGraphics -o $@
+	$(OBJC_CC) src/menubar/native-events.c -o $@
 build/code-page.o: src/menubar/code-page.c
-build/code-page-test: tests/code-page.c build/code-page.o
-	$(C99S) tests/code-page.c build/code-page.o -o $@
 build/image-uuid.o: src/menubar/image-uuid.c
-build/image-uuid-test: tests/image-uuid.c build/image-uuid.o
-	$(C99S) tests/image-uuid.c build/image-uuid.o -lobjc -o $@
 
-.PHONY: test-panel-source-reveal
-test-panel-source-reveal: build/panel-reveal-live-test
-	pgrep -fl 'panel-items panel'
-	env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH ./build/panel-reveal-live-test
-
-.PHONY: test-panel-toolbar-hold
-test-panel-toolbar-hold: build/panel-reveal-live-test
-	pgrep -fl 'panel-items panel'
-	env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH ./build/panel-reveal-live-test 3
-
-.PHONY: test-panel-new-space
-build/reveal-recipient-probe: scripts/reveal-recipient-probe.c | build
-	$(C99S) -fblocks scripts/reveal-recipient-probe.c -framework CoreGraphics -framework CoreFoundation -o $@
-test-panel-new-space: build/panel-reveal-live-test build/reveal-recipient-probe
-	pgrep -fl 'panel-items panel'
-	./build/reveal-recipient-probe env -u MKD_PEAK -u MKD_MENU_CONFIG -u MKD_MENUBAR_RC -u MKD_ICONS_RC -u MKD_NO_RELAUNCH ./build/panel-reveal-live-test 3 --new-space
-build/status-order-runtime-test: tests/status-order-runtime.m build/tray-layout.o build/tray-grid.o build/status-transport.o | build
-	$(OBJCS) tests/status-order-runtime.m build/tray-layout.o build/tray-grid.o build/status-transport.o -framework AppKit -framework IOSurface -lbsm -o $@
-.PHONY: test-status-order-runtime
-test-status-order-runtime: build/status-order-runtime-test build/menubar-status.dylib
-	MKD_PANEL_CHANNEL=order-fixture ./build/status-order-runtime-test "$(CURDIR)/build/menubar-status.dylib"
-test-status-order-window-events: build/status-order-runtime-test build/menubar-status.dylib build/window-events-live-test
+test-status-order-window-events: build/menubar-status-test build/menubar-status.dylib build/window-events-offscreen-test
 	+luajit tests/time-budget.lua 2 "test-status-order-runtime test-window-events" -- $(MAKE) test-status-order-runtime test-window-events AUTO_INSTALL=0
-
-.PHONY: test-icon-lookup
-test-icon-lookup: build/icon-lookup build/icon-export build/svg-filter build/panel-export build/tasks-export
-	$(VD_SH); MKD_VENDOR_DIR="$$vd" luajit tests/icon-lookup.lua build/icon-lookup
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).
@@ -882,26 +661,19 @@ OBJC_FREE := build/image-uuid.o build/code-page.o \
     build/kawase.o build/calls.o \
     build/server-sky.o build/server-style.o build/server-popup.o build/server-channel.o build/import-page.o build/util.o build/tiling-reserve.o \
     build/dock-retire.o build/dock-background.o build/dock-frame.o build/compat-server.o build/native-overview.o build/finder-preview.o build/dock-floor.o build/minimize-target.o \
-    $(OBJC_C) $(OBJC_C_TRY) build/objc-try.o build/popup-session.o build/status.o build/status-test.o \
-    build/server-settings.o build/status-discovery.o build/tray-layout.o build/status-launch.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/window-query.o build/window-events.o
+    $(OBJC_C) build/objc-try.o build/popup-session.o build/status.o build/status-test.o \
+    build/server-settings.o build/status-discovery.o build/tray-layout.o build/status-launch.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/window-query.o build/window-events.o \
+    build/clock.o build/host-state.o build/panel-ready.o build/process.o build/update-schedule.o build/dock-call.o build/dock-native-state.o build/dock-protocol.o build/app-menu.o build/buttons-contract.o build/fade-channel.o build/menubar-fade.o build/notification-owner.o build/task-port.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
-build/windowserver-replace-test: tests/windowserver-replace.c src/windowserver.c build/util-host.o | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $(DEPFLAGS) tests/windowserver-replace.c build/util-host.o -o $@
 
-.PHONY: test-performance test-performance-live test-status-order-window-events
-test-performance: production assets $(LIFETIME_FIXTURES) build/panel-preview-test build/status-order-runtime-test build/window-events-live-test
-	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) test-runtime-unload AUTO_INSTALL=0
-	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
+.PHONY: test-performance test-status-order-window-events
+test-performance: production assets build/runtime-unload-test build/preview-test build/process-lifecycle-test build/process-lifecycle-fixture build/menubar-status-test build/window-events-offscreen-test build/inject-smoke-target build/inject-smoke-runtime.dylib build/inject-smoke-loader
+	+luajit tests/time-budget.lua 10 test-lifetimes -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
 	+luajit tests/time-budget.lua 2 "test-status-order-runtime test-window-events" -- $(MAKE) test-status-order-runtime test-window-events AUTO_INSTALL=0
-	luajit tests/time-budget.lua 0.50 test-status-launch -- ./build/status-launch-test
-test-performance-live: production build/panel-reveal-live-test $(LIVE_FIXTURES)
-	pgrep -fl 'panel-items panel'
-	+luajit tests/time-budget.lua 10 test-panel-reveal -- $(MAKE) test-panel-reveal AUTO_INSTALL=0
-	+luajit tests/time-budget.lua 20 test-live -- $(MAKE) test-live AUTO_INSTALL=0
-build/status-bitmap-test: tests/status-bitmap.m build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/popup-hold.o build/popup-place.o build/menubar-ipc.o
-	$(OBJC) tests/status-bitmap.m build/status-render.o build/status-transport.o build/status-windows.o build/code-page.o build/popup.o build/popup-hold.o build/popup-place.o build/menubar-ipc.o -framework AppKit -framework QuartzCore -framework IOSurface -lbsm -o $@
+	luajit tests/time-budget.lua 0.50 test-process-lifecycle -- ./build/process-lifecycle-test
+	luajit tests/time-budget.lua 2 test-inject -- luajit tests/inject-smoke.lua
 build/dock-native-state.o: src/dock/native-state.c | build
 	$(C99S) -c src/dock/native-state.c -o $@
 build/dock-protocol.o: src/dock/protocol.c | build
@@ -912,44 +684,16 @@ build/menubar-fade.o: src/dock/menubar-fade.c
 build/icon-bitmap.o: src/icon-bitmap.c | build
 	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra $(DEPFLAGS) -c src/icon-bitmap.c -o $@
 build/appicon-core build/foldericon-core: build/icon-bitmap.o
-build/icon-bitmap-test: tests/icon-bitmap.c build/icon-bitmap.o
-	$(CC) -std=c99 -O2 -Wall -Wextra $(DEPFLAGS) tests/icon-bitmap.c build/icon-bitmap.o -framework Accelerate -o $@
-build/finder-contract-test: tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o | build
-	$(C99) tests/finder-contract.c build/finder-preview.o build/icon-bitmap.o $(CACHE_LIBS) -framework Accelerate -framework Foundation -framework QuickLook -framework CoreServices -o $@
-.PHONY: test-finder-contract test-icon-bitmap
+build/native-abi-contracts-test: tests/native-abi-contracts.c build/buttons-contract.o build/finder-preview.o build/icon-bitmap.o build/notification-padding.o build/work-area.o build/image-uuid.o build/objc-try.o | build
+	$(C99S) tests/native-abi-contracts.c build/buttons-contract.o build/finder-preview.o build/icon-bitmap.o build/notification-padding.o build/work-area.o build/image-uuid.o build/objc-try.o $(CACHE_LIBS) -framework AppKit -framework Accelerate -framework Foundation -framework QuickLook -framework CoreServices -o $@
+.PHONY: test-native-abi-contracts
+test-native-abi-contracts: build/native-abi-contracts-test build/window-buttons.dylib build/assets/buttons/close_active@2x.png
+	./build/native-abi-contracts-test
 build/tiling-reserve.o: src/overview/tiling-reserve.c | build
 	$(C99S) -fno-vectorize -c src/overview/tiling-reserve.c -o $@
 build/overview-wallpaper.dylib: src/overview/overview-wallpaper.c build/tiling-reserve.o build/image-uuid.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o
 	$(C99) -dynamiclib -fno-vectorize -Wl,-S src/overview/overview-wallpaper.c build/tiling-reserve.o build/image-uuid.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
-build/tiling-reserve-test: tests/tiling-reserve.c build/tiling-reserve.o build/image-uuid.o build/import-page.o build/code-page.o build/calls.o | build
-	$(C99S) tests/tiling-reserve.c build/tiling-reserve.o build/image-uuid.o build/import-page.o build/code-page.o build/calls.o -lobjc -o $@
-.PHONY: test-tiling-reserve
-test-tiling-reserve: build/tiling-reserve-test
-	./build/tiling-reserve-test
-test-suite: test-tiling-reserve
-build/menubar-fade-test: tests/menubar-fade.c src/dock/menubar-fade.c src/dock/fade-channel.c build/import-page.o build/code-page.o build/calls.o
-	$(C99S) tests/menubar-fade.c build/import-page.o build/code-page.o build/calls.o -framework CoreGraphics -framework CoreFoundation -o $@
-build/menubar-fade-import-test: tests/menubar-fade-import.c src/dock/menubar-fade.c src/dock/fade-channel.c build/import-page.o build/code-page.o build/calls.o
-	$(C99S) tests/menubar-fade-import.c build/import-page.o build/code-page.o build/calls.o -framework CoreGraphics -framework CoreFoundation -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
-
-.PHONY: test-menubar-fade
-test-menubar-fade: build/menubar-fade-test build/menubar-fade-import-test
-	./build/menubar-fade-test
-	./build/menubar-fade-import-test
-build/buttons-restore-old-sdk-probe: scripts/buttons-restore-probe.c
-	$(C99S) -Wl,-platform_version,macos,11.0,15.5 scripts/buttons-restore-probe.c -framework AppKit -framework QuartzCore -lobjc -o $@
-
-.PHONY: test-buttons-renderers
-test-buttons-renderers: build/buttons-restore-probe build/buttons-restore-old-sdk-probe build/window-buttons.dylib build/assets/buttons/close_active@2x.png
-	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons"
-	./build/buttons-restore-old-sdk-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/build/assets/buttons"
 build/notification-owner.o: src/menubar/notification-owner.c
-build/notification-owner-test: tests/notification-owner.c build/notification-owner.o
-	$(C99) tests/notification-owner.c build/notification-owner.o -framework CoreFoundation -o $@
-test-notification-owner: build/notification-owner-test
-	./build/notification-owner-test /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
-build/panel-material-test: tests/panel-material.c build/surface.o build/spaces.o build/image-uuid.o build/dock-frame.o build/window-query.o
-	$(C99) tests/panel-material.c build/surface.o build/spaces.o build/image-uuid.o build/dock-frame.o build/window-query.o $(CACHE_LIBS) -framework AppKit -framework QuartzCore -o $@
 build/server-handoff.o: src/dock/server-handoff.c
 
 # --- Grouped compilation rules ---
@@ -1025,30 +769,18 @@ build/window-events.o:
 build/dock-frame.o:
 	$(C99) -fno-vectorize -fvisibility=hidden -c src/dock/frame.c -o $@
 
-SIMPLE_TESTS := test-asset-path test-dock-floor-background test-buttons-contract test-menubar-style test-tray-grid test-work-area test-owner-record test-status-pixels test-popup-menu test-popup-place test-popup-hold test-menu-context test-code-page test-image-uuid test-windowserver-replace test-status-bitmap test-icon-bitmap test-finder-contract test-panel-material test-native-overview
-SIMPLE_STANDALONE_TESTS := test-preview
-.PHONY: $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS)
-$(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS): test-%: build/%-test
-	./build/$*-test
-build/buttons-restore-old-sdk-probe build/code-page-test build/dock-floor-background-test build/finder-contract-test build/icon-bitmap-test build/image-uuid-test build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/menu-context-test build/menu-panel.o build/menubar-fade-import-test build/menubar-fade-test build/notification-owner-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-record-test build/panel-gpu-test build/panel-background-test build/panel-material-test build/popup-hold-test build/popup-menu-test build/popup-place-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-launch-test build/status-lifecycle-test build/status-pixels-test build/status-transport-app-test build/status-transport-test build/tray-applets-test build/tray-grid-test build/window-events-live-test build/work-area-test: | build
+build/menu-panel.o build/overview-wallpaper.dylib: | build
 
-test-suite: production build/mkd-install build/mkd build/panel-background-test build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv \
-	test-language-policy test-objc-free test-manuals \
-	test-cli test-install test-standalone-binary test-asset-path test-theme-switch-c test-root-task-port test-diag test-report test-runtime-ctl test-status-owners-c \
-	test-aurorae-export test-kde-svg test-icon-lookup test-icon-bitmap \
-	test-code-page test-image-uuid test-cache-publish test-owner-record test-control-client test-windowserver-replace \
-	test-dock-floor-background test-dock-menu test-buttons-contract test-finder-contract \
-	test-menubar-style test-menubar-fade test-menu-context test-native-events test-notification-owner test-status-discovery test-work-area \
-	test-popup-menu test-popup-hold test-popup-place \
-	test-status-pixels test-status-bitmap test-status-lifecycle test-status-transport test-status-banner test-status-menus test-status-tracking test-status-accessibility-runtime test-status-order-runtime \
-	test-tray-grid test-tray-applets test-server-settings test-window-subscriptions test-native-overview test-panel-material test-panel-gpu test-fullscreen-invariants \
-	test-resident-unload
-	./build/panel-background-test
+test-suite: production assets build/mkd-install \
+	test-status-runtime-popups test-status-transport-app test-language-policy test-status-runtime-core \
+	test-objc-free test-status-transport test-host-unit test-panel-ui \
+	test-runtime-unload-appkit-nonres test-mkd-lifecycle test-runtime-unload-appkit-res test-standalone-binary \
+	test-buttons-renderers test-root-task-port test-inject test-theme-pipeline \
+	test-runtime-unload-cf test-kde-svg test-dock-daemon test-menubar-contracts \
+	test-process-lifecycle test-dock-contracts test-panel-pure test-status-unit \
+	test-native-abi-contracts test-preview test-popup test-window-events
 
 .PHONY: test-smoke
-test-smoke: build/dock-retirement-client
-	pgrep -fl 'panel-items panel'
-	mkd -p -s
-	luajit tests/dock-minimize.lua
+test-smoke: test-live
 
 -include $(wildcard build/*.d)

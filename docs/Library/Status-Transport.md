@@ -20,18 +20,13 @@ retains uncommitted layout and frame state for retry, as described in
 
 ## Tests
 
-**make test-status-transport** checks sandboxed endpoints, host and owner
-replacement, pixels and bidirectional queue recovery.
+**make test-status-transport** runs offscreen in **make test-suite**. The
+fixture checks sandboxed endpoints, host and owner replacement, pixels, nested
+tracking commands, retry scheduling and bidirectional queue recovery.
 
-**make test-status-transport-app** checks AppKit rendering, action masks,
-accessibility, menu actions and native restoration.
-
-**make test-status-transport** runs own-process checks in **make test-suite**.
-The fixture sends a second command during nested tracking callbacks, checks retry
-scheduling and verifies host offer lifetime without native popups or live app
-changes. **make test-status-transport-live** and **make test-status-transport-app**
-run the privileged cross-process `task_for_pid` offer and AppKit checks in
-**make test-live**.
+**make test-status-transport-app** also runs offscreen in **make test-suite**.
+The fixture checks privileged cross-process offers, AppKit rendering, action
+masks, accessibility, menu actions and native restoration.
 
 ## See Also
 

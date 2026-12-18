@@ -135,7 +135,7 @@ QuartzCore supplies and recycles result surfaces.
 
 ## Other runtimes
 
-- `src/buttons/runtime.c`, `src/dock/frame.h`, `src/dock/services.c`: Native button artwork, FrameSvg composition and Dock styling.
+- `src/buttons/runtime.c`, `src/dock/frame.h`: Native button artwork and FrameSvg composition.
   [Dock compatibility](Dock.md) defines service ownership separately.
 
 - `src/icon-cache.c`: IconServices variants, fitting and cache validation.

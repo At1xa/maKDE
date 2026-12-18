@@ -139,8 +139,8 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 
 Run **make test** for filter-chain, status-record, wrapper,
 windowless-render and receiver-cancellation checks.
-Run **make test-panel-gpu** to compare QuartzCore GPU composition
-against the KWin backdrop pipeline.
+Run **make test-panel-ui** (`tests/panel-gpu.c`) to compare QuartzCore GPU
+composition against the KWin backdrop pipeline.
 
 ## Files
 

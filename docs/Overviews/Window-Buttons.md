@@ -43,10 +43,9 @@ and binds its current callbacks before adding tracking areas.
 
 ### Verification
 
-`scripts/buttons-restore-probe.c` (**make probe-buttons-restore**) checks native actions, frames, tracking areas,
-rendering and restoration across eight cycles and four image reloads.
-Build the probe against SDK 15.5 as well as the current SDK to exercise both providers.
-`tests/buttons-contract.c` checks method encodings and contract admission offline.
+`tests/window-buttons.c` (**make test-buttons-renderers**, in **make test-suite**) checks actions, frames, tracking areas, rendering and restoration across eight cycles and four image reloads.
+The target builds against both the current SDK and SDK 15.5 to exercise both providers.
+`tests/native-abi-contracts.c` checks method encodings and contract admission offline.
 
 ### Appearance catalogs
 

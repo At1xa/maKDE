@@ -17,7 +17,7 @@ local ok, rc = pcall(function()
 		root .. '/build/mkd-windowserver',
 		cmd_arg,
 		root .. '/build/menubar.dylib',
-		root .. '/assets/panel',
+		root .. '/build/assets/panel',
 		tmpdir .. '/report',
 	}
 	local root_bin = root .. '/build/mkd-root'

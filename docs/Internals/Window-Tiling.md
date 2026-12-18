@@ -80,7 +80,7 @@ imports, code pages and Dock insets synchronously before unloading
 
 ## Validation
 
-- **make test-tiling-reserve**: Verifies reserve parsing,
+- **make test-panel-pure**: Verifies reserve parsing,
   ARM64 pattern admission against the local WindowManager binary, inactive
   status formatting and fail-closed rejection outside WindowManager.
 - **make test-server-settings**: Checks `overview-tiling`
@@ -100,7 +100,7 @@ imports, code pages and Dock insets synchronously before unloading
 - `src/windowserver.c`: `overview-tiling` and `overview-tiling-status` command
   handling.
 - `src/mkd.c`: `no_dock` forwarding and distributed notification refresh.
-- `tests/tiling-reserve.c`: Reserve parsing, admission and fail-closed checks.
+- `tests/panel-pure.c`: Reserve parsing, admission and fail-closed checks.
 
 ## See Also
 

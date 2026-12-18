@@ -2,7 +2,7 @@ Native menu-Space ownership, publication, reveal and fade contracts.
 
 ## Synopsis
 
-`make test-panel-reveal`
+`make test-panel-ui`
 
 `make test-suite`
 
@@ -34,8 +34,9 @@ AppKit still generates per-bar metadata and global policy while native outputs s
 
 The companion replacement uses canonical Space reveal for placement and wake-ups,
 so temporary rebuild arguments cannot leave a partially revealed panel.
-**make test-panel-source-reveal** checks zero source IDs, policy preservation,
-native restoration and fullscreen reveal, toolbar hold and hide.
+**make test-panel-ui** (`tests/fullscreen-invariants.c`) checks offscreen
+fullscreen reveal, toolbar hold, new-space transitions and hiding via
+`mkd_panel_host_set_reveal_reader()`.
 
 SkyLight's encoder (`0x185f64c90`) emits command `0x60`; its decoder
 (`0x185d5727c`) accepts source window IDs, reveal and geometry data.
@@ -113,22 +114,12 @@ Overview wake-ups refresh the cache without moving panel geometry.
 The active Space query at AppKit `0x18429d844` calls `CGSGetActiveSpace`;
 the host passes no display-output pointer.
 
-**make test-panel-reveal** reuses an existing fullscreen app or opens a
-temporary TextEdit document and enters fullscreen via Accessibility. The
-installed Global Menu watcher stays active so TextEdit runs through production
-discovery. The test checks reveal, hide, server wake-ups and retired title
-publication. The driver then exits fullscreen, closes only the temporary document and
-restores the cursor and foreground. The revealed toolbar keeps the panel visible
-without changing the published native menu height.
-
-**make test-panel-toolbar-hold** samples the panel throughout a
-three-second hold over the revealed toolbar, then requires the panel to hide.
-The report includes the native WallSpace reveal at hold entry and at the first
-failed sample, distinguishing native hide progression from panel-only movement.
-The test restores the pointer and foreground after closing any temporary
-TextEdit window.
-The shorter reveal check retains its one-second hold within its 10-second timing budget.
-A sustained hold on one fullscreen owner does not prove display or Space transitions.
+**make test-panel-ui** (`tests/fullscreen-invariants.c`) exercises fullscreen
+reveal, toolbar-hold, new-space and bottom-hover transitions offscreen via
+`mkd_panel_host_set_reveal_reader()`.
+**make test-menubar-contracts** (`tests/menubar-style.c`) checks travel
+arithmetic, instruction admission and reveal notification delivery offline.
+**make test-live** verifies installed panel outputs and retirement read-only.
 
 ### Mission Control fade
 
@@ -156,16 +147,17 @@ Mission Control fades the whole replacement panel and System Tray windows with
 the native animation. The backdrop retains its filters and WindowServer-aware
 capture lifecycle throughout the fade. Native clear restores alpha 1.
 
-`fade-status` reports set calls
-(`fades`), clears, window alpha updates (`applied`), the last and minimum alpha
-reaching panel windows since installation, and the registered windows.
-`make test-panel-fade` checks this live with the installed panel.
+`fade-status` reports set calls (`fades`), clears, window alpha updates
+(`applied`), the last and minimum alpha reaching panel windows since
+installation, and the registered windows.
+`make test-menubar-contracts` (`tests/menubar-fade.c`) checks the fade
+import-page contract and restoration offline.
 
 For Dock UUID `485b91459ff03738b6fddc9d9eb50e6c`, the set-alpha import slot
 is `__auth_got + 0x2318` (unslid `0x100376318`). The read-only data page
 is replaced with an identical mapping containing the prepared slot.
 Neighbouring slots retain their bytes and addresses, preserving pointer
-authentication discriminators. `tests/menubar-fade-import.c` checks the
+authentication discriminators. `tests/menubar-fade.c` checks the
 page's protection, neighbouring bytes and restoration in-process.
 
 ## Files

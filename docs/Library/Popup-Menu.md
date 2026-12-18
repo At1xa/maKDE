@@ -49,9 +49,9 @@ The call returns zero while a popup is open or another wrapper chains through th
 
 - `src/menubar/popup-place.h`, `src/menubar/server-popup-place.h`: Shared placement geometry, `mkd_popup_place()` and `mkd_ws_popup_place()`.
 
-- `tests/popup-place.c` compares placement across both panel edges, offset displays and changing menu heights.
-
-- `tests/popup-menu.m`: Bottom popup presentation, dynamic and tall menus, Help menu preparation and anchor-hook cleanup.
+- `tests/popup-place.c` (**make test-popup**) checks placement across both panel
+  edges, offset displays, changing heights, offscreen bottom popup presentation,
+  Help menu preparation and anchor-hook cleanup.
 
 ## See Also
 

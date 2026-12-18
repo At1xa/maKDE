@@ -69,11 +69,12 @@ record until delivery or cancellation completes.
 
 ## Verification
 
-**make test-window-subscriptions** checks subscription failure and recovery,
-queued cancellation, stale native tokens and stop inside a callback.
-**make test-window-events** also runs a live fixture. The fixture
-moves its own window, withdraws the subscription and restarts the watcher.
-The fixture uses no native menu window.
+**make test-panel-pure** checks subscription failure and recovery, queued
+cancellation, stale native tokens and stop inside a callback.
+**make test-window-events** (`tests/window-events-offscreen.c`) runs an
+offscreen (`alphaValue = 0.0`) fixture. The fixture moves its own window,
+withdraws the subscription and restarts the watcher without native menu
+windows.
 
 The contracts target SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 `SLSRequestNotificationsForWindows` at `0x185cc2830` replaces the window list;

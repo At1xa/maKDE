@@ -38,7 +38,7 @@ The WindowServer runtime makes no client display requests.
 
 ## Verification
 
-**make test-suite** runs `tests/menu-context.c`.
+**make test-suite** runs `tests/menubar-style.c`.
 The test checks output and busy guards, update order, appearance, visibility and missing links.
 The suite also verifies own-process execution across reinstall and removal.
 The callbacks in this own-process fixture replace native routines.
