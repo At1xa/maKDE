@@ -38,8 +38,8 @@ Wire sizes:
   `src/dock/protocol.c` (excludes drag-hover spring loading).
 - **App Dock menus and Mission Control fade**: `src/dock/app-menu.c` and
   `src/dock/menubar-fade.c`.
-- **Task targets, views and artwork**: `src/panel/dock-items.c` and
-  `src/panel/task-applet.c`.
+- **Icon-Only Task Manager targets, views and artwork**: `src/panel/dock-items.c` and
+  `src/panel/icon-task-manager.c`.
 - **Wallpaper**: Native Dock desktop-picture services.
 
 ## App Dock menus

@@ -15,12 +15,12 @@
 #include "../menubar/remote.h"
 #include "../objc-hook.h"
 #include "../objc.h"
-#include "ax-menu-view.h"
 #include "composition-cache.h"
-#include "remote-view.h"
+#include "global-menu-widget.h"
 #include "tray-accessibility.h"
 #include "tray-applets.h"
 #include "tray-expander.h"
+#include "tray-item-view.h"
 #include "view-util.h"
 
 typedef struct __TISInputSource *TISInputSourceRef;
@@ -144,9 +144,9 @@ input_sources(void)
 }
 
 void
-mkd_remote_view_trim_caches(void)
+mkd_tray_item_view_trim_caches(void)
 {
-	mkd_ax_menu_view_trim_caches();
+	mkd_global_menu_widget_trim_caches();
 	if (input_source_cache) {
 		CFRelease(input_source_cache);
 		input_source_cache = 0;
@@ -162,7 +162,7 @@ window_scale(id view)
 }
 
 id
-mkd_panel_tray_applet(id item)
+mkd_panel_tray_widget(id item)
 {
 	id applet = mkd_get(item, "applet");
 
@@ -339,7 +339,7 @@ remote_view_prepare_popup(const struct remote_view *s)
 }
 
 int
-mkd_remote_view_is_local_keyboard(id view)
+mkd_tray_item_is_local_keyboard(id view)
 {
 	if (!view || !remote_view_type.type ||
 	    !MSG1(BOOL, view, "isKindOfClass:", id, (id)remote_view_type.type))
@@ -348,14 +348,14 @@ mkd_remote_view_is_local_keyboard(id view)
 }
 
 id
-mkd_remote_view_keyboard_popup(id view, struct mkd_popup_anchor *anchor_out)
+mkd_tray_item_keyboard_popup(id view, struct mkd_popup_anchor *anchor_out)
 {
 	id sources, window, res;
 	id __attribute__((cleanup(mkd_releasing))) current = 0;
 	id __attribute__((cleanup(mkd_releasing))) menu = 0;
 	unsigned long i, n;
 
-	if (!mkd_remote_view_is_local_keyboard(view))
+	if (!mkd_tray_item_is_local_keyboard(view))
 		return 0;
 	sources = (id)input_sources();
 	window = MID(view, "window");
@@ -409,7 +409,7 @@ remote_view_show_input_sources(id view, double timestamp)
 		  return;
 	  }
 	  memset(&anchor, 0, sizeof(anchor));
-	  if (!(menu = mkd_remote_view_keyboard_popup(view, &anchor)))
+	  if (!(menu = mkd_tray_item_keyboard_popup(view, &anchor)))
 		  return;
 	  res = mkd_popup_menu_present_anchored(menu, &anchor) != 0;
 	});
@@ -1037,7 +1037,7 @@ remote_view_configure(id self, SEL cmd, id item, id pixels)
 			    } :
 		            0);
 	}
-	applet = mkd_panel_tray_applet(item);
+	applet = mkd_panel_tray_widget(item);
 	if (s->applet != applet && !mkd_eq(s->applet, applet)) {
 		mkd_assign_copy(&s->applet, applet);
 		remote_view_clear_applet(self, s);
@@ -1069,7 +1069,7 @@ copy_layer_visual(id src, id dst, CGRect frame)
 }
 
 void
-mkd_remote_view_mirror_to_layer(id rv, id dst, CGRect frame)
+mkd_tray_item_view_mirror_to_layer(id rv, id dst, CGRect frame)
 {
 	id src, ssubs, dsubs;
 	unsigned long i, n, have;
@@ -1100,7 +1100,7 @@ mkd_remote_view_mirror_to_layer(id rv, id dst, CGRect frame)
 }
 
 Class
-mkd_remote_surface_view_class(void)
+mkd_tray_item_view_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)remote_view_init, NULL },
@@ -1114,7 +1114,7 @@ mkd_remote_surface_view_class(void)
 		  (IMP)remote_view_accepts_first_responder, "B@:" },
 		{ "raster", (IMP)remote_view_is_raster, "B@:" },
 		{ "interactive", (IMP)remote_view_is_interactive, "B@:" },
-		{ "hasAppletLayer", (IMP)remote_view_has_applet_layer, "B@:" },
+		{ "hasWidgetLayer", (IMP)remote_view_has_applet_layer, "B@:" },
 		{ "dealloc", (IMP)remote_view_dealloc, "v@:" },
 		{ "updateLayer", (IMP)remote_view_update_layer, "v@:" },
 		{ "updateTrackingAreas",
@@ -1170,7 +1170,7 @@ mkd_remote_surface_view_class(void)
 	if (!(parent = mkd_tray_accessible_view_class()))
 		return 0;
 	remote_view_type.type = mkd_define_class(
-		class_getName(parent), "MKDRemoteSurfaceView",
+		class_getName(parent), "MKDTrayItemView",
 		sizeof(struct remote_view), methods,
 		sizeof(methods) / sizeof(*methods), &remote_view_type.offset);
 	return remote_view_type.type;

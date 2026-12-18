@@ -178,7 +178,7 @@ static int
 items_equal_fixture(void *ctx)
 {
 	struct items_wait_ctx *c = ctx;
-	id items = MSG(id, MSG(id, c->view, "taskApplet"), "items");
+	id items = MSG(id, MSG(id, c->view, "iconTaskManager"), "items");
 
 	return items && MSG1(BOOL, items, "isEqual:", id,
 	                     fixture_state(c->model)->fixture);
@@ -244,7 +244,7 @@ check_preview_exact_icons(id root)
 	              YES);
 	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
 	MSG1(void, window, "setContentView:", id, view);
-	ta = MSG(id, view, "taskApplet");
+	ta = MSG(id, view, "iconTaskManager");
 	MSG1(void, view, "setRenderingScale:", CGFloat, 2.0);
 	resize_layout(window, view, 800, 80.0);
 	display_view_tree(view);
@@ -333,7 +333,7 @@ run_body(void *ctx)
 	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
 	MSG1(void, window, "setContentView:", id, view);
 	MSG(void, view, "layoutSubtreeIfNeeded");
-	ta = MSG(id, view, "taskApplet");
+	ta = MSG(id, view, "iconTaskManager");
 	check_that(MSG(BOOL, view, "contentFits") &&
 	                   mkd_count(MSG(id, ta, "taskButtons")) == 1 &&
 	                   !MSG(BOOL, window, "isVisible"),

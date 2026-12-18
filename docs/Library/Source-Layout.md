@@ -66,7 +66,7 @@ The caller releases the dictionary.
 
 - `src/panel/source-layout-state.h`: Placement helper declarations.
 
-- `src/panel/remote-view.c`: `MKDSourceLayouts`, placement dictionary construction and key helpers.
+- `src/panel/tray-item-view.c`: `MKDSourceLayouts`, placement dictionary construction and key helpers.
 
 ## See Also
 

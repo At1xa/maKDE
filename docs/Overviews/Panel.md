@@ -34,10 +34,10 @@ A visible panel retains its blur throughout the fade; raster failures cannot hid
 A panel window holds one composition with five parts:
 
 1. The background: artwork, backdrop and shadow.
-2. The tasks.
-3. The clock.
-4. The Global Menu titles.
-5. The layers of the converted tray items.
+2. The Icon-Only Task Manager.
+3. The Digital Clock.
+4. The Global Menu.
+5. The System Tray: the layers of the converted tray items and the `CurrentItemHighLight`.
 
 The status windows of other tray owners draw at the slots of those windows.
 The frame of a panel window is fixed.
@@ -51,7 +51,7 @@ launching desktop applications as workers. Other environment values remain.
 
 ### Owners
 
-- Owner to host: The menu titles and the tray sources of the owner.
+- Owner to host: The tray sources of the owner. Global Menu titles come from `MenuBarAgent`; see [Menu Ownership](Menu-Ownership.md).
 
 - Host to owner: The frame of each slot of the owner.
 
@@ -60,12 +60,12 @@ The host does not wait for a reply.
 The host does not send an unchanged frame.
 
 Tray sources receive native pointer events.
-A press on a menu title goes to the control port of the owner.
+A press on a Global Menu title goes to `MenuBarAgent`.
 One click changes from a menu to a tray item, and from a tray item to a menu.
+The Global Menu has no per-app runtime and no AX fallback, bridge or proxy.
 
-For an owner without a runtime, `src/panel/remote-view.c` displays authoritative AX
-titles through `MKDAXMenuView` and queues background AX presses and
-cancellations without blocking the host.
+The Icon-Only Task Manager, System Tray and Global Menu share popup placement
+through `mkd_popup_place()` and `mkd_ws_popup_place()`; see [Popup Menu](../Library/Popup-Menu.md).
 
 ### Messages
 
@@ -175,7 +175,13 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 - `src/menubar/remote.h`: The messages of an owner.
 
-- `src/panel/remote-view.c`: The slot geometry and fallback accessibility menu view of one source.
+- `src/panel/tray-item-view.c`: `MKDTrayItemView`, the slot geometry, widget layer (`hasWidgetLayer`) and click animation of one System Tray item.
+
+- `src/panel/tray-highlight.c`: The System Tray `CurrentItemHighLight`.
+
+- `src/panel/global-menu-widget.c`: `MKDGlobalMenuWidget`, the Global Menu titles.
+
+- `src/panel/icon-task-manager.c`: `MKDIconTaskManager` and its `MKDIconTaskButton` buttons.
 
 ## Examples
 

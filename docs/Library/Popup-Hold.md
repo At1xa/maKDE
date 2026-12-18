@@ -51,6 +51,20 @@ transfer when another owner must respond to a replayed click.
 after display and flush. Pass a null callback to cancel the callback when a menu returns
 without opening.
 
+### Switch window
+
+`MKD_POPUP_HOLD_MS` (200 ms, `src/menubar/popup-place.h`) bounds every switch
+hold.
+The Global Menu passes `MKD_POPUP_HOLD_MS` to WindowServer.
+`src/menubar/server-popup.c` freezes the outgoing popup with
+`WSWindowFreezeContent`.
+`WSWindowThawContent` thaws that popup once the replacement orders in or the
+hold expires.
+
+The System Tray (`src/panel/panel-popup.c`) uses the same window for deferred
+dismissals.
+See [Menu Ownership](../Overviews/Menu-Ownership.md).
+
 ### Retirement
 
 `mkd_popup_hold_remove()` cancels the callback and ends the hold.

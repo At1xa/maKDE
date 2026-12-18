@@ -52,7 +52,7 @@
 | [Status Items](Overviews/Status-Items.md) | Remaining status-item retirement stages and verification gates |
 | [Terms](Overviews/Terms.md) | Words the mkd manuals use |
 | [Themes](Overviews/Themes.md) | Plasma themes, icon themes, folder artwork and panel configuration |
-| [Tray](Overviews/Tray.md) | Tray rendering and interaction |
+| [Tray](Overviews/Tray.md) | System Tray rendering and interaction |
 | [Window Buttons](Overviews/Window-Buttons.md) | Oxygen close, minimize and zoom buttons in AppKit windows |
 | [Reclaim](Tools/Reclaim.md) | Release injection mappings after native worker exit |
 | [Refactoring](Tools/Refactoring.md) | Prove that a source rewrite keeps its meaning |

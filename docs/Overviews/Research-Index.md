@@ -11,7 +11,9 @@ safe local builds and a quick tour of the manuals.
 
 - **Find which source file owns a feature**: [Implementation](Implementation.md).
 
-- **Understand the panel, tray, Dock, blur and Spaces**: [Panel](Panel.md), [Tray](Tray.md), [Dock](Dock.md), [Blur](Blur.md) and [Spaces](Spaces.md).
+- **Understand the panel widgets, Dock, blur and Spaces**: [Panel](Panel.md), [Tray](Tray.md), [Dock](Dock.md), [Blur](Blur.md) and [Spaces](Spaces.md).
+
+- **Follow the Global Menu, Icon-Only Task Manager and System Tray popups**: [Menu Ownership](Menu-Ownership.md), [Popup Menu](../Library/Popup-Menu.md) and [Popup Hold](../Library/Popup-Hold.md).
 
 - **Check failure and recovery rules**: [Runtime Failures](Runtime-Failures.md).
 
@@ -93,7 +95,7 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - [Status Items](Status-Items.md) — Status-item retirement stages.
 
-- [Tray](Tray.md) — Renderer ownership, KDE cells and native activation.
+- [Tray](Tray.md) — System Tray renderer ownership, KDE cells, active highlight, click animation and native activation.
 
 - [Window Buttons](Window-Buttons.md) — Oxygen window buttons and the appearance catalogs.
 

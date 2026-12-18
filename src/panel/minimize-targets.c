@@ -95,7 +95,7 @@ mkd_minimize_targets_query(id host, id wins, const CGRect *base_frames,
 				off = CGPointMake(bf.origin.x - wf.origin.x,
 				                  bf.origin.y - wf.origin.y);
 		}
-		ap = MID(MSG1(id, host, "viewIn:", id, w), "taskApplet");
+		ap = MID(MSG1(id, host, "viewIn:", id, w), "iconTaskManager");
 		if (MB(ap, "needsLayout"))
 			MV(ap, "layoutSubtreeIfNeeded");
 		its = MID(ap, "items");

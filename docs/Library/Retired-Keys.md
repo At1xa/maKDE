@@ -13,7 +13,7 @@ mkd_retired_set_keys(CFDictionaryRef retained, CFSetRef current);
 ## Description
 
 `mkd_retired_set_keys()` reads the dictionary *retained* and collects every key that the set *current* lacks.
-The caller (`src/panel/panel-host.c`, implemented in `src/panel/remote-view.c`) removes those keys from the cache.
+The caller (`src/panel/panel-host.c`, with `MKDTrayItemView` in `src/panel/tray-item-view.c`) removes those keys from the cache.
 
 A null *current* makes every key of *retained* obsolete.
 The function copies no key and allocates no array unless a key is obsolete.

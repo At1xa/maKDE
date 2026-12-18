@@ -41,20 +41,60 @@ State on the admitted builds:
 
 An address identifies a place in an admitted image, not a portable interface.
 
-## Global menu tracking
+## Global Menu
 
-A click on a title starts one session for the clicked panel view.
-Pointer movement and keyboard navigation select other titles using the
-rectangles the panel measured with its configured font.
-The panel sends only the selected title's frame and action to MenuBarAgent.
-An idle pointer can highlight a title without opening a menu.
+The Global Menu widget (`MKDGlobalMenuWidget`, `src/panel/global-menu-widget.c`)
+draws the titles that `MenuBarAgent` publishes for the front app.
+The controller in `src/menubar/status-menus.c` reads those titles from
+`MBMenuBarItemXPCClient` and opens native AppKit menus over XPC.
+Applications receive no injected runtime, and the Global Menu has no AX
+fallback, bridge or proxy path.
 
-AppKit clears highlights during ordinary switches.
-The bridge keeps tracking until a second click dismisses the menu, the
-selected item disappears or AppKit ends the matching native session.
-The panel checks the click number on each close notification so a late
-reply cannot dismiss a newer menu.
-**make test-status-menus** exercises the bridge with a local AppKit client.
+A single click on a title opens its menu.
+Pointer hover then switches titles; the outgoing popup stays on screen until
+the replacement appears, so no frame shows the panel without a popup.
+A second click on the open title closes the menu.
+An idle pointer over the titles never opens a menu.
+
+Keyboard navigation selects titles using the rectangles the panel measured
+with its configured font.
+The panel sends only the selected title's frame and action to `MenuBarAgent`.
+The panel checks the click number on each close notice, so a late reply
+cannot dismiss a newer menu.
+
+### Close
+
+`MenuBarAgent` closes a menu with `closeMenuForItemID:source:` and source 5.
+AppKit then ends its `NSMenuBarTrackingSession` at once instead of keeping a
+stale session that would toggle the next open closed.
+The controller ignores click-inside closure replays from that session, so a
+click inside an open menu leaves that menu open.
+
+### Placement and hold
+
+`src/menubar/server-popup.c` anchors Global Menu popups inside WindowServer:
+
+- Placement: `mkd_ws_popup_place()` aligns the visible card with the panel
+  edge after subtracting the window-local `event_shape` margins at
+  `[win+0x110]`. `mkd_ws_popup_place()` shares its geometry with
+  `mkd_popup_place()`, which the Icon-Only Task Manager and System Tray use;
+  see [Popup Menu](../Library/Popup-Menu.md).
+- Move: the hook posts `window_post_move_event` with no coalescing delay
+  (0ms), so AppKit learns the anchored frame before drawing.
+- Children: a downward walk of the movement group
+  (`accumulateMovementGroup_recursive`) moves child windows such as
+  `_NSGlassEffectWindow` with the popup.
+- Switch hold: `WSWindowFreezeContent` keeps the outgoing popup's content
+  until the replacement orders in, then `WSWindowThawContent` releases the
+  outgoing popup. A hold lasts at most `MKD_POPUP_HOLD_MS` (200ms).
+- Hover filter: `CGXFilterEventToConnection` withholds pointer moves and
+  drags over the panel but outside the visible popup from the menu's app.
+  AppKit tracking thus never reacts to empty panel hover, and the panel alone
+  switches titles. The visible popup rectangle is published through a seqlock
+  (`vis_box`), so the event path never waits.
+
+**make test-status-menus** exercises the controller with a local AppKit
+client; **make test-popup-place** checks the shared placement.
 
 ## Native Dependencies
 
@@ -64,10 +104,9 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 
 - `src/menubar/status-menus.c`: Hooks `MenuBarAgent`'s `MBMenuBarItemXPCClient` to receive per-app menu-item titles directly and trigger native AppKit dropdowns via XPC without injecting user applications.
 
-- `src/menubar/server-popup.c`: Anchors AppKit menu popup windows symmetrically against the active top or bottom panel edge inside WindowServer.
+- `src/menubar/server-popup.c`: Anchors, holds and filters AppKit menu popup windows against the active top or bottom panel edge inside WindowServer. See [Global Menu](#global-menu).
 
-- `src/panel/remote-view.c`: Reads the native AX menu bar of an app without a runtime through `MKDAXMenuView`.
-  Starts AX actions.
+- `src/panel/global-menu-widget.c`: Draws Global Menu titles from `MenuBarAgent` and tracks title switching.
 
 - `src/panel/panel-host.c`: Records the front app of each Space from Workspace, AX and window data.
   Controls composition, geometry, input and popup anchors.
@@ -115,7 +154,7 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   Empty metrics and update replay run only during restore on **off**.
 
   Extends `BentoBackdrop` and normalizes `ModuleWindow` `shadowInsets.top` on bottom panels.
-  Suppresses non-applet `NSPopover` animations at status+2 level, intercepts windowless `NSMenu` popups, and syncs Control Center expander rotation.
+  Suppresses non-widget `NSPopover` animations at status+2 level, intercepts windowless `NSMenu` popups, and syncs Control Center expander rotation.
 
   The composed frame arrives with input or in host endpoint message 5.
 

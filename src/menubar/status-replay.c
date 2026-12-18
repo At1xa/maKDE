@@ -1,4 +1,4 @@
-/* Status item click/event replay, popups and proxy views. */
+/* System Tray item click/event replay, popups and slot views. */
 #include "status-internal.h"
 
 id

@@ -16,11 +16,11 @@
 #include "../menubar/popup-session.h"
 #include "../menubar/remote.h"
 #include "../util.h"
-#include "ax-menu-view.h"
 #include "composition-cache.h"
+#include "global-menu-widget.h"
+#include "icon-task-manager.h"
 #include "panel-popup.h"
-#include "remote-view.h"
-#include "task-applet.h"
+#include "tray-item-view.h"
 
 extern id NSApp;
 
@@ -89,7 +89,7 @@ static void
 clear_active_ex(struct mkd_panel_popup *p, int notify)
 {
 	if (p->active.kind == MKD_PS_MENU)
-		mkd_ax_menu_anchor_disarm(p->active.pid);
+		mkd_global_menu_anchor_disarm(p->active.pid);
 	if (PS_REMOTE(p->active.kind)) {
 		p->last_pid = p->active.pid;
 		p->last_closed_at = mkd_uptime();
@@ -192,7 +192,7 @@ mkd_panel_popup_prepare_click(struct mkd_panel_popup *p,
 		return;
 	}
 	/* Switching between two tray owners: keep the current popup visible
-	 * until the target owner reports open=1 (with a 200ms fallback for
+	 * until the target owner reports open=1 (with a 200ms timeout for
 	 * toggle items that do not open a popup) to avoid an empty frame. */
 	if (cur == MKD_PS_TRAY && kind == MKD_PS_TRAY && pid > 0) {
 		uint64_t g;
@@ -263,9 +263,9 @@ send_view_click(id win, id view, CGPoint pt, unsigned long btn,
 static id
 target_view(id hit, id comp, int *kind_out)
 {
-	Class cs[3] = { mkd_task_button_class(),
-	                mkd_remote_surface_view_class(),
-	                mkd_ax_menu_view_class() };
+	Class cs[3] = { mkd_icon_task_button_class(),
+	                mkd_tray_item_view_class(),
+	                mkd_global_menu_widget_class() };
 	id v;
 	int k;
 
@@ -292,9 +292,9 @@ exec_view_click(struct mkd_panel_popup *p, id win, id view, int kind,
 			                            (uint64_t)(uintptr_t)view,
 			                            view, ts);
 		else if (btn == 0UL)
-			mkd_task_button_activate(view, mods);
+			mkd_icon_task_button_activate(view, mods);
 	} else if (kind == 1) {
-		if (open_local && mkd_remote_view_is_local_keyboard(view)) {
+		if (open_local && mkd_tray_item_is_local_keyboard(view)) {
 			if (btn == 0UL)
 				mkd_panel_popup_open_local(
 					p, MKD_PS_TRAY_LOCAL,
@@ -350,7 +350,7 @@ handle_popup_click(struct mkd_panel_popup *p, id dict, pid_t pid)
 		      !(v = target_view(hit, comp, &k)))
 			  return;
 		  if ((k == 1 && !from_menu &&
-		       !mkd_remote_view_is_local_keyboard(v) &&
+		       !mkd_tray_item_is_local_keyboard(v) &&
 		       MSG(pid_t, v, "owner") == pid) ||
 		      (k == 2 && from_menu && MSG(pid_t, v, "owner") == pid))
 			  return;
@@ -385,7 +385,8 @@ mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
 
 		io = mkd_get(dict, "id");
 		if (mkd_kind(dir, "NSNumber") && mkd_kind(io, "NSNumber"))
-			mkd_ax_menu_navigate(pid, mkd_u64v(io), nsint(dir));
+			mkd_global_menu_navigate(pid, mkd_u64v(io),
+			                         nsint(dir));
 		return;
 	}
 	if (!mkd_kind((oo = mkd_get(dict, "open")), "NSNumber") ||
@@ -471,9 +472,9 @@ popup_present(const void *target, void *ctx)
 	mkd_try_log("panel popup present", ^{
 	  struct mkd_popup_anchor a = { 0 };
 	  id m = t->kind == MKD_PS_APP ?
-		         mkd_task_button_popup(view, NULL) :
+		         mkd_icon_task_button_popup(view, NULL) :
 		 t->kind == MKD_PS_TRAY_LOCAL ?
-		         mkd_remote_view_keyboard_popup(view, NULL) :
+		         mkd_tray_item_keyboard_popup(view, NULL) :
 		         nil;
 	  id win = MID(view, "window");
 
@@ -556,7 +557,7 @@ popup_hit_panel(CGPoint pt, int down, unsigned long btn, double ts,
 		return MKD_POPUP_HIT_CANCEL;
 	}
 	if (k == 2 || (k == 0 && !IS_CTX_CLICK(btn, mods)) ||
-	    (k == 1 && !mkd_remote_view_is_local_keyboard(v))) {
+	    (k == 1 && !mkd_tray_item_is_local_keyboard(v))) {
 		if (k == 1 || btn == 0UL)
 			set_replay(p, w, v, k, pt, btn, mods);
 		else

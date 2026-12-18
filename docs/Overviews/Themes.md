@@ -8,6 +8,12 @@ The repository carries no generated assets: on first run with no theme assets,
 **mkd** installs `oxygen` into `~/.local/share/makde/`.
 Theme switching exports SVG and colour assets into `~/.local/share/makde/assets/`
 and writes `~/.config/makde/themes/NAME.json`.
+
+`src/theme-switch.c` runs `tasks-export` for the Icon-Only Task Manager
+frames and `tasks-export --tabbar` for the System Tray `widgets/tabbar.svg`
+active-tab frames; see [Tray](Tray.md).
+Cached exports are keyed by `CACHE_TAG` (`v6.8.4-17`).
+
 **mkd -t** updates colour arrays in `~/.config/makde/config.json`, preserves non-colour
 settings and reloads active modules.
 Offline tests render their rasters into `build/assets/` instead.
@@ -86,11 +92,11 @@ Key fields in `config/panel.json`:
 
 - `opacityMode`: `adaptive`, `translucent` or `opaque`.
 
-- `integrated`: Enables integrated Global Menu and tray hosting (`true` or `false`).
+- `integrated`: Enables integrated Global Menu and System Tray hosting (`true` or `false`).
 
-- `clock`: Enables the built-in panel clock (`true` or `false`).
+- `clock`: Enables the Digital Clock widget (`true` or `false`).
 
-- `font`: Custom font family or PostScript name for panel menus and clock (default `""`, which uses Apple's native menu bar font).
+- `font`: Custom font family or PostScript name for the Global Menu and Digital Clock (default `""`, which uses Apple's native menu bar font).
 
 - `useThemeFont`: Uses the active KDE theme's font when `font` is empty (`true` or `false`, default `false`). Falls back to Apple's native menu bar font if the theme font is not installed.
 

@@ -19,8 +19,8 @@ and the Plasma touch debounce drive docking without polling.
 Background opacity uses Core Animation, lazy opaque assets (skipped in translucent mode), and dual-gated `CABackdropLayer` disabling via `mkd_panel_bg_set_visible`.
 Unchanged targets preserve the existing animation. Docking animation must reuse
 background windows and stretch artwork instead of rebuilding surfaces per frame.
-`MKDAXMenuView` (`fallback`) views allocate lazily per Space window only when a
-remote menu target or AX fallback owner requires a title view.
+`MKDGlobalMenuWidget` views allocate lazily per Space window only when the
+front app publishes Global Menu titles through `MenuBarAgent`.
 
 Task views share immutable artwork and icon caches. Workspace/preference events
 coalesce updates; unchanged snapshots preserve existing views. Bookmark resolution

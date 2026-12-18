@@ -55,7 +55,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "../menubar/panel-background.h"
 #include "applet-hover.h"
 #include "server-settings.h"
-#include "ax-menu-view.h"
 #include "composition-cache.h"
 #include "dock-badges.h"
 #include "dock-items.h"
@@ -63,7 +62,9 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "dock-session.h"
 #include "docking.h"
 #include "fade-sources.h"
+#include "global-menu-widget.h"
 #include "host-state.h"
+#include "icon-task-manager.h"
 #include "input-region.h"
 #include "minimize-targets.h"
 #include "owner-watch.h"
@@ -71,7 +72,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "panel-popup.h"
 #include "preview.h"
 #include "ready.h"
-#include "remote-view.h"
 #include "retired-keys.h"
 #include "reveal-events.h"
 #include "source-layout-state.h"
@@ -84,10 +84,10 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "status-notice.h"
 #include "status-record.h"
 #include "status-startup.h"
-#include "task-applet.h"
 #include "view-util.h"
 #include "tray-applets.h"
 #include "tray-highlight.h"
+#include "tray-item-view.h"
 #include "tray-layout.h"
 #include "update-schedule.h"
 #include "window-events.h"
@@ -130,7 +130,7 @@ extern id NSApp, NSGenericException, NSRunLoopCommonModes,
 	NSApplicationDidChangeScreenParametersNotification;
 /* MKD_TIMING=1: milliseconds since host start at each milestone. */
 static double host_started;
-static char fallback_key;
+static char global_menu_key;
 static CFStringRef const host_port_name = CFSTR("org.makde.panel.host");
 struct ns_range {
 	unsigned long location, length;
@@ -554,9 +554,9 @@ host_compact_memory_now(void)
 	int st = 0;
 
 	mkd_dock_items_trim_caches();
-	mkd_task_applet_trim_caches();
+	mkd_icon_task_manager_trim_caches();
 	mkd_tray_applets_trim_caches();
-	mkd_remote_view_trim_caches();
+	mkd_tray_item_view_trim_caches();
 	mkd_panel_cache_clear();
 	vm_purgable_control(mach_task_self(), 0, VM_PURGABLE_PURGE_ALL, &st);
 	malloc_zone_pressure_relief(NULL, 0);
@@ -1095,7 +1095,7 @@ host_init_root_cfg(id self, SEL cmd, id root, id configuration)
 	return self;
 }
 
-static char composition_key, panel_view_key, fallback_left_key,
+static char composition_key, panel_view_key, global_menu_left_key,
 	tray_mirror_key, tray_highlight_key;
 
 struct tray_highlight_box {
@@ -1164,7 +1164,7 @@ host_active_tray_view(const struct mkd_active_popup *act, id comp)
 	if (!act || !comp ||
 	    (act->kind != MKD_PS_TRAY && act->kind != MKD_PS_TRAY_LOCAL))
 		return nil;
-	rv_cls = mkd_remote_surface_view_class();
+	rv_cls = mkd_tray_item_view_class();
 	subs = MID(comp, "subviews");
 	n = mkd_count(subs);
 	for (i = 0; i < n; i++) {
@@ -1177,7 +1177,7 @@ host_active_tray_view(const struct mkd_active_popup *act, id comp)
 			    (!act->has_id ||
 			     (uint64_t)ML(c, "sourceWindow") == act->id))
 				return c;
-		} else if (mkd_remote_view_is_local_keyboard(c) &&
+		} else if (mkd_tray_item_is_local_keyboard(c) &&
 		           (!act->has_id ||
 		            (uint64_t)ML(c, "sourceWindow") == act->id)) {
 			return c;
@@ -1200,9 +1200,9 @@ host_composition_in(id w)
 }
 
 static id
-host_fallback_in(id w)
+host_global_menu_in(id w)
 {
-	return w ? mkd_assoc(w, &fallback_key) : nil;
+	return w ? mkd_assoc(w, &global_menu_key) : nil;
 }
 
 static id
@@ -1218,7 +1218,7 @@ make_layer_view(CGRect f, const char *ident)
 static void
 host_foreach_win_rv(id win, void (^fn)(id v))
 {
-	Class rv_cls = mkd_remote_surface_view_class();
+	Class rv_cls = mkd_tray_item_view_class();
 	id comp = host_composition_in(win),
 	   subs = comp ? MID(comp, "subviews") : nil;
 	unsigned long i, n = mkd_count(subs);
@@ -1237,21 +1237,21 @@ host_foreach_rv(HS *s, void (^fn)(id v))
 		host_foreach_win_rv(mkd_at(s->windows, i), fn);
 }
 static id
-host_ensure_fallback_in(id self, id window)
+host_ensure_global_menu_in(id self, id window)
 {
 	HS *s = host_state(self);
-	id fb = host_fallback_in(window), comp, fg, ln;
+	id fb = host_global_menu_in(window), comp, fg, ln;
 	if (fb || !window || !(comp = host_composition_in(window)))
 		return fb;
-	fb = MSG1(id, MID((id)mkd_ax_menu_view_class(), "alloc"),
+	fb = MSG1(id, MID((id)mkd_global_menu_widget_class(), "alloc"),
 	          "initWithFrame:", CGRect, mkd_bounds(comp));
 	mkd_view_enable_layer(fb);
-	mkd_setassoc(window, &fallback_key, fb);
+	mkd_setassoc(window, &global_menu_key, fb);
 	MV1(fb, "setFont:", id, mkd_surface_font(s->configuration));
 	fg = host_text_color(s);
 	MV1(fb, "setForeground:", id, fg);
 	MV1(fb, "setHighlightedText:", id, mkd_applet_hover_foreground(fg));
-	ln = mkd_assoc(window, &fallback_left_key);
+	ln = mkd_assoc(window, &global_menu_left_key);
 	MV1(fb, "setContentLeft:", CGFloat, (ln ? mkd_double(ln) : 0.0));
 	host_bind_popup_prepare(fb, s->weak_self, MKD_PS_MENU);
 	MV1(comp, "addSubview:", id, fb);
@@ -1380,7 +1380,7 @@ host_close_windows(id self, id windows, BOOL finish_menu)
 	HS *s = host_state(self);
 	unsigned long i, n = mkd_count(windows);
 	for (i = 0; i < n; i++) {
-		id w = mkd_at(windows, i), fb = host_fallback_in(w), v, ta;
+		id w = mkd_at(windows, i), fb = host_global_menu_in(w), v, ta;
 		if (s->unoccluded_windows)
 			MV1(s->unoccluded_windows, "removeObject:", id, w);
 		if (fb) {
@@ -1400,7 +1400,7 @@ host_close_windows(id self, id windows, BOOL finish_menu)
 			id comp = host_composition_in(w);
 			if (comp)
 				mkd_setassoc(comp, &tray_highlight_key, nil);
-			if ((ta = MID(v, "taskApplet"))) {
+			if ((ta = MID(v, "iconTaskManager"))) {
 				MV1(ta, "setPopupOpen:", BOOL(^)(id, double),
 				    nil);
 				MV1(ta, "setPopupPrepare:", void (^)(id), nil);
@@ -1600,27 +1600,27 @@ static id
 host_primary_window_for_display(HS *s, uint32_t display)
 {
 	unsigned long i, n = mkd_count(s->windows);
-	id fallback = nil;
+	id first = nil;
 
 	for (i = 0; i < n && i < s->space_target_count; i++) {
 		id w = mkd_at(s->windows, i), v;
 		if (s->space_targets[i].display != display)
 			continue;
-		if (!fallback)
-			fallback = w;
+		if (!first)
+			first = w;
 		v = host_view_in(nil, NULL, w);
 		if (v && !mkd_panel_preview_is_mirror(v))
 			return w;
 	}
-	return fallback;
+	return first;
 }
 
 static void
-host_bind_task_applet(id self, id view)
+host_bind_icon_task_manager(id self, id view)
 {
 	HS *s = host_state(self);
 	MW *weak_host = s->weak_self;
-	id ta = view ? MID(view, "taskApplet") : nil;
+	id ta = view ? MID(view, "iconTaskManager") : nil;
 
 	if (!ta)
 		return;
@@ -1658,7 +1658,7 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 	id comp = host_composition_in(window);
 	id pcomp = primary_window ? host_composition_in(primary_window) : nil;
 	id ml, psubs, dsubs, items;
-	Class rv_cls = mkd_remote_surface_view_class();
+	Class rv_cls = mkd_tray_item_view_class();
 	double right = view ? MD(view, "trayRight") : 0.0;
 	unsigned long i, j, np, ni, have, need = 0;
 
@@ -1711,7 +1711,7 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 		if (anim_only)
 			MV1(dl, "setFrame:", CGRect, rf);
 		else
-			mkd_remote_view_mirror_to_layer(rv, dl, rf);
+			mkd_tray_item_view_mirror_to_layer(rv, dl, rf);
 		need++;
 	}
 	while (have > need) {
@@ -1805,7 +1805,7 @@ host_ensure_primary_views(id self, const struct mkd_space_active *act,
 				                     primary_win);
 		} else if (pview && mkd_panel_preview_is_mirror(pview)) {
 			mkd_panel_preview_promote_interactive(pview, s->root);
-			host_bind_task_applet(self, pview);
+			host_bind_icon_task_manager(self, pview);
 		}
 		if (s->space_target_count &&
 		    disp == s->space_targets[0].display) {
@@ -1828,7 +1828,7 @@ append_tray_report(id window, id trays, double top, unsigned long *tray_l,
 		  const char *sh;
 		  (*tray_l)++;
 		  *raster_l += (MID(child, "pixels") != nil);
-		  *applet_l += MB(child, "hasAppletLayer") != 0;
+		  *applet_l += MB(child, "hasWidgetLayer") != 0;
 		  appendf(trays, " %s={%g,%g %gx%g}", mkd_cstr(cid),
 		          f.origin.x, top - CGRectGetMaxY(f), f.size.width,
 		          f.size.height);
@@ -1897,7 +1897,7 @@ host_status(id self, SEL cmd)
 		        mkd_window_moves_count(s->moves), s->snapshots);
 		append_tray_report(window, trays, top, &tray_l, &raster_l,
 		                   &applet_l);
-		if ((view = host_fallback_in(window)) &&
+		if ((view = host_global_menu_in(window)) &&
 		    MB(view, "showsOwner"))
 			menu_l = 1;
 		view = host_view_in(self, NULL, window);
@@ -1913,7 +1913,7 @@ host_status(id self, SEL cmd)
 		}
 		appendf(report,
 		        "    trayLayers=%lu rasterLayers=%lu "
-		        "appletLayers=%lu pixelRejects=%lu menuLayers=%lu "
+		        "widgetLayers=%lu pixelRejects=%lu menuLayers=%lu "
 		        "popupEdge=%g%s\n    ",
 		        tray_l, raster_l, applet_l, s->tray_pixel_rejects,
 		        menu_l, top - mkd_panel_popup_edge(window),
@@ -1928,13 +1928,13 @@ host_status(id self, SEL cmd)
 		        win_frame.origin.x +
 		                (view ? MD(view, "trayRight") : 0.0));
 		{
-			id ta = view ? MID(view, "taskApplet") : nil;
+			id ta = view ? MID(view, "iconTaskManager") : nil;
 			if (!ta && view && mkd_panel_preview_is_mirror(view)) {
 				id pw = host_primary_window_for_display(
 					s, t.display);
 				id pv = pw ? host_view_in(self, NULL, pw) :
 				             nil;
-				ta = pv ? MID(pv, "taskApplet") : nil;
+				ta = pv ? MID(pv, "iconTaskManager") : nil;
 			}
 			id btns = ta ? MID(ta, "taskButtons") : nil;
 			unsigned long k, nbtn = mkd_count(btns);
@@ -2099,8 +2099,8 @@ host_make_panel_window(id self, SPT target, BOOL mirror)
 	  });
 	});
 	MV1(view, "setAutoresizingMask:", unsigned long, AUTORESIZE_NONE);
-	host_bind_task_applet(self, view);
-	mkd_setassoc(window, &fallback_left_key,
+	host_bind_icon_task_manager(self, view);
+	mkd_setassoc(window, &global_menu_left_key,
 	              mkd_number(surface.geometry.content.left -
 	                          surface.geometry.frame.x));
 	MV1(comp, "addSubview:", id, view);
@@ -2435,7 +2435,7 @@ host_reposition_remote_tray(id self, id window)
 	HS *s = host_state(self);
 	id view = host_view_in(self, NULL, window),
 	   comp = host_composition_in(window), items, subs;
-	Class rv_cls = mkd_remote_surface_view_class();
+	Class rv_cls = mkd_tray_item_view_class();
 	double right;
 	unsigned long i, j, n, ns;
 	id keys_stack[64], vals_stack[64];
@@ -2694,13 +2694,13 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 				remote_time += CACurrentMediaTime() - t0;
 			} else {
 				if (!anim_only) {
-					if ((ta = MID(view, "taskApplet"))) {
+					if ((ta = MID(view, "iconTaskManager"))) {
 						MV1(ta, "setActivePID:", id,
 						    mkd_integer(owner));
 						MV1(ta, "setTopEdge:", BOOL,
 						    (!s->config.bottom));
 					}
-					fb = host_fallback_in(window);
+					fb = host_global_menu_in(window);
 					MV1(view, "setMenuEnd:", CGFloat,
 					    (mkd_host_menu_end_get(
 						     &s->host_state, owner,
@@ -2730,7 +2730,7 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 				remote_time += CACurrentMediaTime() - t0;
 			}
 			if ((!anim_only || comp_changed) &&
-			    (fb = host_fallback_in(window))) {
+			    (fb = host_global_menu_in(window))) {
 				ff = cbounds;
 				ff.origin.x = MD(view, "menuStart") -
 				              MD(fb, "contentLeft");
@@ -3365,8 +3365,8 @@ host_owns_popup_view(int kind, id view, void *ctx)
 	unsigned long i, n = mkd_count(s->windows);
 	if (!view || (kind == MKD_PS_TRAY_LOCAL &&
 	              (!MSG1(BOOL, view, "isKindOfClass:", id,
-	                     (id)mkd_remote_surface_view_class()) ||
-	               !mkd_remote_view_is_local_keyboard(view))))
+	                     (id)mkd_tray_item_view_class()) ||
+	               !mkd_tray_item_is_local_keyboard(view))))
 		return 0;
 	for (i = 0; i < n; i++) {
 		id w = mkd_at(s->windows, i), p, list = nil;
@@ -3374,7 +3374,7 @@ host_owns_popup_view(int kind, id view, void *ctx)
 			continue;
 		if (kind == MKD_PS_APP) {
 			p = host_view_in(nil, NULL, w);
-			p = p ? MID(p, "taskApplet") : nil;
+			p = p ? MID(p, "iconTaskManager") : nil;
 			list = p ? MID(p, "taskButtons") : nil;
 		} else if (kind == MKD_PS_TRAY_LOCAL) {
 			p = host_composition_in(w);
@@ -3582,7 +3582,7 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 	if (!selected)
 		selected = first_obj(list);
 	comp = host_composition_in(window);
-	titles = host_fallback_in(window);
+	titles = host_global_menu_in(window);
 	view = host_view_in(self, NULL, window);
 	if (!view || !MB(view, "contentFits") || !selected) {
 		if (titles) {
@@ -3598,7 +3598,7 @@ host_layout_remote_menu(id self, id window, pid_t pid)
 		return;
 	}
 	if (!titles)
-		titles = host_ensure_fallback_in(self, window);
+		titles = host_ensure_global_menu_in(self, window);
 	else if (!MID(titles, "superview"))
 		MV1(comp, "addSubview:", id, titles);
 	port = mkd_get(selected, "port");
@@ -3648,7 +3648,7 @@ host_layout_remote_tray(id self, id window)
 			MC("NSArray", "array");
 	CGRect vb = view ? mkd_bounds(view) : CGRectZero;
 	MW *w = s->weak_self;
-	Class rv_cls = mkd_remote_surface_view_class();
+	Class rv_cls = mkd_tray_item_view_class();
 	unsigned long i, n;
 	if (!view || !comp ||
 	    !mkd_panel_tray_changed(comp, items,
@@ -3845,7 +3845,7 @@ host_post_source_layouts(id self)
 				    nil,
 				    MSG1(id, CLS("NSValue"), "valueWithSize:",
 				         CGSize, dict_rect(item, 0.0).size),
-				    0, mkd_panel_tray_applet(item) != nil))
+				    0, mkd_panel_tray_widget(item) != nil))
 				return;
 		}
 	}
@@ -4555,7 +4555,7 @@ host_read_tray_pixels(id self)
 			  if (mkd_flag(mkd_get(item, "raster")) &&
 			      mkd_u64v(mkd_get(item, "window")) == identity) {
 				  known = YES;
-				  drawn = mkd_panel_tray_applet(item) != nil;
+				  drawn = mkd_panel_tray_widget(item) != nil;
 				  break;
 			  }
 		  }
@@ -5221,7 +5221,7 @@ host_cancel_menus(HS *s)
 	unsigned long i, n = mkd_count(s->windows);
 	id fb;
 	for (i = 0; i < n; i++)
-		if ((fb = host_fallback_in(mkd_at(s->windows, i))))
+		if ((fb = host_global_menu_in(mkd_at(s->windows, i))))
 			MV(fb, "cancelMenu");
 }
 static void

@@ -36,13 +36,13 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 
 ## Rendering and caches
 
-- **`src/panel/task-applet.c` (task badges)**: Each button owns one
+- **`src/panel/icon-task-manager.c` (Icon-Only Task Manager badges)**: Each button owns one
   badge layout, text line and three immutable rounded paths.
   Failed preparation preserves the current layout; absent labels or icon boxes
   below 16 pt clear the layout.
   Mutable labels are copied before caching and reused when label and locale match.
 
-- **`src/panel/clock.c` (clock)**: Locale, timezone and wake
+- **`src/panel/clock.c` (Digital Clock)**: Locale, timezone and wake
   events clear formatters before rebuilding once for both labels.
   Destroy releases text, formatters, font and foreground references.
 
@@ -66,7 +66,7 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
   Host entries verify process birth and pixel return capabilities; bound owners
   reject legacy control after disconnect.
 
-- **`src/menubar/status-transport.c`, `src/panel/remote-view.c` (full control queue)**: Keep
+- **`src/menubar/status-transport.c`, `src/panel/tray-item-view.c` (full control queue)**: Keep
   uncommitted placement and coalesce one geometry retry against the current
   endpoint without replaying input.
   Deferred frame-rejection commands invalidate all owner frames on recovery.
@@ -125,14 +125,14 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 - **`src/menubar/panel-background.c` (mask compaction)**: Unsupported formats or nonuniform
   centers keep the full original image; held masks stay immutable.
 
-- **`src/panel/task-applet.c`, `src/panel/presentation-cache.h` (task artwork)**: Failed renders
+- **`src/panel/icon-task-manager.c`, `src/panel/presentation-cache.h` (Icon-Only Task Manager artwork)**: Failed renders
   stay uncached; frame-wrapper updates commit images and key atomically.
 
-- **`src/panel/remote-view.c`, `src/panel/source-layout-state.h` (placement)**: Commit only after
+- **`src/panel/tray-item-view.c`, `src/panel/source-layout-state.h` (placement)**: Commit only after
   delivery if the generation survives; prune withdrawn ports and retry
   uncommitted placement on later events.
 
-- **`src/panel/remote-view.c` (reveal and children)**: Invalid reveal input keeps
+- **`src/panel/tray-item-view.c` (reveal and children)**: Invalid reveal input keeps
   the window; equal frame and visibility skip anchor publication.
 
 ## Verification

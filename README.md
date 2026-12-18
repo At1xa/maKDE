@@ -25,7 +25,7 @@ Finder, window buttons and icons. Native menu bar and Dock stop producing frames
 
 ## Features
 
-- **Plasma panel:** Global Menu (with macOS Help search popup), System Tray, task manager and clock, with floating or docked poses on the top or bottom screen edge.
+- **Plasma panel:** Global Menu (with macOS Help search popup), System Tray, Icon-Only Task Manager and Digital Clock widgets, with floating or docked poses on the top or bottom screen edge.
 - **KDE window buttons:** replaces traffic light buttons with KDE buttons.
 - **Dolphin-style Finder:** live picture previews on folder icons and KDE
   Finder defaults.
@@ -148,8 +148,8 @@ boundaries, and standalone tool breakdown, or run `mkd -h` / `man mkd`.
 
 Source layout:
 
-- `src/panel/` — Plasma panel runtime, SVG rendering, task manager, tray and clock
-- `src/menubar/` — native menu bar retirement and global menu bridge
+- `src/panel/` — Plasma panel runtime, SVG rendering and the Global Menu, Icon-Only Task Manager, System Tray and Digital Clock widgets
+- `src/menubar/` — native menu bar retirement and Global Menu controller
 - `src/dock/` — Dock retirement hooks and lifecycle control
 - `src/finder/` — Dolphin-style folder previews and Finder defaults
 - `src/buttons/` — KDE window button provider and decoration rendering

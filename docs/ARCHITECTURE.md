@@ -45,7 +45,7 @@ Modules are decoupled so `mkd` supports three distinct operating scopes without 
 | Module | Primary Sources | Artifact(s) | Responsibility |
 | --- | --- | --- | --- |
 | Panel Host & Session | [`src/panel/panel-host.c`](../src/panel/panel-host.c), [`src/panel/host-state.c`](../src/panel/host-state.c), [`src/panel/items-cli.c`](../src/panel/items-cli.c), [`src/panel/session.c`](../src/panel/session.c) | `panel-items`, `panel-session` | Hosts one Plasma panel window per desktop Space and fullscreen WallSpace, coordinating top and bottom placement, floating and docked geometry, reveal, and reload. |
-| Global Menu, Tray & Tasks | [`src/panel/task-applet.c`](../src/panel/task-applet.c), [`src/panel/dock-items.c`](../src/panel/dock-items.c), [`src/panel/dock-menu-icons.c`](../src/panel/dock-menu-icons.c), [`src/panel/dock-recent.c`](../src/panel/dock-recent.c), [`src/panel/tray-grid.c`](../src/panel/tray-grid.c), [`src/panel/tray-applets.c`](../src/panel/tray-applets.c), [`src/panel/tray-art.c`](../src/panel/tray-art.c), [`src/panel/preview.c`](../src/panel/preview.c), [`src/panel/remote-view.c`](../src/panel/remote-view.c), [`src/panel/ax-menu-view.c`](../src/panel/ax-menu-view.c) | `panel-items` | Renders Task Manager buttons, hover previews, KDE tray cells, Global Menu titles with Help search, and routes user actions back to owners. |
+| Global Menu, System Tray & Icon-Only Task Manager | [`src/panel/icon-task-manager.c`](../src/panel/icon-task-manager.c), [`src/panel/dock-items.c`](../src/panel/dock-items.c), [`src/panel/dock-menu-icons.c`](../src/panel/dock-menu-icons.c), [`src/panel/dock-recent.c`](../src/panel/dock-recent.c), [`src/panel/tray-grid.c`](../src/panel/tray-grid.c), [`src/panel/tray-applets.c`](../src/panel/tray-applets.c), [`src/panel/tray-art.c`](../src/panel/tray-art.c), [`src/panel/preview.c`](../src/panel/preview.c), [`src/panel/tray-item-view.c`](../src/panel/tray-item-view.c), [`src/panel/tray-highlight.c`](../src/panel/tray-highlight.c), [`src/panel/global-menu-widget.c`](../src/panel/global-menu-widget.c), [`src/panel/panel-popup.c`](../src/panel/panel-popup.c) | `panel-items` | Renders the Icon-Only Task Manager, hover previews, System Tray cells with the `CurrentItemHighLight` and click animation, and Global Menu titles with Help search, and routes user actions back to owners. |
 | Dock Compat Daemon | [`src/dock/compat-daemon.c`](../src/dock/compat-daemon.c), [`src/dock/protocol.c`](../src/dock/protocol.c), [`src/dock/app-menu.c`](../src/dock/app-menu.c) | `mkd-dockd` | Holds the handed-off `com.apple.dock.server` MIG receive right while the panel runs, serving registration and badge labels directly and forwarding other requests to Dock. |
 
 ### 3. IPC & Fail-Closed Contract Layer
@@ -60,7 +60,7 @@ Modules are decoupled so `mkd` supports three distinct operating scopes without 
 
 | Target Process | Primary Sources | Artifact(s) | Responsibility |
 | --- | --- | --- | --- |
-| `WindowServer` | [`src/menubar/server-sky.c`](../src/menubar/server-sky.c), [`src/menubar/kawase.c`](../src/menubar/kawase.c), [`src/menubar/server-channel.c`](../src/menubar/server-channel.c), [`src/menubar/surface.c`](../src/menubar/surface.c), [`src/menubar/native-overview.c`](../src/menubar/native-overview.c) | `menubar.dylib` | Retires native menu-bar output production, places fullscreen companions, renders dual-Kawase panel blur, serves the vnode request channel, and enforces drag exclusion. |
+| `WindowServer` | [`src/menubar/server-sky.c`](../src/menubar/server-sky.c), [`src/menubar/kawase.c`](../src/menubar/kawase.c), [`src/menubar/server-popup.c`](../src/menubar/server-popup.c), [`src/menubar/server-channel.c`](../src/menubar/server-channel.c), [`src/menubar/surface.c`](../src/menubar/surface.c), [`src/menubar/native-overview.c`](../src/menubar/native-overview.c) | `menubar.dylib` | Retires native menu-bar output production, places fullscreen companions, renders dual-Kawase panel blur, anchors and holds Global Menu popups, serves the vnode request channel, and enforces drag exclusion. |
 | `WindowManager` | [`src/overview/overview-wallpaper.c`](../src/overview/overview-wallpaper.c), [`src/overview/tiling-reserve.c`](../src/overview/tiling-reserve.c), [`src/dock/menubar-fade.c`](../src/dock/menubar-fade.c) | `overview-wallpaper.dylib` | Mirrors Mission Control fade alpha onto panel windows and reserves panel work area for window tiling, drag hotzones, and preview outlines. |
 | `Dock` | [`src/dock/server-handoff.c`](../src/dock/server-handoff.c), [`src/dock/retire.c`](../src/dock/retire.c), [`src/dock/minimize-target.c`](../src/dock/minimize-target.c), [`src/dock/tile.c`](../src/dock/tile.c), [`src/dock/services.c`](../src/dock/services.c) | `dock-background.dylib`, `dock-tile.dylib`, `dock-services.dylib` | Hands off `com.apple.dock.server`, gates strip animation and tile allocation, and completes minimizes without the native strip while preserving Spaces, Mission Control, Launchpad, and wallpaper. |
 | `Finder` | [`src/finder/preview.c`](../src/finder/preview.c), [`src/finder/preview.h`](../src/finder/preview.h) | `finder-preview.dylib` | Supplies KDE folder picture previews and watches theme asset generations for live updates. |
@@ -86,7 +86,7 @@ Standalone utilities and asset exporters built by [`Makefile`](Makefile) that ca
 | Binary | Primary Source(s) | Purpose |
 | --- | --- | --- |
 | `panel-export` | [`src/dock/export.c`](../src/dock/export.c), [`src/kde-svg.c`](../src/kde-svg.c) | Renders Plasma panel 9-slice SVG pieces and `pieces.tsv` metrics. |
-| `tasks-export` | [`src/panel/tasks-export.c`](../src/panel/tasks-export.c), [`src/kde-svg.c`](../src/kde-svg.c) | Renders Task Manager button states and `pieces.tsv` metrics. |
+| `tasks-export` | [`src/panel/tasks-export.c`](../src/panel/tasks-export.c), [`src/kde-svg.c`](../src/kde-svg.c) | Renders Icon-Only Task Manager button states, System Tray `widgets/tabbar` active frames (`--tabbar`) and `pieces.tsv` metrics. |
 | `buttons-export` | [`src/buttons/export.c`](../src/buttons/export.c) | Exports KDE window-button assets from Breeze/Oxygen geometry. |
 | `aurorae-export` | [`src/buttons/aurorae-export.c`](../src/buttons/aurorae-export.c), [`src/kde-svg.c`](../src/kde-svg.c) | Exports Aurorae SVG window-decoration button themes. |
 | `icon-export` | [`src/icon-export.c`](../src/icon-export.c), [`src/kde-svg.c`](../src/kde-svg.c) | Renders themed application and folder icons from [`config/icons.tsv`](../config/icons.tsv). |
@@ -106,11 +106,12 @@ Standalone utilities and asset exporters built by [`Makefile`](Makefile) that ca
 flowchart LR
     owner["Status / Menu Owner"] -->|"titles, IOSurface pixels"| transport["Mach Transport"]
     transport -->|"ordered Mach msgs"| panel["panel Host"]
-    panel -->|"click / AX remote-open"| owner
+    panel -->|"click / remote-open"| owner
 ```
 
 - Owners publish menu titles ([`src/menubar/bar.c`](../src/menubar/bar.c)) and immutable IOSurface status frames ([`src/menubar/status-render.c`](../src/menubar/status-render.c), [`src/menubar/status-pixels.h`](../src/menubar/status-pixels.h)) over an authenticated Mach channel ([`src/menubar/status-transport.c`](../src/menubar/status-transport.c)).
-- The `panel` host renders Global Menu titles and the KDE tray grid ([`src/panel/tray-grid.c`](../src/panel/tray-grid.c)), pushes settled slot frames back without blocking, and routes clicks or accessibility actions to the owner's control port (`remote-open`) so native `NSMenu` and Control Center popups anchor to the visible panel cell.
+- The `panel` host renders Global Menu titles and the System Tray grid ([`src/panel/tray-grid.c`](../src/panel/tray-grid.c)), pushes settled slot frames back without blocking, and routes clicks to the owner's control port (`remote-open`) so native `NSMenu` and Control Center popups anchor to the visible panel cell.
+- The Global Menu reads per-app titles from `MenuBarAgent` ([`src/menubar/status-menus.c`](../src/menubar/status-menus.c)) with zero per-app injection and no fallback, bridge or proxy path. WindowServer ([`src/menubar/server-popup.c`](../src/menubar/server-popup.c)) anchors and holds its popups; see [Menu Ownership](Overviews/Menu-Ownership.md).
 
 ### Dock Service Handoff
 
@@ -122,7 +123,7 @@ flowchart LR
 ```
 
 - While Dock strip retirement is active, [`src/dock/server-handoff.c`](../src/dock/server-handoff.c) transfers the `com.apple.dock.server` MIG receive right to `mkd-dockd` ([`src/dock/compat-daemon.c`](../src/dock/compat-daemon.c)).
-- `mkd-dockd` serves badge labels and app registrations for the Plasma task manager while forwarding Spaces, Mission Control, Launchpad, and wallpaper requests back to native `Dock`, returning the receive right cleanly on exit.
+- `mkd-dockd` serves badge labels and app registrations for the Icon-Only Task Manager while forwarding Spaces, Mission Control, Launchpad, and wallpaper requests back to native `Dock`, returning the receive right cleanly on exit.
 
 ### Theme Switch & Asset Pipeline
 

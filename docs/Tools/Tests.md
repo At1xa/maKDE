@@ -123,10 +123,8 @@ that policy across the repository.
   touching the running installed panel.
 
 - **make test-panel-integrated**: Checks that every installed panel output has
-  its reported frame, visibility and task, menu and tray allocation.
-
-- **make test-panel-fallback**: Runs installed-host checks while requiring the
-  current app to use AX fallback without unloading runtimes.
+  its reported frame, visibility and Icon-Only Task Manager, Global Menu and
+  System Tray allocation.
 
 - **make test-panel-host**: Combines installed composition checks with the
   Mission Control fade test, returning Mission Control to its initial state.

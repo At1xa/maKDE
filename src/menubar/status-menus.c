@@ -1,5 +1,5 @@
-/* MenuBarAgent Global Menu bridge over native MBMenuBarItemXPCServer/Client.
- */
+/* MenuBarAgent Global Menu controller over native
+ * MBMenuBarItemXPCServer/Client. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
@@ -60,7 +60,7 @@ enum {
 	HK_CNT
 };
 
-typedef id (*swift_str_bridge_fn)(uint64_t, uint64_t);
+typedef id (*swift_nsstring_fn)(uint64_t, uint64_t);
 
 static int active;
 static Class cc_cls;
@@ -584,7 +584,7 @@ dict_value_stride(const void *storage)
 
 static void
 snapshot_app_items(struct mb_app *a, const void *arr_storage,
-                   swift_str_bridge_fn bridge)
+                   swift_nsstring_fn to_nsstring)
 {
 	int64_t count = 0;
 	const char *base;
@@ -592,7 +592,7 @@ snapshot_app_items(struct mb_app *a, const void *arr_storage,
 	size_t cnt = 0;
 	int64_t i;
 
-	if (!a || !ALGN(arr_storage) || !bridge ||
+	if (!a || !ALGN(arr_storage) || !to_nsstring ||
 	    malloc_size(arr_storage) < 0x20)
 		return;
 	memcpy(&count, (const char *)arr_storage + 0x10, sizeof(count));
@@ -620,8 +620,8 @@ snapshot_app_items(struct mb_app *a, const void *arr_storage,
 		memcpy(&id1, it + 0x08, 8);
 		memcpy(&c0, it + 0x10, 8);
 		memcpy(&c1, it + 0x18, 8);
-		iid = bridge(id0, id1);
-		title = bridge(c0, c1);
+		iid = to_nsstring(id0, id1);
+		title = to_nsstring(c0, c1);
 		if (!iid || !title || !mkd_length(title) ||
 		    is_apple_title(title)) {
 			mkd_rel(iid);
@@ -650,7 +650,7 @@ snapshot_existing(void)
 	void *wc, *srv = NULL, *sqs, *cdict, *ctl, *adict;
 	struct swift_dict sd;
 	size_t b, stride;
-	swift_str_bridge_fn bridge;
+	swift_nsstring_fn to_nsstring;
 
 	if (!del || !wc_cls || !srv_cls || !ctl_cls || !cc_cls) {
 		snprintf(diag_buf, sizeof(diag_buf),
@@ -732,15 +732,16 @@ snapshot_existing(void)
 	}
 	/* 2. Snapshot already-pushed items from
 	 * AppMenuItemController.appStates. */
-	bridge = (swift_str_bridge_fn)dlsym(
+	to_nsstring = (swift_nsstring_fn)dlsym(
 		RTLD_DEFAULT,
 		"$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF");
 	ctl = *(void **)((char *)wc + o_ctl);
-	if (!bridge || !ALGN(ctl) || malloc_size(ctl) < (size_t)o_app_st + 8) {
+	if (!to_nsstring || !ALGN(ctl) ||
+	    malloc_size(ctl) < (size_t)o_app_st + 8) {
 		snprintf(diag_buf, sizeof(diag_buf),
-		         "no-ctl(br=%d,ctl=%p,sz=%zu,srv=%d,cc=%zu)", !!bridge,
-		         ctl, ctl ? malloc_size(ctl) : (size_t)0, !!srv,
-		         napps);
+		         "no-ctl(ns=%d,ctl=%p,sz=%zu,srv=%d,cc=%zu)",
+		         !!to_nsstring, ctl,
+		         ctl ? malloc_size(ctl) : (size_t)0, !!srv, napps);
 		return;
 	}
 	adict = *(void **)((char *)ctl + o_app_st);
@@ -767,7 +768,7 @@ snapshot_existing(void)
 			continue;
 		memcpy(&items_storage, (const char *)sd.vals + b * stride,
 		       sizeof(items_storage));
-		snapshot_app_items(a, items_storage, bridge);
+		snapshot_app_items(a, items_storage, to_nsstring);
 	}
 	snprintf(diag_buf, sizeof(diag_buf), "ok(srv=%d,cc=%zu,ad=%lld)",
 	         !!srv, napps, (long long)sd.count);
@@ -876,7 +877,7 @@ mkd_status_menus_open(const char *arg)
 	id target, item;
 
 	if (!active || !arg)
-		return "ERROR: menu bridge inactive.\n";
+		return "ERROR: Global Menu inactive.\n";
 	if (sscanf(arg, "%d %ld %lf %lf %lf %lf %u %d %llu", &pid, &index,
 	           &slot.origin.x, &slot.origin.y, &slot.size.width,
 	           &slot.size.height, &context, &source, &serial) != 9 ||

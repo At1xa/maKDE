@@ -17,11 +17,13 @@ Bottom and top anchored popup menu presentation.
 The module prepares and presents `NSMenu` popups anchored to a top or bottom panel edge.
 All calls run on the main thread.
 
-Application icons, global titles and tray items share the panel edge, spacing
-and display bounds through `mkd_popup_slot()`.
+The Icon-Only Task Manager, Global Menu and System Tray share the panel edge,
+spacing and display bounds through `mkd_popup_slot()`.
 `mkd_popup_place()` aligns visible content after subtracting shadow margins.
-WindowServer converts its downward coordinates before applying the same
-calculation when AppKit orders, moves or resizes a global menu.
+For the Global Menu, WindowServer (`src/menubar/server-popup.c`) applies the
+same geometry in its downward coordinates through `mkd_ws_popup_place()`.
+The server subtracts the window-local `event_shape` margins when AppKit orders,
+moves or resizes the popup; see [Menu Ownership](../Overviews/Menu-Ownership.md).
 A late move of the old window leaves the replacement free to claim the new slot.
 
 `mkd_popup_menu_top_padding()` measures the top padding of *menu*.
@@ -44,6 +46,8 @@ The call returns zero while a popup is open or another wrapper chains through th
 - `src/menubar/popup-anchor.h`: Popup preparation, location, presentation and anchor-hook teardown interface.
 
 - `src/menubar/popup.c`: Delegate preparation, location math and `NSPopupMenuWindow` anchoring hooks.
+
+- `src/menubar/popup-place.h`, `src/menubar/server-popup-place.h`: Shared placement geometry, `mkd_popup_place()` and `mkd_ws_popup_place()`.
 
 - `tests/popup-place.c` compares placement across both panel edges, offset displays and changing menu heights.
 

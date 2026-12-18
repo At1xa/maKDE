@@ -77,9 +77,9 @@ Space, WallSpace and content tile are separate identities.
 Rebinding the same output refreshes its parent and fullscreen metadata.
 A display change with the same Space ID preserves that assignment.
 
-The integrated host owns one composed panel per target. Menu owners publish
-their titles, which the host draws; tray items' own windows sit at the visible
-slots and receive native input. The host pushes source frames to match the slots.
+The integrated host owns one composed panel per target. `MenuBarAgent`
+publishes the Global Menu titles, which the host draws; System Tray items' own
+windows sit at the visible slots and receive native input. The host pushes source frames to match the slots.
 
 Persistent target keys retain panel identities across topology changes.
 The host and compositor share the C target representation. Ordered display
@@ -139,11 +139,11 @@ on the session (`+0x19c`, Space 0) or managed menu Space (`+0x98`).
 Menubar output and registered system-status windows.
 
 The replacement's Dock runtime intercepts the Dock's set and clear import slots.
-The hooks add the same alpha to exact panel and hosted tray window and Space pairs
+The hooks add the same alpha to exact panel and hosted System Tray window and Space pairs
 in the same transaction.
 
 The fade channel file (`panel-fade.txt`) publishes those pairs;
-`src/panel/remote-view.c` validates hosted source IDs against their publishing PIDs.
+`src/panel/tray-item-view.c` validates hosted source IDs against their publishing PIDs.
 Unchanged declarations reuse the accepted set.
 The animation hooks run synchronously inside the open native transaction,
 skipping IPC, window discovery and event-loop pumping.
@@ -152,7 +152,7 @@ The event source is the Dock's own Mission Control animation, a client-side
 transaction that does not read WindowServer's menu-bar outputs. With `outputs-retire` applied, no menu Space has native output.
 Opening and closing Mission Control still produces the set and clear calls.
 
-Mission Control fades the whole replacement panel and tray windows with
+Mission Control fades the whole replacement panel and System Tray windows with
 the native animation. The backdrop retains its filters and WindowServer-aware
 capture lifecycle throughout the fade. Native clear restores alpha 1.
 

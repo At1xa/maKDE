@@ -1,6 +1,6 @@
 Remaining status-item retirement stages and verification gates.
 
-**mkd** hosts system tray icons in the Plasma panel while retiring Apple's
+**mkd** hosts status items in the Plasma panel's System Tray while retiring Apple's
 native status windows one owner class at a time.
 Retire native production and lifecycle while keeping WindowServer and system
 services running.

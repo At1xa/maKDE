@@ -1,12 +1,13 @@
-Tray rendering and interaction.
+System Tray rendering and interaction.
 
-The panel system tray draws macOS status items and Control Center icons in a
-KDE grid next to the clock, keeping clicks and popups working.
+The System Tray widget draws macOS status items and Control Center icons in a
+KDE grid beside the Digital Clock.
+Their clicks and popups keep working.
 Run **mkd -v -p -s** to inspect retired status windows and
 **make test-suite** (including `tests/tray-grid.c` and
 `tests/tray-applets.c`) to check tray layout.
 
-## Component ownership
+## Widget ownership
 
 `src/menubar/status.c` installs owned status views and retired native status
 items for owners admitted on macOS 27.2.1 build 26B131.
@@ -137,9 +138,9 @@ its place on screen. A new module first settles its layout and restores
 its opacity. The tray draws and flushes the replacement before releasing
 the previous window and reporting the new popup to the panel.
 
-Tray menus use the same [Popup Hold](../Library/Popup-Hold.md) as application
-icons. For a replayed press, the tray keeps the closing windows until the
-replacement appears or the panel requests dismissal. A one-shot 150 ms
+System Tray menus use the same [Popup Hold](../Library/Popup-Hold.md) as the
+Icon-Only Task Manager. For a replayed press, the tray keeps the closing windows until the
+replacement appears or the panel requests dismissal. A one-shot `MKD_POPUP_HOLD_MS` (200 ms)
 timeout releases deferred dismissals if the target opens no popup.
 
 KDE's `PopupPlasmaWindow::updatePosition` (libplasma and Plasma 6.4.6) offsets
@@ -154,7 +155,9 @@ Modules placed before SwiftUI layout are placed again on the next main-queue tur
 `src/menubar/status-cc.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin when content moves or resizes.
 Unsettled layouts retry on the main queue for up to four turns with a 50 ms
 fallback to restore opacity.
-**panel-items status** lists tray layers' screen rects with top-left origins.
+**panel-items status** lists tray layers' screen rects with top-left origins;
+its `widgetLayers=` field counts System Tray items with a widget layer
+(`hasWidgetLayer`).
 
 ### Hosted input
 
@@ -173,7 +176,28 @@ artwork is never drawn.
 Layouts for another Space preserve published sources.
 
 Both mouse-down and mouse-up reach the admitted native routine; accessibility
-uses the same activation bridge.
+uses the same activation path.
+
+## Active item highlight
+
+`src/panel/tray-highlight.c` draws Plasma's `CurrentItemHighLight` behind the
+System Tray item whose popup is open.
+`src/panel/tasks-export.c` with **--tabbar** exports the `widgets/tabbar.svg`
+active-tab frames; `src/theme-switch.c` runs that export into the theme cache
+(`CACHE_TAG` `v6.8.4-17`).
+The highlight uses `north-active-tab` on a `top` panel, `south-active-tab` on a
+`bottom` panel and `active-tab` when the theme lacks the edge frame.
+The highlight layer sits at `zPosition` -1 under the item layers.
+The highlight fades in over 100 ms (OutCubic), slides between items over 200 ms
+(InOutCubic) and fades out over 100 ms (InCubic).
+
+## Click animation
+
+`MKDTrayItemView` (`src/panel/tray-item-view.c`) follows Plasma's
+`AbstractItem` press feedback.
+A press shrinks the item about its centre to 0.9 over 50 ms (OutQuart).
+A release grows the item back to 1.0 over 150 ms (OutCubic); a release before the
+shrink finishes waits for the shrink first.
 
 ## Verification
 
@@ -181,8 +205,8 @@ uses the same activation bridge.
 pixels and supplies raster input offsets.
 Flipped layer-backed views are normalized before publication.
 
-- **make test-tray-applets**: Checks tray applet icons, highlight gamma,
-  keyboard, sound and now-playing applets, placement rects and `arrow-down` and `arrow-up` expander orientation in-process.
+- **make test-tray-applets**: Checks System Tray widget icons, highlight gamma,
+  keyboard, sound and now-playing widgets, placement rects and `arrow-down` and `arrow-up` expander orientation in-process.
 - **make test-status-drawing** (under `test-live`): Checks windowless tray
   rendering, input and bottom-panel popup placement (`--bottom-popups-live`).
 - **make test-status-tracking** (under `test-suite`): Checks tracked release

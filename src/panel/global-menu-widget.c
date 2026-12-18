@@ -21,8 +21,8 @@
 #include "../menubar/remote.h"
 #include "../objc-hook.h"
 #include "../objc.h"
-#include "ax-menu-view.h"
 #include "composition-cache.h"
+#include "global-menu-widget.h"
 #include "view-util.h"
 
 #define AX_TITLE_CACHE_SIZE 32
@@ -247,7 +247,7 @@ ax_title_entry_release(struct ax_title_entry *e)
 }
 
 void
-mkd_ax_menu_view_trim_caches(void)
+mkd_global_menu_widget_trim_caches(void)
 {
 	size_t i;
 
@@ -705,7 +705,7 @@ ax_menu_hover_stop(id view)
 }
 
 void
-mkd_ax_menu_anchor_disarm(pid_t pid)
+mkd_global_menu_anchor_disarm(pid_t pid)
 {
 	id view = hover_owner;
 
@@ -776,7 +776,7 @@ ax_menu_open_item(id view, long index, int source)
 }
 
 void
-mkd_ax_menu_navigate(pid_t pid, uint64_t serial, long direction)
+mkd_global_menu_navigate(pid_t pid, uint64_t serial, long direction)
 {
 	struct ax_menu *s;
 	long count, next;
@@ -896,7 +896,7 @@ ax_menu_view_mouse_down(id self, SEL cmd, id event)
 			continue;
 		if (hover_owner == self && it->index == s->open) {
 			s->closed_ev_ts = ev_ts;
-			mkd_ax_menu_anchor_disarm(s->owner);
+			mkd_global_menu_anchor_disarm(s->owner);
 			mkd_remote_command(s->port, "remote-close", STR(""));
 		} else if (s->closed != it->index || ev_ts <= 0.0 ||
 		           s->closed_ev_ts <= 0.0 ||
@@ -930,7 +930,7 @@ ax_menu_view_set_owner(id self, SEL cmd, pid_t owner)
 }
 
 Class
-mkd_ax_menu_view_class(void)
+mkd_global_menu_widget_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)ax_menu_view_init, NULL },
@@ -973,9 +973,10 @@ mkd_ax_menu_view_class(void)
 	};
 
 	if (!ax_menu_view_type.type)
-		ax_menu_view_type.type = mkd_define_class(
-			"NSView", "MKDAXMenuView", sizeof(struct ax_menu),
-			methods, sizeof(methods) / sizeof(*methods),
-			&ax_menu_view_type.offset);
+		ax_menu_view_type.type =
+			mkd_define_class("NSView", "MKDGlobalMenuWidget",
+			                 sizeof(struct ax_menu), methods,
+			                 sizeof(methods) / sizeof(*methods),
+			                 &ax_menu_view_type.offset);
 	return ax_menu_view_type.type;
 }

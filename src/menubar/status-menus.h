@@ -1,4 +1,4 @@
-/* MenuBarAgent Global Menu XPC bridge (zero per-app injection). */
+/* MenuBarAgent Global Menu XPC controller (zero per-app injection). */
 void mkd_status_menus_start(void);
 void mkd_status_menus_stop(void);
 void mkd_status_menus_republish(void);

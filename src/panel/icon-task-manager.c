@@ -27,7 +27,7 @@
 #include "../text-line.h"
 #include "dock-items.h"
 #include "icon-highlight.h"
-#include "task-applet.h"
+#include "icon-task-manager.h"
 #include "view-util.h"
 
 /* Event modifier flags: Control opens the menu, Command alone asks
@@ -937,7 +937,7 @@ icon_cache_remove(size_t i)
 }
 
 void
-mkd_task_applet_trim_caches(void)
+mkd_icon_task_manager_trim_caches(void)
 {
 	while (icon_cache_count > 0)
 		icon_cache_remove(icon_cache_count - 1);
@@ -1181,7 +1181,7 @@ is_task_button(id button)
 }
 
 id
-mkd_task_button_popup(id btn, struct mkd_popup_anchor *anchor_out)
+mkd_icon_task_button_popup(id btn, struct mkd_popup_anchor *anchor_out)
 {
 	struct task_button *b;
 	id owner, win, screen = nil, number, model, menu = nil;
@@ -1256,7 +1256,7 @@ button_show_menu(id self, id event, const char *tag)
 		  return;
 	  }
 	  memset(&anchor, 0, sizeof(anchor));
-	  if (!(menu = mkd_task_button_popup(self, &anchor)))
+	  if (!(menu = mkd_icon_task_button_popup(self, &anchor)))
 		  return;
 	  ok = mkd_popup_menu_present_anchored(menu, &anchor) != 0;
 	});
@@ -1463,7 +1463,7 @@ button_set_string_if_changed(id button, const char *getter, const char *setter,
 }
 
 Class
-mkd_task_button_class(void)
+mkd_icon_task_button_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)button_init_with_frame, NULL },
@@ -1495,10 +1495,10 @@ mkd_task_button_class(void)
 
 	if (!task_button_type)
 		task_button_type =
-			mkd_define_class("NSButton", "MKDTaskButton",
-			                  sizeof(struct task_button), methods,
-			                  sizeof(methods) / sizeof(*methods),
-			                  &task_button_offset);
+			mkd_define_class("NSButton", "MKDIconTaskButton",
+			                 sizeof(struct task_button), methods,
+			                 sizeof(methods) / sizeof(*methods),
+			                 &task_button_offset);
 	return task_button_type;
 }
 
@@ -1655,7 +1655,7 @@ static id
 applet_create_button(id self, id item_id)
 {
 	struct task_applet *s = applet_data(self);
-	Class type = mkd_task_button_class();
+	Class type = mkd_icon_task_button_class();
 	id button;
 
 	if (!type)
@@ -2021,7 +2021,7 @@ applet_open_task(id self, SEL cmd, id button)
 }
 
 void
-mkd_task_button_activate(id btn, unsigned long mods)
+mkd_icon_task_button_activate(id btn, unsigned long mods)
 {
 	struct task_button *b;
 	id owner;
@@ -2095,7 +2095,8 @@ mirror_slot_update(id sub, CGRect frame, CGImageRef img, CGFloat scale)
 }
 
 void
-mkd_task_applet_mirror_to_layer(id applet, id container, pid_t active_pid)
+mkd_icon_task_manager_mirror_to_layer(id applet, id container,
+                                      pid_t active_pid)
 {
 	struct task_applet *s;
 	id pid_obj, subs, item, button, sub;
@@ -2188,7 +2189,7 @@ mkd_task_applet_mirror_to_layer(id applet, id container, pid_t active_pid)
 }
 
 Class
-mkd_task_applet_class(void)
+mkd_icon_task_manager_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithAssets:model:", (IMP)applet_init_with_assets,
@@ -2231,9 +2232,10 @@ mkd_task_applet_class(void)
 	};
 
 	if (!task_applet_type)
-		task_applet_type = mkd_define_class(
-			"NSView", "MKDTaskApplet", sizeof(struct task_applet),
-			methods, sizeof(methods) / sizeof(*methods),
-			&task_applet_offset);
+		task_applet_type =
+			mkd_define_class("NSView", "MKDIconTaskManager",
+			                 sizeof(struct task_applet), methods,
+			                 sizeof(methods) / sizeof(*methods),
+			                 &task_applet_offset);
 	return task_applet_type;
 }

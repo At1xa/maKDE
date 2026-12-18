@@ -5,7 +5,7 @@ small runtimes loaded into WindowServer, Dock, Finder and regular applications.
 mkd targets macOS 27.2.1 build 26B131 on Apple silicon.
 Private runtime hooks admit the running image UUID, instruction signatures
 and selector encodings before interception.
-[Native ownership](Menu-Ownership.md) separates replacement components
+[Native ownership](Menu-Ownership.md) separates replacement widgets
 from native services retained for compatibility.
 
 ## Loading and control
@@ -71,13 +71,17 @@ The runtime layout and recovery rules are in
 
 ## Panel and menus
 
-- `src/panel/panel-host.c`, `src/panel/host-state.c`: Composes menu, tray, task and clock content per Space.
+- `src/panel/panel-host.c`, `src/panel/host-state.c`: Composes the Global Menu, System Tray, Icon-Only Task Manager and Digital Clock widgets per Space.
   Handles floating or non-floating poses, top or bottom placement, bottom reveal timers and edge-aware popovers.
   The host selects each Space's menu from its front-application map.
   [Panel modules](Panel.md) define state and endpoint ownership.
 
 - `src/menubar/status-menus.c`, `src/menubar/server-popup.c`: Intercept `MenuBarAgent`'s `MBMenuBarItemXPCClient` stream directly so Global Menu titles publish without per-app injection.
-  WindowServer hooks anchor native menu popups symmetrically against top or bottom panels.
+  WindowServer hooks anchor, hold and hover-filter native menu popups against top or bottom panels; there is no AX fallback, bridge or proxy.
+
+- `src/panel/global-menu-widget.c`, `src/panel/panel-popup.c`: `MKDGlobalMenuWidget` title switching and the popup placement shared by the Global Menu, Icon-Only Task Manager and System Tray.
+
+- `src/panel/tray-item-view.c`, `src/panel/tray-highlight.c`: `MKDTrayItemView` slots, widget layers and `AbstractItem` click animation, and the `CurrentItemHighLight`; see [Tray](Tray.md).
   [Menu Ownership](Menu-Ownership.md) defines the admitted boundary.
 
 - `src/menubar/status-lifecycle.c`, `src/menubar/status-model.c`: Own base-item construction, custom-model retirement, backing gates and restoration.
@@ -107,14 +111,14 @@ KWin passes, saturation and noise in display encoding.
 QuartzCore supplies and recycles result surfaces.
 [Blur contracts](Blur.md) distinguish content and Mission Control producers.
 
-## Tasks and clock
+## Icon-Only Task Manager and Digital Clock
 
 - `src/panel/clock.c`, `src/panel/clock-line.h`: Bounded CoreText preparation keyed by text, locale, font, colour, dimensions and pixel size.
   Callers own returned lines; replacement preserves held references.
   Preparation failure preserves prior state for retry.
   Clock changes use a timer to the next minute.
 
-- `src/panel/preview.c`, `src/panel/tray-layout.c`, `src/panel/row-geometry.h`: Cached preview metrics, upward or downward popover placement and shared applet-row allocation.
+- `src/panel/preview.c`, `src/panel/tray-layout.c`, `src/panel/row-geometry.h`: Cached preview metrics, upward or downward popover placement and shared widget-row allocation.
   Input changes invalidate cached geometry.
   Natural width remains separate from compressed layout width.
   Invalid requests publish no overlapping slots and later valid requests recover.
@@ -124,9 +128,9 @@ QuartzCore supplies and recycles result surfaces.
   Structural changes reconcile snapshots; failed or superseded snapshots preserve committed arrays.
   LaunchServices and bookmarks provide open and reveal actions.
 
-- `src/panel/task-applet.c`, `src/panel/presentation-cache.h`: Task artwork resolution, badge text, edge-aware context menus and retained button artwork wrappers.
+- `src/panel/icon-task-manager.c`, `src/panel/presentation-cache.h`: Icon-Only Task Manager (`MKDIconTaskManager`, `MKDIconTaskButton`) artwork resolution, badge text, edge-aware context menus and retained button artwork wrappers.
   Failed preparation preserves the previous pair.
-  Item revisions replace cached accessibility children; date changes replace clock accessibility text.
+  Item revisions replace cached accessibility children; date changes replace Digital Clock accessibility text.
   Each button and preview releases retained state at destruction.
 
 ## Other runtimes

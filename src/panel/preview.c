@@ -20,10 +20,10 @@
 #include "clock-line.h"
 #include "clock-renderer.h"
 #include "dock-items.h"
+#include "icon-task-manager.h"
 #include "presentation-cache.h"
 #include "preview.h"
 #include "row-geometry.h"
-#include "task-applet.h"
 #include "view-util.h"
 
 enum {
@@ -55,7 +55,7 @@ struct clock_view {
 	CGSize cached_size;
 };
 
-/* MKDPanelPreview: the panel artwork, task applet and clock in one row. */
+/* MKDPanelPreview: the panel artwork, Icon-Only Task Manager and clock row. */
 struct panel_preview {
 	mkd_wbox weak_self;
 	id model, task_applet, assets, default_panel_assets,
@@ -549,7 +549,7 @@ preview_make_task_applet(id self, id root, id model, void (^failed)(id))
 	finder_icons = mkd_path_join(
 		asset_subdirectory(root, "icons", "build/assets/icons"),
 		"places/start-here-kde");
-	applet = MSG2(id, MID((id)mkd_task_applet_class(), "alloc"),
+	applet = MSG2(id, MID((id)mkd_icon_task_manager_class(), "alloc"),
 	              "initWithAssets:model:", id, p->default_task_assets, id,
 	              model);
 	mkd_assign(&p->task_applet, applet);
@@ -641,7 +641,7 @@ preview_draws_background(id self, SEL cmd)
 }
 
 static id
-preview_task_applet(id self, SEL cmd)
+preview_icon_task_manager(id self, SEL cmd)
 {
 	(void)cmd;
 	return preview_data(self)->task_applet;
@@ -1436,7 +1436,7 @@ preview_class(void)
 		  "@@:@@" },
 		{ "initWithRoot:model:mirror:",
 		  (IMP)preview_init_with_root_mirror, "@@:@@B" },
-		{ "taskApplet", (IMP)preview_task_applet, "@@:" },
+		{ "iconTaskManager", (IMP)preview_icon_task_manager, "@@:" },
 		{ "surfaceConfiguration", (IMP)preview_surface_configuration,
 		  "@@:" },
 		{ "accessibilityChildren", (IMP)preview_accessibility_children,
@@ -1626,7 +1626,7 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 		}
 		MV1(m->tasks_mirror_layer, "setFrame:", CGRect, tf);
 		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, NO);
-		mkd_task_applet_mirror_to_layer(
+		mkd_icon_task_manager_mirror_to_layer(
 			p->task_applet, m->tasks_mirror_layer, active_pid);
 	} else if (m->tasks_mirror_layer) {
 		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, YES);

@@ -3,6 +3,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <ImageIO/ImageIO.h>
+#include <QuartzCore/CATransform3D.h>
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <objc/message.h>
@@ -19,13 +20,14 @@
 #include "../src/menubar/status-pixels.h"
 #include "../src/objc-hook.h"
 #include "../src/objc.h"
-#include "../src/panel/ax-menu-view.h"
 #include "../src/panel/dock-items.h"
 #include "../src/panel/fade-sources.h"
+#include "../src/panel/global-menu-widget.h"
 #include "../src/panel/icon-highlight.h"
+#include "../src/panel/icon-task-manager.h"
 #include "../src/panel/preview.h"
-#include "../src/panel/remote-view.h"
-#include "../src/panel/task-applet.h"
+#include "../src/panel/tray-highlight.h"
+#include "../src/panel/tray-item-view.h"
 
 enum {
 	STYLE_BORDERLESS = 0,
@@ -438,28 +440,28 @@ run_gpu_tests(void *arg)
 	root = STR(ctx->argv[1]);
 	task_assets = MSG1(id, root, "stringByAppendingPathComponent:", id,
 	                   STR("build/assets/tasks"));
-	task_app_cls = mkd_task_applet_class();
-	task_btn_cls = mkd_task_button_class();
-	ax_cls = mkd_ax_menu_view_class();
+	task_app_cls = mkd_icon_task_manager_class();
+	task_btn_cls = mkd_icon_task_button_class();
+	ax_cls = mkd_global_menu_widget_class();
 	pv_cls = mkd_panel_preview_class();
 	clock_cls = mkd_panel_clock_view_class();
-	rv_cls = mkd_remote_surface_view_class();
+	rv_cls = mkd_tray_item_view_class();
 
 	check_section("GPU layer contracts (no -drawRect: overrides)");
 	check_that(task_btn_cls != Nil && !has_own_draw_rect(task_btn_cls),
-	           "MKDTaskButton has no -drawRect: override");
+	           "MKDIconTaskButton has no -drawRect: override");
 	check_that(!has_own_draw_rect(task_app_cls),
-	           "MKDTaskApplet has no -drawRect: override");
+	           "MKDIconTaskManager has no -drawRect: override");
 	check_that(!has_own_draw_rect(ax_cls),
-	           "MKDAXMenuView has no -drawRect: override");
+	           "MKDGlobalMenuWidget has no -drawRect: override");
 	check_that(clock_cls != Nil && !has_own_draw_rect(clock_cls),
 	           "MKDPanelClockView has no -drawRect: override");
 	check_that(!has_own_draw_rect(pv_cls),
 	           "MKDPanelPreview has no -drawRect: override");
 	check_that(!has_own_draw_rect(rv_cls),
-	           "MKDRemoteSurfaceView has no -drawRect: override");
+	           "MKDTrayItemView has no -drawRect: override");
 
-	check_section("MKDTaskButton and MKDTaskApplet GPU layers");
+	check_section("MKDIconTaskButton and MKDIconTaskManager GPU layers");
 	model = MID(MID((id)ensure_gpu_fixture(), "alloc"), "init");
 	items_arr[0] = task_item("file:///System/Library/CoreServices/"
 	                         "Finder.app",
@@ -479,16 +481,16 @@ run_gpu_tests(void *arg)
 
 	check_that(MSG(BOOL, applet, "wantsLayer") &&
 	                   MSG(BOOL, applet, "wantsUpdateLayer"),
-	           "MKDTaskApplet opts into layer-backed updateLayer");
+	           "MKDIconTaskManager opts into layer-backed updateLayer");
 	check_that(mkd_count(MID(applet, "taskButtons")) == 2,
-	           "MKDTaskApplet creates task button subviews");
+	           "MKDIconTaskManager creates task button subviews");
 
 	btn = mkd_at(MID(applet, "taskButtons"), 1);
 	check_that(MSG(BOOL, btn, "wantsLayer") &&
 	                   MSG(BOOL, btn, "wantsUpdateLayer"),
-	           "MKDTaskButton opts into layer-backed updateLayer");
+	           "MKDIconTaskButton opts into layer-backed updateLayer");
 	check_that(mkd_count(MID(MID(btn, "layer"), "sublayers")) >= 3,
-	           "MKDTaskButton builds frame, icon, and badge sublayers");
+	           "MKDIconTaskButton builds frame, icon, and badge sublayers");
 
 	abounds = MSG(CGRect, applet, "bounds");
 	aw = (size_t)lround(CGRectGetWidth(abounds) * 2);
@@ -496,7 +498,7 @@ run_gpu_tests(void *arg)
 	applet_px = render_layer_pixels(MID(applet, "layer"), aw, ah, 2.0,
 	                                &applet_alpha);
 	check_that(applet_px != NULL && applet_alpha > 0,
-	           "MKDTaskApplet CALayer tree renders non-empty pixels via "
+	           "MKDIconTaskManager CALayer tree renders non-empty pixels via "
 	           "renderInContext:");
 	free(applet_px);
 
@@ -554,7 +556,7 @@ run_gpu_tests(void *arg)
 	                   bot_px[2] > bot_px[0] + 60 &&
 	                   app_top_px[0] > app_top_px[2] + 60 &&
 	                   app_bot_px[2] > app_bot_px[0] + 60,
-	           "MKDTaskButton icon layer renders right-side-up (red "
+	           "MKDIconTaskButton icon layer renders right-side-up (red "
 	           "top, blue bottom)");
 
 	enter_ev = ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
@@ -576,7 +578,7 @@ run_gpu_tests(void *arg)
 	check_that(hover_alpha > 0 && normal_px != NULL && hover_px != NULL &&
 	                   hover_top_px[0] > top_px[0] &&
 	                   memcmp(normal_px, hover_px, bw * bh * 4) != 0,
-	           "MKDTaskButton hover swaps highlighted GPU layers "
+	           "MKDIconTaskButton hover swaps highlighted GPU layers "
 	           "cleanly");
 	free(normal_px);
 	free(hover_px);
@@ -605,7 +607,7 @@ run_gpu_tests(void *arg)
 	check_that(badge_layer != nil && !MSG(BOOL, badge_layer, "isHidden") &&
 	                   MID(badge_layer, "contents") != nil &&
 	                   badge_px != NULL && badge_alpha > 0,
-	           "MKDTaskButton badge layer becomes visible with GPU "
+	           "MKDIconTaskButton badge layer becomes visible with GPU "
 	           "texture contents");
 	free(badge_px);
 	MV(applet_win, "close");
@@ -881,7 +883,7 @@ run_gpu_tests(void *arg)
 		CFRelease(ex_model);
 	}
 
-	check_section("MKDAXMenuView GPU layers");
+	check_section("MKDGlobalMenuWidget GPU layers");
 	menu_view = MSG1(id, MID((id)ax_cls, "alloc"),
 	                 "initWithFrame:", CGRect, CGRectMake(0, 0, 300, 32));
 	MV1(menu_view, "setForeground:", id,
@@ -908,12 +910,12 @@ run_gpu_tests(void *arg)
 	MSG5(void, menu_view, "showOwnerTitles:port:window:open:offset:", id,
 	     titles, id, STR("test.port"), long, 1, long, -1, CGFloat, 0.0);
 	check_that(mkd_count(MID(MID(menu_view, "layer"), "sublayers")) == 2,
-	           "MKDAXMenuView populates menu CALayers synchronously");
+	           "MKDGlobalMenuWidget populates menu CALayers synchronously");
 	flush_view(menu_view);
 
 	check_that(MSG(BOOL, menu_view, "wantsLayer") &&
 	                   MSG(BOOL, menu_view, "wantsUpdateLayer"),
-	           "MKDAXMenuView opts into layer-backed updateLayer");
+	           "MKDGlobalMenuWidget opts into layer-backed updateLayer");
 	{
 		id subl = MID(MID(menu_view, "layer"), "sublayers");
 
@@ -931,13 +933,13 @@ run_gpu_tests(void *arg)
 	                   fabsf(MSG(float, edit_layer, "opacity") - 0.45f) <
 	                           0.01f &&
 	                   normal_menu_contents != nil,
-	           "MKDAXMenuView sets disabled item opacity and builds "
+	           "MKDGlobalMenuWidget sets disabled item opacity and builds "
 	           "normal glyph layer");
 
 	menu_px = render_layer_pixels(MID(menu_view, "layer"), 600, 64, 2.0,
 	                              &menu_alpha);
 	check_that(menu_px != NULL && menu_alpha > 0,
-	           "MKDAXMenuView CALayer renders non-empty text pixels");
+	           "MKDGlobalMenuWidget CALayer renders non-empty text pixels");
 
 	MSG5(void, menu_view, "showOwnerTitles:port:window:open:offset:", id,
 	     titles, id, STR("test.port"), long, 1, long, 0, CGFloat, 0.0);
@@ -949,7 +951,7 @@ run_gpu_tests(void *arg)
 	                           normal_menu_contents &&
 	                   menu_open_px != NULL && menu_px != NULL &&
 	                   memcmp(menu_px, menu_open_px, 600 * 64 * 4) != 0,
-	           "MKDAXMenuView swaps highlighted glyph texture when menu "
+	           "MKDGlobalMenuWidget swaps highlighted glyph texture when menu "
 	           "item opens");
 	if (normal_menu_contents)
 		CFRelease(normal_menu_contents);
@@ -989,7 +991,7 @@ run_gpu_tests(void *arg)
 		                   null_font_alpha > 0 &&
 		                   custom_font_px != NULL &&
 		                   custom_font_alpha > 0,
-		           "MKDAXMenuView renders cleanly across NULL and "
+		           "MKDGlobalMenuWidget renders cleanly across NULL and "
 		           "non-NULL fonts in the title LRU cache");
 		free(null_font_px);
 		free(custom_font_px);
@@ -1063,7 +1065,7 @@ run_gpu_tests(void *arg)
 	CFRelease(preview);
 	CFRelease(model);
 
-	check_section("MKDRemoteSurfaceView GPU layers");
+	check_section("MKDTrayItemView GPU layers");
 	surf = mkd_status_pixels_create(44, 48);
 	check_that(surf != NULL, "IOSurface allocation succeeds");
 	if (surf) {
@@ -1094,12 +1096,175 @@ run_gpu_tests(void *arg)
 	                   MSG(BOOL, MID(remote, "layer"), "masksToBounds") &&
 	                   MID(MID(remote, "layer"), "contents") != nil &&
 	                   remote_px != NULL && remote_alpha > 0,
-	           "MKDRemoteSurfaceView renders IOSurface contents cleanly "
+	           "MKDTrayItemView renders IOSurface contents cleanly "
 	           "at 2x scale with clipping through CALayer");
 	free(remote_px);
 	MV(remote_win, "close");
 	CFRelease(remote_win);
 	CFRelease(remote);
+
+	check_section("System Tray CurrentItemHighLight GPU layers");
+	{
+		id tab_assets =
+			MSG1(id, root, "stringByAppendingPathComponent:", id,
+			     STR("build/assets/tabbar"));
+		id hl_host = MC("CALayer", "layer"), hl_layer;
+		struct mkd_tray_highlight *hl;
+		unsigned char *top_px_hl, *bot_px_hl;
+		size_t hl_top_alpha = 0, hl_bot_alpha = 0;
+		size_t t_top = 0, t_bot = 0, b_top = 0, b_bot = 0, r, c;
+		CGPoint pos;
+		CGRect bnd;
+
+		MV1(hl_host, "setBounds:", CGRect, CGRectMake(0, 0, 120, 48));
+		MV1(hl_host, "setPosition:", CGPoint, CGPointMake(60, 24));
+		hl = mkd_tray_highlight_new(hl_host);
+		hl_layer = mkd_tray_highlight_layer(hl);
+		check_that(hl != NULL && hl_layer != nil &&
+		                   MSG(CGFloat, hl_layer, "zPosition") == -1.0,
+		           "CurrentItemHighLight inserts layer at "
+		           "zPosition -1");
+
+		mkd_tray_highlight_set_theme(hl, mkd_fsrep(tab_assets), 1,
+		                             2.0);
+		mkd_tray_highlight_update(hl, CGRectMake(10, 0, 30, 48), 1, 0);
+		top_px_hl = render_layer_pixels(hl_layer, 60, 96, 2.0,
+		                                &hl_top_alpha);
+		if (top_px_hl) {
+			for (r = 0; r < 4; r++)
+				for (c = 0; c < 60; c++) {
+					t_top += top_px_hl[(r * 60 + c) * 4 +
+					                   3];
+					t_bot += top_px_hl[((95 - r) * 60 +
+					                    c) * 4 +
+					                   3];
+				}
+		}
+		check_that(!strcmp(mkd_tray_highlight_prefix(hl),
+		                   "north-active-tab") &&
+		                   MSG(float, hl_layer, "opacity") == 1.0f &&
+		                   hl_top_alpha > 0 && t_bot > t_top,
+		           "Top panel tray highlight renders north-active-tab "
+		           "with accent on bottom edge");
+		free(top_px_hl);
+
+		mkd_tray_highlight_update(hl, CGRectMake(50, 0, 30, 48), 1, 1);
+		pos = MSG(CGPoint, hl_layer, "position");
+		bnd = MRECT(hl_layer, "bounds");
+		check_that(fabs(pos.x - 65.0) < 1e-4 &&
+		                   fabs(bnd.size.width - 30.0) < 1e-4 &&
+		                   MSG(float, hl_layer, "opacity") == 1.0f,
+		           "System Tray highlight slides to newly activated "
+		           "item");
+
+		mkd_tray_highlight_update(hl, CGRectZero, 0, 1);
+		check_that(MSG(float, hl_layer, "opacity") == 0.0f,
+		           "System Tray highlight fades opacity to 0 on "
+		           "dismiss");
+
+		mkd_tray_highlight_set_theme(hl, mkd_fsrep(tab_assets), 0,
+		                             2.0);
+		mkd_tray_highlight_update(hl, CGRectMake(10, 0, 30, 48), 1, 0);
+		bot_px_hl = render_layer_pixels(hl_layer, 60, 96, 2.0,
+		                                &hl_bot_alpha);
+		if (bot_px_hl) {
+			for (r = 0; r < 4; r++)
+				for (c = 0; c < 60; c++) {
+					b_top += bot_px_hl[(r * 60 + c) * 4 +
+					                   3];
+					b_bot += bot_px_hl[((95 - r) * 60 +
+					                    c) * 4 +
+					                   3];
+				}
+		}
+		check_that(!strcmp(mkd_tray_highlight_prefix(hl),
+		                   "south-active-tab") &&
+		                   hl_bot_alpha > 0 && b_top > b_bot,
+		           "Bottom panel tray highlight renders south-active-"
+		           "tab vertically flipped");
+		free(bot_px_hl);
+		mkd_tray_highlight_free(hl);
+	}
+
+	check_section("MKDTrayItemView AbstractItem click animation");
+	{
+		typedef id (*mouse_ev_fn)(id, SEL, unsigned long, CGPoint,
+		                          unsigned long, double, long, id,
+		                          long, long, float);
+		id rv2 = MSG1(id, MID((id)rv_cls, "alloc"),
+		              "initWithFrame:", CGRect,
+		              CGRectMake(0, 0, 30, 48));
+		id rv2_win, rv2_layer, down_ev, up_ev;
+		SEL ms = MKD_SEL("mouseEventWithType:location:modifierFlags:"
+		                 "timestamp:windowNumber:context:eventNumber:"
+		                 "clickCount:pressure:");
+		CGPoint ap;
+		CATransform3D t;
+		double exp_x, exp_y;
+		int waited, shrunk = 0, held = 0, grown = 0;
+
+		MV1(rv2, "setStatusCommand:", BOOL(^)(const char *, id),
+		    ^BOOL(const char *cmd, id val) {
+		      (void)cmd;
+		      (void)val;
+		      return YES;
+		    });
+		{
+			id cfg2 =
+				MID(CLS("NSMutableDictionary"), "dictionary");
+			mkd_put(cfg2, "raster", mkd_boolean(1));
+			mkd_put(cfg2, "scale", mkd_integer(2));
+			mkd_put(cfg2, "pid", mkd_integer(1));
+			mkd_put(cfg2, "window", mkd_integer(1));
+			mkd_put(cfg2, "port", STR("test-port"));
+			MV2(rv2, "configureTrayItem:pixels:", id, cfg2, id,
+			    nil);
+		}
+		rv2_win = offscreen_window(rv2);
+		flush_view(rv2);
+		rv2_layer = MID(rv2, "layer");
+		ap = MSG(CGPoint, rv2_layer, "anchorPoint");
+		exp_x = (1.0 - 0.9) * (0.5 - ap.x) * 30.0;
+		exp_y = (1.0 - 0.9) * (0.5 - ap.y) * 48.0;
+
+		down_ev = ((mouse_ev_fn)objc_msgSend)(
+			CLS("NSEvent"), ms, 1UL, CGPointMake(15.0, 24.0), 0UL,
+			10.0, MSG(long, rv2_win, "windowNumber"), nil, 1L, 1L,
+			1.0f);
+		MV1(rv2, "mouseDown:", id, down_ev);
+		t = MSG(CATransform3D, rv2_layer, "transform");
+		shrunk = fabs(t.m11 - 0.9) < 1e-4 &&
+		         fabs(t.m22 - 0.9) < 1e-4 &&
+		         fabs(t.m41 - exp_x) < 1e-3 &&
+		         fabs(t.m42 - exp_y) < 1e-3;
+
+		up_ev = ((mouse_ev_fn)objc_msgSend)(
+			CLS("NSEvent"), ms, 2UL, CGPointMake(15.0, 24.0), 0UL,
+			10.01, MSG(long, rv2_win, "windowNumber"), nil, 1L, 1L,
+			0.0f);
+		MV1(rv2, "mouseUp:", id, up_ev);
+		t = MSG(CATransform3D, rv2_layer, "transform");
+		held = fabs(t.m11 - 0.9) < 1e-4;
+
+		for (waited = 0; waited < 10 && !grown; waited++) {
+			id dt = MSG1(id, CLS("NSDate"),
+			             "dateWithTimeIntervalSinceNow:", double,
+			             0.03);
+			MV1(MID(CLS("NSRunLoop"), "mainRunLoop"),
+			    "runUntilDate:", id, dt);
+			t = MSG(CATransform3D, rv2_layer, "transform");
+			if (fabs(t.m11 - 1.0) < 1e-4 &&
+			    fabs(t.m22 - 1.0) < 1e-4 && fabs(t.m41) < 1e-4 &&
+			    fabs(t.m42) < 1e-4)
+				grown = 1;
+		}
+		check_that(shrunk && held && grown,
+		           "MKDTrayItemView shrinks centered to 0.9 on press, "
+		           "waits on early release, and grows back to 1.0");
+		MV(rv2_win, "close");
+		CFRelease(rv2_win);
+		CFRelease(rv2);
+	}
 
 	ctx->rc = check_finish("Panel GPU layers");
 }

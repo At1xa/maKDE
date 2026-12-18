@@ -112,7 +112,7 @@ main(int argc, char **argv)
 		if ((at = strstr(line, "panelHeight=")) && at < (next ? next : line + strlen(line))) {
 			CHECK(sscanf(at, "panelHeight=%lf", &panelheight) == 1 && panelheight > 0);
 		}
-		if (sscanf(line, " trayLayers=%u rasterLayers=%u appletLayers=%u pixelRejects=%u menuLayers=%u",
+		if (sscanf(line, " trayLayers=%u rasterLayers=%u widgetLayers=%u pixelRejects=%u menuLayers=%u",
 		    &tray, &raster, &applets, &rejects, &layers) == 5) {
 			compositions++;
 			CHECK(layers <= 1 && raster <= tray && applets <= tray);
