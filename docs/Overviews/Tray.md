@@ -30,8 +30,23 @@ Unported custom status views retain their native view tree on the hosting path.
 
 WindowServer posts connection notification `0x335` when the native status list
 changes.
-[Status Notice](../Library/Status-Notice.md) registers and coalesces bursts before main-queue
-delivery; the host compares layer-25 owners against `status.pids`.
+[Status Notice](../Library/Status-Notice.md) coalesces bursts before the
+host runs [Status Discovery](Status-Discovery.md) on a worker.
+
+For regular applications the host probes the launched PID on
+`NSWorkspaceDidLaunchApplicationNotification`.
+Accessory apps can create a scene item without sending either notification.
+The host observes insertions into `NSWorkspace.runningApplications` and
+probes each new accessory after 100 ms. If no item is ready, the host retries
+after 400 ms and again after 1.5 s. A changed process birth time invalidates
+the probe.
+
+With Accessibility access, an app's own nonempty
+`AXExtrasMenuBar` identifies the owner even without a layer-25 window.
+The host also queries known MenuBarClient owners to initialize their scene
+accessibility trees after a cold start. A client can expose its scene items
+locally even when the external query returns no bar.
+**make test-status-discovery** checks delayed items and owner identity.
 
 Each unhosted owner receives **menubar-status on --pid** (logging to
 `status.log`) and enters `status.pids` so **panel off** restores that owner.
@@ -114,7 +129,18 @@ Control Center's presenter (`0x10036a500`) dismisses the open module
 (`0x10015cea4`) before creating the next (`0x10015b980`).
 On the panel, module windows stay non-key so the front window keeps focus.
 Control Center dismisses on outside presses (`0x10015c75c`) and switches via
-its presenter; `0x10036a7f0` acts on press and closes on a release 0.5 s later.
+its presenter. `0x10036a7f0` acts on press and closes on a release 0.5 s later.
+
+When a press targets another item, the tray retains the visible module
+and defers its native close or order-out request. A reused window keeps
+its place on screen. A new module first settles its layout and restores
+its opacity. The tray draws and flushes the replacement before releasing
+the previous window and reporting the new popup to the panel.
+
+Tray menus use the same [Popup Hold](../Library/Popup-Hold.md) as application
+icons. For a replayed press, the tray keeps the closing windows until the
+replacement appears or the panel requests dismissal. A one-shot 150 ms
+timeout releases deferred dismissals if the target opens no popup.
 
 KDE's `PopupPlasmaWindow::updatePosition` (libplasma and Plasma 6.4.6) offsets
 module popups by 8 pt (`Kirigami.Units.largeSpacing`) from a floating panel
@@ -126,7 +152,8 @@ Control Center's window.
 Modules placed before SwiftUI layout are placed again on the next main-queue turn.
 
 `src/menubar/status-cc.c` intercepts `setFrameOrigin:` on `ModuleWindow`, validates top-pinned full-height layout with `mod_unsettled()`, and observes `NSViewFrameDidChangeNotification` to re-pin when content moves or resizes.
-Unsettled layouts retry on the main queue for up to 6 turns.
+Unsettled layouts retry on the main queue for up to four turns with a 50 ms
+fallback to restore opacity.
 **panel-items status** lists tray layers' screen rects with top-left origins.
 
 ### Hosted input

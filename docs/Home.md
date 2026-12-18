@@ -12,11 +12,7 @@
 | [Frame Piece](Library/Frame-Piece.md) | Classify a frame center as a uniform sRGB colour |
 | [Image UUID](Library/Image-UUID.md) | Admit loaded native images by Mach-O UUID |
 | [Menu Control](Library/Menu-Control.md) | Commands between a controller and a loaded menu runtime |
-| [Menu Input](Library/Menu-Input.md) | Route popup events to replacement menu titles |
-| [Menu Model](Library/Menu-Model.md) | Immutable menu titles, text lines and geometry |
-| [Menu Session](Library/Menu-Session.md) | Coordinate popup tracking and title presses |
 | [Menu Status](Library/Menu-Status.md) | Update status assignment after a retired menu-output rebuild |
-| [Menu View](Library/Menu-View.md) | Menu drawing, tracking and accessibility view lifecycle |
 | [Native Events](Library/Native-Events.md) | Scope native menu event hooks to popup tracking |
 | [Notification Owner](Library/Notification-Owner.md) | Discover the native notification padding owner |
 | [Overview Wallpaper](Library/Overview-Wallpaper.md) | WindowManager panel fade and window-tiling runtime lifecycle |
@@ -24,7 +20,7 @@
 | [Owner Set](Library/Owner-Set.md) | Track menu owner arrivals and departures |
 | [Owner Watch](Library/Owner-Watch.md) | Call a block when an owner process exits |
 | [Popup Hold](Library/Popup-Hold.md) | Preserve popup windows across a menu switch and retire hooks |
-| [Popup Menu](Library/Popup-Menu.md) | Independent popup menus with original actions and delegates |
+| [Popup Menu](Library/Popup-Menu.md) | Bottom and top anchored popup menu presentation |
 | [Retired Keys](Library/Retired-Keys.md) | List the keys of a cache that are not current |
 | [Source Layout](Library/Source-Layout.md) | Send each owner the frames of its sources once |
 | [Space Fronts](Library/Space-Fronts.md) | Seed unvisited Space owners from native window order |

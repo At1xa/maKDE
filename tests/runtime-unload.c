@@ -135,8 +135,7 @@ request(const char *path, const char *command, const char *argument)
 	snprintf(stem, sizeof(stem), "%s", basename(copy));
 	if ((dot = strrchr(stem, '.')))
 		*dot = '\0';
-	menu = !strncmp(stem, "menubar-bar-", 12) ||
-	       !strncmp(stem, "menubar-status-", 15);
+	menu = !strncmp(stem, "menubar-status-", 15);
 	snprintf(name, sizeof(name),
 	         menu ? "org.makde.menu.%s.%d" : "org.makde.%s", stem, getpid());
 	length = strlen(wire) + 1;
@@ -257,9 +256,6 @@ main(int argc, char **argv)
 				Call call = (Call)dlsym(image, argv[2]);
 
 				CHECK(call);
-				if (!cycle &&
-				    !strcmp(argv[2], "mkd_menubar_bar_call"))
-					CHECK(request(path, "verify-off", ""));
 				if (!cycle &&
 				    !strcmp(argv[2], "mkd_buttons_call"))
 					CHECK(request(path, "ping", ""));

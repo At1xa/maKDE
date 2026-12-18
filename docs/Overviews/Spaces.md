@@ -30,9 +30,7 @@ settings through `SLSTransactionSetMenuBars`, then clears those settings.
 The per-bar builder at `0x184a7c188` calls
 `_replicantWindows:forHostingWindow:` (`0x184a7bf7c`) with four uninitialized
 ID slots. The getter writes only existing replicants.
-While titles are retired, `src/menubar/native-titles.c` initializes all four
-slots to zero before forwarding to the native getter.
-AppKit still generates per-bar metadata and global policy.
+AppKit still generates per-bar metadata and global policy while native outputs stay retired in WindowServer.
 
 The companion replacement uses canonical Space reveal for placement and wake-ups,
 so temporary rebuild arguments cannot leave a partially revealed panel.

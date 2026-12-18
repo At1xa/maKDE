@@ -95,16 +95,16 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 {
 	static const char *const bins[] = {
 		"build/mkd-root",         "build/appicon-core",
-		"build/foldericon-core",   "build/dock-call",
+		"build/foldericon-core",  "build/dock-call",
 		"build/mkd-inject",       "build/mkd-reclaim",
 		"build/mkd-windowserver", "build/window-buttons",
 		"build/mkd-thumbnail",    "build/panel-session",
-		"build/panel-items",       "build/menubar-bar",
-		"build/menubar-status",    "build/top-windows",
-		"build/panel-export",      "build/tasks-export",
-		"build/buttons-export",    "build/aurorae-export",
-		"build/icon-export",       "build/icon-lookup",
-		"build/svg-filter",        "build/mkd-dockd",
+		"build/panel-items",      "build/menubar-status",
+		"build/top-windows",      "build/panel-export",
+		"build/tasks-export",     "build/buttons-export",
+		"build/aurorae-export",   "build/icon-export",
+		"build/icon-lookup",      "build/svg-filter",
+		"build/mkd-dockd",
 	};
 	static const char *const dylibs[] = {
 		"build/overview-wallpaper.dylib",
@@ -114,7 +114,6 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 		"build/menubar.dylib",
 		"build/finder-preview.dylib",
 		"build/window-buttons.dylib",
-		"build/menubar-bar.dylib",
 		"build/menubar-status.dylib",
 	};
 	static const char *const files[] = {

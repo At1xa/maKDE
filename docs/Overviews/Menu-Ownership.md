@@ -41,31 +41,30 @@ State on the admitted builds:
 
 An address identifies a place in an admitted image, not a portable interface.
 
+## Global menu tracking
+
+A click on a title starts one session for the clicked panel view.
+Pointer movement and keyboard navigation select other titles using the
+rectangles the panel measured with its configured font.
+The panel sends only the selected title's frame and action to MenuBarAgent.
+An idle pointer can highlight a title without opening a menu.
+
+AppKit clears highlights during ordinary switches.
+The bridge keeps tracking until a second click dismisses the menu, the
+selected item disappears or AppKit ends the matching native session.
+The panel checks the click number on each close notification so a late
+reply cannot dismiss a newer menu.
+**make test-status-menus** exercises the bridge with a local AppKit client.
+
 ## Native Dependencies
 
 Each entry names a source file and the parts of the Apple bar or of WindowServer that the file uses.
 
 ### AppKit and panel
 
-- `src/menubar/native-titles.c`: Replaces `NSMenuBarDisplayWindow._ensureReplicantWindows` and calls `_removeAllReplicants`.
-  Restores through the display methods and the layout methods.
-  Global policy and per-bar reveal, display and status-space metadata remain native.
+- `src/menubar/status-menus.c`: Hooks `MenuBarAgent`'s `MBMenuBarItemXPCClient` to receive per-app menu-item titles directly and trigger native AppKit dropdowns via XPC without injecting user applications.
 
-  Retired source-ID requests start with four zero IDs before forwarding to AppKit.
-  Native policy generation continues without publishing title-window resources.
-  **status** counts intercepted source requests as `retiredTitlePublications`.
-  See [Space publication](Spaces.md).
-
-- `src/menubar/bar.c` native title retirement — Requires the admitted retirement of the title producer.
-  An unsupported integrated setup returns an error before a change of the active runtime.
-
-- `src/menubar/bar.c`, menu model and tracking — Reads `NSMenu` and `NSMenuItem`.
-  Uses native popup tracking, menu presentation and scoped input hooks (`tests/menubar-bar.m`).
-
-  When opening the Help menu, `src/menubar/bar.c` loads `Shortcut.framework` (`SCTInitShortcut()`), sets `NSApp.helpMenu` and posts `NSMenuDidBeginTrackingNotification`.
-  If `_previousMenu` (`SCTCarbonMenu`) is present, `src/menubar/bar.c` presents that container so the Help search field appears.
-  `src/menubar/menu-model.c` tracks `_nextMenu` during cancellation and keeps native keyboard handling while `NSText` has focus.
-  Closing the Help menu posts `NSMenuDidEndTrackingNotification` and restores `NSApp.helpMenu`.
+- `src/menubar/server-popup.c`: Anchors AppKit menu popup windows symmetrically against the active top or bottom panel edge inside WindowServer.
 
 - `src/panel/remote-view.c`: Reads the native AX menu bar of an app without a runtime through `MKDAXMenuView`.
   Starts AX actions.

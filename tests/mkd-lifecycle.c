@@ -167,14 +167,11 @@ fixture_panel_alive(const char *path)
 int
 fixture_panel_stop(const char *path, int drain_ms)
 {
-	const char *fail = getenv("MKD_FIXTURE_FAIL");
 	char *serving = pathf("%s.serving", path);
 	CHECK(!drain_ms == !strstr(path, "/host.pid"));
 	unlink(path);
 	unlink(serving);
 	free(serving);
-	if (fail && !strcmp(fail, "menus-stop") && strstr(path, "/menus.pid"))
-		return -1;
 	return 0;
 }
 
@@ -247,8 +244,6 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 		if (fail && !strcmp(fail, "host-ready"))
 			return -1;
 	}
-	if (barrier && strstr(path, "/menus.pid"))
-		usleep(20000);
 	CHECK(mkd_write_text(path, "12345 fixture\n") == 0);
 	return 12345;
 }
@@ -710,14 +705,6 @@ fixture(int argc, char **argv)
 		    !strcmp(argv[2], "off"))
 			return 1;
 	}
-	if (!strcmp(name, "menubar-bar") && argc >= 3 &&
-	    !strcmp(argv[2], "on")) {
-		const char *barrier = getenv("MKD_FIXTURE_MENU_BARRIER");
-		if (barrier)
-			wait_for_file(barrier, "status");
-		if (fail && !strcmp(fail, "menus"))
-			return 1;
-	}
 	puts("PASS: fixture native tool");
 	return 0;
 }
@@ -786,8 +773,7 @@ expect_panel_on_fail(const char *tmp, const char *trace,
 	      setenv("MKD_FIXTURE_FAIL", fail_val, 1) == 0);
 	if (!(child = fork_checked()))
 		_exit(panel_bc("on"));
-	CHECK(wait_status(child) != 0 && panel_alive("host") != 0 &&
-	      panel_alive("menus") != 0);
+	CHECK(wait_status(child) != 0 && panel_alive("host") != 0);
 	if (want_apply >= 0) {
 		text = read_text(trace);
 		CHECK(text &&
@@ -927,12 +913,11 @@ main(int argc, char **argv)
 {
 	char tmp[PATH_MAX], binary[PATH_MAX];
 	const char *tools[] = {
-		"bin/defaults",           "build/mkd-root",
-		"build/menubar-bar",      "build/menubar-status",
-		"build/panel-items",      "build/dock-call",
-		"build/window-buttons",   "build/foldericon-core",
-		"build/appicon-core",     "build/launchctl",
-		"build/mkd-windowserver"
+		"bin/defaults",          "build/mkd-root",
+		"build/menubar-status",  "build/panel-items",
+		"build/dock-call",       "build/window-buttons",
+		"build/foldericon-core", "build/appicon-core",
+		"build/launchctl",       "build/mkd-windowserver"
 	};
 	char *path, *trace, *text, *backup, *mb, *db, *pr, *istore;
 	pid_t child;
@@ -993,24 +978,18 @@ main(int argc, char **argv)
 	unsetenv("MKD_FIXTURE_MENU_BARRIER");
 	mkd_remove_tree(path, 0);
 	free(path);
-	CHECK(panel_alive("host") == 0 && panel_alive("menus") == 0 &&
-	      mkd_write_text(trace, "") == 0 && panel_bc("off") == 0);
-	path = pathf("menubar-bar\t%s\toff\n", root);
+	CHECK(panel_alive("host") == 0 && mkd_write_text(trace, "") == 0 &&
+	      panel_bc("off") == 0);
 	TEST_REJECT_TRACE(trace, "height");
+	TEST_REJECT_TRACE(trace, "menubar-bar");
 	check_trace_order(
 		trace,
 		(const char *[]){ "mkd-windowserver\tkawase-off\t",
 		                  "mkd-windowserver\toutputs-restore\t",
-		                  path },
-		3);
-	check_trace_order(
-		trace,
-		(const char *[]){ "mkd-windowserver\toutputs-restore\t",
 		                  "\trestore\t" },
-		2);
-	free(path);
-	CHECK(panel_alive("host") != 0 && panel_alive("menus") != 0 &&
-	      !is_on("panel") && panel_bc("off") == 0);
+		3);
+	CHECK(panel_alive("host") != 0 && !is_on("panel") &&
+	      panel_bc("off") == 0);
 	CHECK(finder_features_on() == (FF_PREVIEW | 2));
 	CHECK(setenv("MKD_FIXTURE_FAIL", "finder-preview", 1) == 0 &&
 	      finder_features_on() == 2);
@@ -1022,7 +1001,6 @@ main(int argc, char **argv)
 	CHECK(dock_load("force", 1, (char *[]){ "finder-preview" }) == 0 &&
 	      getenv("MKD_RELAUNCH") == NULL);
 
-	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "menus", -1);
 	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "status", -1);
 	/* Before serving, status setup never starts and cannot release a barrier. */
 	expect_panel_on_fail(tmp, trace, NULL, 0, "host-start", 0);
@@ -1227,7 +1205,7 @@ main(int argc, char **argv)
 	}
 	CHECK(setenv("MKD_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("off", NULL) != 0 &&
-	      panel_alive("host") != 0 && panel_alive("menus") != 0);
+	      panel_alive("host") != 0);
 	TEST_REJECT_TRACE(trace, "\tspawn\t");
 	unsetenv("MKD_FIXTURE_FAIL");
 	CHECK(run_all("off", NULL) == 0);
@@ -1532,14 +1510,6 @@ main(int argc, char **argv)
 		      panel_bc("off") == 0 && !is_on("panel"));
 		TEST_EXPECT_TRACE(trace,
 		                  "mkd-windowserver\toverview-unload\t");
-		CHECK(panel_bc("on") == 0 && mkd_write_text(trace, "") == 0 &&
-		      setenv("MKD_FIXTURE_FAIL", "menus-stop", 1) == 0 &&
-		      run_panel_quiet("off") != 0);
-		unsetenv("MKD_FIXTURE_FAIL");
-		path = pathf("menubar-bar\t%s\toff\n", root);
-		TEST_EXPECT_TRACE(trace, path);
-		free(path);
-		CHECK(panel_bc("off") == 0 && !is_on("panel"));
 	}
 	{
 		char *loaded = pathf("%s/dock-background.loaded", dock_state);

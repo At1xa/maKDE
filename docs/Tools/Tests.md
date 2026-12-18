@@ -80,9 +80,6 @@ Panel row: 1 passed, 1 failed
 - **make test-status-order-runtime**: Waits for exact tray metadata and
   restored native views within three seconds.
 
-- **make test-menu-layout**: Checks menu model, popup presentation and
-  Help menu tracking in `tests/menubar-bar.m`.
-
 - **make test-native-events**: Checks native key and mouse dispatch, forwarding
   and hook restoration in-process without opening a tracking menu.
 
@@ -115,7 +112,7 @@ that policy across the repository.
   `tests/icon-lookup.lua`, `tests/work-area.c`, `tests/language-policy.lua`,
   `tests/tray-applets.c`, `tests/status-transport.c`,
   `tests/status-accessibility-runtime.m`, `tests/status-order-runtime.m`,
-  `tests/menubar-events.c`, `tests/native-titles.m`, `tests/code-page.c`
+  `tests/menubar-events.c`, `tests/code-page.c`
   and `test-manuals`. Live Dock retirement and minimize checks use
   `tests/dock-retirement.lua` and `tests/dock-minimize.lua`.
 

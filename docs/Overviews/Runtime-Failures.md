@@ -101,7 +101,7 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
   only when removal is direct, preserving predecessors when later wrappers
   chain through.
 
-- **`src/menubar/bar.c`, `src/menubar/status.c` (runtime replacement)**: New builds retire the current
+- **`src/menubar/status.c` (runtime replacement)**: New builds retire the current
   owner before applying configuration; failed status restoration keeps the
   working owner and refuses replacement.
   `src/menubar/command-reply.h` (`src/menubar/menubar-ipc.c`) stores caller replies in Foundation thread

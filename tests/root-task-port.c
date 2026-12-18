@@ -220,11 +220,8 @@ static void
 test_allowlist(const char *tmp, const char *binary)
 {
 	static const char *const allowed_cmds[] = {
-		"build/mkd-inject",
-		"build/mkd-reclaim",
-		"build/window-buttons",
-		"build/menubar-bar",
-		"build/menubar-status",
+		"build/mkd-inject",     "build/mkd-reclaim",
+		"build/window-buttons", "build/menubar-status",
 		"build/panel-items",
 	};
 	char *allow_root, *ws_bin, *other_bin, *link_path;

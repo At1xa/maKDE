@@ -28,12 +28,11 @@
         }
 #define SC(a, b) (!strcmp((a), (b)))
 #define permitted(c) path_in(root, al, 3, (c), NULL)
-#define mkd_root_task_permitted(r, c) path_in((r), al + 3, 6, (c), NULL)
-static const char *al[9] = { "build/mkd-windowserver", "build/appicon-core",
-                             "build/foldericon-core",   "build/mkd-inject",
+#define mkd_root_task_permitted(r, c) path_in((r), al + 3, 5, (c), NULL)
+static const char *al[8] = { "build/mkd-windowserver", "build/appicon-core",
+                             "build/foldericon-core",  "build/mkd-inject",
                              "build/mkd-reclaim",      "build/window-buttons",
-                             "build/menubar-bar",       "build/menubar-status",
-                             "build/panel-items" };
+                             "build/menubar-status",   "build/panel-items" };
 static const char *root;
 static uid_t owner;
 static int

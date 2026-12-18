@@ -18,7 +18,6 @@ local SYSTEM_PROCS = {
 local MKD_PROCS = {
 	'panel-items',
 	'window-buttons',
-	'menubar-bar',
 	'mkd-dockd',
 	'panel-session',
 	'mkd-root',

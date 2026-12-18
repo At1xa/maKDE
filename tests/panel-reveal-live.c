@@ -61,15 +61,6 @@ struct probe_window_wait {
 	AXUIElementRef *window;
 };
 
-struct runtime_wait {
-	const char *root;
-	pid_t pid;
-	char *text;
-	const char *err_msg;
-	unsigned long publications;
-	int ok;
-};
-
 struct exit_fs_wait {
 	AXUIElementRef window;
 	CFAbsoluteTime last_try;
@@ -655,90 +646,6 @@ probe_window_found(void *ctx)
 	return 1;
 }
 
-static char *
-query_existing_runtime(const char *root, pid_t pid, const char **err_out)
-{
-	char exe[PATH_MAX], pid_str[32];
-	char *args[6];
-	int pipefd[2];
-	posix_spawn_file_actions_t actions;
-	pid_t child;
-	size_t cap = 4096, len = 0;
-	char *buf;
-	ssize_t n;
-
-	snprintf(exe, sizeof(exe), "%s/build/menubar-bar", root);
-	snprintf(pid_str, sizeof(pid_str), "%d", pid);
-	if (pipe(pipefd) != 0) {
-		*err_out = "Cannot query existing fullscreen runtime";
-		return NULL;
-	}
-	posix_spawn_file_actions_init(&actions);
-	posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
-	posix_spawn_file_actions_addclose(&actions, pipefd[0]);
-	posix_spawn_file_actions_addclose(&actions, pipefd[1]);
-	args[0] = exe;
-	args[1] = (char *)root;
-	args[2] = "status";
-	args[3] = "--pid";
-	args[4] = pid_str;
-	args[5] = NULL;
-	if (posix_spawn(&child, exe, &actions, NULL, args, environ) != 0) {
-		posix_spawn_file_actions_destroy(&actions);
-		close(pipefd[0]);
-		close(pipefd[1]);
-		*err_out = "Cannot query existing fullscreen runtime";
-		return NULL;
-	}
-	posix_spawn_file_actions_destroy(&actions);
-	close(pipefd[1]);
-	buf = malloc(cap);
-	CHECK(buf != NULL);
-	while ((n = read(pipefd[0], buf + len, cap - len - 1)) > 0) {
-		len += (size_t)n;
-		if (cap - len - 1 == 0) {
-			cap *= 2;
-			buf = realloc(buf, cap);
-			CHECK(buf != NULL);
-		}
-	}
-	close(pipefd[0]);
-	buf[len] = '\0';
-	if (test_wait_pid(child) != 0) {
-		free(buf);
-		*err_out = "Existing fullscreen runtime query failed";
-		return NULL;
-	}
-	return buf;
-}
-
-static int
-runtime_titles_retired(void *ctx)
-{
-	struct runtime_wait *w = ctx;
-	const char *qerr = NULL;
-	char *text;
-	unsigned long pub;
-
-	text = query_existing_runtime(w->root, w->pid, &qerr);
-	if (!text) {
-		w->err_msg = qerr;
-		return 0;
-	}
-	free(w->text);
-	w->text = text;
-	w->err_msg = NULL;
-	pub = parse_number(text, "retiredTitlePublications=");
-	if (parse_number(text, "nativeTitlesRetired=") == 1 &&
-	    parse_number(text, "nativeTitleWindows=") == 0 && pub > 0) {
-		w->publications = pub;
-		w->ok = 1;
-		return 1;
-	}
-	w->publications = 0;
-	return 0;
-}
-
 static int
 resolve_installed_root(char out[PATH_MAX])
 {
@@ -749,24 +656,22 @@ resolve_installed_root(char out[PATH_MAX])
 	pid_t watcher;
 	uid_t uid = getuid();
 
-	snprintf(rec, sizeof(rec), "%s%smkd/panel/menus.pid",
+	snprintf(rec, sizeof(rec), "%s%smkd/panel/host.pid",
 	         td && *td ? td : "/tmp/",
 	         td && *td && td[strlen(td) - 1] == '/' ? "" : "/");
 	text = test_read_alloc(rec, NULL);
 	if (!text) {
-		fputs("Installed Global Menu watcher is not running\n",
-		      stderr);
+		fputs("Installed panel host is not running\n", stderr);
 		return 0;
 	}
 	watcher = (pid_t)strtol(text, &end, 10);
 	free(text);
 	if (watcher <= 0 || *end != ' ' || kill(watcher, 0) != 0) {
-		fputs("Installed Global Menu watcher is not running\n",
-		      stderr);
+		fputs("Installed panel host is not running\n", stderr);
 		return 0;
 	}
 	if (proc_pidpath(watcher, path, sizeof(path)) <= 0) {
-		fputs("Menu owner executable unavailable\n", stderr);
+		fputs("Panel host executable unavailable\n", stderr);
 		return 0;
 	}
 	if ((sfx = strstr(path, "/panel-session")) &&
@@ -777,10 +682,10 @@ resolve_installed_root(char out[PATH_MAX])
 		if (proc_pidinfo(watcher, PROC_PIDTBSDINFO, 0, &info,
 		                 sizeof(info)) != (int)sizeof(info) ||
 		    info.pbi_uid != uid) {
-			fputs("Menu supervisor ownership changed\n", stderr);
+			fputs("Panel supervisor ownership changed\n", stderr);
 			return 0;
 		}
-		snprintf(want, sizeof(want), "%.*s/menubar-bar",
+		snprintf(want, sizeof(want), "%.*s/panel-items",
 		         (int)(sfx - path), path);
 		n = proc_listchildpids(watcher, kids, (int)sizeof(kids));
 		for (i = 0; i < n; i++) {
@@ -792,8 +697,7 @@ resolve_installed_root(char out[PATH_MAX])
 			    proc_pidpath(kids[i], kp, sizeof(kp)) > 0 &&
 			    !strcmp(kp, want)) {
 				if (found) {
-					fputs("Multiple Global Menu watcher "
-					      "children\n",
+					fputs("Multiple panel host children\n",
 					      stderr);
 					return 0;
 				}
@@ -801,8 +705,7 @@ resolve_installed_root(char out[PATH_MAX])
 			}
 		}
 		if (!found) {
-			fputs("Global Menu watcher child is unavailable\n",
-			      stderr);
+			fputs("Panel host child is unavailable\n", stderr);
 			return 0;
 		}
 		watcher = found;
@@ -811,9 +714,9 @@ resolve_installed_root(char out[PATH_MAX])
 	            (int)sizeof(info) ||
 	    info.pbi_uid != uid ||
 	    proc_pidpath(watcher, path, sizeof(path)) <= 0 ||
-	    !(sfx = strstr(path, "/build/menubar-bar")) ||
-	    strcmp(sfx, "/build/menubar-bar") != 0) {
-		fputs("Global Menu watcher identity changed\n", stderr);
+	    !(sfx = strstr(path, "/build/panel-items")) ||
+	    strcmp(sfx, "/build/panel-items") != 0) {
+		fputs("Panel host identity changed\n", stderr);
 		return 0;
 	}
 	if ((size_t)(sfx - path) >= PATH_MAX)
@@ -836,7 +739,7 @@ main(int argc, char **argv)
 	CGPoint toolbar_point = CGPointZero, pointer, away, edge;
 	unsigned window = 0, i;
 	unsigned long long space = 0, wall = 0;
-	unsigned long height, publications, after_height;
+	unsigned long height, after_height;
 	double y = 0, hold = 1;
 	int entered = 0, launched_textedit = 0;
 	char *end, *status = NULL;
@@ -849,7 +752,6 @@ main(int argc, char **argv)
 	CGEventRef event;
 	CGRect display;
 	pid_t orig_pid = 0, existing_pid = 0, target_pid = 0;
-	struct runtime_wait rw = { 0 };
 
 	if (new_space)
 		argc--;
@@ -1110,18 +1012,9 @@ main(int argc, char **argv)
 	       height > 0 && height != ULONG_MAX && height == after_height,
 	       after_vis, after_pose, after_frame.size.width,
 	       fs_invariants_ok);
-	rw.root = root;
-	rw.pid = target_pid;
-	wait_for(3, runtime_titles_retired, &rw);
-	if (!rw.text && rw.err_msg) {
-		err_msg = rw.err_msg;
-		goto cleanup;
-	}
-	publications = rw.ok ? rw.publications : 0;
-	printf("retiredTitlePublications=%lu\n", publications);
 	result = shown && hidden && held && fs_invariants_ok && height > 0 &&
 	                         height != ULONG_MAX &&
-	                         height == after_height && publications > 0 ?
+	                         height == after_height ?
 	                 0 :
 	                 1;
 
@@ -1129,7 +1022,6 @@ cleanup:
 	if (err_msg)
 		fprintf(stderr, "%s\n", err_msg);
 	free(status);
-	free(rw.text);
 	if (opened_ax_window) {
 		struct close_wait cw;
 

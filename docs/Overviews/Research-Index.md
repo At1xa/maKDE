@@ -47,19 +47,11 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 
 - [Menu Control](../Library/Menu-Control.md) — Commands between controllers and loaded menu runtimes.
 
-- [Menu Input](../Library/Menu-Input.md) — Popup ownership, title hit testing and keyboard navigation.
-
 - [Native Events](../Library/Native-Events.md) — Native menu event callbacks and method-hook retirement.
-
-- [Menu Session](../Library/Menu-Session.md) — Popup switching, title gestures and deferred window close.
 
 - [Popup Hold](../Library/Popup-Hold.md) — Preserve popup windows across a menu switch and retire hooks.
 
-- [Menu View](../Library/Menu-View.md) — Menu drawing, tracking and accessibility view lifecycle.
-
-- [Menu Model](../Library/Menu-Model.md) — Immutable menu titles, text lines and geometry.
-
-- [Popup Menu](../Library/Popup-Menu.md) — Independent popup menus with original actions and delegates.
+- [Popup Menu](../Library/Popup-Menu.md) — Bottom and top anchored popup menu presentation.
 
 - [Status Accessibility](../Library/Status-Accessibility.md) — Public accessibility action selection for retired status items.
 

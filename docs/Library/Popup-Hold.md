@@ -6,6 +6,14 @@ Preserve popup windows across a menu switch and retire hooks.
 
 `void mkd_popup_hold_end(int early);`
 
+`id mkd_popup_hold_take(void);`
+
+`void mkd_popup_hold_release(id windows);`
+
+`int mkd_popup_on_show(Class popup, void (*shown)(id window));`
+
+`void mkd_popup_display(id window);`
+
 `int mkd_popup_hold_remove(void);`
 
 `struct MkdPopupHold mkd_popup_hold_status(void);`
@@ -24,23 +32,28 @@ Inherited close behavior is preserved on the selected popup class without
 modifying its superclass.
 
 During a hold, close requests retain windows in arrival order.
-Showing a different popup releases the pending windows through the saved close
-implementation.
+Showing a different popup calls `mkd_popup_display()` to draw the window and
+flush its Core Animation transaction before closing pending windows.
 Showing a held window or hiding a window does not finish the hold.
-A one-shot timer releases pending windows after 100 milliseconds when no
-replacement popup appears.
-Repeated begin calls during the same hold do not create more timers.
 
-`mkd_popup_hold_end()` cancels the timer and releases pending windows in order.
+`mkd_popup_hold_end()` releases pending windows in order.
 The pending array is detached before calling native close methods, so reentrant
 cleanup cannot replay that array.
 A true *early* argument counts an unfinished switch only while a hold is active.
 Repeated end calls do nothing.
 
+`mkd_popup_hold_take()` transfers the pending windows to the caller and clears
+the current hold. The caller must pass the result to `mkd_popup_hold_release()`
+once, before removing the hooks. The [Tray](../Overviews/Tray.md) uses this
+transfer when another owner must respond to a replayed click.
+
+`mkd_popup_on_show()` installs a one-shot callback for the next popup shown
+after display and flush. Pass a null callback to cancel the callback when a menu returns
+without opening.
+
 ### Retirement
 
-`mkd_popup_hold_remove()` first ends the hold, releasing retained windows and
-cancelling the timer.
+`mkd_popup_hold_remove()` cancels the callback and ends the hold.
 The function restores close and visibility implementations when the module's
 wrapper is still the current implementation.
 
@@ -59,24 +72,23 @@ Counters survive removal and later reinstallation.
 ## Return Values
 
 `mkd_popup_hold_begin()` returns one for an active hold and zero if the class,
-method encodings or timer allocation cannot be admitted.
+method encodings or pending array allocation prevent a hold.
 A different class is refused while hooks for another class remain.
+
+`mkd_popup_on_show()` returns one on success and zero if the visibility hook
+cannot be installed.
 
 `mkd_popup_hold_remove()` returns one after both hooks have retired, including
 repeated calls without hooks, and zero while another wrapper still chains through this module.
 
 ## Files
 
-- `src/menubar/popup.c`: Method wrappers, retained windows, fallback timer and retirement.
+- `src/menubar/popup-hold.c` implements the wrappers, window retention and retirement.
 
-- `tests/popup-hold.m`: Ordering, visibility, timeout, inherited close, retained-window cleanup,
-  retirement and foreign-wrapper rehook.
-
-- `tests/menubar-bar.m`: Windowless owner publication, host actions, build replacement and withdrawal.
-  Popup method restoration is checked by `tests/popup-hold.m`.
+- `tests/popup-hold.m` checks ordering, visibility, callback cancellation,
+  window transfer, inherited close, retained-window cleanup and retirement.
 
 ## See Also
 
 - [Popup menus](Popup-Menu.md)
-- [Menu View](Menu-View.md)
 - [Runtime Failures](../Overviews/Runtime-Failures.md)

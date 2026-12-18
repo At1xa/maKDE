@@ -364,12 +364,6 @@ mkd_remote_publish(const char *k, id m)
 }
 
 void
-mkd_remote_announce(id o)
-{
-	shost_or_dnc(6, mkd_ns_utf8(o), "org.makde.panel.menu", o);
-}
-
-void
 mkd_remote_popup(id message)
 {
 	if (message)

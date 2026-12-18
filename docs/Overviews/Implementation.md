@@ -76,14 +76,8 @@ The runtime layout and recovery rules are in
   The host selects each Space's menu from its front-application map.
   [Panel modules](Panel.md) define state and endpoint ownership.
 
-- `src/menubar/bar.c`, `src/menubar/menu-model.c`: Read NSMenuItem content, preserve NSMenu actions and submenus, and attach the native Help search popup (`_previousMenu`).
-  Scoped tracking hooks provide switching, keyboard navigation, cancellation and accessibility.
-  Integrated sources publish titles; panel presses return through `remote-open` at pushed slots.
-  [Menu Input](../Library/Menu-Input.md) defines tracking ownership.
-
-- `src/objc-hook.h`, `src/menubar/native-titles.c`: Admit AppKit methods by exact image UUID and runtime encoding, retire title replicants and gate recreation.
-  Retired source requests publish zero title-window IDs while native policy remains active.
-  Restoration rebuilds current menus and displays and republishes fresh source IDs.
+- `src/menubar/status-menus.c`, `src/menubar/server-popup.c`: Intercept `MenuBarAgent`'s `MBMenuBarItemXPCClient` stream directly so Global Menu titles publish without per-app injection.
+  WindowServer hooks anchor native menu popups symmetrically against top or bottom panels.
   [Menu Ownership](Menu-Ownership.md) defines the admitted boundary.
 
 - `src/menubar/status-lifecycle.c`, `src/menubar/status-model.c`: Own base-item construction, custom-model retirement, backing gates and restoration.
