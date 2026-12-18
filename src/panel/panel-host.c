@@ -1948,6 +1948,154 @@ host_ensure_primary_views(id self, const struct mkd_space_active *act,
 }
 
 static void
+host_layout_primary_content(id self, id window, id view, CGRect cbounds,
+                            uint32_t display, uint32_t d0, double status_total,
+                            pid_t owner, double *content_time,
+                            double *remote_time)
+{
+	HS *s = host_state(self);
+	id ta, fb;
+	double t0 = content_time ? host_now() : 0.0, menu_end = 0.0;
+
+	if ((ta = MID(view, "iconTaskManager"))) {
+		MV1(ta, "setActivePID:", id, mkd_integer(owner));
+		MV1(ta, "setTopEdge:", BOOL, (!s->config.bottom));
+	}
+	fb = host_global_menu_in(window);
+	MV1(view, "setMenuEnd:", CGFloat,
+	    (mkd_host_menu_end_get(&s->host_state, owner, &menu_end) &&
+	                     menu_end > 0.0 ?
+	             menu_end :
+	             (fb ? MD(fb, "menuEnd") : 0.0)));
+	MV1(view, "setStatusWidth:", CGFloat,
+	    display == d0 ? status_total : 0.0);
+	MV(view, "layoutSubtreeIfNeeded");
+	if (content_time)
+		*content_time += host_now() - t0;
+	if (remote_time)
+		t0 = host_now();
+	host_layout_remote_tray(self, window);
+	host_layout_remote_menu(self, window, owner);
+	if (remote_time)
+		*remote_time += host_now() - t0;
+	if ((fb = host_global_menu_in(window))) {
+		CGRect ff = cbounds;
+		ff.origin.x = MD(view, "menuStart") - MD(fb, "contentLeft");
+		ff.size.width = fmax(0.0, (double)CGRectGetMaxX(cbounds) -
+		                                  ff.origin.x);
+		mkd_set_frame_if(fb, ff);
+	}
+}
+
+static BOOL
+host_needs_primary_promotion(id self, const struct mkd_space_active *act)
+{
+	HS *s = host_state(self);
+	unsigned long i, nwin = mkd_count(s->windows);
+
+	for (i = 0; i < nwin && i < s->space_target_count; i++) {
+		SPT t = s->space_targets[i];
+		id w, v;
+
+		if (!mkd_space_target_active(&t, act))
+			continue;
+		if (t.fullscreen &&
+		    !(s->panel_reveals && i < s->panel_reveal_count &&
+		      s->panel_reveals[i] > 0.0))
+			continue;
+		w = mkd_at(s->windows, i);
+		v = host_view_in(self, NULL, w);
+		if (v && mkd_panel_preview_is_mirror(v))
+			return YES;
+	}
+	return NO;
+}
+
+static void
+host_promote_primary_views(id self, const struct mkd_space_active *act)
+{
+	HS *s = host_state(self);
+	struct display_primary old_prims[16], new_prims[16];
+	size_t nold, nnew, pi;
+	unsigned long i, nwin = mkd_count(s->windows);
+	uint32_t d0;
+	id dp0;
+	double status_total;
+	int pass;
+
+	nold = host_collect_primaries(s, old_prims, LEN(old_prims));
+	for (pi = 0; pi < nold; pi++) {
+		id ov = host_view_in(self, NULL, old_prims[pi].win);
+		if (!ov || mkd_panel_preview_is_mirror(ov))
+			old_prims[pi].win = nil;
+	}
+	mkd_tx_begin();
+	host_ensure_primary_views(self, act, nil);
+	nnew = host_collect_primaries(s, new_prims, LEN(new_prims));
+	d0 = s->space_target_count ? s->space_targets[0].display : 0;
+	dp0 = host_lookup_primary(s, new_prims, nnew, d0);
+	status_total = host_status_total(self);
+	for (pass = 0; pass < 2; pass++)
+		for (i = 0; i < nwin && i < s->space_target_count; i++) {
+			id w = mkd_at(s->windows, i), comp, view;
+			id old_prim = nil;
+			SPT t = s->space_targets[i];
+			BOOL is_mirror;
+			char target_key[48];
+			pid_t owner;
+
+			view = host_view_in(self, NULL, w);
+			if (!view)
+				continue;
+			is_mirror = mkd_panel_preview_is_mirror(view) != 0;
+			for (pi = 0; pi < nold; pi++)
+				if (old_prims[pi].display == t.display) {
+					old_prim = old_prims[pi].win;
+					break;
+				}
+			if (pass == 0) {
+				CGRect body, cbounds;
+
+				if (is_mirror || w == old_prim)
+					continue;
+				if (!(comp = host_composition_in(w)))
+					continue;
+				body = mkd_panel_bg_panel_frame(s->background,
+				                                i);
+				if (!CGRectIsEmpty(body) &&
+				    !CGRectEqualToRect(mkd_frame(comp), body))
+					mkd_setframe(comp, body);
+				set_window_input_region(w, mkd_frame(comp));
+				cbounds = mkd_bounds(comp);
+				mkd_set_frame_if(view, cbounds);
+				mkd_space_key(&t, target_key);
+				owner = mkd_space_owner(&s->space_state,
+				                        target_key);
+				host_layout_primary_content(
+					self, w, view, cbounds, t.display, d0,
+					status_total, owner, NULL, NULL);
+				MV(MID(w, "contentView"), "displayIfNeeded");
+			} else {
+				id pw, pv;
+
+				if (!is_mirror || w != old_prim)
+					continue;
+				pw = host_lookup_primary(s, new_prims, nnew,
+				                         t.display);
+				pv = pw ? host_view_in(self, NULL, pw) : nil;
+				mkd_space_key(&t, target_key);
+				owner = mkd_space_owner(&s->space_state,
+				                        target_key);
+				if (pv && pv != view)
+					mkd_panel_preview_sync_mirror(view, pv,
+					                              owner);
+				host_sync_tray_mirror(self, w, dp0, NO);
+			}
+		}
+	mkd_tx_commit();
+}
+
+static void
 append_tray_report(id window, id trays, double top, unsigned long *tray_l,
                    unsigned long *raster_l, unsigned long *applet_l)
 {
@@ -2271,12 +2419,17 @@ host_sync_panel_visibility(id self, BOOL refresh_non_fs, BOOL refresh_mat,
 					host_effective_reveal(s, i, active, 1);
 			set_reveal(s, i, rv);
 			host_position_reveal_window(self, i, w, t, rv);
+			if (active && rv > 0.0 &&
+			    host_needs_primary_promotion(self, &act))
+				host_promote_primary_views(self, &act);
 			host_set_vis(self, w, &t, active, rv);
 			want_mat = active && rv > 0.0 && mkd_visible(w);
 		} else if (refresh_non_fs && active) {
 			BOOL was_vis = mkd_visible(w);
 			set_reveal(s, i, 1.0);
 			host_position_reveal_window(self, i, w, t, 1.0);
+			if (host_needs_primary_promotion(self, &act))
+				host_promote_primary_views(self, &act);
 			host_set_vis(self, w, &t, YES, 1.0);
 			want_mat = !was_vis && mkd_visible(w);
 		} else {
@@ -2693,9 +2846,9 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 	for (pass = 0; pass < 2; pass++)
 		for (i = 0; i < nwin && i < nscr && i < s->space_target_count;
 		     i++) {
-			id window = mkd_at(s->windows, i), comp, view, fb, ta;
+			id window = mkd_at(s->windows, i), comp, view, fb;
 			SPT target = s->space_targets[i];
-			double reveal, t0, menu_end = 0;
+			double reveal, t0;
 			CGRect body, cbounds, ff;
 			BOOL input_changed = NO, comp_changed, on_space,
 			     is_mirror;
@@ -2793,45 +2946,24 @@ host_layout_panels_impl(id self, double now, BOOL anim_only)
 					host_layout_remote_menu(self, window,
 					                        owner);
 				remote_time += host_now() - t0;
+			} else if (!anim_only) {
+				host_layout_primary_content(
+					self, window, view, cbounds,
+					target.display, d0, status_total,
+					owner, &content_time, &remote_time);
 			} else {
-				if (!anim_only) {
-					if ((ta = MID(view,
-					              "iconTaskManager"))) {
-						MV1(ta, "setActivePID:", id,
-						    mkd_integer(owner));
-						MV1(ta, "setTopEdge:", BOOL,
-						    (!s->config.bottom));
-					}
-					fb = host_global_menu_in(window);
-					MV1(view, "setMenuEnd:", CGFloat,
-					    (mkd_host_menu_end_get(
-						     &s->host_state, owner,
-						     &menu_end) &&
-					                     menu_end > 0.0 ?
-					             menu_end :
-					             (fb ? MD(fb, "menuEnd") :
-					                   0.0)));
-					MV1(view, "setStatusWidth:", CGFloat,
-					    target.display == d0 ?
-					            status_total :
-					            0.0);
+				if (comp_changed)
 					MV(view, "layoutSubtreeIfNeeded");
-				} else if (comp_changed) {
-					MV(view, "layoutSubtreeIfNeeded");
-				}
 				content_time += host_now() - t0;
 				t0 = host_now();
-				if (anim_only)
-					host_reposition_remote_tray(self,
-					                            window);
-				else
-					host_layout_remote_tray(self, window);
-				if (!anim_only || comp_changed)
+				host_reposition_remote_tray(self, window);
+				if (comp_changed)
 					host_layout_remote_menu(self, window,
 					                        owner);
 				remote_time += host_now() - t0;
 			}
-			if ((!anim_only || comp_changed) &&
+			if ((is_mirror || anim_only) &&
+			    (!anim_only || comp_changed) &&
 			    (fb = host_global_menu_in(window))) {
 				ff = cbounds;
 				ff.origin.x = MD(view, "menuStart") -
@@ -4294,9 +4426,16 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 		s->panel_reveals[i] = amount;
 		if (!bot && amount > 0.0 && amount < 1.0)
 			partial_fs = YES;
-		if (host_position_reveal_window(self, i, win, target, amount))
+		if (host_position_reveal_window(self, i, win, target,
+		                                amount)) {
 			changed = YES;
+			s->input_regions_deferred = YES;
+		}
 		want = isfinite(amount) && amount > 0.0 && on_space;
+		if (want && host_needs_primary_promotion(self, &act)) {
+			host_promote_primary_views(self, &act);
+			changed = YES;
+		}
 		if (want != (mkd_visible(win) != 0) &&
 		    host_set_vis(self, win, &target, on_space, amount))
 			vis_changed = changed = YES;
@@ -4335,6 +4474,8 @@ host_reveal_space(id self, SEL cmd, uint64_t space)
 			changed = NO;
 		}
 	}
+	if (!partial_fs && s->input_regions_deferred)
+		host_flush_deferred_input_regions(self);
 	if (partial_fs) {
 		if (changed || vis_changed)
 			s->source_layouts_deferred = YES;
@@ -4356,30 +4497,35 @@ host_step_bottom_reveal(id self, double now)
 		pause_link(s->bottom_reveal_link);
 		return;
 	}
-	amount = fmin(
-		fmax(mkd_panel_motion_value(s->bottom_reveal_motion, now),
-		     0.0),
-		1.0);
+	amount =
+		fmin(fmax(mkd_panel_motion_value(s->bottom_reveal_motion, now),
+		          0.0),
+		     1.0);
 	show_reveal = s->bottom_reveal_motion.target > 0.0 ?
-		              fmax(amount, 1e-6) :
-		              amount;
+	                      fmax(amount, 1e-6) :
+	                      amount;
 	nwin = mkd_count(s->windows);
 	mkd_space_active_init(&act, s->space_topology, s->space_targets,
-		               s->space_target_count);
+	                      s->space_target_count);
 	for (i = 0; i < s->space_target_count && i < nwin; i++) {
 		SPT target = s->space_targets[i];
 		id win;
+		BOOL on_space;
 		if (!target.screen || !target.fullscreen ||
 		    !MSG1(BOOL, s->current_panels,
-			  "containsIndex:", unsigned long, i))
+		          "containsIndex:", unsigned long, i))
 			continue;
 		s->panel_reveals[i] = show_reveal;
 		win = mkd_at(s->windows, i);
 		if (host_position_reveal_window(self, i, win, target, amount))
 			s->input_regions_deferred = YES;
-		if (host_set_vis(self, win, &target,
-			         mkd_space_target_active(&target, &act),
-			         show_reveal))
+		on_space = mkd_space_target_active(&target, &act);
+		if (on_space && show_reveal > 0.0 &&
+		    host_needs_primary_promotion(self, &act)) {
+			host_promote_primary_views(self, &act);
+			vis_changed = YES;
+		}
+		if (host_set_vis(self, win, &target, on_space, show_reveal))
 			vis_changed = YES;
 	}
 	settled = !mkd_panel_motion_active(s->bottom_reveal_motion, now);
@@ -5901,6 +6047,14 @@ mkd_panel_host_field(id host, const char *name)
 		  offsetof(struct host_state, reveal_settle_source) },
 		{ "bottom_reveal_link",
 		  offsetof(struct host_state, bottom_reveal_link) },
+		{ "model", offsetof(struct host_state, model) },
+		{ "host_state", offsetof(struct host_state, host_state) },
+		{ "tray_surfaces",
+		  offsetof(struct host_state, tray_surfaces) },
+		{ "source_layouts",
+		  offsetof(struct host_state, source_layouts) },
+		{ "input_regions_deferred",
+		  offsetof(struct host_state, input_regions_deferred) },
 	};
 	size_t i;
 

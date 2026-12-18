@@ -14,17 +14,22 @@
 
 #include "helpers.h"
 
+#include "../src/objc-hook.h"
 #include "../src/objc.h"
 #include "../src/menubar/panel-geometry.h"
 #include "../src/menubar/spaces.h"
 #include "../src/menubar/surface.h"
 #include "../src/menubar/panel-background.h"
 #include "../src/panel/composition-cache.h"
+#include "../src/panel/dock-items.h"
 #include "../src/panel/docking.h"
 #include "../src/panel/host-state.h"
+#include "../src/panel/icon-task-manager.h"
 #include "../src/panel/panel-host.h"
+#include "../src/panel/preview.h"
 #include "../src/panel/space-fronts.h"
 #include "../src/panel/space-state.h"
+#include "../src/panel/tray-item-view.h"
 
 extern double CACurrentMediaTime(void);
 extern id NSRunLoopCommonModes;
@@ -1550,6 +1555,518 @@ test_cartesian_reveal_invariants(const char *root)
 	           "{top,bottom} states satisfy universal invariants");
 }
 
+struct fs_dock_fix_data {
+	id fixture;
+};
+
+static Class fs_dock_fix_cls;
+static ptrdiff_t fs_dock_fix_off;
+
+static struct fs_dock_fix_data *
+fs_dock_fix_state(id self)
+{
+	return (struct fs_dock_fix_data *)((char *)self + fs_dock_fix_off);
+}
+
+static void
+fs_dock_fix_dealloc(id self, SEL cmd)
+{
+	struct objc_super super = { self, mkd_dock_items_class() };
+
+	mkd_assign(&fs_dock_fix_state(self)->fixture, nil);
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
+}
+
+static id
+fs_dock_fix_snapshot(id self, SEL cmd)
+{
+	(void)cmd;
+	return fs_dock_fix_state(self)->fixture;
+}
+
+static Class
+ensure_fs_dock_fixture(void)
+{
+	Class type;
+
+	if (fs_dock_fix_cls)
+		return fs_dock_fix_cls;
+	type = mkd_class_allocate(mkd_dock_items_class(), "FSInvDockFixture_",
+	                          &fs_dock_fix_cls);
+	CHECK(type != Nil);
+	CHECK(mkd_class_ivar(type, "data", sizeof(struct fs_dock_fix_data),
+	                     "{FSInvDockFixture=}"));
+	CHECK(mkd_class_method(type, "dealloc", (IMP)fs_dock_fix_dealloc,
+	                       NULL));
+	CHECK(mkd_class_method(type, "snapshot", (IMP)fs_dock_fix_snapshot,
+	                       "@@:"));
+	objc_registerClassPair(type);
+	fs_dock_fix_off =
+		ivar_getOffset(class_getInstanceVariable(type, "data"));
+	fs_dock_fix_cls = type;
+	return type;
+}
+
+static id
+make_fs_dock_model(void)
+{
+	id model = MID((id)ensure_fs_dock_fixture(), "new");
+	id item = mkd_dict();
+	id url = STR("file:///Applications/FullscreenFixture.app");
+	id arr;
+
+	mkd_put(item, "id", url);
+	mkd_put(item, "url", url);
+	mkd_put(item, "role", STR("application"));
+	mkd_put(item, "label", STR("Fixture app"));
+	mkd_put(item, "active", mkd_boolean(1));
+	mkd_put(item, "running", mkd_boolean(1));
+	arr = MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *, &item,
+	           unsigned long, 1UL);
+	mkd_assign(&fs_dock_fix_state(model)->fixture, arr);
+	MV(model, "refresh");
+	return MID(model, "autorelease");
+}
+
+static id
+make_preview_panel_window(CGRect frame, const struct mkd_space_target *target,
+                          const char *root, id cfg, id model, BOOL mirror,
+                          id *comp_out, id *view_out)
+{
+	id win = make_panel_window(frame);
+	id clip = MID(win, "contentView");
+	id comp = mkd_at(MID(clip, "subviews"), 0);
+	id view = MSG3(id, MID((id)mkd_panel_preview_class(), "alloc"),
+	               "initWithRoot:model:mirror:", id, STR(root), id, model,
+	               BOOL, mirror);
+	id body_cfg = MID(cfg, "mutableCopy");
+
+	mkd_space_bind(win, target);
+	MV1(view, "setWantsLayer:", BOOL, YES);
+	MV1(view, "setDrawsChrome:", BOOL, YES);
+	MV1(view, "setDrawsBackground:", BOOL, NO);
+	MV1(view, "setFrame:", CGRect, mkd_bounds(comp));
+	mkd_put(body_cfg, "floating", mkd_boolean(0));
+	MV1(view, "setSurfaceConfiguration:", id, body_cfg);
+	CFRelease(body_cfg);
+	MV1(comp, "addSubview:", id, view);
+	MV(view, "start");
+	if (comp_out)
+		*comp_out = comp;
+	if (view_out)
+		*view_out = view;
+	CFRelease(view);
+	return win;
+}
+
+static unsigned long
+count_tray_views(id comp)
+{
+	Class rv_cls = mkd_tray_item_view_class();
+	id subs = comp ? MID(comp, "subviews") : nil;
+	unsigned long i, n = mkd_count(subs), count = 0;
+
+	for (i = 0; i < n; i++)
+		if (object_getClass(mkd_at(subs, i)) == rv_cls)
+			count++;
+	return count;
+}
+
+static id
+hit_test_in_window(id win, id child, CGPoint local_pt)
+{
+	id cv = MID(win, "contentView");
+	id sup = cv ? MID(cv, "superview") : nil;
+	CGPoint wpt = MSG2(CGPoint, child, "convertPoint:toView:", CGPoint,
+	                   local_pt, id, nil);
+	CGPoint hpt =
+		sup ? MSG2(CGPoint, sup, "convertPoint:fromView:", CGPoint,
+		           wpt, id, nil) :
+		      wpt;
+
+	return cv ? MSG1(id, cv, "hitTest:", CGPoint, hpt) : nil;
+}
+
+static id
+make_mock_tray_surfaces(void)
+{
+	id r_item = mkd_dict(), a_item = mkd_dict(), list = mkd_arr();
+
+	mkd_put(r_item, "window", mkd_integer(777));
+	mkd_put(r_item, "length", mkd_integer(28));
+	mkd_put(r_item, "raster", mkd_boolean(1));
+	mkd_put(r_item, "interactive", mkd_boolean(1));
+	mkd_put(r_item, "position", mkd_integer(100));
+	mkd_add(list, r_item);
+
+	mkd_put(a_item, "window", mkd_integer(778));
+	mkd_put(a_item, "length", mkd_integer(28));
+	mkd_put(a_item, "applet", STR("wifi"));
+	mkd_put(a_item, "interactive", mkd_boolean(1));
+	mkd_put(a_item, "position", mkd_integer(200));
+	mkd_add(list, a_item);
+	return list;
+}
+
+static void
+test_fullscreen_tray_interactive_transfer(const char *root)
+{
+	static const struct {
+		const char *label;
+		const char *location;
+		int floating;
+		int bottom;
+	} cases[3] = {
+		{ "top attached", "top", 0, 0 },
+		{ "top floating", "top", 1, 0 },
+		{ "bottom", "bottom", 0, 1 },
+	};
+	id screen = MID(CLS("NSScreen"), "mainScreen");
+	CGRect sf;
+	uint32_t display;
+	char desk_key[48];
+	int ci;
+
+	check_section(
+		"Fullscreen reveal primary transfer for tray & task clicks");
+	if (!screen) {
+		id list = mkd_screens();
+		screen = mkd_count(list) ? mkd_at(list, 0) : nil;
+	}
+	REQUIRE(screen != nil, "No NSScreen available for transfer test");
+	sf = mkd_frame(screen);
+	display = mkd_screen_display(screen);
+	snprintf(desk_key, sizeof(desk_key), "%u:1001", (unsigned)display);
+
+	for (ci = 0; ci < 3; ci++) {
+		id cfg = mkd_dict(), host, model, wins, scrs, cur, err = nil;
+		id w_desk, w_fs, comp_desk = nil, comp_fs = nil;
+		id v_desk = nil, v_fs = nil;
+		id t777, t778, orig_t777, orig_t778, ta, orig_ta;
+		id hit_777, hit_778, hit_ta;
+		struct mkd_panel_bg *bg;
+		struct mkd_host_state *hs;
+		struct mkd_space_target *targets;
+		double *reveals, tray_right, max_x;
+		CGRect cb, f777, f778, taf;
+		CGPoint c777, c778, cta;
+		BOOL *running_ptr, *src_def_ptr, *inp_def_ptr;
+		id *topo_ptr, *wins_ptr, *scrs_ptr, *cur_ptr;
+		id *model_ptr, *tray_surf_ptr, *bot_link_ptr;
+		struct mkd_space_target **tg_ptr;
+		size_t *tcnt_ptr, *rcnt_ptr;
+		double **rev_ptr;
+		struct mkd_panel_motion *bot_anim;
+		Method ml_m = NULL, pb_m = NULL;
+		IMP ml_orig = NULL, pb_orig = NULL;
+		char msg[160];
+
+		mkd_put(cfg, "thickness", mkd_integer(48));
+		mkd_put(cfg, "location", STR(cases[ci].location));
+		mkd_put(cfg, "floating", mkd_boolean(cases[ci].floating));
+		mkd_put(cfg, "integrated", mkd_boolean(1));
+		mkd_put(cfg, "opacityMode", STR("translucent"));
+		mkd_put(cfg, "blurStrength", mkd_integer(0));
+		mkd_put(cfg, "clock", mkd_boolean(0));
+		if (cases[ci].bottom)
+			mkd_put(cfg, "fullscreenReveal", mkd_boolean(1));
+
+		host = MSG2(id, MID((id)mkd_panel_host_class(), "alloc"),
+		            "initWithRoot:configuration:", id, STR(root), id,
+		            cfg);
+		REQUIRE(host != nil, "Failed to allocate transfer host");
+
+		running_ptr = host_field(host, "running");
+		src_def_ptr = host_field(host, "source_layouts_deferred");
+		inp_def_ptr = host_field(host, "input_regions_deferred");
+		topo_ptr = host_field(host, "space_topology");
+		wins_ptr = host_field(host, "windows");
+		scrs_ptr = host_field(host, "screens");
+		cur_ptr = host_field(host, "current_panels");
+		tg_ptr = host_field(host, "space_targets");
+		tcnt_ptr = host_field(host, "space_target_count");
+		rev_ptr = host_field(host, "panel_reveals");
+		rcnt_ptr = host_field(host, "panel_reveal_count");
+		model_ptr = host_field(host, "model");
+		tray_surf_ptr = host_field(host, "tray_surfaces");
+		bot_link_ptr = host_field(host, "bottom_reveal_link");
+		bot_anim = host_field(host, "bottom_reveal_motion");
+		hs = host_field(host, "host_state");
+		bg = *(struct mkd_panel_bg **)host_field(host, "background");
+		REQUIRE(bg != NULL && hs != NULL &&
+		                host_field(host, "source_layouts") != NULL,
+		        "Transfer host fields available");
+
+		model = make_fs_dock_model();
+		mkd_assign(model_ptr, model);
+		mkd_host_status_register(hs, 4242);
+		MV2(*tray_surf_ptr, "setObject:forKey:", id,
+		    make_mock_tray_surfaces(), id, mkd_integer(4242));
+
+		targets = calloc(2, sizeof(*targets));
+		reveals = calloc(2, sizeof(*reveals));
+		REQUIRE(targets && reveals, "OOM");
+		targets[0] = (struct mkd_space_target){ screen, sf,   display,
+		                                        1001,   1001, 0 };
+		targets[1] = (struct mkd_space_target){ screen, sf,   display,
+		                                        2001,   2002, 1 };
+		reveals[0] = 1.0;
+		reveals[1] = 0.0;
+
+		w_desk = make_preview_panel_window(
+			mkd_panel_bg_surface(cfg, screen, NO).window,
+			&targets[0], root, cfg, model, NO, &comp_desk,
+			&v_desk);
+		w_fs = make_preview_panel_window(
+			mkd_panel_bg_surface(cfg, screen, YES).window,
+			&targets[1], root, cfg, model, YES, &comp_fs, &v_fs);
+
+		wins = *wins_ptr;
+		MV(wins, "removeAllObjects");
+		MV1(wins, "addObject:", id, w_desk);
+		MV1(wins, "addObject:", id, w_fs);
+		scrs = mkd_arr();
+		mkd_add(scrs, screen);
+		mkd_add(scrs, screen);
+		mkd_assign(scrs_ptr, scrs);
+		free(*tg_ptr);
+		*tg_ptr = targets;
+		*tcnt_ptr = 2;
+		free(*rev_ptr);
+		*rev_ptr = reveals;
+		*rcnt_ptr = 2;
+		*running_ptr = YES;
+
+		REQUIRE(mkd_panel_bg_update(bg, cfg, targets, 2, wins, NO,
+		                            &err),
+		        "transfer background update succeeded");
+
+		/* 1. Start on Desktop Space A (reveal={1.0, 0.0}). */
+		mkd_assign(topo_ptr, make_topology(1001));
+		cur = MSG1(id, CLS("NSIndexSet"),
+		           "indexSetWithIndex:", unsigned long, 0UL);
+		mkd_assign(cur_ptr, cur);
+		MV1(host, "adoptDesktop:", id, STR(desk_key));
+		MV(host, "layoutPanels");
+
+		orig_t777 =
+			mkd_panel_child(comp_desk, STR("tray/4242/777"), NULL);
+		orig_t778 =
+			mkd_panel_child(comp_desk, STR("tray/4242/778"), NULL);
+		orig_ta = MID(v_desk, "iconTaskManager");
+		snprintf(msg, sizeof(msg),
+		         "[%s] desktop starts primary with both tray views & "
+		         "task manager",
+		         cases[ci].label);
+		check_that(!mkd_panel_preview_is_mirror(v_desk) &&
+		                   mkd_panel_preview_is_mirror(v_fs) &&
+		                   orig_t777 != nil && orig_t778 != nil &&
+		                   count_tray_views(comp_desk) == 2 &&
+		                   count_tray_views(comp_fs) == 0 &&
+		                   orig_ta != nil &&
+		                   MID(v_fs, "iconTaskManager") == nil,
+		           msg);
+
+		/* 2. Switch to hidden Fullscreen Space B (reveal={1.0, 0.0}).
+		 */
+		mkd_assign(topo_ptr, make_topology(2001));
+		cur = MSG1(id, CLS("NSIndexSet"),
+		           "indexSetWithIndex:", unsigned long, 1UL);
+		mkd_assign(cur_ptr, cur);
+		reveals[0] = 1.0;
+		reveals[1] = 0.0;
+		MV(host, "layoutPanels");
+
+		snprintf(msg, sizeof(msg),
+		         "[%s] hidden fullscreen Space B keeps w_fs mirror & "
+		         "w_desk interactive",
+		         cases[ci].label);
+		check_that(MSG(BOOL, w_fs, "isVisible") == NO &&
+		                   mkd_panel_preview_is_mirror(v_fs) &&
+		                   !mkd_panel_preview_is_mirror(v_desk) &&
+		                   count_tray_views(comp_desk) == 2 &&
+		                   count_tray_views(comp_fs) == 0 &&
+		                   MID(v_desk, "iconTaskManager") == orig_ta &&
+		                   MID(v_fs, "iconTaskManager") == nil,
+		           msg);
+
+		/* 3. Reveal Fullscreen Space B WITHOUT calling layoutPanels or
+		 * measure afterward. */
+		if (!cases[ci].bottom) {
+			mkd_panel_host_set_reveal_reader(mock_reveal_reader);
+			mock_reveal_val = 0.25;
+			MV1(host, "revealSpace:", uint64_t, 2002ULL);
+			snprintf(msg, sizeof(msg),
+			         "[%s] reveal 0.25 promotes w_fs immediately "
+			         "and defers source layouts",
+			         cases[ci].label);
+			check_that(
+				MSG(BOOL, w_fs, "isVisible") == YES &&
+					!mkd_panel_preview_is_mirror(v_fs) &&
+					mkd_panel_preview_is_mirror(v_desk) &&
+					*src_def_ptr == YES,
+				msg);
+
+			mock_reveal_val = 1.0;
+			MV1(host, "revealSpace:", uint64_t, 2002ULL);
+			mkd_panel_host_set_reveal_reader(NULL);
+		} else {
+			virtual_clock_now = 3000.0;
+			mkd_panel_host_set_clock(virtual_clock);
+			stub_mouse_pt = CGPointMake(sf.origin.x + 10.0,
+			                            sf.origin.y + 1.0);
+			stub_pressed_mask = 0UL;
+			ml_m = class_getClassMethod(
+				(Class)CLS("NSEvent"),
+				sel_registerName("mouseLocation"));
+			pb_m = class_getClassMethod(
+				(Class)CLS("NSEvent"),
+				sel_registerName("pressedMouseButtons"));
+			if (ml_m)
+				ml_orig = method_setImplementation(
+					ml_m, (IMP)stub_mouse_location);
+			if (pb_m)
+				pb_orig = method_setImplementation(
+					pb_m, (IMP)stub_pressed_buttons);
+			mkd_panel_host_tick_bottom_reveal(host);
+			virtual_clock_now += 0.5;
+			MV1(host, "bottomRevealFrame:", id, nil);
+		}
+
+		/* 4. Assert full interactivity on revealed Space B. */
+		t777 = mkd_panel_child(comp_fs, STR("tray/4242/777"), NULL);
+		t778 = mkd_panel_child(comp_fs, STR("tray/4242/778"), NULL);
+		ta = MID(v_fs, "iconTaskManager");
+		cb = mkd_bounds(comp_fs);
+		f777 = t777 ? mkd_frame(t777) : CGRectZero;
+		f778 = t778 ? mkd_frame(t778) : CGRectZero;
+		taf = ta ? mkd_frame(ta) : CGRectZero;
+		tray_right = MD(v_fs, "trayRight");
+		max_x = fmax(CGRectGetMaxX(f777), CGRectGetMaxX(f778));
+		c777 = t777 ? CGPointMake(CGRectGetMidX(mkd_bounds(t777)),
+		                          CGRectGetMidY(mkd_bounds(t777))) :
+		              CGPointZero;
+		c778 = t778 ? CGPointMake(CGRectGetMidX(mkd_bounds(t778)),
+		                          CGRectGetMidY(mkd_bounds(t778))) :
+		              CGPointZero;
+		cta = ta ? CGPointMake(CGRectGetMidX(mkd_bounds(ta)),
+		                       CGRectGetMidY(mkd_bounds(ta))) :
+		           CGPointZero;
+		hit_777 = t777 ? hit_test_in_window(w_fs, t777, c777) : nil;
+		hit_778 = t778 ? hit_test_in_window(w_fs, t778, c778) : nil;
+		hit_ta = ta ? hit_test_in_window(w_fs, ta, cta) : nil;
+
+		snprintf(msg, sizeof(msg),
+		         "[%s] revealed Space B owns & hit-tests both tray "
+		         "items aligned to trayRight",
+		         cases[ci].label);
+		check_that(MSG(BOOL, w_fs, "isVisible") == YES &&
+		                   !mkd_panel_preview_is_mirror(v_fs) &&
+		                   mkd_panel_preview_is_mirror(v_desk) &&
+		                   t777 == orig_t777 && t778 == orig_t778 &&
+		                   count_tray_views(comp_fs) == 2 &&
+		                   count_tray_views(comp_desk) == 0 &&
+		                   !CGRectIsEmpty(f777) &&
+		                   !CGRectIsEmpty(f778) &&
+		                   CGRectContainsRect(cb, f777) &&
+		                   CGRectContainsRect(cb, f778) &&
+		                   max_x <= tray_right + 1e-6 &&
+		                   fabs(tray_right - max_x) <= 8.0 &&
+		                   hit_777 == t777 && hit_778 == t778,
+		           msg);
+
+		snprintf(msg, sizeof(msg),
+		         "[%s] revealed Space B owns & hit-tests "
+		         "MKDIconTaskManager",
+		         cases[ci].label);
+		check_that(ta == orig_ta &&
+		                   MID(v_desk, "iconTaskManager") == nil &&
+		                   MID(ta, "superview") == v_fs &&
+		                   !CGRectIsEmpty(taf) && hit_ta != nil &&
+		                   (hit_ta == ta ||
+		                    MSG1(BOOL, hit_ta, "isDescendantOf:", id,
+		                         ta)),
+		           msg);
+
+		snprintf(msg, sizeof(msg),
+		         "[%s] settled Space B flushes deferred flags and "
+		         "keeps finite popup edge",
+		         cases[ci].label);
+		check_that(*src_def_ptr == NO && *inp_def_ptr == NO &&
+		                   isfinite(mkd_panel_popup_edge(w_fs)),
+		           msg);
+
+		/* 5. Round-trip back to Desktop Space A. */
+		if (cases[ci].bottom) {
+			if (*bot_link_ptr) {
+				MV(*bot_link_ptr, "invalidate");
+				mkd_assign(bot_link_ptr, nil);
+			}
+			*bot_anim = (struct mkd_panel_motion){ 0.0, 0.0, 0.0 };
+			mkd_panel_host_set_clock(NULL);
+			if (ml_m && ml_orig)
+				method_setImplementation(ml_m, ml_orig);
+			if (pb_m && pb_orig)
+				method_setImplementation(pb_m, pb_orig);
+		}
+		mkd_assign(topo_ptr, make_topology(1001));
+		cur = MSG1(id, CLS("NSIndexSet"),
+		           "indexSetWithIndex:", unsigned long, 0UL);
+		mkd_assign(cur_ptr, cur);
+		reveals[0] = 1.0;
+		reveals[1] = 0.0;
+		MV(host, "layoutPanels");
+
+		t777 = mkd_panel_child(comp_desk, STR("tray/4242/777"), NULL);
+		t778 = mkd_panel_child(comp_desk, STR("tray/4242/778"), NULL);
+		ta = MID(v_desk, "iconTaskManager");
+		c777 = t777 ? CGPointMake(CGRectGetMidX(mkd_bounds(t777)),
+		                          CGRectGetMidY(mkd_bounds(t777))) :
+		              CGPointZero;
+		c778 = t778 ? CGPointMake(CGRectGetMidX(mkd_bounds(t778)),
+		                          CGRectGetMidY(mkd_bounds(t778))) :
+		              CGPointZero;
+		cta = ta ? CGPointMake(CGRectGetMidX(mkd_bounds(ta)),
+		                       CGRectGetMidY(mkd_bounds(ta))) :
+		           CGPointZero;
+		hit_777 = t777 ? hit_test_in_window(w_desk, t777, c777) : nil;
+		hit_778 = t778 ? hit_test_in_window(w_desk, t778, c778) : nil;
+		hit_ta = ta ? hit_test_in_window(w_desk, ta, cta) : nil;
+
+		snprintf(msg, sizeof(msg),
+		         "[%s] round-trip back to Desktop Space A restores "
+		         "tray & task manager with zero duplicates",
+		         cases[ci].label);
+		check_that(!mkd_panel_preview_is_mirror(v_desk) &&
+		                   mkd_panel_preview_is_mirror(v_fs) &&
+		                   t777 == orig_t777 && t778 == orig_t778 &&
+		                   count_tray_views(comp_desk) == 2 &&
+		                   count_tray_views(comp_fs) == 0 &&
+		                   ta == orig_ta &&
+		                   MID(v_fs, "iconTaskManager") == nil &&
+		                   hit_777 == t777 && hit_778 == t778 &&
+		                   hit_ta != nil &&
+		                   (hit_ta == ta ||
+		                    MSG1(BOOL, hit_ta, "isDescendantOf:", id,
+		                         ta)) &&
+		                   MSG(long, w_desk, "windowNumber") == -1 &&
+		                   MSG(long, w_fs, "windowNumber") == -1,
+		           msg);
+
+		*running_ptr = NO;
+		MV(v_desk, "stop");
+		MV(v_fs, "stop");
+		MV1(w_desk, "orderOut:", id, nil);
+		MV1(w_fs, "orderOut:", id, nil);
+		MV(w_desk, "close");
+		MV(w_fs, "close");
+		MV(wins, "removeAllObjects");
+		mkd_panel_bg_clear(bg);
+		mkd_assign(cur_ptr, nil);
+		CFRelease(host);
+	}
+}
+
 static int
 run_fullscreen_invariants(const char *root)
 {
@@ -1566,6 +2083,7 @@ run_fullscreen_invariants(const char *root)
 	test_stalled_docking_recovery(root);
 	test_bottom_fullscreen_invariants(root);
 	test_cartesian_reveal_invariants(root);
+	test_fullscreen_tray_interactive_transfer(root);
 	mkd_panel_host_set_reveal_reader(NULL);
 	mkd_panel_host_set_clock(NULL);
 	return check_finish("fullscreen-invariants");
