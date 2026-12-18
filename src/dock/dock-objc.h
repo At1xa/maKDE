@@ -17,7 +17,7 @@
 #define U32 uint32_t
 #define U64 uint64_t
 #define GC(s) objc_getClass(s)
-#define SR(s) sel_registerName(s)
+#define SR(s) MKD_SEL(s)
 #define GIV(c, n) class_getInstanceVariable(c, n)
 #define MIMP(m) method_getImplementation(m)
 #define MR(o) MV((o), "release")
@@ -57,7 +57,7 @@ dock_tx(Class tx, int fl)
 			MV((id)tx, "flush");
 		return Nil;
 	}
-	if ((tx = GC("CATransaction"))) {
+	if ((tx = (Class)CLS("CATransaction"))) {
 		MV((id)tx, "begin");
 		MV1((id)tx, "setDisableActions:", U8, 1);
 	}

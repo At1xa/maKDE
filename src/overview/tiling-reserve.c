@@ -375,6 +375,24 @@ any_patched(void)
 			return 1;
 	return 0;
 }
+static inline void
+tb_store(double v)
+{
+	uint64_t bits;
+	memcpy(&bits, &v, sizeof(bits));
+	__atomic_store_n((uint64_t *)(void *)&tr.tb, bits, __ATOMIC_RELEASE);
+}
+
+static inline double
+tb_load(void)
+{
+	uint64_t bits = __atomic_load_n((const uint64_t *)(const void *)&tr.tb,
+	                                __ATOMIC_ACQUIRE);
+	double v;
+	memcpy(&v, &bits, sizeof(v));
+	return v;
+}
+
 void
 mkd_tiling_reserve_restore(void)
 {
@@ -382,7 +400,7 @@ mkd_tiling_reserve_restore(void)
 	int ke = 0, i, stuck = 0, tries;
 	__atomic_store_n(&tr.active, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&tr.cur_top, 0, __ATOMIC_RELEASE);
-	tr.tb = 0.0;
+	tb_store(0.0);
 	__atomic_store_n(&tr.nd, 0u, __ATOMIC_RELEASE);
 	for (i = 5; i >= 0; i--)
 		if (__atomic_load_n(&tr.patched[i], __ATOMIC_ACQUIRE) &&
@@ -447,7 +465,7 @@ mkd_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	if (tr.active) {
 		__atomic_store_n(&tr.nd, no_dock ? 1u : 0u, __ATOMIC_RELEASE);
 		__atomic_store_n(&tr.cur_top, top, __ATOMIC_RELEASE);
-		tr.tb = (double)bottom;
+		tb_store((double)bottom);
 		return 1;
 	}
 	hdr = (const struct mach_header_64 *)_dyld_get_image_header(0);
@@ -482,7 +500,7 @@ mkd_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	tr.sdi_entry = tr.p[4] - 12;
 	__atomic_store_n(&tr.cur_top, top, __ATOMIC_RELEASE);
 	__atomic_store_n(&tr.nd, no_dock ? 1u : 0u, __ATOMIC_RELEASE);
-	tr.tb = (double)bottom;
+	tb_store((double)bottom);
 	for (i = 0; i < 4; i++)
 		tr.ret[i] = tr.p[i + 1] + 4;
 	if (import_page_redirect(tr.mbar_slot, (void *)h_mbar,
@@ -525,7 +543,7 @@ mkd_tiling_reserve_status(char *buf, size_t len)
 	             "tiling=%d top=%u bottom=%.0f no_dock=%u "
 	             "hits=%u,%u,%u,%u,%u layout=%.1f,%.1f dock=%.1f,%.1f,%u",
 	             __atomic_load_n(&tr.active, __ATOMIC_ACQUIRE) ? 1 : 0,
-	             __atomic_load_n(&tr.cur_top, __ATOMIC_ACQUIRE), tr.tb,
+	             __atomic_load_n(&tr.cur_top, __ATOMIC_ACQUIRE), tb_load(),
 	             __atomic_load_n(&tr.nd, __ATOMIC_ACQUIRE),
 	             __atomic_load_n(&tr.mb_hits, __ATOMIC_RELAXED),
 	             __atomic_load_n(&tr.ah_hits, __ATOMIC_RELAXED),

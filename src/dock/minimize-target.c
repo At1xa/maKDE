@@ -65,6 +65,21 @@ static Class tcls, rcls;
 static Ivar riv;
 static ptrdiff_t gbo, bo, no, fo, to, io, xo;
 static char kt, kd, ka, ks, ko;
+static unsigned sup_cnt;
+
+static void
+sup_set(id t, int on)
+{
+	int had = mkd_assoc(t, &ks) != nil;
+	if (on && !had) {
+		mkd_setassoc(t, &ks, MC("NSNull", "null"));
+		sup_cnt++;
+	} else if (!on && had) {
+		mkd_setassoc(t, &ks, nil);
+		if (sup_cnt)
+			sup_cnt--;
+	}
+}
 static int act;
 static unsigned pend;
 static int (*wbounds)(U32, U32, CGRect *), (*wowner)(U32, Psn *),
@@ -127,7 +142,8 @@ live_set(id t, int add)
 		snap = s;
 	}
 	if (!add) {
-		mkd_setassoc(t, &ks, nil);
+		if (sup_cnt)
+			sup_set(t, 0);
 		mkd_setassoc(t, &ko, nil);
 		atile_put(t, nil, 0);
 	}
@@ -444,7 +460,7 @@ upd_f(id s, SEL c)
 	int sup, ord;
 	ENT;
 	LK(lk);
-	sup = mkd_assoc(s, &ks) != nil;
+	sup = sup_cnt && mkd_assoc(s, &ks) != nil;
 	ord = sup && mkd_assoc(s, &ko) != nil;
 	if (ord)
 		mkd_setassoc(s, &ko, nil);
@@ -535,7 +551,7 @@ on_beg(id s, SEL c, double dur, U8 min, U8 anim)
 		ok = 1;
 	}
 	anim = (U8)(ok && anim);
-	mkd_setassoc(s, &ks, anim ? nil : MC("NSNull", "null"));
+	sup_set(s, !anim);
 	mkd_setassoc(s, &ko, (!anim && !min) ? MC("NSNull", "null") : nil);
 	live_set(s, 1);
 	UL(lk);
@@ -731,6 +747,7 @@ mkd_minimize_stop(void)
 		mkd_setassoc(t, &ko, nil);
 		CLRT(t);
 	}
+	sup_cnt = 0;
 	MR(live);
 	MR(snap);
 	live = snap = nil;

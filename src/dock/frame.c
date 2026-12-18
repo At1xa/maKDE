@@ -546,10 +546,8 @@ mkd_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
 	                      t.size.width * sc, t.size.height * sc);
 	double x, y;
 	if (p->solid) {
-		CGColorRef cl = CGColorCreateSRGB(p->rgba[0], p->rgba[1],
-		                                  p->rgba[2], p->rgba[3]);
-		CGContextSetFillColorWithColor(c, cl);
-		CGColorRelease(cl);
+		CGContextSetRGBFillColor(c, p->rgba[0], p->rgba[1], p->rgba[2],
+		                         p->rgba[3]);
 		CGContextFillRect(c, d);
 		return;
 	}
@@ -576,6 +574,7 @@ res_parts(const FA *a, const char *pfx, double w, double h, unsigned bdr,
           FR out[9], char *e, size_t z)
 {
 	static const uint8_t bt[4] = { 4, 8, 1, 2 }, ix[4] = { 3, 4, 1, 2 };
+	const FP *ep[5] = { 0 };
 	double ed[4] = { 0 }, l, r, t, b, cw, ch;
 	int i;
 	memset(out, 0, sizeof(*out) * 9);
@@ -584,6 +583,7 @@ res_parts(const FA *a, const char *pfx, double w, double h, unsigned bdr,
 			const FP *p = need_p(a, pfx, pn[ix[i]], e, z);
 			if (!p)
 				return 0;
+			ep[ix[i]] = p;
 			ed[i] = i >= 2 ? p->h : p->w;
 		}
 	l = ed[0];
@@ -608,9 +608,14 @@ res_parts(const FA *a, const char *pfx, double w, double h, unsigned bdr,
 			const FP *p;
 			if (!ok[i])
 				continue;
-			snprintf(nm, 256, "%s-%s", pfx, pn[i]);
-			p = i >= 5 ? mkd_frame_assets_find(a, nm) :
-			             need_p(a, pfx, pn[i], e, z);
+			if (i >= 1 && i < 5 && ep[i]) {
+				p = ep[i];
+			} else if (i >= 5) {
+				snprintf(nm, 256, "%s-%s", pfx, pn[i]);
+				p = mkd_frame_assets_find(a, nm);
+			} else {
+				p = need_p(a, pfx, pn[i], e, z);
+			}
 			if (!p && i < 5)
 				return 0;
 			if (p)

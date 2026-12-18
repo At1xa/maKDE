@@ -1108,8 +1108,8 @@ test_minimize_target(void)
 		                { wtc, "setAnimateWindow:" } };
 
 		for (i = 0; i < 11; i++) {
-			hook_ms[i] = class_getInstanceMethod(hlist[i].c,
-			                                     SR(hlist[i].s));
+			hook_ms[i] = class_getInstanceMethod(
+				hlist[i].c, sel_registerName(hlist[i].s));
 			CHECK(hook_ms[i]);
 			orig_imps[i] = method_getImplementation(hook_ms[i]);
 		}

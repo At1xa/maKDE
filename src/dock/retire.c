@@ -594,12 +594,20 @@ find_objc_stub(const U32 *slo, const U32 *shi, SEL want)
 static void
 res_mta_lrs(const U32 *tlo, const U32 *thi)
 {
+	static const U32 *cached_tlo, *cached_thi;
+	static unsigned cached_n;
+	static const void *cached_lr[4];
 	unsigned long ssz = 0;
-	const uint8_t *st =
-		getsectiondata((const void *)_dyld_get_image_header(0),
-		               "__TEXT", "__objc_stubs", &ssz);
+	const uint8_t *st;
 	const U32 *slo, *shi, *ts, *ms, *p;
 	unsigned n = 0, j;
+	if (tlo && tlo == cached_tlo && thi == cached_thi) {
+		memcpy(mta_lr, cached_lr, sizeof(mta_lr));
+		STORE(mta_n, cached_n);
+		return;
+	}
+	st = getsectiondata((const void *)_dyld_get_image_header(0), "__TEXT",
+	                    "__objc_stubs", &ssz);
 	STORE(mta_n, 0);
 	if (!tlo || !st || ssz < 32)
 		return;
@@ -618,6 +626,10 @@ res_mta_lrs(const U32 *tlo, const U32 *thi)
 				break;
 			}
 	}
+	memcpy(cached_lr, mta_lr, sizeof(cached_lr));
+	cached_n = n;
+	cached_tlo = tlo;
+	cached_thi = thi;
 	STORE(mta_n, n);
 }
 static int
@@ -896,8 +908,9 @@ lc_restore(void)
 			CFTypeRef a = CFArrayGetValueAtIndex(apps, ai);
 			Psn p, *c;
 			int has = 0;
+			unsigned long cn = mkd_count(cur);
 			for (asnparts(a, &p.high, &p.low), i = 0;
-			     !has && i < mkd_count(cur); i++) {
+			     !has && i < cn; i++) {
 				id t = mkd_at(cur, i);
 				has = RESP(t, "psn") &&
 				      (c = MSG(Psn *, t, "psn")) &&
@@ -1148,23 +1161,36 @@ retire_hook_optional_subsystems(Class cls, const U32 *tlo, const U32 *thi)
 	                       "v40@0:8I16d20d28I36", 0) :
 	            0;
 	if (wvm) {
+		static const U32 *wv_tlo, *wv_thi;
+		static id *wv_cached;
 		const U32 *up;
 		id *sl = 0, *u;
 		mkd_hook_install(&wv_h, wvm, (IMP)wv_setdock);
-		for (up = tlo; tlo && thi - tlo >= 14 && up <= thi - 14;
-		     up++) {
-			if ((up[0] & 0x9f00001fu) != 0x90000008u ||
-			    (up[1] & 0xffc003ffu) != 0x91000108u ||
-			    up[2] != 0xf9400113u || up[8] != 0xaa0003e2u ||
-			    up[9] != 0xaa1303e0u || up[10] != 0x4ea81d00u ||
-			    up[11] != 0x4ea91d21u || up[12] != 0xaa1403e3u ||
-			    (up[13] & 0xfc000000u) != 0x94000000u)
-				continue;
-			if (!(u = (id *)mkd_arm64_adrp_add(up)) || sl) {
-				sl = 0;
-				break;
+		if (tlo && tlo == wv_tlo && thi == wv_thi) {
+			sl = wv_cached;
+		} else {
+			for (up = tlo;
+			     tlo && thi - tlo >= 14 && up <= thi - 14; up++) {
+				if ((up[0] & 0x9f00001fu) != 0x90000008u ||
+				    (up[1] & 0xffc003ffu) != 0x91000108u ||
+				    up[2] != 0xf9400113u ||
+				    up[8] != 0xaa0003e2u ||
+				    up[9] != 0xaa1303e0u ||
+				    up[10] != 0x4ea81d00u ||
+				    up[11] != 0x4ea91d21u ||
+				    up[12] != 0xaa1403e3u ||
+				    (up[13] & 0xfc000000u) != 0x94000000u)
+					continue;
+				if (!(u = (id *)mkd_arm64_adrp_add(up)) ||
+				    sl) {
+					sl = 0;
+					break;
+				}
+				sl = u;
 			}
-			sl = u;
+			wv_tlo = tlo;
+			wv_thi = thi;
+			wv_cached = sl;
 		}
 		if (sl && *sl && object_getClass(*sl) == wvc)
 			wv_slot = sl;

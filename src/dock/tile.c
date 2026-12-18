@@ -42,11 +42,7 @@ static int trash_apply(struct mkd_port_buf *out);
 static int
 ceq(id o, const char *lit)
 {
-	char b[256];
-	return o && CFGetTypeID(o) == CFStringGetTypeID() &&
-	       CFStringGetCString((CFStringRef)o, b, 256,
-	                          kCFStringEncodingUTF8) &&
-	       !strcmp(b, lit);
+	return mkd_eq_cstr(o, lit);
 }
 static id
 tile_of(const char *ty, id rcls, struct mkd_port_buf *out)

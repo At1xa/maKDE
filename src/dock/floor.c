@@ -133,36 +133,64 @@ prep(id gc, const OPS *in, OPS *op, struct cf *f, char *e, size_t z)
 		"rootLayer\0backdropLuma\0layoutConfiguration\0environment\0"
 		"rootView\0";
 	static const uint8_t cs[5] = { 8, 5, 0x30, 0x39, 8 };
+	static OPS def_ops;
+	static int def_init;
+	static Class cached_gc, cached_vc;
+	static size_t cached_o[5], cached_sub, cached_msk;
 	Class c, vc;
 	size_t isz, vsz, i, j;
 	const char *p = cn;
-	*op = in ? *in :
-	           (OPS){ dlsym(RTLD_DEFAULT, "_swiftEmptyArrayStorage"),
-	                  dlsym(RTLD_DEFAULT, "swift_bridgeObjectRelease"),
-	                  0 };
+	if (in) {
+		*op = *in;
+	} else {
+		if (!def_init) {
+			def_ops.empty_array =
+				dlsym(RTLD_DEFAULT, "_swiftEmptyArrayStorage");
+			def_ops.bridge_release = dlsym(
+				RTLD_DEFAULT, "swift_bridgeObjectRelease");
+			def_ops.objc_release_fn = 0;
+			def_init = 1;
+		}
+		*op = def_ops;
+	}
 	if (!op->empty_array || !op->bridge_release || !gc)
 		return F("Missing Swift hooks or glassController");
 	c = object_getClass(gc);
-	isz = class_getInstanceSize(c);
-	for (i = 0; i < 5; i++, p += strlen(p) + 1)
-		if (!inb(c, p, cs[i], isz, &f->o[i]))
-			return F("Unsupported DLMaterialLayerController");
-	for (i = 0; i < 5; i++)
-		for (j = i + 1; j < 5; j++)
-			if (f->o[i] < f->o[j] + cs[j] &&
-			    f->o[j] < f->o[i] + cs[i])
-				return F("Overlapping controller fields");
+	if (c == cached_gc) {
+		memcpy(f->o, cached_o, sizeof(f->o));
+	} else {
+		isz = class_getInstanceSize(c);
+		for (i = 0; i < 5; i++, p += strlen(p) + 1)
+			if (!inb(c, p, cs[i], isz, &f->o[i]))
+				return F("Unsupported "
+				         "DLMaterialLayerController");
+		for (i = 0; i < 5; i++)
+			for (j = i + 1; j < 5; j++)
+				if (f->o[i] < f->o[j] + cs[j] &&
+				    f->o[j] < f->o[i] + cs[i])
+					return F("Overlapping controller "
+					         "fields");
+		memcpy(cached_o, f->o, sizeof(cached_o));
+		cached_gc = c;
+	}
 	f->view = (id)ldp((const char *)gc + f->o[4]);
 	f->sub = f->msk = 0;
 	if (!f->view)
 		return 0;
 	vc = object_getClass(f->view);
+	if (vc == cached_vc) {
+		f->sub = cached_sub;
+		f->msk = cached_msk;
+		return 0;
+	}
 	vsz = class_getInstanceSize(vc);
-	return !inb(vc, "subviews", 8, vsz, &f->sub) ||
-	                       !inb(vc, "mask", 8, vsz, &f->msk) ||
-	                       f->sub == f->msk ?
-	               F("Unsupported DLView layout") :
-	               0;
+	if (!inb(vc, "subviews", 8, vsz, &f->sub) ||
+	    !inb(vc, "mask", 8, vsz, &f->msk) || f->sub == f->msk)
+		return F("Unsupported DLView layout");
+	cached_sub = f->sub;
+	cached_msk = f->msk;
+	cached_vc = vc;
+	return 0;
 }
 int
 mkd_floor_producer_gate_site(uint32_t *s, uint32_t exp, char *e, size_t z)

@@ -17,6 +17,7 @@
 #define OURS(v)                     \
         (mkd_kind(v, "NSValue") && \
          MSG(void *, v, "pointerValue") == (void *)retire)
+#define OV_OWNER_KEY MKD_SEL("mkdOverviewWallpaperOwner")
 static int ret = 1, ul;
 static void retire(void);
 static int
@@ -24,9 +25,7 @@ ready(void)
 {
 	return ret && !mkd_menubar_fade_active() &&
 	       !mkd_tiling_reserve_active() &&
-	       !OURS(mkd_assoc(
-		       CLS("CAContext"),
-		       sel_registerName("mkdOverviewWallpaperOwner")));
+	       !OURS(mkd_assoc(CLS("CAContext"), OV_OWNER_KEY));
 }
 static void
 retire(void)
@@ -35,11 +34,8 @@ retire(void)
 	mkd_menubar_fade_set_observer(0);
 	mkd_menubar_fade_restore();
 	mkd_tiling_reserve_restore();
-	if (OURS(mkd_assoc(CLS("CAContext"),
-	                    sel_registerName("mkdOverviewWallpaperOwner"))))
-		mkd_setassoc(CLS("CAContext"),
-		              sel_registerName("mkdOverviewWallpaperOwner"),
-		              nil);
+	if (OURS(mkd_assoc(CLS("CAContext"), OV_OWNER_KEY)))
+		mkd_setassoc(CLS("CAContext"), OV_OWNER_KEY, nil);
 	mkd_unload_later(retire, 0, mkd_calls(), ready, &ul);
 }
 static void
@@ -53,8 +49,7 @@ ov_ans(void *ctx)
 	};
 	const char **c = ctx;
 	void *pool = objc_autoreleasePoolPush();
-	id v = mkd_assoc(CLS("CAContext"),
-	                  sel_registerName("mkdOverviewWallpaperOwner"));
+	id v = mkd_assoc(CLS("CAContext"), OV_OWNER_KEY);
 	int o = OURS(v);
 	if (c && ul && !mkd_unload_rearm(&ul))
 		c[2] = "ERROR: Overview runtime unloading.\n";
@@ -69,13 +64,10 @@ ov_ans(void *ctx)
 				if (rel && rel != retire)
 					rel();
 				ret = 0;
-				mkd_setassoc(
-					CLS("CAContext"),
-					sel_registerName(
-						"mkdOverviewWallpaperOwner"),
-					MSG1(id, CLS("NSValue"),
-					     "valueWithPointer:", void *,
-					     retire));
+				mkd_setassoc(CLS("CAContext"), OV_OWNER_KEY,
+				             MSG1(id, CLS("NSValue"),
+				                  "valueWithPointer:", void *,
+				                  retire));
 				mkd_menubar_fade_install();
 			}
 		} else if (!mkd_menubar_fade_active())
@@ -84,10 +76,8 @@ ov_ans(void *ctx)
 			dispatch_group_leave(mkd_calls());
 			return objc_autoreleasePoolPop(pool);
 		}
-		c[2] = !ret && OURS(mkd_assoc(
-				       CLS("CAContext"),
-				       sel_registerName("mkdOverviewWallpaper"
-				                        "Owner"))) ?
+		c[2] = !ret && OURS(mkd_assoc(CLS("CAContext"),
+		                              OV_OWNER_KEY)) ?
 		               ms[3] :
 		               "ERROR: Overview fade activation failed.\n";
 	} else if (!strcmp(c[0], "status"))
