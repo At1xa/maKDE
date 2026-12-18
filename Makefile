@@ -367,7 +367,8 @@ kde-sources:
 	  git -C "$$dir" fetch -q --depth 1 origin "$${spec##*@}" && git -C "$$dir" checkout -q FETCH_HEAD || { rm -rf "$$dir"; exit 1; }; done
 ASSETS := build/assets/panel/pieces.tsv build/assets/panel/solid/pieces.tsv \
           build/assets/buttons/close_active@2x.png \
-          build/assets/tray/colors build/assets/icons/places/folder/256.png build/assets/tasks/pieces.tsv
+          build/assets/tray/colors build/assets/icons/places/folder/256.png build/assets/tasks/pieces.tsv \
+          build/assets/tabbar/pieces.tsv
 assets: $(ASSETS)
 BUNDLE_ARTIFACTS = $(CORE_HELPERS) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mkd-dockd
 build/mkd-pack: src/pack.c build/util-host.o | build
@@ -507,7 +508,7 @@ build/preview-test: tests/preview.c src/finder/preview.c build/objc-try.o | buil
 TRAY_APPLETS := build/tray-applets.o build/tray-art.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework CoreWLAN -framework Foundation -framework ImageIO -framework IOBluetooth -framework IOKit -framework QuartzCore -lobjc
 PANEL_TRAY := $(TRAY_APPLETS) build/status-launch.o build/tray-grid.o build/tray-layout.o build/tray-accessibility.o build/update-schedule.o build/window-events.o
-PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/native-overview.o build/ax-menu-view.o build/remote-view.o build/fade-sources.o build/source-layout.o
+PANEL_TRAY += build/space-state.o build/dock-call.o build/dock-badges.o build/dock-session.o build/minimize-targets.o build/native-overview.o build/ax-menu-view.o build/remote-view.o build/fade-sources.o build/source-layout.o build/tray-highlight.o
 PANEL_TRAY += build/notification-owner.o build/status-discovery.o build/compat-server.o build/dock-protocol.o build/dock-native-state.o
 build/space-state.o: src/panel/space-state.c
 build/window-events.o: src/panel/window-events.c
@@ -535,6 +536,7 @@ MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/popup-session.h src/men
 build/panel-background.o: src/menubar/panel-background.c
 build/ax-menu-view.o: src/panel/ax-menu-view.c
 build/remote-view.o: src/panel/remote-view.c
+build/tray-highlight.o: src/panel/tray-highlight.c
 build/fade-sources.o: src/panel/fade-sources.c
 build/source-layout.o: src/panel/source-layout.c
 build/panel-items: build/ax-menu-view.o build/remote-view.o build/fade-sources.o build/source-layout.o
@@ -766,6 +768,8 @@ build/tasks-export: src/panel/tasks-export.c build/util-host.o build/kde-svg.o b
 	$(HOST_C99) $$(pkg-config --cflags librsvg-2.0 cairo) src/panel/tasks-export.c build/util-host.o build/kde-svg.o build/kde-core.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
 build/assets/tasks/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
 	$(TS_SH); src="$$pd/widgets/tasks.svg"; [ -f "$$src" ] || src="$$fb/widgets/tasks.svg"; ./build/tasks-export "$$src" build/assets/tasks $${colors:+"$$colors"}
+build/assets/tabbar/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
+	$(TS_SH); src="$$pd/widgets/tabbar.svg"; [ -f "$$src" ] || src="$$fb/widgets/tabbar.svg"; ./build/tasks-export --tabbar "$$src" build/assets/tabbar $${colors:+"$$colors"}
 build/panel-session: src/panel/session.c | build
 	$(CC) -std=c11 -O2 -Wall -Wextra $(DEPFLAGS) src/panel/session.c -o $@
 
@@ -814,7 +818,7 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 build/minimize-target.o: src/dock/minimize-target.c
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
 OBJC_C_TRY := build/status-render.o build/status-ax.o build/status-lifecycle.o build/dock-items.o build/dock-recent.o build/remote-view.o build/task-applet.o build/panel-host.o build/panel-popup.o
-OBJC_C := build/space-state.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/ax-menu-view.o build/fade-sources.o build/source-layout.o build/status-events.o build/status-menus.o build/status-replay.o build/status-cc.o
+OBJC_C := build/space-state.o build/native-events.o build/popup.o build/popup-hold.o build/popup-place.o build/surface.o build/spaces.o build/menubar-ipc.o build/work-area.o build/icon-highlight.o build/tray-applets.o build/tray-art.o build/tray-accessibility.o build/panel-background.o build/panel-preview.o build/dock-menu-icons.o build/ax-menu-view.o build/fade-sources.o build/source-layout.o build/tray-highlight.o build/status-events.o build/status-menus.o build/status-replay.o build/status-cc.o
 $(OBJC_C): | build
 	$(C99) -fexceptions -fblocks -c $(firstword $(filter %.c,$^)) -o $@
 $(OBJC_C_TRY): build/objc-try.o | build

@@ -87,6 +87,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "task-applet.h"
 #include "view-util.h"
 #include "tray-applets.h"
+#include "tray-highlight.h"
 #include "tray-layout.h"
 #include "update-schedule.h"
 #include "window-events.h"
@@ -1037,8 +1038,9 @@ host_init_root_cfg(id self, SEL cmd, id root, id configuration)
 {
 	static const struct {
 		const char *k, *r, *d;
-	} assets[2] = { { "panelAssets", "panel", "build/assets/panel" },
-	                { "taskAssets", "tasks", "build/assets/tasks" } };
+	} assets[3] = { { "panelAssets", "panel", "build/assets/panel" },
+	                { "taskAssets", "tasks", "build/assets/tasks" },
+	                { "tabbarAssets", "tabbar", "build/assets/tabbar" } };
 	static const size_t dict_offs[] = {
 		offsetof(HS, tray_surfaces),  offsetof(HS, tray_pixels),
 		offsetof(HS, status_rebinds), offsetof(HS, owner_exits),
@@ -1094,7 +1096,95 @@ host_init_root_cfg(id self, SEL cmd, id root, id configuration)
 }
 
 static char composition_key, panel_view_key, fallback_left_key,
-	tray_mirror_key;
+	tray_mirror_key, tray_highlight_key;
+
+struct tray_highlight_box {
+	struct mkd_tray_highlight *hl;
+};
+
+static struct runtime_class tray_highlight_box_type;
+
+static struct tray_highlight_box *
+tray_highlight_box_data(id obj)
+{
+	return mkd_class_data(obj, tray_highlight_box_type.offset);
+}
+
+static void
+tray_highlight_box_dealloc(id self, SEL cmd)
+{
+	struct tray_highlight_box *b = tray_highlight_box_data(self);
+
+	if (b->hl) {
+		mkd_tray_highlight_free(b->hl);
+		b->hl = NULL;
+	}
+	MSUPER(void, self, CLS("NSObject"), cmd);
+}
+
+static struct mkd_tray_highlight *
+host_tray_highlight(id comp, int create)
+{
+	static const struct mkd_method_desc methods[] = {
+		{ "dealloc", (IMP)tray_highlight_box_dealloc, "v@:" }
+	};
+	id box;
+
+	if (!comp)
+		return NULL;
+	if (!(box = mkd_assoc(comp, &tray_highlight_key))) {
+		id layer;
+
+		if (!create || !(layer = MID(comp, "layer")))
+			return NULL;
+		if (!tray_highlight_box_type.type)
+			tray_highlight_box_type.type = mkd_define_class(
+				"NSObject", "MKDTrayHighlightBox_",
+				sizeof(struct tray_highlight_box), methods, 1,
+				&tray_highlight_box_type.offset);
+		if (!tray_highlight_box_type.type ||
+		    !(box = MID(MID((id)tray_highlight_box_type.type, "alloc"),
+		                "init")))
+			return NULL;
+		tray_highlight_box_data(box)->hl =
+			mkd_tray_highlight_new(layer);
+		mkd_setassoc(comp, &tray_highlight_key, box);
+		CFRelease(box);
+	}
+	return tray_highlight_box_data(box)->hl;
+}
+
+static id
+host_active_tray_view(const struct mkd_active_popup *act, id comp)
+{
+	Class rv_cls;
+	id subs;
+	unsigned long i, n;
+
+	if (!act || !comp ||
+	    (act->kind != MKD_PS_TRAY && act->kind != MKD_PS_TRAY_LOCAL))
+		return nil;
+	rv_cls = mkd_remote_surface_view_class();
+	subs = MID(comp, "subviews");
+	n = mkd_count(subs);
+	for (i = 0; i < n; i++) {
+		id c = mkd_at(subs, i);
+
+		if (object_getClass(c) != rv_cls)
+			continue;
+		if (act->kind == MKD_PS_TRAY) {
+			if (MSG(pid_t, c, "owner") == act->pid &&
+			    (!act->has_id ||
+			     (uint64_t)ML(c, "sourceWindow") == act->id))
+				return c;
+		} else if (mkd_remote_view_is_local_keyboard(c) &&
+		           (!act->has_id ||
+		            (uint64_t)ML(c, "sourceWindow") == act->id)) {
+			return c;
+		}
+	}
+	return nil;
+}
 
 static id
 host_composition_in(id w)
@@ -1191,6 +1281,33 @@ host_view_in(id self, SEL cmd, id window)
 			return mkd_at(subs, i);
 	return nil;
 }
+static void
+host_sync_tray_highlight_win(id self, id window, int animate)
+{
+	HS *s = host_state(self);
+	id view = host_view_in(self, NULL, window);
+	id comp = host_composition_in(window), match, ta;
+	struct mkd_tray_highlight *hl;
+	const char *dir;
+
+	if (!view || !comp || !s->space_target_count ||
+	    space_target(window).display != s->space_targets[0].display)
+		return;
+	if (mkd_panel_preview_is_mirror(view)) {
+		if ((hl = host_tray_highlight(comp, 0)))
+			mkd_tray_highlight_update(hl, CGRectZero, 0, 0);
+		return;
+	}
+	match = host_active_tray_view(&s->popup.active, comp);
+	if (!(hl = host_tray_highlight(comp, match != nil)))
+		return;
+	ta = mkd_get_string(s->configuration, "tabbarAssets");
+	dir = ta ? mkd_fsrep(ta) : NULL;
+	mkd_tray_highlight_set_theme(hl, dir, !s->config.bottom,
+	                             MD(window, "backingScaleFactor"));
+	mkd_tray_highlight_update(hl, match ? mkd_frame(match) : CGRectZero,
+	                          match != nil, animate);
+}
 static id
 host_current_window(id self, SPT *out)
 {
@@ -1280,6 +1397,9 @@ host_close_windows(id self, id windows, BOOL finish_menu)
 		  MV1(rv, "setPopupOpen:", BOOL(^)(id, double), nil);
 		});
 		if ((v = host_view_in(self, NULL, w))) {
+			id comp = host_composition_in(w);
+			if (comp)
+				mkd_setassoc(comp, &tray_highlight_key, nil);
 			if ((ta = MID(v, "taskApplet"))) {
 				MV1(ta, "setPopupOpen:", BOOL(^)(id, double),
 				    nil);
@@ -1601,7 +1721,7 @@ host_sync_tray_mirror(id self, id window, id primary_window, BOOL anim_only)
 }
 
 static void
-host_move_tray_views(id from_win, id to_win)
+host_move_tray_views(id self, id from_win, id to_win)
 {
 	id fcomp = host_composition_in(from_win);
 	id tcomp = host_composition_in(to_win);
@@ -1614,6 +1734,8 @@ host_move_tray_views(id from_win, id to_win)
 	mkd_panel_transfer_children(fcomp, tcomp, "tray/");
 	mkd_panel_tray_changed(fcomp, nil, CGRectZero, nil);
 	mkd_panel_tray_changed(tcomp, nil, CGRectZero, nil);
+	host_sync_tray_highlight_win(self, from_win, 0);
+	host_sync_tray_highlight_win(self, to_win, 0);
 }
 
 static void
@@ -1679,7 +1801,8 @@ host_ensure_primary_views(id self, const struct mkd_space_active *act,
 			mkd_panel_preview_transfer_interactive(oview, pview);
 			if (s->space_target_count &&
 			    disp == s->space_targets[0].display)
-				host_move_tray_views(old_win, primary_win);
+				host_move_tray_views(self, old_win,
+				                     primary_win);
 		} else if (pview && mkd_panel_preview_is_mirror(pview)) {
 			mkd_panel_preview_promote_interactive(pview, s->root);
 			host_bind_task_applet(self, pview);
@@ -2358,6 +2481,7 @@ host_reposition_remote_tray(id self, id window)
 		free(keys);
 		free(vals);
 	}
+	host_sync_tray_highlight_win(self, window, 0);
 }
 static void
 host_flush_deferred_input_regions(id self)
@@ -3316,11 +3440,27 @@ host_popup_release(void *ctx)
 	CFRelease((id)ctx);
 }
 
+static void
+host_popup_on_active_changed(const struct mkd_active_popup *active, void *ctx)
+{
+	id self = (id)ctx;
+	HS *s = host_state(self);
+	unsigned long i, n = mkd_count(s->windows);
+
+	(void)active;
+	for (i = 0; i < n; i++) {
+		id w = mkd_at(s->windows, i);
+
+		if (mkd_visible(w))
+			host_sync_tray_highlight_win(self, w, 1);
+	}
+}
+
 static const struct mkd_panel_popup_ops host_popup_ops = {
 	host_popup_can_interact,  host_panel_hit,
 	host_owns_popup_view,     host_popup_dismiss_remote,
 	host_popup_schedule_main, host_popup_retain,
-	host_popup_release
+	host_popup_release,       host_popup_on_active_changed
 };
 static BOOL
 host_apply_menu_end(id self, double end, pid_t pid, id surfaces,
@@ -3558,6 +3698,7 @@ host_layout_remote_tray(id self, id window)
 		}
 	}
 	mkd_panel_remove_children(comp, wanted);
+	host_sync_tray_highlight_win(self, window, 0);
 }
 static void
 host_post_source_layouts(id self)

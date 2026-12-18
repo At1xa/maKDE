@@ -945,6 +945,8 @@ main(int argc, char **argv)
 	test_write_textf(path, "assets/panel/pieces.tsv", "frame\tsouth\t0\n");
 	test_write_textf(path, "assets/tasks/pieces.tsv",
 	                 "frame\tnormal\t0\n");
+	test_write_textf(path, "assets/tabbar/pieces.tsv",
+	                 "frame\tnorth-active-tab\t0\n");
 	test_write_textf(path, "assets/buttons/close_active@2x.png", "PNG");
 	test_write_textf(path, "assets/tray/colors", "text=17,34,51\n");
 	test_write_textf(path, "assets/icons/places/folder/256.png", "PNG");
@@ -1284,29 +1286,33 @@ main(int argc, char **argv)
 		/* P1-4: theme reload passes MKD_NO_PROFILE=1 so even a failed
 		 * second-phase reload leaves saved modules intact. */
 		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-16b/panel/"
+		                 "data/cache/oxygen-default-v6.8.4-17/panel/"
 		                 "pieces.tsv",
 		                 "frame\tsouth\t0\n");
 		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-16b/tasks/"
+		                 "data/cache/oxygen-default-v6.8.4-17/tasks/"
 		                 "pieces.tsv",
 		                 "frame\tnormal\t0\n");
 		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-16b/"
+		                 "data/cache/oxygen-default-v6.8.4-17/tabbar/"
+		                 "pieces.tsv",
+		                 "frame\tnorth-active-tab\t0\n");
+		test_write_textf(tmp,
+		                 "data/cache/oxygen-default-v6.8.4-17/"
 		                 "buttons/close_active@2x.png",
 		                 "PNG");
 		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-16b/"
+		                 "data/cache/oxygen-default-v6.8.4-17/"
 		                 "tray/colors",
 		                 "text=17,34,51\n");
 		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-16b/"
+		                 "data/cache/oxygen-default-v6.8.4-17/"
 		                 "icons/places/folder/256.png",
 		                 "PNG");
 		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-16b/"
+		                 "data/cache/oxygen-default-v6.8.4-17/"
 		                 "theme.meta",
-		                 "name=oxygen\nversion=v6.8.4-16b\n");
+		                 "name=oxygen\nversion=v6.8.4-17\n");
 		test_write_textf(tmp, "config/panel.json", "{}\n");
 		test_write_textf(tmp, "config/menubar.json", "{}\n");
 		CHECK(setenv("MKD_FIXTURE_FAIL", "style-set", 1) == 0);
@@ -1674,7 +1680,7 @@ main(int argc, char **argv)
 			      !test_is_filef(auto_data,
 			                     "assets/panel/pieces.tsv"));
 			/* Partial asset dirs (only panel/pieces.tsv without
-			 * the other 4 required entries) must not satisfy
+			 * the other 5 required entries) must not satisfy
 			 * has_theme_assets() and must still trigger
 			 * ensure_default_theme(). */
 			test_write_textf(tmp, "build/assets/panel/pieces.tsv",
@@ -1734,6 +1740,8 @@ main(int argc, char **argv)
 			                    "assets/panel/pieces.tsv") &&
 			      test_is_filef(auto_data,
 			                    "assets/tasks/pieces.tsv") &&
+			      test_is_filef(auto_data,
+			                    "assets/tabbar/pieces.tsv") &&
 			      test_is_filef(auto_data,
 			                    "assets/buttons/"
 			                    "close_active@2x.png") &&

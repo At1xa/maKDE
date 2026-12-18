@@ -24,7 +24,7 @@
 #include "theme.h"
 #include "util.h"
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
-#define CACHE_TAG "v6.8.4-16b"
+#define CACHE_TAG "v6.8.4-17"
 #define KM(p, n, v)                                                     \
         { n, v,                                                         \
           "https://invent.kde.org/" p "/" n "/-/archive/" v "/" n "-" v \
@@ -125,7 +125,7 @@ struct ex {
 		pid_t pid;
 		char log[PATH_MAX];
 		const char *lb, *tg;
-	} j[6];
+	} j[8];
 	size_t n;
 	char *const *ep;
 	const char *st;
@@ -611,10 +611,10 @@ theme_cdir(const struct ctx *c, const char *nm)
 	                            CACHE_TAG)) :
 	                     pathf("%s/%s-%s-%s", c->ca, sl, ac, CACHE_TAG);
 }
-#define cache_ready(d)                                                  \
-        ((d) && mkd_dir_exists(d) && hc((d), "panel/pieces.tsv", 0) && \
-         hc((d), "tasks/pieces.tsv", 0) &&                              \
-         hc((d), "buttons/close_active@2x.png", 0) &&                   \
+#define cache_ready(d)                                                        \
+        ((d) && mkd_dir_exists(d) && hc((d), "panel/pieces.tsv", 0) &&        \
+         hc((d), "tasks/pieces.tsv", 0) && hc((d), "tabbar/pieces.tsv", 0) && \
+         hc((d), "buttons/close_active@2x.png", 0) &&                         \
          hc((d), "theme.meta", 0))
 static int
 pkg_ext(const char *s, int *ko)
@@ -1260,9 +1260,9 @@ wait_ex(struct ex *x)
 static int
 exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 {
-	static const char *subs[8] = { "panel", "panel/solid", "dock",
-	                               "tasks", "buttons",     "tray",
-	                               "icons", "theme.meta" },
+	static const char *subs[9] = { "panel", "panel/solid", "dock",
+	                               "tasks", "tabbar",      "buttons",
+	                               "tray",  "icons",       "theme.meta" },
 			  *bns[4] = { "panel-export", "tasks-export",
 			              "buttons-export", "icon-export" },
 			  drp[] = "MKD_LOOK_AND_FEEL=\0MKD_THEME=\0"
@@ -1272,12 +1272,13 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	static const struct {
 		int b, so, oi;
 		const char *m, *l, *lb;
-	} fr[3] = { { 0, 0, 0, "[1/5] Exporting panel frames...", ".panel.log",
+	} fr[4] = { { 0, 0, 0, "[1/5] Exporting panel frames...", ".panel.log",
 	              "panel-export" },
 	            { 0, 1, 1, 0, ".panel-solid.log", "panel-export solid" },
 	            { 1, 0, 3, "[2/5] Exporting task frames...", ".tasks.log",
-		      "tasks-export" } };
-	char bn[4][PATH_MAX], out[8][PATH_MAX], st[PATH_MAX], pc[PATH_MAX],
+		      "tasks-export" },
+	            { 1, 2, 4, 0, ".tabbar.log", "tasks-export tabbar" } };
+	char bn[4][PATH_MAX], out[9][PATH_MAX], st[PATH_MAX], pc[PATH_MAX],
 		src[PATH_MAX], *bd, *tb, *fb[4];
 	struct ex x = { { { 0 } }, 0, 0, st, c->vb };
 	struct vec env = { 0 }, a = { 0 };
@@ -1300,7 +1301,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 		   -errf("missing exporter under %s/build", c->rt));
 	}
 	RV(!SN(st, PATH_MAX, "%s/.stage.%d", c->da, (int)getpid()), -1);
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < 9; i++)
 		RV(!SN(out[i], PATH_MAX, "%s/%s", st, subs[i]), -1);
 	for (i = 0; environ[i]; i++) {
 		for (dp = drp; *dp && !mkd_starts(environ[i], dp);
@@ -1315,10 +1316,11 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	mkdir_p(c->da);
 	mkd_remove_tree(st, 0);
 	mkdir_p(st);
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < 4; i++) {
 		I(fr[i].m, STEP(fr[i].m));
 		vpush(&a, bn[fr[i].b]);
-		I(fr[i].so, vpush(&a, "--solid"));
+		I(fr[i].so == 1, vpush(&a, "--solid"));
+		I(fr[i].so == 2, vpush(&a, "--tabbar"));
 		mkd_vpushm((&a), "--data-dir", c->da, (char *)0);
 		PCF(&a, c, pcol, scol);
 		mkd_vpushm((&a), pin, out[fr[i].oi], (char *)0);
@@ -1327,7 +1329,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	STEP("[3/5] Exporting window buttons...");
 	vpush(&a, bn[2]);
 	I(s->deco_dir, (PCF(&a, c, pcol, scol), vpush(&a, s->deco_dir)));
-	vpush(&a, out[4]);
+	vpush(&a, out[5]);
 	I(!s->deco_dir && NE(cf),
 	  (vpush(&a, cf),
 	   I(NE(s->scheme_color_file), vpush(&a, s->scheme_color_file))));
@@ -1364,7 +1366,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 			      I(tb,
 			        mkd_vpushm((&a), "--table", tb, (char *)0))));
 			PCF(&a, c, pcol, scol);
-			mkd_vpushm((&a), "--out", out[5 + m], (char *)0);
+			mkd_vpushm((&a), "--out", out[6 + m], (char *)0);
 			irc = start_j(&x, &a, m ? ".icons.log" : ".tray.log",
 			              m ? "icon-export icons" :
 			                  "icon-export tray",
@@ -1395,7 +1397,7 @@ exp_assets(const struct ctx *c, const struct spec *s, const char *cdir)
 	EG(!ok || !CLCP(out[0], out[2]), fail, "stage dock assets failed");
 	bd = pathf("name=%s\naccent=%s\ndecoration=%s\nversion=%s\n", s->name,
 	           c->ha ? c->hex : "", NV(s->deco_dir), CACHE_TAG);
-	ok = !watomic(out[7], bd);
+	ok = !watomic(out[8], bd);
 	free(bd);
 	EG(!ok, fail, "write theme.meta failed");
 	I(cdir && (mkdir_p(c->ca), mkd_remove_tree(cdir, 0),
@@ -1619,7 +1621,7 @@ int
 mkd_theme_switch(const char *root, const char *self, const char *settings,
                  int argc, char **argv)
 {
-	static const char *rl[6] = { "panel",   "dock", "tasks",
+	static const char *rl[7] = { "panel",   "dock", "tasks", "tabbar",
 	                             "buttons", "tray", "icons" },
 			  *mk4[4] = { "background", "finder-icon",
 			              "trash-icon", "folder-previews" };
@@ -1637,7 +1639,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	CFMutableDictionaryRef cdoc = NULL;
 	double rgb[3];
 	uint64_t t0;
-	int md = 0, eo = 0, i, rc = 2, hu[6], any = 0, all = 1, oxy, ch,
+	int md = 0, eo = 0, i, rc = 2, hu[7], any = 0, all = 1, oxy, ch,
 	    dl = 0, rel = 0, rrc, cli_accent = 0, cli_deco = 0;
 	size_t ix, j, n = 0, v;
 	c.nr = mkd_env_on("MKD_THEME_NO_RELOAD");
@@ -1767,7 +1769,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		pl = PK("MKD_THEME", st[2], lr[0], "oxygen");
 		sc = PK("MKD_COLOR_SCHEME", st[3], lr[1], "OxygenDark");
 		ic = PK("MKD_ICON_THEME", st[4], lr[2], "oxygen");
-		for (ix = 0; ix < 6; ix++) {
+		for (ix = 0; ix < 7; ix++) {
 			hu[ix] = hc(c.as, rl[ix], 1);
 			any |= hu[ix];
 			all &= hu[ix];
@@ -1789,7 +1791,7 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 			pcfg = IS_T(json_get(cfg, "panel"), Dictionary) ?
 			               json_get(cfg, "panel") :
 			               cfg;
-			for (ix = 0; ix < 6; ix++)
+			for (ix = 0; ix < 7; ix++)
 				printf("  %s: %s/%s (%s)\n", rl[ix], NV(c.as),
 				       rl[ix],
 				       hu[ix] ? "installed" : "missing");

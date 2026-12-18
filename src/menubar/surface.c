@@ -498,7 +498,8 @@ CS
 mkd_surface_validate(id cfg)
 {
 	static const char vg[] =
-		"taskAssets\0panelAssets\0backgroundOwner\0\0thickness\0offset"
+		"taskAssets\0tabbarAssets\0panelAssets\0backgroundOwner\0\0"
+		"thickness\0offset"
 		"\0minLength\0maxLength\0fontSize\0blurStrength\0saturation\0"
 		"noiseStrength\0\0panelCovered\0\0floating\0customVi"
 		"ews\0windowlessButtons\0shadow\0clock\0integrated\0fullscreen"

@@ -43,6 +43,8 @@ struct mkd_panel_popup_ops {
 	                      void (^cleanup)(void), void *ctx);
 	void (*retain)(void *ctx);
 	void (*release)(void *ctx);
+	void (*on_active_changed)(const struct mkd_active_popup *active,
+	                          void *ctx);
 };
 
 struct mkd_panel_popup {

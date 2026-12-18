@@ -1,6 +1,7 @@
 #include <Block.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurface.h>
+#include <QuartzCore/CATransform3D.h>
 #include <dispatch/dispatch.h>
 #include <limits.h>
 #include <math.h>
@@ -43,6 +44,8 @@ struct remote_view {
 	id port, pixels, applet, icon, label, color;
 	double scale;
 	int raster, interactive, hover, bottom, active;
+	int press_state, release_pending;
+	uint64_t press_gen;
 	BOOL (^status_command)(const char *, id);
 	void (^popup_prepare)(pid_t, uint64_t);
 	BOOL (^popup_open)(id, double);
@@ -445,6 +448,130 @@ remote_view_update_layer(id self, SEL cmd)
 	(void)cmd;
 }
 
+static CATransform3D
+tray_item_scale_xform(id layer, CGSize sz, double s)
+{
+	CGPoint ap = layer ? MSG(CGPoint, layer, "anchorPoint") :
+	                     CGPointMake(0.5, 0.5);
+	CATransform3D t = { 0 };
+
+	t.m11 = s;
+	t.m22 = s;
+	t.m33 = 1.0;
+	t.m44 = 1.0;
+	t.m41 = (1.0 - s) * (0.5 - ap.x) * sz.width;
+	t.m42 = (1.0 - s) * (0.5 - ap.y) * sz.height;
+	return t;
+}
+
+static void
+tray_item_anim_xform(id layer, CATransform3D from, CATransform3D to,
+                     double dur, float x1, float y1, float x2, float y2)
+{
+	id an = MSG1(id, CLS("CABasicAnimation"), "animationWithKeyPath:", id,
+	             STR("transform"));
+	id tf = MSG4(id, CLS("CAMediaTimingFunction"),
+	             "functionWithControlPoints::::", float, x1, float, y1,
+	             float, x2, float, y2);
+
+	if (!an)
+		return;
+	MV1(an, "setFromValue:", id,
+	    MSG1(id, CLS("NSValue"), "valueWithCATransform3D:", CATransform3D,
+	         from));
+	MV1(an, "setToValue:", id,
+	    MSG1(id, CLS("NSValue"), "valueWithCATransform3D:", CATransform3D,
+	         to));
+	MV1(an, "setDuration:", double, dur);
+	if (tf)
+		MV1(an, "setTimingFunction:", id, tf);
+	MV2(layer, "addAnimation:forKey:", id, an, id, STR("trayItemPress"));
+}
+
+static void
+tray_item_press_grow(id view)
+{
+	struct remote_view *s = remote_view_data(view);
+	id layer = MID(view, "layer"), pres;
+	CATransform3D from;
+
+	s->press_state = 0;
+	s->release_pending = 0;
+	s->press_gen++;
+	if (!layer)
+		return;
+	pres = MID(layer, "presentationLayer");
+	from = MSG(CATransform3D, pres ? pres : layer, "transform");
+	mkd_tx_begin();
+	MV1(layer, "setTransform:", CATransform3D, CATransform3DIdentity);
+	tray_item_anim_xform(layer, from, CATransform3DIdentity, 0.15, 0.215f,
+	                     0.61f, 0.355f, 1.0f);
+	mkd_tx_commit();
+}
+
+static void
+tray_item_press_start(id view)
+{
+	struct remote_view *s = remote_view_data(view);
+	id layer, pres;
+	CATransform3D from, to;
+	uint64_t gen;
+	mkd_wbox weak;
+
+	if (!remote_view_takes_input(s))
+		return;
+	MV1(view, "setWantsLayer:", BOOL, YES);
+	if (!(layer = MID(view, "layer")))
+		return;
+	s->press_state = 1;
+	s->release_pending = 0;
+	gen = ++s->press_gen;
+	pres = MID(layer, "presentationLayer");
+	from = MSG(CATransform3D, pres ? pres : layer, "transform");
+	to = tray_item_scale_xform(layer, mkd_bounds(view).size, 0.9);
+	mkd_tx_begin();
+	MV1(layer, "setTransform:", CATransform3D, to);
+	tray_item_anim_xform(layer, from, to, 0.05, 0.165f, 0.84f, 0.44f,
+	                     1.0f);
+	mkd_tx_commit();
+	if (!s->weak)
+		return;
+	weak = (mkd_wbox)CFRetain(s->weak);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50LL * NSEC_PER_MSEC),
+	               dispatch_get_main_queue(), ^{
+			 id v = mkd_wbox_load(weak);
+
+			 if (v) {
+				 struct remote_view *vs = remote_view_data(v);
+
+				 if (vs->press_gen == gen &&
+				     vs->press_state == 1) {
+					 if (vs->release_pending ||
+					     !(MSG(unsigned long,
+					           CLS("NSEvent"),
+					           "pressedMouseButtons") &
+					       7UL))
+						 tray_item_press_grow(v);
+					 else
+						 vs->press_state = 2;
+				 }
+				 CFRelease(v);
+			 }
+			 CFRelease(weak);
+		       });
+}
+
+static void
+tray_item_press_end(id view)
+{
+	struct remote_view *s = remote_view_data(view);
+
+	if (s->press_state == 1)
+		s->release_pending = 1;
+	else if (s->press_state == 2)
+		tray_item_press_grow(view);
+}
+
 static void
 remote_view_dealloc(id self, SEL cmd)
 {
@@ -453,6 +580,7 @@ remote_view_dealloc(id self, SEL cmd)
 	                 &s->icon, &s->label,  &s->color };
 	size_t i;
 
+	s->press_gen++;
 	MV1(self, "setTrayPress:", void *, 0);
 	MV1(self, "setTrayControlRequest:", void *, 0);
 	mkd_rel((id)s->weak);
@@ -607,11 +735,19 @@ static void
 remote_view_keyboard_event(id view, struct remote_view *s, id event,
                            unsigned long type, CGPoint pt)
 {
-	if (type == EV_LEFT_DOWN && CGRectContainsPoint(mkd_bounds(view), pt))
+	if (type == EV_LEFT_DOWN &&
+	    CGRectContainsPoint(mkd_bounds(view), pt)) {
+		tray_item_press_start(view);
 		remote_view_show_input_sources(view, MD(event, "timestamp"));
-	else if ((type == EV_RIGHT_DOWN || type == EV_OTHER_DOWN) &&
-	         CGRectContainsPoint(mkd_bounds(view), pt))
+		tray_item_press_end(view);
+	} else if (type == EV_LEFT_UP || type == EV_RIGHT_UP ||
+	           type == EV_OTHER_UP) {
+		tray_item_press_end(view);
+	} else if ((type == EV_RIGHT_DOWN || type == EV_OTHER_DOWN) &&
+	           CGRectContainsPoint(mkd_bounds(view), pt)) {
+		tray_item_press_start(view);
 		remote_view_prepare_popup(s);
+	}
 }
 
 static void
@@ -654,13 +790,24 @@ remote_view_forward_event(id view, id event)
 	    !MSG(unsigned long, CLS("NSEvent"), "pressedMouseButtons"))
 		return;
 	if (type == EV_LEFT_DOWN || type == EV_RIGHT_DOWN ||
-	    type == EV_OTHER_DOWN)
+	    type == EV_OTHER_DOWN) {
+		if (CGRectContainsPoint(mkd_bounds(view), pt))
+			tray_item_press_start(view);
 		remote_view_prepare_popup(s);
+	} else if (type == EV_LEFT_UP || type == EV_RIGHT_UP ||
+	           type == EV_OTHER_UP) {
+		tray_item_press_end(view);
+	}
 	mask = type < 64 ? 1ULL << type : 0;
 	if (mask & EV_MASK_ACTIVATE)
 		s->active = 1;
-	if (type == EV_MOUSE_EXITED)
+	if (type == EV_MOUSE_EXITED) {
 		s->active = 0;
+		if (!(MSG(unsigned long, CLS("NSEvent"),
+		          "pressedMouseButtons") &
+		      7UL))
+			tray_item_press_end(view);
+	}
 	if (type == EV_SCROLL_WHEEL) {
 		precise = MB(event, "hasPreciseScrollingDeltas");
 		dy = MSG_SEL(double, event,
@@ -806,10 +953,29 @@ remote_view_forward(id self, SEL cmd, id event)
 }
 
 static void
+remote_view_set_frame_size(id self, SEL cmd, CGSize size)
+{
+	struct remote_view *s = remote_view_data(self);
+	id layer;
+
+	MSUPER1(void, self, mkd_tray_accessible_view_class(), cmd, CGSize,
+	        size);
+	if (s->press_state != 0 && (layer = MID(self, "layer"))) {
+		CATransform3D tgt = tray_item_scale_xform(layer, size, 0.9);
+
+		mkd_tx_begin();
+		MV1(layer, "setTransform:", CATransform3D, tgt);
+		mkd_tx_commit();
+	}
+}
+
+static void
 remote_view_hover(id self, SEL cmd, id event, int entered)
 {
 	struct remote_view *s = remote_view_data(self);
 
+	if (!entered)
+		tray_item_press_end(self);
 	if (s->applet) {
 		s->hover = entered;
 		if (!s->hover)
@@ -938,6 +1104,7 @@ mkd_remote_surface_view_class(void)
 {
 	static const struct mkd_method_desc methods[] = {
 		{ "initWithFrame:", (IMP)remote_view_init, NULL },
+		{ "setFrameSize:", (IMP)remote_view_set_frame_size, NULL },
 		{ "hitTest:", (IMP)remote_view_hit_test, NULL },
 		{ "acceptsFirstMouse:", (IMP)mkd_view_accepts_first_mouse,
 		  NULL },

@@ -63,18 +63,30 @@ mkd_panel_popup_record_click(struct mkd_panel_popup *p, double ts)
 }
 
 static void
-set_active(struct mkd_panel_popup *p, enum mkd_popup_surface kind, pid_t pid,
-           uint64_t idv, int has_id, id port)
+set_active_ex(struct mkd_panel_popup *p, enum mkd_popup_surface kind,
+              pid_t pid, uint64_t idv, int has_id, id port, int notify)
 {
+	int changed = p->active.kind != kind || p->active.pid != pid ||
+	              p->active.id != idv || p->active.has_id != has_id;
+
 	p->active.kind = kind;
 	p->active.pid = pid;
 	p->active.id = idv;
 	p->active.has_id = has_id;
 	mkd_assign_copy(&p->active.port, port);
+	if (notify && changed && p->ops && p->ops->on_active_changed)
+		p->ops->on_active_changed(&p->active, p->ctx);
 }
 
 static void
-clear_active(struct mkd_panel_popup *p)
+set_active(struct mkd_panel_popup *p, enum mkd_popup_surface kind, pid_t pid,
+           uint64_t idv, int has_id, id port)
+{
+	set_active_ex(p, kind, pid, idv, has_id, port, 1);
+}
+
+static void
+clear_active_ex(struct mkd_panel_popup *p, int notify)
 {
 	if (p->active.kind == MKD_PS_MENU)
 		mkd_ax_menu_anchor_disarm(p->active.pid);
@@ -82,7 +94,13 @@ clear_active(struct mkd_panel_popup *p)
 		p->last_pid = p->active.pid;
 		p->last_closed_at = mkd_uptime();
 	}
-	set_active(p, MKD_PS_NONE, 0, 0, 0, nil);
+	set_active_ex(p, MKD_PS_NONE, 0, 0, 0, nil, notify);
+}
+
+static void
+clear_active(struct mkd_panel_popup *p)
+{
+	clear_active_ex(p, 1);
 }
 
 static void
@@ -106,8 +124,8 @@ cancel_defer_tmr(struct mkd_panel_popup *p)
 	}
 }
 
-void
-mkd_panel_popup_dismiss(struct mkd_panel_popup *p)
+static void
+dismiss_internal(struct mkd_panel_popup *p, int notify)
 {
 	enum mkd_popup_surface kind = p->active.kind;
 	pid_t pid = p->active.pid;
@@ -116,7 +134,7 @@ mkd_panel_popup_dismiss(struct mkd_panel_popup *p)
 	clear_replay(p);
 	cancel_defer_tmr(p);
 	if (kind != MKD_PS_NONE)
-		clear_active(p);
+		clear_active_ex(p, notify);
 	if (PS_REMOTE(kind)) {
 		if (p->ops && p->ops->dismiss_remote)
 			p->ops->dismiss_remote(kind, pid, port, p->ctx);
@@ -125,6 +143,12 @@ mkd_panel_popup_dismiss(struct mkd_panel_popup *p)
 		mkd_popup_session_cancel(&p->session, 1);
 	}
 	mkd_rel(port);
+}
+
+void
+mkd_panel_popup_dismiss(struct mkd_panel_popup *p)
+{
+	dismiss_internal(p, 1);
 }
 
 void
@@ -156,13 +180,17 @@ mkd_panel_popup_prepare_click(struct mkd_panel_popup *p,
 	if (kind == MKD_PS_MENU && idv) {
 		if (cur != MKD_PS_NONE &&
 		    (cur != kind || p->active.pid != pid))
-			mkd_panel_popup_dismiss(p);
+			dismiss_internal(p, 1);
 		set_active(p, kind, pid, idv, 1, nil);
 		return;
 	}
 	if (cur == MKD_PS_NONE || (PS_LOCAL(cur) && PS_LOCAL(kind)) ||
 	    (PS_REMOTE(cur) && cur == kind && pid > 0 && p->active.pid == pid))
 		return;
+	if (kind == MKD_PS_TRAY_LOCAL) {
+		dismiss_internal(p, 0);
+		return;
+	}
 	/* Switching between two tray owners: keep the current popup visible
 	 * until the target owner reports open=1 (with a 200ms fallback for
 	 * toggle items that do not open a popup) to avoid an empty frame. */
@@ -381,7 +409,7 @@ mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
 	if (nsint(oo)) {
 		if (p->active.kind != MKD_PS_NONE &&
 		    !(p->active.kind == kind && p->active.pid == pid))
-			mkd_panel_popup_dismiss(p);
+			dismiss_internal(p, 0);
 		set_active(p, kind, pid, has_id ? mkd_u64v(io) : 0, has_id,
 		           pto);
 	} else if (p->active.kind == kind && p->active.pid == pid &&

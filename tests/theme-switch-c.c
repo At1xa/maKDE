@@ -466,7 +466,7 @@ test_accent_and_tarballs(void)
 	      hex[0] == '\0');
 	CHECK(parse_accent_spec("#12345z", &has, hex, rgb) < 0);
 	CHECK(parse_accent_spec("256,0,0", &has, hex, rgb) < 0);
-	CHECK(!strcmp(CACHE_TAG, "v6.8.4-16b"));
+	CHECK(!strcmp(CACHE_TAG, "v6.8.4-17"));
 	for (i = 0; i < LEN(tars); i++) {
 		s = find_tarball(tars[i][0]);
 		CHECK(s && !strcmp(s->ver, tars[i][1]) &&
@@ -591,6 +591,7 @@ test_status_list_and_vendor(const char *tmp)
 	CHECK(test_is_filef(e.data, "assets/panel/pieces.tsv") &&
 	      test_is_filef(e.data, "assets/dock/pieces.tsv") &&
 	      test_is_filef(e.data, "assets/tasks/pieces.tsv") &&
+	      test_is_filef(e.data, "assets/tabbar/pieces.tsv") &&
 	      test_is_filef(e.data, "assets/buttons/close_active@2x.png") &&
 	      test_is_filef(e.data, "assets/tray/colors") &&
 	      test_is_filef(e.data, "assets/icons/places/folder/256.png"));
@@ -760,6 +761,7 @@ test_export_cache_and_reload(const char *tmp)
 	raw = test_read_alloc(e.calls_log, NULL);
 	CHECK(has_all(raw, "panel-export --data-dir ", "--scheme-colors ",
 	              "--accent #3daee9", "tasks-export --data-dir ",
+	              "tasks-export --tabbar --data-dir ",
 	              "aurorae-export --colors ", "icon-export tray --plasma ",
 	              " --icons ", "icon-export icons --icons ", "--table ",
 	              NULL));
@@ -797,8 +799,7 @@ test_export_cache_and_reload(const char *tmp)
 		snprintf(meta_rel, sizeof(meta_rel),
 		         "cache/%s-3daee9-deco-synth-deco-%s/theme.meta", slug,
 		         CACHE_TAG);
-		CHECK(file_has(e.data, meta_rel, "version=v6.8.4-16b\n",
-		               NULL));
+		CHECK(file_has(e.data, meta_rel, "version=v6.8.4-17\n", NULL));
 	}
 	test_write_text(e.calls_log, "");
 	test_write_textf(e.data, "assets/panel/pieces.tsv", "stale");

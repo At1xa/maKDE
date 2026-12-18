@@ -2012,6 +2012,7 @@ assets_complete(const char *base)
 	return base && *base &&
 	       mkd_file_exists(PF(p, "%s/panel/pieces.tsv", base)) &&
 	       mkd_file_exists(PF(p, "%s/tasks/pieces.tsv", base)) &&
+	       mkd_file_exists(PF(p, "%s/tabbar/pieces.tsv", base)) &&
 	       mkd_file_exists(
 		       PF(p, "%s/buttons/close_active@2x.png", base)) &&
 	       mkd_file_exists(PF(p, "%s/tray/colors", base)) &&
