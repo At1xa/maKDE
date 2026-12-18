@@ -312,6 +312,11 @@ static inline int test_server_has_window(long number) {
 	return found;
 }
 #endif
+static inline void
+test_runloop_signal(void)
+{
+	CFRunLoopStop(CFRunLoopGetMain());
+}
 #if defined(__OBJC__)
 static inline NSString *test_json_str(id value) {
 	NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
@@ -341,7 +346,7 @@ test_pump_runloop_until(BOOL (^done)(void), double timeout_s)
 	while (CFAbsoluteTimeGetCurrent() < deadline) {
 		if (done())
 			return 1;
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.002, true);
 	}
 	return done();
 }
@@ -349,6 +354,28 @@ static inline void
 test_pump_runloop_for(double seconds)
 {
 	CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
+}
+static inline int
+test_drain_runloop_until(BOOL (^done)(void), double timeout_s)
+{
+	CFAbsoluteTime deadline;
+
+	if (!done) {
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false);
+		return 1;
+	}
+	deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	while (!done()) {
+		double rem = deadline - CFAbsoluteTimeGetCurrent();
+		CFRunLoopRunResult res;
+
+		if (rem <= 0)
+			break;
+		res = CFRunLoopRunInMode(kCFRunLoopDefaultMode, rem, true);
+		if (res == kCFRunLoopRunFinished)
+			usleep(1000);
+	}
+	return done();
 }
 
 #ifdef TEST_APPKIT
@@ -371,7 +398,7 @@ test_pump_app_until(BOOL (^done)(void), double timeout_s)
 
 		if (done && done())
 			return 1;
-		step = [NSDate dateWithTimeIntervalSinceNow:0.02];
+		step = [NSDate dateWithTimeIntervalSinceNow:0.002];
 		if ([step compare:deadline] == NSOrderedDescending)
 			step = deadline;
 		ev = [NSApp nextEventMatchingMask:NSEventMaskAny
@@ -410,7 +437,7 @@ test_pump_runloop_until(int (*done)(void *), void *ctx, double timeout_s)
 	while (CFAbsoluteTimeGetCurrent() < deadline) {
 		if (done(ctx))
 			return 1;
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.002, true);
 	}
 	return done(ctx);
 }
@@ -418,6 +445,28 @@ static inline void
 test_pump_runloop_for(double seconds)
 {
 	CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
+}
+static inline int
+test_drain_runloop_until(int (*done)(void *), void *ctx, double timeout_s)
+{
+	CFAbsoluteTime deadline;
+
+	if (!done) {
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false);
+		return 1;
+	}
+	deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	while (!done(ctx)) {
+		double rem = deadline - CFAbsoluteTimeGetCurrent();
+		CFRunLoopRunResult res;
+
+		if (rem <= 0)
+			break;
+		res = CFRunLoopRunInMode(kCFRunLoopDefaultMode, rem, true);
+		if (res == kCFRunLoopRunFinished)
+			usleep(1000);
+	}
+	return done(ctx);
 }
 
 #ifdef TEST_APPKIT
@@ -449,8 +498,8 @@ test_pump_app_until(int (*done)(void *), void *ctx, double timeout_s)
 		if (done && done(ctx))
 			return 1;
 		rem = deadline - CFAbsoluteTimeGetCurrent();
-		if (rem > 0.02)
-			rem = 0.02;
+		if (rem > 0.002)
+			rem = 0.002;
 		if (rem < 0)
 			rem = 0;
 		step = ((id (*)(id, SEL, double))objc_msgSend)(
@@ -477,6 +526,71 @@ test_pump_app_for(double seconds)
 }
 #endif
 #endif
+#endif
+
+#ifdef MKD_MENUBAR_CONTRACTS_SUITE
+extern int test_menubar_fade(void);
+extern int test_menubar_control_port(void);
+extern int test_menubar_control_port_serve(void);
+extern int test_owner_record(void);
+extern int test_binary_contract(const char *nc_path);
+#define MKD_SUITE_ENTRY(name) int name(void)
+#define MKD_SUITE_DISPATCH_SERVE(argc, argv)                      \
+        do {                                                      \
+                if ((argc) == 2 && !strcmp((argv)[1], "serve"))   \
+                        return test_menubar_control_port_serve(); \
+        } while (0)
+#define MKD_RUN_CONTRACTS_SUITE(argc, argv)                                   \
+        do {                                                                  \
+                CHECK(test_menubar_fade() == 0);                              \
+                CHECK(test_menubar_control_port() == 0);                      \
+                CHECK(test_owner_record() == 0);                              \
+                CHECK(test_binary_contract((argc) >= 2 ? (argv)[1] : NULL) == \
+                      0);                                                     \
+                puts("PASS: consolidated menubar contracts suite");           \
+        } while (0)
+#define MKD_CONTROL_PORT_MAIN(client_fn, serve_fn) \
+        int test_menubar_control_port(void)        \
+        {                                          \
+                return client_fn();                \
+        }
+#define MKD_BINARY_CONTRACT_MAIN(fn)            \
+        int test_binary_contract(const char *p) \
+        {                                       \
+                return fn(p);                   \
+        }
+#define MKD_OWNER_RECORD_MAIN(fn)   \
+        int test_owner_record(void) \
+        {                           \
+                return fn();        \
+        }
+#else
+#define MKD_SUITE_ENTRY(name) int main(void)
+#define MKD_SUITE_DISPATCH_SERVE(argc, argv) ((void)0)
+#define MKD_RUN_CONTRACTS_SUITE(argc, argv) ((void)0)
+#define MKD_CONTROL_PORT_MAIN(client_fn, serve_fn)          \
+        int main(int argc, char **argv)                     \
+        {                                                   \
+                if (argc == 2 && !strcmp(argv[1], "serve")) \
+                        return serve_fn();                  \
+                CHECK(argc == 1);                           \
+                return client_fn();                         \
+        }
+#define MKD_BINARY_CONTRACT_MAIN(fn)                   \
+        int main(int argc, char **argv)                \
+        {                                              \
+                return fn(argc == 2 ? argv[1] : NULL); \
+        }
+#define MKD_OWNER_RECORD_MAIN(fn)                                            \
+        int main(int argc, char **argv)                                      \
+        {                                                                    \
+                if (argc == 2 && !strcmp(argv[1], "--owner-zombie-child")) { \
+                        char b;                                              \
+                        (void)read(0, &b, 1);                                \
+                        _exit(0);                                            \
+                }                                                            \
+                return fn();                                                 \
+        }
 #endif
 
 #endif

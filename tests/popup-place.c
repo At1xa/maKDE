@@ -1,6 +1,7 @@
 #define TEST_APPKIT
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -280,6 +281,147 @@ test_place_tables(void)
 	}
 	pt = mkd_popup_place(NULL, CGSizeMake(100, 100), ms[0]);
 	CHECK(NEAR(pt.x, 0.0) && NEAR(pt.y, 0.0));
+}
+
+static void
+check_place_case(CGRect scr, int top, int align, double raw_sp,
+                 struct PopupMargin m, CGSize sz, double sx, double edge,
+                 size_t *dual_cases)
+{
+	const double primary_h = 900.0;
+	const double panel_h = 48.0;
+	double sp = popup_spacing_clamp(raw_sp);
+	double slot_y = top ? edge : scr.origin.y;
+	double vis_w = fmax(0.0, sz.width - m.left - m.right);
+	double vis_h = sz.height - m.top - m.bottom;
+	CGRect sl = CGRectMake(sx, slot_y, 36.0, panel_h);
+	struct mkd_popup_anchor a = { sl, scr, edge, raw_sp, top, align };
+	CGPoint pt = mkd_popup_place(&a, sz, m);
+
+	CHECK(isfinite(pt.x) && isfinite(pt.y));
+
+	/* Horizontal containment. */
+	if (vis_w <= scr.size.width - 2.0 * sp) {
+		double min_x = scr.origin.x + sp;
+		double max_x = scr.origin.x + scr.size.width - sp;
+
+		CHECK(pt.x + m.left >= min_x - 1e-9);
+		CHECK(pt.x + m.left + vis_w <= max_x + 1e-9);
+		if (sz.width >= m.left + m.right)
+			CHECK(pt.x + sz.width - m.right <= max_x + 1e-9);
+	} else {
+		CHECK(fabs((pt.x + m.left) - (scr.origin.x + sp)) < 1e-9);
+	}
+
+	/* Vertical containment. */
+	if (vis_h <= scr.size.height - 2.0 * sp) {
+		double min_y = scr.origin.y + sp;
+		double max_y = scr.origin.y + scr.size.height - sp;
+
+		CHECK(pt.y - m.top <= max_y + 1e-9);
+		CHECK(pt.y - sz.height + m.bottom >= min_y - 1e-9);
+	} else {
+		double max_y = scr.origin.y + scr.size.height - sp;
+
+		CHECK(fabs((pt.y - m.top) - max_y) < 1e-9);
+	}
+
+	/* Exact edge contact when fitting between panel and opposite edge. */
+	if (top && vis_h <= edge - scr.origin.y - 2.0 * sp)
+		CHECK(fabs((pt.y - m.top) - (edge - sp)) < 1e-9);
+	if (!top &&
+	    vis_h <= scr.origin.y + scr.size.height - edge - 2.0 * sp)
+		CHECK(fabs((pt.y - sz.height + m.bottom) - (edge + sp)) <
+		      1e-9);
+
+	/* Universal AppKit <-> WS CG duality with asymmetric margins. */
+	if (align == MKD_POPUP_ALIGN_LEFT) {
+		struct mkd_ws_popup_anchor ws_a = { 0 };
+		CGPoint ws;
+
+		ws_a.top_panel = top;
+		ws_a.slot_x = sx;
+		ws_a.edge_cg = primary_h - edge;
+		ws_a.spacing = raw_sp;
+		ws_a.scr_x = scr.origin.x;
+		ws_a.scr_y = primary_h - (scr.origin.y + scr.size.height);
+		ws_a.scr_w = scr.size.width;
+		ws_a.scr_h = scr.size.height;
+		ws = mkd_ws_popup_place(&ws_a, sz, m);
+		CHECK(fabs(ws.x - pt.x) < 1e-9);
+		CHECK(fabs(ws.y - (primary_h - pt.y)) < 1e-9);
+		(*dual_cases)++;
+	}
+}
+
+static void
+check_place_grid(CGRect scr, int top, int align, double edge, size_t *cases,
+                 size_t *dual_cases)
+{
+	static const double spacings[] = { -8.0, 0.0, 4.0, 8.0, NAN,
+		                           INFINITY };
+	static const struct PopupMargin margins[] = {
+		{ 0.0, 0.0, 0.0, 0.0 },
+		{ 9.5, 30.5, 75.5, 18.5 },
+		{ 20.0, 16.0, 40.0, 24.0 },
+		{ 12.0, 8.0, 96.0, 36.0 },
+	};
+	static const double sizes[][2] = {
+		{ 80.0, 60.0 },    { 240.0, 160.0 }, { 420.0, 280.0 },
+		{ 220.0, 1200.0 }, { 2000.0, 150.0 },
+	};
+	static const double xfracs[] = { -0.05, 0.01, 0.5, 0.99, 1.05 };
+	size_t spi, mi, szi, xi;
+
+	for (spi = 0; spi < LEN(spacings); spi++) {
+		for (mi = 0; mi < LEN(margins); mi++) {
+			for (szi = 0; szi < LEN(sizes); szi++) {
+				CGSize sz = CGSizeMake(sizes[szi][0],
+				                       sizes[szi][1]);
+
+				for (xi = 0; xi < LEN(xfracs); xi++) {
+					double sx = scr.origin.x +
+					            scr.size.width *
+					                    xfracs[xi];
+
+					check_place_case(scr, top, align,
+					                 spacings[spi],
+					                 margins[mi], sz, sx,
+					                 edge, dual_cases);
+					(*cases)++;
+				}
+			}
+		}
+	}
+}
+
+static void
+test_place_invariants(void)
+{
+	const CGRect screens[3] = {
+		CGRectMake(0.0, 0.0, 1440.0, 900.0),
+		CGRectMake(-1920.0, 100.0, 1920.0, 1080.0),
+		CGRectMake(0.0, 0.0, 160.0, 900.0),
+	};
+	const double panel_h = 48.0;
+	size_t si, cases = 0, dual_cases = 0;
+	int top, align;
+
+	for (si = 0; si < LEN(screens); si++) {
+		CGRect scr = screens[si];
+
+		for (top = 0; top < 2; top++) {
+			double edge = top ? scr.origin.y + scr.size.height -
+			                            panel_h :
+			                    scr.origin.y + panel_h;
+
+			for (align = MKD_POPUP_ALIGN_LEFT;
+			     align <= MKD_POPUP_ALIGN_CENTER; align++)
+				check_place_grid(scr, top, align, edge, &cases,
+				                 &dual_cases);
+		}
+	}
+	CHECK(cases == 7200 && dual_cases == 3600);
 }
 
 static void
@@ -729,6 +871,876 @@ test_panel_slots(void)
 	}
 }
 
+/* --- Absorbed popup-hold pure-C exhaustive FSM (0ms sleep) --- */
+
+struct hold_rec {
+	id obj;
+	unsigned closes, shows, displays;
+};
+static struct hold_rec hold_recs[16];
+static size_t hold_nrec;
+static IMP hold_foreign_prev;
+static unsigned hold_foreign_calls, hold_shown_cb_calls;
+static id hold_shown_last;
+
+static struct hold_rec *
+hold_rec_of(id o)
+{
+	size_t i;
+
+	for (i = 0; i < hold_nrec; i++)
+		if (hold_recs[i].obj == o)
+			return &hold_recs[i];
+	CHECK(hold_nrec < LEN(hold_recs));
+	hold_recs[hold_nrec] = (struct hold_rec){ o, 0, 0, 0 };
+	return &hold_recs[hold_nrec++];
+}
+
+static void
+hold_imp_close(id s, SEL c)
+{
+	(void)c;
+	hold_rec_of(s)->closes++;
+}
+
+static void
+hold_imp_vis(id s, SEL c, BOOL v)
+{
+	(void)c;
+	if (v)
+		hold_rec_of(s)->shows++;
+}
+
+static void
+hold_imp_vis_wrong(id s, SEL c, int v)
+{
+	(void)s, (void)c, (void)v;
+}
+
+static void
+hold_imp_disp(id s, SEL c)
+{
+	(void)c;
+	hold_rec_of(s)->displays++;
+}
+
+static void
+hold_foreign_close(id s, SEL c)
+{
+	hold_foreign_calls++;
+	((void (*)(id, SEL))hold_foreign_prev)(s, c);
+}
+
+static void
+hold_on_show_cb(id w)
+{
+	struct hold_rec *r = hold_rec_of(w);
+
+	CHECK(r->shows > 0 && r->displays > 0);
+	hold_shown_cb_calls++;
+	hold_shown_last = w;
+}
+
+static void
+test_popup_hold_fsm(void)
+{
+	Class base_cls, pop_cls, wrong_cls, alt_cls;
+	Method m_close, m_vis;
+	IMP nat_close, nat_vis;
+	id old1, old2, next, other, pending, weak_ref = nil;
+	struct MkdPopupHold st0, st;
+
+	hold_nrec = 0;
+	hold_foreign_calls = 0;
+	hold_shown_cb_calls = 0;
+	hold_shown_last = nil;
+
+	base_cls = objc_allocateClassPair(objc_getClass("NSObject"),
+	                                  "MKDPlaceHoldBase", 0);
+	CHECK(base_cls != Nil &&
+	      class_addMethod(base_cls, MKD_SEL("close"), (IMP)hold_imp_close,
+	                      "v16@0:8"));
+	objc_registerClassPair(base_cls);
+
+	pop_cls = objc_allocateClassPair(base_cls, "MKDPlaceHoldPopup", 0);
+	CHECK(pop_cls != Nil &&
+	      class_addMethod(pop_cls, MKD_SEL("_setVisible:"),
+	                      (IMP)hold_imp_vis, "v20@0:8B16") &&
+	      class_addMethod(pop_cls, MKD_SEL("displayIfNeeded"),
+	                      (IMP)hold_imp_disp, "v16@0:8"));
+	objc_registerClassPair(pop_cls);
+
+	wrong_cls = objc_allocateClassPair(base_cls, "MKDPlaceHoldWrong", 0);
+	CHECK(wrong_cls != Nil &&
+	      class_addMethod(wrong_cls, MKD_SEL("_setVisible:"),
+	                      (IMP)hold_imp_vis_wrong, "v20@0:8i16"));
+	objc_registerClassPair(wrong_cls);
+
+	alt_cls = objc_allocateClassPair(base_cls, "MKDPlaceHoldAlt", 0);
+	CHECK(alt_cls != Nil &&
+	      class_addMethod(alt_cls, MKD_SEL("_setVisible:"),
+	                      (IMP)hold_imp_vis, "v20@0:8B16"));
+	objc_registerClassPair(alt_cls);
+
+	m_close = class_getInstanceMethod(pop_cls, MKD_SEL("close"));
+	m_vis = class_getInstanceMethod(pop_cls, MKD_SEL("_setVisible:"));
+	nat_close = method_getImplementation(m_close);
+	nat_vis = method_getImplementation(m_vis);
+
+	old1 = MID((id)pop_cls, "new");
+	old2 = MID((id)pop_cls, "new");
+	next = MID((id)pop_cls, "new");
+	other = MID((id)base_cls, "new");
+
+	/* State IDLE: invalid classes rejected, no-op end/take/release/remove.
+	 */
+	CHECK(!mkd_popup_hold_begin(wrong_cls) && !mkd_popup_hold_begin(Nil));
+	CHECK(!mkd_popup_on_show(wrong_cls, hold_on_show_cb) &&
+	      !mkd_popup_on_show(Nil, hold_on_show_cb));
+	st0 = mkd_popup_hold_status();
+	CHECK(!st0.holding && st0.count == 0);
+	mkd_popup_hold_end(1);
+	mkd_popup_hold_end(0);
+	CHECK(mkd_popup_hold_take() == nil);
+	mkd_popup_hold_release(nil);
+	CHECK(mkd_popup_hold_status().early == st0.early);
+	CHECK(mkd_popup_hold_remove());
+
+	/* State HOLDING(0) -> HOLDING(1) -> HOLDING(2) -> next visible ->
+	 * IDLE. */
+	CHECK(mkd_popup_hold_begin(pop_cls) && mkd_popup_hold_begin(pop_cls));
+	CHECK(!mkd_popup_hold_begin(alt_cls));
+	st = mkd_popup_hold_status();
+	CHECK(st.holding && st.count == 0 && st.switches == st0.switches + 1);
+	/* Base class close unaffected; visible with 0 held does not end hold.
+	 */
+	MV(other, "close");
+	CHECK(hold_rec_of(other)->closes == 1);
+	MV1(next, "_setVisible:", BOOL, YES);
+	CHECK(mkd_popup_hold_status().holding &&
+	      hold_rec_of(next)->shows == 1);
+	/* Hold two windows; self-visible & NO-visible keep both held. */
+	MV(old1, "close");
+	MV(old2, "close");
+	CHECK(hold_rec_of(old1)->closes == 0 &&
+	      hold_rec_of(old2)->closes == 0 &&
+	      mkd_popup_hold_status().count == 2);
+	MV1(old1, "_setVisible:", BOOL, YES);
+	MV1(next, "_setVisible:", BOOL, NO);
+	CHECK(hold_rec_of(old1)->closes == 0 &&
+	      hold_rec_of(old2)->closes == 0 &&
+	      mkd_popup_hold_status().holding);
+	MV1(next, "_setVisible:", BOOL, YES);
+	st = mkd_popup_hold_status();
+	CHECK(!st.holding && st.count == 0 && st.shown == st0.shown + 1 &&
+	      hold_rec_of(old1)->closes == 1 &&
+	      hold_rec_of(old2)->closes == 1 &&
+	      hold_rec_of(next)->displays == 1);
+
+	/* State HOLDING -> end(1) early & end(0) non-early. */
+	CHECK(mkd_popup_hold_begin(pop_cls));
+	MV(old1, "close");
+	mkd_popup_hold_end(1);
+	CHECK(hold_rec_of(old1)->closes == 2 &&
+	      !mkd_popup_hold_status().holding &&
+	      mkd_popup_hold_status().early == st0.early + 1);
+	mkd_popup_hold_end(1);
+	CHECK(mkd_popup_hold_status().early == st0.early + 1);
+
+	CHECK(mkd_popup_hold_begin(pop_cls));
+	MV(old1, "close");
+	mkd_popup_hold_end(0);
+	CHECK(hold_rec_of(old1)->closes == 3 &&
+	      mkd_popup_hold_status().early == st0.early + 1);
+
+	/* State HOLDING -> TAKEN -> on_show -> release -> IDLE. */
+	CHECK(mkd_popup_hold_begin(pop_cls));
+	MV(old1, "close");
+	pending = mkd_popup_hold_take();
+	CHECK(pending != nil && !mkd_popup_hold_status().holding &&
+	      mkd_popup_hold_status().count == 0);
+	mkd_popup_hold_end(1);
+	CHECK(hold_rec_of(old1)->closes == 3 &&
+	      mkd_popup_hold_status().early == st0.early + 1);
+	CHECK(mkd_popup_on_show(pop_cls, hold_on_show_cb));
+	MV1(next, "_setVisible:", BOOL, NO);
+	CHECK(hold_shown_cb_calls == 0);
+	MV1(next, "_setVisible:", BOOL, YES);
+	MV1(next, "_setVisible:", BOOL, YES);
+	CHECK(hold_shown_cb_calls == 1 && hold_shown_last == next &&
+	      hold_rec_of(next)->displays == 2 &&
+	      hold_rec_of(old1)->closes == 3);
+	mkd_popup_hold_release(pending);
+	CHECK(hold_rec_of(old1)->closes == 4);
+	CHECK(mkd_popup_on_show(pop_cls, hold_on_show_cb) &&
+	      mkd_popup_on_show(Nil, NULL));
+	MV1(next, "_setVisible:", BOOL, YES);
+	CHECK(hold_shown_cb_calls == 1);
+
+	/* Retained temporary window cleanup & exact IMP restore on remove. */
+	CHECK(mkd_popup_hold_begin(pop_cls));
+	{
+		void *sub = objc_autoreleasePoolPush();
+		id tmp = MID((id)pop_cls, "new");
+
+		objc_initWeak(&weak_ref, tmp);
+		MV(tmp, "close");
+		CFRelease(tmp);
+		objc_autoreleasePoolPop(sub);
+	}
+	{
+		id alive = objc_loadWeakRetained(&weak_ref);
+		CHECK(alive != nil);
+		CFRelease(alive);
+	}
+	CHECK(mkd_popup_hold_remove());
+	CHECK(!mkd_popup_hold_status().holding);
+	{
+		id dead = objc_loadWeakRetained(&weak_ref);
+		CHECK(dead == nil);
+	}
+	objc_destroyWeak(&weak_ref);
+	CHECK(method_getImplementation(class_getInstanceMethod(
+		      pop_cls, MKD_SEL("close"))) == nat_close &&
+	      method_getImplementation(m_vis) == nat_vis);
+
+	/* State FOREIGN_WRAPPED: refuse remove until unwrapped, rehook works.
+	 */
+	CHECK(mkd_popup_hold_begin(pop_cls));
+	m_close = class_getInstanceMethod(pop_cls, MKD_SEL("close"));
+	hold_foreign_prev =
+		method_setImplementation(m_close, (IMP)hold_foreign_close);
+	CHECK(!mkd_popup_hold_remove() &&
+	      method_getImplementation(m_close) == (IMP)hold_foreign_close);
+	MV(old1, "close");
+	CHECK(hold_rec_of(old1)->closes == 5 && hold_foreign_calls == 1);
+	CHECK(mkd_popup_hold_begin(pop_cls));
+	MV(old1, "close");
+	CHECK(hold_rec_of(old1)->closes == 5 && hold_foreign_calls == 2);
+	MV1(next, "_setVisible:", BOOL, YES);
+	CHECK(hold_rec_of(old1)->closes == 6 && !mkd_popup_hold_remove());
+	method_setImplementation(m_close, hold_foreign_prev);
+	CHECK(mkd_popup_hold_remove() &&
+	      method_getImplementation(m_close) == nat_close &&
+	      mkd_popup_hold_remove());
+
+	CFRelease(old1);
+	CFRelease(old2);
+	CFRelease(next);
+	CFRelease(other);
+	objc_disposeClassPair(alt_cls);
+	objc_disposeClassPair(wrong_cls);
+	objc_disposeClassPair(pop_cls);
+	objc_disposeClassPair(base_cls);
+}
+
+/* --- Absorbed menubar-events hook-chain FSM across all 4 methods --- */
+
+static unsigned ne_mice, ne_keys, ne_origs, ne_cancels, ne_stock_cancels;
+static long ne_begun_mode;
+static id ne_begun_owner, ne_fwd_owner, ne_fwd_ev;
+static SEL ne_fwd_sel;
+static int ne_consume, ne_retire, ne_cancel_consume, ne_cancel_recurse;
+static BOOL ne_orig_res = YES;
+static IMP ne_foreign_prev;
+
+static int
+ne_mouse_cb(id owner, id ev)
+{
+	(void)owner;
+	if (ev && MSG(long, ev, "eventNumber") == 17317)
+		ne_mice++;
+	if (ne_retire)
+		CHECK(mkd_native_events_remove());
+	return ne_consume;
+}
+
+static int
+ne_key_cb(id owner, id ev)
+{
+	(void)owner;
+	if (ev && MSG(unsigned short, ev, "keyCode") == 126)
+		ne_keys++;
+	if (ne_retire)
+		CHECK(mkd_native_events_remove());
+	return ne_consume;
+}
+
+static void
+ne_begin_cb(id owner)
+{
+	CHECK(ne_begun_mode == 3);
+	ne_begun_owner = owner;
+}
+
+static int
+ne_cancel_cb(id owner)
+{
+	ne_cancels++;
+	if (ne_cancel_recurse)
+		MV(owner, "cancelTracking");
+	return ne_cancel_consume;
+}
+
+static const struct MkdNativeEventCalls ne_calls = {
+	.mouse = ne_mouse_cb,
+	.key = ne_key_cb,
+	.begin = ne_begin_cb,
+	.cancel = ne_cancel_cb,
+	.down = ne_mouse_cb,
+};
+
+static BOOL
+ne_stock_ev(id owner, SEL sel, id ev)
+{
+	ne_fwd_owner = owner;
+	ne_fwd_sel = sel;
+	ne_fwd_ev = ev;
+	ne_origs++;
+	return ne_orig_res;
+}
+
+static void
+ne_stock_begin(id owner, SEL sel, long mode)
+{
+	(void)owner, (void)sel;
+	ne_begun_mode = mode;
+}
+
+static void
+ne_stock_cancel(id owner, SEL sel)
+{
+	(void)owner, (void)sel;
+	ne_stock_cancels++;
+}
+
+static BOOL
+ne_foreign_ev(id owner, SEL sel, id ev)
+{
+	return ((BOOL (*)(id, SEL, id))ne_foreign_prev)(owner, sel, ev);
+}
+
+static void
+ne_foreign_begin(id owner, SEL sel, long mode)
+{
+	((void (*)(id, SEL, long))ne_foreign_prev)(owner, sel, mode);
+}
+
+static void
+ne_check_ev_method_fsm(Method method)
+{
+	id app = MC("NSApplication", "sharedApplication");
+	IMP saved = method_setImplementation(method, (IMP)ne_stock_ev);
+	SEL sel = method_getName(method);
+	unsigned before;
+
+	ne_consume = 0;
+	ne_retire = 0;
+	ne_orig_res = YES;
+	CHECK(mkd_native_events_install(&ne_calls));
+	/* FOREIGN_WRAPPED: remove fails, inactive passes through, re-install
+	 * intercepts through foreign wrapper, unwrap lets remove restore. */
+	ne_foreign_prev = method_setImplementation(method, (IMP)ne_foreign_ev);
+	CHECK(!mkd_native_events_remove() &&
+	      method_getImplementation(method) == (IMP)ne_foreign_ev);
+	before = ne_origs;
+	CHECK(ne_foreign_ev(app, sel, nil) == YES && ne_origs == before + 1);
+	CHECK(mkd_native_events_install(&ne_calls));
+	ne_consume = 1;
+	before = ne_origs;
+	CHECK(ne_foreign_ev(app, sel, nil) == YES && ne_origs == before &&
+	      !mkd_native_events_remove());
+	method_setImplementation(method, ne_foreign_prev);
+	CHECK(mkd_native_events_remove() &&
+	      method_getImplementation(method) == (IMP)ne_stock_ev);
+
+	/* REENTRANT_RETIRE: removing inside callback restores stock IMP while
+	 * still forwarding current event to original IMP. */
+	ne_consume = 0;
+	ne_retire = 1;
+	before = ne_origs;
+	CHECK(mkd_native_events_install(&ne_calls));
+	CHECK(((BOOL (*)(id, SEL, id))method_getImplementation(method))(
+		      app, sel, nil) == YES);
+	CHECK(ne_origs == before + 1 &&
+	      method_getImplementation(method) == (IMP)ne_stock_ev);
+	ne_retire = 0;
+	method_setImplementation(method, saved);
+}
+
+static void
+ne_check_begin_fsm(Method beginm)
+{
+	id owner = MC("NSObject", "new");
+	IMP saved = method_setImplementation(beginm, (IMP)ne_stock_begin);
+	SEL sel = method_getName(beginm);
+
+	CHECK(mkd_native_events_install(&ne_calls));
+	ne_foreign_prev =
+		method_setImplementation(beginm, (IMP)ne_foreign_begin);
+	CHECK(!mkd_native_events_remove() &&
+	      method_getImplementation(beginm) == (IMP)ne_foreign_begin);
+	ne_begun_mode = 0;
+	ne_begun_owner = nil;
+	ne_foreign_begin(owner, sel, 3L);
+	CHECK(ne_begun_mode == 3 && ne_begun_owner == nil);
+	CHECK(mkd_native_events_install(&ne_calls));
+	ne_foreign_begin(owner, sel, 3L);
+	CHECK(ne_begun_owner == owner && !mkd_native_events_remove());
+	method_setImplementation(beginm, ne_foreign_prev);
+	CHECK(mkd_native_events_remove() &&
+	      method_getImplementation(beginm) == (IMP)ne_stock_begin);
+	method_setImplementation(beginm, saved);
+	CFRelease(owner);
+}
+
+static void
+ne_check_dispatch(id owner, Method m, id arg, unsigned exp_orig)
+{
+	CHECK(((BOOL (*)(id, SEL, id))method_getImplementation(m))(
+		      owner, method_getName(m), arg) == ne_consume);
+	if (!ne_consume)
+		CHECK(ne_origs == exp_orig && ne_fwd_owner == owner &&
+		      ne_fwd_sel == method_getName(m) && ne_fwd_ev == arg);
+}
+
+static void
+test_native_events_fsm(void)
+{
+	Class ts_cls = objc_getClass("NSMenuTrackingSession");
+	Class m_cls = objc_getClass("NSMenu");
+	Method keym = class_getInstanceMethod(
+		ts_cls, MKD_SEL("_keyDownEventHandler:"));
+	Method mousem = class_getInstanceMethod(
+		ts_cls, MKD_SEL("_trackMovedDraggedEventHandler:"));
+	Method downm = class_getInstanceMethod(
+		ts_cls, MKD_SEL("_trackDownEventHandler:"));
+	Method beginm = class_getInstanceMethod(
+		ts_cls, MKD_SEL("beginTrackingSession:"));
+	Method cancm =
+		class_getInstanceMethod(m_cls, MKD_SEL("cancelTracking"));
+	Method cancw = class_getInstanceMethod(
+		m_cls, MKD_SEL("cancelTrackingWithoutAnimation"));
+	IMP keyorig, mouseorig, downorig, beginorig, cancorig, cancworig;
+	id owner, menu, key, mouse, tev;
+	struct MkdNativeEventCounts c0, c1;
+	unsigned round, before, bm, bk;
+
+	CHECK(keym && mousem && downm && beginm && cancm && cancw);
+	CHECK(!mkd_native_events_install(NULL) && mkd_native_events_remove());
+
+	/* Foreign-wrapper + reentrant-retire FSM across all 4 methods. */
+	ne_check_ev_method_fsm(mousem);
+	ne_check_ev_method_fsm(keym);
+	ne_check_ev_method_fsm(downm);
+	ne_check_begin_fsm(beginm);
+
+	/* Dispatch, active toggle, cancel re-entrancy, counts & exact restore.
+	 */
+	keyorig = method_setImplementation(keym, (IMP)ne_stock_ev);
+	mouseorig = method_setImplementation(mousem, (IMP)ne_stock_ev);
+	downorig = method_setImplementation(downm, (IMP)ne_stock_ev);
+	beginorig = method_setImplementation(beginm, (IMP)ne_stock_begin);
+	cancorig = method_setImplementation(cancm, (IMP)ne_stock_cancel);
+	cancworig = method_setImplementation(cancw, (IMP)ne_stock_cancel);
+
+	owner = MC("NSObject", "new");
+	menu = MC("NSMenu", "new");
+	key = make_key_ev(126);
+	mouse = ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
+	                 double, long, id, long, long, float))objc_msgSend)(
+		CLS("NSEvent"),
+		MKD_SEL("mouseEventWithType:location:modifierFlags:"
+		        "timestamp:windowNumber:context:eventNumber:"
+		        "clickCount:pressure:"),
+		5UL, CGPointMake(400, 400), 0UL, 0.0, 0L, nil, 17317L, 0L,
+		0.0f);
+	tev = MSG1(id, MID(CLS("_NSMenuTrackingEvent"), "alloc"),
+	           "initWithEvent:", id, mouse);
+	CHECK(tev != nil);
+
+	ne_orig_res = NO;
+	for (round = 0; round < 2; round++) {
+		ne_consume = round != 0;
+		before = ne_origs;
+		bk = ne_keys;
+		bm = ne_mice;
+		c0 = mkd_native_events_counts();
+		CHECK(mkd_native_events_install(&ne_calls));
+		ne_begun_mode = 0;
+		ne_begun_owner = nil;
+		((void (*)(id, SEL, long))method_getImplementation(beginm))(
+			owner, method_getName(beginm), 3L);
+		CHECK(ne_begun_owner == owner);
+		ne_check_dispatch(owner, keym, key, before + 1);
+		ne_check_dispatch(owner, mousem, tev, before + 2);
+		ne_check_dispatch(owner, downm, tev, before + 3);
+		c1 = mkd_native_events_counts();
+		CHECK(c1.key == c0.key + 1 && c1.mouse == c0.mouse + 1);
+		CHECK(ne_keys == bk + 1 && ne_mice == bm + 2);
+		CHECK(ne_origs == (ne_consume ? before : before + 3));
+
+		/* HOOKED_INACTIVE: callbacks suppressed, stock called. */
+		mkd_native_events_set_active(0);
+		before = ne_origs;
+		CHECK(((BOOL (*)(id, SEL, id))method_getImplementation(
+			      mousem))(owner, method_getName(mousem), tev) ==
+		      NO);
+		CHECK(ne_origs == before + 1 && ne_mice == bm + 2);
+		mkd_native_events_set_active(1);
+
+		/* Cancel hook: consume, pass-through, re-entrancy & bypass. */
+		ne_cancels = ne_stock_cancels = 0;
+		ne_cancel_consume = 1;
+		ne_cancel_recurse = 0;
+		MV(menu, "cancelTracking");
+		CHECK(ne_cancels == 1 && ne_stock_cancels == 0);
+		ne_cancel_consume = 0;
+		ne_cancel_recurse = 1;
+		MV(menu, "cancelTrackingWithoutAnimation");
+		CHECK(ne_cancels == 2 && ne_stock_cancels == 2);
+		ne_cancel_recurse = 0;
+		mkd_native_events_cancel(menu);
+		CHECK(ne_cancels == 2 && ne_stock_cancels == 3);
+
+		CHECK(mkd_native_events_remove());
+		CHECK(method_getImplementation(keym) == (IMP)ne_stock_ev &&
+		      method_getImplementation(mousem) == (IMP)ne_stock_ev &&
+		      method_getImplementation(downm) == (IMP)ne_stock_ev &&
+		      method_getImplementation(beginm) ==
+		              (IMP)ne_stock_begin &&
+		      method_getImplementation(cancm) ==
+		              (IMP)ne_stock_cancel &&
+		      method_getImplementation(cancw) == (IMP)ne_stock_cancel);
+	}
+
+	method_setImplementation(keym, keyorig);
+	method_setImplementation(mousem, mouseorig);
+	method_setImplementation(downm, downorig);
+	method_setImplementation(beginm, beginorig);
+	method_setImplementation(cancm, cancorig);
+	method_setImplementation(cancw, cancworig);
+	CFRelease(tev);
+	CFRelease(menu);
+	CFRelease(owner);
+	ne_consume = 0;
+	ne_orig_res = YES;
+}
+
+/* --- Absorbed popup-menu bottom presentation (strict C99, offscreen) --- */
+
+extern id NSMenuDidBeginTrackingNotification;
+extern id NSMenuDidEndTrackingNotification;
+
+static IMP bp_orig_pop, bp_orig_safe, bp_orig_frame, bp_orig_upd;
+static id bp_win, bp_impl, bp_cur_menu;
+static CGRect bp_shown;
+static void (*bp_while_open)(id);
+static unsigned bp_needs_updates;
+
+static id
+bp_impl_menu(id self, SEL cmd)
+{
+	(void)self, (void)cmd;
+	return bp_cur_menu;
+}
+
+static void
+bp_dyn_will_open(id self, SEL cmd, id menu)
+{
+	char buf[32];
+	int i;
+
+	(void)self, (void)cmd;
+	for (i = 0; i < 6; i++) {
+		snprintf(buf, sizeof(buf), "Dynamic %d", i);
+		MSG3(id, menu, "addItemWithTitle:action:keyEquivalent:", id,
+		     STR(buf), SEL, NULL, id, STR(""));
+	}
+}
+
+static void
+bp_live_needs_update(id self, SEL cmd, id menu)
+{
+	(void)self, (void)cmd, (void)menu;
+	bp_needs_updates++;
+}
+
+static CGRect
+bp_hook_safe(id self, SEL cmd, id scr)
+{
+	if (self == bp_win && scr)
+		return mkd_frame(scr);
+	return ((CGRect (*)(id, SEL, id))bp_orig_safe)(self, cmd, scr);
+}
+
+static void
+bp_hook_frame(id self, SEL cmd, CGRect r, BOOL disp, BOOL anim)
+{
+	if (self == bp_win) {
+		bp_shown = r;
+		return;
+	}
+	((void (*)(id, SEL, CGRect, BOOL, BOOL))bp_orig_frame)(self, cmd, r,
+	                                                       disp, anim);
+}
+
+static void
+bp_hook_upd(id self, SEL cmd, CGRect r, CGPoint off, BOOL anim, id cb)
+{
+	if (self == bp_win) {
+		bp_shown = r;
+		return;
+	}
+	((void (*)(id, SEL, CGRect, CGPoint, BOOL, id))bp_orig_upd)(
+		self, cmd, r, off, anim, cb);
+}
+
+static BOOL
+bp_hook_pop(id self, SEL cmd, id item, CGPoint loc, id view)
+{
+	id del, scr;
+	CGSize sz, sz2;
+	CGFloat pad;
+	CGRect safe, cand;
+
+	(void)cmd, (void)item, (void)view;
+	bp_cur_menu = self;
+	bp_shown = CGRectZero;
+	del = MID(self, "delegate");
+	if (del && mkd_responds(del, "menuWillOpen:"))
+		MV1(del, "menuWillOpen:", id, self);
+	sz = MSG(CGSize, self, "size");
+	pad = mkd_popup_menu_top_padding(self);
+	scr = MC("NSScreen", "mainScreen");
+	safe = MSG1(CGRect, bp_win, "_safePositioningRectForScreen:", id, scr);
+	cand = CGRectMake(loc.x, loc.y + pad - sz.height, sz.width, sz.height);
+	if (safe.size.height > 0 && cand.size.height > safe.size.height)
+		cand.size.height = safe.size.height;
+	MSG3(void, bp_win, "setFrame:display:animate:", CGRect, cand, BOOL, NO,
+	     BOOL, NO);
+	if (bp_while_open) {
+		bp_while_open(self);
+		mkd_popup_menu_prepare(self);
+		sz2 = MSG(CGSize, self, "size");
+		cand = CGRectMake(bp_shown.origin.x, bp_shown.origin.y,
+		                  sz2.width, sz2.height);
+		MSG4(void, bp_win,
+		     "updateWindowFrameTo:offset:animated:completion:", CGRect,
+		     cand, CGPoint, CGPointZero, BOOL, NO, id, nil);
+	}
+	bp_cur_menu = nil;
+	return YES;
+}
+
+static id
+bp_make_menu(const char *title, int count)
+{
+	id m = MSG1(id, MID(CLS("NSMenu"), "alloc"), "initWithTitle:", id,
+	            STR(title));
+	char buf[32];
+	int i;
+
+	CHECK(m != nil);
+	for (i = 0; i < count; i++) {
+		snprintf(buf, sizeof(buf), "Item %d", i + 1);
+		MSG3(id, m, "addItemWithTitle:action:keyEquivalent:", id,
+		     STR(buf), SEL, NULL, id, STR(""));
+	}
+	return m;
+}
+
+static void
+bp_add_live_items(id open)
+{
+	MSG3(id, open, "addItemWithTitle:action:keyEquivalent:", id,
+	     STR("Added 1"), SEL, NULL, id, STR(""));
+	MSG3(id, open, "addItemWithTitle:action:keyEquivalent:", id,
+	     STR("Added 2"), SEL, NULL, id, STR(""));
+	MSG3(id, open, "addItemWithTitle:action:keyEquivalent:", id,
+	     STR("Added 3"), SEL, NULL, id, STR(""));
+}
+
+static void
+test_bottom_present_offscreen(void)
+{
+	Class pm_cls = objc_getClass("NSPopupMenuWindow");
+	Class m_cls = objc_getClass("NSMenu");
+	Class impl_cls, dyn_cls, live_cls;
+	Method m_pop, m_safe, m_frame, m_upd;
+	Ivar iv_impl, iv_par;
+	CGRect scr, f1, f, ctx_f;
+	CGFloat e48, x;
+	void *sub;
+	id app, m1, malt, alt, mdyn, dyn_del, mtall, mlive, live_del, ctx;
+	void *h;
+	void (*fn)(void);
+
+	CHECK(pm_cls && m_cls);
+	iv_impl = class_getInstanceVariable(pm_cls, "_impl");
+	iv_par = class_getInstanceVariable(pm_cls, "_parentItem");
+	m_pop = class_getInstanceMethod(
+		m_cls, MKD_SEL("popUpMenuPositioningItem:atLocation:inView:"));
+	m_safe = class_getInstanceMethod(
+		pm_cls, MKD_SEL("_safePositioningRectForScreen:"));
+	m_frame = class_getInstanceMethod(
+		pm_cls, MKD_SEL("setFrame:display:animate:"));
+	m_upd = class_getInstanceMethod(
+		pm_cls,
+		MKD_SEL("updateWindowFrameTo:offset:animated:completion:"));
+	CHECK(iv_impl && iv_par && m_pop && m_safe && m_frame && m_upd);
+
+	impl_cls = objc_allocateClassPair(objc_getClass("NSObject"),
+	                                  "MKDPlaceMockMenuImpl", 0);
+	dyn_cls = objc_allocateClassPair(objc_getClass("NSObject"),
+	                                 "MKDPlaceDynamicMenuDelegate", 0);
+	live_cls = objc_allocateClassPair(objc_getClass("NSObject"),
+	                                  "MKDPlaceNeedsUpdateDelegate", 0);
+	CHECK(impl_cls && dyn_cls && live_cls &&
+	      class_addMethod(impl_cls, MKD_SEL("menu"), (IMP)bp_impl_menu,
+	                      "@16@0:8") &&
+	      class_addMethod(dyn_cls, MKD_SEL("menuWillOpen:"),
+	                      (IMP)bp_dyn_will_open, "v24@0:8@16") &&
+	      class_addMethod(live_cls, MKD_SEL("menuNeedsUpdate:"),
+	                      (IMP)bp_live_needs_update, "v24@0:8@16"));
+	objc_registerClassPair(impl_cls);
+	objc_registerClassPair(dyn_cls);
+	objc_registerClassPair(live_cls);
+
+	bp_impl = MID((id)impl_cls, "new");
+	bp_win = class_createInstance(pm_cls, 0);
+	CHECK(bp_impl && bp_win);
+	object_setIvar(bp_win, iv_impl, bp_impl);
+	object_setIvar(bp_win, iv_par, nil);
+
+	bp_orig_safe = method_setImplementation(m_safe, (IMP)bp_hook_safe);
+	bp_orig_frame = method_setImplementation(m_frame, (IMP)bp_hook_frame);
+	bp_orig_upd = method_setImplementation(m_upd, (IMP)bp_hook_upd);
+	bp_orig_pop = method_setImplementation(m_pop, (IMP)bp_hook_pop);
+	sub = objc_autoreleasePoolPush();
+
+	scr = mkd_frame(MC("NSScreen", "mainScreen"));
+	e48 = CGRectGetMinY(scr) + 48.0;
+	x = CGRectGetMinX(scr) + 120.0;
+	bp_while_open = NULL;
+
+	/* 1. Single-item bottom menu (e60 dropped; proved in 7200-pt grid). */
+	m1 = bp_make_menu("One", 1);
+	CHECK(mkd_popup_menu_present(m1, x, e48, 0));
+	f1 = bp_shown;
+	CHECK(!CGRectIsEmpty(f1) && fabs(CGRectGetMinY(f1) - e48) < 0.5);
+
+	/* 2. Alternate items with Option and Option+Command modifiers. */
+	malt = bp_make_menu("Alt", 2);
+	alt = MSG3(id, malt, "addItemWithTitle:action:keyEquivalent:", id,
+	           STR("Alt Item"), SEL, NULL, id, STR(""));
+	MV1(alt, "setAlternate:", BOOL, YES);
+	MV1(alt, "setKeyEquivalentModifierMask:", unsigned long, 1UL << 19);
+	MSG3(id, malt, "addItemWithTitle:action:keyEquivalent:", id,
+	     STR("Quit"), SEL, NULL, id, STR("q"));
+	alt = MSG3(id, malt, "addItemWithTitle:action:keyEquivalent:", id,
+	           STR("Quit and Keep Windows"), SEL, NULL, id, STR("q"));
+	MV1(alt, "setAlternate:", BOOL, YES);
+	MV1(alt, "setKeyEquivalentModifierMask:", unsigned long,
+	    (1UL << 19) | (1UL << 20));
+	CHECK(mkd_popup_menu_present(malt, x, e48, 0));
+	f = bp_shown;
+	CHECK(!CGRectIsEmpty(f) && fabs(CGRectGetMinY(f) - e48) < 0.5);
+
+	/* 3. Dynamic menu resize in menuWillOpen: via DynamicMenuDelegate. */
+	mdyn = bp_make_menu("Dyn", 1);
+	dyn_del = MID((id)dyn_cls, "new");
+	MV1(mdyn, "setDelegate:", id, dyn_del);
+	CHECK(mkd_popup_menu_present(mdyn, x, e48, 0));
+	f = bp_shown;
+	CHECK(!CGRectIsEmpty(f) && fabs(CGRectGetMinY(f) - e48) < 0.5 &&
+	      f.size.height > f1.size.height);
+
+	/* 4. Tall 45-item menu scroll clamp within screen above e48. */
+	mtall = bp_make_menu("Tall", 45);
+	CHECK(mkd_popup_menu_present(mtall, x, e48, 0));
+	f = bp_shown;
+	CHECK(!CGRectIsEmpty(f) && CGRectGetMinY(f) >= e48 - 0.5 &&
+	      CGRectGetMaxY(f) <= CGRectGetMaxY(scr) + 0.5);
+
+	/* 5. Live resize while open + menuNeedsUpdate:. */
+	mlive = bp_make_menu("Live", 2);
+	live_del = MID((id)live_cls, "new");
+	bp_needs_updates = 0;
+	MV1(mlive, "setDelegate:", id, live_del);
+	bp_while_open = bp_add_live_items;
+	CHECK(mkd_popup_menu_present(mlive, x, e48, 0));
+	bp_while_open = NULL;
+	f = bp_shown;
+	CHECK(!CGRectIsEmpty(f) && fabs(CGRectGetMinY(f) - e48) < 0.5 &&
+	      f.size.height > 80.0 && bp_needs_updates >= 2);
+
+	/* 6. Help / Shortcut menu (_previousMenu) when Shortcut loads. */
+	app = MC("NSApplication", "sharedApplication");
+	h = dlopen("/System/Library/PrivateFrameworks/"
+	           "Shortcut.framework/Shortcut",
+	           RTLD_LAZY);
+	fn = h ? (void (*)(void))dlsym(h, "SCTInitShortcut") : NULL;
+	if (fn) {
+		id hm = bp_make_menu("Help", 2), prev = nil;
+
+		fn();
+		MV1(app, "setHelpMenu:", id, hm);
+		MSG2(void, mkd_nc(), "postNotificationName:object:", id,
+		     NSMenuDidBeginTrackingNotification, id, hm);
+		if (mkd_responds(hm, "_previousMenu"))
+			prev = MID(hm, "_previousMenu");
+		if (prev && prev != hm) {
+			mkd_popup_menu_prepare(hm);
+			CHECK(mkd_popup_menu_present(prev, x + 80.0, e48, 0));
+			f = bp_shown;
+			CHECK(!CGRectIsEmpty(f) &&
+			      fabs(CGRectGetMinY(f) - e48) < 0.5);
+		}
+		MSG2(void, mkd_nc(), "postNotificationName:object:", id,
+		     NSMenuDidEndTrackingNotification, id, hm);
+		MV1(app, "setHelpMenu:", id, nil);
+		CFRelease(hm);
+	}
+
+	/* 7. Context menu (non-anchored) stays at requested height. */
+	ctx = bp_make_menu("Context", 2);
+	CHECK(MSG3(BOOL, ctx,
+	           "popUpMenuPositioningItem:atLocation:inView:", id, nil,
+	           CGPoint, CGPointMake(x + 120.0, CGRectGetMinY(scr) + 500.0),
+	           id, nil));
+	ctx_f = bp_shown;
+	CHECK(!CGRectIsEmpty(ctx_f) &&
+	      CGRectGetMinY(ctx_f) > CGRectGetMinY(scr) + 300.0);
+
+	/* Unhook popup anchor before restoring test swizzles. */
+	CHECK(mkd_popup_anchor_clear() && mkd_popup_anchor_clear());
+	MV1(mlive, "setDelegate:", id, nil);
+	MV1(mdyn, "setDelegate:", id, nil);
+	objc_autoreleasePoolPop(sub);
+	method_setImplementation(m_pop, bp_orig_pop);
+	method_setImplementation(m_upd, bp_orig_upd);
+	method_setImplementation(m_frame, bp_orig_frame);
+	method_setImplementation(m_safe, bp_orig_safe);
+
+	CFRelease(ctx);
+	CFRelease(mlive);
+	CFRelease(live_del);
+	CFRelease(mtall);
+	CFRelease(mdyn);
+	CFRelease(dyn_del);
+	CFRelease(malt);
+	CFRelease(m1);
+	object_setIvar(bp_win, iv_impl, nil);
+	object_dispose(bp_win);
+	bp_win = nil;
+	CFRelease(bp_impl);
+	bp_impl = nil;
+	objc_disposeClassPair(live_cls);
+	objc_disposeClassPair(dyn_cls);
+	objc_disposeClassPair(impl_cls);
+}
+
 int
 main(void)
 {
@@ -736,11 +1748,15 @@ main(void)
 	test_app_init(0);
 	test_present_anchored();
 	test_place_tables();
+	test_place_invariants();
 	test_panel_slots();
 	test_global_slots();
+	test_popup_hold_fsm();
+	test_native_events_fsm();
 	test_session_lifecycle();
+	test_bottom_present_offscreen();
 	objc_autoreleasePoolPop(pool);
-	puts("PASS: mkd_popup_place alignment, margins, clamping, and "
-	     "MkdPopupSession lifecycle");
+	puts("PASS: mkd_popup_place invariants, offscreen bottom menus, "
+	     "popup-hold FSM, native-events hook FSM and MkdPopupSession");
 	return 0;
 }

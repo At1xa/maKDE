@@ -2,9 +2,12 @@
 #include <sys/sysctl.h>
 
 static char directory[PATH_MAX];
-static char transcript[4096];
+static char transcript[8192];
 static size_t used;
-static int spawn_calls;
+static int spawn_calls, wait_calls;
+static pid_t last_spawn_pid;
+static int next_spawn_fail, next_wait_rc, fail_retire_req;
+static const char *next_spawn_out, *next_spawn_err;
 
 static const char *
 mapped(const char *path, char buffer[PATH_MAX])
@@ -100,6 +103,7 @@ static int
 fixture_rename(const char *from, const char *to)
 {
 	char a[PATH_MAX], b[PATH_MAX], token[128], command[256], rep[PATH_MAX];
+	const char *reply_text;
 	FILE *file;
 	int count, result;
 
@@ -117,9 +121,12 @@ fixture_rename(const char *from, const char *to)
 	count = snprintf(transcript + used, sizeof(transcript) - used,
 	                 "%s\t%s\n", strrchr(to, '/') + 1, command);
 	CHECK(count > 0 && (size_t)count < sizeof(transcript) - used);
-	used += count;
+	used += (size_t)count;
+	reply_text = (fail_retire_req && !strcmp(command, "retire")) ?
+	                     "ERROR: busy\n" :
+	                     "PASS: fixture runtime\n";
 	file = fixture_fopen(rep, "w");
-	CHECK(file && fputs("PASS: fixture runtime\n", file) >= 0);
+	CHECK(file && fputs(reply_text, file) >= 0);
 	CHECK(fclose(file) == 0);
 	return result;
 }
@@ -128,7 +135,8 @@ int mkd_write_text(const char *path, const char *text);
 char *mkd_read_line(const char *path, int lineno);
 void mkd_remove_tree(const char *path, int strict);
 pid_t mkd_spawn(char *const argv[], int out_fd, int err_fd,
-                 const char *chdir_to);
+                const char *chdir_to);
+int mkd_wait(pid_t pid, long *maxrss);
 
 static int
 fixture_write_text(const char *path, const char *text)
@@ -158,16 +166,44 @@ static pid_t
 fixture_spawn(char *const arguments[], int out_fd, int err_fd,
               const char *chdir_to)
 {
-	char *child[] = { "/usr/bin/true", NULL };
-
+	(void)chdir_to;
 	spawn_calls++;
 	CHECK(!strcmp(arguments[0], "/fixture-injector"));
-	CHECK(atoi(arguments[1]) == getpid());
-	CHECK(strstr(arguments[2],
-	             "/Library/GPUBundles/poc-menubar/runtime-") ||
-	      strstr(arguments[2], "/Library/Apple/usr/lib/makde/overview-"));
-	CHECK(!arguments[3]);
-	return mkd_spawn(child, out_fd, err_fd, chdir_to);
+	if (!strcmp(arguments[1], "--call")) {
+		CHECK(!strcmp(arguments[2], "--existing"));
+		CHECK(atoi(arguments[3]) == getpid());
+		CHECK(strstr(arguments[4],
+		             "/Library/GPUBundles/poc-menubar/runtime-") ||
+		      strstr(arguments[4],
+		             "/Library/Apple/usr/lib/makde/overview-"));
+	} else {
+		CHECK(atoi(arguments[1]) == getpid());
+		CHECK(strstr(arguments[2],
+		             "/Library/GPUBundles/poc-menubar/runtime-") ||
+		      strstr(arguments[2],
+		             "/Library/Apple/usr/lib/makde/overview-"));
+		CHECK(!arguments[3]);
+	}
+	if (next_spawn_out && out_fd >= 0)
+		CHECK(write(out_fd, next_spawn_out, strlen(next_spawn_out)) ==
+		      (ssize_t)strlen(next_spawn_out));
+	if (next_spawn_err && err_fd >= 0)
+		CHECK(write(err_fd, next_spawn_err, strlen(next_spawn_err)) ==
+		      (ssize_t)strlen(next_spawn_err));
+	if (next_spawn_fail)
+		return -1;
+	last_spawn_pid = (pid_t)(400000 + spawn_calls);
+	return last_spawn_pid;
+}
+
+static int
+fixture_wait(pid_t pid, long *maxrss)
+{
+	wait_calls++;
+	CHECK(pid == last_spawn_pid);
+	if (maxrss)
+		*maxrss = 0;
+	return next_wait_rc;
 }
 
 #define fopen fixture_fopen
@@ -186,9 +222,13 @@ fixture_spawn(char *const arguments[], int out_fd, int err_fd,
 #define mkd_read_line fixture_read_line
 #define mkd_remove_tree fixture_remove_tree
 #define mkd_spawn fixture_spawn
+#define mkd_wait fixture_wait
+#define argv0 ws_test_argv0
 #define main windowserver_main
 #include "../src/windowserver.c"
 #undef main
+#undef argv0
+#undef mkd_wait
 #undef mkd_spawn
 #undef mkd_remove_tree
 #undef mkd_read_line
@@ -208,20 +248,228 @@ fixture_spawn(char *const arguments[], int out_fd, int err_fd,
 static void
 expect(const char *commands)
 {
-	CHECK(!strcmp(transcript, commands));
+	CHECKF(!strcmp(transcript, commands),
+	       "transcript mismatch:\nexpected:\n%s\nactual:\n%s", commands,
+	       transcript);
 	used = 0;
 	transcript[0] = 0;
 }
 
+static void
+test_valid_cmd_matrix(void)
+{
+	static const char *const good[] = {
+		"overview-load",
+		"overview-unload",
+		"overview-status",
+		"overview-tiling-status",
+		"retire",
+		"outputs-restore",
+		"outputs-status",
+		"outputs-trace",
+		"track-status",
+		"kawase-on",
+		"kawase-passive",
+		"kawase-off",
+		"kawase-status",
+		"kawase-trace",
+		"style-restore",
+		"style-status",
+		"kawase-on 7 1700 3 450 600",
+		"kawase-passive 15 200 5",
+		"outputs-retire 41 46 51 48",
+		"outputs-retire 41 46 51 48 0 1440 900",
+		"outputs-retire 41 46 51 48 0 1440 900 1",
+		"overview-tiling 48 0",
+		"overview-tiling 0 48 1",
+		"style-set {\"bg\":\"#292e33\",\"blur\":12,\"dark\":true}",
+		"style-set \t{\"a\":[1,{\"b\":\"x\\\"\"}]}\t ",
+	};
+	static const char *const bad[] = {
+		"",
+		"unknown",
+		"kawase-on ",
+		"kawase-on 1 2",
+		"kawase-on 100 1 1 1 1",
+		"outputs-retire 1 2 3",
+		"outputs-retire 1 2 3 4 5",
+		"overview-tiling 48",
+		"overview-tiling 48 0 12",
+		"style-set",
+		"style-set notjson",
+		"style-set []",
+		"style-set {\"bg\":\"#000\"}\nextra",
+		"style-set {\"bg\":\"#000\"} trailing",
+		"style-set {\"bg\":\"#000\"",
+		"style-set {\"a\":[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]}",
+	};
+	char huge[960];
+	size_t i;
+
+	for (i = 0; i < TEST_LEN(good); i++)
+		CHECKF(valid_cmd(good[i]), "rejected valid cmd: %s", good[i]);
+	for (i = 0; i < TEST_LEN(bad); i++)
+		CHECKF(!valid_cmd(bad[i]), "accepted bad cmd: %s", bad[i]);
+
+	/* Length >= 900 rejected by valid_json_obj. */
+	memset(huge, 'a', sizeof(huge));
+	memcpy(huge, "style-set {\"k\":\"", 16);
+	memcpy(huge + 920, "\"}", 3);
+	CHECK(!valid_cmd(huge));
+}
+
+static void
+test_replace_and_run_matrix(const char *assets, const char *missing,
+                            const char *runtime, const char *result)
+{
+	const char *old = DEST "/runtime-old.dylib";
+	const char *current = DEST "/runtime-new.dylib";
+	const char *ret_cmd = "outputs-retire 41 46 51 48";
+	const char *kaw_cmd = "kawase-on 7 1700 3 450 600";
+	const char *sty_cmd = "style-set {\"bg\":\"#292e33\",\"dark\":true}";
+	char stale[128], ov_src[PATH_MAX], *saved, *rep;
+	int before, rc;
+
+	/* Combined kawase + outputs replay, then retire-failure fallback. */
+	(void)fixture_unlink(DEST "/kawase");
+	(void)fixture_unlink(DEST "/outputs");
+	(void)fixture_unlink(DEST "/style");
+	record(kaw_cmd);
+	record(ret_cmd);
+	CHECK(replace("outputs-status", assets, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tkawase-on 7 1700 3 450 600\n"
+	       "runtime-new.request\toutputs-retire 41 46 51 48\n"
+	       "runtime-new.request\toutputs-status\n");
+
+	/* When retire returns ERROR, replace falls back to full restore on
+	 * old runtime before replaying recorded state on new runtime. */
+	fail_retire_req = 1;
+	CHECK(replace("kawase-status", assets, current, old) == 0);
+	fail_retire_req = 0;
+	expect("runtime-old.request\tretire\n"
+	       "runtime-old.request\trestore\n"
+	       "runtime-old.request\tkawase-off\n"
+	       "runtime-old.request\toutputs-restore\n"
+	       "runtime-old.request\tstyle-restore\n"
+	       "runtime-new.request\tkawase-on 7 1700 3 450 600\n"
+	       "runtime-new.request\toutputs-retire 41 46 51 48\n"
+	       "runtime-new.request\tkawase-status\n");
+
+	/* outputs-retire suppresses replaying old outputs & style, keeps
+	 * kawase. */
+	record(sty_cmd);
+	CHECK(replace("outputs-retire 10 20 30 48", assets, current, old) ==
+	      0);
+	expect("runtime-old.request\tretire\n"
+	       "runtime-new.request\tkawase-on 7 1700 3 450 600\n"
+	       "runtime-new.request\toutputs-retire 10 20 30 48\n");
+	CHECK(!record_for_pid(DEST "/style", ws));
+	saved = record_for_pid(DEST "/outputs", ws);
+	CHECK(saved && !strcmp(saved, "outputs-retire 10 20 30 48"));
+	free(saved);
+
+	/* Clean state for run_one() matrix across missing/present assets &
+	 * loaded/stale PID. */
+	(void)fixture_unlink(DEST "/kawase");
+	(void)fixture_unlink(DEST "/outputs");
+	(void)fixture_unlink(DEST "/style");
+	(void)fixture_unlink(DEST "/loaded");
+
+	/* Missing assets + no loaded: restore cmds succeed without spawn. */
+	before = spawn_calls;
+	CHECK(run_one("outputs-restore", runtime, missing, 0) == 0);
+	CHECK(run_one("kawase-off", runtime, missing, 0) == 0);
+	CHECK(run_one("style-restore", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before);
+	expect("");
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
+	free(rep);
+
+	/* Missing assets + no loaded + retire: fails cleanly (not loaded). */
+	CHECK(run_one("retire", runtime, missing, 0) == 1);
+	CHECK(spawn_calls == before);
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "not loaded in this WindowServer"));
+	free(rep);
+
+	/* Stale PID in DEST/loaded ignored -> loads runtime fresh. */
+	snprintf(stale, sizeof(stale), "%d %s\n", (int)ws + 1, old);
+	write_text(DEST "/loaded", stale);
+	CHECK(run_one("outputs-status", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before + 1);
+	CHECK(strstr(transcript, ".request\toutputs-status\n") != NULL);
+	used = 0;
+	transcript[0] = 0;
+
+	/* Already loaded -> reuses without spawning. */
+	before = spawn_calls;
+	CHECK(run_one("outputs-restore", runtime, missing, 0) == 0);
+	CHECK(spawn_calls == before);
+	CHECK(strstr(transcript, ".request\toutputs-restore\n") != NULL);
+	used = 0;
+	transcript[0] = 0;
+
+	/* Present assets (pieces.tsv): kawase-on succeeds. */
+	test_write_textf(assets, "pieces.tsv", "top 1 1\n");
+	CHECK(run_one("kawase-on", runtime, assets, 0) == 0);
+	CHECK(strstr(transcript, ".request\tkawase-on\n") != NULL);
+	used = 0;
+	transcript[0] = 0;
+
+	/* Spawn failure (injector exits non-zero) produces clean ERROR. */
+	(void)fixture_unlink(DEST "/loaded");
+	next_wait_rc = 1;
+	next_spawn_err = "mock inject denied";
+	CHECK(run_one("outputs-status", runtime, missing, 0) == 1);
+	next_wait_rc = 0;
+	next_spawn_err = NULL;
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "ERROR: native WindowServer loading failed"));
+	free(rep);
+
+	/* Missing assets + non-ro command fails with rc == 1. */
+	{
+		int saved_err = dup(STDERR_FILENO);
+		int devnull = open("/dev/null", O_WRONLY);
+
+		CHECK(saved_err >= 0 && devnull >= 0);
+		CHECK(dup2(devnull, STDERR_FILENO) >= 0);
+		close(devnull);
+		rc = run_one("kawase-on", runtime, missing, 0);
+		CHECK(dup2(saved_err, STDERR_FILENO) >= 0);
+		close(saved_err);
+		CHECK(rc == 1);
+	}
+
+	/* Overview commands via stubbed mkd_spawn/mkd_wait (zero execs). */
+	(void)fixture_unlink(WD "/loaded");
+	CHECK(run_one("overview-status", runtime, assets, 0) == 0);
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "HALT: Overview native fade"));
+	free(rep);
+
+	overview_dylib_path(runtime, ov_src);
+	write_text(ov_src, "fixture-overview\n");
+	next_spawn_out = "PASS: overview active\n";
+	CHECK(run_one("overview-load", runtime, assets, 0) == 0);
+	rep = read_text(result);
+	CHECK(rep && strstr(rep, "PASS: overview active"));
+	free(rep);
+	CHECK(run_one("overview-status", runtime, assets, 0) == 0);
+	CHECK(run_one("overview-unload", runtime, assets, 0) == 0);
+	next_spawn_out = NULL;
+}
+
 int
-main(void)
+test_windowserver_replace(void)
 {
 	const char *retirement = "outputs-retire 41 46 51 48";
 	const char *old = DEST "/runtime-old.dylib";
 	const char *current = DEST "/runtime-new.dylib";
 	char assets[PATH_MAX], missing[PATH_MAX], srcdir[PATH_MAX],
-		runtime[PATH_MAX], result[PATH_MAX], *saved, *rep, stale[128];
-	int before;
+		runtime[PATH_MAX], result[PATH_MAX], *saved, stale[128];
 	static const struct {
 		const char *cmd, *from, *want;
 	} cases[] = {
@@ -245,6 +493,7 @@ main(void)
 	};
 	size_t i;
 
+	test_valid_cmd_matrix();
 	test_mkdtemp(directory, sizeof(directory), "mkd-replay");
 	snprintf(assets, sizeof(assets), "%s/panel", directory);
 	CHECK(mkdir(assets, 0700) == 0);
@@ -283,16 +532,6 @@ main(void)
 	expect("runtime-old.request\tretire\n"
 	       "runtime-new.request\tkawase-status\n");
 
-	/* style-set / style-status / style-restore validation and replay */
-	CHECK(valid_cmd("style-status"));
-	CHECK(valid_cmd("style-restore"));
-	CHECK(valid_cmd(
-		"style-set {\"bg\":\"#292e33\",\"blur\":12,\"dark\":true}"));
-	CHECK(!valid_cmd("style-set"));
-	CHECK(!valid_cmd("style-set notjson"));
-	CHECK(!valid_cmd("style-set {\"bg\":\"#000\"}\nextra"));
-	CHECK(!valid_cmd("style-set {\"bg\":\"#000\"} trailing"));
-
 	record("style-set {\"bg\":\"#292e33\",\"dark\":true}");
 	CHECK(replace("style-status", assets, current, old) == 0);
 	expect("runtime-old.request\tretire\n"
@@ -324,8 +563,6 @@ main(void)
 	expect("runtime-old.request\tretire\n"
 	       "runtime-new.request\tstyle-status\n");
 
-	/* Missing assets directory: replace() and run_one() for status/restore
-	 */
 	snprintf(missing, sizeof(missing), "%s/no-such-panel", directory);
 	CHECK(replace("outputs-status", missing, current, old) == 0);
 	expect("runtime-old.request\tretire\n"
@@ -341,59 +578,17 @@ main(void)
 	CHECK(mkdir(srcdir, 0700) == 0);
 	snprintf(runtime, sizeof(runtime), "%s/menubar.dylib", srcdir);
 	write_text(runtime, "fixture-runtime\n");
-	(void)fixture_unlink(DEST "/loaded");
-	before = spawn_calls;
-	CHECK(run_one("outputs-restore", runtime, missing, 0) == 0);
-	CHECK(spawn_calls == before);
-	expect("");
-	rep = read_text(result);
-	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
-	free(rep);
-
-	CHECK(run_one("kawase-off", runtime, missing, 0) == 0);
-	CHECK(spawn_calls == before);
-	expect("");
-	rep = read_text(result);
-	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
-	free(rep);
-
-	CHECK(run_one("style-restore", runtime, missing, 0) == 0);
-	CHECK(spawn_calls == before);
-	expect("");
-	rep = read_text(result);
-	CHECK(rep && strstr(rep, "PASS: Apple's menu bar"));
-	free(rep);
-
-	CHECK(run_one("outputs-status", runtime, missing, 0) == 0);
-	CHECK(spawn_calls == before + 1);
-	CHECK(strstr(transcript, ".request\toutputs-status\n") != NULL);
-	used = 0;
-	transcript[0] = 0;
-
-	before = spawn_calls;
-	CHECK(run_one("outputs-restore", runtime, missing, 0) == 0);
-	CHECK(spawn_calls == before);
-	CHECK(strstr(transcript, ".request\toutputs-restore\n") != NULL);
-	used = 0;
-	transcript[0] = 0;
-
-	{
-		int saved_err = dup(STDERR_FILENO);
-		int devnull = open("/dev/null", O_WRONLY);
-		int rc;
-
-		CHECK(saved_err >= 0 && devnull >= 0);
-		CHECK(dup2(devnull, STDERR_FILENO) >= 0);
-		close(devnull);
-		rc = run_one("kawase-on", runtime, missing, 0);
-		CHECK(dup2(saved_err, STDERR_FILENO) >= 0);
-		close(saved_err);
-		CHECK(rc == 1);
-	}
+	test_replace_and_run_matrix(assets, missing, runtime, result);
+	CHECK(spawn_calls == wait_calls && spawn_calls > 0);
 
 	mkd_remove_tree(directory, 0);
-	puts("PASS: replacement replays exact retirement and style; restore "
-	     "and "
-	     "a new server do not");
+	puts("PASS: stubbed windowserver replacement, state matrix, "
+	     "valid_cmd bounds and overview handoff");
 	return 0;
+}
+
+int __attribute__((weak))
+main(void)
+{
+	return test_windowserver_replace();
 }

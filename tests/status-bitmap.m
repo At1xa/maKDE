@@ -3,6 +3,7 @@
 #import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach.h>
+#include <math.h>
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-render.h"
 #include "../src/menubar/status-windows.h"
@@ -15,42 +16,61 @@
 @implementation BitmapRoot
 - (BOOL)isFlipped { return self.inverted; }
 - (BOOL)wantsUpdateLayer { return YES; }
-- (void)updateLayer { self.layer.backgroundColor = NSColor.clearColor.CGColor; }
-- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)rep {
-	CHECK(rep.pixelsWide == (NSInteger)(rect.size.width * self.captureScale) &&
-	    rep.pixelsHigh == (NSInteger)(rect.size.height * self.captureScale));
+- (void)updateLayer
+{
+	self.layer.backgroundColor = NSColor.clearColor.CGColor;
+}
+- (void)cacheDisplayInRect:(NSRect)rect
+          toBitmapImageRep:(NSBitmapImageRep *)rep
+{
+	CHECK(rep.pixelsWide == (NSInteger)(rect.size.width *
+	                                    self.captureScale) &&
+	      rep.pixelsHigh == (NSInteger)(rect.size.height *
+	                                    self.captureScale));
 	if (!self.captures)
-		self.captures = [NSHashTable hashTableWithOptions:
-		    NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+		self.captures = [NSHashTable
+		    hashTableWithOptions:
+		        NSPointerFunctionsStrongMemory |
+		        NSPointerFunctionsObjectPointerPersonality];
 	[self.captures addObject:rep];
-	if (self.failing) [NSException raise:@"FixtureFailure" format:@"cache display"];
+	if (self.failing)
+		[NSException raise:@"FixtureFailure" format:@"cache display"];
 	[super cacheDisplayInRect:rect toBitmapImageRep:rep];
 }
 @end
 
 @interface BitmapChild : NSView
-@property BOOL inverted, translucent, empty;
+@property BOOL inverted, empty;
+@property double alpha;
 @end
 @interface AppearanceIcon : NSView
 @end
 @implementation AppearanceIcon
-- (void)drawRect:(NSRect)dirty {
+- (void)drawRect:(NSRect)dirty
+{
+	NSString *name;
+
 	(void)dirty;
-	NSString *name = [self.effectiveAppearance bestMatchFromAppearancesWithNames:
-	    @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
-	[[name isEqual:NSAppearanceNameDarkAqua] ? NSColor.whiteColor : NSColor.blackColor setFill];
+	name = [self.effectiveAppearance
+	    bestMatchFromAppearancesWithNames:@[
+		    NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+	    ]];
+	[[name isEqual:NSAppearanceNameDarkAqua] ? NSColor.whiteColor :
+	                                           NSColor.blackColor setFill];
 	NSRectFill(self.bounds);
 }
 @end
 
 @implementation BitmapChild
 - (BOOL)isFlipped { return self.inverted; }
-- (void)drawRect:(NSRect)dirty {
+- (void)drawRect:(NSRect)dirty
+{
 	(void)dirty;
-	if (self.empty) return;
-	[[NSColor.redColor colorWithAlphaComponent:self.translucent ? 0.5 : 1] setFill];
+	if (self.empty || self.alpha <= 0.0)
+		return;
+	[[NSColor.redColor colorWithAlphaComponent:self.alpha] setFill];
 	NSRectFill(NSMakeRect(0, 0, 8, 4));
-	[[NSColor.blueColor colorWithAlphaComponent:self.translucent ? 0.5 : 1] setFill];
+	[[NSColor.blueColor colorWithAlphaComponent:self.alpha] setFill];
 	NSRectFill(NSMakeRect(0, 4, 8, 4));
 }
 @end
@@ -58,13 +78,20 @@
 static void
 check_appearance(void)
 {
-	struct MkdStatusCanvas canvas = {0};
-	AppearanceIcon *view = [[AppearanceIcon alloc] initWithFrame:NSMakeRect(0, 0, 12, 12)];
-	for (int light = 0; light < 2; light++) {
+	struct MkdStatusCanvas canvas = { 0 };
+	AppearanceIcon *view = [[AppearanceIcon alloc]
+	    initWithFrame:NSMakeRect(0, 0, 12, 12)];
+	int light;
+
+	for (light = 0; light < 2; light++) {
+		IOSurfaceRef s;
+		const unsigned char *px;
+
 		mkd_status_render_appearance(view, light, light, light);
-		IOSurfaceRef s = mkd_status_render_cached(&canvas, view, view, 12, 12, 1, 0, NULL);
+		s = mkd_status_render_cached(&canvas, view, view, 12, 12, 1, 0,
+		                             NULL);
 		CHECK(s && !IOSurfaceLock(s, kIOSurfaceLockReadOnly, NULL));
-		const unsigned char *px = IOSurfaceGetBaseAddress(s);
+		px = IOSurfaceGetBaseAddress(s);
 		CHECK(px[3] == 255 && (light ? px[0] > 240 : px[0] < 15));
 		CHECK(!IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL));
 		CFRelease(s);
@@ -75,84 +102,154 @@ check_appearance(void)
 static void
 check_layer(void)
 {
-	struct MkdStatusCanvas canvas = {0};
-	BitmapRoot *root = [[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
+	struct MkdStatusCanvas canvas = { 0 };
+	BitmapRoot *root =
+		[[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
 	CALayer *layer = [CALayer layer];
-	root.layer = layer; root.wantsLayer = YES;
+	IOSurfaceRef s;
+	const unsigned char *px;
+
+	root.layer = layer;
+	root.wantsLayer = YES;
 	[root addSubview:[[NSView alloc] initWithFrame:NSZeroRect]];
-	layer.frame = root.bounds; layer.backgroundColor = NSColor.redColor.CGColor;
+	layer.frame = root.bounds;
+	layer.backgroundColor = NSColor.redColor.CGColor;
 	root.failing = YES;
-	IOSurfaceRef s = mkd_status_render_cached(&canvas, nil, root, 12, 12, 2, 0, NULL);
+	s = mkd_status_render_cached(&canvas, nil, root, 12, 12, 2, 0, NULL);
 	CHECK(s && !canvas.bitmap && !root.captures &&
-	    IOSurfaceLock(s, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	const unsigned char *px = (const unsigned char *)IOSurfaceGetBaseAddress(s) +
-	    12 * IOSurfaceGetBytesPerRow(s) + 12 * 4;
+	      IOSurfaceLock(s, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	px = (const unsigned char *)IOSurfaceGetBaseAddress(s) +
+	     12 * IOSurfaceGetBytesPerRow(s) + 12 * 4;
 	CHECK(px[2] > 200 && px[3] == 255 &&
-	    IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	      IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL) ==
+	              KERN_SUCCESS);
 	CFRelease(s);
 	mkd_status_canvas_clear(&canvas);
+}
+
+/* Verify full pixel bounds across the entire 12x12*scale surface for a given
+ * (flipped, scale, alpha) point: zero padding outside the centered 8x8 icon,
+ * expected premultiplied red/blue channels inside each interior half. */
+static void
+verify_surface_bounds(IOSurfaceRef surface, int flipped, double scale,
+                      double alpha)
+{
+	const unsigned char *bytes;
+	size_t w, h, row, x, y;
+	size_t pad = (size_t)llround(2.0 * scale);
+	size_t mid = (size_t)llround(6.0 * scale);
+	size_t lim = (size_t)llround(10.0 * scale);
+	int want = (int)lround(alpha * 255.0);
+	int tol = 8;
+
+	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) ==
+	      KERN_SUCCESS);
+	bytes = IOSurfaceGetBaseAddress(surface);
+	w = IOSurfaceGetWidth(surface);
+	h = IOSurfaceGetHeight(surface);
+	row = IOSurfaceGetBytesPerRow(surface);
+	CHECK(w == (size_t)(12 * scale) && h == (size_t)(12 * scale));
+	for (y = 0; y < h; y++) {
+		for (x = 0; x < w; x++) {
+			const unsigned char *p = bytes + y * row + x * 4;
+			int outside = x < pad || x >= lim || y < pad ||
+			              y >= lim;
+
+			if (alpha <= 0.0 || outside) {
+				CHECK(p[0] == 0 && p[1] == 0 && p[2] == 0 &&
+				      p[3] == 0);
+				continue;
+			}
+			/* Check strict interior of each 4pt half (1px margin
+			 * for non-integer 1.5x resampling boundaries). */
+			if (x >= pad + 1 && x + 1 < lim) {
+				int in_top = y >= pad + 1 && y + 1 < mid;
+				int in_bot = y >= mid + 1 && y + 1 < lim;
+				int is_red = flipped ? in_bot : in_top;
+				int is_blue = flipped ? in_top : in_bot;
+
+				if (is_red) {
+					CHECK(abs((int)p[3] - want) <= tol &&
+					      abs((int)p[2] - want) <= tol &&
+					      p[0] <= tol && p[1] <= tol);
+				} else if (is_blue) {
+					CHECK(abs((int)p[3] - want) <= tol &&
+					      abs((int)p[0] - want) <= tol &&
+					      p[2] <= tol && p[1] <= tol);
+				}
+			}
+		}
+	}
+	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) ==
+	      KERN_SUCCESS);
 }
 
 static void
 check(int flipped, double scale)
 {
-	struct MkdStatusCanvas canvas = {0};
-	BitmapRoot *root = [[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
+	static const double alphas[] = { 1.0, 0.5, 0.25, 0.0 };
+	struct MkdStatusCanvas canvas = { 0 };
+	BitmapRoot *root =
+		[[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
 	BitmapChild *child = [[BitmapChild alloc] initWithFrame:root.bounds];
-	NSWindow *window = [[NSWindow alloc] initWithContentRect:root.bounds
-	    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
-	IOSurfaceRef surface, same;
-	unsigned char *bytes;
-	size_t row, red, blue, x, y;
+	NSWindow *window = [[NSWindow alloc]
+	    initWithContentRect:root.bounds
+	              styleMask:NSWindowStyleMaskBorderless
+	                backing:NSBackingStoreBuffered
+	                  defer:YES];
+	IOSurfaceRef surface = NULL, same;
+	size_t ai;
 
 	root.inverted = child.inverted = flipped;
 	root.captureScale = scale;
+	child.alpha = 1.0;
 	[root addSubview:child];
 	window.contentView = root;
-	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
-	CHECK(surface && IOSurfaceGetWidth(surface) == (size_t)(12 * scale) &&
-	    window.windowNumber == -1 && IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	bytes = IOSurfaceGetBaseAddress(surface);
-	row = IOSurfaceGetBytesPerRow(surface);
-	red = (size_t)((flipped ? 8 : 3) * scale) * row + (size_t)(4 * scale) * 4;
-	blue = (size_t)((flipped ? 3 : 8) * scale) * row + (size_t)(4 * scale) * 4;
-	CHECK(bytes[red + 2] > 200 && bytes[red] < 10 && bytes[blue] > 200 &&
-	    bytes[blue + 2] < 10 && bytes[3] == 0);
-	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+
+	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale,
+	                                   0, NULL);
+	CHECK(surface && window.windowNumber == -1);
+	verify_surface_bounds(surface, flipped, scale, 1.0);
+
+	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0,
+	                                surface);
 	CHECK(same == surface && root.captures.count == 1);
 	CFRelease(same);
+
 	root.failing = YES;
-	CHECK(!mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface) &&
-	    !canvas.drawing && !canvas.bitmap);
+	CHECK(!mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0,
+	                                surface) &&
+	      !canvas.drawing && !canvas.bitmap);
 	root.failing = NO;
-	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0,
+	                                surface);
 	CHECK(same == surface);
 	CFRelease(same);
-	child.translucent = YES; child.needsDisplay = YES;
-	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
-	CHECK(same && same != surface);
-	CFRelease(surface); surface = same;
-	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	bytes = IOSurfaceGetBaseAddress(surface);
-	CHECK(bytes[red + 3] >= 126 && bytes[red + 3] <= 129 &&
-	    bytes[red + 2] >= 126 && bytes[red + 2] <= 129);
-	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	child.empty = YES; child.needsDisplay = YES;
-	same = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
-	CHECK(same && same != surface && IOSurfaceLock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	bytes = IOSurfaceGetBaseAddress(same);
-	for (y = 0; y < IOSurfaceGetHeight(same); y++)
-		for (x = 0; x < IOSurfaceGetWidth(same); x++)
-			CHECK(bytes[y * row + x * 4 + 3] == 0);
-	CHECK(IOSurfaceUnlock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
-	CFRelease(same); CFRelease(surface);
+
+	/* Sweep full alpha grid {0.5, 0.25, 0.0} on this (flipped, scale). */
+	for (ai = 1; ai < TEST_LEN(alphas); ai++) {
+		child.alpha = alphas[ai];
+		child.empty = alphas[ai] <= 0.0;
+		child.needsDisplay = YES;
+		same = mkd_status_render_cached(&canvas, root, root, 12, 12,
+		                                scale, 0, surface);
+		CHECK(same && same != surface);
+		CFRelease(surface);
+		surface = same;
+		verify_surface_bounds(surface, flipped, scale, alphas[ai]);
+	}
+	CFRelease(surface);
+
 	[child removeFromSuperview];
-	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
-	CHECK(surface && !canvas.bitmap); CFRelease(surface);
+	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale,
+	                                   0, NULL);
+	CHECK(surface && !canvas.bitmap);
+	CFRelease(surface);
 	[root addSubview:child];
-	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale, 0, NULL);
-	CHECK(surface && canvas.bitmap); CFRelease(surface);
+	surface = mkd_status_render_cached(&canvas, root, root, 12, 12, scale,
+	                                   0, NULL);
+	CHECK(surface && canvas.bitmap);
+	CFRelease(surface);
 	mkd_status_canvas_clear(&canvas);
 }
 
@@ -210,24 +307,93 @@ check_canvas_recycle(void)
 	mkd_status_canvas_clear(&canvas);
 }
 
+static void
+check_scene_applets(void)
+{
+	static const struct {
+		const char *scene;
+		const char *applet;
+	} builtins[] = {
+		{ "com.apple.menuextra.battery", "battery" },
+		{ "com.apple.menuextra.bluetooth", "bluetooth" },
+		{ "com.apple.menuextra.controlcenter", "controlcenter" },
+		{ "com.apple.menuextra.keyboard", "keyboard" },
+		{ "com.apple.menuextra.now-playing", "nowplaying" },
+		{ "com.apple.menuextra.sound", "sound" },
+		{ "com.apple.menuextra.wifi", "wifi" }
+	};
+	static const char *const builtin_non_applets[] = {
+		"com.apple.menuextra.clock",
+		"com.apple.menuextra.display",
+		"com.apple.menuextra.focusmode",
+		"com.apple.menuextra.nowplaying",
+		"com.apple.menuextra.",
+		"com.apple.menuextra.sound2",
+		"com.apple.menuextra.SOUND",
+		"com.apple.menuextra.battery/extra"
+	};
+	static const char *const non_builtins[] = {
+		NULL,
+		"",
+		"com.apple.menuextra",
+		"com.apple.menuextra_sound",
+		"xcom.apple.menuextra.sound",
+		"COM.APPLE.MENUEXTRA.sound",
+		"org.example.TrayItem",
+		"battery",
+		"sound",
+		"nowplaying"
+	};
+	size_t i;
+
+	for (i = 0; i < TEST_LEN(builtins); i++) {
+		const char *got = mkd_status_scene_applet(builtins[i].scene);
+
+		CHECK(mkd_status_scene_builtin(builtins[i].scene) == 1);
+		CHECK(got != NULL && !strcmp(got, builtins[i].applet));
+	}
+	for (i = 0; i < TEST_LEN(builtin_non_applets); i++) {
+		CHECK(mkd_status_scene_builtin(builtin_non_applets[i]) == 1);
+		CHECK(mkd_status_scene_applet(builtin_non_applets[i]) == NULL);
+	}
+	for (i = 0; i < TEST_LEN(non_builtins); i++) {
+		CHECK(mkd_status_scene_builtin(non_builtins[i]) == 0);
+		CHECK(mkd_status_scene_applet(non_builtins[i]) == NULL);
+	}
+}
+
 int
-main(void)
+test_status_bitmap(void)
 {
 	@autoreleasepool {
-		static const struct { int flipped; double scale; } cases[] = {
-			{0, 1}, {1, 1}, {0, 2}, {1, 2}, {0, 1.5}, {1, 1.5}
+		static const struct {
+			int flipped;
+			double scale;
+		} cases[] = {
+			{ 0, 1 },   { 1, 1 },   { 0, 2 },
+			{ 1, 2 },   { 0, 1.5 }, { 1, 1.5 }
 		};
+		size_t i;
+
+#ifndef MKD_STATUS_UNIT_SUITE
 		[NSApplication sharedApplication];
-		for (size_t i = 0; i < TEST_LEN(cases); i++)
+#endif
+		for (i = 0; i < TEST_LEN(cases); i++)
 			check(cases[i].flipped, cases[i].scale);
 		check_layer();
 		check_appearance();
 		check_canvas_recycle();
-		CHECK(mkd_status_scene_builtin("com.apple.menuextra.clock") &&
-		    !mkd_status_scene_applet("com.apple.menuextra.clock") &&
-		    !mkd_status_scene_builtin("org.example.TrayItem") &&
-		    !strcmp(mkd_status_scene_applet("com.apple.menuextra.now-playing"), "nowplaying"));
+		check_scene_applets();
 	}
-	puts("PASS: bitmap child capture, canvas reuse, orientation, transparency and exceptions");
+	puts("PASS: bitmap flipped/scale/alpha pixel bounds, canvas reuse, "
+	     "appearance, exceptions and all 7 scene applets");
 	return 0;
 }
+
+#ifndef MKD_STATUS_UNIT_SUITE
+int
+main(void)
+{
+	return test_status_bitmap();
+}
+#endif
