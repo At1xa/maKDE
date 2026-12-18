@@ -67,20 +67,16 @@ sctl(const char *p, pid_t pid, const char *c, const char *a, int live,
 }
 
 static int
-unsent(struct mkd_owner *o, const char *nm, const char *c, int unl,
-       const char *why)
+unsent(struct mkd_owner *o, const char *nm, const char *c, int unl)
 {
-	static const char *const m[4] = {
+	static const char *const m[3] = {
 		NULL, "already using native menu titles.",
-		"exited before the runtime command.",
-		"native menu actions available through accessibility; "
-		"runtime unavailable: "
+		"exited before the runtime command."
 	};
-	enum mkd_owner_verdict v = mkd_owner_unsent(o, c, unl, 0);
+	enum mkd_owner_verdict v = mkd_owner_unsent(o, c, unl);
 	if (!v)
 		return 0;
-	printf("%s [%d]: PASS: %s%s\n", nm, o->pid, m[v],
-	       v == MKD_OWNER_AX ? why : "");
+	printf("%s [%d]: PASS: %s\n", nm, o->pid, m[v]);
 	return 1;
 }
 
@@ -192,7 +188,7 @@ apply(pid_t pid, const char *nm, const char *cmd)
 		snprintf(eb, sizeof(eb), "cannot identify menu-owner process");
 		goto fail;
 	}
-	if (o.state == MKD_OWNER_EXITED && unsent(&o, nm, cmd, 0, ""))
+	if (o.state == MKD_OWNER_EXITED && unsent(&o, nm, cmd, 0))
 		return 1;
 	snprintf(rec, sizeof(rec), "%s/%d.loaded", sdir, (int)pid);
 	snprintf(sel, sizeof(sel), "%s",
@@ -207,7 +203,7 @@ apply(pid_t pid, const char *nm, const char *cmd)
 		snprintf(svc, sizeof(svc),
 		         "org.makde.panel.status-control%s%s",
 		         ch && *ch ? "." : "", ch && *ch ? ch : "");
-		if (!mkd_status_has_host_right(pid, svc)) {
+		if (mkd_status_has_host_right(pid, svc) <= 0) {
 			need_offer = 1;
 			if ((offered = offer(pid, nm, sel, tok, svc, 1, arg,
 			                     rep, sizeof(rep)))) {
@@ -260,7 +256,7 @@ apply(pid_t pid, const char *nm, const char *cmd)
 		if (is_res && o.state != MKD_OWNER_LOADED) {
 			rc = restore_scan(pid, sel, cmd, arg, rep, sizeof(rep),
 			                  eb, sizeof(eb));
-			if (rc <= 0 && unsent(&o, nm, cmd, 0, "")) {
+			if (rc <= 0 && unsent(&o, nm, cmd, 0)) {
 				unlink(rec);
 				return 1;
 			}
@@ -302,8 +298,7 @@ apply(pid_t pid, const char *nm, const char *cmd)
 	fflush(stdout);
 	return ok;
 fail:
-	if (unsent(&o, nm, cmd, !strncmp(eb, "runtime unavailable:", 20),
-	           eb)) {
+	if (unsent(&o, nm, cmd, !strncmp(eb, "runtime unavailable:", 20))) {
 		if (is_res)
 			unlink(rec);
 		return 1;

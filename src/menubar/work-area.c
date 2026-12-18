@@ -15,7 +15,8 @@
 static double ntop;
 static IMP orev, oth;
 static Method mrev, mth;
-static const uint32_t *rrev, *rth;
+static const uint32_t *rrev, *rth, *srev, *sth;
+static int checked;
 extern id NSApp, NSApplicationDidChangeScreenParametersNotification;
 #define RET(r, o)                                                 \
         return ptrauth_strip(__builtin_return_address(0),         \
@@ -42,17 +43,25 @@ mkd_work_area_notifications(double top)
 	unsigned long nb;
 	size_t ix;
 	if (!orev) {
-		tx = (const uint32_t *)getsectiondata(
-			(const struct mach_header_64 *)_dyld_get_image_header(
-				0),
-			"__TEXT", "__text", &nb);
-		if (!(ix = tx ? mkd_notification_padding(tx, nb / 4) : 0))
+		if (!checked) {
+			tx = (const uint32_t *)getsectiondata(
+				(const struct mach_header_64 *)
+					_dyld_get_image_header(0),
+				"__TEXT", "__text", &nb);
+			ix = tx ? mkd_notification_padding(tx, nb / 4) : 0;
+			checked = 1;
+			if (ix) {
+				srev = tx + ix;
+				sth = srev - 5;
+			}
+		}
+		if (!srev)
 			return 1;
-		rrev = tx + ix;
-		rth = rrev - 5;
+		rrev = srev;
+		rth = sth;
 		mrev = mkd_appkit_method(objc_getClass("NSScreen"),
-		                          "_revealedMenuBarHeight", "d16@0:8",
-		                          0);
+		                         "_revealedMenuBarHeight", "d16@0:8",
+		                         0);
 		mth = mkd_appkit_method(
 			object_getClass(MC("NSStatusBar", "systemStatusBar")),
 			"thickness", "d16@0:8", 0);

@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -126,6 +127,37 @@ control_enabled(id it)
 	       MB(it, "isAccessibilityEnabled");
 }
 
+static struct {
+	Class nsview;
+	SEL actions[5];
+	IMP base_imps[5];
+} ax_ctrl_c;
+static dispatch_once_t ax_ctrl_once;
+
+static void
+ax_ctrl_init(void *ctx)
+{
+	static const char *const names[5] = {
+		"accessibilityPerformPress",
+		"accessibilityPerformShowMenu",
+		"accessibilityPerformIncrement",
+		"accessibilityPerformDecrement",
+		"accessibilityPerformConfirm",
+	};
+	size_t i;
+	(void)ctx;
+	ax_ctrl_c.nsview = objc_getClass("NSView");
+	for (i = 0; i < 5; i++) {
+		ax_ctrl_c.actions[i] = sel_registerName(names[i]);
+		ax_ctrl_c.base_imps[i] =
+			ax_ctrl_c.nsview ?
+				class_getMethodImplementation(
+					ax_ctrl_c.nsview,
+					ax_ctrl_c.actions[i]) :
+				NULL;
+	}
+}
+
 static int
 is_control(id view)
 {
@@ -136,23 +168,17 @@ is_control(id view)
 		CFSTR("AXLink"),        CFSTR("AXSlider"),
 		CFSTR("AXIncrementor"),
 	};
-	static const char *const actions[] = {
-		"accessibilityPerformPress",
-		"accessibilityPerformShowMenu",
-		"accessibilityPerformIncrement",
-		"accessibilityPerformDecrement",
-		"accessibilityPerformConfirm",
-	};
-	Class cls, base;
-	size_t i, count = sizeof(actions) / sizeof(*actions);
+	Class cls;
+	size_t i;
 	id role;
 
 	if (mkd_responds(view, "action"))
 		return MSG(SEL, view, "action") != NULL;
-	for (i = 0; i < count; i++)
-		if (mkd_responds_cstr(view, actions[i]))
+	dispatch_once_f(&ax_ctrl_once, NULL, ax_ctrl_init);
+	for (i = 0; i < 5; i++)
+		if (mkd_responds_sel(view, ax_ctrl_c.actions[i]))
 			break;
-	if (i == count)
+	if (i == 5)
 		return 0;
 	if (mkd_responds(view, "accessibilityRole") &&
 	    (role = MID(view, "accessibilityRole")))
@@ -160,17 +186,14 @@ is_control(id view)
 			if (MSG1(BOOL, role, "isEqualToString:", id,
 			         (id)roles[i]))
 				return 1;
-	if (!mkd_kind(view, "NSView"))
+	if (!ax_ctrl_c.nsview ||
+	    !MSG1(BOOL, view, "isKindOfClass:", Class, ax_ctrl_c.nsview))
 		return 0;
 	cls = object_getClass(view);
-	base = objc_getClass("NSView");
-	for (i = 0; i < count; i++) {
-		SEL action = sel_registerName(actions[i]);
-
-		if (class_getMethodImplementation(cls, action) !=
-		    class_getMethodImplementation(base, action))
+	for (i = 0; i < 5; i++)
+		if (class_getMethodImplementation(cls, ax_ctrl_c.actions[i]) !=
+		    ax_ctrl_c.base_imps[i])
 			return 1;
-	}
 	return 0;
 }
 
@@ -205,7 +228,7 @@ collect_targets(id view, unsigned depth, struct ax_walk *walk)
 static id
 control_state(id view)
 {
-	const void *key = sel_registerName("mkdStatusAccessibilityControls");
+	const void *key = MKD_SEL("mkdStatusAccessibilityControls");
 	id state = mkd_assoc(view, key);
 
 	if (!state) {
@@ -433,10 +456,9 @@ with_mouse_event(id v, long win, void (^sev)(id), BOOL (^fn)(void))
 	ev = ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long, double,
 	              long, id, long, long, float))objc_msgSend)(
 		CLS("NSEvent"),
-		sel_registerName(
-			"mouseEventWithType:location:modifierFlags:timestamp:"
-			"windowNumber:context:eventNumber:clickCount:"
-			"pressure:"),
+		MKD_SEL("mouseEventWithType:location:modifierFlags:timestamp:"
+		        "windowNumber:context:eventNumber:clickCount:"
+		        "pressure:"),
 		1UL, CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b)), 0UL,
 		mkd_uptime(), win, 0, 0L, 1L, 1.0f);
 	sev(ev);
@@ -574,7 +596,7 @@ mkd_status_navigate(id view, unsigned long type, unsigned key,
 		SHIFT = 1 << 17
 	};
 	const void *focus_key =
-		sel_registerName("mkdStatusFocusedControlIdentity");
+		MKD_SEL("mkdStatusFocusedControlIdentity");
 	id controls, focus;
 	unsigned long count, index, step, i;
 	int backwards;

@@ -66,6 +66,7 @@ static int active;
 static Class cc_cls;
 static ptrdiff_t off_pid = -1, off_psn = -1, off_conn = -1;
 static struct mkd_hook hooks[HK_CNT];
+static IMP hook_orig[HK_CNT];
 static struct mb_app apps[MAX_APPS];
 static size_t napps;
 static uint64_t trk_seq, trigger_seq;
@@ -373,16 +374,29 @@ read_cc_ids(id self, pid_t *pid_out, uint64_t *psn_out)
 }
 
 static void
+calls_leave(int *on)
+{
+	if (*on)
+		dispatch_group_leave(mkd_calls());
+}
+
+static void
 hk_set_items(id self, SEL cmd, id items, id handler)
 {
+	int in_call __attribute__((cleanup(calls_leave))) = 1;
 	pid_t pid = 0;
 	uint64_t psn = 0;
 	id copy;
 
+	(void)in_call;
+	dispatch_group_enter(mkd_calls());
 	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
-		if (hooks[HK_SET_ITEMS].original)
-			((void (*)(id, SEL, id, id))hooks[HK_SET_ITEMS]
-			         .original)(self, cmd, items, handler);
+		IMP orig = __atomic_load_n(&hook_orig[HK_SET_ITEMS],
+		                           __ATOMIC_ACQUIRE);
+
+		if (orig)
+			((void (*)(id, SEL, id, id))orig)(self, cmd, items,
+			                                  handler);
 		return;
 	}
 	if (handler)
@@ -405,11 +419,17 @@ hk_set_items(id self, SEL cmd, id items, id handler)
 static void
 hk_set_hi(id self, SEL cmd, id item_id, id hi_num, id fence, id handler)
 {
+	int in_call __attribute__((cleanup(calls_leave))) = 1;
+
+	(void)in_call;
+	dispatch_group_enter(mkd_calls());
 	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
-		if (hooks[HK_SET_HI].original)
-			((void (*)(id, SEL, id, id, id, id))hooks[HK_SET_HI]
-			         .original)(self, cmd, item_id, hi_num, fence,
-			                    handler);
+		IMP orig = __atomic_load_n(&hook_orig[HK_SET_HI],
+		                           __ATOMIC_ACQUIRE);
+
+		if (orig)
+			((void (*)(id, SEL, id, id, id, id))orig)(
+				self, cmd, item_id, hi_num, fence, handler);
 		return;
 	}
 	/* Leaving a title clears its highlight even while AppKit is still
@@ -423,14 +443,20 @@ hk_set_hi(id self, SEL cmd, id item_id, id hi_num, id fence, id handler)
 static void
 hk_nav(id self, SEL cmd, id dir_num, id handler)
 {
+	int in_call __attribute__((cleanup(calls_leave))) = 1;
 	pid_t pid = 0;
 	uint64_t psn = 0;
 	long dir = dir_num ? mkd_int(dir_num) : 0;
 
+	(void)in_call;
+	dispatch_group_enter(mkd_calls());
 	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
-		if (hooks[HK_NAV].original)
-			((void (*)(id, SEL, id, id))hooks[HK_NAV].original)(
-				self, cmd, dir_num, handler);
+		IMP orig =
+			__atomic_load_n(&hook_orig[HK_NAV], __ATOMIC_ACQUIRE);
+
+		if (orig)
+			((void (*)(id, SEL, id, id))orig)(self, cmd, dir_num,
+			                                  handler);
 		return;
 	}
 	if (handler)
@@ -449,15 +475,21 @@ hk_nav(id self, SEL cmd, id dir_num, id handler)
 static void
 hk_start_trk(id self, SEL cmd, id item_id, id handler)
 {
+	int in_call __attribute__((cleanup(calls_leave))) = 1;
 	pid_t pid = 0;
 	uint64_t psn = 0;
 	char tok[32];
 	id sid = nil;
 
+	(void)in_call;
+	dispatch_group_enter(mkd_calls());
 	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
-		if (hooks[HK_START_TRK].original)
-			((void (*)(id, SEL, id, id))hooks[HK_START_TRK]
-			         .original)(self, cmd, item_id, handler);
+		IMP orig = __atomic_load_n(&hook_orig[HK_START_TRK],
+		                           __ATOMIC_ACQUIRE);
+
+		if (orig)
+			((void (*)(id, SEL, id, id))orig)(self, cmd, item_id,
+			                                  handler);
 		return;
 	}
 	if (handler) {
@@ -484,14 +516,20 @@ hk_start_trk(id self, SEL cmd, id item_id, id handler)
 static void
 hk_stop_trk(id self, SEL cmd, id sess_id, id handler)
 {
+	int in_call __attribute__((cleanup(calls_leave))) = 1;
 	pid_t pid = 0;
 	uint64_t psn = 0;
 	id sid;
 
+	(void)in_call;
+	dispatch_group_enter(mkd_calls());
 	if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE)) {
-		if (hooks[HK_STOP_TRK].original)
-			((void (*)(id, SEL, id, id))hooks[HK_STOP_TRK]
-			         .original)(self, cmd, sess_id, handler);
+		IMP orig = __atomic_load_n(&hook_orig[HK_STOP_TRK],
+		                           __ATOMIC_ACQUIRE);
+
+		if (orig)
+			((void (*)(id, SEL, id, id))orig)(self, cmd, sess_id,
+			                                  handler);
 		return;
 	}
 	if (handler)
@@ -813,8 +851,14 @@ mkd_status_menus_start(void)
 	for (i = 0; i < HK_CNT; i++) {
 		Method m = class_getInstanceMethod(cc_cls,
 		                                   sel_registerName(sels[i]));
-		if (m)
+		if (m) {
+			__atomic_store_n(&hook_orig[i],
+			                 method_getImplementation(m),
+			                 __ATOMIC_RELEASE);
 			mkd_hook_install(&hooks[i], m, imps[i]);
+			__atomic_store_n(&hook_orig[i], hooks[i].original,
+			                 __ATOMIC_RELEASE);
+		}
 	}
 	__atomic_store_n(&active, 1, __ATOMIC_RELEASE);
 	snapshot_existing();
@@ -842,8 +886,9 @@ mkd_status_menus_stop(void)
 
 	if (!active)
 		return;
-	orig_set = (void (*)(id, SEL, id, id))hooks[HK_SET_ITEMS].original;
-	sel_set = sel_registerName("setItems:completionHandler:");
+	orig_set = (void (*)(id, SEL, id, id))__atomic_load_n(
+		&hook_orig[HK_SET_ITEMS], __ATOMIC_ACQUIRE);
+	sel_set = MKD_SEL("setItems:completionHandler:");
 	noop = ^(id err) {
 	  (void)err;
 	};

@@ -2,8 +2,9 @@
  * Objective-C exception catch boundary for C runtime modules, without
  * __DATA,__objc_imageinfo (which pins an image against dyld unloading) and
  * without linking libc++. Callers compile with -fexceptions so Cocoa throws
- * unwind through C frames. Each converted module links a private copy via
- * ld -r, and .linker_option "-lobjc" supplies the Objective-C catch helpers.
+ * unwind through C frames. Each dylib or test binary links build/objc-try.o
+ * once with .private_extern visibility, and .linker_option "-lobjc" supplies
+ * the Objective-C catch helpers.
  */
 	.linker_option "-lobjc"
 	.section	__TEXT,__text,regular,pure_instructions

@@ -250,7 +250,6 @@ static struct {
 static struct {
 	pthread_mutex_t mu;
 	int32_t pid;
-	uint64_t gen;
 	int count;
 	struct held_win w[MAX_HELD_WINS];
 	dispatch_source_t timer;
@@ -265,7 +264,7 @@ vis_box_set(int32_t pid, int32_t valid, CGRect rect)
 	__atomic_store_n(&vis_box.seq, s, __ATOMIC_RELEASE);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	vis_box.pid = pid;
-	vis_box.valid = valid;
+	__atomic_store_n(&vis_box.valid, valid, __ATOMIC_RELAXED);
 	vis_box.rect = rect;
 	__atomic_store_n(&vis_box.seq, s + 1ULL, __ATOMIC_RELEASE);
 }
@@ -281,7 +280,7 @@ vis_box_read(int32_t *pid, int32_t *valid, CGRect *rect)
 		if (s0 & 1ULL)
 			continue;
 		*pid = vis_box.pid;
-		*valid = vis_box.valid;
+		*valid = __atomic_load_n(&vis_box.valid, __ATOMIC_RELAXED);
 		*rect = vis_box.rect;
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		s1 = __atomic_load_n(&vis_box.seq, __ATOMIC_RELAXED);
@@ -375,7 +374,6 @@ release_held_entries(struct held_win *list, int count, int order_out,
 static void
 hold_disarm_timer_locked(void)
 {
-	sw_hold.gen++;
 	if (sw_hold.timer)
 		dispatch_source_set_timer(sw_hold.timer, DISPATCH_TIME_FOREVER,
 		                          DISPATCH_TIME_FOREVER, 0);
@@ -428,7 +426,6 @@ hold_arm_timer_locked(void)
 		sw_hold.timer = t;
 		dispatch_resume(t);
 	}
-	sw_hold.gen++;
 	dispatch_source_set_timer(
 		sw_hold.timer,
 		dispatch_time(DISPATCH_TIME_NOW,
@@ -444,7 +441,6 @@ hold_destroy_timer(void)
 	pthread_mutex_lock(&sw_hold.mu);
 	t = sw_hold.timer;
 	sw_hold.timer = NULL;
-	sw_hold.gen++;
 	pthread_mutex_unlock(&sw_hold.mu);
 	if (t)
 		dispatch_source_cancel(t);
@@ -508,7 +504,8 @@ reset_active_popup(void)
 static void
 clear_active_if_set(void)
 {
-	if (active_popup.pid || active_popup.root_wid || vis_box.valid ||
+	if (active_popup.pid || active_popup.root_wid ||
+	    __atomic_load_n(&vis_box.valid, __ATOMIC_RELAXED) ||
 	    __atomic_load_n(&hold_active, __ATOMIC_ACQUIRE)) {
 		reset_active_popup();
 		hold_flush_all(1);
@@ -516,21 +513,20 @@ clear_active_if_set(void)
 }
 
 static int
-anchor_read_active(struct mkd_ws_popup_anchor *a)
+anchor_read_active(struct mkd_ws_popup_anchor *a, uint64_t *now_out)
 {
+	const volatile struct mkd_ws_popup_anchor *shm =
+		__atomic_load_n(&anchor_shm, __ATOMIC_ACQUIRE);
 	uint64_t cur_seq, now;
 
-	if (!anchor_shm) {
-		anchor_shm = mkd_ws_popup_anchor_map(0);
-		if (!anchor_shm)
-			return 0;
-	}
-	cur_seq = __atomic_load_n(&anchor_shm->seq, __ATOMIC_ACQUIRE);
+	if (!shm)
+		return 0;
+	cur_seq = __atomic_load_n(&shm->seq, __ATOMIC_ACQUIRE);
 	if (!cur_seq) {
 		clear_active_if_set();
 		return 0;
 	}
-	if (!mkd_ws_popup_anchor_read(anchor_shm, a))
+	if (!mkd_ws_popup_anchor_read(shm, a))
 		return 0;
 	if (a->pid <= 0) {
 		clear_active_if_set();
@@ -550,6 +546,8 @@ anchor_read_active(struct mkd_ws_popup_anchor *a)
 		active_popup.root_seq = 0;
 		active_popup.seq = a->seq;
 	}
+	if (now_out)
+		*now_out = now;
 	return 1;
 }
 
@@ -636,10 +634,11 @@ align_child_win(void *conn, void *cwin, uint32_t cwid)
 
 static void
 anchor_place_win(void *conn, void *win, const struct mkd_ws_popup_anchor *a,
-                 int ordering)
+                 int ordering, const uint32_t *pre_grp, int pre_ng)
 {
 	void *owner = NULL;
 	uint32_t wid = win_id_of(win), grp[16];
+	const uint32_t *gptr;
 	CGRect b, vr;
 	struct PopupMargin m;
 	CGPoint target;
@@ -661,14 +660,20 @@ anchor_place_win(void *conn, void *win, const struct mkd_ws_popup_anchor *a,
 		align_child_win(conn ? conn : owner, win, wid);
 		return;
 	}
-	ng = fn_accum_group ? fn_accum_group(win, grp, 0, 16) : 0;
+	if (pre_ng >= 0) {
+		gptr = pre_grp;
+		ng = pre_ng;
+	} else {
+		gptr = grp;
+		ng = fn_accum_group ? fn_accum_group(win, grp, 0, 16) : 0;
+	}
 	if (active_popup.root_wid && wid != active_popup.root_wid) {
 		int parent_of_root = 0, root_held = 0;
 
 		if (active_popup.root_seq == a->seq) {
 			if (ordering && ng > 1) {
 				for (k = 0; k < ng; k++) {
-					if (grp[k] == active_popup.root_wid) {
+					if (gptr[k] == active_popup.root_wid) {
 						parent_of_root = 1;
 						break;
 					}
@@ -703,14 +708,14 @@ anchor_place_win(void *conn, void *win, const struct mkd_ws_popup_anchor *a,
 	for (k = 0; k < ng; k++) {
 		void *cwin;
 
-		if (!grp[k] || grp[k] == wid)
+		if (!gptr[k] || gptr[k] == wid)
 			continue;
 		if (active_popup.nchildren < MAX_CHILD_WINS)
 			active_popup.child_wids[active_popup.nchildren++] =
-				grp[k];
-		cwin = fn_win_by_id ? fn_win_by_id(grp[k]) : NULL;
+				gptr[k];
+		cwin = fn_win_by_id ? fn_win_by_id(gptr[k]) : NULL;
 		if (cwin && win_is_menu_for_pid(cwin, a->pid, NULL))
-			align_child_win(conn ? conn : owner, cwin, grp[k]);
+			align_child_win(conn ? conn : owner, cwin, gptr[k]);
 	}
 }
 
@@ -754,21 +759,26 @@ on_order_list(void *conn, const uint32_t *wids, const int *ops,
 {
 	struct held_win stale[MAX_HELD_WINS];
 	int nst = 0;
-	uint32_t sw[ORDER_STACK_CAP], sr[ORDER_STACK_CAP], *fw = sw, *fr = sr;
+	uint32_t sw[ORDER_STACK_CAP], sr[ORDER_STACK_CAP];
+	uint32_t *fw = (uint32_t *)(uintptr_t)wids;
+	uint32_t *fr = (uint32_t *)(uintptr_t)rel_wids;
 	uint32_t post_wids[1 + MAX_CHILD_WINS];
-	int so[ORDER_STACK_CAP], *fo = so, fcnt = (int)count, rc, n_post = 0;
+	int so[ORDER_STACK_CAP], *fo = (int *)(uintptr_t)ops;
+	int fcnt = (int)count, rc, n_post = 0, aok = 0;
 	struct mkd_ws_popup_anchor a;
-	int aok = 0;
-	uint64_t now;
+	uint64_t now = 0;
 	uint32_t i;
 
+	dispatch_group_enter(mkd_calls());
 	if (!wids || !ops || !rel_wids || !count || !fn_win_by_id ||
 	    !fn_win_bounds ||
-	    __atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL))
-		return ((order_list_fn)hooks[HK_ORD].cont)(
+	    __atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
+		rc = ((order_list_fn)hooks[HK_ORD].cont)(
 			conn, wids, ops, rel_wids, count, space_switch);
-	aok = anchor_read_active(&a);
-	now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		dispatch_group_leave(mkd_calls());
+		return rc;
+	}
+	aok = anchor_read_active(&a, &now);
 	if (__atomic_load_n(&hold_active, __ATOMIC_ACQUIRE)) {
 		/* Peek whether incoming op!=0 triggers a thaw/stale list. */
 		struct held_win local[MAX_HELD_WINS], reused[MAX_HELD_WINS];
@@ -829,25 +839,29 @@ on_order_list(void *conn, const uint32_t *wids, const int *ops,
 				release_held_entries(reused, nre, 0, conn);
 		}
 	}
-	if (count > ORDER_STACK_CAP) {
-		fw = malloc(count * sizeof(*fw));
-		fo = malloc(count * sizeof(*fo));
-		fr = malloc(count * sizeof(*fr));
-	}
-	if (fw && fo && fr) {
-		fcnt = filter_switch_hold(aok ? &a : NULL, now, wids, ops,
-		                          rel_wids, count, fw, fo, fr);
-	} else {
-		if (fw != sw)
-			free(fw);
-		if (fo != so)
-			free(fo);
-		if (fr != sr)
-			free(fr);
-		fw = (uint32_t *)(uintptr_t)wids;
-		fo = (int *)(uintptr_t)ops;
-		fr = (uint32_t *)(uintptr_t)rel_wids;
-		fcnt = (int)count;
+	if (aok && a.switching && now < a.hold_deadline_ns && fn_freeze &&
+	    fn_thaw && active_popup.root_wid) {
+		fw = count > ORDER_STACK_CAP ? malloc(count * sizeof(*fw)) :
+		                               sw;
+		fo = count > ORDER_STACK_CAP ? malloc(count * sizeof(*fo)) :
+		                               so;
+		fr = count > ORDER_STACK_CAP ? malloc(count * sizeof(*fr)) :
+		                               sr;
+		if (fw && fo && fr) {
+			fcnt = filter_switch_hold(&a, now, wids, ops, rel_wids,
+			                          count, fw, fo, fr);
+		} else {
+			if (fw != sw)
+				free(fw);
+			if (fo != so)
+				free(fo);
+			if (fr != sr)
+				free(fr);
+			fw = (uint32_t *)(uintptr_t)wids;
+			fo = (int *)(uintptr_t)ops;
+			fr = (uint32_t *)(uintptr_t)rel_wids;
+			fcnt = (int)count;
+		}
 	}
 	for (i = 0; (int)i < fcnt; i++) {
 		if (fw[i] && fo[i] == 0 && fw[i] == active_popup.root_wid) {
@@ -858,25 +872,38 @@ on_order_list(void *conn, const uint32_t *wids, const int *ops,
 		}
 	}
 	if (aok) {
-		uint32_t grp[16];
-		int pass;
+		struct {
+			void *w;
+			uint32_t g0;
+			int ng;
+		} solo[ORDER_STACK_CAP];
+		int nsolo = 0, s;
 
-		for (pass = 0; pass < 2; pass++) {
-			for (i = 0; (int)i < fcnt; i++) {
-				void *w;
-				int ng;
+		for (i = 0; (int)i < fcnt; i++) {
+			uint32_t grp[16];
+			void *w;
+			int ng;
 
-				if (!fw[i] || fo[i] == 0 ||
-				    !(w = fn_win_by_id(fw[i])))
-					continue;
-				ng = fn_accum_group ?
-				             fn_accum_group(w, grp, 0, 16) :
-				             1;
-				if ((pass == 0 && ng > 1) ||
-				    (pass == 1 && ng <= 1))
-					anchor_place_win(conn, w, &a, 1);
+			if (!fw[i] || fo[i] == 0 ||
+			    !(w = fn_win_by_id(fw[i])) ||
+			    !win_is_menu_for_pid(w, a.pid, NULL))
+				continue;
+			ng = fn_accum_group ? fn_accum_group(w, grp, 0, 16) :
+			                      0;
+			if (ng > 1) {
+				anchor_place_win(conn, w, &a, 1, grp, ng);
+			} else if (nsolo < ORDER_STACK_CAP) {
+				solo[nsolo].w = w;
+				solo[nsolo].g0 = ng > 0 ? grp[0] : 0;
+				solo[nsolo].ng = ng;
+				nsolo++;
+			} else {
+				anchor_place_win(conn, w, &a, 1, grp, ng);
 			}
 		}
+		for (s = 0; s < nsolo; s++)
+			anchor_place_win(conn, solo[s].w, &a, 1, &solo[s].g0,
+			                 solo[s].ng);
 	}
 	if (aok && active_popup.root_wid) {
 		int ordered_popup = 0;
@@ -913,26 +940,32 @@ on_order_list(void *conn, const uint32_t *wids, const int *ops,
 		free(fr);
 	if (nst > 0)
 		release_held_entries(stale, nst, 1, conn);
+	dispatch_group_leave(mkd_calls());
 	return rc;
 }
 
 static void
 on_set_level(void *win, void *conn, int level, short sublevel)
 {
+	dispatch_group_enter(mkd_calls());
 	((set_level_fn)hooks[HK_LVL].cont)(win, conn, level, sublevel);
 	if (level == 101 && win && fn_win_bounds &&
 	    !__atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
 		struct mkd_ws_popup_anchor a;
 
-		if (anchor_read_active(&a))
-			anchor_place_win(conn, win, &a, 0);
+		if (anchor_read_active(&a, NULL))
+			anchor_place_win(conn, win, &a, 0, NULL, -1);
 		__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
 	}
+	dispatch_group_leave(mkd_calls());
 }
 
 static int
 on_shape_window(void *win, void *r1, void *r2, int flags)
 {
+	int rc;
+
+	dispatch_group_enter(mkd_calls());
 	if (win && __atomic_load_n(&hold_active, __ATOMIC_ACQUIRE)) {
 		uint32_t wid = win_id_of(win);
 		int i, deferred = 0;
@@ -959,67 +992,76 @@ on_shape_window(void *win, void *r1, void *r2, int flags)
 		if (deferred) {
 			reg_drop(old1);
 			reg_drop(old2);
+			dispatch_group_leave(mkd_calls());
 			return 0;
 		}
 	}
-	{
-		int rc =
-			((shape_win_fn)hooks[HK_SHP].cont)(win, r1, r2, flags);
+	rc = ((shape_win_fn)hooks[HK_SHP].cont)(win, r1, r2, flags);
+	if (win && fn_win_bounds &&
+	    !__atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
+		struct mkd_ws_popup_anchor a;
 
-		if (win && fn_win_bounds &&
-		    !__atomic_exchange_n(&in_order_hook, 1,
-		                         __ATOMIC_ACQ_REL)) {
-			struct mkd_ws_popup_anchor a;
-
-			if (anchor_read_active(&a))
-				anchor_place_win(NULL, win, &a, 0);
-			__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
-		}
-		return rc;
+		if (anchor_read_active(&a, NULL))
+			anchor_place_win(NULL, win, &a, 0, NULL, -1);
+		__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
 	}
+	dispatch_group_leave(mkd_calls());
+	return rc;
 }
 
 static int
 on_move_list(void *conn, const uint32_t *wids, uint32_t count, void *extra,
              float dx, float dy)
 {
-	int r = ((move_list_fn)hooks[HK_MOV].cont)(conn, wids, count, extra,
-	                                           dx, dy);
+	int r;
 
+	dispatch_group_enter(mkd_calls());
+	r = ((move_list_fn)hooks[HK_MOV].cont)(conn, wids, count, extra, dx,
+	                                       dy);
 	if (wids && count > 0 && fn_win_by_id && fn_win_bounds &&
 	    !__atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
 		struct mkd_ws_popup_anchor a;
 		uint32_t i;
 
-		if (anchor_read_active(&a)) {
+		if (anchor_read_active(&a, NULL)) {
 			for (i = 0; i < count; i++) {
 				if (!wids[i])
 					continue;
 				anchor_place_win(conn, fn_win_by_id(wids[i]),
-				                 &a, 0);
+				                 &a, 0, NULL, -1);
 			}
 		}
 		__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
 	}
+	dispatch_group_leave(mkd_calls());
 	return r;
+}
+
+static int
+ev_is_hover_type(void *ev)
+{
+	uint32_t type = 0;
+
+	if (!ev)
+		return 0;
+	memcpy(&type, (const char *)ev + 0x08, sizeof(type));
+	return type == 5u || type == 6u || type == 7u;
 }
 
 static int
 should_suppress_panel_hover(void *ev, int32_t pid)
 {
-	uint32_t type = 0;
+	const volatile struct mkd_ws_popup_anchor *shm =
+		__atomic_load_n(&anchor_shm, __ATOMIC_ACQUIRE);
 	double xy[2] = { 0 };
 	struct mkd_ws_popup_anchor a;
 	uint64_t now;
 	int32_t vb_pid = 0, vb_valid = 0;
 	CGRect vb_rect = CGRectZero;
 
-	if (!ev || pid <= 0 || !anchor_shm)
+	if (!ev || pid <= 0 || !shm)
 		return 0;
-	memcpy(&type, (const char *)ev + 0x08, sizeof(type));
-	if (type != 5u && type != 6u && type != 7u)
-		return 0;
-	if (!mkd_ws_popup_anchor_read(anchor_shm, &a) || a.pid != pid ||
+	if (!mkd_ws_popup_anchor_read(shm, &a) || a.pid != pid ||
 	    a.panel_w <= 0.0 || a.panel_h <= 0.0)
 		return 0;
 	now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -1039,7 +1081,10 @@ should_suppress_panel_hover(void *ev, int32_t pid)
 static void
 on_add_event_to_tap(void *tap, void *ev)
 {
-	if (tap && ev && fn_conn_by_id) {
+	dispatch_group_enter(mkd_calls());
+	if (tap && ev && fn_conn_by_id &&
+	    __atomic_load_n(&vis_box.valid, __ATOMIC_RELAXED) &&
+	    ev_is_hover_type(ev)) {
 		uint32_t cid = 0;
 		void *conn;
 		int32_t pid = 0;
@@ -1048,24 +1093,32 @@ on_add_event_to_tap(void *tap, void *ev)
 		conn = cid ? fn_conn_by_id(cid) : NULL;
 		if (conn) {
 			memcpy(&pid, (const char *)conn + 0x268, sizeof(pid));
-			if (pid > 0 && should_suppress_panel_hover(ev, pid))
+			if (pid > 0 && should_suppress_panel_hover(ev, pid)) {
+				dispatch_group_leave(mkd_calls());
 				return;
+			}
 		}
 	}
 	((add_tap_fn)hooks[HK_TAP].cont)(tap, ev);
+	dispatch_group_leave(mkd_calls());
 }
 
 static void
 on_sign_event_and_send(void *ev, void *conn)
 {
-	if (ev && conn) {
+	dispatch_group_enter(mkd_calls());
+	if (ev && conn && __atomic_load_n(&vis_box.valid, __ATOMIC_RELAXED) &&
+	    ev_is_hover_type(ev)) {
 		int32_t pid = 0;
 
 		memcpy(&pid, (const char *)conn + 0x268, sizeof(pid));
-		if (pid > 0 && should_suppress_panel_hover(ev, pid))
+		if (pid > 0 && should_suppress_panel_hover(ev, pid)) {
+			dispatch_group_leave(mkd_calls());
 			return;
+		}
 	}
 	((sign_send_fn)hooks[HK_SEND].cont)(ev, conn);
+	dispatch_group_leave(mkd_calls());
 }
 
 int
@@ -1234,8 +1287,9 @@ mkd_server_popup_install(const uint32_t *stxt, size_t scnt)
 		hooks[i].site = (uint32_t *)(uintptr_t)res.tgts[i];
 		mkd_code_jump_words(jw[i], hooks[i].handler);
 	}
-	if (!anchor_shm)
-		anchor_shm = mkd_ws_popup_anchor_map(0);
+	if (!__atomic_load_n(&anchor_shm, __ATOMIC_ACQUIRE))
+		__atomic_store_n(&anchor_shm, mkd_ws_popup_anchor_map(0),
+		                 __ATOMIC_RELEASE);
 	mkd_server_patch_clear();
 	for (i = 0; i < HK_CNT; i++)
 		mkd_server_patch(hooks[i].site, jw[i], 4);
@@ -1259,10 +1313,6 @@ mkd_server_popup_restore(void)
 		    mkd_code_is_jump(hooks[i].site))
 			mkd_server_patch(hooks[i].site, hooks[i].orig, 4);
 	err = mkd_server_patch_error();
-	if (anchor_shm) {
-		mkd_ws_popup_anchor_unmap(anchor_shm);
-		anchor_shm = NULL;
-	}
 	reset_active_popup();
 	return err;
 }
@@ -1270,10 +1320,14 @@ mkd_server_popup_restore(void)
 void
 mkd_server_popup_destroy(void)
 {
+	volatile struct mkd_ws_popup_anchor *shm;
 	int i;
 
 	hold_flush_all(0);
 	hold_destroy_timer();
+	shm = __atomic_exchange_n(&anchor_shm, NULL, __ATOMIC_ACQ_REL);
+	if (shm)
+		mkd_ws_popup_anchor_unmap(shm);
 	for (i = 0; i < HK_CNT; i++) {
 		mkd_code_page_free(&hooks[i].page);
 		hooks[i].cont = NULL;

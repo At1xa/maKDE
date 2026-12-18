@@ -337,7 +337,8 @@ fx_set_gate(id fx, unsigned bit, int off)
 static id
 mk_op_anim(const char *cls)
 {
-	id a = MSG1(id, CLS(cls), "animationWithKeyPath:", id, STR("opacity"));
+	id a = MSG1(id, CLS(cls), "animationWithKeyPath:", id,
+	            (id)CFSTR("opacity"));
 	MV1(a, "setDuration:", double, MKD_PANEL_LONG_DURATION / 1e3);
 	return a;
 }
@@ -366,9 +367,9 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 	    MSG(float, tr, "opacity") == vis &&
 	    (tgt == 0.0 ? MB(op, "isHidden") :
 	                  !has_op || !MB(op, "isHidden")) &&
-	    !MSG1(id, op, "animationForKey:", id, STR("panelOpacity")) &&
+	    !MSG1(id, op, "animationForKey:", id, (id)CFSTR("panelOpacity")) &&
 	    !MSG1(id, tr, "animationForKey:", id,
-	          STR("translucentVisibility")))
+	          (id)CFSTR("translucentVisibility")))
 		return fx_set_gate(fx, 1, hide_fx);
 	seq = ++op_seq;
 	mkd_setassoc(tr, &op_gen_key, mkd_num_u(seq));
@@ -376,9 +377,10 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		mkd_tx_begin();
 		MV1(op, "setOpacity:", float, ((float)tgt));
 		MV1(tr, "setOpacity:", float, vis);
-		MV1(op, "removeAnimationForKey:", id, STR("panelOpacity"));
+		MV1(op, "removeAnimationForKey:", id,
+		    (id)CFSTR("panelOpacity"));
 		MV1(tr, "removeAnimationForKey:", id,
-		    STR("translucentVisibility"));
+		    (id)CFSTR("translucentVisibility"));
 		if ((has_op && tgt > 0.0) || tgt == 0.0)
 			layer_set_hidden(op, tgt == 0.0);
 		mkd_tx_commit();
@@ -396,7 +398,7 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		mkd_tx_commit();
 		if (fabs(from - tgt) < 1e-6)
 			MV1(op, "removeAnimationForKey:", id,
-			    STR("panelOpacity"));
+			    (id)CFSTR("panelOpacity"));
 		else {
 			a = mk_op_anim("CABasicAnimation");
 			MV1(a, "setFromValue:", id, mkd_number(from));
@@ -407,10 +409,11 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 			         (float)oc[0], float, (float)oc[1], float,
 			         (float)oc[2], float, (float)oc[3]));
 			MV2(op, "addAnimation:forKey:", id, a, id,
-			    STR("panelOpacity"));
+			    (id)CFSTR("panelOpacity"));
 		}
 	}
-	anm = MSG1(id, op, "animationForKey:", id, STR("panelOpacity")) != nil;
+	anm = MSG1(id, op, "animationForKey:", id,
+	           (id)CFSTR("panelOpacity")) != nil;
 	if (!anm) {
 		if (hide_fx)
 			fx_set_gate(fx, 1, 1);
@@ -433,8 +436,9 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 						  1, 1);
 				  else if (o0 &&
 				           MSG(float, o0, "opacity") == 0.0f &&
-				           !MSG1(id, o0, "animationForKey:",
-				                 id, STR("panelOpacity")))
+				           !MSG1(id, o0,
+				                 "animationForKey:", id,
+				                 (id)CFSTR("panelOpacity")))
 					  mkd_tx_begin(),
 						  layer_set_hidden(o0, YES),
 						  mkd_tx_commit();
@@ -446,7 +450,8 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		return;
 	mkd_tx_begin();
 	MV1(tr, "setOpacity:", float, vis);
-	MV1(tr, "removeAnimationForKey:", id, STR("translucentVisibility"));
+	MV1(tr, "removeAnimationForKey:", id,
+	    (id)CFSTR("translucentVisibility"));
 	if (vis == 0.0f && anm) {
 		id v[2] = { mkd_integer(1), mkd_integer(0) },
 		   t[2] = { v[1], v[0] };
@@ -459,7 +464,7 @@ mkd_panel_bg_animate_opacity(id tr, id op, double tgt, BOOL anim)
 		         t, unsigned long, 2));
 		MV1(a, "setCalculationMode:", id, kCAAnimationDiscrete);
 		MV2(tr, "addAnimation:forKey:", id, a, id,
-		    STR("translucentVisibility"));
+		    (id)CFSTR("translucentVisibility"));
 	}
 	mkd_tx_commit();
 }
@@ -590,13 +595,12 @@ sync_replicator(id rx, id ry, id tile, int nearest, CGRect bnd, CGRect tf,
 	layer_set_scale(tile, sc);
 	return rx;
 }
+
 static void
 apply_mask_image(id ml, CGImageRef img, CGRect bnd, CGFloat sc)
 {
-	CGRect ctr = CGRectMake(0, 0, 1, 1);
-	double mw = (double)CGImageGetWidth(img);
-	if (mw < lround(bnd.size.width * sc) && mw > 2)
-		ctr = CGRectMake(((mw - 2.0) / 2.0) / mw, 0, 2.0 / mw, 1.0);
+	CGRect ctr = mkd_panel_stretch_center((double)CGImageGetWidth(img),
+	                                      bnd.size.width, sc);
 	layer_set_contents(ml, img);
 	layer_set_scale(ml, sc);
 	mkd_set_frame_if(ml, bnd);
@@ -1275,6 +1279,26 @@ mkd_panel_bg_matches(const struct mkd_panel_bg *s, const SPT *tgts,
 	return YES;
 }
 
+static CGRect
+floating_envelope(CGRect fr, PC bcfg, CGRect sfr, PI fxm, int have_sh,
+                  const ShA *tiles, SF *dsf, SF *fsf)
+{
+	static const int gaps[3] = { 0, 1, MKD_PANEL_FLOATING_GAP };
+	int gap;
+	for (gap = 0; gap < 3; gap++) {
+		PC pc = bcfg;
+		SF ts;
+		pc.floatingness = (double)gaps[gap] / MKD_PANEL_FLOATING_GAP;
+		ts = mkd_surface_lcfg(pc, sfr, fxm);
+		fr = CGRectUnion(fr, shadow_frame(ts, have_sh, tiles));
+		if (dsf && gap == 0)
+			*dsf = ts;
+		if (fsf && gap == 2)
+			*fsf = ts;
+	}
+	return fr;
+}
+
 BOOL
 mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
                     size_t count, id hosts, BOOL upd_app, id *error)
@@ -1333,7 +1357,7 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 		SF sf, dsf, fsf;
 		CGRect sfr, fr, cur, wfr;
 		CGFloat sc;
-		int flt_d, is_anim, gap, wf, stretch;
+		int flt_d, is_anim, wf, stretch;
 		double pose;
 		const SF *fp;
 		Slot *sl = &nslots[i];
@@ -1352,25 +1376,10 @@ mkd_panel_bg_update(struct mkd_panel_bg *s, id cfg, const SPT *tgts,
 		sf = mkd_surface_lcfg(scfg, sfr, fxm);
 		fr = shadow_frame(sf, have_sh, &tiles);
 		dsf = fsf = sf;
-		if (flt_d) {
-			static const int gaps[3] = {
-				0, 1, MKD_PANEL_FLOATING_GAP
-			};
-			for (gap = 0; gap < 3; gap++) {
-				PC pc = bcfg;
-				SF ts;
-				pc.floatingness = (double)gaps[gap] /
-				                  MKD_PANEL_FLOATING_GAP;
-				ts = mkd_surface_lcfg(pc, sfr, fxm);
-				fr = CGRectUnion(
-					fr,
-					shadow_frame(ts, have_sh, &tiles));
-				if (is_anim && gap == 0)
-					dsf = ts;
-				if (is_anim && gap == 2)
-					fsf = ts;
-			}
-		}
+		if (flt_d)
+			fr = floating_envelope(fr, bcfg, sfr, fxm, have_sh,
+			                       &tiles, is_anim ? &dsf : NULL,
+			                       is_anim ? &fsf : NULL);
 		nbfr[i] = fr;
 		if (!(art = content_in_panel(pnl)) &&
 		    !(art = ensure_artwork(pnl, fr)))
@@ -1494,19 +1503,9 @@ mkd_panel_bg_initial_frame(id cfg, id scr, BOOL fs)
 	norm_cfg(&scfg, fs != 0, integ, pose);
 	sf = mkd_surface_lcfg(scfg, sfr, fxm);
 	fr = shadow_frame(sf, have_sh, &tiles);
-	if (bcfg.floating && !fs) {
-		static const int gaps[3] = { 0, 1, MKD_PANEL_FLOATING_GAP };
-		int gap;
-		for (gap = 0; gap < 3; gap++) {
-			PC pc = bcfg;
-			SF ts;
-			pc.floatingness =
-				(double)gaps[gap] / MKD_PANEL_FLOATING_GAP;
-			ts = mkd_surface_lcfg(pc, sfr, fxm);
-			fr = CGRectUnion(fr,
-			                 shadow_frame(ts, have_sh, &tiles));
-		}
-	}
+	if (bcfg.floating && !fs)
+		fr = floating_envelope(fr, bcfg, sfr, fxm, have_sh, &tiles,
+		                       NULL, NULL);
 	mkd_panel_shadow_release(&tiles);
 	return fr;
 }

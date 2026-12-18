@@ -17,7 +17,7 @@
 #include "notification-owner.h"
 #include "notification-padding.h"
 
-#define HDR_CAP 32768
+#define HDR_CAP 4096
 #define IMG_CAP 1024
 #define IMG_MAGIC 0x4d4b4449u
 #define IMG_VER 1u
@@ -49,13 +49,23 @@ img_hash(uint64_t dev, uint64_t ino)
 	return (size_t)((h ^ (h >> 32)) & (IMG_CAP - 1));
 }
 static int
-cache_path(char *buf, size_t cap)
+cache_dir(char *buf, size_t cap)
 {
 	const char *tmp = getenv("TMPDIR");
 	int n;
 	if (!tmp || !*tmp)
 		tmp = "/tmp";
-	n = snprintf(buf, cap, "%s/makde/image-flags.cache", tmp);
+	n = snprintf(buf, cap, "%s/makde", tmp);
+	return n > 0 && (size_t)n < cap;
+}
+static int
+cache_path(char *buf, size_t cap)
+{
+	char dir[PATH_MAX];
+	int n;
+	if (!cache_dir(dir, sizeof(dir)))
+		return 0;
+	n = snprintf(buf, cap, "%s/image-flags.cache", dir);
 	return n > 0 && (size_t)n < cap;
 }
 static void
@@ -63,7 +73,7 @@ cache_load(void)
 {
 	char p[PATH_MAX];
 	struct img_hdr h;
-	struct img_rec buf[IMG_CAP];
+	struct img_rec *buf;
 	int fd;
 	uint32_t i;
 	ssize_t n;
@@ -74,7 +84,9 @@ cache_load(void)
 	    (fd = open(p, O_RDONLY | O_CLOEXEC)) < 0)
 		return;
 	if (read(fd, &h, sizeof(h)) == (ssize_t)sizeof(h) &&
-	    h.magic == IMG_MAGIC && h.ver == IMG_VER && h.count <= IMG_CAP) {
+	    h.magic == IMG_MAGIC && h.ver == IMG_VER && h.count > 0 &&
+	    h.count <= IMG_CAP &&
+	    (buf = malloc((size_t)h.count * sizeof(*buf)))) {
 		n = read(fd, buf, (size_t)h.count * sizeof(*buf));
 		if (n > 0) {
 			uint32_t got = (uint32_t)((size_t)n / sizeof(*buf));
@@ -100,44 +112,61 @@ cache_load(void)
 				}
 			}
 		}
+		free(buf);
 	}
 	close(fd);
 }
 static void
 cache_save(void)
 {
-	char p[PATH_MAX], tmp[PATH_MAX];
+	char dir[PATH_MAX], p[PATH_MAX], tmp[PATH_MAX];
 	struct img_hdr h;
-	struct img_rec out[IMG_CAP];
+	struct img_rec *out;
 	uint32_t i, n = 0;
 	int fd;
 	pthread_mutex_lock(&lock);
-	if (!idirty) {
+	if (!idirty || !icnt) {
+		idirty = 0;
 		pthread_mutex_unlock(&lock);
 		return;
 	}
-	for (i = 0; i < IMG_CAP; i++)
+	out = malloc((size_t)icnt * sizeof(*out));
+	if (!out) {
+		pthread_mutex_unlock(&lock);
+		return;
+	}
+	for (i = 0; i < IMG_CAP && n < icnt; i++)
 		if (itab[i].used)
 			out[n++] = itab[i];
 	idirty = 0;
 	pthread_mutex_unlock(&lock);
-	if (!n || !cache_path(p, sizeof(p)))
+	if (!n || !cache_dir(dir, sizeof(dir)) ||
+	    snprintf(p, sizeof(p), "%s/image-flags.cache", dir) >=
+	            (int)sizeof(p) ||
+	    snprintf(tmp, sizeof(tmp), "%s.XXXXXX", p) >= (int)sizeof(tmp)) {
+		free(out);
 		return;
-	if (snprintf(tmp, sizeof(tmp), "%s.%d", p, (int)getpid()) >=
-	    (int)sizeof(tmp))
+	}
+	if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
+		free(out);
 		return;
-	if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) <
-	    0)
+	}
+	if ((fd = mkstemp(tmp)) < 0) {
+		free(out);
 		return;
+	}
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
 	h = (struct img_hdr){ IMG_MAGIC, IMG_VER, n, 0 };
 	if (write(fd, &h, sizeof(h)) == (ssize_t)sizeof(h) &&
 	    write(fd, out, (size_t)n * sizeof(*out)) ==
 	            (ssize_t)((size_t)n * sizeof(*out))) {
+		free(out);
 		close(fd);
 		if (rename(tmp, p) < 0)
 			unlink(tmp);
 		return;
 	}
+	free(out);
 	close(fd);
 	unlink(tmp);
 }
@@ -454,16 +483,6 @@ collect(CFMutableSetRef owners, int mask)
 	free(hits);
 	free(pids);
 	cache_save();
-}
-void
-mkd_notification_owners(CFMutableSetRef o)
-{
-	collect(o, 1);
-}
-void
-mkd_status_client_owners(CFMutableSetRef o)
-{
-	collect(o, 2);
 }
 void
 mkd_status_image_owners(CFMutableSetRef o)

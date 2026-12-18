@@ -10,6 +10,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "../inject/calls.h"
 #include "../objc-hook.h"
 #include "../objc.h"
 #include "arm64-match.h"
@@ -85,7 +87,9 @@ static mkd_banner_local_fn lfn;
 static mkd_banner_walk_fn wfn;
 static void (*sc_cb)(void);
 static struct mkd_hook wh[W_CNT], agh, nch;
-static IMP nc_orig;
+static IMP wh_orig[W_CNT], agh_orig, nc_orig;
+static Class ag_cls;
+static int ag_cls_checked;
 static dispatch_source_t agtm, cmptm;
 static struct {
 	uint32_t *stub, saved[4];
@@ -100,6 +104,37 @@ static kern_return_t (*agrg)(mach_port_t, int, void **,
                              mach_msg_type_number_t *);
 static struct srec *slots;
 static size_t nsl, csl;
+
+__attribute__((weak, visibility("hidden"))) dispatch_group_t
+mkd_calls(void)
+{
+	return NULL;
+}
+static dispatch_group_t
+sw_calls_enter(void)
+{
+	dispatch_group_t g = mkd_calls();
+	if (g)
+		dispatch_group_enter(g);
+	return g;
+}
+static void
+sw_calls_leave(dispatch_group_t *g)
+{
+	if (*g)
+		dispatch_group_leave(*g);
+}
+static Class
+get_ag_cls(void)
+{
+	if (!__atomic_load_n(&ag_cls_checked, __ATOMIC_ACQUIRE)) {
+		Class c = objc_getClass(AG_CLS);
+		__atomic_store_n(&ag_cls, c, __ATOMIC_RELEASE);
+		__atomic_store_n(&ag_cls_checked, 1, __ATOMIC_RELEASE);
+		return c;
+	}
+	return __atomic_load_n(&ag_cls, __ATOMIC_RELAXED);
+}
 
 id
 mkd_obj_getter(id o, const char *s)
@@ -229,7 +264,7 @@ cmp_run(void *ctx)
 void
 mkd_status_compact_memory(int full)
 {
-	if (mkd_mainthread()) {
+	if (pthread_main_np()) {
 		cmpfull |= full != 0;
 		arm_tm(&cmptm, cmpfull ? 3000 : 250, cmp_run,
 		       (void *)(uintptr_t)(++cmpgen));
@@ -457,21 +492,25 @@ h_ord_do(id s, SEL c, int is_ord, long p, long o)
 			return;
 		if (!is_ord || p) {
 			CGRect cur = mkd_frame(s), pl;
-			SEL fs = sel_registerName("setFrame:display:");
+			SEL fs = MKD_SEL("setFrame:display:");
 			if (cframe(s, b, cur.size, &pl) &&
 			    (fabs(cur.origin.x - pl.origin.x) > .5 ||
 			     fabs(cur.origin.y - pl.origin.y) > .5)) {
 				++b_plc;
 				++plc;
-				((void (*)(id, SEL, CGRect, BOOL))
-				         mkd_addhook_next(&b->h[H_FRM], fs))(
-					s, fs, pl, NO);
+				((void (*)(id, SEL, CGRect,
+				           BOOL))mkd_addhook_next(&b->h[H_FRM],
+				                                  fs))(s, fs,
+				                                       pl, NO);
 				--plc;
 			}
 			evis(s);
 		}
-		if (b->ag && wh[wi].method)
-			nx = wh[wi].original;
+		if (b->ag && wh[wi].method) {
+			IMP w0 = __atomic_load_n(&wh_orig[wi],
+			                         __ATOMIC_ACQUIRE);
+			nx = w0 ? w0 : wh[wi].original;
+		}
 	}
 	is_ord ? ((void (*)(id, SEL, long, long))nx)(s, c, p, o) :
 		 ((void (*)(id, SEL))nx)(s, c);
@@ -542,9 +581,9 @@ bcast(id arr, int force)
 	mkd_dnc_post(mkd_remote_channel(sch), msg, 0);
 }
 static void
-aprem(id note)
+aprem_str(id obj)
 {
-	id obj = MID(note, "object"), dec, arr, pv, d, fs, ed, sp;
+	id dec, arr, pv, d, fs, ed, sp;
 	int pid = -1;
 	unsigned long i, n;
 	size_t j;
@@ -586,6 +625,20 @@ aprem(id note)
 		spush(pid, ks, &s);
 	}
 }
+static void
+aprem(id note)
+{
+	aprem_str(MID(note, "object"));
+}
+void
+mkd_status_banner_set_slots_for_test(const char *json)
+{
+	if (!json || !*json) {
+		sdrop(-2);
+		return;
+	}
+	aprem_str(STR(json));
+}
 static int
 bhooks_op(int mode, int fin)
 {
@@ -617,12 +670,19 @@ bhooks_op(int mode, int fin)
 void
 mkd_status_banner_install(mkd_banner_local_fn ll, mkd_banner_walk_fn ws)
 {
-	id q = MC("NSOperationQueue", "mainQueue");
+	id q;
+	int hooked;
 	lfn = ll;
 	wfn = ws;
 	b_plc = 0;
+	hooked = bhooks_op(1, 0);
+	b_st = hooked ? "on" : "unavailable";
+	if (!hooked && !ws) {
+		b_act = 0;
+		return;
+	}
 	b_act = 1;
-	b_st = bhooks_op(1, 0) ? "on" : "unavailable";
+	q = MC("NSOperationQueue", "mainQueue");
 	if (!oslots)
 		mkd_assign((&oslots),
 		            mkd_addobs(mkd_dnc(), mkd_remote_channel(sch),
@@ -784,7 +844,7 @@ mkd_status_scene_item(void *v)
 static unsigned long
 cdwins_ex(int dead_only, id skip)
 {
-	Class ag = objc_getClass(AG_CLS);
+	Class ag = get_ag_cls();
 	id ws = NSApp && ag ? MID(NSApp, "windows") : 0;
 	unsigned long i, n = mkd_count(ws), c = 0;
 	for (i = 0; i < n; i++) {
@@ -899,7 +959,7 @@ static void
 ragw(id w)
 {
 	id st;
-	if (!IS(w, objc_getClass(AG_CLS)))
+	if (!IS(w, get_ag_cls()))
 		return;
 	if (!(st = mkd_assoc(w, &agk))) {
 		st = eag(w, MB(w, "isVisible"), MB(w, "isReleasedWhenClosed"));
@@ -922,7 +982,7 @@ static void
 ag_retire_if_backed(id s)
 {
 	if (!ioout && __atomic_load_n(&agret, __ATOMIC_ACQUIRE) && s &&
-	    IS(s, objc_getClass(AG_CLS)) && ML(s, "level") == 24 &&
+	    IS(s, get_ag_cls()) && ML(s, "level") == 24 &&
 	    ML(s, "windowNumber") > 0 && !is_agban(s))
 		ragw(s);
 }
@@ -968,7 +1028,7 @@ trord(id s, int sh)
 		               sh;
 	if (sh && scret && mkd_status_scene_window(s))
 		return try_retire_sc(s) ? (sc_cb ? (sc_cb(), 1) : 1) : 0;
-	if (agret && IS(s, objc_getClass(AG_CLS))) {
+	if (agret && IS(s, get_ag_cls())) {
 		if (!(st = mkd_assoc(s, &agk)))
 			st = eag(s, sh, MB(s, "isReleasedWhenClosed"));
 		else if (sh || !ioout)
@@ -983,13 +1043,15 @@ static void
 sh_do(id s, SEL c, int is_ord, long p, long o)
 {
 	int sh = is_ord ? (p != 0) : 1;
-	IMP orig = wh[is_ord ? W_ORD : W_FNT].original;
+	int wi = is_ord ? W_ORD : W_FNT;
+	IMP orig = __atomic_load_n(&wh_orig[wi], __ATOMIC_ACQUIRE);
+	if (!orig)
+		orig = wh[wi].original;
 	if (trord(s, sh) || !orig)
 		return;
 	is_ord ? ((void (*)(id, SEL, long, long))orig)(s, c, p, o) :
 		 ((void (*)(id, SEL))orig)(s, c);
-	if (sh && scret && mkd_status_scene_window(s) &&
-	    !mkd_assoc(s, &sck)) {
+	if (sh && scret && mkd_status_scene_window(s) && !mkd_assoc(s, &sck)) {
 		try_retire_sc(s);
 		if (sc_cb)
 			sc_cb();
@@ -1008,27 +1070,29 @@ sh_fnt(id s, SEL c)
 static void
 sh_sf(id s, SEL c, CGRect f, BOOL disp)
 {
+	IMP orig;
 	if (f.size.height <= 0 && s && mkd_assoc(s, &sck))
 		return;
-	if (wh[W_SF].original)
-		((void (*)(id, SEL, CGRect, BOOL))wh[W_SF].original)(s, c, f,
-		                                                     disp);
+	if ((orig = __atomic_load_n(&wh_orig[W_SF], __ATOMIC_ACQUIRE)))
+		((void (*)(id, SEL, CGRect, BOOL))orig)(s, c, f, disp);
 	ag_retire_if_backed(s);
 }
 static void
 sh_csz(id s, SEL c, CGSize sz)
 {
+	IMP orig;
 	if (sz.height <= 0 && s && mkd_assoc(s, &sck))
 		return;
-	if (wh[W_CSZ].original)
-		((void (*)(id, SEL, CGSize))wh[W_CSZ].original)(s, c, sz);
+	if ((orig = __atomic_load_n(&wh_orig[W_CSZ], __ATOMIC_ACQUIRE)))
+		((void (*)(id, SEL, CGSize))orig)(s, c, sz);
 	ag_retire_if_backed(s);
 }
 static id
 sh_agi(id s, SEL c, CGRect f, unsigned long st, unsigned long bk, BOOL df)
 {
 	typedef id (*fn)(id, SEL, CGRect, unsigned long, unsigned long, BOOL);
-	id w = agh.original ? ((fn)agh.original)(s, c, f, st, bk, df) : nil;
+	IMP orig = __atomic_load_n(&agh_orig, __ATOMIC_ACQUIRE);
+	id w = orig ? ((fn)orig)(s, c, f, st, bk, df) : nil;
 	if (agret && w)
 		ragw(w);
 	return w;
@@ -1046,7 +1110,11 @@ ewh(void)
 		{ "NSWindow", "setContentSize:", "v32@0:8{CGSize=dd}16", 0, 0,
 		  (IMP)sh_csz },
 	};
-	mkd_hook_table_install(wh, d, W_CNT);
+	size_t i;
+	if (mkd_hook_table_install(wh, d, W_CNT))
+		for (i = 0; i < W_CNT; i++)
+			__atomic_store_n(&wh_orig[i], wh[i].original,
+			                 __ATOMIC_RELEASE);
 }
 static void
 uwh(void)
@@ -1257,26 +1325,51 @@ static int32_t
 h_slswp(CFTypeRef tx, uint32_t wid, CFStringRef k, CFTypeRef v)
 {
 	typedef int32_t (*fn)(CFTypeRef, uint32_t, CFStringRef, CFTypeRef);
-	return SKY_DROP(wid) ? 0 : ((fn)ag_st[0].orig)(tx, wid, k, v);
+	dispatch_group_t g __attribute__((cleanup(sw_calls_leave))) =
+		sw_calls_enter();
+	void *orig;
+	(void)g;
+	if (SKY_DROP(wid))
+		return 0;
+	orig = __atomic_load_n(&ag_st[0].orig, __ATOMIC_ACQUIRE);
+	return orig ? ((fn)orig)(tx, wid, k, v) : 0;
 }
 static int32_t
 h_slssp(CFTypeRef tx, uint32_t wid, uint64_t sp, CFArrayRef rm)
 {
 	typedef int32_t (*fn)(CFTypeRef, uint32_t, uint64_t, CFArrayRef);
-	return SKY_DROP(wid) ? 0 : ((fn)ag_st[1].orig)(tx, wid, sp, rm);
+	dispatch_group_t g __attribute__((cleanup(sw_calls_leave))) =
+		sw_calls_enter();
+	void *orig;
+	(void)g;
+	if (SKY_DROP(wid))
+		return 0;
+	orig = __atomic_load_n(&ag_st[1].orig, __ATOMIC_ACQUIRE);
+	return orig ? ((fn)orig)(tx, wid, sp, rm) : 0;
 }
 static int32_t
 h_cgstag(uint32_t cid, uint32_t wid, const uint32_t *tags, int sz)
 {
 	typedef int32_t (*fn)(uint32_t, uint32_t, const uint32_t *, int);
-	return SKY_DROP(wid) ? 0 : ((fn)ag_st[2].orig)(cid, wid, tags, sz);
+	dispatch_group_t g __attribute__((cleanup(sw_calls_leave))) =
+		sw_calls_enter();
+	void *orig;
+	(void)g;
+	if (SKY_DROP(wid))
+		return 0;
+	orig = __atomic_load_n(&ag_st[2].orig, __ATOMIC_ACQUIRE);
+	return orig ? ((fn)orig)(cid, wid, tags, sz) : 0;
 }
 static void
 h_slsobs(CFTypeRef tx, uint32_t wid, int trusted)
 {
-	if (!SKY_DROP(wid) && ag_obs_orig)
-		((void (*)(CFTypeRef, uint32_t, int))ag_obs_orig)(tx, wid,
-		                                                  trusted);
+	dispatch_group_t g __attribute__((cleanup(sw_calls_leave))) =
+		sw_calls_enter();
+	void *orig;
+	(void)g;
+	if (!SKY_DROP(wid) &&
+	    (orig = __atomic_load_n(&ag_obs_orig, __ATOMIC_ACQUIRE)))
+		((void (*)(CFTypeRef, uint32_t, int))orig)(tx, wid, trusted);
 }
 static void
 ag_hook_sky(void)
@@ -1306,7 +1399,7 @@ ag_hook_sky(void)
 			continue;
 		memcpy(ag_st[i].saved, st, sizeof(ag_st[i].saved));
 		mkd_code_jump_words(jmp, sk[i].fn);
-		ag_st[i].orig = sym;
+		__atomic_store_n(&ag_st[i].orig, sym, __ATOMIC_RELEASE);
 		if (!ag_patch_stub(st, jmp)) {
 			ag_st[i].stub = st;
 			ag_st[i].patched = 1;
@@ -1340,11 +1433,13 @@ ag_hook_sky(void)
 		if (!__atomic_load_n(&(*slot), __ATOMIC_ACQUIRE) && once)
 			dispatch_once(once, ^{
 				      });
-		ag_obs_orig =
-			__atomic_load_n(&(*slot), __ATOMIC_ACQUIRE) ?
-				__atomic_load_n(&(*slot), __ATOMIC_ACQUIRE) :
-				orig,
-		ag_obs_slot = slot,
+		{
+			void *cur =
+				__atomic_load_n(&(*slot), __ATOMIC_ACQUIRE);
+			__atomic_store_n(&ag_obs_orig, cur ? cur : orig,
+			                 __ATOMIC_RELEASE);
+		}
+		ag_obs_slot = slot;
 		__atomic_store_n(&(*slot), ((void *)h_slsobs),
 		                 __ATOMIC_RELEASE);
 		return;
@@ -1355,17 +1450,15 @@ ag_unhook_sky(void)
 {
 	size_t i;
 	if (ag_obs_slot) {
-		__atomic_store_n(&(*ag_obs_slot), ag_obs_orig,
-		                 __ATOMIC_RELEASE);
+		void *orig = __atomic_load_n(&ag_obs_orig, __ATOMIC_ACQUIRE);
+		__atomic_store_n(&(*ag_obs_slot), orig, __ATOMIC_RELEASE);
 		ag_obs_slot = NULL;
-		ag_obs_orig = NULL;
 	}
 	for (i = 0; i < 3; i++)
 		if (ag_st[i].patched && ag_st[i].stub &&
 		    !ag_patch_stub(ag_st[i].stub, ag_st[i].saved)) {
 			ag_st[i].patched = 0;
 			ag_st[i].stub = NULL;
-			ag_st[i].orig = NULL;
 		}
 }
 static int ag_coal, ag_sp_pend, ag_sp_self;
@@ -1374,8 +1467,6 @@ static const char ag_nf_name[] =
 	"kSLSCoordinatedMenuBarAgentUpdateNotificationName";
 static const char ag_sp_name[] =
 	"NSApplicationDidChangeScreenParametersNotification";
-static const char ag_bl_name[] =
-	"kSLSCoordinatedMenuBarBlurredBackgroundChangeNotificationName";
 static void
 cagtm(void)
 {
@@ -1400,7 +1491,7 @@ ag_sp_fire(void *ctx)
 		/* A change of work area can recreate the backing of a retired
 		 * bar without ordering it. Leave system banners alone. */
 		id windows = MID(NSApp, "windows");
-		Class bar = objc_getClass(AG_CLS);
+		Class bar = get_ag_cls();
 		unsigned long i, n = mkd_count(windows);
 
 		for (i = 0; i < n; i++) {
@@ -1460,47 +1551,64 @@ ag_finish(void *ctx)
 		     agnf ? (id)agnf : STR(ag_nf_name), id, nil, id, inf);
 	objc_autoreleasePoolPop(pl);
 }
+static inline int
+nm_is(id nm, CFStringRef ref)
+{
+	return nm && ref &&
+	       ((CFTypeRef)nm == (CFTypeRef)ref ||
+	        CFEqual((CFTypeRef)nm, (CFTypeRef)ref));
+}
 static void
 ag_post(id s, SEL c, id nm, id obj, id inf)
 {
+	static CFStringRef const sp_cf =
+		CFSTR("NSApplicationDidChangeScreenParametersNotification");
+	static CFStringRef const bl_cf = CFSTR(
+		"kSLSCoordinatedMenuBarBlurredBackgroundChangeNotification"
+		"Name");
+	static CFStringRef const nf_cf =
+		CFSTR("kSLSCoordinatedMenuBarAgentUpdateNotificationName");
+	dispatch_group_t g __attribute__((cleanup(sw_calls_leave))) =
+		sw_calls_enter();
+	CFStringRef nf = agnf ? agnf : nf_cf;
 	IMP orig;
+	(void)g;
 	if (__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) && aglnc &&
-	    s == aglnc() &&
-	    (agnf ? mkd_eq(nm, (id)agnf) : mkd_eq_cstr(nm, ag_nf_name)))
+	    s == aglnc() && nm_is(nm, nf))
 		return;
 	if (__atomic_load_n(&agret, __ATOMIC_ACQUIRE)) {
-		if (mkd_eq_cstr(nm, ag_sp_name)) {
-			if (mkd_mainthread())
+		if (nm_is(nm, sp_cf)) {
+			if (pthread_main_np())
 				arm_tm(&ag_sptm, 0, ag_sp_fire, NULL);
 			return;
 		}
-		if (mkd_eq_cstr(nm, ag_bl_name))
+		if (nm_is(nm, bl_cf))
 			return;
-		if (mkd_mainthread() && (agnf ? mkd_eq(nm, (id)agnf) :
-		                                mkd_eq_cstr(nm, ag_nf_name)))
+		if (pthread_main_np() && nm_is(nm, nf))
 			arm_tm(&ag_sptm, 50, ag_sp_fire, NULL);
 	}
-	if (__atomic_load_n(&ag_coal, __ATOMIC_ACQUIRE) && mkd_mainthread() &&
+	if (__atomic_load_n(&ag_coal, __ATOMIC_ACQUIRE) && pthread_main_np() &&
 	    !ag_sp_self) {
-		if (mkd_eq_cstr(nm, ag_sp_name)) {
+		if (nm_is(nm, sp_cf)) {
 			__atomic_store_n(&ag_sp_pend, 1, __ATOMIC_RELEASE);
 			arm_tm(&ag_sptm, 350, ag_sp_fire, NULL);
 			return;
 		}
-		if (mkd_eq_cstr(nm, ag_bl_name))
+		if (nm_is(nm, bl_cf))
 			return;
 	}
-	if ((orig = __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE) ?
-	                    __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE) :
-	                    nch.original))
+	orig = __atomic_load_n(&nc_orig, __ATOMIC_ACQUIRE);
+	if (!orig)
+		orig = __atomic_load_n(&nch.original, __ATOMIC_ACQUIRE);
+	if (orig)
 		((void (*)(id, SEL, id, id, id))orig)(s, c, nm, obj, inf);
 }
 static int
 ag_hook_nc(void)
 {
 	return mkd_hook_admit(&nch, "NSNotificationCenter",
-	                       "postNotificationName:object:userInfo:",
-	                       "v40@0:8@16@24@32", 0, 0, (IMP)ag_post) ?
+	                      "postNotificationName:object:userInfo:",
+	                      "v40@0:8@16@24@32", 0, 0, (IMP)ag_post) ?
 	               (__atomic_store_n(&nc_orig, nch.original,
 	                                 __ATOMIC_RELEASE),
 	                1) :
@@ -1510,14 +1618,19 @@ void
 mkd_status_agent_retire(void)
 {
 	id ws;
+	Class c;
 	unsigned long i, n;
 	cagtm();
-	if (!objc_getClass(AG_CLS))
+	c = get_ag_cls();
+	if (!c && (c = objc_getClass(AG_CLS)))
+		__atomic_store_n(&ag_cls, c, __ATOMIC_RELEASE);
+	if (!c)
 		return;
 	ewh();
-	mkd_hook_admit(&agh, AG_CLS,
-	                "initWithContentRect:styleMask:backing:defer:",
-	                "@68@0:8" DRECT "16Q48Q56B64", 0, 0, (IMP)sh_agi);
+	if (mkd_hook_admit(&agh, AG_CLS,
+	                   "initWithContentRect:styleMask:backing:defer:",
+	                   "@68@0:8" DRECT "16Q48Q56B64", 0, 0, (IMP)sh_agi))
+		__atomic_store_n(&agh_orig, agh.original, __ATOMIC_RELEASE);
 	__atomic_store_n(&ag_sky_hits, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&agret, 1, __ATOMIC_RELEASE);
 	(void)ag_hook_nc();
@@ -1572,7 +1685,7 @@ mkd_status_agent_restore(void)
 		if (!MB((w = mkd_at(show, i)), "isVisible"))
 			MV(w, "orderFrontRegardless");
 	if (cdwins(1) == 0 && cdwins(0) > 0) {
-		Class ag = objc_getClass(AG_CLS);
+		Class ag = get_ag_cls();
 		id ws = NSApp && ag ? MID(NSApp, "windows") : nil;
 		for (i = 0, n = mkd_count(ws); i < n; i++) {
 			w = mkd_at(ws, i);
@@ -1584,8 +1697,8 @@ mkd_status_agent_restore(void)
 	}
 	objc_autoreleasePoolPop(pl);
 	need = cdwins(1) > 0;
-	if (!objc_getClass(AG_CLS) ||
-	    (!need && !was && !had && cdwins(0) > 0) || !res_sky())
+	if (!get_ag_cls() || (!need && !was && !had && cdwins(0) > 0) ||
+	    !res_sky())
 		return;
 	if (ag_hook_nc())
 		__atomic_store_n(&ag_coal, 1, __ATOMIC_RELEASE);
@@ -1609,8 +1722,7 @@ mkd_status_agent_restore(void)
 		           ^(id n) {
 			     id cw = MID(n, "object");
 			     if (__atomic_load_n(&agrest, __ATOMIC_ACQUIRE) &&
-			         IS(cw, objc_getClass(AG_CLS)) &&
-			         cdwins_ex(1, cw) == 0)
+			         IS(cw, get_ag_cls()) && cdwins_ex(1, cw) == 0)
 				     dispatch_async_f(
 					     dispatch_get_main_queue(), NULL,
 					     ag_finish);

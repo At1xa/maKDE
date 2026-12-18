@@ -34,8 +34,22 @@
         (mkd_responds((o), s) ? MV1((o), s, y, (v)) : (void)0)
 #define C8(x) ((unsigned)lround((x) * 255))
 #define CALL(i, T) ((T)SFN(S.hc[i]))
-static char lstate_key;
+static char lstate_key, lcache_key;
 #define LKEY ((const void *)&lstate_key)
+#define CKEY ((const void *)&lcache_key)
+
+static Class cls_layer, cls_backdrop, cls_filter, cls_array;
+static dispatch_once_t cls_once;
+
+static void
+init_classes(void *ctx)
+{
+	(void)ctx;
+	cls_layer = objc_getClass("CALayer");
+	cls_backdrop = objc_getClass("CABackdropLayer");
+	cls_filter = objc_getClass("CAFilter");
+	cls_array = objc_getClass("NSArray");
+}
 
 typedef uint8_t U8;
 typedef uint32_t U32;
@@ -53,6 +67,10 @@ struct ctx_ref {
 struct lsaved {
 	uint8_t hid, has_op;
 	float op;
+};
+struct lcache {
+	double val[4];
+	int has;
 };
 /* [0]=LiveActivitiesQFA (MenuBarQFA=true), [1]=Solarium offsets. */
 static const size_t LAY[2][7] = {
@@ -223,12 +241,6 @@ mkd_style_defaults(struct mkd_style_cfg *c)
 	c->bg[1] = 0.18;
 	c->bg[2] = 0.20;
 	c->bg[3] = 1;
-	c->fg[0] = c->fg[1] = c->fg[2] = 0.94;
-	c->fg[3] = 1;
-	c->accent[0] = 0.24;
-	c->accent[1] = 0.68;
-	c->accent[2] = 0.91;
-	c->accent[3] = 1;
 	c->border[0] = c->border[1] = c->border[2] = 1;
 	c->border[3] = 0.12;
 	c->border_width = c->opacity = -1;
@@ -290,14 +302,10 @@ mkd_style_parse_json(const char *json, struct mkd_style_cfg *out,
 	static const struct {
 		const char *a, *b;
 		uint8_t off, lo, hi;
-	} K[10] = {
+	} K[8] = {
 		{ "bg", "background", offsetof(struct mkd_style_cfg, bg), 0,
 		  0 },
-		{ "fg", "text", offsetof(struct mkd_style_cfg, fg), 0, 0 },
-		{ "accent", "selection",
-		  offsetof(struct mkd_style_cfg, accent), 0, 0 },
-		{ "border", "", offsetof(struct mkd_style_cfg, border), 0,
-		  0 },
+		{ "border", "", offsetof(struct mkd_style_cfg, border), 0, 0 },
 		{ "borderWidth", "border_width",
 		  offsetof(struct mkd_style_cfg, border_width), 0, 8 },
 		{ "height", "", offsetof(struct mkd_style_cfg, height), 20,
@@ -324,31 +332,31 @@ mkd_style_parse_json(const char *json, struct mkd_style_cfg *out,
 		return FAIL(err, "style-set JSON exceeds 900 bytes");
 	pool = objc_autoreleasePoolPush();
 	d = mkd_json_decode(MSG2(id, CLS("NSData"),
-	                          "dataWithBytes:length:", const void *, json,
-	                          unsigned long, (unsigned long)(p - json)),
-	                     0);
+	                         "dataWithBytes:length:", const void *, json,
+	                         unsigned long, (unsigned long)(p - json)),
+	                    0);
 	mkd_style_defaults(&c);
 	if (!mkd_kind(d, "NSDictionary"))
 		e = "style-set invalid JSON object";
-	for (i = 0; !e && i < 10; i++) {
+	for (i = 0; !e && i < 8; i++) {
 		if (!(v = mkd_get_string(d, K[i].a)) &&
 		    (!*K[i].b || !(v = mkd_get_string(d, K[i].b))))
 			continue;
-		if (i < 4) {
+		if (i < 2) {
 			if (!parse_color(v, (double *)((char *)&c + K[i].off),
 			                 i == 0 ? &c.has_bg_alpha : NULL))
 				e = "style-set invalid color";
-			else if (i == 3)
+			else if (i == 1)
 				c.has_border = 1;
-		} else if (i >= 8 && ISB(v))
+		} else if (i >= 6 && ISB(v))
 			x = CFBooleanGetValue((CFBooleanRef)v) != 0,
-			i == 8 ? (c.blur = x ? 15 : 0) :
+			i == 6 ? (c.blur = x ? 15 : 0) :
 				 (c.dark = (int)x, c.dark_explicit = 1);
 		else if (!nv(v, &x) ||
-		         (i == 9 ? (x != 0 && x != 1) :
+		         (i == 7 ? (x != 0 && x != 1) :
 		                   (x != 0 && (x < K[i].lo || x > K[i].hi))))
 			e = "style-set value out of range";
-		else if (i == 9) {
+		else if (i == 7) {
 			c.dark = (int)x;
 			c.dark_explicit = 1;
 		} else
@@ -397,7 +405,7 @@ ws_tx(int commit, void *ctx)
 	mkd_tx_commit();
 }
 static id
-l_op(id p, const char *tag, const char *cls, int at0, CGRect f, double sc,
+l_op(id p, const char *tag, Class cl, int at0, CGRect f, double sc,
      const double *rgb, double a)
 {
 	char nm[32];
@@ -405,20 +413,19 @@ l_op(id p, const char *tag, const char *cls, int at0, CGRect f, double sc,
 	unsigned long i, n;
 	const char *s;
 	CGColorRef col;
-	Class cl;
 	snprintf(nm, sizeof(nm), "makde.menubar.%s", tag);
 	ss = p ? MID(p, "sublayers") : NULL, n = mkd_count(ss);
-	list = !cls && n ? MID(ss, "copy") : ss;
+	list = !cl && n ? MID(ss, "copy") : ss;
 	for (i = 0; i < n; i++)
 		if ((sub = mkd_at(list, i)) &&
 		    (s = mkd_cstr(MID(sub, "name"))) && !strcmp(s, nm)) {
-			if (cls)
+			if (cl)
 				goto cfg;
 			MV(sub, "removeFromSuperlayer");
 		}
-	if (!cls)
+	if (!cl)
 		return n ? mkd_rel(list) : (void)0, (id)NULL;
-	if (!p || !(cl = objc_getClass(cls)) || !(sub = MID((id)cl, "layer")))
+	if (!p || !(sub = MID((id)cl, "layer")))
 		return NULL;
 	MV1(sub, "setName:", id, STR(nm));
 	MV1(sub, "setActions:", id, mkd_no_layer_actions());
@@ -429,9 +436,21 @@ cfg:
 	MV1(sub, "setFrame:", CGRect, f);
 	MV1(sub, "setContentsScale:", double, sc);
 	if (rgb) {
-		col = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], a);
-		MV1(sub, "setBackgroundColor:", CGColorRef, col);
-		CGColorRelease(col);
+		struct lcache *lc = mkd_assoc_pod(sub, CKEY, sizeof(*lc), 1);
+		if (!lc || !lc->has || lc->val[0] != rgb[0] ||
+		    lc->val[1] != rgb[1] || lc->val[2] != rgb[2] ||
+		    lc->val[3] != a) {
+			col = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], a);
+			MV1(sub, "setBackgroundColor:", CGColorRef, col);
+			CGColorRelease(col);
+			if (lc) {
+				lc->val[0] = rgb[0];
+				lc->val[1] = rgb[1];
+				lc->val[2] = rgb[2];
+				lc->val[3] = a;
+				lc->has = 1;
+			}
+		}
 	}
 	MV1(sub, "setHidden:", BOOL, NO);
 	return sub;
@@ -471,6 +490,7 @@ style_layers(const struct ctx_ref *r, const struct mkd_style_cfg *c)
 	float rsc = 0;
 	BOOL flp;
 	int i;
+	dispatch_once_f(&cls_once, NULL, init_classes);
 	if (r->ow)
 		memcpy(&rsc, (const char *)r->ow + 0x220, sizeof(rsc)),
 			sc = rsc >= 1.5f ? 2.0 : 1.0;
@@ -482,54 +502,74 @@ style_layers(const struct ctx_ref *r, const struct mkd_style_cfg *c)
 	fr = CGRectMake(0, !flp && rb.size.height > h ? rb.size.height - h : 0,
 	                rb.size.width, h);
 	in = CGRectMake(0, 0, fr.size.width, fr.size.height);
-	if (!(bg = l_op(r->root, "style", "CALayer", 1, fr, sc, NULL, 0)))
+	if (!(bg = l_op(r->root, "style", cls_layer, 1, fr, sc, NULL, 0)))
 		return;
 	MV1(bg, "setCornerRadius:", double, c->radius);
 	MV1(bg, "setMasksToBounds:", BOOL, c->radius > 0);
 	MV1(bg, "setBackgroundColor:", CGColorRef, NULL);
 	MV1(bg, "setOpacity:", float, 1);
-	if (c->blur > 0 && CLS("CABackdropLayer") && (flt = CLS("CAFilter")) &&
-	    (flt = MSG1(id, flt, "filterWithType:", id,
-	                STR("gaussianBlur"))) &&
-	    (bl = l_op(bg, "blur", "CABackdropLayer", 1, in, sc, NULL, 0))) {
-		SETR(bl, "setWindowServerAware:", BOOL, YES);
-		SETR(bl, "setScale:", double, 1.0);
-		SETR(bl, "setMarginWidth:", double, 0.0);
-		SETR(bl, "setEnabled:", BOOL, YES);
-		MV2(flt, "setValue:forKey:", id, mkd_number(c->blur), id,
-		    STR("inputRadius"));
-		MV2(flt, "setValue:forKey:", id, mkd_boolean(1), id,
-		    STR("inputNormalizeEdges"));
-		MV1(flt, "setName:", id, STR("makde.panel.kawase"));
-		MV1(bl, "setFilters:", id,
-		    MSG1(id, CLS("NSArray"), "arrayWithObject:", id, flt));
+	if (c->blur > 0 && cls_backdrop && cls_filter &&
+	    (bl = l_op(bg, "blur", cls_backdrop, 1, in, sc, NULL, 0))) {
+		struct lcache *lc = mkd_assoc_pod(bl, CKEY, sizeof(*lc), 1);
+		if (!lc || !lc->has || lc->val[0] != c->blur ||
+		    !mkd_count(MID(bl, "filters"))) {
+			flt = MSG1(id, (id)cls_filter, "filterWithType:", id,
+			           STR("gaussianBlur"));
+			if (!flt) {
+				l_op(bg, "blur", Nil, 0, CGRectZero, 0, NULL,
+				     0);
+			} else {
+				SETR(bl, "setWindowServerAware:", BOOL, YES);
+				SETR(bl, "setScale:", double, 1.0);
+				SETR(bl, "setMarginWidth:", double, 0.0);
+				SETR(bl, "setEnabled:", BOOL, YES);
+				MV2(flt, "setValue:forKey:", id,
+				    mkd_number(c->blur), id,
+				    STR("inputRadius"));
+				MV2(flt, "setValue:forKey:", id,
+				    mkd_boolean(1), id,
+				    STR("inputNormalizeEdges"));
+				MV1(flt, "setName:", id,
+				    STR("makde.panel.kawase"));
+				MV1(bl, "setFilters:", id,
+				    MSG1(id, (id)cls_array,
+				         "arrayWithObject:", id, flt));
+				if (lc) {
+					lc->val[0] = c->blur;
+					lc->has = 1;
+				}
+			}
+		}
 	} else
-		l_op(bg, "blur", NULL, 0, CGRectZero, 0, NULL, 0);
+		l_op(bg, "blur", Nil, 0, CGRectZero, 0, NULL, 0);
 	{
 		CGImageRef timg = theme_frame_image(c, in.size.width,
 		                                    in.size.height, sc);
 		id fill;
 		if (timg) {
-			if ((fill = l_op(bg, "fill", "CALayer", 0, in, sc,
+			if ((fill = l_op(bg, "fill", cls_layer, 0, in, sc,
 			                 NULL, 1.0))) {
+				struct lcache *lc = mkd_assoc_pod(
+					fill, CKEY, sizeof(*lc), 0);
+				if (lc)
+					lc->has = 0;
 				MV1(fill, "setBackgroundColor:", CGColorRef,
 				    NULL);
 				MV1(fill, "setContents:", CGImageRef, timg);
 				MV1(fill, "setOpacity:", float, 1.0f);
 			}
-			l_op(bg, "border", NULL, 0, CGRectZero, 0, NULL, 0);
+			l_op(bg, "border", Nil, 0, CGRectZero, 0, NULL, 0);
 		} else {
-			if ((fill = l_op(bg, "fill", "CALayer", 0, in, sc,
-			                 c->bg,
-			                 mkd_style_effective_alpha(c))))
+			if ((fill = l_op(bg, "fill", cls_layer, 0, in, sc,
+			                 c->bg, mkd_style_effective_alpha(c))))
 				MV1(fill, "setContents:", CGImageRef, NULL);
 			bw = c->border_width < 0 ? 1.0 / sc : c->border_width;
 			fr = CGRectMake(0, flp ? in.size.height - bw : 0,
 			                in.size.width, bw);
 			l_op(bg, "border",
 			     c->border[3] > 0 && bw > 0 && in.size.height > 0 ?
-			             "CALayer" :
-			             NULL,
+			             cls_layer :
+			             Nil,
 			     0, fr, sc, c->border, c->border[3]);
 		}
 	}
@@ -567,8 +607,8 @@ style_ctx_sync(void *ctx, int k, int mode, int cidx)
 		else if (mode == 2)
 			layer_state(r.l[2], 1, 1);
 		else
-			for (l_op(r.root, "style", NULL, 0, CGRectZero, 0,
-			          NULL, 0),
+			for (l_op(r.root, "style", Nil, 0, CGRectZero, 0, NULL,
+			          0),
 			     i = 0;
 			     i < 5; i++)
 				layer_state(r.l[i], 0, 0);
@@ -782,11 +822,17 @@ static void
 report(FILE *out, unsigned ctxs)
 {
 	struct mkd_style_cfg c;
+	char th[8] = "none";
 	unsigned tot, h = count_hk(&tot);
 	int act;
 	if (!out)
 		return;
-	act = style_state(&c, -1);
+	pthread_mutex_lock(&slk);
+	act = __atomic_load_n(&sstate, __ATOMIC_ACQUIRE) & 1;
+	c = scfg;
+	if (theme.fa)
+		snprintf(th, sizeof(th), "%s", theme.side);
+	pthread_mutex_unlock(&slk);
 	if (!act && h) {
 		fprintf(out,
 		        "ERROR: native menu-bar style inactive "
@@ -798,10 +844,6 @@ report(FILE *out, unsigned ctxs)
 		fprintf(out, "PASS: native menu-bar style native (0/%u hooks",
 		        tot);
 	else {
-		const char *th;
-		pthread_mutex_lock(&slk);
-		th = theme.fa ? theme.side : "none";
-		pthread_mutex_unlock(&slk);
 		fprintf(out,
 		        "PASS: native menu-bar style active (%u/%u hooks, "
 		        "%u context(s), dark=%d, bg=#%02x%02x%02x "

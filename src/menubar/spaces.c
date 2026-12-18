@@ -1,4 +1,5 @@
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
 #include <math.h>
@@ -45,9 +46,14 @@ single_int_array(long value)
 static double
 cf_dict_double(CFDictionaryRef dict, CFStringRef key)
 {
-	id value = (id)CFDictionaryGetValue(dict, key);
+	CFTypeRef value = CFDictionaryGetValue(dict, key);
+	double num = 0.0;
 
-	return mkd_kind(value, "NSNumber") ? mkd_double(value) : 0.0;
+	return value && CFGetTypeID(value) == CFNumberGetTypeID() &&
+	                       CFNumberGetValue((CFNumberRef)value,
+	                                        kCFNumberDoubleType, &num) ?
+	               num :
+	               0.0;
 }
 
 static void
@@ -100,42 +106,57 @@ skylight_fn(int index)
 	return syms[index];
 }
 
+static struct {
+	id cls;
+	SEL sel[2];
+	IMP imp[2];
+} sc_cache;
+static dispatch_once_t sc_once;
+
+static void
+sc_init(void *ctx)
+{
+	static const char *const sels[2] = { "isDisplayFullScreen:",
+	                                     "activeSpaceOnDisplay:" };
+	static const char *const encs[2] = { "B20@0:8I16", "Q24@0:8^I16" };
+	Class cls = objc_getClass("NSMenuUtils");
+	int i;
+
+	(void)ctx;
+	if (!cls)
+		return;
+	sc_cache.cls = (id)cls;
+	for (i = 0; i < 2; i++) {
+		SEL sel = sel_registerName(sels[i]);
+		Method m = class_getClassMethod(cls, sel);
+
+		if (m && !strcmp(method_getTypeEncoding(m), encs[i])) {
+			sc_cache.sel[i] = sel;
+			sc_cache.imp[i] = method_getImplementation(m);
+		}
+	}
+}
+
 uint64_t
 mkd_sc(int kind, uintptr_t arg, const char *name)
 {
-	static const char *const sels[4] = {
-		"isDisplayFullScreen:", "activeSpaceOnDisplay:", NULL,
-		"visibleFullScreenSpaceOnScreen:"
-	};
-	static const char *const encs[4] = { "B20@0:8I16", "Q24@0:8^I16",
-	                                     "Q16@0:8", "@24@0:8@16" };
-	id cls;
-	SEL sel;
-	Method method;
-
+	(void)name;
 	if (kind == 3)
 		return MSG(unsigned,
 		           mkd_get(MID((id)arg, "deviceDescription"),
-		                    "NSScreenNumber"),
+		                   "NSScreenNumber"),
 		           "unsignedIntValue");
-	cls = kind == 2 ?
-	              (id)mkd_sc(4, arg, NULL) :
-	              CLS(kind == 4 ? "_NSFullScreenSpace" : "NSMenuUtils");
-	sel = sel_registerName(kind == 2 ? name : sels[kind - (kind == 4)]);
-	if (!cls)
+	if (kind != 0 && kind != 1)
 		return 0;
-	method = kind != 2 ?
-	                 class_getClassMethod((Class)cls, sel) :
-	                 class_getInstanceMethod(object_getClass(cls), sel);
-	if (!method ||
-	    strcmp(method_getTypeEncoding(method), encs[kind - (kind == 4)]))
+	dispatch_once_f(&sc_once, NULL, sc_init);
+	if (!sc_cache.cls || !sc_cache.imp[kind])
 		return 0;
-	if (!kind)
-		return (uint64_t)((BOOL (*)(id, SEL, uint32_t))objc_msgSend)(
-			cls, sel, (uint32_t)arg);
-	if (kind == 2)
-		return ((uint64_t (*)(id, SEL))objc_msgSend)(cls, sel);
-	return ((uint64_t (*)(id, SEL, uintptr_t))objc_msgSend)(cls, sel, arg);
+	if (kind == 0)
+		return (uint64_t)((BOOL (*)(id, SEL,
+		                            uint32_t))sc_cache.imp[0])(
+			sc_cache.cls, sc_cache.sel[0], (uint32_t)arg);
+	return ((uint64_t (*)(id, SEL, uintptr_t))sc_cache.imp[1])(
+		sc_cache.cls, sc_cache.sel[1], arg);
 }
 
 static const char *
@@ -460,11 +481,13 @@ mkd_space_bind(id window, const struct mkd_space_target *target)
 	MV1(window, "orderOut:", id, 0);
 	MV1(window, "setCollectionBehavior:", unsigned long, 0x50UL);
 	wid = mkd_winnum(window);
+	if (wid <= 0)
+		goto save;
 	ws = single_int_array(wid);
 	{
 		id old = MC("NSMutableArray", "array");
 		int had_prev = 0;
-		if (wid > 0 && (cur = mkd_window_spaces((uint32_t)wid))) {
+		if ((cur = mkd_window_spaces((uint32_t)wid))) {
 			for (i = 0, n = mkd_count((id)cur); i < n; i++) {
 				val = mkd_at((id)cur, i);
 				if (mkd_kind(val, "NSNumber") &&
@@ -484,7 +507,7 @@ mkd_space_bind(id window, const struct mkd_space_target *target)
 	}
 	((space_move_fn)fn[0])(conn, ws,
 	                       single_int_array((long)target->space));
-	if (wid > 0 && (tx = ((CFTypeRef (*)(uint32_t))fn[2])(conn))) {
+	if ((tx = ((CFTypeRef (*)(uint32_t))fn[2])(conn))) {
 		((space_tag_fn)fn[3])(tx, (uint32_t)wid, &tag, 64, 0);
 		((uint32_t (*)(CFTypeRef, int32_t))fn[4])(tx, 1);
 		CFRelease(tx);

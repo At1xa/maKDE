@@ -157,9 +157,8 @@ v_mpop(id s, SEL c, id it, CGPoint pt, id v)
 		s, c, it, pt, v);
 }
 id
-vstr(id rt, const char *nm)
+vstr(id rt, SEL s)
 {
-	SEL s = sel_registerName(nm);
 	id v = mkd_responds_sel(rt, s) ?
 	               ((id (*)(id, SEL))objc_msgSend)(rt, s) :
 	               mkd_assoc(rt, s);
@@ -174,7 +173,7 @@ setact(id e, int act)
 	    (d->btn || !flag_or(mkd_obj_getter(mkd_ar(objc_loadWeakRetained(
 							(id *)&DT(e)->item)),
 	                                        "view"),
-	                        "mkdOwnTrayView", 0)) &&
+	                        MKD_SEL("mkdOwnTrayView"), 0)) &&
 	    d->hl != on)
 		d->hl = on, d->dirty = YES, schedlay();
 }
@@ -652,7 +651,7 @@ mkproxy(Class t, int cell)
 	Class p;
 	if (cell &&
 	    !class_getInstanceMethod(
-		    t, sel_registerName("highlight:withFrame:inView:")))
+		    t, MKD_SEL("highlight:withFrame:inView:")))
 		return Nil;
 	snprintf(nm, sizeof(nm), "%s_%s", mkd_status_class_name(), class_getName(t));
 	p = mkd_define_class(class_getName(t), nm, 0, cell ? csp : bsp,
@@ -744,7 +743,6 @@ aplay(id obj)
 	mkd_st.pright = mkd_double(mkd_at(ps, 1));
 	mkd_st.py_ = mkd_double(mkd_at(ps, 2));
 	mkd_st.pht = mkd_double(mkd_at(ps, 3));
-	mkd_st.pspc = n == 7 ? MSG(long long, mkd_at(ps, 5), "longLongValue") : 0;
 	schedlay();
 }
 static void
@@ -912,9 +910,7 @@ aslay(id frs)
 				changed = 1;
 			}
 			if (changed && mkd_st.mods) {
-				id ks = MID(MID(mkd_st.mods, "keyEnumerator"),
-				            "allObjects"),
-				   mw;
+				id ks = mkd_map_keys(mkd_st.mods), mw;
 				unsigned long mi, mn;
 				for (mi = 0, mn = mkd_count(ks); mi < mn; mi++)
 					if (MSG1(id, mkd_st.mods,

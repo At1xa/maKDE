@@ -69,8 +69,9 @@ static struct {
 	AXError (*to)(AxEl, float);
 	AXError (*attr)(AxEl, CFStringRef, CFTypeRef *);
 	CFTypeID (*tid)(void);
-	int init, ok;
+	int ok;
 } ax;
+static dispatch_once_t ax_once;
 static dispatch_source_t relief_tm;
 #define FAIL(...) return ferr(err, ec, __VA_ARGS__)
 #define CFAIL(...)                          \
@@ -528,15 +529,12 @@ mkd_owner_read(const char *d, const char *nm, int pid, struct mkd_owner *o)
 	return o->state;
 }
 static int
-ax_init(void)
+ax_init_body(void)
 {
-	void *h;
-	if (ax.init)
-		return ax.ok;
-	ax.init = 1;
-	h = dlopen("/System/Library/Frameworks/ApplicationServices.framework/"
-	           "Versions/A/Frameworks/HIServices.framework/HIServices",
-	           RTLD_LAZY);
+	void *h = dlopen(
+		"/System/Library/Frameworks/ApplicationServices.framework/"
+		"Versions/A/Frameworks/HIServices.framework/HIServices",
+		RTLD_LAZY);
 	if (!h)
 		return 0;
 	DS(h, ax.trusted, "AXIsProcessTrusted");
@@ -544,7 +542,19 @@ ax_init(void)
 	DS(h, ax.to, "AXUIElementSetMessagingTimeout");
 	DS(h, ax.attr, "AXUIElementCopyAttributeValue");
 	DS(h, ax.tid, "AXUIElementGetTypeID");
-	return ax.ok = 1;
+	return 1;
+}
+static void
+ax_init_once(void *ctx)
+{
+	(void)ctx;
+	ax.ok = ax_init_body();
+}
+static int
+ax_init(void)
+{
+	dispatch_once_f(&ax_once, NULL, ax_init_once);
+	return ax.ok;
 }
 void
 mkd_owner_ax_poke(pid_t pid)
@@ -558,53 +568,16 @@ mkd_owner_ax_poke(pid_t pid)
 		CFR(kd);
 	CFRelease(ap);
 }
-static CFTypeRef
-axat(AxEl el, CFStringRef a, CFTypeID t)
-{
-	CFTypeRef v = NULL;
-	if (ax.attr(el, a, &v) != kAXErrorSuccess || !v)
-		return NULL;
-	return CFGetTypeID(v) == t ? v : (CFRelease(v), (CFTypeRef)NULL);
-}
 enum mkd_owner_verdict
-mkd_owner_unsent(struct mkd_owner *o, const char *cmd, int unl, int axok)
+mkd_owner_unsent(struct mkd_owner *o, const char *cmd, int unl)
 {
-	AxEl ap;
-	CFTypeRef bar, kd = NULL, t;
-	CFIndex i, n;
-	int un, fd = 0;
+	int un;
 	if (o->state == MKD_OWNER_EXITED)
 		return MKD_OWNER_GONE;
-	un = o->state == MKD_OWNER_UNRECORDED ||
-	     o->state == MKD_OWNER_STALE || o->state == MKD_OWNER_ACCESSIBLE;
+	un = o->state == MKD_OWNER_UNRECORDED || o->state == MKD_OWNER_STALE;
 	if (!strcmp(cmd, "restore"))
 		return un || unl ? MKD_OWNER_NATIVE : MKD_OWNER_FAIL;
-	if (strcmp(cmd, "set") || !axok || !un)
-		return MKD_OWNER_FAIL;
-	if (o->state != MKD_OWNER_ACCESSIBLE && ax_init() &&
-	    (ap = ax.app(o->pid))) {
-		ax.to(ap, .5f);
-		if ((bar = axat(ap, kAXMenuBarAttribute, ax.tid()))) {
-			ax.to((AxEl)bar, .5f);
-			kd = axat((AxEl)bar, kAXChildrenAttribute,
-			          CFArrayGetTypeID());
-		}
-		for (i = 0, n = kd ? CFArrayGetCount(kd) : 0; i < n && !fd;
-		     i++) {
-			t = axat((AxEl)CFArrayGetValueAtIndex(kd, i),
-			         kAXTitleAttribute, CFStringGetTypeID());
-			fd = t && CFStringGetLength(t) &&
-			     !CFEqual(t, CFSTR("Apple"));
-			CFR(t);
-		}
-		CFR(kd);
-		CFR(bar);
-		CFRelease(ap);
-		if (fd)
-			o->state = MKD_OWNER_ACCESSIBLE;
-	}
-	return o->state == MKD_OWNER_ACCESSIBLE ? MKD_OWNER_AX :
-	                                           MKD_OWNER_FAIL;
+	return MKD_OWNER_FAIL;
 }
 int
 mkd_owner_set_seen(struct mkd_owner_set *s, int pid)
@@ -958,8 +931,11 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 			         rt);
 		p = pathf("%s/pieces.tsv", dir);
 		if (!mkd_stat_is(p, S_IFREG) && slib && realpath(slib, tmp)) {
-			const char *sr = dirname(dirname(tmp));
-			if (!mkd_asset_dir(sr, "panel", dir, sizeof(dir)))
+			char d1[PATH_MAX], d2[PATH_MAX];
+			const char *sr = dirname_r(tmp, d1);
+			sr = sr ? dirname_r(sr, d2) : NULL;
+			if (sr &&
+			    !mkd_asset_dir(sr, "panel", dir, sizeof(dir)))
 				snprintf(dir, sizeof(dir),
 				         "%s/build/assets/panel", sr);
 		}
@@ -1018,11 +994,13 @@ cpanel(const char *rt, const char *slib, const char *od, const char *cfg,
 	    !(stg = mkdtemp(tmp)))
 		CFAIL("cannot create panel artwork cache directory");
 	for (i = 0; i < ks.n; i++) {
+		char d[PATH_MAX];
+		const char *dp;
 		sp = pathf("%s/%s", dir, ks.v[i]);
 		p = pathf("%s/%s", stg, ks.v[i]);
-		c = copy_string(p);
-		mkdir_p(dirname(c));
-		free(c);
+		dp = dirname_r(p, d);
+		if (dp)
+			mkdir_p(dp);
 		sr = cpat(sp, p, 0644);
 		free(sp);
 		free(p);

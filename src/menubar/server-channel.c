@@ -18,10 +18,9 @@
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
 
-static char reqp[PATH_MAX], assets[PATH_MAX], lastid[128];
-static int dfd = -1, rstop, pend;
+static char reqp[PATH_MAX], lastid[128];
+static int rstop, pend;
 static dispatch_source_t rsrc;
-static dispatch_queue_t rque;
 
 int menubar_run(const char *cmd, const char *path, const char *rep);
 
@@ -52,15 +51,20 @@ serve_req(void *ctx)
 	*strchr(rep, '\n') = '\0';
 	if (!strcmp(id, lastid))
 		return;
-	if (!(rc = strdup(cmd)) || !(rr = strdup(rep)))
-		abort();
+	rc = strdup(cmd);
+	rr = strdup(rep);
+	if (!rc || !rr) {
+		free(rc);
+		free(rr);
+		return;
+	}
 	strlcpy(lastid, id, sizeof(lastid));
 	snprintf(ack, sizeof(ack), "%s.ack", rep);
 	if ((f = fopen(ack, "w")))
 		fclose(f);
 	dispatch_group_enter(mkd_calls());
 	dispatch_async(dispatch_get_main_queue(), ^{
-	  menubar_run(rc, assets, rr);
+	  menubar_run(rc, NULL, rr);
 	  free(rc);
 	  free(rr);
 	  dispatch_group_leave(mkd_calls());
@@ -73,6 +77,9 @@ chan_listen(void)
 	Dl_info di;
 	char p[PATH_MAX], *s;
 	FILE *f;
+	int fd;
+	dispatch_queue_t q;
+	dispatch_source_t src;
 
 	mkd_kawase_init_trace();
 	if (!dladdr((void *)chan_listen, &di) || !di.dli_fname)
@@ -90,25 +97,28 @@ chan_listen(void)
 	if (!(s = strrchr(p, '/')))
 		return;
 	*s = '\0';
-	snprintf(assets, sizeof(assets), "%s/panel", p);
-	if ((dfd = open(p, O_EVTONLY)) < 0)
+	if ((fd = open(p, O_EVTONLY | O_CLOEXEC)) < 0)
 		return;
-	rque = dispatch_queue_create("org.makde.menubar", 0);
-	if (!(rsrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, dfd,
-	                                    DISPATCH_VNODE_WRITE, rque)))
-		abort();
-	dispatch_source_set_event_handler_f(rsrc, serve_req);
-	dispatch_source_set_cancel_handler(rsrc, ^{
-	  close(dfd);
-	  dfd = -1;
-	  dispatch_release(rsrc);
-	  dispatch_release(rque);
-	  rsrc = NULL;
-	  rque = NULL;
+	if (!(q = dispatch_queue_create("org.makde.menubar", 0))) {
+		close(fd);
+		return;
+	}
+	if (!(src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
+	                                   DISPATCH_VNODE_WRITE, q))) {
+		close(fd);
+		dispatch_release(q);
+		return;
+	}
+	rsrc = src;
+	dispatch_source_set_event_handler_f(src, serve_req);
+	dispatch_source_set_cancel_handler(src, ^{
+	  close(fd);
+	  dispatch_release(src);
+	  dispatch_release(q);
 	  dispatch_group_leave(mkd_calls());
 	});
 	dispatch_group_enter(mkd_calls());
-	dispatch_resume(rsrc);
+	dispatch_resume(src);
 	dispatch_group_enter(mkd_calls());
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
 	               ^{
@@ -139,8 +149,10 @@ int
 mkd_server_schedule_retire(void)
 {
 	if (!pend && rsrc) {
+		dispatch_source_t src = rsrc;
+		rsrc = NULL;
 		__atomic_store_n(&rstop, 1, __ATOMIC_RELAXED);
-		dispatch_source_cancel(rsrc);
+		dispatch_source_cancel(src);
 	}
 	return mkd_unload_later((void *)chan_listen, 0, mkd_calls(),
 	                        mkd_kawase_retire_check, &pend);

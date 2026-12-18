@@ -12,8 +12,7 @@ struct mkd_space_target {
         CGRectGetMaxY(mkd_frame(MID(mkd_screens(), "firstObject")))
 #define mkd_native_fullscreen(d) (!!mkd_sc(0, (d), 0))
 #define mkd_native_space() mkd_sc(1, 0, 0)
-#define mkd_native_fullscreen_space(s, n) mkd_sc(2, (uintptr_t)(s), (n))
-#define mkd_space_key(t, k)                               \
+#define mkd_space_key(t, k)                                \
         snprintf(k, 48, "%u:%llu", (unsigned)(t)->display, \
                  (unsigned long long)(t)->space)
 void mkd_space_clear_display_cache(void);
@@ -21,7 +20,9 @@ uint64_t mkd_sc(int, uintptr_t, const char *);
 int mkd_native_menubar_height(uint32_t);
 id mkd_native_managed_displays(void);
 size_t mkd_space_targets(id, struct mkd_space_target *, size_t);
-struct mkd_space_target *mkd_space_copy_targets(id topology, size_t *count, int active_only, BOOL *deferred);
+struct mkd_space_target *mkd_space_copy_targets(id topology, size_t *count,
+                                                int active_only,
+                                                BOOL *deferred);
 struct mkd_space_active {
 	id topology;
 	uint32_t display[16];

@@ -3,14 +3,12 @@ enum mkd_owner_state {
 	MKD_OWNER_EXITED,
 	MKD_OWNER_UNRECORDED,
 	MKD_OWNER_STALE,
-	MKD_OWNER_LOADED,
-	MKD_OWNER_ACCESSIBLE
+	MKD_OWNER_LOADED
 };
 enum mkd_owner_verdict {
 	MKD_OWNER_FAIL,
 	MKD_OWNER_NATIVE,
-	MKD_OWNER_GONE,
-	MKD_OWNER_AX
+	MKD_OWNER_GONE
 };
 struct mkd_owner {
 	int pid;
@@ -35,8 +33,7 @@ int mkd_owner_read(const char *, const char *, int, struct mkd_owner *);
 int mkd_owner_write(const char *, const struct mkd_owner *, const char *);
 int mkd_owner_wait_exit(int);
 int mkd_owner_translated(int);
-enum mkd_owner_verdict mkd_owner_unsent(struct mkd_owner *, const char *,
-                                          int, int);
+enum mkd_owner_verdict mkd_owner_unsent(struct mkd_owner *, const char *, int);
 int mkd_owner_set_seen(struct mkd_owner_set *, int);
 int mkd_owner_set_remove(struct mkd_owner_set *, int);
 int mkd_owner_stage_dylib(const char *, const char *, const char *,

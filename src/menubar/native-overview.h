@@ -6,6 +6,7 @@ struct mkd_overview {
 	int showing;
 	unsigned int generation;
 	void (^changed)(int);
+	void (*probe_submit)(void (^)(void));
 };
 #define mkd_overview_active(o) ((o) ? (o)->showing : 0)
 #define mkd_overview_start(o, s, ...)                         \

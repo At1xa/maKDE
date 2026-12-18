@@ -278,6 +278,11 @@ mkd_menu_control_listen(const void *img,
 	if (!pt)
 		return NULL;
 	s = CFMessagePortCreateRunLoopSource(NULL, pt, 0);
+	if (!s) {
+		CFMessagePortInvalidate(pt);
+		CFRelease(pt);
+		return NULL;
+	}
 	CFRunLoopAddSource(CFRunLoopGetMain(), s, kCFRunLoopCommonModes);
 	for (i = 0; i < 2; i++) {
 		CFStringRef m = CFStringCreateWithCString(
@@ -295,14 +300,27 @@ const char *
 mkd_command_reply(const char *nm, const char *txt)
 {
 	CFMutableDictionaryRef td;
-	CFStringRef k = CFStringCreateWithFormat(
-		NULL, NULL, CFSTR("org.makde.reply.%s"), nm);
-	CFDataRef d = CFDataCreate(NULL, (const UInt8 *)txt,
-	                           (CFIndex)strlen(txt) + 1);
-	if (!k || !d)
-		abort();
+	CFStringRef k;
+	CFDataRef d;
+	if (!nm || !txt)
+		return "ERROR: reply allocation failed.\n";
+	k = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.makde.reply.%s"),
+	                             nm);
+	d = CFDataCreate(NULL, (const UInt8 *)txt, (CFIndex)strlen(txt) + 1);
+	if (!k || !d) {
+		if (k)
+			CFRelease(k);
+		if (d)
+			CFRelease(d);
+		return "ERROR: reply allocation failed.\n";
+	}
 	td = (CFMutableDictionaryRef)MID(MC("NSThread", "currentThread"),
 	                                 "threadDictionary");
+	if (!td) {
+		CFRelease(k);
+		CFRelease(d);
+		return "ERROR: reply allocation failed.\n";
+	}
 	CFDictionarySetValue(td, k, d);
 	CFRelease(k);
 	CFRelease(d);
@@ -353,11 +371,17 @@ shost_or_dnc(int kind, id d, const char *ch, id obj)
 void
 mkd_remote_publish(const char *k, id m)
 {
-	id ks[2] = { STR("kind"), STR("message") }, vs[2] = { STR(k), m };
-	id b = MSG3(id, CLS("NSDictionary"),
-	            "dictionaryWithObjects:forKeys:count:", id *, vs, id *, ks,
-	            unsigned long, 2);
-	shost_or_dnc(4, mkd_ns_utf8(mkd_remote_encode(b)),
+	id ks[2], vs[2], b;
+	if (!k || !m)
+		return;
+	ks[0] = (id)CFSTR("kind");
+	ks[1] = (id)CFSTR("message");
+	vs[0] = STR(k);
+	vs[1] = m;
+	b = MSG3(id, CLS("NSDictionary"),
+	         "dictionaryWithObjects:forKeys:count:", id *, vs, id *, ks,
+	         unsigned long, 2);
+	shost_or_dnc(4, mkd_json_encode(b, 0),
 	             !strcmp(k, "tray") ? "org.makde.panel.tray-surfaces" :
 	                                  "org.makde.panel.menu-surfaces",
 	             m);
@@ -375,13 +399,17 @@ id
 mkd_remote_own_port(void)
 {
 	pid_t pid = getpid();
+	CFStringRef pt;
+	pthread_mutex_lock(&pc_lk);
 	if (!own_pt || own_pid != pid) {
 		if (own_pt)
 			CFRelease(own_pt);
 		own_pt = img_port((void *)&mkd_remote_own_port);
 		own_pid = pid;
 	}
-	return own_pt ? (id)own_pt : STR("");
+	pt = own_pt ? (CFStringRef)CFRetain(own_pt) : NULL;
+	pthread_mutex_unlock(&pc_lk);
+	return pt ? mkd_ar((id)pt) : STR("");
 }
 
 int

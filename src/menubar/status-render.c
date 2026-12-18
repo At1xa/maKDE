@@ -120,10 +120,14 @@ mkd_status_canvas_finish(struct MkdStatusCanvas *c, IOSurfaceRef cur)
 void
 mkd_status_render_appearance(id rt, double r, double g, double b)
 {
-	id ap = MSG1(id, CLS("NSAppearance"), "appearanceNamed:", id,
-	             .2126 * r + .7152 * g + .0722 * b > .5 ?
-	                     STR("NSAppearanceNameDarkAqua") :
-	                     STR("NSAppearanceNameAqua"));
+	static Class ap_cls;
+	id ap;
+	if (!ap_cls)
+		ap_cls = objc_getClass("NSAppearance");
+	ap = MSG1(id, (id)ap_cls, "appearanceNamed:", id,
+	          .2126 * r + .7152 * g + .0722 * b > .5 ?
+	                  (id)CFSTR("NSAppearanceNameDarkAqua") :
+	                  (id)CFSTR("NSAppearanceNameAqua"));
 	if (rt && ap && MID(rt, "appearance") != ap)
 		MV1(rt, "setAppearance:", id, ap);
 }
@@ -188,10 +192,9 @@ bmprep(struct MkdStatusCanvas *c, CGSize sz, CGFloat sc)
 	r = ((id (*)(id, SEL, unsigned char **, long, long, long, long, BOOL,
 	             BOOL, id, long, long))objc_msgSend)(
 		MC("NSBitmapImageRep", "alloc"),
-		sel_registerName(
-			"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:"
-			"bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:"
-			"colorSpaceName:bytesPerRow:bitsPerPixel:"),
+		MKD_SEL("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:"
+		        "bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:"
+		        "colorSpaceName:bytesPerRow:bitsPerPixel:"),
 		NULL, w, h, 8, 4, YES, NO, STR("NSDeviceRGBColorSpace"), 0, 0);
 	MV1(r, "setSize:", CGSize, sz);
 	CFR(c->bitmap);

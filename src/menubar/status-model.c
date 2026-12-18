@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CGGeometry.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <float.h>
 #include <math.h>
@@ -59,7 +60,7 @@ ntree(id v, SEL s)
 		CFIndex i;
 		if (ks && CFArrayGetCount(ks) &&
 		    !(sp.k = CFArrayCreateCopy(NULL, ks)))
-			abort();
+			return;
 		if (MSG1(BOOL, v, "respondsToSelector:", SEL, s))
 			((void (*)(id, SEL))objc_msgSend)(v, s);
 		for (i = 0; sp.k && i < CFArrayGetCount(sp.k); i++)
@@ -96,9 +97,8 @@ admit(Class cls, const char *name, const char *encoding, int meta,
 }
 
 static id
-geto(id o, const char *nm)
+geto(id o, SEL s)
 {
-	SEL s = sel_registerName(nm);
 	Method m = o ? class_getInstanceMethod(object_getClass(o), s) : NULL;
 	return m && !strcmp(method_getTypeEncoding(m), "@16@0:8") ?
 	               ((id (*)(id, SEL))objc_msgSend)(o, s) :
@@ -109,9 +109,9 @@ static int
 dwin(id it, id w)
 {
 	Method m;
-	SEL tm = sel_registerName("_termWindowIfOwner");
+	SEL tm = MKD_SEL("_termWindowIfOwner");
 	if (!mkd_kind(w, "NSStatusBarWindow") ||
-	    geto(w, "statusItem") != it || MB(w, "isVisible"))
+	    geto(w, MKD_SEL("statusItem")) != it || MB(w, "isVisible"))
 		return 0;
 	if (ML(w, "windowNumber") < 0)
 		return 1;
@@ -137,7 +137,7 @@ sweep(id it, id ret, int hold)
 	CFAutorelease(ws);
 	for (i = 0; i < CFArrayGetCount(ws); i++) {
 		w = (id)CFArrayGetValueAtIndex(ws, i);
-		if (w == ret || geto(w, "statusItem") != it)
+		if (w == ret || geto(w, MKD_SEL("statusItem")) != it)
 			continue;
 		if (hold ? (!mkd_status_model_hold(w) || !dwin(it, w)) :
 		           (mkd_kind(w, "NSStatusBarWindow") && !dwin(it, w)))
@@ -146,8 +146,11 @@ sweep(id it, id ret, int hold)
 	return r;
 }
 
-int
-mkd_status_contract(void)
+static int contract_ok;
+static dispatch_once_t contract_once;
+
+static void
+contract_init(void *ctx)
 {
 	Class cls = objc_getClass("NSStatusItem");
 	Method m =
@@ -158,14 +161,22 @@ mkd_status_contract(void)
 		{ 0, "_fWindow", "@\"NSStatusBarWindow\"", 0, NULL, &off },
 		{ 0, "_fView", "@\"NSView\"", 0, NULL, NULL },
 	};
+	(void)ctx;
 	if (!m || class_getInstanceVariable(cls, "_cgsItem") ||
 	    !mkd_bind_ivars(&cls, iv, 2))
-		return 0;
+		return;
 	cd = ptrauth_strip((void *)method_getImplementation(m),
 	                   ptrauth_key_function_pointer);
-	return (cd[0] & 0xffc003ffu) == 0xf9400000u &&
-	       (ptrdiff_t)((cd[0] >> 10) & 0xfffu) * 8 == off &&
-	       (cd[1] & 0xfc000000u) == 0x14000000u;
+	contract_ok = (cd[0] & 0xffc003ffu) == 0xf9400000u &&
+	              (ptrdiff_t)((cd[0] >> 10) & 0xfffu) * 8 == off &&
+	              (cd[1] & 0xfc000000u) == 0x14000000u;
+}
+
+int
+mkd_status_contract(void)
+{
+	dispatch_once_f(&contract_once, NULL, contract_init);
+	return contract_ok;
 }
 
 void *
@@ -361,11 +372,10 @@ mkd_status_model_detach(void *w)
 int
 mkd_status_model_attach(void *w, void *v)
 {
-	static const char *const an[4] = { "widthAnchor", "heightAnchor",
-	                                   "centerXAnchor", "centerYAnchor" };
 	static const char ls[] =
 		"-[NSWindow(NSConstraintBasedLayoutInternal) "
 		"_changeWindowFrameFromConstraintsIfNecessary]";
+	SEL as[4];
 	id cnt, ct, c[4];
 	CFArrayRef act;
 	Method lm;
@@ -409,10 +419,14 @@ mkd_status_model_attach(void *w, void *v)
 	MV1(cnt, "addSubview:", id, ct);
 	MV1(ct, "addSubview:", id, v);
 	MV1(v, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, NO);
+	as[0] = MKD_SEL("widthAnchor");
+	as[1] = MKD_SEL("heightAnchor");
+	as[2] = MKD_SEL("centerXAnchor");
+	as[3] = MKD_SEL("centerYAnchor");
 	for (i = 0; i < 4; i++)
-		c[i] = MSG1(id, MSG_SEL(id, v, sel_registerName(an[i])),
+		c[i] = MSG1(id, MSG_SEL(id, v, as[i]),
 		            "constraintEqualToAnchor:", id,
-		            MSG_SEL(id, ct, sel_registerName(an[i])));
+		            MSG_SEL(id, ct, as[i]));
 	if (!(act = CFArrayCreate(NULL, (const void **)c, 4,
 	                          &kCFTypeArrayCallBacks))) {
 		mkd_status_model_detach(w);
@@ -615,50 +629,76 @@ mkd_status_model_unhook(void)
 int
 mkd_status_model_ready(void)
 {
-	return !awh.method && !vsh.method && !term;
+	return !awh.method && !vsh.method && !lyh.method && !term;
+}
+
+static struct {
+	Class st[6];
+	const char *ap;
+	SEL wl, ss[4];
+	IMP imps[4][6];
+} vrw_c;
+static dispatch_once_t vrw_once;
+
+static void
+vrw_init(void *ctx)
+{
+	static const char *const sn[6] = { "NSView",      "NSControl",
+	                                   "NSButton",    "NSStatusBarButton",
+	                                   "NSImageView", "NSTextField" };
+	static const char *const ssn[4] = {
+		"viewDidMoveToWindow",
+		"viewWillMoveToWindow:", "viewDidChangeBackingProperties",
+		"viewDidChangeEffectiveAppearance"
+	};
+	size_t i, k;
+	(void)ctx;
+	vrw_c.wl = sel_registerName("mkdWindowlessTrayView");
+	for (k = 0; k < 6; k++)
+		vrw_c.st[k] = objc_getClass(sn[k]);
+	vrw_c.ap = vrw_c.st[0] ? class_getImageName(vrw_c.st[0]) : NULL;
+	for (i = 0; i < 4; i++) {
+		vrw_c.ss[i] = sel_registerName(ssn[i]);
+		for (k = 0; k < 6; k++)
+			vrw_c.imps[i][k] =
+				vrw_c.st[k] ?
+					class_getMethodImplementation(
+						vrw_c.st[k], vrw_c.ss[i]) :
+					NULL;
+	}
 }
 
 int
 mkd_status_view_requires_window(void *val)
 {
-	static const char *const sn[6] = { "NSView",      "NSControl",
-	                                   "NSButton",    "NSStatusBarButton",
-	                                   "NSImageView", "NSTextField" };
-	static const char *const ss[4] = {
-		"viewDidMoveToWindow",
-		"viewWillMoveToWindow:", "viewDidChangeBackingProperties",
-		"viewDidChangeEffectiveAppearance"
-	};
 	id v = val;
-	Class cls, st[6], bs = objc_getClass("NSView");
-	const char *nm, *im, *ap = bs ? class_getImageName(bs) : NULL;
+	Class cls;
+	const char *nm, *im;
 	Method m;
-	SEL s;
 	CFArrayRef ks;
 	CFIndex j;
 	size_t i, k;
 	if (!v)
 		return 0;
-	s = sel_registerName("mkdWindowlessTrayView");
-	m = class_getInstanceMethod(object_getClass(v), s);
+	dispatch_once_f(&vrw_once, NULL, vrw_init);
+	m = class_getInstanceMethod(object_getClass(v), vrw_c.wl);
 	if (m && !strcmp(method_getTypeEncoding(m), "B16@0:8") &&
-	    ((BOOL (*)(id, SEL))objc_msgSend)(v, s))
+	    ((BOOL (*)(id, SEL))objc_msgSend)(v, vrw_c.wl))
 		return 0;
 	cls = object_getClass(v);
 	nm = cls ? class_getName(cls) : NULL;
 	im = cls ? class_getImageName(cls) : NULL;
-	if (cls && !(nm && im && ap && !strcmp(im, ap) &&
+	if (cls && !(nm && im && vrw_c.ap && !strcmp(im, vrw_c.ap) &&
 	             strstr(nm, "_NSCoreHostingView"))) {
 		for (k = 0; k < 6; k++)
-			if (cls == (st[k] = objc_getClass(sn[k])))
+			if (cls == vrw_c.st[k])
 				goto sub;
 		for (i = 0; i < 4; i++) {
-			IMP imp = class_getMethodImplementation(
-				cls, s = sel_registerName(ss[i]));
+			IMP imp = class_getMethodImplementation(cls,
+			                                        vrw_c.ss[i]);
 			int kn = !imp;
 			for (k = 0; k < 6 && !kn; k++)
-				kn = imp ==
-				     class_getMethodImplementation(st[k], s);
+				kn = imp == vrw_c.imps[i][k];
 			if (!kn)
 				return 1;
 		}

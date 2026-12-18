@@ -1369,16 +1369,21 @@ have:
 	mkd_rel(o);
 	return 1;
 }
+CGRect
+mkd_panel_stretch_center(double mw, double w, double sc)
+{
+	if (mw < lround(w * sc) && mw > 2)
+		return CGRectMake(((mw - 2.0) / 2.0) / mw, 0, 2.0 / mw, 1.0);
+	return CGRectMake(0, 0, 1, 1);
+}
 int
-mkd_panel_material_configure(id view, int str, CT c, CGImageRef img,
-                              CGSize sz, CGFloat sc)
+mkd_panel_material_configure(id view, int str, CT c, CGImageRef img, CGSize sz,
+                             CGFloat sc)
 {
 	id o = MP(view), mk, bd;
 	struct mat_st *m;
 	CT t;
-	CGRect fr = CGRectMake(0, 0, sz.width, sz.height),
-	       ctr = CGRectMake(0, 0, 1, 1);
-	double w;
+	CGRect fr = CGRectMake(0, 0, sz.width, sz.height), ctr;
 	if (!o)
 		return 0;
 	m = MST(o);
@@ -1404,8 +1409,7 @@ mkd_panel_material_configure(id view, int str, CT c, CGImageRef img,
 	if (!(mk = MID(bd, "mask")) && (!(mk = MC("CALayer", "layer")) ||
 	                                (MV1(bd, "setMask:", id, mk), 0)))
 		return 0;
-	if ((w = CG(Width)) < lround(sz.width * sc) && w > 2)
-		ctr = CGRectMake(((w - 2) / 2) / w, 0, 2 / w, 1);
+	ctr = mkd_panel_stretch_center(CG(Width), sz.width, sc);
 	if (MID(mk, "contents") != (id)img)
 		MV1(mk, "setContents:", CGImageRef, img);
 	if (MSG(CGFloat, mk, "contentsScale") != sc)

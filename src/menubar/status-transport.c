@@ -90,8 +90,8 @@ struct received {
 	int pidver;
 	mach_port_t ctl;
 };
-static uint8_t hlut[164][256];
-static uint8_t hlut_ready[164];
+static uint8_t hlut255[256];
+static dispatch_once_t hlut255_once;
 
 static int
 hright(mach_port_t p, mach_port_type_t w)
@@ -183,20 +183,25 @@ mkd_status_pixels_create(size_t w, size_t h)
 	size_t r = mkd_status_pixels_row(w, h), i;
 	int64_t v[6] = { (int64_t)w, (int64_t)h,       4,
 	                 (int64_t)r, (int64_t)(r * h), BGRA };
-	CFNumberRef num[6];
+	CFNumberRef num[6] = { 0 };
 	CFDictionaryRef pr;
-	IOSurfaceRef s;
+	IOSurfaceRef s = NULL;
 	if (!r)
 		return NULL;
 	for (i = 0; i < 6; i++)
-		num[i] = CFNumberCreate(NULL, kCFNumberSInt64Type, &v[i]);
-	pr = CFDictionaryCreate(NULL, k, (const void **)num, 6,
-	                        &kCFTypeDictionaryKeyCallBacks,
-	                        &kCFTypeDictionaryValueCallBacks);
-	s = IOSurfaceCreate(pr);
-	CFRelease(pr);
+		if (!(num[i] = CFNumberCreate(NULL, kCFNumberSInt64Type,
+		                              &v[i])))
+			goto out;
+	if ((pr = CFDictionaryCreate(NULL, k, (const void **)num, 6,
+	                             &kCFTypeDictionaryKeyCallBacks,
+	                             &kCFTypeDictionaryValueCallBacks))) {
+		s = IOSurfaceCreate(pr);
+		CFRelease(pr);
+	}
+out:
 	for (i = 0; i < 6; i++)
-		CFRelease(num[i]);
+		if (num[i])
+			CFRelease(num[i]);
 	return s;
 }
 kern_return_t
@@ -342,32 +347,36 @@ mkd_status_pixels_close(mach_port_t p)
 	return kr ? kr : mach_port_deallocate(mach_task_self(), p);
 }
 #define HLPX(v, e) ((uint8_t)lround(fmin(1, pow((v) / 255., (e))) * 255))
+static void
+hlut255_init(void *ctx)
+{
+	int c;
+	(void)ctx;
+	for (c = 0; c < 256; c++)
+		hlut255[c] = HLPX(c, 1.0 / 1.9);
+}
 void
 mkd_status_pixels_highlight(unsigned char *px, size_t st, size_t w, size_t h)
 {
-	int c;
 	size_t y;
+	dispatch_once_f(&hlut255_once, NULL, hlut255_init);
 	for (y = 0; y < h; y++) {
 		unsigned char *p = px + y * st, *end = p + w * 4;
 		for (; p < end; p += 4) {
 			unsigned a = p[3];
-			if (a > 91) {
-				unsigned idx = a - 92;
-				uint8_t *row = hlut[idx];
-				if (!hlut_ready[idx]) {
-					double e =
-						a == 255 ?
-							1.0 / 1.9 :
-							1.0 / (2.0 * (.7 * a /
-							              255.0) +
-							       .5);
-					for (c = 0; c < 256; c++)
-						row[c] = HLPX(c, e);
-					hlut_ready[idx] = 1;
+			if (a == 255) {
+				p[0] = hlut255[p[0]];
+				p[1] = hlut255[p[1]];
+				p[2] = hlut255[p[2]];
+			} else if (a > 91) {
+				double e = 1.0 / (2.0 * (.7 * a / 255.0) + .5);
+				if (p[0] == p[1] && p[1] == p[2]) {
+					p[0] = p[1] = p[2] = HLPX(p[0], e);
+				} else {
+					p[0] = HLPX(p[0], e);
+					p[1] = HLPX(p[1], e);
+					p[2] = HLPX(p[2], e);
 				}
-				p[0] = row[p[0]];
-				p[1] = row[p[1]];
-				p[2] = row[p[2]];
 			}
 		}
 	}
@@ -517,7 +526,7 @@ h_dispatch(Host *h, int async, pid_t pid, const char *cmd, const char *arg)
 		return;
 	if (async)
 		dispatch_async(dispatch_get_main_queue(), ^{
-		  if (!h->stopped)
+		  if (!__atomic_load_n(&h->stopped, __ATOMIC_ACQUIRE))
 			  c ? h->msg(pid, c, a) : h->conn(pid, a);
 		  free(c), free(a), relh(h);
 		});
@@ -539,9 +548,7 @@ drainh(Host *h, int async)
 	rp = h->rx;
 	for (i = 0; i < 32; i++) {
 		mach_port_t sp = 0;
-		pthread_mutex_lock(&h->lock);
-		st = h->stopped;
-		pthread_mutex_unlock(&h->lock);
+		st = __atomic_load_n(&h->stopped, __ATOMIC_ACQUIRE);
 		if (st ||
 		    (kr = rpkt(h->rcv, 0, rp, &sp)) == MACH_RCV_TIMED_OUT)
 			break;
@@ -549,7 +556,7 @@ drainh(Host *h, int async)
 			continue;
 		pthread_mutex_lock(&h->lock);
 		dis = 0;
-		if (h->stopped) {
+		if (__atomic_load_n(&h->stopped, __ATOMIC_RELAXED)) {
 		} else if (sp) {
 			ep = find_ep(h, 0, sp, NULL, 0);
 			if (ep && ep->retry && (ep->retry = 0, 1) &&
@@ -691,11 +698,11 @@ mkd_status_host_stop(Host *h)
 	if (!h)
 		return;
 	pthread_mutex_lock(&h->lock);
-	if (h->stopped) {
+	if (__atomic_load_n(&h->stopped, __ATOMIC_RELAXED)) {
 		pthread_mutex_unlock(&h->lock);
 		return;
 	}
-	h->stopped = 1;
+	__atomic_store_n(&h->stopped, 1, __ATOMIC_RELEASE);
 	drop_m(h, 0, 0, NULL);
 	pthread_mutex_unlock(&h->lock);
 	if (h->src)
@@ -720,7 +727,7 @@ hq(Host *h, pid_t pid, mach_port_t ctl, const char *nm, const char *cmd,
 	if (!h)
 		return r;
 	pthread_mutex_lock(&h->lock);
-	if (h->stopped)
+	if (__atomic_load_n(&h->stopped, __ATOMIC_RELAXED))
 		goto out;
 	if (!cmd) {
 		for (ep = h->eps; ep; ep = ep->next)

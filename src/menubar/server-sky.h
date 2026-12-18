@@ -8,7 +8,7 @@ struct mkd_menu_context_ops {
 };
 struct mkd_menu_status {
 	uint32_t appearance;
-	unsigned updates, contexts;
+	unsigned reserved, contexts;
 	const struct mkd_menu_context_ops *context_ops;
 };
 typedef void (*MkdServerPatch)(uint32_t *, const uint32_t *, size_t);
@@ -28,3 +28,5 @@ int mkd_sky_text(const uint32_t **, size_t *, const char **);
 void mkd_sky_prewarm(void);
 void (*mkd_sky_space_walk(const char **))(void (^)(void *));
 void (*mkd_sky_rebuild_entry(const char **))(void);
+int mkd_sky_installed(void);
+void mkd_sky_destroy(void);

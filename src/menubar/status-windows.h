@@ -11,6 +11,7 @@ void mkd_status_banner_uninstall(int);
 void mkd_status_banner_retire_guard(int);
 void mkd_status_banner_publish_slots(void);
 void mkd_status_banner_clear_slots(void);
+void mkd_status_banner_set_slots_for_test(const char *);
 const char *mkd_status_banner_state(void);
 unsigned long mkd_status_banner_placements(void);
 int mkd_status_banner_ready(void);

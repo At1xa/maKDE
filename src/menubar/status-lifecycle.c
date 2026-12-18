@@ -26,7 +26,7 @@
 #define RONE(i)                                                               \
         (restoreitems(MSG1(id, CLS("NSArray"), "arrayWithObject:", id, (i))), \
          NF())
-#define LSYNC(i) (dispback(i), syncitem(i), TR(i))
+#define LSYNC(i) (dispback(i), syncitem((i), -1), TR(i))
 #define RKEY(w) ((const void *)(uintptr_t)(w))
 #define SI "NSStatusItem"
 #define SC "NSSceneStatusItem"
@@ -187,7 +187,7 @@ lwalk(id match, int cr, unsigned req, unsigned den, int prune, id out)
 	if (!cr || !match)
 		return NULL;
 	if (!(n = calloc(1, sizeof(*n))))
-		abort();
+		return NULL;
 	n->raw_item = match;
 	objc_initWeak(&n->item, match);
 	n->next = head;
@@ -268,7 +268,7 @@ uint64_t
 mkd_status_order_key(void *it, uint64_t w, uint64_t fb)
 {
 	static uint64_t last;
-	const void *k = sel_registerName("mkdStatusOrderSequence");
+	const void *k = MKD_SEL("mkdStatusOrderSequence");
 	CFNumberRef s;
 	uint64_t sq = w ? w : fb;
 	if (!it)
@@ -283,7 +283,7 @@ mkd_status_order_key(void *it, uint64_t w, uint64_t fb)
 	if (sq > last)
 		last = sq;
 	if (!(s = CFNumberCreate(NULL, kCFNumberSInt64Type, &sq)))
-		abort();
+		return sq;
 	mkd_setassoc(it, k, (id)s);
 	CFRelease(s);
 	return sq;
@@ -291,14 +291,8 @@ mkd_status_order_key(void *it, uint64_t w, uint64_t fb)
 static uint64_t
 nextid(void)
 {
-	const void *k = sel_registerName("mkdStatusLifecycleNextIdentity");
-	uint64_t v = mkd_u64v(mkd_assoc(NSApp, k));
-	if (v < UINT64_C(0x100000000))
-		v = UINT64_C(0x100000000);
-	if (v == INT64_MAX)
-		abort();
-	mkd_setassoc(NSApp, k, mkd_u64(v + 1));
-	return v;
+	static _Atomic uint64_t seq = UINT64_C(0x100000000);
+	return __c11_atomic_fetch_add(&seq, 1, __ATOMIC_RELAXED);
 }
 static struct lc *
 track(id it)
@@ -308,7 +302,8 @@ track(id it)
 	long num;
 	if ((n = TR(it)))
 		return n;
-	n = lfind(it, 1);
+	if (!(n = lfind(it, 1)))
+		return NULL;
 	n->identity = nextid();
 	w = object_getIvar(it, win_iv), num = w ? ML(w, "windowNumber") : 0;
 	n->sequence = mkd_status_order_key(it, num > 0 ? (uint64_t)num : 0,
@@ -370,7 +365,7 @@ item_cnt(id it, id *btn_out)
 	return v ? v : b;
 }
 static void
-syncitem(id it)
+syncitem(id it, int req)
 {
 	struct lc *n = TR(it);
 	int u = 0, ctx;
@@ -383,7 +378,7 @@ syncitem(id it)
 	g.p = &sizing;
 	sizing = 1;
 	if (n->view != cnt) {
-		ctx = mkd_status_requires_window(cnt);
+		ctx = req >= 0 ? req : mkd_status_requires_window(cnt);
 		if (n->view) {
 			rlayout(n->view, n, n->csts, NULL);
 			mkd_assign((&n->csts), scsts(ctx ? 0 : cnt));
@@ -532,7 +527,7 @@ static void
 h_adj(id s, SEL c)
 {
 	if (TR(s)) {
-		syncitem(s);
+		syncitem(s, -1);
 		(sizing ? (void)0 : NF());
 	} else
 		ISFB(s) ? NF() : C0(H_ADJ, s, c);
@@ -541,23 +536,24 @@ static void
 h_setv(id s, SEL c, id v)
 {
 	struct lc *n;
-	id md;
+	id md = nil;
+	int req;
 	C1(H_VIEW, id, s, c, v);
 	if (!(n = TR(s)))
 		return;
-	if (v && (!cviews || (mkd_status_requires_window(v) && !n->model &&
-	                      !(md = mkd_status_model_create(s))))) {
-		syncitem(s);
+	req = v ? mkd_status_requires_window(v) : 0;
+	if (v && (!cviews ||
+	          (req && !n->model && !(md = mkd_status_model_create(s))))) {
+		syncitem(s, req);
 		return RONE(s);
 	}
-	if (v && mkd_status_requires_window(v) && !n->model) {
+	if (v && req && !n->model) {
 		mkd_assign((&n->model), md);
 		n->flags |= F_OWN;
 	}
-	syncitem(s);
+	syncitem(s, v ? req : -1);
 	if ((n = TR(s)) && n->model) {
-		n->flags = (n->flags & ~F_CTX) |
-		           (mkd_status_requires_window(v) ? F_CTX : 0);
+		n->flags = (n->flags & ~F_CTX) | (req ? F_CTX : 0);
 		mkd_status_model_detach(n->model);
 		if (n->flags & F_CTX) {
 			if (!mkd_status_model_attach(n->model, n->root))
@@ -731,11 +727,14 @@ mkd_status_lifecycle_retire(id it)
 		      MV1(CLS("NSLayoutConstraint"),
 		          "deactivateConstraints:", id, cs),
 		      MV1(w, "setStatusBarView:", id, 0);
-	      r = track(it), mkd_assign((&r->csts), cs);
+	      if (!(r = track(it)))
+		      mkd_raise(STR("MkdStatusRetire"),
+			        "Cannot track status item");
+	      mkd_assign((&r->csts), cs);
 	      r->flags |= (cust ? F_OWN : 0) | (ctx ? F_CTX : 0);
 	      if (cust || ctx)
 		      mkd_assign((&r->model), w);
-	      syncitem(it), MV(it, "_removeAllReplicants");
+	      syncitem(it, ctx), MV(it, "_removeAllReplicants");
 	      object_setIvarWithStrongDefault(it, win_iv, 0), MV(w, "close");
 	    })) {
 		if ((n = lfind(it, 0)))
@@ -754,7 +753,8 @@ mkd_status_lifecycle_retire(id it)
 			mkd_status_model_forget(w);
 		return rej("exception retiring native item");
 	}
-	pset(TR(it), &TR(it)->retired, "retiredWindow", w);
+	if ((n = TR(it)))
+		pset(n, &n->retired, "retiredWindow", w);
 	dispback(it);
 	if (ctx && !mkd_status_model_context(w)) {
 		RONE(it);
@@ -791,11 +791,12 @@ inert_set(id it, int on)
 			  detach_win(it, w, 1, 0);
 		  if (mkd_status_window_term(it, w) != 1)
 			  return;
+		  if (!(rc = lfind(it, 1)))
+			  return;
 		  MV1(MC("NSProcessInfo", "processInfo"),
 		      "disableAutomaticTermination:", id,
 		      STR("mkd status window")),
-			  rc = lfind(it, 1), mkd_assign((&rc->dw), w),
-			  mkd_assign((&rc->dv), v);
+			  mkd_assign((&rc->dw), w), mkd_assign((&rc->dv), v);
 		  rc->flags |= F_DET, done = 1;
 		});
 		if (!done) {
@@ -948,7 +949,7 @@ restoreitems(id ls)
 		pset(n, &n->retired, "retiredWindow", w);
 		dispback(it);
 		mkd_assign((&n->restore), 0);
-		syncitem(it);
+		syncitem(it, -1);
 	}
 	fprintf(stderr, "Status restoration failed\n");
 	return 0;
@@ -1028,7 +1029,12 @@ mkd_status_lifecycle_retire_fallback(id it, id w, id rt, int ctx,
 		mkd_status_model_forget(w);
 		return 0;
 	}
-	n = lfind(it, 1);
+	if (!(n = lfind(it, 1))) {
+		rb_model(it, w, 1, 1);
+		MV1(w, "setReleasedWhenClosed:", BOOL, sv);
+		mkd_status_model_forget(w);
+		return 0;
+	}
 	mkd_assign((&n->model), w);
 	n->identity = nextid();
 	n->flags = (n->flags & ~(F_REM | F_REL | F_CTX)) | F_FB |
@@ -1041,7 +1047,7 @@ mkd_status_lifecycle_restore_fallback(id it, id w, int rem)
 	struct lc *n = lhas(it, F_FB, 0);
 	int gone = !it || rem || (n && (n->flags & F_REM));
 	int had = n != NULL, rel = n && (n->flags & F_REL);
-	id win = w ? w : (n ? mkd_ar((id)CFRetain(n->model)) : 0);
+	id win = w ? w : (n && n->model ? mkd_ar((id)CFRetain(n->model)) : 0);
 	if (n) {
 		n->flags &= ~(F_FB | F_REM | F_REL | F_CTX);
 		mkd_assign((&n->model), 0);
@@ -1066,7 +1072,7 @@ mkd_status_lifecycle_wake_fallback(id it)
 	if (!it)
 		return;
 	(hooks[H_ADJ].method && hooks[H_ADJ].original) ?
-		C0(H_ADJ, it, sel_registerName("_adjustLength")) :
+		C0(H_ADJ, it, MKD_SEL("_adjustLength")) :
 		MV(it, "_adjustLength");
 	MV(it, "_wakeStatusItem");
 }
@@ -1121,12 +1127,12 @@ r_inst(id it, BOOL v)
 		if (mkd_kind(((r = i ? mkd_at(rs, (i - 1)) : it)), LC) &&
 		    (cgs = object_getIvar(r, r_cgs)))
 			((void (*)(id, SEL, BOOL))regh.original)(
-				cgs, sel_registerName("setInstalled:"), v);
+				cgs, MKD_SEL("setInstalled:"), v);
 }
 void
 mkd_status_registration_closed(id w, id it)
 {
-	const void *k = sel_registerName("mkdMenubarStatusClosedItems");
+	const void *k = MKD_SEL("mkdMenubarStatusClosedItems");
 	id cl = mkd_assoc(w, k);
 	if (!cl) {
 		cl = mkd_weakset();

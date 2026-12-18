@@ -83,7 +83,6 @@
 #define LU EV_LEFT_UP
 #define RD EV_RIGHT_DOWN
 #define RU EV_RIGHT_UP
-#define MV_ EV_MOUSE_MOVED
 #define LGR EV_LEFT_DRAG
 #define RGR EV_RIGHT_DRAG
 #define ENT EV_MOUSE_ENTERED
@@ -91,8 +90,6 @@
 #define KD_ EV_KEY_DOWN
 #define KU_ EV_KEY_UP
 #define FLG EV_FLAGS_CHANGED
-#define APD EV_APPKIT_DEFINED
-#define SCR EV_SCROLL_WHEEL
 #define OD EV_OTHER_DOWN
 #define OU EV_OTHER_UP
 #define OGR EV_OTHER_DRAG
@@ -100,7 +97,6 @@
 #define M_DN (M_LR | MASK(OD))
 #define M_EE (MASK(ENT) | MASK(EXT))
 #define M_CLK (M_DN | MASK(LU) | MASK(RU) | MASK(OU))
-#define M_KEY (MASK(KD_) | MASK(KU_) | MASK(FLG))
 #define M_UP \
         (MASK(LU) | MASK(LGR) | MASK(RU) | MASK(RGR) | MASK(OU) | MASK(OGR))
 #define EB_BTN 0
@@ -256,7 +252,6 @@ struct mkd_status_state {
 	struct mkd_status_owner *pxtr;
 	struct mkd_status_retry pxret;
 	CGFloat pright, py_, pht, awid;
-	uint64_t pspc;
 	const char *mst;
 	CFMessagePortRef ctlp;
 	struct mkd_popup_session st_sess;
@@ -276,7 +271,7 @@ extern const uint8_t cc_uuid[16] MKD_ST_API;
 /* Core (status.c) */
 const char *mkd_status_class_name(void) MKD_ST_API;
 int is_sub(Class, Class) MKD_ST_API;
-int flag_or(id, const char *, int) MKD_ST_API;
+int flag_or(id, SEL, int) MKD_ST_API;
 id fmt(const char *, ...) MKD_ST_API;
 int vec_grow(void **, size_t *, size_t, size_t) MKD_ST_API;
 id sscr(id) MKD_ST_API;
@@ -309,7 +304,7 @@ int addhooks_op(struct mkd_addhook *, Class, const struct addhook_desc *,
 /* Replay & popups (status-replay.c) */
 id pop_detach(id) MKD_ST_API;
 CGRect vslot(id, CGRect, id *) MKD_ST_API;
-id vstr(id, const char *) MKD_ST_API;
+id vstr(id, SEL) MKD_ST_API;
 void close_pops(id) MKD_ST_API;
 void v_pop(id, SEL, CGRect, id, unsigned long) MKD_ST_API;
 BOOL v_mpop(id, SEL, id, CGPoint, id) MKD_ST_API;

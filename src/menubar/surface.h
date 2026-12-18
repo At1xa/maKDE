@@ -42,8 +42,6 @@ struct mkd_panel_shadow_assets {
 #define mkd_panel_assets_side(a) ((a) ? (a)->side : 0)
 #define mkd_panel_image(d, l, b, w, h, s, e, n) \
         mkd_panel_render((d), (l), (b), (w), (h), (s), 0, (e), (n))
-#define mkd_surface_layout(c, s, f) \
-        mkd_surface_lcfg(mkd_surface_config(c), (s), (f))
 id mkd_surface_read(id, unsigned long);
 id mkd_surface_configuration(id, unsigned long);
 const char *mkd_surface_validate(id);
@@ -78,6 +76,7 @@ int mkd_panel_shadow(const char *, struct mkd_panel_shadow_assets *, char *,
 void mkd_panel_shadow_release(struct mkd_panel_shadow_assets *);
 void mkd_panel_cache_clear(void);
 void mkd_panel_cache_usage(size_t *, size_t *);
+CGRect mkd_panel_stretch_center(double, double, double);
 #pragma GCC visibility pop
 int mkd_panel_material_install(id);
 int mkd_panel_material_configure(id, int, struct mkd_contrast, CGImageRef,

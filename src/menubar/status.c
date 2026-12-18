@@ -45,9 +45,8 @@ is_sub(Class a, Class b)
 	return 0;
 }
 int
-flag_or(id o, const char *s, int fb)
+flag_or(id o, SEL sl, int fb)
 {
-	SEL sl = sel_registerName(s);
 	Method m = o ? class_getInstanceMethod(object_getClass(o), sl) : NULL;
 	return m && EQ(method_getTypeEncoding(m), "B16@0:8") ?
 	               ((BOOL (*)(id, SEL))objc_msgSend)(o, sl) :
@@ -487,7 +486,7 @@ bwalk(mkd_banner_emit_fn emit, void *ctx)
 		au = it ? MID(it, "autosaveName") : 0;
 		sc = d->scene ? d->scene :
 		                mkd_ivar_obj(it, "_sceneIdentifier");
-		ap = d->ap ? 0 : vstr(CTRL(d), "mkdTrayApplet");
+		ap = d->ap ? 0 : vstr(CTRL(d), MKD_SEL("mkdTrayApplet"));
 		emit(d->ap ? d->ap : (ap ? mkd_utf8(ap) : NULL),
 		     sc ? mkd_utf8(sc) : NULL,
 		     au && mkd_length(au) ? mkd_utf8(au) : NULL, &sl, ctx);
@@ -630,8 +629,10 @@ watch(id e, id nm, id obj, void (^cb)(void))
 	struct entry *d = DT(e);
 	struct mkd_weak *w;
 	void (^cp)(void) = (void (^)(void))MID((id)cb, "copy");
-	if (!d->wk && !(d->wk = mkd_weak_new(e)))
-		abort();
+	if (!d->wk && !(d->wk = mkd_weak_new(e))) {
+		mkd_rel((id)cp);
+		return;
+	}
 	w = d->wk;
 	addobs(&d->obs, mkd_nc(), nm, obj, 0, ^(id n) {
 	  id s = mkd_weak_load(w);
@@ -651,8 +652,7 @@ reg_ent(id e, id w)
 	id rt = DT(e)->root;
 	int i;
 	MV1(rt, "setPostsFrameChangedNotifications:", BOOL, YES);
-	mkd_setassoc(rt, sel_registerName("mkdWindowlessTray"),
-	              mkd_boolean(1));
+	mkd_setassoc(rt, MKD_SEL("mkdWindowlessTray"), mkd_boolean(1));
 	rt_reg(rt, e);
 	mkd_add(mkd_st.ents, e);
 	watch(e, NSViewFrameDidChangeNotification, rt, ^{
@@ -770,10 +770,13 @@ suspclk(void)
 static struct irec *
 inert_push(int clk)
 {
-	if (!(mkd_st.inerts = realloc(mkd_st.inerts, (mkd_st.ninerts + 1) * sizeof(*mkd_st.inerts))))
-		abort();
-	return mkd_st.inerts[mkd_st.ninerts] = (struct irec){ .clk = clk },
-	       &mkd_st.inerts[mkd_st.ninerts++];
+	struct irec *nr =
+		realloc(mkd_st.inerts, (mkd_st.ninerts + 1) * sizeof(*nr));
+	if (!nr)
+		return NULL;
+	mkd_st.inerts = nr;
+	mkd_st.inerts[mkd_st.ninerts] = (struct irec){ .clk = clk };
+	return &mkd_st.inerts[mkd_st.ninerts++];
 }
 static void
 iscene(id nm, id rs, int clk)
@@ -781,9 +784,11 @@ iscene(id nm, id rs, int clk)
 	size_t i;
 	struct irec *r;
 	for (i = 0; i < mkd_st.ninerts; i++)
-		if (mkd_st.inerts[i].scene && mkd_eq(mkd_st.inerts[i].scene, nm))
+		if (mkd_st.inerts[i].scene &&
+		    mkd_eq(mkd_st.inerts[i].scene, nm))
 			return sc_swap(&mkd_st.inerts[i].wins, rs);
-	r = inert_push(clk);
+	if (!(r = inert_push(clk)))
+		return;
 	mkd_assign((&r->scene), nm);
 	sc_swap(&r->wins, rs);
 	if (clk)
@@ -939,13 +944,15 @@ host(id w)
 	if (clk) {
 		if (!sv) {
 			struct irec *r = inert_push(1);
-			mkd_assign((&r->win), w);
-			if (!rt && lg &&
-			    (mkd_kind(lg, SSI) ||
-			     mkd_status_registration_retire(lg)) &&
-			    (mkd_status_lifecycle_inert(lg) ||
-			     !mkd_kind(lg, SSI)))
-				mkd_assign((&r->item), lg);
+			if (r) {
+				mkd_assign((&r->win), w);
+				if (!rt && lg &&
+				    (mkd_kind(lg, SSI) ||
+				     mkd_status_registration_retire(lg)) &&
+				    (mkd_status_lifecycle_inert(lg) ||
+				     !mkd_kind(lg, SSI)))
+					mkd_assign((&r->item), lg);
+			}
 		}
 		return suspclk();
 	}
@@ -953,9 +960,7 @@ host(id w)
 		if (!mkd_st.sths[i].method)
 			return;
 	if (isrep(it) ||
-	    mkd_has(mkd_assoc(w, sel_registerName(
-					   "mkdMenubarStatusClosedItems")),
-	             it))
+	    mkd_has(mkd_assoc(w, MKD_SEL("mkdMenubarStatusClosedItems")), it))
 		return;
 	ow = mkd_obj_getter(it, "view"), wr = btn ? MID(btn, "superview") : 0;
 	is_btn = btn && px && !ow && wr && MID(wr, "superview") &&
@@ -1036,7 +1041,7 @@ unhost(id e, int rem)
 		goto wake;
 	setpdr(e, NO);
 	MV1(rt, "setAppearance:", id, d->sap);
-	mkd_setassoc(rt, sel_registerName("mkdWindowlessTray"), 0);
+	mkd_setassoc(rt, MKD_SEL("mkdWindowlessTray"), 0);
 	for (k = 0; k < mkd_st.nrt; k++)
 		if (mkd_st.rts[k].v == rt) {
 			mkd_st.rts[k] = mkd_st.rts[--mkd_st.nrt];
@@ -1098,11 +1103,8 @@ pubframe(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
          CGFloat ch, CGFloat sc, int is_own)
 {
 	id e = slot->value;
-	static const char *const ak[3][2] = {
-		{ "mkdTrayApplet", "applet" },
-		{ "mkdTrayAppletIcon", "icon" },
-		{ "mkdTrayAppletLabel", "label" },
-	};
+	static const char *const ak[3] = { "applet", "icon", "label" };
+	SEL as[3];
 	struct entry *d = DT(e);
 	id it = mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item)),
 	   s = mkd_dict(), v, av, lb;
@@ -1154,8 +1156,12 @@ pubframe(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 		if (d->ax_dict)
 			MV1(s, "addEntriesFromDictionary:", id, d->ax_dict);
 	}
-	for (k = 0; k < 3 && (av = vstr(v, ak[k][0])); k++)
-		mkd_set(s, STR(ak[k][1]), av);
+	as[0] = MKD_SEL("mkdTrayApplet");
+	as[1] = MKD_SEL("mkdTrayAppletIcon");
+	as[2] = MKD_SEL("mkdTrayAppletLabel");
+	for (k = 0; k < 3; k++)
+		if ((av = vstr(v, as[k])))
+			mkd_set(s, STR(ak[k]), av);
 	return s;
 }
 static void
@@ -1529,7 +1535,7 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 			flag_or(mkd_obj_getter(mkd_ar(objc_loadWeakRetained(
 						       (id *)&d->item)),
 			                       "view"),
-			        "mkdOwnTrayView", 0);
+			        MKD_SEL("mkdOwnTrayView"), 0);
 		if (slots)
 			slots[i].own = (uint8_t)is_own;
 		if (is_own) {
@@ -1612,8 +1618,12 @@ layout(void)
 	snapshot = mkd_copy(mkd_st.ents);
 	count = mkd_count(snapshot);
 	order = count ? calloc(count, sizeof(*order)) : NULL;
-	if (count && !order)
-		abort();
+	if (count && !order) {
+		CFRelease(snapshot);
+		mkd_st.laying = 0;
+		objc_autoreleasePoolPop(pool);
+		return;
+	}
 	count = layout_order(snapshot, count, order);
 	publish_layout(order, count);
 	free(order);
@@ -1750,10 +1760,11 @@ restore(int kc)
 		mkd_st.pxtr = NULL;
 		mkd_panel_cache_clear();
 	}
-	if (mkd_assoc(NSApp, sel_registerName("mkdMenubarStatusRetire")) ==
-	    (id)retblk)
-		mkd_setassoc(NSApp,
-		              sel_registerName("mkdMenubarStatusRetire"), 0);
+	{
+		SEL rk = MKD_SEL("mkdMenubarStatusRetire");
+		if (mkd_assoc(NSApp, rk) == (id)retblk)
+			mkd_setassoc(NSApp, rk, 0);
+	}
 	mkd_st.inst = !ok;
 	return ok;
 }
@@ -1808,14 +1819,10 @@ stline(void)
 static int
 retire_prev(void)
 {
-	void (^lv)(void) = (void (^)(void))mkd_assoc(
-		NSApp, sel_registerName("mkdMenubarStatusRetire"));
-	return !lv || lv == retblk ?
-	               1 :
-	               (lv(), mkd_assoc(NSApp,
-	                                 sel_registerName(
-						 "mkdMenubarStatusRetire")) !=
-	                              (id)lv);
+	SEL rk = MKD_SEL("mkdMenubarStatusRetire");
+	void (^lv)(void) = (void (^)(void))mkd_assoc(NSApp, rk);
+	return !lv || lv == retblk ? 1 :
+	                             (lv(), mkd_assoc(NSApp, rk) != (id)lv);
 }
 static void
 on_panel_note(int kind, id n)
@@ -1939,12 +1946,10 @@ set_cmd(const char *path)
 	if ((err = mkd_surface_validate_owner((pd = mkd_surface_read(fl, 0)),
 	                                       0)))
 		return err;
-	hot = mkd_st.inst == 1 &&
-	      (!mkd_assoc(NSApp,
-	                   sel_registerName("mkdMenubarStatusRetire")) ||
-	       mkd_assoc(NSApp,
-	                  sel_registerName("mkdMenubarStatusRetire")) ==
-	               (id)retblk);
+	{
+		id cur = mkd_assoc(NSApp, MKD_SEL("mkdMenubarStatusRetire"));
+		hot = mkd_st.inst == 1 && (!cur || cur == (id)retblk);
+	}
 	if (!retire_prev())
 		return "ERROR: previous status runtime could not restore its "
 		       "items.\n";
@@ -1992,7 +1997,7 @@ set_cmd(const char *path)
 	}
 	mkd_assign((&mkd_st.ents), mkd_arr());
 	if (!mkd_st.prxs) {
-		const void *pk = sel_registerName("mkdMenubarStatusProxies");
+		const void *pk = MKD_SEL("mkdMenubarStatusProxies");
 		if (!(sh = mkd_assoc(NSApp, pk))) {
 			sh = MC("NSMutableSet", "set");
 			mkd_setassoc(NSApp, pk, sh);
@@ -2003,7 +2008,6 @@ set_cmd(const char *path)
 	mkd_st.hbtns = nhbtns;
 	mkd_st.hrest = nrest;
 	mkd_st.pright = mkd_st.awid = -1;
-	mkd_st.pspc = 0;
 	mkd_st.role = 0;
 	if (!objc_getClass("ControlCenterApp.ModuleWindow") &&
 	    !objc_getClass("ControlCenterApp.SystemBannerWindow") &&
@@ -2050,8 +2054,7 @@ set_cmd(const char *path)
 		mkd_hook_admit(&mkd_st.timrh, "TIMPrivate",
 		                "recreateMenu:", "v24@0:8@?16", 0, 0,
 		                (IMP)tim_recreate);
-		tm = class_getInstanceMethod(
-			tim, sel_registerName("menuNeedsUpdate:"));
+		tm = class_getInstanceMethod(tim, MKD_SEL("menuNeedsUpdate:"));
 		if ((te = tm ? method_getTypeEncoding(tm) : NULL) &&
 		    (EQ(te, "v24@0:8@16") || EQ(te, "v24@0:8@\"NSMenu\"16")))
 			mkd_hook_admit(&mkd_st.timmh, "TIMPrivate",
@@ -2084,8 +2087,7 @@ set_cmd(const char *path)
 	layout();
 finish:
 	mkd_st.inst = 1,
-	mkd_setassoc(NSApp, sel_registerName("mkdMenubarStatusRetire"),
-	              ((id)retblk));
+	mkd_setassoc(NSApp, MKD_SEL("mkdMenubarStatusRetire"), ((id)retblk));
 	mkd_status_compact_memory(1);
 	return NULL;
 }
@@ -2257,7 +2259,7 @@ ready(void)
 	    mkd_st.held_item)
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (mkd_st.ph_tmrs[i].tmr)
+		if (mkd_st.ph_tmrs[i].tmr || mkd_st.ph_tmrs[i].wk)
 			return 0;
 	mkd_status_compact_cancel();
 	unhookall(1);
@@ -2299,10 +2301,11 @@ ready(void)
 		if (tot)
 			free(ls);
 	}
-	if (mkd_assoc(NSApp, sel_registerName("mkdMenubarStatusRetire")) ==
-	    (id)retblk)
-		mkd_setassoc(NSApp,
-		              sel_registerName("mkdMenubarStatusRetire"), 0);
+	{
+		SEL rk = MKD_SEL("mkdMenubarStatusRetire");
+		if (mkd_assoc(NSApp, rk) == (id)retblk)
+			mkd_setassoc(NSApp, rk, 0);
+	}
 	mkd_st.e_cls ? objc_disposeClassPair(mkd_st.e_cls) : (void)0,
 		mkd_st.a_cls ? objc_disposeClassPair(mkd_st.a_cls) : (void)0;
 	mkd_st.e_cls = mkd_st.a_cls = Nil;

@@ -1,6 +1,10 @@
 /* ControlCenter ModuleWindow and BentoBackdrop hooks. */
 #include "status-internal.h"
+#include "status-cc.h"
 #include "../panel/window-query.h"
+
+static int cc_vtime_on, cc_sw_armed;
+static uint64_t cc_vtime_ms, cc_sw_due_ms, cc_ph_due_ms[4];
 
 const uint8_t cc_uuid[16] = { 0x88, 0x52, 0x73, 0xcf, 0xc3, 0x96, 0x35, 0x70,
                               0x83, 0x4a, 0x4a, 0x40, 0x48, 0x45, 0x2f, 0xd9 };
@@ -74,8 +78,7 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 {
 	struct bd_state *st = POD(s, &mkd_st.bdkey, struct bd_state, 0);
 	int flips = 0, y_up, do_ext = 0;
-	id p, r = s, ks, w, cv, sv;
-	unsigned long i, n;
+	id p, r = s, en, w, cv, sv;
 	double ext;
 	CGRect bnd, eb;
 	CGPoint pos, ep;
@@ -105,12 +108,9 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 	y_up = !(flips & 1);
 	if (mkd_st.inst) {
 		do_ext = mkd_st.ploc == MKD_PANEL_LOCATION_BOTTOM;
-		if (mkd_st.mods && mkd_count(mkd_st.mods))
-			for (ks = MID(MID(mkd_st.mods, "keyEnumerator"),
-			              "allObjects"),
-			    i = 0, n = mkd_count(ks);
-			     i < n; i++) {
-				w = mkd_at(ks, i);
+		if (mkd_st.mods && mkd_count(mkd_st.mods)) {
+			en = MID(mkd_st.mods, "keyEnumerator");
+			while ((w = MID(en, "nextObject"))) {
 				cv = MID(w, "contentView");
 				sv = cv ? MID(cv, "superview") : nil;
 				if ((cv && MID(cv, "layer") == r) ||
@@ -119,6 +119,7 @@ bd_apply(id s, const CGRect *nb, const CGPoint *np, int lay)
 					break;
 				}
 			}
+		}
 	}
 	ext = do_ext ? 30.0 : 0.0;
 	if (lay && ((!st && ext == 0.0) ||
@@ -277,13 +278,22 @@ mod_cancel_hold_tmr(id w)
 	for (i = 0; i < 4; i++) {
 		id cur;
 		dispatch_source_t t;
-		if (!mkd_st.ph_tmrs[i].tmr)
+		struct mkd_weak *wk;
+		if (!mkd_st.ph_tmrs[i].tmr && !mkd_st.ph_tmrs[i].wk)
 			continue;
-		cur = mkd_weak_load(mkd_st.ph_tmrs[i].wk);
+		wk = mkd_st.ph_tmrs[i].wk;
+		cur = mkd_weak_load(wk);
 		if (!w || !cur || cur == w) {
 			t = mkd_st.ph_tmrs[i].tmr;
-			mkd_st.ph_tmrs[i].tmr = NULL, mkd_st.ph_tmrs[i].wk = NULL;
-			dispatch_source_cancel(t), dispatch_release(t);
+			mkd_st.ph_tmrs[i].tmr = NULL;
+			mkd_st.ph_tmrs[i].wk = NULL;
+			cc_ph_due_ms[i] = 0;
+			if (t) {
+				dispatch_source_cancel(t);
+				dispatch_release(t);
+			} else {
+				mkd_weak_release(wk);
+			}
 			if (!w && cur)
 				mod_unhold_alpha(cur);
 		}
@@ -364,6 +374,8 @@ tray_switch_finish(id replacement)
 	mkd_st.mod_held = nil;
 	mkd_st.mod_sw_tmr = NULL;
 	mkd_st.mod_closing = MOD_OPEN;
+	cc_sw_armed = 0;
+	cc_sw_due_ms = 0;
 	if (timer) {
 		dispatch_source_cancel(timer);
 		dispatch_release(timer);
@@ -438,6 +450,13 @@ tray_switch_timer(void)
 {
 	dispatch_source_t timer;
 
+	if (cc_vtime_on) {
+		if (!cc_sw_armed) {
+			cc_sw_armed = 1;
+			cc_sw_due_ms = cc_vtime_ms + 150ULL;
+		}
+		return 1;
+	}
 	if (mkd_st.mod_sw_tmr)
 		return 1;
 	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
@@ -470,6 +489,80 @@ mod_finish_hold(id s)
 		mod_shown(s);
 }
 static void
+mod_fire_hold_slot(int j)
+{
+	struct mkd_weak *wk = mkd_st.ph_tmrs[j].wk;
+	dispatch_source_t s = mkd_st.ph_tmrs[j].tmr;
+	id lt;
+	if (!wk)
+		return;
+	lt = mkd_weak_load(wk);
+	mkd_st.ph_tmrs[j].tmr = NULL;
+	mkd_st.ph_tmrs[j].wk = NULL;
+	cc_ph_due_ms[j] = 0;
+	if (s) {
+		dispatch_source_cancel(s);
+		dispatch_release(s);
+	} else {
+		mkd_weak_release(wk);
+	}
+	if (lt) {
+		if (mkd_assoc(lt, (&mkd_st.phkey)))
+			mkd_tx_begin(),
+				mkd_st.inst ?
+					MV1(lt, FTL, CGPoint,
+					    CGPointMake(
+						    CGRectGetMinX(
+							    mkd_frame(lt)),
+						    CGRectGetMaxY(
+							    mkd_frame(lt)))) :
+					(void)0,
+				mod_finish_hold(lt);
+		CFRelease(lt);
+	}
+}
+void
+mkd_status_cc_set_virtual_time_for_test(int enabled)
+{
+	if (!enabled && cc_vtime_on) {
+		mod_cancel_hold_tmr(nil);
+		cc_sw_armed = 0;
+		cc_sw_due_ms = 0;
+	}
+	cc_vtime_on = enabled != 0;
+	cc_vtime_ms = 0;
+}
+int
+mkd_status_cc_step_timers_for_test(uint64_t advance_ms)
+{
+	int j, fired = 0;
+	if (cc_vtime_on) {
+		cc_vtime_ms += advance_ms;
+		for (j = 0; j < 4; j++)
+			if (mkd_st.ph_tmrs[j].wk && !mkd_st.ph_tmrs[j].tmr &&
+			    cc_ph_due_ms[j] <= cc_vtime_ms) {
+				mod_fire_hold_slot(j);
+				fired++;
+			}
+		if (cc_sw_armed && cc_sw_due_ms <= cc_vtime_ms) {
+			tray_switch_finish(nil);
+			fired++;
+		}
+		return fired;
+	}
+	if (advance_ms >= 50)
+		for (j = 0; j < 4; j++)
+			if (mkd_st.ph_tmrs[j].tmr) {
+				mod_fire_hold_slot(j);
+				fired++;
+			}
+	if (advance_ms >= 150 && mkd_st.mod_sw_tmr) {
+		tray_switch_finish(nil);
+		fired++;
+	}
+	return fired;
+}
+static void
 mod_arm_hold_tmr(id w)
 {
 	int i, slot = -1;
@@ -479,10 +572,16 @@ mod_arm_hold_tmr(id w)
 		return;
 	mod_cancel_hold_tmr(w);
 	for (i = 0; i < 4 && slot < 0; i++)
-		if (!mkd_st.ph_tmrs[i].tmr)
+		if (!mkd_st.ph_tmrs[i].tmr && !mkd_st.ph_tmrs[i].wk)
 			slot = i;
 	if (slot < 0 || !(wk = mkd_weak_new(w)))
 		return;
+	if (cc_vtime_on) {
+		mkd_st.ph_tmrs[slot].wk = wk;
+		mkd_st.ph_tmrs[slot].tmr = NULL;
+		cc_ph_due_ms[slot] = cc_vtime_ms + 50ULL;
+		return;
+	}
 	if (!(t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
 	                                 dispatch_get_main_queue())))
 		return mkd_weak_release(wk);
@@ -491,28 +590,12 @@ mod_arm_hold_tmr(id w)
 	  mkd_weak_release(wk), dispatch_group_leave(mkd_calls());
 	});
 	dispatch_source_set_event_handler(t, ^{
-	  id lt = mkd_weak_load(wk);
 	  int j;
 	  for (j = 0; j < 4; j++)
 		  if (mkd_st.ph_tmrs[j].wk == wk) {
-			  dispatch_source_t s = mkd_st.ph_tmrs[j].tmr;
-			  mkd_st.ph_tmrs[j].tmr = NULL, mkd_st.ph_tmrs[j].wk = NULL;
-			  dispatch_source_cancel(s), dispatch_release(s);
+			  mod_fire_hold_slot(j);
 			  break;
 		  }
-	  if (lt) {
-		  if (mkd_assoc(lt, (&mkd_st.phkey)))
-			  mkd_tx_begin(),
-				  mkd_st.inst ? MV1(lt, FTL, CGPoint,
-				             CGPointMake(
-						     CGRectGetMinX(
-							     mkd_frame(lt)),
-						     CGRectGetMaxY(mkd_frame(
-							     lt)))) :
-					 (void)0,
-				  mod_finish_hold(lt);
-		  CFRelease(lt);
-	  }
 	});
 	mkd_st.ph_tmrs[slot].wk = wk, mkd_st.ph_tmrs[slot].tmr = t;
 	dispatch_source_set_timer(
@@ -877,13 +960,15 @@ modord(id s, SEL c, long place, long other)
 		f = mkd_frame(s),
 		cur = CGPointMake(CGRectGetMinX(f), CGRectGetMaxY(f));
 		np = bmod(s, cur, f.size, fr, &settled);
-		if (!CGPointEqualToPoint(np, cur) &&
-		    (fimp = mkd_addhook_next((&mkd_st.modhk[MH_TL]),
-		                              sel_registerName(FTL))))
-			mkd_st.mod_in++,
-				((void (*)(id, SEL, CGPoint))fimp)(
-					s, sel_registerName(FTL), np),
-				mkd_st.mod_in--;
+		if (!CGPointEqualToPoint(np, cur)) {
+			SEL s_ftl = MKD_SEL(FTL);
+			if ((fimp = mkd_addhook_next((&mkd_st.modhk[MH_TL]),
+			                             s_ftl)))
+				mkd_st.mod_in++,
+					((void (*)(id, SEL, CGPoint))fimp)(
+						s, s_ftl, np),
+					mkd_st.mod_in--;
+		}
 		if (!reused && !settled && !mkd_assoc(s, (&mkd_st.phkey)))
 			a = MD(s, "alphaValue"),
 			mkd_setassoc(s, (&mkd_st.phkey),
@@ -908,7 +993,7 @@ tim_needs(id s, SEL c, id menu)
 	if (mkd_st.tim_dirty && mkd_st.timrh.original)
 		mkd_st.tim_dirty = 0, mkd_st.tim_open = 1,
 		((void (*)(id, SEL, id))mkd_st.timrh.original)(
-			s, sel_registerName("recreateMenu:"), nil),
+			s, MKD_SEL("recreateMenu:"), nil),
 		mkd_st.tim_open = 0;
 	((void (*)(id, SEL, id))mkd_st.timmh.original)(s, c, menu);
 }
@@ -1015,7 +1100,7 @@ set_module_hooks(void)
 {
 	Class mt = objc_getClass("ControlCenterApp.ModuleWindow"),
 	      wc = objc_getClass("NSWindow"), bd, cabd, cs[3], bb;
-	Method bm = class_getInstanceMethod(wc, sel_registerName(FTL));
+	Method bm = class_getInstanceMethod(wc, MKD_SEL(FTL));
 	Dl_info di;
 	ptrdiff_t wo = 0, mp = 0, mm = 0, mi;
 	struct mkd_ivar_desc iv[3] = {

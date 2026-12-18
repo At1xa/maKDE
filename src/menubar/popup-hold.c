@@ -32,10 +32,14 @@ mkd_popup_hold_release(id windows)
 	if (!pending)
 		return;
 	n = CFArrayGetCount(pending);
-	for (i = 0; i < n; i++)
-		((void (*)(id, SEL))chook.original)(
-			(id)CFArrayGetValueAtIndex(pending, i),
-			MKD_SEL("close"));
+	for (i = 0; i < n; i++) {
+		id w = (id)CFArrayGetValueAtIndex(pending, i);
+		if (chook.original)
+			((void (*)(id, SEL))chook.original)(w,
+			                                    MKD_SEL("close"));
+		else
+			MV(w, "close");
+	}
 	CFRelease(pending);
 }
 
@@ -52,7 +56,7 @@ hclose(id w, SEL s)
 {
 	if (hst.holding && hwins)
 		CFArrayAppendValue(hwins, w);
-	else
+	else if (chook.original)
 		((void (*)(id, SEL))chook.original)(w, s);
 }
 

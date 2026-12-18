@@ -170,11 +170,17 @@ env_flag(const char *nm)
 static struct Local *
 local(void)
 {
-	struct Local *l = pthread_getspecific(lockey);
-	if (l)
+	struct Local *l;
+	if (!keyok)
+		return NULL;
+	if ((l = pthread_getspecific(lockey)))
 		return l;
-	if (!(l = calloc(1, sizeof(*l))) || pthread_setspecific(lockey, l))
-		abort();
+	if (!(l = calloc(1, sizeof(*l))))
+		return NULL;
+	if (pthread_setspecific(lockey, l)) {
+		free(l);
+		return NULL;
+	}
 	pthread_mutex_lock(&slk);
 	l->next = locs;
 	locs = l;
@@ -303,7 +309,7 @@ qinit(void *u)
 			return;
 	}
 	if (pthread_key_create(&lockey, 0))
-		abort();
+		return;
 	memcpy(qa, qs, sizeof(qa));
 	qa[10] += 16;
 	qa[11] += 16;
@@ -431,6 +437,17 @@ defer_free(id buf, struct Lvl *ev)
 	};
 	dispatch_group_enter(mkd_calls());
 	MV1(buf, "addCompletedHandler:", id, blk);
+}
+static void
+defer_free_later(struct Lvl *ev)
+{
+	dispatch_group_enter(mkd_calls());
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
+	               dispatch_get_main_queue(), ^{
+			 cleantex(ev, ev->it);
+			 free(ev);
+			 dispatch_group_leave(mkd_calls());
+		       });
 }
 static id
 get_lib(id dv, int *owned)
@@ -629,7 +646,7 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 	const int *b = (const int *)((char *)sf + 0x38),
 		  *d = ds ? (const int *)((char *)ds + 0x38) : 0, *bx;
 	struct Colour cl;
-	struct Lvl lv0, *ev, *lp;
+	struct Lvl lv0, *ev = 0, *lp;
 	U fmt = 0, dfmt = 0, la = 0;
 	float r[4], u0[8], sw = td[0], sh = td[1], off, sw0, sh0;
 	double cd, vv, sv;
@@ -765,7 +782,6 @@ blur(struct Local *l, void *cx, void *sf, const int td[2], double rat,
 		if (!(ev = malloc(sizeof(*ev))))
 			goto fail_tx;
 		*ev = lc[ev_idx];
-		defer_free(bf, ev);
 		memmove(&lc[ev_idx], &lc[ev_idx + 1],
 		        (--nlc - ev_idx) * sizeof(*lc));
 	}
@@ -795,11 +811,15 @@ got_lv:
 	bf = FO(cx, 0xf58);
 	if (!bf || MSG(U, bf, "status") > 1 || buf_busy(bf)) {
 		pthread_mutex_unlock(&llk);
+		if (ev)
+			defer_free_later(ev);
 		if (out)
 			rel_fn(cx, out);
 		l->rf = "busy command buffer";
 		return 0;
 	}
+	if (ev)
+		defer_free(bf, ev);
 	for (i = 0; i <= it; i++) {
 		sz[i][0] = MX(1, i ? (int)lround(lw / (double)(1 << i)) : lw);
 		sz[i][1] = MX(1, i ? (int)lround(lh / (double)(1 << i)) : lh);
@@ -883,8 +903,13 @@ mkd_kawase_render(uint64_t *r)
 {
 	struct Local *l = local();
 	void *f, *k, *s = r[4] ? FP(r[4], 0) : 0;
-	int bd = l->bb && r[27] == rsite[4];
+	int bd;
 	dispatch_group_enter(mkd_calls());
+	if (!l) {
+		dispatch_group_leave(mkd_calls());
+		return;
+	}
+	bd = l->bb && r[27] == rsite[4];
 	l->ps = 0;
 	l->bb = 0;
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) && s &&
@@ -902,15 +927,21 @@ mkd_kawase_blur(uint64_t *r)
 		"flags 0x%x, drawn %d,%d %dx%d\n";
 	struct Local *l = local();
 	const float *rad;
-	void *cx, *out = 0, *ps = l->ps, *pool, *st0;
-	double rat, dev, pr = l->pr;
+	void *cx, *out = 0, *ps, *pool, *st0;
+	double rat, dev, pr;
 	int td[2] = { 0 }, m = __atomic_load_n(&mode, __ATOMIC_RELAXED),
 	    half_res, can_dir = 0, did_dir = 0, ok, rj;
 	uint32_t ex, fmt, fl;
-	uint64_t ph = l->ph, gs, gt;
-	dispatch_group_enter(mkd_calls()),
-		l->ps = 0,
-		m ? __atomic_add_fetch(&st.sf, 1, __ATOMIC_RELAXED) : 0;
+	uint64_t ph, gs, gt;
+	dispatch_group_enter(mkd_calls());
+	if (!l)
+		return 0;
+	ps = l->ps;
+	pr = l->pr;
+	ph = l->ph;
+	l->ps = 0;
+	if (m)
+		__atomic_add_fetch(&st.sf, 1, __ATOMIC_RELAXED);
 	if (!ps || ps != (void *)r[1] || !r[2] ||
 	    (__atomic_add_fetch(&st.mk, 1, __ATOMIC_RELAXED),
 	     m != 2 || !(cx = (void *)r[0]) ||
@@ -988,8 +1019,12 @@ __attribute__((used, visibility("hidden"))) void
 mkd_kawase_blur_done(uint64_t *r)
 {
 	struct Local *l = local();
-	(void)r, l->rs ? (rel_fn(l->rc, l->rs), l->rc = l->rs = 0) : 0,
-		dispatch_group_leave(mkd_calls());
+	(void)r;
+	if (l && l->rs) {
+		rel_fn(l->rc, l->rs);
+		l->rc = l->rs = 0;
+	}
+	dispatch_group_leave(mkd_calls());
 }
 __attribute__((used, visibility("hidden"))) void
 mkd_kawase_dod(uint64_t *r)
@@ -998,23 +1033,26 @@ mkd_kawase_dod(uint64_t *r)
 	double *d = (double *)r[3];
 	size_t i;
 	dispatch_group_enter(mkd_calls());
+	if (!l)
+		return;
 	l->gr = 0;
-	for (i = 0;
-	     i < 32 && __atomic_load_n(&bdf[i], __ATOMIC_RELAXED) != r[1]; i++)
-		;
-	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) == 2 &&
-	    r[27] == rsite[3] && i < 32 && d && d[2] > 0 && d[3] > 0 &&
-	    d[2] < 1e300 && d[3] < 1e300) {
-		l->gr = d;
-		memcpy(l->gf, d, 32);
-	}
+	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) != 2 ||
+	    r[27] != rsite[3] || !d || !(d[2] > 0) || !(d[3] > 0) ||
+	    !(d[2] < 1e300) || !(d[3] < 1e300))
+		return;
+	for (i = 0; i < 32; i++)
+		if (__atomic_load_n(&bdf[i], __ATOMIC_RELAXED) == r[1]) {
+			l->gr = d;
+			memcpy(l->gf, d, 32);
+			return;
+		}
 }
 __attribute__((used, visibility("hidden"))) void
 mkd_kawase_dod_done(uint64_t *r)
 {
 	static const double ex[4] = { 10, 20, 50, 150 };
 	struct Local *l = local();
-	double *d = l->gr, e, x1, y1;
+	double *d = l ? l->gr : 0, e, x1, y1;
 	if ((void)r, d && d[2] > 0 && d[3] > 0) {
 		e = ex[sit[__atomic_load_n(&cfg.strength, __ATOMIC_RELAXED) -
 		           1] -
@@ -1027,7 +1065,8 @@ mkd_kawase_dod_done(uint64_t *r)
 		d[3] = y1 - d[1];
 		__atomic_add_fetch(&st.gr, 1, __ATOMIC_RELAXED);
 	}
-	l->gr = 0;
+	if (l)
+		l->gr = 0;
 	dispatch_group_leave(mkd_calls());
 }
 __attribute__((used, visibility("hidden"))) int
@@ -1039,6 +1078,10 @@ mkd_kawase_emit(uint64_t *r)
 	uint32_t plen;
 	int m = __atomic_load_n(&mode, __ATOMIC_RELAXED), skip = 0;
 	dispatch_group_enter(mkd_calls());
+	if (!l) {
+		dispatch_group_leave(mkd_calls());
+		return 0;
+	}
 	l->bb = 0;
 	if (!m || (site != rsite[0] && site != rsite[2] &&
 	           !(site == rsite[1] && r[2] && FLD(r[2], 0x38)))) {
@@ -1187,7 +1230,7 @@ mkd_kawase_retire_check(void)
 	struct Local *nx;
 	uint32_t w[4];
 	size_t i;
-	if (mkd_window_drag_installed() || mkd_style_installed() ||
+	if (mkd_sky_installed() || mkd_style_installed() ||
 	    mkd_server_popup_installed())
 		return 0;
 	for (i = 0; QRDY && i < 4; i++)
@@ -1207,14 +1250,17 @@ mkd_kawase_retire_check(void)
 	memset(ns, 0, sizeof(ns));
 	for (i = 0; i < 4; i++)
 		mkd_code_page_free(sr[i]);
-	if (keyok)
+	if (keyok) {
 		pthread_key_delete(lockey);
+		keyok = 0;
+	}
 	for (; locs; locs = nx) {
 		nx = locs->next;
 		free(locs);
 	}
 	mkd_server_popup_destroy();
 	mkd_style_destroy();
+	mkd_sky_destroy();
 	return 1;
 }
 int
@@ -1298,6 +1344,9 @@ mkd_kawase_execute(const char *cmd, FILE *out)
 		return FAIL(
 			out,
 			"QuartzCore symbols or instructions did not match");
+	if (!keyok && pthread_key_create(&lockey, 0))
+		return FAIL(out, "Cannot allocate Kawase thread key");
+	keyok = 1;
 	for (i = 0; i < 4; i++)
 		if (!HKD(i) && memcmp(AT(qa[i]), pro + i * 4, 16))
 			return FAIL(out, "QuartzCore hook instructions "

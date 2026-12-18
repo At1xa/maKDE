@@ -368,20 +368,20 @@ fpat(int id, CU32 *base, size_t cnt, const char **err)
 		               r :
 		               (FAIL(err, PE[id]), (CU32 *)0);
 	pthread_mutex_lock(&fpat_mu);
-	if (sres)
+	if (__atomic_load_n(&sres, __ATOMIC_ACQUIRE))
 		goto ready;
-	sres = 1;
 	sym = dlsym(RTLD_DEFAULT, "SLSGetDisplayMenubarHeight");
 	raw = sym ? ptrauth_strip(sym, ptrauth_key_function_pointer) : 0;
-	if (!mkd_skylight_build(raw) || !dladdr(raw, &di))
-		goto ready;
-	h = di.dli_fbase;
-	sec = getsectiondata(h, "__TEXT", "__text", &sz);
-	if (sec && sz >= 4) {
-		stxt = (CU32 *)sec;
-		scnt = sz / 4;
-		sadm = 1;
+	if (mkd_skylight_build(raw) && dladdr(raw, &di)) {
+		h = di.dli_fbase;
+		sec = getsectiondata(h, "__TEXT", "__text", &sz);
+		if (sec && sz >= 4) {
+			stxt = (CU32 *)sec;
+			scnt = sz / 4;
+			sadm = 1;
+		}
 	}
+	__atomic_store_n(&sres, 1, __ATOMIC_RELEASE);
 ready:
 	if (!sadm) {
 		pthread_mutex_unlock(&fpat_mu);
@@ -405,7 +405,7 @@ int
 mkd_sky_text(CU32 **start, size_t *count, const char **err)
 {
 	const char *ign = 0;
-	if (!sres)
+	if (!__atomic_load_n(&sres, __ATOMIC_ACQUIRE))
 		(void)fpat(5, 0, 0, &ign);
 	if (!sadm)
 		return FAIL(err, "SkyLight image is not admitted");
@@ -804,8 +804,7 @@ outputs_report(FILE *out)
 		"mkd (%u entries, %u without a Space, %u placements, %u "
 		"windows, bar %d pt, %lu reveal wake-ups, %lu refused)";
 	static const char f3[] =
-		"; status state of %u retired Space rebuild(s) updated (%s); "
-		"visibility answered by ";
+		"; status appearance (%s); visibility answered by ";
 	Walk walk;
 	U32 *gt;
 	const char *err = 0;
@@ -818,7 +817,7 @@ outputs_report(FILE *out)
 		fprintf(out, f2, cent, cnull, cpl, cmv, (int)cbarh, rpost,
 		        rfail) :
 		fputs("Apple", out);
-	fprintf(out, f3, st_st.updates, st_st.appearance ? "dark" : "light");
+	fprintf(out, f3, st_st.appearance ? "dark" : "light");
 	mkd_code_is_jump(vis_site(0)) ?
 		fprintf(out, "mkd (%u answers, %u visible).\n", vans, vvis) :
 		fputs("Apple.\n", out);
@@ -916,7 +915,7 @@ outputs_retire(const float bg[3], double bar, FILE *out)
 			err = "SkyLight menu-bar status prologue unavailable";
 			goto fail;
 		}
-		st_st.updates = st_st.contexts = 0;
+		st_st.contexts = 0;
 		st_st.context_ops = 0;
 		err = mkd_menu_status_hook(as, asav, &st_st, mkd_server_patch);
 		if (!err)
@@ -1218,6 +1217,39 @@ mkd_window_drag_installed(void)
 	U32 w[4];
 	mkd_code_jump_words(w, (const void *)s_de);
 	return dsite && !memcmp(dsite, w, 16);
+}
+int
+mkd_sky_installed(void)
+{
+	size_t i;
+	U32 *t;
+	if (mkd_window_drag_installed() || wa_on)
+		return 1;
+	for (i = 0; i < 9; i++) {
+		const struct WaSite *s = &wa_sites[i];
+		CU32 *orig = P + PO[s->pat] + s->off;
+		if (wa_ptr[i] && (s->is_jmp ? mkd_code_is_jump(wa_ptr[i]) :
+		                              (*wa_ptr[i] != *orig)))
+			return 1;
+	}
+	if (__atomic_load_n(&sres, __ATOMIC_ACQUIRE) && sadm) {
+		if ((t = comp_site(0, 0, 0)) && mkd_code_is_jump(t))
+			return 1;
+		if ((t = vis_site(0)) && mkd_code_is_jump(t))
+			return 1;
+		if ((t = assign_site(0)) && mkd_code_is_jump(t))
+			return 1;
+	}
+	return 0;
+}
+void
+mkd_sky_destroy(void)
+{
+	void *page = (void *)s_mr;
+	s_mr = 0;
+	st_hk = NULL;
+	mkd_code_page_free(&page);
+	clear_traces(1);
 }
 int
 mkd_server_cmd(const char *cmd, FILE *out, const char **err)

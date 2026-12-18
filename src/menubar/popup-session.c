@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -101,19 +102,31 @@ session_owns_tracker(const struct mkd_popup_session *s, id tr)
 	               session_owns_menu(s, tracker_menu(tr)) :
 	               !(s->ops && s->ops->active_menu) && !s->tracker;
 }
+static mkd_get_q_fn fn_get_q;
+static mkd_in_q_fn fn_in_q;
+static mkd_rem_ev_fn fn_rem_ev;
+static dispatch_once_t wake_syms_once;
+
+static void
+wake_syms_init(void *ctx)
+{
+	(void)ctx;
+	fn_get_q = (mkd_get_q_fn)dlsym(RTLD_DEFAULT, "GetMainEventQueue");
+	fn_in_q = (mkd_in_q_fn)dlsym(RTLD_DEFAULT, "IsEventInQueue");
+	fn_rem_ev = (mkd_rem_ev_fn)dlsym(RTLD_DEFAULT, "RemoveEventFromQueue");
+}
+
 static void
 session_wake(struct mkd_popup_session *s)
 {
-	static const char es[] =
-		"otherEventWithType:location:modifierFlags:timestamp:"
-		"windowNumber:context:subtype:data1:data2:";
+	SEL es = MKD_SEL("otherEventWithType:location:modifierFlags:timestamp:"
+	                 "windowNumber:context:subtype:data1:data2:");
 	id ev;
 	if (!s || s->woken || !NSApp)
 		return;
 	if ((ev = ((mkd_other_ev_fn)objc_msgSend)(
-		     CLS("NSEvent"), sel_registerName(es), (size_t)15,
-		     CGPointZero, (size_t)0, 0.0, 0L, (id)0, (short)0x4d35,
-		     (long)(uintptr_t)s, 0L))) {
+		     CLS("NSEvent"), es, (size_t)15, CGPointZero, (size_t)0,
+		     0.0, 0L, (id)0, (short)0x4d35, (long)(uintptr_t)s, 0L))) {
 		mkd_assign(&s->wake_ev, ev);
 		s->woken = 1;
 		MV2(NSApp, "postEvent:atStart:", id, ev, BOOL, NO);
@@ -122,9 +135,6 @@ session_wake(struct mkd_popup_session *s)
 static void
 session_clear_wake(struct mkd_popup_session *s)
 {
-	mkd_get_q_fn gq;
-	mkd_in_q_fn iq;
-	mkd_rem_ev_fn rq;
 	id ev;
 	const void *er;
 	void *q;
@@ -134,12 +144,11 @@ session_clear_wake(struct mkd_popup_session *s)
 	s->woken = 0;
 	if (!ev)
 		return;
-	gq = (mkd_get_q_fn)dlsym(RTLD_DEFAULT, "GetMainEventQueue");
-	iq = (mkd_in_q_fn)dlsym(RTLD_DEFAULT, "IsEventInQueue");
-	rq = (mkd_rem_ev_fn)dlsym(RTLD_DEFAULT, "RemoveEventFromQueue");
-	if (gq && rq && (q = gq()) &&
-	    (er = MSG(const void *, ev, "eventRef")) && (!iq || iq(q, er)))
-		rq(q, er);
+	dispatch_once_f(&wake_syms_once, NULL, wake_syms_init);
+	if (fn_get_q && fn_rem_ev && (q = fn_get_q()) &&
+	    (er = MSG(const void *, ev, "eventRef")) &&
+	    (!fn_in_q || fn_in_q(q, er)))
+		fn_rem_ev(q, er);
 	mkd_assign(&s->wake_ev, 0);
 }
 static void

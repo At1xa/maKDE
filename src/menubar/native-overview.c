@@ -107,22 +107,29 @@ stop_src(Ov *o)
 	}
 }
 static void
+ov_submit(Ov *o, long qos, void (^work)(void))
+{
+	if (o && o->probe_submit)
+		o->probe_submit(work);
+	else
+		dispatch_async(dispatch_get_global_queue(qos, 0), work);
+}
+static void
 ov_probe_async(Ov *o, unsigned int g)
 {
 	AXUIElementRef app = (AXUIElementRef)CFRetain(o->application);
 	struct ov_pend *p = pend_add(o, 0);
 	if (!p)
 		return CFRelease(app);
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-	               ^{
-			 int on = probe(app);
-			 dispatch_async(dispatch_get_main_queue(), ^{
-			   Ov *live = pend_take(p);
-			   if (live && live->generation == g && on)
-				   UPD(live, 1);
-			   CFRelease(app);
-			 });
-		       });
+	ov_submit(o, QOS_CLASS_USER_INITIATED, ^{
+	  int on = probe(app);
+	  dispatch_async(dispatch_get_main_queue(), ^{
+	    Ov *live = pend_take(p);
+	    if (live && live->generation == g && on)
+		    UPD(live, 1);
+	    CFRelease(app);
+	  });
+	});
 }
 static void
 overview_refresh(Ov *o, int sync, int force)
@@ -168,21 +175,19 @@ overview_refresh(Ov *o, int sync, int force)
 		CFRelease(obs);
 		return CFRelease(app);
 	}
-	dispatch_async(
-		dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-		  int ok = add_notifs(obs, app, o);
-		  dispatch_async(dispatch_get_main_queue(), ^{
-		    Ov *live = pend_take(p);
-		    if (!ok || !live || live->generation != g)
-			    return CFRelease(obs), CFRelease(app);
-		    live->pid = cur, live->observer = obs,
-		    live->application = app,
-		    CFRunLoopAddSource(CFRunLoopGetMain(),
-			               AXObserverGetRunLoopSource(obs),
-			               kCFRunLoopCommonModes),
-		    ov_probe_async(live, g);
-		  });
-		});
+	ov_submit(o, QOS_CLASS_USER_INTERACTIVE, ^{
+	  int ok = add_notifs(obs, app, o);
+	  dispatch_async(dispatch_get_main_queue(), ^{
+	    Ov *live = pend_take(p);
+	    if (!ok || !live || live->generation != g)
+		    return CFRelease(obs), CFRelease(app);
+	    live->pid = cur, live->observer = obs, live->application = app,
+	    CFRunLoopAddSource(CFRunLoopGetMain(),
+			       AXObserverGetRunLoopSource(obs),
+			       kCFRunLoopCommonModes),
+	    ov_probe_async(live, g);
+	  });
+	});
 }
 void
 mkd_overview_refresh(Ov *o, int sync)
