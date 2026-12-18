@@ -1,5 +1,6 @@
 /* ControlCenter ModuleWindow and BentoBackdrop hooks. */
 #include "status-internal.h"
+#include "../panel/window-query.h"
 
 const uint8_t cc_uuid[16] = { 0x88, 0x52, 0x73, 0xcf, 0xc3, 0x96, 0x35, 0x70,
                               0x83, 0x4a, 0x4a, 0x40, 0x48, 0x45, 0x2f, 0xd9 };
@@ -294,11 +295,52 @@ mod_clear_hold(id w)
 {
 	mod_cancel_hold_tmr(w), mod_unhold_alpha(w);
 }
+static void
+mod_sync_event_shape(id w, int restore)
+{
+	long wnum;
+	CGRect wf;
+	struct mod_margin *mm;
+	id e;
+	struct PopupMargin m;
+	double top, bot;
+
+	if (!w || (wnum = mkd_winnum(w)) <= 0)
+		return;
+	wf = mkd_frame(w);
+	if (wf.size.width <= 0.0 || wf.size.height <= 0.0)
+		return;
+	if (restore || !mkd_st.inst) {
+		mkd_panel_input_region(
+			(uint32_t)wnum,
+			CGRectMake(0.0, 0.0, wf.size.width, wf.size.height));
+		return;
+	}
+	mm = POD(w, &mkd_st.pmkey, struct mod_margin, 0);
+	if (mm) {
+		m = mm->m;
+	} else if (mkd_st.mods &&
+	           (e = MSG1(id, mkd_st.mods, "objectForKey:", id, w)) &&
+	           DT(e)->has_mod_m) {
+		m = DT(e)->mod_m;
+	} else {
+		return;
+	}
+	top = m.top > 0.0 ? m.top : 0.0;
+	bot = m.bottom > 0.0 ? m.bottom : 0.0;
+	if (wf.size.height - top - bot < 40.0)
+		return;
+	mkd_panel_input_region((uint32_t)wnum,
+	                       CGRectMake(0.0, top, wf.size.width,
+	                                  wf.size.height - top - bot));
+}
 void
 mod_reset(id w)
 {
+	mod_sync_event_shape(w, 1);
 	mod_sync_top_pad(w, 1), mod_clear_hold(w), mod_clear_watch(w);
-	mkd_setassoc(w, (&mkd_st.pmkey), nil), mkd_setassoc(w, (&mkd_st.popkey), nil);
+	mkd_setassoc(w, (&mkd_st.pmkey), nil),
+		mkd_setassoc(w, (&mkd_st.popkey), nil);
 }
 static void
 mod_sw_close_win(id w, int do_ord, int compact)
@@ -421,6 +463,7 @@ static void
 mod_finish_hold(id s)
 {
 	mod_clear_hold(s);
+	mod_sync_event_shape(s, 0);
 	MV(s, "displayIfNeeded");
 	mkd_tx_commit(), MV(CLS("CATransaction"), "flush");
 	if (mkd_st.mod_hold)
@@ -660,11 +703,16 @@ mod_set_frame(id s, SEL c, CGRect f, BOOL disp, BOOL anm, int with_anm)
 		mod_finish_hold(s);
 	else {
 		if (mkd_st.inst && mkd_st.mods && !mkd_st.mod_in &&
-		    (resizing ? MSG1(id, mkd_st.mods, "objectForKey:", id, s) != nil :
-		                mkd_assoc(s, (&mkd_st.phkey)) && MB(s, "isVisible")))
+		    (resizing ? MSG1(id, mkd_st.mods, "objectForKey:", id,
+		                     s) != nil :
+		                mkd_assoc(s, (&mkd_st.phkey)) &&
+		                        MB(s, "isVisible")))
 			MV1(s, FTL, CGPoint,
 			    CGPointMake(CGRectGetMinX(mkd_frame(s)),
 			                CGRectGetMaxY(mkd_frame(s))));
+		if (mkd_st.inst && mkd_st.mods &&
+		    MSG1(id, mkd_st.mods, "objectForKey:", id, s))
+			mod_sync_event_shape(s, 0);
 		if (tx)
 			mkd_tx_commit();
 	}
@@ -693,12 +741,17 @@ modorg(id s, SEL c, CGPoint o)
 	mkd_st.mod_in--;
 	if (held)
 		mod_finish_hold(s);
+	else if (mkd_st.inst && mkd_st.mods &&
+	         MSG1(id, mkd_st.mods, "objectForKey:", id, s))
+		mod_sync_event_shape(s, 0);
 }
 static void
 modtl(id s, SEL c, CGPoint pt)
 {
 	IMP nx = mkd_addhook_next((&mkd_st.modhk[MH_TL]), c);
-	id kn = mkd_st.inst && mkd_st.mods ? MSG1(id, mkd_st.mods, "objectForKey:", id, s) : nil;
+	id kn = mkd_st.inst && mkd_st.mods ?
+	                MSG1(id, mkd_st.mods, "objectForKey:", id, s) :
+	                nil;
 	CGRect wf = mkd_frame(s);
 	CGPoint cur = CGPointMake(CGRectGetMinX(wf), CGRectGetMaxY(wf));
 	int fr = mkd_st.inst && mkd_st.mods && !kn, settled = 1, held = 0;
@@ -708,14 +761,20 @@ modtl(id s, SEL c, CGPoint pt)
 		                  CGRectGetMaxY(mkd_frame(s)));
 		held = settled && mkd_assoc(s, (&mkd_st.phkey)) != nil;
 		if (kn && settled && !held && MB(s, "isVisible") &&
-		    fabs(pt.x - cur.x) < 0.5 && fabs(pt.y - cur.y) < 0.5)
+		    fabs(pt.x - cur.x) < 0.5 && fabs(pt.y - cur.y) < 0.5) {
+			mod_sync_event_shape(s, 0);
 			return;
+		}
 	}
 	if (held)
 		mkd_tx_begin();
-	mkd_st.mod_in++, ((void (*)(id, SEL, CGPoint))nx)(s, c, pt), mkd_st.mod_in--;
+	mkd_st.mod_in++, ((void (*)(id, SEL, CGPoint))nx)(s, c, pt),
+		mkd_st.mod_in--;
 	if (held)
 		mod_finish_hold(s);
+	else if (mkd_st.inst && mkd_st.mods &&
+	         MSG1(id, mkd_st.mods, "objectForKey:", id, s))
+		mod_sync_event_shape(s, 0);
 }
 /* One press can show and retire a temporary module before the real one.
  * Keep the scene anchor until pget expires it or the next press replaces it.
@@ -731,8 +790,10 @@ mod_shown(id w)
 	}
 	if (!e)
 		return;
-	if (!mkd_assoc(w, (&mkd_st.phkey)))
+	if (!mkd_assoc(w, (&mkd_st.phkey))) {
 		mod_repin(w);
+		mod_sync_event_shape(w, 0);
+	}
 	expopen(e, YES);
 	if (!mkd_assoc(w, (&mkd_st.popkey))) {
 		mkd_setassoc(w, (&mkd_st.popkey), mkd_u64(IDV(e)));
