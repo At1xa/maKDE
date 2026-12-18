@@ -251,7 +251,7 @@ static const uint16_t host_slot_offs[] = { offsetof(HS, root),
                                            offsetof(HS, fade_sources),
                                            offsetof(HS, source_layouts),
                                            offsetof(HS, elig_cache) };
-#define PREFIX(s, p) ((s) && MSG1(BOOL, (s), "hasPrefix:", id, STR(p)))
+#define PREFIX(s, p) ((s) && CFStringHasPrefix((CFStringRef)(s), CFSTR(p)))
 #define IDX_OF(a, o)                                                     \
         ((a) ? MSG1(unsigned long, (a), "indexOfObjectIdenticalTo:", id, \
                     (o)) :                                               \
@@ -554,6 +554,7 @@ host_compact_memory_now(void)
 
 	mkd_dock_items_trim_caches();
 	mkd_icon_task_manager_trim_caches();
+	mkd_panel_preview_trim_caches();
 	mkd_tray_applets_trim_caches();
 	mkd_tray_item_view_trim_caches();
 	mkd_panel_cache_clear();
@@ -5323,7 +5324,7 @@ host_probe_status(id self, id app, BOOL accessory)
 static void
 host_observe_kvo(id self, SEL cmd, id key, id object, id change, void *context)
 {
-	struct objc_super super = { self, objc_getClass("NSObject") };
+	struct objc_super super = { self, (Class)CLS("NSObject") };
 	if (object == mkd_ws() && mkd_eqs(key, "runningApplications"))
 		return (void)mkd_try_log("KVO runningApplications", ^{
 		  id added = dget(change, NSKeyValueChangeNewKey);

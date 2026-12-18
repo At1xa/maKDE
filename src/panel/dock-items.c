@@ -614,6 +614,105 @@ mkd_app_all_minimized_from_cg(
 	return res;
 }
 
+struct cg_min_state {
+	int onscreen;
+	uint32_t *wids;
+	size_t nw, cap;
+};
+
+/* Classify minimized state for nr apps sorted by pid in one pass over
+ * cg_windows instead of scanning cg_windows once per app. */
+static void
+cg_classify_minimized(CFArrayRef cg_windows, int cid, const pid_t *pids,
+                      const unsigned char *skip, unsigned char *min_out,
+                      size_t nr)
+{
+	struct cg_min_state stack_st[64], *st = stack_st;
+	CFIndex i, n;
+	size_t k;
+
+	if (!nr || !min_out)
+		return;
+	memset(min_out, 0, nr);
+	if (!cg_windows)
+		return;
+	if (nr > 64 && !(st = calloc(nr, sizeof(*st))))
+		return;
+	if (st == stack_st)
+		memset(st, 0, nr * sizeof(*st));
+	n = CFArrayGetCount(cg_windows);
+	for (i = 0; i < n; i++) {
+		CFDictionaryRef info =
+			(void *)CFArrayGetValueAtIndex(cg_windows, i);
+		CFTypeRef bounds, onscreen;
+		CGRect b;
+		double alpha = 1;
+		int owner = 0, layer = -1, wid = 0, onscr;
+		size_t lo = 0, hi = nr, mid;
+
+		if (!cf_is(info, CFDictionaryGetTypeID) ||
+		    !dict_number(info, kCGWindowOwnerPID, kCFNumberIntType,
+		                 &owner) ||
+		    owner <= 0)
+			continue;
+		while (lo < hi) {
+			mid = lo + (hi - lo) / 2;
+			if (pids[mid] < (pid_t)owner)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		if (lo >= nr || pids[lo] != (pid_t)owner || skip[lo] ||
+		    st[lo].onscreen)
+			continue;
+		if (!dict_number(info, kCGWindowLayer, kCFNumberIntType,
+		                 &layer) ||
+		    layer)
+			continue;
+		if (dict_number(info, kCGWindowAlpha, kCFNumberDoubleType,
+		                &alpha) &&
+		    alpha <= 0)
+			continue;
+		bounds = CFDictionaryGetValue(info, kCGWindowBounds);
+		if (!cf_is(bounds, CFDictionaryGetTypeID) ||
+		    !CGRectMakeWithDictionaryRepresentation(bounds, &b) ||
+		    b.size.width < 1 || b.size.height < 1)
+			continue;
+		if (!dict_number(info, kCGWindowNumber, kCFNumberIntType,
+		                 &wid) ||
+		    wid <= 0)
+			continue;
+		onscreen = CFDictionaryGetValue(info, kCGWindowIsOnscreen);
+		onscr = cf_is(onscreen, CFBooleanGetTypeID) &&
+		        CFBooleanGetValue(onscreen);
+		if (onscr) {
+			st[lo].onscreen = 1;
+			st[lo].nw = 0;
+			continue;
+		}
+		if (st[lo].nw == st[lo].cap) {
+			size_t ncap = st[lo].cap ? st[lo].cap * 2 : 8;
+			uint32_t *g = realloc(st[lo].wids, ncap * sizeof(*g));
+			if (!g) {
+				st[lo].nw = 0;
+				st[lo].onscreen = 1;
+				continue;
+			}
+			st[lo].wids = g;
+			st[lo].cap = ncap;
+		}
+		st[lo].wids[st[lo].nw++] = (uint32_t)wid;
+	}
+	for (k = 0; k < nr; k++) {
+		if (!skip[k] && !st[k].onscreen && st[k].nw > 0)
+			min_out[k] = !wids_have_any_space(st[k].wids, st[k].nw,
+			                                  &cid);
+		free(st[k].wids);
+	}
+	if (st != stack_st)
+		free(st);
+}
+
 static CFArrayRef
 ax_window_attributes(void)
 {
@@ -1885,70 +1984,117 @@ mkd_dock_items_prewarm_running(void)
 		if (cg_snap)
 			cid = mkd_skylight_conn();
 	}
-	for (i = 0; i < (CFIndex)nr; i++) {
-		CFTypeRef asn = (CFTypeRef)rows[i].app;
-		CFDictionaryRef d = info_fn(-2, asn, aka);
-		CFMutableDictionaryRef rec;
-		CFNumberRef pn;
-		CFTypeRef name, hid, bp, bid;
-		int pid = (int)rows[i].pid;
-		int is_act = fasn && CFEqual(asn, fasn);
-		int is_hid = 0, is_min;
-		if (!d)
-			continue;
-		rec = CFDictionaryCreateMutable(
-			NULL, 7, &kCFTypeDictionaryKeyCallBacks,
-			&kCFTypeDictionaryValueCallBacks);
-		if (!rec) {
-			CFRelease(d);
-			continue;
+	{
+		pid_t stack_pids[64], *pids = stack_pids;
+		unsigned char stack_skip[64], *skip = stack_skip;
+		unsigned char stack_min[64], *mins = stack_min;
+		CFDictionaryRef stack_ds[64], *ds = stack_ds;
+		unsigned char stack_act[64], *acts = stack_act;
+		unsigned char stack_hid[64], *hids = stack_hid;
+
+		if (nr > 64) {
+			pids = malloc(nr * sizeof(*pids));
+			skip = malloc(nr);
+			mins = malloc(nr);
+			ds = calloc(nr, sizeof(*ds));
+			acts = malloc(nr);
+			hids = malloc(nr);
 		}
-		pn = CFNumberCreate(NULL, kCFNumberIntType, &pid);
-		if (pn) {
-			CFDictionarySetValue(rec, CFSTR("pid"), pn);
-			CFRelease(pn);
-		}
-		name = CFDictionaryGetValue(d, k_name);
-		CFDictionarySetValue(
-			rec, CFSTR("label"),
-			name && CFGetTypeID(name) == CFStringGetTypeID() ?
-				name :
-				CFSTR(""));
-		CFDictionarySetValue(rec, CFSTR("active"),
-		                     is_act ? kCFBooleanTrue :
-		                              kCFBooleanFalse);
-		hid = CFDictionaryGetValue(d, k_hid);
-		if (hid && CFGetTypeID(hid) == CFBooleanGetTypeID())
-			is_hid = CFBooleanGetValue((CFBooleanRef)hid);
-		CFDictionarySetValue(rec, CFSTR("hidden"),
-		                     is_hid ? kCFBooleanTrue :
-		                              kCFBooleanFalse);
-		is_min = mkd_app_all_minimized_from_cg(
-			(pid_t)pid, is_act, is_hid, cg_snap,
-			wids_have_any_space, &cid);
-		CFDictionarySetValue(rec, CFSTR("minimized"),
-		                     is_min ? kCFBooleanTrue :
-		                              kCFBooleanFalse);
-		bp = CFDictionaryGetValue(d, k_bpath);
-		if (bp && CFGetTypeID(bp) == CFStringGetTypeID() &&
-		    CFStringGetLength((CFStringRef)bp) > 0) {
-			CFURLRef u = CFURLCreateWithFileSystemPath(
-				NULL, (CFStringRef)bp, kCFURLPOSIXPathStyle,
-				true);
-			if (u) {
-				CFDictionarySetValue(rec, CFSTR("url"),
-				                     CFURLGetString(u));
-				CFRelease(u);
+		if (!pids || !skip || !mins || !ds || !acts || !hids) {
+			if (nr > 64) {
+				free(pids);
+				free(skip);
+				free(mins);
+				free(ds);
+				free(acts);
+				free(hids);
 			}
+			goto out;
 		}
-		bid = CFDictionaryGetValue(d, kCFBundleIdentifierKey);
-		if (bid && CFGetTypeID(bid) == CFStringGetTypeID() &&
-		    CFStringGetLength((CFStringRef)bid) > 0)
-			CFDictionarySetValue(rec, CFSTR("bundleIdentifier"),
-			                     bid);
-		CFArrayAppendValue(out, rec);
-		CFRelease(rec);
-		CFRelease(d);
+		for (i = 0; i < (CFIndex)nr; i++) {
+			CFTypeRef asn = (CFTypeRef)rows[i].app, hid;
+			int is_act = fasn && CFEqual(asn, fasn);
+			int is_hid = 0;
+			ds[i] = info_fn(-2, asn, aka);
+			if (ds[i]) {
+				hid = CFDictionaryGetValue(ds[i], k_hid);
+				if (hid &&
+				    CFGetTypeID(hid) == CFBooleanGetTypeID())
+					is_hid = CFBooleanGetValue(
+						(CFBooleanRef)hid);
+			}
+			pids[i] = rows[i].pid;
+			acts[i] = (unsigned char)is_act;
+			hids[i] = (unsigned char)is_hid;
+			skip[i] = (unsigned char)(!ds[i] || is_act || is_hid);
+		}
+		cg_classify_minimized(cg_snap, cid, pids, skip, mins, nr);
+		for (i = 0; i < (CFIndex)nr; i++) {
+			CFDictionaryRef d = ds[i];
+			CFMutableDictionaryRef rec;
+			CFNumberRef pn;
+			CFTypeRef name, bp, bid;
+			int pid = (int)rows[i].pid;
+			if (!d)
+				continue;
+			rec = CFDictionaryCreateMutable(
+				NULL, 7, &kCFTypeDictionaryKeyCallBacks,
+				&kCFTypeDictionaryValueCallBacks);
+			if (!rec) {
+				CFRelease(d);
+				continue;
+			}
+			pn = CFNumberCreate(NULL, kCFNumberIntType, &pid);
+			if (pn) {
+				CFDictionarySetValue(rec, CFSTR("pid"), pn);
+				CFRelease(pn);
+			}
+			name = CFDictionaryGetValue(d, k_name);
+			CFDictionarySetValue(
+				rec, CFSTR("label"),
+				name && CFGetTypeID(name) ==
+							CFStringGetTypeID() ?
+					name :
+					CFSTR(""));
+			CFDictionarySetValue(rec, CFSTR("active"),
+			                     acts[i] ? kCFBooleanTrue :
+			                               kCFBooleanFalse);
+			CFDictionarySetValue(rec, CFSTR("hidden"),
+			                     hids[i] ? kCFBooleanTrue :
+			                               kCFBooleanFalse);
+			CFDictionarySetValue(rec, CFSTR("minimized"),
+			                     mins[i] ? kCFBooleanTrue :
+			                               kCFBooleanFalse);
+			bp = CFDictionaryGetValue(d, k_bpath);
+			if (bp && CFGetTypeID(bp) == CFStringGetTypeID() &&
+			    CFStringGetLength((CFStringRef)bp) > 0) {
+				CFURLRef u = CFURLCreateWithFileSystemPath(
+					NULL, (CFStringRef)bp,
+					kCFURLPOSIXPathStyle, true);
+				if (u) {
+					CFDictionarySetValue(
+						rec, CFSTR("url"),
+						CFURLGetString(u));
+					CFRelease(u);
+				}
+			}
+			bid = CFDictionaryGetValue(d, kCFBundleIdentifierKey);
+			if (bid && CFGetTypeID(bid) == CFStringGetTypeID() &&
+			    CFStringGetLength((CFStringRef)bid) > 0)
+				CFDictionarySetValue(
+					rec, CFSTR("bundleIdentifier"), bid);
+			CFArrayAppendValue(out, rec);
+			CFRelease(rec);
+			CFRelease(d);
+		}
+		if (nr > 64) {
+			free(pids);
+			free(skip);
+			free(mins);
+			free(ds);
+			free(acts);
+			free(hids);
+		}
 	}
 	pthread_mutex_lock(&pre_run_lock);
 	if (pre_run_apps)
@@ -2040,30 +2186,57 @@ items_running_applications(id self, SEL cmd)
 	}
 	qsort(rows, nr, sizeof(*rows), compare_run_apps);
 	if (nr) {
+		pid_t stack_pids[64], *pids = stack_pids;
+		unsigned char stack_skip[64], *skip = stack_skip;
+		unsigned char stack_min[64], *mins = stack_min;
+		unsigned char stack_hid[64], *hids = stack_hid;
+
 		cg_snap = copy_cg_windows();
 		if (cg_snap)
 			cid = mkd_skylight_conn();
-	}
-	for (i = 0; i < nr; i++) {
-		pid_t pid = rows[i].pid;
-		int is_act = pid == active, is_hid, is_min;
-		app = rows[i].app;
-		is_hid = MB(app, "isHidden") != 0;
-		is_min = mkd_app_all_minimized_from_cg(
-			pid, is_act, is_hid, cg_snap, wids_have_any_space,
-			&cid);
-		name = MID(app, "localizedName");
-		rec = mkd_dict();
-		mkd_put(rec, "pid", mkd_integer(pid));
-		mkd_put(rec, "label", (name ? name : STR("")));
-		mkd_put(rec, "active", mkd_boolean(is_act));
-		mkd_put(rec, "hidden", mkd_boolean(is_hid));
-		mkd_put(rec, "minimized", mkd_boolean(is_min));
-		if ((url = MID(app, "bundleURL")))
-			mkd_put(rec, "url", MID(url, "absoluteString"));
-		if ((bundle = MID(app, "bundleIdentifier")))
-			mkd_put(rec, "bundleIdentifier", bundle);
-		mkd_add(apps, rec);
+		if (nr > 64) {
+			pids = malloc(nr * sizeof(*pids));
+			skip = malloc(nr);
+			mins = malloc(nr);
+			hids = malloc(nr);
+		}
+		if (pids && skip && mins && hids) {
+			for (i = 0; i < nr; i++) {
+				int is_act = rows[i].pid == active;
+				int is_hid = MB(rows[i].app, "isHidden") != 0;
+				pids[i] = rows[i].pid;
+				hids[i] = (unsigned char)is_hid;
+				skip[i] = (unsigned char)(is_act || is_hid);
+			}
+			cg_classify_minimized(cg_snap, cid, pids, skip, mins,
+			                      nr);
+			for (i = 0; i < nr; i++) {
+				pid_t pid = rows[i].pid;
+				int is_act = pid == active;
+				app = rows[i].app;
+				name = MID(app, "localizedName");
+				rec = mkd_dict();
+				mkd_put(rec, "pid", mkd_integer(pid));
+				mkd_put(rec, "label", (name ? name : STR("")));
+				mkd_put(rec, "active", mkd_boolean(is_act));
+				mkd_put(rec, "hidden", mkd_boolean(hids[i]));
+				mkd_put(rec, "minimized",
+				        mkd_boolean(mins[i]));
+				if ((url = MID(app, "bundleURL")))
+					mkd_put(rec, "url",
+					        MID(url, "absoluteString"));
+				if ((bundle = MID(app, "bundleIdentifier")))
+					mkd_put(rec, "bundleIdentifier",
+					        bundle);
+				mkd_add(apps, rec);
+			}
+		}
+		if (nr > 64) {
+			free(pids);
+			free(skip);
+			free(mins);
+			free(hids);
+		}
 	}
 	if (cg_snap)
 		CFRelease(cg_snap);
@@ -2322,7 +2495,7 @@ items_init(id self, SEL cmd)
 	static int login_loaded;
 	struct dock_items *s;
 
-	if (!(self = MSUPER(id, self, objc_getClass("NSObject"), cmd)))
+	if (!(self = MSUPER(id, self, CLS("NSObject"), cmd)))
 		return 0;
 	s = dock_items_data(self);
 	mkd_assign(&s->items, MC("NSArray", "array"));
@@ -2419,7 +2592,7 @@ items_dealloc(id self, SEL cmd)
 		mkd_rel((id)s->weak);
 		s->weak = 0;
 	}
-	MSUPER(void, self, objc_getClass("NSObject"), cmd);
+	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 
 /* The one item with this bundle identifier, or nil when none or several

@@ -762,7 +762,7 @@ static void
 r_dealloc(id s, SEL c)
 {
 	r_stop_obj(s);
-	MSUPER(void, s, objc_getClass("NSObject"), c);
+	MSUPER(void, s, CLS("NSObject"), c);
 }
 
 int

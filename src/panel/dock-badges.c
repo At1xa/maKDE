@@ -180,7 +180,7 @@ b_dealloc(id self, SEL cmd)
 	mkd_weak_release(s->weak);
 	free(s->owns);
 	free(s->svc);
-	MSUPER(void, self, objc_getClass("NSObject"), cmd);
+	MSUPER(void, self, CLS("NSObject"), cmd);
 }
 
 id

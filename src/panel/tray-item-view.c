@@ -456,15 +456,55 @@ tray_item_scale_xform(id layer, CGSize sz, double s)
 	return t;
 }
 
+static id
+tray_item_timing(float x1, float y1, float x2, float y2)
+{
+	static struct {
+		float p[4];
+		id tf;
+	} cache[4];
+	size_t i;
+
+	for (i = 0; i < 4; i++) {
+		if (cache[i].tf && cache[i].p[0] == x1 &&
+		    cache[i].p[1] == y1 && cache[i].p[2] == x2 &&
+		    cache[i].p[3] == y2)
+			return cache[i].tf;
+		if (!cache[i].tf) {
+			id tf = MSG4(id, CLS("CAMediaTimingFunction"),
+			             "functionWithControlPoints::::", float,
+			             x1, float, y1, float, x2, float, y2);
+			if (tf) {
+				cache[i].p[0] = x1;
+				cache[i].p[1] = y1;
+				cache[i].p[2] = x2;
+				cache[i].p[3] = y2;
+				cache[i].tf = (id)CFRetain(tf);
+			}
+			return cache[i].tf;
+		}
+	}
+	return MSG4(id, CLS("CAMediaTimingFunction"),
+	            "functionWithControlPoints::::", float, x1, float, y1,
+	            float, x2, float, y2);
+}
+
 static void
 tray_item_anim_xform(id layer, CATransform3D from, CATransform3D to,
                      double dur, float x1, float y1, float x2, float y2)
 {
-	id an = MSG1(id, CLS("CABasicAnimation"), "animationWithKeyPath:", id,
-	             STR("transform"));
-	id tf = MSG4(id, CLS("CAMediaTimingFunction"),
-	             "functionWithControlPoints::::", float, x1, float, y1,
-	             float, x2, float, y2);
+	static id kp_xform, ak_press;
+	id an, tf;
+
+	if (!kp_xform)
+		kp_xform = (id)CFStringCreateWithCString(
+			NULL, "transform", kCFStringEncodingUTF8);
+	if (!ak_press)
+		ak_press = (id)CFStringCreateWithCString(
+			NULL, "trayItemPress", kCFStringEncodingUTF8);
+	an = MSG1(id, CLS("CABasicAnimation"), "animationWithKeyPath:", id,
+	          kp_xform);
+	tf = tray_item_timing(x1, y1, x2, y2);
 
 	if (!an)
 		return;
@@ -477,7 +517,7 @@ tray_item_anim_xform(id layer, CATransform3D from, CATransform3D to,
 	MV1(an, "setDuration:", double, dur);
 	if (tf)
 		MV1(an, "setTimingFunction:", id, tf);
-	MV2(layer, "addAnimation:forKey:", id, an, id, STR("trayItemPress"));
+	MV2(layer, "addAnimation:forKey:", id, an, id, ak_press);
 }
 
 static void

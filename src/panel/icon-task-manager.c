@@ -785,23 +785,10 @@ render_dock_icon(CGImageRef cg, id ns, double pt, double scale,
 	return out;
 }
 
-static Class
-task_isicon_class(void)
-{
-	static Class cls;
-	static int loaded;
-
-	if (!loaded) {
-		cls = objc_getClass("ISIcon");
-		loaded = 1;
-	}
-	return cls;
-}
-
 static CGImageRef
 url_icon_image(id url_string, double pt, double scale, int highlighted)
 {
-	Class icon_type = task_isicon_class();
+	Class icon_type = (Class)CLS("ISIcon");
 	id url = 0, icon = 0, ws, img = 0, type;
 	int file;
 	CGImageRef cg = 0, out;
@@ -845,8 +832,7 @@ button_init_with_frame(id self, SEL cmd, CGRect frame)
 {
 	id cell;
 
-	if (!(self = MSUPER1(id, self, objc_getClass("NSButton"), cmd, CGRect,
-	                     frame)))
+	if (!(self = MSUPER1(id, self, CLS("NSButton"), cmd, CGRect, frame)))
 		return 0;
 	MV1(self, "setWantsLayer:", BOOL, YES);
 	MV1(self, "setBordered:", BOOL, NO);
@@ -875,7 +861,7 @@ button_dealloc(id self, SEL cmd)
 	badge_locale_clear(b);
 	for (i = 0; i < 9; i++)
 		mkd_assign(fields[i], 0);
-	MSUPER(void, self, objc_getClass("NSButton"), cmd);
+	MSUPER(void, self, CLS("NSButton"), cmd);
 }
 
 static int
@@ -910,7 +896,7 @@ button_update_tracking_areas(id self, SEL cmd)
 		mkd_assign(&b->tracking_area,
 		           mkd_view_add_tracking_area(self, CGRectZero,
 		                                      0x281UL, 0));
-	MSUPER(void, self, objc_getClass("NSButton"), cmd);
+	MSUPER(void, self, CLS("NSButton"), cmd);
 }
 
 static uint64_t
@@ -954,8 +940,12 @@ icon_cache_remove(size_t i)
 void
 mkd_icon_task_manager_trim_caches(void)
 {
+	struct task_artwork *a;
+
 	while (icon_cache_count > 0)
 		icon_cache_remove(icon_cache_count - 1);
+	for (a = open_artworks; a; a = a->next)
+		mkd_raster_clear(&a->rasters);
 	cache_trim_gen++;
 	release_ref(shared_badge_formatter);
 	shared_badge_formatter = NULL;
@@ -1465,7 +1455,7 @@ button_super_with_modifiers(id self, SEL cmd, id event, size_t next,
                             size_t rest)
 {
 	button_with_modifiers(button_data(self), next, rest, ^{
-	  MSUPER1(void, self, objc_getClass("NSButton"), cmd, id, event);
+	  MSUPER1(void, self, CLS("NSButton"), cmd, id, event);
 	});
 }
 
@@ -1556,7 +1546,7 @@ applet_init_with_assets(id self, SEL cmd, id dir, id model)
 	struct task_applet *s;
 
 	(void)cmd;
-	if (!(self = MSUPER1(id, self, objc_getClass("NSView"),
+	if (!(self = MSUPER1(id, self, CLS("NSView"),
 	                     MKD_SEL("initWithFrame:"), CGRect,
 	                     CGRectMake(0, 0, 0, 24))))
 		return 0;
@@ -1694,7 +1684,7 @@ applet_set_top_edge(id self, SEL cmd, BOOL top)
 static void
 applet_set_frame_size(id self, SEL cmd, CGSize size)
 {
-	MSUPER1(void, self, objc_getClass("NSView"), cmd, CGSize, size);
+	MSUPER1(void, self, CLS("NSView"), cmd, CGSize, size);
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
@@ -2049,7 +2039,7 @@ applet_layout(id self, SEL cmd)
 	id item, button;
 	int finder;
 
-	MSUPER(void, self, objc_getClass("NSView"), cmd);
+	MSUPER(void, self, CLS("NSView"), cmd);
 	lm.height = bounds.size.height;
 	if (!s->artwork || lm.height <= 0)
 		return;
@@ -2130,7 +2120,7 @@ applet_update_layer(id self, SEL cmd)
 static void
 applet_view_did_change_backing_properties(id self, SEL cmd)
 {
-	MSUPER(void, self, objc_getClass("NSView"), cmd);
+	MSUPER(void, self, CLS("NSView"), cmd);
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
 
@@ -2159,7 +2149,7 @@ applet_dealloc(id self, SEL cmd)
 		mkd_rel((id)s->weak);
 		s->weak = 0;
 	}
-	MSUPER(void, self, objc_getClass("NSView"), cmd);
+	MSUPER(void, self, CLS("NSView"), cmd);
 }
 
 void

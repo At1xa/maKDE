@@ -156,7 +156,7 @@ global_menu_view_init(id self, SEL cmd, CGRect frame)
 {
 	struct global_menu *s;
 
-	self = MSUPER1(id, self, objc_getClass("NSView"), cmd, CGRect, frame);
+	self = MSUPER1(id, self, CLS("NSView"), cmd, CGRect, frame);
 	if (!self)
 		return 0;
 	mkd_view_enable_layer(self);
@@ -842,39 +842,17 @@ global_menu_slot_anchor(id view, id win, CGRect rect,
 {
 	CGRect slot = MSG2(CGRect, view, "convertRect:toView:", CGRect, rect,
 	                   id, nil);
-	id screens, primary, scr, best = nil;
-	unsigned long i, n;
-	double area, largest = 0.0, x0, y0, x1, y1;
-	CGRect f;
+	id screens, primary, best;
 
 	slot = MSG1(CGRect, win, "convertRectToScreen:", CGRect, slot);
 	if (CGRectIsEmpty(slot))
 		return 0;
 	screens = mkd_screens();
-	n = mkd_count(screens);
-	if (!n)
+	if (!mkd_count(screens))
 		return 0;
 	primary = mkd_at(screens, 0);
 	*primary_h = CGRectGetMaxY(mkd_frame(primary));
-	for (i = 0; i < n; i++) {
-		scr = mkd_at(screens, i);
-		f = mkd_frame(scr);
-		x0 = slot.origin.x > f.origin.x ? slot.origin.x : f.origin.x;
-		y0 = slot.origin.y > f.origin.y ? slot.origin.y : f.origin.y;
-		x1 = slot.origin.x + slot.size.width <
-		                     f.origin.x + f.size.width ?
-		             slot.origin.x + slot.size.width :
-		             f.origin.x + f.size.width;
-		y1 = slot.origin.y + slot.size.height <
-		                     f.origin.y + f.size.height ?
-		             slot.origin.y + slot.size.height :
-		             f.origin.y + f.size.height;
-		if (x1 > x0 && y1 > y0 &&
-		    (area = (x1 - x0) * (y1 - y0)) > largest) {
-			largest = area;
-			best = scr;
-		}
-	}
+	best = mkd_screen_for_rect(slot);
 	if (!best && !(best = MID(win, "screen")))
 		return 0;
 	*out = mkd_popup_slot(slot, mkd_frame(best), mkd_panel_popup_edge(win),

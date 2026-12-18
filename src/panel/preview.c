@@ -193,6 +193,12 @@ clock_image_cache_clear(void)
 	clock_image_count = 0;
 }
 
+void
+mkd_panel_preview_trim_caches(void)
+{
+	clock_image_cache_clear();
+}
+
 static int
 clock_image_matches(const struct clock_image_entry *e,
                     const struct mkd_clock_renderer *r, CGSize size,

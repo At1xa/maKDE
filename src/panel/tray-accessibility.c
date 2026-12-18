@@ -133,7 +133,7 @@ c_dealloc(id s, SEL c)
 {
 	objc_destroyWeak(&ctrl_data(s)->slot);
 	mkd_assign(&ctrl_data(s)->desc, 0);
-	MSUPER(void, s, objc_getClass("NSAccessibilityElement"), c);
+	MSUPER(void, s, CLS("NSAccessibilityElement"), c);
 }
 
 static id
@@ -239,8 +239,7 @@ c_allowed(id s, SEL c, SEL a)
 	if (a == MKD_SEL("accessibilityPerformIncrement") ||
 	    a == MKD_SEL("accessibilityPerformDecrement"))
 		return role_supports_step(c_role(s, 0));
-	return MSUPER1(BOOL, s, objc_getClass("NSAccessibilityElement"), c,
-	               SEL, a);
+	return MSUPER1(BOOL, s, CLS("NSAccessibilityElement"), c, SEL, a);
 }
 
 static BOOL
@@ -286,7 +285,7 @@ v_dealloc(id s, SEL c)
 	mkd_assign_block(&d->req, 0);
 	mkd_assign(&d->raw, 0);
 	mkd_assign(&d->ctrls, 0);
-	MSUPER(void, s, objc_getClass("NSView"), c);
+	MSUPER(void, s, CLS("NSView"), c);
 }
 
 static void

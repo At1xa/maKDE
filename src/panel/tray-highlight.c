@@ -15,8 +15,18 @@
 
 extern const id kCAGravityResize;
 
+struct th_shared {
+	struct mkd_frame_assets *assets;
+	char *dir, prefix[32];
+	unsigned refs;
+	struct th_shared *next;
+};
+
+static struct th_shared *th_shared_head;
+
 struct mkd_tray_highlight {
 	id layer;
+	struct th_shared *shared;
 	struct mkd_frame_assets *assets;
 	CGImageRef image;
 	char *dir, prefix[32];
@@ -107,14 +117,59 @@ drop_image(struct mkd_tray_highlight *h)
 	h->img_h = 0.0;
 }
 
+static struct th_shared *
+shared_open(const char *dir, const char *prefix)
+{
+	struct th_shared *s;
+	struct mkd_frame_assets *a;
+	char err[256];
+
+	for (s = th_shared_head; s; s = s->next) {
+		if (!strcmp(s->dir, dir) && !strcmp(s->prefix, prefix)) {
+			s->refs++;
+			return s;
+		}
+	}
+	if (!(a = mkd_frame_assets_open_side(dir, prefix, err, sizeof(err))))
+		return NULL;
+	if (!(s = calloc(1, sizeof(*s))) || !(s->dir = strdup(dir))) {
+		free(s);
+		mkd_frame_assets_close(a);
+		return NULL;
+	}
+	s->assets = a;
+	snprintf(s->prefix, sizeof(s->prefix), "%s", prefix);
+	s->refs = 1;
+	s->next = th_shared_head;
+	th_shared_head = s;
+	return s;
+}
+
+static void
+shared_release(struct th_shared *s)
+{
+	struct th_shared **p = &th_shared_head;
+
+	if (!s || --s->refs)
+		return;
+	while (*p && *p != s)
+		p = &(*p)->next;
+	if (*p == s)
+		*p = s->next;
+	mkd_frame_assets_close(s->assets);
+	free(s->dir);
+	free(s);
+}
+
 static void
 drop_assets(struct mkd_tray_highlight *h)
 {
 	drop_image(h);
-	if (h->assets) {
-		mkd_frame_assets_close(h->assets);
-		h->assets = NULL;
+	if (h->shared) {
+		shared_release(h->shared);
+		h->shared = NULL;
 	}
+	h->assets = NULL;
 	h->prefix[0] = '\0';
 }
 
@@ -230,12 +285,11 @@ mkd_tray_highlight_set_theme(struct mkd_tray_highlight *h,
 	cand[0] = t ? "north-active-tab" : "south-active-tab";
 	cand[1] = "active-tab";
 	for (i = 0; i < 2; i++) {
-		char err[256];
-		struct mkd_frame_assets *a = mkd_frame_assets_open_side(
-			h->dir, cand[i], err, sizeof(err));
+		struct th_shared *sh = shared_open(h->dir, cand[i]);
 
-		if (a) {
-			h->assets = a;
+		if (sh) {
+			h->shared = sh;
+			h->assets = sh->assets;
 			snprintf(h->prefix, sizeof(h->prefix), "%s", cand[i]);
 			break;
 		}
