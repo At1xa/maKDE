@@ -1,9 +1,11 @@
-/* Unit and pixel-level tests for src/kde-svg.c. */
+/* Unit and pixel-level tests for src/kde-svg.c and aurorae-export.c. */
 #define _DARWIN_C_SOURCE
 #include <cairo.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +15,75 @@
 #include <unistd.h>
 #include <zlib.h>
 
-#include "../src/kde-core.h"
-#include "../src/kde-svg.h"
-#include "../src/util.h"
+static jmp_buf aurorae_jmp;
+static int aurorae_jmp_active;
+
+static void __attribute__((noreturn, format(printf, 1, 2)))
+aurorae_die(const char *fmt, ...)
+{
+	(void)fmt;
+	if (aurorae_jmp_active)
+		longjmp(aurorae_jmp, 1);
+	exit(1);
+}
+
+#define argv0 aurorae_argv0
+#define main aurorae_main
+#define die aurorae_die
+#include "../src/buttons/aurorae-export.c"
+#undef die
+#undef main
+#undef argv0
+#undef SN
+
+void die(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
+
 #include "helpers.h"
 
 char *argv0 = "kde-svg-test";
+
+static int
+run_aurorae(int argc, char **argv)
+{
+	int so, se, dn;
+	volatile int rc;
+
+	fflush(stdout);
+	fflush(stderr);
+	so = dup(STDOUT_FILENO);
+	se = dup(STDERR_FILENO);
+	dn = open("/dev/null", O_WRONLY);
+	CHECK(so >= 0 && se >= 0 && dn >= 0);
+	CHECK(dup2(dn, STDOUT_FILENO) >= 0 && dup2(dn, STDERR_FILENO) >= 0);
+	close(dn);
+	aurorae_jmp_active = 1;
+	if (setjmp(aurorae_jmp) == 0)
+		rc = aurorae_main(argc, argv);
+	else
+		rc = 1;
+	aurorae_jmp_active = 0;
+	fflush(stdout);
+	fflush(stderr);
+	CHECK(dup2(so, STDOUT_FILENO) >= 0 && dup2(se, STDERR_FILENO) >= 0);
+	close(so);
+	close(se);
+	return rc;
+}
+
+static int
+files_eq_in(const char *dir, const char *a, const char *b)
+{
+	char *pa = pathf("%s/%s", dir, a), *pb = pathf("%s/%s", dir, b);
+	size_t la = 0, lb = 0;
+	char *ba = test_read_alloc(pa, &la), *bb = test_read_alloc(pb, &lb);
+	int eq = ba && bb && la == lb && memcmp(ba, bb, la) == 0;
+
+	free(ba);
+	free(bb);
+	free(pa);
+	free(pb);
+	return eq;
+}
 
 struct gcd_render_ctx {
 	const char *svg_path;
@@ -179,9 +244,18 @@ pixel_argb(cairo_surface_t *surf, int x, int y, int *a, int *r, int *g, int *b)
 {
 	int stride = cairo_image_surface_get_stride(surf);
 	unsigned char *data = cairo_image_surface_get_data(surf);
+	cairo_format_t fmt = cairo_image_surface_get_format(surf);
 	uint32_t px;
 
 	cairo_surface_flush(surf);
+	if (fmt == CAIRO_FORMAT_RGBA128F) {
+		const float *fp = (const float *)(data + y * stride) + x * 4;
+		*r = (int)lroundf(fp[0] * 255.f);
+		*g = (int)lroundf(fp[1] * 255.f);
+		*b = (int)lroundf(fp[2] * 255.f);
+		*a = (int)lroundf(fp[3] * 255.f);
+		return;
+	}
 	memcpy(&px, data + y * stride + x * 4, sizeof(px));
 	*a = (int)((px >> 24) & 0xff);
 	*r = (int)((px >> 16) & 0xff);
@@ -775,6 +849,329 @@ main(void)
 
 		free(dcss);
 		free(lcss);
+	}
+
+	check_section("Aurorae in-process export: 80-file contract, "
+	              "fallbacks, svgz and style rejection");
+	{
+		static const char *const ks[4] = { "close", "minimize",
+		                                   "maximize", "restore" };
+		static const char *const ss[5] = { "active", "inactive",
+		                                   "hover", "pressed",
+		                                   "disabled" };
+		static const char *const dk[2] = { "", "_dark" };
+		static const char *const sc[2] = { "1x", "2x" };
+		const char *close_svg_txt =
+			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
+			"width=\"30\" height=\"20\">"
+			"<rect id=\"active-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#ff0000\"/>"
+			"<rect id=\"hover-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#00ff00\"/>"
+			"<rect id=\"inactive-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#0000ff\"/>"
+			"<rect id=\"deactivated-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#808080\"/>"
+			"</svg>";
+		const char *min_svg_txt =
+			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
+			"width=\"30\" height=\"20\">"
+			"<rect id=\"active-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#ff0000\"/>"
+			"</svg>";
+		const char *max_svg_txt =
+			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
+			"width=\"30\" height=\"20\">"
+			"<rect id=\"active-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#ff0000\"/>"
+			"<rect id=\"pressed-center\" x=\"0\" y=\"0\" "
+			"width=\"30\" height=\"20\" fill=\"#ffff00\"/>"
+			"</svg>";
+		char ath[PATH_MAX], aout[PATH_MAX], csvg[PATH_MAX],
+			cgz[PATH_MAX], ccol[PATH_MAX], p1[PATH_MAX];
+		char *uncomp = NULL;
+		size_t uncomp_len = 0;
+		cairo_surface_t *sf;
+		int k, s, d, r, count = 0, x, y;
+		int top_clear = 1, bot_clear = 1, a, cr, cg, cb;
+
+		snprintf(ath, sizeof(ath), "%s/aur-fixture", root);
+		snprintf(aout, sizeof(aout), "%s/aur-out", root);
+		snprintf(csvg, sizeof(csvg), "%s/close.svg", ath);
+		snprintf(cgz, sizeof(cgz), "%s/close.svgz", ath);
+		snprintf(ccol, sizeof(ccol), "%s/aur-test.colors", root);
+		write_rel(ath, "aur-fixturerc",
+		          "[General]\nButtonWidth=30\nButtonHeight=20\n");
+		write_rel(ath, "close.svg", close_svg_txt);
+		write_rel(ath, "minimize.svg", min_svg_txt);
+		write_rel(ath, "maximize.svg", max_svg_txt);
+
+		check_that(run_aurorae(3, (char *[]){ "aurorae-export", ath,
+		                                      aout, NULL }) == 0,
+		           "aurorae_main succeeds on disposable theme");
+		for (k = 0; k < 4; k++)
+			for (s = 0; s < 5; s++)
+				for (d = 0; d < 2; d++)
+					for (r = 0; r < 2; r++) {
+						snprintf(p1, sizeof(p1),
+						         "%s/%s_%s%s@%s.png",
+						         aout, ks[k], ss[s],
+						         dk[d], sc[r]);
+						if (mkd_file_exists(p1))
+							count++;
+					}
+		check_that(count == 80,
+		           "all 80 Aurorae runtime button files exist");
+		check_that(!files_eq_in(aout, "close_hover@2x.png",
+		                        "close_active@2x.png"),
+		           "theme hover artwork is used");
+		check_that(files_eq_in(aout, "close_pressed@2x.png",
+		                       "close_hover@2x.png"),
+		           "pressed falls back to hover");
+		check_that(files_eq_in(aout, "minimize_inactive@2x.png",
+		                       "minimize_active@2x.png"),
+		           "inactive falls back to active");
+		check_that(!files_eq_in(aout, "close_disabled@2x.png",
+		                        "close_inactive@2x.png"),
+		           "deactivated-center draws disabled");
+		check_that(files_eq_in(aout, "restore_pressed@2x.png",
+		                       "maximize_pressed@2x.png"),
+		           "restore falls back to maximize");
+		check_that(files_eq_in(aout, "close_active_dark@1x.png",
+		                       "close_active@1x.png"),
+		           "dark files repeat the artwork");
+
+		/* 30x20 aspect-fit into 44x44: y in [7.33..36.67], so rows
+		 * 0..6 and 37..43 must be completely transparent. */
+		snprintf(p1, sizeof(p1), "%s/close_active@2x.png", aout);
+		uncomp = test_read_alloc(p1, &uncomp_len);
+		sf = cairo_image_surface_create_from_png(p1);
+		check_that(cairo_surface_status(sf) == CAIRO_STATUS_SUCCESS &&
+		                   cairo_image_surface_get_width(sf) == 44 &&
+		                   cairo_image_surface_get_height(sf) == 44,
+		           "Aurorae 2x canvas is 44x44");
+		for (y = 0; y <= 6; y++)
+			for (x = 0; x < 44; x++) {
+				pixel_argb(sf, x, y, &a, &cr, &cg, &cb);
+				if (a != 0)
+					top_clear = 0;
+			}
+		for (y = 37; y < 44; y++)
+			for (x = 0; x < 44; x++) {
+				pixel_argb(sf, x, y, &a, &cr, &cg, &cb);
+				if (a != 0)
+					bot_clear = 0;
+			}
+		pixel_argb(sf, 22, 22, &a, &cr, &cg, &cb);
+		check_that(top_clear && bot_clear && a == 255 && cr > 240 &&
+		                   cg < 15 && cb < 15,
+		           "aspect-fit centering leaves top/bottom rows clear "
+		           "and fills center");
+		cairo_surface_destroy(sf);
+
+		/* .svgz identity via write_gz() -> aurorae_main(). */
+		check_that(write_gz(cgz, close_svg_txt),
+		           "writes Aurorae close.svgz");
+		unlink(csvg);
+		check_that(run_aurorae(3, (char *[]){ "aurorae-export", ath,
+		                                      aout, NULL }) == 0,
+		           "svgz Aurorae button export succeeds");
+		{
+			size_t gz_len = 0;
+			char *gz_png = test_read_alloc(p1, &gz_len);
+
+			check_that(uncomp && gz_png && uncomp_len == gz_len &&
+			                   memcmp(uncomp, gz_png, gz_len) == 0,
+			           "Aurorae .svgz renders identically to "
+			           ".svg");
+			free(gz_png);
+		}
+		free(uncomp);
+		unlink(cgz);
+
+		/* Unclosed <style id="current-color-scheme"> with colors file
+		 * must fail cleanly without hanging. */
+		write_rel(ath, "close.svg",
+		          "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+		          "width=\"30\" height=\"20\">"
+		          "<style id=\"current-color-scheme\">"
+		          ".ColorScheme-Text{color:#000;}"
+		          "<rect id=\"active-center\" width=\"30\" "
+		          "height=\"20\"/></svg>");
+		mkd_write_text(ccol,
+		               "[Colors:Window]\nForegroundNormal=255,0,0\n");
+		check_that(run_aurorae(4, (char *[]){ "aurorae-export", ath,
+		                                      aout, ccol, NULL }) != 0,
+		           "unclosed current-color-scheme style fails cleanly "
+		           "without hanging");
+		unlink(csvg);
+		check_that(run_aurorae(3, (char *[]){ "aurorae-export", ath,
+		                                      aout, NULL }) != 0,
+		           "theme without a close button fails");
+	}
+
+	check_section("kde-core tray colors, gz, qt4 strip, CSS, chain, RGB");
+	{
+		static const unsigned char corrupt_gz[] = {
+			0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0x73, 1, 0
+		};
+		static const int vals[7] = { 0, 1, 17, 127, 128, 254, 255 };
+		char bad_gz[PATH_MAX], ok_gz[PATH_MAX], kd2[PATH_MAX];
+		char hex[16], dec[32];
+		struct kde_rgb tx, bg, hi, p;
+		struct vec ch = { 0 };
+		size_t olen = 0, ri, gi, bi;
+		char *res;
+		int rt_ok = 1;
+
+		/* kde_resolve_tray_colors precedence. */
+		unsetenv("MKD_COLOR_SCHEME");
+		unsetenv("MKD_ACCENT_COLOR");
+		write_rel(data_dir, "color-schemes/CustomRed.colors",
+		          "[Colors:Window]\nForegroundNormal=221,34,51\n"
+		          "BackgroundNormal=10,20,30\n"
+		          "[Colors:Selection]\nBackgroundNormal=40,50,60\n");
+		{
+			char *red = pathf("%s/color-schemes/CustomRed.colors",
+			                  data_dir);
+			kde_resolve_tray_colors(NULL, red, NULL, &tx, &bg,
+			                        &hi);
+			check_that(tx.r == 221 && tx.g == 34 && tx.b == 51 &&
+			                   bg.r == 10 && bg.g == 20 &&
+			                   bg.b == 30 && hi.r == 40 &&
+			                   hi.g == 50 && hi.b == 60,
+			           "kde_resolve_tray_colors reads scheme");
+			kde_resolve_tray_colors(plasma_c, red, "#e93d58", &tx,
+			                        &bg, &hi);
+			check_that(tx.r == 252 && bg.r == 32 && hi.r == 233 &&
+			                   hi.g == 61 && hi.b == 88,
+			           "plasma overrides scheme and accent sets "
+			           "highlight");
+			free(red);
+		}
+		setenv("MKD_COLOR_SCHEME", "CustomRed", 1);
+		kde_resolve_tray_colors(NULL, NULL, NULL, &tx, &bg, &hi);
+		unsetenv("MKD_COLOR_SCHEME");
+		check_that(tx.r == 221 && tx.g == 34 && tx.b == 51,
+		           "MKD_COLOR_SCHEME supplies tray colors");
+
+		/* kde_read_gz: valid, cap exceeded, corrupt/truncated. */
+		snprintf(ok_gz, sizeof(ok_gz), "%s/ok.svgz", root);
+		snprintf(bad_gz, sizeof(bad_gz), "%s/corrupt.svgz", root);
+		check_that(write_gz(ok_gz, "<svg>hello</svg>"),
+		           "writes valid gz fixture");
+		res = kde_read_gz(ok_gz, 1024, &olen);
+		check_that(res && olen == 16 &&
+		                   !strcmp(res, "<svg>hello</svg>"),
+		           "kde_read_gz inflates valid gz");
+		free(res);
+		res = kde_read_gz(ok_gz, 4, &olen);
+		check_that(res == NULL, "kde_read_gz enforces maxb limit");
+		test_write_bytes(bad_gz, corrupt_gz, sizeof(corrupt_gz), 0644);
+		check_that(kde_read_gz(bad_gz, 1024, &olen) == NULL &&
+		                   kde_read_gz(NULL, 1024, &olen) == NULL,
+		           "kde_read_gz rejects corrupt/truncated gz");
+
+		/* kde_svg_strip_qt4 removes pattern-filled shapes only. */
+		{
+			const char *q =
+				"<svg><defs><pattern id=\"p1\"/></defs>"
+				"<rect fill=\"url(#p1)\"/>"
+				"<rect id=\"keep\" fill=\"#123456\"/></svg>";
+			res = kde_svg_strip_qt4(q, strlen(q), &olen);
+			check_that(
+				res && !strstr(res, "url(#p1)") &&
+					strstr(res, "id=\"keep\""),
+				"kde_svg_strip_qt4 drops qt4 pattern shape");
+			free(res);
+		}
+
+		/* kde_svg_apply_css: valid, self-closing, missing, unclosed.
+		 */
+		{
+			const char *css = ".ColorScheme-Text{color:#112233;}";
+			const char *s_ok =
+				"<svg><style id=\"current-color-scheme\">"
+				"old</style><rect/></svg>";
+			const char *s_sc =
+				"<svg><style id='current-color-scheme'/>"
+				"<rect/></svg>";
+			const char *s_no =
+				"<svg><rect "
+				"class=\"ColorScheme-Text\"/></svg>";
+			const char *s_un =
+				"<svg><style id=\"current-color-scheme\">"
+				".a{color:#000;}<rect width=\"10\"/></svg>";
+
+			res = kde_svg_apply_css(s_ok, strlen(s_ok), css, 1,
+			                        &olen);
+			check_that(res && strstr(res, css) &&
+			                   !strstr(res, "old"),
+			           "kde_svg_apply_css replaces style body");
+			free(res);
+
+			res = kde_svg_apply_css(s_sc, strlen(s_sc), css, 1,
+			                        &olen);
+			check_that(res && strstr(res, css) &&
+			                   strstr(res, "</style>"),
+			           "kde_svg_apply_css expands self-closing "
+			           "style");
+			free(res);
+
+			check_that(kde_svg_apply_css(s_no, strlen(s_no), css,
+			                             1, &olen) == NULL,
+			           "kde_svg_apply_css req=1 rejects missing");
+			res = kde_svg_apply_css(s_no, strlen(s_no), css, 0,
+			                        &olen);
+			check_that(res && strstr(res, css),
+			           "kde_svg_apply_css req=0 injects style");
+			free(res);
+
+			check_that(kde_svg_apply_css(s_un, strlen(s_un), css,
+			                             0, &olen) == NULL &&
+			                   kde_svg_apply_css(s_un,
+			                                     strlen(s_un), css,
+			                                     1, &olen) == NULL,
+			           "kde_svg_apply_css rejects unclosed style "
+			           "without hanging");
+		}
+
+		/* kde_theme_chain comma-separated X-Plasma-FallbackTheme. */
+		snprintf(kd2, sizeof(kd2), "%s/kd-comma", root);
+		write_rel(kd2,
+		          "kde/plasma/desktoptheme/comma-child/metadata.json",
+		          "{\"KPlugin\":{\"Id\":\"comma-child\"},"
+		          "\"X-Plasma-FallbackTheme\":\"no-such, breeze\"}");
+		write_rel(kd2, "kde/plasma/desktoptheme/comma-child/plasmarc",
+		          "[BlurBehindEffect]\nenabled=true\n");
+		write_rel(kd2, "kde/plasma/desktoptheme/breeze/colors",
+		          "[Colors:Window]\nBackgroundNormal=1,2,3\n");
+		kde_theme_chain("comma-child", kd2, &ch);
+		check_that(ch.n >= 2 && strstr(ch.v[0], "/comma-child") &&
+		                   strstr(ch.v[1], "/breeze"),
+		           "kde_theme_chain resolves comma FallbackTheme");
+		vfree(&ch);
+
+		/* kde_parse_color hex & decimal round-trip (7^3 = 343). */
+		for (ri = 0; ri < 7; ri++)
+			for (gi = 0; gi < 7; gi++)
+				for (bi = 0; bi < 7; bi++) {
+					snprintf(hex, sizeof(hex),
+					         "#%02x%02x%02x", vals[ri],
+					         vals[gi], vals[bi]);
+					if (!kde_parse_color(hex, &p) ||
+					    p.r != vals[ri] ||
+					    p.g != vals[gi] || p.b != vals[bi])
+						rt_ok = 0;
+					snprintf(dec, sizeof(dec), "%d,%d,%d",
+					         vals[ri], vals[gi], vals[bi]);
+					if (!kde_parse_color(dec, &p) ||
+					    p.r != vals[ri] ||
+					    p.g != vals[gi] || p.b != vals[bi])
+						rt_ok = 0;
+				}
+		check_that(rt_ok,
+		           "kde_parse_color 343-point hex/decimal round-trip");
 	}
 
 	mkd_remove_tree(root, 0);

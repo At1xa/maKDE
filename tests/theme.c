@@ -1,49 +1,43 @@
-#define _DARWIN_C_SOURCE
 #include <CommonCrypto/CommonDigest.h>
-#include <ctype.h>
-#include <stdint.h>
-#include <sys/xattr.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+
+static pid_t theme_test_spawn(char *const argv[], int out_fd, int err_fd,
+                              const char *chdir_to);
+static int theme_test_run(char *const argv[], int out_fd, int err_fd);
+static int theme_test_capture(char *const argv[], int merge_err, int null_err,
+                              char **out);
+static pid_t theme_test_waitpid(pid_t pid, int *status, int options);
+static int theme_test_elevate_run(char *const argv[], int quiet_stdout);
+
+#define mkd_spawn theme_test_spawn
+#define mkd_run theme_test_run
+#define mkd_capture theme_test_capture
+#define waitpid theme_test_waitpid
+#define elevate_run theme_test_elevate_run
+#define theme_run theme_test_entry
+#define theme_active theme_test_active
+#define theme_active_in theme_test_active_in
+#define mkd_kde_resolve_setting theme_test_kde_resolve_setting
+#include "../src/theme.c"
+#undef mkd_kde_resolve_setting
+#undef theme_active_in
+#undef theme_active
+#undef elevate_run
+#undef waitpid
+#undef mkd_capture
+#undef mkd_run
+#undef mkd_spawn
+
+int mkd_run(char *const argv[], int out_fd, int err_fd);
 
 #include "helpers.h"
 #include "../src/digest.h"
-#include "../src/icon-cache.h"
-#include "../src/util.h"
-#include "../src/theme.h"
 
-char *argv0 = "theme-test";
+char *argv0 __attribute__((weak)) = "theme-test";
 static const char *test_root;
-
-int
-elevate_once(void)
-{
-	char bn[PATH_MAX];
-
-	snprintf(bn, sizeof(bn), "%s/build/mkd-root", test_root);
-	return mkd_run((char *[]){ bn, "run", "test-sock", NULL },
-	                MKD_FD_NULL, MKD_FD_NULL);
-}
-
-int
-elevate_run(char *const av[], int quiet_stdout)
-{
-	struct vec a = { 0 };
-	char bn[PATH_MAX];
-	int i, rc;
-
-	if (!geteuid())
-		return mkd_run(av,
-		                quiet_stdout ? MKD_FD_NULL : MKD_FD_INHERIT,
-		                MKD_FD_INHERIT);
-	if (elevate_once())
-		return 1;
-	snprintf(bn, sizeof(bn), "%s/build/mkd-root", test_root);
-	mkd_vpushm(&a, bn, "run", "test-sock", (char *)0);
-	for (i = 0; av[i]; i++)
-		vpush(&a, av[i]);
-	rc = mkd_run(vargv(&a), quiet_stdout ? MKD_FD_NULL : MKD_FD_INHERIT,
-	              MKD_FD_INHERIT);
-	return vfree(&a), rc;
-}
+static int theme_hook_rcs[64];
+static int theme_hook_next;
 
 static void
 slug_for(const char *s, char *out, size_t cap)
@@ -117,8 +111,7 @@ fixture(int argc, char **argv)
 		if (argc == 3)
 			return 0;
 		CHECK(argc > 3);
-		execv(argv[3], argv + 3);
-		return 127;
+		return fixture(argc - 3, argv + 3);
 	}
 	if (!strcmp(name, "sysctl")) {
 		puts("2");
@@ -302,6 +295,127 @@ fixture(int argc, char **argv)
 	return 0;
 }
 
+static int
+run_fixture_fds(char *const argv[], int out_fd, int err_fd)
+{
+	int so = -1, se = -1, dn = -1, ac = 0, rc;
+
+	while (argv[ac])
+		ac++;
+	fflush(stdout);
+	fflush(stderr);
+	if (out_fd == MKD_FD_NULL || err_fd == MKD_FD_NULL) {
+		dn = open("/dev/null", O_WRONLY);
+		CHECK(dn >= 0);
+	}
+	if (out_fd != MKD_FD_INHERIT) {
+		so = dup(STDOUT_FILENO);
+		CHECK(so >= 0);
+		CHECK(dup2(out_fd == MKD_FD_NULL ? dn : out_fd,
+		           STDOUT_FILENO) >= 0);
+	}
+	if (err_fd != MKD_FD_INHERIT) {
+		se = dup(STDERR_FILENO);
+		CHECK(se >= 0);
+		CHECK(dup2(err_fd == MKD_FD_NULL ? dn : err_fd,
+		           STDERR_FILENO) >= 0);
+	}
+	if (dn >= 0)
+		close(dn);
+	rc = fixture(ac, (char **)argv);
+	fflush(stdout);
+	fflush(stderr);
+	if (so >= 0) {
+		CHECK(dup2(so, STDOUT_FILENO) >= 0);
+		close(so);
+	}
+	if (se >= 0) {
+		CHECK(dup2(se, STDERR_FILENO) >= 0);
+		close(se);
+	}
+	return rc;
+}
+
+static pid_t
+theme_test_spawn(char *const argv[], int out_fd, int err_fd,
+                 const char *chdir_to)
+{
+	int rc, slot;
+
+	(void)chdir_to;
+	rc = run_fixture_fds(argv, out_fd, err_fd);
+	slot = theme_hook_next++ & 63;
+	theme_hook_rcs[slot] = rc;
+	return (pid_t)(100000 + slot);
+}
+
+static int
+theme_test_run(char *const argv[], int out_fd, int err_fd)
+{
+	return run_fixture_fds(argv, out_fd, err_fd);
+}
+
+static int
+theme_test_capture(char *const argv[], int merge_err, int null_err, char **out)
+{
+	char cap[PATH_MAX];
+	int fd, rc, ef;
+
+	snprintf(cap, sizeof(cap), "%s/cap.out", test_root);
+	fd = open(cap, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	CHECK(fd >= 0);
+	ef = merge_err ? fd : null_err ? MKD_FD_NULL : MKD_FD_INHERIT;
+	rc = run_fixture_fds(argv, fd, ef);
+	close(fd);
+	*out = test_read_alloc(cap, NULL);
+	unlink(cap);
+	return rc;
+}
+
+static pid_t
+theme_test_waitpid(pid_t pid, int *status, int options)
+{
+	if (pid >= 100000 && pid < 100064) {
+		if (status)
+			*status = (theme_hook_rcs[pid - 100000] & 0xff) << 8;
+		return pid;
+	}
+	return waitpid(pid, status, options);
+}
+
+static int
+theme_test_elevate_once(void)
+{
+	char bn[PATH_MAX];
+
+	snprintf(bn, sizeof(bn), "%s/build/mkd-root", test_root);
+	return theme_test_run((char *[]){ bn, "run", "test-sock", NULL },
+	                      MKD_FD_NULL, MKD_FD_NULL);
+}
+
+static int
+theme_test_elevate_run(char *const av[], int quiet_stdout)
+{
+	struct vec a = { 0 };
+	char bn[PATH_MAX];
+	int i, rc;
+
+	if (!geteuid())
+		return theme_test_run(
+			av, quiet_stdout ? MKD_FD_NULL : MKD_FD_INHERIT,
+			MKD_FD_INHERIT);
+	if (theme_test_elevate_once())
+		return 1;
+	snprintf(bn, sizeof(bn), "%s/build/mkd-root", test_root);
+	mkd_vpushm(&a, bn, "run", "test-sock", (char *)0);
+	for (i = 0; av[i]; i++)
+		vpush(&a, av[i]);
+	rc = theme_test_run(vargv(&a),
+	                    quiet_stdout ? MKD_FD_NULL : MKD_FD_INHERIT,
+	                    MKD_FD_INHERIT);
+	return vfree(&a), rc;
+}
+
 static void
 check_stage_cleaned(const char *last_stage, const char *tmp,
                     const char *data_dir)
@@ -317,207 +431,6 @@ check_stage_cleaned(const char *last_stage, const char *tmp,
 	CHECK(!test_exists(b1) && !test_exists(b2));
 	free(b1);
 	free(b2);
-}
-
-static void
-test_theme_active(const char *tmp)
-{
-	char *store = pathf("%s/icon-store", tmp);
-	char *missing = pathf("%s/no-such-store", tmp);
-	char *outside = pathf("%s/outside.isdata", tmp);
-	char *bad_nm, *good_nm, *link_nm, *dir_nm;
-	char tag64[65], tag65[66];
-
-	hex64("theme-active-tag", tag64);
-	memcpy(tag65, tag64, 64);
-	tag65[64] = '0';
-	tag65[65] = '\0';
-
-	mkdir_p(store);
-	CHECK(setenv("MKD_ICON_STORE", missing, 1) == 0);
-	CHECK(theme_active() == 0);
-
-	CHECK(setenv("MKD_ICON_STORE", store, 1) == 0);
-	CHECK(theme_active() == 0);
-
-	/* Invalid filename with valid 64-byte xattr must not count. */
-	bad_nm = pathf("%s/not-a-uuid.isdata", store);
-	test_write_text(bad_nm, "bytes");
-	CHECK(setxattr(bad_nm, "org.makde.icon-theme", tag64, 64, 0,
-	               XATTR_NOFOLLOW) == 0);
-	CHECK(theme_active() == 0);
-
-	/* Symlink with valid UUID pointing to tagged file must not count. */
-	test_write_text(outside, "bytes");
-	CHECK(setxattr(outside, "org.makde.icon-theme", tag64, 64, 0,
-	               XATTR_NOFOLLOW) == 0);
-	link_nm =
-		pathf("%s/11111111-2222-3333-4444-555555555555.isdata", store);
-	CHECK(symlink(outside, link_nm) == 0);
-	CHECK(theme_active() == 0);
-
-	/* Directory with valid UUID and 64-byte xattr must not count. */
-	dir_nm =
-		pathf("%s/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.isdata", store);
-	mkdir_p(dir_nm);
-	CHECK(setxattr(dir_nm, "org.makde.icon-theme", tag64, 64, 0,
-	               XATTR_NOFOLLOW) == 0);
-	CHECK(theme_active() == 0);
-
-	/* Valid UUID regular file: missing, short, and too-long xattrs fail;
-	 * exact 64-byte xattr activates; removexattr deactivates. */
-	good_nm =
-		pathf("%s/01234567-89AB-CDEF-0123-456789ABCDEF.isdata", store);
-	test_write_text(good_nm, "icon");
-	CHECK(theme_active() == 0);
-	CHECK(setxattr(good_nm, "org.makde.icon-theme", tag64, 16, 0,
-	               XATTR_NOFOLLOW) == 0);
-	CHECK(theme_active() == 0);
-	CHECK(setxattr(good_nm, "org.makde.icon-theme", tag65, 65, 0,
-	               XATTR_NOFOLLOW) == 0);
-	CHECK(theme_active() == 0);
-	CHECK(setxattr(good_nm, "org.makde.icon-theme", tag64, 64, 0,
-	               XATTR_NOFOLLOW) == 0);
-	CHECK(theme_active() == 1);
-	CHECK(removexattr(good_nm, "org.makde.icon-theme", XATTR_NOFOLLOW) ==
-	      0);
-	CHECK(theme_active() == 0);
-
-	unsetenv("MKD_ICON_STORE");
-	free(bad_nm);
-	free(good_nm);
-	free(link_nm);
-	free(dir_nm);
-	free(outside);
-	free(missing);
-	free(store);
-}
-
-static void
-test_icon_table_resolution(const char *tmp)
-{
-	char *res, *path, *sdir = pathf("%s/search", tmp);
-	const char *sdirs[1];
-
-	sdirs[0] = sdir;
-	CHECK(setenv("THEME", "/custom/theme.tsv", 1) == 0);
-	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
-	CHECK(res && !strcmp(res, "/custom/theme.tsv"));
-	free(res);
-	unsetenv("THEME");
-
-	/* Default fallback is config/icons.tsv. */
-	res = mkd_resolve_icon_table(tmp, NULL, sdirs, 1);
-	path = pathf("%s/config/icons.tsv", tmp);
-	CHECK(res && !strcmp(res, path));
-	free(res);
-	res = mkd_resolve_icon_table(tmp, "missing", sdirs, 1);
-	CHECK(res && !strcmp(res, path));
-	free(res);
-	free(path);
-
-	/* Precedence: root/config > root/themes > search/config >
-	 * search/themes. */
-	test_write_textf(sdir, "themes/breeze.tsv", "place\tfolder\tred\n");
-	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
-	path = pathf("%s/themes/breeze.tsv", sdir);
-	CHECK(res && !strcmp(res, path));
-	free(res);
-	free(path);
-
-	test_write_textf(sdir, "config/breeze.tsv", "place\tfolder\tred\n");
-	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
-	path = pathf("%s/config/breeze.tsv", sdir);
-	CHECK(res && !strcmp(res, path));
-	free(res);
-	free(path);
-
-	test_write_textf(tmp, "themes/breeze.tsv", "place\tfolder\tred\n");
-	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
-	path = pathf("%s/themes/breeze.tsv", tmp);
-	CHECK(res && !strcmp(res, path));
-	free(res);
-	free(path);
-
-	test_write_textf(tmp, "config/breeze.tsv", "place\tfolder\tred\n");
-	res = mkd_resolve_icon_table(tmp, "breeze", sdirs, 1);
-	path = pathf("%s/config/breeze.tsv", tmp);
-	CHECK(res && !strcmp(res, path));
-	free(res);
-	free(path);
-	free(sdir);
-}
-
-static void
-test_kde_setting_resolution(const char *tmp)
-{
-	char home[PATH_MAX], xdg[PATH_MAX], data[PATH_MAX], path[PATH_MAX],
-		out[256];
-
-	snprintf(home, sizeof(home), "%s/rs-home", tmp);
-	snprintf(xdg, sizeof(xdg), "%s/rs-xdg", tmp);
-	snprintf(data, sizeof(data), "%s/rs-data", tmp);
-	unsetenv("MKD_THEME");
-	unsetenv("MKD_ICON_THEME");
-	unsetenv("MKD_COLOR_SCHEME");
-	unsetenv("MKD_LOOK_AND_FEEL");
-	unsetenv("MKD_CONFIG_DIR");
-	unsetenv("XDG_CONFIG_HOME");
-	CHECK(setenv("HOME", home, 1) == 0);
-	CHECK(setenv("XDG_DATA_HOME", xdg, 1) == 0);
-	CHECK(setenv("MKD_DATA_DIR", data, 1) == 0);
-
-	test_write_textf(home, ".config/makde/config.json",
-	                 "{\"theme\": \"test\"}\n");
-	test_write_textf(home, ".config/makde/themes/test.json",
-	                 "{\"lookAndFeel\":\"org.test.lnf\","
-	                 "\"plasmaTheme\":\"test-plasma\","
-	                 "\"colorScheme\":\"TestScheme\","
-	                 "\"iconTheme\":\"test-icons\"}\n");
-	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                              "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "test-plasma"));
-	CHECK(mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons",
-	                              "Theme", "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "test-icons"));
-	CHECK(mkd_kde_resolve_setting("MKD_COLOR_SCHEME",
-	                              "kdeglobals][General", "ColorScheme",
-	                              "Oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "TestScheme"));
-
-	test_write_textf(xdg,
-	                 "plasma/look-and-feel/org.test.lnf/contents/defaults",
-	                 "[plasmarc][Theme]\nname=lnf-plasma\n"
-	                 "[kdeglobals][Icons]\nTheme=lnf-icons\n");
-	test_write_textf(home, ".config/makde/themes/test.json",
-	                 "{\"lookAndFeel\":\"org.test.lnf\"}\n");
-	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                              "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "lnf-plasma"));
-	CHECK(mkd_kde_resolve_setting("MKD_ICON_THEME", "kdeglobals][Icons",
-	                              "Theme", "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "lnf-icons"));
-
-	test_write_textf(
-		data, "kde/plasma/look-and-feel/org.kde.override/contents/defaults",
-		"[plasmarc][Theme]\nname=override-plasma\n");
-	CHECK(setenv("MKD_LOOK_AND_FEEL", "org.kde.override", 1) == 0);
-	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                              "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "override-plasma"));
-
-	CHECK(setenv("MKD_THEME", "env-plasma", 1) == 0);
-	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                              "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "env-plasma"));
-
-	unsetenv("MKD_THEME");
-	unsetenv("MKD_LOOK_AND_FEEL");
-	snprintf(path, sizeof(path), "%s/.config/makde", home);
-	mkd_remove_tree(path, 0);
-	CHECK(mkd_kde_resolve_setting("MKD_THEME", "plasmarc][Theme", "name",
-	                              "oxygen", out, sizeof(out)));
-	CHECK(!strcmp(out, "oxygen"));
 }
 
 static void
@@ -563,6 +476,62 @@ file_eq_bytes(const char *path, const void *want, size_t len)
 	n = read(fd, buf, len);
 	close(fd);
 	return n == (ssize_t)len && memcmp(buf, want, len) == 0;
+}
+
+static void
+test_icon_xattr_and_name_strictness(const char *tmp)
+{
+	static const char *const bad_names[] = {
+		NULL,
+		"",
+		"01234567-89ab-cdef-0123-456789abcdef.isdata",
+		"01234567-89AB-CDEF-0123-456789ABCDE.isdata",
+		"01234567-89AB-CDEF-0123-456789ABCDEFF.isdata",
+		"0123456789AB-CDEF-0123-456789ABCDEF-.isdata",
+		"01234567-89AB-CDEF-0123-456789ABCDEF.png",
+		"../01234567-89AB-CDEF-0123-456789ABCDEF.isdata",
+		"01234567-89AB-CDEF-0123-456789ABCDEG.isdata",
+	};
+	char tag_a[65], tag_b[65], tag_65[66], bad_hex[64];
+	char *f_reg, *f_link;
+	size_t i;
+
+	CHECK(mkd_icon_valid_name(
+		"01234567-89AB-CDEF-0123-456789ABCDEF.isdata"));
+	for (i = 0; i < TEST_LEN(bad_names); i++)
+		CHECK(!mkd_icon_valid_name(bad_names[i]));
+
+	hex64("xattr-a", tag_a);
+	hex64("xattr-b", tag_b);
+	memcpy(tag_65, tag_a, 64);
+	tag_65[64] = '0';
+	tag_65[65] = '\0';
+	memset(bad_hex, 'z', sizeof(bad_hex));
+
+	f_reg = pathf("%s/xattr-reg.isdata", tmp);
+	f_link = pathf("%s/xattr-link.isdata", tmp);
+	CHECK(!mkd_icon_has_xattr(f_reg, NULL));
+	test_write_text(f_reg, "bytes");
+	CHECK(!mkd_icon_has_xattr(f_reg, NULL));
+	CHECK(setxattr(f_reg, MKD_ICON_XATTR, tag_a, 63, 0, XATTR_NOFOLLOW) ==
+	              0 &&
+	      !mkd_icon_has_xattr(f_reg, NULL));
+	CHECK(setxattr(f_reg, MKD_ICON_XATTR, tag_65, 65, 0, XATTR_NOFOLLOW) ==
+	              0 &&
+	      !mkd_icon_has_xattr(f_reg, NULL));
+	CHECK(setxattr(f_reg, MKD_ICON_XATTR, bad_hex, 64, 0,
+	               XATTR_NOFOLLOW) == 0 &&
+	      !mkd_icon_has_xattr(f_reg, NULL));
+	CHECK(setxattr(f_reg, MKD_ICON_XATTR, tag_a, 64, 0, XATTR_NOFOLLOW) ==
+	              0 &&
+	      mkd_icon_has_xattr(f_reg, NULL) == 1 &&
+	      mkd_icon_has_xattr(f_reg, tag_a) == 1 &&
+	      mkd_icon_has_xattr(f_reg, tag_b) == 0);
+	CHECK(symlink(f_reg, f_link) == 0 &&
+	      mkd_icon_has_xattr(f_link, NULL) == 0 &&
+	      mkd_icon_has_xattr(f_link, tag_a) == 0);
+	free(f_reg);
+	free(f_link);
 }
 
 static void
@@ -619,16 +588,16 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	               XATTR_NOFOLLOW) == 0);
 
 	CHECK(mkd_run((char *[]){ core, "reset-delete", (char *)u_stock,
-	                           (char *)u_tagged, (char *)u_badtag,
-	                           (char *)u_nonhex, NULL },
-	               MKD_FD_NULL, MKD_FD_NULL) == 0);
+	                          (char *)u_tagged, (char *)u_badtag,
+	                          (char *)u_nonhex, NULL },
+	              MKD_FD_NULL, MKD_FD_NULL) == 0);
 	CHECK(!mkd_file_exists(p_tagged));
 	CHECK(file_eq_bytes(p_stock, "stock-orig", 10));
 	CHECK(file_eq_bytes(p_badtag, "short-xattr", 11));
 	CHECK(file_eq_bytes(p_nonhex, "nonhex-xattr", 12));
 	CHECK(mkd_run((char *[]){ core, "reset-delete", "../escape.isdata",
-	                           NULL },
-	               MKD_FD_NULL, MKD_FD_NULL) != 0);
+	                          NULL },
+	              MKD_FD_NULL, MKD_FD_NULL) != 0);
 
 	/* Atomic apply: invalid/missing staged replacements fail BEFORE
 	 * replacing STORE/<nm>, leaving the existing entry intact. */
@@ -649,7 +618,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	test_write_textf(st_sha, "manifest.tsv", mf);
 	free(mf);
 	CHECK(mkd_run((char *[]){ core, "apply", st_sha, NULL }, MKD_FD_NULL,
-	               MKD_FD_NULL) != 0);
+	              MKD_FD_NULL) != 0);
 	CHECK(file_eq_bytes(p_apply, orig_bm, sizeof(orig_bm)));
 
 	/* 2. Bad icon bitmap header even with matching SHA */
@@ -661,7 +630,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	test_write_textf(st_hdr, "manifest.tsv", mf);
 	free(mf);
 	CHECK(mkd_run((char *[]){ core, "apply", st_hdr, NULL }, MKD_FD_NULL,
-	               MKD_FD_NULL) != 0);
+	              MKD_FD_NULL) != 0);
 	CHECK(file_eq_bytes(p_apply, orig_bm, sizeof(orig_bm)));
 
 	/* 3. Missing replacement file */
@@ -669,8 +638,8 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	mf = pathf("%s\t%s\t%s\n", u_apply, orig_sha, new_sha);
 	test_write_textf(st_miss, "manifest.tsv", mf);
 	free(mf);
-	CHECK(mkd_run((char *[]){ core, "apply", st_miss, NULL },
-	               MKD_FD_NULL, MKD_FD_NULL) != 0);
+	CHECK(mkd_run((char *[]){ core, "apply", st_miss, NULL }, MKD_FD_NULL,
+	              MKD_FD_NULL) != 0);
 	CHECK(file_eq_bytes(p_apply, orig_bm, sizeof(orig_bm)));
 
 	/* 4. Valid staged replacement atomically replaces and tags entry */
@@ -682,7 +651,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 	test_write_textf(st_ok, "manifest.tsv", mf);
 	free(mf);
 	CHECK(mkd_run((char *[]){ core, "apply", st_ok, NULL }, MKD_FD_NULL,
-	               MKD_FD_NULL) == 0);
+	              MKD_FD_NULL) == 0);
 	CHECK(file_eq_bytes(p_apply, new_bm, sizeof(new_bm)));
 	CHECK(mkd_icon_has_xattr(p_apply, new_sha) == 1);
 
@@ -695,7 +664,7 @@ test_icon_cache_real(const char *tmp, const char *binary)
 
 	/* reset-themed removes the newly tagged entry and preserves stock. */
 	CHECK(mkd_run((char *[]){ core, "reset-themed", NULL }, MKD_FD_NULL,
-	               MKD_FD_NULL) == 0);
+	              MKD_FD_NULL) == 0);
 	CHECK(!mkd_file_exists(p_apply));
 	CHECK(file_eq_bytes(p_stock, "stock-orig", 10));
 
@@ -714,24 +683,14 @@ test_icon_cache_real(const char *tmp, const char *binary)
 }
 
 int
-main(int argc, char **argv)
+test_theme_unit(void)
 {
 	char tmp[PATH_MAX], binary[PATH_MAX], slug[PATH_MAX];
 	char *table, *fstate, *last_stage, *data_dir, *trace, *app, *body;
 	char *path, *home, *xdg_cfg;
-	const char *tools[] = { "build/foldericon-core", "build/appicon-core",
-	                        "build/mkd-root", "bin/sysctl" };
+	int saved_out, devnull;
 
-	if (getenv("MKD_THEME_TRACE") &&
-	    strcmp(argv[0], getenv("MKD_THEME_BINARY")))
-		return fixture(argc, argv);
-	argv0 = "theme-test";
-	setvbuf(stdout, NULL, _IOLBF, 0);
-	if (argc >= 4 && !strcmp(argv[1], "--run")) {
-		test_root = argv[2];
-		return theme_run(test_root, argv[3], argc - 4, argv + 4);
-	}
-	CHECK(realpath(argv[0], binary));
+	CHECK(mkd_proc_path(getpid(), binary, sizeof(binary)));
 	test_mkdtemp(tmp, sizeof(tmp), "mkd-theme");
 	test_root = tmp;
 	data_dir = pathf("%s/data", tmp);
@@ -755,8 +714,6 @@ main(int argc, char **argv)
 	free(body);
 	test_write_textf(tmp, "assets/icons/places/red/16.png", "red");
 	test_write_textf(tmp, "build/assets/icons/places/blue/16.png", "blue");
-	test_symlink_tools(binary, tmp, tools, TEST_LEN(tools));
-	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp);
 	unsetenv("XDG_DATA_HOME");
 	unsetenv("XDG_CONFIG_HOME");
 	unsetenv("MKD_CONFIG_DIR");
@@ -766,11 +723,16 @@ main(int argc, char **argv)
 	CHECK(!setenv("MKD_THEME_TRACE", trace, 1) &&
 	      !setenv("MKD_THEME_FSTATE", fstate, 1) &&
 	      !setenv("MKD_THEME_LAST_STAGE", last_stage, 1) &&
-	      !setenv("MKD_THEME_BINARY", binary, 1) &&
 	      !setenv("MKD_ROOT", tmp, 1) &&
 	      !setenv("MKD_DATA_DIR", data_dir, 1) &&
-	      !setenv("HOME", home, 1) && !setenv("PATH", path, 1));
-	free(path);
+	      !setenv("HOME", home, 1));
+
+	fflush(stdout);
+	saved_out = dup(STDOUT_FILENO);
+	devnull = open("/dev/null", O_WRONLY);
+	CHECK(saved_out >= 0 && devnull >= 0);
+	CHECK(dup2(devnull, STDOUT_FILENO) >= 0);
+	close(devnull);
 
 	/* DRY_RUN=1: prepares, deduplicates shared bitmaps via forget,
 	 * runs check-size, skips apply/mkd-root, cleans up stage dir. */
@@ -847,17 +809,13 @@ main(int argc, char **argv)
 	CHECK(theme_run(test_root, "status", 0, NULL) != 0);
 	CHECK(theme_run(test_root, "verify", 0, NULL) != 0);
 
-	/* theme_active() real xattr checks against MKD_ICON_STORE. */
-	test_theme_active(tmp);
+	/* In-process UUID name & XATTR_NOFOLLOW strictness checks. */
+	test_icon_xattr_and_name_strictness(tmp);
 
 	/* Real foldericon-core reset-delete and atomic apply guarantees. */
 	test_icon_cache_real(tmp, binary);
 
-	/* mkd_resolve_icon_table() config/icons.tsv + per-theme lookup. */
-	test_icon_table_resolution(tmp);
-
-	/* Dynamic place host auto + ~/.config/makde/config.json user overlay.
-	 */
+	/* Dynamic place host auto + ~/.config/makde/config.json overlay. */
 	{
 		char *host_tbl = pathf("%s/host.tsv", tmp);
 		char *lap =
@@ -935,8 +893,15 @@ main(int argc, char **argv)
 		free(batch_tbl);
 	}
 
-	test_kde_setting_resolution(tmp);
+	fflush(stdout);
+	CHECK(dup2(saved_out, STDOUT_FILENO) >= 0);
+	close(saved_out);
+
 	unsetenv("MKD_THEME_TRACE");
+	unsetenv("MKD_THEME_FSTATE");
+	unsetenv("MKD_THEME_LAST_STAGE");
+	unsetenv("MKD_ROOT");
+	unsetenv("MKD_DATA_DIR");
 	mkd_remove_tree(tmp, 0);
 	free(data_dir);
 	free(home);
@@ -947,7 +912,20 @@ main(int argc, char **argv)
 	free(trace);
 	free(app);
 	puts("PASS: backup-free icon theme staging, dedup, status, restore "
-	     "and "
-	     "xattr detection");
+	     "and xattr detection");
 	return 0;
+}
+
+int __attribute__((weak))
+elevate_run(char *const av[], int quiet_stdout)
+{
+	return theme_test_elevate_run(av, quiet_stdout);
+}
+
+int __attribute__((weak))
+main(void)
+{
+	argv0 = "theme-test";
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	return test_theme_unit();
 }

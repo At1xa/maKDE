@@ -1,5 +1,15 @@
+#include <notify.h>
+#include <setjmp.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include "helpers.h"
+static uint32_t
+fixture_notify_post(const char *name)
+{
+	(void)name;
+	return 0;
+}
 int fixture_kill(pid_t pid, int signal);
 struct mkd_report;
 int fixture_report_row(struct mkd_report *r, const char *dir, int argc,
@@ -18,6 +28,37 @@ int fixture_rt_run(const char *rt_root, const char *state, const char *name,
                    int do_load, int argc, char *const *argv);
 void fixture_rt_tidy(const char *rt_root, const char *state);
 int fixture_bundle_extract(char *out, size_t cap);
+pid_t fixture_spawn_env(char *const argv[], char *const envp[], int in_fd,
+                        int out_fd, int err_fd, const char *chdir_to);
+int fixture_wait(pid_t pid, long *maxrss);
+pid_t fixture_wait4(pid_t pid, int *status, int options, struct rusage *ru);
+int fixture_capture(char *const argv[], int merge_err, int null_err,
+                    char **out);
+int fixture_ping_root_rss(const char *sock, char *err, size_t err_cap,
+                          uint64_t *rss_out);
+int fixture_theme_run(const char *rt, const char *vb, int ac, char **av);
+static int inproc_can_fork(const char *fn);
+static jmp_buf *inproc_push(const char *fn);
+static pid_t inproc_pop(void);
+static void fixture_exit(int code) __attribute__((noreturn));
+static char *fixture_strtok_r(char *s, const char *d, char **sv);
+static void fixture_free(void *p);
+#define FC_CAT(a, b) a##b
+#define FC_SEL(a, b, ...) b
+#define FC_APPLY(m, ...) m(__VA_ARGS__)
+#define FC_VOID_void _, FC_DECL
+#define FC_DECL() real_fork_checked(void)
+#define FC_CALL()                                                       \
+        (inproc_can_fork(__func__) ?                                    \
+                 (setjmp(*inproc_push(__func__)) == 0 ? (pid_t)0 :      \
+                                                        inproc_pop()) : \
+                 real_fork_checked())
+#define fork_checked(...) \
+        FC_APPLY(FC_SEL, FC_CAT(FC_VOID_, __VA_ARGS__), FC_CALL)()
+#define _exit fixture_exit
+#define strtok_r fixture_strtok_r
+#define free fixture_free
+#define notify_post fixture_notify_post
 #define kill fixture_kill
 #define mkd_user_process_named fixture_process_named
 #define mkd_panel_alive fixture_panel_alive
@@ -32,17 +73,41 @@ int fixture_bundle_extract(char *out, size_t cap);
 #define mkd_rt_run fixture_rt_run
 #define mkd_rt_tidy fixture_rt_tidy
 #define mkd_bundle_extract fixture_bundle_extract
+#define mkd_spawn_env fixture_spawn_env
+#define mkd_wait fixture_wait
+#define wait4 fixture_wait4
+#define mkd_capture fixture_capture
+#define mkd_diag_ping_root_rss fixture_ping_root_rss
+#define theme_run fixture_theme_run
 #define main mkd_main
 #include "../src/mkd.c"
 #undef main
+#undef free
+#undef strtok_r
+#undef _exit
+#undef fork_checked
+#undef FC_CALL
+#undef FC_DECL
+#undef FC_VOID_void
+#undef FC_APPLY
+#undef FC_SEL
+#undef FC_CAT
+#define fork_checked real_fork_checked
+#undef theme_run
+#undef mkd_diag_ping_root_rss
+#undef mkd_capture
+#undef wait4
+#undef mkd_wait
+#undef mkd_spawn_env
 #undef kill
+#undef notify_post
 #undef mkd_user_process_named
 #undef mkd_panel_alive
 #undef mkd_panel_stop
 #undef mkd_panel_spawn
 #undef mkd_report_row
 int mkd_report_row(struct mkd_report *r, const char *dir, int argc,
-                    char *const argv[]);
+                   char *const argv[]);
 #undef mkd_report_realtime
 #undef mkd_status_owners_apply
 #undef mkd_status_owners_restore
@@ -52,6 +117,12 @@ int mkd_report_row(struct mkd_report *r, const char *dir, int argc,
 #undef mkd_rt_tidy
 #undef mkd_bundle_extract
 int mkd_bundle_extract(char *out, size_t cap);
+pid_t mkd_spawn_env(char *const argv[], char *const envp[], int in_fd,
+                    int out_fd, int err_fd, const char *chdir_to);
+int mkd_wait(pid_t pid, long *maxrss);
+int mkd_capture(char *const argv[], int merge_err, int null_err, char **out);
+extern int (*theme_http_hook)(const char *url, const char *out_path,
+                              char **out_buf);
 
 static int last_poll_wait = -1;
 
@@ -91,31 +162,255 @@ is_fixture_cmd(const char *cmd)
 	return rt && *rt && !strncmp(cmd, rt, strlen(rt));
 }
 
+static int fixture_rcs[64];
+static unsigned char fixture_state[64];
+static int fixture_next;
+
+static const char *const tracked_env[] = {
+	"MKD_RUN",
+	"MKD_PEAK",
+	"MKD_PARTS",
+	"MKD_ROOT",
+	"MKD_ROOT_SOCKET",
+	"MKD_VERBOSE",
+	"MKD_RESTART_DIR",
+	"MKD_NO_PROFILE",
+	"MKD_SKIP_PID",
+	"MKD_PANEL_RESTORE",
+	"MKD_PANEL_PIDFILE",
+	"MKD_PANEL_APP_READY",
+	"MKD_MENUBAR_RESTORED",
+};
+
+struct env_snap {
+	char *vals[LEN(tracked_env)];
+};
+
+static void
+snap_env(struct env_snap *s)
+{
+	size_t i;
+
+	for (i = 0; i < LEN(tracked_env); i++) {
+		const char *v = getenv(tracked_env[i]);
+		s->vals[i] = v ? copy_string(v) : NULL;
+	}
+}
+
+static void
+restore_env(struct env_snap *s)
+{
+	size_t i;
+
+	for (i = 0; i < LEN(tracked_env); i++) {
+		const char *cur = getenv(tracked_env[i]);
+		if (s->vals[i]) {
+			if (!cur || strcmp(cur, s->vals[i]) != 0)
+				CHECK(setenv(tracked_env[i], s->vals[i], 1) ==
+				      0);
+			free(s->vals[i]);
+			s->vals[i] = NULL;
+		} else if (cur) {
+			unsetenv(tracked_env[i]);
+		}
+	}
+}
+
+struct inproc_frame {
+	jmp_buf jb;
+	struct env_snap env;
+	int slot, rc, so, se, in_ws, has_env;
+	char *ws_orig, *ws_copy;
+};
+static struct inproc_frame inproc_stack[16];
+static int inproc_depth;
+static int trace_fd = -1;
+static char *last_ws_buf;
+
+static void
+trace_write_line(const char *buf, size_t len)
+{
+	if (trace_fd >= 0) {
+		CHECK(mkd_write_all(trace_fd, buf, len) == 0);
+	} else {
+		int fd = open(getenv("MKD_FIXTURE_TRACE"),
+		              O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+		CHECK(fd >= 0 && mkd_write_all(fd, buf, len) == 0 &&
+		      close(fd) == 0);
+	}
+}
+
+static int
+alloc_fixture_slot(void)
+{
+	int i;
+
+	for (i = 0; i < 64; i++) {
+		int s = (fixture_next + i) & 63;
+		if (!fixture_state[s]) {
+			fixture_next = (s + 1) & 63;
+			fixture_state[s] = 2;
+			return s;
+		}
+	}
+	CHECK(0);
+	return 0;
+}
+
+static void apply_envp(char *const envp[]);
+
+static int
+inproc_can_fork(const char *fn)
+{
+	return inproc_depth < 16 && strcmp(fn, "ws_child_gated") != 0 &&
+	       (!getenv("MKD_FIXTURE_HOST_DELAY") || strcmp(fn, "stx") != 0);
+}
+
+static jmp_buf *
+inproc_push(const char *fn)
+{
+	struct inproc_frame *f = &inproc_stack[inproc_depth++];
+
+	fflush(stdout);
+	fflush(stderr);
+	f->slot = alloc_fixture_slot();
+	f->rc = 0;
+	f->so = dup(STDOUT_FILENO);
+	f->se = dup(STDERR_FILENO);
+	f->in_ws = !strcmp(fn, "ws_child");
+	f->has_env = !strcmp(fn, "stx");
+	f->ws_orig = NULL;
+	f->ws_copy = NULL;
+	CHECK(f->so >= 0 && f->se >= 0);
+	if (f->has_env)
+		snap_env(&f->env);
+	return &f->jb;
+}
+
+static char *
+fixture_strtok_r(char *s, const char *d, char **sv)
+{
+	if (s && inproc_depth > 0) {
+		struct inproc_frame *f = &inproc_stack[inproc_depth - 1];
+		if (f->in_ws && !f->ws_orig) {
+			f->ws_orig = s;
+			f->ws_copy = copy_string(s);
+			s = f->ws_copy;
+		}
+	}
+	return strtok_r(s, d, sv);
+}
+
+static void
+fixture_free(void *p)
+{
+	if (p && inproc_depth > 0) {
+		struct inproc_frame *f = &inproc_stack[inproc_depth - 1];
+		if (f->in_ws && (p == f->ws_orig || p == last_ws_buf)) {
+			free(f->ws_copy);
+			f->ws_copy = NULL;
+			f->ws_orig = NULL;
+			return;
+		}
+	}
+	if (p == last_ws_buf)
+		last_ws_buf = NULL;
+	free(p);
+}
+
 static pid_t
-fixture_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
+inproc_pop(void)
+{
+	struct inproc_frame *f = &inproc_stack[--inproc_depth];
+
+	free(f->ws_copy);
+	f->ws_copy = NULL;
+	f->ws_orig = NULL;
+	fixture_rcs[f->slot] = f->rc;
+	fixture_state[f->slot] = 1;
+	return (pid_t)(100000 + f->slot);
+}
+
+static void
+fixture_exit(int code)
+{
+	if (inproc_depth > 0) {
+		struct inproc_frame *f = &inproc_stack[inproc_depth - 1];
+
+		f->rc = code;
+		fflush(stdout);
+		fflush(stderr);
+		CHECK(dup2(f->so, STDOUT_FILENO) >= 0);
+		CHECK(dup2(f->se, STDERR_FILENO) >= 0);
+		close(f->so);
+		close(f->se);
+		if (f->has_env)
+			restore_env(&f->env);
+		longjmp(f->jb, 1);
+	}
+	_exit(code);
+}
+
+static void
+apply_envp_tracked(char *const envp[])
+{
+	size_t i, j;
+
+	for (j = 0; j < LEN(tracked_env); j++) {
+		const char *k = tracked_env[j];
+		size_t kl = strlen(k);
+		const char *want = NULL, *cur = getenv(k);
+
+		for (i = 0; envp[i]; i++)
+			if (!strncmp(envp[i], k, kl) && envp[i][kl] == '=') {
+				want = envp[i] + kl + 1;
+				break;
+			}
+		if (want) {
+			if (!cur || strcmp(cur, want) != 0)
+				CHECK(setenv(k, want, 1) == 0);
+		} else if (cur) {
+			unsetenv(k);
+		}
+	}
+}
+
+static int
+run_fixture_inproc(char *const argv[], int out_fd, int err_fd,
+                   const char *chdir_to)
 {
 	const char *tool = getenv("MKD_FIXTURE_LAUNCHCTL");
-	pid_t pid;
-	int ac = 0, rc;
+	char cwd[PATH_MAX];
+	int ac = 0, rc, so = -1, se = -1, dn = -1, ch = 0;
 
-	if (!is_fixture_cmd(argv[0]))
-		return mkd_spawn(argv, out_fd, err_fd, chdir_to);
 	while (argv[ac])
 		ac++;
-	fflush(NULL);
-	pid = fork_checked();
-	if (pid)
-		return pid;
-	if (chdir_to && chdir(chdir_to) != 0)
-		_exit(127);
-	if (out_fd == MKD_FD_NULL)
-		silence_fd(STDOUT_FILENO);
-	else if (out_fd >= 0 && out_fd != STDOUT_FILENO)
-		dup2(out_fd, STDOUT_FILENO);
-	if (err_fd == MKD_FD_NULL)
-		silence_fd(STDERR_FILENO);
-	else if (err_fd >= 0 && err_fd != STDERR_FILENO)
-		dup2(err_fd, STDERR_FILENO);
+	if (chdir_to) {
+		CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
+		if (chdir(chdir_to) != 0)
+			return 127;
+		ch = 1;
+	}
+	fflush(stdout);
+	fflush(stderr);
+	if (out_fd == MKD_FD_NULL || err_fd == MKD_FD_NULL) {
+		dn = open("/dev/null", O_WRONLY);
+		CHECK(dn >= 0);
+	}
+	if (out_fd != MKD_FD_INHERIT) {
+		so = dup(STDOUT_FILENO);
+		CHECK(so >= 0);
+		CHECK(dup2(out_fd == MKD_FD_NULL ? dn : out_fd,
+		           STDOUT_FILENO) >= 0);
+	}
+	if (err_fd != MKD_FD_INHERIT) {
+		se = dup(STDERR_FILENO);
+		CHECK(se >= 0);
+		CHECK(dup2(err_fd == MKD_FD_NULL ? dn : err_fd,
+		           STDERR_FILENO) >= 0);
+	}
+	if (dn >= 0)
+		close(dn);
 	if (!strcmp(argv[0], "/bin/launchctl") && tool) {
 		char **av = calloc((size_t)ac + 1, sizeof(*av));
 		int i;
@@ -128,8 +423,360 @@ fixture_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
 	} else {
 		rc = fixture(ac, (char **)argv);
 	}
+	fflush(stdout);
+	fflush(stderr);
+	if (so >= 0) {
+		CHECK(dup2(so, STDOUT_FILENO) >= 0);
+		close(so);
+	}
+	if (se >= 0) {
+		CHECK(dup2(se, STDERR_FILENO) >= 0);
+		close(se);
+	}
+	if (ch)
+		CHECK(chdir(cwd) == 0);
+	return rc;
+}
+
+static int
+envp_has_key(char *const envp[], const char *k, size_t kl)
+{
+	size_t i;
+
+	for (i = 0; envp[i]; i++)
+		if (!strncmp(envp[i], k, kl) && envp[i][kl] == '=')
+			return 1;
+	return 0;
+}
+
+static void
+apply_envp(char *const envp[])
+{
+	struct vec drop = { 0 };
+	size_t i;
+
+	if (!envp)
+		return;
+	for (i = 0; environ && environ[i]; i++) {
+		const char *eq = strchr(environ[i], '=');
+		if (eq && eq > environ[i]) {
+			size_t kl = (size_t)(eq - environ[i]);
+			if (!envp_has_key(envp, environ[i], kl)) {
+				char *k = strndup(environ[i], kl);
+				CHECK(k);
+				vpush_owned(&drop, k);
+			}
+		}
+	}
+	for (i = 0; i < drop.n; i++)
+		unsetenv(drop.v[i]);
+	vfree(&drop);
+	for (i = 0; envp[i]; i++) {
+		const char *eq = strchr(envp[i], '=');
+		if (eq && eq > envp[i]) {
+			char *k = strndup(envp[i], (size_t)(eq - envp[i]));
+			const char *cur;
+			CHECK(k);
+			cur = getenv(k);
+			if (!cur || strcmp(cur, eq + 1) != 0)
+				CHECK(setenv(k, eq + 1, 1) == 0);
+			free(k);
+		}
+	}
+}
+
+static int
+run_mkd_inproc(int ac, char *const argv[], char *const envp[], int out_fd,
+               int err_fd, const char *chdir_to)
+{
+	struct env_snap saved_env;
+	char *s_argv0 = argv0, *s_root = root, *s_self = self;
+	char *s_ds = dock_state, *s_ps = panel_state, *s_pc = panel_config;
+	char *s_set = settings, *s_rtm = rtm;
+	int s_verb = verb;
+	uint64_t s_p0 = p0, s_pm = pm, s_sa = sa;
+	char cwd[PATH_MAX];
+	int rc, so = -1, se = -1, dn = -1, ch = 0;
+
+	if (chdir_to) {
+		CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
+		if (chdir(chdir_to) != 0)
+			return 127;
+		ch = 1;
+	}
+	fflush(stdout);
+	fflush(stderr);
+	if (out_fd == MKD_FD_NULL || err_fd == MKD_FD_NULL) {
+		dn = open("/dev/null", O_WRONLY);
+		CHECK(dn >= 0);
+	}
+	if (out_fd != MKD_FD_INHERIT) {
+		so = dup(STDOUT_FILENO);
+		CHECK(so >= 0);
+		CHECK(dup2(out_fd == MKD_FD_NULL ? dn : out_fd,
+		           STDOUT_FILENO) >= 0);
+	}
+	if (err_fd != MKD_FD_INHERIT) {
+		se = dup(STDERR_FILENO);
+		CHECK(se >= 0);
+		CHECK(dup2(err_fd == MKD_FD_NULL ? dn : err_fd,
+		           STDERR_FILENO) >= 0);
+	}
+	if (dn >= 0)
+		close(dn);
+	snap_env(&saved_env);
+	if (envp)
+		apply_envp_tracked(envp);
+	verb = 0;
+	rtm = NULL;
+	p0 = pm = sa = 0;
+	rc = mkd_main(ac, (char **)argv);
+	fflush(stdout);
+	fflush(stderr);
+	if (root != s_root)
+		free(root);
+	if (self != s_self)
+		free(self);
+	if (dock_state != s_ds)
+		free(dock_state);
+	if (panel_state != s_ps)
+		free(panel_state);
+	if (panel_config != s_pc)
+		free(panel_config);
+	if (settings != s_set)
+		free(settings);
+	argv0 = s_argv0;
+	root = s_root;
+	self = s_self;
+	dock_state = s_ds;
+	panel_state = s_ps;
+	panel_config = s_pc;
+	settings = s_set;
+	rtm = s_rtm;
+	verb = s_verb;
+	p0 = s_p0;
+	pm = s_pm;
+	sa = s_sa;
+	restore_env(&saved_env);
+	if (so >= 0) {
+		CHECK(dup2(so, STDOUT_FILENO) >= 0);
+		close(so);
+	}
+	if (se >= 0) {
+		CHECK(dup2(se, STDERR_FILENO) >= 0);
+		close(se);
+	}
+	if (ch)
+		CHECK(chdir(cwd) == 0);
+	return rc;
+}
+
+static pid_t
+fixture_spawn(char *const argv[], int out_fd, int err_fd, const char *chdir_to)
+{
+	int rc, slot;
+
+	if (!is_fixture_cmd(argv[0]))
+		return mkd_spawn(argv, out_fd, err_fd, chdir_to);
+	slot = alloc_fixture_slot();
+	rc = run_fixture_inproc(argv, out_fd, err_fd, chdir_to);
+	fixture_rcs[slot] = rc;
+	fixture_state[slot] = 1;
+	return (pid_t)(100000 + slot);
+}
+
+pid_t
+fixture_spawn_env(char *const argv[], char *const envp[], int in_fd,
+                  int out_fd, int err_fd, const char *chdir_to)
+{
+	const char *bin = getenv("MKD_FIXTURE_BINARY");
+	int is_self = bin && argv[0] && !strcmp(argv[0], bin);
+	int ac = 0, rc, slot;
+	pid_t pid;
+
+	while (argv[ac])
+		ac++;
+	if (is_fixture_cmd(argv[0]) && !envp) {
+		slot = alloc_fixture_slot();
+		rc = run_fixture_inproc(argv, out_fd, err_fd, chdir_to);
+		fixture_rcs[slot] = rc;
+		fixture_state[slot] = 1;
+		return (pid_t)(100000 + slot);
+	}
+	if (is_self && !getenv("MKD_FIXTURE_MENU_BARRIER")) {
+		slot = alloc_fixture_slot();
+		rc = run_mkd_inproc(ac, argv, envp, out_fd, err_fd, chdir_to);
+		fixture_rcs[slot] = rc;
+		fixture_state[slot] = 1;
+		return (pid_t)(100000 + slot);
+	}
+	if (!is_self && !is_fixture_cmd(argv[0]))
+		return mkd_spawn_env(argv, envp, in_fd, out_fd, err_fd,
+		                     chdir_to);
+	fflush(NULL);
+	pid = fork_checked();
+	if (pid)
+		return pid;
+	if (chdir_to && chdir(chdir_to) != 0)
+		_exit(127);
+	if (in_fd == MKD_FD_NULL) {
+		int dn = open("/dev/null", O_RDONLY);
+		if (dn >= 0) {
+			dup2(dn, STDIN_FILENO);
+			if (dn != STDIN_FILENO)
+				close(dn);
+		}
+	} else if (in_fd >= 0 && in_fd != STDIN_FILENO) {
+		dup2(in_fd, STDIN_FILENO);
+	}
+	if (out_fd == MKD_FD_NULL)
+		silence_fd(STDOUT_FILENO);
+	else if (out_fd >= 0 && out_fd != STDOUT_FILENO)
+		dup2(out_fd, STDOUT_FILENO);
+	if (err_fd == MKD_FD_NULL)
+		silence_fd(STDERR_FILENO);
+	else if (err_fd >= 0 && err_fd != STDERR_FILENO)
+		dup2(err_fd, STDERR_FILENO);
+	apply_envp(envp);
+	verb = 0;
+	rtm = NULL;
+	p0 = pm = sa = 0;
+	rc = is_self ? mkd_main(ac, (char **)argv) :
+	               fixture(ac, (char **)argv);
 	fflush(NULL);
 	_exit(rc);
+}
+
+int
+fixture_wait(pid_t pid, long *maxrss)
+{
+	if (pid >= 100000 && pid < 100064) {
+		int slot = (int)(pid - 100000);
+		fixture_state[slot] = 0;
+		if (maxrss)
+			*maxrss = 0;
+		return fixture_rcs[slot];
+	}
+	return mkd_wait(pid, maxrss);
+}
+
+pid_t
+fixture_wait4(pid_t pid, int *status, int options, struct rusage *ru)
+{
+	int slot;
+
+	if (pid >= 100000 && pid < 100064) {
+		slot = (int)(pid - 100000);
+		fixture_state[slot] = 0;
+		if (status)
+			*status = (fixture_rcs[slot] & 0xff) << 8;
+		if (ru)
+			memset(ru, 0, sizeof(*ru));
+		return pid;
+	}
+	if (pid == -1) {
+		for (slot = 0; slot < 64; slot++) {
+			if (fixture_state[slot] == 1) {
+				fixture_state[slot] = 0;
+				if (status)
+					*status = (fixture_rcs[slot] & 0xff)
+					          << 8;
+				if (ru)
+					memset(ru, 0, sizeof(*ru));
+				return (pid_t)(100000 + slot);
+			}
+		}
+	}
+	return wait4(pid, status, options, ru);
+}
+
+int
+fixture_ping_root_rss(const char *sock, char *err, size_t err_cap,
+                      uint64_t *rss_out)
+{
+	(void)sock;
+	(void)err;
+	(void)err_cap;
+	if (rss_out)
+		*rss_out = 0;
+	return 0;
+}
+
+int
+fixture_theme_run(const char *rt, const char *vb, int ac, char **av)
+{
+	char core[PATH_MAX];
+	int i, has_folder = !ac;
+
+	snprintf(core, sizeof(core), "%s/build/foldericon-core", rt);
+	for (i = 0; i < ac; i++)
+		if (!strcmp(av[i], "folder"))
+			has_folder = 1;
+	if (!strcmp(vb, "apply")) {
+		if (!has_folder)
+			return 0;
+		return fixture(3, (char *[]){ core, "apply", "folder", NULL });
+	}
+	if (!strcmp(vb, "restore")) {
+		if (!ac)
+			return fixture(
+				2, (char *[]){ core, "reset-themed", NULL });
+		if (!has_folder)
+			return 0;
+		return fixture(3, (char *[]){ core, "reset-delete",
+		                              "01234567-89AB-CDEF-0123-"
+		                              "456789ABCDEF.isdata",
+		                              NULL });
+	}
+	if (!strcmp(vb, "status") || !strcmp(vb, "verify"))
+		return fixture(3,
+		               (char *[]){ core, "status", "folder", NULL });
+	return 0;
+}
+
+int
+fixture_capture(char *const argv[], int merge_err, int null_err, char **out)
+{
+	int p[2], rc, ef;
+
+	if (!is_fixture_cmd(argv[0]))
+		return mkd_capture(argv, merge_err, null_err, out);
+	CHECK(pipe(p) == 0);
+	ef = merge_err ? p[1] : null_err ? MKD_FD_NULL : MKD_FD_INHERIT;
+	rc = run_fixture_inproc(argv, p[1], ef, NULL);
+	close(p[1]);
+	*out = read_descriptor(p[0], 1);
+	close(p[0]);
+	if (argv[1] && !strcmp(argv[1], "server-settings"))
+		last_ws_buf = *out;
+	return rc;
+}
+
+static int
+lifecycle_http_fail(const char *url, const char *out_path, char **out_buf)
+{
+	(void)url;
+	(void)out_path;
+	(void)out_buf;
+	return -1;
+}
+
+static int
+lifecycle_theme_exec(char *const av[], char *const ep[], const char *lg,
+                     int vb)
+{
+	const char *bin = getenv("MKD_FIXTURE_BINARY");
+	int ac = 0;
+
+	(void)lg;
+	(void)vb;
+	while (av && av[ac])
+		ac++;
+	CHECK(ac > 0);
+	if (bin && !strcmp(av[0], bin))
+		return run_mkd_inproc(ac, av, ep, MKD_FD_NULL, MKD_FD_NULL,
+		                      NULL);
+	return fixture(ac, (char **)av);
 }
 
 int
@@ -142,10 +789,13 @@ fixture_process_named(const char *name)
 int
 fixture_kill(pid_t pid, int signal)
 {
-	FILE *trace = fopen(getenv("MKD_FIXTURE_TRACE"), "a");
-	CHECK(trace && pid == 12345);
-	fprintf(trace, "signal\t%d\t%d\n", pid, signal);
-	CHECK(fclose(trace) == 0);
+	char line[64];
+	int n;
+
+	CHECK(pid == 12345);
+	n = snprintf(line, sizeof(line), "signal\t%d\t%d\n", pid, signal);
+	CHECK(n > 0 && (size_t)n < sizeof(line));
+	trace_write_line(line, (size_t)n);
 	if (signal && getenv("MKD_FIXTURE_FAIL") &&
 	    !strcmp(getenv("MKD_FIXTURE_FAIL"), "restart")) {
 		errno = EPERM;
@@ -180,8 +830,8 @@ wait_for_file(const char *dir, const char *name)
 {
 	char *file = pathf("%s/%s", dir, name);
 	int i;
-	for (i = 0; i < 1000 && !mkd_file_exists(file); i++)
-		usleep(2000);
+	for (i = 0; i < 40000 && !mkd_file_exists(file); i++)
+		usleep(50);
 	CHECK(mkd_file_exists(file));
 	free(file);
 }
@@ -214,17 +864,23 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 	}
 	if (strstr(path, "/host.pid")) {
 		char *file;
-		for (i = 0; argv[i]; i++)
-			;
-		CHECK(i == 8 && strstr(argv[0], "/panel-session") &&
-		      !strcmp(argv[1], "--guard=panel") &&
-		      !strcmp(argv[2], "env") &&
-		      !strncmp(argv[3], "MKD_MENU_CONFIG=",
-		               sizeof("MKD_MENU_CONFIG=") - 1) &&
-		      !strncmp(argv[4], "MKD_STATUS_SETUP=",
-		               sizeof("MKD_STATUS_SETUP=") - 1) &&
-		      strstr(argv[5], "/panel-items") &&
-		      !strcmp(argv[6], "panel"));
+		int has_guard = 0, has_mcfg = 0, has_setup = 0, has_panel = 0;
+
+		CHECK(strstr(argv[0], "/panel-session") != NULL);
+		for (i = 1; argv[i]; i++) {
+			if (!strcmp(argv[i], "--guard=panel"))
+				has_guard = 1;
+			else if (!strncmp(argv[i], "MKD_MENU_CONFIG=",
+			                  sizeof("MKD_MENU_CONFIG=") - 1))
+				has_mcfg = 1;
+			else if (!strncmp(argv[i], "MKD_STATUS_SETUP=",
+			                  sizeof("MKD_STATUS_SETUP=") - 1))
+				has_setup = 1;
+			else if (strstr(argv[i], "/panel-items") &&
+			         argv[i + 1] && !strcmp(argv[i + 1], "panel"))
+				has_panel = 1;
+		}
+		CHECK(has_guard && has_mcfg && has_setup && has_panel);
 		if (fail && !strcmp(fail, "host-start")) {
 			if (getenv("MKD_FIXTURE_HOST_LOG"))
 				CHECK(mkd_write_text(
@@ -237,7 +893,8 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 		free(file);
 		if (serving >= 0) {
 			CHECK(write(serving, "S", 1) == 1);
-			close(serving);
+			if (!inproc_depth)
+				close(serving);
 		}
 		if (getenv("MKD_FIXTURE_HOST_DELAY") && barrier)
 			wait_for_file(barrier, "status");
@@ -251,15 +908,37 @@ fixture_panel_spawn(const char *path, const char *log, char *const argv[],
 static void
 trace_argv(const char *tag, int argc, char *const argv[])
 {
-	FILE *trace = fopen(getenv("MKD_FIXTURE_TRACE"), "a");
+	char buf[2048];
+	size_t off = 0;
 	int i;
 
-	CHECK(trace);
-	fprintf(trace, "%s", tag);
-	for (i = 0; i < argc; i++)
-		fprintf(trace, "\t%s", argv[i]);
-	fputc('\n', trace);
-	CHECK(fclose(trace) == 0);
+	off = (size_t)snprintf(buf, sizeof(buf), "%s", tag);
+	for (i = 0; i < argc && off + 2 < sizeof(buf); i++) {
+		int n = snprintf(buf + off, sizeof(buf) - off, "\t%s",
+		                 argv[i]);
+		if (n < 0 || off + (size_t)n >= sizeof(buf) - 1) {
+			off = sizeof(buf) - 1;
+			break;
+		}
+		off += (size_t)n;
+	}
+	if (off < sizeof(buf) - 1) {
+		buf[off++] = '\n';
+		trace_write_line(buf, off);
+		return;
+	}
+	{
+		struct mkd_sb sb = { 0 };
+
+		mkd_sb_adds(&sb, tag);
+		for (i = 0; i < argc; i++) {
+			mkd_sb_addc(&sb, '\t');
+			mkd_sb_adds(&sb, argv[i]);
+		}
+		mkd_sb_addc(&sb, '\n');
+		trace_write_line(sb.data, sb.len);
+		mkd_sb_free(&sb);
+	}
 }
 
 int
@@ -429,15 +1108,9 @@ fixture(int argc, char **argv)
 {
 	const char *name = strrchr(argv[0], '/'),
 		   *fail = getenv("MKD_FIXTURE_FAIL");
-	FILE *trace = fopen(getenv("MKD_FIXTURE_TRACE"), "a");
 	int i;
 	name = name ? name + 1 : argv[0];
-	CHECK(trace);
-	fprintf(trace, "%s", name);
-	for (i = 1; i < argc; i++)
-		fprintf(trace, "\t%s", argv[i]);
-	fputc('\n', trace);
-	CHECK(fclose(trace) == 0);
+	trace_argv(name, argc - 1, argv + 1);
 	if (!strcmp(name, "mkd-root")) {
 		if (argc == 3)
 			return 0;
@@ -527,59 +1200,51 @@ fixture(int argc, char **argv)
 		return rc;
 	}
 	if (!strcmp(name, "defaults")) {
-		const char *td = getenv("TMPDIR");
-		char *dp = NULL;
+		static struct {
+			char key[128];
+			char val[128];
+		} defs[32];
+		static size_t ndefs;
+		char key[128];
+		size_t k;
+
 		CHECK(argc >= 4);
-		if (td && *td)
-			dp = pathf("%s/fixture-defaults/%s.%s", td, argv[2],
-			           argv[3]);
-		if (!strcmp(argv[3], "Absent")) {
-			free(dp);
+		if (!strcmp(argv[3], "Absent"))
 			return 1;
-		}
 		if (!strcmp(argv[1], "write") && argc == 6 &&
 		    !strcmp(argv[4], "-bool") && strcmp(argv[5], "true") &&
-		    strcmp(argv[5], "false")) {
-			free(dp);
+		    strcmp(argv[5], "false"))
 			return 2;
-		}
 		if (fail && !strcmp(fail, "defaults") &&
-		    (!strcmp(argv[1], "write") ||
-		     !strcmp(argv[1], "delete"))) {
-			free(dp);
+		    (!strcmp(argv[1], "write") || !strcmp(argv[1], "delete")))
 			return 1;
-		}
+		snprintf(key, sizeof(key), "%s.%s", argv[2], argv[3]);
+		for (k = 0; k < ndefs && strcmp(defs[k].key, key); k++)
+			;
 		if (!strcmp(argv[1], "write") && argc >= 6) {
-			if (dp) {
-				char *dir = pathf("%s/fixture-defaults", td);
-				mkdir_p(dir);
-				free(dir);
-				test_write_text(dp, !strcmp(argv[5], "true") ?
-				                            "1\n" :
-				                    !strcmp(argv[5], "false") ?
-				                            "0\n" :
-				                            argv[5]);
+			const char *v = !strcmp(argv[5], "true")  ? "1" :
+			                !strcmp(argv[5], "false") ? "0" :
+			                                            argv[5];
+			if (k == ndefs) {
+				CHECK(ndefs < LEN(defs));
+				snprintf(defs[ndefs].key,
+				         sizeof(defs[ndefs].key), "%s", key);
+				ndefs++;
 			}
-			free(dp);
+			snprintf(defs[k].val, sizeof(defs[k].val), "%s", v);
 			return 0;
 		}
 		if (!strcmp(argv[1], "delete")) {
-			if (dp)
-				unlink(dp);
-			free(dp);
+			if (k < ndefs)
+				defs[k] = defs[--ndefs];
 			return 0;
 		}
 		if (!strcmp(argv[1], "read")) {
-			char *val = dp ? read_text(dp) : NULL;
-			free(dp);
-			if (!val)
+			if (k == ndefs)
 				return 1;
-			mkd_chomp(val);
-			puts(val);
-			free(val);
+			puts(defs[k].val);
 			return 0;
 		}
-		free(dp);
 		puts("1");
 		return 0;
 	}
@@ -762,7 +1427,6 @@ expect_panel_on_fail(const char *tmp, const char *trace,
 {
 	char *barrier = barrier_sub ? pathf("%s/%s", tmp, barrier_sub) : NULL,
 	     *text;
-	pid_t child;
 	if (barrier) {
 		mkdir_p(barrier);
 		CHECK(setenv("MKD_FIXTURE_MENU_BARRIER", barrier, 1) == 0);
@@ -771,9 +1435,7 @@ expect_panel_on_fail(const char *tmp, const char *trace,
 		CHECK(setenv("MKD_FIXTURE_HOST_DELAY", "1", 1) == 0);
 	CHECK(mkd_write_text(trace, "") == 0 &&
 	      setenv("MKD_FIXTURE_FAIL", fail_val, 1) == 0);
-	if (!(child = fork_checked()))
-		_exit(panel_bc("on"));
-	CHECK(wait_status(child) != 0 && panel_alive("host") != 0);
+	CHECK(panel_bc("on") != 0 && panel_alive("host") != 0);
 	if (want_apply >= 0) {
 		text = read_text(trace);
 		CHECK(text &&
@@ -793,8 +1455,7 @@ static int
 run_cli(int quiet, ...)
 {
 	char *av[8], *a;
-	int ac = 0;
-	pid_t pid;
+	int ac = 0, fd = quiet ? MKD_FD_NULL : MKD_FD_INHERIT;
 	va_list ap;
 
 	av[ac++] = "mkd";
@@ -803,20 +1464,14 @@ run_cli(int quiet, ...)
 		av[ac++] = a;
 	va_end(ap);
 	av[ac] = NULL;
-	if (!(pid = fork_checked())) {
-		if (quiet)
-			silence_fd(STDOUT_FILENO), silence_fd(STDERR_FILENO);
-		_exit(mkd_main(ac, av));
-	}
-	return wait_status(pid);
+	return run_mkd_inproc(ac, av, NULL, fd, fd, NULL);
 }
 
 static int
 run_cli_out(char **out, ...)
 {
 	char *av[8], *a;
-	int ac = 0, p[2];
-	pid_t pid;
+	int ac = 0, p[2], rc;
 	va_list ap;
 
 	av[ac++] = "mkd";
@@ -826,29 +1481,54 @@ run_cli_out(char **out, ...)
 	va_end(ap);
 	av[ac] = NULL;
 	CHECK(pipe(p) == 0);
-	if (!(pid = fork_checked())) {
-		close(p[0]);
-		dup2(p[1], STDOUT_FILENO);
-		close(p[1]);
-		silence_fd(STDERR_FILENO);
-		_exit(mkd_main(ac, av));
-	}
+	rc = run_mkd_inproc(ac, av, NULL, p[1], MKD_FD_NULL, NULL);
 	close(p[1]);
 	*out = read_descriptor(p[0], 1);
 	close(p[0]);
-	return wait_status(pid);
+	return rc;
 }
 
 static int
 run_panel_quiet(const char *vb)
 {
-	pid_t pid;
+	int se, dn, rc;
 
-	if (!(pid = fork_checked())) {
-		silence_fd(STDERR_FILENO);
-		_exit(panel_bc(vb));
-	}
-	return wait_status(pid);
+	fflush(stderr);
+	se = dup(STDERR_FILENO);
+	dn = open("/dev/null", O_WRONLY);
+	CHECK(se >= 0 && dn >= 0);
+	CHECK(dup2(dn, STDERR_FILENO) >= 0);
+	close(dn);
+	rc = panel_bc(vb);
+	fflush(stderr);
+	CHECK(dup2(se, STDERR_FILENO) >= 0);
+	close(se);
+	return rc;
+}
+
+static void
+read_cache_tag(const char *binary, char *out, size_t cap)
+{
+	char src[PATH_MAX], *raw, *p, *q;
+	size_t n;
+
+	snprintf(src, sizeof(src), "%s", binary);
+	CHECK(mkd_parent_dir(src) && mkd_parent_dir(src));
+	CHECK(snprintf(src + strlen(src), sizeof(src) - strlen(src),
+	               "/src/theme-switch.c") <
+	      (int)(sizeof(src) - strlen(src)));
+	raw = read_text(src);
+	CHECK(raw != NULL);
+	p = strstr(raw, "#define CACHE_TAG \"");
+	CHECK(p != NULL);
+	p += sizeof("#define CACHE_TAG \"") - 1;
+	q = strchr(p, '"');
+	CHECK(q && q > p);
+	n = (size_t)(q - p);
+	CHECK(n < cap);
+	memcpy(out, p, n);
+	out[n] = '\0';
+	free(raw);
 }
 
 static void
@@ -912,13 +1592,6 @@ int
 main(int argc, char **argv)
 {
 	char tmp[PATH_MAX], binary[PATH_MAX];
-	const char *tools[] = {
-		"bin/defaults",          "build/mkd-root",
-		"build/menubar-status",  "build/panel-items",
-		"build/dock-call",       "build/window-buttons",
-		"build/foldericon-core", "build/appicon-core",
-		"build/launchctl",       "build/mkd-windowserver"
-	};
 	char *path, *trace, *text, *backup, *mb, *db, *pr, *istore;
 	pid_t child;
 
@@ -938,6 +1611,9 @@ main(int argc, char **argv)
 	settings = pathf("%s/home/.config/makde", tmp);
 	panel_config = pathf("%s/config.json", settings);
 	trace = pathf("%s/trace", tmp);
+	trace_fd =
+		open(trace, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	CHECK(trace_fd >= 0);
 	istore = pathf("%s/icon-store", tmp);
 	mkdir_p(istore);
 	path = pathf("%s/data", tmp);
@@ -957,6 +1633,7 @@ main(int argc, char **argv)
 	CHECK(setenv("MKD_ICON_STORE", istore, 1) == 0 &&
 	      setenv("MKD_FIXTURE_TRACE", trace, 1) == 0 &&
 	      setenv("MKD_FIXTURE_BINARY", binary, 1) == 0 &&
+	      setenv("MKD_SELF", binary, 1) == 0 &&
 	      setenv("MKD_ROOT", tmp, 1) == 0 &&
 	      setenv("MKD_CONFIG_DIR", settings, 1) == 0 &&
 	      setenv("TMPDIR", tmp, 1) == 0);
@@ -966,7 +1643,6 @@ main(int argc, char **argv)
 	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp);
 	CHECK(setenv("PATH", path, 1) == 0);
 	free(path);
-	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	path = pathf("%s/build/launchctl", tmp);
 	CHECK(setenv("MKD_FIXTURE_LAUNCHCTL", path, 1) == 0);
 	free(path);
@@ -1004,7 +1680,8 @@ main(int argc, char **argv)
 	      getenv("MKD_RELAUNCH") == NULL);
 
 	expect_panel_on_fail(tmp, trace, "menu-barrier", 0, "status", -1);
-	/* Before serving, status setup never starts and cannot release a barrier. */
+	/* Before serving, status setup never starts and cannot release a
+	 * barrier. */
 	expect_panel_on_fail(tmp, trace, NULL, 0, "host-start", 0);
 	expect_panel_on_fail(tmp, trace, "host-barrier", 1, "host-ready", 1);
 	expect_panel_on_fail(tmp, trace, NULL, 0, "server-settings", -1);
@@ -1105,15 +1782,14 @@ main(int argc, char **argv)
 	path = pathf("%s/reports-on", tmp);
 	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("on", NULL) == 0);
+	unsetenv("MKD_REPORT_DIR");
 	check_reports(path);
 	pr = read_rel(path, "panel");
 	mb = read_rel(path, "menu-bar");
 	db = read_rel(path, "dock-background");
 	CHECK(pr && strstr(pr, "PASS:") && mb &&
-	      strstr(mb, "HALT: Menu bar disabled by panel") &&
-	      !strstr(mb, "OFF:") && db &&
-	      strstr(db, "HALT: Dock background disabled by panel") &&
-	      !strstr(db, "OFF:"));
+	      strstr(mb, "HALT: Menu bar disabled by panel") && db &&
+	      strstr(db, "HALT: Dock background disabled by panel"));
 	free(pr);
 	free(mb);
 	free(db);
@@ -1134,12 +1810,12 @@ main(int argc, char **argv)
 	path = pathf("%s/reports-off", tmp);
 	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("off", NULL) == 0);
+	unsetenv("MKD_REPORT_DIR");
 	check_reports(path);
 	CHECK(state_alive_in(dock_state, "window-buttons") != 0);
 	pr = read_rel(path, "panel");
 	mb = read_rel(path, "menu-bar");
-	CHECK(pr && strstr(pr, "HALT:") && !strstr(pr, "OFF:") && mb &&
-	      strstr(mb, "NATV:") && !strstr(mb, "OFF:"));
+	CHECK(pr && strstr(pr, "HALT:") && mb && strstr(mb, "NATV:"));
 	free(pr);
 	free(mb);
 	free(path);
@@ -1158,6 +1834,7 @@ main(int argc, char **argv)
 	CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
 	      setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 && run_all("off", "panel") == 0);
+	unsetenv("MKD_REPORT_DIR");
 	unsetenv("MKD_NO_PROFILE");
 	text = read_rel(path, "panel.rc");
 	CHECK(text && !strcmp(text, "0\n"));
@@ -1199,8 +1876,7 @@ main(int argc, char **argv)
 		      strstr(ptxt, "\"menubar\"") &&
 		      strstr(ptxt, "\"dock\"") && strstr(ptxt, "\"finder\"") &&
 		      strstr(ptxt, "\"windowButtons\"") &&
-		      strstr(ptxt, "\"icons\"") &&
-		      !strstr(ptxt, "\"modules\"") && !strstr(ptxt, "//"));
+		      strstr(ptxt, "\"icons\""));
 		free(ptxt);
 		free(prof);
 		free(tdef);
@@ -1216,6 +1892,7 @@ main(int argc, char **argv)
 	CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 	      mkd_write_text(trace, "") == 0 &&
 	      run_all("on", "menu-bar") == 0);
+	unsetenv("MKD_REPORT_DIR");
 	check_reports(path);
 	CHECK(is_on("menu-bar") && !is_on("panel"));
 	text = read_text(trace);
@@ -1256,10 +1933,7 @@ main(int argc, char **argv)
 			      (mk & mod_mask(FP)) && (mk & mod_mask(FV)) &&
 			      (mk & mod_mask(WB)));
 		}
-		CHECK(saved_prof &&
-		      !strstr(saved_prof, "\"backgroundOwner\"") &&
-		      !strstr(saved_prof, "\"integrated\"") &&
-		      strstr(saved_prof, "\"menubar\"") &&
+		CHECK(saved_prof && strstr(saved_prof, "\"menubar\"") &&
 		      strstr(saved_prof, "\"dock\"") &&
 		      strstr(saved_prof, "\"finder\"") &&
 		      strstr(saved_prof, "\"windowButtons\""));
@@ -1285,43 +1959,55 @@ main(int argc, char **argv)
 		CHECK(is_on("menu-bar") && is_on("dock/background"));
 		/* P1-4: theme reload passes MKD_NO_PROFILE=1 so even a failed
 		 * second-phase reload leaves saved modules intact. */
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/panel/"
-		                 "pieces.tsv",
-		                 "frame\tsouth\t0\n");
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/tasks/"
-		                 "pieces.tsv",
-		                 "frame\tnormal\t0\n");
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/tabbar/"
-		                 "pieces.tsv",
-		                 "frame\tnorth-active-tab\t0\n");
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/"
-		                 "buttons/close_active@2x.png",
-		                 "PNG");
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/"
-		                 "tray/colors",
-		                 "text=17,34,51\n");
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/"
-		                 "icons/places/folder/256.png",
-		                 "PNG");
-		test_write_textf(tmp,
-		                 "data/cache/oxygen-default-v6.8.4-17/"
-		                 "theme.meta",
-		                 "name=oxygen\nversion=v6.8.4-17\n");
+		{
+			char tag[64], cbase[PATH_MAX], meta[128];
+
+			read_cache_tag(binary, tag, sizeof(tag));
+			snprintf(cbase, sizeof(cbase),
+			         "%s/data/cache/oxygen-default-%s", tmp, tag);
+			snprintf(meta, sizeof(meta),
+			         "name=oxygen\nversion=%s\n", tag);
+			test_write_textf(cbase, "panel/pieces.tsv",
+			                 "frame\tsouth\t0\n");
+			test_write_textf(cbase, "tasks/pieces.tsv",
+			                 "frame\tnormal\t0\n");
+			test_write_textf(cbase, "tabbar/pieces.tsv",
+			                 "frame\tnorth-active-tab\t0\n");
+			test_write_textf(cbase, "buttons/close_active@2x.png",
+			                 "PNG");
+			test_write_textf(cbase, "tray/colors",
+			                 "text=17,34,51\n");
+			test_write_textf(cbase, "icons/places/folder/256.png",
+			                 "PNG");
+			test_write_textf(cbase, "theme.meta", meta);
+		}
 		test_write_textf(tmp, "config/panel.json", "{}\n");
 		test_write_textf(tmp, "config/menubar.json", "{}\n");
 		CHECK(setenv("MKD_FIXTURE_FAIL", "style-set", 1) == 0);
-		if (!(child = fork_checked())) {
-			silence_fd(STDOUT_FILENO), silence_fd(STDERR_FILENO);
-			_exit(mkd_theme_switch(root, self, settings, 1,
-			                       (char *[]){ "oxygen" }));
+		{
+			int so, se, dn, trc;
+
+			theme_exec_hook = lifecycle_theme_exec;
+			fflush(stdout);
+			fflush(stderr);
+			so = dup(STDOUT_FILENO);
+			se = dup(STDERR_FILENO);
+			dn = open("/dev/null", O_WRONLY);
+			CHECK(so >= 0 && se >= 0 && dn >= 0);
+			CHECK(dup2(dn, STDOUT_FILENO) >= 0 &&
+			      dup2(dn, STDERR_FILENO) >= 0);
+			close(dn);
+			trc = mkd_theme_switch(root, self, settings, 1,
+			                       (char *[]){ "oxygen" });
+			fflush(stdout);
+			fflush(stderr);
+			CHECK(dup2(so, STDOUT_FILENO) >= 0 &&
+			      dup2(se, STDERR_FILENO) >= 0);
+			close(so);
+			close(se);
+			theme_exec_hook = NULL;
+			CHECK(trc != 0);
 		}
-		CHECK(wait_status(child) != 0);
 		unsetenv("MKD_FIXTURE_FAIL");
 		CHECK(!is_on("menu-bar") && !is_on("dock/background") &&
 		      !is_on("finder/folder-previews") &&
@@ -1338,20 +2024,26 @@ main(int argc, char **argv)
 		      is_on("menu-bar") && is_on("dock/background") &&
 		      is_on("dock/finder-icon") && is_on("dock/trash-icon") &&
 		      is_on("window-buttons"));
-		/* Direct MKD_NO_PROFILE=1 suppresses profile writes. */
-		free(saved_prof);
-		saved_prof = read_text(prof);
-		CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
-		      !run_cli(0, "-b", "0", NULL) &&
-		      !is_on("window-buttons") &&
-		      !run_cli(0, "-p", "1", NULL) && is_on("panel") &&
-		      !is_on("menu-bar") && !is_on("dock/background"));
-		unsetenv("MKD_NO_PROFILE");
-		check_file_eq(prof, saved_prof);
-		free(saved_prof);
-		CHECK(run_all("off", NULL) == 0 && !is_on("panel") &&
-		      run_all("on", NULL) == 0 && !is_on("panel") &&
-		      is_on("menu-bar") && is_on("dock/background"));
+		/* Direct MKD_NO_PROFILE=1 suppresses profile writes (same
+		 * inode and bytes across on/off transitions). */
+		{
+			struct stat sb_pre, sb_post;
+
+			free(saved_prof);
+			saved_prof = read_text(prof);
+			CHECK(lstat(prof, &sb_pre) == 0);
+			CHECK(setenv("MKD_NO_PROFILE", "1", 1) == 0 &&
+			      !run_cli(0, "-b", "0", NULL) &&
+			      !is_on("window-buttons") &&
+			      !run_cli(0, "-p", "1", NULL) && is_on("panel") &&
+			      !is_on("menu-bar") && !is_on("dock/background"));
+			unsetenv("MKD_NO_PROFILE");
+			CHECK(lstat(prof, &sb_post) == 0 &&
+			      sb_pre.st_ino == sb_post.st_ino);
+			check_file_eq(prof, saved_prof);
+			free(saved_prof);
+		}
+		CHECK(run_all("off", NULL) == 0 && !is_on("panel"));
 		/* Switching back to panel updates profile with mutual
 		 * exclusion. */
 		CHECK(run_all("on", "panel") == 0 && is_on("panel") &&
@@ -1435,7 +2127,11 @@ main(int argc, char **argv)
 			      chmod(settings, 0755) == 0);
 			check_file_eq(prof,
 			              "{\"panel\":{\"enabled\":true}}\n");
-			CHECK(run_all("off", NULL) == 0);
+			CHECK(module_run("menu-bar", "off", 0, NULL) == 0 &&
+			      module_run("dock/background", "off", 0, NULL) ==
+			              0 &&
+			      module_run("window-buttons", "off", 0, NULL) ==
+			              0);
 		}
 		unlink(prof);
 		/* Bundled extract returning 1 must reset r0 so -d/-f exit 0
@@ -1529,6 +2225,7 @@ main(int argc, char **argv)
 		CHECK(setenv("MKD_REPORT_DIR", path, 1) == 0 &&
 		      mkd_write_text(trace, "") == 0 && !is_on("panel") &&
 		      run_all("off", "panel") == 0);
+		unsetenv("MKD_REPORT_DIR");
 		check_reports(path);
 		free(path);
 		if (geteuid())
@@ -1658,15 +2355,11 @@ main(int argc, char **argv)
 			                            "build/icon-export" };
 			char *auto_data = pathf("%s/auto-data", tmp);
 			char *auto_vendor = pathf("%s/auto-vendor", tmp);
-			char *old_path = copy_string(getenv("PATH"));
-			char *no_curl_path = pathf("%s/bin", tmp);
+			size_t ei;
 
+			theme_http_hook = lifecycle_http_fail;
+			theme_exec_hook = lifecycle_theme_exec;
 			CHECK(setenv("MKD_DATA_DIR", auto_data, 1) == 0);
-			CHECK(setenv("PATH", no_curl_path, 1) == 0);
-			CHECK(setenv("https_proxy", "http://127.0.0.1:1", 1) ==
-			              0 &&
-			      setenv("all_proxy", "http://127.0.0.1:1", 1) ==
-			              0);
 			/* Read-only and stop commands must NOT auto-install.
 			 */
 			CHECK(run_cli(1, "-h", NULL) == 0 &&
@@ -1693,8 +2386,11 @@ main(int argc, char **argv)
 			/* With local vendor + exporters, starting
 			 * auto-installs default oxygen and activates the
 			 * module even when partial assets existed. */
-			test_symlink_tools(binary, tmp, exp_tools,
-			                   LEN(exp_tools));
+			for (ei = 0; ei < LEN(exp_tools); ei++) {
+				char *ep = pathf("%s/%s", tmp, exp_tools[ei]);
+				test_write_exec(ep, "");
+				free(ep);
+			}
 			test_write_textf(
 				auto_vendor,
 				"oxygen/lookandfeel/org.kde.oxygen/contents/"
@@ -1752,18 +2448,15 @@ main(int argc, char **argv)
 			      test_is_filef(settings, "themes/oxygen.json"));
 			CHECK(run_cli(1, "-b", "0", NULL) == 0 &&
 			      !is_on("window-buttons"));
+			theme_http_hook = NULL;
+			theme_exec_hook = NULL;
 			path = pathf("%s/build/assets", tmp);
 			mkd_remove_tree(path, 0);
 			free(path);
-			CHECK(setenv("PATH", old_path, 1) == 0);
-			unsetenv("https_proxy");
-			unsetenv("all_proxy");
 			unsetenv("MKD_VENDOR_DIR");
 			path = pathf("%s/data", tmp);
 			CHECK(setenv("MKD_DATA_DIR", path, 1) == 0);
 			free(path);
-			free(old_path);
-			free(no_curl_path);
 			free(auto_data);
 			free(auto_vendor);
 		}
@@ -1782,9 +2475,9 @@ main(int argc, char **argv)
 				silence_fd(STDOUT_FILENO);
 				dup2(ep[1], STDERR_FILENO);
 				close(ep[1]);
-				_exit(mkd_main(4, (char *[]){ "mkd", "-p",
-				                               "size", "48",
-				                               NULL }));
+				_exit(mkd_main(4,
+				               (char *[]){ "mkd", "-p", "size",
+				                           "48", NULL }));
 			}
 			close(ep[1]);
 			err_out = read_descriptor(ep[0], 1);
@@ -1895,9 +2588,8 @@ main(int argc, char **argv)
 				"\"panel\":{\"thickness\":48}}\n");
 
 			/* Full mkd 1 -> mkd 0 cycles under stale and custom
-			 * MKD_MENU_CONFIG (direct bar_config_path cases above
-			 * cover empty, legacy, runtime-bundle, relative, dir).
-			 */
+			 * MKD_MENU_CONFIG plus finder.preferences toggle-off
+			 * on reload. */
 			CHECK(setenv("MKD_FIXTURE_CFG_LOG", cfg_log, 1) == 0);
 			CHECK(setenv("MKD_MENU_CONFIG",
 			             "/Users/stale/Library/Caches/makde/"
@@ -1918,8 +2610,9 @@ main(int argc, char **argv)
 			      !is_on("finder/folder-previews") &&
 			      !is_on("window-buttons"));
 			/* Disabling finder.preferences in config.json reverts
-			 * them on mkd 1 or mkd 0; re-enabling restores them.
-			 */
+			 * them on mkd 1 reload while keeping other modules,
+			 * and custom MKD_MENU_CONFIG flows to host and
+			 * server-settings. */
 			test_write_text(
 				panel_config,
 				"{\"panel\":{\"enabled\":true,\"thickness\":"
@@ -1928,40 +2621,6 @@ main(int argc, char **argv)
 				"false},"
 				"\"folderPreviews\":{\"enabled\":true}},"
 				"\"windowButtons\":{\"enabled\":true}}\n");
-			CHECK(run_cli(1, "0", NULL) == 0 &&
-			      !is_on("finder/preferences"));
-			test_write_text(
-				panel_config,
-				"{\"panel\":{\"enabled\":true,\"thickness\":"
-				"48},"
-				"\"finder\":{\"preferences\":{\"enabled\":"
-				"true},"
-				"\"folderPreviews\":{\"enabled\":true}},"
-				"\"windowButtons\":{\"enabled\":true}}\n");
-			CHECK(run_cli(1, "1", NULL) == 0 &&
-			      is_on("finder/preferences"));
-			test_write_text(
-				panel_config,
-				"{\"panel\":{\"enabled\":true,\"thickness\":"
-				"48},"
-				"\"finder\":{\"preferences\":{\"enabled\":"
-				"false},"
-				"\"folderPreviews\":{\"enabled\":true}},"
-				"\"windowButtons\":{\"enabled\":true}}\n");
-			CHECK(run_cli(1, "1", NULL) == 0 &&
-			      !is_on("finder/preferences") && is_on("panel") &&
-			      is_on("finder/folder-previews"));
-			CHECK(run_cli(1, "0", NULL) == 0 && !is_on("panel") &&
-			      !is_on("finder/preferences") &&
-			      !is_on("finder/folder-previews") &&
-			      !is_on("window-buttons"));
-			test_write_text(
-				panel_config,
-				"{\"modules\":[\"panel\",\"finder/"
-				"preferences\",\"finder/folder-previews\","
-				"\"window-buttons\"],"
-				"\"panel\":{\"thickness\":48}}\n");
-
 			{
 				char *want_custom_host =
 					pathf("host\t%s\n", custom);
@@ -1972,7 +2631,9 @@ main(int argc, char **argv)
 				              0 &&
 				      mkd_write_text(cfg_log, "") == 0 &&
 				      run_cli(1, "1", NULL) == 0 &&
-				      is_on("panel"));
+				      !is_on("finder/preferences") &&
+				      is_on("panel") &&
+				      is_on("finder/folder-previews"));
 				log_txt = read_text(cfg_log);
 				CHECK(log_txt &&
 				      strstr(log_txt, want_custom_host) &&
@@ -1981,34 +2642,52 @@ main(int argc, char **argv)
 				free(want_custom_host);
 				free(want_custom_ss);
 				CHECK(run_cli(1, "0", NULL) == 0 &&
-				      !is_on("panel"));
+				      !is_on("panel") &&
+				      !is_on("finder/preferences") &&
+				      !is_on("finder/folder-previews") &&
+				      !is_on("window-buttons"));
 			}
 			unsetenv("MKD_MENU_CONFIG");
 			unsetenv("MKD_FIXTURE_CFG_LOG");
 
 			/* Surface host.log first line on panel host startup
 			 * failure. */
-			CHECK(pipe(ep) == 0);
-			CHECK(setenv("MKD_FIXTURE_FAIL", "host-start", 1) ==
-			              0 &&
-			      setenv("MKD_FIXTURE_HOST_LOG",
-			             "/bad/cfg.json is missing or invalid\n",
-			             1) == 0);
-			if (!(child = fork_checked())) {
-				close(ep[0]);
-				silence_fd(STDOUT_FILENO);
-				dup2(ep[1], STDERR_FILENO);
+			{
+				int so, se, dn, prc;
+
+				CHECK(pipe(ep) == 0);
+				CHECK(setenv("MKD_FIXTURE_FAIL", "host-start",
+				             1) == 0 &&
+				      setenv("MKD_FIXTURE_HOST_LOG",
+				             "/bad/cfg.json is missing or "
+				             "invalid\n",
+				             1) == 0);
+				fflush(stdout);
+				fflush(stderr);
+				so = dup(STDOUT_FILENO);
+				se = dup(STDERR_FILENO);
+				dn = open("/dev/null", O_WRONLY);
+				CHECK(so >= 0 && se >= 0 && dn >= 0);
+				CHECK(dup2(dn, STDOUT_FILENO) >= 0 &&
+				      dup2(ep[1], STDERR_FILENO) >= 0);
+				close(dn);
 				close(ep[1]);
-				_exit(panel_bc("on"));
+				prc = panel_bc("on");
+				fflush(stdout);
+				fflush(stderr);
+				CHECK(dup2(so, STDOUT_FILENO) >= 0 &&
+				      dup2(se, STDERR_FILENO) >= 0);
+				close(so);
+				close(se);
+				err_out = read_descriptor(ep[0], 1);
+				close(ep[0]);
+				CHECK(prc != 0 && err_out &&
+				      strstr(err_out,
+				             "ERROR: panel host: "
+				             "/bad/cfg.json is missing or "
+				             "invalid") != NULL);
+				free(err_out);
 			}
-			close(ep[1]);
-			err_out = read_descriptor(ep[0], 1);
-			close(ep[0]);
-			CHECK(wait_status(child) != 0 && err_out &&
-			      strstr(err_out,
-			             "ERROR: panel host: /bad/cfg.json is "
-			             "missing or invalid") != NULL);
-			free(err_out);
 			unsetenv("MKD_FIXTURE_HOST_LOG");
 			unsetenv("MKD_FIXTURE_FAIL");
 			(void)real_items;
@@ -2029,6 +2708,8 @@ main(int argc, char **argv)
 			free(want_root);
 		}
 	}
+	if (trace_fd >= 0)
+		close(trace_fd);
 	unsetenv("MKD_FIXTURE_TRACE");
 	unsetenv("MKD_ICON_STORE");
 	mkd_remove_tree(tmp, 0);

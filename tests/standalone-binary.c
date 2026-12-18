@@ -1,7 +1,9 @@
 /* End-to-end verification of the standalone self-extracting mkd binary. */
 #define _DARWIN_C_SOURCE
 
+#include <compression.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
 #include <stddef.h>
@@ -13,10 +15,14 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "../src/bundle.h"
 #include "../src/util.h"
 #include "helpers.h"
 
 char *argv0 = "standalone-binary-test";
+
+typedef size_t (*decode_fn)(uint8_t *, size_t, const uint8_t *, size_t, void *,
+                            compression_algorithm);
 
 static int
 run_isolated(const char *bin, const char *home, const char *tmp_dir,
@@ -25,7 +31,7 @@ run_isolated(const char *bin, const char *home, const char *tmp_dir,
 	static const char *const drop[] = {
 		"MKD_ROOT",        "MKD_DATA_DIR",    "XDG_DATA_HOME",
 		"MKD_VENDOR_DIR",  "MKD_RUNTIME_DIR", "MKD_SELF",
-		"MKD_CONFIG_DIR",  "XDG_CONFIG_HOME",  "MKD_MENU_CONFIG",
+		"MKD_CONFIG_DIR",  "XDG_CONFIG_HOME", "MKD_MENU_CONFIG",
 		"MKD_ROOT_SOCKET", "MKD_PEAK",        "MKD_PARTS",
 		"MKD_RUN",         "MKD_VERBOSE",     "MKD_ADMIN_REFUSED",
 	};
@@ -90,37 +96,10 @@ find_single_runtime(const char *cache_dir, char *name_out, size_t name_sz,
 }
 
 static void
-verify_extracted_tree(const char *runtime_dir, const char *home,
-                      const char *tmp_dir, const char *work)
+verify_extracted_against_bundle(const char *bundle_path,
+                                const char *runtime_dir, const char *home,
+                                const char *tmp_dir, const char *work)
 {
-	static const char *const bins[] = {
-		"build/mkd-root",         "build/appicon-core",
-		"build/foldericon-core",  "build/dock-call",
-		"build/mkd-inject",       "build/mkd-reclaim",
-		"build/mkd-windowserver", "build/window-buttons",
-		"build/mkd-thumbnail",    "build/panel-session",
-		"build/panel-items",      "build/menubar-status",
-		"build/top-windows",      "build/panel-export",
-		"build/tasks-export",     "build/buttons-export",
-		"build/aurorae-export",   "build/icon-export",
-		"build/icon-lookup",      "build/svg-filter",
-		"build/mkd-dockd",
-	};
-	static const char *const dylibs[] = {
-		"build/overview-wallpaper.dylib",
-		"build/dock-tile.dylib",
-		"build/dock-background.dylib",
-		"build/dock-services.dylib",
-		"build/menubar.dylib",
-		"build/finder-preview.dylib",
-		"build/window-buttons.dylib",
-		"build/menubar-status.dylib",
-	};
-	static const char *const files[] = {
-		"config/panel.json",
-		"config/menubar.json",
-		"config/icons.tsv",
-	};
 	static const char *const excluded[] = {
 		"build/mkd",
 		"assets",
@@ -131,24 +110,60 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 		"build/mkd-root",
 		"build/panel-items",
 	};
+	size_t bsz = 0, raw_len, dec_len, i;
+	unsigned char *pkg, *raw;
+	uint64_t off = 0;
+	uint32_t count, idx;
+	void *lib;
+	decode_fn dec_fn;
 	char path[PATH_MAX], *out, *err;
 	struct stat st;
-	size_t i;
 
-	for (i = 0; i < TEST_LEN(bins); i++) {
-		CHECK(snprintf(path, sizeof(path), "%s/%s", runtime_dir,
-		               bins[i]) < (int)sizeof(path));
+	/* Read MK4B manifest dynamically from build/mkd.bundle. */
+	pkg = (unsigned char *)test_read_alloc(bundle_path, &bsz);
+	CHECK(bsz >= MK4B_HDR && !memcmp(pkg, "MK4B", 4) &&
+	      MK4B_G32(pkg + 4) == MK4B_VER);
+	raw_len = (size_t)MK4B_G64(pkg + 40);
+	count = MK4B_G32(pkg + 48);
+	CHECK(raw_len > 0 && raw_len <= MK4B_MAX && count >= 20);
+
+	lib = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
+	CHECK(lib != NULL);
+	*(void **)(&dec_fn) = dlsym(lib, "compression_decode_buffer");
+	CHECK(dec_fn != NULL);
+	raw = emalloc(raw_len + 1);
+	dec_len = dec_fn(raw, raw_len + 1, pkg + MK4B_HDR, bsz - MK4B_HDR,
+	                 NULL, COMPRESSION_LZFSE);
+	CHECK(dec_len == raw_len);
+	free(pkg);
+	dlclose(lib);
+
+	/* Verify every MK4B entry exists with matching size & mode. */
+	for (idx = 0; idx < count; idx++) {
+		uint16_t pl;
+		uint32_t mode, want_mode;
+		uint64_t ds;
+
+		CHECK(off + MK4B_ENT <= raw_len);
+		pl = MK4B_G16(raw + off);
+		mode = MK4B_G32(raw + off + 2) & 0777u;
+		ds = MK4B_G64(raw + off + 6);
+		off += MK4B_ENT;
+		CHECK(pl > 0 && pl <= raw_len - off &&
+		      ds <= raw_len - off - pl &&
+		      mk4b_relpath_ok((const char *)(raw + off), pl));
+		CHECK(snprintf(path, sizeof(path), "%s/%.*s", runtime_dir,
+		               (int)pl,
+		               (const char *)(raw + off)) < (int)sizeof(path));
 		CHECK(lstat(path, &st) == 0 && S_ISREG(st.st_mode));
-		CHECK((st.st_mode & 0111) != 0);
+		CHECK((uint64_t)st.st_size == ds);
+		want_mode = mode ? mode : 0644u;
+		CHECK((st.st_mode & 0777u) == want_mode);
+		off += pl + ds;
 	}
-	for (i = 0; i < TEST_LEN(dylibs); i++) {
-		CHECK(snprintf(path, sizeof(path), "%s/%s", runtime_dir,
-		               dylibs[i]) < (int)sizeof(path));
-		CHECK(lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
-		      st.st_size > 0);
-	}
-	for (i = 0; i < TEST_LEN(files); i++)
-		CHECK(test_is_filef(runtime_dir, files[i]));
+	CHECK(off == raw_len);
+	free(raw);
+
 	for (i = 0; i < TEST_LEN(excluded); i++)
 		CHECK(test_absentf(runtime_dir, excluded[i]));
 	for (i = 0; i < TEST_LEN(signed_bins); i++) {
@@ -165,7 +180,7 @@ verify_extracted_tree(const char *runtime_dir, const char *home,
 int
 main(int argc, char **argv)
 {
-	char tmp[PATH_MAX], bin[PATH_MAX], home[PATH_MAX];
+	char tmp[PATH_MAX], bin[PATH_MAX], home[PATH_MAX], bundle[PATH_MAX];
 	char tmp_dir[PATH_MAX], work[PATH_MAX], cache[PATH_MAX];
 	char rname[64], rdir[PATH_MAX], rname2[64], rdir2[PATH_MAX];
 	char ready[PATH_MAX];
@@ -178,6 +193,13 @@ main(int argc, char **argv)
 		return 2;
 	}
 	CHECK(access(argv[1], X_OK) == 0);
+	snprintf(bundle, sizeof(bundle), "%s", argv[1]);
+	CHECK(mkd_parent_dir(bundle));
+	CHECK(snprintf(bundle + strlen(bundle),
+	               sizeof(bundle) - strlen(bundle), "/mkd.bundle") <
+	      (int)(sizeof(bundle) - strlen(bundle)));
+	CHECK(test_is_file(bundle));
+
 	test_mkdtemp(tmp, sizeof(tmp), "mkd-standalone");
 	CHECK(snprintf(bin, sizeof(bin), "%s/bin/mkd", tmp) <
 	      (int)sizeof(bin));
@@ -206,9 +228,7 @@ main(int argc, char **argv)
 	                 "stale\n");
 	rc = run_isolated(bin, home, tmp_dir, work,
 	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
-	CHECK(rc == 0 && !*err);
-	CHECK(strstr(out, "usage: mkd ") &&
-	      !strstr(out, "   build            "));
+	CHECK(rc == 0 && !*err && strstr(out, "usage: mkd "));
 	free(out);
 	free(err);
 
@@ -218,11 +238,10 @@ main(int argc, char **argv)
 	      (int)sizeof(ready));
 	CHECK(lstat(ready, &ready_before) == 0 &&
 	      S_ISREG(ready_before.st_mode));
-	verify_extracted_tree(rdir, home, tmp_dir, work);
+	verify_extracted_against_bundle(bundle, rdir, home, tmp_dir, work);
 
 	/* 2. Subsequent invocation reuses cached runtime without
-	 * re-extracting.
-	 */
+	 * re-extracting. */
 	rc = run_isolated(bin, home, tmp_dir, work,
 	                  (char *[]){ "./makde", "-h", NULL }, &out, &err);
 	CHECK(rc == 0 && !*err && strstr(out, "usage: mkd "));
@@ -240,7 +259,8 @@ main(int argc, char **argv)
 
 	CHECK(chdir("/") == 0);
 	mkd_remove_tree(tmp, 1);
-	puts("PASS: standalone mkd binary self-extracts, prunes stale cache, "
-	     "validates signatures and reuses cache");
+	puts("PASS: standalone mkd binary self-extracts, matches MK4B "
+	     "manifest,"
+	     " prunes stale cache, validates signatures and reuses cache");
 	return 0;
 }

@@ -1,17 +1,40 @@
 #define TEST_MACH
 #include "helpers.h"
+#include <pwd.h>
+#include <sys/event.h>
+
+static char test_fake_home[PATH_MAX];
+static struct passwd *test_getpwuid(uid_t uid);
+
+#define getpwuid test_getpwuid
 #define main mkd_root_main
 #include "../src/root.c"
 #undef main
+#undef getpwuid
 
 #include <poll.h>
+
+static struct passwd *
+test_getpwuid(uid_t uid)
+{
+	static struct passwd fake_pw;
+
+	if (test_fake_home[0]) {
+		memset(&fake_pw, 0, sizeof(fake_pw));
+		fake_pw.pw_uid = uid;
+		fake_pw.pw_dir = test_fake_home;
+		return &fake_pw;
+	}
+	return getpwuid(uid);
+}
 
 enum {
 	MOCK_EOF,
 	MOCK_NOTSUP,
 	MOCK_FAILURE,
 	MOCK_NO_ACCESS,
-	MOCK_ZERO_PORT
+	MOCK_ZERO_PORT,
+	MOCK_PING_EOF
 };
 
 static pid_t hold_pid;
@@ -51,11 +74,12 @@ run_client(const char *sock, pid_t target)
 	CHECK(MACH_PORT_VALID(t1));
 	CHECK(pid_for_task(t1, &got) == KERN_SUCCESS && got == target);
 	CHECK(mach_port_get_refs(mach_task_self(), t1, MACH_PORT_RIGHT_SEND,
-	    &r1) == KERN_SUCCESS);
+	                         &r1) == KERN_SUCCESS);
 	CHECK(mkd_task_for_pid_at(sock, target, &t2) == KERN_SUCCESS);
 	CHECK(t2 == t1);
 	CHECK(mach_port_get_refs(mach_task_self(), t1, MACH_PORT_RIGHT_SEND,
-	    &r2) == KERN_SUCCESS && r2 == r1 + 1);
+	                         &r2) == KERN_SUCCESS &&
+	      r2 == r1 + 1);
 	CHECK(mach_port_deallocate(mach_task_self(), t1) == KERN_SUCCESS);
 	CHECK(mach_port_deallocate(mach_task_self(), t2) == KERN_SUCCESS);
 	return 0;
@@ -97,8 +121,7 @@ serve_loop(int s, int ready_fd)
 	for (;;) {
 		while (waitpid(-1, NULL, WNOHANG) > 0)
 			;
-		if (poll(&pfd, 1, 100) <= 0 ||
-		    (c = accept(s, NULL, NULL)) < 0)
+		if (poll(&pfd, 1, 100) <= 0 || (c = accept(s, NULL, NULL)) < 0)
 			continue;
 		if (fork() == 0) {
 			close(s);
@@ -138,61 +161,91 @@ spawn_broker(const char *sock_path, const char *root_dir)
 	return pid;
 }
 
-static void
-run_mock_once(const char *sock_path, int mode, pid_t target,
-    kern_return_t want_kr, int want_task)
+struct mock_srv_ctx {
+	int srv_fd;
+	int nmodes;
+	const int *modes;
+};
+
+static void *
+mock_socket_thread(void *arg)
 {
-	struct sockaddr_un sa;
+	struct mock_srv_ctx *m = arg;
 	struct mkd_task_req req;
 	struct mkd_task_rep rep;
-	task_t task = MACH_PORT_NULL;
-	pid_t pid, got = 0;
-	int p[2], s, c;
-	char b;
+	int i;
 
-	CHECK(pipe(p) == 0);
-	pid = fork();
-	CHECK(pid >= 0);
-	if (pid == 0) {
-		close(p[0]);
-		s = unix_sock(sock_path, &sa);
-		CHECK(s >= 0);
-		unlink(sock_path);
-		CHECK(bind(s, (struct sockaddr *)&sa, sizeof(sa)) == 0);
-		CHECK(listen(s, 4) == 0);
-		b = 'R';
-		CHECK(write(p[1], &b, 1) == 1);
-		close(p[1]);
-		c = accept(s, NULL, NULL);
-		CHECK(c >= 0);
-		if (mode != MOCK_EOF) {
+	for (i = 0; i < m->nmodes; i++) {
+		int mode = m->modes[i];
+		int c = accept(m->srv_fd, NULL, NULL);
+
+		if (c < 0)
+			break;
+		if (mode != MOCK_EOF && mode != MOCK_PING_EOF) {
 			CHECK(fullio(c, &req, sizeof(req), 0) == 0);
 			CHECK(req.magic == MKD_ROOT_TASK_MAGIC);
-			rep.kr = mode == MOCK_NOTSUP ? KERN_NOT_SUPPORTED :
-			    mode == MOCK_FAILURE ? KERN_FAILURE :
-			    mode == MOCK_NO_ACCESS ? KERN_NO_ACCESS :
-			    KERN_SUCCESS;
+			rep.kr = mode == MOCK_NOTSUP    ? KERN_NOT_SUPPORTED :
+			         mode == MOCK_FAILURE   ? KERN_FAILURE :
+			         mode == MOCK_NO_ACCESS ? KERN_NO_ACCESS :
+			                                  KERN_SUCCESS;
 			rep.port = 0;
-			fullio(c, &rep, sizeof(rep), 1);
+			(void)fullio(c, &rep, sizeof(rep), 1);
 		}
 		close(c);
-		close(s);
-		_exit(0);
 	}
-	close(p[1]);
-	CHECK(read(p[0], &b, 1) == 1 && b == 'R');
-	close(p[0]);
-	CHECK(mkd_task_for_pid_at(sock_path, target, &task) == want_kr);
-	if (want_task) {
-		CHECK(MACH_PORT_VALID(task));
-		CHECK(pid_for_task(task, &got) == KERN_SUCCESS &&
-		    got == target);
-		CHECK(mach_port_deallocate(mach_task_self(), task) ==
-		    KERN_SUCCESS);
-	} else {
-		CHECK(task == MACH_PORT_NULL);
+	return NULL;
+}
+
+static void
+run_mock_socket_suite(const char *sock_path, pid_t target)
+{
+	static const int modes[6] = {
+		MOCK_EOF,       MOCK_NOTSUP,    MOCK_FAILURE,
+		MOCK_NO_ACCESS, MOCK_ZERO_PORT, MOCK_PING_EOF,
+	};
+	static const kern_return_t want_kr[5] = {
+		KERN_SUCCESS,   KERN_SUCCESS, KERN_FAILURE,
+		KERN_NO_ACCESS, KERN_FAILURE,
+	};
+	static const int want_task[5] = { 1, 1, 0, 0, 0 };
+	struct sockaddr_un sa;
+	struct mock_srv_ctx ctx;
+	pthread_t th;
+	int s, i;
+
+	s = unix_sock(sock_path, &sa);
+	CHECK(s >= 0);
+	unlink(sock_path);
+	CHECK(bind(s, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+	CHECK(listen(s, 8) == 0);
+	ctx.srv_fd = s;
+	ctx.nmodes = 6;
+	ctx.modes = modes;
+	CHECK(pthread_create(&th, NULL, mock_socket_thread, &ctx) == 0);
+
+	for (i = 0; i < 5; i++) {
+		task_t task = MACH_PORT_NULL;
+		pid_t got = 0;
+
+		CHECK(mkd_task_for_pid_at(sock_path, target, &task) ==
+		      want_kr[i]);
+		if (want_task[i]) {
+			CHECK(MACH_PORT_VALID(task));
+			CHECK(pid_for_task(task, &got) == KERN_SUCCESS &&
+			      got == target);
+			CHECK(mach_port_deallocate(mach_task_self(), task) ==
+			      KERN_SUCCESS);
+		} else {
+			CHECK(task == MACH_PORT_NULL);
+		}
 	}
-	CHECK(test_wait_pid(pid) == 0);
+	/* 6th connection: EOF on ping fails capability probe (older mkd-root).
+	 */
+	CHECK(ping_task_broker(sock_path) != 0);
+
+	CHECK(pthread_join(th, NULL) == 0);
+	close(s);
+	unlink(sock_path);
 }
 
 static void
@@ -224,12 +277,19 @@ test_allowlist(const char *tmp, const char *binary)
 		"build/window-buttons", "build/menubar-status",
 		"build/panel-items",
 	};
-	char *allow_root, *ws_bin, *other_bin, *link_path;
-	char *out_mk, *out_mc, *out_ws;
-	struct passwd *pw;
+	char *allow_root, *ws_bin, *other_bin, *link_path, *trav_path;
+	char *out_mk, *out_mc, *out_ws, *dev_tmp, *dev_mk, *dev_mc;
+	char *dev_ws, *dev_inj, *rt_ok, *rt_rdy, *rt_ws, *rt_upper, *rt_short;
+	char *sym_file;
 	size_t i;
 
 	owner = getuid();
+	/* Point getpwuid() at an isolated temp home; NEVER touch real ~/. */
+	CHECK(snprintf(test_fake_home, sizeof(test_fake_home), "%s/fake-home",
+	               tmp) < (int)sizeof(test_fake_home));
+	test_mkdir_p(test_fake_home);
+	CHECK(chmod(test_fake_home, 0755) == 0);
+
 	allow_root = test_aprintf("%s/allow-root", tmp);
 	ws_bin = test_aprintf("%s/build/mkd-windowserver", allow_root);
 	other_bin = test_aprintf("%s/other-bin", tmp);
@@ -242,6 +302,12 @@ test_allowlist(const char *tmp, const char *binary)
 	CHECK(!mkd_root_task_permitted(allow_root, other_bin));
 	CHECK(!mkd_root_task_permitted(allow_root, "/no/such/binary"));
 
+	/* Traversal out of allow_root via ../ is rejected. */
+	trav_path = test_aprintf("%s/build/../../other-bin", allow_root);
+	CHECK(!permitted(trav_path) &&
+	      !mkd_root_task_permitted(allow_root, trav_path));
+	free(trav_path);
+
 	for (i = 0; i < TEST_LEN(allowed_cmds); i++) {
 		link_path = test_aprintf("%s/%s", allow_root, allowed_cmds[i]);
 		test_symlink_tool(binary, link_path);
@@ -252,6 +318,7 @@ test_allowlist(const char *tmp, const char *binary)
 		free(link_path);
 	}
 
+	/* Dev checkout outside fake_home is rejected. */
 	out_mk = test_aprintf("%s/outside-dev/Makefile", tmp);
 	out_mc = test_aprintf("%s/outside-dev/src/mkd.c", tmp);
 	out_ws = test_aprintf("%s/outside-dev/build/mkd-windowserver", tmp);
@@ -263,60 +330,140 @@ test_allowlist(const char *tmp, const char *binary)
 	free(out_mc);
 	free(out_ws);
 
-	pw = getpwuid(owner);
-	if (pw && pw->pw_dir && *pw->pw_dir) {
-		char dev_tmp[PATH_MAX];
-		char *dev_mk, *dev_mc, *dev_ws, *dev_inj;
+	/* Dev checkout inside isolated fake_home + symlink-escape & perm
+	 * matrix. */
+	dev_tmp = test_aprintf("%s/dev-repo", test_fake_home);
+	dev_mk = test_aprintf("%s/Makefile", dev_tmp);
+	dev_mc = test_aprintf("%s/src/mkd.c", dev_tmp);
+	dev_ws = test_aprintf("%s/build/mkd-windowserver", dev_tmp);
+	dev_inj = test_aprintf("%s/build/mkd-inject", dev_tmp);
+	test_write_text(dev_mk, "all:\n");
+	test_write_text(dev_mc, "int main(void) { return 0; }\n");
+	test_write_exec(dev_ws, "#!/usr/bin/env luajit\n");
+	test_write_exec(dev_inj, "#!/usr/bin/env luajit\n");
 
-		CHECK(snprintf(dev_tmp, sizeof(dev_tmp),
-		               "%s/Library/Caches/mkd-dev-test.XXXXXX",
-		               pw->pw_dir) < (int)sizeof(dev_tmp));
-		test_mkdir_parents(dev_tmp);
-		CHECK(mkdtemp(dev_tmp) != NULL);
+	CHECK(permitted(dev_ws));
+	CHECK(!mkd_root_task_permitted(allow_root, dev_ws));
+	CHECK(mkd_root_task_permitted(allow_root, dev_inj));
+	CHECK(!permitted(dev_inj));
 
-		dev_mk = test_aprintf("%s/Makefile", dev_tmp);
-		dev_mc = test_aprintf("%s/src/mkd.c", dev_tmp);
-		dev_ws = test_aprintf("%s/build/mkd-windowserver", dev_tmp);
-		dev_inj = test_aprintf("%s/build/mkd-inject", dev_tmp);
-		test_write_text(dev_mk, "all:\n");
-		test_write_text(dev_mc, "int main(void) { return 0; }\n");
-		test_write_exec(dev_ws, "#!/usr/bin/env luajit\n");
-		test_write_exec(dev_inj, "#!/usr/bin/env luajit\n");
+	/* Symlink escape: dev binary pointing outside fake_home rejected. */
+	CHECK(unlink(dev_ws) == 0 && symlink(other_bin, dev_ws) == 0);
+	CHECK(!permitted(dev_ws));
+	CHECK(unlink(dev_ws) == 0);
+	test_write_exec(dev_ws, "#!/usr/bin/env luajit\n");
 
-		CHECK(permitted(dev_ws));
-		CHECK(!mkd_root_task_permitted(allow_root, dev_ws));
-		CHECK(mkd_root_task_permitted(allow_root, dev_inj));
-		CHECK(!permitted(dev_inj));
+	/* Symlinked Makefile or src/mkd.c rejected by owned_safe(S_IFREG). */
+	sym_file = test_aprintf("%s/real-mk", tmp);
+	test_write_text(sym_file, "all:\n");
+	CHECK(unlink(dev_mk) == 0 && symlink(sym_file, dev_mk) == 0);
+	CHECK(!permitted(dev_ws));
+	CHECK(!mkd_root_task_permitted(allow_root, dev_inj));
+	CHECK(unlink(dev_mk) == 0);
+	test_write_text(dev_mk, "all:\n");
 
-		unlink(dev_mk);
-		CHECK(!permitted(dev_ws));
-		CHECK(!mkd_root_task_permitted(allow_root, dev_inj));
+	CHECK(unlink(dev_mc) == 0 && symlink(sym_file, dev_mc) == 0);
+	CHECK(!permitted(dev_ws));
+	CHECK(!mkd_root_task_permitted(allow_root, dev_inj));
+	CHECK(unlink(dev_mc) == 0);
+	test_write_text(dev_mc, "int main(void) { return 0; }\n");
 
-		test_write_text(dev_mk, "all:\n");
-		unlink(dev_mc);
-		CHECK(!permitted(dev_ws));
-		CHECK(!mkd_root_task_permitted(allow_root, dev_inj));
+	/* Group-writable checkout dir rejected by owned_safe (!0022). */
+	CHECK(chmod(dev_tmp, 0775) == 0);
+	CHECK(!permitted(dev_ws));
+	CHECK(chmod(dev_tmp, 0755) == 0 && permitted(dev_ws));
 
-		test_rmtree(dev_tmp);
-		free(dev_mk);
-		free(dev_mc);
-		free(dev_ws);
-		free(dev_inj);
-	}
+	/* Runtime cache allowlist + symlink escape + hash validation matrix.
+	 */
+	rt_ok = test_aprintf(
+		"%s/Library/Caches/makde/runtime-0123456789abcdef",
+		test_fake_home);
+	rt_rdy = test_aprintf("%s/.ready", rt_ok);
+	rt_ws = test_aprintf("%s/build/mkd-windowserver", rt_ok);
+	test_write_text(rt_rdy, "ok\n");
+	test_write_exec(rt_ws, "#!/usr/bin/env luajit\n");
+	CHECK(permitted(rt_ws));
 
+	/* Symlinked .ready rejected. */
+	CHECK(unlink(rt_rdy) == 0 && symlink(sym_file, rt_rdy) == 0);
+	CHECK(!permitted(rt_ws));
+	CHECK(unlink(rt_rdy) == 0);
+	test_write_text(rt_rdy, "ok\n");
+
+	/* Symlinked runtime binary escaping outside cache rejected. */
+	CHECK(unlink(rt_ws) == 0 && symlink(other_bin, rt_ws) == 0);
+	CHECK(!permitted(rt_ws));
+
+	/* Invalid runtime hash formats (uppercase / short) rejected. */
+	rt_upper = test_aprintf("%s/Library/Caches/makde/"
+	                        "runtime-0123456789ABCDEF/build/"
+	                        "mkd-windowserver",
+	                        test_fake_home);
+	test_write_textf(test_fake_home,
+	                 "Library/Caches/makde/runtime-0123456789ABCDEF/"
+	                 ".ready",
+	                 "ok\n");
+	test_write_exec(rt_upper, "#!/usr/bin/env luajit\n");
+	CHECK(!permitted(rt_upper));
+
+	rt_short = test_aprintf("%s/Library/Caches/makde/"
+	                        "runtime-0123456789abcde/build/"
+	                        "mkd-windowserver",
+	                        test_fake_home);
+	test_write_textf(test_fake_home,
+	                 "Library/Caches/makde/runtime-0123456789abcde/.ready",
+	                 "ok\n");
+	test_write_exec(rt_short, "#!/usr/bin/env luajit\n");
+	CHECK(!permitted(rt_short));
+
+	test_fake_home[0] = '\0';
+	free(sym_file);
+	free(rt_ok);
+	free(rt_rdy);
+	free(rt_ws);
+	free(rt_upper);
+	free(rt_short);
+	free(dev_tmp);
+	free(dev_mk);
+	free(dev_mc);
+	free(dev_ws);
+	free(dev_inj);
 	free(allow_root);
 	free(ws_bin);
 	free(other_bin);
 }
 
 static void
+wait_pid_exit_kqueue(pid_t pid)
+{
+	struct kevent ev, out;
+	struct timespec ts = { 2, 0 };
+	int kq = kqueue(), rc;
+
+	CHECK(kq >= 0);
+	EV_SET(&ev, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ONESHOT,
+	       NOTE_EXIT, 0, NULL);
+	rc = kevent(kq, &ev, 1, NULL, 0, NULL);
+	CHECK(kill(pid, SIGTERM) == 0 || errno == ESRCH);
+	if (rc == 0) {
+		do {
+			rc = kevent(kq, NULL, 0, &out, 1, &ts);
+		} while (rc < 0 && errno == EINTR);
+		CHECK(rc == 1 && (out.fflags & NOTE_EXIT));
+	} else {
+		CHECK(errno == ESRCH);
+	}
+	close(kq);
+	CHECK(kill(pid, 0) < 0 && errno == ESRCH);
+}
+
+static void
 test_real_daemon(const char *daemon_bin, const char *tmp,
-    const char *broker_root)
+                 const char *broker_root)
 {
 	char *sock, *pidf, *text;
 	char uid_arg[32];
 	pid_t p1 = 0, p2 = 0, child;
-	int i;
 
 	sock = test_aprintf("%s/real.sock", tmp);
 	pidf = test_aprintf("%s/real.pid", tmp);
@@ -326,7 +473,7 @@ test_real_daemon(const char *daemon_bin, const char *tmp,
 	CHECK(child >= 0);
 	if (child == 0) {
 		execl(daemon_bin, daemon_bin, "serve", sock, uid_arg,
-		    broker_root, (char *)NULL);
+		      broker_root, (char *)NULL);
 		_exit(127);
 	}
 	CHECK(test_wait_pid(child) == 0);
@@ -348,7 +495,7 @@ test_real_daemon(const char *daemon_bin, const char *tmp,
 	CHECK(child >= 0);
 	if (child == 0) {
 		execl(daemon_bin, daemon_bin, "serve", sock, uid_arg,
-		    broker_root, (char *)NULL);
+		      broker_root, (char *)NULL);
 		_exit(127);
 	}
 	CHECK(test_wait_pid(child) == 0);
@@ -367,13 +514,7 @@ test_real_daemon(const char *daemon_bin, const char *tmp,
 	}
 	CHECK(test_wait_pid(child) == 0);
 
-	kill(p2, SIGTERM);
-	for (i = 0; i < 40; i++) {
-		if (kill(p2, 0) < 0 && errno == ESRCH)
-			break;
-		usleep(25000);
-	}
-	CHECK(kill(p2, 0) < 0 && errno == ESRCH);
+	wait_pid_exit_kqueue(p2);
 	daemon_pid = 0;
 	free(sock);
 	free(pidf);
@@ -384,7 +525,7 @@ main(int argc, char **argv)
 {
 	char tmp[PATH_MAX], binary[PATH_MAX];
 	char *broker_root, *empty_root, *client_link;
-	char *ok_sock, *deny_sock, *missing_sock, *mock_sock, *eof_sock;
+	char *ok_sock, *deny_sock, *missing_sock, *mock_sock;
 	task_t self_t = MACH_PORT_NULL, bad_t = MACH_PORT_NULL;
 	mach_port_urefs_t r0 = 0, r1 = 0, r2 = 0;
 	pid_t child;
@@ -401,14 +542,16 @@ main(int argc, char **argv)
 	CHECK(mkd_task_for_pid(-5, &bad_t) == KERN_INVALID_ARGUMENT);
 	CHECK(mkd_task_for_pid(getpid(), NULL) == KERN_INVALID_ARGUMENT);
 	CHECK(mach_port_get_refs(mach_task_self(), mach_task_self(),
-	    MACH_PORT_RIGHT_SEND, &r0) == KERN_SUCCESS);
+	                         MACH_PORT_RIGHT_SEND, &r0) == KERN_SUCCESS);
 	CHECK(mkd_task_for_pid(getpid(), &self_t) == KERN_SUCCESS);
 	CHECK(self_t == mach_task_self());
 	CHECK(mach_port_get_refs(mach_task_self(), self_t,
-	    MACH_PORT_RIGHT_SEND, &r1) == KERN_SUCCESS && r1 == r0 + 1);
+	                         MACH_PORT_RIGHT_SEND, &r1) == KERN_SUCCESS &&
+	      r1 == r0 + 1);
 	CHECK(mach_port_deallocate(mach_task_self(), self_t) == KERN_SUCCESS);
 	CHECK(mach_port_get_refs(mach_task_self(), mach_task_self(),
-	    MACH_PORT_RIGHT_SEND, &r2) == KERN_SUCCESS && r2 == r0);
+	                         MACH_PORT_RIGHT_SEND, &r2) == KERN_SUCCESS &&
+	      r2 == r0);
 
 	test_socket_paths(binary);
 	test_allowlist(tmp, binary);
@@ -417,51 +560,13 @@ main(int argc, char **argv)
 
 	missing_sock = test_aprintf("%s/missing.sock", tmp);
 	CHECK(mkd_task_for_pid_at(missing_sock, hold_pid, &bad_t) ==
-	    KERN_SUCCESS);
+	      KERN_SUCCESS);
 	CHECK(MACH_PORT_VALID(bad_t));
 	CHECK(mach_port_deallocate(mach_task_self(), bad_t) == KERN_SUCCESS);
 	bad_t = MACH_PORT_NULL;
 
 	mock_sock = test_aprintf("%s/mock.sock", tmp);
-	eof_sock = test_aprintf("%s/eof.sock", tmp);
-	run_mock_once(eof_sock, MOCK_EOF, hold_pid, KERN_SUCCESS, 1);
-	run_mock_once(mock_sock, MOCK_NOTSUP, hold_pid, KERN_SUCCESS, 1);
-	run_mock_once(mock_sock, MOCK_FAILURE, hold_pid, KERN_FAILURE, 0);
-	run_mock_once(mock_sock, MOCK_NO_ACCESS, hold_pid, KERN_NO_ACCESS, 0);
-	run_mock_once(mock_sock, MOCK_ZERO_PORT, hold_pid, KERN_FAILURE, 0);
-
-	/* Verify EOF on ping fails capability probe (older mkd-root). */
-	{
-		struct sockaddr_un sa;
-		int p[2], s, c;
-		char b;
-
-		CHECK(pipe(p) == 0);
-		child = fork();
-		CHECK(child >= 0);
-		if (child == 0) {
-			close(p[0]);
-			s = unix_sock(eof_sock, &sa);
-			CHECK(s >= 0);
-			unlink(eof_sock);
-			CHECK(bind(s, (struct sockaddr *)&sa,
-			    sizeof(sa)) == 0);
-			CHECK(listen(s, 4) == 0);
-			b = 'R';
-			CHECK(write(p[1], &b, 1) == 1);
-			close(p[1]);
-			c = accept(s, NULL, NULL);
-			if (c >= 0)
-				close(c);
-			close(s);
-			_exit(0);
-		}
-		close(p[1]);
-		CHECK(read(p[0], &b, 1) == 1 && b == 'R');
-		close(p[0]);
-		CHECK(ping_task_broker(eof_sock) != 0);
-		CHECK(test_wait_pid(child) == 0);
-	}
+	run_mock_socket_suite(mock_sock, hold_pid);
 
 	broker_root = test_aprintf("%s/broker-root", tmp);
 	empty_root = test_aprintf("%s/empty-root", tmp);
@@ -472,7 +577,7 @@ main(int argc, char **argv)
 	deny_sock = test_aprintf("%s/deny.sock", tmp);
 	broker_pid = spawn_broker(deny_sock, empty_root);
 	CHECK(mkd_task_for_pid_at(deny_sock, hold_pid, &bad_t) ==
-	    KERN_NO_ACCESS);
+	      KERN_NO_ACCESS);
 	CHECK(bad_t == MACH_PORT_NULL);
 	stop_child(&broker_pid);
 
@@ -481,14 +586,14 @@ main(int argc, char **argv)
 	CHECK(run(ok_sock, 0, NULL) == 0);
 	CHECK(ping_task_broker(ok_sock) == 0);
 	CHECK(mkd_task_for_pid_at(ok_sock, 1, &bad_t) ==
-	    KERN_INVALID_ARGUMENT);
+	      KERN_INVALID_ARGUMENT);
 	CHECK(bad_t == MACH_PORT_NULL);
 
 	child = fork();
 	CHECK(child >= 0);
 	if (child == 0) {
 		execl(client_link, client_link, "--client", ok_sock,
-		    test_aprintf("%d", (int)hold_pid), (char *)NULL);
+		      test_aprintf("%d", (int)hold_pid), (char *)NULL);
 		_exit(127);
 	}
 	CHECK(test_wait_pid(child) == 0);
@@ -506,8 +611,8 @@ main(int argc, char **argv)
 	free(deny_sock);
 	free(missing_sock);
 	free(mock_sock);
-	free(eof_sock);
-	puts("PASS: mkd-root task-port broker, allowlist, capability ping, "
-	    "and single-instance cleanup");
+	puts("PASS: mkd-root task-port broker, symlink-escape allowlist, "
+	     "pthread mock suite, kqueue exit wait and single-instance "
+	     "cleanup");
 	return 0;
 }
