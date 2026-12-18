@@ -35,7 +35,6 @@ struct prov {
 struct btn_st {
 	int kind;
 	unsigned drawn;
-	id last_eff;
 	CGSize last_size;
 	double last_sc;
 	unsigned char inited, has_trk, hover, has_draw, last_dark, has_eff;
@@ -55,7 +54,7 @@ static struct prov pv[2] = {
 static struct mkd_hook uh;
 static Class trk;
 static id trk_own;
-static const char kst;
+static const char kst, keff;
 static struct btn_st *
 get_btn_st(id v, id w, int create)
 {
@@ -167,7 +166,7 @@ render_btn(id cl, id v, id vp)
 		dk = 1;
 	} else {
 		eff = MID(v, "effectiveAppearance");
-		if (bs->has_eff && bs->last_eff == eff) {
+		if (bs->has_eff && mkd_assoc(v, &keff) == eff) {
 			dk = bs->last_dark;
 		} else {
 			id arr[2] = { STR("NSAppearanceNameAqua"),
@@ -179,7 +178,7 @@ render_btn(id cl, id v, id vp)
 			          "bestMatchFromAppearancesWithNames:", id,
 			          nms);
 			dk = !MSG1(BOOL, bt, "isEqualToString:", id, arr[1]);
-			bs->last_eff = eff;
+			mkd_setassoc(v, &keff, eff);
 			bs->last_dark = (unsigned char)dk;
 			bs->has_eff = 1;
 		}
@@ -297,6 +296,7 @@ redraw_all(void)
 					}
 				}
 				mkd_setassoc(b, &kst, nil);
+				mkd_setassoc(b, &keff, nil);
 				if ((l = MID(b, "layer"))) {
 					sc = MD(w, "backingScaleFactor");
 					MV1(l, "setContents:", id, nil);
@@ -448,6 +448,8 @@ runtime_release(void)
 	}
 	redraw_all();
 	clr_imgs();
+	free(assets);
+	assets = 0;
 	mkd_rel(trk_own);
 	trk_own = nil;
 	pthread_mutex_unlock(&set_mu);
@@ -479,19 +481,31 @@ struct set_main_ctx {
 static int
 runtime_set_locked(const char *dir, struct mkd_port_buf *out)
 {
+	char *na;
+
 	if (__atomic_load_n(&en, __ATOMIC_ACQUIRE) && assets &&
 	    !strcmp(assets, dir) && hooks_state(1))
 		return R(0, "PASS: window buttons are styled "
 		            "(already applied).\n");
+	__atomic_store_n(&en, 0, __ATOMIC_RELEASE);
 	clr_imgs();
 	free(assets);
-	assets = strdup(dir);
-	if (!load_img(0, 0, 0, 1))
-		return R(1, "ERROR: No button images in %s\n",
-		         assets ? assets : "");
+	assets = 0;
+	if (!(na = strdup(dir)))
+		return R(1, "ERROR: Out of memory\n");
+	assets = na;
+	if (!load_img(0, 0, 0, 1)) {
+		free(assets);
+		assets = 0;
+		return R(1, "ERROR: No button images in %s\n", dir ? dir : "");
+	}
 	if (!__atomic_load_n(&inst, __ATOMIC_ACQUIRE)) {
-		if (!btn_install())
+		if (!btn_install()) {
+			clr_imgs();
+			free(assets);
+			assets = 0;
 			return R(1, "ERROR: Unsupported AppKit signature\n");
+		}
 		__atomic_store_n(&inst, 1, __ATOMIC_RELEASE);
 	}
 	__atomic_store_n(&en, 1, __ATOMIC_RELEASE);

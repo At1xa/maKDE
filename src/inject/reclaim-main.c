@@ -26,7 +26,7 @@ main(int ac, char **av)
 	}
 	if (v[0] > INT_MAX || v[2] > UINT64_MAX - v[3] ||
 	    v[4] > UINT64_MAX - v[5] || v[6] > UINT32_MAX ||
-	    (v[7] ? !v[8] || !v[9] : v[8] || v[9]) || v[8] > UINT64_MAX - v[9])
+	    (!!v[8] != !!v[9]) || (!v[7] && v[8]) || v[8] > UINT64_MAX - v[9])
 		return 2;
 	if (det && ((ch = fork()) < 0 || (!ch && setsid() < 0)))
 		return 1;

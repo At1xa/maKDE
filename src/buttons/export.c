@@ -205,8 +205,8 @@ dgrad(CGContextRef cx, CGColorSpaceRef cs, const Q *co, const CGFloat *lc,
 	CGGradientRelease(g);
 }
 static void
-render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
-       const char *out)
+render(CGColorSpaceRef cs, CGContextRef sl, CGContextRef cx, int k, int st,
+       int sc, const struct sc *s, const char *out)
 {
 	static const CGPoint pts[16] = {
 		{ 7.5, 7.5 },  { 13.5, 13.5 }, { 13.5, 7.5 },  { 7.5, 13.5 },
@@ -218,10 +218,9 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 	Q gl = { 0 }, lt, dk, sh, c9[9], lc[2], it, ic;
 	CGFloat ls[9], ll[2] = { 0, 1 }, cp[4];
 	int sz = MKD_BUTTON_LOGICAL_SIZE, ssz = 21 * sz / 22;
-	int px = sz * sc, spx = ssz * sc, i;
-	double off = .5 * (sz - ssz), kk = s->k, tg, lo, hi, a, r;
+	int px = sz * sc, spx = ssz * sc, i, dk_hi;
+	double off = .5 * (sz - ssz), kk = s->k, tg, lo, hi, a, r, ybs;
 	long ox = lround(off * sc);
-	CGContextRef sl, cx;
 	CGImageRef si, oi;
 	CGColorRef cc;
 	if (st == 1) {
@@ -243,16 +242,16 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 		col = fx(s, 1, at, ab, 1);
 	}
 	I(st == 2 || st == 3, col = gl = s->c[k ? 4 : 5]);
-	DIE(!(sl = mkd_bitmap_ctx(((size_t)spx), ((size_t)spx), 0, 0)) ||
-	            !(cx = mkd_bitmap_ctx(((size_t)px), ((size_t)px), 0, 0)),
-	    "bitmap context failed");
+	CG(ClearRect, sl, CGRectMake(0, 0, spx, spx));
+	CG(SaveGState, sl);
 	CG(TranslateCTM, sl, 0, spx);
 	CG(ScaleCTM, sl, spx / 21., -spx / 21.);
-	lt = LM(shade(bs, 0, .5)) < LM(bs) ? bs : shade(bs, 0, kk);
-	dk = LM(shade(bs, 1, .5)) > LM(bs) ? mix(lt, bs, .3 + .7 * kk) :
-	                                     shade(bs, 1, kk);
+	ybs = LM(bs);
+	lt = LM(shade(bs, 0, .5)) < ybs ? bs : shade(bs, 0, kk);
+	dk_hi = LM(shade(bs, 1, .5)) > ybs;
+	dk = dk_hi ? mix(lt, bs, .3 + .7 * kk) : shade(bs, 1, kk);
 	sh = mix(R(0, 0, 0, 1), bs, bs.a);
-	I(LM(shade(bs, 1, .5)) <= LM(bs), sh = shade(sh, 2, kk));
+	I(!dk_hi, sh = shade(sh, 2, kk));
 	sh.a = bs.a;
 	CG(SaveGState, sl);
 	CG(TranslateCTM, sl, 0, -1.4);
@@ -290,8 +289,10 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 		CG(SetLineWidth, sl, .7), CG(ReplacePathWithStrokedPath, sl),
 		CG(Clip, sl), lc[0] = lt, lc[1] = dk,
 		dgrad(sl, cs, lc, ll, 2, 0, 0, 1.665, 26.325);
+	CG(RestoreGState, sl);
 	DIE(!(si = CGBitmapContextCreateImage(sl)), "create image failed");
-	CGContextRelease(sl);
+	CG(ClearRect, cx, CGRectMake(0, 0, px, px));
+	CG(SaveGState, cx);
 	CG(SetInterpolationQuality, cx, kCGInterpolationNone);
 	CG(DrawImage, cx, CGRectMake(ox, px - ox - spx, spx, spx), si);
 	CGImageRelease(si);
@@ -317,8 +318,8 @@ render(CGColorSpaceRef cs, int k, int st, int sc, const struct sc *s,
 		}
 		CG(StrokePath, cx);
 	}
+	CG(RestoreGState, cx);
 	DIE(!(oi = CGBitmapContextCreateImage(cx)), "create image failed");
-	CGContextRelease(cx);
 	DIE(mkd_image_write_png(oi, out) < 0, "cannot write %s", out);
 	CGImageRelease(oi);
 }
@@ -331,9 +332,10 @@ main(int argc, char **argv)
 	                                   "pressed", "disabled" };
 	struct sc sc[2];
 	CGColorSpaceRef cs;
+	CGContextRef sl[2], cx[2];
 	char p[PATH_MAX];
-	const char *sl, *bn;
-	int i;
+	const char *slp, *bn;
+	int sz = MKD_BUTTON_LOGICAL_SIZE, ssz = 21 * sz / 22, i;
 	if (argc < 2 || argc > 4) {
 		fputs("usage: buttons-export OUTDIR [COLORS [DARK]]\n",
 		      stderr);
@@ -342,7 +344,7 @@ main(int argc, char **argv)
 	load_sc(0, &sc[0], 0);
 	load_sc(0, &sc[1], 1);
 	if (argc >= 3) {
-		sl = strrchr(argv[2], '/'), bn = sl ? sl + 1 : argv[2];
+		slp = strrchr(argv[2], '/'), bn = slp ? slp + 1 : argv[2];
 		DIE(!load_sc(argv[2], &sc[0], 0), "cannot read %s", argv[2]);
 		sc[1] = sc[0];
 		DIE(argc == 4 && !load_sc(argv[3], &sc[1], 0),
@@ -354,12 +356,24 @@ main(int argc, char **argv)
 	}
 	DIE(!(cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
 	    "sRGB failed");
+	for (i = 0; i < 2; i++) {
+		size_t px = (size_t)(sz * (i + 1)),
+		       spx = (size_t)(ssz * (i + 1));
+		DIE(!(sl[i] = mkd_bitmap_ctx(spx, spx, 0, 0)) ||
+		            !(cx[i] = mkd_bitmap_ctx(px, px, 0, 0)),
+		    "bitmap context failed");
+	}
 	for (mkdir_p(argv[1]), i = 0; i < 80; i++) {
+		int si = (i / 2) & 1;
 		snprintf(p, PATH_MAX, "%s/%s_%s%s@%dx.png", argv[1],
 		         ks[i / 20], ss[(i / 4) % 5], (i & 1) ? "_dark" : "",
-		         1 + ((i / 2) & 1));
-		render(cs, i / 20, (i / 4) % 5, 1 + ((i / 2) & 1), &sc[i & 1],
-		       p);
+		         1 + si);
+		render(cs, sl[si], cx[si], i / 20, (i / 4) % 5, 1 + si,
+		       &sc[i & 1], p);
+	}
+	for (i = 0; i < 2; i++) {
+		CGContextRelease(sl[i]);
+		CGContextRelease(cx[i]);
 	}
 	CGColorSpaceRelease(cs);
 	printf("Wrote 80 button images to %s\n", argv[1]);

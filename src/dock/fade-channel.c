@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <notify.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -16,21 +17,30 @@ mkd_fade_channel_name(char *n, size_t z)
 {
 	snprintf(n, z, "user.%u.org.makde.panel.fade", getuid());
 }
+static pthread_once_t dir_once = PTHREAD_ONCE_INIT;
+static char def_dir[PATH_MAX];
+static void
+init_def_dir(void)
+{
+	struct passwd ent, *u = NULL;
+	char b[16384];
+	if (getpwuid_r(getuid(), &ent, b, sizeof(b), &u) || !u || !u->pw_dir ||
+	    u->pw_dir[0] != '/')
+		return;
+	if ((size_t)snprintf(def_dir, sizeof(def_dir),
+	                     "%s/Library/Application Support/"
+	                     "com.apple.windowmanager/makde",
+	                     u->pw_dir) >= sizeof(def_dir))
+		def_dir[0] = '\0';
+}
 static int
 fade_dir(char *d, size_t z)
 {
 	const char *ov = getenv("MKD_PANEL_FADE_DIR");
-	struct passwd ent, *u;
-	char b[16384];
 	if (ov && *ov)
 		return (size_t)snprintf(d, z, "%s", ov) < z;
-	if (getpwuid_r(getuid(), &ent, b, sizeof(b), &u) || !u || !u->pw_dir ||
-	    u->pw_dir[0] != '/')
-		return 0;
-	return (size_t)snprintf(d, z,
-	                        "%s/Library/Application Support/"
-	                        "com.apple.windowmanager/makde",
-	                        u->pw_dir) < z;
+	pthread_once(&dir_once, init_def_dir);
+	return def_dir[0] && (size_t)snprintf(d, z, "%s", def_dir) < z;
 }
 int
 mkd_fade_channel_path(char *p, size_t z, const char *leaf)

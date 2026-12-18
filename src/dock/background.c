@@ -266,17 +266,19 @@ update_bg(void)
 		rc = paint();
 	else if (mv) {
 		state.exact = 0;
-		if (!settle_timer) {
-			settle_timer = dispatch_source_create(
-				DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-				dispatch_get_main_queue());
+		if (!settle_timer && (settle_timer = dispatch_source_create(
+					      DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+					      dispatch_get_main_queue()))) {
 			dispatch_source_set_event_handler_f(settle_timer,
 			                                    settle_cb);
 			dispatch_resume(settle_timer);
 		}
-		dispatch_source_set_timer(settle_timer,
-		                          dispatch_time(0, 150000000),
-		                          DISPATCH_TIME_FOREVER, 10000000);
+		if (settle_timer)
+			dispatch_source_set_timer(
+				settle_timer, dispatch_time(0, 150000000),
+				DISPATCH_TIME_FOREVER, 10000000);
+		else
+			rc = paint();
 	}
 	if (!rc) {
 		if (!state.disposed || state.disposed_gc != (void *)gc ||

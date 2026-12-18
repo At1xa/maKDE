@@ -73,6 +73,7 @@ pcall(pid_t pid, const char *c, char *rep, size_t rc, char *eb, size_t ec)
 	if (EQ(c, "set")) {
 		al = strlen(assets) + 1;
 		if (rl + al > sizeof(req)) {
+			CFMessagePortInvalidate(pt);
 			CFRelease(pt);
 			snprintf(eb, ec, "asset path too long");
 			return -1;
@@ -305,7 +306,11 @@ main(int argc, char **argv)
 		         (unsigned)getuid());
 		if (!(mp = mk_port(svc, svc_recv)))
 			FAIL("window-button watcher is already running");
-		rs = CFMessagePortCreateRunLoopSource(NULL, mp, 0);
+		if (!(rs = CFMessagePortCreateRunLoopSource(NULL, mp, 0))) {
+			CFMessagePortInvalidate(mp);
+			CFRelease(mp);
+			FAIL("cannot create window-button watcher source");
+		}
 		CFRunLoopAddSource(CFRunLoopGetMain(), rs,
 		                   kCFRunLoopCommonModes);
 		CFRelease(rs);

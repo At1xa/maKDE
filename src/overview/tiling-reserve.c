@@ -5,10 +5,12 @@
 #include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <ptrauth.h>
+#include <sched.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "../dock/import-page.h"
 #include "../inject/calls.h"
 #include "../menubar/arm64-match.h"
@@ -57,7 +59,7 @@ struct tr_state {
 	double dk_cur, dk_max, last_y, last_h, last_dcur, last_dmax;
 	uint32_t nd, dk_saved, dk_did, dk_ori;
 	uint32_t re_hits, hu_hits, sd_hits, last_dhas;
-	uint32_t mb_hits, ah_hits, cur_top;
+	uint32_t inflight, mb_hits, ah_hits, cur_top;
 	int active;
 	void **mbar_slot, *mbar_saved, **ah_slot, *ah_saved;
 	mbar_height_fn orig_mbar;
@@ -83,6 +85,7 @@ TR_CHK(re_hits, 0x70);
 TR_CHK(hu_hits, 0x74);
 TR_CHK(sd_hits, 0x78);
 TR_CHK(last_dhas, 0x7c);
+TR_CHK(inflight, 0x80);
 static struct tr_state tr __attribute__((used));
 extern void mkd_tr_reconfig(void);
 extern void mkd_tr_reconfig_dock(void);
@@ -94,6 +97,10 @@ __asm__(".text\n"
         "_mkd_tr_reconfig:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
+        "add x17, x16, #0x80\n"
+        "mov w16, #0x1\n"
+        "ldaddal w16, wzr, [x17]\n"
+        "sub x16, x17, #0x80\n"
         "str x19, [x16, #0x00]\n"
         "stp d13, d15, [x0, #0x48]\n"
         "ldp d0, d2, [sp, #0x80]\n"
@@ -110,13 +117,22 @@ __asm__(".text\n"
         "add w17, w17, #0x1\n"
         "str w17, [x16, #0x70]\n"
         "stp d0, d14, [x0, #0x68]\n"
-        "ldr x16, [x16, #0x10]\n"
+        "ldr x17, [x16, #0x10]\n"
+        "str x17, [sp, #-16]!\n"
+        "add x16, x16, #0x80\n"
+        "mov w17, #-1\n"
+        "ldaddl w17, wzr, [x16]\n"
+        "ldr x16, [sp], #16\n"
         "br x16\n"
         ".p2align 2\n"
         ".private_extern _mkd_tr_reconfig_dock\n"
         "_mkd_tr_reconfig_dock:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
+        "add x17, x16, #0x80\n"
+        "mov w16, #0x1\n"
+        "ldaddal w16, wzr, [x17]\n"
+        "sub x16, x17, #0x80\n"
         "ldr w8, [sp, #0x34]\n"
         "ldr w17, [x16, #0x60]\n"
         "cbz w17, 2f\n"
@@ -147,13 +163,22 @@ __asm__(".text\n"
         "stp d2, d3, [x0, #0x88]\n"
         "str d0, [x0, #0x98]\n"
         "strb w8, [x0, #0xa0]\n"
-        "ldr x16, [x16, #0x18]\n"
+        "ldr x17, [x16, #0x18]\n"
+        "str x17, [sp, #-16]!\n"
+        "add x16, x16, #0x80\n"
+        "mov w17, #-1\n"
+        "ldaddl w17, wzr, [x16]\n"
+        "ldr x16, [sp], #16\n"
         "br x16\n"
         ".p2align 2\n"
         ".private_extern _mkd_tr_hiding\n"
         "_mkd_tr_hiding:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
+        "add x17, x16, #0x80\n"
+        "mov w16, #0x1\n"
+        "ldaddal w16, wzr, [x17]\n"
+        "sub x16, x17, #0x80\n"
         "ldr x17, [sp, #0x50]\n"
         "str x17, [x16, #0x00]\n"
         "ldr d16, [x16, #0x08]\n"
@@ -197,13 +222,22 @@ __asm__(".text\n"
         "stp d13, d8, [x16, #0x40]\n"
         "stp d11, d9, [x16, #0x50]\n"
         "str w22, [x16, #0x7c]\n"
-        "ldr x16, [x16, #0x20]\n"
+        "ldr x17, [x16, #0x20]\n"
+        "str x17, [sp, #-16]!\n"
+        "add x16, x16, #0x80\n"
+        "mov w17, #-1\n"
+        "ldaddl w17, wzr, [x16]\n"
+        "ldr x16, [sp], #16\n"
         "br x16\n"
         ".p2align 2\n"
         ".private_extern _mkd_tr_setdock\n"
         "_mkd_tr_setdock:\n"
         "adrp x16, _tr@PAGE\n"
         "add x16, x16, _tr@PAGEOFF\n"
+        "add x17, x16, #0x80\n"
+        "mov w16, #0x1\n"
+        "ldaddal w16, wzr, [x17]\n"
+        "sub x16, x17, #0x80\n"
         "str x0, [x16, #0x00]\n"
         "ldr w17, [x16, #0x78]\n"
         "add w17, w17, #0x1\n"
@@ -235,7 +269,12 @@ __asm__(".text\n"
         "mov.16b v8, v1\n"
         "mov.16b v9, v0\n"
         "mov x19, x0\n"
-        "ldr x16, [x16, #0x28]\n"
+        "ldr x17, [x16, #0x28]\n"
+        "str x17, [sp, #-16]!\n"
+        "add x16, x16, #0x80\n"
+        "mov w17, #-1\n"
+        "ldaddl w17, wzr, [x16]\n"
+        "ldr x16, [sp], #16\n"
         "br x16\n");
 static int32_t
 h_mbar(uint32_t display, uint32_t *height)
@@ -327,21 +366,34 @@ mkd_tiling_reserve_admit(const uint32_t *text, size_t count,
 	out->dsc = pos[5];
 	return 1;
 }
+static int
+any_patched(void)
+{
+	int i;
+	for (i = 0; i < 6; i++)
+		if (__atomic_load_n(&tr.patched[i], __ATOMIC_ACQUIRE))
+			return 1;
+	return 0;
+}
 void
 mkd_tiling_reserve_restore(void)
 {
 	uint8_t real_ah = 0;
-	int ke = 0, i;
+	int ke = 0, i, stuck = 0, tries;
 	__atomic_store_n(&tr.active, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&tr.cur_top, 0, __ATOMIC_RELEASE);
 	tr.tb = 0.0;
 	__atomic_store_n(&tr.nd, 0u, __ATOMIC_RELEASE);
 	for (i = 5; i >= 0; i--)
-		if (tr.patched[i] && tr.p[i]) {
-			mkd_code_page_patch(tr.p[i],
-			                     pats[i].pat + pats[i].delta,
-			                     (i == 0 || i == 5) ? 1 : 4, &ke);
-			tr.patched[i] = 0;
+		if (__atomic_load_n(&tr.patched[i], __ATOMIC_ACQUIRE) &&
+		    tr.p[i]) {
+			if (!mkd_code_page_patch(
+				    tr.p[i], pats[i].pat + pats[i].delta,
+				    (i == 0 || i == 5) ? 1 : 4, &ke))
+				__atomic_store_n(&tr.patched[i], 0,
+				                 __ATOMIC_RELEASE);
+			else
+				stuck = 1;
 		}
 	if (tr.ah_slot && tr.ah_saved)
 		import_page_write(tr.ah_slot, tr.ah_saved);
@@ -362,6 +414,14 @@ mkd_tiling_reserve_restore(void)
 		if (*flag == (real_ah != 0))
 			*flag ^= 1u;
 	}
+	if (stuck)
+		return;
+	for (tries = 0;
+	     __atomic_load_n(&tr.inflight, __ATOMIC_ACQUIRE) && tries < 264;
+	     tries++)
+		tries < 64 ? (void)sched_yield() : (void)usleep(1000);
+	if (__atomic_load_n(&tr.inflight, __ATOMIC_ACQUIRE))
+		return;
 	memset(&tr, 0, sizeof(tr));
 }
 int
@@ -432,17 +492,17 @@ mkd_tiling_reserve_apply(uint32_t top, uint32_t bottom, int no_dock)
 	w = ARM64_NOP;
 	if (mkd_code_page_patch(tr.p[0], &w, 1, &ke))
 		goto fail;
-	tr.patched[0] = 1;
+	__atomic_store_n(&tr.patched[0], 1, __ATOMIC_RELEASE);
 	for (i = 0; i < 4; i++) {
 		mkd_code_jump_words(jw, stubs[i]);
 		if (mkd_code_page_patch(tr.p[i + 1], jw, 4, &ke))
 			goto fail;
-		tr.patched[i + 1] = 1;
+		__atomic_store_n(&tr.patched[i + 1], 1, __ATOMIC_RELEASE);
 	}
 	w = ARM64_MOV_W3_1;
 	if (mkd_code_page_patch(tr.p[5], &w, 1, &ke))
 		goto fail;
-	tr.patched[5] = 1;
+	__atomic_store_n(&tr.patched[5], 1, __ATOMIC_RELEASE);
 	__atomic_store_n(&tr.active, 1, __ATOMIC_RELEASE);
 	return 1;
 fail:
@@ -451,7 +511,9 @@ fail:
 int
 mkd_tiling_reserve_active(void)
 {
-	return tr.active;
+	return __atomic_load_n(&tr.active, __ATOMIC_ACQUIRE) ||
+	       __atomic_load_n(&tr.inflight, __ATOMIC_ACQUIRE) != 0 ||
+	       any_patched();
 }
 size_t
 mkd_tiling_reserve_status(char *buf, size_t len)

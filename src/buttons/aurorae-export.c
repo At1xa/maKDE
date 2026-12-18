@@ -33,7 +33,7 @@ main(int argc, char **argv)
 		" [--accent COLOR] THEME_DIR OUTDIR [COLORS]\n";
 	struct kde_cli c;
 	struct vec es = { 0 };
-	struct kde_svg *svg;
+	struct kde_svg *svg, *max_svg = 0;
 	struct kde_rect t;
 	char *css = 0, *sl, rc[PATH_MAX], p[PATH_MAX], l[PATH_MAX],
 	     d[PATH_MAX], v[128];
@@ -71,12 +71,13 @@ main(int argc, char **argv)
 	if (bs[0] <= 0 || bs[1] <= 0)
 		die("invalid button size");
 	for (mkdir_p(c.pos[1]), k = 0; k < 4; k++) {
-		for (svg = 0, ei = 0; ei < (k == 3 ? 4 : 2) && !svg; ei++) {
-			SN(p, "%s/%s.%s", c.pos[0],
-			   ei < 2 ? ks[k] : "maximize",
+		for (svg = 0, ei = 0; ei < 2 && !svg; ei++) {
+			SN(p, "%s/%s.%s", c.pos[0], ks[k],
 			   ei & 1 ? "svg" : "svgz");
 			svg = kde_svg_open_css(p, css);
 		}
+		if (k == 3 && !svg)
+			svg = max_svg;
 		if (!svg)
 			die("no %s button in %s", ks[k], c.pos[0]);
 		for (s = 0; s < 10; s++) {
@@ -100,8 +101,13 @@ main(int argc, char **argv)
 			    mkd_copy_file(l, d, 0644) < 0)
 				die("cannot write %s", l);
 		}
-		kde_svg_close(svg);
+		if (k == 2)
+			max_svg = svg;
+		else if (svg != max_svg)
+			kde_svg_close(svg);
 	}
+	if (max_svg)
+		kde_svg_close(max_svg);
 	free(css);
 	printf("Exported Aurorae buttons from %s.\n", c.pos[0]);
 	return 0;

@@ -21,6 +21,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/proc.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -65,6 +66,7 @@ struct tcache {
 	pid_t pid;
 	task_t task;
 	int ready;
+	int64_t delta;
 };
 struct dyld_proc_state {
 	uint64_t ts;
@@ -319,8 +321,9 @@ reclaim_task(struct mem *m, uint64_t bid, unsigned ms)
 				if (al)
 					goto wait;
 			}
-			bad |= mach_vm_deallocate(m->t, m->s, m->sn) !=
-			       KERN_SUCCESS;
+			if (m->s && m->sn)
+				bad |= mach_vm_deallocate(m->t, m->s, m->sn) !=
+				       KERN_SUCCESS;
 			bid = 0;
 			if (lb) {
 				rel(mach_task_self(), lb);
@@ -656,7 +659,7 @@ mkd_launch_wait(const char *name, pid_t old, int timeout, const char **err)
 			}
 			if (ntasks < cap_tasks) {
 				tlist[ntasks++] =
-					(struct tcache){ pid, task, 0 };
+					(struct tcache){ pid, task, 0, 0 };
 				task = 0;
 			}
 		}
@@ -773,15 +776,41 @@ struct boost_guard {
 	struct task_qos_policy prev_qos;
 	struct task_category_policy prev_cat;
 };
+static int
+same_inode(int fd, const char *path)
+{
+	struct stat fst, pst;
+	return !fstat(fd, &fst) && !stat(path, &pst) &&
+	       fst.st_dev == pst.st_dev && fst.st_ino == pst.st_ino;
+}
+static mach_msg_timeout_t
+inject_timeout_ms(void)
+{
+	const char *built = getenv("MKD_BUILT"), *v;
+	char *end = NULL;
+	long ms;
+	if (!built || strcmp(built, "1") ||
+	    !(v = getenv("MKD_INJECT_TIMEOUT_MS")) || !*v)
+		return 10000;
+	ms = strtol(v, &end, 10);
+	if (end == v || *end)
+		return 10000;
+	if (ms < 50)
+		ms = 50;
+	else if (ms > 10000)
+		ms = 10000;
+	return (mach_msg_timeout_t)ms;
+}
 static void
 boost_begin(pid_t pid, task_t task, uint32_t flags, struct boost_guard *g)
 {
-	char tb[PATH_MAX];
+	char tb[PATH_MAX], dir[PATH_MAX];
 	mach_msg_type_number_t cnt;
 	boolean_t gd = 0;
 	struct task_qos_policy nq = { LATENCY_QOS_TIER_0,
 	                              THROUGHPUT_QOS_TIER_0 };
 	struct task_category_policy nc = { TASK_FOREGROUND_APPLICATION };
+	int tries;
 
 	memset(g, 0, sizeof(*g));
 	g->fd = -1;
@@ -804,28 +833,48 @@ boost_begin(pid_t pid, task_t task, uint32_t flags, struct boost_guard *g)
 	    task_policy_set(task, TASK_OVERRIDE_QOS_POLICY, (task_policy_t)&nq,
 	                    TASK_QOS_POLICY_COUNT) == KERN_SUCCESS)
 		g->qos_set = 1;
-	if (snprintf(g->path, sizeof(g->path), "%s/makde/boost.%d",
-	             mkd_tmpdir(tb, sizeof(tb)),
-	             (int)pid) >= (int)sizeof(g->path))
+	if (snprintf(dir, sizeof(dir), "%s/makde",
+	             mkd_tmpdir(tb, sizeof(tb))) >= (int)sizeof(dir) ||
+	    snprintf(g->path, sizeof(g->path), "%s/boost.%d", dir, (int)pid) >=
+	            (int)sizeof(g->path))
 		return;
 	if (!(flags & PROC_FLAG_SUPPRESSED)) {
-		int fd = open(g->path, O_RDONLY | O_CLOEXEC);
-		if (fd >= 0) {
-			if (!flock(fd, LOCK_SH))
-				g->fd = fd;
-			else
+		for (tries = 0; tries < 8; tries++) {
+			int fd = open(g->path, O_RDONLY | O_CLOEXEC);
+			if (fd < 0)
+				return;
+			if (flock(fd, LOCK_SH) < 0) {
 				close(fd);
+				return;
+			}
+			if (same_inode(fd, g->path)) {
+				g->fd = fd;
+				return;
+			}
+			close(fd);
 		}
 		return;
 	}
-	g->fd = open(g->path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	for (tries = 0; tries < 8; tries++) {
+		int fd = open(g->path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+		if (fd < 0 && errno == ENOENT) {
+			(void)mkdir(dir, 0700);
+			fd = open(g->path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+		}
+		if (fd < 0)
+			return;
+		if (flock(fd, LOCK_EX) < 0) {
+			close(fd);
+			return;
+		}
+		if (same_inode(fd, g->path)) {
+			g->fd = fd;
+			break;
+		}
+		close(fd);
+	}
 	if (g->fd < 0)
 		return;
-	if (flock(g->fd, LOCK_EX) < 0) {
-		close(g->fd);
-		g->fd = -1;
-		return;
-	}
 	{
 		integer_t sup[16] = { 0 }, z[16] = { 0 };
 		cnt = 16;
@@ -853,7 +902,8 @@ boost_end(task_t task, struct boost_guard *g)
 				(void)task_policy_set(task,
 				                      TASK_SUPPRESSION_POLICY,
 				                      (task_policy_t)sup, 16);
-			unlink(g->path);
+			if (same_inode(g->fd, g->path))
+				unlink(g->path);
 		}
 		close(g->fd);
 		g->fd = -1;
@@ -894,13 +944,14 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	size_t csz = (size_t)(mkd_bootstrap_end - mkd_bootstrap),
 	       ssz = 65536;
 	size_t offs[6], dsz = sizeof(Req), pos = sizeof(Req), i, nsym = 9, n;
+	size_t stk_off = 0, alloc_sz = 0;
 	char *pay = 0;
 	Req rq = { 0 };
 	arm_thread_state64_t st = { 0 }, rst = { 0 };
 	mach_msg_type_number_t sc = ARM_THREAD_STATE64_COUNT, tc = 0, ti;
 	thread_act_array_t ths = 0;
 	kern_return_t cv;
-	int64_t delta;
+	int64_t delta = 0;
 	struct mem m;
 	pid_t act = 0;
 	struct boost_guard bg = { 0 };
@@ -936,6 +987,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			                        MACH_PORT_RIGHT_SEND, 1)) {
 				task = tlist[i].task;
 				cached_ready = tlist[i].ready;
+				delta = tlist[i].delta;
 			} else {
 				rel(mach_task_self(), tlist[i].task);
 				tlist[i] = tlist[--ntasks];
@@ -967,7 +1019,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 				                        MACH_PORT_RIGHT_SEND,
 				                        1))
 					tlist[ntasks++] =
-						(struct tcache){ pid, task,
+						(struct tcache){ pid, task, 0,
 						                 0 };
 			}
 			pthread_mutex_unlock(&tlock);
@@ -984,33 +1036,33 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			have_bi && (time_t)bi.pbi_start_tvsec + 2 < time(NULL);
 		if (have_bi)
 			boost_begin(pid, task, bi.pbi_flags, &bg);
-		if (cached_ready) {
-			if (rd_imgs(task, &rem, err, ecap) ||
+		if (!cached_ready) {
+			if (!old_proc || rd_imgs(task, &rem, err, ecap) ||
 			    !rem.libSystemInitialized ||
-			    !rem.sharedCacheBaseAddress)
-				goto done;
-		} else if (!old_proc || rd_imgs(task, &rem, err, ecap) ||
-		           !rem.libSystemInitialized ||
-		           !rem.sharedCacheBaseAddress) {
-			int wr = wait_main_ready(task,
-			                         now_ns() + 5000000000ULL);
-			if (wr != 1) {
-				SE("%s",
-				   wr < 0 ? "dyld information unreadable" :
-				            "process did not finish "
-				            "initialization in time");
-				goto done;
+			    !rem.sharedCacheBaseAddress) {
+				int wr = wait_main_ready(
+					task, now_ns() + 5000000000ULL);
+				if (wr != 1) {
+					SE("%s",
+					   wr < 0 ? "dyld information "
+					            "unreadable" :
+					            "process did not finish "
+					            "initialization in time");
+					goto done;
+				}
+				if (rd_imgs(task, &rem, err, ecap))
+					goto done;
 			}
-			if (rd_imgs(task, &rem, err, ecap))
+			if ((!loc_img.sharedCacheBaseAddress ||
+			     !rem.sharedCacheBaseAddress ||
+			     memcmp(loc_img.sharedCacheUUID,
+			            rem.sharedCacheUUID, 16)) &&
+			    SE("target shared cache differs"))
 				goto done;
+			delta = (int64_t)(rem.sharedCacheBaseAddress -
+			                  loc_img.sharedCacheBaseAddress);
 		}
 	}
-	if ((!loc_img.sharedCacheBaseAddress || !rem.sharedCacheBaseAddress ||
-	     memcmp(loc_img.sharedCacheUUID, rem.sharedCacheUUID, 16)) &&
-	    SE("target shared cache differs"))
-		goto done;
-	delta = (int64_t)(rem.sharedCacheBaseAddress -
-	                  loc_img.sharedCacheBaseAddress);
 	strs[0] = path, strs[1] = cmd ? cmd : "", strs[2] = arg ? arg : "";
 	strs[3] = t1 ? t1 : "", strs[4] = t2 ? t2 : "";
 	strs[5] = entry ? entry : "";
@@ -1026,12 +1078,12 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 		memcpy(pay + pos, strs[i], n);
 		pos += n;
 	}
+	stk_off = (dsz + 15u) & ~(size_t)15u;
+	alloc_sz = stk_off + ssz;
 	if (chk_kr(mach_vm_allocate(task, &code, csz, VM_FLAGS_ANYWHERE),
 	           "alloc code", err, ecap) ||
-	    chk_kr(mach_vm_allocate(task, &data, dsz, VM_FLAGS_ANYWHERE),
+	    chk_kr(mach_vm_allocate(task, &data, alloc_sz, VM_FLAGS_ANYWHERE),
 	           "alloc req", err, ecap) ||
-	    chk_kr(mach_vm_allocate(task, &stk, ssz, VM_FLAGS_ANYWHERE),
-	           "alloc stack", err, ecap) ||
 	    chk_kr(mach_vm_write(task, code, (vm_offset_t)mkd_bootstrap,
 	                         (unsigned)csz),
 	           "write code", err, ecap) ||
@@ -1043,6 +1095,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 	    chk_kr(insert_done_port(task, rx, &done_rem), "insert reply port",
 	           err, ecap))
 		goto out;
+	stk = data + stk_off;
 	if (*strs[3] || *strs[4])
 		nsym = 10, rq.token1 = *strs[3] ? data + offs[3] : 0,
 		rq.token2 = *strs[4] ? data + offs[4] : 0;
@@ -1099,7 +1152,7 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 		} rm;
 		kern_return_t mr =
 			mach_msg(&rm.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
-			         sizeof(rm), rx, 10000, 0);
+			         sizeof(rm), rx, inject_timeout_ms(), 0);
 		if (mr == KERN_SUCCESS && rm.h.msgh_id == 0x4d344b34) {
 			done_rem = 0;
 			if (rd_rem(task, data, &rq, offsetof(Req, reply), err,
@@ -1138,17 +1191,20 @@ run_int(pid_t pid, const char *path, const char *cmd, const char *arg,
 			SE("runtime unavailable: %s", strs[0]);
 		goto out;
 	}
-	if (rd_rem(task, data + offsetof(Req, reply), rq.reply,
-	           sizeof(rq.reply), err, ecap))
-		goto out;
-	if (rq.reply[sizeof(rq.reply) - 1] = 0, rep && rcap)
+	if (rep && rcap) {
+		if (rd_rem(task, data + offsetof(Req, reply), rq.reply,
+		           sizeof(rq.reply), err, ecap))
+			goto out;
+		rq.reply[sizeof(rq.reply) - 1] = 0;
 		snprintf(rep, rcap, "%s", rq.reply);
+	}
 	unconf = 0;
 	if (!prov) {
 		pthread_mutex_lock(&tlock);
 		for (i = 0; i < ntasks; i++)
 			if (tlist[i].pid == pid) {
 				tlist[i].ready = 1;
+				tlist[i].delta = delta;
 				break;
 			}
 		pthread_mutex_unlock(&tlock);
@@ -1164,7 +1220,7 @@ out:
 	if (MACH_PORT_VALID(rx))
 		mach_port_mod_refs(mach_task_self(), rx,
 		                   MACH_PORT_RIGHT_RECEIVE, -1);
-	m = (struct mem){ task, th, code, data, stk, csz, dsz, ssz, offd };
+	m = (struct mem){ task, th, code, data, 0, csz, alloc_sz, 0, offd };
 	pend = launched && !safe;
 	if (m.b && !pend &&
 	    (!rq.started || (thread_terminate(m.b) && !tdead(m.b))))

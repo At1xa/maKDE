@@ -90,7 +90,11 @@ mkd_image_equal(CGImageRef a, CGImageRef b)
 	unsigned char *pa, *pb;
 	int same;
 
-	if (!a || !b || CGImageGetWidth(a) != CGImageGetWidth(b) ||
+	if (!a || !b)
+		return 0;
+	if (a == b)
+		return 1;
+	if (CGImageGetWidth(a) != CGImageGetWidth(b) ||
 	    CGImageGetHeight(a) != CGImageGetHeight(b))
 		return 0;
 	pa = mkd_image_pixels(a, &wa, &ha);

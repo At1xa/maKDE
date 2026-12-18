@@ -12,6 +12,7 @@ main(int ac, char **av)
 	if (!(p = mkd_dock_port(av[1])))
 		return 3;
 	st = mkd_dock_send(p, ac - 2, av + 2, stdout);
+	CFMessagePortInvalidate(p);
 	CFRelease(p);
 	return st;
 }

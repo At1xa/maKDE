@@ -30,6 +30,23 @@ mkd_unload_rearm(int *p)
 		return 0;
 	return dispatch_release(mkd_uc), mkd_uc = 0, mkd_up = 0, *p = 0, 1;
 }
+static inline int64_t
+mkd_unload_delay_ns(void)
+{
+	const char *v = getenv("MKD_UNLOAD_DELAY_MS");
+	char *end = 0;
+	long ms;
+	if (!v || !*v)
+		return (int64_t)NSEC_PER_SEC;
+	ms = strtol(v, &end, 10);
+	if (end == v || *end)
+		return (int64_t)NSEC_PER_SEC;
+	if (ms < 1)
+		ms = 1;
+	else if (ms > 1000)
+		ms = 1000;
+	return (int64_t)ms * (int64_t)NSEC_PER_MSEC;
+}
 static inline int
 mkd_unload_rearm_port(int *p, CFMessagePortRef *pt, void (*ls)(void))
 {
@@ -37,8 +54,12 @@ mkd_unload_rearm_port(int *p, CFMessagePortRef *pt, void (*ls)(void))
 		return 1;
 	if (!mkd_unload_rearm(p))
 		return 0;
-	if (!*pt || !CFMessagePortIsValid(*pt))
-		(*pt ? CFRelease(*pt) : (void)0), *pt = 0, ls();
+	if (!*pt || !CFMessagePortIsValid(*pt)) {
+		if (*pt)
+			CFMessagePortInvalidate(*pt), CFRelease(*pt);
+		*pt = 0;
+		ls();
+	}
 	return 1;
 }
 struct mkd_unload {
@@ -109,7 +130,7 @@ mkd_unload_later(const void *addr, CFMessagePortRef pt, dispatch_group_t g,
 		return dlclose(h), 0;
 	*u = (struct mkd_unload){ addr, pt, g, rdy, pend, h, 0, ++mkd_ug },
 	*pend = 1;
-	dispatch_after_f(dispatch_time(0, NSEC_PER_SEC), MKD_UQ, u,
+	dispatch_after_f(dispatch_time(0, mkd_unload_delay_ns()), MKD_UQ, u,
 	                 mkd_unload_wait);
 	return 1;
 }

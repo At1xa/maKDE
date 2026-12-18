@@ -153,7 +153,11 @@ mkd_port_listen(void)
 		return;
 	}
 #endif
-	src = CFMessagePortCreateRunLoopSource(0, pt, 0);
+	if (!(src = CFMessagePortCreateRunLoopSource(0, pt, 0))) {
+		CFMessagePortInvalidate(pt);
+		CFRelease(pt);
+		return;
+	}
 	CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
 	CFRelease(src), mkd_control_port = pt;
 }
