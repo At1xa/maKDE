@@ -24,10 +24,16 @@ local function write_restore_script(dir)
 	return path
 end
 
-local function supervise(dir, restore)
+local function supervise(dir, restore, extra_env)
+	local env = {MKD_PANEL_STARTUP = '0', MKD_PANEL_RESTORE = restore}
+	if extra_env then
+		for k, v in pairs(extra_env) do
+			env[k] = v ~= false and v or nil
+		end
+	end
 	local child = proc.spawn({helper, '--guard', '/bin/sleep', '30'}, {
 		cwd = dir,
-		env = {MKD_PANEL_STARTUP = '0', MKD_PANEL_RESTORE = restore},
+		env = env,
 		quiet = true,
 	})
 	local host
@@ -66,6 +72,21 @@ local ok, err = pcall(function()
 	    'stop left the host running')
 	assert(not proc.exists(dir .. '/restored'), 'a stop restored the desktop')
 	print('PASS: a stopped host ends with its supervisor and restores nothing')
+	-- Published pidfile: an early crash within the startup window still restores.
+	local pidfile = dir .. '/host.pid'
+	sup, host = supervise(dir, restore, {
+		MKD_PANEL_STARTUP = false,
+		MKD_PANEL_PIDFILE = pidfile,
+	})
+	local pf = assert(io.open(pidfile, 'w'))
+	pf:write(tostring(sup.pid) .. '\n')
+	pf:close()
+	proc.kill(host, 9)
+	assert(wait(function() return proc.exists(dir .. '/restored') end),
+	    'early crash after pidfile publish restored nothing')
+	assert(sup:wait(3000) ~= nil)
+	os.remove(dir .. '/restored')
+	print('PASS: early host crash after pidfile publish restores the desktop')
 end)
 proc.rm_rf(dir)
 assert(ok, err)

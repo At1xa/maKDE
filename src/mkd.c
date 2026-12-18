@@ -607,6 +607,7 @@ stx(const char *d, const char *gm, const char *n, int ac, char **av, int srv)
 	}
 	W(h && gm && self && *self && !getenv("MKD_PANEL_RESTORE"),
 	  setenv("MKD_PANEL_RESTORE", self, 1));
+	W(h && gm, setenv("MKD_PANEL_PIDFILE", p, 1));
 	unsetenv("MKD_RESTART_DIR");
 	unsetenv("MKD_RUN");
 	unsetenv("MKD_NO_PROFILE");
@@ -1059,7 +1060,7 @@ bo(const char *c)
 	static const char *const woff[2] = { "kawase-off", "outputs-restore" };
 	const char *d = panel_state;
 	char p[PATH_MAX];
-	int r = 0, hs, po, pd, p2, sv[2], mp_ok = 1;
+	int r = 0, dr = 0, hs, po, p2, sv[2], mp_ok = 1;
 	mkdir_p(d);
 	D(mkd_write_text(PF(p, "%s/restore.pending", d), "") < 0,
 	  "write %s:", PF(p, "%s/restore.pending", d));
@@ -1067,14 +1068,23 @@ bo(const char *c)
 	menubar_autohide(-1);
 	W(!(po = fork_checked()),
 	  (silence_fd(1), _exit(wr("overview-unload", 0) != 0)));
-	W(!(pd = fork_checked()),
-	  (rfd("/dev/null", O_WRONLY, 1, sv),
-	   r = dc(DB, 0, "frames-restore", 0) != 0,
-	   W(dc(DB, 0, "fade-off", 0), r = 1), rfd(0, 0, 0, sv), _exit(r)));
 	if (LIVE() && bs(d, "restore-agent", c, 0))
 		r = 1;
 	W(wrb(2, woff), r = 1);
 	W(wait_status(hs), r = 1);
+	/* Restore Dock in the parent after panel-items exits: CFMessagePort
+	 * fails in a forked child once CoreFoundation is initialized, and
+	 * waiting for host exit prevents dock-session from re-retiring Dock.
+	 */
+	rfd("/dev/null", O_WRONLY, 1, sv);
+	dr = dc(DB, 0, "frames-restore", 0) != 0;
+	if (dc(DB, 0, "fade-off", 0))
+		dr = 1;
+	rfd(0, 0, 0, sv);
+	if (LIVE() && (dr || dock_retired()))
+		dr = ra(1, 1) != 0 || dock_retired();
+	if (dr)
+		r = 1;
 	W(!(p2 = fork_checked()),
 	  (silence_fd(1),
 	   _exit(bs(d, LIVE() ? "restore-other" : "restore", c, 0) != 0)));
@@ -1089,7 +1099,7 @@ bo(const char *c)
 		r = 1;
 	if (!r)
 		mp_ok = menubar_poll_fn(2, 2000, 10);
-	r = (r + !!wait_status(po) + !!wait_status(pd)) != 0;
+	r = (r + !!wait_status(po)) != 0;
 	notify_tiling();
 	W(!r && !mp_ok,
 	  (E(ER "native menu bar did not return (ws=%d ub=%d ag=%d)\n",
@@ -1419,7 +1429,6 @@ panel_bc(const char *vb)
 				if (!(sj = fork_checked())) {
 					int sfail = bs(d, "apply", c, ca) != 0;
 					W(sop[0], unlink(sop));
-					W(notify_post(n), sfail = 1);
 					ptm(PN, ST, st);
 					_exit(sfail);
 				}
@@ -1471,7 +1480,6 @@ panel_bc(const char *vb)
 				if (!(sj = fork_checked())) {
 					int sfail = bs(d, "apply", c, ca) != 0;
 					W(sop[0], unlink(sop));
-					W(notify_post(n), sfail = 1);
 					ptm(PN, ST, st);
 					_exit(sfail);
 				}
@@ -1533,6 +1541,7 @@ panel_bc(const char *vb)
 	if (sj > 0) {
 		int sfail = wait_status(sj);
 		W(sfail, sr = 1);
+		W(got_s && notify_post(n), sr = 1);
 	} else {
 		st = mkd_now_ms();
 		W(!sr && !rh && !cf, sr = bs(d, "apply", c, 0) != 0);
@@ -1587,6 +1596,11 @@ panel_bc(const char *vb)
 		                "(ws=%d ub=%d ag=%d)\n",
 		             last_mb.ws, last_mb.ub, last_mb.ag),
 		           v = 1));
+		if (LIVE() && !v && mkd_user_process_named("Dock") > 0 &&
+		    !dock_retired()) {
+			E(ER "native Dock did not retire\n");
+			v = 1;
+		}
 	}
 	if (h || r || sr || v) {
 		char *hl = h ? mkd_read_line(PF(p, "%s/host.log", d), 1) : 0;
@@ -1722,6 +1736,8 @@ panel_cmd(int ac, char **av, int no_reload)
 	  av[0]);
 	W(!no_reload && !panel_alive("host"),
 	  (D(ensure_default_theme(), "default theme installation failed"),
+	   D(!mkd_env_on("MKD_RUN") && elevate_once(),
+	     "administrator helper unavailable"),
 	   setenv("MKD_MENU_CONFIG", panel_config, 1), panel_bc("on")));
 	for (i = 0; i < ac;) {
 		int idx = panel_setting_idx(av[i]);

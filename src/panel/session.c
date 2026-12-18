@@ -58,6 +58,26 @@ valid_module(const char *name)
 	return 1;
 }
 
+static int
+pidfile_published(void)
+{
+	const char *path = getenv("MKD_PANEL_PIDFILE");
+	FILE *f;
+	char buf[64], *end;
+	long pid;
+
+	if (!path || !*path || !(f = fopen(path, "r")))
+		return 0;
+	if (!fgets(buf, sizeof(buf), f)) {
+		fclose(f);
+		return 0;
+	}
+	fclose(f);
+	errno = 0;
+	pid = strtol(buf, &end, 10);
+	return !errno && end != buf && pid == (long)getpid();
+}
+
 static void
 restore(const char *module, const char *program)
 {
@@ -75,7 +95,7 @@ restore(const char *module, const char *program)
 	if (!command || !*command) {
 		if (!realpath(program, path))
 			return;
-		snprintf(fallback, sizeof(fallback), "%s/makde", dirname(path));
+		snprintf(fallback, sizeof(fallback), "%s/mkd", dirname(path));
 		command = fallback;
 	}
 	/* Restoration must outlive the supervised session. */
@@ -166,7 +186,9 @@ main(int argc, char **argv)
 	}
 	signaled = WIFSIGNALED(status);
 	code = signaled ? WTERMSIG(status) : WEXITSTATUS(status);
-	if (module && !stopping && now() - start >= startup_seconds()) {
+	if (module && !stopping &&
+	    ((!getenv("MKD_PANEL_STARTUP") && pidfile_published()) ||
+	     now() - start >= startup_seconds())) {
 		fprintf(stderr,
 		        "panel host ended unexpectedly (%s %d); restoring the "
 		        "native menu bar and Dock\n",
