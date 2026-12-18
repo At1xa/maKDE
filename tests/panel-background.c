@@ -2220,6 +2220,178 @@ make_synth_screen(CGFloat scale)
 	return MID(MID((id)cls, "alloc"), "init");
 }
 
+static void
+write_test_png(const char *path, size_t w, size_t h, int gradient,
+               unsigned char r, unsigned char g, unsigned char b,
+               unsigned char a)
+{
+	unsigned char *px = calloc(w * h, 4);
+	CGContextRef ctx;
+	CGImageRef img;
+	size_t x, y;
+
+	CHECK(px != NULL);
+	for (y = 0; y < h; y++) {
+		unsigned char rv =
+			gradient ? (unsigned char)((y * 255) / h) : r;
+		for (x = 0; x < w; x++) {
+			size_t o = (y * w + x) * 4;
+			px[o + 0] = rv;
+			px[o + 1] = g;
+			px[o + 2] = b;
+			px[o + 3] = a;
+		}
+	}
+	ctx = mkd_image_rgba_ctx(px, w, h);
+	CHECK(ctx != NULL);
+	img = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	free(px);
+	CHECK(img != NULL && mkd_image_write_png(img, path) == 0);
+	CGImageRelease(img);
+}
+
+static void
+task_frame_rounding_and_composed(const char *root_dir)
+{
+	static const char *const names[5] = { "center", "top", "bottom",
+	                                      "left", "right" };
+	static const size_t pw[5] = { 16, 16, 16, 2, 2 };
+	static const size_t ph[5] = { 96, 2, 2, 96, 96 };
+	char tasks_dir[PATH_MAX], tmpdir[PATH_MAX], path[PATH_MAX], err[256];
+	struct mkd_frame_assets *ta, *ca;
+	const struct mkd_frame_piece *cp;
+	CGImageRef img, img_md1;
+	unsigned char *px, *px1;
+	size_t w = 0, h = 0, x, i;
+	unsigned peak67 = 0, max8 = 0, peak45 = 0, max6 = 0;
+	FILE *fp;
+
+	check_section("Frame border rounding & composed borders");
+	CHECK(snprintf(tasks_dir, sizeof(tasks_dir), "%s/build/assets/tasks",
+	               root_dir) < (int)sizeof(tasks_dir));
+	ta = mkd_frame_assets_open(tasks_dir, err, sizeof(err));
+	CHECK(ta != NULL);
+
+	/* Oxygen north-minimized @2x: y=6..7 glint >= 163, y=8 == 0. */
+	img = mkd_frame_assets_render_borders(ta, "north-minimized", 44, 48,
+	                                      2.0, MKD_BORDER_ALL, err,
+	                                      sizeof(err));
+	CHECK(img != NULL);
+	px = mkd_image_pixels(img, &w, &h);
+	CHECK(px != NULL && w == 88 && h == 96);
+	for (x = 0; x < w; x++) {
+		unsigned a6 = px[(6 * w + x) * 4 + 3];
+		unsigned a7 = px[(7 * w + x) * 4 + 3];
+		unsigned a8 = px[(8 * w + x) * 4 + 3];
+		if (a6 > peak67)
+			peak67 = a6;
+		if (a7 > peak67)
+			peak67 = a7;
+		if (a8 > max8)
+			max8 = a8;
+	}
+	free(px);
+	CGImageRelease(img);
+	check_that(peak67 >= 163 && max8 == 0,
+	           "Oxygen north-minimized @2x has y=6..7 peak >= 163 and "
+	           "y=8 alpha == 0");
+
+	/* Oxygen north-normal @2x: y=4..5 glint >= 176, y=6 == 0. */
+	img = mkd_frame_assets_render_borders(ta, "north-normal", 44, 48, 2.0,
+	                                      MKD_BORDER_ALL, err,
+	                                      sizeof(err));
+	CHECK(img != NULL);
+	px = mkd_image_pixels(img, &w, &h);
+	CHECK(px != NULL && w == 88 && h == 96);
+	for (x = 0; x < w; x++) {
+		unsigned a4 = px[(4 * w + x) * 4 + 3];
+		unsigned a5 = px[(5 * w + x) * 4 + 3];
+		unsigned a6 = px[(6 * w + x) * 4 + 3];
+		if (a4 > peak45)
+			peak45 = a4;
+		if (a5 > peak45)
+			peak45 = a5;
+		if (a6 > max6)
+			max6 = a6;
+	}
+	free(px);
+	CGImageRelease(img);
+	mkd_frame_assets_close(ta);
+	check_that(peak45 >= 176 && max6 == 0,
+	           "Oxygen north-normal @2x has y=4..5 peak >= 176 and "
+	           "y=6 alpha == 0");
+
+	/* Composed tasks/tabbar frame via md=2 and center cap 128 (> 64). */
+	test_mkdtemp(tmpdir, sizeof(tmpdir), "mkd-comp-frame");
+	CHECK(snprintf(path, sizeof(path), "%s/pieces.tsv", tmpdir) <
+	      (int)sizeof(path));
+	fp = fopen(path, "w");
+	CHECK(fp != NULL);
+	fputs("frame\tnorth-active-tab\t1\n", fp);
+	for (i = 0; i < 5; i++) {
+		fprintf(fp, "north-active-tab-%s\t%zu\t%zu\n", names[i], pw[i],
+		        ph[i]);
+		CHECK(snprintf(path, sizeof(path),
+		               "%s/north-active-tab-%s.png", tmpdir,
+		               names[i]) < (int)sizeof(path));
+		if (i == 0)
+			write_test_png(path, pw[i], ph[i], 1, 200, 40, 40,
+			               255);
+		else
+			write_test_png(path, pw[i], ph[i], 0, 0, 0, 0, 0);
+		fprintf(fp, "mask-north-active-tab-%s\t%zu\t%zu\n", names[i],
+		        pw[i], ph[i]);
+		CHECK(snprintf(path, sizeof(path),
+		               "%s/mask-north-active-tab-%s.png", tmpdir,
+		               names[i]) < (int)sizeof(path));
+		write_test_png(path, pw[i], ph[i], 0, 255, 255, 255,
+		               i == 1 ? 0 : 255);
+	}
+	fclose(fp);
+	ca = mkd_frame_assets_open(tmpdir, err, sizeof(err));
+	CHECK(ca != NULL && mkd_frame_assets_composed(ca, "north-active-tab"));
+	cp = mkd_frame_assets_find(ca, "north-active-tab-center");
+	check_that(cp != NULL && cp->image != NULL &&
+	                   CGImageGetHeight(cp->image) == 96,
+	           "non-tiled center piece height 96 survives 128px cap");
+	img = mkd_frame_assets_render_borders(ca, "north-active-tab", 32, 96,
+	                                      1.0, MKD_BORDER_ALL, err,
+	                                      sizeof(err));
+	img_md1 = mkd_frame_assets_render_frame(ca, "north-active-tab", 32, 96,
+	                                        1.0, MKD_BORDER_ALL, err,
+	                                        sizeof(err));
+	CHECK(img != NULL && img_md1 != NULL);
+	px = mkd_image_pixels(img, &w, &h);
+	px1 = mkd_image_pixels(img_md1, &w, &h);
+	CHECK(px != NULL && px1 != NULL && w == 32 && h == 96);
+	/* Top masked-out row y=0 is transparent under md=2; middle row y=48
+	 * is opaque; left border x=0 is filled by masked center under md=2
+	 * whereas md=1 overwrote it with transparent border piece. */
+	check_that(px[(0 * w + 16) * 4 + 3] == 0 &&
+	                   px[(48 * w + 16) * 4 + 3] == 255 &&
+	                   px[(48 * w + 0) * 4 + 3] == 255 &&
+	                   px1[(48 * w + 0) * 4 + 3] == 0,
+	           "mkd_frame_assets_render_borders clips composed center to "
+	           "mask and draws borders over it");
+	free(px);
+	free(px1);
+	CGImageRelease(img);
+	CGImageRelease(img_md1);
+	mkd_frame_assets_close(ca);
+	for (i = 0; i < 5; i++) {
+		snprintf(path, sizeof(path), "%s/north-active-tab-%s.png",
+		         tmpdir, names[i]);
+		unlink(path);
+		snprintf(path, sizeof(path), "%s/mask-north-active-tab-%s.png",
+		         tmpdir, names[i]);
+		unlink(path);
+	}
+	snprintf(path, sizeof(path), "%s/pieces.tsv", tmpdir);
+	unlink(path);
+	rmdir(tmpdir);
+}
+
 static int
 run_panel_background(const char *root_dir)
 {
@@ -2283,6 +2455,7 @@ run_panel_background(const char *root_dir)
 	contrast_and_zero_blur(docked, targets, 1, host);
 	owned_material();
 	coverage();
+	task_frame_rounding_and_composed(root_dir);
 
 	MV(host, "close");
 	CFRelease(synth_screen);

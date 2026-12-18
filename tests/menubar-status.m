@@ -1382,6 +1382,11 @@ testWindowlessTrayOnly(void)
 		                 "PASS:", 5) &&
 		        actions == acted,
 		        "withdrawn press survived slot recreation");
+		drain_all();
+		while (mkd_status_receive_pixels(fix.receiver, 0, &owner,
+		                                 &identity, &frame, NULL) ==
+		       KERN_SUCCESS)
+			CFRelease(frame);
 		require(!strncmp(invoke("remote-input", down.UTF8String),
 		                 "PASS:", 5) &&
 		        actions == acted,
@@ -1391,18 +1396,81 @@ testWindowlessTrayOnly(void)
 		        (!wrapper.layer.sublayers.count ||
 		         wrapper.layer.sublayers[0] == button.layer),
 		        "plain button created duplicate active state");
-		frame = plainFrame("plain button active press frame");
-		require(surfaceInk(frame, &top) > plainInk,
-		        "a held plain button is not drawn with Icon.active");
-		CFRelease(frame);
+		drain_all();
+		require(mkd_status_receive_pixels(fix.receiver, 0, &owner,
+		                                  &identity, &frame, NULL) !=
+		            KERN_SUCCESS,
+		        "press without hover turned on Icon.active");
 		require(!strncmp(invoke("remote-input", up.UTF8String),
 		                 "PASS:", 5) &&
 		        actions == acted + 1,
 		        "plain button release did not send its action once");
-		frame = plainFrame("plain button release frame");
-		require(surfaceInk(frame, &top) == plainInk,
-		        "Icon.active stayed on after release");
-		CFRelease(frame);
+		drain_all();
+		require(mkd_status_receive_pixels(fix.receiver, 0, &owner,
+		                                  &identity, &frame, NULL) !=
+		            KERN_SUCCESS,
+		        "release without hover republished pixels");
+		{
+			NSString *enter = [NSString
+			    stringWithFormat:@"%ld 8 10 24 1.2 0",
+			                     (long)plainIdentity];
+			NSString *leave = [NSString
+			    stringWithFormat:@"%ld 9 10 24 1.3 0",
+			                     (long)plainIdentity];
+			NSPopover *pop = [NSPopover new];
+			NSViewController *pvc = [NSViewController new];
+			NSWindow *pw = [[offscreenPopoverWinClass() alloc]
+			    initWithContentRect:NSMakeRect(0, 0, 120, 80)
+			              styleMask:NSWindowStyleMaskBorderless
+			                backing:NSBackingStoreBuffered
+			                  defer:YES];
+
+			require(!strncmp(invoke("remote-input",
+			                        enter.UTF8String),
+			                 "PASS:", 5),
+			        "plain button hover enter failed");
+			frame = plainFrame("plain button hover frame");
+			require(surfaceInk(frame, &top) > plainInk,
+			        "hover did not enable Icon.active");
+			CFRelease(frame);
+
+			pw.releasedWhenClosed = NO;
+			pop.animates = YES;
+			pvc.view = [[NSView alloc]
+			    initWithFrame:NSMakeRect(0, 0, 120, 80)];
+			pop.contentViewController = pvc;
+			localPopWatchId = plainIdentity;
+			localPopOpens = localPopCloses = 0;
+			popCap = (struct PopoverCapture){
+				.active = 1, .popWin = pw
+			};
+			[pop showRelativeToRect:button.bounds
+			                 ofView:button
+			          preferredEdge:NSRectEdgeMinY];
+			popCap.active = 0;
+			pumpUntil("plain button popover open", ^BOOL {
+				return localPopOpens >= 1;
+			});
+			require(!strncmp(invoke("remote-input",
+			                        leave.UTF8String),
+			                 "PASS:", 5),
+			        "plain button hover exit failed");
+			frame = plainFrame("plain button exit while open");
+			require(surfaceInk(frame, &top) == plainInk,
+			        "Icon.active stayed on after exit while open");
+			CFRelease(frame);
+			require(localPopCloses == 0 && !pop.animates,
+			        "pointer exit closed open popover state");
+			[NSNotificationCenter.defaultCenter
+			    postNotificationName:NSPopoverDidCloseNotification
+			                  object:pop];
+			pumpUntil("plain button popover close", ^BOOL {
+				return localPopCloses >= 1;
+			});
+			require(pop.animates,
+			        "popover close did not restore animates");
+			[pw close];
+		}
 
 		rightDown = [NSString stringWithFormat:@"%ld 3 10 24 2 0",
 		                                       (long)plainIdentity];

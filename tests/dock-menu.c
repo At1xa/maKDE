@@ -15,9 +15,16 @@
 #include "../src/dock/app-menu.h"
 #include "../src/objc-hook.h"
 #include "../src/objc.h"
+#include <ImageIO/ImageIO.h>
+#include "../src/image.h"
 #include "../src/panel/app-windows.h"
 #include "../src/panel/dock-items.h"
 #include "../src/panel/dock-options.h"
+#include "../src/panel/icon-task-manager.h"
+
+int mkd_app_all_minimized_from_cg(
+	pid_t pid, int active, int hidden, CFArrayRef cg_windows,
+	int (*any_in_space)(const uint32_t *, size_t, void *), void *ctx);
 
 enum {
 	MOD_SHIFT = 1UL << 17,
@@ -1689,6 +1696,280 @@ test_non_running_and_other_items(void)
 	           "url Remove from Dock calls removeOtherURL:");
 }
 
+struct space_batch_ctx {
+	id spaces;
+	unsigned calls;
+	size_t last_count;
+};
+
+static int
+test_any_in_space(const uint32_t *wids, size_t nwids, void *ctx)
+{
+	struct space_batch_ctx *sc = ctx;
+	size_t i;
+
+	sc->calls++;
+	sc->last_count = nwids;
+	for (i = 0; i < nwids; i++) {
+		id v = MSG1(id, sc->spaces, "objectForKey:", id,
+		            num_i((int)wids[i]));
+		if (v && MSG(long long, v, "longLongValue") > 0)
+			return 1;
+	}
+	return 0;
+}
+
+static id
+make_gray_nsimage(void)
+{
+	unsigned char px[32 * 32 * 4];
+	CGContextRef ctx;
+	CGImageRef cg;
+	id img;
+	size_t i;
+
+	for (i = 0; i < 32 * 32; i++) {
+		px[i * 4 + 0] = 120;
+		px[i * 4 + 1] = 120;
+		px[i * 4 + 2] = 120;
+		px[i * 4 + 3] = 255;
+	}
+	ctx = mkd_image_rgba_ctx(px, 32, 32);
+	CHECK(ctx != NULL);
+	cg = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	CHECK(cg != NULL);
+	img = MSG2(id, MID(CLS("NSImage"), "alloc"),
+	           "initWithCGImage:size:", CGImageRef, cg, CGSize,
+	           CGSizeMake(32, 32));
+	CGImageRelease(cg);
+	return MSG(id, img, "autorelease");
+}
+
+static id
+make_task_item(const char *url, int running, int active, int hidden,
+               int minimized, int attention)
+{
+	id d = mkd_dict();
+
+	mkd_put(d, "id", STR(url));
+	mkd_put(d, "url", STR(url));
+	mkd_put(d, "role", STR("application"));
+	mkd_put(d, "label", STR("App"));
+	mkd_put(d, "running", mkd_boolean(running));
+	mkd_put(d, "active", mkd_boolean(active));
+	mkd_put(d, "hidden", mkd_boolean(hidden));
+	mkd_put(d, "minimized", mkd_boolean(minimized));
+	mkd_put(d, "attention", mkd_boolean(attention));
+	mkd_put(d, "pids", running ? arr_of(1, num_i(42)) : mkd_arr());
+	return d;
+}
+
+static void
+test_minimized_and_task_glints(void)
+{
+	struct space_batch_ctx sc = { 0 };
+	id cg_all_min, cg_mixed, cg_other_sp, cg_empty;
+	id m, app_url, a1, a2, it, applet, items, btns;
+	id b_min, b_hid, b_att, b_stop, b_stop_att, b_norm, b_foc;
+	id subs, f0, i0, f1, i1;
+	struct dm_data *d;
+	unsigned char *px;
+	size_t pw = 0, ph = 0, x;
+	unsigned peak67 = 0, max8 = 0, mid_a = 0;
+
+	check_section("Minimized classification & task manager glints");
+	sc.spaces = dict_of(1, num_i(22), num_i(102));
+	cg_all_min = arr_of(3, cg_w(100, 0, 20, NULL, 0, 800, 600),
+	                    cg_w(100, 0, 21, NULL, 0, 640, 480),
+	                    cg_w(100, 3, 25, "Float", 1, 200, 200));
+	cg_mixed = arr_of(2, cg_w(100, 0, 20, NULL, 1, 800, 600),
+	                  cg_w(100, 0, 21, NULL, 0, 640, 480));
+	cg_other_sp = arr_of(2, cg_w(100, 0, 21, NULL, 0, 640, 480),
+	                     cg_w(100, 0, 22, NULL, 0, 640, 480));
+	cg_empty = arr_of(2, cg_w(200, 0, 30, NULL, 0, 800, 600),
+	                  cg_w(100, 0, 31, NULL, 0, 0, 480));
+
+	check_that(!mkd_app_all_minimized_from_cg(100, 1, 0,
+	                                          (CFArrayRef)cg_all_min,
+	                                          test_any_in_space, &sc) &&
+	                   sc.calls == 0,
+	           "active app is never marked minimized");
+	check_that(!mkd_app_all_minimized_from_cg(100, 0, 1,
+	                                          (CFArrayRef)cg_all_min,
+	                                          test_any_in_space, &sc) &&
+	                   sc.calls == 0,
+	           "hidden app skips minimized check");
+	check_that(!mkd_app_all_minimized_from_cg(100, 0, 0,
+	                                          (CFArrayRef)cg_empty,
+	                                          test_any_in_space, &sc) &&
+	                   sc.calls == 0,
+	           "app with 0 valid windows is not minimized");
+	check_that(!mkd_app_all_minimized_from_cg(100, 0, 0,
+	                                          (CFArrayRef)cg_mixed,
+	                                          test_any_in_space, &sc) &&
+	                   sc.calls == 0,
+	           "1 onscreen + 1 minimized is not minimized (0 space IPCs)");
+	check_that(mkd_app_all_minimized_from_cg(
+			   100, 0, 0, (CFArrayRef)cg_all_min,
+			   test_any_in_space, &sc) == 1 &&
+	                   sc.calls == 1 && sc.last_count == 2,
+	           "all-minimized batches candidate wids and returns 1");
+	sc.calls = 0;
+	check_that(!mkd_app_all_minimized_from_cg(100, 0, 0,
+	                                          (CFArrayRef)cg_other_sp,
+	                                          test_any_in_space, &sc) &&
+	                   sc.calls == 1,
+	           "other Space + minimized returns 0");
+
+	/* Multi-PID conjunction for minimized and disjunction for attention.
+	 */
+	m = dm_create();
+	d = dm_state(m);
+	app_url = STR("file:///Applications/Multi.app/");
+	a1 = dict_of(6, STR("pid"), num_i(101), STR("label"), STR("Multi"),
+	             STR("url"), app_url, STR("active"), mkd_boolean(0),
+	             STR("minimized"), mkd_boolean(1), STR("attention"),
+	             mkd_boolean(0));
+	a2 = dict_of(6, STR("pid"), num_i(102), STR("label"), STR("Multi"),
+	             STR("url"), app_url, STR("active"), mkd_boolean(0),
+	             STR("minimized"), mkd_boolean(0), STR("attention"),
+	             mkd_boolean(1));
+	mkd_assign(&d->apps, arr_of(2, a1, a2));
+	MV(m, "refresh");
+	it = mkd_at(MID(m, "items"), 1);
+	check_that(!mkd_flag(mkd_get(it, "minimized")) &&
+	                   mkd_flag(mkd_get(it, "attention")),
+	           "multi-PID merges minimized by AND and attention by OR");
+	a2 = dict_of(6, STR("pid"), num_i(102), STR("label"), STR("Multi"),
+	             STR("url"), app_url, STR("active"), mkd_boolean(0),
+	             STR("minimized"), mkd_boolean(1), STR("attention"),
+	             mkd_boolean(0));
+	mkd_assign(&d->apps, arr_of(2, a1, a2));
+	MV(m, "refresh");
+	it = mkd_at(MID(m, "items"), 1);
+	check_that(mkd_flag(mkd_get(it, "minimized")) &&
+	                   !mkd_flag(mkd_get(it, "attention")),
+	           "multi-PID sets minimized when every PID is minimized");
+
+	/* MKDIconTaskManager precedence & menu-open hover retention. */
+	applet = MSG2(id, MID((id)mkd_icon_task_manager_class(), "alloc"),
+	              "initWithAssets:model:", id, STR("build/assets/tasks"),
+	              id, m);
+	MV1(applet, "setTopEdge:", BOOL, YES);
+	MV1(applet, "setRenderingScale:", CGFloat, 2.0);
+	MV1(applet, "setFrame:", CGRect, CGRectMake(0, 0, 420, 48));
+	items = arr_of(7, make_task_item("file:///A/Min.app", 1, 0, 0, 1, 0),
+	               make_task_item("file:///A/HidAct.app", 1, 1, 1, 0, 0),
+	               make_task_item("file:///A/AttAll.app", 1, 1, 1, 1, 1),
+	               make_task_item("file:///A/Stopped.app", 0, 0, 1, 1, 0),
+	               make_task_item("file:///A/StopAtt.app", 0, 0, 0, 0, 1),
+	               make_task_item("file:///A/Normal.app", 1, 0, 0, 0, 0),
+	               make_task_item("file:///A/Focus.app", 1, 1, 0, 0, 0));
+	MV1(applet, "setItems:", id, items);
+	MV(applet, "layoutSubtreeIfNeeded");
+	btns = MID(applet, "taskButtons");
+	check_that(mkd_count(btns) == 7, "task manager builds 7 test buttons");
+	b_min = mkd_at(btns, 0);
+	b_hid = mkd_at(btns, 1);
+	b_att = mkd_at(btns, 2);
+	b_stop = mkd_at(btns, 3);
+	b_stop_att = mkd_at(btns, 4);
+	b_norm = mkd_at(btns, 5);
+	b_foc = mkd_at(btns, 6);
+	MV1(b_norm, "setIconImage:", id, make_gray_nsimage());
+	MV(b_min, "updateLayer");
+	MV(b_hid, "updateLayer");
+	MV(b_att, "updateLayer");
+	MV(b_stop, "updateLayer");
+	MV(b_stop_att, "updateLayer");
+	MV(b_norm, "updateLayer");
+	MV(b_foc, "updateLayer");
+
+	f0 = MID(mkd_at(MID(MID(b_min, "layer"), "sublayers"), 0), "contents");
+	px = mkd_image_pixels((CGImageRef)f0, &pw, &ph);
+	if (px && pw > 0 && ph >= 16) {
+		for (x = 0; x < pw; x++) {
+			unsigned a6 = px[(6 * pw + x) * 4 + 3];
+			unsigned a7 = px[(7 * pw + x) * 4 + 3];
+			unsigned a8 = px[(8 * pw + x) * 4 + 3];
+			unsigned am = px[((ph / 2) * pw + x) * 4 + 3];
+			if (a6 > peak67)
+				peak67 = a6;
+			if (a7 > peak67)
+				peak67 = a7;
+			if (a8 > max8)
+				max8 = a8;
+			if (am > mid_a)
+				mid_a = am;
+		}
+	}
+	free(px);
+	check_that(f0 != nil && peak67 >= 163 && max8 == 0 && mid_a == 0,
+	           "minimized task renders Oxygen north-minimized with top "
+	           "glint at y=6..7, y=8 == 0, and transparent center");
+	check_that(
+		mkd_image_equal((CGImageRef)f0,
+		                (CGImageRef)MID(mkd_at(MID(MID(b_hid, "layer"),
+		                                           "sublayers"),
+		                                       0),
+		                                "contents")),
+		"hidden overrides active and renders minimized glint");
+	f1 = MID(mkd_at(MID(MID(b_att, "layer"), "sublayers"), 0), "contents");
+	check_that(
+		f1 != nil &&
+			!mkd_image_equal((CGImageRef)f1, (CGImageRef)f0) &&
+			!mkd_image_equal(
+				(CGImageRef)f1,
+				(CGImageRef)MID(mkd_at(MID(MID(b_foc, "layer"),
+				                           "sublayers"),
+				                       0),
+				                "contents")),
+		"attention overrides hidden, minimized and active");
+	check_that(
+		MID(mkd_at(MID(MID(b_stop, "layer"), "sublayers"), 0),
+		    "contents") == nil &&
+			mkd_image_equal(
+				(CGImageRef)f1,
+				(CGImageRef)MID(
+					mkd_at(MID(MID(b_stop_att, "layer"),
+					           "sublayers"),
+					       0),
+					"contents")),
+		"non-running launcher uses state 0 unless attention is set");
+
+	/* Mismatch #5: menu_open keeps hover frame & highlighted icon. */
+	subs = MID(MID(b_norm, "layer"), "sublayers");
+	f0 = MID(mkd_at(subs, 0), "contents");
+	i0 = MID(mkd_at(subs, 1), "contents");
+	MV1(b_norm, "mouseEntered:", id, nil);
+	MV(b_norm, "updateLayer");
+	f1 = MID(mkd_at(subs, 0), "contents");
+	i1 = MID(mkd_at(subs, 1), "contents");
+	check_that(f1 != nil && f1 != f0 && i1 != nil && i1 != i0,
+	           "hover switches task button to hover frame and gamma icon");
+	MV1(applet, "setMenuOpenButton:", id, b_norm);
+	MV1(b_norm, "mouseExited:", id, nil);
+	MV(b_norm, "updateLayer");
+	check_that(MID(mkd_at(subs, 0), "contents") == f1 &&
+	                   MID(mkd_at(subs, 1), "contents") == i1,
+	           "setMenuOpenButton: keeps hover frame and gamma icon "
+	           "across mouseExited:");
+	MV1(applet, "setMenuOpenButton:", id, nil);
+	MV(b_norm, "updateLayer");
+	check_that(MID(mkd_at(subs, 0), "contents") == f0 &&
+	                   MID(mkd_at(subs, 1), "contents") == i0,
+	           "clearing setMenuOpenButton: reverts frame and icon");
+	MV1(applet, "setMenuOpenButton:", id, b_norm);
+	MV(b_norm, "updateLayer");
+	check_that(MID(mkd_at(subs, 0), "contents") == f1 &&
+	                   MID(mkd_at(subs, 1), "contents") == i1,
+	           "setMenuOpenButton: populates hover frame without prior "
+	           "hover");
+	MV1(applet, "setMenuOpenButton:", id, nil);
+	CFRelease(applet);
+}
+
 static int
 run_dock_menu(void)
 {
@@ -1700,6 +1981,7 @@ run_dock_menu(void)
 	test_fallback_windows_and_hidden_and_unresponsive();
 	test_finder_options_and_relaunch();
 	test_non_running_and_other_items();
+	test_minimized_and_task_glints();
 	objc_autoreleasePoolPop(pool);
 	return check_finish("dock-menu");
 }

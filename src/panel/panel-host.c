@@ -1331,8 +1331,17 @@ host_sync_tray_highlight_win(id self, id window, int animate)
 	dir = ta ? mkd_fsrep(ta) : NULL;
 	mkd_tray_highlight_set_theme(hl, dir, !s->config.bottom,
 	                             MD(window, "backingScaleFactor"));
-	mkd_tray_highlight_update(hl, match ? mkd_frame(match) : CGRectZero,
-	                          match != nil, animate);
+	if (match) {
+		struct mkd_panel_insets fxm =
+			mkd_panel_bg_fixed_margins(s->configuration, NULL);
+		CGRect fr = mkd_tray_highlight_rect(mkd_frame(match),
+		                                    mkd_bounds(comp), fxm.left,
+		                                    fxm.right);
+
+		mkd_tray_highlight_update(hl, fr, 1, animate);
+	} else {
+		mkd_tray_highlight_update(hl, CGRectZero, 0, animate);
+	}
 }
 static id
 host_current_window(id self, SPT *out)
@@ -3688,12 +3697,18 @@ host_popup_on_active_changed(const struct mkd_active_popup *active, void *ctx)
 {
 	id self = (id)ctx;
 	HS *s = host_state(self);
+	id menu_btn = (active && active->kind == MKD_PS_APP) ?
+	                      (id)(uintptr_t)active->id :
+	                      nil;
 	unsigned long i, n = mkd_count(s->windows);
 
-	(void)active;
 	for (i = 0; i < n; i++) {
 		id w = mkd_at(s->windows, i);
+		id view = host_view_in(self, NULL, w);
+		id ta = view ? MID(view, "iconTaskManager") : nil;
 
+		if (ta)
+			MV1(ta, "setMenuOpenButton:", id, menu_btn);
 		if (mkd_visible(w))
 			host_sync_tray_highlight_win(self, w, 1);
 	}

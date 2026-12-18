@@ -96,7 +96,7 @@ v_pop(id s, SEL c, CGRect r, id v, unsigned long edge)
 	if (d->rast && !mkd_assoc(s, (&mkd_st.pkkey))) {
 		mkd_setassoc(s, (&mkd_st.pankey), mkd_boolean(MB(s, "animates"))),
 			MV1(s, "setAnimates:", BOOL, NO);
-		d->popc++, d->open = YES, setact(e, 1);
+		d->popc++, d->open = YES;
 		if (!mkd_st.pops)
 			mkd_assign((&mkd_st.pops), MC("NSMapTable",
 			                        "weakToWeakObjectsMapTable"));
@@ -184,7 +184,7 @@ set_hov(id e, int on)
 	d->hov = on != 0;
 	if (!d->hov)
 		d->pbtn = 0;
-	setact(e, d->hov || d->open || d->pbtn);
+	setact(e, d->hov);
 }
 void
 setpdr(id e, BOOL dr)
@@ -465,7 +465,6 @@ st_sess_state(int open, const void *target, void *ctx)
 			mkd_assign((&mkd_st.st_pend_m), 0);
 		if (e && mkd_has(mkd_st.ents, e)) {
 			DT(e)->open = YES;
-			setact(e, 1);
 			if (!mkd_popup_on_show(
 				    objc_getClass("NSPopupMenuWindow"),
 				    st_menu_shown))
@@ -482,7 +481,7 @@ st_sess_state(int open, const void *target, void *ctx)
 		         CGRectContainsPoint(d->pslot,
 		                             MSG(CGPoint, CLS("NSEvent"),
 		                                 "mouseLocation")),
-		setact(e, d->open || d->hov);
+		setact(e, d->hov);
 	mkd_assign((&mkd_st.st_cur_e), 0), mkd_assign((&mkd_st.st_cur_m), 0);
 	if (!mkd_popup_session_active(&mkd_st.st_sess)) {
 		mkd_assign((&mkd_st.st_pend_e), 0), mkd_assign((&mkd_st.st_pend_m), 0);
@@ -589,7 +588,6 @@ sopen(id e, BOOL on)
 	if (!e)
 		return on;
 	DT(e)->open = on || DT(e)->popc > 0;
-	setact(e, DT(e)->open || DT(e)->hov);
 	return NO;
 }
 static void
@@ -815,7 +813,6 @@ deliv(id e, struct mkd_status_input in)
 				d->pbtn = 0;
 			else
 				goto done;
-			setact(e, d->pbtn || d->hov || d->open);
 			if (d->amask & mt)
 				MSG2(BOOL, btn, "sendAction:to:", SEL,
 				     MSG(SEL, btn, "action"), id,
@@ -927,7 +924,7 @@ aslay(id frs)
 			d->pbtn = 0;
 			d->hov = NO;
 			clear_pentry(e);
-			setact(e, d->open);
+			setact(e, 0);
 		}
 		if (!d->scene)
 			mkd_status_model_show(d->root, d->svis);
@@ -1061,8 +1058,6 @@ remin(const char *arg)
 			set_hov(e, in.type == ENT);
 		else if (in.type == LD || in.type == RD) {
 			d->pbtn = in.type == LD ? 1 : 2;
-			if (!d->ap)
-				setact(e, 1);
 			drop = CGRectContainsPoint(
 				       (CGRect){ CGPointZero, ECELL(d) },
 				       in.point) &&
@@ -1071,8 +1066,6 @@ remin(const char *arg)
 			drop = 2;
 		if (drop) {
 			d->pbtn = 0;
-			if (!d->ap)
-				setact(e, d->hov || d->open);
 			if (drop == 1)
 				return "ERROR: scene action unavailable.\n";
 		}

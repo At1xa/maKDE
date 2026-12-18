@@ -104,7 +104,7 @@ struct task_button {
 	CFStringRef badge_cached_label, badge_cached_text;
 	uint64_t badge_locale_gen, cache_trim_gen;
 	CGFloat scale;
-	int active, hovered, badge_rendered;
+	int active, hovered, menu_open, badge_rendered;
 	size_t pending_modifiers;
 	CGImageRef frame_images[2], icon_images[2], badge_image;
 };
@@ -484,9 +484,9 @@ artwork_image(struct task_artwork *a, int top, unsigned state, int hover,
 		            160 &&
 		    mkd_frame_assets_find(a->assets[piece], name))
 			found |= borders[i];
-	if ((img = mkd_frame_assets_render_frame(a->assets[piece],
-	                                          a->names[piece], w, h, scale,
-	                                          found, err, 256)))
+	if ((img = mkd_frame_assets_render_borders(a->assets[piece],
+	                                           a->names[piece], w, h,
+	                                           scale, found, err, 256)))
 		mkd_raster_put(&a->rasters, &key, img, 4 * 1024 * 1024, 16);
 	return img;
 }
@@ -1182,16 +1182,16 @@ button_update_layer(id self, SEL cmd)
 	CGFloat scale = button_scale(b);
 	CGImageRef images[3];
 	CGRect frames[3];
-	int i;
+	int i, hl = b->hovered || b->menu_open;
 
 	(void)cmd;
-	if (b->cache_trim_gen != cache_trim_gen && !b->hovered) {
+	if (b->cache_trim_gen != cache_trim_gen && !hl) {
 		clear_image(&b->frame_images[1]);
 		clear_image(&b->icon_images[1]);
 		b->cache_trim_gen = cache_trim_gen;
 	}
-	images[0] = b->frame_images[!!b->hovered];
-	images[1] = button_icon_image(b, b->hovered);
+	images[0] = b->frame_images[hl];
+	images[1] = button_icon_image(b, hl);
 	images[2] = button_badge(b)->line ? button_badge_image(b) : 0;
 	frames[0] = mkd_bounds(self);
 	frames[1] = b->icon_rect;
@@ -1356,6 +1356,7 @@ button_layout(id self, SEL cmd)
 static void
 button_detach(id button)
 {
+	button_data(button)->menu_open = 0;
 	MV1(button, "setEnabled:", BOOL, NO);
 	MV1(button, "setTarget:", id, 0);
 	MV1(button, "setAction:", SEL, 0);
@@ -1412,22 +1413,17 @@ button_right_mouse_down(id self, SEL cmd, id event)
 }
 
 static void
-button_mouse_entered(id self, SEL cmd, id event)
+button_ensure_hover_frame(id self)
 {
 	struct task_button *b = button_data(self);
 	const struct frame_key *key = &b->frame_key;
 	id owner;
 
-	(void)cmd;
-	(void)event;
-	if (b->hovered)
-		return;
 	if (b->cache_trim_gen != cache_trim_gen) {
 		clear_image(&b->frame_images[1]);
 		clear_image(&b->icon_images[1]);
 		b->cache_trim_gen = cache_trim_gen;
 	}
-	b->hovered = 1;
 	if (!b->frame_images[1] && key->valid && key->state < ARTWORK_STATES &&
 	    (owner = objc_loadWeakRetained(&b->owner))) {
 		b->frame_images[1] = artwork_image(
@@ -1435,6 +1431,19 @@ button_mouse_entered(id self, SEL cmd, id event)
 			key->width, key->height, key->scale);
 		CFRelease(owner);
 	}
+}
+
+static void
+button_mouse_entered(id self, SEL cmd, id event)
+{
+	struct task_button *b = button_data(self);
+
+	(void)cmd;
+	(void)event;
+	if (b->hovered)
+		return;
+	b->hovered = 1;
+	button_ensure_hover_frame(self);
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
 }
 
@@ -1798,6 +1807,27 @@ applet_set_popup_prepare(id self, SEL cmd, id handler)
 }
 
 static void
+applet_set_menu_open_button(id self, SEL cmd, id button)
+{
+	struct task_applet *s = applet_data(self);
+	size_t i, n = mkd_count(s->ordered_buttons);
+
+	(void)cmd;
+	for (i = 0; i < n; i++) {
+		id btn = mkd_at(s->ordered_buttons, i);
+		struct task_button *b = button_data(btn);
+		int open = btn == button;
+
+		if (b->menu_open == open)
+			continue;
+		b->menu_open = open;
+		if (open)
+			button_ensure_hover_frame(btn);
+		MV1(btn, "setNeedsDisplay:", BOOL, YES);
+	}
+}
+
+static void
 applet_set_assets_directory(id self, SEL cmd, id dir)
 {
 	struct task_applet *s = applet_data(self);
@@ -1933,13 +1963,26 @@ applet_minimum_content_width(id self, SEL cmd)
 }
 
 static unsigned
-button_frame_state(const struct task_button *b, id item, int finder)
+item_frame_state(id item, int active, int finder)
 {
 	if (finder)
 		return UINT_MAX;
-	if (b->active)
+	if (mkd_flag(mkd_get(item, "attention")))
+		return 4;
+	if (!mkd_flag(mkd_get(item, "running")))
+		return 0;
+	if (mkd_flag(mkd_get(item, "hidden")) ||
+	    mkd_flag(mkd_get(item, "minimized")))
+		return 3;
+	if (active)
 		return 2;
-	return mkd_flag(mkd_get(item, "running"));
+	return 1;
+}
+
+static unsigned
+button_frame_state(const struct task_button *b, id item, int finder)
+{
+	return item_frame_state(item, b->active, finder);
 }
 
 static void
@@ -1972,7 +2015,7 @@ applet_layout_button(struct task_applet *s, const struct layout_metrics *lm,
 			b->frame_images[0] =
 				artwork_image(s->artwork, s->top, state, 0,
 				              slot, h, lm->scale);
-			if (b->hovered)
+			if (b->hovered || b->menu_open)
 				b->frame_images[1] = artwork_image(
 					s->artwork, s->top, state, 1, slot, h,
 					lm->scale);
@@ -2155,9 +2198,7 @@ mkd_icon_task_manager_mirror_to_layer(id applet, id container,
 		active = pid_obj ?
 		                 mkd_has(mkd_get(item, "pids"), pid_obj) != 0 :
 		                 mkd_flag(mkd_get(item, "active")) != 0;
-		state = finder ? UINT_MAX :
-		        active ? 2 :
-		                 (unsigned)mkd_flag(mkd_get(item, "running"));
+		state = item_frame_state(item, active, finder);
 		if (!finder && s->artwork) {
 			struct frame_key want = {
 				s->artwork_revision, state,          s->top, 1,
@@ -2232,6 +2273,8 @@ mkd_icon_task_manager_class(void)
 		{ "assetsDirectory", (IMP)applet_assets_directory, "@@:" },
 		{ "items", (IMP)applet_items, "@@:" },
 		{ "setAssetsDirectory:", (IMP)applet_set_assets_directory,
+		  "v@:@" },
+		{ "setMenuOpenButton:", (IMP)applet_set_menu_open_button,
 		  "v@:@" },
 		{ "setActivePID:", (IMP)applet_set_active_pid, "v@:@" },
 		{ "setFinderIcon:", (IMP)applet_set_finder_icon, "v@:@" },

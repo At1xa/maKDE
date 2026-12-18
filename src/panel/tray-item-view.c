@@ -535,6 +535,8 @@ tray_item_press_start(id view)
 
 	if (!remote_view_takes_input(s))
 		return;
+	if (s->applet && mkd_eqs(s->applet, "controlcenter"))
+		return;
 	if (!(layer = MID(view, "layer")))
 		return;
 	s->press_state = 1;
@@ -631,7 +633,7 @@ remote_view_draw(id view)
 		if (layer && MID(layer, "contents"))
 			MV1(layer, "setContents:", id, 0);
 		tray_expander_show(layer, b.size.width, b.size.height, scale,
-		                   remote_view_arrow_up(s), s->hover);
+		                   remote_view_arrow_up(s), 0);
 		return;
 	}
 	if (!s->cell)

@@ -1,6 +1,8 @@
 #define TEST_FOUNDATION
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#include <QuartzCore/CATransform3D.h>
 #include <dispatch/dispatch.h>
 #include <dirent.h>
 #include <math.h>
@@ -8,9 +10,12 @@
 #include <objc/runtime.h>
 
 #include "helpers.h"
+#include "../src/image.h"
 #include "../src/objc.h"
 #include "../src/panel/icon-highlight.h"
 #include "../src/panel/tray-applets.h"
+#include "../src/panel/tray-highlight.h"
+#include "../src/panel/tray-item-view.h"
 
 static int
 drew(CGImageRef image)
@@ -456,6 +461,184 @@ test_sound_and_playing(void)
 	tray_playing_stop();
 }
 
+static void
+write_rgba_png(const char *path, size_t w, size_t h, unsigned char r,
+               unsigned char g, unsigned char b, unsigned char a)
+{
+	unsigned char *px = calloc(w * h, 4);
+	CGContextRef ctx;
+	CGImageRef img;
+	size_t i;
+
+	CHECK(px != NULL);
+	for (i = 0; i < w * h; i++) {
+		px[i * 4 + 0] = r;
+		px[i * 4 + 1] = g;
+		px[i * 4 + 2] = b;
+		px[i * 4 + 3] = a;
+	}
+	ctx = mkd_image_rgba_ctx(px, w, h);
+	CHECK(ctx != NULL);
+	img = CGBitmapContextCreateImage(ctx);
+	CGContextRelease(ctx);
+	free(px);
+	CHECK(img != NULL && mkd_image_write_png(img, path) == 0);
+	CGImageRelease(img);
+}
+
+static void
+test_tray_highlight_rect_and_update(const char *root)
+{
+	char tabbar[PATH_MAX], tmpdir[PATH_MAX], path[PATH_MAX];
+	static const char *const pieces[5] = { "center", "top", "bottom",
+	                                       "left", "right" };
+	static const size_t pw[5] = { 4, 4, 4, 10, 10 };
+	static const size_t ph[5] = { 4, 3, 1, 4, 4 };
+	CGRect comp = CGRectMake(0, 0, 200, 48);
+	CGRect r;
+	id host, layer;
+	struct mkd_tray_highlight *hl;
+	FILE *fp;
+	size_t i;
+	void *pool = objc_autoreleasePoolPush();
+
+	/* Pure 1-row expansion vs 2-row exact cell rect. */
+	r = mkd_tray_highlight_rect(CGRectMake(10, 0, 30, 48), comp, 6, 6);
+	CHECK(CGRectEqualToRect(r, CGRectMake(4, 0, 42, 48)));
+	r = mkd_tray_highlight_rect(CGRectMake(10, 0, 18, 48), comp, 4, 4);
+	CHECK(CGRectEqualToRect(r, CGRectMake(6, 0, 26, 48)));
+	r = mkd_tray_highlight_rect(CGRectMake(10, 0, 28, 24), comp, 6, 6);
+	CHECK(CGRectEqualToRect(r, CGRectMake(10, 0, 28, 24)));
+	r = mkd_tray_highlight_rect(CGRectZero, comp, 6, 6);
+	CHECK(CGRectIsEmpty(r));
+
+	host = MID(CLS("CALayer"), "layer");
+	hl = mkd_tray_highlight_new(host);
+	CHECK(hl != NULL);
+	layer = mkd_tray_highlight_layer(hl);
+	CHECK(layer != nil);
+
+	/* Oxygen 1-row (30->42) and 2-row (28->28) update. */
+	if (snprintf(tabbar, sizeof(tabbar), "%s/build/assets/tabbar", root) <
+	            (int)sizeof(tabbar) &&
+	    test_is_filef(tabbar, "pieces.tsv")) {
+		mkd_tray_highlight_set_theme(hl, tabbar, 1, 2.0);
+		r = mkd_tray_highlight_rect(CGRectMake(10, 0, 30, 48), comp, 6,
+		                            6);
+		mkd_tray_highlight_update(hl, r, 1, 0);
+		CHECK(MID(layer, "contents") != nil &&
+		      fabs(MSG(CGRect, layer, "bounds").size.width - 42.0) <
+		              1e-4);
+		r = mkd_tray_highlight_rect(CGRectMake(10, 0, 28, 24), comp, 6,
+		                            6);
+		mkd_tray_highlight_update(hl, r, 1, 0);
+		CHECK(MID(layer, "contents") != nil &&
+		      fabs(MSG(CGRect, layer, "bounds").size.width - 28.0) <
+		              1e-4 &&
+		      fabs(MSG(CGRect, layer, "bounds").size.height - 24.0) <
+		              1e-4);
+	}
+
+	/* Breeze-like 10+10 borders: raw 18 fails, expanded 18->26 succeeds.
+	 */
+	test_mkdtemp(tmpdir, sizeof(tmpdir), "mkd-tray-hl");
+	CHECK(snprintf(path, sizeof(path), "%s/pieces.tsv", tmpdir) <
+	      (int)sizeof(path));
+	fp = fopen(path, "w");
+	CHECK(fp != NULL);
+	fputs("frame\tnorth-active-tab\t0\n", fp);
+	for (i = 0; i < 5; i++) {
+		fprintf(fp, "north-active-tab-%s\t%zu\t%zu\n", pieces[i],
+		        pw[i], ph[i]);
+		CHECK(snprintf(path, sizeof(path),
+		               "%s/north-active-tab-%s.png", tmpdir,
+		               pieces[i]) < (int)sizeof(path));
+		write_rgba_png(path, pw[i] * 2, ph[i] * 2, 60, 140, 220, 200);
+	}
+	fclose(fp);
+	mkd_tray_highlight_set_theme(hl, tmpdir, 1, 2.0);
+	mkd_tray_highlight_update(hl, CGRectMake(10, 0, 18, 48), 1, 0);
+	CHECK(MID(layer, "contents") == nil);
+	r = mkd_tray_highlight_rect(CGRectMake(10, 0, 18, 48), comp, 4, 4);
+	mkd_tray_highlight_update(hl, r, 1, 0);
+	CHECK(MID(layer, "contents") != nil &&
+	      fabs(MSG(CGRect, layer, "bounds").size.width - 26.0) < 1e-4);
+	mkd_tray_highlight_free(hl);
+	for (i = 0; i < 5; i++) {
+		snprintf(path, sizeof(path), "%s/north-active-tab-%s.png",
+		         tmpdir, pieces[i]);
+		unlink(path);
+	}
+	snprintf(path, sizeof(path), "%s/pieces.tsv", tmpdir);
+	unlink(path);
+	rmdir(tmpdir);
+	objc_autoreleasePoolPop(pool);
+}
+
+static id
+make_mouse_event(unsigned long type, CGPoint pt)
+{
+	typedef id (*ev_fn)(id, SEL, unsigned long, CGPoint, unsigned long,
+	                    double, long, id, long, long, float);
+	ev_fn fn = (ev_fn)objc_msgSend;
+
+	return fn(CLS("NSEvent"),
+	          MKD_SEL("mouseEventWithType:location:modifierFlags:"
+	                  "timestamp:windowNumber:context:eventNumber:"
+	                  "clickCount:pressure:"),
+	          type, pt, 0UL, 1.0, 0L, nil, 1L, 1L, 1.0f);
+}
+
+static void
+test_controlcenter_expander_view(void)
+{
+	Class rv_cls = mkd_tray_item_view_class();
+	id cc, wifi, cfg, down, before, after, ev;
+	CGImageRef before_img;
+	CATransform3D xf;
+	void *pool = objc_autoreleasePoolPush();
+
+	/* controlcenter expander: identical pixels on hover, identity on
+	 * press. */
+	cc = MSG1(id, MID((id)rv_cls, "alloc"), "initWithFrame:", CGRect,
+	          CGRectMake(0, 0, 30, 48));
+	cfg = mkd_dict();
+	mkd_put(cfg, "applet", STR("controlcenter"));
+	mkd_put(cfg, "icon", STR("arrow-down"));
+	mkd_put(cfg, "interactive", mkd_boolean(1));
+	mkd_put(cfg, "scale", mkd_number(2.0));
+	MV2(cc, "configureTrayItem:pixels:", id, cfg, id, nil);
+	MV(cc, "drawApplet");
+	down = named_sublayer(MID(cc, "layer"), "down");
+	CHECK(down != nil && MID(down, "contents") != nil);
+	before = MID(down, "contents");
+	before_img = CGImageRetain((CGImageRef)before);
+	MV1(cc, "mouseEntered:", id, nil);
+	after = MID(down, "contents");
+	CHECK(after != nil && mkd_image_equal(before_img, (CGImageRef)after));
+	CGImageRelease(before_img);
+	ev = make_mouse_event(1UL, CGPointMake(15, 24));
+	MV1(cc, "mouseDown:", id, ev);
+	xf = MSG(CATransform3D, MID(cc, "layer"), "transform");
+	CHECK(CATransform3DEqualToTransform(xf, CATransform3DIdentity));
+	CFRelease(cc);
+
+	/* Contrast: regular wifi applet DOES shrink on press. */
+	wifi = MSG1(id, MID((id)rv_cls, "alloc"), "initWithFrame:", CGRect,
+	            CGRectMake(0, 0, 30, 48));
+	cfg = mkd_dict();
+	mkd_put(cfg, "applet", STR("wifi"));
+	mkd_put(cfg, "icon", STR("network-wireless-off"));
+	mkd_put(cfg, "interactive", mkd_boolean(1));
+	mkd_put(cfg, "scale", mkd_number(2.0));
+	MV2(wifi, "configureTrayItem:pixels:", id, cfg, id, nil);
+	MV1(wifi, "mouseDown:", id, ev);
+	xf = MSG(CATransform3D, MID(wifi, "layer"), "transform");
+	CHECK(!CATransform3DEqualToTransform(xf, CATransform3DIdentity));
+	CFRelease(wifi);
+	objc_autoreleasePoolPop(pool);
+}
+
 static int
 run_tray_applets(const char *arg)
 {
@@ -474,6 +657,8 @@ run_tray_applets(const char *arg)
 	test_cells();
 	test_battery_and_art(art_root);
 	test_expander();
+	test_tray_highlight_rect_and_update(arg);
+	test_controlcenter_expander_view();
 	test_keyboard();
 	test_sound_and_playing();
 	puts("PASS: tray applets, artwork, highlight, expander, keyboard, "

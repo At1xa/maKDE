@@ -141,7 +141,7 @@ ensure_image(struct mkd_tray_highlight *h, double w, double hgt)
 		             edges[i]) < (int)sizeof(name) &&
 		    mkd_frame_assets_find(h->assets, name))
 			found |= borders[i];
-	h->image = mkd_frame_assets_render_frame(
+	h->image = mkd_frame_assets_render_borders(
 		h->assets, h->prefix, round(w), round(hgt), h->scale, found,
 		err, sizeof(err));
 	if (h->image) {
@@ -242,6 +242,21 @@ mkd_tray_highlight_set_theme(struct mkd_tray_highlight *h,
 	}
 	if (h->active)
 		mkd_tray_highlight_update(h, h->rect, 1, 0);
+}
+
+CGRect
+mkd_tray_highlight_rect(CGRect item_frame, CGRect comp_bounds,
+                        double margin_left, double margin_right)
+{
+	if (!CGRectIsEmpty(item_frame) &&
+	    CGRectGetHeight(item_frame) >=
+	            CGRectGetHeight(comp_bounds) - 0.5)
+		return CGRectMake(item_frame.origin.x - margin_left,
+		                  item_frame.origin.y,
+		                  item_frame.size.width + margin_left +
+		                          margin_right,
+		                  item_frame.size.height);
+	return item_frame;
 }
 
 void

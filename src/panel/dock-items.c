@@ -84,6 +84,7 @@ enum {
 	SLS_SET_APP_BINDINGS,
 	SLS_ASSIGN_TO_SPACE,
 	SLS_ASSIGN_TO_ALL_SPACES,
+	SLS_COPY_SPACES_FOR_WINDOWS,
 	SLS_COUNT
 };
 
@@ -280,7 +281,8 @@ load_skylight_once(void)
 		"_SLPSSetFrontProcessWithOptions\0"
 		"SLPSPostEventRecordTo\0SLSEventIsAppUnresponsive\0"
 		"SLSSessionSetCurrentSessionWorkspaceApplicationBindings\0"
-		"SLSProcessAssignToSpace\0SLSProcessAssignToAllSpaces";
+		"SLSProcessAssignToSpace\0SLSProcessAssignToAllSpaces\0"
+		"SLSCopySpacesForWindows";
 	int i;
 
 	for (i = 0; i < SLS_COUNT; i++) {
@@ -512,11 +514,104 @@ app_windows_from_cg_skip(pid_t pid, CFArrayRef cg_windows,
 
 size_t
 mkd_app_windows_from_cg(pid_t pid, CFArrayRef cgw,
-                         CFStringRef (*ct)(uint32_t, void *),
-                         uint64_t (*sf)(uint32_t, void *), void *ctx,
-                         struct mkd_app_window *out, size_t cap)
+                        CFStringRef (*ct)(uint32_t, void *),
+                        uint64_t (*sf)(uint32_t, void *), void *ctx,
+                        struct mkd_app_window *out, size_t cap)
 {
 	return app_windows_from_cg_skip(pid, cgw, ct, sf, ctx, out, cap, 0, 0);
+}
+
+static int
+wids_have_any_space(const uint32_t *wids, size_t nwids, void *ctx)
+{
+	int cid = ctx ? *(int *)ctx : 0;
+	CFArrayRef (*spaces_fn)(int, uint32_t, CFArrayRef);
+	CFMutableArrayRef arr;
+	CFArrayRef spaces;
+	size_t i;
+	int has = 0;
+
+	load_skylight();
+	spaces_fn = skylight[SLS_COPY_SPACES_FOR_WINDOWS];
+	if (!spaces_fn || !cid || !wids || !nwids)
+		return 1;
+	arr = CFArrayCreateMutable(NULL, (CFIndex)nwids,
+	                           &kCFTypeArrayCallBacks);
+	if (!arr)
+		return 1;
+	for (i = 0; i < nwids; i++) {
+		int32_t v = (int32_t)wids[i];
+		CFNumberRef num =
+			CFNumberCreate(NULL, kCFNumberSInt32Type, &v);
+		if (num) {
+			CFArrayAppendValue(arr, num);
+			CFRelease(num);
+		}
+	}
+	spaces = CFArrayGetCount(arr) ? spaces_fn(cid, 7, arr) : NULL;
+	CFRelease(arr);
+	if (spaces) {
+		CFIndex j, ns = CFArrayGetCount(spaces);
+		for (j = 0; j < ns; j++) {
+			int64_t sv = 0;
+			if (cf_number(CFArrayGetValueAtIndex(spaces, j),
+			              kCFNumberSInt64Type, &sv) &&
+			    sv > 0) {
+				has = 1;
+				break;
+			}
+		}
+		CFRelease(spaces);
+	}
+	return has;
+}
+
+int
+mkd_app_all_minimized_from_cg(
+	pid_t pid, int active, int hidden, CFArrayRef cg_windows,
+	int (*any_in_space)(const uint32_t *, size_t, void *), void *ctx)
+{
+	uint32_t stack_wids[64], *wids = stack_wids;
+	size_t nw = 0, cap = 64;
+	CFIndex i, n;
+	int res = 0;
+
+	if (pid <= 0 || active || hidden || !cg_windows)
+		return 0;
+	n = CFArrayGetCount(cg_windows);
+	for (i = 0; i < n; i++) {
+		CFDictionaryRef info =
+			(void *)CFArrayGetValueAtIndex(cg_windows, i);
+		uint32_t wid = 0;
+		int onscreen = 0;
+
+		if (!cg_is_app_window(info, pid, 1, &wid, &onscreen))
+			continue;
+		if (onscreen) {
+			nw = 0;
+			break;
+		}
+		if (nw == cap) {
+			size_t ncap = cap * 2;
+			uint32_t *g = wids == stack_wids ?
+			                      malloc(ncap * sizeof(*g)) :
+			                      realloc(wids, ncap * sizeof(*g));
+			if (!g) {
+				nw = 0;
+				break;
+			}
+			if (wids == stack_wids)
+				memcpy(g, stack_wids, nw * sizeof(*g));
+			wids = g;
+			cap = ncap;
+		}
+		wids[nw++] = wid;
+	}
+	if (nw > 0)
+		res = any_in_space ? !any_in_space(wids, nw, ctx) : 1;
+	if (wids != stack_wids)
+		free(wids);
+	return res;
 }
 
 static CFArrayRef
@@ -1532,8 +1627,10 @@ static id
 insert_item(id items, id by_url, id url, const char *role, id label, id bundle,
             int persistent, int recent, id fallback_id)
 {
-	static const char *const flags[5] = { "running", "active", "hidden",
-	                                      "persistent", "recent" };
+	static const char *const flags[7] = { "running",   "active",
+	                                      "hidden",    "minimized",
+	                                      "attention", "persistent",
+	                                      "recent" };
 	id it = url ? MSG1(id, by_url, "objectForKey:", id, url) : 0;
 	int i;
 
@@ -1543,7 +1640,7 @@ insert_item(id items, id by_url, id url, const char *role, id label, id bundle,
 		mkd_put(it, "role", STR(role));
 		mkd_put(it, "label", (label ? label : STR("")));
 		mkd_put(it, "pids", mkd_arr());
-		for (i = 0; i < 5; i++)
+		for (i = 0; i < 7; i++)
 			mkd_put(it, flags[i], mkd_boolean(0));
 		if (url) {
 			mkd_put(it, "url", url);
@@ -1695,11 +1792,12 @@ mkd_dock_items_prewarm_running(void)
 	CFStringRef *p_type, *p_fg, *p_pid, *p_name, *p_hid, *p_bpath;
 	CFStringRef k_type, k_fg, k_pid, k_name, k_hid, k_bpath;
 	const void *fk[2], *ak[5];
-	CFArrayRef fka = NULL, aka = NULL, list = NULL;
+	CFArrayRef fka = NULL, aka = NULL, list = NULL, cg_snap = NULL;
 	CFTypeRef fasn = NULL;
 	CFMutableArrayRef out = NULL;
 	struct run_app_row stack_rows[64], *rows = stack_rows;
 	CFIndex i, n;
+	int cid = 0;
 	__block size_t nr = 0;
 
 	h = dlopen("/System/Library/Frameworks/CoreServices.framework/"
@@ -1782,6 +1880,11 @@ mkd_dock_items_prewarm_running(void)
 	if (!(out = CFArrayCreateMutable(NULL, (CFIndex)nr,
 	                                 &kCFTypeArrayCallBacks)))
 		goto out;
+	if (nr) {
+		cg_snap = copy_cg_windows();
+		if (cg_snap)
+			cid = mkd_skylight_conn();
+	}
 	for (i = 0; i < (CFIndex)nr; i++) {
 		CFTypeRef asn = (CFTypeRef)rows[i].app;
 		CFDictionaryRef d = info_fn(-2, asn, aka);
@@ -1790,11 +1893,11 @@ mkd_dock_items_prewarm_running(void)
 		CFTypeRef name, hid, bp, bid;
 		int pid = (int)rows[i].pid;
 		int is_act = fasn && CFEqual(asn, fasn);
-		int is_hid = 0;
+		int is_hid = 0, is_min;
 		if (!d)
 			continue;
 		rec = CFDictionaryCreateMutable(
-			NULL, 6, &kCFTypeDictionaryKeyCallBacks,
+			NULL, 7, &kCFTypeDictionaryKeyCallBacks,
 			&kCFTypeDictionaryValueCallBacks);
 		if (!rec) {
 			CFRelease(d);
@@ -1819,6 +1922,12 @@ mkd_dock_items_prewarm_running(void)
 			is_hid = CFBooleanGetValue((CFBooleanRef)hid);
 		CFDictionarySetValue(rec, CFSTR("hidden"),
 		                     is_hid ? kCFBooleanTrue :
+		                              kCFBooleanFalse);
+		is_min = mkd_app_all_minimized_from_cg(
+			(pid_t)pid, is_act, is_hid, cg_snap,
+			wids_have_any_space, &cid);
+		CFDictionarySetValue(rec, CFSTR("minimized"),
+		                     is_min ? kCFBooleanTrue :
 		                              kCFBooleanFalse);
 		bp = CFDictionaryGetValue(d, k_bpath);
 		if (bp && CFGetTypeID(bp) == CFStringGetTypeID() &&
@@ -1848,6 +1957,8 @@ mkd_dock_items_prewarm_running(void)
 	out = NULL;
 	pthread_mutex_unlock(&pre_run_lock);
 out:
+	if (cg_snap)
+		CFRelease(cg_snap);
 	if (out)
 		CFRelease(out);
 	if (rows != stack_rows)
@@ -1887,11 +1998,12 @@ mkd_dock_items_prewarm_running_async(void)
 static id
 items_running_applications(id self, SEL cmd)
 {
-	CFArrayRef pre = NULL;
+	CFArrayRef pre = NULL, cg_snap = NULL;
 	dispatch_group_t g;
 	id apps, front, running, app, rec, name, url, bundle;
 	pid_t active;
 	size_t i, n, nr = 0;
+	int cid = 0;
 	struct run_app_row stack_rows[64], *rows = stack_rows;
 
 	(void)self;
@@ -1927,21 +2039,34 @@ items_running_applications(id self, SEL cmd)
 		nr++;
 	}
 	qsort(rows, nr, sizeof(*rows), compare_run_apps);
+	if (nr) {
+		cg_snap = copy_cg_windows();
+		if (cg_snap)
+			cid = mkd_skylight_conn();
+	}
 	for (i = 0; i < nr; i++) {
 		pid_t pid = rows[i].pid;
+		int is_act = pid == active, is_hid, is_min;
 		app = rows[i].app;
+		is_hid = MB(app, "isHidden") != 0;
+		is_min = mkd_app_all_minimized_from_cg(
+			pid, is_act, is_hid, cg_snap, wids_have_any_space,
+			&cid);
 		name = MID(app, "localizedName");
 		rec = mkd_dict();
 		mkd_put(rec, "pid", mkd_integer(pid));
 		mkd_put(rec, "label", (name ? name : STR("")));
-		mkd_put(rec, "active", mkd_boolean(pid == active));
-		mkd_put(rec, "hidden", mkd_boolean(MB(app, "isHidden")));
+		mkd_put(rec, "active", mkd_boolean(is_act));
+		mkd_put(rec, "hidden", mkd_boolean(is_hid));
+		mkd_put(rec, "minimized", mkd_boolean(is_min));
 		if ((url = MID(app, "bundleURL")))
 			mkd_put(rec, "url", MID(url, "absoluteString"));
 		if ((bundle = MID(app, "bundleIdentifier")))
 			mkd_put(rec, "bundleIdentifier", bundle);
 		mkd_add(apps, rec);
 	}
+	if (cg_snap)
+		CFRelease(cg_snap);
 	if (rows != stack_rows)
 		free(rows);
 	return apps;
@@ -2348,9 +2473,16 @@ merge_running_app(struct dock_items *s, id items, id by_url, id app)
 	         mkd_boolean(mkd_flag(mkd_get(it, "active")) ||
 	                      mkd_flag(mkd_get(app, "active"))));
 	mkd_put(it, "hidden",
-	         mkd_boolean(
-			 (!was_running || mkd_flag(mkd_get(it, "hidden"))) &&
-			 mkd_flag(mkd_get(app, "hidden"))));
+	        mkd_boolean(
+			(!was_running || mkd_flag(mkd_get(it, "hidden"))) &&
+			mkd_flag(mkd_get(app, "hidden"))));
+	mkd_put(it, "minimized",
+	        mkd_boolean(
+			(!was_running || mkd_flag(mkd_get(it, "minimized"))) &&
+			mkd_flag(mkd_get(app, "minimized"))));
+	mkd_put(it, "attention",
+	        mkd_boolean(mkd_flag(mkd_get(it, "attention")) ||
+	                    mkd_flag(mkd_get(app, "attention"))));
 	badge = 0;
 	if (s->badges)
 		badge = MSG1(id, s->badges, "objectForKey:", id, pid);

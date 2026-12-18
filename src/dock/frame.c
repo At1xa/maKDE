@@ -176,8 +176,8 @@ compress_piece(FP *p, int is_mask, int is_center)
 	if (is_center && !p->tile) {
 		if (cw > 256)
 			cw = 256;
-		if (ch > 64)
-			ch = 64;
+		if (ch > 128)
+			ch = 128;
 	}
 	if (!(c = piece_ctx(cw, ch, is_mask, 0)))
 		return is_center ? -1 : 0;
@@ -334,6 +334,13 @@ struct open_ctx {
 	struct vec *td;
 	int fd, comp;
 };
+static double
+piece_dim(double v, int comp, int ctr)
+{
+	if ((comp || !ctr) && v > 0.0)
+		return fmax(1.0, round(v));
+	return comp ? round(v) : v;
+}
 static int
 open_manifest_cb(const struct mkd_manifest_entry *ent, void *raw)
 {
@@ -395,8 +402,8 @@ open_manifest_cb(const struct mkd_manifest_entry *ent, void *raw)
 			return -2;
 		}
 		p->image = im;
-		p->w = c->comp ? round(ent->vals[0]) : ent->vals[0];
-		p->h = c->comp ? round(ent->vals[1]) : ent->vals[1];
+		p->w = piece_dim(ent->vals[0], c->comp, ctr);
+		p->h = piece_dim(ent->vals[1], c->comp, ctr);
 		p->tile = tiled;
 		if (compress_piece(p, !strncmp(tok, "mask-", 5), ctr) < 0)
 			return -1;
