@@ -11,6 +11,7 @@
 #include <ptrauth.h>
 #include <spawn.h>
 #include <sys/mman.h>
+#include "../src/menubar/popup-anchor-shm.h"
 #include "../src/menubar/code-page.h"
 #include "../src/menubar/reveal-state.h"
 #include "../src/menubar/server-popup.h"
@@ -60,6 +61,29 @@ extern void mkd_sky_test_bind(double (*h)(void *), CGRect (*b)(void *),
                               void (*w)(void *, void (^)(void *, void *)),
                               void **vs, void **cs);
 extern unsigned long mkd_sky_rpost(void);
+
+struct mkd_server_popup_test_env {
+	volatile struct mkd_ws_popup_anchor *shm;
+	void *order_cont, *shape_cont, *move_cont, *tap_cont, *send_cont;
+	void *win_by_id, *conn_by_id, *win_bounds, *region_bounds;
+	void *accum_group, *post_move, *sched_move, *freeze, *thaw;
+};
+extern void
+mkd_server_popup_test_bind(const struct mkd_server_popup_test_env *env);
+extern int mkd_server_popup_test_order(void *conn, const uint32_t *wids,
+                                       const int *ops,
+                                       const uint32_t *rel_wids,
+                                       uint32_t count);
+extern int mkd_server_popup_test_move(void *conn, const uint32_t *wids,
+                                      uint32_t count, float dx, float dy);
+extern int mkd_server_popup_test_shape(void *win, void *r1, void *r2,
+                                       int flags);
+extern void mkd_server_popup_test_tap(void *tap, void *ev);
+extern void mkd_server_popup_test_send(void *ev, void *conn);
+extern void mkd_server_popup_test_flush(int order_out);
+extern void mkd_server_popup_test_state(uint32_t *root_wid, uint64_t *root_seq,
+                                        uint64_t *root_ordered_seq,
+                                        int *vis_valid, int *held);
 
 static const size_t OFF[2][7] = {
 	{ 0x60, 0x40, 0x48, 0x50, 0x78, 0xa8, 0xf8 },  /* LiveActivitiesQFA */
@@ -1033,6 +1057,307 @@ run_cycle(unsigned mask)
 			CHECK(!munmap(env.sites[i], vm_page_size));
 	objc_autoreleasePoolPop(pool);
 }
+struct sp_fake_conn {
+	unsigned char pad[0x268];
+	int32_t pid;
+};
+
+struct sp_fake_win {
+	unsigned char raw[0x120];
+	CGRect bounds;
+	unsigned post_moves;
+};
+
+struct sp_fake_tap {
+	unsigned char pad[0x78];
+	uint32_t cid;
+};
+
+struct sp_fake_ev {
+	unsigned char pad[0x08];
+	uint32_t type;
+	uint32_t pad2;
+	double xy[2];
+};
+
+static struct {
+	struct sp_fake_conn c42, c99;
+	struct sp_fake_win w[3];
+	unsigned order_calls, last_order_cnt, freeze_calls, thaw_calls;
+	unsigned tap_pass, send_pass;
+	uint32_t last_wids[4];
+	int last_ops[4];
+} SP;
+
+static void
+sp_init_win(struct sp_fake_win *w, uint32_t wid, void *owner, CGRect b)
+{
+	int32_t lvl = 101;
+
+	memset(w, 0, sizeof(*w));
+	memcpy(w->raw + 0x00, &wid, sizeof(wid));
+	memcpy(w->raw + 0x20, &lvl, sizeof(lvl));
+	memcpy(w->raw + 0x30, &owner, sizeof(owner));
+	w->bounds = b;
+}
+
+static void *
+sp_win_by_id(uint32_t wid)
+{
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		uint32_t id = 0;
+
+		memcpy(&id, SP.w[i].raw, sizeof(id));
+		if (id == wid)
+			return &SP.w[i];
+	}
+	return NULL;
+}
+
+static void *
+sp_conn_by_id(uint32_t cid)
+{
+	if (cid == 42u)
+		return &SP.c42;
+	if (cid == 99u)
+		return &SP.c99;
+	return NULL;
+}
+
+static CGRect
+sp_win_bounds(void *win)
+{
+	return ((struct sp_fake_win *)win)->bounds;
+}
+
+static int
+sp_order_cont(void *conn, const uint32_t *wids, const int *ops,
+              const uint32_t *rel_wids, uint32_t count, int space_switch)
+{
+	uint32_t i;
+
+	(void)conn;
+	(void)rel_wids;
+	(void)space_switch;
+	SP.order_calls++;
+	SP.last_order_cnt = count;
+	for (i = 0; i < count && i < 4; i++) {
+		SP.last_wids[i] = wids[i];
+		SP.last_ops[i] = ops[i];
+	}
+	return 0;
+}
+
+static int
+sp_shape_cont(void *win, void *r1, void *r2, int flags)
+{
+	(void)win;
+	(void)r1;
+	(void)r2;
+	(void)flags;
+	return 0;
+}
+
+static int
+sp_move_cont(void *conn, const uint32_t *wids, uint32_t count, void *extra,
+             float dx, float dy)
+{
+	uint32_t i;
+
+	(void)conn;
+	(void)extra;
+	for (i = 0; i < count; i++) {
+		struct sp_fake_win *w = sp_win_by_id(wids[i]);
+
+		if (w) {
+			w->bounds.origin.x += dx;
+			w->bounds.origin.y += dy;
+		}
+	}
+	return 0;
+}
+
+static void
+sp_post_move(void *win)
+{
+	if (win)
+		((struct sp_fake_win *)win)->post_moves++;
+}
+
+static void
+sp_freeze(void *win)
+{
+	(void)win;
+	SP.freeze_calls++;
+}
+
+static void
+sp_thaw(void *win, int flag)
+{
+	(void)win;
+	(void)flag;
+	SP.thaw_calls++;
+}
+
+static void
+sp_tap_cont(void *tap, void *ev)
+{
+	(void)tap;
+	(void)ev;
+	SP.tap_pass++;
+}
+
+static void
+sp_send_cont(void *ev, void *conn)
+{
+	(void)ev;
+	(void)conn;
+	SP.send_pass++;
+}
+
+static void
+run_server_popup_fsm_tests(void)
+{
+	struct mkd_ws_popup_anchor shm;
+	struct mkd_server_popup_test_env env;
+	struct sp_fake_tap tap42, tap99;
+	struct sp_fake_ev ev;
+	uint32_t wids[2], rel[2] = { 0, 0 }, rwid = 0;
+	int ops[2], vis = 0, held = 0;
+	uint64_t rseq = 0, roseq = 0;
+
+	memset(&SP, 0, sizeof(SP));
+	memset(&shm, 0, sizeof(shm));
+	memset(&env, 0, sizeof(env));
+	memset(&tap42, 0, sizeof(tap42));
+	memset(&tap99, 0, sizeof(tap99));
+	SP.c42.pid = 42;
+	SP.c99.pid = 99;
+	tap42.cid = 42u;
+	tap99.cid = 99u;
+	sp_init_win(&SP.w[0], 100u, &SP.c42, CGRectMake(10, 50, 180, 200));
+	sp_init_win(&SP.w[1], 200u, &SP.c42, CGRectMake(20, 50, 180, 200));
+	sp_init_win(&SP.w[2], 300u, &SP.c42, CGRectMake(30, 50, 180, 200));
+
+	env.shm = &shm;
+	env.order_cont = (void *)sp_order_cont;
+	env.shape_cont = (void *)sp_shape_cont;
+	env.move_cont = (void *)sp_move_cont;
+	env.tap_cont = (void *)sp_tap_cont;
+	env.send_cont = (void *)sp_send_cont;
+	env.win_by_id = (void *)sp_win_by_id;
+	env.conn_by_id = (void *)sp_conn_by_id;
+	env.win_bounds = (void *)sp_win_bounds;
+	env.post_move = (void *)sp_post_move;
+	env.freeze = (void *)sp_freeze;
+	env.thaw = (void *)sp_thaw;
+	mkd_server_popup_test_bind(&env);
+
+	/* T12: pre-order-out move/shape on W_A stealing a->seq must not
+	 * block replacement W_B, and order-in calls post_move_now once. */
+	mkd_ws_popup_anchor_arm(&shm, 42, 1, 100.0, 24.0, 0.0, 0.0, 0.0,
+	                        1440.0, 900.0, 0.0, 0.0, 1440.0, 24.0, 0,
+	                        60000000000ULL, 200000000ULL);
+	wids[0] = 100u;
+	ops[0] = 1;
+	mkd_server_popup_test_order(&SP.c42, wids, ops, rel, 1);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(rwid == 100u && roseq == shm.seq && vis == 1 &&
+	      NEAR(SP.w[0].bounds.origin.x, 100.0) && SP.w[0].post_moves == 1);
+
+	/* Switch anchor to slot_x=260; W_A moves/shapes before order-out. */
+	mkd_ws_popup_anchor_arm(&shm, 42, 1, 260.0, 24.0, 0.0, 0.0, 0.0,
+	                        1440.0, 900.0, 0.0, 0.0, 1440.0, 24.0, 1,
+	                        60000000000ULL, 200000000ULL);
+	mkd_server_popup_test_move(&SP.c42, wids, 1, 0.0f, 0.0f);
+	mkd_server_popup_test_shape(&SP.w[0], NULL, NULL, 0);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(rwid == 100u && rseq == shm.seq && roseq == 0);
+
+	/* Replacement W_B (200) orders in and takes over anchor cleanly. */
+	wids[0] = 200u;
+	ops[0] = 1;
+	mkd_server_popup_test_order(&SP.c42, wids, ops, rel, 1);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(rwid == 200u && roseq == shm.seq &&
+	      NEAR(SP.w[1].bounds.origin.x, 260.0) && SP.w[1].post_moves == 1);
+
+	/* Submenu W_C (300) at same ordered seq is NOT hijacked to panel. */
+	wids[0] = 300u;
+	ops[0] = 1;
+	mkd_server_popup_test_order(&SP.c42, wids, ops, rel, 1);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(rwid == 200u && NEAR(SP.w[2].bounds.origin.x, 30.0));
+
+	/* T13: same-batch [100:out, 200:in] bypasses 200ms sw_hold. */
+	sp_init_win(&SP.w[0], 100u, &SP.c42, CGRectMake(10, 50, 180, 200));
+	sp_init_win(&SP.w[1], 200u, &SP.c42, CGRectMake(20, 50, 180, 200));
+	mkd_server_popup_test_bind(&env);
+	SP.freeze_calls = SP.thaw_calls = SP.order_calls = 0;
+	mkd_ws_popup_anchor_arm(&shm, 42, 1, 100.0, 24.0, 0.0, 0.0, 0.0,
+	                        1440.0, 900.0, 0.0, 0.0, 1440.0, 24.0, 0,
+	                        60000000000ULL, 200000000ULL);
+	wids[0] = 100u;
+	ops[0] = 1;
+	mkd_server_popup_test_order(&SP.c42, wids, ops, rel, 1);
+	mkd_ws_popup_anchor_arm(&shm, 42, 1, 320.0, 24.0, 0.0, 0.0, 0.0,
+	                        1440.0, 900.0, 0.0, 0.0, 1440.0, 24.0, 1,
+	                        60000000000ULL, 200000000ULL);
+	wids[0] = 100u;
+	ops[0] = 0;
+	wids[1] = 200u;
+	ops[1] = 1;
+	mkd_server_popup_test_order(&SP.c42, wids, ops, rel, 2);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(SP.freeze_calls == 0 && held == 0 && SP.last_order_cnt == 2 &&
+	      SP.last_wids[0] == 100u && SP.last_ops[0] == 0 &&
+	      SP.last_wids[1] == 200u && SP.last_ops[1] == 1 && rwid == 200u &&
+	      NEAR(SP.w[1].bounds.origin.x, 320.0));
+
+	/* Solo order-out holds, and hold_flush_all(1) clears root & vis. */
+	wids[0] = 200u;
+	ops[0] = 0;
+	mkd_server_popup_test_order(&SP.c42, wids, ops, rel, 1);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(SP.freeze_calls == 1 && held == 1);
+	mkd_server_popup_test_flush(1);
+	mkd_server_popup_test_state(&rwid, &rseq, &roseq, &vis, &held);
+	CHECK(rwid == 0 && vis == 0 && held == 0 && SP.thaw_calls == 1);
+
+	/* T14: switch-gap hover_filter_armed suppresses panel-rect hover
+	 * even when vis_box.valid == 0 while anchor_shm is armed. */
+	SP.tap_pass = SP.send_pass = 0;
+	memset(&ev, 0, sizeof(ev));
+	ev.type = 5u;
+	ev.xy[0] = 120.0;
+	ev.xy[1] = 12.0;
+	mkd_server_popup_test_send(&ev, &SP.c42);
+	mkd_server_popup_test_tap(&tap42, &ev);
+	CHECK(SP.send_pass == 0 && SP.tap_pass == 0);
+
+	/* Outside panel rect passes through. */
+	ev.xy[1] = 200.0;
+	mkd_server_popup_test_send(&ev, &SP.c42);
+	mkd_server_popup_test_tap(&tap42, &ev);
+	CHECK(SP.send_pass == 1 && SP.tap_pass == 1);
+
+	/* Different PID inside panel rect passes through. */
+	ev.xy[1] = 12.0;
+	mkd_server_popup_test_send(&ev, &SP.c99);
+	mkd_server_popup_test_tap(&tap99, &ev);
+	CHECK(SP.send_pass == 2 && SP.tap_pass == 2);
+
+	/* Disarming anchor_shm allows panel-rect hover through again. */
+	mkd_ws_popup_anchor_disarm(&shm);
+	mkd_server_popup_test_send(&ev, &SP.c42);
+	mkd_server_popup_test_tap(&tap42, &ev);
+	CHECK(SP.send_pass == 3 && SP.tap_pass == 3);
+
+	mkd_server_popup_test_bind(NULL);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1095,6 +1420,7 @@ main(int argc, char **argv)
 	       "FAIL: SkyLight popup: %s", err);
 	run_cycle(1u), run_cycle(2u), run_cycle(3u);
 	run_menu_context_suite();
+	run_server_popup_fsm_tests();
 	puts("PASS: menu-bar style JSON, SkyLight QFA/Solarium contract, "
 	     "condvar restore barriers, context release and reveal grid");
 	MKD_RUN_CONTRACTS_SUITE(argc, argv);

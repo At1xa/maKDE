@@ -929,6 +929,8 @@ test_fade_sources(void)
 	CFRelease(window);
 }
 
+static void test_global_menu_coalescing_fsm(void);
+
 static void
 run_gpu_tests(void *arg)
 {
@@ -1857,6 +1859,7 @@ run_gpu_tests(void *arg)
 	}
 
 	test_panel_preview_layout_ax_lifetime(ctx->argv[1]);
+	test_global_menu_coalescing_fsm();
 
 	ctx->rc = check_finish("Panel GPU layers");
 	if (test_panel_background(ctx->argv[1]) != 0)
@@ -1895,4 +1898,199 @@ main(int argc, char **argv)
 	mkd_try_catch(run_gpu_tests, &ctx, catch_gpu_tests);
 	objc_autoreleasePoolPop(pool);
 	return ctx.rc;
+}
+
+struct gm_send_rec {
+	unsigned count;
+	int send_ok;
+	int last_pid, last_src;
+	long last_idx;
+	uint64_t last_serial, last_gen;
+};
+
+static int
+gm_test_send_cb(id port, const char *verb, const char *arg, void *ctx)
+{
+	struct gm_send_rec *r = ctx;
+	double x, y, w, h;
+	unsigned int c;
+	unsigned long long ser = 0, gen = 0;
+
+	(void)port;
+	CHECK(verb && !strcmp(verb, "remote-open"));
+	CHECK(sscanf(arg, "%d %ld %lf %lf %lf %lf %u %d %llu %llu",
+	             &r->last_pid, &r->last_idx, &x, &y, &w, &h, &c,
+	             &r->last_src, &ser, &gen) == 10);
+	r->last_serial = ser;
+	r->last_gen = gen;
+	r->count++;
+	return r->send_ok;
+}
+
+struct mkd_panel_popup;
+extern void mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
+                                         pid_t verified_pid);
+
+static void
+test_global_menu_coalescing_fsm(void)
+{
+	static const char *const names[4] = { "File", "Edit", "View", "Go" };
+	Class cls = mkd_global_menu_widget_class();
+	id view, win, items[4], titles;
+	struct gm_send_rec rec;
+	long open_i = -1, inf_i = -1, pend_i = -1, conf_i = -1;
+	int active, ok = 1;
+	unsigned i, prev_cnt;
+
+	check_section("MKDGlobalMenuWidget coalescing FSM (0ms)");
+	memset(&rec, 0, sizeof(rec));
+	rec.send_ok = 1;
+	view = MSG1(id, MID((id)cls, "alloc"), "initWithFrame:", CGRect,
+	            CGRectMake(0, 0, 320, 32));
+	win = offscreen_window(view);
+	for (i = 0; i < 4; i++) {
+		id d = MID(CLS("NSMutableDictionary"), "dictionary");
+
+		mkd_put(d, "x", mkd_integer((long)(i * 60)));
+		mkd_put(d, "width", mkd_integer(60));
+		mkd_put(d, "title", STR(names[i]));
+		mkd_put(d, "enabled", mkd_boolean(1));
+		items[i] = d;
+	}
+	titles = arr_of(items, 4);
+	MV1(view, "setOwner:", pid_t, 4242);
+	MSG5(void, view, "showOwnerTitles:port:window:open:offset:", id,
+	     titles, id, STR("test.port"), long, 0, long, -1, CGFloat, 0.0);
+	mkd_global_menu_set_send_hook_for_test(gm_test_send_cb, &rec);
+
+	/* T7: click A, hover B, sweep C->D->B while B in flight. */
+	mkd_global_menu_open_for_test(view, 0, 0);
+	ok &= (rec.count == 1 && rec.last_idx == 0 && rec.last_src == 0);
+	{
+		id ack = MID(CLS("NSMutableDictionary"), "dictionary");
+
+		mkd_put(ack, "pid", mkd_integer(4242));
+		mkd_put(ack, "kind", STR("menu-ack"));
+		mkd_put(ack, "id", mkd_u64(rec.last_serial));
+		mkd_put(ack, "gen", mkd_u64(rec.last_gen));
+		mkd_put(ack, "ok", mkd_integer(1));
+		mkd_panel_popup_handle_state(NULL, ack, 4242);
+	}
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (active && open_i == 0 && inf_i == -1 && pend_i == -1 &&
+	       conf_i == 0);
+
+	mkd_global_menu_open_for_test(view, 1, 2);
+	ok &= (rec.count == 2 && rec.last_idx == 1);
+	mkd_global_menu_open_for_test(view, 2, 2);
+	mkd_global_menu_open_for_test(view, 3, 2);
+	mkd_global_menu_open_for_test(view, 1, 2);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (rec.count == 2 && active && open_i == 1 && inf_i == 1 &&
+	       pend_i == 1 && conf_i == 0);
+	mkd_global_menu_ack(4242, rec.last_serial, rec.last_gen, 1);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (rec.count == 2 && active && open_i == 1 && inf_i == -1 &&
+	       pend_i == -1 && conf_i == 1);
+
+	/* Coalesce B->C->D->A->D: only C and final D are sent. */
+	mkd_global_menu_open_for_test(view, 2, 2);
+	mkd_global_menu_open_for_test(view, 3, 2);
+	mkd_global_menu_open_for_test(view, 0, 2);
+	mkd_global_menu_open_for_test(view, 3, 2);
+	ok &= (rec.count == 3 && rec.last_idx == 2);
+	mkd_global_menu_ack(4242, rec.last_serial, rec.last_gen, 1);
+	ok &= (rec.count == 4 && rec.last_idx == 3);
+	mkd_global_menu_ack(4242, rec.last_serial, rec.last_gen, 1);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (active && open_i == 3 && inf_i == -1 && pend_i == -1 &&
+	       conf_i == 3);
+	check_that(ok, "T7: coalescing sweep A->B->C->D->B skips "
+	               "intermediates");
+
+	/* T8: 24 rapid alternating switches with stale/wrong-PID acks. */
+	ok = 1;
+	for (i = 0; i < 24; i++) {
+		long tgt = (i & 1u) ? 1 : 2;
+		uint64_t ser, gen;
+
+		prev_cnt = rec.count;
+		mkd_global_menu_open_for_test(view, tgt, 2);
+		ser = rec.last_serial;
+		gen = rec.last_gen;
+		ok &= (rec.count == prev_cnt + 1 && rec.last_idx == tgt);
+		mkd_global_menu_ack(4242, ser - 1, gen, 1);
+		mkd_global_menu_ack(4242, ser, gen - 1, 1);
+		mkd_global_menu_ack(9999, ser, gen, 1);
+		active = mkd_global_menu_state_for_test(view, &open_i, &inf_i,
+		                                        &pend_i, &conf_i);
+		ok &= (active && inf_i == tgt);
+		mkd_global_menu_ack(4242, ser, gen, 1);
+		active = mkd_global_menu_state_for_test(view, &open_i, &inf_i,
+		                                        &pend_i, &conf_i);
+		ok &= (active && inf_i == -1 && open_i == tgt &&
+		       conf_i == tgt);
+	}
+	check_that(ok, "T8: 24 alternating switches ignore stale serial/gen "
+	               "and wrong-PID acks");
+
+	/* T9: sweeping back to already-open item sends 0 redundant cmds. */
+	ok = 1;
+	prev_cnt = rec.count;
+	mkd_global_menu_open_for_test(view, 1, 2);
+	ok &= (rec.count == prev_cnt);
+	mkd_global_menu_open_for_test(view, 2, 2);
+	ok &= (rec.count == prev_cnt + 1);
+	mkd_global_menu_open_for_test(view, 3, 2);
+	mkd_global_menu_open_for_test(view, 2, 2);
+	mkd_global_menu_ack(4242, rec.last_serial, rec.last_gen, 1);
+	ok &= (rec.count == prev_cnt + 1);
+	check_that(ok, "T9: sweep back to already-open item sends 0 "
+	               "redundant switches");
+
+	/* T10: transient send failure keeps hover_owner alive & reverts. */
+	ok = 1;
+	rec.send_ok = 0;
+	mkd_global_menu_open_for_test(view, 3, 2);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (active && inf_i == -1 && open_i == 2 && conf_i == 2);
+	rec.send_ok = 1;
+	mkd_global_menu_open_for_test(view, 3, 2);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (active && inf_i == 3 && open_i == 3);
+	mkd_global_menu_ack(4242, rec.last_serial, rec.last_gen, 1);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (active && inf_i == -1 && conf_i == 3);
+	check_that(ok, "T10: transient send failure keeps hover_owner alive "
+	               "and reverts highlight");
+
+	/* T11: watchdog recovery flushes pending item after lost ack. */
+	ok = 1;
+	prev_cnt = rec.count;
+	mkd_global_menu_open_for_test(view, 0, 2);
+	mkd_global_menu_open_for_test(view, 1, 2);
+	ok &= (rec.count == prev_cnt + 1 && rec.last_idx == 0);
+	mkd_global_menu_watchdog_for_test();
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (rec.count == prev_cnt + 2 && rec.last_idx == 1 && active &&
+	       inf_i == 1 && pend_i == -1 && open_i == 1);
+	mkd_global_menu_ack(4242, rec.last_serial, rec.last_gen, 1);
+	active = mkd_global_menu_state_for_test(view, &open_i, &inf_i, &pend_i,
+	                                        &conf_i);
+	ok &= (active && inf_i == -1 && conf_i == 1);
+	check_that(ok, "T11: watchdog flushes pending item when ack is lost");
+
+	mkd_global_menu_anchor_disarm(4242);
+	mkd_global_menu_set_send_hook_for_test(NULL, NULL);
+	MV(win, "close");
+	CFRelease(win);
+	CFRelease(view);
 }

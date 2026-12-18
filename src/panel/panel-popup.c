@@ -391,6 +391,16 @@ mkd_panel_popup_handle_state(struct mkd_panel_popup *p, id obj,
 			                         nsint(dir));
 		return;
 	}
+	if (mkd_eqs(ko, "menu-ack")) {
+		id gen = mkd_get(dict, "gen"), ok = mkd_get(dict, "ok");
+
+		io = mkd_get(dict, "id");
+		if (mkd_kind(io, "NSNumber") && mkd_kind(gen, "NSNumber") &&
+		    mkd_kind(ok, "NSNumber"))
+			mkd_global_menu_ack(pid, mkd_u64v(io), mkd_u64v(gen),
+			                    nsint(ok) != 0);
+		return;
+	}
 	if (!mkd_kind((oo = mkd_get(dict, "open")), "NSNumber") ||
 	    (kind = mkd_eqs(ko, "menu") ? MKD_PS_MENU :
 	            mkd_eqs(ko, "tray") ? MKD_PS_TRAY :

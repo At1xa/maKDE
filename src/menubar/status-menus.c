@@ -77,7 +77,11 @@ static char diag_buf[128] = "init";
 static struct {
 	pid_t pid;
 	uint64_t serial;
-	id item, session;
+	uint64_t session_seq;
+	unsigned switching;
+	int stopped_during_sw;
+	dispatch_source_t stop_grace_tmr;
+	id item, session, confirmed_item;
 } current;
 
 static void
@@ -180,6 +184,17 @@ publish_app(struct mb_app *a, int withdraw)
 		mkd_put(msg, "surfaces", MC("NSArray", "array"));
 		a->published = 0;
 	} else {
+		long open_idx = -1;
+
+		if (a->pid == current.pid && current.item) {
+			for (i = 0; i < a->nitems; i++) {
+				if (mkd_eq(current.item,
+				           a->items[i].item_id)) {
+					open_idx = (long)i;
+					break;
+				}
+			}
+		}
 		titles = mkd_arr();
 		for (i = 0; i < a->nitems; i++) {
 			id t = mkd_dict();
@@ -196,7 +211,7 @@ publish_app(struct mb_app *a, int withdraw)
 		mkd_put(s, "inset", mkd_number(0.0));
 		mkd_put(s, "width", mkd_number(0.0));
 		mkd_put(s, "height", mkd_number(24.0));
-		mkd_put(s, "open", mkd_integer(-1));
+		mkd_put(s, "open", mkd_integer(open_idx));
 		mkd_put(s, "titles", titles);
 		surfs = mkd_arr();
 		mkd_add(surfs, s);
@@ -223,10 +238,36 @@ menu_notice(pid_t pid, uint64_t serial, long direction)
 }
 
 static void
+menu_ack(pid_t pid, uint64_t serial, uint64_t gen, int ok)
+{
+	id b = mkd_dict();
+
+	mkd_put(b, "pid", mkd_integer(pid));
+	mkd_put(b, "kind", STR("menu-ack"));
+	mkd_put(b, "id", mkd_u64(serial));
+	mkd_put(b, "gen", mkd_u64(gen));
+	mkd_put(b, "ok", mkd_integer(ok ? 1 : 0));
+	mkd_remote_popup(mkd_remote_encode(b));
+}
+
+static void
+cancel_stop_grace_tmr(void)
+{
+	dispatch_source_t t = current.stop_grace_tmr;
+
+	if (!t)
+		return;
+	current.stop_grace_tmr = NULL;
+	dispatch_source_cancel(t);
+	dispatch_release(t);
+}
+
+static void
 end_menu(int dismiss)
 {
 	id target;
 
+	cancel_stop_grace_tmr();
 	if (!current.pid)
 		return;
 	if (dismiss &&
@@ -241,13 +282,50 @@ end_menu(int dismiss)
 	menu_notice(current.pid, current.serial, -1);
 	mkd_assign(&current.session, nil);
 	mkd_assign(&current.item, nil);
+	mkd_assign(&current.confirmed_item, nil);
 	current.pid = 0;
+	current.session_seq = 0;
+	current.switching = 0;
+	current.stopped_during_sw = 0;
+}
+
+static void
+arm_stop_grace_tmr(pid_t pid, uint64_t serial)
+{
+	dispatch_source_t t;
+
+	cancel_stop_grace_tmr();
+	t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+	                           dispatch_get_main_queue());
+	if (!t)
+		return;
+	current.stop_grace_tmr = t;
+	dispatch_group_enter(mkd_calls());
+	dispatch_source_set_cancel_handler(t, ^{
+	  dispatch_group_leave(mkd_calls());
+	});
+	dispatch_source_set_event_handler(t, ^{
+	  if (current.stop_grace_tmr == t) {
+		  current.stop_grace_tmr = NULL;
+		  dispatch_source_cancel(t);
+		  dispatch_release(t);
+	  }
+	  if (active && current.pid == pid && current.serial == serial &&
+	      !current.switching && current.stopped_during_sw &&
+	      !current.session)
+		  end_menu(0);
+	});
+	dispatch_source_set_timer(
+		t, dispatch_time(DISPATCH_TIME_NOW, 120LL * NSEC_PER_MSEC),
+		DISPATCH_TIME_FOREVER, 10LL * NSEC_PER_MSEC);
+	dispatch_resume(t);
 }
 
 static void
 app_commit_items(struct mb_app *a, struct mb_item *arr, size_t cnt)
 {
 	size_t i;
+	int same_titles = 0;
 
 	if (a->pid == current.pid) {
 		for (i = 0; i < cnt; i++)
@@ -256,10 +334,23 @@ app_commit_items(struct mb_app *a, struct mb_item *arr, size_t cnt)
 		if (i == cnt)
 			end_menu(1);
 	}
+	if (a->published && cnt > 0 && a->nitems == cnt) {
+		same_titles = 1;
+		for (i = 0; i < cnt; i++) {
+			id ot = a->items[i].title;
+			id nt = arr[i].title;
+
+			if (ot != nt && !mkd_eq(ot, nt)) {
+				same_titles = 0;
+				break;
+			}
+		}
+	}
 	app_free_items(a);
 	a->items = arr;
 	a->nitems = cnt;
-	publish_app(a, cnt == 0);
+	if (!same_titles)
+		publish_app(a, cnt == 0);
 }
 
 static int
@@ -318,22 +409,51 @@ apply_mb_items(pid_t pid, uint64_t psn, id cc, id ns_items)
 
 static void
 trigger_app_item(id target, id item, int source, CGRect slot,
-                 uint32_t panel_ctx)
+                 uint32_t panel_ctx, pid_t pid, uint64_t serial, uint64_t gen)
 {
 	id frames = mkd_dict(), contexts = mkd_arr(), location, value;
 	CGRect frame = slot;
 	uint64_t sequence = ++trigger_seq;
-	void (^done)(id, id) = ^(id response, id error) {
+	int is_switch = (source != 0);
+	void (^done)(id, id);
+
+	cancel_stop_grace_tmr();
+	if (is_switch)
+		current.switching++;
+	CFRetain(item);
+	done = ^(id response, id error) {
+	  int has_err = (error != nil);
+
 	  (void)response;
-	  if (error) {
-		  dispatch_async(dispatch_get_main_queue(), ^{
-		    if (active && sequence == trigger_seq)
-			    end_menu(1);
+	  dispatch_async(dispatch_get_main_queue(), ^{
+	    if (!active || pid != current.pid || serial != current.serial) {
+		    CFRelease(item);
 		    dispatch_group_leave(mkd_calls());
-		  });
-	  } else {
-		  dispatch_group_leave(mkd_calls());
-	  }
+		    return;
+	    }
+	    if (is_switch && current.switching > 0)
+		    current.switching--;
+	    if (has_err) {
+		    if (sequence == trigger_seq) {
+			    if (!is_switch || !current.session) {
+				    end_menu(1);
+			    } else {
+				    mkd_assign(&current.item,
+					       current.confirmed_item);
+				    menu_ack(pid, serial, gen, 0);
+			    }
+		    }
+	    } else {
+		    if (sequence == trigger_seq)
+			    mkd_assign(&current.confirmed_item, item);
+		    menu_ack(pid, serial, gen, 1);
+		    if (current.switching == 0 && current.stopped_during_sw &&
+			!current.session)
+			    arm_stop_grace_tmr(pid, serial);
+	    }
+	    CFRelease(item);
+	    dispatch_group_leave(mkd_calls());
+	  });
 	};
 
 	/* AppKit expands the title by ten points on each side. Supply the
@@ -478,6 +598,7 @@ hk_start_trk(id self, SEL cmd, id item_id, id handler)
 	int in_call __attribute__((cleanup(calls_leave))) = 1;
 	pid_t pid = 0;
 	uint64_t psn = 0;
+	uint64_t n = 0;
 	char tok[32];
 	id sid = nil;
 
@@ -493,9 +614,7 @@ hk_start_trk(id self, SEL cmd, id item_id, id handler)
 		return;
 	}
 	if (handler) {
-		uint64_t n =
-			__atomic_add_fetch(&trk_seq, 1ULL, __ATOMIC_RELAXED);
-
+		n = __atomic_add_fetch(&trk_seq, 1ULL, __ATOMIC_RELAXED);
 		snprintf(tok, sizeof(tok), "mkd-%llu", (unsigned long long)n);
 		sid = STR(tok);
 		((void (^)(id, id))handler)(sid, nil);
@@ -506,8 +625,12 @@ hk_start_trk(id self, SEL cmd, id item_id, id handler)
 	CFRetain(sid);
 	dispatch_group_enter(mkd_calls());
 	dispatch_async(dispatch_get_main_queue(), ^{
-	  if (active && pid == current.pid)
+	  if (active && pid == current.pid && n > current.session_seq) {
 		  mkd_assign(&current.session, sid);
+		  current.session_seq = n;
+		  current.stopped_during_sw = 0;
+		  cancel_stop_grace_tmr();
+	  }
 	  CFRelease(sid);
 	  dispatch_group_leave(mkd_calls());
 	});
@@ -541,8 +664,14 @@ hk_stop_trk(id self, SEL cmd, id sess_id, id handler)
 	dispatch_group_enter(mkd_calls());
 	dispatch_async(dispatch_get_main_queue(), ^{
 	  if (active && pid == current.pid && sid && current.session &&
-	      mkd_eq(current.session, sid))
-		  end_menu(0);
+	      mkd_eq(current.session, sid)) {
+		  if (current.switching > 0) {
+			  mkd_assign(&current.session, nil);
+			  current.stopped_during_sw = 1;
+		  } else {
+			  end_menu(0);
+		  }
+	  }
 	  mkd_rel(sid);
 	  dispatch_group_leave(mkd_calls());
 	});
@@ -893,6 +1022,7 @@ mkd_status_menus_stop(void)
 	  (void)err;
 	};
 	end_menu(1);
+	cancel_stop_grace_tmr();
 	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
 	(void)mkd_hook_table_remove(hooks, HK_CNT);
 	for (i = 0; i < napps; i++) {
@@ -913,23 +1043,23 @@ mkd_status_menus_stop(void)
 const char *
 mkd_status_menus_open(const char *arg)
 {
-	int pid, source;
+	int pid, source, nf;
 	long index;
 	unsigned int context;
-	unsigned long long serial;
+	unsigned long long serial, gen = 0;
 	CGRect slot;
 	struct mb_app *app;
 	id target, item;
 
 	if (!active || !arg)
 		return "ERROR: Global Menu inactive.\n";
-	if (sscanf(arg, "%d %ld %lf %lf %lf %lf %u %d %llu", &pid, &index,
-	           &slot.origin.x, &slot.origin.y, &slot.size.width,
-	           &slot.size.height, &context, &source, &serial) != 9 ||
-	    pid <= 0 || index < 0 || !serial || !isfinite(slot.origin.x) ||
-	    !isfinite(slot.origin.y) || !isfinite(slot.size.width) ||
-	    !isfinite(slot.size.height) || CGRectIsEmpty(slot) ||
-	    (source != 0 && source != 2 && source != 3))
+	nf = sscanf(arg, "%d %ld %lf %lf %lf %lf %u %d %llu %llu", &pid,
+	            &index, &slot.origin.x, &slot.origin.y, &slot.size.width,
+	            &slot.size.height, &context, &source, &serial, &gen);
+	if ((nf != 9 && nf != 10) || pid <= 0 || index < 0 || !serial ||
+	    !isfinite(slot.origin.x) || !isfinite(slot.origin.y) ||
+	    !isfinite(slot.size.width) || !isfinite(slot.size.height) ||
+	    CGRectIsEmpty(slot) || (source != 0 && source != 2 && source != 3))
 		return "ERROR: malformed remote-open.\n";
 	if (source && (current.pid != pid || current.serial != serial))
 		return "ERROR: inactive menu session.\n";
@@ -943,14 +1073,23 @@ mkd_status_menus_open(const char *arg)
 		return "ERROR: menu item unavailable.\n";
 	}
 	item = app->items[index].item_id;
-	if (source && mkd_eq(current.item, item))
+	if (source && mkd_eq(current.item, item)) {
+		if (gen)
+			menu_ack(pid, serial, gen, 1);
 		return "PASS: current menu item.\n";
-	if (!source)
+	}
+	if (!source) {
 		end_menu(1);
+		current.session_seq = 0;
+		current.switching = 0;
+		current.stopped_during_sw = 0;
+		mkd_assign(&current.confirmed_item, nil);
+	}
 	current.pid = pid;
 	current.serial = serial;
 	mkd_assign(&current.item, item);
-	trigger_app_item(target, item, source, slot, context);
+	trigger_app_item(target, item, source, slot, context, pid, serial,
+	                 gen);
 	return "PASS: menu item triggered.\n";
 }
 

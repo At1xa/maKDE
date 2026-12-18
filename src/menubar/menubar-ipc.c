@@ -210,7 +210,7 @@ scmd(CFStringRef nm, const char *c, const char *a, CFDataRef *rep, int rel)
 	p = CFDataGetMutableBytePtr(req);
 	memcpy(p, c, al + 1);
 	memcpy(p + al + 1, a, bl + 1);
-	r = port_send(nm, 0, req, rep ? 5 : 0, rep ? 15 : 0,
+	r = port_send(nm, 0, req, rep ? 5 : 0.05, rep ? 15 : 0,
 	              rep ? kCFRunLoopDefaultMode : NULL, rep, &found);
 	if (rel)
 		CFRelease(nm);

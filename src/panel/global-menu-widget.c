@@ -71,10 +71,16 @@ static volatile struct mkd_ws_popup_anchor *shared_anchor_shm;
 /* Only the clicked view may switch titles. Other Spaces can display the
  * same owner's titles and receive layout updates during tracking. */
 static id hover_owner, hover_gmon, hover_lmon;
-static uint64_t click_id;
+static uint64_t click_id, switch_gen;
+static long inflight_idx = -1, pending_idx = -1, confirmed_idx = -1;
+static int pending_source;
+static dispatch_source_t inflight_tmr;
+static int (*test_send_hook)(id, const char *, const char *, void *);
+static void *test_send_ctx;
 
 static void global_menu_hover_stop(id view);
 static void global_menu_hover_start(id view);
+static void global_menu_open_item(id view, long index, int source);
 
 static inline struct global_menu *
 global_menu_data(id view)
@@ -632,7 +638,7 @@ global_menu_view_show_owner_titles(id self, SEL cmd, id titles, id port,
 		}
 		return;
 	}
-	if (hover_owner == self)
+	if (hover_owner == self && open < 0)
 		open = s->open;
 	global_menu_view_fill(self, titles, offset, h);
 	mkd_assign_copy(&s->owner_titles, titles);
@@ -642,6 +648,8 @@ global_menu_view_show_owner_titles(id self, SEL cmd, id titles, id port,
 	s->open = open;
 	if (open < 0 || (size_t)open >= s->count)
 		global_menu_hover_stop(self);
+	else if (hover_owner == self && inflight_idx < 0)
+		confirmed_idx = open;
 	s->offset = offset;
 	s->owner_height = h;
 	w = MID(self, "window");
@@ -726,6 +734,74 @@ global_menu_event_index(id self, id event)
 }
 
 static void
+global_menu_cancel_inflight_tmr(void)
+{
+	dispatch_source_t t = inflight_tmr;
+
+	if (!t)
+		return;
+	inflight_tmr = NULL;
+	dispatch_source_cancel(t);
+	dispatch_release(t);
+}
+
+static void
+global_menu_reset_switch_state(void)
+{
+	global_menu_cancel_inflight_tmr();
+	inflight_idx = -1;
+	pending_idx = -1;
+	confirmed_idx = -1;
+	pending_source = 0;
+}
+
+static void
+global_menu_watchdog_fire(void)
+{
+	long next;
+	int nsrc;
+
+	global_menu_cancel_inflight_tmr();
+	if (!hover_owner || inflight_idx < 0)
+		return;
+	inflight_idx = -1;
+	if (pending_idx >= 0) {
+		next = pending_idx;
+		nsrc = pending_source;
+		pending_idx = -1;
+		pending_source = 0;
+		global_menu_open_item(hover_owner, next, nsrc);
+	}
+}
+
+static void
+global_menu_arm_inflight_tmr(uint64_t gen)
+{
+	dispatch_source_t t;
+
+	global_menu_cancel_inflight_tmr();
+	if (test_send_hook)
+		return;
+	t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+	                           dispatch_get_main_queue());
+	if (!t)
+		return;
+	inflight_tmr = t;
+	dispatch_source_set_event_handler(t, ^{
+	  if (inflight_tmr != t)
+		  return;
+	  if (switch_gen == gen)
+		  global_menu_watchdog_fire();
+	  else
+		  global_menu_cancel_inflight_tmr();
+	});
+	dispatch_source_set_timer(
+		t, dispatch_time(DISPATCH_TIME_NOW, 250LL * NSEC_PER_MSEC),
+		DISPATCH_TIME_FOREVER, 10LL * NSEC_PER_MSEC);
+	dispatch_resume(t);
+}
+
+static void
 global_menu_hover_stop(id view)
 {
 	struct global_menu *s;
@@ -734,9 +810,11 @@ global_menu_hover_stop(id view)
 		return;
 	s = global_menu_data(view);
 	hover_owner = nil;
+	global_menu_reset_switch_state();
 	s->closed = s->open;
 	s->open = -1;
-	mkd_ws_popup_anchor_disarm(shared_anchor_shm);
+	if (!test_send_hook)
+		mkd_ws_popup_anchor_disarm(shared_anchor_shm);
 	if (hover_gmon) {
 		MV1(CLS("NSEvent"), "removeMonitor:", id, hover_gmon);
 		mkd_assign(&hover_gmon, nil);
@@ -758,34 +836,96 @@ mkd_global_menu_anchor_disarm(pid_t pid)
 	}
 }
 
+static int
+global_menu_slot_anchor(id view, id win, CGRect rect,
+                        struct mkd_popup_anchor *out, double *primary_h)
+{
+	CGRect slot = MSG2(CGRect, view, "convertRect:toView:", CGRect, rect,
+	                   id, nil);
+	id screens, primary, scr, best = nil;
+	unsigned long i, n;
+	double area, largest = 0.0, x0, y0, x1, y1;
+	CGRect f;
+
+	slot = MSG1(CGRect, win, "convertRectToScreen:", CGRect, slot);
+	if (CGRectIsEmpty(slot))
+		return 0;
+	screens = mkd_screens();
+	n = mkd_count(screens);
+	if (!n)
+		return 0;
+	primary = mkd_at(screens, 0);
+	*primary_h = CGRectGetMaxY(mkd_frame(primary));
+	for (i = 0; i < n; i++) {
+		scr = mkd_at(screens, i);
+		f = mkd_frame(scr);
+		x0 = slot.origin.x > f.origin.x ? slot.origin.x : f.origin.x;
+		y0 = slot.origin.y > f.origin.y ? slot.origin.y : f.origin.y;
+		x1 = slot.origin.x + slot.size.width <
+		                     f.origin.x + f.size.width ?
+		             slot.origin.x + slot.size.width :
+		             f.origin.x + f.size.width;
+		y1 = slot.origin.y + slot.size.height <
+		                     f.origin.y + f.size.height ?
+		             slot.origin.y + slot.size.height :
+		             f.origin.y + f.size.height;
+		if (x1 > x0 && y1 > y0 &&
+		    (area = (x1 - x0) * (y1 - y0)) > largest) {
+			largest = area;
+			best = scr;
+		}
+	}
+	if (!best && !(best = MID(win, "screen")))
+		return 0;
+	*out = mkd_popup_slot(slot, mkd_frame(best), mkd_panel_popup_edge(win),
+	                      mkd_panel_popup_spacing(win));
+	return 1;
+}
+
 static void
 global_menu_open_item(id view, long index, int source)
 {
 	struct global_menu *s = global_menu_data(view);
 	struct mkd_popup_anchor a;
-	id win = MID(view, "window"), primary, layer, ctx;
+	id win = MID(view, "window"), layer, ctx;
 	CGRect pf;
-	double height;
+	double height = 0.0;
 	uint32_t context;
-	char buf[160];
+	uint64_t gen;
+	int sent;
+	char buf[192];
 
 	if (s->owner <= 0 || !win || index < 0 || (size_t)index >= s->count ||
-	    !s->items[index].enabled || s->items[index].index < 0 ||
-	    (source && (hover_owner != view || s->open == index)) ||
-	    !mkd_popup_rect_anchor(view, s->items[index].rect,
-	                           mkd_panel_popup_edge(win),
-	                           mkd_panel_popup_spacing(win), &a))
+	    !s->items[index].enabled || s->items[index].index < 0)
+		return;
+	if (source) {
+		if (hover_owner != view)
+			return;
+		if (inflight_idx >= 0) {
+			if (s->open != index) {
+				s->open = index;
+				MV1(view, "setNeedsDisplay:", BOOL, YES);
+			}
+			pending_idx = index;
+			pending_source = source;
+			return;
+		}
+		if (s->open == index && confirmed_idx == index)
+			return;
+	}
+	if (!global_menu_slot_anchor(view, win, s->items[index].rect, &a,
+	                             &height))
 		return;
 	if (a.screen.size.width <= 0.0 || a.screen.size.height <= 0.0 ||
 	    !isfinite(a.slot.origin.x) || !isfinite(a.edge) ||
 	    a.slot.origin.x < a.screen.origin.x - 100.0 ||
 	    a.slot.origin.x > CGRectGetMaxX(a.screen) + 100.0)
 		return;
-	primary = MID(mkd_screens(), "firstObject");
-	if (!primary)
-		return;
 	if (!source) {
 		global_menu_hover_stop(hover_owner);
+		inflight_idx = -1;
+		pending_idx = -1;
+		confirmed_idx = index;
 		s->closed = -1;
 		s->closed_ev_ts = 0.0;
 		click_id++;
@@ -793,29 +933,114 @@ global_menu_open_item(id view, long index, int source)
 			s->popup_prepare(s->owner, click_id);
 		global_menu_hover_start(view);
 	}
-	height = CGRectGetMaxY(mkd_frame(primary));
+	gen = ++switch_gen;
 	pf = mkd_frame(win);
 	layer = MID(view, "layer");
 	ctx = layer ? MID(layer, "context") : nil;
 	context = ctx ? MSG(uint32_t, ctx, "contextId") : 0;
-	if (!shared_anchor_shm)
-		shared_anchor_shm = mkd_ws_popup_anchor_map(1);
-	mkd_ws_popup_anchor_arm(
-		shared_anchor_shm, s->owner, a.top, a.slot.origin.x,
-		height - a.edge, a.spacing, a.screen.origin.x,
-		height - CGRectGetMaxY(a.screen), a.screen.size.width,
-		a.screen.size.height, pf.origin.x, height - CGRectGetMaxY(pf),
-		pf.size.width, pf.size.height, source != 0, 60000000000ULL,
-		(uint64_t)MKD_POPUP_HOLD_MS * 1000000ULL);
+	if (!test_send_hook) {
+		if (!shared_anchor_shm)
+			shared_anchor_shm = mkd_ws_popup_anchor_map(1);
+		mkd_ws_popup_anchor_arm(
+			shared_anchor_shm, s->owner, a.top, a.slot.origin.x,
+			height - a.edge, a.spacing, a.screen.origin.x,
+			height - CGRectGetMaxY(a.screen), a.screen.size.width,
+			a.screen.size.height, pf.origin.x,
+			height - CGRectGetMaxY(pf), pf.size.width,
+			pf.size.height, source != 0, 60000000000ULL,
+			(uint64_t)MKD_POPUP_HOLD_MS * 1000000ULL);
+	}
 	s->open = index;
-	snprintf(buf, sizeof(buf), "%d %ld %.2f %.2f %.2f %.2f %u %d %llu",
-	         s->owner, index, a.slot.origin.x,
-	         height - CGRectGetMaxY(a.slot), a.slot.size.width,
-	         a.slot.size.height, context, source,
-	         (unsigned long long)click_id);
-	if (!mkd_remote_command(s->port, "remote-open", STR(buf)))
-		global_menu_hover_stop(view);
+	inflight_idx = index;
+	snprintf(buf, sizeof(buf),
+	         "%d %ld %.2f %.2f %.2f %.2f %u %d %llu %llu", s->owner, index,
+	         a.slot.origin.x, height - CGRectGetMaxY(a.slot),
+	         a.slot.size.width, a.slot.size.height, context, source,
+	         (unsigned long long)click_id, (unsigned long long)gen);
+	global_menu_arm_inflight_tmr(gen);
+	sent = test_send_hook ?
+	               test_send_hook(s->port, "remote-open", buf,
+	                              test_send_ctx) :
+	               mkd_remote_command(s->port, "remote-open", STR(buf));
+	if (!sent) {
+		if (!source) {
+			global_menu_hover_stop(view);
+		} else {
+			inflight_idx = -1;
+			global_menu_cancel_inflight_tmr();
+			s->open = confirmed_idx;
+		}
+	}
 	MV1(view, "setNeedsDisplay:", BOOL, YES);
+}
+
+void
+mkd_global_menu_ack(pid_t pid, uint64_t serial, uint64_t gen, int ok)
+{
+	struct global_menu *s;
+	long done_idx, next;
+	int nsrc;
+
+	if (!hover_owner || serial != click_id || gen != switch_gen)
+		return;
+	s = global_menu_data(hover_owner);
+	if (s->owner != pid)
+		return;
+	global_menu_cancel_inflight_tmr();
+	done_idx = inflight_idx;
+	inflight_idx = -1;
+	if (ok && done_idx >= 0) {
+		confirmed_idx = done_idx;
+	} else if (!ok && pending_idx < 0) {
+		s->open = confirmed_idx;
+		MV1(hover_owner, "setNeedsDisplay:", BOOL, YES);
+	}
+	if (pending_idx >= 0) {
+		next = pending_idx;
+		nsrc = pending_source;
+		pending_idx = -1;
+		pending_source = 0;
+		if (next != confirmed_idx || !ok)
+			global_menu_open_item(hover_owner, next, nsrc);
+	}
+}
+
+void
+mkd_global_menu_set_send_hook_for_test(int (*fn)(id, const char *,
+                                                 const char *, void *),
+                                       void *ctx)
+{
+	test_send_hook = fn;
+	test_send_ctx = ctx;
+}
+
+void
+mkd_global_menu_open_for_test(id view, long index, int source)
+{
+	global_menu_open_item(view, index, source);
+}
+
+void
+mkd_global_menu_watchdog_for_test(void)
+{
+	global_menu_watchdog_fire();
+}
+
+int
+mkd_global_menu_state_for_test(id view, long *open_out, long *inflight_out,
+                               long *pending_out, long *confirmed_out)
+{
+	struct global_menu *s = view ? global_menu_data(view) : NULL;
+
+	if (open_out)
+		*open_out = s ? s->open : -1;
+	if (inflight_out)
+		*inflight_out = inflight_idx;
+	if (pending_out)
+		*pending_out = pending_idx;
+	if (confirmed_out)
+		*confirmed_out = confirmed_idx;
+	return view && hover_owner == view;
 }
 
 void
@@ -850,9 +1075,18 @@ global_menu_hover_track(void)
 		return;
 	}
 	win = MID(self, "window");
-	if (!win || !mkd_visible(win) || !MB(win, "isOnActiveSpace"))
+	if (!win || !mkd_visible(win))
 		return;
 	scr = MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
+	if (!CGRectContainsPoint(mkd_frame(win), scr)) {
+		if (s->hover >= 0) {
+			s->hover = -1;
+			MV1(self, "setNeedsDisplay:", BOOL, YES);
+		}
+		return;
+	}
+	if (!MB(win, "isOnActiveSpace"))
+		return;
 	wpt = MSG1(CGPoint, win, "convertPointFromScreen:", CGPoint, scr);
 	pt = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint, wpt, id,
 	          nil);
@@ -872,6 +1106,8 @@ global_menu_hover_start(id self)
 	id mon;
 
 	hover_owner = self;
+	if (test_send_hook)
+		return;
 	if (!hover_gmon &&
 	    (mon = MSG2(id, CLS("NSEvent"),
 	                "addGlobalMonitorForEventsMatchingMask:handler:",

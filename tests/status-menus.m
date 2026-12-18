@@ -10,9 +10,10 @@
 #include "../src/menubar/status-menus.c"
 
 static unsigned begins, triggers, closes, ends, notices, closed_notices;
-static unsigned publishes, orig_sets;
-static uint64_t last_closed, last_nav_serial;
+static unsigned publishes, orig_sets, acks;
+static uint64_t last_closed, last_nav_serial, last_ack_serial, last_ack_gen;
 static int last_popup_pid, last_nav_dir, last_pub_pid, last_source;
+static int last_ack_ok, last_pub_open;
 static int allow_publish, fail_trigger, defer_trigger;
 static double last_pub_end;
 static NSUInteger last_pub_surfs, last_ctx_count;
@@ -50,9 +51,12 @@ mkd_remote_publish(const char *kind, id message)
 	last_pub_titles = nil;
 	if (surfs.count) {
 		NSMutableArray *t = [NSMutableArray array];
+		last_pub_open = [surfs[0][@"open"] intValue];
 		for (NSDictionary *entry in surfs[0][@"titles"])
 			[t addObject:entry[@"title"]];
 		last_pub_titles = [t copy];
+	} else {
+		last_pub_open = -1;
 	}
 }
 
@@ -64,6 +68,11 @@ mkd_remote_popup(id message)
 		last_nav_dir = [message[@"direction"] intValue];
 		last_nav_serial = [message[@"id"] unsignedLongLongValue];
 		notices++;
+	} else if ([message[@"kind"] isEqual:@"menu-ack"]) {
+		last_ack_serial = [message[@"id"] unsignedLongLongValue];
+		last_ack_gen = [message[@"gen"] unsignedLongLongValue];
+		last_ack_ok = [message[@"ok"] intValue];
+		acks++;
 	} else {
 		CHECK([message[@"kind"] isEqual:@"menu"]);
 		CHECK(![message[@"open"] intValue]);
@@ -189,9 +198,11 @@ static void
 reset_counters(void)
 {
 	begins = triggers = closes = ends = notices = closed_notices = 0;
-	publishes = orig_sets = 0;
-	last_closed = last_nav_serial = 0;
+	publishes = orig_sets = acks = 0;
+	last_closed = last_nav_serial = last_ack_serial = last_ack_gen = 0;
 	last_popup_pid = last_nav_dir = last_pub_pid = last_source = 0;
+	last_ack_ok = 0;
+	last_pub_open = -1;
 	last_pub_end = 0;
 	last_pub_surfs = last_ctx_count = 0;
 	last_ctx0 = 0;
@@ -829,6 +840,235 @@ test_swift_memory_boundaries(void)
 	[peer release];
 }
 
+static void
+pump_main_fence(void)
+{
+	__block int done = 0;
+
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  done = 1;
+	});
+	CHECK(test_pump_runloop_until(^BOOL{
+		return done != 0;
+	}, 1));
+}
+
+static void
+test_hover_switch_guards(void)
+{
+	MenuPeer *peer = [MenuPeer new];
+	__block id sid1 = nil, sid2 = nil, cur_sid = nil;
+	char buf[128];
+	unsigned i;
+
+	reset_counters();
+	allow_publish = 1;
+	active = 1;
+	peer->pid = 42;
+	peer->psn = 0x42ULL;
+	peer->connection = peer;
+
+	/* T6: initial publish, then same-titles setItems: suppressed. */
+	apply_mb_items(42, 0x42ULL, peer, @[
+		make_item(0, @"a", @"File", 1),
+		make_item(0, @"b", @"Edit", 1),
+		make_item(0, @"c", @"View", 1)
+	]);
+	CHECK(publishes == 1 && last_pub_open == -1);
+	apply_mb_items(42, 0x42ULL, peer, @[
+		make_item(0, @"a", @"File", 1),
+		make_item(0, @"b", @"Edit", 1),
+		make_item(0, @"c", @"View", 1)
+	]);
+	CHECK(publishes == 1);
+
+	/* T1: stop_trk before start_trk during switch keeps session alive. */
+	CHECK(request("42 0 100 8 50 48 7 0 100 1"));
+	hk_start_trk(peer, NULL, @"a", ^(id tok, id err) {
+		CHECK(tok && !err);
+		sid1 = [tok retain];
+	});
+	drain();
+	CHECK(acks == 1 && last_ack_serial == 100 && last_ack_gen == 1 &&
+	      last_ack_ok == 1 && [current.session isEqual:sid1] &&
+	      [current.confirmed_item isEqual:@"a"]);
+
+	defer_trigger = 1;
+	CHECK(request("42 1 160 8 50 48 7 2 100 2"));
+	CHECK(current.switching == 1 && deferred_done != NULL);
+	hk_stop_trk(peer, NULL, sid1, nil);
+	pump_main_fence();
+	CHECK(current.pid == 42 && !closed_notices && !current.session &&
+	      current.stopped_during_sw == 1);
+	{
+		void (^d)(id, id) = deferred_done;
+		deferred_done = NULL;
+		d(nil, nil);
+		Block_release(d);
+	}
+	pump_main_fence();
+	CHECK(current.pid == 42 && !closed_notices && acks == 2 &&
+	      last_ack_gen == 2 && last_ack_ok == 1 &&
+	      current.switching == 0 && current.stop_grace_tmr != NULL);
+	hk_start_trk(peer, NULL, @"b", ^(id tok, id err) {
+		CHECK(tok && !err);
+		sid2 = [tok retain];
+	});
+	drain();
+	CHECK(current.pid == 42 && !closed_notices &&
+	      current.stop_grace_tmr == NULL && !current.stopped_during_sw &&
+	      [current.session isEqual:sid2] &&
+	      [current.confirmed_item isEqual:@"b"]);
+	cur_sid = [sid2 retain];
+
+	/* T2: 24 rapid alternating switches with mixed stop/start/reuse. */
+	for (i = 0; i < 24; i++) {
+		unsigned idx = (i % 2 == 0) ? 2 : (i % 4 == 1 ? 0 : 1);
+		uint64_t gen = 3ULL + i;
+		void (^d)(id, id);
+
+		snprintf(buf, sizeof(buf),
+		         "42 %u 100 8 50 48 7 2 100 %llu", idx,
+		         (unsigned long long)gen);
+		defer_trigger = 1;
+		CHECK(request(buf));
+		CHECK(current.switching == 1 && deferred_done != NULL);
+		d = deferred_done;
+		deferred_done = NULL;
+		if (i % 3 == 0) {
+			/* stop_trk mid-switch, start_trk after done. */
+			hk_stop_trk(peer, NULL, cur_sid, nil);
+			pump_main_fence();
+			CHECK(current.pid == 42 && !closed_notices);
+			d(nil, nil);
+			Block_release(d);
+			pump_main_fence();
+			[cur_sid release];
+			cur_sid = nil;
+			hk_start_trk(peer, NULL, @"sw", ^(id tok, id err) {
+				CHECK(tok && !err);
+				cur_sid = [tok retain];
+			});
+			drain();
+		} else if (i % 3 == 1) {
+			/* start_trk arrives before old stop_trk, then done. */
+			id old_sid = cur_sid;
+
+			cur_sid = nil;
+			hk_start_trk(peer, NULL, @"sw", ^(id tok, id err) {
+				CHECK(tok && !err);
+				cur_sid = [tok retain];
+			});
+			hk_stop_trk(peer, NULL, old_sid, nil);
+			[old_sid release];
+			d(nil, nil);
+			Block_release(d);
+			drain();
+		} else {
+			/* Reused session: neither stop nor start. */
+			d(nil, nil);
+			Block_release(d);
+			drain();
+		}
+		CHECK(current.pid == 42 && current.serial == 100 &&
+		      !closed_notices && current.switching == 0 &&
+		      acks == 3 + i && last_ack_gen == gen &&
+		      last_ack_ok == 1);
+	}
+	defer_trigger = 0;
+
+	/* T3: out-of-order hk_start_trk token cannot clobber newer session. */
+	{
+		uint64_t cur_seq = current.session_seq;
+		uint64_t saved_trk = __atomic_load_n(&trk_seq,
+		                                     __ATOMIC_RELAXED);
+		__block id stale_sid = nil, fresh_sid = nil;
+
+		CHECK(cur_seq >= 2 && [current.session isEqual:cur_sid]);
+		__atomic_store_n(&trk_seq, cur_seq - 2, __ATOMIC_RELAXED);
+		hk_start_trk(peer, NULL, @"stale", ^(id tok, id err) {
+			CHECK(tok && !err);
+			stale_sid = [tok retain];
+		});
+		drain();
+		CHECK([current.session isEqual:cur_sid] &&
+		      current.session_seq == cur_seq);
+		__atomic_store_n(&trk_seq, saved_trk, __ATOMIC_RELAXED);
+		hk_start_trk(peer, NULL, @"fresh", ^(id tok, id err) {
+			CHECK(tok && !err);
+			fresh_sid = [tok retain];
+		});
+		drain();
+		CHECK([current.session isEqual:fresh_sid] &&
+		      current.session_seq == saved_trk + 1);
+		[cur_sid release];
+		cur_sid = fresh_sid;
+		[stale_sid release];
+	}
+
+	/* T4: transient switch error keeps live session, restores & nacks. */
+	{
+		id prev_confirmed = [current.confirmed_item retain];
+		unsigned next_idx = [prev_confirmed isEqual:@"a"] ? 1 : 0;
+
+		fail_trigger = 1;
+		snprintf(buf, sizeof(buf), "42 %u 100 8 50 48 7 2 100 50",
+		         next_idx);
+		CHECK(request(buf));
+		drain();
+		CHECK(current.pid == 42 && !closed_notices && !closes &&
+		      current.switching == 0 &&
+		      [current.item isEqual:prev_confirmed] &&
+		      last_ack_gen == 50 && last_ack_ok == 0);
+		fail_trigger = 0;
+		[prev_confirmed release];
+	}
+
+	/* T6b: dynamic setItems: publishes updated open index (not -1). */
+	CHECK(request("42 2 220 8 50 48 7 2 100 51"));
+	drain();
+	CHECK([current.item isEqual:@"c"]);
+	apply_mb_items(42, 0x42ULL, peer, @[
+		make_item(0, @"a", @"File", 1),
+		make_item(0, @"x", @"Format", 1),
+		make_item(0, @"b", @"Edit", 1),
+		make_item(0, @"c", @"View", 1)
+	]);
+	CHECK(publishes == 2 && last_pub_open == 3);
+	apply_mb_items(42, 0x42ULL, peer, @[
+		make_item(0, @"a", @"File", 1),
+		make_item(0, @"x", @"Format", 1),
+		make_item(0, @"b", @"Edit", 1),
+		make_item(0, @"c", @"View", 1)
+	]);
+	CHECK(publishes == 2);
+
+	/* T5: genuine dismissal mid-switch fires after 120ms grace timer. */
+	defer_trigger = 1;
+	CHECK(request("42 0 100 8 50 48 7 2 100 52"));
+	CHECK(current.switching == 1 && deferred_done != NULL);
+	hk_stop_trk(peer, NULL, cur_sid, nil);
+	pump_main_fence();
+	{
+		void (^d)(id, id) = deferred_done;
+		deferred_done = NULL;
+		d(nil, nil);
+		Block_release(d);
+	}
+	pump_main_fence();
+	CHECK(current.pid == 42 && !closed_notices &&
+	      current.stop_grace_tmr != NULL);
+	drain();
+	CHECK(!current.pid && closed_notices == 1 && last_closed == 100 &&
+	      !closes && current.stop_grace_tmr == NULL);
+
+	mkd_status_menus_stop();
+	[sid1 release];
+	[sid2 release];
+	[cur_sid release];
+	[peer release];
+}
+
 int
 test_status_menus(void)
 {
@@ -837,6 +1077,7 @@ test_status_menus(void)
 		test_apple_filtering_and_items();
 		test_commit_active_removal_and_width_clamp();
 		test_session_fsm();
+		test_hover_switch_guards();
 		test_max_apps_weak_reclamation();
 		test_swift_memory_boundaries();
 		reset_counters();
