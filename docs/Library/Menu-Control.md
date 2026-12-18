@@ -45,8 +45,6 @@ a delivery error because the command may already have changed the runtime.
 
 - `src/menubar/menu-control.h`: Listener registration declaration.
 
-- `src/menubar/command-reply.h`: Thread-local reply buffer declaration.
-
 - `src/menubar/menubar-ipc.h`: Shared endpoint construction, client send, listener and reply declarations.
 
 - `src/menubar/menubar-ipc.c`: Endpoint framing, client delivery, main-loop listener and reply storage.

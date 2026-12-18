@@ -104,11 +104,13 @@ write_text(const char *p, const char *t)
 		              O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW |
 		                      O_CLOEXEC,
 		              0644);
-		if (fd < 0 || mkd_write_all(fd, t, strlen(t)) < 0 ||
-		    close(fd) < 0) {
-			int saved = errno;
-			if (fd >= 0)
-				close(fd);
+		int rc = fd < 0 ? -1 : mkd_write_all(fd, t, strlen(t));
+		int saved = errno;
+		if (fd >= 0 && close(fd) < 0 && !rc) {
+			rc = -1;
+			saved = errno;
+		}
+		if (rc < 0) {
 			errno = saved;
 			die("write %s:", p);
 		}
@@ -122,19 +124,23 @@ static void
 awt(const char *p, const char *t)
 {
 	char tm[PATH_MAX];
-	int fd = open_tmp_excl(p, 0644, tm);
+	int fd = open_tmp_excl(p, 0644, tm), rc, saved;
 
 	if (fd < 0)
 		die("write %s:", p);
-	if (mkd_write_all(fd, t, strlen(t)) < 0 || close(fd) < 0) {
-		int saved = errno;
-		close(fd);
+	rc = mkd_write_all(fd, t, strlen(t));
+	saved = errno;
+	if (close(fd) < 0 && !rc) {
+		rc = -1;
+		saved = errno;
+	}
+	if (rc < 0) {
 		unlink(tm);
 		errno = saved;
 		die("write %s:", p);
 	}
 	if (rename(tm, p) < 0) {
-		int saved = errno;
+		saved = errno;
 		unlink(tm);
 		errno = saved;
 		die("rename %s:", p);
@@ -185,25 +191,29 @@ static void
 cpr(const char *s, const char *d, mode_t m)
 {
 	char t[PATH_MAX];
-	int i = open(s, O_RDONLY | O_CLOEXEC), o;
+	int i = open(s, O_RDONLY | O_CLOEXEC), o, rc = 0, saved = 0;
 
 	if (i < 0)
 		die("open %s:", s);
 	o = open_tmp_excl(d, m, t);
 	if (o < 0 || fcopyfile(i, o, 0, COPYFILE_DATA) < 0 ||
-	    fchown(o, 0, 0) < 0 || fchmod(o, m) < 0 || close(o) < 0) {
-		int saved = errno;
-		if (o >= 0) {
-			close(o);
+	    fchown(o, 0, 0) < 0 || fchmod(o, m) < 0) {
+		rc = -1;
+		saved = errno;
+	}
+	if (o >= 0 && close(o) < 0 && !rc) {
+		rc = -1;
+		saved = errno;
+	}
+	close(i);
+	if (rc < 0) {
+		if (o >= 0)
 			unlink(t);
-		}
-		close(i);
 		errno = saved;
 		die("install %s:", d);
 	}
-	close(i);
 	if (rename(t, d) < 0) {
-		int saved = errno;
+		saved = errno;
 		unlink(t);
 		errno = saved;
 		die("rename %s:", d);
@@ -575,7 +585,6 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 	char *sy = record_for_pid(DEST "/style", ws);
 	int st;
 
-	mkd_remove_tree(DEST "/oxygen", 1);
 	if (mkd_starts(cmd, "style-set ") && as && *as && !stat(as, &sa) &&
 	    S_ISDIR(sa.st_mode) &&
 	    (stat(DP, &sb) || sa.st_dev != sb.st_dev ||
@@ -622,16 +631,16 @@ replace(const char *cmd, const char *as, const char *cur, const char *ld)
 
 static int
 ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
-    size_t n, int allow_s2)
+    size_t n)
 {
 	char pid[32], out[PATH_MAX], log[PATH_MAX], msg[512], *e;
 	int st, k;
 
 	if (!vb) {
-		st = ovc(t, dy, "status", 0, r, n, allow_s2);
+		st = ovc(t, dy, "status", 0, r, n);
 		if (st || mkd_starts(r, "PASS:"))
 			return st;
-		st = ovc(t, dy, "activate", 0, r, n, allow_s2);
+		st = ovc(t, dy, "activate", 0, r, n);
 		if (st)
 			return st;
 		return mkd_starts(r, "PASS:") ? 0 : -3;
@@ -658,9 +667,6 @@ ovc(pid_t t, const char *dy, const char *vb, const char *arg, char *r,
 	unlink(out);
 	e = mkd_read_line(log, 1);
 	st = e && strstr(e, "runtime unavailable:") ? -1 : 1;
-	if (allow_s2 && st == 1 && e &&
-	    strstr(e, "native worker failed at stage 2"))
-		st = -2;
 	if (st == 1) {
 		snprintf(msg, sizeof(msg), "overview runtime call failed%s%s",
 		         e && *e ? ": " : "; see the overview log",
@@ -700,7 +706,7 @@ load_wallpaper_pid(const char *s, char *o, size_t n, pid_t *pid_out)
 	snprintf(log, sizeof(log), "%s.overview.log", report);
 	if ((ld = loaded_for_pid(1, t))) {
 		sm = !strcmp(ld, c);
-		rc = ovc(t, ld, sm ? 0 : "restore", 0, r, sizeof(r), 1);
+		rc = ovc(t, ld, sm ? 0 : "restore", 0, r, sizeof(r));
 		free(ld);
 		if (sm && !rc) {
 			sdy(1, t, c);
@@ -723,7 +729,7 @@ load_wallpaper_pid(const char *s, char *o, size_t n, pid_t *pid_out)
 			return fail1("wallpaper runtime loading failed; see "
 			             "the overview log");
 		sdy(1, t, c);
-		if (!o || !n || !(rc = ovc(t, c, 0, 0, o, n, 0)))
+		if (!o || !n || !(rc = ovc(t, c, 0, 0, o, n)))
 			return 0;
 		if (!tr &&
 		    (rc == -1 ||
@@ -882,7 +888,7 @@ run_one(const char *c, const char *rt, const char *as, int skip_ov)
 			                 u           ? "restore" :
 			                 c[9] == 't' ? "tiling-status" :
 			                               "status";
-			st = ovc(wm, ld, ov, tl ? c + 16 : 0, r, sizeof(r), 0);
+			st = ovc(wm, ld, ov, tl ? c + 16 : 0, r, sizeof(r));
 			free(ld);
 			if (!st) {
 				write_text(report, r);

@@ -9,7 +9,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "util.h"
-#define LEN(a) (sizeof(a) / sizeof(*(a)))
 #define S(a, b) (!strcmp((a), (b)))
 #define F(b, ...) (snprintf((b), sizeof(b), __VA_ARGS__) >= (int)sizeof(b))
 #define W(c, x) ((c) ? (void)(x) : (void)0)

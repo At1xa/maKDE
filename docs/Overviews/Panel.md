@@ -161,7 +161,7 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 - `src/panel/panel-host.c`, `src/panel/host-state.c`: The host.
 
-- `src/panel/input-region.h`, `src/panel/dock-items.c`: Event shape helper and child launch environment overrides.
+- `src/panel/window-query.h`, `src/panel/dock-items.c`: Event shape helper and child launch environment overrides.
 
 - `config/panel.json`: The configuration of the host.
 

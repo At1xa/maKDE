@@ -44,13 +44,12 @@ load_all(pid_t pid, char **ds, int n)
 	char err[512];
 	int i;
 	for (i = 0; i < n; i++) {
-		if (mkd_inject_run(pid, ds[i], "", "", "", "",
-		                   "mkd_buttons_call", 0, 0, 0, err, 512)) {
+		if (mkd_inject_run(pid, ds[i], "", "", "", "", NULL, 0, 0, 0,
+		                   err, 512)) {
 			if (strstr(err, "worker exited before completion")) {
 				usleep(5000);
 				if (!mkd_inject_run(pid, ds[i], "", "", "", "",
-				                    "mkd_buttons_call", 0, 0,
-				                    0, err, 512))
+				                    NULL, 0, 0, 0, err, 512))
 					continue;
 			}
 			return ERR(err);

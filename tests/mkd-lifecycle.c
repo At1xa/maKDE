@@ -2535,14 +2535,6 @@ main(int argc, char **argv)
 			free(resolved);
 
 			CHECK(setenv("MKD_MENU_CONFIG",
-			             "/Users/stale/Library/Application "
-			             "Support/makde/panel.json",
-			             1) == 0);
-			resolved = bar_config_path(1, "panel.json");
-			CHECK(!strcmp(resolved, panel_config));
-			free(resolved);
-
-			CHECK(setenv("MKD_MENU_CONFIG",
 			             "/Users/stale/Library/Caches/makde/"
 			             "runtime-deadbeef01234567/config/"
 			             "panel.json",

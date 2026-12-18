@@ -2,15 +2,12 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
-#include <errno.h>
 #include <limits.h>
-#include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach/mach.h>
 #include <notify.h>
 #include <pthread.h>
 #include <ptrauth.h>
-#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,25 +51,6 @@ static int notify_token = -1, status_enabled, ov_act, st_faded,
 static unsigned long fades, clears, applied;
 static float lalpha = 1, malpha = 1;
 static char ierr[128];
-static int
-other_owner_alive(void)
-{
-	const char *img = _dyld_get_image_name(0), *sl;
-	char p[PATH_MAX], buf[256];
-	FILE *f;
-	int pid = 0, a = 0;
-	if (!img || !(sl = strrchr(img, '/')) || strcmp(sl + 1, "Dock"))
-		return 0;
-	if (!mkd_fade_channel_path(p, sizeof(p), "panel-fade.status") ||
-	    !(f = fopen(p, "r")))
-		return 0;
-	if (!fgets(buf, (int)sizeof(buf), f))
-		buf[0] = 0;
-	fclose(f);
-	return sscanf(buf, "pid=%d active=%d", &pid, &a) == 2 && a == 1 &&
-	       pid > 1 && pid != (int)getpid() &&
-	       (!kill((pid_t)pid, 0) || errno == EPERM);
-}
 static void
 write_st(void)
 {
@@ -81,8 +59,6 @@ write_st(void)
 	if (!status_enabled)
 		return;
 	mkd_menubar_fade_stats(&s);
-	if (!s.fades && !s.clears && other_owner_alive())
-		return;
 	snprintf(ln, 256,
 	         "pid=%d active=%d fades=%lu clears=%lu applied=%lu "
 	         "alpha=%.4f minAlpha=%.4f windows=%zu error=%s\n",
@@ -350,12 +326,8 @@ mkd_menubar_fade_install(void)
 				ok = 1;
 		}
 	}
-	if (ok) {
-		struct mkd_menubar_fade_stats s;
-		mkd_menubar_fade_stats(&s);
-		if (s.fades || s.clears || !other_owner_alive())
-			pub_ov(ov_act);
-	}
+	if (ok)
+		pub_ov(ov_act);
 	write_st();
 	return ok;
 }
@@ -371,7 +343,7 @@ mkd_menubar_fade_restore(void)
 {
 	uint32_t rem[256];
 	size_t i, nrem = 0;
-	int had = status_enabled, defer = other_owner_alive();
+	int had = status_enabled;
 	pthread_mutex_lock(&slk);
 	for (i = 0; i < fcnt; i++)
 		rem[nrem++] = faded[i].id;
@@ -379,8 +351,7 @@ mkd_menubar_fade_restore(void)
 	pthread_mutex_unlock(&slk);
 	restore_ids(rem, nrem);
 	if (overview_token >= 0) {
-		if (!defer)
-			pub_ov(0);
+		pub_ov(0);
 		notify_cancel(overview_token);
 		overview_token = -1;
 	}
@@ -397,7 +368,7 @@ mkd_menubar_fade_restore(void)
 	fades = clears = applied = 0;
 	lalpha = malpha = 1;
 	pthread_mutex_unlock(&slk);
-	if (had && !defer)
+	if (had)
 		write_st();
 	status_enabled = 0;
 }

@@ -189,7 +189,7 @@ norm_path(const char *p, char *o, size_t c)
 	o[pos] = 0;
 }
 
-void
+static void
 mkd_icon_bytes_free(Bytes *b)
 {
 	free(b->data);
@@ -197,7 +197,7 @@ mkd_icon_bytes_free(Bytes *b)
 	b->len = 0;
 }
 
-int
+static int
 mkd_icon_read(const char *p, Bytes *o, char *e, size_t c)
 {
 	int fd;
@@ -234,7 +234,7 @@ mkd_icon_read(const char *p, Bytes *o, char *e, size_t c)
 	return 0;
 }
 
-int
+static int
 mkd_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
                size_t c)
 {

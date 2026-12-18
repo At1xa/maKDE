@@ -1,6 +1,12 @@
 /* System Tray item click/event replay, popups and slot views. */
 #include "status-internal.h"
 
+#define present(e, p) present_at((e), (p), -1.0)
+static void setact(id, int);
+static int present_at(id, id, double);
+static void deliv(id, struct mkd_status_input);
+static int prsc(id, int);
+
 id
 pop_detach(id pop)
 {
@@ -164,7 +170,7 @@ vstr(id rt, SEL s)
 	               mkd_assoc(rt, s);
 	return mkd_kind(v, "NSString") ? v : 0;
 }
-void
+static void
 setact(id e, int act)
 {
 	struct entry *d = DT(e);
@@ -177,7 +183,7 @@ setact(id e, int act)
 	    d->hl != on)
 		d->hl = on, d->dirty = YES, schedlay();
 }
-void
+static void
 set_hov(id e, int on)
 {
 	struct entry *d = DT(e);
@@ -521,7 +527,7 @@ static const struct mkd_popup_session_ops st_sess_ops = {
 	st_sess_present, st_sess_menu, st_sess_hit,   NULL,
 	st_sess_state,   st_sess_owns, st_sess_repost
 };
-int
+static int
 present_at(id e, id pop, double ts)
 {
 	struct entry *d = DT(e);
@@ -748,7 +754,7 @@ dropin(unsigned **p)
 {
 	--**p;
 }
-void
+static void
 deliv(id e, struct mkd_status_input in)
 {
 	struct entry *d = DT(e);
@@ -951,7 +957,7 @@ rstpx(int unb)
 			d->pbd = NO;
 	}
 }
-int
+static int
 prsc(id e, int sec)
 {
 	int armed;

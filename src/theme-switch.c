@@ -1674,11 +1674,9 @@ reload_active_modules(const struct ctx *c, const struct spec *sp,
 
 	if (SN(p, PATH_MAX, "%s/%s", c->ds, "panel") &&
 	    (hc(p, "restore.pending", 0) ||
-	     (SN(mt, PATH_MAX, "%s/%s", p, "host.pid") && ALV(mt)) ||
-	     (SN(mt, PATH_MAX, "%s/%s", p, "menus.pid") && ALV(mt))))
+	     (SN(mt, PATH_MAX, "%s/%s", p, "host.pid") && ALV(mt))))
 		am[n++][0] = "-p";
-	else if (hc(c->ds, "on/menu-bar", 0) ||
-	         hc(c->ds, "menu-bar/restore.pending", 0))
+	else if (hc(c->ds, "on/menu-bar", 0))
 		am[n++][0] = "-m";
 	if (!n && ls_on && mkd_mach_service_alive("org.makde.panel.host"))
 		am[n++][0] = "-p";

@@ -19,83 +19,9 @@ pcall(ffi.cdef, [[
 struct pollfd { int fd; short events; short revents; }; int poll(struct pollfd *, unsigned int, int);
 struct timespec { long tv_sec; long tv_nsec; }; int clock_gettime(int, struct timespec *);
 ]])
-local C, M, array = ffi.C, {}, { __json = "array" }
+local C, M = ffi.C, {}
 C.signal(13, ffi.cast('research_signal_handler', 1))
 M.null = setmetatable({}, { __json = "null" })
-function M.array(t) return setmetatable(t or {}, array) end
-
-function M.decode(s)
-	local p, depth, value = 1, 0
-	local function fail() error("invalid JSON at byte " .. p, 0) end
-	local function ws() local _, e = s:find("^[ \t\r\n]*", p); p = (e or p - 1) + 1 end
-	local function utf8(n)
-		if n < 128 then return string.char(n) end
-		if n < 2048 then return string.char(192 + math.floor(n / 64), 128 + n % 64) end
-		if n < 65536 then return string.char(224 + math.floor(n / 4096), 128 + math.floor(n / 64) % 64, 128 + n % 64) end
-		return string.char(240 + math.floor(n / 262144), 128 + math.floor(n / 4096) % 64, 128 + math.floor(n / 64) % 64, 128 + n % 64)
-	end
-	local escapes = { ['"'] = '"', ['\\'] = '\\', ['/'] = '/', b = '\b', f = '\f', n = '\n', r = '\r', t = '\t' }
-	local function hex()
-		local h = s:sub(p, p + 3); if #h ~= 4 or h:find("[^%x]") then fail() end; p = p + 4; return tonumber(h, 16)
-	end
-	local function str()
-		p = p + 1; local out = {}
-		while p <= #s do
-			local c = s:sub(p, p); p = p + 1
-			if c == '"' then return table.concat(out) end
-			if c == '\\' then
-				c = s:sub(p, p); p = p + 1
-				if c == 'u' then
-					local n = hex()
-					if n >= 0xd800 and n <= 0xdbff then
-						if s:sub(p, p + 1) ~= '\\u' then fail() end; p = p + 2
-						local low = hex(); if low < 0xdc00 or low > 0xdfff then fail() end
-						n = 0x10000 + (n - 0xd800) * 1024 + low - 0xdc00
-					elseif n >= 0xdc00 and n <= 0xdfff then fail() end
-					out[#out + 1] = utf8(n)
-				elseif escapes[c] then out[#out + 1] = escapes[c] else fail() end
-			elseif c:byte() < 32 then fail() else out[#out + 1] = c end
-		end
-		fail()
-	end
-	value = function()
-		ws(); depth = depth + 1; if depth > 128 then fail() end
-		local c, v = s:sub(p, p)
-		if c == '"' then v = str()
-		elseif c == '[' or c == '{' then
-			local isarray, last = c == '[', c == '[' and ']' or '}'
-			v = isarray and M.array() or {}; p = p + 1; ws()
-			if s:sub(p, p) ~= last then
-				while true do
-					local key = #v + 1
-					if not isarray then
-						if s:sub(p, p) ~= '"' then fail() end; key = str(); ws()
-						if s:sub(p, p) ~= ':' then fail() end; p = p + 1
-					end
-					v[key] = value(); ws()
-					if s:sub(p, p) == last then break end
-					if s:sub(p, p) ~= ',' then fail() end; p = p + 1; ws()
-				end
-			end
-			p = p + 1
-		elseif s:sub(p, p + 3) == 'null' then v = M.null; p = p + 4
-		elseif s:sub(p, p + 3) == 'true' then v = true; p = p + 4
-		elseif s:sub(p, p + 4) == 'false' then v = false; p = p + 5
-		else
-			local start = p
-			if c == '-' then p = p + 1 end
-			if s:sub(p, p) == '0' then p = p + 1 else local n = s:match('^[1-9]%d*', p); if not n then fail() end; p = p + #n end
-			if s:sub(p, p) == '.' then p = p + 1; local n = s:match('^%d+', p); if not n then fail() end; p = p + #n end
-			if s:sub(p, p):match('[eE]') and p <= #s then
-				p = p + 1; if s:sub(p, p):match('[+-]') then p = p + 1 end
-				local n = s:match('^%d+', p); if not n then fail() end; p = p + #n
-			end
-			v = tonumber(s:sub(start, p - 1)); if not v or v == math.huge or v == -math.huge then fail() end
-		end
-		depth = depth - 1; return v
-	end
-	local v = value(); ws(); if p <= #s then fail() end; return v
-end
 
 function M.encode(v)
 	local function quote(s)
@@ -112,7 +38,7 @@ function M.encode(v)
 		if t == 'number' then assert(x == x and math.abs(x) ~= math.huge, "non-finite JSON number"); return string.format('%.17g', x) end
 		assert(t == 'table', "invalid JSON value")
 		local out, keys = {}, {}
-		if getmetatable(x) == array or #x > 0 then
+		if #x > 0 then
 			for _, item in ipairs(x) do out[#out + 1] = encode(item, depth + 1) end
 			return '[' .. table.concat(out, ',') .. ']'
 		end
@@ -141,7 +67,6 @@ end
 M.root = M.absolute(M.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/..')
 M.localdir = os.getenv('MKD_RESEARCH') or M.absolute((os.getenv('HOME') or M.root) .. '/Library/mkd-re')
 function M.setenv(key, value) assert(C.setenv(key, value, 1) == 0, 'cannot set ' .. key) end
-function M.defaultenv(key, value) if not os.getenv(key) then M.setenv(key, value) end end
 function M.now() local t = ffi.new('struct timespec[1]'); assert(C.clock_gettime(6, t) == 0); return tonumber(t[0].tv_sec) + tonumber(t[0].tv_nsec) / 1e9 end
 function M.sleep(ms) C.poll(nil, 0, ms) end
 local function vector(values)
@@ -268,42 +193,6 @@ function M.sha256(data)
 	for i = 0, 31 do out[#out + 1] = string.format('%02x', digest[i]) end; return table.concat(out)
 end
 function M.hash(path) return M.sha256(M.read(path)) end
-function M.image_uuid(path)
-	local data = M.read(path)
-	local function uint(at, n, be)
-		assert(at >= 0 and at + n <= #data, 'malformed Mach-O bounds'); local value = 0
-		for i = 0, n - 1 do value = value * 256 + data:byte(at + (be and i or n - i - 1) + 1) end
-		assert(value <= 9007199254740991, 'Mach-O offset exceeds exact integer range'); return value
-	end
-	local magic = uint(0, 4, true)
-	if magic == 0xcafebabe or magic == 0xcafebabf then
-		local count, stride, slices = uint(4, 4, true), magic == 0xcafebabf and 32 or 20, {}
-		assert(count <= 100 and 8 + count * stride <= #data, 'malformed universal Mach-O table')
-		for i = 0, count - 1 do
-			local at, wide = 8 + i * stride, stride == 32 and 8 or 4
-			local offset, length = uint(at + 8, wide, true), uint(at + 8 + wide, wide, true)
-			assert(offset + length <= #data, 'malformed universal Mach-O slice')
-			if uint(at, 4, true) == 0x100000c then
-				local slice = {offset, length}
-				if bit.band(uint(at + 4, 4, true), 0xffffff) == 2 then table.insert(slices, 1, slice) else slices[#slices + 1] = slice end
-			end
-		end
-		assert(slices[1], 'universal Mach-O has no Apple-silicon slice')
-		data = data:sub(slices[1][1] + 1, slices[1][1] + slices[1][2])
-	end
-	assert(#data >= 32 and uint(0, 4) == 0xfeedfacf, 'expected a thin 64-bit Mach-O')
-	local count, at = uint(16, 4), 32
-	for _ = 1, count do
-		local command, size = uint(at, 4), uint(at + 4, 4)
-		assert(size >= 8 and at + size <= #data, 'malformed Mach-O load command')
-		if command == 0x1b then
-			assert(size >= 24, 'malformed UUID command')
-			return (data:sub(at + 9, at + 24):gsub('.', function(c) return string.format('%02x', c:byte()) end))
-		end
-		at = at + size
-	end
-	error('Mach-O UUID missing', 0)
-end
 function M.main(fn) local ok, err = pcall(fn); if not ok then io.stderr:write(arg[0], ': ', tostring(err), '\n'); os.exit(1) end end
 function M.args(...)
 	local out = {}

@@ -40,16 +40,8 @@ mkd_asset_dir_exists(const char *path)
 }
 
 static inline int
-mkd_asset_file_exists(const char *path)
-{
-	struct stat st;
-
-	return path && *path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static inline int
 mkd_xdg_dir(const char *env, const char *xdg_env, const char *home_sfx,
-             char *out, size_t size)
+            char *out, size_t size)
 {
 	const char *envs[3], *sfxs[3], *v;
 	size_t i;

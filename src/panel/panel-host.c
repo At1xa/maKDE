@@ -66,7 +66,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "global-menu-widget.h"
 #include "host-state.h"
 #include "icon-task-manager.h"
-#include "input-region.h"
 #include "minimize-targets.h"
 #include "owner-watch.h"
 #include "panel-host.h"
@@ -78,7 +77,6 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "source-layout-state.h"
 #include "source-layout.h"
 #include "space-fronts.h"
-#include "space-reveal.h"
 #include "space-state.h"
 #include "status-discovery.h"
 #include "status-launch.h"
@@ -93,7 +91,7 @@ extern size_t malloc_zone_pressure_relief(struct _malloc_zone_t *, size_t);
 #include "update-schedule.h"
 #include "window-events.h"
 #include "window-moves.h"
-#include "window-spaces.h"
+#include "window-query.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 #define HOST_MEASURE_THROTTLE_SEC 0.032
@@ -176,7 +174,7 @@ struct host_state {
 	struct mkd_status_launches *status_launches;
 	struct mkd_status_startup status_startup;
 	struct mkd_owner_watch *status_startup_watch, *dock_watch;
-	int status_startup_token, status_hold_released, tray_thickness;
+	int status_startup_token, status_hold_released;
 	struct mkd_window_events *window_events;
 	id observers;
 	struct mkd_window_moves *moves;
@@ -3531,7 +3529,6 @@ host_tray_layout(id self)
 		return s->tray_layout;
 	thickness = host_tray_thickness(
 		s, host_current_window(self, &target) ? &target : NULL);
-	s->tray_thickness = thickness;
 	groups = mkd_arr();
 	for (i = 0; i < s->host_state.status_count; i++) {
 		id key = mkd_integer(s->host_state.statuses[i].pid);

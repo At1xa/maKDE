@@ -12,7 +12,6 @@
 
 #include "../objc.h"
 #include "../panel/window-query.h"
-#include "../panel/window-spaces.h"
 #include "skylight-build.h"
 #include "spaces.h"
 

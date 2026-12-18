@@ -1,7 +1,6 @@
 /* Fast multi-threaded KDE icon and symbolic tray exporter. */
 #define _POSIX_C_SOURCE 200809L
 #include <ImageIO/ImageIO.h>
-#include <cairo.h>
 #include <ctype.h>
 #include <dispatch/dispatch.h>
 #include <limits.h>

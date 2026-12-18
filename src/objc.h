@@ -125,11 +125,6 @@
 #else
 #define ARG(T) id
 #endif
-#if defined(__OBJC__) && __has_feature(objc_arc)
-#define PTR(o) ((__bridge void *)(o))
-#else
-#define PTR(o) ((void *)(o))
-#endif
 
 /* Exported by libobjc; unlike objc_loadWeak it leaves no autoreleased
  * reference behind, as an ARC __weak read does not. */
@@ -273,8 +268,14 @@ mkd_eq_cstr(id a, const char *s)
 	if ((p = CFStringGetCStringPtr((CFStringRef)a, kCFStringEncodingUTF8)))
 		return !strcmp(p, s);
 	n = strlen(s);
-	if (n >= sizeof(buf))
-		return mkd_eq(a, mkd_string(s));
+	if (n >= sizeof(buf)) {
+		CFStringRef cs = CFStringCreateWithCString(
+			NULL, s, kCFStringEncodingUTF8);
+		int eq = cs && mkd_eq(a, (id)cs);
+		if (cs)
+			CFRelease(cs);
+		return eq;
+	}
 	return CFStringGetCString((CFStringRef)a, buf, (CFIndex)n + 1,
 	                          kCFStringEncodingUTF8) &&
 	       !strcmp(buf, s);
@@ -371,11 +372,6 @@ mkd_responds_sel(id o, SEL s)
 {
 	return o && s && MSG1(BOOL, o, "respondsToSelector:", SEL, s);
 }
-static inline int
-mkd_responds_cstr(id o, const char *s)
-{
-	return o && s && mkd_responds_sel(o, sel_registerName(s));
-}
 #define mkd_responds(o, s) mkd_responds_sel((o), MKD_SEL(s))
 static inline id
 mkd_map_keys(id m)
@@ -409,7 +405,6 @@ mkd_assoc_pod(id o, const void *k, size_t sz, int create)
 	id d = o ? mkd_assoc(o, k) : 0;
 	CFMutableDataRef m;
 	unsigned char *p;
-	size_t i;
 
 	if (d)
 		return CFDataGetMutableBytePtr((CFMutableDataRef)d);
@@ -417,8 +412,7 @@ mkd_assoc_pod(id o, const void *k, size_t sz, int create)
 		return NULL;
 	CFDataSetLength(m, (CFIndex)sz);
 	p = CFDataGetMutableBytePtr(m);
-	for (i = 0; i < sz; i++)
-		p[i] = 0;
+	memset(p, 0, sz);
 	mkd_setassoc(o, k, (id)m);
 	CFRelease(m);
 	return p;

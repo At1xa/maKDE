@@ -5,11 +5,9 @@ enum {
 	MKD_APP_MENU_DO_COMMAND_MSG = 0x17af6
 };
 
-const mach_port_t *mkd_app_menu_client_port_slot(void);
 uint64_t mkd_app_menu_adjust_slot(uint64_t slot, uint64_t self_slide,
-                                   uint64_t target_slide);
+                                  uint64_t target_slide);
 uint32_t mkd_app_menu_decode_dynamic_modifiers(uint32_t dynamic);
-mach_port_t mkd_app_menu_take_port(pid_t pid);
 mach_port_t mkd_app_menu_port_for_pid(pid_t pid);
 void mkd_app_menu_invalidate_pid(pid_t pid);
 size_t mkd_app_menu_port_count(void);

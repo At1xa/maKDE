@@ -508,7 +508,7 @@ kde_svg_render_icon(const char *p, const char *css, int sz, const char *out,
 	kde_svg_close(s);
 	return ok;
 }
-double
+static double
 kde_svg_hint(const KS *s, const char *pfx, const char *edge, const char *kind,
              int vert, double dflt)
 {

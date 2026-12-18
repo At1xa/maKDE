@@ -9,8 +9,6 @@
 #include <mach/mach.h>
 #include <mach/mig_errors.h>
 #include <mach/ndr.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
 #include <pthread.h>
 #include <servers/bootstrap.h>
 #include <stdio.h>
@@ -18,10 +16,18 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include "../objc.h"
 #include "compat-server.h"
 #include "native-state.h"
 #include "protocol.h"
+static void
+cancel_source(dispatch_source_t *slot)
+{
+	if (*slot) {
+		dispatch_source_cancel(*slot);
+		dispatch_release(*slot);
+		*slot = NULL;
+	}
+}
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #define ERR(...) fprintf(stderr, "mkd-dockd: " __VA_ARGS__)
 #define FB(sv, o) \
@@ -151,7 +157,7 @@ drop_badge(Srv *sv, Owner o)
 	Badge *f = FB(sv, o);
 	if (!f)
 		return;
-	mkd_cancel_source(&f->w);
+	cancel_source(&f->w);
 	if (f->lbl)
 		CFRelease(f->lbl);
 	*f = sv->badges[--sv->bcnt];
@@ -257,7 +263,7 @@ forget_cli(Srv *sv, Owner o)
 	Client *f = FC(sv, o);
 	if (!f)
 		return;
-	mkd_cancel_source(&f->death);
+	cancel_source(&f->death);
 	*f = sv->clients[--sv->ccnt];
 }
 static void
@@ -617,7 +623,7 @@ fwd_finish(Srv *sv, Fwd *f, mach_msg_header_t *r, mach_msg_return_t g)
 			;
 		if (*pp)
 			*pp = f->next;
-		mkd_cancel_source(&f->rcv);
+		cancel_source(&f->rcv);
 	}
 	if (!g && r && r->msgh_id != MACH_NOTIFY_SEND_ONCE) {
 		r->msgh_remote_port = cli;
@@ -785,7 +791,7 @@ fwd_dock(Srv *sv, mach_msg_header_t *h)
 			mach_port_deallocate(mach_task_self(), cli);
 		if (sent == MACH_SEND_INVALID_DEST) {
 			ERR("Dock gone; releasing com.apple.dock.server\n");
-			mkd_cancel_source(&sv->drcv);
+			cancel_source(&sv->drcv);
 		}
 		ERR("forward 0x%x to Dock: 0x%x\n", id, sent);
 		return 0;
@@ -968,7 +974,7 @@ mkd_dock_server_stop(struct mkd_dock_server *sv)
 		  sv->regd = 0;
 	  }
 	  for (i = 0; i < sv->bcnt; i++) {
-		  mkd_cancel_source(&sv->badges[i].w);
+		  cancel_source(&sv->badges[i].w);
 		  if (sv->badges[i].lbl)
 			  CFRelease(sv->badges[i].lbl);
 	  }
@@ -978,16 +984,16 @@ mkd_dock_server_stop(struct mkd_dock_server *sv)
 	  for (k = 0; k < FWD_POOL; k++) {
 		  if (sv->fpool[k].busy)
 			  fwd_finish(sv, &sv->fpool[k], 0, MACH_RCV_TIMED_OUT);
-		  mkd_cancel_source(&sv->fpool[k].rcv);
+		  cancel_source(&sv->fpool[k].rcv);
 		  sv->fpool[k].rp = 0;
 	  }
 	  while (sv->fovs)
 		  fwd_finish(sv, sv->fovs, 0, MACH_RCV_TIMED_OUT);
-	  mkd_cancel_source(&sv->ftmr);
+	  cancel_source(&sv->ftmr);
 	  sv->ftmr_armed = 0;
 	  sv->ftmr_dl = 0;
-	  mkd_cancel_source(&sv->drcv);
-	  mkd_cancel_source(&sv->rcv);
+	  cancel_source(&sv->drcv);
+	  cancel_source(&sv->rcv);
 	});
 	dispatch_group_wait(sv->grp, dispatch_time(0, 3000000000LL));
 	free(sv->badges);

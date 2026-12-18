@@ -33,12 +33,6 @@
 struct ks {
 	RGB c[7][11], ac;
 };
-struct ic {
-	const char *g, *k;
-	char *o;
-	size_t n;
-	int ok;
-};
 struct oc {
 	struct ks *sc;
 	unsigned char p[7][11], sn[7][11];

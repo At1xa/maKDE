@@ -233,7 +233,7 @@ nv(id v, double *x)
 	return mkd_kind(v, "NSNumber") && !ISB(v) &&
 	       isfinite(*x = MD(v, "doubleValue"));
 }
-void
+static void
 mkd_style_defaults(struct mkd_style_cfg *c)
 {
 	memset(c, 0, sizeof(*c));

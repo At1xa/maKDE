@@ -15,12 +15,7 @@
                                initializer)(void *, uintptr_t);            \
         } sym __asm("_OBJC_CLASS_$_" cls_name) = { 1, (init_fn) }
 
-/* Type encodings of the common method shapes. */
-#define MKD_ENC_VOID "v16@0:8"
-#define MKD_ENC_ID "@16@0:8"
-#define MKD_ENC_BOOL "B16@0:8"
-#define MKD_ENC_VOID_ID "v24@0:8@16"
-#define MKD_ENC_VOID_BOOL "v20@0:8B16"
+/* Type encoding of CGRect for method registration. */
 #define MKD_ENC_RECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
 
 struct mkd_hook {
@@ -272,19 +267,6 @@ mkd_bind_ivars(Class const *classes, const struct mkd_ivar_desc *desc,
 			*desc[i].off_out = ivar_getOffset(iv);
 	}
 	return 1;
-}
-
-static inline id
-mkd_weak_ivar_get(id object, ptrdiff_t offset)
-{
-	return object ? objc_loadWeak((id *)((char *)object + offset)) : 0;
-}
-
-static inline void
-mkd_weak_ivar_set(id object, ptrdiff_t offset, id value)
-{
-	if (object)
-		objc_storeWeak((id *)((char *)object + offset), value);
 }
 
 /* The data ivar of an object made by mkd_define_class at offset. */

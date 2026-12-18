@@ -157,7 +157,7 @@ assets_cstr(id cfg)
 	id v = mkd_get(cfg, "panelAssets");
 	return mkd_kind(v, "NSString") ? mkd_utf8(v) : NULL;
 }
-const char *
+static const char *
 mkd_panel_bg_location(id cfg)
 {
 	id v = mkd_get(cfg, "location");
@@ -165,7 +165,7 @@ mkd_panel_bg_location(id cfg)
 	               "bottom" :
 	               "top";
 }
-id
+static id
 mkd_panel_bg_color(id cfg)
 {
 	return mkd_surface_color(

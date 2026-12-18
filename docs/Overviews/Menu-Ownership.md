@@ -117,7 +117,7 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 - `src/menubar/spaces.h`: Reads the published menu height and general Space topology.
   Uses AppKit fullscreen Space identities and the active Space query.
 
-- `src/panel/space-reveal.h`, `src/panel/space-state.c`: Reads the Space reveal through an admitted client request independent of
+- `src/panel/space-state.c`: Reads the Space reveal through an admitted client request independent of
   native output windows. See [Space lifecycle](Spaces.md).
 
 - `src/panel/window-events.c`: Watches the coverage windows selected by the host. The host reads reveal

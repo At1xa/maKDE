@@ -1211,7 +1211,7 @@ restore_all(FILE *out, int do_out)
 		   *e = do_out ? outputs_restore(out) : 0;
 	return e ? e : (e2 ? e2 : (e3 ? e3 : e4));
 }
-int
+static int
 mkd_window_drag_installed(void)
 {
 	U32 w[4];

@@ -9,7 +9,7 @@ static uint64_t cc_vtime_ms, cc_sw_due_ms, cc_ph_due_ms[4];
 const uint8_t cc_uuid[16] = { 0x88, 0x52, 0x73, 0xcf, 0xc3, 0x96, 0x35, 0x70,
                               0x83, 0x4a, 0x4a, 0x40, 0x48, 0x45, 0x2f, 0xd9 };
 
-id
+static id
 pget(void)
 {
 	id e = mkd_ar(objc_loadWeakRetained(&mkd_st.pentry));
@@ -271,7 +271,7 @@ mod_unhold_alpha(id w)
 		MV1(w, "setAlphaValue:", double, a > 0 ? a : 1),
 		mkd_setassoc(w, (&mkd_st.phkey), nil);
 }
-void
+static void
 mod_cancel_hold_tmr(id w)
 {
 	int i;
@@ -640,7 +640,7 @@ mod_unsettled(struct PopupMargin m, CGSize sz, double extra_top)
 static CGPoint
 bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 {
-	id pr = pget(), kn, rm, rw, e, inf;
+	id pr = pget(), kn, rm, rw, e;
 	CGRect nat, wf;
 	CGSize pre_sz, psz;
 	struct mkd_popup_anchor anc;
@@ -687,16 +687,6 @@ bmod(id w, CGPoint pt, CGSize sz, int fr, int *setp)
 	               pt.y - sz.height <= hi)) ||
 	     (fr && !DT(e)->scene && CGRectIsEmpty(nat) && DT(e)->lc))) {
 		objc_storeWeak(&mkd_st.pentry, 0), mkd_set(mkd_st.mods, w, e);
-		inf = mkd_dict();
-		mkd_put(inf, "expander",
-		         mkd_boolean(
-				 mkd_eqs(MID(mkd_ar(objc_loadWeakRetained(
-						      (id *)&DT(e)->item)),
-				              "autosaveName"),
-				          "BentoBox")));
-		MSG3(void, mkd_nc(),
-		     "postNotificationName:object:userInfo:", id,
-		     STR("org.makde.tray.popup-window"), id, w, id, inf);
 	} else if (!ELIVE((e = kn))) {
 		return mkd_st.mod_in--, pt;
 	}

@@ -144,11 +144,7 @@ init_env(void)
 	          (sl = strrchr(di.dli_fname, '/')),
 	  SN(ttool, "%.*s/mkd-thumbnail", (int)(sl - di.dli_fname),
 	     di.dli_fname));
-	Z(access(ttool, X_OK),
-	  SN(ttool, "/opt/homebrew/libexec/makde/build/mkd-thumbnail"));
-	Z(access(ttool, X_OK),
-	  SN(ttool, "/usr/local/libexec/makde/build/mkd-thumbnail"));
-	Z(access(ttool, X_OK), (ttool[0] = 1, ttool[1] = 0));
+	Z(access(ttool, X_OK), (ttool[0] = 0));
 }
 static uint64_t
 fnv1a(const char *s)
@@ -235,7 +231,7 @@ mkd_folder_factory_active(void)
 {
 	return FO(0) && FO(1) && FO(2);
 }
-int
+static int
 mkd_folder_factory_attached(void)
 {
 	return FO(0) || FO(1) || FO(2);
@@ -563,8 +559,9 @@ free_media_buf(void *info, const void *data, size_t size)
 static CGImageRef
 media_thumbnail(const char *file, int mx, int cov)
 {
-	char mb[32], *av[5] = { ttool, cov ? "-c" : (char *)file,
-	                        cov ? (char *)file : mb, cov ? mb : 0, 0 };
+	char tool[PATH_MAX], mb[32], *av[5] = { tool, cov ? "-c" : (char *)file,
+	                                        cov ? (char *)file : mb,
+	                                        cov ? mb : 0, 0 };
 	int hd = 0, p[2], rc, st = 0, fl = 0;
 	unsigned w = 0, h = 0;
 	size_t len = 0, cap = 0, nx;
@@ -574,7 +571,10 @@ media_thumbnail(const char *file, int mx, int cov)
 	pid_t pid;
 	void *pr, *cs, *im;
 	pthread_once(&env_once, init_env);
-	RV(ttool[0] != '/' || pipe(p), 0);
+	pthread_mutex_lock(&lk);
+	SN(tool, "%s", ttool);
+	pthread_mutex_unlock(&lk);
+	RV(tool[0] != '/' || pipe(p), 0);
 	SN(mb, "%d", mx);
 	posix_spawn_file_actions_init(&fa);
 	posix_spawn_file_actions_adddup2(&fa, p[1], 1);
@@ -1635,7 +1635,12 @@ handle_work(void *raw)
 			pthread_mutex_lock(&lk);
 			{
 				id old_ph = phold;
+				char cand[PATH_MAX];
 				phold = nil;
+				if (SN(cand, "%s/build/mkd-thumbnail",
+				       aroot) < (int)sizeof(cand) &&
+				    !access(cand, X_OK))
+					SN(ttool, "%s", cand);
 				pthread_mutex_unlock(&lk);
 				MV(old_ph, "release");
 			}

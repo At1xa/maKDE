@@ -153,8 +153,8 @@ loaded_image_uuid(const char *path, const char *sym, uint8_t out[16])
 	if (!addr || !dladdr(addr, &info) || !info.dli_fbase)
 		return 0;
 	hdr = info.dli_fbase;
-	return mkd_diag_macho_uuid(
-		hdr, sizeof(*hdr) + (size_t)hdr->sizeofcmds, out);
+	return mkd_macho_uuid_read(hdr, sizeof(*hdr) + (size_t)hdr->sizeofcmds,
+	                           out);
 }
 pid_t
 mkd_diag_exe_pid(const char *path)
@@ -287,11 +287,6 @@ mkd_diag_format_uuid(const uint8_t u[16], char out[37])
 	         u[10], u[11], u[12], u[13], u[14], u[15]);
 }
 int
-mkd_diag_macho_uuid(const void *image, size_t size, uint8_t out[16])
-{
-	return mkd_macho_uuid_read(image, size, out);
-}
-int
 mkd_diag_file_uuid(const char *path, uint8_t out[16])
 {
 	struct mach_header_64 hdr;
@@ -309,7 +304,7 @@ mkd_diag_file_uuid(const char *path, uint8_t out[16])
 		total = sizeof(hdr) + (size_t)hdr.sizeofcmds;
 		if ((buf = malloc(total)) &&
 		    read_io(fd, buf, total, (off_t)off) == (ssize_t)total)
-			ok = mkd_diag_macho_uuid(buf, total, out);
+			ok = mkd_macho_uuid_read(buf, total, out);
 	}
 	free(buf);
 	close(fd);

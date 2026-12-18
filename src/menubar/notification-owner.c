@@ -430,7 +430,7 @@ mkd_status_client_image(const char *p)
 	return (image_flags(p) & 2) != 0;
 }
 static void
-collect(CFMutableSetRef owners, int mask)
+collect(CFMutableSetRef owners)
 {
 	pid_t *pids, self = getpid();
 	uid_t uid = getuid();
@@ -467,7 +467,7 @@ collect(CFMutableSetRef owners, int mask)
 				  pid_t pid = pids[k];
 				  if (pid > 0 && pid != self &&
 				      proc_pidpath(pid, p, sizeof(p)) > 0 &&
-				      (image_flags(p) & mask))
+				      (image_flags(p) & 3))
 					  hits[k] = 1;
 			  }
 			});
@@ -487,5 +487,5 @@ collect(CFMutableSetRef owners, int mask)
 void
 mkd_status_image_owners(CFMutableSetRef o)
 {
-	collect(o, 3);
+	collect(o);
 }

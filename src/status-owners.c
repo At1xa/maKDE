@@ -161,11 +161,11 @@ is_agent_owner(pid_t pid)
 
 static int
 each_owner(const char *rec, const char *log, const char *verb,
-           int require_active, int batch, int mode, int ac, char *const *av)
+           int require_active, int mode, int ac, char *const *av)
 {
 	char *t = read_text(rec);
-	pid_t *p = 0, *ch, one;
-	size_t n = owners_parse(t, 1, &p), i, k = 0, nf = 0;
+	pid_t *p = 0, one;
+	size_t n = owners_parse(t, 1, &p), i, k = 0;
 
 	free(t);
 	if (mode) {
@@ -183,37 +183,27 @@ each_owner(const char *rec, const char *log, const char *verb,
 		free(p);
 		return 0;
 	}
-	if (batch) {
-		one = spawn_owner_ctl(log, ac, av, verb,
-		                      n == 1 ? "--pid" : "--pids", n, p);
-		free(p);
-		return !(one > 0 && !mkd_wait(one, 0));
-	}
-	ch = ecalloc(n, sizeof(*ch));
-	for (i = 0; i < n; i++)
-		ch[i] = spawn_owner_ctl(log, ac, av, verb, "--pid", 1, &p[i]);
-	for (i = 0; i < n; i++)
-		nf += !(ch[i] > 0 && !mkd_wait(ch[i], 0));
-	free(ch);
+	one = spawn_owner_ctl(log, ac, av, verb, n == 1 ? "--pid" : "--pids",
+	                      n, p);
 	free(p);
-	return nf != 0;
+	return !(one > 0 && !mkd_wait(one, 0));
 }
 
 int
 mkd_status_owners_restore_mode(const char *r, const char *l, int mode, int c,
                                char *const *v)
 {
-	return each_owner(r, l, "off", 0, 1, mode, c, v);
+	return each_owner(r, l, "off", 0, mode, c, v);
 }
 
 int
 mkd_status_owners_restore(const char *r, const char *l, int c, char *const *v)
 {
-	return each_owner(r, l, "off", 0, 1, 0, c, v);
+	return each_owner(r, l, "off", 0, 0, c, v);
 }
 
 int
 mkd_status_owners_status(const char *r, const char *l, int c, char *const *v)
 {
-	return each_owner(r, l, "status", 1, 1, 0, c, v);
+	return each_owner(r, l, "status", 1, 0, c, v);
 }

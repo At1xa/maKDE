@@ -22,9 +22,9 @@
 #include "../objc-hook.h"
 #include "../objc.h"
 #include "../panel/tray-grid.h"
-#include "command-reply.h"
 #include "image-uuid.h"
 #include "menu-control.h"
+#include "menubar-ipc.h"
 #include "native-events.h"
 #include "panel-geometry.h"
 #include "popup-anchor.h"
@@ -87,9 +87,6 @@
 #define RGR EV_RIGHT_DRAG
 #define ENT EV_MOUSE_ENTERED
 #define EXT EV_MOUSE_EXITED
-#define KD_ EV_KEY_DOWN
-#define KU_ EV_KEY_UP
-#define FLG EV_FLAGS_CHANGED
 #define OD EV_OTHER_DOWN
 #define OU EV_OTHER_UP
 #define OGR EV_OTHER_DRAG
@@ -133,7 +130,7 @@ extern id NSApp, NSWindowWillCloseNotification,
 	NSViewFrameDidChangeNotification, NSWindowDidMoveNotification,
 	NSWindowDidResizeNotification, NSWindowDidChangeScreenNotification,
 	NSWindowDidChangeOcclusionStateNotification,
-	NSWindowDidExposeNotification, NSWindowDidUpdateNotification,
+	NSWindowDidExposeNotification,
 	NSApplicationDidChangeScreenParametersNotification,
 	NSWorkspaceActiveSpaceDidChangeNotification,
 	NSPopoverDidCloseNotification, NSSystemClockDidChangeNotification;
@@ -266,14 +263,11 @@ struct mkd_status_state {
 extern struct mkd_status_state mkd_st MKD_ST_API;
 extern const uint8_t cc_uuid[16] MKD_ST_API;
 
-#define present(e, p) present_at((e), (p), -1.0)
-
 /* Core (status.c) */
 const char *mkd_status_class_name(void) MKD_ST_API;
 int is_sub(Class, Class) MKD_ST_API;
 int flag_or(id, SEL, int) MKD_ST_API;
 id fmt(const char *, ...) MKD_ST_API;
-int vec_grow(void **, size_t *, size_t, size_t) MKD_ST_API;
 id sscr(id) MKD_ST_API;
 struct mkd_popup_anchor entry_anchor(id) MKD_ST_API;
 void send_popup_msg(id, int, int) MKD_ST_API;
@@ -284,20 +278,15 @@ void rl_run(void (^)(void)) MKD_ST_API;
 Class mk_cls(Class *, const char *, const char *, size_t,
              const struct mkd_method_desc *, size_t, ptrdiff_t *) MKD_ST_API;
 long ewinnum(id) MKD_ST_API;
-uint64_t eseq(id) MKD_ST_API;
 id eby(int, id, uint64_t) MKD_ST_API;
 void setcev(id) MKD_ST_API;
 CGRect dslot(id) MKD_ST_API;
 id rowner(id) MKD_ST_API;
 id v_ent(id) MKD_ST_API;
-void vmark(id) MKD_ST_API;
-int vscr(id) MKD_ST_API;
 BOOL v_yes(id, SEL) MKD_ST_API;
 BOOL v_no(id, SEL) MKD_ST_API;
 void v_agone(id, SEL) MKD_ST_API;
 void schedlay(void) MKD_ST_API;
-int pubmsg(const char *, id, int) MKD_ST_API;
-void unhost(id, int) MKD_ST_API;
 int addhooks_op(struct mkd_addhook *, Class, const struct addhook_desc *,
                 size_t, int) MKD_ST_API;
 
@@ -308,34 +297,27 @@ id vstr(id, SEL) MKD_ST_API;
 void close_pops(id) MKD_ST_API;
 void v_pop(id, SEL, CGRect, id, unsigned long) MKD_ST_API;
 BOOL v_mpop(id, SEL, id, CGPoint, id) MKD_ST_API;
-void setact(id, int) MKD_ST_API;
-void set_hov(id, int) MKD_ST_API;
 void setpdr(id, BOOL) MKD_ST_API;
 int inband(CGPoint) MKD_ST_API;
 void clear_st_replay(void) MKD_ST_API;
 void clear_st_replayed(void) MKD_ST_API;
-int present_at(id, id, double) MKD_ST_API;
 Class mkproxy(Class, int) MKD_ST_API;
 void ibg(id, SEL, CGRect, BOOL) MKD_ST_API;
 id natitem(id, id *, int) MKD_ST_API;
 id custitem(id) MKD_ST_API;
 void expopen(id, BOOL) MKD_ST_API;
 void aplay(id) MKD_ST_API;
-void deliv(id, struct mkd_status_input) MKD_ST_API;
 void aslay(id) MKD_ST_API;
 void rstpx(int) MKD_ST_API;
-int prsc(id, int) MKD_ST_API;
 const char *remax(const char *) MKD_ST_API;
 const char *remin(const char *) MKD_ST_API;
 void popmenu(id, SEL, id) MKD_ST_API;
 
 /* ControlCenter modules & backdrops (status-cc.c) */
-id pget(void) MKD_ST_API;
 void mod_sync_top_pad(id, int) MKD_ST_API;
 void mod_repin(id) MKD_ST_API;
 void tray_switch_finish(id replacement) MKD_ST_API;
 int tray_switch_timer(void) MKD_ST_API;
-void mod_cancel_hold_tmr(id) MKD_ST_API;
 void mod_reset(id) MKD_ST_API;
 void close_mods(id replacement) MKD_ST_API;
 int mod_sw_arm(id) MKD_ST_API;

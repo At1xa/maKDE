@@ -74,12 +74,10 @@ int mkd_frame_assets_layout(const struct mkd_frame_assets *a,
                              struct mkd_frame_piece_rect mask[9], char *err,
                              size_t cap);
 CGContextRef mkd_frame_context(size_t w, size_t h);
-void mkd_frame_draw_piece(CGContextRef ctx, const struct mkd_frame_piece *p,
-                           CGRect top, double height, double scale);
 CGImageRef mkd_frame_assets_render_mask(const struct mkd_frame_assets *a,
-                                         const char *s, double w, double h,
-                                         double sc, unsigned b, char *e,
-                                         size_t z);
+                                        const char *s, double w, double h,
+                                        double sc, unsigned b, char *e,
+                                        size_t z);
 CGImageRef mkd_frame_assets_render_frame(const struct mkd_frame_assets *a,
                                           const char *s, double w, double h,
                                           double sc, unsigned b, char *e,

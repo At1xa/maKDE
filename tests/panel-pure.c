@@ -84,7 +84,7 @@ ws_new_events(void)
 	events->callback = Block_copy(^(uint32_t type, uint32_t window) {
 	  ws_deliveries++;
 	  ws_last_window = window;
-	  if (type == WINDOW_REFRESH)
+	  if (type == MKD_WIN_EVENT_REFRESH)
 		  mkd_window_events_stop(current_events);
 	});
 	current_events = events;
@@ -196,15 +196,15 @@ test_window_subscriptions(void)
 	      ws_requests == 3);
 
 	/* Event coalescing and filtering against intact active set. */
-	receive_event(WINDOW_MOVED, (void *)&canon[0], 4, token);
-	receive_event(WINDOW_MOVED, (void *)&canon[2], 4, token);
-	receive_event(WINDOW_MOVED, &other, 4, token);
+	receive_event(MKD_WIN_EVENT_MOVED, (void *)&canon[0], 4, token);
+	receive_event(MKD_WIN_EVENT_MOVED, (void *)&canon[2], 4, token);
+	receive_event(MKD_WIN_EVENT_MOVED, &other, 4, token);
 	ws_drain();
 	CHECK(ws_deliveries == 1 && ws_last_window == 9);
 
 	/* Withdrawal before main-queue delivery suppresses stale event. */
 	ws_reject = 0;
-	receive_event(WINDOW_MOVED, (void *)&canon[0], 4, token);
+	receive_event(MKD_WIN_EVENT_MOVED, (void *)&canon[0], 4, token);
 	CHECK(mkd_window_events_watch(events, &other, 1) == 1);
 	ws_drain();
 	CHECK(ws_deliveries == 1);
@@ -216,14 +216,14 @@ test_window_subscriptions(void)
 
 	/* Stale tokens after stop/restart never deliver; active token does. */
 	CHECK(mkd_window_events_watch(events, &other, 1) == 1);
-	receive_event(WINDOW_OFFSCREEN, &other, 4, token);
+	receive_event(MKD_WIN_EVENT_OFFSCREEN, &other, 4, token);
 	mkd_window_events_stop(events);
 	CHECK(mkd_window_events_watch(events, &other, 1) == -1);
 	events = ws_new_events();
-	receive_event(WINDOW_REFRESH, &other, 4, token);
+	receive_event(MKD_WIN_EVENT_REFRESH, &other, 4, token);
 	ws_drain();
 	CHECK(ws_deliveries == 1);
-	receive_event(WINDOW_REFRESH, &other, 4, (void *)events->token);
+	receive_event(MKD_WIN_EVENT_REFRESH, &other, 4, (void *)events->token);
 	ws_drain();
 	CHECK(ws_deliveries == 2 && !current_events);
 

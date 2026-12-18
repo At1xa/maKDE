@@ -59,9 +59,4 @@ mkd_icon_has_xattr(const char *path, const char *expect)
 }
 #endif
 
-void mkd_icon_bytes_free(struct mkd_icon_bytes *b);
-int mkd_icon_read(const char *p, struct mkd_icon_bytes *o, char *e,
-                   size_t c);
-int mkd_icon_write(const char *p, const unsigned char *d, size_t n, char *e,
-                    size_t c);
 int mkd_icon_main(int argc, char **argv, int is_app);

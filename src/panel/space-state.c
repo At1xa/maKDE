@@ -16,7 +16,6 @@
 #include "docking.h"
 #include "reveal-events.h"
 #include "space-fronts.h"
-#include "space-reveal.h"
 #include "space-state.h"
 #include "window-query.h"
 
@@ -106,7 +105,7 @@ resolve_reveal(void)
 	reveal_fn = mkd_skylight_sym("SLSGetSpaceMenuBarReveal");
 }
 
-double
+static double
 mkd_space_reveal_read(uint64_t space)
 {
 	double v;

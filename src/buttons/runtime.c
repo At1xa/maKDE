@@ -356,8 +356,7 @@ release_prior(void)
 				break;
 			b = strrchr(di.dli_fname, '/');
 			b = b ? b + 1 : di.dli_fname;
-			if (strncmp(b, "window-buttons", 14) &&
-			    strncmp(b, "buttons-", 8))
+			if (strncmp(b, "window-buttons", 14))
 				break;
 			if (!(o = dlopen(di.dli_fname,
 			                 RTLD_NOW | RTLD_NOLOAD)))

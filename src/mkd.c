@@ -586,9 +586,6 @@ env_menu_config(char *buf, size_t cap)
 	char rp[PATH_MAX];
 	if (!e || !*e || strstr(e, "/runtime-"))
 		return 0;
-	if (strstr(e, "/Library/Application Support/makde/") &&
-	    !mkd_file_exists(e))
-		return 0;
 	if (e[0] != '/' && realpath(e, rp) && mkd_stat_is(rp, S_IFREG) &&
 	    snprintf(buf, cap, "%s", rp) < (int)cap)
 		return buf;
@@ -680,12 +677,8 @@ bs(const char *d, const char *v, const char *cfg, const char *ca)
 	F(lg, "%s/status.log", d);
 	F(ec, "MKD_MENU_CONFIG=%s", cfg);
 	F(bn, "%s/build/menubar-status", root);
-	if (live_env) {
-		const char *cur = getenv("MKD_MENU_CONFIG");
-		if (cur)
-			prev = copy_string(cur);
-		setenv("MKD_MENU_CONFIG", cfg, 1);
-	}
+	if (live_env)
+		prev = push_menu_config(cfg);
 	if (S(v, "apply"))
 		r = mkd_status_owners_apply(
 			PF(tl, "%s/build/%s", root, "top-windows"), ca, rc, lg,
@@ -697,14 +690,8 @@ bs(const char *d, const char *v, const char *cfg, const char *ca)
 		r = S(v, "restore") ?
 		            mkd_status_owners_restore(rc, lg, ac, av) :
 		            mkd_status_owners_status(rc, lg, ac, av);
-	if (live_env) {
-		if (prev) {
-			setenv("MKD_MENU_CONFIG", prev, 1);
-			free(prev);
-		} else {
-			unsetenv("MKD_MENU_CONFIG");
-		}
-	}
+	if (live_env)
+		pop_menu_config(prev);
 	return r;
 }
 static int
@@ -1130,8 +1117,6 @@ bo(const char *c)
 	 */
 	rfd("/dev/null", O_WRONLY, 1, sv);
 	dr = dc(DB, 0, "frames-restore", 0) != 0;
-	if (dc(DB, 0, "fade-off", 0))
-		dr = 1;
 	rfd(0, 0, 0, sv);
 	if (LIVE() && (dr || dock_retired()))
 		dr = ra(1, 1) != 0 || dock_retired();
@@ -2257,9 +2242,7 @@ restart_dock_finder(void)
 	  0);
 	I(ra(3, 1), return 1);
 	I(mkd_env_on("MKD_RUN"), return 0);
-	W(!panel_alive("host") &&
-	          (dc(DB, 0, "fade-on", 0) || dc(DB, 0, "frames-retire", 0)),
-	  r = 1);
+	W(!panel_alive("host") && dc(DB, 0, "frames-retire", 0), r = 1);
 	LP(i, 4, W(is_on(re[i]) && dm(re[i], "on", 0, 0), r = 1));
 	return r;
 }
@@ -4532,18 +4515,6 @@ main(int ac, char **av)
 	} else {
 		unsetenv("MKD_ROOT_SOCKET");
 		RSK(sk);
-		if (access(sk, F_OK)) {
-			char hx[65], lg[PATH_MAX], bn[PATH_MAX];
-
-			mkd_sha256_bytes(root, strlen(root), hx);
-			PF(lg, "/var/run/makde/%d-%.32s.sock", (int)getuid(),
-			   hx);
-			if (!access(lg, F_OK) &&
-			    mkd_file_exists(
-				    PF(bn, "%s/build/mkd-root", root)) &&
-			    !R0(bn, "run", lg))
-				snprintf(sk, sizeof(sk), "%s", lg);
-		}
 		setenv("MKD_ROOT_SOCKET", sk, 1);
 	}
 	dock_state = pathf("%s/makde", mkd_tmpdir(b, sizeof(b)));

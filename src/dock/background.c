@@ -21,7 +21,6 @@
 #include "dock-objc.h"
 #include "floor.h"
 #include "frame.h"
-#include "menubar-fade.h"
 #include "minimize-target.h"
 #include "port.h"
 #include "retire.h"
@@ -441,7 +440,6 @@ dispatch_cmd(int argc, const char *const *argv, struct mkd_port_buf *out)
 	const char *cmd, *fe = 0;
 	char ln[256] = "";
 	int rc, ready, ori, ok;
-	struct mkd_menubar_fade_stats s;
 	if (argc != 2 && !(argc == 1 && !strcmp(argv[0], "server-status")))
 		return R(1, "ERROR: usage: COMMAND ASSET_DIR\n");
 	unload_pend = 0;
@@ -472,24 +470,6 @@ dispatch_cmd(int argc, const char *const *argv, struct mkd_port_buf *out)
 		                                             256) :
 		                    (mkd_dock_server_status(ln, 256), 0),
 		       R(rc != 0, "%s", ln);
-	if (CMD("fade-on"))
-		return RRES(!mkd_menubar_fade_install(),
-		            "panel follows the Dock's menu-bar fade.",
-		            mkd_menubar_fade_error());
-	if (CMD("fade-off")) {
-		mkd_menubar_fade_restore();
-		return RRES(0, "panel fade released.", "");
-	}
-	if (CMD("fade-status")) {
-		mkd_menubar_fade_stats(&s);
-		return R(0,
-		         "%s, fades=%lu, clears=%lu, applied=%lu, alpha=%g, "
-		         "minAlpha=%g, windows=%zu.\n",
-		         s.active ? "PASS: panel follows menu-bar fade" :
-		                    "ERROR: panel fade not installed",
-		         s.fades, s.clears, s.applied, s.last_alpha,
-		         s.min_alpha, s.windows);
-	}
 	if (CMD("set")) {
 		struct mkd_frame_assets *prep;
 		struct mkd_asset_stamp stamp;
@@ -646,8 +626,7 @@ ready_to_unload(void)
 	return !assets && !hooks_active(0) && !mkd_floor_producer_gated() &&
 	       !state.disposed && !state.disposed_gc && !settle_timer &&
 	       !disp_reg && !state.dock && !state.floor && !state.layer &&
-	       !state.glass_root && !state.image &&
-	       !mkd_menubar_fade_active() && !dock_frames_retired() &&
+	       !state.glass_root && !state.image && !dock_frames_retired() &&
 	       !mkd_minimize_active() && !mkd_dock_server_away();
 }
 static void
@@ -663,7 +642,6 @@ static void
 release_work(void *c UN)
 {
 	dock_frames_restore();
-	mkd_menubar_fade_restore();
 	if (assets || hooks_active(0) || mkd_floor_producer_gated() ||
 	    state.dock || state.floor || state.layer || state.disposed)
 		restore_all();

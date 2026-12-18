@@ -28,13 +28,13 @@
 #include "../menubar/skylight-build.h"
 #include "../objc-hook.h"
 #include "../objc.h"
+#include "../util.h"
 #include "app-windows.h"
 #include "dock-items.h"
 #include "dock-menu-icons.h"
 #include "dock-options.h"
 #include "dock-recent.h"
-#include "exit-wait.h"
-#include "window-spaces.h"
+#include "window-query.h"
 
 extern id NSHomeDirectory(void), NSLocalizedDescriptionKey,
 	NSWorkspaceApplicationKey, NSWorkspaceDidLaunchApplicationNotification,
@@ -1782,7 +1782,7 @@ static pthread_mutex_t pre_run_lock = PTHREAD_MUTEX_INITIALIZER;
 static CFArrayRef pre_run_apps;
 static dispatch_group_t pre_run_grp;
 
-void
+static void
 mkd_dock_items_prewarm_running(void)
 {
 	void *h;
@@ -4041,14 +4041,14 @@ window_fallback_pid(id item)
 	id pids;
 	size_t i, n;
 	pid_t pid, fallback = 0;
+	CFArrayRef windows;
 
 	dock_running =
 		mkd_count(MSG1(id, CLS("NSRunningApplication"),
-		                "runningApplicationsWithBundleIdentifier:", id,
-		                STR("com.apple.dock"))) > 0;
+		               "runningApplicationsWithBundleIdentifier:", id,
+		               STR("com.apple.dock"))) > 0;
 	pids = array_or_empty(mkd_get(item, "pids"));
 	n = mkd_count(pids);
-	CFArrayRef windows;
 	if (dock_running || !n)
 		return 0;
 	if (!(windows = copy_cg_windows()))

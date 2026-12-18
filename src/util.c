@@ -8,12 +8,10 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <dispatch/dispatch.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
-#include <mach/mach.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <stdarg.h>
@@ -28,7 +26,6 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
-#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>

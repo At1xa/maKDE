@@ -122,7 +122,6 @@ function M.sleep_ms(ms)
 end
 
 function M.getuid() return tonumber(C.getuid()) end
-function M.getpid() return tonumber(C.getpid()) end
 
 function M.getcwd()
 	local p = C.getcwd(nil, 0)
@@ -228,10 +227,6 @@ end
 
 function M.chmod(path, mode)
 	assert(C.chmod(path, mode) == 0, 'chmod failed for ' .. path)
-end
-
-function M.symlink(target, linkpath)
-	assert(C.symlink(target, linkpath) == 0, 'symlink failed for ' .. linkpath)
 end
 
 function M.read_file(path)

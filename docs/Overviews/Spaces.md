@@ -101,7 +101,7 @@ On `bottom` panels, a pointer hover timer inside `src/panel/panel-host.c` drives
 a `CADisplayLink` vertical slide animation along the bottom screen edge.
 Menu owners register no reveal observers and send no reveal wake-ups.
 
-`src/panel/space-reveal.h` (`src/panel/space-state.c`) admits the SkyLight image before calling
+`src/panel/space-state.c` admits the SkyLight image before calling
 `SLSGetSpaceMenuBarReveal` (`0x185d58ec8`). The server handler at
 `0x185fcf204` returns the minimum of menu Space `+0x80` and the session reveal
 limit, without reading an output window. The client performs a server request;
@@ -168,7 +168,7 @@ page's protection, neighbouring bytes and restoration in-process.
 
 - `src/dock/menubar-fade.c`, `src/dock/import-page.c`: Dock transaction integration.
 
-- `src/panel/space-reveal.h`, `src/panel/space-state.c`: Fullscreen reveal state and caching.
+- `src/panel/space-state.c`: Fullscreen reveal state and caching.
 
 ## See Also
 

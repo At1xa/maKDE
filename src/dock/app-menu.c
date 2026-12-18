@@ -41,7 +41,7 @@ hisvc(const char *n)
 		             RTLD_NOW | RTLD_NOLOAD);
 	return img ? dlsym(img, n) : 0;
 }
-const mach_port_t *
+static const mach_port_t *
 mkd_app_menu_client_port_slot(void)
 {
 	static int done;
@@ -122,7 +122,7 @@ dyld_cache(mach_port_t t, uint64_t *sl, uint8_t u[16])
 	memcpy(u, ii.sharedCacheUUID, 16);
 	return 1;
 }
-mach_port_t
+static mach_port_t
 mkd_app_menu_take_port(pid_t pid)
 {
 	static int chk, ok;

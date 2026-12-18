@@ -511,12 +511,12 @@ relh(Host *h)
 	free(h);
 }
 static void
-h_dispatch(Host *h, int async, pid_t pid, const char *cmd, const char *arg)
+h_dispatch(Host *h, pid_t pid, const char *cmd, const char *arg)
 {
 	char *c = NULL, *a = strdup(arg);
-	if (async && a && (!cmd || (c = strdup(cmd))))
+	if (a && (!cmd || (c = strdup(cmd)))) {
 		++h->refs;
-	else if (async) {
+	} else {
 		free(c);
 		free(a);
 		c = a = NULL;
@@ -524,17 +524,14 @@ h_dispatch(Host *h, int async, pid_t pid, const char *cmd, const char *arg)
 	pthread_mutex_unlock(&h->lock);
 	if (!a)
 		return;
-	if (async)
-		dispatch_async(dispatch_get_main_queue(), ^{
-		  if (!__atomic_load_n(&h->stopped, __ATOMIC_ACQUIRE))
-			  c ? h->msg(pid, c, a) : h->conn(pid, a);
-		  free(c), free(a), relh(h);
-		});
-	else
-		cmd ? h->msg(pid, cmd, a) : h->conn(pid, a), free(a);
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  if (!__atomic_load_n(&h->stopped, __ATOMIC_ACQUIRE))
+		  c ? h->msg(pid, c, a) : h->conn(pid, a);
+	  free(c), free(a), relh(h);
+	});
 }
 static void
-drainh(Host *h, int async)
+drainh(Host *h)
 {
 	struct received *rp;
 	struct endpoint *ep, **c, *old;
@@ -572,16 +569,14 @@ drainh(Host *h, int async)
 				}
 				ep->refresh = 0;
 				dis = 1;
-				h_dispatch(h, async, ep->pid, "retry",
-				           ep->name);
+				h_dispatch(h, ep->pid, "retry", ep->name);
 			}
 		} else if (EQ(rp->cmd, "status") || EQ(rp->cmd, "tray") ||
 		           EQ(rp->cmd, "popup")) {
 			ep = find_ep(h, rp->pid, rp->ctl, NULL, 0);
 			if (ep && ep->pidver == rp->pidver) {
 				dis = 1;
-				h_dispatch(h, async, rp->pid, rp->cmd,
-				           rp->arg);
+				h_dispatch(h, rp->pid, rp->cmd, rp->arg);
 			}
 		} else if (!MACH_PORT_VALID(rp->ctl)) {
 		} else if (EQ(rp->cmd, "goodbye")) {
@@ -593,7 +588,7 @@ drainh(Host *h, int async)
 				drop_m(h, rp->pid, 0, ep);
 				ep->pending = 0;
 				dis = 1;
-				h_dispatch(h, async, ep->pid, NULL, ep->name);
+				h_dispatch(h, ep->pid, NULL, ep->name);
 			}
 		} else if (EQ(rp->cmd, "hello") &&
 		           (sfx = strrchr(rp->arg, '.')) && sfx[1] &&
@@ -635,7 +630,7 @@ next:
 static void
 ev_host(void *p)
 {
-	drainh(p, 1);
+	drainh(p);
 }
 static void
 cn_host(void *p)

@@ -27,12 +27,6 @@ mkd_dock_items_class(void)
 	return Nil;
 }
 __attribute__((weak)) int
-runPanelPreview(id r, int h, double s)
-{
-	(void)r, (void)h, (void)s;
-	return 1;
-}
-__attribute__((weak)) int
 runIntegratedPanel(id r, double s, int h)
 {
 	(void)r, (void)s, (void)h;

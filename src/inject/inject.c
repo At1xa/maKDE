@@ -547,46 +547,14 @@ wait_1ms(dispatch_semaphore_t *rsem, uint64_t now, uint64_t dl)
 	return 1;
 }
 static int
-wait_libsystem_fb(task_t task, uint64_t dl)
-{
-	size_t off =
-		offsetof(struct dyld_all_image_infos, libSystemInitialized);
-	dispatch_semaphore_t rsem = NULL;
-	int rdy = 0;
-	do {
-		task_dyld_info_data_t ti;
-		mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
-		mach_vm_size_t sz = 0;
-		unsigned char done = 0;
-		if (task_info(task, TASK_DYLD_INFO, (task_info_t)&ti, &cnt))
-			rdy = -1;
-		else if (!ti.all_image_info_addr)
-			rdy = 0;
-		else if (ti.all_image_info_format !=
-		         TASK_DYLD_ALL_IMAGE_INFO_64)
-			rdy = -1;
-		else if (!mach_vm_read_overwrite(task,
-		                                 ti.all_image_info_addr + off,
-		                                 1, (uintptr_t)(&done), &sz) &&
-		         sz == 1)
-			rdy = done ? 1 : 0;
-		if (!rdy && !wait_1ms(&rsem, now_ns(), dl))
-			break;
-	} while (!rdy && now_ns() <= dl);
-	if (rsem)
-		dispatch_release(rsem);
-	return rdy;
-}
-static int
 wait_main_ready(task_t task, uint64_t dl)
 {
 	size_t off =
 		offsetof(struct dyld_all_image_infos, libSystemInitialized);
 	dispatch_semaphore_t rsem = NULL;
-	int rdy = 0, libsys = 0;
+	int rdy = 0, libsys = 0, has_dyld;
 	pthread_once(&dyld_once, dyld_init);
-	if (!dyld_api.create || !dyld_api.state || !dyld_api.rel)
-		return wait_libsystem_fb(task, dl);
+	has_dyld = dyld_api.create && dyld_api.state && dyld_api.rel;
 	do {
 		uint64_t now;
 		if (!libsys) {
@@ -595,21 +563,25 @@ wait_main_ready(task_t task, uint64_t dl)
 			mach_vm_size_t sz = 0;
 			unsigned char done = 0;
 			if (task_info(task, TASK_DYLD_INFO, (task_info_t)&ti,
-			              &dc)) {
+			              &dc) ||
+			    (ti.all_image_info_addr &&
+			     ti.all_image_info_format !=
+			             TASK_DYLD_ALL_IMAGE_INFO_64)) {
 				rdy = -1;
 				break;
 			}
 			if (ti.all_image_info_addr &&
-			    ti.all_image_info_format ==
-			            TASK_DYLD_ALL_IMAGE_INFO_64 &&
 			    !mach_vm_read_overwrite(
 				    task, ti.all_image_info_addr + off, 1,
 				    (uintptr_t)(&done), &sz) &&
 			    sz == 1 && done)
 				libsys = 1;
 		}
-		if (libsys && (rdy = dyld_proc_ready(task)) != 0)
-			break;
+		if (libsys) {
+			rdy = has_dyld ? dyld_proc_ready(task) : 1;
+			if (rdy != 0)
+				break;
+		}
 		now = now_ns();
 		if (now >= dl || !wait_1ms(&rsem, now, dl))
 			break;
@@ -1238,8 +1210,6 @@ out:
 	} else {
 		rel(mach_task_self(), m.b);
 		rel(m.t, m.o);
-		if (m.s)
-			mach_vm_deallocate(m.t, m.s, m.sn);
 		if (m.c)
 			mach_vm_deallocate(m.t, m.c, m.cn);
 		if (m.d)

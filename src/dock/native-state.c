@@ -129,7 +129,7 @@ mkd_spring_update(struct mkd_spring_preferences *s, CFTypeRef en,
 		CFNumberGetValue(dl, kCFNumberFloat32Type, &v),
 			s->delay = (double)(v + v) < 0.2 ? 0.2f : v + v;
 }
-int
+static int
 mkd_spring_refresh(struct mkd_spring_preferences *s)
 {
 	CFTypeRef en, dl;

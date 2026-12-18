@@ -38,8 +38,6 @@ void mkd_panel_bg_apply_appearance_full(
 	BOOL (^covered)(CGRect, uint64_t), BOOL animate);
 void mkd_panel_bg_clear(struct mkd_panel_bg *bg);
 double mkd_panel_bg_panel_opacity(struct mkd_panel_bg *bg);
-id mkd_panel_bg_color(id config);
-const char *mkd_panel_bg_location(id config);
 struct mkd_panel_insets mkd_panel_bg_fixed_margins(id config, id *error);
 id mkd_panel_bg_presentation_config(id config, BOOL fullscreen);
 struct mkd_surface mkd_panel_bg_surface(id config, id screen, BOOL fullscreen);

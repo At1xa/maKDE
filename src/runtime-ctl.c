@@ -6,7 +6,6 @@
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -530,7 +529,7 @@ runtime_tidy(const struct rt_ctx *c)
 	vfree(&kp);
 }
 
-static pid_t __attribute__((unused))
+static pid_t
 proc_find(const char *name)
 {
 	return mkd_user_process_named(name);

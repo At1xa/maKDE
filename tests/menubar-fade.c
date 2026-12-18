@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include "helpers.h"
 #include <dispatch/dispatch.h>
+#include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <math.h>
 #include <pwd.h>

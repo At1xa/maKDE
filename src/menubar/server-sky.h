@@ -19,7 +19,6 @@ unsigned mkd_menu_context_count(void (*)(void (^)(void *)));
 int mkd_menu_context_clear_ops(void *, const struct mkd_menu_context_ops *);
 void mkd_server_patch(uint32_t *, const uint32_t *, size_t);
 int mkd_server_cmd(const char *, FILE *, const char **);
-int mkd_window_drag_installed(void);
 #define mkd_menu_status_hooked(s) mkd_code_is_jump(s)
 int mkd_menu_status_hook_owns(const uint32_t *);
 const char *mkd_menu_status_hook(uint32_t *, const uint32_t[4],

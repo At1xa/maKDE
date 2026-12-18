@@ -448,20 +448,6 @@ trash_exec(const char *cmd, const char *path, struct mkd_port_buf *out)
 			trash_restore(0);
 			return 1;
 		}
-	} else if (!strcmp(cmd, "test-states")) {
-		BOOL in = NO, fp = NO;
-		if (trash_verify(out) || trash_full(t_tile, &in, out))
-			return 1;
-		MV1(t_tile, "changeState:", BOOL, !in);
-		if (trash_verify(out) || trash_full(t_tile, &fp, out) ||
-		    fp == in) {
-			MV1(t_tile, "changeState:", BOOL, in);
-			return EF("Trash state did not change\n");
-		}
-		MV1(t_tile, "changeState:", BOOL, in);
-		if (trash_verify(out))
-			return 1;
-		OK("empty/full Trash verified and restored.\n");
 	} else if (!strcmp(cmd, "verify")) {
 		if (trash_verify(out))
 			return 1;

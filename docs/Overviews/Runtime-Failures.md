@@ -104,7 +104,7 @@ Remaining retirement stages live in [Status Items](Status-Items.md#stages).
 - **`src/menubar/status.c` (runtime replacement)**: New builds retire the current
   owner before applying configuration; failed status restoration keeps the
   working owner and refuses replacement.
-  `src/menubar/command-reply.h` (`src/menubar/menubar-ipc.c`) stores caller replies in Foundation thread
+  `src/menubar/menubar-ipc.h` (`src/menubar/menubar-ipc.c`) stores caller replies in Foundation thread
   storage.
 
 - **`src/menubar/server-sky.c` (image replacement)**: Replacement images initialize

@@ -9,6 +9,9 @@
 #define STRINGIFY_VALUE(a) STRINGIFY(a)
 #define STATUS_CLASS_NAME STRINGIFY_VALUE(MKD_STATUS_CLASS)
 
+static int pubmsg(const char *, id, int);
+static void unhost(id, int);
+
 struct mkd_status_state mkd_st = {
 	.hbtns = 1,
 	.pflt = 1,
@@ -62,7 +65,7 @@ fmt(const char *f, ...)
 	va_end(ap);
 	return STR(b);
 }
-int
+static int
 vec_grow(void **p, size_t *cap, size_t n, size_t esz)
 {
 	size_t nc;
@@ -177,7 +180,7 @@ ewinnum(id e)
 	long w = mkd_winnum(DT(e)->orig);
 	return w > 0 ? w : 0;
 }
-uint64_t
+static uint64_t
 eseq(id e)
 {
 	struct entry *d = DT(e);
@@ -361,7 +364,7 @@ v_ent(id v)
 		return 0;
 	return v_ent_win(v, MID(v, "window"));
 }
-void
+static void
 vmark(id v)
 {
 	id e;
@@ -388,7 +391,7 @@ v_ndr(id s, SEL c, CGRect r)
 {
 	((void (*)(id, SEL, CGRect))mkd_st.sths[SH_NDR].original)(s, c, r), vmark(s);
 }
-int
+static int
 vscr(id s)
 {
 	id w;
@@ -995,7 +998,7 @@ adopt(void)
 			host(w);
 	CFRelease(ws);
 }
-void
+static void
 unhost(id e, int rem)
 {
 	struct entry *d;
@@ -1079,7 +1082,7 @@ wake:
 done:
 	MV1(mkd_st.ents, "removeObject:", id, e), CFRelease(e);
 }
-int
+static int
 pubmsg(const char *v, id msg, int fb)
 {
 	kern_return_t r =
@@ -1264,7 +1267,6 @@ sync_lc(void)
 	CFMutableSetRef sn_set = CFSetCreateMutable(NULL, (CFIndex)ns, NULL);
 	CFMutableSetRef live_items =
 		CFSetCreateMutable(NULL, (CFIndex)nc, NULL);
-	int mod = 0;
 
 	if (sn_set)
 		for (i = 0; i < ns; i++)
@@ -1282,7 +1284,6 @@ sync_lc(void)
 			           rt == d->root;
 			if (!keep) {
 				unhost(cd, 0);
-				mod = 1;
 				mkd_rel(ow);
 				continue;
 			}
@@ -1309,14 +1310,9 @@ sync_lc(void)
 		reg_ent(e, 0);
 		if (live_items)
 			CFSetAddValue(live_items, it);
-		mod = 1;
 	}
 	if (live_items)
 		CFRelease(live_items);
-	if (mod)
-		MSG3(void, mkd_nc(),
-		     "postNotificationName:object:userInfo:", id,
-		     STR("org.makde.status-items.changed"), id, 0, id, 0);
 }
 static double sc_poll_last;
 

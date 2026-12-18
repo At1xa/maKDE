@@ -19,7 +19,6 @@ struct mkd_style_test_env {
 	void (*update_opaque)(void *);
 };
 
-void mkd_style_defaults(struct mkd_style_cfg *cfg);
 double mkd_style_effective_alpha(const struct mkd_style_cfg *cfg);
 int mkd_style_parse_json(const char *json, struct mkd_style_cfg *out,
                           const char **err);

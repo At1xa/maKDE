@@ -537,7 +537,7 @@ mkd_frame_context(size_t w, size_t h)
 		CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
 	return c;
 }
-void
+static void
 mkd_frame_draw_piece(CGContextRef c, const FP *p, CGRect t, double h,
                      double sc)
 {

@@ -436,24 +436,16 @@ run_cli(void *arg)
 		ctx->rc = r;
 		return;
 	}
-	if ((argc == 3 && !strcmp(cmd, "size")) ||
-	    (argc == 4 && !strcmp(cmd, "get"))) {
-		ctx->rc = get_setting(argv[2], argc == 4 ? argv[3] : "size");
+	if (argc == 4 && !strcmp(cmd, "get")) {
+		ctx->rc = get_setting(argv[2], argv[3]);
 		return;
 	}
-	if ((argc == 5 && !strcmp(cmd, "configure")) ||
-	    (argc >= 6 && !strcmp(cmd, "set"))) {
-		if (argc == 5) {
-			const char *kv[2] = { "size", argv[4] };
-			ctx->rc = set_settings(argv[2], argv[3], 2, kv);
-		} else {
-			ctx->rc =
-				set_settings(argv[2], argv[3], argc - 4,
-				             (const char *const *)(argv + 4));
-		}
+	if (argc >= 6 && !strcmp(cmd, "set")) {
+		ctx->rc = set_settings(argv[2], argv[3], argc - 4,
+		                       (const char *const *)(argv + 4));
 		return;
 	}
-	if (!strcmp(cmd, "preview") || !strcmp(cmd, "component-preview")) {
+	if (!strcmp(cmd, "preview")) {
 		if (argc < 3 || argc > 5)
 			return cli_err(ctx, "usage: panel-items preview ROOT "
 			                    "[HEIGHT] [SECONDS]\n");
@@ -463,11 +455,8 @@ run_cli(void *arg)
 		if (argc == 5 && !mkd_panel_parse_double_range(
 					 argv[4], 0.0, HUGE_VAL, 1, &duration))
 			return cli_err(ctx, "Invalid duration\n");
-		ctx->rc = cmd[0] == 'c' ?
-		                  runPanelPreview(STR(argv[2]), (int)height,
-		                                  duration) :
-		                  runIntegratedPanel(STR(argv[2]), duration,
-		                                     (int)height);
+		ctx->rc = runIntegratedPanel(STR(argv[2]), duration,
+		                             (int)height);
 		return;
 	}
 	if ((argc == 3 || argc == 4) && !strcmp(cmd, "panel")) {

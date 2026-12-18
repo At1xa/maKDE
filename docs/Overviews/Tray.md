@@ -78,7 +78,7 @@ One grid holds every owner's items, excluding the Control Centre expander:
 | 7 + expander | 236 | 2 | 214 |
 | 3, no expander | 94 | 2 | none |
 
-`src/panel/tray-grid.c` and `src/panel/tray-expander.h` own layout calculations.
+`src/panel/tray-grid.c` and `src/panel/tray-applets.c` own layout calculations.
 The expander draws `arrow-down` on `top` panels and `arrow-up` on `bottom` panels.
 `src/menubar/status.c` uses these metrics until host cells arrive; full cell
 bounds define hover and clicks.

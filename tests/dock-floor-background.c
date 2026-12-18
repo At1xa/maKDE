@@ -144,12 +144,8 @@ Z0(unsigned long, bg_dock_frames_tiles)
 Z0(unsigned long, bg_dock_frames_regions)
 Z0(unsigned long, bg_dock_frames_rectangles)
 Z0(int, mkd_dock_server_away)
-Z0(int, mkd_menubar_fade_active)
-Z0(int, mkd_menubar_fade_install)
-Z0(const char *, mkd_menubar_fade_error)
 V0(bg_dock_frames_restore)
 V0(mkd_dock_server_release)
-V0(mkd_menubar_fade_restore)
 int
 bg_dock_frames_retire(const char **e UN)
 {
@@ -158,11 +154,6 @@ bg_dock_frames_retire(const char **e UN)
 void
 mkd_dock_server_on_return(void (*h)(void) UN)
 {
-}
-void
-mkd_menubar_fade_stats(struct mkd_menubar_fade_stats *o)
-{
-	memset(o, 0, sizeof(*o));
 }
 int
 mkd_dock_server_handoff(const char *s UN, char *o UN, size_t sz UN)
