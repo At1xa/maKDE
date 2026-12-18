@@ -1369,7 +1369,8 @@ host_apply_panel_visibility(id self, id window, const SPT *target,
 	BOOL visible;
 	if (!window)
 		return NO;
-	mkd_panel_bg_set_visible(window, want && on_space);
+	mkd_panel_bg_set_visible(
+		window, want && (on_space || !target || !target->fullscreen));
 	visible = mkd_visible(window);
 	if (!want) {
 		if (s->unoccluded_windows)
@@ -1462,14 +1463,11 @@ host_update_occlusion(id self, id window)
 	           OCCLUSION_VISIBLE) != 0;
 	if (visible == (mkd_has(s->unoccluded_windows, window) != 0))
 		return;
-	mkd_panel_bg_set_visible(window, visible);
-	if (visible) {
+	mkd_panel_bg_set_visible(
+		window, target.fullscreen ? visible : mkd_visible(window));
+	if (visible)
 		mkd_add(s->unoccluded_windows, window);
-		if (!target.fullscreen) {
-			host_refresh_mat(window);
-			MV(CLS("CATransaction"), "flush");
-		}
-	} else
+	else
 		MV1(s->unoccluded_windows, "removeObject:", id, window);
 }
 static id
@@ -2075,16 +2073,14 @@ host_sync_panel_visibility(id self, BOOL refresh_non_fs, BOOL refresh_mat,
 			host_set_vis(self, w, &t, active, rv);
 			want_mat = active && rv > 0.0 && mkd_visible(w);
 		} else if (refresh_non_fs && active) {
+			BOOL was_vis = mkd_visible(w);
 			set_reveal(s, i, 1.0);
 			host_position_reveal_window(self, i, w, t, 1.0);
 			host_set_vis(self, w, &t, YES, 1.0);
-			want_mat = mkd_visible(w);
+			want_mat = !was_vis && mkd_visible(w);
 		} else {
 			set_reveal(s, i, 1.0);
-			mkd_panel_bg_set_visible(
-				w, refresh_non_fs ?
-					   NO :
-					   (active && mkd_visible(w)));
+			mkd_panel_bg_set_visible(w, mkd_visible(w));
 		}
 		if (refresh_mat && want_mat) {
 			host_refresh_mat(w);
