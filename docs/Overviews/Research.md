@@ -10,9 +10,11 @@ Exact-build native analysis with Ghidra, ipsw and LuaJIT wrappers.
 
 `scripts/reverse.lua sym SYMBOL [IMAGE]`
 
-`scripts/reverse.lua disass TARGET VADDR_OR_SYMBOL [--cache]`
+`scripts/reverse.lua disass TARGET VADDR_OR_SYMBOL [...] [--cache]`
 
 `scripts/reverse.lua objc TARGET [CLASS]`
+
+`scripts/reverse.lua lldb lookup|disass|expr ITEM [...] [--dlopen TARGET ...] [--bin PATH] [--no-cache]`
 
 `scripts/reverse.lua ipsw [ARG ...]`
 
@@ -49,11 +51,18 @@ verifies and extracts the pinned archives (`java`, `ghidra` 12.2, `reva` and
   `ApplySwiftABI.java` afterward.
 
 - `scripts/reverse.lua sym`, `disass` and `objc`: Runs `ipsw` under `LC_ALL=C` with
-  clean routing across dyld cache frameworks and standalone binaries. `sym`
-  demangles Swift symbols and passes `--` before selector names. `disass` uses
-  `-q` by default (or `cache/` with `--cache`) and prepends an `[abi]` line for
-  `x20`, `d0..d3` or `q0..q3` usage. `objc` dumps class interfaces from the dyld
-  cache or standalone binaries.
+  clean routing across dyld cache frameworks, arbitrary framework paths and
+  standalone binaries (including `MenuBarAgent`). `sym` demangles Swift symbols
+  and passes `--` before selector names. `disass` accepts one or more addresses
+  or symbols and uses `-q` by default (`--cache` enables `cache/`). `disass`
+  prepends an `[abi]` line for `x20`, `d0..d3` or `q0..q3` usage. `objc` dumps class
+  interfaces from the dyld cache or standalone binaries.
+
+- `scripts/reverse.lua lldb`: Runs one batched `lldb --batch` session against a
+  local debuggable binary (`build/panel-items` by default, or `--bin`). Pass
+  `--dlopen TARGET` to load private frameworks. Output strips LLDB startup
+  noise, annotates Swift symbols and ABI registers, and caches `lookup` and
+  `disass` under `cache/lldb/<OSBUILD>/`.
 
 Tool downloads, extracted images and projects live under `$MKD_RESEARCH`:
 `downloads`, `tools`, `binaries`, `cache`, `projects` and `decompiled`. Save
@@ -89,6 +98,15 @@ scripting stays disabled unless `--allow-scripting` is passed. Resolve Mach-O
 symbols and imports via `scripts/reverse.lua sym` and pass raw hex addresses to
 ReVa.
 
+ReVa MCP schemas enforce strict fields:
+
+- `list-project-files`: requires `folderPath` (use `'/'` for root).
+- `get-symbols`: takes `programPath`, `startIndex`, `maxCount` and
+  `filterDefaultNames` (no `filter` key).
+- `get-decompilation`: takes `programPath` and `functionNameOrAddress` (start
+  with `limit: 20` or `signatureOnly: true`).
+- `find-import-references`: takes `programPath` and `importName`.
+
 ## Files
 
 `$MKD_RESEARCH` (default `~/Library/mkd-re`) holds downloads, research
@@ -120,6 +138,12 @@ tools (`tools`).
 `scripts/reverse.lua disass WindowManager 0x10047a85c`
 
 `scripts/reverse.lua objc SkyLight`
+
+`scripts/reverse.lua objc MenuBarAgent WorkspaceController`
+
+`scripts/reverse.lua lldb lookup 'openWithOptions|menuWindowFrame'`
+
+`scripts/reverse.lua lldb disass '+[NSMenu(MenuBarAgent) _triggerActionForItemID:source:completionHandler:]'`
 
 `scripts/reverse.lua mcp`
 

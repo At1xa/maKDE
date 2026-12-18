@@ -7,7 +7,7 @@ local localdir = R.localdir
 local scripts = os.getenv('MKD_GHIDRA_SCRIPTS') or ((os.getenv('HOME') or '') .. '/ghidra_scripts')
 local repo_scripts = R.root .. '/scripts'
 local dsc_path = '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e'
-local index_order = {'WindowServer', 'WindowManager', 'Dock', 'ControlCenter', 'SkyLight', 'QuartzCore', 'HIToolbox', 'AppKit'}
+local index_order = {'WindowServer', 'WindowManager', 'Dock', 'ControlCenter', 'MenuBarAgent', 'SkyLight', 'QuartzCore', 'HIToolbox', 'AppKit'}
 local images = {
 	SkyLight = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight',
 	AppKit = '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit',
@@ -17,6 +17,7 @@ local images = {
 local standalone = {
 	ControlCenter = '/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter',
 	Dock = '/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock',
+	MenuBarAgent = '/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent',
 	WindowManager = '/System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager',
 	WindowServer = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer',
 }
@@ -302,6 +303,33 @@ local function index(targets, seconds, overwrite)
 		end
 	end
 end
+local function resolve_target(target)
+	if images[target] then return 'dsc', images[target] end
+	if standalone[target] then
+		local extracted = localdir .. '/binaries/' .. target
+		if R.exists(extracted) then return 'macho', extracted end
+		if R.exists(standalone[target]) then return 'macho', standalone[target] end
+		error('Run reverse extract first: ' .. extracted, 0)
+	end
+	if R.exists(target) then return 'macho', target end
+	if target:sub(1, 1) == '/' then return 'dsc', target end
+	local priv = '/System/Library/PrivateFrameworks/' .. target .. '.framework/Versions/A/' .. target
+	local pub = '/System/Library/Frameworks/' .. target .. '.framework/Versions/A/' .. target
+	if R.exists(priv) then return 'macho', priv end
+	if R.exists(pub) then return 'macho', pub end
+	return 'dsc', target
+end
+local function resolve_dlopen(target)
+	if images[target] then return images[target] end
+	if standalone[target] then return standalone[target] end
+	if target:sub(1, 1) == '/' then return target end
+	if R.exists(target) then return R.absolute(target) end
+	local priv = '/System/Library/PrivateFrameworks/' .. target .. '.framework/Versions/A/' .. target
+	local pub = '/System/Library/Frameworks/' .. target .. '.framework/Versions/A/' .. target
+	if R.exists('/System/Library/PrivateFrameworks/' .. target .. '.framework') then return priv end
+	if R.exists('/System/Library/Frameworks/' .. target .. '.framework') then return pub end
+	return priv
+end
 local function sym(symbol, image)
 	assert(symbol and symbol ~= '', 'usage: reverse sym <SYMBOL_OR_SELECTOR> [IMAGE]')
 	assert(R.exists(dsc_path), 'Missing dyld shared cache: ' .. dsc_path)
@@ -324,6 +352,9 @@ local function analyze_disass_abi(lines)
 	local floats, float_seen = {}, {}
 	for _, line in ipairs(lines) do
 		local mnem, raw_ops = line:match('^0x%x+:%s+[%x%s]+%s+(%S+)%s*(.*)$')
+		if not mnem then
+			mnem, raw_ops = line:match('^%s*0x%x+%s+<[^>]+>:%s+(%S+)%s*(.*)$')
+		end
 		if mnem then
 			mnem = mnem:lower()
 			local ops = raw_ops:gsub('%s*;.*$', ''):gsub('%s*//.*$', '')
@@ -367,10 +398,9 @@ local function analyze_disass_abi(lines)
 	if #floats > 0 then parts[#parts + 1] = 'uses ' .. table.concat(floats, ', ') end
 	return '[abi] ' .. table.concat(parts, '; ')
 end
-local function disass(target, expr, use_cache)
-	assert(target and expr, 'usage: reverse disass <TARGET> <VADDR_OR_SYMBOL> [--cache]')
-	local is_dsc = images[target] ~= nil
-	assert(is_dsc or standalone[target], 'unknown target: ' .. target)
+local function disass_one(target, expr, use_cache)
+	local kind, resolved = resolve_target(target)
+	local is_dsc = (kind == 'dsc')
 	local argv
 	if is_dsc then
 		assert(R.exists(dsc_path), 'Missing dyld shared cache: ' .. dsc_path)
@@ -378,13 +408,11 @@ local function disass(target, expr, use_cache)
 		if expr:match('^0[xX]%x+$') then
 			argv[#argv + 1] = '--vaddr'; argv[#argv + 1] = expr
 		else
-			argv[#argv + 1] = '--symbol-image'; argv[#argv + 1] = images[target]
+			argv[#argv + 1] = '--symbol-image'; argv[#argv + 1] = resolved
 			argv[#argv + 1] = '--symbol'; argv[#argv + 1] = expr
 		end
 	else
-		local binary = localdir .. '/binaries/' .. target
-		assert(R.exists(binary), 'Run reverse extract first: ' .. binary)
-		argv = {'macho', 'disass', binary}
+		argv = {'macho', 'disass', resolved}
 		if expr:match('^0[xX]%x+$') then
 			argv[#argv + 1] = '--vaddr'; argv[#argv + 1] = expr
 		else
@@ -394,42 +422,170 @@ local function disass(target, expr, use_cache)
 	if use_cache then
 		local cache_dir = localdir .. '/cache'
 		R.mkdir(cache_dir)
+		local cname = target:gsub('[^%w%._%-]', '_')
 		argv[#argv + 1] = '--cache'
-		argv[#argv + 1] = cache_dir .. '/' .. (is_dsc and 'dsc.a2s' or (target .. '.a2s'))
+		argv[#argv + 1] = cache_dir .. '/' .. (is_dsc and 'dsc.a2s' or (cname .. '.a2s'))
 	else
 		argv[#argv + 1] = '-q'
 	end
 	argv[#argv + 1] = '--demangle'
 	local r = ipsw_run(argv, {capture = true, capture_err = true})
 	if r.err ~= '' then io.stderr:write(r.err) end
-	assert(r.ok, 'ipsw disass failed (' .. r.code .. ')')
+	assert(r.ok, 'ipsw disass failed (' .. r.code .. ') for ' .. expr)
 	local lines = {}
 	for line in r.out:gmatch('[^\n]+') do lines[#lines + 1] = line end
 	local abi = analyze_disass_abi(lines)
 	if abi then print(abi) end
 	for _, line in ipairs(annotate_swift_lines(lines)) do print(line) end
 end
+local function disass(target, exprs, use_cache)
+	assert(target and #exprs > 0, 'usage: reverse disass <TARGET> <VADDR_OR_SYMBOL> [...] [--cache]')
+	for idx, expr in ipairs(exprs) do
+		if #exprs > 1 then print('=== ' .. expr .. ' ===') end
+		disass_one(target, expr, use_cache)
+	end
+end
 local function objc_dump(target, class_name)
 	assert(target, 'usage: reverse objc <TARGET> [CLASS]')
-	if images[target] then
+	local kind, resolved = resolve_target(target)
+	if kind == 'dsc' then
 		assert(R.exists(dsc_path), 'Missing dyld shared cache: ' .. dsc_path)
-		local argv = {'class-dump', dsc_path, images[target], '--demangle'}
+		local argv = {'class-dump', dsc_path, resolved, '--demangle'}
 		if class_name and class_name ~= '' then
 			argv[#argv + 1] = '--class'; argv[#argv + 1] = class_name
 		end
 		local r = ipsw_run(argv, {inherit = true})
 		os.exit(r.code)
 	else
-		assert(standalone[target], 'unknown target: ' .. target)
-		local binary = localdir .. '/binaries/' .. target
-		assert(R.exists(binary), 'Run reverse extract first: ' .. binary)
 		if class_name and class_name ~= '' then
-			local r = ipsw_run({'class-dump', binary, '--class', class_name, '--demangle'}, {inherit = true})
+			local r = ipsw_run({'class-dump', resolved, '--class', class_name, '--demangle'}, {inherit = true})
 			os.exit(r.code)
 		end
-		local r = ipsw_run({'macho', 'info', '-o', binary}, {inherit = true})
+		local r = ipsw_run({'macho', 'info', '-o', resolved}, {inherit = true})
 		os.exit(r.code)
 	end
+end
+local function lldb_quote(s)
+	return '"' .. s:gsub('\\', '\\\\'):gsub('"', '\\"') .. '"'
+end
+local function find_lldb_host(explicit)
+	if explicit then
+		assert(R.exists(explicit), 'Missing --bin host binary: ' .. explicit)
+		return explicit
+	end
+	local candidates = {
+		R.root .. '/build/panel-items',
+		R.root .. '/build/mkd',
+		R.root .. '/build/dock-call',
+	}
+	for _, p in ipairs(candidates) do
+		if R.exists(p) then return p end
+	end
+	error('No debuggable host binary found in build/; run make build or pass --bin PATH', 0)
+end
+local function lldb_batch(mode, items, dlopens, host_bin, use_cache)
+	assert(mode == 'lookup' or mode == 'disass' or mode == 'expr',
+		'usage: reverse lldb lookup|disass|expr <ITEM> [...] [--dlopen TARGET ...] [--bin PATH] [--no-cache]')
+	assert(#items > 0, 'reverse lldb ' .. mode .. ' requires at least one item')
+	local build = os_build()
+	local resolved_dl = {}
+	for _, d in ipairs(dlopens) do resolved_dl[#resolved_dl + 1] = resolve_dlopen(d) end
+	local cache_file
+	if use_cache and mode ~= 'expr' then
+		local key_src = table.concat({build, mode, table.concat(resolved_dl, '\0'), table.concat(items, '\0')}, '\1')
+		local key = proc.sha256(key_src)
+		local cache_dir = localdir .. '/cache/lldb/' .. build
+		R.mkdir(cache_dir)
+		cache_file = cache_dir .. '/' .. key .. '.txt'
+		if R.exists(cache_file) then
+			io.write(R.read(cache_file))
+			return
+		end
+	end
+	local bin = find_lldb_host(host_bin)
+	local argv = {
+		'/usr/bin/xcrun', 'lldb', '--batch', '--no-lldbinit',
+		'-o', 'settings set auto-confirm true',
+		'-o', 'file ' .. lldb_quote(bin),
+		'-o', 'b main',
+		'-o', 'run --help',
+	}
+	for _, path in ipairs(resolved_dl) do
+		argv[#argv + 1] = '-o'
+		argv[#argv + 1] = 'expr -l objc -- (void *)dlopen(' .. lldb_quote(path) .. ', 2)'
+	end
+	local cmds = {}
+	for _, item in ipairs(items) do
+		local cmd
+		if mode == 'lookup' then
+			cmd = 'image lookup -rn ' .. lldb_quote(item)
+		elseif mode == 'disass' then
+			if item:match('^0[xX]%x+$') then
+				cmd = 'disassemble -a ' .. item
+			else
+				cmd = 'disassemble -n ' .. lldb_quote(item)
+			end
+		else
+			cmd = 'expr -l objc -- ' .. item
+		end
+		cmds[#cmds + 1] = {item = item, cmd = cmd}
+		argv[#argv + 1] = '-o'
+		argv[#argv + 1] = cmd
+	end
+	argv[#argv + 1] = '-o'
+	argv[#argv + 1] = 'kill'
+	local r = proc.run(argv, {in_path = '/dev/null', capture = true, capture_err = true, timeout_ms = 60000})
+	if not r.ok then
+		if r.err ~= '' then io.stderr:write(r.err) end
+		error('lldb batch failed (' .. tostring(r.code) .. ')', 0)
+	end
+	local sections, cur = {}, nil
+	local cmd_idx = 0
+	for line in (r.out .. '\n'):gmatch('([^\n]*)\n') do
+		local prompt_cmd = line:match('^%(lldb%)%s+(.*)$')
+		if prompt_cmd then
+			local matched = nil
+			for j = cmd_idx + 1, #cmds do
+				if prompt_cmd == cmds[j].cmd then
+					matched = j
+					break
+				end
+			end
+			if matched then
+				cmd_idx = matched
+				cur = {item = cmds[matched].item, lines = {}}
+				sections[#sections + 1] = cur
+			else
+				cur = nil
+			end
+		elseif cur then
+			cur.lines[#cur.lines + 1] = line
+		end
+	end
+	local out = {}
+	for _, sec in ipairs(sections) do
+		while #sec.lines > 0 and sec.lines[#sec.lines] == '' do
+			sec.lines[#sec.lines] = nil
+		end
+		if #sections > 1 then out[#out + 1] = '=== ' .. sec.item .. ' ===' end
+		if mode == 'disass' then
+			local abi = analyze_disass_abi(sec.lines)
+			if abi then out[#out + 1] = abi end
+		end
+		for _, line in ipairs(annotate_swift_lines(sec.lines)) do
+			out[#out + 1] = line
+		end
+	end
+	local rendered = table.concat(out, '\n') .. (#out > 0 and '\n' or '')
+	if r.err ~= '' then
+		for line in r.err:gmatch('[^\n]+') do
+			if not line:find('unable to resolve breakpoint', 1, true) then
+				io.stderr:write(line, '\n')
+			end
+		end
+	end
+	if cache_file and #out > 0 then R.write(cache_file, rendered) end
+	io.write(rendered)
 end
 local usage = table.concat({
 	'usage:',
@@ -437,8 +593,9 @@ local usage = table.concat({
 	'  reverse index [TARGET ...] [--analysis-seconds N] [--overwrite]',
 	'  reverse mcp [PROJECT] [--port N] [--allow-scripting]',
 	'  reverse sym <SYMBOL_OR_SELECTOR> [IMAGE]',
-	'  reverse disass <TARGET> <VADDR_OR_SYMBOL> [--cache]',
+	'  reverse disass <TARGET> <VADDR_OR_SYMBOL> [...] [--cache]',
 	'  reverse objc <TARGET> [CLASS]',
+	'  reverse lldb lookup|disass|expr <ITEM> [...] [--dlopen TARGET ...] [--bin PATH] [--no-cache]',
 	'  reverse ipsw [ARG ...]',
 	'  reverse analyze|decompile|symbols TARGET [ARGUMENT ...] [--analysis-seconds N]',
 }, '\n')
@@ -462,16 +619,40 @@ R.main(function()
 		return
 	end
 	if arg[1] == 'disass' then
-		local target, expr, use_cache
+		local target, exprs, use_cache = nil, {}, false
 		for i = 2, #arg do
 			local value = arg[i]
 			if value == '--cache' then use_cache = true
 			elseif value:sub(1, 2) == '--' then error('unknown option: ' .. value, 0)
 			elseif not target then target = value
-			elseif not expr then expr = value
-			else error('unexpected argument: ' .. value, 0) end
+			else exprs[#exprs + 1] = value end
 		end
-		disass(target, expr, use_cache)
+		disass(target, exprs, use_cache)
+		return
+	end
+	if arg[1] == 'lldb' then
+		local mode = arg[2]
+		local items, dlopens, host_bin, use_cache, i = {}, {}, nil, true, 3
+		while i <= #arg do
+			local value = arg[i]
+			if value == '--dlopen' then
+				i = i + 1
+				assert(arg[i] and arg[i] ~= '', '--dlopen requires a target or path')
+				dlopens[#dlopens + 1] = arg[i]
+			elseif value == '--bin' then
+				i = i + 1
+				assert(arg[i] and arg[i] ~= '', '--bin requires a path')
+				host_bin = arg[i]
+			elseif value == '--no-cache' then
+				use_cache = false
+			elseif value:sub(1, 2) == '--' then
+				error('unknown option: ' .. value, 0)
+			else
+				items[#items + 1] = value
+			end
+			i = i + 1
+		end
+		lldb_batch(mode, items, dlopens, host_bin, use_cache)
 		return
 	end
 	if arg[1] == 'objc' then
