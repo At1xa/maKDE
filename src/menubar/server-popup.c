@@ -226,8 +226,46 @@ static thaw_win_fn fn_thaw;
 static reg_retain_fn fn_reg_retain;
 static reg_release_fn fn_reg_release;
 static volatile struct mkd_ws_popup_anchor *anchor_shm;
-static int in_order_hook;
+static uint64_t expired_anchor_seq;
+static uintptr_t hook_tids[8];
 static int hold_active;
+
+static int
+hook_enter(void)
+{
+	uintptr_t self = (uintptr_t)pthread_self();
+	int i, slot = -1;
+
+	for (i = 0; i < 8; i++) {
+		uintptr_t v = __atomic_load_n(&hook_tids[i], __ATOMIC_ACQUIRE);
+		if (v == self)
+			return -1;
+		if (!v && slot < 0)
+			slot = i;
+	}
+	if (slot >= 0) {
+		uintptr_t zero = 0;
+		if (__atomic_compare_exchange_n(&hook_tids[slot], &zero, self,
+		                                0, __ATOMIC_ACQ_REL,
+		                                __ATOMIC_RELAXED))
+			return slot;
+	}
+	for (i = 0; i < 8; i++) {
+		uintptr_t zero = 0;
+		if (__atomic_compare_exchange_n(&hook_tids[i], &zero, self, 0,
+		                                __ATOMIC_ACQ_REL,
+		                                __ATOMIC_RELAXED))
+			return i;
+	}
+	return -1;
+}
+
+static void
+hook_leave(int slot)
+{
+	if (slot >= 0 && slot < 8)
+		__atomic_store_n(&hook_tids[slot], 0, __ATOMIC_RELEASE);
+}
 
 static struct {
 	uint64_t seq;
@@ -532,7 +570,8 @@ anchor_read_active(struct mkd_ws_popup_anchor *a, uint64_t *now_out)
 	if (!shm)
 		return 0;
 	cur_seq = __atomic_load_n(&shm->seq, __ATOMIC_ACQUIRE);
-	if (!cur_seq) {
+	if (!cur_seq || cur_seq == __atomic_load_n(&expired_anchor_seq,
+	                                           __ATOMIC_RELAXED)) {
 		clear_active_if_set();
 		return 0;
 	}
@@ -544,6 +583,8 @@ anchor_read_active(struct mkd_ws_popup_anchor *a, uint64_t *now_out)
 	}
 	now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 	if (now > a->deadline_ns) {
+		__atomic_store_n(&expired_anchor_seq, a->seq,
+		                 __ATOMIC_RELEASE);
 		clear_active_if_set();
 		return 0;
 	}
@@ -819,15 +860,14 @@ on_order_list(void *conn, const uint32_t *wids, const int *ops,
 	uint32_t *fr = (uint32_t *)(uintptr_t)rel_wids;
 	uint32_t post_wids[1 + MAX_CHILD_WINS];
 	int so[ORDER_STACK_CAP], *fo = (int *)(uintptr_t)ops;
-	int fcnt = (int)count, rc, n_post = 0, aok = 0;
+	int fcnt = (int)count, rc, n_post = 0, aok = 0, hslot = -1;
 	struct mkd_ws_popup_anchor a;
 	uint64_t now = 0;
 	uint32_t i;
 
 	dispatch_group_enter(mkd_calls());
 	if (!wids || !ops || !rel_wids || !count || !fn_win_by_id ||
-	    !fn_win_bounds ||
-	    __atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
+	    !fn_win_bounds || (hslot = hook_enter()) < 0) {
 		rc = ((order_list_fn)hooks[HK_ORD].cont)(
 			conn, wids, ops, rel_wids, count, space_switch);
 		dispatch_group_leave(mkd_calls());
@@ -993,7 +1033,7 @@ on_order_list(void *conn, const uint32_t *wids, const int *ops,
 					active_popup.child_wids[i];
 		}
 	}
-	__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
+	hook_leave(hslot);
 	rc = fcnt > 0 ? ((order_list_fn)hooks[HK_ORD].cont)(conn, fw, fo, fr,
 	                                                    (uint32_t)fcnt,
 	                                                    space_switch) :
@@ -1017,13 +1057,15 @@ on_set_level(void *win, void *conn, int level, short sublevel)
 {
 	dispatch_group_enter(mkd_calls());
 	((set_level_fn)hooks[HK_LVL].cont)(win, conn, level, sublevel);
-	if (level == 101 && win && fn_win_bounds &&
-	    !__atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
-		struct mkd_ws_popup_anchor a;
+	if (level == 101 && win && fn_win_bounds) {
+		int hslot = hook_enter();
+		if (hslot >= 0) {
+			struct mkd_ws_popup_anchor a;
 
-		if (anchor_read_active(&a, NULL))
-			anchor_place_win(conn, win, &a, 0, NULL, -1);
-		__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
+			if (anchor_read_active(&a, NULL))
+				anchor_place_win(conn, win, &a, 0, NULL, -1);
+			hook_leave(hslot);
+		}
 	}
 	dispatch_group_leave(mkd_calls());
 }
@@ -1065,13 +1107,15 @@ on_shape_window(void *win, void *r1, void *r2, int flags)
 		}
 	}
 	rc = ((shape_win_fn)hooks[HK_SHP].cont)(win, r1, r2, flags);
-	if (win && fn_win_bounds &&
-	    !__atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
-		struct mkd_ws_popup_anchor a;
+	if (win && fn_win_bounds) {
+		int hslot = hook_enter();
+		if (hslot >= 0) {
+			struct mkd_ws_popup_anchor a;
 
-		if (anchor_read_active(&a, NULL))
-			anchor_place_win(NULL, win, &a, 0, NULL, -1);
-		__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
+			if (anchor_read_active(&a, NULL))
+				anchor_place_win(NULL, win, &a, 0, NULL, -1);
+			hook_leave(hslot);
+		}
 	}
 	dispatch_group_leave(mkd_calls());
 	return rc;
@@ -1086,20 +1130,23 @@ on_move_list(void *conn, const uint32_t *wids, uint32_t count, void *extra,
 	dispatch_group_enter(mkd_calls());
 	r = ((move_list_fn)hooks[HK_MOV].cont)(conn, wids, count, extra, dx,
 	                                       dy);
-	if (wids && count > 0 && fn_win_by_id && fn_win_bounds &&
-	    !__atomic_exchange_n(&in_order_hook, 1, __ATOMIC_ACQ_REL)) {
-		struct mkd_ws_popup_anchor a;
-		uint32_t i;
+	if (wids && count > 0 && fn_win_by_id && fn_win_bounds) {
+		int hslot = hook_enter();
+		if (hslot >= 0) {
+			struct mkd_ws_popup_anchor a;
+			uint32_t i;
 
-		if (anchor_read_active(&a, NULL)) {
-			for (i = 0; i < count; i++) {
-				if (!wids[i])
-					continue;
-				anchor_place_win(conn, fn_win_by_id(wids[i]),
-				                 &a, 0, NULL, -1);
+			if (anchor_read_active(&a, NULL)) {
+				for (i = 0; i < count; i++) {
+					if (!wids[i])
+						continue;
+					anchor_place_win(conn,
+					                 fn_win_by_id(wids[i]),
+					                 &a, 0, NULL, -1);
+				}
 			}
+			hook_leave(hslot);
 		}
-		__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
 	}
 	dispatch_group_leave(mkd_calls());
 	return r;
@@ -1150,11 +1197,18 @@ static int
 hover_filter_armed(void)
 {
 	const volatile struct mkd_ws_popup_anchor *shm;
+	uint64_t seq;
 
 	if (__atomic_load_n(&vis_box.valid, __ATOMIC_RELAXED))
 		return 1;
 	shm = __atomic_load_n(&anchor_shm, __ATOMIC_ACQUIRE);
-	return shm && __atomic_load_n(&shm->pid, __ATOMIC_RELAXED) > 0;
+	if (!shm)
+		return 0;
+	seq = __atomic_load_n(&shm->seq, __ATOMIC_RELAXED);
+	if (!seq ||
+	    seq == __atomic_load_n(&expired_anchor_seq, __ATOMIC_RELAXED))
+		return 0;
+	return __atomic_load_n(&shm->pid, __ATOMIC_RELAXED) > 0;
 }
 
 static void
@@ -1402,6 +1456,7 @@ mkd_server_popup_destroy(void)
 
 	hold_flush_all(0);
 	hold_destroy_timer();
+	__atomic_store_n(&expired_anchor_seq, 0, __ATOMIC_RELEASE);
 	shm = __atomic_exchange_n(&anchor_shm, NULL, __ATOMIC_ACQ_REL);
 	if (shm)
 		mkd_ws_popup_anchor_unmap(shm);
@@ -1426,7 +1481,8 @@ mkd_server_popup_test_bind(const struct mkd_server_popup_test_env *env)
 	hold_flush_all(0);
 	hold_destroy_timer();
 	reset_active_popup();
-	__atomic_store_n(&in_order_hook, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&expired_anchor_seq, 0, __ATOMIC_RELEASE);
+	memset(hook_tids, 0, sizeof(hook_tids));
 	if (!env) {
 		__atomic_store_n(&anchor_shm, NULL, __ATOMIC_RELEASE);
 		hooks[HK_ORD].cont = NULL;

@@ -1,9 +1,56 @@
 /* Status item owner capture, layout publication, IPC and resident unload. */
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurface.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
+#include <mach/mach.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <ptrauth.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../inject/calls.h"
+#include "../inject/unload.h"
+#include "../objc-hook.h"
+#include "../objc.h"
+#include "../panel/tray-grid.h"
+#include "../util.h"
 #include "arm64-match.h"
-#include "status-internal.h"
+#include "image-uuid.h"
+#include "menu-control.h"
+#include "menubar-ipc.h"
+#include "native-events.h"
+#include "panel-geometry.h"
+#include "popup-anchor.h"
+#include "popup-hold.h"
+#include "popup-place.h"
+#include "popup-session.h"
+#include "remote.h"
+#include "spaces.h"
+#include "status-ax.h"
+#include "status-events.h"
+#include "status-lifecycle.h"
 #include "status-menus.h"
+#include "status-model.h"
+#include "status-order.h"
+#include "status-pixels.h"
+#include "status-render.h"
+#include "status-transport.h"
+#include "status-windows.h"
+#include "surface.h"
+#include "work-area.h"
+#include "status-internal.h"
 
 #define STRINGIFY(a) #a
 #define STRINGIFY_VALUE(a) STRINGIFY(a)
@@ -914,7 +961,7 @@ hitem(id w, id it, id rt, id btn, Class px, int wind)
 	CFRelease(rt);
 }
 static void
-host(id w)
+host_in(id w, id nat_items)
 {
 	id btn = 0, it, lg, ow, wr;
 	Class px;
@@ -927,7 +974,7 @@ host(id w)
 	    !mkd_status_contract())
 		return;
 	if (!isrep(it) && (mkd_kind(it, SSI) || mkd_kind(it, LSI)) &&
-	    !mkd_has(mkd_status_native_items(), it))
+	    !mkd_has(nat_items ? nat_items : mkd_status_native_items(), it))
 		return;
 	it = natitem(w, &btn, 1),
 	px = it ? mkproxy(object_getClass(btn), 0) : Nil;
@@ -978,9 +1025,14 @@ host(id w)
 		      is_btn ? 0 : mkd_status_requires_window(ow));
 }
 static void
+host(id w)
+{
+	host_in(w, 0);
+}
+static void
 adopt(void)
 {
-	Class wc = objc_getClass(SBW);
+	Class wc = (Class)CLS(SBW);
 	id ws, w, nat, it;
 	unsigned long i, n;
 	if (!wc)
@@ -991,11 +1043,11 @@ adopt(void)
 	for (i = 0, n = mkd_count(nat); i < n; i++)
 		if (!isrep((it = mkd_at(nat, i))) &&
 		    (w = mkd_obj_getter(it, "_window")) && !eby(EB_WN, w, 0))
-			host(w);
+			host_in(w, nat);
 	ws = mkd_copy(MID(NSApp, "windows"));
 	for (i = 0, n = mkd_count(ws); i < n; i++)
 		if (IS((w = mkd_at(ws, i)), wc) && !eby(EB_WN, w, 0))
-			host(w);
+			host_in(w, nat);
 	CFRelease(ws);
 }
 static void

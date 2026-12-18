@@ -182,16 +182,21 @@ mkd_status_contract(void)
 void *
 mkd_status_native_items(void)
 {
-	Class bar = objc_getClass("NSStatusBar");
-	Ivar iv;
+	static Ivar iv;
+	Class bar = (Class)CLS("NSStatusBar");
 	id ow, its, ls;
 	unsigned long i, n;
 	if (!pthread_main_np() ||
 	    !admit(bar, "systemStatusBar", "@16@0:8", 1, NULL) ||
-	    !admit(bar, "_statusItems", "@16@0:8", 0, NULL) ||
-	    !(iv = class_getInstanceVariable(bar, "_items")) ||
-	    strcmp(ivar_getTypeEncoding(iv), "@\"NSPointerArray\""))
+	    !admit(bar, "_statusItems", "@16@0:8", 0, NULL))
 		return NULL;
+	if (!iv) {
+		Ivar v = class_getInstanceVariable(bar, "_items");
+		if (!v ||
+		    strcmp(ivar_getTypeEncoding(v), "@\"NSPointerArray\""))
+			return NULL;
+		iv = v;
+	}
 	ow = MID((id)bar, "systemStatusBar");
 	if (!mkd_kind(ow, "NSStatusBar") ||
 	    !admit(object_getClass(ow), "_statusItems", "@16@0:8", 0, NULL))
@@ -210,17 +215,20 @@ mkd_status_native_items(void)
 int
 mkd_status_dispose_backings(void *val, void *ret)
 {
+	static Ivar iv_view, iv_win;
 	id it = val;
-	Class b = objc_getClass("NSStatusItem");
 	int r = 1;
 	if (!pthread_main_np() || !mkd_kind(it, "NSStatusItem") ||
 	    !mkd_status_contract())
 		return 0;
-	if (!mkd_kind(
-		    object_getIvar(it, class_getInstanceVariable(b, "_fView")),
-		    "NSView"))
+	if (!iv_view) {
+		Class b = (Class)CLS("NSStatusItem");
+		iv_view = class_getInstanceVariable(b, "_fView");
+		iv_win = class_getInstanceVariable(b, "_fWindow");
+	}
+	if (!mkd_kind(object_getIvar(it, iv_view), "NSView"))
 		return -1;
-	if (object_getIvar(it, class_getInstanceVariable(b, "_fWindow")))
+	if (object_getIvar(it, iv_win))
 		return 0;
 	if (ret && !dwin(it, ret))
 		r = 0;

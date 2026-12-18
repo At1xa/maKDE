@@ -1,53 +1,3 @@
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <IOSurface/IOSurface.h>
-#include <dispatch/dispatch.h>
-#include <dlfcn.h>
-#include <mach/mach.h>
-#include <math.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
-#include <ptrauth.h>
-#include <stdarg.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
-
-#include "../inject/calls.h"
-#include "../inject/unload.h"
-#include "../objc-hook.h"
-#include "../objc.h"
-#include "../panel/tray-grid.h"
-#include "image-uuid.h"
-#include "menu-control.h"
-#include "menubar-ipc.h"
-#include "native-events.h"
-#include "panel-geometry.h"
-#include "popup-anchor.h"
-#include "popup-hold.h"
-#include "popup-place.h"
-#include "popup-session.h"
-#include "remote.h"
-#include "spaces.h"
-#include "status-ax.h"
-#include "status-events.h"
-#include "status-lifecycle.h"
-#include "status-model.h"
-#include "status-order.h"
-#include "status-pixels.h"
-#include "status-render.h"
-#include "status-transport.h"
-#include "status-windows.h"
-#include "surface.h"
-#include "work-area.h"
-#include "../util.h"
-#ifndef MKD_STATUS_INTERNAL_H
-#define MKD_STATUS_INTERNAL_H
-
 #define MKD_ST_API __attribute__((visibility("hidden")))
 #define EQ(a, b) (!strcmp((a), (b)))
 #define IS(w, c) ((c) && (w) && MSG1(BOOL, (w), "isKindOfClass:", Class, (c)))
@@ -68,10 +18,12 @@
 #define IDV(e) (DT(e)->id ? DT(e)->id : (uint64_t)ewinnum(e))
 #define ECELL(d) ((d)->cell.width > 0 ? (d)->cell : (d)->pslot.size)
 #define POS(x) (isfinite(x) && (x) > 0)
-#define ELIVE(e) ((e) && DT(e)->rast && DT(e)->svis && mkd_has(mkd_st.ents, (e)))
+#define ELIVE(e) \
+        ((e) && DT(e)->rast && DT(e)->svis && mkd_has(mkd_st.ents, (e)))
 #define SCU(w) (mkd_status_scene_window(w) && !mkd_status_scene_retired(w))
-#define INVPUB() (mkd_st.awid = -1, mkd_assign((&mkd_st.psurfs), 0), schedlay())
-#define RETAG()                                                          \
+#define INVPUB() \
+        (mkd_st.awid = -1, mkd_assign((&mkd_st.psurfs), 0), schedlay())
+#define RETAG()                                                        \
         (mkd_status_banner_retire_guard(1), mkd_status_agent_retire(), \
          mkd_status_banner_retire_guard(0))
 #define DS(p) (*(p) ? (CFRelease(*(p)), *(p) = NULL) : NULL)
@@ -326,5 +278,3 @@ void mod_unhook_all(int) MKD_ST_API;
 void set_module_hooks(void) MKD_ST_API;
 void tim_recreate(id, SEL, id) MKD_ST_API;
 void tim_needs(id, SEL, id) MKD_ST_API;
-
-#endif

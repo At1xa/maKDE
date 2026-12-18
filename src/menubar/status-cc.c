@@ -1,7 +1,54 @@
 /* ControlCenter ModuleWindow and BentoBackdrop hooks. */
-#include "status-internal.h"
-#include "status-cc.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurface.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <ptrauth.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../inject/calls.h"
+#include "../inject/unload.h"
+#include "../objc-hook.h"
+#include "../objc.h"
+#include "../panel/tray-grid.h"
 #include "../panel/window-query.h"
+#include "../util.h"
+#include "image-uuid.h"
+#include "menu-control.h"
+#include "menubar-ipc.h"
+#include "native-events.h"
+#include "panel-geometry.h"
+#include "popup-anchor.h"
+#include "popup-hold.h"
+#include "popup-place.h"
+#include "popup-session.h"
+#include "remote.h"
+#include "spaces.h"
+#include "status-ax.h"
+#include "status-cc.h"
+#include "status-events.h"
+#include "status-lifecycle.h"
+#include "status-model.h"
+#include "status-order.h"
+#include "status-pixels.h"
+#include "status-render.h"
+#include "status-transport.h"
+#include "status-windows.h"
+#include "surface.h"
+#include "work-area.h"
+#include "status-internal.h"
 
 static int cc_vtime_on, cc_sw_armed;
 static uint64_t cc_vtime_ms, cc_sw_due_ms, cc_ph_due_ms[4];
@@ -305,12 +352,20 @@ mod_clear_hold(id w)
 {
 	mod_cancel_hold_tmr(w), mod_unhold_alpha(w);
 }
+struct mod_shape_cache {
+	CGRect rect;
+	uint32_t wnum;
+	int valid;
+};
+static char shkey;
+
 static void
 mod_sync_event_shape(id w, int restore)
 {
 	long wnum;
-	CGRect wf;
+	CGRect wf, target;
 	struct mod_margin *mm;
+	struct mod_shape_cache *sc;
 	id e;
 	struct PopupMargin m;
 	double top, bot;
@@ -320,10 +375,14 @@ mod_sync_event_shape(id w, int restore)
 	wf = mkd_frame(w);
 	if (wf.size.width <= 0.0 || wf.size.height <= 0.0)
 		return;
+	sc = POD(w, &shkey, struct mod_shape_cache, 1);
 	if (restore || !mkd_st.inst) {
-		mkd_panel_input_region(
-			(uint32_t)wnum,
-			CGRectMake(0.0, 0.0, wf.size.width, wf.size.height));
+		target = CGRectMake(0.0, 0.0, wf.size.width, wf.size.height);
+		if (!sc || !sc->valid || sc->wnum != (uint32_t)wnum ||
+		    !CGRectEqualToRect(sc->rect, target))
+			mkd_panel_input_region((uint32_t)wnum, target);
+		if (sc)
+			sc->valid = 0;
 		return;
 	}
 	mm = POD(w, &mkd_st.pmkey, struct mod_margin, 0);
@@ -340,9 +399,17 @@ mod_sync_event_shape(id w, int restore)
 	bot = m.bottom > 0.0 ? m.bottom : 0.0;
 	if (wf.size.height - top - bot < 40.0)
 		return;
-	mkd_panel_input_region((uint32_t)wnum,
-	                       CGRectMake(0.0, top, wf.size.width,
-	                                  wf.size.height - top - bot));
+	target = CGRectMake(0.0, top, wf.size.width,
+	                    wf.size.height - top - bot);
+	if (sc && sc->valid && sc->wnum == (uint32_t)wnum &&
+	    CGRectEqualToRect(sc->rect, target))
+		return;
+	mkd_panel_input_region((uint32_t)wnum, target);
+	if (sc) {
+		sc->rect = target;
+		sc->wnum = (uint32_t)wnum;
+		sc->valid = 1;
+	}
 }
 void
 mod_reset(id w)

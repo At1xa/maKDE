@@ -139,11 +139,38 @@ get_ag_cls(void)
 id
 mkd_obj_getter(id o, const char *s)
 {
-	SEL sl = sel_registerName(s);
-	Method m = o ? class_getInstanceMethod(object_getClass(o), sl) : NULL;
-	return m && !strcmp(method_getTypeEncoding(m), "@16@0:8") ?
-	               ((id (*)(id, SEL))objc_msgSend)(o, sl) :
-	               0;
+	static struct {
+		Class cls;
+		const char *name;
+		SEL sel;
+		int ok;
+	} cache[32];
+	Class cls;
+	size_t idx;
+	SEL sl;
+	Method m;
+	int ok;
+
+	if (!o || !s)
+		return 0;
+	cls = object_getClass(o);
+	idx = (((uintptr_t)cls >> 4) ^ ((uintptr_t)s >> 2)) & 31;
+	if (pthread_main_np() && cache[idx].cls == cls &&
+	    cache[idx].name == s)
+		return cache[idx].ok ?
+		               ((id (*)(id, SEL))objc_msgSend)(o,
+		                                               cache[idx].sel) :
+		               0;
+	sl = sel_registerName(s);
+	m = class_getInstanceMethod(cls, sl);
+	ok = m && !strcmp(method_getTypeEncoding(m), "@16@0:8");
+	if (pthread_main_np()) {
+		cache[idx].cls = cls;
+		cache[idx].name = s;
+		cache[idx].sel = sl;
+		cache[idx].ok = ok;
+	}
+	return ok ? ((id (*)(id, SEL))objc_msgSend)(o, sl) : 0;
 }
 static const char *
 u8(id v)

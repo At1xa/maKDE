@@ -1,4 +1,51 @@
 /* System Tray item click/event replay, popups and slot views. */
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurface.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <ptrauth.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../inject/calls.h"
+#include "../inject/unload.h"
+#include "../objc-hook.h"
+#include "../objc.h"
+#include "../panel/tray-grid.h"
+#include "../util.h"
+#include "image-uuid.h"
+#include "menu-control.h"
+#include "menubar-ipc.h"
+#include "native-events.h"
+#include "panel-geometry.h"
+#include "popup-anchor.h"
+#include "popup-hold.h"
+#include "popup-place.h"
+#include "popup-session.h"
+#include "remote.h"
+#include "spaces.h"
+#include "status-ax.h"
+#include "status-events.h"
+#include "status-lifecycle.h"
+#include "status-model.h"
+#include "status-order.h"
+#include "status-pixels.h"
+#include "status-render.h"
+#include "status-transport.h"
+#include "status-windows.h"
+#include "surface.h"
+#include "work-area.h"
 #include "status-internal.h"
 
 #define present(e, p) present_at((e), (p), -1.0)
@@ -312,7 +359,7 @@ capture_st_replay(id e, CGPoint pt, unsigned long btn, unsigned long mod_flags,
 	mkd_st.st_replay = (struct st_pop_replay){
 		mkd_st.st_replay.entry, pt, btn, mod_flags, ts, mkd_uptime(), 1
 	};
-	mkd_popup_hold_begin(objc_getClass("NSPopupMenuWindow"));
+	mkd_popup_hold_begin((Class)CLS("NSPopupMenuWindow"));
 }
 static int
 st_replay_dup(id e, const struct mkd_status_input *in)
@@ -432,7 +479,7 @@ st_sess_hit(CGPoint pt, int down, unsigned long btn, double ts, void *next_out,
 	clear_st_replay();
 	if (!inband(pt))
 		return MKD_POPUP_HIT_PASS;
-	mkd_popup_hold_begin(objc_getClass("NSPopupMenuWindow"));
+	mkd_popup_hold_begin((Class)CLS("NSPopupMenuWindow"));
 	return MKD_POPUP_HIT_CANCEL_REPOST;
 }
 static void
@@ -471,9 +518,8 @@ st_sess_state(int open, const void *target, void *ctx)
 			mkd_assign((&mkd_st.st_pend_m), 0);
 		if (e && mkd_has(mkd_st.ents, e)) {
 			DT(e)->open = YES;
-			if (!mkd_popup_on_show(
-				    objc_getClass("NSPopupMenuWindow"),
-				    st_menu_shown))
+			if (!mkd_popup_on_show((Class)CLS("NSPopupMenuWindow"),
+			                       st_menu_shown))
 				st_menu_shown(nil);
 		}
 		return;
@@ -674,14 +720,14 @@ ibg(id s, SEL c, CGRect r, BOOL hl)
 id
 natitem(id w, id *btn, int rep)
 {
-	Class rc = objc_getClass("NSStatusBarContentView"),
-	      bc = objc_getClass("NSStatusBarButton");
+	Class rc = (Class)CLS("NSStatusBarContentView"),
+	      bc = (Class)CLS("NSStatusBarButton");
 	id rt = MID(w, "contentView"), wr, cd, it;
 	if (!rc || !bc || !rt || object_getClass(rt) != rc ||
 	    mkd_count(MID(rt, "subviews")) != 1)
 		return 0;
 	wr = MID(MID(rt, "subviews"), "firstObject");
-	if (object_getClass(wr) != objc_getClass("NSView") ||
+	if (object_getClass(wr) != (Class)CLS("NSView") ||
 	    mkd_count(MID(wr, "subviews")) != 1)
 		return 0;
 	cd = MID(MID(wr, "subviews"), "firstObject");
@@ -700,7 +746,7 @@ natitem(id w, id *btn, int rep)
 id
 custitem(id w)
 {
-	Class rc = objc_getClass("NSStatusBarContentView");
+	Class rc = (Class)CLS("NSStatusBarContentView");
 	id rt = MID(w, "contentView"), it = mkd_obj_getter(w, "statusItem"),
 	   c;
 	if (!mkd_kind(it, "NSStatusItem") || !rc ||
@@ -975,18 +1021,26 @@ const char *
 remax(const char *arg)
 {
 	id ps = mkd_status_accessibility_request(arg), cp, e, it, hd;
-	const char *rep = "ERROR: no accessible status item.\n";
+	const char *rep = "ERROR: no accessible status item.\n", *id_str;
+	char *id_end = NULL;
+	uint64_t target_id = 0;
 	unsigned long i, n;
 	if (!ps)
 		return "ERROR: malformed accessibility action.\n";
 	if (!mkd_st.inst)
 		return rep;
-	for (cp = mkd_copy(mkd_st.ents), i = 0, n = mkd_count(cp); i < n; i++) {
+	id_str = mkd_cstr(mkd_at(ps, 0));
+	if (!id_str || !*id_str)
+		return rep;
+	target_id = strtoull(id_str, &id_end, 10);
+	if (!id_end || *id_end)
+		return rep;
+	for (cp = mkd_copy(mkd_st.ents), i = 0, n = mkd_count(cp); i < n;
+	     i++) {
 		e = mkd_at(cp, i);
 		it = mkd_ar(objc_loadWeakRetained((id *)&DT(e)->item));
 		if ((!DT(e)->rast && !DT(e)->scene) || !DT(e)->svis ||
-		    !mkd_eq(fmt("%llu", (unsigned long long)IDV(e)),
-		             mkd_at(ps, 0)))
+		    IDV(e) != target_id)
 			continue;
 		if (DT(e)->scene) {
 			if (mkd_count(ps) == 1 && prsc(e, 0))

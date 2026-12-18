@@ -585,9 +585,18 @@ sync_replicator(id rx, id ry, id tile, int nearest, CGRect bnd, CGRect tf,
 			MV1(r, "setInstanceCount:", long, n);
 		if (!c || *c != d) {
 			t3.m[12 + i] = d;
-			MV1(r, "setInstanceTransform:", struct transform3d,
-			    t3);
-			(c ? (*c = d) : 0);
+			if (c) {
+				MV1(r, "setInstanceTransform:",
+				    struct transform3d, t3);
+				*c = d;
+			} else {
+				struct transform3d cur =
+					MSG(struct transform3d, r,
+					    "instanceTransform");
+				if (memcmp(&cur, &t3, sizeof(t3)) != 0)
+					MV1(r, "setInstanceTransform:",
+					    struct transform3d, t3);
+			}
 		}
 	}
 	mkd_set_frame_if(tile, tf);

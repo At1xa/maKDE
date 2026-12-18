@@ -52,14 +52,26 @@ session_clear_repost(struct mkd_popup_session *s)
 static id
 tracker_menu(id tr)
 {
+	static Class cached_cls;
+	static Ivar cached_iv;
+	static int cached_ok;
+	Class cls;
 	Ivar rt;
 	id im;
 	if (!tr)
 		return 0;
-	if ((rt = class_getInstanceVariable(object_getClass(tr),
-	                                    "_rootMenu")) &&
-	    ivar_getTypeEncoding(rt)[0] == '@' &&
-	    (im = object_getIvar(tr, rt)))
+	cls = object_getClass(tr);
+	if (cls == cached_cls) {
+		rt = cached_ok ? cached_iv : NULL;
+	} else {
+		rt = class_getInstanceVariable(cls, "_rootMenu");
+		cached_cls = cls;
+		cached_iv = rt;
+		cached_ok = rt && ivar_getTypeEncoding(rt)[0] == '@';
+		if (!cached_ok)
+			rt = NULL;
+	}
+	if (rt && (im = object_getIvar(tr, rt)))
 		return im;
 	return mkd_responds(tr, "_firstContextualImpl") &&
 	                       mkd_responds(
@@ -180,7 +192,7 @@ session_request_switch(struct mkd_popup_session *s, const void *next)
 		return;
 	memcpy(s->pend.bytes, next, s->target_size);
 	s->has_pend = 1;
-	if ((pop_cls = objc_getClass("NSPopupMenuWindow")))
+	if ((pop_cls = (Class)CLS("NSPopupMenuWindow")))
 		mkd_popup_hold_begin(pop_cls);
 	session_cancel_current(s, 1, 0);
 }
