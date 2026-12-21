@@ -1,0 +1,147 @@
+Current architecture, native contracts and analysis tools.
+
+New to mkd? Start with [Getting Started](Getting-Started.md) for core concepts,
+safe local builds and a quick tour of the manuals.
+
+## Reading Guide
+
+- **Use mkd or switch themes**: [Mkd](../Commands/Mkd.md) and [Themes](Themes.md).
+
+- **Build and run tests safely**: [Tests](../Tools/Tests.md).
+
+- **Find which source file owns a feature**: [Implementation](Implementation.md).
+
+- **Understand the panel widgets, Dock, blur and Spaces**: [Panel](Panel.md), [Tray](Tray.md), [Dock](Dock.md), [Blur](Blur.md) and [Spaces](Spaces.md).
+
+- **Follow the Global Menu, Icon-Only Task Manager and System Tray popups**: [Menu Ownership](Menu-Ownership.md), [Popup Menu](../Library/Popup-Menu.md) and [Popup Hold](../Library/Popup-Hold.md).
+
+- **Check failure and recovery rules**: [Runtime Failures](Runtime-Failures.md).
+
+- **Track remaining work**: [The work lists](../todo/README.md) and [Status Items](Status-Items.md).
+
+- **Look up manual terms**: [Terms](Terms.md).
+
+The pages live in five section folders mapped to manual sections in `.quire/config.lua`:
+
+- Commands: Commands a user runs.
+
+- Library: The functions and classes of one module of mkd.
+
+- Overviews: How mkd is built: architecture and rules.
+
+- Tools: Work on mkd itself: tests and tools.
+
+- Internals: The Apple side: native routines with addresses, and the mkd patches to those routines.
+
+### Commands
+
+- [Mkd](../Commands/Mkd.md) — The command.
+
+### Library
+
+- [Overview Wallpaper](../Library/Overview-Wallpaper.md) — WindowManager panel fade and runtime retirement.
+
+- [WiFi Level](../Library/WiFi-Level.md) — Classify CoreWLAN RSSI into tray signal quarters.
+
+- [Frame Piece](../Library/Frame-Piece.md) — Classify uniform frame centers for colour fills.
+
+- [Space Fronts](../Library/Space-Fronts.md) — Seed unvisited Space owners from native window order.
+
+- [Menu Control](../Library/Menu-Control.md) — Commands between controllers and loaded menu runtimes.
+
+- [Native Events](../Library/Native-Events.md) — Native menu event callbacks and method-hook retirement.
+
+- [Popup Hold](../Library/Popup-Hold.md) — Preserve popup windows across a menu switch and retire hooks.
+
+- [Popup Menu](../Library/Popup-Menu.md) — Bottom and top anchored popup menu presentation.
+
+- [Status Accessibility](../Library/Status-Accessibility.md) — Public accessibility action selection for retired status items.
+
+- [Composition Cache](../Library/Composition-Cache.md) — Child views, tray state and popup geometry kept on the panel's views.
+
+- [Fade Sources](../Library/Fade-Sources.md) — The hosted tray windows that fade with the panel.
+
+- [Window Events](../Library/Window-Events.md) — The coverage-window event watcher.
+
+- [Owner Watch](../Library/Owner-Watch.md) — Call a block when an owner process exits.
+
+- [Retired Keys](../Library/Retired-Keys.md) — List the keys of a cache that are not current.
+
+- [Source Layout](../Library/Source-Layout.md) — Send each owner the frames of its sources once.
+
+- [Status Notice](../Library/Status-Notice.md) — Coalesce status registration notices and cancel queued delivery.
+
+- [Status Launch](../Library/Status-Launch.md) — Own status-injection subprocesses through panel shutdown.
+
+- [Space State](../Library/Space-State.md) — Retain panel owners and docking poses only for live Spaces.
+
+- [Update Schedule](../Library/Update-Schedule.md) — Queue one measure and one frame update at a time.
+
+- [Window Coverage](../Library/Window-Coverage.md) — Tell whether a window covers a region of the screen.
+
+### Overviews
+
+- [Getting Started](Getting-Started.md) — Build, test and navigate mkd.
+
+- [Themes](Themes.md) — Plasma themes, icon themes, folder artwork and panel configuration.
+
+- [Panel](Panel.md) — The panel host.
+
+- [Terms](Terms.md) — Words the manuals use.
+
+- [Implementation](Implementation.md) — Implementation map and ownership.
+
+- [Menu Ownership](Menu-Ownership.md) — What mkd still takes from Apple's menu bar.
+
+- [Status Items](Status-Items.md) — Status-item retirement stages.
+
+- [Tray](Tray.md) — System Tray renderer ownership, KDE cells, active highlight, click animation and native activation.
+
+- [Window Buttons](Window-Buttons.md) — Oxygen window buttons and the appearance catalogs.
+
+- [Spaces](Spaces.md) — Space assignment and reveal lifecycle.
+
+- [Dock](Dock.md) — Dock service contracts and implementation coverage.
+
+- [Blur](Blur.md) — Backdrop rendering, native admission and regression probes.
+
+- [Panel Rasters](Panel-Rasters.md) — Compact masks, cache bounds and measurement.
+
+- [Runtime Failures](Runtime-Failures.md) — Panel and menu-bar failure recovery contracts.
+
+- [Performance](Performance.md) — Performance constraints and measurement commands.
+
+- [Research](Research.md) — Native-analysis workflow and evidence requirements.
+
+- [Server Retirement](Server-Retirement.md) — Draining and unloading rebuilt WindowServer runtimes.
+
+- [Status Discovery](Status-Discovery.md) — Logical status-item identity and server-window ownership.
+
+### Tools
+
+- [Reclaim](../Tools/Reclaim.md) — Release delegated injection mappings after kernel worker exit.
+
+- [Tests](../Tools/Tests.md) — Run and write the tests.
+
+### Internals
+
+- [Dock Allocation](../Internals/Dock-Allocation.md) — Refuse native strip objects before allocation.
+
+- [Dock Minimize](../Internals/Dock-Minimize.md) — Minimize and restore ordering while Dock frames are retired.
+
+- [Menu Outputs](../Internals/Menu-Outputs.md) — WindowServer menu-bar output production and its gate.
+
+- [Menu Visibility](../Internals/Menu-Visibility.md) — WindowServer's answer to whether a Space's menu bar is visible.
+
+- [Menu Companions](../Internals/Menu-Companions.md) — Fullscreen title-bar placement while menu outputs are retired.
+
+- [Status Lifecycle](../Internals/Status-Lifecycle.md) — Native status-item registration, windows and wake.
+
+- [Window Drag](../Internals/Window-Drag.md) — WindowServer drag exclusion under the replacement panel.
+
+- [Window Tiling](../Internals/Window-Tiling.md) — WindowManager window-tiling work-area reserve under the replacement panel.
+
+- [Finder Icons](../Internals/Finder-Icons.md) — Finder URL factory hooks and IconFoundation bitmap layouts.
+
+Analysis helpers live in `scripts/`. Downloads, extracted binaries and Ghidra
+projects live under `$MKD_RESEARCH` (default `~/Library/mkd-re`).

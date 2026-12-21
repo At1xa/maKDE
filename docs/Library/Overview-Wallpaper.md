@@ -1,0 +1,66 @@
+WindowManager panel fade and window-tiling runtime lifecycle.
+
+`src/overview/overview-wallpaper.c` installs the panel fade hooks and
+`src/overview/tiling-reserve.c` installs the window-tiling work-area reserve
+hooks in WindowManager.
+The runtime leaves native Mission Control wallpaper filters, tint, layer
+production and appearance unchanged. Replacement of that native appearance
+producer remains unfinished.
+
+### Host contract
+
+On macOS 27.2.1, build 26B131, WindowManager owns Mission Control's menu-bar
+alpha override. The executable SHA-256 is
+`35f57fc7fb20241747fba5271aec0bccc2fd3ea981a418ce3596d63cec40418b`.
+
+WindowManager imports `SLSTransactionSetMenuBarSystemOverrideAlpha` and
+`SLSTransactionClearMenuBarSystemOverrideAlphas` through
+`__DATA_CONST,__auth_got` and `__TEXT,__auth_stubs`, passing
+`-1.0f` for Swift `Optional<Double>.none` clears.
+The panel host publishes window IDs through a per-user file and libnotify.
+WindowManager's sandbox denies the panel fade Mach service names.
+
+After retiring menu outputs, the privileged WindowServer helper stages
+`overview-wallpaper.dylib` under `/Library/Apple/usr/lib/makde` and loads the
+runtime into WindowManager. The imported sandbox profile permits executable
+mappings under `/Library/Apple/usr/lib`. The helper's **overview-load** command accepts only the wallpaper runtime and
+performs that load alone.
+**overview-tiling** forwards `tiling <top> <bottom> <no_dock>` to
+`mkd_overview_call("tiling", ...)` in WindowManager to update tiling reserves,
+and **overview-tiling-status** queries `mkd_overview_call("tiling-status", ...)`
+for active reserve geometry and hook counters.
+
+### Fade channel
+
+The panel and WindowManager share
+`Library/Application Support/com.apple.windowmanager/makde/panel-fade.txt`
+under the current account home directory resolved by `getpwuid_r()`.
+WindowManager's sandbox grants read and write access to that service directory.
+The runtime writes `panel-fade.status` beside the registry, including
+installation errors, registered window count and applied fade count.
+
+### Lifecycle
+
+A rebuilt runtime calls the preceding owner's retirement callback before
+installing the new fade hooks. That callback also removes appearance layers
+owned by a preceding runtime version. The replacement itself creates no
+wallpaper layers, filters, notification listener or Dock-owner process watch.
+Retirement restores the owned fade hooks and unloads after callbacks drain.
+
+**make test-overview-wallpaper** checks previous-owner
+retirement and verifies native wallpaper filters and sublayers stay unchanged.
+The fixture uses an isolated fade channel and only its own QuartzCore objects.
+
+## Files
+
+- `src/overview/overview-wallpaper.c`: Fade owner registration and runtime retirement.
+
+- `src/overview/tiling-reserve.c`: WindowManager window-tiling work-area reserve.
+
+- `src/windowserver.c`: Privileged staging and loading.
+
+## See Also
+
+- [Blur rendering](../Overviews/Blur.md)
+- [Window Tiling](../Internals/Window-Tiling.md)
+- [native analysis](../Overviews/Research.md)
