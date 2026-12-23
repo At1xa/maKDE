@@ -432,7 +432,7 @@ struct mock_http_rule {
 	const char *body;
 };
 static const char *mock_http_log_path;
-static struct mock_http_rule mock_http_rules[8];
+static struct mock_http_rule mock_http_rules[24];
 static size_t mock_http_nrules;
 static int mock_http_poison;
 
@@ -1213,6 +1213,382 @@ test_ocs_disambiguation(const char *tmp)
 	env_free(&e);
 }
 
+static void
+test_store_url_install(const char *tmp)
+{
+	static const char *const base =
+		"https://store.example.test/ocs/v1/content/data";
+	static const char *const j_col =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2111456,"
+		"\"name\":\"Commonality Sol\",\"typeid\":112,"
+		"\"downloadname1\":\"CommonalitySol.colors\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/"
+		"CommonalitySol.colors\"}]}";
+	static const char *const j_pl =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2111450,"
+		"\"name\":\"Commonality Sol\",\"typeid\":104,"
+		"\"downloadname1\":\"solplasma.tar.gz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/solplasma.tar.gz\"}]}";
+	static const char *const j_deco =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2136529,"
+		"\"name\":\"Commonality Sol\",\"typeid\":717,"
+		"\"downloadname1\":\"soldeco.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/soldeco.tar.xz\"}]}";
+	static const char *const j_ico =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2346407,"
+		"\"name\":\"Commonality Sol\",\"typeid\":132,"
+		"\"downloadname1\":\"solicons.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/solicons.tar.xz\"}]}";
+	static const char *const j_miss =
+		"{\"status\":\"failed\",\"statuscode\":999,"
+		"\"message\":\"unknown request\"}";
+	struct test_env e;
+	char id[32], *out = NULL, *err = NULL, *raw;
+	char *f_col, *t_pl, *t_deco, *t_ico;
+	CFTypeRef pj;
+
+	CHECK(parse_store_id("https://store.kde.org/p/2111456", id,
+	                     sizeof(id)) &&
+	      !strcmp(id, "2111456"));
+	CHECK(parse_store_id("https://store.kde.org/p/2111456/", id,
+	                     sizeof(id)) &&
+	      !strcmp(id, "2111456"));
+	CHECK(parse_store_id("https://www.pling.com/p/2137529?a=1#files", id,
+	                     sizeof(id)) &&
+	      !strcmp(id, "2137529"));
+	CHECK(parse_store_id("http://www.kde-look.org/s/KDE/p/2136529", id,
+	                     sizeof(id)) &&
+	      !strcmp(id, "2136529"));
+	CHECK(parse_store_id("https://www.opendesktop.org/p/2346407", id,
+	                     sizeof(id)) &&
+	      !strcmp(id, "2346407"));
+	CHECK(!parse_store_id("https://example.com/p/2111456", id,
+	                      sizeof(id)));
+	CHECK(!parse_store_id("https://evilpling.com/p/2111456", id,
+	                      sizeof(id)));
+	CHECK(!parse_store_id("https://store.kde.org/p/abc", id, sizeof(id)));
+	CHECK(!parse_store_id("https://store.kde.org/p/", id, sizeof(id)));
+	CHECK(!parse_store_id("Commonality Sol", id, sizeof(id)));
+
+	env_init(&e, tmp, "u");
+	test_write_textf(
+		e.cfg, "config.json",
+		"{\"theme\":\"oxygen\",\"panel\":{\"thickness\":48}}\n");
+	test_write_textf(e.data, "kde/plasma/desktoptheme/oxygen/colors",
+	                 "[Colors:Window]\nBackgroundNormal=20,20,20\n"
+	                 "ForegroundNormal=230,230,230\n");
+	test_write_textf(e.data, "kde/plasma/desktoptheme/breeze/colors",
+	                 "[Colors:Window]\nBackgroundNormal=239,240,241\n");
+	test_write_textf(e.data, "kde/icons/oxygen/index.theme",
+	                 "[Icon Theme]\nName=Oxygen\n");
+
+	f_col = pathf("%s/CommonalitySol.colors", e.pkg);
+	test_write_text(f_col,
+	                "[Colors:Window]\nBackgroundNormal=178,195,212\n"
+	                "ForegroundNormal=20,25,30\n"
+	                "[Colors:Selection]\nBackgroundNormal=90,120,160\n"
+	                "ForegroundNormal=255,250,240\n");
+	make_store_pkg(&e, "solplasma", "64,72,80", "240,240,240",
+	               "100,150,200", "255,255,255");
+	t_pl = pathf("%s/solplasma.tar.gz", e.tar);
+
+	test_write_textf(e.pkg, "deco-bundle/commonalitysol/close.svg",
+	                 "<svg/>");
+	make_mock_tar(e.tar, "soldeco.tar.xz", e.pkg, "deco-bundle");
+	t_deco = pathf("%s/soldeco.tar.xz", e.tar);
+
+	test_write_textf(e.pkg, "ico-bundle/commonality/index.theme",
+	                 "[Icon Theme]\nName=Commonality\n");
+	make_mock_tar(e.tar, "solicons.tar.xz", e.pkg, "ico-bundle");
+	t_ico = pathf("%s/solicons.tar.xz", e.tar);
+
+	mock_http_reset(e.curl_log, 0);
+	mock_http_add("/content/data/2111456?format=json", NULL, j_col);
+	mock_http_add("/content/data/2111450?format=json", NULL, j_pl);
+	mock_http_add("/content/data/2136529?format=json", NULL, j_deco);
+	mock_http_add("/content/data/2346407?format=json", NULL, j_ico);
+	mock_http_add("/content/data/999999999?format=json", NULL, j_miss);
+	mock_http_add("/files/CommonalitySol.colors", f_col, NULL);
+	mock_http_add("/files/solplasma.tar.gz", t_pl, NULL);
+	mock_http_add("/files/soldeco.tar.xz", t_deco, NULL);
+	mock_http_add("/files/solicons.tar.xz", t_ico, NULL);
+
+	/* 1. Direct color-scheme URL installs and applies onto active theme.
+	 */
+	test_write_text(e.curl_log, "");
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+	             "https://store.kde.org/p/2111456", "-n", NULL) == 0 &&
+	      !*err);
+	CHECK(strstr(out, "Theme: CommonalitySol"));
+	CHECK(file_has(e.curl_log, NULL, "/content/data/2111456?format=json",
+	               "/files/CommonalitySol.colors", NULL));
+	CHECK(test_is_filef(e.data,
+	                    "kde/color-schemes/CommonalitySol.colors"));
+	CHECK(file_has(e.cfg, "themes/CommonalitySol.json",
+	               "\"colorScheme\": \"CommonalitySol\"",
+	               "\"plasmaTheme\": \"oxygen\"", NULL));
+	CHECK(test_is_filef(e.data, "cache/commonalitysol-default-" CACHE_TAG
+	                            "/theme.meta"));
+	raw = read_rel(e.cfg, "config.json");
+	pj = json_decode(raw);
+	free(raw);
+	CHECK(pj && near_rgb_json(json_get(pj, "panel"), "background", 178,
+	                          195, 212));
+	jfree(pj);
+
+	/* 2. Direct Pling desktop-theme URL installs and switches theme. */
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+	             "https://www.pling.com/p/2111450/", "-n", NULL) == 0 &&
+	      !*err);
+	CHECK(file_has(e.cfg, "themes/solplasma.json",
+	               "\"plasmaTheme\": \"solplasma\"", NULL));
+
+	/* 3. -d <URL> installs Aurorae decoration onto active theme. */
+	test_write_text(e.calls_log, "");
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err, "-d",
+	             "https://store.kde.org/p/2136529", "-n", NULL) == 0 &&
+	      !*err);
+	CHECK(file_has(e.calls_log, NULL, "aurorae-export", "commonalitysol",
+	               NULL));
+	CHECK(file_has(e.cfg, "themes/solplasma.json",
+	               "\"decoration\":", "commonalitysol", NULL));
+
+	/* 4. Direct icon-theme URL updates active theme icons, keeping deco.
+	 */
+	test_write_text(e.calls_log, "");
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+	             "https://store.kde.org/p/2346407", "-n", NULL) == 0 &&
+	      !*err);
+	CHECK(file_has(e.calls_log, NULL, "icon-export icons --icons ",
+	               "icons/commonality", NULL));
+	CHECK(file_has(e.cfg, "themes/solplasma.json",
+	               "\"iconTheme\": \"commonality\"", "commonalitysol",
+	               NULL));
+
+	/* 5. Direct Aurorae URL without -d applies decoration to active theme.
+	 */
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+	             "https://store.kde.org/p/2136529", "-n", NULL) == 0 &&
+	      !*err);
+
+	/* 6. Error paths: unsupported host, missing ID, non-deco URL for -d.
+	 */
+	test_write_text(e.curl_log, "");
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+	             "https://example.com/p/2111456", "-n", NULL) == 1 &&
+	      strstr(err, "unsupported KDE Store URL") &&
+	      file_eq(e.curl_log, ""));
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+	             "https://store.kde.org/p/999999999", "-n", NULL) == 1 &&
+	      strstr(err, "KDE Store item not found: 999999999"));
+	CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err, "-d",
+	             "https://store.kde.org/p/2111456", "-n", NULL) == 1 &&
+	      strstr(err, "decoration not found"));
+
+	free(f_col);
+	free(t_pl);
+	free(t_deco);
+	free(t_ico);
+	free(out);
+	free(err);
+	env_free(&e);
+}
+
+static void
+test_lnf_fallback_subcomponents(const char *tmp)
+{
+	static const char *const base =
+		"https://store.example.test/ocs/v1/content/data";
+	static const char *const j_empty = "{\"status\":\"ok\",\"data\":[]}";
+	static const char *const j_lnf_id =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2137529,"
+		"\"name\":\"Commonality Sol\",\"typeid\":722,"
+		"\"downloadname1\":\"commsol-global.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/"
+		"commsol-global.tar.xz\"}]}";
+	static const char *const j_multi =
+		"{\"status\":\"ok\",\"data\":["
+		"{\"id\":2111456,\"name\":\"Commonality Sol\",\"typeid\":112,"
+		"\"downloadname1\":\"CommonalitySol.colors\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/CommonalitySol.colors\"},"
+		"{\"id\":2137529,\"name\":\"Commonality Sol\",\"typeid\":722,"
+		"\"downloadname1\":\"commsol-global.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/commsol-global.tar.xz\"}"
+		"]}";
+	static const char *const j_pl =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2111450,"
+		"\"name\":\"Commonality Sol\",\"typeid\":104,"
+		"\"downloadname1\":\"commsol-plasma.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/"
+		"commsol-plasma.tar.xz\"}]}";
+	static const char *const j_col =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2111456,"
+		"\"name\":\"Commonality Sol\",\"typeid\":112,"
+		"\"downloadname1\":\"CommonalitySol.colors\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/"
+		"CommonalitySol.colors\"}]}";
+	static const char *const j_ico =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2346407,"
+		"\"name\":\"Commonality Sol\",\"typeid\":132,"
+		"\"downloadname1\":\"commsol-icons.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/commsol-icons.tar.xz\"}]}";
+	static const char *const j_deco =
+		"{\"status\":\"ok\",\"data\":[{\"id\":2136529,"
+		"\"name\":\"Commonality Sol\",\"typeid\":717,"
+		"\"downloadname1\":\"commsol-aurorae.tar.xz\","
+		"\"downloadlink1\":"
+		"\"https://store.example.test/files/commsol-aurorae.tar.xz\"}"
+		"]}";
+	struct test_env e;
+	char *out = NULL, *err = NULL;
+	char *t_lnf, *t_pl, *f_col, *t_ico, *t_deco;
+	int pass;
+
+	for (pass = 0; pass < 2; pass++) {
+		env_init(&e, tmp, pass ? "fb-name" : "fb-url");
+		test_write_textf(e.cfg, "config.json",
+		                 "{\"panel\":{\"thickness\":48}}\n");
+		test_write_textf(e.data,
+		                 "kde/plasma/desktoptheme/breeze/colors",
+		                 "[Colors:Window]\n"
+		                 "BackgroundNormal=239,240,241\n");
+
+		test_write_textf(
+			e.pkg,
+			"lnf-bundle/com.example.commonalitysol/metadata.json",
+			"{\"KPlugin\":{\"Id\":\"com.example.commonalitysol\","
+			"\"Name\":\"Commonality Sol\"}}\n");
+		test_write_textf(
+			e.pkg,
+			"lnf-bundle/com.example.commonalitysol/contents/"
+			"defaults",
+			"[plasmarc][Theme]\nname=commonalitysol\n"
+			"[kdeglobals][General]\nColorScheme=CommonalitySol\n"
+			"[kdeglobals][Icons]\nTheme=commonality\n"
+			"[kwinrc][org.kde.kdecoration2]\n"
+			"theme=__aurorae__svg__commonalitysol\n");
+		make_mock_tar(e.tar, "commsol-global.tar.xz", e.pkg,
+		              "lnf-bundle");
+		t_lnf = pathf("%s/commsol-global.tar.xz", e.tar);
+
+		test_write_textf(e.pkg,
+		                 "pl-bundle/commonalitysol/widgets/"
+		                 "panel-background.svg",
+		                 "<svg/>");
+		test_write_textf(
+			e.pkg, "pl-bundle/commonalitysol/colors",
+			"[Colors:Window]\nBackgroundNormal=178,195,212\n"
+			"ForegroundNormal=20,25,30\n");
+		make_mock_tar(e.tar, "commsol-plasma.tar.xz", e.pkg,
+		              "pl-bundle");
+		t_pl = pathf("%s/commsol-plasma.tar.xz", e.tar);
+
+		f_col = pathf("%s/CommonalitySol.colors", e.pkg);
+		test_write_text(
+			f_col,
+			"[Colors:Window]\nBackgroundNormal=178,195,212\n"
+			"ForegroundNormal=20,25,30\n"
+			"[Colors:Selection]\nBackgroundNormal=90,120,160\n"
+			"ForegroundNormal=255,250,240\n");
+
+		test_write_textf(e.pkg,
+		                 "ico-bundle/commonality-icons-32/index.theme",
+		                 "[Icon Theme]\nName=Commonality\n");
+		make_mock_tar(e.tar, "commsol-icons.tar.xz", e.pkg,
+		              "ico-bundle");
+		t_ico = pathf("%s/commsol-icons.tar.xz", e.tar);
+
+		test_write_textf(e.pkg, "deco-bundle/commonalitysol/close.svg",
+		                 "<svg/>");
+		make_mock_tar(e.tar, "commsol-aurorae.tar.xz", e.pkg,
+		              "deco-bundle");
+		t_deco = pathf("%s/commsol-aurorae.tar.xz", e.tar);
+
+		mock_http_reset(e.curl_log, 0);
+		mock_http_add("/content/data/2137529?format=json", NULL,
+		              j_lnf_id);
+		mock_http_add(
+			"categories=722x104x112&search=Commonality%20Sol&",
+			NULL, j_multi);
+		mock_http_add("categories=104&search=commonalitysol&", NULL,
+		              j_empty);
+		mock_http_add("categories=112&search=CommonalitySol&", NULL,
+		              j_empty);
+		mock_http_add("categories=132&search=commonality&", NULL,
+		              j_empty);
+		mock_http_add("categories=717x114&search=commonalitysol&",
+		              NULL, j_empty);
+		mock_http_add("categories=104&search=Commonality%20Sol&", NULL,
+		              j_pl);
+		mock_http_add("categories=112&search=Commonality%20Sol&", NULL,
+		              j_col);
+		mock_http_add("categories=132&search=Commonality%20Sol&", NULL,
+		              j_ico);
+		mock_http_add("categories=717x114&search=Commonality%20Sol&",
+		              NULL, j_deco);
+		mock_http_add("/files/commsol-global.tar.xz", t_lnf, NULL);
+		mock_http_add("/files/commsol-plasma.tar.xz", t_pl, NULL);
+		mock_http_add("/files/CommonalitySol.colors", f_col, NULL);
+		mock_http_add("/files/commsol-icons.tar.xz", t_ico, NULL);
+		mock_http_add("/files/commsol-aurorae.tar.xz", t_deco, NULL);
+
+		CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+		             pass ? "Commonality Sol" :
+		                    "https://store.kde.org/p/2137529",
+		             "-n", NULL) == 0 &&
+		      !*err);
+		CHECK(test_is_filef(
+			e.data,
+			"kde/plasma/desktoptheme/commonalitysol/colors"));
+		CHECK(test_is_filef(
+			e.data, "kde/color-schemes/CommonalitySol.colors"));
+		CHECK(test_is_filef(
+			e.data, "kde/icons/commonality-icons-32/index.theme"));
+		CHECK(test_is_filef(
+			e.data,
+			"kde/aurorae/themes/commonalitysol/close.svg"));
+		CHECK(file_has(e.calls_log, NULL, "aurorae-export",
+		               "commonalitysol", "icon-export icons --icons ",
+		               "icons/commonality-icons-32", NULL));
+		CHECK(file_has(
+			e.cfg,
+			pass ? "themes/Commonality-Sol.json" :
+			       "themes/com.example.commonalitysol.json",
+			"\"lookAndFeel\": \"com.example.commonalitysol\"",
+			"\"plasmaTheme\": \"commonalitysol\"",
+			"\"colorScheme\": \"CommonalitySol\"",
+			"\"iconTheme\": \"commonality\"",
+			"\"decoration\":", NULL));
+
+		/* Offline rebuild resolves versioned icon dir via index.theme.
+		 */
+		mock_http_reset(e.curl_log, 1);
+		CHECK(run_sw(&e, "MKD_KDE_STORE_URL", base, &out, &err,
+		             "com.example.commonalitysol", "-r", "-n",
+		             NULL) == 0 &&
+		      !*err);
+
+		free(t_lnf);
+		free(t_pl);
+		free(f_col);
+		free(t_ico);
+		free(t_deco);
+		env_free(&e);
+	}
+	free(out);
+	free(err);
+}
+
 struct loopback_srv {
 	int fd;
 	volatile int stop;
@@ -1294,6 +1670,8 @@ main(void)
 	test_export_cache_and_64_reload_algebra(tmp);
 	test_breeze_fetch_and_librsvg_hint(tmp);
 	test_ocs_disambiguation(tmp);
+	test_store_url_install(tmp);
+	test_lnf_fallback_subcomponents(tmp);
 	test_libcurl_loopback(tmp);
 	if (old_tmp) {
 		CHECK(setenv("TMPDIR", old_tmp, 1) == 0);

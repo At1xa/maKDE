@@ -152,7 +152,7 @@ Those keys are only reverted when disabled in that file or via
 
 ### Themes and icons
 
-- **-t** [**-s** | **-l** | *NAME*] [**-a** *COLOR*] [**-d** *DECO*] [**-n**] [**-r**]:
+- **-t** [**-s** | **-l** | *NAME* | *URL*] [**-a** *COLOR*] [**-d** *DECO*] [**-n**] [**-r**]:
   Theme: show, list or switch the active KDE theme (default **-s**).
   Passing **-a**, **-d** or **-r** without *NAME* updates the active theme from
   `~/.config/makde/config.json` and reloads active modules unless **-n** is given.
@@ -160,10 +160,15 @@ Those keys are only reverted when disabled in that file or via
   packages and exported assets live in `~/.local/share/makde/`.
   A missing *NAME* installs from `invent.kde.org` or the KDE Store when one
   match exists.
+
+  A KDE Store or Pling *URL* (`https://store.kde.org/p/<id>` or
+  `https://www.pling.com/p/<id>`) fetches and applies that package directly.
+  Supported packages include Global Themes, Plasma Desktop Themes, colour
+  schemes, icon themes and Aurorae decorations.
   - **-s**: Show the active theme, its components and asset status.
   - **-l**: List configured theme definitions and discovered KDE packages.
   - **-a** *COLOR*: Override accent colour (`#RRGGBB`, `R,G,B`, or `none`).
-  - **-d** *DECO*: Select an Aurorae window decoration.
+  - **-d** *DECO*: Select an Aurorae window decoration by name or store URL.
   - **-n**: Skip reloading active modules after switching.
   - **-r**: Force re-exporting cached theme assets.
 
@@ -239,6 +244,7 @@ Switch themes, tune multiple panel settings in one reload, and theme icons:
 ```sh
 mkd -tl
 mkd -t breeze -a '#3daee9'
+mkd -t https://store.kde.org/p/2111456
 mkd -p size 64 blur 0 location bottom
 mkd -ti 1
 ```

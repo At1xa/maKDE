@@ -26,14 +26,21 @@ Switch to an installed Plasma theme or fetch one from KDE sources
 ```sh
 mkd -tl
 mkd -t breeze
+mkd -t https://store.kde.org/p/2111456
 mkd -ts
 ```
 
 When a requested name is missing locally, **mkd -t** installs an exact or
 unique remote match automatically.
 Ambiguous queries print close matches instead of guessing.
+
+Pass a KDE Store or Pling product URL (`https://store.kde.org/p/<id>` or
+`https://www.pling.com/p/<id>`) to install that package directly.
+This supports Global Themes (auto-fetching missing companion components),
+Plasma Desktop Themes, colour schemes, icon themes and Aurorae decorations.
 Pass **-a** *COLOR* (`#RRGGBB`, `R,G,B`, or `none`) to override the colour
-accent or **-d** *DECO* to select a window decoration.
+accent or **-d** *DECO* (decoration name or store URL) to select a window
+decoration.
 Pass **-n** to skip live reloads, or **-r** to force asset re-export.
 
 ## Icon Themes and Folder Artwork

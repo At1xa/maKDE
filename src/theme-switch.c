@@ -66,6 +66,13 @@
 #define PK(e, s, l, d) \
         (NE(ev = getenv(e)) ? ev : NE(s) ? (s) : NE(l) ? (l) : (d))
 extern char **environ;
+enum {
+	PKG_LNF = 0,
+	PKG_PLASMA = 1,
+	PKG_COLOR = 2,
+	PKG_DECO = 3,
+	PKG_ICON = 4
+};
 struct kde_source {
 	const char *name, *ver, *url;
 };
@@ -75,8 +82,9 @@ struct pkg_walk {
 };
 struct ctx {
 	char *rt, *sf, *da, *kd, *as, *ca, *cg, *pj, *ds, *vd, hex[8];
+	char *url_title, *deco_owned, *icon_owned;
 	struct vec dirs;
-	const char *deco;
+	const char *deco, *icon_override;
 	CURL *curl;
 	int ha, rgb[3], vb, nr, rb;
 };
@@ -86,9 +94,11 @@ int (*theme_exec_hook)(char *const av[], char *const ep[], const char *lg,
 struct spec {
 	char *name;
 	char *lnf_id;
+	char *lnf_name;
 	char *plasma_name;
 	char *color_name;
 	char *icon_name;
+	char *deco_name;
 	char *plasma_dir;
 	char *color_file;
 	char *scheme_color_file;
@@ -106,9 +116,11 @@ spec_free(struct spec *s)
 		return;
 	free(s->name);
 	free(s->lnf_id);
+	free(s->lnf_name);
 	free(s->plasma_name);
 	free(s->color_name);
 	free(s->icon_name);
+	free(s->deco_name);
 	free(s->plasma_dir);
 	free(s->color_file);
 	free(s->scheme_color_file);
@@ -164,15 +176,18 @@ static const char *const lk_ini[12] = { "plasmarc][Theme",
                                         "kdeglobals][General",
                                         "font" };
 static const char usg[] =
-	"usage: mkd [-v] -t [-s | -l | NAME] [-a COLOR] [-d DECO] [-n] [-r]\n"
+	"usage: mkd [-v] -t [-s | -l | NAME | URL] [-a COLOR] [-d DECO] "
+	"[-n] [-r]\n"
 	"   or: mkd [-v] -t -i [1 | 0 | -s] [NAME...]\n\n"
 	"Show, list or switch the KDE Plasma theme (default -s).\n"
-	"Missing NAME installs an exact or unique match from KDE sources.\n\n"
+	"Missing NAME installs an exact or unique match from KDE sources.\n"
+	"URL installs directly from a KDE Store or Pling /p/<id> page.\n\n"
 	"Options:\n"
 	"   -s               Status: show active theme and asset state\n"
 	"   -l               List: show configured and installed themes\n"
 	"   -a COLOR         Accent: #RRGGBB, R,G,B or none\n"
-	"   -d DECO          Decoration: Aurorae window decoration name\n"
+	"   -d DECO          Decoration: Aurorae decoration name or store "
+	"URL\n"
 	"   -n               No reload: do not reload active modules\n"
 	"   -r               Rebuild: re-export cached theme assets\n"
 	"   -i [1|0|-s]      Icons: theme app and folder icons (see 'mkd "
@@ -446,6 +461,41 @@ kplug_m(const char *dir, const char *n, const char *a1, const char *a2)
 	return m;
 }
 static char *
+kplug_name(const char *dir)
+{
+	static const char *const dk[1] = { "Name" };
+	char p[PATH_MAX], v[256], *raw, *dv[1] = { 0 }, *out = 0;
+	CFTypeRef rt, kp;
+
+	if (SN(p, PATH_MAX, "%s/%s", dir, "metadata.json") &&
+	    (raw = read_text(p))) {
+		rt = json_decode(raw);
+		free(raw);
+		if (IS_T(kp = json_get(rt, "KPlugin"), Dictionary) &&
+		    jtext_buf(kp, "Name", v, sizeof(v)))
+			out = copy_string(v);
+		jfree(rt);
+	}
+	if (!out && SN(p, PATH_MAX, "%s/%s", dir, "metadata.desktop") &&
+	    ini_r(p, "Desktop Entry", dk, dv, 1))
+		out = dv[0];
+	return out;
+}
+static int
+icon_m(const char *dir, const char *n)
+{
+	static const char *const dk[1] = { "Name" };
+	char p[PATH_MAX], *dv[1] = { 0 };
+	int m = 0;
+
+	if (SN(p, PATH_MAX, "%s/%s", dir, "index.theme") &&
+	    ini_r(p, "Icon Theme", dk, dv, 1)) {
+		m = mmatch(dv[0], n, 0, 0);
+		frv(dv, 1);
+	}
+	return m;
+}
+static char *
 canon_entry(const char *cd)
 {
 	char real[PATH_MAX], out[PATH_MAX], *sl;
@@ -535,7 +585,8 @@ scan_kde(const struct ctx *c, int k, const char *nm, struct vec *out)
 				                      NEQ(scol(e, sb), tg) :
 				     k == 3 ? NEQ(e, tg) ||
 				                      (oxy &&
-				                       NEQ(e, "oxygen")) :
+				                       NEQ(e, "oxygen")) ||
+				                      icon_m(cd, tg) :
 				     !k ? (snprintf(o, 256, "org.kde.%s", tg),
 				           snprintf(od, 256, "%s.desktop", o),
 				           snprintf(dk, 256, "%s.desktop", tg),
@@ -771,8 +822,98 @@ http_fetch(struct ctx *c, const char *url, const char *out_path,
 	return 0;
 }
 static int
+is_http_url(const char *s)
+{
+	return NE(s) && (!strncasecmp(s, "https://", 8) ||
+	                 !strncasecmp(s, "http://", 7));
+}
+static int
+is_store_host(const char *host, size_t len)
+{
+	static const char *const hosts[] = {
+		"store.kde.org",     "kde-look.org",   "pling.com",
+		"opendesktop.org",   "gnome-look.org", "xfce-look.org",
+		"cinnamon-look.org", "mate-look.org",  "box-look.org"
+	};
+	size_t i;
+
+	for (i = 0; i < LEN(hosts); i++) {
+		size_t hl = strlen(hosts[i]);
+		if (len == hl && !strncasecmp(host, hosts[i], hl))
+			return 1;
+		if (len > hl && host[len - hl - 1] == '.' &&
+		    !strncasecmp(host + len - hl, hosts[i], hl))
+			return 1;
+	}
+	return 0;
+}
+static int
+parse_store_id(const char *url, char *id, size_t cap)
+{
+	const char *p, *host, *path, *q;
+	size_t hlen, n = 0;
+
+	if (!is_http_url(url) || !id || cap < 2)
+		return 0;
+	host = url + (strncasecmp(url, "https://", 8) == 0 ? 8 : 7);
+	path = host;
+	while (*path && *path != '/' && *path != '?' && *path != '#')
+		path++;
+	hlen = (size_t)(path - host);
+	if ((q = memchr(host, ':', hlen)))
+		hlen = (size_t)(q - host);
+	if (!hlen || !is_store_host(host, hlen))
+		return 0;
+	p = path;
+	if (!strncmp(p, "/s/", 3)) {
+		p += 3;
+		while (*p && *p != '/' && *p != '?' && *p != '#')
+			p++;
+	}
+	if (strncmp(p, "/p/", 3) != 0)
+		return 0;
+	p += 3;
+	while (isdigit((unsigned char)p[n]))
+		n++;
+	if (!n || n > 16 || n >= cap)
+		return 0;
+	if (p[n] && p[n] != '/' && p[n] != '?' && p[n] != '#')
+		return 0;
+	memcpy(id, p, n);
+	id[n] = '\0';
+	return 1;
+}
+static void
+ocs_base_url(char *out, size_t cap)
+{
+	const char *su = getenv("MKD_KDE_STORE_URL");
+	size_t n;
+
+	snprintf(out, cap, "%s",
+	         NE(su) ? su : "https://api.kde-look.org/ocs/v1/content/data");
+	n = strlen(out);
+	while (n > 0 && out[n - 1] == '/')
+		out[--n] = '\0';
+}
+static int
+ocs_cat_prio(CFTypeRef it)
+{
+	char tb[32];
+
+	if (!jtext_buf(it, "typeid", tb, sizeof(tb)))
+		return 0;
+	if (EQ(tb, "722"))
+		return 3;
+	if (EQ(tb, "104"))
+		return 2;
+	if (EQ(tb, "112"))
+		return 1;
+	return 0;
+}
+static int
 dl_inst(struct ctx *c, const char *url, const char *file, const char *fn,
-        const char *kd, const char *msg, char **inst)
+        const char *kd, const char *msg, int want_slot, char **inst,
+        int *out_slot)
 {
 	const char *bs, *on = 0;
 	char st[PATH_MAX], sb[PATH_MAX], cr[PATH_MAX], dp[PATH_MAX],
@@ -783,6 +924,7 @@ dl_inst(struct ctx *c, const char *url, const char *file, const char *fn,
 	size_t i, nr = 0, bl, el;
 	ssize_t n;
 	I(inst, *inst = 0);
+	I(out_slot, *out_slot = -1);
 	RV(!(dl = mkd_mktemp(0, "mkd-dl", 1)), -errf("mktemp failed"));
 	pkg = pathf("%s/%s", dl, file);
 	STEPF("Downloading %s...\n", msg);
@@ -806,7 +948,8 @@ dl_inst(struct ctx *c, const char *url, const char *file, const char *fn,
 		          SN(cr, PATH_MAX, "%s/%s", kd, "color-schemes") &&
 		          SN(dp, PATH_MAX, "%s/%s", cr, fm) &&
 		          (mkdir_p(cr), !mkd_copy_tree(pkg, dp, 1)),
-		  (I(inst, *inst = copy_string(scol(fm, sb))), rc = 0));
+		  (I(inst, *inst = copy_string(scol(fm, sb))),
+		   I(out_slot, *out_slot = PKG_COLOR), rc = 0));
 		goto done;
 	}
 	G(!(ex = mkd_mktemp(0, "mkd-pkg", 1)), done);
@@ -828,9 +971,17 @@ dl_inst(struct ctx *c, const char *url, const char *file, const char *fn,
 	             copy_string(bs);
 	w.kd = kd, w.er = st, w.fb = NE(fb) ? fb : "theme",
 	walk_pkg(st, 0, 0, &w);
+	if (want_slot >= 0 && want_slot < 5 && w.sl[want_slot]) {
+		I(inst, *inst = copy_string(w.sl[want_slot]));
+		I(out_slot, *out_slot = want_slot);
+		rc = 0;
+	}
 	for (i = 0; i < 5; i++) {
-		I(rc < 0 && w.sl[i],
-		  (I(inst, *inst = copy_string(w.sl[i])), rc = 0));
+		if (rc < 0 && w.sl[i]) {
+			I(inst, *inst = copy_string(w.sl[i]));
+			I(out_slot, *out_slot = (int)i);
+			rc = 0;
+		}
 		free(w.sl[i]);
 	}
 done:
@@ -854,26 +1005,95 @@ fetch_tars(struct ctx *c, const char *const *pk, size_t n, int *dl)
 		         s->ver);
 		RV(dl_inst(c, s->url, "archive.tar.gz",
 		           EQ(pk[i], "oxygen-icons") ? "oxygen.tar.gz" : pk[i],
-		           c->kd, msg, 0),
+		           c->kd, msg, -1, 0, 0),
 		   -1);
 	}
 	I(dl, *dl = 1);
 	return 0;
 }
 static int
+install_ocs_item(struct ctx *c, CFTypeRef it, const char *fallback_nm,
+                 int want_slot, int *dl, char **inst, char *title,
+                 size_t title_cap, int *out_slot)
+{
+	const char *bs, *q;
+	char lk[2048], in[256], dln[512], fm[256], msg[300], *cp;
+	int rc;
+
+	if (!jtext_buf(it, "downloadlink1", lk, sizeof(lk)))
+		return -errf("KDE Store item %s has no downloadable package",
+		             fallback_nm);
+	if (!jtext_buf(it, "name", in, sizeof(in)))
+		snprintf(in, sizeof(in), "%s", fallback_nm);
+	if (title && title_cap)
+		snprintf(title, title_cap, "%s", in);
+	if (!jtext_buf(it, "downloadname1", dln, sizeof(dln)))
+		*dln = '\0';
+	cp = copy_string(lk);
+	I((q = strpbrk(cp, "?#")), *(char *)q = 0);
+	bs = pb(cp);
+	q = NE(bs) && pkg_ext(bs, 0) >= 0 ? bs :
+	    NE(dln)                       ? pb(dln) :
+	    NE(bs) && !EQ(bs, "/")        ? bs :
+	                                    in;
+	sanitize_slug(q, fm, sizeof(fm));
+	free(cp);
+	snprintf(msg, sizeof(msg), "%s from KDE Store", in);
+	rc = dl_inst(c, lk, fm, fm, c->kd, msg, want_slot, inst, out_slot);
+	I(!rc && dl, *dl = 1);
+	return rc;
+}
+static int
+fetch_kde_id(struct ctx *c, const char *pid, int want_slot, int *dl,
+             char **inst, char *title, size_t title_cap, int *out_slot)
+{
+	char base[512], *u, *raw = 0;
+	CFTypeRef rt = 0, dt, it = 0;
+	int rc;
+
+	I(inst, *inst = 0);
+	I(out_slot, *out_slot = -1);
+	I(title && title_cap, *title = '\0');
+	RV(!NE(pid), 1);
+	RV(!c->kd, -errf("data dir required"));
+	ocs_base_url(base, sizeof(base));
+	u = pathf("%s/%s?format=json", base, pid);
+	RV(http_fetch(c, u, NULL, &raw) || !raw,
+	   (free(u), free(raw), -errf("KDE Store query failed")));
+	free(u);
+	rt = json_decode(raw);
+	free(raw);
+	RV(!IS_T(rt, Dictionary),
+	   (jfree(rt), -errf("invalid KDE Store response")));
+	dt = json_get(rt, "data");
+	if (!dt)
+		dt = json_get(json_get(rt, "ocs"), "data");
+	if (IS_T(dt, Array) && CFArrayGetCount((CFArrayRef)dt) > 0)
+		it = CFArrayGetValueAtIndex((CFArrayRef)dt, 0);
+	else if (IS_T(dt, Dictionary))
+		it = dt;
+	if (!IS_T(it, Dictionary)) {
+		jfree(rt);
+		return 1;
+	}
+	rc = install_ocs_item(c, it, pid, want_slot, dl, inst, title,
+	                      title_cap, out_slot);
+	jfree(rt);
+	return rc;
+}
+static int
 fetch_kde(struct ctx *c, const char *nm, const char *ct, int strict, int *dl,
           char **inst)
 {
-	const char *su = getenv("MKD_KDE_STORE_URL"), *bs, *q, *nd2[3],
-		   *onm = 0, *cn, *sn, *pv, *cv;
+	const char *nd2[3], *onm = 0, *cn, *sn, *pv, *cv;
 	struct mkd_sb enc = { 0 };
 	CFTypeRef rt = 0, dt, best = 0, it;
-	char lk[2048], in[256], dln[512], fm[256], tp[128], vr[64], dls[64],
-		qn[160], msg[300], *u, *raw = 0, *cp, *hkp;
+	char base[512], lk[2048], in[256], tp[128], vr[64], dls[64], qn[160],
+		*u, *raw = 0, *hkp;
 	const unsigned char *up;
 	CFIndex i, nd = 0, ni;
 	size_t nn = 0;
-	int bsc = 0, ex = 0, rc = -1, f, dk, al, sc;
+	int bsc = 0, bprio = -1, ex = 0, rc = -1, f, dk, al, sc, multi;
 	ct = NE(ct) ? ct : "722x104x112", I(inst, *inst = 0);
 	RV(!NE(nm), 1);
 	if (!EQ(ct, "717x114")) {
@@ -911,6 +1131,7 @@ fetch_kde(struct ctx *c, const char *nm, const char *ct, int strict, int *dl,
 		                (I(inst, *inst = copy_string(onm)), 0));
 	}
 	RV(!c->kd, -errf("data dir required"));
+	ocs_base_url(base, sizeof(base));
 	for (mkd_sb_adds(&enc, ""), up = (const unsigned char *)nm; *up; up++)
 		isalnum(*up) || strchr("-_.~", *up) ?
 			mkd_sb_addc(&enc, (char)*up) :
@@ -918,8 +1139,7 @@ fetch_kde(struct ctx *c, const char *nm, const char *ct, int strict, int *dl,
 	u = pathf(
 		"%s?categories=%s&search=%s&sortmode=high&pagesize=20&format="
 		"json",
-		NE(su) ? su : "https://api.kde-look.org/ocs/v1/content/data",
-		ct, enc.data);
+		base, ct, enc.data);
 	mkd_sb_free(&enc);
 	RV(http_fetch(c, u, NULL, &raw) || !raw,
 	   (free(u), free(raw), -errf("KDE Store query failed")));
@@ -931,18 +1151,23 @@ fetch_kde(struct ctx *c, const char *nm, const char *ct, int strict, int *dl,
 	dt = json_get(rt, "data"),
 	dt = dt ? dt : json_get(json_get(rt, "ocs"), "data"),
 	ni = IS_T(dt, Array) ? CFArrayGetCount((CFArrayRef)dt) : 0;
+	multi = EQ(ct, "722x104x112");
 	for (i = 0; i < ni; i++) {
 		CT(!jtext_buf(it = CFArrayGetValueAtIndex((CFArrayRef)dt, i),
 		              "downloadlink1", lk, 2048));
 		nd++;
 		cn = jtext_buf(it, "name", in, 256);
 		if (cn && NEQ(cn, nm)) {
-			best = it;
-			ex = 1;
-			i = ni;
-		} else
+			int prio = multi ? ocs_cat_prio(it) : 0;
+			if (!ex || prio > bprio) {
+				best = it;
+				ex = 1;
+				bprio = prio;
+			}
+		} else if (!ex) {
 			I((sc = cn && NCNT(cn, nm) ? 2 : 1) > bsc,
 			  (best = it, bsc = sc));
+		}
 	}
 	RV(!nd, (jfree(rt), 1));
 	if (strict && !ex && nd > 1) {
@@ -964,21 +1189,7 @@ fetch_kde(struct ctx *c, const char *nm, const char *ct, int strict, int *dl,
 		jfree(rt);
 		return -2;
 	}
-	jtext_buf(best, "downloadlink1", lk, 2048);
-	I(!jtext_buf(best, "name", in, 256), snprintf(in, 256, "%s", nm));
-	I(!jtext_buf(best, "downloadname1", dln, 512), *dln = 0);
-	cp = copy_string(lk);
-	I((q = strpbrk(cp, "?#")), *(char *)q = 0);
-	bs = pb(cp);
-	q = NE(bs) && pkg_ext(bs, 0) >= 0 ? bs :
-	    NE(dln)                       ? pb(dln) :
-	    NE(bs) && !EQ(bs, "/")        ? bs :
-	                                    in;
-	sanitize_slug(q, fm, 256);
-	free(cp);
-	snprintf(msg, 300, "%s from KDE Store", in);
-	rc = dl_inst(c, lk, fm, fm, c->kd, msg, inst);
-	I(!rc && dl, *dl = 1);
+	rc = install_ocs_item(c, best, nm, -1, dl, inst, NULL, 0, NULL);
 	jfree(rt);
 	return rc;
 }
@@ -1012,7 +1223,8 @@ parse_kde_font_family(const char *raw)
 	return out;
 }
 static int
-res_loc(const char *nm, const struct ctx *c, struct spec **out)
+res_loc_kind(const char *nm, const struct ctx *c, int want_slot,
+             struct spec **out)
 {
 	static const char *fb[3] = { "oxygen", "breeze", "breeze-dark" };
 	struct spec *s = ecalloc(1, sizeof(*s));
@@ -1022,15 +1234,16 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 	int i;
 	*out = 0;
 	s->name = copy_string(nm);
-	if ((ld = scan_kde(c, 0, nm, 0))) {
+	if ((want_slot < 0 || want_slot == PKG_LNF) &&
+	    (ld = scan_kde(c, 0, nm, 0))) {
 		lb = pb(ld);
 		s->lnf_id = copy_string(lb);
+		s->lnf_name = kplug_name(ld);
 		I(SN(df, PATH_MAX, "%s/%s", ld, "contents/defaults"),
 		  ini_r(df, 0, lk_ini, v, 6));
 		pt = v[0];
 		I(pt && EQ(pt, "default") &&
-		          mkd_starts(lb, "org.kde.breeze") &&
-		          !H("default", 1),
+		          mkd_starts(lb, "org.kde.breeze") && !H("default", 1),
 		  pt = "breeze");
 		s->plasma_name = copy_string(pt ? pt : nm);
 		s->color_name = v[1];
@@ -1039,12 +1252,14 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		s->color_file = scan_kde(c, 2, s->color_name, 0);
 		s->icon_dir = scan_kde(c, 3, s->icon_name, 0);
 		s->font = parse_kde_font_family(v[4] ? v[4] : v[5]);
+		if (v[3] && mkd_starts(v[3], "__aurorae__svg__") &&
+		    NE(v[3] + 16))
+			s->deco_name = copy_string(v[3] + 16);
 		I(v[3],
-		  s->deco_dir = fk2(c, v[3],
-		                    mkd_starts(v[3], "__aurorae__svg__") ?
-		                            v[3] + 16 :
-		                            0,
-		                    4));
+		  s->deco_dir = fk2(
+			  c, v[3],
+			  mkd_starts(v[3], "__aurorae__svg__") ? v[3] + 16 : 0,
+			  4));
 		free(v[0]);
 		free(v[3]);
 		free(v[4]);
@@ -1053,7 +1268,8 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 		*out = s;
 		return 0;
 	}
-	if ((pd = scan_kde(c, 1, nm, 0))) {
+	if ((want_slot < 0 || want_slot == PKG_PLASMA) &&
+	    (pd = scan_kde(c, 1, nm, 0))) {
 		s->plasma_name = copy_string(pb(pd));
 		s->plasma_dir = pd;
 		s->color_file = fk2(c, nm, s->plasma_name, 2);
@@ -1063,7 +1279,8 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 				0;
 		id = fk2(c, nm, s->plasma_name, 3);
 		s->deco_dir = scan_kde(c, 4, nm, 0);
-	} else if ((cf = scan_kde(c, 2, nm, 0))) {
+	} else if ((want_slot < 0 || want_slot == PKG_COLOR) &&
+	           (cf = scan_kde(c, 2, nm, 0))) {
 		struct mkd_theme_def td = { 0 };
 		if (mkd_config_active_theme(c->cg, NULL, 0, &td)) {
 			v[0] = td.plasma_theme ? copy_string(td.plasma_theme) :
@@ -1094,13 +1311,52 @@ res_loc(const char *nm, const struct ctx *c, struct spec **out)
 	return 0;
 }
 static int
-ens_c(struct ctx *c, const char *nm, const char *ct, int k, char **o, int *dl)
+res_loc(const char *nm, const struct ctx *c, struct spec **out)
 {
+	return res_loc_kind(nm, c, -1, out);
+}
+static int
+res_loc_tdef(const struct mkd_theme_def *td, const struct ctx *c,
+             struct spec **out)
+{
+	if (NE(td->look_and_feel) &&
+	    !res_loc_kind(td->look_and_feel, c, PKG_LNF, out))
+		return 0;
+	if (NE(td->plasma_theme) &&
+	    !res_loc_kind(td->plasma_theme, c, PKG_PLASMA, out))
+		return 0;
+	if (NE(td->color_scheme) &&
+	    !res_loc_kind(td->color_scheme, c, PKG_COLOR, out))
+		return 0;
+	return 1;
+}
+static int
+ens_c(struct ctx *c, const char *nm, const char *fb1, const char *fb2,
+      const char *ct, int k, char **o, int *dl)
+{
+	const char *qs[3];
 	char *in = 0;
-	int r;
+	int i, r = 1;
+
 	RV(!NE(nm) || *o, 0);
-	r = fetch_kde(c, nm, ct, 0, dl, &in);
-	return I(!r, *o = fk2(c, nm, in, k)), free(in), r < 0 ? -1 : 0;
+	qs[0] = nm;
+	qs[1] = NE(fb1) && strcasecmp(fb1, nm) ? fb1 : NULL;
+	qs[2] = NE(fb2) && strcasecmp(fb2, nm) &&
+	                        (!NE(fb1) || strcasecmp(fb2, fb1)) ?
+	                fb2 :
+	                NULL;
+	for (i = 0; i < 3; i++) {
+		if (!qs[i])
+			continue;
+		r = fetch_kde(c, qs[i], ct, 0, dl, &in);
+		if (r <= 0)
+			break;
+		free(in);
+		in = 0;
+	}
+	I(!r, *o = fk2(c, nm, in, k));
+	free(in);
+	return r < 0 ? -1 : 0;
 }
 static int
 res_spec(const char *nm, struct ctx *c, int ft, int *dl, struct spec **pre,
@@ -1108,10 +1364,9 @@ res_spec(const char *nm, struct ctx *c, int ft, int *dl, struct spec **pre,
 {
 	struct spec *s = 0;
 	char db[PATH_MAX], bn[256], *hkp, *in = 0, *sb, *dc;
-	const char *lp = "libplasma";
-	int got = 0, rc, fr;
+	const char *lp = "libplasma", *fb1, *fb2;
+	int got = dl ? *dl : 0, rc, fr;
 	*out = 0;
-	I(dl, *dl = 0);
 	if (pre && *pre) {
 		s = *pre;
 		*pre = 0;
@@ -1127,13 +1382,22 @@ res_spec(const char *nm, struct ctx *c, int ft, int *dl, struct spec **pre,
 		free(s->name);
 		s->name = copy_string(nm);
 	}
+	fb1 = s->lnf_name;
+	fb2 = s->lnf_id ? (NE(c->url_title) ? c->url_title : nm) : NULL;
 	if (ft) {
-		G(ens_c(c, s->plasma_name, "104", 1, &s->plasma_dir, &got) < 0,
+		G(ens_c(c, s->plasma_name, fb1, fb2, "104", 1, &s->plasma_dir,
+		        &got) < 0,
 		  fail);
-		G(ens_c(c, s->color_name, "112", 2, &s->color_file, &got) < 0,
+		G(ens_c(c, s->color_name, fb1, fb2, "112", 2, &s->color_file,
+		        &got) < 0,
 		  fail);
-		G(ens_c(c, s->icon_name, "132", 3, &s->icon_dir, &got) < 0,
+		G(ens_c(c, s->icon_name, fb1, fb2, "132", 3, &s->icon_dir,
+		        &got) < 0,
 		  fail);
+		if (!c->deco && !s->deco_dir && NE(s->deco_name))
+			G(ens_c(c, s->deco_name, fb1, fb2, "717x114", 4,
+			        &s->deco_dir, &got) < 0,
+			  fail);
 		G(s->plasma_dir && !H("breeze", 1) &&
 		          fetch_tars(c, &lp, 1, &got),
 		  fail);
@@ -1152,13 +1416,23 @@ res_spec(const char *nm, struct ctx *c, int ft, int *dl, struct spec **pre,
 	}
 	if (c->deco) {
 		G(!(dc = scan_kde(c, 4, c->deco, 0)) && ft &&
-		          ens_c(c, c->deco, "717x114", 4, &dc, &got) < 0,
+		          ens_c(c, c->deco, NULL, NULL, "717x114", 4, &dc,
+		                &got) < 0,
 		  fail);
 		EG(!dc, fail, "decoration not found: %s", c->deco);
 		free(s->deco_dir);
 		s->deco_dir = dc;
 	} else if (!s->deco_dir && s->plasma_name) {
 		s->deco_dir = scan_kde(c, 4, s->plasma_name, 0);
+	}
+	if (c->icon_override) {
+		char *id = scan_kde(c, 3, c->icon_override, 0);
+		EG(!id, fail, "icon theme not found: %s", c->icon_override);
+		free(s->icon_name);
+		free(s->icon_dir);
+		s->icon_name = copy_string(
+			EQ(pb(id), "oxygen-icons") ? "oxygen" : pb(id));
+		s->icon_dir = id;
 	}
 	if (s->plasma_dir && hc(s->plasma_dir, "colors", 0))
 		s->plasma_colors = pathf("%s/colors", s->plasma_dir);
@@ -1688,6 +1962,9 @@ ctx_free(struct ctx *c)
 	free(c->pj);
 	free(c->ds);
 	free(c->vd);
+	free(c->url_title);
+	free(c->deco_owned);
+	free(c->icon_owned);
 	vfree(&c->dirs);
 }
 int
@@ -1711,7 +1988,8 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 	double rgb[3];
 	uint64_t t0;
 	int md = 0, eo = 0, i, rc = 2, hu[7], any = 0, all = 1, oxy, ch,
-	    dl = 0, rel = 0, rrc, cli_accent = 0, cli_deco = 0;
+	    dl = 0, rel = 0, rrc, cli_accent = 0, cli_deco = 0, url_slot = -1,
+	    use_active = 0;
 	size_t ix;
 	c.nr = mkd_env_on("MKD_THEME_NO_RELOAD");
 	c.vb = mkd_env_on("MKD_VERBOSE");
@@ -1875,6 +2153,44 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		mkd_config_active_theme(c.cg, cur_theme, sizeof(cur_theme),
 		                        NULL);
 		mkd_sb_adds(&nm, cur_theme);
+		use_active = 1;
+	} else if (is_http_url(nm.data)) {
+		char pid[32], title[256], *inst = 0;
+		int slot = -1, fr;
+
+		EG(!parse_store_id(nm.data, pid, sizeof(pid)), sw_out,
+		   "unsupported KDE Store URL: %s", nm.data);
+		fr = fetch_kde_id(&c, pid, -1, &dl, &inst, title,
+		                  sizeof(title), &slot);
+		EG(fr > 0, sw_out, "KDE Store item not found: %s", pid);
+		if (fr < 0 || !NE(inst)) {
+			free(inst);
+			goto sw_out;
+		}
+		if (NE(title))
+			c.url_title = copy_string(title);
+		if (slot == PKG_DECO || slot == PKG_ICON) {
+			mkd_config_active_theme(c.cg, cur_theme,
+			                        sizeof(cur_theme), NULL);
+			mkd_sb_free(&nm);
+			mkd_sb_adds(&nm, cur_theme);
+			use_active = 1;
+			if (slot == PKG_DECO) {
+				if (!cli_deco) {
+					c.deco = c.deco_owned = inst;
+					cli_deco = 1;
+				} else {
+					free(inst);
+				}
+			} else {
+				c.icon_override = c.icon_owned = inst;
+			}
+		} else {
+			mkd_sb_free(&nm);
+			mkd_sb_adds(&nm, inst);
+			free(inst);
+			url_slot = slot;
+		}
 	}
 	use_nm = nm.data;
 	if (mkd_theme_def_load(c.cg, nm.data, &tdef)) {
@@ -1884,21 +2200,48 @@ mkd_theme_switch(const char *root, const char *self, const char *settings,
 		if (!cli_deco && NE(tdef.decoration))
 			c.deco = tdef.decoration;
 	}
+	if (c.deco && is_http_url(c.deco)) {
+		char dpid[32], *dinst = 0, *dc = 0;
+		int dslot = -1, fr;
+
+		EG(!parse_store_id(c.deco, dpid, sizeof(dpid)), sw_out,
+		   "unsupported KDE Store URL: %s", c.deco);
+		fr = fetch_kde_id(&c, dpid, PKG_DECO, &dl, &dinst, NULL, 0,
+		                  &dslot);
+		EG(fr > 0, sw_out, "KDE Store item not found: %s", dpid);
+		if (fr < 0) {
+			free(dinst);
+			goto sw_out;
+		}
+		if (dslot != PKG_DECO || !NE(dinst) ||
+		    !(dc = scan_kde(&c, 4, dinst, 0))) {
+			errf("decoration not found: %s", c.deco);
+			free(dc);
+			free(dinst);
+			goto sw_out;
+		}
+		free(dc);
+		free(c.deco_owned);
+		c.deco = c.deco_owned = dinst;
+	}
 	oxy = NEQ(use_nm, "oxygen") || NEQ(use_nm, "org.kde.oxygen");
-	if (!res_loc(nm.data, &c, &lsp))
-		ck = NE(lsp->lnf_id)      ? lsp->lnf_id :
+	if (!res_loc_kind(nm.data, &c, url_slot, &lsp) ||
+	    (use_active && !res_loc_tdef(&tdef, &c, &lsp)))
+		ck = lsp->scheme_only && NE(lsp->color_name) ?
+		             lsp->color_name :
+		     NE(lsp->lnf_id)      ? lsp->lnf_id :
 		     NE(lsp->plasma_name) ? lsp->plasma_name :
 		                            lsp->color_name,
 		I(NE(ck) && NEQ(nm.data, ck),
 		  (snprintf(ck_buf, sizeof(ck_buf), "%s", ck),
 		   use_nm = ck_buf)),
 		cdir = theme_cdir(&c, NE(ck) ? ck : use_nm),
-		I(!c.rb && !cache_ready(cdir) && NE(ck) && !NEQ(nm.data, ck) &&
-		          (cc = theme_cdir(&c, nm.data)),
+		I(!c.rb && !dl && !cache_ready(cdir) && NE(ck) &&
+		          !NEQ(nm.data, ck) && (cc = theme_cdir(&c, nm.data)),
 		  cache_ready(cc) ? (free(cdir), cdir = cc) : (void)free(cc));
 	else
 		cdir = theme_cdir(&c, use_nm);
-	ch = !c.rb && cache_ready(cdir);
+	ch = !c.rb && !dl && cache_ready(cdir);
 	if (ch) {
 		STEPF("Loading theme %s from %s...\n", use_nm,
 		      dpath(c.da, db));
