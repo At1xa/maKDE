@@ -27,8 +27,6 @@ test setup (`make test`).
 
 - Improve validation error messages when `config/panel.json` or
   `config/menubar.json` contains unknown keys or malformed values.
-- Document every supported key and default value in `config/panel.json` with
-  minimal copy-pasteable examples.
 
 ## macOS build verification
 

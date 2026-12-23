@@ -13,6 +13,7 @@ KWin userspace for macOS.
 <p align="center">
   <a href="#install"><b>Install</b></a> ·
   <a href="#usage"><b>Usage</b></a> ·
+  <a href="docs/Overviews/Configuration.md"><b>Configuration</b></a> ·
   <a href="#documentation"><b>Documentation</b></a> ·
   <a href="docs/ARCHITECTURE.md"><b>Architecture</b></a> ·
   <a href="#project-status"><b>Project status</b></a> ·
@@ -141,7 +142,7 @@ boundaries, and standalone tool breakdown, or run `mkd -h` / `man mkd`.
 | Installed binaries | `$PREFIX/bin/mkd`, `$PREFIX/libexec/makde` | CLI entry point, helper binaries and injected dylibs |
 | Installed data | `$PREFIX/share/makde`, `$PREFIX/share/man` | Installed runtime data and manuals |
 | User data | `~/.local/share/makde/` | Downloaded KDE packages (`kde/`), active exported `assets/` and per-theme `cache/` (default `oxygen` on first run) |
-| User settings | `~/.config/makde/` | `config.json` (active theme, saved modules, panel/menubar settings, icon overrides) and `themes/<name>.json` theme definitions (`MKD_CONFIG_DIR`, then `$XDG_CONFIG_HOME/makde`) |
+| User settings | `~/.config/makde/` | [`config.json`](docs/Overviews/Configuration.md) (active theme, saved modules, panel/menubar settings, icon overrides) and `themes/<name>.json` theme definitions (`MKD_CONFIG_DIR`, then `$XDG_CONFIG_HOME/makde`) |
 | Configuration | `config/panel.json`, `config/menubar.json`, `config/icons.tsv` | Default panel layout, menu bar rules and macOS-to-KDE icon mapping |
 | KDE sources | `vendor/` | Upstream Oxygen theme and KDE reference sources |
 | Build and research | `build/` (including test rasters in `build/assets/` and manuals in `build/man/`), `~/Library/mkd-re/`, `~/ghidra_scripts/` | Local build outputs, persistent Ghidra/`ipsw` research workspace (`$MKD_RESEARCH`) and Ghidra scripts |
@@ -169,8 +170,9 @@ hooks refuse to load instead of writing into unknown addresses.
 ## Documentation
 
 - [Getting Started](docs/Overviews/Getting-Started.md): first-time setup, architecture overview and daily workflow
+- [Configuration](docs/Overviews/Configuration.md): complete `config.json` and `themes/NAME.json` reference (all keys, values, defaults and CLI flags)
 - [Architecture](docs/ARCHITECTURE.md): process boundaries, IPC dataflows, invariants and source map
-- [Themes and Config](docs/Overviews/Themes.md): Plasma themes, icon theming, folder artwork and `panel.json`
+- [Themes](docs/Overviews/Themes.md): Plasma themes, icon theming and folder artwork
 - [docs/Home.md](docs/Home.md): full documentation index
 - [docs/Commands/Mkd.md](docs/Commands/Mkd.md): every command (`man mkd`)
 - [docs/Overviews/Research-Index.md](docs/Overviews/Research-Index.md): how mkd works

@@ -2,8 +2,9 @@ The panel host.
 
 The panel host replaces Apple's menu bar and Dock task strip with one KDE
 Plasma panel window in each Space.
-Control the panel with **mkd -p 1**, **mkd -p 0** and **mkd -p -s**, and
-configure appearance in `config/panel.json` or with **mkd -p** options.
+Control the panel with **mkd -p 1**, **mkd -p 0** and **mkd -p -s**.
+Configure appearance with **mkd -p** options or in
+`~/.config/makde/config.json`; see [Configuration](Configuration.md).
 Only the panel host changes the geometry and the animation of the panel.
 
 ### Startup

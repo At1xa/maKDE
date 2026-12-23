@@ -32,7 +32,8 @@ See [Mkd](../Commands/Mkd.md) for supported macOS builds, commands and options.
   **mkd -t** switches Plasma themes, icon themes and colour schemes without
   recompiling, writes theme definitions to `~/.config/makde/themes/`, and
   updates `~/.config/makde/config.json`.
-  See [Themes](Themes.md) and [Mkd](../Commands/Mkd.md).
+  See [Configuration](Configuration.md), [Themes](Themes.md) and
+  [Mkd](../Commands/Mkd.md).
 
 - **Offline core and exporters**: Pure-C layout, hashing and icon models build
   and test on stock macOS with SIP enabled.
@@ -77,7 +78,9 @@ mkd 0
 
 ## Where to Go Next
 
-- **Run commands, change themes or tune panel settings**: [Mkd](../Commands/Mkd.md) and [Themes](Themes.md).
+- **Run commands, edit `config.json` or switch themes**:
+  [Mkd](../Commands/Mkd.md), [Configuration](Configuration.md) and
+  [Themes](Themes.md).
 
 - **Read the codebase map and file ownership**: [Implementation](Implementation.md).
 
@@ -99,6 +102,7 @@ mkd 0
 
 ## See Also
 
+- [Configuration](Configuration.md)
 - [Implementation](Implementation.md)
 - [Mkd](../Commands/Mkd.md)
 - [Research Index](Research-Index.md)

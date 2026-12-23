@@ -18,6 +18,7 @@ The panel uses KWin 6.8's dual Kawase backdrop blur behind translucent panel
 artwork.
 Tune blur, noise and contrast with **mkd -p blur**, **mkd -p noise** and
 **mkd -p contrast**, or disable blur with **mkd -p blur off**.
+See [Configuration](Configuration.md) for all JSON keys and defaults.
 
 - **BlurStrength**: 1 to 15 (default 15, JSON `blurStrength`).
 - **Saturation**: 100 to 500 (default 150, JSON `saturation`).

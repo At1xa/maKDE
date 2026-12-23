@@ -84,7 +84,7 @@ Those keys are only reverted when disabled in that file or via
   - **fullscreen-reveal** [**1|0**]: Reveal panel on fullscreen hover (default
     `1`).
   - **font** [*NAME*|""]: Custom panel font family (empty uses system font).
-  - **font-size** [*POINTS*]: Font size, 8 to 36 (default `14`).
+  - **font-size** [*POINTS*]: Font size, 8 to 32 (default `14`).
   - **theme-font** [**1|0**]: Use theme `kdeglobals` font (default `0`).
   - **tasks** [**1|0**]: Enable Icon-Only Task Manager (default `1`).
   - **tasks-spacing** [**0|1|2**]: Task icon spacing: small, normal, large
@@ -119,7 +119,7 @@ Those keys are only reverted when disabled in that file or via
 - **-m** [**-n**] *KEY* [*VALUE*] [*KEY* [*VALUE*] ...]: Read or update
   menu-bar settings in `~/.config/makde/config.json`.
   Keys are `size` (20..64), `opacity`, `blur`, `noise`, `contrast`,
-  `floating`, `shadow`, `font`, `font-size` and `theme-font`.
+  `floating`, `font`, `font-size` and `theme-font`.
   Omitting *VALUE* prints the current value.
   Updates save once and reload an active menu bar unless **-n** is given.
 
@@ -202,10 +202,9 @@ Those keys are only reverted when disabled in that file or via
 
 ## Files
 
-- `~/.config/makde/config.json`: Active `theme` and per-module `enabled` flags
-  (`panel`, `menubar`, `dock`, `finder`, `windowButtons`, `icons`).
-  Also holds all `panel` and `menubar` settings (with `#RRGGBB` hex colors)
-  and `icons` overrides (`places`, `apps`).
+- `~/.config/makde/config.json`: Active `theme`, module `enabled` flags,
+  `panel`/`menubar` settings and `icons` overrides; see
+  [Configuration](../Overviews/Configuration.md).
 - `~/.config/makde/themes/NAME.json`: Per-theme definitions (one JSON file per
   configured or installed theme).
 - `~/.local/share/makde/`: Installed theme packages, exported `assets/` and
@@ -261,6 +260,7 @@ MKD_NO_PROFILE=1 mkd -f 1
 ## See Also
 
 - [Getting Started](../Overviews/Getting-Started.md)
+- [Configuration](../Overviews/Configuration.md)
 - [Panel](../Overviews/Panel.md)
 - [Dock](../Overviews/Dock.md)
 - [Themes](../Overviews/Themes.md)

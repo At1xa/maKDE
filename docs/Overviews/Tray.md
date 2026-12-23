@@ -69,6 +69,7 @@ Source: Plasma 6.8.4 `applets/systemtray/qml/main.qml`, `PlasmoidRegistry`,
 `SortedSystemTrayModel` and `main.xml` (Kirigami `smallSpacing=4`, `smallMedium=22`).
 `panel.systemTray` configures `enabled`, `iconSpacing` (`0..2`, default `2`),
 `scaleIconsToFit`, `reverseIconOrder`, `showAllItems`, `hiddenItems` and `shownItems`.
+See [Configuration](Configuration.md) for accepted values and built-in applet IDs.
 
 All tray and third-party items share one grid left of the expander:
 

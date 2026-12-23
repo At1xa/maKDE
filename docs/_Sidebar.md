@@ -38,6 +38,7 @@
 ### Overviews
 
 - [Blur](Overviews/Blur.md)
+- [Configuration](Overviews/Configuration.md)
 - [Dock](Overviews/Dock.md)
 - [Getting Started](Overviews/Getting-Started.md)
 - [Implementation](Overviews/Implementation.md)

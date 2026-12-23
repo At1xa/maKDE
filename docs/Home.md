@@ -32,6 +32,7 @@
 | [Window Coverage](Library/Window-Coverage.md) | Tell whether a window covers a region of the screen |
 | [Window Events](Library/Window-Events.md) | Observe coverage windows without native menu outputs |
 | [Blur](Overviews/Blur.md) | KWin backdrop rendering and validation |
+| [Configuration](Overviews/Configuration.md) | JSON configuration format, options, defaults and reload rules |
 | [Dock](Overviews/Dock.md) | Dock production and service compatibility |
 | [Getting Started](Overviews/Getting-Started.md) | Build, test and navigate mkd |
 | [Implementation](Overviews/Implementation.md) | Implementation map and ownership |

@@ -79,6 +79,8 @@ under `icons.places` and `icons.apps` in `~/.config/makde/config.json`.
 Default JSON templates live in `config/panel.json` (the 48 pt full panel) and
 `config/menubar.json` (native menu-bar styling for **mkd -m**).
 Runtime edits are saved under `panel` and `menubar` in `~/.config/makde/config.json`.
+See [Configuration](Configuration.md) for the complete `config.json` schema,
+accepted values, defaults and CLI key mapping.
 Adjust one or more common settings from the CLI without editing JSON by hand:
 
 ```sh
@@ -142,6 +144,7 @@ See [Mkd](../Commands/Mkd.md) for the complete environment variable list.
 ## See Also
 
 - [Mkd](../Commands/Mkd.md)
+- [Configuration](Configuration.md)
 - [Getting Started](Getting-Started.md)
 - [Panel](Panel.md)
 - [Window Buttons](Window-Buttons.md)

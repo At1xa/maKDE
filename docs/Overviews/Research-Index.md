@@ -5,7 +5,7 @@ safe local builds and a quick tour of the manuals.
 
 ## Reading Guide
 
-- **Use mkd or switch themes**: [Mkd](../Commands/Mkd.md) and [Themes](Themes.md).
+- **Use mkd, configure settings or switch themes**: [Mkd](../Commands/Mkd.md), [Configuration](Configuration.md) and [Themes](Themes.md).
 
 - **Build and run tests safely**: [Tests](../Tools/Tests.md).
 
@@ -82,6 +82,8 @@ The pages live in five section folders mapped to manual sections in `.quire/conf
 ### Overviews
 
 - [Getting Started](Getting-Started.md) — Build, test and navigate mkd.
+
+- [Configuration](Configuration.md) — JSON configuration schema, accepted values, defaults and CLI key mapping.
 
 - [Themes](Themes.md) — Plasma themes, icon themes, folder artwork and panel configuration.
 
