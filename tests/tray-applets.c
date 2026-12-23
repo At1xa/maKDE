@@ -854,6 +854,21 @@ test_watch_pause_resume(const char *art_root)
 	CHECK(tray_applet_state("battery", &ic, &lb) && !*ic && !*lb);
 	CHECK(tray_applet_state("controlcenter", &ic, &lb) &&
 	      !strcmp(ic, "arrow-down"));
+
+	/* On-demand monitor masks start only requested applets and stop
+	 * removed ones cleanly. */
+	CHECK(tray_applet_mon_bit("battery") == TRAY_MON_BATTERY &&
+	      tray_applet_mon_bit("wifi") == TRAY_MON_WIFI &&
+	      tray_applet_mon_bit("bluetooth") == TRAY_MON_BLUETOOTH &&
+	      tray_applet_mon_bit("controlcenter") == 0);
+	tray_applets_watch_mask(art_root, TRAY_MON_BATTERY, watch_changed,
+	                        NULL);
+	CHECK(tray_applet_state("battery", &ic, &lb) && ic && *ic);
+	CHECK(tray_applet_state("energymode", &ic, &lb) && !*ic && !*lb);
+	tray_applets_set_wanted(TRAY_MON_ENERGYMODE);
+	CHECK(tray_applet_state("battery", &ic, &lb) && !*ic && !*lb);
+	CHECK(tray_applet_state("energymode", &ic, &lb) && ic && *ic);
+	tray_applets_unwatch();
 }
 
 static int

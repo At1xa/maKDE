@@ -225,6 +225,7 @@ test_window_subscriptions(void)
 	ws_drain();
 	CHECK(ws_deliveries == 1);
 	receive_event(MKD_WIN_EVENT_REFRESH, &other, 4, (void *)events->token);
+	receive_event(MKD_WIN_EVENT_REFRESH, &other, 4, (void *)events->token);
 	ws_drain();
 	CHECK(ws_deliveries == 2 && !current_events);
 

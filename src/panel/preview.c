@@ -60,7 +60,9 @@ struct panel_preview {
 		menu_end, status_width, tray_right, tray_budget,
 		rendering_scale, mirror_clock_scale;
 	unsigned long mirror_clock_rev;
-	uint64_t mirror_clock_view_id;
+	uint64_t mirror_clock_view_id, mirror_tasks_rev;
+	void *mirror_tasks_applet;
+	pid_t mirror_tasks_pid;
 	CGRect mirror_tasks_frame, last_ax_clock_frame, mirror_clock_frame;
 	void (^tray_changed)(void);
 	int geometry_valid, draws_chrome, content_fits, clock_fits, started,
@@ -1374,22 +1376,38 @@ mkd_panel_preview_sync_mirror(id mirror_view, id primary_view,
 	m->menu_start = p->menu_start;
 	m->tray_right = p->tray_right + dw;
 	if (p->task_applet && p->content_fits && !CGRectIsEmpty(tf)) {
+		uint64_t trev =
+			mkd_icon_task_manager_mirror_rev(p->task_applet);
+		int created = 0;
+
 		if (!m->tasks_mirror_layer) {
 			id tl = mkd_view_make_layer();
 			MV1(mlayer, "addSublayer:", id, tl);
 			mkd_assign(&m->tasks_mirror_layer, tl);
 			m->mirror_tasks_hidden = 0;
+			created = 1;
 		}
 		mkd_set_frame_if(m->tasks_mirror_layer, tf);
 		if (m->mirror_tasks_hidden) {
 			MV1(m->tasks_mirror_layer, "setHidden:", BOOL, NO);
 			m->mirror_tasks_hidden = 0;
+			created = 1;
 		}
-		mkd_icon_task_manager_mirror_to_layer(
-			p->task_applet, m->tasks_mirror_layer, active_pid);
+		if (created ||
+		    m->mirror_tasks_applet != (void *)p->task_applet ||
+		    m->mirror_tasks_rev != trev ||
+		    m->mirror_tasks_pid != active_pid) {
+			mkd_icon_task_manager_mirror_to_layer(
+				p->task_applet, m->tasks_mirror_layer,
+				active_pid);
+			m->mirror_tasks_applet = (void *)p->task_applet;
+			m->mirror_tasks_rev = trev;
+			m->mirror_tasks_pid = active_pid;
+		}
 	} else if (m->tasks_mirror_layer && !m->mirror_tasks_hidden) {
 		MV1(m->tasks_mirror_layer, "setHidden:", BOOL, YES);
 		m->mirror_tasks_hidden = 1;
+		m->mirror_tasks_applet = NULL;
 	}
 	clayer = p->clock_view ? MID(p->clock_view, "layer") : 0;
 	if (clayer && p->clock_fits) {

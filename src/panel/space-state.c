@@ -195,17 +195,23 @@ mkd_space_select_owner(struct mkd_space_state *state, const char *key,
 	return e->owner;
 }
 
-void
+int
 mkd_space_forget_pid(struct mkd_space_state *state, pid_t pid)
 {
 	struct mkd_space_entry *e;
+	int changed = 0;
 
 	for (e = state->entries; e; e = e->next) {
-		if (e->front == pid)
+		if (e->front == pid) {
 			e->front = 0;
-		if (e->owner == pid)
+			changed = 1;
+		}
+		if (e->owner == pid) {
 			e->owner = 0;
+			changed = 1;
+		}
 	}
+	return changed;
 }
 
 void

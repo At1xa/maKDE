@@ -16,7 +16,7 @@ extern const CFStringRef kTISPropertyInputSourceCategory,
 	kTISNotifySelectedKeyboardInputSourceChanged,
 	kTISNotifyEnabledKeyboardInputSourcesChanged;
 
-static int kb_on;
+static int kb_on, kb_sel_observed;
 static TrayStateChanged kb_cb;
 static void *kb_ctx;
 static CFArrayRef kb_sources_cache;
@@ -150,6 +150,25 @@ tray_keyboard_display(char *ic, size_t isz, char *lb, size_t lsz)
 }
 
 static void
+kb_sync_sel_observer(int want)
+{
+	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
+
+	if (want && !kb_sel_observed) {
+		kb_sel_observed = 1;
+		CFNotificationCenterAddObserver(
+			c, &kb_on, kb_note,
+			kTISNotifySelectedKeyboardInputSourceChanged, NULL,
+			CFNotificationSuspensionBehaviorDeliverImmediately);
+	} else if (!want && kb_sel_observed) {
+		kb_sel_observed = 0;
+		CFNotificationCenterRemoveObserver(
+			c, &kb_on,
+			kTISNotifySelectedKeyboardInputSourceChanged, NULL);
+	}
+}
+
+static void
 kb_note(CFNotificationCenterRef c, void *o, CFNotificationName n,
         const void *obj, CFDictionaryRef info)
 {
@@ -162,26 +181,23 @@ kb_note(CFNotificationCenterRef c, void *o, CFNotificationName n,
 	(void)info;
 	if (n && CFEqual(n, kTISNotifyEnabledKeyboardInputSourcesChanged))
 		tray_keyboard_trim_cache();
-	if (kb_on && kb_cb) {
-		tray_keyboard_read(ic, sizeof(ic), lb, sizeof(lb));
-		kb_cb(ic, lb, kb_ctx);
+	if (kb_on) {
+		kb_sync_sel_observer(tray_keyboard_count() > 1);
+		if (kb_cb) {
+			tray_keyboard_read(ic, sizeof(ic), lb, sizeof(lb));
+			kb_cb(ic, lb, kb_ctx);
+		}
 	}
 }
 
 void
 tray_keyboard_start(TrayStateChanged cb, void *ctx)
 {
-	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
-
 	tray_keyboard_stop();
 	kb_cb = cb;
 	kb_ctx = ctx;
 	kb_on = 1;
 	kb_sources_ensure_observer();
-	CFNotificationCenterAddObserver(
-		c, &kb_on, kb_note,
-		kTISNotifySelectedKeyboardInputSourceChanged, NULL,
-		CFNotificationSuspensionBehaviorDeliverImmediately);
 	kb_note(NULL, NULL, NULL, NULL, NULL);
 }
 
@@ -197,11 +213,10 @@ tray_keyboard_stop(void)
 			kTISNotifyEnabledKeyboardInputSourcesChanged, NULL);
 		tray_keyboard_trim_cache();
 	}
+	kb_sync_sel_observer(0);
 	if (!kb_on)
 		return;
 	kb_on = 0;
-	CFNotificationCenterRemoveObserver(
-		c, &kb_on, kTISNotifySelectedKeyboardInputSourceChanged, NULL);
 	kb_cb = NULL;
 	kb_ctx = NULL;
 }

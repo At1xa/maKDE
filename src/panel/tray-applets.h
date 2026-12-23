@@ -1,9 +1,23 @@
 typedef struct TrayCell TrayCell;
 typedef void (*TrayStateChanged)(const char *, const char *, void *);
+enum {
+	TRAY_MON_BATTERY = 1U << 0,
+	TRAY_MON_BLUETOOTH = 1U << 1,
+	TRAY_MON_ENERGYMODE = 1U << 2,
+	TRAY_MON_KEYBOARD = 1U << 3,
+	TRAY_MON_NOWPLAYING = 1U << 4,
+	TRAY_MON_SOUND = 1U << 5,
+	TRAY_MON_USERSWITCHER = 1U << 6,
+	TRAY_MON_WIFI = 1U << 7,
+	TRAY_MON_ALL = 0xffU
+};
 int tray_applets_known(const char *);
 int tray_applets_monitored(const char *);
 int tray_applets_active(const char *);
+unsigned tray_applet_mon_bit(const char *);
 void tray_applets_watch(const char *, void (*)(void *), void *);
+void tray_applets_watch_mask(const char *, unsigned, void (*)(void *), void *);
+void tray_applets_set_wanted(unsigned);
 void tray_applets_pause(void);
 void tray_applets_resume(void);
 void tray_applets_unwatch(void);
@@ -53,6 +67,10 @@ void tray_playing_stop(void);
 const char *tray_sound_icon(int, double);
 void tray_sound_start(TrayStateChanged, void *);
 void tray_sound_stop(void);
+void tray_wifi_start(TrayStateChanged, void *);
+void tray_wifi_stop(void);
+void tray_bt_start(TrayStateChanged, void *);
+void tray_bt_stop(void);
 void tray_radios_start(TrayStateChanged, void *, TrayStateChanged, void *);
 void tray_radios_stop(void);
 void mkd_tray_applets_trim_caches(void);

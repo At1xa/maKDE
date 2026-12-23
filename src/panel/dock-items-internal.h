@@ -105,6 +105,8 @@ struct dock_items {
 	size_t epoch;
 	struct mkd_task_model_state model;
 	mkd_wbox weak;
+	int paused;
+	int dirty_while_paused;
 };
 
 extern ptrdiff_t dock_items_offset;

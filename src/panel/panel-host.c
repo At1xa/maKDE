@@ -120,7 +120,7 @@ static const uint16_t host_slot_offs[] = {
 	offsetof(HS, tray_pixels),    offsetof(HS, owner_exits),
 	offsetof(HS, status_rebinds), offsetof(HS, unoccluded_windows),
 	offsetof(HS, fade_sources),   offsetof(HS, source_layouts),
-	offsetof(HS, elig_cache)
+	offsetof(HS, elig_cache),     offsetof(HS, last_fade_data)
 };
 static void
 weak_release_async(void *ctx)
@@ -283,7 +283,7 @@ arm_timer(dispatch_source_t *slot, MW *w, const char *tag, int64_t ns,
 	dispatch_source_set_timer(*slot, when, DISPATCH_TIME_FOREVER, leeway);
 	return 1;
 }
-static void
+void
 host_compact_memory_now(void)
 {
 	int st = 0;
@@ -2293,12 +2293,20 @@ static void
 host_handle_app_launched(id self, id app)
 {
 	HS *s = host_state(self);
-	s->finder_pid_valid = NO;
-	mkd_overview_refresh(&s->overview, 0);
-	host_repair_dock(self, app);
-	if (ML(app, "activationPolicy") != POLICY_ACCESSORY)
+	id bid = app ? MID(app, "bundleIdentifier") : nil;
+	long pol = app ? ML(app, "activationPolicy") : -1;
+	if (!s->finder_pid_valid || !s->finder_pid ||
+	    (bid && mkd_eqs(bid, "com.apple.finder")))
+		s->finder_pid_valid = NO;
+	if (!s->dock_pid || !s->overview.observer ||
+	    (bid && mkd_eqs(bid, "com.apple.dock"))) {
+		mkd_overview_refresh(&s->overview, 0);
+		host_repair_dock(self, app);
+	}
+	if (pol != POLICY_ACCESSORY && pol != POLICY_PROHIBITED)
 		host_probe_status(self, app, NO);
-	host_schedule_frame_refresh(self);
+	if (pol == 0 || !app)
+		host_schedule_frame_refresh(self);
 }
 static void host_on_note(id, int, id);
 static void
@@ -2393,12 +2401,17 @@ host_on_note(id o, int kind, id n)
 			break;
 		host_handle_app_launched(o, app);
 		break;
-	case HOST_NOTE_APP_TERMINATE:
-		os->finder_pid_valid = NO;
-		host_owner_exited(o, apppid(app));
-		if (!os->sleep_mask && os->post_ready_done)
-			host_compact_memory(o, 5000);
+	case HOST_NOTE_APP_TERMINATE: {
+		long pol = app ? ML(app, "activationPolicy") : -1;
+		BOOL rel = host_owner_exited(o, apppid(app));
+		if (!os->sleep_mask && (rel || pol == 0)) {
+			if (!rel)
+				host_schedule_frame_refresh(o);
+			if (os->post_ready_done)
+				host_compact_memory(o, 5000);
+		}
 		break;
+	}
 	case HOST_NOTE_SLEEP_SYS:
 		host_sleep_change(o, HOST_SLEEP_SYSTEM, YES);
 		break;
@@ -2594,7 +2607,9 @@ host_stop(id self)
 			MV(colls[i], "removeAllObjects");
 	if (s->fade_sources)
 		mkd_fade_sources_update(s->fade_sources, s->tray_surfaces);
+	mkd_dock_items_set_paused(s->model, 0);
 	mkd_assign(&s->space_coverage, nil);
+	mkd_assign(&s->last_fade_data, nil);
 	host_publish_fade_windows(self);
 	if (s->background)
 		mkd_panel_bg_clear(s->background);

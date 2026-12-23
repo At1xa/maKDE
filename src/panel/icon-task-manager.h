@@ -7,3 +7,4 @@ void mkd_icon_task_button_activate(id btn, unsigned long mods);
 void mkd_icon_task_manager_trim_caches(void);
 void mkd_icon_task_manager_mirror_to_layer(id widget, id container,
                                            pid_t active_pid);
+uint64_t mkd_icon_task_manager_mirror_rev(id widget);

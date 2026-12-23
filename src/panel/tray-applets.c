@@ -16,6 +16,29 @@ typedef struct {
 static void (*notify)(void *);
 static void *notify_ctx;
 static int paused;
+static unsigned wanted_mask, running_mask;
+
+typedef struct {
+	const char *name;
+	unsigned bit;
+	void (*start)(TrayStateChanged, void *);
+	void (*stop)(void);
+} Monitor;
+
+static const Monitor monitors[] = {
+	{ "battery", TRAY_MON_BATTERY, tray_battery_start, tray_battery_stop },
+	{ "bluetooth", TRAY_MON_BLUETOOTH, tray_bt_start, tray_bt_stop },
+	{ "energymode", TRAY_MON_ENERGYMODE, tray_energy_start,
+	  tray_energy_stop },
+	{ "keyboard", TRAY_MON_KEYBOARD, tray_keyboard_start,
+	  tray_keyboard_stop },
+	{ "nowplaying", TRAY_MON_NOWPLAYING, tray_playing_start,
+	  tray_playing_stop },
+	{ "sound", TRAY_MON_SOUND, tray_sound_start, tray_sound_stop },
+	{ "userswitcher", TRAY_MON_USERSWITCHER, tray_user_start,
+	  tray_user_stop },
+	{ "wifi", TRAY_MON_WIFI, tray_wifi_start, tray_wifi_stop },
+};
 
 static Applet applets[] = {
 	{ .name = "battery" },
@@ -101,40 +124,71 @@ tray_applet_state(const char *nm, const char **ic, const char **lb)
 	return 1;
 }
 
-static void
-start_monitors(void)
+unsigned
+tray_applet_mon_bit(const char *nm)
 {
-	tray_battery_start(set_app, find_app("battery"));
-	tray_energy_start(set_app, find_app("energymode"));
-	tray_keyboard_start(set_app, find_app("keyboard"));
-	tray_playing_start(set_app, find_app("nowplaying"));
-	tray_sound_start(set_app, find_app("sound"));
-	tray_user_start(set_app, find_app("userswitcher"));
-	tray_radios_start(set_app, find_app("wifi"), set_app,
-	                  find_app("bluetooth"));
+	size_t i;
+
+	for (i = 0; nm && i < LEN(monitors); i++)
+		if (!strcmp(nm, monitors[i].name))
+			return monitors[i].bit;
+	return 0;
 }
 
 static void
-stop_monitors(void)
+sync_monitors(unsigned target, int clear_stopped)
 {
-	tray_battery_stop();
-	tray_energy_stop();
-	tray_keyboard_stop();
-	tray_playing_stop();
-	tray_sound_stop();
-	tray_user_stop();
-	tray_radios_stop();
+	size_t i;
+
+	for (i = 0; i < LEN(monitors); i++) {
+		unsigned b = monitors[i].bit;
+		int want = (target & b) != 0;
+		int have = (running_mask & b) != 0;
+
+		if (want && !have) {
+			running_mask |= b;
+			monitors[i].start(set_app, find_app(monitors[i].name));
+		} else if (!want && have) {
+			running_mask &= ~b;
+			monitors[i].stop();
+			if (clear_stopped) {
+				Applet *a = find_app(monitors[i].name);
+
+				if (a) {
+					a->icon[0] = '\0';
+					a->label[0] = '\0';
+				}
+			}
+		}
+	}
+}
+
+void
+tray_applets_watch_mask(const char *artdir, unsigned mask,
+                        void (*changed)(void *), void *ctx)
+{
+	tray_applets_unwatch();
+	tray_art_root(artdir);
+	wanted_mask = mask & TRAY_MON_ALL;
+	paused = 0;
+	sync_monitors(wanted_mask, 0);
+	notify = changed;
+	notify_ctx = ctx;
 }
 
 void
 tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 {
-	tray_applets_unwatch();
-	tray_art_root(artdir);
-	start_monitors();
-	notify = changed;
-	notify_ctx = ctx;
-	paused = 0;
+	tray_applets_watch_mask(artdir, TRAY_MON_ALL, changed, ctx);
+}
+
+void
+tray_applets_set_wanted(unsigned mask)
+{
+	wanted_mask = mask & TRAY_MON_ALL;
+	if (!notify || paused)
+		return;
+	sync_monitors(wanted_mask, 1);
 }
 
 void
@@ -143,7 +197,7 @@ tray_applets_pause(void)
 	if (!notify || paused)
 		return;
 	paused = 1;
-	stop_monitors();
+	sync_monitors(0, 0);
 }
 
 void
@@ -152,7 +206,7 @@ tray_applets_resume(void)
 	if (!notify || !paused)
 		return;
 	paused = 0;
-	start_monitors();
+	sync_monitors(wanted_mask, 0);
 }
 
 void
@@ -161,7 +215,8 @@ tray_applets_unwatch(void)
 	size_t i;
 
 	paused = 0;
-	stop_monitors();
+	wanted_mask = 0;
+	sync_monitors(0, 0);
 	for (i = 0; i < LEN(applets); i++) {
 		if (!strcmp(applets[i].name, "controlcenter"))
 			continue;

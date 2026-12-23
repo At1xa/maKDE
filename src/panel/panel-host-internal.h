@@ -127,6 +127,7 @@ struct host_state {
 	double *presented_poses, *anim_poses;
 	size_t presented_count, presented_cap, anim_poses_cap;
 	BOOL poses_presented;
+	id last_fade_data;
 };
 
 typedef struct host_state HS;
@@ -279,6 +280,7 @@ void host_bg_work(HS *s, long qos, const char *bg_tag, const char *main_tag,
                   void (^cleanup)(void));
 int arm_timer(dispatch_source_t *slot, MW *w, const char *tag, int64_t ns,
               uint64_t leeway, void (^fn)(id owner));
+void host_compact_memory_now(void);
 void host_compact_memory(id self, int64_t delay_ms);
 id host_composition_in(id w);
 id host_global_menu_in(id w);
@@ -390,7 +392,7 @@ void host_layout_remote_menu(id self, id window, pid_t pid);
 void host_layout_remote_tray(id self, id window);
 void host_post_source_layouts(id self);
 void host_post_status_layout(id self);
-void host_owner_exited(id self, pid_t pid);
+BOOL host_owner_exited(id self, pid_t pid);
 BOOL host_can_attach_status(HS *s);
 void host_status_items_changed(id self);
 void host_read_tray_pixels(id self);

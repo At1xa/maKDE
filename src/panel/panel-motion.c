@@ -1037,6 +1037,8 @@ host_handle_sleep(id self)
 	if (!s->running)
 		return;
 	host_reset_transient(s);
+	mkd_overview_pause(&s->overview);
+	mkd_dock_items_set_paused(s->model, 1);
 	STOP_PTR(mkd_window_events_stop, s->window_events);
 	STOP_PTR(mkd_window_moves_destroy, s->moves);
 	if (s->watching_applets && !s->applets_paused) {
@@ -1056,6 +1058,8 @@ host_sleep_change(id self, unsigned bit, BOOL asleep)
 	if (asleep) {
 		s->sleep_mask |= bit;
 		host_handle_sleep(self);
+		if (!prev)
+			host_compact_memory_now();
 		return;
 	}
 	s->sleep_mask &= ~bit;
@@ -1080,8 +1084,10 @@ host_handle_wake(id self)
 	s->cov_mask_valid = NO;
 	s->last_layouts_valid = NO;
 	s->appearance_switch = YES;
+	mkd_assign(&s->last_fade_data, nil);
 	mkd_space_clear_display_cache();
 	mkd_overview_reattach(&s->overview, 0);
+	mkd_dock_items_set_paused(s->model, 0);
 	host_restart_window_events(self);
 	STOP_PTR(mkd_window_moves_destroy, s->moves);
 	host_sync_moves(s, YES);

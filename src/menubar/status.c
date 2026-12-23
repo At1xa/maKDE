@@ -500,6 +500,10 @@ vmark(id v)
 
 	if (!mkd_st.inst || !v || !mkd_st.nrt || mkd_st.rndr)
 		return;
+	if (st_sleeping()) {
+		mkd_st.sleep_dirty = 1;
+		return;
+	}
 	e = v_ent(v);
 	d = e ? DT(e) : NULL;
 	if (d && (!d->pdr || d->dyn) && (!d->dirty || d->pbd)) {

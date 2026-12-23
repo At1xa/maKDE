@@ -443,6 +443,40 @@ surfaces_topology_changed(id old_s, id new_s)
 	}
 	return NO;
 }
+static unsigned
+host_wanted_applets(HS *s)
+{
+	id vals;
+	unsigned long i, n;
+	unsigned mask;
+
+	if (!s->config.tray_enabled)
+		return 0;
+	mask = TRAY_MON_KEYBOARD;
+	vals = s->tray_surfaces ? MID(s->tray_surfaces, "allValues") : nil;
+	for (i = 0, n = mkd_count(vals); i < n; i++) {
+		id surf = mkd_at(vals, i);
+		unsigned long j, m = mkd_count(surf);
+		for (j = 0; j < m; j++) {
+			id item = mkd_at(surf, j), ap;
+			if (!mkd_kind(item, "NSDictionary"))
+				continue;
+			ap = mkd_get(item, "applet");
+			if (mkd_kind(ap, "NSString"))
+				mask |= tray_applet_mon_bit(mkd_utf8(ap));
+		}
+	}
+	return mask;
+}
+
+static void
+host_sync_wanted_applets(id self)
+{
+	HS *s = host_state(self);
+	if (s->watching_applets)
+		tray_applets_set_wanted(host_wanted_applets(s));
+}
+
 static void
 host_remote_changed_data(id self, id data, id kind)
 {
@@ -467,6 +501,7 @@ host_remote_changed_data(id self, id data, id kind)
 		topo_changed = !hosted ||
 		               surfaces_topology_changed(old_surf, surfaces);
 		dset(s->tray_surfaces, pkey, surfaces);
+		host_sync_wanted_applets(self);
 		host_watch_owner(self, pid);
 		host_refresh_fade(self, s);
 		mkd_assign(&s->tray_layout, nil);
@@ -933,21 +968,28 @@ host_stop_owner_watch(HS *s, id key)
 		mkd_owner_watch_stop(nsptr(w));
 	ddel(s->owner_exits, key);
 }
-void
+BOOL
 host_owner_exited(id self, pid_t pid)
 {
 	HS *s = host_state(self);
 	char path[PATH_MAX], msg[32];
 	id key = mkd_integer(pid);
-	BOOL tracked;
+	BOOL tracked, relevant = NO;
 	if (pid <= 0)
-		return;
-	if (pid == s->finder_pid)
+		return NO;
+	if (pid == s->finder_pid) {
 		s->finder_pid_valid = NO;
-	if (pid == s->menu_agent_pid)
+		relevant = YES;
+	}
+	if (pid == s->menu_agent_pid) {
 		s->menu_agent_pid = 0;
+		relevant = YES;
+	}
+	if (pid == s->last_front_pid)
+		relevant = YES;
 	if (dget(s->banner_slots, key) != nil) {
 		char clr[64];
+		relevant = YES;
 		ddel(s->banner_slots, key);
 		if (s->menu_agent_pid > 0) {
 			snprintf(clr, sizeof(clr), "{\"pid\":%d,\"slots\":[]}",
@@ -956,11 +998,15 @@ host_owner_exited(id self, pid_t pid)
 		}
 	}
 	mkd_panel_popup_owner_exited(&s->popup, pid);
-	mkd_window_moves_forget(s->moves, pid);
-	mkd_space_forget_pid(&s->space_state, pid);
-	if (host_apply_menu_end(self, -1.0, pid, nil, NO) &&
-	    !s->sleep_mask && pid == frontmost_pid())
-		host_dirty_measure(self);
+	if (mkd_window_moves_forget(s->moves, pid))
+		relevant = YES;
+	if (mkd_space_forget_pid(&s->space_state, pid))
+		relevant = YES;
+	if (host_apply_menu_end(self, -1.0, pid, nil, NO)) {
+		relevant = YES;
+		if (!s->sleep_mask && pid == frontmost_pid())
+			host_dirty_measure(self);
+	}
 	tracked = dget(s->owner_exits, key) != nil ||
 	          dget(s->status_rebinds, key) != nil ||
 	          dget(s->tray_surfaces, key) != nil ||
@@ -969,6 +1015,7 @@ host_owner_exited(id self, pid_t pid)
 	          mkd_status_host_has_pid(s->tray_transport, pid) ||
 	          (s->status_pending && mkd_has(s->status_pending, key));
 	if (tracked) {
+		relevant = YES;
 		host_stop_owner_watch(s, key);
 		ddel(s->status_rebinds, key);
 		mkd_status_host_forget(s->tray_transport, pid);
@@ -978,8 +1025,9 @@ host_owner_exited(id self, pid_t pid)
 		snprintf(msg, sizeof(msg), "%d -1", pid);
 		host_status_changed(self, STR(msg));
 	}
-	if (!s->sleep_mask)
+	if (relevant && !s->sleep_mask)
 		host_schedule_frame_refresh(self);
+	return relevant;
 }
 static void
 host_watch_owner(id self, pid_t pid)
@@ -1038,6 +1086,7 @@ host_status_changed(id self, id object)
 		mkd_host_status_remove(&s->host_state, pid);
 		ddel(s->tray_surfaces, key);
 		ddel(s->tray_pixels, key);
+		host_sync_wanted_applets(self);
 		host_refresh_fade(self, s);
 		host_release_idle_owner(self, pid);
 	} else {
@@ -1478,6 +1527,7 @@ host_watch_applets(id self)
 	if (!mkd_asset_dir(root_fs, "tray", tray_dir, sizeof(tray_dir)))
 		snprintf(tray_dir, sizeof(tray_dir), "%s/build/assets/tray",
 		         root_fs);
-	tray_applets_watch(tray_dir, applets_changed, self);
+	tray_applets_watch_mask(tray_dir, host_wanted_applets(s),
+	                        applets_changed, self);
 	applets_changed(self);
 }

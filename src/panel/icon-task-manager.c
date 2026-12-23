@@ -61,7 +61,7 @@ struct task_applet {
 		finder_icon, finder_icon_dir;
 	struct task_artwork *artwork;
 	mkd_wbox weak;
-	uint64_t artwork_revision;
+	uint64_t artwork_revision, mirror_rev;
 	size_t task_count;
 	int has_launcher, top, icon_spacing, show_badges, show_tooltips,
 		middle_click_action;
@@ -659,6 +659,7 @@ applet_sync_finder_icons(struct task_applet *s)
 			button_sync_icon(button, item, s->finder_icon,
 			                 s->finder_icon_dir);
 	}
+	s->mirror_rev++;
 }
 
 static id
@@ -723,6 +724,7 @@ applet_reload_artwork(id self, id dir, int top)
 	artwork_close(s->artwork);
 	s->artwork = artwork;
 	s->artwork_revision++;
+	s->mirror_rev++;
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 	MV1(self, "setNeedsDisplay:", BOOL, YES);
@@ -827,6 +829,7 @@ applet_set_items(id self, SEL cmd, id items)
 	CFRelease(keys);
 	CFRelease(keep);
 	mkd_assign_copy(&s->ordered_buttons, ordered);
+	s->mirror_rev++;
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
@@ -984,6 +987,7 @@ applet_set_show_badges(id self, SEL cmd, BOOL on)
 	if (s->show_badges == v)
 		return;
 	s->show_badges = v;
+	s->mirror_rev++;
 	applet_sync_item_props(s);
 }
 
@@ -1030,6 +1034,7 @@ applet_set_colors_file(id self, SEL cmd, id path)
 	n = mkd_count(buttons);
 	for (i = 0; i < n; i++)
 		button_sync_colors(mkd_at(buttons, i), &s->colors);
+	s->mirror_rev++;
 }
 
 /* Width of the launcher slot plus its gap, or 0 without a launcher. */
@@ -1156,7 +1161,10 @@ applet_layout_button(struct task_applet *s, const struct layout_metrics *lm,
 		           side, side);
 	CGRect box = CGRectOffset(lm->icon_box, offset, 0);
 
-	mkd_set_frame_if(button, CGRectMake(x, 0, slot, h));
+	if (!CGRectEqualToRect(mkd_frame(button), CGRectMake(x, 0, slot, h))) {
+		mkd_setframe(button, CGRectMake(x, 0, slot, h));
+		s->mirror_rev++;
+	}
 	if (!frame_key_equal(&b->frame_key, &key)) {
 		clear_image(&b->frame_images[0]);
 		clear_image(&b->frame_images[1]);
@@ -1170,6 +1178,7 @@ applet_layout_button(struct task_applet *s, const struct layout_metrics *lm,
 					lm->scale);
 		}
 		b->frame_key = key;
+		s->mirror_rev++;
 		MV1(button, "setNeedsDisplay:", BOOL, YES);
 	}
 	if (!CGRectEqualToRect(b->icon_box, box) ||
@@ -1177,11 +1186,13 @@ applet_layout_button(struct task_applet *s, const struct layout_metrics *lm,
 		b->icon_box = box;
 		b->icon_rect = icon_rect;
 		drop_rendered(b, 1);
+		s->mirror_rev++;
 		MV1(button, "setNeedsDisplay:", BOOL, YES);
 	}
 	if (b->scale != lm->scale) {
 		b->scale = lm->scale;
 		drop_rendered(b, 0);
+		s->mirror_rev++;
 		MV1(button, "setNeedsDisplay:", BOOL, YES);
 	}
 }
@@ -1349,6 +1360,15 @@ applet_dealloc(id self, SEL cmd)
 		s->weak = 0;
 	}
 	MSUPER(void, self, CLS("NSView"), cmd);
+}
+
+uint64_t
+mkd_icon_task_manager_mirror_rev(id applet)
+{
+	if (!applet || !task_applet_type ||
+	    !MSG1(BOOL, applet, "isKindOfClass:", id, (id)task_applet_type))
+		return 0;
+	return applet_data(applet)->mirror_rev;
 }
 
 void

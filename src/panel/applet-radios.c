@@ -24,17 +24,22 @@ enum {
 extern id const IOBluetoothHostControllerPoweredOnNotification,
 	IOBluetoothHostControllerPoweredOffNotification;
 
-struct radios {
-	id client, connect, links, bobs[2];
+struct wifi_mon {
+	id client;
 	char wifi_if[32];
 	int active, wifi_on, wifi_lvl;
 };
 
+struct bt_mon {
+	id connect, links, bobs[2];
+	int active;
+};
+
 static pthread_mutex_t wifi_lk = PTHREAD_MUTEX_INITIALIZER;
 static dispatch_queue_t radios_q;
-static Class r_cls;
-static ptrdiff_t r_off;
-static id radios;
+static Class w_cls, b_cls;
+static ptrdiff_t w_off, b_off;
+static id wifi_obj, bt_obj;
 static TrayStateChanged wifi_cb, bt_cb;
 static void *wifi_ctx, *bt_ctx;
 
@@ -52,20 +57,39 @@ radios_queue(void)
 	return radios_q;
 }
 
-static inline struct radios *
-radios_data(id self)
+static inline struct wifi_mon *
+wifi_data(id self)
 {
-	return (struct radios *)((char *)self + r_off);
+	return (struct wifi_mon *)((char *)self + w_off);
+}
+
+static inline struct bt_mon *
+bt_data(id self)
+{
+	return (struct bt_mon *)((char *)self + b_off);
 }
 
 static void
-r_main(id self, void (^fn)(int))
+w_main(id self, void (^fn)(int))
 {
 	CFRetain(self);
 	dispatch_async(dispatch_get_main_queue(), ^{
 	  void *p = objc_autoreleasePoolPush();
 
-	  fn(radios == self && radios_data(self)->active);
+	  fn(wifi_obj == self && wifi_data(self)->active);
+	  objc_autoreleasePoolPop(p);
+	  CFRelease(self);
+	});
+}
+
+static void
+b_main(id self, void (^fn)(int))
+{
+	CFRetain(self);
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  void *p = objc_autoreleasePoolPush();
+
+	  fn(bt_obj == self && bt_data(self)->active);
 	  objc_autoreleasePoolPop(p);
 	  CFRelease(self);
 	});
@@ -74,7 +98,7 @@ r_main(id self, void (^fn)(int))
 static void
 report_wifi(id self)
 {
-	struct radios *r = radios_data(self);
+	struct wifi_mon *r = wifi_data(self);
 	id client = r->client;
 
 	if (!client) {
@@ -102,8 +126,8 @@ report_wifi(id self)
 	  strlcpy(ifbuf.s, inm ? mkd_utf8(inm) : "", sizeof(ifbuf.s));
 	  objc_autoreleasePoolPop(p);
 	  CFRelease(client);
-	  r_main(self, ^(int ok) {
-	    struct radios *rr = radios_data(self);
+	  w_main(self, ^(int ok) {
+	    struct wifi_mon *rr = wifi_data(self);
 
 	    if (!ok)
 		    return;
@@ -129,14 +153,14 @@ report_bt(id s)
 	  int on = c && MSG(int, c, "powerState") == BT_POWER_ON;
 
 	  objc_autoreleasePoolPop(p);
-	  r_main(s, ^(int ok) {
+	  b_main(s, ^(int ok) {
 	    const char *ic;
 
 	    if (!ok)
 		    return;
 	    if (!on)
 		    ic = "network-bluetooth-inactive";
-	    else if (mkd_count(radios_data(s)->links))
+	    else if (mkd_count(bt_data(s)->links))
 		    ic = "network-bluetooth-activated";
 	    else
 		    ic = "network-bluetooth";
@@ -150,7 +174,7 @@ report_bt(id s)
 static void
 watch_dev(id self, id dev)
 {
-	struct radios *r = radios_data(self);
+	struct bt_mon *r = bt_data(self);
 	id a, l;
 
 	if (!dev || !(a = MID(dev, "addressString")))
@@ -169,7 +193,7 @@ r_wifi(id self, SEL cmd, id nm)
 {
 	(void)cmd;
 	(void)nm;
-	r_main(self, ^(int ok) {
+	w_main(self, ^(int ok) {
 	  if (ok)
 		  report_wifi(self);
 	});
@@ -178,7 +202,7 @@ r_wifi(id self, SEL cmd, id nm)
 static void
 r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 {
-	struct radios *r = radios_data(self);
+	struct wifi_mon *r = wifi_data(self);
 	char nbuf[32];
 	int lvl = mkd_wifi_level(rssi), wake = 0;
 
@@ -195,15 +219,14 @@ r_qual(id self, SEL cmd, id nm, long rssi, double rate)
 	}
 	pthread_mutex_unlock(&wifi_lk);
 	if (wake) {
-		r_main(self, ^(int ok) {
+		w_main(self, ^(int ok) {
 		  int cur;
 
 		  if (!ok)
 			  return;
 		  pthread_mutex_lock(&wifi_lk);
-		  cur = radios_data(self)->wifi_on ?
-			        radios_data(self)->wifi_lvl :
-			        -2;
+		  cur = wifi_data(self)->wifi_on ? wifi_data(self)->wifi_lvl :
+			                           -2;
 		  pthread_mutex_unlock(&wifi_lk);
 		  if (wifi_cb)
 			  wifi_cb(mkd_wifi_icon(cur), "", wifi_ctx);
@@ -220,11 +243,11 @@ r_bt(id self, SEL cmd, id note, id dev)
 		CFRetain(note);
 	if (dev)
 		CFRetain(dev);
-	r_main(self, ^(int ok) {
+	b_main(self, ^(int ok) {
 	  if (disc && note)
 		  MV(note, "unregister");
 	  if (ok) {
-		  struct radios *r = radios_data(self);
+		  struct bt_mon *r = bt_data(self);
 		  id a;
 		  int handle = !disc;
 
@@ -246,17 +269,31 @@ r_bt(id self, SEL cmd, id note, id dev)
 }
 
 static void
-r_stop_obj(id self)
+w_stop_obj(id self)
 {
-	struct radios *r = radios_data(self);
-	id vals, nc = mkd_nc();
-	size_t i, n;
+	struct wifi_mon *r = wifi_data(self);
 
 	pthread_mutex_lock(&wifi_lk);
 	r->active = 0;
 	r->wifi_on = 0;
 	r->wifi_if[0] = '\0';
 	pthread_mutex_unlock(&wifi_lk);
+	if (r->client) {
+		MV1(r->client, "setDelegate:", id, nil);
+		MSG1(BOOL, r->client,
+		     "stopMonitoringAllEventsAndReturnError:", id *, NULL);
+		mkd_assign(&r->client, nil);
+	}
+}
+
+static void
+b_stop_obj(id self)
+{
+	struct bt_mon *r = bt_data(self);
+	id vals, nc = mkd_nc();
+	size_t i, n;
+
+	r->active = 0;
 	for (i = 0; i < 2; i++) {
 		if (r->bobs[i]) {
 			MV1(nc, "removeObserver:", id, r->bobs[i]);
@@ -275,27 +312,27 @@ r_stop_obj(id self)
 		MV(r->links, "removeAllObjects");
 		mkd_assign(&r->links, nil);
 	}
-	if (r->client) {
-		MV1(r->client, "setDelegate:", id, nil);
-		MSG1(BOOL, r->client,
-		     "stopMonitoringAllEventsAndReturnError:", id *, NULL);
-		mkd_assign(&r->client, nil);
-	}
 }
 
 static void
-r_dealloc(id s, SEL c)
+w_dealloc(id s, SEL c)
 {
-	r_stop_obj(s);
+	w_stop_obj(s);
+	MSUPER(void, s, CLS("NSObject"), c);
+}
+
+static void
+b_dealloc(id s, SEL c)
+{
+	b_stop_obj(s);
 	MSUPER(void, s, CLS("NSObject"), c);
 }
 
 void
-tray_radios_start(TrayStateChanged wcb, void *wctx, TrayStateChanged bcb,
-                  void *bctx)
+tray_wifi_start(TrayStateChanged wcb, void *wctx)
 {
 	static const struct mkd_method_desc m[] = {
-		{ "dealloc", (IMP)r_dealloc, NULL },
+		{ "dealloc", (IMP)w_dealloc, NULL },
 		{ "powerStateDidChangeForWiFiInterfaceWithName:", (IMP)r_wifi,
 		  "v@:@" },
 		{ "linkDidChangeForWiFiInterfaceWithName:", (IMP)r_wifi,
@@ -303,34 +340,28 @@ tray_radios_start(TrayStateChanged wcb, void *wctx, TrayStateChanged bcb,
 		{ "linkQualityDidChangeForWiFiInterfaceWithName:rssi:"
 		  "transmitRate:",
 		  (IMP)r_qual, "v@:@qd" },
-		{ "connected:device:", (IMP)r_bt, "v@:@@" },
-		{ "disconnected:device:", (IMP)r_bt, "v@:@@" },
 	};
 	static const long ev[3] = { CW_EVENT_POWER_CHANGED,
 	                            CW_EVENT_LINK_CHANGED,
 	                            CW_EVENT_LINK_QUALITY_CHANGED };
-	id bn[2] = { IOBluetoothHostControllerPoweredOnNotification,
-	             IOBluetoothHostControllerPoweredOffNotification };
-	id nc = mkd_nc(), mq = MC("NSOperationQueue", "mainQueue"), paired, o;
-	struct radios *r;
+	struct wifi_mon *r;
 	Protocol *pr;
-	size_t i, n;
+	size_t i;
 	void *pool;
+	id o;
 
-	tray_radios_stop();
+	tray_wifi_stop();
 	wifi_cb = wcb;
 	wifi_ctx = wctx;
-	bt_cb = bcb;
-	bt_ctx = bctx;
-	if (!r_cls &&
-	    (r_cls = mkd_define_class("NSObject", "MKDTrayRadios_",
-	                              sizeof(struct radios), m, LEN(m),
-	                              &r_off)) &&
+	if (!w_cls &&
+	    (w_cls = mkd_define_class("NSObject", "MKDTrayWifi_",
+	                              sizeof(struct wifi_mon), m, LEN(m),
+	                              &w_off)) &&
 	    (pr = objc_getProtocol("CWEventDelegate")))
-		class_addProtocol(r_cls, pr);
-	if (!r_cls || !(radios = o = MID(MID((id)r_cls, "alloc"), "init")))
+		class_addProtocol(w_cls, pr);
+	if (!w_cls || !(wifi_obj = o = MID(MID((id)w_cls, "alloc"), "init")))
 		return;
-	r = radios_data(o);
+	r = wifi_data(o);
 	pool = objc_autoreleasePoolPush();
 	pthread_mutex_lock(&wifi_lk);
 	r->active = 1;
@@ -344,6 +375,50 @@ tray_radios_start(TrayStateChanged wcb, void *wctx, TrayStateChanged bcb,
 			     ev[i], id *, NULL);
 	}
 	report_wifi(o);
+	objc_autoreleasePoolPop(pool);
+}
+
+void
+tray_wifi_stop(void)
+{
+	id old = wifi_obj;
+
+	wifi_obj = nil;
+	if (old) {
+		w_stop_obj(old);
+		CFRelease(old);
+	}
+	wifi_cb = NULL;
+	wifi_ctx = NULL;
+}
+
+void
+tray_bt_start(TrayStateChanged bcb, void *bctx)
+{
+	static const struct mkd_method_desc m[] = {
+		{ "dealloc", (IMP)b_dealloc, NULL },
+		{ "connected:device:", (IMP)r_bt, "v@:@@" },
+		{ "disconnected:device:", (IMP)r_bt, "v@:@@" },
+	};
+	id bn[2] = { IOBluetoothHostControllerPoweredOnNotification,
+	             IOBluetoothHostControllerPoweredOffNotification };
+	id nc = mkd_nc(), mq = MC("NSOperationQueue", "mainQueue"), paired, o;
+	struct bt_mon *r;
+	size_t i, n;
+	void *pool;
+
+	tray_bt_stop();
+	bt_cb = bcb;
+	bt_ctx = bctx;
+	if (!b_cls)
+		b_cls = mkd_define_class("NSObject", "MKDTrayBt_",
+		                         sizeof(struct bt_mon), m, LEN(m),
+		                         &b_off);
+	if (!b_cls || !(bt_obj = o = MID(MID((id)b_cls, "alloc"), "init")))
+		return;
+	r = bt_data(o);
+	pool = objc_autoreleasePoolPush();
+	r->active = 1;
 	r->links = MC("NSMutableDictionary", "new");
 	mkd_assign(&r->connect,
 	           MSG2(id, CLS("IOBluetoothDevice"),
@@ -357,7 +432,7 @@ tray_radios_start(TrayStateChanged wcb, void *wctx, TrayStateChanged bcb,
 		mkd_assign(&r->bobs[i],
 		           mkd_addobs(nc, bn[i], nil, mq, ^(id note) {
 			     (void)note;
-			     if (radios == o && r->active)
+			     if (bt_obj == o && r->active)
 				     report_bt(o);
 			   }));
 	}
@@ -366,17 +441,30 @@ tray_radios_start(TrayStateChanged wcb, void *wctx, TrayStateChanged bcb,
 }
 
 void
-tray_radios_stop(void)
+tray_bt_stop(void)
 {
-	id old = radios;
+	id old = bt_obj;
 
-	radios = nil;
+	bt_obj = nil;
 	if (old) {
-		r_stop_obj(old);
+		b_stop_obj(old);
 		CFRelease(old);
 	}
-	wifi_cb = NULL;
-	wifi_ctx = NULL;
 	bt_cb = NULL;
 	bt_ctx = NULL;
+}
+
+void
+tray_radios_start(TrayStateChanged wcb, void *wctx, TrayStateChanged bcb,
+                  void *bctx)
+{
+	tray_wifi_start(wcb, wctx);
+	tray_bt_start(bcb, bctx);
+}
+
+void
+tray_radios_stop(void)
+{
+	tray_wifi_stop();
+	tray_bt_stop();
 }

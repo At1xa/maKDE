@@ -200,6 +200,14 @@ mkd_overview_reattach(Ov *o, int sync)
 	overview_refresh(o, sync, 1);
 }
 void
+mkd_overview_pause(Ov *o)
+{
+	if (o) {
+		stop_src(o);
+		o->showing = 0;
+	}
+}
+void
 mkd_overview_stop(Ov *o)
 {
 	if (o) {

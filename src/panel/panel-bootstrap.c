@@ -415,6 +415,7 @@ host_repair_dock(id self, id app)
 		  mkd_panel_ready_dock(1);
 	  }
 	  STOP_PTR(mkd_dock_session_stop, s->dock_session);
+	  mkd_assign(&s->last_fade_data, nil);
 	  s->dock_ready = NO;
 	  s->dock_pid = pid;
 	  w = s->weak_self;

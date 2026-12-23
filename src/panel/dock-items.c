@@ -888,8 +888,48 @@ mark_prefs_changed(id self)
 	struct dock_items *s = dock_items_data(self);
 
 	s->prefs_dirty = 1;
+	if (s->paused) {
+		s->dirty_while_paused = 1;
+		return;
+	}
 	mkd_task_model_changed(&s->model);
 	schedule_publish(self);
+}
+
+static int
+items_have_pid(id items, pid_t pid)
+{
+	id key;
+	size_t i, n;
+
+	if (pid <= 0)
+		return 0;
+	key = mkd_integer(pid);
+	n = mkd_count(items);
+	for (i = 0; i < n; i++)
+		if (mkd_has(mkd_get(mkd_at(items, i), "pids"), key))
+			return 1;
+	return 0;
+}
+
+void
+mkd_dock_items_set_paused(id self, int paused)
+{
+	struct dock_items *s;
+
+	if (!self || !dock_items_type ||
+	    !MSG1(BOOL, self, "isKindOfClass:", id, (id)dock_items_type))
+		return;
+	s = dock_items_data(self);
+	paused = paused != 0;
+	if (s->paused == paused)
+		return;
+	s->paused = paused;
+	if (!paused && s->started && s->dirty_while_paused) {
+		s->dirty_while_paused = 0;
+		mkd_task_model_changed(&s->model);
+		schedule_publish(self);
+	}
 }
 
 /* Watch the Dock preferences file, or its directory until the file
@@ -964,7 +1004,8 @@ stop_observing(id self, int full)
 		return;
 	}
 	if (full) {
-		s->started = s->pending = 0;
+		s->started = s->pending = s->paused = s->dirty_while_paused =
+			0;
 		s->epoch++;
 		mkd_assign(&s->prefs, 0);
 		mkd_assign(&s->cached_pref_apps, 0);
@@ -1004,10 +1045,32 @@ start_observing(id self)
 	int i;
 	void (^workspace_changed)(id) = ^(id note) {
 	  id name = note ? MID(note, "name") : 0;
+	  id info = note ? MID(note, "userInfo") : 0;
+	  id app = info ? MSG1(id, info, "objectForKey:", id,
+		               NSWorkspaceApplicationKey) :
+		          0;
+	  long pol = app ? ML(app, "activationPolicy") : -1;
+	  pid_t pid = app ? MSG(pid_t, app, "processIdentifier") : 0;
 
 	  fire_observer(w, "workspace observer", ^(id o) {
 	    struct dock_items *os = dock_items_data(o);
 
+	    if (os->paused) {
+		    os->dirty_while_paused = 1;
+		    return;
+	    }
+	    if (pol > 0 && name) {
+		    id term = NSWorkspaceDidTerminateApplicationNotification;
+		    if (mkd_eq(name,
+			       NSWorkspaceDidLaunchApplicationNotification) ||
+			mkd_eq(name,
+			       NSWorkspaceDidHideApplicationNotification) ||
+			mkd_eq(name,
+			       NSWorkspaceDidUnhideApplicationNotification))
+			    return;
+		    if (mkd_eq(name, term) && !items_have_pid(os->items, pid))
+			    return;
+	    }
 	    if (os->show_only_current_desktop || os->show_only_minimized)
 		    mkd_task_model_changed(&os->model);
 	    else
@@ -1023,6 +1086,11 @@ start_observing(id self)
 	    if (os->cached_spaces)
 		    CFRelease(os->cached_spaces);
 	    os->cached_spaces = 0;
+	    if (os->paused) {
+		    if (os->show_only_current_desktop)
+			    os->dirty_while_paused = 1;
+		    return;
+	    }
 	    if (os->show_only_current_desktop) {
 		    mkd_task_model_changed(&os->model);
 		    schedule_publish(o);

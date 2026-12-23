@@ -110,11 +110,17 @@ host_publish_fade_windows(id self)
 	id data;
 	if (!s->owns_session_endpoint)
 		return;
+	data = mkd_ns_utf8(host_fade_windows(self));
+	if (!data)
+		return;
+	if (s->last_fade_data && mkd_eq(s->last_fade_data, data))
+		return;
 	mkd_fade_sources_set_pending(s->fade_sources, 1);
-	if ((data = mkd_ns_utf8(host_fade_windows(self))) &&
-	    mkd_fade_channel_publish(MSG(const char *, data, "bytes"),
-	                             MSG(size_t, data, "length")))
+	if (mkd_fade_channel_publish(MSG(const char *, data, "bytes"),
+	                             MSG(size_t, data, "length"))) {
 		mkd_fade_sources_set_pending(s->fade_sources, 0);
+		mkd_assign(&s->last_fade_data, data);
+	}
 }
 static id
 host_primary_window_for_display(HS *s, uint32_t display)

@@ -9,6 +9,7 @@ Class mkd_dock_items_class(void);
 id mkd_dock_items_create(void);
 void mkd_dock_items_trim_caches(void);
 void mkd_dock_items_prewarm_running_async(void);
+void mkd_dock_items_set_paused(id model, int paused);
 
 enum mkd_space_choice_kind {
 	MKD_SPACE_CHOICE_ALL = 1,

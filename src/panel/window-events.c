@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../menubar/skylight-build.h"
@@ -24,8 +25,8 @@ struct mkd_window_events {
 	size_t registered;
 	uintptr_t token;
 	unsigned refs;
-	int connection, stop, move_pending;
-	uint32_t move_type, move_window;
+	int connection, stop, move_pending, refresh_pending;
+	uint32_t move_type, move_window, refresh_window;
 	void (^callback)(uint32_t, uint32_t);
 };
 struct mkd_status_notice {
@@ -43,8 +44,15 @@ struct move_observer {
 	pid_t pid;
 	int registering;
 };
+struct move_failed {
+	struct move_failed *next;
+	pid_t pid;
+	uint64_t retry_after_ns;
+	unsigned failures;
+};
 struct mkd_window_moves {
 	struct move_observer *head;
+	struct move_failed *failed;
 	void (^callback)(void);
 	size_t count;
 };
@@ -133,6 +141,7 @@ receive_event(uint32_t type, void *data, uint32_t size, void *context)
 {
 	WindowEvents *events;
 	uint32_t window;
+	int is_refresh = type == MKD_WIN_EVENT_REFRESH;
 	int coalesce = type == MKD_WIN_EVENT_MOVED ||
 	               type == MKD_WIN_EVENT_DESTROYED ||
 	               type == MKD_WIN_EVENT_OFFSCREEN;
@@ -147,7 +156,14 @@ receive_event(uint32_t type, void *data, uint32_t size, void *context)
 		pthread_mutex_unlock(&lock);
 		return;
 	}
-	if (coalesce) {
+	if (is_refresh) {
+		events->refresh_window = window;
+		if (events->refresh_pending) {
+			pthread_mutex_unlock(&lock);
+			return;
+		}
+		events->refresh_pending = 1;
+	} else if (coalesce) {
 		events->move_type = type;
 		events->move_window = window;
 		if (events->move_pending) {
@@ -161,7 +177,12 @@ receive_event(uint32_t type, void *data, uint32_t size, void *context)
 	dispatch_async(dispatch_get_main_queue(), ^{
 	  uint32_t current = type, identifier = window;
 
-	  if (coalesce) {
+	  if (is_refresh) {
+		  pthread_mutex_lock(&lock);
+		  events->refresh_pending = 0;
+		  identifier = events->refresh_window;
+		  pthread_mutex_unlock(&lock);
+	  } else if (coalesce) {
 		  pthread_mutex_lock(&lock);
 		  events->move_pending = 0;
 		  current = events->move_type;
@@ -484,6 +505,76 @@ register_moves(struct move_observer *watch)
 	return 1;
 }
 
+static void
+move_failed_clear(WindowMoves *moves, pid_t pid)
+{
+	struct move_failed **link, *entry;
+
+	for (link = &moves->failed; (entry = *link); link = &entry->next) {
+		if (entry->pid != pid)
+			continue;
+		*link = entry->next;
+		free(entry);
+		return;
+	}
+}
+
+static int
+move_failed_skip(const WindowMoves *moves, pid_t pid)
+{
+	const struct move_failed *entry;
+	uint64_t now;
+
+	for (entry = moves->failed; entry; entry = entry->next) {
+		if (entry->pid != pid)
+			continue;
+		if (entry->retry_after_ns == UINT64_MAX)
+			return 1;
+		now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		return now < entry->retry_after_ns;
+	}
+	return 0;
+}
+
+static void
+move_failed_record(WindowMoves *moves, pid_t pid)
+{
+	struct move_failed *entry;
+	uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+	for (entry = moves->failed; entry; entry = entry->next) {
+		if (entry->pid != pid)
+			continue;
+		entry->failures++;
+		entry->retry_after_ns = UINT64_MAX;
+		return;
+	}
+	entry = calloc(1, sizeof(*entry));
+	if (!entry)
+		return;
+	entry->pid = pid;
+	entry->failures = 1;
+	entry->retry_after_ns = now + 5ULL * NSEC_PER_SEC;
+	entry->next = moves->failed;
+	moves->failed = entry;
+}
+
+static int
+remove_move_observer(WindowMoves *moves, pid_t pid)
+{
+	struct move_observer **link, *watch;
+
+	for (link = &moves->head; (watch = *link); link = &watch->next) {
+		if (watch->pid != pid)
+			continue;
+		*link = watch->next;
+		moves->count--;
+		cancel_observer(watch);
+		return 1;
+	}
+	return 0;
+}
+
 void
 mkd_window_moves_watch(WindowMoves *moves, pid_t pid)
 {
@@ -494,6 +585,8 @@ mkd_window_moves_watch(WindowMoves *moves, pid_t pid)
 	for (watch = moves->head; watch; watch = watch->next)
 		if (watch->pid == pid)
 			return;
+	if (move_failed_skip(moves, pid))
+		return;
 	watch = calloc(1, sizeof(*watch));
 	if (!watch)
 		abort();
@@ -501,6 +594,7 @@ mkd_window_moves_watch(WindowMoves *moves, pid_t pid)
 	    !watch->observer ||
 	    !(watch->app = AXUIElementCreateApplication(pid))) {
 		free_observer(watch);
+		move_failed_record(moves, pid);
 		return;
 	}
 	AXUIElementSetMessagingTimeout(watch->app, 0.5);
@@ -515,49 +609,51 @@ mkd_window_moves_watch(WindowMoves *moves, pid_t pid)
 	                   kCFRunLoopCommonModes);
 	/* Registration can block on the app. Cancellation leaves cleanup to
 	 * this reply. */
-	dispatch_async(
-		dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		  int ok = register_moves(watch);
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+	               ^{
+			 int ok = register_moves(watch);
 
-		  dispatch_async(dispatch_get_main_queue(), ^{
-		    watch->registering = 0;
-		    if (!watch->owner)
-			    free_observer(watch);
-		    else if (!ok)
-			    mkd_window_moves_forget(watch->owner, watch->pid);
-		    else
-			    run_callback(watch->owner->callback);
-		  });
-		});
+			 dispatch_async(dispatch_get_main_queue(), ^{
+			   watch->registering = 0;
+			   if (!watch->owner) {
+				   free_observer(watch);
+			   } else if (!ok) {
+				   WindowMoves *owner = watch->owner;
+				   pid_t fpid = watch->pid;
+				   move_failed_record(owner, fpid);
+				   remove_move_observer(owner, fpid);
+			   } else {
+				   move_failed_clear(watch->owner, watch->pid);
+				   run_callback(watch->owner->callback);
+			   }
+			 });
+		       });
 }
 
-void
+int
 mkd_window_moves_forget(WindowMoves *moves, pid_t pid)
 {
-	struct move_observer **link, *watch;
-
 	if (!moves)
-		return;
-	for (link = &moves->head; (watch = *link); link = &watch->next) {
-		if (watch->pid != pid)
-			continue;
-		*link = watch->next;
-		moves->count--;
-		cancel_observer(watch);
-		return;
-	}
+		return 0;
+	move_failed_clear(moves, pid);
+	return remove_move_observer(moves, pid);
 }
 
 void
 mkd_window_moves_destroy(WindowMoves *moves)
 {
 	struct move_observer *watch;
+	struct move_failed *failed;
 
 	if (!moves)
 		return;
 	while ((watch = moves->head)) {
 		moves->head = watch->next;
 		cancel_observer(watch);
+	}
+	while ((failed = moves->failed)) {
+		moves->failed = failed->next;
+		free(failed);
 	}
 	Block_release(moves->callback);
 	free(moves);

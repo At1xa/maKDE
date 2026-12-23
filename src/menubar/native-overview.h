@@ -15,4 +15,5 @@ struct mkd_overview {
                (void)0)
 void mkd_overview_refresh(struct mkd_overview *, int);
 void mkd_overview_reattach(struct mkd_overview *, int);
+void mkd_overview_pause(struct mkd_overview *);
 void mkd_overview_stop(struct mkd_overview *);
