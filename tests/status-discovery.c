@@ -21,6 +21,7 @@ static _Atomic int g_birth_mode = 0; /* 0: real, 1: dead, 2: flip on 2nd,
 static _Atomic int g_birth_calls = 0;
 static _Atomic int g_mock_discover = 0;
 static _Atomic int g_ax_queried_mask = 0;
+static _Atomic int g_pidpath_calls = 0;
 
 static int completed, found;
 
@@ -40,7 +41,8 @@ enum {
 	PID_LS_HOSTED_SKIP = 91012,
 	PID_LS_FG_MISS = 91013,
 	PID_LS_APPEX_SKIP = 91014,
-	PID_LS_FALLBACK_HIT = 91015
+	PID_LS_FALLBACK_HIT = 91015,
+	PID_WIN_XPC = 91016
 };
 
 static int
@@ -55,6 +57,7 @@ mock_proc_pidpath(int pid, void *buffer, uint32_t buffersize)
 	const char *p = NULL;
 	int n;
 
+	atomic_fetch_add(&g_pidpath_calls, 1);
 	if (!atomic_load(&g_mock_discover)) {
 		if (pid == PID_WIN_WS)
 			p = "/System/Library/Frameworks/WindowServer";
@@ -62,6 +65,11 @@ mock_proc_pidpath(int pid, void *buffer, uint32_t buffersize)
 			p = "/opt/makde/panel-items";
 		else if (pid == PID_WIN_APPEX)
 			p = "/Apps/X.app/Contents/PlugIns/Y.appex/MacOS/Y";
+		else if (pid == PID_WIN_XPC)
+			p = "/Apps/X.app/Contents/XPCServices/Y.xpc/"
+			    "Contents/MacOS/Y";
+		else if (pid == PID_WIN_ELIG)
+			p = "/Applications/MockApp.app/Contents/MacOS/MockApp";
 		else
 			return proc_pidpath(pid, buffer, buffersize);
 	} else {
@@ -110,7 +118,8 @@ mock_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer,
 	if (mode == 1)
 		return 0;
 	if (pid == PID_WIN_WS || pid == PID_WIN_PANEL ||
-	    pid == PID_WIN_APPEX) {
+	    pid == PID_WIN_APPEX || pid == PID_WIN_XPC ||
+	    pid == PID_WIN_ELIG) {
 		memset(info, 0, sizeof(*info));
 		info->pbi_start_tvsec = 777;
 		return (int)sizeof(*info);
@@ -549,6 +558,57 @@ test_status_discovery(void)
 	CHECK(probe_for(PID_WIN_WS, 0) == 0 && atomic_load(&g_probes) == 0);
 	CHECK(probe_for(PID_WIN_PANEL, 0) == 0 && atomic_load(&g_probes) == 0);
 	CHECK(probe_for(PID_WIN_APPEX, 0) == 0 && atomic_load(&g_probes) == 0);
+
+	/* Ineligible accessory processes reject synchronously without timers
+	 * or retries. */
+	CHECK(!mkd_status_probe_eligible(PID_WIN_WS));
+	CHECK(!mkd_status_probe_eligible(PID_WIN_PANEL));
+	CHECK(!mkd_status_probe_eligible(PID_WIN_APPEX));
+	CHECK(!mkd_status_probe_eligible(PID_WIN_XPC));
+	CHECK(mkd_status_probe_eligible(PID_WIN_ELIG));
+	atomic_store(&g_pidpath_calls, 0);
+	CHECK(probe_for(PID_WIN_APPEX, 1) == 0 &&
+	      atomic_load(&g_pidpath_calls) == 1 &&
+	      atomic_load(&g_probes) == 0);
+	atomic_store(&g_pidpath_calls, 0);
+	CHECK(probe_for(PID_WIN_XPC, 1) == 0 &&
+	      atomic_load(&g_pidpath_calls) == 1 &&
+	      atomic_load(&g_probes) == 0);
+
+	/* Cancelling a delayed probe drops the timer before any probe runs. */
+	{
+		static const unsigned slow_delays[3] = { 500, 500, 0 };
+		__block int c1 = 0, r1 = -1, c2 = 0, r2 = -1;
+
+		mkd_status_discovery_set_delays_for_test(slow_delays);
+		atomic_store(&g_pidpath_calls, 0);
+		CHECK(probe_for(PID_WIN_XPC, 1) == 0 &&
+		      atomic_load(&g_pidpath_calls) == 1 &&
+		      atomic_load(&g_probes) == 0);
+		atomic_store(&g_probes, 0);
+		mkd_status_probe_launch(getpid(), 1, ^(int res) {
+		  CHECK(pthread_main_np());
+		  c1++;
+		  r1 = res;
+		});
+		mkd_status_probe_cancel(getpid());
+		CHECK(c1 == 1 && r1 == 0 && atomic_load(&g_probes) == 0);
+
+		c1 = 0;
+		r1 = -1;
+		mkd_status_probe_launch(getpid(), 1, ^(int res) {
+		  c1++;
+		  r1 = res;
+		});
+		mkd_status_probe_launch(PID_WIN_ELIG, 1, ^(int res) {
+		  c2++;
+		  r2 = res;
+		});
+		mkd_status_probe_cancel_all();
+		CHECK(c1 == 1 && r1 == 0 && c2 == 1 && r2 == 0 &&
+		      atomic_load(&g_probes) == 0);
+		mkd_status_discovery_set_delays_for_test(fast_delays);
+	}
 
 	/* 3. Unit tests for mkd_status_discover(). */
 	test_discover();

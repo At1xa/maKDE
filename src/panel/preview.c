@@ -717,14 +717,43 @@ preview_intrinsic_content_size(id self, SEL cmd)
 }
 
 static void
+preview_sync_clock_ax(struct panel_preview *p, CGRect bounds)
+{
+	const struct mkd_clock_renderer *r = &p->clock_renderer;
+	id lbl;
+	CGRect axf;
+
+	lbl = mkd_panel_clock_label(&p->clock_label, r->dateText, r->timeText);
+	axf = mkd_clock_content_frame(r, bounds, p->content_right);
+	if (!p->ax_clock_valid || !mkd_eq(p->last_ax_clock_value, lbl)) {
+		MV1(p->clock_element, "setAccessibilityValue:", id, lbl);
+		mkd_assign(&p->last_ax_clock_value, lbl);
+	}
+	if (!p->ax_clock_valid ||
+	    !CGRectEqualToRect(p->last_ax_clock_frame, axf)) {
+		MV1(p->clock_element,
+		    "setAccessibilityFrameInParentSpace:", CGRect, axf);
+		p->last_ax_clock_frame = axf;
+	}
+	p->ax_clock_valid = 1;
+}
+
+static void
 preview_tick_clock(id self)
 {
 	struct panel_preview *p = preview_data(self);
+	CGSize prev;
 
 	if (!p->draws_chrome || !p->clock_view)
 		return;
+	prev = p->clock_renderer.content;
 	mkd_clock_build(&p->clock_renderer, NAN);
 	MV1(p->clock_view, "setNeedsDisplay:", BOOL, YES);
+	if (p->clock_fits && p->ax_clock_valid &&
+	    CGSizeEqualToSize(prev, p->clock_renderer.content)) {
+		preview_sync_clock_ax(p, mkd_bounds(self));
+		return;
+	}
 	MV(self, "invalidateIntrinsicContentSize");
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
@@ -990,24 +1019,10 @@ static void
 preview_place_clock(id self, struct panel_preview *p, CGRect bounds)
 {
 	const struct mkd_clock_renderer *r = &p->clock_renderer;
-	id lbl;
-	CGRect axf;
 
 	if (!p->draws_chrome || !p->clock_view)
 		return;
-	lbl = mkd_panel_clock_label(&p->clock_label, r->dateText, r->timeText);
-	axf = mkd_clock_content_frame(r, bounds, p->content_right);
-	if (!p->ax_clock_valid || !mkd_eq(p->last_ax_clock_value, lbl)) {
-		MV1(p->clock_element, "setAccessibilityValue:", id, lbl);
-		mkd_assign(&p->last_ax_clock_value, lbl);
-	}
-	if (!p->ax_clock_valid ||
-	    !CGRectEqualToRect(p->last_ax_clock_frame, axf)) {
-		MV1(p->clock_element,
-		    "setAccessibilityFrameInParentSpace:", CGRect, axf);
-		p->last_ax_clock_frame = axf;
-	}
-	p->ax_clock_valid = 1;
+	preview_sync_clock_ax(p, bounds);
 	mkd_set_frame_if(p->clock_view,
 	                 CGRectMake(bounds.size.width - p->content_right -
 	                                    r->content.width,

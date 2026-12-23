@@ -1469,17 +1469,28 @@ host_probe_status(id self, id app, BOOL accessory)
 	HS *s = host_state(self);
 	unsigned long generation = s->generation;
 	pid_t pid = apppid(app);
+	id key;
 	MW *w;
 
-	if (!s->running || !s->owns_session_endpoint || pid <= 0 ||
-	    pid == getpid() || pid == s->dock_pid || MB(app, "isTerminated"))
+	if (!s->running || s->sleep_mask || !s->owns_session_endpoint ||
+	    pid <= 0 || pid == getpid() || pid == s->dock_pid ||
+	    MB(app, "isTerminated") || !mkd_status_probe_eligible(pid))
+		return;
+	key = mkd_integer(pid);
+	if ((s->tray_transport &&
+	     mkd_status_host_has_pid(s->tray_transport, pid)) ||
+	    dget(s->tray_surfaces, key) ||
+	    (s->status_pending && mkd_has(s->status_pending, key)))
 		return;
 	w = mkd_weak_retain(s->weak_self);
 	mkd_status_probe_launch(pid, accessory, ^(int found) {
+	  if (!found) {
+		  mkd_weak_release(w);
+		  return;
+	  }
 	  host_weak_try_rel(w, "appLaunched probe", ^(id host) {
 	    HS *hs = host_state(host);
-	    if (found && hs->generation == generation &&
-		host_can_attach_status(hs))
+	    if (hs->generation == generation && host_can_attach_status(hs))
 		    host_attach_pid(host, pid);
 	  });
 	});

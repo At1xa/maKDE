@@ -308,6 +308,7 @@ main(int argc, char **argv)
 			      if (seen_op(pid, 1))
 				      dispatch_async(wq, ^{
 					mkd_inject_forget(pid);
+					mkd_owner_relief_sched();
 				      });
 			    }) < 0)
 			FAIL("cannot watch GUI app launches");

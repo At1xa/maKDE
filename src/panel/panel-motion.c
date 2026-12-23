@@ -1037,6 +1037,9 @@ host_handle_sleep(id self)
 	if (!s->running)
 		return;
 	host_reset_transient(s);
+	host_stop_watching_apps(self);
+	mkd_status_probe_cancel_all();
+	STOP_PTR(mkd_status_notice_stop, s->status_registrations);
 	mkd_overview_pause(&s->overview);
 	mkd_dock_items_set_paused(s->model, 1);
 	STOP_PTR(mkd_window_events_stop, s->window_events);
@@ -1086,6 +1089,9 @@ host_handle_wake(id self)
 	s->appearance_switch = YES;
 	mkd_assign(&s->last_fade_data, nil);
 	mkd_space_clear_display_cache();
+	host_start_watching_apps(self);
+	if (s->owns_session_endpoint && !s->status_registrations)
+		host_bootstrap_adopt_notice(self);
 	mkd_overview_reattach(&s->overview, 0);
 	mkd_dock_items_set_paused(s->model, 0);
 	host_restart_window_events(self);

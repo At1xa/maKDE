@@ -543,6 +543,82 @@ check_folder_watch_exclusions(void)
 	           "writes inside excluded dir are ignored");
 }
 
+static void
+check_sleep_pause(CGImageRef folder)
+{
+	char tmpl[PATH_MAX], wroot[PATH_MAX];
+	CFStringRef root_s;
+	struct entry *e;
+	uint64_t g0;
+	int active0, stopped, evicted, dark_asleep, woke_reset;
+
+	check_section("Sleep/lock pause stops FSEvents and evicts cache");
+	snprintf(tmpl, sizeof(tmpl), "/private/tmp/mkd-fpsleep-XXXXXX");
+	CHECK(mkdtemp(tmpl) != NULL);
+	CHECK(realpath(tmpl, wroot) != NULL);
+	root_s = CFStringCreateWithCString(0, wroot, kCFStringEncodingUTF8);
+	CHECK(root_s != NULL);
+
+	pthread_mutex_lock(&lk);
+	e = efind(wroot, 1);
+	CHECK(e != NULL);
+	e->reps[0] = CGImageRetain(folder);
+	e->rmask = 1u;
+	e->done = 1u;
+	e->picked = 1;
+	e->bytes = RBY(folder);
+	cbytes += e->bytes;
+	e->gen = ++gen;
+	g0 = e->gen;
+	pthread_mutex_unlock(&lk);
+
+	__atomic_store_n(&enabled, 1, __ATOMIC_RELEASE);
+	__atomic_store_n(&rpend, 1, __ATOMIC_RELAXED);
+	pthread_mutex_lock(&watch_lk);
+	active0 = folder_watch_start(&fwatch, root_s, changed, 0.5, 0, NULL);
+	pthread_mutex_unlock(&watch_lk);
+	CHECK(active0 && mkd_folder_watch_active(&fwatch));
+
+	fp_sleep_set(FP_SLEEP_SYS, 1);
+	stopped =
+		!mkd_folder_watch_active(&fwatch) &&
+		__atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE) == FP_SLEEP_SYS;
+	pthread_mutex_lock(&lk);
+	evicted = e->rmask == 0 && e->reps[0] == NULL && cbytes == 0;
+	pthread_mutex_unlock(&lk);
+
+	/* DarkWake while screen is locked keeps FSEvents stopped. */
+	fp_sleep_set(FP_SLEEP_LOCK, 1);
+	fp_sleep_set(FP_SLEEP_SYS, 0);
+	dark_asleep = __atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE) ==
+	                      FP_SLEEP_LOCK &&
+	              !mkd_folder_watch_active(&fwatch);
+
+	/* Full unlock wakes and invalidates entry generation for re-render. */
+	fp_sleep_set(FP_SLEEP_LOCK, 0);
+	dispatch_group_wait(wg, DISPATCH_TIME_FOREVER);
+	pthread_mutex_lock(&lk);
+	woke_reset = __atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE) == 0 &&
+	             !e->picked && !e->done && e->gen > g0;
+	pthread_mutex_unlock(&lk);
+
+	__atomic_store_n(&enabled, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&rpend, 0, __ATOMIC_RELAXED);
+	pthread_mutex_lock(&watch_lk);
+	mkd_folder_watch_stop(&fwatch, wg);
+	pthread_mutex_unlock(&watch_lk);
+	dispatch_group_wait(wg, DISPATCH_TIME_FOREVER);
+	mkd_rel((id)root_s);
+	test_rmtree(wroot);
+
+	check_that(stopped && evicted,
+	           "sleep stops FSEventStream and evicts cached preview reps");
+	check_that(dark_asleep,
+	           "DarkWake while locked keeps FSEventStream paused");
+	check_that(woke_reset,
+	           "unlock clears sleep_mask and resets stale entries");
+}
+
 static id
 test_bag_imp(id s, SEL c, id d)
 {
@@ -779,6 +855,7 @@ main(void)
 	check_corners_opaque(folder);
 	check_changed_keeps_reps(folder, pic);
 	check_folder_watch_exclusions();
+	check_sleep_pause(folder);
 
 	fdir = getenv("MKD_PREVIEW_FIXTURES_DIR");
 	if (fdir && !*fdir)

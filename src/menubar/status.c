@@ -1846,6 +1846,19 @@ mkd_status_arm_timer(uint64_t delay_ms, uint64_t interval_ms,
 	dispatch_resume(t);
 	return t;
 }
+static uint64_t
+dyn_item_interval_ms(const struct entry *d)
+{
+	if (!d || !d->scene || !d->ap)
+		return 0;
+	if (EQ(d->ap, "timer"))
+		return d->timer_secs > 0 && d->timer_run ? 1000 : 5000;
+	if (EQ(d->ap, "weather"))
+		return 30000;
+	if (EQ(d->ap, "focus") || EQ(d->ap, "nightshift"))
+		return 5000;
+	return 2000;
+}
 static void
 sync_dyn_tmr(void)
 {
@@ -1856,18 +1869,16 @@ sync_dyn_tmr(void)
 	for (i = 0; i < n; i++) {
 		struct entry *d = DT(mkd_at(mkd_st.ents, i));
 		const struct mkd_menubar_item *it;
+		uint64_t iv;
 
 		if (!d->scene || !d->ap)
 			continue;
 		it = mkd_menubar_item_find(d->ap);
 		if (!it || !(it->flags & MKD_ITEM_OWNER_DYNAMIC))
 			continue;
-		if (EQ(d->ap, "timer")) {
-			want = 1000;
-			break;
-		}
-		if (!want || want > 2000)
-			want = 2000;
+		iv = dyn_item_interval_ms(d);
+		if (iv && (!want || iv < want))
+			want = iv;
 	}
 	if (want == mkd_st.dyn_iv_ms && !st_sleeping())
 		return;
@@ -2147,8 +2158,11 @@ publish_layout(struct MkdStatusOrder *order, size_t count)
 	    mkd_status_pubmsg("tray", message))
 		mkd_assign((&mkd_st.psurfs), message);
 	if (mkd_st.dyn_tmr) {
-		mkd_st.dyn_sig = dyn_state_sig();
-		mkd_st.dyn_sig_valid = 1;
+		sync_dyn_tmr();
+		if (mkd_st.dyn_tmr) {
+			mkd_st.dyn_sig = dyn_state_sig();
+			mkd_st.dyn_sig_valid = 1;
+		}
 	}
 	for (i = 0; slots && i < count; i++)
 		if (slots[i].scale > 0)

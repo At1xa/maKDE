@@ -107,11 +107,21 @@ struct entry {
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER,
 		       uti_lock = PTHREAD_MUTEX_INITIALIZER,
 		       art_lk = PTHREAD_MUTEX_INITIALIZER,
-		       watch_lk = PTHREAD_MUTEX_INITIALIZER;
+		       watch_lk = PTHREAD_MUTEX_INITIALIZER,
+		       sleep_lk = PTHREAD_MUTEX_INITIALIZER;
 static struct entry *ebkts[EB], *lru_head, *lru_tail;
 static size_t ecnt, cbytes, wjobs, home_len;
 static uint64_t gen, idle_gen, idle_armed;
-static int enabled, rpend, inst, art_ready, wstart;
+enum {
+	FP_SLEEP_SYS = 1U << 0,
+	FP_SLEEP_SCR = 1U << 1,
+	FP_SLEEP_SESS = 1U << 2,
+	FP_SLEEP_LOCK = 1U << 3
+};
+static int enabled, rpend, inst, art_ready, wstart, sleep_dist_on;
+static unsigned sleep_mask;
+static Class sleep_cls;
+static id sleep_obs;
 static struct mkd_asset_stamp art_stamp;
 static unsigned wbusy, dev_pos;
 static unsigned long rcnt;
@@ -178,7 +188,10 @@ folder_watch_start(struct mkd_folder_watch *w, CFStringRef p,
 	s = FS(Create, 0, cb, 0, a, kFSEventStreamEventIdSinceNow, lat, fl);
 	RV((CFRelease(a), !s), 0);
 	Z(excl, FS(SetExclusionPaths, s, excl));
-	if (!(q = dispatch_queue_create("org.makde.folderpreview.watch", 0)))
+	if (!(q = dispatch_queue_create(
+		      "org.makde.folderpreview.watch",
+		      dispatch_queue_attr_make_with_qos_class(
+			      DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0))))
 		return FS(Release, s), 0;
 	FS(SetDispatchQueue, s, q);
 	RV(!FS(Start, s),
@@ -1100,6 +1113,207 @@ mp_evict(void *ctx)
 	art_trim(4);
 	malloc_zone_pressure_relief(NULL, 0);
 }
+static int
+fp_all_displays_asleep(void)
+{
+	CGDirectDisplayID ids[16];
+	uint32_t i, n = 0;
+
+	if (CGGetOnlineDisplayList(16, ids, &n) != kCGErrorSuccess || !n)
+		return 0;
+	for (i = 0; i < n; i++)
+		if (!CGDisplayIsAsleep(ids[i]))
+			return 0;
+	return 1;
+}
+static void sched_reload(int);
+static void start_root_watch_async(void *);
+static void
+fp_sleep_set(unsigned bit, int asleep)
+{
+	unsigned prev, next;
+	int was, now;
+	size_t i;
+	struct entry *e;
+	struct cg_trash tr;
+
+	prev = __atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE);
+	was = prev != 0;
+	if (asleep) {
+		next = prev | bit;
+	} else {
+		next = prev & ~bit;
+		if (bit == FP_SLEEP_SYS && (prev & FP_SLEEP_SYS) &&
+		    (next & FP_SLEEP_SCR) && !fp_all_displays_asleep())
+			next &= ~FP_SLEEP_SCR;
+	}
+	__atomic_store_n(&sleep_mask, next, __ATOMIC_RELEASE);
+	now = next != 0;
+	if (!was && now) {
+		__atomic_add_fetch(&idle_gen, 1, __ATOMIC_RELAXED);
+		pthread_mutex_lock(&watch_lk);
+		mkd_folder_watch_stop(&fwatch, wg);
+		pthread_mutex_unlock(&watch_lk);
+		trash_init(&tr);
+		pthread_mutex_lock(&lk);
+		mkd_cancel_source(&idlesrc);
+		FOR_E(i, e) eforget_defer(e, &tr);
+		pthread_mutex_unlock(&lk);
+		trash_drain(&tr);
+		art_trim(0);
+		malloc_zone_pressure_relief(NULL, 0);
+	} else if (was && !now &&
+	           __atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) {
+		pthread_mutex_lock(&lk);
+		FOR_E(i, e)
+		{
+			e->done = e->picked = e->queued = 0;
+			e->gen = ++gen;
+		}
+		pthread_mutex_unlock(&lk);
+		if (__atomic_load_n(&ecnt, __ATOMIC_ACQUIRE)) {
+			if (!__atomic_load_n(&fwatch.stream,
+			                     __ATOMIC_ACQUIRE) &&
+			    !__atomic_exchange_n(&wstart, 1, __ATOMIC_ACQ_REL))
+				dispatch_group_async_f(
+					wg,
+					dispatch_get_global_queue(
+						QOS_CLASS_UTILITY, 0),
+					0, start_root_watch_async);
+			sched_reload(0);
+		}
+	}
+}
+static void
+fp_sleep_note(id self, SEL cmd, id note)
+{
+	id nm = note ? MID(note, "name") : nil;
+	const char *s = nm ? mkd_cstr(nm) : NULL;
+
+	(void)self, (void)cmd;
+	if (!s || !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE))
+		return;
+	dispatch_group_enter(wg);
+	if (EQ(s, "NSWorkspaceWillSleepNotification"))
+		fp_sleep_set(FP_SLEEP_SYS, 1);
+	else if (EQ(s, "NSWorkspaceDidWakeNotification"))
+		fp_sleep_set(FP_SLEEP_SYS, 0);
+	else if (EQ(s, "NSWorkspaceScreensDidSleepNotification"))
+		fp_sleep_set(FP_SLEEP_SCR, 1);
+	else if (EQ(s, "NSWorkspaceScreensDidWakeNotification"))
+		fp_sleep_set(FP_SLEEP_SCR, 0);
+	else if (EQ(s, "NSWorkspaceSessionDidResignActiveNotification"))
+		fp_sleep_set(FP_SLEEP_SESS, 1);
+	else if (EQ(s, "NSWorkspaceSessionDidBecomeActiveNotification"))
+		fp_sleep_set(FP_SLEEP_SESS, 0);
+	dispatch_group_leave(wg);
+}
+static void
+fp_dist_sleep_cb(CFNotificationCenterRef ctr, void *obs, CFNotificationName nm,
+                 const void *obj, CFDictionaryRef info)
+{
+	(void)ctr, (void)obs, (void)obj, (void)info;
+	if (!nm || !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE))
+		return;
+	dispatch_group_enter(wg);
+	if (CFEqual(nm, CFSTR("com.apple.screenIsLocked")))
+		fp_sleep_set(FP_SLEEP_LOCK, 1);
+	else if (CFEqual(nm, CFSTR("com.apple.screenIsUnlocked")))
+		fp_sleep_set(FP_SLEEP_LOCK, 0);
+	dispatch_group_leave(wg);
+}
+static void
+fp_sleep_install(void)
+{
+	static const char *const wnames[6] = {
+		"NSWorkspaceWillSleepNotification",
+		"NSWorkspaceDidWakeNotification",
+		"NSWorkspaceScreensDidSleepNotification",
+		"NSWorkspaceScreensDidWakeNotification",
+		"NSWorkspaceSessionDidResignActiveNotification",
+		"NSWorkspaceSessionDidBecomeActiveNotification",
+	};
+	static const struct mkd_method_desc sp[1] = {
+		{ "sleepNote:", (IMP)fp_sleep_note, "v24@0:8@16" },
+	};
+	CFNotificationCenterRef dc;
+	id ws, nc;
+	size_t i;
+
+	pthread_mutex_lock(&sleep_lk);
+	if (!sleep_dist_on &&
+	    (dc = CFNotificationCenterGetDistributedCenter())) {
+		sleep_dist_on = 1;
+		CFNotificationCenterAddObserver(
+			dc, &sleep_dist_on, fp_dist_sleep_cb,
+			CFSTR("com.apple.screenIsLocked"), NULL,
+			CFNotificationSuspensionBehaviorDeliverImmediately);
+		CFNotificationCenterAddObserver(
+			dc, &sleep_dist_on, fp_dist_sleep_cb,
+			CFSTR("com.apple.screenIsUnlocked"), NULL,
+			CFNotificationSuspensionBehaviorDeliverImmediately);
+	}
+	if (sleep_obs || !objc_getClass("NSWorkspace")) {
+		pthread_mutex_unlock(&sleep_lk);
+		return;
+	}
+	if (!sleep_cls) {
+		char nm[64];
+		SN(nm, "MKDFolderPreviewSleep_%lx",
+		   (unsigned long)(uintptr_t)&fp_sleep_install);
+		if (!(sleep_cls =
+		              mkd_define_class("NSObject", nm, 0, sp, 1, 0))) {
+			pthread_mutex_unlock(&sleep_lk);
+			return;
+		}
+	}
+	if (!(sleep_obs = MID(MID((id)sleep_cls, "alloc"), "init"))) {
+		pthread_mutex_unlock(&sleep_lk);
+		return;
+	}
+	ws = MC("NSWorkspace", "sharedWorkspace");
+	nc = ws ? MID(ws, "notificationCenter") : nil;
+	if (!nc) {
+		MV(sleep_obs, "release");
+		sleep_obs = nil;
+		pthread_mutex_unlock(&sleep_lk);
+		return;
+	}
+	for (i = 0; i < LEN(wnames); i++)
+		MSG4(void, nc, "addObserver:selector:name:object:", id,
+		     sleep_obs, SEL, MKD_SEL("sleepNote:"), id, STR(wnames[i]),
+		     id, nil);
+	pthread_mutex_unlock(&sleep_lk);
+}
+static void
+fp_sleep_remove(void)
+{
+	CFNotificationCenterRef dc;
+	id ws, nc;
+
+	pthread_mutex_lock(&sleep_lk);
+	__atomic_store_n(&sleep_mask, 0, __ATOMIC_RELEASE);
+	if (sleep_dist_on &&
+	    (dc = CFNotificationCenterGetDistributedCenter())) {
+		CFNotificationCenterRemoveEveryObserver(dc, &sleep_dist_on);
+		sleep_dist_on = 0;
+	}
+	if (sleep_obs) {
+		ws = objc_getClass("NSWorkspace") ?
+		             MC("NSWorkspace", "sharedWorkspace") :
+		             nil;
+		nc = ws ? MID(ws, "notificationCenter") : nil;
+		if (nc)
+			MV1(nc, "removeObserver:", id, sleep_obs);
+		MV(sleep_obs, "release");
+		sleep_obs = nil;
+	}
+	if (sleep_cls) {
+		objc_disposeClassPair(sleep_cls);
+		sleep_cls = Nil;
+	}
+	pthread_mutex_unlock(&sleep_lk);
+}
 static char *
 build_sig(uint64_t nm, const struct pick *pk, const struct stat *sts)
 {
@@ -1272,6 +1486,7 @@ changed(ConstFSEventStreamRef st, void *ctx, size_t n, void *paths,
 	int inv = 0, ign;
 	(void)st, (void)ctx, (void)fl, (void)ids;
 	if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) ||
+	    __atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE) ||
 	    !__atomic_load_n(&ecnt, __ATOMIC_ACQUIRE))
 		return;
 	for (i = 0; __atomic_load_n(&enabled, __ATOMIC_ACQUIRE) && i < n;
@@ -1328,6 +1543,7 @@ start_root_watch_async(void *ctx)
 	(void)ctx, pthread_mutex_lock(&watch_lk),
 		__atomic_store_n(&wstart, 0, __ATOMIC_RELEASE);
 	if (__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) &&
+	    !__atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE) &&
 	    !mkd_folder_watch_active(&fwatch)) {
 		Z((hm = HOME()) &&
 		          SN(lp, "%s/Library", home_len > 1 ? hm : "") <
@@ -1345,6 +1561,7 @@ start_root_watch_async(void *ctx)
 }
 #define sched_root_watch()                                                \
         Z(__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) &&                  \
+                  !__atomic_load_n(&sleep_mask, __ATOMIC_ACQUIRE) &&      \
                   !__atomic_load_n(&fwatch.stream, __ATOMIC_ACQUIRE) &&   \
                   !__atomic_exchange_n(&wstart, 1, __ATOMIC_ACQ_REL),     \
           dispatch_group_async_f(                                         \
@@ -1547,7 +1764,8 @@ fini_preview(void)
 static int
 ready_to_unload(void)
 {
-	return !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) &&
+	return !__atomic_load_n(&enabled, __ATOMIC_ACQUIRE) && !sleep_obs &&
+	       !sleep_cls && !sleep_dist_on &&
 	       !mkd_folder_factory_attached() &&
 	       (!icls || bag_upd(icls, class_getSuperclass(icls), 0, 0));
 }
@@ -1560,6 +1778,7 @@ runtime_release(void)
 	id old_ph, old_gb;
 	trash_init(&tr);
 	__atomic_store_n(&enabled, 0, __ATOMIC_RELEASE);
+	fp_sleep_remove();
 	__atomic_add_fetch(&idle_gen, 1, __ATOMIC_RELAXED);
 	mkd_cancel_source(&mpsrc);
 	bag_upd(0, objc_getClass("ISImageBagIcon"), 0, 1);
@@ -1716,6 +1935,7 @@ handle_work(void *raw)
 		        1);
 		if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) {
 			__atomic_store_n(&enabled, 1, __ATOMIC_RELEASE);
+			fp_sleep_install();
 			Z(!mpsrc,
 			  mpsrc = src_make(
 				  DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,

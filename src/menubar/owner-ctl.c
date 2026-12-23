@@ -240,11 +240,29 @@ ls_info(CFTypeRef asn, CFArrayRef keys)
 	return d ? d : (asn && keys ? ls.info(-2, asn, NULL) : NULL);
 }
 static int
-ls_query_app(CFTypeRef asn, CFDictionaryRef data, mkd_owner_eligible_fn elig,
-             struct mkd_owner_app *out)
+ls_data_has_all(CFDictionaryRef data)
 {
-	CFDictionaryRef d = ls_info(asn, ls.ak);
-	int ok = ls_fill_app(d, data, out) && (!elig || elig(out));
+	return data && CFDictionaryGetValue(data, ls.k_pid) &&
+	       CFDictionaryGetValue(data, ls.k_type) &&
+	       CFDictionaryGetValue(data, ls.k_name) &&
+	       CFDictionaryGetValue(data, ls.k_exe);
+}
+static int
+ls_query_app(CFTypeRef asn, CFDictionaryRef data, mkd_owner_eligible_fn elig,
+             struct mkd_owner_app *out, int trust_data)
+{
+	CFDictionaryRef d;
+	int ok;
+	if (trust_data && data && CFDictionaryGetValue(data, ls.k_pid) &&
+	    CFDictionaryGetValue(data, ls.k_type) &&
+	    ls_fill_app(data, NULL, out)) {
+		if (elig && !elig(out))
+			return 0;
+		if (ls_data_has_all(data))
+			return 1;
+	}
+	d = ls_info(asn, ls.ak);
+	ok = ls_fill_app(d, data, out) && (!elig || elig(out));
 	CFR(d);
 	return ok;
 }
@@ -254,6 +272,7 @@ ls_watch_cb(uint32_t code, double ts, CFDictionaryRef data, CFTypeRef asn,
 {
 	struct watch_ctx *w = ctx;
 	struct mkd_owner_app app;
+	int trust;
 	(void)ts, (void)sid, (void)nid;
 	if (code == 0x102 || code == 0x103) {
 		CFDictionaryRef info = NULL;
@@ -262,10 +281,11 @@ ls_watch_cb(uint32_t code, double ts, CFDictionaryRef data, CFTypeRef asn,
 			ls_fill_app(info, data, &app);
 		if (CFR(info), app.pid > 0 && w->on_exit)
 			w->on_exit(app.pid);
-	} else if (ls_query_app(asn, data, w->elig, &app) && w->on_app) {
-		w->on_app(&app, 0);
+		return;
 	}
-	mkd_owner_relief_sched();
+	trust = (code == 0x100 || code == 0x110);
+	if (ls_query_app(asn, data, w->elig, &app, trust) && w->on_app)
+		w->on_app(&app, 0);
 }
 dispatch_queue_t
 mkd_owner_workq(const char *nm)
@@ -334,7 +354,7 @@ mkd_owner_run_apps(mkd_owner_eligible_fn elig, const char *const *ns,
 		struct mkd_owner_app a;
 		int m = !nn;
 		if (!ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL, elig,
-		                  &a))
+		                  &a, 0))
 			continue;
 		if (skip_pid > 0 && a.pid == skip_pid)
 			continue;
@@ -402,7 +422,7 @@ mkd_owner_watch(mkd_owner_eligible_fn elig, int scan_existing,
 		  for (k = 0, cnt = CFArrayGetCount(cur); k < cnt; k++) {
 			  struct mkd_owner_app a;
 			  if (ls_query_app(CFArrayGetValueAtIndex(cur, k),
-				           NULL, w->elig, &a) &&
+				           NULL, w->elig, &a, 0) &&
 			      w->on_app)
 				  w->on_app(&a, 1);
 		  }
@@ -413,7 +433,7 @@ mkd_owner_watch(mkd_owner_eligible_fn elig, int scan_existing,
 		for (i = 0, tot = CFArrayGetCount(apps); i < tot; i++) {
 			struct mkd_owner_app a;
 			if (ls_query_app(CFArrayGetValueAtIndex(apps, i), NULL,
-			                 elig, &a) &&
+			                 elig, &a, 0) &&
 			    w->on_app)
 				w->on_app(&a, 1);
 		}

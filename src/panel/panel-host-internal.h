@@ -18,7 +18,8 @@ enum {
 	UTF8_ENCODING = 4,
 	POLICY_ACCESSORY = 1,
 	POLICY_PROHIBITED = 2,
-	KVO_NEW = 1
+	KVO_NEW = 1,
+	KVO_OLD = 2
 };
 
 enum host_port_msg {
@@ -310,6 +311,8 @@ void host_schedule_measure(id self);
 void host_schedule_frame_refresh_cov(id self, BOOL changed);
 void host_schedule_frame_refresh(id self);
 void host_schedule_build_windows(id self);
+void host_start_watching_apps(id self);
+void host_stop_watching_apps(id self);
 void host_start(id self);
 void host_stop(id self);
 

@@ -1,4 +1,5 @@
 #include <ApplicationServices/ApplicationServices.h>
+#include <Block.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <libproc.h>
@@ -88,7 +89,7 @@ elig(pid_t pid, char *p, size_t sz)
 		return 0;
 	n = (n = strrchr(p, '/')) ? n + 1 : p;
 	return strcmp(n, "WindowServer") && strcmp(n, "panel-items") &&
-	       !strstr(p, ".appex/");
+	       !strstr(p, ".appex/") && !strstr(p, ".xpc/");
 }
 static int
 extras(pid_t pid)
@@ -202,38 +203,226 @@ scene_client(pid_t pid, const char *path, dispatch_group_t group)
 	return 1;
 }
 
+struct probe_task {
+	struct probe_task *next;
+	pid_t pid;
+	uint64_t birth;
+	const unsigned *delays;
+	void (^done)(int);
+	dispatch_source_t timer;
+	int cancelled;
+	int finished;
+	unsigned refs;
+};
+
+static pthread_mutex_t probe_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct probe_task *probe_head;
+
+static void
+probe_release(struct probe_task *t)
+{
+	unsigned refs;
+
+	pthread_mutex_lock(&probe_lock);
+	refs = --t->refs;
+	pthread_mutex_unlock(&probe_lock);
+	if (refs)
+		return;
+	if (t->done)
+		Block_release(t->done);
+	free(t);
+}
+
 static int
-probe_pid(pid_t pid)
+probe_unlink_locked(struct probe_task *t)
+{
+	struct probe_task **link;
+
+	for (link = &probe_head; *link; link = &(*link)->next) {
+		if (*link == t) {
+			*link = t->next;
+			t->next = NULL;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void
+probe_deliver_cancel(struct probe_task *t)
+{
+	if (pthread_main_np()) {
+		t->done(0);
+		probe_release(t);
+		return;
+	}
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  t->done(0);
+	  probe_release(t);
+	});
+}
+
+static void
+probe_drain_dropped(struct probe_task *dropped)
+{
+	struct probe_task *t;
+
+	while ((t = dropped)) {
+		dispatch_source_t timer;
+
+		dropped = t->next;
+		t->next = NULL;
+		pthread_mutex_lock(&probe_lock);
+		timer = t->timer;
+		t->timer = NULL;
+		pthread_mutex_unlock(&probe_lock);
+		if (timer) {
+			dispatch_source_cancel(timer);
+			dispatch_release(timer);
+		}
+		probe_deliver_cancel(t);
+	}
+}
+
+static void
+probe_finish(struct probe_task *t, int found)
+{
+	dispatch_source_t timer;
+
+	pthread_mutex_lock(&probe_lock);
+	if (t->finished) {
+		pthread_mutex_unlock(&probe_lock);
+		return;
+	}
+	t->finished = 1;
+	if (!probe_unlink_locked(t))
+		t->refs++;
+	timer = t->timer;
+	t->timer = NULL;
+	pthread_mutex_unlock(&probe_lock);
+	if (timer) {
+		dispatch_source_cancel(timer);
+		dispatch_release(timer);
+	}
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  int ok = found && t->birth &&
+		   mkd_process_birth(t->pid, 1) == t->birth;
+
+	  t->done(ok);
+	  probe_release(t);
+	});
+}
+
+/* Returns 1 if status owner found, 0 if eligible without a status item yet,
+ * -1 if ineligible (no further retries). */
+static int
+probe_pid_status(pid_t pid)
 {
 	char p[PROC_PIDPATHINFO_MAXSIZE];
 	if (!elig(pid, p, sizeof(p)))
-		return 0;
-	return scene_client(pid, p, NULL) || mkd_notification_owner_image(p) ||
-	       scan_wins(pid, NULL) || (AXIsProcessTrusted() && extras(pid));
+		return -1;
+	if (scene_client(pid, p, NULL) || mkd_notification_owner_image(p) ||
+	    scan_wins(pid, NULL) || (AXIsProcessTrusted() && extras(pid)))
+		return 1;
+	return 0;
+}
+
+static void probe_schedule(struct probe_task *t);
+
+static void
+probe_run(struct probe_task *t)
+{
+	int alive, st = 0;
+
+	pthread_mutex_lock(&probe_lock);
+	if (t->cancelled || t->finished) {
+		pthread_mutex_unlock(&probe_lock);
+		probe_release(t);
+		return;
+	}
+	pthread_mutex_unlock(&probe_lock);
+	alive = t->birth && mkd_process_birth(t->pid, 1) == t->birth;
+	if (alive)
+		st = probe_pid_status(t->pid);
+	if (alive && st == 0 && t->delays && t->delays[1]) {
+		t->delays++;
+		probe_schedule(t);
+		probe_release(t);
+		return;
+	}
+	probe_finish(t, st > 0);
+	probe_release(t);
 }
 
 /* Workspace insertions precede accessory setup. Scene items can appear
  * without a server window or a later status-list notification. */
 static void
-probe_launch(pid_t pid, uint64_t birth, const unsigned *delays,
-             void (^done)(int))
+probe_schedule(struct probe_task *t)
 {
-	int64_t delay = delays ? *delays * NSEC_PER_MSEC : 0;
 	dispatch_queue_t queue =
 		dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+	uint64_t ms = t->delays ? *t->delays : 0;
+	dispatch_source_t src;
+	uint64_t leeway;
 
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), queue, ^{
-	  int alive = birth && mkd_process_birth(pid, 1) == birth;
-	  int found = alive && probe_pid(pid);
-
-	  if (alive && !found && delays && delays[1]) {
-		  probe_launch(pid, birth, delays + 1, done);
-		  return;
-	  }
-	  dispatch_async(dispatch_get_main_queue(), ^{
-	    done(found && mkd_process_birth(pid, 1) == birth);
-	  });
+	if (!ms) {
+		pthread_mutex_lock(&probe_lock);
+		if (t->cancelled || t->finished) {
+			pthread_mutex_unlock(&probe_lock);
+			return;
+		}
+		t->refs++;
+		pthread_mutex_unlock(&probe_lock);
+		dispatch_async(queue, ^{
+		  probe_run(t);
+		});
+		return;
+	}
+	src = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+	if (!src) {
+		probe_finish(t, 0);
+		return;
+	}
+	pthread_mutex_lock(&probe_lock);
+	if (t->cancelled || t->finished) {
+		pthread_mutex_unlock(&probe_lock);
+		dispatch_release(src);
+		return;
+	}
+	t->refs++;
+	t->timer = src;
+	pthread_mutex_unlock(&probe_lock);
+	dispatch_source_set_cancel_handler(src, ^{
+	  probe_release(t);
 	});
+	dispatch_source_set_event_handler(src, ^{
+	  int run = 0, own = 0;
+
+	  pthread_mutex_lock(&probe_lock);
+	  if (t->timer == src) {
+		  t->timer = NULL;
+		  own = 1;
+		  if (!t->cancelled && !t->finished) {
+			  t->refs++;
+			  run = 1;
+		  }
+	  }
+	  pthread_mutex_unlock(&probe_lock);
+	  if (own) {
+		  dispatch_source_cancel(src);
+		  dispatch_release(src);
+	  }
+	  if (run)
+		  probe_run(t);
+	});
+	leeway = (ms / 5ULL) * NSEC_PER_MSEC;
+	if (leeway > 50ULL * NSEC_PER_MSEC)
+		leeway = 50ULL * NSEC_PER_MSEC;
+	dispatch_source_set_timer(src,
+	                          dispatch_time(DISPATCH_TIME_NOW,
+	                                        (int64_t)(ms * NSEC_PER_MSEC)),
+	                          DISPATCH_TIME_FOREVER, leeway);
+	dispatch_resume(src);
 }
 
 static const unsigned default_delay_ms[] = { 100, 400, 1500, 0 };
@@ -246,15 +435,91 @@ mkd_status_discovery_set_delays_for_test(const unsigned *delays)
 }
 
 void
+mkd_status_probe_cancel(pid_t pid)
+{
+	struct probe_task **link, *t, *dropped = NULL;
+
+	if (pid <= 0)
+		return;
+	pthread_mutex_lock(&probe_lock);
+	link = &probe_head;
+	while ((t = *link)) {
+		if (t->pid != pid) {
+			link = &t->next;
+			continue;
+		}
+		*link = t->next;
+		t->cancelled = 1;
+		t->finished = 1;
+		t->next = dropped;
+		dropped = t;
+	}
+	pthread_mutex_unlock(&probe_lock);
+	probe_drain_dropped(dropped);
+}
+
+void
+mkd_status_probe_cancel_all(void)
+{
+	struct probe_task *t, *dropped = NULL, *cur;
+
+	pthread_mutex_lock(&probe_lock);
+	cur = probe_head;
+	probe_head = NULL;
+	while ((t = cur)) {
+		cur = t->next;
+		t->cancelled = 1;
+		t->finished = 1;
+		t->next = dropped;
+		dropped = t;
+	}
+	pthread_mutex_unlock(&probe_lock);
+	probe_drain_dropped(dropped);
+}
+
+int
+mkd_status_probe_eligible(pid_t pid)
+{
+	return elig(pid, NULL, 0);
+}
+
+void
 mkd_status_probe_launch(pid_t pid, int accessory, void (^done)(int))
 {
 	const unsigned *delays =
 		__atomic_load_n(&test_delay_ms, __ATOMIC_ACQUIRE);
+	struct probe_task *t;
+	uint64_t birth;
 
+	if (!done)
+		return;
 	if (!delays)
 		delays = default_delay_ms;
-	probe_launch(pid, mkd_process_birth(pid, 1), accessory ? delays : NULL,
-	             done);
+	if (!elig(pid, NULL, 0) || !(birth = mkd_process_birth(pid, 1)) ||
+	    !(t = calloc(1, sizeof(*t)))) {
+		void (^cb)(int) = Block_copy(done);
+		if (cb)
+			dispatch_async(dispatch_get_main_queue(), ^{
+			  cb(0);
+			  Block_release(cb);
+			});
+		return;
+	}
+	t->pid = pid;
+	t->birth = birth;
+	t->delays = accessory ? delays : NULL;
+	t->done = Block_copy(done);
+	t->refs = 2;
+	if (!t->done) {
+		free(t);
+		return;
+	}
+	pthread_mutex_lock(&probe_lock);
+	t->next = probe_head;
+	probe_head = t;
+	pthread_mutex_unlock(&probe_lock);
+	probe_schedule(t);
+	probe_release(t);
 }
 
 CFSetRef

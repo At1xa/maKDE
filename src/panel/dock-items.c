@@ -912,6 +912,9 @@ items_have_pid(id items, pid_t pid)
 	return 0;
 }
 
+static void watch_prefs_vnode(id self);
+static void watch_prefs_observer(id self);
+
 void
 mkd_dock_items_set_paused(id self, int paused)
 {
@@ -925,11 +928,40 @@ mkd_dock_items_set_paused(id self, int paused)
 	if (s->paused == paused)
 		return;
 	s->paused = paused;
-	if (!paused && s->started && s->dirty_while_paused) {
-		s->dirty_while_paused = 0;
-		mkd_task_model_changed(&s->model);
-		schedule_publish(self);
+	if (paused) {
+		mkd_cancel_source(&s->pref_source);
+		remove_observer(mkd_dnc(), &s->pref_observer);
+		return;
 	}
+	if (s->started) {
+		watch_prefs_observer(self);
+		watch_prefs_vnode(self);
+		s->prefs_dirty = 1;
+		if (s->dirty_while_paused) {
+			s->dirty_while_paused = 0;
+			mkd_task_model_changed(&s->model);
+			schedule_publish(self);
+		}
+	}
+}
+
+static void
+watch_prefs_observer(id self)
+{
+	struct dock_items *s = dock_items_data(self);
+	mkd_wbox w = s->weak;
+
+	if (s->pref_observer || !s->started)
+		return;
+	mkd_assign(&s->pref_observer,
+	           mkd_addobs(mkd_dnc(), STR("com.apple.dock.prefchanged"), 0,
+	                      MC("NSOperationQueue", "mainQueue"), ^(id note) {
+				(void)note;
+				fire_observer(w, "dock pref observer",
+				              ^(id o) {
+						mark_prefs_changed(o);
+					      });
+			      }));
 }
 
 /* Watch the Dock preferences file, or its directory until the file
@@ -1114,17 +1146,9 @@ start_observing(id self)
 	mkd_assign(
 		&s->screen_observer,
 		mkd_addobs(mkd_nc(),
-		            NSApplicationDidChangeScreenParametersNotification,
-		            0, queue, spaces_changed));
-	mkd_assign(&s->pref_observer,
-	            mkd_addobs(mkd_dnc(), STR("com.apple.dock.prefchanged"),
-	                        0, queue, ^(id note) {
-				  (void)note;
-				  fire_observer(w, "dock pref observer",
-				                ^(id o) {
-						  mark_prefs_changed(o);
-						});
-				}));
+		           NSApplicationDidChangeScreenParametersNotification,
+		           0, queue, spaces_changed));
+	watch_prefs_observer(self);
 	dir = mkd_path_join(NSHomeDirectory(), "Library/Preferences");
 	mkd_assign(&s->pref_dir_path, dir);
 	mkd_assign(&s->pref_path,

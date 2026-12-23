@@ -87,7 +87,8 @@ extern id objc_storeWeak(id *location, id val);
 extern double CACurrentMediaTime(void);
 extern id NSStringFromRect(CGRect rect);
 extern id NSApp, NSGenericException, NSRunLoopCommonModes,
-	NSKeyValueChangeNewKey, NSWindowDidChangeOcclusionStateNotification,
+	NSKeyValueChangeNewKey, NSKeyValueChangeOldKey,
+	NSWindowDidChangeOcclusionStateNotification,
 	NSWorkspaceDidActivateApplicationNotification,
 	NSWorkspaceDidHideApplicationNotification,
 	NSWorkspaceDidUnhideApplicationNotification,
@@ -386,6 +387,29 @@ clear_display_reconfig(HS *s)
 	if (s->display_reconfig_ctx)
 		STOP_PTR(mkd_weak_release, s->display_reconfig_ctx);
 }
+void
+host_start_watching_apps(id self)
+{
+	HS *s = host_state(self);
+
+	if (!s->owns_session_endpoint || s->watching_apps)
+		return;
+	MSG4(void, mkd_ws(), "addObserver:forKeyPath:options:context:", id,
+	     self, id, STR("runningApplications"), unsigned long,
+	     KVO_NEW | KVO_OLD, void *, NULL);
+	s->watching_apps = YES;
+}
+void
+host_stop_watching_apps(id self)
+{
+	HS *s = host_state(self);
+
+	if (!s->watching_apps)
+		return;
+	MV2(mkd_ws(), "removeObserver:forKeyPath:", id, self, id,
+	    STR("runningApplications"));
+	s->watching_apps = NO;
+}
 static void
 host_stop_handles(id self, BOOL post_layouts)
 {
@@ -393,11 +417,8 @@ host_stop_handles(id self, BOOL post_layouts)
 	id vals = s->owner_exits ? MID(s->owner_exits, "allValues") : nil;
 	unsigned long i, n = mkd_count(vals);
 	host_stop_dock_session(s);
-	if (s->watching_apps) {
-		MV2(mkd_ws(), "removeObserver:forKeyPath:", id, self, id,
-		    STR("runningApplications"));
-		s->watching_apps = NO;
-	}
+	host_stop_watching_apps(self);
+	mkd_status_probe_cancel_all();
 	if (s->watching_applets) {
 		tray_applets_unwatch();
 		s->watching_applets = NO;
@@ -2220,8 +2241,16 @@ host_observe_kvo(id self, SEL cmd, id key, id object, id change, void *context)
 	if (object == mkd_ws() && mkd_eqs(key, "runningApplications"))
 		return (void)mkd_try_log("KVO runningApplications", ^{
 		  id added = dget(change, NSKeyValueChangeNewKey);
+		  id removed = dget(change, NSKeyValueChangeOldKey);
 		  unsigned long i, n;
 
+		  if (mkd_kind(removed, "NSArray")) {
+			  for (i = 0, n = mkd_count(removed); i < n; i++) {
+				  pid_t pid = apppid(mkd_at(removed, i));
+				  if (pid > 0)
+					  mkd_status_probe_cancel(pid);
+			  }
+		  }
 		  if (!mkd_kind(added, "NSArray") ||
 		      host_state(self)->sleep_mask)
 			  return;
@@ -2490,13 +2519,7 @@ host_start(id self)
 	host_bootstrap_adopt_start(self);
 	milestone("start");
 	s->running = YES;
-	if (s->owns_session_endpoint) {
-		MSG4(void, mkd_ws(),
-		     "addObserver:forKeyPath:options:context:", id, self, id,
-		     STR("runningApplications"), unsigned long, KVO_NEW,
-		     void *, NULL);
-		s->watching_apps = YES;
-	}
+	host_start_watching_apps(self);
 	host_repair_dock(self, nil);
 	milestone("Dock session");
 	host_bootstrap_adopt_notice(self);
