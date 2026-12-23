@@ -402,6 +402,8 @@ host_stop_handles(id self, BOOL post_layouts)
 		tray_applets_unwatch();
 		s->watching_applets = NO;
 	}
+	s->applets_paused = NO;
+	s->sleep_mask = 0;
 	STOP_PTR(mkd_status_launches_stop, s->status_launches);
 	STOP_PTR(mkd_status_host_stop, s->tray_transport);
 	for (i = 0; i < n; i++)
@@ -1001,8 +1003,9 @@ host_display_reconfig_cb(CGDirectDisplayID display,
 {
 	if ((void)display, !(flags & kCGDisplayBeginConfigurationFlag))
 		host_main_async(ctx, "displayReconfig", ^(id owner) {
-		  if (host_state(owner)->running) {
-			  mkd_panel_popup_dismiss(&host_state(owner)->popup);
+		  HS *os = host_state(owner);
+		  if (os->running && !os->sleep_mask) {
+			  mkd_panel_popup_dismiss(&os->popup);
 			  host_schedule_build_windows(owner);
 		  }
 		});
@@ -2219,7 +2222,8 @@ host_observe_kvo(id self, SEL cmd, id key, id object, id change, void *context)
 		  id added = dget(change, NSKeyValueChangeNewKey);
 		  unsigned long i, n;
 
-		  if (!mkd_kind(added, "NSArray"))
+		  if (!mkd_kind(added, "NSArray") ||
+		      host_state(self)->sleep_mask)
 			  return;
 		  for (i = 0, n = mkd_count(added); i < n; i++) {
 			  id app = mkd_at(added, i);
@@ -2333,9 +2337,15 @@ enum host_note_kind {
 	HOST_NOTE_ACTIVE_SPACE = 7,
 	HOST_NOTE_APP_LAUNCH = 8,
 	HOST_NOTE_APP_TERMINATE = 9,
-	HOST_NOTE_WAKE = 10,
+	HOST_NOTE_WAKE_SYS = 10,
 	HOST_NOTE_SCREENS = 11,
-	HOST_NOTE_SLEEP = 13
+	HOST_NOTE_SLEEP_SYS = 13,
+	HOST_NOTE_SLEEP_SCR = 14,
+	HOST_NOTE_SLEEP_SESS = 15,
+	HOST_NOTE_SLEEP_LOCK = 16,
+	HOST_NOTE_WAKE_SCR = 17,
+	HOST_NOTE_WAKE_SESS = 18,
+	HOST_NOTE_WAKE_LOCK = 19
 };
 
 static void
@@ -2344,9 +2354,7 @@ host_on_note(id o, int kind, id n)
 	HS *os = host_state(o);
 	id obj = MID(n, "object"),
 	   app = dget(MID(n, "userInfo"), NSWorkspaceApplicationKey);
-	if (kind == HOST_NOTE_WAKE) {
-		host_clear_elig(os);
-	} else if (kind == HOST_NOTE_APP_ACTIVATE) {
+	if (kind == HOST_NOTE_APP_ACTIVATE) {
 		pid_t pid = apppid(app);
 		if (pid > 0 && os->elig_cache)
 			ddel(os->elig_cache, mkd_integer(pid));
@@ -2361,37 +2369,63 @@ host_on_note(id o, int kind, id n)
 	}
 	switch (kind) {
 	case HOST_NOTE_OCCLUSION:
-		if (os->running && mkd_kind(obj, "NSPanel") &&
+		if (os->running && !os->sleep_mask && mkd_kind(obj, "NSPanel") &&
 		    IDX_OF(os->windows, obj) != (unsigned long)LONG_MAX)
 			host_update_occlusion(o, obj);
 		break;
 	case HOST_NOTE_APP_ACTIVATE:
 	case HOST_NOTE_APP_VISIBILITY:
+		if (os->sleep_mask)
+			break;
 		os->front_dirty = YES;
 		host_schedule_frame_refresh_cov(
 			o, kind == HOST_NOTE_APP_VISIBILITY);
 		break;
 	case HOST_NOTE_ACTIVE_SPACE:
+		if (os->sleep_mask)
+			break;
 		host_handle_active_space_changed(o);
 		if (os->post_ready_done)
 			host_compact_memory(o, 5000);
 		break;
 	case HOST_NOTE_APP_LAUNCH:
+		if (os->sleep_mask)
+			break;
 		host_handle_app_launched(o, app);
 		break;
 	case HOST_NOTE_APP_TERMINATE:
 		os->finder_pid_valid = NO;
 		host_owner_exited(o, apppid(app));
-		if (os->post_ready_done)
+		if (!os->sleep_mask && os->post_ready_done)
 			host_compact_memory(o, 5000);
 		break;
-	case HOST_NOTE_SLEEP:
-		host_handle_sleep(o);
+	case HOST_NOTE_SLEEP_SYS:
+		host_sleep_change(o, HOST_SLEEP_SYSTEM, YES);
 		break;
-	case HOST_NOTE_WAKE:
-		host_schedule_wake(o);
+	case HOST_NOTE_SLEEP_SCR:
+		host_sleep_change(o, HOST_SLEEP_SCREEN, YES);
+		break;
+	case HOST_NOTE_SLEEP_SESS:
+		host_sleep_change(o, HOST_SLEEP_SESSION, YES);
+		break;
+	case HOST_NOTE_SLEEP_LOCK:
+		host_sleep_change(o, HOST_SLEEP_LOCK, YES);
+		break;
+	case HOST_NOTE_WAKE_SYS:
+		host_sleep_change(o, HOST_SLEEP_SYSTEM, NO);
+		break;
+	case HOST_NOTE_WAKE_SCR:
+		host_sleep_change(o, HOST_SLEEP_SCREEN, NO);
+		break;
+	case HOST_NOTE_WAKE_SESS:
+		host_sleep_change(o, HOST_SLEEP_SESSION, NO);
+		break;
+	case HOST_NOTE_WAKE_LOCK:
+		host_sleep_change(o, HOST_SLEEP_LOCK, NO);
 		break;
 	default:
+		if (os->sleep_mask)
+			break;
 		mkd_panel_popup_dismiss(&os->popup);
 		host_schedule_build_windows(o);
 		if (os->post_ready_done)
@@ -2424,16 +2458,18 @@ host_start(id self)
 		  HOST_NOTE_APP_LAUNCH },
 		{ 2, NSWorkspaceDidTerminateApplicationNotification,
 		  HOST_NOTE_APP_TERMINATE },
-		{ 2, NSWorkspaceWillSleepNotification, HOST_NOTE_SLEEP },
-		{ 2, NSWorkspaceScreensDidSleepNotification, HOST_NOTE_SLEEP },
+		{ 2, NSWorkspaceWillSleepNotification, HOST_NOTE_SLEEP_SYS },
+		{ 2, NSWorkspaceScreensDidSleepNotification,
+		  HOST_NOTE_SLEEP_SCR },
 		{ 2, NSWorkspaceSessionDidResignActiveNotification,
-		  HOST_NOTE_SLEEP },
-		{ 1, STR("com.apple.screenIsLocked"), HOST_NOTE_SLEEP },
-		{ 2, NSWorkspaceDidWakeNotification, HOST_NOTE_WAKE },
-		{ 2, NSWorkspaceScreensDidWakeNotification, HOST_NOTE_WAKE },
+		  HOST_NOTE_SLEEP_SESS },
+		{ 1, STR("com.apple.screenIsLocked"), HOST_NOTE_SLEEP_LOCK },
+		{ 2, NSWorkspaceDidWakeNotification, HOST_NOTE_WAKE_SYS },
+		{ 2, NSWorkspaceScreensDidWakeNotification,
+		  HOST_NOTE_WAKE_SCR },
 		{ 2, NSWorkspaceSessionDidBecomeActiveNotification,
-		  HOST_NOTE_WAKE },
-		{ 1, STR("com.apple.screenIsUnlocked"), HOST_NOTE_WAKE },
+		  HOST_NOTE_WAKE_SESS },
+		{ 1, STR("com.apple.screenIsUnlocked"), HOST_NOTE_WAKE_LOCK },
 		{ 0, NSApplicationDidChangeScreenParametersNotification,
 		  HOST_NOTE_SCREENS },
 	};
@@ -2466,6 +2502,8 @@ host_start(id self)
 	mkd_overview_start(&s->overview, 0, ^(int active) {
 	  host_weak_try(w, "overview", ^(id owner) {
 	    HS *os = host_state(owner);
+	    if (os->sleep_mask)
+		    return;
 	    if (active) {
 		    mkd_cancel_source(&os->reveal_settle_source);
 		    mkd_panel_popup_dismiss(&os->popup);

@@ -26,6 +26,13 @@ enum host_port_msg {
 	HOST_MSG_MINIMIZE_TARGETS = 8
 };
 
+enum {
+	HOST_SLEEP_SYSTEM = 1U << 0,
+	HOST_SLEEP_SCREEN = 1U << 1,
+	HOST_SLEEP_SESSION = 1U << 2,
+	HOST_SLEEP_LOCK = 1U << 3
+};
+
 struct ns_range {
 	unsigned long location, length;
 };
@@ -63,9 +70,11 @@ struct host_state {
 		appearance_switch, status_scan_pending, status_scan_queued,
 		source_layouts_deferred, input_regions_deferred,
 		status_startup_watched, docked, dock_ready, watching_applets,
-		keyboard_active, watching_apps, display_reconfig_registered,
-		move_measure, finder_pid_valid, last_layouts_valid,
-		lazy_desktop_pending, post_ready_scheduled, post_ready_done;
+		applets_paused, keyboard_active, watching_apps,
+		display_reconfig_registered, move_measure, finder_pid_valid,
+		last_layouts_valid, lazy_desktop_pending, post_ready_scheduled,
+		post_ready_done;
+	unsigned sleep_mask;
 	struct mkd_update_schedule updates;
 	struct mkd_status_notice *status_registrations;
 	dispatch_source_t tray_pixel_source;
@@ -363,6 +372,7 @@ void host_sync_reveal_settle(id self);
 void host_reveal_space(id self, SEL cmd, uint64_t space);
 void sync_bottom_reveal_timer(id self);
 void host_handle_sleep(id self);
+void host_sleep_change(id self, unsigned bit, BOOL asleep);
 void host_schedule_wake(id self);
 void host_handle_window_event(MW *w, uint32_t type);
 void host_restart_window_events(id self);

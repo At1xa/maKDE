@@ -89,6 +89,11 @@ extern id NSApp, NSWindowWillCloseNotification,
 	NSWindowDidExposeNotification,
 	NSApplicationDidChangeScreenParametersNotification,
 	NSWorkspaceActiveSpaceDidChangeNotification,
+	NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification,
+	NSWorkspaceScreensDidSleepNotification,
+	NSWorkspaceScreensDidWakeNotification,
+	NSWorkspaceSessionDidResignActiveNotification,
+	NSWorkspaceSessionDidBecomeActiveNotification,
 	NSPopoverDidCloseNotification, NSSystemClockDidChangeNotification;
 extern size_t malloc_size(const void *);
 id NSStringFromRect(CGRect);
@@ -195,7 +200,8 @@ struct mkd_status_state {
 	size_t ninerts, nrt, crt;
 	dispatch_source_t clk_tmr, mod_sw_tmr, dyn_tmr, sc_tmr;
 	uint64_t dyn_iv_ms, dyn_sig;
-	int dyn_sig_valid;
+	int dyn_sig_valid, sleep_dirty;
+	unsigned sleep_mask, sc_polls;
 	struct mod_ptmr ph_tmrs[4];
 	id mod_held, held_menus;
 	uint64_t held_item;

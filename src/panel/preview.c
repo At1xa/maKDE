@@ -1,3 +1,4 @@
+#include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
 #include <dispatch/dispatch.h>
 #include <limits.h>
@@ -25,16 +26,21 @@
 #include "clock-view.h"
 
 enum {
-	CLOCK_HUB_OBSERVERS = 4,
-	/* Observers before this index use the default notification center. */
-	CLOCK_HUB_WORKSPACE_OBSERVER = 3
+	CLOCK_HUB_OBSERVERS = 11,
+	CLK_SLEEP_SYS = 1U << 0,
+	CLK_SLEEP_SCR = 1U << 1,
+	CLK_SLEEP_SESS = 1U << 2,
+	CLK_SLEEP_LOCK = 1U << 3
 };
 
 extern id NSAccessibilityGroupRole, NSAccessibilityStaticTextRole,
 	NSInvalidArgumentException, NSCurrentLocaleDidChangeNotification,
 	NSSystemTimeZoneDidChangeNotification,
-	NSSystemClockDidChangeNotification, NSWorkspaceDidWakeNotification,
-	NSRunLoopCommonModes,
+	NSSystemClockDidChangeNotification, NSWorkspaceWillSleepNotification,
+	NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
+	NSWorkspaceScreensDidWakeNotification,
+	NSWorkspaceSessionDidResignActiveNotification,
+	NSWorkspaceSessionDidBecomeActiveNotification, NSRunLoopCommonModes,
 	NSApplicationDidChangeScreenParametersNotification;
 extern const id kCAGravityResize;
 
@@ -78,7 +84,9 @@ static Class preview_type;
 static ptrdiff_t preview_offset;
 static struct {
 	struct clock_subscriber *subscribers;
-	id minute_timer, observers[CLOCK_HUB_OBSERVERS];
+	id minute_timer, observers[CLOCK_HUB_OBSERVERS],
+		observer_centers[CLOCK_HUB_OBSERVERS];
+	unsigned sleep_mask;
 	int refresh_pending;
 } clock_hub;
 
@@ -719,12 +727,18 @@ preview_tick_clock(id self)
 	MV1(self, "setNeedsLayout:", BOOL, YES);
 }
 
-static id
-clock_hub_center(int observer)
+static int
+clock_all_displays_asleep(void)
 {
-	if (observer < CLOCK_HUB_WORKSPACE_OBSERVER)
-		return mkd_nc();
-	return mkd_ws_nc();
+	CGDirectDisplayID ids[16];
+	uint32_t i, n = 0;
+
+	if (CGGetOnlineDisplayList(16, ids, &n) != kCGErrorSuccess || !n)
+		return 0;
+	for (i = 0; i < n; i++)
+		if (!CGDisplayIsAsleep(ids[i]))
+			return 0;
+	return 1;
 }
 
 static void
@@ -743,7 +757,7 @@ clock_hub_arm(void)
 	double delay;
 
 	clock_hub_stop_timer();
-	if (!clock_hub.subscribers)
+	if (!clock_hub.subscribers || clock_hub.sleep_mask)
 		return;
 	delay = fmax(0.05, 60 - fmod(MD(MC("NSDate", "date"),
 	                                "timeIntervalSince1970"),
@@ -776,36 +790,85 @@ clock_hub_tick(int reset_formats)
 	clock_hub_arm();
 }
 
+static void
+clock_hub_schedule_refresh(void)
+{
+	if (clock_hub.refresh_pending || !clock_hub.subscribers ||
+	    clock_hub.sleep_mask)
+		return;
+	clock_hub.refresh_pending = 1;
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  clock_hub.refresh_pending = 0;
+	  if (!clock_hub.subscribers || clock_hub.sleep_mask)
+		  return;
+	  mkd_clock_view_trim_caches();
+	  clock_hub_tick(1);
+	});
+}
+
+static void
+clock_hub_sleep_set(unsigned bit, int asleep)
+{
+	unsigned prev = clock_hub.sleep_mask;
+
+	if (asleep) {
+		clock_hub.sleep_mask |= bit;
+		clock_hub_stop_timer();
+		return;
+	}
+	clock_hub.sleep_mask &= ~bit;
+	if (bit == CLK_SLEEP_SYS && (prev & CLK_SLEEP_SYS) &&
+	    (clock_hub.sleep_mask & CLK_SLEEP_SCR) &&
+	    !clock_all_displays_asleep())
+		clock_hub.sleep_mask &= ~CLK_SLEEP_SCR;
+	if (!clock_hub.sleep_mask)
+		clock_hub_schedule_refresh();
+}
+
 /* Locale, time zone, clock and wake changes coalesce into one refresh. */
 static void
 clock_hub_observe(void)
 {
-	id names[CLOCK_HUB_OBSERVERS] = {
-		NSCurrentLocaleDidChangeNotification,
-		NSSystemTimeZoneDidChangeNotification,
-		NSSystemClockDidChangeNotification,
-		NSWorkspaceDidWakeNotification
+	id nc = mkd_nc(), ws = mkd_ws_nc(), dn = mkd_dnc();
+	struct {
+		id center, name;
+		unsigned bit;
+		int asleep;
+	} obs[CLOCK_HUB_OBSERVERS] = {
+		{ nc, NSCurrentLocaleDidChangeNotification, 0, 0 },
+		{ nc, NSSystemTimeZoneDidChangeNotification, 0, 0 },
+		{ nc, NSSystemClockDidChangeNotification, 0, 0 },
+		{ ws, NSWorkspaceWillSleepNotification, CLK_SLEEP_SYS, 1 },
+		{ ws, NSWorkspaceScreensDidSleepNotification, CLK_SLEEP_SCR,
+		  1 },
+		{ ws, NSWorkspaceSessionDidResignActiveNotification,
+		  CLK_SLEEP_SESS, 1 },
+		{ dn, STR("com.apple.screenIsLocked"), CLK_SLEEP_LOCK, 1 },
+		{ ws, NSWorkspaceDidWakeNotification, CLK_SLEEP_SYS, 0 },
+		{ ws, NSWorkspaceScreensDidWakeNotification, CLK_SLEEP_SCR, 0 },
+		{ ws, NSWorkspaceSessionDidBecomeActiveNotification,
+		  CLK_SLEEP_SESS, 0 },
+		{ dn, STR("com.apple.screenIsUnlocked"), CLK_SLEEP_LOCK, 0 },
 	};
 	id queue = MC("NSOperationQueue", "mainQueue");
-	void (^changed)(id) = ^(id note) {
-	  (void)note;
-	  if (clock_hub.refresh_pending || !clock_hub.subscribers)
-		  return;
-	  clock_hub.refresh_pending = 1;
-	  dispatch_async(dispatch_get_main_queue(), ^{
-	    clock_hub.refresh_pending = 0;
-	    if (!clock_hub.subscribers)
-		    return;
-	    mkd_clock_view_trim_caches();
-	    clock_hub_tick(1);
-	  });
-	};
 	int i;
 
-	for (i = 0; i < CLOCK_HUB_OBSERVERS; i++)
+	for (i = 0; i < CLOCK_HUB_OBSERVERS; i++) {
+		unsigned bit = obs[i].bit;
+		int asleep = obs[i].asleep;
+
+		clock_hub.observer_centers[i] = obs[i].center;
 		mkd_assign(&clock_hub.observers[i],
-		            mkd_addobs(clock_hub_center(i), names[i], 0,
-		                        queue, changed));
+		           mkd_addobs(obs[i].center, obs[i].name, 0, queue,
+		                      ^(id note) {
+					(void)note;
+					if (bit)
+						clock_hub_sleep_set(bit,
+						                    asleep);
+					else
+						clock_hub_schedule_refresh();
+				      }));
+	}
 }
 
 static void
@@ -855,13 +918,15 @@ clock_hub_remove(id self)
 	if (clock_hub.subscribers)
 		return;
 	clock_hub.refresh_pending = 0;
+	clock_hub.sleep_mask = 0;
 	clock_hub_stop_timer();
 	for (i = 0; i < CLOCK_HUB_OBSERVERS; i++) {
 		if (!clock_hub.observers[i])
 			continue;
-		MV1(clock_hub_center(i), "removeObserver:", id,
+		MV1(clock_hub.observer_centers[i], "removeObserver:", id,
 		    clock_hub.observers[i]);
 		mkd_assign(&clock_hub.observers[i], 0);
+		clock_hub.observer_centers[i] = 0;
 	}
 	mkd_clock_view_trim_caches();
 }

@@ -959,7 +959,7 @@ host_owner_exited(id self, pid_t pid)
 	mkd_window_moves_forget(s->moves, pid);
 	mkd_space_forget_pid(&s->space_state, pid);
 	if (host_apply_menu_end(self, -1.0, pid, nil, NO) &&
-	    pid == frontmost_pid())
+	    !s->sleep_mask && pid == frontmost_pid())
 		host_dirty_measure(self);
 	tracked = dget(s->owner_exits, key) != nil ||
 	          dget(s->status_rebinds, key) != nil ||
@@ -978,7 +978,8 @@ host_owner_exited(id self, pid_t pid)
 		snprintf(msg, sizeof(msg), "%d -1", pid);
 		host_status_changed(self, STR(msg));
 	}
-	host_schedule_frame_refresh(self);
+	if (!s->sleep_mask)
+		host_schedule_frame_refresh(self);
 }
 static void
 host_watch_owner(id self, pid_t pid)
@@ -1471,7 +1472,7 @@ host_watch_applets(id self)
 	HS *s = host_state(self);
 	char tray_dir[PATH_MAX];
 	const char *root_fs = mkd_fsrep(s->root);
-	if (s->watching_applets || !s->running)
+	if (s->watching_applets || !s->running || s->sleep_mask)
 		return;
 	s->watching_applets = YES;
 	if (!mkd_asset_dir(root_fs, "tray", tray_dir, sizeof(tray_dir)))

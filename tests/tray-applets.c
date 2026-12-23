@@ -813,6 +813,49 @@ test_expanded_applets_and_assets(const char *art_root)
 	test_late_art_and_timer_width(art_root);
 }
 
+static int watch_hits;
+
+static void
+watch_changed(void *ctx)
+{
+	(void)ctx;
+	watch_hits++;
+}
+
+static void
+test_watch_pause_resume(const char *art_root)
+{
+	const char *ic = NULL, *lb = NULL;
+	char bat_ic[48], eng_ic[48];
+
+	watch_hits = 0;
+	tray_applets_watch(art_root, watch_changed, NULL);
+	CHECK(tray_applet_state("controlcenter", &ic, &lb) &&
+	      !strcmp(ic, "arrow-down"));
+	CHECK(tray_applet_state("battery", &ic, &lb) && ic && *ic);
+	strlcpy(bat_ic, ic, sizeof(bat_ic));
+	CHECK(tray_applet_state("energymode", &ic, &lb) && ic && *ic);
+	strlcpy(eng_ic, ic, sizeof(eng_ic));
+
+	/* Pausing stops monitors without wiping cached applet icons. */
+	tray_applets_pause();
+	tray_applets_pause();
+	CHECK(tray_applet_state("battery", &ic, &lb) && !strcmp(ic, bat_ic));
+	CHECK(tray_applet_state("energymode", &ic, &lb) &&
+	      !strcmp(ic, eng_ic));
+
+	/* Resuming restarts monitors cleanly without losing valid state. */
+	tray_applets_resume();
+	tray_applets_resume();
+	CHECK(tray_applet_state("battery", &ic, &lb) && ic && *ic);
+	CHECK(tray_applet_state("energymode", &ic, &lb) && ic && *ic);
+
+	tray_applets_unwatch();
+	CHECK(tray_applet_state("battery", &ic, &lb) && !*ic && !*lb);
+	CHECK(tray_applet_state("controlcenter", &ic, &lb) &&
+	      !strcmp(ic, "arrow-down"));
+}
+
 static int
 run_tray_applets(const char *arg)
 {
@@ -836,6 +879,7 @@ run_tray_applets(const char *arg)
 	test_controlcenter_expander_view();
 	test_keyboard();
 	test_sound_and_playing();
+	test_watch_pause_resume(art_root);
 	puts("PASS: tray applets, artwork, highlight, expander, keyboard, "
 	     "sound and now-playing");
 	return 0;

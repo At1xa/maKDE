@@ -1710,6 +1710,37 @@ testWindowlessTrayOnly(void)
 				require(sink.ends == 1,
 				        "remote-popup-close did not end "
 				        "expanded-interface session");
+				{
+					unsigned long lay0, lay1;
+					CGFloat w0 = NSWidth(wrapper.frame);
+					NSString *prevTitle = button.title;
+
+					drain_all();
+					drainPixels(fix.receiver);
+					lay0 = counter("layouts");
+					button.title = @"13\xc2\xb0 C wider weather";
+					pumpUntil("expanded-interface width update",
+					          ^BOOL {
+						          return NSWidth(wrapper.frame) >
+						                 w0 + 1.0;
+					          });
+					drainPixels(fix.receiver);
+					test_pump_app_until(^BOOL {
+						return NO;
+					}, 0.25);
+					drainPixels(fix.receiver);
+					lay1 = counter("layouts");
+					require(NSWidth(wrapper.frame) > w0 + 1.0 &&
+					        wrapper.superview != nil &&
+					        fabs(NSWidth(wrapper.superview.frame) -
+					             NSWidth(wrapper.frame)) < 0.5 &&
+					        lay1 - lay0 <= 5,
+					        "expanded-interface width change spun "
+					        "layout or desynced model container");
+					button.title = prevTitle;
+					drain_all();
+					drainPixels(fix.receiver);
+				}
 				((void (*)(id, SEL, id))objc_msgSend)(
 					plain,
 					sel_registerName(
@@ -1807,6 +1838,43 @@ testWindowlessTrayOnly(void)
 				pop, pw, 0,
 				"NSPopoverDidCloseNotification did not "
 				"restore animates");
+		}
+		{
+			NSNotificationCenter *wsnc =
+				NSWorkspace.sharedWorkspace.notificationCenter;
+			unsigned long lay0;
+			NSString *prevTitle = plain.button.title;
+
+			drain_all();
+			[wsnc postNotificationName:
+				      NSWorkspaceSessionDidResignActiveNotification
+			                    object:NSWorkspace.sharedWorkspace];
+			[wsnc postNotificationName:NSWorkspaceWillSleepNotification
+			                    object:NSWorkspace.sharedWorkspace];
+			drain_all();
+			lay0 = counter("layouts");
+			plain.button.title = @"Changed While Sleeping";
+			test_pump_app_until(^BOOL {
+				return NO;
+			}, 0.15);
+			require(counter("layouts") == lay0,
+			        "status runtime ran layouts while sleeping");
+			[wsnc postNotificationName:NSWorkspaceDidWakeNotification
+			                    object:NSWorkspace.sharedWorkspace];
+			test_pump_app_until(^BOOL {
+				return NO;
+			}, 0.15);
+			require(counter("layouts") == lay0,
+			        "status runtime woke during DarkWake while "
+			        "session inactive");
+			[wsnc postNotificationName:
+				      NSWorkspaceSessionDidBecomeActiveNotification
+			                    object:NSWorkspace.sharedWorkspace];
+			pumpUntil("status runtime wake layout flush", ^BOOL {
+				return counter("layouts") > lay0;
+			});
+			plain.button.title = prevTitle;
+			drain_all();
 		}
 		invoke("restore", "");
 		require(button.window && button.window != plainNative &&

@@ -595,6 +595,30 @@ mkd_status_model_align(void *v, double x, double y)
 	mkd_set_frame_if(ct, nx);
 }
 
+void
+mkd_status_model_resize(void *v, double wd, double ht)
+{
+	id w, ct;
+	CGRect wf, nx;
+	if (!v || !isfinite(wd) || !isfinite(ht) || wd < 0 || ht < 0 ||
+	    !(w = MID(v, "window")) || !mkd_status_model_context(w) ||
+	    mkd_assoc(w, MKD_SEL("mkdSM_root")) != v)
+		return;
+	ct = mkd_assoc(w, MKD_SEL("mkdSM_cont"));
+	if (!ct)
+		return;
+	nx = mkd_frame(ct);
+	if (fabs(nx.size.width - wd) < 1e-6 &&
+	    fabs(nx.size.height - ht) < 1e-6)
+		return;
+	nx.size = CGSizeMake(wd, ht);
+	wf = mkd_frame(w);
+	if (wf.size.width > 0 && wf.size.height > 0)
+		nx.origin = CGPointMake((wf.size.width - wd) / 2,
+		                        (wf.size.height - ht) / 2);
+	mkd_set_frame_if(ct, nx);
+}
+
 int
 mkd_status_model_hold(void *val)
 {

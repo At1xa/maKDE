@@ -15,6 +15,7 @@ typedef struct {
 
 static void (*notify)(void *);
 static void *notify_ctx;
+static int paused;
 
 static Applet applets[] = {
 	{ .name = "battery" },
@@ -100,11 +101,9 @@ tray_applet_state(const char *nm, const char **ic, const char **lb)
 	return 1;
 }
 
-void
-tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
+static void
+start_monitors(void)
 {
-	tray_applets_unwatch();
-	tray_art_root(artdir);
 	tray_battery_start(set_app, find_app("battery"));
 	tray_energy_start(set_app, find_app("energymode"));
 	tray_keyboard_start(set_app, find_app("keyboard"));
@@ -113,15 +112,11 @@ tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 	tray_user_start(set_app, find_app("userswitcher"));
 	tray_radios_start(set_app, find_app("wifi"), set_app,
 	                  find_app("bluetooth"));
-	notify = changed;
-	notify_ctx = ctx;
 }
 
-void
-tray_applets_unwatch(void)
+static void
+stop_monitors(void)
 {
-	size_t i;
-
 	tray_battery_stop();
 	tray_energy_stop();
 	tray_keyboard_stop();
@@ -129,6 +124,44 @@ tray_applets_unwatch(void)
 	tray_sound_stop();
 	tray_user_stop();
 	tray_radios_stop();
+}
+
+void
+tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
+{
+	tray_applets_unwatch();
+	tray_art_root(artdir);
+	start_monitors();
+	notify = changed;
+	notify_ctx = ctx;
+	paused = 0;
+}
+
+void
+tray_applets_pause(void)
+{
+	if (!notify || paused)
+		return;
+	paused = 1;
+	stop_monitors();
+}
+
+void
+tray_applets_resume(void)
+{
+	if (!notify || !paused)
+		return;
+	paused = 0;
+	start_monitors();
+}
+
+void
+tray_applets_unwatch(void)
+{
+	size_t i;
+
+	paused = 0;
+	stop_monitors();
 	for (i = 0; i < LEN(applets); i++) {
 		if (!strcmp(applets[i].name, "controlcenter"))
 			continue;

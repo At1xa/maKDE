@@ -23,13 +23,16 @@ enum {
 extern Boolean AudioObjectHasProperty(uint32_t, const AAddr *);
 extern int32_t AudioObjectGetPropertyData(uint32_t, const AAddr *, uint32_t,
                                           const void *, uint32_t *, void *);
+extern int32_t AudioObjectSetPropertyData(uint32_t, const AAddr *, uint32_t,
+                                          const void *, uint32_t,
+                                          const void *);
 extern int32_t AudioObjectAddPropertyListenerBlock(uint32_t, const AAddr *,
                                                    dispatch_queue_t, ABlk);
 extern int32_t AudioObjectRemovePropertyListenerBlock(uint32_t, const AAddr *,
                                                       dispatch_queue_t, ABlk);
 
 static int mr_load, mr_on, mr_busy, mr_again, mr_registered;
-static int snd_hasv, snd_hasm, snd_on;
+static int snd_hasv, snd_hasm, snd_on, snd_hinted;
 static uint64_t snd_gen;
 static TrayStateChanged mr_cb, snd_cb;
 static void *mr_ctx, *snd_ctx;
@@ -213,6 +216,25 @@ snd_read(int rv, int rm)
 }
 
 static void
+snd_set_power_hints(void)
+{
+	static const AAddr hints[3] = {
+		{ 'powh', 'glob', 0 },
+		{ 'slep', 'glob', 0 },
+		{ 'unld', 'glob', 0 },
+	};
+	uint32_t val = 1;
+	size_t i;
+
+	if (snd_hinted)
+		return;
+	snd_hinted = 1;
+	for (i = 0; i < LEN(hints); i++)
+		AudioObjectSetPropertyData(AUDIO_SYSTEM_OBJECT, &hints[i], 0,
+		                           NULL, sizeof(val), &val);
+}
+
+static void
 snd_bind(int on)
 {
 	size_t i;
@@ -284,6 +306,7 @@ tray_sound_start(TrayStateChanged cb, void *ctx)
 	  if (!__atomic_load_n(&snd_on, __ATOMIC_ACQUIRE) ||
 	      __atomic_load_n(&snd_gen, __ATOMIC_ACQUIRE) != gen)
 		  return;
+	  snd_set_power_hints();
 	  audio_set_listener(1, AUDIO_SYSTEM_OBJECT, &snd_out, snd_ocb);
 	  snd_bind(1);
 	  snd_read(1, 1);

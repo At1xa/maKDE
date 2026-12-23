@@ -4,6 +4,8 @@ int tray_applets_known(const char *);
 int tray_applets_monitored(const char *);
 int tray_applets_active(const char *);
 void tray_applets_watch(const char *, void (*)(void *), void *);
+void tray_applets_pause(void);
+void tray_applets_resume(void);
 void tray_applets_unwatch(void);
 TrayCell *tray_cell_new(void);
 void tray_cell_free(TrayCell *);

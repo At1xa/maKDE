@@ -431,6 +431,7 @@ syncitem(id it, int req)
 	            w;
 	f = CGRectMake(0, 0, w > 0 ? w : 1,
 	               btn ? th : mkd_frame(cnt).size.height);
+	mkd_status_model_resize(rt, f.size.width, f.size.height);
 	if (!CGSizeEqualToSize(mkd_frame(rt).size, f.size))
 		MV1(rt, "setFrameSize:", CGSize, f.size);
 	if (btn)

@@ -291,7 +291,7 @@ host_window_moves(id owner)
 	HS *s = host_state(owner);
 	double now = host_now(), elapsed = now - s->measure_last_time;
 	int64_t ns;
-	if (!s->running)
+	if (!s->running || s->sleep_mask)
 		return;
 	if (s->measure_last_time <= 0.0 ||
 	    elapsed >= HOST_MEASURE_THROTTLE_SEC) {
@@ -317,7 +317,7 @@ void
 host_sync_moves(HS *s, BOOL refresh)
 {
 	MW *w = s->weak_self;
-	if (!s->running || !host_needs_moves(s)) {
+	if (!s->running || s->sleep_mask || !host_needs_moves(s)) {
 		STOP_PTR(mkd_window_moves_destroy, s->moves);
 		return;
 	}
@@ -997,17 +997,31 @@ host_watch_running_apps(HS *s)
 			mkd_window_moves_watch(s->moves, pid);
 	}
 }
-void
-host_handle_sleep(id self)
+static BOOL
+all_displays_asleep(void)
 {
-	HS *s = host_state(self);
-	if (!s->running)
-		return;
+	CGDirectDisplayID ids[16];
+	uint32_t i, n = 0;
+
+	if (CGGetOnlineDisplayList(16, ids, &n) != kCGErrorSuccess || !n)
+		return NO;
+	for (i = 0; i < n; i++)
+		if (!CGDisplayIsAsleep(ids[i]))
+			return NO;
+	return YES;
+}
+
+static void
+host_reset_transient(HS *s)
+{
 	mkd_panel_popup_dismiss(&s->popup);
 	host_clear_links(s);
 	disarm_measure_throttle(s);
+	mkd_cancel_source(&s->reveal_settle_source);
+	mkd_cancel_source(&s->compact_source);
 	mkd_cancel_source(&s->wake_resync_source);
 	mkd_cancel_source(&s->wake_coalesce_source);
+	mkd_update_cancel(&s->updates);
 	s->measure_last_time = 0.0;
 	if (mkd_panel_motion_active(s->floating_animation, host_now())) {
 		mkd_panel_motion_settle(&s->floating_animation, s->docked);
@@ -1015,13 +1029,52 @@ host_handle_sleep(id self)
 		s->poses_presented = NO;
 	}
 }
-static void
-host_handle_wake(id self)
+
+void
+host_handle_sleep(id self)
 {
 	HS *s = host_state(self);
 	if (!s->running)
 		return;
-	host_handle_sleep(self);
+	host_reset_transient(s);
+	STOP_PTR(mkd_window_events_stop, s->window_events);
+	STOP_PTR(mkd_window_moves_destroy, s->moves);
+	if (s->watching_applets && !s->applets_paused) {
+		tray_applets_pause();
+		s->applets_paused = YES;
+	}
+}
+
+void
+host_sleep_change(id self, unsigned bit, BOOL asleep)
+{
+	HS *s = host_state(self);
+	unsigned prev;
+	if (!s->running)
+		return;
+	prev = s->sleep_mask;
+	if (asleep) {
+		s->sleep_mask |= bit;
+		host_handle_sleep(self);
+		return;
+	}
+	s->sleep_mask &= ~bit;
+	if (bit == HOST_SLEEP_SYSTEM && (prev & HOST_SLEEP_SYSTEM) &&
+	    (s->sleep_mask & HOST_SLEEP_SCREEN) && !all_displays_asleep())
+		s->sleep_mask &= ~HOST_SLEEP_SCREEN;
+	if (!s->sleep_mask) {
+		host_clear_elig(s);
+		host_schedule_wake(self);
+	}
+}
+
+static void
+host_handle_wake(id self)
+{
+	HS *s = host_state(self);
+	if (!s->running || s->sleep_mask)
+		return;
+	host_reset_transient(s);
 	s->poses_presented = NO;
 	s->bg_ready = NO;
 	s->cov_mask_valid = NO;
@@ -1032,6 +1085,18 @@ host_handle_wake(id self)
 	host_restart_window_events(self);
 	STOP_PTR(mkd_window_moves_destroy, s->moves);
 	host_sync_moves(s, YES);
+	if (s->applets_paused) {
+		s->applets_paused = NO;
+		if (s->watching_applets)
+			tray_applets_resume();
+	} else if (s->post_ready_done && s->dock_ready &&
+	           !s->watching_applets) {
+		host_watch_applets(self);
+	}
+	if (!s->dock_pid)
+		host_repair_dock(self, nil);
+	if (host_can_attach_status(s))
+		host_status_items_changed(self);
 	s->front_dirty = YES;
 	host_schedule_build_windows(self);
 	arm_timer(&s->wake_resync_source, s->weak_self, "wakeResync",
@@ -1039,7 +1104,7 @@ host_handle_wake(id self)
 	          ^(id o) {
 		    HS *hs = host_state(o);
 		    mkd_cancel_source(&hs->wake_resync_source);
-		    if (!hs->running)
+		    if (!hs->running || hs->sleep_mask)
 			    return;
 		    host_clear_elig(hs);
 		    host_sync_moves(hs, YES);
@@ -1051,13 +1116,13 @@ void
 host_schedule_wake(id self)
 {
 	HS *s = host_state(self);
-	if (!s->running)
+	if (!s->running || s->sleep_mask)
 		return;
 	arm_timer(&s->wake_coalesce_source, s->weak_self, "wakeCoalesce",
 	          (int64_t)(50 * NSEC_PER_MSEC), 10 * NSEC_PER_MSEC, ^(id o) {
 		    HS *hs = host_state(o);
 		    mkd_cancel_source(&hs->wake_coalesce_source);
-		    if (!hs->running)
+		    if (!hs->running || hs->sleep_mask)
 			    return;
 		    host_handle_wake(o);
 		    if (hs->post_ready_done)
@@ -1079,7 +1144,7 @@ host_handle_window_event(MW *w, uint32_t type)
 		return;
 	host_weak_try(w, "windowEvents", ^(id owner) {
 	  HS *os = host_state(owner);
-	  if (!os->running)
+	  if (!os->running || os->sleep_mask)
 		  return;
 	  if (type == MKD_WIN_EVENT_REFRESH) {
 		  os->front_dirty = YES;

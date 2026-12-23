@@ -58,6 +58,72 @@
 
 static void unhost(id, int);
 static void schedpx(void);
+static void stop_dyn_tmr(void);
+static void stop_sc_tmr(void);
+
+enum {
+	ST_SLEEP_SYS = 1U << 0,
+	ST_SLEEP_SCR = 1U << 1,
+	ST_SLEEP_SESS = 1U << 2,
+	ST_SLEEP_LOCK = 1U << 3,
+	ST_SC_MAX_POLLS = 20
+};
+
+static int
+st_sleeping(void)
+{
+	return mkd_st.sleep_mask != 0;
+}
+
+static int
+st_all_displays_asleep(void)
+{
+	CGDirectDisplayID ids[16];
+	uint32_t i, n = 0;
+
+	if (CGGetOnlineDisplayList(16, ids, &n) != kCGErrorSuccess || !n)
+		return 0;
+	for (i = 0; i < n; i++)
+		if (!CGDisplayIsAsleep(ids[i]))
+			return 0;
+	return 1;
+}
+
+static void
+st_sleep_set(unsigned bit, int on)
+{
+	unsigned prev;
+	int was, now;
+
+	if (!mkd_mainthread()) {
+		dispatch_group_enter(mkd_calls());
+		dispatch_async(dispatch_get_main_queue(), ^{
+		  st_sleep_set(bit, on);
+		  dispatch_group_leave(mkd_calls());
+		});
+		return;
+	}
+	prev = mkd_st.sleep_mask;
+	was = prev != 0;
+	if (on) {
+		mkd_st.sleep_mask |= bit;
+	} else {
+		mkd_st.sleep_mask &= ~bit;
+		if (bit == ST_SLEEP_SYS && (prev & ST_SLEEP_SYS) &&
+		    (mkd_st.sleep_mask & ST_SLEEP_SCR) &&
+		    !st_all_displays_asleep())
+			mkd_st.sleep_mask &= ~ST_SLEEP_SCR;
+	}
+	now = mkd_st.sleep_mask != 0;
+	if (!was && now) {
+		stop_dyn_tmr();
+		stop_sc_tmr();
+	} else if (was && !now && mkd_st.inst && !mkd_st.role) {
+		mkd_st.sdirty = 1;
+		mkd_st.sleep_dirty = 0;
+		schedlay();
+	}
+}
 
 struct mkd_status_state mkd_st = {
 	.hbtns = 1,
@@ -1551,9 +1617,13 @@ rsurf(const struct MkdStatusOrder *slot, CGFloat x, CGFloat y, CGSize sz,
 				d->rsz = f.size;
 				d->dirty = YES;
 			}
-		} else if (mkd_status_content_place(d->root, sz, cell,
-		                                    is_own)) {
-			d->dirty = YES;
+		} else {
+			CGSize target = is_own ? cell : sz;
+			mkd_status_model_resize(d->root, target.width,
+			                        target.height);
+			if (mkd_status_content_place(d->root, sz, cell,
+			                             is_own))
+				d->dirty = YES;
 		}
 		org = mkd_status_content_origin(d->root, CTRL(d), cell, sc);
 		mkd_status_model_align(d->root, org.x, org.y);
@@ -1644,15 +1714,22 @@ sync_lc(void)
 		CFRelease(live_items);
 }
 static void
-stopsw(void)
+stop_sc_tmr(void)
 {
-	rmpairs(&mkd_st.sobs);
-	if (mkd_st.sc_tmr) {
-		dispatch_source_t t = mkd_st.sc_tmr;
-		mkd_st.sc_tmr = NULL;
+	dispatch_source_t t = mkd_st.sc_tmr;
+
+	mkd_st.sc_tmr = NULL;
+	mkd_st.sc_polls = 0;
+	if (t) {
 		dispatch_source_cancel(t);
 		dispatch_release(t);
 	}
+}
+static void
+stopsw(void)
+{
+	rmpairs(&mkd_st.sobs);
+	stop_sc_tmr();
 }
 static uint64_t
 scene_id(const char *s)
@@ -1668,7 +1745,7 @@ sc_poll_tick(void)
 {
 	id ws, w, v, k;
 	unsigned long i, n;
-	if (!mkd_st.inst || mkd_st.lpend)
+	if (!mkd_st.inst || mkd_st.lpend || st_sleeping())
 		return;
 	ws = MID(NSApp, "windows");
 	for (i = 0, n = mkd_count(ws); i < n; i++) {
@@ -1676,13 +1753,15 @@ sc_poll_tick(void)
 			continue;
 		v = MID(w, "contentView");
 		k = mkd_obj_getter(mkd_status_scene_item(v),
-		                    "accessibilityIdentifier");
+		                   "accessibilityIdentifier");
 		if (mkd_kind(k, "NSString") && mkd_length(k) &&
 		    (mkd_status_scene_builtin(mkd_utf8(k)) ||
 		     (v && MID(v, "layer") && !MB(v, "isHidden") &&
 		      !mkd_empty_rect(mkd_bounds(v)))))
 			return sdirty_cb();
 	}
+	if (++mkd_st.sc_polls >= ST_SC_MAX_POLLS)
+		stop_sc_tmr();
 }
 static void
 fnv_str(uint64_t *h, const char *s)
@@ -1786,10 +1865,10 @@ sync_dyn_tmr(void)
 		if (!want || want > 2000)
 			want = 2000;
 	}
-	if (want == mkd_st.dyn_iv_ms)
+	if (want == mkd_st.dyn_iv_ms && !st_sleeping())
 		return;
 	stop_dyn_tmr();
-	if (!want || !mkd_st.inst)
+	if (!want || !mkd_st.inst || st_sleeping())
 		return;
 	mkd_st.dyn_iv_ms = want;
 	mkd_st.dyn_sig = dyn_state_sig();
@@ -1910,17 +1989,21 @@ syncsc(void)
 	if (!un)
 		return;
 	nc = mkd_nc();
-	addobs(&mkd_st.sobs, nc, NSWindowDidExposeNotification, 0, 0, ^(id note) {
-	  if (mkd_st.inst && SCU(MID(note, "object")))
-		  sdirty_cb();
-	});
-	mkd_st.sc_tmr = mkd_status_arm_timer(
-		250, 250, 50,
-		^{
-		  if (mkd_st.sc_tmr)
-			  sc_poll_tick();
-		},
-		NULL);
+	addobs(&mkd_st.sobs, nc, NSWindowDidExposeNotification, 0, 0,
+	       ^(id note) {
+		 if (mkd_st.inst && SCU(MID(note, "object")))
+			 sdirty_cb();
+	       });
+	if (!st_sleeping()) {
+		mkd_st.sc_polls = 0;
+		mkd_st.sc_tmr = mkd_status_arm_timer(
+			250, 250, 50,
+			^{
+			  if (mkd_st.sc_tmr)
+				  sc_poll_tick();
+			},
+			NULL);
+	}
 }
 static int
 layout_visible(id e, id native)
@@ -2114,6 +2197,10 @@ px_flush(void)
 	mkd_st.px_pend = 0;
 	if (!mkd_st.inst || mkd_st.lpend)
 		return;
+	if (st_sleeping()) {
+		mkd_st.sleep_dirty = 1;
+		return;
+	}
 	if (mkd_st.pright < 0 || !mkd_st.psurfs || mkd_st.sdirty) {
 		layout();
 		return;
@@ -2174,6 +2261,10 @@ schedpx(void)
 	}
 	if (mkd_st.lpend || mkd_st.px_pend)
 		return;
+	if (st_sleeping()) {
+		mkd_st.sleep_dirty = 1;
+		return;
+	}
 	mkd_st.px_pend = 1;
 	sc = mkd_st.gen;
 	rl_run(^{
@@ -2194,11 +2285,21 @@ schedlay(void)
 	}
 	if (mkd_st.lpend)
 		return;
+	if (st_sleeping()) {
+		mkd_st.sleep_dirty = 1;
+		return;
+	}
 	mkd_st.lpend = 1;
 	sc = mkd_st.gen;
 	rl_run(^{
-	  if (sc == mkd_st.gen)
-		  layout();
+	  if (sc == mkd_st.gen) {
+		  if (st_sleeping()) {
+			  mkd_st.lpend = 0;
+			  mkd_st.sleep_dirty = 1;
+		  } else {
+			  layout();
+		  }
+	  }
 	});
 }
 int
@@ -2272,6 +2373,9 @@ restore(int kc)
 	mkd_st.pflt = 1;
 	mkd_st.ploc = MKD_PANEL_LOCATION_TOP;
 	mkd_st.inst = mkd_st.lpend = mkd_st.px_pend = mkd_st.sdirty = 0;
+	mkd_st.sleep_mask = 0;
+	mkd_st.sleep_dirty = 0;
+	mkd_st.sc_polls = 0;
 	stopsw();
 	stop_dyn_tmr();
 	rmpairs(&mkd_st.obs);
@@ -2601,6 +2705,42 @@ set_cmd(const char *path)
 	              NSApplicationDidChangeScreenParametersNotification, 0);
 	notify_sdirty(&mkd_st.obs, mkd_ws_nc(),
 	              NSWorkspaceActiveSpaceDidChangeNotification, 0);
+	{
+		id ws = mkd_ws_nc(), dn = mkd_dnc();
+		struct {
+			id ctr, name;
+			unsigned bit;
+			int on;
+		} sn[8] = {
+			{ ws, NSWorkspaceWillSleepNotification, ST_SLEEP_SYS,
+			  1 },
+			{ ws, NSWorkspaceScreensDidSleepNotification,
+			  ST_SLEEP_SCR, 1 },
+			{ ws, NSWorkspaceSessionDidResignActiveNotification,
+			  ST_SLEEP_SESS, 1 },
+			{ dn, STR("com.apple.screenIsLocked"), ST_SLEEP_LOCK,
+			  1 },
+			{ ws, NSWorkspaceDidWakeNotification, ST_SLEEP_SYS,
+			  0 },
+			{ ws, NSWorkspaceScreensDidWakeNotification,
+			  ST_SLEEP_SCR, 0 },
+			{ ws, NSWorkspaceSessionDidBecomeActiveNotification,
+			  ST_SLEEP_SESS, 0 },
+			{ dn, STR("com.apple.screenIsUnlocked"), ST_SLEEP_LOCK,
+			  0 },
+		};
+		size_t si;
+		for (si = 0; si < LEN(sn); si++) {
+			unsigned bit = sn[si].bit;
+			int on = sn[si].on;
+			addobs(&mkd_st.obs, sn[si].ctr, sn[si].name, 0, 0,
+			       ^(id n) {
+				 (void)n;
+				 if (mkd_st.inst)
+					 st_sleep_set(bit, on);
+			       });
+		}
+	}
 	mkd_assign((&mkd_st.rej), mkd_weakset());
 	ig = mkd_st.gen;
 	if (objc_getClass(SBW))

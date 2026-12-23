@@ -190,6 +190,13 @@ tray_keyboard_stop(void)
 {
 	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
 
+	if (kb_sources_observed) {
+		kb_sources_observed = 0;
+		CFNotificationCenterRemoveObserver(
+			c, &kb_sources_observed,
+			kTISNotifyEnabledKeyboardInputSourcesChanged, NULL);
+		tray_keyboard_trim_cache();
+	}
 	if (!kb_on)
 		return;
 	kb_on = 0;

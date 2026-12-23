@@ -15,7 +15,8 @@ int mkd_status_model_context(void *window);
 int mkd_status_model_attach(void *window, void *view);
 void mkd_status_model_detach(void *window);
 void mkd_status_model_place(void *window, double x, double y, double width,
-                             double height);
+                            double height);
+void mkd_status_model_resize(void *view, double width, double height);
 int mkd_status_model_input(void *view, double *x, double *y);
 void mkd_status_model_show(void *view, int shown);
 void *mkd_status_model_hit(void *view, double x, double y);
